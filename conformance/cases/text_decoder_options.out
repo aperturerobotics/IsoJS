@@ -3,3 +3,7 @@ true false utf-8 TypeError: TextDecoder.decode: the input is not valid utf-8. �
 "h" é
 {"read":2,"written":3} 97,195,169,0
 utf-8 utf-8 RangeError: The "utf-16le" encoding is not supported; only UTF-8 is. RangeError: The "nope" encoding is not supported; only UTF-8 is.
+encoding,fatal,ignoreBOM,decode,constructor get fatal false TypeError: TextDecoder.prototype.encoding called on incompatible receiver a data object. TypeError: Cannot set property 'fatal' of a data object which has only a getter. TypeError: TextDecoder.decode expects an ArrayBuffer or a Uint8Array, received a string. TypeError: TextDecoder.decode expects an options object.
+"h€" TypeError: TextDecoder.decode: the input is not valid utf-8.
+["","A","﻿B","A�(�"]
+[object TextDecoder],[object TextEncoder],[object Crypto],[object Math],[object JSON],[object Math]

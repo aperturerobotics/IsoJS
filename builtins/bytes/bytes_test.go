@@ -496,29 +496,47 @@ func TestIterStep(t *testing.T) {
 }
 
 func TestDecoder(t *testing.T) {
+	// Each case decodes chunks in order on one decoder, every chunk but the
+	// last streamed; want joins the texts, or is the last call's error.
 	bom := []byte{0xEF, 0xBB, 0xBF}
 	cases := []struct {
 		name    string
-		d       Decoder
-		in      []byte
+		d       vm.DecoderData
+		chunks  [][]byte
 		want    string
 		wantErr bool
 	}{
-		{"plain", Decoder{}, []byte("héllo"), "héllo", false},
-		{"empty", Decoder{}, nil, "", false},
-		{"strips BOM", Decoder{}, append(bom, 'a'), "a", false},
-		{"keeps BOM", Decoder{IgnoreBOM: true}, append(bom, 'a'), "\uFEFFa", false},
-		{"only BOM prefix bytes", Decoder{}, bom[:2], "\uFFFD\uFFFD", false},
-		{"invalid byte", Decoder{}, []byte{'a', 0xFF, 'b'}, "a\uFFFDb", false},
-		{"truncated sequence", Decoder{}, []byte{'x', 0xE2, 0x82}, "x\uFFFD\uFFFD", false},
-		{"valid after invalid", Decoder{}, []byte{0xC0, 0xE2, 0x82, 0xAC}, "\uFFFD€", false},
-		{"fatal invalid", Decoder{Fatal: true}, []byte{0xFF}, "", true},
-		{"fatal valid", Decoder{Fatal: true}, []byte("ok"), "ok", false},
+		{"plain", vm.DecoderData{}, [][]byte{[]byte("héllo")}, "héllo", false},
+		{"empty", vm.DecoderData{}, [][]byte{nil}, "", false},
+		{"strips BOM", vm.DecoderData{}, [][]byte{append(bom, 'a')}, "a", false},
+		{"keeps BOM", vm.DecoderData{IgnoreBOM: true}, [][]byte{append(bom, 'a')}, "\uFEFFa", false},
+		{"only BOM prefix bytes", vm.DecoderData{}, [][]byte{bom[:2]}, "\uFFFD", false},
+		{"invalid byte", vm.DecoderData{}, [][]byte{{'a', 0xFF, 'b'}}, "a\uFFFDb", false},
+		{"truncated sequence", vm.DecoderData{}, [][]byte{{'x', 0xE2, 0x82}}, "x\uFFFD", false},
+		{"valid after invalid", vm.DecoderData{}, [][]byte{{0xC0, 0xE2, 0x82, 0xAC}}, "\uFFFD€", false},
+		{"fatal invalid", vm.DecoderData{Fatal: true}, [][]byte{{0xFF}}, "", true},
+		{"fatal valid", vm.DecoderData{Fatal: true}, [][]byte{[]byte("ok")}, "ok", false},
+		{"split sequence", vm.DecoderData{}, [][]byte{{'h', 0xE2, 0x82}, {0xAC}}, "h€", false},
+		{"split BOM", vm.DecoderData{}, [][]byte{bom[:2], {0xBF, 'A'}}, "A", false},
+		{"late BOM kept", vm.DecoderData{}, [][]byte{{'A'}, append(bom, 'B')}, "A\uFEFFB", false},
+		{"flushed partial", vm.DecoderData{}, [][]byte{{'h', 0xE2}, nil}, "h\uFFFD", false},
+		{"fatal flushed partial", vm.DecoderData{Fatal: true}, [][]byte{{'h', 0xE2}, nil}, "", true},
+		{"fatal streamed invalid", vm.DecoderData{Fatal: true}, [][]byte{{'A', 0xFF, 'B'}, nil}, "", true},
 	}
 	for _, c := range cases {
-		got, err := c.d.Decode(c.in)
-		if (err != nil) != c.wantErr || got != c.want {
-			t.Errorf("%s: Decode(% x) = %q, %v; want %q, err=%v", c.name, c.in, got, err, c.want, c.wantErr)
+		d := c.d
+		got := ""
+		var err error
+		for i, chunk := range c.chunks {
+			var part string
+			part, err = DecodeChunk(&d, chunk, i < len(c.chunks)-1)
+			if err != nil {
+				break
+			}
+			got += part
+		}
+		if (err != nil) != c.wantErr || (err == nil && got != c.want) {
+			t.Errorf("%s: decode = %q, %v; want %q, err=%v", c.name, got, err, c.want, c.wantErr)
 		}
 	}
 }
@@ -530,7 +548,10 @@ func TestTextDecoderObject(t *testing.T) {
 	m.Define(opts, m.Atoms.Intern("ignoreBOM"), vm.BoolVal(true))
 	dec := construct(t, m, "TextDecoder", m.StrVal(" UTF8 "), vm.ObjVal(opts))
 
-	prop := func(id vm.ID, name string) (vm.Value, bool) { return DecoderProp(m, id, m.Atoms.Intern(name)) }
+	prop := func(id vm.ID, name string) (vm.Value, bool) {
+		v, err := m.Get(id, m.Atoms.Intern(name))
+		return v, err == nil && v.Kind != vm.KindUndef
+	}
 	if v, ok := prop(dec.Obj, "encoding"); !ok || m.Text(v.Str) != "utf-8" {
 		t.Errorf("encoding = %v, %v", v, ok)
 	}
@@ -543,8 +564,9 @@ func TestTextDecoderObject(t *testing.T) {
 	if _, ok := prop(dec.Obj, "stream"); ok {
 		t.Error("unknown decoder property should not resolve")
 	}
-	if _, ok := prop(m.NewPlain(), "encoding"); ok {
-		t.Error("DecoderProp on non-decoder should fail")
+	heir := m.Alloc(vm.Obj{Proto: m.Realm.DecoderProto, Kind: vm.ObjPlain})
+	if _, err := m.Get(heir, m.Atoms.Intern("encoding")); errorName(m, err) != "TypeError" {
+		t.Errorf("encoding getter on a non-decoder = %v", err)
 	}
 	def := construct(t, m, "TextDecoder")
 	if v, _ := prop(def.Obj, "fatal"); v.Bool {

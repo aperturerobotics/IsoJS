@@ -378,8 +378,13 @@ func (v *Vm) setupRealm() {
 	r.BigIntProto = NoID
 	r.BufferProto = NoID
 	r.IterHelperProto = NoID
+
+	// The objects Object.prototype.toString tags by identity are installed
+	// later, each by its own builtin.
 	r.MathObj = NoID
 	r.JSONObj = NoID
+	r.CryptoObj = NoID
+	r.EncoderProto = NoID
 
 	// Install the async iteration prototypes and the shared arguments values function.
 	v.setupAsyncIteration()

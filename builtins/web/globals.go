@@ -16,11 +16,13 @@ const cloneDepth = 1250
 // setupGlobals installs crypto and structuredClone, as psychoscript's
 // web::setup_globals does.
 func setupGlobals(m *vm.VM) {
+	// Build crypto, record it for its class tag, then install the globals.
 	crypto := m.NewObject()
 	defineMethods(m, crypto, []methodSpec{
 		{"randomUUID", 0, cryptoRandomUUID},
 		{"getRandomValues", 1, cryptoGetRandomValues},
 	})
+	m.Realm.CryptoObj = crypto
 	m.Global("crypto", vm.ObjVal(crypto))
 	m.Global("structuredClone", m.NativeFunction("structuredClone", 1, structuredClone, vm.Undef()))
 }

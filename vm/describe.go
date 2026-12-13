@@ -116,16 +116,25 @@ func (v *Vm) TagOf(val Value) string {
 // string Symbol.toStringTag: Math's and JSON's, which objects inheriting from
 // them report too, then a generator or async function's, then its kind's.
 func (v *Vm) ClassTag(val Value) string {
-	// Math and JSON are ordinary objects, so recognize them by identity.
+	// Math, JSON, crypto and the TextEncoder and TextDecoder prototypes are
+	// tagged by identity, for themselves and every object inheriting from
+	// them, as psychoscript's class_tag does.
 	if val.Kind != KindObj {
 		return v.TagOf(val)
 	}
+	r := &v.Realm
+	tagged := [...]struct {
+		id  Id
+		tag string
+	}{
+		{r.MathObj, "Math"}, {r.JSONObj, "JSON"}, {r.CryptoObj, "Crypto"},
+		{r.EncoderProto, "TextEncoder"}, {r.DecoderProto, "TextDecoder"},
+	}
 	for cur := val.Obj; cur != NoID; cur = v.Heap.Get(cur).Proto {
-		switch cur {
-		case v.Realm.MathObj:
-			return "Math"
-		case v.Realm.JSONObj:
-			return "JSON"
+		for _, t := range tagged {
+			if t.id != NoID && t.id == cur {
+				return t.tag
+			}
 		}
 	}
 	obj := v.Heap.Get(val.Obj)

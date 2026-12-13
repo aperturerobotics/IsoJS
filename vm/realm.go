@@ -84,4 +84,10 @@ type Realm struct {
 	// JSONObj is the JSON namespace, or NoID until installed;
 	// Object.prototype.toString tags it.
 	JSONObj Id
+	// CryptoObj is the crypto global, or NoID until installed;
+	// Object.prototype.toString tags it.
+	CryptoObj Id
+	// EncoderProto is TextEncoder.prototype, or NoID until installed;
+	// Object.prototype.toString tags it and its instances.
+	EncoderProto Id
 }

@@ -158,6 +158,7 @@ func installLiveMath(v *jsvm.Vm) {
 		{Name: "imul", Length: 2, Fn: lbinary(Imul)},
 		{Name: "sumPrecise", Length: 1, Fn: lSumPrecise},
 	})
+	v.Realm.MathObj = m
 	v.Global("Math", jsvm.ObjValue(m))
 }
 
