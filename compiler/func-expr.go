@@ -14,6 +14,9 @@ type FuncExpr struct {
 	Async bool
 	// Generator reports whether the function is a generator.
 	Generator bool
+	// Method reports whether the function is an object or class method,
+	// whose Name is its key and binds nothing inside it.
+	Method bool
 }
 
 // Span returns the source span of the node.

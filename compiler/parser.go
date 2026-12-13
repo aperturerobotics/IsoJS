@@ -1178,6 +1178,7 @@ func (p *parser) parseClassMember() *ClassMember {
 				Body:      body,
 				Async:     isAsync,
 				Generator: isGen,
+				Method:    true,
 			},
 			Declare:  isDeclare,
 			Abstract: isAbstract,
@@ -2480,7 +2481,7 @@ func (p *parser) parseObjectLiteral() *ObjectExpr {
 			if p.err != nil {
 				return nil
 			}
-			fn := &FuncExpr{Sp: Span{Start: pStart, End: body.Sp.End}, Name: keyName, Params: params, Body: body, Async: isAsync, Generator: isGen}
+			fn := &FuncExpr{Sp: Span{Start: pStart, End: body.Sp.End}, Name: keyName, Params: params, Body: body, Async: isAsync, Generator: isGen, Method: true}
 			props = append(props, ObjProp{Sp: Span{Start: pStart, End: body.Sp.End}, Kind: propKind, Computed: computed, Key: keyExpr, KeyName: keyName, Value: fn})
 		} else if p.cur.kind == tokColon {
 			p.next()

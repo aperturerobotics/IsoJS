@@ -913,6 +913,15 @@ func (c *bytecodeCompiler) compileFunction(
 		}
 	}
 
+	// A named function expression binds its own name to itself.
+	if fe, ok := node.(*FuncExpr); ok {
+		if sid, ok := c.sem.nodeSym[fe]; ok {
+			c.initLexicalSlot(sid)
+			c.emit(Op{Code: OpCallee})
+			c.emitSetSym(sid, true)
+		}
+	}
+
 	// Start a generator and hoist the function's var declarations.
 	if isGen {
 		c.emit(Op{Code: OpGeneratorStart})

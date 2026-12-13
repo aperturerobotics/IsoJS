@@ -396,7 +396,7 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 		if s.Declare {
 			return
 		}
-		a.visitFuncBody(s, s.Params, s.Body, scopeID)
+		a.visitFuncBody(s, "", s.Params, s.Body, scopeID)
 	case *ClassDecl:
 		if s.Declare {
 			return
@@ -528,10 +528,22 @@ func (a *analyzer) hoistBlockFuncs(stmts []Stmt, scopeID int) {
 	}
 }
 
-func (a *analyzer) visitFuncBody(node Node, params []FuncParam, body *BlockStmt, outerScope int) {
-	// Create a new function scope, bind parameters, hoist body declarations, and walk statements.
+// visitFuncBody visits function node in outerScope. A named function
+// expression's name binds in a scope of its own between the function and
+// outerScope, which the parameters and body declarations shadow; it lives in
+// the function's frame, recorded in nodeSym under node.
+func (a *analyzer) visitFuncBody(node Node, name string, params []FuncParam, body *BlockStmt, outerScope int) {
+	// Create the function scope, under the name's scope when it has one.
 	fScope := a.pushScope(outerScope, true)
 	a.info.fnScopeOf[node] = fScope
+	if name != "" {
+		nScope := a.pushScope(outerScope, false)
+		a.info.scopes[nScope].fnScope = fScope
+		a.info.scopes[fScope].parent = nScope
+		a.info.nodeSym[node] = a.declare(nScope, name, VarKindConst, node.Span().Start, false, false, false)
+	}
+
+	// Bind the parameters, hoist the body's declarations and walk it.
 	for _, param := range params {
 		a.declarePattern(param.Pattern, fScope, VarKindVar, true)
 		if param.Default != nil {
@@ -596,7 +608,7 @@ func (a *analyzer) visitClassMember(m *ClassMember, scopeID int) {
 		a.visitExpr(m.Key, scopeID)
 	}
 	if m.Method != nil {
-		a.visitFuncBody(m.Method, m.Method.Params, m.Method.Body, scopeID)
+		a.visitFuncBody(m.Method, "", m.Method.Params, m.Method.Body, scopeID)
 	}
 	if m.StaticBody != nil {
 		sScope := a.pushScope(scopeID, true)
@@ -699,41 +711,15 @@ func (a *analyzer) visitExpr(expr Expr, scopeID int) {
 		a.visitExpr(e.Tag, scopeID)
 		a.visitExpr(e.Quasi, scopeID)
 	case *FuncExpr:
-		fScope := a.pushScope(scopeID, true)
-		if e.Name != "" {
-			a.declare(fScope, e.Name, VarKindConst, e.Sp.Start, false, false, false)
+		name := e.Name
+		if e.Method {
+			name = ""
 		}
-		a.info.fnScopeOf[e] = fScope
-		for _, param := range e.Params {
-			a.declarePattern(param.Pattern, fScope, VarKindVar, true)
-			if param.Default != nil {
-				a.visitExpr(param.Default, fScope)
-			}
-			a.visitPatternDefaults(param.Pattern, fScope)
-		}
-		if e.Body != nil {
-			a.hoistStmts(e.Body.Body, fScope)
-			for _, st := range e.Body.Body {
-				a.visitStmt(st, fScope)
-			}
-		}
+		a.visitFuncBody(e, name, e.Params, e.Body, scopeID)
 	case *ArrowExpr:
-		fScope := a.pushScope(scopeID, true)
-		a.info.fnScopeOf[e] = fScope
-		for _, param := range e.Params {
-			a.declarePattern(param.Pattern, fScope, VarKindVar, true)
-			if param.Default != nil {
-				a.visitExpr(param.Default, fScope)
-			}
-			a.visitPatternDefaults(param.Pattern, fScope)
-		}
-		if e.BodyStmt != nil {
-			a.hoistStmts(e.BodyStmt.Body, fScope)
-			for _, st := range e.BodyStmt.Body {
-				a.visitStmt(st, fScope)
-			}
-		} else if e.BodyExpr != nil {
-			a.visitExpr(e.BodyExpr, fScope)
+		a.visitFuncBody(e, "", e.Params, e.BodyStmt, scopeID)
+		if e.BodyExpr != nil {
+			a.visitExpr(e.BodyExpr, a.info.fnScopeOf[e])
 		}
 	case *ClassExpr:
 		cScope := a.pushScope(scopeID, false)
