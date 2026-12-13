@@ -706,7 +706,8 @@ func TestArrayOpsDetailed(t *testing.T) {
 		t.Fatalf("array ops = %+v", got)
 	}
 	elems := items(t, v, arr)
-	if len(elems) != 4 || elems[0].Num != 8 || elems[1].Kind != KindUndef || elems[3].Kind != KindUndef {
+	// Growth past the end and delete both leave holes.
+	if len(elems) != 4 || elems[0].Num != 8 || elems[1].Kind != KindUninit || elems[3].Kind != KindUninit {
 		t.Fatalf("array contents = %+v", elems)
 	}
 	if v.getObjProp(arr.Obj, v.Atoms.Intern("x")).Kind != KindUndef {

@@ -1052,7 +1052,7 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 				return ErrRes(v.notExtensibleError(key))
 			}
 			for len(obj.Items) < idx {
-				obj.Items = append(obj.Items, UndefValue())
+				obj.Items = append(obj.Items, Value{Kind: KindUninit})
 			}
 			if idx == len(obj.Items) {
 				obj.Items = append(obj.Items, val)
@@ -1149,7 +1149,7 @@ func (v *Vm) setArrayLength(id Id, val Value) Res {
 		obj.Items = obj.Items[:length]
 	} else {
 		for len(obj.Items) < length {
-			obj.Items = append(obj.Items, UndefValue())
+			obj.Items = append(obj.Items, Value{Kind: KindUninit})
 		}
 	}
 	return Ok(val)
@@ -1170,7 +1170,7 @@ func (v *Vm) deleteObjProp(id Id, key Atom) Res {
 			if fixed {
 				return ErrRes(v.cannotDeleteError(key))
 			}
-			obj.Items[idx] = UndefValue()
+			obj.Items[idx] = Value{Kind: KindUninit}
 			return Ok(BoolValue(true))
 		}
 	}

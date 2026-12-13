@@ -2060,7 +2060,7 @@ func (v *Vm) execSetElem(objVal, key, val Value) (Value, execStatus) {
 			// Grow the array with holes up to the new index.
 			v.chargeHeap(uint64(idx+1-len(obj.Items)) * elementBytes)
 			for len(obj.Items) < idx {
-				obj.Items = append(obj.Items, UndefValue())
+				obj.Items = append(obj.Items, Value{Kind: KindUninit})
 			}
 			obj.Items = append(obj.Items, val)
 			return UndefValue(), execContinue
@@ -2117,12 +2117,13 @@ func (v *Vm) hasProperty(id Id, key Atom) bool {
 	for cur := id; cur != NoID; cur = v.Heap.Get(cur).Proto {
 		obj := v.Heap.Get(cur)
 		if obj.Kind == ObjArray {
-			// Arrays expose their length and in-range indices.
+			// Arrays expose their length and in-range indices that are
+			// not holes.
 			name := v.Atoms.Text(key)
 			if name == "length" {
 				return true
 			}
-			if idx, ok := arrayIndex(name); ok && idx < len(obj.Items) {
+			if idx, ok := arrayIndex(name); ok && idx < len(obj.Items) && obj.Items[idx].Kind != KindUninit {
 				return true
 			}
 		}

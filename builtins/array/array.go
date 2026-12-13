@@ -168,10 +168,10 @@ func arrayCtor(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 		if math.IsNaN(n) || math.IsInf(n, 0) || n < 0 || n > float64(vm.MaxArrayItems) || math.Trunc(n) != n {
 			return vm.UndefVal(), v.ThrowRangeError("Invalid array length")
 		}
-		// Holes read as undefined, so preallocate them directly.
+		// Every element starts as a hole.
 		holes := make([]vm.Value, int(n))
 		for i := range holes {
-			holes[i] = vm.UndefVal()
+			holes[i] = vm.Value{Kind: vm.KindUninit}
 		}
 		return v.NewArray(holes), nil
 	}

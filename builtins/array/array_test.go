@@ -239,7 +239,7 @@ func TestArrayConstructor(t *testing.T) {
 	ctor := v.GetGlobal("Array")
 
 	r, err := v.Invoke(ctor, vm.UndefVal(), []vm.Value{vm.NumVal(3)})
-	if err != nil || dump(t, v, r) != "u,u,u" {
+	if err != nil || dump(t, v, r) != "_,_,_" {
 		t.Fatalf("Array(3) = %v, %v", r, err)
 	}
 	r, err = v.Invoke(ctor, vm.UndefVal(), []vm.Value{v.StrVal("3")})

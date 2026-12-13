@@ -1,0 +1,18 @@
+const out = []
+const a = new Array(3)
+out.push(JSON.stringify(a), a.join('-'), [...a].length, JSON.stringify([...a]), 0 in [...a])
+out.push(JSON.stringify(a.map(() => 1)), JSON.stringify(Array(3).fill(0)), JSON.stringify(Array.from(a)), 0 in Array.from(a))
+out.push(JSON.stringify([...Array(3).keys()]), JSON.stringify(Object.entries(a)))
+let n = 0; for (const x of a) n++; out.push(n)
+let m = 0; for (const k in a) m++; out.push(m)
+out.push(a.indexOf(undefined), a.includes(undefined), a.findIndex(x => x === undefined), a.find(x => true))
+out.push(String(a), a.toString(), a.length, typeof a[0])
+const b = new Array(3); b.push(1); out.push(JSON.stringify(b), 0 in b)
+out.push(JSON.stringify(a.concat([1])), 0 in a.concat([1]), JSON.stringify(a.slice(1)), JSON.stringify(a.reverse()))
+const c = new Array(2); c.unshift(1); out.push(JSON.stringify(c), 1 in c)
+out.push(JSON.stringify(a.flat()), a.flat().length, JSON.stringify(a.toSorted()), 0 in a.toSorted(), JSON.stringify(a.with(0, 5)), 1 in a.with(0, 5))
+out.push(JSON.stringify(a.toReversed()), 0 in a.toReversed(), JSON.stringify(a.toSpliced(0, 1)), 0 in a.toSpliced(0,1))
+const d = [1, , 3]; d.splice(0, 1); out.push(JSON.stringify(d), 0 in d)
+const e = [1, , 3]; e.copyWithin(0, 1); out.push(0 in e)
+const f = [3, , 1]; f.sort(); out.push(JSON.stringify(f), 2 in f)
+return out
