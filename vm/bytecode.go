@@ -428,3 +428,11 @@ type Op struct {
 	Arith ArithOp
 	Flags uint8
 }
+
+// Flags of OpDefineAccessor and OpDefineAccessorElem: AccessorSetter defines
+// the setter half rather than the getter, and AccessorClass marks a class
+// member, which is not enumerable, where an object literal's accessor is.
+const (
+	AccessorSetter uint8 = 1 << 0
+	AccessorClass  uint8 = 1 << 1
+)

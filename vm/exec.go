@@ -1644,7 +1644,11 @@ func (v *Vm) execObjOp(f *Frame, op Op) (Exit, Value, execStatus) {
 	case OpDelProp:
 		objVal := v.pop()
 		if objVal.Kind == KindObj {
-			v.push(BoolValue(v.deleteObjProp(objVal.Obj, Atom(op.A))))
+			r := v.deleteObjProp(objVal.Obj, Atom(op.A))
+			if r.IsErr {
+				return Exit{}, r.Err, execThrow
+			}
+			v.push(r.Value)
 		} else {
 			v.push(BoolValue(true))
 		}
@@ -1666,19 +1670,15 @@ func (v *Vm) execObjOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		key := v.pop()
 		objVal := v.pop()
 		if objVal.Kind == KindObj {
-			obj := v.Heap.Get(objVal.Obj)
-			if obj.Kind == ObjArray && key.Kind == KindNum {
-				if idx, ok := FastIndex(key.Num); ok && idx < len(obj.Items) {
-					obj.Items[idx] = UndefValue()
-					v.push(BoolValue(true))
-					return Exit{}, UndefValue(), execContinue
-				}
-			}
 			ks, errVal := v.toStringText(key)
 			if errVal != nil {
 				return Exit{}, *errVal, execThrow
 			}
-			v.push(BoolValue(v.deleteObjProp(objVal.Obj, v.Atoms.Intern(ks))))
+			r := v.deleteObjProp(objVal.Obj, v.Atoms.Intern(ks))
+			if r.IsErr {
+				return Exit{}, r.Err, execThrow
+			}
+			v.push(r.Value)
 		} else {
 			v.push(BoolValue(true))
 		}

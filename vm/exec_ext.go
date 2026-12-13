@@ -57,17 +57,9 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 	case OpObjectSpread:
 		src := v.pop()
 		dst := v.top()
-		if dst.Kind == KindObj && src.Kind == KindObj {
-			sObj := v.Heap.Get(src.Obj)
-			for _, p := range sObj.Props.List {
-				if p.Flags&PropDefault != 0 {
-					v.defineOwn(dst.Obj, p.Key, p.Value, PropDefault)
-				}
-			}
-			for i, el := range sObj.Items {
-				if el.Kind != KindUninit {
-					v.defineOwn(dst.Obj, v.Atoms.Intern(strconv.Itoa(i)), el, PropDefault)
-				}
+		if dst.Kind == KindObj {
+			if errVal, isErr := v.copyEnumerable(dst.Obj, src, nil); isErr {
+				return Exit{}, errVal, execThrow
 			}
 		}
 	case OpCallSpread, OpNewSpread:
@@ -102,26 +94,22 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		src := v.pop()
 		var keys []Value
 		if src.Kind == KindObj {
+			// Every own key shadows the same key further up the chain, enumerable or not.
 			visited := make(map[Atom]bool)
-			cur := src.Obj
-			for cur != NoID {
-				obj := v.Heap.Get(cur)
-				for i, el := range obj.Items {
-					if el.Kind != KindUninit {
-						a := v.Atoms.Intern(strconv.Itoa(i))
-						if !visited[a] {
-							visited[a] = true
-							keys = append(keys, v.StrVal(strconv.Itoa(i)))
-						}
+			for cur := src.Obj; cur != NoID; cur = v.Heap.Get(cur).Proto {
+				for _, k := range v.OwnPropertyKeys(cur) {
+					if visited[k] || v.IsSymbolKey(k) {
+						continue
+					}
+					visited[k] = true
+					if s, ok := v.OwnSlot(cur, k); ok && s.Enumerable {
+						keys = append(keys, v.StrVal(v.Atoms.Text(k)))
 					}
 				}
-				for _, p := range obj.Props.List {
-					if p.Flags&PropDefault != 0 && !visited[p.Key] {
-						visited[p.Key] = true
-						keys = append(keys, v.StrVal(v.Atoms.Text(p.Key)))
-					}
-				}
-				cur = obj.Proto
+			}
+		} else if src.Kind == KindStr {
+			for i := range UnitLen(v.Atoms.Get(src.Str)) {
+				keys = append(keys, v.StrVal(strconv.Itoa(i)))
 			}
 		}
 		v.push(v.newSliceIter(keys))
@@ -204,12 +192,8 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 			}
 		}
 		out := v.NewObject()
-		if src.Kind == KindObj {
-			for _, p := range v.Heap.Get(src.Obj).Props.List {
-				if p.Flags&PropDefault != 0 && !excl[v.Atoms.Text(p.Key)] {
-					v.defineOwn(out, p.Key, p.Value, PropDefault)
-				}
-			}
+		if errVal, isErr := v.copyEnumerable(out, src, excl); isErr {
+			return Exit{}, errVal, execThrow
 		}
 		v.push(ObjValue(out))
 
@@ -308,24 +292,18 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		fn := v.pop()
 		obj := v.top()
 		if obj.Kind == KindObj {
-			if op.Flags == 0 {
-				v.DefineGetter(obj.Obj, Atom(op.A), fn)
-			} else {
-				v.defineSetter(obj.Obj, Atom(op.A), fn)
-			}
+			v.defineAccessorHalf(obj.Obj, Atom(op.A), fn, op.Flags)
 		}
 	case OpDefineAccessorElem:
 		fn := v.pop()
 		key := v.pop()
 		obj := v.top()
 		if obj.Kind == KindObj {
-			ks, _ := v.toStringText(key)
-			atom := v.Atoms.Intern(ks)
-			if op.Flags == 0 {
-				v.DefineGetter(obj.Obj, atom, fn)
-			} else {
-				v.defineSetter(obj.Obj, atom, fn)
+			ks, errVal := v.toStringText(key)
+			if errVal != nil {
+				return Exit{}, *errVal, execThrow
 			}
+			v.defineAccessorHalf(obj.Obj, v.Atoms.Intern(ks), fn, op.Flags)
 		}
 	case OpDefineClassField, OpWriteKey:
 		val := v.pop()
@@ -670,17 +648,34 @@ func (v *Vm) newSliceIter(items []Value) Value {
 	return ObjValue(id)
 }
 
-func (v *Vm) defineSetter(id Id, key Atom, fn Value) {
+// defineAccessorHalf defines one half of accessor key on object id, as an
+// object literal's or class body's get and set do: an existing accessor keeps
+// its other half, and any other property is replaced. flags holds
+// AccessorSetter and AccessorClass.
+func (v *Vm) defineAccessorHalf(id Id, key Atom, fn Value, flags uint8) {
 	obj := v.Heap.Get(id)
-	setter := fn
-	if p, ok := obj.Props.Get(key); ok {
-		p.Setter = &setter
-		return
+	attrs := PropDefault &^ PropWritable
+	if flags&AccessorClass != 0 {
+		attrs = PropConfigurable
 	}
-	obj.Props.Set(key, UndefValue(), PropDefault)
-	if p, ok := obj.Props.Get(key); ok {
-		p.Setter = &setter
+	p := Prop{Key: key, Value: UndefValue(), Flags: attrs}
+	if old, ok := obj.Props.Get(key); ok && old.IsAccessor() {
+		p.Getter, p.Setter = old.Getter, old.Setter
 	}
+	f := fn
+	if flags&AccessorSetter != 0 {
+		p.Setter = &f
+	} else {
+		p.Getter = &f
+	}
+	if old, ok := obj.Props.Get(key); ok {
+		*old = p
+	} else {
+		obj.Props.PushNew(key, p.Value, attrs)
+		np, _ := obj.Props.Get(key)
+		*np = p
+	}
+	v.reshape(obj)
 }
 
 func (v *Vm) errToValue(err error) Value {
@@ -783,4 +778,32 @@ func (v *Vm) NewNativeFunc(name string, fn func(*Vm, Value, []Value) Res) Value 
 		},
 	}
 	return ObjValue(v.Alloc(obj))
+}
+
+// copyEnumerable copies the own enumerable string-keyed properties of src onto
+// dst as new data properties, as object spread and object rest do: getters run
+// in key order, a string spreads its UTF-16 units, and keys in excl are
+// skipped. Null, undefined and other primitives copy nothing.
+func (v *Vm) copyEnumerable(dst Id, src Value, excl map[string]bool) (Value, bool) {
+	switch src.Kind {
+	case KindObj:
+		for _, k := range v.OwnKeys(src.Obj) {
+			if excl[v.Atoms.Text(k)] {
+				continue
+			}
+			r := v.getProp(src.Obj, k, src)
+			if r.IsErr {
+				return r.Err, true
+			}
+			v.defineOwn(dst, k, r.Value, PropDefault)
+		}
+	case KindStr:
+		for i, u := range UnitsOf(v.Atoms.Get(src.Str)) {
+			key := strconv.Itoa(i)
+			if !excl[key] {
+				v.defineOwn(dst, v.Atoms.Intern(key), v.CharStr(u), PropDefault)
+			}
+		}
+	}
+	return UndefValue(), false
 }

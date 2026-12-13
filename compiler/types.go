@@ -733,6 +733,14 @@ type Op struct {
 	Flags uint8
 }
 
+// Flags of OpDefineAccessor and OpDefineAccessorElem: AccessorSetter defines
+// the setter half rather than the getter, and AccessorClass marks a class
+// member, which is not enumerable, where an object literal's accessor is.
+const (
+	AccessorSetter uint8 = 1 << 0
+	AccessorClass  uint8 = 1 << 1
+)
+
 // Ic stores inline-cache slot indices allocated for a prototype.
 type Ic struct {
 	// Slots holds one cache entry per property-access instruction, indexed by the slot number assigned in the code.

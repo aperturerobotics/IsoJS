@@ -328,6 +328,8 @@ func (v *Vm) setupRealm() {
 	r.BigIntProto = NoID
 	r.BufferProto = NoID
 	r.IterHelperProto = NoID
+	r.MathObj = NoID
+	r.JSONObj = NoID
 }
 
 // ---------- loading ----------
@@ -964,10 +966,10 @@ func (v *Vm) getProp(id Id, key Atom, receiver Value) Res {
 			}
 		}
 		if p, ok := obj.Props.Get(key); ok {
-			if p.Getter != nil {
-				return v.Call(*p.Getter, receiver, nil)
-			}
-			if p.Setter != nil {
+			if p.IsAccessor() {
+				if g, ok := callableHalf(p.Getter); ok {
+					return v.Call(g, receiver, nil)
+				}
 				return Ok(UndefValue())
 			}
 			return Ok(p.Value)
@@ -986,16 +988,39 @@ func (v *Vm) getObjProp(id Id, key Atom) Value {
 	return r.Value
 }
 
-// setProp writes key on object id: an own data property, an inherited setter, or a new own property.
+// setProp writes key on object id as an assignment does, under
+// psychoscript's rules (ops.rs set_obj_computed): a frozen object refuses
+// every write, a read-only own property refuses its write, an accessor
+// without a setter refuses the write wherever on the chain it is found, an
+// inherited read-only data property is shadowed, and a non-extensible object
+// refuses a new property. Each refusal is a TypeError.
 func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 	obj := v.Heap.Get(id)
+	flags := obj.Flags
 
 	// Arrays keep their elements and length out of the property table.
 	if obj.Kind == ObjArray {
 		if key == v.Names.Length {
+			if flags&FlagFrozen != 0 {
+				return ErrRes(v.readOnlyError(key))
+			}
 			return v.setArrayLength(id, val)
 		}
 		if idx, ok := arrayIndex(v.Atoms.Text(key)); ok && idx < MaxArrayItems {
+			if flags&FlagFrozen != 0 {
+				return ErrRes(v.readOnlyError(key))
+			}
+			if idx < len(obj.Items) && obj.Items[idx].Kind != KindUninit {
+				obj.Items[idx] = val
+				return Ok(val)
+			}
+			// A hole or a new element looks at the prototypes first, which may hold a setter.
+			if r, ok := v.inheritedAccessorWrite(obj.Proto, id, key, val); ok {
+				return r
+			}
+			if flags&FlagNonExtensible != 0 {
+				return ErrRes(v.notExtensibleError(key))
+			}
 			for len(obj.Items) < idx {
 				obj.Items = append(obj.Items, UndefValue())
 			}
@@ -1010,43 +1035,58 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 
 	// An own property: call its setter or overwrite a writable value.
 	if p, ok := obj.Props.Get(key); ok {
-		if p.Getter != nil || p.Setter != nil {
-			if p.Setter != nil {
-				if r := v.Call(*p.Setter, ObjValue(id), []Value{val}); r.IsErr {
-					return r
-				}
-			}
-			return Ok(val)
+		if p.IsAccessor() {
+			return v.accessorWrite(p, id, key, val)
 		}
-		if p.Flags&PropWritable != 0 {
-			p.Value = val
+		if flags&FlagFrozen != 0 || p.Flags&PropWritable == 0 {
+			return ErrRes(v.readOnlyError(key))
 		}
+		p.Value = val
 		return Ok(val)
 	}
 
-	// An inherited accessor or read-only property governs the write.
-	for cur := obj.Proto; cur != NoID && int(cur) < v.Heap.Len(); cur = v.Heap.Get(cur).Proto {
-		p, ok := v.Heap.Get(cur).Props.Get(key)
-		if !ok {
-			continue
-		}
-		if p.Setter != nil {
-			setter := *p.Setter
-			if r := v.Call(setter, ObjValue(id), []Value{val}); r.IsErr {
-				return r
-			}
-			return Ok(val)
-		}
-		if p.Getter != nil || p.Flags&PropWritable == 0 {
-			return Ok(val)
-		}
-		break
+	// An inherited accessor governs the write; an inherited data property is shadowed.
+	if r, ok := v.inheritedAccessorWrite(obj.Proto, id, key, val); ok {
+		return r
+	}
+	if flags&FlagNonExtensible != 0 {
+		return ErrRes(v.notExtensibleError(key))
 	}
 
 	// Add a new own property and change the object's shape.
 	obj = v.Heap.Get(id)
 	obj.Props.PushNew(key, val, PropDefault)
 	v.reshape(obj)
+	return Ok(val)
+}
+
+// inheritedAccessorWrite runs a write of key on object id through the first
+// property named key on the chain from proto, when that property is an
+// accessor. It reports false when the chain holds no such accessor.
+func (v *Vm) inheritedAccessorWrite(proto, id Id, key Atom, val Value) (Res, bool) {
+	for cur := proto; cur != NoID && int(cur) < v.Heap.Len(); cur = v.Heap.Get(cur).Proto {
+		p, ok := v.Heap.Get(cur).Props.Get(key)
+		if !ok {
+			continue
+		}
+		if !p.IsAccessor() {
+			return Res{}, false
+		}
+		return v.accessorWrite(p, id, key, val), true
+	}
+	return Res{}, false
+}
+
+// accessorWrite calls accessor p's setter with receiver id, or refuses the
+// write when p has only a getter.
+func (v *Vm) accessorWrite(p *Prop, id Id, key Atom, val Value) Res {
+	setter, ok := callableHalf(p.Setter)
+	if !ok {
+		return ErrRes(v.onlyGetterError(ObjValue(id), key))
+	}
+	if r := v.Call(setter, ObjValue(id), []Value{val}); r.IsErr {
+		return r
+	}
 	return Ok(val)
 }
 
@@ -1079,15 +1119,37 @@ func (v *Vm) setArrayLength(id Id, val Value) Res {
 	return Ok(val)
 }
 
-// deleteObjProp deletes own property key of object id, returning whether deletion succeeded.
-func (v *Vm) deleteObjProp(id Id, key Atom) bool {
+// deleteObjProp deletes own property key of object id, as psychoscript's
+// delete does: a missing key deletes fine, and a property that cannot be
+// deleted (non-configurable, on a sealed or frozen object, or an array's
+// length) throws a TypeError.
+func (v *Vm) deleteObjProp(id Id, key Atom) Res {
 	obj := v.Heap.Get(id)
-	if _, ok := obj.Props.Get(key); !ok {
-		return true
+	fixed := obj.Flags&(FlagFrozen|FlagSealed) != 0
+	if obj.Kind == ObjArray {
+		if key == v.Names.Length {
+			return ErrRes(v.cannotDeleteError(key))
+		}
+		if idx, ok := arrayIndex(v.Atoms.Text(key)); ok && idx < len(obj.Items) {
+			if fixed {
+				return ErrRes(v.cannotDeleteError(key))
+			}
+			obj.Items[idx] = UndefValue()
+			return Ok(BoolValue(true))
+		}
 	}
-	if !obj.Props.Delete(key) {
-		return false
+	p, ok := obj.Props.Get(key)
+	if !ok {
+		return Ok(BoolValue(true))
+	}
+	if fixed || p.Flags&PropConfigurable == 0 || !obj.Props.Delete(key) {
+		return ErrRes(v.cannotDeleteError(key))
 	}
 	v.reshape(obj)
-	return true
+	return Ok(BoolValue(true))
+}
+
+// cannotDeleteError is the TypeError for deleting a property that cannot be deleted.
+func (v *Vm) cannotDeleteError(key Atom) Value {
+	return v.TypeError(fmt.Sprintf("Cannot delete property '%s'.", v.Atoms.Text(key)))
 }

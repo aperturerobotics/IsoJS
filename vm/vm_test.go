@@ -90,7 +90,7 @@ func TestPropertyShapeInvalidation(t *testing.T) {
 	if shape == 0 || v.getObjProp(id, k).Num != 1 {
 		t.Fatal("adding a property must set a shape and be readable")
 	}
-	if !v.deleteObjProp(id, k) || v.Heap.Get(id).Shape == shape {
+	if r := v.deleteObjProp(id, k); r.IsErr || v.Heap.Get(id).Shape == shape {
 		t.Fatal("deleting a property must change the shape")
 	}
 }

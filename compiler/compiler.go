@@ -2999,9 +2999,9 @@ func (c *bytecodeCompiler) compileClass(name string, super Expr, members []Class
 			if m.Computed {
 				c.emit(Op{Code: OpDefineElem})
 			} else if m.Kind == ClassGetter {
-				c.emit(Op{Code: OpDefineAccessor, A: uint32(c.atom(m.KeyName)), Flags: 0})
+				c.emit(Op{Code: OpDefineAccessor, A: uint32(c.atom(m.KeyName)), Flags: AccessorClass})
 			} else if m.Kind == ClassSetter {
-				c.emit(Op{Code: OpDefineAccessor, A: uint32(c.atom(m.KeyName)), Flags: 1})
+				c.emit(Op{Code: OpDefineAccessor, A: uint32(c.atom(m.KeyName)), Flags: AccessorSetter | AccessorClass})
 			} else {
 				c.emit(Op{Code: OpDefineMethod, A: uint32(c.atom(m.KeyName))})
 			}

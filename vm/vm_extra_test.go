@@ -183,11 +183,12 @@ func TestVmPropertiesArraysAndAccessors(t *testing.T) {
 		t.Fatal("inherited setter failed")
 	}
 
-	// Non-writable inherited property blocks shadowing; writable allows shadowing.
+	// Psychoscript shadows an inherited data property even when it is not
+	// writable, unlike the specification; the prototype keeps its value.
 	kRO := v.Atoms.Intern("ro")
 	v.Heap.Get(proto).Props.PushNew(kRO, NumValue(5), 0)
-	if r := v.setProp(child, kRO, NumValue(6)); r.IsErr || v.getObjProp(child, kRO).Num != 5 {
-		t.Fatal("inherited read-only must not be overwritten")
+	if r := v.setProp(child, kRO, NumValue(6)); r.IsErr || v.getObjProp(child, kRO).Num != 6 || v.getObjProp(proto, kRO).Num != 5 {
+		t.Fatal("inherited read-only must be shadowed")
 	}
 	kW := v.Atoms.Intern("w")
 	v.Define(proto, kW, NumValue(1))
@@ -196,10 +197,10 @@ func TestVmPropertiesArraysAndAccessors(t *testing.T) {
 	}
 
 	// deleteObjProp on missing vs non-configurable keys, and shape wrap-around.
-	if !v.deleteObjProp(child, v.Atoms.Intern("doesNotExist")) {
+	if r := v.deleteObjProp(child, v.Atoms.Intern("doesNotExist")); r.IsErr || !r.Value.Bool {
 		t.Fatal("deleting missing property must return true")
 	}
-	if v.deleteObjProp(proto, kRO) {
+	if !v.deleteObjProp(proto, kRO).IsErr {
 		t.Fatal("deleting non-configurable property must return false")
 	}
 	v.Heap.Shape = math.MaxUint32

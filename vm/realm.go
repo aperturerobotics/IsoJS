@@ -46,4 +46,8 @@ type Realm struct {
 	// IterHelperProto is %IteratorHelperPrototype%, or NoID until the iterator
 	// helpers are set up.
 	IterHelperProto Id
+	// MathObj and JSONObj are the Math and JSON namespaces, or NoID until
+	// installed; Object.prototype.toString tags them and their heirs.
+	MathObj Id
+	JSONObj Id
 }
