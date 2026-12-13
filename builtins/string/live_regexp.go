@@ -18,6 +18,10 @@ type liveRegExp struct {
 // JSTag returns "RegExp" for Object.prototype.toString.
 func (*liveRegExp) JSTag() string { return "RegExp" }
 
+// JSInspect is the console form /source/flags, as psychoscript's
+// regexp::inspect.
+func (r *liveRegExp) JSInspect(*jsvm.Vm) string { return "/" + r.source + "/" + r.flags }
+
 // JSClone is structuredClone's copy: the same pattern and flags with
 // lastIndex 0, as psychoscript's clone_regexp makes it.
 func (r *liveRegExp) JSClone(v *jsvm.Vm) jsvm.Value {

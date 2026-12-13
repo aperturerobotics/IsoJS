@@ -1,0 +1,31 @@
+function main2() {
+const L = (i, f) => { try { f(); } catch (e) { console.log("!", i, e.name, e.message); } };
+L(0, () => console.log(JSON, Math, Symbol, Promise));
+L(1, () => console.log(Buffer.from("hi"), Buffer.alloc(60), Buffer.alloc(0), new Uint8Array(0)));
+L(2, () => console.log(["a\u0001\t", "\ud800", "x y"], "\ud800top", [-0, 0.1, 1e-7, -Infinity]));
+L(3, () => { const e = new Error("m"); e.name = "Custom"; const f = new Error(""); const g = new RangeError(); g.message = 5; console.log(e, f, g, [e]); });
+L(4, () => { const e = new Error("m"); e.name = ""; console.log(e, { e }); });
+L(5, () => { class P { get v() { return 1; } } const p = new P(); p.own = 2; console.log(p, [p], { p }); });
+L(6, () => { const o = { [Symbol.iterator]: 1, 2: "two", 1: "one", z: 0 }; Object.defineProperty(o, "hid", { value: 1 }); console.log(o); });
+L(7, () => { const a = [1, , 3]; a.extra = 1; console.log(a, new Array(3), [[[]]], [{}, []]); });
+L(8, () => console.log(new Map([[{ a: 1 }, [1]], ["k", new Set([new Map()])]]), new Set()));
+L(9, () => console.log(Object.create(null), Object.create({ inh: 1 }), (function () { return arguments; })()));
+L(10, () => { const f = function named() {}; f.prop = 1; class Q extends RangeError {} console.log(f, Q, new Q("q"), async () => 1, function* g() {}); });
+L(11, () => console.log(new Date(NaN), new Date(8.64e15), /x/, new RegExp("a/b", "g"), [/q/y]));
+L(12, () => console.log(new TextEncoder(), new TextDecoder(), new URL("http://h/p#f"), [new URL("http://x")], { u: new URLSearchParams("a=b") }));
+L(13, () => { console.group("a b"); console.log("c\rd"); console.warn("w\ne"); console.groupEnd(); console.groupEnd(); console.log("after"); });
+L(14, () => { console.count(1); console.count("1"); console.count(undefined); console.count(null); console.count({}); console.countReset(1); console.count("1"); });
+L(15, () => { console.table([[1, 2], { 0: "a", x: 1 }]); console.table({ a: [1, 2], b: { c: 3 } }, ["c", "0"]); console.table([undefined, null, "s"]); console.table("str"); console.table(null); });
+L(16, () => { console.table([{ get g() { return 1; } }]); console.table(new Map([[1, 2]])); console.table([new Map([[1, 2]])]); console.table(Promise.resolve()); });
+L(17, () => { console.table([{ b: 1, 2: 1, a: 1, 1: 1 }], [1, "b", 1]); console.table([1, 2], []); });
+L(18, () => { console.log(); console.info(); console.warn(); console.dir(1, 2); console.assert(); console.assert(1); console.trace(undefined); });
+L(19, () => console.log(Object.keys(console).length, console.log.length, console.table.length, console.log.name, typeof console.timeLog));
+L(20, () => console.log({ a: undefined, b: null, c: [undefined] }, [null], { "": 1, "\"": 2 }));
+L(21, () => { const big = 2n ** 70n; console.log(big, -big, [big], new BigUint64Array([2n ** 63n])); });
+L(22, () => { const s = Symbol.toPrimitive; console.log(s, [s, Symbol.asyncIterator], { s }); });
+L(23, () => { const o = {}; Object.defineProperty(o, "x", { get() { return 1; }, enumerable: true }); Object.defineProperty(o, "y", { set(v) {}, enumerable: true }); console.log(o); });
+L(24, () => console.log(new Float32Array([0.1]), new Int8Array([-1]), new Uint8ClampedArray([300]), new Float16Array([1.5]), new Uint8Array([1, 2]).subarray(1)));
+L(25, () => console.log([function () {}, class {}, Math.max, Symbol.iterator]));
+}
+main2();
+return 1;

@@ -211,12 +211,13 @@ func setupEncoding(m *vm.VM) {
 
 	// Register TextEncoder and TextDecoder constructors and methods.
 	encProto := m.Alloc(vm.Obj{Proto: m.Realm.ObjectProto, Kind: vm.ObjPlain})
-	m.Method(encProto, "encode", 1, textEncoderEncode)
+	m.Method(encProto, "encode", 0, textEncoderEncode)
 	m.Method(encProto, "encodeInto", 2, textEncoderEncodeInto)
+	m.DefineHidden(encProto, m.Atoms.Intern("encoding"), m.StaticStr("utf-8"))
 	m.Ctor("TextEncoder", 0, textEncoderCtor(encProto), encProto, vm.Undef())
 
 	decProto := m.Realm.DecoderProto
-	m.Method(decProto, "decode", 1, textDecoderDecode)
+	m.Method(decProto, "decode", 0, textDecoderDecode)
 	m.Ctor("TextDecoder", 0, textDecoderCtor, decProto, vm.Undef())
 }
 
@@ -256,13 +257,11 @@ func btoaFn(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 
 func textEncoderCtor(proto vm.ID) vm.HostFn {
 	return func(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
-		// Require 'new' and attach standard utf-8 encoding property.
+		// Require 'new'; encoding lives on the prototype.
 		if this.Kind != vm.KindUninit {
 			return vm.Undef(), m.ThrowTypeError("Constructor TextEncoder requires 'new'.")
 		}
-		id := m.Alloc(vm.Obj{Proto: proto, Kind: vm.ObjPlain})
-		m.Define(id, m.Atoms.Intern("encoding"), m.StaticStr("utf-8"))
-		return vm.ObjVal(id), nil
+		return vm.ObjVal(m.Alloc(vm.Obj{Proto: proto, Kind: vm.ObjPlain})), nil
 	}
 }
 

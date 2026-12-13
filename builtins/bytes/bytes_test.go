@@ -214,10 +214,10 @@ func TestDataViewConstructor(t *testing.T) {
 	if _, ok := m.OwnSlot(part.Obj, m.Atoms.Intern("0")); ok {
 		t.Fatal("DataView has no indexed elements")
 	}
-	if got := Inspect(m, part.Obj); got != "DataView(4)" {
+	if got := Inspect(m, part.Obj); got != "DataView { byteLength: 4, byteOffset: 2 }" {
 		t.Fatalf("Inspect = %q", got)
 	}
-	if got := Inspect(m, ab.Obj); got != "ArrayBuffer(8)" {
+	if got := Inspect(m, ab.Obj); got != "ArrayBuffer { byteLength: 8 }" {
 		t.Fatalf("Inspect(ArrayBuffer) = %q", got)
 	}
 
@@ -305,7 +305,7 @@ func TestTypedArrayElementKinds(t *testing.T) {
 			t.Errorf("%s(%v) = %q, want %q", c.ctor, c.in, got, c.want)
 		}
 		b := BytesRef(m, v.Obj)
-		if got := Inspect(m, v.Obj); got != c.ctor+"(3) [ "+JoinNums(m, b, ", ")+" ]" {
+		if got := Inspect(m, v.Obj); got != c.ctor+"(3) ["+JoinNums(m, b, ",")+"]" {
 			t.Errorf("Inspect = %q", got)
 		}
 		// Round-trip through the raw element encoder.

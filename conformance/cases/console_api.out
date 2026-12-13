@@ -1,0 +1,63 @@
+{} {} [opaque reference] [opaque reference]
+<Buffer 68 69> <Buffer 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ... 10 more bytes> <Buffer> Uint8Array(0) []
+["a\u0001\t","\ud800","x y"] �top [0,0.1,1e-7,-Infinity]
+Custom: m Error RangeError: 5 [Custom: m]
+m {"e":m}
+P {"own":2} [P {"own":2}] {"p":P {"own":2}}
+{"1":"one","2":"two","z":0}
+[1,,3] [,,] [[[]]] [{},[]]
+Map(2) [[{"a":1},[1]],["k",Set(1) [Map(0) []]]] Set(0) []
+{} {} {}
+[opaque reference] [class Q extends RangeError] RangeError: q [opaque reference] [opaque reference]
+Invalid Date +275760-09-13T00:00:00.000Z /x/ /a\/b/g [/q/y]
+{} [opaque reference] http://h/p#f [http://x/] {"u":a=b}
+a b
+  c  d
+[warn]   w
+  e
+after
+1: 1
+1: 2
+default: 1
+null: 1
+[object Object]: 1
+1: 1
+(index)	Value	0	x
+0	[1,2]		
+1		a	1
+(index)	c	0
+a		
+b	3	
+(index)	Value
+0	
+1	null
+2	s
+(index)	Value
+0	str
+(index)	Value
+0	null
+(index)	g
+0	[Getter]
+(index)
+(index)
+0
+[Promise (await it to get its value)]
+(index)	1	b	1
+0	1	1	1
+(index)
+0
+1
+
+
+[warn] 
+1
+[error] Assertion failed
+[error] Trace: undefined
+0 0 0 log function
+{"a":undefined,"b":null,"c":[undefined]} [null] {"":1,"\"":2}
+1180591620717411303424n -1180591620717411303424n [1180591620717411303424n] BigUint64Array(1) [9223372036854775808n]
+Symbol(Symbol.toPrimitive) [Symbol(Symbol.toPrimitive),Symbol(Symbol.asyncIterator)] {"s":Symbol(Symbol.toPrimitive)}
+{"x":[Getter],"y":[Setter]}
+Float32Array(1) [0.10000000149011612] Int8Array(1) [-1] Uint8ClampedArray(1) [255] Float16Array(1) [1.5] Uint8Array(1) [2]
+[[opaque reference],[class (anonymous)],[opaque reference],Symbol(Symbol.iterator)]
+=> 1

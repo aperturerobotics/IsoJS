@@ -494,11 +494,22 @@ func (b Bytes) Nums(m *vm.VM) []float64 {
 
 // Big returns the 64-bit integer element at index i.
 func (b Bytes) Big(m *vm.VM, i int) (int64, bool) {
+	// A BigUint64Array element is these bits read unsigned; see BigText.
 	if i < 0 || i >= b.Len {
 		return 0, false
 	}
 	d := b.Data(m)
 	return b.Elem.ReadBig(d[i*8:]), true
+}
+
+// BigText is the decimal text of BigInt element i, read unsigned for a
+// BigUint64Array.
+func (b Bytes) BigText(m *vm.VM, i int) string {
+	n, _ := b.Big(m, i)
+	if b.Elem == ElemBigU64 {
+		return strconv.FormatUint(uint64(n), 10)
+	}
+	return strconv.FormatInt(n, 10)
 }
 
 // Value returns the VM Value at element index i.
@@ -711,8 +722,7 @@ func JoinNums(m *vm.VM, b Bytes, sep string) string {
 			sb.WriteString(sep)
 		}
 		if b.Elem.IsBig() {
-			n, _ := b.Big(m, i)
-			sb.WriteString(strconv.FormatInt(n, 10))
+			sb.WriteString(b.BigText(m, i))
 		} else {
 			sb.WriteString(vm.FormatNumber(b.Num(m, i)))
 		}
@@ -720,16 +730,41 @@ func JoinNums(m *vm.VM, b Bytes, sep string) string {
 	return sb.String()
 }
 
-// Inspect formats a human-readable summary of bytes object id.
+// Inspect is bytes object id as console shows it, as psychoscript's
+// bytes::inspect: an ArrayBuffer or DataView by its byte range, a Buffer as
+// hex pairs (50 at most), and any other typed array as Name(n) [a,b].
 func Inspect(m *vm.VM, id vm.ID) string {
+	// Storage objects show their size only.
 	b := BytesRef(m, id)
-	if b.Elem == ElemArrayBuffer {
-		return fmt.Sprintf("ArrayBuffer(%d)", b.ByteLen())
+	switch b.Elem {
+	case ElemArrayBuffer:
+		return fmt.Sprintf("ArrayBuffer { byteLength: %d }", b.ByteLen())
+	case ElemDataView:
+		return fmt.Sprintf("DataView { byteLength: %d, byteOffset: %d }", b.ByteLen(), b.Start)
 	}
-	if b.Elem == ElemDataView {
-		return fmt.Sprintf("DataView(%d)", b.ByteLen())
+	if b.Elem.IsBig() {
+		parts := make([]string, b.Len)
+		for i := range parts {
+			parts[i] = b.BigText(m, i) + "n"
+		}
+		return fmt.Sprintf("%s(%d) [%s]", b.Elem.Name(), b.Len, strings.Join(parts, ","))
 	}
-	return fmt.Sprintf("%s(%d) [ %s ]", b.Elem.Name(), b.Len, JoinNums(m, b, ", "))
+	if b.Elem != ElemU8 || !b.Buffer {
+		return fmt.Sprintf("%s(%d) [%s]", b.Elem.Name(), b.Len, JoinNums(m, b, ","))
+	}
+
+	// A Buffer shows its first 50 bytes in hex.
+	data := b.ToVec(m)
+	var sb strings.Builder
+	sb.WriteString("<Buffer")
+	for _, x := range data[:min(50, len(data))] {
+		fmt.Fprintf(&sb, " %02x", x)
+	}
+	if len(data) > 50 {
+		fmt.Fprintf(&sb, " ... %d more bytes", len(data)-50)
+	}
+	sb.WriteByte('>')
+	return sb.String()
 }
 
 // JSONValue converts a typed array into a plain object mapping index strings to element values.

@@ -13,6 +13,7 @@ import (
 	"github.com/aperturerobotics/isojs/builtins/buffer"
 	"github.com/aperturerobotics/isojs/builtins/bytes"
 	"github.com/aperturerobotics/isojs/builtins/collections"
+	"github.com/aperturerobotics/isojs/builtins/console"
 	"github.com/aperturerobotics/isojs/builtins/date"
 	"github.com/aperturerobotics/isojs/builtins/iterator"
 	"github.com/aperturerobotics/isojs/builtins/json"
@@ -72,31 +73,15 @@ func InstallBuiltinsWithConfig(v *vm.Vm, cfg BuiltinsConfig) {
 	iterator.SetupHelpers(v)
 	web.Setup(v)
 
-	// console.{log,info,warn,error}
-	consoleID := v.NewObject()
-	logFn := func(dst io.Writer, prefix string) vm.Value {
-		return v.NewNativeFunc("log", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-			parts := make([]string, len(args))
-			for i, a := range args {
-				if a.Kind == vm.KindStr {
-					parts[i] = vmInst.Text(a.Str)
-				} else {
-					parts[i] = FormatValue(vmInst, a)
-				}
-			}
-			if prefix != "" {
-				fmt.Fprintf(dst, "%s %s\n", prefix, strings.Join(parts, " "))
-			} else {
-				fmt.Fprintln(dst, strings.Join(parts, " "))
-			}
-			return vm.Ok(vm.UndefValue())
-		})
-	}
-	v.Define(consoleID, v.Atoms.Intern("log"), logFn(stdout, ""))
-	v.Define(consoleID, v.Atoms.Intern("info"), logFn(stdout, ""))
-	v.Define(consoleID, v.Atoms.Intern("warn"), logFn(stderr, ""))
-	v.Define(consoleID, v.Atoms.Intern("error"), logFn(stderr, ""))
-	setGlobal("console", vm.ObjValue(consoleID))
+	// console writes each line whole, its level prefix kept; warn and error
+	// lines go to stderr.
+	console.Setup(v, func(prefix, line string) {
+		dst := stdout
+		if prefix == "[warn] " || prefix == "[error] " {
+			dst = stderr
+		}
+		fmt.Fprintln(dst, line)
+	})
 
 	// Math, Number, Number.prototype, parseInt, parseFloat, isNaN, isFinite
 	mathnum.Install(v)
