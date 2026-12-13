@@ -323,3 +323,31 @@ func UnitLen(s string) int {
 	}
 	return n
 }
+
+// HostText converts VM text to the well-formed UTF-8 the host receives, as
+// psychoscript's host_data does: each marked lone surrogate becomes U+FFFD and
+// a doubled mark becomes the literal U+10FFFF it encodes.
+func HostText(s string) string {
+	// Copy a string without marks as is; otherwise replace each mark.
+	if !HasMark(s) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		i += size
+		if r == LoneSurrogateMark && i < len(s) {
+			next, nsize := utf8.DecodeRuneInString(s[i:])
+			switch {
+			case next == LoneSurrogateMark:
+				i += nsize
+			case next >= 0xE000 && next <= 0xE7FF:
+				i += nsize
+				r = utf8.RuneError
+			}
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}

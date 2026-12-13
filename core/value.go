@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 )
 
 // ValueKind identifies the runtime variant held by a HostValue.
@@ -266,6 +267,55 @@ func writeJSONString(buf *bytes.Buffer, s string) {
 	buf.WriteByte('"')
 }
 
+// jsonIntLimit bounds the integers written as integer text: psychoscript's
+// data_number makes an integral number below it an i64.
+const jsonIntLimit = 9.2e18
+
+// writeJSONNumber writes a finite number as psychoscript's host JSON does: an
+// integer below jsonIntLimit as integer text (-0 as 0), and any other number
+// as serde_json writes an f64. That is the shortest round-trip digits, plain
+// when the decimal point falls within 16 digits or within 5 leading zeros,
+// otherwise in exponent form with a signed exponent (1e+21, 1.5e-6).
+func writeJSONNumber(buf *bytes.Buffer, n float64) {
+	// Write an integer in the i64 range as integer text.
+	if n == math.Trunc(n) && math.Abs(n) < jsonIntLimit {
+		buf.WriteString(strconv.FormatInt(int64(n), 10))
+		return
+	}
+	if n < 0 {
+		buf.WriteByte('-')
+		n = -n
+	}
+
+	// Split the shortest digits and the decimal point position kk, so the
+	// value is 0.digits * 10^kk.
+	sci := strconv.FormatFloat(n, 'e', -1, 64)
+	mant, exp, _ := strings.Cut(sci, "e")
+	digits := strings.Replace(mant, ".", "", 1)
+	e, _ := strconv.Atoi(exp)
+	kk := e + 1
+	switch {
+	case kk > 0 && kk <= 16:
+		if len(digits) <= kk {
+			buf.WriteString(digits + strings.Repeat("0", kk-len(digits)) + ".0")
+			return
+		}
+		buf.WriteString(digits[:kk] + "." + digits[kk:])
+	case kk > -5 && kk <= 0:
+		buf.WriteString("0." + strings.Repeat("0", -kk) + digits)
+	default:
+		buf.WriteString(digits[:1])
+		if len(digits) > 1 {
+			buf.WriteString("." + digits[1:])
+		}
+		buf.WriteByte('e')
+		if e >= 0 {
+			buf.WriteByte('+')
+		}
+		buf.WriteString(strconv.Itoa(e))
+	}
+}
+
 func writeJSONValue(buf *bytes.Buffer, v HostValue) {
 	switch v.Kind {
 	case KindBool:
@@ -274,10 +324,8 @@ func writeJSONValue(buf *bytes.Buffer, v HostValue) {
 		switch {
 		case math.IsNaN(v.Number) || math.IsInf(v.Number, 0):
 			buf.WriteString("null")
-		case v.Number == 0:
-			buf.WriteByte('0') // normalizes -0
 		default:
-			buf.WriteString(strconv.FormatFloat(v.Number, 'f', -1, 64))
+			writeJSONNumber(buf, v.Number)
 		}
 	case KindString:
 		writeJSONString(buf, v.Str)

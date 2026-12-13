@@ -86,6 +86,14 @@ func (e *Engine) Execute(compiled core.Compiled, cfg core.ExecuteConfig) core.Ou
 		sess.SetGlobal(g.Name, hostToVM(sess.vm, g.Value))
 	}
 	val, err := sess.Eval(compiled.Source)
+	var result core.HostValue
+	if err == nil {
+		// Cross the result as JSON; a crossing failure is the run's.
+		result, err = CrossResult(sess.vm, val)
+		if re, ok := err.(*vm.RuntimeError); ok {
+			err = sess.extractJSError(re.Val)
+		}
+	}
 	if err != nil {
 		runtimeKind := "Error"
 		msg := err.Error()
@@ -110,7 +118,7 @@ func (e *Engine) Execute(compiled core.Compiled, cfg core.ExecuteConfig) core.Ou
 		}
 	}
 	return core.Outcome{
-		Data: core.Data{Value: vmToHost(sess.vm, val, 0)},
+		Data: core.Data{Value: result},
 	}
 }
 
@@ -310,9 +318,7 @@ func hostToVM(v *vm.Vm, hv core.HostValue) vm.Value {
 	}
 }
 
-// ToHost copies a VM value out to the host as the program result would cross.
-func ToHost(v *vm.Vm, val vm.Value) core.HostValue { return vmToHost(v, val, 0) }
-
+// vmToHost copies a VM value to the host as a host call argument.
 func vmToHost(v *vm.Vm, val vm.Value, depth int) core.HostValue {
 	if depth > 32 {
 		return core.Undefined()

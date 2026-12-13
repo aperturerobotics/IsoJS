@@ -101,6 +101,25 @@ func (e Elem) Name() string {
 	}
 }
 
+// BoundaryMessage is the InvalidDataValue message for a view of kind e met in
+// a value crossing to the host, ported from psychoscript's
+// bytes::boundary_message.
+func BoundaryMessage(e Elem) string {
+	switch e {
+	case ElemU8:
+		return "A Uint8Array cannot cross to the host; pass text instead, e.g. `new TextDecoder().decode(bytes)` or `bytes.toBase64()`."
+	case ElemDataView:
+		return "A DataView cannot cross to the host; pass text instead, e.g. `new TextDecoder().decode(bytes)` or `bytes.toBase64()`."
+	case ElemArrayBuffer:
+		return "An ArrayBuffer cannot cross to the host as data; pass a typed array of it to a host function, or its values, e.g. `Array.from(new Uint8Array(buffer))`."
+	}
+	article := "A"
+	if strings.HasPrefix(e.Name(), "I") {
+		article = "An"
+	}
+	return article + " " + e.Name() + " cannot cross to the host as data; pass it to a host function, or its values, e.g. `Array.from(values)`."
+}
+
 // Code returns the numeric wire code for e.
 func (e Elem) Code() uint8 {
 	return uint8(e)
@@ -729,11 +748,6 @@ func JoinNums(m *vm.VM, b Bytes, sep string) string {
 		}
 	}
 	return sb.String()
-}
-
-// BoundaryMessage returns the diagnostic message when a typed array crosses a host boundary.
-func BoundaryMessage(elem Elem) string {
-	return fmt.Sprintf("%s values cannot be serialized across this boundary", elem.Name())
 }
 
 // Inspect formats a human-readable summary of bytes object id.

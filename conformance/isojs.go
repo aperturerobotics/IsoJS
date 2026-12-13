@@ -2,6 +2,7 @@ package conformance
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"time"
 
@@ -49,7 +50,8 @@ func RunIsoJS(source string) string {
 		return format(&logs, "!! "+errorKind(err.Error()))
 	}
 
-	// Settle a top-level async program's promise to its value.
+	// Settle the entry's promise, which every program returns, to the
+	// program's result.
 	val := res.Value
 	if val.Kind == vm.KindObj {
 		if pd := v.Heap.Get(val.Obj).Promise; pd != nil {
@@ -64,11 +66,17 @@ func RunIsoJS(source string) string {
 		}
 	}
 
-	// Report a non-null result as JSON.
-	if val.Kind == vm.KindUndef || val.Kind == vm.KindNull || val.Kind == vm.KindUninit {
+	// Cross the result to the host as JSON, settling a thenable result first.
+	h, err := engine.CrossResult(v, val)
+	switch {
+	case errors.Is(err, engine.ErrResultPending):
+		return format(&logs, "!! pending")
+	case err != nil:
+		return format(&logs, "!! "+thrownKind(v, v.ErrorValue(err)))
+	case h.Kind == core.KindNull:
 		return format(&logs, "")
 	}
-	return format(&logs, "=> "+core.Data{Value: engine.ToHost(v, val)}.ToJSONString())
+	return format(&logs, "=> "+core.Data{Value: h}.ToJSONString())
 }
 
 // TimeIsoJS runs source n times on fresh VMs and gives each run's wall time.
@@ -87,6 +95,11 @@ func thrownKind(v *vm.Vm, thrown vm.Value) string {
 	// Read the thrown object's error name.
 	if thrown.Kind != vm.KindObj {
 		return "value"
+	}
+
+	// A failure of invalid data names its diagnostic kind, as psychoscript does.
+	if f := v.Heap.Get(thrown.Obj).Failure; f != nil && f.Kind == vm.DiagnosticInvalidDataValue {
+		return "InvalidDataValue"
 	}
 	name := v.GetObj(thrown.Obj, v.Atoms.Intern("name"))
 	if name.Kind != vm.KindStr {
