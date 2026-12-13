@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"hash"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -422,11 +423,66 @@ func randomText(length int, alphabet []rune) ([]byte, error) {
 	return out, nil
 }
 
+// maxImportedKeys is the most keys one namespace (one run or session) may import; keys stay in host memory
+// outside the VM heap limit until the namespace is dropped.
+const maxImportedKeys = 4096
+
+// keyHandlePrefix returns a random 128-bit hex prefix, ending in ':', for a namespace's key handles, so a key
+// handle carried across a suspend/resume or session restore never aliases a key imported afterwards. It returns
+// "" when the system has no random bytes, so importKey fails closed instead of using a predictable prefix.
+func keyHandlePrefix() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(b[:]) + ":"
+}
+
+// keyHandleIndex parses a key handle importKey returned under prefix into its index. Only the canonical decimal
+// form is accepted, so "+0", "00", or " 0" cannot forge a handle to key 0.
+func keyHandleIndex(v *core.HostValue, prefix string) (int, bool) {
+	// Strip this namespace's prefix from a string handle.
+	text, ok := textFrom(v)
+	if !ok || prefix == "" {
+		return 0, false
+	}
+	rest, ok := strings.CutPrefix(text, prefix)
+	if !ok || rest == "" || (len(rest) > 1 && rest[0] == '0') {
+		return 0, false
+	}
+
+	// Accept only ASCII digits that fit an int.
+	for i := range len(rest) {
+		if rest[i] < '0' || rest[i] > '9' {
+			return 0, false
+		}
+	}
+	idx, err := strconv.Atoi(rest)
+	return idx, err == nil
+}
+
 // CryptoNamespace constructs the host "crypto" namespace with random, uuid, digest,
-// importKey, sign, verify, and randomSecret.
+// importKey, sign, verify, and randomSecret. importKey returns an opaque handle that only
+// this namespace accepts, and imports at most maxImportedKeys keys.
 func CryptoNamespace(secrets Secrets) core.HostValue {
+	// Hold this namespace's imported keys and the random prefix of their handles.
 	var keysMu sync.Mutex
 	var keys []importedKey
+	prefix := keyHandlePrefix()
+
+	// lookupKey copies the key a handle names, or fails with InvalidAccessError.
+	lookupKey := func(handle *core.HostValue) (*importedKey, error) {
+		// Resolve the handle under the lock and copy the key out.
+		keysMu.Lock()
+		defer keysMu.Unlock()
+		idx, ok := keyHandleIndex(handle, prefix)
+		if !ok || idx >= len(keys) {
+			return nil, thrownError("InvalidAccessError",
+				"the key is not one importKey returned in this run; import it again after a resume or restore")
+		}
+		k := keys[idx]
+		return &k, nil
+	}
 
 	revealArg := func(v *core.HostValue, what string) ([]byte, error) {
 		given, ok := bytesFrom(v)
@@ -483,7 +539,21 @@ func CryptoNamespace(secrets Secrets) core.HostValue {
 		return core.BytesValue(h.sum(data)), nil
 	})
 
+	// importKey imports a key from revealed material and returns its opaque handle.
 	importKeyFn := core.NewSyncHostFunction(func(args []core.HostValue) (core.HostValue, error) {
+		// Fail closed without a handle prefix, and refuse past the key cap before revealing any material.
+		if prefix == "" {
+			return core.Undefined(), thrownError("OperationError", "the system has no random bytes to give")
+		}
+		keysMu.Lock()
+		full := len(keys) >= maxImportedKeys
+		keysMu.Unlock()
+		if full {
+			return core.Undefined(), thrownError("QuotaExceededError",
+				fmt.Sprintf("at most %d keys may be imported in one run", maxImportedKeys))
+		}
+
+		// Reveal the material and import the key.
 		format, _ := textFrom(argAt(args, 0))
 		material, err := revealArg(argAt(args, 1), "key material")
 		if err != nil {
@@ -494,37 +564,35 @@ func CryptoNamespace(secrets Secrets) core.HostValue {
 		if err != nil {
 			return core.Undefined(), err
 		}
+
+		// Store the key, rechecking the cap a concurrent import may have reached, and return its handle.
 		keysMu.Lock()
-		idx := len(keys)
+		defer keysMu.Unlock()
+		if len(keys) >= maxImportedKeys {
+			return core.Undefined(), thrownError("QuotaExceededError",
+				fmt.Sprintf("at most %d keys may be imported in one run", maxImportedKeys))
+		}
 		keys = append(keys, key)
-		keysMu.Unlock()
-		return core.NumberValue(float64(idx)), nil
+		return core.StringValue(prefix + strconv.Itoa(len(keys)-1)), nil
 	})
 
+	// sign signs revealed data with the key a handle names.
 	signFn := core.NewSyncHostFunction(func(args []core.HostValue) (core.HostValue, error) {
+		// Reveal the data to sign.
 		algorithm := argAt(args, 0)
-		idxFloat, ok := numberFrom(argAt(args, 1))
-		if !ok {
-			idxFloat = -1
-		}
 		data, err := revealArg(argAt(args, 2), "the data to sign")
 		if err != nil {
 			return core.Undefined(), err
 		}
 		defer zeroBytes(data)
 
-		keysMu.Lock()
-		idx := int(idxFloat)
-		var keyCopy *importedKey
-		if idxFloat >= 0 && idx < len(keys) {
-			k := keys[idx]
-			keyCopy = &k
-		}
-		keysMu.Unlock()
-		if keyCopy == nil {
-			return core.Undefined(), thrownError("InvalidAccessError", "the key is not one importKey returned")
+		// Resolve the key handle.
+		keyCopy, err := lookupKey(argAt(args, 1))
+		if err != nil {
+			return core.Undefined(), err
 		}
 
+		// Sign, sealing the signature when asked.
 		sig, err := signWithKey(keyCopy, algorithm, data)
 		if err != nil {
 			return core.Undefined(), err
@@ -537,11 +605,9 @@ func CryptoNamespace(secrets Secrets) core.HostValue {
 		return core.BytesValue(sig), nil
 	})
 
+	// verify checks an HMAC signature with the key a handle names.
 	verifyFn := core.NewSyncHostFunction(func(args []core.HostValue) (core.HostValue, error) {
-		idxFloat, ok := numberFrom(argAt(args, 1))
-		if !ok {
-			idxFloat = -1
-		}
+		// Reveal the signature and the signed data.
 		given, err := revealArg(argAt(args, 2), "the signature")
 		if err != nil {
 			return core.Undefined(), err
@@ -553,16 +619,10 @@ func CryptoNamespace(secrets Secrets) core.HostValue {
 		}
 		defer zeroBytes(data)
 
-		keysMu.Lock()
-		idx := int(idxFloat)
-		var keyCopy *importedKey
-		if idxFloat >= 0 && idx < len(keys) {
-			k := keys[idx]
-			keyCopy = &k
-		}
-		keysMu.Unlock()
-		if keyCopy == nil {
-			return core.Undefined(), thrownError("InvalidAccessError", "the key is not one importKey returned")
+		// Resolve an HMAC key and compare the signature in constant time.
+		keyCopy, err := lookupKey(argAt(args, 1))
+		if err != nil {
+			return core.Undefined(), err
 		}
 		if keyCopy.kind != keyHMAC {
 			return core.Undefined(), notSupportedError("verify works with HMAC keys")

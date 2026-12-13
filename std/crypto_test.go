@@ -77,14 +77,14 @@ func named(name string, extra ...core.ObjectField) core.HostValue {
 
 func hashField(h string) core.ObjectField { return fieldPair("hash", str(h)) }
 
-// importKey imports material and returns the key index, failing on error.
+// importKey imports material and returns the key handle, failing on error.
 func importKey(t *testing.T, ns core.HostValue, format string, material core.HostValue, algorithm core.HostValue) core.HostValue {
 	t.Helper()
 	idx, err := callNs(t, ns, "importKey", str(format), material, algorithm)
 	if err != nil {
 		t.Fatalf("importKey(%s, %+v): %v", format, algorithm, err)
 	}
-	if idx.Kind != core.KindNumber {
+	if idx.Kind != core.KindString {
 		t.Fatalf("importKey returned %+v", idx)
 	}
 	return idx
@@ -438,24 +438,31 @@ func TestCryptoImportErrors(t *testing.T) {
 }
 
 func TestCryptoInvalidKeyIndex(t *testing.T) {
+	// Handles are this namespace's random prefix followed by the key's canonical index.
 	ns := CryptoNamespace(NewMemorySecrets())
 	idx := importKey(t, ns, "raw", str("k"), named("HMAC", hashField("SHA-256")))
-	if idx.Number != 0 {
-		t.Fatalf("first key index = %v", idx.Number)
+	prefix, ok := strings.CutSuffix(idx.Str, "0")
+	if !ok || len(prefix) != 33 || !strings.HasSuffix(prefix, ":") {
+		t.Fatalf("first key handle = %q, want <32 hex>:0", idx.Str)
 	}
-	if next := importKey(t, ns, "raw", str("k2"), named("HMAC", hashField("SHA-256"))); next.Number != 1 {
-		t.Fatalf("second key index = %v", next.Number)
+	if next := importKey(t, ns, "raw", str("k2"), named("HMAC", hashField("SHA-256"))); next.Str != prefix+"1" {
+		t.Fatalf("second key handle = %q, want %q", next.Str, prefix+"1")
 	}
 
-	for _, bad := range []core.HostValue{core.NumberValue(-1), core.NumberValue(2), core.NumberValue(1e9), core.NumberValue(math.NaN()), str("0"), core.Undefined()} {
+	// Numbers, missing keys, foreign prefixes, and non-canonical suffixes are not handles.
+	bads := []core.HostValue{core.NumberValue(0), core.NumberValue(-1), str("0"), core.Undefined(), str(prefix + "2"), str(prefix)}
+	for _, suffix := range []string{"+0", "-0", "00", "01", " 0", "0 ", "0a", "99999999999999999999999"} {
+		bads = append(bads, str(prefix+suffix))
+	}
+	for _, bad := range bads {
 		_, err := callNs(t, ns, "sign", str("HMAC"), bad, str("data"))
 		expectThrown(t, err, "InvalidAccessError", "importKey")
 		_, err = callNs(t, ns, "verify", str("HMAC"), bad, str("sig"), str("data"))
 		expectThrown(t, err, "InvalidAccessError", "importKey")
 	}
 
-	// Keys are per-namespace: another namespace has no key 0.
-	_, err := callNs(t, CryptoNamespace(NewMemorySecrets()), "sign", str("HMAC"), core.NumberValue(0), str("data"))
+	// Keys are per-namespace: another namespace, as after a restore, rejects this one's handle.
+	_, err := callNs(t, CryptoNamespace(NewMemorySecrets()), "sign", str("HMAC"), idx, str("data"))
 	expectThrown(t, err, "InvalidAccessError", "")
 
 	// Non-bytes data and signatures are TypeErrors.
@@ -531,5 +538,20 @@ func TestRandomTextUsesWholeAlphabet(t *testing.T) {
 		if !strings.ContainsRune(string(out), r) {
 			t.Fatalf("letter %q never drawn", r)
 		}
+	}
+}
+
+func TestCryptoImportKeyCap(t *testing.T) {
+	// A namespace imports at most maxImportedKeys keys; earlier keys still sign afterwards.
+	ns := CryptoNamespace(NewMemorySecrets())
+	alg := named("HMAC", hashField("SHA-256"))
+	first := importKey(t, ns, "raw", str("k"), alg)
+	for range maxImportedKeys - 1 {
+		importKey(t, ns, "raw", str("k"), alg)
+	}
+	_, err := callNs(t, ns, "importKey", str("raw"), str("k"), alg)
+	expectThrown(t, err, "QuotaExceededError", "at most 4096 keys")
+	if sig := signBytes(t, ns, named("HMAC"), first, "data"); len(sig) != 32 {
+		t.Fatalf("sign after cap = %d bytes, want 32", len(sig))
 	}
 }
