@@ -875,3 +875,45 @@ func TestLowerApplySourceEdits(t *testing.T) {
 		t.Fatalf("trailing initializer = %v", exportNames(p))
 	}
 }
+
+// TestLowerNestingLimit checks delimiters and template substitutions nested past maxNesting are a syntax error at
+// the innermost offending token, that nesting at the limit still lowers, and that deeply nested templates keep their
+// substitution tokens at the right offsets now that nested templates are skipped through the ends memo.
+func TestLowerNestingLimit(t *testing.T) {
+	// Nesting at the limit parses; one level past it is refused, for delimiters and for templates.
+	nested := func(open, close string, levels int) string {
+		return "export const x = " + strings.Repeat(open, levels) + "1" + strings.Repeat(close, levels) + ";"
+	}
+	for _, shape := range [][2]string{{"(", ")"}, {"[", "]"}, {"`${", "}`"}, {"`${(", ")}`"}} {
+		levels := maxNesting
+		if len(shape[0]) == 4 {
+			levels /= 2
+		}
+		parseOK(t, nested(shape[0], shape[1], levels), false)
+		_, err := parseModule(nested(shape[0], shape[1], levels+1), "m.js", false)
+		if err == nil || err.Message != nestingTooDeep {
+			t.Fatalf("%s nested %d deep: err = %v", shape[0], levels+1, err)
+		}
+	}
+
+	// A refusal points at the token that went one level too deep.
+	code := nested("(", ")", maxNesting+5)
+	_, err := parseModule(code, "m.js", false)
+	if want := uint32(len("export const x = ")+maxNesting) + 1; err == nil || err.Diag.Location.Column != want {
+		t.Fatalf("location = %+v, want column %d", err.Diag.Location, want)
+	}
+
+	// Every level of a deep template nest records the one substitution it holds, at its own offset.
+	const levels = 300
+	code = strings.Repeat("`a${", levels) + "x" + strings.Repeat("}`", levels)
+	parsed := parseOK(t, code, false)
+	for level := range levels {
+		subs := parsed.templates[4*level]
+		if len(subs) != 1 || len(subs[0]) == 0 || subs[0][0].start != 4*(level+1) {
+			t.Fatalf("level %d substitutions = %+v", level, subs)
+		}
+	}
+	if inner := parsed.templates[4*(levels-1)][0]; len(inner) != 1 || inner[0].text != "x" {
+		t.Fatalf("innermost substitution = %+v", inner)
+	}
+}

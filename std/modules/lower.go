@@ -30,6 +30,13 @@ const (
 	jsonAttributeValue = "json"
 )
 
+// maxNesting is the deepest a module may nest delimiters and template substitutions, the same 2,000-level ceiling
+// psychoscript puts on the AST of a module before lowering it.
+const maxNesting = 2000
+
+// nestingTooDeep is the syntax error a module nested past maxNesting reports.
+var nestingTooDeep = fmt.Sprintf("Program is nested more than %d levels deep.", maxNesting)
+
 // syntaxErrorDirective marks a comment that forces a parse failure with the text that follows it.
 const syntaxErrorDirective = "@syntax-error:"
 
@@ -245,7 +252,12 @@ type parsedModule struct {
 	typescript bool
 	tokens     []token
 	// templates holds the lexed substitutions of each template literal, keyed by the literal's start offset.
-	templates   map[int][][]token
+	templates map[int][][]token
+	// templateEnds memoizes the end of each closed template literal in lexCode, keyed by its start offset.
+	templateEnds map[int]int
+	// nesting is how deeply the tokens checkTokens is checking sit: the delimiters and template substitutions
+	// around them.
+	nesting     int
 	hashbangEnd int
 	decls       []moduleDecl
 	scope       scopeFacts
@@ -253,12 +265,14 @@ type parsedModule struct {
 
 // parseModule lexes and validates code, then collects its top-level declarations and scope facts.
 func parseModule(code, name string, typescript bool) (*parsedModule, *ModuleError) {
+	// Start with empty template tables; lexing and checking fill them.
 	parsed := &parsedModule{
-		code:       code,
-		lexCode:    code,
-		name:       name,
-		typescript: typescript,
-		templates:  make(map[int][][]token),
+		code:         code,
+		lexCode:      code,
+		name:         name,
+		typescript:   typescript,
+		templates:    make(map[int][][]token),
+		templateEnds: make(map[int]int),
 	}
 
 	// Hide a hashbang line from the lexer without moving any offset.
@@ -271,7 +285,8 @@ func parseModule(code, name string, typescript bool) (*parsedModule, *ModuleErro
 		parsed.lexCode = strings.Repeat(" ", end) + code[end:]
 	}
 
-	parsed.tokens = lexModule(parsed.lexCode)
+	// Lex once, memoizing template ends, then validate literals, delimiters and nesting, then walk scopes.
+	parsed.tokens = lexTokens(parsed.lexCode, 0, parsed.templateEnds)
 	if err := parsed.checkComments(); err != nil {
 		return nil, err
 	}
@@ -412,9 +427,14 @@ func (p *parsedModule) checkDirective(body string, offset int) *ModuleError {
 	return p.fail(reason, offset)
 }
 
-// checkTokens validates literal termination and delimiter balance, lexing template substitutions as it goes.
+// checkTokens validates literal termination and delimiter balance, lexing template substitutions as it goes. It
+// refuses code nested more than maxNesting delimiters and template substitutions deep, so lowering and the compiler
+// after it never recurse without bound.
 func (p *parsedModule) checkTokens(tokens []token) *ModuleError {
+	// Check each token at the nesting of the enclosing substitution plus the delimiters open around it.
 	var open []token
+	base := p.nesting
+	defer func() { p.nesting = base }()
 	for _, tok := range tokens {
 		switch tok.kind {
 		case tokString:
@@ -426,12 +446,19 @@ func (p *parsedModule) checkTokens(tokens []token) *ModuleError {
 				return p.fail("Unterminated regular expression", tok.start)
 			}
 		case tokTemplate:
+			p.nesting = base + len(open) + 1
+			if p.nesting > maxNesting {
+				return p.fail(nestingTooDeep, tok.start)
+			}
 			if err := p.checkTemplate(tok); err != nil {
 				return err
 			}
 		case tokPunct:
 			if err := checkDelimiter(p, tok, &open); err != nil {
 				return err
+			}
+			if base+len(open) > maxNesting {
+				return p.fail(nestingTooDeep, tok.start)
 			}
 		}
 	}
@@ -442,19 +469,18 @@ func (p *parsedModule) checkTokens(tokens []token) *ModuleError {
 	return nil
 }
 
-// checkTemplate validates a template literal and records the tokens of each of its substitutions.
+// checkTemplate validates a template literal and records the tokens of each of its substitutions. Templates nested in
+// a substitution are skipped through templateEnds while it is scanned and lexed, so each byte is scanned a bounded
+// number of times however deeply templates nest.
 func (p *parsedModule) checkTemplate(tok token) *ModuleError {
-	_, substitutions, closed := templateParts(p.lexCode, tok.start)
+	// Find the substitutions, then lex and check each in place over lexCode.
+	_, substitutions, closed := scanTemplateParts(p.lexCode, tok.start, p.templateEnds)
 	if !closed {
 		return p.fail("Unterminated template literal", tok.start)
 	}
 	lexed := make([][]token, 0, len(substitutions))
 	for _, span := range substitutions {
-		subTokens := lexModule(p.lexCode[span[0]:span[1]])
-		for i := range subTokens {
-			subTokens[i].start += span[0]
-			subTokens[i].end += span[0]
-		}
+		subTokens := lexTokens(p.lexCode[:span[1]], span[0], p.templateEnds)
 		if err := p.checkTokens(subTokens); err != nil {
 			return err
 		}
@@ -519,6 +545,12 @@ func regexClosed(text string) bool {
 // templateParts scans the template literal at start the way the lexer does, returning its end, the byte
 // ranges of its substitutions and whether a closing backtick was found.
 func templateParts(code string, start int) (int, [][2]int, bool) {
+	return scanTemplateParts(code, start, nil)
+}
+
+// scanTemplateParts is templateParts skipping nested template literals through the ends memo of scanTemplate.
+func scanTemplateParts(code string, start int, ends map[int]int) (int, [][2]int, bool) {
+	// Walk the literal's text, recording each substitution's span up to its matching brace.
 	var substitutions [][2]int
 	n := len(code)
 	i := start + 1
@@ -541,7 +573,7 @@ func templateParts(code string, start int) (int, [][2]int, bool) {
 					i = scanQuotedString(code, i, code[i])
 					continue
 				case backtickByte:
-					i = scanTemplateLiteral(code, i)
+					i = scanTemplate(code, i, ends)
 					continue
 				case '{':
 					depth++

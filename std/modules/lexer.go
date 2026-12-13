@@ -29,9 +29,15 @@ type token struct {
 // lexModule tokenizes JavaScript/TypeScript source into non-whitespace, non-comment tokens
 // with exact byte offsets into code.
 func lexModule(code string) []token {
+	return lexTokens(code, 0, nil)
+}
+
+// lexTokens tokenizes code[from:] with offsets into code, as lexModule(code[from:]) would after shifting. ends
+// memoizes template literal ends by start offset (see scanTemplate); nil disables it.
+func lexTokens(code string, from int, ends map[int]int) []token {
 	// Scan code sequentially, tracking whether a '/' can start a regex literal.
 	var tokens []token
-	i := 0
+	i := from
 	n := len(code)
 	for i < n {
 		c := code[i]
@@ -66,7 +72,7 @@ func lexModule(code string) []token {
 		}
 		if c == backtickByte {
 			start := i
-			i = scanTemplateLiteral(code, i)
+			i = scanTemplate(code, i, ends)
 			tokens = append(tokens, token{kind: tokTemplate, start: start, end: i, text: code[start:i]})
 			continue
 		}
@@ -117,7 +123,20 @@ func scanQuotedString(code string, start int, quote byte) int {
 	return len(code)
 }
 
+// scanTemplateLiteral returns the end of the template literal at start, or len(code) when it never closes.
 func scanTemplateLiteral(code string, start int) int {
+	return scanTemplate(code, start, nil)
+}
+
+// scanTemplate is scanTemplateLiteral with ends memoizing the end of every closed template literal it scans, keyed by
+// start offset. A closed literal's end does not depend on how far code extends past it, so a memoized end is reused
+// whenever code still reaches it. This keeps validating nested templates linear: each level's substitutions are
+// scanned and lexed again, but the templates nested in them are skipped in one step instead of rescanned.
+func scanTemplate(code string, start int, ends map[int]int) int {
+	// Reuse the end of a literal already scanned over this code.
+	if end, ok := ends[start]; ok && end <= len(code) {
+		return end
+	}
 	i := start + 1
 	n := len(code)
 	for i < n {
@@ -126,6 +145,9 @@ func scanTemplateLiteral(code string, start int) int {
 			continue
 		}
 		if code[i] == backtickByte {
+			if ends != nil {
+				ends[start] = i + 1
+			}
 			return i + 1
 		}
 		if code[i] == '$' && i+1 < n && code[i+1] == '{' {
@@ -140,7 +162,7 @@ func scanTemplateLiteral(code string, start int) int {
 					i = scanQuotedString(code, i, code[i])
 					continue
 				case backtickByte:
-					i = scanTemplateLiteral(code, i)
+					i = scanTemplate(code, i, ends)
 					continue
 				case '{':
 					depth++
