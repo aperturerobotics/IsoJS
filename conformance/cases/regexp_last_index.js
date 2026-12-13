@@ -1,0 +1,25 @@
+const out = [];
+function t(name, fn) { try { out.push(name + ": " + JSON.stringify(fn())); } catch (e) { out.push(name + ": " + e.name + ": " + e.message); } }
+t("proto source", () => RegExp.prototype.source);
+t("proto global", () => RegExp.prototype.global);
+t("proto lastIndex", () => RegExp.prototype.lastIndex);
+t("inherit source", () => Object.create(RegExp.prototype).source);
+t("inherit lastIndex", () => Object.create(RegExp.prototype).lastIndex);
+t("inherit set lastIndex", () => { const o = Object.create(RegExp.prototype); o.lastIndex = 2; return o.lastIndex });
+t("getter call obj", () => Object.getOwnPropertyDescriptor(RegExp.prototype, "lastIndex").get.call({}));
+t("getter call re", () => { const r = /a/g; r.lastIndex = 4; return Object.getOwnPropertyDescriptor(RegExp.prototype, "lastIndex").get.call(r) });
+t("source getter obj", () => Object.getOwnPropertyDescriptor(RegExp.prototype, "source").get.call({}));
+t("getter name", () => Object.getOwnPropertyDescriptor(RegExp.prototype, "lastIndex").get.name);
+t("set string", () => { const r = /a/g; r.lastIndex = "5"; return [r.lastIndex, typeof r.lastIndex] });
+t("set obj", () => { const r = /a/g; r.lastIndex = { valueOf() { return 7 } }; return r.lastIndex });
+t("set symbol", () => { const r = /a/g; r.lastIndex = Symbol(); return r.lastIndex });
+t("set source", () => { const r = /a/g; r.source = "b"; return r.source });
+t("delete lastIndex", () => { const r = /a/g; r.lastIndex = 2; return [delete r.lastIndex, r.lastIndex] });
+t("keys", () => Object.keys(/a/g));
+t("exec moves", () => { const r = /a/g; r.exec("aa"); return r.lastIndex });
+t("ctor name", () => RegExp.prototype.constructor.name);
+t("spread", () => ({ .../a/g }));
+t("json", () => JSON.stringify(/a/g));
+t("assign", () => Object.assign({}, /a/g));
+t("clone", () => structuredClone(Object.assign(/a/g, {})).lastIndex);
+return out;

@@ -2,18 +2,24 @@ package strbuiltin
 
 import (
 	"fmt"
+	"strings"
+	"unicode/utf16"
 
+	"github.com/aperturerobotics/isojs/builtins/bytes"
 	"github.com/aperturerobotics/isojs/regex"
 	jsvm "github.com/aperturerobotics/isojs/vm"
 )
 
 // liveRegExp is the payload (Obj.Data) of a RegExp object on the live VM.
-// The compiled pattern and flags are immutable; lastIndex is an ordinary own
-// data property, so scripts and setters see it as the spec requires.
+// The compiled pattern and flags are immutable. lastIndex is an internal
+// slot, as psychoscript's RegExpData.last_index: scripts read it through the
+// getter on RegExp.prototype and write it through JSSetSlot, so a RegExp has
+// no own properties.
 type liveRegExp struct {
-	re     *Regex
-	source string
-	flags  string
+	re        *Regex
+	source    string
+	flags     string
+	lastIndex float64
 }
 
 // JSTag returns "RegExp" for Object.prototype.toString.
@@ -29,9 +35,22 @@ func (r *liveRegExp) JSClone(v *jsvm.Vm) jsvm.Value {
 	// Copy the payload into a fresh RegExp with none of the own properties.
 	id := v.Alloc(jsvm.NewObj(v.Realm.RegExpProto, jsvm.ObjOrdinary))
 	c := *r
+	c.lastIndex = 0
 	v.Obj(id).Data = &c
-	v.DefineHidden(id, v.Atoms.Intern("lastIndex"), jsvm.NumVal(0))
 	return jsvm.ObjVal(id)
+}
+
+// JSSetSlot stores a write of lastIndex in the slot, converted without
+// calling program code, as psychoscript's regexp::set_prop.
+func (r *liveRegExp) JSSetSlot(v *jsvm.Vm, key jsvm.Atom, val jsvm.Value) (bool, error) {
+	if v.Atoms.Text(key) != "lastIndex" {
+		return false, nil
+	}
+	n, err := bytes.BuiltinNumber(v, val)
+	if err == nil {
+		r.lastIndex = n
+	}
+	return true, err
 }
 
 func (r *liveRegExp) has(flag byte) bool {
@@ -82,7 +101,7 @@ const regexpEscapeHint = "To match special characters like ( ) [ ] { } + * ? . l
 // each one's SyntaxError.
 func compileLiveRegExp(v *jsvm.Vm, pattern, flags, method string) (jsvm.Value, error) {
 	// Compile the pattern, turning invalid flags or syntax into a SyntaxError,
-	// then allocate the object with a hidden lastIndex of zero.
+	// then allocate the object with lastIndex zero.
 	wp := wtfText(pattern)
 	re, canonical, err := regex.Compile(wp, flags)
 	if err != nil {
@@ -106,30 +125,27 @@ func compileLiveRegExp(v *jsvm.Vm, pattern, flags, method string) (jsvm.Value, e
 	}
 	id := v.Alloc(jsvm.NewObj(v.Realm.RegExpProto, jsvm.ObjOrdinary))
 	v.Obj(id).Data = &liveRegExp{re: re, source: regexpSource(wp), flags: canonical}
-	v.DefineHidden(id, v.Atoms.Intern("lastIndex"), jsvm.NumVal(0))
 	return jsvm.ObjVal(id), nil
 }
 
 // installLiveRegExp installs RegExp, RegExp.prototype, and the factory the VM
 // uses for literals.
 func installLiveRegExp(v *jsvm.Vm) {
-	// Register the factory, constructor and prototype methods.
+	// Register the factory and constructor, then the accessors and methods in
+	// psychoscript's regexp::setup order, which fixes the prototype's key order.
 	v.RegExpFactory = newLiveRegExp
 	rp := v.Realm.RegExpProto
-	v.Ctor("RegExp", 2, lRegExpCtor, rp, jsvm.UndefVal())
-	v.Methods(rp, []jsvm.MethodSpec{
-		{Name: "exec", Length: 1, Fn: lReExec},
-		{Name: "test", Length: 1, Fn: lReTest},
-		{Name: "toString", Length: 0, Fn: lReToString},
-	})
+	ctor := v.Ctor("RegExp", 2, lRegExpCtor, rp, jsvm.UndefVal())
+	v.Methods(ctor.Obj, []jsvm.MethodSpec{{Name: "escape", Length: 1, Fn: lRegExpEscape}})
 
-	// Define the source, flags and per-flag getters. Read from RegExp.prototype itself, a getter gives the empty pattern's
-	// value, protoVal; any other receiver that is not a RegExp throws.
+	// Each accessor is a getter only. Read from RegExp.prototype itself, it
+	// gives the empty pattern's value, protoVal, when it has one; any other
+	// receiver that is not a RegExp throws.
 	getter := func(name string, protoVal func(v *jsvm.Vm) jsvm.Value, get func(v *jsvm.Vm, r *liveRegExp) jsvm.Value) {
 		fn := v.NativeFunction("get "+name, 0, func(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 			r, ok := asLiveRegExp(v, this)
 			if !ok {
-				if this.Kind == jsvm.KindObj && this.Obj == rp {
+				if protoVal != nil && this.Kind == jsvm.KindObj && this.Obj == rp {
 					return protoVal(v), nil
 				}
 				return jsvm.UndefVal(), v.ThrowIncompatible("RegExp.prototype."+name, this)
@@ -143,12 +159,22 @@ func installLiveRegExp(v *jsvm.Vm) {
 		func(v *jsvm.Vm, r *liveRegExp) jsvm.Value { return lstr(v, r.source) })
 	getter("flags", func(v *jsvm.Vm) jsvm.Value { return v.StrVal("") },
 		func(v *jsvm.Vm, r *liveRegExp) jsvm.Value { return v.StrVal(r.flags) })
-	for name, flag := range map[string]byte{
-		"hasIndices": 'd', "global": 'g', "ignoreCase": 'i', "multiline": 'm',
-		"dotAll": 's', "unicode": 'u', "unicodeSets": 'v', "sticky": 'y',
+	getter("lastIndex", nil, func(_ *jsvm.Vm, r *liveRegExp) jsvm.Value { return jsvm.NumVal(r.lastIndex) })
+	for _, f := range []struct {
+		name string
+		flag byte
+	}{
+		{"hasIndices", 'd'}, {"global", 'g'}, {"ignoreCase", 'i'}, {"multiline", 'm'},
+		{"sticky", 'y'}, {"unicode", 'u'}, {"unicodeSets", 'v'}, {"dotAll", 's'},
 	} {
-		getter(name, undef, func(_ *jsvm.Vm, r *liveRegExp) jsvm.Value { return jsvm.BoolVal(r.has(flag)) })
+		flag := f.flag
+		getter(f.name, undef, func(_ *jsvm.Vm, r *liveRegExp) jsvm.Value { return jsvm.BoolVal(r.has(flag)) })
 	}
+	v.Methods(rp, []jsvm.MethodSpec{
+		{Name: "exec", Length: 1, Fn: lReExec},
+		{Name: "test", Length: 1, Fn: lReTest},
+		{Name: "toString", Length: 0, Fn: lReToString},
+	})
 }
 
 func lRegExpCtor(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
@@ -186,6 +212,70 @@ func lRegExpCtor(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.V
 	return newLiveRegExp(v, pattern, flags)
 }
 
+// lRegExpEscape implements RegExp.escape as psychoscript's regexp_escape:
+// a leading ASCII letter or digit, the punctuation that could start a
+// token in another context, and whitespace become \x or \u escapes, syntax
+// characters get a backslash, and a lone surrogate becomes its \u escape.
+func lRegExpEscape(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// Accept only a string, then escape it one code point at a time.
+	arg := jsvm.Arg(args, 0)
+	if arg.Kind != jsvm.KindStr {
+		return jsvm.UndefVal(), v.ThrowTypeError("RegExp.escape expects a string.")
+	}
+	text, err := v.ToString(arg)
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	units := jsvm.UnitsOf(text)
+	var out strings.Builder
+	for i, n := 0, 0; i < len(units); n++ {
+		// Decode one code point, escaping a lone surrogate as it stands.
+		c := rune(units[i])
+		i++
+		switch {
+		case utf16.IsSurrogate(c) && c < 0xdc00 && i < len(units) && units[i] >= 0xdc00 && units[i] <= 0xdfff:
+			c = utf16.DecodeRune(c, rune(units[i]))
+			i++
+		case utf16.IsSurrogate(c):
+			fmt.Fprintf(&out, "\\u%04x", c)
+			continue
+		}
+		if n == 0 && c < 0x80 && (c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+			fmt.Fprintf(&out, "\\x%x", c)
+			continue
+		}
+		switch c {
+		case '^', '$', '\\', '.', '*', '+', '?', '(', ')', '[', ']', '{', '}', '|', '/':
+			out.WriteByte('\\')
+			out.WriteRune(c)
+		case '\t':
+			out.WriteString("\\t")
+		case '\n':
+			out.WriteString("\\n")
+		case '\v':
+			out.WriteString("\\v")
+		case '\f':
+			out.WriteString("\\f")
+		case '\r':
+			out.WriteString("\\r")
+		case ',', '-', '=', '<', '>', '#', '&', '!', '%', ':', ';', '@', '~', '\'', '`', '"':
+			fmt.Fprintf(&out, "\\x%x", c)
+		default:
+			switch {
+			case !jsvm.IsJSWhitespace(c):
+				out.WriteRune(c)
+			case c <= 0xff:
+				fmt.Fprintf(&out, "\\x%x", c)
+			default:
+				for _, u := range utf16.Encode([]rune{c}) {
+					fmt.Fprintf(&out, "\\u%04x", u)
+				}
+			}
+		}
+	}
+	return v.StrVal(out.String()), nil
+}
+
 // thisRegExp returns the receiver of a RegExp.prototype method.
 func thisRegExp(v *jsvm.Vm, this jsvm.Value, name string) (reRef, error) {
 	r, ok := asLiveRegExp(v, this)
@@ -206,9 +296,9 @@ func lReExec(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Va
 		return jsvm.UndefVal(), err
 	}
 	sub := newSubject(s)
-	m, err := r.exec(v, sub)
-	if err != nil || m == nil {
-		return jsvm.NullVal(), err
+	m := r.exec(sub)
+	if m == nil {
+		return jsvm.NullVal(), nil
 	}
 	return liveMatchArray(v, sub, m, r.d.has('d')), nil
 }
@@ -223,8 +313,7 @@ func lReTest(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Va
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
-	m, err := r.exec(v, newSubject(s))
-	return jsvm.BoolVal(m != nil), err
+	return jsvm.BoolVal(r.exec(newSubject(s)) != nil), nil
 }
 
 func lReToString(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
@@ -241,50 +330,38 @@ func lReToString(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.V
 
 // ---------- matching ----------
 
-func (r reRef) lastIndex(v *jsvm.Vm) (float64, error) {
-	li, err := v.Get(r.id, v.Atoms.Intern("lastIndex"))
-	if err != nil {
-		return 0, err
-	}
-	n, err := v.ToNumber(li)
-	return jsvm.ToInteger(n), err
-}
+// lastIndex is the slot as an integer, where a match starts.
+func (r reRef) lastIndex() float64 { return jsvm.ToInteger(r.d.lastIndex) }
 
-func (r reRef) setLastIndex(v *jsvm.Vm, n int) error {
-	return v.SetProp(r.id, v.Atoms.Intern("lastIndex"), jsvm.NumVal(float64(n)))
-}
+// setLastIndex stores where the next match starts.
+func (r reRef) setLastIndex(n int) { r.d.lastIndex = float64(n) }
 
 // exec runs RegExpBuiltinExec over sub, honoring and updating lastIndex for
-// global and sticky patterns.
-func (r reRef) exec(v *jsvm.Vm, sub *subject) (*Match, error) {
-	// Read lastIndex for global and sticky patterns, find the match, and update
-	// lastIndex.
+// global and sticky patterns, as psychoscript's exec_raw.
+func (r reRef) exec(sub *subject) *Match {
+	// Start at lastIndex for global and sticky patterns, find the match, and
+	// update lastIndex.
 	tracked := r.d.global() || r.d.sticky()
 	start := 0
 	if tracked {
-		li, err := r.lastIndex(v)
-		if err != nil {
-			return nil, err
-		}
-		li = max(li, 0)
+		li := max(r.lastIndex(), 0)
 		if li > float64(sub.len()) {
-			return nil, r.setLastIndex(v, 0)
+			r.setLastIndex(0)
+			return nil
 		}
 		start = int(li)
 	}
 	m := sub.find(r.d.re, start)
 	if m == nil || (r.d.sticky() && m.Start() != start) {
 		if tracked {
-			return nil, r.setLastIndex(v, 0)
+			r.setLastIndex(0)
 		}
-		return nil, nil
+		return nil
 	}
 	if tracked {
-		if err := r.setLastIndex(v, m.End()); err != nil {
-			return nil, err
-		}
+		r.setLastIndex(m.End())
 	}
-	return m, nil
+	return m
 }
 
 // liveGroup returns the text of a capture group, or undefined when it did not participate.
@@ -388,24 +465,19 @@ func lMatch(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 	}
 	sub := newSubject(s)
 	if !r.d.global() {
-		m, err := r.exec(v, sub)
-		if err != nil || m == nil {
-			return jsvm.NullVal(), err
+		m := r.exec(sub)
+		if m == nil {
+			return jsvm.NullVal(), nil
 		}
 		return liveMatchArray(v, sub, m, r.d.has('d')), nil
 	}
 
 	// With the g flag, reset lastIndex and collect the text of every match,
 	// stepping past empty matches.
-	if err := r.setLastIndex(v, 0); err != nil {
-		return jsvm.UndefVal(), err
-	}
+	r.setLastIndex(0)
 	var out []jsvm.Value
 	for {
-		m, err := r.exec(v, sub)
-		if err != nil {
-			return jsvm.UndefVal(), err
-		}
+		m := r.exec(sub)
 		if m == nil {
 			break
 		}
@@ -414,9 +486,7 @@ func lMatch(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 		}
 		out = append(out, lstr(v, sub.slice(m.Start(), m.End())))
 		if m.Start() == m.End() {
-			if err := r.setLastIndex(v, sub.advance(m.End(), r.d.fullUnicode())); err != nil {
-				return jsvm.UndefVal(), err
-			}
+			r.setLastIndex(sub.advance(m.End(), r.d.fullUnicode()))
 		}
 	}
 	if len(out) == 0 {
@@ -439,10 +509,7 @@ func lMatchAll(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 			"String.matchAll requires a regular expression with the global (g) flag: write /%s/%sg, or use String.match for a single match.",
 			r.d.source, r.d.flags))
 	}
-	start, err := r.lastIndex(v)
-	if err != nil {
-		return jsvm.UndefVal(), err
-	}
+	start := r.lastIndex()
 
 	// Collect every match from that position, leaving lastIndex alone, and return
 	// the values iterator.
@@ -503,16 +570,11 @@ func liveRegExpReplace(v *jsvm.Vm, s string, r reRef, rep jsvm.Value, callable, 
 	// callback.
 	sub := newSubject(s)
 	if r.d.global() {
-		if err := r.setLastIndex(v, 0); err != nil {
-			return jsvm.UndefVal(), err
-		}
+		r.setLastIndex(0)
 	}
 	var matches []*Match
 	for {
-		m, err := r.exec(v, sub)
-		if err != nil {
-			return jsvm.UndefVal(), err
-		}
+		m := r.exec(sub)
 		if m == nil {
 			break
 		}
@@ -521,9 +583,7 @@ func liveRegExpReplace(v *jsvm.Vm, s string, r reRef, rep jsvm.Value, callable, 
 			break
 		}
 		if m.Start() == m.End() {
-			if err := r.setLastIndex(v, sub.advance(m.End(), r.d.fullUnicode())); err != nil {
-				return jsvm.UndefVal(), err
-			}
+			r.setLastIndex(sub.advance(m.End(), r.d.fullUnicode()))
 		}
 	}
 

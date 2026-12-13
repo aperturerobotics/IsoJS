@@ -1226,6 +1226,17 @@ func (v *Vm) inheritedAccessorWrite(proto, id Id, key Atom, val Value) (Res, boo
 func (v *Vm) accessorWrite(p *Prop, id Id, key Atom, val Value) Res {
 	setter, ok := callableHalf(p.Setter)
 	if !ok {
+		// A payload slot behind the getter takes the write; this is off the
+		// path of every ordinary write, which never reaches a getter-only
+		// accessor.
+		if slot, isSlot := v.Heap.Get(id).Data.(SlotWritten); isSlot {
+			if handled, err := slot.JSSetSlot(v, key, val); handled {
+				if err != nil {
+					return ErrRes(v.ErrorValue(err))
+				}
+				return Ok(val)
+			}
+		}
 		return ErrRes(v.onlyGetterError(ObjValue(id), key))
 	}
 	if r := v.Call(setter, ObjValue(id), []Value{val}); r.IsErr {

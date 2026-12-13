@@ -64,6 +64,16 @@ func (v *Vm) OnlyGetterError(receiver Value, key Atom) error {
 	return v.Throw(v.onlyGetterError(receiver, key))
 }
 
+// SlotWritten is implemented by the Data payload of an object that keeps a
+// property in an internal slot behind a getter-only accessor on its
+// prototype, as psychoscript's exotic set_prop keeps a RegExp's lastIndex.
+// A write that reaches the accessor goes to the slot instead of failing.
+type SlotWritten interface {
+	// JSSetSlot stores val in the slot named key. It reports false when key
+	// names no slot of the payload, leaving the write to fail as usual.
+	JSSetSlot(v *Vm, key Atom, val Value) (bool, error)
+}
+
 // Texted is implemented by the Data payload of a host object with its own
 // text when a built-in converts it without program code, as psychoscript's
 // builtin_string gives a URL its href.
