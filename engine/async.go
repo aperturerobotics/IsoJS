@@ -376,7 +376,7 @@ func GoToVM(v *vm.Vm, raw any) vm.Value {
 	case string:
 		return v.StrVal(x)
 	case []byte:
-		storeID := v.Alloc(vm.Obj{Kind: vm.ObjStorage, Storage: append([]byte(nil), x...)})
+		storeID := v.NewStorage(append([]byte(nil), x...))
 		id := v.Alloc(vm.Obj{
 			Proto: v.Realm.BytesProtos[0],
 			Kind:  vm.ObjBytes,

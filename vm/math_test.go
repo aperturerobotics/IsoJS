@@ -266,13 +266,15 @@ func TestParseJSNumber(t *testing.T) {
 }
 
 func TestQuoteString(t *testing.T) {
-	got := QuoteString("a'b\\c\n\r\tdé")
-	want := "'a\\'b\\\\c\\n\\r\\tdé'"
+	// Strings quote as psychoscript's convert::quote does: double quotes,
+	// JSON's escapes, and other control characters as \u escapes.
+	got := QuoteString("a'b\"\\c\n\r\t\b\f\x01dé")
+	want := `"a'b\"\\c\n\r\t\b\f\u0001dé"`
 	if got != want {
 		t.Fatalf("QuoteString = %q, want %q", got, want)
 	}
-	if QuoteString("") != "''" {
-		t.Fatal("empty string must quote as ''")
+	if QuoteString("") != `""` {
+		t.Fatal(`empty string must quote as ""`)
 	}
 }
 

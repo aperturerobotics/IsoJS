@@ -691,13 +691,13 @@ func TestBigIntOfErrors(t *testing.T) {
 		in   vm.Value
 		want string
 	}{
-		{vm.NumVal(1.5), "Cannot convert 1.5 to a BigInt."},
-		{vm.NumVal(7), "Cannot convert 7 to a BigInt."},
+		{vm.NumVal(1.5), "Cannot convert a number to a BigInt."},
+		{vm.NumVal(7), "Cannot convert a number to a BigInt."},
 		{vm.UndefVal(), "Cannot convert undefined to a BigInt."},
 		{vm.NullVal(), "Cannot convert null to a BigInt."},
-		{vm.SymValue(1), "Cannot convert Symbol() to a BigInt."},
-		{valueOfObj(v, vm.NumVal(1)), "Cannot convert [object Object] to a BigInt."},
-		{v.StrVal("12abc"), "Cannot convert '12abc' to a BigInt."},
+		{vm.SymValue(1), "Cannot convert a symbol to a BigInt."},
+		{valueOfObj(v, vm.NumVal(1)), "Cannot convert a data object to a BigInt."},
+		{v.StrVal("12abc"), `Cannot convert "12abc" to a BigInt.`},
 		{v.StrVal("1e3"), "to a BigInt."},
 		{v.StrVal("--1"), "to a BigInt."},
 		{v.StrVal("0x"), "to a BigInt."},
@@ -709,7 +709,7 @@ func TestBigIntOfErrors(t *testing.T) {
 	// Long invalid text is truncated in the message.
 	long := strings.Repeat("z", 100)
 	_, err := bigint.BigIntOf(v, v.StrVal(long))
-	wantErr(t, err, strings.Repeat("z", 64)+"'")
+	wantErr(t, err, strings.Repeat("z", 64)+`"`)
 
 	// Oversized literals are rejected before parsing.
 	_, err = bigint.BigIntOf(v, v.StrVal(strings.Repeat("9", 400000)))
@@ -771,8 +771,8 @@ func TestBigIntCall(t *testing.T) {
 		{"fraction", vm.NumVal(0.5), "The number 0.5 cannot be converted"},
 		{"undefined", vm.UndefVal(), "Cannot convert undefined to a BigInt."},
 		{"null", vm.NullVal(), "Cannot convert null to a BigInt."},
-		{"symbol", vm.SymValue(1), "Cannot convert Symbol() to a BigInt."},
-		{"bad string", v.StrVal("1.5"), "Cannot convert '1.5' to a BigInt."},
+		{"symbol", vm.SymValue(1), "Cannot convert a symbol to a BigInt."},
+		{"bad string", v.StrVal("1.5"), `Cannot convert "1.5" to a BigInt.`},
 		{"throwing object", throwingObj(v), "boom"},
 	} {
 		_, err := call(tc.in)
@@ -826,7 +826,7 @@ func TestWrapBits(t *testing.T) {
 		{"asIntN", vm.NumVal(math.Inf(1)), bigint.BigSmall(v, 1), "safe integer"},
 		{"asIntN", vm.NumVal(math.Ldexp(1, 53)), bigint.BigSmall(v, 1), "safe integer"},
 		{"asUintN", vm.NumVal(1e15), bigint.BigSmall(v, -1), bigint.TooBig},
-		{"asIntN", vm.NumVal(8), vm.NumVal(1), "Cannot convert 1 to a BigInt."},
+		{"asIntN", vm.NumVal(8), vm.NumVal(1), "Cannot convert a number to a BigInt."},
 		{"asIntN", vm.NumVal(8), v.StrVal("x"), "to a BigInt."},
 		{"asIntN", throwingObj(v), bigint.BigSmall(v, 1), "boom"},
 		{"asIntN", vm.NumVal(8), throwingObj(v), "boom"},

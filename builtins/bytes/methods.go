@@ -3,7 +3,6 @@ package bytes
 import (
 	"math"
 	"slices"
-	"strconv"
 
 	"github.com/aperturerobotics/isojs/vm"
 )
@@ -18,7 +17,7 @@ func typedFrom(elem Elem) vm.HostFn {
 			return vm.Undef(), m.ThrowTypeError("TypedArray.from mapFn is not a function")
 		}
 
-		items, err := collectSourceValues(m, src)
+		items, err := collectSource(m, src, elem.Name()+".from", elem, hasMap)
 		if err != nil {
 			return vm.Undef(), err
 		}
@@ -53,53 +52,6 @@ func typedOf(elem Elem) vm.HostFn {
 	}
 }
 
-func collectSourceValues(m *vm.VM, src vm.Value) ([]vm.Value, error) {
-	if src.Kind == vm.KindNull || src.Kind == vm.KindUndef {
-		return nil, m.ThrowTypeError("Cannot convert undefined or null to object")
-	}
-	if tb, ok := AsTyped(m, src); ok {
-		items := make([]vm.Value, tb.Len)
-		for i := 0; i < tb.Len; i++ {
-			items[i], _ = tb.Value(m, i)
-		}
-		return items, nil
-	}
-	if src.Kind == vm.KindStr {
-		s := m.Text(src.Str)
-		var items []vm.Value
-		for _, r := range s {
-			items = append(items, m.StrVal(string(r)))
-		}
-		return items, nil
-	}
-	if src.Kind == vm.KindObj {
-		o := m.Obj(src.Obj)
-		if o != nil && o.Kind == vm.ObjArray {
-			items := make([]vm.Value, len(o.Items))
-			copy(items, o.Items)
-			return items, nil
-		}
-		lenVal := m.GetObj(src.Obj, m.Atoms.Intern("length"))
-		n, err := m.ToNumber(lenVal)
-		if err != nil {
-			return nil, err
-		}
-		count := 0
-		if !math.IsNaN(n) && n > 0 {
-			if math.IsInf(n, 1) {
-				return nil, m.ThrowRangeError("Invalid typed array length")
-			}
-			count = int(math.Trunc(n))
-		}
-		items := make([]vm.Value, count)
-		for i := 0; i < count; i++ {
-			items[i] = m.GetObj(src.Obj, m.Atoms.Intern(strconv.Itoa(i)))
-		}
-		return items, nil
-	}
-	return nil, nil
-}
-
 func typedAt(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 	b, ok := AsTyped(m, this)
 	if !ok {
@@ -131,62 +83,34 @@ func typedSet(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, erro
 	if !ok {
 		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.set called on incompatible receiver")
 	}
-	offset := 0
-	if len(args) > 1 && args[1].Kind != vm.KindUndef {
-		n, err := m.ToNumber(args[1])
-		if err != nil {
-			return vm.Undef(), err
-		}
-		if math.IsInf(n, 0) {
-			return vm.Undef(), m.ThrowRangeError("offset is out of bounds")
-		}
-		if !math.IsNaN(n) {
-			offset = int(math.Trunc(n))
-		}
-	}
-	if offset < 0 {
-		return vm.Undef(), m.ThrowRangeError("offset is out of bounds")
-	}
 
-	// Fast path when source is another TypedArray of the same element kind.
-	src := vm.Arg(args, 0)
-	if sb, ok := AsTyped(m, src); ok {
-		if offset+sb.Len > b.Len {
-			return vm.Undef(), m.ThrowRangeError("offset is out of bounds")
-		}
-		if sb.Elem.IsBig() != b.Elem.IsBig() {
-			return vm.Undef(), m.ThrowTypeError("Cannot mix BigInt and other types")
-		}
-		if sb.Elem == b.Elem {
-			size := b.Elem.Size()
-			tmp := make([]byte, sb.Len*size)
-			copy(tmp, sb.Data(m))
-			copy(b.DataMut(m)[offset*size:], tmp)
-			return vm.Undef(), nil
-		}
-		vals := make([]vm.Value, sb.Len)
-		for i := 0; i < sb.Len; i++ {
-			vals[i], _ = sb.Value(m, i)
-		}
-		for i, v := range vals {
-			if err := b.SetValue(m, offset+i, v); err != nil {
-				return vm.Undef(), err
-			}
-		}
-		return vm.Undef(), nil
-	}
-
-	items, err := collectSourceValues(m, src)
+	// Collect and convert the source's values, as psychoscript's collect
+	// does, before reading the offset.
+	items, err := collectSource(m, vm.Arg(args, 0), b.Elem.Name()+".set", b.Elem, false)
 	if err != nil {
 		return vm.Undef(), err
 	}
-	if offset+len(items) > b.Len {
-		return vm.Undef(), m.ThrowRangeError("offset is out of bounds")
-	}
+	raws := make([][8]byte, len(items))
 	for i, item := range items {
-		if err := b.SetValue(m, offset+i, item); err != nil {
+		if raws[i], err = ElementBytes(m, b.Elem, item); err != nil {
 			return vm.Undef(), err
 		}
+	}
+
+	// The values must fit at the offset.
+	offset := 0.0
+	if o := vm.Arg(args, 1); o.Kind != vm.KindUndef {
+		if offset, err = builtinInteger(m, o); err != nil {
+			return vm.Undef(), err
+		}
+	}
+	if offset < 0 || float64(len(items))+offset > float64(b.Len) {
+		return vm.Undef(), m.ThrowRangeError(b.Elem.Name() + ".set: the source does not fit at that offset.")
+	}
+	size, dst := b.Elem.Size(), b.DataMut(m)
+	for i, raw := range raws {
+		at := (int(offset) + i) * size
+		copy(dst[at:at+size], raw[:size])
 	}
 	return vm.Undef(), nil
 }

@@ -1853,8 +1853,8 @@ func (v *Vm) execGetProp(f *Frame, objVal Value, key Atom, icIdx int) (Exit, Val
 		v.push(NumValue(float64(len(obj.Items))))
 		return Exit{}, UndefValue(), execContinue
 	}
-	if obj.Kind == ObjBytes && obj.Bytes != nil && key == v.Names.Length {
-		v.push(NumValue(float64(obj.Bytes.Len)))
+	if b := typedView(obj); b != nil && key == v.Names.Length {
+		v.push(NumValue(float64(b.Len)))
 		return Exit{}, UndefValue(), execContinue
 	}
 	if icIdx >= 0 && icIdx < len(f.Func.ICSlots) {
@@ -2004,15 +2004,9 @@ func (v *Vm) execGetElem(objVal, key Value) (Exit, Value, execStatus) {
 			return Exit{}, UndefValue(), execContinue
 		}
 	}
-	if obj.Kind == ObjBytes && obj.Bytes != nil && obj.Bytes.Store != NoID && key.Kind == KindNum {
+	if b := typedView(obj); b != nil && key.Kind == KindNum {
 		if idx, ok := FastIndex(key.Num); ok {
-			buf := v.Heap.Get(obj.Bytes.Store).Storage
-			pos := obj.Bytes.Start + idx
-			if idx < obj.Bytes.Len && pos >= 0 && pos < len(buf) {
-				v.push(NumValue(float64(buf[pos])))
-			} else {
-				v.push(UndefValue())
-			}
+			v.push(v.typedGet(objVal.Obj, b, idx))
 			return Exit{}, UndefValue(), execContinue
 		}
 	}
@@ -2058,16 +2052,10 @@ func (v *Vm) execSetElem(objVal, key, val Value) (Value, execStatus) {
 		v.markContained(val)
 	}
 	obj := v.Heap.Get(objVal.Obj)
-	if obj.Kind == ObjBytes && obj.Bytes != nil && obj.Bytes.Store != NoID && key.Kind == KindNum {
+	if b := typedView(obj); b != nil && key.Kind == KindNum {
 		if idx, ok := FastIndex(key.Num); ok {
-			buf := v.Heap.Get(obj.Bytes.Store).Storage
-			pos := obj.Bytes.Start + idx
-			if idx < obj.Bytes.Len && pos >= 0 && pos < len(buf) {
-				n, errVal := v.toNumber(val)
-				if errVal != nil {
-					return *errVal, execThrow
-				}
-				buf[pos] = ToU8(n)
+			if errVal := v.typedSet(objVal.Obj, b, idx, val); errVal != nil {
+				return *errVal, execThrow
 			}
 			return UndefValue(), execContinue
 		}
@@ -2151,6 +2139,12 @@ func (v *Vm) hasProperty(id Id, key Atom) bool {
 			}
 			if idx, ok := arrayIndex(name); ok && idx < len(obj.Items) && obj.Items[idx].Kind != KindUninit {
 				return true
+			}
+		}
+		// A typed array has exactly its in-range indices.
+		if b := typedView(obj); b != nil {
+			if idx, ok := v.typedIndex(key); ok {
+				return idx < b.Len
 			}
 		}
 		if _, ok := obj.Props.Get(key); ok {

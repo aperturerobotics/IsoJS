@@ -1,0 +1,277 @@
+package bytes
+
+import (
+	"math"
+	"strconv"
+
+	"github.com/aperturerobotics/isojs/vm"
+)
+
+// This file ports the ArrayBuffer, DataView and typed array constructors and
+// the source collection of psychoscript's typed.rs and bytes.rs. Lengths and
+// offsets convert with BuiltinInteger except the DataView's, which call the
+// program's valueOf as psychoscript's view_number does.
+
+// requiresNew throws psychoscript's TypeError for a constructor called
+// without new.
+func requiresNew(m *vm.VM, this vm.Value, name string) error {
+	if this.Kind == vm.KindUninit {
+		return nil
+	}
+	return m.ThrowTypeError("Constructor " + name + " requires 'new'.")
+}
+
+// toIndex is psychoscript's to_index: undefined is 0, fractions truncate,
+// and a negative result reports false.
+func toIndex(m *vm.VM, v vm.Value) (float64, bool, error) {
+	if v.Kind == vm.KindUndef {
+		return 0, true, nil
+	}
+	n, err := builtinInteger(m, v)
+	return n, n >= 0, err
+}
+
+// builtinInteger is ToIntegerOrInfinity over BuiltinNumber.
+func builtinInteger(m *vm.VM, v vm.Value) (float64, error) {
+	n, err := BuiltinNumber(m, v)
+	if err != nil || math.IsNaN(n) {
+		return 0, err
+	}
+	return math.Trunc(n) + 0, nil
+}
+
+// valueText is v's text for a RangeError message; v is a primitive or an
+// object already converted without program code.
+func valueText(m *vm.VM, v vm.Value) (string, error) {
+	if v.Kind == vm.KindObj {
+		s, ok, err := BuiltinString(m, v)
+		if !ok && err == nil {
+			s = "[object " + m.TagOf(v) + "]"
+		}
+		return s, err
+	}
+	return m.ToString(v)
+}
+
+// arrayBufferCtor is new ArrayBuffer(length).
+func arrayBufferCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	// Require new and a non-negative length within the array limit.
+	if err := requiresNew(m, this, "ArrayBuffer"); err != nil {
+		return vm.Undef(), err
+	}
+	n, ok, err := toIndex(m, vm.Arg(args, 0))
+	if err != nil {
+		return vm.Undef(), err
+	}
+	if !ok || n > float64(vm.MaxArrayItems)*8 {
+		return vm.Undef(), m.ThrowRangeError("Invalid array buffer length")
+	}
+	return NewTyped(m, make([]byte, int(n)), ElemArrayBuffer), nil
+}
+
+// dataViewCtor is new DataView(buffer, byteOffset, byteLength). Both numbers
+// convert before either is checked.
+func dataViewCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	// Require new and an ArrayBuffer.
+	if err := requiresNew(m, this, "DataView"); err != nil {
+		return vm.Undef(), err
+	}
+	ab, ok := AsBytes(m, vm.Arg(args, 0))
+	if !ok || ab.Elem != ElemArrayBuffer {
+		return vm.Undef(), m.ThrowTypeError("First argument to DataView constructor must be an ArrayBuffer")
+	}
+
+	// The offset must lie within the buffer.
+	offset, err := viewInteger(m, vm.Arg(args, 1))
+	if err != nil {
+		return vm.Undef(), err
+	}
+	available := float64(ab.Len)
+	if offset < 0 || offset > available {
+		return vm.Undef(), m.ThrowRangeError("Start offset " + vm.FormatNumber(offset) + " is outside the bounds of the buffer")
+	}
+
+	// The length defaults to the rest of the buffer and must fit in it.
+	raw, err := viewInteger(m, vm.Arg(args, 2))
+	if err != nil {
+		return vm.Undef(), err
+	}
+	length := available - offset
+	if vm.Arg(args, 2).Kind != vm.KindUndef {
+		length = raw
+	}
+	if length < 0 || offset+length > available {
+		return vm.Undef(), m.ThrowRangeError("Invalid DataView length " + vm.FormatNumber(length))
+	}
+	return ViewValue(m, Bytes{Store: ab.Store, Start: int(offset), Len: int(length), Elem: ElemDataView}), nil
+}
+
+// typedArrayCtor is new <elem>Array(source, byteOffset, length): a view of
+// an ArrayBuffer, a copy of an object's values, or a zeroed array of a
+// primitive length.
+func typedArrayCtor(elem Elem) vm.HostFn {
+	return func(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+		// Require new, then dispatch on the source.
+		name := elem.Name()
+		if err := requiresNew(m, this, name); err != nil {
+			return vm.Undef(), err
+		}
+		source := vm.Arg(args, 0)
+		if ab, ok := AsBytes(m, source); ok && ab.Elem == ElemArrayBuffer {
+			return fromBuffer(m, elem, ab, vm.Arg(args, 1), vm.Arg(args, 2))
+		}
+		if source.Kind == vm.KindObj {
+			items, err := collectSource(m, source, "new "+name+"(...)", elem, false)
+			if err != nil {
+				return vm.Undef(), err
+			}
+			return newFromValues(m, elem, items)
+		}
+
+		// A primitive is a length.
+		n, err := typedLength(m, source)
+		if err != nil {
+			return vm.Undef(), err
+		}
+		if n > math.MaxInt/elem.Size() {
+			return vm.Undef(), m.ThrowRangeError("Invalid typed array length")
+		}
+		return NewTyped(m, make([]byte, n*elem.Size()), elem), nil
+	}
+}
+
+// typedLength is psychoscript's typed_length: a primitive length as ToIndex
+// reads it, where fractions truncate and NaN is 0.
+func typedLength(m *vm.VM, source vm.Value) (int, error) {
+	// Undefined is 0; anything else converts without program code.
+	n := 0.0
+	if source.Kind != vm.KindUndef {
+		var err error
+		if n, err = builtinInteger(m, source); err != nil {
+			return 0, err
+		}
+	}
+	if math.IsInf(n, 0) || n < 0 {
+		s, err := m.ToString(source)
+		if err != nil {
+			return 0, err
+		}
+		return 0, m.ThrowRangeError("Invalid typed array length: " + s)
+	}
+	if n > float64(vm.MaxArrayItems) {
+		return 0, m.ThrowRangeError("Invalid array length")
+	}
+	return int(n), nil
+}
+
+// fromBuffer is psychoscript's from_buffer: a view of elem over ArrayBuffer
+// ab from byte offset for length elements, by default the rest of it.
+func fromBuffer(m *vm.VM, elem Elem, ab Bytes, offset, length vm.Value) (vm.Value, error) {
+	// The offset must be a non-negative multiple of the element size.
+	name, size, total := elem.Name(), elem.Size(), ab.Len
+	start, ok, err := toIndex(m, offset)
+	if err != nil {
+		return vm.Undef(), err
+	}
+	if !ok {
+		s, err := valueText(m, offset)
+		if err != nil {
+			return vm.Undef(), err
+		}
+		return vm.Undef(), m.ThrowRangeError("Start offset " + s + " is outside the bounds of the buffer")
+	}
+	if math.Mod(start, float64(size)) != 0 {
+		return vm.Undef(), m.ThrowRangeError("start offset of " + name + " should be a multiple of " + strconv.Itoa(size))
+	}
+
+	// Without a length the view takes the rest of a whole-element buffer.
+	if length.Kind == vm.KindUndef {
+		if total%size != 0 {
+			return vm.Undef(), m.ThrowRangeError("byte length of " + name + " should be a multiple of " + strconv.Itoa(size))
+		}
+		if start > float64(total) {
+			return vm.Undef(), m.ThrowRangeError("Start offset " + vm.FormatNumber(start) + " is outside the bounds of the buffer")
+		}
+		return ViewValue(m, Bytes{Store: ab.Store, Start: int(start), Len: (total - int(start)) / size, Elem: elem}), nil
+	}
+
+	// A given length must fit after the offset.
+	n, ok, err := toIndex(m, length)
+	if err != nil {
+		return vm.Undef(), err
+	}
+	if !ok || start+n*float64(size) > float64(total) {
+		s, err := valueText(m, length)
+		if err != nil {
+			return vm.Undef(), err
+		}
+		return vm.Undef(), m.ThrowRangeError("Invalid typed array length: " + s)
+	}
+	return ViewValue(m, Bytes{Store: ab.Store, Start: int(start), Len: int(n), Elem: elem}), nil
+}
+
+// newFromValues is a new elem typed array holding items converted.
+func newFromValues(m *vm.VM, elem Elem, items []vm.Value) (vm.Value, error) {
+	out := NewTyped(m, make([]byte, len(items)*elem.Size()), elem)
+	b := BytesRef(m, out.Obj)
+	for i, item := range items {
+		if err := b.SetValue(m, i, item); err != nil {
+			return vm.Undef(), err
+		}
+	}
+	return out, nil
+}
+
+// collectSource is the values source describes for a typed array of elem,
+// as psychoscript's collect reads them: a typed array's elements, an
+// iterable's values, or an array-like's indices up to its length. Without a
+// mapper, a typed array source must agree with elem on being BigInt.
+func collectSource(m *vm.VM, source vm.Value, name string, elem Elem, mapped bool) ([]vm.Value, error) {
+	// A typed array gives its elements.
+	if tb, ok := AsTyped(m, source); ok {
+		if !mapped && tb.Elem.IsBig() != elem.IsBig() {
+			return nil, m.ThrowTypeError("Cannot mix BigInt and other types, use explicit conversions")
+		}
+		items := make([]vm.Value, tb.Len)
+		for i := range items {
+			items[i], _ = tb.Value(m, i)
+		}
+		return items, nil
+	}
+
+	// Nullish is refused; an iterable is drained.
+	if source.IsNullish() || source.Kind == vm.KindUninit {
+		return nil, m.ThrowTypeError(name + " expects a Uint8Array, an array, an iterable, or an array-like of numbers, received " + m.DescribeValue(source) + ".")
+	}
+	if m.IsIterable(source) {
+		return m.CollectIterable(source)
+	}
+
+	// Any other primitive has no length.
+	if source.Kind != vm.KindObj {
+		return nil, nil
+	}
+
+	// An object is array-like: its length, then each index.
+	lenVal, err := m.Get(source.Obj, m.Names.Length)
+	if err != nil {
+		return nil, err
+	}
+	n, err := builtinInteger(m, lenVal)
+	if err != nil {
+		return nil, err
+	}
+	n = max(n, 0)
+	if n > float64(vm.MaxArrayItems) {
+		return nil, m.ThrowRangeError("Invalid array length")
+	}
+
+	// Read each index in order; a getter may throw.
+	items := make([]vm.Value, int(n))
+	for i := range items {
+		if items[i], err = m.Get(source.Obj, m.Atoms.Intern(strconv.Itoa(i))); err != nil {
+			return nil, err
+		}
+	}
+	return items, nil
+}

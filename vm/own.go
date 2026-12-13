@@ -83,6 +83,17 @@ func (v *Vm) OwnSlot(id Id, key Atom) (OwnSlot, bool) {
 		}
 	}
 
+	// A typed array's in-range elements are writable, enumerable and
+	// configurable data; no other index is its own property.
+	if b := typedView(obj); b != nil {
+		if idx, ok := v.typedIndex(key); ok {
+			if idx >= b.Len {
+				return OwnSlot{}, false
+			}
+			return OwnSlot{Value: v.typedGet(id, b, idx), Writable: true, Enumerable: true, Configurable: true}, true
+		}
+	}
+
 	// An ordinary property reports its own flags with the object's applied;
 	// a function's virtual name and length are read-only and hidden.
 	p, ok := obj.Props.Get(key)
@@ -164,6 +175,11 @@ func (v *Vm) ownKeys(id Id, all bool) []Atom {
 		}
 		if all {
 			out = append(out, v.Names.Length)
+		}
+	}
+	if b := typedView(obj); b != nil {
+		for i := range b.Len {
+			out = append(out, v.Atoms.Intern(strconv.Itoa(i)))
 		}
 	}
 

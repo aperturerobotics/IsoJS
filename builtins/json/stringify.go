@@ -393,7 +393,8 @@ type entry struct {
 // entries lists the members of object id JSON.stringify writes. An error
 // writes its name and message first, then its other own enumerable
 // properties; an ordinary or arguments object its own enumerable
-// properties; other kinds, such as Map, Set, Date and RegExp, nothing. A
+// properties; a typed array its elements; other kinds, such as Map, Set,
+// Date, RegExp, ArrayBuffer and DataView, nothing. A
 // replacer list picks the listed keys present among those, in list order.
 func (w *walker) entries(id jsvm.Id) ([]entry, error) {
 	// Collect the members the object's kind gives.
@@ -411,6 +412,13 @@ func (w *walker) entries(id jsvm.Id) ([]entry, error) {
 			return nil, err
 		}
 		out = append(out, rest...)
+	case obj.Kind == jsvm.ObjBytes && obj.Bytes != nil && obj.Bytes.HasElements():
+		// A typed array writes its elements by index and nothing else, as
+		// psychoscript's bytes json_value does.
+		for i := range obj.Bytes.Len {
+			k := w.v.Atoms.Intern(strconv.Itoa(i))
+			out = append(out, entry{k, w.v.GetObj(id, k)})
+		}
 	case obj.Kind == jsvm.ObjOrdinary && obj.Data == nil, obj.Kind == jsvm.ObjArguments:
 		rest, err := w.ownEntries(id, false)
 		if err != nil {

@@ -226,7 +226,7 @@ func byteLength(s string, enc encoding) int {
 func decode(data []byte, enc encoding) string {
 	switch enc {
 	case encUTF8:
-		return externalText(lossyUTF8(data))
+		return jsbytes.ExternalText(jsbytes.LossyUTF8(data))
 	case encHex:
 		return vm.HexEncode(data)
 	case encBase64:
@@ -238,7 +238,7 @@ func decode(data []byte, enc encoding) string {
 		for _, c := range data {
 			b.WriteRune(rune(c))
 		}
-		return externalText(b.String())
+		return jsbytes.ExternalText(b.String())
 	case encASCII:
 		out := make([]byte, len(data))
 		for i, c := range data {
@@ -253,67 +253,6 @@ func decode(data []byte, enc encoding) string {
 		}
 		return vm.StringFromUnits(units)
 	}
-}
-
-// externalText is host text as VM text: a literal U+10FFFF is doubled.
-func externalText(s string) string {
-	if !vm.HasMark(s) {
-		return s
-	}
-	return strings.ReplaceAll(s, string(vm.LoneSurrogateMark), string(vm.LoneSurrogateMark)+string(vm.LoneSurrogateMark))
-}
-
-// lossyUTF8 decodes data, replacing each maximal invalid subpart with
-// U+FFFD, as Rust's String::from_utf8_lossy does.
-func lossyUTF8(data []byte) string {
-	if utf8.Valid(data) {
-		return string(data)
-	}
-	var b strings.Builder
-	for i := 0; i < len(data); {
-		r, size := utf8.DecodeRune(data[i:])
-		if r != utf8.RuneError || size > 1 {
-			b.Write(data[i : i+size])
-			i += size
-			continue
-		}
-		b.WriteRune(utf8.RuneError)
-		i += invalidSubpartLen(data[i:])
-	}
-	return b.String()
-}
-
-// invalidSubpartLen is the length of the maximal subpart of the invalid
-// sequence at the start of s: its lead byte and the continuation bytes that
-// could still begin a valid sequence.
-func invalidSubpartLen(s []byte) int {
-	// The lead byte fixes how many continuation bytes may follow and the range of the first.
-	lo, hi := byte(0x80), byte(0xBF)
-	need := 0
-	switch c := s[0]; {
-	case c >= 0xC2 && c <= 0xDF:
-		need = 1
-	case c == 0xE0:
-		need, lo = 2, 0xA0
-	case c == 0xED:
-		need, hi = 2, 0x9F
-	case c >= 0xE1 && c <= 0xEF:
-		need = 2
-	case c == 0xF0:
-		need, lo = 3, 0x90
-	case c >= 0xF1 && c <= 0xF3:
-		need = 3
-	case c == 0xF4:
-		need, hi = 3, 0x8F
-	default:
-		return 1
-	}
-	n := 1
-	for n <= need && n < len(s) && s[n] >= lo && s[n] <= hi {
-		n++
-		lo, hi = 0x80, 0xBF
-	}
-	return n
 }
 
 // Setup installs the Buffer constructor, its statics and Buffer.prototype.
@@ -397,28 +336,6 @@ func asU8(v *vm.VM, val vm.Value) (jsbytes.Bytes, bool) {
 	return b, true
 }
 
-// arrayItems returns array id's elements, a hole read through the
-// prototype chain, after checking the length against the array limit.
-func arrayItems(v *vm.VM, id vm.Id) ([]vm.Value, error) {
-	// Refuse an array past the limit, then read each element.
-	items := v.Obj(id).Items
-	if len(items) > vm.MaxArrayItems {
-		return nil, v.ThrowRangeError("Invalid array length")
-	}
-	out := make([]vm.Value, len(items))
-	for i, it := range items {
-		if it.Kind == vm.KindUninit {
-			x, err := v.Get(id, v.Atoms.Intern(strconv.Itoa(i)))
-			if err != nil {
-				return nil, err
-			}
-			it = x
-		}
-		out[i] = it
-	}
-	return out, nil
-}
-
 // u8sOf converts each value with ToNumber and then ToUint8.
 func u8sOf(v *vm.VM, vals []vm.Value) ([]byte, error) {
 	out := make([]byte, len(vals))
@@ -456,7 +373,7 @@ func bytesFrom(v *vm.VM, val, second vm.Value) ([]byte, error) {
 	if val.Kind == vm.KindObj {
 		id := val.Obj
 		if v.Obj(id).Kind == vm.ObjArray {
-			items, err := arrayItems(v, id)
+			items, err := jsbytes.ArrayItems(v, id)
 			if err != nil {
 				return nil, err
 			}
@@ -465,7 +382,7 @@ func bytesFrom(v *vm.VM, val, second vm.Value) ([]byte, error) {
 		t := v.GetObj(id, v.Atoms.Intern("type"))
 		d := v.GetObj(id, v.Atoms.Intern("data"))
 		if t.Kind == vm.KindStr && v.Text(t.Str) == "Buffer" && d.Kind == vm.KindObj && v.Obj(d.Obj).Kind == vm.ObjArray {
-			items, err := arrayItems(v, d.Obj)
+			items, err := jsbytes.ArrayItems(v, d.Obj)
 			if err != nil {
 				return nil, err
 			}
@@ -512,7 +429,7 @@ func bufferCall(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error
 func bufferOf(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	data := make([]byte, len(args))
 	for i, a := range args {
-		n, err := builtinNumber(v, a)
+		n, err := jsbytes.BuiltinNumber(v, a)
 		if err != nil {
 			return vm.UndefVal(), err
 		}
@@ -570,7 +487,7 @@ func safeInteger(v *vm.VM, val vm.Value, name string) (float64, error) {
 	// An object other than a typed array is read as its number.
 	if val.Kind == vm.KindObj {
 		if _, ok := jsbytes.AsTyped(v, val); !ok {
-			n, err := builtinNumber(v, val)
+			n, err := jsbytes.BuiltinNumber(v, val)
 			if err != nil {
 				return 0, err
 			}
@@ -733,7 +650,7 @@ func bufferConcat(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, err
 	if list.Kind != vm.KindObj || v.Obj(list.Obj).Kind != vm.ObjArray {
 		return vm.UndefVal(), v.ThrowTypeError("Buffer.concat expects an array of Buffers, received " + v.DescribeValue(list) + ".")
 	}
-	items, err := arrayItems(v, list.Obj)
+	items, err := jsbytes.ArrayItems(v, list.Obj)
 	if err != nil {
 		return vm.UndefVal(), err
 	}
@@ -1301,93 +1218,4 @@ func bSwap32(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
 // bSwap64 is Buffer.prototype.swap64.
 func bSwap64(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
 	return swap(v, this, 8)
-}
-
-// builtinNumber is ToNumber without calling program code, as psychoscript's
-// builtin_number: a Date gives its time value and any other object the
-// number of its builtinString text.
-func builtinNumber(v *vm.VM, val vm.Value) (float64, error) {
-	// A primitive converts as usual; a Date and a namespace have fixed numbers.
-	if val.Kind != vm.KindObj {
-		return v.ToNumber(val)
-	}
-	switch v.Obj(val.Obj).Kind {
-	case vm.ObjDate:
-		return v.DateOf(val).Time, nil
-	case vm.ObjNamespace:
-		return math.NaN(), nil
-	}
-	s, ok, err := builtinString(v, val)
-	if err != nil || !ok {
-		return math.NaN(), err
-	}
-	return v.ToNumber(v.StrVal(s))
-}
-
-// builtinString is the text of an object without calling program code,
-// for the kinds whose text can be a number: an array joins its elements'
-// texts, a typed array its numbers, a Buffer its UTF-8, and an error is
-// "name: message". It reports false for the kinds whose text is never a
-// number.
-func builtinString(v *vm.VM, val vm.Value) (string, bool, error) {
-	if val.Kind != vm.KindObj {
-		s, err := v.ToString(val)
-		return s, true, err
-	}
-	id := val.Obj
-	switch v.Obj(id).Kind {
-	case vm.ObjArray:
-		items, err := arrayItems(v, id)
-		if err != nil {
-			return "", false, err
-		}
-		var b strings.Builder
-		for i, it := range items {
-			if i > 0 {
-				b.WriteByte(',')
-			}
-			if it.IsNullish() {
-				continue
-			}
-			s, ok, err := builtinString(v, it)
-			if err != nil {
-				return "", false, err
-			}
-			if !ok {
-				s = "[object]"
-			}
-			b.WriteString(s)
-			if b.Len() > vm.MaxStringLen {
-				return "", false, v.ThrowRangeError("Invalid string length")
-			}
-		}
-		return b.String(), true, nil
-	case vm.ObjBytes:
-		bb, _ := jsbytes.AsBytes(v, val)
-		switch {
-		case !bb.Elem.HasElements():
-			return "", false, nil
-		case bb.Elem != jsbytes.ElemU8:
-			return jsbytes.JoinNums(v, bb, ","), true, nil
-		case bb.Buffer:
-			return externalText(lossyUTF8(bb.Data(v))), true, nil
-		}
-		return jsbytes.JoinBytes(bb.Data(v), ","), true, nil
-	case vm.ObjError:
-		name, msg := "Error", ""
-		if n := v.GetObj(id, v.Names.Name); n.Kind == vm.KindStr {
-			name = v.Text(n.Str)
-		}
-		if m := v.GetObj(id, v.Names.Message); m.Kind == vm.KindStr {
-			msg = v.Text(m.Str)
-		}
-		switch {
-		case msg == "":
-			return name, true, nil
-		case name == "":
-			return msg, true, nil
-		}
-		return name + ": " + msg, true, nil
-	}
-	return "", false, nil
 }

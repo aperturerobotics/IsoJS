@@ -765,12 +765,19 @@ func (v *Vm) AsBytes(id Id) (*BytesData, bool) {
 	return &BytesData{Buf: store.Storage, Offset: view.Start, Length: view.Len, IsBuffer: view.Buffer, Store: view.Store}, true
 }
 
-// NewBytes allocates a Uint8Array, or a Buffer when isBuffer is set, owning data.
-func (v *Vm) NewBytes(data []byte, isBuffer bool) Value {
+// NewStorage allocates a storage object owning data. Its Proto names the
+// ArrayBuffer that owns the storage once one exists, as psychoscript's
+// array_buffer_of records it, so every view's buffer is the same object.
+func (v *Vm) NewStorage(data []byte) Id {
 	store := NewObj(NoID, ObjStorage)
 	store.Storage = data
+	return v.Alloc(store)
+}
+
+// NewBytes allocates a Uint8Array, or a Buffer when isBuffer is set, owning data.
+func (v *Vm) NewBytes(data []byte, isBuffer bool) Value {
 	v.chargeHeap(uint64(len(data)))
-	return v.NewBytesView(v.Alloc(store), 0, len(data), isBuffer)
+	return v.NewBytesView(v.NewStorage(data), 0, len(data), isBuffer)
 }
 
 // NewBytesView allocates a Uint8Array, or a Buffer when isBuffer is set, over

@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/aperturerobotics/isojs/builtins/bigint"
+
 	"github.com/aperturerobotics/isojs/vm"
 )
 
@@ -367,17 +369,30 @@ func BigBytes(m *vm.VM, v vm.Value) [8]byte {
 	return raw
 }
 
-// ElementBytes converts v into its little-endian element bytes for elem.
+// ElementBytes converts v into its little-endian element bytes for elem, as
+// psychoscript's element_bytes does, without calling program code: a number
+// element takes BuiltinNumber of v, and a BigInt element converts v, or an
+// object's BuiltinString text, with BigInt's own conversion.
 func ElementBytes(m *vm.VM, elem Elem, v vm.Value) ([8]byte, error) {
-	// Convert BigInt elements directly or numeric elements via ToNumber.
 	var raw [8]byte
 	if elem.IsBig() {
-		if v.Kind != vm.KindBigInt {
-			return raw, m.ThrowTypeError("Cannot convert value to a BigInt")
+		if v.Kind == vm.KindObj {
+			s, ok, err := BuiltinString(m, v)
+			if err != nil {
+				return raw, err
+			}
+			if !ok {
+				s = "[object " + m.TagOf(v) + "]"
+			}
+			v = m.StrVal(s)
 		}
-		return BigBytes(m, v), nil
+		n, err := bigint.BigIntOf(m, v)
+		if err != nil {
+			return raw, err
+		}
+		return BigBytes(m, n), nil
 	}
-	n, err := m.ToNumber(v)
+	n, err := BuiltinNumber(m, v)
 	if err != nil {
 		return raw, err
 	}
@@ -410,10 +425,7 @@ func StorageMut(m *vm.VM, store vm.ID) []byte {
 
 // NewStorage allocates a new VM storage object holding data.
 func NewStorage(m *vm.VM, data []byte) vm.ID {
-	return m.Alloc(vm.Obj{
-		Kind:    vm.ObjStorage,
-		Storage: data,
-	})
+	return m.NewStorage(data)
 }
 
 // ByteLen returns the byte length of the view.
@@ -567,14 +579,19 @@ func ViewValue(m *vm.VM, b Bytes) vm.Value {
 }
 
 // NewTyped allocates a new typed array holding data with element kind elem.
+// A new ArrayBuffer owns its storage.
 func NewTyped(m *vm.VM, data []byte, elem Elem) vm.Value {
 	store := NewStorage(m, data)
-	return ViewValue(m, Bytes{
+	v := ViewValue(m, Bytes{
 		Store: store,
 		Start: 0,
 		Len:   len(data) / elem.Size(),
 		Elem:  elem,
 	})
+	if elem == ElemArrayBuffer {
+		m.Obj(store).Proto = v.Obj
+	}
+	return v
 }
 
 // NewLike allocates new typed array storage holding data of src's kind: a
@@ -647,90 +664,29 @@ func BytesRef(m *vm.VM, id vm.ID) Bytes {
 	return fromView(*o.Bytes)
 }
 
-// ArrayBufferOf returns an ArrayBuffer object referencing the storage of id.
+// ArrayBufferOf returns the ArrayBuffer that owns the storage of view id,
+// making it the first time a view's buffer is needed, as psychoscript's
+// array_buffer_of does. The storage object's Proto records the owner.
 func ArrayBufferOf(m *vm.VM, id vm.ID) vm.ID {
+	// An ArrayBuffer is its own buffer, and an owned storage names its owner.
 	b := BytesRef(m, id)
 	if b.Elem == ElemArrayBuffer {
 		return id
 	}
+	store := m.Obj(b.Store)
+	if store.Proto != vm.NoID {
+		return store.Proto
+	}
+
+	// The owner spans the whole storage.
 	ab := ViewValue(m, Bytes{
 		Store: b.Store,
 		Start: 0,
-		Len:   len(Storage(m, b.Store)),
+		Len:   len(store.Storage),
 		Elem:  ElemArrayBuffer,
 	})
+	store.Proto = ab.Obj
 	return ab.Obj
-}
-
-// IndexLen returns the element count for typed arrays, or 0 for ArrayBuffer/DataView.
-func IndexLen(m *vm.VM, id vm.ID) int {
-	b := BytesRef(m, id)
-	if !b.Elem.HasElements() {
-		return 0
-	}
-	return b.Len
-}
-
-// HasOwn reports whether bytes object id has an own property for key.
-func HasOwn(m *vm.VM, id vm.ID, key vm.Atom) bool {
-	b := BytesRef(m, id)
-	name := m.Atoms.Text(key)
-	if b.Elem.HasElements() {
-		if idx, err := strconv.Atoi(name); err == nil && idx >= 0 && idx < b.Len {
-			return true
-		}
-	}
-	return false
-}
-
-// GetProp reads an indexed element or intrinsic property on bytes object id.
-func GetProp(m *vm.VM, id vm.ID, key vm.Atom) (vm.Value, bool) {
-	// Resolve standard byteLength, byteOffset, length, and buffer properties first.
-	b := BytesRef(m, id)
-	switch m.Atoms.Text(key) {
-	case "byteLength":
-		return vm.NumVal(float64(b.ByteLen())), true
-	case "byteOffset":
-		if b.Elem != ElemArrayBuffer {
-			return vm.NumVal(float64(b.Start)), true
-		}
-	case "length":
-		if b.Elem.HasElements() {
-			return vm.NumVal(float64(b.Len)), true
-		}
-	case "buffer":
-		if b.Elem != ElemArrayBuffer {
-			return vm.ObjVal(ArrayBufferOf(m, id)), true
-		}
-	case "BYTES_PER_ELEMENT":
-		if b.Elem.HasElements() {
-			return vm.NumVal(float64(b.Elem.Size())), true
-		}
-	}
-
-	// Check numeric element index for typed arrays.
-	if b.Elem.HasElements() {
-		if idx, err := strconv.Atoi(m.Atoms.Text(key)); err == nil && idx >= 0 {
-			if v, ok := b.Value(m, idx); ok {
-				return v, true
-			}
-			return vm.Undef(), true
-		}
-	}
-	return vm.Undef(), false
-}
-
-// SetProp writes an indexed element on typed array id.
-func SetProp(m *vm.VM, id vm.ID, key vm.Atom, val vm.Value) (bool, error) {
-	b := BytesRef(m, id)
-	if !b.Elem.HasElements() {
-		return false, nil
-	}
-	idx, err := strconv.Atoi(m.Atoms.Text(key))
-	if err != nil || idx < 0 {
-		return false, nil
-	}
-	return true, b.SetValue(m, idx, val)
 }
 
 // JoinBytes joins raw byte values as decimal strings separated by sep.
@@ -849,180 +805,83 @@ func IterStep(m *vm.VM, target vm.ID, pos int, kind vm.IterKind) (vm.Value, bool
 // Setup registers ArrayBuffer, DataView, all 12 TypedArrays, Buffer, TextEncoder,
 // TextDecoder, atob, and btoa on m.
 func Setup(m *vm.VM) {
+	// Element reads and writes on every typed array go through this codec.
+	m.TypedGet = func(m *vm.VM, id vm.ID, idx int) vm.Value {
+		v, _ := BytesRef(m, id).Value(m, idx)
+		return v
+	}
+	m.TypedSet = func(m *vm.VM, id vm.ID, idx int, val vm.Value) error {
+		return BytesRef(m, id).SetValue(m, idx, val)
+	}
+
 	// Register ArrayBuffer, DataView, and all 12 TypedArray constructors.
-	m.Ctor("ArrayBuffer", 1, arrayBufferCtor, m.Realm.BytesProtos[ElemArrayBuffer.Code()], vm.Undef())
-	m.Ctor("DataView", 1, dataViewCtor, m.Realm.BytesProtos[ElemDataView.Code()], vm.Undef())
+	setupArrayBuffer(m)
+	setupDataView(m)
 	for _, elem := range TypedElems {
-		e := elem
-		proto := m.Realm.BytesProtos[e.Code()]
-		ctorID := m.Ctor(e.Name(), 3, typedArrayCtor(e), proto, vm.Undef())
-		m.Method(ctorID.Obj, "from", 1, typedFrom(e))
-		m.Method(ctorID.Obj, "of", 0, typedOf(e))
-		m.DefineHidden(ctorID.Obj, m.Atoms.Intern("BYTES_PER_ELEMENT"), vm.NumVal(float64(e.Size())))
-		m.DefineHidden(proto, m.Atoms.Intern("BYTES_PER_ELEMENT"), vm.NumVal(float64(e.Size())))
-		m.Method(proto, "at", 1, typedAt)
-		m.Method(proto, "subarray", 2, typedSubarray)
-		m.Method(proto, "slice", 2, typedSlice)
-		m.Method(proto, "set", 1, typedSet)
-		m.Method(proto, "fill", 1, typedFill)
-		m.Method(proto, "reverse", 0, typedReverse)
-		m.Method(proto, "sort", 1, typedSort)
-		m.Method(proto, "toSorted", 1, typedToSorted)
-		m.Method(proto, "toReversed", 0, typedToReversed)
-		m.Method(proto, "with", 2, typedWith)
-		m.Method(proto, "copyWithin", 2, typedCopyWithin)
-		m.Method(proto, "indexOf", 1, typedIndexOf)
-		m.Method(proto, "lastIndexOf", 1, typedLastIndexOf)
-		m.Method(proto, "includes", 1, typedIncludes)
-		m.Method(proto, "join", 1, typedJoin)
-		m.Method(proto, "toString", 0, typedToString)
-		m.Method(proto, "keys", 0, typedIter(vm.IterKeys))
-		m.Method(proto, "values", 0, typedIter(vm.IterValues))
-		m.Method(proto, "entries", 0, typedIter(vm.IterEntries))
-		m.DefineHidden(proto, vm.SymIterator, m.GetObj(proto, m.Atoms.Intern("values")))
-		m.Method(proto, "map", 1, typedMap)
-		m.Method(proto, "filter", 1, typedFilter)
-		m.Method(proto, "forEach", 1, typedForEach)
-		m.Method(proto, "some", 1, typedSome)
-		m.Method(proto, "every", 1, typedEvery)
-		m.Method(proto, "find", 1, typedFind(false, false))
-		m.Method(proto, "findIndex", 1, typedFind(false, true))
-		m.Method(proto, "findLast", 1, typedFind(true, false))
-		m.Method(proto, "findLastIndex", 1, typedFind(true, true))
-		m.Method(proto, "reduce", 1, typedReduce(false))
-		m.Method(proto, "reduceRight", 1, typedReduce(true))
-		if e == ElemU8 {
-			m.Method(ctorID.Obj, "fromBase64", 1, uint8FromBase64)
-			m.Method(ctorID.Obj, "fromHex", 1, uint8FromHex)
-			m.Method(proto, "toBase64", 0, uint8ToBase64)
-			m.Method(proto, "toHex", 0, uint8ToHex)
-			m.Method(proto, "setFromBase64", 1, uint8SetFromBase64)
-			m.Method(proto, "setFromHex", 1, uint8SetFromHex)
-		}
+		setupTyped(m, elem)
 	}
 
 	// Register Node Buffer, TextEncoder, TextDecoder, atob, and btoa.
 	setupEncoding(m)
 }
 
-func arrayBufferCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-	// Enforce 'new' and allocate zeroed byte storage of requested byteLength.
-	if this.Kind != vm.KindUninit {
-		return vm.Undef(), m.ThrowTypeError("Constructor ArrayBuffer requires 'new'")
+// setupTyped registers the typed array constructor of elem and its
+// prototype, in psychoscript's typed.rs and bytes.rs order: Uint8Array has
+// the Base64 and hex methods after toString.
+func setupTyped(m *vm.VM, e Elem) {
+	// The constructor carries from, of and BYTES_PER_ELEMENT.
+	proto := m.Realm.BytesProtos[e.Code()]
+	ctorID := m.Ctor(e.Name(), 3, typedArrayCtor(e), proto, vm.Undef())
+	m.Method(ctorID.Obj, "from", 1, typedFrom(e))
+	m.Method(ctorID.Obj, "of", 0, typedOf(e))
+	if e == ElemU8 {
+		m.Method(ctorID.Obj, "fromBase64", 1, uint8FromBase64)
+		m.Method(ctorID.Obj, "fromHex", 1, uint8FromHex)
 	}
-	n, err := m.ToNumber(vm.Arg(args, 0))
-	if err != nil {
-		return vm.Undef(), err
-	}
-	length := 0
-	if !math.IsNaN(n) && !math.IsInf(n, 0) {
-		length = int(math.Trunc(n))
-	}
-	if length < 0 {
-		return vm.Undef(), m.ThrowRangeError("Invalid array buffer length")
-	}
-	return NewTyped(m, make([]byte, length), ElemArrayBuffer), nil
-}
+	m.DefineHidden(ctorID.Obj, m.Atoms.Intern("BYTES_PER_ELEMENT"), vm.NumVal(float64(e.Size())))
+	m.DefineHidden(proto, m.Atoms.Intern("BYTES_PER_ELEMENT"), vm.NumVal(float64(e.Size())))
+	setupAccessors(m, proto, e.Name(), "length", "byteLength", "byteOffset", "buffer")
 
-func dataViewCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-	// Enforce 'new' and validate ArrayBuffer argument, byteOffset, and byteLength.
-	if this.Kind != vm.KindUninit {
-		return vm.Undef(), m.ThrowTypeError("Constructor DataView requires 'new'")
+	// Element access, search and conversion methods.
+	m.Method(proto, "at", 1, typedAt)
+	m.Method(proto, "slice", 2, typedSlice)
+	m.Method(proto, "subarray", 2, typedSubarray)
+	m.Method(proto, "set", 1, typedSet)
+	m.Method(proto, "fill", 1, typedFill)
+	m.Method(proto, "reverse", 0, typedReverse)
+	m.Method(proto, "sort", 1, typedSort)
+	m.Method(proto, "toSorted", 1, typedToSorted)
+	m.Method(proto, "toReversed", 0, typedToReversed)
+	m.Method(proto, "with", 2, typedWith)
+	m.Method(proto, "copyWithin", 2, typedCopyWithin)
+	m.Method(proto, "indexOf", 1, typedIndexOf)
+	m.Method(proto, "lastIndexOf", 1, typedLastIndexOf)
+	m.Method(proto, "includes", 1, typedIncludes)
+	m.Method(proto, "join", 1, typedJoin)
+	m.Method(proto, "toString", 0, typedToString)
+	if e == ElemU8 {
+		m.Method(proto, "toBase64", 0, uint8ToBase64)
+		m.Method(proto, "toHex", 0, uint8ToHex)
+		m.Method(proto, "setFromBase64", 1, uint8SetFromBase64)
+		m.Method(proto, "setFromHex", 1, uint8SetFromHex)
 	}
-	ab, ok := AsBytes(m, vm.Arg(args, 0))
-	if !ok || ab.Elem != ElemArrayBuffer {
-		return vm.Undef(), m.ThrowTypeError("First argument to DataView constructor must be an ArrayBuffer")
-	}
-	offset := 0
-	if len(args) > 1 && args[1].Kind != vm.KindUndef {
-		n, err := m.ToNumber(args[1])
-		if err != nil {
-			return vm.Undef(), err
-		}
-		offset = int(math.Trunc(n))
-	}
-	if offset < 0 || offset > ab.Len {
-		return vm.Undef(), m.ThrowRangeError("Start offset is outside the bounds of the buffer")
-	}
-	byteLen := ab.Len - offset
-	if len(args) > 2 && args[2].Kind != vm.KindUndef {
-		n, err := m.ToNumber(args[2])
-		if err != nil {
-			return vm.Undef(), err
-		}
-		byteLen = int(math.Trunc(n))
-	}
-	if byteLen < 0 || offset+byteLen > ab.Len {
-		return vm.Undef(), m.ThrowRangeError("Invalid DataView length")
-	}
-	return ViewValue(m, Bytes{Store: ab.Store, Start: offset, Len: byteLen, Elem: ElemDataView}), nil
-}
 
-func typedArrayCtor(elem Elem) vm.HostFn {
-	return func(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-		// Enforce 'new' invocation.
-		if this.Kind != vm.KindUninit {
-			return vm.Undef(), m.ThrowTypeError(fmt.Sprintf("Constructor %s requires 'new'", elem.Name()))
-		}
-		first := vm.Arg(args, 0)
-
-		// Handle ArrayBuffer view construction with optional byteOffset and length.
-		if ab, ok := AsBytes(m, first); ok && ab.Elem == ElemArrayBuffer {
-			offset := 0
-			if len(args) > 1 && args[1].Kind != vm.KindUndef {
-				n, err := m.ToNumber(args[1])
-				if err != nil {
-					return vm.Undef(), err
-				}
-				offset = int(math.Trunc(n))
-			}
-			if offset < 0 || offset%elem.Size() != 0 || offset > ab.Len {
-				return vm.Undef(), m.ThrowRangeError("Start offset of typed array must be aligned and within buffer")
-			}
-			avail := ab.Len - offset
-			count := avail / elem.Size()
-			if len(args) > 2 && args[2].Kind != vm.KindUndef {
-				n, err := m.ToNumber(args[2])
-				if err != nil {
-					return vm.Undef(), err
-				}
-				count = int(math.Trunc(n))
-			} else if avail%elem.Size() != 0 {
-				return vm.Undef(), m.ThrowRangeError("Buffer byte length must be a multiple of element size")
-			}
-			if count < 0 || offset+count*elem.Size() > ab.Len {
-				return vm.Undef(), m.ThrowRangeError("Invalid typed array length")
-			}
-			return ViewValue(m, Bytes{Store: ab.Store, Start: offset, Len: count, Elem: elem}), nil
-		}
-
-		// Handle array initialization or numeric length allocation.
-		if first.Kind == vm.KindObj {
-			if o := m.Obj(first.Obj); o != nil && o.Kind == vm.ObjArray {
-				data := make([]byte, len(o.Items)*elem.Size())
-				v := NewTyped(m, data, elem)
-				b := BytesRef(m, v.Obj)
-				for i, item := range o.Items {
-					if err := b.SetValue(m, i, item); err != nil {
-						return vm.Undef(), err
-					}
-				}
-				return v, nil
-			}
-		}
-		n, err := m.ToNumber(first)
-		if err != nil {
-			return vm.Undef(), err
-		}
-		count := 0
-		if !math.IsNaN(n) && !math.IsInf(n, 0) {
-			count = int(math.Trunc(n))
-		}
-		if count < 0 {
-			return vm.Undef(), m.ThrowRangeError("Invalid typed array length")
-		}
-		return NewTyped(m, make([]byte, count*elem.Size()), elem), nil
-	}
+	// Iteration and callback methods, then Symbol.iterator as values.
+	m.Method(proto, "keys", 0, typedIter(vm.IterKeys))
+	m.Method(proto, "values", 0, typedIter(vm.IterValues))
+	m.Method(proto, "entries", 0, typedIter(vm.IterEntries))
+	m.Method(proto, "map", 1, typedMap)
+	m.Method(proto, "filter", 1, typedFilter)
+	m.Method(proto, "forEach", 1, typedForEach)
+	m.Method(proto, "some", 1, typedSome)
+	m.Method(proto, "every", 1, typedEvery)
+	m.Method(proto, "find", 1, typedFind(false, false))
+	m.Method(proto, "findIndex", 1, typedFind(false, true))
+	m.Method(proto, "findLast", 1, typedFind(true, false))
+	m.Method(proto, "findLastIndex", 1, typedFind(true, true))
+	m.Method(proto, "reduce", 1, typedReduce(false))
+	m.Method(proto, "reduceRight", 1, typedReduce(true))
+	m.DefineHidden(proto, vm.SymIterator, m.GetObj(proto, m.Atoms.Intern("values")))
 }
 
 func typedSubarray(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {

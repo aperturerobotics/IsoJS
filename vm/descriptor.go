@@ -153,7 +153,13 @@ func (v *Vm) DefineOwnProperty(id Id, key Atom, d Descriptor) error {
 		return v.ThrowTypeError("Cannot redefine property: " + v.Atoms.Text(key))
 	}
 
-	// An array's length and elements are stored apart from its properties.
+	// A typed array's elements and an array's length and elements are
+	// stored apart from their properties.
+	if b := typedView(obj); b != nil {
+		if idx, ok := v.typedIndex(key); ok {
+			return v.defineTypedElement(id, b, idx, key, &d)
+		}
+	}
 	if obj.Kind == ObjArray {
 		if key == v.Names.Length {
 			return v.defineArrayLength(id, key, &d)

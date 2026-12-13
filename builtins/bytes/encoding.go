@@ -258,7 +258,7 @@ func textEncoderCtor(proto vm.ID) vm.HostFn {
 	return func(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
 		// Require 'new' and attach standard utf-8 encoding property.
 		if this.Kind != vm.KindUninit {
-			return vm.Undef(), m.ThrowTypeError("Constructor TextEncoder requires 'new'")
+			return vm.Undef(), m.ThrowTypeError("Constructor TextEncoder requires 'new'.")
 		}
 		id := m.Alloc(vm.Obj{Proto: proto, Kind: vm.ObjPlain})
 		m.Define(id, m.Atoms.Intern("encoding"), m.StaticStr("utf-8"))
@@ -317,7 +317,7 @@ func textEncoderEncodeInto(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.V
 func textDecoderCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 	// Parse optional label and options {fatal, ignoreBOM}.
 	if this.Kind != vm.KindUninit {
-		return vm.Undef(), m.ThrowTypeError("Constructor TextDecoder requires 'new'")
+		return vm.Undef(), m.ThrowTypeError("Constructor TextDecoder requires 'new'.")
 	}
 	label := "utf-8"
 	if len(args) > 0 && args[0].Kind != vm.KindUndef {

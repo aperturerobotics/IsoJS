@@ -716,7 +716,7 @@ func BigIntOf(v *vm.VM, val vm.Value) (vm.Value, error) {
 	case vm.KindStr:
 		return stringToBig(v, v.Text(val.Str))
 	default:
-		return vm.UndefVal(), v.ThrowTypeError(fmt.Sprintf("Cannot convert %s to a BigInt.", describe(v, val)))
+		return vm.UndefVal(), v.ThrowTypeError(fmt.Sprintf("Cannot convert %s to a BigInt.", v.DescribeValue(val)))
 	}
 }
 
@@ -911,28 +911,4 @@ func valueOfMethod(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, er
 		return vm.UndefVal(), err
 	}
 	return this, nil
-}
-
-// describe renders val for use in conversion error messages.
-func describe(v *vm.VM, val vm.Value) string {
-	switch val.Kind {
-	case vm.KindStr:
-		return vm.QuoteString(v.Text(val.Str))
-	case vm.KindNum:
-		return vm.NumToString(val.Num)
-	case vm.KindBig:
-		return bigOf(v, val).Text(10) + "n"
-	case vm.KindSym:
-		return "Symbol()"
-	case vm.KindUndef:
-		return "undefined"
-	case vm.KindNull:
-		return "null"
-	case vm.KindBool:
-		if val.Bool {
-			return "true"
-		}
-		return "false"
-	}
-	return "[object Object]"
 }

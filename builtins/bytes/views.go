@@ -1,0 +1,289 @@
+package bytes
+
+import (
+	"encoding/binary"
+	"math"
+
+	"github.com/aperturerobotics/isojs/builtins/bigint"
+	"github.com/aperturerobotics/isojs/vm"
+)
+
+// This file ports the accessors, ArrayBuffer statics and DataView methods of
+// psychoscript's typed.rs and bytes.rs get_prop. A view prototype's length,
+// byteLength, byteOffset and buffer are getters without setters, so a write
+// to one throws; reading one answers only for a view of the matching kind
+// that inherits the prototype.
+
+// setupAccessors defines the getters keys on view prototype owner, whose
+// constructor is named ctorName.
+func setupAccessors(m *vm.VM, owner vm.ID, ctorName string, keys ...string) {
+	for _, key := range keys {
+		k := key
+		get := func(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
+			return viewAccessor(m, owner, ctorName, k, this)
+		}
+		m.DefineGetter(owner, m.Atoms.Intern(k), m.NativeFunction("get "+k, 0, get, vm.Undef()))
+	}
+}
+
+// viewAccessor reads key of this for the getter on owner, or throws the
+// incompatible receiver error psychoscript's companion_get gives.
+func viewAccessor(m *vm.VM, owner vm.ID, ctorName, key string, this vm.Value) (vm.Value, error) {
+	// The receiver must be a view inheriting owner whose kind has key.
+	b, ok := AsBytes(m, this)
+	if !ok || !inherits(m, this.Obj, owner) {
+		return vm.Undef(), m.ThrowIncompatible(ctorName+".prototype."+key, this)
+	}
+
+	// An ArrayBuffer has only byteLength; a DataView has no length.
+	switch {
+	case key == "byteLength" && b.Elem == ElemArrayBuffer:
+		return vm.NumVal(float64(b.Len)), nil
+	case b.Elem == ElemArrayBuffer, key == "length" && b.Elem == ElemDataView:
+		return vm.Undef(), m.ThrowIncompatible(ctorName+".prototype."+key, this)
+	}
+	switch key {
+	case "length":
+		return vm.NumVal(float64(b.Len)), nil
+	case "byteLength":
+		return vm.NumVal(float64(b.ByteLen())), nil
+	case "byteOffset":
+		return vm.NumVal(float64(b.Start)), nil
+	default:
+		return vm.ObjVal(ArrayBufferOf(m, this.Obj)), nil
+	}
+}
+
+// inherits reports whether owner is on id's prototype chain.
+func inherits(m *vm.VM, id, owner vm.ID) bool {
+	for cur := m.Obj(id).Proto; cur != vm.NoID; cur = m.Obj(cur).Proto {
+		if cur == owner {
+			return true
+		}
+	}
+	return false
+}
+
+// setupArrayBuffer registers ArrayBuffer with isView, its byteLength getter
+// and slice, in psychoscript's order.
+func setupArrayBuffer(m *vm.VM) {
+	// Install the constructor, then its static and prototype members.
+	proto := m.Realm.BytesProtos[ElemArrayBuffer.Code()]
+	ctor := m.Ctor("ArrayBuffer", 1, arrayBufferCtor, proto, vm.Undef())
+	m.Method(ctor.Obj, "isView", 1, arrayBufferIsView)
+	setupAccessors(m, proto, "ArrayBuffer", "byteLength")
+	m.Method(proto, "slice", 2, arrayBufferSlice)
+}
+
+// arrayBufferIsView is ArrayBuffer.isView: true for a typed array or a
+// DataView.
+func arrayBufferIsView(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	b, ok := AsBytes(m, vm.Arg(args, 0))
+	return vm.BoolVal(ok && b.Elem != ElemArrayBuffer), nil
+}
+
+// arrayBufferSlice is ArrayBuffer.prototype.slice: a new ArrayBuffer holding
+// a copy of the relative range [start, end).
+func arrayBufferSlice(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	// The receiver must be an ArrayBuffer.
+	b, ok := AsBytes(m, this)
+	if !ok || b.Elem != ElemArrayBuffer {
+		return vm.Undef(), m.ThrowIncompatible("ArrayBuffer.prototype.slice", this)
+	}
+
+	// Resolve the range and copy it.
+	s, err := RelIndex(m, vm.Arg(args, 0), b.Len, 0)
+	if err != nil {
+		return vm.Undef(), err
+	}
+	e, err := RelIndex(m, vm.Arg(args, 1), b.Len, b.Len)
+	if err != nil {
+		return vm.Undef(), err
+	}
+	e = max(e, s)
+	return NewTyped(m, append([]byte(nil), b.Data(m)[s:e]...), ElemArrayBuffer), nil
+}
+
+// viewType is one DataView element type: its name and byte width.
+type viewType struct {
+	name string
+	size int
+}
+
+// viewTypes are the DataView element types in psychoscript's VIEW_TYPES
+// order; a get or set method's native data is its index here.
+var viewTypes = [...]viewType{
+	{"Int8", 1}, {"Uint8", 1}, {"Int16", 2}, {"Uint16", 2}, {"Int32", 4}, {"Uint32", 4},
+	{"Float16", 2}, {"Float32", 4}, {"Float64", 8}, {"BigInt64", 8}, {"BigUint64", 8},
+}
+
+// viewOutside is the RangeError of a DataView access past its bounds.
+const viewOutside = "Offset is outside the bounds of the DataView"
+
+// setupDataView registers DataView with its getters and its get and set
+// methods, in psychoscript's order.
+func setupDataView(m *vm.VM) {
+	proto := m.Realm.BytesProtos[ElemDataView.Code()]
+	m.Ctor("DataView", 1, dataViewCtor, proto, vm.Undef())
+	setupAccessors(m, proto, "DataView", "buffer", "byteLength", "byteOffset")
+	for i, t := range viewTypes {
+		data := vm.NumVal(float64(i))
+		m.DefineHidden(proto, m.Atoms.Intern("get"+t.name), m.NativeFunction("get"+t.name, 1, dataViewGet, data))
+		m.DefineHidden(proto, m.Atoms.Intern("set"+t.name), m.NativeFunction("set"+t.name, 2, dataViewSet, data))
+	}
+}
+
+// dataViewThis returns the DataView receiver of method prefix+type and the
+// method's type index.
+func dataViewThis(m *vm.VM, this vm.Value, callee vm.ID, prefix string) (Bytes, int, error) {
+	ty := int(m.CalleeData(callee).Num) % len(viewTypes)
+	b, ok := AsBytes(m, this)
+	if !ok || b.Elem != ElemDataView {
+		return Bytes{}, ty, m.ThrowIncompatible("DataView.prototype."+prefix+viewTypes[ty].name, this)
+	}
+	return b, ty, nil
+}
+
+// viewInteger is ToIntegerOrInfinity of v after ToNumber.
+func viewInteger(m *vm.VM, v vm.Value) (float64, error) {
+	n, err := m.ToNumber(v)
+	if err != nil || math.IsNaN(n) {
+		return 0, err
+	}
+	return math.Trunc(n) + 0, nil
+}
+
+// viewStart converts index argument v and returns where an element of size
+// bytes at it starts in b's storage, or the RangeError when it does not fit.
+func viewStart(m *vm.VM, b Bytes, v vm.Value, size int) (int, error) {
+	at, err := viewInteger(m, v)
+	if err != nil {
+		return 0, err
+	}
+	if at < 0 || at > 9007199254740991 || at+float64(size) > float64(b.Len) {
+		return 0, m.ThrowRangeError(viewOutside)
+	}
+	return b.Start + int(at), nil
+}
+
+// dataViewGet is DataView.prototype.get<Type>(byteOffset, littleEndian).
+func dataViewGet(m *vm.VM, this vm.Value, args []vm.Value, callee vm.ID) (vm.Value, error) {
+	// Locate the element; the index converts before the bounds check.
+	b, ty, err := dataViewThis(m, this, callee, "get")
+	if err != nil {
+		return vm.Undef(), err
+	}
+	size := viewTypes[ty].size
+	start, err := viewStart(m, b, vm.Arg(args, 0), size)
+	if err != nil {
+		return vm.Undef(), err
+	}
+
+	// Copy the bytes out little-endian first.
+	var raw [8]byte
+	copy(raw[:size], Storage(m, b.Store)[start:start+size])
+	if !m.Truthy(vm.Arg(args, 1)) {
+		reverse(raw[:size])
+	}
+	return viewDecode(ty, raw), nil
+}
+
+// viewDecode decodes little-endian raw as DataView type ty.
+func viewDecode(ty int, raw [8]byte) vm.Value {
+	switch ty {
+	case 0:
+		return vm.NumVal(float64(int8(raw[0])))
+	case 1:
+		return vm.NumVal(float64(raw[0]))
+	case 2:
+		return vm.NumVal(float64(int16(binary.LittleEndian.Uint16(raw[:]))))
+	case 3:
+		return vm.NumVal(float64(binary.LittleEndian.Uint16(raw[:])))
+	case 4:
+		return vm.NumVal(float64(int32(binary.LittleEndian.Uint32(raw[:]))))
+	case 5:
+		return vm.NumVal(float64(binary.LittleEndian.Uint32(raw[:])))
+	case 6:
+		return vm.NumVal(F16ToF64(binary.LittleEndian.Uint16(raw[:])))
+	case 7:
+		return vm.NumVal(float64(math.Float32frombits(binary.LittleEndian.Uint32(raw[:]))))
+	case 8:
+		return vm.NumVal(math.Float64frombits(binary.LittleEndian.Uint64(raw[:])))
+	case 9:
+		return vm.BigVal(vm.BigSmall(int64(binary.LittleEndian.Uint64(raw[:]))))
+	default:
+		return vm.BigVal(vm.BigUnsigned(binary.LittleEndian.Uint64(raw[:])))
+	}
+}
+
+// viewElems are the element kinds whose codec encodes each numeric DataView
+// type, by type index.
+var viewElems = [...]Elem{ElemI8, ElemU8, ElemI16, ElemU16, ElemI32, ElemU32, ElemF16, ElemF32, ElemF64}
+
+// dataViewSet is DataView.prototype.set<Type>(byteOffset, value,
+// littleEndian). The index and then the value convert before the bounds
+// check.
+func dataViewSet(m *vm.VM, this vm.Value, args []vm.Value, callee vm.ID) (vm.Value, error) {
+	// Convert the index, then the value.
+	b, ty, err := dataViewThis(m, this, callee, "set")
+	if err != nil {
+		return vm.Undef(), err
+	}
+	at, err := viewInteger(m, vm.Arg(args, 0))
+	if err != nil {
+		return vm.Undef(), err
+	}
+	if at < 0 || at > 9007199254740991 {
+		return vm.Undef(), m.ThrowRangeError(viewOutside)
+	}
+	raw, err := viewEncode(m, ty, vm.Arg(args, 1))
+	if err != nil {
+		return vm.Undef(), err
+	}
+
+	// Store the bytes, big-endian unless littleEndian is truthy.
+	size := viewTypes[ty].size
+	if at+float64(size) > float64(b.Len) {
+		return vm.Undef(), m.ThrowRangeError(viewOutside)
+	}
+	if !m.Truthy(vm.Arg(args, 2)) {
+		reverse(raw[:size])
+	}
+	start := b.Start + int(at)
+	copy(Storage(m, b.Store)[start:start+size], raw[:size])
+	return vm.Undef(), nil
+}
+
+// viewEncode converts v to DataView type ty as little-endian bytes: after
+// ToPrimitive, a BigInt type takes BigInt's own conversion and any other
+// ToNumber, as psychoscript's view_set does.
+func viewEncode(m *vm.VM, ty int, v vm.Value) ([8]byte, error) {
+	// Convert to a primitive, which may call the program's valueOf.
+	var raw [8]byte
+	prim, err := m.ToPrimitive(v, vm.HintNumber)
+	if err != nil {
+		return raw, err
+	}
+
+	// A BigInt type takes BigInt's conversion; any other takes ToNumber.
+	if ty >= 9 {
+		n, err := bigint.BigIntOf(m, prim)
+		if err != nil {
+			return raw, err
+		}
+		return BigBytes(m, n), nil
+	}
+	n, err := m.ToNumber(prim)
+	if err != nil {
+		return raw, err
+	}
+	viewElems[ty].Write(n, raw[:])
+	return raw, nil
+}
+
+// reverse reverses b in place.
+func reverse(b []byte) {
+	for i, j := 0, len(b)-1; i < j; i, j = i+1, j-1 {
+		b[i], b[j] = b[j], b[i]
+	}
+}

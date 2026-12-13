@@ -192,11 +192,11 @@ func TestDataViewConstructor(t *testing.T) {
 		t.Fatalf("DataView(ab, 8) = %+v", empty)
 	}
 
-	// DataView exposes byte-level properties but no indexed elements.
+	// DataView answers its byte-level getters but has no indexed elements.
 	prop := func(name string) vm.Value {
-		v, ok := GetProp(m, part.Obj, m.Atoms.Intern(name))
-		if !ok {
-			t.Fatalf("GetProp(%s) missing", name)
+		v, err := m.Get(part.Obj, m.Atoms.Intern(name))
+		if err != nil {
+			t.Fatalf("Get(%s) = %v", name, err)
 		}
 		return v
 	}
@@ -207,15 +207,12 @@ func TestDataViewConstructor(t *testing.T) {
 		t.Fatal("DataView buffer should be the whole ArrayBuffer")
 	}
 	for _, name := range []string{"length", "0", "BYTES_PER_ELEMENT"} {
-		if _, ok := GetProp(m, part.Obj, m.Atoms.Intern(name)); ok {
-			t.Errorf("DataView should not expose %s", name)
+		if v := prop(name); v.Kind != vm.KindUndef {
+			t.Errorf("DataView %s = %v, want undefined", name, v)
 		}
 	}
-	if IndexLen(m, part.Obj) != 0 || HasOwn(m, part.Obj, m.Atoms.Intern("0")) {
+	if _, ok := m.OwnSlot(part.Obj, m.Atoms.Intern("0")); ok {
 		t.Fatal("DataView has no indexed elements")
-	}
-	if ok, err := SetProp(m, part.Obj, m.Atoms.Intern("0"), vm.NumVal(1)); ok || err != nil {
-		t.Fatalf("SetProp on DataView = %v, %v", ok, err)
 	}
 	if got := Inspect(m, part.Obj); got != "DataView(4)" {
 		t.Fatalf("Inspect = %q", got)
@@ -271,8 +268,9 @@ func TestTypedArrayConstructorErrors(t *testing.T) {
 	if _, err := m.Construct(m.GetGlobal("BigInt64Array"), []vm.Value{m.NewArray([]vm.Value{vm.NumVal(1)})}); errorName(m, err) != "TypeError" {
 		t.Errorf("BigInt64Array([1]) = %v, want TypeError", err)
 	}
-	if n := BytesRef(m, construct(t, m, "Float64Array", vm.NumVal(math.Inf(1))).Obj).Len; n != 0 {
-		t.Errorf("Float64Array(Infinity).length = %d, want 0", n)
+	// An infinite length is refused, as psychoscript's typed_length does.
+	if _, err := m.Construct(m.GetGlobal("Float64Array"), []vm.Value{vm.NumVal(math.Inf(1))}); errorName(m, err) != "RangeError" {
+		t.Errorf("Float64Array(Infinity) = %v, want RangeError", err)
 	}
 }
 
@@ -345,34 +343,38 @@ func TestTypedArrayProps(t *testing.T) {
 	u16 := construct(t, m, "Uint16Array", ab, vm.NumVal(2), vm.NumVal(2))
 	key := m.Atoms.Intern
 	want := map[string]float64{"length": 2, "byteLength": 4, "byteOffset": 2, "BYTES_PER_ELEMENT": 2}
+	get := func(name string) vm.Value {
+		v, err := m.Get(u16.Obj, key(name))
+		if err != nil {
+			t.Fatalf("Get(%s) = %v", name, err)
+		}
+		return v
+	}
 	for name, n := range want {
-		if v, ok := GetProp(m, u16.Obj, key(name)); !ok || v.Num != n {
-			t.Errorf("GetProp(%s) = %v, %v, want %v", name, v, ok, n)
+		if v := get(name); v.Num != n {
+			t.Errorf("Get(%s) = %v, want %v", name, v, n)
 		}
 	}
-	if v, ok := GetProp(m, u16.Obj, key("buffer")); !ok || BytesRef(m, v.Obj).Elem != ElemArrayBuffer || BytesRef(m, v.Obj).Store != BytesRef(m, ab.Obj).Store {
-		t.Errorf("buffer = %v, %v", v, ok)
+	if v := get("buffer"); BytesRef(m, v.Obj).Elem != ElemArrayBuffer || v.Obj != ab.Obj {
+		t.Errorf("buffer = %v, want the ArrayBuffer itself", v)
 	}
 	if ArrayBufferOf(m, ab.Obj) != ab.Obj {
 		t.Error("ArrayBufferOf(ArrayBuffer) should return itself")
 	}
-	if ok, err := SetProp(m, u16.Obj, key("1"), vm.NumVal(0x0102)); !ok || err != nil {
-		t.Fatalf("SetProp = %v, %v", ok, err)
+	if err := m.SetProp(u16.Obj, key("1"), vm.NumVal(0x0102)); err != nil {
+		t.Fatalf("SetProp = %v", err)
 	}
-	if v, ok := GetProp(m, u16.Obj, key("1")); !ok || v.Num != 0x0102 {
-		t.Errorf("GetProp(1) = %v", v)
+	if v := get("1"); v.Num != 0x0102 {
+		t.Errorf("Get(1) = %v", v)
 	}
-	if v, ok := GetProp(m, u16.Obj, key("5")); !ok || v.Kind != vm.KindUndef {
-		t.Errorf("out-of-range index = %v, %v", v, ok)
+	if v := get("5"); v.Kind != vm.KindUndef {
+		t.Errorf("out-of-range index = %v", v)
 	}
-	if _, ok := GetProp(m, u16.Obj, key("foo")); ok {
-		t.Error("unknown property should not resolve")
+	if _, ok := m.OwnSlot(u16.Obj, key("1")); !ok {
+		t.Error("index 1 should be an own element")
 	}
-	if ok, _ := SetProp(m, u16.Obj, key("foo"), vm.NumVal(1)); ok {
-		t.Error("SetProp(foo) should not handle non-index keys")
-	}
-	if !HasOwn(m, u16.Obj, key("1")) || HasOwn(m, u16.Obj, key("2")) || IndexLen(m, u16.Obj) != 2 {
-		t.Error("HasOwn/IndexLen mismatch")
+	if _, ok := m.OwnSlot(u16.Obj, key("2")); ok {
+		t.Error("index 2 is past the length")
 	}
 	if JoinBytes(BytesRef(m, ab.Obj).Data(m), "-") != "0-0-0-0-2-1-0-0" {
 		t.Errorf("JoinBytes = %q", JoinBytes(BytesRef(m, ab.Obj).Data(m), "-"))

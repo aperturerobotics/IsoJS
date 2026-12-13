@@ -146,13 +146,21 @@ type Vm struct {
 	// The RegExp built-in owns the pattern engine and sets it at install; a
 	// VM without it rejects every regular expression.
 	RegExpFactory func(v *Vm, pattern, flags string) (Value, error)
-	Names         Names
-	Globals       []Value
-	GlobalNames   []Atom
-	GlobalMap     map[Atom]Value
-	Consts        []Value
-	Protos        []*FuncProto
-	templates     []TemplateSite
+	// TypedGet reads in-range element idx of typed array id. The bytes
+	// built-in owns the element codec and sets it at install; see
+	// typed-elements.go.
+	TypedGet func(v *Vm, id Id, idx int) Value
+	// TypedSet converts val to typed array id's element type and writes
+	// element idx, writing nothing out of range. The bytes built-in sets it
+	// at install.
+	TypedSet    func(v *Vm, id Id, idx int, val Value) error
+	Names       Names
+	Globals     []Value
+	GlobalNames []Atom
+	GlobalMap   map[Atom]Value
+	Consts      []Value
+	Protos      []*FuncProto
+	templates   []TemplateSite
 	// templateObjs is each tagged template site's strings array once made, or NoID.
 	templateObjs []Id
 
@@ -992,6 +1000,12 @@ func (v *Vm) getProp(id Id, key Atom, receiver Value) Res {
 				return Ok(obj.Items[idx])
 			}
 		}
+		// A typed array answers every index itself, in range or not.
+		if b := typedView(obj); b != nil {
+			if idx, ok := v.typedIndex(key); ok {
+				return Ok(v.typedGet(cur, b, idx))
+			}
+		}
 		if p, ok := obj.Props.Get(key); ok {
 			if p.IsAccessor() {
 				if g, ok := callableHalf(p.Getter); ok {
@@ -1031,6 +1045,21 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 	v.markContained(val)
 	obj := v.Heap.Get(id)
 	flags := obj.Flags
+
+	// A typed array stores every index write as an element, or drops it
+	// out of range after converting the value; it has no element at any
+	// other numeric key, so a write there does nothing.
+	if b := typedView(obj); b != nil {
+		if idx, ok := v.typedIndex(key); ok {
+			if errVal := v.typedSet(id, b, idx, val); errVal != nil {
+				return ErrRes(*errVal)
+			}
+			return Ok(val)
+		}
+		if v.canonicalNumeric(key) {
+			return Ok(val)
+		}
+	}
 
 	// Arrays keep their elements and length out of the property table.
 	if obj.Kind == ObjArray {
@@ -1166,6 +1195,11 @@ func (v *Vm) setArrayLength(id Id, val Value) Res {
 func (v *Vm) deleteObjProp(id Id, key Atom) Res {
 	obj := v.Heap.Get(id)
 	fixed := obj.Flags&(FlagFrozen|FlagSealed) != 0
+	if b := typedView(obj); b != nil {
+		if idx, ok := v.typedIndex(key); ok && idx < b.Len {
+			return ErrRes(v.cannotDeleteError(key))
+		}
+	}
 	if obj.Kind == ObjArray {
 		if key == v.Names.Length {
 			return ErrRes(v.cannotDeleteError(key))

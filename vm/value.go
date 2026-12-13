@@ -1,9 +1,11 @@
 package vm
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 )
 
 // StrId is an alias of StrID kept for callers using the older spelling.
@@ -104,29 +106,61 @@ func NumToString(n float64) string {
 	return formatJSNumber(n)
 }
 
-// QuoteString formats s as a single-quoted JS string literal for error messages.
+// QuoteString formats s as a double-quoted string literal for error
+// messages, as psychoscript's convert::quote does: JSON's escapes, with
+// other control characters and lone surrogates as lowercase \u escapes.
 func QuoteString(s string) string {
 	var b strings.Builder
 	b.Grow(len(s) + 2)
-	b.WriteByte('\'')
-	for _, r := range s {
-		switch r {
-		case '\\':
-			b.WriteString("\\\\")
-		case '\'':
-			b.WriteString("\\'")
-		case '\n':
-			b.WriteString("\\n")
-		case '\r':
-			b.WriteString("\\r")
-		case '\t':
-			b.WriteString("\\t")
-		default:
-			b.WriteRune(r)
+	b.WriteByte('"')
+	if !HasMark(s) {
+		for _, r := range s {
+			quoteRune(&b, r)
+		}
+	} else {
+		// A marked string holds lone surrogates; walk its UTF-16 units.
+		units := UnitsOf(s)
+		for i := 0; i < len(units); i++ {
+			u := units[i]
+			switch {
+			case utf16.IsSurrogate(rune(u)) && u < 0xdc00 && i+1 < len(units) && units[i+1] >= 0xdc00 && units[i+1] < 0xe000:
+				b.WriteRune(utf16.DecodeRune(rune(u), rune(units[i+1])))
+				i++
+			case utf16.IsSurrogate(rune(u)):
+				fmt.Fprintf(&b, "\\u%04x", u)
+			default:
+				quoteRune(&b, rune(u))
+			}
 		}
 	}
-	b.WriteByte('\'')
+	b.WriteByte('"')
 	return b.String()
+}
+
+// quoteRune writes r as QuoteString escapes it.
+func quoteRune(b *strings.Builder, r rune) {
+	switch r {
+	case '"':
+		b.WriteString(`\"`)
+	case '\\':
+		b.WriteString(`\\`)
+	case '\n':
+		b.WriteString(`\n`)
+	case '\r':
+		b.WriteString(`\r`)
+	case '\t':
+		b.WriteString(`\t`)
+	case '\b':
+		b.WriteString(`\b`)
+	case '\f':
+		b.WriteString(`\f`)
+	default:
+		if r < 0x20 {
+			fmt.Fprintf(b, "\\u%04x", r)
+			return
+		}
+		b.WriteRune(r)
+	}
 }
 
 // Value represents a dynamically typed JavaScript value.

@@ -5,6 +5,8 @@ import (
 	"math"
 	"math/big"
 
+	jsbytes "github.com/aperturerobotics/isojs/builtins/bytes"
+
 	"github.com/aperturerobotics/isojs/vm"
 )
 
@@ -111,7 +113,7 @@ func bigValue(v *vm.VM, val vm.Value, signed bool) (uint64, error) {
 	// A value that is not a BigInt is refused, shown as its number when it is an object.
 	if val.Kind != vm.KindBig {
 		if val.Kind == vm.KindObj {
-			n, err := builtinNumber(v, val)
+			n, err := jsbytes.BuiltinNumber(v, val)
 			if err != nil {
 				return 0, err
 			}
