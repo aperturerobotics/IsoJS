@@ -1433,6 +1433,10 @@ func (p *parser) parseFor() Stmt {
 		// Detect for-in / for-of / for-await-of.
 		if p.cur.kind == tokIn || p.isContextual("of") {
 			isOf := p.isContextual("of")
+			p.checkForHead(initDecl, initExpr, isOf, isAwait)
+			if p.err != nil {
+				return nil
+			}
 			p.next()
 			var right Expr
 			if isOf {
@@ -1679,6 +1683,10 @@ func (p *parser) parseArrayPattern() *ArrayPattern {
 			def = p.parseAssignExpr(true)
 		}
 		elems = append(elems, ArrayPatternElem{Sp: Span{Start: eStart, End: p.cur.start}, Pattern: pat, Default: def, Rest: isRest})
+		if isRest && p.cur.kind != tokRBracket {
+			p.fail("Rest element must be last element", p.cur.start)
+			return nil
+		}
 		if p.cur.kind == tokComma {
 			p.next()
 			continue
@@ -1698,10 +1706,18 @@ func (p *parser) parseObjectPattern() *ObjectPattern {
 		if p.cur.kind == tokSpread {
 			p.next()
 			pat := p.parsePattern()
-			props = append(props, ObjectPatternProp{Sp: Span{Start: pStart, End: pat.Span().End}, Value: pat, Rest: true})
-			if p.cur.kind == tokComma {
-				p.next()
+			if p.err != nil {
+				return nil
 			}
+			if _, ok := pat.(*IdentPattern); !ok {
+				p.fail("`...` must be followed by an identifier in declaration contexts", pat.Span().Start)
+				return nil
+			}
+			if p.cur.kind != tokRBrace {
+				p.fail("Rest element must be last element", p.cur.start)
+				return nil
+			}
+			props = append(props, ObjectPatternProp{Sp: Span{Start: pStart, End: pat.Span().End}, Value: pat, Rest: true})
 			continue
 		}
 		computed := false
@@ -1799,6 +1815,10 @@ func (p *parser) parseAssignExpr(allowIn bool) Expr {
 	// Parse right-associative assignment operators.
 	if op, ok := assignOpText(p.cur.kind); ok {
 		p.checkAssignTarget(left)
+		if op != "=" && isLiteralPattern(left) {
+			p.fail("Cannot assign to this expression", left.Span().Start)
+			return nil
+		}
 		p.next()
 		right := p.parseAssignExpr(allowIn)
 		if p.err != nil {
@@ -2371,7 +2391,12 @@ func (p *parser) parseNewExpr() Expr {
 		}
 	}
 
-	// Parse the optional argument list and build the node.
+	// Parse the optional argument list and build the node; an optional
+	// chain may not end the callee.
+	if p.cur.kind == tokOptChain {
+		p.fail("Optional chaining cannot appear in the callee of new expressions", p.cur.start)
+		return nil
+	}
 	var args []Expr
 	end := callee.Span().End
 	if p.cur.kind == tokLParen {
@@ -2642,6 +2667,7 @@ func (p *parser) parseArrayLiteral() *ArrayExpr {
 	// Parse '[' elements with holes and spread elements ']'.
 	open := p.expect(tokLBracket)
 	var elems []Expr
+	spreadComma := false
 	for p.cur.kind != tokRBracket && p.cur.kind != tokEOF && p.err == nil {
 		if p.cur.kind == tokComma {
 			elems = append(elems, nil)
@@ -2656,6 +2682,7 @@ func (p *parser) parseArrayLiteral() *ArrayExpr {
 				return nil
 			}
 			elems = append(elems, &SpreadExpr{Sp: Span{Start: sStart, End: arg.Span().End}, Arg: arg})
+			spreadComma = spreadComma || p.cur.kind == tokComma
 		} else {
 			el := p.parseAssignExpr(true)
 			if p.err != nil {
@@ -2670,13 +2697,14 @@ func (p *parser) parseArrayLiteral() *ArrayExpr {
 		break
 	}
 	closeTok := p.expect(tokRBracket)
-	return &ArrayExpr{Sp: Span{Start: open.start, End: closeTok.end}, Elems: elems}
+	return &ArrayExpr{Sp: Span{Start: open.start, End: closeTok.end}, Elems: elems, SpreadComma: spreadComma}
 }
 
 func (p *parser) parseObjectLiteral() *ObjectExpr {
 	// Parse '{' properties, shorthand, methods, accessors, and spread '}'.
 	open := p.expect(tokLBrace)
 	var props []ObjProp
+	spreadComma := false
 	for p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
 		pStart := p.cur.start
 		if p.cur.kind == tokSpread {
@@ -2687,6 +2715,7 @@ func (p *parser) parseObjectLiteral() *ObjectExpr {
 			}
 			props = append(props, ObjProp{Sp: Span{Start: pStart, End: arg.Span().End}, Kind: ObjPropSpread, Value: arg})
 			if p.cur.kind == tokComma {
+				spreadComma = true
 				p.next()
 			}
 			continue
@@ -2777,7 +2806,7 @@ func (p *parser) parseObjectLiteral() *ObjectExpr {
 		break
 	}
 	closeTok := p.expect(tokRBrace)
-	return &ObjectExpr{Sp: Span{Start: open.start, End: closeTok.end}, Props: props}
+	return &ObjectExpr{Sp: Span{Start: open.start, End: closeTok.end}, Props: props, SpreadComma: spreadComma}
 }
 
 func (p *parser) parseFuncExpr(isAsync bool) *FuncExpr {
@@ -2952,5 +2981,37 @@ func (p *parser) closePrivateScope() {
 		}
 		outer := &p.privates[len(p.privates)-1]
 		outer.used = append(outer.used, u)
+	}
+}
+
+// isLiteralPattern reports whether e is an array or object literal, which
+// only a plain = may destructure into.
+func isLiteralPattern(e Expr) bool {
+	switch t := e.(type) {
+	case *ArrayExpr, *ObjectExpr:
+		return true
+	case *ParenExpr:
+		return isLiteralPattern(t.Expr)
+	}
+	return false
+}
+
+// checkForHead fails on a for-in or for-of head psychoscript rejects: more
+// than one declaration, an initializer other than a sloppy for-in var's
+// plain name, or a for-of left side that is the bare name async.
+func (p *parser) checkForHead(decl *VarDecl, left Expr, isOf, isAwait bool) {
+	if decl != nil && len(decl.Decls) > 1 {
+		p.fail("Only a single declaration is allowed in a `for...in` or `for...of` statement", decl.Sp.Start)
+		return
+	}
+	if decl != nil && decl.Decls[0].Init != nil {
+		_, plain := decl.Decls[0].ID.(*IdentPattern)
+		if isOf || p.strict || decl.Kind != VarKindVar || !plain {
+			p.fail("Initializers are not allowed in a `for...in` or `for...of` head", decl.Sp.Start)
+		}
+		return
+	}
+	if id, ok := left.(*IdentExpr); ok && isOf && !isAwait && id.Name == "async" {
+		p.fail("The left-hand side of a `for...of` statement may not be `async`", id.Sp.Start)
 	}
 }

@@ -41,6 +41,11 @@ func compileAs(source string, typescript bool, atoms *Strings, internal, syncMod
 		return nil, err
 	}
 
+	// Apply the early errors that depend on where a construct stands.
+	if err := checkEarly(ast, syncModule); err != nil {
+		return nil, err
+	}
+
 	// Run semantic scope, capture, and constant-folding analysis.
 	sem, err := analyzeProgram(ast)
 	if err != nil {

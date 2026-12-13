@@ -1,0 +1,2 @@
+class A { *constructor() {} }
+return 1;

@@ -6,6 +6,9 @@ type ObjectExpr struct {
 	Sp Span
 	// Props lists the properties in source order.
 	Props []ObjProp
+	// SpreadComma reports that a comma follows a spread property, which an
+	// assignment target may not have.
+	SpreadComma bool
 }
 
 // Span returns the source span of the node.

@@ -1,0 +1,514 @@
+package compiler
+
+// early.go applies the early errors that depend on where a construct stands,
+// after parsing, as oxc's semantic checker does for psychoscript: super and
+// new.target outside the functions that allow them, arguments in a class
+// field or static block, a label nested in its own name, class members a
+// class may not have, accessors with the wrong parameter count, and a
+// repeated __proto__ in an object literal. The walk visits each node once
+// and stops at the first error.
+
+// awaitMode says what await is in the code being walked.
+type awaitMode uint8
+
+const (
+	// awaitName is a plain identifier, as in a non-async function.
+	awaitName awaitMode = iota
+	// awaitTop is the operator of a top-level async program, where a
+	// declaration may still bind the name, as psychoscript renames it.
+	awaitTop
+	// awaitAsync is the operator of an async function, binding nothing.
+	awaitAsync
+)
+
+// earlyCtx is what the code being walked may use.
+type earlyCtx struct {
+	// await is what await means here.
+	await awaitMode
+	// gen marks a generator body, where yield is the operator.
+	gen bool
+	// params marks a function's parameters, which may not contain an
+	// await or yield expression.
+	params bool
+	// superCall allows super(): a derived class's constructor.
+	superCall bool
+	// superProp allows super.x: a method, field or static block.
+	superProp bool
+	// newTarget allows new.target: any non-arrow function or class element.
+	newTarget bool
+	// noArguments forbids arguments: a field initializer or static block.
+	noArguments bool
+	// labels are the enclosing labels within the current function.
+	labels []string
+}
+
+// earlyChecker walks a program for its early errors.
+type earlyChecker struct {
+	err *CompileError
+}
+
+// checkEarly returns the first early error in prog, or nil. The top level
+// of a program, unless it is a synchronous module, is async.
+func checkEarly(prog *ProgramAST, syncModule bool) *CompileError {
+	// Walk the body from the top level's await context.
+	c := &earlyChecker{}
+	top := earlyCtx{await: awaitTop}
+	if syncModule {
+		top.await = awaitName
+	}
+	c.stmts(prog.Body, top)
+	return c.err
+}
+
+// fail records the first error.
+func (c *earlyChecker) fail(msg string, at uint32) {
+	if c.err == nil {
+		c.err = parseErrorAt(msg, at)
+	}
+}
+
+// fnCtx is the context inside a non-arrow function: new.target and
+// arguments are allowed, super only as a method allows it, await and yield
+// as its kind makes them, and no label crosses in.
+func fnCtx(superProp, superCall, async, gen bool) earlyCtx {
+	ctx := earlyCtx{newTarget: true, superProp: superProp, superCall: superCall, gen: gen}
+	if async {
+		ctx.await = awaitAsync
+	}
+	return ctx
+}
+
+// binding fails when name may not be bound in ctx: await in an async
+// function, yield in a generator.
+func (c *earlyChecker) binding(name string, at uint32, ctx earlyCtx) {
+	if name == "await" && ctx.await == awaitAsync {
+		c.fail("Cannot use `await` as an identifier in an async context", at)
+	}
+	if name == "yield" && ctx.gen {
+		c.fail("Cannot use `yield` as an identifier in a generator context", at)
+	}
+}
+
+// stmts checks each statement of list.
+func (c *earlyChecker) stmts(list []Stmt, ctx earlyCtx) {
+	for _, s := range list {
+		c.stmt(s, ctx)
+	}
+}
+
+// stmt checks one statement and the statements and expressions inside it.
+func (c *earlyChecker) stmt(st Stmt, ctx earlyCtx) {
+	if st == nil || c.err != nil {
+		return
+	}
+	switch s := st.(type) {
+	case *BlockStmt:
+		c.stmts(s.Body, ctx)
+	case *ExprStmt:
+		c.expr(s.Expr, ctx)
+	case *VarDecl:
+		c.varDecl(s, ctx)
+	case *FuncDecl:
+		c.binding(s.Name, s.NameSpan.Start, ctx)
+		c.function(s.Params, s.Body, fnCtx(false, false, s.Async, s.Generator))
+	case *ClassDecl:
+		c.binding(s.Name, s.NameSpan.Start, ctx)
+		c.class(s.Super, s.Members, ctx)
+	case *IfStmt:
+		c.expr(s.Test, ctx)
+		c.stmt(s.Cons, ctx)
+		c.stmt(s.Alt, ctx)
+	case *WhileStmt:
+		c.expr(s.Test, ctx)
+		c.stmt(s.Body, ctx)
+	case *DoWhileStmt:
+		c.stmt(s.Body, ctx)
+		c.expr(s.Test, ctx)
+	case *ForStmt:
+		if s.InitDecl != nil {
+			c.varDecl(s.InitDecl, ctx)
+		}
+		c.expr(s.InitExpr, ctx)
+		c.expr(s.Test, ctx)
+		c.expr(s.Update, ctx)
+		c.stmt(s.Body, ctx)
+	case *ForInOfStmt:
+		if s.LeftDecl != nil {
+			c.varDecl(s.LeftDecl, ctx)
+		}
+		c.target(s.LeftExpr, ctx)
+		c.expr(s.Right, ctx)
+		c.stmt(s.Body, ctx)
+	case *ReturnStmt:
+		c.expr(s.Arg, ctx)
+	case *ThrowStmt:
+		c.expr(s.Arg, ctx)
+	case *LabeledStmt:
+		c.labeled(s, ctx)
+	case *SwitchStmt:
+		c.expr(s.Disc, ctx)
+		for _, cs := range s.Cases {
+			c.expr(cs.Test, ctx)
+			c.stmts(cs.Cons, ctx)
+		}
+	case *TryStmt:
+		c.stmt(s.Block, ctx)
+		if s.Handler != nil {
+			c.pattern(s.Handler.Param, ctx)
+			c.stmt(s.Handler.Body, ctx)
+		}
+		if s.Final != nil {
+			c.stmt(s.Final, ctx)
+		}
+	}
+}
+
+// labeled fails when a label repeats an enclosing one in the same function,
+// or names await where await is reserved.
+func (c *earlyChecker) labeled(s *LabeledStmt, ctx earlyCtx) {
+	// Refuse an await label where await is reserved, and a repeated label.
+	if s.Label == "await" && ctx.await != awaitName {
+		c.fail("Cannot use `await` as an identifier in an async context", s.Sp.Start)
+	}
+	for _, l := range ctx.labels {
+		if l == s.Label {
+			c.fail("Label `"+s.Label+"` has already been declared", s.Sp.Start)
+			return
+		}
+	}
+
+	// Check the body with this label added to a copy of the enclosing ones.
+	inner := ctx
+	inner.labels = append(append([]string(nil), ctx.labels...), s.Label)
+	c.stmt(s.Body, inner)
+}
+
+// varDecl checks a declaration's bindings and initializers.
+func (c *earlyChecker) varDecl(d *VarDecl, ctx earlyCtx) {
+	for _, dc := range d.Decls {
+		c.pattern(dc.ID, ctx)
+		c.expr(dc.Init, ctx)
+	}
+}
+
+// pattern walks a binding pattern's computed keys and defaults.
+func (c *earlyChecker) pattern(pat Pattern, ctx earlyCtx) {
+	switch pt := pat.(type) {
+	case *IdentPattern:
+		c.binding(pt.Name, pt.Sp.Start, ctx)
+	case *ArrayPattern:
+		for _, el := range pt.Elems {
+			c.pattern(el.Pattern, ctx)
+			c.expr(el.Default, ctx)
+		}
+	case *ObjectPattern:
+		for _, pr := range pt.Props {
+			if pr.Computed {
+				c.expr(pr.Key, ctx)
+			}
+			c.pattern(pr.Value, ctx)
+			c.expr(pr.Default, ctx)
+		}
+	}
+}
+
+// function walks a function's parameters and body in ctx, its own context.
+func (c *earlyChecker) function(params []FuncParam, body *BlockStmt, ctx earlyCtx) {
+	pctx := ctx
+	pctx.params = true
+	for _, prm := range params {
+		c.pattern(prm.Pattern, pctx)
+		c.expr(prm.Default, pctx)
+	}
+	if body != nil {
+		c.stmts(body.Body, ctx)
+	}
+}
+
+// accessor fails when a getter takes a parameter or a setter does not take
+// exactly one plain one.
+func (c *earlyChecker) accessor(getter bool, fn *FuncExpr) {
+	if fn == nil {
+		return
+	}
+	if getter && len(fn.Params) != 0 {
+		c.fail("A 'get' accessor must not have any formal parameters.", fn.Sp.Start)
+	}
+	if !getter && len(fn.Params) != 1 {
+		c.fail("A 'set' accessor must have exactly one parameter.", fn.Sp.Start)
+	}
+	if !getter && len(fn.Params) == 1 && fn.Params[0].Rest {
+		c.fail("A 'set' accessor cannot have rest parameter.", fn.Params[0].Sp.Start)
+	}
+}
+
+// class walks a class: its heritage and computed keys in the outer context,
+// its members in theirs, failing on members a class may not have.
+func (c *earlyChecker) class(super Expr, members []ClassMember, ctx earlyCtx) {
+	// Walk the heritage in the outer context.
+	c.expr(super, ctx)
+	derived := super != nil
+
+	// Check each member's name, then walk it.
+	ctorSeen := false
+	for i := range members {
+		m := &members[i]
+		c.classMemberName(m, &ctorSeen)
+		if m.Computed {
+			c.expr(m.Key, ctx)
+		}
+		switch {
+		case m.Method != nil:
+			if m.Kind != ClassMethod {
+				c.accessor(m.Kind == ClassGetter, m.Method)
+			}
+			isCtor := isClassCtor(m)
+			c.function(m.Method.Params, m.Method.Body, fnCtx(true, isCtor && derived, m.Method.Async, m.Method.Generator))
+		case m.StaticBody != nil:
+			c.stmts(m.StaticBody.Body, earlyCtx{newTarget: true, superProp: true, noArguments: true})
+		case m.Kind == ClassField:
+			c.expr(m.Value, earlyCtx{newTarget: true, superProp: true, noArguments: true})
+		}
+	}
+}
+
+// isClassCtor reports whether m is the class constructor.
+func isClassCtor(m *ClassMember) bool {
+	return m.Kind == ClassMethod && !m.Static && !m.Computed && !m.Private && m.KeyName == "constructor"
+}
+
+// classMemberName fails on a second constructor, a special constructor, a
+// static prototype or a field named constructor.
+func (c *earlyChecker) classMemberName(m *ClassMember, ctorSeen *bool) {
+	if m.Computed || m.Private || m.Kind == ClassStaticBlock {
+		return
+	}
+	switch {
+	case isClassCtor(m) && m.Method != nil && (m.Method.Async || m.Method.Generator):
+		c.fail("Constructor can't be an async method or a generator", m.Sp.Start)
+	case isClassCtor(m):
+		if *ctorSeen {
+			c.fail("Multiple constructor implementations are not allowed.", m.Sp.Start)
+		}
+		*ctorSeen = true
+	case m.KeyName == "constructor" && m.Kind == ClassField:
+		c.fail("Classes may not have a field named 'constructor'", m.Sp.Start)
+	case m.KeyName == "constructor" && !m.Static:
+		c.fail("Constructor can't have get/set modifier", m.Sp.Start)
+	case m.KeyName == "prototype" && m.Static:
+		c.fail("Classes may not have a static property named 'prototype'", m.Sp.Start)
+	}
+}
+
+// target walks an assignment target, where an object literal is a pattern
+// and may repeat __proto__.
+func (c *earlyChecker) target(e Expr, ctx earlyCtx) {
+	switch t := e.(type) {
+	case *ObjectExpr:
+		if t.SpreadComma {
+			c.fail("Rest element must be last element", t.Sp.Start)
+		}
+		for i := range t.Props {
+			pr := &t.Props[i]
+			if pr.Kind == ObjPropSpread && isLiteralPattern(pr.Value) {
+				c.fail("`...` must be followed by an assignable reference in assignment contexts", pr.Sp.Start)
+			}
+			if pr.Computed {
+				c.expr(pr.Key, ctx)
+			}
+			c.target(pr.Value, ctx)
+		}
+	case *ArrayExpr:
+		if t.SpreadComma {
+			c.fail("Rest element must be last element", t.Sp.Start)
+		}
+		for _, el := range t.Elems {
+			c.target(el, ctx)
+		}
+	case *SpreadExpr:
+		c.target(t.Arg, ctx)
+	case *AssignExpr:
+		if t.Op != "=" {
+			c.expr(t, ctx)
+			return
+		}
+		c.target(t.Left, ctx)
+		c.expr(t.Right, ctx)
+	default:
+		c.expr(e, ctx)
+	}
+}
+
+// object fails on a repeated __proto__ property and walks the literal.
+func (c *earlyChecker) object(o *ObjectExpr, ctx earlyCtx) {
+	protoSeen := false
+	for i := range o.Props {
+		pr := &o.Props[i]
+		if pr.Kind == ObjPropInit && !pr.Computed && !pr.Shorthand && pr.KeyName == "__proto__" {
+			if protoSeen {
+				c.fail("Redefinition of __proto__ property", pr.Sp.Start)
+				return
+			}
+			protoSeen = true
+		}
+		if pr.Computed {
+			c.expr(pr.Key, ctx)
+		}
+		fn, isFn := pr.Value.(*FuncExpr)
+		switch {
+		case pr.Kind == ObjPropGet || pr.Kind == ObjPropSet:
+			c.accessor(pr.Kind == ObjPropGet, fn)
+			if isFn {
+				c.function(fn.Params, fn.Body, fnCtx(true, false, false, false))
+			}
+		case pr.Kind == ObjPropMethod && isFn:
+			c.function(fn.Params, fn.Body, fnCtx(true, false, fn.Async, fn.Generator))
+		default:
+			c.expr(pr.Value, ctx)
+		}
+	}
+}
+
+// exprs checks each expression of list.
+func (c *earlyChecker) exprs(list []Expr, ctx earlyCtx) {
+	for _, e := range list {
+		c.expr(e, ctx)
+	}
+}
+
+// expr checks one expression and the expressions inside it.
+func (c *earlyChecker) expr(expr Expr, ctx earlyCtx) {
+	if expr == nil || c.err != nil {
+		return
+	}
+	switch e := expr.(type) {
+	case *IdentExpr:
+		if e.Name == "await" && ctx.await != awaitName {
+			c.fail("Cannot use `await` as an identifier in an async context", e.Sp.Start)
+		}
+		if e.Name == "yield" && ctx.gen {
+			c.fail("Cannot use `yield` as an identifier in a generator context", e.Sp.Start)
+		}
+		if ctx.noArguments && e.Name == "arguments" {
+			c.fail("'arguments' is not allowed in class field initializer or static initialization block", e.Sp.Start)
+		}
+	case *SuperExpr:
+		c.fail("'super' can only be referenced in members of derived classes or object literal expressions.", e.Sp.Start)
+	case *MetaPropExpr:
+		if e.Meta == "new" && !ctx.newTarget {
+			c.fail("Unexpected new.target expression", e.Sp.Start)
+		}
+	case *MemberExpr:
+		if _, ok := e.Object.(*SuperExpr); ok {
+			if !ctx.superProp {
+				c.fail("'super' can only be referenced in members of derived classes or object literal expressions.", e.Sp.Start)
+			}
+		} else {
+			c.expr(e.Object, ctx)
+		}
+		if e.Computed {
+			c.expr(e.Property, ctx)
+		}
+	case *CallExpr:
+		if _, ok := e.Callee.(*SuperExpr); ok {
+			if !ctx.superCall {
+				c.fail("Super calls are not permitted outside constructors or in nested functions inside constructors.", e.Sp.Start)
+			}
+		} else {
+			c.expr(e.Callee, ctx)
+		}
+		c.exprs(e.Args, ctx)
+	case *NewExpr:
+		c.expr(e.Callee, ctx)
+		c.exprs(e.Args, ctx)
+	case *FuncExpr:
+		inner := fnCtx(e.Method, false, e.Async, e.Generator)
+		if !e.Method {
+			c.binding(e.Name, e.Sp.Start, inner)
+		}
+		c.function(e.Params, e.Body, inner)
+	case *ArrowExpr:
+		c.arrow(e, ctx)
+	case *ClassExpr:
+		c.binding(e.Name, e.Sp.Start, ctx)
+		c.class(e.Super, e.Members, ctx)
+	case *ObjectExpr:
+		c.object(e, ctx)
+	case *AssignExpr:
+		if e.Op == "=" {
+			c.target(e.Left, ctx)
+		} else {
+			c.expr(e.Left, ctx)
+		}
+		c.expr(e.Right, ctx)
+	case *ArrayExpr:
+		c.exprs(e.Elems, ctx)
+	case *AwaitExpr:
+		if ctx.params {
+			c.fail("await is not allowed in function parameters", e.Sp.Start)
+		}
+		c.expr(e.Arg, ctx)
+	case *YieldExpr:
+		if ctx.params {
+			c.fail("yield is not allowed in function parameters", e.Sp.Start)
+		}
+		c.expr(e.Arg, ctx)
+	case *SpreadExpr:
+		c.expr(e.Arg, ctx)
+	case *UnaryExpr:
+		c.expr(e.Arg, ctx)
+	case *UpdateExpr:
+		c.expr(e.Arg, ctx)
+	case *ParenExpr:
+		c.expr(e.Expr, ctx)
+	case *ChainExpr:
+		c.expr(e.Expr, ctx)
+	case *BinaryExpr:
+		c.expr(e.Left, ctx)
+		c.expr(e.Right, ctx)
+	case *LogicalExpr:
+		c.expr(e.Left, ctx)
+		c.expr(e.Right, ctx)
+	case *CondExpr:
+		c.expr(e.Test, ctx)
+		c.expr(e.Cons, ctx)
+		c.expr(e.Alt, ctx)
+	case *SeqExpr:
+		c.exprs(e.Exprs, ctx)
+	case *TemplateExpr:
+		c.exprs(e.Exprs, ctx)
+	case *TaggedTemplateExpr:
+		c.expr(e.Tag, ctx)
+		c.exprs(e.Quasi.Exprs, ctx)
+	case *ImportCallExpr:
+		c.expr(e.Source, ctx)
+		c.expr(e.Options, ctx)
+	}
+}
+
+// arrow walks an arrow function, which keeps its context's super,
+// new.target and arguments. Its parameters may bind neither await where
+// await is an operator nor, for an async arrow, at all.
+func (c *earlyChecker) arrow(e *ArrowExpr, ctx earlyCtx) {
+	// Walk the parameters, where await binds nothing if it is an operator.
+	pctx := ctx
+	pctx.params = true
+	if e.Async || ctx.await != awaitName {
+		pctx.await = awaitAsync
+	}
+	for _, prm := range e.Params {
+		c.pattern(prm.Pattern, pctx)
+		c.expr(prm.Default, pctx)
+	}
+
+	// Walk the body, async if the arrow is.
+	inner := ctx
+	inner.labels, inner.params = nil, false
+	if e.Async {
+		inner.await = awaitAsync
+	}
+	if e.BodyStmt != nil {
+		c.stmts(e.BodyStmt.Body, inner)
+	}
+	c.expr(e.BodyExpr, inner)
+}

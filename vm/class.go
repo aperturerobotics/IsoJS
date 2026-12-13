@@ -465,3 +465,16 @@ func (v *Vm) putSuper(key Atom, flags uint8) (Value, bool) {
 	v.push(val)
 	return UndefValue(), true
 }
+
+// defineField defines class field key on object id as an own enumerable,
+// writable, configurable data property, as CreateDataPropertyOrThrow does:
+// a non-configurable own property of that key, or a non-extensible object
+// without one, refuses it with psychoscript's TypeError.
+func (v *Vm) defineField(id Id, key Atom, val Value) (Value, bool) {
+	cur, exists := v.OwnSlot(id, key)
+	if exists && !cur.Configurable || !exists && v.Heap.Get(id).Flags&FlagNonExtensible != 0 {
+		return v.TypeError(fmt.Sprintf("Cannot define property %s.", v.Atoms.Text(key))), false
+	}
+	v.defineOwn(id, key, val, PropDefault)
+	return UndefValue(), true
+}

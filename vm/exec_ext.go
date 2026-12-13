@@ -355,7 +355,20 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 			}
 			v.defineAccessorHalf(obj.Obj, a, fn, op.Flags)
 		}
-	case OpDefineClassField, OpWriteKey:
+	case OpDefineClassField:
+		val := v.pop()
+		key := v.pop()
+		obj := v.top()
+		if obj.Kind == KindObj {
+			a, errVal := v.propKey(key)
+			if errVal != nil {
+				return Exit{}, *errVal, execThrow
+			}
+			if errVal, ok := v.defineField(obj.Obj, a, val); !ok {
+				return Exit{}, errVal, execThrow
+			}
+		}
+	case OpWriteKey:
 		val := v.pop()
 		key := v.pop()
 		obj := v.top()
