@@ -858,3 +858,24 @@ func TestNilLoader(t *testing.T) {
 	// Nor is a nil loader told of compilations.
 	onCompiledWithKind(nil, ImportKindJS, "m.js", CompiledModule{}, false)
 }
+
+// TestPrecompileSourceLimit checks Precompile accepts a module exactly at the default source limit even though
+// lowering makes it longer, and refuses one byte more before parsing it.
+func TestPrecompileSourceLimit(t *testing.T) {
+	// sized returns a module of exactly n bytes: one export of a string padded to fit.
+	sized := func(n int) string {
+		head, tail := "export const s = '", "';\n"
+		return head + strings.Repeat("a", n-len(head)-len(tail)) + tail
+	}
+
+	// At the limit, the lowered module compiles under the limit plus the lowering overhead.
+	if _, err := Precompile(sized(DefaultMaxSourceBytes), "at.js", false); err != nil {
+		t.Fatalf("module at the limit: %v", err)
+	}
+
+	// Past the limit, the raw source is refused before lowering parses it.
+	_, err := Precompile(sized(DefaultMaxSourceBytes+1), "over.js", false)
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("larger than %d bytes", DefaultMaxSourceBytes)) {
+		t.Fatalf("module past the limit: %v", err)
+	}
+}

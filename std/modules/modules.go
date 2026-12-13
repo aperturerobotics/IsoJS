@@ -182,6 +182,13 @@ func Precompile(code, name string, typescript bool) (*PrecompiledModule, *Module
 // PrecompileWithTLA is Precompile with the module's top-level await forced on when forceTLA is set: a loader may
 // know it from elsewhere, as for a module whose import of an async module was already lowered.
 func PrecompileWithTLA(code, name string, typescript, forceTLA bool) (*PrecompiledModule, *ModuleError) {
+	// Refuse an oversized source before lowering parses it, under the default module limits.
+	config := ForModules(nil, nil, nil)
+	if err := config.checkSourceLimit(code, name); err != nil {
+		return nil, err
+	}
+
+	// Analyze and lower the module with its effective top-level await.
 	analysis, err := analyzeModule(code, name, typescript)
 	if err != nil {
 		return nil, err
@@ -191,10 +198,11 @@ func PrecompileWithTLA(code, name string, typescript, forceTLA bool) (*Precompil
 	if err != nil {
 		return nil, err
 	}
-	options := CompileOptions{TypeScript: typescript, LineOffset: lowered.PrologueLines}
-	module, diag := NewRuntime().CompileModuleWith(lowered.Code, name, options)
-	if diag != nil {
-		return nil, &ModuleError{Kind: ModuleErrorCompile, Name: name, Diag: diag}
+
+	// Compile the lowered code, allowing the bytes lowering added beyond the raw source limit.
+	module, err := config.compileLowered(lowered.Code, len(code), name, typescript, lowered.PrologueLines)
+	if err != nil {
+		return nil, err
 	}
 	return &PrecompiledModule{
 		ID:            name,
