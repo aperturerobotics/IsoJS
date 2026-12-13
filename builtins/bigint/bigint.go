@@ -763,6 +763,7 @@ func Setup(v *vm.VM) {
 	v.Realm.BigIntProto = proto
 	ctorVal := v.Ctor("BigInt", 1, bigintCall, proto, vm.UndefVal())
 	ctorId := ctorVal.Obj
+	v.Heap.Get(ctorId).Flags &^= vm.FlagConstructor
 
 	// Register static helpers and prototype methods.
 	v.Methods(ctorId, []vm.MethodSpec{
@@ -777,11 +778,6 @@ func Setup(v *vm.VM) {
 }
 
 func bigintCall(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
-	// Reject constructor calls because BigInt is callable only as a function.
-	if this.IsUninit() {
-		return vm.UndefVal(), v.ThrowTypeError("BigInt is not a constructor.")
-	}
-
 	// Coerce objects to primitives, convert exact integer numbers, or delegate to BigIntOf.
 	raw := vm.Arg(args, 0)
 	prim, err := v.ToPrimitive(raw, vm.HintNumber)

@@ -187,7 +187,11 @@ func lIdentity(v *jsvm.Vm, s string, _ []jsvm.Value) (jsvm.Value, error) { retur
 
 // ---------- constructor and static methods ----------
 
-func lStringCtor(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+func lStringCtor(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// psychoscript has no String wrapper objects, so new String throws.
+	if this.Kind == jsvm.KindUninit {
+		return jsvm.UndefVal(), v.ThrowTypeError("new String(...) is not supported; call String(...) without new instead.")
+	}
 	if len(args) == 0 {
 		return v.StrVal(""), nil
 	}

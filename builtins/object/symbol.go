@@ -28,6 +28,7 @@ func InstallSymbol(v *jsvm.Vm) {
 	// Symbol may not be passed as a callback, and its constants are fixed.
 	sp := v.Realm.SymbolProto
 	ctor := v.Ctor("Symbol", 0, liveSymbolCtor, sp, jsvm.UndefValue())
+	v.Heap.Get(ctor.Obj).Flags &^= jsvm.FlagConstructor
 	v.Heap.Get(ctor.Obj).Flags |= jsvm.FlagNotCallback
 	for _, w := range wellKnown {
 		v.DefineConst(ctor.Obj, v.Atoms.Intern(w.name), jsvm.SymValue(uint32(w.key)))
@@ -47,12 +48,10 @@ func InstallSymbol(v *jsvm.Vm) {
 	v.DefineConst(sp, jsvm.SymToStringTag, v.StrVal("Symbol"))
 }
 
-// liveSymbolCtor is Symbol(...) and new Symbol(...): both throw, since only the
-// well-known symbols exist.
-func liveSymbolCtor(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	if this.Kind == jsvm.KindUninit {
-		return jsvm.UndefValue(), v.ThrowTypeError("new Symbol(...) is not supported; call Symbol(...) without new instead.")
-	}
+// liveSymbolCtor is Symbol(...), which throws, since only the well-known
+// symbols exist. Symbol is no constructor, so new Symbol fails as new of any
+// native does.
+func liveSymbolCtor(v *jsvm.Vm, _ jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 	return jsvm.UndefValue(), v.ThrowTypeError("Symbol is not callable; only Symbol.asyncIterator, Symbol.iterator, " +
 		"Symbol.toPrimitive and Symbol.toStringTag are available.")
 }

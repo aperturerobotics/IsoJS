@@ -736,7 +736,7 @@ func TestBigIntCall(t *testing.T) {
 	if _, err := v.Construct(ctor, []vm.Value{vm.NumVal(1)}); err == nil {
 		t.Fatalf("expected new BigInt(1) to throw")
 	} else {
-		wantErr(t, err, "not a constructor")
+		wantErr(t, err, "(...) is not supported; call ")
 	}
 
 	for _, tc := range []struct {

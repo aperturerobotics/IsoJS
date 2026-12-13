@@ -106,21 +106,10 @@ func InstallBuiltinsWithConfig(v *vm.Vm, cfg BuiltinsConfig) {
 	// Install the array, string, boolean, error and extended builtins.
 	array.Setup(v)
 	strbuiltin.Install(v)
-	installBoolean(setGlobal, v)
+	installBoolean(v)
 	object.InstallErrors(v)
-	installExtendedBuiltins(v)
 	installModules(v)
 	installFromAsync(v)
-}
-
-func installBoolean(setGlobal func(string, vm.Value), v *vm.Vm) {
-	boolCtor := v.NewNativeFunc("Boolean", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-		if len(args) == 0 {
-			return vm.Ok(vm.BoolValue(false))
-		}
-		return vm.Ok(vm.BoolValue(vmInst.Truthy(args[0])))
-	})
-	setGlobal("Boolean", boolCtor)
 }
 
 func stableMergeSort(items, tmp []vm.Value, vmInst *vm.Vm, cb *vm.CallbackRunner) {

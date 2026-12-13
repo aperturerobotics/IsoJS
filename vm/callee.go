@@ -54,10 +54,11 @@ func (v *Vm) canConstruct(f Value) bool {
 func (v *Vm) notAConstructor(f Value) Value {
 	name := v.calleeName()
 	if f.Kind == KindObj {
-		switch v.Heap.Get(f.Obj).Kind {
-		case ObjNative:
+		obj := v.Heap.Get(f.Obj)
+		switch {
+		case obj.Kind == ObjNative && !preludeNative(obj):
 			return v.TypeError("new " + name + "(...) is not supported; call " + name + "(...) without new instead.")
-		case ObjClosure:
+		case obj.Kind == ObjNative || obj.Kind == ObjClosure:
 			return v.TypeError(name + " is not a constructor: only classes can be constructed with new. " +
 				"Use a class, or call it as a function that returns an object.")
 		}
