@@ -1,4 +1,3 @@
-// known-broken: DataView getBigInt64 and getBigUint64 return 0n
 const t = (f) => { try { return f() } catch (e) { return e.name + ': ' + e.message } }
 // DataView's getters and setters across widths, byte orders and bounds.
 const v = new DataView(new ArrayBuffer(16), 2, 12)

@@ -1,4 +1,3 @@
-// known-broken: Buffer 64 bit BigInt reads return 0n
 const t = (f) => { try { return f() } catch (e) { return e.name + ': ' + e.message } }
 // Buffer's 64 bit BigInt accessors.
 const b = Buffer.alloc(16)

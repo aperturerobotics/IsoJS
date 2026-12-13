@@ -79,11 +79,7 @@ func (f *formatter) value(v vm.Value) {
 	case vm.KindSym:
 		f.out.WriteString(m.SymbolText(v))
 	case vm.KindBigInt:
-		if b := m.Obj(v.Obj).BigInt; b != nil {
-			f.out.WriteString(b.String())
-		} else {
-			f.out.WriteString("0")
-		}
+		f.out.WriteString(m.BigOf(v).String())
 		f.out.WriteByte('n')
 	case vm.KindObj:
 		f.object(v.Obj)

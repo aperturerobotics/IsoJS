@@ -220,10 +220,7 @@ func formatValueDepth(v *vm.Vm, val vm.Value, depth int) string {
 	case vm.KindStr:
 		return strconv.Quote(v.Text(val.Str))
 	case vm.KindBigInt:
-		if val.Obj != vm.NoID && v.Heap.Get(val.Obj).BigInt != nil {
-			return v.Heap.Get(val.Obj).BigInt.String() + "n"
-		}
-		return "0n"
+		return v.BigOf(val).String() + "n"
 	case vm.KindObj:
 		obj := v.Heap.Get(val.Obj)
 		switch obj.Kind {
