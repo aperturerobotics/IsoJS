@@ -127,9 +127,9 @@ func (w *walker) prepare(holder, key, val jsvm.Value) (jsvm.Value, bool, error) 
 		return val, false, err
 	}
 
-	// Undefined, symbols and functions have no JSON form.
+	// Undefined and functions have no JSON form.
 	switch val.Kind {
-	case jsvm.KindUndef, jsvm.KindSym:
+	case jsvm.KindUndef:
 		return val, false, nil
 	case jsvm.KindObj:
 		return val, !w.v.IsCallable(val), nil
@@ -269,6 +269,9 @@ func (w *walker) writePrimitive(val jsvm.Value) error {
 		writeString(&w.out, w.v.Text(val.Str))
 	case jsvm.KindBig:
 		return bigint.JSONError(w.v, false)
+	case jsvm.KindSym:
+		// psychoscript's walk takes a symbol for an object with no fields.
+		w.out.WriteString("{}")
 	}
 	return nil
 }

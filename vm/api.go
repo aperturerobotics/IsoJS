@@ -24,9 +24,6 @@ const KindBigInt = KindBig
 // ArrayBuffer and DataView. Realm.BytesProtos is indexed by their element code.
 const NumByteKinds = 14
 
-// SymIteratorName is the property name under which Symbol.iterator methods are stored.
-const SymIteratorName = "Symbol.iterator"
-
 // Undef returns the undefined value.
 func Undef() Value { return UndefValue() }
 
@@ -408,7 +405,7 @@ func (v *Vm) toPrimitive(val Value, hint Hint) (Value, error) {
 	}
 
 	// A Symbol.toPrimitive method decides, given the hint's name.
-	exotic, err := v.Get(val.Obj, v.Atoms.Intern(symbolKeyPrefix+"toPrimitive"))
+	exotic, err := v.Get(val.Obj, SymToPrimitive)
 	if err != nil {
 		return UndefValue(), err
 	}

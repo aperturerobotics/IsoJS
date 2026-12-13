@@ -851,7 +851,7 @@ func Setup(m *vm.VM) {
 		m.Method(proto, "keys", 0, typedIter(vm.IterKeys))
 		m.Method(proto, "values", 0, typedIter(vm.IterValues))
 		m.Method(proto, "entries", 0, typedIter(vm.IterEntries))
-		m.DefineHidden(proto, m.Atoms.Intern(vm.SymIteratorName), m.GetObj(proto, m.Atoms.Intern("values")))
+		m.DefineHidden(proto, vm.SymIterator, m.GetObj(proto, m.Atoms.Intern("values")))
 		m.Method(proto, "map", 1, typedMap)
 		m.Method(proto, "filter", 1, typedFilter)
 		m.Method(proto, "forEach", 1, typedForEach)

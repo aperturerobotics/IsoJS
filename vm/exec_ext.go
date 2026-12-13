@@ -184,11 +184,14 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 	case OpObjRest:
 		exclVal := v.pop()
 		src := v.pop()
-		excl := make(map[string]bool)
+		excl := make(map[Atom]bool)
 		if exclVal.Kind == KindObj {
 			for _, el := range v.Heap.Get(exclVal.Obj).Items {
-				s, _ := v.toStringText(el)
-				excl[s] = true
+				a, errVal := v.propKey(el)
+				if errVal != nil {
+					return Exit{}, *errVal, execThrow
+				}
+				excl[a] = true
 			}
 		}
 		out := v.NewObject()
@@ -299,19 +302,22 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		key := v.pop()
 		obj := v.top()
 		if obj.Kind == KindObj {
-			ks, errVal := v.toStringText(key)
+			a, errVal := v.propKey(key)
 			if errVal != nil {
 				return Exit{}, *errVal, execThrow
 			}
-			v.defineAccessorHalf(obj.Obj, v.Atoms.Intern(ks), fn, op.Flags)
+			v.defineAccessorHalf(obj.Obj, a, fn, op.Flags)
 		}
 	case OpDefineClassField, OpWriteKey:
 		val := v.pop()
 		key := v.pop()
 		obj := v.top()
 		if obj.Kind == KindObj {
-			ks, _ := v.toStringText(key)
-			v.defineOwn(obj.Obj, v.Atoms.Intern(ks), val, PropDefault)
+			a, errVal := v.propKey(key)
+			if errVal != nil {
+				return Exit{}, *errVal, execThrow
+			}
+			v.defineOwn(obj.Obj, a, val, PropDefault)
 		}
 	case OpNameByKey, OpSetFields, OpSetHome, OpInitFields, OpInitStatic, OpSuperBind:
 		// Advisory class metadata hooks.
@@ -375,61 +381,61 @@ func (v *Vm) execLocalStore(f *Frame, op Op) (Exit, Value, execStatus) {
 			out = sum
 		}
 	case 1: // LocalOpSub
-		na, errA := v.toNumber(aVal)
+		na, errA := v.operandNumber(aVal)
 		if errA != nil {
 			return Exit{}, *errA, execThrow
 		}
-		nb, errB := v.toNumber(v.Stack[f.Base+2+int(op.B)])
+		nb, errB := v.operandNumber(v.Stack[f.Base+2+int(op.B)])
 		if errB != nil {
 			return Exit{}, *errB, execThrow
 		}
 		out = NumValue(na - nb)
 	case 2: // LocalOpMul
-		na, errA := v.toNumber(aVal)
+		na, errA := v.operandNumber(aVal)
 		if errA != nil {
 			return Exit{}, *errA, execThrow
 		}
-		nb, errB := v.toNumber(v.Stack[f.Base+2+int(op.B)])
+		nb, errB := v.operandNumber(v.Stack[f.Base+2+int(op.B)])
 		if errB != nil {
 			return Exit{}, *errB, execThrow
 		}
 		out = NumValue(na * nb)
 	case 3: // LocalOpDiv
-		na, errA := v.toNumber(aVal)
+		na, errA := v.operandNumber(aVal)
 		if errA != nil {
 			return Exit{}, *errA, execThrow
 		}
-		nb, errB := v.toNumber(v.Stack[f.Base+2+int(op.B)])
+		nb, errB := v.operandNumber(v.Stack[f.Base+2+int(op.B)])
 		if errB != nil {
 			return Exit{}, *errB, execThrow
 		}
 		out = NumValue(na / nb)
 	case 4: // LocalOpAddI
-		na, errA := v.toNumber(aVal)
+		na, errA := v.operandNumber(aVal)
 		if errA != nil {
 			return Exit{}, *errA, execThrow
 		}
 		out = NumValue(na + float64(int32(op.B)))
 	case 5: // LocalOpSubI
-		na, errA := v.toNumber(aVal)
+		na, errA := v.operandNumber(aVal)
 		if errA != nil {
 			return Exit{}, *errA, execThrow
 		}
 		out = NumValue(na - float64(int32(op.B)))
 	case 6: // LocalOpSubImm
-		na, errA := v.toNumber(aVal)
+		na, errA := v.operandNumber(aVal)
 		if errA != nil {
 			return Exit{}, *errA, execThrow
 		}
 		out = NumValue(float64(int32(op.B)) - na)
 	case 7: // LocalOpMulI
-		na, errA := v.toNumber(aVal)
+		na, errA := v.operandNumber(aVal)
 		if errA != nil {
 			return Exit{}, *errA, execThrow
 		}
 		out = NumValue(na * float64(int32(op.B)))
 	case 8: // LocalOpDivI
-		na, errA := v.toNumber(aVal)
+		na, errA := v.operandNumber(aVal)
 		if errA != nil {
 			return Exit{}, *errA, execThrow
 		}
@@ -578,7 +584,7 @@ func (v *Vm) collectIterable(src Value) ([]Value, Value, bool) {
 			}
 		}
 		// Fall back to the ES Symbol.iterator protocol if present on the prototype chain.
-		iterMethod := v.getObjProp(src.Obj, v.Atoms.Intern(SymIteratorName))
+		iterMethod := v.getObjProp(src.Obj, SymIterator)
 		if v.IsCallable(iterMethod) {
 			itRes := v.Call(iterMethod, src, nil)
 			if itRes.IsErr {
@@ -772,15 +778,19 @@ func (v *Vm) NewNativeFunc(name string, fn func(*Vm, Value, []Value) Res) Value 
 	return ObjValue(v.Alloc(obj))
 }
 
-// copyEnumerable copies the own enumerable string-keyed properties of src onto
+// copyEnumerable copies the own enumerable properties, symbols last, of src onto
 // dst as new data properties, as object spread and object rest do: getters run
 // in key order, a string spreads its UTF-16 units, and keys in excl are
 // skipped. Null, undefined and other primitives copy nothing.
-func (v *Vm) copyEnumerable(dst Id, src Value, excl map[string]bool) (Value, bool) {
+func (v *Vm) copyEnumerable(dst Id, src Value, excl map[Atom]bool) (Value, bool) {
 	switch src.Kind {
 	case KindObj:
-		for _, k := range v.OwnKeys(src.Obj) {
-			if excl[v.Atoms.Text(k)] {
+		// String keys then symbols, each enumerable when reached.
+		for _, k := range v.OwnPropertyKeys(src.Obj) {
+			if excl[k] {
+				continue
+			}
+			if s, ok := v.OwnSlot(src.Obj, k); !ok || !s.Enumerable {
 				continue
 			}
 			r := v.getProp(src.Obj, k, src)
@@ -791,9 +801,9 @@ func (v *Vm) copyEnumerable(dst Id, src Value, excl map[string]bool) (Value, boo
 		}
 	case KindStr:
 		for i, u := range UnitsOf(v.Atoms.Get(src.Str)) {
-			key := strconv.Itoa(i)
+			key := v.Atoms.Intern(strconv.Itoa(i))
 			if !excl[key] {
-				v.defineOwn(dst, v.Atoms.Intern(key), v.CharStr(u), PropDefault)
+				v.defineOwn(dst, key, v.CharStr(u), PropDefault)
 			}
 		}
 	}

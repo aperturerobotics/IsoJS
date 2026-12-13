@@ -68,7 +68,7 @@ func Setup(v *vm.VM) {
 
 	// Alias Array.prototype[Symbol.iterator] to Array.prototype.values.
 	if valuesFn, err := v.Get(ap, v.Atoms.Intern("values")); err == nil {
-		v.DefineHidden(ap, v.Atoms.Intern(vm.SymIteratorName), valuesFn)
+		v.DefineHidden(ap, vm.SymIterator, valuesFn)
 	}
 }
 
@@ -199,8 +199,10 @@ func arrayFrom(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 	}
 	mapFn := vm.Arg(args, 1)
 	thisArg := vm.Arg(args, 2)
-	if !mapFn.IsUndef() && !v.IsCallable(mapFn) {
-		return vm.UndefVal(), v.ThrowTypeError("Array.from mapFn is not a function.")
+	if !mapFn.IsUndef() {
+		if err := v.RequireCallback(mapFn, "Array.from"); err != nil {
+			return vm.UndefVal(), err
+		}
 	}
 
 	raw, err := collectArrayLike(v, src)
@@ -245,7 +247,7 @@ func collectArrayLike(v *vm.VM, src vm.Value) ([]vm.Value, error) {
 	}
 	if !v.IsArray(src) {
 		// An iterable (Map, Set, generator, iterator) follows the iterator protocol.
-		iter, err := v.Get(src.Obj, v.Atoms.Intern(vm.SymIteratorName))
+		iter, err := v.Get(src.Obj, vm.SymIterator)
 		if err != nil {
 			return nil, err
 		}
@@ -623,8 +625,8 @@ func aFlatMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 		return vm.UndefVal(), err
 	}
 	cb := vm.Arg(args, 0)
-	if !v.IsCallable(cb) {
-		return vm.UndefVal(), v.ThrowTypeError("Array.prototype.flatMap callback must be a function.")
+	if err := v.RequireCallback(cb, "Array.flatMap"); err != nil {
+		return vm.UndefVal(), err
 	}
 	thisArg := vm.Arg(args, 1)
 	n := len(denseItems(v, id))
@@ -678,10 +680,12 @@ func aToReversed(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, erro
 	return v.NewArray(out), nil
 }
 
-func sortItems(v *vm.VM, src []vm.Value, cmp vm.Value) ([]vm.Value, error) {
+func sortItems(v *vm.VM, src []vm.Value, cmp vm.Value, method string) ([]vm.Value, error) {
 	// Partition non-undefined values, undefined values, and holes; stably sort non-undefined values.
-	if !cmp.IsUndef() && !v.IsCallable(cmp) {
-		return nil, v.ThrowTypeError("The comparison function must be either a function or undefined.")
+	if !cmp.IsUndef() {
+		if err := v.RequireCallback(cmp, "Array."+method); err != nil {
+			return nil, err
+		}
 	}
 	var defined []vm.Value
 	undefCount := 0
@@ -761,7 +765,7 @@ func aSort(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 		return vm.UndefVal(), err
 	}
 	items := denseItems(v, id)
-	sorted, err := sortItems(v, items, vm.Arg(args, 0))
+	sorted, err := sortItems(v, items, vm.Arg(args, 0), "sort")
 	if err != nil {
 		return vm.UndefVal(), err
 	}
@@ -780,7 +784,7 @@ func aToSorted(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, err
 	for i, el := range items {
 		dense[i] = undefHole(el)
 	}
-	sorted, err := sortItems(v, dense, vm.Arg(args, 0))
+	sorted, err := sortItems(v, dense, vm.Arg(args, 0), "toSorted")
 	if err != nil {
 		return vm.UndefVal(), err
 	}

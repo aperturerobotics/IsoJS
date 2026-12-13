@@ -160,6 +160,7 @@ func TestPhase1SnapshotRestore(t *testing.T) {
 		__env.map = new Map([["k", 7]]);
 		__env.set = new Set([3, 4]);
 		__env.bytes = new Uint8Array([1, 2, 3]);
+		__env.keys = { [Symbol.iterator]: 'sym', ['Symbol.iterator']: 'str' };
 		return __env.counter(5);
 	`)
 	if err != nil {
@@ -185,5 +186,18 @@ func TestPhase1SnapshotRestore(t *testing.T) {
 	// counter: 10+5=15, then +2=17; map.get("k")=7; set.has(4)=1; bytes[2]=3 => 17+11=28.
 	if got := s2.Format(val); got != "28" {
 		t.Fatalf("got %s, want 28", got)
+	}
+
+	// Symbol keys keep their reserved atoms across the restore, apart from a
+	// string key with the same text, both for stored and newly interned keys.
+	val, err = s2.EvalRawContext(context.Background(), `
+		const k = __env.keys, o = { ['Symbol.toStringTag']: 1 };
+		return [k[Symbol.iterator], k['Symbol.iterator'], o[Symbol.toStringTag], String(Symbol.iterator)].join();
+	`)
+	if err != nil {
+		t.Fatalf("post-restore symbol eval failed: %v", err)
+	}
+	if got := s2.Format(val); got != `"sym,str,,Symbol(Symbol.iterator)"` {
+		t.Fatalf("symbol keys after restore = %s", got)
 	}
 }

@@ -84,12 +84,47 @@ type Strings struct {
 	Freed    int
 }
 
-// NewStrings initializes an empty string table.
+// The well-known symbols are the only symbols, as in psychoscript's
+// strings.rs. Each owns one of the first atoms, whose text is its description
+// but which Intern never returns, so no string key reaches a symbol key.
+const (
+	// SymIterator is the key atom of Symbol.iterator.
+	SymIterator Atom = iota
+	// SymAsyncIterator is the key atom of Symbol.asyncIterator.
+	SymAsyncIterator
+	// SymToPrimitive is the key atom of Symbol.toPrimitive.
+	SymToPrimitive
+	// SymToStringTag is the key atom of Symbol.toStringTag.
+	SymToStringTag
+	// SymLast is the last symbol atom: every atom up to it is a symbol.
+	SymLast = SymToStringTag
+)
+
+// symbolNames are the descriptions of the symbol atoms, in atom order.
+var symbolNames = [...]string{
+	"Symbol.iterator",
+	"Symbol.asyncIterator",
+	"Symbol.toPrimitive",
+	"Symbol.toStringTag",
+}
+
+// NewStrings initializes a string table holding only the symbol atoms.
 func NewStrings() Strings {
-	return Strings{
-		Interned: make(map[string]Atom),
+	st := Strings{Interned: make(map[string]Atom)}
+	st.reserveSymbols()
+	return st
+}
+
+// reserveSymbols gives an empty table its symbol atoms, outside Interned.
+func (st *Strings) reserveSymbols() {
+	for _, name := range symbolNames {
+		st.AtomStrs = append(st.AtomStrs, StrID(len(st.Bufs)))
+		st.Bufs = append(st.Bufs, StrEntry{Text: name, ByteLen: len(name)})
 	}
 }
+
+// IsSymbolAtom reports whether a is a symbol's key atom.
+func IsSymbolAtom(a Atom) bool { return a <= SymLast }
 
 // Intern returns the Atom for s, allocating a new string entry if needed.
 func (st *Strings) Intern(s string) Atom {

@@ -11,9 +11,6 @@ import (
 // and the Object.groupBy and Object.fromEntries of builtins/sets.rs. The rest
 // of this package still targets builtins/rt.
 
-// toStringTagKey is the key atom text of Symbol.toStringTag.
-const toStringTagKey = "Symbol.toStringTag"
-
 // Install installs the Object constructor, its statics and the methods of
 // Object.prototype on v, in psychoscript's order.
 func Install(v *jsvm.Vm) {
@@ -712,7 +709,7 @@ func livePropertyIsEnumerable(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ 
 func liveProtoToString(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 	// Read the tag through the receiver's prototype chain.
 	tag := jsvm.UndefValue()
-	key := v.Atoms.Intern(toStringTagKey)
+	key := jsvm.SymToStringTag
 	var err error
 	switch this.Kind {
 	case jsvm.KindObj:

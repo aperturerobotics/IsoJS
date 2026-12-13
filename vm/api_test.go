@@ -326,12 +326,12 @@ func TestAPIConversionsAndBigInt(t *testing.T) {
 		t.Fatal("expected call error in ToString")
 	}
 
-	// ToNumber / ToString on Symbol throw TypeError.
+	// ToNumber on Symbol throws; ToString gives its text, as String(sym) does.
 	if _, err := v.ToNumber(SymValue(1)); err == nil {
 		t.Fatal("ToNumber(Symbol) must throw")
 	}
-	if _, err := v.ToString(SymValue(1)); err == nil {
-		t.Fatal("ToString(Symbol) must throw")
+	if s, err := v.ToString(SymValue(uint32(SymIterator))); err != nil || s != "Symbol(Symbol.iterator)" {
+		t.Fatalf("ToString(Symbol.iterator) = (%q, %v)", s, err)
 	}
 
 	// BigOf & InlineBig.

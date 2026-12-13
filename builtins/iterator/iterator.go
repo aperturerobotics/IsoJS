@@ -76,7 +76,7 @@ func Setup(v *vm.VM) {
 
 // symIter returns the property key under which @@iterator methods are stored.
 func symIter(v *vm.VM) vm.Atom {
-	return v.Atoms.Intern(vm.SymIteratorName)
+	return vm.SymIterator
 }
 
 func iterSelf(_ *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {

@@ -207,9 +207,15 @@ func newVM(t *testing.T) *vm.VM {
 
 func call(t *testing.T, m *vm.VM, recv vm.Value, name string, args ...vm.Value) vm.Value {
 	t.Helper()
-	v, err := m.Invoke(m.GetObj(recv.Obj, m.Atoms.Intern(name)), recv, args)
+	return callKey(t, m, recv, m.Atoms.Intern(name), args...)
+}
+
+// callKey invokes the method under key on recv, failing the test on a throw.
+func callKey(t *testing.T, m *vm.VM, recv vm.Value, key vm.Atom, args ...vm.Value) vm.Value {
+	t.Helper()
+	v, err := m.Invoke(m.GetObj(recv.Obj, key), recv, args)
 	if err != nil {
-		t.Fatalf("%s: %v", name, err)
+		t.Fatalf("%s: %v", m.Atoms.Text(key), err)
 	}
 	return v
 }
@@ -307,8 +313,8 @@ func TestMapDeleteClearAndIterators(t *testing.T) {
 		t.Fatalf("entries[1] = %v", e)
 	}
 	// Symbol.iterator is entries; iterators return themselves from Symbol.iterator.
-	it := call(t, m, mp, vm.SymIteratorName)
-	if self := call(t, m, it, vm.SymIteratorName); self.Obj != it.Obj {
+	it := callKey(t, m, mp, vm.SymIterator)
+	if self := callKey(t, m, it, vm.SymIterator); self.Obj != it.Obj {
 		t.Fatal("iterator[Symbol.iterator]() should return the iterator")
 	}
 	if first := call(t, m, it, "next"); !m.IsArray(m.GetObj(first.Obj, m.Atoms.Intern("value"))) {
@@ -367,7 +373,7 @@ func TestSetDeleteClearAndIterators(t *testing.T) {
 	if got := call(t, m, s, "add", m.StrVal("c")); got.Obj != s.Obj {
 		t.Fatal("add should return the set")
 	}
-	vals := iterValues(t, m, call(t, m, s, vm.SymIteratorName))
+	vals := iterValues(t, m, callKey(t, m, s, vm.SymIterator))
 	if len(vals) != 3 || m.Text(vals[0].Str) != "a" || m.Text(vals[2].Str) != "c" {
 		t.Fatalf("set values = %v", vals)
 	}
@@ -587,7 +593,7 @@ func TestGeneratorReturnAndThrow(t *testing.T) {
 		}
 	}
 	// Generators are iterable via Symbol.iterator.
-	if self := call(t, m, g, vm.SymIteratorName); self.Obj != g.Obj {
+	if self := callKey(t, m, g, vm.SymIterator); self.Obj != g.Obj {
 		t.Fatal("generator[Symbol.iterator]() should return the generator")
 	}
 }

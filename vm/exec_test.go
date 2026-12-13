@@ -327,7 +327,9 @@ func TestInAndInstanceOf(t *testing.T) {
 		}
 	}
 	mustThrow(t, v, binop(v, OpIn, v.StrVal("k"), NumValue(1)), v.Realm.TypeErrorProto)
-	mustThrow(t, v, binop(v, OpIn, SymValue(1), ObjValue(obj)), v.Realm.TypeErrorProto)
+	if got := mustOk(t, v, binop(v, OpIn, SymValue(1), ObjValue(obj))); got.Kind != KindBool || got.Bool {
+		t.Errorf("symbol in object without it = %+v, want false", got)
+	}
 
 	// instanceof walks the prototype chain against ctor.prototype, seeing through bound functions.
 	proto := v.NewObject()
@@ -375,8 +377,11 @@ func TestUnaryOperators(t *testing.T) {
 			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
 		}
 	}
-	for _, code := range []OpCode{OpNeg, OpInc, OpDec, OpBitNot, OpToNumber, OpToStr} {
+	for _, code := range []OpCode{OpNeg, OpInc, OpDec, OpBitNot, OpToNumber} {
 		mustThrow(t, v, unop(v, code, SymValue(3)), v.Realm.TypeErrorProto)
+	}
+	if got := text(t, v, mustOk(t, v, unop(v, OpToStr, SymValue(uint32(SymToStringTag))))); got != "Symbol(Symbol.toStringTag)" {
+		t.Errorf("ToStr(Symbol.toStringTag) = %q", got)
 	}
 	if got := text(t, v, mustOk(t, v, unop(v, OpToStr, NumValue(1e21)))); got != "1e+21" {
 		t.Fatalf("OpToStr = %q", got)
@@ -731,7 +736,8 @@ func TestPropertyErrorsAndPrimitiveReceivers(t *testing.T) {
 	mustThrow(t, v, exec(v, []Op{{Code: OpInt, Imm: 1}, {Code: OpInt, Imm: 0}, {Code: OpInt, Imm: 2}, {Code: OpSetElem}}, 0), v.Realm.TypeErrorProto)
 	mustThrow(t, v, exec(v, []Op{{Code: OpInt, Imm: 1}, {Code: OpInt, Imm: 0}, {Code: OpInt, Imm: 2}, {Code: OpDefineElem}}, 0), v.Realm.TypeErrorProto)
 
-	// Symbol keys cannot be converted to property names.
+	// Symbol keys are property keys: missing reads give undefined, and writes
+	// and deletes on objects succeed.
 	for _, ops := range [][]Op{
 		{{Code: OpNewObject}, {Code: OpConst, A: 0}, {Code: OpGetElem}},
 		{{Code: OpConst, A: 1}, {Code: OpConst, A: 0}, {Code: OpGetElem}},
@@ -740,7 +746,7 @@ func TestPropertyErrorsAndPrimitiveReceivers(t *testing.T) {
 	} {
 		p := program(ops, 0)
 		p.Consts = []Value{SymValue(1), v.StrVal("abc")}
-		mustThrow(t, v, runProgram(v, p), v.Realm.TypeErrorProto)
+		mustOk(t, v, runProgram(v, p))
 	}
 
 	// Primitive receivers: strings expose length and code units; others read undefined.
@@ -872,9 +878,11 @@ func TestConcatAndTemplates(t *testing.T) {
 	if got := text(t, v, mustOk(t, v, runProgram(v, p))); got != "n=42truenull" {
 		t.Fatalf("concat = %q", got)
 	}
-	p = program([]Op{{Code: OpConst, A: 0}, {Code: OpConcat, A: 1}}, 0)
-	p.Consts = []Value{SymValue(1)}
-	mustThrow(t, v, runProgram(v, p), v.Realm.TypeErrorProto)
+	p = program([]Op{{Code: OpConst, A: 0}, {Code: OpConcat, A: 1}, {Code: OpReturn}}, 0)
+	p.Consts = []Value{SymValue(uint32(SymIterator))}
+	if got := text(t, v, mustOk(t, v, runProgram(v, p))); got != "Symbol(Symbol.iterator)" {
+		t.Fatalf("concat symbol = %q", got)
+	}
 
 	p = program([]Op{
 		{Code: OpTemplate, A: 0},

@@ -158,7 +158,7 @@ func TestTypedArrayIterationAndHigherOrderMethods(t *testing.T) {
 
 	// Drain values() iterator and verify [Symbol.iterator]() returns itself.
 	it := invokeMethod(t, m, arr, "values")
-	symIt := m.GetObj(it.Obj, m.Atoms.Intern(vm.SymIteratorName))
+	symIt := m.GetObj(it.Obj, vm.SymIterator)
 	self, err := m.Invoke(symIt, it, nil)
 	if err != nil || self.Obj != it.Obj {
 		t.Fatalf("iterator [Symbol.iterator] mismatch: %v, err=%v", self, err)

@@ -1,0 +1,3 @@
+// Array methods name themselves when the callback is not a function.
+const t = (f) => { try { return f() } catch (e) { return e.name + ': ' + e.message } };
+return [t(() => [1].map(1)), t(() => [1].forEach()), t(() => [1].filter({})), t(() => [1].reduce(1)), t(() => [1].reduceRight(1)), t(() => [1].flatMap(1)), t(() => [1].find('x')), t(() => [1].findIndex(1)), t(() => [1].findLast(1)), t(() => [1].findLastIndex(1)), t(() => [1].some(1)), t(() => [1].every(1)), t(() => [2, 1].sort(1)), t(() => Array.from([1], 1)), t(() => [1].reduce(Symbol)), t(() => [2, 1].sort(Symbol)), t(() => [1].flatMap(Symbol)), t(() => Array.from([1], Symbol)), t(() => [1].find(Symbol)), t(() => [1].toSorted(1)), t(() => [1].some(Symbol))]

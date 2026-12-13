@@ -512,7 +512,7 @@ func typedIter(kind vm.IterKind) vm.HostFn {
 			pos++
 			return m.IterResult(val, false), nil
 		})
-		m.DefineHidden(id, m.Atoms.Intern(vm.SymIteratorName), m.NativeFunction("[Symbol.iterator]", 0, func(_ *vm.VM, self vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
+		m.DefineHidden(id, vm.SymIterator, m.NativeFunction("[Symbol.iterator]", 0, func(_ *vm.VM, self vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
 			return self, nil
 		}, vm.Undef()))
 		return vm.ObjVal(id), nil

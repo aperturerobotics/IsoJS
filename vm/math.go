@@ -223,8 +223,11 @@ func (v *Vm) toNumber(val Value) (float64, *Value) {
 		return 0.0, nil
 	case KindStr:
 		return parseJSNumber(v.Atoms.Get(val.Str)), nil
-	case KindSym, KindBig:
-		errVal := v.TypeError("Cannot convert value to a number.")
+	case KindSym:
+		errVal := v.TypeError("Cannot convert a symbol to a number.")
+		return 0.0, &errVal
+	case KindBig:
+		errVal := v.TypeError("Cannot convert a BigInt value to a number.")
 		return 0.0, &errVal
 	case KindObj:
 		prim, thrown := v.primitiveOf(val, HintNumber)
@@ -235,6 +238,22 @@ func (v *Vm) toNumber(val Value) (float64, *Value) {
 	default:
 		return math.NaN(), nil
 	}
+}
+
+// operandNumber is ToNumber of a binary operator's operand. psychoscript
+// refuses a symbol there without the full stop of its ToNumber message.
+func (v *Vm) operandNumber(val Value) (float64, *Value) {
+	if val.Kind == KindSym {
+		errVal := v.TypeError("Cannot convert a symbol to a number")
+		return 0.0, &errVal
+	}
+	return v.toNumber(val)
+}
+
+// SymbolText is a symbol's text, "Symbol(Symbol.iterator)" for
+// Symbol.iterator, which String and templates give but + refuses.
+func (v *Vm) SymbolText(sym Value) string {
+	return "Symbol(" + v.Atoms.Text(Atom(sym.Sym)) + ")"
 }
 
 // primitiveOf is ToPrimitive for the interpreter: it returns a thrown value
@@ -356,8 +375,7 @@ func (v *Vm) primitiveText(val Value) (string, *Value) {
 	case KindBig:
 		return v.BigOf(val).String(), nil
 	case KindSym:
-		errVal := v.TypeError("Cannot convert a Symbol value to a string.")
-		return "", &errVal
+		return v.SymbolText(val), nil
 	default:
 		return "[object Object]", nil
 	}

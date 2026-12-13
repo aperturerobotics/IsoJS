@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"slices"
 	"strconv"
-	"strings"
 )
 
 // This file holds the own-property model the Object built-ins and the
@@ -17,12 +16,8 @@ import (
 // stay as defined, and OwnSlot folds the object flags in, so every reader of
 // an attribute goes through OwnSlot or checks the object flags itself.
 //
-// Symbol-keyed properties are stored under their "Symbol.<name>" text atom,
-// so a key with that prefix counts as a symbol and is left out of string-key
-// listings.
-
-// symbolKeyPrefix marks the text atom of a well-known symbol key.
-const symbolKeyPrefix = "Symbol."
+// Symbol-keyed properties are stored under the reserved symbol atoms (see
+// SymIterator), which no string key interns to.
 
 // IsAccessor reports whether p is an accessor property. An accessor stores both
 // halves; a missing half is nil or holds undefined.
@@ -44,7 +39,7 @@ func halfValue(h *Value) Value {
 
 // IsSymbolKey reports whether key names a symbol-keyed property.
 func (v *Vm) IsSymbolKey(key Atom) bool {
-	return strings.HasPrefix(v.Atoms.Text(key), symbolKeyPrefix)
+	return IsSymbolAtom(key)
 }
 
 // OwnSlot is an own property as Object.getOwnPropertyDescriptor reports it,
@@ -136,11 +131,11 @@ func (v *Vm) ownKeys(id Id, all bool) []Atom {
 		if !all && p.Flags&PropEnumerable == 0 {
 			continue
 		}
-		text := v.Atoms.Text(p.Key)
-		if strings.HasPrefix(text, symbolKeyPrefix) {
+		if IsSymbolAtom(p.Key) {
 			syms = append(syms, p.Key)
 			continue
 		}
+		text := v.Atoms.Text(p.Key)
 		if idx, ok := arrayIndex(text); ok {
 			ints = append(ints, indexKey{idx, p.Key})
 			continue
@@ -178,27 +173,11 @@ func (v *Vm) HasOwn(id Id, key Atom) bool {
 // holds its key atom; any other value converts to its string text, so an
 // object's toString or valueOf may run.
 func (v *Vm) KeyOf(val Value) (Atom, error) {
-	// A symbol is already a key, and an object first becomes a primitive.
-	if val.Kind == KindSym {
-		return Atom(val.Sym), nil
+	a, thrown := v.propKey(val)
+	if thrown != nil {
+		return 0, v.Throw(*thrown)
 	}
-	if val.Kind == KindObj {
-		p, err := v.ToPrimitive(val, HintString)
-		if err != nil {
-			return 0, err
-		}
-		val = p
-		if val.Kind == KindSym {
-			return Atom(val.Sym), nil
-		}
-	}
-
-	// Every other primitive keys by its text.
-	s, errVal := v.toStringText(val)
-	if errVal != nil {
-		return 0, v.Throw(*errVal)
-	}
-	return v.Atoms.Intern(s), nil
+	return a, nil
 }
 
 // KeyValue returns the JavaScript value of property key: a symbol value for a

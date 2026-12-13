@@ -1,8 +1,6 @@
 package array
 
 import (
-	"fmt"
-
 	"github.com/aperturerobotics/isojs/vm"
 )
 
@@ -13,8 +11,8 @@ func prepareCallback(v *vm.VM, this vm.Value, args []vm.Value, method string) (v
 		return vm.InvalidId, vm.UndefVal(), vm.UndefVal(), err
 	}
 	cb := vm.Arg(args, 0)
-	if !v.IsCallable(cb) {
-		return vm.InvalidId, vm.UndefVal(), vm.UndefVal(), v.ThrowTypeError(fmt.Sprintf("Array.prototype.%s callback must be a function.", method))
+	if err := v.RequireCallback(cb, "Array."+method); err != nil {
+		return vm.InvalidId, vm.UndefVal(), vm.UndefVal(), err
 	}
 	return id, cb, vm.Arg(args, 1), nil
 }

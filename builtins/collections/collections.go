@@ -35,7 +35,7 @@ func setupMap(m *vm.VM) {
 	m.Method(mp, "values", 0, mapValues(false))
 	entries := m.Method(mp, "entries", 0, mapEntries(false))
 	m.Method(mp, "forEach", 1, mapForEach(false))
-	m.DefineHidden(mp, m.Atoms.Intern(vm.SymIteratorName), entries)
+	m.DefineHidden(mp, vm.SymIterator, entries)
 }
 
 func setupSet(m *vm.VM) {
@@ -54,7 +54,7 @@ func setupSet(m *vm.VM) {
 	values := m.Method(sp, "values", 0, mapValues(true))
 	m.Method(sp, "entries", 0, mapEntries(true))
 	m.DefineHidden(sp, m.Atoms.Intern("keys"), values)
-	m.DefineHidden(sp, m.Atoms.Intern(vm.SymIteratorName), values)
+	m.DefineHidden(sp, vm.SymIterator, values)
 	m.Method(sp, "forEach", 1, mapForEach(true))
 }
 
@@ -97,7 +97,7 @@ func setupIterators(m *vm.VM) {
 	m.Method(ip, "next", 0, iterNext)
 	m.Method(ip, "return", 1, genReturn)
 	m.Method(ip, "throw", 1, genThrow)
-	m.DefineHidden(ip, m.Atoms.Intern(vm.SymIteratorName), m.NativeFunction(vm.SymIteratorName, 0, iterSelf, vm.Undef()))
+	m.DefineHidden(ip, vm.SymIterator, m.NativeFunction("[Symbol.iterator]", 0, iterSelf, vm.Undef()))
 }
 
 func requireTable(m *vm.VM, this vm.Value, isSet bool, method string) (vm.ID, *vm.OrderedMap, error) {
@@ -164,7 +164,7 @@ func collectIterable(m *vm.VM, src vm.Value) ([]vm.Value, error) {
 			out = append(out, m.NewArray([]vm.Value{k, v}))
 		}
 	default:
-		iterFn := m.GetObj(src.Obj, m.Atoms.Intern(vm.SymIteratorName))
+		iterFn := m.GetObj(src.Obj, vm.SymIterator)
 		if !m.IsCallable(iterFn) {
 			return nil, m.ThrowTypeError("value is not iterable")
 		}

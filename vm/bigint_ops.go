@@ -283,11 +283,11 @@ func (v *Vm) relational(code OpCode, a, b Value) (bool, *Value) {
 			return ord >= 0, nil
 		}
 	}
-	na, errVal := v.toNumber(a)
+	na, errVal := v.operandNumber(a)
 	if errVal != nil {
 		return false, errVal
 	}
-	nb, errVal := v.toNumber(b)
+	nb, errVal := v.operandNumber(b)
 	if errVal != nil {
 		return false, errVal
 	}

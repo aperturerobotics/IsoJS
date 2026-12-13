@@ -119,11 +119,12 @@ func TestEncodeMarkedValidAndRunURIErrorPropagation(t *testing.T) {
 		t.Fatalf("EncodeURIComponent(marked U+10FFFF) = (%q, %v), want %%F4%%8F%%BF%%BF", enc, ok)
 	}
 
-	// Passing a Symbol to encodeURI propagates the ToString TypeError.
+	// A Symbol converts to its text, as psychoscript's String(sym) does.
 	m := vm.NewDefault()
 	Setup(m)
-	if _, err := m.Invoke(m.GetGlobal("encodeURI"), vm.Undef(), []vm.Value{vm.SymValue(1)}); err == nil {
-		t.Fatal("expected TypeError when converting Symbol in encodeURI")
+	r, err := m.Invoke(m.GetGlobal("encodeURI"), vm.Undef(), []vm.Value{vm.SymValue(uint32(vm.SymIterator))})
+	if err != nil || m.Text(r.Str) != "Symbol(Symbol.iterator)" {
+		t.Fatalf("encodeURI(Symbol.iterator) = (%v, %v), want Symbol(Symbol.iterator)", r, err)
 	}
 
 	// Passing invalid raw UTF-8 to decode fails cleanly.

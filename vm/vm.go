@@ -207,6 +207,9 @@ func New(host RunHost, limits Limits, atoms Strings) *Vm {
 	if atoms.Interned == nil {
 		atoms.Interned = make(map[string]Atom)
 	}
+	if len(atoms.AtomStrs) == 0 {
+		atoms.reserveSymbols()
+	}
 	names := Names{
 		Length:      atoms.Intern("length"),
 		Name:        atoms.Intern("name"),

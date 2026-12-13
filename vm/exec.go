@@ -1214,8 +1214,12 @@ func (v *Vm) addValues(a, b Value) (Value, *Value) {
 		}
 	}
 
-	// A string on either side concatenates.
+	// A string on either side concatenates, but + refuses a symbol's text.
 	if a.Kind == KindStr || b.Kind == KindStr {
+		if a.Kind == KindSym || b.Kind == KindSym {
+			errVal := v.TypeError("Cannot convert a symbol to a string")
+			return UndefValue(), &errVal
+		}
 		sa, errA := v.toStringText(a)
 		if errA != nil {
 			return UndefValue(), errA
@@ -1233,11 +1237,11 @@ func (v *Vm) addValues(a, b Value) (Value, *Value) {
 			return res, errVal
 		}
 	}
-	na, errA := v.toNumber(a)
+	na, errA := v.operandNumber(a)
 	if errA != nil {
 		return UndefValue(), errA
 	}
-	nb, errB := v.toNumber(b)
+	nb, errB := v.operandNumber(b)
 	if errB != nil {
 		return UndefValue(), errB
 	}
@@ -1340,11 +1344,11 @@ func (v *Vm) execBinary(code OpCode, a, b Value) (Exit, Value, execStatus) {
 		if b.Kind != KindObj {
 			return Exit{}, v.TypeError("Right-hand side of 'in' is not an object."), execThrow
 		}
-		keyStr, errVal := v.toStringText(a)
-		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+		key, err := v.KeyOf(a)
+		if err != nil {
+			return Exit{}, v.ErrorValue(err), execThrow
 		}
-		v.push(BoolValue(v.hasProperty(b.Obj, v.Atoms.Intern(keyStr))))
+		v.push(BoolValue(v.hasProperty(b.Obj, key)))
 	case OpLt, OpLe, OpGt, OpGe:
 		ok, errVal := v.relational(code, a, b)
 		if errVal != nil {
@@ -1358,11 +1362,11 @@ func (v *Vm) execBinary(code OpCode, a, b Value) (Exit, Value, execStatus) {
 		}
 		v.push(BoolValue(ok))
 	default:
-		na, errA := v.toNumber(a)
+		na, errA := v.operandNumber(a)
 		if errA != nil {
 			return Exit{}, *errA, execThrow
 		}
-		nb, errB := v.toNumber(b)
+		nb, errB := v.operandNumber(b)
 		if errB != nil {
 			return Exit{}, *errB, execThrow
 		}
@@ -1693,7 +1697,7 @@ func (v *Vm) execObjOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		val := v.pop()
 		objVal := v.pop()
 		if objVal.Kind != KindObj {
-			return Exit{}, v.TypeError("Cannot set properties of non-object."), execThrow
+			return Exit{}, v.primitiveWriteError(objVal, Atom(op.A)), execThrow
 		}
 		if r := v.setProp(objVal.Obj, Atom(op.A), val); r.IsErr {
 			return Exit{}, r.Err, execThrow
@@ -1727,12 +1731,21 @@ func (v *Vm) execObjOp(f *Frame, op Op) (Exit, Value, execStatus) {
 	case OpDelElem:
 		key := v.pop()
 		objVal := v.pop()
-		if objVal.Kind == KindObj {
-			ks, errVal := v.toStringText(key)
+		if objVal.Kind == KindStr {
+			a, errVal := v.propKey(key)
 			if errVal != nil {
 				return Exit{}, *errVal, execThrow
 			}
-			r := v.deleteObjProp(objVal.Obj, v.Atoms.Intern(ks))
+			if v.isStringData(objVal, a) {
+				return Exit{}, v.TypeError("Only data fields may be deleted."), execThrow
+			}
+		}
+		if objVal.Kind == KindObj {
+			a, errVal := v.propKey(key)
+			if errVal != nil {
+				return Exit{}, *errVal, execThrow
+			}
+			r := v.deleteObjProp(objVal.Obj, a)
 			if r.IsErr {
 				return Exit{}, r.Err, execThrow
 			}
@@ -1786,47 +1799,13 @@ func (v *Vm) execObjOp(f *Frame, op Op) (Exit, Value, execStatus) {
 
 // execGetProp reads property key from objVal, using an inline cache slot when available.
 func (v *Vm) execGetProp(f *Frame, objVal Value, key Atom, icIdx int) (Exit, Value, execStatus) {
-	// Nullish receivers throw; primitive receivers read string length or undefined.
+	// Nullish receivers throw; other primitives read string length or their
+	// realm prototype with the primitive as the getter's receiver.
 	if objVal.Kind == KindUndef || objVal.Kind == KindNull {
 		return Exit{}, v.TypeError(fmt.Sprintf("Cannot read properties of %s.", nullishName(objVal))), execThrow
 	}
-	if objVal.Kind == KindStr {
-		if key == v.Names.Length {
-			v.push(NumValue(float64(UnitLen(v.Atoms.Get(objVal.Str)))))
-			return Exit{}, UndefValue(), execContinue
-		}
-		if v.Realm.StringProto != NoID {
-			if val := v.getObjProp(v.Realm.StringProto, key); val.Kind != KindUndef {
-				v.push(val)
-				return Exit{}, UndefValue(), execContinue
-			}
-		}
-		v.push(UndefValue())
-		return Exit{}, UndefValue(), execContinue
-	}
-	if objVal.Kind == KindNum {
-		if v.Realm.NumberProto != NoID {
-			if val := v.getObjProp(v.Realm.NumberProto, key); val.Kind != KindUndef {
-				v.push(val)
-				return Exit{}, UndefValue(), execContinue
-			}
-		}
-		v.push(UndefValue())
-		return Exit{}, UndefValue(), execContinue
-	}
-	if objVal.Kind == KindBool {
-		if v.Realm.BooleanProto != NoID {
-			if val := v.getObjProp(v.Realm.BooleanProto, key); val.Kind != KindUndef {
-				v.push(val)
-				return Exit{}, UndefValue(), execContinue
-			}
-		}
-		v.push(UndefValue())
-		return Exit{}, UndefValue(), execContinue
-	}
 	if objVal.Kind != KindObj {
-		v.push(UndefValue())
-		return Exit{}, UndefValue(), execContinue
+		return v.execGetPrimitive(objVal, key)
 	}
 
 	// Fast array and typed-array length and monomorphic inline cache check.
@@ -1864,6 +1843,82 @@ func (v *Vm) execGetProp(f *Frame, objVal Value, key Atom, icIdx int) (Exit, Val
 	return Exit{}, UndefValue(), execContinue
 }
 
+// primitiveWriteError is psychoscript's TypeError for assigning key on
+// primitive val: nullish receivers fail as reads do, a string's length and
+// indices are fixed data, and any other write would create a property a
+// primitive cannot hold.
+func (v *Vm) primitiveWriteError(val Value, key Atom) Value {
+	// Messages name a symbol key by its text.
+	keyText := v.Atoms.Text(key)
+	if IsSymbolAtom(key) {
+		keyText = v.SymbolText(SymValue(uint32(key)))
+	}
+	switch {
+	case val.Kind == KindUndef || val.Kind == KindNull || val.Kind == KindUninit:
+		return v.TypeError(fmt.Sprintf("Cannot read properties of %s (reading '%s').", nullishName(val), keyText))
+	case v.isStringData(val, key):
+		return v.TypeError("Only data fields may be assigned.")
+	}
+	text, _ := v.primitiveText(val)
+	return v.TypeError(fmt.Sprintf("Cannot create property '%s' on %s '%s'.", keyText, v.typeofStr(val), text))
+}
+
+// isStringData reports whether key names string val's length or one of its
+// code units.
+func (v *Vm) isStringData(val Value, key Atom) bool {
+	if val.Kind != KindStr || IsSymbolAtom(key) {
+		return false
+	}
+	if key == v.Names.Length {
+		return true
+	}
+	idx, ok := arrayIndex(v.Atoms.Text(key))
+	return ok && idx < UnitLen(v.Atoms.Get(val.Str))
+}
+
+// execGetPrimitive pushes property key of primitive val: a string's length,
+// or the property its realm prototype gives with val as the receiver.
+func (v *Vm) execGetPrimitive(val Value, key Atom) (Exit, Value, execStatus) {
+	// A string's length is its UTF-16 unit count.
+	if val.Kind == KindStr && key == v.Names.Length {
+		v.push(NumValue(float64(UnitLen(v.Atoms.Get(val.Str)))))
+		return Exit{}, UndefValue(), execContinue
+	}
+	proto := v.ProtoOf(val)
+	if proto == NoID {
+		v.push(UndefValue())
+		return Exit{}, UndefValue(), execContinue
+	}
+	r := v.getProp(proto, key, val)
+	if r.IsErr {
+		return Exit{}, r.Err, execThrow
+	}
+	v.push(r.Value)
+	return Exit{}, UndefValue(), execContinue
+}
+
+// propKey converts val to a property key atom (ToPropertyKey): a symbol keys
+// by its reserved atom and any other value by its text, so an object's
+// toString or valueOf may run.
+func (v *Vm) propKey(val Value) (Atom, *Value) {
+	// An object converts with the string hint first.
+	if val.Kind == KindObj {
+		prim, thrown := v.primitiveOf(val, HintString)
+		if thrown != nil {
+			return 0, thrown
+		}
+		val = prim
+	}
+	if val.Kind == KindSym {
+		return Atom(val.Sym), nil
+	}
+	s, thrown := v.primitiveText(val)
+	if thrown != nil {
+		return 0, thrown
+	}
+	return v.Atoms.Intern(s), nil
+}
+
 // execGetElem reads an indexed element or computed property from objVal.
 func (v *Vm) execGetElem(objVal, key Value) (Exit, Value, execStatus) {
 	// Nullish receivers throw; strings index by UTF-16 code unit.
@@ -1874,18 +1929,16 @@ func (v *Vm) execGetElem(objVal, key Value) (Exit, Value, execStatus) {
 		// A string reads its length or a code unit by numeric or canonical index key.
 		units := UnitsOf(v.Atoms.Get(objVal.Str))
 		idx, ok := FastIndex(key.Num)
-		if key.Kind != KindNum {
-			ks, errVal := v.toStringText(key)
-			if errVal != nil {
-				return Exit{}, *errVal, execThrow
+		if !ok || key.Kind != KindNum {
+			a, thrown := v.propKey(key)
+			if thrown != nil {
+				return Exit{}, *thrown, execThrow
 			}
-			if ks == "length" {
-				v.push(NumValue(float64(len(units))))
-				return Exit{}, UndefValue(), execContinue
+			if idx, ok = arrayIndex(v.Atoms.Text(a)); !ok || IsSymbolAtom(a) {
+				return v.execGetPrimitive(objVal, a)
 			}
-			idx, ok = arrayIndex(ks)
 		}
-		if ok && idx < len(units) {
+		if idx < len(units) {
 			v.push(v.CharStr(units[idx]))
 		} else {
 			v.push(UndefValue())
@@ -1893,8 +1946,11 @@ func (v *Vm) execGetElem(objVal, key Value) (Exit, Value, execStatus) {
 		return Exit{}, UndefValue(), execContinue
 	}
 	if objVal.Kind != KindObj {
-		v.push(UndefValue())
-		return Exit{}, UndefValue(), execContinue
+		a, thrown := v.propKey(key)
+		if thrown != nil {
+			return Exit{}, *thrown, execThrow
+		}
+		return v.execGetPrimitive(objVal, a)
 	}
 
 	// Fast indexed access for arrays and typed arrays, falling back to string property lookup.
@@ -1921,11 +1977,11 @@ func (v *Vm) execGetElem(objVal, key Value) (Exit, Value, execStatus) {
 			return Exit{}, UndefValue(), execContinue
 		}
 	}
-	ks, errVal := v.toStringText(key)
+	a, errVal := v.propKey(key)
 	if errVal != nil {
 		return Exit{}, *errVal, execThrow
 	}
-	r := v.getProp(objVal.Obj, v.Atoms.Intern(ks), objVal)
+	r := v.getProp(objVal.Obj, a, objVal)
 	if r.IsErr {
 		return Exit{}, r.Err, execThrow
 	}
@@ -1935,8 +1991,13 @@ func (v *Vm) execGetElem(objVal, key Value) (Exit, Value, execStatus) {
 
 // execSetElem writes an indexed element or computed property on objVal.
 func (v *Vm) execSetElem(objVal, key, val Value) (Value, execStatus) {
+	// A primitive receiver cannot hold the write.
 	if objVal.Kind != KindObj {
-		return v.TypeError("Cannot set properties of non-object."), execThrow
+		a, thrown := v.propKey(key)
+		if thrown != nil {
+			return *thrown, execThrow
+		}
+		return v.primitiveWriteError(objVal, a), execThrow
 	}
 	obj := v.Heap.Get(objVal.Obj)
 	if obj.Kind == ObjBytes && obj.Bytes != nil && obj.Bytes.Store != NoID && key.Kind == KindNum {
@@ -1970,11 +2031,11 @@ func (v *Vm) execSetElem(objVal, key, val Value) (Value, execStatus) {
 			return UndefValue(), execContinue
 		}
 	}
-	ks, errVal := v.toStringText(key)
+	a, errVal := v.propKey(key)
 	if errVal != nil {
 		return *errVal, execThrow
 	}
-	if r := v.setProp(objVal.Obj, v.Atoms.Intern(ks), val); r.IsErr {
+	if r := v.setProp(objVal.Obj, a, val); r.IsErr {
 		return r.Err, execThrow
 	}
 	return UndefValue(), execContinue

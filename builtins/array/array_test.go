@@ -282,7 +282,7 @@ func TestArrayFrom(t *testing.T) {
 	_, err = v.CallMethod(ctor, "from", vm.NullVal())
 	wantErr(t, err, "Cannot convert undefined or null")
 	_, err = v.CallMethod(ctor, "from", numArray(v, 1), vm.NumVal(5))
-	wantErr(t, err, "mapFn is not a function")
+	wantErr(t, err, "Array.from expects a function callback.")
 
 	// Holes become undefined.
 	r := call(t, v, ctor, "from", holey(v, vm.NumVal(1), vm.UninitVal(), vm.NumVal(3)))
@@ -367,7 +367,7 @@ func TestArrayCallbackMethodsRequireCallable(t *testing.T) {
 	a := numArray(v, 1, 2)
 	for _, name := range []string{"map", "filter", "forEach", "some", "every", "find", "findIndex", "findLast", "findLastIndex", "reduce", "reduceRight", "flatMap"} {
 		_, err := v.CallMethod(a, name, vm.NumVal(1))
-		wantErr(t, err, "callback must be a function")
+		wantErr(t, err, "Array."+name+" expects a function callback.")
 	}
 }
 
@@ -405,9 +405,11 @@ func TestArrayJoinVariants(t *testing.T) {
 	wantErr(t, err, "boom")
 	_, err = v.CallMethod(holey(v, holey(v, throwingObj(v))), "toString")
 	wantErr(t, err, "boom")
-	_, err = v.CallMethod(holey(v, vm.SymValue(1)), "join")
-	if err == nil {
-		t.Fatalf("expected join of a Symbol to throw")
+
+	// A symbol joins as its text, as String(sym) does.
+	r, err := v.CallMethod(holey(v, vm.SymValue(uint32(vm.SymIterator))), "join")
+	if err != nil || v.Text(r.Str) != "Symbol(Symbol.iterator)" {
+		t.Fatalf("join of Symbol.iterator = (%v, %v), want Symbol(Symbol.iterator)", r, err)
 	}
 }
 
@@ -669,9 +671,9 @@ func TestArraySortComparators(t *testing.T) {
 
 	// Errors: non-callable comparator, throwing comparator, comparator result conversion, element ToString.
 	_, err := v.CallMethod(numArray(v, 2, 1), "sort", vm.NumVal(1))
-	wantErr(t, err, "comparison function")
+	wantErr(t, err, "Array.sort expects a function callback.")
 	_, err = v.CallMethod(numArray(v, 2, 1), "toSorted", v.StrVal("x"))
-	wantErr(t, err, "comparison function")
+	wantErr(t, err, "Array.toSorted expects a function callback.")
 	_, err = v.CallMethod(numArray(v, 2, 1), "sort", fn(v, func(vm.Value, []vm.Value) (vm.Value, error) { return vm.UndefVal(), errThrown(v) }))
 	wantErr(t, err, "cb boom")
 	_, err = v.CallMethod(numArray(v, 2, 1), "sort", fn(v, func(vm.Value, []vm.Value) (vm.Value, error) { return throwingObj(v), nil }))
@@ -1119,7 +1121,7 @@ func TestArrayToLocaleStringAndSymbolIterator(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get values: %v", err)
 	}
-	symIterFn, err := v.Get(ap, v.Atoms.Intern(vm.SymIteratorName))
+	symIterFn, err := v.Get(ap, vm.SymIterator)
 	if err != nil {
 		t.Fatalf("get Symbol.iterator: %v", err)
 	}

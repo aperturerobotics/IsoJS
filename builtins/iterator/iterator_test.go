@@ -298,7 +298,7 @@ func TestExoticIterArraysAndSticky(t *testing.T) {
 		_, err := v.Invoke(next, recv, nil)
 		expectErr(t, err, "Incompatible receiver")
 	}
-	self, err := v.Get(v.Realm.IterProto, v.Atoms.Intern(vm.SymIteratorName))
+	self, err := v.Get(v.Realm.IterProto, vm.SymIterator)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +349,7 @@ func TestIteratorCtorAndFrom(t *testing.T) {
 	v.Define(plainIter, v.Names.Next, mustGet(t, v, src.obj.Obj, "next"))
 	v.Define(plainIter, v.Names.Return, mustGet(t, v, src.obj.Obj, "return"))
 	iterable := v.Plain(v.Realm.ObjectProto)
-	v.Method(iterable, vm.SymIteratorName, 0, func(_ *vm.VM, _ vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
+	symMethod(v, iterable, func(_ *vm.VM, _ vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
 		return vm.ObjVal(plainIter), nil
 	})
 	w := mustCall(t, v, ctor, "from", vm.ObjVal(iterable))
@@ -380,19 +380,19 @@ func TestIteratorCtorAndFrom(t *testing.T) {
 
 	// @@iterator errors.
 	nonCallable := v.Plain(v.Realm.ObjectProto)
-	v.Define(nonCallable, v.Atoms.Intern(vm.SymIteratorName), vm.NumVal(1))
+	v.Define(nonCallable, vm.SymIterator, vm.NumVal(1))
 	_, err = v.CallMethod(ctor, "from", vm.ObjVal(nonCallable))
 	expectErr(t, err, "@@iterator is not a function")
 
 	throwing := v.Plain(v.Realm.ObjectProto)
-	v.Method(throwing, vm.SymIteratorName, 0, func(v *vm.VM, _ vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
+	symMethod(v, throwing, func(v *vm.VM, _ vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
 		return vm.UndefVal(), v.ThrowTypeError("iter boom")
 	})
 	_, err = v.CallMethod(ctor, "from", vm.ObjVal(throwing))
 	expectErr(t, err, "iter boom")
 
 	primRet := v.Plain(v.Realm.ObjectProto)
-	v.Method(primRet, vm.SymIteratorName, 0, func(_ *vm.VM, _ vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
+	symMethod(v, primRet, func(_ *vm.VM, _ vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
 		return vm.NumVal(3), nil
 	})
 	_, err = v.CallMethod(ctor, "from", vm.ObjVal(primRet))
@@ -809,4 +809,9 @@ func TestIteratorEagerConsumers(t *testing.T) {
 	m.nextErr = true
 	_, err = v.CallMethod(m.obj, "reduce", sum, vm.NumVal(0))
 	expectErr(t, err, "next boom")
+}
+
+// symMethod defines fn as target's [Symbol.iterator] method.
+func symMethod(v *vm.VM, target vm.Id, fn vm.HostFn) {
+	v.DefineHidden(target, vm.SymIterator, v.NativeFunction("[Symbol.iterator]", 0, fn, vm.UndefValue()))
 }

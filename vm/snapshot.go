@@ -10,7 +10,7 @@ import (
 
 var snapshotMagic = [8]byte{'I', 'S', 'O', 'J', 'S', 'N', 'A', 'P'}
 
-const snapshotVersion uint32 = 1
+const snapshotVersion uint32 = 2
 
 type snapValue struct {
 	Kind ValueKind
@@ -344,7 +344,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 		st.Bufs[i] = StrEntry{Text: s, ByteLen: len(s)}
 	}
 	for a, sid := range st.AtomStrs {
-		if int(sid) < len(st.Bufs) {
+		if int(sid) < len(st.Bufs) && !IsSymbolAtom(Atom(a)) {
 			st.Interned[st.Bufs[sid].Text] = Atom(a)
 		}
 	}
