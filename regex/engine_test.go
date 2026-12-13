@@ -299,12 +299,12 @@ func TestRegexEngineHelpers(t *testing.T) {
 	}
 	for _, r := range []uint32{'a', 'z', 'A', 'Z', '0', '9', '_'} {
 		if !isWordChar(r) {
-			t.Errorf("isWordChar(%q) = false", r)
+			t.Errorf("isWordChar(%U) = false", r)
 		}
 	}
 	for _, r := range []uint32{'-', ' ', 'é', '@', '[', '`', '{', '/', ':'} {
 		if isWordChar(r) {
-			t.Errorf("isWordChar(%q) = true", r)
+			t.Errorf("isWordChar(%U) = true", r)
 		}
 	}
 	for _, c := range []struct {
@@ -313,7 +313,7 @@ func TestRegexEngineHelpers(t *testing.T) {
 		ok bool
 	}{{'0', 0, true}, {'9', 9, true}, {'a', 10, true}, {'f', 15, true}, {'A', 10, true}, {'F', 15, true}, {'g', 0, false}, {'G', 0, false}, {'/', 0, false}, {':', 0, false}} {
 		if v, ok := hexDigit(c.r); v != c.v || ok != c.ok {
-			t.Errorf("hexDigit(%q) = %d, %v", c.r, v, ok)
+			t.Errorf("hexDigit(%U) = %d, %v", c.r, v, ok)
 		}
 	}
 }
