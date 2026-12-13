@@ -18,6 +18,17 @@ type liveRegExp struct {
 // JSTag returns "RegExp" for Object.prototype.toString.
 func (*liveRegExp) JSTag() string { return "RegExp" }
 
+// JSClone is structuredClone's copy: the same pattern and flags with
+// lastIndex 0, as psychoscript's clone_regexp makes it.
+func (r *liveRegExp) JSClone(v *jsvm.Vm) jsvm.Value {
+	// Copy the payload into a fresh RegExp with none of the own properties.
+	id := v.Alloc(jsvm.NewObj(v.Realm.RegExpProto, jsvm.ObjOrdinary))
+	c := *r
+	v.Obj(id).Data = &c
+	v.DefineHidden(id, v.Atoms.Intern("lastIndex"), jsvm.NumVal(0))
+	return jsvm.ObjVal(id)
+}
+
 func (r *liveRegExp) has(flag byte) bool {
 	for i := 0; i < len(r.flags); i++ {
 		if r.flags[i] == flag {

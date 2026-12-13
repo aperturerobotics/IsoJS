@@ -78,3 +78,11 @@ type JSONValued interface {
 	// JSONValue returns the value JSON.stringify writes in the object's place.
 	JSONValue(v *Vm) Value
 }
+
+// Cloned is implemented by an object's Data payload that structuredClone
+// copies whole, as psychoscript's clone_regexp copies a RegExp.
+type Cloned interface {
+	// JSClone allocates and returns a fresh object holding a copy of the
+	// payload, with none of the original's own properties.
+	JSClone(v *Vm) Value
+}

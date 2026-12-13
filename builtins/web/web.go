@@ -24,7 +24,7 @@ type protos struct {
 }
 
 // Setup installs the URL, URLSearchParams and Headers globals with their
-// prototypes, in psychoscript's setup order.
+// prototypes, then crypto and structuredClone, in psychoscript's setup order.
 func Setup(m *vm.VM) {
 	p := &protos{
 		url:     m.Plain(m.Realm.ObjectProto),
@@ -34,6 +34,7 @@ func Setup(m *vm.VM) {
 	setupURL(m, p)
 	setupParams(m, p)
 	setupHeaders(m, p)
+	setupGlobals(m)
 }
 
 // methodSpec is one prototype or static method: its name, length and body.
