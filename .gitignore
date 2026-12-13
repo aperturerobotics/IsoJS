@@ -12,7 +12,6 @@ coverage.html
 # Local CLI builds
 /isojs
 /isojs-repl
-/live
 /bin/
 /dist/
 /build/
