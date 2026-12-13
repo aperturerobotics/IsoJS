@@ -17,9 +17,10 @@ func CompileModule(source string, typescript bool, atoms *Strings) (*Program, *C
 }
 
 // CompileInternal compiles an internal runtime prelude where $Call and $ArraySet
-// lower directly to bytecode call/element-store sequences.
+// lower directly to bytecode call/element-store sequences. Its top level is
+// synchronous, so the entry's return value is what the prelude returns.
 func CompileInternal(source string, atoms *Strings) (*Program, *CompileError) {
-	return compileAs(source, false, atoms, true, false)
+	return compileAs(source, false, atoms, true, true)
 }
 
 func compileAs(source string, typescript bool, atoms *Strings, internal, syncModule bool) (*Program, *CompileError) {

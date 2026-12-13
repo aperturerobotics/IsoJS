@@ -140,6 +140,11 @@ func (v *Vm) ClassTag(val Value) string {
 			return "AsyncFunction"
 		}
 	}
+
+	// Array.fromAsync is an async function in psychoscript.
+	if obj.Kind == ObjNative && obj.Native != nil && obj.Native.Name == "fromAsync" {
+		return "AsyncFunction"
+	}
 	return v.TagOf(val)
 }
 

@@ -1,0 +1,1 @@
+=> [1,"fromAsync","[object AsyncFunction]",[1,2,3],["a","b"],[110,121],[2,3],["a","b"],[],"TypeError: Array.fromAsync expects an iterable or array-like value.","Array.fromAsync expects a function callback.","r",["b","c","d","a"],["length","name","prototype","isArray","of","from","fromAsync"]]

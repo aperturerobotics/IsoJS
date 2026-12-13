@@ -3,6 +3,7 @@ package engine_test
 import (
 	"bytes"
 	"context"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -243,5 +244,34 @@ func TestPhase1SnapshotRestore(t *testing.T) {
 	}
 	if got := s2.Format(val); got != `"2021-12-31T23:59:58.007Z,true,978307198007"` {
 		t.Fatalf("date after restore = %s", got)
+	}
+}
+
+// TestFromAsyncSnapshotRestore checks that Array.fromAsync, whose prelude
+// function is cached in the native's data on first call, still runs after a
+// snapshot restore.
+func TestFromAsyncSnapshotRestore(t *testing.T) {
+	// Call Array.fromAsync once so its prelude is compiled and cached.
+	s1 := engine.NewSession(io.Discard)
+	val, err := s1.EvalRawContext(context.Background(), `return (await Array.fromAsync([1, Promise.resolve(2)])).join();`)
+	if err != nil || s1.Format(val) != `"1,2"` && s1.Format(val) != "1,2" {
+		t.Fatalf("first call: got %v, err %v", val, err)
+	}
+	blob, err := s1.SaveSnapshot()
+	if err != nil {
+		t.Fatalf("SaveSnapshot failed: %v", err)
+	}
+
+	// Restore into a fresh session and call it again.
+	s2 := engine.NewSession(io.Discard)
+	if err := s2.RestoreSnapshot(blob); err != nil {
+		t.Fatalf("RestoreSnapshot failed: %v", err)
+	}
+	val, err = s2.EvalRawContext(context.Background(), `return (await Array.fromAsync([3], (x) => x * 2)).join();`)
+	if err != nil {
+		t.Fatalf("post-restore eval failed: %v", err)
+	}
+	if got := s2.Format(val); got != `"6"` && got != "6" {
+		t.Fatalf("got %s, want 6", got)
 	}
 }

@@ -110,6 +110,7 @@ func InstallBuiltinsWithConfig(v *vm.Vm, cfg BuiltinsConfig) {
 	object.InstallErrors(v)
 	installExtendedBuiltins(v)
 	installModules(v)
+	installFromAsync(v)
 }
 
 func installBoolean(setGlobal func(string, vm.Value), v *vm.Vm) {
