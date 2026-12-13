@@ -288,8 +288,8 @@ func TestAPIConversionsAndBigInt(t *testing.T) {
 		t.Fatalf("ToPrimitive opaque = %+v, %v", p, err)
 	}
 	plainNoMethods := v.NewPlain()
-	if p, err := v.ToPrimitive(ObjVal(plainNoMethods), HintNumber); err != nil || v.Text(p.Str) != "[object Object]" {
-		t.Fatalf("ToPrimitive fallback = %+v, %v", p, err)
+	if _, err := v.ToPrimitive(ObjVal(plainNoMethods), HintNumber); err == nil || err.Error() != "TypeError: Cannot convert object to primitive value." {
+		t.Fatalf("ToPrimitive without methods = %v, want psychoscript's TypeError", err)
 	}
 
 	conv := v.NewPlain()

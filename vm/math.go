@@ -226,9 +226,26 @@ func (v *Vm) toNumber(val Value) (float64, *Value) {
 	case KindSym, KindBig:
 		errVal := v.TypeError("Cannot convert value to a number.")
 		return 0.0, &errVal
+	case KindObj:
+		prim, thrown := v.primitiveOf(val, HintNumber)
+		if thrown != nil {
+			return 0.0, thrown
+		}
+		return v.toNumber(prim)
 	default:
 		return math.NaN(), nil
 	}
+}
+
+// primitiveOf is ToPrimitive for the interpreter: it returns a thrown value
+// rather than a Go error. It runs the object's valueOf and toString.
+func (v *Vm) primitiveOf(val Value, hint Hint) (Value, *Value) {
+	prim, err := v.toPrimitive(val, hint)
+	if err != nil {
+		thrown := v.ErrorValue(err)
+		return UndefValue(), &thrown
+	}
+	return prim, nil
 }
 
 // parseJSNumber parses a trimmed JavaScript numeric string into float64.
@@ -306,8 +323,22 @@ func digitValue(c byte) int {
 	}
 }
 
-// toStringText converts a Value into its ECMAScript string representation.
+// toStringText is ECMAScript ToString: an object first becomes a primitive
+// through its toString or valueOf.
 func (v *Vm) toStringText(val Value) (string, *Value) {
+	if val.Kind != KindObj {
+		return v.primitiveText(val)
+	}
+	prim, thrown := v.primitiveOf(val, HintString)
+	if thrown != nil {
+		return "", thrown
+	}
+	return v.primitiveText(prim)
+}
+
+// primitiveText converts a value to text without running program code: an
+// object is "[object Object]". Error descriptions use it.
+func (v *Vm) primitiveText(val Value) (string, *Value) {
 	switch val.Kind {
 	case KindStr:
 		return v.Atoms.Get(val.Str), nil
@@ -423,6 +454,41 @@ func boolNum(b bool) float64 {
 		return 1
 	}
 	return 0
+}
+
+// looseEqual is the == operator: a boolean becomes a number, and an object
+// compared with a number, string, BigInt or symbol becomes a primitive with
+// no hint, which may run its valueOf or toString.
+func (v *Vm) looseEqual(a, b Value) (bool, *Value) {
+	// Booleans first, as the conversion order puts them.
+	if a.Kind == KindBool && b.Kind != KindBool {
+		a = NumValue(boolNum(a.Bool))
+	}
+	if b.Kind == KindBool && a.Kind != KindBool {
+		b = NumValue(boolNum(b.Bool))
+	}
+
+	// One object against a primitive other than null or undefined converts.
+	var thrown *Value
+	if a.Kind == KindObj && comparesWithObject(b) {
+		if a, thrown = v.primitiveOf(a, HintDefault); thrown != nil {
+			return false, thrown
+		}
+	} else if b.Kind == KindObj && comparesWithObject(a) {
+		if b, thrown = v.primitiveOf(b, HintDefault); thrown != nil {
+			return false, thrown
+		}
+	}
+	return v.abstractEq(a, b), nil
+}
+
+// comparesWithObject reports whether == converts an object compared with val.
+func comparesWithObject(val Value) bool {
+	switch val.Kind {
+	case KindNum, KindStr, KindBig, KindSym:
+		return true
+	}
+	return false
 }
 
 // abstractEq implements ECMAScript Abstract Equality Comparison (==).

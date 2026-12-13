@@ -151,8 +151,8 @@ func (v *Vm) Throw(val Value) error {
 // its string conversion otherwise.
 func (v *Vm) describeThrown(val Value) string {
 	if val.Kind == KindObj {
-		name, _ := v.toStringText(v.getObjProp(val.Obj, v.Names.Name))
-		msg, _ := v.toStringText(v.getObjProp(val.Obj, v.Names.Message))
+		name, _ := v.primitiveText(v.getObjProp(val.Obj, v.Names.Name))
+		msg, _ := v.primitiveText(v.getObjProp(val.Obj, v.Names.Message))
 		switch {
 		case name == "undefined" || name == "":
 			return msg
@@ -162,7 +162,7 @@ func (v *Vm) describeThrown(val Value) string {
 			return name + ": " + msg
 		}
 	}
-	s, _ := v.toStringText(val)
+	s, _ := v.primitiveText(val)
 	return s
 }
 
@@ -398,12 +398,32 @@ func (v *Vm) Construct(f Value, args []Value) (Value, error) {
 // toPrimitive implements OrdinaryToPrimitive: it tries valueOf and toString in
 // the order given by hint and returns the first primitive result.
 func (v *Vm) toPrimitive(val Value, hint Hint) (Value, error) {
+	// Primitives are already converted; opaque host objects never run code.
 	if val.Kind != KindObj {
 		return val, nil
 	}
-	if o := v.Obj(val.Obj); o != nil && o.Flags&FlagOpaque != 0 {
+	o := v.Obj(val.Obj)
+	if o != nil && o.Flags&FlagOpaque != 0 {
 		return v.StaticStr("[object Object]"), nil
 	}
+
+	// A Symbol.toPrimitive method decides, given the hint's name.
+	exotic, err := v.Get(val.Obj, v.Atoms.Intern(symbolKeyPrefix+"toPrimitive"))
+	if err != nil {
+		return UndefValue(), err
+	}
+	if exotic.Kind != KindUndef && exotic.Kind != KindNull {
+		return v.exoticPrimitive(val, exotic, hint)
+	}
+
+	// A Date's default hint is string, as psychoscript's Date conversion is.
+	if hint == HintDefault && o != nil {
+		if t, ok := o.Data.(Tagged); ok && t.JSTag() == "Date" {
+			hint = HintString
+		}
+	}
+
+	// Otherwise valueOf and toString are tried in the hint's order.
 	order := [2]Atom{v.Names.ValueOf, v.Names.ToString}
 	if hint == HintString {
 		order = [2]Atom{v.Names.ToString, v.Names.ValueOf}
@@ -424,18 +444,27 @@ func (v *Vm) toPrimitive(val Value, hint Hint) (Value, error) {
 			return res, nil
 		}
 	}
-
-	// Objects without conversion methods (no Object.prototype installed) fall
-	// back to the default object text rather than throwing.
-	if !v.hasMethod(val.Obj, v.Names.ValueOf) && !v.hasMethod(val.Obj, v.Names.ToString) {
-		return v.StaticStr("[object Object]"), nil
-	}
-	return UndefValue(), v.ThrowTypeError("Cannot convert object to primitive value")
+	return UndefValue(), v.ThrowTypeError(errNoPrimitive)
 }
 
-// hasMethod reports whether key resolves to a callable on object id.
-func (v *Vm) hasMethod(id Id, key Atom) bool {
-	return v.IsCallable(v.getObjProp(id, key))
+// errNoPrimitive is psychoscript's message when an object has no primitive.
+const errNoPrimitive = "Cannot convert object to primitive value."
+
+// exoticPrimitive calls an object's Symbol.toPrimitive method f with the
+// hint's name; the result must be a primitive.
+func (v *Vm) exoticPrimitive(val, f Value, hint Hint) (Value, error) {
+	if !v.IsCallable(f) {
+		return UndefValue(), v.ThrowTypeError("Symbol.toPrimitive must be a function.")
+	}
+	names := [...]string{HintDefault: "default", HintNumber: "number", HintString: "string"}
+	res, err := v.Invoke(f, val, []Value{v.StaticStr(names[hint])})
+	if err != nil {
+		return UndefValue(), err
+	}
+	if !res.IsPrimitive() {
+		return UndefValue(), v.ThrowTypeError(errNoPrimitive)
+	}
+	return res, nil
 }
 
 // ToNumber implements ECMAScript ToNumber, calling valueOf/toString on objects.

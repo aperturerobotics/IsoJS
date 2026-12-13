@@ -1,6 +1,7 @@
 package buffer_test
 
 import (
+	"github.com/aperturerobotics/isojs/builtins/object"
 	"math"
 	"math/big"
 	"strconv"
@@ -13,8 +14,9 @@ import (
 )
 
 func setupVM() *vm.VM {
-	// Initialize VM with BigInt and Node Buffer built-ins.
+	// Initialize VM with Object, BigInt and Node Buffer built-ins.
 	v := vm.NewDefault()
+	object.Install(v)
 	bigint.Setup(v)
 	buffer.Setup(v)
 	return v

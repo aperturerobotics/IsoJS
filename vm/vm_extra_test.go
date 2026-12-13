@@ -222,8 +222,8 @@ func TestVmMathEdgeCases(t *testing.T) {
 	if _, err := v.toNumber(BigVal(BigSmall(1))); err == nil {
 		t.Fatal("toNumber(BigInt) must throw")
 	}
-	if n, err := v.toNumber(ObjValue(v.NewObject())); err != nil || !math.IsNaN(n) {
-		t.Fatalf("toNumber(Obj) = %v, %v", n, err)
+	if _, err := v.toNumber(ObjValue(v.NewObject())); err == nil {
+		t.Fatal("toNumber of an object without valueOf or toString must throw")
 	}
 
 	// Verify toStringText for null, bool, BigInt, and ordinary objects.
@@ -236,8 +236,11 @@ func TestVmMathEdgeCases(t *testing.T) {
 	if s, err := v.toStringText(BigVal(BigSmall(12))); err != nil || s != "12" {
 		t.Fatalf("toStringText(12n) = %q, %v", s, err)
 	}
-	if s, err := v.toStringText(ObjValue(v.NewObject())); err != nil || s != "[object Object]" {
-		t.Fatalf("toStringText(obj) = %q, %v", s, err)
+	if s, err := v.primitiveText(ObjValue(v.NewObject())); err != nil || s != "[object Object]" {
+		t.Fatalf("primitiveText(obj) = %q, %v", s, err)
+	}
+	if _, err := v.toStringText(ObjValue(v.NewObject())); err == nil {
+		t.Fatal("toStringText of an object without toString or valueOf must throw")
 	}
 
 	// abstractEq cross-kind comparisons with Symbol, plus BigNum.Sign and ParseFloatPrefix.

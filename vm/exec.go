@@ -1197,6 +1197,53 @@ func (v *Vm) execArithOrUnary(op Op) (Exit, Value, execStatus) {
 	return v.execBinary(op.Code, a, b)
 }
 
+// addValues is the + operator: objects become primitives with no hint, then
+// a string on either side concatenates, a BigInt pair adds as BigInts, and
+// anything else adds as numbers.
+func (v *Vm) addValues(a, b Value) (Value, *Value) {
+	// Objects convert first, left then right.
+	var thrown *Value
+	if a.Kind == KindObj {
+		if a, thrown = v.primitiveOf(a, HintDefault); thrown != nil {
+			return UndefValue(), thrown
+		}
+	}
+	if b.Kind == KindObj {
+		if b, thrown = v.primitiveOf(b, HintDefault); thrown != nil {
+			return UndefValue(), thrown
+		}
+	}
+
+	// A string on either side concatenates.
+	if a.Kind == KindStr || b.Kind == KindStr {
+		sa, errA := v.toStringText(a)
+		if errA != nil {
+			return UndefValue(), errA
+		}
+		sb, errB := v.toStringText(b)
+		if errB != nil {
+			return UndefValue(), errB
+		}
+		return v.StrVal(sa + sb), nil
+	}
+
+	// BigInts add as BigInts or throw on mixing; the rest add as numbers.
+	if a.Kind == KindBig || b.Kind == KindBig {
+		if res, errVal, handled := v.execBigBinary(OpAdd, a, b); errVal != nil || handled {
+			return res, errVal
+		}
+	}
+	na, errA := v.toNumber(a)
+	if errA != nil {
+		return UndefValue(), errA
+	}
+	nb, errB := v.toNumber(b)
+	if errB != nil {
+		return UndefValue(), errB
+	}
+	return NumValue(na + nb), nil
+}
+
 // execBinary evaluates a binary opcode on operands a and b and pushes the result.
 func (v *Vm) execBinary(code OpCode, a, b Value) (Exit, Value, execStatus) {
 	// Fast numeric path for common arithmetic and comparison operators.
@@ -1235,6 +1282,31 @@ func (v *Vm) execBinary(code OpCode, a, b Value) (Exit, Value, execStatus) {
 		}
 	}
 
+	// + has its own conversion; other operators but equality, in and
+	// instanceof convert objects to primitives with the number hint.
+	switch code {
+	case OpAdd:
+		sum, thrown := v.addValues(a, b)
+		if thrown != nil {
+			return Exit{}, *thrown, execThrow
+		}
+		v.push(sum)
+		return Exit{}, UndefValue(), execContinue
+	case OpStrictEq, OpStrictNe, OpEq, OpNe, OpIn, OpInstanceOf:
+	default:
+		var thrown *Value
+		if a.Kind == KindObj {
+			if a, thrown = v.primitiveOf(a, HintNumber); thrown != nil {
+				return Exit{}, *thrown, execThrow
+			}
+		}
+		if b.Kind == KindObj {
+			if b, thrown = v.primitiveOf(b, HintNumber); thrown != nil {
+				return Exit{}, *thrown, execThrow
+			}
+		}
+	}
+
 	if a.Kind == KindBig || b.Kind == KindBig {
 		res, errVal, handled := v.execBigBinary(code, a, b)
 		if errVal != nil {
@@ -1253,31 +1325,17 @@ func (v *Vm) execBinary(code OpCode, a, b Value) (Exit, Value, execStatus) {
 	case OpStrictNe:
 		v.push(BoolValue(!v.StrictEq(a, b)))
 	case OpEq:
-		v.push(BoolValue(v.abstractEq(a, b)))
+		eq, thrown := v.looseEqual(a, b)
+		if thrown != nil {
+			return Exit{}, *thrown, execThrow
+		}
+		v.push(BoolValue(eq))
 	case OpNe:
-		v.push(BoolValue(!v.abstractEq(a, b)))
-	case OpAdd:
-		if a.Kind == KindStr || b.Kind == KindStr {
-			sa, errA := v.toStringText(a)
-			if errA != nil {
-				return Exit{}, *errA, execThrow
-			}
-			sb, errB := v.toStringText(b)
-			if errB != nil {
-				return Exit{}, *errB, execThrow
-			}
-			v.push(v.StrVal(sa + sb))
-			return Exit{}, UndefValue(), execContinue
+		eq, thrown := v.looseEqual(a, b)
+		if thrown != nil {
+			return Exit{}, *thrown, execThrow
 		}
-		na, errA := v.toNumber(a)
-		if errA != nil {
-			return Exit{}, *errA, execThrow
-		}
-		nb, errB := v.toNumber(b)
-		if errB != nil {
-			return Exit{}, *errB, execThrow
-		}
-		v.push(NumValue(na + nb))
+		v.push(BoolValue(!eq))
 	case OpIn:
 		if b.Kind != KindObj {
 			return Exit{}, v.TypeError("Right-hand side of 'in' is not an object."), execThrow

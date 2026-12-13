@@ -1,6 +1,7 @@
 package array_test
 
 import (
+	"github.com/aperturerobotics/isojs/builtins/object"
 	"math"
 	"strings"
 	"testing"
@@ -11,8 +12,9 @@ import (
 )
 
 func setupVM() *vm.VM {
-	// Initialize VM with Array and Iterator built-ins.
+	// Initialize VM with Object, Array and Iterator built-ins.
 	v := vm.NewDefault()
+	object.Install(v)
 	array.Setup(v)
 	iterator.Setup(v)
 	return v

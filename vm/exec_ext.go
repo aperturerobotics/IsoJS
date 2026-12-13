@@ -367,20 +367,12 @@ func (v *Vm) execLocalStore(f *Frame, op Op) (Exit, Value, execStatus) {
 			out = NumValue(aVal.Num + bVal.Num)
 		} else if aVal.Kind == KindStr && bVal.Kind == KindStr {
 			out = Value{Kind: KindStr, Str: v.Atoms.ConcatPair(aVal.Str, bVal.Str)}
-		} else if aVal.Kind == KindStr || bVal.Kind == KindStr {
-			sa, _ := v.toStringText(aVal)
-			sb, _ := v.toStringText(bVal)
-			out = v.StrVal(sa + sb)
 		} else {
-			na, errA := v.toNumber(aVal)
-			if errA != nil {
-				return Exit{}, *errA, execThrow
+			sum, thrown := v.addValues(aVal, bVal)
+			if thrown != nil {
+				return Exit{}, *thrown, execThrow
 			}
-			nb, errB := v.toNumber(bVal)
-			if errB != nil {
-				return Exit{}, *errB, execThrow
-			}
-			out = NumValue(na + nb)
+			out = sum
 		}
 	case 1: // LocalOpSub
 		na, errA := v.toNumber(aVal)
