@@ -199,17 +199,24 @@ func liveAssign(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Va
 		}
 	}
 
-	// Copy each source in turn.
+	// Copy each source in turn. With a program getter on a source or a
+	// setter on the target's chain the copy is a member write per key,
+	// checked as one; otherwise each value is checked as Object.assign's.
+	calling := v.AccessorsOnChain(target.Obj)
 	for _, src := range sources {
-		if err := assignFrom(v, target.Obj, src); err != nil {
+		calling = calling || (src.Kind == jsvm.KindObj && v.HasOwnAccessor(src.Obj))
+	}
+	for _, src := range sources {
+		if err := assignFrom(v, target.Obj, src, calling); err != nil {
 			return jsvm.UndefValue(), err
 		}
 	}
 	return target, nil
 }
 
-// assignFrom copies the enumerable own properties of src onto object t.
-func assignFrom(v *jsvm.Vm, t jsvm.Id, src jsvm.Value) error {
+// assignFrom copies the enumerable own properties of src onto object t;
+// calling says the copy runs program accessors.
+func assignFrom(v *jsvm.Vm, t jsvm.Id, src jsvm.Value, calling bool) error {
 	// A string copies its units; other primitives have nothing to copy.
 	if src.Kind != jsvm.KindObj {
 		keys, vals, err := ownEntries(v, src)
@@ -233,6 +240,15 @@ func assignFrom(v *jsvm.Vm, t jsvm.Id, src jsvm.Value) error {
 		x, err := v.Get(src.Obj, k)
 		if err != nil {
 			return err
+		}
+		var check error
+		if calling {
+			check = v.CheckAssignment(t, k, x)
+		} else {
+			check = v.RejectCircular(t, x, "Object.assign result")
+		}
+		if check != nil {
+			return check
 		}
 		if err := v.SetProp(t, k, x); err != nil {
 			return err

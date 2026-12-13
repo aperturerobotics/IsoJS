@@ -918,6 +918,9 @@ func aSplice(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error
 	if err != nil {
 		return vm.UndefVal(), err
 	}
+	if err := checkCircular(v, id, insert, "Array.splice result"); err != nil {
+		return vm.UndefVal(), err
+	}
 	if err := checkMutable(v, id, len(insert)-delCount, true); err != nil {
 		return vm.UndefVal(), err
 	}
@@ -954,6 +957,19 @@ func aToSpliced(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, er
 	return v.NewArray(out), nil
 }
 
+// checkCircular rejects storing any of vals into array id when that would
+// make id reachable from itself, as psychoscript's reject_circular does,
+// and marks each as stored.
+func checkCircular(v *vm.VM, id vm.Id, vals []vm.Value, label string) error {
+	for _, val := range vals {
+		if err := v.RejectCircular(id, val, label); err != nil {
+			return err
+		}
+		v.MarkContained(val)
+	}
+	return nil
+}
+
 func aPush(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Append args to the end of the array and return the new length.
 	id, err := arrId(v, this, "push")
@@ -961,6 +977,9 @@ func aPush(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 		return vm.UndefVal(), err
 	}
 	if err := checkMutable(v, id, len(args), true); err != nil {
+		return vm.UndefVal(), err
+	}
+	if err := checkCircular(v, id, args, "Array.push result"); err != nil {
 		return vm.UndefVal(), err
 	}
 	items := append(denseItems(v, id), args...)
@@ -1019,6 +1038,9 @@ func aUnshift(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 	if err := checkMutable(v, id, len(args), true); err != nil {
 		return vm.UndefVal(), err
 	}
+	if err := checkCircular(v, id, args, "Array.unshift result"); err != nil {
+		return vm.UndefVal(), err
+	}
 	items := denseItems(v, id)
 	next := make([]vm.Value, 0, len(args)+len(items))
 	next = append(next, args...)
@@ -1044,6 +1066,9 @@ func aFill(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 	}
 	end, err := clampRelIndex(v, vm.Arg(args, 2), len(items), len(items))
 	if err != nil {
+		return vm.UndefVal(), err
+	}
+	if err := checkCircular(v, id, []vm.Value{val}, "Array.fill result"); err != nil {
 		return vm.UndefVal(), err
 	}
 	for i := start; i < end; i++ {

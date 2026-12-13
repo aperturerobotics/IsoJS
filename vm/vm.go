@@ -453,7 +453,9 @@ func (v *Vm) NewObject() Id {
 
 // NewArray allocates an array holding items.
 func (v *Vm) NewArray(items []Value) Value {
+	// Charge the elements, record them as stored, then allocate.
 	v.chargeHeap(elementBytes * uint64(len(items)))
+	v.markContainedAll(items)
 	obj := NewObj(v.Realm.ArrayProto, ObjArray)
 	obj.Items = items
 	return ObjValue(v.Alloc(obj))
@@ -1025,6 +1027,8 @@ func (v *Vm) getObjProp(id Id, key Atom) Value {
 // inherited read-only data property is shadowed, and a non-extensible object
 // refuses a new property. Each refusal is a TypeError.
 func (v *Vm) setProp(id Id, key Atom, val Value) Res {
+	// Whatever takes the write, val may now be held by id.
+	v.markContained(val)
 	obj := v.Heap.Get(id)
 	flags := obj.Flags
 

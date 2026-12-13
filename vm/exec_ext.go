@@ -62,6 +62,7 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 			items = append(items, val)
 		}
 		if arr.Kind == KindObj {
+			v.markContainedAll(items)
 			aObj := v.Heap.Get(arr.Obj)
 			aObj.Items = append(aObj.Items, items...)
 		}

@@ -1713,6 +1713,7 @@ func (v *Vm) execObjOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		val := v.pop()
 		arr := v.top()
 		if arr.Kind == KindObj && v.Heap.Get(arr.Obj).Kind == ObjArray {
+			v.markContained(val)
 			obj := v.Heap.Get(arr.Obj)
 			obj.Items = append(obj.Items, val)
 		}
@@ -1726,6 +1727,9 @@ func (v *Vm) execObjOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		objVal := v.pop()
 		if objVal.Kind != KindObj {
 			return Exit{}, v.primitiveWriteError(objVal, Atom(op.A)), execThrow
+		}
+		if e := v.checkAssignment(objVal.Obj, Atom(op.A), val); e != nil {
+			return Exit{}, *e, execThrow
 		}
 		if r := v.setProp(objVal.Obj, Atom(op.A), val); r.IsErr {
 			return Exit{}, r.Err, execThrow
@@ -2034,6 +2038,25 @@ func (v *Vm) execSetElem(objVal, key, val Value) (Value, execStatus) {
 		}
 		return v.primitiveWriteError(objVal, a), execThrow
 	}
+
+	// An object value's key is converted once, here, and reused below.
+	var a Atom
+	keyed := false
+	if val.Kind == KindObj {
+		k, errVal := v.propKey(key)
+		if errVal != nil {
+			return *errVal, execThrow
+		}
+		a, keyed = k, true
+	}
+
+	// An object value is checked for a cycle before any write.
+	if keyed {
+		if e := v.checkAssignment(objVal.Obj, a, val); e != nil {
+			return *e, execThrow
+		}
+		v.markContained(val)
+	}
 	obj := v.Heap.Get(objVal.Obj)
 	if obj.Kind == ObjBytes && obj.Bytes != nil && obj.Bytes.Store != NoID && key.Kind == KindNum {
 		if idx, ok := FastIndex(key.Num); ok {
@@ -2066,9 +2089,12 @@ func (v *Vm) execSetElem(objVal, key, val Value) (Value, execStatus) {
 			return UndefValue(), execContinue
 		}
 	}
-	a, errVal := v.propKey(key)
-	if errVal != nil {
-		return *errVal, execThrow
+	if !keyed {
+		k, errVal := v.propKey(key)
+		if errVal != nil {
+			return *errVal, execThrow
+		}
+		a = k
 	}
 	if r := v.setProp(objVal.Obj, a, val); r.IsErr {
 		return r.Err, execThrow

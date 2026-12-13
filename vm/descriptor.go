@@ -130,6 +130,18 @@ func (v *Vm) DescriptorObject(s OwnSlot) Value {
 // (DefinePropertyOrThrow), throwing psychoscript's TypeErrors when the object
 // refuses the change or its model cannot hold it.
 func (v *Vm) DefineOwnProperty(id Id, key Atom, d Descriptor) error {
+	// A data value must not make id reachable from itself.
+	if d.HasValue {
+		label := "Object assignment result"
+		if v.Heap.Get(id).Kind == ObjArray {
+			label = "Array assignment result"
+		}
+		if err := v.RejectCircular(id, d.Value, label); err != nil {
+			return err
+		}
+		v.markContained(d.Value)
+	}
+
 	// Refuse a new property on a non-extensible object, or a change the
 	// existing property's attributes forbid.
 	cur, exists := v.OwnSlot(id, key)

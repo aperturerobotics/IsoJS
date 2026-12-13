@@ -223,6 +223,7 @@ func (v *Vm) SetProp(id Id, key Atom, val Value) error {
 
 // defineOwn creates or replaces own property key of object id as a data property.
 func (v *Vm) defineOwn(id Id, key Atom, val Value, flags PropFlags) {
+	v.markContained(val)
 	obj := v.Heap.Get(id)
 	if p, ok := obj.Props.Get(key); ok {
 		*p = Prop{Key: key, Value: val, Flags: flags}

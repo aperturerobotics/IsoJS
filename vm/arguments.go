@@ -14,6 +14,7 @@ func (v *Vm) newArguments(f *Frame) Value {
 	args = append(args, f.Extra...)
 
 	// Store them under index keys, with a hidden length and iterator.
+	v.markContainedAll(args)
 	obj := NewObj(v.Realm.ObjectProto, ObjArguments)
 	for i, a := range args {
 		obj.Props.PushNew(v.Atoms.Intern(strconv.Itoa(i)), a, PropDefault)

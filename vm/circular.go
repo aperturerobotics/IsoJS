@@ -1,0 +1,171 @@
+package vm
+
+// A value never refers to itself through data: a write that would make a
+// container reachable from the value it stores fails with a TypeError of
+// diagnostic kind InvalidDataValue, as psychoscript's reject_circular does.
+// The data edges are an array's elements and the data (not accessor)
+// properties of arrays, ordinary objects, arguments objects and errors.
+// Functions, promises, collections and other opaque objects end the walk:
+// they still match the container but are not looked into.
+//
+// Obj.Contained is set on every object stored as an element or data
+// property. An object never stored anywhere is reachable only from itself,
+// so a write into it needs no walk. A missed mark can only let a cycle
+// through, never reject a write that makes none.
+
+// markContained records that val was stored in a container.
+func (v *Vm) markContained(val Value) {
+	if val.Kind == KindObj {
+		v.Heap.Get(val.Obj).Contained = true
+	}
+}
+
+// markContainedAll records that every value of vals was stored in a container.
+func (v *Vm) markContainedAll(vals []Value) {
+	for _, val := range vals {
+		if val.Kind == KindObj {
+			v.Heap.Get(val.Obj).Contained = true
+		}
+	}
+}
+
+// MarkContained records that val was stored in a container by host code
+// that writes elements or properties directly.
+func (v *Vm) MarkContained(val Value) { v.markContained(val) }
+
+// RejectCircular fails when storing val into container would make
+// container reachable from val, with the message "<label> contains a
+// circular value.".
+func (v *Vm) RejectCircular(container Id, val Value, label string) error {
+	if e := v.rejectCircular(container, val, label); e != nil {
+		return v.Throw(*e)
+	}
+	return nil
+}
+
+// rejectCircular is RejectCircular returning the error value.
+func (v *Vm) rejectCircular(container Id, val Value, label string) *Value {
+	if val.Kind != KindObj {
+		return nil
+	}
+	if val.Obj == container || (v.Heap.Get(container).Contained && v.reachesContainer(container, val.Obj)) {
+		e := v.Failure(v.Realm.TypeErrorProto, label+" contains a circular value.", DiagnosticInvalidDataValue)
+		return &e
+	}
+	return nil
+}
+
+// checkAssignment is the circularity check of a member write o[key] = val.
+// A write an accessor on o's chain takes makes no cycle, so it passes.
+func (v *Vm) checkAssignment(id Id, key Atom, val Value) *Value {
+	// Only an object value can close a cycle.
+	if val.Kind != KindObj {
+		return nil
+	}
+	label := "Object assignment result"
+	if v.Heap.Get(id).Kind == ObjArray {
+		label = "Array assignment result"
+	}
+	e := v.rejectCircular(id, val, label)
+	if e != nil && v.accessorOnChain(id, key) {
+		return nil
+	}
+	return e
+}
+
+// accessorOnChain reports whether the first property named key on id's
+// prototype chain, own included, is an accessor.
+func (v *Vm) accessorOnChain(id Id, key Atom) bool {
+	for cur := id; cur != NoID && int(cur) < v.Heap.Len(); cur = v.Heap.Get(cur).Proto {
+		if p, ok := v.Heap.Get(cur).Props.Get(key); ok {
+			return p.IsAccessor()
+		}
+	}
+	return false
+}
+
+// dataContainer reports whether kind's elements and properties are data
+// edges the circularity walk follows.
+func dataContainer(kind ObjKind) bool {
+	switch kind {
+	case ObjArray, ObjArguments, ObjOrdinary, ObjError:
+		return true
+	}
+	return false
+}
+
+// reachesContainer walks the data edges from start, depth first, and
+// reports whether it meets container. Each object is expanded once.
+func (v *Vm) reachesContainer(container, start Id) bool {
+	// An opaque start has no data edges to follow.
+	if !dataContainer(v.Heap.Get(start).Kind) {
+		return false
+	}
+
+	// Pop objects until the container is met or none are left.
+	pending := []Id{start}
+	seen := make(map[Id]struct{})
+	for len(pending) > 0 {
+		id := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if id == container {
+			return true
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+
+		// Opaque objects match the container but are not looked into.
+		o := v.Heap.Get(id)
+		if !dataContainer(o.Kind) {
+			continue
+		}
+		for _, it := range o.Items {
+			if it.Kind == KindObj {
+				pending = append(pending, it.Obj)
+			}
+		}
+		for i := range o.Props.List {
+			p := &o.Props.List[i]
+			if !p.IsAccessor() && p.Value.Kind == KindObj {
+				pending = append(pending, p.Value.Obj)
+			}
+		}
+	}
+	return false
+}
+
+// CheckAssignment is the circularity check of a member write o[key] = val
+// made by host code, as the member write opcodes make it: a write an
+// accessor takes passes.
+func (v *Vm) CheckAssignment(id Id, key Atom, val Value) error {
+	if e := v.checkAssignment(id, key, val); e != nil {
+		return v.Throw(*e)
+	}
+	return nil
+}
+
+// AccessorsOnChain reports whether id or any object on its prototype chain
+// has an own accessor property.
+func (v *Vm) AccessorsOnChain(id Id) bool {
+	for cur := id; cur != NoID && int(cur) < v.Heap.Len(); cur = v.Heap.Get(cur).Proto {
+		if v.hasOwnAccessor(cur) {
+			return true
+		}
+	}
+	return false
+}
+
+// HasOwnAccessor reports whether id has an own accessor property.
+func (v *Vm) HasOwnAccessor(id Id) bool { return v.hasOwnAccessor(id) }
+
+// hasOwnAccessor reports whether id has an own accessor property.
+func (v *Vm) hasOwnAccessor(id Id) bool {
+	for i := range v.Heap.Get(id).Props.List {
+		if v.Heap.Get(id).Props.List[i].IsAccessor() {
+			return true
+		}
+	}
+	return false
+}

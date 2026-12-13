@@ -1,0 +1,21 @@
+const out = []
+const t = (f) => { try { f(); out.push("ok") } catch (e) { out.push(e.name + ": " + e.message) } }
+t(() => { const o = {}; o.self = o })
+t(() => { const a = []; a.push(a) })
+t(() => { const a = [], b = {}; b.a = a; a[0] = b })
+t(() => { const o = { x: {} }; o.x.y = o })
+t(() => { const m = new Map(); m.set(1, m) })
+t(() => { const s = new Set(); s.add(s) })
+t(() => { const o = {}; Object.defineProperty(o, "s", { value: o }) })
+t(() => { const o = {}; Object.assign(o, { s: o }) })
+t(() => { const a = [1]; a.fill(a) })
+t(() => { const a = [1]; a.splice(0, 0, a) })
+t(() => { const a = [1]; a.unshift(a) })
+t(() => { const o = {}; const p = { o }; o.p = p })
+t(() => { const o = {}; o.f = () => o })
+t(() => { class C { constructor() { this.me = this } } new C() })
+t(() => { const o = {}; Object.setPrototypeOf(o, Object.create(o)) })
+t(() => { const o = { get me() { return o } }; o.me })
+t(() => { const w = new WeakMap(); const k = {}; w.set(k, k) })
+t(() => { const o = {}; const a = [o]; o.a = a })
+return out

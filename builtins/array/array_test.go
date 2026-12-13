@@ -47,10 +47,13 @@ func TestArrayStaticsAndJoin(t *testing.T) {
 		t.Fatalf("join('-') = %v, %v", joined, err)
 	}
 
-	// Self-referential array must not recurse infinitely in Join.
-	if _, err := v.CallMethod(arr, "push", arr); err != nil {
-		t.Fatalf("push failed: %v", err)
+	// A program cannot push an array into itself, as in psychoscript.
+	if _, err := v.CallMethod(arr, "push", arr); err == nil || !strings.Contains(err.Error(), "Array.push result contains a circular value.") {
+		t.Fatalf("push(arr) into itself = %v; want the circular value error", err)
 	}
+
+	// Join still guards a self-referential array that host code built.
+	v.Obj(arr.Obj).Items = append(v.Obj(arr.Obj).Items, arr)
 	var seen []vm.Id
 	s, err := array.Join(v, arr.Obj, ",", &seen)
 	if err != nil || s != "1,2,3," {

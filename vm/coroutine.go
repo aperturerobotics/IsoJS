@@ -279,6 +279,7 @@ func (v *Vm) execCoroOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatu
 		v.leaveGenerator(g, f)
 		if isBase {
 			if resume.Tag == ResumeCollect {
+				v.markContained(val)
 				arrObj := v.Heap.Get(resume.CollectID)
 				arrObj.Items = append(arrObj.Items, val)
 				if v.enterGenerator(g, resume, true) {
@@ -289,6 +290,7 @@ func (v *Vm) execCoroOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatu
 			return Exit{Kind: ExitYield, Value: val}, UndefValue(), execExit
 		}
 		if resume.Tag == ResumeCollect {
+			v.markContained(val)
 			arrObj := v.Heap.Get(resume.CollectID)
 			arrObj.Items = append(arrObj.Items, val)
 			if v.enterGenerator(g, resume, false) {
