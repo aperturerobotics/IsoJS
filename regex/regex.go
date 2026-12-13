@@ -1,4 +1,4 @@
-package strbuiltin
+package regex
 
 // Regex is a compiled ECMAScript regular expression.
 type Regex struct {

@@ -3,6 +3,7 @@ package strbuiltin
 import (
 	"fmt"
 
+	"github.com/aperturerobotics/isojs/regex"
 	jsvm "github.com/aperturerobotics/isojs/vm"
 )
 
@@ -72,8 +73,8 @@ func newLiveRegExp(v *jsvm.Vm, pattern, flags string) (jsvm.Value, error) {
 	// Compile the pattern, turning invalid flags or syntax into a SyntaxError,
 	// then allocate the object with a hidden lastIndex of zero.
 	wp := wtfText(pattern)
-	re, canonical, err := compileRegExp(wp, flags)
-	if err == errInvalidFlags {
+	re, canonical, err := regex.Compile(wp, flags)
+	if err == regex.ErrInvalidFlags {
 		return jsvm.UndefVal(), v.Throw(v.SyntaxError(fmt.Sprintf(
 			"Invalid regular expression flags %s. Valid flags are d, g, i, m, s, u, v, and y.", quoteString(flags))))
 	}
@@ -535,9 +536,7 @@ func liveRegExpSplit(v *jsvm.Vm, s string, r reRef, lim uint32) (jsvm.Value, err
 
 	// The separator matches anywhere, as if without the sticky flag, and
 	// leaves the pattern's lastIndex alone.
-	unanchored := *r.d.re
-	unanchored.sticky = false
-	re := &unanchored
+	re := r.d.re.Unanchored()
 	sub := newSubject(s)
 
 	// Split an empty subject into nothing when the separator matches it, otherwise

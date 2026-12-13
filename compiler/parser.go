@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/aperturerobotics/isojs/regex"
 )
 
 // parser converts a token stream from lexer into a ProgramAST.
@@ -2378,6 +2380,13 @@ func (p *parser) parseRegExpLiteral() *RegExpLit {
 	pat, flags, end, ok := p.lex.scanRegExp(int(start))
 	if !ok {
 		p.err = p.lex.err
+		return nil
+	}
+
+	// A literal whose pattern does not compile is a syntax error, as
+	// psychoscript's compiler reports it before running any code.
+	if _, _, err := regex.Compile(pat, flags); err != nil {
+		p.fail("Invalid regular expression: "+err.Error(), start)
 		return nil
 	}
 	p.next()

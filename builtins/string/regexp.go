@@ -4,20 +4,18 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/aperturerobotics/isojs/regex"
 )
 
-// regexpFlagOrder lists the RegExp flags in their canonical order.
-const regexpFlagOrder = "dgimsuvy"
+// Regex is a compiled pattern of the regex package.
+type Regex = regex.Regex
 
-// Indices of flags in regexpFlagOrder.
-const (
-	flagIndexIgnoreCase = 2
-	flagIndexMultiline  = 3
-	flagIndexDotAll     = 4
-	flagIndexUnicode    = 5
-	flagIndexSets       = 6
-	flagIndexSticky     = 7
-)
+// Match is one match's capture ranges.
+type Match = regex.Match
+
+// Range is a capture's span in UTF-16 code units.
+type Range = regex.Range
 
 // emptyRegExpSource is the source of a RegExp with an empty pattern.
 const emptyRegExpSource = "(?:)"
@@ -33,41 +31,6 @@ func (r *RegExpData) Sticky() bool { return r.Has('y') }
 
 // FullUnicode reports whether the u or v flag is set.
 func (r *RegExpData) FullUnicode() bool { return r.Has('u') || r.Has('v') }
-
-// errInvalidFlags reports flags that are unknown, repeated, or combine u with v.
-var errInvalidFlags = fmt.Errorf("Invalid flags supplied to RegExp constructor.")
-
-// compileRegExp validates flags, returning them in canonical order, and compiles pattern.
-func compileRegExp(pattern, flags string) (*Regex, string, error) {
-	// Reject unknown and repeated flags, and the combination of u with v.
-	var seen [len(regexpFlagOrder)]bool
-	for i := 0; i < len(flags); i++ {
-		idx := strings.IndexByte(regexpFlagOrder, flags[i])
-		if idx < 0 || seen[idx] {
-			return nil, "", errInvalidFlags
-		}
-		seen[idx] = true
-	}
-	if seen[flagIndexUnicode] && seen[flagIndexSets] {
-		return nil, "", errInvalidFlags
-	}
-
-	// Spell the accepted flags in canonical order.
-	var canonical strings.Builder
-	for i := range seen {
-		if seen[i] {
-			canonical.WriteByte(regexpFlagOrder[i])
-		}
-	}
-
-	// Compile the pattern with the parsed flags.
-	re, err := compileEngine(pattern, seen[flagIndexIgnoreCase], seen[flagIndexMultiline], seen[flagIndexDotAll],
-		seen[flagIndexUnicode] || seen[flagIndexSets], seen[flagIndexSticky])
-	if err != nil {
-		return nil, "", err
-	}
-	return re, canonical.String(), nil
-}
 
 // regexpSource formats pattern as RegExp.prototype.source does: escaped so it reads back as a literal.
 func regexpSource(pattern string) string {
@@ -129,8 +92,8 @@ func escapeLineTerminator(c rune, escaped bool) string {
 func (vm *VM) NewRegExp(pattern, flags string) (Value, error) {
 	// Compile, reporting invalid flags and invalid patterns as distinct
 	// SyntaxErrors, then allocate the RegExp object.
-	re, canonical, err := compileRegExp(pattern, flags)
-	if err == errInvalidFlags {
+	re, canonical, err := regex.Compile(pattern, flags)
+	if err == regex.ErrInvalidFlags {
 		return Undefined(), vm.SyntaxError(fmt.Sprintf(
 			"new RegExp(...) received invalid flags %s (%s). Valid flags are d, g, i, m, s, u, v, and y.",
 			quoteString(flags), err.Error()))
@@ -591,9 +554,7 @@ func (vm *VM) regexpSplit(s string, r *RegExpData, limit Value) (Value, error) {
 	}
 
 	// The separator matches anywhere, as if without the sticky flag, and leaves the pattern's lastIndex alone.
-	unanchored := *r.Regex
-	unanchored.sticky = false
-	re := &unanchored
+	re := r.Regex.Unanchored()
 	sub := newSubject(s)
 
 	// An empty string splits into nothing when the separator matches it and into

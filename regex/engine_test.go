@@ -1,20 +1,23 @@
-package strbuiltin
+package regex
 
 import (
+	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // reGroups compiles pattern with flags and returns the groups of its first match in input from start,
 // with "<u>" for groups that did not participate; ok is false when there is no match.
 func reGroups(t *testing.T, pattern, flags, input string, start int) ([]string, bool) {
 	t.Helper()
-	re, _, err := compileRegExp(pattern, flags)
+	re, _, err := Compile(pattern, flags)
 	if err != nil {
 		t.Fatalf("compile /%s/%s: %v", pattern, flags, err)
 	}
-	sub := newSubject(input)
-	m := re.FindFrom(sub.units, start)
+	u := testUnits(input)
+	m := re.FindFrom(u, start)
 	if m == nil {
 		return nil, false
 	}
@@ -24,7 +27,7 @@ func reGroups(t *testing.T, pattern, flags, input string, start int) ([]string, 
 			out[i] = "<u>"
 			continue
 		}
-		out[i] = sub.slice(g.Start, g.End)
+		out[i] = wtf(u[g.Start:g.End]...)
 	}
 	return out, true
 }
@@ -163,7 +166,7 @@ func TestRegexEngineMatches(t *testing.T) {
 	}
 	for _, c := range cases {
 		got, ok := reGroups(t, c.pattern, c.flags, c.input, 0)
-		what := "/" + c.pattern + "/" + c.flags + " on " + quoteString(c.input)
+		what := "/" + c.pattern + "/" + c.flags + " on " + strconv.Quote(c.input)
 		if c.want == nil {
 			if ok {
 				t.Errorf("%s matched %q, want no match", what, got)
@@ -224,21 +227,21 @@ func TestRegexEngineSyntaxErrors(t *testing.T) {
 		{"a", "uv"},
 	}
 	for _, c := range bad {
-		if _, _, err := compileRegExp(c.pattern, c.flags); err == nil {
+		if _, _, err := Compile(c.pattern, c.flags); err == nil {
 			t.Errorf("/%s/%s compiled, want an error", c.pattern, c.flags)
 		}
 	}
-	if _, flags, err := compileRegExp("a", "yvsmigd"); err != nil || flags != "dgimsvy" {
+	if _, flags, err := Compile("a", "yvsmigd"); err != nil || flags != "dgimsvy" {
 		t.Errorf("flags = %q, %v", flags, err)
 	}
 }
 
 func TestRegexEngineFindFrom(t *testing.T) {
-	re, _, err := compileRegExp("a", "y")
+	re, _, err := Compile("a", "y")
 	if err != nil {
 		t.Fatal(err)
 	}
-	u := units("bab")
+	u := testUnits("bab")
 	if m := re.FindFrom(u, 0); m != nil {
 		t.Errorf("sticky match at 0 = %v", m.Groups)
 	}
@@ -260,11 +263,11 @@ func TestRegexEngineFindFrom(t *testing.T) {
 	}
 
 	// Duplicate names across alternatives resolve to whichever participated.
-	re, _, err = compileRegExp("(?<x>a)|(?<x>b)", "")
+	re, _, err = Compile("(?<x>a)|(?<x>b)", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := re.FindFrom(units("b"), 0)
+	m := re.FindFrom(testUnits("b"), 0)
 	if m == nil || len(m.NamedOrder) != 1 {
 		t.Fatalf("duplicate names = %v", m)
 	}
@@ -313,4 +316,42 @@ func TestRegexEngineHelpers(t *testing.T) {
 			t.Errorf("hexDigit(%q) = %d, %v", c.r, v, ok)
 		}
 	}
+}
+
+// testUnits splits WTF-8 string s into UTF-16 code units.
+func testUnits(s string) []uint16 {
+	var out []uint16
+	for i := 0; i < len(s); {
+		cp, size := decodeWTF8(s[i:])
+		i += size
+		if cp > 0xFFFF {
+			hi, lo := utf16.EncodeRune(cp)
+			out = append(out, uint16(hi), uint16(lo))
+			continue
+		}
+		out = append(out, uint16(cp))
+	}
+	return out
+}
+
+// wtf joins UTF-16 code units into a WTF-8 string, keeping a lone
+// surrogate as its three byte form.
+func wtf(us ...uint16) string {
+	var b []byte
+	for i := 0; i < len(us); i++ {
+		u := rune(us[i])
+		if utf16.IsSurrogate(u) && i+1 < len(us) {
+			if cp := utf16.DecodeRune(u, rune(us[i+1])); cp != utf8.RuneError {
+				b = utf8.AppendRune(b, cp)
+				i++
+				continue
+			}
+		}
+		if utf16.IsSurrogate(u) {
+			b = append(b, wtf8SurrogateLead, byte(0x80|(u>>6)&0x3F), byte(0x80|u&0x3F))
+			continue
+		}
+		b = utf8.AppendRune(b, u)
+	}
+	return string(b)
 }

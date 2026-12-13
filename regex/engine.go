@@ -1,4 +1,4 @@
-package strbuiltin
+package regex
 
 import (
 	"fmt"
@@ -111,15 +111,14 @@ func compileEngine(pattern string, ignoreCase, multiline, dotAll, fullUnicode, s
 // otherwise, so a supplementary character outside Unicode mode is two characters as in the subject.
 func patternRunes(pattern string, fullUnicode bool) []rune {
 	out := make([]rune, 0, len(pattern))
-	if !fullUnicode {
-		for _, u := range units(pattern) {
-			out = append(out, rune(u))
-		}
-		return out
-	}
 	for i := 0; i < len(pattern); {
 		cp, size := decodeWTF8(pattern[i:])
 		i += size
+		if !fullUnicode && cp > 0xFFFF {
+			hi, lo := utf16.EncodeRune(cp)
+			out = append(out, hi, lo)
+			continue
+		}
 		out = append(out, cp)
 	}
 	return out

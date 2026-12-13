@@ -1,4 +1,4 @@
-package strbuiltin
+package regex
 
 // Match represents one successful regular expression match.
 type Match struct {
