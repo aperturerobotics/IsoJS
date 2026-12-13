@@ -157,6 +157,10 @@ const (
 	// ObjHost is a host built-in object whose state is its Data payload, such
 	// as a URL or Headers; see host-object.go.
 	ObjHost
+	// ObjWeakMap is a WeakMap instance; Table holds its entries.
+	ObjWeakMap
+	// ObjWeakSet is a WeakSet instance; Table holds its values as keys.
+	ObjWeakSet
 )
 
 // ObjPlain is an alias of ObjOrdinary used by host code for plain objects.

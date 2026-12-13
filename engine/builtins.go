@@ -104,7 +104,7 @@ func InstallBuiltinsWithConfig(v *vm.Vm, cfg BuiltinsConfig) {
 	// JSON
 	json.Install(v)
 
-	// Object, Array, String, Function, Number, Boolean, Date, RegExp, Errors, WeakMap
+	// Object, Array, String, Function, Number, Boolean, Date, RegExp, Errors
 	object.Install(v)
 	object.InstallFunction(v)
 	object.InstallSymbol(v)
@@ -113,7 +113,7 @@ func InstallBuiltinsWithConfig(v *vm.Vm, cfg BuiltinsConfig) {
 	strbuiltin.Install(v)
 	installBoolean(setGlobal, v)
 	object.InstallErrors(v)
-	installExtendedBuiltins(v, setGlobal)
+	installExtendedBuiltins(v)
 
 	// globalThis (omitted when confined hosts disable it).
 	if !cfg.OmitGlobalThis {

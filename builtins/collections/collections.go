@@ -6,11 +6,12 @@ import (
 	"github.com/aperturerobotics/isojs/vm"
 )
 
-// Setup registers Map, Set, Promise, generators, and built-in iterator methods on m.
+// Setup registers Map, Set, WeakMap, WeakSet, Promise, generators, and built-in iterator methods on m.
 func Setup(m *vm.VM) {
 	// Register collection, promise, and iterator built-ins on m.
 	setupMap(m)
 	setupSet(m)
+	setupWeak(m)
 	setupPromise(m)
 	setupIterators(m)
 }
@@ -272,7 +273,7 @@ func mapGetOrInsertComputed(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (
 	}
 	cb := vm.Arg(args, 1)
 	if !m.SupportedCallback(cb) {
-		return vm.Undef(), m.ThrowTypeError("Map.prototype.getOrInsertComputed expects a callback function")
+		return vm.Undef(), m.ThrowTypeError("Map.getOrInsertComputed expects a function callback.")
 	}
 	k := vm.Arg(args, 0)
 	mk := m.MapKey(k)
@@ -340,7 +341,11 @@ func mapForEach(isSet bool) vm.HostFn {
 		}
 		cb := vm.Arg(args, 0)
 		if !m.SupportedCallback(cb) {
-			return vm.Undef(), m.ThrowTypeError("forEach expects a callback function")
+			label := "Map"
+			if isSet {
+				label = "Set"
+			}
+			return vm.Undef(), m.ThrowTypeError(label + ".forEach expects a function callback.")
 		}
 		thisArg := vm.Arg(args, 1)
 

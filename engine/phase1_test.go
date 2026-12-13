@@ -159,6 +159,9 @@ func TestPhase1SnapshotRestore(t *testing.T) {
 		__env.counter = makeCounter(10);
 		__env.map = new Map([["k", 7]]);
 		__env.set = new Set([3, 4]);
+		__env.wkey = {};
+		__env.weak = new WeakMap([[__env.wkey, 9]]);
+		__env.wset = new WeakSet([__env.wkey]);
 		__env.bytes = new Uint8Array([1, 2, 3]);
 		__env.keys = { [Symbol.iterator]: 'sym', ['Symbol.iterator']: 'str' };
 		__env.when = new Date(Date.UTC(2021, 11, 31, 23, 59, 58, 7));
@@ -189,6 +192,17 @@ func TestPhase1SnapshotRestore(t *testing.T) {
 	// counter: 10+5=15, then +2=17; map.get("k")=7; set.has(4)=1; bytes[2]=3 => 17+11=28.
 	if got := s2.Format(val); got != "28" {
 		t.Fatalf("got %s, want 28", got)
+	}
+
+	// A WeakMap and WeakSet keep their entries and their kinds.
+	val, err = s2.EvalRawContext(context.Background(), `
+		return [__env.weak.get(__env.wkey), __env.wset.has(__env.wkey), Object.prototype.toString.call(__env.weak)].join();
+	`)
+	if err != nil {
+		t.Fatalf("post-restore weak eval failed: %v", err)
+	}
+	if got := s2.Format(val); got != `"9,true,[object WeakMap]"` {
+		t.Fatalf("weak tables after restore = %s", got)
 	}
 
 	// Symbol keys keep their reserved atoms across the restore, apart from a

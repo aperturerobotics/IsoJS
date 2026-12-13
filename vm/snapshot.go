@@ -569,7 +569,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 		if so.Kind == ObjDate {
 			o.Data = &DateData{Time: so.Date}
 		}
-		if so.Kind == ObjMap || so.Kind == ObjSet {
+		if so.Kind == ObjMap || so.Kind == ObjSet || so.Kind == ObjWeakMap || so.Kind == ObjWeakSet {
 			tbl := NewOrderedMap()
 			for _, e := range so.Table {
 				kv := decodeSnapVal(e.Key)

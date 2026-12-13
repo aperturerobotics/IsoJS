@@ -80,6 +80,10 @@ func (v *Vm) TagOf(val Value) string {
 		return "Map"
 	case ObjSet:
 		return "Set"
+	case ObjWeakMap:
+		return "WeakMap"
+	case ObjWeakSet:
+		return "WeakSet"
 	case ObjGenerator, ObjIterHelper:
 		return "Generator"
 	case ObjMapIter:
