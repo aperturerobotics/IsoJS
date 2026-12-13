@@ -159,6 +159,57 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		if errVal != nil && op.Code != OpIterCloseQuiet {
 			return Exit{}, *errVal, execThrow
 		}
+	case OpDelegateCall:
+		// Forward a yield* request, kind in the low bits of Flags, with the
+		// received value to the iterator in slot A. A request the VM answers
+		// itself pushes the value and skips the OpDelegateResult that
+		// follows, or takes its exit once done; a missing throw or return
+		// leaves the received value and jumps to B.
+		received := v.pop()
+		at := iterSlots(f, op.A)
+		it, next := v.Stack[at], v.Stack[at+1]
+		kind := op.Flags & 3
+		if op.Flags&delegateAsync == 0 && next.Kind == KindUndef && it.Kind == KindObj {
+			val, done, missing, errVal := v.delegateDirect(it, kind, received)
+			if errVal != nil {
+				return Exit{}, *errVal, execThrow
+			}
+			if missing {
+				v.push(received)
+				f.PC = int(op.B)
+				return Exit{}, UndefValue(), execContinue
+			}
+			v.push(val)
+			if f.PC < len(f.Func.Code) && f.Func.Code[f.PC].Code == OpDelegateResult {
+				if done {
+					f.PC = int(f.Func.Code[f.PC].A)
+				} else {
+					f.PC++
+				}
+			}
+			return Exit{}, UndefValue(), execContinue
+		}
+		r, missing, errVal := v.delegateCall(it, next, kind, received, op.Flags&delegateNoArg != 0)
+		if errVal != nil {
+			return Exit{}, *errVal, execThrow
+		}
+		if missing {
+			v.push(received)
+			f.PC = int(op.B)
+			return Exit{}, UndefValue(), execContinue
+		}
+		v.push(r)
+	case OpDelegateResult:
+		// Push the value of a delegated result object of request kind B,
+		// jumping to A once it is done.
+		val, done, errVal := v.iterResultParts(v.pop(), uint8(op.B))
+		if errVal != nil {
+			return Exit{}, *errVal, execThrow
+		}
+		v.push(val)
+		if done {
+			f.PC = int(op.A)
+		}
 
 	// Destructuring.
 	case OpDestructElem:

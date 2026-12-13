@@ -264,13 +264,11 @@ func (v *Vm) execCoroOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatu
 
 	case OpYield, OpYieldDrop, OpYieldStar:
 		// Suspend the active generator frame and return the yielded value. A
-		// plain yield resumes a next() at its target A, past the return path
-		// the compiler emits after it; yield* resumes at its delegation.
+		// next() resumes at target A: past the return path the compiler emits
+		// after a plain yield, or at a yield*'s delegation call.
 		val := v.pop()
 		f.YieldPC = uint32(f.PC - 1)
-		if op.Code != OpYieldStar {
-			f.PC = int(op.A)
-		}
+		f.PC = int(op.A)
 		g := f.Kind.GenID
 		isBase := f.IsBase
 		resume := f.Kind.Resume
@@ -420,14 +418,21 @@ func (v *Vm) leaveGenerator(g Id, frame *Frame) {
 }
 
 // deliverAbrupt delivers a return or throw completion into the active generator
-// frame. A return at a plain yield resumes at the return path the compiler
-// emits right after it, with the value pushed, so enclosing finally blocks run
-// and may override it.
+// frame. A return resumes at the return path the compiler emits right after
+// the yield, with the value pushed, so enclosing finally blocks run and may
+// override it; a throw at a yield* resumes two past it, where the compiler
+// forwards it to the delegated iterator.
 func (v *Vm) deliverAbrupt(kind uint8, val Value) (bool, Exit, Value, bool) {
+	// Resume at the yield's return path, or at a yield*'s throw forwarding.
 	f := v.Frames[len(v.Frames)-1]
-	if kind == ReqReturn && f.YieldPC != NoYield && int(f.YieldPC) < len(f.Func.Code) &&
-		f.Func.Code[f.YieldPC].Code != OpYieldStar {
+	atYield := f.YieldPC != NoYield && int(f.YieldPC) < len(f.Func.Code)
+	if kind == ReqReturn && atYield {
 		f.PC = int(f.YieldPC) + 1
+		v.push(val)
+		return true, Exit{}, UndefValue(), false
+	}
+	if kind == ReqThrow && atYield && f.Func.Code[f.YieldPC].Code == OpYieldStar {
+		f.PC = int(f.YieldPC) + 2
 		v.push(val)
 		return true, Exit{}, UndefValue(), false
 	}

@@ -3231,17 +3231,100 @@ func (c *bytecodeCompiler) compileYield(y *YieldExpr) *CompileError {
 		return c.emitYield(OpYield)
 	}
 
-	// Delegate a yield* to an iterator held in a fresh local.
-	slot := c.newIterSlot()
+	return c.emitYieldDelegate()
+}
+
+// delegateThrowMissing is the TypeError of a yield* whose iterator has no
+// throw method when a throw request reaches it.
+const delegateThrowMissing = "The delegated iterator does not provide a throw() method."
+
+// emitYieldDelegate emits yield* over the iterable on the stack, forwarding
+// next, throw and return requests to its iterator, as psychoscript's
+// yield_delegate does. OpYieldStar resumes a next at the first
+// OpDelegateCall, a return one past itself and a throw two past itself; a
+// done result leaves its value as the expression's, or, for a return,
+// returns it.
+func (c *bytecodeCompiler) emitYieldDelegate() *CompileError {
+	// Open the record and forward the first next with undefined.
+	isAsync := c.cur().isAsync
 	flags := uint8(0)
-	if c.cur().isAsync {
+	slot := c.newIterSlot()
+	if isAsync {
+		flags = DelegateAsync
 		c.emit(Op{Code: OpGetAsyncIter, A: slot, Flags: IterDelegate})
-		flags |= DelegateAsync
 	} else {
 		c.emit(Op{Code: OpGetIter, A: slot, Flags: IterDelegate})
 	}
-	c.emit(Op{Code: OpYieldStar, A: slot})
+
+	// The first request is a next with undefined.
+	c.emit(Op{Code: OpUndef})
+	loop := c.here()
 	c.emit(Op{Code: OpDelegateCall, A: slot, Flags: flags})
-	c.emit(Op{Code: OpDelegateResult, A: slot})
+	c.emitAwaitIf(isAsync)
+	dones := []int{c.emit(Op{Code: OpDelegateResult, B: uint32(ReqNext)})}
+
+	// Yield each value; a return request lands on the jump after it.
+	ys := c.here()
+	c.emit(Op{Code: OpYieldStar, A: loop})
+	toReturn := c.emit(Op{Code: OpJump})
+
+	// A throw request forwards to the iterator's throw method; without one
+	// the iterator closes and the yield* throws a TypeError.
+	noThrow := c.emit(Op{Code: OpDelegateCall, A: slot, Flags: flags | ReqThrow})
+	c.emitAwaitIf(isAsync)
+	dones = append(dones, c.emit(Op{Code: OpDelegateResult, B: uint32(ReqThrow)}))
+	c.emit(Op{Code: OpJump, A: ys})
+	c.patchMissing(noThrow)
+	c.emit(Op{Code: OpPop})
+	c.emitCloseIter(slot, isAsync)
+	c.emit(Op{Code: OpThrowType, A: uint32(c.atom(delegateThrowMissing))})
+
+	// A return request forwards to the iterator's return method; without
+	// one, or once it is done, the generator returns the value.
+	c.patch(toReturn)
+	c.emitAwaitIf(isAsync)
+	plain := c.emit(Op{Code: OpDelegateCall, A: slot, Flags: flags | ReqReturn})
+	c.emitAwaitIf(isAsync)
+	retDone := c.emit(Op{Code: OpDelegateResult, B: uint32(ReqReturn)})
+	c.emit(Op{Code: OpJump, A: ys})
+
+	// Return the value of a done return, or the request's own value.
+	c.patchMissing(plain)
+	c.patch(retDone)
+	if err := c.emitReturn(); err != nil {
+		return err
+	}
+
+	// A done next or throw leaves the value here.
+	for _, d := range dones {
+		c.patch(d)
+	}
 	return nil
+}
+
+// emitAwaitIf emits an await in an async function.
+func (c *bytecodeCompiler) emitAwaitIf(isAsync bool) {
+	if isAsync {
+		c.emit(Op{Code: OpAwait})
+	}
+}
+
+// patchMissing points the missing-method target B of OpDelegateCall at at to
+// the current offset.
+func (c *bytecodeCompiler) patchMissing(at int) {
+	c.cur().code[at].B = c.here()
+}
+
+// emitCloseIter closes the iterator in slot on a normal completion; an async
+// close awaits the return method's result and checks it is an object.
+func (c *bytecodeCompiler) emitCloseIter(slot uint32, isAsync bool) {
+	// Close synchronously, or await the result and check it.
+	if !isAsync {
+		c.emit(Op{Code: OpIterClose, A: slot})
+		return
+	}
+	c.emit(Op{Code: OpAsyncClose, A: slot})
+	c.emit(Op{Code: OpAwait})
+	c.emit(Op{Code: OpCheckObject})
+	c.emit(Op{Code: OpPop})
 }

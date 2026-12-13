@@ -415,3 +415,106 @@ func (v *Vm) IsIterable(src Value) bool {
 	}
 	return false
 }
+
+// Flags of OpDelegateCall beside the request kind in its low two bits,
+// matching compiler.DelegateAsync and compiler.DelegateNoArg.
+const (
+	delegateAsync uint8 = 4
+	delegateNoArg uint8 = 8
+)
+
+// requestName is the iterator method a yield* request kind calls.
+func requestName(kind uint8) string {
+	switch kind {
+	case ReqThrow:
+		return "throw"
+	case ReqReturn:
+		return "return"
+	}
+	return "next"
+}
+
+// delegateDirect forwards request kind with received to an iterator the VM
+// steps itself, as psychoscript's sync_delegate_step does: a generator
+// resumes with the request, and a built-in iterator answers next and lacks
+// throw and return. It reports the value and done flag, or missing when the
+// method is absent.
+func (v *Vm) delegateDirect(it Value, kind uint8, received Value) (val Value, done, missing bool, errVal *Value) {
+	// A generator takes every request.
+	if v.Heap.Get(it.Obj).Kind == ObjGenerator {
+		mode := uint8(0)
+		switch kind {
+		case ReqReturn:
+			mode = 1
+		case ReqThrow:
+			mode = 2
+		}
+		val, done, thrown := v.ResumeGenerator(it.Obj, mode, received)
+		return val, done, false, thrown
+	}
+
+	// A built-in iterator answers next only.
+	if kind != ReqNext {
+		return UndefValue(), false, true, nil
+	}
+	val, ok, errVal := v.iterStep(it, UndefValue())
+	return val, !ok, false, errVal
+}
+
+// delegateCall calls the next, throw or return method of iterator it for
+// yield*, with received unless noArg, and returns the result object;
+// missing reports an absent throw or return.
+func (v *Vm) delegateCall(it, next Value, kind uint8, received Value, noArg bool) (r Value, missing bool, errVal *Value) {
+	// Find the method: the record's next, or throw or return by name.
+	m := next
+	if kind != ReqNext || m.Kind == KindUndef {
+		if it.Kind != KindObj {
+			e := v.TypeError("Iterator " + requestName(kind) + " must be a function.")
+			return UndefValue(), false, &e
+		}
+		mr := v.getProp(it.Obj, v.Atoms.Intern(requestName(kind)), it)
+		if mr.IsErr {
+			return UndefValue(), false, &mr.Err
+		}
+		m = mr.Value
+		if kind != ReqNext && (m.Kind == KindUndef || m.Kind == KindNull) {
+			return UndefValue(), true, nil
+		}
+	}
+	if !v.IsCallable(m) {
+		e := v.TypeError("Iterator " + requestName(kind) + " must be a function.")
+		return UndefValue(), false, &e
+	}
+
+	// Call it.
+	var args []Value
+	if !noArg {
+		args = []Value{received}
+	}
+	res := v.Call(m, it, args)
+	if res.IsErr {
+		return UndefValue(), false, &res.Err
+	}
+	return res.Value, false, nil
+}
+
+// iterResultParts reads the value and done flag of result r of request
+// kind, which must be an object, through any getters.
+func (v *Vm) iterResultParts(r Value, kind uint8) (val Value, done bool, errVal *Value) {
+	// Require an object.
+	if r.Kind != KindObj {
+		e := v.TypeError("Iterator " + requestName(kind) + "() result must be an object.")
+		return UndefValue(), false, &e
+	}
+
+	// Read done, then value.
+	d := v.getProp(r.Obj, v.Names.Done, r)
+	if d.IsErr {
+		return UndefValue(), false, &d.Err
+	}
+	vr := v.getProp(r.Obj, v.Names.Value, r)
+	if vr.IsErr {
+		return UndefValue(), false, &vr.Err
+	}
+	return vr.Value, v.truthy(d.Value), nil
+}

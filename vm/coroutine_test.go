@@ -1266,12 +1266,13 @@ func TestGeneratorYieldVariants(t *testing.T) {
 	v := NewDefault()
 	this := NumValue(-1)
 
-	// OpYield delivers the sent value; OpYieldDrop discards it.
+	// OpYield delivers the sent value; OpYieldDrop discards it. Each resumes
+	// a next at its target A, here the return.
 	mk := func(code OpCode) *FuncProto {
 		return &FuncProto{IsGen: true, Code: []Op{
 			{Code: OpGeneratorStart},
 			{Code: OpInt, Imm: 1},
-			{Code: code},
+			{Code: code, A: 3},
 			{Code: OpReturn},
 		}}
 	}

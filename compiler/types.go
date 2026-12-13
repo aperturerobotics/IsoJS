@@ -90,10 +90,10 @@ const (
 
 	// ReqNext resumes a generator with a value, as for next().
 	ReqNext uint8 = 0
-	// ReqReturn resumes a generator by forcing a return, as for return().
-	ReqReturn uint8 = 1
 	// ReqThrow resumes a generator by throwing into it, as for throw().
-	ReqThrow uint8 = 2
+	ReqThrow uint8 = 1
+	// ReqReturn resumes a generator by forcing a return, as for return().
+	ReqReturn uint8 = 2
 
 	// LocalOpAdd computes local a plus local B.
 	LocalOpAdd uint8 = 0
@@ -702,11 +702,11 @@ const (
 	OpYield
 	// OpYieldDrop is a yield whose result is unused: next resumes it at A without pushing.
 	OpYieldDrop
-	// OpYieldStar suspends the generator like OpYield for a yield* expression, whose delegation OpDelegateCall and OpDelegateResult drive.
+	// OpYieldStar suspends a yield*, yielding the popped value: next(v) resumes at its OpDelegateCall A with v pushed, return(v) one past it and throw(e) two past it.
 	OpYieldStar
-	// OpDelegateCall forwards the resumption request, described by Flags, to the delegated iterator in local A.
+	// OpDelegateCall forwards a yield* request (kind in the low bits of Flags) with the popped value to the iterator in slot A, jumping to B with the value when its throw or return is missing.
 	OpDelegateCall
-	// OpDelegateResult pushes the final result of the delegated iterator in local A.
+	// OpDelegateResult pops a delegated result of request kind B and pushes its value, jumping to A once it is done.
 	OpDelegateResult
 	// OpAwait awaits the top.
 	OpAwait
