@@ -1,16 +1,14 @@
 package buffer
 
 import (
-	"encoding/binary"
 	"fmt"
 	"math"
 	"math/big"
-	"strings"
 
-	"github.com/aperturerobotics/isojs/builtins/bigint"
 	"github.com/aperturerobotics/isojs/vm"
 )
 
+// numKind is how a numeric accessor reads its bytes.
 type numKind uint8
 
 const (
@@ -21,14 +19,19 @@ const (
 	numBigI
 )
 
+// numericSpec is one of the read and write accessors, as psychoscript's
+// NUMERIC table lists them.
 type numericSpec struct {
-	name   string
-	write  bool
-	kind   numKind
-	width  int // 0 means width comes from the byteLength argument (1..6)
+	name  string
+	write bool
+	kind  numKind
+	// width is the byte width; 0 takes it from the byteLength argument.
+	width  int
 	little bool
 }
 
+// numericSpecs are the 62 accessors in psychoscript's NUMERIC order; an
+// accessor's native data is its index here.
 var numericSpecs = []numericSpec{
 	{"readUInt8", false, numU, 1, true},
 	{"readUint8", false, numU, 1, true},
@@ -94,276 +97,213 @@ var numericSpecs = []numericSpec{
 	{"writeBigUint64BE", true, numBigU, 8, false},
 }
 
+// registerNumeric installs the numeric accessors on proto, hidden.
 func registerNumeric(v *vm.VM, proto vm.Id) {
-	// Register all 62 numeric read/write methods tagged with their spec index.
 	for i, spec := range numericSpecs {
 		f := v.NativeFunction(spec.name, 2, bNumeric, vm.NumVal(float64(i)))
 		v.DefineHidden(proto, v.Atoms.Intern(spec.name), f)
 	}
 }
 
-func offsetArg(v *vm.VM, val vm.Value, bufLen, width int) (int, error) {
-	// Validate offset is an integer within [0, bufLen - width].
-	n := 0.0
-	if !val.IsUndef() {
-		if val.Kind != vm.KindNum {
-			return 0, nodeError(v, "TypeError", fmt.Sprintf("The \"offset\" argument must be of type number. Received %s", received(v, val)), "ERR_INVALID_ARG_TYPE")
-		}
-		n = val.Num
-	}
-	if math.IsNaN(n) || math.IsInf(n, 0) || math.Trunc(n) != n {
-		return 0, nodeError(v, "RangeError", fmt.Sprintf("The value of \"offset\" is out of range. It must be an integer. Received %s", vm.NumToString(n)), "ERR_OUT_OF_RANGE")
-	}
-	if bufLen < width {
-		return 0, nodeError(v, "RangeError", "Attempt to access memory outside buffer bounds", "ERR_BUFFER_OUT_OF_BOUNDS")
-	}
-	maxOff := bufLen - width
-	if n < 0 || n > float64(maxOff) {
-		return 0, nodeError(v, "RangeError", fmt.Sprintf("The value of \"offset\" is out of range. It must be >= 0 and <= %d. Received %s", maxOff, vm.NumToString(n)), "ERR_OUT_OF_RANGE")
-	}
-	return int(n), nil
-}
-
-func byteLengthArg(v *vm.VM, val vm.Value) (int, error) {
-	// Validate variable-width byteLength in [1, 6].
-	if val.Kind != vm.KindNum {
-		return 0, nodeError(v, "TypeError", fmt.Sprintf("The \"byteLength\" argument must be of type number. Received %s", received(v, val)), "ERR_INVALID_ARG_TYPE")
-	}
-	n := val.Num
-	if math.IsNaN(n) || math.IsInf(n, 0) || math.Trunc(n) != n || n < 1 || n > 6 {
-		return 0, nodeError(v, "RangeError", fmt.Sprintf("The value of \"byteLength\" is out of range. It must be >= 1 and <= 6. Received %s", vm.NumToString(n)), "ERR_OUT_OF_RANGE")
-	}
-	return int(n), nil
-}
-
-func bigWriteValue(v *vm.VM, val vm.Value, signed bool) (uint64, error) {
-	// Validate a BigInt value for writeBigInt64*/writeBigUInt64*.
+// bigValue reads a 64-bit write's BigInt, checked before the offset. An
+// object is shown as its number read without calling program code.
+func bigValue(v *vm.VM, val vm.Value, signed bool) (uint64, error) {
+	// A value that is not a BigInt is refused, shown as its number when it is an object.
 	if val.Kind != vm.KindBig {
-		return 0, nodeError(v, "TypeError", fmt.Sprintf("The \"value\" argument must be of type bigint. Received %s", received(v, val)), "ERR_INVALID_ARG_TYPE")
+		if val.Kind == vm.KindObj {
+			n, err := builtinNumber(v, val)
+			if err != nil {
+				return 0, err
+			}
+			val = vm.NumVal(n)
+		}
+		return 0, nodeError(v, "TypeError", "The \"value\" argument must be of type bigint. Received "+received(v, val), "ERR_INVALID_ARG_TYPE")
 	}
 	n := v.BigOf(val).Int()
-	if signed {
-		if n.IsInt64() {
-			return uint64(n.Int64()), nil
-		}
-	} else {
-		if n.IsUint64() {
-			return n.Uint64(), nil
-		}
+	if signed && n.IsInt64() {
+		return uint64(n.Int64()), nil
 	}
-
-	// Format out-of-range BigInt with underscore grouping past 2^32.
+	if !signed && n.IsUint64() {
+		return n.Uint64(), nil
+	}
 	rng := ">= 0n and < 2n ** 64n"
 	if signed {
 		rng = ">= -(2n ** 63n) and < 2n ** 63n"
 	}
-	text := n.Text(10)
-	sign := ""
-	digits := text
-	if strings.HasPrefix(digits, "-") {
-		sign = "-"
-		digits = digits[1:]
-	}
 
-	// Group decimal digits by threes when |n| > 2^32.
-	group := new(big.Int).Abs(n).Cmp(new(big.Int).SetUint64(1<<32)) > 0
-	var b strings.Builder
-	for i := 0; i < len(digits); i++ {
-		if group && i > 0 && (len(digits)-i)%3 == 0 {
-			b.WriteByte('_')
-		}
-		b.WriteByte(digits[i])
+	// Past 2^32 either way Node groups the digits in threes.
+	shown := n.Text(10)
+	if new(big.Int).Abs(n).Cmp(big.NewInt(1<<32)) > 0 {
+		shown = groupDigits(shown)
 	}
-	return 0, nodeError(v, "RangeError", fmt.Sprintf("The value of \"value\" is out of range. It must be %s. Received %s%sn", rng, sign, b.String()), "ERR_OUT_OF_RANGE")
+	return 0, nodeError(v, "RangeError", fmt.Sprintf("The value of \"value\" is out of range. It must be %s. Received %sn", rng, shown), "ERR_OUT_OF_RANGE")
 }
 
-func intWriteValue(v *vm.VM, val vm.Value, width int, signed bool) (uint64, error) {
-	// Validate an integer numeric argument fits in width bytes (signed or unsigned).
-	if val.Kind != vm.KindNum {
-		return 0, nodeError(v, "TypeError", fmt.Sprintf("The \"value\" argument must be of type number. Received %s", received(v, val)), "ERR_INVALID_ARG_TYPE")
+// offsetArg reads an accessor's offset: an integer from 0 to len-width.
+func offsetArg(v *vm.VM, val vm.Value, n, width int) (int, error) {
+	// Undefined is 0 and any other value that is not a number is refused.
+	x := 0.0
+	switch val.Kind {
+	case vm.KindUndef:
+	case vm.KindNum:
+		x = val.Num
+	default:
+		return 0, nodeError(v, "TypeError", "The \"offset\" argument must be of type number. Received "+received(v, val), "ERR_INVALID_ARG_TYPE")
 	}
-	n := val.Num
-	if math.IsNaN(n) || math.IsInf(n, 0) || math.Trunc(n) != n {
-		return 0, nodeError(v, "RangeError", fmt.Sprintf("The value of \"value\" is out of range. It must be an integer. Received %s", vm.NumToString(n)), "ERR_OUT_OF_RANGE")
+	if math.IsNaN(x) || math.IsInf(x, 0) || math.Trunc(x) != x {
+		return 0, nodeError(v, "RangeError", "The value of \"offset\" is out of range. It must be an integer. Received "+vm.NumToString(x), "ERR_OUT_OF_RANGE")
 	}
-	bits := uint(width * 8)
-	var lo, hi float64
-	if signed {
-		half := float64(int64(1) << (bits - 1))
-		lo, hi = -half, half-1
-	} else {
-		lo, hi = 0, float64((uint64(1)<<bits)-1)
+	if n < width {
+		return 0, nodeError(v, "RangeError", "Attempt to access memory outside buffer bounds", "ERR_BUFFER_OUT_OF_BOUNDS")
 	}
-	if n < lo || n > hi {
-		return 0, nodeError(v, "RangeError", fmt.Sprintf("The value of \"value\" is out of range. It must be >= %.0f and <= %.0f. Received %s", lo, hi, vm.NumToString(n)), "ERR_OUT_OF_RANGE")
+	if x < 0 || x > float64(n-width) {
+		msg := fmt.Sprintf("The value of \"offset\" is out of range. It must be >= 0 and <= %d. Received %s", n-width, vm.NumToString(x))
+		return 0, nodeError(v, "RangeError", msg, "ERR_OUT_OF_RANGE")
 	}
-	return uint64(int64(n)), nil
+	return int(x), nil
 }
 
+// widthArg reads a variable accessor's byteLength: an integer from 1 to 6.
+func widthArg(v *vm.VM, val vm.Value) (int, error) {
+	if val.Kind == vm.KindNum && val.Num >= 1 && val.Num <= 6 && math.Trunc(val.Num) == val.Num {
+		return int(val.Num), nil
+	}
+	shown := v.DescribeValue(val)
+	if val.Kind == vm.KindNum {
+		shown = vm.NumToString(val.Num)
+	}
+	return 0, nodeError(v, "RangeError", "The value of \"byteLength\" is out of range. It must be >= 1 and <= 6. Received "+shown, "ERR_OUT_OF_RANGE")
+}
+
+// bNumeric is every numeric accessor. The receiver's length counts its
+// elements while the bytes are read and written by byte index, as
+// psychoscript's bytes_ref get and put do: a byte past the end reads 0 and
+// a write past it is dropped.
 func bNumeric(v *vm.VM, this vm.Value, args []vm.Value, callee vm.Id) (vm.Value, error) {
-	// Look up the numeric method specification from the callee's tag.
+	// Read the accessor and its receiver.
 	spec := numericSpecs[int(v.CalleeData(callee).Num)]
-	bd, err := thisBuf(v, this, spec.name)
+	b, err := thisBuf(v, this, spec.name)
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	data := bd.Slice()
 
+	// A write's value comes before the offset and the width.
+	value, offV, widthV := vm.UndefVal(), vm.Arg(args, 0), vm.Arg(args, 1)
 	if spec.write {
-		return execWrite(v, data, spec, args)
+		value, offV, widthV = vm.Arg(args, 0), vm.Arg(args, 1), vm.Arg(args, 2)
 	}
-	return execRead(v, data, spec, args)
-}
 
-func execRead(v *vm.VM, data []byte, spec numericSpec, args []vm.Value) (vm.Value, error) {
-	// Resolve width and offset, then decode bytes according to spec.kind and endianness.
+	// Check the width.
 	width := spec.width
 	if width == 0 {
-		w, err := byteLengthArg(v, vm.Arg(args, 1))
-		if err != nil {
+		if width, err = widthArg(v, widthV); err != nil {
 			return vm.UndefVal(), err
 		}
-		width = w
 	}
-	off, err := offsetArg(v, vm.Arg(args, 0), len(data), width)
+
+	// A BigInt write checks its value before the offset.
+	isBig := spec.kind == numBigU || spec.kind == numBigI
+	var bigBits uint64
+	if spec.write && isBig {
+		if bigBits, err = bigValue(v, value, spec.kind == numBigI); err != nil {
+			return vm.UndefVal(), err
+		}
+	}
+
+	// Check the offset, then read.
+	offset, err := offsetArg(v, offV, b.Len, width)
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	seg := data[off : off+width]
-
-	switch spec.kind {
-	case numF:
-		if width == 4 {
-			var bits uint32
-			if spec.little {
-				bits = binary.LittleEndian.Uint32(seg)
-			} else {
-				bits = binary.BigEndian.Uint32(seg)
-			}
-			return vm.NumVal(float64(math.Float32frombits(bits))), nil
-		}
-		var bits uint64
-		if spec.little {
-			bits = binary.LittleEndian.Uint64(seg)
-		} else {
-			bits = binary.BigEndian.Uint64(seg)
-		}
-		return vm.NumVal(math.Float64frombits(bits)), nil
-	case numBigU, numBigI:
-		var bits uint64
-		if spec.little {
-			bits = binary.LittleEndian.Uint64(seg)
-		} else {
-			bits = binary.BigEndian.Uint64(seg)
-		}
-		if spec.kind == numBigI {
-			return bigint.BigSmall(v, int64(bits)), nil
-		}
-		return bigint.BigVal(v, new(big.Int).SetUint64(bits)), nil
-	default:
-		u := readUintN(seg, spec.little)
-		if spec.kind == numI {
-			shift := uint(64 - width*8)
-			return vm.NumVal(float64(int64(u<<shift) >> shift)), nil
-		}
-		return vm.NumVal(float64(u)), nil
-	}
-}
-
-func execWrite(v *vm.VM, data []byte, spec numericSpec, args []vm.Value) (vm.Value, error) {
-	// Validate value, width, and offset, write bytes, and return offset + width.
-	width := spec.width
-	offIdx := 1
-	if width == 0 {
-		w, err := byteLengthArg(v, vm.Arg(args, 2))
-		if err != nil {
-			return vm.UndefVal(), err
-		}
-		width = w
+	data := b.Data(v)
+	if !spec.write {
+		return readNumeric(v, data, offset, width, spec), nil
 	}
 
+	// Write the value's bytes little endian, then in the accessor's order.
 	var raw uint64
-	var fval float64
-	switch spec.kind {
-	case numBigI, numBigU:
-		u, err := bigWriteValue(v, vm.Arg(args, 0), spec.kind == numBigI)
-		if err != nil {
-			return vm.UndefVal(), err
-		}
-		raw = u
-	case numF:
-		val := vm.Arg(args, 0)
-		if val.Kind != vm.KindNum {
-			return vm.UndefVal(), nodeError(v, "TypeError", fmt.Sprintf("The \"value\" argument must be of type number. Received %s", received(v, val)), "ERR_INVALID_ARG_TYPE")
-		}
-		fval = val.Num
+	switch {
+	case isBig:
+		raw = bigBits
+	case value.Kind == vm.KindBig:
+		return vm.UndefVal(), v.ThrowTypeError("Conversion from 'BigInt' to 'number' is not allowed.")
 	default:
-		u, err := intWriteValue(v, vm.Arg(args, 0), width, spec.kind == numI)
+		x, err := v.ToNumber(value)
 		if err != nil {
 			return vm.UndefVal(), err
 		}
-		raw = u
+		if raw, err = numericBits(v, x, width, spec.kind); err != nil {
+			return vm.UndefVal(), err
+		}
 	}
-
-	off, err := offsetArg(v, vm.Arg(args, offIdx), len(data), width)
-	if err != nil {
-		return vm.UndefVal(), err
+	for i := range width {
+		shift := i
+		if !spec.little {
+			shift = width - 1 - i
+		}
+		if at := offset + i; at < len(data) {
+			data[at] = byte(raw >> (8 * shift))
+		}
 	}
-	seg := data[off : off+width]
+	return vm.NumVal(float64(offset + width)), nil
+}
 
+// numericBits is the little-endian bits of number x written by a number
+// accessor of width bytes. An integer outside the range, NaN included,
+// throws; a fraction inside it is truncated.
+func numericBits(v *vm.VM, x float64, width int, kind numKind) (uint64, error) {
+	// A float is its IEEE bits.
+	switch {
+	case kind == numF && width == 4:
+		return uint64(math.Float32bits(float32(x))), nil
+	case kind == numF:
+		return math.Float64bits(x), nil
+	}
+	bits := width * 8
+	lo, hi := 0.0, math.Pow(2, float64(bits))-1
+	if kind == numI {
+		lo, hi = -math.Pow(2, float64(bits-1)), math.Pow(2, float64(bits-1))-1
+	}
+	if !(x >= lo && x <= hi) {
+		rng := fmt.Sprintf(">= %s and <= %s", vm.NumToString(lo), vm.NumToString(hi))
+		switch {
+		case width > 4 && kind == numU:
+			rng = fmt.Sprintf(">= 0 and < 2 ** %d", bits)
+		case width > 4:
+			rng = fmt.Sprintf(">= -(2 ** %d) and < 2 ** %d", bits-1, bits-1)
+		}
+		msg := fmt.Sprintf("The value of \"value\" is out of range. It must be %s. Received %s", rng, vm.NumToString(x))
+		return 0, nodeError(v, "RangeError", msg, "ERR_OUT_OF_RANGE")
+	}
+	return uint64(int64(math.Trunc(x))), nil
+}
+
+// readNumeric decodes width bytes of data at offset in spec's order.
+func readNumeric(v *vm.VM, data []byte, offset, width int, spec numericSpec) vm.Value {
+	// Gather the bytes little endian.
+	var u uint64
+	for i := range width {
+		at := offset + i
+		if !spec.little {
+			at = offset + width - 1 - i
+		}
+		if at < len(data) {
+			u |= uint64(data[at]) << (8 * i)
+		}
+	}
 	switch spec.kind {
 	case numF:
 		if width == 4 {
-			bits := math.Float32bits(float32(fval))
-			if spec.little {
-				binary.LittleEndian.PutUint32(seg, bits)
-			} else {
-				binary.BigEndian.PutUint32(seg, bits)
-			}
-		} else {
-			bits := math.Float64bits(fval)
-			if spec.little {
-				binary.LittleEndian.PutUint64(seg, bits)
-			} else {
-				binary.BigEndian.PutUint64(seg, bits)
-			}
+			return vm.NumVal(float64(math.Float32frombits(uint32(u))))
 		}
-	case numBigI, numBigU:
-		if spec.little {
-			binary.LittleEndian.PutUint64(seg, raw)
-		} else {
-			binary.BigEndian.PutUint64(seg, raw)
-		}
-	default:
-		writeUintN(seg, raw, spec.little)
+		return vm.NumVal(math.Float64frombits(u))
+	case numBigI:
+		return vm.BigVal(vm.BigSmall(int64(u)))
+	case numBigU:
+		return vm.BigVal(vm.BigUnsigned(u))
+	case numI:
+		shift := uint(64 - width*8)
+		return vm.NumVal(float64(int64(u<<shift) >> shift))
 	}
-	return vm.NumVal(float64(off + width)), nil
-}
-
-func readUintN(seg []byte, little bool) uint64 {
-	// Assemble a 1..6 byte unsigned integer in little- or big-endian order.
-	var u uint64
-	if little {
-		for i := len(seg) - 1; i >= 0; i-- {
-			u = (u << 8) | uint64(seg[i])
-		}
-		return u
-	}
-	for _, b := range seg {
-		u = (u << 8) | uint64(b)
-	}
-	return u
-}
-
-func writeUintN(seg []byte, val uint64, little bool) {
-	if little {
-		for i := range seg {
-			seg[i] = byte(val >> (8 * i))
-		}
-		return
-	}
-	for i := len(seg) - 1; i >= 0; i-- {
-		seg[i] = byte(val)
-		val >>= 8
-	}
+	return vm.NumVal(float64(u))
 }

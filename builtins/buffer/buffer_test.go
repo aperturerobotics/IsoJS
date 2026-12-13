@@ -133,7 +133,7 @@ func TestBufferNumericReadWrite(t *testing.T) {
 	if _, err := v.CallMethod(buf, "writeBigInt64LE", bigVal, vm.NumVal(8)); err != nil {
 		t.Fatalf("writeBigInt64LE failed: %v", err)
 	}
-	if got, err := v.CallMethod(buf, "readBigInt64LE", vm.NumVal(8)); err != nil || bigint.BigText(v, got.Obj) != "-9007199254740993" {
+	if got, err := v.CallMethod(buf, "readBigInt64LE", vm.NumVal(8)); err != nil || v.BigOf(got).Int().Text(10) != "-9007199254740993" {
 		t.Fatalf("readBigInt64LE = %v, %v", got, err)
 	}
 
@@ -212,14 +212,10 @@ func TestBufferAllEncodingsAndConstructors(t *testing.T) {
 		t.Fatalf("expected Buffer.from(number) to fail")
 	}
 
-	// Deprecated Buffer(size), allocUnsafe, allocUnsafeSlow, concat with totalLength.
-	called, err := v.Invoke(ctor, vm.UndefVal(), []vm.Value{vm.NumVal(3)})
-	if err != nil {
-		t.Fatalf("Buffer(3) failed: %v", err)
-	}
-	if bl, err := v.CallMethod(ctor, "byteLength", called); err != nil || bl.Num != 3 {
-		t.Fatalf("Buffer(3) byteLength = %v, %v", bl, err)
-	}
+	// Buffer(size) is refused as psychoscript refuses it; allocUnsafe,
+	// allocUnsafeSlow and concat with totalLength.
+	_, err = v.Invoke(ctor, vm.UndefVal(), []vm.Value{vm.NumVal(3)})
+	wantErr(t, err, "Received a number")
 	unsafeBuf, err := v.CallMethod(ctor, "allocUnsafe", vm.NumVal(5))
 	if err != nil {
 		t.Fatalf("allocUnsafe failed: %v", err)
@@ -373,21 +369,21 @@ func TestBufferAllNumericReadWrite(t *testing.T) {
 	if _, err := v.CallMethod(buf, "writeBigInt64BE", negBig, vm.NumVal(0)); err != nil {
 		t.Fatalf("writeBigInt64BE failed: %v", err)
 	}
-	if got, err := v.CallMethod(buf, "readBigInt64BE", vm.NumVal(0)); err != nil || bigint.BigText(v, got.Obj) != "-123456789012345" {
+	if got, err := v.CallMethod(buf, "readBigInt64BE", vm.NumVal(0)); err != nil || v.BigOf(got).Int().Text(10) != "-123456789012345" {
 		t.Fatalf("readBigInt64BE = %v, %v", got, err)
 	}
 	posBig := bigint.BigSmall(v, 987654321098765)
 	if _, err := v.CallMethod(buf, "writeBigUInt64LE", posBig, vm.NumVal(8)); err != nil {
 		t.Fatalf("writeBigUInt64LE failed: %v", err)
 	}
-	if got, err := v.CallMethod(buf, "readBigUInt64LE", vm.NumVal(8)); err != nil || bigint.BigText(v, got.Obj) != "987654321098765" {
+	if got, err := v.CallMethod(buf, "readBigUInt64LE", vm.NumVal(8)); err != nil || v.BigOf(got).Int().Text(10) != "987654321098765" {
 		t.Fatalf("readBigUInt64LE = %v, %v", got, err)
 	}
 	if _, err := v.CallMethod(buf, "writeBigUInt64BE", posBig, vm.NumVal(16)); err != nil {
 		t.Fatalf("writeBigUInt64BE failed: %v", err)
 	}
 
-	if got, err := v.CallMethod(buf, "readBigUInt64BE", vm.NumVal(16)); err != nil || bigint.BigText(v, got.Obj) != "987654321098765" {
+	if got, err := v.CallMethod(buf, "readBigUInt64BE", vm.NumVal(16)); err != nil || v.BigOf(got).Int().Text(10) != "987654321098765" {
 		t.Fatalf("readBigUInt64BE = %v, %v", got, err)
 	}
 	if _, err := v.CallMethod(buf, "writeBigUInt64LE", negBig, vm.NumVal(0)); err == nil {
@@ -473,7 +469,6 @@ func TestBufferFromEncodings(t *testing.T) {
 	}{
 		{"héllo", "utf8", "68c3a96c6c6f"},
 		{"héllo", "utf-8", "68c3a96c6c6f"},
-		{"héllo", "", "68c3a96c6c6f"},
 		{"DEADbeef", "hex", "deadbeef"},
 		{"abc", "hex", "ab"},
 		{"12zz34", "hex", "12"},
@@ -524,7 +519,7 @@ func TestBufferToStringDecodings(t *testing.T) {
 		start, end vm.Value
 		want       string
 	}{
-		{vm.NumVal(-2), vm.UndefVal(), "4200"},
+		{vm.NumVal(-2), vm.UndefVal(), "41e9ff4200"},
 		{vm.NumVal(math.Inf(-1)), vm.NumVal(1), "41"},
 		{vm.NumVal(3), vm.NumVal(math.Inf(1)), "4200"},
 		{vm.NumVal(-100), vm.NumVal(100), "41e9ff4200"},
@@ -566,18 +561,25 @@ func TestBufferFromArraysAndViews(t *testing.T) {
 	}
 	_, err = v.CallMethod(ctor, "from", arrayLike(v, vm.NumVal(1), throwingObj(v)))
 	wantErr(t, err, "boom")
-	for _, bad := range []vm.Value{vm.NumVal(-1), vm.NumVal(math.NaN()), v.StrVal("2"), vm.UndefVal()} {
+	// A negative or NaN length is 0; a length that is not a number refuses
+	// the object.
+	for _, n := range []vm.Value{vm.NumVal(-1), vm.NumVal(math.NaN())} {
+		if got := hexOf(t, v, mustCall(t, v, ctor, "from", arrayLike(v, n))); got != "" {
+			t.Fatalf("Buffer.from(length %v) = %s", n, got)
+		}
+	}
+	for _, bad := range []vm.Value{v.StrVal("2"), vm.UndefVal()} {
 		_, err = v.CallMethod(ctor, "from", arrayLike(v, bad))
-		wantErr(t, err, "Received an instance of Object")
+		wantErr(t, err, "Received a data object")
 	}
 
-	// A throwing length getter propagates.
+	// A throwing length getter reads as no length.
 	getterObj := v.Plain(v.Realm.ObjectProto)
 	v.DefineGetter(getterObj, v.Names.Length, v.NativeFunction("length", 0, func(v *vm.VM, _ vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
 		return vm.UndefVal(), v.ThrowTypeError("no length")
 	}, vm.UndefVal()))
 	_, err = v.CallMethod(ctor, "from", vm.ObjVal(getterObj))
-	wantErr(t, err, "no length")
+	wantErr(t, err, "Received a data object")
 
 	// Copying a Buffer or Uint8Array yields independent storage.
 	src := bufFrom(t, v, "abc", "utf8")
@@ -602,27 +604,30 @@ func TestBufferFromArraysAndViews(t *testing.T) {
 func TestBufferFromRejectsUnsupportedValues(t *testing.T) {
 	v := setupVM()
 	ctor := v.GetGlobal("Buffer")
-	prefix := "The first argument must be of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object. Received "
+	prefix := "The first argument must be of type string or an instance of Buffer, Uint8Array, or Array or an Array-like Object. Received "
 	for _, tc := range []struct {
 		in   vm.Value
 		want string
 	}{
 		{vm.UndefVal(), "undefined"},
 		{vm.NullVal(), "null"},
-		{vm.BoolVal(true), "type boolean (true)"},
-		{vm.BoolVal(false), "type boolean (false)"},
-		{vm.NumVal(1.5), "type number (1.5)"},
-		{bigint.BigSmall(v, -7), "type bigint (-7n)"},
-		{vm.SymValue(1), "undefined"},
+		{vm.BoolVal(true), "a boolean"},
+		{vm.NumVal(1.5), "a number"},
+		{bigint.BigSmall(v, -7), "a bigint"},
 	} {
 		_, err := v.CallMethod(ctor, "from", tc.in)
 		wantErr(t, err, prefix+tc.want)
 	}
 
-	// Strings are summarized in messages from other validators.
-	_, err := v.CallMethod(ctor, "concat", v.NewArray([]vm.Value{v.StrVal("short")}))
-	wantErr(t, err, "Received type string ('short')")
-	_, err = v.CallMethod(ctor, "concat", v.NewArray([]vm.Value{v.StrVal(strings.Repeat("x", 40))}))
+	// Strings are summarized in the messages of the range validators.
+	buf := bufFrom(t, v, "ab", "utf8")
+	_, err := v.CallMethod(buf, "write", v.StrVal("x"), v.StrVal("short"))
+	wantErr(t, err, "Unknown encoding: short")
+	_, err = v.CallMethod(buf, "fill", vm.NumVal(1), vm.NumVal(0), vm.BoolVal(true))
+	wantErr(t, err, "The \"end\" argument must be of type number. Received type boolean (true)")
+	_, err = v.CallMethod(buf, "copy", buf, arrayLike(v, vm.NumVal(0)))
+	wantErr(t, err, "The \"targetStart\" argument must be of type number. Received an instance of Object")
+	_, err = v.CallMethod(buf, "readUInt8", v.StrVal(strings.Repeat("x", 40)))
 	wantErr(t, err, "Received type string ('"+strings.Repeat("x", 25)+"...')")
 
 	_, err = v.CallMethod(ctor, "from", v.StrVal("abc"), v.StrVal("utf32"))
@@ -638,35 +643,25 @@ func TestBufferCallAndSizeValidation(t *testing.T) {
 		return v.Invoke(ctor, vm.UndefVal(), args)
 	}
 
-	if b, err := call(vm.NumVal(2.9)); err != nil || hexOf(t, v, b) != "0000" {
-		t.Fatalf("Buffer(2.9) = %v, %v", b, err)
-	}
+	_, err := call(vm.NumVal(2.9))
+	wantErr(t, err, "Received a number")
 	if b, err := call(v.StrVal("6869"), v.StrVal("hex")); err != nil || hexOf(t, v, b) != "6869" {
 		t.Fatalf("Buffer('6869', 'hex') = %v, %v", b, err)
 	}
-	_, err := call(vm.BoolVal(true))
-	wantErr(t, err, "Received type boolean (true)")
+	_, err = call(vm.BoolVal(true))
+	wantErr(t, err, "Received a boolean")
 
-	tooBig := float64(vm.MaxArrayLen) + 1
-	for _, method := range []string{"", "alloc", "allocUnsafe", "allocUnsafeSlow"} {
-		run := func(arg vm.Value) error {
-			if method == "" {
-				_, err := call(arg)
-				return err
-			}
-			_, err := v.CallMethod(ctor, method, arg)
-			return err
+	// A size is any value whose number is an integer within the array
+	// limit; it is shown as its string when refused.
+	tooBig := float64(vm.MaxArrayItems) + 1
+	for _, method := range []string{"alloc", "allocUnsafe", "allocUnsafeSlow"} {
+		for _, n := range []float64{-1, 3.5, math.NaN(), tooBig} {
+			_, err := v.CallMethod(ctor, method, vm.NumVal(n))
+			wantErr(t, err, "The argument 'size' is invalid. Received "+vm.NumToString(n))
 		}
-		for _, n := range []float64{-1, math.NaN(), tooBig} {
-			wantErr(t, run(vm.NumVal(n)), "The value of \"size\" is out of range.")
+		if b := mustCall(t, v, ctor, method, v.StrVal("4")); hexOf(t, v, b) != "00000000" {
+			t.Fatalf("%s('4') = %s", method, hexOf(t, v, b))
 		}
-		if method != "" {
-			wantErr(t, run(v.StrVal("4")), "The \"size\" argument must be of type number. Received type string ('4')")
-		}
-	}
-
-	if b := mustCall(t, v, ctor, "allocUnsafe", vm.NumVal(3.5)); hexOf(t, v, b) != "000000" {
-		t.Fatalf("allocUnsafe(3.5) = %s", hexOf(t, v, b))
 	}
 }
 
@@ -724,8 +719,10 @@ func TestBufferStaticHelpers(t *testing.T) {
 	if got := hexOf(t, v, mustCall(t, v, ctor, "of", v.StrVal("1"), vm.NumVal(256), vm.BoolVal(true))); got != "010001" {
 		t.Fatalf("Buffer.of = %s", got)
 	}
-	_, err := v.CallMethod(ctor, "of", throwingObj(v))
-	wantErr(t, err, "boom")
+	// An object is read as its number without calling its methods.
+	if got := hexOf(t, v, mustCall(t, v, ctor, "of", throwingObj(v))); got != "00" {
+		t.Fatalf("Buffer.of(object) = %s", got)
+	}
 
 	// byteLength accepts Buffers and strings, rejecting other values.
 	if n := mustCall(t, v, ctor, "byteLength", ab); n.Num != 2 {
@@ -734,12 +731,21 @@ func TestBufferStaticHelpers(t *testing.T) {
 	if n := mustCall(t, v, ctor, "byteLength", v.StrVal("€")); n.Num != 3 {
 		t.Fatalf("byteLength('€') = %v", n.Num)
 	}
-	_, err = v.CallMethod(ctor, "byteLength", v.StrVal("x"), v.StrVal("bad"))
-	wantErr(t, err, "Unknown encoding: bad")
-	_, err = v.CallMethod(ctor, "byteLength", vm.NumVal(3))
-	wantErr(t, err, "The \"string\" argument must be of type string or an instance of Buffer or ArrayBuffer. Received type number (3)")
-	_, err = v.CallMethod(ctor, "byteLength", arrayLike(v, vm.NumVal(0)))
-	wantErr(t, err, "Received an instance of Object")
+
+	// An unknown encoding counts as UTF-8, and any other value is measured
+	// as its string.
+	for _, tc := range []struct {
+		args []vm.Value
+		want float64
+	}{
+		{[]vm.Value{v.StrVal("€"), v.StrVal("bad")}, 3},
+		{[]vm.Value{vm.NumVal(345)}, 3},
+		{[]vm.Value{arrayLike(v, vm.NumVal(0))}, 15},
+	} {
+		if n := mustCall(t, v, ctor, "byteLength", tc.args...); n.Num != tc.want {
+			t.Fatalf("byteLength(%v) = %v, want %v", tc.args, n.Num, tc.want)
+		}
+	}
 
 	// isBuffer distinguishes Buffers from plain Uint8Arrays and primitives.
 	for _, tc := range []struct {
@@ -800,14 +806,13 @@ func TestBufferConcat(t *testing.T) {
 		total vm.Value
 		want  string
 	}{
-		{v.StrVal("ab"), vm.UndefVal(), "The \"list\" argument must be an instance of Array. Received type string ('ab')"},
-		{arrayLike(v, vm.NumVal(0)), vm.UndefVal(), "The \"list\" argument must be an instance of Array. Received an instance of Object"},
-		{v.NewArray([]vm.Value{a, vm.NumVal(1)}), vm.UndefVal(), "The \"list[1]\" argument must be an instance of Buffer or Uint8Array. Received type number (1)"},
-		{v.NewArray([]vm.Value{arrayLike(v, vm.NumVal(0))}), vm.UndefVal(), "The \"list[0]\" argument must be an instance of Buffer or Uint8Array. Received an instance of Object"},
-		{v.NewArray([]vm.Value{a}), v.StrVal("2"), "The \"totalLength\" argument must be of type number."},
-		{v.NewArray([]vm.Value{a}), vm.NumVal(1.5), "The value of \"totalLength\" is out of range. It must be an integer. Received 1.5"},
-		{v.NewArray([]vm.Value{a}), vm.NumVal(-1), "The value of \"totalLength\" is out of range. It must be >= 0"},
-		{v.NewArray([]vm.Value{a}), vm.NumVal(math.Inf(1)), "It must be an integer. Received Infinity"},
+		{v.StrVal("ab"), vm.UndefVal(), "Buffer.concat expects an array of Buffers, received a string."},
+		{arrayLike(v, vm.NumVal(0)), vm.UndefVal(), "Buffer.concat expects an array of Buffers, received a data object."},
+		{v.NewArray([]vm.Value{a, vm.NumVal(1)}), vm.UndefVal(), "Buffer.concat expects an array of Buffers, received a number in it."},
+		{v.NewArray([]vm.Value{arrayLike(v, vm.NumVal(0))}), vm.UndefVal(), "Buffer.concat expects an array of Buffers, received a data object in it."},
+		{v.NewArray([]vm.Value{a}), vm.NumVal(1.5), "The argument 'size' is invalid. Received 1.5"},
+		{v.NewArray([]vm.Value{a}), vm.NumVal(-1), "The argument 'size' is invalid. Received -1"},
+		{v.NewArray([]vm.Value{a}), vm.NumVal(math.Inf(1)), "The argument 'size' is invalid. Received Infinity"},
 	} {
 		_, err := v.CallMethod(ctor, "concat", tc.list, tc.total)
 		wantErr(t, err, tc.want)
@@ -840,8 +845,8 @@ func TestBufferCopyBytesFrom(t *testing.T) {
 		view, off, length vm.Value
 		want              string
 	}{
-		{vm.NumVal(1), vm.UndefVal(), vm.UndefVal(), "The \"view\" argument must be an instance of TypedArray. Received type number (1)"},
-		{arrayLike(v, vm.NumVal(0)), vm.UndefVal(), vm.UndefVal(), "The \"view\" argument must be an instance of TypedArray. Received an instance of Object"},
+		{vm.NumVal(1), vm.UndefVal(), vm.UndefVal(), "The \"view\" argument must be an instance of TypedArray. Received a number"},
+		{arrayLike(v, vm.NumVal(0)), vm.UndefVal(), vm.UndefVal(), "The \"view\" argument must be an instance of TypedArray. Received a data object"},
 		{src, v.StrVal("1"), vm.UndefVal(), "The \"offset\" argument must be of type number."},
 		{src, vm.NumVal(0.5), vm.UndefVal(), "The value of \"offset\" is out of range. It must be an integer."},
 		{src, vm.NumVal(-1), vm.UndefVal(), "The value of \"offset\" is out of range. It must be >= 0"},
@@ -878,10 +883,10 @@ func TestBufferCompareAndEquals(t *testing.T) {
 		a, b vm.Value
 		want string
 	}{
-		{vm.NullVal(), abc, "The \"buf1\" argument must be an instance of Buffer or Uint8Array. Received null"},
-		{arrayLike(v, vm.NumVal(0)), abc, "The \"buf1\" argument must be an instance of Buffer or Uint8Array. Received an instance of Object"},
-		{abc, vm.BoolVal(false), "The \"buf2\" argument must be an instance of Buffer or Uint8Array. Received type boolean (false)"},
-		{abc, arrayLike(v, vm.NumVal(0)), "The \"buf2\" argument must be an instance of Buffer or Uint8Array. Received an instance of Object"},
+		{vm.NullVal(), abc, "Buffer.compare expects two Buffers or Uint8Arrays."},
+		{arrayLike(v, vm.NumVal(0)), abc, "Buffer.compare expects two Buffers or Uint8Arrays."},
+		{abc, vm.BoolVal(false), "Buffer.compare expects two Buffers or Uint8Arrays."},
+		{abc, arrayLike(v, vm.NumVal(0)), "Buffer.compare expects two Buffers or Uint8Arrays."},
 	} {
 		_, err := v.CallMethod(ctor, "compare", tc.a, tc.b)
 		wantErr(t, err, tc.want)
@@ -894,7 +899,6 @@ func TestBufferCompareAndEquals(t *testing.T) {
 		want float64
 	}{
 		{[]vm.Value{target, vm.NumVal(2), vm.NumVal(5)}, 0},
-		{[]vm.Value{target, vm.NumVal(-5), vm.NumVal(-2)}, 0},
 		{[]vm.Value{target}, -1},
 		{[]vm.Value{target, vm.NumVal(5), vm.NumVal(2)}, 1},
 		{[]vm.Value{target, vm.NumVal(2), vm.NumVal(5), vm.NumVal(2), vm.NumVal(0)}, -1},
@@ -905,14 +909,18 @@ func TestBufferCompareAndEquals(t *testing.T) {
 		}
 	}
 	_, err := v.CallMethod(abc, "compare", v.StrVal("abc"))
-	wantErr(t, err, "The \"target\" argument must be an instance of Buffer or Uint8Array. Received type string ('abc')")
+	wantErr(t, err, "The \"target\" argument must be an instance of Buffer or Uint8Array. Received a string")
 	_, err = v.CallMethod(abc, "compare", arrayLike(v, vm.NumVal(0)))
-	wantErr(t, err, "Received an instance of Object")
+	wantErr(t, err, "Received a data object")
+	_, err = v.CallMethod(abc, "compare", target, vm.NumVal(-5))
+	wantErr(t, err, "The value of \"targetStart\" is out of range. It must be >= 0 and <= 7. Received -5")
+
+	// A window argument is never converted, so an object is refused.
 	for i := 1; i <= 4; i++ {
 		args := []vm.Value{target, vm.UndefVal(), vm.UndefVal(), vm.UndefVal(), vm.UndefVal()}
 		args[i] = throwingObj(v)
 		_, err := v.CallMethod(abc, "compare", args...)
-		wantErr(t, err, "boom")
+		wantErr(t, err, "argument must be of type number. Received an instance of Object")
 	}
 
 	// equals accepts Uint8Arrays and rejects everything else.
@@ -925,7 +933,7 @@ func TestBufferCompareAndEquals(t *testing.T) {
 	_, err = v.CallMethod(abc, "equals", vm.UndefVal())
 	wantErr(t, err, "The \"otherBuffer\" argument must be an instance of Buffer or Uint8Array. Received undefined")
 	_, err = v.CallMethod(abc, "equals", arrayLike(v, vm.NumVal(0)))
-	wantErr(t, err, "Received an instance of Object")
+	wantErr(t, err, "Received a data object")
 }
 
 func TestBufferSliceAndToJSON(t *testing.T) {
@@ -979,7 +987,7 @@ func TestBufferMethodsRejectForeignReceiver(t *testing.T) {
 	} {
 		for _, recv := range []vm.Value{vm.NumVal(1), arrayLike(v, vm.NumVal(0))} {
 			_, err := v.Invoke(protoFn(t, v, name), recv, []vm.Value{vm.NumVal(0)})
-			wantErr(t, err, "Buffer.prototype."+name+" requires that 'this' be a Buffer.")
+			wantErr(t, err, "Buffer.prototype."+name+" called on incompatible receiver")
 		}
 	}
 
@@ -1035,8 +1043,8 @@ func TestBufferIndexOf(t *testing.T) {
 		args []vm.Value
 		want string
 	}{
-		{[]vm.Value{vm.BoolVal(true)}, "The \"value\" argument must be of type number or an instance of Buffer or Uint8Array. Received type boolean (true)"},
-		{[]vm.Value{arrayLike(v, vm.NumVal(0))}, "Received an instance of Object"},
+		{[]vm.Value{vm.BoolVal(true)}, "The \"value\" argument must be one of type number or string or an instance of Buffer or Uint8Array. Received a boolean"},
+		{[]vm.Value{arrayLike(v, vm.NumVal(0))}, "Received a data object"},
 		{[]vm.Value{v.StrVal("a"), vm.NumVal(0), v.StrVal("klingon")}, "Unknown encoding: klingon"},
 		{[]vm.Value{v.StrVal("a"), throwingObj(v)}, "boom"},
 	} {
@@ -1066,7 +1074,7 @@ func TestBufferLastIndexOfAndIncludes(t *testing.T) {
 		{"not found", []vm.Value{v.StrVal("zz")}, -1},
 		{"empty needle", []vm.Value{v.StrVal("")}, 6},
 		{"empty needle with offset", []vm.Value{v.StrVal(""), vm.NumVal(2)}, 2},
-		{"empty needle before start", []vm.Value{v.StrVal(""), vm.NumVal(-100)}, 0},
+		{"empty needle before start", []vm.Value{v.StrVal(""), vm.NumVal(-100)}, -1},
 		{"object offset coerces to NaN", []vm.Value{vm.NumVal('a'), arrayLike(v, vm.NumVal(0))}, 3},
 	} {
 		if got := mustCall(t, v, buf, "lastIndexOf", tc.args...); got.Num != tc.want {
@@ -1104,14 +1112,14 @@ func TestBufferWrite(t *testing.T) {
 		{"default", 4, []vm.Value{v.StrVal("ab")}, 2, "61620000"},
 		{"offset", 4, []vm.Value{v.StrVal("ab"), vm.NumVal(1)}, 2, "00616200"},
 		{"offset and length", 4, []vm.Value{v.StrVal("abc"), vm.NumVal(1), vm.NumVal(2)}, 2, "00616200"},
-		{"length beyond space", 4, []vm.Value{v.StrVal("abcdef"), vm.NumVal(2), vm.NumVal(10)}, 2, "00006162"},
+		{"length beyond space", 4, []vm.Value{v.StrVal("abcdef"), vm.NumVal(2), vm.NumVal(4)}, 2, "00006162"},
 		{"offset at end", 2, []vm.Value{v.StrVal("a"), vm.NumVal(2)}, 0, "0000"},
 		{"encoding as offset", 3, []vm.Value{v.StrVal("0a0b"), v.StrVal("hex")}, 2, "0a0b00"},
 		{"encoding as length", 3, []vm.Value{v.StrVal("0a0b"), vm.NumVal(1), v.StrVal("hex")}, 2, "000a0b"},
 		{"explicit encoding", 4, []vm.Value{v.StrVal("/w=="), vm.NumVal(0), vm.NumVal(4), v.StrVal("base64")}, 1, "ff000000"},
 		{"utf8 never splits a code point", 3, []vm.Value{v.StrVal("a€")}, 1, "610000"},
 		{"utf8 truncation with full rune", 5, []vm.Value{v.StrVal("€€"), vm.NumVal(1)}, 3, "00e282ac00"},
-		{"utf16le drops a half unit", 3, []vm.Value{v.StrVal("ab"), v.StrVal("utf16le")}, 2, "610000"},
+		{"utf16le cuts at the byte", 3, []vm.Value{v.StrVal("ab"), v.StrVal("utf16le")}, 3, "610062"},
 		{"latin1 truncates", 2, []vm.Value{v.StrVal("abc"), v.StrVal("latin1")}, 2, "6162"},
 		{"empty buffer", 0, []vm.Value{v.StrVal("a")}, 0, ""},
 	} {
@@ -1127,11 +1135,12 @@ func TestBufferWrite(t *testing.T) {
 		args []vm.Value
 		want string
 	}{
-		{[]vm.Value{vm.NumVal(1)}, "The \"string\" argument must be of type string. Received type number (1)"},
-		{[]vm.Value{buf}, "The \"string\" argument must be of type string. Received an instance of Object"},
+		{[]vm.Value{vm.NumVal(1)}, "The \"string\" argument must be of type string. Received a number"},
+		{[]vm.Value{buf}, "The \"string\" argument must be of type string. Received a Uint8Array"},
+		{[]vm.Value{v.StrVal("a"), vm.NumVal(0), vm.NumVal(5)}, "The value of \"length\" is out of range. It must be >= 0 and <= 4. Received 5"},
 		{[]vm.Value{v.StrVal("a"), vm.NumVal(0), vm.NumVal(1), v.StrVal("wat")}, "Unknown encoding: wat"},
 		{[]vm.Value{v.StrVal("a"), vm.BoolVal(true)}, "The \"offset\" argument must be of type number. Received type boolean (true)"},
-		{[]vm.Value{v.StrVal("a"), vm.NumVal(1.5)}, "The value of \"offset\" is out of range. It must be an integer. Received 1.5"},
+		{[]vm.Value{v.StrVal("a"), vm.NumVal(1.5)}, "The value of \"offset\" is out of range. It must be >= 0 and <= 4. Received 1.5"},
 		{[]vm.Value{v.StrVal("a"), vm.NumVal(-1)}, "The value of \"offset\" is out of range. It must be >= 0"},
 		{[]vm.Value{v.StrVal("a"), vm.NumVal(5)}, "The value of \"offset\" is out of range. It must be >= 0 and <= 4. Received 5"},
 		{[]vm.Value{v.StrVal("a"), vm.NumVal(0), vm.NullVal()}, "The \"length\" argument must be of type number. Received null"},
@@ -1152,7 +1161,7 @@ func TestBufferFill(t *testing.T) {
 	}{
 		{"whole", []vm.Value{vm.NumVal(1)}, "0101010101"},
 		{"range", []vm.Value{vm.NumVal(1), vm.NumVal(1), vm.NumVal(3)}, "0001010000"},
-		{"negative range", []vm.Value{vm.NumVal(1), vm.NumVal(-2)}, "0000000101"},
+		{"offset only", []vm.Value{vm.NumVal(1), vm.NumVal(3)}, "0000000101"},
 		{"empty range", []vm.Value{vm.NumVal(1), vm.NumVal(3), vm.NumVal(1)}, "0000000000"},
 		{"encoding as offset", []vm.Value{v.StrVal("ab"), v.StrVal("hex")}, "ababababab"},
 		{"encoding as end", []vm.Value{v.StrVal("abcd"), vm.NumVal(2), v.StrVal("hex")}, "0000abcdab"},
@@ -1172,9 +1181,10 @@ func TestBufferFill(t *testing.T) {
 
 	buf := mustCall(t, v, ctor, "alloc", vm.NumVal(2))
 	for _, args := range [][]vm.Value{
-		{vm.NumVal(1), vm.NumVal(0), vm.NumVal(2), v.StrVal("zz")},
+		{v.StrVal("a"), vm.NumVal(0), vm.NumVal(2), v.StrVal("zz")},
 		{vm.NumVal(1), throwingObj(v)},
 		{vm.NumVal(1), vm.NumVal(0), throwingObj(v)},
+		{vm.NumVal(1), vm.NumVal(-2)},
 		{throwingObj(v)},
 	} {
 		if _, err := v.CallMethod(buf, "fill", args...); err == nil {
@@ -1195,7 +1205,7 @@ func TestBufferCopy(t *testing.T) {
 		{"whole", func(d vm.Value) []vm.Value { return []vm.Value{d} }, 4, "0102030400"},
 		{"target offset clipped", func(d vm.Value) []vm.Value { return []vm.Value{d, vm.NumVal(3)} }, 2, "0000000102"},
 		{"source window", func(d vm.Value) []vm.Value { return []vm.Value{d, vm.NumVal(0), vm.NumVal(1), vm.NumVal(3)} }, 2, "0203000000"},
-		{"negative source", func(d vm.Value) []vm.Value { return []vm.Value{d, vm.NumVal(0), vm.NumVal(-1)} }, 1, "0400000000"},
+		{"last source byte", func(d vm.Value) []vm.Value { return []vm.Value{d, vm.NumVal(0), vm.NumVal(3)} }, 1, "0400000000"},
 		{"empty source window", func(d vm.Value) []vm.Value { return []vm.Value{d, vm.NumVal(0), vm.NumVal(3), vm.NumVal(1)} }, 0, "0000000000"},
 		{"target start at end", func(d vm.Value) []vm.Value { return []vm.Value{d, vm.NumVal(5)} }, 0, "0000000000"},
 		{"uint8array target", nil, 4, "01020304"},
@@ -1231,14 +1241,16 @@ func TestBufferCopy(t *testing.T) {
 
 	src := bufFrom(t, v, "01", "hex")
 	_, err := v.CallMethod(src, "copy", vm.NumVal(0))
-	wantErr(t, err, "The \"target\" argument must be an instance of Buffer or Uint8Array. Received type number (0)")
+	wantErr(t, err, "The \"target\" argument must be an instance of Buffer or Uint8Array.")
 	_, err = v.CallMethod(src, "copy", arrayLike(v, vm.NumVal(1)))
-	wantErr(t, err, "Received an instance of Object")
+	wantErr(t, err, "Received a data object")
+	_, err = v.CallMethod(src, "copy", buf, vm.NumVal(0), vm.NumVal(-1))
+	wantErr(t, err, "The value of \"sourceStart\" is out of range. It must be >= 0 and <= 1. Received -1")
 	for i := 1; i <= 3; i++ {
 		args := []vm.Value{buf, vm.UndefVal(), vm.UndefVal(), vm.UndefVal()}
 		args[i] = throwingObj(v)
 		_, err := v.CallMethod(src, "copy", args...)
-		wantErr(t, err, "boom")
+		wantErr(t, err, "argument must be of type number. Received an instance of Object")
 	}
 }
 
@@ -1328,12 +1340,12 @@ func TestBufferNumericVariants(t *testing.T) {
 	// Lower-case BigInt aliases.
 	maxU := bigint.BigVal(v, new(big.Int).SetUint64(math.MaxUint64))
 	mustCall(t, v, buf, "writeBigUint64BE", maxU)
-	if got := mustCall(t, v, buf, "readBigUint64BE"); bigint.BigText(v, got.Obj) != "18446744073709551615" {
-		t.Fatalf("readBigUint64BE = %s", bigint.BigText(v, got.Obj))
+	if got := mustCall(t, v, buf, "readBigUint64BE"); v.BigOf(got).Int().Text(10) != "18446744073709551615" {
+		t.Fatalf("readBigUint64BE = %s", v.BigOf(got).Int().Text(10))
 	}
 	mustCall(t, v, buf, "writeBigUint64LE", bigint.BigSmall(v, 1))
-	if got := mustCall(t, v, buf, "readBigUint64LE"); bigint.BigText(v, got.Obj) != "1" {
-		t.Fatalf("readBigUint64LE = %s", bigint.BigText(v, got.Obj))
+	if got := mustCall(t, v, buf, "readBigUint64LE"); v.BigOf(got).Int().Text(10) != "1" {
+		t.Fatalf("readBigUint64LE = %s", v.BigOf(got).Int().Text(10))
 	}
 }
 
@@ -1361,21 +1373,20 @@ func TestBufferNumericErrors(t *testing.T) {
 		{"buffer too small", tiny, "readInt32LE", nil, "Attempt to access memory outside buffer bounds"},
 		{"write offset past end", buf, "writeUInt32LE", []vm.Value{vm.NumVal(1), vm.NumVal(6)}, "It must be >= 0 and <= 4. Received 6"},
 		// byteLengthArg
-		{"byteLength type", buf, "readIntBE", []vm.Value{vm.NumVal(0), v.StrVal("2")}, "The \"byteLength\" argument must be of type number. Received type string ('2')"},
-		{"byteLength missing", buf, "readIntBE", []vm.Value{vm.NumVal(0)}, "The \"byteLength\" argument must be of type number. Received undefined"},
+		{"byteLength type", buf, "readIntBE", []vm.Value{vm.NumVal(0), v.StrVal("2")}, "It must be >= 1 and <= 6. Received a string"},
+		{"byteLength missing", buf, "readIntBE", []vm.Value{vm.NumVal(0)}, "It must be >= 1 and <= 6. Received undefined"},
 		{"byteLength zero", buf, "readUIntLE", []vm.Value{vm.NumVal(0), vm.NumVal(0)}, "It must be >= 1 and <= 6. Received 0"},
 		{"byteLength fraction", buf, "readUIntLE", []vm.Value{vm.NumVal(0), vm.NumVal(1.5)}, "It must be >= 1 and <= 6. Received 1.5"},
 		{"write byteLength", buf, "writeIntLE", []vm.Value{vm.NumVal(1), vm.NumVal(0), vm.NumVal(7)}, "It must be >= 1 and <= 6. Received 7"},
-		// intWriteValue
-		{"int value type", buf, "writeInt8", []vm.Value{v.StrVal("1")}, "The \"value\" argument must be of type number. Received type string ('1')"},
-		{"int value NaN", buf, "writeInt8", []vm.Value{vm.NumVal(math.NaN())}, "The value of \"value\" is out of range. It must be an integer. Received NaN"},
-		{"int value fraction", buf, "writeUInt16BE", []vm.Value{vm.NumVal(1.25)}, "It must be an integer. Received 1.25"},
+		// number writes: NaN and values outside the range fail
+		{"int value NaN", buf, "writeInt8", []vm.Value{v.StrVal("x")}, "It must be >= -128 and <= 127. Received NaN"},
+		{"int value fraction below", buf, "writeUInt16BE", []vm.Value{vm.NumVal(-0.5)}, "It must be >= 0 and <= 65535. Received -0.5"},
 		{"int8 underflow", buf, "writeInt8", []vm.Value{vm.NumVal(-129)}, "It must be >= -128 and <= 127. Received -129"},
 		{"uint16 negative", buf, "writeUInt16LE", []vm.Value{vm.NumVal(-1)}, "It must be >= 0 and <= 65535. Received -1"},
-		{"int48 overflow", buf, "writeIntBE", []vm.Value{vm.NumVal(1 << 47), vm.NumVal(0), vm.NumVal(6)}, "It must be >= -140737488355328 and <= 140737488355327"},
+		{"int48 overflow", buf, "writeIntBE", []vm.Value{vm.NumVal(1 << 47), vm.NumVal(0), vm.NumVal(6)}, "It must be >= -(2 ** 47) and < 2 ** 47. Received 140737488355328"},
 		// float writes
-		{"float value type", buf, "writeFloatLE", []vm.Value{bigint.BigSmall(v, 1)}, "The \"value\" argument must be of type number. Received type bigint (1n)"},
-		// bigWriteValue
+		{"float value type", buf, "writeFloatLE", []vm.Value{bigint.BigSmall(v, 1)}, "Conversion from 'BigInt' to 'number' is not allowed."},
+		// BigInt writes
 		{"bigint type", buf, "writeBigInt64LE", []vm.Value{vm.NumVal(1)}, "The \"value\" argument must be of type bigint. Received type number (1)"},
 		{"bigint signed overflow", buf, "writeBigInt64BE", []vm.Value{pow63}, "It must be >= -(2n ** 63n) and < 2n ** 63n. Received 9_223_372_036_854_775_808n"},
 		{"bigint unsigned overflow", buf, "writeBigUInt64LE", []vm.Value{pow64}, "It must be >= 0n and < 2n ** 64n. Received 18_446_744_073_709_551_616n"},

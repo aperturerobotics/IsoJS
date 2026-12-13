@@ -529,7 +529,7 @@ func typedMap(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, erro
 		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.map callback is not a function")
 	}
 	thisArg := vm.Arg(args, 1)
-	out := NewTyped(m, make([]byte, b.ByteLen()), b.Elem)
+	out := NewLike(m, make([]byte, b.ByteLen()), b)
 	ob := BytesRef(m, out.Obj)
 	for i := 0; i < b.Len; i++ {
 		v, _ := b.Value(m, i)
@@ -565,7 +565,7 @@ func typedFilter(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, e
 			kept = append(kept, v)
 		}
 	}
-	out := NewTyped(m, make([]byte, len(kept)*b.Elem.Size()), b.Elem)
+	out := NewLike(m, make([]byte, len(kept)*b.Elem.Size()), b)
 	ob := BytesRef(m, out.Obj)
 	for i, v := range kept {
 		if err := ob.SetValue(m, i, v); err != nil {

@@ -545,10 +545,15 @@ func (b Bytes) View(start, n int, elem Elem) Bytes {
 	}
 }
 
-// ViewValue allocates a heap object for Bytes view b.
+// ViewValue allocates a heap object for Bytes view b. A Buffer view
+// inherits from Buffer.prototype once Buffer is installed.
 func ViewValue(m *vm.VM, b Bytes) vm.Value {
+	proto := m.Realm.BytesProtos[b.Elem.Code()]
+	if b.Buffer && m.Realm.BufferProto != vm.NoID {
+		proto = m.Realm.BufferProto
+	}
 	id := m.Alloc(vm.Obj{
-		Proto: m.Realm.BytesProtos[b.Elem.Code()],
+		Proto: proto,
 		Kind:  vm.ObjBytes,
 		Bytes: &vm.BytesView{
 			Store:  b.Store,
@@ -570,6 +575,15 @@ func NewTyped(m *vm.VM, data []byte, elem Elem) vm.Value {
 		Len:   len(data) / elem.Size(),
 		Elem:  elem,
 	})
+}
+
+// NewLike allocates new typed array storage holding data of src's kind: a
+// Buffer's copy is a Buffer, as psychoscript's slice, map and filter make it.
+func NewLike(m *vm.VM, data []byte, src Bytes) vm.Value {
+	if src.Elem == ElemU8 {
+		return NewBytes(m, data, src.Buffer)
+	}
+	return NewTyped(m, data, src.Elem)
 }
 
 // NewBytes allocates a new Uint8Array (or Node Buffer if buffer is true) holding data.
@@ -1052,7 +1066,7 @@ func typedSlice(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, er
 	src := b.Data(m)[start*size : end*size]
 	cp := make([]byte, len(src))
 	copy(cp, src)
-	return NewTyped(m, cp, b.Elem), nil
+	return NewLike(m, cp, b), nil
 }
 
 func typedFill(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {

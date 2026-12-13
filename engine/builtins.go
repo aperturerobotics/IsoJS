@@ -10,6 +10,7 @@ import (
 
 	"github.com/aperturerobotics/isojs/builtins/array"
 	"github.com/aperturerobotics/isojs/builtins/bigint"
+	"github.com/aperturerobotics/isojs/builtins/buffer"
 	"github.com/aperturerobotics/isojs/builtins/bytes"
 	"github.com/aperturerobotics/isojs/builtins/collections"
 	"github.com/aperturerobotics/isojs/builtins/date"
@@ -60,11 +61,12 @@ func InstallBuiltinsWithConfig(v *vm.Vm, cfg BuiltinsConfig) {
 	setGlobal("NaN", vm.NumValue(math.NaN()))
 	setGlobal("Infinity", vm.NumValue(math.Inf(1)))
 
-	// Standard VM-native built-in suites (URI, BigInt, Promise/Map/Set, TypedArrays/TextEncoder/TextDecoder, Iterator).
+	// Standard VM-native built-in suites (URI, BigInt, Promise/Map/Set, TypedArrays/TextEncoder/TextDecoder, Buffer, Iterator).
 	uri.Setup(v)
 	bigint.Setup(v)
 	collections.Setup(v)
 	bytes.Setup(v)
+	buffer.Setup(v)
 	iterator.Setup(v)
 	iterator.SetupHelpers(v)
 
