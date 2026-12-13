@@ -2166,30 +2166,26 @@ func (c *bytecodeCompiler) bindPattern(pat Pattern, isInit bool) *CompileError {
 		c.emit(Op{Code: OpIterCloseQuiet, A: iterSlot})
 		return nil
 	case *ObjectPattern:
+		// Keep the source on the stack: each property reads a copy, and the
+		// rest, or a Pop, consumes it.
 		c.emit(Op{Code: OpRequireCoercible})
-		objSlot := c.newLocal()
-		c.emit(Op{Code: OpSetLocal, A: objSlot})
-		var excluded []Atom
+		keep := hasRestProp(p.Props)
+		var keys []destructKeyRef
 		for _, prop := range p.Props {
 			if prop.Rest {
-				c.emit(Op{Code: OpGetLocal, A: objSlot})
-				c.emit(Op{Code: OpObjRest, A: uint32(len(excluded))})
+				c.pushKeys(keys)
+				c.emit(Op{Code: OpObjRest, A: uint32(len(keys))})
 				if err := c.bindPattern(prop.Value, isInit); err != nil {
 					return err
 				}
-				continue
+				return nil
 			}
-			c.emit(Op{Code: OpGetLocal, A: objSlot})
-			if prop.Computed {
-				if err := c.compileExpr(prop.Key); err != nil {
-					return err
-				}
-				c.emit(Op{Code: OpDestructElem})
-			} else {
-				a := c.atom(prop.KeyName)
-				excluded = append(excluded, a)
-				c.emit(Op{Code: OpDestructProp, A: uint32(a)})
+			c.emit(Op{Code: OpDup})
+			k, err := c.destructKey(prop.Key, prop.KeyName, prop.Computed, keep)
+			if err != nil {
+				return err
 			}
+			keys = append(keys, k)
 			if prop.Default != nil {
 				skip := c.emit(Op{Code: OpJumpIfNotUndef})
 				c.emit(Op{Code: OpPop})
@@ -2202,6 +2198,7 @@ func (c *bytecodeCompiler) bindPattern(pat Pattern, isInit bool) *CompileError {
 				return err
 			}
 		}
+		c.emit(Op{Code: OpPop})
 		return nil
 	}
 	return nil
@@ -2305,29 +2302,29 @@ func (c *bytecodeCompiler) assignTarget(target Expr) *CompileError {
 		c.emit(Op{Code: OpDup})
 		c.emit(Op{Code: OpSetLocal, A: valSlot})
 		c.emit(Op{Code: OpRequireCoercible})
-		objSlot := c.newLocal()
-		c.emit(Op{Code: OpSetLocal, A: objSlot})
-		var excluded uint32
+		keep := false
+		for _, prop := range t.Props {
+			keep = keep || prop.Kind == ObjPropSpread
+		}
+		var keys []destructKeyRef
+		restDone := false
 		for _, prop := range t.Props {
 			if prop.Kind == ObjPropSpread {
-				c.emit(Op{Code: OpGetLocal, A: objSlot})
-				c.emit(Op{Code: OpObjRest, A: excluded})
+				c.pushKeys(keys)
+				c.emit(Op{Code: OpObjRest, A: uint32(len(keys))})
 				if err := c.assignTarget(prop.Value); err != nil {
 					return err
 				}
 				c.emit(Op{Code: OpPop})
-				continue
+				restDone = true
+				break
 			}
-			c.emit(Op{Code: OpGetLocal, A: objSlot})
-			if prop.Computed {
-				if err := c.compileExpr(prop.Key); err != nil {
-					return err
-				}
-				c.emit(Op{Code: OpDestructElem})
-			} else {
-				excluded++
-				c.emit(Op{Code: OpDestructProp, A: uint32(c.atom(prop.KeyName))})
+			c.emit(Op{Code: OpDup})
+			k, err := c.destructKey(prop.Key, prop.KeyName, prop.Computed, keep)
+			if err != nil {
+				return err
 			}
+			keys = append(keys, k)
 			if as, ok := prop.Value.(*AssignExpr); ok && as.Op == "=" {
 				skip := c.emit(Op{Code: OpJumpIfNotUndef})
 				c.emit(Op{Code: OpPop})
@@ -2348,6 +2345,9 @@ func (c *bytecodeCompiler) assignTarget(target Expr) *CompileError {
 					return err
 				}
 			}
+			c.emit(Op{Code: OpPop})
+		}
+		if !restDone {
 			c.emit(Op{Code: OpPop})
 		}
 		c.emit(Op{Code: OpGetLocal, A: valSlot})

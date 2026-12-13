@@ -349,7 +349,7 @@ const (
 	OpIterRest
 	// OpDestructElem is DestructProp with a computed key made by ToKey: obj key -> value.
 	OpDestructElem
-	// OpDestructProp pushes property atom A of the top value, leaving the source on the stack.
+	// OpDestructProp replaces the top value with its property atom A: obj -> value.
 	OpDestructProp
 	// OpObjRest collects the rest properties of src not among the A keys above it: src k1..kn -> rest.
 	OpObjRest

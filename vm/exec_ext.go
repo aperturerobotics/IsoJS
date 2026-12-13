@@ -169,34 +169,24 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 
 	// Destructuring.
 	case OpDestructElem:
-		iterVal := v.top()
-		val := UndefValue()
-		if iterVal.Kind == KindObj {
-			obj := v.Heap.Get(iterVal.Obj)
-			idxAtom := v.Atoms.Intern("__idx")
-			idx := int(v.getObjProp(iterVal.Obj, idxAtom).Num)
-			if idx < len(obj.Items) {
-				val = obj.Items[idx]
-				v.defineOwn(iterVal.Obj, idxAtom, NumValue(float64(idx+1)), PropHidden)
-			}
-		}
-		v.push(val)
+		key := v.pop()
+		return v.execGetElem(v.pop(), key)
 	case OpDestructProp:
-		src := v.top()
-		return v.execGetProp(f, src, Atom(op.A), -1)
+		return v.execGetProp(f, v.pop(), Atom(op.A), -1)
 	case OpObjRest:
-		exclVal := v.pop()
-		src := v.pop()
-		excl := make(map[Atom]bool)
-		if exclVal.Kind == KindObj {
-			for _, el := range v.Heap.Get(exclVal.Obj).Items {
-				a, errVal := v.propKey(el)
-				if errVal != nil {
-					return Exit{}, *errVal, execThrow
-				}
-				excl[a] = true
+		// The keys are already keys: static names or ToKey results.
+		n := len(v.Stack) - int(op.A)
+		keys := append([]Value(nil), v.Stack[n:]...)
+		v.Stack = v.Stack[:n]
+		excl := make(map[Atom]bool, len(keys))
+		for _, k := range keys {
+			a, errVal := v.propKey(k)
+			if errVal != nil {
+				return Exit{}, *errVal, execThrow
 			}
+			excl[a] = true
 		}
+		src := v.pop()
 		out := v.NewObject()
 		if errVal, isErr := v.copyEnumerable(out, src, excl); isErr {
 			return Exit{}, errVal, execThrow

@@ -1142,8 +1142,8 @@ func TestDestructuringAssignmentTargets(t *testing.T) {
 	_, atoms, f := compileF(t, "function f(v, o, k) { let a, c, d, r; ({ a, b: c = 1, [k]: d, n: { m: o.z }, ...r } = v); return a; }")
 	requireOps(t, f, "object assign", OpRequireCoercible, OpDestructProp, OpDestructElem, OpObjRest, OpJumpIfNotUndef, OpSetProp)
 	rest, _ := findOp(f, OpObjRest)
-	if rest.A != 3 {
-		t.Fatalf("ObjRest should exclude 3 static keys (a, b, n), got %d", rest.A)
+	if rest.A != 4 {
+		t.Fatalf("ObjRest should exclude 4 keys (a, b, [k], n), got %d", rest.A)
 	}
 	names := map[string]bool{}
 	for _, op := range f.Code {

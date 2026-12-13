@@ -376,7 +376,7 @@ const (
 	OpDefineMethod
 	// OpDefineClassField pops a value and a key and defines the key as an own field of the object below.
 	OpDefineClassField
-	// OpDestructProp pushes property atom A of the top value, leaving the source on the stack.
+	// OpDestructProp replaces the top value with its property atom A: obj -> value.
 	OpDestructProp
 	// OpDestructElem is DestructProp with a computed key made by ToKey: obj key -> value.
 	OpDestructElem

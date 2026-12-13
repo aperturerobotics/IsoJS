@@ -449,7 +449,7 @@ const (
 	OpInitStatic
 	// OpSetFields records fn as the class's instance-field initializer: [ctor, proto, fn] -> [ctor, proto].
 	OpSetFields
-	// OpDestructProp pushes property atom A of the top value, leaving the source on the stack.
+	// OpDestructProp replaces the top value with its property atom A: obj -> value.
 	OpDestructProp
 	// OpDestructElem is DestructProp with a computed key made by ToKey: obj key -> value.
 	OpDestructElem
