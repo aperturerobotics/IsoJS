@@ -254,8 +254,11 @@ func (l *LiveRun) hostReceive(args []core.HostValue, _ *core.CallContext) (core.
 			l.resolved()
 			return message, nil
 		}
-		wake := l.wake
+		wake := l.wakeLocked()
 		l.mu.Unlock()
+		if wake == nil {
+			continue
+		}
 		l.flush()
 		l.waiting()
 		l.hint.Idle()
@@ -326,8 +329,11 @@ func (l *LiveRun) hostSleep(args []core.HostValue, _ *core.CallContext) (core.Ho
 			return core.Undefined(), nil
 		}
 		paused := l.paused
-		wake := l.wake
+		wake := l.wakeLocked()
 		l.mu.Unlock()
+		if wake == nil {
+			continue
+		}
 		l.flush()
 		l.waiting()
 		if paused {
@@ -376,8 +382,11 @@ func (l *LiveRun) hostFetch(args []core.HostValue, _ *core.CallContext) (core.Ho
 			}
 			return result.value, nil
 		}
-		wake := l.wake
+		wake := l.wakeLocked()
 		l.mu.Unlock()
+		if wake == nil {
+			continue
+		}
 		l.flush()
 		l.waiting()
 		<-wake
@@ -641,6 +650,18 @@ func (l *LiveRun) greetLocked(pausedMs float64) {
 		core.HostField{Key: "pausedMs", Value: core.NumberValue(math.Round(pausedMs))},
 	)
 	l.queue = append([]core.HostValue{message}, l.queue...)
+}
+
+// wakeLocked returns the channel the next wakeAll closes, for a host call to
+// wait on, or nil when the run was interrupted since the call's check, so the
+// call checks again instead of waiting. Stop and reject set interrupted before
+// wakeAll swaps the channel under mu, so a caller holding mu either sees the
+// flag or gets the channel wakeAll will close.
+func (l *LiveRun) wakeLocked() chan struct{} {
+	if l.interrupted.Load() {
+		return nil
+	}
+	return l.wake
 }
 
 // wakeAll wakes every host call the program waits on, to look again.
