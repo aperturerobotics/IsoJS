@@ -1,4 +1,3 @@
-// known-broken: error messages differ from psychoscript
 const out = [];
 function t(name, fn) { try { out.push(name + ": " + JSON.stringify(fn())); } catch (e) { out.push(name + ": " + e.name + ": " + e.message); } }
 t("array length readonly", () => Object.defineProperty([1], "length", { writable: false }));

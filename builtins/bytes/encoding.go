@@ -358,7 +358,7 @@ func textEncoderEncodeInto(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.V
 	}
 	dest, ok := AsTyped(m, vm.Arg(args, 1))
 	if !ok || dest.Elem != ElemU8 {
-		return vm.Undef(), m.ThrowTypeError("TextEncoder.prototype.encodeInto expects a Uint8Array destination")
+		return vm.Undef(), m.ThrowTypeError("TextEncoder.encodeInto expects a Uint8Array, received " + m.DescribeValue(vm.Arg(args, 1)) + ".")
 	}
 
 	// Write as many whole UTF-8 runes as fit, counting UTF-16 code units read.

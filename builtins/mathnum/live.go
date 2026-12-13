@@ -170,7 +170,7 @@ func lSumPrecise(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.V
 	var xs []float64
 	err := v.EachIterable(jsvm.Arg(args, 0), func(it jsvm.Value) error {
 		if it.Kind != jsvm.KindNum {
-			return v.ThrowTypeError("Math.sumPrecise requires an iterable of numbers.")
+			return v.ThrowTypeError("Math.sumPrecise expects an iterable of numbers.")
 		}
 		xs = append(xs, it.Num)
 		return nil

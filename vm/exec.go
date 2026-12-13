@@ -1409,7 +1409,7 @@ func (v *Vm) execBinary(code OpCode, a, b Value) (Exit, Value, execStatus) {
 		v.push(BoolValue(!eq))
 	case OpIn:
 		if b.Kind != KindObj {
-			return Exit{}, v.TypeError("Right-hand side of 'in' is not an object."), execThrow
+			return Exit{}, v.TypeError("The 'in' operator requires a data object on the right-hand side."), execThrow
 		}
 		key, err := v.KeyOf(a)
 		if err != nil {
@@ -2209,29 +2209,28 @@ func (v *Vm) hasProperty(id Id, key Atom) bool {
 }
 
 // instanceOf walks the prototype chain of a looking for the prototype property of constructor b.
+// As psychoscript's instance_of, the constructor and its prototype are
+// checked before the left operand, and a bound function, which has no
+// prototype property, is not unwrapped to its target.
 func (v *Vm) instanceOf(a, b Value) (bool, *Value) {
-	// Reject a non-callable constructor and a non-object left operand.
+	// Reject a non-callable constructor, then one without a prototype object.
 	if v.typeofStr(b) != "function" {
-		err := v.TypeError("Right-hand side of 'instanceof' is not callable.")
+		err := v.TypeError("The right-hand side of 'instanceof' is not callable.")
 		return false, &err
 	}
-	if a.Kind != KindObj {
-		return false, nil
-	}
-
-	// Bound functions test against their target.
-	ctor := b.Obj
-	for v.Heap.Get(ctor).Kind == ObjBound && v.Heap.Get(ctor).Bound.Target.Kind == KindObj {
-		ctor = v.Heap.Get(ctor).Bound.Target.Obj
-	}
-	r := v.getProp(ctor, v.Names.Prototype, ObjValue(ctor))
+	r := v.getProp(b.Obj, v.Names.Prototype, b)
 	if r.IsErr {
 		err := r.Err
 		return false, &err
 	}
 	if r.Value.Kind != KindObj {
-		err := v.TypeError("Function has non-object prototype in instanceof check.")
+		err := v.TypeError("The right-hand side of 'instanceof' has no 'prototype' object.")
 		return false, &err
+	}
+
+	// A primitive left operand is an instance of nothing.
+	if a.Kind != KindObj {
+		return false, nil
 	}
 	for cur := v.Heap.Get(a.Obj).Proto; cur != NoID; cur = v.Heap.Get(cur).Proto {
 		if cur == r.Value.Obj {

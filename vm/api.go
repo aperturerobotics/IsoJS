@@ -563,7 +563,7 @@ func (v *Vm) ResolveWith(p Id, val Value) {
 		return
 	}
 	if val.Obj == p {
-		v.RejectPromise(p, v.TypeError("Chaining cycle detected for promise"))
+		v.RejectPromise(p, v.TypeError("Chaining cycle detected for promise #<Promise>"))
 		return
 	}
 

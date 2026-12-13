@@ -532,7 +532,7 @@ func TestPromiseStatics(t *testing.T) {
 		t.Fatalf("Promise.try throwing = %v, %v", st, v)
 	}
 	notFn := call(t, m, ctor, "try", vm.NumVal(1))
-	if st, v := settle(t, m, notFn); st != vm.PromiseRejected || errName(m, v) != "TypeError" || !strings.Contains(errMessage(m, v), "received number") {
+	if st, v := settle(t, m, notFn); st != vm.PromiseRejected || errName(m, v) != "TypeError" || !strings.Contains(errMessage(m, v), "received a number") {
 		t.Fatalf("Promise.try(1) = %v, %v", st, v)
 	}
 }

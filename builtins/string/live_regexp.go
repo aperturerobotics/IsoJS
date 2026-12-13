@@ -168,12 +168,20 @@ func lRegExpCtor(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.V
 		}
 		pattern = s
 	}
-	if !isUndef(flagArg) {
+	switch {
+	case flagArg.Kind == jsvm.KindStr:
 		s, err := v.ToString(flagArg)
 		if err != nil {
 			return jsvm.UndefVal(), err
 		}
 		flags = s
+	case !isUndef(flagArg):
+		// psychoscript takes flags only as a string.
+		t := "null"
+		if flagArg.Kind != jsvm.KindNull {
+			t = v.TypeOf(flagArg)
+		}
+		return jsvm.UndefVal(), v.Throw(v.SyntaxError("RegExp flags must be a string of flag characters (e.g. \"g\", \"gi\"), not " + t + "."))
 	}
 	return newLiveRegExp(v, pattern, flags)
 }

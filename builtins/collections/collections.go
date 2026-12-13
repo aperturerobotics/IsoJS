@@ -538,7 +538,7 @@ func promiseTry(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 	f := vm.Arg(args, 0)
 	p := m.NewPromise()
 	if !m.IsCallable(f) {
-		err := m.TypeError(fmt.Sprintf("Promise.try expects a function, received %s.", m.TypeOf(f)))
+		err := m.TypeError(fmt.Sprintf("Promise.try expects a function, received %s.", m.DescribeValue(f)))
 		m.Reject(p, err)
 		return vm.ObjVal(p), nil
 	}

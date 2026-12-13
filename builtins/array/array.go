@@ -490,18 +490,31 @@ func aJoin(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 	return v.StrVal(s), nil
 }
 
+// aToString is psychoscript's a_to_string: it calls the receiver's join,
+// as the generic toString does for any non-nullish value, and reports the
+// receiver's Object.prototype.toString tag when join is not a function.
 func aToString(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
-	// Join array elements with a comma separator.
-	id, err := arrId(v, this, "toString")
-	if err != nil {
-		return vm.UndefVal(), err
+	// Read join from the receiver, or a primitive's prototype.
+	if this.IsNullish() {
+		return vm.UndefVal(), v.ThrowTypeError("Array.prototype.toString called on null or undefined.")
 	}
-	var seen []vm.Id
-	s, err := Join(v, id, ",", &seen)
-	if err != nil {
-		return vm.UndefVal(), err
+	holder := v.ProtoOf(this)
+	if this.Kind == vm.KindObj {
+		holder = this.Obj
 	}
-	return v.StrVal(s), nil
+	join := vm.UndefVal()
+	if holder != vm.NoID {
+		var err error
+		if join, err = v.Get(holder, v.Atoms.Intern("join")); err != nil {
+			return vm.UndefVal(), err
+		}
+	}
+
+	// Call it, or fall back to the class tag.
+	if v.TypeOf(join) != "function" {
+		return v.StrVal("[object " + v.ClassTag(this) + "]"), nil
+	}
+	return v.Invoke(join, this, nil)
 }
 
 func aToLocaleString(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
@@ -698,7 +711,7 @@ func aWith(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 		f += float64(len(items))
 	}
 	if f < 0 || f >= float64(len(items)) {
-		return vm.UndefVal(), v.ThrowRangeError("Invalid index.")
+		return vm.UndefVal(), v.ThrowRangeError("Array.with index is out of range.")
 	}
 
 	// Copy the items with holes read as undefined, and replace the one at the

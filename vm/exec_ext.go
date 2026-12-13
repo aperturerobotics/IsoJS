@@ -312,7 +312,11 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 	case OpRequireCoercible:
 		top := v.top()
 		if top.Kind == KindNull || top.Kind == KindUndef {
-			return Exit{}, v.TypeError("Cannot convert undefined or null to object"), execThrow
+			t := "undefined"
+			if top.Kind == KindNull {
+				t = "null"
+			}
+			return Exit{}, v.TypeError("Cannot destructure " + t + " as it is " + t + "."), execThrow
 		}
 
 	// Regular expressions.

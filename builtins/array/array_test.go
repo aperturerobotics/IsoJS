@@ -349,7 +349,7 @@ func TestArrayFrom(t *testing.T) {
 func TestArrayMethodsRejectNonArrayReceiver(t *testing.T) {
 	v := setupVM()
 	names := []string{
-		"join", "toString", "includes", "indexOf", "lastIndexOf", "at", "slice", "concat",
+		"join", "includes", "indexOf", "lastIndexOf", "at", "slice", "concat",
 		"flat", "flatMap", "reverse", "toReversed", "sort", "toSorted", "splice", "toSpliced",
 		"push", "pop", "shift", "unshift", "fill", "copyWithin", "with", "keys", "values",
 		"entries", "map", "filter", "forEach", "some", "every", "find", "findIndex",
@@ -360,6 +360,11 @@ func TestArrayMethodsRejectNonArrayReceiver(t *testing.T) {
 			_, err := v.Invoke(protoFn(t, v, name), recv, []vm.Value{fn(v, func(vm.Value, []vm.Value) (vm.Value, error) { return vm.UndefVal(), nil })})
 			wantErr(t, err, "Array.prototype."+name+" called on incompatible receiver")
 		}
+	}
+
+	// toString is generic: without a join it reports the class tag.
+	if r, err := v.Invoke(protoFn(t, v, "toString"), vm.NumVal(1), nil); err != nil || v.DescribeValue(r) == "" || r.Kind != vm.KindStr {
+		t.Fatalf("toString on a number = %v, %v", r, err)
 	}
 }
 
@@ -543,7 +548,7 @@ func TestArraySliceConcatWith(t *testing.T) {
 	}
 	for _, idx := range []float64{5, -6} {
 		_, err := v.CallMethod(a, "with", vm.NumVal(idx), vm.NumVal(0))
-		wantErr(t, err, "Invalid index")
+		wantErr(t, err, "Array.with index is out of range.")
 	}
 	_, err = v.CallMethod(a, "with", throwingObj(v), vm.NumVal(0))
 	wantErr(t, err, "boom")
@@ -1199,7 +1204,7 @@ func TestArrayHugeFiniteIndices(t *testing.T) {
 			t.Fatalf("at(%v) = %v, want undefined", idx.Num, r)
 		}
 		_, err := v.CallMethod(a, "with", idx, vm.NumVal(0))
-		wantErr(t, err, "Invalid index")
+		wantErr(t, err, "Array.with index is out of range.")
 	}
 
 	// lastIndexOf searches everything from a huge start and nothing from a huge

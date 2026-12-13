@@ -291,7 +291,12 @@ func typedWith(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, erro
 		rel += float64(b.Len)
 	}
 	if rel < 0 || rel >= float64(b.Len) {
-		return vm.Undef(), m.ThrowRangeError("Invalid index")
+		// Uint8Array's own with reports itself; the other typed arrays share
+		// one message, as psychoscript's bytes.rs and typed.rs do.
+		if e == ElemU8 {
+			return vm.Undef(), m.ThrowRangeError("Uint8Array.with index is out of range.")
+		}
+		return vm.Undef(), m.ThrowRangeError("Invalid typed array index")
 	}
 
 	// Copy the bytes and replace the element.

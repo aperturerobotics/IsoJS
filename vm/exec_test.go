@@ -331,7 +331,8 @@ func TestInAndInstanceOf(t *testing.T) {
 		t.Errorf("symbol in object without it = %+v, want false", got)
 	}
 
-	// instanceof walks the prototype chain against ctor.prototype, seeing through bound functions.
+	// instanceof walks the prototype chain against ctor.prototype. A bound
+	// function has no prototype property, so it throws, as in psychoscript.
 	proto := v.NewObject()
 	ctor := v.NativeFunction("C", 0, func(*Vm, Value, []Value, Id) (Value, error) { return UndefValue(), nil }, UndefValue())
 	v.Define(ctor.Obj, v.Names.Prototype, ObjValue(proto))
@@ -339,9 +340,10 @@ func TestInAndInstanceOf(t *testing.T) {
 	boundObj := NewObj(v.Realm.FunctionProto, ObjBound)
 	boundObj.Bound = &BoundData{Target: ctor, This: UndefValue()}
 	bound := ObjValue(v.Alloc(boundObj))
-	if !mustOk(t, v, binop(v, OpInstanceOf, inst, ctor)).Bool || !mustOk(t, v, binop(v, OpInstanceOf, inst, bound)).Bool {
+	if !mustOk(t, v, binop(v, OpInstanceOf, inst, ctor)).Bool {
 		t.Fatal("instance must be instanceof its constructor")
 	}
+	mustThrow(t, v, binop(v, OpInstanceOf, inst, bound), v.Realm.TypeErrorProto)
 	if mustOk(t, v, binop(v, OpInstanceOf, ObjValue(obj), ctor)).Bool || mustOk(t, v, binop(v, OpInstanceOf, NumValue(1), ctor)).Bool {
 		t.Fatal("unrelated values are not instances")
 	}
