@@ -146,8 +146,9 @@ func arrayCtor(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 	// Single numeric argument creates a sparse array of that length; otherwise wrap args.
 	if len(args) == 1 && args[0].Kind == vm.KindNum {
 		n := args[0].Num
-		if math.IsNaN(n) || math.IsInf(n, 0) || n < 0 || n > float64(vm.MaxArrayLen) || math.Trunc(n) != n {
-			return vm.UndefVal(), v.ThrowRangeError("Invalid array length.")
+		// Items are stored densely, so the cap is the VM's item limit.
+		if math.IsNaN(n) || math.IsInf(n, 0) || n < 0 || n > float64(vm.MaxArrayItems) || math.Trunc(n) != n {
+			return vm.UndefVal(), v.ThrowRangeError("Invalid array length")
 		}
 		// Holes read as undefined, so preallocate them directly.
 		holes := make([]vm.Value, int(n))
@@ -226,6 +227,16 @@ func collectArrayLike(v *vm.VM, src vm.Value) ([]vm.Value, error) {
 			out[i] = undefHole(item)
 		}
 		return out, nil
+	}
+	if !v.IsArray(src) {
+		// An iterable (Map, Set, generator, iterator) follows the iterator protocol.
+		iter, err := v.Get(src.Obj, v.Atoms.Intern(vm.SymIteratorName))
+		if err != nil {
+			return nil, err
+		}
+		if v.IsCallable(iter) {
+			return v.CollectIterable(src)
+		}
 	}
 	if bd, ok := v.AsBytes(src.Obj); ok {
 		data := bd.Slice()

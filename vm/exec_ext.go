@@ -511,6 +511,15 @@ func (v *Vm) execFusedTriad(f *Frame, op Op) (Exit, Value, execStatus) {
 	return Exit{}, UndefValue(), execContinue
 }
 
+// CollectIterable returns the values src yields through the iteration protocol.
+func (v *Vm) CollectIterable(src Value) ([]Value, error) {
+	items, errVal, isErr := v.collectIterable(src)
+	if isErr {
+		return nil, v.Throw(errVal)
+	}
+	return items, nil
+}
+
 func (v *Vm) collectIterable(src Value) ([]Value, Value, bool) {
 	switch src.Kind {
 	case KindObj:
