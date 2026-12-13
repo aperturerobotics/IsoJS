@@ -344,6 +344,9 @@ func hostToVM(v *vm.Vm, hv core.HostValue) vm.Value {
 	}
 }
 
+// ToHost copies a VM value out to the host as the program result would cross.
+func ToHost(v *vm.Vm, val vm.Value) core.HostValue { return vmToHost(v, val, 0) }
+
 func vmToHost(v *vm.Vm, val vm.Value, depth int) core.HostValue {
 	if depth > 32 {
 		return core.Undefined()

@@ -27,3 +27,8 @@ go.work.sum
 *.swp
 *.swo
 *~
+
+# Conformance recordings are tracked; the reference runner build is not.
+!conformance/cases/*.out
+!conformance/bench/*.out
+conformance/psychoscript/target/

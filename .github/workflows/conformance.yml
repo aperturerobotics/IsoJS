@@ -1,0 +1,45 @@
+name: Conformance
+
+on:
+  push:
+    branches: ['master']
+  pull_request:
+    branches: ['master']
+
+permissions:
+  contents: read
+
+jobs:
+  conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27'
+
+      # rust-toolchain.toml pins the toolchain; rustup on the runner installs it.
+      - name: Build psychoscript reference runner
+        working-directory: conformance/psychoscript
+        run: cargo build --release --locked
+
+      - name: Check recordings match psychoscript
+        run: |
+          conformance/psychoscript/target/release/psychoscript-conformance --record \
+            conformance/cases/*.js conformance/bench/*.js > /dev/null
+          git status --porcelain conformance
+          test -z "$(git status --porcelain conformance)"
+
+      - name: Time psychoscript
+        run: |
+          conformance/psychoscript/target/release/psychoscript-conformance --repeat 5 \
+            conformance/bench/*.js > psychoscript-bench.jsonl
+
+      - name: Run IsoJS conformance
+        run: |
+          go run ./cmd/isojs-conformance -summary "$GITHUB_STEP_SUMMARY" conformance/cases
+          go run ./cmd/isojs-conformance -repeat 5 -reference psychoscript-bench.jsonl \
+            -summary "$GITHUB_STEP_SUMMARY" conformance/bench

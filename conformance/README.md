@@ -1,0 +1,58 @@
+# Conformance
+
+IsoJS ports psychoscript, so psychoscript's Rust crate is the reference: every
+case's IsoJS output must match the output recorded from psychoscript. Where
+psychoscript departs from other engines (strict mode everywhere, no cyclic
+objects, no private fields or `new.target`), IsoJS follows psychoscript.
+
+## Layout
+
+- `cases/<name>.js`: one behavior per case, so a known-broken marker hides only
+  its own bug.
+- `bench/<name>.js`: larger workloads that are also checked for output and
+  timed.
+- `<name>.out`: psychoscript's recorded output for the case.
+- `psychoscript/`: the reference runner, a small Rust binary over the pinned
+  `psychoscript` crate.
+
+A case is a program body: it may `await` and `return` at top level, and its
+return value crosses as JSON. Its output is the program's log lines, then
+`=> <json>` for a non-null result, then `!! <kind>` if it fails. The kind is the
+thrown error's name, `value` for a thrown non-error, `syntax`, `timeout`,
+`crash` (IsoJS died without a report), or a psychoscript diagnostic kind such as
+`InvalidDataValue`.
+
+## Known-broken cases
+
+A case IsoJS fails carries a header line:
+
+```js
+// known-broken: Array.prototype.splice missing
+```
+
+A known-broken case that fails is reported as `known-broken` and skipped. A
+known-broken case that passes fails the suite, so the marker is removed in the
+same change as the fix.
+
+## Running
+
+```sh
+# Record psychoscript's output after adding or editing a case.
+cd conformance/psychoscript && cargo build --release && cd ../..
+conformance/psychoscript/target/release/psychoscript-conformance --record \
+  conformance/cases/*.js conformance/bench/*.js > /dev/null
+
+# Check IsoJS against the recordings.
+go test -run TestConformance ./conformance
+go run ./cmd/isojs-conformance
+
+# Compare benchmark timings (median of 5 fresh runs each).
+conformance/psychoscript/target/release/psychoscript-conformance --repeat 5 \
+  conformance/bench/*.js > psy.jsonl
+go run ./cmd/isojs-conformance -repeat 5 -reference psy.jsonl conformance/bench
+```
+
+Each IsoJS case runs in a child process, so a panic or Go stack overflow fails
+one case instead of the suite. The `Conformance` workflow re-records every case,
+fails if a recording changed, runs the suite, and writes the verdicts and the
+timing table to the job summary.

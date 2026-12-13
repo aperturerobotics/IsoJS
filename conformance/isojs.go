@@ -1,0 +1,134 @@
+package conformance
+
+import (
+	"bytes"
+	"strings"
+	"time"
+
+	"github.com/aperturerobotics/isojs/compiler"
+	"github.com/aperturerobotics/isojs/core"
+	"github.com/aperturerobotics/isojs/engine"
+	"github.com/aperturerobotics/isojs/vm"
+)
+
+// runTimeoutMS bounds one IsoJS run inside the VM, matching the reference
+// runner's limit.
+const runTimeoutMS = 5000
+
+// RunIsoJS compiles and runs source as a program body on a fresh IsoJS VM and
+// gives its output in the conformance format.
+//
+// It drives the compiler and VM directly rather than engine.Execute, which
+// rewrites the source through the REPL wrapper.
+func RunIsoJS(source string) string {
+	// Build a fresh VM whose console writes to the capture buffer.
+	var logs bytes.Buffer
+	timeout := uint64(runTimeoutMS)
+	v := vm.New(vm.RunHost{}, vm.Limits{TimeoutMS: &timeout}, vm.NewStrings())
+	engine.InstallBuiltins(v, &logs)
+
+	// Compile the program and load it into the VM.
+	atoms := compiler.NewStrings()
+	prog, cerr := compiler.Compile(source, false, atoms)
+	if cerr != nil {
+		return format(&logs, "!! syntax")
+	}
+	proto, err := engine.AppendProgram(v, prog, atoms)
+	if err != nil {
+		return format(&logs, "!! syntax")
+	}
+
+	// Run the entry function, then its promise jobs.
+	entry := vm.NewObj(v.Realm.FunctionProto, vm.ObjClosure)
+	entry.Closure = &vm.ClosureData{Proto: proto, Home: vm.NoID}
+	res := v.Call(vm.ObjValue(v.Alloc(entry)), vm.UndefValue(), nil)
+	if res.IsErr {
+		return format(&logs, "!! "+thrownKind(v, res.Err))
+	}
+	if err := v.RunJobs(); err != nil {
+		return format(&logs, "!! "+errorKind(err.Error()))
+	}
+
+	// Settle a top-level async program's promise to its value.
+	val := res.Value
+	if val.Kind == vm.KindObj {
+		if pd := v.Heap.Get(val.Obj).Promise; pd != nil {
+			switch pd.Status {
+			case vm.PromiseFulfilled:
+				val = pd.Value
+			case vm.PromiseRejected:
+				return format(&logs, "!! "+thrownKind(v, pd.Value))
+			default:
+				return format(&logs, "!! pending")
+			}
+		}
+	}
+
+	// Report a non-null result as JSON.
+	if val.Kind == vm.KindUndef || val.Kind == vm.KindNull || val.Kind == vm.KindUninit {
+		return format(&logs, "")
+	}
+	return format(&logs, "=> "+core.Data{Value: engine.ToHost(v, val)}.ToJSONString())
+}
+
+// TimeIsoJS runs source n times on fresh VMs and gives each run's wall time.
+func TimeIsoJS(source string, n int) []time.Duration {
+	out := make([]time.Duration, n)
+	for i := range out {
+		start := time.Now()
+		RunIsoJS(source)
+		out[i] = time.Since(start)
+	}
+	return out
+}
+
+// thrownKind names a thrown value: its error name, or `value` for a non-error.
+func thrownKind(v *vm.Vm, thrown vm.Value) string {
+	// Read the thrown object's error name.
+	if thrown.Kind != vm.KindObj {
+		return "value"
+	}
+	name := v.GetObj(thrown.Obj, v.Atoms.Intern("name"))
+	if name.Kind != vm.KindStr {
+		return "value"
+	}
+	s := v.Text(name.Str)
+	if !strings.HasSuffix(s, "Error") {
+		return "value"
+	}
+
+	// Report a VM timeout as its own kind.
+	msg := v.GetObj(thrown.Obj, v.Atoms.Intern("message"))
+	if msg.Kind == vm.KindStr && strings.Contains(v.Text(msg.Str), "timed out") {
+		return "timeout"
+	}
+	return s
+}
+
+// errorKind names a host-side run failure from its message.
+func errorKind(msg string) string {
+	if strings.Contains(msg, "timed out") {
+		return "timeout"
+	}
+	return "Error"
+}
+
+// format joins the captured log lines and a trailing result line.
+func format(logs *bytes.Buffer, tail string) string {
+	// Append the tail line after the logs, keeping one line per entry.
+	var b strings.Builder
+	b.WriteString(logs.String())
+	if b.Len() > 0 && !strings.HasSuffix(b.String(), "\n") {
+		b.WriteByte('\n')
+	}
+	if tail != "" {
+		b.WriteString(tail)
+		b.WriteByte('\n')
+	}
+
+	// Give an empty output one blank line, as the reference runner does.
+	if b.Len() == 0 {
+		return "\n"
+	}
+	return b.String()
+}
