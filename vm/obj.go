@@ -30,7 +30,6 @@ type Obj struct {
 	// Host built-in payloads (see api.go).
 	Table   *OrderedMap     // ObjMap, ObjSet
 	MapIter *MapIterData    // ObjMapIter
-	HostGen *GeneratorData  // ObjGenerator driven by a host step function
 	Storage []byte          // ObjStorage
 	Bytes   *BytesView      // ObjBytes
 	Decoder *DecoderData    // ObjDecoder

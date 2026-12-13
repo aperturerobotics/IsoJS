@@ -143,19 +143,32 @@ func exoticStep(v *vm.VM, id vm.Id) (vm.Value, bool) {
 func iterNext(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Step built-in and exotic iterators and wrap the result in { value, done }.
 	if this.Kind != vm.KindObj {
-		return vm.UndefVal(), v.ThrowTypeError("Incompatible receiver for Iterator.prototype.next.")
+		return vm.UndefVal(), nextIncompatible(v, this)
 	}
 	obj := v.Obj(this.Obj)
 	if obj == nil {
-		return vm.UndefVal(), v.ThrowTypeError("Incompatible receiver for Iterator.prototype.next.")
+		return vm.UndefVal(), nextIncompatible(v, this)
 	}
-	if obj.Kind != vm.ObjExoticIter {
-		return vm.UndefVal(), v.ThrowTypeError("Incompatible receiver for Iterator.prototype.next.")
+	var val vm.Value
+	var ok bool
+	switch obj.Kind {
+	case vm.ObjExoticIter:
+		val, ok = exoticStep(v, this.Obj)
+	case vm.ObjMapIter:
+		val, ok = v.StepMapIter(this.Obj)
+	default:
+		return vm.UndefVal(), nextIncompatible(v, this)
 	}
-	if val, ok := exoticStep(v, this.Obj); ok {
+	if ok {
 		return v.IterResult(val, false), nil
 	}
 	return v.IterResult(vm.UndefVal(), true), nil
+}
+
+// nextIncompatible is psychoscript's TypeError for Iterator.prototype.next
+// called on a receiver that is not a built-in iterator.
+func nextIncompatible(v *vm.VM, this vm.Value) error {
+	return v.ThrowTypeError("Iterator.prototype.next called on incompatible receiver " + v.DescribeValue(this) + ".")
 }
 
 // SetupHelpers installs Iterator, Iterator.from, Iterator.prototype helper methods,

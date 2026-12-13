@@ -697,7 +697,8 @@ const (
 	OpAsyncClose
 	// OpGeneratorStart suspends a new generator before its body runs.
 	OpGeneratorStart
-	// OpYield suspends the generator, yielding the popped value.
+	// OpYield suspends a generator, yielding the popped value: next(v) resumes at A with v pushed;
+	// return(v) resumes after the yield, at its inline return path, with v pushed; throw(e) throws at the yield.
 	OpYield
 	// OpYieldDrop is a yield whose result is unused: next resumes it at A without pushing.
 	OpYieldDrop

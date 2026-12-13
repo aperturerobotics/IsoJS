@@ -233,15 +233,26 @@ func (v *Vm) execCoroOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatu
 	switch op.Code {
 	case OpGeneratorStart:
 		// Suspend the newly created generator frame and return the generator object to the caller.
+		// The generator inherits its function's prototype when that is an
+		// object, and the realm's generator prototype otherwise.
 		isBase := f.IsBase
+		proto := v.Realm.GeneratorProto
+		if f.Func.IsAsync {
+			proto = v.Realm.AsyncGeneratorProto
+		}
+		if callee := v.Stack[f.Base]; callee.Kind == KindObj {
+			if p := v.getObjProp(callee.Obj, v.Names.Prototype); p.Kind == KindObj {
+				proto = p.Obj
+			}
+		}
 		saved := v.saveCurrentFrame(false)
 		var g Id
 		if f.Func.IsAsync {
-			obj := NewObj(v.Realm.AsyncGeneratorProto, ObjAsyncGenerator)
+			obj := NewObj(proto, ObjAsyncGenerator)
 			obj.AsyncGen = &AsyncGenState{State: GenState{Status: GenSuspended, Saved: saved}}
 			g = v.Alloc(obj)
 		} else {
-			obj := NewObj(v.Realm.GeneratorProto, ObjGenerator)
+			obj := NewObj(proto, ObjGenerator)
 			obj.Gen = &GenState{Status: GenSuspended, Saved: saved}
 			g = v.Alloc(obj)
 		}
@@ -252,9 +263,14 @@ func (v *Vm) execCoroOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatu
 		return Exit{}, UndefValue(), execContinue
 
 	case OpYield, OpYieldDrop, OpYieldStar:
-		// Suspend the active generator frame and return the yielded value.
+		// Suspend the active generator frame and return the yielded value. A
+		// plain yield resumes a next() at its target A, past the return path
+		// the compiler emits after it; yield* resumes at its delegation.
 		val := v.pop()
 		f.YieldPC = uint32(f.PC - 1)
+		if op.Code != OpYieldStar {
+			f.PC = int(op.A)
+		}
 		g := f.Kind.GenID
 		isBase := f.IsBase
 		resume := f.Kind.Resume
@@ -403,8 +419,18 @@ func (v *Vm) leaveGenerator(g Id, frame *Frame) {
 	}
 }
 
-// deliverAbrupt delivers a return or throw completion into the active generator frame.
+// deliverAbrupt delivers a return or throw completion into the active generator
+// frame. A return at a plain yield resumes at the return path the compiler
+// emits right after it, with the value pushed, so enclosing finally blocks run
+// and may override it.
 func (v *Vm) deliverAbrupt(kind uint8, val Value) (bool, Exit, Value, bool) {
+	f := v.Frames[len(v.Frames)-1]
+	if kind == ReqReturn && f.YieldPC != NoYield && int(f.YieldPC) < len(f.Func.Code) &&
+		f.Func.Code[f.YieldPC].Code != OpYieldStar {
+		f.PC = int(f.YieldPC) + 1
+		v.push(val)
+		return true, Exit{}, UndefValue(), false
+	}
 	if kind == ReqReturn {
 		exit, done := v.finishFrame(val)
 		if done {
@@ -445,7 +471,7 @@ func (v *Vm) ResumeGenerator(g Id, mode uint8, val Value) (Value, bool, *Value) 
 		return UndefValue(), true, &errVal
 	}
 	if obj.Gen.Status == GenRunning {
-		errVal := v.TypeError("Generator is already running.")
+		errVal := v.TypeError("Generator is already running")
 		return UndefValue(), true, &errVal
 	}
 	if obj.Gen.Status == GenDone || obj.Gen.Saved == nil {
@@ -525,7 +551,7 @@ func (v *Vm) CollectGenerator(g Id) ([]Value, *Value) {
 		return nil, &errVal
 	}
 	if state.Status == GenRunning {
-		errVal := v.TypeError("Generator is already running.")
+		errVal := v.TypeError("Generator is already running")
 		return nil, &errVal
 	}
 	if state.Status == GenDone || state.Saved == nil || state.Saved.Frame == nil {

@@ -296,7 +296,7 @@ func TestExoticIterArraysAndSticky(t *testing.T) {
 	next := iterProtoFn(t, v, "next")
 	for _, recv := range []vm.Value{vm.NumVal(1), vm.ObjVal(v.Plain(v.Realm.ObjectProto))} {
 		_, err := v.Invoke(next, recv, nil)
-		expectErr(t, err, "Incompatible receiver")
+		expectErr(t, err, "Iterator.prototype.next called on incompatible receiver")
 	}
 	self, err := v.Get(v.Realm.IterProto, vm.SymIterator)
 	if err != nil {

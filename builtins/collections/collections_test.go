@@ -6,13 +6,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aperturerobotics/isojs/builtins/iterator"
 	"github.com/aperturerobotics/isojs/vm"
 )
 
 func TestMapLifecycleAndForEach(t *testing.T) {
 	// Construct Map from initial entry pairs and verify SameValueZero key semantics.
-	m := vm.NewDefault()
-	Setup(m)
+	m := newVM(t)
 
 	entries := m.NewArray([]vm.Value{
 		m.NewArray([]vm.Value{m.StrVal("a"), vm.NumVal(1)}),
@@ -64,8 +64,7 @@ func TestMapLifecycleAndForEach(t *testing.T) {
 
 func TestSetAndIterators(t *testing.T) {
 	// Construct Set from array with duplicates and verify size, delete, and values iterator.
-	m := vm.NewDefault()
-	Setup(m)
+	m := newVM(t)
 
 	src := m.NewArray([]vm.Value{vm.NumVal(1), vm.NumVal(2), vm.NumVal(1), vm.NumVal(3)})
 	s, err := m.Construct(m.GetGlobal("Set"), []vm.Value{src})
@@ -93,8 +92,7 @@ func TestSetAndIterators(t *testing.T) {
 
 func TestPromiseCombinatorsAndChaining(t *testing.T) {
 	// Verify Promise.withResolvers, then/catch/finally, and Promise.all/allSettled/any/race.
-	m := vm.NewDefault()
-	Setup(m)
+	m := newVM(t)
 
 	pCtor := m.GetGlobal("Promise")
 	withRes := m.GetObj(pCtor.Obj, m.Atoms.Intern("withResolvers"))
@@ -161,47 +159,11 @@ func TestPromiseCombinatorsAndChaining(t *testing.T) {
 	}
 }
 
-func TestGeneratorLifecycle(t *testing.T) {
-	// Verify generator next/return/throw transitions and completion.
-	m := vm.NewDefault()
-	Setup(m)
-
-	stepCount := 0
-	genID := m.Alloc(vm.Obj{
-		Proto: m.Realm.IterProto,
-		Kind:  vm.ObjGenerator,
-		HostGen: &vm.GeneratorData{
-			State: vm.GenSuspendedStart,
-			Step: func(_ *vm.VM, mode uint8, arg vm.Value) (vm.Value, bool, error) {
-				// Yield 10 on first step, return 20 on second, or complete immediately on return().
-				if mode == 1 {
-					return arg, true, nil
-				}
-				stepCount++
-				if stepCount == 1 {
-					return vm.NumVal(10), false, nil
-				}
-				return vm.NumVal(20), true, nil
-			},
-		},
-	})
-	gen := vm.ObjVal(genID)
-	nextFn := m.GetObj(genID, m.Atoms.Intern("next"))
-
-	r1, err := m.Invoke(nextFn, gen, nil)
-	if err != nil || m.GetObj(r1.Obj, m.Atoms.Intern("value")).Num != 10 || m.GetObj(r1.Obj, m.Atoms.Intern("done")).Bool {
-		t.Fatalf("first next = %v, %v", r1, err)
-	}
-	r2, err := m.Invoke(nextFn, gen, nil)
-	if err != nil || m.GetObj(r2.Obj, m.Atoms.Intern("value")).Num != 20 || !m.GetObj(r2.Obj, m.Atoms.Intern("done")).Bool {
-		t.Fatalf("second next = %v, %v", r2, err)
-	}
-}
-
 func newVM(t *testing.T) *vm.VM {
 	t.Helper()
 	m := vm.NewDefault()
 	Setup(m)
+	iterator.Setup(m)
 	return m
 }
 
@@ -487,114 +449,6 @@ func TestCollectionErrors(t *testing.T) {
 		if _, err := m.Invoke(next, recv, nil); err == nil {
 			t.Errorf("next on %v should throw", recv)
 		}
-	}
-}
-
-func hostGen(m *vm.VM, step func(mode uint8, arg vm.Value) (vm.Value, bool, error)) vm.Value {
-	return vm.ObjVal(m.Alloc(vm.Obj{
-		Proto: m.Realm.IterProto,
-		Kind:  vm.ObjGenerator,
-		HostGen: &vm.GeneratorData{
-			State: vm.GenSuspendedStart,
-			Step: func(_ *vm.VM, mode uint8, arg vm.Value) (vm.Value, bool, error) {
-				return step(mode, arg)
-			},
-		},
-	}))
-}
-
-func iterResult(t *testing.T, m *vm.VM, r vm.Value) (vm.Value, bool) {
-	t.Helper()
-	return m.GetObj(r.Obj, m.Atoms.Intern("value")), m.GetObj(r.Obj, m.Atoms.Intern("done")).Bool
-}
-
-func TestGeneratorReturnAndThrow(t *testing.T) {
-	m := newVM(t)
-
-	// return() and throw() before the first next() complete without running the body.
-	ran := false
-	body := func(mode uint8, arg vm.Value) (vm.Value, bool, error) {
-		ran = true
-		return vm.Undef(), false, nil
-	}
-	g := hostGen(m, body)
-	if v, done := iterResult(t, m, call(t, m, g, "return", vm.NumVal(5))); v.Num != 5 || !done || ran {
-		t.Fatalf("return before start = %v, %v, ran=%v", v, done, ran)
-	}
-	if v, done := iterResult(t, m, call(t, m, g, "next")); v.Kind != vm.KindUndef || !done {
-		t.Fatalf("next after return = %v, %v", v, done)
-	}
-	g2 := hostGen(m, body)
-	_, err := m.CallMethod(g2, "throw", m.StrVal("oops"))
-	if re, ok := err.(*vm.RuntimeError); !ok || m.Text(re.Val.Str) != "oops" || ran {
-		t.Fatalf("throw before start = %v", err)
-	}
-	if _, err := m.CallMethod(g2, "throw", m.StrVal("again")); err == nil {
-		t.Fatal("throw on completed generator should rethrow")
-	}
-
-	// return() and throw() after starting are delivered to the step function.
-	var modes []uint8
-	g3 := hostGen(m, func(mode uint8, arg vm.Value) (vm.Value, bool, error) {
-		modes = append(modes, mode)
-		switch mode {
-		case 2:
-			// Catch the thrown value and keep going.
-			return vm.NumVal(arg.Num + 1), false, nil
-		case 1:
-			return arg, true, nil
-		}
-		return vm.NumVal(0), false, nil
-	})
-	call(t, m, g3, "next")
-	if v, done := iterResult(t, m, call(t, m, g3, "throw", vm.NumVal(41))); v.Num != 42 || done {
-		t.Fatalf("throw while suspended = %v, %v", v, done)
-	}
-	if v, done := iterResult(t, m, call(t, m, g3, "return", vm.NumVal(7))); v.Num != 7 || !done {
-		t.Fatalf("return while suspended = %v, %v", v, done)
-	}
-	if v, done := iterResult(t, m, call(t, m, g3, "return", vm.NumVal(8))); v.Num != 8 || !done {
-		t.Fatalf("return after completion = %v, %v", v, done)
-	}
-	if len(modes) != 3 || modes[0] != 0 || modes[1] != 2 || modes[2] != 1 {
-		t.Fatalf("modes = %v", modes)
-	}
-
-	// A step error completes the generator.
-	g4 := hostGen(m, func(uint8, vm.Value) (vm.Value, bool, error) {
-		return vm.Undef(), false, m.ThrowTypeError("step failed")
-	})
-	if _, err := m.CallMethod(g4, "next"); err == nil {
-		t.Fatal("step error should propagate")
-	}
-	if _, done := iterResult(t, m, call(t, m, g4, "next")); !done {
-		t.Fatal("generator should be completed after an error")
-	}
-
-	// Re-entrant resumption is rejected.
-	var g5 vm.Value
-	var inner error
-	g5 = hostGen(m, func(uint8, vm.Value) (vm.Value, bool, error) {
-		_, inner = m.CallMethod(g5, "next")
-		return vm.Undef(), true, nil
-	})
-	call(t, m, g5, "next")
-	if inner == nil {
-		t.Fatal("re-entrant next should throw")
-	}
-
-	// Generator methods reject other receivers.
-	for _, name := range []string{"return", "throw"} {
-		f := m.GetObj(m.Realm.IterProto, m.Atoms.Intern(name))
-		for _, recv := range []vm.Value{vm.NumVal(1), vm.ObjVal(m.NewPlain())} {
-			if _, err := m.Invoke(f, recv, nil); err == nil {
-				t.Errorf("%s on %v should throw", name, recv)
-			}
-		}
-	}
-	// Generators are iterable via Symbol.iterator.
-	if self := callKey(t, m, g, vm.SymIterator); self.Obj != g.Obj {
-		t.Fatal("generator[Symbol.iterator]() should return the generator")
 	}
 }
 

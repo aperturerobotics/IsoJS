@@ -310,7 +310,6 @@ func (v *Vm) setupRealm() {
 	r.AsyncFunctionProto = v.Alloc(NewObj(r.FunctionProto, ObjOrdinary))
 	r.AsyncGeneratorFunctionProto = v.Alloc(NewObj(r.FunctionProto, ObjOrdinary))
 	r.PromiseThen = NoID
-	r.GeneratorNext = NoID
 	r.ArgumentsValues = NoID
 
 	// Error prototypes carry their name and an empty message.
@@ -375,9 +374,6 @@ func (v *Vm) Load(program *Program) {
 		}
 	}
 	v.GlobalNames = program.Globals
-	if f := v.getObjProp(v.Realm.GeneratorProto, v.Names.Next); f.Kind == KindObj {
-		v.Realm.GeneratorNext = f.Obj
-	}
 }
 
 // bigVal returns the interned BigInt value for n: each distinct value has one object.

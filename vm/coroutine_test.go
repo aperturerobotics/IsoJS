@@ -1055,11 +1055,57 @@ func TestSettleCoroutineEdges(t *testing.T) {
 // gen creates a generator object by calling proto with receiver this and args.
 func gen(t *testing.T, v *Vm, proto *FuncProto, this Value, args ...Value) Id {
 	t.Helper()
+	withReturnPaths(proto)
 	g := callFn(t, v, proto, this, args...)
 	if g.Kind != KindObj || v.Heap.Get(g.Obj).Kind != ObjGenerator {
 		t.Fatalf("expected a generator, got %+v", g)
 	}
 	return g.Obj
+}
+
+// codeTargets lists the ops whose A is a bytecode offset.
+var codeTargets = map[OpCode]bool{
+	OpJump: true, OpJumpIfFalse: true, OpJumpIfTrue: true, OpJumpUnless: true,
+	OpJumpUnlessI: true, OpJumpIfFalseKeep: true, OpJumpIfTrueKeep: true,
+	OpJumpIfNotNullishKeep: true, OpJumpIfNotUndef: true, OpOptChain: true,
+	OpOptCall: true, OpPushCatch: true, OpPushFinally: true,
+	OpJumpIfFalseLtLocal: true, OpJumpIfFalseLeLocal: true,
+}
+
+// withReturnPaths gives each targetless OpYield and OpYieldDrop in hand
+// assembled proto the shape the compiler emits: an OpReturn follows it, as
+// the path a return request runs, and next resumes past it. Jump targets are
+// moved to match.
+func withReturnPaths(proto *FuncProto) {
+	// Map each old offset to its new one.
+	moved := make([]uint32, len(proto.Code)+1)
+	n := uint32(0)
+	for i, op := range proto.Code {
+		moved[i] = n
+		n++
+		if (op.Code == OpYield || op.Code == OpYieldDrop) && op.A == 0 {
+			n++
+		}
+	}
+	moved[len(proto.Code)] = n
+	if int(n) == len(proto.Code) {
+		return
+	}
+
+	// Copy the code with the return paths inserted and the targets moved.
+	code := make([]Op, 0, n)
+	for _, op := range proto.Code {
+		if codeTargets[op.Code] {
+			op.A = moved[op.A]
+		}
+		if (op.Code == OpYield || op.Code == OpYieldDrop) && op.A == 0 {
+			op.A = uint32(len(code) + 2)
+			code = append(code, op, Op{Code: OpReturn})
+			continue
+		}
+		code = append(code, op)
+	}
+	proto.Code = code
 }
 
 // counterGen yields 1, then the value sent in plus 10, then returns 99.
@@ -1507,6 +1553,7 @@ func TestCollectGenerator(t *testing.T) {
 
 // asyncGen creates an async generator object by calling proto with args.
 func asyncGen(v *Vm, proto *FuncProto, args ...Value) Id {
+	withReturnPaths(proto)
 	r := v.Call(closureOf(v, proto), UndefValue(), args)
 	if r.IsErr || r.Value.Kind != KindObj {
 		panic("asyncGen: call failed")
@@ -1681,15 +1728,19 @@ func catchingGen2() *FuncProto {
 }
 
 func TestDeliverAbruptAndDelegate(t *testing.T) {
-	// A return delivered into a non-base generator frame completes it and continues the run.
+	// A return delivered at a yield resumes at the return path after it,
+	// which completes the frame and hands the value to the caller.
 	v := NewDefault()
 	g := gen(t, v, counterGen(), UndefValue())
 	v.ResumeGenerator(g, 0, UndefValue())
 	v.Stack = v.Stack[:0]
 	v.enterGenerator(g, Resume{Tag: ResumeIter}, false)
-	handled, exit, errVal, isErr := v.deliverAbrupt(ReqReturn, NumValue(6))
-	if !handled || isErr || exit.Kind != ExitReturn || errVal.Kind != KindUndef {
+	handled, _, errVal, isErr := v.deliverAbrupt(ReqReturn, NumValue(6))
+	if !handled || isErr || errVal.Kind != KindUndef {
 		t.Fatal("a return into a non-base frame is handled")
+	}
+	if _, _, hasErr := v.Run(); hasErr {
+		t.Fatal("the return path must not throw")
 	}
 	if top := v.pop(); top.Num != 6 || v.Heap.Get(g).Gen.Status != GenDone {
 		t.Fatal("the return value goes to the caller")

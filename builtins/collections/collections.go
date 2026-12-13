@@ -92,12 +92,18 @@ func setupPromise(m *vm.VM) {
 }
 
 func setupIterators(m *vm.VM) {
-	// Register iterator next and Symbol.iterator (returning this) on IterProto.
-	ip := m.Realm.IterProto
-	m.Method(ip, "next", 0, iterNext)
-	m.Method(ip, "return", 1, genReturn)
-	m.Method(ip, "throw", 1, genThrow)
-	m.DefineHidden(ip, vm.SymIterator, m.NativeFunction("[Symbol.iterator]", 0, iterSelf, vm.Undef()))
+	// Iterator.prototype's next and Symbol.iterator are the iterator
+	// package's.
+	// %GeneratorPrototype% names %GeneratorFunction.prototype% its read-only
+	// constructor before its methods, and that object names it its
+	// read-only prototype, as psychoscript's builtins/mod.rs and
+	// setup_async_iteration wire them.
+	gp, gfp := m.Realm.GeneratorProto, m.Realm.GeneratorFunctionProto
+	m.Heap.Get(gp).Props.PushNew(m.Names.Constructor, vm.ObjVal(gfp), 0)
+	m.Heap.Get(gfp).Props.PushNew(m.Names.Prototype, vm.ObjVal(gp), 0)
+	m.Method(gp, "next", 1, genNext)
+	m.Method(gp, "return", 1, genReturn)
+	m.Method(gp, "throw", 1, genThrow)
 }
 
 func requireTable(m *vm.VM, this vm.Value, isSet bool, method string) (vm.ID, *vm.OrderedMap, error) {
@@ -443,92 +449,37 @@ func mapEntries(isSet bool) vm.HostFn {
 	}
 }
 
-func iterSelf(_ *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
-	return this, nil
+// genNext is %GeneratorPrototype%.next: it resumes the generator with the
+// argument as the value of its paused yield.
+func genNext(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	return genResume(m, this, 0, vm.Arg(args, 0))
 }
 
-func iterNext(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-	// Dispatch between built-in Map/Set iterators and generator objects.
-	if this.Kind != vm.KindObj {
-		return vm.Undef(), m.ThrowTypeError("Iterator method called on incompatible receiver")
-	}
-	o := m.Obj(this.Obj)
-	if o == nil {
-		return vm.Undef(), m.ThrowTypeError("Iterator method called on incompatible receiver")
-	}
-	if o.Kind == vm.ObjGenerator {
-		return genResume(m, this, 0, vm.Arg(args, 0))
-	}
-	if o.Kind != vm.ObjMapIter || o.MapIter == nil {
-		return vm.Undef(), m.ThrowTypeError("Iterator method called on incompatible receiver")
-	}
-
-	// Advance Map/Set cursor and format yielded value by iterator kind.
-	target := m.Obj(o.MapIter.Target)
-	if target == nil || target.Table == nil {
-		return m.IterResult(vm.Undef(), true), nil
-	}
-	k, v, ok := target.Table.NextEntry(&o.MapIter.Pos)
-	if !ok {
-		return m.IterResult(vm.Undef(), true), nil
-	}
-	if target.Kind == vm.ObjSet {
-		v = k
-	}
-	switch o.MapIter.Kind {
-	case vm.IterKeys:
-		return m.IterResult(k, false), nil
-	case vm.IterValues:
-		return m.IterResult(v, false), nil
-	default:
-		return m.IterResult(m.NewArray([]vm.Value{k, v}), false), nil
-	}
-}
-
+// genReturn is %GeneratorPrototype%.return: it finishes the generator as a
+// return at its paused yield would, running its finally blocks.
 func genReturn(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 	return genResume(m, this, 1, vm.Arg(args, 0))
 }
 
+// genThrow is %GeneratorPrototype%.throw: it throws the argument at the
+// generator's paused yield.
 func genThrow(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 	return genResume(m, this, 2, vm.Arg(args, 0))
 }
 
+// genResume resumes generator this with mode (0 next, 1 return, 2 throw) and
+// value arg, as psychoscript's gen_resume does, and wraps the step in an
+// iterator result.
 func genResume(m *vm.VM, this vm.Value, mode uint8, arg vm.Value) (vm.Value, error) {
-	// Validate generator receiver and guard against re-entrant execution.
 	if this.Kind != vm.KindObj {
 		return vm.Undef(), m.ThrowTypeError("Generator method called on incompatible receiver")
 	}
-	o := m.Obj(this.Obj)
-	if o == nil || o.Kind != vm.ObjGenerator || o.HostGen == nil {
+	if o := m.Obj(this.Obj); o == nil || o.Kind != vm.ObjGenerator || o.Gen == nil {
 		return vm.Undef(), m.ThrowTypeError("Generator method called on incompatible receiver")
 	}
-	if o.HostGen.State == vm.GenExecuting {
-		return vm.Undef(), m.ThrowTypeError("Generator is already running")
-	}
-
-	// Handle completed or pre-start return/throw transitions.
-	if o.HostGen.State == vm.GenCompleted || (o.HostGen.State == vm.GenSuspendedStart && mode != 0) {
-		o.HostGen.State = vm.GenCompleted
-		if mode == 2 {
-			return vm.Undef(), &vm.RuntimeError{Val: arg, Msg: "generator threw"}
-		}
-		if mode == 1 {
-			return m.IterResult(arg, true), nil
-		}
-		return m.IterResult(vm.Undef(), true), nil
-	}
-
-	// Execute generator step and update state based on completion or error.
-	o.HostGen.State = vm.GenExecuting
-	val, done, err := o.HostGen.Step(m, mode, arg)
-	if err != nil {
-		o.HostGen.State = vm.GenCompleted
-		return vm.Undef(), err
-	}
-	if done {
-		o.HostGen.State = vm.GenCompleted
-	} else {
-		o.HostGen.State = vm.GenSuspendedYield
+	val, done, thrown := m.ResumeGenerator(this.Obj, mode, arg)
+	if thrown != nil {
+		return vm.Undef(), m.Throw(*thrown)
 	}
 	return m.IterResult(val, done), nil
 }

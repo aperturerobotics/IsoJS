@@ -26,9 +26,7 @@ type Realm struct {
 	AsyncFunctionProto          Id
 	AsyncGeneratorFunctionProto Id
 	AsyncFromSyncProto          Id
-	// GeneratorNext is the built-in next of generators, or NoID.
-	GeneratorNext Id
-	IterProto     Id
+	IterProto                   Id
 
 	// URIErrorProto is the prototype of errors thrown by the URI functions.
 	URIErrorProto Id

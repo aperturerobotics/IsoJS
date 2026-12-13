@@ -1158,8 +1158,7 @@ func (c *bytecodeCompiler) compileExprStmt(e Expr) *CompileError {
 		} else {
 			c.emit(Op{Code: OpUndef})
 		}
-		c.emit(Op{Code: OpYieldDrop})
-		return nil
+		return c.emitYield(OpYieldDrop)
 	}
 	if err := c.compileExpr(e); err != nil {
 		return err
@@ -1838,6 +1837,12 @@ func (c *bytecodeCompiler) compileReturn(s *ReturnStmt) *CompileError {
 	} else {
 		c.emit(Op{Code: OpUndef})
 	}
+	return c.emitReturn()
+}
+
+// emitReturn returns the value on the stack, closing the enclosing iterators
+// and running the enclosing finally blocks first.
+func (c *bytecodeCompiler) emitReturn() *CompileError {
 	f := c.cur()
 	if err := c.unwindControls(len(f.controls)-1, 0); err != nil {
 		return err
@@ -1847,6 +1852,25 @@ func (c *bytecodeCompiler) compileReturn(s *ReturnStmt) *CompileError {
 	} else {
 		c.emit(Op{Code: OpReturn})
 	}
+	return nil
+}
+
+// emitYield emits yield op, OpYield or OpYieldDrop, as psychoscript's
+// yield_expr does: next() resumes at the op's target A, and a return(v)
+// request resumes at the return path that follows it with v on the stack.
+func (c *bytecodeCompiler) emitYield(code OpCode) *CompileError {
+	// Suspend, then lay out the return path a return request resumes at;
+	// an async generator awaits the returned value first.
+	at := c.emit(Op{Code: code})
+	if c.cur().isAsync {
+		c.emit(Op{Code: OpAwait})
+	}
+	if err := c.emitReturn(); err != nil {
+		return err
+	}
+
+	// Point next() past the return path.
+	c.patch(at)
 	return nil
 }
 
@@ -3133,8 +3157,7 @@ func (c *bytecodeCompiler) compileYield(y *YieldExpr) *CompileError {
 
 	// A plain yield suspends and finishes.
 	if !y.Delegate {
-		c.emit(Op{Code: OpYield})
-		return nil
+		return c.emitYield(OpYield)
 	}
 
 	// Delegate a yield* to an iterator held in a fresh local.

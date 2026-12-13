@@ -121,16 +121,6 @@ type MapIterData struct {
 	Kind IterKind
 }
 
-// HostGenState is the lifecycle state of a host-driven generator.
-type HostGenState uint8
-
-const (
-	GenSuspendedStart HostGenState = iota
-	GenSuspendedYield
-	GenExecuting
-	GenCompleted
-)
-
 // CombKind selects a promise combinator.
 type CombKind uint8
 

@@ -42,12 +42,9 @@ func TestVmCoreHelpersAndErrors(t *testing.T) {
 	}
 }
 
-func TestVmLoadBigintsAndGeneratorNext(t *testing.T) {
-	// Install Generator.prototype.next before Load so Load caches Realm.GeneratorNext.
+func TestVmLoadBigints(t *testing.T) {
+	// Load a program whose constants hold BigInts.
 	v := newTestVm()
-	nextFn := v.Method(v.Realm.GeneratorProto, "next", 1, func(m *Vm, _ Value, _ []Value, _ Id) (Value, error) {
-		return Undef(), nil
-	})
 	prog := &Program{
 		Consts: []Value{UndefValue(), UndefValue(), UndefValue()},
 		BigInts: []BigIntConst{
@@ -59,10 +56,7 @@ func TestVmLoadBigintsAndGeneratorNext(t *testing.T) {
 	}
 	v.Load(prog)
 
-	// Verify GeneratorNext caching and BigInt interning.
-	if v.Realm.GeneratorNext != nextFn.Obj {
-		t.Fatal("Load did not cache GeneratorNext")
-	}
+	// Verify BigInt interning.
 	if v.Consts[0].Kind != KindBig || v.Consts[0].Obj != v.Consts[1].Obj {
 		t.Fatalf("expected interned BigInt zero: %+v vs %+v", v.Consts[0], v.Consts[1])
 	}

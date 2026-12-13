@@ -1,0 +1,1 @@
+=> [{"value":1,"done":false},{"value":2,"done":false},{"value":3,"done":false},{"done":true},{"value":"a","done":false},{"value":[1,"a"],"done":false},{"value":["x","x"],"done":false},{"value":"x","done":false},{"done":true},"Iterator.prototype.next called on incompatible receiver a data object.",true]

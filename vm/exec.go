@@ -2256,7 +2256,18 @@ func (v *Vm) makeClosure(f *Frame, idx uint32) Value {
 			upvals[i] = f.Upvals[cap.Index]
 		}
 	}
-	obj := NewObj(v.Realm.FunctionProto, ObjClosure)
+
+	// Generator and async functions inherit their own kinds' prototypes.
+	fp := v.Realm.FunctionProto
+	switch {
+	case proto.IsGen && proto.IsAsync:
+		fp = v.Realm.AsyncGeneratorFunctionProto
+	case proto.IsGen:
+		fp = v.Realm.GeneratorFunctionProto
+	case proto.IsAsync:
+		fp = v.Realm.AsyncFunctionProto
+	}
+	obj := NewObj(fp, ObjClosure)
 	obj.Closure = &ClosureData{Proto: proto, Upvals: upvals, Home: NoID}
 
 	// An arrow keeps the this and home of the frame that creates it.
@@ -2268,7 +2279,19 @@ func (v *Vm) makeClosure(f *Frame, idx uint32) Value {
 			}
 		}
 	}
-	return ObjValue(v.Alloc(obj))
+	id := v.Alloc(obj)
+
+	// A generator function has its own prototype, which its generators
+	// inherit from; like psychoscript's, it is writable and configurable.
+	if proto.IsGen {
+		parent := v.Realm.GeneratorProto
+		if proto.IsAsync {
+			parent = v.Realm.AsyncGeneratorProto
+		}
+		p := v.Alloc(NewObj(parent, ObjOrdinary))
+		v.defineOwn(id, v.Names.Prototype, ObjValue(p), PropHidden)
+	}
+	return ObjValue(id)
 }
 
 // execCallInstruction invokes the callee on the stack with argc arguments.
