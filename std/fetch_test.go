@@ -777,3 +777,68 @@ func TestFetchSealPathCaps(t *testing.T) {
 		}
 	}
 }
+
+// TestFetchAbortWakesPendingBodyRead checks abort() after the head arrives wakes a read already waiting on the body
+// with one AbortError and then ends the body, and that cancelling the body wakes a waiting read with a clean end.
+func TestFetchAbortWakesPendingBodyRead(t *testing.T) {
+	srv := newFetchServer(t)
+	t.Cleanup(func() { close(srv.release) })
+	ns, _ := newTestFetch(UnrestrictedHttp())
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// openStream opens /stream, takes its head, reads the first chunk, and starts a read that waits for the second.
+	type read struct {
+		chunk []byte
+		err   error
+	}
+	openStream := func() (core.HostValue, *core.StreamingResponse, chan read) {
+		ex, err := callMethod(t, ns, "open", objectOf(fieldPair("url", str(srv.URL+"/stream"))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		head, err := callMethod(t, ex, "head")
+		if err != nil || head.Kind != core.KindResponse {
+			t.Fatalf("head = %+v, %v", head, err)
+		}
+		resp := head.Response
+		if chunk, err := resp.Body.NextChunk(ctx); err != nil || string(chunk) != "first" {
+			t.Fatalf("first chunk = %q, %v", chunk, err)
+		}
+		pending := make(chan read, 1)
+		go func() {
+			chunk, err := resp.Body.NextChunk(ctx)
+			pending <- read{chunk, err}
+		}()
+		return ex, resp, pending
+	}
+	await := func(pending chan read) read {
+		t.Helper()
+		select {
+		case r := <-pending:
+			return r
+		case <-time.After(5 * time.Second):
+			t.Fatal("the pending body read never woke")
+			return read{}
+		}
+	}
+
+	// Abort wakes the waiting read with an AbortError, and the body is over after it.
+	ex, resp, pending := openStream()
+	if _, err := callMethod(t, ex, "abort"); err != nil {
+		t.Fatal(err)
+	}
+	if r := await(pending); r.err == nil || !strings.Contains(r.err.Error(), "aborted") {
+		t.Fatalf("read after abort = %q, %v; want AbortError", r.chunk, r.err)
+	}
+	if chunk, err := resp.Body.NextChunk(ctx); chunk != nil || err != nil {
+		t.Fatalf("read after the AbortError = %q, %v; want the end", chunk, err)
+	}
+
+	// Cancelling the body wakes the waiting read with a clean end.
+	_, resp, pending = openStream()
+	resp.Body.Cancel(core.Undefined())
+	if r := await(pending); r.chunk != nil || r.err != nil {
+		t.Fatalf("read after cancel = %q, %v; want the end", r.chunk, r.err)
+	}
+}

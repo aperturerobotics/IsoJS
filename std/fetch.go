@@ -344,17 +344,26 @@ type bodyItem struct {
 	eof   bool
 }
 
+// responseBodyQueue carries response chunks from the exchange goroutine to the program. A read ends when the
+// producer ends the body, when the program cancels it (clean end), or when the exchange is aborted (one AbortError,
+// then a clean end), and a pending read wakes for each of these.
 type responseBodyQueue struct {
 	ch     chan bodyItem
 	closed atomic.Bool
 	done   chan struct{}
 	once   sync.Once
+	// aborted is closed when the program aborts the exchange.
+	aborted <-chan struct{}
+	// abortReported is set once a read has returned the AbortError.
+	abortReported atomic.Bool
 }
 
-func newResponseBodyQueue() *responseBodyQueue {
+// newResponseBodyQueue returns an empty queue that ends with an AbortError once aborted is closed.
+func newResponseBodyQueue(aborted <-chan struct{}) *responseBodyQueue {
 	return &responseBodyQueue{
-		ch:   make(chan bodyItem, bodyQueueDepth),
-		done: make(chan struct{}),
+		ch:      make(chan bodyItem, bodyQueueDepth),
+		done:    make(chan struct{}),
+		aborted: aborted,
 	}
 }
 
@@ -389,20 +398,49 @@ func (q *responseBodyQueue) close() {
 	})
 }
 
+// NextChunk returns the next chunk, nil at the end of the body, or the read's error. An abort discards buffered chunks
+// and wins over them; a cancelled body ends cleanly even when its producer already stopped.
 func (q *responseBodyQueue) NextChunk(ctx context.Context) ([]byte, error) {
+	// Report an abort before any buffered chunk.
+	select {
+	case <-q.aborted:
+		return nil, q.abortErr()
+	default:
+	}
+
+	// Wait for a chunk, the end, a cancel, an abort, or the caller giving up.
 	select {
 	case <-ctx.Done():
 		q.close()
 		return nil, ctx.Err()
+	case <-q.aborted:
+		return nil, q.abortErr()
+	case <-q.done:
+		return nil, nil
 	case item, ok := <-q.ch:
 		if !ok || item.eof {
 			return nil, nil
 		}
 		if item.err != nil {
+			// A read the abort interrupted fails as the abort, not as a transport error.
+			select {
+			case <-q.aborted:
+				return nil, q.abortErr()
+			default:
+			}
 			return nil, typeError(item.err.Error())
 		}
 		return item.chunk, nil
 	}
+}
+
+// abortErr returns the AbortError for the first read after an abort and a clean end for every read after it.
+func (q *responseBodyQueue) abortErr() error {
+	q.close()
+	if q.abortReported.Swap(true) {
+		return nil
+	}
+	return thrownError("AbortError", "the request was aborted")
 }
 
 func (q *responseBodyQueue) Cancel(_ core.HostValue) {
@@ -550,6 +588,7 @@ func runExchange(
 	bodyStream *requestStreamReader,
 	secrets Secrets,
 	head *core.Promise[headResult],
+	abortCtx context.Context,
 	cancelled *atomic.Bool,
 	scope HttpScope,
 ) {
@@ -601,8 +640,9 @@ func runExchange(
 			}
 		}
 
-		// Compute remaining timeout budget across all redirect hops.
-		ctx := context.Background()
+		// Compute remaining timeout budget across all redirect hops, under the abort context so abort() interrupts the
+		// request and any body read in flight.
+		ctx := abortCtx
 		var cancelCtx context.CancelFunc
 		if req.timeout != nil {
 			rem := *req.timeout - time.Since(started)
@@ -666,7 +706,7 @@ func runExchange(
 			}
 			location := resp.Header.Get("Location")
 			if location == "" {
-				deliverAnswer(method, redactText(currentURL, req.urlSecrets), redirected, resp, cancelCtx, req.seal, secrets, head, cancelled)
+				deliverAnswer(method, redactText(currentURL, req.urlSecrets), redirected, resp, cancelCtx, req.seal, secrets, head, abortCtx.Done(), cancelled)
 				return
 			}
 			_ = resp.Body.Close()
@@ -725,7 +765,7 @@ func runExchange(
 			continue
 		}
 
-		deliverAnswer(method, redactText(currentURL, req.urlSecrets), redirected, resp, cancelCtx, req.seal, secrets, head, cancelled)
+		deliverAnswer(method, redactText(currentURL, req.urlSecrets), redirected, resp, cancelCtx, req.seal, secrets, head, abortCtx.Done(), cancelled)
 		return
 	}
 }
@@ -738,6 +778,7 @@ func deliverAnswer(
 	seal [][]pathStep,
 	secrets Secrets,
 	head *core.Promise[headResult],
+	aborted <-chan struct{},
 	cancelled *atomic.Bool,
 ) {
 	defer func() {
@@ -752,7 +793,7 @@ func deliverAnswer(
 	var queue *responseBodyQueue
 	var body core.HttpBody
 	if !isBodiless(method, status) {
-		queue = newResponseBodyQueue()
+		queue = newResponseBodyQueue(aborted)
 		body = queue
 	}
 
@@ -831,9 +872,11 @@ type exchangeHandle struct {
 	head      *core.Promise[headResult]
 	headTaken bool
 	cancelled *atomic.Bool
-	headDone  bool
-	bodyDone  bool
-	guard     *core.SuspendGuard
+	// abort cancels the exchange's context, interrupting the request and waking body reads.
+	abort    context.CancelFunc
+	headDone bool
+	bodyDone bool
+	guard    *core.SuspendGuard
 }
 
 func (h *exchangeHandle) maybeRelease() {
@@ -959,16 +1002,18 @@ func FetchNamespace(client *http.Client, userAgent string, secrets Secrets, scop
 
 		headPromise := core.NewPromise[headResult]()
 		cancelled := &atomic.Bool{}
+		abortCtx, abortExchange := context.WithCancel(context.Background())
 		guard := core.NewSuspendGuard("open fetch request")
 		handle := &exchangeHandle{
 			bodyCh:    bodyCh,
 			head:      headPromise,
 			cancelled: cancelled,
+			abort:     abortExchange,
 			bodyDone:  bodyCh == nil,
 			guard:     guard,
 		}
 
-		go runExchange(client, userAgent, req, bodyBytes, bodyStream, secrets, headPromise, cancelled, scope)
+		go runExchange(client, userAgent, req, bodyBytes, bodyStream, secrets, headPromise, abortCtx, cancelled, scope)
 
 		writeFn := core.NewSyncHostFunction(func(args []core.HostValue) (core.HostValue, error) {
 			chunk, ok := bytesFrom(argAt(args, 0))
@@ -1041,6 +1086,7 @@ func FetchNamespace(client *http.Client, userAgent string, secrets Secrets, scop
 		abortFn := core.NewSyncHostFunction(func(_ []core.HostValue) (core.HostValue, error) {
 			handle.mu.Lock()
 			handle.cancelled.Store(true)
+			handle.abort()
 			ch := handle.bodyCh
 			handle.bodyCh = nil
 			handle.bodyDone = true
