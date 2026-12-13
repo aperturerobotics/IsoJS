@@ -1801,12 +1801,27 @@ func (c *bytecodeCompiler) unwindControls(from, to int) *CompileError {
 		}
 		if ctrl.kind == ctrlTryFinally && ctrl.finBlock != nil {
 			c.emit(Op{Code: OpPopTry})
-			if err := c.compileBlock(ctrl.finBlock); err != nil {
+			if err := c.compileOuterFinally(i, ctrl.finBlock); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// compileOuterFinally inlines the finally block of control entry i, which
+// runs outside its try: a return, break or continue inside it sees only the
+// entries enclosing the try. The block compiles against a copy of those
+// entries, whose recorded jumps are copied back.
+func (c *bytecodeCompiler) compileOuterFinally(i int, fin *BlockStmt) *CompileError {
+	// Compile against a copy of the outer entries and keep their new jumps.
+	f := c.cur()
+	saved := f.controls
+	f.controls = append([]controlEntry(nil), saved[:i]...)
+	err := c.compileBlock(fin)
+	copy(saved, f.controls[:i])
+	f.controls = saved
+	return err
 }
 
 func (c *bytecodeCompiler) compileJumpOut(isBreak bool, label string, at uint32) *CompileError {
