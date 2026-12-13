@@ -6,6 +6,9 @@ import (
 	"math/big"
 	"strconv"
 	"strings"
+
+	"github.com/aperturerobotics/isojs/builtins/numfmt"
+	"github.com/aperturerobotics/isojs/value"
 )
 
 // Numeric formatting and IEEE 754 constants.
@@ -52,7 +55,6 @@ const (
 	f16FracShift    = f64ExpShift - f16FracBits // 42
 	f16QuietNaN     = 0x7E00
 	uint32Modulus   = 4294967296.0
-	radixDigits     = "0123456789abcdefghijklmnopqrstuvwxyz"
 )
 
 // ToInteger converts a float64 to an integral number per ECMA-262 ToIntegerOrInfinity.
@@ -147,152 +149,35 @@ func NumToString(x float64) string {
 	return fmt.Sprintf("%s.%se%s%d", digits[:1], digits[1:], expSign, expAbs)
 }
 
-// NumToFixed formats a non-negative finite float64 with exactly digits decimal places.
+// NumToFixed formats a non-negative finite float64 with exactly digits
+// decimal places, rounding the exact binary value half up as
+// Number.prototype.toFixed specifies.
 func NumToFixed(x float64, digits int) string {
-	// Format non-finite values by name; otherwise emit fixed decimal digits.
-	if math.IsNaN(x) {
-		return "NaN"
-	}
-	if math.IsInf(x, 1) {
-		return "Infinity"
-	}
-	if math.IsInf(x, -1) {
-		return "-Infinity"
-	}
-	return strconv.FormatFloat(x, 'f', digits, 64)
+	return value.NumToFixed(x, digits)
 }
 
-// ToRadix formats x in the given radix (2..36) per ECMA-262 Number.prototype.toString.
+// ToRadix formats x in the given radix (2..36) per ECMA-262
+// Number.prototype.toString, with the shortest digits that round trip.
 func ToRadix(x float64, radix int) string {
-	// Handle non-finite and zero values before base conversion.
-	if math.IsNaN(x) {
-		return "NaN"
-	}
-	if x == 0 {
-		return "0"
-	}
-	if math.IsInf(x, 1) {
-		return "Infinity"
-	}
-	if math.IsInf(x, -1) {
-		return "-Infinity"
-	}
 	if radix == DefaultRadix {
 		return NumToString(x)
 	}
-	neg := x < 0
-	if neg {
-		x = -x
-	}
-
-	// Split into exact integer and fractional parts via big.Rat for accurate radix digits.
-	intPart, fracPart := math.Modf(x)
-	intBig, _ := new(big.Float).SetPrec(1024).SetFloat64(intPart).Int(nil)
-	var out strings.Builder
-	if neg {
-		out.WriteByte('-')
-	}
-	out.WriteString(intBig.Text(radix))
-	if fracPart > 0 {
-		out.WriteByte('.')
-		// Convert fractional part up to float64 precision bound.
-		const maxFracDigits = 54
-		rem := fracPart
-		r := float64(radix)
-		for i := 0; i < maxFracDigits && rem > 0; i++ {
-			rem *= r
-			d := int(math.Floor(rem))
-			if d >= radix {
-				d = radix - 1
-			}
-			out.WriteByte(radixDigits[d])
-			rem -= float64(d)
-		}
-	}
-	return out.String()
+	return numfmt.ToRadix(x, uint32(radix))
 }
 
-// ToExponential formats a finite float64 in exponential notation per ECMA-262.
+// ToExponential formats a finite float64 in exponential notation per
+// ECMA-262, using the shortest round trip digits when hasDigits is false.
 func ToExponential(x float64, digits int, hasDigits bool) string {
-	// Normalize -0.0 to +0.0 per ECMA-262 Number.prototype.toExponential.
-	if x == 0 {
-		x = 0
+	if !hasDigits {
+		digits = -1
 	}
-	neg := math.Signbit(x)
-	if neg {
-		x = -x
-	}
-
-	// Format with the requested digits, and split the mantissa from the exponent.
-	prec := -1
-	if hasDigits {
-		prec = digits
-	}
-	s := strconv.FormatFloat(x, 'e', prec, 64)
-	eIdx := strings.IndexByte(s, 'e')
-	mant := s[:eIdx]
-	exp, _ := strconv.Atoi(s[eIdx+1:])
-
-	// Write the exponent with an explicit sign, then the sign of a negative value.
-	sign := ""
-	if neg {
-		sign = "-"
-	}
-	expSign := "+"
-	if exp < 0 {
-		expSign = "-"
-		exp = -exp
-	}
-	return fmt.Sprintf("%s%se%s%d", sign, mant, expSign, exp)
+	return numfmt.ToExponential(x, digits)
 }
 
-// ToPrecision formats a finite float64 with p significant digits per ECMA-262.
+// ToPrecision formats a finite float64 with p significant digits per
+// ECMA-262, choosing the larger value on a tie.
 func ToPrecision(x float64, p int) string {
-	// Normalize -0.0 to +0.0 per ECMA-262 Number.prototype.toPrecision.
-	if x == 0 {
-		if p == 1 {
-			return "0"
-		}
-		return "0." + strings.Repeat("0", p-1)
-	}
-	neg := math.Signbit(x)
-	if neg {
-		x = -x
-	}
-
-	// Format in scientific notation with p-1 fractional digits to get exact rounded digits.
-	s := strconv.FormatFloat(x, 'e', p-1, 64)
-	eIdx := strings.IndexByte(s, 'e')
-	mant := s[:eIdx]
-	exp, _ := strconv.Atoi(s[eIdx+1:])
-	digits := strings.ReplaceAll(mant, ".", "")
-	sign := ""
-	if neg {
-		sign = "-"
-	}
-
-	// Use exponential notation when exponent < -6 or exponent >= p.
-	if exp < -6 || exp >= p {
-		expSign := "+"
-		expAbs := exp
-		if expAbs < 0 {
-			expSign = "-"
-			expAbs = -expAbs
-		}
-		if p == 1 {
-			return fmt.Sprintf("%s%se%s%d", sign, digits, expSign, expAbs)
-		}
-		return fmt.Sprintf("%s%s.%se%s%d", sign, digits[:1], digits[1:], expSign, expAbs)
-	}
-
-	// Fixed notation for -6 <= exp < p.
-	if exp == p-1 {
-		return sign + digits
-	}
-	if exp >= 0 {
-		return sign + digits[:exp+1] + "." + digits[exp+1:]
-	}
-	return sign + "0." + strings.Repeat("0", -exp-1) + digits
+	return numfmt.ToPrecision(x, p)
 }
 
 // F16Round rounds x to the nearest IEEE 754 binary16 (half-precision) float,
