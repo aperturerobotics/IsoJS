@@ -164,18 +164,18 @@ func installLiveMath(v *jsvm.Vm) {
 // lSumPrecise is Math.sumPrecise: it sums an iterable of numbers exactly and
 // throws a TypeError for any other element.
 func lSumPrecise(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	// Collect the iterable, then require every item to be a number and sum them
-	// exactly.
-	items, err := v.CollectIterable(jsvm.Arg(args, 0))
+	// Require each item to be a number as the iterable yields it, then sum
+	// them exactly.
+	var xs []float64
+	err := v.EachIterable(jsvm.Arg(args, 0), func(it jsvm.Value) error {
+		if it.Kind != jsvm.KindNum {
+			return v.ThrowTypeError("Math.sumPrecise requires an iterable of numbers.")
+		}
+		xs = append(xs, it.Num)
+		return nil
+	})
 	if err != nil {
 		return jsvm.UndefVal(), err
-	}
-	xs := make([]float64, len(items))
-	for i, it := range items {
-		if it.Kind != jsvm.KindNum {
-			return jsvm.UndefVal(), v.ThrowTypeError("Math.sumPrecise requires an iterable of numbers.")
-		}
-		xs[i] = it.Num
 	}
 	return jsvm.NumValue(SumPrecise(xs)), nil
 }

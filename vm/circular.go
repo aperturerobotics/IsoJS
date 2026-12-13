@@ -1,5 +1,7 @@
 package vm
 
+import "fmt"
+
 // A value never refers to itself through data: a write that would make a
 // container reachable from the value it stores fails with a TypeError of
 // diagnostic kind InvalidDataValue, as psychoscript's reject_circular does.
@@ -164,6 +166,41 @@ func (v *Vm) HasOwnAccessor(id Id) bool { return v.hasOwnAccessor(id) }
 func (v *Vm) hasOwnAccessor(id Id) bool {
 	for i := range v.Heap.Get(id).Props.List {
 		if v.Heap.Get(id).Props.List[i].IsAccessor() {
+			return true
+		}
+	}
+	return false
+}
+
+// ProgramGetter reports whether reading key on object id runs a getter the
+// program defined: the first own property found along the prototype chain
+// is an accessor whose getter is not native, as psychoscript's
+// has_program_getter decides.
+func (v *Vm) ProgramGetter(id Id, key Atom) bool {
+	for cur := id; cur != NoID; cur = v.Heap.Get(cur).Proto {
+		slot, ok := v.OwnSlot(cur, key)
+		if !ok {
+			continue
+		}
+		if !slot.Accessor || slot.Get.Kind != KindObj {
+			return false
+		}
+		return v.Heap.Get(slot.Get.Obj).Kind != ObjNative
+	}
+	return false
+}
+
+// UnreachableAccessor throws psychoscript's TypeError for a built-in that
+// reached a program getter it cannot call.
+func (v *Vm) UnreachableAccessor(key Atom) error {
+	return v.ThrowTypeError(fmt.Sprintf("A built-in cannot call the getter or setter '%s' here; read the property into a variable first.", v.Atoms.Text(key)))
+}
+
+// HasOwnIndex reports whether id has an own property keyed by an array
+// index.
+func (v *Vm) HasOwnIndex(id Id) bool {
+	for i := range v.Heap.Get(id).Props.List {
+		if _, ok := arrayIndex(v.Atoms.Text(v.Heap.Get(id).Props.List[i].Key)); ok {
 			return true
 		}
 	}

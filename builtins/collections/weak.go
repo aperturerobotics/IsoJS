@@ -69,34 +69,39 @@ func newWeak(m *vm.VM, this vm.Value, args []vm.Value, proto vm.ID, pairs bool) 
 
 	// Fill it from the iterable: [key, value] entries for a WeakMap, values
 	// for a WeakSet.
-	items, err := m.CollectIterable(src)
-	if err != nil {
-		return vm.Undef(), err
-	}
 	k0, k1 := m.Atoms.Intern("0"), m.Atoms.Intern("1")
-	for _, item := range items {
+	err := m.EachIterable(src, func(item vm.Value) error {
+		// A WeakSet adds the value itself.
 		if !pairs {
 			if err := weakKey(m, item, "in weak set"); err != nil {
-				return vm.Undef(), err
+				return err
 			}
 			tbl.Set(m.MapKey(item), item, vm.Undef())
-			continue
+			return nil
 		}
+
+		// A WeakMap reads the entry object's key and value.
 		if item.Kind != vm.KindObj {
-			return vm.Undef(), m.ThrowTypeError("new WeakMap(...) expects [key, value] pairs as entry objects.")
+			return m.ThrowTypeError("new WeakMap(...) expects [key, value] pairs as entry objects.")
 		}
 		k, err := m.Get(item.Obj, k0)
 		if err != nil {
-			return vm.Undef(), err
+			return err
 		}
 		v, err := m.Get(item.Obj, k1)
 		if err != nil {
-			return vm.Undef(), err
+			return err
 		}
+
+		// Only a value that can be held weakly may be a key.
 		if err := weakKey(m, k, "as weak map key"); err != nil {
-			return vm.Undef(), err
+			return err
 		}
 		tbl.Set(m.MapKey(k), k, v)
+		return nil
+	})
+	if err != nil {
+		return vm.Undef(), err
 	}
 	return vm.ObjVal(id), nil
 }

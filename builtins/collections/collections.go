@@ -164,16 +164,13 @@ func mapCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 		return vm.ObjVal(id), nil
 	}
 
-	// Populate entries from iterable of [key, value] entry objects.
-	items, err := m.CollectIterable(src)
-	if err != nil {
-		return vm.Undef(), err
-	}
+	// Add each [key, value] entry object as the iterable yields it.
 	k0 := m.Atoms.Intern("0")
 	k1 := m.Atoms.Intern("1")
-	for _, entry := range items {
+	err := m.EachIterable(src, func(entry vm.Value) error {
+		// Require an entry object, then read its key and value.
 		if entry.Kind != vm.KindObj {
-			return vm.Undef(), m.ThrowTypeError("new Map(...) expects [key, value] pairs as entry objects.")
+			return m.ThrowTypeError("new Map(...) expects [key, value] pairs as entry objects.")
 		}
 		var k, v vm.Value
 		eo := m.Obj(entry.Obj)
@@ -189,6 +186,10 @@ func mapCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 			v = m.GetObj(entry.Obj, k1)
 		}
 		tbl.Set(m.MapKey(k), k, v)
+		return nil
+	})
+	if err != nil {
+		return vm.Undef(), err
 	}
 	return vm.ObjVal(id), nil
 }

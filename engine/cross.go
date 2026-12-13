@@ -100,7 +100,7 @@ func crossThenable(v *vm.Vm, val vm.Value) bool {
 	case vm.ObjNamespace:
 		return false
 	}
-	if crossProgramGetter(v, val.Obj, v.Names.Then) {
+	if v.ProgramGetter(val.Obj, v.Names.Then) {
 		return true
 	}
 	return v.IsCallable(v.GetObj(val.Obj, v.Names.Then))
@@ -124,23 +124,6 @@ func crossAwait(v *vm.Vm, val vm.Value) (vm.Value, error) {
 		return vm.UndefValue(), v.Throw(pd.Value)
 	}
 	return vm.UndefValue(), ErrResultPending
-}
-
-// crossProgramGetter reports whether reading key on object id runs a getter
-// the program defined: the first own property found along the prototype chain
-// is an accessor whose getter is not native.
-func crossProgramGetter(v *vm.Vm, id vm.Id, key vm.Atom) bool {
-	for cur := id; cur != vm.NoID; cur = v.Heap.Get(cur).Proto {
-		slot, ok := v.OwnSlot(cur, key)
-		if !ok {
-			continue
-		}
-		if !slot.Accessor || slot.Get.Kind != vm.KindObj {
-			return false
-		}
-		return v.Heap.Get(slot.Get.Obj).Kind != vm.ObjNative
-	}
-	return false
 }
 
 // crossHasAccessor reports whether object id has an own accessor property.
@@ -297,8 +280,8 @@ func (f *crossFast) visit(val vm.Value, depth int) (core.HostValue, bool, error)
 	}
 
 	// Promises and program getters run in the walk.
-	if o.Kind == vm.ObjPromise || crossHasAccessor(v, id) || crossProgramGetter(v, id, v.Names.ToJSON) ||
-		(o.Kind == vm.ObjError && (crossProgramGetter(v, id, v.Names.Name) || crossProgramGetter(v, id, v.Names.Message))) {
+	if o.Kind == vm.ObjPromise || crossHasAccessor(v, id) || v.ProgramGetter(id, v.Names.ToJSON) ||
+		(o.Kind == vm.ObjError && (v.ProgramGetter(id, v.Names.Name) || v.ProgramGetter(id, v.Names.Message))) {
 		return core.HostValue{}, true, nil
 	}
 

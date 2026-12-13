@@ -297,11 +297,9 @@ func TestArrayFrom(t *testing.T) {
 	if dump(t, v, r) != "7,8" {
 		t.Fatalf("from(bytes) = %q", dump(t, v, r))
 	}
-	// Primitive non-string yields empty array.
-	r = call(t, v, ctor, "from", vm.NumVal(42))
-	if dump(t, v, r) != "" {
-		t.Fatalf("from(42) = %q", dump(t, v, r))
-	}
+	// A primitive that is not a string is no source, as in psychoscript.
+	_, err = v.CallMethod(ctor, "from", vm.NumVal(42))
+	wantErr(t, err, "Array.from expects an iterable or array-like value, received a number.")
 	// String iterates by code point.
 	r = call(t, v, ctor, "from", v.StrVal("a\U0001F600"))
 	if len(v.Obj(r.Obj).Items) != 2 {

@@ -644,30 +644,33 @@ func liveGroupBy(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.V
 // liveFromEntries is Object.fromEntries: each entry's key is read and
 // converted, then its value read and defined.
 func liveFromEntries(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	// Read every entry first, then define each key on a fresh object.
-	entries, err := v.CollectIterable(jsvm.Arg(args, 0))
-	if err != nil {
-		return jsvm.UndefValue(), err
-	}
+	// Define each entry's key on a fresh object as the iterable yields it.
 	out := v.NewObject()
 	zero, one := v.Atoms.Intern("0"), v.Atoms.Intern("1")
-	for _, e := range entries {
+	err := v.EachIterable(jsvm.Arg(args, 0), func(e jsvm.Value) error {
+		// Require an entry object and convert its key.
 		if e.Kind != jsvm.KindObj {
-			return jsvm.UndefValue(), v.ThrowTypeError("Object.fromEntries expects [key, value] entry objects.")
+			return v.ThrowTypeError("Object.fromEntries expects [key, value] entry objects.")
 		}
 		kv, err := v.Get(e.Obj, zero)
 		if err != nil {
-			return jsvm.UndefValue(), err
+			return err
 		}
 		k, err := v.KeyOf(kv)
 		if err != nil {
-			return jsvm.UndefValue(), err
+			return err
 		}
+
+		// Read its value and define the key.
 		x, err := v.Get(e.Obj, one)
 		if err != nil {
-			return jsvm.UndefValue(), err
+			return err
 		}
 		v.Define(out, k, x)
+		return nil
+	})
+	if err != nil {
+		return jsvm.UndefValue(), err
 	}
 	return jsvm.ObjValue(out), nil
 }

@@ -261,7 +261,7 @@ func arrayOf(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 }
 
 func arrayFrom(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
-	// Validate optional mapping function and collect elements from source.
+	// Validate the source and the optional mapping function.
 	src := vm.Arg(args, 0)
 	if src.IsNullish() {
 		return vm.UndefVal(), v.ThrowTypeError("Cannot convert undefined or null to object.")
@@ -274,40 +274,54 @@ func arrayFrom(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 		}
 	}
 
-	// Collect the source's elements, and return them as they are when there is no
-	// mapping function.
-	raw, err := collectArrayLike(v, src)
+	// Read the source's elements, mapping each with its index as it is read.
+	var each func(int, vm.Value) (vm.Value, error)
+	if !mapFn.IsUndef() {
+		each = func(i int, x vm.Value) (vm.Value, error) {
+			return v.Invoke(mapFn, thisArg, []vm.Value{x, vm.NumVal(float64(i))})
+		}
+	}
+	out, err := collectArrayLike(v, src, each)
 	if err != nil {
 		return vm.UndefVal(), err
-	}
-	if mapFn.IsUndef() {
-		return v.NewArray(raw), nil
-	}
-
-	// Map each element with its index.
-	out := make([]vm.Value, len(raw))
-	for i, item := range raw {
-		mapped, err := v.Invoke(mapFn, thisArg, []vm.Value{item, vm.NumVal(float64(i))})
-		if err != nil {
-			return vm.UndefVal(), err
-		}
-		out[i] = mapped
 	}
 	return v.NewArray(out), nil
 }
 
-func collectArrayLike(v *vm.VM, src vm.Value) ([]vm.Value, error) {
+// collectArrayLike reads src's elements as Array.from does, passing each
+// with its index to each as it is read and keeping what each returns; a nil
+// each keeps the elements as they are. An
+// iterable is stepped one value at a time, so each sees the iterator's
+// effects in order, and the iterator is closed when each fails.
+func collectArrayLike(v *vm.VM, src vm.Value, each func(int, vm.Value) (vm.Value, error)) ([]vm.Value, error) {
 	// Support strings, arrays, byte views, and generic array-like objects with length.
+	var out []vm.Value
+	add := func(x vm.Value) error {
+		// Keep x as it is, or what each makes of it.
+		if each == nil {
+			out = append(out, x)
+			return nil
+		}
+		y, err := each(len(out), x)
+		if err != nil {
+			return err
+		}
+		out = append(out, y)
+		return nil
+	}
 	if src.Kind == vm.KindStr {
-		runes := []rune(v.Text(src.Str))
-		out := make([]vm.Value, len(runes))
-		for i, r := range runes {
-			out[i] = v.StrVal(string(r))
+		for _, r := range v.Text(src.Str) {
+			if err := add(v.StrVal(string(r))); err != nil {
+				return nil, err
+			}
 		}
 		return out, nil
 	}
-	if src.Kind != vm.KindObj {
-		return []vm.Value{}, nil
+	if src.Kind != vm.KindObj || v.Obj(src.Obj).Kind == vm.ObjPromise {
+		// A promise iterates nothing, so neither it nor a primitive is a source.
+		if src.Kind != vm.KindObj || !v.IsIterable(src) {
+			return nil, v.Throw(v.InvalidData(fmt.Sprintf("Array.from expects an iterable or array-like value, received %s.", v.DescribeValue(src))))
+		}
 	}
 
 	// An iterable follows the iterator protocol, which walks an array whose
@@ -322,7 +336,19 @@ func collectArrayLike(v *vm.VM, src vm.Value) ([]vm.Value, error) {
 		if v.IsArray(src) && v.ArrayLen(src.Obj) > vm.MaxArrayItems {
 			return nil, v.ThrowRangeError("Invalid array length.")
 		}
-		return v.CollectIterable(src)
+		err := v.EachIterable(src, func(x vm.Value) error {
+			if len(out) >= vm.MaxArrayItems {
+				return v.ThrowRangeError("Invalid array length.")
+			}
+			return add(x)
+		})
+		if err != nil {
+			return nil, err
+		}
+		if out == nil {
+			out = []vm.Value{}
+		}
+		return out, nil
 	}
 
 	// An array with no iterator method, in a realm without the builtins,
@@ -331,25 +357,31 @@ func collectArrayLike(v *vm.VM, src vm.Value) ([]vm.Value, error) {
 		if err := v.Densify(src.Obj); err != nil {
 			return nil, err
 		}
-		items := denseItems(v, src.Obj)
-		out := make([]vm.Value, len(items))
-		for i, item := range items {
-			out[i] = undefHole(item)
+		for _, item := range slices.Clone(denseItems(v, src.Obj)) {
+			if err := add(undefHole(item)); err != nil {
+				return nil, err
+			}
 		}
 		return out, nil
 	}
 	if bd, ok := v.AsBytes(src.Obj); ok {
-		data := bd.Slice()
-		out := make([]vm.Value, len(data))
-		for i, b := range data {
-			out[i] = vm.NumVal(float64(b))
+		for _, b := range slices.Clone(bd.Slice()) {
+			if err := add(vm.NumVal(float64(b))); err != nil {
+				return nil, err
+			}
 		}
 		return out, nil
 	}
 
-	// Any other object is array-like: read its length as a number.
-	lenVal, err := v.Get(src.Obj, v.Names.Length)
-	if err != nil {
+	// Any other object is array-like: read its length as a number. As in
+	// psychoscript, a program getter for it is not called: it fails, or with
+	// a mapping function, reads as undefined.
+	lenVal := vm.UndefVal()
+	if v.ProgramGetter(src.Obj, v.Names.Length) {
+		if each == nil {
+			return nil, v.UnreachableAccessor(v.Names.Length)
+		}
+	} else if lenVal, err = v.Get(src.Obj, v.Names.Length); err != nil {
 		return nil, err
 	}
 	num, err := v.ToNumber(lenVal)
@@ -362,14 +394,27 @@ func collectArrayLike(v *vm.VM, src vm.Value) ([]vm.Value, error) {
 	if length > vm.MaxArrayItems {
 		return nil, v.ThrowRangeError("Invalid array length.")
 	}
+
+	// Read each element when it is read: psychoscript reads none, giving
+	// undefined, when the object has no own index property, and fails on a
+	// program getter.
 	n := int(length)
-	out := make([]vm.Value, n)
+	indexed := v.HasOwnIndex(src.Obj)
+	out = make([]vm.Value, 0, n)
 	for i := 0; i < n; i++ {
-		el, err := v.Get(src.Obj, v.Atoms.Intern(strconv.Itoa(i)))
-		if err != nil {
+		el := vm.UndefVal()
+		if indexed {
+			key := v.Atoms.Intern(strconv.Itoa(i))
+			if v.ProgramGetter(src.Obj, key) {
+				return nil, v.UnreachableAccessor(key)
+			}
+			if el, err = v.Get(src.Obj, key); err != nil {
+				return nil, err
+			}
+		}
+		if err := add(el); err != nil {
 			return nil, err
 		}
-		out[i] = el
 	}
 	return out, nil
 }
