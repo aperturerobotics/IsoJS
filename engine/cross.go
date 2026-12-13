@@ -153,6 +153,19 @@ func crossHasAccessor(v *vm.Vm, id vm.Id) bool {
 	return false
 }
 
+// crossHostForm is the leaf form of host object id: a Headers object's
+// entries object (vm.JSONValued) or the text of a URL or URLSearchParams
+// (vm.Texted). ok is false for any other object.
+func crossHostForm(v *vm.Vm, id vm.Id) (vm.Value, bool) {
+	switch d := v.Heap.Get(id).Data.(type) {
+	case vm.JSONValued:
+		return d.JSONValue(v), true
+	case vm.Texted:
+		return v.StrVal(d.JSText(v)), true
+	}
+	return vm.Value{}, false
+}
+
 // crossScalar crosses a primitive: ok is false for an object or BigInt, and an
 // absent value (undefined) is core.Undefined.
 func crossScalar(v *vm.Vm, val vm.Value) (core.HostValue, bool) {
@@ -287,6 +300,12 @@ func (f *crossFast) visit(val vm.Value, depth int) (core.HostValue, bool, error)
 	if o.Kind == vm.ObjPromise || crossHasAccessor(v, id) || crossProgramGetter(v, id, v.Names.ToJSON) ||
 		(o.Kind == vm.ObjError && (crossProgramGetter(v, id, v.Names.Name) || crossProgramGetter(v, id, v.Names.Message))) {
 		return core.HostValue{}, true, nil
+	}
+
+	// A web object with no toJSON of its own crosses as a leaf, as
+	// psychoscript's leaf_to_host gives it, ignoring an inherited toJSON.
+	if form, ok := crossHostForm(v, id); ok && !v.HasOwn(id, v.Names.ToJSON) {
+		return f.visit(form, depth)
 	}
 
 	// A Date whose toJSON is Date.prototype's crosses as its ISO text; any
@@ -448,6 +467,9 @@ func (w *crossWalk) classify(val vm.Value, depth int) (core.HostValue, bool, err
 		return core.HostValue{}, false, nil
 	}
 	id := val.Obj
+	if form, ok := crossHostForm(v, id); ok {
+		return w.classify(form, depth)
+	}
 	if err := crossBytesError(v, id); err != nil {
 		return core.HostValue{}, false, err
 	}

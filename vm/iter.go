@@ -361,6 +361,17 @@ func (v *Vm) StepExoticIter(id Id) (Value, bool) {
 		return UndefValue(), false
 	}
 
+	// A host source shapes its own items.
+	if src, ok := v.Heap.Get(ed.Target).Data.(ExoticSource); ok {
+		el, ok := src.ExoticStep(v, idx, ed.Kind)
+		if !ok {
+			ed.Pos = exoticExhausted
+			return UndefValue(), false
+		}
+		ed.Pos++
+		return el, true
+	}
+
 	// Read the element at the position from a byte buffer or an array.
 	var el Value
 	if bd, ok := v.AsBytes(ed.Target); ok {

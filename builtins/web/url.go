@@ -5,6 +5,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // ParsedURL holds a URL's WHATWG components in their serialized, percent-encoded form.
@@ -21,12 +22,6 @@ type ParsedURL struct {
 	opaque      bool // the path is opaque, as in "mailto:user@example.com"
 	hasQuery    bool
 	hasFragment bool
-}
-
-// urlFields lists the standard URL component properties exposed on URL instances.
-var urlFields = []string{
-	"href", "origin", "protocol", "username", "password",
-	"host", "hostname", "port", "pathname", "search", "hash",
 }
 
 // specialDefaultPorts maps WHATWG special schemes to their default port strings.
@@ -400,7 +395,7 @@ func parseHost(s string, special bool) (string, bool) {
 		return percentEncode(s, inC0ControlSet), true
 	}
 	host := string(percentDecode(s, false))
-	if host == "" || host != toValidUTF8(host, false) {
+	if host == "" || !utf8.ValidString(host) {
 		return "", false
 	}
 	for i := 0; i < len(host); i++ {
@@ -523,8 +518,21 @@ func (p *ParsedURL) Href() string {
 }
 
 // Origin returns the serialized origin, or "null" for opaque/non-special origins.
+// A blob URL has the origin of an http, https or file URL in its path, as in
+// the url crate.
 func (p *ParsedURL) Origin() string {
-	if p.special() && p.hasHost {
+	if p.scheme == "blob" {
+		inner, err := ParseURL(p.path, "")
+		if err != nil {
+			return "null"
+		}
+		switch inner.scheme {
+		case "http", "https", "file":
+			return inner.Origin()
+		}
+		return "null"
+	}
+	if p.special() && p.hasHost && p.scheme != "file" {
 		return p.scheme + "://" + p.Host()
 	}
 	return "null"
@@ -585,272 +593,6 @@ func queryPairs(u *ParsedURL) []Pair {
 	return parseQuery(u.query)
 }
 
-// NewUrl allocates a URL object with its linked URLSearchParams object.
-func NewUrl(vm *VM, u *ParsedURL) Value {
-	// Ensure web prototypes are registered before allocating.
-	Setup(vm)
-	list := queryPairs(u)
-	paramsID := vm.Alloc(&Obj{
-		Proto:  vm.Std.ParamsProto,
-		Kind:   KindSearchParams,
-		Params: &Params{List: list, URL: 0},
-	})
-	urlID := vm.Alloc(&Obj{
-		Proto: vm.Std.UrlProto,
-		Kind:  KindUrl,
-		Url:   &UrlData{URL: u, Params: paramsID},
-	})
-	vm.Obj(paramsID).Params.URL = urlID
-	return ObjVal(urlID)
-}
-
-func urlData(vm *VM, id ObjID) *UrlData {
-	return vm.Obj(id).Url
-}
-
-func urlText(vm *VM, v Value) (string, error) {
-	if id, ok := v.AsObj(); ok {
-		if o := vm.Obj(id); o != nil && o.Kind == KindUrl && o.Url != nil {
-			return o.Url.URL.Href(), nil
-		}
-	}
-	return usvText(vm, v)
-}
-
-func parseURLArgs(vm *VM, args []Value) (*ParsedURL, bool, error) {
-	// Convert input and optional base URL to strings before parsing.
-	input, err := urlText(vm, arg(args, 0))
-	if err != nil {
-		return nil, false, err
-	}
-	baseArg := arg(args, 1)
-	if baseArg.Kind == ValUndef {
-		u, parseErr := ParseURL(input, "")
-		return u, parseErr == nil, nil
-	}
-	base, err := urlText(vm, baseArg)
-	if err != nil {
-		return nil, false, err
-	}
-	u, parseErr := ParseURL(input, base)
-	return u, parseErr == nil, nil
-}
-
-func urlCtor(vm *VM, this Value, args []Value, _ ObjID) (Value, error) {
-	if err := requiresNew(vm, this, "URL"); err != nil {
-		return Undef(), err
-	}
-	if len(args) == 0 {
-		return Undef(), vm.TypeError("new URL(...) requires a URL string and an optional base URL.")
-	}
-	u, ok, err := parseURLArgs(vm, args)
-	if err != nil {
-		return Undef(), err
-	}
-	if !ok {
-		suffix := ""
-		if arg(args, 1).Kind != ValUndef {
-			suffix = " or base URL"
-		}
-		return Undef(), vm.TypeError("new URL(...) received an invalid URL" + suffix + ".")
-	}
-	return NewUrl(vm, u), nil
-}
-
-func urlCanParse(vm *VM, _ Value, args []Value, _ ObjID) (Value, error) {
-	if len(args) == 0 {
-		return Undef(), vm.TypeError("URL.canParse requires a URL argument.")
-	}
-	_, ok, err := parseURLArgs(vm, args)
-	if err != nil {
-		return Undef(), err
-	}
-	return BoolVal(ok), nil
-}
-
-func urlParse(vm *VM, _ Value, args []Value, _ ObjID) (Value, error) {
-	if len(args) == 0 {
-		return Undef(), vm.TypeError("URL.parse requires a URL argument.")
-	}
-	u, ok, err := parseURLArgs(vm, args)
-	if err != nil {
-		return Undef(), err
-	}
-	if !ok {
-		return Null(), nil
-	}
-	return NewUrl(vm, u), nil
-}
-
-func thisURL(vm *VM, this Value, name string) (ObjID, error) {
-	if id, ok := this.AsObj(); ok {
-		if o := vm.Obj(id); o != nil && o.Kind == KindUrl {
-			return id, nil
-		}
-	}
-	return 0, incompatible(vm, "URL.prototype."+name, this)
-}
-
-func urlToString(vm *VM, this Value, _ []Value, _ ObjID) (Value, error) {
-	id, err := thisURL(vm, this, "toString")
-	if err != nil {
-		return Undef(), err
-	}
-	return StrVal(urlData(vm, id).URL.Href()), nil
-}
-
-// installURLAccessors defines prototype getter/setter descriptors for all URL fields and searchParams.
-func installURLAccessors(vm *VM, proto ObjID) {
-	for _, field := range urlFields {
-		key := vm.Intern(field)
-		var set NativeFunc
-		if field != "origin" {
-			set = makeURLSetter(field, key)
-		}
-		vm.DefineAccessor(proto, key, makeURLGetter(field, key), set)
-	}
-	spKey := vm.Intern("searchParams")
-	vm.DefineAccessor(proto, spKey, makeURLGetter("searchParams", spKey), nil)
-}
-
-func makeURLGetter(field string, key Atom) NativeFunc {
-	return func(vm *VM, this Value, _ []Value, _ ObjID) (Value, error) {
-		// Validate the URL receiver before reading the field.
-		id, err := thisURL(vm, this, field)
-		if err != nil {
-			return Undef(), err
-		}
-		v, _ := UrlGet(vm, id, key)
-		return v, nil
-	}
-}
-
-func makeURLSetter(field string, key Atom) NativeFunc {
-	return func(vm *VM, this Value, args []Value, _ ObjID) (Value, error) {
-		// Validate the URL receiver before mutating the field.
-		id, err := thisURL(vm, this, field)
-		if err != nil {
-			return Undef(), err
-		}
-		err, _ = UrlSet(vm, id, key, arg(args, 0))
-		return Undef(), err
-	}
-}
-
-func isURLField(name string) bool {
-	for _, f := range urlFields {
-		if f == name {
-			return true
-		}
-	}
-	return false
-}
-
-// UrlGet reads a standard URL component or searchParams property from a URL object.
-func UrlGet(vm *VM, id ObjID, key Atom) (Value, bool) {
-	name := vm.AtomText(key)
-	data := urlData(vm, id)
-	if data == nil {
-		return Undef(), false
-	}
-	if name == "searchParams" {
-		return ObjVal(data.Params), true
-	}
-	if !isURLField(name) {
-		return Undef(), false
-	}
-
-	// Dispatch component getter on the parsed URL.
-	u := data.URL
-	switch name {
-	case "href":
-		return StrVal(u.Href()), true
-	case "origin":
-		return StrVal(u.Origin()), true
-	case "protocol":
-		return StrVal(u.Protocol()), true
-	case "username":
-		return StrVal(u.Username()), true
-	case "password":
-		return StrVal(u.Password()), true
-	case "host":
-		return StrVal(u.Host()), true
-	case "hostname":
-		return StrVal(u.Hostname()), true
-	case "port":
-		return StrVal(u.Port()), true
-	case "pathname":
-		return StrVal(u.Pathname()), true
-	case "search":
-		return StrVal(u.Search()), true
-	default:
-		return StrVal(u.Hash()), true
-	}
-}
-
-// UrlSet updates a writable URL component and synchronizes its linked URLSearchParams.
-func UrlSet(vm *VM, id ObjID, key Atom, val Value) (error, bool) {
-	name := vm.AtomText(key)
-	if name == "searchParams" || name == "origin" {
-		return vm.OnlyGetter(id, key), true
-	}
-	if !isURLField(name) {
-		return nil, false
-	}
-	text, err := usvText(vm, val)
-	if err != nil {
-		return err, true
-	}
-	data := urlData(vm, id)
-	if data == nil {
-		return nil, false
-	}
-
-	// Apply the requested component mutation; invalid values other than href are ignored.
-	u := data.URL
-	switch name {
-	case "href":
-		parsed, parseErr := ParseURL(text, "")
-		if parseErr != nil {
-			return vm.TypeError("URL.href received an invalid value."), true
-		}
-		data.URL = parsed
-	case "protocol":
-		u.setProtocol(text)
-	case "username":
-		u.setUsername(text)
-	case "password":
-		u.setPassword(text)
-	case "host":
-		u.setHost(text)
-	case "hostname":
-		u.setHostname(text)
-	case "port":
-		u.setPort(text)
-	case "pathname":
-		u.setPathname(text)
-	case "search":
-		u.setSearch(text)
-	default:
-		u.setHash(text)
-	}
-
-	// Keep the linked searchParams list synchronized with the mutated URL query.
-	if paramsObj := vm.Obj(data.Params); paramsObj != nil && paramsObj.Params != nil {
-		paramsObj.Params.List = queryPairs(data.URL)
-	}
-	return nil, true
-}
-
-// UrlHref returns the serialized href string of a URL object.
-func UrlHref(vm *VM, id ObjID) string {
-	o := vm.Obj(id)
-	if o == nil || o.Kind != KindUrl || o.Url == nil || o.Url.URL == nil {
-		return ""
-	}
-	return o.Url.URL.Href()
-}
-
 func (p *ParsedURL) setProtocol(text string) {
 	// Take the scheme before any colon; switching between special and non-special schemes is not allowed.
 	scheme, _, _ := strings.Cut(removeTabNewline(text), ":")
@@ -902,11 +644,20 @@ func (p *ParsedURL) setHost(text string) {
 }
 
 func (p *ParsedURL) setHostname(text string) {
-	// Replace the host only; anything from a colon on is ignored.
+	// Replace the host only; a colon after the host leaves the URL as it was.
 	if p.opaque {
 		return
 	}
-	hostText, _ := splitHostPort(cutHostInput(removeTabNewline(text), p.special()))
+	if p.scheme == "file" && text == "" {
+		p.host, p.hasHost = "", true
+		return
+	}
+	cut := cutHostInput(removeTabNewline(text), p.special())
+	hostText, _ := splitHostPort(cut)
+	if len(hostText) < len(cut) {
+		// A colon after the host fails the setter, as in the url crate.
+		return
+	}
 	host, ok := parseHost(hostText, p.special())
 	if !ok {
 		return

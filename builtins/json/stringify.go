@@ -140,10 +140,23 @@ func (w *walker) prepare(holder, key, val jsvm.Value) (jsvm.Value, bool, error) 
 // emit writes a value prepare accepted: objects serialize their members and
 // primitives write themselves.
 func (w *walker) emit(val jsvm.Value) error {
-	if val.Kind == jsvm.KindObj {
-		return w.writeObj(val.Obj)
+	if val.Kind != jsvm.KindObj {
+		return w.writePrimitive(val)
 	}
-	return w.writePrimitive(val)
+	if j, ok := w.v.Heap.Get(val.Obj).Data.(jsvm.JSONValued); ok {
+		return w.emitOwnForm(j.JSONValue(w.v))
+	}
+	return w.writeObj(val.Obj)
+}
+
+// emitOwnForm writes form, the JSON form a host object such as Headers
+// gives itself. As in psychoscript, the replacer function does not reach
+// inside it, though a property list still picks among its members.
+func (w *walker) emitOwnForm(form jsvm.Value) error {
+	saved := w.opts.replacer
+	w.opts.replacer = jsvm.UndefValue()
+	defer func() { w.opts.replacer = saved }()
+	return w.emit(form)
 }
 
 // transform applies toJSON and the replacer to val. On the plain walk it

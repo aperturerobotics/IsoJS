@@ -20,6 +20,7 @@ import (
 	"github.com/aperturerobotics/isojs/builtins/object"
 	strbuiltin "github.com/aperturerobotics/isojs/builtins/string"
 	"github.com/aperturerobotics/isojs/builtins/uri"
+	"github.com/aperturerobotics/isojs/builtins/web"
 	"github.com/aperturerobotics/isojs/vm"
 )
 
@@ -69,6 +70,7 @@ func InstallBuiltinsWithConfig(v *vm.Vm, cfg BuiltinsConfig) {
 	buffer.Setup(v)
 	iterator.Setup(v)
 	iterator.SetupHelpers(v)
+	web.Setup(v)
 
 	// console.{log,info,warn,error}
 	consoleID := v.NewObject()
@@ -262,6 +264,9 @@ func formatValueDepth(v *vm.Vm, val vm.Value, depth int) string {
 		default:
 			if obj.Failure != nil {
 				return obj.Failure.Message
+			}
+			if in, ok := obj.Data.(vm.Inspected); ok {
+				return in.JSInspect(v)
 			}
 			var parts []string
 			for _, p := range obj.Props.List {

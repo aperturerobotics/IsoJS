@@ -95,6 +95,11 @@ func (v *Vm) TagOf(val Value) string {
 		if obj.Exotic != nil && obj.Exotic.Str {
 			return "String Iterator"
 		}
+		if obj.Exotic != nil {
+			if src, ok := v.Heap.Get(obj.Exotic.Target).Data.(ExoticSource); ok {
+				return src.IterTag()
+			}
+		}
 		return "Array Iterator"
 	}
 	if obj.Failure != nil {

@@ -739,3 +739,29 @@ func (v *Vm) nameByKey(mode uint32) {
 	}
 	v.defineOwn(fn.Obj, v.Names.Name, v.StrVal(shown), PropConfigurable)
 }
+
+// ForOf iterates src as for-of does, calling each with every value in turn.
+// When each returns an error, the iterator is closed, as a loop body's throw
+// closes it, and the error is returned.
+func (v *Vm) ForOf(src Value, each func(Value) error) error {
+	// Open the iterator, then step it until it is done.
+	it, next, errVal := v.openIter(src, iterForOf)
+	if errVal != nil {
+		return v.Throw(*errVal)
+	}
+	for {
+		val, ok, errVal := v.iterStep(it, next)
+		if errVal != nil {
+			return v.Throw(*errVal)
+		}
+		if !ok {
+			return nil
+		}
+
+		// A failing body closes the iterator; its own error is discarded.
+		if err := each(val); err != nil {
+			v.iterClose(it)
+			return err
+		}
+	}
+}

@@ -1,183 +1,142 @@
+// Package web implements URL, URLSearchParams and Headers on the VM, ported
+// from psychoscript's builtins/web.rs. Each object is a vm.ObjHost whose Data
+// payload is defined here; the VM reaches the payload only through the
+// interfaces it declares (Tagged, Texted, Inspected, JSONValued and
+// ExoticSource), so this package owns every piece of web state.
 package web
 
 import (
-	"fmt"
+	"strconv"
+
+	jsbytes "github.com/aperturerobotics/isojs/builtins/bytes"
+	"github.com/aperturerobotics/isojs/vm"
 )
 
-// Setup installs the URL, URLSearchParams, and Headers constructors and prototypes on vm.
-func Setup(vm *VM) {
-	if vm.WebSetupDone {
-		return
-	}
-	vm.WebSetupDone = true
-
-	// Register URL constructor, static helpers, and prototype methods.
-	op := vm.Std.ObjectProto
-	up := vm.Plain(op)
-	vm.Std.UrlProto = up
-	urlCtorID := vm.DefineCtor("URL", urlCtor, up, Undef())
-	vm.Methods(urlCtorID, []struct {
-		Name string
-		Fn   NativeFunc
-	}{
-		{"canParse", urlCanParse},
-		{"parse", urlParse},
-	})
-	installURLAccessors(vm, up)
-	vm.Methods(up, []struct {
-		Name string
-		Fn   NativeFunc
-	}{
-		{"toString", urlToString},
-		{"toJSON", urlToString},
-	})
-
-	// Register URLSearchParams constructor, methods, and Symbol.iterator alias.
-	pp := vm.Plain(op)
-	vm.Std.ParamsProto = pp
-	vm.DefineCtor("URLSearchParams", paramsCtor, pp, Undef())
-	vm.DefineAccessor(pp, vm.Intern("size"), func(vm *VM, this Value, _ []Value, _ ObjID) (Value, error) {
-		id, err := thisParams(vm, this, "size")
-		if err != nil {
-			return Undef(), err
-		}
-		return NumVal(float64(ParamsSize(vm, id))), nil
-	}, nil)
-	vm.Methods(pp, []struct {
-		Name string
-		Fn   NativeFunc
-	}{
-		{"append", paramsAppend},
-		{"delete", paramsDelete},
-		{"get", paramsGet},
-		{"getAll", paramsGetAll},
-		{"has", paramsHas},
-		{"set", paramsSet},
-		{"sort", paramsSort},
-		{"keys", paramsKeys},
-		{"values", paramsValues},
-		{"entries", paramsEntries},
-		{"toString", paramsToString},
-		{"forEach", paramsForEach},
-	})
-	vm.DefineHidden(pp, SymIterator, vm.GetObj(pp, vm.Intern("entries")))
-
-	// Register Headers constructor, methods, and Symbol.iterator alias.
-	hp := vm.Plain(op)
-	vm.Std.HeadersProto = hp
-	vm.DefineCtor("Headers", headersCtor, hp, Undef())
-	vm.Methods(hp, []struct {
-		Name string
-		Fn   NativeFunc
-	}{
-		{"append", headersAppend},
-		{"delete", headersDelete},
-		{"get", headersGet},
-		{"getSetCookie", headersGetSetCookie},
-		{"has", headersHas},
-		{"set", headersSet},
-		{"keys", headersKeys},
-		{"values", headersValues},
-		{"entries", headersEntries},
-		{"forEach", headersForEach},
-	})
-	vm.DefineHidden(hp, SymIterator, vm.GetObj(hp, vm.Intern("entries")))
+// protos are the prototypes Setup installs, which the constructors close
+// over to build linked objects.
+type protos struct {
+	// url is URL.prototype.
+	url vm.ID
+	// params is URLSearchParams.prototype.
+	params vm.ID
+	// headers is Headers.prototype.
+	headers vm.ID
 }
 
-func arg(args []Value, idx int) Value {
-	if idx < len(args) {
-		return args[idx]
+// Setup installs the URL, URLSearchParams and Headers globals with their
+// prototypes, in psychoscript's setup order.
+func Setup(m *vm.VM) {
+	p := &protos{
+		url:     m.Plain(m.Realm.ObjectProto),
+		params:  m.Plain(m.Realm.ObjectProto),
+		headers: m.Plain(m.Realm.ObjectProto),
 	}
-	return Undef()
+	setupURL(m, p)
+	setupParams(m, p)
+	setupHeaders(m, p)
 }
 
-func requiresNew(vm *VM, this Value, name string) error {
-	if this.Kind == ValUninit {
+// methodSpec is one prototype or static method: its name, length and body.
+type methodSpec struct {
+	name   string
+	length int
+	fn     vm.HostFn
+}
+
+// defineMethods defines each spec on target in order.
+func defineMethods(m *vm.VM, target vm.ID, specs []methodSpec) {
+	for _, s := range specs {
+		m.Method(target, s.name, s.length, s.fn)
+	}
+}
+
+// aliasIterator makes proto's Symbol.iterator the same function as its
+// entries method.
+func aliasIterator(m *vm.VM, proto vm.ID) {
+	entries := m.GetObj(proto, m.Atoms.Intern("entries"))
+	m.DefineHidden(proto, vm.SymIterator, entries)
+}
+
+// requiresNew throws psychoscript's TypeError for a constructor called
+// without new.
+func requiresNew(m *vm.VM, this vm.Value, name string) error {
+	if this.Kind == vm.KindUninit {
 		return nil
 	}
-	return vm.TypeError(fmt.Sprintf("Constructor %s requires 'new'.", name))
+	return m.ThrowTypeError("Constructor " + name + " requires 'new'.")
 }
 
-func requiresArgs(vm *VM, args []Value, what, name string, count int) error {
-	if len(args) >= count {
+// requiresArgs throws when fewer than n arguments were passed to what.name.
+func requiresArgs(m *vm.VM, args []vm.Value, what, name string, n int) error {
+	if len(args) >= n {
 		return nil
 	}
-	suffix := "s"
-	if count == 1 {
-		suffix = ""
+	s := "s"
+	if n == 1 {
+		s = ""
 	}
-	return vm.TypeError(fmt.Sprintf("%s.%s requires %d argument%s.", what, name, count, suffix))
+	return m.ThrowTypeError(what + "." + name + " requires " + strconv.Itoa(n) + " argument" + s + ".")
 }
 
-func incompatible(vm *VM, method string, this Value) error {
-	return vm.TypeError(fmt.Sprintf("%s called on incompatible receiver %s.", method, vm.DescribeValue(this)))
-}
-
-func requireCallback(vm *VM, v Value, label string) (Value, error) {
-	if id, ok := v.AsObj(); ok {
-		if o := vm.Obj(id); o != nil && o.Kind == KindFunc && o.Fn != nil {
-			return v, nil
-		}
-	}
-	return Undef(), vm.TypeError(fmt.Sprintf("%s callback must be a function.", label))
-}
-
-func strArg(vm *VM, args []Value, idx int) (string, error) {
-	return vm.StringOf(arg(args, idx))
-}
-
-// usvText converts v to a USVString, replacing lone surrogates with U+FFFD.
-func usvText(vm *VM, v Value) (string, error) {
-	s, err := vm.StringOf(v)
+// builtinString converts v to text without program code, as psychoscript's
+// builtin_string does: an object with no text of its own is "[object Tag]".
+func builtinString(m *vm.VM, v vm.Value) (string, error) {
+	s, ok, err := jsbytes.BuiltinString(m, v)
 	if err != nil {
 		return "", err
 	}
-	return sanitizeUSV(s), nil
+	if !ok {
+		s = "[object " + m.TagOf(v) + "]"
+	}
+	return s, nil
 }
 
-func usvArg(vm *VM, args []Value, idx int) (string, error) {
-	return usvText(vm, arg(args, idx))
+// strArg is argument i converted by builtinString, as Headers take names and
+// values.
+func strArg(m *vm.VM, args []vm.Value, i int) (string, error) {
+	return builtinString(m, vm.Arg(args, i))
 }
 
-// usvPair normalizes name and value as USVStrings for URLSearchParams, or preserves raw text for Headers.
+// usvText is v as a USVString, as URL and URLSearchParams take it: each lone
+// surrogate becomes U+FFFD.
+func usvText(m *vm.VM, v vm.Value) (string, error) {
+	s, err := builtinString(m, v)
+	return vm.HostText(s), err
+}
+
+// usvArg is argument i as a USVString.
+func usvArg(m *vm.VM, args []vm.Value, i int) (string, error) {
+	return usvText(m, vm.Arg(args, i))
+}
+
+// usvPair is a name and value as URLSearchParams keeps them (USVStrings);
+// Headers check the text as given.
 func usvPair(headers bool, name, value string) Pair {
 	if headers {
 		return Pair{Name: name, Value: value}
 	}
-	return Pair{Name: sanitizeUSV(name), Value: sanitizeUSV(value)}
+	return Pair{Name: vm.HostText(name), Value: vm.HostText(value)}
 }
 
-func isRuntimeReference(vm *VM, v Value) bool {
-	id, ok := v.AsObj()
-	if !ok {
-		return false
-	}
-	o := vm.Obj(id)
-	if o == nil {
-		return false
-	}
-	return o.Kind != KindOrdinary && o.Kind != KindArray && o.Kind != KindError
+// jsText is plain UTF-8 kept by a web object as a string value again.
+func jsText(m *vm.VM, s string) vm.Value {
+	return m.StrVal(jsbytes.ExternalText(s))
 }
 
-func isIterable(vm *VM, v Value) bool {
-	if v.Kind == ValStr {
-		return true
-	}
-	id, ok := v.AsObj()
-	if !ok {
+// isRuntimeReference reports whether v is an object other than an ordinary
+// object, an array or an error.
+func isRuntimeReference(m *vm.VM, v vm.Value) bool {
+	if v.Kind != vm.KindObj {
 		return false
 	}
-	o := vm.Obj(id)
-	if o == nil {
+	switch m.Obj(v.Obj).Kind {
+	case vm.ObjOrdinary, vm.ObjArray, vm.ObjError:
 		return false
 	}
-	switch o.Kind {
-	case KindArray, KindMap, KindSet:
-		return true
-	}
-	return vm.hasPropGetter(id, SymIterator) || !vm.GetObj(id, SymIterator).IsNullish()
+	return true
 }
 
+// pairsLabel names the constructor reading pairs in its messages.
 func pairsLabel(headers bool) string {
 	if headers {
 		return "new Headers(...)"
@@ -185,228 +144,89 @@ func pairsLabel(headers bool) string {
 	return "new URLSearchParams(...)"
 }
 
-// collectIterable drains an iterable value (Array, Map, Set, or custom Symbol.iterator) into a slice.
-func collectIterable(vm *VM, v Value) ([]Value, error) {
-	if v.Kind == ValStr {
-		// Strings yield each rune as a single-character string.
-		var out []Value
-		for _, r := range v.Str {
-			out = append(out, StrVal(string(r)))
-		}
-		return out, nil
-	}
-	id, ok := v.AsObj()
-	if !ok {
-		return nil, vm.TypeError("Value is not iterable.")
-	}
-	o := vm.Obj(id)
-	if o == nil {
-		return nil, vm.TypeError("Value is not iterable.")
-	}
-
-	// Fast paths for built-in collections when no custom Symbol.iterator overrides them.
-	if o.Kind == KindArray && !vm.HasOwnProp(id, SymIterator) {
-		out := make([]Value, len(o.Items))
-		for i, item := range o.Items {
-			if item.Kind == ValUninit {
-				out[i] = Undef()
-			} else {
-				out[i] = item
+// readPairs reads init's [name, value] pairs as psychoscript's read_pairs
+// does: an iterable is walked pair by pair, each pair walked part by part
+// with each part converted to a string as it is read, and only once every
+// pair is read are their lengths checked; any other object gives its own
+// enumerable entries.
+func readPairs(m *vm.VM, init vm.Value, headers bool) ([]Pair, error) {
+	// Walk an iterable of iterable pairs.
+	if m.IsIterable(init) {
+		var rows [][]string
+		err := m.ForOf(init, func(pair vm.Value) error {
+			if !m.IsIterable(pair) || pair.Kind == vm.KindStr {
+				return m.ThrowTypeError(pairsLabel(headers) + " expects iterable [name, value] pairs.")
 			}
-		}
-		return out, nil
-	}
-	if o.Kind == KindMap && !vm.HasOwnProp(id, SymIterator) {
-		out := make([]Value, 0, len(o.Map.Entries))
-		for _, e := range o.Map.Entries {
-			out = append(out, vm.NewArray([]Value{e.Key, e.Value}))
-		}
-		return out, nil
-	}
-	if o.Kind == KindSet && !vm.HasOwnProp(id, SymIterator) {
-		out := make([]Value, 0, len(o.Map.Entries))
-		for _, e := range o.Map.Entries {
-			out = append(out, e.Key)
-		}
-		return out, nil
-	}
-
-	// Generic Symbol.iterator protocol.
-	iterMethod, err := vm.GetProp(id, SymIterator)
-	if err != nil {
-		return nil, err
-	}
-	iterVal, err := vm.Call(iterMethod, v)
-	if err != nil {
-		return nil, err
-	}
-	var out []Value
-	for {
-		step, err := vm.CallMethod(iterVal, "next")
-		if err != nil {
-			return nil, err
-		}
-		stepID, ok := step.AsObj()
-		if !ok {
-			return nil, vm.TypeError("Iterator result is not an object.")
-		}
-		doneVal, err := vm.GetProp(stepID, vm.Intern("done"))
-		if err != nil {
-			return nil, err
-		}
-		if doneVal.IsTruthy() {
-			break
-		}
-		val, err := vm.GetProp(stepID, vm.Intern("value"))
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, val)
-	}
-	return out, nil
-}
-
-// readPairs reads [name, value] pairs from an iterable or an object's own enumerable properties.
-func readPairs(vm *VM, init Value, headers bool) ([]Pair, error) {
-	if isIterable(vm, init) {
-		// Drain outer iterable and validate each inner pair has exactly two stringifiable elements.
-		rows, err := collectIterable(vm, init)
+			var parts []string
+			err := m.ForOf(pair, func(part vm.Value) error {
+				s, err := m.ToString(part)
+				parts = append(parts, s)
+				return err
+			})
+			rows = append(rows, parts)
+			return err
+		})
 		if err != nil {
 			return nil, err
 		}
 		out := make([]Pair, 0, len(rows))
-		for _, row := range rows {
-			if !isIterable(vm, row) || row.Kind == ValStr {
-				return nil, vm.TypeError(fmt.Sprintf("%s expects iterable [name, value] pairs.", pairsLabel(headers)))
+		for _, r := range rows {
+			if len(r) != 2 {
+				return nil, m.ThrowTypeError(pairsLabel(headers) + " expects iterable [name, value] pairs.")
 			}
-			parts, err := collectIterable(vm, row)
-			if err != nil {
-				return nil, err
-			}
-			if len(parts) != 2 {
-				return nil, vm.TypeError(fmt.Sprintf("%s expects iterable [name, value] pairs.", pairsLabel(headers)))
-			}
-			name, err := vm.StringOf(parts[0])
-			if err != nil {
-				return nil, err
-			}
-			val, err := vm.StringOf(parts[1])
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, usvPair(headers, name, val))
+			out = append(out, usvPair(headers, r[0], r[1]))
 		}
 		return out, nil
 	}
 
-	// Reject non-objects and exotic runtime references that are not iterable.
-	if init.Kind != ValObj || isRuntimeReference(vm, init) {
-		if headers {
-			return nil, vm.TypeError("new Headers(...) expects a record of names to values, iterable [name, value] pairs, or Headers.")
+	// Refuse primitives and runtime references that are not iterable.
+	if init.Kind != vm.KindObj || isRuntimeReference(m, init) {
+		switch {
+		case headers:
+			return nil, m.ThrowTypeError("new Headers(...) expects a record of names to values, iterable [name, value] pairs, or Headers.")
+		case !isRuntimeReference(m, init):
+			return nil, m.ThrowTypeError("new URLSearchParams(...) expects a query string, data object, iterable pairs, or URLSearchParams.")
 		}
-		if !isRuntimeReference(vm, init) {
-			return nil, vm.TypeError("new URLSearchParams(...) expects a query string, data object, iterable pairs, or URLSearchParams.")
-		}
-		return nil, vm.TypeError("new URLSearchParams(...) expects a query string, data object, or synchronous iterable pairs.")
+		return nil, m.ThrowTypeError("new URLSearchParams(...) expects a query string, data object, or synchronous iterable pairs.")
 	}
 
-	// Extract own enumerable properties from a plain record object.
-	entries := vm.OwnEntries(init.Obj)
-	out := make([]Pair, 0, len(entries))
-	for _, e := range entries {
-		name := vm.AtomText(e.Key)
-		val, err := vm.StringOf(e.Val)
+	// A record gives its own enumerable entries.
+	keys := m.OwnKeys(init.Obj)
+	out := make([]Pair, 0, len(keys))
+	for _, k := range keys {
+		value, err := builtinString(m, m.GetObj(init.Obj, k))
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, usvPair(headers, name, val))
+		out = append(out, usvPair(headers, m.Atoms.Text(k), value))
 	}
 	return out, nil
 }
 
-func pairsForEach(vm *VM, this Value, args []Value, pairs []Pair, label string) (Value, error) {
-	fn, err := requireCallback(vm, arg(args, 0), label)
-	if err != nil {
-		return Undef(), err
+// pairsForEach calls args[0] with each pair's value, name and this, with
+// args[1] as the receiver.
+func pairsForEach(m *vm.VM, this vm.Value, args []vm.Value, pairs []Pair, label string) (vm.Value, error) {
+	f := vm.Arg(args, 0)
+	if err := m.RequireCallback(f, label); err != nil {
+		return vm.Undef(), err
 	}
-	thisArg := arg(args, 1)
+	thisArg := vm.Arg(args, 1)
 	for _, p := range pairs {
-		if _, err := vm.Call(fn, thisArg, StrVal(p.Value), StrVal(p.Name), this); err != nil {
-			return Undef(), err
+		if _, err := m.Invoke(f, thisArg, []vm.Value{jsText(m, p.Value), jsText(m, p.Name), this}); err != nil {
+			return vm.Undef(), err
 		}
 	}
-	return Undef(), nil
+	return vm.Undef(), nil
 }
 
-// exoticIter allocates a live iterator object over a URLSearchParams or Headers target.
-func exoticIter(vm *VM, target ObjID, kind IterKind) Value {
-	id := vm.Alloc(&Obj{
-		Proto: vm.Std.IteratorProto,
-		Kind:  KindIterator,
-		Iter:  &IterData{Target: target, Pos: 0, Kind: kind},
-	})
-	nextFn := vm.NativeFn("next", iterNext, Undef())
-	vm.DefineHidden(id, vm.Intern("next"), nextFn)
-	return ObjVal(id)
-}
-
-func iterNext(vm *VM, this Value, _ []Value, _ ObjID) (Value, error) {
-	id, ok := this.AsObj()
-	if !ok {
-		return Undef(), vm.TypeError("Iterator.prototype.next called on incompatible receiver.")
-	}
-	o := vm.Obj(id)
-	if o == nil || o.Kind != KindIterator || o.Iter == nil {
-		return Undef(), vm.TypeError("Iterator.prototype.next called on incompatible receiver.")
-	}
-
-	// Advance the live iterator by one step and wrap in an IteratorResult object.
-	val, more := IterStep(vm, o.Iter.Target, o.Iter.Pos, o.Iter.Kind)
-	res := vm.NewObject()
-	if !more {
-		vm.Define(res, vm.Intern("value"), Undef())
-		vm.Define(res, vm.Intern("done"), BoolVal(true))
-		return ObjVal(res), nil
-	}
-	o.Iter.Pos++
-	vm.Define(res, vm.Intern("value"), val)
-	vm.Define(res, vm.Intern("done"), BoolVal(false))
-	return ObjVal(res), nil
-}
-
-// IterStep advances one step of a live iterator over URLSearchParams or Headers.
-func IterStep(vm *VM, target ObjID, pos int, kind IterKind) (Value, bool) {
-	o := vm.Obj(target)
-	if o == nil || pos < 0 {
-		return Undef(), false
-	}
-	var pair Pair
-	switch o.Kind {
-	case KindSearchParams:
-		if o.Params == nil || pos >= len(o.Params.List) {
-			return Undef(), false
-		}
-		pair = o.Params.List[pos]
-	case KindHeaders:
-		if o.Headers == nil {
-			return Undef(), false
-		}
-		entries := HeaderEntries(o.Headers.List)
-		if pos >= len(entries) {
-			return Undef(), false
-		}
-		pair = entries[pos]
-	default:
-		return Undef(), false
-	}
-
-	// Project the pair according to the iterator kind.
+// pairStep is one item of an iterator over pair, shaped by kind.
+func pairStep(m *vm.VM, pair Pair, kind vm.IterKind) vm.Value {
 	switch kind {
-	case IterKeys:
-		return StrVal(pair.Name), true
-	case IterValues:
-		return StrVal(pair.Value), true
+	case vm.IterKeys:
+		return jsText(m, pair.Name)
+	case vm.IterValues:
+		return jsText(m, pair.Value)
 	default:
-		return vm.NewArray([]Value{StrVal(pair.Name), StrVal(pair.Value)}), true
+		return m.NewArray([]vm.Value{jsText(m, pair.Name), jsText(m, pair.Value)})
 	}
 }

@@ -154,6 +154,9 @@ const (
 	// ObjArguments is a function's arguments object: an ordinary object with
 	// index keys, a hidden length and a hidden Symbol.iterator.
 	ObjArguments
+	// ObjHost is a host built-in object whose state is its Data payload, such
+	// as a URL or Headers; see host-object.go.
+	ObjHost
 )
 
 // ObjPlain is an alias of ObjOrdinary used by host code for plain objects.
