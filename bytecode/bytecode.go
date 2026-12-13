@@ -382,7 +382,7 @@ const (
 	OpDestructElem
 	// OpRequireCoercible throws a TypeError when the top is null or undefined.
 	OpRequireCoercible
-	// OpCheckObject throws a TypeError unless the top is an object.
+	// OpCheckObject throws a TypeError unless the top, an async close's awaited return() result, is an object.
 	OpCheckObject
 	// OpNameByKey is a class metadata hook that names a function by its computed key; the VM treats it as advisory.
 	OpNameByKey
@@ -446,7 +446,7 @@ const (
 	OpForIn
 	// OpGetIter pops an iterable and pushes an iterator over its values.
 	OpGetIter
-	// OpGetAsyncIter pops an iterable and pushes an iterator for for-await-of.
+	// OpGetAsyncIter pops an iterable and opens record A for a for await or an async yield* (context in Flags): its [Symbol.asyncIterator](), or its sync iterator adapted.
 	OpGetAsyncIter
 	// OpIterNext steps the iterator in slot A, jumping to B when it is done.
 	OpIterNext
@@ -472,7 +472,7 @@ const (
 	OpDelegateCall
 	// OpDelegateResult pops a delegated result of request kind B and pushes its value, jumping to A once it is done.
 	OpDelegateResult
-	// OpAsyncClose closes the async iterator in local A without touching the operand stack.
+	// OpAsyncClose takes the async iterator out of record A and pushes its return() result to await, or jumps to B when it has none.
 	OpAsyncClose
 )
 

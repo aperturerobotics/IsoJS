@@ -335,7 +335,7 @@ const (
 	OpForIn
 	// OpGetIter pops an iterable and pushes an iterator over its values.
 	OpGetIter
-	// OpGetAsyncIter pops an iterable and pushes an iterator for for-await-of.
+	// OpGetAsyncIter pops an iterable and opens record A for a for await or an async yield* (context in Flags): its [Symbol.asyncIterator](), or its sync iterator adapted.
 	OpGetAsyncIter
 	// OpIterNext steps the iterator in slot A, jumping to B when it is done.
 	OpIterNext
@@ -367,7 +367,7 @@ const (
 	OpToKey
 	// OpToNumeric converts the top to a number or BigInt.
 	OpToNumeric
-	// OpCheckObject throws a TypeError unless the top is an object.
+	// OpCheckObject throws a TypeError unless the top, an async close's awaited return() result, is an object.
 	OpCheckObject
 	// OpRequireCoercible throws a TypeError when the top is null or undefined.
 	OpRequireCoercible
@@ -401,7 +401,7 @@ const (
 	OpNameByKey
 	// OpWriteKey validates a computed member key as a write target: obj key -> obj key.
 	OpWriteKey
-	// OpAsyncClose closes the async iterator in local A without touching the operand stack.
+	// OpAsyncClose takes the async iterator out of record A and pushes its return() result to await, or jumps to B when it has none.
 	OpAsyncClose
 	// OpDelegateCall forwards a yield* request (kind in the low bits of Flags) with the popped value to the iterator in slot A, jumping to B with the value when its throw or return is missing.
 	OpDelegateCall

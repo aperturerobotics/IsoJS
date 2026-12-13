@@ -304,8 +304,9 @@ func (v *Vm) setupRealm() {
 	r.SetProto = plain()
 	r.RegExpProto = plain()
 	r.GeneratorProto = v.Alloc(NewObj(r.IterProto, ObjOrdinary))
-	r.AsyncGeneratorProto = plain()
-	r.AsyncFromSyncProto = plain()
+	r.AsyncIterProto = plain()
+	r.AsyncGeneratorProto = v.Alloc(NewObj(r.AsyncIterProto, ObjOrdinary))
+	r.AsyncFromSyncProto = v.Alloc(NewObj(r.AsyncIterProto, ObjOrdinary))
 	r.GeneratorFunctionProto = v.Alloc(NewObj(r.FunctionProto, ObjOrdinary))
 	r.AsyncFunctionProto = v.Alloc(NewObj(r.FunctionProto, ObjOrdinary))
 	r.AsyncGeneratorFunctionProto = v.Alloc(NewObj(r.FunctionProto, ObjOrdinary))
@@ -340,6 +341,7 @@ func (v *Vm) setupRealm() {
 	r.IterHelperProto = NoID
 	r.MathObj = NoID
 	r.JSONObj = NoID
+	v.setupAsyncIteration()
 }
 
 // ---------- loading ----------

@@ -2370,6 +2370,10 @@ func (v *Vm) finishFrame(val Value) (Exit, bool) {
 	switch f.Kind.Tag {
 	case FrameKindGenerator:
 		v.leaveGenerator(f.Kind.GenID, nil)
+		if v.IsAsyncGenerator(f.Kind.GenID) {
+			v.asyncGeneratorFinish(f.Kind.GenID, Ok(val))
+			return Exit{Kind: ExitReturn, Value: UndefValue()}, true
+		}
 		if f.IsBase {
 			return Exit{Kind: ExitReturn, Value: val}, true
 		}
@@ -2422,7 +2426,12 @@ func (v *Vm) handleThrow(e Value) (bool, Exit, Value, bool) {
 		v.Stack = v.Stack[:f.Base]
 		switch f.Kind.Tag {
 		case FrameKindGenerator:
+			// An async generator's throw rejects its oldest request.
 			v.leaveGenerator(f.Kind.GenID, nil)
+			if !fatal && v.IsAsyncGenerator(f.Kind.GenID) {
+				v.asyncGeneratorFinish(f.Kind.GenID, ErrRes(e))
+				return false, Exit{Kind: ExitReturn, Value: UndefValue()}, UndefValue(), false
+			}
 			if f.IsBase {
 				return false, Exit{}, e, true
 			}

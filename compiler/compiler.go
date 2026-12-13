@@ -1770,13 +1770,14 @@ func (c *bytecodeCompiler) compileForInOf(s *ForInOfStmt) *CompileError {
 	if err := c.compileExpr(s.Right); err != nil {
 		return err
 	}
+	if s.IsAwait {
+		return c.compileForAwait(s, lbls)
+	}
 	slot := c.newIterSlot()
 	guard := -1
 	switch {
 	case !s.IsOf:
 		c.emit(Op{Code: OpForIn, A: slot})
-	case s.IsAwait:
-		c.emit(Op{Code: OpGetAsyncIter, A: slot, Flags: IterForAwait})
 	default:
 		c.emit(Op{Code: OpGetIter, A: slot, Flags: IterForOf})
 	}
@@ -1787,38 +1788,17 @@ func (c *bytecodeCompiler) compileForInOf(s *ForInOfStmt) *CompileError {
 	// Register the loop control entry with its iterator slot.
 	f := c.cur()
 	f.controls = append(f.controls, controlEntry{
-		kind:      ctrlLoop,
-		labels:    lbls,
-		iterSlot:  slot,
-		hasIter:   s.IsOf,
-		iterAsync: s.IsAwait,
+		kind:     ctrlLoop,
+		labels:   lbls,
+		iterSlot: slot,
+		hasIter:  s.IsOf,
 	})
 
-	// Step the iterator, leaving the loop when it is done. A for-await loop
-	// awaits each value of its synchronous record.
+	// Step the iterator, leaving the loop when it is done, then bind the
+	// value and run the body.
 	loopTop := c.here()
 	exit := c.emit(Op{Code: OpIterNext, A: slot})
-	if s.IsAwait {
-		c.emit(Op{Code: OpAwait})
-	}
-
-	// Bind iteration value to left-hand declaration or target.
-	if s.LeftDecl != nil && len(s.LeftDecl.Decls) > 0 {
-		if s.LeftDecl.Kind != VarKindVar {
-			c.initPatternSlots(s.LeftDecl.Decls[0].ID)
-		}
-		if err := c.bindPattern(s.LeftDecl.Decls[0].ID, true); err != nil {
-			return err
-		}
-	} else if s.LeftExpr != nil {
-		if err := c.assignTarget(s.LeftExpr); err != nil {
-			return err
-		}
-		c.emit(Op{Code: OpPop})
-	}
-
-	// Compile the body and jump back to step again.
-	if err := c.compileStmt(s.Body); err != nil {
+	if err := c.compileForBody(s); err != nil {
 		return err
 	}
 	c.emit(Op{Code: OpJump, A: loopTop})
@@ -1845,6 +1825,97 @@ func (c *bytecodeCompiler) compileForInOf(s *ForInOfStmt) *CompileError {
 	endPos := c.here()
 	for _, brk := range ctrl.breaks {
 		c.patchTo(brk, endPos)
+	}
+	return nil
+}
+
+// compileForBody binds the value on the stack to the loop's left side and
+// compiles its body.
+func (c *bytecodeCompiler) compileForBody(s *ForInOfStmt) *CompileError {
+	// Bind the value to the declaration or the assignment target.
+	if s.LeftDecl != nil && len(s.LeftDecl.Decls) > 0 {
+		if s.LeftDecl.Kind != VarKindVar {
+			c.initPatternSlots(s.LeftDecl.Decls[0].ID)
+		}
+		if err := c.bindPattern(s.LeftDecl.Decls[0].ID, true); err != nil {
+			return err
+		}
+	} else if s.LeftExpr != nil {
+		if err := c.assignTarget(s.LeftExpr); err != nil {
+			return err
+		}
+		c.emit(Op{Code: OpPop})
+	}
+	return c.compileStmt(s.Body)
+}
+
+// compileForAwait compiles a for await loop over the iterable on the stack,
+// as psychoscript's for_await does. Each step awaits next() outside the
+// body's handler, so a failed step does not close the iterator, while a
+// throw from the binding or body closes it, awaiting return(), and rethrows.
+// The handler guards one iteration: a continue pops it before stepping.
+func (c *bytecodeCompiler) compileForAwait(s *ForInOfStmt, lbls []string) *CompileError {
+	// Open the record and register the loop.
+	slot := c.newIterSlot()
+	c.emit(Op{Code: OpGetAsyncIter, A: slot, Flags: IterForAwait})
+	f := c.cur()
+	f.controls = append(f.controls, controlEntry{
+		kind:      ctrlLoop,
+		labels:    lbls,
+		iterSlot:  slot,
+		hasIter:   true,
+		iterAsync: true,
+	})
+
+	// Await the next result, leaving with its value once done.
+	loopTop := c.here()
+	c.emit(Op{Code: OpUndef})
+	c.emit(Op{Code: OpDelegateCall, A: slot, Flags: DelegateAsync | DelegateNoArg | ReqNext})
+	c.emit(Op{Code: OpAwait})
+	exit := c.emit(Op{Code: OpDelegateResult, B: uint32(ReqNext)})
+
+	// Guard the binding and body, then pop the guard and step again.
+	guard := c.emit(Op{Code: OpPushFinally})
+	if err := c.compileForBody(s); err != nil {
+		return err
+	}
+	cont := c.here()
+	c.emit(Op{Code: OpPopTry})
+	c.emit(Op{Code: OpJump, A: loopTop})
+	ctrl := f.controls[len(f.controls)-1]
+	f.controls = f.controls[:len(f.controls)-1]
+	for _, at := range ctrl.continues {
+		c.patchTo(at, cont)
+	}
+
+	// The handler closes the iterator, ignoring a failed close, and
+	// rethrows.
+	c.patch(guard)
+	exc := c.newLocal()
+	c.emit(Op{Code: OpSetLocal, A: exc})
+
+	// Await the close under a catch; a missing return skips it.
+	swallow := c.emit(Op{Code: OpPushCatch})
+	skip := c.emit(Op{Code: OpAsyncClose, A: slot})
+	c.emit(Op{Code: OpAwait})
+	c.emit(Op{Code: OpPop})
+	c.patchMissing(skip)
+	c.emit(Op{Code: OpPopTry})
+	rethrow := c.emit(Op{Code: OpJump})
+
+	// A failed close is dropped before the original exception rethrows.
+	c.patch(swallow)
+	c.emit(Op{Code: OpPop})
+	c.patch(rethrow)
+	c.emit(Op{Code: OpGetLocal, A: exc})
+	c.emit(Op{Code: OpThrow})
+
+	// The done result's value is dropped; breaks land past it.
+	c.patch(exit)
+	c.emit(Op{Code: OpPop})
+	end := c.here()
+	for _, at := range ctrl.breaks {
+		c.patchTo(at, end)
 	}
 	return nil
 }
@@ -1908,6 +1979,8 @@ func (c *bytecodeCompiler) compileReturn(s *ReturnStmt) *CompileError {
 		if err := c.compileExpr(s.Arg); err != nil {
 			return err
 		}
+		f := c.cur()
+		c.emitAwaitIf(f.isAsync && f.isGenerator)
 	} else {
 		c.emit(Op{Code: OpUndef})
 	}
@@ -1934,11 +2007,11 @@ func (c *bytecodeCompiler) emitReturn() *CompileError {
 // request resumes at the return path that follows it with v on the stack.
 func (c *bytecodeCompiler) emitYield(code OpCode) *CompileError {
 	// Suspend, then lay out the return path a return request resumes at;
-	// an async generator awaits the returned value first.
+	// an async generator awaits the yielded and the returned value.
+	isAsync := c.cur().isAsync
+	c.emitAwaitIf(isAsync)
 	at := c.emit(Op{Code: code})
-	if c.cur().isAsync {
-		c.emit(Op{Code: OpAwait})
-	}
+	c.emitAwaitIf(isAsync)
 	if err := c.emitReturn(); err != nil {
 		return err
 	}
@@ -1957,13 +2030,7 @@ func (c *bytecodeCompiler) unwindControls(from, to int) *CompileError {
 			// Pop the iterator's guard, then close it; an async close
 			// awaits its result.
 			c.emit(Op{Code: OpPopTry})
-			if ctrl.iterAsync {
-				c.emit(Op{Code: OpAsyncClose, A: ctrl.iterSlot})
-				c.emit(Op{Code: OpAwait})
-				c.emit(Op{Code: OpPop})
-			} else {
-				c.emit(Op{Code: OpIterClose, A: ctrl.iterSlot})
-			}
+			c.emitCloseIter(ctrl.iterSlot, ctrl.iterAsync)
 		}
 		if ctrl.kind == ctrlTry {
 			c.emit(Op{Code: OpPopTry})
@@ -3309,22 +3376,24 @@ func (c *bytecodeCompiler) emitAwaitIf(isAsync bool) {
 	}
 }
 
-// patchMissing points the missing-method target B of OpDelegateCall at at to
-// the current offset.
+// patchMissing points target B of the OpDelegateCall or OpAsyncClose at at,
+// taken when the method is missing, to the current offset.
 func (c *bytecodeCompiler) patchMissing(at int) {
 	c.cur().code[at].B = c.here()
 }
 
 // emitCloseIter closes the iterator in slot on a normal completion; an async
-// close awaits the return method's result and checks it is an object.
+// close awaits the return method's result and checks it is an object, and
+// skips both when there is none.
 func (c *bytecodeCompiler) emitCloseIter(slot uint32, isAsync bool) {
 	// Close synchronously, or await the result and check it.
 	if !isAsync {
 		c.emit(Op{Code: OpIterClose, A: slot})
 		return
 	}
-	c.emit(Op{Code: OpAsyncClose, A: slot})
+	skip := c.emit(Op{Code: OpAsyncClose, A: slot})
 	c.emit(Op{Code: OpAwait})
 	c.emit(Op{Code: OpCheckObject})
 	c.emit(Op{Code: OpPop})
+	c.patchMissing(skip)
 }

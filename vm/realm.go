@@ -29,7 +29,10 @@ type Realm struct {
 	AsyncFunctionProto          Id
 	AsyncGeneratorFunctionProto Id
 	AsyncFromSyncProto          Id
-	IterProto                   Id
+	// AsyncIterProto is %AsyncIteratorPrototype%, whose
+	// [Symbol.asyncIterator] returns this.
+	AsyncIterProto Id
+	IterProto      Id
 
 	// URIErrorProto is the prototype of errors thrown by the URI functions.
 	URIErrorProto Id

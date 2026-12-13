@@ -1640,9 +1640,11 @@ func TestAsyncGenerators(t *testing.T) {
 		{Code: OpReturn},
 	}})
 	v.RunAsyncGenerator(ag, ReqNext, Ok(UndefValue()), false)
-	if r := v.RunAsyncGenerator(ag, ReqThrow, Ok(NumValue(9)), false); !r.IsErr || r.Err.Num != 9 {
-		t.Fatal("an uncaught throw must fail with the value")
+	p := queueRequest(v, ag, ReqThrow, NumValue(9))
+	if r := v.RunAsyncGenerator(ag, ReqThrow, Ok(NumValue(9)), false); r.IsErr {
+		t.Fatal("an uncaught throw rejects the request, not the run")
 	}
+	requireRejected(t, v, p, 9, "an uncaught throw")
 	if v.Heap.Get(ag).AsyncGen.State.Status != GenDone {
 		t.Fatal("an uncaught throw finishes the generator")
 	}
@@ -1673,10 +1675,12 @@ func TestAsyncGenerators(t *testing.T) {
 		{Code: OpReturn},
 	}})
 	v.RunAsyncGenerator(ag, ReqNext, Ok(UndefValue()), false)
+	p = queueRequest(v, ag, ReqNext, UndefValue())
 	fuel := v.Host.Meter.Fuel
-	if r := v.RunAsyncGenerator(ag, ReqNext, ErrRes(NumValue(13)), true); !r.IsErr || r.Err.Num != 13 {
-		t.Fatal("an uncaught awaited rejection must fail")
+	if r := v.RunAsyncGenerator(ag, ReqNext, ErrRes(NumValue(13)), true); r.IsErr {
+		t.Fatal("an uncaught awaited rejection rejects the request, not the run")
 	}
+	requireRejected(t, v, p, 13, "an uncaught awaited rejection")
 	if v.Host.Meter.Fuel != fuel {
 		t.Fatal("resuming from an await does not charge yield* fuel")
 	}
@@ -1689,9 +1693,11 @@ func TestAsyncGenerators(t *testing.T) {
 		{Code: OpThrow},
 	}})
 	v.RunAsyncGenerator(ag, ReqNext, Ok(UndefValue()), false)
-	if r := v.RunAsyncGenerator(ag, ReqNext, Ok(NumValue(14)), false); !r.IsErr || r.Err.Num != 14 {
-		t.Fatal("a throwing body must fail")
+	p = queueRequest(v, ag, ReqNext, NumValue(14))
+	if r := v.RunAsyncGenerator(ag, ReqNext, Ok(NumValue(14)), false); r.IsErr {
+		t.Fatal("a throwing body rejects the request, not the run")
 	}
+	requireRejected(t, v, p, 14, "a throwing body")
 
 	// ReactionAwaitGen resumes the generator from a job.
 	got = nil
@@ -1701,6 +1707,25 @@ func TestAsyncGenerators(t *testing.T) {
 	runJobs(t, v)
 	if len(got) != 1 || got[0].Num != 15 {
 		t.Fatalf("ReactionAwaitGen must resume the generator: %+v", got)
+	}
+}
+
+// queueRequest queues a request of kind with val on async generator g, as
+// AsyncGenerator.prototype.next does before running the body, and returns
+// its promise.
+func queueRequest(v *Vm, g Id, kind uint8, val Value) Id {
+	p := v.NewPromise()
+	a := v.Heap.Get(g).AsyncGen
+	a.Queue = append(a.Queue, AsyncGenRequest{Kind: kind, Value: val, Promise: p})
+	return p
+}
+
+// requireRejected fails unless promise p is rejected with number n.
+func requireRejected(t *testing.T, v *Vm, p Id, n float64, what string) {
+	t.Helper()
+	pd := v.Heap.Get(p).Promise
+	if pd.Status != PromiseRejected || pd.Value.Num != n {
+		t.Fatalf("%s must reject its request with %v: %+v", what, n, pd)
 	}
 }
 

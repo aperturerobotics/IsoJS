@@ -912,14 +912,16 @@ func TestForInForOfForAwaitOf(t *testing.T) {
 		t.Fatalf("expected 2 GetIter, got %+v", f.Code)
 	}
 
-	// for-await-of in async function: GetAsyncIter, IterNext + Await; return closes asynchronously.
+	// for-await-of in async function: GetAsyncIter, then each step awaits
+	// a DelegateCall's next() and reads its DelegateResult; return closes
+	// asynchronously.
 	_, _, f = compileF(t, "async function f(xs) { for await (const x of xs) { if (x) return x; } }")
-	requireOps(t, f, "for-await", OpGetAsyncIter, OpIterNext, OpAwait, OpAsyncClose)
+	requireOps(t, f, "for-await", OpGetAsyncIter, OpDelegateCall, OpAwait, OpDelegateResult, OpAsyncClose, OpCheckObject)
 	if !f.IsAsync {
 		t.Fatalf("expected async proto")
 	}
-	if hasOp(f, OpIterClose) || hasOp(f, OpGetIter) {
-		t.Fatalf("for-await must use AsyncClose/GetAsyncIter, not IterClose/GetIter")
+	if hasOp(f, OpIterClose) || hasOp(f, OpGetIter) || hasOp(f, OpIterNext) {
+		t.Fatalf("for-await must use AsyncClose/GetAsyncIter/DelegateCall, not IterClose/GetIter/IterNext")
 	}
 	// for-await-of outside an async function is rejected.
 	if _, err := Compile("function f(xs) { for await (const x of xs) {} }", false, NewStrings()); err == nil {

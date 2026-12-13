@@ -148,6 +148,9 @@ const (
 	ObjIterHelper
 	// ObjDate is a Date instance; Data holds its *DateData.
 	ObjDate
+	// ObjAsyncFromSync adapts a sync iterator for a for await or an async
+	// yield*; Data holds its *asyncFromSync.
+	ObjAsyncFromSync
 )
 
 // ObjPlain is an alias of ObjOrdinary used by host code for plain objects.

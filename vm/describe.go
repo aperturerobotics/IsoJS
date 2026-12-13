@@ -80,8 +80,6 @@ func (v *Vm) TagOf(val Value) string {
 		return "Set"
 	case ObjGenerator, ObjIterHelper:
 		return "Generator"
-	case ObjAsyncGenerator:
-		return "AsyncGenerator"
 	case ObjMapIter:
 		if obj.MapIter != nil && obj.MapIter.Target != NoID && v.Heap.Get(obj.MapIter.Target).Kind == ObjSet {
 			return "Set Iterator"

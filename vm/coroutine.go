@@ -272,6 +272,9 @@ func (v *Vm) execCoroOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatu
 		g := f.Kind.GenID
 		isBase := f.IsBase
 		resume := f.Kind.Resume
+		if resume.Tag != ResumeCollect && v.IsAsyncGenerator(g) {
+			return v.asyncYield(f, op, val)
+		}
 		f = v.recycleFrame()
 		v.leaveGenerator(g, f)
 		if isBase {
@@ -297,6 +300,15 @@ func (v *Vm) execCoroOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatu
 		return Exit{}, UndefValue(), execContinue
 
 	case OpAwait:
+		// An async generator leaves its Run and resumes from a job.
+		if f.Kind.Tag == FrameKindGenerator && v.IsAsyncGenerator(f.Kind.GenID) {
+			g := f.Kind.GenID
+			p := v.PromiseResolve(v.pop())
+			v.leaveGenerator(g, v.recycleFrame())
+			v.AddReaction(p, Reaction{Kind: ReactionAwaitGen, GenID: g})
+			return Exit{Kind: ExitReturn, Value: UndefValue()}, UndefValue(), execExit
+		}
+
 		// Suspend the current async frame waiting on the awaited value's promise.
 		awaited := v.pop()
 		var p Id
@@ -328,6 +340,36 @@ func (v *Vm) execCoroOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatu
 			v.Suspended = true
 			return Exit{Kind: ExitSuspend}, UndefValue(), execExit
 		}
+	}
+	return Exit{}, UndefValue(), execContinue
+}
+
+// asyncYield answers the oldest request of the async generator running in
+// frame f, which paused at yield op with val, as psychoscript's Yield does
+// for one: it continues at once with the next queued request, a next at the
+// op's target, a return on the return path after the op and a throw at a
+// yield*'s throw forwarding or here, or else suspends and leaves Run.
+func (v *Vm) asyncYield(f *Frame, op Op, val Value) (Exit, Value, execStatus) {
+	at := int(f.YieldPC)
+	req, ok := v.asyncGeneratorYielded(f.Kind.GenID, val)
+	if !ok {
+		v.leaveGenerator(f.Kind.GenID, v.recycleFrame())
+		return Exit{Kind: ExitYield, Value: val}, UndefValue(), execExit
+	}
+	switch req.Kind {
+	case ReqNext:
+		if op.Code != OpYieldDrop {
+			v.push(req.Value)
+		}
+	case ReqReturn:
+		v.push(req.Value)
+		f.PC = at + 1
+	default:
+		if op.Code != OpYieldStar {
+			return Exit{}, req.Value, execThrow
+		}
+		v.push(req.Value)
+		f.PC = at + 2
 	}
 	return Exit{}, UndefValue(), execContinue
 }
@@ -783,6 +825,10 @@ func (v *Vm) runJob(job Job) Res {
 		}
 	case ReactionAwaitGen:
 		return v.RunAsyncGenerator(react.GenID, ReqNext, job.Outcome, true)
+	case ReactionGenReturn:
+		v.asyncGeneratorFinish(react.GenID, job.Outcome)
+	case ReactionFromSync:
+		return v.fromSyncSettled(react, job.Outcome)
 	}
 	return Ok(UndefValue())
 }

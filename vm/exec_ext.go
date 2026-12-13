@@ -109,13 +109,14 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		v.Stack[at] = v.newListIter(v.forInKeys(v.pop()))
 		v.Stack[at+1] = UndefValue()
 	case OpGetIter, OpGetAsyncIter:
-		// A for-await loop steps a synchronous record for now and awaits
-		// each value.
-		ctx := op.Flags
+		// Open the record; an async one adapts a sync iterator.
+		var it, next Value
+		var errVal *Value
 		if op.Code == OpGetAsyncIter {
-			ctx = iterForAwait
+			it, next, errVal = v.openAsyncIter(v.pop(), op.Flags)
+		} else {
+			it, next, errVal = v.openIter(v.pop(), op.Flags)
 		}
-		it, next, errVal := v.openIter(v.pop(), ctx)
 		if errVal != nil {
 			return Exit{}, *errVal, execThrow
 		}
@@ -146,17 +147,27 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 			return Exit{}, *errVal, execThrow
 		}
 		v.push(v.NewArray(items))
-	case OpIterClose, OpIterCloseQuiet, OpAsyncClose:
-		// Take the iterator out of its slot and close it. AsyncClose leaves
-		// undefined for the await that follows it.
+	case OpAsyncClose:
+		// Take the iterator out of its slot and push its return() result
+		// for the await that follows, or jump to B when it has none.
 		at := iterSlots(f, op.A)
 		it := v.Stack[at]
 		v.Stack[at] = UndefValue()
-		errVal := v.iterClose(it)
-		if op.Code == OpAsyncClose {
-			v.push(UndefValue())
+		r, skip, errVal := v.asyncClose(it)
+		if errVal != nil {
+			return Exit{}, *errVal, execThrow
 		}
-		if errVal != nil && op.Code != OpIterCloseQuiet {
+		if skip {
+			f.PC = int(op.B)
+			return Exit{}, UndefValue(), execContinue
+		}
+		v.push(r)
+	case OpIterClose, OpIterCloseQuiet:
+		// Take the iterator out of its slot and close it.
+		at := iterSlots(f, op.A)
+		it := v.Stack[at]
+		v.Stack[at] = UndefValue()
+		if errVal := v.iterClose(it); errVal != nil && op.Code != OpIterCloseQuiet {
 			return Exit{}, *errVal, execThrow
 		}
 	case OpDelegateCall:
@@ -187,6 +198,10 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 					f.PC++
 				}
 			}
+			return Exit{}, UndefValue(), execContinue
+		}
+		if a := v.fromSyncOf(it); a != nil {
+			v.push(v.asyncFromSyncCall(a, kind, received, op.Flags&delegateNoArg != 0))
 			return Exit{}, UndefValue(), execContinue
 		}
 		r, missing, errVal := v.delegateCall(it, next, kind, received, op.Flags&delegateNoArg != 0)
@@ -285,7 +300,12 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 			val = NumValue(n)
 		}
 		v.push(val)
-	case OpCheckObject, OpRequireCoercible:
+	case OpCheckObject:
+		// Only an async close checks its awaited return() result.
+		if v.top().Kind != KindObj {
+			return Exit{}, v.TypeError("Iterator return() result must be an object."), execThrow
+		}
+	case OpRequireCoercible:
 		top := v.top()
 		if top.Kind == KindNull || top.Kind == KindUndef {
 			return Exit{}, v.TypeError("Cannot convert undefined or null to object"), execThrow
