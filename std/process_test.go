@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -457,5 +458,75 @@ func TestRedactBytesAndZeroSpec(t *testing.T) {
 	}
 	if _, err := runProcess(execSpec{}); err == nil {
 		t.Fatal("runProcess with empty argv should fail")
+	}
+}
+
+func TestRedactCappedStraddlingSecret(t *testing.T) {
+	// A secret straddling the cap is redacted whole, a benign near-match is kept, and a secret
+	// starting at the cap leaves no marker.
+	needles := [][]byte{[]byte("sk_live_0123456789")}
+	cases := []struct {
+		raw  string
+		cut  drainCut
+		want string
+	}{
+		{"0123456789sk_live_0123456789trailing", cutBeyondBuffer, "0123456789[secret]"},
+		{"0123456789012sk_nope_extra_bytes_here", cutBeyondBuffer, "0123456789012sk_"},
+		{"0123456789abcdefsk_live_0123456789", cutWithinLookahead, "0123456789abcdef"},
+	}
+	for _, c := range cases {
+		if got := redactCapped([]byte(c.raw), 16, c.cut, needles); string(got) != c.want {
+			t.Errorf("redactCapped(%q) = %q, want %q", c.raw, got, c.want)
+		}
+	}
+
+	// Secrets longer than the lookahead are cut off by the backstop, merged with earlier matches,
+	// and matched at their longest periodic border.
+	backstop := []struct {
+		raw     string
+		limit   int
+		needles []string
+		want    string
+	}{
+		{"01234567890123ABCDEF", 16, []string{"ABCDEFGHIJ", "XYZ"}, "01234567890123[secret]"},
+		{"01234567890ABCDEFGHI", 16, []string{"DEFG", "ABCDEFGHIJK"}, "01234567890[secret]"},
+		{"xxxABABABAB", 10, []string{"ABABACDEF"}, "xxxABAB[secret]"},
+	}
+	for _, c := range backstop {
+		var ns [][]byte
+		for _, n := range c.needles {
+			ns = append(ns, []byte(n))
+		}
+		if got := redactCapped([]byte(c.raw), c.limit, cutBeyondBuffer, ns); string(got) != c.want {
+			t.Errorf("redactCapped(%q, %v) = %q, want %q", c.raw, c.needles, got, c.want)
+		}
+	}
+}
+
+func TestProcessExecRedactsSecretSplitAcrossTruncation(t *testing.T) {
+	// A secret printed across the 4 MiB cap on stdout or stderr never leaks its prefix.
+	secret := []byte("sk_live_0123456789abcdef")
+	pad := maxOutputBytes - 8
+	for _, cmd := range []string{
+		"head -c " + strconv.Itoa(pad) + " /dev/zero | tr '\\0' 'x'; printf %s \"$SECRET\"",
+		"(head -c " + strconv.Itoa(pad) + " /dev/zero | tr '\\0' 'x'; printf %s \"$SECRET\") >&2",
+	} {
+		res, err := runProcess(execSpec{
+			argv:    [][]byte{[]byte(testShell), []byte("-c"), []byte(cmd)},
+			env:     []envEntry{{name: "PATH", value: []byte("/usr/bin:/bin")}, {name: "SECRET", value: bytes.Clone(secret)}},
+			cwd:     t.TempDir(),
+			timeout: 10 * time.Second,
+			secrets: [][]byte{bytes.Clone(secret)},
+		})
+		if err != nil {
+			t.Fatalf("runProcess(%q): %v", cmd, err)
+		}
+		out := res.stdout
+		if strings.HasSuffix(cmd, ">&2") {
+			out = res.stderr
+		}
+		if !res.truncated || len(out) != pad+len(redactedMarker) || !bytes.HasSuffix(out, redactedMarker) {
+			t.Fatalf("%q: truncated=%v len=%d tail=%q", cmd, res.truncated, len(out), out[max(len(out)-32, 0):])
+		}
 	}
 }

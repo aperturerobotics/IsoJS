@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -49,40 +50,64 @@ type execResult struct {
 	timedOut  bool
 }
 
+// maxLookaheadBytes is how far past maxOutputBytes a drained stream is kept so a secret straddling the cap is
+// still found whole and redacted before the output is trimmed to the cap.
+const maxLookaheadBytes = 64 * 1024
+
+// drainCut says how much of a stream the drain kept.
+type drainCut uint8
+
+const (
+	// cutWhole means the stream fit within maxOutputBytes.
+	cutWhole drainCut = iota
+	// cutWithinLookahead means the stream passed maxOutputBytes but fit within the cap plus the lookahead.
+	cutWithinLookahead
+	// cutBeyondBuffer means the stream passed the cap plus the lookahead, so a secret may be cut off mid-match.
+	cutBeyondBuffer
+)
+
+// pipeResult is what drainPipe kept of one output stream.
 type pipeResult struct {
-	data      []byte
-	truncated bool
+	// data holds up to maxOutputBytes plus the lookahead; the caller zeroes it once redacted.
+	data []byte
+	// cut says whether and how far the stream ran past maxOutputBytes.
+	cut drainCut
 }
 
-// drainPipe reads r to EOF on its own goroutine and closes r once draining finishes.
-func drainPipe(r io.ReadCloser) <-chan pipeResult {
+// drainPipe reads r to EOF on its own goroutine, keeping up to maxOutputBytes plus lookahead bytes, and closes r
+// once draining finishes.
+func drainPipe(r io.ReadCloser, lookahead int) <-chan pipeResult {
 	ch := make(chan pipeResult, 1)
 	go func() {
+		// Close the read end once draining finishes.
 		defer func() { _ = r.Close() }()
-		// Read until EOF, retaining at most maxOutputBytes and noting truncation.
-		var kept bytes.Buffer
-		truncated := false
+
+		// Read until EOF, retaining at most the cap plus the lookahead and counting every byte read.
+		limit := maxOutputBytes + lookahead
+		var kept []byte
+		total := 0
 		buf := make([]byte, 16*1024)
 		for {
 			n, err := r.Read(buf)
 			if n > 0 {
-				room := maxOutputBytes - kept.Len()
-				if room > 0 {
-					take := n
-					if take > room {
-						take = room
-					}
-					kept.Write(buf[:take])
-				}
-				if n > room {
-					truncated = true
-				}
+				kept = append(kept, buf[:min(n, limit-len(kept))]...)
+				total += n
 			}
 			if err != nil {
 				break
 			}
 		}
-		ch <- pipeResult{data: kept.Bytes(), truncated: truncated}
+		zeroBytes(buf)
+
+		// Classify how far the stream ran past the cap.
+		cut := cutWhole
+		switch {
+		case total > limit:
+			cut = cutBeyondBuffer
+		case total > maxOutputBytes:
+			cut = cutWithinLookahead
+		}
+		ch <- pipeResult{data: kept, cut: cut}
 		close(ch)
 	}()
 	return ch
@@ -97,6 +122,129 @@ func redactBytes(output []byte, secrets [][]byte) []byte {
 		output = bytes.ReplaceAll(output, secret, redactedMarker)
 	}
 	return output
+}
+
+// secretRange is a half-open byte range of output that holds a secret.
+type secretRange struct {
+	// start is the first byte of the secret.
+	start int
+	// end is one past the last byte of the secret.
+	end int
+}
+
+// findSecrets returns the byte ranges of every occurrence of each non-empty secret in output, sorted and merged so
+// overlapping or touching matches become one range.
+func findSecrets(output []byte, secrets [][]byte) []secretRange {
+	// Collect each secret's non-overlapping occurrences.
+	var ranges []secretRange
+	for _, secret := range secrets {
+		if len(secret) == 0 {
+			continue
+		}
+		for at := 0; ; {
+			i := bytes.Index(output[at:], secret)
+			if i < 0 {
+				break
+			}
+			ranges = append(ranges, secretRange{start: at + i, end: at + i + len(secret)})
+			at += i + len(secret)
+		}
+	}
+
+	// Sort by start and merge overlaps.
+	slices.SortFunc(ranges, func(a, b secretRange) int { return a.start - b.start })
+	merged := ranges[:0]
+	for _, r := range ranges {
+		if n := len(merged); n > 0 && r.start <= merged[n-1].end {
+			merged[n-1].end = max(merged[n-1].end, r.end)
+			continue
+		}
+		merged = append(merged, r)
+	}
+	return merged
+}
+
+// longestPrefixSuffix returns the length of the longest prefix of needle that is a suffix of tail, in O(len(tail))
+// time with the KMP prefix function. Callers guarantee len(tail) < len(needle).
+func longestPrefixSuffix(tail, needle []byte) int {
+	// Build the prefix function of the needle prefix as long as the tail.
+	pattern := needle[:len(tail)]
+	if len(pattern) == 0 {
+		return 0
+	}
+	pi := make([]int, len(pattern))
+	k := 0
+	for i := 1; i < len(pattern); i++ {
+		for k > 0 && pattern[k] != pattern[i] {
+			k = pi[k-1]
+		}
+		if pattern[k] == pattern[i] {
+			k++
+		}
+		pi[i] = k
+	}
+
+	// Run the tail through the automaton; the final state is the matched prefix length.
+	matched := 0
+	for _, c := range tail {
+		for matched > 0 && pattern[matched] != c {
+			matched = pi[matched-1]
+		}
+		if pattern[matched] == c {
+			matched++
+		}
+	}
+	return matched
+}
+
+// redactCapped redacts secrets from a drained stream and trims it to limit visible bytes. output may hold lookahead
+// bytes past limit so a secret straddling the limit is matched whole and replaced before trimming. When the stream
+// ran beyond the buffer, a trailing prefix of a secret longer than the lookahead is redacted too, so no part of a
+// secret leaks across the cut whatever its length.
+func redactCapped(output []byte, limit int, cut drainCut, secrets [][]byte) []byte {
+	// Find whole secrets that start inside the visible bytes.
+	visible := min(len(output), limit)
+	ranges := findSecrets(output, secrets)
+	ranges = slices.DeleteFunc(ranges, func(r secretRange) bool { return r.start >= visible })
+
+	// Past the buffer, find the earliest trailing secret prefix longer than the lookahead and fold it into the ranges.
+	if cut == cutBeyondBuffer {
+		lookahead := len(output) - visible
+		partial := -1
+		for _, secret := range secrets {
+			maxTail := len(secret) - 1
+			if maxTail <= lookahead {
+				continue
+			}
+			first := max(len(output)-maxTail, 0)
+			if partial >= 0 && first >= partial {
+				continue
+			}
+			if matched := longestPrefixSuffix(output[first:], secret); matched > lookahead {
+				start := len(output) - matched
+				if partial < 0 || start < partial {
+					partial = start
+				}
+			}
+		}
+		if partial >= 0 {
+			for n := len(ranges); n > 0 && partial <= ranges[n-1].end; n = len(ranges) {
+				partial = min(partial, ranges[n-1].start)
+				ranges = ranges[:n-1]
+			}
+			ranges = append(ranges, secretRange{start: partial, end: len(output)})
+		}
+	}
+
+	// Copy the visible bytes with each range replaced by the marker.
+	out := make([]byte, 0, visible)
+	at := 0
+	for _, r := range ranges {
+		out = append(out, output[at:r.start]...)
+		out = append(out, redactedMarker...)
+		at = min(r.end, visible)
+	}
+	return append(out, output[at:visible]...)
 }
 
 func zeroSpec(spec *execSpec) {
@@ -177,15 +325,24 @@ func runProcess(spec execSpec) (result execResult, err error) {
 		}
 	}
 
+	// Keep enough past the output cap to match the longest secret whole, up to maxLookaheadBytes.
+	lookahead := 0
+	for _, secret := range spec.secrets {
+		lookahead = max(lookahead, len(secret)-1)
+	}
+	lookahead = min(lookahead, maxLookaheadBytes)
+
+	// Start the command and drain both output streams.
 	if err := cmd.Start(); err != nil {
 		closeAll()
 		return execResult{}, err
 	}
+
 	// The child holds its own copies of the write ends; close ours so readers see EOF.
 	_ = stdoutW.Close()
 	_ = stderrW.Close()
-	stdoutCh := drainPipe(stdoutR)
-	stderrCh := drainPipe(stderrR)
+	stdoutCh := drainPipe(stdoutR, lookahead)
+	stderrCh := drainPipe(stderrR, lookahead)
 	if stdinPipe != nil {
 		// Write from a private copy: the deferred zeroSpec clears spec.stdin when
 		// runProcess returns, which may happen before this goroutine finishes.
@@ -265,13 +422,17 @@ func runProcess(spec execSpec) (result execResult, err error) {
 		return execResult{}, waitErr
 	}
 
-	return execResult{
+	// Redact secrets before trimming each stream to the cap, then zero the raw drained bytes.
+	result = execResult{
 		code:      codePtr,
 		signal:    sigPtr,
-		stdout:    redactBytes(outRes.data, spec.secrets),
-		stderr:    redactBytes(errRes.data, spec.secrets),
-		truncated: outRes.truncated || errRes.truncated,
-	}, nil
+		stdout:    redactCapped(outRes.data, maxOutputBytes, outRes.cut, spec.secrets),
+		stderr:    redactCapped(errRes.data, maxOutputBytes, errRes.cut, spec.secrets),
+		truncated: outRes.cut != cutWhole || errRes.cut != cutWhole,
+	}
+	zeroBytes(outRes.data)
+	zeroBytes(errRes.data)
+	return result, nil
 }
 
 // maxExecTimeoutMs is the largest millisecond count whose time.Duration fits in int64.
