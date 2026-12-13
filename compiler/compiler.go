@@ -1656,7 +1656,11 @@ func (c *bytecodeCompiler) compileFor(s *ForStmt) *CompileError {
 		return nil
 	}
 
-	// Compile the test, body and update of the general loop.
+	// Give the first iteration its own copy of the captured let bindings.
+	perIter := c.perIterationCells(s.InitDecl)
+	c.copyCells(perIter)
+
+	// Compile the test and body of the general loop.
 	loopTop := c.here()
 	exitJmp := -1
 	if s.Test != nil {
@@ -1668,7 +1672,10 @@ func (c *bytecodeCompiler) compileFor(s *ForStmt) *CompileError {
 	if err := c.compileStmt(s.Body); err != nil {
 		return err
 	}
+
+	// Copy the bindings for the next iteration, then run the update.
 	contPos := c.here()
+	c.copyCells(perIter)
 	if s.Update != nil {
 		if err := c.compileExprStmt(s.Update); err != nil {
 			return err
@@ -1690,6 +1697,51 @@ func (c *bytecodeCompiler) compileFor(s *ForStmt) *CompileError {
 		c.patchTo(brk, endPos)
 	}
 	return nil
+}
+
+// perIterationCells returns the cell slots of the captured let bindings a
+// for loop's head declares, which each iteration copies.
+func (c *bytecodeCompiler) perIterationCells(d *VarDecl) []uint32 {
+	// Only a let head has bindings an iteration can change.
+	if d == nil || d.Kind != VarKindLet {
+		return nil
+	}
+
+	// Collect the cells of the identifiers in each declarator's pattern.
+	var slots []uint32
+	var walk func(Pattern)
+	walk = func(pat Pattern) {
+		switch p := pat.(type) {
+		case *IdentPattern:
+			if sid, ok := c.sem.nodeSym[p]; ok {
+				if st := c.resolveStore(sid); st.kind == storeCell {
+					slots = append(slots, st.index)
+				}
+			}
+		case *ArrayPattern:
+			for _, el := range p.Elems {
+				walk(el.Pattern)
+			}
+		case *ObjectPattern:
+			for _, prop := range p.Props {
+				walk(prop.Value)
+			}
+		}
+	}
+	for _, decl := range d.Decls {
+		walk(decl.ID)
+	}
+	return slots
+}
+
+// copyCells replaces each cell in slots with a new cell holding its value,
+// leaving closures made earlier with the old one.
+func (c *bytecodeCompiler) copyCells(slots []uint32) {
+	for _, slot := range slots {
+		c.emit(Op{Code: OpGetCell, A: slot})
+		c.emit(Op{Code: OpNewCell})
+		c.emit(Op{Code: OpSetLocal, A: slot})
+	}
 }
 
 func (c *bytecodeCompiler) compileForInOf(s *ForInOfStmt) *CompileError {
