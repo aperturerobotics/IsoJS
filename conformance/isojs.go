@@ -74,10 +74,15 @@ func RunIsoJS(source string) string {
 		return format(&logs, "!! pending")
 	case err != nil:
 		return format(&logs, "!! "+thrownKind(v, v.ErrorValue(err)))
-	case h.Kind == core.KindNull:
+	}
+
+	// A result whose JSON is null, such as null, NaN or Infinity, prints
+	// nothing, as psychoscript's harness skips a null outcome.json().
+	text := core.Data{Value: h}.ToJSONString()
+	if text == "null" {
 		return format(&logs, "")
 	}
-	return format(&logs, "=> "+core.Data{Value: h}.ToJSONString())
+	return format(&logs, "=> "+text)
 }
 
 // TimeIsoJS runs source n times on fresh VMs and gives each run's wall time.
