@@ -350,7 +350,8 @@ func setElem(vm *runtime.VM, b *runtime.Bytes, i int, v runtime.Value) error {
 
 func typedAt(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
 	// Convert the index to an integer, counting a negative one from the end, and
-	// return undefined when it is out of range.
+	// return undefined when it is out of range. The range check runs in float64
+	// so an infinite or huge index is never converted to int.
 	_, b, err := requireTyped(vm, this, "TypedArray.prototype.at")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -359,14 +360,14 @@ func typedAt(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime
 	if err != nil {
 		return runtime.UndefValue(), err
 	}
-	k := int(runtime.ToInteger(n))
+	k := runtime.ToInteger(n)
 	if k < 0 {
-		k += b.Len
+		k += float64(b.Len)
 	}
-	if k < 0 || k >= b.Len {
+	if k < 0 || k >= float64(b.Len) {
 		return runtime.UndefValue(), nil
 	}
-	return getElem(vm, b, k), nil
+	return getElem(vm, b, int(k)), nil
 }
 
 func typedSlice(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
@@ -600,14 +601,16 @@ func typedWith(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runti
 	}
 
 	// Resolve the index, counting a negative one from the end, and reject one out
-	// of range.
-	idx := int(runtime.ToInteger(idxF))
-	if idx < 0 {
-		idx += b.Len
+	// of range. The range check runs in float64 so an infinite or huge index is
+	// never converted to int.
+	rel := runtime.ToInteger(idxF)
+	if rel < 0 {
+		rel += float64(b.Len)
 	}
-	if idx < 0 || idx >= b.Len {
+	if rel < 0 || rel >= float64(b.Len) {
 		return runtime.UndefValue(), vm.RangeError("Invalid typed array index")
 	}
+	idx := int(rel)
 
 	// Copy the array and replace the element.
 	copied, err := typedSlice(vm, this, nil, 0)
@@ -695,14 +698,13 @@ func typedLastIndexOf(vm *runtime.VM, this runtime.Value, args []runtime.Value, 
 		if err != nil {
 			return runtime.UndefValue(), err
 		}
-		k := int(runtime.ToInteger(n))
+		// Clamp in float64 so an infinite or huge index is never converted to int;
+		// a start below -length leaves no element to search.
+		k := runtime.ToInteger(n)
 		if k < 0 {
-			k += b.Len
+			k = max(float64(b.Len)+k, -1)
 		}
-		if k >= b.Len {
-			k = b.Len - 1
-		}
-		from = k
+		from = int(min(k, float64(b.Len-1)))
 	}
 	for i := from; i >= 0; i-- {
 		el := getElem(vm, b, i)

@@ -739,3 +739,18 @@ func TestErrorsSymbolJSONAndConsoleExtras(t *testing.T) {
 		t.Fatalf("expected console extra logs, got %v", vm.Logs)
 	}
 }
+
+func TestJSONStringifyHugeSpace(t *testing.T) {
+	// Verify that a numeric space past the int range clamps to ten spaces;
+	// converting it to int first gives a platform dependent result.
+	vm := setupVM()
+	arr := vm.NewArray([]runtime.Value{num(1)})
+	for _, space := range []float64{1e20, math.Inf(1)} {
+		if s := callStatic(t, vm, "JSON", "stringify", arr, runtime.UndefValue(), num(space)); s.Str != "[\n          1\n]" {
+			t.Fatalf("stringify with space %v = %q", space, s.Str)
+		}
+	}
+	if s := callStatic(t, vm, "JSON", "stringify", arr, runtime.UndefValue(), num(-1e20)); s.Str != "[1]" {
+		t.Fatalf("stringify with space -1e20 = %q", s.Str)
+	}
+}

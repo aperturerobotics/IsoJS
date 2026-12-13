@@ -213,14 +213,12 @@ func jsonSpaceGap(space runtime.Value) string {
 	// Clamp numeric space to 0..10 ASCII spaces or truncate string space to 10 runes.
 	switch space.Kind {
 	case runtime.KindNum:
-		n := int(runtime.ToInteger(space.Num))
+		// Clamp in float64 so an infinite or huge space is never converted to int.
+		n := runtime.ToInteger(space.Num)
 		if n <= 0 {
 			return ""
 		}
-		if n > 10 {
-			n = 10
-		}
-		return strings.Repeat(" ", n)
+		return strings.Repeat(" ", int(min(n, 10)))
 	case runtime.KindStr:
 		if len(space.Str) == 0 {
 			return ""

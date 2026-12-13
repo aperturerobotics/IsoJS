@@ -213,3 +213,42 @@ func TestFloat16ArrayAndDataView(t *testing.T) {
 		t.Fatalf("expected Float16Array.at(1)=2.5, got %+v, %v", v1, err)
 	}
 }
+
+func TestTypedArrayHugeFiniteIndices(t *testing.T) {
+	// Verify that a finite index beyond the int range clamps like an infinite
+	// one; converting it to int first gives a platform dependent result.
+	vm := setupVM()
+	ctor := vm.GetGlobal("Uint8Array")
+	ofFn, _ := vm.GetProp(ctor.Obj, "of")
+	arr, err := vm.Call(ofFn, ctor, []runtime.Value{runtime.NumValue(3), runtime.NumValue(1), runtime.NumValue(2), runtime.NumValue(1)})
+	if err != nil {
+		t.Fatalf("Uint8Array.of failed: %v", err)
+	}
+	method := func(name string) runtime.Value {
+		fn, _ := vm.GetProp(arr.Obj, name)
+		return fn
+	}
+	huge, negHuge := runtime.NumValue(1e20), runtime.NumValue(-1e20)
+
+	// Single indices out of range read undefined or throw.
+	for _, idx := range []runtime.Value{huge, negHuge} {
+		if v, err := vm.Call(method("at"), arr, []runtime.Value{idx}); err != nil || !v.IsUndef() {
+			t.Fatalf("at(%v) = %+v, %v; want undefined", idx.Num, v, err)
+		}
+		if _, err := vm.Call(method("with"), arr, []runtime.Value{idx, runtime.NumValue(0)}); err == nil {
+			t.Fatalf("with(%v) should throw a RangeError", idx.Num)
+		}
+	}
+
+	// lastIndexOf searches everything from a huge start and nothing from a huge
+	// negative one.
+	for _, c := range []struct {
+		from runtime.Value
+		want float64
+	}{{huge, 3}, {runtime.NumValue(math.Inf(1)), 3}, {negHuge, -1}} {
+		v, err := vm.Call(method("lastIndexOf"), arr, []runtime.Value{runtime.NumValue(1), c.from})
+		if err != nil || v.Num != c.want {
+			t.Fatalf("lastIndexOf(1, %v) = %+v, %v; want %v", c.from.Num, v, err, c.want)
+		}
+	}
+}
