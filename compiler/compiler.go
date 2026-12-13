@@ -2183,8 +2183,12 @@ func (c *bytecodeCompiler) assignTarget(target Expr) *CompileError {
 		if sid, ok := c.sem.identSym[t]; ok {
 			c.emitSetSym(sid, false)
 		} else {
-			g := c.globalIdx(t.Name)
-			c.emit(Op{Code: OpSetProp, A: g})
+			// Globals are constants, as in psychoscript: reading the name
+			// throws for an unknown identifier, and a known one refuses
+			// the store.
+			c.emit(Op{Code: OpGetGlobal, A: c.globalIdx(t.Name)})
+			c.emit(Op{Code: OpPop})
+			c.emit(Op{Code: OpThrowConst, A: uint32(c.atom(t.Name))})
 		}
 		return nil
 	case *MemberExpr:

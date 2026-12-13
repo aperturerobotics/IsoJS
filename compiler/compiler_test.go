@@ -1118,9 +1118,10 @@ func TestCompoundAndLogicalAssignment(t *testing.T) {
 			t.Fatalf("%s: short-circuit target %d should be after store %d", sym, j.A, setIdx)
 		}
 	}
-	// Assignment to undeclared global identifier.
+	// Assignment to a global reads it, throwing for an unknown name, then
+	// refuses the store: globals are constants.
 	_, _, f := compileF(t, "function f(v) { someGlobal = v; }")
-	requireOps(t, f, "global assign", OpSetProp)
+	requireOps(t, f, "global assign", OpGetGlobal, OpThrowConst)
 	// Invalid assignment targets.
 	for _, src := range []string{"function f() { 1 = 2; }", "function f(a) { a + 1 += 2; }", "function f() { arguments = 1; }"} {
 		if _, err := Compile(src, false, NewStrings()); err == nil {
