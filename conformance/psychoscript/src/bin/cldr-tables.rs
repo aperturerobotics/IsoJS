@@ -12,6 +12,9 @@
 //! - `testdata/fallback_script.txt`: tags and the chain ICU4X's script-priority fallback walks for each;
 //! - `testdata/collation_lookup.txt`: tags and the collation data ICU4X's `Collator` loads for each;
 //! - `testdata/collation_compare.txt`: random strings, locales and options, and ICU4X's comparison of each pair.
+//! - `calendar_data.go`: the lunar calendars' year tables and the regional calendar preferences;
+//! - `testdata/calendar.txt`: rata dice and ICU4X's fields for each in every calendar;
+//! - `testdata/calendar_resolve.txt`: tags and the calendar ICU4X's `DateTimeFormatter` resolves for each.
 //!
 //! It formats the Go files with `gofmt`, which must be on the path.
 //!
@@ -34,6 +37,12 @@ use icu_provider::prelude::*;
 use icu_locale_core::subtags::{Language, Region, Script};
 use icu_provider::{DataMarker, IterableDataProvider};
 use zerovec::ule::AsULE;
+use icu_calendar::provider::CalendarPreferredV1;
+use icu_calendar::types::{LeapStatus, RataDie, YearAmbiguity, YearInfo};
+use icu_calendar::{AnyCalendar, AnyCalendarKind, Date, Ref};
+use icu_datetime::fieldsets::YMD;
+use icu_datetime::{DateTimeFormatter, DateTimeFormatterPreferences};
+use icu_locale_core::preferences::extensions::unicode::keywords::{CalendarAlgorithm, HijriCalendarAlgorithm};
 
 /// The paths the baked data macros name.
 mod icu {
@@ -96,12 +105,16 @@ fn main() {
     fs::write(dir.join("collation.bin"), collation_blob()).expect("write collation.bin");
     fs::write(dir.join("testdata/collation_lookup.txt"), collation_lookup_test(&collation_tags())).expect("write collation_lookup.txt");
     fs::write(dir.join("testdata/collation_compare.txt"), collation_compare_test()).expect("write collation_compare.txt");
+    fs::write(dir.join("calendar_data.go"), calendar_go()).expect("write calendar_data.go");
+    fs::write(dir.join("testdata/calendar.txt"), calendar_test()).expect("write calendar.txt");
+    fs::write(dir.join("testdata/calendar_resolve.txt"), calendar_resolve_test(&tags)).expect("write calendar_resolve.txt");
 
     // Format the Go files as the repository keeps them.
     let status = std::process::Command::new("gofmt")
         .arg("-w")
         .arg(dir.join("fallback_data.go"))
         .arg(dir.join("decimal_data.go"))
+        .arg(dir.join("calendar_data.go"))
         .status()
         .expect("run gofmt");
     assert!(status.success(), "gofmt failed");
@@ -776,4 +789,359 @@ fn collation_tags() -> Vec<String> {
         .collect();
     tags.extend(COLLATION_TAGS.iter().map(|t| t.to_string()));
     tags.into_iter().filter(|t| t.parse::<Locale>().is_ok()).collect()
+}
+
+/// The calendars the Go port converts to, by the calendar names the Go side uses.
+const CALENDARS: &[(&str, AnyCalendarKind)] = &[
+    ("buddhist", AnyCalendarKind::Buddhist),
+    ("chinese", AnyCalendarKind::Chinese),
+    ("coptic", AnyCalendarKind::Coptic),
+    ("dangi", AnyCalendarKind::Dangi),
+    ("ethiopic", AnyCalendarKind::Ethiopian),
+    ("ethioaa", AnyCalendarKind::EthiopianAmeteAlem),
+    ("gregory", AnyCalendarKind::Gregorian),
+    ("hebrew", AnyCalendarKind::Hebrew),
+    ("indian", AnyCalendarKind::Indian),
+    ("islamic-civil", AnyCalendarKind::HijriTabularTypeIIFriday),
+    ("islamic-tbla", AnyCalendarKind::HijriTabularTypeIIThursday),
+    ("islamic-umalqura", AnyCalendarKind::HijriUmmAlQura),
+    ("iso8601", AnyCalendarKind::Iso),
+    ("japanese", AnyCalendarKind::Japanese),
+    ("persian", AnyCalendarKind::Persian),
+    ("roc", AnyCalendarKind::Roc),
+];
+
+/// The Go name of a calendar kind.
+fn calendar_name(kind: AnyCalendarKind) -> &'static str {
+    CALENDARS.iter().find(|(_, k)| *k == kind).map_or("unknown", |(n, _)| n)
+}
+
+/// The rata die of an ISO date.
+fn iso_rd(y: i32, m: u8, d: u8) -> i64 {
+    Date::try_new_iso(y, m, d).expect("iso date").to_rata_die().to_i64_date()
+}
+
+/// The years of a lunar calendar ICU4X reads from tables, from `first` to `last`: each year's new year as a rata die,
+/// its month lengths as bits by ordinal (set for 30 days), and the ordinal of its leap month, 0 for none. The dates
+/// are scanned from the rata dice `from` up to `to`, which must cover the years.
+fn lunar_years(kind: AnyCalendarKind, first: i32, last: i32, from: i64, to: i64) -> Vec<(i64, u16, u8)> {
+    let cal = AnyCalendar::new(kind);
+    let mut years: BTreeMap<i32, (i64, u16, u8)> = BTreeMap::new();
+    for rd in from..to {
+        let d = Date::from_rata_die(RataDie::new(rd), Ref(&cal));
+        if d.day_of_month().0 != 1 {
+            continue;
+        }
+        let year = match d.year() {
+            YearInfo::Era(e) => e.extended_year,
+            YearInfo::Cyclic(c) => c.related_iso,
+            _ => unreachable!("unknown year kind"),
+        };
+        let m = d.month();
+        let entry = years.entry(year).or_insert((0, 0, 0));
+        if m.ordinal == 1 {
+            entry.0 = rd;
+        }
+        if d.days_in_month() == 30 {
+            entry.1 |= 1 << (m.ordinal - 1);
+        }
+        if m.leap_status() == LeapStatus::Leap {
+            entry.2 = m.ordinal;
+        }
+    }
+    (first..=last)
+        .map(|y| {
+            let v = years[&y];
+            assert!(v.0 != 0, "year {y} of {kind:?} not covered");
+            v
+        })
+        .collect()
+}
+
+/// The table range of the Chinese and Korean calendars, both of which use the Qing table before 1912, and of the
+/// Umm al-Qura calendar.
+const LUNISOLAR_FIRST: i32 = 1900;
+const LUNISOLAR_LAST: i32 = 2102;
+const UMM_AL_QURA_FIRST: i32 = 1300;
+const UMM_AL_QURA_LAST: i32 = 1600;
+
+/// The BCP 47 name of a calendar algorithm.
+fn algorithm_name(a: CalendarAlgorithm) -> &'static str {
+    use CalendarAlgorithm::*;
+    match a {
+        Buddhist => "buddhist",
+        Chinese => "chinese",
+        Coptic => "coptic",
+        Dangi => "dangi",
+        Ethioaa => "ethioaa",
+        Ethiopic => "ethiopic",
+        Gregory => "gregory",
+        Hebrew => "hebrew",
+        Indian => "indian",
+        Hijri(Some(HijriCalendarAlgorithm::Umalqura)) => "islamic-umalqura",
+        Hijri(Some(HijriCalendarAlgorithm::Tbla)) => "islamic-tbla",
+        Hijri(Some(HijriCalendarAlgorithm::Civil)) => "islamic-civil",
+        Hijri(Some(HijriCalendarAlgorithm::Rgsa)) => "islamic-rgsa",
+        Hijri(_) => "islamic",
+        Iso8601 => "iso8601",
+        Japanese => "japanese",
+        Persian => "persian",
+        Roc => "roc",
+        _ => "unknown",
+    }
+}
+
+/// The calendar preference of a data locale, as its default and Hijri calendar names.
+fn calendar_preference(locale: &str) -> (&'static str, &'static str) {
+    let locale: DataLocale = locale.parse().expect("data locale");
+    let pref = DataProvider::<CalendarPreferredV1>::load(
+        &icu_calendar::provider::Baked,
+        DataRequest { id: DataIdentifierBorrowed::for_locale(&locale), metadata: Default::default() },
+    )
+    .expect("calendar preference")
+    .payload;
+    let pref = pref.get();
+    (algorithm_name(pref.default_algorithm), algorithm_name(CalendarAlgorithm::Hijri(Some(pref.default_hijri_algorithm))))
+}
+
+/// The calendar tables, as Go: the lunar years ICU4X reads from tables, each region's calendar preference where it
+/// isn't the root's, and the likely region of each language and language and script whose likely region has one.
+fn calendar_go() -> String {
+    let mut out = header();
+
+    // The table-driven lunar years.
+    let lunisolar = (iso_rd(LUNISOLAR_FIRST - 1, 12, 1), iso_rd(LUNISOLAR_LAST + 1, 3, 1));
+    let umm_al_qura = (iso_rd(1882, 10, 1), iso_rd(2175, 1, 1));
+    for (name, kind, first, last, (from, to)) in [
+        ("chinaYears", AnyCalendarKind::Chinese, LUNISOLAR_FIRST, LUNISOLAR_LAST, lunisolar),
+        ("koreaYears", AnyCalendarKind::Dangi, LUNISOLAR_FIRST, LUNISOLAR_LAST, lunisolar),
+        ("ummAlQuraYears", AnyCalendarKind::HijriUmmAlQura, UMM_AL_QURA_FIRST, UMM_AL_QURA_LAST, umm_al_qura),
+    ] {
+        writeln!(out, "// {name} are the {kind:?} calendar's years from {first} to {last}.\nvar {name} = [...]lunarYear{{").unwrap_or(());
+        for (ny, months, leap) in lunar_years(kind, first, last, from, to) {
+            writeln!(out, "\t{{{ny}, 0x{months:04x}, {leap}}},").unwrap_or(());
+        }
+        out.push_str("}\n\n");
+    }
+    writeln!(
+        out,
+        "const (\n\tlunisolarFirstYear = {LUNISOLAR_FIRST}\n\tummAlQuraFirstYear = {UMM_AL_QURA_FIRST}\n)\n"
+    )
+    .unwrap_or(());
+
+    // The regional preferences that differ from the root's.
+    let root = calendar_preference("und");
+    let mut regions = BTreeMap::new();
+    for a in b'A'..=b'Z' {
+        for b in b'A'..=b'Z' {
+            let region = format!("{}{}", a as char, b as char);
+            let pref = calendar_preference(&format!("und-{region}"));
+            if pref != root {
+                regions.insert(region, pref);
+            }
+        }
+    }
+    writeln!(
+        out,
+        "// rootCalendar and rootHijriCalendar are the calendar preference of a region without its own.\nconst (\n\trootCalendar = {}\n\trootHijriCalendar = {}\n)\n",
+        quote(root.0),
+        quote(root.1)
+    )
+    .unwrap_or(());
+    out.push_str("// regionCalendars maps a region to its preferred calendar and Hijri calendar.\nvar regionCalendars = map[string][2]string{\n");
+    for (region, (cal, hijri)) in &regions {
+        writeln!(out, "\t{}: {{{}, {}}},", quote(region), quote(cal), quote(hijri)).unwrap_or(());
+    }
+    out.push_str("}\n\n");
+
+    // The likely regions that lead to a regional preference.
+    let likely = load_singleton::<LocaleLikelySubtagsLanguageV1>();
+    let likely = likely.get();
+    let mut language_region = BTreeMap::new();
+    for (lang, sr) in likely.language.iter() {
+        let (_s, r): (Script, Region) = un(sr);
+        language_region.insert(lang.try_into_tinystr().expect("language").to_string(), r.as_str().to_owned());
+    }
+    let mut keyed = BTreeMap::new();
+    for (lang, region) in &language_region {
+        if regions.contains_key(region) {
+            keyed.insert(lang.clone(), region.clone());
+        }
+    }
+    for (ls, r) in likely.language_script.iter() {
+        let lang = ls.0.try_into_tinystr().expect("language").to_string();
+        let script = ls.1.try_into_tinystr().expect("script").to_string();
+        let r: Region = un(r);
+        let own = language_region.get(&lang).is_some_and(|l| regions.contains_key(l));
+        if regions.contains_key(r.as_str()) || own {
+            keyed.insert(format!("{lang}-{script}"), r.as_str().to_owned());
+        }
+    }
+    out.push_str(
+        "// likelyCalendarRegions maps a language, or a language and script joined by a hyphen, to its likely region,\n// where either has a calendar preference; the language and script entry wins.\nvar likelyCalendarRegions = map[string]string{\n",
+    );
+    for (k, v) in &keyed {
+        writeln!(out, "\t{}: {},", quote(k), quote(v)).unwrap_or(());
+    }
+    out.push_str("}\n");
+    out
+}
+
+/// One date's fields in a calendar, as the calendar test data writes them: the year as `era:<code>:<index>:<year>:
+/// <extended>:<ambiguity>` or `cyclic:<year>:<related iso>`, the month as `<ordinal>:<number>:<N|L|B>`, then the day
+/// of the month, the day of the year and the ISO weekday.
+fn calendar_row(cal: &AnyCalendar, rd: i64) -> String {
+    let d = Date::from_rata_die(RataDie::new(rd), Ref(cal));
+    let year = match d.year() {
+        YearInfo::Era(e) => {
+            let ambiguity = match e.ambiguity {
+                YearAmbiguity::Unambiguous => 0,
+                YearAmbiguity::CenturyRequired => 1,
+                YearAmbiguity::EraRequired => 2,
+                YearAmbiguity::EraAndCenturyRequired => 3,
+            };
+            format!("era:{}:{}:{}:{}:{ambiguity}", e.era, e.era_index.map_or(-1, i32::from), e.year, e.extended_year)
+        }
+        YearInfo::Cyclic(c) => format!("cyclic:{}:{}", c.year, c.related_iso),
+        _ => "unknown".to_owned(),
+    };
+    let m = d.month();
+    let leap = match m.leap_status() {
+        LeapStatus::Normal => 'N',
+        LeapStatus::Leap => 'L',
+        LeapStatus::Base => 'B',
+        _ => '?',
+    };
+    format!(
+        "{rd}\t{year}\t{}:{}:{leap}\t{}\t{}\t{}",
+        m.ordinal,
+        m.number(),
+        d.day_of_month().0,
+        d.day_of_year().0,
+        d.weekday() as u8
+    )
+}
+
+/// Each calendar's fields for rata dice across JavaScript's date range, around 1800 to 2200, and through the days the
+/// calendars change rules: the lunar tables' ends, the Japanese eras' starts and the range's ends.
+fn calendar_test() -> String {
+    // The JavaScript range, a day past each end for local time.
+    let epoch = iso_rd(1970, 1, 1);
+    let (js_min, js_max) = (epoch - 100_000_001, epoch + 100_000_001);
+    let (modern_min, modern_max) = (iso_rd(1800, 1, 1), iso_rd(2200, 1, 1));
+    let mut rng = Rand(0xCA1E_DA25);
+    let mut out = String::new();
+    for &(name, kind) in CALENDARS {
+        let cal = AnyCalendar::new(kind);
+        let mut rds = BTreeSet::new();
+        rds.extend([js_min, js_max, epoch, 0, 1, -1, iso_rd(1, 1, 1), iso_rd(0, 12, 31)]);
+        for _ in 0..400 {
+            rds.insert(js_min + rng.below((js_max - js_min) as usize) as i64);
+            rds.insert(modern_min + rng.below((modern_max - modern_min) as usize) as i64);
+        }
+        // Every day for 45 days either side of the years the rules change at, and every fifth day around them.
+        let around = |rds: &mut BTreeSet<i64>, rd: i64| {
+            rds.extend(rd - 45..rd + 45);
+            rds.extend((rd - 800..rd + 800).step_by(5));
+        };
+        // The first days of years where eras and ambiguities change, and the days around the epochs.
+        for y in [-1, 0, 1, 2, 999, 1000, 1949, 1950, 2049, 2050] {
+            rds.extend([iso_rd(y, 1, 1) - 1, iso_rd(y, 1, 1)]);
+        }
+        for (y, m, d) in [(622, 7, 16), (622, 7, 19), (284, 8, 29), (622, 3, 22), (-3760, 9, 7), (-3760, 10, 7)] {
+            rds.extend(iso_rd(y, m, d) - 12..iso_rd(y, m, d) + 12);
+        }
+        match kind {
+            AnyCalendarKind::Chinese | AnyCalendarKind::Dangi => {
+                for y in [LUNISOLAR_FIRST - 1, LUNISOLAR_FIRST, 1911, 1912, LUNISOLAR_LAST, LUNISOLAR_LAST + 1] {
+                    around(&mut rds, iso_rd(y, 2, 1));
+                }
+                // The first and last day of every month the mean approximation computes near the tables.
+                for range in [iso_rd(1800, 1, 1)..iso_rd(LUNISOLAR_FIRST, 3, 1), iso_rd(LUNISOLAR_LAST, 1, 1)..iso_rd(2250, 1, 1)] {
+                    for rd in range.filter(|&rd| Date::from_rata_die(RataDie::new(rd), Ref(&cal)).day_of_month().0 == 1) {
+                        rds.extend([rd - 1, rd]);
+                    }
+                }
+            }
+            AnyCalendarKind::Persian => {
+                // The new years where the 33 year rule needs correcting, and the years around them.
+                for y in 2120..3612 {
+                    rds.extend([iso_rd(y, 3, 20), iso_rd(y, 3, 21)]);
+                }
+            }
+            AnyCalendarKind::HijriUmmAlQura => {
+                around(&mut rds, iso_rd(1882, 11, 12));
+                around(&mut rds, iso_rd(2174, 10, 1));
+            }
+            AnyCalendarKind::Japanese => {
+                for (y, m, d) in [(1868, 10, 23), (1873, 1, 1), (1912, 7, 30), (1926, 12, 25), (1989, 1, 8), (2019, 5, 1)] {
+                    rds.extend(iso_rd(y, m, d) - 3..iso_rd(y, m, d) + 3);
+                }
+            }
+            _ => {}
+        }
+        for rd in rds {
+            writeln!(out, "{name}\t{}", calendar_row(&cal, rd)).unwrap_or(());
+        }
+    }
+    out
+}
+
+/// The calendar requests the resolution test data tries with every tag: none, each named calendar, the ones that
+/// resolve by region, and an unknown one.
+const CALENDAR_REQUESTS: &[&str] = &[
+    "", "islamic", "islamic-rgsa", "iso8601", "gregory", "japanese", "buddhist", "chinese", "coptic", "dangi",
+    "ethioaa", "ethiopic", "hebrew", "indian", "islamic-civil", "islamic-tbla", "islamic-umalqura", "persian", "roc",
+    "bogus", "islamicc", "ethiopic-amete-alem",
+];
+
+/// Each tag, with a `-u-ca-` request when one is given, and the calendar ICU4X's `DateTimeFormatter` resolves for
+/// it: every request with a few tags, and no request or `islamic` with every likely subtags key and the extras.
+fn calendar_resolve_test(tags: &[String]) -> String {
+    let resolve = |tag: &str| -> String {
+        let locale: Locale = tag.parse().expect("tag");
+        let prefs = DateTimeFormatterPreferences::from(&locale);
+        match DateTimeFormatter::try_new(prefs, YMD::medium()) {
+            Ok(f) => calendar_name(f.calendar().kind()).to_owned(),
+            Err(e) => format!("error {e:?}"),
+        }
+    };
+    let with = |tag: &str, ca: &str| -> String {
+        if ca.is_empty() {
+            tag.to_owned()
+        } else if tag.contains("-u-") {
+            format!("{tag}-ca-{ca}")
+        } else {
+            format!("{tag}-u-ca-{ca}")
+        }
+    };
+    let mut out = String::new();
+    let mut seen = BTreeSet::new();
+    let mut emit = |tag: String, out: &mut String| {
+        if seen.insert(tag.clone()) && tag.parse::<Locale>().is_ok() {
+            writeln!(out, "{tag}\t{}", resolve(&tag)).unwrap_or(());
+        }
+    };
+    for base in ["und", "en", "en-US", "fa", "fa-IR", "th", "ar", "ar-SA", "ar-EG", "ja", "zh", "en-u-rg-sazzzz"] {
+        for ca in CALENDAR_REQUESTS {
+            emit(with(base, ca), &mut out);
+        }
+    }
+    let extra = [
+        "en-u-rg-thzzzz", "th-u-rg-uszzzz", "en-TH", "en-u-sd-thbk", "fa-Latn", "uz-Arab", "az-Arab", "ps", "ps-PK",
+        "ar-AE", "ar-BH", "ar-KW", "ar-QA", "ar-IR", "und-IR", "und-Arab", "und-Thai", "ku-Arab", "ckb", "lrc", "mzn",
+        "en-u-rg-ir", "en-u-rg-irzzzz", "en-IR-u-rg-uszzzz", "fa-x-u-ca-gregory",
+    ];
+    for tag in tags.iter().map(String::as_str).chain(extra) {
+        for ca in ["", "islamic"] {
+            emit(with(tag, ca), &mut out);
+        }
+    }
+    let likely = load_singleton::<LocaleLikelySubtagsLanguageV1>();
+    for (ls, _) in likely.get().language_script.iter() {
+        let lang = ls.0.try_into_tinystr().expect("language").to_string();
+        let script = ls.1.try_into_tinystr().expect("script").to_string();
+        emit(format!("{lang}-{script}"), &mut out);
+    }
+    out
 }

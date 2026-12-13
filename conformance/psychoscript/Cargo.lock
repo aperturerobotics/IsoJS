@@ -185,6 +185,7 @@ dependencies = [
  "icu_locale_core",
  "icu_locale_fallback",
  "icu_provider",
+ "ixdtf",
  "tinystr",
  "zerovec",
 ]
@@ -449,6 +450,7 @@ dependencies = [
  "icu_locale_core",
  "icu_provider",
  "icu_time_data",
+ "ixdtf",
  "serde",
  "writeable",
  "zerotrie",
@@ -506,6 +508,12 @@ name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+
+[[package]]
+name = "ixdtf"
+version = "0.6.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4754a1731458af0443709c9667302793d3f63cc90ec4ba4c8259f2b9515478e5"
 
 [[package]]
 name = "js-sys"
@@ -916,9 +924,11 @@ name = "psychoscript-conformance"
 version = "0.0.0"
 dependencies = [
  "fixed_decimal",
+ "icu_calendar",
  "icu_collator",
  "icu_collator_data",
  "icu_collections",
+ "icu_datetime",
  "icu_decimal",
  "icu_decimal_data",
  "icu_locale_core",
