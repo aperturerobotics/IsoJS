@@ -124,11 +124,18 @@ func (c *bytecodeCompiler) compileClass(name string, super Expr, members []Class
 		return err
 	}
 	c.emit(Op{Code: OpClosure, A: ctorIdx})
+
+	// Define the class at its heritage, where an extends value that is not a
+	// constructor fails, or at the class.
 	derived := uint32(0)
 	if isDerived {
 		derived = 1
 	}
-	c.emit(Op{Code: OpClass, B: derived})
+	at := sp.Start
+	if isDerived {
+		at = unwrapParens(super).Span().Start
+	}
+	c.emitAt(at, Op{Code: OpClass, B: derived})
 
 	// Define the methods and accessors and evaluate computed field keys, in
 	// member order.
@@ -176,7 +183,7 @@ func (c *bytecodeCompiler) compileClassElement(m *ClassMember) *CompileError {
 		if err := c.compileExpr(m.Key); err != nil {
 			return err
 		}
-		c.emit(Op{Code: OpToKey})
+		c.emitAt(unwrapParens(m.Key).Span().Start, Op{Code: OpToKey})
 	}
 	if m.Kind == ClassField {
 		if m.Computed {
@@ -293,7 +300,7 @@ func (c *bytecodeCompiler) compileSuperCall(args []Expr) *CompileError {
 			if err := c.compileExpr(sp.Arg); err != nil {
 				return err
 			}
-			c.emit(Op{Code: OpArraySpread})
+			c.emitAt(sp.Sp.Start, Op{Code: OpArraySpread})
 		} else {
 			if err := c.compileExpr(a); err != nil {
 				return err

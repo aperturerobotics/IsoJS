@@ -46,6 +46,10 @@ type FuncProto struct {
 	// Pos holds the source offset in Src of each instruction, parallel to
 	// Code, for the sites an error's stack names.
 	Pos []uint32
+	// Sites pairs the code index of each member or call instruction whose
+	// object or key starts elsewhere than its Pos with the offsets of that
+	// object and key, sorted by code index (see FuncProto.siteAt).
+	Sites [][3]uint32
 	// IsEntry marks the top-level body of the program or of a module, whose
 	// stack line has no name.
 	IsEntry bool

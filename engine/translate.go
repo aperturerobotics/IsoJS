@@ -110,6 +110,7 @@ func TranslateProgram(v *vm.Vm, prog *compiler.Program, atoms *compiler.Strings)
 		}
 		if cp.Meta != nil {
 			vp.Pos = cp.Meta.Pos
+			vp.Sites = cp.Meta.Sites
 		}
 		if cp.Meta != nil && len(cp.Meta.Callees) > 0 {
 			vp.Callees = make([][2]uint32, len(cp.Meta.Callees))

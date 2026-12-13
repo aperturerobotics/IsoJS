@@ -39,6 +39,12 @@ const (
 // await. Native frames and implicit constructors are left out, and at most
 // stackLimit lines are shown.
 func (v *Vm) StackTrace() string {
+	return v.stackTraceAt(0, false)
+}
+
+// stackTraceAt is StackTrace with the innermost line at offset top when
+// hasTop is set: the part of its instruction a failure points at.
+func (v *Vm) stackTraceAt(top uint32, hasTop bool) string {
 	// List the synchronous frames, innermost first.
 	var trace strings.Builder
 	shown := 0
@@ -47,6 +53,9 @@ func (v *Vm) StackTrace() string {
 		site, ok := frameSite(f)
 		if !ok {
 			continue
+		}
+		if shown == 0 && hasTop {
+			site = top
 		}
 		name, named := v.nameOf(f.Func, v.frameCallee(f))
 		trace.WriteString(v.stackLine(f.Func, site, name, named, false))
@@ -95,6 +104,70 @@ func frameSite(f *Frame) (uint32, bool) {
 		return 0, false
 	}
 	return posAt(f.Func, max(f.PC-1, 0))
+}
+
+// FailureSite is the part of a member expression a failure points at, as
+// psychoscript's bytecode Site: a base that cannot be read or called at the
+// object, a key that cannot convert at the key, anything else at the
+// instruction.
+type FailureSite uint8
+
+const (
+	// SiteInstruction points at the instruction's own position.
+	SiteInstruction FailureSite = iota
+	// SiteObject points at the member's object, or a call's callee.
+	SiteObject
+	// SiteKey points at a computed member's key.
+	SiteKey
+)
+
+// atSite marks the failure e as pointing at the part site of the member
+// expression whose instruction raises it, and returns e.
+func (v *Vm) atSite(e Value, site FailureSite) Value {
+	if e.Kind == KindObj && int(e.Obj) < v.Heap.Len() {
+		if f := v.Heap.Get(e.Obj).Failure; f != nil {
+			f.Site = site
+		}
+	}
+	return e
+}
+
+// siteAt returns where part site of instruction at's member expression
+// starts, when the compiler recorded one that differs from its position.
+func (p *FuncProto) siteAt(at int, site FailureSite) (uint32, bool) {
+	// Find the instruction's entry by binary search.
+	if site == SiteInstruction || at < 0 {
+		return 0, false
+	}
+	i := sort.Search(len(p.Sites), func(i int) bool { return int(p.Sites[i][0]) >= at })
+	if i == len(p.Sites) || int(p.Sites[i][0]) != at {
+		return 0, false
+	}
+	if site == SiteObject {
+		return p.Sites[i][1], true
+	}
+	return p.Sites[i][2], true
+}
+
+// failureTop returns where a failure f raised by the innermost program
+// frame's instruction points: the part of it f.Site names, else the
+// instruction.
+func (v *Vm) failureTop(f *Failure) (uint32, bool) {
+	// The innermost frame with a site raised it; built-in frames have none.
+	for i := len(v.Frames) - 1; i >= 0; i-- {
+		fr := v.Frames[i]
+		pos, ok := frameSite(fr)
+		if !ok {
+			continue
+		}
+		if f != nil {
+			if s, ok := fr.Func.siteAt(max(fr.PC-1, 0), f.Site); ok {
+				return s, true
+			}
+		}
+		return pos, true
+	}
+	return 0, false
 }
 
 // frameCallee returns the function a running frame was called as: the slot
@@ -325,7 +398,8 @@ func (v *Vm) locateStack(e Value) {
 	}
 
 	// Compute the trace first: reading callee names cannot move the property.
-	trace := v.StackTrace()
+	top, hasTop := v.failureTop(obj.Failure)
+	trace := v.stackTraceAt(top, hasTop)
 	if trace == "" {
 		return
 	}

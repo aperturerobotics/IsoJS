@@ -27,9 +27,10 @@ func (v *Vm) calleeName() string {
 	return calleeFallback
 }
 
-// notAFunction returns the TypeError for calling a value that is not callable.
+// notAFunction returns the TypeError for calling a value that is not
+// callable, which points at the callee.
 func (v *Vm) notAFunction() Value {
-	return v.TypeError(v.calleeName() + " is not a function.")
+	return v.atSite(v.TypeError(v.calleeName()+" is not a function."), SiteObject)
 }
 
 // canConstruct reports whether new may be applied to f: only class

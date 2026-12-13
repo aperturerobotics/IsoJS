@@ -31,7 +31,7 @@ func (v *Vm) Call(f Value, this Value, args []Value) Res {
 	case ObjNamespace:
 		if obj.Ns != nil && obj.Ns.Root {
 			msg := fmt.Sprintf("%s is not a function.", v.Atoms.Text(obj.Ns.Name))
-			return ErrRes(v.TypeError(msg))
+			return ErrRes(v.atSite(v.TypeError(msg), SiteObject))
 		}
 		if v.Host.OnNamespace != nil {
 			return v.Host.OnNamespace(v, id, args, f)
@@ -1783,15 +1783,14 @@ func (v *Vm) execObjOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		v.push(val)
 	case OpDelProp:
 		objVal := v.pop()
-		if objVal.Kind == KindObj {
-			r := v.deleteObjProp(objVal.Obj, Atom(op.A))
-			if r.IsErr {
-				return Exit{}, r.Err, execThrow
-			}
-			v.push(r.Value)
-		} else {
-			v.push(BoolValue(true))
+		if objVal.Kind != KindObj {
+			return Exit{}, v.deletePrimitive(objVal, Atom(op.A)), execThrow
 		}
+		r := v.deleteObjProp(objVal.Obj, Atom(op.A))
+		if r.IsErr {
+			return Exit{}, r.Err, execThrow
+		}
+		v.push(r.Value)
 	case OpGetElem:
 		key := v.pop()
 		objVal := v.pop()
@@ -1807,30 +1806,21 @@ func (v *Vm) execObjOp(f *Frame, op Op) (Exit, Value, execStatus) {
 			v.push(val)
 		}
 	case OpDelElem:
+		// The key converts first, whatever the base.
 		key := v.pop()
 		objVal := v.pop()
-		if objVal.Kind == KindStr {
-			a, errVal := v.propKey(key)
-			if errVal != nil {
-				return Exit{}, *errVal, execThrow
-			}
-			if v.isStringData(objVal, a) {
-				return Exit{}, v.TypeError("Only data fields may be deleted."), execThrow
-			}
+		a, errVal := v.propKey(key)
+		if errVal != nil {
+			return Exit{}, *errVal, execThrow
 		}
-		if objVal.Kind == KindObj {
-			a, errVal := v.propKey(key)
-			if errVal != nil {
-				return Exit{}, *errVal, execThrow
-			}
-			r := v.deleteObjProp(objVal.Obj, a)
-			if r.IsErr {
-				return Exit{}, r.Err, execThrow
-			}
-			v.push(r.Value)
-		} else {
-			v.push(BoolValue(true))
+		if objVal.Kind != KindObj {
+			return Exit{}, v.deletePrimitive(objVal, a), execThrow
 		}
+		r := v.deleteObjProp(objVal.Obj, a)
+		if r.IsErr {
+			return Exit{}, r.Err, execThrow
+		}
+		v.push(r.Value)
 	case OpDefineField:
 		val := v.pop()
 		objVal := v.top()
@@ -1940,7 +1930,7 @@ func (v *Vm) primitiveWriteError(val Value, key Atom) Value {
 	}
 	switch {
 	case val.Kind == KindUndef || val.Kind == KindNull || val.Kind == KindUninit:
-		return v.TypeError(fmt.Sprintf("Cannot read properties of %s (reading '%s').", nullishName(val), keyText))
+		return v.nullishRead(val, keyText)
 	case v.isStringData(val, key):
 		return v.TypeError("Only data fields may be assigned.")
 	}
@@ -1988,9 +1978,11 @@ func (v *Vm) execGetPrimitive(val Value, key Atom) (Exit, Value, execStatus) {
 func (v *Vm) propKey(val Value) (Atom, *Value) {
 	// An object converts with the string hint first.
 	if val.Kind == KindObj {
+		// A key that fails to convert fails at the key.
 		prim, thrown := v.primitiveOf(val, HintString)
 		if thrown != nil {
-			return 0, thrown
+			e := v.atSite(*thrown, SiteKey)
+			return 0, &e
 		}
 		val = prim
 	}

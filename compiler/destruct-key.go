@@ -35,7 +35,7 @@ func (c *bytecodeCompiler) destructKey(key Expr, name string, computed, keep boo
 	if err := c.compileExpr(key); err != nil {
 		return destructKeyRef{}, err
 	}
-	c.emit(Op{Code: OpToKey})
+	c.emitAt(key.Span().Start, Op{Code: OpToKey})
 	ref := destructKeyRef{computed: true}
 	if keep {
 		ref.local = c.newLocal()

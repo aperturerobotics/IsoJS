@@ -6,9 +6,20 @@ import "strings"
 // undefined, ported from psychoscript's ops.rs (nullish_read, key_text,
 // key_message). The message names the key without running program code.
 
-// nullishRead returns the TypeError for reading key of the nullish base.
+// nullishRead returns the TypeError for reading key of the nullish base,
+// which points at the member's object.
 func (v *Vm) nullishRead(base Value, key string) Value {
-	return v.TypeError("Cannot read properties of " + nullishName(base) + " (reading '" + key + "').")
+	return v.atSite(v.TypeError("Cannot read properties of "+nullishName(base)+" (reading '"+key+"')."), SiteObject)
+}
+
+// deletePrimitive is psychoscript's failure for deleting key of primitive
+// val: a nullish base fails as a read of key does, and any other primitive
+// holds no data fields.
+func (v *Vm) deletePrimitive(val Value, key Atom) Value {
+	if val.Kind == KindUndef || val.Kind == KindNull || val.Kind == KindUninit {
+		return v.nullishRead(val, v.atomText(key))
+	}
+	return v.InvalidData("Only data fields may be deleted.")
 }
 
 // atomText is a property key's text, "Symbol(Symbol.iterator)" for a symbol.

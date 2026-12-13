@@ -14,4 +14,7 @@ type Failure struct {
 	Host bool
 	// Trace is the stack trace line recorded for the failure.
 	Trace string
+	// Site is the part of the raising instruction's member expression the
+	// failure points at (see atSite).
+	Site FailureSite
 }

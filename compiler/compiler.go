@@ -2433,7 +2433,17 @@ func (c *bytecodeCompiler) compileTry(t *TryStmt) *CompileError {
 
 // --- Patterns and Assignment Targets ---
 
+// bindPattern binds the value on the stack to pat, then puts back the
+// enclosing source offset: a pattern's instructions are at the pattern and
+// each element, as psychoscript's bind_pattern places them.
 func (c *bytecodeCompiler) bindPattern(pat Pattern, isInit bool) *CompileError {
+	saved := c.pos
+	err := c.bindPatternAt(pat, isInit)
+	c.pos = saved
+	return err
+}
+
+func (c *bytecodeCompiler) bindPatternAt(pat Pattern, isInit bool) *CompileError {
 	// Bind value on top of stack into an identifier, array pattern, or object pattern.
 	switch p := pat.(type) {
 	case *IdentPattern:
@@ -2444,8 +2454,13 @@ func (c *bytecodeCompiler) bindPattern(pat Pattern, isInit bool) *CompileError {
 		}
 		return nil
 	case *ArrayPattern:
+		c.pos = p.Sp.Start
 		slot, guard := c.openPatternIter()
 		for _, el := range p.Elems {
+			c.pos = p.Sp.Start
+			if el.Pattern != nil {
+				c.pos = el.Sp.Start
+			}
 			if el.Rest {
 				c.emit(Op{Code: OpIterRest, A: slot})
 				if err := c.bindPattern(el.Pattern, isInit); err != nil {
@@ -2470,15 +2485,18 @@ func (c *bytecodeCompiler) bindPattern(pat Pattern, isInit bool) *CompileError {
 				return err
 			}
 		}
+		c.pos = p.Sp.Start
 		c.closePatternIter(slot, guard)
 		return nil
 	case *ObjectPattern:
 		// Keep the source on the stack: each property reads a copy, and the
 		// rest, or a Pop, consumes it.
+		c.pos = p.Sp.Start
 		c.emit(Op{Code: OpRequireCoercible})
 		keep := hasRestProp(p.Props)
 		var keys []destructKeyRef
 		for _, prop := range p.Props {
+			c.pos = prop.Sp.Start
 			if prop.Rest {
 				c.pushKeys(keys)
 				c.emit(Op{Code: OpObjRest, A: uint32(len(keys))})
@@ -2511,7 +2529,17 @@ func (c *bytecodeCompiler) bindPattern(pat Pattern, isInit bool) *CompileError {
 	return nil
 }
 
+// assignTarget assigns the value on the stack to target, then puts back the
+// enclosing source offset: a target's instructions are at the target and
+// each element, as psychoscript's assign_target places them.
 func (c *bytecodeCompiler) assignTarget(target Expr) *CompileError {
+	saved := c.pos
+	err := c.assignTargetAt(target)
+	c.pos = saved
+	return err
+}
+
+func (c *bytecodeCompiler) assignTargetAt(target Expr) *CompileError {
 	// Assign value on top of stack to target, leaving the assigned value on the stack.
 	if err := CheckAssignment(target); err != nil {
 		return err
@@ -2531,6 +2559,7 @@ func (c *bytecodeCompiler) assignTarget(target Expr) *CompileError {
 		}
 		return nil
 	case *MemberExpr:
+		c.pos = t.Sp.Start
 		valSlot := c.newLocal()
 		c.emit(Op{Code: OpSetLocal, A: valSlot})
 		if _, isSuper := unwrapParens(t.Object).(*SuperExpr); isSuper {
@@ -2550,19 +2579,24 @@ func (c *bytecodeCompiler) assignTarget(target Expr) *CompileError {
 				return err
 			}
 			c.emit(Op{Code: OpGetLocal, A: valSlot})
-			c.emit(Op{Code: OpSetElem})
+			c.emitMember(Op{Code: OpSetElem}, t.Object, t.Property)
 		} else {
 			id := t.Property.(*IdentExpr)
 			c.emit(Op{Code: OpGetLocal, A: valSlot})
-			c.emit(Op{Code: OpSetProp, A: uint32(c.atom(id.Name))})
+			c.emitMember(Op{Code: OpSetProp, A: uint32(c.atom(id.Name))}, t.Object, nil)
 		}
 		return nil
 	case *ArrayExpr:
 		valSlot := c.newLocal()
 		c.emit(Op{Code: OpDup})
 		c.emit(Op{Code: OpSetLocal, A: valSlot})
+		c.pos = t.Span().Start
 		slot, guard := c.openPatternIter()
 		for _, el := range t.Elems {
+			c.pos = t.Span().Start
+			if el != nil {
+				c.pos = el.Span().Start
+			}
 			if el == nil {
 				c.emit(Op{Code: OpIterStep, A: slot})
 				c.emit(Op{Code: OpPop})
@@ -2594,6 +2628,7 @@ func (c *bytecodeCompiler) assignTarget(target Expr) *CompileError {
 			}
 			c.emit(Op{Code: OpPop})
 		}
+		c.pos = t.Span().Start
 		c.closePatternIter(slot, guard)
 		c.emit(Op{Code: OpGetLocal, A: valSlot})
 		return nil
@@ -2601,6 +2636,7 @@ func (c *bytecodeCompiler) assignTarget(target Expr) *CompileError {
 		valSlot := c.newLocal()
 		c.emit(Op{Code: OpDup})
 		c.emit(Op{Code: OpSetLocal, A: valSlot})
+		c.pos = t.Span().Start
 		c.emit(Op{Code: OpRequireCoercible})
 		keep := false
 		for _, prop := range t.Props {
@@ -2609,6 +2645,7 @@ func (c *bytecodeCompiler) assignTarget(target Expr) *CompileError {
 		var keys []destructKeyRef
 		restDone := false
 		for _, prop := range t.Props {
+			c.pos = prop.Sp.Start
 			if prop.Kind == ObjPropSpread {
 				c.pushKeys(keys)
 				c.emit(Op{Code: OpObjRest, A: uint32(len(keys))})
@@ -2865,7 +2902,7 @@ func (c *bytecodeCompiler) compileArrayLit(a *ArrayExpr) *CompileError {
 			if err := c.compileExpr(sp.Arg); err != nil {
 				return err
 			}
-			c.emit(Op{Code: OpArraySpread})
+			c.emitAt(sp.Sp.Start, Op{Code: OpArraySpread})
 			continue
 		}
 		if err := c.compileExpr(el); err != nil {
@@ -2893,7 +2930,7 @@ func (c *bytecodeCompiler) compileObjectLit(o *ObjectExpr) *CompileError {
 			if err := c.compileExpr(prop.Key); err != nil {
 				return err
 			}
-			c.emit(Op{Code: OpToKey})
+			c.emitAt(unwrapParens(prop.Key).Span().Start, Op{Code: OpToKey})
 			if err := c.compileExpr(prop.Value); err != nil {
 				return err
 			}
@@ -2987,14 +3024,15 @@ func (c *bytecodeCompiler) compileUnary(u *UnaryExpr) *CompileError {
 			if m.Optional {
 				c.emitOptJump(OpOptChain)
 			}
+			c.pos = m.Sp.Start
 			if m.Computed {
 				if err := c.compileExpr(m.Property); err != nil {
 					return err
 				}
-				c.emit(Op{Code: OpDelElem})
+				c.emitMember(Op{Code: OpDelElem}, m.Object, m.Property)
 			} else {
 				id := m.Property.(*IdentExpr)
-				c.emit(Op{Code: OpDelProp, A: uint32(c.atom(id.Name))})
+				c.emitMember(Op{Code: OpDelProp, A: uint32(c.atom(id.Name))}, m.Object, nil)
 			}
 			return nil
 		}
@@ -3287,27 +3325,34 @@ func (c *bytecodeCompiler) compileMember(m *MemberExpr, forOpt bool) *CompileErr
 		c.emitOptJump(OpOptChain)
 	}
 	_ = forOpt
-	var at int
 	if m.Computed {
 		if err := c.compileExpr(m.Property); err != nil {
 			return err
 		}
-		at = c.emit(Op{Code: OpGetElem})
+		c.emitMember(Op{Code: OpGetElem}, m.Object, m.Property)
 	} else {
 		id := m.Property.(*IdentExpr)
-		at = c.emit(Op{Code: OpGetProp, A: uint32(c.atom(id.Name))})
+		c.emitMember(Op{Code: OpGetProp, A: uint32(c.atom(id.Name))}, m.Object, nil)
 	}
+	return nil
+}
 
-	// Record the site offsets when they differ from the current position.
-	objPos := unwrapParens(m.Object).Span().Start
+// emitMember emits member instruction op and records where its object and
+// key start, without parentheses, when either differs from its position, as
+// psychoscript's emit_member does: an error from it may point at either. key
+// is nil for a static member, whose key is at the instruction.
+func (c *bytecodeCompiler) emitMember(op Op, object, key Expr) int {
+	// Emit the instruction, then record its parts when they start elsewhere.
+	at := c.emit(op)
+	objPos := unwrapParens(object).Span().Start
 	keyPos := c.pos
-	if m.Computed {
-		keyPos = unwrapParens(m.Property).Span().Start
+	if key != nil {
+		keyPos = unwrapParens(key).Span().Start
 	}
 	if objPos != c.pos || keyPos != c.pos {
 		c.cur().sites = append(c.cur().sites, [3]uint32{uint32(at), objPos, keyPos})
 	}
-	return nil
+	return at
 }
 
 func (c *bytecodeCompiler) compileCall(call *CallExpr) *CompileError {
@@ -3369,10 +3414,10 @@ func (c *bytecodeCompiler) compileCall(call *CallExpr) *CompileError {
 			if err := c.compileExpr(m.Property); err != nil {
 				return err
 			}
-			c.emit(Op{Code: OpGetElem})
+			c.emitMember(Op{Code: OpGetElem}, m.Object, m.Property)
 		} else {
 			id := m.Property.(*IdentExpr)
-			c.emit(Op{Code: OpGetMethod, A: uint32(c.atom(id.Name))})
+			c.emitMember(Op{Code: OpGetMethod, A: uint32(c.atom(id.Name))}, m.Object, nil)
 		}
 		c.emit(Op{Code: OpSwap})
 		c.emitOptCall(call)
@@ -3425,7 +3470,7 @@ func (c *bytecodeCompiler) emitCallArgs(callee Expr, args []Expr, isNew bool) *C
 		if isNew {
 			c.emit(Op{Code: OpNew, A: uint32(len(args))})
 		} else {
-			c.emit(Op{Code: OpCall, A: uint32(len(args))})
+			c.calleeSite(callee, c.emit(Op{Code: OpCall, A: uint32(len(args))}))
 		}
 		c.nameCallee(callee)
 		return nil
@@ -3436,7 +3481,7 @@ func (c *bytecodeCompiler) emitCallArgs(callee Expr, args []Expr, isNew bool) *C
 			if err := c.compileExpr(sp.Arg); err != nil {
 				return err
 			}
-			c.emit(Op{Code: OpArraySpread})
+			c.emitAt(sp.Sp.Start, Op{Code: OpArraySpread})
 		} else {
 			if err := c.compileExpr(a); err != nil {
 				return err
@@ -3447,10 +3492,22 @@ func (c *bytecodeCompiler) emitCallArgs(callee Expr, args []Expr, isNew bool) *C
 	if isNew {
 		c.emit(Op{Code: OpNewSpread})
 	} else {
-		c.emit(Op{Code: OpCallSpread})
+		c.calleeSite(callee, c.emit(Op{Code: OpCallSpread}))
 	}
 	c.nameCallee(callee)
 	return nil
+}
+
+// calleeSite records where callee starts without its parentheses for the
+// call at, when that differs from the call's position: a callee that is not
+// a function fails there, as psychoscript's call does.
+func (c *bytecodeCompiler) calleeSite(callee Expr, at int) {
+	if callee == nil {
+		return
+	}
+	if start := unwrapParens(callee).Span().Start; start != c.pos {
+		c.cur().sites = append(c.cur().sites, [3]uint32{uint32(at), start, start})
+	}
 }
 
 func (c *bytecodeCompiler) compileNew(n *NewExpr) *CompileError {

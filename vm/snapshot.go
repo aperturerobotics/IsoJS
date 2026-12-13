@@ -160,6 +160,8 @@ type snapProto struct {
 	Callees [][2]uint32
 	// Pos is FuncProto.Pos.
 	Pos []uint32
+	// Sites is FuncProto.Sites.
+	Sites [][3]uint32
 	// IsEntry is FuncProto.IsEntry.
 	IsEntry bool
 	// Implicit is FuncProto.Implicit.
@@ -273,6 +275,7 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 			Span:      fp.Span,
 			Callees:   fp.Callees,
 			Pos:       fp.Pos,
+			Sites:     fp.Sites,
 			IsEntry:   fp.IsEntry,
 			Implicit:  fp.Implicit,
 		}
@@ -513,6 +516,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 			Span:      sp.Span,
 			Callees:   sp.Callees,
 			Pos:       sp.Pos,
+			Sites:     sp.Sites,
 			IsEntry:   sp.IsEntry,
 			Implicit:  sp.Implicit,
 		}

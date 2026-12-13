@@ -786,12 +786,9 @@ func TestPropertyErrorsAndPrimitiveReceivers(t *testing.T) {
 	if got[1].Kind != KindStr || got[4].Kind != KindUndef || got[5].Kind != KindUndef || got[6].Kind != KindUndef || got[7].Kind != KindUndef {
 		t.Fatalf("string reads = %+v", got)
 	}
-	if got := mustOk(t, v, exec(v, []Op{{Code: OpInt, Imm: 1}, {Code: OpDelProp, A: k}, {Code: OpReturn}}, 0)); !got.Bool {
-		t.Fatal("deleting from a primitive succeeds")
-	}
-	if got := mustOk(t, v, exec(v, []Op{{Code: OpInt, Imm: 1}, {Code: OpInt, Imm: 0}, {Code: OpDelElem}, {Code: OpReturn}}, 0)); !got.Bool {
-		t.Fatal("deleting an element from a primitive succeeds")
-	}
+	// A primitive holds no data fields to delete, as in psychoscript.
+	mustThrow(t, v, exec(v, []Op{{Code: OpInt, Imm: 1}, {Code: OpDelProp, A: k}, {Code: OpReturn}}, 0), v.Realm.TypeErrorProto)
+	mustThrow(t, v, exec(v, []Op{{Code: OpInt, Imm: 1}, {Code: OpInt, Imm: 0}, {Code: OpDelElem}, {Code: OpReturn}}, 0), v.Realm.TypeErrorProto)
 }
 
 func TestGetterAndSetterPropagation(t *testing.T) {
