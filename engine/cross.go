@@ -108,11 +108,11 @@ func crossThenable(v *vm.Vm, val vm.Value) bool {
 
 // crossAwait settles val as await does, running queued jobs until it settles.
 func crossAwait(v *vm.Vm, val vm.Value) (vm.Value, error) {
-	// Run the queued jobs once when the promise has not settled yet.
+	// Run queued jobs until the promise settles.
 	p := v.PromiseResolve(val)
 	pd := v.Heap.Get(p).Promise
 	if pd.Status == vm.PromisePending {
-		if err := v.RunJobs(); err != nil {
+		if err := v.RunJobsUntil(vm.ObjValue(p)); err != nil {
 			return vm.UndefValue(), err
 		}
 	}

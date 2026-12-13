@@ -39,14 +39,15 @@ func RunIsoJS(source string) string {
 		return format(&logs, "!! syntax")
 	}
 
-	// Run the entry function, then its promise jobs.
+	// Run the entry function, then its promise jobs until its promise
+	// settles; jobs queued past that never run, as in psychoscript.
 	entry := vm.NewObj(v.Realm.FunctionProto, vm.ObjClosure)
 	entry.Closure = &vm.ClosureData{Proto: proto, Home: vm.NoID}
 	res := v.Call(vm.ObjValue(v.Alloc(entry)), vm.UndefValue(), nil)
 	if res.IsErr {
 		return format(&logs, "!! "+thrownKind(v, res.Err))
 	}
-	if err := v.RunJobs(); err != nil {
+	if err := v.RunJobsUntil(res.Value); err != nil {
 		return format(&logs, "!! "+errorKind(err.Error()))
 	}
 

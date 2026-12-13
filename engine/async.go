@@ -262,8 +262,11 @@ func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, err
 	return val, nil
 }
 
+// drivePromise settles val, running queued jobs and host settlements only
+// while it is pending: jobs queued past its settlement stay queued, as
+// psychoscript's driver leaves them once the program has its outcome.
 func (s *Session) drivePromise(ctx context.Context, val vm.Value) (vm.Value, error) {
-	if err := s.vm.RunJobs(); err != nil {
+	if err := s.vm.RunJobsUntil(val); err != nil {
 		return vm.UndefValue(), err
 	}
 	for val.Kind == vm.KindObj && s.vm.Heap.Get(val.Obj).Promise != nil {
@@ -290,7 +293,7 @@ func (s *Session) drivePromise(ctx context.Context, val vm.Value) (vm.Value, err
 						draining = false
 					}
 				}
-				if err := s.vm.RunJobs(); err != nil {
+				if err := s.vm.RunJobsUntil(val); err != nil {
 					return vm.UndefValue(), err
 				}
 			case <-ctx.Done():

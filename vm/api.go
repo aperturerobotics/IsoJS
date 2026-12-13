@@ -619,6 +619,29 @@ func (v *Vm) RunJobs() error {
 	return nil
 }
 
+// RunJobsUntil runs queued promise jobs, oldest first, while p is a pending
+// promise, as psychoscript's driver does: it stops at the program's outcome
+// and leaves later jobs queued. A p that is not a promise runs none.
+func (v *Vm) RunJobsUntil(p Value) error {
+	if p.Kind != KindObj {
+		return nil
+	}
+	pd := v.Heap.Get(p.Obj).Promise
+	for pd != nil && pd.Status == PromisePending && len(v.Jobs) > 0 {
+		job := v.Jobs[0]
+		v.Jobs[0] = Job{}
+		v.Jobs = v.Jobs[1:]
+		if len(v.Jobs) == 0 {
+			v.Jobs = nil
+		}
+		v.runJob(job)
+		if v.Fatal != nil {
+			return fmt.Errorf("%s", v.Fatal.Message)
+		}
+	}
+	return nil
+}
+
 // ---------- host built-in helpers ----------
 
 // BigInline marks a BigInt Value whose Obj field stores a signed 31-bit
