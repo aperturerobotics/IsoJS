@@ -1,0 +1,18 @@
+0 1.234,568|1,234.5|1,23,45,678|0|1 000 000 000 000 000 000 000
+1 1.01|5.00|1234|-0|-0
+2 120 005
+! 3 RangeError Number.prototype.toLocaleString: style "percent" is not supported in the Rust implementation, only "decimal"; format the number yourself, e.g. with toFixed
+! 4 TypeError currency must be a string
+! 5 RangeError maximumFractionDigits is out of range
+! 6 RangeError invalid language tag: xx-invalid-!!
+! 7 TypeError Cannot convert undefined or null to object.
+8 g,s1,s3,v2
+9 12,345,678,901,234,567,890|-5|10000000000000000000000000000001,000,000,000,000,000,000,000,000,000,000
+10 ١,٢٣٤.٥|๑,๒๓๔.๕
+11 NaN|-∞|+∞
+12 tz,s4,s5
+! 13 RangeError maximumFractionDigits and minimumFractionDigits are different while roundingIncrement is specified
+! 14 RangeError Computed minimumFractionDigits is larger than maximumFractionDigits
+! 15 TypeError Number.prototype.toLocaleString requires that 'this' be a Number.
+16 1.234,5.678,9,1
+=> 1

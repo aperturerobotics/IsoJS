@@ -6,6 +6,7 @@ import (
 	"math/bits"
 	"math/rand/v2"
 
+	"github.com/aperturerobotics/isojs/builtins/date"
 	jsvm "github.com/aperturerobotics/isojs/vm"
 )
 
@@ -219,8 +220,8 @@ func installLiveNumber(v *jsvm.Vm) {
 	// Install Number.prototype.
 	v.Methods(np, []jsvm.MethodSpec{
 		{Name: "toFixed", Length: 1, Fn: lToFixed},
-		{Name: "toLocaleString", Length: 0, Fn: numFormat("toLocaleString", func(v *jsvm.Vm, x float64, _ []jsvm.Value) (string, error) {
-			return NumToString(x), nil
+		{Name: "toLocaleString", Length: 0, Fn: numFormat("toLocaleString", func(v *jsvm.Vm, x float64, args []jsvm.Value) (string, error) {
+			return date.LiveNumberToLocaleString(v, date.NumericNumber(x), args, "Number.prototype.toLocaleString")
 		})},
 		{Name: "toExponential", Length: 1, Fn: lToExponential},
 		{Name: "toPrecision", Length: 1, Fn: lToPrecision},

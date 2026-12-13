@@ -221,16 +221,25 @@ func setupEncoding(m *vm.VM) {
 	m.Ctor("TextDecoder", 0, textDecoderCtor, decProto, vm.Undef())
 }
 
+// invalidBase64Chars is psychoscript's TypeError message when atob is given
+// text that is not forgiving base64, or btoa a code point above U+00FF.
+const invalidBase64Chars = "The string contains invalid characters."
+
 func atobFn(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 	// Decode forgiving-base64 into a Latin-1 byte string.
-	s, err := m.ToString(vm.Arg(args, 0))
+	if len(args) == 0 {
+		return vm.Undef(), m.ThrowTypeError("atob requires 1 argument (a string)")
+	}
+	s, err := m.ToString(args[0])
 	if err != nil {
 		return vm.Undef(), err
 	}
 	raw, ok := Base64Decode(s)
 	if !ok {
-		return vm.Undef(), m.NewError(m.Realm.ErrorProto, "InvalidCharacterError", "The string to be decoded is not correctly encoded.")
+		return vm.Undef(), m.ThrowTypeError(invalidBase64Chars)
 	}
+
+	// Each decoded byte is one code unit of the result.
 	var sb strings.Builder
 	sb.Grow(len(raw))
 	for _, b := range raw {
@@ -241,14 +250,17 @@ func atobFn(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 
 func btoaFn(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 	// Validate all code points fit in Latin-1 (<= 0xFF) before base64 encoding.
-	s, err := m.ToString(vm.Arg(args, 0))
+	if len(args) == 0 {
+		return vm.Undef(), m.ThrowTypeError("btoa requires 1 argument (a string)")
+	}
+	s, err := m.ToString(args[0])
 	if err != nil {
 		return vm.Undef(), err
 	}
 	raw := make([]byte, 0, len(s))
 	for _, r := range s {
 		if r > 0xFF {
-			return vm.Undef(), m.NewError(m.Realm.ErrorProto, "InvalidCharacterError", "The string to be encoded contains characters outside of the Latin1 range.")
+			return vm.Undef(), m.ThrowTypeError(invalidBase64Chars)
 		}
 		raw = append(raw, byte(r))
 	}

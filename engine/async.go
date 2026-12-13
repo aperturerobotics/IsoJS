@@ -15,9 +15,16 @@ import (
 
 // SessionConfig configures a persistent IsoJS Session.
 type SessionConfig struct {
-	Stdout         io.Writer
-	Stderr         io.Writer
-	Limits         vm.Limits
+	// Stdout receives console output other than warnings and errors.
+	Stdout io.Writer
+	// Stderr receives console.warn and console.error; nil means Stdout.
+	Stderr io.Writer
+	// Limits bounds the session VM's heap and run time.
+	Limits vm.Limits
+	// OmitGlobalThis is ignored: isojs never defines globalThis, as
+	// psychoscript does not. It is kept so existing callers still compile.
+	//
+	// Deprecated: isojs never defines globalThis.
 	OmitGlobalThis bool
 }
 
@@ -37,9 +44,8 @@ func NewSessionWithConfig(cfg SessionConfig) *Session {
 	}
 	v := vm.New(vm.RunHost{}, cfg.Limits, vm.NewStrings())
 	InstallBuiltinsWithConfig(v, BuiltinsConfig{
-		Stdout:         cfg.Stdout,
-		Stderr:         cfg.Stderr,
-		OmitGlobalThis: cfg.OmitGlobalThis,
+		Stdout: cfg.Stdout,
+		Stderr: cfg.Stderr,
 	})
 	return &Session{
 		vm:       v,

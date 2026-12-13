@@ -27,8 +27,14 @@ import (
 
 // BuiltinsConfig configures standard built-in installation on a VM.
 type BuiltinsConfig struct {
-	Stdout         io.Writer
-	Stderr         io.Writer
+	// Stdout receives console output other than warnings and errors.
+	Stdout io.Writer
+	// Stderr receives console.warn and console.error; nil means Stdout.
+	Stderr io.Writer
+	// OmitGlobalThis is ignored: isojs never defines globalThis, as
+	// psychoscript does not. It is kept so existing callers still compile.
+	//
+	// Deprecated: isojs never defines globalThis.
 	OmitGlobalThis bool
 }
 
@@ -38,7 +44,7 @@ func InstallBuiltins(v *vm.Vm, stdout io.Writer) {
 }
 
 // InstallBuiltinsWithConfig populates standard JS globals and prototypes on v
-// with separate stdout/stderr writers and optional globalThis omission.
+// with separate stdout and stderr writers.
 func InstallBuiltinsWithConfig(v *vm.Vm, cfg BuiltinsConfig) {
 	stdout := cfg.Stdout
 	if stdout == nil {
@@ -99,15 +105,6 @@ func InstallBuiltinsWithConfig(v *vm.Vm, cfg BuiltinsConfig) {
 	installBoolean(setGlobal, v)
 	object.InstallErrors(v)
 	installExtendedBuiltins(v)
-
-	// globalThis (omitted when confined hosts disable it).
-	if !cfg.OmitGlobalThis {
-		globalID := v.NewObject()
-		for a, val := range v.GlobalMap {
-			v.Define(globalID, a, val)
-		}
-		setGlobal("globalThis", vm.ObjValue(globalID))
-	}
 }
 
 func installBoolean(setGlobal func(string, vm.Value), v *vm.Vm) {

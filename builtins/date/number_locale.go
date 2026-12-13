@@ -420,12 +420,12 @@ func ResolveNumberOptions(req *NumberLocaleRequest) (NumberOptions, *LocaleError
 	// Refuse valid styles and notations that are not formatted here, rather than format them wrongly.
 	if style != "decimal" {
 		return NumberOptions{}, NewRangeError(fmt.Sprintf(
-			"%s: style \"%s\" is not supported, only \"decimal\"; format the number yourself, e.g. with toFixed",
+			"%s: style \"%s\" is not supported in the Rust implementation, only \"decimal\"; format the number yourself, e.g. with toFixed",
 			req.Method, style))
 	}
 	if notation != "standard" {
 		return NumberOptions{}, NewRangeError(fmt.Sprintf(
-			"%s: notation \"%s\" is not supported, only \"standard\"", req.Method, notation))
+			"%s: notation \"%s\" is not supported in the Rust implementation, only \"standard\"", req.Method, notation))
 	}
 
 	return NumberOptions{

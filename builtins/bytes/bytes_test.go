@@ -635,8 +635,8 @@ func TestAtobBtoa(t *testing.T) {
 		{"btoa", "ok€"},
 	}
 	for _, c := range errCases {
-		if _, err := call(c.fn, m.StrVal(c.in)); errorName(m, err) != "InvalidCharacterError" {
-			t.Errorf("%s(%q) error = %v, want InvalidCharacterError", c.fn, c.in, err)
+		if _, err := call(c.fn, m.StrVal(c.in)); errorName(m, err) != "TypeError" {
+			t.Errorf("%s(%q) error = %v, want TypeError", c.fn, c.in, err)
 		}
 	}
 }

@@ -3,7 +3,6 @@ package date
 import (
 	"errors"
 	"math"
-	"strconv"
 
 	"github.com/aperturerobotics/isojs/builtins/datelocale"
 
@@ -215,10 +214,12 @@ func liveLocale(name string, kind datelocale.DateKind) jsvm.HostFn {
 
 		// Read the tags and options before resolving either.
 		request := &datelocale.Request{Kind: kind}
-		if request.Tags, err = liveLocaleTags(v, locales); err != nil {
+		tags, opts, err := liveLocaleArgs(v, locales, options, dateTimeOptions, dateHour12, dateNumeric)
+		if err != nil {
 			return jsvm.UndefValue(), err
 		}
-		if err := liveDateOptions(v, options, &request.Options); err != nil {
+		request.Tags = tags
+		if err := liveDateOptions(v, opts, &request.Options); err != nil {
 			return jsvm.UndefValue(), err
 		}
 
@@ -259,59 +260,6 @@ func liveDateError(v *jsvm.Vm, err error) error {
 	return v.ThrowRangeError(err.Error())
 }
 
-// liveLocaleTags reads the locales argument as text tags: undefined is none,
-// an array or array-like object gives its present elements, and any other
-// value is one tag. Every tag converts to a primitive before any becomes text.
-func liveLocaleTags(v *jsvm.Vm, locales jsvm.Value) ([]string, error) {
-	// Collect the raw tag values by the argument's shape.
-	var raw []jsvm.Value
-	switch {
-	case locales.Kind == jsvm.KindUndef:
-	case locales.Kind == jsvm.KindObj:
-		n, err := v.Get(locales.Obj, v.Atoms.Intern("length"))
-		if err != nil {
-			return nil, err
-		}
-		length := 0.0
-		if n.Kind == jsvm.KindNum && n.Num > 0 && !math.IsNaN(n.Num) {
-			length = math.Trunc(n.Num)
-		}
-		if length > maxLocaleTags {
-			return nil, v.ThrowRangeError("Invalid array length")
-		}
-		array := v.IsArray(locales)
-		for i := 0; i < int(length); i++ {
-			key := v.Atoms.Intern(strconv.Itoa(i))
-			if !array && !v.HasProperty(locales.Obj, key) {
-				continue
-			}
-			item, err := v.Get(locales.Obj, key)
-			if err != nil {
-				return nil, err
-			}
-			raw = append(raw, item)
-		}
-	default:
-		raw = append(raw, locales)
-	}
-	for i, item := range raw {
-		p, err := v.ToPrimitive(item, jsvm.HintString)
-		if err != nil {
-			return nil, err
-		}
-		raw[i] = p
-	}
-	tags := make([]string, len(raw))
-	for i, item := range raw {
-		s, err := v.ToString(item)
-		if err != nil {
-			return nil, err
-		}
-		tags[i] = s
-	}
-	return tags, nil
-}
-
 // maxLocaleTags bounds an array-like locales length, as psychoscript's
 // largest array does.
 const maxLocaleTags = 1<<32 - 1
@@ -327,61 +275,33 @@ var dateTimeOptions = []string{
 	"formatMatcher", "dateStyle", "timeStyle",
 }
 
-// liveDateOptions reads the options present on options into out. All present
-// values are read, then converted to primitives, then to text or numbers.
-func liveDateOptions(v *jsvm.Vm, options jsvm.Value, out *datelocale.Options) error {
-	// Only an object carries options; undefined and primitives give none.
-	if options.Kind != jsvm.KindObj {
-		return nil
-	}
-	type opted struct {
-		name  string
-		value jsvm.Value
-	}
-	var present []opted
-	for _, name := range dateTimeOptions {
-		val, err := v.Get(options.Obj, v.Atoms.Intern(name))
-		if err != nil {
-			return err
-		}
-		if val.Kind == jsvm.KindUndef {
+// liveDateOptions fills out from the converted option primitives opts,
+// indexed by dateTimeOptions: hour12 is a boolean, fractionalSecondDigits a
+// number, and the shaping options are text.
+func liveDateOptions(v *jsvm.Vm, opts []jsvm.Value, out *datelocale.Options) error {
+	for i, name := range dateTimeOptions {
+		p := opts[i]
+		if p.Kind == jsvm.KindUndef {
 			continue
 		}
-		if name == "hour12" {
-			val = jsvm.BoolValue(v.Truthy(val))
-		}
-		present = append(present, opted{name, val})
-	}
-	for i, o := range present {
-		hint := jsvm.HintString
-		if o.name == "fractionalSecondDigits" {
-			hint = jsvm.HintNumber
-		}
-		p, err := v.ToPrimitive(o.value, hint)
-		if err != nil {
-			return err
-		}
-		present[i].value = p
-	}
-	for _, o := range present {
-		if o.name == "hour12" {
-			b := o.value.Kind == jsvm.KindBool && o.value.Bool
+		switch name {
+		case "hour12":
+			b := p.Kind == jsvm.KindBool && p.Bool
 			out.Hour12 = &b
 			continue
-		}
-		if o.name == "fractionalSecondDigits" {
-			n, err := v.ToNumber(o.value)
+		case "fractionalSecondDigits":
+			n, err := v.ToNumber(p)
 			if err != nil {
 				return err
 			}
 			out.FractionalSecondDigits = &n
 			continue
 		}
-		field := dateOptionField(out, o.name)
+		field := dateOptionField(out, name)
 		if field == nil {
 			continue
 		}
-		s, err := v.ToString(o.value)
+		s, err := v.ToString(p)
 		if err != nil {
 			return err
 		}
@@ -389,6 +309,13 @@ func liveDateOptions(v *jsvm.Vm, options jsvm.Value, out *datelocale.Options) er
 	}
 	return nil
 }
+
+// dateHour12 is hour12's index in dateTimeOptions, read as Boolean(value).
+const dateHour12 = 3
+
+// dateNumeric reports whether the dateTimeOptions entry at converts with
+// the number hint: only fractionalSecondDigits does.
+func dateNumeric(at int) bool { return dateTimeOptions[at] == "fractionalSecondDigits" }
 
 // dateOptionField returns the text field of out for the option name, or nil
 // for an option that doesn't shape the format.

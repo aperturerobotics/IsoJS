@@ -1,0 +1,26 @@
+0 1.50,1.50e+0,1.5e+0|0.00,0.00e+0,0e+0|0.00,0.00e+0,0e+0|123,1.23e+2,1.23456e+2|1.00e+21,1.00e+21,1e+21|1.00e-7,1.00e-7,1e-7|NaN,NaN,NaN|Infinity,Infinity,Infinity
+! 1 RangeError toPrecision() argument must be between 1 and 100
+! 2 RangeError toExponential() argument must be between 0 and 100
+3 ff,0.1,-73,5135235413265003022550266
+4 1,234,567.891|0.1|-1,000,000,000,000,000,000,000|NaN
+6 undefined undefined undefined undefined function object
+7 aGn/,hi,hi
+! 8 TypeError The string contains invalid characters.
+! 9 TypeError The string contains invalid characters.
+10 [254,-2,3370280550400,8]
+! 11 RangeError Offset is outside the bounds of the DataView
+12 1000,true,false,9007199254740991,5e-324,25,1.00
+13 5.5,31,-12,5,0,3,-4,3,0
+! 14 TypeError Symbol.for is not a function.
+15 4 string
+! 16 ReferenceError Unknown identifier 'escape'.
+17 E,LN10,LN2,LOG10E,LOG2E,PI,SQRT1_2,SQRT2,abs,acos,acosh,asin,asinh,atan,atan2,atanh,cbrt,ceil,clz32,cos,cosh,exp,expm1,f16round,floor,fround,hypot,imul,log,log10,log1p,log2,max,min,pow,random,round,sign,sin,sinh,sqrt,sumPrecise,tan,tanh,trunc
+18 EPSILON,MAX_SAFE_INTEGER,MAX_VALUE,MIN_SAFE_INTEGER,MIN_VALUE,NEGATIVE_INFINITY,NaN,POSITIVE_INFINITY,isFinite,isInteger,isNaN,isSafeInteger,length,name,parseFloat,parseInt,prototype|constructor,toExponential,toFixed,toLocaleString,toPrecision,toString,valueOf
+19 at,charAt,charCodeAt,codePointAt,concat,constructor,endsWith,includes,indexOf,isWellFormed,lastIndexOf,localeCompare,match,matchAll,normalize,padEnd,padStart,repeat,replace,replaceAll,search,slice,split,startsWith,substr,substring,toLocaleLowerCase,toLocaleUpperCase,toLowerCase,toString,toUpperCase,toWellFormed,trim,trimEnd,trimLeft,trimRight,trimStart,valueOf
+20 at,concat,constructor,copyWithin,entries,every,fill,filter,find,findIndex,findLast,findLastIndex,flat,flatMap,forEach,includes,indexOf,join,keys,lastIndexOf,length,map,pop,push,reduce,reduceRight,reverse,shift,slice,some,sort,splice,toLocaleString,toReversed,toSorted,toSpliced,toString,unshift,values,with
+21 assign,create,defineProperties,defineProperty,entries,freeze,fromEntries,getOwnPropertyDescriptor,getOwnPropertyDescriptors,getOwnPropertyNames,getOwnPropertySymbols,getPrototypeOf,groupBy,hasOwn,is,isExtensible,isFrozen,isSealed,keys,length,name,preventExtensions,prototype,seal,values
+22 all,allSettled,any,length,name,prototype,race,reject,resolve,try,withResolvers|constructor,getDate,getDay,getFullYear,getHours,getMilliseconds,getMinutes,getMonth,getSeconds,getTime,getTimezoneOffset,getUTCDate,getUTCDay,getUTCFullYear,getUTCHours,getUTCMilliseconds,getUTCMinutes,getUTCMonth,getUTCSeconds,setDate,setFullYear,setHours,setMilliseconds,setMinutes,setMonth,setSeconds,setTime,setUTCDate,setUTCFullYear,setUTCHours,setUTCMilliseconds,setUTCMinutes,setUTCMonth,setUTCSeconds,toDateString,toGMTString,toISOString,toJSON,toLocaleDateString,toLocaleString,toLocaleTimeString,toString,toTimeString,toUTCString,valueOf
+! 23 TypeError atob requires 1 argument (a string)
+! 24 TypeError btoa requires 1 argument (a string)
+25 a|||/wA=
+=> 1

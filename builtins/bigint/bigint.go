@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"strings"
 
+	"github.com/aperturerobotics/isojs/builtins/date"
 	"github.com/aperturerobotics/isojs/vm"
 )
 
@@ -877,12 +878,19 @@ func thisBig(v *vm.VM, this vm.Value, name string) (*big.Int, error) {
 	return nil, v.ThrowTypeError(fmt.Sprintf("BigInt.prototype.%s requires that 'this' be a BigInt.", name))
 }
 
-func toLocaleString(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
+// toLocaleString formats the receiver's digits as Intl.NumberFormat does for
+// the locales and options.
+func toLocaleString(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	// The receiver must be a BigInt; its decimal digits are formatted.
 	n, err := thisBig(v, this, "toLocaleString")
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	return v.StrVal(n.Text(10)), nil
+	s, err := date.LiveNumberToLocaleString(v, date.NumericBigInt(n.Text(10)), args, "BigInt.prototype.toLocaleString")
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	return v.StrVal(s), nil
 }
 
 func toStringMethod(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
