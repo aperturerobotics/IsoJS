@@ -29,7 +29,7 @@ func (c *bytecodeCompiler) compileNamed(e Expr, name string) *CompileError {
 			return c.compileArrowExpr(fe, name)
 		case *ClassExpr:
 			if fe.Name == "" {
-				return c.compileClass(name, fe.Super, fe.Members, fe.Sp)
+				return c.compileClassExpr(fe, name)
 			}
 		}
 	}

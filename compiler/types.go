@@ -382,7 +382,7 @@ const (
 	OpGetLocal2
 	// OpGetLocalChk pushes local A, throwing a ReferenceError naming atom B while it is uninitialized.
 	OpGetLocalChk
-	// OpSetLocal stores the top into local A, keeping it.
+	// OpSetLocal pops the top into local A.
 	OpSetLocal
 	// OpLocalStore stores into the local in the low half of A the LocalOp result chosen by Flags, reading the local in the high half of A and operand B.
 	OpLocalStore
@@ -392,13 +392,13 @@ const (
 	OpGetCell
 	// OpGetCellChk pushes the cell in local slot A, checking initialization against atom B.
 	OpGetCellChk
-	// OpSetCell stores the top into the cell in local slot A.
+	// OpSetCell pops the top into the cell in local slot A.
 	OpSetCell
 	// OpGetUpval pushes upvalue A.
 	OpGetUpval
 	// OpGetUpvalChk pushes upvalue A, checking initialization against atom B.
 	OpGetUpvalChk
-	// OpSetUpval stores the top into upvalue A.
+	// OpSetUpval pops the top into upvalue A.
 	OpSetUpval
 	// OpGetGlobal pushes global slot A.
 	OpGetGlobal
@@ -437,7 +437,7 @@ const (
 	OpDefineField
 	// OpDefineElem defines a computed-key data property on an object literal.
 	OpDefineElem
-	// OpDefineMethod pops a function and defines it as method atom A of the object below, on the prototype for a class constructor.
+	// OpDefineMethod pops a function and defines it as method atom A of the object below; MethodClass flags a class element.
 	OpDefineMethod
 	// OpDefineAccessor pops a function and defines it as the getter (Flags 0) or setter of atom A on the object below.
 	OpDefineAccessor
@@ -445,8 +445,6 @@ const (
 	OpDefineAccessorElem
 	// OpDefineClassField pops a value and a key and defines the key as an own field of the object below.
 	OpDefineClassField
-	// OpInitFields runs the running constructor's instance-field initializer on this: [this] -> [result].
-	OpInitFields
 	// OpInitStatic runs a static field initializer with the constructor as this: [ctor, fn] -> [result].
 	OpInitStatic
 	// OpSetFields records fn as the class's instance-field initializer: [ctor, proto, fn] -> [ctor, proto].
@@ -631,7 +629,7 @@ const (
 	OpNewSpread
 	// OpClosure pushes a new closure of function prototype A.
 	OpClosure
-	// OpClass pops a constructor and a super class and links the constructor's prototype chain to the super class.
+	// OpClass defines a class: [parent?, ctor] -> [ctor, proto], with a parent when B is nonzero.
 	OpClass
 	// OpThis pushes the this binding.
 	OpThis
@@ -641,19 +639,17 @@ const (
 	OpRest
 	// OpHome pushes the running method's home object.
 	OpHome
-	// OpSetHome gives the method on top the object A slots below it as its home: [o, .., fn].
-	OpSetHome
-	// OpSuperBind is a class metadata hook that binds super lookups; the VM treats it as advisory.
+	// OpSuperBind pops a value and makes it this; a derived constructor's prologue uninitializes this with it.
 	OpSuperBind
-	// OpSuperCall pops A arguments and the parent constructor, constructs it and stores the result as this.
+	// OpSuperCall pops A arguments, or an array of them when A is MaxUint32, constructs the parent for the new target in local B, binds this and pushes it.
 	OpSuperCall
-	// OpGetSuper pushes property atom A looked up on the prototype of this's prototype.
+	// OpGetSuper reads super member atom A: [home, this, (key)] -> [v, (this)]. Byte flags: SuperKeep, SuperComputed.
 	OpGetSuper
 	// OpPutSuper writes super member atom A: [home, this, (key), v] -> [v]. Byte flags: 2 computed key.
 	OpPutSuper
 	// OpReturn returns the top.
 	OpReturn
-	// OpCtorReturn returns the popped value from a constructor if it is an object, otherwise returns this.
+	// OpCtorReturn returns from a derived constructor: an object popped, or this for undefined.
 	OpCtorReturn
 
 	// Exceptions
@@ -739,6 +735,30 @@ type Op struct {
 const (
 	AccessorSetter uint8 = 1 << 0
 	AccessorClass  uint8 = 1 << 1
+)
+
+// Flags of OpDefineMethod, matching the VM's. MethodClass marks a class
+// element: the stack holds [ctor, proto, (key), fn], and the method is
+// defined hidden on the prototype, or on the constructor when MethodStatic.
+const (
+	// MethodStatic defines the element on the constructor.
+	MethodStatic uint8 = 1 << 0
+	// MethodComputed takes the key from the stack below the function.
+	MethodComputed uint8 = 1 << 1
+	// MethodGetter defines the getter half of an accessor.
+	MethodGetter uint8 = 1 << 2
+	// MethodSetter defines the setter half of an accessor.
+	MethodSetter uint8 = 1 << 3
+	// MethodClass marks a class element.
+	MethodClass uint8 = 1 << 4
+)
+
+// Flags of OpGetSuper and OpPutSuper, matching the VM's.
+const (
+	// SuperKeep pushes this after the value read, as a call's receiver.
+	SuperKeep uint8 = 1 << 0
+	// SuperComputed takes the key from the stack.
+	SuperComputed uint8 = 1 << 1
 )
 
 // Ic stores inline-cache slot indices allocated for a prototype.

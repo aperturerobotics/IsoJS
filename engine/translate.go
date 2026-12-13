@@ -82,15 +82,16 @@ func TranslateProgram(v *vm.Vm, prog *compiler.Program, atoms *compiler.Strings)
 	protos := make([]*vm.FuncProto, len(prog.Protos))
 	for i, cp := range prog.Protos {
 		vp := &vm.FuncProto{
-			Name:    mapAtom(cp.Name),
-			Params:  cp.NParams,
-			Length:  cp.Length,
-			Locals:  cp.NLocals,
-			IsAsync: cp.IsAsync,
-			IsGen:   cp.IsGenerator,
-			IsArrow: cp.IsArrow,
-			IsCtor:  cp.Class != 0,
-			Source:  cp.SourceTag,
+			Name:      mapAtom(cp.Name),
+			Params:    cp.NParams,
+			Length:    cp.Length,
+			Locals:    cp.NLocals,
+			IsAsync:   cp.IsAsync,
+			IsGen:     cp.IsGenerator,
+			IsArrow:   cp.IsArrow,
+			IsCtor:    cp.Class != 0,
+			IsDerived: cp.Class == compiler.ClassDerived,
+			Source:    cp.SourceTag,
 		}
 		if cp.Meta != nil && cp.Meta.Text != nil {
 			vp.Src, vp.Span = src, *cp.Meta.Text
@@ -171,7 +172,7 @@ func translateOp(op compiler.Op, mapAtom func(compiler.Atom) vm.Atom) (vm.Op, er
 		compiler.OpThrowType, compiler.OpThrowRange, compiler.OpThrowReference,
 		compiler.OpThrowSyntax, compiler.OpThrowUnsupported:
 		out.A = uint32(mapAtom(compiler.Atom(op.A)))
-	case compiler.OpGetPropLocal:
+	case compiler.OpGetPropLocal, compiler.OpGetLocalChk, compiler.OpGetCellChk, compiler.OpGetUpvalChk:
 		out.B = uint32(mapAtom(compiler.Atom(op.B)))
 	case compiler.OpJumpIfFalseLtLocal, compiler.OpJumpIfFalseLeLocal:
 		// The compiler keeps the jump target in A, where patch rewrites it, and
@@ -328,11 +329,9 @@ var opCodeTable = map[compiler.OpCode]vm.OpCode{
 	compiler.OpRest:                 vm.OpRest,
 	compiler.OpArguments:            vm.OpArguments,
 	compiler.OpClass:                vm.OpClass,
-	compiler.OpInitFields:           vm.OpInitFields,
 	compiler.OpInitStatic:           vm.OpInitStatic,
 	compiler.OpSetFields:            vm.OpSetFields,
 	compiler.OpHome:                 vm.OpHome,
-	compiler.OpSetHome:              vm.OpSetHome,
 	compiler.OpSuperBind:            vm.OpSuperBind,
 	compiler.OpSuperCall:            vm.OpSuperCall,
 	compiler.OpGetSuper:             vm.OpGetSuper,

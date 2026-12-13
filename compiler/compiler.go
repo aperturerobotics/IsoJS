@@ -116,6 +116,13 @@ type fnState struct {
 	isArrow     bool
 	isCtor      bool
 	isDerived   bool
+	// ntLocal is a derived constructor's local holding its new target, which
+	// super() constructs the parent for.
+	ntLocal uint32
+	// thisSym is a derived constructor's this binding when hasThis is set;
+	// see semanticInfo.thisSym.
+	thisSym     symID
+	hasThis     bool
 	hasHome     bool
 	needsExtra  bool
 	pendingLbls []string
@@ -139,8 +146,11 @@ type bytecodeCompiler struct {
 	globalOf         map[Atom]uint32
 	templates        []TemplateSite
 	namesConstructor bool
-	fns              []*fnState
-	err              *CompileError
+	// defaultCtor is the synthetic body of the default constructor being
+	// compiled, which has no scope of its own.
+	defaultCtor Node
+	fns         []*fnState
+	err         *CompileError
 }
 
 func newBytecodeCompiler(source string, sem *semanticInfo, atoms *Strings, typescript, internal, syncModule bool) *bytecodeCompiler {
@@ -641,23 +651,41 @@ func (c *bytecodeCompiler) emitGetSym(sid symID) {
 	switch st.kind {
 	case storeLocal:
 		if st.tdz {
-			c.emit(Op{Code: OpGetLocalChk, A: st.index})
+			c.emit(Op{Code: OpGetLocalChk, A: st.index, B: uint32(c.atom(sym.name))})
 		} else {
 			c.emit(Op{Code: OpGetLocal, A: st.index})
 		}
 	case storeCell:
 		if st.tdz {
-			c.emit(Op{Code: OpGetCellChk, A: st.index})
+			c.emit(Op{Code: OpGetCellChk, A: st.index, B: uint32(c.atom(sym.name))})
 		} else {
 			c.emit(Op{Code: OpGetCell, A: st.index})
 		}
 	case storeUpval:
-		if st.tdz && !sym.safeUpval {
-			c.emit(Op{Code: OpGetUpvalChk, A: st.index})
+		if st.tdz {
+			c.emit(Op{Code: OpGetUpvalChk, A: st.index, B: uint32(c.atom(sym.name))})
 		} else {
 			c.emit(Op{Code: OpGetUpval, A: st.index})
 		}
 	}
+}
+
+// emitThis pushes this: the frame's, or, when the nearest enclosing
+// non-arrow function is a derived constructor, its this binding, checked
+// against use before super().
+func (c *bytecodeCompiler) emitThis() {
+	for i := len(c.fns) - 1; i >= 0; i-- {
+		f := c.fns[i]
+		if f.isArrow {
+			continue
+		}
+		if f.hasThis {
+			c.emitGetSym(f.thisSym)
+			return
+		}
+		break
+	}
+	c.emit(Op{Code: OpThis})
 }
 
 func (c *bytecodeCompiler) emitSetSym(sid symID, isInit bool) {
@@ -867,11 +895,35 @@ func (c *bytecodeCompiler) compileFunction(
 		}
 	}
 
+	// A derived constructor receives its new target as this: keep the target
+	// in a local and leave this uninitialized until super() binds it, in the
+	// frame and in the this binding its arrows capture. The default derived
+	// constructor passes all its arguments to super().
+	if isCtor && isDerived {
+		f.ntLocal = c.newLocal()
+		c.emit(Op{Code: OpThis})
+		c.emit(Op{Code: OpSetLocal, A: f.ntLocal})
+		c.emit(Op{Code: OpUninit})
+		c.emit(Op{Code: OpSuperBind})
+		if sid, ok := c.sem.thisSym[node]; ok {
+			f.thisSym, f.hasThis = sid, true
+			c.initLexicalSlot(sid)
+		}
+		if node == c.defaultCtor {
+			f.needsExtra = true
+			c.emit(Op{Code: OpRest, A: 0})
+			c.emit(Op{Code: OpSuperCall, A: math.MaxUint32, B: f.ntLocal})
+			c.emit(Op{Code: OpPop})
+		}
+	}
+
 	// Start a generator and hoist the function's var declarations.
 	if isGen {
 		c.emit(Op{Code: OpGeneratorStart})
 	}
-	c.initHoistedVars(fScope)
+	if node != c.defaultCtor {
+		c.initHoistedVars(fScope)
+	}
 
 	// Compile function body (block or concise arrow expression).
 	if bodyStmt != nil {
@@ -890,10 +942,10 @@ func (c *bytecodeCompiler) compileFunction(
 				return 0, err
 			}
 		}
+		c.emit(Op{Code: OpUndef})
 		if isCtor && isDerived {
 			c.emit(Op{Code: OpCtorReturn})
 		} else {
-			c.emit(Op{Code: OpUndef})
 			c.emit(Op{Code: OpReturn})
 		}
 	} else if bodyExpr != nil {
@@ -903,10 +955,8 @@ func (c *bytecodeCompiler) compileFunction(
 		c.emit(Op{Code: OpReturn})
 	}
 
-	// Close the function state and derive the class kind and source text span.
+	// Close the function state and derive the class kind.
 	c.fns = c.fns[:len(c.fns)-1]
-	icLen := AssignICSlots(f.code)
-	textSpan := [2]uint32{sp.Start, sp.End}
 	classKind := uint8(0)
 	if isCtor {
 		if isDerived {
@@ -915,8 +965,35 @@ func (c *bytecodeCompiler) compileFunction(
 			classKind = ClassBase
 		}
 	}
+	return c.finishProto(f, protoShape{
+		name: name, nparams: nparams, length: length, text: [2]uint32{sp.Start, sp.End},
+		isAsync: isAsync, isGen: isGen, isArrow: isArrow, class: classKind,
+	}), nil
+}
 
-	// Register the finished prototype with its code, metadata and flags.
+// protoShape is what a finished prototype records beyond its code: its name,
+// parameter counts, source text span and kind.
+type protoShape struct {
+	// name is the function's name.
+	name string
+	// nparams counts the formal parameters before a rest parameter.
+	nparams uint32
+	// length is Function.prototype.length.
+	length uint32
+	// text is the start and end of the function's source text.
+	text [2]uint32
+	// isAsync, isGen and isArrow mark the function's kind.
+	isAsync, isGen, isArrow bool
+	// class is ClassBase or ClassDerived for a class constructor.
+	class uint8
+}
+
+// finishProto registers closed function state f as a prototype and returns
+// its index.
+func (c *bytecodeCompiler) finishProto(f *fnState, shape protoShape) uint32 {
+	// Size the inline caches and append the prototype with its metadata.
+	icLen := AssignICSlots(f.code)
+	textSpan := shape.text
 	protoIdx := uint32(len(c.protos))
 	c.protos = append(c.protos, &FuncProto{
 		IC:   NewIc(int(icLen)),
@@ -929,18 +1006,18 @@ func (c *bytecodeCompiler) compileFunction(
 			Text:     &textSpan,
 			ICLen:    icLen,
 		},
-		Name:        c.atom(name),
-		NParams:     nparams,
-		Length:      length,
+		Name:        c.atom(shape.name),
+		NParams:     shape.nparams,
+		Length:      shape.length,
 		NLocals:     f.nlocals,
-		IsAsync:     isAsync,
-		IsGenerator: isGen,
-		IsArrow:     isArrow,
-		Class:       classKind,
+		IsAsync:     shape.isAsync,
+		IsGenerator: shape.isGen,
+		IsArrow:     shape.isArrow,
+		Class:       shape.class,
 		Home:        f.hasHome,
 		NeedsExtra:  f.needsExtra,
 	})
-	return protoIdx, nil
+	return protoIdx
 }
 
 func (c *bytecodeCompiler) compileStmt(st Stmt) *CompileError {
@@ -2026,17 +2103,12 @@ func (c *bytecodeCompiler) assignTarget(target Expr) *CompileError {
 		valSlot := c.newLocal()
 		c.emit(Op{Code: OpSetLocal, A: valSlot})
 		if _, isSuper := unwrapParens(t.Object).(*SuperExpr); isSuper {
-			c.emit(Op{Code: OpHome})
-			c.emit(Op{Code: OpGetLocal, A: valSlot})
-			if !t.Computed {
-				if id, ok := t.Property.(*IdentExpr); ok {
-					c.emit(Op{Code: OpPutSuper, A: uint32(c.atom(id.Name))})
-					c.emit(Op{Code: OpGetLocal, A: valSlot})
-					return nil
-				}
+			key, flags, err := c.emitSuperBase(t)
+			if err != nil {
+				return err
 			}
-			c.emit(Op{Code: OpPutSuper})
 			c.emit(Op{Code: OpGetLocal, A: valSlot})
+			c.emit(Op{Code: OpPutSuper, A: key, Flags: flags})
 			return nil
 		}
 		if err := c.compileExpr(t.Object); err != nil {
@@ -2194,7 +2266,7 @@ func (c *bytecodeCompiler) compileExpr(expr Expr) *CompileError {
 		flagIdx := c.addStrConst(e.Flags)
 		c.emit(Op{Code: OpRegExp, A: patIdx, B: flagIdx})
 	case *ThisExpr:
-		c.emit(Op{Code: OpThis})
+		c.emitThis()
 	case *SuperExpr:
 		c.cur().hasHome = true
 		c.emit(Op{Code: OpHome})
@@ -2227,7 +2299,7 @@ func (c *bytecodeCompiler) compileExpr(expr Expr) *CompileError {
 	case *ArrowExpr:
 		return c.compileArrowExpr(e, "")
 	case *ClassExpr:
-		return c.compileClass(e.Name, e.Super, e.Members, e.Sp)
+		return c.compileClassExpr(e, e.Name)
 	case *UnaryExpr:
 		if cp, ok := evalConstExprCompile(c.sem, e); ok {
 			c.emitConstPrim(cp)
@@ -2702,18 +2774,7 @@ func (c *bytecodeCompiler) compileAssign(a *AssignExpr) *CompileError {
 func (c *bytecodeCompiler) compileMember(m *MemberExpr, forOpt bool) *CompileError {
 	// Emit property or element read, recording site metadata and supporting super.
 	if _, isSuper := unwrapParens(m.Object).(*SuperExpr); isSuper {
-		c.cur().hasHome = true
-		c.emit(Op{Code: OpHome})
-		if m.Computed {
-			if err := c.compileExpr(m.Property); err != nil {
-				return err
-			}
-			c.emit(Op{Code: OpGetSuper})
-		} else {
-			id := m.Property.(*IdentExpr)
-			c.emit(Op{Code: OpGetSuper, A: uint32(c.atom(id.Name))})
-		}
-		return nil
+		return c.emitSuperRead(m, 0)
 	}
 
 	// Fuse plain local[idx + off] element reads into OpGetElemLocalOff.
@@ -2797,17 +2858,17 @@ func (c *bytecodeCompiler) compileCall(call *CallExpr) *CompileError {
 
 	// Super constructor call: super(...args).
 	if _, isSuper := unwrapParens(call.Callee).(*SuperExpr); isSuper {
-		for _, arg := range call.Args {
-			if sp, ok := arg.(*SpreadExpr); ok {
-				if err := c.compileExpr(sp.Arg); err != nil {
-					return err
-				}
-			} else if err := c.compileExpr(arg); err != nil {
+		return c.compileSuperCall(call.Args)
+	}
+
+	// Super method call: super.m(...args) runs on this.
+	if m, ok := unwrapParens(call.Callee).(*MemberExpr); ok && !m.Optional {
+		if _, isSuper := unwrapParens(m.Object).(*SuperExpr); isSuper {
+			if err := c.emitSuperRead(m, SuperKeep); err != nil {
 				return err
 			}
+			return c.emitCallArgs(call.Callee, call.Args, call.Optional, false)
 		}
-		c.emit(Op{Code: OpSuperCall, A: uint32(len(call.Args))})
-		return nil
 	}
 
 	// Method call: obj.method(...args).
@@ -2927,111 +2988,5 @@ func (c *bytecodeCompiler) compileYield(y *YieldExpr) *CompileError {
 	c.emit(Op{Code: OpYieldStar, A: slot})
 	c.emit(Op{Code: OpDelegateCall, A: slot, Flags: flags})
 	c.emit(Op{Code: OpDelegateResult, A: slot})
-	return nil
-}
-
-func (c *bytecodeCompiler) compileClassDecl(cl *ClassDecl) *CompileError {
-	// Compile class expression and bind to its lexical class symbol.
-	if err := c.compileClass(cl.Name, cl.Super, cl.Members, cl.Sp); err != nil {
-		return err
-	}
-	if sid, ok := c.sem.nodeSym[cl]; ok {
-		c.initLexicalSlot(sid)
-		c.emitSetSym(sid, true)
-	} else {
-		c.emit(Op{Code: OpPop})
-	}
-	return nil
-}
-
-func (c *bytecodeCompiler) compileClass(name string, super Expr, members []ClassMember, sp Span) *CompileError {
-	// Compile superclass, constructor, methods, accessors, fields, and static blocks.
-	isDerived := super != nil
-	if isDerived {
-		if err := c.compileExpr(super); err != nil {
-			return err
-		}
-	} else {
-		c.emit(Op{Code: OpUndef})
-	}
-
-	// Find explicit constructor or synthesize a default constructor prototype.
-	var ctor *FuncExpr
-	for i := range members {
-		if members[i].Kind == ClassMethod && !members[i].Static && !members[i].Computed && members[i].KeyName == "constructor" {
-			ctor = members[i].Method
-			break
-		}
-	}
-	var ctorIdx uint32
-	var err *CompileError
-	if ctor != nil {
-		c.namesConstructor = true
-		ctorIdx, err = c.compileFunction(ctor, name, ctor.Params, ctor.Body, nil, false, false, false, true, isDerived, sp)
-	} else {
-		emptyBody := &BlockStmt{Sp: sp}
-		ctorIdx, err = c.compileFunction(emptyBody, name, nil, emptyBody, nil, false, false, false, true, isDerived, sp)
-	}
-	if err != nil {
-		return err
-	}
-	c.emit(Op{Code: OpClosure, A: ctorIdx})
-	c.emit(Op{Code: OpClass, A: uint32(c.atom(name))})
-
-	// Emit class methods, accessors, fields, and static initialization blocks.
-	for i := range members {
-		m := &members[i]
-		if m.Kind == ClassMethod && !m.Static && !m.Computed && m.KeyName == "constructor" {
-			continue
-		}
-		switch m.Kind {
-		case ClassMethod, ClassGetter, ClassSetter:
-			fnIdx, err := c.compileFunction(m.Method, m.KeyName, m.Method.Params, m.Method.Body, nil,
-				m.Method.Async, m.Method.Generator, false, false, false, m.Method.Sp)
-			if err != nil {
-				return err
-			}
-			if m.Computed {
-				if err := c.compileExpr(m.Key); err != nil {
-					return err
-				}
-			}
-			c.emit(Op{Code: OpClosure, A: fnIdx})
-			c.emit(Op{Code: OpSetHome})
-			if m.Computed {
-				c.emit(Op{Code: OpDefineElem})
-			} else if m.Kind == ClassGetter {
-				c.emit(Op{Code: OpDefineAccessor, A: uint32(c.atom(m.KeyName)), Flags: AccessorClass})
-			} else if m.Kind == ClassSetter {
-				c.emit(Op{Code: OpDefineAccessor, A: uint32(c.atom(m.KeyName)), Flags: AccessorSetter | AccessorClass})
-			} else {
-				c.emit(Op{Code: OpDefineMethod, A: uint32(c.atom(m.KeyName))})
-			}
-		case ClassField:
-			if m.Value != nil {
-				hint := ""
-				if !m.Computed {
-					hint = m.KeyName
-				}
-				if err := c.compileNamed(m.Value, hint); err != nil {
-					return err
-				}
-			} else {
-				c.emit(Op{Code: OpUndef})
-			}
-			if m.Static {
-				c.emit(Op{Code: OpInitStatic, A: uint32(c.atom(m.KeyName))})
-			} else {
-				c.emit(Op{Code: OpDefineClassField, A: uint32(c.atom(m.KeyName))})
-			}
-		case ClassStaticBlock:
-			fnIdx, err := c.compileFunction(m.StaticBody, "<static>", nil, m.StaticBody, nil, false, false, false, false, false, m.Sp)
-			if err != nil {
-				return err
-			}
-			c.emit(Op{Code: OpClosure, A: fnIdx})
-			c.emit(Op{Code: OpInitStatic})
-		}
-	}
 	return nil
 }

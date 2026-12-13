@@ -239,7 +239,7 @@ const (
 	OpDefineField
 	// OpDefineElem defines a computed-key data property on an object literal.
 	OpDefineElem
-	// OpDefineMethod pops a function and defines it as method atom A of the object below, on the prototype for a class constructor.
+	// OpDefineMethod pops a function and defines it as method atom A of the object below; MethodClass flags a class element.
 	OpDefineMethod
 	// OpConcat concatenates the top A values as strings.
 	OpConcat
@@ -372,9 +372,9 @@ const (
 	OpRequireCoercible
 	// OpRegExp pushes a new regular expression object built from constants A and B (pattern and flags).
 	OpRegExp
-	// OpClass pops a constructor and a super class and links the constructor's prototype chain to the super class.
+	// OpClass defines a class: [parent?, ctor] -> [ctor, proto], with a parent when B is nonzero.
 	OpClass
-	// OpCtorReturn returns the popped value from a constructor if it is an object, otherwise returns this.
+	// OpCtorReturn returns from a derived constructor: an object popped, or this for undefined.
 	OpCtorReturn
 	// OpDefineAccessor pops a function and defines it as the getter (Flags 0) or setter of atom A on the object below.
 	OpDefineAccessor
@@ -382,21 +382,17 @@ const (
 	OpDefineAccessorElem
 	// OpDefineClassField pops a value and a key and defines the key as an own field of the object below.
 	OpDefineClassField
-	// OpInitFields runs the running constructor's instance-field initializer on this: [this] -> [result].
-	OpInitFields
 	// OpInitStatic runs a static field initializer with the constructor as this: [ctor, fn] -> [result].
 	OpInitStatic
 	// OpSetFields records fn as the class's instance-field initializer: [ctor, proto, fn] -> [ctor, proto].
 	OpSetFields
 	// OpHome pushes the running method's home object.
 	OpHome
-	// OpSetHome gives the method on top the object A slots below it as its home: [o, .., fn].
-	OpSetHome
-	// OpSuperBind is a class metadata hook that binds super lookups; the VM treats it as advisory.
+	// OpSuperBind pops a value and makes it this; a derived constructor's prologue uninitializes this with it.
 	OpSuperBind
-	// OpSuperCall pops A arguments and the parent constructor, constructs it and stores the result as this.
+	// OpSuperCall pops A arguments, or an array of them when A is MaxUint32, constructs the parent for the new target in local B, binds this and pushes it.
 	OpSuperCall
-	// OpGetSuper pushes property atom A looked up on the prototype of this's prototype.
+	// OpGetSuper reads super member atom A: [home, this, (key)] -> [v, (this)]. Byte flags: SuperKeep, SuperComputed.
 	OpGetSuper
 	// OpPutSuper writes super member atom A: [home, this, (key), v] -> [v]. Byte flags: 2 computed key.
 	OpPutSuper

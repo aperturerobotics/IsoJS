@@ -269,27 +269,13 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 
 	// Classes and accessors.
 	case OpClass:
-		ctorVal := v.pop()
-		superVal := v.pop()
-		if ctorVal.Kind == KindObj {
-			protoID := v.NewObject()
-			if superVal.Kind == KindObj {
-				superProto := v.getObjProp(superVal.Obj, v.Names.Prototype)
-				if superProto.Kind == KindObj {
-					v.Heap.Get(protoID).Proto = superProto.Obj
-				}
-				v.Heap.Get(ctorVal.Obj).Proto = superVal.Obj
-			}
-			v.defineOwn(ctorVal.Obj, v.Names.Prototype, ObjValue(protoID), PropHidden)
-			v.defineOwn(protoID, v.Names.Constructor, ctorVal, PropHidden)
-			v.push(ctorVal)
-		} else {
-			v.push(ctorVal)
+		if errVal, ok := v.defineClass(op.B != 0); !ok {
+			return Exit{}, errVal, execThrow
 		}
 	case OpCtorReturn:
-		ret := v.pop()
-		if ret.Kind != KindObj {
-			ret = v.Stack[f.Base+1]
+		ret, ok := v.ctorReturn(f)
+		if !ok {
+			return Exit{}, ret, execThrow
 		}
 		if exit, done := v.finishFrame(ret); done {
 			return exit, UndefValue(), execExit
@@ -324,42 +310,28 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		}
 	case OpNameByKey:
 		v.nameByKey(op.A)
-	case OpSetFields, OpSetHome, OpInitFields, OpInitStatic, OpSuperBind:
-		// Advisory class metadata hooks.
+	case OpSetFields:
+		v.setFields()
+	case OpInitStatic:
+		if errVal, ok := v.initStatic(); !ok {
+			return Exit{}, errVal, execThrow
+		}
+	case OpSuperBind:
+		v.Stack[f.Base+1] = v.pop()
 	case OpHome:
-		v.push(UndefValue())
+		v.push(v.homeOf(f))
 	case OpSuperCall:
-		n := int(op.A)
-		args := make([]Value, n)
-		for i := n - 1; i >= 0; i-- {
-			args[i] = v.pop()
+		if errVal, ok := v.superCall(f, op); !ok {
+			return Exit{}, errVal, execThrow
 		}
-		callee := v.pop()
-		val, err := v.Construct(callee, args)
-		if err != nil {
-			return Exit{}, v.errToValue(err), execThrow
-		}
-		v.Stack[f.Base+1] = val
-		v.push(val)
 	case OpGetSuper:
-		thisVal := v.Stack[f.Base+1]
-		if thisVal.Kind == KindObj {
-			p1 := v.Heap.Get(thisVal.Obj).Proto
-			if p1 != NoID {
-				p2 := v.Heap.Get(p1).Proto
-				if p2 != NoID {
-					return v.execGetProp(f, ObjValue(p2), Atom(op.A), -1)
-				}
-			}
+		if errVal, ok := v.getSuper(Atom(op.A), op.Flags); !ok {
+			return Exit{}, errVal, execThrow
 		}
-		v.push(UndefValue())
 	case OpPutSuper:
-		val := v.pop()
-		thisVal := v.Stack[f.Base+1]
-		if thisVal.Kind == KindObj {
-			v.defineOwn(thisVal.Obj, Atom(op.A), val, PropDefault)
+		if errVal, ok := v.putSuper(Atom(op.A), op.Flags); !ok {
+			return Exit{}, errVal, execThrow
 		}
-		v.push(val)
 	default:
 		return Exit{}, v.TypeError(fmt.Sprintf("unsupported opcode %d", op.Code)), execThrow
 	}

@@ -10,7 +10,7 @@ import (
 
 var snapshotMagic = [8]byte{'I', 'S', 'O', 'J', 'S', 'N', 'A', 'P'}
 
-const snapshotVersion uint32 = 6
+const snapshotVersion uint32 = 7
 
 type snapValue struct {
 	Kind ValueKind
@@ -46,6 +46,8 @@ type snapClosure struct {
 	Home Id
 	// This is ClosureData.This.
 	This snapValue
+	// Fields is ClosureData.Fields.
+	Fields snapValue
 }
 
 type snapNative struct {
@@ -107,6 +109,8 @@ type snapProto struct {
 	IsArrow bool
 	// IsCtor is FuncProto.IsCtor.
 	IsCtor bool
+	// IsDerived is FuncProto.IsDerived.
+	IsDerived bool
 	// NoExtra is FuncProto.NoExtra.
 	NoExtra bool
 	// Source is FuncProto.Source.
@@ -210,19 +214,20 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 	for i, fp := range v.Protos {
 		protoIndex[fp] = i
 		protos[i] = snapProto{
-			Name:    fp.Name,
-			Params:  fp.Params,
-			Length:  fp.Length,
-			Locals:  fp.Locals,
-			Code:    fp.Code,
-			IsAsync: fp.IsAsync,
-			IsGen:   fp.IsGen,
-			IsArrow: fp.IsArrow,
-			IsCtor:  fp.IsCtor,
-			NoExtra: fp.NoExtra,
-			Source:  fp.Source,
-			Span:    fp.Span,
-			Callees: fp.Callees,
+			Name:      fp.Name,
+			Params:    fp.Params,
+			Length:    fp.Length,
+			Locals:    fp.Locals,
+			Code:      fp.Code,
+			IsAsync:   fp.IsAsync,
+			IsGen:     fp.IsGen,
+			IsArrow:   fp.IsArrow,
+			IsCtor:    fp.IsCtor,
+			IsDerived: fp.IsDerived,
+			NoExtra:   fp.NoExtra,
+			Source:    fp.Source,
+			Span:      fp.Span,
+			Callees:   fp.Callees,
 		}
 		if fp.Src != nil {
 			protos[i].Src = sourceIndex(fp.Src, srcIndex, &sources)
@@ -302,6 +307,7 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 				Upvals:   o.Closure.Upvals,
 				Home:     o.Closure.Home,
 				This:     encodeSnapVal(o.Closure.This),
+				Fields:   encodeSnapVal(o.Closure.Fields),
 			}
 		}
 		if o.Native != nil {
@@ -433,19 +439,20 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 	v.Protos = make([]*FuncProto, len(snap.Protos))
 	for i, sp := range snap.Protos {
 		v.Protos[i] = &FuncProto{
-			Name:    sp.Name,
-			Params:  sp.Params,
-			Length:  sp.Length,
-			Locals:  sp.Locals,
-			Code:    sp.Code,
-			IsAsync: sp.IsAsync,
-			IsGen:   sp.IsGen,
-			IsArrow: sp.IsArrow,
-			IsCtor:  sp.IsCtor,
-			NoExtra: sp.NoExtra,
-			Source:  sp.Source,
-			Span:    sp.Span,
-			Callees: sp.Callees,
+			Name:      sp.Name,
+			Params:    sp.Params,
+			Length:    sp.Length,
+			Locals:    sp.Locals,
+			Code:      sp.Code,
+			IsAsync:   sp.IsAsync,
+			IsGen:     sp.IsGen,
+			IsArrow:   sp.IsArrow,
+			IsCtor:    sp.IsCtor,
+			IsDerived: sp.IsDerived,
+			NoExtra:   sp.NoExtra,
+			Source:    sp.Source,
+			Span:      sp.Span,
+			Callees:   sp.Callees,
 		}
 		if sp.Src > 0 && int(sp.Src) <= len(srcs) {
 			v.Protos[i].Src = srcs[sp.Src-1]
@@ -515,6 +522,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 				Upvals: so.Closure.Upvals,
 				Home:   so.Closure.Home,
 				This:   decodeSnapVal(so.Closure.This),
+				Fields: decodeSnapVal(so.Closure.Fields),
 			}
 		}
 		if so.Native != nil {

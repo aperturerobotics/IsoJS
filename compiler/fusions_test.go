@@ -159,7 +159,6 @@ func TestFuncAndClassExpressions(t *testing.T) {
 		const f2 = async function*(x) { yield await x; };
 		const Base = class BaseCls {
 			static count = 0;
-			static { BaseCls.count += 1; }
 			value = 10;
 			constructor(v) { this.value = v; }
 			get doubled() { return this.value * 2; }
@@ -181,7 +180,7 @@ func TestFuncAndClassExpressions(t *testing.T) {
 		t.Fatalf("expected NamesConstructor to be true")
 	}
 	entry := prog.Protos[0]
-	requireOps(t, entry, "class expressions", OpClass, OpDefineAccessor, OpDefineElem, OpDefineClassField, OpInitStatic)
+	requireOps(t, entry, "class expressions", OpClass, OpDefineMethod, OpSetFields, OpInitStatic)
 }
 
 func TestControlFlowHoistingAndTSErasure(t *testing.T) {

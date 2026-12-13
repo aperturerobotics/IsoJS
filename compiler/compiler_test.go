@@ -60,7 +60,7 @@ func TestEmptyAndParseErrors(t *testing.T) {
 }
 
 func TestFoldsSafeOuterConstsAndFusesImmediates(t *testing.T) {
-	// Verify safe outer numeric consts fold without GetUpvalChk and fuse LocalStore/immediates.
+	// Verify safe outer numeric consts fold away and fuse LocalStore/immediates.
 	src := `
 		"use strict";
 		const SQRT = Math.sqrt;
@@ -98,10 +98,14 @@ func TestFoldsSafeOuterConstsAndFusesImmediates(t *testing.T) {
 	update := findProto(t, prog, atoms, "update")
 	paint := findProto(t, prog, atoms, "paint")
 
-	// Neither update nor paint may emit GetUpvalChk for folded outer consts.
+	// The folded outer consts are not read at all. The unfolded buf and SQRT
+	// keep their checks: hoisted make and update may run before they are
+	// initialized.
 	for _, proto := range []*FuncProto{update, paint} {
-		if hasOp(proto, OpGetUpvalChk) {
-			t.Fatalf("proto %q should not emit GetUpvalChk for folded outer consts", atoms.Text(proto.Name))
+		for _, op := range proto.Code {
+			if name := atoms.Text(Atom(op.B)); op.Code == OpGetUpvalChk && name != "buf" && name != "SQRT" {
+				t.Fatalf("proto %q checks folded upvalue %q", atoms.Text(proto.Name), name)
+			}
 		}
 	}
 	if len(update.Meta.Captures) != 1 {

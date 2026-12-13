@@ -1,6 +1,9 @@
 package compiler
 
-import "math"
+import (
+	"fmt"
+	"math"
+)
 
 // constPrimKind tags a compile-time constant primitive value.
 type constPrimKind uint8
@@ -47,7 +50,6 @@ type symbol struct {
 	tdz        bool
 	constVal   constPrim
 	safeFold   bool
-	safeUpval  bool
 	declOrder  int
 }
 
@@ -67,7 +69,10 @@ type semanticInfo struct {
 	nodeSym   map[Node]symID
 	identSym  map[*IdentExpr]symID
 	fnScopeOf map[Node]int
-	err       *CompileError
+	// thisSym maps a derived class constructor to its this binding, which
+	// super() initializes and the constructor's arrows capture.
+	thisSym map[Node]symID
+	err     *CompileError
 }
 
 // analyzeProgram resolves scopes, captures, constant folding, and mutation info for prog.
@@ -78,6 +83,7 @@ func analyzeProgram(prog *ProgramAST) (*semanticInfo, *CompileError) {
 			nodeSym:   make(map[Node]symID),
 			identSym:  make(map[*IdentExpr]symID),
 			fnScopeOf: make(map[Node]int),
+			thisSym:   make(map[Node]symID),
 		},
 		fnCallBefore: make(map[symID]uint32),
 	}
@@ -392,9 +398,7 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 		if s.Super != nil {
 			a.visitExpr(s.Super, scopeID)
 		}
-		for i := range s.Members {
-			a.visitClassMember(&s.Members[i], scopeID)
-		}
+		a.visitClassMembers(s.Members, scopeID, s.Super != nil)
 	case *IfStmt:
 		a.visitExpr(s.Test, scopeID)
 		a.visitStmt(s.Cons, scopeID)
@@ -499,13 +503,50 @@ func (a *analyzer) visitFuncBody(node Node, params []FuncParam, body *BlockStmt,
 	}
 }
 
+// visitClassMembers visits a class body in scopeID. Instance fields share a
+// function scope of their own, keyed in fnScopeOf by the first instance field,
+// as static fields do by the first static field: the compiler gives each group
+// an initializer function. A computed field key is evaluated once, when the
+// class is defined, into a hidden binding the initializer captures, recorded
+// in nodeSym under its member. A derived class's constructor keeps this in a
+// captured binding named "this", recorded in thisSym.
+func (a *analyzer) visitClassMembers(members []ClassMember, scopeID int, derived bool) {
+	instScope, staticScope := -1, -1
+	for i := range members {
+		m := &members[i]
+		if m.Kind != ClassField {
+			a.visitClassMember(m, scopeID)
+			if derived && m.Kind == ClassMethod && !m.Static && !m.Computed && m.KeyName == "constructor" && m.Method != nil {
+				id := a.declare(a.info.fnScopeOf[m.Method], "this", VarKindLet, m.Sp.Start, false, false, false)
+				a.info.symbols[id].captured = true
+				a.info.thisSym[m.Method] = id
+			}
+			continue
+		}
+		if m.Computed && m.Key != nil {
+			a.visitExpr(m.Key, scopeID)
+			id := a.declare(scopeID, fmt.Sprintf("%%key%d", m.Sp.Start), VarKindLet, m.Sp.Start, false, false, false)
+			a.info.symbols[id].captured = true
+			a.info.nodeSym[m] = id
+		}
+		sc := &instScope
+		if m.Static {
+			sc = &staticScope
+		}
+		if *sc < 0 {
+			*sc = a.pushScope(scopeID, true)
+			a.info.fnScopeOf[m] = *sc
+		}
+		if m.Value != nil {
+			a.visitExpr(m.Value, *sc)
+		}
+	}
+}
+
 func (a *analyzer) visitClassMember(m *ClassMember, scopeID int) {
-	// Visit computed keys, field initializers, methods, and static blocks.
+	// Visit computed method keys, methods, and static blocks.
 	if m.Computed && m.Key != nil {
 		a.visitExpr(m.Key, scopeID)
-	}
-	if m.Value != nil {
-		a.visitExpr(m.Value, scopeID)
 	}
 	if m.Method != nil {
 		a.visitFuncBody(m.Method, m.Method.Params, m.Method.Body, scopeID)
@@ -650,14 +691,12 @@ func (a *analyzer) visitExpr(expr Expr, scopeID int) {
 	case *ClassExpr:
 		cScope := a.pushScope(scopeID, false)
 		if e.Name != "" {
-			a.declare(cScope, e.Name, VarKindConst, e.Sp.Start, false, false, true)
+			a.info.nodeSym[e] = a.declare(cScope, e.Name, VarKindConst, e.Sp.Start, false, false, true)
 		}
 		if e.Super != nil {
 			a.visitExpr(e.Super, cScope)
 		}
-		for i := range e.Members {
-			a.visitClassMember(&e.Members[i], cScope)
-		}
+		a.visitClassMembers(e.Members, cScope, e.Super != nil)
 	}
 }
 
@@ -864,14 +903,14 @@ func evalConstExprBounded(expr Expr, depth int, nodes *int, resolveIdent func(*I
 }
 
 func (a *analyzer) finalizeConstFolding() {
-	// Enable folding and elide upvalue TDZ checks for bindings that cannot be observed before initialization.
+	// Fold constants that cannot be observed before initialization.
 	for i := range a.info.symbols {
 		sym := &a.info.symbols[i]
 		if sym.kind == VarKindVar {
 			continue
 		}
 		// If any hoisted function in the same enclosing function scope is called before this binding's declaration,
-		// keep the runtime TDZ upvalue check instead of folding or eliding.
+		// keep the binding instead of folding it.
 		earlyCall := false
 		for fnSymID, callPos := range a.fnCallBefore {
 			if a.info.symbols[fnSymID].fnScope == sym.fnScope && callPos < sym.declPos {
@@ -879,11 +918,8 @@ func (a *analyzer) finalizeConstFolding() {
 				break
 			}
 		}
-		if !earlyCall {
-			sym.safeUpval = true
-			if sym.kind == VarKindConst && sym.constVal.kind != constPrimNone && !sym.mutated {
-				sym.safeFold = true
-			}
+		if !earlyCall && sym.kind == VarKindConst && sym.constVal.kind != constPrimNone && !sym.mutated {
+			sym.safeFold = true
 		}
 	}
 }

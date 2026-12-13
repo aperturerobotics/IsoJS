@@ -1324,7 +1324,7 @@ func TestSuspendAndContinueFrames(t *testing.T) {
 	fpos := len(v.Stack)
 	v.push(closureOf(v, proto))
 	v.push(UndefValue())
-	if r := v.pushClosureFrame(v.Stack[fpos].Obj, fpos, 0, true); r.IsErr {
+	if r := v.pushClosureFrame(v.Stack[fpos].Obj, fpos, 0, true, false); r.IsErr {
 		t.Fatal(r)
 	}
 	v.Stack[fpos+2] = NumValue(0)
@@ -1355,7 +1355,7 @@ func TestSuspendAndContinueFrames(t *testing.T) {
 	fpos = len(v.Stack)
 	v.push(closureOf(v, jumpy))
 	v.push(UndefValue())
-	v.pushClosureFrame(v.Stack[fpos].Obj, fpos, 0, true)
+	v.pushClosureFrame(v.Stack[fpos].Obj, fpos, 0, true, false)
 	v.Stack[fpos+2] = NumValue(0)
 	v.SuspendWanted = true
 	v.ResumableRun = true
@@ -1414,7 +1414,7 @@ func TestRoundtripCheckpoints(t *testing.T) {
 	fpos := len(v.Stack)
 	v.push(closureOf(v, proto))
 	v.push(UndefValue())
-	v.pushClosureFrame(v.Stack[fpos].Obj, fpos, 0, true)
+	v.pushClosureFrame(v.Stack[fpos].Obj, fpos, 0, true, false)
 	v.Stack[fpos+2] = NumValue(0)
 	suspensions := 0
 	for {
@@ -1468,7 +1468,7 @@ func TestHandoverLaunchesQueuedCalls(t *testing.T) {
 	fpos := len(v.Stack)
 	v.push(closureOf(v, proto))
 	v.push(UndefValue())
-	v.pushClosureFrame(v.Stack[fpos].Obj, fpos, 0, true)
+	v.pushClosureFrame(v.Stack[fpos].Obj, fpos, 0, true, false)
 	v.Stack[fpos+2] = NumValue(0)
 	v.Run()
 	if launched != 1 {

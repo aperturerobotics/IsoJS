@@ -27,3 +27,6 @@ type ClassMember struct {
 	// Abstract reports whether this is a TypeScript abstract declaration.
 	Abstract bool
 }
+
+// Span returns the source span of the member.
+func (m *ClassMember) Span() Span { return m.Sp }

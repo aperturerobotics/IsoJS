@@ -68,7 +68,7 @@ func (v *Vm) PrepareCallback(callee Value) CallbackRunner {
 		obj := v.Heap.Get(callee.Obj)
 		if obj.Kind == ObjClosure && obj.Closure != nil {
 			proto := obj.Closure.Proto
-			if !proto.IsAsync && !proto.IsGen && proto.NoExtra {
+			if proto.inlineCall() && proto.NoExtra {
 				params := int(proto.Params)
 				locals := int(proto.Locals)
 				if locals < params {
@@ -211,6 +211,12 @@ func (r *CallbackRunner) CallFast2(a, b Value) Res {
 
 // callClosure pushes a base closure frame and runs it to completion.
 func (v *Vm) callClosure(callee Value, id Id, this Value, args []Value) Res {
+	return v.runClosure(callee, id, this, args, false)
+}
+
+// runClosure pushes a base closure frame and runs it to completion; construct
+// marks a class constructor's construct call, the only way it may run.
+func (v *Vm) runClosure(callee Value, id Id, this Value, args []Value, construct bool) Res {
 	// Guard against native recursion overflow.
 	if v.nativeDepth >= MaxNativeDepth {
 		return ErrRes(v.RangeError("Maximum call stack size exceeded"))
@@ -221,7 +227,7 @@ func (v *Vm) callClosure(callee Value, id Id, this Value, args []Value) Res {
 	v.Stack = append(v.Stack, args...)
 
 	// Push the closure frame and execute until it exits.
-	if r := v.pushClosureFrame(id, fpos, len(args), true); r.IsErr {
+	if r := v.pushClosureFrame(id, fpos, len(args), true, construct); r.IsErr {
 		v.Stack = v.Stack[:fpos]
 		return r
 	}
@@ -283,14 +289,18 @@ func (v *Vm) allocFrame() *Frame {
 	return &Frame{}
 }
 
-// pushClosureFrame prepares the stack slots and pushes a call frame for closure id.
-func (v *Vm) pushClosureFrame(id Id, fpos int, argc int, isBase bool) Res {
+// pushClosureFrame prepares the stack slots and pushes a call frame for closure
+// id. A class constructor runs only for a construct call.
+func (v *Vm) pushClosureFrame(id Id, fpos int, argc int, isBase, construct bool) Res {
 	// Enforce the maximum JavaScript call-stack depth.
 	if len(v.Frames) >= MaxDepth {
 		return ErrRes(v.RangeError("Maximum call stack size exceeded"))
 	}
 	cl := v.Heap.Get(id).Closure
 	proto := cl.Proto
+	if proto.IsCtor && !construct {
+		return ErrRes(v.classCallError(id))
+	}
 	params := int(proto.Params)
 	locals := int(proto.Locals)
 	if proto.IsArrow {
@@ -870,7 +880,7 @@ func (v *Vm) runFrames(resumable bool) (Exit, Value, bool) {
 			callee := v.Stack[fpos]
 			if callee.Kind == KindObj && v.budget > 1 && len(v.Frames) < MaxDepth {
 				cObj := v.Heap.Get(callee.Obj)
-				if cObj.Kind == ObjClosure && cObj.Closure != nil && !cObj.Closure.Proto.IsAsync && !cObj.Closure.Proto.IsGen {
+				if cObj.Kind == ObjClosure && cObj.Closure != nil && cObj.Closure.Proto.inlineCall() {
 					v.budget--
 					proto := cObj.Closure.Proto
 					if proto.IsArrow {
@@ -1032,7 +1042,7 @@ func (v *Vm) execOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatus) {
 	case OpGetLocalChk:
 		val := v.Stack[f.Base+2+int(op.A)]
 		if val.Kind == KindUninit {
-			return Exit{}, v.ReferenceError("Cannot access variable before initialization."), execThrow
+			return Exit{}, v.tdzError(Atom(op.B)), execThrow
 		}
 		v.push(val)
 	case OpGetGlobal:
@@ -1054,7 +1064,7 @@ func (v *Vm) execOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatus) {
 	case OpGetUpvalChk:
 		val := v.Cells[f.Upvals[op.A]]
 		if val.Kind == KindUninit {
-			return Exit{}, v.ReferenceError("Cannot access variable before initialization."), execThrow
+			return Exit{}, v.tdzError(Atom(op.B)), execThrow
 		}
 		v.push(val)
 	case OpNewCell:
@@ -1075,7 +1085,7 @@ func (v *Vm) execOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatus) {
 		idx := uint32(v.Stack[f.Base+2+int(op.A)].Num)
 		val := v.Cells[idx]
 		if val.Kind == KindUninit {
-			return Exit{}, v.ReferenceError("Cannot access variable before initialization."), execThrow
+			return Exit{}, v.tdzError(Atom(op.B)), execThrow
 		}
 		v.push(val)
 
@@ -1778,16 +1788,23 @@ func (v *Vm) execObjOp(f *Frame, op Op) (Exit, Value, execStatus) {
 			v.setObjProp(objVal.Obj, Atom(op.A), val)
 		}
 	case OpDefineMethod:
+		if op.Flags&MethodClass != 0 {
+			if errVal, ok := v.defineClassMethod(Atom(op.A), op.Flags); !ok {
+				return Exit{}, errVal, execThrow
+			}
+			break
+		}
+		// An object literal's method is an ordinary property whose home is
+		// the object.
 		val := v.pop()
 		objVal := v.top()
 		if objVal.Kind == KindObj {
-			target := objVal.Obj
-			if v.Heap.Get(target).Kind == ObjClosure {
-				if p := v.getObjProp(target, v.Names.Prototype); p.Kind == KindObj {
-					target = p.Obj
+			if val.Kind == KindObj {
+				if cl := v.Heap.Get(val.Obj).Closure; cl != nil {
+					cl.Home = objVal.Obj
 				}
 			}
-			v.setObjProp(target, Atom(op.A), val)
+			v.setObjProp(objVal.Obj, Atom(op.A), val)
 		}
 	case OpDefineElem:
 		val := v.pop()
@@ -2191,7 +2208,12 @@ func (v *Vm) execCallOp(f *Frame, op Op) (Exit, Value, execStatus) {
 	case OpClosure:
 		v.push(v.makeClosure(f, op.A))
 	case OpThis:
-		v.push(v.Stack[f.Base+1])
+		// A derived constructor's this is uninitialized until super() binds it.
+		this := v.Stack[f.Base+1]
+		if this.Kind == KindUninit {
+			return Exit{}, v.ReferenceError(thisBeforeSuper), execThrow
+		}
+		v.push(this)
 	case OpCallee:
 		v.push(v.Stack[f.Base])
 	case OpRest:
@@ -2237,9 +2259,14 @@ func (v *Vm) makeClosure(f *Frame, idx uint32) Value {
 	obj := NewObj(v.Realm.FunctionProto, ObjClosure)
 	obj.Closure = &ClosureData{Proto: proto, Upvals: upvals, Home: NoID}
 
-	// An arrow keeps the this of the frame that creates it.
+	// An arrow keeps the this and home of the frame that creates it.
 	if proto.IsArrow {
 		obj.Closure.This = v.Stack[f.Base+1]
+		if c := v.Stack[f.Base]; c.Kind == KindObj {
+			if cl := v.Heap.Get(c.Obj).Closure; cl != nil {
+				obj.Closure.Home = cl.Home
+			}
+		}
 	}
 	return ObjValue(v.Alloc(obj))
 }
@@ -2262,7 +2289,7 @@ func (v *Vm) execCallInstruction(argc int) (Exit, Value, execStatus) {
 	obj := v.Heap.Get(callee.Obj)
 	switch obj.Kind {
 	case ObjClosure:
-		if r := v.pushClosureFrame(callee.Obj, fpos, argc, false); r.IsErr {
+		if r := v.pushClosureFrame(callee.Obj, fpos, argc, false, false); r.IsErr {
 			v.Stack = v.Stack[:fpos]
 			return Exit{}, r.Err, execThrow
 		}
@@ -2296,38 +2323,17 @@ func (v *Vm) execCallInstruction(argc int) (Exit, Value, execStatus) {
 
 // execNewInstruction constructs a new object and invokes the constructor on the stack.
 func (v *Vm) execNewInstruction(argc int) (Exit, Value, execStatus) {
-	// Extract the constructor and allocate a fresh instance inheriting from ctor.prototype.
+	// Take the constructor and its arguments off the stack and construct.
 	fpos := len(v.Stack) - argc - 1
 	callee := v.Stack[fpos]
-	if !v.canConstruct(callee) {
-		v.Stack = v.Stack[:fpos]
-		return Exit{}, v.notAConstructor(callee), execThrow
-	}
-	protoID := v.Realm.ObjectProto
-	if p := v.getObjProp(callee.Obj, v.Names.Prototype); p.Kind == KindObj {
-		protoID = p.Obj
-	}
-	inst := ObjValue(v.Alloc(NewObj(protoID, ObjOrdinary)))
-
-	// Copy arguments and invoke the constructor with the new instance as receiver.
-	// Host constructors allocate their own instance and expect the uninitialized
-	// receiver that marks a construct call.
 	args := make([]Value, argc)
 	copy(args, v.Stack[fpos+1:])
 	v.Stack = v.Stack[:fpos]
-	this := inst
-	if v.Heap.Get(callee.Obj).Flags&FlagConstructor != 0 {
-		this = UninitValue()
-	}
-	r := v.Call(callee, this, args)
+	r := v.construct(callee, args)
 	if r.IsErr {
 		return Exit{}, r.Err, execThrow
 	}
-	if r.Value.Kind == KindObj {
-		v.push(r.Value)
-	} else {
-		v.push(inst)
-	}
+	v.push(r.Value)
 	return Exit{}, UndefValue(), execContinue
 }
 

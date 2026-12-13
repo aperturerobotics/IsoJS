@@ -23,6 +23,9 @@ type FuncProto struct {
 	IsArrow bool
 	// IsCtor marks a class constructor.
 	IsCtor bool
+	// IsDerived marks the constructor of a class with an extends clause, which
+	// receives its new target as this and binds this when super() returns.
+	IsDerived bool
 	// NoExtra marks a function that reads neither arguments nor new.target,
 	// so its frame skips the extra state.
 	NoExtra bool
@@ -39,4 +42,11 @@ type FuncProto struct {
 	Callees [][2]uint32
 	// ICSlots holds the inline cache slots of property reads.
 	ICSlots []ICSlot
+}
+
+// inlineCall reports whether a plain call may push p's frame directly: async
+// functions and generators need a coroutine, and a class constructor refuses
+// any call but construction.
+func (p *FuncProto) inlineCall() bool {
+	return !p.IsAsync && !p.IsGen && !p.IsCtor
 }

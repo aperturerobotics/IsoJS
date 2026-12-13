@@ -97,9 +97,15 @@ func thrownKind(v *vm.Vm, thrown vm.Value) string {
 		return "value"
 	}
 
-	// A failure of invalid data names its diagnostic kind, as psychoscript does.
-	if f := v.Heap.Get(thrown.Obj).Failure; f != nil && f.Kind == vm.DiagnosticInvalidDataValue {
-		return "InvalidDataValue"
+	// A failure of invalid data or unsupported syntax names its diagnostic
+	// kind, as the reference runner does.
+	if f := v.Heap.Get(thrown.Obj).Failure; f != nil {
+		switch f.Kind {
+		case vm.DiagnosticInvalidDataValue:
+			return "InvalidDataValue"
+		case vm.DiagnosticUnsupportedSyntax:
+			return "syntax"
+		}
 	}
 	name := v.GetObj(thrown.Obj, v.Atoms.Intern("name"))
 	if name.Kind != vm.KindStr {
