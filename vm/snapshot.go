@@ -10,7 +10,7 @@ import (
 
 var snapshotMagic = [8]byte{'I', 'S', 'O', 'J', 'S', 'N', 'A', 'P'}
 
-const snapshotVersion uint32 = 5
+const snapshotVersion uint32 = 6
 
 type snapValue struct {
 	Kind ValueKind
@@ -116,6 +116,8 @@ type snapProto struct {
 	Src uint32
 	// Span is FuncProto.Span.
 	Span [2]uint32
+	// Callees is FuncProto.Callees.
+	Callees [][2]uint32
 }
 
 type vmSnapshot struct {
@@ -220,6 +222,7 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 			NoExtra: fp.NoExtra,
 			Source:  fp.Source,
 			Span:    fp.Span,
+			Callees: fp.Callees,
 		}
 		if fp.Src != nil {
 			protos[i].Src = sourceIndex(fp.Src, srcIndex, &sources)
@@ -442,6 +445,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 			NoExtra: sp.NoExtra,
 			Source:  sp.Source,
 			Span:    sp.Span,
+			Callees: sp.Callees,
 		}
 		if sp.Src > 0 && int(sp.Src) <= len(srcs) {
 			v.Protos[i].Src = srcs[sp.Src-1]

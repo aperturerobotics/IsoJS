@@ -34,6 +34,9 @@ type FuncProto struct {
 	Src *string
 	// Span is the start and end byte offsets of the function's text in Src.
 	Span [2]uint32
+	// Callees pairs the code index of each call or new instruction with the
+	// atom naming its callee in errors, sorted by code index.
+	Callees [][2]uint32
 	// ICSlots holds the inline cache slots of property reads.
 	ICSlots []ICSlot
 }

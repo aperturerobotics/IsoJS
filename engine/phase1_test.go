@@ -163,6 +163,7 @@ func TestPhase1SnapshotRestore(t *testing.T) {
 		__env.keys = { [Symbol.iterator]: 'sym', ['Symbol.iterator']: 'str' };
 		__env.when = new Date(Date.UTC(2021, 11, 31, 23, 59, 58, 7));
 		__env.arrow = ({ v: 6, m() { return () => this.v; } }).m();
+		__env.callMissing = () => { const o = {}; try { o.missing(); } catch (e) { return e.message; } };
 		return __env.counter(5);
 	`)
 	if err != nil {
@@ -203,16 +204,16 @@ func TestPhase1SnapshotRestore(t *testing.T) {
 		t.Fatalf("symbol keys after restore = %s", got)
 	}
 
-	// A restored closure keeps its source text and length, a native its
-	// length, and a function of a later program its own text.
+	// A restored closure keeps its source text, length and callee names, a
+	// native its length, and a function of a later program its own text.
 	val, err = s2.EvalRawContext(context.Background(), `
 		const later = (a, b) => a;
-		return [__env.counter.toString(), __env.counter.length, Math.max.length, later.toString(), __env.arrow.call({ v: 0 })].join('|');
+		return [__env.counter.toString(), __env.counter.length, Math.max.length, later.toString(), __env.arrow.call({ v: 0 }), __env.callMissing()].join('|');
 	`)
 	if err != nil {
 		t.Fatalf("post-restore function text eval failed: %v", err)
 	}
-	if got := s2.Format(val); got != `"(step) => { n += step; return n; }|1|2|(a, b) => a|6"` {
+	if got := s2.Format(val); got != `"(step) => { n += step; return n; }|1|2|(a, b) => a|6|o.missing is not a function."` {
 		t.Fatalf("function text after restore = %s", got)
 	}
 

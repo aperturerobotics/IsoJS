@@ -2199,8 +2199,9 @@ func (c *bytecodeCompiler) compileExpr(expr Expr) *CompileError {
 		c.cur().hasHome = true
 		c.emit(Op{Code: OpHome})
 	case *MetaPropExpr:
-		c.cur().needsExtra = true
-		c.emit(Op{Code: OpCallee})
+		// new.target parses but is unsupported, as in psychoscript: it
+		// throws a SyntaxError only when it runs.
+		c.emit(Op{Code: OpThrowUnsupported, A: uint32(c.atom("new.target is not supported."))})
 	case *IdentExpr:
 		if sid, ok := c.sem.identSym[e]; ok {
 			c.emitGetSym(sid)
@@ -2776,7 +2777,7 @@ func (c *bytecodeCompiler) compileCall(call *CallExpr) *CompileError {
 				if err := c.compileExpr(call.Args[1]); err != nil {
 					return err
 				}
-				return c.emitCallArgs(call.Args[2:], false, false)
+				return c.emitCallArgs(nil, call.Args[2:], false, false)
 			}
 			if id.Name == "$ArraySet" && len(call.Args) == 3 {
 				if err := c.compileExpr(call.Args[0]); err != nil {
@@ -2825,7 +2826,7 @@ func (c *bytecodeCompiler) compileCall(call *CallExpr) *CompileError {
 			c.emit(Op{Code: OpGetMethod, A: uint32(c.atom(id.Name))})
 		}
 		c.emit(Op{Code: OpSwap})
-		return c.emitCallArgs(call.Args, call.Optional, false)
+		return c.emitCallArgs(call.Callee, call.Args, call.Optional, false)
 	}
 
 	// Compile the callee, push an undefined receiver and emit the call arguments.
@@ -2833,17 +2834,12 @@ func (c *bytecodeCompiler) compileCall(call *CallExpr) *CompileError {
 		return err
 	}
 	c.emit(Op{Code: OpUndef})
-	at := len(c.cur().code)
-	if err := c.emitCallArgs(call.Args, call.Optional, false); err != nil {
-		return err
-	}
-	if name := Callee(call.Callee); name != "" {
-		c.cur().callees = append(c.cur().callees, [2]uint32{uint32(at), uint32(c.atom(name))})
-	}
-	return nil
+	return c.emitCallArgs(call.Callee, call.Args, call.Optional, false)
 }
 
-func (c *bytecodeCompiler) emitCallArgs(args []Expr, optional, isNew bool) *CompileError {
+// emitCallArgs emits the arguments and the call or new instruction for
+// callee, whose name it records for errors; callee is nil for internal calls.
+func (c *bytecodeCompiler) emitCallArgs(callee Expr, args []Expr, optional, isNew bool) *CompileError {
 	// Emit argument list, using spread call/new instructions when any SpreadExpr is present.
 	hasSpread := false
 	for _, a := range args {
@@ -2865,6 +2861,7 @@ func (c *bytecodeCompiler) emitCallArgs(args []Expr, optional, isNew bool) *Comp
 		} else {
 			c.emit(Op{Code: OpCall, A: uint32(len(args))})
 		}
+		c.nameCallee(callee)
 		return nil
 	}
 	c.emit(Op{Code: OpNewArray, A: 0})
@@ -2886,6 +2883,7 @@ func (c *bytecodeCompiler) emitCallArgs(args []Expr, optional, isNew bool) *Comp
 	} else {
 		c.emit(Op{Code: OpCallSpread})
 	}
+	c.nameCallee(callee)
 	return nil
 }
 
@@ -2893,7 +2891,7 @@ func (c *bytecodeCompiler) compileNew(n *NewExpr) *CompileError {
 	if err := c.compileExpr(n.Callee); err != nil {
 		return err
 	}
-	return c.emitCallArgs(n.Args, false, true)
+	return c.emitCallArgs(n.Callee, n.Args, false, true)
 }
 
 func (c *bytecodeCompiler) compileChain(ch *ChainExpr) *CompileError {

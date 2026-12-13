@@ -564,15 +564,15 @@ func TestExportedContractHelpers(t *testing.T) {
 		t.Fatalf("unexpected DataOperands: %v", ops)
 	}
 
-	// Verify ArrayLen, Callee, CheckAssignment, NumToString, DiagnosticKind.String.
+	// Verify ArrayLen, calleeName, CheckAssignment, NumToString, DiagnosticKind.String.
 	if n, ok := ArrayLen([]Expr{&NumLit{Val: 1}, &NumLit{Val: 2}}); !ok || n != 2 {
 		t.Fatalf("expected ArrayLen=2, true; got %d, %v", n, ok)
 	}
 	if _, ok := ArrayLen([]Expr{&SpreadExpr{Arg: &IdentExpr{Name: "x"}}}); ok {
 		t.Fatalf("expected ArrayLen=false for spread")
 	}
-	if Callee(&MemberExpr{Object: &IdentExpr{Name: "a"}, Property: &IdentExpr{Name: "b"}}) != "b" {
-		t.Fatalf("unexpected Callee")
+	if calleeName(&MemberExpr{Object: &IdentExpr{Name: "a"}, Property: &IdentExpr{Name: "b"}}) != "a.b" {
+		t.Fatalf("unexpected calleeName")
 	}
 	if err := CheckAssignment(&NumLit{Val: 1}); err == nil {
 		t.Fatalf("expected CheckAssignment error for literal")
@@ -1504,24 +1504,26 @@ func TestDataOperandHelpers(t *testing.T) {
 }
 
 func TestCalleeAndCheckAssignment(t *testing.T) {
+	// Callee names follow psychoscript's callee_name.
 	id := &IdentExpr{Name: "fn"}
-	if Callee(id) != "fn" {
-		t.Fatalf("Callee(ident)")
+	names := []struct {
+		e    Expr
+		want string
+	}{
+		{id, "fn"},
+		{&ParenExpr{Expr: id}, "fn"},
+		{&MemberExpr{Object: id, Property: &IdentExpr{Name: "m"}}, "fn.m"},
+		{&MemberExpr{Object: id, Property: &StrLit{Val: "m"}, Computed: true}, "fn.m"},
+		{&MemberExpr{Object: id, Property: &IdentExpr{Name: "m"}, Computed: true}, ""},
+		{&MemberExpr{Object: id, Property: &NumLit{Val: 0}, Computed: true}, ""},
+		{&CallExpr{Callee: id}, "fn(...)"},
+		{&NumLit{Val: 1}, ""},
+		{&ThisExpr{}, ""},
 	}
-	if Callee(&ParenExpr{Expr: id}) != "fn" {
-		t.Fatalf("Callee(paren ident)")
-	}
-	if Callee(&MemberExpr{Object: id, Property: &IdentExpr{Name: "m"}}) != "m" {
-		t.Fatalf("Callee(member)")
-	}
-	if Callee(&MemberExpr{Object: id, Property: &IdentExpr{Name: "m"}, Computed: true}) != "" {
-		t.Fatalf("Callee(computed member) should be empty")
-	}
-	if Callee(&MemberExpr{Object: id, Property: &StrLit{Val: "m"}}) != "" {
-		t.Fatalf("Callee(member with non-ident prop) should be empty")
-	}
-	if Callee(&NumLit{Val: 1}) != "" || Callee(&ThisExpr{}) != "" {
-		t.Fatalf("Callee(other) should be empty")
+	for _, n := range names {
+		if got := calleeName(n.e); got != n.want {
+			t.Fatalf("calleeName(%T) = %q, want %q", n.e, got, n.want)
+		}
 	}
 
 	valid := []Expr{

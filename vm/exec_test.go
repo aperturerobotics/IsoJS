@@ -111,7 +111,7 @@ func TestLocalsGlobalsAndCells(t *testing.T) {
 	p = program([]Op{{Code: OpGetGlobal, A: 0}, {Code: OpReturn}}, 0)
 	p.Globals = []Atom{v.Atoms.Intern("ghost")}
 	e := mustThrow(t, v, runProgram(v, p), v.Realm.ReferenceErrorProto)
-	if !strings.Contains(v.describeThrown(e), "ghost is not defined") {
+	if !strings.Contains(v.describeThrown(e), "Unknown identifier 'ghost'.") {
 		t.Fatalf("message = %q", v.describeThrown(e))
 	}
 
@@ -1042,6 +1042,7 @@ func TestNewInstruction(t *testing.T) {
 	ctor := &FuncProto{
 		Params: 1,
 		Locals: 1,
+		IsCtor: true,
 		Code: []Op{
 			{Code: OpThis},
 			{Code: OpGetLocal, A: 0},
@@ -1052,7 +1053,7 @@ func TestNewInstruction(t *testing.T) {
 		},
 	}
 	// function Other() { return {} }
-	other := &FuncProto{Code: []Op{{Code: OpNewObject}, {Code: OpReturn}}}
+	other := &FuncProto{IsCtor: true, Code: []Op{{Code: OpNewObject}, {Code: OpReturn}}}
 	v.Load(&Program{Protos: []*FuncProto{ctor, other}})
 	ctorFn := closureOf(v, ctor)
 	proto := v.NewObject()

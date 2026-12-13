@@ -369,14 +369,16 @@ func (v *Vm) Invoke(f Value, this Value, args []Value) (Value, error) {
 
 // Construct calls f as a constructor with args, as the new operator does.
 func (v *Vm) Construct(f Value, args []Value) (Value, error) {
-	if !v.IsCallable(f) {
-		return UndefValue(), v.ThrowTypeError("The value is not a constructor.")
+	// Refuse values new may not apply to, then let native constructors
+	// allocate their own instance from the uninitialized receiver.
+	if !v.canConstruct(f) {
+		return UndefValue(), v.Throw(v.notAConstructor(f))
 	}
 	if v.Heap.Get(f.Obj).Flags&FlagConstructor != 0 {
 		return v.Invoke(f, UninitValue(), args)
 	}
 
-	// Ordinary functions receive a fresh instance inheriting from f.prototype.
+	// Class constructors receive a fresh instance inheriting from f.prototype.
 	protoID := v.Realm.ObjectProto
 	if p := v.getObjProp(f.Obj, v.Names.Prototype); p.Kind == KindObj {
 		protoID = p.Obj

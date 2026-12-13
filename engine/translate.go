@@ -95,6 +95,12 @@ func TranslateProgram(v *vm.Vm, prog *compiler.Program, atoms *compiler.Strings)
 		if cp.Meta != nil && cp.Meta.Text != nil {
 			vp.Src, vp.Span = src, *cp.Meta.Text
 		}
+		if cp.Meta != nil && len(cp.Meta.Callees) > 0 {
+			vp.Callees = make([][2]uint32, len(cp.Meta.Callees))
+			for j, ce := range cp.Meta.Callees {
+				vp.Callees[j] = [2]uint32{ce[0], uint32(mapAtom(compiler.Atom(ce[1])))}
+			}
+		}
 		if cp.Meta != nil && len(cp.Meta.Captures) > 0 {
 			vp.Captures = make([]vm.Capture, len(cp.Meta.Captures))
 			for j, cap := range cp.Meta.Captures {

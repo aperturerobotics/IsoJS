@@ -2155,6 +2155,9 @@ func (p *parser) parseNewExpr() Expr {
 	if p.cur.kind == tokDot {
 		p.next()
 		prop := p.expectIdentName()
+		if prop.text != "target" {
+			p.fail("The only valid meta property for new is 'new.target'", prop.start)
+		}
 		return &MetaPropExpr{Sp: Span{Start: tok.start, End: prop.end}, Meta: "new", Prop: prop.text}
 	}
 	var callee Expr

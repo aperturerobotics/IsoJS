@@ -926,23 +926,6 @@ func AsyncClose(code *[]Op, slot uint32) int {
 	return len(*code) - 1
 }
 
-// Callee extracts a human-readable callee name from an expression for call-site metadata.
-func Callee(e Expr) string {
-	switch n := unwrapParens(e).(type) {
-	case *IdentExpr:
-		return n.Name
-	case *MemberExpr:
-		if !n.Computed {
-			if id, ok := n.Property.(*IdentExpr); ok {
-				return id.Name
-			}
-		}
-		return ""
-	default:
-		return ""
-	}
-}
-
 // CheckAssignment validates that target is a legal assignment target.
 func CheckAssignment(target Expr) *CompileError {
 	return CheckAssignmentAt(target, target.Span().Start)

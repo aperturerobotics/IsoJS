@@ -1039,7 +1039,7 @@ func (v *Vm) execOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatus) {
 		val := v.Globals[op.A]
 		if val.Kind == KindUninit {
 			name := v.Atoms.Text(v.GlobalNames[op.A])
-			return Exit{}, v.ReferenceError(fmt.Sprintf("%s is not defined", name)), execThrow
+			return Exit{}, v.ReferenceError(fmt.Sprintf("Unknown identifier '%s'.", name)), execThrow
 		}
 		v.push(val)
 	case OpSetGlobal:
@@ -1820,7 +1820,7 @@ func (v *Vm) execGetProp(f *Frame, objVal Value, key Atom, icIdx int) (Exit, Val
 	// Nullish receivers throw; other primitives read string length or their
 	// realm prototype with the primitive as the getter's receiver.
 	if objVal.Kind == KindUndef || objVal.Kind == KindNull {
-		return Exit{}, v.TypeError(fmt.Sprintf("Cannot read properties of %s.", nullishName(objVal))), execThrow
+		return Exit{}, v.nullishRead(objVal, v.atomText(key)), execThrow
 	}
 	if objVal.Kind != KindObj {
 		return v.execGetPrimitive(objVal, key)
@@ -1941,7 +1941,7 @@ func (v *Vm) propKey(val Value) (Atom, *Value) {
 func (v *Vm) execGetElem(objVal, key Value) (Exit, Value, execStatus) {
 	// Nullish receivers throw; strings index by UTF-16 code unit.
 	if objVal.Kind == KindUndef || objVal.Kind == KindNull {
-		return Exit{}, v.TypeError(fmt.Sprintf("Cannot read properties of %s.", nullishName(objVal))), execThrow
+		return Exit{}, v.nullishRead(objVal, v.keyMessage(key)), execThrow
 	}
 	if objVal.Kind == KindStr {
 		// A string reads its length or a code unit by numeric or canonical index key.
@@ -2255,7 +2255,7 @@ func (v *Vm) execCallInstruction(argc int) (Exit, Value, execStatus) {
 	thisVal := v.Stack[fpos+1]
 	if callee.Kind != KindObj {
 		v.Stack = v.Stack[:fpos]
-		return Exit{}, v.TypeError("The called value is not a function."), execThrow
+		return Exit{}, v.notAFunction(), execThrow
 	}
 
 	// Push a closure frame directly, or invoke native/bound/namespace callees.
@@ -2290,7 +2290,7 @@ func (v *Vm) execCallInstruction(argc int) (Exit, Value, execStatus) {
 		return Exit{}, UndefValue(), execContinue
 	default:
 		v.Stack = v.Stack[:fpos]
-		return Exit{}, v.TypeError("The called value is not a function."), execThrow
+		return Exit{}, v.notAFunction(), execThrow
 	}
 }
 
@@ -2299,9 +2299,9 @@ func (v *Vm) execNewInstruction(argc int) (Exit, Value, execStatus) {
 	// Extract the constructor and allocate a fresh instance inheriting from ctor.prototype.
 	fpos := len(v.Stack) - argc - 1
 	callee := v.Stack[fpos]
-	if callee.Kind != KindObj {
+	if !v.canConstruct(callee) {
 		v.Stack = v.Stack[:fpos]
-		return Exit{}, v.TypeError("The value is not a constructor."), execThrow
+		return Exit{}, v.notAConstructor(callee), execThrow
 	}
 	protoID := v.Realm.ObjectProto
 	if p := v.getObjProp(callee.Obj, v.Names.Prototype); p.Kind == KindObj {

@@ -82,6 +82,9 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 			}
 			v.push(val)
 		} else {
+			if !v.IsCallable(callee) {
+				return Exit{}, v.notAFunction(), execThrow
+			}
 			res := v.Call(callee, recv, args)
 			if res.IsErr {
 				return Exit{}, res.Err, execThrow
@@ -680,7 +683,7 @@ func (v *Vm) defineAccessorHalf(id Id, key Atom, fn Value, flags uint8) {
 
 func (v *Vm) errToValue(err error) Value {
 	if re, ok := err.(*RuntimeError); ok {
-		return v.TypeError(re.Msg)
+		return re.Val
 	}
 	return v.TypeError(err.Error())
 }

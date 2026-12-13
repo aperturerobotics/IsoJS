@@ -250,28 +250,13 @@ func TestAPIObjectsPropertiesMethodsAndConstruct(t *testing.T) {
 	if err != nil || v.GetObj(inst.Obj, v.Atoms.Intern("v")).Num != 9 {
 		t.Fatalf("Construct FlagConstructor failed: %+v, %v", inst, err)
 	}
-	ordPrim := v.NativeFunction("Ord", 0, func(m *Vm, this Value, _ []Value, _ Id) (Value, error) {
-		m.Define(this.Obj, m.Atoms.Intern("tag"), NumVal(4))
+	// Only class constructors and natives flagged as constructors construct,
+	// as in psychoscript; other natives are told to drop new.
+	plain := v.NativeFunction("Ord", 0, func(m *Vm, _ Value, _ []Value, _ Id) (Value, error) {
 		return NumVal(0), nil
 	}, Undef())
-	v.Define(ordPrim.Obj, v.Names.Prototype, ObjVal(proto))
-	inst2, err := v.Construct(ordPrim, nil)
-	if err != nil || v.GetObj(inst2.Obj, v.Atoms.Intern("tag")).Num != 4 || v.Heap.Get(inst2.Obj).Proto != proto {
-		t.Fatalf("Construct ordinary primitive return failed: %+v, %v", inst2, err)
-	}
-	customObj := ObjVal(v.NewPlain())
-	ordObj := v.NativeFunction("OrdObj", 0, func(m *Vm, _ Value, _ []Value, _ Id) (Value, error) {
-		return customObj, nil
-	}, Undef())
-	inst3, err := v.Construct(ordObj, nil)
-	if err != nil || inst3.Obj != customObj.Obj {
-		t.Fatalf("Construct ordinary object return failed: %+v, %v", inst3, err)
-	}
-	ordErr := v.NativeFunction("OrdErr", 0, func(m *Vm, _ Value, _ []Value, _ Id) (Value, error) {
-		return Undef(), m.ThrowRangeError("fail")
-	}, Undef())
-	if _, err := v.Construct(ordErr, nil); err == nil {
-		t.Fatal("Construct throwing ordinary function must error")
+	if _, err := v.Construct(plain, nil); err == nil || !strings.Contains(err.Error(), "is not supported; call") {
+		t.Fatalf("Construct of a plain native must be refused: %v", err)
 	}
 }
 
