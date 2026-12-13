@@ -582,18 +582,6 @@ func liveGetOwnPropertySymbols(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ js
 	return v.NewArray(out), nil
 }
 
-// requireCallback checks a callback argument as psychoscript's
-// require_callback does.
-func requireCallback(v *jsvm.Vm, f jsvm.Value, name string) error {
-	if v.SupportedCallback(f) {
-		return nil
-	}
-	if v.TypeOf(f) == "function" {
-		return v.ThrowTypeError(name + " cannot use this callable as a callback; wrap it in an arrow function, e.g. (value) => fn(value).")
-	}
-	return v.ThrowTypeError(name + " expects a function callback.")
-}
-
 // liveGroupBy is Object.groupBy: a null-prototype object of arrays, keyed by
 // the callback's result for each item in iteration order.
 func liveGroupBy(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
@@ -602,7 +590,7 @@ func liveGroupBy(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.V
 	if items.Kind == jsvm.KindNull || items.Kind == jsvm.KindUndef {
 		return jsvm.UndefValue(), v.ThrowTypeError("Object.groupBy expects an iterable collection.")
 	}
-	if err := requireCallback(v, f, "Object.groupBy"); err != nil {
+	if err := v.RequireCallback(f, "Object.groupBy"); err != nil {
 		return jsvm.UndefValue(), err
 	}
 	list, err := v.CollectIterable(items)

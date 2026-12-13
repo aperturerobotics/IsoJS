@@ -213,3 +213,24 @@ func (v *Vm) KeyValue(key Atom) Value {
 // HasProperty reports whether key is an own or inherited property of object
 // id, as the in operator does.
 func (v *Vm) HasProperty(id Id, key Atom) bool { return v.hasProperty(id, key) }
+
+// DeleteProp deletes own property key of object id as the delete operator
+// does, throwing when the property cannot be deleted.
+func (v *Vm) DeleteProp(id Id, key Atom) error {
+	if r := v.deleteObjProp(id, key); r.IsErr {
+		return v.Throw(r.Err)
+	}
+	return nil
+}
+
+// RequireCallback checks that f may be passed to built-in name as a callback,
+// throwing psychoscript's TypeError otherwise.
+func (v *Vm) RequireCallback(f Value, name string) error {
+	if v.SupportedCallback(f) {
+		return nil
+	}
+	if v.TypeOf(f) == "function" {
+		return v.ThrowTypeError(name + " cannot use this callable as a callback; wrap it in an arrow function, e.g. (value) => fn(value).")
+	}
+	return v.ThrowTypeError(name + " expects a function callback.")
+}

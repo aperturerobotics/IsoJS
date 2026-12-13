@@ -1,0 +1,396 @@
+package json
+
+import (
+	"math"
+	"strconv"
+	"strings"
+
+	"github.com/aperturerobotics/isojs/streaming"
+	jsvm "github.com/aperturerobotics/isojs/vm"
+)
+
+// This file ports psychoscript's JSON parser (convert.rs, Parser). Text is in
+// the VM's string encoding: a lone surrogate written raw in the input is
+// already a VM mark and passes through unchanged, and a \u escape of one is
+// built with jsvm.StringFromUnits.
+
+// maxParseDepth bounds how deeply arrays and objects may nest, as
+// psychoscript's parser does.
+const maxParseDepth = 512
+
+// parser reads one JSON value from text.
+type parser struct {
+	// v allocates the parsed values.
+	v *jsvm.Vm
+	// text is the whole input.
+	text string
+	// i is the read position in text.
+	i int
+	// depth counts the arrays and objects open at i.
+	depth int
+	// snapshots asks for reviver snapshots of each value.
+	snapshots bool
+	// snapshot is the snapshot of the value parsed last: [source, value] for
+	// a primitive, or [container, children by key] for an array or object.
+	snapshot jsvm.Value
+}
+
+// parseText parses text as JSON. With snapshots it also returns the root's
+// snapshot for a reviver.
+func parseText(v *jsvm.Vm, text string, snapshots bool) (jsvm.Value, jsvm.Value, error) {
+	// One value, with only whitespace around it.
+	p := &parser{v: v, text: text, snapshots: snapshots, snapshot: jsvm.UndefValue()}
+	p.ws()
+	val, err := p.value()
+	if err != nil {
+		return jsvm.UndefValue(), jsvm.UndefValue(), err
+	}
+	p.ws()
+	if p.i < len(p.text) {
+		return jsvm.UndefValue(), jsvm.UndefValue(), p.error()
+	}
+	return val, p.snapshot, nil
+}
+
+// ws skips JSON whitespace.
+func (p *parser) ws() {
+	for p.i < len(p.text) {
+		switch p.text[p.i] {
+		case ' ', '\t', '\n', '\r':
+			p.i++
+		default:
+			return
+		}
+	}
+}
+
+// error throws psychoscript's SyntaxError, which carries the message the
+// reference's host runtime gives for the whole text.
+func (p *parser) error() error {
+	why := streaming.JSONParseError(p.text)
+	return p.v.Throw(p.v.SyntaxError("JSON.parse received invalid JSON: " + why))
+}
+
+// value parses one value, recording a primitive's source text when
+// snapshots are on.
+func (p *parser) value() (jsvm.Value, error) {
+	// A container records its own snapshot; a primitive's is its source text.
+	start := p.i
+	val, err := p.token()
+	if err != nil || !p.snapshots || val.Kind == jsvm.KindObj {
+		return val, err
+	}
+	src := p.v.StrVal(p.text[start:p.i])
+	p.snapshot = p.v.NewArray([]jsvm.Value{src, val})
+	return val, nil
+}
+
+// token parses the value starting at i.
+func (p *parser) token() (jsvm.Value, error) {
+	if p.i >= len(p.text) {
+		return jsvm.UndefValue(), p.error()
+	}
+	switch c := p.text[p.i]; c {
+	case '{':
+		return p.object()
+	case '[':
+		return p.array()
+	default:
+		return p.scalar(c)
+	}
+}
+
+// enter opens an array or object, failing past the nesting limit.
+func (p *parser) enter() error {
+	p.depth++
+	if p.depth > maxParseDepth {
+		return p.v.ThrowRangeError("Maximum call stack size exceeded")
+	}
+	p.i++
+	return nil
+}
+
+// children returns a fresh holder of a container's child snapshots, when
+// recording them.
+func (p *parser) children() (jsvm.Id, bool) {
+	if !p.snapshots {
+		return jsvm.NoID, false
+	}
+	return p.v.Plain(jsvm.NoID), true
+}
+
+// finish closes a container, recording its snapshot.
+func (p *parser) finish(val jsvm.Value, children jsvm.Id, has bool) jsvm.Value {
+	p.i++
+	p.depth--
+	if has {
+		p.snapshot = p.v.NewArray([]jsvm.Value{val, jsvm.ObjValue(children)})
+	}
+	return val
+}
+
+// object parses an object; a repeated key keeps its first position and its
+// last value.
+func (p *parser) object() (jsvm.Value, error) {
+	// An empty object closes at once.
+	if err := p.enter(); err != nil {
+		return jsvm.UndefValue(), err
+	}
+	id := p.v.NewObject()
+	children, has := p.children()
+	p.ws()
+	if p.i < len(p.text) && p.text[p.i] == '}' {
+		return p.finish(jsvm.ObjValue(id), children, has), nil
+	}
+
+	// Each member is a string key, a colon and a value.
+	for {
+		p.ws()
+		key, err := p.member()
+		if err != nil {
+			return jsvm.UndefValue(), err
+		}
+		val, err := p.value()
+		if err != nil {
+			return jsvm.UndefValue(), err
+		}
+		a := p.v.Atoms.Intern(key)
+		p.v.Define(id, a, val)
+		if has {
+			p.v.Define(children, a, p.snapshot)
+		}
+
+		// A comma continues the object and a brace ends it.
+		p.ws()
+		if p.i < len(p.text) && p.text[p.i] == ',' {
+			p.i++
+			continue
+		}
+		if p.i < len(p.text) && p.text[p.i] == '}' {
+			return p.finish(jsvm.ObjValue(id), children, has), nil
+		}
+		return jsvm.UndefValue(), p.error()
+	}
+}
+
+// member parses an object member's key and the colon after it.
+func (p *parser) member() (string, error) {
+	// The key is a string literal, then a colon follows.
+	if p.i >= len(p.text) || p.text[p.i] != '"' {
+		return "", p.error()
+	}
+	key, err := p.str()
+	if err != nil {
+		return "", err
+	}
+	p.ws()
+	if p.i >= len(p.text) || p.text[p.i] != ':' {
+		return "", p.error()
+	}
+	p.i++
+	p.ws()
+	return key, nil
+}
+
+// array parses an array, failing past the array length limit.
+func (p *parser) array() (jsvm.Value, error) {
+	// An empty array closes at once.
+	if err := p.enter(); err != nil {
+		return jsvm.UndefValue(), err
+	}
+	var items []jsvm.Value
+	children, has := p.children()
+	p.ws()
+	if p.i < len(p.text) && p.text[p.i] == ']' {
+		return p.finish(p.v.NewArray(items), children, has), nil
+	}
+
+	// Each element is a value; a comma continues the array and a bracket ends it.
+	for {
+		p.ws()
+		val, err := p.value()
+		if err != nil {
+			return jsvm.UndefValue(), err
+		}
+		if len(items) >= jsvm.MaxArrayItems {
+			return jsvm.UndefValue(), p.v.ThrowRangeError("Invalid array length")
+		}
+		items = append(items, val)
+		if has {
+			p.v.Define(children, p.v.Atoms.Intern(strconv.Itoa(len(items)-1)), p.snapshot)
+		}
+		p.ws()
+		if p.i < len(p.text) && p.text[p.i] == ',' {
+			p.i++
+			continue
+		}
+		if p.i < len(p.text) && p.text[p.i] == ']' {
+			return p.finish(p.v.NewArray(items), children, has), nil
+		}
+		return jsvm.UndefValue(), p.error()
+	}
+}
+
+// scalar parses a string, number, true, false or null starting with c.
+func (p *parser) scalar(c byte) (jsvm.Value, error) {
+	rest := p.text[p.i:]
+	switch {
+	case c == '"':
+		s, err := p.str()
+		if err != nil {
+			return jsvm.UndefValue(), err
+		}
+		return p.v.StrVal(s), nil
+	case strings.HasPrefix(rest, "true"):
+		p.i += 4
+		return jsvm.BoolValue(true), nil
+	case strings.HasPrefix(rest, "false"):
+		p.i += 5
+		return jsvm.BoolValue(false), nil
+	case strings.HasPrefix(rest, "null"):
+		p.i += 4
+		return jsvm.NullValue(), nil
+	case c == '-' || (c >= '0' && c <= '9'):
+		return p.number()
+	}
+	return jsvm.UndefValue(), p.error()
+}
+
+// digits skips a run of decimal digits and returns how many there were.
+func (p *parser) digits() int {
+	start := p.i
+	for p.i < len(p.text) && p.text[p.i] >= '0' && p.text[p.i] <= '9' {
+		p.i++
+	}
+	return p.i - start
+}
+
+// number parses a number in RFC 8259 grammar: no leading zero, and digits
+// after a point and in an exponent.
+func (p *parser) number() (jsvm.Value, error) {
+	// The integer part.
+	start := p.i
+	if p.text[p.i] == '-' {
+		p.i++
+	}
+	intStart := p.i
+	if n := p.digits(); n == 0 || (p.text[intStart] == '0' && n > 1) {
+		return jsvm.UndefValue(), p.error()
+	}
+
+	// An optional fraction and exponent, each needing a digit.
+	if p.i < len(p.text) && p.text[p.i] == '.' {
+		p.i++
+		if p.digits() == 0 {
+			return jsvm.UndefValue(), p.error()
+		}
+	}
+	if p.i < len(p.text) && (p.text[p.i] == 'e' || p.text[p.i] == 'E') {
+		p.i++
+		if p.i < len(p.text) && (p.text[p.i] == '+' || p.text[p.i] == '-') {
+			p.i++
+		}
+		if p.digits() == 0 {
+			return jsvm.UndefValue(), p.error()
+		}
+	}
+
+	// Out of range values round to infinity or zero, as IEEE 754 parsing does.
+	n, err := strconv.ParseFloat(p.text[start:p.i], 64)
+	if err != nil {
+		if ne, ok := err.(*strconv.NumError); !ok || ne.Err != strconv.ErrRange {
+			n = math.NaN()
+		}
+	}
+	return jsvm.NumValue(n), nil
+}
+
+// str parses a string literal at i, decoding its escapes.
+func (p *parser) str() (string, error) {
+	// The common case has no escape and is a slice of the input.
+	p.i++
+	start := p.i
+	var out strings.Builder
+	for {
+		if p.i >= len(p.text) {
+			return "", p.error()
+		}
+		switch c := p.text[p.i]; {
+		case c == '"':
+			run := p.text[start:p.i]
+			p.i++
+			if out.Len() == 0 {
+				return run, nil
+			}
+			out.WriteString(run)
+			return out.String(), nil
+		case c == '\\':
+			out.WriteString(p.text[start:p.i])
+			if err := p.escape(&out); err != nil {
+				return "", err
+			}
+			start = p.i
+		case c < 0x20:
+			return "", p.error()
+		default:
+			p.i++
+		}
+	}
+}
+
+// escapes maps each single-character escape to the byte it stands for.
+var escapes = map[byte]byte{'"': '"', '\\': '\\', '/': '/', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t'}
+
+// escape decodes the escape at i, a backslash, into out. A \u escape of a
+// high surrogate gathers the \u escapes after it so a pair joins.
+func (p *parser) escape(out *strings.Builder) error {
+	// A one-character escape.
+	p.i++
+	if p.i >= len(p.text) {
+		return p.error()
+	}
+	e := p.text[p.i]
+	p.i++
+	if b, ok := escapes[e]; ok {
+		out.WriteByte(b)
+		return nil
+	}
+	if e != 'u' {
+		p.i--
+		return p.error()
+	}
+
+	// A \u escape, and the escapes after a high surrogate.
+	u, err := p.hex4()
+	if err != nil {
+		return err
+	}
+	units := []uint16{u}
+	for isHigh(units[len(units)-1]) && strings.HasPrefix(p.text[p.i:], `\u`) {
+		p.i += 2
+		next, err := p.hex4()
+		if err != nil {
+			return err
+		}
+		units = append(units, next)
+	}
+	out.WriteString(jsvm.StringFromUnits(units))
+	return nil
+}
+
+// isHigh reports whether u is a high surrogate.
+func isHigh(u uint16) bool { return u >= 0xD800 && u < 0xDC00 }
+
+// hex4 parses the four hexadecimal digits of a \u escape.
+func (p *parser) hex4() (uint16, error) {
+	// Exactly four hex digits must follow.
+	if p.i+4 > len(p.text) {
+		return 0, p.error()
+	}
+	n, err := strconv.ParseUint(p.text[p.i:p.i+4], 16, 16)
+	if err != nil {
+		return 0, p.error()
+	}
+	p.i += 4
+	return uint16(n), nil
+}

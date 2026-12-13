@@ -1,0 +1,473 @@
+package json
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/aperturerobotics/isojs/builtins/bigint"
+	jsvm "github.com/aperturerobotics/isojs/vm"
+)
+
+// This file ports psychoscript's JSON.stringify (convert.rs: stringify and
+// enter_stringify, translated first in convert/stringify.go). psychoscript
+// runs a plain walk when it can and restarts on its general walk when the
+// value needs program code: a replacer, a toJSON other than a built-in one,
+// a getter, a BigInt with a toJSON, a promise, or many shared references.
+// The two walks bound nesting differently, so both are kept: the plain walk
+// at valueDepth and the general walk at walkDepth.
+
+const (
+	// valueDepth bounds nesting on the plain walk, psychoscript's
+	// DEFAULT_VALUE_DEPTH.
+	valueDepth = 32
+	// walkDepth bounds nesting on the general walk, psychoscript's WALK_DEPTH.
+	walkDepth = 100
+	// maxRevisits is how many repeat visits of shared objects the plain walk
+	// allows before restarting on the general walk.
+	maxRevisits = 2048
+)
+
+// options are JSON.stringify's replacer and space arguments.
+type options struct {
+	// indent is the gap one nesting level adds, at most ten units.
+	indent string
+	// replacer is a replacer function, or undefined.
+	replacer jsvm.Value
+	// allow lists the keys a replacer array picks, or is nil.
+	allow []jsvm.Atom
+}
+
+// walker serializes one value.
+type walker struct {
+	// v reads the value being serialized.
+	v *jsvm.Vm
+	// opts are the call's options.
+	opts *options
+	// out collects the text.
+	out strings.Builder
+	// stack holds the arrays and objects being serialized, to find cycles.
+	stack []jsvm.Id
+	// general marks the general walk, which runs program code.
+	general bool
+	// restart is set on the plain walk when the general walk must run instead.
+	restart bool
+	// seen and revisits count the plain walk's repeat visits.
+	seen map[jsvm.Id]struct{}
+	// revisits counts the plain walk's repeat visits of shared objects.
+	revisits int
+}
+
+// stringify serializes val, returning undefined when it has no JSON form.
+func stringify(v *jsvm.Vm, val jsvm.Value, opts *options) (jsvm.Value, error) {
+	// The plain walk runs first unless a replacer needs the general one.
+	if opts.replacer.Kind == jsvm.KindUndef && opts.allow == nil {
+		w := &walker{v: v, opts: opts, seen: map[jsvm.Id]struct{}{}}
+		written, err := w.write(jsvm.NullValue(), emptyKey(v), val)
+		if err != nil {
+			return jsvm.UndefValue(), err
+		}
+		if !w.restart {
+			return w.result(written)
+		}
+	}
+
+	// The general walk starts from a holder object {"": val}.
+	holder := v.NewObject()
+	v.Define(holder, v.Atoms.Intern(""), val)
+	w := &walker{v: v, opts: opts, general: true}
+	written, err := w.write(jsvm.ObjValue(holder), emptyKey(v), val)
+	if err != nil {
+		return jsvm.UndefValue(), err
+	}
+	return w.result(written)
+}
+
+// emptyKey is the root's key, the empty string.
+func emptyKey(v *jsvm.Vm) jsvm.Value { return v.StrVal("") }
+
+// result returns the text written, or undefined when nothing was.
+func (w *walker) result(written bool) (jsvm.Value, error) {
+	if !written {
+		return jsvm.UndefValue(), nil
+	}
+	if w.out.Len() > jsvm.MaxStringLen {
+		return jsvm.UndefValue(), w.v.ThrowRangeError("Invalid string length")
+	}
+	return w.v.StrVal(w.out.String()), nil
+}
+
+// write serializes val, held under key by holder, and reports whether it
+// wrote anything: undefined, functions and symbols write nothing.
+func (w *walker) write(holder, key, val jsvm.Value) (bool, error) {
+	val, ok, err := w.prepare(holder, key, val)
+	if err != nil || w.restart || !ok {
+		return false, err
+	}
+	return true, w.emit(val)
+}
+
+// prepare applies toJSON and the replacer to val, held under key by holder,
+// and reports whether the result has a JSON form, so a member without one is
+// skipped before its key is written.
+func (w *walker) prepare(holder, key, val jsvm.Value) (jsvm.Value, bool, error) {
+	// Each walk has its own nesting bound.
+	limit := valueDepth
+	if w.general {
+		limit = walkDepth
+	}
+	if len(w.stack) > limit {
+		return val, false, w.v.ThrowRangeError(fmt.Sprintf("Value exceeds the maximum depth of %d.", limit))
+	}
+
+	// toJSON and the replacer may replace the value.
+	val, err := w.transform(holder, key, val)
+	if err != nil || w.restart {
+		return val, false, err
+	}
+
+	// Undefined, symbols and functions have no JSON form.
+	switch val.Kind {
+	case jsvm.KindUndef, jsvm.KindSym:
+		return val, false, nil
+	case jsvm.KindObj:
+		return val, !w.v.IsCallable(val), nil
+	}
+	return val, true, nil
+}
+
+// emit writes a value prepare accepted: objects serialize their members and
+// primitives write themselves.
+func (w *walker) emit(val jsvm.Value) error {
+	if val.Kind == jsvm.KindObj {
+		return w.writeObj(val.Obj)
+	}
+	return w.writePrimitive(val)
+}
+
+// transform applies toJSON and the replacer to val. On the plain walk it
+// sets restart instead when either would run program code.
+func (w *walker) transform(holder, key, val jsvm.Value) (jsvm.Value, error) {
+	// A value needing program code sends the plain walk to the general walk.
+	if !w.general && w.needsGeneral(val) {
+		w.restart = true
+		return val, nil
+	}
+
+	// toJSON replaces the value, and then the replacer does.
+	val, err := w.applyToJSON(key, val)
+	if err != nil || w.opts.replacer.Kind == jsvm.KindUndef {
+		return val, err
+	}
+	return w.v.Invoke(w.opts.replacer, holder, []jsvm.Value{key, val})
+}
+
+// needsGeneral reports whether the plain walk cannot serialize val: it would
+// run a getter or a program's toJSON, or it revisits shared objects too often.
+func (w *walker) needsGeneral(val jsvm.Value) bool {
+	// A BigInt has a JSON form only through a toJSON on its prototype.
+	if val.Kind == jsvm.KindBig {
+		return bigint.HasToJSON(w.v)
+	}
+	if val.Kind != jsvm.KindObj {
+		return false
+	}
+
+	// Promises, getters and a program's toJSON need the general walk.
+	id := val.Obj
+	obj := w.v.Heap.Get(id)
+	if obj.Kind == jsvm.ObjPromise || w.revisited(id) || hasOwnAccessor(obj) || w.hasGetter(id, w.v.Names.ToJSON) {
+		return true
+	}
+	if obj.Kind == jsvm.ObjError && (w.hasGetter(id, w.v.Names.Name) || w.hasGetter(id, w.v.Names.Message)) {
+		return true
+	}
+	if skipsToJSON(obj.Kind) {
+		return false
+	}
+	f, err := w.v.Get(id, w.v.Names.ToJSON)
+	return err == nil && w.v.IsCallable(f) && w.v.Heap.Get(f.Obj).Kind != jsvm.ObjNative
+}
+
+// revisited records a plain walk visit of id and reports whether shared
+// objects were visited again too many times. Functions are never counted.
+func (w *walker) revisited(id jsvm.Id) bool {
+	if _, ok := w.seen[id]; !ok {
+		w.seen[id] = struct{}{}
+		return false
+	}
+	if w.v.IsCallable(jsvm.ObjValue(id)) {
+		return false
+	}
+	w.revisits++
+	return w.revisits >= maxRevisits
+}
+
+// hasOwnAccessor reports whether obj has an accessor property.
+func hasOwnAccessor(obj *jsvm.Obj) bool {
+	for i := range obj.Props.List {
+		if obj.Props.List[i].IsAccessor() {
+			return true
+		}
+	}
+	return false
+}
+
+// hasGetter reports whether key resolves to an accessor on id's chain.
+func (w *walker) hasGetter(id jsvm.Id, key jsvm.Atom) bool {
+	for cur := id; cur != jsvm.NoID; cur = w.v.Heap.Get(cur).Proto {
+		if p, ok := w.v.Heap.Get(cur).Props.Get(key); ok {
+			return p.IsAccessor()
+		}
+	}
+	return false
+}
+
+// skipsToJSON reports whether objects of kind never have toJSON called:
+// functions, promises and module namespaces.
+func skipsToJSON(kind jsvm.ObjKind) bool {
+	switch kind {
+	case jsvm.ObjPromise, jsvm.ObjClosure, jsvm.ObjNative, jsvm.ObjBound, jsvm.ObjNamespace:
+		return true
+	}
+	return false
+}
+
+// applyToJSON calls val's toJSON with key when it has one. A BigInt's
+// toJSON comes from BigInt.prototype.
+func (w *walker) applyToJSON(key, val jsvm.Value) (jsvm.Value, error) {
+	// Find toJSON on the object, or on BigInt.prototype for a BigInt.
+	var f jsvm.Value
+	var err error
+	switch {
+	case val.Kind == jsvm.KindObj && !skipsToJSON(w.v.Heap.Get(val.Obj).Kind):
+		f, err = w.v.Get(val.Obj, w.v.Names.ToJSON)
+	case val.Kind == jsvm.KindBig && w.v.Realm.BigIntProto != jsvm.NoID:
+		f, err = w.v.Get(w.v.Realm.BigIntProto, w.v.Names.ToJSON)
+	default:
+		return val, nil
+	}
+
+	// Call it when it is a function.
+	if err != nil || !w.v.IsCallable(f) {
+		return val, err
+	}
+	return w.v.Invoke(f, val, []jsvm.Value{key})
+}
+
+// writePrimitive writes a primitive's JSON form.
+func (w *walker) writePrimitive(val jsvm.Value) error {
+	switch val.Kind {
+	case jsvm.KindNull:
+		w.out.WriteString("null")
+	case jsvm.KindBool:
+		w.out.WriteString(strconv.FormatBool(val.Bool))
+	case jsvm.KindNum:
+		writeNumber(&w.out, val.Num)
+	case jsvm.KindStr:
+		writeString(&w.out, w.v.Text(val.Str))
+	case jsvm.KindBig:
+		return bigint.JSONError(w.v, false)
+	}
+	return nil
+}
+
+// writeObj writes an array or object. A cycle throws.
+func (w *walker) writeObj(id jsvm.Id) error {
+	// A cycle has no JSON form.
+	if slices.Contains(w.stack, id) {
+		return w.v.ThrowTypeError("Converting circular structure to JSON")
+	}
+
+	// Serialize the members one level deeper.
+	w.stack = append(w.stack, id)
+	defer func() { w.stack = w.stack[:len(w.stack)-1] }()
+	gap := strings.Repeat(w.opts.indent, len(w.stack)-1)
+	inner := gap + w.opts.indent
+	if w.v.Heap.Get(id).Kind == jsvm.ObjArray {
+		return w.writeArray(id, gap, inner)
+	}
+	return w.writeFields(id, gap, inner)
+}
+
+// writeArray writes an array's elements, with null for an element that has
+// no JSON form.
+func (w *walker) writeArray(id jsvm.Id, gap, inner string) error {
+	// An empty array is [] at any indent.
+	n := len(w.v.Heap.Get(id).Items)
+	if n == 0 {
+		w.out.WriteString("[]")
+		return nil
+	}
+
+	// Each element goes on its own line when indenting.
+	w.out.WriteByte('[')
+	for i := 0; i < n; i++ {
+		if i > 0 {
+			w.out.WriteByte(',')
+		}
+		w.newline(inner)
+		written, err := w.write(jsvm.ObjValue(id), w.v.StrVal(strconv.Itoa(i)), arrayItem(w.v, id, i))
+		if err != nil || w.restart {
+			return err
+		}
+		if !written {
+			w.out.WriteString("null")
+		}
+	}
+	w.newline(gap)
+	w.out.WriteByte(']')
+	return nil
+}
+
+// arrayItem returns element i of array id, undefined for a hole or past the
+// end (a toJSON or replacer may shrink the array).
+func arrayItem(v *jsvm.Vm, id jsvm.Id, i int) jsvm.Value {
+	items := v.Heap.Get(id).Items
+	if i >= len(items) || items[i].Kind == jsvm.KindUninit {
+		return jsvm.UndefValue()
+	}
+	return items[i]
+}
+
+// newline starts an indented line when indenting.
+func (w *walker) newline(gap string) {
+	if w.opts.indent != "" {
+		w.out.WriteByte('\n')
+		w.out.WriteString(gap)
+	}
+}
+
+// writeFields writes an object's members, leaving out those with no JSON form.
+func (w *walker) writeFields(id jsvm.Id, gap, inner string) error {
+	// Read the members first, as psychoscript does.
+	entries, err := w.entries(id)
+	if err != nil {
+		return err
+	}
+
+	// A member whose value has no JSON form is left out, key and all.
+	w.out.WriteByte('{')
+	first := true
+	for _, e := range entries {
+		val, ok, err := w.prepare(jsvm.ObjValue(id), w.v.AtomVal(e.key), e.val)
+		if err != nil || w.restart {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		if !first {
+			w.out.WriteByte(',')
+		}
+		w.newline(inner)
+		writeString(&w.out, w.v.Atoms.Text(e.key))
+		w.out.WriteByte(':')
+		if w.opts.indent != "" {
+			w.out.WriteByte(' ')
+		}
+		if err := w.emit(val); err != nil || w.restart {
+			return err
+		}
+		first = false
+	}
+	if !first {
+		w.newline(gap)
+	}
+	w.out.WriteByte('}')
+	return nil
+}
+
+// entry is an object member to serialize.
+type entry struct {
+	// key is the member's name.
+	key jsvm.Atom
+	// val is the member's value.
+	val jsvm.Value
+}
+
+// entries lists the members of object id JSON.stringify writes. An error
+// writes its name and message first, then its other own enumerable
+// properties; an ordinary object its own enumerable properties; other kinds,
+// such as Map, Set, Date and RegExp, nothing. A replacer list picks the
+// listed keys present among those, in list order.
+func (w *walker) entries(id jsvm.Id) ([]entry, error) {
+	// Collect the members the object's kind gives.
+	var out []entry
+	obj := w.v.Heap.Get(id)
+	switch {
+	case obj.Kind == jsvm.ObjError:
+		name, msg, err := errorParts(w.v, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, entry{w.v.Names.Name, w.v.StrVal(name)}, entry{w.v.Names.Message, w.v.StrVal(msg)})
+		rest, err := w.ownEntries(id, true)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rest...)
+	case obj.Kind == jsvm.ObjOrdinary && obj.Data == nil:
+		rest, err := w.ownEntries(id, false)
+		if err != nil {
+			return nil, err
+		}
+		out = rest
+	}
+
+	// A replacer list keeps the listed keys in its order.
+	if w.opts.allow == nil {
+		return out, nil
+	}
+	byKey := make(map[jsvm.Atom]jsvm.Value, len(out))
+	for _, e := range out {
+		byKey[e.key] = e.val
+	}
+	picked := make([]entry, 0, len(w.opts.allow))
+	for _, a := range w.opts.allow {
+		if val, ok := byKey[a]; ok {
+			picked = append(picked, entry{a, val})
+		}
+	}
+	return picked, nil
+}
+
+// ownEntries reads object id's own enumerable string-keyed properties in
+// key order, running getters. An error's name and message are left out, as
+// entries writes them first.
+func (w *walker) ownEntries(id jsvm.Id, isError bool) ([]entry, error) {
+	keys := w.v.OwnKeys(id)
+	out := make([]entry, 0, len(keys))
+	for _, k := range keys {
+		if isError && (k == w.v.Names.Name || k == w.v.Names.Message) {
+			continue
+		}
+		val, err := w.v.Get(id, k)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, entry{k, val})
+	}
+	return out, nil
+}
+
+// errorParts returns an error's name, "Error" when undefined, and message,
+// empty when undefined.
+func errorParts(v *jsvm.Vm, id jsvm.Id) (string, string, error) {
+	name, err := part(v, id, v.Names.Name, "Error")
+	if err != nil {
+		return "", "", err
+	}
+	msg, err := part(v, id, v.Names.Message, "")
+	return name, msg, err
+}
+
+// part reads property key of id as a string, or def when undefined.
+func part(v *jsvm.Vm, id jsvm.Id, key jsvm.Atom, def string) (string, error) {
+	val, err := v.Get(id, key)
+	if err != nil || val.Kind == jsvm.KindUndef {
+		return def, err
+	}
+	return v.ToString(val)
+}

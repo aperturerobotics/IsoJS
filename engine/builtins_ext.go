@@ -124,6 +124,25 @@ func installDateInstances(v *vm.Vm, setGlobal func(string, vm.Value)) {
 		return vm.Ok(vmInst.StrVal(time.UnixMilli(int64(p.Value.Num)).UTC().Format(time.RFC3339)))
 	}))
 
+	// toJSON is null for an invalid date and toISOString otherwise.
+	v.Method(dateProto, "toJSON", 1, func(m *vm.Vm, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
+		// A time value that is not finite serializes as null.
+		tv, err := m.ToPrimitive(this, vm.HintNumber)
+		if err != nil {
+			return vm.UndefValue(), err
+		}
+		if tv.Kind == vm.KindNum && (math.IsNaN(tv.Num) || math.IsInf(tv.Num, 0)) {
+			return vm.NullValue(), nil
+		}
+		if this.Kind != vm.KindObj {
+			return vm.UndefValue(), m.ThrowTypeError("Date.prototype.toJSON called on a non-object")
+		}
+		f, err := m.Get(this.Obj, m.Atoms.Intern("toISOString"))
+		if err != nil {
+			return vm.UndefValue(), err
+		}
+		return m.Invoke(f, this, nil)
+	})
 	dateCtor := v.NewNativeFunc("Date", func(vmInst *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
 		// Called without `new`: return current timestamp string.
 		if this.Kind != vm.KindUninit {
