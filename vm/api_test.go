@@ -70,8 +70,10 @@ func TestAPINumToStringAndWhitespace(t *testing.T) {
 	if ToInteger(math.NaN()) != 0 || ToInteger(-0.5) != 0 || ToInteger(math.Inf(1)) != math.Inf(1) || ToInteger(-3.9) != -3 {
 		t.Fatal("ToInteger failed")
 	}
-	if got := QuoteString("a\\'\\n\\r\\t"); !strings.HasPrefix(got, "'") || !strings.HasSuffix(got, "'") {
-		t.Fatalf("QuoteString unexpected: %q", got)
+	// QuoteString is psychoscript's convert::quote: double quotes, JSON's
+	// escapes, a single quote left as it is.
+	if got, want := QuoteString("a\\'\n\t\x01"), `"a\\'\n\t\u0001"`; got != want {
+		t.Fatalf("QuoteString = %s, want %s", got, want)
 	}
 }
 
