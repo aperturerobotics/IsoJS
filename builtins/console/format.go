@@ -143,7 +143,8 @@ func (f *formatter) object(id vm.ID) {
 	}
 }
 
-// array writes an array as [a,b], a hole as nothing.
+// array writes an array as [a,b], a hole as nothing. A sparse array shows
+// its dense items, then ",…" for the rest.
 func (f *formatter) array(id vm.ID) {
 	items := f.m.Obj(id).Items
 	f.out.WriteByte('[')
@@ -156,6 +157,9 @@ func (f *formatter) array(id vm.ID) {
 		if item := f.m.Obj(id).Items[i]; item.Kind != vm.KindUninit {
 			f.value(item)
 		}
+	}
+	if f.m.IsSparse(id) {
+		f.out.WriteString(",…")
 	}
 	f.out.WriteByte(']')
 }

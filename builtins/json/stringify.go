@@ -310,7 +310,11 @@ func (w *walker) writeObj(id jsvm.Id) error {
 // writeArray writes an array's elements, with null for an element that has
 // no JSON form.
 func (w *walker) writeArray(id jsvm.Id, gap, inner string) error {
-	// An empty array is [] at any indent.
+	// A sparse array is made dense first, which fails past the largest
+	// array; an empty array is [] at any indent.
+	if err := w.v.Densify(id); err != nil {
+		return err
+	}
 	n := len(w.v.Heap.Get(id).Items)
 	if n == 0 {
 		w.out.WriteString("[]")

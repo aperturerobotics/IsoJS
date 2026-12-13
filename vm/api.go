@@ -79,7 +79,7 @@ func NewDefault() *Vm {
 // ---------- host object payloads ----------
 
 // ObjFlags holds host-level flags on an object.
-type ObjFlags uint8
+type ObjFlags uint16
 
 const (
 	// FlagOpaque marks host objects whose conversion to a primitive must not
@@ -100,6 +100,9 @@ const (
 	FlagNameDeleted
 	// FlagLengthDeleted marks a closure whose virtual length was deleted.
 	FlagLengthDeleted
+	// FlagSparse marks an array that keeps elements past its Items as own
+	// index properties and its length as a hidden property (see sparse.go).
+	FlagSparse
 )
 
 // Hint is the preferred type for ToPrimitive.

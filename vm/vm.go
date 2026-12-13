@@ -43,8 +43,9 @@ const (
 )
 
 // MaxArrayItems bounds the length any array may take: a dense index write, a length assignment, the Array
-// constructor, and JSON.parse all fail with RangeError "Invalid array length" past it.
-const MaxArrayItems = 1 << 24
+// constructor, and JSON.parse all fail with RangeError "Invalid array length" past it. It is psychoscript's
+// DEFAULT_MAX_ARRAY_LENGTH, which also bounds strings split into arrays, byte arrays and Buffers.
+const MaxArrayItems = 10_000_000
 
 // elementBytes approximates the heap cost of one array element for the heap meter.
 const elementBytes uint64 = 16
@@ -993,7 +994,8 @@ func (v *Vm) getProp(id Id, key Atom, receiver Value) Res {
 	for cur := id; cur != NoID && int(cur) < v.Heap.Len(); {
 		obj := v.Heap.Get(cur)
 		if obj.Kind == ObjArray {
-			if key == v.Names.Length {
+			// A sparse array's length and far elements are own properties.
+			if key == v.Names.Length && obj.Flags&FlagSparse == 0 {
 				return Ok(NumValue(float64(len(obj.Items))))
 			}
 			if idx, ok := arrayIndex(v.Atoms.Text(key)); ok && idx < len(obj.Items) {
@@ -1069,7 +1071,7 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 			}
 			return v.setArrayLength(id, val)
 		}
-		if idx, ok := arrayIndex(v.Atoms.Text(key)); ok && idx < MaxArrayItems {
+		if idx, ok := arrayIndex(v.Atoms.Text(key)); ok {
 			if flags&FlagFrozen != 0 {
 				return ErrRes(v.readOnlyError(key))
 			}
@@ -1083,6 +1085,16 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 			}
 			if flags&FlagNonExtensible != 0 {
 				return ErrRes(v.notExtensibleError(key))
+			}
+			if idx < len(obj.Items) {
+				obj.Items[idx] = val
+				return Ok(val)
+			}
+
+			// A far element, or any past Items once sparse, is a property.
+			if flags&FlagSparse != 0 || idx >= MaxArrayItems {
+				v.sparseSet(id, key, idx, val)
+				return Ok(val)
 			}
 			for len(obj.Items) < idx {
 				obj.Items = append(obj.Items, Value{Kind: KindUninit})
@@ -1178,6 +1190,10 @@ func (v *Vm) setArrayLength(id Id, val Value) Res {
 		return ErrRes(v.RangeError("Invalid array length"))
 	}
 	obj := v.Heap.Get(id)
+	if obj.Flags&FlagSparse != 0 {
+		v.unsparse(id, length)
+		return Ok(val)
+	}
 	if length <= len(obj.Items) {
 		obj.Items = obj.Items[:length]
 	} else {

@@ -333,7 +333,11 @@ func (f *crossFast) visit(val vm.Value, depth int) (core.HostValue, bool, error)
 	defer func() { f.ancestors = f.ancestors[:len(f.ancestors)-1] }()
 	switch o.Kind {
 	case vm.ObjArray:
-		return f.items(slices.Clone(o.Items), depth)
+		// A sparse array crosses dense, or fails past the largest array.
+		if err := v.Densify(id); err != nil {
+			return core.HostValue{}, false, err
+		}
+		return f.items(slices.Clone(v.Heap.Get(id).Items), depth)
 	case vm.ObjSet:
 		return f.items(crossSetItems(v, id), depth)
 	}

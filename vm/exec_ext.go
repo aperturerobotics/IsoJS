@@ -46,6 +46,9 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		// Step the source to its end, then append its values.
 		src := v.pop()
 		arr := v.top()
+		if errVal := v.densifyWalked(src); errVal != nil {
+			return Exit{}, *errVal, execThrow
+		}
 		it, next, errVal := v.openIter(src, iterSpread)
 		if errVal != nil {
 			return Exit{}, *errVal, execThrow
@@ -523,6 +526,9 @@ func (v *Vm) execFusedTriad(f *Frame, op Op) (Exit, Value, execStatus) {
 // and returns its values; psychoscript's builtins report a non-iterable with
 // the for-of message.
 func (v *Vm) CollectIterable(src Value) ([]Value, error) {
+	if errVal := v.densifyWalked(src); errVal != nil {
+		return nil, v.Throw(*errVal)
+	}
 	it, next, errVal := v.openIter(src, iterForOf)
 	if errVal != nil {
 		return nil, v.Throw(*errVal)

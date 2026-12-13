@@ -73,7 +73,7 @@ func (v *Vm) OwnSlot(id Id, key Atom) (OwnSlot, bool) {
 	// An array's length and elements live outside its property table.
 	if obj.Kind == ObjArray {
 		if key == v.Names.Length {
-			return OwnSlot{Value: NumValue(float64(len(obj.Items))), Writable: !frozen}, true
+			return OwnSlot{Value: NumValue(float64(v.arrayLen(obj))), Writable: !frozen}, true
 		}
 		if idx, ok := arrayIndex(v.Atoms.Text(key)); ok && idx < len(obj.Items) {
 			if obj.Items[idx].Kind == KindUninit {
@@ -159,8 +159,9 @@ type indexKey struct {
 	key Atom
 }
 
-// ownKeys lists object id's own keys in JavaScript order: array elements, an
-// array's length, then integer keys ascending, a function's length and name,
+// ownKeys lists object id's own keys in JavaScript order: array elements,
+// then integer keys ascending (a sparse array's far elements), an array's
+// length, a function's length and name,
 // other strings in insertion order, and symbols. With all false it lists only
 // enumerable string keys.
 func (v *Vm) ownKeys(id Id, all bool) []Atom {
@@ -172,9 +173,6 @@ func (v *Vm) ownKeys(id Id, all bool) []Atom {
 			if el.Kind != KindUninit {
 				out = append(out, v.Atoms.Intern(strconv.Itoa(i)))
 			}
-		}
-		if all {
-			out = append(out, v.Names.Length)
 		}
 	}
 	if b := typedView(obj); b != nil {
@@ -189,6 +187,9 @@ func (v *Vm) ownKeys(id Id, all bool) []Atom {
 	for i := range obj.Props.List {
 		p := &obj.Props.List[i]
 		if !all && p.Flags&PropEnumerable == 0 {
+			continue
+		}
+		if obj.Kind == ObjArray && p.Key == v.Names.Length {
 			continue
 		}
 		if IsSymbolAtom(p.Key) {
@@ -208,6 +209,9 @@ func (v *Vm) ownKeys(id Id, all bool) []Atom {
 	slices.SortFunc(ints, func(a, b indexKey) int { return cmp.Compare(a.idx, b.idx) })
 	for _, k := range ints {
 		out = append(out, k.key)
+	}
+	if obj.Kind == ObjArray && all {
+		out = append(out, v.Names.Length)
 	}
 	if obj.Kind == ObjClosure || obj.Kind == ObjNative {
 		out, strs = v.leadFunctionKeys(obj, out, strs, all)

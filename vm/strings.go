@@ -144,6 +144,13 @@ func (st *Strings) Intern(s string) Atom {
 	return a
 }
 
+// Lookup returns the Atom for s when s is already interned, allocating
+// nothing.
+func (st *Strings) Lookup(s string) (Atom, bool) {
+	a, ok := st.Interned[pairMarks(s)]
+	return a, ok
+}
+
 // Alloc allocates a new string buffer for s and returns its StrID.
 func (st *Strings) Alloc(s string) StrID {
 	s = pairMarks(s)

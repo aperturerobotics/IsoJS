@@ -382,13 +382,18 @@ func (v *Vm) StepExoticIter(id Id) (Value, bool) {
 		}
 		el = NumValue(float64(data[idx]))
 	} else if t := v.Heap.Get(ed.Target); t.Kind == ObjArray {
-		if idx >= len(t.Items) {
+		switch {
+		case idx < len(t.Items):
+			el = t.Items[idx]
+			if el.Kind == KindUninit {
+				el = UndefValue()
+			}
+		case t.Flags&FlagSparse != 0 && idx < v.arrayLen(t):
+			// A sparse array's far element, or undefined below its length.
+			el = v.farElement(ed.Target, idx)
+		default:
 			ed.Pos = exoticExhausted
 			return UndefValue(), false
-		}
-		el = t.Items[idx]
-		if el.Kind == KindUninit {
-			el = UndefValue()
 		}
 	} else {
 		return UndefValue(), false

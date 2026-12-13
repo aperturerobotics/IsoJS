@@ -1850,7 +1850,7 @@ func (v *Vm) execGetProp(f *Frame, objVal Value, key Atom, icIdx int) (Exit, Val
 	// Fast array and typed-array length and monomorphic inline cache check.
 	obj := v.Heap.Get(objVal.Obj)
 	if obj.Kind == ObjArray && key == v.Names.Length {
-		v.push(NumValue(float64(len(obj.Items))))
+		v.push(NumValue(float64(v.arrayLen(obj))))
 		return Exit{}, UndefValue(), execContinue
 	}
 	if b := typedView(obj); b != nil && key == v.Names.Length {
@@ -1995,7 +1995,7 @@ func (v *Vm) execGetElem(objVal, key Value) (Exit, Value, execStatus) {
 	// Fast indexed access for arrays and typed arrays, falling back to string property lookup.
 	obj := v.Heap.Get(objVal.Obj)
 	if obj.Kind == ObjArray && key.Kind == KindNum {
-		if idx, ok := FastIndex(key.Num); ok {
+		if idx, ok := FastIndex(key.Num); ok && (idx < len(obj.Items) || obj.Flags&FlagSparse == 0) {
 			if idx < len(obj.Items) {
 				v.push(obj.Items[idx])
 			} else {
@@ -2062,7 +2062,7 @@ func (v *Vm) execSetElem(objVal, key, val Value) (Value, execStatus) {
 	}
 	// The element fast path serves unrestricted arrays; setProp applies the
 	// frozen and non-extensible rules to the rest.
-	if obj.Kind == ObjArray && key.Kind == KindNum && obj.Flags&(FlagFrozen|FlagNonExtensible) == 0 {
+	if obj.Kind == ObjArray && key.Kind == KindNum && obj.Flags&(FlagFrozen|FlagNonExtensible|FlagSparse) == 0 {
 		if idx, ok := FastIndex(key.Num); ok && idx < MaxArrayItems {
 			if idx < len(obj.Items) {
 				obj.Items[idx] = val

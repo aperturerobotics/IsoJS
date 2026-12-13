@@ -101,7 +101,7 @@ func checkMutable(v *vm.VM, id vm.Id, growth int, writesLength bool) error {
 	}
 
 	// Otherwise report the first write the method would make.
-	n := len(obj.Items)
+	n := v.ArrayLen(id)
 	if growth > 0 && flags&vm.FlagNonExtensible != 0 {
 		return v.ThrowTypeError(fmt.Sprintf("Cannot add property %d, object is not extensible.", n))
 	}
@@ -116,6 +116,71 @@ func checkMutable(v *vm.VM, id vm.Id, growth int, writesLength bool) error {
 		return v.ThrowTypeError("Cannot assign to read only property '" + k + "'.")
 	}
 	return nil
+}
+
+// denseId is arrId for a method that walks every item, as psychoscript's
+// dense_id: a sparse receiver is made dense first, or the method throws
+// when its length is past vm.MaxArrayItems.
+func denseId(v *vm.VM, this vm.Value, method string) (vm.Id, error) {
+	id, err := arrId(v, this, method)
+	if err != nil {
+		return vm.InvalidId, err
+	}
+	if err := v.Densify(id); err != nil {
+		return vm.InvalidId, err
+	}
+	return id, nil
+}
+
+// item reads element i as the array holds it: a hole or a missing far
+// element reads as undefined, without looking at the prototypes.
+func item(v *vm.VM, id vm.Id, i int) vm.Value {
+	if items := denseItems(v, id); i < len(items) {
+		return undefHole(items[i])
+	}
+	el, _ := v.OwnFarElement(id, i)
+	return undefHole(el)
+}
+
+// present reads element i when the array holds it as its own, as the
+// callback methods test i in array; holes are absent.
+func present(v *vm.VM, id vm.Id, i int) (vm.Value, bool) {
+	if items := denseItems(v, id); i < len(items) {
+		return items[i], !items[i].IsUninit()
+	}
+	return v.OwnFarElement(id, i)
+}
+
+// visitOrder lists the indexes below n a hole-skipping method visits on a
+// sparse array: its dense items, then its far elements, so a huge length
+// is not walked index by index. It is nil for a dense array, which visits
+// every index below n.
+func visitOrder(v *vm.VM, id vm.Id, n int) []int {
+	if !v.IsSparse(id) {
+		return nil
+	}
+	order := make([]int, 0, min(len(denseItems(v, id)), n))
+	for i := range min(len(denseItems(v, id)), n) {
+		order = append(order, i)
+	}
+	for _, e := range v.SparseTail(id) {
+		if e.Index < n {
+			order = append(order, e.Index)
+		}
+	}
+	return order
+}
+
+// visitAt is the kth index of a walk over n indexes in order, or false
+// past its end.
+func visitAt(order []int, n, k int) (int, bool) {
+	if order == nil {
+		return k, k < n
+	}
+	if k < len(order) {
+		return order[k], true
+	}
+	return 0, false
 }
 
 func denseItems(v *vm.VM, id vm.Id) []vm.Value {
@@ -248,12 +313,20 @@ func collectArrayLike(v *vm.VM, src vm.Value) ([]vm.Value, error) {
 		return nil, err
 	}
 	if v.IsCallable(iter) {
+		// psychoscript pushes each value onto the result, which fails
+		// once it passes the largest array.
+		if v.IsArray(src) && v.ArrayLen(src.Obj) > vm.MaxArrayItems {
+			return nil, v.ThrowRangeError("Invalid array length.")
+		}
 		return v.CollectIterable(src)
 	}
 
 	// An array with no iterator method, in a realm without the builtins,
 	// reads its elements.
 	if v.IsArray(src) {
+		if err := v.Densify(src.Obj); err != nil {
+			return nil, err
+		}
 		items := denseItems(v, src.Obj)
 		out := make([]vm.Value, len(items))
 		for i, item := range items {
@@ -307,6 +380,9 @@ func Join(v *vm.VM, id vm.Id, sep string, seen *[]vm.Id) (string, error) {
 	}
 	*seen = append(*seen, id)
 	defer func() { *seen = (*seen)[:len(*seen)-1] }()
+	if err := v.Densify(id); err != nil {
+		return "", err
+	}
 
 	n := len(denseItems(v, id))
 	var b strings.Builder
@@ -390,7 +466,7 @@ func aToString(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error)
 
 func aToLocaleString(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Invoke each non-nullish element's toLocaleString with locales and options, joined by ",".
-	id, err := arrId(v, this, "toLocaleString")
+	id, err := denseId(v, this, "toLocaleString")
 	if err != nil {
 		return vm.UndefVal(), err
 	}
@@ -419,25 +495,42 @@ func aToLocaleString(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Valu
 }
 
 func aIncludes(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
-	// Search from optional relative fromIndex using SameValueZero.
+	// Search from optional relative fromIndex using SameValueZero; holes
+	// read as undefined.
 	id, err := arrId(v, this, "includes")
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	items := denseItems(v, id)
+	n := v.ArrayLen(id)
 	target := vm.Arg(args, 0)
-	from, err := clampRelIndex(v, vm.Arg(args, 1), len(items), 0)
+	from, err := clampRelIndex(v, vm.Arg(args, 1), n, 0)
 	if err != nil {
 		return vm.UndefVal(), err
 	}
 
-	// Scan elements from the clamped starting index.
+	// Scan the items, then a sparse array's far elements and its holes.
+	items := denseItems(v, id)
+	held := 0
 	for i := from; i < len(items); i++ {
+		if !items[i].IsUninit() {
+			held++
+		}
 		if v.SameValueZero(undefHole(items[i]), target) {
 			return vm.BoolVal(true), nil
 		}
 	}
-	return vm.BoolVal(false), nil
+	if !v.IsSparse(id) {
+		return vm.BoolVal(false), nil
+	}
+	for _, e := range v.SparseTail(id) {
+		if e.Index >= from && e.Index < n {
+			held++
+			if v.SameValueZero(e.Value, target) {
+				return vm.BoolVal(true), nil
+			}
+		}
+	}
+	return vm.BoolVal(target.IsUndef() && held < n-from), nil
 }
 
 func aIndexOf(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
@@ -446,15 +539,25 @@ func aIndexOf(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	items := denseItems(v, id)
+	n := v.ArrayLen(id)
 	target := vm.Arg(args, 0)
-	from, err := clampRelIndex(v, vm.Arg(args, 1), len(items), 0)
+	from, err := clampRelIndex(v, vm.Arg(args, 1), n, 0)
 	if err != nil {
 		return vm.UndefVal(), err
 	}
+	items := denseItems(v, id)
 	for i := from; i < len(items); i++ {
 		if !items[i].IsUninit() && v.StrictEq(items[i], target) {
 			return vm.NumVal(float64(i)), nil
+		}
+	}
+
+	// A sparse array's far elements come after its items.
+	if v.IsSparse(id) {
+		for _, e := range v.SparseTail(id) {
+			if e.Index >= from && e.Index < n && v.StrictEq(e.Value, target) {
+				return vm.NumVal(float64(e.Index)), nil
+			}
 		}
 	}
 	return vm.NumVal(-1), nil
@@ -466,12 +569,12 @@ func aLastIndexOf(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, 
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	items := denseItems(v, id)
-	if len(items) == 0 {
+	n := v.ArrayLen(id)
+	if n == 0 {
 		return vm.NumVal(-1), nil
 	}
 	target := vm.Arg(args, 0)
-	from := len(items) - 1
+	from := n - 1
 	if len(args) >= 2 {
 		num, err := v.ToNumber(args[1])
 		if err != nil {
@@ -482,13 +585,23 @@ func aLastIndexOf(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, 
 			return vm.NumVal(-1), nil
 		}
 		if idx < 0 {
-			from = len(items) + int(idx)
-		} else if idx < float64(len(items)) {
+			from = n + int(idx)
+		} else if idx < float64(n) {
 			from = int(idx)
 		}
 	}
 
-	for i := from; i >= 0; i-- {
+	// A sparse array's far elements come after its items.
+	if v.IsSparse(id) {
+		tail := v.SparseTail(id)
+		for k := len(tail) - 1; k >= 0; k-- {
+			if e := tail[k]; e.Index <= from && v.StrictEq(e.Value, target) {
+				return vm.NumVal(float64(e.Index)), nil
+			}
+		}
+	}
+	items := denseItems(v, id)
+	for i := min(from, len(items)-1); i >= 0; i-- {
 		if !items[i].IsUninit() && v.StrictEq(items[i], target) {
 			return vm.NumVal(float64(i)), nil
 		}
@@ -502,7 +615,6 @@ func aAt(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	items := denseItems(v, id)
 	num, err := v.ToNumber(vm.Arg(args, 0))
 	if err != nil {
 		return vm.UndefVal(), err
@@ -512,19 +624,20 @@ func aAt(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 		return vm.UndefVal(), nil
 	}
 
+	n := v.ArrayLen(id)
 	idx := int(f)
 	if idx < 0 {
-		idx += len(items)
+		idx += n
 	}
-	if idx < 0 || idx >= len(items) {
+	if idx < 0 || idx >= n {
 		return vm.UndefVal(), nil
 	}
-	return undefHole(items[idx]), nil
+	return item(v, id, idx), nil
 }
 
 func aWith(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Return a shallow dense copy with element at relative index replaced.
-	id, err := arrId(v, this, "with")
+	id, err := denseId(v, this, "with")
 	if err != nil {
 		return vm.UndefVal(), err
 	}
@@ -560,26 +673,45 @@ func aSlice(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	items := denseItems(v, id)
-	start, err := clampRelIndex(v, vm.Arg(args, 0), len(items), 0)
+	n := v.ArrayLen(id)
+	start, err := clampRelIndex(v, vm.Arg(args, 0), n, 0)
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	end, err := clampRelIndex(v, vm.Arg(args, 1), len(items), len(items))
+	end, err := clampRelIndex(v, vm.Arg(args, 1), n, n)
 	if err != nil {
 		return vm.UndefVal(), err
 	}
 	if end <= start {
 		return v.NewArray([]vm.Value{}), nil
 	}
+	if end-start > vm.MaxArrayItems {
+		return vm.UndefVal(), v.ThrowRangeError("Invalid array length.")
+	}
+
+	// Copy the items in range, then a sparse array's far elements, with
+	// holes between them.
 	out := make([]vm.Value, end-start)
-	copy(out, items[start:end])
+	items := denseItems(v, id)
+	for i := range out {
+		out[i] = vm.UninitVal()
+	}
+	if start < len(items) {
+		copy(out, items[start:min(end, len(items))])
+	}
+	if v.IsSparse(id) {
+		for _, e := range v.SparseTail(id) {
+			if e.Index >= start && e.Index < end {
+				out[e.Index-start] = e.Value
+			}
+		}
+	}
 	return v.NewArray(out), nil
 }
 
 func aConcat(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Concatenate this array with each argument, flattening Array arguments one level.
-	id, err := arrId(v, this, "concat")
+	id, err := denseId(v, this, "concat")
 	if err != nil {
 		return vm.UndefVal(), err
 	}
@@ -587,20 +719,24 @@ func aConcat(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error
 	out := make([]vm.Value, len(items))
 	copy(out, items)
 	for _, arg := range args {
-		if arg.Kind == vm.KindObj {
-			if v.IsArray(arg) {
-				out = append(out, denseItems(v, arg.Obj)...)
-				continue
+		if arg.Kind == vm.KindObj && v.IsArray(arg) {
+			if err := v.Densify(arg.Obj); err != nil {
+				return vm.UndefVal(), err
 			}
+			out = append(out, denseItems(v, arg.Obj)...)
+		} else {
+			out = append(out, arg)
 		}
-		out = append(out, arg)
+		if len(out) > vm.MaxArrayItems {
+			return vm.UndefVal(), v.ThrowRangeError("Invalid array length.")
+		}
 	}
 	return v.NewArray(out), nil
 }
 
 func aFlat(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Flatten nested arrays up to depth (default 1), skipping holes.
-	id, err := arrId(v, this, "flat")
+	id, err := denseId(v, this, "flat")
 	if err != nil {
 		return vm.UndefVal(), err
 	}
@@ -642,14 +778,19 @@ func aFlatMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 		return vm.UndefVal(), err
 	}
 	thisArg := vm.Arg(args, 1)
-	n := len(denseItems(v, id))
+	n := v.ArrayLen(id)
+	order := visitOrder(v, id, n)
 	var out []vm.Value
-	for i := 0; i < n; i++ {
-		cur := denseItems(v, id)
-		if i >= len(cur) || cur[i].IsUninit() {
+	for k := 0; ; k++ {
+		i, ok := visitAt(order, n, k)
+		if !ok {
+			break
+		}
+		el, ok := present(v, id, i)
+		if !ok {
 			continue
 		}
-		res, err := v.Invoke(cb, thisArg, []vm.Value{cur[i], vm.NumVal(float64(i)), this})
+		res, err := v.Invoke(cb, thisArg, []vm.Value{el, vm.NumVal(float64(i)), this})
 		if err != nil {
 			return vm.UndefVal(), err
 		}
@@ -664,7 +805,7 @@ func aFlatMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 
 func aReverse(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Reverse elements in place and return this.
-	id, err := arrId(v, this, "reverse")
+	id, err := denseId(v, this, "reverse")
 	if err != nil {
 		return vm.UndefVal(), err
 	}
@@ -680,7 +821,7 @@ func aReverse(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) 
 
 func aToReversed(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Return a reversed dense copy with holes converted to undefined.
-	id, err := arrId(v, this, "toReversed")
+	id, err := denseId(v, this, "toReversed")
 	if err != nil {
 		return vm.UndefVal(), err
 	}
@@ -851,7 +992,7 @@ func unsortable(v *vm.VM, el vm.Value) bool {
 
 func aSort(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Stably sort the array in place and return this.
-	id, err := arrId(v, this, "sort")
+	id, err := denseId(v, this, "sort")
 	if err != nil {
 		return vm.UndefVal(), err
 	}
@@ -869,7 +1010,7 @@ func aSort(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 
 func aToSorted(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Return a stably sorted dense copy with holes converted to undefined.
-	id, err := arrId(v, this, "toSorted")
+	id, err := denseId(v, this, "toSorted")
 	if err != nil {
 		return vm.UndefVal(), err
 	}
@@ -920,7 +1061,7 @@ func spliceBounds(v *vm.VM, args []vm.Value, length int) (int, int, []vm.Value, 
 
 func aSplice(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Mutate array in place by removing delCount elements and inserting new ones.
-	id, err := arrId(v, this, "splice")
+	id, err := denseId(v, this, "splice")
 	if err != nil {
 		return vm.UndefVal(), err
 	}
@@ -948,7 +1089,7 @@ func aSplice(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error
 
 func aToSpliced(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Return a dense copy with elements removed/inserted without mutating this.
-	id, err := arrId(v, this, "toSpliced")
+	id, err := denseId(v, this, "toSpliced")
 	if err != nil {
 		return vm.UndefVal(), err
 	}
@@ -993,6 +1134,19 @@ func aPush(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 	if err := checkCircular(v, id, args, "Array.push result"); err != nil {
 		return vm.UndefVal(), err
 	}
+
+	// A sparse array takes the values as far elements; a dense one stays
+	// within the largest array.
+	if v.IsSparse(id) {
+		n, err := v.SparsePush(id, args)
+		if err != nil {
+			return vm.UndefVal(), err
+		}
+		return vm.NumVal(float64(n)), nil
+	}
+	if len(denseItems(v, id))+len(args) > vm.MaxArrayItems {
+		return vm.UndefVal(), v.ThrowRangeError("Invalid array length.")
+	}
 	items := append(denseItems(v, id), args...)
 	v.Obj(id).Items = items
 	return vm.NumVal(float64(len(v.Obj(id).Items))), nil
@@ -1003,6 +1157,12 @@ func aPop(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
 	id, err := arrId(v, this, "pop")
 	if err != nil {
 		return vm.UndefVal(), err
+	}
+	if v.IsSparse(id) {
+		if err := checkMutable(v, id, -1, true); err != nil {
+			return vm.UndefVal(), err
+		}
+		return v.SparsePop(id), nil
 	}
 	items := denseItems(v, id)
 	if len(items) == 0 {
@@ -1021,7 +1181,7 @@ func aPop(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
 
 func aShift(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Remove and return the first element, shifting remaining elements left.
-	id, err := arrId(v, this, "shift")
+	id, err := denseId(v, this, "shift")
 	if err != nil {
 		return vm.UndefVal(), err
 	}
@@ -1042,12 +1202,15 @@ func aShift(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
 
 func aUnshift(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Prepend args to the front of the array and return the new length.
-	id, err := arrId(v, this, "unshift")
+	id, err := denseId(v, this, "unshift")
 	if err != nil {
 		return vm.UndefVal(), err
 	}
 	if err := checkMutable(v, id, len(args), true); err != nil {
 		return vm.UndefVal(), err
+	}
+	if len(denseItems(v, id))+len(args) > vm.MaxArrayItems {
+		return vm.UndefVal(), v.ThrowRangeError("Invalid array length")
 	}
 	if err := checkCircular(v, id, args, "Array.unshift result"); err != nil {
 		return vm.UndefVal(), err
@@ -1062,7 +1225,7 @@ func aUnshift(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 
 func aFill(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Fill elements in [start, end) with val in place and return this.
-	id, err := arrId(v, this, "fill")
+	id, err := denseId(v, this, "fill")
 	if err != nil {
 		return vm.UndefVal(), err
 	}
@@ -1090,7 +1253,7 @@ func aFill(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 
 func aCopyWithin(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Shallow-copy [start, end) to target within the same array.
-	id, err := arrId(v, this, "copyWithin")
+	id, err := denseId(v, this, "copyWithin")
 	if err != nil {
 		return vm.UndefVal(), err
 	}

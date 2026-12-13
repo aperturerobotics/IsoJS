@@ -107,8 +107,12 @@ func liveFunctionApply(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id
 // holes as undefined, or else length, as an integer clamped to the array
 // limit, and then each index through any getters.
 func applyList(v *jsvm.Vm, id jsvm.Id) ([]jsvm.Value, error) {
-	// An array is read directly.
+	// An array is read directly, a sparse one made dense first.
 	if o := v.Heap.Get(id); o.Kind == jsvm.ObjArray {
+		if err := v.Densify(id); err != nil {
+			return nil, err
+		}
+		o = v.Heap.Get(id)
 		out := make([]jsvm.Value, len(o.Items))
 		for i, it := range o.Items {
 			out[i] = it

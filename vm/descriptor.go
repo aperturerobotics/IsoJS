@@ -164,8 +164,8 @@ func (v *Vm) DefineOwnProperty(id Id, key Atom, d Descriptor) error {
 		if key == v.Names.Length {
 			return v.defineArrayLength(id, key, &d)
 		}
-		if idx, ok := arrayIndex(v.Atoms.Text(key)); ok && idx < MaxArrayItems {
-			return v.defineElement(id, idx, cur, exists, &d)
+		if idx, ok := arrayIndex(v.Atoms.Text(key)); ok {
+			return v.defineElement(id, idx, key, cur, exists, &d)
 		}
 	}
 
@@ -288,7 +288,7 @@ func applyDescriptor(cur OwnSlot, exists bool, d *Descriptor) OwnSlot {
 
 // defineElement defines array element idx. Elements have no slots of their
 // own, so only data with the array's shared attributes fits.
-func (v *Vm) defineElement(id Id, idx int, cur OwnSlot, exists bool, d *Descriptor) error {
+func (v *Vm) defineElement(id Id, idx int, key Atom, cur OwnSlot, exists bool, d *Descriptor) error {
 	// Elements hold plain values.
 	if d.IsAccessor() {
 		return v.ThrowTypeError("Accessor properties are not supported on array elements; store the value or use a plain object.")
@@ -312,8 +312,13 @@ func (v *Vm) defineElement(id Id, idx int, cur OwnSlot, exists bool, d *Descript
 		return v.ThrowTypeError("Array elements share their attributes; only writable, enumerable and configurable equal to the array's are supported.")
 	}
 
-	// Store the value, padding with holes up to idx.
+	// Store the value: a far element as a sparse property, otherwise in
+	// Items, padding with holes up to idx.
 	if exists && !d.HasValue {
+		return nil
+	}
+	if idx >= len(obj.Items) && (obj.Flags&FlagSparse != 0 || idx >= MaxArrayItems) {
+		v.sparseSet(id, key, idx, d.Value)
 		return nil
 	}
 	for len(obj.Items) < idx {
@@ -349,7 +354,7 @@ func (v *Vm) defineArrayLength(id Id, key Atom, d *Descriptor) error {
 	if errVal != nil {
 		return v.Throw(*errVal)
 	}
-	if n == float64(len(obj.Items)) {
+	if n == float64(v.arrayLen(obj)) {
 		return nil
 	}
 	if obj.Flags&FlagFrozen != 0 {

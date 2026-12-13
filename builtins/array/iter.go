@@ -18,21 +18,32 @@ func prepareCallback(v *vm.VM, this vm.Value, args []vm.Value, method string) (v
 }
 
 func aMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
-	// Map each non-hole element into a new array preserving length and holes.
+	// Map each element the array holds into a new array of the same length, keeping holes.
 	id, cb, thisArg, err := prepareCallback(v, this, args, "map")
 	if err != nil {
 		return vm.UndefVal(), err
 	}
+	if v.ArrayLen(id) > vm.MaxArrayItems {
+		return vm.UndefVal(), v.ThrowRangeError("Invalid array length.")
+	}
+	out := make([]vm.Value, v.ArrayLen(id))
+	for i := range out {
+		out[i] = vm.UninitVal()
+	}
 
-	n := len(denseItems(v, id))
-	out := make([]vm.Value, n)
-	for i := 0; i < n; i++ {
-		cur := denseItems(v, id)
-		if i >= len(cur) || cur[i].IsUninit() {
-			out[i] = vm.UninitVal()
+	// Visit each element the array holds, reading it live.
+	n := v.ArrayLen(id)
+	order := visitOrder(v, id, n)
+	for k := 0; ; k++ {
+		i, ok := visitAt(order, n, k)
+		if !ok {
+			break
+		}
+		el, ok := present(v, id, i)
+		if !ok {
 			continue
 		}
-		res, err := v.Invoke(cb, thisArg, []vm.Value{cur[i], vm.NumVal(float64(i)), this})
+		res, err := v.Invoke(cb, thisArg, []vm.Value{el, vm.NumVal(float64(i)), this})
 		if err != nil {
 			return vm.UndefVal(), err
 		}
@@ -42,20 +53,25 @@ func aMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 }
 
 func aFilter(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
-	// Collect non-hole elements for which the callback returns a truthy value.
+	// Collect the elements for which the callback returns a truthy value.
 	id, cb, thisArg, err := prepareCallback(v, this, args, "filter")
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-
-	n := len(denseItems(v, id))
 	var out []vm.Value
-	for i := 0; i < n; i++ {
-		cur := denseItems(v, id)
-		if i >= len(cur) || cur[i].IsUninit() {
+
+	// Visit each element the array holds, reading it live.
+	n := v.ArrayLen(id)
+	order := visitOrder(v, id, n)
+	for k := 0; ; k++ {
+		i, ok := visitAt(order, n, k)
+		if !ok {
+			break
+		}
+		el, ok := present(v, id, i)
+		if !ok {
 			continue
 		}
-		el := cur[i]
 		res, err := v.Invoke(cb, thisArg, []vm.Value{el, vm.NumVal(float64(i)), this})
 		if err != nil {
 			return vm.UndefVal(), err
@@ -68,19 +84,25 @@ func aFilter(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error
 }
 
 func aForEach(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
-	// Invoke callback for each non-hole element and return undefined.
+	// Invoke callback for each element the array holds and return undefined.
 	id, cb, thisArg, err := prepareCallback(v, this, args, "forEach")
 	if err != nil {
 		return vm.UndefVal(), err
 	}
 
-	n := len(denseItems(v, id))
-	for i := 0; i < n; i++ {
-		cur := denseItems(v, id)
-		if i >= len(cur) || cur[i].IsUninit() {
+	// Visit each element the array holds, reading it live.
+	n := v.ArrayLen(id)
+	order := visitOrder(v, id, n)
+	for k := 0; ; k++ {
+		i, ok := visitAt(order, n, k)
+		if !ok {
+			break
+		}
+		el, ok := present(v, id, i)
+		if !ok {
 			continue
 		}
-		if _, err := v.Invoke(cb, thisArg, []vm.Value{cur[i], vm.NumVal(float64(i)), this}); err != nil {
+		if _, err := v.Invoke(cb, thisArg, []vm.Value{el, vm.NumVal(float64(i)), this}); err != nil {
 			return vm.UndefVal(), err
 		}
 	}
@@ -88,19 +110,25 @@ func aForEach(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 }
 
 func aSome(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
-	// Return true as soon as callback returns truthy for any non-hole element.
+	// Return true as soon as callback returns truthy for any element.
 	id, cb, thisArg, err := prepareCallback(v, this, args, "some")
 	if err != nil {
 		return vm.UndefVal(), err
 	}
 
-	n := len(denseItems(v, id))
-	for i := 0; i < n; i++ {
-		cur := denseItems(v, id)
-		if i >= len(cur) || cur[i].IsUninit() {
+	// Visit each element the array holds, reading it live.
+	n := v.ArrayLen(id)
+	order := visitOrder(v, id, n)
+	for k := 0; ; k++ {
+		i, ok := visitAt(order, n, k)
+		if !ok {
+			break
+		}
+		el, ok := present(v, id, i)
+		if !ok {
 			continue
 		}
-		res, err := v.Invoke(cb, thisArg, []vm.Value{cur[i], vm.NumVal(float64(i)), this})
+		res, err := v.Invoke(cb, thisArg, []vm.Value{el, vm.NumVal(float64(i)), this})
 		if err != nil {
 			return vm.UndefVal(), err
 		}
@@ -112,19 +140,25 @@ func aSome(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 }
 
 func aEvery(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
-	// Return false as soon as callback returns falsy for any non-hole element.
+	// Return false as soon as callback returns falsy for any element.
 	id, cb, thisArg, err := prepareCallback(v, this, args, "every")
 	if err != nil {
 		return vm.UndefVal(), err
 	}
 
-	n := len(denseItems(v, id))
-	for i := 0; i < n; i++ {
-		cur := denseItems(v, id)
-		if i >= len(cur) || cur[i].IsUninit() {
+	// Visit each element the array holds, reading it live.
+	n := v.ArrayLen(id)
+	order := visitOrder(v, id, n)
+	for k := 0; ; k++ {
+		i, ok := visitAt(order, n, k)
+		if !ok {
+			break
+		}
+		el, ok := present(v, id, i)
+		if !ok {
 			continue
 		}
-		res, err := v.Invoke(cb, thisArg, []vm.Value{cur[i], vm.NumVal(float64(i)), this})
+		res, err := v.Invoke(cb, thisArg, []vm.Value{el, vm.NumVal(float64(i)), this})
 		if err != nil {
 			return vm.UndefVal(), err
 		}
@@ -142,16 +176,13 @@ func findScan(v *vm.VM, this vm.Value, args []vm.Value, method string, reverse, 
 		return vm.UndefVal(), err
 	}
 
-	n := len(denseItems(v, id))
+	n := v.ArrayLen(id)
 	start, end, step := 0, n, 1
 	if reverse {
 		start, end, step = n-1, -1, -1
 	}
 	for i := start; i != end; i += step {
-		var el vm.Value = vm.UndefVal()
-		if cur := denseItems(v, id); i < len(cur) {
-			el = undefHole(cur[i])
-		}
+		el := item(v, id, i)
 		res, err := v.Invoke(cb, thisArg, []vm.Value{el, vm.NumVal(float64(i)), this})
 		if err != nil {
 			return vm.UndefVal(), err
@@ -192,28 +223,34 @@ func reduceScan(v *vm.VM, this vm.Value, args []vm.Value, method string, reverse
 		return vm.UndefVal(), err
 	}
 
-	n := len(denseItems(v, id))
 	hasAcc := len(args) >= 2
 	var acc vm.Value
 	if hasAcc {
 		acc = args[1]
 	}
 
-	start, end, step := 0, n, 1
-	if reverse {
-		start, end, step = n-1, -1, -1
+	// Walk the indexes, or a sparse array's visit order, from either end.
+	n := v.ArrayLen(id)
+	order := visitOrder(v, id, n)
+	steps := n
+	if order != nil {
+		steps = len(order)
 	}
-	for i := start; i != end; i += step {
-		cur := denseItems(v, id)
-		if i >= len(cur) || cur[i].IsUninit() {
+	for k := range steps {
+		if reverse {
+			k = steps - 1 - k
+		}
+		i, _ := visitAt(order, n, k)
+		el, ok := present(v, id, i)
+		if !ok {
 			continue
 		}
 		if !hasAcc {
-			acc = cur[i]
+			acc = el
 			hasAcc = true
 			continue
 		}
-		acc, err = v.Invoke(cb, vm.UndefVal(), []vm.Value{acc, cur[i], vm.NumVal(float64(i)), this})
+		acc, err = v.Invoke(cb, vm.UndefVal(), []vm.Value{acc, el, vm.NumVal(float64(i)), this})
 		if err != nil {
 			return vm.UndefVal(), err
 		}
