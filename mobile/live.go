@@ -1201,8 +1201,13 @@ func (l *LiveRun) Snapshot() ([]byte, error) {
 		PausedAt: l.pausedWall,
 		Sleeps:   make(map[string]float64, len(l.sleeps)),
 	}
+
+	// JSON has no Infinity: an infinite deadline is left out, and the restored sleep, finding no
+	// saved deadline, takes now + Infinity again.
 	for key, deadline := range l.sleeps {
-		state.Sleeps[key] = deadline
+		if !math.IsInf(deadline, 0) {
+			state.Sleeps[key] = deadline
+		}
 	}
 	l.mu.Unlock()
 	if enc := l.lockEncoder(); enc != nil {

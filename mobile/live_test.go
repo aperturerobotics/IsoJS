@@ -672,6 +672,44 @@ func TestLiveHostSleepFreezesWhilePaused(t *testing.T) {
 	}
 }
 
+// TestLiveHostSleepInfiniteSnapshot checks a run waiting on an infinite or huge sleep snapshots,
+// stops, and restores cleanly: JSON has no Infinity, so the infinite deadline is left out.
+func TestLiveHostSleepInfiniteSnapshot(t *testing.T) {
+	for _, ms := range []float64{math.Inf(1), 1e300, 1e22} {
+		handler := newHostHandler()
+		live, prog := startScript(t, func(h hostAPI) core.Outcome {
+			if _, err := h.call("sleep", core.NumberValue(ms)); err != nil {
+				return failed(err)
+			}
+			return value(core.Undefined())
+		}, handler, LiveOptions{}, nil, nil)
+		eventually(t, "the sleep", func() bool {
+			live.mu.Lock()
+			defer live.mu.Unlock()
+			return len(live.sleeps) == 1
+		})
+		live.Pause()
+		snapshot, err := live.Snapshot()
+		if err != nil {
+			t.Fatalf("Snapshot(sleep %v): %v", ms, err)
+		}
+		live.Stop()
+		if exit, _ := handler.waitExit(t); exit != LiveExitInterrupted {
+			t.Fatalf("sleep %v: exit = %v", ms, exit)
+		}
+		restored := newHostHandler()
+		run, perr := RestoreLiveRun(snapshot, core.Compiled{Source: prog.compiled.Source}, "__input", restored, LiveOptions{}, nil, nil)
+		if perr != nil {
+			t.Fatalf("RestoreLiveRun(sleep %v): %v", ms, perr)
+		}
+		time.Sleep(20 * time.Millisecond)
+		run.Stop()
+		if exit, _ := restored.waitExit(t); exit != LiveExitInterrupted {
+			t.Fatalf("sleep %v: restored exit = %v", ms, exit)
+		}
+	}
+}
+
 func TestLiveHostStopInterruptsWaits(t *testing.T) {
 	for _, call := range []string{"receive", "sleep"} {
 		t.Run(call, func(t *testing.T) {
