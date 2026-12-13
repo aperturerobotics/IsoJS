@@ -346,8 +346,108 @@ func (p *parser) parseImportStmt() Stmt {
 			return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}
 		}
 	}
-	p.err = unsupportedAt("'import' declaration", start)
-	return nil
+	return p.parseImportDecl(start)
+}
+
+// parseImportDecl parses an import declaration after its import keyword:
+// a bare specifier, or a default binding, a namespace binding and a brace
+// list of named bindings, then from and the specifier. A with clause after
+// the specifier is read and ignored.
+func (p *parser) parseImportDecl(start uint32) Stmt {
+	// Read the bindings.
+	decl := &ImportDecl{}
+	if p.cur.kind != tokString {
+		if p.cur.kind == tokIdent {
+			decl.Specs = append(decl.Specs, p.importSpec(ImportSpecDefault, "", p.cur.start))
+			if p.cur.kind == tokComma {
+				p.next()
+			} else if !p.isContextual("from") {
+				p.fail("Unexpected token", p.cur.start)
+			}
+		}
+		if p.err == nil && p.cur.kind == tokStar {
+			at := p.next().start
+			if !p.isContextual("as") {
+				p.fail("Unexpected token", p.cur.start)
+				return nil
+			}
+			p.next()
+			decl.Specs = append(decl.Specs, p.importSpec(ImportSpecNamespace, "", at))
+		} else if p.err == nil && p.cur.kind == tokLBrace {
+			decl.Specs = p.parseNamedImports(decl.Specs)
+		}
+		if p.err != nil {
+			return nil
+		}
+		if !p.isContextual("from") {
+			p.fail("Unexpected token", p.cur.start)
+			return nil
+		}
+		p.next()
+	}
+
+	// Read the specifier and an ignored with clause.
+	if p.cur.kind != tokString {
+		p.fail("Unexpected token", p.cur.start)
+		return nil
+	}
+	src := p.next()
+	decl.Source = src.text
+	if p.cur.kind == tokWith && !p.cur.lineBefore {
+		p.next()
+		p.parseObjectLiteral()
+	}
+
+	// End the declaration at its semicolon.
+	end := p.cur.start
+	p.consumeSemi()
+	if p.err != nil {
+		return nil
+	}
+	decl.Sp = Span{Start: start, End: end}
+	return decl
+}
+
+// parseNamedImports parses a brace list of named imports, each an export
+// name, which may be a string or a reserved word when an as binding
+// follows, appending them to specs.
+func (p *parser) parseNamedImports(specs []ImportSpec) []ImportSpec {
+	p.expect(tokLBrace)
+	for p.err == nil && p.cur.kind != tokRBrace {
+		at := p.cur.start
+		name := p.cur
+		switch {
+		case name.kind == tokString:
+			p.next()
+		case name.kind == tokIdent || name.kind >= tokBreak:
+			p.next()
+		default:
+			p.fail("Unexpected token", at)
+			return nil
+		}
+		if p.isContextual("as") {
+			p.next()
+			specs = append(specs, p.importSpec(ImportSpecNamed, name.text, at))
+		} else if name.kind == tokIdent {
+			specs = append(specs, ImportSpec{Sp: Span{Start: at, End: name.end}, Kind: ImportSpecNamed,
+				Imported: name.text, Local: &IdentPattern{Sp: Span{Start: name.start, End: name.end}, Name: name.text}})
+		} else {
+			p.fail("Unexpected token", p.cur.start)
+			return nil
+		}
+		if p.cur.kind != tokRBrace {
+			p.expect(tokComma)
+		}
+	}
+	p.expect(tokRBrace)
+	return specs
+}
+
+// importSpec reads the binding name of a specifier of kind starting at at.
+func (p *parser) importSpec(kind ImportSpecKind, imported string, at uint32) ImportSpec {
+	tok := p.expectIdentName()
+	return ImportSpec{Sp: Span{Start: at, End: tok.end}, Kind: kind, Imported: imported,
+		Local: &IdentPattern{Sp: Span{Start: tok.start, End: tok.end}, Name: tok.text}}
 }
 
 func (p *parser) parseExportStmt() Stmt {
@@ -2234,10 +2334,16 @@ func (p *parser) parseNewExpr() Expr {
 		return &MetaPropExpr{Sp: Span{Start: tok.start, End: prop.end}, Meta: "new", Prop: prop.text}
 	}
 	var callee Expr
-	if p.cur.kind == tokNew {
+	switch p.cur.kind {
+	case tokNew:
 		callee = p.parseNewExpr()
-	} else {
+	case tokImport:
+		p.fail("Cannot use new with import(...)", p.cur.start)
+	default:
 		callee = p.parsePrimaryExpr()
+	}
+	if p.err != nil {
+		return nil
 	}
 	for p.err == nil {
 		if p.cur.kind == tokDot {
@@ -2368,10 +2474,47 @@ func (p *parser) parsePrimaryExpr() Expr {
 		return p.parseFuncExpr(false)
 	case tokClass:
 		return p.parseClassExpr()
+	case tokImport:
+		return p.parseImportCall()
 	default:
 		p.fail("Unexpected token", p.cur.start)
 		return nil
 	}
+}
+
+// parseImportCall parses a dynamic import(specifier[, options][,])
+// expression; import.meta fails, since a program is not a module.
+func (p *parser) parseImportCall() Expr {
+	// Reject import.meta, a spread and an empty argument list.
+	tok := p.next()
+	if p.cur.kind == tokDot {
+		p.fail("Cannot use 'import.meta' outside a module", tok.start)
+		return nil
+	}
+	p.expect(tokLParen)
+	if p.cur.kind == tokSpread || p.cur.kind == tokRParen {
+		p.fail("Unexpected token", p.cur.start)
+		return nil
+	}
+
+	// Parse the specifier and an optional options argument, each of which may
+	// be followed by a comma.
+	call := &ImportCallExpr{Source: p.parseAssignExpr(true)}
+	if p.err == nil && p.cur.kind == tokComma {
+		p.next()
+		if p.cur.kind != tokRParen {
+			call.Options = p.parseAssignExpr(true)
+			if p.err == nil && p.cur.kind == tokComma {
+				p.next()
+			}
+		}
+	}
+	closeTok := p.expect(tokRParen)
+	if p.err != nil {
+		return nil
+	}
+	call.Sp = Span{Start: tok.start, End: closeTok.end}
+	return call
 }
 
 func (p *parser) parseRegExpLiteral() *RegExpLit {

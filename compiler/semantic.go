@@ -45,9 +45,12 @@ type symbol struct {
 	isParam    bool
 	isFuncDecl bool
 	isClass    bool
-	captured   bool
-	mutated    bool
-	tdz        bool
+	// isImport marks an import binding, which a later let, const, var or
+	// class declaration of the name shares, as in psychoscript.
+	isImport bool
+	captured bool
+	mutated  bool
+	tdz      bool
 	// keepCheck keeps every read's TDZ check after the declaration compiles:
 	// a switch case can jump past a declaration in its scope.
 	keepCheck bool
@@ -163,6 +166,13 @@ func (a *analyzer) declare(scopeID int, name string, kind VarKind, pos uint32, i
 	sc := &a.info.scopes[targetScope]
 	if existing, ok := sc.bindings[name]; ok {
 		prev := &a.info.symbols[existing]
+		if prev.isImport && !isFuncDecl {
+			// A const sharing an import binding makes it read-only.
+			if kind == VarKindConst {
+				prev.kind = VarKindConst
+			}
+			return existing
+		}
 		if kind != VarKindVar || prev.kind != VarKindVar {
 			if !isFuncDecl || !prev.isFuncDecl {
 				if a.info.err == nil {
@@ -396,7 +406,7 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 	}
 	// Dispatch semantic analysis across statement kinds.
 	switch s := st.(type) {
-	case *EmptyStmt, *DebuggerStmt, *BreakStmt, *ContinueStmt:
+	case *EmptyStmt, *DebuggerStmt, *BreakStmt, *ContinueStmt, *ImportDecl:
 		return
 	case *BlockStmt:
 		bScope := a.pushScope(scopeID, false)
@@ -423,7 +433,7 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 			// Record compile-time constant primitive value for simple const declarations.
 			if s.Kind == VarKindConst && d.Init != nil {
 				if ip, ok := d.ID.(*IdentPattern); ok {
-					if sid, found := a.info.nodeSym[ip]; found {
+					if sid, found := a.info.nodeSym[ip]; found && !a.info.symbols[sid].isImport {
 						if cp, ok := a.evalConstExpr(d.Init, scopeID); ok {
 							a.info.symbols[sid].constVal = cp
 						}
@@ -564,11 +574,38 @@ func (a *analyzer) hoistLexical(stmts []Stmt, scopeID int, keepCheck bool) {
 			}
 			a.info.nodeSym[s] = a.declare(scopeID, s.Name, VarKindLet, s.NameSpan.Start, false, false, true)
 			a.info.hoisted[s] = true
+		case *ImportDecl:
+			for _, spec := range s.Specs {
+				a.declareImport(scopeID, spec.Local)
+			}
+			a.info.hoisted[s] = true
 		}
 	}
 	for i := first; i < len(a.info.symbols); i++ {
 		a.info.symbols[i].keepCheck = keepCheck
 	}
+}
+
+// declareImport declares an import binding in scopeID, starting it
+// undefined with no dead zone. A let, const, var or class binding of the
+// name in the scope becomes the import binding; another import or a
+// function declaration of the name fails.
+func (a *analyzer) declareImport(scopeID int, id *IdentPattern) {
+	if existing, ok := a.info.scopes[scopeID].bindings[id.Name]; ok {
+		prev := &a.info.symbols[existing]
+		if prev.isImport || prev.isFuncDecl {
+			if a.info.err == nil {
+				a.info.err = parseErrorAt("Identifier '"+id.Name+"' has already been declared", id.Sp.Start)
+			}
+			return
+		}
+		prev.isImport, prev.tdz = true, false
+		a.info.nodeSym[id] = existing
+		return
+	}
+	sid := a.declare(scopeID, id.Name, VarKindLet, id.Sp.Start, false, false, false)
+	a.info.symbols[sid].isImport, a.info.symbols[sid].tdz = true, false
+	a.info.nodeSym[id] = sid
 }
 
 // hoistBlockFuncs declares the function declarations of block scopeID's
@@ -872,6 +909,9 @@ func (a *analyzer) visitExpr(expr Expr, scopeID int) {
 	case *TaggedTemplateExpr:
 		a.visitExpr(e.Tag, scopeID)
 		a.visitExpr(e.Quasi, scopeID)
+	case *ImportCallExpr:
+		a.visitExpr(e.Source, scopeID)
+		a.visitExpr(e.Options, scopeID)
 	case *FuncExpr:
 		name := e.Name
 		if e.Method {

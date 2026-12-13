@@ -748,9 +748,15 @@ func (c *bytecodeCompiler) markInit(sid symID, st symStore, isInit bool) {
 }
 
 func (c *bytecodeCompiler) initLexicalSlot(sid symID) {
-	// Initialize a lexical binding slot with Uninit TDZ marker (wrapped in a cell if captured).
+	// Initialize a lexical binding slot with the Uninit TDZ marker, or
+	// undefined for a binding with no dead zone such as an import, wrapped
+	// in a cell if captured.
 	st := c.allocSym(sid)
-	c.emit(Op{Code: OpUninit})
+	if c.sem.symbols[sid].tdz {
+		c.emit(Op{Code: OpUninit})
+	} else {
+		c.emit(Op{Code: OpUndef})
+	}
 	if st.kind == storeCell {
 		c.emit(Op{Code: OpNewCell})
 	}
@@ -768,8 +774,11 @@ func (c *bytecodeCompiler) compileProgram(prog *ProgramAST) *CompileError {
 	c.fns = append(c.fns, f)
 	c.initHoistedVars(rootScope)
 
-	// Compile the top-level statements.
-	if err := c.compileStmtList(prog.Body); err != nil {
+	// Start the top-level bindings, load the imports into theirs, then
+	// compile the top-level statements.
+	c.initHoistedLexicals(prog.Body)
+	c.emitImports(prog.Body)
+	if err := c.compileStmtBody(prog.Body); err != nil {
 		return err
 	}
 
@@ -1071,6 +1080,13 @@ func (c *bytecodeCompiler) compileStmt(st Stmt) *CompileError {
 	c.pos = st.Span().Start
 	// Dispatch bytecode emission for each statement node kind.
 	switch s := st.(type) {
+	case *ImportDecl:
+		// A top-level import loaded before the body; one in a function
+		// fails when it runs.
+		if len(c.fns) > 1 {
+			c.emitAt(s.Sp.Start, Op{Code: OpThrowSyntax, A: uint32(c.atom(importNotTop))})
+		}
+		return nil
 	case *EmptyStmt, *DebuggerStmt:
 		return nil
 	case *BlockStmt:
@@ -1132,6 +1148,12 @@ func (c *bytecodeCompiler) compileBlock(b *BlockStmt) *CompileError {
 // then compiles the other statements in order.
 func (c *bytecodeCompiler) compileStmtList(stmts []Stmt) *CompileError {
 	c.initHoistedLexicals(stmts)
+	return c.compileStmtBody(stmts)
+}
+
+// compileStmtBody compiles stmts whose hoisted lexical bindings have
+// started: their function declarations first, then the rest in order.
+func (c *bytecodeCompiler) compileStmtBody(stmts []Stmt) *CompileError {
 	for _, st := range stmts {
 		if fd, ok := st.(*FuncDecl); ok && !fd.Declare {
 			if err := c.compileFuncDecl(fd); err != nil {
@@ -1164,8 +1186,93 @@ func (c *bytecodeCompiler) initHoistedLexicals(stmts []Stmt) {
 			}
 		case *ClassDecl:
 			c.initLexicalSlot(c.sem.nodeSym[s])
+		case *ImportDecl:
+			for _, spec := range s.Specs {
+				if sid, ok := c.sem.nodeSym[spec.Local]; ok {
+					c.initLexicalSlot(sid)
+				}
+			}
 		}
 	}
+}
+
+// emitImports loads each top-level import declaration's bindings in source
+// order through the host's %import(specifier, kind, name) hook: kind 0 a
+// default import, 1 a namespace, 2 a named export, 3 a bare import.
+func (c *bytecodeCompiler) emitImports(stmts []Stmt) {
+	for _, st := range stmts {
+		d, ok := st.(*ImportDecl)
+		if !ok {
+			continue
+		}
+		if len(d.Specs) == 0 {
+			c.emitImportCall(d.Sp.Start, d.Source, importBare, "")
+			c.emit(Op{Code: OpPop})
+			continue
+		}
+		for _, spec := range d.Specs {
+			c.emitImportCall(spec.Sp.Start, d.Source, uint32(spec.Kind), spec.Imported)
+			if sid, ok := c.sem.nodeSym[spec.Local]; ok {
+				c.emitSetSym(sid, true)
+			} else {
+				c.emit(Op{Code: OpPop})
+			}
+		}
+	}
+}
+
+// importGlobal names the host's import hook, host.ImportGlobal.
+const importGlobal = "%import"
+
+// importNotTop is the SyntaxError an import declaration in a function
+// throws when it runs.
+const importNotTop = "An import declaration may only appear at the top level of the program."
+
+// The %import kinds beyond an ImportSpecKind.
+const (
+	importBare    = 3
+	importDynamic = 4
+)
+
+// emitImportCall emits %import(source, kind[, name]) at pos.
+func (c *bytecodeCompiler) emitImportCall(pos uint32, source string, kind uint32, name string) {
+	// Push the hook, an undefined this, the specifier, the kind and a named
+	// import's export name, then call the hook.
+	c.emit(Op{Code: OpGetGlobal, A: c.globalIdx(importGlobal)})
+	c.emit(Op{Code: OpUndef})
+	c.emit(Op{Code: OpConst, A: c.addStrConst(source)})
+	c.emitNum(float64(kind))
+	argc := uint32(2)
+	if kind == uint32(ImportSpecNamed) {
+		c.emit(Op{Code: OpConst, A: c.addStrConst(name)})
+		argc = 3
+	}
+	c.emitAt(pos, Op{Code: OpCall, A: argc})
+}
+
+// compileImportCall compiles a dynamic import: the specifier, converted
+// to a string, then the options, evaluated and dropped.
+func (c *bytecodeCompiler) compileImportCall(e *ImportCallExpr) *CompileError {
+	// Push the hook, an undefined this and the specifier.
+	c.emit(Op{Code: OpGetGlobal, A: c.globalIdx(importGlobal)})
+	c.emit(Op{Code: OpUndef})
+	if err := c.compileExpr(e.Source); err != nil {
+		return err
+	}
+
+	// Convert the specifier before the options run, then drop them.
+	if e.Options != nil {
+		c.emitAt(e.Source.Span().Start, Op{Code: OpToStr})
+		if err := c.compileExpr(e.Options); err != nil {
+			return err
+		}
+		c.emit(Op{Code: OpPop})
+	}
+
+	// Call the hook as a dynamic import.
+	c.emitNum(importDynamic)
+	c.emitAt(e.Sp.Start, Op{Code: OpCall, A: 2})
+	return nil
 }
 
 func (c *bytecodeCompiler) compileExprStmt(e Expr) *CompileError {
@@ -1613,6 +1720,8 @@ func (c *bytecodeCompiler) exprMutatesSym(expr Expr, target symID) bool {
 				return true
 			}
 		}
+	case *ImportCallExpr:
+		return c.exprMutatesSym(e.Source, target) || c.exprMutatesSym(e.Options, target)
 	case *CallExpr:
 		if c.exprMutatesSym(e.Callee, target) {
 			return true
@@ -2597,6 +2706,8 @@ func (c *bytecodeCompiler) compileExpr(expr Expr) *CompileError {
 		}
 	case *TemplateExpr:
 		return c.compileTemplate(e)
+	case *ImportCallExpr:
+		return c.compileImportCall(e)
 	case *TaggedTemplateExpr:
 		return c.compileTaggedTemplate(e)
 	case *ArrayExpr:
