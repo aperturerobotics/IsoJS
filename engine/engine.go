@@ -118,9 +118,9 @@ func (e *Engine) Execute(compiled core.Compiled, cfg core.ExecuteConfig) core.Ou
 // Session holds a persistent VM whose globals and top-level bindings survive
 // across Eval calls (used for interactive REPLs and multi-turn evaluation).
 type Session struct {
-	vm           *vm.Vm
-	stdout       io.Writer
-	stderr       io.Writer
+	vm     *vm.Vm
+	stdout io.Writer
+	stderr io.Writer
 	// vars tracks top-level REPL variable names that persist across Eval calls.
 	vars         map[string]vm.Value
 	activeCtx    context.Context

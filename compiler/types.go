@@ -568,9 +568,12 @@ type FuncProto struct {
 
 // Program is the output of compiling a JavaScript or TypeScript source unit.
 type Program struct {
-	Protos           []*FuncProto
-	Consts           []Value
-	BigInts          []*big.Int
+	Protos  []*FuncProto
+	Consts  []Value
+	BigInts []*big.Int
+	// BigIntSlots holds, for each BigInts entry, the Consts slot reserved for
+	// it; the loader replaces that placeholder with the BigInt value.
+	BigIntSlots      []uint32
 	Globals          []Atom
 	Templates        []TemplateSite
 	NamesConstructor bool

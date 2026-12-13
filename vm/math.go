@@ -445,6 +445,13 @@ func (v *Vm) abstractEq(a, b Value) bool {
 		return v.abstractEq(a, NumValue(boolNum(b.Bool)))
 	}
 
+	if a.Kind == KindBig {
+		return v.bigLooseEq(v.BigOf(a), b)
+	}
+	if b.Kind == KindBig {
+		return v.bigLooseEq(v.BigOf(b), a)
+	}
+
 	// Coerce strings and numbers to numeric comparison.
 	if a.Kind == KindNum && b.Kind == KindStr {
 		return a.Num == parseJSNumber(v.Atoms.Get(b.Str))

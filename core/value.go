@@ -2,7 +2,6 @@ package core
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"math"
 	"strconv"
@@ -227,6 +226,46 @@ func (d Data) ToJSONString() string {
 	return buf.String()
 }
 
+// writeJSONString writes s as a JSON string the way JSON.stringify does:
+// it escapes only the quote, the backslash, and control characters, and
+// leaves <, >, & and U+2028/U+2029 as they are.
+func writeJSONString(buf *bytes.Buffer, s string) {
+	// Copy runs of plain bytes and escape each special byte between them.
+	const hex = "0123456789abcdef"
+	buf.WriteByte('"')
+	start := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 0x20 && c != '"' && c != '\\' {
+			continue
+		}
+		buf.WriteString(s[start:i])
+		switch c {
+		case '"':
+			buf.WriteString(`\"`)
+		case '\\':
+			buf.WriteString(`\\`)
+		case '\b':
+			buf.WriteString(`\b`)
+		case '\f':
+			buf.WriteString(`\f`)
+		case '\n':
+			buf.WriteString(`\n`)
+		case '\r':
+			buf.WriteString(`\r`)
+		case '\t':
+			buf.WriteString(`\t`)
+		default:
+			buf.WriteString(`\u00`)
+			buf.WriteByte(hex[c>>4])
+			buf.WriteByte(hex[c&0xf])
+		}
+		start = i + 1
+	}
+	buf.WriteString(s[start:])
+	buf.WriteByte('"')
+}
+
 func writeJSONValue(buf *bytes.Buffer, v HostValue) {
 	switch v.Kind {
 	case KindBool:
@@ -241,8 +280,7 @@ func writeJSONValue(buf *bytes.Buffer, v HostValue) {
 			buf.WriteString(strconv.FormatFloat(v.Number, 'f', -1, 64))
 		}
 	case KindString:
-		encoded, _ := json.Marshal(v.Str)
-		buf.Write(encoded)
+		writeJSONString(buf, v.Str)
 	case KindBytes:
 		buf.WriteByte('[')
 		for i, b := range v.Bytes {
@@ -283,8 +321,7 @@ func writeJSONValue(buf *bytes.Buffer, v HostValue) {
 				buf.WriteByte(',')
 			}
 			first = false
-			keyBytes, _ := json.Marshal(field.Key)
-			buf.Write(keyBytes)
+			writeJSONString(buf, field.Key)
 			buf.WriteByte(':')
 			writeJSONValue(buf, field.Value)
 		}

@@ -1124,6 +1124,19 @@ func (v *Vm) execOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatus) {
 
 // execArithOrUnary evaluates standard stack-based arithmetic, bitwise, comparison, and unary ops.
 func (v *Vm) execArithOrUnary(op Op) (Exit, Value, execStatus) {
+	// BigInt operands of -, ++, -- and ~ stay BigInts.
+	switch op.Code {
+	case OpNeg, OpInc, OpDec, OpBitNot:
+		if v.top().Kind == KindBig {
+			res, errVal := v.execBigUnary(op.Code, v.pop())
+			if errVal != nil {
+				return Exit{}, *errVal, execThrow
+			}
+			v.push(res)
+			return Exit{}, UndefValue(), execContinue
+		}
+	}
+
 	// Handle unary operators first.
 	switch op.Code {
 	case OpNeg:
@@ -1223,6 +1236,17 @@ func (v *Vm) execBinary(code OpCode, a, b Value) (Exit, Value, execStatus) {
 		}
 	}
 
+	if a.Kind == KindBig || b.Kind == KindBig {
+		res, errVal, handled := v.execBigBinary(code, a, b)
+		if errVal != nil {
+			return Exit{}, *errVal, execThrow
+		}
+		if handled {
+			v.push(res)
+			return Exit{}, UndefValue(), execContinue
+		}
+	}
+
 	// Handle equality, string concatenation, bitwise, and relational operators.
 	switch code {
 	case OpStrictEq:
@@ -1265,20 +1289,11 @@ func (v *Vm) execBinary(code OpCode, a, b Value) (Exit, Value, execStatus) {
 		}
 		v.push(BoolValue(v.hasProperty(b.Obj, v.Atoms.Intern(keyStr))))
 	case OpLt, OpLe, OpGt, OpGe:
-		// Two strings compare by UTF-16 code units; anything else compares numerically.
-		if a.Kind == KindStr && b.Kind == KindStr {
-			v.push(BoolValue(compareStrings(code, v.Atoms.Get(a.Str), v.Atoms.Get(b.Str))))
-			return Exit{}, UndefValue(), execContinue
+		ok, errVal := v.relational(code, a, b)
+		if errVal != nil {
+			return Exit{}, *errVal, execThrow
 		}
-		na, errA := v.toNumber(a)
-		if errA != nil {
-			return Exit{}, *errA, execThrow
-		}
-		nb, errB := v.toNumber(b)
-		if errB != nil {
-			return Exit{}, *errB, execThrow
-		}
-		v.push(evalNumericBinary(code, na, nb))
+		v.push(BoolValue(ok))
 	case OpInstanceOf:
 		ok, errVal := v.instanceOf(a, b)
 		if errVal != nil {
@@ -1376,6 +1391,14 @@ func (v *Vm) execFusedOp(f *Frame, op Op, resumable bool) (Exit, Value, execStat
 		v.Stack[base+int(op.A)] = NumValue(na - float64(op.Imm))
 	case OpIncLocal:
 		lv := v.Stack[base+int(op.A)]
+		if lv.Kind == KindBig {
+			res, errVal := v.execBigUnary(OpInc, lv)
+			if errVal != nil {
+				return Exit{}, *errVal, execThrow
+			}
+			v.Stack[base+int(op.A)] = res
+			return Exit{}, UndefValue(), execContinue
+		}
 		na, errVal := v.toNumber(lv)
 		if errVal != nil {
 			return Exit{}, *errVal, execThrow
@@ -1383,6 +1406,14 @@ func (v *Vm) execFusedOp(f *Frame, op Op, resumable bool) (Exit, Value, execStat
 		v.Stack[base+int(op.A)] = NumValue(na + 1)
 	case OpDecLocal:
 		lv := v.Stack[base+int(op.A)]
+		if lv.Kind == KindBig {
+			res, errVal := v.execBigUnary(OpDec, lv)
+			if errVal != nil {
+				return Exit{}, *errVal, execThrow
+			}
+			v.Stack[base+int(op.A)] = res
+			return Exit{}, UndefValue(), execContinue
+		}
 		na, errVal := v.toNumber(lv)
 		if errVal != nil {
 			return Exit{}, *errVal, execThrow
@@ -1390,11 +1421,10 @@ func (v *Vm) execFusedOp(f *Frame, op Op, resumable bool) (Exit, Value, execStat
 		v.Stack[base+int(op.A)] = NumValue(na - 1)
 	case OpArithI:
 		a := v.pop()
-		na, errVal := v.toNumber(a)
-		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+		if a.Kind != KindNum {
+			return v.execArithOp(op.Arith, a, NumValue(float64(op.Imm)))
 		}
-		v.push(arithNum(op.Arith, na, float64(op.Imm)))
+		v.push(arithNum(op.Arith, a.Num, float64(op.Imm)))
 	case OpArithLocalL:
 		b := v.pop()
 		a := v.Stack[base+int(op.A)]
@@ -1427,20 +1457,22 @@ func (v *Vm) execFusedOp(f *Frame, op Op, resumable bool) (Exit, Value, execStat
 
 // execArithOp maps an ArithOp to execBinary for non-numeric fallback operands.
 func (v *Vm) execArithOp(ar ArithOp, a, b Value) (Exit, Value, execStatus) {
-	codeMap := [11]OpCode{
-		ArithAdd:      OpAdd,
-		ArithSub:      OpSub,
-		ArithMul:      OpMul,
-		ArithDiv:      OpDiv,
-		ArithMod:      OpMod,
-		ArithLt:       OpLt,
-		ArithLe:       OpLe,
-		ArithGt:       OpGt,
-		ArithGe:       OpGe,
-		ArithStrictEq: OpStrictEq,
-		ArithStrictNe: OpStrictNe,
-	}
-	return v.execBinary(codeMap[ar], a, b)
+	return v.execBinary(arithOpCodes[ar], a, b)
+}
+
+// arithOpCodes maps each ArithOp to the opcode with the same semantics.
+var arithOpCodes = [11]OpCode{
+	ArithAdd:      OpAdd,
+	ArithSub:      OpSub,
+	ArithMul:      OpMul,
+	ArithDiv:      OpDiv,
+	ArithMod:      OpMod,
+	ArithLt:       OpLt,
+	ArithLe:       OpLe,
+	ArithGt:       OpGt,
+	ArithGe:       OpGe,
+	ArithStrictEq: OpStrictEq,
+	ArithStrictNe: OpStrictNe,
 }
 
 // execForLoop increments local A, compares against local B, and jumps back to C if the loop continues.
@@ -1467,6 +1499,21 @@ func (v *Vm) execForLoop(f *Frame, op Op, resumable bool) (Exit, Value, execStat
 			cond = next <= limVal.Num
 		}
 		if cond {
+			f.PC = int(op.C)
+		}
+		return Exit{}, UndefValue(), execContinue
+	}
+	if idxVal.Kind == KindBig {
+		next, errVal := v.execBigUnary(OpInc, idxVal)
+		if errVal != nil {
+			return Exit{}, *errVal, execThrow
+		}
+		v.Stack[base+int(op.A)] = next
+		ord, ok, errCmp := v.bigCompare(next, limVal)
+		if errCmp != nil {
+			return Exit{}, *errCmp, execThrow
+		}
+		if ok && (ord < 0 || (ord == 0 && op.Code == OpForLoopLe)) {
 			f.PC = int(op.C)
 		}
 		return Exit{}, UndefValue(), execContinue
@@ -1516,44 +1563,31 @@ func (v *Vm) execJumpOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatu
 	case OpJumpUnless:
 		b := v.pop()
 		a := v.pop()
-		if a.Kind == KindNum && b.Kind == KindNum {
-			take = !compareNum(op.Arith, a.Num, b.Num)
-		} else {
-			na, errA := v.toNumber(a)
-			if errA != nil {
-				return Exit{}, *errA, execThrow
-			}
-			nb, errB := v.toNumber(b)
-			if errB != nil {
-				return Exit{}, *errB, execThrow
-			}
-			take = !compareNum(op.Arith, na, nb)
+		ok, errVal := v.compareArith(op.Arith, a, b)
+		if errVal != nil {
+			return Exit{}, *errVal, execThrow
 		}
+		take = !ok
 	case OpJumpUnlessI:
-		a := v.pop()
-		na, errA := v.toNumber(a)
-		if errA != nil {
-			return Exit{}, *errA, execThrow
+		ok, errVal := v.compareArith(op.Arith, v.pop(), NumValue(float64(op.Imm)))
+		if errVal != nil {
+			return Exit{}, *errVal, execThrow
 		}
-		take = !compareNum(op.Arith, na, float64(op.Imm))
+		take = !ok
 	case OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal:
 		base := f.Base + 2
 		a := v.Stack[base+int(op.A)]
 		b := v.Stack[base+int(op.B)]
 		target = int(op.C)
-		na, errA := v.toNumber(a)
-		if errA != nil {
-			return Exit{}, *errA, execThrow
-		}
-		nb, errB := v.toNumber(b)
-		if errB != nil {
-			return Exit{}, *errB, execThrow
-		}
+		code := OpLe
 		if op.Code == OpJumpIfFalseLtLocal {
-			take = !(na < nb)
-		} else {
-			take = !(na <= nb)
+			code = OpLt
 		}
+		ok, errVal := v.relational(code, a, b)
+		if errVal != nil {
+			return Exit{}, *errVal, execThrow
+		}
+		take = !ok
 	}
 
 	// Meter backward jumps as loop back-edges and allow suspension if resumable.

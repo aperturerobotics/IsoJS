@@ -55,7 +55,7 @@ func TranslateProgram(v *vm.Vm, prog *compiler.Program, atoms *compiler.Strings)
 	// Convert BigInt constants.
 	bigInts := make([]vm.BigIntConst, len(prog.BigInts))
 	for i, bi := range prog.BigInts {
-		bigInts[i] = vm.BigIntConst{Index: uint32(i), Value: bi}
+		bigInts[i] = vm.BigIntConst{Index: prog.BigIntSlots[i], Value: bi}
 	}
 
 	// Convert tagged template sites.
@@ -158,6 +158,13 @@ func translateOp(op compiler.Op, mapAtom func(compiler.Atom) vm.Atom) (vm.Op, er
 		out.A = uint32(mapAtom(compiler.Atom(op.A)))
 	case compiler.OpGetPropLocal:
 		out.B = uint32(mapAtom(compiler.Atom(op.B)))
+	case compiler.OpJumpIfFalseLtLocal, compiler.OpJumpIfFalseLeLocal:
+		// The compiler keeps the jump target in A, where patch rewrites it, and
+		// packs the two locals into B as a | b<<16. The VM reads the locals
+		// from A and B and the target from C.
+		out.A = op.B & 0xffff
+		out.B = op.B >> 16
+		out.C = op.A
 	}
 
 	code, ok := opCodeTable[op.Code]

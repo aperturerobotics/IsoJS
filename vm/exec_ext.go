@@ -793,9 +793,7 @@ func (v *Vm) AppendProgram(vp *Program) *FuncProto {
 	for _, bi := range vp.BigInts {
 		idx := constBase + bi.Index
 		if int(idx) < len(v.Consts) && bi.Value != nil {
-			obj := NewObj(NoID, ObjBigInt)
-			obj.BigInt = bi.Value
-			v.Consts[idx] = Value{Kind: KindBigInt, Obj: v.Alloc(obj)}
+			v.Consts[idx] = v.bigVal(bi.Value)
 		}
 	}
 	v.templates = append(v.templates, vp.Templates...)

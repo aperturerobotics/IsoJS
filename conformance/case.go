@@ -36,8 +36,18 @@ type Case struct {
 	KnownBroken string
 }
 
-// LoadCases reads every .js case in dir, sorted by name.
+// LoadCases reads every .js case in dir, sorted by name; a .js path loads
+// that one case.
 func LoadCases(dir string) ([]*Case, error) {
+	// Load a single case file directly.
+	if strings.HasSuffix(dir, ".js") {
+		c, err := loadCase(dir)
+		if err != nil {
+			return nil, err
+		}
+		return []*Case{c}, nil
+	}
+
 	// List the case files.
 	paths, err := filepath.Glob(filepath.Join(dir, "*.js"))
 	if err != nil {

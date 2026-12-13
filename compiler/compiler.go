@@ -56,6 +56,7 @@ func compileAs(source string, typescript bool, atoms *Strings, internal, syncMod
 		Protos:           c.protos,
 		Consts:           c.consts,
 		BigInts:          c.bigints,
+		BigIntSlots:      c.bigintSlots,
 		Globals:          c.globals,
 		Templates:        c.templates,
 		NamesConstructor: c.namesConstructor,
@@ -132,6 +133,7 @@ type bytecodeCompiler struct {
 	numConsts        map[uint64]uint32
 	strConsts        map[string]uint32
 	bigints          []*big.Int
+	bigintSlots      []uint32
 	globals          []Atom
 	globalOf         map[Atom]uint32
 	templates        []TemplateSite
@@ -2133,9 +2135,12 @@ func (c *bytecodeCompiler) compileExpr(expr Expr) *CompileError {
 	case *NumLit:
 		c.emitNum(e.Val)
 	case *BigIntLit:
-		idx := uint32(len(c.bigints))
+		// Reserve a const slot the loader fills with the BigInt value.
+		idx := uint32(len(c.consts))
+		c.consts = append(c.consts, UndefValue())
 		c.bigints = append(c.bigints, new(big.Int).Set(e.Val))
-		c.emit(Op{Code: OpConst, A: idx, Flags: 1})
+		c.bigintSlots = append(c.bigintSlots, idx)
+		c.emit(Op{Code: OpConst, A: idx})
 	case *StrLit:
 		idx := c.addStrConst(e.Val)
 		c.emit(Op{Code: OpConst, A: idx})

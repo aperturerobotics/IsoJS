@@ -28,6 +28,7 @@ func main() {
 	reference := flag.String("reference", "", "JSON lines of psychoscript timings from the reference runner")
 	summary := flag.String("summary", "", "append a markdown summary to this file (e.g. $GITHUB_STEP_SUMMARY)")
 	jobs := flag.Int("j", max(1, runtime.NumCPU()/2), "cases run in parallel; timings use 1")
+	verbose := flag.Bool("v", false, "also print the diffs of known-broken cases")
 	flag.Parse()
 
 	// Default to the suite's own directories.
@@ -35,7 +36,7 @@ func main() {
 	if len(dirs) == 0 {
 		dirs = []string{"conformance/cases", "conformance/bench"}
 	}
-	os.Exit(run(dirs, *repeat, *reference, *summary, *jobs))
+	os.Exit(run(dirs, *repeat, *reference, *summary, *jobs, *verbose))
 }
 
 // row is one case's verdict and timings.
@@ -49,7 +50,7 @@ type row struct {
 }
 
 // run executes the suite and writes the reports, giving the exit code.
-func run(dirs []string, repeat int, reference, summary string, jobs int) int {
+func run(dirs []string, repeat int, reference, summary string, jobs int, verbose bool) int {
 	// Load the cases and the reference timings.
 	var cases []*conformance.Case
 	for _, dir := range dirs {
@@ -91,6 +92,8 @@ func run(dirs []string, repeat int, reference, summary string, jobs int) int {
 		counts[r.verdict]++
 		if r.verdict.Failed() {
 			failed++
+		}
+		if r.verdict.Failed() || (verbose && r.verdict == conformance.KnownBroken) {
 			fmt.Printf("%s %s\n--- psychoscript\n%s--- isojs\n%s\n", r.verdict, r.c.Path, r.c.Expected, r.res.Output)
 		}
 	}
