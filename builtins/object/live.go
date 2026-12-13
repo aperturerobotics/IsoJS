@@ -598,7 +598,7 @@ func liveGetOwnPropertySymbols(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ js
 // liveGroupBy is Object.groupBy: a null-prototype object of arrays, keyed by
 // the callback's result for each item in iteration order.
 func liveGroupBy(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	// Check the arguments and collect the items.
+	// Check the arguments.
 	items, f := jsvm.Arg(args, 0), jsvm.Arg(args, 1)
 	if items.Kind == jsvm.KindNull || items.Kind == jsvm.KindUndef {
 		return jsvm.UndefValue(), v.ThrowTypeError("Object.groupBy expects an iterable collection.")
@@ -606,27 +606,31 @@ func liveGroupBy(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.V
 	if err := v.RequireCallback(f, "Object.groupBy"); err != nil {
 		return jsvm.UndefValue(), err
 	}
-	list, err := v.CollectIterable(items)
-	if err != nil {
-		return jsvm.UndefValue(), err
-	}
 
-	// Key each item, keeping the groups in first-seen order.
+	// Key each item as the iterator yields it, keeping the groups in
+	// first-seen order.
 	var order []jsvm.Atom
 	groups := make(map[jsvm.Atom][]jsvm.Value)
-	for i, x := range list {
+	i := 0
+	err := v.EachIterable(items, func(x jsvm.Value) error {
+		// Call the callback, convert its key and append the item to its group.
 		kv, err := v.Invoke(f, jsvm.UndefValue(), []jsvm.Value{x, jsvm.NumValue(float64(i))})
 		if err != nil {
-			return jsvm.UndefValue(), err
+			return err
 		}
+		i++
 		k, err := v.KeyOf(kv)
 		if err != nil {
-			return jsvm.UndefValue(), err
+			return err
 		}
 		if _, ok := groups[k]; !ok {
 			order = append(order, k)
 		}
 		groups[k] = append(groups[k], x)
+		return nil
+	})
+	if err != nil {
+		return jsvm.UndefValue(), err
 	}
 
 	// Build the result object.

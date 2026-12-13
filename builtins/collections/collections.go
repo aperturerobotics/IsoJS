@@ -19,7 +19,8 @@ func Setup(m *vm.VM) {
 func setupMap(m *vm.VM) {
 	// Register Map constructor, size getter, and prototype methods.
 	mp := m.Realm.MapProto
-	m.Ctor("Map", 0, mapCtor, mp, vm.Undef())
+	ctor := m.Ctor("Map", 0, mapCtor, mp, vm.Undef())
+	m.Method(ctor.Obj, "groupBy", 2, mapGroupBy)
 	m.DefineGetter(mp, m.Atoms.Intern("size"), m.NativeFunction("get size", 0, mapSize(false), vm.Undef()))
 
 	// Bind Map.prototype methods and Symbol.iterator alias to entries.
@@ -236,6 +237,62 @@ func mapGet(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error)
 		return vm.Undef(), nil
 	}
 	return val, nil
+}
+
+// mapGroupBy is Map.groupBy: a Map from each callback result, with -0 as
+// 0, to the array of items that gave it, in first-seen order.
+func mapGroupBy(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	// Check the arguments.
+	items, f := vm.Arg(args, 0), vm.Arg(args, 1)
+	if items.IsNullish() {
+		return vm.Undef(), m.ThrowTypeError("Map.groupBy expects an iterable collection.")
+	}
+	if err := m.RequireCallback(f, "Map.groupBy"); err != nil {
+		return vm.Undef(), err
+	}
+
+	// Key each item as the iterator yields it, keeping each group's key and
+	// items in first-seen order.
+	type group struct {
+		key   vm.Value
+		items []vm.Value
+	}
+	var groups []*group
+	index := make(map[vm.MapKey]*group)
+	i := 0
+	err := m.EachIterable(items, func(x vm.Value) error {
+		// Call the callback, keying -0 as 0.
+		k, err := m.Invoke(f, vm.Undef(), []vm.Value{x, vm.NumValue(float64(i))})
+		if err != nil {
+			return err
+		}
+		i++
+		if k.Kind == vm.KindNum && k.Num == 0 {
+			k = vm.NumValue(0)
+		}
+
+		// Append the item to its group, opening the group on first sight.
+		mk := m.MapKey(k)
+		g, ok := index[mk]
+		if !ok {
+			g = &group{key: k}
+			index[mk] = g
+			groups = append(groups, g)
+		}
+		g.items = append(g.items, x)
+		return nil
+	})
+	if err != nil {
+		return vm.Undef(), err
+	}
+
+	// Build the Map of arrays.
+	tbl := &vm.OrderedMap{}
+	id := m.Alloc(vm.Obj{Proto: m.Realm.MapProto, Kind: vm.ObjMap, Table: tbl})
+	for _, g := range groups {
+		tbl.Set(m.MapKey(g.key), g.key, m.NewArray(g.items))
+	}
+	return vm.ObjVal(id), nil
 }
 
 func mapSet(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {

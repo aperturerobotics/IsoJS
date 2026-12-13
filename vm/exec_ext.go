@@ -541,24 +541,41 @@ func (v *Vm) execFusedTriad(f *Frame, op Op) (Exit, Value, execStatus) {
 // and returns its values; psychoscript's builtins report a non-iterable with
 // the for-of message.
 func (v *Vm) CollectIterable(src Value) ([]Value, error) {
+	var out []Value
+	err := v.EachIterable(src, func(val Value) error {
+		out = append(out, val)
+		return nil
+	})
+	return out, err
+}
+
+// EachIterable calls fn with each value of src's for-of iteration as the
+// iterator yields it. When fn fails, the iterator is closed, as a for-of
+// loop's abrupt exit does, and fn's error is returned; an error from the
+// close is dropped, since the earlier failure wins.
+func (v *Vm) EachIterable(src Value, fn func(Value) error) error {
 	// Densify any sparse array in src, then open its for-of iterator.
 	if errVal := v.densifyWalked(src); errVal != nil {
-		return nil, v.Throw(*errVal)
+		return v.Throw(*errVal)
 	}
 	it, next, errVal := v.openIter(src, iterForOf)
 	if errVal != nil {
-		return nil, v.Throw(*errVal)
+		return v.Throw(*errVal)
 	}
-	var out []Value
+
+	// Step the iterator, handing each value to fn.
 	for {
 		val, ok, errVal := v.iterStep(it, next)
 		if errVal != nil {
-			return nil, v.Throw(*errVal)
+			return v.Throw(*errVal)
 		}
 		if !ok {
-			return out, nil
+			return nil
 		}
-		out = append(out, val)
+		if err := fn(val); err != nil {
+			v.iterClose(it)
+			return err
+		}
 	}
 }
 
