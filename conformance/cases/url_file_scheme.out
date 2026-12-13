@@ -1,0 +1,6 @@
+file:///C|/ file:///C:/x file:///c:/foo/bar file:///C:/x file:///x
+file:///C: file:///C: file:///C:/ file:///C:/ file:///C: file:///C:/
+file:///C:/x file:///C:/x file:///C:/x file:/// file:///x
+file:///x file://h/C:/x file://h2/x file://h2/x
+file:///?q file:///#f file:///a/b?q file://host/C:/x file://h/D:
+file:///D:/y file:///x file://h/x file:///x http://u@a/

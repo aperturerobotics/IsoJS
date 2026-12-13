@@ -1,0 +1,7 @@
+http://a/C:/ http://a/x/C:/ foo:/C:/ http://a/C:/x http://a/
+http://a/C:/ file:///C|/ file:///C|/ http://a/C:/
+ERR foo://h/x\y foo://h2/x foo://x
+file:///C|/x file:///x file:///x file:/// file://h/a file://h/C|/x
+http://a/'%22%3C%3E%60%7B%7D|%5E
+http://a/C:/ file:///a//b file:///C|/y file:///C:/y foo://x
+http://b/ http://b:8080/

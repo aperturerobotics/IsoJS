@@ -148,7 +148,7 @@ func TestParseURLResolve(t *testing.T) {
 		{base, "\\c\\d", "http://u:p@h:81/c/d", nil},
 		{base, "//other/x", "http://other/x", nil},
 		{base, "\\\\other\\x", "http://other/x", nil},
-		{base, "///other", "http://other/", nil},
+		{base, "///other", "", errInvalidHost},       // the url crate takes exactly "//" as the authority
 		{base, "http:c", "http://u:p@h:81/a/c", nil}, // same special scheme stays relative
 		{base, "HTTP:/c", "http://u:p@h:81/c", nil},
 		{base, "http://x/", "http://x/", nil},
@@ -158,7 +158,7 @@ func TestParseURLResolve(t *testing.T) {
 		{base, "//", "", errInvalidHost},
 		{base, "//h:x", "", errInvalidPort},
 		{"foo://h/a/b", "c", "foo://h/a/c", nil},
-		{"foo://h/a/b", "\\c", "foo://h/a/\\c", nil}, // backslash is not a separator
+		{"foo://h/a/b", "\\c", "foo://h/c", nil}, // the url crate treats a relative backslash as a slash in any scheme
 		{"foo://h/a/b", "//o/p", "foo://o/p", nil},
 		{"foo://h/a/b", "foo:c", "foo:c", nil}, // a non-special scheme never stays relative
 		{"foo://h", "x", "foo://h/x", nil},     // an empty base path resolves from the root
@@ -200,23 +200,8 @@ func TestPortAndHostSplitHelpers(t *testing.T) {
 		{"ab12", 0, 0, false, false},
 		{"99999999999999999999", 0, 0, false, false},
 	} {
-		if n, ok := parsePort(tc.in); n != tc.strict || ok != tc.strictOK {
-			t.Errorf("parsePort(%q) = (%d, %v), want (%d, %v)", tc.in, n, ok, tc.strict, tc.strictOK)
-		}
 		if n, ok := leadingPort(tc.in); n != tc.lead || ok != tc.leadOK {
 			t.Errorf("leadingPort(%q) = (%d, %v), want (%d, %v)", tc.in, n, ok, tc.lead, tc.leadOK)
-		}
-	}
-	for _, tc := range []struct{ in, host, port string }{
-		{"h", "h", ""},
-		{"h:1", "h", "1"},
-		{"h:1:2", "h", "1:2"},
-		{"[::1]:8", "[::1]", "8"},
-		{"[::1]", "[::1]", ""},
-		{"[::1", "[", ":1"},
-	} {
-		if h, p := splitHostPort(tc.in); h != tc.host || p != tc.port {
-			t.Errorf("splitHostPort(%q) = (%q, %q), want (%q, %q)", tc.in, h, p, tc.host, tc.port)
 		}
 	}
 }

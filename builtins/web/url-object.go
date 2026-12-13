@@ -123,7 +123,7 @@ func parseURLArgs(m *vm.VM, args []vm.Value) (u *ParsedURL, ok bool, err error) 
 	if perr != nil {
 		return nil, false, nil
 	}
-	u, perr = base.resolve(stripURLControls(input))
+	u, perr = basicParse(input, base, nil, stateNone)
 	return u, perr == nil, nil
 }
 

@@ -22,6 +22,10 @@ type ParsedURL struct {
 	opaque      bool // the path is opaque, as in "mailto:user@example.com"
 	hasQuery    bool
 	hasFragment bool
+	// dotlessPath marks a path the pathname setter wrote: as in the url
+	// crate, a host-less "//" path then serializes without the "/." that
+	// keeps it from reparsing as an authority.
+	dotlessPath bool
 }
 
 // specialDefaultPorts maps WHATWG special schemes to their default port strings.
@@ -31,6 +35,7 @@ var specialDefaultPorts = map[string]string{
 	"ws":    "80",
 	"wss":   "443",
 	"ftp":   "21",
+	"file":  "",
 }
 
 var (
@@ -89,7 +94,7 @@ func inQuerySet(c byte) bool { return inC0ControlSet(c) || strings.IndexByte(" \
 
 func inSpecialQuerySet(c byte) bool { return inQuerySet(c) || c == '\'' }
 
-func inPathSet(c byte) bool { return inQuerySet(c) || strings.IndexByte("?`{}", c) >= 0 }
+func inPathSet(c byte) bool { return inQuerySet(c) || strings.IndexByte("?^`{}", c) >= 0 }
 
 func inUserinfoSet(c byte) bool { return inPathSet(c) || strings.IndexByte("/:;=@[\\]^|", c) >= 0 }
 
@@ -168,203 +173,14 @@ func (p *ParsedURL) cannotHaveCredentials() bool {
 
 // ParseURL parses raw as an absolute URL, or resolves it against base when base is non-empty.
 func ParseURL(raw, base string) (*ParsedURL, error) {
-	// Parse the input as absolute when there is no base, and otherwise parse the
-	// base and resolve the input against it.
-	input := stripURLControls(raw)
 	if base == "" {
-		return parseAbsolute(input)
+		return basicParse(raw, nil, nil, stateNone)
 	}
-	b, err := ParseURL(base, "")
+	b, err := basicParse(base, nil, nil, stateNone)
 	if err != nil {
 		return nil, err
 	}
-	return b.resolve(input)
-}
-
-// splitScheme returns the lowercased scheme and the rest of input when it starts with a valid "scheme:".
-func splitScheme(input string) (scheme, rest string, ok bool) {
-	i := strings.IndexByte(input, ':')
-	if i <= 0 || !isValidScheme(input[:i]) {
-		return "", input, false
-	}
-	return strings.ToLower(input[:i]), input[i+1:], true
-}
-
-func parseAbsolute(input string) (*ParsedURL, error) {
-	// Split off the scheme, query and fragment, then parse the rest by the
-	// scheme's kind: special, with an authority, with a rooted path, or opaque.
-	scheme, rest, ok := splitScheme(input)
-	if !ok {
-		return nil, errInvalidScheme
-	}
-	p := &ParsedURL{scheme: scheme}
-	rest = p.splitQueryFragment(rest)
-	switch {
-	case p.special():
-		// Special schemes always have an authority, ignoring any run of slashes before it.
-		rest = strings.TrimLeft(strings.ReplaceAll(rest, "\\", "/"), "/")
-		if err := p.parseAuthorityAndPath(rest); err != nil {
-			return nil, err
-		}
-	case strings.HasPrefix(rest, "//"):
-		if err := p.parseAuthorityAndPath(rest[2:]); err != nil {
-			return nil, err
-		}
-	case strings.HasPrefix(rest, "/"):
-		p.path = normalizePath(percentEncode(rest, inPathSet))
-	default:
-		p.opaque = true
-		p.path = percentEncode(rest, inC0ControlSet)
-	}
-	return p, nil
-}
-
-// resolve parses input relative to the base URL p.
-func (p *ParsedURL) resolve(input string) (*ParsedURL, error) {
-	// Parse an input with its own scheme as absolute unless it is a relative
-	// reference to the base's special scheme, and let a base with an opaque path
-	// accept only a fragment.
-	if scheme, rest, ok := splitScheme(input); ok {
-		// Only a special scheme matching the base's, without "//", stays relative.
-		if scheme != p.scheme || !p.special() || strings.HasPrefix(rest, "//") ||
-			strings.HasPrefix(rest, "\\\\") || strings.HasPrefix(rest, "/\\") || strings.HasPrefix(rest, "\\/") {
-			return parseAbsolute(input)
-		}
-		input = rest
-	}
-	if p.opaque {
-		if !strings.HasPrefix(input, "#") {
-			return nil, errOpaqueBase
-		}
-		u := *p
-		u.fragment, u.hasFragment = percentEncode(input[1:], inFragmentSet), true
-		return &u, nil
-	}
-
-	// Parse the query and fragment, and a leading authority if there is one.
-	u := &ParsedURL{scheme: p.scheme}
-	rest := u.splitQueryFragment(input)
-	if u.special() {
-		rest = strings.ReplaceAll(rest, "\\", "/")
-	}
-	if after, ok := strings.CutPrefix(rest, "//"); ok {
-		if u.special() {
-			after = strings.TrimLeft(after, "/")
-		}
-		if err := u.parseAuthorityAndPath(after); err != nil {
-			return nil, err
-		}
-		return u, nil
-	}
-
-	// Inherit the base authority and resolve the path against the base path.
-	u.username, u.password, u.host, u.port, u.hasHost = p.username, p.password, p.host, p.port, p.hasHost
-	switch {
-	case strings.HasPrefix(rest, "/"):
-		u.path = normalizePath(percentEncode(rest, inPathSet))
-	case rest == "":
-		u.path = p.path
-		if !u.hasQuery {
-			u.query, u.hasQuery = p.query, p.hasQuery
-		}
-	default:
-		dir := p.path[:strings.LastIndexByte(p.path, '/')+1]
-		if dir == "" {
-			dir = "/"
-		}
-		u.path = normalizePath(percentEncode(dir+rest, inPathSet))
-	}
-	return u, nil
-}
-
-// splitQueryFragment stores the fragment and query of rest percent-encoded and returns what precedes them.
-func (p *ParsedURL) splitQueryFragment(rest string) string {
-	if before, frag, ok := strings.Cut(rest, "#"); ok {
-		p.fragment, p.hasFragment = percentEncode(frag, inFragmentSet), true
-		rest = before
-	}
-	if before, query, ok := strings.Cut(rest, "?"); ok {
-		p.query, p.hasQuery = percentEncode(query, p.querySet()), true
-		rest = before
-	}
-	return rest
-}
-
-// parseAuthorityAndPath parses "[userinfo@]host[:port][/path]" (the text after "//").
-func (p *ParsedURL) parseAuthorityAndPath(s string) error {
-	// Split the authority from the path, and the credentials from the host.
-	authority, path := s, ""
-	if i := strings.IndexByte(s, '/'); i >= 0 {
-		authority, path = s[:i], s[i:]
-	}
-	if i := strings.LastIndexByte(authority, '@'); i >= 0 {
-		user, pass, _ := strings.Cut(authority[:i], ":")
-		p.username = percentEncode(user, inUserinfoSet)
-		p.password = percentEncode(pass, inUserinfoSet)
-		authority = authority[i+1:]
-	}
-
-	// Parse the host and the optional port.
-	hostText, portText := splitHostPort(authority)
-	host, ok := parseHost(hostText, p.special())
-	if !ok {
-		return errInvalidHost
-	}
-	if portText != "" {
-		n, ok := parsePort(portText)
-		if !ok {
-			return errInvalidPort
-		}
-		p.port = p.portText(n)
-	}
-
-	// Refuse credentials or a port on an empty host, then store the host and the
-	// normalized path, which is a slash at least for a special scheme.
-	if host == "" && (p.username != "" || p.password != "" || p.port != "") {
-		return errInvalidHost
-	}
-	p.host, p.hasHost = host, true
-	if p.special() && path == "" {
-		path = "/"
-	}
-	p.path = normalizePath(percentEncode(path, inPathSet))
-	return nil
-}
-
-// splitHostPort splits "host[:port]" at the first colon outside IPv6 brackets.
-func splitHostPort(s string) (host, port string) {
-	start := 0
-	if strings.HasPrefix(s, "[") {
-		if j := strings.IndexByte(s, ']'); j >= 0 {
-			start = j
-		}
-	}
-	if i := strings.IndexByte(s[start:], ':'); i >= 0 {
-		return s[:start+i], s[start+i+1:]
-	}
-	return s, ""
-}
-
-// cutHostInput truncates setter input at the first character that ends a host.
-func cutHostInput(s string, special bool) string {
-	stops := "/?#"
-	if special {
-		stops = "/?#\\"
-	}
-	if i := strings.IndexAny(s, stops); i >= 0 {
-		return s[:i]
-	}
-	return s
-}
-
-// parsePort parses a port made only of ASCII digits, as the URL parser requires.
-func parsePort(s string) (int, bool) {
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return 0, false
-		}
-	}
-	return leadingPort(s)
+	return basicParse(raw, b, nil, stateNone)
 }
 
 // leadingPort parses the leading ASCII digits of s as a port, as the port and host setters do.
@@ -473,37 +289,6 @@ func isDoubleDotSegment(s string) bool {
 	return false
 }
 
-// normalizePath removes "." and ".." segments from an absolute path, keeping a trailing slash
-// when the path ends in one of them. Paths not starting with '/' are returned unchanged.
-func normalizePath(path string) string {
-	// Resolve each dot segment of the path, keeping a trailing slash after a dot
-	// segment at the end.
-	if !strings.HasPrefix(path, "/") {
-		return path
-	}
-	segs := strings.Split(path[1:], "/")
-	out := make([]string, 0, len(segs))
-	for i, seg := range segs {
-		last := i == len(segs)-1
-		switch {
-		case isDoubleDotSegment(seg):
-			if len(out) > 0 {
-				out = out[:len(out)-1]
-			}
-			if last {
-				out = append(out, "")
-			}
-		case isSingleDotSegment(seg):
-			if last {
-				out = append(out, "")
-			}
-		default:
-			out = append(out, seg)
-		}
-	}
-	return "/" + strings.Join(out, "/")
-}
-
 // Href returns the full serialized URL string.
 func (p *ParsedURL) Href() string {
 	// Write the scheme, the authority with its credentials, the path, the query
@@ -522,7 +307,7 @@ func (p *ParsedURL) Href() string {
 			b.WriteByte('@')
 		}
 		b.WriteString(p.Host())
-	} else if !p.opaque && strings.HasPrefix(p.path, "//") {
+	} else if !p.opaque && !p.dotlessPath && strings.HasPrefix(p.path, "//") {
 		// Keep a host-less path starting with "//" from reparsing as an authority.
 		b.WriteString("/.")
 	}
@@ -614,22 +399,6 @@ func queryPairs(u *ParsedURL) []Pair {
 	return parseQuery(u.query)
 }
 
-func (p *ParsedURL) setProtocol(text string) {
-	// Take the scheme before any colon; switching between special and non-special schemes is not allowed.
-	scheme, _, _ := strings.Cut(removeTabNewline(text), ":")
-	if !isValidScheme(scheme) {
-		return
-	}
-	scheme = strings.ToLower(scheme)
-	if isSpecialScheme(p.scheme) != isSpecialScheme(scheme) {
-		return
-	}
-	p.scheme = scheme
-	if def, ok := specialDefaultPorts[scheme]; ok && p.port == def {
-		p.port = ""
-	}
-}
-
 func (p *ParsedURL) setUsername(text string) {
 	if p.cannotHaveCredentials() {
 		return
@@ -644,103 +413,71 @@ func (p *ParsedURL) setPassword(text string) {
 	p.password = percentEncode(text, inUserinfoSet)
 }
 
+// reparse runs the parser over text from state and keeps what it changed,
+// up to a failure.
+func (p *ParsedURL) reparse(text string, state urlState) {
+	if u, _ := basicParse(text, nil, p, state); u != nil {
+		*p = *u
+	}
+}
+
+func (p *ParsedURL) setProtocol(text string) { p.reparse(text+":", stateSchemeStart) }
+
 func (p *ParsedURL) setHost(text string) {
-	// Replace the host, and the port only when a valid one follows; otherwise the port is kept.
-	if p.opaque {
-		return
+	if !p.opaque {
+		p.reparse(text, stateHost)
 	}
-	hostText, portText := splitHostPort(cutHostInput(removeTabNewline(text), p.special()))
-	host, ok := parseHost(hostText, p.special())
-	if !ok {
-		return
-	}
-	port := p.port
-	if n, ok := leadingPort(portText); ok {
-		port = p.portText(n)
-	}
-	if host == "" && (p.username != "" || p.password != "" || port != "") {
-		return
-	}
-	p.host, p.port, p.hasHost = host, port, true
 }
 
 func (p *ParsedURL) setHostname(text string) {
-	// Replace the host only; a colon after the host leaves the URL as it was.
-	if p.opaque {
-		return
+	if !p.opaque {
+		p.reparse(text, stateHostname)
 	}
-	if p.scheme == "file" && text == "" {
-		p.host, p.hasHost = "", true
-		return
-	}
-
-	// Cut the input at the end of the host and refuse a colon after it.
-	cut := cutHostInput(removeTabNewline(text), p.special())
-	hostText, _ := splitHostPort(cut)
-	if len(hostText) < len(cut) {
-		// A colon after the host fails the setter, as in the url crate.
-		return
-	}
-
-	// Parse the host, and refuse an empty one when credentials or a port need a
-	// host.
-	host, ok := parseHost(hostText, p.special())
-	if !ok {
-		return
-	}
-	if host == "" && (p.username != "" || p.password != "" || p.port != "") {
-		return
-	}
-	p.host, p.hasHost = host, true
 }
 
 func (p *ParsedURL) setPort(text string) {
-	// An empty value removes the port; otherwise its leading digits are used, dropping the default port.
-	if p.cannotHaveCredentials() {
-		return
-	}
-	text = removeTabNewline(text)
-	if text == "" {
+	// An empty value removes the port.
+	switch {
+	case p.cannotHaveCredentials():
+	case text == "":
 		p.port = ""
-		return
-	}
-	if n, ok := leadingPort(text); ok {
-		p.port = p.portText(n)
+	default:
+		p.reparse(text, statePort)
 	}
 }
 
 func (p *ParsedURL) setPathname(text string) {
-	// Ignore an opaque URL, and otherwise normalize the path, with a leading slash
-	// when the scheme or the host calls for one.
+	// Empty the path, then parse the value as a new one.
 	if p.opaque {
 		return
 	}
-	text = removeTabNewline(text)
-	if p.special() {
-		text = strings.ReplaceAll(text, "\\", "/")
-	}
-	if !strings.HasPrefix(text, "/") && (p.special() || p.hasHost) {
-		text = "/" + text
-	}
-	p.path = normalizePath(percentEncode(text, inPathSet))
+	u := *p
+	u.path = ""
+	u.reparse(text, statePathStart)
+	u.dotlessPath = true
+	*p = u
 }
 
 func (p *ParsedURL) setSearch(text string) {
-	// An empty value removes the query; a lone "?" leaves an empty one.
-	text = removeTabNewline(text)
+	// An empty value removes the query; a leading "?" is dropped.
 	if text == "" {
 		p.query, p.hasQuery = "", false
 		return
 	}
-	p.query, p.hasQuery = percentEncode(strings.TrimPrefix(text, "?"), p.querySet()), true
+	u := *p
+	u.query, u.hasQuery = "", true
+	u.reparse(strings.TrimPrefix(text, "?"), stateQuery)
+	*p = u
 }
 
 func (p *ParsedURL) setHash(text string) {
-	// An empty value removes the fragment; a lone "#" leaves an empty one.
-	text = removeTabNewline(text)
+	// An empty value removes the fragment; a leading "#" is dropped.
 	if text == "" {
 		p.fragment, p.hasFragment = "", false
 		return
 	}
-	p.fragment, p.hasFragment = percentEncode(strings.TrimPrefix(text, "#"), inFragmentSet), true
+	u := *p
+	u.fragment, u.hasFragment = "", true
+	u.reparse(strings.TrimPrefix(text, "#"), stateFragment)
+	*p = u
 }
