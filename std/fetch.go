@@ -216,6 +216,12 @@ func Download(
 
 // ---- JSON path sealing ------------------------------------------------------------------------
 
+// maxSealPaths is the most JSON paths one fetch seal option may name.
+const maxSealPaths = 64
+
+// maxSealPathSteps is the most steps one JSON seal path may have, enough for any nesting a JSON parser accepts.
+const maxSealPathSteps = 128
+
 type pathStepKind uint8
 
 const (
@@ -886,13 +892,21 @@ func FetchNamespace(client *http.Client, userAgent string, secrets Secrets, scop
 			headers = append(headers, headerBytes{name: name, value: revealedVal})
 		}
 
-		// Parse JSON sealing paths if provided.
+		// Parse JSON sealing paths if provided, failing closed past the path count and depth caps before any I/O,
+		// since the sealing walk runs off the VM thread where fuel limits do not apply.
 		var sealPaths [][]pathStep
-		for _, pVal := range itemsOf(fieldOf(given, "seal")) {
+		pathVals := itemsOf(fieldOf(given, "seal"))
+		if len(pathVals) > maxSealPaths {
+			return core.Undefined(), typeError(fmt.Sprintf("seal takes at most %d JSON paths", maxSealPaths))
+		}
+		for _, pVal := range pathVals {
 			pStr, _ := textFrom(&pVal)
 			parsed, ok := parsePath(pStr)
 			if !ok {
 				return core.Undefined(), typeError(fmt.Sprintf("%q is not a path such as $.a.b[0] or $.items[*].secret", pStr))
+			}
+			if len(parsed) > maxSealPathSteps {
+				return core.Undefined(), typeError(fmt.Sprintf("a seal path has at most %d steps", maxSealPathSteps))
 			}
 			sealPaths = append(sealPaths, parsed)
 		}

@@ -735,3 +735,45 @@ func TestFetchHelpersEdgeCases(t *testing.T) {
 		t.Fatalf("Download with MaxUint64 limit = (%q, %v), want (\"ok\", nil)", string(body), err)
 	}
 }
+
+// TestFetchSealPathCaps checks a seal option naming too many paths, or a path too deep, fails closed with a TypeError
+// before any request is sent, while the caps themselves are accepted.
+func TestFetchSealPathCaps(t *testing.T) {
+	srv := newFetchServer(t)
+	ns, _ := newTestFetch(UnrestrictedHttp())
+	sealOf := func(paths ...string) core.ObjectField {
+		vals := make([]core.HostValue, len(paths))
+		for i, p := range paths {
+			vals[i] = str(p)
+		}
+		return fieldPair("seal", core.ArrayValue(vals))
+	}
+	repeat := func(n int, p string) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = p
+		}
+		return out
+	}
+	deep := func(steps int) string { return "$.a" + strings.Repeat("[0]", steps-1) }
+
+	// Paths and steps at the caps are accepted.
+	for _, seal := range []core.ObjectField{sealOf(repeat(maxSealPaths, "$.token")...), sealOf(deep(maxSealPathSteps))} {
+		resp, err := openFetch(t, ns, fieldPair("url", str(srv.URL+"/json")), seal)
+		if err != nil {
+			t.Fatalf("seal at the cap rejected: %v", err)
+		}
+		readAllBody(t, resp.Body)
+	}
+
+	// One past either cap is a TypeError naming the cap.
+	for want, seal := range map[string]core.ObjectField{
+		"at most 64 JSON paths": sealOf(repeat(maxSealPaths+1, "$.token")...),
+		"at most 128 steps":     sealOf("$.token", deep(maxSealPathSteps+1)),
+	} {
+		_, err := openFetch(t, ns, fieldPair("url", str(srv.URL+"/json")), seal)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("err = %v, want %q", err, want)
+		}
+	}
+}
