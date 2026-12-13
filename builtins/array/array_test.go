@@ -622,7 +622,7 @@ func TestArrayReverseAndToReversed(t *testing.T) {
 func TestArraySortComparators(t *testing.T) {
 	v := setupVM()
 
-	// Default sort is lexicographic on ToString; undefined then holes go last.
+	// A default sort of mixed kinds compares strings; undefined then holes go last.
 	a := holey(v, vm.NumVal(10), vm.UninitVal(), vm.UndefVal(), vm.NumVal(9), vm.NumVal(1), vm.BoolVal(true))
 	call(t, v, a, "sort")
 	if got := dump(t, v, a); got != "1,10,9,true,u,_" {
@@ -678,8 +678,10 @@ func TestArraySortComparators(t *testing.T) {
 	wantErr(t, err, "cb boom")
 	_, err = v.CallMethod(numArray(v, 2, 1), "sort", fn(v, func(vm.Value, []vm.Value) (vm.Value, error) { return throwingObj(v), nil }))
 	wantErr(t, err, "boom")
+	// A plain object has no default order, so the sort refuses it before
+	// converting any element, as psychoscript's sort_default does.
 	_, err = v.CallMethod(holey(v, vm.NumVal(1), throwingObj(v)), "sort")
-	wantErr(t, err, "boom")
+	wantErr(t, err, "sort without a comparator needs numbers or strings")
 
 	// toSorted leaves the original intact and turns holes into undefined.
 	orig := holey(v, vm.NumVal(3), vm.UninitVal(), vm.NumVal(1))

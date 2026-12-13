@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"cmp"
 	"math"
 	"math/big"
 )
@@ -173,6 +174,21 @@ func (v *Vm) bigCompare(a, b Value) (ord int, ok bool, errVal *Value) {
 	}
 	ord, ok, errVal = v.bigCompareOther(v.BigOf(b).Int(), a)
 	return -ord, ok, errVal
+}
+
+// CompareNumeric orders numbers and BigInts by value for a default sort:
+// -0, 0 and 0n are equal, an unordered pair (NaN) is equal, and a BigInt
+// against a number compares exactly. Both values must be numbers or BigInts.
+func (v *Vm) CompareNumeric(a, b Value) int {
+	// Two numbers compare as floats; any BigInt compares exactly.
+	if a.Kind == KindNum && b.Kind == KindNum {
+		return cmp.Compare(a.Num, b.Num)
+	}
+	ord, ok, _ := v.bigCompare(a, b)
+	if !ok {
+		return 0
+	}
+	return ord
 }
 
 // bigCompareOther orders BigInt x against non-BigInt primitive o.

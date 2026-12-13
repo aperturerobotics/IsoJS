@@ -702,25 +702,9 @@ func sortItems(v *vm.VM, src []vm.Value, cmp vm.Value, method string) ([]vm.Valu
 
 	var sortErr error
 	if cmp.IsUndef() {
-		// Default JS sort compares ToString representations by UTF-16 code units,
-		// which differs from UTF-8 byte order for supplementary-plane characters.
-		type pair struct {
-			val vm.Value
-			key []uint16
-		}
-		pairs := make([]pair, len(defined))
-		for i, el := range defined {
-			s, err := v.ToString(el)
-			if err != nil {
-				return nil, err
-			}
-			pairs[i] = pair{val: el, key: utf16.Encode([]rune(s))}
-		}
-		sort.SliceStable(pairs, func(i, j int) bool {
-			return slices.Compare(pairs[i].key, pairs[j].key) < 0
-		})
-		for i := range pairs {
-			defined[i] = pairs[i].val
+		var err error
+		if defined, err = sortDefault(v, defined, method); err != nil {
+			return nil, err
 		}
 	} else {
 		sort.SliceStable(defined, func(i, j int) bool {
@@ -753,6 +737,99 @@ func sortItems(v *vm.VM, src []vm.Value, cmp vm.Value, method string) ([]vm.Valu
 		out = append(out, vm.UninitVal())
 	}
 	return out, nil
+}
+
+// sortDefault orders the defined values of a sort without a comparator, as
+// psychoscript's sort_default: all numbers, or numbers and BigInts, sort by
+// value with -0, 0 and 0n equal and NaN last (a deliberate difference from
+// JavaScript); anything else sorts by its string in UTF-16 code unit order.
+// An object without a text form throws before any conversion. The sort is
+// stable, and objects convert to primitives with the string hint first.
+func sortDefault(v *vm.VM, defined []vm.Value, method string) ([]vm.Value, error) {
+	// Refuse objects with no order before converting any value.
+	if len(defined) > 1 && slices.ContainsFunc(defined, func(el vm.Value) bool { return unsortable(v, el) }) {
+		return nil, v.ThrowTypeError(method + " without a comparator needs numbers or strings; " +
+			"pass a comparator for objects, e.g. (a, b) => a.age - b.age")
+	}
+
+	// Convert objects as String would, then classify the primitives.
+	prims := make([]vm.Value, len(defined))
+	allNum, allNumeric := len(defined) > 0, len(defined) > 0
+	for i, el := range defined {
+		p := el
+		if el.Kind == vm.KindObj {
+			var err error
+			if p, err = v.ToPrimitive(el, vm.HintString); err != nil {
+				return nil, err
+			}
+		}
+		prims[i] = p
+		allNum = allNum && p.Kind == vm.KindNum
+		allNumeric = allNumeric && (p.Kind == vm.KindNum || p.Kind == vm.KindBig)
+	}
+
+	// Numbers and BigInts sort by value, NaN last.
+	type pair struct {
+		val  vm.Value
+		prim vm.Value
+		key  []uint16
+	}
+	pairs := make([]pair, len(defined))
+	for i := range defined {
+		pairs[i] = pair{val: defined[i], prim: prims[i]}
+	}
+	values := func() []vm.Value {
+		for i, p := range pairs {
+			defined[i] = p.val
+		}
+		return defined
+	}
+	if allNum || allNumeric {
+		isNaN := func(p vm.Value) bool { return p.Kind == vm.KindNum && math.IsNaN(p.Num) }
+		slices.SortStableFunc(pairs, func(a, b pair) int {
+			switch an, bn := isNaN(a.prim), isNaN(b.prim); {
+			case an && bn:
+				return 0
+			case an:
+				return 1
+			case bn:
+				return -1
+			}
+			return v.CompareNumeric(a.prim, b.prim)
+		})
+		return values(), nil
+	}
+
+	// Anything else sorts by its string's UTF-16 code units, which differs
+	// from UTF-8 byte order for supplementary-plane characters.
+	for i := range pairs {
+		s, err := v.ToString(pairs[i].prim)
+		if err != nil {
+			return nil, err
+		}
+		pairs[i].key = utf16.Encode([]rune(s))
+	}
+	slices.SortStableFunc(pairs, func(a, b pair) int { return slices.Compare(a.key, b.key) })
+	return values(), nil
+}
+
+// unsortable reports an object a default sort has no order for, as
+// psychoscript's unsortable: any object but an array, a Date, a RegExp, an
+// Error, or a Uint8Array or Buffer, which sort by their strings. Namespace
+// objects are not convertible and so are never refused.
+func unsortable(v *vm.VM, el vm.Value) bool {
+	// Primitives and namespaces always have an order.
+	if el.Kind != vm.KindObj || v.Obj(el.Obj).Kind == vm.ObjNamespace {
+		return false
+	}
+	if _, ok := v.AsBytes(el.Obj); ok {
+		return false
+	}
+	switch v.TagOf(el) {
+	case "Array", "Date", "RegExp", "Error":
+		return false
+	}
+	return true
 }
 
 func aSort(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
