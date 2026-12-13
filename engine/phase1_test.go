@@ -202,6 +202,19 @@ func TestPhase1SnapshotRestore(t *testing.T) {
 		t.Fatalf("symbol keys after restore = %s", got)
 	}
 
+	// A restored closure keeps its source text and length, a native its
+	// length, and a function of a later program its own text.
+	val, err = s2.EvalRawContext(context.Background(), `
+		const later = (a, b) => a;
+		return [__env.counter.toString(), __env.counter.length, Math.max.length, later.toString()].join('|');
+	`)
+	if err != nil {
+		t.Fatalf("post-restore function text eval failed: %v", err)
+	}
+	if got := s2.Format(val); got != `"(step) => { n += step; return n; }|1|2|(a, b) => a"` {
+		t.Fatalf("function text after restore = %s", got)
+	}
+
 	// A Date keeps its time value and stays a Date: its methods and setters
 	// work on the restored payload.
 	val, err = s2.EvalRawContext(context.Background(), `

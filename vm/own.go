@@ -84,10 +84,10 @@ func (v *Vm) OwnSlot(id Id, key Atom) (OwnSlot, bool) {
 	}
 
 	// An ordinary property reports its own flags with the object's applied;
-	// a closure's virtual name and length are read-only and hidden.
+	// a function's virtual name and length are read-only and hidden.
 	p, ok := obj.Props.Get(key)
 	if !ok {
-		if val, virtual := v.closureVirtual(obj, key); virtual {
+		if val, virtual := v.funcVirtual(obj, key); virtual {
 			return OwnSlot{Value: val, Configurable: !fixed}, true
 		}
 		return OwnSlot{}, false
@@ -103,16 +103,14 @@ func (v *Vm) OwnSlot(id Id, key Atom) (OwnSlot, bool) {
 	return s, true
 }
 
-// closureVirtual returns a closure's virtual name or length, as psychoscript
-// keeps them (ops.rs get_obj): read from the closure's prototype until a
-// definition stores a real property or delete sets the matching flag. Any
-// other object or key reports false.
-func (v *Vm) closureVirtual(obj *Obj, key Atom) (Value, bool) {
-	// Only a closure without a real property for key and without the
+// funcVirtual returns a function's virtual name or length, as psychoscript
+// keeps them for closures and natives (ops.rs get_obj): read from the
+// closure's prototype or the native's data until a definition stores a real
+// property or delete sets the matching flag. Any other object or key reports
+// false.
+func (v *Vm) funcVirtual(obj *Obj, key Atom) (Value, bool) {
+	// Only a function without a real property for key and without the
 	// matching deletion flag has the virtual property.
-	if obj.Kind != ObjClosure || obj.Closure == nil {
-		return UndefValue(), false
-	}
 	var deleted ObjFlags
 	switch key {
 	case v.Names.Name:
@@ -129,11 +127,19 @@ func (v *Vm) closureVirtual(obj *Obj, key Atom) (Value, bool) {
 		return UndefValue(), false
 	}
 
-	// The prototype holds the compiled name and parameter count.
-	if key == v.Names.Name {
+	// The closure's prototype or the native's data holds the values.
+	isName := key == v.Names.Name
+	switch {
+	case obj.Kind == ObjClosure && obj.Closure != nil && isName:
 		return v.AtomVal(obj.Closure.Proto.Name), true
+	case obj.Kind == ObjClosure && obj.Closure != nil:
+		return NumValue(float64(obj.Closure.Proto.Length)), true
+	case obj.Kind == ObjNative && obj.Native != nil && isName:
+		return v.StaticStr(obj.Native.Name), true
+	case obj.Kind == ObjNative && obj.Native != nil:
+		return NumValue(float64(obj.Native.Length)), true
 	}
-	return NumValue(float64(obj.Closure.Proto.Length)), true
+	return UndefValue(), false
 }
 
 // indexKey is an own property key that is an array index, for sorting.
@@ -198,7 +204,7 @@ func (v *Vm) ownKeys(id Id, all bool) []Atom {
 }
 
 // leadFunctionKeys moves a function's length and name from strs to the end
-// of out, adding a closure's virtual ones when all is set, since they are
+// of out, adding its virtual ones when all is set, since they are
 // never enumerable.
 func (v *Vm) leadFunctionKeys(obj *Obj, out, strs []Atom, all bool) ([]Atom, []Atom) {
 	// Take the real length and name out of strs in one pass.
@@ -215,12 +221,12 @@ func (v *Vm) leadFunctionKeys(obj *Obj, out, strs []Atom, all bool) ([]Atom, []A
 		}
 	}
 
-	// A closure's virtual ones take the same places.
+	// Virtual ones take the same places.
 	if !hasLength && all {
-		_, hasLength = v.closureVirtual(obj, v.Names.Length)
+		_, hasLength = v.funcVirtual(obj, v.Names.Length)
 	}
 	if !hasName && all {
-		_, hasName = v.closureVirtual(obj, v.Names.Name)
+		_, hasName = v.funcVirtual(obj, v.Names.Name)
 	}
 	if hasLength {
 		out = append(out, v.Names.Length)

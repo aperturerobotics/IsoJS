@@ -28,6 +28,12 @@ type FuncProto struct {
 	NoExtra bool
 	// Source identifies the source unit; 0 is the top-level program.
 	Source uint32
+	// Src points to the text of the program this prototype was compiled
+	// from, shared by every prototype of that program, or is nil when the
+	// text was not retained.
+	Src *string
+	// Span is the start and end byte offsets of the function's text in Src.
+	Span [2]uint32
 	// ICSlots holds the inline cache slots of property reads.
 	ICSlots []ICSlot
 }

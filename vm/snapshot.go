@@ -10,7 +10,7 @@ import (
 
 var snapshotMagic = [8]byte{'I', 'S', 'O', 'J', 'S', 'N', 'A', 'P'}
 
-const snapshotVersion uint32 = 3
+const snapshotVersion uint32 = 4
 
 type snapValue struct {
 	Kind ValueKind
@@ -44,7 +44,11 @@ type snapClosure struct {
 }
 
 type snapNative struct {
+	// Name is NativeData.Name, which also finds the function on restore.
 	Name string
+	// Length is NativeData.Length.
+	Length int
+	// Data is NativeData.Data.
 	Data snapValue
 }
 
@@ -102,22 +106,42 @@ type snapProto struct {
 	NoExtra bool
 	// Source is FuncProto.Source.
 	Source uint32
+	// Src is one more than the index of FuncProto.Src in vmSnapshot.Sources,
+	// or 0 when the prototype keeps no text.
+	Src uint32
+	// Span is FuncProto.Span.
+	Span [2]uint32
 }
 
 type vmSnapshot struct {
-	Bufs        []string
-	AtomStrs    []StrID
-	Names       Names
-	Consts      []snapValue
-	Protos      []snapProto
-	Templates   []TemplateSite
+	// Bufs is the text of each string buffer, indexed by StrID.
+	Bufs []string
+	// AtomStrs maps each atom to its string buffer.
+	AtomStrs []StrID
+	// Names holds the VM's pre-interned names.
+	Names Names
+	// Consts is the constant pool.
+	Consts []snapValue
+	// Protos lists the function prototypes in Vm.Protos order.
+	Protos []snapProto
+	// Sources holds each retained program text once; snapProto.Src indexes it.
+	Sources []string
+	// Templates lists the tagged-template sites.
+	Templates []TemplateSite
+	// GlobalNames lists the global slot names.
 	GlobalNames []Atom
-	Globals     []snapValue
-	GlobalKeys  []Atom
-	GlobalVals  []snapValue
-	Cells       []snapValue
-	Realm       Realm
-	Objs        []snapObj
+	// Globals holds the global slot values.
+	Globals []snapValue
+	// GlobalKeys lists the names in GlobalMap, parallel to GlobalVals.
+	GlobalKeys []Atom
+	// GlobalVals holds the GlobalMap values, parallel to GlobalKeys.
+	GlobalVals []snapValue
+	// Cells holds the captured upvalue cells.
+	Cells []snapValue
+	// Realm holds the intrinsic prototype ids.
+	Realm Realm
+	// Objs holds the heap objects, indexed by id.
+	Objs []snapObj
 }
 
 func encodeSnapVal(val Value) snapValue {
@@ -153,12 +177,29 @@ func decodeSnapVal(sv snapValue) Value {
 	return val
 }
 
+// sourceIndex returns src's 1-based slot in sources, appending it on first
+// use, so each program's text is stored once however many prototypes it has.
+func sourceIndex(src *string, index map[*string]uint32, sources *[]string) uint32 {
+	// A program already stored keeps its slot.
+	if i, ok := index[src]; ok {
+		return i
+	}
+
+	// The first prototype of a program stores its text.
+	*sources = append(*sources, *src)
+	i := uint32(len(*sources))
+	index[src] = i
+	return i
+}
+
 // SaveSnapshot serializes the VM's persistent state (strings, atoms, constants,
 // compiled prototypes, globals, upvalue cells, realm, and heap objects) into a
 // self-contained binary blob suitable for RestoreSnapshot.
 func (v *Vm) SaveSnapshot() ([]byte, error) {
 	protoIndex := make(map[*FuncProto]int, len(v.Protos))
 	protos := make([]snapProto, len(v.Protos))
+	srcIndex := make(map[*string]uint32)
+	var sources []string
 	for i, fp := range v.Protos {
 		protoIndex[fp] = i
 		protos[i] = snapProto{
@@ -173,6 +214,10 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 			IsCtor:  fp.IsCtor,
 			NoExtra: fp.NoExtra,
 			Source:  fp.Source,
+			Span:    fp.Span,
+		}
+		if fp.Src != nil {
+			protos[i].Src = sourceIndex(fp.Src, srcIndex, &sources)
 		}
 	}
 
@@ -252,8 +297,9 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 		}
 		if o.Native != nil {
 			so.Native = &snapNative{
-				Name: o.Native.Name,
-				Data: encodeSnapVal(o.Native.Data),
+				Name:   o.Native.Name,
+				Length: o.Native.Length,
+				Data:   encodeSnapVal(o.Native.Data),
 			}
 		}
 		if o.Bound != nil {
@@ -300,6 +346,7 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 		Names:       v.Names,
 		Consts:      consts,
 		Protos:      protos,
+		Sources:     sources,
 		Templates:   v.templates,
 		GlobalNames: v.GlobalNames,
 		Globals:     globals,
@@ -369,7 +416,11 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 	v.Atoms = st
 	v.Names = snap.Names
 
-	// Rebuild Protos.
+	// Rebuild Protos; prototypes of one program again share its text.
+	srcs := make([]*string, len(snap.Sources))
+	for i := range snap.Sources {
+		srcs[i] = &snap.Sources[i]
+	}
 	v.Protos = make([]*FuncProto, len(snap.Protos))
 	for i, sp := range snap.Protos {
 		v.Protos[i] = &FuncProto{
@@ -384,6 +435,10 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 			IsCtor:  sp.IsCtor,
 			NoExtra: sp.NoExtra,
 			Source:  sp.Source,
+			Span:    sp.Span,
+		}
+		if sp.Src > 0 && int(sp.Src) <= len(srcs) {
+			v.Protos[i].Src = srcs[sp.Src-1]
 		}
 	}
 	v.templates = snap.Templates
@@ -463,9 +518,10 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 				fn = builtinByName[so.Native.Name]
 			}
 			o.Native = &NativeData{
-				Name: so.Native.Name,
-				Fn:   fn,
-				Data: decodeSnapVal(so.Native.Data),
+				Name:   so.Native.Name,
+				Length: so.Native.Length,
+				Fn:     fn,
+				Data:   decodeSnapVal(so.Native.Data),
 			}
 		}
 		if so.Bound != nil {

@@ -1,4 +1,3 @@
-// known-broken: Function.prototype lacks its own length and name
 // A closure's name and length are virtual: read-only, hidden, configurable,
 // listed after integer keys, deleted by flag, and replaced by a definition.
 const t = (fn) => { try { return fn() } catch (e) { return e.name + ': ' + e.message } };

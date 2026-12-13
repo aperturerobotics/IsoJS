@@ -1,0 +1,199 @@
+package object
+
+import (
+	"math"
+	"strconv"
+
+	jsvm "github.com/aperturerobotics/isojs/vm"
+)
+
+// function.go installs Function and Function.prototype on the live VM, ported
+// from psychoscript's builtins/object.rs (the Function section). The realm
+// already made Function.prototype a native that returns undefined.
+
+// restrictedMsg is the error the caller and arguments accessors throw.
+const restrictedMsg = "'caller' and 'arguments' are restricted function properties and cannot be accessed in this context."
+
+// InstallFunction defines Function.prototype's methods and restricted
+// accessors, then the Function constructor, in psychoscript's order.
+func InstallFunction(v *jsvm.Vm) {
+	// The methods come first, after the virtual length and name.
+	fp := v.Realm.FunctionProto
+	v.Method(fp, "toString", 0, liveFunctionToString)
+	v.Method(fp, "call", 1, liveFunctionCall)
+	v.Method(fp, "apply", 2, liveFunctionApply)
+	v.Method(fp, "bind", 1, FunctionBind)
+
+	// Functions have no caller or arguments of their own: both halves of
+	// each accessor throw.
+	for _, key := range []string{"caller", "arguments"} {
+		_ = v.DefineOwnProperty(fp, v.Atoms.Intern(key), jsvm.Descriptor{
+			Get:    v.NativeFunction("get "+key, 0, liveRestricted, jsvm.UndefValue()),
+			Set:    v.NativeFunction("set "+key, 1, liveRestricted, jsvm.UndefValue()),
+			HasGet: true, HasSet: true, HasEnumerable: true,
+			Configurable: true, HasConfigurable: true,
+		})
+	}
+
+	// Function itself only throws: programs cannot compile text at run time.
+	v.Ctor("Function", 1, liveFunctionCtor, fp, jsvm.UndefValue())
+}
+
+// liveFunctionCtor is Function(...) and new Function(...).
+func liveFunctionCtor(v *jsvm.Vm, _ jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	return jsvm.UndefValue(), v.ThrowTypeError("The Function constructor is not supported; write the function inline.")
+}
+
+// liveRestricted is each half of Function.prototype's caller and arguments.
+func liveRestricted(v *jsvm.Vm, _ jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	return jsvm.UndefValue(), v.ThrowTypeError(restrictedMsg)
+}
+
+// functionReceiver checks that the receiver of Function.prototype.method is
+// callable.
+func functionReceiver(v *jsvm.Vm, this jsvm.Value, method string) error {
+	if v.IsCallable(this) {
+		return nil
+	}
+	return v.ThrowTypeError("Function.prototype." + method + " called on incompatible receiver " + v.DescribeValue(this) + ".")
+}
+
+// liveFunctionToString is Function.prototype.toString.
+func liveFunctionToString(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	if err := functionReceiver(v, this, "toString"); err != nil {
+		return jsvm.UndefValue(), err
+	}
+	text, err := v.FuncText(this.Obj)
+	if err != nil {
+		return jsvm.UndefValue(), err
+	}
+	return v.StrVal(text), nil
+}
+
+// liveFunctionCall is Function.prototype.call.
+func liveFunctionCall(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	if err := functionReceiver(v, this, "call"); err != nil {
+		return jsvm.UndefValue(), err
+	}
+	var rest []jsvm.Value
+	if len(args) > 1 {
+		rest = args[1:]
+	}
+	return v.Invoke(this, liveArg(args, 0), rest)
+}
+
+// liveFunctionApply is Function.prototype.apply: undefined or null passes no
+// arguments, an object is read as an array-like list, and anything else
+// throws.
+func liveFunctionApply(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	if err := functionReceiver(v, this, "apply"); err != nil {
+		return jsvm.UndefValue(), err
+	}
+	var list []jsvm.Value
+	switch a := liveArg(args, 1); a.Kind {
+	case jsvm.KindUndef, jsvm.KindNull:
+	case jsvm.KindObj:
+		var err error
+		if list, err = applyList(v, a.Obj); err != nil {
+			return jsvm.UndefValue(), err
+		}
+	default:
+		return jsvm.UndefValue(), v.ThrowTypeError("Function.prototype.apply expects an array-like argument list.")
+	}
+	return v.Invoke(this, liveArg(args, 0), list)
+}
+
+// applyList reads object id as apply's argument list: an array's items with
+// holes as undefined, or else length, as an integer clamped to the array
+// limit, and then each index through any getters.
+func applyList(v *jsvm.Vm, id jsvm.Id) ([]jsvm.Value, error) {
+	// An array is read directly.
+	if o := v.Heap.Get(id); o.Kind == jsvm.ObjArray {
+		out := make([]jsvm.Value, len(o.Items))
+		for i, it := range o.Items {
+			out[i] = it
+			if it.IsUninit() {
+				out[i] = jsvm.UndefValue()
+			}
+		}
+		return out, nil
+	}
+
+	// Any other object gives length elements.
+	lv, err := v.Get(id, v.Names.Length)
+	if err != nil {
+		return nil, err
+	}
+	n, err := v.ToNumber(lv)
+	if err != nil {
+		return nil, err
+	}
+	if math.IsNaN(n) {
+		n = 0
+	}
+	n = min(max(math.Trunc(n), 0), jsvm.MaxArrayItems)
+
+	// Each index is read through any getter, in order.
+	out := make([]jsvm.Value, int(n))
+	for i := range out {
+		if out[i], err = v.Get(id, v.Atoms.Intern(strconv.Itoa(i))); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// FunctionBind is Function.prototype.bind, ported from psychoscript's
+// function_bind: the bound function is named "bound <name>" and its length
+// is the target's less the bound arguments, at least 0, both read through
+// any getters on the target.
+func FunctionBind(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// Only a function binds; read its length and name first.
+	if err := functionReceiver(v, this, "bind"); err != nil {
+		return jsvm.UndefValue(), err
+	}
+	lv, err := v.Get(this.Obj, v.Names.Length)
+	if err != nil {
+		return jsvm.UndefValue(), err
+	}
+	nv, err := v.Get(this.Obj, v.Names.Name)
+	if err != nil {
+		return jsvm.UndefValue(), err
+	}
+
+	// An infinite length stays; any other number less the bound arguments
+	// is truncated and at least 0, and a non-number gives 0.
+	var boundArgs []jsvm.Value
+	if len(args) > 1 {
+		boundArgs = append([]jsvm.Value(nil), args[1:]...)
+	}
+	length := 0.0
+	if lv.Kind == jsvm.KindNum {
+		switch {
+		case math.IsInf(lv.Num, 1):
+			length = lv.Num
+		case !math.IsNaN(lv.Num) && !math.IsInf(lv.Num, -1):
+			length = max(math.Trunc(lv.Num)-float64(len(boundArgs)), 0)
+		}
+	}
+	name := "bound "
+	if nv.Kind == jsvm.KindStr {
+		name += v.Text(nv.Str)
+	}
+
+	// The bound function holds its length and name as read-only, hidden
+	// properties.
+	obj := jsvm.NewObj(v.Realm.FunctionProto, jsvm.ObjBound)
+	obj.Bound = &jsvm.BoundData{Target: this, This: liveArg(args, 0), Args: boundArgs}
+	obj.Props.PushNew(v.Names.Length, jsvm.NumValue(length), jsvm.PropConfigurable)
+	obj.Props.PushNew(v.Names.Name, v.StrVal(name), jsvm.PropConfigurable)
+	return jsvm.ObjValue(v.Alloc(obj)), nil
+}
+
+// liveArg returns args[i], or undefined when fewer were passed.
+func liveArg(args []jsvm.Value, i int) jsvm.Value {
+	if i < len(args) {
+		return args[i]
+	}
+	return jsvm.UndefValue()
+}

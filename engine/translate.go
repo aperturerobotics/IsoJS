@@ -25,6 +25,11 @@ func TranslateProgram(v *vm.Vm, prog *compiler.Program, atoms *compiler.Strings)
 		return nil, fmt.Errorf("engine: nil compiled program")
 	}
 
+	// Every prototype shares one copy of the program text for toString,
+	// held apart from prog so closures do not keep the compiled program.
+	src := new(string)
+	*src = prog.Source
+
 	// Remap compiler atoms to the target VM's string table.
 	mapAtom := func(a compiler.Atom) vm.Atom {
 		if atoms == nil {
@@ -86,6 +91,9 @@ func TranslateProgram(v *vm.Vm, prog *compiler.Program, atoms *compiler.Strings)
 			IsArrow: cp.IsArrow,
 			IsCtor:  cp.Class != 0,
 			Source:  cp.SourceTag,
+		}
+		if cp.Meta != nil && cp.Meta.Text != nil {
+			vp.Src, vp.Span = src, *cp.Meta.Text
 		}
 		if cp.Meta != nil && len(cp.Meta.Captures) > 0 {
 			vp.Captures = make([]vm.Capture, len(cp.Meta.Captures))

@@ -53,6 +53,7 @@ func compileAs(source string, typescript bool, atoms *Strings, internal, syncMod
 		return nil, err
 	}
 	return &Program{
+		Source:           source,
 		Protos:           c.protos,
 		Consts:           c.consts,
 		BigInts:          c.bigints,
@@ -2968,7 +2969,7 @@ func (c *bytecodeCompiler) compileClass(name string, super Expr, members []Class
 	var err *CompileError
 	if ctor != nil {
 		c.namesConstructor = true
-		ctorIdx, err = c.compileFunction(ctor, name, ctor.Params, ctor.Body, nil, false, false, false, true, isDerived, ctor.Sp)
+		ctorIdx, err = c.compileFunction(ctor, name, ctor.Params, ctor.Body, nil, false, false, false, true, isDerived, sp)
 	} else {
 		emptyBody := &BlockStmt{Sp: sp}
 		ctorIdx, err = c.compileFunction(emptyBody, name, nil, emptyBody, nil, false, false, false, true, isDerived, sp)

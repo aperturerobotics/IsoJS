@@ -285,7 +285,14 @@ func (v *Vm) setupRealm() {
 	r := &v.Realm
 	r.ObjectProto = v.Alloc(NewObj(NoID, ObjOrdinary))
 	plain := func() Id { return v.Alloc(NewObj(r.ObjectProto, ObjOrdinary)) }
-	r.FunctionProto = plain()
+
+	// Function.prototype is itself a function, named "" with length 0,
+	// that returns undefined.
+	fp := NewObj(r.ObjectProto, ObjNative)
+	fp.Native = &NativeData{Fn: func(*Vm, Value, []Value, Id) Res { return Ok(UndefValue()) }}
+	r.FunctionProto = v.Alloc(fp)
+
+	// Array.prototype is an array; the other prototypes are ordinary.
 	r.ArrayProto = v.Alloc(NewObj(r.ObjectProto, ObjArray))
 	r.StringProto = plain()
 	r.NumberProto = plain()
@@ -992,8 +999,8 @@ func (v *Vm) getProp(id Id, key Atom, receiver Value) Res {
 			}
 			return Ok(p.Value)
 		}
-		if obj.Kind == ObjClosure {
-			if val, ok := v.closureVirtual(obj, key); ok {
+		if obj.Kind == ObjClosure || obj.Kind == ObjNative {
+			if val, ok := v.funcVirtual(obj, key); ok {
 				return Ok(val)
 			}
 		}
@@ -1169,8 +1176,8 @@ func (v *Vm) deleteObjProp(id Id, key Atom) Res {
 	}
 	p, ok := obj.Props.Get(key)
 	if !ok {
-		// A closure's virtual name or length is deleted by its flag.
-		if _, virtual := v.closureVirtual(obj, key); virtual {
+		// A function's virtual name or length is deleted by its flag.
+		if _, virtual := v.funcVirtual(obj, key); virtual {
 			if fixed {
 				return ErrRes(v.cannotDeleteError(key))
 			}

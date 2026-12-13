@@ -101,6 +101,7 @@ func InstallBuiltinsWithConfig(v *vm.Vm, cfg BuiltinsConfig) {
 
 	// Object, Array, String, Function, Number, Boolean, Date, RegExp, Errors, WeakMap
 	object.Install(v)
+	object.InstallFunction(v)
 	object.InstallSymbol(v)
 	date.Install(v)
 	array.Setup(v)

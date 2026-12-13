@@ -241,7 +241,10 @@ func (p *parser) parseStmt() Stmt {
 		st := p.save()
 		p.next()
 		if p.cur.kind == tokFunction && !p.cur.lineBefore {
-			return p.parseFuncDecl(true, false)
+			// The function's text starts at async.
+			fd := p.parseFuncDecl(true, false)
+			fd.Sp.Start = st.cur.start
+			return fd
 		}
 		p.restore(st)
 	}
@@ -2229,7 +2232,9 @@ func (p *parser) parsePrimaryExpr() Expr {
 			st := p.save()
 			p.next()
 			if p.cur.kind == tokFunction && !p.cur.lineBefore {
-				return p.parseFuncExpr(true)
+				fe := p.parseFuncExpr(true)
+				fe.Sp.Start = st.cur.start
+				return fe
 			}
 			p.restore(st)
 		}
