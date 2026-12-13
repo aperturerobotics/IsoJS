@@ -2,25 +2,28 @@ package vm
 
 // Realm holds the intrinsic objects of a VM.
 type Realm struct {
-	ObjectProto                 Id
-	FunctionProto               Id
-	ArrayProto                  Id
-	StringProto                 Id
-	NumberProto                 Id
-	BooleanProto                Id
-	SymbolProto                 Id
-	ErrorProto                  Id
-	TypeErrorProto              Id
-	RangeErrorProto             Id
-	SyntaxErrorProto            Id
-	ReferenceErrorProto         Id
-	AggregateErrorProto         Id
-	PromiseProto                Id
-	PromiseThen                 Id
-	MapProto                    Id
-	SetProto                    Id
-	GeneratorProto              Id
-	ArgumentsValues             Id
+	ObjectProto         Id
+	FunctionProto       Id
+	ArrayProto          Id
+	StringProto         Id
+	NumberProto         Id
+	BooleanProto        Id
+	SymbolProto         Id
+	ErrorProto          Id
+	TypeErrorProto      Id
+	RangeErrorProto     Id
+	SyntaxErrorProto    Id
+	ReferenceErrorProto Id
+	AggregateErrorProto Id
+	PromiseProto        Id
+	PromiseThen         Id
+	MapProto            Id
+	SetProto            Id
+	GeneratorProto      Id
+	ArgumentsValues     Id
+	// ArrayValues is Array.prototype.values; an array whose Symbol.iterator
+	// is still this function is iterated by the VM directly.
+	ArrayValues                 Id
 	AsyncGeneratorProto         Id
 	GeneratorFunctionProto      Id
 	AsyncFunctionProto          Id

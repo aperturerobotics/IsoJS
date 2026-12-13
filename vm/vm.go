@@ -311,6 +311,7 @@ func (v *Vm) setupRealm() {
 	r.AsyncGeneratorFunctionProto = v.Alloc(NewObj(r.FunctionProto, ObjOrdinary))
 	r.PromiseThen = NoID
 	r.ArgumentsValues = NoID
+	r.ArrayValues = NoID
 
 	// Error prototypes carry their name and an empty message.
 	errProto := func(parent Id, name string) Id {

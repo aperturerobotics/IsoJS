@@ -1,0 +1,1 @@
+=> [[1,2],[{"status":"fulfilled","value":3}],"Promise.all expects a synchronous iterable, received a number.",[9],[9],[1,null,3],"RangeError:boom","Promise.any expects a synchronous iterable, received a data object."]

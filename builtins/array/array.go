@@ -69,6 +69,9 @@ func Setup(v *vm.VM) {
 	// Alias Array.prototype[Symbol.iterator] to Array.prototype.values.
 	if valuesFn, err := v.Get(ap, v.Atoms.Intern("values")); err == nil {
 		v.DefineHidden(ap, vm.SymIterator, valuesFn)
+		if valuesFn.Kind == vm.KindObj {
+			v.Realm.ArrayValues = valuesFn.Obj
+		}
 	}
 }
 
@@ -237,6 +240,19 @@ func collectArrayLike(v *vm.VM, src vm.Value) ([]vm.Value, error) {
 	if src.Kind != vm.KindObj {
 		return []vm.Value{}, nil
 	}
+
+	// An iterable follows the iterator protocol, which walks an array whose
+	// Symbol.iterator is still the built-in one.
+	iter, err := v.Get(src.Obj, vm.SymIterator)
+	if err != nil {
+		return nil, err
+	}
+	if v.IsCallable(iter) {
+		return v.CollectIterable(src)
+	}
+
+	// An array with no iterator method, in a realm without the builtins,
+	// reads its elements.
 	if v.IsArray(src) {
 		items := denseItems(v, src.Obj)
 		out := make([]vm.Value, len(items))
@@ -244,16 +260,6 @@ func collectArrayLike(v *vm.VM, src vm.Value) ([]vm.Value, error) {
 			out[i] = undefHole(item)
 		}
 		return out, nil
-	}
-	if !v.IsArray(src) {
-		// An iterable (Map, Set, generator, iterator) follows the iterator protocol.
-		iter, err := v.Get(src.Obj, vm.SymIterator)
-		if err != nil {
-			return nil, err
-		}
-		if v.IsCallable(iter) {
-			return v.CollectIterable(src)
-		}
 	}
 	if bd, ok := v.AsBytes(src.Obj); ok {
 		data := bd.Slice()

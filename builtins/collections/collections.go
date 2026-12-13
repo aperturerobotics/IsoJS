@@ -122,66 +122,6 @@ func requireTable(m *vm.VM, this vm.Value, isSet bool, method string) (vm.ID, *v
 	return 0, nil, m.ThrowTypeError(fmt.Sprintf("%s.prototype.%s called on incompatible receiver", label, method))
 }
 
-func collectIterable(m *vm.VM, src vm.Value) ([]vm.Value, error) {
-	// Fast path for arrays and Map/Set instances.
-	if src.Kind == vm.KindStr {
-		s, err := m.ToString(src)
-		if err != nil {
-			return nil, err
-		}
-		var items []vm.Value
-		for _, r := range s {
-			items = append(items, m.StrVal(string(r)))
-		}
-		return items, nil
-	}
-	if src.Kind != vm.KindObj {
-		return nil, m.ThrowTypeError("value is not iterable")
-	}
-	o := m.Obj(src.Obj)
-	if o == nil {
-		return nil, m.ThrowTypeError("value is not iterable")
-	}
-
-	// Handle built-in array, set, map, and custom Symbol.iterator protocol.
-	switch o.Kind {
-	case vm.ObjArray:
-		out := make([]vm.Value, len(o.Items))
-		copy(out, o.Items)
-		return out, nil
-	case vm.ObjSet:
-		var out []vm.Value
-		pos := 0
-		for {
-			k, _, ok := o.Table.NextEntry(&pos)
-			if !ok {
-				return out, nil
-			}
-			out = append(out, k)
-		}
-	case vm.ObjMap:
-		var out []vm.Value
-		pos := 0
-		for {
-			k, v, ok := o.Table.NextEntry(&pos)
-			if !ok {
-				return out, nil
-			}
-			out = append(out, m.NewArray([]vm.Value{k, v}))
-		}
-	default:
-		iterFn := m.GetObj(src.Obj, vm.SymIterator)
-		if !m.IsCallable(iterFn) {
-			return nil, m.ThrowTypeError("value is not iterable")
-		}
-		iter, err := m.Invoke(iterFn, src, nil)
-		if err != nil {
-			return nil, err
-		}
-		return drainIterator(m, iter)
-	}
-}
-
 func drainIterator(m *vm.VM, iter vm.Value) ([]vm.Value, error) {
 	// Step iterator.next() until done is truthy.
 	if iter.Kind != vm.KindObj {
@@ -222,7 +162,7 @@ func mapCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 	}
 
 	// Populate entries from iterable of [key, value] entry objects.
-	items, err := collectIterable(m, src)
+	items, err := m.CollectIterable(src)
 	if err != nil {
 		return vm.Undef(), err
 	}
@@ -263,7 +203,7 @@ func setCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 	}
 
 	// Populate values from iterable.
-	items, err := collectIterable(m, src)
+	items, err := m.CollectIterable(src)
 	if err != nil {
 		return vm.Undef(), err
 	}
@@ -556,15 +496,20 @@ var combinatorNames = [4]string{"all", "allSettled", "any", "race"}
 
 func promiseCombinator(kind vm.CombKind) vm.HostFn {
 	return func(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-		// Collect iterable items, returning a rejected promise on iteration failure.
-		items, err := collectIterable(m, vm.Arg(args, 0))
-		if err != nil {
-			p := m.NewPromise()
-			e := m.TypeError(fmt.Sprintf("Promise.%s expects a synchronous iterable, received %s.", combinatorNames[kind], m.TypeOf(vm.Arg(args, 0))))
-			m.Reject(p, e)
-			return vm.ObjVal(p), nil
+		// Collect the items. A failure rejects the promise: with psychoscript's
+		// message for a value that is not iterable, else with the error thrown.
+		src := vm.Arg(args, 0)
+		items, err := m.CollectIterable(src)
+		if err == nil {
+			return combinePromises(m, kind, items), nil
 		}
-		return combinePromises(m, kind, items), nil
+		p := m.NewPromise()
+		reason := m.ErrorValue(err)
+		if !m.IsIterable(src) {
+			reason = m.TypeError(fmt.Sprintf("Promise.%s expects a synchronous iterable, received %s.", combinatorNames[kind], m.DescribeValue(src)))
+		}
+		m.Reject(p, reason)
+		return vm.ObjVal(p), nil
 	}
 }
 

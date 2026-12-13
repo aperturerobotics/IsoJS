@@ -90,6 +90,9 @@ const (
 	// ctrlTry is a try block guarded by a catch handler; leaving it pops
 	// the handler.
 	ctrlTry
+	// ctrlIter is an array pattern's open iterator, guarded by a finally
+	// handler; leaving it pops the handler and closes the iterator.
+	ctrlIter
 )
 
 type controlEntry struct {
@@ -1759,42 +1762,45 @@ func (c *bytecodeCompiler) copyCells(slots []uint32) {
 }
 
 func (c *bytecodeCompiler) compileForInOf(s *ForInOfStmt) *CompileError {
-	// Emit iterator setup, loop step, binding, body, and iterator close for for-in/for-of/for-await-of.
+	// Open the loop's iterator record. A for-of or for-await loop guards its
+	// body with a finally handler that closes the iterator when the binding
+	// or body throws, as psychoscript's for_of does; a for-in key list needs
+	// no closing.
 	lbls := c.takePendingLabels()
 	if err := c.compileExpr(s.Right); err != nil {
 		return err
 	}
-	iterSlot := c.newLocal()
-	if !s.IsOf {
-		c.emit(Op{Code: OpForIn})
-	} else if s.IsAwait {
-		c.emit(Op{Code: OpGetAsyncIter})
-	} else {
-		c.emit(Op{Code: OpGetIter})
+	slot := c.newIterSlot()
+	guard := -1
+	switch {
+	case !s.IsOf:
+		c.emit(Op{Code: OpForIn, A: slot})
+	case s.IsAwait:
+		c.emit(Op{Code: OpGetAsyncIter, A: slot, Flags: IterForAwait})
+	default:
+		c.emit(Op{Code: OpGetIter, A: slot, Flags: IterForOf})
 	}
-	c.emit(Op{Code: OpSetLocal, A: iterSlot})
+	if s.IsOf {
+		guard = c.emit(Op{Code: OpPushFinally})
+	}
 
 	// Register the loop control entry with its iterator slot.
 	f := c.cur()
 	f.controls = append(f.controls, controlEntry{
 		kind:      ctrlLoop,
 		labels:    lbls,
-		iterSlot:  iterSlot,
+		iterSlot:  slot,
 		hasIter:   s.IsOf,
 		iterAsync: s.IsAwait,
 	})
 
-	// Fetch the next iterator value and leave the loop when it is exhausted.
+	// Step the iterator, leaving the loop when it is done. A for-await loop
+	// awaits each value of its synchronous record.
 	loopTop := c.here()
-	c.emit(Op{Code: OpGetLocal, A: iterSlot})
+	exit := c.emit(Op{Code: OpIterNext, A: slot})
 	if s.IsAwait {
-		c.emit(Op{Code: OpIterNext})
 		c.emit(Op{Code: OpAwait})
-		c.emit(Op{Code: OpIterStep})
-	} else {
-		c.emit(Op{Code: OpIterNext})
 	}
-	exitJmp := c.emit(Op{Code: OpJumpIfFalse})
 
 	// Bind iteration value to left-hand declaration or target.
 	if s.LeftDecl != nil && len(s.LeftDecl.Decls) > 0 {
@@ -1811,24 +1817,89 @@ func (c *bytecodeCompiler) compileForInOf(s *ForInOfStmt) *CompileError {
 		c.emit(Op{Code: OpPop})
 	}
 
-	// Compile the body and jump back to fetch the next value.
+	// Compile the body and jump back to step again.
 	if err := c.compileStmt(s.Body); err != nil {
 		return err
 	}
 	c.emit(Op{Code: OpJump, A: loopTop})
-	c.patch(exitJmp)
+	c.patchExit(exit)
 
-	// Pop the control entry and patch continues and breaks.
+	// Pop the control entry and patch continues.
 	ctrl := f.controls[len(f.controls)-1]
 	f.controls = f.controls[:len(f.controls)-1]
 	for _, cont := range ctrl.continues {
 		c.patchTo(cont, loopTop)
 	}
+
+	// Drop the guard on the way out; the guard closes the iterator quietly
+	// and rethrows.
+	if guard >= 0 {
+		c.emit(Op{Code: OpPopTry})
+		end := c.emit(Op{Code: OpJump})
+		c.patch(guard)
+		c.emitCloseRethrow(slot)
+		c.patch(end)
+	}
+
+	// Breaks land past the guard, which they popped before closing.
 	endPos := c.here()
 	for _, brk := range ctrl.breaks {
 		c.patchTo(brk, endPos)
 	}
 	return nil
+}
+
+// newIterSlot allocates an iterator record: two adjacent locals holding the
+// iterator and the next method the VM calls to step it.
+func (c *bytecodeCompiler) newIterSlot() uint32 {
+	slot := c.newLocal()
+	c.newLocal()
+	return slot
+}
+
+// patchExit points the exit of OpIterNext at to the current offset.
+func (c *bytecodeCompiler) patchExit(at int) {
+	c.cur().code[at].B = c.here()
+}
+
+// emitCloseRethrow emits a finally handler's body for an iterator record:
+// it closes the iterator in slot quietly and rethrows the exception the
+// handler received.
+func (c *bytecodeCompiler) emitCloseRethrow(slot uint32) {
+	// Save the exception, close quietly and rethrow it.
+	exc := c.newLocal()
+	c.emit(Op{Code: OpSetLocal, A: exc})
+	c.emit(Op{Code: OpIterCloseQuiet, A: slot})
+	c.emit(Op{Code: OpGetLocal, A: exc})
+	c.emit(Op{Code: OpThrow})
+}
+
+// openPatternIter opens the iterator record of an array pattern over the
+// value on the stack, guarded by a finally handler and a ctrlIter control so
+// an abrupt exit closes it, and returns its slot and the guard.
+func (c *bytecodeCompiler) openPatternIter() (uint32, int) {
+	// Open the record, push the guard and track it for abrupt exits.
+	slot := c.newIterSlot()
+	c.emit(Op{Code: OpGetIter, A: slot, Flags: IterDestructure})
+	guard := c.emit(Op{Code: OpPushFinally})
+	f := c.cur()
+	f.controls = append(f.controls, controlEntry{kind: ctrlIter, iterSlot: slot, hasIter: true})
+	return slot, guard
+}
+
+// closePatternIter ends an array pattern opened by openPatternIter: the
+// iterator closes, unless done, and the guard closes it quietly and
+// rethrows, as psychoscript's close_iter_guard does.
+func (c *bytecodeCompiler) closePatternIter(slot uint32, guard int) {
+	// Drop the control, close on the normal path and emit the guard.
+	f := c.cur()
+	f.controls = f.controls[:len(f.controls)-1]
+	c.emit(Op{Code: OpPopTry})
+	c.emit(Op{Code: OpIterClose, A: slot})
+	end := c.emit(Op{Code: OpJump})
+	c.patch(guard)
+	c.emitCloseRethrow(slot)
+	c.patch(end)
 }
 
 func (c *bytecodeCompiler) compileReturn(s *ReturnStmt) *CompileError {
@@ -1883,9 +1954,13 @@ func (c *bytecodeCompiler) unwindControls(from, to int) *CompileError {
 	for i := from; i >= to; i-- {
 		ctrl := f.controls[i]
 		if ctrl.hasIter {
+			// Pop the iterator's guard, then close it; an async close
+			// awaits its result.
+			c.emit(Op{Code: OpPopTry})
 			if ctrl.iterAsync {
 				c.emit(Op{Code: OpAsyncClose, A: ctrl.iterSlot})
 				c.emit(Op{Code: OpAwait})
+				c.emit(Op{Code: OpPop})
 			} else {
 				c.emit(Op{Code: OpIterClose, A: ctrl.iterSlot})
 			}
@@ -2132,21 +2207,16 @@ func (c *bytecodeCompiler) bindPattern(pat Pattern, isInit bool) *CompileError {
 		}
 		return nil
 	case *ArrayPattern:
-		iterSlot := c.newLocal()
-		c.emit(Op{Code: OpGetIter})
-		c.emit(Op{Code: OpSetLocal, A: iterSlot})
+		slot, guard := c.openPatternIter()
 		for _, el := range p.Elems {
 			if el.Rest {
-				c.emit(Op{Code: OpGetLocal, A: iterSlot})
-				c.emit(Op{Code: OpIterRest})
+				c.emit(Op{Code: OpIterRest, A: slot})
 				if err := c.bindPattern(el.Pattern, isInit); err != nil {
 					return err
 				}
 				continue
 			}
-			c.emit(Op{Code: OpGetLocal, A: iterSlot})
-			c.emit(Op{Code: OpIterNext})
-			c.emit(Op{Code: OpPop})
+			c.emit(Op{Code: OpIterStep, A: slot})
 			if el.Pattern == nil {
 				c.emit(Op{Code: OpPop})
 				continue
@@ -2163,7 +2233,7 @@ func (c *bytecodeCompiler) bindPattern(pat Pattern, isInit bool) *CompileError {
 				return err
 			}
 		}
-		c.emit(Op{Code: OpIterCloseQuiet, A: iterSlot})
+		c.closePatternIter(slot, guard)
 		return nil
 	case *ObjectPattern:
 		// Keep the source on the stack: each property reads a copy, and the
@@ -2254,29 +2324,22 @@ func (c *bytecodeCompiler) assignTarget(target Expr) *CompileError {
 		valSlot := c.newLocal()
 		c.emit(Op{Code: OpDup})
 		c.emit(Op{Code: OpSetLocal, A: valSlot})
-		iterSlot := c.newLocal()
-		c.emit(Op{Code: OpGetIter})
-		c.emit(Op{Code: OpSetLocal, A: iterSlot})
+		slot, guard := c.openPatternIter()
 		for _, el := range t.Elems {
 			if el == nil {
-				c.emit(Op{Code: OpGetLocal, A: iterSlot})
-				c.emit(Op{Code: OpIterNext})
-				c.emit(Op{Code: OpPop})
+				c.emit(Op{Code: OpIterStep, A: slot})
 				c.emit(Op{Code: OpPop})
 				continue
 			}
 			if sp, ok := el.(*SpreadExpr); ok {
-				c.emit(Op{Code: OpGetLocal, A: iterSlot})
-				c.emit(Op{Code: OpIterRest})
+				c.emit(Op{Code: OpIterRest, A: slot})
 				if err := c.assignTarget(sp.Arg); err != nil {
 					return err
 				}
 				c.emit(Op{Code: OpPop})
 				continue
 			}
-			c.emit(Op{Code: OpGetLocal, A: iterSlot})
-			c.emit(Op{Code: OpIterNext})
-			c.emit(Op{Code: OpPop})
+			c.emit(Op{Code: OpIterStep, A: slot})
 			if as, ok := el.(*AssignExpr); ok && as.Op == "=" {
 				skip := c.emit(Op{Code: OpJumpIfNotUndef})
 				c.emit(Op{Code: OpPop})
@@ -2294,7 +2357,7 @@ func (c *bytecodeCompiler) assignTarget(target Expr) *CompileError {
 			}
 			c.emit(Op{Code: OpPop})
 		}
-		c.emit(Op{Code: OpIterCloseQuiet, A: iterSlot})
+		c.closePatternIter(slot, guard)
 		c.emit(Op{Code: OpGetLocal, A: valSlot})
 		return nil
 	case *ObjectExpr:
@@ -3169,15 +3232,14 @@ func (c *bytecodeCompiler) compileYield(y *YieldExpr) *CompileError {
 	}
 
 	// Delegate a yield* to an iterator held in a fresh local.
-	slot := c.newLocal()
+	slot := c.newIterSlot()
 	flags := uint8(0)
 	if c.cur().isAsync {
-		c.emit(Op{Code: OpGetAsyncIter})
+		c.emit(Op{Code: OpGetAsyncIter, A: slot, Flags: IterDelegate})
 		flags |= DelegateAsync
 	} else {
-		c.emit(Op{Code: OpGetIter})
+		c.emit(Op{Code: OpGetIter, A: slot, Flags: IterDelegate})
 	}
-	c.emit(Op{Code: OpSetLocal, A: slot})
 	c.emit(Op{Code: OpYieldStar, A: slot})
 	c.emit(Op{Code: OpDelegateCall, A: slot, Flags: flags})
 	c.emit(Op{Code: OpDelegateResult, A: slot})

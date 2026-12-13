@@ -887,7 +887,7 @@ func TestTryCatchFinallyVariants(t *testing.T) {
 func TestForInForOfForAwaitOf(t *testing.T) {
 	// for-in with const declaration.
 	_, _, f := compileF(t, "function f(o, g) { for (const k in o) { g(k); } }")
-	requireOps(t, f, "for-in", OpForIn, OpIterNext, OpJumpIfFalse)
+	requireOps(t, f, "for-in", OpForIn, OpIterNext)
 	if hasOp(f, OpGetIter) || hasOp(f, OpIterClose) {
 		t.Fatalf("for-in must not use GetIter/IterClose")
 	}
@@ -912,9 +912,9 @@ func TestForInForOfForAwaitOf(t *testing.T) {
 		t.Fatalf("expected 2 GetIter, got %+v", f.Code)
 	}
 
-	// for-await-of in async function: GetAsyncIter, IterNext + Await + IterStep; return closes asynchronously.
+	// for-await-of in async function: GetAsyncIter, IterNext + Await; return closes asynchronously.
 	_, _, f = compileF(t, "async function f(xs) { for await (const x of xs) { if (x) return x; } }")
-	requireOps(t, f, "for-await", OpGetAsyncIter, OpIterNext, OpAwait, OpIterStep, OpAsyncClose)
+	requireOps(t, f, "for-await", OpGetAsyncIter, OpIterNext, OpAwait, OpAsyncClose)
 	if !f.IsAsync {
 		t.Fatalf("expected async proto")
 	}
@@ -1133,8 +1133,8 @@ func TestCompoundAndLogicalAssignment(t *testing.T) {
 func TestDestructuringAssignmentTargets(t *testing.T) {
 	// Array target with hole, default, nested, rest, and member targets.
 	_, _, f := compileF(t, "function f(v, o, k) { let a, b, c, r; [a, , b = 5, [c], ...r] = v; [o.x, o[k]] = v; return a; }")
-	requireOps(t, f, "array assign", OpGetIter, OpIterNext, OpIterRest, OpIterCloseQuiet, OpJumpIfNotUndef, OpSetProp, OpSetElem)
-	if countOp(f, OpGetIter) != 3 || countOp(f, OpIterCloseQuiet) != 3 {
+	requireOps(t, f, "array assign", OpGetIter, OpIterStep, OpIterRest, OpIterClose, OpIterCloseQuiet, OpJumpIfNotUndef, OpSetProp, OpSetElem)
+	if countOp(f, OpGetIter) != 3 || countOp(f, OpIterClose) != 3 || countOp(f, OpIterCloseQuiet) != 3 {
 		t.Fatalf("expected 3 GetIter/IterCloseQuiet (outer, nested, second), got %+v", f.Code)
 	}
 

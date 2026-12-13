@@ -1,0 +1,417 @@
+package vm
+
+import (
+	"math"
+	"strconv"
+	"unicode/utf16"
+)
+
+// iter.go is the VM's iterator record, ported from psychoscript's open_record,
+// iter_step_with and iter_close. A record lives in two adjacent local slots:
+// the iterator, and the next method to call, which is undefined when the VM
+// steps a built-in iterator itself. Stepping is lazy, so a loop sees the
+// values its iterable produces as it runs, and a loop left early closes the
+// iterator through its return method.
+//
+// The VM steps an iterator itself when it opens the iterable directly: a
+// string, an array whose Symbol.iterator is still Array.prototype.values, a
+// Map, a Set, a byte view, a generator or a built-in iterator. Any other
+// value opens through its Symbol.iterator method, and a built-in iterator
+// that method returned is stepped through its next method, as a program
+// would.
+
+// Iteration contexts of OpGetIter's Flags, matching compiler.IterForOf and
+// its siblings, and iterSpread, which only OpArraySpread uses. Each words
+// the error for a value that is not iterable.
+const (
+	iterForOf       uint8 = 0
+	iterForAwait    uint8 = 1
+	iterDestructure uint8 = 2
+	iterDelegate    uint8 = 3
+	iterSpread      uint8 = 4
+)
+
+// exoticExhausted marks an exotic iterator that has reported done; it stays
+// done even if its target later grows, as %ArrayIteratorPrototype%.next
+// requires.
+const exoticExhausted = math.MaxInt
+
+// notIterable is the error for iterating src, which is not iterable, in
+// context ctx.
+func (v *Vm) notIterable(src Value, ctx uint8) Value {
+	switch ctx {
+	case iterDestructure:
+		return v.TypeError("Array destructuring requires a supported iterable value.")
+	case iterDelegate:
+		return v.TypeError("yield* requires a compatible iterable value.")
+	case iterSpread:
+		return v.TypeError("Spread requires a synchronous iterable.")
+	case iterForAwait:
+		return v.InvalidData("for await...of requires an iterable value, received " + v.DescribeValue(src) + ".")
+	default:
+		return v.InvalidData("for...of requires an iterable value, received " + v.DescribeValue(src) + ".")
+	}
+}
+
+// newListIter returns a built-in iterator over items, which nothing else
+// holds: an exotic iterator over a private array.
+func (v *Vm) newListIter(items []Value) Value {
+	arr := v.NewArray(items)
+	return v.NewExoticIter(arr.Obj, IterValues)
+}
+
+// newMapIter returns a built-in iterator over Map or Set id's entries.
+func (v *Vm) newMapIter(id Id, kind IterKind) Value {
+	obj := NewObj(v.Realm.IterProto, ObjMapIter)
+	obj.MapIter = &MapIterData{Target: id, Kind: kind}
+	return ObjValue(v.Alloc(obj))
+}
+
+// arrayWalked reports whether the VM may step array id itself: its
+// Symbol.iterator is still Array.prototype.values, or, in a realm without
+// the array builtins, absent.
+func (v *Vm) arrayWalked(id Id) bool {
+	r := v.getProp(id, SymIterator, ObjValue(id))
+	if r.IsErr {
+		return false
+	}
+	if v.Realm.ArrayValues == NoID {
+		// A realm without the array builtins has no values function to
+		// compare with; an array with no iterator method of its own is walked.
+		return r.Value.Kind == KindUndef
+	}
+	return r.Value.Kind == KindObj && r.Value.Obj == v.Realm.ArrayValues
+}
+
+// builtinIter reports whether id is an iterator the VM steps itself.
+func (v *Vm) builtinIter(id Id) bool {
+	switch v.Heap.Get(id).Kind {
+	case ObjExoticIter, ObjMapIter, ObjGenerator:
+		return true
+	}
+	return false
+}
+
+// openIter opens an iterator record over src in context ctx: the iterator
+// and the next method to call, undefined when the VM steps the iterator
+// itself.
+func (v *Vm) openIter(src Value, ctx uint8) (it, next Value, errVal *Value) {
+	// Open the values the VM walks itself.
+	switch src.Kind {
+	case KindStr:
+		return v.newListIter(v.codePoints(src)), UndefValue(), nil
+	case KindObj:
+		obj := v.Heap.Get(src.Obj)
+		switch obj.Kind {
+		case ObjArray:
+			if v.arrayWalked(src.Obj) {
+				return v.NewExoticIter(src.Obj, IterValues), UndefValue(), nil
+			}
+		case ObjMap:
+			return v.newMapIter(src.Obj, IterEntries), UndefValue(), nil
+		case ObjSet:
+			return v.newMapIter(src.Obj, IterValues), UndefValue(), nil
+		case ObjExoticIter, ObjMapIter, ObjGenerator:
+			return src, UndefValue(), nil
+		case ObjBytes:
+			if _, ok := v.AsBytes(src.Obj); ok {
+				return v.NewExoticIter(src.Obj, IterValues), UndefValue(), nil
+			}
+		}
+	default:
+		e := v.notIterable(src, ctx)
+		return UndefValue(), UndefValue(), &e
+	}
+
+	// Call any other object's Symbol.iterator method.
+	r := v.getProp(src.Obj, SymIterator, src)
+	if r.IsErr {
+		return UndefValue(), UndefValue(), &r.Err
+	}
+	if r.Value.Kind == KindUndef || r.Value.Kind == KindNull {
+		e := v.notIterable(src, ctx)
+		return UndefValue(), UndefValue(), &e
+	}
+	if !v.IsCallable(r.Value) {
+		e := v.TypeError("Iterator method must be a function.")
+		return UndefValue(), UndefValue(), &e
+	}
+	res := v.Call(r.Value, src, nil)
+	if res.IsErr {
+		return UndefValue(), UndefValue(), &res.Err
+	}
+	it = res.Value
+	if it.Kind != KindObj {
+		e := v.TypeError("Iterator method result must be an object.")
+		return UndefValue(), UndefValue(), &e
+	}
+
+	// A generator steps itself; any other iterator keeps its next method.
+	if v.Heap.Get(it.Obj).Kind == ObjGenerator {
+		return it, UndefValue(), nil
+	}
+	nr := v.getProp(it.Obj, v.Names.Next, it)
+	if nr.IsErr {
+		return UndefValue(), UndefValue(), &nr.Err
+	}
+	if !v.IsCallable(nr.Value) {
+		e := v.TypeError("Iterator next must be a function.")
+		return UndefValue(), UndefValue(), &e
+	}
+	return it, nr.Value, nil
+}
+
+// codePoints splits string s into its code points; a lone surrogate is its
+// own step.
+func (v *Vm) codePoints(s Value) []Value {
+	// Split a string with no unpaired surrogates by rune.
+	text := v.Text(s.Str)
+	var out []Value
+	if !HasMark(text) {
+		for _, r := range text {
+			out = append(out, v.StrVal(string(r)))
+		}
+		return out
+	}
+
+	// Otherwise walk its UTF-16 units, joining each surrogate pair.
+	units := UnitsOf(text)
+	for i := 0; i < len(units); i++ {
+		n := 1
+		if utf16.IsSurrogate(rune(units[i])) && i+1 < len(units) && units[i] < 0xDC00 && units[i+1] >= 0xDC00 && units[i+1] <= 0xDFFF {
+			n = 2
+		}
+		out = append(out, v.StrVal(StringFromUnits(units[i:i+n])))
+		i += n - 1
+	}
+	return out
+}
+
+// iterStep advances the record (it, next): the next value, or ok false once
+// the iterator is done.
+func (v *Vm) iterStep(it, next Value) (val Value, ok bool, errVal *Value) {
+	// A cleared record is done.
+	if it.Kind != KindObj {
+		return UndefValue(), false, nil
+	}
+
+	// Step the iterators the VM runs itself.
+	if next.Kind == KindUndef {
+		switch v.Heap.Get(it.Obj).Kind {
+		case ObjExoticIter:
+			val, ok = v.StepExoticIter(it.Obj)
+			return val, ok, nil
+		case ObjMapIter:
+			val, ok = v.StepMapIter(it.Obj)
+			return val, ok, nil
+		case ObjGenerator:
+			val, done, thrown := v.ResumeGenerator(it.Obj, 0, UndefValue())
+			if thrown != nil {
+				return UndefValue(), false, thrown
+			}
+			return val, !done, nil
+		}
+		nr := v.getProp(it.Obj, v.Names.Next, it)
+		if nr.IsErr {
+			return UndefValue(), false, &nr.Err
+		}
+		next = nr.Value
+	}
+
+	// Call next and read the result's done and value.
+	res := v.Call(next, it, nil)
+	if res.IsErr {
+		return UndefValue(), false, &res.Err
+	}
+	if res.Value.Kind != KindObj {
+		e := v.TypeError("Iterator next() result must be an object.")
+		return UndefValue(), false, &e
+	}
+
+	// Read done, then value, through any getters.
+	d := v.getProp(res.Value.Obj, v.Names.Done, res.Value)
+	if d.IsErr {
+		return UndefValue(), false, &d.Err
+	}
+	if v.truthy(d.Value) {
+		return UndefValue(), false, nil
+	}
+	r := v.getProp(res.Value.Obj, v.Names.Value, res.Value)
+	if r.IsErr {
+		return UndefValue(), false, &r.Err
+	}
+	return r.Value, true, nil
+}
+
+// iterClose closes iterator it, which a loop or pattern left before it was
+// done: a suspended generator returns, a built-in iterator needs nothing,
+// and any other iterator's return method is called.
+func (v *Vm) iterClose(it Value) *Value {
+	// A cleared record has nothing to close.
+	if it.Kind != KindObj {
+		return nil
+	}
+
+	// Return a suspended generator; built-in iterators need nothing.
+	obj := v.Heap.Get(it.Obj)
+	switch obj.Kind {
+	case ObjGenerator:
+		if obj.Gen != nil && obj.Gen.Status == GenSuspended && obj.Gen.Saved != nil {
+			_, _, thrown := v.ResumeGenerator(it.Obj, 1, UndefValue())
+			return thrown
+		}
+		return nil
+	case ObjExoticIter, ObjMapIter:
+		return nil
+	}
+
+	// Call any other iterator's return method and check its result.
+	r := v.getProp(it.Obj, v.Names.Return, it)
+	if r.IsErr {
+		return &r.Err
+	}
+	if r.Value.Kind == KindUndef || r.Value.Kind == KindNull {
+		return nil
+	}
+	if !v.IsCallable(r.Value) {
+		e := v.TypeError("Iterator return must be a function.")
+		return &e
+	}
+	res := v.Call(r.Value, it, nil)
+	if res.IsErr {
+		return &res.Err
+	}
+	if res.Value.Kind != KindObj {
+		e := v.TypeError("Iterator return() result must be an object.")
+		return &e
+	}
+	return nil
+}
+
+// iterSlots returns the stack index of the iterator record in local slot of
+// frame f; the next method is in the slot after it.
+func iterSlots(f *Frame, slot uint32) int {
+	return f.Base + 2 + int(slot)
+}
+
+// iterRest steps the record in slot to its end, collecting the values.
+func (v *Vm) iterRest(f *Frame, slot uint32) ([]Value, *Value) {
+	at := iterSlots(f, slot)
+	var items []Value
+	for {
+		val, ok, errVal := v.iterStep(v.Stack[at], v.Stack[at+1])
+		if errVal != nil {
+			v.Stack[at] = UndefValue()
+			return nil, errVal
+		}
+		if !ok {
+			v.Stack[at] = UndefValue()
+			return items, nil
+		}
+		items = append(items, val)
+	}
+}
+
+// forInKeys lists the keys a for-in loop over src visits: the enumerable
+// string keys of src and its prototypes, each once, where an own key shadows
+// the same key further up the chain, enumerable or not.
+func (v *Vm) forInKeys(src Value) []Value {
+	var keys []Value
+	switch src.Kind {
+	case KindObj:
+		visited := make(map[Atom]bool)
+		for cur := src.Obj; cur != NoID; cur = v.Heap.Get(cur).Proto {
+			for _, k := range v.OwnPropertyKeys(cur) {
+				if visited[k] || v.IsSymbolKey(k) {
+					continue
+				}
+				visited[k] = true
+				if s, ok := v.OwnSlot(cur, k); ok && s.Enumerable {
+					keys = append(keys, v.StrVal(v.Atoms.Text(k)))
+				}
+			}
+		}
+	case KindStr:
+		for i := range UnitLen(v.Atoms.Get(src.Str)) {
+			keys = append(keys, v.StrVal(strconv.Itoa(i)))
+		}
+	}
+	return keys
+}
+
+// StepExoticIter advances exotic iterator id over an array or byte view: the
+// next element shaped by the iterator's kind, or ok false once it is done.
+func (v *Vm) StepExoticIter(id Id) (Value, bool) {
+	// Find the iterator's position.
+	obj := v.Heap.Get(id)
+	if obj.Kind != ObjExoticIter || obj.Exotic == nil {
+		return UndefValue(), false
+	}
+	ed := obj.Exotic
+	idx := ed.Pos
+	if idx == exoticExhausted {
+		return UndefValue(), false
+	}
+
+	// Read the element at the position from a byte buffer or an array.
+	var el Value
+	if bd, ok := v.AsBytes(ed.Target); ok {
+		data := bd.Slice()
+		if idx >= len(data) {
+			ed.Pos = exoticExhausted
+			return UndefValue(), false
+		}
+		el = NumValue(float64(data[idx]))
+	} else if t := v.Heap.Get(ed.Target); t.Kind == ObjArray {
+		if idx >= len(t.Items) {
+			ed.Pos = exoticExhausted
+			return UndefValue(), false
+		}
+		el = t.Items[idx]
+		if el.Kind == KindUninit {
+			el = UndefValue()
+		}
+	} else {
+		return UndefValue(), false
+	}
+
+	// Advance and shape the result by the iteration kind.
+	ed.Pos++
+	switch ed.Kind {
+	case IterKeys:
+		return NumValue(float64(idx)), true
+	case IterValues:
+		return el, true
+	default:
+		return v.NewArray([]Value{NumValue(float64(idx)), el}), true
+	}
+}
+
+// IsIterable reports whether src can be iterated, as psychoscript's
+// is_iterable does: a string, a built-in collection or iterator, or an object
+// whose Symbol.iterator, found along its chain, is a getter or not nullish.
+// It calls no getter.
+func (v *Vm) IsIterable(src Value) bool {
+	// Strings and the built-in kinds iterate.
+	if src.Kind == KindStr {
+		return true
+	}
+	if src.Kind != KindObj {
+		return false
+	}
+	switch v.Heap.Get(src.Obj).Kind {
+	case ObjArray, ObjMap, ObjSet, ObjGenerator, ObjExoticIter, ObjMapIter:
+		return true
+	}
+
+	// Any other object needs a Symbol.iterator along its chain.
+	for cur := src.Obj; cur != NoID; cur = v.Heap.Get(cur).Proto {
+		if p, ok := v.Heap.Get(cur).Props.Get(SymIterator); ok {
+			if p.Getter != nil {
+				return true
+			}
+			return p.Value.Kind != KindUndef && p.Value.Kind != KindNull
+		}
+	}
+	return false
+}

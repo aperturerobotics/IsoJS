@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"strconv"
-	"unicode/utf16"
 )
 
 // execExtOp executes extended compiler opcodes (fused local ops, spread/rest,
@@ -44,13 +43,25 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 
 	// Spread and rest.
 	case OpArraySpread:
+		// Step the source to its end, then append its values.
 		src := v.pop()
 		arr := v.top()
-		if arr.Kind == KindObj {
-			items, errVal, isErr := v.collectIterable(src)
-			if isErr {
-				return Exit{}, errVal, execThrow
+		it, next, errVal := v.openIter(src, iterSpread)
+		if errVal != nil {
+			return Exit{}, *errVal, execThrow
+		}
+		var items []Value
+		for {
+			val, ok, errVal := v.iterStep(it, next)
+			if errVal != nil {
+				return Exit{}, *errVal, execThrow
 			}
+			if !ok {
+				break
+			}
+			items = append(items, val)
+		}
+		if arr.Kind == KindObj {
 			aObj := v.Heap.Get(arr.Obj)
 			aObj.Items = append(aObj.Items, items...)
 		}
@@ -94,78 +105,60 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 
 	// Iterators and for-in / for-of.
 	case OpForIn:
-		src := v.pop()
-		var keys []Value
-		if src.Kind == KindObj {
-			// Every own key shadows the same key further up the chain, enumerable or not.
-			visited := make(map[Atom]bool)
-			for cur := src.Obj; cur != NoID; cur = v.Heap.Get(cur).Proto {
-				for _, k := range v.OwnPropertyKeys(cur) {
-					if visited[k] || v.IsSymbolKey(k) {
-						continue
-					}
-					visited[k] = true
-					if s, ok := v.OwnSlot(cur, k); ok && s.Enumerable {
-						keys = append(keys, v.StrVal(v.Atoms.Text(k)))
-					}
-				}
-			}
-		} else if src.Kind == KindStr {
-			for i := range UnitLen(v.Atoms.Get(src.Str)) {
-				keys = append(keys, v.StrVal(strconv.Itoa(i)))
-			}
-		}
-		v.push(v.newSliceIter(keys))
+		at := iterSlots(f, op.A)
+		v.Stack[at] = v.newListIter(v.forInKeys(v.pop()))
+		v.Stack[at+1] = UndefValue()
 	case OpGetIter, OpGetAsyncIter:
-		src := v.pop()
-		items, errVal, isErr := v.collectIterable(src)
-		if isErr {
-			return Exit{}, errVal, execThrow
+		// A for-await loop steps a synchronous record for now and awaits
+		// each value.
+		ctx := op.Flags
+		if op.Code == OpGetAsyncIter {
+			ctx = iterForAwait
 		}
-		v.push(v.newSliceIter(items))
-	case OpIterNext:
-		iterVal := v.pop()
-		if iterVal.Kind == KindObj {
-			obj := v.Heap.Get(iterVal.Obj)
-			idxAtom := v.Atoms.Intern("__idx")
-			idx := int(v.getObjProp(iterVal.Obj, idxAtom).Num)
-			if idx < len(obj.Items) {
-				val := obj.Items[idx]
-				v.defineOwn(iterVal.Obj, idxAtom, NumValue(float64(idx+1)), PropHidden)
-				v.push(val)
-				v.push(BoolValue(true))
+		it, next, errVal := v.openIter(v.pop(), ctx)
+		if errVal != nil {
+			return Exit{}, *errVal, execThrow
+		}
+		at := iterSlots(f, op.A)
+		v.Stack[at] = it
+		v.Stack[at+1] = next
+	case OpIterNext, OpIterStep:
+		// IterNext pushes the next value or jumps to B; IterStep pushes the
+		// next value or undefined. A finished record's iterator is cleared,
+		// so nothing closes it again.
+		at := iterSlots(f, op.A)
+		val, ok, errVal := v.iterStep(v.Stack[at], v.Stack[at+1])
+		if errVal != nil {
+			v.Stack[at] = UndefValue()
+			return Exit{}, *errVal, execThrow
+		}
+		if !ok {
+			v.Stack[at] = UndefValue()
+			if op.Code == OpIterNext {
+				f.PC = int(op.B)
 				return Exit{}, UndefValue(), execContinue
 			}
 		}
-		v.push(BoolValue(false))
-	case OpIterStep:
-		resObj := v.pop()
-		if resObj.Kind == KindObj {
-			done := v.getObjProp(resObj.Obj, v.Names.Done)
-			if v.Truthy(done) {
-				v.push(BoolValue(false))
-			} else {
-				v.push(v.getObjProp(resObj.Obj, v.Names.Value))
-				v.push(BoolValue(true))
-			}
-		} else {
-			v.push(BoolValue(false))
-		}
-	case OpIterClose, OpIterCloseQuiet, OpAsyncClose:
-		// Iterator local slot is in op.A; nothing is popped from the operand stack.
+		v.push(val)
 	case OpIterRest:
-		iterVal := v.pop()
-		var rest []Value
-		if iterVal.Kind == KindObj {
-			obj := v.Heap.Get(iterVal.Obj)
-			idxAtom := v.Atoms.Intern("__idx")
-			idx := int(v.getObjProp(iterVal.Obj, idxAtom).Num)
-			if idx < len(obj.Items) {
-				rest = append(rest, obj.Items[idx:]...)
-				v.defineOwn(iterVal.Obj, idxAtom, NumValue(float64(len(obj.Items))), PropHidden)
-			}
+		items, errVal := v.iterRest(f, op.A)
+		if errVal != nil {
+			return Exit{}, *errVal, execThrow
 		}
-		v.push(v.NewArray(rest))
+		v.push(v.NewArray(items))
+	case OpIterClose, OpIterCloseQuiet, OpAsyncClose:
+		// Take the iterator out of its slot and close it. AsyncClose leaves
+		// undefined for the await that follows it.
+		at := iterSlots(f, op.A)
+		it := v.Stack[at]
+		v.Stack[at] = UndefValue()
+		errVal := v.iterClose(it)
+		if op.Code == OpAsyncClose {
+			v.push(UndefValue())
+		}
+		if errVal != nil && op.Code != OpIterCloseQuiet {
+			return Exit{}, *errVal, execThrow
+		}
 
 	// Destructuring.
 	case OpDestructElem:
@@ -454,163 +447,25 @@ func (v *Vm) execFusedTriad(f *Frame, op Op) (Exit, Value, execStatus) {
 	return Exit{}, UndefValue(), execContinue
 }
 
-// CollectIterable returns the values src yields through the iteration protocol.
+// CollectIterable drains src through the iteration protocol, as for-of does,
+// and returns its values; psychoscript's builtins report a non-iterable with
+// the for-of message.
 func (v *Vm) CollectIterable(src Value) ([]Value, error) {
-	items, errVal, isErr := v.collectIterable(src)
-	if isErr {
-		return nil, v.Throw(errVal)
+	it, next, errVal := v.openIter(src, iterForOf)
+	if errVal != nil {
+		return nil, v.Throw(*errVal)
 	}
-	return items, nil
-}
-
-func (v *Vm) collectIterable(src Value) ([]Value, Value, bool) {
-	switch src.Kind {
-	case KindObj:
-		obj := v.Heap.Get(src.Obj)
-		if obj.Kind == ObjArray || len(obj.Items) > 0 {
-			out := make([]Value, len(obj.Items))
-			copy(out, obj.Items)
-			return out, UndefValue(), false
+	var out []Value
+	for {
+		val, ok, errVal := v.iterStep(it, next)
+		if errVal != nil {
+			return nil, v.Throw(*errVal)
 		}
-		if obj.Kind == ObjMap && obj.Table != nil {
-			out := make([]Value, 0, obj.Table.Live)
-			for _, e := range obj.Table.Entries {
-				if !e.Deleted {
-					out = append(out, v.NewArray([]Value{e.Key, e.Val}))
-				}
-			}
-			return out, UndefValue(), false
+		if !ok {
+			return out, nil
 		}
-		if obj.Kind == ObjSet && obj.Table != nil {
-			out := make([]Value, 0, obj.Table.Live)
-			for _, e := range obj.Table.Entries {
-				if !e.Deleted {
-					out = append(out, e.Key)
-				}
-			}
-			return out, UndefValue(), false
-		}
-		if obj.Kind == ObjMapIter && obj.MapIter != nil && obj.MapIter.Target != NoID {
-			target := v.Heap.Get(obj.MapIter.Target)
-			var out []Value
-			if target.Table != nil {
-				for i := obj.MapIter.Pos; i < len(target.Table.Entries); i++ {
-					e := target.Table.Entries[i]
-					if e.Deleted {
-						continue
-					}
-					switch obj.MapIter.Kind {
-					case IterKeys:
-						out = append(out, e.Key)
-					case IterValues:
-						if target.Kind == ObjSet {
-							out = append(out, e.Key)
-						} else {
-							out = append(out, e.Val)
-						}
-					default:
-						if target.Kind == ObjSet {
-							out = append(out, v.NewArray([]Value{e.Key, e.Key}))
-						} else {
-							out = append(out, v.NewArray([]Value{e.Key, e.Val}))
-						}
-					}
-				}
-				obj.MapIter.Pos = len(target.Table.Entries)
-			}
-			return out, UndefValue(), false
-		}
-		if obj.Kind == ObjBytes && obj.Bytes != nil && obj.Bytes.Store != NoID {
-			buf := v.Heap.Get(obj.Bytes.Store).Storage
-			end := obj.Bytes.Start + obj.Bytes.Len
-			if end > len(buf) {
-				end = len(buf)
-			}
-			if obj.Bytes.Start >= 0 && obj.Bytes.Start <= end {
-				out := make([]Value, end-obj.Bytes.Start)
-				for i, b := range buf[obj.Bytes.Start:end] {
-					out[i] = NumValue(float64(b))
-				}
-				return out, UndefValue(), false
-			}
-		}
-		if p, ok := obj.Props.Get(v.Atoms.Intern("__items")); ok {
-			itemsVal := p.Value
-			if p.Getter != nil {
-				res := v.Call(*p.Getter, src, nil)
-				if res.IsErr {
-					return nil, res.Err, true
-				}
-				itemsVal = res.Value
-			}
-			if itemsVal.Kind == KindObj {
-				itObj := v.Heap.Get(itemsVal.Obj)
-				out := make([]Value, len(itObj.Items))
-				copy(out, itObj.Items)
-				return out, UndefValue(), false
-			}
-		}
-		// Fall back to the ES Symbol.iterator protocol if present on the prototype chain.
-		iterMethod := v.getObjProp(src.Obj, SymIterator)
-		if v.IsCallable(iterMethod) {
-			itRes := v.Call(iterMethod, src, nil)
-			if itRes.IsErr {
-				return nil, itRes.Err, true
-			}
-			if itRes.Value.Kind == KindObj {
-				nextMethod := v.getObjProp(itRes.Value.Obj, v.Atoms.Intern("next"))
-				if v.IsCallable(nextMethod) {
-					var out []Value
-					for {
-						stepRes := v.Call(nextMethod, itRes.Value, nil)
-						if stepRes.IsErr {
-							return nil, stepRes.Err, true
-						}
-						if stepRes.Value.Kind != KindObj {
-							break
-						}
-						done := v.getObjProp(stepRes.Value.Obj, v.Atoms.Intern("done"))
-						if v.Truthy(done) {
-							break
-						}
-						out = append(out, v.getObjProp(stepRes.Value.Obj, v.Atoms.Intern("value")))
-					}
-					return out, UndefValue(), false
-				}
-			}
-		}
-		return nil, v.TypeError("value is not iterable"), true
-	case KindStr:
-		s := v.Text(src.Str)
-		// Strings iterate by code point; a lone surrogate is its own step.
-		var out []Value
-		if !HasMark(s) {
-			for _, r := range s {
-				out = append(out, v.StrVal(string(r)))
-			}
-			return out, UndefValue(), false
-		}
-		units := UnitsOf(s)
-		for i := 0; i < len(units); i++ {
-			n := 1
-			if utf16.IsSurrogate(rune(units[i])) && i+1 < len(units) && units[i] < 0xDC00 && units[i+1] >= 0xDC00 && units[i+1] <= 0xDFFF {
-				n = 2
-			}
-			out = append(out, v.StrVal(StringFromUnits(units[i:i+n])))
-			i += n - 1
-		}
-		return out, UndefValue(), false
-	default:
-		return nil, v.TypeError("value is not iterable"), true
+		out = append(out, val)
 	}
-}
-
-func (v *Vm) newSliceIter(items []Value) Value {
-	proto := v.Realm.ObjectProto
-	id := v.Alloc(NewObj(proto, ObjOrdinary))
-	v.Heap.Get(id).Items = items
-	v.defineOwn(id, v.Atoms.Intern("__idx"), NumValue(0), PropHidden)
-	return ObjValue(id)
 }
 
 // defineAccessorHalf defines one half of accessor key on object id, as an

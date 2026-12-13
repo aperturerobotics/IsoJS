@@ -88,58 +88,6 @@ func ExoticIter(v *vm.VM, target vm.Id, kind vm.IterKind) vm.Value {
 	return v.NewExoticIter(target, kind)
 }
 
-// exhausted marks an exotic iterator that has already reported done; once
-// finished it stays finished even if its target later grows, as ECMAScript
-// %ArrayIteratorPrototype%.next requires.
-const exhausted = math.MaxInt
-
-func exoticStep(v *vm.VM, id vm.Id) (vm.Value, bool) {
-	// Advance an exotic iterator over Bytes or Array targets.
-	obj := v.Obj(id)
-	if obj == nil || obj.Kind != vm.ObjExoticIter || obj.Exotic == nil {
-		return vm.UndefVal(), false
-	}
-	ed := obj.Exotic
-	idx := ed.Pos
-	if idx == exhausted {
-		return vm.UndefVal(), false
-	}
-
-	// Read the element at the current position from a byte buffer or an array.
-	var el vm.Value
-	if bd, ok := v.AsBytes(ed.Target); ok {
-		data := bd.Slice()
-		if idx >= len(data) {
-			ed.Pos = exhausted
-			return vm.UndefVal(), false
-		}
-		el = vm.NumVal(float64(data[idx]))
-	} else if v.IsArray(vm.ObjVal(ed.Target)) {
-		items := v.Obj(ed.Target).Items
-		if idx >= len(items) {
-			ed.Pos = exhausted
-			return vm.UndefVal(), false
-		}
-		el = items[idx]
-		if el.IsUninit() {
-			el = vm.UndefVal()
-		}
-	} else {
-		return vm.UndefVal(), false
-	}
-
-	// Advance the position and shape the result by iteration kind.
-	ed.Pos++
-	switch ed.Kind {
-	case vm.IterKeys:
-		return vm.NumVal(float64(idx)), true
-	case vm.IterValues:
-		return el, true
-	default:
-		return v.NewArray([]vm.Value{vm.NumVal(float64(idx)), el}), true
-	}
-}
-
 func iterNext(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Step built-in and exotic iterators and wrap the result in { value, done }.
 	if this.Kind != vm.KindObj {
@@ -153,7 +101,7 @@ func iterNext(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) 
 	var ok bool
 	switch obj.Kind {
 	case vm.ObjExoticIter:
-		val, ok = exoticStep(v, this.Obj)
+		val, ok = v.StepExoticIter(this.Obj)
 	case vm.ObjMapIter:
 		val, ok = v.StepMapIter(this.Obj)
 	default:
