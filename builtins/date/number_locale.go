@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/aperturerobotics/isojs/builtins/datelocale"
+	"github.com/aperturerobotics/isojs/locale/cldr"
 	"github.com/aperturerobotics/isojs/value"
 )
 
@@ -163,10 +164,6 @@ const (
 	currencyCodeLen      = 3
 	unicodeTypeSubMin    = 3
 	unicodeTypeSubMax    = 8
-	defaultGroupSize     = 3
-	indianSecondaryGroup = 2
-	minusSignASCII       = "-"
-	minusSignTypographic = "\u2212"
 	infinitySymbol       = "\u221e"
 	nanSymbol            = "NaN"
 )
@@ -607,164 +604,16 @@ func isASCIIAlnum(s string) bool {
 	return true
 }
 
-// ---------- locale symbols and numbering systems ----------
-
-// localeSymbols defines separators, signs, and grouping sizes for a locale.
-type localeSymbols struct {
-	decimal   string
-	group     string
-	minus     string
-	primary   int
-	secondary int
-	minGroup  int
-}
-
-// localeSymbolsFor returns the CLDR decimal conventions for tag's language and region.
-func localeSymbolsFor(tag string) localeSymbols {
-	// Lowercase the tag, and take its language and its first region subtag.
-	lower := strings.ToLower(tag)
-	parts := strings.Split(lower, "-")
-	lang := parts[0]
-	region := ""
-	for _, p := range parts[1:] {
-		if len(p) == 1 {
-			break
-		}
-		if len(p) == 2 && isASCIIAlpha(p) {
-			region = p
-			break
-		}
-	}
-
-	// Start from the default symbols, then apply the overrides for the language
-	// and region.
-	sym := localeSymbols{
-		decimal: ".", group: ",", minus: minusSignASCII,
-		primary: defaultGroupSize, secondary: defaultGroupSize, minGroup: 1,
-	}
-	switch lang {
-	case "de":
-		sym.decimal, sym.group = ",", "."
-		switch region {
-		case "ch", "li":
-			sym.decimal, sym.group = ".", "\u2019"
-		case "at":
-			sym.group = "\u00a0"
-		}
-	case "nl", "da", "el", "tr", "vi", "id", "it":
-		sym.decimal, sym.group = ",", "."
-	case "es":
-		sym.decimal, sym.group = ",", "."
-		if region == "mx" || region == "us" {
-			sym.decimal, sym.group = ".", ","
+// writeDigits writes the ASCII digits of s in digits, ICU4X's digits of a
+// numbering system, and any other byte as is.
+func writeDigits(b *strings.Builder, s string, digits *[10]rune) {
+	for i := range len(s) {
+		if c := s[i]; c >= '0' && c <= '9' {
+			b.WriteRune(digits[c-'0'])
 		} else {
-			sym.minGroup = 2
-		}
-	case "fr":
-		sym.decimal, sym.group = ",", "\u202f"
-	case "ru", "pl", "cs", "uk":
-		sym.decimal, sym.group = ",", "\u00a0"
-		if lang == "pl" {
-			sym.minGroup = 2
-		}
-	case "sv", "fi", "nb", "no", "nn":
-		sym.decimal, sym.group, sym.minus = ",", "\u00a0", minusSignTypographic
-	case "pt":
-		sym.decimal, sym.group = ",", "."
-		if region == "pt" {
-			sym.group = "\u00a0"
-			sym.minGroup = 2
-		}
-	case "hi", "bn":
-		sym.secondary = indianSecondaryGroup
-	case "en":
-		if region == "in" {
-			sym.secondary = indianSecondaryGroup
+			b.WriteByte(c)
 		}
 	}
-	return sym
-}
-
-// extractLocaleNu returns the value of a Unicode extension "-u-nu-<system>" in tag, if present.
-func extractLocaleNu(tag string) string {
-	parts := strings.Split(strings.ToLower(tag), "-")
-	inUnicodeExt := false
-	for i := 1; i < len(parts); i++ {
-		p := parts[i]
-		if len(p) == 1 {
-			inUnicodeExt = p == "u"
-			continue
-		}
-		if inUnicodeExt && p == "nu" && i+1 < len(parts) {
-			return parts[i+1]
-		}
-	}
-	return ""
-}
-
-var digitZeroBySystem = map[string]rune{
-	"latn":     '0',
-	"arab":     '\u0660',
-	"arabext":  '\u06f0',
-	"beng":     '\u09e6',
-	"deva":     '\u0966',
-	"gujr":     '\u0ae6',
-	"guru":     '\u0a66',
-	"knda":     '\u0ce6',
-	"mlym":     '\u0d66',
-	"orya":     '\u0b66',
-	"tamldec":  '\u0be6',
-	"telu":     '\u0c66',
-	"thai":     '\u0e50',
-	"tibt":     '\u0f20',
-	"fullwide": '\uff10',
-}
-
-// digitZeroFor returns the code point for digit zero in a supported decimal numbering system.
-func digitZeroFor(nu string) (rune, bool) {
-	z, ok := digitZeroBySystem[strings.ToLower(nu)]
-	return z, ok
-}
-
-// localeDefaultNu returns the CLDR default numbering system of tag's language when it is not Latin digits.
-func localeDefaultNu(tag string) string {
-	lang, _, _ := strings.Cut(strings.ToLower(tag), "-")
-	if lang == "bn" {
-		return "beng"
-	}
-	return ""
-}
-
-// resolveDigitZero picks the numbering system: the option wins over the locale's "-u-nu-", which wins
-// over the locale's default; one without digit data falls back to the next candidate and finally to
-// Latin digits.
-func resolveDigitZero(optionNu, tag string) rune {
-	for _, candidate := range []string{optionNu, extractLocaleNu(tag), localeDefaultNu(tag)} {
-		if zero, ok := digitZeroFor(candidate); ok {
-			return zero
-		}
-	}
-	return '0'
-}
-
-// transliterateDigits maps ASCII digits in s onto the numbering system whose zero is zero.
-func transliterateDigits(s string, zero rune) string {
-	// Return the text unchanged for ASCII digits, otherwise map each ASCII digit
-	// onto the numbering system.
-	if zero == '0' {
-		return s
-	}
-	var sb strings.Builder
-	sb.Grow(len(s) * 3)
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c >= '0' && c <= '9' {
-			sb.WriteRune(zero + rune(c-'0'))
-		} else {
-			sb.WriteByte(c)
-		}
-	}
-	return sb.String()
 }
 
 // ---------- exact decimal rounding ----------
@@ -964,72 +813,92 @@ func roundDecimal(d bigDecimal, opts *NumberOptions) bigDecimal {
 	}
 }
 
-// signPrefix returns the sign shown for a value under display, using minus as the minus sign.
-func signPrefix(negative, isZero bool, display SignDisplay, minus string) string {
+// numberSign is the sign a formatted number shows.
+type numberSign uint8
+
+const (
+	signNone numberSign = iota
+	signMinus
+	signPlus
+)
+
+// signFor returns the sign shown for a value under display, as ICU4X's
+// Decimal.apply_sign_display decides it.
+func signFor(negative, isZero bool, display SignDisplay) numberSign {
 	switch display {
 	case SignDisplayNever:
-		return ""
+		return signNone
 	case SignDisplayAlways:
 		if negative {
-			return minus
+			return signMinus
 		}
-		return "+"
+		return signPlus
 	case SignDisplayExceptZero:
 		switch {
 		case isZero:
-			return ""
+			return signNone
 		case negative:
-			return minus
+			return signMinus
 		default:
-			return "+"
+			return signPlus
 		}
 	case SignDisplayNegative:
 		if negative && !isZero {
-			return minus
+			return signMinus
 		}
-		return ""
+		return signNone
 	default:
 		if negative {
-			return minus
+			return signMinus
 		}
-		return ""
+		return signNone
 	}
 }
 
-// applyGrouping inserts group separators into the integer digits per the locale and strategy.
-func applyGrouping(intPart string, sym localeSymbols, mode Grouping) string {
-	// Return the digits ungrouped when grouping is off or the digits are too few
-	// for the strategy.
-	n := len(intPart)
-	if mode == GroupingNever || n <= sym.primary {
-		return intPart
+// signAffixes returns the locale's prefix and suffix for sign.
+func signAffixes(sym *cldr.DecimalSymbols, sign numberSign) (string, string) {
+	switch sign {
+	case signMinus:
+		return sym.MinusPrefix, sym.MinusSuffix
+	case signPlus:
+		return sym.PlusPrefix, sym.PlusSuffix
+	default:
+		return "", ""
 	}
-	minDigits := sym.primary + 1
-	if mode == GroupingMin2 || (mode == GroupingAuto && sym.minGroup >= 2) {
-		minDigits = sym.primary + 2
-	}
-	if n < minDigits {
-		return intPart
-	}
+}
 
-	// Cut groups off the right end, the primary size first and then the secondary
-	// size, and join them with the separator.
-	var groups []string
-	end := n
-	width := sym.primary
-	for end > width {
-		groups = append(groups, intPart[end-width:end])
-		end -= width
-		width = sym.secondary
+// writeGrouped writes the integer digits intPart in digits with the locale's
+// separators, as ICU4X's grouper places them: none when the primary size is
+// zero or the strategy is never; otherwise only when the number has at least
+// the minimum grouping more digits than the primary size (the locale's
+// minimum, at least one, or at least two for min2), after the digit
+// whose magnitude is the primary size and every secondary size beyond it.
+func writeGrouped(b *strings.Builder, intPart string, sym *cldr.DecimalSymbols, mode Grouping, digits *[10]rune) {
+	// Decide whether the number groups at all.
+	primary, secondary := int(sym.Primary), int(sym.Secondary)
+	if secondary == 0 {
+		secondary = primary
 	}
-	groups = append(groups, intPart[:end])
-	slices.Reverse(groups)
-	return strings.Join(groups, sym.group)
+	minGrouping := max(1, int(sym.MinGrouping))
+	if mode == GroupingMin2 {
+		minGrouping = max(2, minGrouping)
+	}
+	upper := len(intPart) - 1
+	grouped := mode != GroupingNever && primary > 0 && upper >= primary+minGrouping-1
+
+	// Write each digit, then a separator after one whose magnitude takes it.
+	for i := range len(intPart) {
+		b.WriteRune(digits[intPart[i]-'0'])
+		if m := upper - i; grouped && m >= primary && (m-primary)%secondary == 0 {
+			b.WriteString(sym.Group)
+		}
+	}
 }
 
 // FormatNumber formats input for the first valid locale tag (en-US when none is valid) with the
-// resolved options, as a LocaleProvider's FormatNumber does. NaN and infinities render as "NaN" and
-// "\u221e" in every locale.
+// resolved options, as psychoscript's ICU4X formatter does: in the symbols and digits
+// cldr.Decimal gives for the locale and numbering system. NaN and infinities render as "NaN"
+// and "\u221e" with the locale's sign affixes.
 func FormatNumber(input Numeric, tags []string, opts *NumberOptions) (string, error) {
 	// Take the first valid tag, or the default locale, with its symbols and
 	// numbering system.
@@ -1037,20 +906,24 @@ func FormatNumber(input Numeric, tags []string, opts *NumberOptions) (string, er
 	if lerr != nil {
 		tag = DefaultLocale
 	}
-	sym := localeSymbolsFor(tag)
-	zero := resolveDigitZero(opts.NumberingSystem, tag)
+	loc, nu := cldr.ParseLocale(tag)
+	if opts.NumberingSystem != "" {
+		nu = strings.ToLower(opts.NumberingSystem)
+	}
+	sym, numerals := cldr.Decimal(loc, nu)
 
-	// Render NaN and infinities directly, since they have no digits to round.
-	if !input.IsBigInt {
+	// Render NaN and infinities directly, since they have no digits to round;
+	// NaN shows a sign only under always, a plus.
+	if !input.IsBigInt && (math.IsNaN(input.Num) || math.IsInf(input.Num, 0)) {
+		text, sign := infinitySymbol, signFor(input.Num < 0, false, opts.SignDisplay)
 		if math.IsNaN(input.Num) {
+			text, sign = nanSymbol, signNone
 			if opts.SignDisplay == SignDisplayAlways {
-				return "+" + nanSymbol, nil
+				sign = signPlus
 			}
-			return nanSymbol, nil
 		}
-		if math.IsInf(input.Num, 0) {
-			return signPrefix(input.Num < 0, false, opts.SignDisplay, sym.minus) + infinitySymbol, nil
-		}
+		prefix, suffix := signAffixes(&sym, sign)
+		return prefix + text + suffix, nil
 	}
 
 	// Write a finite double as its shortest round-trip decimal without an exponent.
@@ -1091,14 +964,18 @@ func FormatNumber(input Numeric, tags []string, opts *NumberOptions) (string, er
 		intPart = strings.Repeat("0", minInt-len(intPart)) + intPart
 	}
 
-	// Assemble the sign, the grouped integer digits, and the fraction digits, in
-	// the numbering system's digits.
-	out := signPrefix(dec.negative, dec.isZero(), opts.SignDisplay, sym.minus) +
-		transliterateDigits(applyGrouping(intPart, sym, opts.UseGrouping), zero)
+	// Assemble the sign's prefix, the grouped integer digits, the fraction
+	// digits and the sign's suffix, in the numbering system's digits.
+	prefix, suffix := signAffixes(&sym, signFor(dec.negative, dec.isZero(), opts.SignDisplay))
+	var b strings.Builder
+	b.WriteString(prefix)
+	writeGrouped(&b, intPart, &sym, opts.UseGrouping, &numerals)
 	if fracPart != "" {
-		out += sym.decimal + transliterateDigits(fracPart, zero)
+		b.WriteString(sym.Decimal)
+		writeDigits(&b, fracPart, &numerals)
 	}
-	return out, nil
+	b.WriteString(suffix)
+	return b.String(), nil
 }
 
 // NumberToLocaleString implements Number.prototype.toLocaleString and BigInt.prototype.toLocaleString once

@@ -914,8 +914,16 @@ dependencies = [
 name = "psychoscript-conformance"
 version = "0.0.0"
 dependencies = [
+ "fixed_decimal",
+ "icu_decimal",
+ "icu_decimal_data",
+ "icu_locale_core",
+ "icu_locale_fallback",
+ "icu_locale_fallback_data",
+ "icu_provider",
  "psychoscript",
  "serde_json",
+ "zerovec",
 ]
 
 [[package]]

@@ -3,6 +3,8 @@ package date
 import (
 	"errors"
 	"math"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -783,44 +785,6 @@ func TestASCIIPredicates(t *testing.T) {
 	}
 }
 
-func TestExtractLocaleNu(t *testing.T) {
-	cases := map[string]string{
-		"en":                        "",
-		"en-US-u-nu-arab":           "arab",
-		"EN-U-NU-DEVA":              "deva",
-		"en-u-ca-gregory-nu-thai":   "thai",
-		"en-t-nu-arab":              "",
-		"en-t-de-u-nu-beng":         "beng",
-		"en-u-nu":                   "",
-		"en-x-nu-arab":              "",
-		"en-u-ca-gregory-x-nu-arab": "",
-	}
-	for tag, want := range cases {
-		if got := extractLocaleNu(tag); got != want {
-			t.Errorf("extractLocaleNu(%q) = %q, want %q", tag, got, want)
-		}
-	}
-}
-
-func TestDigitZeroFor(t *testing.T) {
-	cases := map[string]rune{
-		"latn": '0', "arab": '\u0660', "arabext": '\u06f0', "beng": '\u09e6', "deva": '\u0966',
-		"gujr": '\u0ae6', "guru": '\u0a66', "knda": '\u0ce6', "mlym": '\u0d66', "orya": '\u0b66',
-		"tamldec": '\u0be6', "telu": '\u0c66', "thai": '\u0e50', "tibt": '\u0f20', "fullwide": '\uff10',
-		"ARAB": '\u0660',
-	}
-	for nu, want := range cases {
-		if got, ok := digitZeroFor(nu); !ok || got != want {
-			t.Errorf("digitZeroFor(%q) = (%U, %v), want %U", nu, got, ok, want)
-		}
-	}
-	for _, nu := range []string{"", "hanidec", "bogus"} {
-		if _, ok := digitZeroFor(nu); ok {
-			t.Errorf("digitZeroFor(%q) reported digit data", nu)
-		}
-	}
-}
-
 // ---------- FormatNumber ----------
 
 func TestFormatNumberSpecialValues(t *testing.T) {
@@ -1093,138 +1057,67 @@ func TestFormatNumberStripAndMinimumInteger(t *testing.T) {
 	}
 }
 
-func TestFormatNumberGrouping(t *testing.T) {
-	cases := []struct {
-		tag  string
-		in   float64
-		mode Grouping
-		want string
-	}{
-		{"en-US", 123, GroupingAuto, "123"},
-		{"en-US", 1234, GroupingAuto, "1,234"},
-		{"en-US", 1234, GroupingAlways, "1,234"},
-		{"en-US", 1234, GroupingMin2, "1234"},
-		{"en-US", 12345, GroupingMin2, "12,345"},
-		{"en-US", 1234567, GroupingNever, "1234567"},
-		{"es-ES", 1234, GroupingAuto, "1234"},
-		{"es-ES", 12345, GroupingAuto, "12.345"},
-		{"es-ES", 1234, GroupingAlways, "1.234"},
-		{"es-ES", 1234, GroupingMin2, "1234"},
-		{"es-ES", 12345, GroupingNever, "12345"},
-		{"pl-PL", 1234, GroupingAuto, "1234"},
-		{"pl-PL", 12345, GroupingAuto, "12\u00a0345"},
-		{"pt-PT", 1234, GroupingAuto, "1234"},
-		{"pt-PT", 1234, GroupingAlways, "1\u00a0234"},
-		{"hi-IN", 1234567, GroupingAuto, "12,34,567"},
-		{"hi-IN", 1234567, GroupingAlways, "12,34,567"},
-		{"hi-IN", 1234, GroupingMin2, "1234"},
-		{"hi-IN", 12345, GroupingMin2, "12,345"},
-		{"en-IN", 123456789, GroupingAuto, "12,34,56,789"},
+// TestFormatNumberMatchesICU4X formats each tag and numbering system of
+// locale/cldr/testdata/decimal.txt and compares with ICU4X's DecimalFormatter:
+// -1234567.5, +1234 under signDisplay always, 1000 under the auto, min2 and
+// always grouping strategies, and 10000.
+func TestFormatNumberMatchesICU4X(t *testing.T) {
+	data, err := os.ReadFile("../../locale/cldr/testdata/decimal.txt")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range cases {
-		got := nlFormat(t, NumericNumber(tc.in), []string{tc.tag}, func(o *NumberOptions) { o.UseGrouping = tc.mode })
-		if got != tc.want {
-			t.Errorf("%s %v grouping %d: got %q, want %q", tc.tag, tc.in, tc.mode, got, tc.want)
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	if len(lines) < 1000 {
+		t.Fatalf("read %d lines; want the generated set", len(lines))
+	}
+	for _, line := range lines {
+		f := strings.Split(line, "\t")
+		tag, nu, want := f[0], f[1], f[2:]
+		if nu != "" {
+			tag += "-u-nu-" + nu
+		}
+		tags := []string{tag}
+		got := []string{
+			nlFormat(t, NumericNumber(-1234567.5), tags, nil),
+			nlFormat(t, NumericNumber(1234), tags, func(o *NumberOptions) { o.SignDisplay = SignDisplayAlways }),
+		}
+		for _, mode := range []Grouping{GroupingAuto, GroupingMin2, GroupingAlways} {
+			got = append(got, nlFormat(t, NumericNumber(1000), tags, func(o *NumberOptions) { o.UseGrouping = mode }))
+		}
+		got = append(got, nlFormat(t, NumericNumber(10000), tags, nil))
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: got %q, want %q", tag, got, want)
 		}
 	}
 }
 
-func TestFormatNumberLocaleSymbols(t *testing.T) {
-	const in = -1234567.891
+// TestFormatNumberOptionSystems checks the numberingSystem option against the
+// locale's "-u-nu-" and its specials, with psychoscript's outputs: the option
+// replaces the tag's system even without data, keeping the locale's symbols.
+func TestFormatNumberOptionSystems(t *testing.T) {
 	cases := []struct {
-		tags []string
-		want string
+		tag, nu string
+		in      float64
+		sign    SignDisplay
+		want    string
 	}{
-		{nil, "-1,234,567.891"},
-		{[]string{"en-US"}, "-1,234,567.891"},
-		{[]string{"en-GB"}, "-1,234,567.891"},
-		{[]string{"en-IN"}, "-12,34,567.891"},
-		{[]string{"en-Latn-IN"}, "-12,34,567.891"},
-		{[]string{"hi-IN"}, "-12,34,567.891"},
-		{[]string{"hi"}, "-12,34,567.891"},
-		{[]string{"de-DE"}, "-1.234.567,891"},
-		{[]string{"de"}, "-1.234.567,891"},
-		{[]string{"de-u-nu-latn"}, "-1.234.567,891"},
-		{[]string{"de-CH"}, "-1\u2019234\u2019567.891"},
-		{[]string{"de-LI"}, "-1\u2019234\u2019567.891"},
-		{[]string{"de-AT"}, "-1\u00a0234\u00a0567,891"},
-		{[]string{"nl-NL"}, "-1.234.567,891"},
-		{[]string{"da"}, "-1.234.567,891"},
-		{[]string{"el"}, "-1.234.567,891"},
-		{[]string{"tr"}, "-1.234.567,891"},
-		{[]string{"vi"}, "-1.234.567,891"},
-		{[]string{"id"}, "-1.234.567,891"},
-		{[]string{"it-IT"}, "-1.234.567,891"},
-		{[]string{"es-ES"}, "-1.234.567,891"},
-		{[]string{"es"}, "-1.234.567,891"},
-		{[]string{"es-MX"}, "-1,234,567.891"},
-		{[]string{"es-US"}, "-1,234,567.891"},
-		{[]string{"fr-FR"}, "-1\u202f234\u202f567,891"},
-		{[]string{"fr-CA"}, "-1\u202f234\u202f567,891"},
-		{[]string{"ru-RU"}, "-1\u00a0234\u00a0567,891"},
-		{[]string{"pl"}, "-1\u00a0234\u00a0567,891"},
-		{[]string{"cs"}, "-1\u00a0234\u00a0567,891"},
-		{[]string{"uk"}, "-1\u00a0234\u00a0567,891"},
-		{[]string{"sv-SE"}, "\u22121\u00a0234\u00a0567,891"},
-		{[]string{"fi"}, "\u22121\u00a0234\u00a0567,891"},
-		{[]string{"nb"}, "\u22121\u00a0234\u00a0567,891"},
-		{[]string{"no"}, "\u22121\u00a0234\u00a0567,891"},
-		{[]string{"nn"}, "\u22121\u00a0234\u00a0567,891"},
-		{[]string{"pt-BR"}, "-1.234.567,891"},
-		{[]string{"pt-PT"}, "-1\u00a0234\u00a0567,891"},
-		{[]string{"ja-JP"}, "-1,234,567.891"},
-		{[]string{"DE-de"}, "-1.234.567,891"},
-		{[]string{"fr", "de"}, "-1\u202f234\u202f567,891"},
-		// An invalid tag formats for the default locale.
-		{[]string{"not a tag"}, "-1,234,567.891"},
+		{"en-US-u-nu-deva", "wxyz", 1234.5, SignDisplayAuto, "1,234.5"},
+		{"en-US-u-nu-arab", "latn", 1234.5, SignDisplayAuto, "1,234.5"},
+		{"ar-EG", "latn", 1234.5, SignDisplayAuto, "1,234.5"},
+		{"ar-EG", "thai", 1234.5, SignDisplayAuto, "\u0e51\u066c\u0e52\u0e53\u0e54\u066b\u0e55"},
+		{"en", "hanidec", 1234.5, SignDisplayAuto, "\u4e00,\u4e8c\u4e09\u56db.\u4e94"},
+		{"ar-EG", "", math.NaN(), SignDisplayAlways, "\u061c+NaN"},
+		{"ar-EG", "", math.Inf(-1), SignDisplayAuto, "\u061c-\u221e"},
+		{"fa", "", math.Inf(-1), SignDisplayAuto, "\u200e\u2212\u221e"},
+		{"ar-EG", "", math.Copysign(0, -1), SignDisplayAuto, "\u061c-\u0660"},
 	}
 	for _, tc := range cases {
-		if got := nlFormat(t, NumericNumber(in), tc.tags, nil); got != tc.want {
-			t.Errorf("%v: got %q, want %q", tc.tags, got, tc.want)
-		}
-	}
-}
-
-func TestFormatNumberNumberingSystems(t *testing.T) {
-	const in = 1234.5
-	cases := []struct {
-		name string
-		tags []string
-		nu   string
-		want string
-	}{
-		{"latn option", nil, "latn", "1,234.5"},
-		{"arab option", nil, "arab", "\u0661,\u0662\u0663\u0664.\u0665"},
-		{"arabext option", nil, "arabext", "\u06f1,\u06f2\u06f3\u06f4.\u06f5"},
-		{"deva option", nil, "deva", "\u0967,\u0968\u0969\u096a.\u096b"},
-		{"beng option", nil, "beng", "\u09e7,\u09e8\u09e9\u09ea.\u09eb"},
-		{"thai option", nil, "thai", "\u0e51,\u0e52\u0e53\u0e54.\u0e55"},
-		{"fullwide option", nil, "fullwide", "\uff11,\uff12\uff13\uff14.\uff15"},
-		{"locale extension", []string{"en-US-u-nu-arab"}, "", "\u0661,\u0662\u0663\u0664.\u0665"},
-		{"locale extension with other keys", []string{"en-u-ca-gregory-nu-deva"}, "", "\u0967,\u0968\u0969\u096a.\u096b"},
-		{"option overrides locale", []string{"en-US-u-nu-arab"}, "latn", "1,234.5"},
-		{"unsupported option falls back to locale", []string{"en-US-u-nu-deva"}, "hanidec", "\u0967,\u0968\u0969\u096a.\u096b"},
-		{"unsupported option and locale", []string{"en-US-u-nu-bogus"}, "bogus", "1,234.5"},
-		{"locale numbering with locale symbols", []string{"de-DE-u-nu-arab"}, "", "\u0661.\u0662\u0663\u0664,\u0665"},
-		{"bengali default digits", []string{"bn"}, "", "\u09e7,\u09e8\u09e9\u09ea.\u09eb"},
-		{"bengali region default digits", []string{"bn-IN"}, "", "\u09e7,\u09e8\u09e9\u09ea.\u09eb"},
-		{"bengali with latn extension", []string{"bn-u-nu-latn"}, "", "1,234.5"},
-		{"bengali with latn option", []string{"bn"}, "latn", "1,234.5"},
-		{"bengali with unsupported option", []string{"bn"}, "bogus", "\u09e7,\u09e8\u09e9\u09ea.\u09eb"},
-		{"hindi defaults to latin", []string{"hi-IN"}, "", "1,234.5"},
-		{"hindi with deva", []string{"hi-IN-u-nu-deva"}, "", "\u0967,\u0968\u0969\u096a.\u096b"},
-	}
-	for _, tc := range cases {
-		got := nlFormat(t, NumericNumber(in), tc.tags, func(o *NumberOptions) { o.NumberingSystem = tc.nu })
+		got := nlFormat(t, NumericNumber(tc.in), []string{tc.tag}, func(o *NumberOptions) {
+			o.NumberingSystem, o.SignDisplay = tc.nu, tc.sign
+		})
 		if got != tc.want {
-			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+			t.Errorf("%s nu=%q %v: got %q, want %q", tc.tag, tc.nu, tc.in, got, tc.want)
 		}
-	}
-	if got := nlFormat(t, NumericNumber(1234567), []string{"bn"}, nil); got != "\u09e7\u09e8,\u09e9\u09ea,\u09eb\u09ec\u09ed" {
-		t.Errorf("bn Indian grouping: got %q", got)
-	}
-	if got := nlFormat(t, NumericNumber(-1234), []string{"de-CH-u-nu-arab"}, nil); got != "-\u0661\u2019\u0662\u0663\u0664" {
-		t.Errorf("multi-byte separator transliteration: got %q", got)
 	}
 }
 

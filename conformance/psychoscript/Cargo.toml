@@ -3,11 +3,22 @@ name = "psychoscript-conformance"
 version = "0.0.0"
 edition = "2024"
 publish = false
+default-run = "psychoscript-conformance"
 description = "Runs IsoJS conformance cases on the psychoscript Rust reference and records their outputs and timings"
 
 [dependencies]
 psychoscript = "=0.9.0"
 serde_json = { version = "1", features = ["preserve_order"] }
+# The ICU4X crates psychoscript formats with, pinned to its versions, for
+# src/bin/cldr-tables.rs, which writes the Go tables in locale/cldr.
+fixed_decimal = "=0.7.3"
+icu_decimal = "=2.4.0"
+icu_decimal_data = "=2.4.0"
+icu_locale_core = "=2.4.0"
+icu_locale_fallback = "=2.4.0"
+icu_locale_fallback_data = "=2.4.0"
+icu_provider = { version = "=2.4.0", features = ["baked"] }
+zerovec = "0.11"
 
 [profile.release]
 lto = "thin"

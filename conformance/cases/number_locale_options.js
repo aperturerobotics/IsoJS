@@ -1,4 +1,3 @@
-// known-broken: Number toLocaleString ignores the locale's numbering system
 const t = (f) => { try { return f() } catch (e) { return e.name + ': ' + e.message } }
 // Number.prototype.toLocaleString's sign, rounding and digit options, and
 // the refused styles and notations.

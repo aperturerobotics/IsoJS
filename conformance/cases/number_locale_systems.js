@@ -1,0 +1,7 @@
+// Number.prototype.toLocaleString across locales whose CLDR symbols, digits,
+// grouping or sign marks differ, and the numberingSystem option against -u-nu-.
+const L = ['ar','ar-EG','ar-SA','ar-AE','ar-MA','ar-DZ','ar-TN','ar-LB','ar-IQ','ar-SD','ar-001','fa','fa-IR','fa-AF','ur','ur-IN','ur-PK','ps','ckb','sd','ks','my','ne','mr','bn','bn-IN','as','sat','mni','dz','sa','pa-Arab','uz-Arab','ar-u-nu-latn','en-u-nu-arab','en-u-nu-arabext','hi','th','th-u-nu-thai','zh','ja','he','ks-Deva','bgc','raj','ff-Adlm','nqo','chr','sdh','lrc','mzn','glk','bal','ug','kk-Arab','az-Arab']
+const t = (f) => { try { return f() } catch (e) { return e.name + ': ' + e.message } }
+for (const l of L) console.log(l, (-1234567.5).toLocaleString(l), (0.5).toLocaleString(l), (1234).toLocaleString(l, {signDisplay:'always'}), 12345n.toLocaleString(l))
+console.log(t(() => (1234.5).toLocaleString('en-US-u-nu-deva', { numberingSystem: 'wxyz' })), t(() => (1234.5).toLocaleString('en-US-u-nu-arab', { numberingSystem: 'latn' })), t(() => (1234.5).toLocaleString('ar-EG', { numberingSystem: 'latn' })), t(() => (1234.5).toLocaleString('ar-EG', { numberingSystem: 'thai' })), t(() => (1234.5).toLocaleString('en', { numberingSystem: 'hanidec' })))
+console.log(t(() => NaN.toLocaleString('ar-EG', { signDisplay: 'always' })), t(() => (-Infinity).toLocaleString('ar-EG')), t(() => (-Infinity).toLocaleString('fa')), t(() => (-0).toLocaleString('ar-EG')), t(() => (1234.5).toLocaleString('es', { useGrouping: 'always' })), t(() => (12345).toLocaleString('pt-PT', {useGrouping: 'min2'})))
