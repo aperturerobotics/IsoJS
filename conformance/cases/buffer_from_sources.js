@@ -1,0 +1,24 @@
+const out = [];
+function t(name, fn) { try { out.push(name + ": " + JSON.stringify(fn())); } catch (e) { out.push(name + ": " + e.name + ": " + e.message); } }
+const ab = new ArrayBuffer(8); new Uint8Array(ab).set([1,2,3,4,5,6,7,8]);
+t("ab", () => [...Buffer.from(ab)]);
+t("ab off", () => [...Buffer.from(ab, 2)]);
+t("ab off len", () => [...Buffer.from(ab, 2, 3)]);
+t("ab shares", () => { const b = Buffer.from(ab, 1, 2); b[0] = 99; return new Uint8Array(ab)[1]; });
+t("ab off big", () => [...Buffer.from(ab, 9)]);
+t("ab len big", () => [...Buffer.from(ab, 2, 10)]);
+t("ab neg", () => [...Buffer.from(ab, -1)]);
+t("ab str off", () => [...Buffer.from(ab, "3")]);
+t("ab nan", () => [...Buffer.from(ab, NaN, NaN)]);
+t("ab frac", () => [...Buffer.from(ab, 1.7, 2.9)]);
+t("u16", () => [...Buffer.from(new Uint16Array([1, 258, 65535]))]);
+t("f64", () => [...Buffer.from(new Float64Array([1.5, -2, 300]))]);
+t("i8", () => [...Buffer.from(new Int8Array([-1, 127]))]);
+t("big64", () => [...Buffer.from(new BigInt64Array([1n]))]);
+t("u16 buffer", () => [...Buffer.from(new Uint16Array([258]).buffer)]);
+t("dv", () => [...Buffer.from(new DataView(ab))]);
+t("u8 copy", () => { const u = new Uint8Array([1,2]); const b = Buffer.from(u); b[0] = 9; return u[0]; });
+t("u8 sub", () => [...Buffer.from(new Uint8Array(ab, 2, 2))]);
+t("ab proto", () => Buffer.from(ab, 1) instanceof Buffer);
+t("ab length", () => Buffer.from(ab, 3).length);
+return out;
