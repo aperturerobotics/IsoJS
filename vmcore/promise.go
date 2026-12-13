@@ -179,13 +179,6 @@ func CombReaction(comb value.Id, index int) Reaction {
 	return Reaction{Kind: ReactionComb, Comb: comb, Index: index}
 }
 
-// SnapshotNative is a native function promises make at run time, with the
-// name a snapshot knows it by.
-type SnapshotNative struct {
-	Name string
-	Fn   NativeFn
-}
-
 // SnapshotNatives returns the natives promises make at run time, which a
 // snapshot names like the built-ins.
 func SnapshotNatives() [2]SnapshotNative {

@@ -66,8 +66,11 @@ const (
 
 // BigNum holds a heap-allocated BigInt's value in either 128-bit or arbitrary-precision form.
 type BigNum struct {
-	Kind  BigNumKind
+	// Kind selects which of Small or Large holds the value.
+	Kind BigNumKind
+	// Small holds the little-endian two's complement words when Kind is BigNumSmall.
 	Small [2]uint64
+	// Large holds the value when Kind is BigNumLarge.
 	Large *big.Int
 }
 
@@ -162,66 +165,9 @@ func hashBigNum(bn *BigNum) uint64 {
 	return h.Sum64()
 }
 
-// Interned deduplicates live heap BigInt objects by value hash.
-type Interned struct {
-	byHash   map[uint64]vm.Id
-	collided []collidedEntry
-}
-
 type collidedEntry struct {
 	hash uint64
 	id   vm.Id
-}
-
-// NewInterned constructs an empty BigInt interner.
-func NewInterned() *Interned {
-	return &Interned{byHash: make(map[uint64]vm.Id, 16)}
-}
-
-// HeapBytes returns an estimated byte footprint of the interner tables.
-func (in *Interned) HeapBytes() int {
-	return len(in.byHash)*24 + cap(in.collided)*16
-}
-
-// Add inserts id under hash h into the interner.
-func (in *Interned) Add(h uint64, id vm.Id) {
-	// Store the first entry in byHash and overflow hash collisions to collided.
-	if in.byHash == nil {
-		in.byHash = make(map[uint64]vm.Id, 16)
-	}
-	if _, exists := in.byHash[h]; exists {
-		in.collided = append(in.collided, collidedEntry{hash: h, id: id})
-		return
-	}
-	in.byHash[h] = id
-}
-
-// Forget removes freed BigInt id of value bn from the interner.
-func (in *Interned) Forget(id vm.Id, bn *BigNum) {
-	// Remove from byHash (promoting any matching collision) or from collided.
-	if in.byHash == nil {
-		return
-	}
-	h := hashBigNum(bn)
-	if cur, ok := in.byHash[h]; ok && cur == id {
-		delete(in.byHash, h)
-		for i, c := range in.collided {
-			if c.hash == h {
-				in.byHash[h] = c.id
-				in.collided[i] = in.collided[len(in.collided)-1]
-				in.collided = in.collided[:len(in.collided)-1]
-				return
-			}
-		}
-		return
-	}
-	for i, c := range in.collided {
-		if c.id == id {
-			in.collided[i] = in.collided[len(in.collided)-1]
-			in.collided = in.collided[:len(in.collided)-1]
-			return
-		}
-	}
 }
 
 // storeOf returns the VM's BigInt interner, initializing it on first use.
@@ -623,6 +569,8 @@ func cmpBigNum(x *big.Int, n float64) (int, bool) {
 	if math.IsInf(n, -1) {
 		return 1, true
 	}
+
+	// Compare the integer parts first and break ties on the fractional part of n.
 	trunc := math.Trunc(n)
 	intPart, _ := new(big.Float).SetFloat64(trunc).Int(nil)
 	if c := x.Cmp(intPart); c != 0 {
@@ -726,6 +674,8 @@ func textNumeric(text string) numeric {
 	if digits == "" {
 		return numeric{isBig: true, big: big.NewInt(0)}
 	}
+
+	// Saturate to infinity when the digit string cannot fit within MaxBigIntBits.
 	var bitsPerDigit float64
 	switch radix {
 	case 16:
@@ -743,6 +693,8 @@ func textNumeric(text string) numeric {
 		}
 		return numeric{num: math.Inf(1)}
 	}
+
+	// Parse the digits into an arbitrary-precision integer and apply the sign.
 	n, _ := new(big.Int).SetString(digits, radix)
 	if neg {
 		n.Neg(n)
@@ -824,9 +776,11 @@ func Setup(v *vm.VM) {
 }
 
 func bigintCall(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Reject constructor calls because BigInt is callable only as a function.
 	if this.IsUninit() {
 		return vm.UndefVal(), v.ThrowTypeError("BigInt is not a constructor.")
 	}
+
 	// Coerce objects to primitives, convert exact integer numbers, or delegate to BigIntOf.
 	raw := vm.Arg(args, 0)
 	prim, err := v.ToPrimitive(raw, vm.HintNumber)
@@ -854,6 +808,8 @@ func wrapBits(v *vm.VM, args []vm.Value, signed bool) (vm.Value, error) {
 	if err != nil {
 		return vm.UndefVal(), err
 	}
+
+	// Read the optional bit width and require it to be a safe integer.
 	var width float64
 	if !bitsPrim.IsUndef() {
 		num, err := v.ToNumber(bitsPrim)
@@ -865,6 +821,8 @@ func wrapBits(v *vm.VM, args []vm.Value, signed bool) (vm.Value, error) {
 	if width < 0 || width > vm.MaxSafeInteger {
 		return vm.UndefVal(), v.ThrowRangeError("Invalid value: not (convertible to) a safe integer.")
 	}
+
+	// Convert the value operand to a BigInt before wrapping it to the width.
 	valPrim, err := v.ToPrimitive(vm.Arg(args, 1), vm.HintNumber)
 	if err != nil {
 		return vm.UndefVal(), err

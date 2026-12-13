@@ -3,8 +3,6 @@ package host
 import (
 	"fmt"
 	"math"
-	"math/big"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -952,12 +950,6 @@ const (
 	CaptureUpval
 )
 
-// Capture is one variable a closure captures when it is made.
-type Capture struct {
-	Kind  CaptureKind
-	Index uint32
-}
-
 // Site is the part of a member expression an error points at: a base that
 // cannot be read at the object, a namespace path's non-string key at the
 // key, anything else at the instruction.
@@ -970,23 +962,6 @@ const (
 	SiteKey
 )
 
-// CallSite is a bytecode source location: a source tag (ProgramSourceTag for
-// the main program, source index + 1 for a loaded module) and a byte offset.
-type CallSite struct {
-	tag    uint32
-	offset uint32
-}
-
-// NewCallSite returns the site at offset in source (0 for the main program).
-// A source index too large for a tag saturates.
-func NewCallSite(offset, source uint32) CallSite {
-	tag := uint32(math.MaxUint32)
-	if source < math.MaxUint32 {
-		tag = source + 1
-	}
-	return CallSite{tag: tag, offset: offset}
-}
-
 // CallSiteFromTag returns the site at offset for a source tag. A zero tag,
 // which no source has, means the main program.
 func CallSiteFromTag(tag, offset uint32) CallSite {
@@ -994,29 +969,6 @@ func CallSiteFromTag(tag, offset uint32) CallSite {
 		tag = ProgramSourceTag
 	}
 	return CallSite{tag: tag, offset: offset}
-}
-
-// IsProgram reports whether the site is in the main program.
-func (c CallSite) IsProgram() bool { return c.tag <= ProgramSourceTag }
-
-// Offset returns the site's byte offset.
-func (c CallSite) Offset() uint32 { return c.offset }
-
-// Source returns the site's source index: 0 for the main program, n for the
-// nth loaded module.
-func (c CallSite) Source() uint32 {
-	if c.tag == 0 {
-		return 0
-	}
-	return c.tag - 1
-}
-
-// Tag returns the site's source tag.
-func (c CallSite) Tag() uint32 {
-	if c.tag == 0 {
-		return ProgramSourceTag
-	}
-	return c.tag
 }
 
 // IC holds one inline-cache word per property-access instruction: where the
@@ -1040,171 +992,11 @@ func (ic IC) Store(i int, v uint32) { ic[i].Store(v) }
 // the heap they were learned in.
 func (ic IC) Clone() IC { return NewIC(len(ic)) }
 
-// CalleeEntry names the callee of the call or new instruction at PC, as
-// errors show it ("o.f", "f(...)").
-type CalleeEntry struct {
-	PC   uint32
-	Name string
-}
-
-// MemberSite gives the source offsets of the object and the key of the member
-// instruction at PC.
-type MemberSite struct {
-	PC      uint32
-	Offsets [2]uint32
-}
-
-// TextSpan is a byte range [Start, End) of program source.
-type TextSpan struct {
-	Start uint32
-	End   uint32
-}
-
-// ProtoMeta is the cold, immutable metadata of a FuncProto, shareable by every
-// VM that loads it.
-type ProtoMeta struct {
-	// Pos holds the source offset of each instruction.
-	Pos      []uint32
-	Captures []Capture
-	// Callees names the callee of each nameable call or new instruction, by
-	// ascending instruction index.
-	Callees []CalleeEntry
-	// Sites holds the member sites errors may point at, by ascending
-	// instruction index.
-	Sites []MemberSite
-	// Text is the function's source text as Function.prototype.toString
-	// returns it; nil for built-in or compiler-made code.
-	Text *TextSpan
-	// ICLen is the number of inline-cache words the code uses.
-	ICLen uint32
-}
-
 // emptyProtoMeta is the shared metadata of functions that have none.
 var emptyProtoMeta = sync.OnceValue(func() *ProtoMeta { return &ProtoMeta{} })
 
 // EmptyProtoMeta returns the shared empty metadata. Callers must not modify it.
 func EmptyProtoMeta() *ProtoMeta { return emptyProtoMeta() }
-
-// FuncProto is a compiled function: its code, metadata and shape.
-type FuncProto struct {
-	// IC is the function's inline cache, sized by Meta.ICLen.
-	IC   IC
-	Code []Op
-	Meta *ProtoMeta
-	Name Atom
-	// NParams is the number of declared parameters; Length is the function's
-	// length property.
-	NParams uint32
-	Length  uint32
-	NLocals uint32
-	// SourceTag is the source the code came from (see CallSite).
-	SourceTag   uint32
-	IsAsync     bool
-	IsGenerator bool
-	IsArrow     bool
-	IsProgram   bool
-	// IsModuleEntry marks the top-level entry of a synchronous compiled module.
-	IsModuleEntry bool
-	// Class is ClassNone, ClassBase or ClassDerived.
-	Class uint8
-	// Home marks an arrow that reads its method's home object, taken when it is made.
-	Home bool
-	// NeedsExtra keeps arguments beyond NParams, for rest parameters and arguments.
-	NeedsExtra bool
-	// Implicit marks a class's implicit constructor, whose frame never shows in a stack.
-	Implicit bool
-}
-
-// Source returns the function's source index: 0 for the main program, n for
-// the nth loaded module.
-func (p *FuncProto) Source() uint32 { return CallSiteFromTag(p.SourceTag, 0).Source() }
-
-// meta returns the function's metadata, or the empty metadata.
-func (p *FuncProto) meta() *ProtoMeta {
-	if p.Meta == nil {
-		return EmptyProtoMeta()
-	}
-	return p.Meta
-}
-
-// Atoms returns the atoms the function names: its own name, then the keys and
-// binding names of its instructions in order.
-func (p *FuncProto) Atoms() []Atom {
-	atoms := []Atom{p.Name}
-	for i := range p.Code {
-		if field := atomOperand(&p.Code[i]); field != nil {
-			atoms = append(atoms, Atom(*field))
-		}
-	}
-	return atoms
-}
-
-// Callee returns the name of the callee of the call or new instruction at at.
-func (p *FuncProto) Callee(at int) (string, bool) {
-	callees := p.meta().Callees
-	i := sort.Search(len(callees), func(i int) bool { return int64(callees[i].PC) >= int64(at) })
-	if i == len(callees) || int64(callees[i].PC) != int64(at) {
-		return "", false
-	}
-	return callees[i].Name, true
-}
-
-// Site returns where an error the instruction at at raised points, for an
-// error that names part site of its member expression. It reports false when
-// the instruction has no member site or site is SiteInstruction.
-func (p *FuncProto) Site(at int, site Site) (uint32, bool) {
-	sites := p.meta().Sites
-	i := sort.Search(len(sites), func(i int) bool { return int64(sites[i].PC) >= int64(at) })
-	if i == len(sites) || int64(sites[i].PC) != int64(at) {
-		return 0, false
-	}
-	switch site {
-	case SiteObject:
-		return sites[i].Offsets[0], true
-	case SiteKey:
-		return sites[i].Offsets[1], true
-	default:
-		return 0, false
-	}
-}
-
-// ModuleSource is the source of a named module, kept for diagnostics.
-type ModuleSource struct {
-	Name       string
-	Code       string
-	TypeScript bool
-	// LineOffset counts wrapper lines before the body, subtracted when
-	// reporting a position.
-	LineOffset uint32
-}
-
-// BigIntConst is a BigInt constant: the Program.Consts index that holds it
-// once the program loads, and its value.
-type BigIntConst struct {
-	Index uint32
-	Value *big.Int
-}
-
-// TemplateSite is a tagged template's text, as string constants: each part
-// cooked (nil for an invalid escape) and raw.
-type TemplateSite struct {
-	Cooked []*Value
-	Raw    []Value
-}
-
-// Program is a compiled script or module.
-type Program struct {
-	Protos  []*FuncProto
-	Consts  []Value
-	BigInts []BigIntConst
-	// Globals holds the global names GetGlobal reads, by slot.
-	Globals []Atom
-	// Templates holds the strings of each tagged template site.
-	Templates []TemplateSite
-	// NamesConstructor records whether the code names "constructor", through
-	// which it may reach a built-in constructor without its global.
-	NamesConstructor bool
-}
 
 // atomOperand returns the operand field of op that holds an atom, or nil.
 func atomOperand(op *Op) *uint32 {

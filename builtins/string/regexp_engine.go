@@ -14,42 +14,6 @@ type Range struct {
 	Valid bool
 }
 
-// Match represents one successful regular expression match.
-type Match struct {
-	Groups     []Range // Groups[0] is the full match; Groups[1..] are capture groups.
-	NamedOrder []string
-	NamedMap   map[string][]int // Supports duplicate named groups across alternatives.
-}
-
-// Start returns the UTF-16 start offset of the full match.
-func (m *Match) Start() int { return m.Groups[0].Start }
-
-// End returns the UTF-16 end offset of the full match.
-func (m *Match) End() int { return m.Groups[0].End }
-
-// NamedGroup returns the first matched range for a named capture group.
-func (m *Match) NamedGroup(name string) Range {
-	for _, idx := range m.NamedMap[name] {
-		if idx < len(m.Groups) && m.Groups[idx].Valid {
-			return m.Groups[idx]
-		}
-	}
-	return Range{}
-}
-
-// Regex is a compiled ECMAScript regular expression.
-type Regex struct {
-	root       node
-	numGroups  int
-	namedOrder []string
-	namedMap   map[string][]int
-	ignoreCase bool
-	multiline  bool
-	dotAll     bool
-	unicode    bool
-	sticky     bool
-}
-
 // --- AST node types ---
 
 type nodeKind uint8
@@ -119,6 +83,7 @@ func compileEngine(pattern string, ignoreCase, multiline, dotAll, fullUnicode, s
 	if p.pos < len(p.runes) {
 		return nil, fmt.Errorf("unexpected '%c' at position %d", p.runes[p.pos], p.pos)
 	}
+
 	// Resolve named backreferences to group indices.
 	if err := p.resolveNamedRefs(&root); err != nil {
 		return nil, err
@@ -326,6 +291,7 @@ func (p *reParser) parseGroup() (node, error) {
 			return node{}, fmt.Errorf("invalid group modifier")
 		}
 	}
+
 	// Standard numbered capture group.
 	p.numGroups++
 	idx := p.numGroups
@@ -630,40 +596,6 @@ type matchCtx struct {
 	maxStep int
 }
 
-// FindFrom returns the leftmost match starting at or after UTF-16 offset start.
-func (re *Regex) FindFrom(units []uint16, start int) *Match {
-	if start < 0 || start > len(units) {
-		return nil
-	}
-	limit := len(units)
-	if re.sticky {
-		limit = start
-	}
-	for pos := start; pos <= limit; pos++ {
-		ctx := &matchCtx{
-			re:      re,
-			units:   units,
-			caps:    make([]Range, re.numGroups+1),
-			maxStep: 1_000_000,
-		}
-		end, ok := ctx.exec(&re.root, pos, func(endPos int) (int, bool) {
-			return endPos, true
-		})
-		if ok {
-			ctx.caps[0] = Range{Start: pos, End: end, Valid: true}
-			return &Match{
-				Groups:     ctx.caps,
-				NamedOrder: re.namedOrder,
-				NamedMap:   re.namedMap,
-			}
-		}
-		if re.sticky {
-			break
-		}
-	}
-	return nil
-}
-
 type contFn func(pos int) (int, bool)
 
 func (c *matchCtx) nextChar(pos int) (rune, int, bool) {
@@ -831,6 +763,7 @@ func (c *matchCtx) execRepeat(atom *node, minQ, maxQ int, greedy bool, count, po
 			return c.execRepeat(atom, minQ, maxQ, greedy, count+1, nextPos, cont)
 		})
 	}
+
 	// Greedy: try matching one more repetition before falling back to cont(pos).
 	saved := make([]Range, len(c.caps))
 	copy(saved, c.caps)

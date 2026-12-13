@@ -85,6 +85,7 @@ func StrToNum(s string) float64 {
 	if err != nil && !errors.Is(err, strconv.ErrRange) {
 		return math.NaN()
 	}
+
 	// Out-of-range literals round to ±Infinity or ±0 as in JS.
 	return n
 }

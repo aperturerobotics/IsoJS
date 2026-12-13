@@ -152,21 +152,6 @@ func (c Config) normalized() Config {
 	return c
 }
 
-// FrameLoopResult captures latency and CPU measurements from the 60 fps benchmark.
-type FrameLoopResult struct {
-	Stats       LatencyStats
-	WallSeconds float64
-	CPUSeconds  float64
-	PausedCPU   float64
-}
-
-// Summary aggregates the results of all three benchmark phases.
-type Summary struct {
-	WakeStats    LatencyStats
-	FrameResult  FrameLoopResult
-	IdleKBPerRun uint64
-}
-
 // RunWakeToPost measures deliver-to-post round-trip latency using EchoScript.
 func RunWakeToPost(cfg Config, compile ProgramCompiler) (LatencyStats, error) {
 	// Validate compiler and normalize runtime hooks.

@@ -396,6 +396,7 @@ func (vm *VM) regexpReplace(s string, r *RegExpData, rep Value, all bool) (Value
 	if r.Global() {
 		r.LastIndex = 0
 	}
+
 	// Every match is found before the first callback runs.
 	var matches []*Match
 	for {
@@ -536,6 +537,7 @@ func (vm *VM) regexpSplit(s string, r *RegExpData, limit Value) (Value, error) {
 	if lim == 0 {
 		return vm.NewArray(nil), nil
 	}
+
 	// The separator matches anywhere, as if without the sticky flag, and leaves the pattern's lastIndex alone.
 	unanchored := *r.Regex
 	unanchored.sticky = false

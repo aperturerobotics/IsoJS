@@ -292,6 +292,7 @@ func rawParts(vm *VM, args []Value) ([]Value, error) {
 		}
 		raw = v
 	}
+
 	// Like other array-likes, a string raw reads its code units.
 	if raw.Kind == KindStr {
 		us := units(raw.Str)
@@ -736,6 +737,7 @@ func sRepeat(vm *VM, this Value, args []Value, callee ObjID) (Value, error) {
 		if !containsSurrogate(s) {
 			return StringValue(strings.Repeat(s, int(n))), nil
 		}
+
 		// A lone low surrogate at the start may pair with a lone high surrogate at the end of the copy before it.
 		var b wtf8Builder
 		for i := 0; i < int(n); i++ {
@@ -762,6 +764,7 @@ func split(vm *VM, s string, args []Value) (Value, error) {
 	if err != nil {
 		return Undefined(), err
 	}
+
 	// Whether there is a limit is the argument's question; a limit that converts to undefined is NaN, so zero.
 	limit := Undefined()
 	switch {
@@ -871,6 +874,7 @@ func replaceIn(vm *VM, s string, args []Value, all bool) (Value, error) {
 	re := vm.asRegExp(arg(args, 0))
 	rep := arg(args, 1)
 	callable := vm.SupportedCallback(rep)
+
 	// A function callback sites don't admit fails once the pattern converted.
 	refused := !callable && vm.TypeOf(rep) == "function"
 	listed := []Value{arg(args, 0), rep}

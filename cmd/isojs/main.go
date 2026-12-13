@@ -14,9 +14,11 @@ import (
 )
 
 func main() {
+	// Parse the command line flags.
 	evalExpr := flag.String("e", "", "evaluate a JavaScript expression and exit")
 	flag.Parse()
 
+	// Create the session that evaluates every input.
 	sess := engine.NewSession(os.Stdout)
 
 	// One-shot -e evaluation.
@@ -123,6 +125,7 @@ func main() {
 
 // isBalanced reports whether braces, parens, and brackets outside strings are closed.
 func isBalanced(s string) bool {
+	// Scan the source, tracking string quote state and bracket depth outside strings.
 	depth := 0
 	var quote byte
 	escaped := false

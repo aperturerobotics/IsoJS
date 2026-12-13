@@ -97,54 +97,6 @@ type MissingRead struct {
 	Key      object.Atom
 }
 
-// ReadEntry is a program getter's value read ahead for a built-in.
-type ReadEntry struct {
-	Receiver value.Value
-	Key      object.Atom
-	Value    value.Value
-}
-
-// Reads holds the program getters built-ins read ahead, the getters a
-// WithReads round met that are not read yet, and the first program accessor
-// a built-in met with no read ahead to give.
-type Reads struct {
-	// Table holds values read ahead, by receiver and key.
-	Table []ReadEntry
-	// Missing holds the getters the current WithReads round met that are not
-	// in Table yet, each once.
-	Missing []MissingRead
-	// Depth is the nesting of WithReads.
-	Depth int
-	// HasFault is set once a built-in outside WithReads reached a program
-	// accessor; Fault is its key.
-	HasFault bool
-	Fault    object.Atom
-}
-
-// takeFault clears the pending fault and returns it.
-func (r *Reads) takeFault() Optional[object.Atom] {
-	out := Optional[object.Atom]{Val: r.Fault, Ok: r.HasFault}
-	r.Fault, r.HasFault = 0, false
-	return out
-}
-
-// noteFault records that key's program accessor was met, keeping the first.
-func (r *Reads) noteFault(key object.Atom) {
-	if !r.HasFault {
-		r.Fault, r.HasFault = key, true
-	}
-}
-
-// lookup returns the read-ahead value of key for receiver.
-func (r *Reads) lookup(vm *VM, receiver value.Value, key object.Atom) (value.Value, bool) {
-	for _, e := range r.Table {
-		if e.Key == key && vm.SameValue(e.Receiver, receiver) {
-			return e.Value, true
-		}
-	}
-	return value.Undef(), false
-}
-
 // addMissing appends a read to list unless it is there already.
 func (vm *VM) addMissing(list []MissingRead, receiver value.Value, key object.Atom) []MissingRead {
 	for _, m := range list {
@@ -158,24 +110,6 @@ func (vm *VM) addMissing(list []MissingRead, receiver value.Value, key object.At
 // ---------------------------------------------------------------------------
 // Descriptors
 // ---------------------------------------------------------------------------
-
-// Descriptor is a property descriptor a program gave, as ToPropertyDescriptor
-// makes it: a field is non-nil when the descriptor has it.
-type Descriptor struct {
-	Value        *value.Value
-	Writable     *bool
-	Get          *value.Value
-	Set          *value.Value
-	Enumerable   *bool
-	Configurable *bool
-}
-
-// IsAccessor reports whether d describes an accessor: it has get or set.
-func (d Descriptor) IsAccessor() bool { return d.Get != nil || d.Set != nil }
-
-// IsData reports whether d describes a data property: it has value or
-// writable.
-func (d Descriptor) IsData() bool { return d.Value != nil || d.Writable != nil }
 
 // boolOr returns *b, or fallback when b is nil.
 func boolOr(b *bool, fallback bool) bool {
@@ -416,18 +350,6 @@ func (vm *VM) CheckedNative(r Result) Result {
 // Reading ahead
 // ---------------------------------------------------------------------------
 
-// ReadsOutcome is what WithReads gives: the body's value or error, or, when
-// Missing is non-empty, the program getters to read before the body runs
-// again (its value and error are then placeholders and dropped).
-type ReadsOutcome struct {
-	Value   value.Value
-	Err     error
-	Missing []MissingRead
-}
-
-// Done reports whether the body ran with every getter it met read ahead.
-func (o ReadsOutcome) Done() bool { return len(o.Missing) == 0 }
-
 // WithReads runs a built-in body whose reads may meet program getters. A
 // getter not read ahead yet reads as undefined and is recorded; if any were,
 // the body's outcome is dropped and the missing getters are returned for the
@@ -610,15 +532,6 @@ func (vm *VM) takeSetterHit() Optional[value.Value] {
 	return Some(s)
 }
 
-// ShownEntry is an own property as display shows it: its value, or for a
-// program accessor its Label instead.
-type ShownEntry struct {
-	Key   object.Atom
-	Value value.Value
-	// Label is set, in place of Value, for a program accessor.
-	Label string
-}
-
 // ShownEntries returns id's own enumerable string-keyed properties for
 // display, which runs no program code: a program accessor shows as its label.
 func (vm *VM) ShownEntries(id value.Id) []ShownEntry {
@@ -662,15 +575,6 @@ func (vm *VM) ShownProperty(id value.Id, key object.Atom) (v value.Value, label 
 // ---------------------------------------------------------------------------
 // Reads and writes that call program accessors
 // ---------------------------------------------------------------------------
-
-// Got is what a native frame's step reads with GetStepping: the value, or,
-// when Call is set, the step that calls the program getter it met, whose
-// result is the step's next input.
-type Got struct {
-	Value value.Value
-	Call  bool
-	Step  NativeStep
-}
 
 // GetStepping is [[Get]] of key on id for a native frame's step: a program
 // getter met is not called here, but pushed as a call for the step to return,
@@ -732,14 +636,6 @@ func (vm *VM) GetCallingValue(v value.Value, key object.Atom) Result {
 	}
 	vm.OpAccess = outer
 	return r
-}
-
-// Read is what an instruction's read found: a value, or, when IsGetter is
-// set, the program getter it must call.
-type Read struct {
-	Value    value.Value
-	Getter   value.Value
-	IsGetter bool
 }
 
 // readOf turns an instruction's read into a Read.
@@ -858,17 +754,6 @@ func (vm *VM) CopyByFrame(mode int, target value.Value, sources []value.Value, e
 // ---------------------------------------------------------------------------
 // Own properties and descriptors
 // ---------------------------------------------------------------------------
-
-// OwnSlot is an own property as a descriptor shows it.
-type OwnSlot struct {
-	// Accessor is set for an accessor property, whose halves are Get and Set.
-	Accessor     bool
-	Value        value.Value
-	Get, Set     value.Value
-	Writable     bool
-	Enumerable   bool
-	Configurable bool
-}
 
 // elementAttrs returns the writable, enumerable, and configurable attributes
 // an array's elements share, which sealing and freezing narrow.

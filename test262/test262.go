@@ -3,7 +3,6 @@ package test262
 
 import (
 	"errors"
-	"slices"
 	"strings"
 )
 
@@ -19,41 +18,10 @@ const (
 // Negative describes an expected error phase and error constructor name for a
 // negative Test262 test.
 type Negative struct {
+	// Phase is the stage at which the error occurs, such as parse or runtime.
 	Phase string
-	Type  string
-}
-
-// Metadata holds the parsed YAML frontmatter fields of a Test262 test file.
-type Metadata struct {
-	Description string
-	Info        string
-	Esid        string
-	Es5id       string
-	Es6id       string
-	Includes    []string
-	Flags       []string
-	Features    []string
-	Negative    *Negative
-}
-
-// HasFlag reports whether flag is listed in the test's flags metadata.
-func (m Metadata) HasFlag(flag string) bool {
-	return slices.Contains(m.Flags, flag)
-}
-
-// IsAsync reports whether the test uses the async Test262 flag.
-func (m Metadata) IsAsync() bool {
-	return m.HasFlag("async")
-}
-
-// IsModule reports whether the test must be parsed as an ECMAScript module.
-func (m Metadata) IsModule() bool {
-	return m.HasFlag("module")
-}
-
-// RequiresStrict reports whether the test must run only in strict mode.
-func (m Metadata) RequiresStrict() bool {
-	return m.HasFlag("onlyStrict")
+	// Type is the name of the expected error constructor.
+	Type string
 }
 
 // ParseFrontmatter extracts and parses the /*--- ... ---*/ frontmatter block
@@ -76,6 +44,7 @@ func ParseFrontmatter(source string) (Metadata, error) {
 	var activeList string
 	inNegative := false
 
+	// Walk the frontmatter lines, tracking nested negative and list sections.
 	for _, rawLine := range lines {
 		trimmed := strings.TrimSpace(rawLine)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {

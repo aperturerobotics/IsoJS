@@ -39,13 +39,6 @@ type SuperGetter struct {
 	Receiver Value
 }
 
-// SuperSetter holds a program setter, its receiver, and the assigned value returned by PutSuper.
-type SuperSetter struct {
-	Setter   Value
-	Receiver Value
-	Value    Value
-}
-
 // ClassOf returns the class flag (ClassNone, ClassBase, or ClassDerived) when v is a class constructor.
 func (vm *VM) ClassOf(v Value) uint8 {
 	// Return the closure prototype's class flag when v is a class constructor.

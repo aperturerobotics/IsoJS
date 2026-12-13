@@ -1,8 +1,6 @@
 package exotic
 
 import (
-	"fmt"
-
 	"github.com/aperturerobotics/isojs/builtins/core"
 )
 
@@ -83,72 +81,6 @@ func (v Value) IsObj() bool {
 	return v.Kind == ValueObj
 }
 
-// Exception represents a thrown runtime error value.
-type Exception struct {
-	Name    string
-	Message string
-	Target  Value
-	Key     Atom
-}
-
-// Error implements the error interface.
-func (e *Exception) Error() string {
-	return fmt.Sprintf("%s: %s", e.Name, e.Message)
-}
-
-// AtomTable maps interned Atom IDs to their string text.
-type AtomTable struct {
-	entries []string
-	index   map[string]Atom
-}
-
-// NewAtomTable creates an empty AtomTable.
-func NewAtomTable() *AtomTable {
-	return &AtomTable{
-		index: make(map[string]Atom),
-	}
-}
-
-// Intern returns the Atom for s, assigning a new ID if not yet present.
-func (t *AtomTable) Intern(s string) Atom {
-	// Return the existing atom when the string has already been interned.
-	if id, ok := t.index[s]; ok {
-		return id
-	}
-
-	// Allocate and index a new atom ID for unseen strings.
-	id := Atom(len(t.entries))
-	t.entries = append(t.entries, s)
-	t.index[s] = id
-	return id
-}
-
-// Text returns the string associated with id.
-func (t *AtomTable) Text(id Atom) string {
-	return t.entries[id]
-}
-
-// WellKnownNames caches frequently accessed property atoms.
-type WellKnownNames struct {
-	Size Atom
-}
-
-// StdState tracks lazy standard-library initialization flags for a realm.
-type StdState struct {
-	Loaded LazyGroup
-}
-
-// Realm holds per-realm standard-library state.
-type Realm struct {
-	Std StdState
-}
-
-// Object is a heap-allocated object header.
-type Object struct {
-	Kind       Kind
-	DateMillis float64
-}
-
 // RegExpHooks supplies RegExp-specific property and inspection behavior.
 type RegExpHooks interface {
 	GetProp(vm *VM, id ObjID, key Atom) (Value, bool)
@@ -181,63 +113,4 @@ type WebHooks interface {
 // DateHooks supplies Date formatting behavior.
 type DateHooks interface {
 	Display(millis float64) string
-}
-
-// Hooks groups the subsystem delegates invoked by exotic object operations.
-type Hooks struct {
-	RegExp RegExpHooks
-	Bytes  BytesHooks
-	Web    WebHooks
-	Date   DateHooks
-}
-
-// VM holds the heap, interned atoms, realm state, and subsystem hooks needed
-// by exotic object operations.
-type VM struct {
-	Heap  []Object
-	Atoms *AtomTable
-	Names WellKnownNames
-	Realm Realm
-	Hooks Hooks
-}
-
-// NewVM creates a VM with an initialized atom table and well-known property names.
-func NewVM(hooks Hooks) *VM {
-	atoms := NewAtomTable()
-	sizeAtom := atoms.Intern("size")
-	return &VM{
-		Atoms: atoms,
-		Names: WellKnownNames{Size: sizeAtom},
-		Hooks: hooks,
-	}
-}
-
-// AllocObject appends obj to the VM heap and returns its ObjID.
-func (vm *VM) AllocObject(obj Object) ObjID {
-	id := ObjID(len(vm.Heap))
-	vm.Heap = append(vm.Heap, obj)
-	return id
-}
-
-// StringVal wraps s as a runtime string Value.
-func (vm *VM) StringVal(s string) Value {
-	return StringValue(s)
-}
-
-// TypeError constructs a TypeError exception with the given message.
-func (vm *VM) TypeError(msg string) error {
-	return &Exception{
-		Name:    "TypeError",
-		Message: msg,
-	}
-}
-
-// OnlyGetter constructs a TypeError for writing to a getter-only property.
-func (vm *VM) OnlyGetter(target Value, key Atom) error {
-	return &Exception{
-		Name:    "TypeError",
-		Message: fmt.Sprintf("Cannot set property %s which has only a getter.", vm.Atoms.Text(key)),
-		Target:  target,
-		Key:     key,
-	}
 }

@@ -75,3 +75,163 @@ func DecodeUTF16Strict(units []uint16) (string, bool) {
 	}
 	return b.String(), true
 }
+
+// Strings manages interned atoms and allocated string buffers for a VM.
+type Strings struct {
+	Bufs     []StrEntry
+	AtomStrs []StrID
+	Interned map[string]Atom
+	Freed    int
+}
+
+// NewStrings initializes an empty string table.
+func NewStrings() Strings {
+	return Strings{
+		Interned: make(map[string]Atom),
+	}
+}
+
+// Intern returns the Atom for s, allocating a new string entry if needed.
+func (st *Strings) Intern(s string) Atom {
+	// Return the existing atom if this string was already interned.
+	if st.Interned == nil {
+		st.Interned = make(map[string]Atom)
+	}
+	if a, ok := st.Interned[s]; ok {
+		return a
+	}
+	sid := StrID(len(st.Bufs))
+	st.Bufs = append(st.Bufs, StrEntry{Text: s, ByteLen: len(s)})
+	a := Atom(len(st.AtomStrs))
+	st.AtomStrs = append(st.AtomStrs, sid)
+	st.Interned[s] = a
+	return a
+}
+
+// Alloc allocates a new string buffer for s and returns its StrID.
+func (st *Strings) Alloc(s string) StrID {
+	sid := StrID(len(st.Bufs))
+	st.Bufs = append(st.Bufs, StrEntry{Text: s, ByteLen: len(s)})
+	return sid
+}
+
+// ConcatPair concatenates two StrIDs in O(1) time using an immutable cons-string rope
+// for strings larger than 32 bytes, flattening lazily on first Get.
+func (st *Strings) ConcatPair(a, b StrID) StrID {
+	if int(a) >= len(st.Bufs) {
+		return b
+	}
+	if int(b) >= len(st.Bufs) {
+		return a
+	}
+	ea := &st.Bufs[a]
+	eb := &st.Bufs[b]
+	la := ea.ByteLen
+	if !ea.IsRope {
+		la = len(ea.Text)
+	}
+	lb := eb.ByteLen
+	if !eb.IsRope {
+		lb = len(eb.Text)
+	}
+	if la == 0 {
+		return b
+	}
+	if lb == 0 {
+		return a
+	}
+	total := la + lb
+	if !ea.IsRope && !eb.IsRope && total <= 32 {
+		return st.Alloc(ea.Text + eb.Text)
+	}
+	sid := StrID(len(st.Bufs))
+	st.Bufs = append(st.Bufs, StrEntry{Left: a, Right: b, ByteLen: total, IsRope: true})
+	return sid
+}
+
+// Get returns the text of string buffer id, lazily flattening ropes once.
+func (st *Strings) Get(id StrID) string {
+	if int(id) >= len(st.Bufs) {
+		return ""
+	}
+	e := &st.Bufs[id]
+	if !e.IsRope {
+		return e.Text
+	}
+	var sb strings.Builder
+	sb.Grow(e.ByteLen)
+	stack := make([]StrID, 0, 32)
+	stack = append(stack, id)
+	for len(stack) > 0 {
+		cur := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		ce := &st.Bufs[cur]
+		if !ce.IsRope {
+			sb.WriteString(ce.Text)
+			continue
+		}
+		stack = append(stack, ce.Right, ce.Left)
+	}
+	flat := sb.String()
+	e.Text = flat
+	e.IsRope = false
+	return flat
+}
+
+// Text returns the text of interned atom a.
+func (st *Strings) Text(a Atom) string {
+	if int(a) >= len(st.AtomStrs) {
+		return ""
+	}
+	return st.Get(st.AtomStrs[a])
+}
+
+// AtomStr returns the StrID backing atom a.
+func (st *Strings) AtomStr(a Atom) StrID {
+	if int(a) >= len(st.AtomStrs) {
+		return 0
+	}
+	return st.AtomStrs[a]
+}
+
+// ByteLen returns the byte length of string buffer id.
+func (st *Strings) ByteLen(id StrID) int {
+	return len(st.Get(id))
+}
+
+// AppendsInPlace reports whether buffer id can be extended in place.
+func (st *Strings) AppendsInPlace(id StrID) bool {
+	return int(id) < len(st.Bufs) && st.Bufs[id].Builder
+}
+
+// AtLimit reports whether live string slots have reached limit.
+func (st *Strings) AtLimit(limit int) bool {
+	return len(st.Bufs)-st.Freed >= limit
+}
+
+// Concat concatenates the given string parts into a new string buffer.
+func (st *Strings) Concat(parts []StrID) StrID {
+	// Handle trivial empty and single-part concatenations without building.
+	if len(parts) == 0 {
+		return st.Alloc("")
+	}
+	if len(parts) == 1 {
+		return parts[0]
+	}
+
+	// Pre-size the builder to avoid intermediate reallocations.
+	var b strings.Builder
+	total := 0
+	for _, p := range parts {
+		total += len(st.Get(p))
+	}
+	b.Grow(total)
+
+	// Append all string fragments and store the result as a builder entry.
+	for _, p := range parts {
+		b.WriteString(st.Get(p))
+	}
+	sid := StrID(len(st.Bufs))
+	st.Bufs = append(st.Bufs, StrEntry{Text: b.String(), Builder: true})
+	return sid
+}

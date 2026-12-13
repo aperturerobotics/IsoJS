@@ -56,16 +56,6 @@ const (
 	ArgMap
 )
 
-// Arg is a dynamically typed argument inside a GPU batch op.
-type Arg struct {
-	Kind ArgKind
-	Bool bool
-	Num  float64
-	Str  string
-	List []Arg
-	Map  map[string]Arg
-}
-
 // NullArg constructs a null Arg.
 func NullArg() Arg { return Arg{Kind: ArgNull} }
 
@@ -121,107 +111,11 @@ func fromAny(v any) Arg {
 	}
 }
 
-// Obj wraps a map-typed Arg with typed descriptor field accessors.
-type Obj struct {
-	fields map[string]Arg
-}
-
 func objOf(a *Arg, what string) (Obj, error) {
 	if a == nil || a.Kind != ArgMap {
 		return Obj{}, failMsg(fmt.Sprintf("%s must be an object", what))
 	}
 	return Obj{fields: a.Map}, nil
-}
-
-// Get returns a pointer to the field value, or nil if absent.
-func (o Obj) Get(key string) *Arg {
-	v, ok := o.fields[key]
-	if !ok {
-		return nil
-	}
-	return &v
-}
-
-// Has reports whether key exists in o.
-func (o Obj) Has(key string) bool {
-	_, ok := o.fields[key]
-	return ok
-}
-
-// List returns a list field (empty slice if absent or null).
-func (o Obj) List(key string) ([]Arg, error) {
-	a := o.Get(key)
-	if a == nil || a.Kind == ArgNull {
-		return nil, nil
-	}
-	if a.Kind != ArgList {
-		return nil, failMsg(fmt.Sprintf("%s must be a list", key))
-	}
-	return a.List, nil
-}
-
-// Obj returns an optional nested object field.
-func (o Obj) Obj(key string) (*Obj, error) {
-	a := o.Get(key)
-	if a == nil || a.Kind == ArgNull {
-		return nil, nil
-	}
-	sub, err := objOf(a, key)
-	if err != nil {
-		return nil, err
-	}
-	return &sub, nil
-}
-
-// Str returns an optional string field.
-func (o Obj) Str(key string) (string, bool, error) {
-	a := o.Get(key)
-	if a == nil || a.Kind == ArgNull {
-		return "", false, nil
-	}
-	if a.Kind != ArgStr {
-		return "", false, failMsg(fmt.Sprintf("%s must be a string", key))
-	}
-	return a.Str, true, nil
-}
-
-// Bool returns a boolean field or def when absent.
-func (o Obj) Bool(key string, def bool) (bool, error) {
-	a := o.Get(key)
-	if a == nil || a.Kind == ArgNull {
-		return def, nil
-	}
-	if a.Kind != ArgBool {
-		return false, failMsg(fmt.Sprintf("%s must be a boolean", key))
-	}
-	return a.Bool, nil
-}
-
-// U32 returns a uint32 field or def when absent.
-func (o Obj) U32(key string, def uint32) (uint32, error) {
-	a := o.Get(key)
-	if a == nil || a.Kind == ArgNull {
-		return def, nil
-	}
-	return u32Of(a, key)
-}
-
-// U64 returns a uint64 field or def when absent.
-func (o Obj) U64(key string, def uint64) (uint64, error) {
-	a := o.Get(key)
-	if a == nil || a.Kind == ArgNull {
-		return def, nil
-	}
-	return u64Of(a, key)
-}
-
-// F64 returns a float64 field or def when absent.
-func (o Obj) F64(key string, def float64) (float64, error) {
-	a := o.Get(key)
-	if a == nil || a.Kind == ArgNull {
-		return def, nil
-	}
-	return numOf(a, key)
 }
 
 // Enumeration parses an optional string enum field using parse, returning def if absent.
@@ -321,76 +215,6 @@ func tripleOf(a *Arg, what string, def uint32) ([3]uint32, error) {
 		out[i] = v
 	}
 	return out, nil
-}
-
-// Extent3D specifies 3D texture copy dimensions.
-type Extent3D struct {
-	Width              uint32
-	Height             uint32
-	DepthOrArrayLayers uint32
-}
-
-// Origin3D specifies a 3D texture copy origin.
-type Origin3D struct {
-	X, Y, Z uint32
-}
-
-// ColorRGBA represents an RGBA clear color.
-type ColorRGBA struct {
-	R, G, B, A float64
-}
-
-// TexelCopyBufferLayout describes linear buffer texel layout.
-type TexelCopyBufferLayout struct {
-	Offset       uint64
-	BytesPerRow  *uint32
-	RowsPerImage *uint32
-}
-
-// TexelCopyTextureInfo describes a texture copy endpoint.
-type TexelCopyTextureInfo struct {
-	Texture  Texture
-	MipLevel uint32
-	Origin   Origin3D
-}
-
-// BufferBinding describes a buffer entry in a bind group.
-type BufferBinding struct {
-	Buffer Buffer
-	Offset uint64
-	Size   *uint64
-}
-
-// BindGroupEntry describes one binding in a bind group.
-type BindGroupEntry struct {
-	Binding uint32
-	Buffer  *BufferBinding
-	Sampler Sampler
-	View    TextureView
-}
-
-// RenderPassColorAttachment describes one color attachment in a render pass.
-type RenderPassColorAttachment struct {
-	View          TextureView
-	ResolveTarget TextureView
-	Clear         bool
-	ClearValue    ColorRGBA
-	Store         bool
-}
-
-// RenderPassDepthAttachment describes an optional depth attachment.
-type RenderPassDepthAttachment struct {
-	View       TextureView
-	ReadOnly   bool
-	Clear      bool
-	ClearValue float32
-	Store      bool
-}
-
-// RenderPassDesc describes a render pass's attachments.
-type RenderPassDesc struct {
-	ColorAttachments []*RenderPassColorAttachment
-	DepthAttachment  *RenderPassDepthAttachment
 }
 
 // Backend resource interfaces implemented by a WebGPU driver or test double.

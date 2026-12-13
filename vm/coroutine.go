@@ -39,6 +39,7 @@ func (v *Vm) ResolvePromise(p Id, val Value) {
 	if pd == nil || pd.Status != PromisePending {
 		return
 	}
+
 	// ECMAScript [[Resolve]]: unwrap promise values so async functions returning
 	// another Promise settle with the inner promise's eventual outcome.
 	if val.Kind == KindObj && val.Obj != p {
@@ -764,4 +765,11 @@ func delegateContinue(code []Op, at int) int {
 		}
 	}
 	return at
+}
+
+// Coroutine is a suspended async function and the promise it settles.
+type Coroutine struct {
+	Saved *SavedFrame
+	// Promise is the coroutine's result promise, or NoID.
+	Promise Id
 }

@@ -369,6 +369,7 @@ func (l *lexer) scanUnicodeEscape(at int) (rune, bool) {
 		return 0, false
 	}
 	l.pos += 2
+
 	// Handle braced \u{H...} code point escape.
 	if l.pos < len(l.src) && l.src[l.pos] == '{' {
 		l.pos++
@@ -395,6 +396,7 @@ func (l *lexer) scanUnicodeEscape(at int) (rune, bool) {
 		l.pos++
 		return val, true
 	}
+
 	// Handle fixed 4-digit \uXXXX escape.
 	if l.pos+4 > len(l.src) {
 		l.fail("Invalid Unicode escape sequence", at)
@@ -417,6 +419,7 @@ func (l *lexer) scanIdent(start int, lineBefore bool) token {
 	var b strings.Builder
 	escaped := false
 	first := true
+
 	// Consume identifier characters and any \u escapes.
 	for l.pos < len(l.src) {
 		ch := l.src[l.pos]
@@ -615,6 +618,7 @@ func (l *lexer) scanString(start int, lineBefore bool) token {
 	quote := l.src[l.pos]
 	l.pos++
 	var b strings.Builder
+
 	// Scan string characters and escape sequences until matching quote.
 	for l.pos < len(l.src) {
 		ch := l.src[l.pos]
@@ -652,6 +656,7 @@ func (l *lexer) scanEscape(b *strings.Builder, inTemplate bool) bool {
 		return false
 	}
 	ch := l.src[l.pos]
+
 	// Handle line continuation inside string or template.
 	if ch == '\r' {
 		l.pos++
@@ -723,6 +728,7 @@ func (l *lexer) scanTemplate(start int, lineBefore bool, isHead bool) token {
 	rawStart := l.pos
 	var cooked strings.Builder
 	validCook := true
+
 	// Read characters until closing backtick or template interpolation.
 	for l.pos < len(l.src) {
 		ch := l.src[l.pos]
@@ -793,6 +799,7 @@ func (l *lexer) scanRegExp(startPos int) (pattern, flags string, end uint32, ok 
 	l.pos = startPos + 1 // skip '/'
 	inClass := false
 	patStart := l.pos
+
 	// Scan pattern body until unescaped '/' outside character classes.
 	for l.pos < len(l.src) {
 		ch := l.src[l.pos]

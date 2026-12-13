@@ -93,14 +93,6 @@ func (p *Prop) SetValue(v value.Value) { p.value = value.Pack(v) }
 // SetSlot replaces the property's value with an already packed one.
 func (p *Prop) SetSlot(s value.Slot) { p.value = s }
 
-// Items holds an object's properties in insertion order: either its own
-// slice, or a shared slice (such as a built-in image's) that is read in place
-// and copied on the first write through Own.
-type Items struct {
-	props  []Prop
-	shared bool
-}
-
 // NewSharedItems returns Items reading props in place until first written.
 // The caller must not modify props afterwards.
 func NewSharedItems(props []Prop) Items {
@@ -110,42 +102,6 @@ func NewSharedItems(props []Prop) Items {
 // NewOwnItems returns Items owning props.
 func NewOwnItems(props []Prop) Items {
 	return Items{props: props}
-}
-
-// IsShared reports whether the items are still read from a shared slice.
-func (it *Items) IsShared() bool { return it.shared }
-
-// Len returns the number of properties.
-func (it *Items) Len() int { return len(it.props) }
-
-// Slice returns the properties for reading. Callers must not write through
-// it; use Own for writes.
-func (it *Items) Slice() []Prop { return it.props }
-
-// Own returns the properties as this object's own slice, copying them from
-// the shared slice first if they are still shared.
-func (it *Items) Own() *[]Prop {
-	if it.shared {
-		it.props = slices.Clone(it.props)
-		it.shared = false
-	}
-	return &it.props
-}
-
-// Clone returns a copy: shared items stay shared, own items are copied.
-func (it *Items) Clone() Items {
-	if it.shared {
-		return *it
-	}
-	return Items{props: slices.Clone(it.props)}
-}
-
-// capacity returns the owned capacity, or zero for shared items.
-func (it *Items) capacity() int {
-	if it.shared {
-		return 0
-	}
-	return cap(it.props)
 }
 
 // indexThreshold is the property count above which Props keeps a hash index.
@@ -166,13 +122,6 @@ const (
 // jsonControlLimit is the first code point JSON need not escape.
 const jsonControlLimit = 0x20
 
-// Props holds insertion-ordered properties. Small objects scan linearly;
-// larger ones keep a hash index from key to position.
-type Props struct {
-	Items Items
-	index map[Atom]uint32
-}
-
 // PropsFromItems builds Props from properties with distinct keys.
 func PropsFromItems(items []Prop) Props {
 	var p Props
@@ -180,13 +129,6 @@ func PropsFromItems(items []Prop) Props {
 		p.PushNew(items[i].Key, items[i].Value(), items[i].Flags)
 	}
 	return p
-}
-
-// ReserveExact makes room for exactly n more properties, for an object whose
-// property count is known when it is made.
-func (p *Props) ReserveExact(n int) {
-	own := p.Items.Own()
-	reserveExact(own, n)
 }
 
 // reserveExact grows s so that its capacity is at least len(s)+n, allocating
@@ -199,44 +141,6 @@ func reserveExact(s *[]Prop, n int) {
 	grown := make([]Prop, len(*s), len(*s)+n)
 	copy(grown, *s)
 	*s = grown
-}
-
-// DefineField defines key with FlagDefault, replacing any existing value and
-// flags. Small pre-sized objects take a fast path that skips the index.
-func (p *Props) DefineField(key Atom, v value.Value) {
-	// Fast path: unindexed, owned, and with spare capacity.
-	if p.index == nil && !p.Items.shared && len(p.Items.props) < indexThreshold && len(p.Items.props) < cap(p.Items.props) {
-		items := p.Items.props
-		for i := range items {
-			if items[i].Key == key {
-				items[i].SetValue(v)
-				items[i].Flags = FlagDefault
-				return
-			}
-		}
-		p.Items.props = append(items, NewProp(key, v, FlagDefault))
-		return
-	}
-
-	// General path.
-	if i, ok := p.Find(key); ok {
-		own := *p.Items.Own()
-		own[i].SetValue(v)
-		own[i].Flags = FlagDefault
-		return
-	}
-	p.PushNew(key, v, FlagDefault)
-}
-
-// Shared returns Props reading these properties in place, copied on first
-// write. The receiver's properties must not change afterwards.
-func (p *Props) Shared() Props {
-	return Props{Items: NewSharedItems(p.Items.props), index: cloneIndex(p.index)}
-}
-
-// Clone returns an independent copy; shared items stay shared.
-func (p *Props) Clone() Props {
-	return Props{Items: p.Items.Clone(), index: cloneIndex(p.index)}
 }
 
 // cloneIndex copies an index map, keeping nil as nil.
@@ -252,139 +156,8 @@ func cloneIndex(m map[Atom]uint32) map[Atom]uint32 {
 	return out
 }
 
-// Find returns the position of key and whether it is present.
-func (p *Props) Find(key Atom) (int, bool) {
-	if p.index != nil {
-		i, ok := p.index[key]
-		return int(i), ok
-	}
-	for i := range p.Items.props {
-		if p.Items.props[i].Key == key {
-			return i, true
-		}
-	}
-	return 0, false
-}
-
-// Get returns the value of key and whether it is present.
-func (p *Props) Get(key Atom) (value.Value, bool) {
-	i, ok := p.Find(key)
-	if !ok {
-		return value.Undef(), false
-	}
-	return p.Items.props[i].Value(), true
-}
-
-// Prop returns a copy of the property key, data or accessor, and whether it
-// is present.
-func (p *Props) Prop(key Atom) (Prop, bool) {
-	i, ok := p.Find(key)
-	if !ok {
-		return Prop{}, false
-	}
-	return p.Items.props[i], true
-}
-
-// Insert sets key's value, keeping its flags if present, or appends it with
-// flags if absent.
-func (p *Props) Insert(key Atom, v value.Value, flags uint8) {
-	if i, ok := p.Find(key); ok {
-		(*p.Items.Own())[i].SetValue(v)
-		return
-	}
-	p.PushNew(key, v, flags)
-}
-
-// PushNew appends a key known to be absent.
-func (p *Props) PushNew(key Atom, v value.Value, flags uint8) {
-	// Reserve space for the initial small allocation and append the new property.
-	i := p.Items.Len()
-
-	// The first allocation holds two properties: most objects are small.
-	if p.Items.capacity() == 0 {
-		n := p.Items.Len()
-		reserveExact(p.Items.Own(), max(n, minInitialPropsCap))
-	}
-	own := p.Items.Own()
-	*own = append(*own, NewProp(key, v, flags))
-
-	// Maintain or build the index.
-	if p.index != nil {
-		p.index[key] = uint32(i)
-	} else if len(*own) > indexThreshold {
-		p.rebuildIndex()
-	}
-}
-
-// InsertBefore puts a key known to be absent just before the property
-// before, or last if before is absent.
-func (p *Props) InsertBefore(before, key Atom, v value.Value, flags uint8) {
-	i, ok := p.Find(before)
-	if !ok {
-		p.PushNew(key, v, flags)
-		return
-	}
-	own := p.Items.Own()
-	*own = slices.Insert(*own, i, NewProp(key, v, flags))
-	if p.index != nil || len(*own) > indexThreshold {
-		p.rebuildIndex()
-	}
-}
-
-// Remove deletes key and reports whether it was present.
-func (p *Props) Remove(key Atom) bool {
-	i, ok := p.Find(key)
-	if !ok {
-		return false
-	}
-	own := p.Items.Own()
-	*own = slices.Delete(*own, i, i+1)
-	if p.index != nil {
-		p.rebuildIndex()
-	}
-	return true
-}
-
-// Len returns the number of properties.
-func (p *Props) Len() int { return p.Items.Len() }
-
-// rebuildIndex recomputes the key-to-position index from the items.
-func (p *Props) rebuildIndex() {
-	m := make(map[Atom]uint32, len(p.Items.props))
-	for i := range p.Items.props {
-		m[p.Items.props[i].Key] = uint32(i)
-	}
-	p.index = m
-}
-
-// Accessor holds an accessor property's getter and setter; a missing half is
-// undefined.
-type Accessor struct {
-	Get value.Value
-	Set value.Value
-}
-
 // NsPathRoot is the Parent of a namespace global itself.
 const NsPathRoot uint32 = math.MaxUint32
-
-// NsPath is a path into a host namespace among the globals: the path it was
-// read from (Parent) and the name read (Name). A namespace global has no
-// parent, and its name is the global's label.
-type NsPath struct {
-	Parent uint32
-	Name   Atom
-}
-
-// IsRoot reports whether p is a namespace global itself.
-func (p NsPath) IsRoot() bool { return p.Parent == NsPathRoot }
-
-// HostString is a host string: valid UTF-8 text, or UTF-16 code units that
-// may contain unpaired surrogates.
-type HostString struct {
-	s       string
-	units   []uint16
-	isUnits bool
-}
 
 // HostStringFromString returns a HostString holding s.
 func HostStringFromString(s string) HostString {
@@ -398,15 +171,6 @@ func HostStringFromUTF16(units []uint16) HostString {
 		return HostString{s: string(utf16.Decode(units))}
 	}
 	return HostString{units: slices.Clone(units), isUnits: true}
-}
-
-// AsString returns the text and true, or false if the string holds an
-// unpaired surrogate.
-func (h HostString) AsString() (string, bool) {
-	if h.isUnits {
-		return "", false
-	}
-	return h.s, true
 }
 
 // wellFormedUTF16 reports whether units contain no unpaired surrogates.
@@ -424,13 +188,6 @@ func wellFormedUTF16(units []uint16) bool {
 		}
 	}
 	return true
-}
-
-// NsRef is a namespace path spelled out: the global it is under, by its
-// label's atom, and the names below it.
-type NsRef struct {
-	Root Atom
-	Keys []HostString
 }
 
 // PushMember appends ".key" to out when key is an ASCII identifier, or
@@ -529,62 +286,6 @@ func writeUnicodeEscape(out *strings.Builder, c uint16) {
 // from.
 type Site uint8
 
-// CallSite locates a program call: its source offset and loaded module source.
-type CallSite struct {
-	Offset uint32
-	Source uint32
-}
-
-// Failure is a failure the interpreter or host raised, kept on the error
-// object so a rethrow reports the same diagnostic.
-type Failure struct {
-	// Kind is the diagnostic kind's name.
-	Kind    string
-	Message string
-	// Offset is the source offset of the raising instruction, set when first
-	// thrown.
-	Offset *uint32
-	// Source is the loaded module source index Offset belongs to.
-	Source uint32
-	// Site is the part of the raising member expression Offset is taken from.
-	Site Site
-	// Host marks a host's failure: uncaught, it fails as an Error with its
-	// message, its kind kept.
-	Host bool
-	// Trace is the program's stack where it was first thrown, as stack lines.
-	Trace *string
-}
-
-// Clone returns a deep copy of f, or nil for nil.
-func (f *Failure) Clone() *Failure {
-	if f == nil {
-		return nil
-	}
-	c := *f
-	c.Offset = clonePtr(f.Offset)
-	c.Trace = clonePtr(f.Trace)
-	return &c
-}
-
-// Thrown records where the run first saw a value thrown, and the program's
-// stack there as stack lines.
-type Thrown struct {
-	Offset *uint32
-	Source uint32
-	Trace  *string
-}
-
-// Clone returns a deep copy of t, or nil for nil.
-func (t *Thrown) Clone() *Thrown {
-	if t == nil {
-		return nil
-	}
-	c := *t
-	c.Offset = clonePtr(t.Offset)
-	c.Trace = clonePtr(t.Trace)
-	return &c
-}
-
 // clonePtr copies the value behind p into a new pointer, keeping nil as nil.
 func clonePtr[T any](p *T) *T {
 	if p == nil {
@@ -592,36 +293,6 @@ func clonePtr[T any](p *T) *T {
 	}
 	v := *p
 	return &v
-}
-
-// FuncProto is a compiled function's prototype, shared by every closure of it.
-// Code holds the runtime's compiled representation.
-type FuncProto struct {
-	Name string
-	Code any
-}
-
-// Closure is a program function: its prototype, captured cells, and bindings.
-type Closure struct {
-	// Proto and Upvals are shared, not copied, by Clone.
-	Proto  *FuncProto
-	Upvals []uint32
-	This   value.Value
-	// Home is the object a method was defined on, which super reads from;
-	// undefined for others.
-	Home value.Value
-	// Fields is a class constructor's instance field initializer, or for a
-	// function of built-in code, the source offset of the program's call.
-	Fields value.Value
-}
-
-// Clone returns a copy of c sharing its prototype and cells, or nil for nil.
-func (c *Closure) Clone() *Closure {
-	if c == nil {
-		return nil
-	}
-	out := *c
-	return &out
 }
 
 // PromiseStateKind is whether a promise is pending, fulfilled, or rejected.
@@ -634,29 +305,6 @@ const (
 	PromiseRejected
 )
 
-// PromiseState is a promise's state and, once settled, its value or reason.
-type PromiseState struct {
-	Kind  PromiseStateKind
-	Value value.Value
-}
-
-// Reaction is a pending promise reaction, owned by the runtime.
-type Reaction struct {
-	Data any
-}
-
-// PromiseData is a promise's state, its pending reactions, and where it was
-// made and rejected.
-type PromiseData struct {
-	State     PromiseState
-	Reactions []Reaction
-	// Site is where the program made it; a reason it rejects with, not located
-	// yet, is thrown there.
-	Site *CallSite
-	// Thrown is where its rejection reason was thrown, once rejected.
-	Thrown *Thrown
-}
-
 // IterKind selects what an iterator yields.
 type IterKind uint8
 
@@ -666,11 +314,6 @@ const (
 	IterValues
 	IterEntries
 )
-
-// SavedFrame is a suspended frame and its value stack, owned by the runtime.
-type SavedFrame struct {
-	Data any
-}
 
 // GenStateKind is whether a generator is suspended, running, or done.
 type GenStateKind uint8
@@ -685,12 +328,6 @@ const (
 	// GenDone has finished.
 	GenDone
 )
-
-// GenState is a generator's state and its saved frame when not done.
-type GenState struct {
-	Kind  GenStateKind
-	Frame *SavedFrame
-}
 
 // AsyncPhase is where an async generator is.
 type AsyncPhase uint8
@@ -707,22 +344,6 @@ const (
 	AsyncPhaseAwaitingReturn
 	AsyncPhaseCompleted
 )
-
-// AsyncRequest is a next, throw, or return request (Kind 0, 1, 2) and the
-// promise it answers.
-type AsyncRequest struct {
-	Kind    uint8
-	Value   value.Value
-	Promise value.Id
-}
-
-// AsyncGen is an async generator: its body, where it is, and the requests
-// waiting for it.
-type AsyncGen struct {
-	State GenState
-	Phase AsyncPhase
-	Queue []AsyncRequest
-}
 
 // FastMath names built-ins a call can evaluate directly on slots without
 // building a native argument slice.
@@ -758,67 +379,12 @@ const (
 	CombAny
 )
 
-// Combinator is the shared state of a Promise.all-family combinator.
-type Combinator struct {
-	Kind      CombKind
-	Promise   value.Id
-	Values    []value.Value
-	Remaining int
-}
-
-// Clone returns a deep copy of c, or nil for nil.
-func (c *Combinator) Clone() *Combinator {
-	if c == nil {
-		return nil
-	}
-	out := *c
-	out.Values = slices.Clone(c.Values)
-	return &out
-}
-
 // NativeFn is a built-in's implementation, owned by the runtime.
 type NativeFn any
 
 // Cloner is implemented by payloads that copy themselves for CloneBoot.
 type Cloner interface {
 	Clone() any
-}
-
-// Payload holds runtime-owned data for a kind whose concrete type lives
-// outside this package. Clone copies it through Cloner when it implements it,
-// and shares it otherwise.
-type Payload struct {
-	Data any
-}
-
-// Clone returns a copy of p.
-func (p *Payload) Clone() *Payload {
-	if p == nil {
-		return nil
-	}
-	if c, ok := p.Data.(Cloner); ok {
-		return &Payload{Data: c.Clone()}
-	}
-	return &Payload{Data: p.Data}
-}
-
-// UrlData is a URL object's serialized URL and its URLSearchParams object,
-// if one was made.
-type UrlData struct {
-	URL    string
-	Params *value.Id
-}
-
-// SearchParamsData is a URLSearchParams object's pairs and its URL object,
-// if it belongs to one.
-type SearchParamsData struct {
-	List [][2]string
-	URL  *value.Id
-}
-
-// HeaderList is a Headers object's name/value pairs.
-type HeaderList struct {
-	List [][2]string
 }
 
 // Kind is an object's kind and the state particular to it. Concrete kinds are
@@ -984,99 +550,10 @@ var (
 	ErrBootActive           = errors.New("boot module left an active generator or host crossing")
 )
 
-// Obj is a heap object.
-type Obj struct {
-	Proto *value.Id
-	Props Props
-	Kind  Kind
-	Flags uint8
-	// Contained is set once a reference to this object has been stored in a
-	// data container; an uncontained object can only form a cycle with itself.
-	Contained bool
-	// Visit is the JSON.stringify walk that last visited it.
-	Visit uint32
-}
-
-// NewObj returns an object with the given prototype and kind.
-func NewObj(proto *value.Id, kind Kind) Obj {
-	return Obj{Proto: proto, Kind: kind}
-}
-
 // NewObjContained returns an object with the given prototype, kind, and
 // contained bit.
 func NewObjContained(proto *value.Id, kind Kind, contained bool) Obj {
 	return Obj{Proto: proto, Kind: kind, Contained: contained}
-}
-
-// IsCallable reports whether o is a function: a closure, native, bound
-// function, or a namespace path below a global.
-func (o *Obj) IsCallable() bool {
-	switch k := o.Kind.(type) {
-	case *KindClosure, *KindNative, *KindBound:
-		return true
-	case *KindNamespace:
-		return !k.Path.IsRoot()
-	default:
-		return false
-	}
-}
-
-// CloneBase returns a run's copy of an object of a built-in image, whose
-// kinds are the few with nothing a run owns alone. Its properties stay shared
-// with o until the run writes one, so o must not change afterwards. It
-// panics for any other kind, which a fresh runtime never makes.
-func (o *Obj) CloneBase() Obj {
-	var kind Kind
-	switch k := o.Kind.(type) {
-	case *KindOrdinary:
-		kind = &KindOrdinary{}
-	case *KindArray:
-		kind = &KindArray{Items: slices.Clone(k.Items)}
-	case *KindNative:
-		c := *k
-		kind = &c
-	case *KindAccessor:
-		kind = &KindAccessor{Accessor: clonePtr(k.Accessor)}
-	case *KindNamespace:
-		c := *k
-		kind = &c
-	case *KindError:
-		if k.Failure != nil {
-			panic("object: a fresh runtime makes no error with a failure")
-		}
-		kind = &KindError{}
-	case *KindDate:
-		c := *k
-		kind = &c
-	default:
-		panic("object: a fresh runtime makes no object of this kind")
-	}
-	return Obj{
-		Proto:     clonePtr(o.Proto),
-		Props:     o.Props.Shared(),
-		Kind:      kind,
-		Flags:     o.Flags,
-		Contained: true,
-	}
-}
-
-// CloneBoot clones an object of a cached boot image into a fresh heap,
-// keeping shared items shared and copying owned ones. It fails only for
-// live runtime-only kinds a finished synchronous boot cannot leave: promises
-// with pending reactions, active generators, host crossings, and async
-// generators.
-func (o *Obj) CloneBoot() (Obj, error) {
-	kind, err := cloneBootKind(o.Kind)
-	if err != nil {
-		return Obj{}, err
-	}
-	return Obj{
-		Proto:     clonePtr(o.Proto),
-		Props:     o.Props.Clone(),
-		Kind:      kind,
-		Flags:     o.Flags,
-		Contained: o.Contained,
-	}, nil
 }
 
 // cloneBootKind copies one kind for CloneBoot.

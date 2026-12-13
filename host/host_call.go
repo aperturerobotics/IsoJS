@@ -358,6 +358,7 @@ func CallNamespace(vm *VM, id ID, args []Value, callee Value) (Value, error) {
 		}
 		return UndefValue(), throwValue(e)
 	}
+
 	// Where the function is among the globals, which only a call that may
 	// start again on resume needs.
 	var path []HostString

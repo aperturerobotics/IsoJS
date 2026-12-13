@@ -72,31 +72,8 @@ func (v Value) AsObj() (ID, bool) {
 	return 0, false
 }
 
-// Slot wraps a Value stored on the VM stack.
-type Slot struct {
-	v Value
-}
-
 // PackSlot wraps a Value into a stack Slot.
 func PackSlot(v Value) Slot { return Slot{v: v} }
-
-// Get returns the unpacked Value stored in the slot.
-func (s Slot) Get() Value { return s.v }
-
-// Obj returns the object ID if the slot holds an object.
-func (s Slot) Obj() (ID, bool) { return s.v.AsObj() }
-
-// HostString represents a string crossing the host boundary, preserving
-// unpaired UTF-16 surrogates when present.
-type HostString struct {
-	UTF8  string
-	Units []uint16
-}
-
-// NewHostString constructs a HostString from valid UTF-8 text.
-func NewHostString(s string) HostString {
-	return HostString{UTF8: s}
-}
 
 // HostStringFromRunText decodes internal run text (which may be a carrier)
 // into a HostString.
@@ -111,14 +88,6 @@ func HostStringFromRunText(runText string) HostString {
 	}
 }
 
-// ToRunText encodes the HostString into canonical internal run text.
-func (h HostString) ToRunText() string {
-	if h.Units != nil {
-		return pstr.FromUnits(h.Units)
-	}
-	return pstr.ExternalText(h.UTF8)
-}
-
 // DataTag discriminates host-boundary Data values.
 type DataTag uint8
 
@@ -131,25 +100,6 @@ const (
 	DataObject
 	DataFunctionMarker
 )
-
-// DataField is one ordered key/value pair in a DataObject.
-type DataField struct {
-	Key   HostString
-	Value Data
-}
-
-// Data is a JSON-compatible value crossing the host boundary with preserved
-// object key order.
-type Data struct {
-	Tag    DataTag
-	Bool   bool
-	Num    float64
-	Int64  int64
-	IsInt  bool
-	Str    HostString
-	Items  []Data
-	Fields []DataField
-}
 
 // Data constructors.
 func NullData() Data           { return Data{Tag: DataNull} }
@@ -175,14 +125,6 @@ func NumberData(n float64) Data {
 		return Data{Tag: DataNumber, Num: n, Int64: int64(n), IsInt: true}
 	}
 	return Data{Tag: DataNumber, Num: n}
-}
-
-// AsFloat64 returns the numeric value of a DataNumber.
-func (d Data) AsFloat64() float64 {
-	if d.IsInt {
-		return float64(d.Int64)
-	}
-	return d.Num
 }
 
 // Capability contract enums shared across runtime subsystems.
@@ -243,50 +185,8 @@ const (
 	PropAccessor   uint8 = 1 << 1
 )
 
-// MapEntry stores a key/value pair in a Map or Set object.
-type MapEntry struct {
-	Key   Value
-	Value Value
-}
-
 // NativeFn is a host-provided or built-in callable invoked by the VM.
 type NativeFn func(vm *VM, this Value, args []Value) (Value, *Value)
-
-// Property stores one own property on an Obj.
-type Property struct {
-	Key    pstr.Atom
-	Value  Value
-	Getter Value
-	Setter Value
-	Flags  uint8
-}
-
-// Obj is a heap-allocated JavaScript object.
-type Obj struct {
-	Kind      KindTag
-	Proto     ID
-	HasProto  bool
-	Flags     uint32
-	ClassName string
-	JSONStamp uint32
-
-	Props   []Property
-	Items   []Value
-	Entries []MapEntry
-	Fn      NativeFn
-	Inspect string
-
-	// Optional promise and generator metadata.
-	PromiseSt     PromiseState
-	PromiseResult Value
-	GenSt         GenState
-	GenNextFn     func(vm *VM, mode int, sent Value) (Value, bool, *Value)
-}
-
-// IsCallable reports whether the object can be called as a function.
-func (o *Obj) IsCallable() bool {
-	return o.Kind == KindClosure || o.Kind == KindNative || o.Kind == KindBound
-}
 
 // SymbolText formats a well-known symbol atom for console output.
 func SymbolText(a pstr.Atom) string {

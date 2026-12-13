@@ -27,12 +27,6 @@ type Arg struct {
 	M    map[string]Arg
 }
 
-// Batch holds the decoded ops and binary payload of a posted GPU batch.
-type Batch struct {
-	Ops   []Arg
-	Bytes []byte
-}
-
 // FromJSON parses a JSON value into an Arg tree.
 func FromJSON(raw []byte) (Arg, error) {
 	// Decode generic JSON value and convert recursively into Arg.

@@ -52,25 +52,6 @@ type StaticImport struct {
 	Kind      ImportKind
 }
 
-// ModuleAnalysis holds the static analysis result of a JS/TS module.
-type ModuleAnalysis struct {
-	LocalHasTLA   bool
-	StaticImports []StaticImport
-}
-
-// LowerKind distinguishes lowering an entry script from lowering an imported module.
-type LowerKind struct {
-	IsEntry bool
-	HasTLA  bool
-}
-
-// LoweredModule is the output of lowering an ES module or entry program.
-type LoweredModule struct {
-	Code          string
-	PrologueLines uint32
-	StaticImports []string
-}
-
 // analyzeModule finds a module's runtime imports and whether it awaits at its top level, validating its
 // syntax and import attributes on the way.
 func analyzeModule(code string, name string, typescript bool) (ModuleAnalysis, *ModuleError) {

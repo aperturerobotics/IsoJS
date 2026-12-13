@@ -49,12 +49,6 @@ const MaxArrayItems = 1 << 24
 // elementBytes approximates the heap cost of one array element for the heap meter.
 const elementBytes uint64 = 16
 
-// Handler is an active try/catch or try/finally region: where to jump and the stack height to restore.
-type Handler struct {
-	PC uint32
-	SP uint32
-}
-
 // FrameKindTag discriminates the variants of FrameKind.
 type FrameKindTag uint8
 
@@ -68,19 +62,6 @@ const (
 	// FrameKindNative is a built-in that calls back into the program.
 	FrameKindNative
 )
-
-// FrameKind describes what kind of activation a Frame is and its variant payload.
-type FrameKind struct {
-	Tag FrameKindTag
-	// Coroutine is the coroutine index of an async frame.
-	Coroutine uint32
-	// GenID and Resume describe a generator frame.
-	GenID  Id
-	Resume Resume
-	// NativeOp and Sub identify a native frame's family and step.
-	NativeOp uint8
-	Sub      uint16
-}
 
 // ResumeKind discriminates how a resumed generator reports back to its resumer.
 type ResumeKind uint8
@@ -98,47 +79,6 @@ const (
 	ResumeNative
 )
 
-// Resume describes how a generator resumed from bytecode hands its yields and completion back.
-type Resume struct {
-	Tag ResumeKind
-	// CollectID is the target array for ResumeCollect.
-	CollectID Id
-}
-
-// Frame is one activation record on the VM call stack.
-type Frame struct {
-	Func   *FuncProto
-	PC     int
-	Base   int
-	Upvals []uint32
-	// HBase is where this frame's exception handlers start in the handler stack.
-	HBase uint32
-	// Extra holds arguments beyond the declared parameters, for rest parameters and arguments.
-	Extra []Value
-	Argc  uint32
-	Kind  FrameKind
-	// IsBase marks a frame whose completion returns from Run rather than to a caller frame.
-	IsBase bool
-	// Pinned marks a reusable callback frame owned by a CallbackRunner (not returned to spareFrames).
-	Pinned bool
-	// YieldPC is where a generator frame last yielded, or NoYield.
-	YieldPC uint32
-	// Depth counts the frames toward the call-stack limit up to and including this one.
-	Depth uint32
-}
-
-// SavedFrame is a suspended frame with its stack segment and exception handlers.
-type SavedFrame struct {
-	Frame    *Frame
-	Stack    []Slot
-	Handlers []Handler
-	Started  bool
-	// Above holds frames parked together with Frame, relative to its base.
-	Above []*Frame
-	// Splits records, per generator frame among Above, where its own stack starts.
-	Splits [][2]uint32
-}
-
 // ExitKind discriminates how Run left its base frame.
 type ExitKind uint8
 
@@ -150,19 +90,6 @@ const (
 	// ExitSuspend means a suspend request stopped the run at a loop back-edge.
 	ExitSuspend
 )
-
-// Exit reports how Run left its base frame.
-type Exit struct {
-	Kind  ExitKind
-	Value Value
-}
-
-// Coroutine is a suspended async function and the promise it settles.
-type Coroutine struct {
-	Saved *SavedFrame
-	// Promise is the coroutine's result promise, or NoID.
-	Promise Id
-}
 
 // ReactionKind discriminates the variants of Reaction.
 type ReactionKind uint8
@@ -192,25 +119,6 @@ const (
 	ReactionFromSync
 )
 
-// Reaction is what happens when a promise settles.
-type Reaction struct {
-	Kind      ReactionKind
-	OnFul     Value
-	OnRej     Value
-	Derived   Id
-	Coroutine uint32
-	Target    Id
-	Comb      Id
-	Index     uint32
-	Cleanup   Value
-	Outcome   Res
-	GenID     Id
-	Made      Id
-	Done      bool
-	// Close is the iterator to close on rejection, or NoID.
-	Close Id
-}
-
 // JobKind discriminates the variants of Job.
 type JobKind uint8
 
@@ -220,102 +128,6 @@ const (
 	// JobThenable calls Then on Thenable to resolve Promise.
 	JobThenable
 )
-
-// Job is one microtask.
-type Job struct {
-	Kind     JobKind
-	Reaction Reaction
-	Outcome  Res
-	// Thrown records where a rejection's reason was thrown, if known.
-	Thrown   *Thrown
-	Promise  Id
-	Thenable Value
-	Then     Value
-}
-
-// InboxEntry is a host settlement waiting to be delivered to its promise.
-type InboxEntry struct {
-	Promise    Id
-	Settlement Settlement
-}
-
-// Names holds the atoms of property names the VM uses directly.
-type Names struct {
-	Length      Atom
-	Name        Atom
-	Prototype   Atom
-	Constructor Atom
-	Message     Atom
-	Next        Atom
-	Done        Atom
-	Value       Atom
-	Then        Atom
-	ToString    Atom
-	ValueOf     Atom
-	ToJSON      Atom
-	Size        Atom
-	Return      Atom
-	Cause       Atom
-	Stack       Atom
-	Status      Atom
-	Reason      Atom
-	Errors      Atom
-	ByteLength  Atom
-	ByteOffset  Atom
-	Buffer      Atom
-}
-
-// Realm holds the intrinsic objects of a VM.
-type Realm struct {
-	ObjectProto                 Id
-	FunctionProto               Id
-	ArrayProto                  Id
-	StringProto                 Id
-	NumberProto                 Id
-	BooleanProto                Id
-	SymbolProto                 Id
-	ErrorProto                  Id
-	TypeErrorProto              Id
-	RangeErrorProto             Id
-	SyntaxErrorProto            Id
-	ReferenceErrorProto         Id
-	AggregateErrorProto         Id
-	PromiseProto                Id
-	PromiseThen                 Id
-	MapProto                    Id
-	SetProto                    Id
-	GeneratorProto              Id
-	ArgumentsValues             Id
-	AsyncGeneratorProto         Id
-	GeneratorFunctionProto      Id
-	AsyncFunctionProto          Id
-	AsyncGeneratorFunctionProto Id
-	AsyncFromSyncProto          Id
-	// GeneratorNext is the built-in next of generators, or NoID.
-	GeneratorNext Id
-	IterProto     Id
-
-	// URIErrorProto is the prototype of errors thrown by the URI functions.
-	URIErrorProto Id
-	// BytesProtos holds the prototype of each byte view kind, indexed by its
-	// element code: the typed arrays, ArrayBuffer, and DataView.
-	BytesProtos [NumByteKinds]Id
-	// DecoderProto is TextDecoder.prototype.
-	DecoderProto Id
-	// BigIntProto is BigInt.prototype, or NoID until builtins/bigint is set up.
-	BigIntProto Id
-	// BufferProto is the Node Buffer prototype, or NoID until builtins/buffer is set up.
-	BufferProto Id
-	// IterHelperProto is %IteratorHelperPrototype%, or NoID until the iterator
-	// helpers are set up.
-	IterHelperProto Id
-}
-
-// FatalError is an error that ends the run, such as a timeout or exhausted memory.
-type FatalError struct {
-	Kind    DiagnosticKind
-	Message string
-}
 
 // Vm is the stack machine: heap, strings, operand stack, frames, and the microtask driver.
 type Vm struct {

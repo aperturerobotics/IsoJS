@@ -369,6 +369,7 @@ func countHelper(v *vm.VM, this vm.Value, args []vm.Value, op HelperOp, name str
 	if err != nil {
 		return vm.UndefVal(), closeOnError(v, this, err)
 	}
+
 	// Per spec, NaN is rejected before truncation; negativity is checked after
 	// ToIntegerOrInfinity so values in (-1, 0) truncate to 0 and are accepted.
 	if math.IsNaN(num) {

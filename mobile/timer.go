@@ -24,13 +24,6 @@ const (
 	FireDue
 )
 
-// Fire describes the callback or control notification triggered at a deadline.
-type Fire struct {
-	Kind    FireKind
-	Wake    func()
-	Control Control
-}
-
 // WakeFire constructs a Fire that invokes fn when due.
 func WakeFire(fn func()) Fire {
 	return Fire{Kind: FireWake, Wake: fn}
@@ -44,23 +37,6 @@ func WatchFire(control Control) Fire {
 // DueFire constructs a Fire that calls control.Due() when due.
 func DueFire(control Control) Fire {
 	return Fire{Kind: FireDue, Control: control}
-}
-
-func (f Fire) run() {
-	switch f.Kind {
-	case FireWake:
-		if f.Wake != nil {
-			f.Wake()
-		}
-	case FireWatch:
-		if f.Control != nil {
-			f.Control.Watch()
-		}
-	case FireDue:
-		if f.Control != nil {
-			f.Control.Due()
-		}
-	}
 }
 
 type timerEntry struct {

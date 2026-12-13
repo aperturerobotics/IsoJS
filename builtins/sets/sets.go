@@ -110,6 +110,8 @@ func mapGetOrInsertComputed(vm *runtime.VM, this runtime.Value, args []runtime.V
 	if err != nil {
 		return runtime.UndefValue(), err
 	}
+
+	// Validate the callback and return the entry already stored for the key.
 	cb := runtime.Arg(args, 1)
 	if !isCallable(vm, cb) {
 		return runtime.UndefValue(), vm.TypeError("Map.prototype.getOrInsertComputed callback must be a function")
@@ -119,6 +121,8 @@ func mapGetOrInsertComputed(vm *runtime.VM, this runtime.Value, args []runtime.V
 	if existing, ok := m.Get(k); ok {
 		return existing, nil
 	}
+
+	// Compute the value from the key, store it, and return it.
 	computed, err := vm.Call(cb, runtime.UndefValue(), []runtime.Value{rawKey})
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -301,6 +305,7 @@ func setCompositionMethod(vm *runtime.VM, this runtime.Value, args []runtime.Val
 		return runtime.UndefValue(), err
 	}
 
+	// Dispatch to the set composition algorithm selected by name.
 	switch name {
 	case "union":
 		return setUnion(vm, self, rec)
@@ -434,6 +439,7 @@ func setIsSubsetOf(vm *runtime.VM, self *runtime.OrderedMap, rec *setRecord) (ru
 }
 
 func setIsSupersetOf(vm *runtime.VM, self *runtime.OrderedMap, rec *setRecord) (runtime.Value, error) {
+	// Reject early when self is smaller than the other set, then check every key of the other set.
 	if float64(self.Live) < rec.size {
 		return runtime.BoolValue(false), nil
 	}

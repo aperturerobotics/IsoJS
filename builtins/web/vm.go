@@ -34,15 +34,6 @@ const (
 	ValObj
 )
 
-// Value represents a dynamically typed runtime value.
-type Value struct {
-	Kind ValueKind
-	Bool bool
-	Num  float64
-	Str  string
-	Obj  ObjID
-}
-
 // Undef returns the undefined value.
 func Undef() Value { return Value{Kind: ValUndef} }
 
@@ -66,41 +57,6 @@ func SymVal(desc string) Value { return Value{Kind: ValSym, Str: desc} }
 
 // ObjVal returns an object reference Value.
 func ObjVal(id ObjID) Value { return Value{Kind: ValObj, Obj: id} }
-
-// IsNullish reports whether v is undefined or null.
-func (v Value) IsNullish() bool {
-	return v.Kind == ValUndef || v.Kind == ValNull
-}
-
-// IsTruthy reports the boolean coercion of v.
-func (v Value) IsTruthy() bool {
-	switch v.Kind {
-	case ValUndef, ValUninit, ValNull:
-		return false
-	case ValBool:
-		return v.Bool
-	case ValNum:
-		return v.Num != 0 && !math.IsNaN(v.Num)
-	case ValStr:
-		return len(v.Str) > 0
-	default:
-		return true
-	}
-}
-
-// AsObj returns the object ID if v is an object value.
-func (v Value) AsObj() (ObjID, bool) {
-	if v.Kind == ValObj {
-		return v.Obj, true
-	}
-	return 0, false
-}
-
-// Pair is a name-value string entry used by URLSearchParams and Headers.
-type Pair struct {
-	Name  string
-	Value string
-}
 
 // IterKind selects what an iterator yields at each step.
 type IterKind uint8
@@ -141,49 +97,6 @@ func (e ElemKind) IsTypedArray() bool {
 	return e != ElemArrayBuffer && e != ElemDataView
 }
 
-// BytesData holds backing storage and view window for ArrayBuffer, DataView, and typed arrays.
-type BytesData struct {
-	Store  []byte
-	Offset int
-	Length int
-	Elem   ElemKind
-	Buffer ObjID // backing ArrayBuffer object ID, if any
-}
-
-// Slice returns the active byte slice of the view.
-func (b *BytesData) Slice() []byte {
-	return b.Store[b.Offset : b.Offset+b.Length]
-}
-
-// RegExpData holds a compiled regular expression's pattern, flags, and lastIndex.
-type RegExpData struct {
-	Source    string
-	Flags     string
-	LastIndex int
-}
-
-// MapEntry stores a single key-value entry in a Map or Set.
-type MapEntry struct {
-	Key   Value
-	Value Value
-}
-
-// MapData stores ordered entries for Map and Set objects.
-type MapData struct {
-	Entries []MapEntry
-}
-
-// Set inserts or updates a key-value entry using SameValueZero equality.
-func (m *MapData) Set(key, val Value) {
-	for i := range m.Entries {
-		if sameValueZero(m.Entries[i].Key, key) {
-			m.Entries[i].Value = val
-			return
-		}
-	}
-	m.Entries = append(m.Entries, MapEntry{Key: key, Value: val})
-}
-
 func sameValueZero(a, b Value) bool {
 	if a.Kind != b.Kind {
 		return false
@@ -205,13 +118,6 @@ func sameValueZero(a, b Value) bool {
 	default:
 		return false
 	}
-}
-
-// IterData tracks state for a live iterator over URLSearchParams or Headers.
-type IterData struct {
-	Target ObjID
-	Pos    int
-	Kind   IterKind
 }
 
 // ObjKind discriminates the internal slot type of a heap object.
@@ -237,76 +143,6 @@ const (
 
 // NativeFunc is the signature of a native builtin function.
 type NativeFunc func(vm *VM, this Value, args []Value, callee ObjID) (Value, error)
-
-// Property stores a single own property on a heap object.
-type Property struct {
-	Key        Atom
-	Val        Value
-	Enumerable bool
-	Getter     NativeFunc
-	Setter     NativeFunc
-}
-
-// Obj represents a heap-allocated object with prototype, kind, own properties, and internal data.
-type Obj struct {
-	Proto     ObjID
-	Kind      ObjKind
-	Props     []Property
-	Sparse    bool
-	SparseLen int
-
-	// Typed internal slots.
-	Fn      NativeFunc
-	FnName  string
-	FnData  Value
-	Items   []Value
-	Url     *UrlData
-	Params  *Params
-	Headers *HeaderList
-	Iter    *IterData
-	Map     *MapData
-	Date    float64
-	RegExp  *RegExpData
-	Bytes   *BytesData
-}
-
-// JSError represents a thrown JavaScript error with name and message.
-type JSError struct {
-	Name    string
-	Message string
-}
-
-func (e *JSError) Error() string {
-	if e.Message == "" {
-		return e.Name
-	}
-	return e.Name + ": " + e.Message
-}
-
-// StdProtos holds standard realm prototypes and global objects.
-type StdProtos struct {
-	ObjectProto         ObjID
-	ArrayProto          ObjID
-	UrlProto            ObjID
-	ParamsProto         ObjID
-	HeadersProto        ObjID
-	IteratorProto       ObjID
-	CryptoObj           ObjID
-	MapProto            ObjID
-	SetProto            ObjID
-	DateProto           ObjID
-	RegExpProto         ObjID
-	ArrayBufferProto    ObjID
-	DataViewProto       ObjID
-	TypedArrayProto     ObjID
-	ErrorProto          ObjID
-	TypeErrorProto      ObjID
-	RangeErrorProto     ObjID
-	SyntaxErrorProto    ObjID
-	ReferenceErrorProto ObjID
-	URIErrorProto       ObjID
-	AggregateErrorProto ObjID
-}
 
 // VM is the execution environment hosting objects, interned atoms, globals, and host hooks.
 type VM struct {

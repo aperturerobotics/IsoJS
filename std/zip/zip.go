@@ -30,12 +30,6 @@ func (e *ZipError) Error() string {
 	return e.Message
 }
 
-// Entry represents one file stored inside a zip archive.
-type Entry struct {
-	Name string
-	Data []byte
-}
-
 // Create builds a zip archive in memory from entries.
 func Create(entries []Entry) ([]byte, error) {
 	// Write each entry into an in-memory zip writer and finalize the central directory.

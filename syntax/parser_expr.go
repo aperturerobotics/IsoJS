@@ -758,6 +758,7 @@ func (p *Parser) parseObjectProp(start uint32) ObjectProp {
 		}
 		return ObjectProp{Kind: PropInit, Key: key, Value: val, Computed: computed, Span: Span{Start: start, End: end}}
 	}
+
 	// Shorthand property (possibly with default value in cover object destructuring pattern).
 	var val Expr = key
 	end := key.GetSpan().End

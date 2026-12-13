@@ -1,11 +1,8 @@
 package snapshot
 
 import (
-	"math"
-	"sync"
 	"unicode/utf16"
 	"unicode/utf8"
-	"unsafe"
 )
 
 // HostString holds a JS string that may be either valid UTF-8 or unpaired UTF-16 code units.
@@ -62,46 +59,6 @@ func (s HostString) Equal(other HostString) bool {
 	return s.UTF8 == other.UTF8
 }
 
-// SharedBytes wraps a mutex-guarded byte slice that may be shared across TypedArrays and VMs.
-type SharedBytes struct {
-	mu   sync.Mutex
-	Data []byte
-}
-
-// NewSharedBytes allocates a SharedBytes buffer.
-func NewSharedBytes(data []byte) *SharedBytes {
-	cp := make([]byte, len(data))
-	copy(cp, data)
-	return &SharedBytes{Data: cp}
-}
-
-// Addr returns a stable pointer identity for deduplication across VMs.
-func (sb *SharedBytes) Addr() uintptr {
-	return uintptr(unsafe.Pointer(sb))
-}
-
-// TryCapacity returns the backing slice capacity without blocking if contended.
-func (sb *SharedBytes) TryCapacity() uint64 {
-	if sb == nil || !sb.mu.TryLock() {
-		return 0
-	}
-	defer sb.mu.Unlock()
-	return uint64(cap(sb.Data))
-}
-
-// CopyBytes returns a copy of the underlying bytes.
-func (sb *SharedBytes) CopyBytes() []byte {
-	// Acquire lock and return an independent copy of the shared buffer.
-	if sb == nil {
-		return nil
-	}
-	sb.mu.Lock()
-	defer sb.mu.Unlock()
-	out := make([]byte, len(sb.Data))
-	copy(out, sb.Data)
-	return out
-}
-
 // TypedArrayKind identifies a JS TypedArray element type.
 type TypedArrayKind uint8
 
@@ -120,77 +77,6 @@ const (
 // Code returns the compact wire code for the TypedArrayKind.
 func (k TypedArrayKind) Code() uint8 { return uint8(k) }
 
-// TypedArray represents a view over a SharedBytes buffer.
-type TypedArray struct {
-	Kind   TypedArrayKind
-	Buf    *SharedBytes
-	Offset int
-	Length int
-}
-
-// ToBytes returns a copy of the bytes visible through this TypedArray view.
-func (ta *TypedArray) ToBytes() []byte {
-	// Slice the underlying buffer according to the view's offset and length.
-	if ta == nil || ta.Buf == nil {
-		return nil
-	}
-	raw := ta.Buf.CopyBytes()
-	if ta.Offset >= len(raw) {
-		return nil
-	}
-	end := len(raw)
-	if ta.Length > 0 && ta.Offset+ta.Length < end {
-		end = ta.Offset + ta.Length
-	}
-	return raw[ta.Offset:end]
-}
-
-// SnapshotHooks allows a host function to encode/decode custom values during snapshot capture/restore.
-type SnapshotHooks struct {
-	Encode func(owner string, v HostValue) (HostValue, error)
-	Decode func(owner string, v HostValue) (HostValue, error)
-}
-
-// HostField pairs a HostString key with a HostValue.
-type HostField struct {
-	Key HostString
-	Val HostValue
-}
-
-// HostMapEntry pairs a HostValue key with a HostValue.
-type HostMapEntry struct {
-	Key HostValue
-	Val HostValue
-}
-
-// HostFunction describes a synchronous or async host-provided function.
-type HostFunction struct {
-	Name       string
-	Length     uint32
-	Snapshot   *SnapshotHooks
-	Properties []HostField
-}
-
-// DurableFunction describes a durable host function whose in-flight state can be suspended.
-type DurableFunction struct {
-	Name       string
-	Length     uint32
-	Properties []HostField
-}
-
-// Namespace describes an opaque host namespace object.
-type Namespace struct {
-	Name string
-}
-
-// HostError describes a JS error crossing the host boundary.
-type HostError struct {
-	Name    HostString
-	Message HostString
-	Cause   *HostValue
-	Fields  []HostField
-}
-
 // LocatedHostError creates a HostValue representing a located error with class and message.
 func LocatedHostError(name, message string) HostValue {
 	return HostValue{
@@ -200,24 +86,6 @@ func LocatedHostError(name, message string) HostValue {
 			Message: NewHostString(message),
 		},
 	}
-}
-
-// HostFailure describes a fatal runtime failure crossing the host boundary.
-type HostFailure struct {
-	Kind        string
-	Message     HostString
-	Suggestions []HostString
-}
-
-// HeapBytes returns the approximate heap allocation of a HostFailure.
-func (f HostFailure) HeapBytes() uint64 {
-	// Sum kind, message, and suggestions slice allocations.
-	total := uint64(len(f.Kind)) + f.Message.HeapBytes()
-	total += uint64(cap(f.Suggestions)) * uint64(unsafe.Sizeof(HostString{}))
-	for _, s := range f.Suggestions {
-		total += s.HeapBytes()
-	}
-	return total
 }
 
 // HostValueKind discriminates the variants of HostValue.
@@ -252,29 +120,6 @@ const (
 	HostValInterrupt
 )
 
-// HostValue represents a value crossing between the host and the JS VM.
-type HostValue struct {
-	Kind         HostValueKind
-	Bool         bool
-	Num          float64
-	Str          HostString
-	Array        []*HostValue // nil elements represent sparse array holes
-	Object       []HostField
-	Map          []HostMapEntry
-	Set          []HostValue
-	Err          *HostError
-	Failure      *HostFailure
-	RegExpSource HostString
-	RegExpFlags  string
-	URLHref      string
-	Pairs        [][2]string
-	Bytes        []byte
-	TypedArr     *TypedArray
-	Fn           *HostFunction
-	Durable      *DurableFunction
-	Namespace    *Namespace
-}
-
 // HostUndefined returns an undefined HostValue.
 func HostUndefined() HostValue { return HostValue{Kind: HostValUndefined} }
 
@@ -305,40 +150,6 @@ const (
 	DataFunctionMarker
 )
 
-// DataField pairs a HostString key with a Data value.
-type DataField struct {
-	Key HostString
-	Val Data
-}
-
-// Data represents plain JSON-like structured data that may contain unpaired UTF-16 strings.
-type Data struct {
-	Kind   DataKind
-	Bool   bool
-	Num    float64
-	Str    HostString
-	Array  []Data
-	Object []DataField
-}
-
-// ToHost converts a scalar Data value to its corresponding HostValue.
-func (d Data) ToHost() HostValue {
-	switch d.Kind {
-	case DataNull:
-		return HostNull()
-	case DataBool:
-		return HostBool(d.Bool)
-	case DataNumber:
-		return HostNumber(d.Num)
-	case DataString:
-		return HostValue{Kind: HostValString, Str: d.Str}
-	case DataFunctionMarker:
-		return HostValue{Kind: HostValFunctionMarker}
-	default:
-		return HostNull()
-	}
-}
-
 // DataFromHost converts a scalar HostValue into Data.
 func DataFromHost(v HostValue) Data {
 	switch v.Kind {
@@ -352,37 +163,6 @@ func DataFromHost(v HostValue) Data {
 		return Data{Kind: DataFunctionMarker}
 	default:
 		return Data{Kind: DataNull}
-	}
-}
-
-// ToJSON converts shallow well-formed Data into a plain JSON-compatible Go value.
-func (d Data) ToJSON() any {
-	switch d.Kind {
-	case DataNull:
-		return nil
-	case DataBool:
-		return d.Bool
-	case DataNumber:
-		if math.IsNaN(d.Num) || math.IsInf(d.Num, 0) {
-			return nil
-		}
-		return d.Num
-	case DataString:
-		return d.Str.String()
-	case DataArray:
-		out := make([]any, len(d.Array))
-		for i, item := range d.Array {
-			out[i] = item.ToJSON()
-		}
-		return out
-	case DataObject:
-		out := make(map[string]any, len(d.Object))
-		for _, f := range d.Object {
-			out[f.Key.String()] = f.Val.ToJSON()
-		}
-		return out
-	default:
-		return nil
 	}
 }
 
@@ -426,31 +206,6 @@ const (
 	CallDurable
 )
 
-// InFlight tracks an active host call.
-type InFlight struct {
-	Call           uint64
-	Label          string
-	Kind           CallKind
-	HoldsFunctions bool
-	Promise        ID
-	Args           []HostValue
-	Key            string
-	// DurableData holds the recorded durable state; nil means not yet started/settled.
-	DurableMu   sync.Mutex
-	DurableData *Data
-}
-
-// Restart represents a suspended host call queued to restart upon resume.
-type Restart struct {
-	Call        uint64
-	Label       string
-	Kind        CallKind
-	Promise     ID
-	Args        []HostValue
-	Key         string
-	DurableData *Data
-}
-
 // SettlementKind discriminates host call settlement outcomes.
 type SettlementKind uint8
 
@@ -461,91 +216,6 @@ const (
 	SettlementHost
 	SettlementLost
 )
-
-// Settled holds the resolved or rejected HostValue of a completed host call.
-type Settled struct {
-	Label  string
-	Owner  string
-	OK     bool
-	Result HostValue
-}
-
-// Settlement represents a completed host call waiting in the VM inbox.
-type Settlement struct {
-	Kind    SettlementKind
-	Failure *HostFailure
-	Host    *Settled
-	LostMsg string
-}
-
-// FnEntry binds a registered host function in a VM's host table.
-type FnEntry struct {
-	Label    string
-	Owner    string
-	Fn       *HostFunction
-	Durable  *DurableFunction
-	Snapshot *SnapshotHooks
-}
-
-// GlobalBinding pairs a global variable name with its HostValue.
-type GlobalBinding struct {
-	Name  string
-	Value HostValue
-}
-
-// Run holds per-run metadata and identifier shared with extensions and snapshots.
-type Run struct {
-	ID       string
-	mu       sync.Mutex
-	metadata Data
-}
-
-// UpdateMetadata runs fn under the run's metadata lock and returns its result.
-func (r *Run) UpdateMetadata(fn func(m *Data)) {
-	// Invoke callback while holding the metadata mutex.
-	if r == nil {
-		return
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	fn(&r.metadata)
-}
-
-// SetMetadata replaces the run's metadata.
-func (r *Run) SetMetadata(d Data) {
-	if r == nil {
-		return
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.metadata = d
-}
-
-// Metadata returns a copy of the run's metadata.
-func (r *Run) Metadata() Data {
-	if r == nil {
-		return Data{Kind: DataNull}
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.metadata
-}
-
-// RunHost holds the host state attached to a VM instance.
-type RunHost struct {
-	Run        *Run
-	Globals    []GlobalBinding
-	Functions  []FnEntry
-	Calls      []*InFlight
-	Restarts   []Restart
-	Restarted  []Restart // records restarted calls when no external executor is attached
-	ScopeIDs   []string
-	BootImage  *BootImage
-	BootDigest string
-	LocalFns   []any
-	HostData   map[string]any
-	OnRestart  func(vm *VM, r Restart)
-}
 
 // BareRunHost constructs a minimal RunHost with no host globals or extensions.
 func BareRunHost() *RunHost {

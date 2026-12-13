@@ -153,13 +153,6 @@ func saturatingAdd(a, b int) int {
 	return a + b
 }
 
-// CachedCompiled is a compiled module of the graph, with its effective top-level await.
-type CachedCompiled struct {
-	Module CompiledModule
-	// HasTLA is kept with the module so a cache entry is complete; edges carry the flag the runtime reads.
-	HasTLA bool
-}
-
 // EdgeKind classifies what an import specifier resolved to.
 type EdgeKind uint8
 
@@ -171,41 +164,6 @@ const (
 	// EdgeValue is a namespace over a value the host holds, by id.
 	EdgeValue
 )
-
-// ResolvedEdge is what an import specifier resolved to.
-type ResolvedEdge struct {
-	Kind EdgeKind
-	// ID names the compiled module or value of an EdgeCompiled or EdgeValue.
-	ID string
-	// HasTLA is whether an EdgeCompiled's module has top-level await, directly or through an import.
-	HasTLA bool
-}
-
-// EdgeKey names one import: the importing module (empty for the entry), the specifier, and the import kind.
-type EdgeKey struct {
-	Referrer  string
-	Specifier string
-	Kind      ImportKind
-}
-
-// ResolvedGraph is a fully discovered and compiled module graph, ready to be merged into a module system's cache.
-type ResolvedGraph struct {
-	// Compiled holds the compiled modules, by id and kind.
-	Compiled map[ModuleKey]CachedCompiled
-	// Values holds the values an EdgeValue names, by id.
-	Values map[string]HostValue
-	// Edges holds what each import resolved to.
-	Edges map[EdgeKey]ResolvedEdge
-	// RootHasTLA is whether the entry (or dynamic root) is async, directly or through an import.
-	RootHasTLA bool
-	// EntryLowered is the lowered entry, when the graph was built for an entry.
-	EntryLowered *LoweredModule
-	// RootID is the root module's id, when HasRootID reports the graph was built for a dynamic root.
-	RootID    string
-	HasRootID bool
-	// LoadedCount is how many modules and values were loaded.
-	LoadedCount int
-}
 
 // sourceSpec is a JavaScript or TypeScript module waiting to be lowered and compiled.
 type sourceSpec struct {

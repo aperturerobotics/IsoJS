@@ -175,35 +175,6 @@ func (q *homeQueue) close() {
 	}
 }
 
-// Home is the worker's handle back to the driving goroutine for running synchronous host
-// callbacks and cooperatively polling host futures.
-type Home struct {
-	queue *homeQueue
-}
-
-// Run executes f on the driving goroutine and waits for its result.
-// Returns (nil, false) if the run is being reclaimed or closed.
-func (h *Home) Run(f func() any) (any, bool) {
-	// Send a job that delivers its return value or closes reply on cancellation.
-	reply := make(chan any, 1)
-	var closeOnce sync.Once
-	closeReply := func() { closeOnce.Do(func() { close(reply) }) }
-	ok := h.queue.send(toHomeMsg{
-		kind: toHomeJob,
-		job: func() {
-			defer closeReply()
-			reply <- f()
-		},
-		cancel: closeReply,
-	})
-	if !ok {
-		closeReply()
-		return nil, false
-	}
-	val, received := <-reply
-	return val, received
-}
-
 // RunOnHome is a typed wrapper around Home.Run.
 func RunOnHome[R any](h *Home, f func() R) (R, bool) {
 	raw, ok := h.Run(func() any { return f() })
@@ -241,30 +212,6 @@ func (a *awaitAdapter) Cancel() {
 	})
 }
 
-// BlockOn drives future cooperatively on the driving goroutine while the worker waits for
-// its result. Returns (nil, false) if the run is reclaimed before the future completes.
-func (h *Home) BlockOn(future Future) (any, bool) {
-	// Wrap the future with a reply channel and hand it to the driving goroutine.
-	reply := make(chan any, 1)
-	adapter := &awaitAdapter{inner: future, reply: reply}
-	if !h.queue.send(toHomeMsg{kind: toHomeAwait, future: adapter}) {
-		adapter.Cancel()
-		return nil, false
-	}
-	val, received := <-reply
-	return val, received
-}
-
-// Worker owns a background goroutine that executes stretches of VM compute off the
-// driving goroutine while routing host work back through Home.
-type Worker struct {
-	toWorker   chan *Running
-	fromWorker *homeQueue
-	pending    Future
-	wg         sync.WaitGroup
-	closeOnce  sync.Once
-}
-
 // Spawn starts a new offload Worker goroutine.
 func Spawn() (*Worker, error) {
 	// Wire the run channel and home queue, then launch the worker loop.
@@ -297,95 +244,6 @@ func runComputeCatchPanic(r *Running, home *Home) (msg toHomeMsg) {
 	}()
 	computeRun(r, home)
 	return toHomeMsg{kind: toHomeBack, run: r}
-}
-
-// Compute hands r to the worker goroutine for its next stretch of compute.
-func (w *Worker) Compute(r *Running) {
-	if w.toWorker != nil {
-		w.toWorker <- r
-	}
-}
-
-// Poll drives any pending awaited future and executes host jobs handed back by the worker
-// until the run returns (r, true) or blocks waiting for the worker (nil, false).
-func (w *Worker) Poll(wake func()) (*Running, bool) {
-	// Cooperatively drain pending futures and worker messages, re-checking once after registering wake.
-	registered := false
-	for {
-		if w.pending != nil {
-			_, ready := w.pending.Poll(wake)
-			if !ready {
-				return nil, false
-			}
-			w.pending = nil
-			registered = false
-		}
-		msg, ok, closed := w.fromWorker.tryRecv()
-		if ok {
-			switch msg.kind {
-			case toHomeJob:
-				msg.job()
-			case toHomeAwait:
-				w.pending = msg.future
-			case toHomeBack:
-				return msg.run, true
-			case toHomePanicked:
-				panic(msg.panicV)
-			}
-			continue
-		}
-		if closed {
-			return nil, false
-		}
-		if registered {
-			return nil, false
-		}
-		w.fromWorker.setWaker(wake)
-		registered = true
-	}
-}
-
-// Reclaim waits for the run to come back from the worker without executing any host jobs
-// or futures, canceling any pending awaited future so the worker unblocks cleanly.
-func (w *Worker) Reclaim() *Running {
-	// Cancel any pending future first so the worker unblocks from BlockOn.
-	if w.pending != nil {
-		w.pending.Cancel()
-		w.pending = nil
-	}
-	for {
-		msg, ok := w.fromWorker.recv()
-		if !ok {
-			return nil
-		}
-		switch msg.kind {
-		case toHomeJob:
-			// Discard job without running host code and unblock the waiting worker.
-			if msg.cancel != nil {
-				msg.cancel()
-			}
-		case toHomeAwait:
-			msg.future.Cancel()
-		case toHomeBack:
-			return msg.run
-		case toHomePanicked:
-			return nil
-		}
-	}
-}
-
-// Close stops the worker goroutine and waits for it to exit.
-func (w *Worker) Close() {
-	w.closeOnce.Do(func() {
-		// Cancel pending future, close channels, and wait for the worker goroutine to exit.
-		if w.pending != nil {
-			w.pending.Cancel()
-			w.pending = nil
-		}
-		close(w.toWorker)
-		w.fromWorker.close()
-		w.wg.Wait()
-	})
 }
 
 // computeRun executes one stretch of VM compute on the worker goroutine.

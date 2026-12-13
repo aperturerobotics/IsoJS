@@ -21,16 +21,6 @@ type checkFailure struct {
 	count int
 }
 
-// CheckOp is the decoded summary of a batch op that Checks needs for resource
-// accounting and handle liveness validation.
-type CheckOp struct {
-	Op      string
-	Key     string
-	Handle  uint32
-	Size    uint64
-	Targets []string // canvas keys rendered into by the op
-}
-
 // Checks validates batches against host resource limits and handle liveness.
 type Checks struct {
 	Resources    uint64

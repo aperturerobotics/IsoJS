@@ -333,6 +333,7 @@ func evalReplacement(
 	if !isFn {
 		return Substitute(template, subject, fm.start, fm.end, fm.captures, fm.groups), nil
 	}
+
 	// Invoke replacer(match, ...captures, offset, string).
 	callArgs := make([]runtime.Value, 0, 3+len(fm.captures))
 	callArgs = append(callArgs, runtime.StrValue(subject.Slice(fm.start, fm.end)))

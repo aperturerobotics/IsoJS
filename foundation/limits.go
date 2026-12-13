@@ -1,0 +1,47 @@
+package foundation
+
+import "fmt"
+
+// Limits bounds a run's execution time, output, reachable heap, value depth,
+// source size, compute slice, and step count.
+type Limits struct {
+	TimeoutMs      *uint64
+	MaxOutputBytes *int
+	MaxHeapBytes   *uint64
+	MaxValueDepth  *int
+	MaxSourceBytes *int
+	Clock          Clock
+	SliceMs        *uint64
+	MaxSteps       *uint64
+}
+
+// SourceLimit returns the effective maximum source length in bytes.
+func (l Limits) SourceLimit() int {
+	if l.MaxSourceBytes != nil {
+		return *l.MaxSourceBytes
+	}
+	return DefaultMaxSourceBytes
+}
+
+// Validate checks that all configured limits are within their valid ranges.
+func (l Limits) Validate() error {
+	// Reject zero timeouts and zero heap limits.
+	if l.TimeoutMs != nil && *l.TimeoutMs == 0 {
+		return fmt.Errorf("timeoutMs must be a safe integer greater than or equal to 1.")
+	}
+	if l.MaxHeapBytes != nil && *l.MaxHeapBytes == 0 {
+		return fmt.Errorf("maxHeapBytes must be a safe integer greater than or equal to 1.")
+	}
+
+	// Enforce bounds on value depth, source length, and step count.
+	if l.MaxValueDepth != nil && (*l.MaxValueDepth < 1 || *l.MaxValueDepth > MaxValueDepthLimit) {
+		return fmt.Errorf("maxValueDepth must be an integer from 1 to %d.", MaxValueDepthLimit)
+	}
+	if l.MaxSourceBytes != nil && *l.MaxSourceBytes < 1 {
+		return fmt.Errorf("max_source_bytes must be at least 1.")
+	}
+	if l.MaxSteps != nil && *l.MaxSteps == 0 {
+		return fmt.Errorf("max_steps must be at least 1.")
+	}
+	return nil
+}

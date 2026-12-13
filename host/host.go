@@ -3,11 +3,8 @@ package host
 import (
 	"fmt"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/aperturerobotics/isojs/providers"
 )
 
 // GlobalNames are the names bound in every program before its host globals.
@@ -82,42 +79,6 @@ func SettlementHost(result HostResult, label, owner string, site *CallSite) Sett
 	return Settlement{Kind: SettleHost, Host: &Settled{Result: Held{result: result}, Label: label, Owner: owner, Site: site}}
 }
 
-// Settled is a host call's outcome, with what converting it needs.
-type Settled struct {
-	Result Held
-	// Label names the call in conversion errors.
-	Label string
-	// Owner is the global host function whose snapshot hooks save functions
-	// in the value, or "".
-	Owner string
-	// Site is the call's source site, where an error converting its value points.
-	Site *CallSite
-}
-
-// Held is a host call's outcome, and whether the program took it.
-type Held struct {
-	result HostResult
-	taken  bool
-}
-
-// Result returns the outcome.
-func (h *Held) Result() HostResult { return h.result }
-
-// Taken reports whether the program took the value.
-func (h *Held) Taken() bool { return h.taken }
-
-// Failed is a host call's failure: its kind, message and suggestions.
-type Failed struct {
-	kind        DiagnosticKind
-	message     HostString
-	suggestions []HostString
-}
-
-// Parts returns the failure's kind, message and suggestions.
-func (f *Failed) Parts() (DiagnosticKind, HostString, []HostString) {
-	return f.kind, f.message, f.suggestions
-}
-
 // FailedFromParts makes a failure.
 func FailedFromParts(kind DiagnosticKind, message HostString, suggestions []HostString) *Failed {
 	return &Failed{kind: kind, message: message, suggestions: suggestions}
@@ -150,54 +111,11 @@ const (
 	CalleeReclaimed
 )
 
-// Callee is what a program function made from the host calls.
-type Callee struct {
-	Kind    CalleeKind
-	Fn      *HostFunction
-	Durable *DurableFunction
-	// LiveID, Slot and Generation name a CalleeLocal closure.
-	LiveID     uint64
-	Slot       uint32
-	Generation uint32
-}
-
 // FnCallee wraps a host function.
 func FnCallee(f *HostFunction) Callee { return Callee{Kind: CalleeFn, Fn: f} }
 
 // DurableCallee wraps a durable host function.
 func DurableCallee(f *DurableFunction) Callee { return Callee{Kind: CalleeDurable, Durable: f} }
-
-// Name returns the callee's own name, or false when it is to be named by
-// where it is.
-func (c Callee) Name() (string, bool) {
-	if c.Kind == CalleeFn && c.Fn != nil && (c.Fn.OwnName || c.Fn.Name != "") {
-		return c.Fn.Name, true
-	}
-	return "", false
-}
-
-// Length returns the callee's length.
-func (c Callee) Length() uint32 {
-	if c.Kind == CalleeFn && c.Fn != nil {
-		return c.Fn.Length
-	}
-	return 0
-}
-
-// FnEntry is a host function the program holds: what it calls, and where it is.
-type FnEntry struct {
-	Callee Callee
-	// Label names it in errors: "fetch", "fs.readFile", "api.issues.list".
-	Label string
-	// Path is where it is among the run's host globals; nil inside a result.
-	Path []HostString
-	// Owner is the global whose snapshot hooks save the values it returns.
-	Owner string
-	// Installed marks a function among the globals, even where no path leads.
-	Installed bool
-	// Reclaimable lets GC reclaim the slot when its function object is swept.
-	Reclaimable bool
-}
 
 // CallKindType discriminates a CallKind.
 type CallKindType uint8
@@ -212,74 +130,6 @@ const (
 	CallDurable
 )
 
-// DurableData holds a durable call's data once Start returned it, until it
-// finishes.
-type DurableData struct {
-	mu   sync.Mutex
-	data *HostValue
-}
-
-// Set records the call's data.
-func (d *DurableData) Set(v *HostValue) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.data = v
-}
-
-// Get returns the call's data, or nil before it started or once it finished.
-func (d *DurableData) Get() *HostValue {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.data
-}
-
-// Take removes and returns the call's data.
-func (d *DurableData) Take() *HostValue {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	v := d.data
-	d.data = nil
-	return v
-}
-
-// CallKind is how a call in flight behaves on suspend.
-type CallKind struct {
-	Kind CallKindType
-	// Data, Durable and Call are set for a CallDurable.
-	Data    *DurableData
-	Durable *DurableFunction
-	Call    *DurableCall
-}
-
-// InFlight is a host call in flight, as a suspend sees it.
-type InFlight struct {
-	Promise ID
-	Call    uint64
-	Label   string
-	// Path is where the function is among the globals, to find it on resume.
-	Path []HostString
-	// Args are the arguments as they crossed, for a call that starts again.
-	Args  []HostValue
-	Owner string
-	Site  *CallSite
-	Kind  CallKind
-	Raw   []HostString
-	// HoldsFunctions marks a call that host functions crossed back to.
-	HoldsFunctions bool
-	// Detached is set when a suspend detaches the call, so its durable work
-	// is not cancelled.
-	Detached *atomic.Bool
-}
-
-// ResultRoot is a host result whose functions its owner's snapshot hooks can
-// bring back: the value as the host returned it, and the range [Start, End)
-// of RunHost.Functions made from it.
-type ResultRoot struct {
-	Owner      string
-	Value      HostValue
-	Start, End int
-}
-
 // StartKind discriminates a Start.
 type StartKind uint8
 
@@ -292,25 +142,6 @@ const (
 	// StartWait reconnects a started durable call to its work through Data.
 	StartWait
 )
-
-// Start is how a call's work begins.
-type Start struct {
-	Kind StartKind
-	Data *HostValue
-}
-
-// Restart is a call in flight a resumed run starts again.
-type Restart struct {
-	Promise ID
-	Call    uint64
-	Label   string
-	Path    []HostString
-	Args    []HostValue
-	Owner   string
-	Site    *CallSite
-	Start   Start
-	Raw     []HostString
-}
 
 // ArgsKind discriminates Args.
 type ArgsKind uint8
@@ -327,13 +158,6 @@ const (
 	ArgsBytes
 )
 
-// Args are a host call's arguments as they crossed.
-type Args struct {
-	Kind   ArgsKind
-	Values []HostValue
-	Bytes  []byte
-}
-
 // ArgsOf classifies crossed arguments.
 func ArgsOf(values []HostValue) Args {
 	switch {
@@ -347,12 +171,6 @@ func ArgsOf(values []HostValue) Args {
 		return Args{Kind: ArgsValues, Values: values}
 	}
 }
-
-// List returns the arguments as a list.
-func (a Args) List() []HostValue { return a.Values }
-
-// Len returns how many arguments there are.
-func (a Args) Len() int { return len(a.Values) }
 
 // RandomRunID returns a random run id in the form of a version 4 UUID.
 func RandomRunID() string {
@@ -368,12 +186,6 @@ func RandomRunID() string {
 
 var runIDCounter atomic.Uint64
 
-// GlobalEntry is one host global: its name and value.
-type GlobalEntry struct {
-	Name  string
-	Value HostValue
-}
-
 // Globals are the host globals a run gets.
 type Globals []GlobalEntry
 
@@ -385,12 +197,6 @@ func (g Globals) Find(name string) (*HostValue, bool) {
 		}
 	}
 	return nil, false
-}
-
-// Rejection is a rejected promise nothing handled yet, with its reason.
-type Rejection struct {
-	Promise ID
-	Reason  Value
 }
 
 // hostNamespace is a host namespace among the globals, with where it is.
@@ -426,182 +232,8 @@ type delivery struct {
 // ---------------------------------------------------------------------------
 // The run host
 
-// RunHost carries the host state of one run: the services backing Date.now
-// and Math.random, the run's host globals, and its host calls.
-type RunHost struct {
-	// Clock supplies the current time; nil means the system clock.
-	Clock providers.ClockProvider
-	// Random supplies uniform random numbers; nil means the VM's own generator.
-	Random providers.RandomProvider
-
-	// Globals are the run's host globals.
-	Globals Globals
-	// Modules maps module names to the global they load, beyond its own name.
-	Modules map[string]string
-	// Translate configures how values cross to the host.
-	Translate Translate
-	// CallLocal calls a live session's single-thread closure; nil fails such calls.
-	CallLocal func(vm *VM, c Callee, this Value, args []Value) (Value, error)
-
-	// Functions are the host functions the program holds.
-	Functions []FnEntry
-	// Calls are the host calls in flight.
-	Calls []InFlight
-	// Results are results whose functions survive a suspend through hooks.
-	Results []ResultRoot
-	// Restarts are calls a resumed run starts again when it begins.
-	Restarts []Restart
-	// Suggestions are attached to failure values, by error object.
-	Suggestions map[ID][]HostString
-	// Interrupted records whether a call interrupted the run.
-	Interrupted bool
-	// Unhandled are rejected promises nothing handled yet.
-	Unhandled []Rejection
-
-	idMu     sync.Mutex
-	runID    string
-	nextCall uint64
-	epoch    atomic.Uint64
-	// suspending is set once the run is being suspended.
-	suspending atomic.Bool
-	// partial marks a host value copied in without parts it couldn't take.
-	partial bool
-	queued  []queued
-
-	promiseLike    ID
-	hasPromiseLike bool
-	modulesLoaded  map[string]Value
-	namespaces     map[string]Value
-	hostNamespaces map[Atom]hostNamespace
-	nsRefs         map[ID]nsPath
-
-	mu      sync.Mutex
-	pending int
-	ready   []delivery
-	signal  chan struct{}
-}
-
 // BareRunHost returns a RunHost with no host services or globals.
 func BareRunHost() *RunHost { return &RunHost{} }
-
-// NewRunHost returns a RunHost with the given host globals and module names.
-func NewRunHost(globals Globals, modules map[string]string) *RunHost {
-	return &RunHost{Globals: globals, Modules: modules}
-}
-
-// NowMillis returns the current time in Unix milliseconds from the host
-// clock, falling back to the system clock when none is configured.
-func (h *RunHost) NowMillis() (int64, error) {
-	if h == nil || h.Clock == nil {
-		return providers.SystemClock{}.NowMillis()
-	}
-	return h.Clock.NowMillis()
-}
-
-// RunID returns the run's id, made the first time it is read.
-func (h *RunHost) RunID() string {
-	h.idMu.Lock()
-	defer h.idMu.Unlock()
-	if h.runID == "" {
-		h.runID = RandomRunID()
-	}
-	return h.runID
-}
-
-// SetRunID gives the run the id the host chose for it.
-func (h *RunHost) SetRunID(id string) {
-	h.idMu.Lock()
-	defer h.idMu.Unlock()
-	h.runID = id
-}
-
-// NextEpoch marks a handover point, where the calls queued so far start.
-func (h *RunHost) NextEpoch() { h.epoch.Add(1) }
-
-// Epoch returns how many handover points the run has passed.
-func (h *RunHost) Epoch() uint64 { return h.epoch.Load() }
-
-// Waiting reports whether host work is still in flight or waiting to settle,
-// so an idle program is waiting rather than stuck.
-func (h *RunHost) Waiting() bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.pending > 0 || len(h.ready) > 0
-}
-
-// Queued returns how many calls wait for the next Launch.
-func (h *RunHost) Queued() int { return len(h.queued) }
-
-// takeCall returns the next call id.
-func (h *RunHost) takeCall() uint64 {
-	id := h.nextCall
-	h.nextCall++
-	return id
-}
-
-// Key returns the key of the call with this id, "<runId>:<callId>".
-func (h *RunHost) Key(call uint64) string { return fmt.Sprintf("%s:%d", h.RunID(), call) }
-
-// newCall returns what a host function's call gets.
-func (h *RunHost) newCall(call uint64, site *CallSite, raw []HostString) *HostCall {
-	return &HostCall{Key: h.Key(call), ID: call, Site: site, Raw: raw, suspending: &h.suspending}
-}
-
-// Settled records that the call settling promise is no longer in flight.
-func (h *RunHost) Settled(promise ID) {
-	for i := range h.Calls {
-		if h.Calls[i].Promise == promise {
-			last := len(h.Calls) - 1
-			h.Calls[i] = h.Calls[last]
-			h.Calls[last] = InFlight{}
-			h.Calls = h.Calls[:last]
-			return
-		}
-	}
-}
-
-// Detach marks the run as suspending and detaches its calls in flight, so
-// their durable work is not cancelled.
-func (h *RunHost) Detach() {
-	h.suspending.Store(true)
-	for i := range h.Calls {
-		if h.Calls[i].Detached != nil {
-			h.Calls[i].Detached.Store(true)
-		}
-	}
-}
-
-// CancelDurable stops durable work still running when the run ends or is
-// interrupted for real; a call a suspend detached is left running.
-func (h *RunHost) CancelDurable() {
-	calls := h.Calls
-	h.Calls = nil
-	for _, call := range calls {
-		k := call.Kind
-		if k.Kind != CallDurable || (call.Detached != nil && call.Detached.Load()) {
-			continue
-		}
-		if k.Data == nil || k.Durable == nil || k.Durable.Cancel == nil {
-			continue
-		}
-		if data := k.Data.Take(); data != nil {
-			k.Durable.Cancel(*data, k.Call)
-		}
-	}
-}
-
-// Hooks returns the snapshot hooks of the global host function labelled owner.
-func (h *RunHost) Hooks(owner string) *SnapshotHooks {
-	var found *SnapshotHooks
-	for i := range h.Globals {
-		labeledFunctions(&h.Globals[i].Value, h.Globals[i].Name, func(label string, f *HostFunction) {
-			if found == nil && label == owner {
-				found = f.Snapshot
-			}
-		})
-	}
-	return found
-}
 
 // labeledFunctions visits the functions of a global value with their
 // labels, through plain objects and function properties only.
@@ -629,55 +261,6 @@ func labeledFunctions(v *HostValue, label string, visit func(string, *HostFuncti
 	}
 }
 
-// Resolve finds the function at path among the globals now, through
-// objects, function properties and namespaces, as a resumed call needs.
-func (h *RunHost) Resolve(path []HostString) (Callee, bool) {
-	if len(path) == 0 {
-		return Callee{}, false
-	}
-	at, ok := h.Globals.Find(path[0].String())
-	if !ok {
-		return Callee{}, false
-	}
-	rest := path[1:]
-	for i, key := range rest {
-		var entries []HostEntry
-		switch at.Kind {
-		case HostNamespace:
-			if at.Namespace == nil || at.Namespace.Resolve == nil {
-				return Callee{}, false
-			}
-			return calleeOf(at.Namespace.Resolve(rest[i:]))
-		case HostObject:
-			entries = at.Entries
-		case HostFunc:
-			if at.Func == nil {
-				return Callee{}, false
-			}
-			entries = at.Func.Properties
-		case HostDurable:
-			if at.Durable == nil {
-				return Callee{}, false
-			}
-			entries = at.Durable.Properties
-		default:
-			return Callee{}, false
-		}
-		next, ok := findEntry(entries, key.String())
-		if !ok {
-			return Callee{}, false
-		}
-		at = next
-	}
-	switch {
-	case at.Kind == HostFunc && at.Func != nil:
-		return FnCallee(at.Func), true
-	case at.Kind == HostDurable && at.Durable != nil:
-		return DurableCallee(at.Durable), true
-	}
-	return Callee{}, false
-}
-
 // calleeOf is what a namespace resolved, as a callee.
 func calleeOf(r Resolved) (Callee, bool) {
 	switch {
@@ -701,41 +284,6 @@ func findEntry(entries []HostEntry, key string) (*HostValue, bool) {
 
 // ---------------------------------------------------------------------------
 // Delivering settlements
-
-// begin records host work that will deliver a settlement.
-func (h *RunHost) begin() {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.pending++
-}
-
-// finish delivers a settlement from host work begun with begin.
-func (h *RunHost) finish(p ID, s Settlement) {
-	h.mu.Lock()
-	h.pending--
-	h.ready = append(h.ready, delivery{p, s})
-	ch := h.signalLocked()
-	h.mu.Unlock()
-	select {
-	case ch <- struct{}{}:
-	default:
-	}
-}
-
-// post queues a settlement that is ready now.
-func (h *RunHost) post(p ID, s Settlement) {
-	h.mu.Lock()
-	h.ready = append(h.ready, delivery{p, s})
-	h.mu.Unlock()
-}
-
-// signalLocked returns the channel finished work signals; h.mu is held.
-func (h *RunHost) signalLocked() chan struct{} {
-	if h.signal == nil {
-		h.signal = make(chan struct{}, 1)
-	}
-	return h.signal
-}
 
 // Deliver settles the promises of host calls that completed, in the order
 // they completed, and returns how many it settled. With wait, it first

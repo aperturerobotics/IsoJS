@@ -11,6 +11,8 @@ func setupWeak(vm *runtime.VM) {
 	wmp := vm.Alloc(op, runtime.ObjPlain)
 	vm.Realm.WeakMapProto = wmp
 	vm.DefineCtor("WeakMap", 0, weakMapCtor, wmp, runtime.UndefValue())
+
+	// Install the WeakMap prototype methods.
 	vm.DefineMethod(wmp, "get", 1, weakGet)
 	vm.DefineMethod(wmp, "has", 1, weakHas)
 	vm.DefineMethod(wmp, "delete", 1, weakDelete)
@@ -48,6 +50,7 @@ func weakMapCtor(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ run
 	m := runtime.NewOrderedMap()
 	vm.Obj(id).MapData = m
 
+	// Seed the WeakMap from the optional iterable of entry pairs.
 	initVal := runtime.Arg(args, 0)
 	if !initVal.IsNullish() {
 		items, err := object.ArrayLike(vm, initVal)
@@ -84,6 +87,7 @@ func weakSetCtor(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ run
 	m := runtime.NewOrderedMap()
 	vm.Obj(id).MapData = m
 
+	// Seed the WeakSet from the optional iterable of values.
 	initVal := runtime.Arg(args, 0)
 	if !initVal.IsNullish() {
 		items, err := object.ArrayLike(vm, initVal)
@@ -112,6 +116,7 @@ func weakEitherTable(vm *runtime.VM, this runtime.Value, name string) (*runtime.
 }
 
 func weakGet(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Look up the value held weakly for a holdable key.
 	m, err := requireTable(vm, this, runtime.ObjWeakMap, "WeakMap.prototype.get")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -127,6 +132,7 @@ func weakGet(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime
 }
 
 func weakSet(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Validate the key and store the value in the WeakMap.
 	m, err := requireTable(vm, this, runtime.ObjWeakMap, "WeakMap.prototype.set")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -141,6 +147,7 @@ func weakSet(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime
 }
 
 func weakHas(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Report whether a holdable key is present in the weak collection.
 	m, err := weakEitherTable(vm, this, "has")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -153,6 +160,7 @@ func weakHas(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime
 }
 
 func weakDelete(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Remove a holdable key from the weak collection.
 	m, err := weakEitherTable(vm, this, "delete")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -165,6 +173,7 @@ func weakDelete(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runt
 }
 
 func weakAdd(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Validate the value and add it to the WeakSet.
 	m, err := requireTable(vm, this, runtime.ObjWeakSet, "WeakSet.prototype.add")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -188,6 +197,8 @@ func weakGetOrInsert(vm *runtime.VM, this runtime.Value, args []runtime.Value, _
 	if err := requireWeakKey(vm, k, "weak map key"); err != nil {
 		return runtime.UndefValue(), err
 	}
+
+	// Return the existing entry for the key or insert the provided default.
 	mk := runtime.ToMapKey(k)
 	if existing, ok := m.Get(mk); ok {
 		return existing, nil
@@ -212,6 +223,8 @@ func weakGetOrInsertComputed(vm *runtime.VM, this runtime.Value, args []runtime.
 	if !isCallable(vm, cb) {
 		return runtime.UndefValue(), vm.TypeError("WeakMap.prototype.getOrInsertComputed callback must be a function")
 	}
+
+	// Return the existing entry for the key or insert the callback result.
 	mk := runtime.ToMapKey(k)
 	if existing, ok := m.Get(mk); ok {
 		return existing, nil

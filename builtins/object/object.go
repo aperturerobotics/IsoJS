@@ -242,6 +242,7 @@ func ClassTag(vm *runtime.VM, v runtime.Value) string {
 	if !v.IsObj() {
 		return TagOf(vm, v)
 	}
+
 	// Walk the prototype chain for well-known tagged built-in prototypes.
 	cur := v.Obj
 	for cur != 0 {
@@ -273,6 +274,7 @@ func ClassTag(vm *runtime.VM, v runtime.Value) string {
 		}
 		cur = o.Proto
 	}
+
 	// Distinguish async and generator functions from plain functions.
 	o := vm.Obj(v.Obj)
 	if o != nil && o.Kind == runtime.ObjFunction {
@@ -304,6 +306,7 @@ func ArrayLike(vm *runtime.VM, v runtime.Value) ([]runtime.Value, error) {
 		copy(out, o.ArrayItems)
 		return out, nil
 	}
+
 	// Read length and copy indexed elements up to MaxArrayLen.
 	lenVal, err := vm.GetProp(v.Obj, "length")
 	if err != nil {

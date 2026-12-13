@@ -280,6 +280,7 @@ func (vm *VM) hostItemSet(id ID, setFn Value, key Atom, val Value, computed bool
 	if key <= SymLast || !vm.IsCallable(setFn) || vm.HasKey(id, key) {
 		return false, nil
 	}
+
 	// Invoke the host set hook with opAccess temporarily disabled.
 	k := vm.atomVal(key)
 	outer := vm.OpAccess
@@ -293,6 +294,7 @@ func (vm *VM) hostItemDelete(id ID, delFn Value, key Atom, computed bool) (bool,
 	if !vm.IsCallable(delFn) {
 		return false, nil
 	}
+
 	// Invoke the host delete hook with opAccess temporarily disabled.
 	k := vm.atomVal(key)
 	outer := vm.OpAccess
@@ -872,6 +874,7 @@ func (vm *VM) setArrayIndex(id ID, key Atom, i int, val Value) error {
 		o.Items[i] = val
 		return nil
 	}
+
 	// Holes and new elements check inherited accessors first.
 	if pair, ok := vm.inheritedAccessor(id, key); ok {
 		return vm.accessorWrite(pair, ObjVal(id), key, val)
@@ -922,6 +925,7 @@ func (vm *VM) setArrayLength(id ID, key Atom, val Value) error {
 		vm.unsparse(id, targetLen)
 		return nil
 	}
+
 	// Resize dense array storage and account for newly allocated holes.
 	oldLen := len(o.Items)
 	if targetLen > oldLen {
@@ -1037,6 +1041,7 @@ func (vm *VM) writePastEnd(id ID, i int, val Value) {
 	if o.Kind != KindArray {
 		return
 	}
+
 	// Fill intermediate slots with Uninit holes and charge heap accounting.
 	grown := i + 1 - len(o.Items)
 	o.Items = slices.Grow(o.Items, grown)
@@ -1697,4 +1702,109 @@ func WithoutHoles(items []Value) []Value {
 		}
 	}
 	return out
+}
+
+// Props is an insertion-ordered list of own properties, indexed by key once
+// it grows past a few entries.
+type Props struct {
+	Items []Prop
+	index map[Atom]int
+}
+
+// Len returns the number of properties.
+func (p *Props) Len() int { return len(p.Items) }
+
+// Find returns the position of key, or -1.
+func (p *Props) Find(key Atom) int {
+	if p.index != nil {
+		if i, ok := p.index[key]; ok {
+			return i
+		}
+		return -1
+	}
+	for i := range p.Items {
+		if p.Items[i].Key == key {
+			return i
+		}
+	}
+	return -1
+}
+
+// Prop returns the property for key, or nil.
+func (p *Props) Prop(key Atom) *Prop {
+	if i := p.Find(key); i >= 0 {
+		return &p.Items[i]
+	}
+	return nil
+}
+
+// Get returns the value stored under key.
+func (p *Props) Get(key Atom) (Value, bool) {
+	if i := p.Find(key); i >= 0 {
+		return p.Items[i].Val, true
+	}
+	return Value{}, false
+}
+
+// PushNew appends a property known not to exist yet.
+func (p *Props) PushNew(key Atom, val Value, flags uint8) {
+	p.Items = append(p.Items, Prop{Key: key, Val: val, Flags: flags})
+	if p.index != nil {
+		p.index[key] = len(p.Items) - 1
+	} else if len(p.Items) > propIndexMin {
+		p.reindex()
+	}
+}
+
+// Insert sets key's value and flags, appending it when absent.
+func (p *Props) Insert(key Atom, val Value, flags uint8) {
+	if i := p.Find(key); i >= 0 {
+		p.Items[i].Val = val
+		p.Items[i].Flags = flags
+		return
+	}
+	p.PushNew(key, val, flags)
+}
+
+// DefineField defines key as an ordinary data property holding val.
+func (p *Props) DefineField(key Atom, val Value) { p.Insert(key, val, PropDefault) }
+
+// Remove deletes key, keeping the order of the rest; it reports whether key existed.
+func (p *Props) Remove(key Atom) bool {
+	// Splice the property out and rebuild the index positions behind it.
+	i := p.Find(key)
+	if i < 0 {
+		return false
+	}
+	p.Items = append(p.Items[:i], p.Items[i+1:]...)
+	if p.index != nil {
+		p.reindex()
+	}
+	return true
+}
+
+// retain compacts p.Items in-place to entries where keep returns true and rebuilds the index once.
+func (p *Props) retain(keep func(Prop) bool) {
+	// Filter properties in-place and rebuild the hash index once at the end.
+	out := p.Items[:0]
+	for _, prop := range p.Items {
+		if keep(prop) {
+			out = append(out, prop)
+		}
+	}
+	p.Items = out
+	if p.index != nil {
+		p.reindex()
+	}
+}
+
+func (p *Props) reindex() {
+	if len(p.Items) <= propIndexMin {
+		p.index = nil
+		return
+	}
+	p.index = make(map[Atom]int, len(p.Items))
+	for i := range p.Items {
+		p.index[p.Items[i].Key] = i
+	}
 }

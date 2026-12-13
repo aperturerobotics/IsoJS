@@ -7,140 +7,9 @@ import (
 	"math"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 )
 
 const unmeasuredHeapBytes uint64 = math.MaxUint64
-
-// Outcome describes how a run ended: its value or failure diagnostic, warnings,
-// logged lines, truncation state, and final metadata.
-type Outcome struct {
-	Result    Data
-	Err       *Diagnostic
-	Warnings  []Diagnostic
-	Logs      []HostString
-	Truncated bool
-	Metadata  Data
-}
-
-// Clone returns an independent deep copy of Outcome without recursion.
-func (o Outcome) Clone() Outcome {
-	// Copy slices and iteratively clone Data fields.
-	out := Outcome{
-		Result:    o.Result.Copy(),
-		Warnings:  slices.Clone(o.Warnings),
-		Logs:      make([]HostString, len(o.Logs)),
-		Truncated: o.Truncated,
-		Metadata:  o.Metadata.Copy(),
-	}
-	if o.Err != nil {
-		cp := *o.Err
-		out.Err = &cp
-	}
-	for i, l := range o.Logs {
-		out.Logs[i] = NewHostStringUTF16(l.units)
-	}
-	return out
-}
-
-// JSON returns the result converted to Go JSON values, or the failure diagnostic.
-func (o Outcome) JSON() (any, error) {
-	if o.Err != nil {
-		return nil, *o.Err
-	}
-	return o.Result.ToJSON(), nil
-}
-
-// LogLines returns all logged lines decoded to UTF-8 strings (U+FFFD for lone surrogates).
-func (o Outcome) LogLines() []string {
-	out := make([]string, len(o.Logs))
-	for i, l := range o.Logs {
-		out[i] = l.ToStringLossy()
-	}
-	return out
-}
-
-// Run represents a single execution's identity, heap measurements, and host metadata.
-// Copying the pointer shares the same underlying Run state.
-type Run struct {
-	idOnce    sync.Once
-	idVal     string
-	metaMu    sync.Mutex
-	metadata  Data
-	heapBytes atomic.Uint64
-	statsMu   sync.Mutex
-	stats     HeapStats
-}
-
-// NewRun creates a Run with an optional explicit run id and initial metadata.
-func NewRun(id string, metadata Data) *Run {
-	r := &Run{
-		idVal:    id,
-		metadata: metadata.Copy(),
-	}
-	r.heapBytes.Store(unmeasuredHeapBytes)
-	return r
-}
-
-// HeapBytes returns the last measured reachable heap bytes, or (0, false) if unmeasured.
-func (r *Run) HeapBytes() (uint64, bool) {
-	v := r.heapBytes.Load()
-	if v == unmeasuredHeapBytes {
-		return 0, false
-	}
-	return v, true
-}
-
-// SetHeapBytes records the latest measured reachable heap bytes.
-func (r *Run) SetHeapBytes(bytes uint64) {
-	if bytes >= unmeasuredHeapBytes {
-		bytes = unmeasuredHeapBytes - 1
-	}
-	r.heapBytes.Store(bytes)
-	r.statsMu.Lock()
-	r.stats.ReachableBytes = bytes
-	r.stats.Measurements++
-	r.statsMu.Unlock()
-}
-
-// HeapStats returns a copy of the run's latest heap statistics.
-func (r *Run) HeapStats() HeapStats {
-	r.statsMu.Lock()
-	defer r.statsMu.Unlock()
-	return r.stats
-}
-
-// ID returns the run's identifier, lazily generating a random UUID if unset.
-func (r *Run) ID() string {
-	r.idOnce.Do(func() {
-		if r.idVal == "" {
-			r.idVal = randomRunID()
-		}
-	})
-	return r.idVal
-}
-
-// Metadata returns a deep copy of the run's metadata.
-func (r *Run) Metadata() Data {
-	r.metaMu.Lock()
-	defer r.metaMu.Unlock()
-	return r.metadata.Copy()
-}
-
-// SetMetadata replaces the run's metadata.
-func (r *Run) SetMetadata(metadata Data) {
-	r.metaMu.Lock()
-	r.metadata = metadata.Copy()
-	r.metaMu.Unlock()
-}
-
-// UpdateMetadata mutates the run's metadata in place while holding its lock.
-func (r *Run) UpdateMetadata(fn func(meta *Data)) {
-	r.metaMu.Lock()
-	defer r.metaMu.Unlock()
-	fn(&r.metadata)
-}
 
 // TranslateFunctions controls how program functions inside host-call arguments are handled.
 type TranslateFunctions uint8
@@ -159,76 +28,6 @@ const (
 	TranslatePromisesError TranslatePromises = iota
 	TranslatePromisesAwait
 )
-
-// Translate configures argument translation for host calls.
-type Translate struct {
-	Functions TranslateFunctions
-	Promises  TranslatePromises
-}
-
-// CompileOptions configures source compilation for Runtime.CompileWith and
-// Runtime.CompileModuleWith.
-type CompileOptions struct {
-	typescript bool
-	lineOffset uint32
-}
-
-// NewCompileOptions returns default CompileOptions (plain JavaScript, offset 0).
-func NewCompileOptions() CompileOptions {
-	return CompileOptions{}
-}
-
-// Typescript returns a copy of CompileOptions with TypeScript mode enabled or disabled.
-func (o CompileOptions) Typescript(enabled bool) CompileOptions {
-	o.typescript = enabled
-	return o
-}
-
-// IsTypescript reports whether erasable TypeScript mode is enabled.
-func (o CompileOptions) IsTypescript() bool {
-	return o.typescript
-}
-
-// LineOffset returns a copy of CompileOptions with the wrapper line offset set.
-func (o CompileOptions) LineOffset(lines uint32) CompileOptions {
-	o.lineOffset = lines
-	return o
-}
-
-// GetLineOffset returns the line offset applied to diagnostics.
-func (o CompileOptions) GetLineOffset() uint32 {
-	return o.lineOffset
-}
-
-// ProgramOptions configures one program run.
-type ProgramOptions struct {
-	bindings   []Binding
-	runID      string
-	typescript bool
-}
-
-// NewProgramOptions returns default ProgramOptions.
-func NewProgramOptions() ProgramOptions {
-	return ProgramOptions{}
-}
-
-// Typescript returns a copy of ProgramOptions with TypeScript mode set.
-func (o ProgramOptions) Typescript(enabled bool) ProgramOptions {
-	o.typescript = enabled
-	return o
-}
-
-// Bindings returns a copy of ProgramOptions with outer-scope read-only bindings.
-func (o ProgramOptions) Bindings(bindings []Binding) ProgramOptions {
-	o.bindings = slices.Clone(bindings)
-	return o
-}
-
-// RunID returns a copy of ProgramOptions with an explicit run identifier.
-func (o ProgramOptions) RunID(runID string) ProgramOptions {
-	o.runID = runID
-	return o
-}
 
 type globalsSource struct {
 	direct func(*Run) []GlobalEntry
@@ -556,14 +355,6 @@ func (r Runtime) CompileModuleWith(source, name string, options CompileOptions) 
 	}, nil
 }
 
-// Program holds a prepared run ready for synchronous or asynchronous execution.
-type Program struct {
-	rt      Runtime
-	source  string
-	options ProgramOptions
-	run     *Run
-}
-
 // Program prepares code for execution under this Runtime without running it yet.
 func (r Runtime) Program(code string, options ProgramOptions) *Program {
 	return &Program{
@@ -589,41 +380,6 @@ func (r Runtime) ExecuteAsync(ctx context.Context, code string, options ProgramO
 	return r.Program(code, options).RunAsync(ctx)
 }
 
-// Run executes the prepared program synchronously.
-func (p *Program) Run() Outcome {
-	// Compile first, then instantiate globals and return the run outcome.
-	_, err := p.rt.CompileWith(p.source, NewCompileOptions().Typescript(p.options.typescript))
-	if err != nil {
-		diag := err.(Diagnostic)
-		return Outcome{
-			Result:   NullData(),
-			Err:      &diag,
-			Metadata: p.run.Metadata(),
-		}
-	}
-	_ = p.rt.GlobalsFor(p.run)
-	return Outcome{
-		Result:   NullData(),
-		Metadata: p.run.Metadata(),
-	}
-}
-
-// RunAsync executes the prepared program, returning ErrInterrupted if ctx is canceled.
-func (p *Program) RunAsync(ctx context.Context) (Outcome, error) {
-	if err := ctx.Err(); err != nil {
-		return Outcome{}, ErrInterrupted
-	}
-	return p.Run(), nil
-}
-
-// Session represents a stateful runtime session that can be snapshotted and restored.
-type Session struct {
-	rt     Runtime
-	run    *Run
-	source string
-	failed *Diagnostic
-}
-
 // Session starts a session by running code's top level and returning the session
 // alongside the top-level Outcome.
 func (r Runtime) Session(code string, options ProgramOptions) (*Session, Outcome) {
@@ -637,18 +393,6 @@ func (r Runtime) Session(code string, options ProgramOptions) (*Session, Outcome
 	return sess, out
 }
 
-// Save captures a Snapshot of the session bound to this runtime's scope IDs.
-func (s *Session) Save() Snapshot {
-	raw, _ := json.Marshal(s.run.Metadata().ToJSON())
-	return Snapshot{
-		Version:  1,
-		HostsID:  s.rt.ensured().hostsID(),
-		RunID:    s.run.ID(),
-		Metadata: raw,
-		Source:   s.source,
-	}
-}
-
 // RestoreSession restores a Session from a Snapshot, verifying its hosts_id matches.
 func (r Runtime) RestoreSession(state Snapshot) (*Session, error) {
 	if err := r.verifySnapshot(state); err != nil {
@@ -659,13 +403,6 @@ func (r Runtime) RestoreSession(state Snapshot) (*Session, error) {
 		run:    NewRun(state.RunID, NullData()),
 		source: state.Source,
 	}, nil
-}
-
-// LiveSession represents a single-thread, non-snapshotable live VM session.
-type LiveSession struct {
-	rt     Runtime
-	run    *Run
-	source string
 }
 
 // LiveSession starts a synchronous live session, returning a Diagnostic on failure.

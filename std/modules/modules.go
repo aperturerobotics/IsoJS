@@ -11,12 +11,6 @@ import (
 	"sync"
 )
 
-// Specifier identifies a built-in standard library module specifier and its backing global.
-type Specifier struct {
-	Name   string
-	Global string
-}
-
 // All returns the canonical list of standard library module specifiers.
 func All() []Specifier {
 	return []Specifier{
@@ -46,59 +40,6 @@ const (
 	lookupValue       = 2
 	lookupSyntax      = 3
 )
-
-// PrecompiledModule is a module compiled ahead of time, with the source facts a loader needs.
-type PrecompiledModule struct {
-	// ID is the module's canonical name.
-	ID string
-	// Bytes is the compiled module as .psbc bytes, for a cache.
-	Bytes  []byte
-	Module CompiledModule
-	// HasTLA is whether the module has top-level await.
-	HasTLA bool
-	// StaticImports are the specifiers of its static imports, for a loader that must find them ahead of time.
-	StaticImports []string
-	TypeScript    bool
-}
-
-// PreparedEntry is an entry program whose imports are discovered, compiled and cached, ready to run any number of
-// times.
-type PreparedEntry struct {
-	name       string
-	code       string
-	lineOffset uint32
-	typescript bool
-	hasTLA     bool
-	// StaticImports are the specifiers of the entry's static imports.
-	StaticImports []string
-	// LoadedCount is how many modules and values its graph loaded.
-	LoadedCount int
-}
-
-// Name returns the entry's canonical name.
-func (e *PreparedEntry) Name() string { return e.name }
-
-// Code returns the lowered entry program: plain JavaScript that calls the module runtime for its imports.
-func (e *PreparedEntry) Code() string { return e.code }
-
-// IsTypeScript reports whether the entry is TypeScript.
-func (e *PreparedEntry) IsTypeScript() bool { return e.typescript }
-
-// HasTLA reports whether the entry has top-level await, directly or through an import.
-func (e *PreparedEntry) HasTLA() bool { return e.hasTLA }
-
-// LineOffset returns the wrapper lines prepended before the entry's body, subtracted when reporting a position.
-func (e *PreparedEntry) LineOffset() uint32 { return e.lineOffset }
-
-// Compile compiles the lowered entry once, for Runtime.ExecuteWith or a repeated run.
-func (e *PreparedEntry) Compile(rt *Runtime) (Compiled, *Diagnostic) {
-	return rt.CompileWith(e.code, CompileOptions{TypeScript: e.typescript, LineOffset: e.lineOffset})
-}
-
-// ProgramOptions returns the options a run of this entry needs.
-func (e *PreparedEntry) ProgramOptions() ProgramOptions {
-	return ProgramOptions{TypeScript: e.typescript}
-}
 
 // Modules is the module system of a runtime. Copies of the pointer share the cache, so an embedder prepares a
 // program on one and runs it on the runtime that has another. It is safe for concurrent use.
@@ -343,6 +284,7 @@ func (m *Modules) Globals() map[string]HostValue {
 
 	eval := func(ctx *EvalContext, args []HostValue) (HostValue, error) {
 		id, kind := argText(args, 0), argKind(args, 1)
+
 		// Copy the module and drop the lock before evaluating: a module's evaluation may import another and come
 		// back through this same function.
 		inner.mu.RLock()

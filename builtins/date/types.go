@@ -77,45 +77,10 @@ const (
 // NativeFn is the signature of a native builtin function registered on a VM.
 type NativeFn func(vm VM, this Value, args []Value, callee ObjID) (Value, error)
 
-// MethodSpec describes a native method to attach to an object.
-type MethodSpec struct {
-	Name   string
-	Length int
-	Fn     NativeFn
-}
-
 // ClockProvider supplies a custom run clock and UTC offset.
 type ClockProvider interface {
 	NowMS() (float64, error)
 	UTCOffsetMS(t float64) (float64, string)
-}
-
-// DateLocaleOptions holds the string/boolean/numeric options resolved for Intl.DateTimeFormat.
-type DateLocaleOptions struct {
-	Calendar               *string
-	Hour12                 *bool
-	HourCycle              *string
-	TimeZone               *string
-	Weekday                *string
-	Era                    *string
-	Year                   *string
-	Month                  *string
-	Day                    *string
-	DayPeriod              *string
-	Hour                   *string
-	Minute                 *string
-	Second                 *string
-	FractionalSecondDigits *float64
-	TimeZoneName           *string
-	DateStyle              *string
-	TimeStyle              *string
-}
-
-// DateLocaleRequest bundles the kind, locale tags, and options for date locale resolution.
-type DateLocaleRequest struct {
-	Kind    DateKind
-	Tags    []string
-	Options DateLocaleOptions
 }
 
 // LocaleErrorKind distinguishes RangeError from TypeError in locale option resolution.
@@ -125,14 +90,6 @@ const (
 	LocaleRangeError LocaleErrorKind = iota
 	LocaleTypeError
 )
-
-// LocaleError represents an ECMAScript RangeError or TypeError raised during locale resolution.
-type LocaleError struct {
-	Kind    LocaleErrorKind
-	Message string
-}
-
-func (e *LocaleError) Error() string { return e.Message }
 
 // NewRangeError creates a LocaleError with LocaleRangeError kind.
 func NewRangeError(msg string) *LocaleError {
@@ -150,18 +107,6 @@ type LocaleProvider interface {
 	FormatDate(t float64, tags []string, opts *DateLocaleOptions) (string, error)
 	// FormatNumber formats input for the locale tags and resolved Intl.NumberFormat options.
 	FormatNumber(input Numeric, tags []string, opts *NumberOptions) (string, error)
-}
-
-// OptionEntry pairs an index in an option-name table with its converted primitive Value.
-type OptionEntry struct {
-	Index int
-	Value Value
-}
-
-// LocaleArgs holds the converted locale tag strings and option entries from ReadLocaleArgs.
-type LocaleArgs struct {
-	Tags    []string
-	Options []OptionEntry
 }
 
 // MaxArrayLen is the upper bound accepted for array-like locale list lengths.

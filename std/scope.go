@@ -2,7 +2,6 @@ package std
 
 import (
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"io/fs"
 	"net/netip"
@@ -273,13 +272,6 @@ func CanonicalizeLoose(path string) (string, bool) {
 	return resolved, true
 }
 
-// HttpScope controls which hosts and IP addresses a run's HTTP client may reach.
-type HttpScope struct {
-	scoped         bool
-	allowedHosts   []string
-	denyPrivateIPs bool
-}
-
 // UnrestrictedHttp returns an HttpScope permitting any reachable host and IP.
 func UnrestrictedHttp() HttpScope {
 	return HttpScope{}
@@ -288,88 +280,6 @@ func UnrestrictedHttp() HttpScope {
 // ScopedHttp returns an HttpScope that denies private/reserved IPs by default.
 func ScopedHttp() HttpScope {
 	return HttpScope{scoped: true, denyPrivateIPs: true}
-}
-
-// AllowHost returns a copy of the scope with host (name or "*.domain") added to the allowlist.
-func (s HttpScope) AllowHost(host string) HttpScope {
-	// Normalize host and append if unique.
-	if !s.scoped {
-		return s
-	}
-	norm := normalizeHost(host)
-	hosts := append([]string(nil), s.allowedHosts...)
-	if norm != "" && !slices.Contains(hosts, norm) {
-		hosts = append(hosts, norm)
-	}
-	s.allowedHosts = hosts
-	return s
-}
-
-// AllowHosts returns a copy of the scope with all given hosts added to the allowlist.
-func (s HttpScope) AllowHosts(hosts ...string) HttpScope {
-	for _, h := range hosts {
-		s = s.AllowHost(h)
-	}
-	return s
-}
-
-// DenyPrivateIPs returns a copy of the scope with private/reserved IP blocking set to deny.
-func (s HttpScope) DenyPrivateIPs(deny bool) HttpScope {
-	if s.scoped {
-		s.denyPrivateIPs = deny
-	}
-	return s
-}
-
-// IsRestricted reports whether this HTTP scope enforces host or IP restrictions.
-func (s HttpScope) IsRestricted() bool {
-	return s.scoped
-}
-
-// CheckHost validates a requested host name or literal IP against the scope.
-func (s HttpScope) CheckHost(host string) error {
-	// Check non-empty host, allowlist match, and literal IP restrictions.
-	if !s.scoped {
-		return nil
-	}
-	norm := normalizeHost(host)
-	if norm == "" {
-		return errors.New("a request to no host is not allowed")
-	}
-	if len(s.allowedHosts) > 0 {
-		matched := false
-		for _, allowed := range s.allowedHosts {
-			if hostIsAllowed(allowed, norm) {
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			return fmt.Errorf("%s: not one of the run's allowed hosts", norm)
-		}
-	}
-	if addr, err := netip.ParseAddr(norm); err == nil {
-		return s.CheckIP(addr)
-	}
-	return nil
-}
-
-// CheckIP validates a resolved or literal IP address against private/reserved ranges.
-func (s HttpScope) CheckIP(ip netip.Addr) error {
-	// Permit all IPs unless scoped with denyPrivateIPs enabled.
-	if !s.scoped || !s.denyPrivateIPs {
-		return nil
-	}
-	blocked := false
-	if ip.Is4() {
-		blocked = isPrivateV4(ip.As4())
-	} else if ip.Is6() {
-		blocked = isPrivateV6(ip)
-	}
-	if blocked {
-		return fmt.Errorf("%s: a private or reserved address, which this run may not reach", ip.String())
-	}
-	return nil
 }
 
 func normalizeHost(host string) string {
@@ -424,20 +334,24 @@ func isPrivateV6(ip netip.Addr) bool {
 	for i := range 8 {
 		seg[i] = binary.BigEndian.Uint16(raw[i*2 : i*2+2])
 	}
+
 	// ULA (fc00::/7), link-local (fe80::/10), site-local (fec0::/10), multicast (ff00::/8).
 	if seg[0]&0xfe00 == 0xfc00 || seg[0]&0xffc0 == 0xfe80 || seg[0]&0xffc0 == 0xfec0 || seg[0]&0xff00 == 0xff00 {
 		return true
 	}
+
 	// Documentation (2001:db8::/32), Teredo (2001::/32), RFC 6666 discard-only (100::/64).
 	if (seg[0] == 0x2001 && (seg[1] == 0x0db8 || seg[1] == 0)) ||
 		(seg[0] == 0x0100 && seg[1] == 0 && seg[2] == 0 && seg[3] == 0) {
 		return true
 	}
+
 	// IPv4-compatible (::a.b.c.d) and RFC 2765 IPv4-translated (::ffff:0:a.b.c.d).
 	if (seg[0] == 0 && seg[1] == 0 && seg[2] == 0 && seg[3] == 0 && seg[4] == 0 && seg[5] == 0) ||
 		(seg[0] == 0 && seg[1] == 0 && seg[2] == 0 && seg[3] == 0 && seg[4] == 0xffff && seg[5] == 0) {
 		return isPrivateV4(v4FromHalves(seg[6], seg[7]))
 	}
+
 	// NAT64: RFC 6052 well-known prefix (64:ff9b::/96) and RFC 8215 local-use (64:ff9b:1::/48).
 	if seg[0] == 0x0064 && seg[1] == 0xff9b {
 		if seg[2] == 1 {
@@ -447,6 +361,7 @@ func isPrivateV6(ip netip.Addr) bool {
 			return isPrivateV4(v4FromHalves(seg[6], seg[7]))
 		}
 	}
+
 	// 6to4 (2002::/16) embeds an IPv4 address in segments 1..2.
 	if seg[0] == 0x2002 {
 		return isPrivateV4(v4FromHalves(seg[1], seg[2]))
@@ -460,43 +375,6 @@ const (
 	secondDigestOffset uint64 = 0x84222325cbf29ce4
 	secondDigestPrime  uint64 = 0x9e3779b97f4a7c15
 )
-
-// Digest computes a deterministic 128-bit dual-lane FNV-1a digest over length-prefixed fields.
-type Digest struct {
-	first  uint64
-	second uint64
-}
-
-// NewDigest initializes a dual-lane FNV-1a Digest.
-func NewDigest() Digest {
-	return Digest{first: firstDigestOffset, second: secondDigestOffset}
-}
-
-// Bytes mixes raw bytes into both hash lanes.
-func (d *Digest) Bytes(data []byte) {
-	for _, b := range data {
-		d.first = (d.first ^ uint64(b)) * firstDigestPrime
-		d.second = (d.second ^ uint64(b)) * secondDigestPrime
-	}
-}
-
-// Count mixes a little-endian uint64 count into the digest.
-func (d *Digest) Count(n int) {
-	var buf [8]byte
-	binary.LittleEndian.PutUint64(buf[:], uint64(n))
-	d.Bytes(buf[:])
-}
-
-// Text mixes a length-prefixed UTF-8 string into the digest.
-func (d *Digest) Text(s string) {
-	d.Count(len(s))
-	d.Bytes([]byte(s))
-}
-
-// FinishWith formats the 128-bit digest with the given prefix.
-func (d Digest) FinishWith(prefix string) string {
-	return fmt.Sprintf("%s:%016x%016x", prefix, d.first, d.second)
-}
 
 // ScopeDigest computes the deterministic host-identity digest for a run's parts,
 // filesystem scope, HTTP scope, environment keys, and working directory.

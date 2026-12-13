@@ -49,23 +49,6 @@ func (f TextureFormat) String() string {
 	}
 }
 
-// Limits describes device capabilities validated against DeviceLimits.
-type Limits struct {
-	MaxTextureDimension2D   uint32
-	MaxBufferSize           uint64
-	MaxBindGroups           uint32
-	MaxBindingsPerBindGroup uint32
-	MaxNonSamplerBindings   uint32
-}
-
-// TextureDescriptor describes a canvas texture allocation.
-type TextureDescriptor struct {
-	Label  string
-	Width  uint32
-	Height uint32
-	Format TextureFormat
-}
-
 // Texture represents an allocated GPU canvas texture.
 type Texture interface {
 	Width() uint32
@@ -130,42 +113,6 @@ const (
 	ErrorClient
 )
 
-// Stops specifies which canvases an error stopped.
-type Stops struct {
-	All      bool
-	Canvases []string
-}
-
-// GpuError describes why one or more canvases were stopped.
-type GpuError struct {
-	Kind     ErrorKind
-	Message  string
-	Canvases Stops
-}
-
-// Error implements the error interface.
-func (e *GpuError) Error() string {
-	return e.Message
-}
-
-// SavedStop stores a snapshot-serializable stop error.
-type SavedStop struct {
-	Kind    ErrorKind
-	Message string
-}
-
-// SavedCanvasStop pairs a canvas key with its SavedStop.
-type SavedCanvasStop struct {
-	Key  string
-	Stop SavedStop
-}
-
-// SavedStops holds all stopped canvases for snapshot persistence.
-type SavedStops struct {
-	All      *SavedStop
-	Canvases []SavedCanvasStop
-}
-
 // AlphaMode selects how the host composites a canvas texture.
 type AlphaMode uint8
 
@@ -173,13 +120,6 @@ const (
 	AlphaOpaque AlphaMode = iota
 	AlphaPremultiplied
 )
-
-// Canvas is the host-visible texture snapshot of a rendered GPU canvas.
-type Canvas struct {
-	Texture Texture
-	Alpha   AlphaMode
-	Version uint64
-}
 
 type target struct {
 	key     string

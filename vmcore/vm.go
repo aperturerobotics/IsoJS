@@ -72,39 +72,11 @@ const (
 // Results and thrown values
 // ---------------------------------------------------------------------------
 
-// Result is the outcome of running code a program can observe: a value, or,
-// when Threw is set, the value thrown.
-type Result struct {
-	Value value.Value
-	Threw bool
-}
-
 // OkResult returns a successful Result holding v.
 func OkResult(v value.Value) Result { return Result{Value: v} }
 
 // ErrResult returns a Result that throws e.
 func ErrResult(e value.Value) Result { return Result{Value: e, Threw: true} }
-
-// IsErr reports whether r is a throw.
-func (r Result) IsErr() bool { return r.Threw }
-
-// Err returns r's thrown value as an error, or nil when r succeeded.
-func (r Result) Err() error {
-	if !r.Threw {
-		return nil
-	}
-	return &Thrown{Value: r.Value}
-}
-
-// Thrown carries a thrown program value through Go code as an error.
-type Thrown struct {
-	Value value.Value
-}
-
-// Error describes the thrown value for Go diagnostics.
-func (t *Thrown) Error() string {
-	return "isojs: thrown " + t.Value.String()
-}
 
 // throwErr wraps a thrown value as an error.
 func throwErr(v value.Value) error { return &Thrown{Value: v} }
@@ -148,22 +120,8 @@ func sameNative(f object.NativeFn, target NativeFn) bool {
 	return reflect.ValueOf(fn).Pointer() == reflect.ValueOf(target).Pointer()
 }
 
-// Optional is a value that may be absent.
-type Optional[T any] struct {
-	Val T
-	Ok  bool
-}
-
 // Some returns a present Optional holding v.
 func Some[T any](v T) Optional[T] { return Optional[T]{Val: v, Ok: true} }
-
-// Or returns the held value, or fallback when absent.
-func (o Optional[T]) Or(fallback T) T {
-	if o.Ok {
-		return o.Val
-	}
-	return fallback
-}
 
 // ---------------------------------------------------------------------------
 // Strings and atoms
@@ -178,85 +136,8 @@ var wellKnownSymbolNames = [...]string{
 	object.SymToPrimitive:   "Symbol.toPrimitive",
 }
 
-// Strings is the string table. String ids and atoms share one numbering: an
-// interned string's id is its atom, and the lowest ids are the well-known
-// symbols' descriptions, which interning never returns.
-type Strings struct {
-	texts []string
-	atoms map[string]object.Atom
-}
-
-// NewStrings returns a table holding only the well-known symbols.
-func NewStrings() *Strings {
-	s := &Strings{atoms: make(map[string]object.Atom)}
-	s.texts = append(s.texts, wellKnownSymbolNames[:]...)
-	return s
-}
-
-// Intern returns the atom for text, adding it if new.
-func (s *Strings) Intern(text string) object.Atom {
-	if a, ok := s.atoms[text]; ok {
-		return a
-	}
-	a := object.Atom(len(s.texts))
-	s.texts = append(s.texts, text)
-	s.atoms[text] = a
-	return a
-}
-
-// InternStatic interns a name fixed in the source, such as a property name a
-// built-in reads; it gives the same atom Intern does.
-func (s *Strings) InternStatic(text string) object.Atom { return s.Intern(text) }
-
-// Lookup returns the atom of text if it was interned.
-func (s *Strings) Lookup(text string) (object.Atom, bool) {
-	a, ok := s.atoms[text]
-	return a, ok
-}
-
-// Alloc stores text as a new string without interning it.
-func (s *Strings) Alloc(text string) value.StrId {
-	id := value.StrId(len(s.texts))
-	s.texts = append(s.texts, text)
-	return id
-}
-
-// Text returns the text of a string id, or "" for an unknown id.
-func (s *Strings) Text(id value.StrId) string {
-	if int(id) < len(s.texts) {
-		return s.texts[id]
-	}
-	return ""
-}
-
-// KeyText returns a property key as messages show it: a string key's text,
-// or Symbol(description) for a symbol.
-func (s *Strings) KeyText(a object.Atom) string {
-	if IsSymbolAtom(a) {
-		return "Symbol(" + s.texts[a] + ")"
-	}
-	return s.Text(a)
-}
-
-// Index returns the array index a key names, if it is a canonical one.
-func (s *Strings) Index(a object.Atom) (uint32, bool) {
-	if IsSymbolAtom(a) {
-		return 0, false
-	}
-	return value.IndexOfKey(s.Text(a))
-}
-
 // IsSymbolAtom reports whether a is a well-known symbol's atom.
 func IsSymbolAtom(a object.Atom) bool { return a <= object.SymLast }
-
-// Names holds atoms the core uses often.
-type Names struct {
-	Message, Name, Stack, Then, ToJSON, Value, Done, Next, Return, Throw object.Atom
-	Size, Length, Description, Get, Set, Writable, Enumerable            object.Atom
-	Configurable, Proto, Constructor, Prototype, Status, Reason          object.Atom
-	// AsyncIterator and Iterator are the well-known symbol keys.
-	AsyncIterator, Iterator object.Atom
-}
 
 // newNames interns the common names.
 func newNames(s *Strings) Names {
@@ -287,26 +168,6 @@ func newNames(s *Strings) Names {
 		AsyncIterator: object.SymAsyncIterator,
 		Iterator:      object.SymIterator,
 	}
-}
-
-// Realm holds the ids of the intrinsic prototypes.
-type Realm struct {
-	ObjectProto, ArrayProto, FunctionProto, PromiseProto     value.Id
-	ErrorProto, TypeErrorProto, RangeErrorProto, SymbolProto value.Id
-	DateProto, AsyncGenProto, AsyncFromSyncProto             value.Id
-	AsyncIterProto                                           value.Id
-	// URLProto is the URL prototype, whose built-in accessors have setters;
-	// NoObject when the realm has none.
-	URLProto value.Id
-	// PromiseThen is the intrinsic Promise.prototype.then, which a thenable
-	// promise is adopted through directly; NoObject when not installed.
-	PromiseThen value.Id
-	// AsyncGenFunctionProto and AsyncFunctionProto are made by
-	// SetupAsyncIteration; NoObject before.
-	AsyncGenFunctionProto, AsyncFunctionProto value.Id
-	// GeneratorFunctionProto and GeneratorProto, when both are installed,
-	// are linked by SetupAsyncIteration; NoObject when absent.
-	GeneratorFunctionProto, GeneratorProto value.Id
 }
 
 // ---------------------------------------------------------------------------
@@ -348,13 +209,6 @@ const (
 	CrossSettled
 )
 
-// CrossResult is the host's answer to a crossing: data, or a failure message.
-type CrossResult struct {
-	Data    Data
-	Failed  bool
-	Message string
-}
-
 // DataKind is the kind of a host JSON value.
 type DataKind uint8
 
@@ -370,47 +224,9 @@ const (
 	DataFunctionMarker
 )
 
-// Data is a JSON-shaped value exchanged with the host.
-type Data struct {
-	Kind   DataKind
-	Bool   bool
-	Number float64
-	String string
-	Items  []Data
-	Fields []DataField
-}
-
-// DataField is one field of a DataObject, in order.
-type DataField struct {
-	Key   string
-	Value Data
-}
-
 // ---------------------------------------------------------------------------
 // Jobs
 // ---------------------------------------------------------------------------
-
-// Job is a queued unit of work, run by RunJob: a call (JobCall, the zero
-// kind), a promise reaction with the outcome it reacts to (JobReaction), or a
-// thenable's adoption by a promise (JobThenable).
-type Job struct {
-	Kind JobKind
-
-	// Callee, This, and Args are a JobCall's call.
-	Callee value.Value
-	This   value.Value
-	Args   []value.Value
-
-	// Reaction and Outcome are a JobReaction's reaction and what it reacts to.
-	Reaction Reaction
-	Outcome  Result
-
-	// Promise adopts Thenable in a JobThenable, through Then; an undefined
-	// Then means a program getter for then must be called first.
-	Promise  value.Id
-	Thenable value.Value
-	Then     value.Value
-}
 
 // ---------------------------------------------------------------------------
 // The VM
@@ -932,12 +748,6 @@ func (vm *VM) OwnKeys(id value.Id) []object.Atom {
 		}
 	}
 	return out
-}
-
-// Entry is one own property's key and value.
-type Entry struct {
-	Key   object.Atom
-	Value value.Value
 }
 
 // OwnEntries returns id's own enumerable string-keyed properties and their
@@ -1679,12 +1489,6 @@ const (
 	InputFinished
 )
 
-// Input is a native frame step's input.
-type Input struct {
-	Kind  InputKind
-	Value value.Value
-}
-
 // StartInput is the first input of a frame.
 func StartInput() Input { return Input{Kind: InputStart} }
 
@@ -1711,13 +1515,6 @@ const (
 	StepCall
 )
 
-// NativeStep is a native frame step's outcome.
-type NativeStep struct {
-	Kind  NativeStepKind
-	Value value.Value
-	Argc  int
-}
-
 // DoneStep finishes a frame with v.
 func DoneStep(v value.Value) NativeStep { return NativeStep{Kind: StepDone, Value: v} }
 
@@ -1730,54 +1527,10 @@ func CallStep(argc int) NativeStep { return NativeStep{Kind: StepCall, Argc: arg
 // StepFn runs one step of a native frame.
 type StepFn func(vm *VM, fr Frame, in Input) (NativeStep, error)
 
-// Frame is a native frame: its family, which frame of it, and its slots on
-// the stack. Below its slots lie its callee and this.
-type Frame struct {
-	Op   NativeOp
-	Sub  uint16
-	base int
-	size int
-}
-
 // activeFrame is a running frame and its next input.
 type activeFrame struct {
 	Frame
 	pending Input
-}
-
-// Base returns the stack index of the frame's first slot.
-func (fr Frame) Base() int { return fr.base }
-
-// Size returns the number of the frame's slots.
-func (fr Frame) Size() int { return fr.size }
-
-// Get returns slot i's value.
-func (fr Frame) Get(vm *VM, i int) value.Value { return vm.Stack[fr.base+i].Get() }
-
-// Set stores v in slot i.
-func (fr Frame) Set(vm *VM, i int, v value.Value) { vm.Stack[fr.base+i] = value.Pack(v) }
-
-// Index returns slot i as a count or index.
-func (fr Frame) Index(vm *VM, i int) int {
-	v := fr.Get(vm, i)
-	if v.Kind != value.KindNum {
-		return 0
-	}
-	return int(v.Num)
-}
-
-// SetIndex stores a count or index in slot i.
-func (fr Frame) SetIndex(vm *VM, i, n int) { vm.Stack[fr.base+i] = value.SlotIndex(n) }
-
-// CallSlots pushes a call of callee with this and args, returning the step
-// that makes it.
-func (fr Frame) CallSlots(vm *VM, callee, this value.Value, args ...value.Value) (NativeStep, error) {
-	vm.push(callee)
-	vm.push(this)
-	for _, a := range args {
-		vm.push(a)
-	}
-	return CallStep(len(args)), nil
 }
 
 // push pushes v on the stack.

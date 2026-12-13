@@ -118,20 +118,6 @@ func (s *Subject) unitOffset(byteOff int) int {
 	return units
 }
 
-// MatchRange holds a half-open UTF-16 code unit span [Start, End).
-type MatchRange struct {
-	Start int
-	End   int
-}
-
-// Match holds the overall match span and optional capture group spans in UTF-16 code units.
-type Match struct {
-	Start      int
-	End        int
-	Captures   []*MatchRange
-	GroupNames []string
-}
-
 // Find locates the leftmost match of re in subject starting at or after UTF-16 offset start.
 func Find(re *regexp.Regexp, _ bool, subject *Subject, start int) *Match {
 	if start < 0 || start > subject.Len() {

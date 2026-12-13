@@ -131,13 +131,6 @@ const (
 	NumericKindBigInt
 )
 
-// Numeric represents a Number or BigInt value passed to FormatNumber.
-type Numeric struct {
-	Kind   NumericKind
-	Number float64
-	BigInt string // decimal digits with optional leading "-"
-}
-
 // NumericNumber constructs a Numeric holding a float64 Number.
 func NumericNumber(n float64) Numeric {
 	return Numeric{Kind: NumericKindNumber, Number: n}
@@ -194,22 +187,6 @@ const (
 	SignDisplayNegative
 )
 
-// NumberOptions holds resolved Intl.NumberFormat options for decimal formatting.
-type NumberOptions struct {
-	NumberingSystem          *string
-	MinimumIntegerDigits     uint8
-	MinimumFractionDigits    uint8
-	MaximumFractionDigits    uint8
-	MinimumSignificantDigits uint8
-	MaximumSignificantDigits uint8
-	RoundingType             RoundingType
-	RoundingIncrement        uint16
-	RoundingMode             RoundingMode
-	StripIfInteger           bool
-	UseGrouping              Grouping
-	SignDisplay              SignDisplay
-}
-
 // Usage specifies whether a collator is used for sorting or searching.
 type Usage uint8
 
@@ -236,20 +213,6 @@ const (
 	SensitivityCase
 	SensitivityVariant
 )
-
-// CollatorOptions holds resolved Intl.Collator options for localeCompare.
-type CollatorOptions struct {
-	Usage             Usage
-	Collation         *string
-	Numeric           *bool
-	CaseFirst         *CaseFirst
-	Sensitivity       *Sensitivity
-	IgnorePunctuation bool
-}
-
-// FallbackLocale is a locale-independent provider: Dates in UTC ISO-8601,
-// numbers as plain decimal strings, and strings compared by UTF-16 code units.
-type FallbackLocale struct{}
 
 // FormatDate formats timeMs as UTC ISO-8601 date, time, or full timestamp.
 func (FallbackLocale) FormatDate(timeMs float64, _ []string, options DateOptions) (string, error) {
@@ -326,10 +289,6 @@ func compareUTF16(a, b []uint16) int {
 	}
 	return 0
 }
-
-// IcuLocale provides locale-aware date formatting, decimal number formatting,
-// and string collation.
-type IcuLocale struct{}
 
 // FormatDate formats timeMs using the requested time zone, styles, and date/time fields.
 func (IcuLocale) FormatDate(timeMs float64, _ []string, options DateOptions) (string, error) {

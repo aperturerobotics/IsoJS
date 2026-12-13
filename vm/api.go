@@ -130,35 +130,6 @@ const (
 	GenCompleted
 )
 
-// GeneratorData drives a generator object from Go. Step receives the resume
-// mode (0 next, 1 return, 2 throw) and argument, and returns the produced
-// value and whether the generator finished.
-type GeneratorData struct {
-	State HostGenState
-	Step  func(m *Vm, mode uint8, arg Value) (Value, bool, error)
-}
-
-// BytesView describes an ArrayBuffer, DataView, or typed array over a storage object.
-type BytesView struct {
-	// Store is the ObjStorage object holding the bytes.
-	Store Id
-	// Start is the byte offset of the view within the storage.
-	Start int
-	// Len is the element count (the byte count for ArrayBuffer and DataView).
-	Len int
-	// Buffer marks a Node Buffer rather than a plain Uint8Array.
-	Buffer bool
-	// Elem is the element code of the view kind.
-	Elem uint8
-}
-
-// DecoderData holds the options of a TextDecoder.
-type DecoderData struct {
-	Encoding  string
-	Fatal     bool
-	IgnoreBOM bool
-}
-
 // CombKind selects a promise combinator.
 type CombKind uint8
 
@@ -170,17 +141,6 @@ const (
 )
 
 // ---------- errors ----------
-
-// RuntimeError is a thrown JavaScript value carried through Go code.
-type RuntimeError struct {
-	// Val is the thrown value.
-	Val Value
-	// Msg describes Val, for example "TypeError: x is not a function".
-	Msg string
-}
-
-// Error returns the description of the thrown value.
-func (e *RuntimeError) Error() string { return e.Msg }
 
 // Throw wraps the thrown value val as a Go error.
 func (v *Vm) Throw(val Value) error {
@@ -451,6 +411,7 @@ func (v *Vm) toPrimitive(val Value, hint Hint) (Value, error) {
 			return res, nil
 		}
 	}
+
 	// Objects without conversion methods (no Object.prototype installed) fall
 	// back to the default object text rather than throwing.
 	if !v.hasMethod(val.Obj, v.Names.ValueOf) && !v.hasMethod(val.Obj, v.Names.ToString) {
@@ -660,13 +621,6 @@ func InlineBig(id Id) (n int64, ok bool) {
 	return int64(int32(id<<1) >> 1), true
 }
 
-// MethodSpec describes a built-in method installed by Methods.
-type MethodSpec struct {
-	Name   string
-	Length int
-	Fn     HostFn
-}
-
 // Methods defines each method in specs on target as a non-enumerable property.
 func (v *Vm) Methods(target Id, specs []MethodSpec) {
 	for _, s := range specs {
@@ -746,16 +700,6 @@ func (v *Vm) CallMethod(recv Value, name string, args ...Value) (Value, error) {
 		return UndefValue(), v.ThrowTypeError(fmt.Sprintf("%s is not a function.", name))
 	}
 	return v.Invoke(fn, recv, args)
-}
-
-// ExoticIterData is the cursor of a live iterator over an array or byte view.
-type ExoticIterData struct {
-	// Target is the array or byte view being iterated.
-	Target Id
-	// Pos is the next element index to produce.
-	Pos int
-	// Kind selects keys, values, or entries.
-	Kind IterKind
 }
 
 // NewExoticIter allocates a live iterator over the elements of target that

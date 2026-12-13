@@ -1,0 +1,57 @@
+package engine
+
+import (
+	"context"
+	"io"
+
+	"github.com/aperturerobotics/isojs/vm"
+)
+
+// Session holds a persistent VM whose globals and top-level bindings survive
+// across Eval calls (used for interactive REPLs and multi-turn evaluation).
+type Session struct {
+	vm     *vm.Vm
+	stdout io.Writer
+	stderr io.Writer
+	// vars tracks top-level REPL variable names that persist across Eval calls.
+	vars         map[string]vm.Value
+	activeCtx    context.Context
+	settleCh     chan asyncSettlement
+	pendingAsync int
+	natives      map[string]vm.NativeFn
+}
+
+// NewSession creates a fresh persistent JS execution session.
+func NewSession(stdout io.Writer) *Session {
+	return NewSessionWithConfig(SessionConfig{Stdout: stdout})
+}
+
+// VM returns the underlying *vm.Vm for inspection or host binding.
+func (s *Session) VM() *vm.Vm { return s.vm }
+
+// SetGlobal defines a named global on the session.
+func (s *Session) SetGlobal(name string, val vm.Value) {
+	a := s.vm.Atoms.Intern(name)
+	s.vm.GlobalMap[a] = val
+	s.vars[name] = val
+}
+
+// VarNames returns the names of user-defined bindings in the session.
+func (s *Session) VarNames() []string {
+	out := make([]string, 0, len(s.vars))
+	for k := range s.vars {
+		out = append(out, k)
+	}
+	return out
+}
+
+// Eval compiles and executes source in the persistent session, returning the
+// result value (expressions automatically yield their value).
+func (s *Session) Eval(source string) (vm.Value, error) {
+	return s.EvalContext(context.Background(), source)
+}
+
+// Format formats a VM value for REPL display.
+func (s *Session) Format(val vm.Value) string {
+	return FormatValue(s.vm, val)
+}

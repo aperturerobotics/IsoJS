@@ -115,6 +115,7 @@ func newScopedDialer(scope HttpScope) func(ctx context.Context, network, addr st
 				return nil, err
 			}
 		}
+
 		// Dial the first vetted IP so DNS rebinding cannot occur between lookup and connect.
 		target := net.JoinHostPort(ips[0].IP.String(), port)
 		return baseDialer.DialContext(ctx, network, target)

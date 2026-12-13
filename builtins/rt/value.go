@@ -5,7 +5,6 @@ package rt
 import (
 	"fmt"
 	"math"
-	"math/big"
 	"strconv"
 	"strings"
 	"unicode"
@@ -47,16 +46,6 @@ const (
 	KindBig
 	KindObj
 )
-
-// BigNum represents an arbitrary-precision integer value (BigInt).
-type BigNum struct {
-	Value *big.Int
-}
-
-// NewBigNum constructs a BigNum from an int64.
-func NewBigNum(v int64) BigNum {
-	return BigNum{Value: big.NewInt(v)}
-}
 
 // HelperOp identifies an iterator helper operation kind.
 type HelperOp uint8
@@ -182,16 +171,6 @@ func SameValueZero(a, b Value) bool {
 	return SameValue(a, b)
 }
 
-// MapKey is a canonical comparable key for Map, Set, WeakMap, and WeakSet tables.
-type MapKey struct {
-	Kind ValueKind
-	Bool bool
-	Num  uint64
-	Str  string
-	Sym  uint32
-	Obj  Id
-}
-
 // ToMapKey converts a Value into a SameValueZero-canonical MapKey.
 func ToMapKey(v Value) MapKey {
 	switch v.Kind {
@@ -219,94 +198,6 @@ func ToMapKey(v Value) MapKey {
 	default:
 		return MapKey{Kind: v.Kind}
 	}
-}
-
-// OrderedEntry holds a single live or deleted slot in an OrderedMap.
-type OrderedEntry struct {
-	Key     MapKey
-	RawKey  Value
-	Val     Value
-	Deleted bool
-}
-
-// OrderedMap preserves insertion order while supporting O(1) lookup, update, and deletion.
-type OrderedMap struct {
-	Entries []OrderedEntry
-	Index   map[MapKey]int
-	Live    int
-}
-
-// NewOrderedMap creates an empty OrderedMap.
-func NewOrderedMap() *OrderedMap {
-	return &OrderedMap{Index: make(map[MapKey]int)}
-}
-
-// Get returns the value associated with k, if present.
-func (m *OrderedMap) Get(k MapKey) (Value, bool) {
-	if idx, ok := m.Index[k]; ok {
-		return m.Entries[idx].Val, true
-	}
-	return UndefValue(), false
-}
-
-// Has reports whether k is present in the map.
-func (m *OrderedMap) Has(k MapKey) bool {
-	_, ok := m.Index[k]
-	return ok
-}
-
-// Set inserts or updates the entry for k.
-func (m *OrderedMap) Set(k MapKey, rawKey, val Value) {
-	if m.Index == nil {
-		m.Index = make(map[MapKey]int)
-	}
-	if idx, ok := m.Index[k]; ok {
-		m.Entries[idx].Val = val
-		return
-	}
-	m.Index[k] = len(m.Entries)
-	m.Entries = append(m.Entries, OrderedEntry{Key: k, RawKey: rawKey, Val: val})
-	m.Live++
-}
-
-// Delete removes k from the map and reports whether it was present.
-func (m *OrderedMap) Delete(k MapKey) bool {
-	idx, ok := m.Index[k]
-	if !ok {
-		return false
-	}
-	delete(m.Index, k)
-	m.Entries[idx].Deleted = true
-	m.Entries[idx].RawKey = UndefValue()
-	m.Entries[idx].Val = UndefValue()
-	m.Live--
-	return true
-}
-
-// Compact removes deleted tombstones when tombstones exceed live entries.
-func (m *OrderedMap) Compact() {
-	if len(m.Entries) <= m.Live*2 {
-		return
-	}
-	compacted := make([]OrderedEntry, 0, m.Live)
-	for _, e := range m.Entries {
-		if !e.Deleted {
-			m.Index[e.Key] = len(compacted)
-			compacted = append(compacted, e)
-		}
-	}
-	m.Entries = compacted
-}
-
-// LiveKeys returns all live raw keys in insertion order.
-func (m *OrderedMap) LiveKeys() []Value {
-	out := make([]Value, 0, m.Live)
-	for _, e := range m.Entries {
-		if !e.Deleted {
-			out = append(out, e.RawKey)
-		}
-	}
-	return out
 }
 
 // Elem identifies the element type of an ArrayBuffer, DataView, or TypedArray.
@@ -400,20 +291,6 @@ func (e Elem) Size() int {
 // IsBigInt reports whether e stores 64-bit BigInt elements.
 func (e Elem) IsBigInt() bool {
 	return e == ElemBigInt64 || e == ElemBigUint64
-}
-
-// Bytes represents an ArrayBuffer, DataView, or TypedArray view over shared byte storage.
-type Bytes struct {
-	Store    Id
-	Start    int
-	Len      int
-	IsBuffer bool
-	Elem     Elem
-}
-
-// ByteLen returns the total byte length of the view.
-func (b Bytes) ByteLen() int {
-	return b.Len * b.Elem.Size()
 }
 
 // ToInteger implements ECMAScript ToIntegerOrInfinity for finite and infinite floats.

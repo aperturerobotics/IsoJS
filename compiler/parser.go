@@ -818,6 +818,7 @@ func (p *parser) parseFuncDecl(isAsync, isDeclare bool) *FuncDecl {
 		p.next()
 		p.skipTSType()
 	}
+
 	// Handle TypeScript overload signature (no body).
 	if p.typescript && p.cur.kind != tokLBrace {
 		p.consumeSemi()

@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -86,14 +84,6 @@ func DeviceLimits() Limits {
 		MaxComputeWorkgroupSizeZ:            64,
 		MaxComputeWorkgroupsPerDimension:    65535,
 	}
-}
-
-// AdapterInfo describes a graphics adapter for diagnostic messages.
-type AdapterInfo struct {
-	Name       string
-	Backend    Backend
-	Driver     string
-	DriverInfo string
 }
 
 // Describe formats adapter name, backend, and driver info for error messages.
@@ -200,43 +190,6 @@ func Under(required, has Limits) string {
 	return strings.Join(low, ", ")
 }
 
-// Dev is a made GPU device: its adapter and backend, its generation (counting replacements
-// after losses), its canvas texture format, the presentation device behind it, and the
-// factory for per-run replay engines on it.
-type Dev struct {
-	Adapter    string
-	Backend    Backend
-	Format     string
-	Generation uint64
-	Limits     Limits
-	MadeMs     float64
-	Device     PresentDevice
-	Engine     func(format string) (GpuEngine, error)
-
-	manager   *Manager
-	destroyed atomic.Bool
-	lost      atomic.Bool
-}
-
-// IsLost reports whether this device has been marked lost.
-func (d *Dev) IsLost() bool {
-	return d.lost.Load()
-}
-
-// Destroy destroys the device, as a driver reset would; the loss is told at the next Poll.
-func (d *Dev) Destroy() {
-	d.destroyed.Store(true)
-}
-
-// Poll processes the device's completions, telling of a loss if it was destroyed. It reports
-// whether work is still queued; wait blocks until none is.
-func (d *Dev) Poll(wait bool) bool {
-	if d.destroyed.Load() && !d.lost.Load() && d.manager != nil {
-		d.manager.NotifyLost(d.Generation, "destroyed", "the device was destroyed")
-	}
-	return false
-}
-
 type devState uint8
 
 const (
@@ -245,45 +198,6 @@ const (
 	stateReady
 	stateUnavailable
 )
-
-// Watch tracks completion of GPU work submitted prior to WatchSubmits.
-type Watch struct {
-	done    atomic.Bool
-	started time.Time
-}
-
-// Done reports whether the watched GPU work has finished or the device was lost.
-func (w *Watch) Done(dev *Dev) bool {
-	return dev == nil || dev.IsLost() || w.done.Load()
-}
-
-// Complete marks the watched work as finished, recording its GPU time the first time.
-func (w *Watch) Complete() {
-	if !w.done.Swap(true) && !w.started.IsZero() {
-		recordSubmitTime(float64(time.Since(w.started).Microseconds()) / 1000)
-	}
-}
-
-// Manager coordinates asynchronous creation, sharing, loss recovery, and submission serialization
-// for the process's GPU device.
-type Manager struct {
-	mu          sync.Mutex
-	cond        *sync.Cond
-	state       devState
-	dev         *Dev
-	unavailable string
-	generation  uint64
-	listeners   []LossListener
-	submitsMu   sync.Mutex
-	factory     func(generation uint64) (*Dev, error)
-}
-
-// NewManager creates a Manager with an optional custom device factory.
-func NewManager(factory func(generation uint64) (*Dev, error)) *Manager {
-	m := &Manager{factory: factory}
-	m.cond = sync.NewCond(&m.mu)
-	return m
-}
 
 var defaultManager = NewManager(nil)
 
@@ -318,130 +232,6 @@ func defaultFactory(generation uint64) (*Dev, error) {
 		Limits:     DeviceLimits(),
 		MadeMs:     float64(time.Since(start).Microseconds()) / 1000.0,
 	}, nil
-}
-
-// Prepare starts making the device asynchronously if it is idle.
-func (m *Manager) Prepare() {
-	// Transition from Idle to Making and spawn device creation.
-	m.mu.Lock()
-	if m.state != stateIdle {
-		m.mu.Unlock()
-		return
-	}
-	m.state = stateMaking
-	m.mu.Unlock()
-	go m.makeAndPublish()
-}
-
-func (m *Manager) makeAndPublish() {
-	// Allocate the next generation, invoke the factory, and broadcast readiness.
-	m.mu.Lock()
-	m.generation++
-	gen := m.generation
-	factory := m.factory
-	m.mu.Unlock()
-
-	if factory == nil {
-		factory = defaultFactory
-	}
-	dev, err := factory(gen)
-	if failErr := failDevice(); failErr != nil {
-		dev, err = nil, failErr
-	}
-
-	// Publish the outcome and wake every waiter and listener.
-	m.mu.Lock()
-	if err != nil {
-		m.state = stateUnavailable
-		m.dev = nil
-		m.unavailable = err.Error()
-	} else {
-		m.state = stateReady
-		dev.manager = m
-		m.dev = dev
-		m.unavailable = ""
-	}
-	listeners := append([]LossListener(nil), m.listeners...)
-	m.cond.Broadcast()
-	m.mu.Unlock()
-
-	for _, l := range listeners {
-		l.Replaced()
-	}
-}
-
-// Ready returns the device or error if finished, and ready=false if idle or still making.
-func (m *Manager) Ready() (*Dev, error, bool) {
-	// Inspect current state without blocking.
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	switch m.state {
-	case stateReady:
-		return m.dev, nil, true
-	case stateUnavailable:
-		return nil, errors.New(m.unavailable), true
-	default:
-		return nil, nil, false
-	}
-}
-
-// Get returns the shared device, creating it and waiting if necessary.
-func (m *Manager) Get() (*Dev, error) {
-	// Ensure creation has started and wait until Ready or Unavailable.
-	m.Prepare()
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for m.state == stateIdle || m.state == stateMaking {
-		m.cond.Wait()
-	}
-	if m.state == stateReady {
-		return m.dev, nil
-	}
-	return nil, errors.New(m.unavailable)
-}
-
-// Current returns the ready device without waiting, or nil if none is ready.
-func (m *Manager) Current() *Dev {
-	// Return the active device only when in the ready state.
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.state == stateReady {
-		return m.dev
-	}
-	return nil
-}
-
-// Subscribe registers a listener for device loss and replacement events.
-func (m *Manager) Subscribe(listener LossListener) {
-	m.mu.Lock()
-	m.listeners = append(m.listeners, listener)
-	m.mu.Unlock()
-}
-
-// NotifyLost marks the given generation as lost, notifies listeners, and spawns a replacement.
-func (m *Manager) NotifyLost(generation uint64, reason, message string) {
-	// Only replace if the lost generation is still the active device.
-	m.mu.Lock()
-	if m.state != stateReady || m.dev == nil || m.dev.Generation != generation {
-		m.mu.Unlock()
-		return
-	}
-	m.dev.lost.Store(true)
-	m.dev = nil
-	m.state = stateMaking
-	listeners := append([]LossListener(nil), m.listeners...)
-	m.mu.Unlock()
-
-	for _, l := range listeners {
-		l.Lost(reason, message)
-	}
-	go m.makeAndPublish()
-}
-
-// Submits locks the shared queue-submission mutex and returns an unlock callback.
-func (m *Manager) Submits() func() {
-	m.submitsMu.Lock()
-	return m.submitsMu.Unlock
 }
 
 // WatchSubmits creates a Watch for work submitted on dev while the submission lock is held.

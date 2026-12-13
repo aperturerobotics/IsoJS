@@ -241,6 +241,7 @@ func WriteNum(out *stdstrings.Builder, n float64) {
 		out.Write(strconv.AppendFloat(buf[:0], n, 'f', -1, 64))
 		return
 	}
+
 	// Format in scientific notation and strip leading zeros from exponent (e.g. e+07 -> e+7).
 	b := strconv.AppendFloat(buf[:0], n, 'e', -1, 64)
 	for i := 0; i < len(b); i++ {

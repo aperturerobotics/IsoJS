@@ -492,6 +492,7 @@ func (g *LiveGpu) batchIn(st *runState, ops []Arg, data []byte, at *core.Locatio
 	if st.gpu == nil {
 		return
 	}
+
 	// Replay the batch and record submission timing.
 	started := time.Now()
 	appliedErr := st.gpu.Apply(ops, data)

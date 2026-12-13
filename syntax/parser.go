@@ -7,23 +7,6 @@ import (
 	"strings"
 )
 
-// ParseOptions configures JavaScript/TypeScript parsing behavior.
-type ParseOptions struct {
-	TypeScript                 bool
-	AllowReturnOutsideFunction bool
-	Module                     bool
-}
-
-// ParseError describes a syntax error encountered during lexing or parsing.
-type ParseError struct {
-	Message string
-	Offset  uint32
-}
-
-func (e *ParseError) Error() string {
-	return e.Message
-}
-
 // Parser parses JavaScript and erasable TypeScript into an AST.
 type Parser struct {
 	lex      *Lexer
@@ -652,6 +635,7 @@ func (p *Parser) parseImportStmt() Stmt {
 		typeOnly = true
 		p.next()
 	}
+
 	// Skip tokens until the end of the import statement.
 	for p.cur.Kind != TokEOF && p.cur.Kind != TokSemi && p.err == nil {
 		if p.cur.Kind == TokString {
@@ -688,6 +672,7 @@ func (p *Parser) parseExportStmt() Stmt {
 		p.parseTSInterface()
 		return &ExportDecl{TypeOnly: true, Span: Span{Start: start, End: p.cur.Span.Start}}
 	}
+
 	// Non-type export: skip or parse wrapped decl so the compiler rejects it cleanly.
 	p.skipToStmtEnd()
 	return &ExportDecl{TypeOnly: false, Span: Span{Start: start, End: p.cur.Span.Start}}

@@ -45,28 +45,6 @@ func (e *CompileError) Error() string {
 	return e.Reason
 }
 
-// RegExpData stores the compiled regular expression and mutable lastIndex state.
-type RegExpData struct {
-	Source    string
-	Flags     string
-	Regex     *regexp.Regexp
-	LastIndex float64
-}
-
-// Has reports whether flag is enabled on r.
-func (r *RegExpData) Has(flag byte) bool {
-	return strings.IndexByte(r.Flags, flag) >= 0
-}
-
-// Global reports whether the 'g' flag is set.
-func (r *RegExpData) Global() bool { return r.Has('g') }
-
-// Sticky reports whether the 'y' flag is set.
-func (r *RegExpData) Sticky() bool { return r.Has('y') }
-
-// FullUnicode reports whether either 'u' or 'v' is set.
-func (r *RegExpData) FullUnicode() bool { return r.Has('u') || r.Has('v') }
-
 // Compile validates and canonically orders ECMAScript flags, then compiles pattern.
 func Compile(pattern, flags string) (*regexp.Regexp, string, *CompileError) {
 	// Validate each flag character against flagOrder without duplicates or u+v conflict.

@@ -97,22 +97,6 @@ const (
 	SignDisplayNegative
 )
 
-// NumberOptions holds validated Intl.NumberFormat options for decimal formatting.
-type NumberOptions struct {
-	NumberingSystem          string
-	MinimumIntegerDigits     uint8
-	MinimumFractionDigits    uint8
-	MaximumFractionDigits    uint8
-	MinimumSignificantDigits uint8
-	MaximumSignificantDigits uint8
-	RoundingType             RoundingType
-	RoundingIncrement        uint16
-	RoundingMode             RoundingMode
-	StripIfInteger           bool
-	UseGrouping              Grouping
-	SignDisplay              SignDisplay
-}
-
 // PrimKind discriminates the kind of a converted Intl.NumberFormat option value.
 type PrimKind uint8
 
@@ -132,69 +116,6 @@ const (
 	// PrimObj is an object that stayed opaque after conversion, held as its string form.
 	PrimObj
 )
-
-// Prim holds an option value after object-to-primitive conversion.
-type Prim struct {
-	Kind PrimKind
-	Bool bool
-	Num  float64
-	Str  string
-}
-
-// Text implements ECMAScript ToString on a Prim.
-func (p Prim) Text() (string, *LocaleError) {
-	switch p.Kind {
-	case PrimNull:
-		return "null", nil
-	case PrimBool:
-		return strconv.FormatBool(p.Bool), nil
-	case PrimNum:
-		return NumToString(p.Num), nil
-	case PrimStr, PrimBig, PrimObj:
-		return p.Str, nil
-	default:
-		return "", NewTypeError("Cannot convert a symbol to a string")
-	}
-}
-
-// Number implements ECMAScript ToNumber on a Prim.
-func (p Prim) Number() (float64, *LocaleError) {
-	switch p.Kind {
-	case PrimNull:
-		return 0, nil
-	case PrimBool:
-		if p.Bool {
-			return 1, nil
-		}
-		return 0, nil
-	case PrimNum:
-		return p.Num, nil
-	case PrimStr, PrimObj:
-		return StrToNum(p.Str), nil
-	case PrimBig:
-		return 0, NewTypeError("Conversion from 'BigInt' to 'number' is not allowed.")
-	default:
-		return 0, NewTypeError("Cannot convert a symbol to a number")
-	}
-}
-
-// Truthy implements ECMAScript ToBoolean on a Prim.
-func (p Prim) Truthy() bool {
-	switch p.Kind {
-	case PrimNull:
-		return false
-	case PrimBool:
-		return p.Bool
-	case PrimNum:
-		return p.Num != 0 && !math.IsNaN(p.Num)
-	case PrimStr:
-		return p.Str != ""
-	case PrimBig:
-		return p.Str != "0" && p.Str != "-0"
-	default:
-		return true
-	}
-}
 
 // NumberOptionsNames lists the Intl.NumberFormat option names in ECMAScript read order.
 var NumberOptionsNames = []string{
@@ -274,15 +195,6 @@ func IsNumericOption(at int) bool {
 	return at >= numOptFirstNumeric && at <= numOptLastNumeric
 }
 
-// NumberLocaleRequest holds the locale tags and option values read by a toLocaleString call.
-// Options[i] is the value of NumberOptionsNames[i], or nil when the option was absent.
-type NumberLocaleRequest struct {
-	// Method names the calling built-in (e.g. "Number.prototype.toLocaleString") for error messages.
-	Method  string
-	Tags    []string
-	Options []*Prim
-}
-
 // numberOptionIndex maps each Intl.NumberFormat option name to its index in NumberOptionsNames.
 var numberOptionIndex = func() map[string]int {
 	m := make(map[string]int, len(NumberOptionsNames))
@@ -291,47 +203,6 @@ var numberOptionIndex = func() map[string]int {
 	}
 	return m
 }()
-
-// get returns the named option's value, or nil when it is absent.
-func (r *NumberLocaleRequest) get(name string) *Prim {
-	idx, ok := numberOptionIndex[name]
-	if !ok || idx >= len(r.Options) {
-		return nil
-	}
-	return r.Options[idx]
-}
-
-// getString implements GetOption for a string: one of allowed (if non-empty), or a RangeError with errMsg.
-func (r *NumberLocaleRequest) getString(name string, allowed []string, errMsg string) (string, bool, *LocaleError) {
-	val := r.get(name)
-	if val == nil {
-		return "", false, nil
-	}
-	text, err := val.Text()
-	if err != nil {
-		return "", false, err
-	}
-	if len(allowed) > 0 && !slices.Contains(allowed, text) {
-		return "", false, NewRangeError(errMsg)
-	}
-	return text, true, nil
-}
-
-// getNumber implements GetNumberOption: an integer in [minVal, maxVal] (floored), or a RangeError.
-func (r *NumberLocaleRequest) getNumber(name string, minVal, maxVal float64) (float64, bool, *LocaleError) {
-	val := r.get(name)
-	if val == nil {
-		return 0, false, nil
-	}
-	n, err := val.Number()
-	if err != nil {
-		return 0, false, err
-	}
-	if math.IsNaN(n) || n < minVal || n > maxVal {
-		return 0, false, NewRangeError(name + " is out of range")
-	}
-	return math.Floor(n), true, nil
-}
 
 // FallbackNumber formats input without locale data using its standard ToString form.
 func FallbackNumber(input Numeric) string {

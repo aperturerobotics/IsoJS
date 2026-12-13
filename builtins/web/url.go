@@ -23,12 +23,6 @@ type ParsedURL struct {
 	hasFragment bool
 }
 
-// UrlData stores a parsed URL and its linked URLSearchParams object ID.
-type UrlData struct {
-	URL    *ParsedURL
-	Params ObjID
-}
-
 // urlFields lists the standard URL component properties exposed on URL instances.
 var urlFields = []string{
 	"href", "origin", "protocol", "username", "password",

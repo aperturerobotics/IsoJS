@@ -20,31 +20,6 @@ type GpuDeviceInfo struct {
 	MadeMs  float64
 }
 
-// GpuStats is a run's GPU work so far: batches replayed and canvases presented, with their
-// time in microseconds.
-type GpuStats struct {
-	Batches      uint64
-	ReplayUs     float64
-	ReplayMaxUs  float64
-	Presents     uint64
-	PresentUs    float64
-	PresentMaxUs float64
-}
-
-// Replayed records one replayed GPU batch taking us microseconds.
-func (s *GpuStats) Replayed(us float64) {
-	s.Batches++
-	s.ReplayUs += us
-	s.ReplayMaxUs = max(s.ReplayMaxUs, us)
-}
-
-// Presented records one presented canvas frame taking us microseconds.
-func (s *GpuStats) Presented(us float64) {
-	s.Presents++
-	s.PresentUs += us
-	s.PresentMaxUs = max(s.PresentMaxUs, us)
-}
-
 // GpuErrorKind says whose a GPU error is.
 type GpuErrorKind uint8
 
@@ -68,22 +43,6 @@ const (
 	// CanvasLost means the device was lost: the placeholder until the program draws again.
 	CanvasLost
 )
-
-// GpuCanvasState is what a GPU canvas shows, as told to the host.
-//
-// Opaque applies to CanvasLive; Reason to CanvasUnavailable and CanvasLost; Kind, Message,
-// Report, Line, and Column to CanvasStopped. With Report, a program error is reported once;
-// a client error is logged.
-type GpuCanvasState struct {
-	State   GpuCanvasStateKind
-	Opaque  bool
-	Reason  string
-	Kind    GpuErrorKind
-	Message string
-	Report  bool
-	Line    *uint32
-	Column  *uint32
-}
 
 // LiveCanvasState returns a CanvasLive state; opaque says the canvas has no transparency.
 func LiveCanvasState(opaque bool) GpuCanvasState {
@@ -110,17 +69,6 @@ func StoppedCanvasState(kind GpuErrorKind, message string, report bool, line, co
 // LostCanvasState returns a CanvasLost state with the device loss's reason.
 func LostCanvasState(reason string) GpuCanvasState {
 	return GpuCanvasState{State: CanvasLost, Reason: reason}
-}
-
-// GpuFailure is a GPU failure of a GpuSurface, or of GPU work a host draws into one.
-type GpuFailure struct {
-	Kind   GpuErrorKind
-	Reason string
-}
-
-// Error returns the failure's reason.
-func (f *GpuFailure) Error() string {
-	return f.Reason
 }
 
 // ClientFailure returns a client failure (no GPU, not a surface) for reason.

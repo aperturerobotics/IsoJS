@@ -77,26 +77,6 @@ const (
 	StepObject
 )
 
-// Step is where a visit is: before its container, or in its container's
-// loop, waiting for the child at Index. Target is the container, Out what
-// the visit builds, Len an array's length, and Names an object's keys.
-type Step struct {
-	Kind   StepKind
-	Target value.Value
-	Out    value.Id
-	Len    uint32
-	Names  []value.Value
-	Index  uint32
-}
-
-// Visit is one visit(holder, key, depth) of the walk.
-type Visit struct {
-	Holder value.Value
-	Key    value.Value
-	Depth  uint32
-	Step   Step
-}
-
 // Cross is a walk in progress: the values it crosses (Roots), what it has
 // crossed of them, and the visits running now, outermost first.
 type Cross struct {
@@ -122,13 +102,6 @@ const (
 	// FastWalkNeeded needs the walk.
 	FastWalkNeeded
 )
-
-// FastResult is the fast path's outcome: under FastJSON, the value's JSON,
-// nil for undefined.
-type FastResult struct {
-	Kind FastKind
-	Data *Data
-}
 
 // ---------------------------------------------------------------------------
 // The fast path
@@ -303,6 +276,7 @@ func (w *fastWalk) step(vm *VM, cur value.Value, depth uint32) (visitedKind, *Da
 	case *object.KindPromise:
 		return visitedWalk, nil, 0, nil
 	}
+
 	// Program getters run in the walk.
 	if o.Flags&object.FlagAccessors != 0 || vm.HasProgramGetter(id, vm.Names.ToJSON) ||
 		(isError && (vm.HasProgramGetter(id, vm.Names.Name) || vm.HasProgramGetter(id, vm.Names.Message))) {
@@ -721,6 +695,7 @@ func walk(vm *VM, id value.Id, resume crossResume) (walked, error) {
 	if !ok {
 		return walked{}, throwErr(vm.TypeError(notRunningMessage))
 	}
+
 	// The walk is not running while a run of it is in progress.
 	saved := vm.Heap[id].Kind
 	vm.Heap[id].Kind = &object.KindOrdinary{}
@@ -1365,6 +1340,7 @@ func resumeWait(vm *VM, state value.Id, outcome Result) error {
 	if n := item(waitStateIndex); n.Kind == value.KindNum {
 		next = int(n.Num) + 1
 	}
+
 	// The wait loop's back-edge.
 	vm.Fuel(1)
 	if promises := list(vm, item(waitStatePromises)); next < len(promises) {
@@ -1474,6 +1450,7 @@ func WaitStep(vm *VM, fr Frame, in Input) (NativeStep, error) {
 		return DoneStep(in.Value), nil
 	}
 	next := fr.Index(vm, waitSlotIndex) + 1
+
 	// The wait loop's back-edge.
 	vm.Fuel(1)
 	if next < len(list(vm, fr.Get(vm, waitSlotPromises))) {

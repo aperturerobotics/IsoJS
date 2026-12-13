@@ -1,0 +1,236 @@
+package mobilegpu
+
+import (
+	"sync"
+	"time"
+)
+
+// Surfaces coordinates asynchronous presentation of a run's canvases into
+// attached native surfaces on a dedicated background goroutine.
+type Surfaces struct {
+	provider DeviceProvider
+
+	mu        sync.Mutex
+	cond      *sync.Cond
+	slots     map[string]*surfaceSlot
+	latest    map[string]Frame
+	dirty     map[string]struct{}
+	attaching map[string]pendingAttach
+	started   bool
+	stopped   bool
+	done      chan struct{}
+
+	failedMu sync.Mutex
+	failed   []PresentFailure
+
+	statsMu sync.Mutex
+	stats   GpuStats
+}
+
+// NewSurfaces creates a Surfaces coordinator using provider to check active device generations.
+func NewSurfaces(provider DeviceProvider) *Surfaces {
+	s := &Surfaces{
+		provider:  provider,
+		slots:     make(map[string]*surfaceSlot),
+		latest:    make(map[string]Frame),
+		dirty:     make(map[string]struct{}),
+		attaching: make(map[string]pendingAttach),
+	}
+	s.cond = sync.NewCond(&s.mu)
+	return s
+}
+
+// Attach binds or resizes a native surface for canvas key and ensures the presenter loop is running.
+func (s *Surfaces) Attach(key string, surface *GpuSurface, width, height uint32) {
+	s.mu.Lock()
+	if s.stopped {
+		s.mu.Unlock()
+		return
+	}
+	if _, exists := s.slots[key]; exists {
+		s.attaching[key] = pendingAttach{surface: surface, width: width, height: height}
+	} else {
+		att := NewAttached(surface, width, height)
+		att.provider = s.provider
+		s.slots[key] = &surfaceSlot{attached: att}
+	}
+	s.dirty[key] = struct{}{}
+	if !s.started {
+		s.started = true
+		s.done = make(chan struct{})
+		go s.presentLoop()
+	}
+	s.mu.Unlock()
+	s.cond.Signal()
+}
+
+// Detach unbinds key, waiting only for any in-progress present on key to finish.
+func (s *Surfaces) Detach(key string) {
+	s.mu.Lock()
+	delete(s.attaching, key)
+	slot := s.slots[key]
+	delete(s.slots, key)
+	s.mu.Unlock()
+	if slot != nil {
+		slot.mu.Lock()
+		att := slot.attached
+		slot.attached = nil
+		slot.mu.Unlock()
+		if att != nil {
+			att.Close()
+		}
+	}
+}
+
+// Frame records the newest rendered Frame for canvas key and wakes the presenter if attached.
+func (s *Surfaces) Frame(key string, frame Frame) {
+	s.mu.Lock()
+	s.latest[key] = frame
+	s.dirty[key] = struct{}{}
+	_, wake := s.slots[key]
+	s.mu.Unlock()
+	if wake {
+		s.cond.Signal()
+	}
+}
+
+// Clear forgets cached frames (for example after a device loss).
+func (s *Surfaces) Clear() {
+	s.mu.Lock()
+	clear(s.latest)
+	clear(s.dirty)
+	s.mu.Unlock()
+}
+
+// Failures drains and returns accumulated presentation failures.
+func (s *Surfaces) Failures() []PresentFailure {
+	s.failedMu.Lock()
+	out := s.failed
+	s.failed = nil
+	s.failedMu.Unlock()
+	return out
+}
+
+// Stats returns a snapshot of presentation statistics.
+func (s *Surfaces) Stats() GpuStats {
+	s.statsMu.Lock()
+	defer s.statsMu.Unlock()
+	return s.stats
+}
+
+// Stop terminates the presenter goroutine and releases all attached surfaces.
+func (s *Surfaces) Stop() {
+	s.mu.Lock()
+	s.stopped = true
+	clear(s.latest)
+	clear(s.attaching)
+	slots := make([]*surfaceSlot, 0, len(s.slots))
+	for _, sl := range s.slots {
+		slots = append(slots, sl)
+	}
+	clear(s.slots)
+	done := s.done
+	s.mu.Unlock()
+
+	s.cond.Broadcast()
+	if done != nil {
+		<-done
+	}
+	for _, sl := range slots {
+		sl.mu.Lock()
+		att := sl.attached
+		sl.attached = nil
+		sl.mu.Unlock()
+		if att != nil {
+			att.Close()
+		}
+	}
+}
+
+func (s *Surfaces) presentLoop() {
+	defer close(s.done)
+	var blit Blit
+	for {
+		var work []presentWork
+		s.mu.Lock()
+		for {
+			if s.stopped {
+				s.mu.Unlock()
+				return
+			}
+			for key := range s.dirty {
+				slot, hasSlot := s.slots[key]
+				frame, hasFrame := s.latest[key]
+				if !hasSlot || !hasFrame {
+					continue
+				}
+				delete(s.dirty, key)
+				var pending *pendingAttach
+				if pa, ok := s.attaching[key]; ok {
+					delete(s.attaching, key)
+					cp := pa
+					pending = &cp
+				}
+				work = append(work, presentWork{key: key, slot: slot, frame: frame, attaching: pending})
+			}
+			if len(work) > 0 {
+				break
+			}
+			s.cond.Wait()
+		}
+		s.mu.Unlock()
+
+		for _, item := range work {
+			item.slot.mu.Lock()
+			if item.attaching != nil {
+				if item.slot.attached != nil && item.slot.attached.native == item.attaching.surface {
+					item.slot.attached.Resize(item.attaching.width, item.attaching.height)
+				} else {
+					if item.slot.attached != nil {
+						item.slot.attached.Close()
+					}
+					att := NewAttached(item.attaching.surface, item.attaching.width, item.attaching.height)
+					att.provider = s.provider
+					item.slot.attached = att
+				}
+			}
+			if s.provider != nil {
+				cur := s.provider.Current()
+				if cur == nil || cur.Generation != item.frame.Dev.Generation {
+					item.slot.mu.Unlock()
+					continue
+				}
+			}
+			if item.slot.attached == nil {
+				item.slot.mu.Unlock()
+				continue
+			}
+
+			started := time.Now()
+			shown, err := item.slot.attached.Present(&item.frame, &blit)
+			if err == nil && shown == ShownYes {
+				elapsedUS := float64(time.Since(started).Nanoseconds()) / 1e3
+				s.statsMu.Lock()
+				s.stats.PresentedCount++
+				s.stats.TotalMicros += elapsedUS
+				s.statsMu.Unlock()
+			}
+			switch {
+			case err != nil:
+				item.slot.attached.Close()
+				item.slot.attached = nil
+				item.slot.mu.Unlock()
+				s.failedMu.Lock()
+				s.failed = append(s.failed, PresentFailure{Key: item.key, Reason: err.Error()})
+				s.failedMu.Unlock()
+			case shown == ShownTimeout:
+				item.slot.mu.Unlock()
+				s.mu.Lock()
+				s.dirty[item.key] = struct{}{}
+				s.mu.Unlock()
+			default:
+				item.slot.mu.Unlock()
+			}
+		}
+	}
+}

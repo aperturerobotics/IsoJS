@@ -68,32 +68,10 @@ var symbolNames = [...]string{
 	"Symbol(Symbol.toStringTag)",
 }
 
-// StrBuf describes one string in a Strings arena. The text itself lives in
-// Strings.Bufs; StrBuf records how it is stored.
-type StrBuf struct {
-	// ASCII reports whether the text holds only ASCII bytes.
-	ASCII bool
-	// Builder reports that only one local slot holds this string, so
-	// PushInPlace may append to it.
-	Builder bool
-
-	builtin bool   // made by built-in setup (AllocStatic, SetBuiltin)
-	grow    uint32 // index into Strings.grow, or noGrow
-	off     uint32 // byte offset in the grow buffer
-	length  uint32 // byte length in the grow buffer
-	wtf     uint32 // index into Strings.wtf for a carrier, or noWTF
-}
-
 // plainBuf returns the metadata of a string with text of its own.
 func plainBuf(ascii bool) StrBuf {
 	return StrBuf{ASCII: ascii, grow: noGrow, wtf: noWTF}
 }
-
-// IsWTF reports whether the text is a carrier backed by stored code units.
-func (b StrBuf) IsWTF() bool { return b.wtf != noWTF }
-
-// Grown reports whether the text is a range of a shared growable buffer.
-func (b StrBuf) Grown() bool { return b.grow != noGrow }
 
 // Strings interns strings to compact Atom handles while preserving insertion
 // order, and stores every run string by StrID.
@@ -153,6 +131,7 @@ func (st *Strings) Clone() *Strings {
 		atomIndex: append([]uint32(nil), st.atomIndex...),
 		index:     make(map[string]Atom, len(st.index)),
 	}
+
 	// Copy grow buffers so appends to the clone never touch the original.
 	c.grow = make([]*stdstrings.Builder, len(st.grow))
 	for i, g := range st.grow {
@@ -161,6 +140,7 @@ func (st *Strings) Clone() *Strings {
 		nb.WriteString(g.String())
 		c.grow[i] = nb
 	}
+
 	// Code units are never mutated in place, so the slices can be shared.
 	c.wtf = append([][]uint16(nil), st.wtf...)
 	for k, v := range st.index {
@@ -352,6 +332,7 @@ func (st *Strings) ConcatNum(id StrID, n float64, numFirst bool) (StrID, bool) {
 	g := st.ensureArena()
 	b := st.grow[g]
 	start := b.Len()
+
 	// Copy the operand text before reading b again: id may live in b itself.
 	text := st.Bufs[id]
 	if !numFirst {

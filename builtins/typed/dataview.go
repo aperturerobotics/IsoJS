@@ -438,6 +438,7 @@ func float64ToFloat16(f float64) uint16 {
 	if exp < -25 {
 		return sign
 	}
+
 	// Subnormal binary16: add implicit leading 1 bit and shift right with round-to-nearest-even.
 	full := (uint64(1) << 52) | mant
 	shift := uint(-14 - exp + 42)

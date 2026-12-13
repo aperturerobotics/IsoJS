@@ -4,7 +4,6 @@ package providers
 
 import (
 	"errors"
-	"sync"
 	"time"
 )
 
@@ -30,45 +29,6 @@ func (SystemClock) NowMillis() (int64, error) {
 	return time.Now().UnixMilli(), nil
 }
 
-// FixedClock returns a deterministic timestamp that can be explicitly set or
-// advanced by the host.
-type FixedClock struct {
-	mu     sync.RWMutex
-	millis int64
-}
-
-// NewFixedClock creates a FixedClock initialized to the given Unix millisecond
-// timestamp.
-func NewFixedClock(millis int64) *FixedClock {
-	return &FixedClock{millis: millis}
-}
-
-// NowMillis returns the fixed timestamp in Unix milliseconds.
-func (c *FixedClock) NowMillis() (int64, error) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.millis, nil
-}
-
-// Set replaces the fixed timestamp with millis.
-func (c *FixedClock) Set(millis int64) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.millis = millis
-}
-
-// Advance adds deltaMillis to the fixed timestamp and returns the new value.
-func (c *FixedClock) Advance(deltaMillis int64) int64 {
-	// Update the stored timestamp atomically under the write lock.
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.millis += deltaMillis
-	return c.millis
-}
-
-// DisabledClock rejects all time queries with ErrClockDisabled.
-type DisabledClock struct{}
-
 // NowMillis always returns ErrClockDisabled.
 func (DisabledClock) NowMillis() (int64, error) {
 	return 0, ErrClockDisabled
@@ -92,39 +52,6 @@ const (
 	float53Shift             = 11
 	float53Scale             = 1.0 / (1 << 53)
 )
-
-// SeededRandom is a deterministic, goroutine-safe pseudo-random number
-// generator using SplitMix64.
-type SeededRandom struct {
-	mu    sync.Mutex
-	state uint64
-}
-
-// NewSeededRandom creates a deterministic generator initialized with seed.
-func NewSeededRandom(seed uint64) *SeededRandom {
-	return &SeededRandom{state: seed}
-}
-
-// NextUint64 advances the generator and returns the next 64-bit unsigned value.
-func (r *SeededRandom) NextUint64() uint64 {
-	// Advance the internal state and apply SplitMix64 bit-mixing.
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.state += splitMixIncrement
-	z := r.state
-	z = (z ^ (z >> splitMixShift1)) * splitMixMul1
-	z = (z ^ (z >> splitMixShift2)) * splitMixMul2
-	return z ^ (z >> splitMixShift3)
-}
-
-// NextFloat64 returns a deterministic value uniformly distributed in [0, 1).
-func (r *SeededRandom) NextFloat64() (float64, error) {
-	// Use the top 53 bits to produce an exact IEEE-754 float64 in [0, 1).
-	return float64(r.NextUint64()>>float53Shift) * float53Scale, nil
-}
-
-// DisabledRandom rejects all randomness requests with ErrRandomDisabled.
-type DisabledRandom struct{}
 
 // NextFloat64 always returns ErrRandomDisabled.
 func (DisabledRandom) NextFloat64() (float64, error) {

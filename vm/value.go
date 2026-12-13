@@ -128,3 +128,16 @@ func QuoteString(s string) string {
 	b.WriteByte('\'')
 	return b.String()
 }
+
+// Value represents a dynamically typed JavaScript value.
+type Value struct {
+	Kind ValueKind
+	Bool bool
+	Num  float64
+	Str  StrID
+	Obj  Id
+	Sym  uint32
+	// Big carries a host-created BigInt (see BigVal); nil for BigInts the VM
+	// interned on its heap, which are referenced by Obj instead.
+	Big *BigNum
+}

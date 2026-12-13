@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -68,26 +67,6 @@ type HttpHeader struct {
 	Value string
 }
 
-// FetchRequest describes one HTTP exchange for a FetchTransport to execute.
-type FetchRequest struct {
-	ID               uint64
-	URL              string
-	Addresses        []string
-	Method           string
-	Headers          []HttpHeader
-	Body             []byte
-	TimeoutMs        uint64
-	MaxResponseBytes uint64
-}
-
-// FetchResponse is the raw response returned by a FetchTransport without following redirects.
-type FetchResponse struct {
-	Status        uint16
-	Headers       []HttpHeader
-	Body          []byte
-	RemoteAddress *string
-}
-
 // FetchTransport executes HTTP requests on behalf of a live run.
 type FetchTransport interface {
 	// Start begins executing request and must invoke completion.Succeed or completion.Fail once.
@@ -100,32 +79,6 @@ type fetchOutcome struct {
 	response FetchResponse
 	errMsg   string
 	failed   bool
-}
-
-// FetchCompletion receives the single outcome of a FetchTransport.Start call.
-// Calls after the first Succeed or Fail are ignored.
-type FetchCompletion struct {
-	once sync.Once
-	ch   chan fetchOutcome
-}
-
-// NewFetchCompletion creates a FetchCompletion wired to an internal single-slot channel.
-func NewFetchCompletion() *FetchCompletion {
-	return &FetchCompletion{ch: make(chan fetchOutcome, 1)}
-}
-
-// Succeed delivers a successful FetchResponse.
-func (c *FetchCompletion) Succeed(response FetchResponse) {
-	c.once.Do(func() {
-		c.ch <- fetchOutcome{response: response}
-	})
-}
-
-// Fail delivers a transport-level failure message.
-func (c *FetchCompletion) Fail(message string) {
-	c.once.Do(func() {
-		c.ch <- fetchOutcome{errMsg: message, failed: true}
-	})
 }
 
 // IsPublicAddress reports whether address (an IPv4 or IPv6 literal) is a public unicast
@@ -245,17 +198,6 @@ func isReachableIP(ip netip.Addr, localNetwork bool) bool {
 	return isPublicIP(ip) || (localNetwork && isLocalIP(ip))
 }
 
-// FetchRejection represents a structured fetch error visible to guest code.
-type FetchRejection struct {
-	Kind    string
-	Message string
-}
-
-// NewFetchRejection creates a FetchRejection with kind and message.
-func NewFetchRejection(kind, message string) *FetchRejection {
-	return &FetchRejection{Kind: kind, Message: message}
-}
-
 // DeniedRejection creates a CapabilityDenied rejection.
 func DeniedRejection(message string) *FetchRejection {
 	return NewFetchRejection("CapabilityDenied", message)
@@ -264,35 +206,6 @@ func DeniedRejection(message string) *FetchRejection {
 // RateLimitedRejection creates a RateLimited rejection.
 func RateLimitedRejection(message string) *FetchRejection {
 	return NewFetchRejection("RateLimited", message)
-}
-
-// Denial returns "CapabilityDenied: <message>" when the rejection is a capability denial.
-func (r *FetchRejection) Denial() (string, bool) {
-	if r == nil || r.Kind != "CapabilityDenied" {
-		return "", false
-	}
-	return fmt.Sprintf("%s: %s", r.Kind, r.Message), true
-}
-
-// Value converts the rejection into a located HostError and records it on thrown.
-func (r *FetchRejection) Value(thrown *Thrown) core.HostValue {
-	thrown.Named(r.Kind, r.Message)
-	err := core.NamedHostError(r.Kind, r.Message).
-		WithField("kind", core.StringValue(r.Kind))
-	return core.LocatedErrorValue(err)
-}
-
-// Error implements the standard error interface.
-func (r *FetchRejection) Error() string {
-	return fmt.Sprintf("%s: %s", r.Kind, r.Message)
-}
-
-// ParsedRequest is a guest fetch request validated for shape, method, headers, and body size.
-type ParsedRequest struct {
-	URL     *url.URL
-	Method  string
-	Headers []HttpHeader
-	Body    []byte
 }
 
 // ParseFetchRequest parses and validates a guest fetch argument ({ url, method?, headers?, body? | body64? } or URL string).
@@ -572,6 +485,7 @@ func resolveAndFilterAddresses(name string, localNetwork bool, resolve HostResol
 	if err != nil {
 		return nil, NewFetchRejection("Network", fmt.Sprintf("can't resolve %s: %v", name, err))
 	}
+
 	// Deduplicate resolved addresses while preserving order.
 	seen := make(map[netip.Addr]struct{}, len(raw))
 	out := make([]netip.Addr, 0, len(raw))
@@ -585,59 +499,6 @@ func resolveAndFilterAddresses(name string, localNetwork bool, resolve HostResol
 		return nil, NewFetchRejection("Network", fmt.Sprintf("%s has no address", name))
 	}
 	return out, nil
-}
-
-// FetchBudget enforces per-run concurrency and per-second rate limits for fetch requests.
-type FetchBudget struct {
-	mu       sync.Mutex
-	inFlight int
-	recent   []time.Time
-	now      func() time.Time
-}
-
-// NewFetchBudget creates a FetchBudget using time.Now.
-func NewFetchBudget() *FetchBudget {
-	return &FetchBudget{now: time.Now}
-}
-
-// Admit checks concurrency and rate limits and reserves a fetch slot if permitted.
-func (b *FetchBudget) Admit() *FetchRejection {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	// Evict timestamps older than one second from the sliding window.
-	now := time.Now()
-	if b.now != nil {
-		now = b.now()
-	}
-	cutoff := now.Add(-time.Second)
-	drop := 0
-	for drop < len(b.recent) && !b.recent[drop].After(cutoff) {
-		drop++
-	}
-	if drop > 0 {
-		b.recent = append(b.recent[:0], b.recent[drop:]...)
-	}
-
-	// Enforce in-flight and per-second caps.
-	if b.inFlight >= MaxInFlight {
-		return RateLimitedRejection(fmt.Sprintf("at most %d requests in flight", MaxInFlight))
-	}
-	if len(b.recent) >= MaxPerSecond {
-		return RateLimitedRejection(fmt.Sprintf("at most %d requests a second", MaxPerSecond))
-	}
-	b.inFlight++
-	b.recent = append(b.recent, now)
-	return nil
-}
-
-// Release decrements the in-flight counter when a fetch finishes.
-func (b *FetchBudget) Release() {
-	b.mu.Lock()
-	if b.inFlight > 0 {
-		b.inFlight--
-	}
-	b.mu.Unlock()
 }
 
 var nextFetchID atomic.Uint64

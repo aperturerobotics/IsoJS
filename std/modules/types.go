@@ -3,10 +3,6 @@
 // module system that compiles entries and answers imports at run time.
 package modules
 
-import (
-	"fmt"
-)
-
 // ImportKind is how a module is imported: as JavaScript (or TypeScript), or as JSON through an import attribute.
 type ImportKind uint8
 
@@ -51,24 +47,6 @@ const (
 	LoadedValue
 )
 
-// LoadedModule is what a loader found for one import.
-type LoadedModule struct {
-	Kind LoadedModuleKind
-	// ID is the module's identity: equal ids are one module, and the id is the referrer of its own imports.
-	ID string
-
-	// Code and TypeScript describe a LoadedSource.
-	Code       string
-	TypeScript bool
-
-	// Module and HasTLA describe a LoadedCompiled.
-	Module CompiledModule
-	HasTLA bool
-
-	// Value is a LoadedValue's value.
-	Value HostValue
-}
-
 // ModuleErrorKind classifies why preparing modules failed.
 type ModuleErrorKind uint8
 
@@ -82,53 +60,6 @@ const (
 	// ModuleErrorInternal is a failure of the module system itself.
 	ModuleErrorInternal
 )
-
-// ModuleError describes a failure to load, parse or compile a module.
-type ModuleError struct {
-	Kind ModuleErrorKind
-	// Name is the module a parse or compile error is in.
-	Name string
-	// Referrer is the module whose import failed to load; nil for the entry.
-	Referrer *string
-	// Specifier is the import that failed to load.
-	Specifier string
-	// Message describes a load or internal failure, or a parse error's reason.
-	Message string
-	// Diag is a parse or compile error's diagnostic.
-	Diag *Diagnostic
-}
-
-// Error describes the failure.
-func (e *ModuleError) Error() string {
-	switch e.Kind {
-	case ModuleErrorLoad:
-		if e.Referrer != nil {
-			return fmt.Sprintf("Cannot load module %q from %q: %s", e.Specifier, *e.Referrer, e.Message)
-		}
-		return fmt.Sprintf("Cannot load module %q: %s", e.Specifier, e.Message)
-	case ModuleErrorParse, ModuleErrorCompile:
-		if e.Diag != nil {
-			return e.Diag.Message
-		}
-		return fmt.Sprintf("module error in %q: %s", e.Name, e.Message)
-	default:
-		return e.Message
-	}
-}
-
-// Diagnostic returns a parse or compile error's diagnostic, or nil for other errors.
-func (e *ModuleError) Diagnostic() *Diagnostic {
-	return e.Diag
-}
-
-// IntoDiagnostic returns the error as a diagnostic: its own for a parse or compile error, and an execution
-// failure carrying its message otherwise.
-func (e *ModuleError) IntoDiagnostic() Diagnostic {
-	if e.Diag != nil {
-		return *e.Diag
-	}
-	return Diagnostic{Kind: DiagnosticExecutionFailure, Message: e.Error()}
-}
 
 // ModuleLoader resolves and loads modules for a program's imports.
 //
@@ -158,29 +89,6 @@ type KindAwareCompiled interface {
 // cacheClearer is a loader whose compilation cache can be cleared.
 type cacheClearer interface {
 	ClearCache()
-}
-
-// LoadContext describes one import to a ContextLoader and records how the loader answered it.
-type LoadContext struct {
-	kind       ImportKind
-	kindAware  bool
-	cachedJSON bool
-}
-
-// Kind returns how the module is imported.
-func (c *LoadContext) Kind() ImportKind {
-	return c.kind
-}
-
-// MarkKindAware records that the loader answered for the import's kind, so it is told of JSON compilations.
-func (c *LoadContext) MarkKindAware() {
-	c.kindAware = true
-}
-
-// MarkCachedJSON records that a compiled module handed out for a JSON import is the loader's cached JSON
-// compilation, not a module the embedder compiled.
-func (c *LoadContext) MarkCachedJSON() {
-	c.cachedJSON = true
 }
 
 // loadOutcome is a loader's answer to one import and what it recorded on the import's context.

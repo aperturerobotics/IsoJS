@@ -519,6 +519,7 @@ func CryptoNamespace(secrets Secrets) core.HostValue {
 		if err != nil {
 			return core.Undefined(), err
 		}
+
 		// Version 4, variant 1 (RFC 9562).
 		b[6] = (b[6] & 0x0f) | 0x40
 		b[8] = (b[8] & 0x3f) | 0x80

@@ -2,15 +2,6 @@ package collector
 
 import "time"
 
-// SnapshotBase records the permanent boot/snapshot floor indices below which
-// objects, cells, strings, and atoms are never swept or truncated.
-type SnapshotBase struct {
-	Heap  int
-	Cells int
-	Bufs  int
-	Atoms int
-}
-
 // Runtime coordinates the incremental mark-sweep collector across Heap, Gc,
 // StringTable, and closure Cells.
 type Runtime struct {

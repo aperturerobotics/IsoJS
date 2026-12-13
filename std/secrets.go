@@ -2,12 +2,8 @@ package std
 
 import (
 	"bytes"
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
-	"strconv"
 	"strings"
-	"sync"
 	"unicode/utf8"
 )
 
@@ -53,12 +49,6 @@ const (
 	SyntaxMultipart
 )
 
-// Syntax describes how secret handles should be encoded when revealed into outgoing text.
-type Syntax struct {
-	Kind     SyntaxKind
-	Boundary string
-}
-
 // RawSyntax returns a Syntax that writes secret bytes unchanged.
 func RawSyntax() Syntax { return Syntax{Kind: SyntaxRaw} }
 
@@ -102,54 +92,6 @@ func SyntaxOfContentType(contentType string) Syntax {
 		}
 	}
 	return RawSyntax()
-}
-
-func (s Syntax) at(seen []byte) (Encoding, bool) {
-	// Determine the encoding required at the current position in seen text.
-	switch s.Kind {
-	case SyntaxRaw:
-		return 0, false
-	case SyntaxURL:
-		return EncodingURL, true
-	case SyntaxForm:
-		return EncodingForm, true
-	case SyntaxJSON:
-		if insideJSONString(seen) {
-			return EncodingJSON, true
-		}
-		return 0, false
-	case SyntaxMultipart:
-		mark := []byte("--" + s.Boundary)
-		pos := bytes.LastIndex(seen, mark)
-		if pos < 0 {
-			return 0, false
-		}
-		part := seen[pos+len(mark):]
-		split := bytes.Index(part, []byte("\r\n\r\n"))
-		if split < 0 {
-			return 0, false
-		}
-		headers := string(part[:split])
-		var ct string
-		for _, line := range strings.Split(headers, "\n") {
-			line = strings.TrimRight(line, "\r")
-			name, val, ok := strings.Cut(line, ":")
-			if ok && strings.EqualFold(strings.TrimSpace(name), "content-type") {
-				ct = strings.TrimSpace(val)
-				break
-			}
-		}
-		if ct == "" {
-			return 0, false
-		}
-		inner := SyntaxOfContentType(ct)
-		if inner.Kind == SyntaxMultipart {
-			return 0, false
-		}
-		return inner.at(part[split+4:])
-	default:
-		return 0, false
-	}
 }
 
 func insideJSONString(text []byte) bool {
@@ -244,33 +186,10 @@ func Encoded(data []byte, encodings []Encoding) ([]byte, error) {
 	return out, nil
 }
 
-// Piece is either plain text or a secret handle found inside outgoing data.
-type Piece struct {
-	IsSecret  bool
-	Text      []byte
-	Bytes     []byte
-	Encodings []Encoding
-}
-
-// Revealed holds outgoing bytes with all secret handles substituted, plus the secret values
-// that were written so callers can redact them from values returned to a VM.
-type Revealed struct {
-	Bytes   []byte
-	Secrets [][]byte
-}
-
 // PlainRevealed constructs a Revealed containing plain data with no secrets.
 func PlainRevealed(data []byte) Revealed {
 	return Revealed{
 		Bytes: append([]byte(nil), data...),
-	}
-}
-
-// Zero clears all secret byte buffers held by Revealed.
-func (r *Revealed) Zero() {
-	clear(r.Bytes)
-	for i := range r.Secrets {
-		clear(r.Secrets[i])
 	}
 }
 
@@ -317,81 +236,3 @@ func RevealIn(s Secrets, data []byte, syntax Syntax) (Revealed, error) {
 }
 
 const secretClose = "__"
-
-// MemorySecrets keeps sealed secret bytes in memory using per-instance random-tagged handles.
-type MemorySecrets struct {
-	open   string
-	mu     sync.Mutex
-	values [][]byte
-}
-
-// NewMemorySecrets creates a MemorySecrets instance with a fresh random handle tag.
-func NewMemorySecrets() *MemorySecrets {
-	var tag [8]byte
-	_, _ = rand.Read(tag[:])
-	return &MemorySecrets{
-		open: fmt.Sprintf("__secret_%s_", hex.EncodeToString(tag[:])),
-	}
-}
-
-// Split partitions data into plain text and secret pieces for handles created by this instance.
-func (m *MemorySecrets) Split(data []byte) ([]Piece, error) {
-	// Scan for handle markers and resolve each index against stored secret values.
-	openBytes := []byte(m.open)
-	closeBytes := []byte(secretClose)
-	var out []Piece
-	rest := data
-	for {
-		at := bytes.Index(rest, openBytes)
-		if at < 0 {
-			break
-		}
-		after := rest[at+len(openBytes):]
-		end := bytes.Index(after, closeBytes)
-		if end < 0 {
-			break
-		}
-		id := string(after[:end])
-		idx, err := strconv.Atoi(id)
-		m.mu.Lock()
-		var val []byte
-		ok := err == nil && idx >= 0 && idx < len(m.values)
-		if ok {
-			val = append([]byte(nil), m.values[idx]...)
-		}
-		m.mu.Unlock()
-		if !ok {
-			return nil, &SecretError{Kind: SecretUnknown, Handle: id}
-		}
-		if at > 0 {
-			out = append(out, Piece{Text: rest[:at]})
-		}
-		out = append(out, Piece{IsSecret: true, Bytes: val})
-		rest = after[end+len(closeBytes):]
-	}
-	if len(rest) > 0 {
-		out = append(out, Piece{Text: rest})
-	}
-	return out, nil
-}
-
-// Reveal replaces all secret handles in data with their raw bytes.
-func (m *MemorySecrets) Reveal(data []byte) (Revealed, error) {
-	return RevealIn(m, data, RawSyntax())
-}
-
-// RevealAs replaces all secret handles in data encoded for syntax.
-func (m *MemorySecrets) RevealAs(data []byte, syntax Syntax) (Revealed, error) {
-	return RevealIn(m, data, syntax)
-}
-
-// Seal stores a copy of secret bytes and returns its handle string.
-func (m *MemorySecrets) Seal(data []byte) string {
-	// Append a defensive copy and format the handle.
-	copied := append([]byte(nil), data...)
-	m.mu.Lock()
-	idx := len(m.values)
-	m.values = append(m.values, copied)
-	m.mu.Unlock()
-	return fmt.Sprintf("%s%d%s", m.open, idx, secretClose)
-}

@@ -120,56 +120,6 @@ const (
 	TZLongGeneric
 )
 
-// Options holds the raw primitive option values read from an Intl.DateTimeFormat options object.
-type Options struct {
-	Calendar               *string
-	Hour12                 *bool
-	HourCycle              *string
-	TimeZone               *string
-	Weekday                *string
-	Era                    *string
-	Year                   *string
-	Month                  *string
-	Day                    *string
-	DayPeriod              *string
-	Hour                   *string
-	Minute                 *string
-	Second                 *string
-	FractionalSecondDigits *float64
-	TimeZoneName           *string
-	DateStyle              *string
-	TimeStyle              *string
-}
-
-// Request bundles the method kind, locale tags, and raw options for resolution.
-type Request struct {
-	Kind    DateKind
-	Tags    []string
-	Options Options
-}
-
-// DateOptions holds the validated, resolved options ready for formatting.
-type DateOptions struct {
-	Kind                   DateKind
-	Calendar               *string
-	Hour12                 *bool
-	HourCycle              HourCycle
-	TimeZone               *string
-	Weekday                Width
-	Era                    Width
-	Year                   Digits
-	Month                  Month
-	Day                    Digits
-	DayPeriod              Width
-	Hour                   Digits
-	Minute                 Digits
-	Second                 Digits
-	FractionalSecondDigits uint8
-	TimeZoneName           TimeZoneName
-	DateStyle              Style
-	TimeStyle              Style
-}
-
 // Resolve validates locale tags, hourCycle, timeZone, and options for instant t
 // (milliseconds since the Unix epoch) in Intl.DateTimeFormat order. It returns
 // (nil, nil) for a non-finite Date (which formats as "Invalid Date") after
@@ -242,6 +192,7 @@ func isValidBCP47(tag string) bool {
 		return false
 	}
 	parts := strings.Split(tag, "-")
+
 	// ICU4X accepts only the 2-3 letter form of the language subtag.
 	if !isLanguageSubtag(parts[0]) {
 		return false

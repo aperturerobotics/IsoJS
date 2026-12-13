@@ -178,29 +178,6 @@ func invalidf(format string, args ...any) *DecodeError {
 // errEOF reports input that ends before a complete value was read.
 func errEOF() *DecodeError { return invalidf("unexpected end of input.") }
 
-// ModuleSource is the original module text kept alongside its bytecode so stack
-// traces, Function.prototype.toString, and snapshots work after decoding.
-type ModuleSource struct {
-	// Name is the module or file name.
-	Name string
-	// Code is the module source text.
-	Code string
-	// TypeScript reports whether the source used erasable TypeScript syntax.
-	TypeScript bool
-	// LineOffset is the number of wrapper lines preceding the user source.
-	LineOffset uint32
-}
-
-// CompiledModule bundles a compiled program with its delta string table and source.
-type CompiledModule struct {
-	Program Program
-	Atoms   *psstrings.ModuleStrings
-	Source  ModuleSource
-}
-
-// ToBytes serializes m into the PSBC binary format.
-func (m *CompiledModule) ToBytes() ([]byte, error) { return EncodeModule(m) }
-
 // CompiledModuleFromBytes decodes and validates a PSBC blob.
 func CompiledModuleFromBytes(data []byte) (*CompiledModule, *DecodeError) {
 	return DecodeModule(data)
@@ -2120,6 +2097,7 @@ func (v *protoValidator) validateLocalStore(op Op) *DecodeError {
 		}
 		return v.local(op.B & lowHalfMask)
 	}
+
 	// Immediate kinds carry an arbitrary value.
 	return nil
 }

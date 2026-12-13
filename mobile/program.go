@@ -11,24 +11,6 @@ import (
 // DefaultInputName is the default global function name through which a Program reads its JSON input.
 const DefaultInputName = "__input"
 
-// RunOptions configures resource limits and line mapping for a single run. All limits are off by default.
-type RunOptions struct {
-	// TimeoutMs is the active time the run may take in milliseconds (at least 1).
-	TimeoutMs *uint64
-	// MaxOutputBytes caps the JSON or encoded byte length of the result.
-	MaxOutputBytes *uint64
-	// MaxHeapBytes caps the reachable heap size of the run.
-	MaxHeapBytes *uint64
-	// ProgramLines identifies the 1-based inclusive line range belonging to the user's program.
-	ProgramLines *ProgramLines
-}
-
-// ProgramLines specifies the 1-based inclusive line range [First, Last] of a program within its source.
-type ProgramLines struct {
-	First uint32
-	Last  uint32
-}
-
 // Program is a script compiled once and safe to run concurrently from multiple goroutines.
 // Each run executes in its own VM, reads JSON input via inputName, and returns its completion value.
 type Program struct {
@@ -113,49 +95,6 @@ func (p *Program) StartLive(
 		return nil, err
 	}
 	return run, nil
-}
-
-// RunSession executes a Program repeatedly while reusing shared JSON object fields parsed once.
-// It is safe for concurrent use across goroutines.
-type RunSession struct {
-	program *Program
-	fields  []core.HostField
-}
-
-// Run executes the program with the session's shared fields followed by inputJSON's fields.
-func (s *RunSession) Run(inputJSON string, options RunOptions) (string, error) {
-	sl, err := s.newSlot(inputJSON, &options)
-	if err != nil {
-		return "", err
-	}
-	return s.program.runJSON(sl, options)
-}
-
-// RunBytes executes RunBytes with the session's shared fields followed by inputJSON's fields.
-func (s *RunSession) RunBytes(inputJSON string, encoder *ValueEncoder, options RunOptions) ([]byte, error) {
-	sl, err := s.newSlot(inputJSON, &options)
-	if err != nil {
-		return nil, err
-	}
-	return s.program.runBytes(sl, options, encoder)
-}
-
-func (s *RunSession) newSlot(inputJSON string, options *RunOptions) (*slot, *IsoJSError) {
-	// Validate run options and merge shared fields ahead of the per-run object fields.
-	if err := checkOptions(options); err != nil {
-		return nil, err
-	}
-	own, err := parseObject(inputJSON, "the input")
-	if err != nil {
-		return nil, err
-	}
-	combined := mergeFields(s.fields, own)
-	return &slot{
-		sharedFields: s.fields,
-		text:         inputJSON,
-		isParts:      true,
-		first:        &combined,
-	}, nil
 }
 
 func checkOptions(options *RunOptions) *IsoJSError {

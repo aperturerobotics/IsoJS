@@ -1,7 +1,5 @@
 package vm
 
-import "math/big"
-
 // ArithOp identifies a binary arithmetic or comparison operator used by fused opcodes.
 type ArithOp uint8
 
@@ -238,59 +236,4 @@ type Op struct {
 	Imm   int32
 	Arith ArithOp
 	Flags uint8
-}
-
-// Capture describes how a closure captures a variable from its enclosing frame.
-type Capture struct {
-	Local bool
-	Index uint32
-}
-
-// ICSlot caches a monomorphic property lookup offset for an object shape.
-type ICSlot struct {
-	Shape uint32
-	Index int32
-}
-
-// FuncProto holds the compiled bytecode and metadata for a function.
-type FuncProto struct {
-	Name     Atom
-	Code     []Op
-	Params   uint32
-	Locals   uint32
-	Captures []Capture
-	IsAsync  bool
-	IsGen    bool
-	IsArrow  bool
-	IsCtor   bool
-	NoExtra  bool
-	Source   uint32
-	ICSlots  []ICSlot
-}
-
-// TemplateSite holds the cooked and raw strings of a tagged template literal.
-type TemplateSite struct {
-	Cooked []string
-	Raw    []string
-}
-
-// BigIntConst pairs a constant-pool index with its BigInt value.
-type BigIntConst struct {
-	Index uint32
-	Value *big.Int
-}
-
-// Program holds a compiled bytecode module ready to load into a Vm.
-type Program struct {
-	Consts    []Value
-	BigInts   []BigIntConst
-	Templates []TemplateSite
-	Protos    []*FuncProto
-	Globals   []Atom
-}
-
-// CallSite describes a source location for stack traces and diagnostics.
-type CallSite struct {
-	Source uint32
-	Offset uint32
 }

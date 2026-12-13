@@ -47,25 +47,8 @@ func FromBytes(raw []byte) (*Snapshot, error) {
 	return &Snapshot{Data: data}, nil
 }
 
-// SnapshotError explains why a snapshot cannot be parsed or resumed.
-type SnapshotError struct {
-	Message string
-}
-
-func (e *SnapshotError) Error() string { return e.Message }
-
 func invalidSnapshot(msg string) *SnapshotError {
 	return &SnapshotError{Message: fmt.Sprintf("Invalid snapshot: %s", msg)}
-}
-
-// Base records the built-in object, string, atom, cell, and host function counts
-// created by a fresh VM before user code executes.
-type Base struct {
-	Heap      int
-	Bufs      int
-	Atoms     int
-	Cells     int
-	Functions int
 }
 
 // BaseOf captures the current base counts of vm.
@@ -85,16 +68,6 @@ func BaseOf(vm *VM) Base {
 		Atoms:     atoms,
 		Cells:     len(vm.Cells),
 		Functions: fns,
-	}
-}
-
-func (b Base) toJSON() []any {
-	return []any{
-		float64(b.Heap),
-		float64(b.Bufs),
-		float64(b.Atoms),
-		float64(b.Cells),
-		float64(b.Functions),
 	}
 }
 
@@ -254,21 +227,6 @@ func HostsIDWith(globals []GlobalBinding, scopes []string, bootDigest string) st
 	return hashHex([]byte(b.String()))
 }
 
-// Capture carries run-level context required beyond the VM to capture a Snapshot.
-type Capture struct {
-	Code       string
-	TypeScript bool
-	Program    *Program
-	Active     time.Duration
-	Carried    Carried
-}
-
-// RunningCall identifies an in-flight host call that blocked snapshot capture.
-type RunningCall struct {
-	Call  uint64
-	Label string
-}
-
 // RefusalKind discriminates why a snapshot capture was refused.
 type RefusalKind uint8
 
@@ -278,20 +236,6 @@ const (
 	// RefusalOther indicates a state serialization or compilation error.
 	RefusalOther
 )
-
-// Refusal explains why CaptureSnapshot could not save the VM state.
-type Refusal struct {
-	Kind    RefusalKind
-	Running []RunningCall
-	Message string
-}
-
-func (r *Refusal) Error() string {
-	if r.Kind == RefusalRunning {
-		return fmt.Sprintf("snapshot refused: %d host call(s) still running", len(r.Running))
-	}
-	return r.Message
-}
 
 // CaptureSnapshot saves vm's state into a Snapshot at a safe point.
 // It refuses if any blocking, function-holding, or unstarted durable calls are in flight.
@@ -451,21 +395,6 @@ func optUint64JSON(p *uint64) any {
 		return nil
 	}
 	return float64(*p)
-}
-
-// Restored contains the validated header metadata of a Snapshot ready to resume.
-type Restored struct {
-	Code       string
-	TypeScript bool
-	LineOffset uint32
-	RunID      string
-	HasRunID   bool
-	Metadata   Data
-	Hosts      string
-	Limits     Limits
-	Steps      uint64
-	Active     time.Duration
-	Carried    Carried
 }
 
 // Header validates a Snapshot's format, build ID, source hash, state hash, and limits,
@@ -1377,6 +1306,7 @@ func decodeFrame(vm *VM, j any) (*Frame, error) {
 	if j == nil {
 		return nil, nil
 	}
+
 	// Extract prototype index, pc, base, upvals, and receiver.
 	m, err := asMap(j)
 	if err != nil {
@@ -1437,6 +1367,7 @@ func decodeSavedFrame(vm *VM, j any) (*SavedFrame, error) {
 	if j == nil {
 		return nil, nil
 	}
+
 	// Extract the suspended frame and its saved operand stack.
 	m, err := asMap(j)
 	if err != nil {

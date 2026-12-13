@@ -5,28 +5,6 @@ import (
 	"sync/atomic"
 )
 
-// NamedMethod pairs a JavaScript property name with its HostFunction.
-type NamedMethod struct {
-	Name string
-	Func *HostFunction
-}
-
-// Attached holds a reader object created by getReader() and the async HostFunction
-// backing its closed promise.
-type Attached struct {
-	Reader HostValue
-	Closed *HostFunction
-}
-
-// BodySurface exposes the methods and live accessors of Response.body.
-type BodySurface struct {
-	Locked      Getter
-	Cancel      *HostFunction
-	Attach      func() (*Attached, bool)
-	Unsupported [3]NamedMethod
-	Iterate     *HostFunction
-}
-
 // Surface holds all methods, live accessors, optional body surface, and suspend
 // guard constructed when a StreamingResponse crosses into a program.
 type Surface struct {

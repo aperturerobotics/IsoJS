@@ -146,6 +146,7 @@ func (vm *VM) StackTraceAt(siteOffset *uint32, source uint32) string {
 func (vm *VM) StackTraceSettled(top *uint32, topSource uint32, settled ID) string {
 	var trace strings.Builder
 	shown := 0
+
 	// root is the coroutine whose promise the async walk follows.
 	root, hasRoot := uint32(0), false
 
@@ -527,6 +528,7 @@ func (vm *VM) LocateStackSettled(id ID, offset, source uint32, settled ID) {
 	if o == nil {
 		return
 	}
+
 	// The stack slot to fill: pending, with no lines yet.
 	slot, hasSlot := o.Find(vm.Names.Stack)
 	if hasSlot {
@@ -562,6 +564,7 @@ func (vm *VM) FixStack(id ID, key Atom) Value {
 	if !ok {
 		return UndefValue()
 	}
+
 	// Undefined lines are a host failure's no handler caught.
 	trace := vm.Text(o.Props[i].Value)
 	text := vm.NewString(vm.ErrorToString(id) + trace)

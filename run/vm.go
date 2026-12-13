@@ -9,21 +9,6 @@ import (
 // Dispatch bookkeeping shared with native frames
 // ---------------------------------------------------------------------------
 
-// Handler is a throw handler: where a frame continues (PC) and the stack depth, relative to the frame's
-// base, it unwinds to (SP) when a call it made throws.
-type Handler struct {
-	PC uint32
-	SP uint32
-}
-
-// NativeFrame records a native frame on the stack: the step it runs (Op and family member Sub) and where its
-// slots start (Base); the callee and receiver sit in the two slots below Base.
-type NativeFrame struct {
-	Op   NativeOp
-	Sub  uint16
-	Base int
-}
-
 // GotKind discriminates the variants of Got.
 type GotKind uint8
 
@@ -33,19 +18,6 @@ const (
 	// GotCall means a program getter must run: its call is pushed and Step asks the loop to make it.
 	GotCall
 )
-
-// Got is the result of a stepping property read (GetStepping): a value, or a getter call to make.
-type Got struct {
-	Kind  GotKind
-	Value Value
-	Step  Step
-}
-
-// IterResult is what resuming a generator from native code gave: its value and whether it finished.
-type IterResult struct {
-	Value Value
-	Done  bool
-}
 
 // Generator resume modes for NativeResume.
 const (
@@ -73,44 +45,12 @@ const (
 	SettleInterrupted
 )
 
-// Settlement is how a host call's promise settles.
-type Settlement struct {
-	Kind  SettlementKind
-	Value Value
-}
-
-// InboxItem is a completed host call waiting to settle its promise.
-type InboxItem struct {
-	Promise    ID
-	Settlement Settlement
-}
-
-// FatalError ends a run outright, whatever handlers the program has (a limit, an internal failure).
-type FatalError struct {
-	Kind    DiagnosticKind
-	Message string
-}
-
 // Thrown is where the run last saw a value thrown.
 type Thrown = ThrowSite
 
 // ---------------------------------------------------------------------------
 // Well-known names and the realm
 // ---------------------------------------------------------------------------
-
-// Names holds the atoms of property keys the VM reads by name.
-type Names struct {
-	Name        Atom
-	Message     Atom
-	Stack       Atom
-	Prototype   Atom
-	Constructor Atom
-	Length      Atom
-	Next        Atom
-	Return      Atom
-	Done        Atom
-	Value       Atom
-}
 
 // newNames interns the well-known keys into atoms.
 func newNames(atoms *Strings) Names {
@@ -126,21 +66,6 @@ func newNames(atoms *Strings) Names {
 		Done:        atoms.InternStatic("done"),
 		Value:       atoms.InternStatic("value"),
 	}
-}
-
-// Realm holds the intrinsic objects every run starts with.
-type Realm struct {
-	ObjectProto         ID
-	FunctionProto       ID
-	ArrayProto          ID
-	PromiseProto        ID
-	ErrorProto          ID
-	TypeErrorProto      ID
-	RangeErrorProto     ID
-	ReferenceErrorProto ID
-	SyntaxErrorProto    ID
-	// ErrorCtors maps each Error constructor to the prototype its instances get.
-	ErrorCtors map[ID]ID
 }
 
 // ---------------------------------------------------------------------------
@@ -318,33 +243,9 @@ func errorConstructor(proto ID) NativeFunc {
 // Running
 // ---------------------------------------------------------------------------
 
-// Running is a started run: its VM, its source, and the entry body to call.
-type Running struct {
-	VM         *VM
-	Code       string
-	Entry      int
-	TypeScript bool
-	runHook    RunHook
-}
-
-// NewRunning returns a run of vm's loaded program (its entry is the one Load recorded).
-func NewRunning(vm *VM, code string, typescript bool) *Running {
-	return NewRunningWithEntry(vm, code, vm.Entry, typescript)
-}
-
 // NewRunningWithEntry returns a run of vm that calls the body at index entry.
 func NewRunningWithEntry(vm *VM, code string, entry int, typescript bool) *Running {
 	return &Running{VM: vm, Code: code, Entry: entry, TypeScript: typescript}
-}
-
-// Run drives the run to its end: through the runtime's RunHook when it has one, otherwise by calling the
-// program's entry and copying out its outcome.
-func (r *Running) Run() (Outcome, error) {
-	if r.runHook != nil {
-		return r.runHook(r)
-	}
-	CallMain(r.VM, r.Entry)
-	return Finish(r), nil
 }
 
 // ---------------------------------------------------------------------------

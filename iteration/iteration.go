@@ -824,6 +824,7 @@ func resultStep(vm *rt.VM, fr rt.Frame, input rt.Input) (rt.Step, *rt.Value) {
 	if phase == 1 {
 		return resultAfterDone(vm, fr, rid, mode, input.Slot.Get())
 	}
+
 	// Phase 2: value getter returned.
 	val := input.Slot.Get()
 	if mode == forParts {

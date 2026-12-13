@@ -499,6 +499,7 @@ func (s *stream) applyChunk(p *progress, chunk []byte, hasChunk bool, errReason 
 		s.markEnded()
 		res = OkResult(stepObject(UndefinedValue(), true))
 	}
+
 	// An iterator's step that ends the body (done or error) finishes the
 	// iterator and lets go of its reader.
 	if !hasChunk && p.hasIter {

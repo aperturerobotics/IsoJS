@@ -31,12 +31,6 @@ const (
 	DataFunctionMarker
 )
 
-// Field is an ordered key-value pair in a DataObject.
-type Field struct {
-	Key   HostString
-	Value Data
-}
-
 // Data represents JSON data as produced by a program, preserving object key order
 // and unpaired UTF-16 surrogates in strings and keys.
 type Data struct {
@@ -518,21 +512,4 @@ func (d Data) copyDeep() Data {
 			}
 		}
 	}
-}
-
-// Kept holds Data on behalf of a host (such as metadata or durable call payloads).
-type Kept struct {
-	Data Data
-}
-
-// NewKept wraps d in a Kept container.
-func NewKept(d Data) Kept {
-	return Kept{Data: d}
-}
-
-// IntoInner extracts the wrapped Data and resets the Kept container to DataNull.
-func (k *Kept) IntoInner() Data {
-	inner := k.Data
-	k.Data = NullData()
-	return inner
 }

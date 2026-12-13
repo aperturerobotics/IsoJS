@@ -10,9 +10,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"strconv"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode/utf16"
 )
@@ -238,29 +236,6 @@ type sharedBytes struct {
 	data []byte
 }
 
-// TypedArray represents an ArrayBuffer, DataView, or typed array view on the host side.
-type TypedArray struct {
-	kind  TypedKind
-	buf   *sharedBytes
-	start int
-	len   int
-}
-
-// NewTypedArray creates a TypedArray of kind over bytes without copying.
-// It returns (nil, false) when len(bytes) is not a whole multiple of kind.Size().
-func NewTypedArray(kind TypedKind, bytes []byte) (*TypedArray, bool) {
-	size := kind.Size()
-	if len(bytes)%size != 0 {
-		return nil, false
-	}
-	return &TypedArray{
-		kind:  kind,
-		buf:   &sharedBytes{data: bytes},
-		start: 0,
-		len:   len(bytes) / size,
-	}, true
-}
-
 // TypedArrayFromFloat32 builds a Float32Array from values in little-endian order.
 func TypedArrayFromFloat32(values []float32) *TypedArray {
 	// Encode each float32 into 4 little-endian bytes.
@@ -270,96 +245,6 @@ func TypedArrayFromFloat32(values []float32) *TypedArray {
 	}
 	ta, _ := NewTypedArray(TypedKindFloat32, buf)
 	return ta
-}
-
-// Kind returns the element kind of the TypedArray.
-func (t *TypedArray) Kind() TypedKind { return t.kind }
-
-// Len returns the number of elements (or bytes for an ArrayBuffer).
-func (t *TypedArray) Len() int { return t.len }
-
-// IsEmpty reports whether the view has zero elements.
-func (t *TypedArray) IsEmpty() bool { return t.len == 0 }
-
-// ByteLen returns the byte length of the view.
-func (t *TypedArray) ByteLen() int { return t.len * t.kind.Size() }
-
-// WithBytes invokes fn with a borrowed slice of the view bytes.
-func (t *TypedArray) WithBytes(fn func([]byte)) {
-	// Lock the backing buffer and pass the bounded view slice to fn.
-	if t == nil || t.buf == nil {
-		fn(nil)
-		return
-	}
-	t.buf.mu.Lock()
-	defer t.buf.mu.Unlock()
-	end := t.start + t.ByteLen()
-	if t.start < 0 || end > len(t.buf.data) {
-		fn(nil)
-		return
-	}
-	fn(t.buf.data[t.start:end])
-}
-
-// WithBytesMut invokes fn with a mutable borrowed slice of the view bytes.
-func (t *TypedArray) WithBytesMut(fn func([]byte)) {
-	t.WithBytes(fn)
-}
-
-// ToVec returns a freshly allocated copy of the view bytes.
-func (t *TypedArray) ToVec() []byte {
-	var out []byte
-	t.WithBytes(func(b []byte) {
-		out = make([]byte, len(b))
-		copy(out, b)
-	})
-	return out
-}
-
-// Values decodes and returns all elements as float64 values.
-func (t *TypedArray) Values() []float64 {
-	// Decode each element in the view into float64.
-	size := t.kind.Size()
-	var out []float64
-	t.WithBytes(func(b []byte) {
-		count := len(b) / size
-		out = make([]float64, count)
-		for i := range count {
-			out[i] = t.kind.Read(b[i*size : (i+1)*size])
-		}
-	})
-	return out
-}
-
-// String implements fmt.Stringer.
-func (t *TypedArray) String() string {
-	return fmt.Sprintf("%s%v", t.kind.Name(), t.Values())
-}
-
-// StreamingResponse represents a host-streamed HTTP response crossing the boundary.
-type StreamingResponse struct {
-	Redirected bool
-	Status     int
-	StatusText string
-	URL        string
-}
-
-// HostProperty is an ordered key-value pair on a HostValue object or function.
-type HostProperty struct {
-	Key   HostString
-	Value HostValue
-}
-
-// HostEntry is a key-value entry in a HostValue map.
-type HostEntry struct {
-	Key   HostValue
-	Value HostValue
-}
-
-// NameValue is a string pair used by URLSearchParams and Headers.
-type NameValue struct {
-	Name  string
-	Value string
 }
 
 // HostValueKind discriminates the variant held by a HostValue.
@@ -393,30 +278,6 @@ const (
 	HostFunctionMarker
 	HostInterrupt
 )
-
-// HostValue is a value on the host side of the runtime boundary.
-// The zero value represents undefined.
-type HostValue struct {
-	Kind         HostValueKind
-	BoolVal      bool
-	NumVal       float64
-	StrVal       HostString
-	ArrayVal     []*HostValue // nil entry denotes a sparse hole
-	ObjectVal    []HostProperty
-	MapVal       []HostEntry
-	SetVal       []HostValue
-	FuncVal      *HostFunction
-	DurableVal   *DurableFunction
-	NamespaceVal *Namespace
-	ErrVal       *HostError
-	FailureVal   *Failure
-	RegExpFlags  string
-	URLVal       string
-	PairsVal     []NameValue
-	BytesVal     []byte
-	TypedVal     *TypedArray
-	ResponseVal  *StreamingResponse
-}
 
 // UndefinedValue returns an undefined HostValue.
 func UndefinedValue() HostValue { return HostValue{Kind: HostUndefined} }
@@ -546,43 +407,6 @@ func FunctionMarkerValue() HostValue { return HostValue{Kind: HostFunctionMarker
 // InterruptValue returns a HostInterrupt sentinel value.
 func InterruptValue() HostValue { return HostValue{Kind: HostInterrupt} }
 
-// Get returns the value of key when v is an object containing that key.
-func (v HostValue) Get(key string) (HostValue, bool) {
-	if v.Kind != HostObject {
-		return UndefinedValue(), false
-	}
-	for _, prop := range v.ObjectVal {
-		if prop.Key.EqualStr(key) {
-			return prop.Value, true
-		}
-	}
-	return UndefinedValue(), false
-}
-
-// AsStr returns the well-formed UTF-8 string when v is a string value.
-func (v HostValue) AsStr() (string, bool) {
-	if v.Kind != HostKindString {
-		return "", false
-	}
-	return v.StrVal.AsStr()
-}
-
-// AsHostString returns the HostString when v is a string value.
-func (v HostValue) AsHostString() (HostString, bool) {
-	if v.Kind != HostKindString {
-		return HostString{}, false
-	}
-	return v.StrVal, true
-}
-
-// AsFloat64 returns the float64 value when v is a number.
-func (v HostValue) AsFloat64() (float64, bool) {
-	if v.Kind != HostNumber {
-		return 0, false
-	}
-	return v.NumVal, true
-}
-
 // HostValueFromJSON converts a decoded JSON value into a HostValue.
 func HostValueFromJSON(val any) HostValue {
 	switch x := val.(type) {
@@ -637,128 +461,6 @@ func HostValueFromJSONBytes(data []byte) (HostValue, error) {
 	return HostValueFromJSON(raw), nil
 }
 
-// ToJSON converts v to a JSON-compatible Go value following JSON.stringify rules:
-// undefined, functions, namespaces, markers, and interrupts return (nil, false).
-func (v HostValue) ToJSON() (any, bool) {
-	switch v.Kind {
-	case HostArray:
-		out := make([]any, len(v.ArrayVal))
-		for i, item := range v.ArrayVal {
-			if item == nil {
-				out[i] = nil
-				continue
-			}
-			if j, ok := item.ToJSON(); ok {
-				out[i] = j
-			}
-		}
-		return out, true
-	case HostSet:
-		out := make([]any, len(v.SetVal))
-		for i, item := range v.SetVal {
-			if j, ok := item.ToJSON(); ok {
-				out[i] = j
-			}
-		}
-		return out, true
-	case HostObject:
-		out := make(map[string]any, len(v.ObjectVal))
-		for _, prop := range v.ObjectVal {
-			if j, ok := prop.Value.ToJSON(); ok {
-				out[prop.Key.ToStringLossy()] = j
-			}
-		}
-		return out, true
-	default:
-		return v.leafJSON()
-	}
-}
-
-func (v HostValue) leafJSON() (any, bool) {
-	switch v.Kind {
-	case HostUndefined, HostKindFunction, HostKindDurable, HostKindNamespace, HostFunctionMarker, HostInterrupt:
-		return nil, false
-	case HostNull:
-		return nil, true
-	case HostBool:
-		return v.BoolVal, true
-	case HostNumber:
-		if math.IsNaN(v.NumVal) || math.IsInf(v.NumVal, 0) {
-			return nil, true
-		}
-		if math.Trunc(v.NumVal) == v.NumVal && math.Abs(v.NumVal) < maxSafeJSONInt {
-			return int64(v.NumVal), true
-		}
-		return v.NumVal, true
-	case HostKindString:
-		return v.StrVal.ToStringLossy(), true
-	case HostMap, HostRegExp, HostSearchParams, HostHeaders:
-		return map[string]any{}, true
-	case HostResponse:
-		redirected := false
-		if v.ResponseVal != nil {
-			redirected = v.ResponseVal.Redirected
-		}
-		return map[string]any{"response": map[string]any{}, "redirected": redirected}, true
-	case HostDate:
-		if !IsValidTime(v.NumVal) {
-			return nil, true
-		}
-		return FormatISOString(v.NumVal), true
-	case HostURL:
-		return v.URLVal, true
-	case HostBytes:
-		out := make(map[string]any, len(v.BytesVal))
-		for i, b := range v.BytesVal {
-			out[strconv.Itoa(i)] = int64(b)
-		}
-		return out, true
-	case HostBuffer:
-		data := make([]any, len(v.BytesVal))
-		for i, b := range v.BytesVal {
-			data[i] = int64(b)
-		}
-		return map[string]any{"type": "Buffer", "data": data}, true
-	case HostKindTypedArray:
-		if v.TypedVal == nil || v.TypedVal.Kind() == TypedKindArrayBuffer || v.TypedVal.Kind() == TypedKindDataView {
-			return map[string]any{}, true
-		}
-		vals := v.TypedVal.Values()
-		out := make(map[string]any, len(vals))
-		for i, elem := range vals {
-			if math.IsNaN(elem) || math.IsInf(elem, 0) {
-				out[strconv.Itoa(i)] = nil
-			} else {
-				out[strconv.Itoa(i)] = elem
-			}
-		}
-		return out, true
-	case HostKindError, HostKindLocated:
-		if v.ErrVal == nil {
-			return map[string]any{"name": "", "message": ""}, true
-		}
-		return map[string]any{
-			"name":    v.ErrVal.Name.ToStringLossy(),
-			"message": v.ErrVal.Message.ToStringLossy(),
-		}, true
-	case HostKindFailure:
-		if v.FailureVal == nil {
-			return map[string]any{"kind": "", "message": "", "suggestions": []any{}}, true
-		}
-		sug := make([]any, len(v.FailureVal.Suggestions))
-		for i, s := range v.FailureVal.Suggestions {
-			sug[i] = s.ToStringLossy()
-		}
-		return map[string]any{
-			"kind":        v.FailureVal.Kind,
-			"message":     v.FailureVal.Message.ToStringLossy(),
-			"suggestions": sug,
-		}, true
-	default:
-		return nil, false
-	}
-}
-
 // IsValidTime reports whether ms is a finite ECMAScript time value within
 // ±8.64e15 milliseconds of the Unix epoch (the TimeClip range).
 func IsValidTime(ms float64) bool {
@@ -798,20 +500,6 @@ func FormatISOString(ms float64) string {
 		sign, year, t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond()/nsPerMS)
 }
 
-// HostError represents an error crossing the host boundary, with its standard name,
-// message, optional cause, and own properties.
-type HostError struct {
-	Name    HostString
-	Message HostString
-	Cause   *HostValue
-	Fields  []HostProperty
-}
-
-// NewHostError constructs an Error with the given message.
-func NewHostError(message string) *HostError {
-	return NamedHostError("Error", message)
-}
-
 // NamedHostError constructs an error with the given standard error name and message.
 func NamedHostError(name, message string) *HostError {
 	return &HostError{
@@ -828,73 +516,9 @@ func LocatedHostError(name, message string) HostValue {
 	}
 }
 
-// WithCause attaches a cause value to the error and returns the receiver.
-func (e *HostError) WithCause(cause HostValue) *HostError {
-	c := cause
-	e.Cause = &c
-	return e
-}
-
-// WithField appends an own property to the error and returns the receiver.
-func (e *HostError) WithField(key string, value HostValue) *HostError {
-	e.Fields = append(e.Fields, HostProperty{Key: NewHostString(key), Value: value})
-	return e
-}
-
-// Error implements the error interface.
-func (e *HostError) Error() string {
-	if e.Message.EqualStr("") {
-		return e.Name.String()
-	}
-	return fmt.Sprintf("%s: %s", e.Name, e.Message)
-}
-
-// Failure represents a structured diagnostic failure with a kind, message, and suggestions.
-type Failure struct {
-	Kind        string
-	Message     HostString
-	Suggestions []HostString
-}
-
-// NewFailure creates a Failure with the given diagnostic kind and message.
-func NewFailure(kind, message string) *Failure {
-	return &Failure{
-		Kind:    kind,
-		Message: NewHostString(message),
-	}
-}
-
 // MissingFailure creates a default ExecutionFailure for a missing namespace path.
 func MissingFailure(message string) *Failure {
 	return NewFailure("ExecutionFailure", message)
-}
-
-// WithKind overrides the failure diagnostic kind.
-func (f *Failure) WithKind(kind string) *Failure {
-	f.Kind = kind
-	return f
-}
-
-// WithSuggestions sets the failure suggestions list.
-func (f *Failure) WithSuggestions(suggestions ...string) *Failure {
-	// Convert each suggestion string into a HostString.
-	out := make([]HostString, len(suggestions))
-	for i, s := range suggestions {
-		out[i] = NewHostString(s)
-	}
-	f.Suggestions = out
-	return f
-}
-
-// Error implements the error interface.
-func (f *Failure) Error() string {
-	return f.Message.ToStringLossy()
-}
-
-// HostResult is the outcome of a host function call: either a returned Value or a Thrown value.
-type HostResult struct {
-	Value  HostValue
-	Thrown *HostValue
 }
 
 // OkResult returns a successful HostResult carrying v.
@@ -908,9 +532,6 @@ func ErrResult(thrown HostValue) HostResult {
 	return HostResult{Thrown: &t}
 }
 
-// IsErr reports whether the HostResult represents a thrown value.
-func (r HostResult) IsErr() bool { return r.Thrown != nil }
-
 // ReturnedKind identifies how a synchronous host function result reaches the program.
 type ReturnedKind uint8
 
@@ -922,13 +543,6 @@ const (
 	// ReturnedBlock blocks the program before its next statement until work finishes.
 	ReturnedBlock
 )
-
-// Returned is the return type of a synchronous host function.
-type Returned struct {
-	Kind   ReturnedKind
-	Now    HostResult
-	Future func(context.Context) HostResult
-}
 
 // ReturnNow wraps an immediate HostResult.
 func ReturnNow(res HostResult) Returned {
@@ -956,103 +570,6 @@ type callSite struct {
 	code       string
 }
 
-// Call carries metadata for an invocation of a host function.
-type Call struct {
-	runID      string
-	callID     uint64
-	suspending *atomic.Bool
-	site       *callSite
-	raw        []HostString
-}
-
-// NewCall constructs a Call for runID and callID.
-func NewCall(runID string, callID uint64, suspending *atomic.Bool) *Call {
-	return &Call{
-		runID:      runID,
-		callID:     callID,
-		suspending: suspending,
-	}
-}
-
-// WithSite attaches source location metadata to the Call.
-func (c *Call) WithSite(offset, lineOffset uint32, code string) *Call {
-	cp := *c
-	cp.site = &callSite{offset: offset, lineOffset: lineOffset, code: code}
-	return &cp
-}
-
-// WithRawStrings attaches tagged-template raw strings to the Call.
-func (c *Call) WithRawStrings(raw []HostString) *Call {
-	// Copy the caller slice so the Call owns its raw template strings.
-	cp := *c
-	if raw != nil {
-		cp.raw = make([]HostString, len(raw))
-		copy(cp.raw, raw)
-	} else {
-		cp.raw = nil
-	}
-	return &cp
-}
-
-// RawStrings returns a copy of the tagged template raw strings, if any.
-func (c *Call) RawStrings() ([]HostString, bool) {
-	// Return a defensive copy so callers cannot mutate Call state.
-	if c == nil || c.raw == nil {
-		return nil, false
-	}
-	out := make([]HostString, len(c.raw))
-	copy(out, c.raw)
-	return out, true
-}
-
-// Location returns the 1-based line and column of the call site in the source.
-func (c *Call) Location() (line, col uint32, ok bool) {
-	// Clamp offset to source length and scan newlines to compute 1-based line and column.
-	if c == nil || c.site == nil {
-		return 0, 0, false
-	}
-	code := c.site.code
-	off := int(c.site.offset)
-	if off > len(code) {
-		off = len(code)
-	}
-	line = 1 + c.site.lineOffset
-	col = 1
-	for i := 0; i < off; i++ {
-		if code[i] == '\n' {
-			line++
-			col = 1
-		} else {
-			col++
-		}
-	}
-	return line, col, true
-}
-
-// Key returns the call stable identifier "<runId>:<callId>".
-func (c *Call) Key() string {
-	return fmt.Sprintf("%s:%d", c.runID, c.callID)
-}
-
-// Suspending reports whether the run is currently suspending.
-func (c *Call) Suspending() bool {
-	if c == nil || c.suspending == nil {
-		return false
-	}
-	return c.suspending.Load()
-}
-
-// String implements fmt.Stringer.
-func (c *Call) String() string {
-	return fmt.Sprintf("Call(%s)", c.Key())
-}
-
-// DurableCall carries the Call metadata together with the arguments passed to a DurableFunction.
-type DurableCall struct {
-	*Call
-	Args []HostValue
-}
-
 // CallType describes how calls to a HostFunction interact with the program.
 type CallType uint8
 
@@ -1065,46 +582,11 @@ const (
 	CallTypeSyncThenable
 )
 
-// SuspendGuard prevents a run from suspending while active and attached to a reachable HostFunction.
-type SuspendGuard struct {
-	active            atomic.Bool
-	reason            string
-	streamingResponse bool
-}
-
-// NewSuspendGuard creates an active SuspendGuard with the given refusal reason.
-func NewSuspendGuard(reason string) *SuspendGuard {
-	g := &SuspendGuard{reason: reason}
-	g.active.Store(true)
-	return g
-}
-
-// Release marks the guarded resource as closed so suspension may proceed.
-func (g *SuspendGuard) Release() {
-	g.active.Store(false)
-}
-
-// IsActive reports whether this guard still blocks suspension.
-func (g *SuspendGuard) IsActive() bool {
-	return g.active.Load()
-}
-
-// Reason returns the reason associated with this guard.
-func (g *SuspendGuard) Reason() string {
-	return g.reason
-}
-
 // SnapshotEncode encodes a host value containing host functions into plain data for snapshotting.
 type SnapshotEncode func(*HostValue) (HostValue, *HostError)
 
 // SnapshotDecode restores a host value from snapshot data upon resume.
 type SnapshotDecode func(HostValue) HostValue
-
-// SnapshotHooks holds encode and decode callbacks for preserving host functions across snapshots.
-type SnapshotHooks struct {
-	Encode SnapshotEncode
-	Decode SnapshotDecode
-}
 
 // SyncHostFunc is the callback signature for synchronous host functions.
 type SyncHostFunc func(args []HostValue, call *Call) Returned
@@ -1124,33 +606,6 @@ const (
 	bodyLost
 )
 
-// HostFunction defines a callable function exposed to programs by the host.
-type HostFunction struct {
-	name           string
-	length         uint8
-	bodyKind       hostBodyKind
-	syncFn         SyncHostFunc
-	asyncFn        AsyncHostFunc
-	directFn       DirectHostFunc
-	lostMessage    string
-	thenable       bool
-	idempotent     bool
-	constructible  bool
-	takesFunctions bool
-	snapshot       *SnapshotHooks
-	ownName        bool
-	properties     []HostProperty
-	suspendGuard   *SuspendGuard
-}
-
-// NewHostFunction creates a synchronous HostFunction.
-func NewHostFunction(fn SyncHostFunc) *HostFunction {
-	return &HostFunction{
-		bodyKind: bodySync,
-		syncFn:   fn,
-	}
-}
-
 // NewAsyncHostFunction creates an asynchronous HostFunction.
 func NewAsyncHostFunction(fn AsyncHostFunc) *HostFunction {
 	return &HostFunction{
@@ -1167,159 +622,6 @@ func NewDirectHostFunction(fn DirectHostFunc) *HostFunction {
 	}
 }
 
-func (f *HostFunction) clone() *HostFunction {
-	cp := *f
-	return &cp
-}
-
-// Named returns a copy of f with its own Function.prototype.name set.
-func (f *HostFunction) Named(name string) *HostFunction {
-	// Copy the function descriptor and mark its name as explicit.
-	cp := f.clone()
-	cp.name = name
-	cp.ownName = true
-	return cp
-}
-
-// Length returns a copy of f with its Function.prototype.length set.
-func (f *HostFunction) Length(length uint8) *HostFunction {
-	cp := f.clone()
-	cp.length = length
-	return cp
-}
-
-// Thenable marks a synchronous function as sync-thenable. It panics on async functions.
-func (f *HostFunction) Thenable() *HostFunction {
-	// Reject async functions because sync-thenable only applies to synchronous calls.
-	if f.bodyKind == bodyAsync {
-		panic("A sync-thenable function is synchronous.")
-	}
-	cp := f.clone()
-	cp.thenable = true
-	return cp
-}
-
-// Idempotent marks an async function as safe to re-run after resume. It panics on sync functions.
-func (f *HostFunction) Idempotent() *HostFunction {
-	// Reject non-async functions because idempotent only applies to async calls.
-	if f.bodyKind != bodyAsync {
-		panic("idempotent applies only to async functions.")
-	}
-	cp := f.clone()
-	cp.idempotent = true
-	return cp
-}
-
-// Constructible allows the function to be called with new.
-func (f *HostFunction) Constructible() *HostFunction {
-	cp := f.clone()
-	cp.constructible = true
-	return cp
-}
-
-// TakesFunctions allows host functions inside arguments to be passed back intact.
-func (f *HostFunction) TakesFunctions() *HostFunction {
-	cp := f.clone()
-	cp.takesFunctions = true
-	return cp
-}
-
-// Properties attaches own properties to the function object.
-func (f *HostFunction) Properties(props ...HostProperty) *HostFunction {
-	// Copy the properties slice so later caller mutations do not affect f.
-	cp := f.clone()
-	cp.properties = make([]HostProperty, len(props))
-	copy(cp.properties, props)
-	return cp
-}
-
-// Snapshot attaches encode/decode hooks for saving and restoring returned functions.
-func (f *HostFunction) Snapshot(encode SnapshotEncode, decode SnapshotDecode) *HostFunction {
-	cp := f.clone()
-	cp.snapshot = &SnapshotHooks{Encode: encode, Decode: decode}
-	return cp
-}
-
-// BlocksSuspend attaches a SuspendGuard to the function.
-func (f *HostFunction) BlocksSuspend(guard *SuspendGuard) *HostFunction {
-	cp := f.clone()
-	cp.suspendGuard = guard
-	return cp
-}
-
-// Name returns the function name.
-func (f *HostFunction) Name() string { return f.name }
-
-// CallType returns how calls to this function reach the program.
-func (f *HostFunction) CallType() CallType {
-	if f.bodyKind == bodyAsync {
-		return CallTypeAsync
-	}
-	if f.thenable {
-		return CallTypeSyncThenable
-	}
-	return CallTypeSync
-}
-
-// IsAsync reports whether the function is asynchronous.
-func (f *HostFunction) IsAsync() bool { return f.bodyKind == bodyAsync }
-
-// IsIdempotent reports whether the function is marked idempotent.
-func (f *HostFunction) IsIdempotent() bool { return f.idempotent }
-
-// IsConstructible reports whether the function may be invoked with new.
-func (f *HostFunction) IsConstructible() bool { return f.constructible }
-
-// AcceptsFunctions reports whether the function accepts host functions in arguments.
-func (f *HostFunction) AcceptsFunctions() bool { return f.takesFunctions }
-
-// GetProperties returns a copy of the function own properties.
-func (f *HostFunction) GetProperties() []HostProperty {
-	out := make([]HostProperty, len(f.properties))
-	copy(out, f.properties)
-	return out
-}
-
-// SuspendGuard returns the attached SuspendGuard, if any.
-func (f *HostFunction) SuspendGuard() *SuspendGuard { return f.suspendGuard }
-
-// SnapshotHooks returns the attached SnapshotHooks, if any.
-func (f *HostFunction) SnapshotHooks() *SnapshotHooks { return f.snapshot }
-
-// CallSync invokes a synchronous or direct host function.
-func (f *HostFunction) CallSync(args []HostValue, call *Call) Returned {
-	switch f.bodyKind {
-	case bodySync:
-		return f.syncFn(args, call)
-	case bodyDirect:
-		return ReturnNow(f.directFn(args, call))
-	case bodyLost:
-		return ReturnNow(ErrResult(ErrorValue(NewHostError(f.lostMessage))))
-	default:
-		return ReturnPending(func(ctx context.Context) HostResult {
-			return f.asyncFn(ctx, args, call)
-		})
-	}
-}
-
-// CallAsync invokes an asynchronous host function.
-func (f *HostFunction) CallAsync(ctx context.Context, args []HostValue, call *Call) HostResult {
-	// Run async bodies directly; adapt sync bodies by awaiting any pending future.
-	if f.bodyKind == bodyAsync {
-		return f.asyncFn(ctx, args, call)
-	}
-	ret := f.CallSync(args, call)
-	if ret.Kind == ReturnedNow {
-		return ret.Now
-	}
-	return ret.Future(ctx)
-}
-
-// String implements fmt.Stringer.
-func (f *HostFunction) String() string {
-	return fmt.Sprintf("[Function %s]", f.name)
-}
-
 // DurableStartFunc begins durable work and returns serializable state data or a thrown value.
 type DurableStartFunc func(ctx context.Context, args []HostValue, call *Call) (any, *HostValue)
 
@@ -1329,44 +631,6 @@ type DurableWaitFunc func(ctx context.Context, data any, call DurableCall) HostR
 // DurableCancelFunc cancels durable work when a run is interrupted or ends early.
 type DurableCancelFunc func(ctx context.Context, data any, call DurableCall)
 
-// DurableFunction represents a host function whose work persists across suspend and resume.
-type DurableFunction struct {
-	Start      DurableStartFunc
-	Wait       DurableWaitFunc
-	Cancel     DurableCancelFunc
-	properties []HostProperty
-}
-
-// NewDurableFunction constructs a DurableFunction from start, wait, and cancel handlers.
-func NewDurableFunction(start DurableStartFunc, wait DurableWaitFunc, cancel DurableCancelFunc) *DurableFunction {
-	return &DurableFunction{
-		Start:  start,
-		Wait:   wait,
-		Cancel: cancel,
-	}
-}
-
-// Properties returns a copy of the durable function with the given own properties.
-func (d *DurableFunction) Properties(props ...HostProperty) *DurableFunction {
-	// Copy the properties slice so later caller mutations do not affect d.
-	cp := *d
-	cp.properties = make([]HostProperty, len(props))
-	copy(cp.properties, props)
-	return &cp
-}
-
-// GetProperties returns a copy of the durable function own properties.
-func (d *DurableFunction) GetProperties() []HostProperty {
-	out := make([]HostProperty, len(d.properties))
-	copy(out, d.properties)
-	return out
-}
-
-// String implements fmt.Stringer.
-func (d *DurableFunction) String() string {
-	return "[DurableFunction]"
-}
-
 // ResolvedKind identifies the outcome of resolving a Namespace path.
 type ResolvedKind uint8
 
@@ -1375,14 +639,6 @@ const (
 	ResolvedDurable
 	ResolvedMissing
 )
-
-// Resolved is the result of resolving a path in a Namespace.
-type Resolved struct {
-	Kind     ResolvedKind
-	Function *HostFunction
-	Durable  *DurableFunction
-	Missing  *Failure
-}
 
 // ResolveFunction wraps a HostFunction as a Resolved outcome.
 func ResolveFunction(fn *HostFunction) Resolved {
@@ -1404,32 +660,3 @@ type NamespaceKeysFunc func(path []HostString) ([]HostString, *HostValue)
 
 // NamespaceResolveFunc resolves a namespace path to a function or missing failure.
 type NamespaceResolveFunc func(path []HostString) Resolved
-
-// Namespace represents a lazy path-addressed object of host functions.
-type Namespace struct {
-	keysFn    NamespaceKeysFunc
-	resolveFn NamespaceResolveFunc
-}
-
-// NewNamespace creates a Namespace from keys and resolve callbacks.
-func NewNamespace(keys NamespaceKeysFunc, resolve NamespaceResolveFunc) *Namespace {
-	return &Namespace{
-		keysFn:    keys,
-		resolveFn: resolve,
-	}
-}
-
-// Keys lists the member names under path.
-func (n *Namespace) Keys(path []HostString) ([]HostString, *HostValue) {
-	return n.keysFn(path)
-}
-
-// Resolve resolves path to a HostFunction, DurableFunction, or Failure.
-func (n *Namespace) Resolve(path []HostString) Resolved {
-	return n.resolveFn(path)
-}
-
-// String implements fmt.Stringer.
-func (n *Namespace) String() string {
-	return "[Namespace]"
-}

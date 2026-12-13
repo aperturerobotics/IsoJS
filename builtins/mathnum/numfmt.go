@@ -169,6 +169,7 @@ func ToRadix(x float64, radix int) string {
 	if neg {
 		x = -x
 	}
+
 	// Split into exact integer and fractional parts via big.Rat for accurate radix digits.
 	intPart, fracPart := math.Modf(x)
 	intBig, _ := new(big.Float).SetPrec(1024).SetFloat64(intPart).Int(nil)
@@ -239,6 +240,7 @@ func ToPrecision(x float64, p int) string {
 	if neg {
 		x = -x
 	}
+
 	// Format in scientific notation with p-1 fractional digits to get exact rounded digits.
 	s := strconv.FormatFloat(x, 'e', p-1, 64)
 	eIdx := strings.IndexByte(s, 'e')
@@ -249,6 +251,7 @@ func ToPrecision(x float64, p int) string {
 	if neg {
 		sign = "-"
 	}
+
 	// Use exponential notation when exponent < -6 or exponent >= p.
 	if exp < -6 || exp >= p {
 		expSign := "+"
@@ -262,6 +265,7 @@ func ToPrecision(x float64, p int) string {
 		}
 		return fmt.Sprintf("%s%s.%se%s%d", sign, digits[:1], digits[1:], expSign, expAbs)
 	}
+
 	// Fixed notation for -6 <= exp < p.
 	if exp == p-1 {
 		return sign + digits
@@ -291,6 +295,7 @@ func F16Round(x float64) float64 {
 		}
 		return math.Inf(1)
 	}
+
 	// Underflow below half of smallest binary16 subnormal (2^-25) rounds to ±0.0.
 	if exp < f16SubnormalMin-1 {
 		if sign != 0 {
@@ -492,6 +497,7 @@ func ParseInt(s string, radix int, hasRadix bool) float64 {
 		s = s[2:]
 		r = 16
 	}
+
 	// Parse maximal prefix of valid digits in radix r.
 	acc := 0.0
 	count := 0
@@ -535,6 +541,7 @@ func ParseFloat(s string) float64 {
 	if strings.HasPrefix(s, "-Infinity") {
 		return math.Inf(-1)
 	}
+
 	// Scan maximal valid decimal literal prefix.
 	end := scanFloatPrefix(s)
 	if end == 0 {

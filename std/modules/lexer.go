@@ -307,6 +307,7 @@ func unquoteJS(raw string) string {
 			return s
 		}
 	}
+
 	// Handle single-quoted or non-standard JS string escapes.
 	var b strings.Builder
 	b.Grow(len(inner))

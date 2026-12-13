@@ -34,60 +34,8 @@ const (
 // Atoms and strings
 // ---------------------------------------------------------------------------
 
-// AtomTable is the per-VM string arena and property-key interner. String IDs
-// are exposed as raw uint32 Value payloads so they can be read straight from
-// Value.ID.
-type AtomTable struct {
-	strs *pstr.Strings
-}
-
-// NewAtomTable creates an interner whose first atoms are the well-known
-// symbols, matching the pstr.Sym* constants.
-func NewAtomTable() *AtomTable {
-	t := &AtomTable{strs: pstr.New()}
-	for _, a := range []pstr.Atom{pstr.SymIterator, pstr.SymAsyncIterator, pstr.SymToPrimitive, pstr.SymToStringTag} {
-		t.strs.Intern(SymbolText(a))
-	}
-	return t
-}
-
-// Intern returns the atom for s, inserting it if needed.
-func (t *AtomTable) Intern(s string) pstr.Atom { return t.strs.Intern(s) }
-
-// InternStatic interns a compile-time constant key. It is equivalent to
-// Intern; the separate name documents call sites using literal keys.
-func (t *AtomTable) InternStatic(s string) pstr.Atom { return t.strs.Intern(s) }
-
-// Text returns the canonical text of atom a.
-func (t *AtomTable) Text(a pstr.Atom) string { return t.strs.Text(a) }
-
-// AtomStr returns the string ID (a ValStr payload) backing atom a.
-func (t *AtomTable) AtomStr(a pstr.Atom) uint32 { return uint32(t.strs.AtomStr(a)) }
-
-// Alloc stores s as a fresh, non-interned string and returns its ID.
-func (t *AtomTable) Alloc(s string) uint32 { return uint32(t.strs.Alloc(s)) }
-
-// Get returns the run text of string id.
-func (t *AtomTable) Get(id uint32) string { return t.strs.Get(pstr.StrID(id)) }
-
-// IsWTF reports whether string id is carrier text holding unpaired surrogates
-// (or escaped U+10FFFF), and therefore needs UTF-16 aware handling.
-func (t *AtomTable) IsWTF(id uint32) bool { return pstr.HasMark(t.Get(id)) }
-
 // IsSymbol reports whether a is a well-known symbol rather than a string key.
 func IsSymbol(a pstr.Atom) bool { return a <= pstr.SymToStringTag }
-
-// Names caches atoms for property keys the runtime reads frequently.
-type Names struct {
-	Name    pstr.Atom
-	Message pstr.Atom
-	ToJSON  pstr.Atom
-	Done    pstr.Atom
-	Value   pstr.Atom
-	Next    pstr.Atom
-	Return  pstr.Atom
-	Throw   pstr.Atom
-}
 
 func newNames(t *AtomTable) Names {
 	return Names{
@@ -116,67 +64,6 @@ const (
 	NativeOpIteration
 )
 
-// Handler is a catch target registered by a native frame. SP is relative to
-// the frame base.
-type Handler struct {
-	PC uint32
-	SP uint32
-}
-
-// NativeFrame is one activation of a native state machine. Its slots live on
-// vm.Stack starting at Base.
-type NativeFrame struct {
-	Op       NativeOp
-	Sub      uint16
-	Base     int
-	Callee   Slot
-	This     Slot
-	Handlers []Handler
-}
-
-// Frame is a handle to vm.Frames[Idx]. It stays valid while frames are pushed
-// above it, because it holds an index rather than a pointer.
-type Frame struct {
-	Idx int
-}
-
-func (f Frame) native(vm *VM) *NativeFrame { return &vm.Frames[f.Idx] }
-
-// Base returns the stack index of the frame's first slot.
-func (f Frame) Base(vm *VM) int { return f.native(vm).Base }
-
-// Slot returns slot i of the frame.
-func (f Frame) Slot(vm *VM, i int) Slot { return vm.Stack[f.Base(vm)+i] }
-
-// Get returns the value in slot i of the frame.
-func (f Frame) Get(vm *VM, i int) Value { return f.Slot(vm, i).Get() }
-
-// Set stores v in slot i of the frame.
-func (f Frame) Set(vm *VM, i int, v Value) { vm.Stack[f.Base(vm)+i] = PackSlot(v) }
-
-// Index reads slot i as a small integer (0 if it is not a number).
-func (f Frame) Index(vm *VM, i int) int {
-	if n, ok := f.Get(vm, i).AsNum(); ok {
-		return int(n)
-	}
-	return 0
-}
-
-// SetIndex stores the small integer n in slot i.
-func (f Frame) SetIndex(vm *VM, i int, n int) { f.Set(vm, i, NumVal(float64(n))) }
-
-// Callee returns the function the frame was entered with.
-func (f Frame) Callee(vm *VM) Slot { return f.native(vm).Callee }
-
-// This returns the receiver the frame was entered with.
-func (f Frame) This(vm *VM) Slot { return f.native(vm).This }
-
-// CallSlotsAs builds a Step asking the driver to call callee with receiver
-// this and args, then resume the frame with the outcome.
-func (f Frame) CallSlotsAs(callee, this Slot, args []Slot, kind StepKind) Step {
-	return Step{Kind: kind, Callee: callee, This: this, Args: args}
-}
-
 // StepKind discriminates native frame transitions.
 type StepKind uint8
 
@@ -195,16 +82,6 @@ const (
 	StepPushed
 )
 
-// Step is the outcome of one native frame transition.
-type Step struct {
-	Kind   StepKind
-	Value  Value
-	Target int
-	Callee Slot
-	This   Slot
-	Args   []Slot
-}
-
 // InputKind discriminates what a native frame is resumed with.
 type InputKind uint8
 
@@ -217,13 +94,6 @@ const (
 	InputThrew
 )
 
-// Input resumes a native frame.
-type Input struct {
-	Kind  InputKind
-	Slot  Slot
-	Error Value
-}
-
 // GotKind discriminates the outcome of GetStepping.
 type GotKind uint8
 
@@ -234,38 +104,9 @@ const (
 	GotCall
 )
 
-// Got is the result of a stepping property read.
-type Got struct {
-	Kind  GotKind
-	Value Value
-	Step  Step
-}
-
 // ---------------------------------------------------------------------------
 // VM
 // ---------------------------------------------------------------------------
-
-// Limits holds configurable per-run resource limits.
-type Limits struct {
-	// MaxValueDepth overrides the default nesting bound for host-boundary
-	// conversions when non-nil.
-	MaxValueDepth *int
-}
-
-// Entry is an own enumerable data property.
-type Entry struct {
-	Key   pstr.Atom
-	Value Value
-}
-
-// ShownEntry is an own enumerable property as shown by console formatting.
-// Accessor properties carry a Label such as "[Getter]" instead of a value.
-type ShownEntry struct {
-	Key        pstr.Atom
-	Value      Value
-	IsAccessor bool
-	Label      string
-}
 
 // VM holds the heap, strings, stack, and native frames of one run.
 type VM struct {

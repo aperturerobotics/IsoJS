@@ -154,6 +154,7 @@ func nToFixed(vm *VM, this Value, args []Value, _ ObjID) (Value, error) {
 	if math.Abs(x) >= fixedNotationLimit || math.IsNaN(x) {
 		return StringValue(NumberToString(x)), nil
 	}
+
 	// The sign stays even when the digits round to zero: (-0.0001).toFixed(2) is "-0.00".
 	sign := ""
 	if x < 0 {

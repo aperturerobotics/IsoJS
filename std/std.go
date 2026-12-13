@@ -1,8 +1,6 @@
 package std
 
 import (
-	"fmt"
-	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -46,24 +44,6 @@ func compileLibraryModule(rt *core.RuntimeBuilder) (core.CompiledModule, string)
 	return mod, ""
 }
 
-// Host holds the machine capabilities injected by the embedder's composition root.
-type Host struct {
-	// Env holds the machine's environment variables.
-	Env map[string]string
-	// Clock supplies wall-clock timestamps and sleep operations.
-	Clock Clock
-	// Secrets stores secret values behind opaque handles.
-	Secrets Secrets
-	// Cwd is the base directory for relative fs and process.exec paths.
-	Cwd string
-	// UserAgent is the default User-Agent header for requests that do not set one.
-	UserAgent string
-	// FsScope restricts paths accessible to fs and process.exec.
-	FsScope FsScope
-	// HttpScope restricts hosts accessible to fetch.
-	HttpScope HttpScope
-}
-
 // DefaultHost returns a Host rooted at "." with an empty environment, system clock,
 // in-memory secrets, and unrestricted scopes.
 func DefaultHost() Host {
@@ -76,56 +56,6 @@ func DefaultHost() Host {
 		FsScope:   UnrestrictedFs(),
 		HttpScope: UnrestrictedHttp(),
 	}
-}
-
-// NewHost returns a Host at cwd with default environment, clock, secrets, and unrestricted scopes.
-func NewHost(cwd string) Host {
-	h := DefaultHost()
-	if cwd != "" {
-		h.Cwd = cwd
-	}
-	return h
-}
-
-// WithEnv returns a copy of Host with a defensive copy of env.
-func (h Host) WithEnv(env map[string]string) Host {
-	// Clone env so external mutations cannot affect the configured Host.
-	cloned := make(map[string]string, len(env))
-	maps.Copy(cloned, env)
-	h.Env = cloned
-	return h
-}
-
-// WithClock returns a copy of Host using clock.
-func (h Host) WithClock(clock Clock) Host {
-	h.Clock = clock
-	return h
-}
-
-// WithSecrets returns a copy of Host using secrets.
-func (h Host) WithSecrets(secrets Secrets) Host {
-	if secrets != nil {
-		h.Secrets = secrets
-	}
-	return h
-}
-
-// WithUserAgent returns a copy of Host with the given default User-Agent string.
-func (h Host) WithUserAgent(userAgent string) Host {
-	h.UserAgent = userAgent
-	return h
-}
-
-// WithFsScope returns a copy of Host with the given filesystem scope.
-func (h Host) WithFsScope(fsScope FsScope) Host {
-	h.FsScope = fsScope
-	return h
-}
-
-// WithHttpScope returns a copy of Host with the given HTTP scope.
-func (h Host) WithHttpScope(httpScope HttpScope) Host {
-	h.HttpScope = httpScope
-	return h
 }
 
 // Part identifies one optional capability group of the standard library.
@@ -204,20 +134,6 @@ const (
 	// ErrSource indicates the library's embedded JavaScript failed to compile.
 	ErrSource StdErrorKind = iota
 )
-
-// StdError describes a failure setting up the standard library.
-type StdError struct {
-	Kind    StdErrorKind
-	Message string
-}
-
-// Error implements the error interface.
-func (e *StdError) Error() string {
-	if e == nil {
-		return ""
-	}
-	return fmt.Sprintf("the standard library's JavaScript doesn't compile: %s", e.Message)
-}
 
 // Std is a configured standard library instance ready to attach to a Runtime as a core.Extension.
 type Std struct {

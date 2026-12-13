@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"strings"
 )
@@ -18,101 +17,15 @@ const (
 	DiagnosticExecutionFailure DiagnosticKind = "ExecutionFailure"
 )
 
-// Location marks a 1-based line and column in source code.
-type Location struct {
-	Line   uint32
-	Column uint32
-}
-
-// Diagnostic describes a parse, compile, or execution failure.
-type Diagnostic struct {
-	Kind        DiagnosticKind
-	Message     string
-	Location    *Location
-	Suggestions []string
-}
-
-// Error implements the error interface.
-func (d Diagnostic) Error() string {
-	return d.Message
-}
-
-// MessageLossy returns the diagnostic message text.
-func (d Diagnostic) MessageLossy() string {
-	return d.Message
-}
-
-// DecodeError reports a corrupt or invalid precompiled module payload.
-type DecodeError struct {
-	Message string
-}
-
-// Error implements the error interface.
-func (e DecodeError) Error() string {
-	return e.Message
-}
-
 // DefaultMaxSourceBytes is the source size limit a runtime enforces when its limits do not set one.
 const DefaultMaxSourceBytes = 8 * 1024 * 1024
 
-// Limits configures resource ceilings enforced while compiling and running modules.
-type Limits struct {
-	// MaxSourceBytes caps a program's source size; zero means DefaultMaxSourceBytes.
-	MaxSourceBytes int
-	MaxHeapBytes   uint64
-}
-
-// sourceLimit returns the source size limit l enforces.
-func (l Limits) sourceLimit() int {
-	if l.MaxSourceBytes > 0 {
-		return l.MaxSourceBytes
-	}
-	return DefaultMaxSourceBytes
-}
-
-// Validate checks that limits are non-negative.
-func (l Limits) Validate() error {
-	if l.MaxSourceBytes < 0 {
-		return errors.New("max source bytes must be non-negative")
-	}
-	return nil
-}
-
-// CompileOptions configures a single compilation.
-type CompileOptions struct {
-	TypeScript bool
-	LineOffset uint32
-}
-
-// ProgramOptions configures an entry program execution.
-type ProgramOptions struct {
-	TypeScript bool
-}
-
-// CompiledModule holds a compiled module's bytecode and metadata.
-type CompiledModule struct {
-	Name       string
-	Code       string
-	TypeScript bool
-	LineOffset uint32
-	Bytes      []byte
-}
-
 const precompiledMagic = "PSBC"
-
-// ToBytes serializes the compiled module into a portable .psbc byte slice.
-func (m CompiledModule) ToBytes() []byte {
-	if len(m.Bytes) > 0 {
-		cp := make([]byte, len(m.Bytes))
-		copy(cp, m.Bytes)
-		return cp
-	}
-	return encodeCompiledModule(m)
-}
 
 func encodeCompiledModule(m CompiledModule) []byte {
 	nameBytes := []byte(m.Name)
 	codeBytes := []byte(m.Code)
+
 	// Header: 4-byte magic + 1-byte flags + 4-byte lineOffset + 4-byte nameLen + 4-byte codeLen.
 	out := make([]byte, 0, 17+len(nameBytes)+len(codeBytes))
 	out = append(out, precompiledMagic...)
@@ -154,35 +67,6 @@ func DecodeCompiledModule(data []byte) (CompiledModule, error) {
 	}, nil
 }
 
-// Compiled represents a compiled entry program ready for execution.
-type Compiled struct {
-	Code       string
-	TypeScript bool
-	LineOffset uint32
-	Hash       string
-}
-
-// Outcome captures the result of running a program.
-type Outcome struct {
-	Value      any
-	Diagnostic *Diagnostic
-	Warnings   []string
-	Logs       []string
-	Truncated  bool
-	Metadata   map[string]any
-}
-
-// HostValue is a host-provided value exposed to JavaScript modules.
-type HostValue struct {
-	Kind   HostValueKind
-	Str    string
-	Num    float64
-	Bool   bool
-	Object map[string]HostValue
-	Fn     HostFunc
-	Raw    any
-}
-
 // HostValueKind identifies the variant stored in a HostValue.
 type HostValueKind int
 
@@ -199,19 +83,6 @@ const (
 
 // HostFunc is a host callback invoked by the module runtime.
 type HostFunc func(ctx *EvalContext, args []HostValue) (HostValue, error)
-
-// EvalContext provides host function helpers and compiled module evaluation.
-type EvalContext struct {
-	EvalCompiledFn func(mod CompiledModule) (HostValue, error)
-}
-
-// EvalCompiled evaluates a compiled module within the current host context.
-func (c *EvalContext) EvalCompiled(mod CompiledModule) (HostValue, error) {
-	if c != nil && c.EvalCompiledFn != nil {
-		return c.EvalCompiledFn(mod)
-	}
-	return HostValue{Kind: HostString, Str: mod.Code}, nil
-}
 
 // Runtime compiles and executes lowered JavaScript/TypeScript programs.
 type Runtime struct {
