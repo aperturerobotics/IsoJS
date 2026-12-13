@@ -29,12 +29,18 @@ import (
 // again at its next safe point once that could have taken it past the limit,
 // as its body returns and when the run ends.
 const (
-	ObjectBytes   uint64 = 64
+	// ObjectBytes is the cost charged for an object.
+	ObjectBytes uint64 = 64
+	// PropertyBytes is the cost charged for an own property.
 	PropertyBytes uint64 = 32
-	ElementBytes  uint64 = 16
-	EntryBytes    uint64 = 32
-	StringBytes   uint64 = 16
-	BigIntBytes   uint64 = 16
+	// ElementBytes is the cost charged for an array element.
+	ElementBytes uint64 = 16
+	// EntryBytes is the cost charged for a Map or Set entry.
+	EntryBytes uint64 = 32
+	// StringBytes is the cost charged for a string, before its code units.
+	StringBytes uint64 = 16
+	// BigIntBytes is the cost charged for a wide BigInt, before its magnitude.
+	BigIntBytes uint64 = 16
 	// FuelBytes is what a unit of fuel is assumed to allocate, for growth
 	// nothing else counts.
 	FuelBytes uint64 = 2
@@ -66,6 +72,7 @@ type HeapMeter struct {
 	// Objects and Strings are the arena lengths as of the last look, whose
 	// growth is charged.
 	Objects int
+	// Strings is the string arena length as of the last measurement.
 	Strings int
 }
 
@@ -118,13 +125,13 @@ type SavedHeapMeterKind uint8
 
 // Saved heap meter kinds.
 const (
-	// SavedHeapMeterUnchanged: the limit did not change; nothing to restore.
+	// SavedHeapMeterUnchanged means the limit did not change, so there is nothing to restore.
 	SavedHeapMeterUnchanged SavedHeapMeterKind = iota
-	// SavedHeapMeterWasNone: there was no meter; drop the temporary one.
+	// SavedHeapMeterWasNone means there was no meter, so drop the temporary one.
 	SavedHeapMeterWasNone
-	// SavedHeapMeterPaused: the meter was removed for the scope; put it back.
+	// SavedHeapMeterPaused means the meter was removed for the scope, so put it back.
 	SavedHeapMeterPaused
-	// SavedHeapMeterLimit: only the meter's limit changed; restore it.
+	// SavedHeapMeterLimit means only the meter's limit changed, so restore it.
 	SavedHeapMeterLimit
 )
 
@@ -184,6 +191,7 @@ func (vm *VM) newHeapMeter(limit *uint64, waits bool, live *uint64) *HeapMeter {
 // a heap limit or measures at its waits. A restored run measures at its first
 // safe point under a limit, else at its first wait.
 func (vm *VM) StartHeapMeter(restored, waits bool) {
+	// Turn metering off when there is no limit and the run does not measure at waits.
 	limit := vm.heapLimit()
 	if limit == nil && !waits {
 		vm.HeapMeter = nil
@@ -199,6 +207,7 @@ func (vm *VM) StartHeapMeter(restored, waits bool) {
 // EnterHeapLimit applies a scoped heap limit override, returning the state to
 // pass to RestoreHeapLimit when the scope ends.
 func (vm *VM) EnterHeapLimit(newLimit *uint64) SavedHeapMeter {
+	// Remember the current limit and do nothing when the scope does not change it.
 	var prevLimit *uint64
 	if vm.HeapMeter != nil {
 		prevLimit = copyLimit(vm.HeapMeter.Limit)
@@ -220,6 +229,7 @@ func (vm *VM) EnterHeapLimit(newLimit *uint64) SavedHeapMeter {
 		return SavedHeapMeter{Kind: SavedHeapMeterPaused, Meter: meter}
 	}
 
+	// Charge growth against the old limit, then install the new one.
 	vm.heapCharge(0)
 	vm.setMeterLimit(newLimit)
 	return SavedHeapMeter{Kind: SavedHeapMeterLimit, Limit: prevLimit}
@@ -261,6 +271,7 @@ func (vm *VM) RestoreHeapLimit(saved SavedHeapMeter) {
 // MakingBuiltins runs setup, a lazy group of built-ins, noting the objects,
 // strings and atoms it makes as the runtime's own, which measurement skips.
 func (vm *VM) MakingBuiltins(setup func(*VM)) {
+	// Run the setup and note everything it appended as the runtime's own.
 	heapLen, strLen, atomLen := len(vm.Heap), vm.Atoms.Len(), vm.Atoms.AtomCount()
 	setup(vm)
 
@@ -301,6 +312,7 @@ func logLineBytes(line string) uint64 { return uint64(len(line)) + 1 }
 // PushLogLine adds a console line. Once MaxOutputBytes worth of lines is kept,
 // later lines are only counted as dropped; kept lines are charged to the meter.
 func (vm *VM) PushLogLine(line string) {
+	// Drop the line once the output limit is reached; the dropped count is reported instead.
 	bytes := logLineBytes(line)
 	if limit := vm.Limits.MaxOutputBytes; limit > 0 && (vm.LogDropped > 0 || saturatingAdd(vm.LogBytes, bytes) > limit) {
 		vm.LogDropped++
@@ -332,6 +344,7 @@ func (vm *VM) RecountLogs() {
 // what cannot fit is refused before it is allocated, and the limit's error
 // ends the run instead.
 func (vm *VM) HeapAdmit(bytes int) bool {
+	// Admit everything when no limit applies, and nothing once the run has failed.
 	m := vm.HeapMeter
 	if m == nil || m.Limit == nil {
 		return true
@@ -372,6 +385,7 @@ func (vm *VM) heapOver(limit uint64) {
 
 // heapCharge charges what the arenas grew by, and fuel units of fuel.
 func (vm *VM) heapCharge(fuel uint64) {
+	// Without a meter there is nothing to charge.
 	m := vm.HeapMeter
 	if m == nil {
 		return
@@ -394,6 +408,7 @@ func (vm *VM) HeapPoint(fuel uint64) {
 // HeapBodyEnd measures the heap once more as the body returns v, with the
 // body's bindings and v still reachable.
 func (vm *VM) HeapBodyEnd(v Value) {
+	// Skip the final measurement when the run failed or has no limit.
 	if vm.Fatal != nil || !vm.heapLimited() {
 		return
 	}
@@ -426,6 +441,7 @@ func (vm *VM) HeapFinal() {
 // growth and measures whenever the limit could have been passed, else
 // measures as at a wait.
 func (vm *VM) HeapEnterEnd() {
+	// Skip the end of entry accounting when the run failed or has no meter.
 	if vm.Fatal != nil || vm.HeapMeter == nil {
 		return
 	}
@@ -443,15 +459,20 @@ func (vm *VM) heapLimited() bool { return vm.HeapMeter != nil && vm.HeapMeter.Li
 
 // heapMeasure measures the heap; over the limit, the run stops at its next check.
 func (vm *VM) heapMeasure() {
+	// Measure the reachable heap and record it, unless metering is off.
 	bytes := Measure(vm)
 	vm.HeapBytes = bytes
 	m := vm.HeapMeter
 	if m == nil {
 		return
 	}
+
+	// Record the measurement as the last live size and reset the debt.
 	live := bytes
 	m.Live = &live
 	m.Debt = 0
+
+	// Treat a run over its limit as failed.
 	if m.Limit == nil || bytes <= *m.Limit || vm.Fatal != nil {
 		return
 	}
@@ -491,6 +512,7 @@ func BigIntByteSize(n *BigNum) uint64 {
 // lazyBuiltinBitSet marks the lazy built-ins at or above base, sized only
 // through the highest one in the heap.
 func lazyBuiltinBitSet(vm *VM, base int) BitSet {
+	// Without lazy built-ins the set is empty.
 	if len(vm.LazyBuiltins) == 0 {
 		return NewBitSet(0)
 	}
@@ -605,6 +627,7 @@ func (w *heapWalk) coroutine(c *Coroutine) {
 
 // roots sees everything the VM reaches directly.
 func (w *heapWalk) roots() {
+	// Mark the realm intrinsics.
 	vm := w.vm
 	r := vm.Realm
 	for _, id := range []ID{r.Global, r.ObjectProto, r.FunctionProto, r.ArrayProto, r.PromiseProto, r.ErrorProto} {
@@ -613,6 +636,8 @@ func (w *heapWalk) roots() {
 	for _, id := range r.ErrorProtos {
 		w.object(id)
 	}
+
+	// Mark the globals, the stack and the frames.
 	for key, v := range vm.Globals {
 		w.atom(key)
 		w.value(v)
@@ -621,6 +646,8 @@ func (w *heapWalk) roots() {
 		w.value(v)
 	}
 	w.frames(vm.Frames)
+
+	// Mark the live coroutines and the values pinned by the host.
 	for i := range vm.Coroutines {
 		if !vm.Coroutines[i].Done {
 			w.coroutine(&vm.Coroutines[i])
@@ -629,6 +656,8 @@ func (w *heapWalk) roots() {
 	for _, v := range vm.Pinned {
 		w.value(v)
 	}
+
+	// Mark the queued jobs and the last thrown value.
 	for _, j := range vm.Jobs {
 		w.value(j.Value)
 		w.value(j.Reaction.OnFulfilled)
@@ -644,6 +673,7 @@ func (w *heapWalk) roots() {
 
 // head sees what an object references besides its own properties.
 func (w *heapWalk) head(o *Obj) {
+	// See the prototype, the array elements and the closure's captured state.
 	if o.Proto != NoID {
 		w.object(o.Proto)
 	}
@@ -750,6 +780,7 @@ func (vm *VM) objectBytes(o *Obj) uint64 {
 
 // Measure returns what the run can still reach, in the heap size model.
 func Measure(vm *VM) uint64 {
+	// Create the walk state sized to each arena, then mark the roots.
 	w := &heapWalk{
 		vm:      vm,
 		objects: NewBitSet(len(vm.Heap)),
@@ -820,6 +851,7 @@ func Measure(vm *VM) uint64 {
 
 // visit counts one reachable object and sees what it references.
 func (w *heapWalk) visit(id ID, base int, own *BitSet) {
+	// Fetch the object and treat built-ins specially so that only what the program stored on them is counted.
 	vm := w.vm
 	o := &vm.Heap[id]
 

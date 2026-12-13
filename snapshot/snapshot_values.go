@@ -282,6 +282,7 @@ func wellFormed(d *Data) bool {
 
 // encodeData serializes Data of arbitrary depth into the flat ["hv", ...] stream without recursing.
 func encodeData(root *Data) []any {
+	// A step is either a node to encode or a key to emit, so the walk can use an explicit stack.
 	type step struct {
 		isKey bool
 		key   HostString
@@ -320,6 +321,7 @@ func encodeData(root *Data) []any {
 
 // decodeData reconstructs Data of arbitrary depth from the flat ["hv", ...] stream without recursing.
 func decodeData(j any) (Data, error) {
+	// openKind names the container being filled by the iterative decoder.
 	type openKind uint8
 	const (
 		openArr openKind = iota
@@ -443,6 +445,7 @@ func decodeData(j any) (Data, error) {
 
 // encodeHostValue serializes a HostValue of arbitrary depth into the flat ["hv", ...] wire format.
 func encodeHostValue(root *HostValue) []any {
+	// A step is a value, an object key or a sparse array hole to emit; the walk keeps an explicit stack.
 	type stepKind uint8
 	const (
 		stepVal stepKind = iota
@@ -605,6 +608,7 @@ func decodeHostScalar(j any) (HostValue, error) {
 		return HostStringVal(v), nil
 	}
 
+	// Split the scalar into its tag and payload.
 	arr, ok := j.([]any)
 	if !ok || len(arr) == 0 {
 		return HostValue{}, invalidSnapshot("a host scalar is malformed.")
@@ -754,6 +758,7 @@ func decodeHostValue(j any) (HostValue, error) {
 
 // decodeHostValueWithin reconstructs a HostValue while enforcing a maximum container depth.
 func decodeHostValueWithin(j any, maxDepth int) (HostValue, error) {
+	// openKind names the container being filled by the iterative decoder.
 	type openKind uint8
 	const (
 		openHVArr openKind = iota
@@ -1025,6 +1030,7 @@ func decodePairs(j any) ([][2]string, error) {
 }
 
 func decodeHexString(j any) ([]byte, error) {
+	// Take the hex text and decode it.
 	s, ok := j.(string)
 	if !ok {
 		return nil, invalidSnapshot("expected hex string.")

@@ -398,6 +398,8 @@ func (st *jsonState) emitObject(id runtime.Id, indent string) error {
 		st.buf.WriteString("{}")
 		return nil
 	}
+
+	// Wrap the buffered body in braces, breaking the line when a gap is set.
 	st.buf.WriteByte('{')
 	st.buf.WriteString(body)
 	if st.gap != "" {

@@ -7,7 +7,8 @@ import (
 
 // SharedBytes wraps a mutex-guarded byte slice that may be shared across TypedArrays and VMs.
 type SharedBytes struct {
-	mu   sync.Mutex
+	mu sync.Mutex
+	// Data is the shared content; hold the lock to access it.
 	Data []byte
 }
 

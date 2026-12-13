@@ -14,6 +14,7 @@ const NoScope ScopeID = -1
 
 // Node is implemented by all AST nodes.
 type Node interface {
+	// GetSpan returns the source range covered by the node.
 	GetSpan() Span
 }
 
@@ -37,20 +38,28 @@ type Pat interface {
 
 // Program is the root AST node of a parsed JavaScript or TypeScript file.
 type Program struct {
-	Source  string
-	Body    []Stmt
+	// Source is the full source text the program was parsed from.
+	Source string
+	// Body lists the top-level statements.
+	Body []Stmt
+	// ScopeID is the lexical scope the node introduces.
 	ScopeID ScopeID
-	Span    Span
+	// Span is the source range covered by the node.
+	Span Span
 }
 
+// GetSpan returns the source range covered by the node.
 func (n *Program) GetSpan() Span { return n.Span }
 
 // VarKind classifies a variable declaration (var, let, const).
 type VarKind uint8
 
 const (
+	// VarKindVar is a var declaration.
 	VarKindVar VarKind = iota
+	// VarKindLet is a let declaration.
 	VarKindLet
+	// VarKindConst is a const declaration.
 	VarKindConst
 )
 
@@ -60,10 +69,15 @@ const (
 type PropKind uint8
 
 const (
+	// PropInit is a key: value property.
 	PropInit PropKind = iota
+	// PropGet is a getter property.
 	PropGet
+	// PropSet is a setter property.
 	PropSet
+	// PropMethod is a method property.
 	PropMethod
+	// PropSpread is a spread property.
 	PropSpread
 )
 
@@ -75,13 +89,20 @@ const (
 type ClassElemKind uint8
 
 const (
+	// ClassMethodKind is an ordinary method.
 	ClassMethodKind ClassElemKind = iota
+	// ClassConstructorKind is the constructor.
 	ClassConstructorKind
+	// ClassGetterKind is a getter.
 	ClassGetterKind
+	// ClassSetterKind is a setter.
 	ClassSetterKind
+	// ClassFieldKind is a field declaration.
 	ClassFieldKind
+	// ClassStaticBlockKind is a static initialization block.
 	ClassStaticBlockKind
-	ClassIndexSigKind // TypeScript erased index signature
+	// ClassIndexSigKind is a TypeScript index signature.
+	ClassIndexSigKind
 )
 
 // WithoutParens strips outer ParenExpr wrappers from e.

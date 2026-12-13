@@ -2,9 +2,12 @@ package host
 
 // Args are a host call's arguments as they crossed.
 type Args struct {
-	Kind   ArgsKind
+	// Kind classifies the argument list.
+	Kind ArgsKind
+	// Values are the arguments as host values.
 	Values []HostValue
-	Bytes  []byte
+	// Bytes is the content of the only argument when Kind is ArgsBytes.
+	Bytes []byte
 }
 
 // List returns the arguments as a list.

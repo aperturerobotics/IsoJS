@@ -6,8 +6,11 @@ import (
 
 // HostFailure describes a fatal runtime failure crossing the host boundary.
 type HostFailure struct {
-	Kind        string
-	Message     HostString
+	// Kind is the failure category.
+	Kind string
+	// Message is the human readable description.
+	Message HostString
+	// Suggestions are optional hints for resolving the failure.
 	Suggestions []HostString
 }
 

@@ -48,12 +48,16 @@ func registerObjectStatics(vm *runtime.VM, ctor runtime.Id) {
 	vm.DefineMethod(ctor, "hasOwn", 2, objectHasOwn)
 	vm.DefineMethod(ctor, "is", 2, objectIs)
 	vm.DefineMethod(ctor, "assign", 2, objectAssign)
+
+	// Install the integrity and extensibility statics.
 	vm.DefineMethod(ctor, "freeze", 1, objectFreeze)
 	vm.DefineMethod(ctor, "seal", 1, objectSeal)
 	vm.DefineMethod(ctor, "preventExtensions", 1, objectPreventExtensions)
 	vm.DefineMethod(ctor, "isFrozen", 1, objectIsFrozen)
 	vm.DefineMethod(ctor, "isSealed", 1, objectIsSealed)
 	vm.DefineMethod(ctor, "isExtensible", 1, objectIsExtensible)
+
+	// Install the prototype and property descriptor statics.
 	vm.DefineMethod(ctor, "getPrototypeOf", 1, objectGetPrototypeOf)
 	vm.DefineMethod(ctor, "create", 2, objectCreate)
 	vm.DefineMethod(ctor, "defineProperty", 3, objectDefineProperty)
@@ -93,6 +97,7 @@ func registerErrors(vm *runtime.VM) {
 		proto runtime.Id
 	}{"EvalError", evalProto})
 
+	// Create each error constructor and link subclasses to the base Error constructor.
 	var baseCtor runtime.Id
 	for _, s := range specs {
 		vm.Obj(s.proto).SetOwn("name", runtime.StrValue(s.name), runtime.PropHidden)
@@ -130,6 +135,8 @@ func registerBooleanAndSymbol(vm *runtime.VM) {
 	vm.DefineConstant(symID, "iterator", runtime.SymValue(runtime.SymIterator))
 	vm.DefineConstant(symID, "asyncIterator", runtime.SymValue(runtime.SymAsyncIterator))
 	vm.DefineConstant(symID, "toStringTag", runtime.SymValue(runtime.SymToStringTag))
+
+	// Install Symbol.prototype.toString and publish the Symbol global.
 	vm.DefineMethod(sp, "toString", 0, symbolToString)
 	vm.DefineGlobal("Symbol", symVal)
 }
@@ -239,6 +246,7 @@ func objectKindTag(vm *runtime.VM, id runtime.Id) string {
 // well-known namespace prototypes (Math, JSON, Crypto, TextEncoder, TextDecoder)
 // and async/generator function flavors before falling back to TagOf.
 func ClassTag(vm *runtime.VM, v runtime.Value) string {
+	// Report the primitive tag for non-object values.
 	if !v.IsObj() {
 		return TagOf(vm, v)
 	}
@@ -294,6 +302,7 @@ func ClassTag(vm *runtime.VM, v runtime.Value) string {
 
 // ArrayLike converts an array or array-like object into a slice of element values.
 func ArrayLike(vm *runtime.VM, v runtime.Value) ([]runtime.Value, error) {
+	// Treat non-object values as having no array-like elements.
 	if !v.IsObj() {
 		return nil, nil
 	}
@@ -341,6 +350,7 @@ func objectCtor(vm *runtime.VM, _ runtime.Value, args []runtime.Value, _ runtime
 }
 
 func ownEnumerableEntries(vm *runtime.VM, label string, v runtime.Value) ([]runtime.Property, error) {
+	// Reject null and undefined before enumerating own properties.
 	if v.IsNullish() {
 		return nil, vm.TypeError("Cannot convert undefined or null to object in " + label)
 	}
@@ -465,6 +475,7 @@ func objectHasOwn(vm *runtime.VM, _ runtime.Value, args []runtime.Value, _ runti
 }
 
 func hasOwnKey(vm *runtime.VM, target runtime.Value, key string) bool {
+	// Expose length and indexed code units of strings as own keys.
 	if target.Kind == runtime.KindStr {
 		if key == "length" {
 			return true
@@ -574,6 +585,7 @@ func objectIsExtensible(vm *runtime.VM, _ runtime.Value, args []runtime.Value, _
 }
 
 func objectGetPrototypeOf(vm *runtime.VM, _ runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Reject null and undefined before reading the prototype.
 	v := runtime.Arg(args, 0)
 	if v.IsNullish() {
 		return runtime.UndefValue(), vm.TypeError("Cannot convert undefined or null to object")
@@ -607,6 +619,7 @@ func objectCreate(vm *runtime.VM, _ runtime.Value, args []runtime.Value, _ runti
 }
 
 func definePropertyOn(vm *runtime.VM, id runtime.Id, key string, descVal runtime.Value) error {
+	// Require a descriptor object and derive its enumerable and configurable flags.
 	if !descVal.IsObj() {
 		return vm.TypeError("Property description must be an object")
 	}
@@ -621,6 +634,8 @@ func definePropertyOn(vm *runtime.VM, id runtime.Id, key string, descVal runtime
 	if p, ok := d.GetOwn("configurable"); ok && p.Value.Truthy() {
 		flags |= runtime.PropConfigurable
 	}
+
+	// Define an accessor when a getter or setter is present, otherwise a data property.
 	if hasGet || hasSet {
 		getV, _ := vm.GetProp(descVal.Obj, "get")
 		setV, _ := vm.GetProp(descVal.Obj, "set")
@@ -692,6 +707,7 @@ func descriptorObject(vm *runtime.VM, p runtime.Property) runtime.Value {
 }
 
 func objectGetOwnPropertyDescriptor(vm *runtime.VM, _ runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Reject null and undefined and convert the property key.
 	target := runtime.Arg(args, 0)
 	if target.IsNullish() {
 		return runtime.UndefValue(), vm.TypeError("Cannot convert undefined or null to object")
@@ -778,6 +794,7 @@ func protoIsPrototypeOf(vm *runtime.VM, this runtime.Value, args []runtime.Value
 }
 
 func protoPropertyIsEnumerable(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Reject a null receiver and convert the property key.
 	if this.IsNullish() {
 		return runtime.UndefValue(), vm.TypeError("Cannot convert undefined or null to object")
 	}
@@ -838,6 +855,7 @@ func functionCall(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ ru
 }
 
 func functionApply(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Read thisArg and argArray where a nullish array means no arguments.
 	thisArg := runtime.Arg(args, 0)
 	argArray := runtime.Arg(args, 1)
 	if argArray.IsNullish() {
@@ -859,17 +877,23 @@ func functionBind(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ ru
 	if target.Kind != runtime.ObjFunction && target.Kind != runtime.ObjBound {
 		return runtime.UndefValue(), vm.TypeError("Function.prototype.bind requires a Function")
 	}
+
+	// Capture the bound this value and arguments.
 	thisArg := runtime.Arg(args, 0)
 	var rest []runtime.Value
 	if len(args) > 1 {
 		rest = append([]runtime.Value(nil), args[1:]...)
 	}
+
+	// Allocate the bound function and copy its target, this value and arguments.
 	id := vm.Alloc(vm.Realm.FunctionProto, runtime.ObjBound)
 	b := vm.Obj(id)
 	b.BoundFn = this.Obj
 	b.BoundThis = thisArg
 	b.BoundArgs = rest
 	b.FnName = "bound " + target.FnName
+
+	// Derive the bound length and publish the name and length properties.
 	rem := target.FnLen - len(rest)
 	if rem < 0 {
 		rem = 0
@@ -962,6 +986,7 @@ func errorIsError(vm *runtime.VM, _ runtime.Value, args []runtime.Value, _ runti
 }
 
 func errorToString(vm *runtime.VM, this runtime.Value, _ []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Require an object receiver and read its name, defaulting to Error.
 	if !this.IsObj() {
 		return runtime.UndefValue(), vm.TypeError("Error.prototype.toString requires an object")
 	}
@@ -976,6 +1001,8 @@ func errorToString(vm *runtime.VM, this runtime.Value, _ []runtime.Value, _ runt
 			return runtime.UndefValue(), err
 		}
 	}
+
+	// Read the message, defaulting to the empty string.
 	msgV, err := vm.GetProp(this.Obj, "message")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -987,6 +1014,8 @@ func errorToString(vm *runtime.VM, this runtime.Value, _ []runtime.Value, _ runt
 			return runtime.UndefValue(), err
 		}
 	}
+
+	// Join the name and message, omitting an empty part.
 	if name == "" {
 		return runtime.StrValue(msg), nil
 	}

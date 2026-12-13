@@ -2,30 +2,52 @@ package snapshot
 
 // Obj represents a heap-allocated JS object.
 type Obj struct {
-	Proto     *ID
-	Kind      ObjKind
-	Props     map[Atom]PropSlot
+	// Proto is the prototype object, or nil for none.
+	Proto *ID
+	// Kind selects the kind-specific payload.
+	Kind ObjKind
+	// Props holds the own properties by key atom.
+	Props map[Atom]PropSlot
+	// PropOrder is the own property keys in insertion order.
 	PropOrder []Atom
 
-	// Kind-specific payloads (only the field matching Kind is populated).
-	Array       []Value
-	Closure     *Closure
-	NativeName  string
-	Map         *OrderedMap
-	RegExp      *RegExpData
-	DateMS      float64
-	URLHref     string
-	Headers     [][2]string
-	TypedArr    *TypedArray
-	ArrayBuf    []byte
-	ErrorName   string
-	ErrorMsg    string
-	Bound       *BoundFunc
-	Promise     *PromiseData
-	Generator   *GenState
+	// Array holds the elements when Kind is KindArray. This and the fields below are
+	// the kind-specific payloads; only the field matching Kind is populated.
+	Array []Value
+	// Closure is the closure payload when Kind is KindClosure.
+	Closure *Closure
+	// NativeName is the registered name when Kind is KindNative.
+	NativeName string
+	// Map is the entries when Kind is KindMap, KindSet, KindWeakMap or KindWeakSet.
+	Map *OrderedMap
+	// RegExp is the pattern payload when Kind is KindRegExp.
+	RegExp *RegExpData
+	// DateMS is the time value in milliseconds when Kind is KindDate.
+	DateMS float64
+	// URLHref is the serialized URL when Kind is KindURL.
+	URLHref string
+	// Headers are the name and value pairs when Kind is KindHeaders.
+	Headers [][2]string
+	// TypedArr is the view payload when Kind is KindTypedArray.
+	TypedArr *TypedArray
+	// ArrayBuf is the backing bytes when Kind is KindArrayBuffer.
+	ArrayBuf []byte
+	// ErrorName is the error class name when Kind is KindError.
+	ErrorName string
+	// ErrorMsg is the error message when Kind is KindError.
+	ErrorMsg string
+	// Bound is the bound function payload when Kind is KindBound.
+	Bound *BoundFunc
+	// Promise is the promise payload when Kind is KindPromise.
+	Promise *PromiseData
+	// Generator is the generator payload when Kind is KindGenerator.
+	Generator *GenState
+	// NamespaceID is the module specifier when Kind is KindNamespace.
 	NamespaceID string
-	HostFnIdx   uint32
-	BigIntHex   string
+	// HostFnIdx is the index into the host function table when Kind is KindHostFn.
+	HostFnIdx uint32
+	// BigIntHex is the hexadecimal digits when Kind is KindBigIntObj.
+	BigIntHex string
 }
 
 // NewObj constructs an Obj with an optional prototype and kind.

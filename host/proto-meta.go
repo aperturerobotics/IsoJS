@@ -4,7 +4,8 @@ package host
 // VM that loads it.
 type ProtoMeta struct {
 	// Pos holds the source offset of each instruction.
-	Pos      []uint32
+	Pos []uint32
+	// Captures describes where each upvalue of a closure comes from.
 	Captures []Capture
 	// Callees names the callee of each nameable call or new instruction, by
 	// ascending instruction index.

@@ -14,6 +14,7 @@ type Strings struct {
 
 // Intern returns the atom for s, interning it on first use.
 func (s *Strings) Intern(text string) Atom {
+	// Return the existing atom for the text, otherwise assign the next one.
 	if a, ok := s.atomIdx[text]; ok {
 		return a
 	}

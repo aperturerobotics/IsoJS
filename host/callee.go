@@ -2,12 +2,17 @@ package host
 
 // Callee is what a program function made from the host calls.
 type Callee struct {
-	Kind    CalleeKind
-	Fn      *HostFunction
+	// Kind selects which of the remaining fields names the callee.
+	Kind CalleeKind
+	// Fn is the host function when Kind is CalleeFn.
+	Fn *HostFunction
+	// Durable is the durable function when Kind is CalleeDurable.
 	Durable *DurableFunction
-	// LiveID, Slot and Generation name a CalleeLocal closure.
-	LiveID     uint64
-	Slot       uint32
+	// LiveID names the live session of a CalleeLocal closure.
+	LiveID uint64
+	// Slot is the closure slot of a CalleeLocal closure.
+	Slot uint32
+	// Generation is the slot generation of a CalleeLocal closure; it detects reuse.
 	Generation uint32
 }
 

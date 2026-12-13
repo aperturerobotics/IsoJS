@@ -2,6 +2,7 @@ package host
 
 // Settled is a host call's outcome, with what converting it needs.
 type Settled struct {
+	// Result is the outcome the host call produced.
 	Result Held
 	// Label names the call in conversion errors.
 	Label string

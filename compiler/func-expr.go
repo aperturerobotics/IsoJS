@@ -1,14 +1,22 @@
 package compiler
 
+// FuncExpr is the AST node for a func expression.
 type FuncExpr struct {
-	Sp        Span
-	Name      string
-	Params    []FuncParam
-	Body      *BlockStmt
-	Async     bool
+	// Sp is the source span of the node.
+	Sp Span
+	// Name is the identifier name.
+	Name string
+	// Params lists the formal parameters in order.
+	Params []FuncParam
+	// Body is the code executed.
+	Body *BlockStmt
+	// Async reports whether the function is async.
+	Async bool
+	// Generator reports whether the function is a generator.
 	Generator bool
 }
 
+// Span returns the source span of the node.
 func (e *FuncExpr) Span() Span { return e.Sp }
 
 func (e *FuncExpr) exprNode() {}

@@ -6,6 +6,7 @@ import (
 
 // BigNum is one entry of the VM's BigInt table.
 type BigNum struct {
+	// Int is the BigInt magnitude and sign.
 	Int *big.Int
 }
 

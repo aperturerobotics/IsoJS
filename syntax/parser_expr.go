@@ -27,6 +27,7 @@ func (p *Parser) parseAssignExpr() Expr {
 	}
 	defer p.leaveDepth()
 
+	// Parse a yield expression when inside a generator.
 	if p.cur.Kind == TokYield && p.inGen > 0 {
 		return p.parseYieldExpr()
 	}
@@ -36,11 +37,13 @@ func (p *Parser) parseAssignExpr() Expr {
 		return arrow
 	}
 
+	// Parse the conditional expression and return it unless an assignment operator follows.
 	left := p.parseCondExpr()
 	if left == nil || !p.cur.Kind.IsAssignOp() {
 		return left
 	}
 
+	// Parse the right operand and compute the end of the assignment span.
 	op := p.next().Kind
 	right := p.parseAssignExpr()
 	end := left.GetSpan().End
@@ -60,7 +63,8 @@ func (p *Parser) parseAssignExpr() Expr {
 func (p *Parser) parseYieldExpr() Expr {
 	// Parse "yield [expr]" or "yield* expr".
 	start := p.expect(TokYield).Span.Start
-	if p.cur.LineBreak || p.cur.Kind == TokSemi || p.cur.Kind == TokRBrace || p.cur.Kind == TokRParen || p.cur.Kind == TokRBracket || p.cur.Kind == TokComma || p.cur.Kind == TokColon || p.cur.Kind == TokEOF {
+	if p.cur.LineBreak || p.cur.Kind == TokSemi || p.cur.Kind == TokRBrace || p.cur.Kind == TokRParen || p.cur.Kind == TokRBracket || p.cur.Kind == TokComma ||
+		p.cur.Kind == TokColon || p.cur.Kind == TokEOF {
 		return &YieldExpr{Span: Span{Start: start, End: p.cur.Span.Start}}
 	}
 	delegate := false
@@ -85,7 +89,9 @@ func (p *Parser) tryParseArrow() (*ArrowFuncExpr, bool) {
 	savedHasPeek := p.hasPeek
 	savedErr := p.err
 
+	// Build a closure that rewinds the lexer and parser to the saved state.
 	restore := func() {
+		// Reinstate each saved parser field.
 		p.lex.SetPos(savedPos)
 		p.cur = savedCur
 		p.peek = savedPeek
@@ -93,6 +99,7 @@ func (p *Parser) tryParseArrow() (*ArrowFuncExpr, bool) {
 		p.err = savedErr
 	}
 
+	// Detect an async prefix before the parameters.
 	start := p.cur.Span.Start
 	if p.isIdentWord("async") && !p.peekTok().LineBreak {
 		pk := p.peekTok().Kind
@@ -142,6 +149,7 @@ func (p *Parser) tryParseArrow() (*ArrowFuncExpr, bool) {
 		return p.parseArrowBody(start, isAsync, params), true
 	}
 
+	// No arrow function matched, so rewind and report failure.
 	restore()
 	return nil, false
 }
@@ -159,6 +167,7 @@ func (p *Parser) looksLikeArrowParams() bool {
 		p.hasPeek = savedHasPeek
 	}()
 
+	// Skip the parenthesized parameters and an optional TypeScript return type annotation.
 	p.skipBalanced(TokLParen, TokRParen)
 	if p.opts.TypeScript && p.cur.Kind == TokColon {
 		p.next()
@@ -173,6 +182,8 @@ func (p *Parser) parseArrowBody(start uint32, isAsync bool, params []Param) *Arr
 	if isAsync {
 		p.inAsync++
 	}
+
+	// Parse either a block body or a concise expression body.
 	var block *BlockStmt
 	var bodyExpr Expr
 	var end uint32
@@ -187,6 +198,8 @@ func (p *Parser) parseArrowBody(start uint32, isAsync bool, params []Param) *Arr
 			end = bodyExpr.GetSpan().End
 		}
 	}
+
+	// Close the function context and build the arrow node.
 	if isAsync {
 		p.inAsync--
 	}
@@ -207,12 +220,16 @@ func (p *Parser) parseCondExpr() Expr {
 	if p.cur.Kind != TokQuestion {
 		return test
 	}
+
+	// Parse the consequent with the in operator allowed.
 	p.next()
 	savedNoIn := p.noIn
 	p.noIn = false
 	cons := p.parseAssignExpr()
 	p.noIn = savedNoIn
 	p.expect(TokColon)
+
+	// Parse the alternate and compute the end of the span.
 	alt := p.parseAssignExpr()
 	end := test.GetSpan().End
 	if alt != nil {
@@ -365,6 +382,8 @@ func (p *Parser) parseNewExpr() Expr {
 		prop := p.next()
 		return &MetaPropExpr{Meta: "new", Prop: prop.Value, Span: Span{Start: start, End: prop.Span.End}}
 	}
+
+	// Parse the callee and its member chain.
 	var callee Expr
 	if p.cur.Kind == TokNew {
 		callee = p.parseNewExpr()
@@ -372,6 +391,8 @@ func (p *Parser) parseNewExpr() Expr {
 		callee = p.parsePrimaryExpr()
 	}
 	callee = p.parsePostfixChain(callee, false)
+
+	// Parse the optional argument list.
 	var args []Expr
 	end := start
 	if callee != nil {
@@ -617,6 +638,7 @@ func (p *Parser) parseTemplateLit() *TemplateLit {
 	var quasis []TemplateElem
 	var exprs []Expr
 
+	// Record the head element of the template.
 	quasis = append(quasis, TemplateElem{
 		Cooked:    tok.Value,
 		HasCooked: !tok.HasOctal,
@@ -626,6 +648,7 @@ func (p *Parser) parseTemplateLit() *TemplateLit {
 	})
 	end := tok.Span.End
 
+	// Parse each substitution and the template element that follows it.
 	for tok.Kind == TokTemplateHead || tok.Kind == TokTemplateMid {
 		exprs = append(exprs, p.parseExpr())
 		if p.cur.Kind != TokRBrace {
@@ -713,7 +736,8 @@ func (p *Parser) parseObjectProp(start uint32) ObjectProp {
 	isAsync := false
 	isGen := false
 	kind := PropInit
-	if p.isIdentWord("async") && !p.peekTok().LineBreak && p.peekTok().Kind != TokColon && p.peekTok().Kind != TokComma && p.peekTok().Kind != TokRBrace && p.peekTok().Kind != TokLParen && p.peekTok().Kind != TokAssign {
+	if p.isIdentWord("async") && !p.peekTok().LineBreak && p.peekTok().Kind != TokColon && p.peekTok().Kind != TokComma && p.peekTok().Kind != TokRBrace &&
+		p.peekTok().Kind != TokLParen && p.peekTok().Kind != TokAssign {
 		isAsync = true
 		p.next()
 	}
@@ -733,6 +757,7 @@ func (p *Parser) parseObjectProp(start uint32) ObjectProp {
 		}
 	}
 
+	// Parse the key and build a method or key-value property.
 	key, computed, _ := p.parsePropKey()
 	if p.cur.Kind == TokLParen || isAsync || isGen || kind == PropGet || kind == PropSet {
 		if kind == PropInit {

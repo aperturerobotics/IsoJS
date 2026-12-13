@@ -2,6 +2,7 @@ package snapshot
 
 // Slot holds a mutable VM value cell (e.g. upvalue cell or stack entry).
 type Slot struct {
+	// Val is the cell value.
 	Val Value
 }
 

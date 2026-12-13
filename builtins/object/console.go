@@ -9,8 +9,11 @@ import (
 
 // ConsoleState holds per-VM console counters, timers, and group indentation.
 type ConsoleState struct {
+	// Counts maps console.count labels to their current counts.
 	Counts map[string]float64
+	// Timers maps console.time labels to their start times in milliseconds.
 	Timers map[string]float64
+	// Indent is the prefix added by console.group nesting.
 	Indent string
 }
 
@@ -47,6 +50,8 @@ func registerConsole(vm *runtime.VM) {
 	vm.DefineMethod(c, "group", 0, consoleGroup)
 	vm.DefineMethod(c, "groupEnd", 0, consoleGroupEnd)
 	vm.DefineMethod(c, "assert", 0, consoleAssert)
+
+	// Install the assertion, tracing and timing methods.
 	vm.DefineMethod(c, "trace", 0, consoleTrace)
 	vm.DefineMethod(c, "table", 0, consoleTable)
 	vm.DefineMethod(c, "time", 0, consoleTime)
@@ -65,6 +70,8 @@ func pushLog(vm *runtime.VM, prefix, message string) runtime.Value {
 		vm.PushLogLine(prefix + message)
 		return runtime.UndefValue()
 	}
+
+	// Re-apply the group indent after each line break in the message.
 	var b strings.Builder
 	b.WriteString(prefix)
 	b.WriteString(indent)
@@ -115,6 +122,7 @@ func labelArg(args []runtime.Value) (string, error) {
 }
 
 func consoleCount(vm *runtime.VM, _ runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Resolve the label and fetch the console state.
 	label, err := labelArg(args)
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -151,6 +159,7 @@ func consoleGroupEnd(vm *runtime.VM, _ runtime.Value, _ []runtime.Value, _ runti
 }
 
 func consoleTime(vm *runtime.VM, _ runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Resolve the label and read the start time from the host clock.
 	label, err := labelArg(args)
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -174,6 +183,8 @@ func consoleTimeEnd(vm *runtime.VM, _ runtime.Value, args []runtime.Value, _ run
 	if !ok {
 		return runtime.UndefValue(), nil
 	}
+
+	// Drop the timer and report the elapsed milliseconds.
 	delete(cs.Timers, label)
 	now := 0.0
 	if vm.NowMS != nil {

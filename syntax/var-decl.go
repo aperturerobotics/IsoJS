@@ -2,12 +2,17 @@ package syntax
 
 // VarDecl represents a var, let, or const declaration.
 type VarDecl struct {
-	Kind    VarKind
-	Decls   []VarDeclarator
-	Declare bool // TypeScript ambient declare
-	Span    Span
+	// Kind is var, let or const.
+	Kind VarKind
+	// Decls lists the declarators in source order.
+	Decls []VarDeclarator
+	// Declare reports whether this is a TypeScript ambient declaration.
+	Declare bool
+	// Span is the source range covered by the node.
+	Span Span
 }
 
+// GetSpan returns the source range covered by the node.
 func (n *VarDecl) GetSpan() Span { return n.Span }
 
 func (n *VarDecl) stmtNode() {}

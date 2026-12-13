@@ -15,32 +15,50 @@ import (
 //   - LocalOpAddI/SubI/SubImm/MulI/DivI: local[dst] = local[src] op k (SubImm: k - local[src]),
 //     with A = dst | src<<16 and B = uint32(k).
 const (
-	LocalOpAdd     uint8 = 0
-	LocalOpSub     uint8 = 1
-	LocalOpMul     uint8 = 2
-	LocalOpDiv     uint8 = 3
+	// LocalOpAdd stores local[a] + local[b].
+	LocalOpAdd uint8 = 0
+	// LocalOpSub stores local[a] - local[b].
+	LocalOpSub uint8 = 1
+	// LocalOpMul stores local[a] * local[b].
+	LocalOpMul uint8 = 2
+	// LocalOpDiv stores local[a] / local[b].
+	LocalOpDiv uint8 = 3
+	// LocalOpGetElem stores an array element read with a local index and offset.
 	LocalOpGetElem uint8 = 4
-	LocalOpAddI    uint8 = 5
-	LocalOpSubI    uint8 = 6
-	LocalOpSubImm  uint8 = 7
-	LocalOpMulI    uint8 = 8
-	LocalOpDivI    uint8 = 9
+	// LocalOpAddI stores local[src] + k.
+	LocalOpAddI uint8 = 5
+	// LocalOpSubI stores local[src] - k.
+	LocalOpSubI uint8 = 6
+	// LocalOpSubImm stores k - local[src].
+	LocalOpSubImm uint8 = 7
+	// LocalOpMulI stores local[src] * k.
+	LocalOpMulI uint8 = 8
+	// LocalOpDivI stores local[src] / k.
+	LocalOpDivI uint8 = 9
 )
 
 // Iteration contexts of GetIter and GetAsyncIter, which word the error for a
 // value that is not iterable.
 const (
-	IterForOf       uint8 = 0
+	// IterForOf is a for-of loop.
+	IterForOf uint8 = 0
+	// IterDestructure is an array destructuring pattern.
 	IterDestructure uint8 = 1
-	IterDelegate    uint8 = 2
-	IterSpread      uint8 = 3
-	IterForAwait    uint8 = 4
+	// IterDelegate is a yield* delegation.
+	IterDelegate uint8 = 2
+	// IterSpread is a spread element or argument.
+	IterSpread uint8 = 3
+	// IterForAwait is a for-await-of loop.
+	IterForAwait uint8 = 4
 )
 
 // Class constructor kinds of FuncProto.Class. Only new may call a class constructor.
 const (
-	ClassNone    uint8 = 0
-	ClassBase    uint8 = 1
+	// ClassNone is a function that is not a class constructor.
+	ClassNone uint8 = 0
+	// ClassBase is a base class constructor.
+	ClassBase uint8 = 1
+	// ClassDerived is a derived class constructor.
 	ClassDerived uint8 = 2
 )
 
@@ -823,6 +841,7 @@ func (c OpCode) Operands() string {
 // operands fill A, B and C in the order the instruction lists them; the other
 // operand kinds have a field each. Unused fields are zero.
 type Op struct {
+	// Code is the opcode.
 	Code OpCode
 	// Byte is a small flag set, offset or sub-operation.
 	Byte uint8
@@ -832,13 +851,17 @@ type Op struct {
 	Arith Arith
 	// Imm is a signed integer immediate.
 	Imm int32
-	A   uint32
-	B   uint32
-	C   uint32
+	// A is the first index, atom or jump target operand.
+	A uint32
+	// B is the second index, atom or jump target operand.
+	B uint32
+	// C is the third index, atom or jump target operand.
+	C uint32
 }
 
 // String renders the instruction as Name(operands...).
 func (op Op) String() string {
+	// Render an instruction without operands as its bare name.
 	shape := op.Code.Operands()
 	if shape == "" {
 		return op.Code.String()
@@ -871,16 +894,27 @@ type Arith uint8
 
 // Arith operators.
 const (
+	// ArithAdd is +.
 	ArithAdd Arith = iota
+	// ArithSub is -.
 	ArithSub
+	// ArithMul is *.
 	ArithMul
+	// ArithDiv is /.
 	ArithDiv
+	// ArithMod is %.
 	ArithMod
+	// ArithLt is <.
 	ArithLt
+	// ArithLe is <=.
 	ArithLe
+	// ArithGt is >.
 	ArithGt
+	// ArithGe is >=.
 	ArithGe
+	// ArithStrictEq is ===.
 	ArithStrictEq
+	// ArithStrictNe is !==.
 	ArithStrictNe
 )
 
@@ -957,8 +991,11 @@ type Site uint8
 
 // Sites.
 const (
+	// SiteInstruction points the error at the instruction.
 	SiteInstruction Site = iota
+	// SiteObject points the error at the base object.
 	SiteObject
+	// SiteKey points the error at the key.
 	SiteKey
 )
 

@@ -4,16 +4,21 @@ package host
 // of Sync, Async or Native is its body; a function with none (or with Lost
 // set) throws when called.
 type HostFunction struct {
-	Name   string
+	// Name is the function name.
+	Name string
+	// Length is the declared parameter count.
 	Length uint32
 	// OwnName keeps an empty Name as the function's name instead of naming it
 	// by where it is.
 	OwnName bool
 
-	Sync   SyncBody
-	Async  AsyncBody
+	// Sync is the body of a synchronous function.
+	Sync SyncBody
+	// Async is the body of an asynchronous function.
+	Async AsyncBody
+	// Native is the body of a function that works on VM values directly.
 	Native NativeBody
-	// Lost, when set, is the message a call of a function lost on resume throws.
+	// Lost is the message a call of a function lost on resume throws; when set the function has no body.
 	Lost string
 
 	// Idempotent marks an async function whose calls start again on resume.

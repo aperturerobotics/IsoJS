@@ -2,8 +2,12 @@ package snapshot
 
 // FuncProto holds bytecode and metadata for a compiled function.
 type FuncProto struct {
-	Code    []Op
-	IC      []uint64
+	// Code is the instruction sequence.
+	Code []Op
+	// IC holds the inline cache slots; they are not part of the logical hash.
+	IC []uint64
+	// NLocals is the number of local slots the frame needs.
 	NLocals uint32
-	Meta    *ProtoMeta
+	// Meta holds debug information.
+	Meta *ProtoMeta
 }

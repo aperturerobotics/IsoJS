@@ -226,7 +226,8 @@ func isIdentStart(r rune) bool {
 }
 
 func isIdentPart(r rune) bool {
-	return isIdentStart(r) || (r >= '0' && r <= '9') || r == '\u200C' || r == '\u200D' || (r >= 0x80 && (unicode.IsDigit(r) || unicode.IsMark(r) || unicode.Is(unicode.Pc, r)))
+	return isIdentStart(r) || (r >= '0' && r <= '9') || r == '\u200C' || r == '\u200D' ||
+		(r >= 0x80 && (unicode.IsDigit(r) || unicode.IsMark(r) || unicode.Is(unicode.Pc, r)))
 }
 
 func isHexDigit(b byte) bool {
@@ -364,6 +365,7 @@ func (l *lexer) scanPrivateIdent(start int, lineBefore bool) token {
 }
 
 func (l *lexer) scanUnicodeEscape(at int) (rune, bool) {
+	// Require the \u prefix of the escape.
 	if l.pos+1 >= len(l.src) || l.src[l.pos] != '\\' || l.src[l.pos+1] != 'u' {
 		l.fail("Invalid Unicode escape sequence", at)
 		return 0, false
@@ -416,6 +418,7 @@ func (l *lexer) scanUnicodeEscape(at int) (rune, bool) {
 }
 
 func (l *lexer) scanIdent(start int, lineBefore bool) token {
+	// Start an empty identifier with no escapes seen.
 	var b strings.Builder
 	escaped := false
 	first := true
@@ -466,6 +469,7 @@ func (l *lexer) scanIdent(start int, lineBefore bool) token {
 }
 
 func (l *lexer) scanNumber(start int, lineBefore bool) token {
+	// Start as an integer in base 10 at the current position.
 	isFloat := false
 	radix := 10
 	digitStart := l.pos
@@ -491,6 +495,7 @@ func (l *lexer) scanNumber(start int, lineBefore bool) token {
 
 	// Scan integer part digits with optional numeric separators.
 	scanDigits := func(base int) int {
+		// Count the digits of one run, tracking the previous numeric separator.
 		count := 0
 		prevSep := false
 		for l.pos < len(l.src) {
@@ -528,6 +533,7 @@ func (l *lexer) scanNumber(start int, lineBefore bool) token {
 		return count
 	}
 
+	// Scan the integer digits of the literal and reject radix prefixes with none.
 	intDigits := scanDigits(radix)
 	if l.err != nil {
 		return token{kind: tokEOF, start: uint32(start), end: uint32(l.pos)}
@@ -590,6 +596,7 @@ func (l *lexer) scanNumber(start int, lineBefore bool) token {
 		}
 	}
 
+	// Convert the literal text to a number, parsing prefixed radixes as integers.
 	raw := l.src[start:l.pos]
 	clean := strings.ReplaceAll(raw, "_", "")
 	var val float64
@@ -615,6 +622,7 @@ func (l *lexer) scanNumber(start int, lineBefore bool) token {
 }
 
 func (l *lexer) scanString(start int, lineBefore bool) token {
+	// Remember the opening quote and start an empty string.
 	quote := l.src[l.pos]
 	l.pos++
 	var b strings.Builder
@@ -649,6 +657,7 @@ func (l *lexer) scanString(start int, lineBefore bool) token {
 }
 
 func (l *lexer) scanEscape(b *strings.Builder, inTemplate bool) bool {
+	// Remember where the escape began and skip the backslash.
 	escAt := l.pos
 	l.pos++ // skip backslash
 	if l.pos >= len(l.src) {
@@ -724,6 +733,7 @@ func (l *lexer) scanEscape(b *strings.Builder, inTemplate bool) bool {
 
 // scanTemplate scans a template literal starting at backtick (isHead=true) or continuing after '}' (isHead=false).
 func (l *lexer) scanTemplate(start int, lineBefore bool, isHead bool) token {
+	// Skip the opening delimiter and start the cooked text, which stays valid until an escape fails.
 	l.pos++ // skip backtick or '}'
 	rawStart := l.pos
 	var cooked strings.Builder
@@ -796,6 +806,7 @@ func normalizeTemplateRaw(s string) string {
 
 // scanRegExp scans a regex literal starting at the opening '/' at startPos.
 func (l *lexer) scanRegExp(startPos int) (pattern, flags string, end uint32, ok bool) {
+	// Skip the opening slash, outside any character class.
 	l.pos = startPos + 1 // skip '/'
 	inClass := false
 	patStart := l.pos
@@ -884,6 +895,7 @@ func validRegExpFlags(flags string) bool {
 }
 
 func (l *lexer) scanPunct(start int, lineBefore bool) token {
+	// Read the punctuation character and peek at the next one.
 	ch := l.src[l.pos]
 	l.pos++
 	next := byte(0)

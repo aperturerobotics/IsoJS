@@ -2,13 +2,20 @@ package host
 
 // Limits bounds a VM run. A zero field means no limit.
 type Limits struct {
-	TimeoutMS      uint64
+	// TimeoutMS bounds the execution time in milliseconds.
+	TimeoutMS uint64
+	// MaxOutputBytes bounds the console output.
 	MaxOutputBytes uint64
-	MaxHeapBytes   uint64
+	// MaxHeapBytes bounds the memory of the VM.
+	MaxHeapBytes uint64
 	// SliceMS bounds one uninterrupted stretch of execution.
-	SliceMS        uint64
-	Clock          Clock
-	MaxValueDepth  uint64
+	SliceMS uint64
+	// Clock selects the time source used by the limits.
+	Clock Clock
+	// MaxValueDepth bounds the nesting depth of values crossing the host boundary.
+	MaxValueDepth uint64
+	// MaxSourceBytes bounds the size of the program source.
 	MaxSourceBytes uint64
-	MaxSteps       uint64
+	// MaxSteps bounds the number of executed instructions.
+	MaxSteps uint64
 }

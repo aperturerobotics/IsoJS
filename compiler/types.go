@@ -37,9 +37,12 @@ func (k DiagnosticKind) String() string {
 
 // CompileError describes a failure during parsing, validation, or bytecode emission.
 type CompileError struct {
-	Kind    DiagnosticKind
+	// Kind classifies the failure.
+	Kind DiagnosticKind
+	// Message is the human-readable description.
 	Message string
-	Offset  *uint32
+	// Offset is the source byte offset of the failure, or nil when unknown.
+	Offset *uint32
 }
 
 // Error implements the error interface.
@@ -58,7 +61,10 @@ const (
 	MaxNesting = 2000
 
 	// SupportedSyntax summarizes the supported language subset for error diagnostics.
-	SupportedSyntax = "This is a restricted JavaScript-like language. Supported: plain and async functions, data literals, destructuring, standard control flow, await and Promise, and built-ins such as Array, Object, Math, JSON, Date, RegExp, Map, Set, and URL. Unsupported: private class members and custom Symbols."
+	SupportedSyntax = "This is a restricted JavaScript-like language. " +
+		"Supported: plain and async functions, data literals, destructuring, standard control flow, " +
+		"await and Promise, and built-ins such as Array, Object, Math, JSON, Date, RegExp, Map, Set, and URL. " +
+		"Unsupported: private class members and custom Symbols."
 
 	// DelegateAsync marks an async yield* delegation step.
 	DelegateAsync uint8 = 4
@@ -70,30 +76,44 @@ const (
 	// ClassDerived indicates a class with an extends clause.
 	ClassDerived uint8 = 2
 
-	// Iterator closing / iteration kind flags.
-	IterForOf       uint8 = 0
-	IterForAwait    uint8 = 1
+	// IterForOf marks the iterator of a for-of loop.
+	IterForOf uint8 = 0
+	// IterForAwait marks the iterator of a for-await-of loop.
+	IterForAwait uint8 = 1
+	// IterDestructure marks the iterator of an array destructuring pattern.
 	IterDestructure uint8 = 2
-	IterDelegate    uint8 = 3
+	// IterDelegate marks the iterator of a yield* delegation.
+	IterDelegate uint8 = 3
 
 	// ProgramSourceTag identifies top-level program prototypes.
 	ProgramSourceTag uint32 = 0
 
-	// Generator/iterator protocol request kinds.
-	ReqNext   uint8 = 0
+	// ReqNext resumes a generator with a value, as for next().
+	ReqNext uint8 = 0
+	// ReqReturn resumes a generator by forcing a return, as for return().
 	ReqReturn uint8 = 1
-	ReqThrow  uint8 = 2
+	// ReqThrow resumes a generator by throwing into it, as for throw().
+	ReqThrow uint8 = 2
 
-	// Register-destination OpLocalStore operation kinds.
-	LocalOpAdd     uint8 = 0
-	LocalOpSub     uint8 = 1
-	LocalOpMul     uint8 = 2
-	LocalOpDiv     uint8 = 3
-	LocalOpAddI    uint8 = 4
-	LocalOpSubI    uint8 = 5
-	LocalOpSubImm  uint8 = 6
-	LocalOpMulI    uint8 = 7
-	LocalOpDivI    uint8 = 8
+	// LocalOpAdd computes local a plus local B.
+	LocalOpAdd uint8 = 0
+	// LocalOpSub computes local a minus local B.
+	LocalOpSub uint8 = 1
+	// LocalOpMul computes local a times local B.
+	LocalOpMul uint8 = 2
+	// LocalOpDiv computes local a divided by local B.
+	LocalOpDiv uint8 = 3
+	// LocalOpAddI computes local a plus the signed immediate B.
+	LocalOpAddI uint8 = 4
+	// LocalOpSubI computes local a minus the signed immediate B.
+	LocalOpSubI uint8 = 5
+	// LocalOpSubImm computes the signed immediate B minus local a.
+	LocalOpSubImm uint8 = 6
+	// LocalOpMulI computes local a times the signed immediate B.
+	LocalOpMulI uint8 = 7
+	// LocalOpDivI computes local a divided by the signed immediate B.
+	LocalOpDivI uint8 = 8
+	// LocalOpGetElem reads element local a at the index in the local in the low half of B plus the offset in its high half.
 	LocalOpGetElem uint8 = 9
 
 	// maxBigIntBits caps BigInt literal magnitude during compilation, matching builtins/bigint.
@@ -163,19 +183,28 @@ func Atoms(s *Strings) []string {
 type ValueKind uint8
 
 const (
+	// ValueUndef is the undefined constant.
 	ValueUndef ValueKind = iota
+	// ValueNull is the null constant.
 	ValueNull
+	// ValueBool is a boolean constant held in Value.Bool.
 	ValueBool
+	// ValueNum is a numeric constant held in Value.Num.
 	ValueNum
+	// ValueStr is a string constant held in Value.Str.
 	ValueStr
 )
 
 // Value represents a compile-time constant stored in Program.Consts.
 type Value struct {
+	// Kind selects which of the other fields holds the value.
 	Kind ValueKind
+	// Bool holds the value when Kind is ValueBool.
 	Bool bool
-	Num  float64
-	Str  string
+	// Num holds the value when Kind is ValueNum.
+	Num float64
+	// Str holds the value when Kind is ValueStr.
+	Str string
 }
 
 // UndefValue returns an undefined constant Value.
@@ -220,8 +249,11 @@ func NumToString(n float64) string {
 type Hint uint8
 
 const (
+	// HintDefault lets the operand choose, as for the + operator.
 	HintDefault Hint = iota
+	// HintNumber prefers a numeric primitive.
 	HintNumber
+	// HintString prefers a string primitive.
 	HintString
 )
 
@@ -229,9 +261,13 @@ const (
 type Site uint8
 
 const (
+	// SiteObject is the object expression of a member access.
 	SiteObject Site = iota
+	// SiteKey is the computed key expression of a member access.
 	SiteKey
+	// SiteCallee is the callee expression of a call.
 	SiteCallee
+	// SiteTarget is the assignment or update target.
 	SiteTarget
 )
 
@@ -239,12 +275,19 @@ const (
 type Arith uint8
 
 const (
+	// ArithNone marks an instruction with no fused arithmetic.
 	ArithNone Arith = iota
+	// ArithAdd is addition.
 	ArithAdd
+	// ArithSub is subtraction.
 	ArithSub
+	// ArithMul is multiplication.
 	ArithMul
+	// ArithDiv is division.
 	ArithDiv
+	// ArithLt is the less-than comparison.
 	ArithLt
+	// ArithLe is the less-than-or-equal comparison.
 	ArithLe
 )
 
@@ -285,7 +328,9 @@ const (
 
 // Capture describes one captured upvalue slot in a function prototype.
 type Capture struct {
-	Kind  CaptureKind
+	// Kind says whether the source is a cell local or an upvalue of the enclosing function.
+	Kind CaptureKind
+	// Index is the local slot or upvalue index in the enclosing function.
 	Index uint32
 }
 
@@ -293,213 +338,404 @@ type Capture struct {
 type OpCode uint16
 
 const (
+	// OpNop does nothing.
 	OpNop OpCode = iota
+	// OpUndef pushes undefined.
 	OpUndef
+	// OpNull pushes null.
 	OpNull
+	// OpTrue pushes true.
 	OpTrue
+	// OpFalse pushes false.
 	OpFalse
+	// OpUninit pushes the uninitialized-binding sentinel.
 	OpUninit
+	// OpInt pushes the integer I.
 	OpInt
+	// OpConst pushes constant A.
 	OpConst
+	// OpRegExp pushes a new regular expression object built from constants A and B (pattern and flags).
 	OpRegExp
+	// OpTemplate pushes the template object for site A.
 	OpTemplate
 
 	// Stack manipulation
+
+	// OpPop discards the top of the stack.
 	OpPop
+	// OpDup duplicates the top of the stack.
 	OpDup
+	// OpDup2 duplicates the top two values: a b -> a b a b.
 	OpDup2
+	// OpSwap swaps the top two values: a b -> b a.
 	OpSwap
+	// OpRot3 rotates the top three values: a b c -> c a b.
 	OpRot3
+	// OpRot3Back rotates the top three values back: a b c -> b c a.
 	OpRot3Back
 
 	// Locals, cells, upvalues, globals
+
+	// OpGetLocal pushes local A.
 	OpGetLocal
+	// OpGetLocal2 pushes local A, then local B.
 	OpGetLocal2
+	// OpGetLocalChk pushes local A, throwing a ReferenceError naming atom B while it is uninitialized.
 	OpGetLocalChk
+	// OpSetLocal stores the top into local A, keeping it.
 	OpSetLocal
+	// OpLocalStore stores into the local in the low half of A the LocalOp result chosen by Flags, reading the local in the high half of A and operand B.
 	OpLocalStore
+	// OpNewCell allocates a fresh closure cell into local slot A; the cell instructions take that slot.
 	OpNewCell
+	// OpGetCell pushes the cell in local slot A.
 	OpGetCell
+	// OpGetCellChk pushes the cell in local slot A, checking initialization against atom B.
 	OpGetCellChk
+	// OpSetCell stores the top into the cell in local slot A.
 	OpSetCell
+	// OpGetUpval pushes upvalue A.
 	OpGetUpval
+	// OpGetUpvalChk pushes upvalue A, checking initialization against atom B.
 	OpGetUpvalChk
+	// OpSetUpval stores the top into upvalue A.
 	OpSetUpval
+	// OpGetGlobal pushes global slot A.
 	OpGetGlobal
+	// OpTypeofGlobal pushes the typeof of global slot A, without failing for an unbound name.
 	OpTypeofGlobal
 
 	// Properties and elements
+
+	// OpGetProp reads property atom A of the top, using inline-cache slot B.
 	OpGetProp
+	// OpGetPropLocal pushes property atom B of local A, using inline cache slot C.
 	OpGetPropLocal
+	// OpGetPropW pops a value and pushes its property named by atom A, without an inline cache slot.
 	OpGetPropW
+	// OpSetProp writes property atom A, using inline-cache slot B: obj v -> v.
 	OpSetProp
+	// OpDelProp deletes property atom A.
 	OpDelProp
+	// OpGetElem reads a computed member: obj key -> value.
 	OpGetElem
+	// OpGetElemLocalOff pushes local[A][local[B] + Byte] (Byte is 0 for no offset).
 	OpGetElemLocalOff
+	// OpPrepElemLocalOff pushes array local A and the index local B plus the immediate I, preparing an element store.
 	OpPrepElemLocalOff
+	// OpSetElem writes a computed member: obj key v -> v.
 	OpSetElem
+	// OpSetElemDrop is SetElem in statement position, discarding the assigned value.
 	OpSetElemDrop
+	// OpSetElemLocalOff stores the popped value into local[A][local[B] + Byte] when the right-hand side is pure.
 	OpSetElemLocalOff
+	// OpDelElem deletes a computed member.
 	OpDelElem
+	// OpGetMethod reads method atom A for a call, using inline-cache slot B: obj -> f obj.
 	OpGetMethod
+	// OpDefineField defines data property atom A on the object literal under the value.
 	OpDefineField
+	// OpDefineElem defines a computed-key data property on an object literal.
 	OpDefineElem
+	// OpDefineMethod pops a function and defines it as method atom A of the object below, on the prototype for a class constructor.
 	OpDefineMethod
+	// OpDefineAccessor pops a function and defines it as the getter (Flags 0) or setter of atom A on the object below.
 	OpDefineAccessor
+	// OpDefineAccessorElem is DefineAccessor with a computed key, which is under the function.
 	OpDefineAccessorElem
+	// OpDefineClassField pops a value and a key and defines the key as an own field of the object below.
 	OpDefineClassField
+	// OpInitFields runs the running constructor's instance-field initializer on this: [this] -> [result].
 	OpInitFields
+	// OpInitStatic runs a static field initializer with the constructor as this: [ctor, fn] -> [result].
 	OpInitStatic
+	// OpSetFields records fn as the class's instance-field initializer: [ctor, proto, fn] -> [ctor, proto].
 	OpSetFields
+	// OpDestructProp pushes property atom A of the top value, leaving the source on the stack.
 	OpDestructProp
+	// OpDestructElem is DestructProp with a computed key made by ToKey: obj key -> value.
 	OpDestructElem
+	// OpObjRest collects the rest properties of src not among the A keys above it: src k1..kn -> rest.
 	OpObjRest
+	// OpObjectSpread copies the top's own enumerable properties into the object under it.
 	OpObjectSpread
+	// OpToKey converts the top to a property key, so a key read and written converts once.
 	OpToKey
+	// OpWriteKey validates a computed member key as a write target: obj key -> obj key.
 	OpWriteKey
+	// OpNameByKey is a class metadata hook that names a function by its computed key; the VM treats it as advisory.
 	OpNameByKey
+	// OpCheckObject throws a TypeError unless the top is an object.
 	OpCheckObject
+	// OpRequireCoercible throws a TypeError when the top is null or undefined.
 	OpRequireCoercible
 
 	// Arrays and objects
+
+	// OpNewArray pushes a new array with room for A elements.
 	OpNewArray
+	// OpArrayPush appends the top to the array under it.
 	OpArrayPush
+	// OpArraySpread appends the iterated top to the array under it.
 	OpArraySpread
+	// OpNewObject pushes a new object with room for the A properties its literal names.
 	OpNewObject
 
 	// Arithmetic, bitwise, comparison, logical, unary
+
+	// OpAdd evaluates +.
 	OpAdd
+	// OpAddI adds the integer immediate I to the top.
 	OpAddI
+	// OpAddLocal adds local A to the top of the stack, replacing the top.
 	OpAddLocal
+	// OpAddLocalI adds the integer immediate I to plain local A in statement position.
 	OpAddLocalI
+	// OpAddMulLocals pushes local[Byte] + local[A] * local[B].
 	OpAddMulLocals
+	// OpSub evaluates -.
 	OpSub
+	// OpSubI subtracts the integer immediate I from the top.
 	OpSubI
+	// OpSubLocalI subtracts the integer immediate I from plain local A in statement position.
 	OpSubLocalI
+	// OpSubMulLocals pushes local[Byte] - local[A] * local[B].
 	OpSubMulLocals
+	// OpMul evaluates *.
 	OpMul
+	// OpMulI multiplies the top by the integer immediate I.
 	OpMulI
+	// OpMulAddLocals pushes local[Byte] * local[A] + local[B].
 	OpMulAddLocals
+	// OpMulSubLocals pushes local[Byte] * local[A] - local[B].
 	OpMulSubLocals
+	// OpDiv evaluates /.
 	OpDiv
+	// OpDivI divides the top by the integer immediate I.
 	OpDivI
+	// OpMod evaluates %.
 	OpMod
+	// OpPow evaluates **.
 	OpPow
+	// OpArithI applies Arith with the integer immediate I as the right operand.
 	OpArithI
+	// OpArithLocalL replaces the top with local[A] Arith top, when the right-hand side does not write local[A].
 	OpArithLocalL
+	// OpArithLocalR replaces the top with top Arith local[A].
 	OpArithLocalR
+	// OpArithLocals pushes local[A] Arith local[B].
 	OpArithLocals
+	// OpDot2Locals pushes local[a] * local[b] + local[c] * local[d], packed as A = a | b<<16 and B = c | d<<16.
 	OpDot2Locals
+	// OpBitAnd evaluates &.
 	OpBitAnd
+	// OpBitOr evaluates |.
 	OpBitOr
+	// OpBitXor evaluates ^.
 	OpBitXor
+	// OpBitNot evaluates ~.
 	OpBitNot
+	// OpShl evaluates <<.
 	OpShl
+	// OpShr evaluates >>.
 	OpShr
+	// OpUShr evaluates >>>.
 	OpUShr
+	// OpEq evaluates ==.
 	OpEq
+	// OpNe evaluates !=.
 	OpNe
+	// OpStrictEq evaluates ===.
 	OpStrictEq
+	// OpStrictNe evaluates !==.
 	OpStrictNe
+	// OpLt evaluates <.
 	OpLt
+	// OpLe evaluates <=.
 	OpLe
+	// OpGt evaluates >.
 	OpGt
+	// OpGe evaluates >=.
 	OpGe
+	// OpIn evaluates the in operator.
 	OpIn
+	// OpInstanceOf evaluates instanceof.
 	OpInstanceOf
+	// OpNeg evaluates unary -.
 	OpNeg
+	// OpNot evaluates !.
 	OpNot
+	// OpTypeof evaluates typeof.
 	OpTypeof
+	// OpToNumber evaluates unary +.
 	OpToNumber
+	// OpToNumeric converts the top to a number or BigInt.
 	OpToNumeric
+	// OpToStr converts the top to a string.
 	OpToStr
+	// OpConcat concatenates the top A values as strings.
 	OpConcat
+	// OpInc increments the top.
 	OpInc
+	// OpDec decrements the top.
 	OpDec
+	// OpIncLocal increments plain local A in statement position.
 	OpIncLocal
+	// OpDecLocal decrements plain local A in statement position.
 	OpDecLocal
 
 	// Control flow and loops
+
+	// OpJump jumps to A.
 	OpJump
+	// OpJumpIfFalse pops the top and jumps to A when it is falsy.
 	OpJumpIfFalse
+	// OpJumpIfFalseKeep jumps to A keeping the top when it is falsy, else pops it.
 	OpJumpIfFalseKeep
+	// OpJumpIfTrue pops the top and jumps to A when it is truthy.
 	OpJumpIfTrue
+	// OpJumpIfTrueKeep jumps to A keeping the top when it is truthy, else pops it.
 	OpJumpIfTrueKeep
+	// OpJumpIfNotNullishKeep jumps to A keeping the top when it is not nullish, else pops it.
 	OpJumpIfNotNullishKeep
+	// OpJumpIfNotUndef jumps to A when the top is not undefined.
 	OpJumpIfNotUndef
+	// OpJumpUnless pops a b and jumps to A when a Arith b is false.
 	OpJumpUnless
+	// OpJumpUnlessI pops a and jumps to A when a Arith I is false.
 	OpJumpUnlessI
+	// OpJumpIfFalseLtLocal jumps to B unless local[a] < local[b], with A = a | b<<16.
 	OpJumpIfFalseLtLocal
+	// OpJumpIfFalseLeLocal jumps to B unless local[a] <= local[b], with A = a | b<<16.
 	OpJumpIfFalseLeLocal
+	// OpForLoopLt increments counter local A and jumps to C while it stays below local B.
 	OpForLoopLt
+	// OpForLoopLe increments counter local A and jumps to C while it stays at most local B.
 	OpForLoopLe
 
 	// Calls, constructors, closures, classes, super
+
+	// OpCall calls with A arguments: f this args.. -> result.
 	OpCall
+	// OpCallSpread calls with an arguments array.
 	OpCallSpread
+	// OpOptCall replaces a nullish callee and its receiver with undefined and jumps to A.
 	OpOptCall
+	// OpOptChain replaces a nullish top with undefined and jumps to A.
 	OpOptChain
+	// OpCallee pushes the running function.
 	OpCallee
+	// OpNew constructs with A arguments.
 	OpNew
+	// OpNewSpread constructs with an arguments array.
 	OpNewSpread
+	// OpClosure pushes a new closure of function prototype A.
 	OpClosure
+	// OpClass pops a constructor and a super class and links the constructor's prototype chain to the super class.
 	OpClass
+	// OpThis pushes the this binding.
 	OpThis
+	// OpArguments pushes the arguments object.
 	OpArguments
+	// OpRest pushes an array of the arguments from index A on.
 	OpRest
+	// OpHome pushes the running method's home object.
 	OpHome
+	// OpSetHome gives the method on top the object A slots below it as its home: [o, .., fn].
 	OpSetHome
+	// OpSuperBind is a class metadata hook that binds super lookups; the VM treats it as advisory.
 	OpSuperBind
+	// OpSuperCall pops A arguments and the parent constructor, constructs it and stores the result as this.
 	OpSuperCall
+	// OpGetSuper pushes property atom A looked up on the prototype of this's prototype.
 	OpGetSuper
+	// OpPutSuper writes super member atom A: [home, this, (key), v] -> [v]. Byte flags: 2 computed key.
 	OpPutSuper
+	// OpReturn returns the top.
 	OpReturn
+	// OpCtorReturn returns the popped value from a constructor if it is an object, otherwise returns this.
 	OpCtorReturn
 
 	// Exceptions
+
+	// OpPushCatch installs a catch handler at A.
 	OpPushCatch
+	// OpPushFinally installs a finally handler at A.
 	OpPushFinally
+	// OpPopTry removes the innermost handler.
 	OpPopTry
+	// OpThrow throws the top.
 	OpThrow
+	// OpThrowConst throws a TypeError for assigning to the constant named by atom A.
 	OpThrowConst
+	// OpThrowRange throws a RangeError with constant message A: a BigInt literal past the size cap.
 	OpThrowRange
+	// OpThrowReference throws a ReferenceError with constant message A.
 	OpThrowReference
+	// OpThrowSyntax throws a SyntaxError with constant message A, for syntax only rejected when it runs.
 	OpThrowSyntax
+	// OpThrowType throws a TypeError with constant message A, for syntax only rejected when it runs.
 	OpThrowType
+	// OpThrowUnsupported throws a SyntaxError with message atom A for syntax that parses but is unsupported.
 	OpThrowUnsupported
 
 	// Iterators, generators, async
+
+	// OpForIn opens a for-in key iterator of the top into slot A.
 	OpForIn
+	// OpGetIter pops an iterable and pushes an iterator over its values.
 	OpGetIter
+	// OpGetAsyncIter pops an iterable and pushes an iterator for for-await-of.
 	OpGetAsyncIter
+	// OpIterNext steps the iterator in slot A, jumping to B when it is done.
 	OpIterNext
+	// OpIterStep pushes the next value of the iterator in slot A, or undefined once it is done.
 	OpIterStep
+	// OpIterRest pushes an array of the remaining values of the iterator in slot A.
 	OpIterRest
+	// OpIterClose closes the iterator in slot A.
 	OpIterClose
+	// OpIterCloseQuiet closes the iterator in slot A, ignoring errors.
 	OpIterCloseQuiet
+	// OpAsyncClose closes the async iterator in local A without touching the operand stack.
 	OpAsyncClose
+	// OpGeneratorStart suspends a new generator before its body runs.
 	OpGeneratorStart
+	// OpYield suspends the generator, yielding the popped value.
 	OpYield
+	// OpYieldDrop is a yield whose result is unused: next resumes it at A without pushing.
 	OpYieldDrop
+	// OpYieldStar suspends the generator like OpYield for a yield* expression, whose delegation OpDelegateCall and OpDelegateResult drive.
 	OpYieldStar
+	// OpDelegateCall forwards the resumption request, described by Flags, to the delegated iterator in local A.
 	OpDelegateCall
+	// OpDelegateResult pushes the final result of the delegated iterator in local A.
 	OpDelegateResult
+	// OpAwait awaits the top.
 	OpAwait
 )
 
 // Op is a single bytecode instruction with its operands.
 type Op struct {
-	Code  OpCode
-	A     uint32
-	B     uint32
-	C     uint32
-	I     int32
+	// Code selects the instruction.
+	Code OpCode
+	// A is the first operand; its meaning depends on Code.
+	A uint32
+	// B is the second operand; its meaning depends on Code.
+	B uint32
+	// C is the third operand; its meaning depends on Code.
+	C uint32
+	// I is the signed immediate operand.
+	I int32
+	// Arith selects the fused arithmetic or comparison for arithmetic-immediate instructions.
 	Arith Arith
+	// Flags holds small per-instruction options such as the LocalOp kind or the accessor kind.
 	Flags uint8
 }
 
 // Ic stores inline-cache slot indices allocated for a prototype.
 type Ic struct {
+	// Slots holds one cache entry per property-access instruction, indexed by the slot number assigned in the code.
 	Slots []uint32
 }
 
@@ -530,52 +766,84 @@ func AssignICSlots(code []Op) uint32 {
 
 // TemplateSite holds the cooked and raw strings for a tagged template literal.
 type TemplateSite struct {
-	Cooked      []string
+	// Cooked holds the cooked text of each string part.
+	Cooked []string
+	// CookedValid reports per part whether the cooked text is defined; a part with an invalid escape cooks to undefined.
 	CookedValid []bool
-	Raw         []string
+	// Raw holds the raw source text of each string part.
+	Raw []string
 }
 
 // ProtoMeta holds out-of-line metadata for a compiled function prototype.
 type ProtoMeta struct {
-	Pos      []uint32
+	// Pos holds the source offset of each instruction, parallel to the code.
+	Pos []uint32
+	// Captures lists how the closure captures bindings from the enclosing function.
 	Captures []Capture
-	Callees  [][2]uint32
-	Sites    [][3]uint32
-	Text     *[2]uint32
-	ICLen    uint32
+	// Callees pairs the code index of each call with the atom of its callee name, for error messages.
+	Callees [][2]uint32
+	// Sites records, for each member access, its code index and the source offsets of the object and key expressions.
+	Sites [][3]uint32
+	// Text is the start and end source offsets of the function text, or nil when it is not retained.
+	Text *[2]uint32
+	// ICLen is the number of inline-cache slots the code uses.
+	ICLen uint32
 }
 
 // FuncProto is a compiled function, method, arrow, or top-level program prototype.
 type FuncProto struct {
-	IC            Ic
-	Code          []Op
-	Meta          *ProtoMeta
-	Name          Atom
-	NParams       uint32
-	Length        uint32
-	NLocals       uint32
-	SourceTag     uint32
-	IsAsync       bool
-	IsGenerator   bool
-	IsArrow       bool
-	IsProgram     bool
+	// IC is the inline-cache table for the property accesses in Code.
+	IC Ic
+	// Code is the instruction sequence.
+	Code []Op
+	// Meta holds out-of-line metadata, or nil when none was recorded.
+	Meta *ProtoMeta
+	// Name is the atom of the function's name.
+	Name Atom
+	// NParams is the number of declared parameter slots.
+	NParams uint32
+	// Length is the value of the function's length property.
+	Length uint32
+	// NLocals is the number of local slots the frame needs.
+	NLocals uint32
+	// SourceTag identifies the source unit; it is ProgramSourceTag for top-level programs.
+	SourceTag uint32
+	// IsAsync reports an async function.
+	IsAsync bool
+	// IsGenerator reports a generator function.
+	IsGenerator bool
+	// IsArrow reports an arrow function, which has no own this or arguments.
+	IsArrow bool
+	// IsProgram reports a top-level program prototype.
+	IsProgram bool
+	// IsModuleEntry reports the entry prototype of a module.
 	IsModuleEntry bool
-	Class         uint8
-	Home          bool
-	NeedsExtra    bool
-	Implicit      bool
+	// Class is ClassBase or ClassDerived for a class constructor, otherwise zero.
+	Class uint8
+	// Home reports that the function uses super and needs a home object.
+	Home bool
+	// NeedsExtra reports that the function reads arguments or new.target and needs the extra frame state.
+	NeedsExtra bool
+	// Implicit marks a synthesized prototype that is not shown in stack traces.
+	Implicit bool
 }
 
 // Program is the output of compiling a JavaScript or TypeScript source unit.
 type Program struct {
-	Protos  []*FuncProto
-	Consts  []Value
+	// Protos lists the function prototypes; index 0 is the top-level program.
+	Protos []*FuncProto
+	// Consts is the constant pool referenced by OpConst and OpRegExp.
+	Consts []Value
+	// BigInts lists the BigInt literals in order of appearance.
 	BigInts []*big.Int
 	// BigIntSlots holds, for each BigInts entry, the Consts slot reserved for
 	// it; the loader replaces that placeholder with the BigInt value.
-	BigIntSlots      []uint32
-	Globals          []Atom
-	Templates        []TemplateSite
+	BigIntSlots []uint32
+	// Globals lists the global names referenced by global slot instructions, indexed by slot.
+	Globals []Atom
+	// Templates lists the tagged-template sites referenced by OpTemplate.
+	Templates []TemplateSite
+	// NamesConstructor reports that compilation interned the name constructor, for example by defining a class constructor.
 	NamesConstructor bool
 }
 
@@ -593,6 +861,7 @@ func Add(code *[]Op, imm *int32) int {
 
 // ArithOp emits a fused arithmetic/comparison instruction for the given Arith kind.
 func ArithOp(code *[]Op, kind Arith, imm *int32) int {
+	// Fold an immediate operand into the dedicated immediate instruction for the kind.
 	if imm != nil {
 		switch kind {
 		case ArithAdd:

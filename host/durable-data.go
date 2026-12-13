@@ -27,6 +27,7 @@ func (d *DurableData) Get() *HostValue {
 
 // Take removes and returns the call's data.
 func (d *DurableData) Take() *HostValue {
+	// Take the data under the lock, leaving nil so it is handed out once.
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	v := d.data

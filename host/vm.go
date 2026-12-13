@@ -10,33 +10,52 @@ import (
 
 // VM is the state of one IsoJS virtual machine.
 type VM struct {
-	Host   *RunHost
+	// Host is the host side state.
+	Host *RunHost
+	// Limits are the limits the run is bound by.
 	Limits Limits
-	Atoms  *Strings
-	Names  Names
-	Realm  Realm
+	// Atoms is the string table.
+	Atoms *Strings
+	// Names holds the pre-interned well known property atoms.
+	Names Names
+	// Realm holds the intrinsic objects.
+	Realm Realm
 
-	Heap       []Obj
-	BigInts    []BigNum
-	Cells      []Value
-	Stack      []Value
-	Frames     []Frame
+	// Heap holds the objects by id.
+	Heap []Obj
+	// BigInts holds the BigInt values.
+	BigInts []BigNum
+	// Cells are the variable cells captured by closures.
+	Cells []Value
+	// Stack is the value stack shared by all frames.
+	Stack []Value
+	// Frames is the call stack.
+	Frames []Frame
+	// Coroutines are the async functions and generators that can suspend.
 	Coroutines []Coroutine
-	Globals    map[Atom]Value
-	Jobs       []Job
-	Natives    []SnapshotNative
-	Logs       []string
-	Fatal      *Diagnostic
+	// Globals maps global names to their values.
+	Globals map[Atom]Value
+	// Jobs is the pending job queue.
+	Jobs []Job
+	// Natives are the registered native functions.
+	Natives []SnapshotNative
+	// Logs holds the console output lines.
+	Logs []string
+	// Fatal is the failure that stopped the run, if any.
+	Fatal *Diagnostic
 	// CurrentCallee is the native function object being called, or NoID.
 	CurrentCallee ID
-	Steps         uint64
+	// Steps is the number of instructions executed.
+	Steps uint64
 
 	// Protos holds the loaded function prototypes; Protos[0] is the program body.
 	Protos []*FuncProto
 	// Code is the main program's source; FileName names it in stacks and
 	// LineOffset counts wrapper lines before it.
-	Code       string
-	FileName   string
+	Code string
+	// FileName names the main program in stack traces.
+	FileName string
+	// LineOffset counts the wrapper lines before the program source.
 	LineOffset uint32
 	// Loaded holds the sources of loaded modules; source n is Loaded[n-1].
 	Loaded []ModuleSource
@@ -48,15 +67,21 @@ type VM struct {
 	// Pinned holds values the host keeps alive.
 	Pinned []Value
 
-	// Heap accounting: the meter, the lines logged and their size, the heap
-	// size measured last, and what the fresh runtime made.
-	HeapMeter    *HeapMeter
-	LogBytes     uint64
-	LogDropped   int
-	HeapBytes    uint64
-	BaseHeapLen  int
-	BaseStrings  int
-	BaseAtoms    int
+	// HeapMeter measures heap growth against the limit; nil when the limit is off.
+	HeapMeter *HeapMeter
+	// LogBytes is the size of the lines logged.
+	LogBytes uint64
+	// LogDropped is the number of lines dropped for exceeding the output limit.
+	LogDropped int
+	// HeapBytes is the heap size measured last.
+	HeapBytes uint64
+	// BaseHeapLen is the heap length of the fresh runtime.
+	BaseHeapLen int
+	// BaseStrings is the string table length of the fresh runtime.
+	BaseStrings int
+	// BaseAtoms is the atom count of the fresh runtime.
+	BaseAtoms int
+	// LazyBuiltins are the objects whose standard built-ins are installed on demand.
 	LazyBuiltins []ID
 	// StopRequested asks the run to stop at its next check.
 	StopRequested bool
@@ -74,6 +99,7 @@ type VM struct {
 // NewVM returns a VM with its realm set up. A nil host or atom table gets a
 // fresh default.
 func NewVM(host *RunHost, limits Limits, atoms *Strings) *VM {
+	// Default the host and string table so a fresh VM is usable standalone.
 	if host == nil {
 		host = BareRunHost()
 	}
@@ -102,6 +128,7 @@ func NewVM(host *RunHost, limits Limits, atoms *Strings) *VM {
 
 // setupRealm allocates the intrinsic prototypes and the global object.
 func (vm *VM) setupRealm() {
+	// Allocate the core prototypes.
 	r := &vm.Realm
 	r.ObjectProto = vm.Alloc(NewObj(KindOrdinary, NoID))
 	r.FunctionProto = vm.Alloc(NewObj(KindOrdinary, r.ObjectProto))
@@ -181,6 +208,7 @@ func (vm *VM) NewPromise() ID {
 
 // NewNative allocates a built-in function object.
 func (vm *VM) NewNative(name string, length uint32, fn NativeFunc) ID {
+	// Create the native function object and define its length.
 	o := NewObj(KindNative, vm.Realm.FunctionProto)
 	o.Native = &NativeFn{Name: name, Length: length, Fn: fn}
 	id := vm.Alloc(o)
@@ -192,6 +220,7 @@ func (vm *VM) NewNative(name string, length uint32, fn NativeFunc) ID {
 // NewError allocates an error object of the named constructor (falling back
 // to Error) with message.
 func (vm *VM) NewError(name, message string) ID {
+	// Pick the prototype of the error class, falling back to Error.
 	proto, ok := vm.Realm.ErrorProtos[name]
 	if !ok {
 		proto = vm.Realm.ErrorProto
@@ -215,6 +244,7 @@ func (vm *VM) DefineProp(id ID, key Atom, v Value, flags PropFlags) {
 
 // DefineAccessor defines or replaces the own accessor property key of id.
 func (vm *VM) DefineAccessor(id ID, key Atom, getter, setter Value, flags PropFlags) {
+	// Ignore a missing object.
 	o := vm.GetObj(id)
 	if o == nil {
 		return
@@ -245,6 +275,7 @@ func (vm *VM) Lookup(id ID, key Atom) (PropEntry, bool) {
 
 // Get reads key from id, running a getter with id as the receiver.
 func (vm *VM) Get(id ID, key Atom) (Value, error) {
+	// An absent property reads as undefined.
 	p, ok := vm.Lookup(id, key)
 	if !ok {
 		return UndefValue(), nil
@@ -313,6 +344,7 @@ func (vm *VM) promiseOf(id ID) *Promise {
 // Subscribe adds a reaction to the promise id, queueing it at once when the
 // promise has already settled.
 func (vm *VM) Subscribe(id ID, r Reaction) {
+	// Ignore a missing promise.
 	p := vm.promiseOf(id)
 	if p == nil {
 		return
@@ -327,6 +359,7 @@ func (vm *VM) Subscribe(id ID, r Reaction) {
 
 // settle fixes the state of a pending promise and queues its reactions.
 func (vm *VM) settle(id ID, state PromiseState, v Value) {
+	// Ignore a missing or already settled promise.
 	p := vm.promiseOf(id)
 	if p == nil || p.State != PromisePending {
 		return
@@ -341,6 +374,7 @@ func (vm *VM) settle(id ID, state PromiseState, v Value) {
 // ResolvePromise resolves the promise id with v: adopting v's state when it
 // is a promise or thenable, else fulfilling with it.
 func (vm *VM) ResolvePromise(id ID, v Value) error {
+	// Ignore a missing or already settled promise.
 	p := vm.promiseOf(id)
 	if p == nil || p.State != PromisePending {
 		return nil
@@ -424,6 +458,7 @@ func (vm *VM) RunJobs() error {
 
 // runJob runs one promise reaction.
 func (vm *VM) runJob(job Job) error {
+	// Run the job's reaction according to its kind.
 	r := job.Reaction
 	switch r.Kind {
 	case ReactionCallback:
@@ -462,12 +497,15 @@ func (vm *VM) runJob(job Job) error {
 // RootIDs returns the objects the VM reaches directly: its intrinsics,
 // globals, stacks, frames, coroutines and queued jobs.
 func (vm *VM) RootIDs() []ID {
+	// Collect the roots with a helper that adds the object a value refers to.
 	var roots []ID
 	add := func(v Value) {
 		if id, ok := v.AsObj(); ok {
 			roots = append(roots, id)
 		}
 	}
+
+	// Add the realm intrinsics, the error prototypes and the values held by globals, cells and the stack.
 	r := vm.Realm
 	roots = append(roots, r.Global, r.ObjectProto, r.FunctionProto, r.ArrayProto, r.PromiseProto, r.ErrorProto)
 	for _, name := range nativeErrorNames {
@@ -484,6 +522,8 @@ func (vm *VM) RootIDs() []ID {
 	for _, v := range vm.Stack {
 		add(v)
 	}
+
+	// Add what the frames and coroutines hold.
 	addFrames := func(frames []Frame) {
 		for _, f := range frames {
 			if f.Callee != NoID {
@@ -504,6 +544,8 @@ func (vm *VM) RootIDs() []ID {
 			}
 		}
 	}
+
+	// Add the pending jobs and return the roots.
 	for _, j := range vm.Jobs {
 		add(j.Value)
 		add(j.Reaction.OnFulfilled)
@@ -553,6 +595,7 @@ func (vm *VM) formatValue(b *strings.Builder, v Value, depth int, top bool, seen
 
 // formatObject writes an object, guarding against cycles and deep nesting.
 func (vm *VM) formatObject(b *strings.Builder, id ID, depth int, seen map[ID]bool) {
+	// Format a missing object as a placeholder.
 	o := vm.GetObj(id)
 	if o == nil {
 		b.WriteString("[object]")
@@ -629,6 +672,7 @@ func (vm *VM) formatObject(b *strings.Builder, id ID, depth int, seen map[ID]boo
 
 // formatList writes n items between open and close, eliding past formatMaxItems.
 func (vm *VM) formatList(b *strings.Builder, open, close string, n int, item func(int)) {
+	// Format an empty list as the bare delimiters.
 	if n == 0 {
 		b.WriteString(open + close)
 		return

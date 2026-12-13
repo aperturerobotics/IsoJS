@@ -2,9 +2,12 @@ package syntax
 
 // Scoping holds the complete scope tree and resolved symbols for a Program.
 type Scoping struct {
-	Scopes    []Scope
-	Symbols   []Symbol
-	ArgsOwner map[ScopeID]bool // function scope -> true if accessed from an inner arrow
+	// Scopes lists every scope indexed by ScopeID.
+	Scopes []Scope
+	// Symbols lists every symbol indexed by SymbolID.
+	Symbols []Symbol
+	// ArgsOwner marks function scopes whose arguments object is read.
+	ArgsOwner map[ScopeID]bool
 }
 
 func (sc *Scoping) pushScope(parent ScopeID, kind ScopeKind) ScopeID {

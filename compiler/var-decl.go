@@ -1,12 +1,18 @@
 package compiler
 
+// VarDecl is the AST node for a var declaration.
 type VarDecl struct {
-	Sp      Span
-	Kind    VarKind
+	// Sp is the source span of the node.
+	Sp Span
+	// Kind classifies the node as one of the VarKind values.
+	Kind VarKind
+	// Declare reports whether this is a TypeScript ambient declaration.
 	Declare bool
-	Decls   []VarDeclarator
+	// Decls lists the declarators in source order.
+	Decls []VarDeclarator
 }
 
+// Span returns the source span of the node.
 func (s *VarDecl) Span() Span { return s.Sp }
 
 func (s *VarDecl) stmtNode() {}

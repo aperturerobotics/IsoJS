@@ -131,6 +131,7 @@ func sharedBytesSize(sb *SharedBytes, seen map[uintptr]struct{}) uint64 {
 
 // hostValueBytes iteratively accounts for heap allocations inside root without recursing.
 func hostValueBytes(root *HostValue, seen map[uintptr]struct{}) uint64 {
+	// A nil root owns no bytes.
 	if root == nil {
 		return 0
 	}
@@ -212,6 +213,7 @@ func hostValueBytes(root *HostValue, seen map[uintptr]struct{}) uint64 {
 
 // dataBytes iteratively accounts for heap allocations inside root without recursing.
 func dataBytes(root *Data) uint64 {
+	// A nil root owns no bytes.
 	if root == nil {
 		return 0
 	}
@@ -355,6 +357,7 @@ func protoBodyBytes(p *FuncProto) uint64 {
 }
 
 func protoMetaBytes(m *ProtoMeta) uint64 {
+	// Charge the struct, its name, positions and source text; a nil meta owns nothing.
 	if m == nil {
 		return 0
 	}
@@ -365,6 +368,7 @@ func protoMetaBytes(m *ProtoMeta) uint64 {
 }
 
 func atomsBytes(s *Strings) uint64 {
+	// A nil string table owns no bytes.
 	if s == nil {
 		return 0
 	}
@@ -384,6 +388,7 @@ func atomsBytes(s *Strings) uint64 {
 }
 
 func loadedCodeBytes(lc *LoadedCodeState, seen map[uintptr]struct{}) uint64 {
+	// A nil loaded code state owns no bytes.
 	if lc == nil {
 		return 0
 	}
@@ -403,6 +408,7 @@ func loadedCodeBytes(lc *LoadedCodeState, seen map[uintptr]struct{}) uint64 {
 }
 
 func hostBytes(vm *VM, seen map[uintptr]struct{}) uint64 {
+	// A VM without a host owns no host bytes.
 	if vm.Host == nil {
 		return 0
 	}
@@ -459,6 +465,7 @@ func hostBytes(vm *VM, seen map[uintptr]struct{}) uint64 {
 // deduplicating shared prototypes, module sources, and shared byte buffers via seenShared.
 // Passing a nil vm returns a zero AllocatedBytes.
 func MeasureAllocated(vm *VM, seenShared map[uintptr]struct{}) AllocatedBytes {
+	// A nil VM measures as zero, and a nil dedup set is replaced by a private one.
 	if vm == nil {
 		return AllocatedBytes{}
 	}
@@ -501,6 +508,8 @@ func measureVMTables(vm *VM, seen map[uintptr]struct{}) uint64 {
 	vmTables = saturatingAdd(vmTables, SliceBytes(vm.Stack))
 	vmTables = saturatingAdd(vmTables, SliceBytes(vm.Frames))
 	vmTables = saturatingAdd(vmTables, SliceBytes(vm.SpareFrames))
+
+	// Sum the handler and global tables.
 	vmTables = saturatingAdd(vmTables, SliceBytes(vm.Handlers))
 	vmTables = saturatingAdd(vmTables, SliceBytes(vm.Globals))
 	vmTables = saturatingAdd(vmTables, SliceBytes(vm.GlobalNames))
@@ -508,6 +517,8 @@ func measureVMTables(vm *VM, seen map[uintptr]struct{}) uint64 {
 	vmTables = saturatingAdd(vmTables, SliceBytes(vm.Consts))
 	vmTables = saturatingAdd(vmTables, SliceBytes(vm.Templates))
 	vmTables = saturatingAdd(vmTables, SliceBytes(vm.TemplateObjs))
+
+	// Sum the queues, logs and per-collection tables.
 	vmTables = saturatingAdd(vmTables, SliceBytes(vm.Jobs))
 	vmTables = saturatingAdd(vmTables, SliceBytes(vm.Inbox))
 	vmTables = saturatingAdd(vmTables, SliceBytes(vm.Coroutines))
@@ -515,6 +526,8 @@ func measureVMTables(vm *VM, seen map[uintptr]struct{}) uint64 {
 	vmTables = saturatingAdd(vmTables, SliceBytes(vm.Logs))
 	vmTables = saturatingAdd(vmTables, SliceBytes(vm.CharStrs))
 	vmTables = saturatingAdd(vmTables, SliceBytes(vm.LazyBuiltins))
+
+	// Sum the collector bookkeeping and fixed size fields.
 	vmTables = saturatingAdd(vmTables, SliceBytes(vm.Heap.Marks))
 	vmTables = saturatingAdd(vmTables, SliceBytes(vm.GC.MarkStack))
 	vmTables = saturatingAdd(vmTables, SliceBytes(vm.GC.FreeList))
@@ -522,6 +535,7 @@ func measureVMTables(vm *VM, seen map[uintptr]struct{}) uint64 {
 	vmTables = saturatingAdd(vmTables, uint64(len(vm.Code)))
 
 	// Sum per-entry dynamic buffers inside frames, templates, jobs, inbox, coroutines, and modules.
+	// Frames and spare frames own their upvalue lists.
 	for _, f := range vm.Frames {
 		vmTables = saturatingAdd(vmTables, frameBytes(f))
 	}
@@ -532,6 +546,8 @@ func measureVMTables(vm *VM, seen map[uintptr]struct{}) uint64 {
 		vmTables = saturatingAdd(vmTables, SliceBytes(t.Cooked))
 		vmTables = saturatingAdd(vmTables, SliceBytes(t.Raw))
 	}
+
+	// Jobs, inbox entries and coroutines own variable sized payloads.
 	for _, j := range vm.Jobs {
 		vmTables = saturatingAdd(vmTables, SliceBytes(j.Args))
 	}
@@ -544,6 +560,8 @@ func measureVMTables(vm *VM, seen map[uintptr]struct{}) uint64 {
 	for _, log := range vm.Logs {
 		vmTables = saturatingAdd(vmTables, uint64(len(log)))
 	}
+
+	// BigInt text and loaded code are charged last.
 	for _, big := range vm.BigInts.Values {
 		vmTables = saturatingAdd(vmTables, uint64(len(big)))
 	}
@@ -576,6 +594,7 @@ func measureProtos(vm *VM, seenShared map[uintptr]struct{}) (owned, shared uint6
 		allProtos = append(allProtos, vm.NativeProto)
 	}
 
+	// Charge each prototype once, as shared when the boot image or another VM already counted it, otherwise as owned.
 	for _, p := range allProtos {
 		if p == nil {
 			continue

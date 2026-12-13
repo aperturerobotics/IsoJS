@@ -76,6 +76,8 @@ func (l *Lexer) Next() Token {
 			return l.scanIdent(start, lineBreak)
 		}
 	}
+
+	// Dispatch numbers, strings, templates, private names and punctuation by the leading byte.
 	if ch >= '0' && ch <= '9' {
 		return l.scanNumber(start, lineBreak)
 	}
@@ -559,6 +561,7 @@ func (l *Lexer) scanPunct(start int, lineBreak bool) Token {
 	l.pos++
 	kind := TokIllegal
 
+	// Map each punctuation character to its token kind, extending to longer operators by lookahead.
 	switch ch {
 	case '(':
 		kind = TokLParen

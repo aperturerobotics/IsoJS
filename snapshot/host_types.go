@@ -7,7 +7,9 @@ import (
 
 // HostString holds a JS string that may be either valid UTF-8 or unpaired UTF-16 code units.
 type HostString struct {
-	UTF8  string
+	// UTF8 is the string content; it is the canonical form when UTF16 is nil.
+	UTF8 string
+	// UTF16 holds the code units when the string is not valid UTF-8, such as lone surrogates.
 	UTF16 []uint16
 }
 
@@ -63,14 +65,23 @@ func (s HostString) Equal(other HostString) bool {
 type TypedArrayKind uint8
 
 const (
+	// TypedInt8 is Int8Array.
 	TypedInt8 TypedArrayKind = iota
+	// TypedUint8 is Uint8Array.
 	TypedUint8
+	// TypedUint8Clamped is Uint8ClampedArray.
 	TypedUint8Clamped
+	// TypedInt16 is Int16Array.
 	TypedInt16
+	// TypedUint16 is Uint16Array.
 	TypedUint16
+	// TypedInt32 is Int32Array.
 	TypedInt32
+	// TypedUint32 is Uint32Array.
 	TypedUint32
+	// TypedFloat32 is Float32Array.
 	TypedFloat32
+	// TypedFloat64 is Float64Array.
 	TypedFloat64
 )
 
@@ -92,31 +103,57 @@ func LocatedHostError(name, message string) HostValue {
 type HostValueKind uint8
 
 const (
+	// HostValUndefined is the undefined value.
 	HostValUndefined HostValueKind = iota
+	// HostValNull is the null value.
 	HostValNull
+	// HostValBool is a boolean.
 	HostValBool
+	// HostValNumber is a number.
 	HostValNumber
+	// HostValString is a string.
 	HostValString
+	// HostValArray is an array.
 	HostValArray
+	// HostValObject is a plain object.
 	HostValObject
+	// HostValMap is a Map.
 	HostValMap
+	// HostValSet is a Set.
 	HostValSet
+	// HostValError is an error object.
 	HostValError
+	// HostValLocated is an error that carries a source location.
 	HostValLocated
+	// HostValFailure is a host failure record.
 	HostValFailure
+	// HostValDate is a Date.
 	HostValDate
+	// HostValRegExp is a regular expression.
 	HostValRegExp
+	// HostValURL is a URL.
 	HostValURL
+	// HostValSearchParams is a URLSearchParams.
 	HostValSearchParams
+	// HostValHeaders is a Headers.
 	HostValHeaders
+	// HostValBytes is a byte string.
 	HostValBytes
+	// HostValBuffer is a Buffer.
 	HostValBuffer
+	// HostValTypedArray is a typed array.
 	HostValTypedArray
+	// HostValFunction is a host function reference.
 	HostValFunction
+	// HostValDurable is a durable function reference.
 	HostValDurable
+	// HostValNamespace is a module namespace.
 	HostValNamespace
+	// HostValResponse is a fetch Response.
 	HostValResponse
+	// HostValFunctionMarker is a placeholder standing in for a function that cannot be copied.
 	HostValFunctionMarker
+	// HostValInterrupt is the interrupt marker.
 	HostValInterrupt
 )
 
@@ -141,12 +178,19 @@ func HostStringVal(s string) HostValue {
 type DataKind uint8
 
 const (
+	// DataNull is null.
 	DataNull DataKind = iota
+	// DataBool is a boolean.
 	DataBool
+	// DataNumber is a number.
 	DataNumber
+	// DataString is a string.
 	DataString
+	// DataArray is an array.
 	DataArray
+	// DataObject is an object.
 	DataObject
+	// DataFunctionMarker is a placeholder standing in for a function.
 	DataFunctionMarker
 )
 
@@ -210,10 +254,15 @@ const (
 type SettlementKind uint8
 
 const (
+	// SettlementUndefined fulfills the promise with undefined.
 	SettlementUndefined SettlementKind = iota
+	// SettlementInterrupted interrupts the run.
 	SettlementInterrupted
+	// SettlementFailure rejects the promise with a host failure.
 	SettlementFailure
+	// SettlementHost settles the promise with the recorded host call outcome.
 	SettlementHost
+	// SettlementLost rejects the promise with a TypeError because the call was lost.
 	SettlementLost
 )
 

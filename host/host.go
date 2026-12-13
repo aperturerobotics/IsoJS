@@ -51,10 +51,15 @@ const (
 
 // Settlement is how a host call settles its promise.
 type Settlement struct {
-	Kind     SettlementKind
-	Failure  *Failed
-	Host     *Settled
-	Lost     string
+	// Kind selects which of the remaining fields is populated.
+	Kind SettlementKind
+	// Failure is the failure for SettleFailure.
+	Failure *Failed
+	// Host is the host call outcome for SettleHost.
+	Host *Settled
+	// Lost is the message for SettleLost.
+	Lost string
+	// LostSite is where the TypeError of SettleLost is located.
 	LostSite *CallSite
 }
 
@@ -290,6 +295,7 @@ func findEntry(entries []HostEntry, key string) (*HostValue, bool) {
 // waits up to timeout (forever when timeout <= 0) for one to complete when
 // none has yet but some are in flight.
 func Deliver(vm *VM, wait bool, timeout time.Duration) int {
+	// Lock the host state, then wait for a settlement when asked to.
 	h := vm.Host
 	h.mu.Lock()
 	if wait {
@@ -422,6 +428,7 @@ func Unhandled(vm *VM, p ID, reason Value) {
 
 // Handled records that a reaction was attached to the rejected promise p.
 func Handled(vm *VM, p ID) {
+	// Forget the rejection from the unhandled list when it has been handled.
 	list := vm.Host.Unhandled
 	if len(list) == 0 {
 		return
@@ -513,6 +520,7 @@ func settleHost(vm *VM, p ID, st *Settled) {
 
 // reject rejects p with e, recording it unhandled when nothing handles p.
 func reject(vm *VM, p ID, e Value) {
+	// Ignore a missing or already settled promise.
 	pr := vm.promiseOf(p)
 	if pr == nil || pr.State != PromisePending {
 		return
@@ -563,6 +571,7 @@ func locateAt(vm *VM, e Value, site *CallSite) { locateSettled(vm, e, site, NoID
 
 // locateSettled is locateAt for a call that settles settled.
 func locateSettled(vm *VM, e Value, site *CallSite, settled ID) {
+	// Ignore a value that is not an error object, or a call with no site.
 	id, ok := e.AsObj()
 	if !ok || site == nil {
 		return
@@ -579,6 +588,7 @@ func locateSettled(vm *VM, e Value, site *CallSite, settled ID) {
 // failureValue is a host failure as an error the program can catch: its
 // stack names where a handler catches it, and its suggestions are kept.
 func failureValue(vm *VM, f *Failed) Value {
+	// Build the error value and mark it as made by a host function.
 	e := makeFailure(vm, vm.Realm.ErrorProto, f.message.String(), f.kind)
 	id, _ := e.AsObj()
 	if o := vm.errorObj(id); o != nil {
@@ -597,6 +607,7 @@ func failureValue(vm *VM, f *Failed) Value {
 // makeFailure makes an error inheriting from proto with message, recording
 // the failure's kind and leaving its stack to be located.
 func makeFailure(vm *VM, proto ID, message string, kind DiagnosticKind) Value {
+	// Allocate the error object with a hidden message, its failure record and a stack.
 	id := vm.Alloc(NewObj(KindError, proto))
 	vm.DefineProp(id, vm.Names.Message, vm.NewString(message), PropHidden)
 	vm.GetObj(id).Failure = &ErrorInfo{Kind: kind}
@@ -645,6 +656,7 @@ func errorProto(vm *VM, name string) ID {
 
 // globalProto returns the prototype property of the global constructor name.
 func globalProto(vm *VM, name string) (ID, bool) {
+	// Look up the global constructor and read its prototype.
 	a, ok := vm.Atoms.Lookup(name)
 	if !ok {
 		return NoID, false

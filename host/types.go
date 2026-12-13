@@ -29,18 +29,31 @@ const SymLast Atom = 64
 
 // Well-known symbol atoms.
 const (
+	// SymIterator is Symbol.iterator.
 	SymIterator Atom = iota + 1
+	// SymAsyncIterator is Symbol.asyncIterator.
 	SymAsyncIterator
+	// SymHasInstance is Symbol.hasInstance.
 	SymHasInstance
+	// SymToPrimitive is Symbol.toPrimitive.
 	SymToPrimitive
+	// SymToStringTag is Symbol.toStringTag.
 	SymToStringTag
+	// SymSpecies is Symbol.species.
 	SymSpecies
+	// SymIsConcatSpreadable is Symbol.isConcatSpreadable.
 	SymIsConcatSpreadable
+	// SymUnscopables is Symbol.unscopables.
 	SymUnscopables
+	// SymMatch is Symbol.match.
 	SymMatch
+	// SymMatchAll is Symbol.matchAll.
 	SymMatchAll
+	// SymReplace is Symbol.replace.
 	SymReplace
+	// SymSearch is Symbol.search.
 	SymSearch
+	// SymSplit is Symbol.split.
 	SymSplit
 )
 
@@ -69,14 +82,23 @@ type ValueKind uint8
 
 // Value kinds.
 const (
+	// ValUndef is undefined.
 	ValUndef ValueKind = iota
+	// ValNull is null.
 	ValNull
+	// ValBool is a boolean held in Bool.
 	ValBool
+	// ValNum is a number held in Num.
 	ValNum
+	// ValStr is a string; Ref is its index.
 	ValStr
+	// ValObj is an object; Ref is its heap index.
 	ValObj
+	// ValSym is a symbol; Ref is its atom.
 	ValSym
+	// ValBig is a BigInt; Ref is its index.
 	ValBig
+	// ValUninit is the uninitialized marker for temporal dead zone bindings and array holes.
 	ValUninit
 )
 
@@ -109,10 +131,14 @@ func (k ValueKind) String() string {
 // Value is a tagged runtime value. Ref holds the string, object, symbol or
 // BigInt index for the reference kinds.
 type Value struct {
+	// Kind selects which field holds the payload.
 	Kind ValueKind
+	// Bool is the payload of a ValBool.
 	Bool bool
-	Num  float64
-	Ref  uint32
+	// Num is the payload of a ValNum.
+	Num float64
+	// Ref is the index payload of strings, objects, symbols and BigInts.
+	Ref uint32
 }
 
 // UndefValue returns undefined.
@@ -251,8 +277,11 @@ type PropFlags uint8
 
 // Property attribute flags.
 const (
+	// PropWritable lets the value be assigned.
 	PropWritable PropFlags = 1 << iota
+	// PropEnumerable lists the property in enumeration.
 	PropEnumerable
+	// PropConfigurable lets the property be deleted or redefined.
 	PropConfigurable
 	// PropAccessor marks a getter/setter pair held in PropEntry.Accessor.
 	PropAccessor
@@ -275,25 +304,45 @@ type ObjKind uint8
 
 // Object kinds.
 const (
+	// KindOrdinary is an ordinary object.
 	KindOrdinary ObjKind = iota
+	// KindArray is an array.
 	KindArray
+	// KindFunction is a compiled function.
 	KindFunction
+	// KindNative is a native function.
 	KindNative
+	// KindBound is a bound function.
 	KindBound
+	// KindPromise is a promise.
 	KindPromise
+	// KindMap is a Map.
 	KindMap
+	// KindSet is a Set.
 	KindSet
+	// KindWeakMap is a WeakMap.
 	KindWeakMap
+	// KindWeakSet is a WeakSet.
 	KindWeakSet
+	// KindArrayBuffer is an ArrayBuffer.
 	KindArrayBuffer
+	// KindTypedArray is a typed array.
 	KindTypedArray
+	// KindDataView is a DataView.
 	KindDataView
+	// KindError is an error object.
 	KindError
+	// KindProxy is a Proxy.
 	KindProxy
+	// KindNamespace is a module namespace.
 	KindNamespace
+	// KindGenerator is a generator.
 	KindGenerator
+	// KindRegExp is a regular expression.
 	KindRegExp
+	// KindDate is a Date.
 	KindDate
+	// KindBoxed is a boxed primitive.
 	KindBoxed
 )
 
@@ -307,16 +356,27 @@ type TypedElem uint8
 
 // Typed array element types.
 const (
+	// ElemInt8 is Int8Array.
 	ElemInt8 TypedElem = iota
+	// ElemUint8 is Uint8Array.
 	ElemUint8
+	// ElemUint8Clamped is Uint8ClampedArray.
 	ElemUint8Clamped
+	// ElemInt16 is Int16Array.
 	ElemInt16
+	// ElemUint16 is Uint16Array.
 	ElemUint16
+	// ElemInt32 is Int32Array.
 	ElemInt32
+	// ElemUint32 is Uint32Array.
 	ElemUint32
+	// ElemFloat32 is Float32Array.
 	ElemFloat32
+	// ElemFloat64 is Float64Array.
 	ElemFloat64
+	// ElemBigInt64 is BigInt64Array.
 	ElemBigInt64
+	// ElemBigUint64 is BigUint64Array.
 	ElemBigUint64
 )
 
@@ -343,8 +403,11 @@ type PromiseState uint8
 
 // Promise states.
 const (
+	// PromisePending has not settled.
 	PromisePending PromiseState = iota
+	// PromiseFulfilled settled with a value.
 	PromiseFulfilled
+	// PromiseRejected settled with a reason.
 	PromiseRejected
 )
 
@@ -399,16 +462,23 @@ type Clock uint8
 
 // Clocks.
 const (
+	// ClockWall measures elapsed wall clock time.
 	ClockWall Clock = iota
+	// ClockThreadCPU measures CPU time consumed by the executing thread.
 	ClockThreadCPU
 )
 
 // Default limit values.
 const (
-	DefaultTimeoutMS      uint64 = 10_000
+	// DefaultTimeoutMS is the default execution timeout in milliseconds.
+	DefaultTimeoutMS uint64 = 10_000
+	// DefaultMaxOutputBytes is the default console output bound.
 	DefaultMaxOutputBytes uint64 = 1 << 20
-	DefaultMaxHeapBytes   uint64 = 256 << 20
-	DefaultMaxValueDepth  uint64 = 1024
+	// DefaultMaxHeapBytes is the default heap bound.
+	DefaultMaxHeapBytes uint64 = 256 << 20
+	// DefaultMaxValueDepth is the default depth bound for values crossing the host boundary.
+	DefaultMaxValueDepth uint64 = 1024
+	// DefaultMaxSourceBytes is the default source size bound.
 	DefaultMaxSourceBytes uint64 = 4 << 20
 )
 
@@ -429,17 +499,27 @@ type DiagnosticKind uint8
 
 // Diagnostic kinds.
 const (
+	// DiagSyntaxError is a parse error.
 	DiagSyntaxError DiagnosticKind = iota
+	// DiagTypeError is a TypeError.
 	DiagTypeError
+	// DiagReferenceError is a ReferenceError.
 	DiagReferenceError
+	// DiagRangeError is a RangeError.
 	DiagRangeError
 	// DiagUncaught is any other uncaught exception.
 	DiagUncaught
+	// DiagTimeout is a run that exceeded its time limit.
 	DiagTimeout
+	// DiagOutputLimit is a run that exceeded its output limit.
 	DiagOutputLimit
+	// DiagHeapLimit is a run that exceeded its heap limit.
 	DiagHeapLimit
+	// DiagStepLimit is a run that exceeded its step limit.
 	DiagStepLimit
+	// DiagHostError is a failure a host function reported.
 	DiagHostError
+	// DiagInternal is a failure inside the VM.
 	DiagInternal
 	// DiagInterrupted is a run a host call or the host interrupted.
 	DiagInterrupted
@@ -483,18 +563,29 @@ type HostValueKind uint8
 
 // Host value kinds.
 const (
+	// HostUndefined is undefined.
 	HostUndefined HostValueKind = iota
+	// HostNull is null.
 	HostNull
+	// HostBool is a boolean.
 	HostBool
+	// HostNumber is a number.
 	HostNumber
+	// HostText is a string.
 	HostText
+	// HostBigInt is a BigInt.
 	HostBigInt
+	// HostArray is an array of Items.
 	HostArray
+	// HostObject is an object of Entries.
 	HostObject
+	// HostBytes is a byte string.
 	HostBytes
+	// HostError is an error.
 	HostError
 	// HostMap and HostSet are a Map's entries (Pairs) and a Set's items (Items).
 	HostMap
+	// HostSet is a Set's items (Items).
 	HostSet
 	// HostFunc is a host function (Func) the program may call.
 	HostFunc
@@ -505,7 +596,7 @@ const (
 	// HostLocated is an error, as HostError, that a host function throws to be
 	// located at its call.
 	HostLocated
-	// HostInterrupt, thrown by a host function, interrupts the whole run.
+	// HostInterrupt is thrown by a host function to interrupt the whole run.
 	HostInterrupt
 	// HostHole is an array hole.
 	HostHole
@@ -565,6 +656,7 @@ const (
 
 // FormatNumber renders n as JavaScript's Number.prototype.toString does.
 func FormatNumber(n float64) string {
+	// Format the special values NaN and the infinities first.
 	switch {
 	case math.IsNaN(n):
 		return "NaN"

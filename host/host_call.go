@@ -35,6 +35,7 @@ type target struct {
 // makeFunction makes the program function standing for a host callee,
 // recording it in RunHost.Functions.
 func makeFunction(vm *VM, c Callee, label string, pl place) Value {
+	// Register the callee in the function table and pick the function's name.
 	h := vm.Host
 	index := len(h.Functions)
 	h.Functions = append(h.Functions, FnEntry{
@@ -48,6 +49,8 @@ func makeFunction(vm *VM, c Callee, label string, pl place) Value {
 			name = label[i+1:]
 		}
 	}
+
+	// Create the native function bound to the table index.
 	id := vm.NewNative(name, c.Length(), hostNative)
 	o := vm.GetObj(id)
 	o.Native.Data = []Value{NumValue(float64(index))}
@@ -60,6 +63,7 @@ func makeFunction(vm *VM, c Callee, label string, pl place) Value {
 // hostNative is the native body of every function made from the host: it
 // calls the callee its first data slot indexes in RunHost.Functions.
 func hostNative(vm *VM, this Value, args []Value) (Value, error) {
+	// Find the host function bound to the running native, throwing when its binding is lost.
 	o := vm.GetObj(vm.CurrentCallee)
 	if o == nil || o.Native == nil || len(o.Native.Data) == 0 {
 		return UndefValue(), throwValue(typeError(vm, "A host function lost its binding."))
@@ -115,6 +119,7 @@ func runBody(label string, body func() HostResult) (r HostResult) {
 // it. A synchronous one is called now: its value crosses back at once, and
 // work it left pending is a promise.
 func callHost(vm *VM, c Callee, this Value, args []Value, t target) (Value, error) {
+	// Handle callees that cannot cross the boundary: reclaimed and local ones.
 	h := vm.Host
 	switch c.Kind {
 	case CalleeReclaimed:
@@ -125,6 +130,8 @@ func callHost(vm *VM, c Callee, this Value, args []Value, t target) (Value, erro
 		}
 		return h.CallLocal(vm, c, this, args)
 	}
+
+	// Throw a lost function's message, or run its native body directly.
 	if c.Kind == CalleeFn && c.Fn != nil {
 		if c.Fn.Lost != "" {
 			e := typeError(vm, c.Fn.Lost)
@@ -135,6 +142,8 @@ func callHost(vm *VM, c Callee, this Value, args []Value, t target) (Value, erro
 			return c.Fn.Native(vm, args)
 		}
 	}
+
+	// Convert the arguments for the host, throwing or rejecting when one cannot cross.
 	concurrent := c.Kind == CalleeDurable || (c.Fn != nil && c.Fn.IsAsync())
 	takes := c.Kind == CalleeFn && c.Fn != nil && c.Fn.TakesFunctions
 	site := callSite(vm)
@@ -149,6 +158,8 @@ func callHost(vm *VM, c Callee, this Value, args []Value, t target) (Value, erro
 		}
 		return UndefValue(), throwValue(e)
 	}
+
+	// Start a concurrent call and return its promise.
 	if concurrent {
 		p := vm.NewPromise()
 		r := Restart{
@@ -159,6 +170,8 @@ func callHost(vm *VM, c Callee, this Value, args []Value, t target) (Value, erro
 		h.queued = append(h.queued, queued{promise: p, callee: &cc, restart: r, holds: takes})
 		return ObjValue(p), nil
 	}
+
+	// Run a synchronous call to completion; work it leaves pending becomes a promise.
 	if c.Fn == nil || c.Fn.Sync == nil {
 		return UndefValue(), throwValue(typeError(vm, t.label+" is not a function"))
 	}
@@ -178,6 +191,7 @@ func callHost(vm *VM, c Callee, this Value, args []Value, t target) (Value, erro
 
 // syncResult is what a synchronous call returns, or throws.
 func syncResult(vm *VM, thenable bool, r HostResult, t target, site *CallSite) (Value, error) {
+	// Settle the call from the host result.
 	switch {
 	case r.Err != nil:
 		e := failureValue(vm, failedFromDiagnostic(r.Err))
@@ -225,6 +239,7 @@ func trackWork(vm *VM, p ID, work func() Settlement, flight *InFlight) {
 
 // Launch starts the calls queued since the last Launch.
 func Launch(vm *VM) {
+	// Take the queued calls and start them.
 	h := vm.Host
 	if len(h.queued) == 0 {
 		return
@@ -261,6 +276,7 @@ func RestartCall(vm *VM, r Restart) {
 
 // spawnCall starts an async or durable call on its own goroutine.
 func spawnCall(vm *VM, p ID, c Callee, r Restart, holds bool) {
+	// Create the call record and the in flight entry that a suspend sees.
 	h := vm.Host
 	call := h.newCall(r.Call, r.Site, r.Raw)
 	detached := &atomic.Bool{}
@@ -279,6 +295,7 @@ func spawnCall(vm *VM, p ID, c Callee, r Restart, holds bool) {
 			data.Set(r.Start.Data)
 		}
 		trackWork(vm, p, func() Settlement {
+			// Start the durable work unless it already holds data from before a suspend.
 			if data.Get() == nil {
 				if d.Start == nil {
 					return SettlementUndefined()
@@ -329,6 +346,7 @@ func spawnCall(vm *VM, p ID, c Callee, r Restart, holds bool) {
 // the program reached as callee: the namespace's Resolve gives the function,
 // or the failure the call throws.
 func CallNamespace(vm *VM, id ID, args []Value, callee Value) (Value, error) {
+	// Find the namespace behind the reference, throwing when it is not one.
 	h := vm.Host
 	ns, ok := h.nsRefs[id]
 	if !ok {
@@ -370,6 +388,8 @@ func CallNamespace(vm *VM, id ID, args []Value, callee Value) (Value, error) {
 
 // NamespaceKeys lists the names directly under the namespace reference id.
 func NamespaceKeys(vm *VM, id ID) ([]HostString, error) {
+	// Find the namespace and its host root, throwing when either is missing.
+	// Find the namespace and its host root, throwing when either is missing.
 	h := vm.Host
 	ns, ok := h.nsRefs[id]
 	if !ok {
@@ -382,6 +402,8 @@ func NamespaceKeys(vm *VM, id ID) ([]HostString, error) {
 	if hn.ns.Keys == nil {
 		return nil, nil
 	}
+
+	// List the keys with the host; a value it throws is converted and rethrown.
 	keys, thrown := hn.ns.Keys(ns.keys)
 	if thrown != nil {
 		v, err := fromHost(vm, thrown, nsLabel(vm, ns), place{}, 0)
@@ -422,6 +444,7 @@ func nsLabel(vm *VM, ns nsPath) string {
 
 // nsRef makes a namespace reference object for ns.
 func nsRef(vm *VM, ns nsPath) Value {
+	// Allocate a namespace reference object and index it by id.
 	h := vm.Host
 	o := NewObj(KindNamespace, NoID)
 	o.Namespace = &NamespaceData{Path: nsLabel(vm, ns)}
@@ -439,6 +462,7 @@ func nsRef(vm *VM, ns nsPath) Value {
 // promiseLike gives an ordinary object result the prototype whose then,
 // catch and finally act on a settled copy.
 func promiseLike(vm *VM, v Value) Value {
+	// Only a plain object with the default prototype becomes promise-like.
 	id, ok := v.AsObj()
 	if !ok {
 		return v
@@ -453,6 +477,7 @@ func promiseLike(vm *VM, v Value) Value {
 
 // promiseLikeProto returns the prototype of sync-thenable results, made once.
 func promiseLikeProto(vm *VM) ID {
+	// Return the prototype of promise-like results, creating it once.
 	h := vm.Host
 	if h.hasPromiseLike {
 		return h.promiseLike
@@ -473,10 +498,14 @@ func promiseLikeProto(vm *VM) ID {
 // promiseLikeMethod is then, catch or finally of a sync-thenable result: it
 // acts on a promise fulfilled with a copy of the result's own fields.
 func promiseLikeMethod(vm *VM, this Value, args []Value) (Value, error) {
+	// Copy the source's enumerable own data properties into a fresh settled promise.
+	// Reject calls on a receiver that is not an object.
 	source, ok := this.AsObj()
 	if !ok {
 		return UndefValue(), throwValue(typeError(vm, "Method called on a non-object"))
 	}
+
+	// Copy the source's enumerable own data properties into a fresh object.
 	copyID := vm.NewObject()
 	if so := vm.GetObj(source); so != nil {
 		for _, p := range so.Props {
@@ -485,12 +514,18 @@ func promiseLikeMethod(vm *VM, this Value, args []Value) (Value, error) {
 			}
 		}
 	}
+
+	// Settle a promise with the copy.
 	p := vm.NewPromise()
 	vm.settle(p, PromiseFulfilled, ObjValue(copyID))
+
+	// Find which method is called from the data bound to the running native.
 	name := ""
 	if o := vm.GetObj(vm.CurrentCallee); o != nil && o.Native != nil && len(o.Native.Data) > 0 {
 		name = vm.Text(o.Native.Data[0])
 	}
+
+	// Subscribe the handler that the called method installs.
 	derived := vm.NewPromise()
 	first, second := argAt(args, 0), argAt(args, 1)
 	switch name {
@@ -562,6 +597,7 @@ func cannotImport(specifier string) string {
 // globalValue returns the global named name, defining it from the host
 // globals first if needed; undefined counts as none.
 func globalValue(vm *VM, name string) (Value, bool) {
+	// Define the host global on first use, then read it.
 	a := vm.Atoms.Intern(name)
 	if _, ok := vm.Globals[a]; !ok {
 		DefineHostGlobal(vm, name)
@@ -576,11 +612,15 @@ func globalValue(vm *VM, name string) (Value, bool) {
 // module is a module, as require returns it and a default import binds it:
 // a global, by its Node module name.
 func module(vm *VM, specifier string) (Value, error) {
+	// Return the module from its cache when it was loaded before.
+	// Return the cached module when it was loaded before.
 	h := vm.Host
 	name := moduleName(specifier)
 	if v, ok := h.modulesLoaded[name]; ok {
 		return v, nil
 	}
+
+	// Find the module as a global, through the module name table, or by alias; fail when none matches.
 	found, ok := globalValue(vm, name)
 	if !ok {
 		if global, named := h.Modules[name]; named {
@@ -597,6 +637,8 @@ func module(vm *VM, specifier string) (Value, error) {
 	if !ok {
 		return UndefValue(), throwValue(makeFailure(vm, vm.Realm.ErrorProto, cannotImport(specifier), DiagUncaught))
 	}
+
+	// Cache the module.
 	if h.modulesLoaded == nil {
 		h.modulesLoaded = make(map[string]Value)
 	}
@@ -650,15 +692,21 @@ func pick(vm *VM, names ...string) (Value, bool, error) {
 // namespace is what import * and import() see: the module's own properties,
 // and the module itself as default.
 func namespace(vm *VM, specifier string) (Value, error) {
+	// Load the module the namespace is built from.
+	// Load the module the namespace is built from.
 	m, err := module(vm, specifier)
 	if err != nil {
 		return UndefValue(), err
 	}
+
+	// Return the cached namespace when one exists.
 	h := vm.Host
 	name := moduleName(specifier)
 	if v, ok := h.namespaces[name]; ok {
 		return v, nil
 	}
+
+	// Build the namespace object from the module's enumerable properties, reading accessors, and add the default export.
 	id := vm.Alloc(NewObj(KindOrdinary, NoID))
 	if mid, ok := m.AsObj(); ok {
 		if mo := vm.GetObj(mid); mo != nil {
@@ -677,6 +725,8 @@ func namespace(vm *VM, specifier string) (Value, error) {
 		}
 	}
 	vm.DefineProp(id, vm.Atoms.Intern("default"), m, PropDefault)
+
+	// Cache the namespace.
 	if h.namespaces == nil {
 		h.namespaces = make(map[string]Value)
 	}
@@ -694,15 +744,22 @@ func requireNative(vm *VM, _ Value, args []Value) (Value, error) {
 
 // Import kinds of the compiler's import hook.
 const (
+	// ImportDefault imports the default export.
 	ImportDefault = iota
+	// ImportNamespace imports the namespace object.
 	ImportNamespace
+	// ImportNamed imports a named export.
 	ImportNamed
+	// ImportEffect imports for side effects only.
 	ImportEffect
+	// ImportDynamic is a dynamic import expression.
 	ImportDynamic
 )
 
 // importNative is the compiler's import hook: %import(specifier, kind, name).
 func importNative(vm *VM, _ Value, args []Value) (Value, error) {
+	// Read the specifier and the import kind from the arguments.
+	// Read the specifier, falling back to its string form.
 	specifier := ""
 	if len(args) > 0 {
 		if args[0].Kind == ValStr {
@@ -711,10 +768,14 @@ func importNative(vm *VM, _ Value, args []Value) (Value, error) {
 			specifier = vm.FormatValue(args[0])
 		}
 	}
+
+	// Read the import kind, defaulting to the default import.
 	kind := ImportDefault
 	if len(args) > 1 && args[1].Kind == ValNum {
 		kind = int(args[1].Num)
 	}
+
+	// Dispatch on the import kind.
 	switch kind {
 	case ImportDefault:
 		return module(vm, specifier)

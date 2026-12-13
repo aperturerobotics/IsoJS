@@ -2,10 +2,14 @@ package snapshot
 
 // Heap manages VM objects and slab chunks.
 type Heap struct {
-	Objs      []Obj
+	// Objs holds the heap objects by id.
+	Objs []Obj
+	// ChunkSize is the slab size used when growing Objs.
 	ChunkSize int
-	Weak      bool
-	Marks     []uint64
+	// Weak reports that weak references are tracked.
+	Weak bool
+	// Marks is the mark bitmap of the collector.
+	Marks []uint64
 }
 
 // NewHeap constructs a Heap with default chunk sizing.

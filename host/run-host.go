@@ -185,6 +185,7 @@ func (h *RunHost) Hooks(owner string) *SnapshotHooks {
 // Resolve finds the function at path among the globals now, through
 // objects, function properties and namespaces, as a resumed call needs.
 func (h *RunHost) Resolve(path []HostString) (Callee, bool) {
+	// An empty path resolves nothing; otherwise its first element names a global.
 	if len(path) == 0 {
 		return Callee{}, false
 	}
@@ -240,6 +241,7 @@ func (h *RunHost) begin() {
 
 // finish delivers a settlement from host work begun with begin.
 func (h *RunHost) finish(p ID, s Settlement) {
+	// Count the call as done, queue its settlement and wake the delivery loop.
 	h.mu.Lock()
 	h.pending--
 	h.ready = append(h.ready, delivery{p, s})

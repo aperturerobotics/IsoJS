@@ -4,14 +4,23 @@ package syntax
 type ScopeKind uint8
 
 const (
+	// ScopeRoot is the program scope.
 	ScopeRoot ScopeKind = iota
+	// ScopeFunction is a function scope.
 	ScopeFunction
+	// ScopeArrow is an arrow function scope.
 	ScopeArrow
+	// ScopeBlock is a block scope.
 	ScopeBlock
+	// ScopeFor is the scope of a for loop head.
 	ScopeFor
+	// ScopeCatch is the scope of a catch clause.
 	ScopeCatch
+	// ScopeClass is a class scope.
 	ScopeClass
+	// ScopeSwitch is the scope of a switch body.
 	ScopeSwitch
+	// ScopeStaticBlock is the scope of a class static initialization block.
 	ScopeStaticBlock
 )
 
@@ -19,14 +28,22 @@ const (
 type SymbolFlags uint16
 
 const (
-	SymVar          SymbolFlags = 1 << iota
-	SymLet                      // let declaration
-	SymConst                    // const declaration
-	SymParam                    // function parameter
-	SymFunc                     // function declaration
-	SymClass                    // class declaration
-	SymCatch                    // catch clause parameter
-	SymFuncExprName             // named function expression self-binding
+	// SymVar is a var declaration.
+	SymVar SymbolFlags = 1 << iota
+	// SymLet is a let declaration.
+	SymLet
+	// SymConst is a const declaration.
+	SymConst
+	// SymParam is a function parameter.
+	SymParam
+	// SymFunc is a function declaration.
+	SymFunc
+	// SymClass is a class declaration.
+	SymClass
+	// SymCatch is a catch clause parameter.
+	SymCatch
+	// SymFuncExprName is the self-binding of a named function expression.
+	SymFuncExprName
 )
 
 // IsLexical reports whether the symbol is block-scoped (let, const, class).
@@ -41,9 +58,13 @@ func (f SymbolFlags) IsConst() bool {
 
 // Scope represents one lexical scope in the program.
 type Scope struct {
-	ID       ScopeID
-	Parent   ScopeID
-	Kind     ScopeKind
+	// ID is the index of the scope in the Scoping table.
+	ID ScopeID
+	// Parent is the enclosing scope, or NoScope for the root.
+	Parent ScopeID
+	// Kind is the category of the scope.
+	Kind ScopeKind
+	// Bindings maps declared names to their symbols.
 	Bindings map[string]SymbolID
 	// IsFuncBoundary is true for root, function, arrow, and static block scopes.
 	IsFuncBoundary bool
@@ -59,6 +80,7 @@ func Analyze(prog *Program) *Scoping {
 	rootID := sc.pushScope(NoScope, ScopeRoot)
 	prog.ScopeID = rootID
 
+	// Hoist declarations first, then resolve references in a second pass.
 	a := &analyzer{sc: sc}
 	a.hoistStmts(prog.Body, rootID, rootID)
 	a.visitStmts(prog.Body, rootID, rootID)

@@ -197,6 +197,8 @@ func integerDigits(x float64, radix uint32) []uint32 {
 	mantissa := (bits & ((uint64(1) << 52) - 1)) | (uint64(1) << 52)
 	val := new(big.Int).SetUint64(mantissa)
 	val.Lsh(val, uint(exp))
+
+	// Divide by the radix repeatedly to extract digits, least significant first.
 	r := big.NewInt(int64(radix))
 	rem := new(big.Int)
 	var out []uint32
@@ -204,6 +206,8 @@ func integerDigits(x float64, radix uint32) []uint32 {
 		val.QuoRem(val, r, rem)
 		out = append(out, uint32(rem.Uint64()))
 	}
+
+	// Reverse the digits into most significant first order.
 	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
 		out[i], out[j] = out[j], out[i]
 	}
@@ -335,6 +339,7 @@ func ToRadix(x float64, radix uint32) string {
 		return "-Infinity"
 	}
 
+	// Split x into its sign, integer part and fractional part.
 	negative := x < 0
 	number := math.Abs(x)
 	integer := math.Floor(number)
@@ -437,6 +442,8 @@ func F16Round(x float64) float64 {
 	if e < f16MinNormalExp {
 		e = f16MinNormalExp
 	}
+
+	// Round the scaled value to the nearest multiple of the ulp, ties to even.
 	ulp := math.Ldexp(1, e-f16MantissaBits)
 	q := a / ulp
 	r := math.Round(q)
@@ -569,6 +576,8 @@ func (x *xsum) add(value float64) {
 	if x.addsUntilPropagate == 0 {
 		x.carryPropagate()
 	}
+
+	// Decode the exponent and mantissa of value into a chunk index and shift.
 	ivalue := int64(math.Float64bits(value))
 	exp := (ivalue >> xmBits) & xeMask
 	mantissa := ivalue & xmMask
@@ -587,6 +596,8 @@ func (x *xsum) add(value float64) {
 	} else {
 		mantissa |= 1 << xmBits
 	}
+
+	// Add or subtract the two chunk halves according to the sign of value.
 	lo := int64(uint64(mantissa)<<uint(low)) & xLowMMask
 	hi := mantissa >> uint(xLowMBits-low)
 	if ivalue < 0 {
@@ -647,6 +658,8 @@ func (x *xsum) compute() float64 {
 	e := (intv >> xmBits) & xeMask
 	more := 2 + xmBits + xeBias - e
 	ivalue <<= uint(more)
+
+	// Fold the lower chunks into the top bits, tracking the remainder in lower.
 	j := i - 1
 	lower := c[j]
 	if more >= xLowMBits {
@@ -662,6 +675,7 @@ func (x *xsum) compute() float64 {
 	ivalue += lower >> uint(xLowMBits-more)
 	lower &= (int64(1) << uint(xLowMBits-more)) - 1
 
+	// Define the probe that reports whether any chunk below idx is nonzero.
 	nonzeroBelow := func(idx int) bool {
 		for idx > 0 {
 			idx--

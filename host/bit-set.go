@@ -27,6 +27,7 @@ func (b *BitSet) Get(i int) bool {
 
 // Insert adds i, reporting whether it is in range and was not in the set yet.
 func (b *BitSet) Insert(i int) bool {
+	// Ignore out of range indices, then set the bit and report whether it was newly set.
 	if i < 0 || i>>wordShift >= len(b.words) {
 		return false
 	}

@@ -754,6 +754,7 @@ func (p *parser) parseVarDecl(inForHead bool) *VarDecl {
 	}
 	p.next()
 
+	// Parse the comma separated declarators, each with an optional type annotation and initializer.
 	var decls []VarDeclarator
 	for {
 		dStart := p.cur.start
@@ -824,6 +825,8 @@ func (p *parser) parseFuncDecl(isAsync, isDeclare bool) *FuncDecl {
 		p.consumeSemi()
 		return &FuncDecl{Sp: Span{Start: start, End: p.cur.start}, Name: nameTok.text, Declare: true}
 	}
+
+	// Parse the body inside the function context.
 	p.inFunc++
 	if isAsync {
 		p.inAsync++
@@ -839,6 +842,8 @@ func (p *parser) parseFuncDecl(isAsync, isDeclare bool) *FuncDecl {
 		p.inAsync--
 	}
 	p.inFunc--
+
+	// Report a body error and build the declaration node.
 	if p.err != nil {
 		return nil
 	}
@@ -944,6 +949,8 @@ func (p *parser) parseClassDecl(isDeclare, isAbstract bool) *ClassDecl {
 	if p.typescript && p.cur.kind == tokLT {
 		p.skipTypeArgsOrParams()
 	}
+
+	// Parse the extends and implements clauses.
 	var sup Expr
 	if p.cur.kind == tokExtends {
 		p.next()
@@ -963,6 +970,8 @@ func (p *parser) parseClassDecl(isDeclare, isAbstract bool) *ClassDecl {
 			break
 		}
 	}
+
+	// Parse the class body and build the declaration node.
 	members, end := p.parseClassBody()
 	if p.err != nil {
 		return nil
@@ -1051,6 +1060,7 @@ func (p *parser) parseClassMember() *ClassMember {
 		break
 	}
 
+	// Recognize the async and generator markers of a member.
 	if p.isContextual("async") {
 		st := p.save()
 		p.next()
@@ -1211,6 +1221,8 @@ func (p *parser) parseIf() *IfStmt {
 	if p.err != nil {
 		return nil
 	}
+
+	// Parse the optional else branch and build the node.
 	var alt Stmt
 	end := cons.Span().End
 	if p.cur.kind == tokElse {
@@ -1231,6 +1243,8 @@ func (p *parser) parseWhile() *WhileStmt {
 	p.expect(tokLParen)
 	test := p.parseExpr(true)
 	p.expect(tokRParen)
+
+	// Parse the body inside the loop context.
 	p.inLoop++
 	body := p.parseStmt()
 	p.inLoop--
@@ -1247,6 +1261,8 @@ func (p *parser) parseDoWhile() *DoWhileStmt {
 	p.inLoop++
 	body := p.parseStmt()
 	p.inLoop--
+
+	// Parse the while test and the optional semicolon.
 	p.expect(tokWhile)
 	p.expect(tokLParen)
 	test := p.parseExpr(true)
@@ -1284,6 +1300,7 @@ func (p *parser) parseFor() Stmt {
 	}
 	p.expect(tokLParen)
 
+	// Parse the init clause, which is a declaration, an expression or empty.
 	var initDecl *VarDecl
 	var initExpr Expr
 	if p.cur.kind != tokSemi {
@@ -1324,11 +1341,14 @@ func (p *parser) parseFor() Stmt {
 		}
 	}
 
+	// Parse the for-await marker and the remaining clauses.
 	if isAwait {
 		p.fail("Unexpected token", p.cur.start)
 		return nil
 	}
 	p.expect(tokSemi)
+
+	// Parse the optional test and update expressions.
 	var test, update Expr
 	if p.cur.kind != tokSemi {
 		test = p.parseExpr(true)
@@ -1338,6 +1358,8 @@ func (p *parser) parseFor() Stmt {
 		update = p.parseExpr(true)
 	}
 	p.expect(tokRParen)
+
+	// Parse the body inside the loop context and build the node.
 	p.inLoop++
 	body := p.parseStmt()
 	p.inLoop--
@@ -1420,6 +1442,8 @@ func (p *parser) parseSwitch() *SwitchStmt {
 	disc := p.parseExpr(true)
 	p.expect(tokRParen)
 	p.expect(tokLBrace)
+
+	// Parse the case clauses until the closing brace.
 	p.inSwitch++
 	var cases []SwitchCase
 	for p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
@@ -1445,6 +1469,8 @@ func (p *parser) parseSwitch() *SwitchStmt {
 		}
 		cases = append(cases, SwitchCase{Sp: Span{Start: cStart, End: p.cur.start}, Test: test, Cons: cons})
 	}
+
+	// Close the switch and build the node.
 	p.inSwitch--
 	closeTok := p.expect(tokRBrace)
 	return &SwitchStmt{Sp: Span{Start: start, End: closeTok.end}, Disc: disc, Cases: cases}
@@ -1475,6 +1501,8 @@ func (p *parser) parseTry() *TryStmt {
 			handler = &CatchClause{Sp: Span{Start: cStart, End: body.Sp.End}, Param: param, Body: body}
 		}
 	}
+
+	// Parse the optional finally block and require a handler or a finalizer.
 	if p.cur.kind == tokFinally {
 		p.next()
 		finalBlock = p.parseBlock()
@@ -1483,6 +1511,8 @@ func (p *parser) parseTry() *TryStmt {
 		p.fail("Missing catch or finally after try", start)
 		return nil
 	}
+
+	// Compute the end of the statement and build the node.
 	end := block.Sp.End
 	if finalBlock != nil {
 		end = finalBlock.Sp.End
@@ -1621,6 +1651,7 @@ func (p *parser) parseExpr(allowIn bool) Expr {
 }
 
 func (p *parser) parseAssignExpr(allowIn bool) Expr {
+	// Bound the nesting depth of expression parsing.
 	if !p.enter() {
 		return nil
 	}
@@ -1639,6 +1670,7 @@ func (p *parser) parseAssignExpr(allowIn bool) Expr {
 		return nil
 	}
 
+	// Parse the left side as a conditional expression.
 	left := p.parseCondExpr(allowIn)
 	if p.err != nil {
 		return nil
@@ -1722,6 +1754,7 @@ func (p *parser) tryParseArrow(allowIn bool) *ArrowExpr {
 		}
 	}
 
+	// Parse the arrow parameters: a bare identifier or a parenthesized list.
 	var params []FuncParam
 	if p.cur.kind == tokIdent {
 		tok := p.next()
@@ -1755,6 +1788,8 @@ func (p *parser) tryParseArrow(allowIn bool) *ArrowExpr {
 	if isAsync {
 		p.inAsync++
 	}
+
+	// Parse the block or expression body.
 	var bodyStmt *BlockStmt
 	var bodyExpr Expr
 	var end uint32
@@ -1769,6 +1804,8 @@ func (p *parser) tryParseArrow(allowIn bool) *ArrowExpr {
 			end = bodyExpr.Span().End
 		}
 	}
+
+	// Leave the function context and build the arrow node.
 	if isAsync {
 		p.inAsync--
 	}
@@ -1949,6 +1986,7 @@ func (p *parser) parseUnaryExpr() Expr {
 		}
 	}
 
+	// Parse prefix unary operators, update operators and postfix expressions.
 	switch p.cur.kind {
 	case tokDelete, tokVoid, tokTypeof, tokPlus, tokMinus, tokTilde, tokBang:
 		op := unaryOpText(p.cur.kind)
@@ -2049,7 +2087,8 @@ func (p *parser) parseLeftHandSideExpr() Expr {
 		case tokDot:
 			p.next()
 			prop := p.expectPropName()
-			expr = &MemberExpr{Sp: Span{Start: expr.Span().Start, End: prop.end}, Object: expr, Property: &IdentExpr{Sp: Span{Start: prop.start, End: prop.end}, Name: prop.text}}
+			expr = &MemberExpr{Sp: Span{Start: expr.Span().Start, End: prop.end},
+				Object: expr, Property: &IdentExpr{Sp: Span{Start: prop.start, End: prop.end}, Name: prop.text}}
 		case tokOptChain:
 			hasOpt = true
 			p.next()
@@ -2063,7 +2102,8 @@ func (p *parser) parseLeftHandSideExpr() Expr {
 				expr = &CallExpr{Sp: Span{Start: expr.Span().Start, End: end}, Callee: expr, Args: args, Optional: true}
 			} else {
 				prop := p.expectPropName()
-				expr = &MemberExpr{Sp: Span{Start: expr.Span().Start, End: prop.end}, Object: expr, Property: &IdentExpr{Sp: Span{Start: prop.start, End: prop.end}, Name: prop.text}, Optional: true}
+				expr = &MemberExpr{Sp: Span{Start: expr.Span().Start, End: prop.end},
+					Object: expr, Property: &IdentExpr{Sp: Span{Start: prop.start, End: prop.end}, Name: prop.text}, Optional: true}
 			}
 		case tokLBracket:
 			p.next()
@@ -2124,7 +2164,8 @@ func (p *parser) parseNewExpr() Expr {
 		if p.cur.kind == tokDot {
 			p.next()
 			prop := p.expectPropName()
-			callee = &MemberExpr{Sp: Span{Start: callee.Span().Start, End: prop.end}, Object: callee, Property: &IdentExpr{Sp: Span{Start: prop.start, End: prop.end}, Name: prop.text}}
+			callee = &MemberExpr{Sp: Span{Start: callee.Span().Start, End: prop.end},
+				Object: callee, Property: &IdentExpr{Sp: Span{Start: prop.start, End: prop.end}, Name: prop.text}}
 		} else if p.cur.kind == tokLBracket {
 			p.next()
 			idx := p.parseExpr(true)
@@ -2140,6 +2181,8 @@ func (p *parser) parseNewExpr() Expr {
 			break
 		}
 	}
+
+	// Parse the optional argument list and build the node.
 	var args []Expr
 	end := callee.Span().End
 	if p.cur.kind == tokLParen {
@@ -2266,6 +2309,8 @@ func (p *parser) parseTemplateLiteral() *TemplateExpr {
 			RawQuasis:   []string{tok.raw},
 		}
 	}
+
+	// Collect the string parts and substituted expressions.
 	head := p.next()
 	quasis := []string{head.text}
 	valid := []bool{head.validCook}
@@ -2435,7 +2480,8 @@ func (p *parser) parseObjectLiteral() *ObjectExpr {
 			if p.err != nil {
 				return nil
 			}
-			props = append(props, ObjProp{Sp: Span{Start: pStart, End: val.Span().End}, Kind: ObjPropInit, Computed: computed, Key: keyExpr, KeyName: keyName, Value: val})
+			props = append(props, ObjProp{Sp: Span{Start: pStart, End: val.Span().End},
+				Kind: ObjPropInit, Computed: computed, Key: keyExpr, KeyName: keyName, Value: val})
 		} else {
 			// Shorthand property or cover initialized name (for destructuring assignment).
 			if computed || keyName == "" {
@@ -2469,6 +2515,8 @@ func (p *parser) parseFuncExpr(isAsync bool) *FuncExpr {
 		isGen = true
 		p.next()
 	}
+
+	// Parse the optional name, type parameters and parameters.
 	name := ""
 	if p.cur.kind == tokIdent {
 		name = p.next().text
@@ -2481,6 +2529,8 @@ func (p *parser) parseFuncExpr(isAsync bool) *FuncExpr {
 		p.next()
 		p.skipTSType()
 	}
+
+	// Parse the body inside the function context.
 	p.inFunc++
 	if isAsync {
 		p.inAsync++
@@ -2496,6 +2546,8 @@ func (p *parser) parseFuncExpr(isAsync bool) *FuncExpr {
 		p.inAsync--
 	}
 	p.inFunc--
+
+	// Report a body error and build the expression node.
 	if p.err != nil {
 		return nil
 	}
@@ -2520,6 +2572,8 @@ func (p *parser) parseClassExpr() *ClassExpr {
 	if p.typescript && p.cur.kind == tokLT {
 		p.skipTypeArgsOrParams()
 	}
+
+	// Parse the extends clause and the class body, then build the node.
 	var sup Expr
 	if p.cur.kind == tokExtends {
 		p.next()

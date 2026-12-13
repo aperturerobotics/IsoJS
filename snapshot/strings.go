@@ -2,10 +2,14 @@ package snapshot
 
 // Strings is the VM string and atom interner table.
 type Strings struct {
-	Bufs      []SavedStr
-	Atoms     []string
+	// Bufs are the string buffers by id.
+	Bufs []SavedStr
+	// Atoms are the interned strings by atom.
+	Atoms []string
+	// AtomIndex maps an interned string to its atom.
 	AtomIndex map[string]Atom
-	GC        GCState
+	// GC is the collection state of the string table.
+	GC GCState
 }
 
 // NewStrings creates an empty Strings table.
@@ -82,11 +86,14 @@ func (s *Strings) SaveFrom(baseBufs, baseAtoms int) ([]SavedStr, []string) {
 
 // RestoreFrom appends saved string buffers and atom names onto the table.
 func (s *Strings) RestoreFrom(baseBufs, baseAtoms int, texts []SavedStr, atoms []string) {
+	// Keep the baseline string buffers, truncating anything created after them, then append the saved ones.
 	if baseBufs <= len(s.Bufs) {
 		s.Bufs = append(s.Bufs[:baseBufs], texts...)
 	} else {
 		s.Bufs = append(s.Bufs, texts...)
 	}
+
+	// Keep the baseline atoms and rebuild the reverse index over them.
 	if baseAtoms <= len(s.Atoms) {
 		s.Atoms = s.Atoms[:baseAtoms]
 	}

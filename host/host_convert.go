@@ -68,6 +68,7 @@ func (c *toHost) fail(what string) error {
 }
 
 func (c *toHost) value(v Value, depth uint64) (HostValue, error) {
+	// Convert the primitive kinds directly.
 	switch v.Kind {
 	case ValUndef:
 		return HostValue{Kind: HostUndefined}, nil
@@ -89,6 +90,8 @@ func (c *toHost) value(v Value, depth uint64) (HostValue, error) {
 	case ValUninit:
 		return HostValue{Kind: HostHole}, nil
 	}
+
+	// Convert an object, rejecting missing objects, excessive depth and cycles.
 	id, _ := v.AsObj()
 	o := c.vm.GetObj(id)
 	if o == nil {
@@ -102,6 +105,8 @@ func (c *toHost) value(v Value, depth uint64) (HostValue, error) {
 	}
 	c.active[id] = true
 	defer delete(c.active, id)
+
+	// Convert the object by its kind.
 	switch o.Kind {
 	case KindFunction, KindNative, KindBound:
 		if c.takes && isHostNative(o) {
@@ -213,11 +218,14 @@ func (c *toHost) fields(id ID, depth uint64, skip map[string]bool) ([]HostEntry,
 
 // error converts an error: its name, message, cause and own fields.
 func (c *toHost) error(id ID, depth uint64) (HostValue, error) {
+	// Start from the error's name and its string message.
 	vm := c.vm
 	hv := HostValue{Kind: HostError, ErrName: errorName(vm, id)}
 	if p, ok := vm.Lookup(id, vm.Names.Message); ok && p.Flags&PropAccessor == 0 && p.Value.Kind == ValStr {
 		hv.Str = NewHostString(vm.Text(p.Value))
 	}
+
+	// Convert an own data cause property.
 	causeKey := vm.Atoms.Intern("cause")
 	if p, ok := vm.GetObj(id).Own(causeKey); ok && p.Flags&PropAccessor == 0 {
 		cause, err := c.value(p.Value, depth+1)
@@ -226,6 +234,8 @@ func (c *toHost) error(id ID, depth uint64) (HostValue, error) {
 		}
 		hv.Cause = &cause
 	}
+
+	// Convert the remaining own fields, skipping those carried elsewhere.
 	skip := map[string]bool{"cause": true, "name": true}
 	for k := range uncrossed {
 		skip[k] = true
@@ -255,12 +265,15 @@ func errorName(vm *VM, id ID) string {
 
 // bytesOf copies the bytes an ArrayBuffer, typed array or DataView holds.
 func bytesOf(vm *VM, o *Obj) []byte {
+	// Copy an ArrayBuffer's bytes, or nothing once it is detached.
 	if o.Kind == KindArrayBuffer {
 		if o.Buffer == nil || o.Buffer.Detached {
 			return []byte{}
 		}
 		return append([]byte{}, o.Buffer.Data...)
 	}
+
+	// Find the buffer behind the view, which may be detached.
 	view := o.View
 	if view == nil {
 		return []byte{}
@@ -269,11 +282,15 @@ func bytesOf(vm *VM, o *Obj) []byte {
 	if b == nil || b.Buffer == nil || b.Buffer.Detached {
 		return []byte{}
 	}
+
+	// Size the elements of the view.
 	data := b.Buffer.Data
 	size := 1
 	if o.Kind == KindTypedArray {
 		size = view.Elem.Size()
 	}
+
+	// Compute the view's byte range clamped to the buffer; a length tracking view follows the buffer end.
 	start := int(view.Offset)
 	if start > len(data) {
 		return []byte{}
@@ -303,6 +320,7 @@ func FromHost(vm *VM, hv HostValue, label string) (Value, error) {
 // resultFromHost converts a host call's value, recording it as a result
 // root when its owner's snapshot hooks can bring back its functions.
 func resultFromHost(vm *VM, hv HostValue, label, owner string) (Value, error) {
+	// Convert the result, remembering which host functions it created.
 	h := vm.Host
 	start := len(h.Functions)
 	v, err := fromHost(vm, &hv, "The result of "+label, place{owner: owner}, 0)
@@ -503,6 +521,7 @@ func errorFields(vm *VM, id ID, hv *HostValue, label string, depth uint64) error
 
 // newUint8Array makes a Uint8Array over a new ArrayBuffer holding a copy of data.
 func newUint8Array(vm *VM, data []byte) Value {
+	// Find the ArrayBuffer prototype and create the buffer holding a copy of the data.
 	bufProto, ok := globalProto(vm, "ArrayBuffer")
 	if !ok {
 		bufProto = vm.Realm.ObjectProto
@@ -510,6 +529,8 @@ func newUint8Array(vm *VM, data []byte) Value {
 	b := NewObj(KindArrayBuffer, bufProto)
 	b.Buffer = &ArrayBuffer{Data: append([]byte{}, data...), MaxLen: -1}
 	buf := vm.Alloc(b)
+
+	// Find the Uint8Array prototype and clamp the length a view can address.
 	proto, ok := globalProto(vm, "Uint8Array")
 	if !ok {
 		proto = vm.Realm.ObjectProto
@@ -518,6 +539,8 @@ func newUint8Array(vm *VM, data []byte) Value {
 	if length > math.MaxUint32 {
 		length = math.MaxUint32
 	}
+
+	// Create the view over the buffer.
 	t := NewObj(KindTypedArray, proto)
 	t.View = &TypedArray{Buffer: buf, Elem: ElemUint8, Length: uint32(length)}
 	return ObjValue(vm.Alloc(t))

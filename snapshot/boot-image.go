@@ -3,24 +3,42 @@ package snapshot
 // BootImage holds the cached VM state produced by running a runtime's boot modules once.
 // Each subsequent run clones from BootImage so boot module interpretation is paid only once.
 type BootImage struct {
-	Atoms         *Strings
-	HeapObjs      []Obj
-	HeapWeak      bool
-	Cells         []Slot
-	Realm         Realm
-	Names         Names
-	GlobalMap     map[Atom]Value
-	CharStrs      []StrID
-	Protos        []*FuncProto
-	Consts        []Value
-	Templates     []TemplateSite
-	TemplateObjs  []*ID
-	Globals       []Value
-	GlobalNames   []Atom
+	// Atoms is the string table at the end of boot.
+	Atoms *Strings
+	// HeapObjs are the heap objects created by boot.
+	HeapObjs []Obj
+	// HeapWeak records whether the boot heap tracks weak references.
+	HeapWeak bool
+	// Cells are the variable cells created by boot.
+	Cells []Slot
+	// Realm holds the intrinsic prototype ids.
+	Realm Realm
+	// Names holds the pre-interned well known property atoms.
+	Names Names
+	// GlobalMap maps global names to their values.
+	GlobalMap map[Atom]Value
+	// CharStrs caches the single character strings by code unit.
+	CharStrs []StrID
+	// Protos are the function prototypes compiled during boot.
+	Protos []*FuncProto
+	// Consts is the constant pool built during boot.
+	Consts []Value
+	// Templates are the template literal sites registered during boot.
+	Templates []TemplateSite
+	// TemplateObjs caches the template objects created for Templates.
+	TemplateObjs []*ID
+	// Globals holds global variable slots in declaration order.
+	Globals []Value
+	// GlobalNames holds the atom for each entry of Globals.
+	GlobalNames []Atom
+	// LoadedSources are the module sources loaded during boot.
 	LoadedSources []*ModuleSource
-	BigInts       BigIntIntern
-	ArraysWalked  bool
-	Digest        string
+	// BigInts is the BigInt intern table.
+	BigInts BigIntIntern
+	// ArraysWalked records that existing arrays were already converted to the dense form.
+	ArraysWalked bool
+	// Digest identifies this image; a restore must match it.
+	Digest string
 }
 
 // NewVM clones this BootImage into an independent VM ready to run user code.

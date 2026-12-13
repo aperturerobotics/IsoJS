@@ -2,22 +2,34 @@ package host
 
 // Obj is a heap object: its prototype, own properties and kind payload.
 type Obj struct {
+	// Kind selects the kind payload.
 	Kind ObjKind
 	// Proto is the prototype object, or NoID for null.
-	Proto      ID
+	Proto ID
+	// Extensible reports that new properties may be added.
 	Extensible bool
-	Props      []PropEntry
+	// Props are the own properties in insertion order.
+	Props []PropEntry
 
-	// Kind payloads; only those matching Kind are set.
-	Elems     []Value
-	Closure   *Closure
-	Native    *NativeFn
-	Bound     *BoundFn
-	Promise   *Promise
-	Entries   []MapEntry
-	Buffer    *ArrayBuffer
-	View      *TypedArray
-	Proxy     *ProxyData
+	// Elems holds an array's elements. This and the fields below are the kind payloads; only those matching Kind are set.
+	Elems []Value
+	// Closure is the payload of a function.
+	Closure *Closure
+	// Native is the payload of a native function.
+	Native *NativeFn
+	// Bound is the payload of a bound function.
+	Bound *BoundFn
+	// Promise is the payload of a promise.
+	Promise *Promise
+	// Entries is the payload of a Map or Set.
+	Entries []MapEntry
+	// Buffer is the payload of an ArrayBuffer.
+	Buffer *ArrayBuffer
+	// View is the payload of a typed array or DataView.
+	View *TypedArray
+	// Proxy is the payload of a Proxy.
+	Proxy *ProxyData
+	// Namespace is the payload of a module namespace.
 	Namespace *NamespaceData
 	// Coroutine indexes VM.Coroutines for a generator.
 	Coroutine uint32
@@ -25,7 +37,8 @@ type Obj struct {
 	Prim Value
 	// Source and Flags are a RegExp's pattern and flags.
 	Source string
-	Flags  string
+	// Flags is a RegExp's flags.
+	Flags string
 	// Failure is an error's record of where it failed, when it has one.
 	Failure *ErrorInfo
 }

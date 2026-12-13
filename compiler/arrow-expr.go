@@ -1,13 +1,20 @@
 package compiler
 
+// ArrowExpr is the AST node for an arrow expression.
 type ArrowExpr struct {
-	Sp       Span
-	Params   []FuncParam
+	// Sp is the source span of the node.
+	Sp Span
+	// Params lists the formal parameters in order.
+	Params []FuncParam
+	// BodyStmt is the block body, or nil for an expression body.
 	BodyStmt *BlockStmt
+	// BodyExpr is the expression body, or nil for a block body.
 	BodyExpr Expr
-	Async    bool
+	// Async reports whether the function is async.
+	Async bool
 }
 
+// Span returns the source span of the node.
 func (e *ArrowExpr) Span() Span { return e.Sp }
 
 func (e *ArrowExpr) exprNode() {}

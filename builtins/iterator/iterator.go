@@ -12,11 +12,17 @@ import (
 type HelperOp uint8
 
 const (
+	// HelperWrap wraps an iterator without transforming its values.
 	HelperWrap HelperOp = iota
+	// HelperMap applies a mapper to each value.
 	HelperMap
+	// HelperFilter keeps values for which the predicate is truthy.
 	HelperFilter
+	// HelperTake stops after a limit of values.
 	HelperTake
+	// HelperDrop skips a limit of leading values.
 	HelperDrop
+	// HelperFlatMap flattens the iterables the mapper returns.
 	HelperFlatMap
 )
 
@@ -24,25 +30,40 @@ const (
 type HelperState uint8
 
 const (
+	// HelperStart marks a helper that has not produced a value yet.
 	HelperStart HelperState = iota
+	// HelperSuspended marks a helper paused at a yield.
 	HelperSuspended
+	// HelperRunning marks a helper that is executing a step.
 	HelperRunning
+	// HelperDone marks a helper that is exhausted or closed.
 	HelperDone
 )
 
 // Helper stores the state of a lazy iterator helper over an underlying iterator record.
 type Helper struct {
-	Iter      vm.Value
-	Next      vm.Value
-	Op        HelperOp
-	Fn        vm.Value
-	Limit     float64
+	// Iter is the underlying iterator object.
+	Iter vm.Value
+	// Next is the cached next method of the underlying iterator.
+	Next vm.Value
+	// Op selects the transformation applied to each value.
+	Op HelperOp
+	// Fn is the mapper or predicate callback, if the Op takes one.
+	Fn vm.Value
+	// Limit is the take or drop count.
+	Limit float64
+	// InnerIter is the active inner iterator while flat mapping.
 	InnerIter vm.Value
+	// InnerNext is the cached next method of the inner iterator.
 	InnerNext vm.Value
-	HasInner  bool
-	Counter   float64
-	State     HelperState
-	Site      vm.Value
+	// HasInner reports whether an inner iterator is active.
+	HasInner bool
+	// Counter counts the values seen so far.
+	Counter float64
+	// State is the lifecycle state of the helper.
+	State HelperState
+	// Site is the helper object that owns this state.
+	Site vm.Value
 }
 
 // Setup installs Iterator.prototype.next and @@iterator in v.
@@ -83,6 +104,8 @@ func exoticStep(v *vm.VM, id vm.Id) (vm.Value, bool) {
 	if idx == exhausted {
 		return vm.UndefVal(), false
 	}
+
+	// Read the element at the current position from a byte buffer or an array.
 	var el vm.Value
 	if bd, ok := v.AsBytes(ed.Target); ok {
 		data := bd.Slice()
@@ -104,6 +127,8 @@ func exoticStep(v *vm.VM, id vm.Id) (vm.Value, bool) {
 	} else {
 		return vm.UndefVal(), false
 	}
+
+	// Advance the position and shape the result by iteration kind.
 	ed.Pos++
 	switch ed.Kind {
 	case vm.IterKeys:
@@ -463,6 +488,7 @@ func helperNext(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error
 	}
 	h.State = HelperRunning
 
+	// Step the helper and mark it done when the underlying iterator throws.
 	val, done, err := stepHelper(v, h)
 	if err != nil {
 		h.State = HelperDone
@@ -701,6 +727,7 @@ func itReduce(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 		counter = 1.0
 	}
 
+	// Fold each remaining element into the accumulator.
 	for ; ; counter++ {
 		val, done, err := stepRecord(v, iter, next)
 		if err != nil {

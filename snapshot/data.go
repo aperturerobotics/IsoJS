@@ -6,11 +6,17 @@ import (
 
 // Data represents plain JSON-like structured data that may contain unpaired UTF-16 strings.
 type Data struct {
-	Kind   DataKind
-	Bool   bool
-	Num    float64
-	Str    HostString
-	Array  []Data
+	// Kind selects which of the remaining fields is populated.
+	Kind DataKind
+	// Bool is the value when Kind is DataBool.
+	Bool bool
+	// Num is the value when Kind is DataNumber.
+	Num float64
+	// Str is the value when Kind is DataString.
+	Str HostString
+	// Array holds the elements when Kind is DataArray.
+	Array []Data
+	// Object holds the fields when Kind is DataObject.
 	Object []DataField
 }
 

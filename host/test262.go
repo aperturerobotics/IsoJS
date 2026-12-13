@@ -31,6 +31,7 @@ var test262Grace = 2 * time.Second
 // own goroutine: exec compiles and runs code in the VM it is given. A panic is
 // an internal error, and a run that outlives its timeout by far is a timeout.
 func RunTest262(code string, timeoutMS uint64, exec func(vm *VM, code string) error) Test262Run {
+	// Run the test on its own goroutine and collect its diagnostic through a channel.
 	state := &Test262State{}
 	out := make(chan *Diagnostic, 1)
 	go func() {
@@ -59,6 +60,7 @@ func RunTest262(code string, timeoutMS uint64, exec func(vm *VM, code string) er
 
 // runTest262Here runs code in a fresh VM on this goroutine.
 func runTest262Here(code string, timeoutMS uint64, exec func(vm *VM, code string) error, state *Test262State) *Diagnostic {
+	// Create a VM with the timeout and install the harness.
 	limits := DefaultLimits()
 	limits.TimeoutMS = timeoutMS
 	vm := NewVM(BareRunHost(), limits, nil)
@@ -96,6 +98,7 @@ func test262Failure(vm *VM, err error) *Diagnostic {
 // InstallTest262Harness defines the harness globals in vm, recording $DONE
 // calls in state.
 func InstallTest262Harness(vm *VM, state *Test262State) {
+	// Create the Test262Error prototype and a helper that makes functions sharing it.
 	proto := vm.Alloc(NewObj(KindOrdinary, vm.Realm.ObjectProto))
 	vm.DefineProp(proto, vm.Names.Name, vm.NewString("Test262Error"), PropHidden)
 	vm.DefineProp(proto, vm.Names.Message, vm.NewString(""), PropHidden)
@@ -106,6 +109,7 @@ func InstallTest262Harness(vm *VM, state *Test262State) {
 	}
 	global := func(name string, id ID) { vm.Globals[vm.Atoms.Intern(name)] = ObjValue(id) }
 
+	// Define the Test262Error constructor and link it to its prototype.
 	ctor := withProto("Test262Error", 1, test262Error)
 	vm.GetObj(ctor).Native.Ctor = true
 	vm.DefineProp(ctor, vm.Names.Prototype, ObjValue(proto), 0)
@@ -113,10 +117,12 @@ func InstallTest262Harness(vm *VM, state *Test262State) {
 	vm.DefineProp(ctor, vm.Atoms.Intern("thrower"), ObjValue(withProto("thrower", 1, test262Thrower)), PropHidden)
 	global("Test262Error", ctor)
 
+	// Define compareArray and its format helper as globals.
 	compare := withProto("compareArray", 2, compareArray)
 	vm.DefineProp(compare, vm.Atoms.Intern("format"), ObjValue(vm.NewNative("format", 1, compareFormat)), PropHidden)
 	global("compareArray", compare)
 
+	// Define the assert function with its method table.
 	assert := withProto("$assert", 2, assertTrue)
 	for _, c := range []struct {
 		name   string
@@ -134,6 +140,7 @@ func InstallTest262Harness(vm *VM, state *Test262State) {
 	}
 	global("$assert", assert)
 
+	// Define $DONE, which records how the asynchronous test finished.
 	global("$DONE", vm.NewNative("$DONE", 1, func(vm *VM, _ Value, args []Value) (Value, error) {
 		var shown *string
 		if e := argAt(args, 0); e.Kind != ValUndef {
@@ -248,6 +255,7 @@ func strictEqual(vm *VM, a, b Value) bool {
 // in the actual array are not compared, and a hole in the expected one reads
 // as undefined.
 func arraysEqual(vm *VM, a, b Value) bool {
+	// Both values must be objects.
 	ai, ok1 := a.AsObj()
 	bi, ok2 := b.AsObj()
 	if !ok1 || !ok2 {
@@ -289,6 +297,7 @@ func compareFormat(vm *VM, _ Value, args []Value) (Value, error) {
 }
 
 func assertTrue(vm *VM, _ Value, args []Value) (Value, error) {
+	// A true boolean passes.
 	v := argAt(args, 0)
 	if v.Kind == ValBool && v.Bool {
 		return UndefValue(), nil
@@ -351,6 +360,7 @@ func assertThrown(vm *VM, _ Value, args []Value) (Value, error) {
 
 // checkThrown checks that thrown is an object made by expected.
 func checkThrown(vm *VM, expected, thrown Value, p string) (Value, error) {
+	// The thrown value must be an object.
 	id, ok := thrown.AsObj()
 	if !ok {
 		return harnessFail(vm, p+"Thrown value was not an object!")
@@ -369,6 +379,7 @@ func checkThrown(vm *VM, expected, thrown Value, p string) (Value, error) {
 // assertThrows is assert.throws(expected, fn, message): it calls fn and
 // checks it throws an object made by expected.
 func assertThrows(vm *VM, _ Value, args []Value) (Value, error) {
+	// Read the arguments and require a callable.
 	expected, fn := argAt(args, 0), argAt(args, 1)
 	p := prefix(vm, argAt(args, 2))
 	if !vm.IsCallable(fn) {
@@ -443,6 +454,7 @@ func show262(vm *VM, v Value, depth int) string {
 
 // quoteJSON quotes s as JSON.stringify does.
 func quoteJSON(s string) string {
+	// Quote the string, escaping each rune.
 	var b strings.Builder
 	b.WriteByte('"')
 	for i := 0; i < len(s); {

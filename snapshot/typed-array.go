@@ -2,9 +2,13 @@ package snapshot
 
 // TypedArray represents a view over a SharedBytes buffer.
 type TypedArray struct {
-	Kind   TypedArrayKind
-	Buf    *SharedBytes
+	// Kind is the element type.
+	Kind TypedArrayKind
+	// Buf is the backing buffer.
+	Buf *SharedBytes
+	// Offset is the byte offset into Buf.
 	Offset int
+	// Length is the number of elements.
 	Length int
 }
 

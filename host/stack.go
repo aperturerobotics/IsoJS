@@ -53,6 +53,7 @@ func SameValue(a, b Value) bool {
 // LineColWithOffset returns the 1-based line and UTF-16 column of byte offset
 // in code, less lineOffset wrapper lines (a line inside the wrapper is line 1).
 func LineColWithOffset(code string, offset, lineOffset uint32) (uint32, uint32) {
+	// Count lines and columns up to the offset, clamped to the source.
 	end := min(int(offset), len(code))
 	line, column := uint32(1), uint32(1)
 
@@ -144,12 +145,14 @@ func (vm *VM) StackTraceAt(siteOffset *uint32, source uint32) string {
 // promise settled (NoID for none) while the program is elsewhere: the stack
 // starts at the frame awaiting it, when that frame awaits the call at top.
 func (vm *VM) StackTraceSettled(top *uint32, topSource uint32, settled ID) string {
+	// Collect the trace text and count the frames shown.
 	var trace strings.Builder
 	shown := 0
 
 	// root is the coroutine whose promise the async walk follows.
 	root, hasRoot := uint32(0), false
 
+	// Without a settled promise, list the synchronous frames, innermost first.
 	if settled == NoID {
 		// Sync frames, innermost first.
 		for i := len(vm.Frames) - 1; i >= 0 && shown < StackLimit; i-- {
@@ -230,6 +233,7 @@ func (vm *VM) frameSite(f *Frame) (uint32, bool) {
 // frameEncloses reports whether a failure at top happened in frame i: at the
 // instruction it is at, a part of it, or the call an await there awaits.
 func (vm *VM) frameEncloses(i int, top uint32) bool {
+	// Check the frame's call position against top.
 	f := &vm.Frames[i]
 	at := max(int(f.PC)-1, 0)
 	if pos, ok := posAt(f.Proto, at); ok && pos == top {
@@ -263,6 +267,7 @@ func (vm *VM) frameName(i int) (string, bool) {
 // nameOf returns the name a frame of proto called as callee shows: the
 // callee's name property, else the function's own name, else <anonymous>.
 func (vm *VM) nameOf(proto *FuncProto, callee Value) (string, bool) {
+	// Program bodies and module entries have no name of their own.
 	if proto == nil || proto.IsProgram || proto.IsModuleEntry {
 		return "", false
 	}
@@ -305,6 +310,7 @@ func (vm *VM) awaiter(p ID) (uint32, bool) {
 // parkedFrame returns the frame coroutine c waits in: its function, its pc and
 // its callee.
 func (vm *VM) parkedFrame(c uint32) (*FuncProto, uint32, Value, bool) {
+	// Look up the coroutine's saved state; an unknown coroutine has none.
 	if int(c) >= len(vm.Coroutines) {
 		return nil, 0, Value{}, false
 	}
@@ -335,6 +341,7 @@ func (vm *VM) StackLine(offset uint32, name string, source uint32) string {
 // one above it. A name is cut to one line of at most 200 UTF-16 units, so it
 // cannot make lines of its own.
 func (vm *VM) stackLineAs(offset uint32, name string, named, awaiting bool, source uint32) string {
+	// Locate the line and column in the frame's source and build the location text.
 	file, code, lineOffset := vm.sourceInfo(source)
 	line, column := LineColWithOffset(code, offset, lineOffset)
 	at := ""
@@ -420,6 +427,7 @@ func (vm *VM) LocateHostFailure(id ID, offset, source uint32, settled ID) {
 // unless that is known already. A value that is not an error gets the
 // program's stack there; an error made with no failure info gets its lines.
 func (vm *VM) SeeThrown(e Value) {
+	// Remember the thrown value and where it was thrown unless it is already the last one.
 	if vm.LastThrown == nil || !SameValue(vm.LastThrown.Value, e) {
 		site, ok := vm.CallLocation()
 		vm.LastThrown = &Thrown{Value: e, Site: site, HasSite: ok}
@@ -489,6 +497,7 @@ func (vm *VM) StackAtHandler(id ID) { vm.setStackValue(id, UndefValue()) }
 // failure's stack not read yet names the frame's site, where the program
 // observed it (none in a native frame).
 func (vm *VM) StackCaught(e Value, frameIdx int) {
+	// Ignore values that are not objects and frames outside the stack.
 	id, ok := e.AsObj()
 	if !ok || frameIdx < 0 || frameIdx >= len(vm.Frames) {
 		return
@@ -524,6 +533,7 @@ func (vm *VM) LocateStack(id ID, offset, source uint32) {
 // LocateStackSettled is LocateStack for a host call at offset that settles
 // the promise settled (see StackTraceSettled).
 func (vm *VM) LocateStackSettled(id ID, offset, source uint32, settled ID) {
+	// Ignore a missing object.
 	o := vm.GetObj(id)
 	if o == nil {
 		return
@@ -540,6 +550,7 @@ func (vm *VM) LocateStackSettled(id ID, offset, source uint32, settled ID) {
 		return
 	}
 
+	// Compute the trace and record it on the error.
 	line := vm.StackTraceSettled(&offset, source, settled)
 	o = vm.GetObj(id)
 	if traced {
@@ -556,6 +567,7 @@ func (vm *VM) LocateStackSettled(id ID, offset, source uint32, settled ID) {
 // header, the error's name and message read without running code, then its
 // lines. The result is its value from then on.
 func (vm *VM) FixStack(id ID, key Atom) Value {
+	// Ignore a missing object.
 	o := vm.GetObj(id)
 	if o == nil {
 		return UndefValue()

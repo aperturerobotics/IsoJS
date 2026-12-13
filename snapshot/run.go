@@ -6,6 +6,7 @@ import (
 
 // Run holds per-run metadata and identifier shared with extensions and snapshots.
 type Run struct {
+	// ID is the run identifier.
 	ID       string
 	mu       sync.Mutex
 	metadata Data

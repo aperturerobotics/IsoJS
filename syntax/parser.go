@@ -249,6 +249,7 @@ func (p *Parser) parseVarDecl(consumeSemi bool) *VarDecl {
 		kind = VarKindConst
 	}
 
+	// Parse the comma-separated declarators until no comma follows.
 	var decls []VarDeclarator
 	for p.err == nil {
 		pat := p.parseBindingPat()
@@ -299,6 +300,8 @@ func (p *Parser) parseIfStmt() Stmt {
 	test := p.parseExpr()
 	p.expect(TokRParen)
 	cons := p.parseStmt()
+
+	// Compute the end of the span from the consequent and the optional else branch.
 	var alt Stmt
 	end := start
 	if cons != nil {
@@ -323,6 +326,8 @@ func (p *Parser) parseWhileStmt() Stmt {
 	p.inLoop++
 	body := p.parseStmt()
 	p.inLoop--
+
+	// Extend the span to the end of the body.
 	end := start
 	if body != nil {
 		end = body.GetSpan().End
@@ -338,6 +343,8 @@ func (p *Parser) parseDoWhileStmt() Stmt {
 	p.inLoop--
 	p.expect(TokWhile)
 	p.expect(TokLParen)
+
+	// Parse the parenthesized test and the optional trailing semicolon.
 	test := p.parseExpr()
 	end := p.expect(TokRParen).Span.End
 	if p.cur.Kind == TokSemi {
@@ -395,10 +402,14 @@ func (p *Parser) parseForInOfTail(start uint32, isAwait bool, decl *VarDecl, pat
 	} else {
 		right = p.parseExpr()
 	}
+
+	// Parse the closing parenthesis and the loop body with loop context active.
 	p.expect(TokRParen)
 	p.inLoop++
 	body := p.parseStmt()
 	p.inLoop--
+
+	// Extend the span to the end of the body.
 	end := start
 	if body != nil {
 		end = body.GetSpan().End
@@ -431,15 +442,21 @@ func (p *Parser) parseClassicForTail(start uint32, initDecl *VarDecl, initExpr E
 	if p.cur.Kind != TokSemi {
 		test = p.parseExpr()
 	}
+
+	// Parse the optional update clause.
 	p.expect(TokSemi)
 	var update Expr
 	if p.cur.Kind != TokRParen {
 		update = p.parseExpr()
 	}
+
+	// Parse the closing parenthesis and the loop body with loop context active.
 	p.expect(TokRParen)
 	p.inLoop++
 	body := p.parseStmt()
 	p.inLoop--
+
+	// Extend the span to the end of the body.
 	end := start
 	if body != nil {
 		end = body.GetSpan().End
@@ -462,6 +479,7 @@ func (p *Parser) parseSwitchStmt() Stmt {
 	p.expect(TokRParen)
 	p.expect(TokLBrace)
 
+	// Parse the case and default clauses until the closing brace.
 	p.inSwitch++
 	var cases []SwitchCase
 	for p.cur.Kind != TokRBrace && p.cur.Kind != TokEOF && p.err == nil {
@@ -504,6 +522,7 @@ func (p *Parser) parseTryStmt() Stmt {
 	var finalizer *BlockStmt
 	end := block.Span.End
 
+	// Parse the optional catch clause and its optional binding.
 	if p.cur.Kind == TokCatch {
 		cStart := p.next().Span.Start
 		var param Pat
@@ -692,6 +711,7 @@ func (p *Parser) parseFuncNode(isAsync, isExpr, isMethod bool) *FuncNode {
 		p.next()
 	}
 
+	// Parse the optional function name, which methods do not have.
 	var id *IdentPat
 	if !isMethod && (p.cur.Kind == TokIdent || p.cur.Kind == TokAwait || p.cur.Kind == TokYield) {
 		tok := p.next()
@@ -701,6 +721,7 @@ func (p *Parser) parseFuncNode(isAsync, isExpr, isMethod bool) *FuncNode {
 		p.skipTSTypeParams()
 	}
 
+	// Parse the parameter list and skip an optional TypeScript return type.
 	params := p.parseParamList(false)
 	if p.opts.TypeScript && p.cur.Kind == TokColon {
 		p.next()
@@ -840,6 +861,7 @@ func (p *Parser) parseClassNode(isExpr, abstract, declare, decorated bool) *Clas
 		}
 	}
 
+	// Parse class elements until the closing brace, noting constructor parameter properties.
 	p.expect(TokLBrace)
 	var body []ClassElem
 	hasParamProps := false
@@ -885,7 +907,8 @@ func (p *Parser) parseClassElem() (ClassElem, bool) {
 			p.next()
 			continue
 		}
-		if p.opts.TypeScript && p.isTSModifier() && p.peekTok().Kind != TokLParen && p.peekTok().Kind != TokAssign && p.peekTok().Kind != TokSemi && p.peekTok().Kind != TokColon {
+		if p.opts.TypeScript && p.isTSModifier() && p.peekTok().Kind != TokLParen && p.peekTok().Kind != TokAssign && p.peekTok().Kind != TokSemi &&
+			p.peekTok().Kind != TokColon {
 			if p.isIdentWord("abstract") {
 				isAbstract = true
 			}
@@ -924,7 +947,8 @@ func (p *Parser) parseClassElem() (ClassElem, bool) {
 	isAsync := false
 	isGen := false
 	kind := ClassMethodKind
-	if p.isIdentWord("async") && !p.peekTok().LineBreak && p.peekTok().Kind != TokLParen && p.peekTok().Kind != TokAssign && p.peekTok().Kind != TokSemi && p.peekTok().Kind != TokColon {
+	if p.isIdentWord("async") && !p.peekTok().LineBreak && p.peekTok().Kind != TokLParen && p.peekTok().Kind != TokAssign && p.peekTok().Kind != TokSemi &&
+		p.peekTok().Kind != TokColon {
 		isAsync = true
 		p.next()
 	}
@@ -1253,7 +1277,8 @@ func (p *Parser) skipTSType() {
 					return
 				}
 			}
-			if p.cur.LineBreak && (p.cur.Kind == TokReturn || p.cur.Kind == TokConst || p.cur.Kind == TokLet || p.cur.Kind == TokVar || p.cur.Kind == TokFunction || p.cur.Kind == TokClass || p.cur.Kind == TokIf || p.cur.Kind == TokFor || p.cur.Kind == TokWhile) {
+			if p.cur.LineBreak && (p.cur.Kind == TokReturn || p.cur.Kind == TokConst || p.cur.Kind == TokLet || p.cur.Kind == TokVar || p.cur.Kind == TokFunction ||
+				p.cur.Kind == TokClass || p.cur.Kind == TokIf || p.cur.Kind == TokFor || p.cur.Kind == TokWhile) {
 				return
 			}
 		}
@@ -1329,6 +1354,8 @@ func (p *Parser) hasParamPropertiesAhead() bool {
 	savedCur := p.cur
 	savedPeek := p.peek
 	savedHasPeek := p.hasPeek
+
+	// Restore the saved lexer state on return and require an opening parenthesis.
 	defer func() {
 		p.lex.SetPos(savedPos)
 		p.cur = savedCur
@@ -1338,6 +1365,8 @@ func (p *Parser) hasParamPropertiesAhead() bool {
 	if p.cur.Kind != TokLParen {
 		return false
 	}
+
+	// Scan the balanced parameters for a property modifier at depth one.
 	p.next()
 	depth := 1
 	for depth > 0 && p.cur.Kind != TokEOF {

@@ -2,10 +2,16 @@ package syntax
 
 // ObjectProp represents one entry in an ObjectExpr.
 type ObjectProp struct {
-	Kind      PropKind
-	Key       Expr // nil for PropSpread
-	Value     Expr
-	Computed  bool
+	// Kind is the property category.
+	Kind PropKind
+	// Key is the property key, or nil for spread.
+	Key Expr
+	// Value is the property value expression.
+	Value Expr
+	// Computed reports whether the key is a bracketed expression.
+	Computed bool
+	// Shorthand reports whether the property uses shorthand syntax.
 	Shorthand bool
-	Span      Span
+	// Span is the source range covered by the node.
+	Span Span
 }

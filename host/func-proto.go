@@ -7,21 +7,30 @@ import (
 // FuncProto is a compiled function: its code, metadata and shape.
 type FuncProto struct {
 	// IC is the function's inline cache, sized by Meta.ICLen.
-	IC   IC
+	IC IC
+	// Code is the instruction sequence.
 	Code []Op
+	// Meta is the cold metadata shared by every VM that loads the function.
 	Meta *ProtoMeta
+	// Name is the function name atom.
 	Name Atom
 	// NParams is the number of declared parameters; Length is the function's
 	// length property.
 	NParams uint32
-	Length  uint32
+	// Length is the length property.
+	Length uint32
+	// NLocals is the number of local slots the frame needs.
 	NLocals uint32
 	// SourceTag is the source the code came from (see CallSite).
-	SourceTag   uint32
-	IsAsync     bool
+	SourceTag uint32
+	// IsAsync marks an async function.
+	IsAsync bool
+	// IsGenerator marks a generator function.
 	IsGenerator bool
-	IsArrow     bool
-	IsProgram   bool
+	// IsArrow marks an arrow function.
+	IsArrow bool
+	// IsProgram marks the program body.
+	IsProgram bool
 	// IsModuleEntry marks the top-level entry of a synchronous compiled module.
 	IsModuleEntry bool
 	// Class is ClassNone, ClassBase or ClassDerived.

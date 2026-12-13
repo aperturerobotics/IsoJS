@@ -291,6 +291,7 @@ func mapGet(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error)
 }
 
 func mapSet(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	// Validate the receiver and fetch the key to store.
 	_, tbl, err := requireTable(m, this, false, "set")
 	if err != nil {
 		return vm.Undef(), err
@@ -342,6 +343,7 @@ func mapGetOrInsertComputed(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (
 }
 
 func setAdd(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	// Validate the receiver and fetch the value to add.
 	_, tbl, err := requireTable(m, this, true, "add")
 	if err != nil {
 		return vm.Undef(), err
@@ -539,7 +541,8 @@ func promiseCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, e
 	executor := vm.Arg(args, 0)
 	if !m.SupportedCallback(executor) {
 		if m.TypeOf(executor) == "function" {
-			return vm.Undef(), m.ThrowTypeError("new Promise(...) cannot use this callable as an executor; wrap it in an arrow function, e.g. (resolve, reject) => fn(resolve, reject).")
+			return vm.Undef(), m.ThrowTypeError("new Promise(...) cannot use this callable as an executor; " +
+				"wrap it in an arrow function, e.g. (resolve, reject) => fn(resolve, reject).")
 		}
 		return vm.Undef(), m.ThrowTypeError("new Promise(...) expects an executor function (e.g. new Promise((resolve, reject) => { ... })).")
 	}
@@ -704,7 +707,9 @@ func reactionHandler(m *vm.VM, f vm.Value, method string) (vm.Value, error) {
 		return f, nil
 	}
 	if m.TypeOf(f) == "function" {
-		return vm.Undef(), m.ThrowTypeError(fmt.Sprintf("Promise.prototype.%s cannot use this callable as a handler; wrap it in an arrow function, e.g. (value) => fn(value).", method))
+		return vm.Undef(), m.ThrowTypeError(fmt.Sprintf(
+			"Promise.prototype.%s cannot use this callable as a handler; "+
+				"wrap it in an arrow function, e.g. (value) => fn(value).", method))
 	}
 	return vm.Undef(), nil
 }
@@ -719,6 +724,8 @@ func promiseThen(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, e
 	if err != nil {
 		return vm.Undef(), err
 	}
+
+	// Resolve the rejection handler and register the reaction on a derived promise.
 	onRej, err := reactionHandler(m, vm.Arg(args, 1), "then")
 	if err != nil {
 		return vm.Undef(), err

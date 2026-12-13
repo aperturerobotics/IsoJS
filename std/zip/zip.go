@@ -11,14 +11,19 @@ import (
 type ZipErrorKind uint8
 
 const (
+	// ZipErrInvalidArchive reports archive bytes that cannot be parsed.
 	ZipErrInvalidArchive ZipErrorKind = iota
+	// ZipErrWriteFailed reports a failure while building an archive.
 	ZipErrWriteFailed
+	// ZipErrReadFailed reports a failure while reading an entry.
 	ZipErrReadFailed
 )
 
 // ZipError describes a failure creating or reading a zip archive.
 type ZipError struct {
-	Kind    ZipErrorKind
+	// Kind classifies the failure.
+	Kind ZipErrorKind
+	// Message describes the failure.
 	Message string
 }
 

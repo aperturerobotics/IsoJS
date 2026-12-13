@@ -344,6 +344,7 @@ func (c *bytecodeCompiler) emit(op Op) int {
 		}
 	}
 
+	// Append the instruction with its source position and return its index.
 	f.code = append(f.code, op)
 	f.pos = append(f.pos, pos)
 	return len(f.code) - 1
@@ -569,6 +570,7 @@ func (c *bytecodeCompiler) allocSym(sid symID) symStore {
 		kind = storeCell
 	}
 
+	// Build the store for the symbol and remember it for later lookups.
 	st := symStore{
 		kind:  kind,
 		index: slot,
@@ -585,10 +587,13 @@ func (c *bytecodeCompiler) resolveStore(sid symID) symStore {
 }
 
 func (c *bytecodeCompiler) resolveStoreAt(fnIdx int, sid symID) symStore {
+	// Reuse the store already resolved for this function.
 	f := c.fns[fnIdx]
 	if st, ok := f.stores[sid]; ok {
 		return st
 	}
+
+	// A symbol owned by this function gets a local slot, or a cell when closures capture it.
 	sym := &c.sem.symbols[sid]
 	if sym.fnScope == f.fnScope {
 		slot := f.nlocals
@@ -601,6 +606,7 @@ func (c *bytecodeCompiler) resolveStoreAt(fnIdx int, sid symID) symStore {
 		f.stores[sid] = st
 		return st
 	}
+
 	// Resolve in enclosing function and capture into current function's upvalue list.
 	if fnIdx == 0 {
 		slot := f.nlocals
@@ -609,6 +615,8 @@ func (c *bytecodeCompiler) resolveStoreAt(fnIdx int, sid symID) symStore {
 		f.stores[sid] = st
 		return st
 	}
+
+	// Capture the outer function's store as an upvalue of this function.
 	outer := c.resolveStoreAt(fnIdx-1, sid)
 	capKind := CaptureCell
 	if outer.kind == storeUpval {
@@ -720,6 +728,7 @@ func (c *bytecodeCompiler) compileProgram(prog *ProgramAST) *CompileError {
 			}
 		}
 	}
+
 	// Compile remaining top-level statements.
 	for _, st := range prog.Body {
 		if _, isFn := st.(*FuncDecl); isFn {
@@ -730,10 +739,12 @@ func (c *bytecodeCompiler) compileProgram(prog *ProgramAST) *CompileError {
 		}
 	}
 
+	// Return undefined from the program body and close its function state.
 	c.emit(Op{Code: OpUndef})
 	c.emit(Op{Code: OpReturn})
 	c.fns = c.fns[:len(c.fns)-1]
 
+	// Allocate the inline caches and build the program prototype.
 	icLen := AssignICSlots(f.code)
 	var ic Ic
 	if !c.syncModule {
@@ -855,6 +866,7 @@ func (c *bytecodeCompiler) compileFunction(
 		}
 	}
 
+	// Start a generator and hoist the function's var declarations.
 	if isGen {
 		c.emit(Op{Code: OpGeneratorStart})
 	}
@@ -890,6 +902,7 @@ func (c *bytecodeCompiler) compileFunction(
 		c.emit(Op{Code: OpReturn})
 	}
 
+	// Close the function state and derive the class kind and source text span.
 	c.fns = c.fns[:len(c.fns)-1]
 	icLen := AssignICSlots(f.code)
 	textSpan := [2]uint32{sp.Start, sp.End}
@@ -902,6 +915,7 @@ func (c *bytecodeCompiler) compileFunction(
 		}
 	}
 
+	// Register the finished prototype with its code, metadata and flags.
 	protoIdx := uint32(len(c.protos))
 	c.protos = append(c.protos, &FuncProto{
 		IC:   NewIc(int(icLen)),
@@ -1149,6 +1163,7 @@ func (c *bytecodeCompiler) compileWhile(w *WhileStmt) *CompileError {
 	f := c.cur()
 	f.controls = append(f.controls, controlEntry{kind: ctrlLoop, labels: lbls})
 
+	// Compile the loop test, body and back-edge jump.
 	loopTop := c.here()
 	if err := c.compileExpr(w.Test); err != nil {
 		return err
@@ -1160,6 +1175,7 @@ func (c *bytecodeCompiler) compileWhile(w *WhileStmt) *CompileError {
 	c.emit(Op{Code: OpJump, A: loopTop})
 	c.patch(exitJmp)
 
+	// Pop the loop control entry and patch continues to the loop top and breaks to the end.
 	ctrl := f.controls[len(f.controls)-1]
 	f.controls = f.controls[:len(f.controls)-1]
 	for _, cont := range ctrl.continues {
@@ -1178,6 +1194,7 @@ func (c *bytecodeCompiler) compileDoWhile(w *DoWhileStmt) *CompileError {
 	f := c.cur()
 	f.controls = append(f.controls, controlEntry{kind: ctrlLoop, labels: lbls})
 
+	// Compile the body, then the test that jumps back while it is true.
 	bodyTop := c.here()
 	if err := c.compileStmt(w.Body); err != nil {
 		return err
@@ -1188,6 +1205,7 @@ func (c *bytecodeCompiler) compileDoWhile(w *DoWhileStmt) *CompileError {
 	}
 	c.emit(Op{Code: OpJumpIfTrue, A: bodyTop})
 
+	// Pop the loop control entry and patch continues to the test and breaks to the end.
 	ctrl := f.controls[len(f.controls)-1]
 	f.controls = f.controls[:len(f.controls)-1]
 	for _, cont := range ctrl.continues {
@@ -1207,6 +1225,7 @@ func (c *bytecodeCompiler) tryFuseNumericForLoop(s *ForStmt) (idxSym, boundSym s
 		return 0, 0, 0, false
 	}
 
+	// Find the induction variable declared in the init clause.
 	var initSym symID
 	hasInit := false
 	if s.InitDecl != nil {
@@ -1250,6 +1269,7 @@ func (c *bytecodeCompiler) tryFuseNumericForLoop(s *ForStmt) (idxSym, boundSym s
 		return 0, 0, 0, false
 	}
 
+	// Reject an induction variable that closures capture or that is const.
 	sym := &c.sem.symbols[initSym]
 	if sym.captured || sym.kind == VarKindConst {
 		return 0, 0, 0, false
@@ -1283,6 +1303,7 @@ func (c *bytecodeCompiler) tryFuseNumericForLoop(s *ForStmt) (idxSym, boundSym s
 		return 0, 0, 0, false
 	}
 
+	// Choose the fused loop instruction for the comparison and return the fused operands.
 	loopOp := OpForLoopLt
 	if bin.Op == "<=" {
 		loopOp = OpForLoopLe
@@ -1511,9 +1532,11 @@ func (c *bytecodeCompiler) compileFor(s *ForStmt) *CompileError {
 		c.emit(Op{Code: OpPop})
 	}
 
+	// Register the loop's control entry.
 	f := c.cur()
 	f.controls = append(f.controls, controlEntry{kind: ctrlLoop, labels: lbls})
 
+	// Emit the fused numeric loop when the loop shape allows it.
 	if idxSym, boundSym, loopOp, ok := c.tryFuseNumericForLoop(s); ok {
 		iStore := c.resolveStore(idxSym)
 		bStore := c.resolveStore(boundSym)
@@ -1546,6 +1569,7 @@ func (c *bytecodeCompiler) compileFor(s *ForStmt) *CompileError {
 		return nil
 	}
 
+	// Compile the test, body and update of the general loop.
 	loopTop := c.here()
 	exitJmp := -1
 	if s.Test != nil {
@@ -1568,6 +1592,7 @@ func (c *bytecodeCompiler) compileFor(s *ForStmt) *CompileError {
 		c.patch(exitJmp)
 	}
 
+	// Pop the control entry and patch continues to the update and breaks to the end.
 	ctrl := f.controls[len(f.controls)-1]
 	f.controls = f.controls[:len(f.controls)-1]
 	for _, cont := range ctrl.continues {
@@ -1596,6 +1621,7 @@ func (c *bytecodeCompiler) compileForInOf(s *ForInOfStmt) *CompileError {
 	}
 	c.emit(Op{Code: OpSetLocal, A: iterSlot})
 
+	// Register the loop control entry with its iterator slot.
 	f := c.cur()
 	f.controls = append(f.controls, controlEntry{
 		kind:      ctrlLoop,
@@ -1605,6 +1631,7 @@ func (c *bytecodeCompiler) compileForInOf(s *ForInOfStmt) *CompileError {
 		iterAsync: s.IsAwait,
 	})
 
+	// Fetch the next iterator value and leave the loop when it is exhausted.
 	loopTop := c.here()
 	c.emit(Op{Code: OpGetLocal, A: iterSlot})
 	if s.IsAwait {
@@ -1631,12 +1658,14 @@ func (c *bytecodeCompiler) compileForInOf(s *ForInOfStmt) *CompileError {
 		c.emit(Op{Code: OpPop})
 	}
 
+	// Compile the body and jump back to fetch the next value.
 	if err := c.compileStmt(s.Body); err != nil {
 		return err
 	}
 	c.emit(Op{Code: OpJump, A: loopTop})
 	c.patch(exitJmp)
 
+	// Pop the control entry and patch continues and breaks.
 	ctrl := f.controls[len(f.controls)-1]
 	f.controls = f.controls[:len(f.controls)-1]
 	for _, cont := range ctrl.continues {
@@ -1725,12 +1754,16 @@ func (c *bytecodeCompiler) compileJumpOut(isBreak bool, label string, at uint32)
 			}
 		}
 	}
+
+	// Report a jump with no matching target.
 	if target < 0 {
 		if isBreak {
 			return parseErrorAt("Illegal break statement", at)
 		}
 		return parseErrorAt("Illegal continue statement", at)
 	}
+
+	// Unwind the intervening control entries and emit the jump, recording it for patching.
 	unwindTo := target
 	if !isBreak {
 		unwindTo = target + 1
@@ -1779,9 +1812,11 @@ func (c *bytecodeCompiler) compileSwitch(s *SwitchStmt) *CompileError {
 	discSlot := c.newLocal()
 	c.emit(Op{Code: OpSetLocal, A: discSlot})
 
+	// Register the switch control entry.
 	f := c.cur()
 	f.controls = append(f.controls, controlEntry{kind: ctrlSwitch, labels: lbls})
 
+	// Emit the case tests, each jumping to its case body when it matches.
 	caseJmps := make([]int, len(s.Cases))
 	defaultIdx := -1
 	for i, cs := range s.Cases {
@@ -1799,6 +1834,7 @@ func (c *bytecodeCompiler) compileSwitch(s *SwitchStmt) *CompileError {
 	}
 	defaultJmp := c.emit(Op{Code: OpJump})
 
+	// Emit the case bodies in source order and patch the case jumps.
 	for i, cs := range s.Cases {
 		if caseJmps[i] >= 0 {
 			c.patch(caseJmps[i])
@@ -1816,6 +1852,7 @@ func (c *bytecodeCompiler) compileSwitch(s *SwitchStmt) *CompileError {
 		c.patch(defaultJmp)
 	}
 
+	// Pop the control entry and patch breaks to the end.
 	ctrl := f.controls[len(f.controls)-1]
 	f.controls = f.controls[:len(f.controls)-1]
 	endPos := c.here()
@@ -1834,6 +1871,7 @@ func (c *bytecodeCompiler) compileTry(t *TryStmt) *CompileError {
 		f.controls = append(f.controls, controlEntry{kind: ctrlTryFinally, finBlock: t.Final})
 	}
 
+	// Guard the try block with the catch handler and compile the catch clause.
 	pushCatch := -1
 	if t.Handler != nil {
 		pushCatch = c.emit(Op{Code: OpPushCatch})
@@ -1859,6 +1897,7 @@ func (c *bytecodeCompiler) compileTry(t *TryStmt) *CompileError {
 		c.patch(skipCatch)
 	}
 
+	// Compile the finally block on both the normal path and the throwing path.
 	if t.Final != nil {
 		f.controls = f.controls[:len(f.controls)-1]
 		c.emit(Op{Code: OpPopTry})
@@ -2446,10 +2485,14 @@ func (c *bytecodeCompiler) compileUpdate(u *UpdateExpr) *CompileError {
 	if err := CheckAssignmentAt(u.Arg, u.Sp.Start); err != nil {
 		return err
 	}
+
+	// Pick the increment or decrement instruction.
 	op := OpInc
 	if u.Op == "--" {
 		op = OpDec
 	}
+
+	// Evaluate the operand; a prefix update stores the new value and finishes.
 	if err := c.compileExpr(u.Arg); err != nil {
 		return err
 	}
@@ -2457,11 +2500,15 @@ func (c *bytecodeCompiler) compileUpdate(u *UpdateExpr) *CompileError {
 		c.emit(Op{Code: op})
 		return c.assignTarget(u.Arg)
 	}
+
+	// A postfix update keeps the old numeric value, stores the new one and yields the old.
 	c.emit(Op{Code: OpToNumeric})
 	oldSlot := c.newLocal()
 	c.emit(Op{Code: OpDup})
 	c.emit(Op{Code: OpSetLocal, A: oldSlot})
 	c.emit(Op{Code: op})
+
+	// Store the incremented value, then replace it on the stack with the old value.
 	if err := c.assignTarget(u.Arg); err != nil {
 		return err
 	}
@@ -2609,6 +2656,7 @@ func (c *bytecodeCompiler) compileAssign(a *AssignExpr) *CompileError {
 		}
 		return c.assignTarget(a.Left)
 	}
+
 	// Logical assignments (&&=, ||=, ??=).
 	if a.Op == "&&=" || a.Op == "||=" || a.Op == "??=" {
 		if err := c.compileExpr(a.Left); err != nil {
@@ -2633,6 +2681,7 @@ func (c *bytecodeCompiler) compileAssign(a *AssignExpr) *CompileError {
 		c.patch(jmp)
 		return nil
 	}
+
 	// Compound assignments (+=, -=, etc.).
 	if err := c.compileExpr(a.Left); err != nil {
 		return err
@@ -2661,6 +2710,7 @@ func (c *bytecodeCompiler) compileMember(m *MemberExpr, forOpt bool) *CompileErr
 		}
 		return nil
 	}
+
 	// Fuse plain local[idx + off] element reads into OpGetElemLocalOff.
 	if m.Computed && !m.Optional {
 		if arr, ok := c.plainLocalReadU8(m.Object); ok {
@@ -2679,6 +2729,8 @@ func (c *bytecodeCompiler) compileMember(m *MemberExpr, forOpt bool) *CompileErr
 			}
 		}
 	}
+
+	// Evaluate the object and emit the property read.
 	if err := c.compileExpr(m.Object); err != nil {
 		return err
 	}
@@ -2696,6 +2748,8 @@ func (c *bytecodeCompiler) compileMember(m *MemberExpr, forOpt bool) *CompileErr
 		id := m.Property.(*IdentExpr)
 		at = c.emit(Op{Code: OpGetProp, A: uint32(c.atom(id.Name))})
 	}
+
+	// Record the site offsets when they differ from the current position.
 	objPos := unwrapParens(m.Object).Span().Start
 	keyPos := c.pos
 	if m.Computed {
@@ -2770,6 +2824,7 @@ func (c *bytecodeCompiler) compileCall(call *CallExpr) *CompileError {
 		return c.emitCallArgs(call.Args, call.Optional, false)
 	}
 
+	// Compile the callee, push an undefined receiver and emit the call arguments.
 	if err := c.compileExpr(call.Callee); err != nil {
 		return err
 	}
@@ -2850,10 +2905,14 @@ func (c *bytecodeCompiler) compileYield(y *YieldExpr) *CompileError {
 	} else {
 		c.emit(Op{Code: OpUndef})
 	}
+
+	// A plain yield suspends and finishes.
 	if !y.Delegate {
 		c.emit(Op{Code: OpYield})
 		return nil
 	}
+
+	// Delegate a yield* to an iterator held in a fresh local.
 	slot := c.newLocal()
 	flags := uint8(0)
 	if c.cur().isAsync {
@@ -2925,7 +2984,8 @@ func (c *bytecodeCompiler) compileClass(name string, super Expr, members []Class
 		}
 		switch m.Kind {
 		case ClassMethod, ClassGetter, ClassSetter:
-			fnIdx, err := c.compileFunction(m.Method, m.KeyName, m.Method.Params, m.Method.Body, nil, m.Method.Async, m.Method.Generator, false, false, false, m.Method.Sp)
+			fnIdx, err := c.compileFunction(m.Method, m.KeyName, m.Method.Params, m.Method.Body, nil,
+				m.Method.Async, m.Method.Generator, false, false, false, m.Method.Sp)
 			if err != nil {
 				return err
 			}

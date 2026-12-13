@@ -2,6 +2,7 @@ package host
 
 // FnEntry is a host function the program holds: what it calls, and where it is.
 type FnEntry struct {
+	// Callee is what the function resolves to.
 	Callee Callee
 	// Label names it in errors: "fetch", "fs.readFile", "api.issues.list".
 	Label string

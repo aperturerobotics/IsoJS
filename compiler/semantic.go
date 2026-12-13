@@ -139,6 +139,7 @@ func (a *analyzer) declare(scopeID int, name string, kind VarKind, pos uint32, i
 		return existing
 	}
 
+	// Allocate the next symbol id and record the symbol in its scope.
 	a.orderCounter++
 	id := symID(len(a.info.symbols))
 	a.info.symbols = append(a.info.symbols, symbol{

@@ -18,6 +18,7 @@ const Format uint64 = 4
 
 // Snapshot holds a run's saved state as plain JSON data with a validated header.
 type Snapshot struct {
+	// Data is the JSON compatible state tree.
 	Data map[string]any
 }
 
@@ -119,6 +120,7 @@ func initBareBaseline() {
 	})
 }
 
+// BuildID returns the identifier of this build.
 func BuildID() string {
 	initBareBaseline()
 	return fmt.Sprintf("%s+%016x", PackageVersion, cachedShape)
@@ -240,6 +242,7 @@ const (
 // CaptureSnapshot saves vm's state into a Snapshot at a safe point.
 // It refuses if any blocking, function-holding, or unstarted durable calls are in flight.
 func CaptureSnapshot(vm *VM, c *Capture) (*Snapshot, *Refusal) {
+	// Refuse a capture with no VM or no capture context.
 	if vm == nil || c == nil {
 		return nil, &Refusal{Kind: RefusalOther, Message: "nil VM or capture context"}
 	}
@@ -364,6 +367,7 @@ func buildSnapshotHeader(vm *VM, c *Capture, metaJSON, metaData any, stHash stri
 		budget["stepsUsed"] = float64(vm.StepsUsed)
 	}
 
+	// Collect the host globals, capability scopes, boot digest and run id when a host is attached.
 	var globals []GlobalBinding
 	var scopes []string
 	var bootDigest string
@@ -400,6 +404,7 @@ func optUint64JSON(p *uint64) any {
 // Header validates a Snapshot's format, build ID, source hash, state hash, and limits,
 // returning the decoded Restored header metadata.
 func Header(snapshot *Snapshot) (*Restored, error) {
+	// Reject an empty snapshot, then locate the header.
 	if snapshot == nil || snapshot.Data == nil {
 		return nil, invalidSnapshot("snapshot is empty.")
 	}
@@ -437,6 +442,8 @@ func Header(snapshot *Snapshot) (*Restored, error) {
 	if srcHash, _ := sourceMap["hash"].(string); srcHash != hashHex([]byte(code)) {
 		return nil, &SnapshotError{Message: "Source main does not match its hash."}
 	}
+
+	// Read the optional TypeScript flag and line offset.
 	typescript := false
 	if rawTS, exists := sourceMap["typescript"]; exists {
 		tsBool, ok := rawTS.(bool)
@@ -453,6 +460,8 @@ func Header(snapshot *Snapshot) (*Restored, error) {
 		}
 		lineOffset = uint32(n)
 	}
+
+	// Check that the state tree matches the hash recorded in the header.
 	stateVal, err := fieldOf(s, "state")
 	if err != nil {
 		return nil, err
@@ -470,6 +479,7 @@ func Header(snapshot *Snapshot) (*Restored, error) {
 }
 
 func decodeRestoredFields(headerMap map[string]any, code string, typescript bool, lineOffset uint32) (*Restored, error) {
+	// Decode the limits section of the header.
 	limitsMap, err := asMap(headerMap["limits"])
 	if err != nil {
 		return nil, invalidSnapshot("missing limits.")
@@ -514,6 +524,7 @@ func decodeRestoredFields(headerMap map[string]any, code string, typescript bool
 	}
 	runID, hasRunID := headerMap["runId"].(string)
 
+	// usDur reads a microsecond budget field as a Duration, or zero when absent.
 	usDur := func(name string) time.Duration {
 		if v := optUint64Field(budgetMap, name); v != nil {
 			return time.Duration(*v) * time.Microsecond
@@ -558,6 +569,7 @@ func decodeRestoredFields(headerMap map[string]any, code string, typescript bool
 }
 
 func optUint64Field(m map[string]any, name string) *uint64 {
+	// An absent or null field reads as unset.
 	raw, exists := m[name]
 	if !exists || raw == nil {
 		return nil
@@ -572,6 +584,7 @@ func optUint64Field(m map[string]any, name string) *uint64 {
 // Restore populates a fresh vm with the saved state from snapshot, verifying that
 // the compiled program bytecode hash and built-in base match.
 func Restore(vm *VM, snapshot *Snapshot, programHash string) error {
+	// Reject a missing VM or snapshot.
 	if vm == nil || snapshot == nil || snapshot.Data == nil {
 		return invalidSnapshot("nil VM or snapshot.")
 	}
@@ -590,6 +603,8 @@ func Restore(vm *VM, snapshot *Snapshot, programHash string) error {
 			Message: "Source main compiles to other bytecode in this build, so it can't resume.",
 		}
 	}
+
+	// Check that the saved built-in baseline matches this runtime.
 	baseArr, err := asSlice(headerMap["base"])
 	if err != nil || len(baseArr) != 5 {
 		return invalidSnapshot("malformed base.")
@@ -601,6 +616,8 @@ func Restore(vm *VM, snapshot *Snapshot, programHash string) error {
 	if base != vm.SnapshotBase {
 		return invalidSnapshot("the state's built-ins do not match this runtime's.")
 	}
+
+	// Locate the state tree and decode it.
 	st, err := asMap(snapshot.Data["state"])
 	if err != nil {
 		return invalidSnapshot("missing state.")
@@ -670,6 +687,7 @@ func encodeVMState(vm *VM, protoIndex map[uintptr]int) (map[string]any, error) {
 		bareBase = cachedBareBase
 	}
 
+	// Limit the changed object scan to the baseline heap, which may have been truncated.
 	var changed []any
 	baseLimit := base.Heap
 	if baseLimit > len(vm.Heap.Objs) {
@@ -831,6 +849,8 @@ func decodeVMState(vm *VM, st map[string]any, base Base) error {
 		}
 		texts[i] = SavedStr{Text: text, Builder: builder, Builtin: builtin}
 	}
+
+	// Decode the interned atoms and rebuild the string table.
 	rawAtoms, err := asSlice(st["atoms"])
 	if err != nil {
 		return err
@@ -922,6 +942,7 @@ func decodeExecutionTables(vm *VM, st map[string]any) error {
 	}
 	vm.Stack = stack
 
+	// Decode the call frames.
 	rawFrames, err := asSlice(st["frames"])
 	if err != nil {
 		return err
@@ -935,6 +956,7 @@ func decodeExecutionTables(vm *VM, st map[string]any) error {
 		vm.Frames[i] = f
 	}
 
+	// Decode the exception handlers.
 	rawHandlers, err := asSlice(st["handlers"])
 	if err != nil {
 		return err
@@ -967,6 +989,7 @@ func decodeExecutionTables(vm *VM, st map[string]any) error {
 	}
 	vm.Globals = globals
 
+	// Decode the global map.
 	rawGM, err := asSlice(st["globalMap"])
 	if err != nil {
 		return err
@@ -988,6 +1011,7 @@ func decodeExecutionTables(vm *VM, st map[string]any) error {
 		vm.GlobalMap[Atom(k)] = v
 	}
 
+	// Decode the pending jobs.
 	rawJobs, err := asSlice(st["jobs"])
 	if err != nil {
 		return err
@@ -1013,6 +1037,7 @@ func decodeExecutionTables(vm *VM, st map[string]any) error {
 		vm.Jobs[i] = Job{Callee: callee, This: thisVal, Args: args}
 	}
 
+	// Decode the pending host call results.
 	rawInbox, err := asSlice(st["inbox"])
 	if err != nil {
 		return err
@@ -1026,12 +1051,14 @@ func decodeExecutionTables(vm *VM, st map[string]any) error {
 		vm.Inbox[i] = entry
 	}
 
+	// Decode the suspended coroutines when present.
 	if rawCo, exists := st["coroutines"]; exists && rawCo != nil {
 		if err := decodeCoroutines(vm, rawCo); err != nil {
 			return err
 		}
 	}
 
+	// Restore the console output; non string entries decode as empty strings.
 	if rawLogs, err := asSlice(st["logs"]); err == nil {
 		logs := make([]string, len(rawLogs))
 		for i, item := range rawLogs {
@@ -1303,6 +1330,7 @@ func encodeFrame(f *Frame, protoIndex map[uintptr]int) (any, error) {
 }
 
 func decodeFrame(vm *VM, j any) (*Frame, error) {
+	// A null frame decodes as nil.
 	if j == nil {
 		return nil, nil
 	}
@@ -1325,6 +1353,7 @@ func decodeFrame(vm *VM, j any) (*Frame, error) {
 		return nil, err
 	}
 
+	// Resolve the function prototype by index; an out of range index leaves it nil.
 	var proto *FuncProto
 	if pIdx, err := asUint64(m["proto"]); err == nil && pIdx < uint64(len(vm.Protos)) {
 		proto = vm.Protos[pIdx]
@@ -1364,6 +1393,7 @@ func encodeSavedFrame(sf *SavedFrame, protoIndex map[uintptr]int) (any, error) {
 }
 
 func decodeSavedFrame(vm *VM, j any) (*SavedFrame, error) {
+	// A null saved frame decodes as nil.
 	if j == nil {
 		return nil, nil
 	}

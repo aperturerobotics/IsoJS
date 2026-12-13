@@ -2,10 +2,13 @@ package host
 
 // Diagnostic describes why a run failed.
 type Diagnostic struct {
-	Kind    DiagnosticKind
+	// Kind classifies the failure.
+	Kind DiagnosticKind
+	// Message describes the failure.
 	Message string
 	// Stack is the rendered JS stack, when known.
-	Stack       string
+	Stack string
+	// Suggestions are optional hints for fixing the failure.
 	Suggestions []string
 }
 

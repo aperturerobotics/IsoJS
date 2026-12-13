@@ -2,8 +2,11 @@ package host
 
 // Program is a compiled script or module.
 type Program struct {
-	Protos  []*FuncProto
-	Consts  []Value
+	// Protos are the compiled function prototypes; Protos[0] is the program body.
+	Protos []*FuncProto
+	// Consts is the constant pool.
+	Consts []Value
+	// BigInts are the BigInt constants.
 	BigInts []BigIntConst
 	// Globals holds the global names GetGlobal reads, by slot.
 	Globals []Atom

@@ -27,23 +27,36 @@ type StrID uint32
 type ValueKind uint8
 
 const (
+	// ValUndef is undefined.
 	ValUndef ValueKind = iota
+	// ValNull is null.
 	ValNull
+	// ValBool is a boolean stored in Bool.
 	ValBool
+	// ValNum is a number stored in Num.
 	ValNum
+	// ValStr is a string; U32 is its string buffer id.
 	ValStr
+	// ValObj is an object; U32 is its heap id.
 	ValObj
+	// ValSym is a symbol; U32 is its atom.
 	ValSym
+	// ValBig is a BigInt; U32 is its index in the BigInt intern table.
 	ValBig
+	// ValUninit is the uninitialized marker for temporal dead zone bindings and array holes.
 	ValUninit
 )
 
 // Value represents a tagged runtime value in the VM.
 type Value struct {
+	// Kind selects which of the remaining fields holds the payload.
 	Kind ValueKind
+	// Bool is the payload when Kind is ValBool.
 	Bool bool
-	Num  float64
-	U32  uint32
+	// Num is the payload when Kind is ValNum.
+	Num float64
+	// U32 is the identifier payload of strings, objects, symbols and BigInts.
+	U32 uint32
 }
 
 // UndefValue returns the undefined Value.
@@ -106,10 +119,15 @@ func FreshStrings() *Strings {
 type DiagnosticKind string
 
 const (
-	DiagnosticSyntaxError      DiagnosticKind = "SyntaxError"
-	DiagnosticTypeError        DiagnosticKind = "TypeError"
-	DiagnosticReferenceError   DiagnosticKind = "ReferenceError"
-	DiagnosticRangeError       DiagnosticKind = "RangeError"
+	// DiagnosticSyntaxError is a parse error.
+	DiagnosticSyntaxError DiagnosticKind = "SyntaxError"
+	// DiagnosticTypeError is a type error.
+	DiagnosticTypeError DiagnosticKind = "TypeError"
+	// DiagnosticReferenceError is a reference to an undeclared name.
+	DiagnosticReferenceError DiagnosticKind = "ReferenceError"
+	// DiagnosticRangeError is a value outside the allowed range.
+	DiagnosticRangeError DiagnosticKind = "RangeError"
+	// DiagnosticExecutionFailure is a failure that stopped execution.
 	DiagnosticExecutionFailure DiagnosticKind = "ExecutionFailure"
 )
 
@@ -117,7 +135,9 @@ const (
 type Clock uint8
 
 const (
+	// ClockWall measures elapsed wall clock time.
 	ClockWall Clock = iota
+	// ClockThreadCPU measures CPU time consumed by the executing thread.
 	ClockThreadCPU
 )
 
@@ -125,14 +145,23 @@ const (
 type OpKind uint8
 
 const (
+	// OpNop does nothing.
 	OpNop OpKind = iota
+	// OpLoadConst pushes a constant.
 	OpLoadConst
+	// OpGetProp reads a property.
 	OpGetProp
+	// OpSetProp writes a property.
 	OpSetProp
+	// OpGetMethod reads a property for a method call.
 	OpGetMethod
+	// OpGetPropLocal reads a property of a local variable.
 	OpGetPropLocal
+	// OpCall calls a function.
 	OpCall
+	// OpReturn returns from the current function.
 	OpReturn
+	// OpThrow throws the top of the stack.
 	OpThrow
 )
 
@@ -140,26 +169,47 @@ const (
 type ObjKind uint8
 
 const (
+	// KindPlain is an ordinary object.
 	KindPlain ObjKind = iota
+	// KindArray is an array.
 	KindArray
+	// KindClosure is a compiled function.
 	KindClosure
+	// KindNative is a native function.
 	KindNative
+	// KindMap is a Map.
 	KindMap
+	// KindSet is a Set.
 	KindSet
+	// KindWeakMap is a WeakMap.
 	KindWeakMap
+	// KindWeakSet is a WeakSet.
 	KindWeakSet
+	// KindRegExp is a regular expression.
 	KindRegExp
+	// KindDate is a Date.
 	KindDate
+	// KindURL is a URL.
 	KindURL
+	// KindHeaders is a Headers.
 	KindHeaders
+	// KindTypedArray is a typed array view.
 	KindTypedArray
+	// KindArrayBuffer is an ArrayBuffer.
 	KindArrayBuffer
+	// KindError is an error object.
 	KindError
+	// KindBound is a bound function.
 	KindBound
+	// KindPromise is a promise.
 	KindPromise
+	// KindGenerator is a generator.
 	KindGenerator
+	// KindNamespace is a module namespace.
 	KindNamespace
+	// KindHostFn is a host function.
 	KindHostFn
+	// KindBigIntObj is a BigInt wrapper object.
 	KindBigIntObj
 )
 
@@ -167,8 +217,11 @@ const (
 type PromiseState uint8
 
 const (
+	// PromisePending has not settled.
 	PromisePending PromiseState = iota
+	// PromiseFulfilled settled with a value.
 	PromiseFulfilled
+	// PromiseRejected settled with a reason.
 	PromiseRejected
 )
 

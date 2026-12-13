@@ -1,10 +1,14 @@
 package compiler
 
+// ArrayExpr is the AST node for an array expression.
 type ArrayExpr struct {
-	Sp    Span
+	// Sp is the source span of the node.
+	Sp Span
+	// Elems lists the elements in source order.
 	Elems []Expr // nil for hole
 }
 
+// Span returns the source span of the node.
 func (e *ArrayExpr) Span() Span { return e.Sp }
 
 func (e *ArrayExpr) exprNode() {}
