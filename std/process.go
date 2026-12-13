@@ -444,19 +444,28 @@ func runProcess(spec execSpec) (result execResult, err error) {
 	return result, nil
 }
 
-// maxExecTimeoutMs is the largest millisecond count whose time.Duration fits in int64.
-const maxExecTimeoutMs = math.MaxInt64 / int64(time.Millisecond)
+// maxTimeoutMs is the largest millisecond count whose time.Duration fits in int64.
+const maxTimeoutMs = math.MaxInt64 / int64(time.Millisecond)
 
 // execTimeout converts a timeoutMs option into a Duration that never wraps negative.
 // NaN and +Inf fall back to defaultExecTimeout; negatives become zero.
 func execTimeout(millis float64) time.Duration {
-	switch {
-	case math.IsNaN(millis), math.IsInf(millis, 1):
+	if math.IsNaN(millis) || math.IsInf(millis, 1) {
 		return defaultExecTimeout
-	case millis <= 0:
+	}
+	return timeoutDuration(millis)
+}
+
+// timeoutDuration converts a timeoutMs option to a Duration, mapping NaN and
+// negatives to zero and saturating at maxTimeoutMs. The bound is checked in
+// float64 because Go leaves the int conversion of an out of range float to the
+// platform, which wraps a huge timeout negative.
+func timeoutDuration(millis float64) time.Duration {
+	switch {
+	case !(millis > 0):
 		return 0
-	case millis >= float64(maxExecTimeoutMs):
-		return time.Duration(maxExecTimeoutMs) * time.Millisecond
+	case millis >= float64(maxTimeoutMs):
+		return time.Duration(maxTimeoutMs) * time.Millisecond
 	default:
 		return time.Duration(int64(millis)) * time.Millisecond
 	}

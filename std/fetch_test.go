@@ -629,6 +629,14 @@ func TestFetchOptionErrors(t *testing.T) {
 	expectThrown(t, err, "TypeError", "fetch failed")
 	_, err = openFetch(t, ns, fieldPair("url", str(srv.URL+"/slow")), fieldPair("timeoutMs", core.NumberValue(50)))
 	expectThrown(t, err, "TimeoutError", "")
+	// Huge and infinite timeouts saturate instead of wrapping into an instant timeout.
+	for _, ms := range []float64{1e300, math.Inf(1)} {
+		resp, err := openFetch(t, ns, fieldPair("url", str(srv.URL+"/echo")), fieldPair("timeoutMs", core.NumberValue(ms)))
+		if err != nil {
+			t.Fatalf("timeoutMs=%v: %v", ms, err)
+		}
+		_ = readAllBody(t, resp.Body)
+	}
 
 	// head can only be taken once, and abort turns a pending head into an AbortError.
 	ex, err := callMethod(t, ns, "open", objectOf(fieldPair("url", str(srv.URL+"/slow"))))

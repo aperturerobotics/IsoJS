@@ -294,7 +294,7 @@ func TestProcessExecTimeoutOptionEdgeCases(t *testing.T) {
 }
 
 func TestExecTimeout(t *testing.T) {
-	maxDur := time.Duration(maxExecTimeoutMs) * time.Millisecond
+	maxDur := time.Duration(maxTimeoutMs) * time.Millisecond
 	cases := []struct {
 		in   float64
 		want time.Duration
@@ -306,7 +306,7 @@ func TestExecTimeout(t *testing.T) {
 		{0, 0},
 		{1.7, time.Millisecond},
 		{250, 250 * time.Millisecond},
-		{float64(maxExecTimeoutMs), maxDur},
+		{float64(maxTimeoutMs), maxDur},
 		{1e300, maxDur},
 	}
 	for _, tc := range cases {

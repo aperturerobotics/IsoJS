@@ -1000,10 +1000,10 @@ func FetchNamespace(client *http.Client, userAgent string, secrets Secrets, scop
 		}
 		var timeoutPtr *time.Duration
 		if ms, ok := numberFrom(fieldOf(given, "timeoutMs")); ok {
-			if ms < 1 {
+			if !(ms >= 1) {
 				ms = 1
 			}
-			d := time.Duration(uint64(ms)) * time.Millisecond
+			d := timeoutDuration(ms)
 			timeoutPtr = &d
 		}
 
