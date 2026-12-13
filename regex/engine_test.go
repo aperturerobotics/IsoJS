@@ -63,8 +63,10 @@ func TestRegexEngineMatches(t *testing.T) {
 		{"\\u{41}", "", "A", []string{"A"}},
 		{"\\cJ", "", "a\nb", []string{"\n"}},
 		{"\\cj", "", "a\nb", []string{"\n"}},
-		{"\\c1", "", "c1", []string{"c1"}},
-		{"\\c", "", "c", []string{"c"}},
+		{"\\c1", "", "c1", nil},
+		{"\\c1", "", "\\c1", []string{"\\c1"}},
+		{"\\c", "", "c", nil},
+		{"\\c", "", "\\c", []string{"\\c"}},
 		{"\\k", "", "k", []string{"k"}},
 		{"\\.", "", "a.b", []string{"."}},
 		// Backreferences.
@@ -132,7 +134,8 @@ func TestRegexEngineMatches(t *testing.T) {
 		{"[x-z]", "i", "a", nil},
 		// Case folding.
 		{"abc", "i", "xABCx", []string{"ABC"}},
-		{"ß", "i", "ẞ", []string{"ẞ"}},
+		{"ß", "i", "ẞ", nil},
+		{"ß", "iu", "ẞ", []string{"ẞ"}},
 		{"abc", "", "ABC", nil},
 		// Dot and dotAll.
 		{"a.b", "", "a\nb", nil},
@@ -209,19 +212,19 @@ func TestRegexEngineSyntaxErrors(t *testing.T) {
 		{"a)", ""},
 		{"a{3,1}", ""},
 		{"\\", ""},
-		{"\\k<", ""},
-		{"\\k<>", ""},
-		{"\\k<n>", ""},
+		{"\\k<", "u"},
+		{"\\k<>", "u"},
+		{"\\k<n>", "u"},
 		{"(?<a>x)\\k<b>", ""},
-		{"(\\k<b>)", ""},
+		{"(\\k<b>)", "u"},
 		{"[a", ""},
 		{"[\\", ""},
 		{"[z-a]", ""},
-		{"[\\u{110000}]", ""},
-		{"\\u{110000}", ""},
-		{"\\u{12x}", ""},
-		{"\\u{12", ""},
-		{"\\u{}", ""},
+		{"[\\u{110000}]", "u"},
+		{"\\u{110000}", "u"},
+		{"\\u{12x}", "u"},
+		{"\\u{12", "u"},
+		{"\\u{}", "u"},
 		{"a", "gg"},
 		{"a", "q"},
 		{"a", "uv"},
@@ -284,32 +287,29 @@ func TestRegexEngineFindFrom(t *testing.T) {
 }
 
 func TestRegexEngineHelpers(t *testing.T) {
-	for _, r := range []rune{'\n', '\r', 0x2028, 0x2029} {
+	for _, r := range []uint32{'\n', '\r', 0x2028, 0x2029} {
 		if !isLineTerminator(r) {
 			t.Errorf("isLineTerminator(%U) = false", r)
 		}
 	}
-	for _, r := range []rune{' ', 'a', 0x2027, 0x0085} {
+	for _, r := range []uint32{' ', 'a', 0x2027, 0x0085} {
 		if isLineTerminator(r) {
 			t.Errorf("isLineTerminator(%U) = true", r)
 		}
 	}
-	for _, r := range []rune{'a', 'z', 'A', 'Z', '0', '9', '_'} {
+	for _, r := range []uint32{'a', 'z', 'A', 'Z', '0', '9', '_'} {
 		if !isWordChar(r) {
 			t.Errorf("isWordChar(%q) = false", r)
 		}
 	}
-	for _, r := range []rune{'-', ' ', 'é', '@', '[', '`', '{', '/', ':'} {
+	for _, r := range []uint32{'-', ' ', 'é', '@', '[', '`', '{', '/', ':'} {
 		if isWordChar(r) {
 			t.Errorf("isWordChar(%q) = true", r)
 		}
 	}
-	if matchBuiltinClass('q', 'a') {
-		t.Error("unknown builtin class matched")
-	}
 	for _, c := range []struct {
-		r  rune
-		v  rune
+		r  uint32
+		v  uint32
 		ok bool
 	}{{'0', 0, true}, {'9', 9, true}, {'a', 10, true}, {'f', 15, true}, {'A', 10, true}, {'F', 15, true}, {'g', 0, false}, {'G', 0, false}, {'/', 0, false}, {':', 0, false}} {
 		if v, ok := hexDigit(c.r); v != c.v || ok != c.ok {

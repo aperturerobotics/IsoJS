@@ -1,0 +1,213 @@
+package regex
+
+import "math"
+
+// emit.go ports regress's emitter (emit.rs) without its byte-level
+// optimizations: it lowers the IR tree to the instructions the backtracking
+// VM in vm.go runs.
+
+// opcode names an instruction.
+type opcode uint8
+
+const (
+	opGoal opcode = iota
+	opJustFail
+	opChar
+	opCharSet
+	opBracket
+	opMatchAny
+	opMatchAnyExceptLT
+	opWordBoundary
+	opStartOfLine
+	opEndOfLine
+	opJump
+	opAlt
+	opBeginCapture
+	opEndCapture
+	opResetCapture
+	opBackRef
+	opLookahead
+	opLookbehind
+	opEnterLoop
+	opLoopAgain
+)
+
+// insn is one instruction; the fields an opcode does not name stay zero.
+type insn struct {
+	op opcode
+	// c is opChar's code point.
+	c uint32
+	// chars is opCharSet's code points.
+	chars []uint32
+	// cps and invert are opBracket's set.
+	cps cpSet
+	// invert also inverts opWordBoundary.
+	invert bool
+	// unicodeIcase widens opWordBoundary's word characters under u and i.
+	unicodeIcase bool
+	// multiline widens opStartOfLine and opEndOfLine to line terminators.
+	multiline bool
+	// target is the jump target of opJump, the secondary branch of opAlt,
+	// the continuation of a lookaround, the exit of opEnterLoop, or the
+	// opEnterLoop that opLoopAgain returns to.
+	target int
+	// group is the 0-based group of a capture instruction or opBackRef.
+	group int
+	// icase folds opBackRef's comparison.
+	icase bool
+	// negate, startGroup and endGroup describe a lookaround.
+	negate               bool
+	startGroup, endGroup int
+	// loop, min, max and greedy describe opEnterLoop.
+	loop     int
+	min, max int
+	greedy   bool
+}
+
+// program is an emitted pattern.
+type program struct {
+	insns  []insn
+	loops  int
+	groups int
+	// names holds each capture group's name in emission order, empty for an
+	// unnamed group, or nil when no group has a name. Inside a lookbehind
+	// emission order runs right to left, so as in regress a name can land on
+	// another group's index there.
+	names []string
+}
+
+// emitter builds a program.
+type emitter struct {
+	prog  program
+	flags parseFlags
+}
+
+// emitProgram lowers root, the tree parsePattern returned.
+func emitProgram(root *node, flags parseFlags) *program {
+	// Emit the tree, dropping the names when no group has one.
+	e := &emitter{flags: flags}
+	e.emit(root)
+	named := false
+	for _, n := range e.prog.names {
+		named = named || n != ""
+	}
+	if !named {
+		e.prog.names = nil
+	}
+	return &e.prog
+}
+
+// add appends in and returns its index.
+func (e *emitter) add(in insn) int {
+	e.prog.insns = append(e.prog.insns, in)
+	return len(e.prog.insns) - 1
+}
+
+// next returns the index the next instruction will take.
+func (e *emitter) next() int { return len(e.prog.insns) }
+
+// emitCodePoint emits a match of one code point of a string set.
+func (e *emitter) emitCodePoint(c uint32, icase bool) {
+	class := expandCodePoint(c, icase, e.flags.unicode)
+	if len(class) == 1 {
+		e.add(insn{op: opChar, c: class[0]})
+		return
+	}
+	e.add(insn{op: opCharSet, chars: class})
+}
+
+func (e *emitter) emit(n *node) {
+	switch n.kind {
+	case nEmpty:
+	case nGoal:
+		e.add(insn{op: opGoal})
+	case nChar:
+		e.add(insn{op: opChar, c: n.c})
+	case nCharSet:
+		if len(n.chars) == 0 {
+			e.add(insn{op: opJustFail})
+		} else {
+			e.add(insn{op: opCharSet, chars: n.chars})
+		}
+	case nCat:
+		for _, k := range n.kids {
+			e.emit(k)
+		}
+	case nAlt:
+		alt := e.add(insn{op: opAlt})
+		e.emit(n.kids[0])
+		jump := e.add(insn{op: opJump})
+		e.prog.insns[alt].target = e.next()
+		e.emit(n.kids[1])
+		e.prog.insns[jump].target = e.next()
+	case nMatchAny:
+		e.add(insn{op: opMatchAny})
+	case nMatchAnyExceptLT:
+		e.add(insn{op: opMatchAnyExceptLT})
+	case nStartOfLine:
+		e.add(insn{op: opStartOfLine, multiline: n.multiline})
+	case nEndOfLine:
+		e.add(insn{op: opEndOfLine, multiline: n.multiline})
+	case nWordBoundary:
+		e.add(insn{op: opWordBoundary, invert: n.invert, unicodeIcase: n.unicodeIcase})
+	case nCapture:
+		e.prog.groups++
+		e.prog.names = append(e.prog.names, n.name)
+		e.add(insn{op: opBeginCapture, group: n.group})
+		e.emit(n.kids[0])
+		e.add(insn{op: opEndCapture, group: n.group})
+	case nBackRef:
+		e.add(insn{op: opBackRef, group: n.group - 1, icase: n.icase})
+	case nBracket:
+		e.add(insn{op: opBracket, cps: n.cps, invert: n.invert})
+	case nStringSet:
+		e.emitStringSet(n)
+	case nLookaround:
+		op := opLookahead
+		if n.backwards {
+			op = opLookbehind
+		}
+		la := e.add(insn{op: op, negate: n.negate, startGroup: n.startGroup, endGroup: n.endGroup})
+		e.emit(n.kids[0])
+		e.add(insn{op: opGoal})
+		e.prog.insns[la].target = e.next()
+	case nLoop:
+		max := n.max
+		if max < 0 {
+			max = math.MaxInt
+		}
+		enter := e.add(insn{op: opEnterLoop, loop: e.prog.loops, min: n.min, max: max, greedy: n.greedy})
+		e.prog.loops++
+		for g := n.startGroup; g < n.endGroup; g++ {
+			e.add(insn{op: opResetCapture, group: g})
+		}
+		e.emit(n.kids[0])
+		e.add(insn{op: opLoopAgain, target: enter})
+		e.prog.insns[enter].target = e.next()
+	}
+}
+
+// emitStringSet emits alternatives trying each string in order.
+func (e *emitter) emitStringSet(n *node) {
+	if len(n.strs) == 0 {
+		e.add(insn{op: opJustFail})
+		return
+	}
+	var jumps []int
+	for i, s := range n.strs {
+		alt := -1
+		if i < len(n.strs)-1 {
+			alt = e.add(insn{op: opAlt})
+		}
+		for _, c := range s {
+			e.emitCodePoint(c, n.icase)
+		}
+		if alt >= 0 {
+			jumps = append(jumps, e.add(insn{op: opJump}))
+			e.prog.insns[alt].target = e.next()
+		}
+	}
+	for _, j := range jumps {
+		e.prog.insns[j].target = e.next()
+	}
+}

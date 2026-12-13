@@ -70,17 +70,39 @@ func asLiveRegExp(v *jsvm.Vm, x jsvm.Value) (reRef, bool) {
 // newLiveRegExp is the VM's RegExpFactory: it compiles pattern with flags and
 // allocates the RegExp object.
 func newLiveRegExp(v *jsvm.Vm, pattern, flags string) (jsvm.Value, error) {
+	return compileLiveRegExp(v, pattern, flags, "")
+}
+
+// regexpEscapeHint ends psychoscript's invalid pattern messages.
+const regexpEscapeHint = "To match special characters like ( ) [ ] { } + * ? . literally, " +
+	"escape them with a backslash (e.g. \"\\\\(\") or test for them with String.includes instead."
+
+// compileLiveRegExp compiles pattern with flags for the constructor (method
+// "") or for the String method named method, worded as psychoscript words
+// each one's SyntaxError.
+func compileLiveRegExp(v *jsvm.Vm, pattern, flags, method string) (jsvm.Value, error) {
 	// Compile the pattern, turning invalid flags or syntax into a SyntaxError,
 	// then allocate the object with a hidden lastIndex of zero.
 	wp := wtfText(pattern)
 	re, canonical, err := regex.Compile(wp, flags)
-	if err == regex.ErrInvalidFlags {
-		return jsvm.UndefVal(), v.Throw(v.SyntaxError(fmt.Sprintf(
-			"Invalid regular expression flags %s. Valid flags are d, g, i, m, s, u, v, and y.", quoteString(flags))))
-	}
 	if err != nil {
-		return jsvm.UndefVal(), v.Throw(v.SyntaxError(fmt.Sprintf(
-			"Invalid regular expression: /%s/: %s", pattern, err.Error())))
+		var msg string
+		switch {
+		case method != "":
+			reason := err.Error()
+			if err == regex.ErrInvalidFlags {
+				reason = "Invalid flags"
+			}
+			msg = fmt.Sprintf("String.%s received the string %s, which is not a valid regular expression pattern (%s). %s",
+				method, quoteString(pattern), reason, regexpEscapeHint)
+		case err == regex.ErrInvalidFlags:
+			msg = fmt.Sprintf("new RegExp(...) received invalid flags %s (Invalid flags supplied to RegExp constructor.). "+
+				"Valid flags are d, g, i, m, s, u, v, and y.", quoteString(flags))
+		default:
+			msg = fmt.Sprintf("new RegExp(...) received %s, which is not a valid regular expression pattern (%s). %s",
+				quoteString(pattern), err.Error(), regexpEscapeHint)
+		}
+		return jsvm.UndefVal(), v.Throw(v.SyntaxError(msg))
 	}
 	id := v.Alloc(jsvm.NewObj(v.Realm.RegExpProto, jsvm.ObjOrdinary))
 	v.Obj(id).Data = &liveRegExp{re: re, source: regexpSource(wp), flags: canonical}
@@ -317,7 +339,7 @@ func liveMatchArray(v *jsvm.Vm, sub *subject, m *Match, indices bool) jsvm.Value
 
 // patternRegExp returns the RegExp a match, matchAll, or search pattern names:
 // a RegExp as is, anything else compiled from its text with flags.
-func patternRegExp(v *jsvm.Vm, pat jsvm.Value, flags string) (reRef, error) {
+func patternRegExp(v *jsvm.Vm, pat jsvm.Value, method, flags string) (reRef, error) {
 	// Return a RegExp argument as is, otherwise compile its text, defaulting to
 	// the empty pattern.
 	if r, ok := asLiveRegExp(v, pat); ok {
@@ -331,7 +353,7 @@ func patternRegExp(v *jsvm.Vm, pat jsvm.Value, flags string) (reRef, error) {
 		}
 		source = s
 	}
-	re, err := newLiveRegExp(v, source, flags)
+	re, err := compileLiveRegExp(v, source, flags, method)
 	if err != nil {
 		return reRef{}, err
 	}
@@ -343,7 +365,7 @@ func patternRegExp(v *jsvm.Vm, pat jsvm.Value, flags string) (reRef, error) {
 func lMatch(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 	// Compile the pattern and, without the g flag, return the first match array or
 	// null.
-	r, err := patternRegExp(v, jsvm.Arg(args, 0), "")
+	r, err := patternRegExp(v, jsvm.Arg(args, 0), "match", "")
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
@@ -391,7 +413,7 @@ func lMatch(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 // lastIndex alone.
 func lMatchAll(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 	// Require a global pattern and read its starting lastIndex.
-	r, err := patternRegExp(v, jsvm.Arg(args, 0), "g")
+	r, err := patternRegExp(v, jsvm.Arg(args, 0), "matchAll", "g")
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
@@ -430,7 +452,7 @@ func lMatchAll(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 // or -1. lastIndex is left alone.
 func lSearch(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 	// Compile the pattern and return the index of the first match, or -1.
-	r, err := patternRegExp(v, jsvm.Arg(args, 0), "")
+	r, err := patternRegExp(v, jsvm.Arg(args, 0), "search", "")
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}

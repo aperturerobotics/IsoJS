@@ -225,7 +225,7 @@ func TestRegExpSourceEscaping(t *testing.T) {
 	}
 	_, err = vm.NewRegExp("a\n(", "")
 	if err == nil || err.Error() != "SyntaxError: new RegExp(...) received \"a\\n(\", which is not a valid "+
-		"regular expression pattern (expected ')')." {
+		"regular expression pattern (missing )). "+regexpEscapeHint {
 		t.Errorf("invalid pattern error = %v", err)
 	}
 }

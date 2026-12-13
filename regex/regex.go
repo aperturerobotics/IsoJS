@@ -2,49 +2,57 @@ package regex
 
 // Regex is a compiled ECMAScript regular expression.
 type Regex struct {
-	root       node
-	numGroups  int
-	namedOrder []string
-	namedMap   map[string][]int
-	ignoreCase bool
-	multiline  bool
-	dotAll     bool
-	unicode    bool
-	sticky     bool
+	prog *program
+	// unicode is the u flag, which folds by case folding rather than by
+	// uppercase mapping.
+	unicode bool
+	// fullUnicode is u or v: the input decodes surrogate pairs.
+	fullUnicode bool
+	sticky      bool
+	namedOrder  []string
+	namedMap    map[string][]int
 }
 
-// FindFrom returns the leftmost match starting at or after UTF-16 offset start.
+// newRegex wraps prog, indexing its group names as psychoscript does: each
+// distinct name in group order, with every group index that carries it.
+func newRegex(prog *program, unicode, fullUnicode, sticky bool) *Regex {
+	re := &Regex{prog: prog, unicode: unicode, fullUnicode: fullUnicode, sticky: sticky}
+	for i, name := range prog.names {
+		if name == "" {
+			continue
+		}
+		if re.namedMap == nil {
+			re.namedMap = map[string][]int{}
+		}
+		if _, seen := re.namedMap[name]; !seen {
+			re.namedOrder = append(re.namedOrder, name)
+		}
+		re.namedMap[name] = append(re.namedMap[name], i+1)
+	}
+	return re
+}
+
+// FindFrom returns the leftmost match starting at or after UTF-16 offset
+// start, or only at start for a sticky regex.
 func (re *Regex) FindFrom(units []uint16, start int) *Match {
-	// Reject a start outside the text, then try each start position up to the
-	// limit, which is start itself for a sticky regex.
+	// Run the matcher from start.
 	if start < 0 || start > len(units) {
 		return nil
 	}
-	limit := len(units)
-	if re.sticky {
-		limit = start
+	in := &input{units: units, right: len(units), full: re.fullUnicode}
+	m := newMatcher(re.prog, in, re.unicode)
+	s, e, ok := m.find(start, re.sticky)
+	if !ok {
+		return nil
 	}
-	for pos := start; pos <= limit; pos++ {
-		ctx := &matchCtx{
-			re:      re,
-			units:   units,
-			caps:    make([]Range, re.numGroups+1),
-			maxStep: 1_000_000,
-		}
-		end, ok := ctx.exec(&re.root, pos, func(endPos int) (int, bool) {
-			return endPos, true
-		})
-		if ok {
-			ctx.caps[0] = Range{Start: pos, End: end, Valid: true}
-			return &Match{
-				Groups:     ctx.caps,
-				NamedOrder: re.namedOrder,
-				NamedMap:   re.namedMap,
-			}
-		}
-		if re.sticky {
-			break
+
+	// Report the whole match and each group that took part.
+	groups := make([]Range, len(m.groups)+1)
+	groups[0] = Range{Start: s, End: e, Valid: true}
+	for i, g := range m.groups {
+		if g.start != noPos && g.end != noPos {
+			groups[i+1] = Range{Start: g.start, End: g.end, Valid: true}
 		}
 	}
-	return nil
+	return &Match{Groups: groups, NamedOrder: re.namedOrder, NamedMap: re.namedMap}
 }

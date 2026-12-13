@@ -1,0 +1,408 @@
+package regex
+
+// vm.go ports regress's classical backtracking matcher
+// (classicalbacktrack.rs) and its UTF-16 and UCS-2 inputs (indexing.rs).
+// Positions are UTF-16 code unit offsets. Under u or v the input decodes
+// surrogate pairs into one element; otherwise every unit is an element.
+
+// noPos marks an unset capture boundary.
+const noPos = -1
+
+// input is the text a match runs over, bounded to [left, right).
+type input struct {
+	units       []uint16
+	left, right int
+	full        bool
+}
+
+func isHighSurrogate(u uint16) bool { return u >= 0xD800 && u <= 0xDBFF }
+
+func isLowSurrogate(u uint16) bool { return u >= 0xDC00 && u <= 0xDFFF }
+
+// nextRight returns the element after pos and the position past it.
+func (in *input) nextRight(pos int) (uint32, int, bool) {
+	// Read the code unit, pairing surrogates in full Unicode mode.
+	if pos >= in.right {
+		return 0, pos, false
+	}
+	u := in.units[pos]
+	pos++
+	if in.full && isHighSurrogate(u) && pos < in.right && isLowSurrogate(in.units[pos]) {
+		l := in.units[pos]
+		return 0x10000 + (uint32(u)-0xD800)<<10 + uint32(l) - 0xDC00, pos + 1, true
+	}
+	return uint32(u), pos, true
+}
+
+// nextLeft returns the element before pos and the position before it.
+func (in *input) nextLeft(pos int) (uint32, int, bool) {
+	// Read the code unit before pos, pairing surrogates in full Unicode mode.
+	if pos <= in.left {
+		return 0, pos, false
+	}
+	pos--
+	u := in.units[pos]
+	if in.full && isLowSurrogate(u) && pos > in.left && isHighSurrogate(in.units[pos-1]) {
+		h := in.units[pos-1]
+		return 0x10000 + (uint32(h)-0xD800)<<10 + uint32(u) - 0xDC00, pos - 1, true
+	}
+	return uint32(u), pos, true
+}
+
+// next steps pos one element in the direction forward picks.
+func (in *input) next(pos int, forward bool) (uint32, int, bool) {
+	if forward {
+		return in.nextRight(pos)
+	}
+	return in.nextLeft(pos)
+}
+
+func isLineTerminator(c uint32) bool { return c == 0xA || c == 0xD || c == 0x2028 || c == 0x2029 }
+
+func isWordChar(c uint32) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_'
+}
+
+// groupData is a capture group's bounds, noPos when unset.
+type groupData struct{ start, end int }
+
+// loopData is a loop's iteration count and the position its current
+// iteration entered at.
+type loopData struct{ iters, entry int }
+
+// btKind names a backtrack stack entry.
+type btKind uint8
+
+const (
+	btExhausted btKind = iota
+	btSetPosition
+	btSetLoopData
+	btSetCaptureGroup
+	btEnterNonGreedyLoop
+)
+
+// btEntry is a backtrack stack entry; the fields a kind does not name stay
+// zero.
+type btEntry struct {
+	kind    btKind
+	ip, pos int
+	id      int
+	loop    loopData
+	group   groupData
+	origPos int
+}
+
+// matcher runs a program over one input.
+type matcher struct {
+	prog    *program
+	in      *input
+	unicode bool
+	bts     []btEntry
+	loops   []loopData
+	groups  []groupData
+	// steps counts instructions toward stepLimit.
+	steps int
+	// aborted is set once steps passes stepLimit; the match then fails.
+	aborted bool
+}
+
+// stepLimit bounds the instructions one search runs, so a pattern with
+// catastrophic backtracking fails instead of hanging.
+const stepLimit = 1 << 28
+
+func newMatcher(prog *program, in *input, unicode bool) *matcher {
+	// Start every loop and group unset.
+	m := &matcher{prog: prog, in: in, unicode: unicode, bts: []btEntry{{kind: btExhausted}}}
+	m.loops = make([]loopData, prog.loops)
+	for i := range m.loops {
+		m.loops[i].entry = in.left
+	}
+	m.groups = make([]groupData, prog.groups)
+	for i := range m.groups {
+		m.groups[i] = groupData{noPos, noPos}
+	}
+	return m
+}
+
+// prepareToEnterLoop saves loop id's state and starts an iteration at pos.
+func (m *matcher) prepareToEnterLoop(pos, id int) {
+	m.bts = append(m.bts, btEntry{kind: btSetLoopData, id: id, loop: m.loops[id]})
+	m.loops[id].iters++
+	m.loops[id].entry = pos
+}
+
+// runLoop decides whether the loop at ip iterates again at pos, returning
+// the next instruction or false to backtrack.
+func (m *matcher) runLoop(ip, pos int) (int, bool) {
+	// Read whether the loop may iterate again or exit; an empty iteration past the minimum fails.
+	f := &m.prog.insns[ip]
+	ld := &m.loops[f.loop]
+	iteration := ld.iters
+	taken := iteration < f.max
+	notTaken := iteration >= f.min
+	if ld.entry == pos && iteration > f.min {
+		return 0, false
+	}
+
+	// Exit, enter, or try one choice and push the other for backtracking.
+	switch {
+	case !taken && !notTaken:
+		return 0, false
+	case !taken:
+		return f.target, true
+	case !notTaken:
+		m.prepareToEnterLoop(pos, f.loop)
+		return ip + 1, true
+	case !f.greedy:
+		orig := ld.entry
+		ld.entry = pos
+		m.bts = append(m.bts, btEntry{kind: btEnterNonGreedyLoop, ip: ip, origPos: orig, loop: *ld})
+		return f.target, true
+	}
+	m.bts = append(m.bts, btEntry{kind: btSetPosition, ip: f.target, pos: pos})
+	m.prepareToEnterLoop(pos, f.loop)
+	return ip + 1, true
+}
+
+// runLookaround runs the lookaround body after ip at pos and reports
+// whether the assertion holds, keeping the body's captures on success.
+func (m *matcher) runLookaround(ip, pos int, forward bool) bool {
+	// Run the body on its own backtrack stack, keeping its captures only when it matches positively.
+	f := &m.prog.insns[ip]
+	saved := append([]groupData(nil), m.groups[f.startGroup:f.endGroup]...)
+	outer := m.bts
+	m.bts = []btEntry{{kind: btExhausted}}
+	_, matched := m.tryAtPos(ip+1, pos, forward)
+	m.bts = outer
+	if matched && !f.negate {
+		for i, g := range saved {
+			m.bts = append(m.bts, btEntry{kind: btSetCaptureGroup, id: f.startGroup + i, group: g})
+		}
+	} else {
+		copy(m.groups[f.startGroup:f.endGroup], saved)
+	}
+	return matched != f.negate
+}
+
+// tryBacktrack pops the backtrack stack to the next alternative, returning
+// false when none is left.
+func (m *matcher) tryBacktrack(ip, pos *int) bool {
+	for {
+		top := len(m.bts) - 1
+		bt := &m.bts[top]
+		switch bt.kind {
+		case btExhausted:
+			return false
+		case btSetPosition:
+			*ip, *pos = bt.ip, bt.pos
+			m.bts = m.bts[:top]
+			return true
+		case btSetLoopData:
+			m.loops[bt.id] = bt.loop
+			m.bts = m.bts[:top]
+		case btSetCaptureGroup:
+			m.groups[bt.id] = bt.group
+			m.bts = m.bts[:top]
+		case btEnterNonGreedyLoop:
+			loopIP, orig, data := bt.ip, bt.origPos, bt.loop
+			*ip = loopIP + 1
+			*pos = data.entry
+			id := m.prog.insns[loopIP].loop
+			restored := data
+			restored.entry = orig
+			*bt = btEntry{kind: btSetLoopData, id: id, loop: restored}
+			m.loops[id] = data
+			m.prepareToEnterLoop(*pos, id)
+			return true
+		}
+	}
+}
+
+// foldEquals compares two elements case-insensitively.
+func (m *matcher) foldEquals(a, b uint32) bool {
+	return a == b || foldCodePoint(a, m.unicode) == foldCodePoint(b, m.unicode)
+}
+
+// backref matches group g's text at pos in the given direction.
+func (m *matcher) backref(g groupData, pos *int, forward, icase bool) bool {
+	// Compare the captured text exactly, or by simple case folding.
+	if !icase {
+		n := g.end - g.start
+		if forward {
+			if *pos+n > m.in.right {
+				return false
+			}
+			for i := 0; i < n; i++ {
+				if m.in.units[g.start+i] != m.in.units[*pos+i] {
+					return false
+				}
+			}
+			*pos += n
+			return true
+		}
+		if *pos-n < m.in.left {
+			return false
+		}
+		for i := 0; i < n; i++ {
+			if m.in.units[g.start+i] != m.in.units[*pos-n+i] {
+				return false
+			}
+		}
+		*pos -= n
+		return true
+	}
+	sub := &input{units: m.in.units, left: g.start, right: g.end, full: m.in.full}
+	refPos := g.start
+	if !forward {
+		refPos = g.end
+	}
+	for {
+		c1, np, ok := sub.next(refPos, forward)
+		if !ok {
+			return true
+		}
+		refPos = np
+		c2, np2, ok := m.in.next(*pos, forward)
+		if !ok || !m.foldEquals(c1, c2) {
+			return false
+		}
+		*pos = np2
+	}
+}
+
+// matchOne consumes one element at pos that accepts takes.
+func (m *matcher) matchOne(pos *int, forward bool, accepts func(uint32) bool) bool {
+	c, np, ok := m.in.next(*pos, forward)
+	if !ok || !accepts(c) {
+		return false
+	}
+	*pos = np
+	return true
+}
+
+// tryAtPos runs the program from ip at pos, returning the end position.
+func (m *matcher) tryAtPos(ip, pos int, forward bool) (int, bool) {
+	insns := m.prog.insns
+	for {
+		m.steps++
+		if m.steps > stepLimit {
+			m.aborted = true
+		}
+		ok := !m.aborted
+		if ok {
+			in := &insns[ip]
+			switch in.op {
+			case opChar:
+				ok = m.matchOne(&pos, forward, func(c uint32) bool { return c == in.c })
+			case opCharSet:
+				ok = m.matchOne(&pos, forward, func(c uint32) bool {
+					for _, x := range in.chars {
+						if x == c {
+							return true
+						}
+					}
+					return false
+				})
+			case opBracket:
+				ok = m.matchOne(&pos, forward, func(c uint32) bool { return in.cps.contains(c) != in.invert })
+			case opMatchAny:
+				ok = m.matchOne(&pos, forward, func(uint32) bool { return true })
+			case opMatchAnyExceptLT:
+				ok = m.matchOne(&pos, forward, func(c uint32) bool { return !isLineTerminator(c) })
+			case opWordBoundary:
+				word := func(c uint32, present bool) bool {
+					return present && (isWordChar(c) || in.unicodeIcase && nonasciiFoldsToASCIIWordChar(c))
+				}
+				l, _, lok := m.in.nextLeft(pos)
+				r, _, rok := m.in.nextRight(pos)
+				ok = (word(l, lok) != word(r, rok)) != in.invert
+			case opStartOfLine:
+				l, _, present := m.in.nextLeft(pos)
+				ok = !present || in.multiline && isLineTerminator(l)
+			case opEndOfLine:
+				r, _, present := m.in.nextRight(pos)
+				ok = !present || in.multiline && isLineTerminator(r)
+			case opJump:
+				ip = in.target
+				continue
+			case opBeginCapture:
+				g := &m.groups[in.group]
+				m.bts = append(m.bts, btEntry{kind: btSetCaptureGroup, id: in.group, group: *g})
+				if forward {
+					g.start = pos
+				} else {
+					g.end = pos
+				}
+			case opEndCapture:
+				g := &m.groups[in.group]
+				if forward {
+					g.end = pos
+				} else {
+					g.start = pos
+				}
+			case opResetCapture:
+				g := &m.groups[in.group]
+				m.bts = append(m.bts, btEntry{kind: btSetCaptureGroup, id: in.group, group: *g})
+				*g = groupData{noPos, noPos}
+			case opBackRef:
+				if g := m.groups[in.group]; g.start != noPos && g.end != noPos {
+					ok = m.backref(g, &pos, forward, in.icase)
+				}
+			case opLookahead, opLookbehind:
+				if m.runLookaround(ip, pos, in.op == opLookahead) {
+					ip = in.target
+					continue
+				}
+				ok = false
+			case opAlt:
+				m.bts = append(m.bts, btEntry{kind: btSetPosition, ip: in.target, pos: pos})
+			case opEnterLoop:
+				m.loops[in.loop].iters = 0
+				next, taken := m.runLoop(ip, pos)
+				if taken {
+					ip = next
+					continue
+				}
+				ok = false
+			case opLoopAgain:
+				next, taken := m.runLoop(in.target, pos)
+				if taken {
+					ip = next
+					continue
+				}
+				ok = false
+			case opGoal:
+				m.bts = m.bts[:1]
+				return pos, true
+			case opJustFail:
+				ok = false
+			}
+		}
+		if ok {
+			ip++
+			continue
+		}
+		if !m.tryBacktrack(&ip, &pos) {
+			return 0, false
+		}
+	}
+}
+
+// find returns the first match starting at or after start, or only at
+// start when anchored, with every group's bounds.
+func (m *matcher) find(start int, anchored bool) (int, int, bool) {
+	pos := start
+	for {
+		if end, ok := m.tryAtPos(0, pos, true); ok {
+			return pos, end, true
+		}
+		if anchored || m.aborted {
+			return 0, 0, false
+		}
+		_, np, ok := m.in.nextRight(pos)
+		if !ok {
+			return 0, 0, false
+		}
+		pos = np
+	}
+}

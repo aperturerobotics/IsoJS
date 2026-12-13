@@ -92,16 +92,32 @@ func escapeLineTerminator(c rune, escaped bool) string {
 func (vm *VM) NewRegExp(pattern, flags string) (Value, error) {
 	// Compile, reporting invalid flags and invalid patterns as distinct
 	// SyntaxErrors, then allocate the RegExp object.
+	return vm.compileRegExp(pattern, flags, "")
+}
+
+// compileRegExp compiles pattern with flags for the constructor (method "")
+// or the String method named method, worded as psychoscript words each
+// one's SyntaxError.
+func (vm *VM) compileRegExp(pattern, flags, method string) (Value, error) {
 	re, canonical, err := regex.Compile(pattern, flags)
-	if err == regex.ErrInvalidFlags {
-		return Undefined(), vm.SyntaxError(fmt.Sprintf(
-			"new RegExp(...) received invalid flags %s (%s). Valid flags are d, g, i, m, s, u, v, and y.",
-			quoteString(flags), err.Error()))
-	}
 	if err != nil {
+		switch {
+		case method != "":
+			reason := err.Error()
+			if err == regex.ErrInvalidFlags {
+				reason = "Invalid flags"
+			}
+			return Undefined(), vm.SyntaxError(fmt.Sprintf(
+				"String.%s received the string %s, which is not a valid regular expression pattern (%s). %s",
+				method, quoteString(pattern), reason, regexpEscapeHint))
+		case err == regex.ErrInvalidFlags:
+			return Undefined(), vm.SyntaxError(fmt.Sprintf(
+				"new RegExp(...) received invalid flags %s (Invalid flags supplied to RegExp constructor.). "+
+					"Valid flags are d, g, i, m, s, u, v, and y.", quoteString(flags)))
+		}
 		return Undefined(), vm.SyntaxError(fmt.Sprintf(
-			"new RegExp(...) received %s, which is not a valid regular expression pattern (%s).",
-			quoteString(pattern), err.Error()))
+			"new RegExp(...) received %s, which is not a valid regular expression pattern (%s). %s",
+			quoteString(pattern), err.Error(), regexpEscapeHint))
 	}
 	data := &RegExpData{Source: regexpSource(pattern), Flags: canonical, Regex: re}
 	return ObjectValue(vm.Alloc(&Object{Kind: ObjRegExp, Proto: vm.Realm.RegExpProto, RegExp: data})), nil
@@ -285,7 +301,7 @@ func (vm *VM) patternRegExp(name string, pat Value, flags string) (*RegExpData, 
 		}
 		source = s
 	}
-	re, err := vm.NewRegExp(source, flags)
+	re, err := vm.compileRegExp(source, flags, name)
 	if err != nil {
 		return nil, err
 	}

@@ -2383,14 +2383,62 @@ func (p *parser) parseRegExpLiteral() *RegExpLit {
 		return nil
 	}
 
-	// A literal whose pattern does not compile is a syntax error, as
-	// psychoscript's compiler reports it before running any code.
-	if _, _, err := regex.Compile(pat, flags); err != nil {
-		p.fail("Invalid regular expression: "+err.Error(), start)
+	// A literal with bad flags or an early error in its pattern is a syntax
+	// error, located as acorn does just after the opening slash.
+	if err := regex.CheckLiteral(pat, flags); err != nil {
+		msg := "Invalid regular expression flag"
+		if err != regex.ErrInvalidFlags {
+			msg = "Invalid regular expression: /" + pat + "/: " + acornRegexReason(err.Error())
+		}
+		p.fail(msg, start+1)
 		return nil
 	}
 	p.next()
 	return &RegExpLit{Sp: Span{Start: start, End: end}, Pattern: pat, Flags: flags}
+}
+
+// acornRegexReason rewords a regular expression syntax message as acorn
+// reports it, which psychoscript's literal errors follow.
+func acornRegexReason(msg string) string {
+	switch msg {
+	case "missing )":
+		return "Unterminated group"
+	case "unmatched parentheses":
+		return "Unmatched ')'"
+	case "nothing to repeat":
+		return "Nothing to repeat"
+	case "range out of order in character class":
+		return "Range out of order in character class"
+	case "missing terminating ] for character class":
+		return "Unterminated character class"
+	case "duplicate group specifier name":
+		return "Duplicate capture group name"
+	case "invalid group specifier name":
+		return "Invalid capture group name"
+	case "invalid property expression":
+		return "Invalid property name"
+	case "invalid \\k<> named backreference":
+		return "Invalid named capture referenced"
+	case "invalid escaped character for Unicode pattern":
+		return "Invalid escape"
+	case "invalid Unicode \\u escape":
+		return "Invalid unicode escape"
+	case "invalid class set character", "invalid operation in class set":
+		return "Invalid character in character class"
+	case "invalid range in character class for Unicode pattern":
+		return "Invalid character class"
+	case "unmatched ] or } bracket for Unicode pattern":
+		return "Lone quantifier brackets"
+	case "incomplete {} quantifier for Unicode pattern":
+		return "Incomplete quantifier"
+	case "negated class set may contain strings":
+		return "Negated character class may contain strings"
+	case "unrecognized character after (?":
+		return "Invalid group"
+	case "invalid regular expression modifier":
+		return "Invalid regular expression modifiers"
+	}
+	return msg
 }
 
 func (p *parser) parseTemplateLiteral() *TemplateExpr {
