@@ -1649,11 +1649,23 @@ func (v *Vm) execObjOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		} else {
 			v.push(BoolValue(true))
 		}
-	case OpDefineField, OpDefineMethod:
+	case OpDefineField:
 		val := v.pop()
 		objVal := v.top()
 		if objVal.Kind == KindObj {
 			v.setObjProp(objVal.Obj, Atom(op.A), val)
+		}
+	case OpDefineMethod:
+		val := v.pop()
+		objVal := v.top()
+		if objVal.Kind == KindObj {
+			target := objVal.Obj
+			if v.Heap.Get(target).Kind == ObjClosure {
+				if p := v.getObjProp(target, v.Names.Prototype); p.Kind == KindObj {
+					target = p.Obj
+				}
+			}
+			v.setObjProp(target, Atom(op.A), val)
 		}
 	case OpDefineElem:
 		val := v.pop()

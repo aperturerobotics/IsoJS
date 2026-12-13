@@ -277,8 +277,8 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 
 	// Classes and accessors.
 	case OpClass:
-		superVal := v.pop()
 		ctorVal := v.pop()
+		superVal := v.pop()
 		if ctorVal.Kind == KindObj {
 			protoID := v.NewObject()
 			if superVal.Kind == KindObj {
@@ -291,10 +291,8 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 			v.defineOwn(ctorVal.Obj, v.Names.Prototype, ObjValue(protoID), PropHidden)
 			v.defineOwn(protoID, v.Names.Constructor, ctorVal, PropHidden)
 			v.push(ctorVal)
-			v.push(ObjValue(protoID))
 		} else {
 			v.push(ctorVal)
-			v.push(ObjValue(v.NewObject()))
 		}
 	case OpCtorReturn:
 		ret := v.pop()
