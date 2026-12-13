@@ -1,4 +1,3 @@
-// known-broken: BYTES_PER_ELEMENT and Symbol.prototype tag attributes, RegExp.escape, RegExp.prototype.lastIndex accessor and prototype key order differ
 const out = [];
 function keys(o) { let k = []; try { k = Object.getOwnPropertyNames(o) } catch (e) {} ; try { for (const s of Object.getOwnPropertySymbols(o)) k.push("@" + String(s.description)) } catch (e) {} ; return k }
 function desc(ds) { let f = (ds.writable ? "w" : "-") + (ds.enumerable ? "e" : "-") + (ds.configurable ? "c" : "-"); if (ds.get || ds.set) return f + " get=" + typeof ds.get + " set=" + typeof ds.set; const v = ds.value; let t = typeof v; if (t === "function") t += "/" + v.length + "/" + v.name; else if (t !== "object") t += "=" + String(v); return f + " " + t }

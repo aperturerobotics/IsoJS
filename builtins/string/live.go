@@ -151,16 +151,16 @@ func installLiveString(v *jsvm.Vm) {
 		{"padStart", 2, lPad(true)},
 		{"padEnd", 2, lPad(false)},
 		{"charAt", 1, lCharAt},
-		{"charCodeAt", 1, lCharCodeAt},
-		{"codePointAt", 1, lCodePointAt},
 		{"at", 1, lAt},
 		{"substring", 2, lSubstring},
 		{"substr", 2, lSubstr},
-		{"concat", 1, lConcat},
 		{"isWellFormed", 0, func(_ *jsvm.Vm, s string, _ []jsvm.Value) (jsvm.Value, error) {
 			return jsvm.BoolVal(!containsSurrogate(s)), nil
 		}},
 		{"toWellFormed", 0, mapBody(toWellFormed)},
+		{"charCodeAt", 1, lCharCodeAt},
+		{"codePointAt", 1, lCodePointAt},
+		{"concat", 1, lConcat},
 	}
 	specs := make([]jsvm.MethodSpec, len(methods))
 	for i, m := range methods {

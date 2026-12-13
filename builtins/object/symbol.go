@@ -45,7 +45,13 @@ func InstallSymbol(v *jsvm.Vm) {
 		HasWritable: true, HasEnumerable: true,
 		Configurable: true, HasConfigurable: true,
 	})
-	v.DefineConst(sp, jsvm.SymToStringTag, v.StrVal("Symbol"))
+
+	// The tag is read only and configurable, as psychoscript defines it.
+	_ = v.DefineOwnProperty(sp, jsvm.SymToStringTag, jsvm.Descriptor{
+		Value: v.StrVal("Symbol"), HasValue: true,
+		HasWritable: true, HasEnumerable: true,
+		Configurable: true, HasConfigurable: true,
+	})
 }
 
 // liveSymbolCtor is Symbol(...), which throws, since only the well-known

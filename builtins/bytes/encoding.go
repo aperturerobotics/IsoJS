@@ -263,9 +263,9 @@ func setupEncoding(m *vm.VM) {
 	// Register TextEncoder and TextDecoder constructors and methods.
 	encProto := m.Alloc(vm.Obj{Proto: m.Realm.ObjectProto, Kind: vm.ObjPlain})
 	m.Realm.EncoderProto = encProto
+	m.DefineHidden(encProto, m.Atoms.Intern("encoding"), m.StaticStr("utf-8"))
 	m.Method(encProto, "encode", 0, textEncoderEncode)
 	m.Method(encProto, "encodeInto", 2, textEncoderEncodeInto)
-	m.DefineHidden(encProto, m.Atoms.Intern("encoding"), m.StaticStr("utf-8"))
 	m.Ctor("TextEncoder", 0, textEncoderCtor(encProto), encProto, vm.Undef())
 
 	// Register decode on the realm's decoder prototype, and the TextDecoder

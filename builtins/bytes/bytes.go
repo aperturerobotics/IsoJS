@@ -886,8 +886,8 @@ func setupTyped(m *vm.VM, e Elem) {
 		m.Method(ctorID.Obj, "fromBase64", 1, uint8FromBase64)
 		m.Method(ctorID.Obj, "fromHex", 1, uint8FromHex)
 	}
-	m.DefineHidden(ctorID.Obj, m.Atoms.Intern("BYTES_PER_ELEMENT"), vm.NumVal(float64(e.Size())))
-	m.DefineHidden(proto, m.Atoms.Intern("BYTES_PER_ELEMENT"), vm.NumVal(float64(e.Size())))
+	m.DefineConst(ctorID.Obj, m.Atoms.Intern("BYTES_PER_ELEMENT"), vm.NumVal(float64(e.Size())))
+	m.DefineConst(proto, m.Atoms.Intern("BYTES_PER_ELEMENT"), vm.NumVal(float64(e.Size())))
 	setupAccessors(m, proto, e.Name(), "length", "byteLength", "byteOffset", "buffer")
 
 	// Element access and copying methods.

@@ -24,7 +24,8 @@ func Setup(v *vm.VM) {
 		{Name: "from", Length: 1, Fn: arrayFrom},
 	})
 
-	// Register Array.prototype methods.
+	// Register Array.prototype methods in psychoscript's array::setup order,
+	// which fixes the prototype's key order.
 	v.Methods(ap, []vm.MethodSpec{
 		{Name: "join", Length: 1, Fn: aJoin},
 		{Name: "toString", Length: 0, Fn: aToString},
@@ -35,20 +36,19 @@ func Setup(v *vm.VM) {
 		{Name: "slice", Length: 2, Fn: aSlice},
 		{Name: "concat", Length: 1, Fn: aConcat},
 		{Name: "flat", Length: 0, Fn: aFlat},
-		{Name: "flatMap", Length: 1, Fn: aFlatMap},
 		{Name: "reverse", Length: 0, Fn: aReverse},
-		{Name: "toReversed", Length: 0, Fn: aToReversed},
 		{Name: "sort", Length: 1, Fn: aSort},
 		{Name: "toSorted", Length: 1, Fn: aToSorted},
-		{Name: "splice", Length: 2, Fn: aSplice},
-		{Name: "toSpliced", Length: 2, Fn: aToSpliced},
+		{Name: "toReversed", Length: 0, Fn: aToReversed},
+		{Name: "with", Length: 2, Fn: aWith},
 		{Name: "push", Length: 1, Fn: aPush},
+		{Name: "unshift", Length: 1, Fn: aUnshift},
 		{Name: "pop", Length: 0, Fn: aPop},
 		{Name: "shift", Length: 0, Fn: aShift},
-		{Name: "unshift", Length: 1, Fn: aUnshift},
+		{Name: "splice", Length: 2, Fn: aSplice},
+		{Name: "toSpliced", Length: 2, Fn: aToSpliced},
 		{Name: "fill", Length: 1, Fn: aFill},
 		{Name: "copyWithin", Length: 2, Fn: aCopyWithin},
-		{Name: "with", Length: 2, Fn: aWith},
 		{Name: "keys", Length: 0, Fn: aKeys},
 		{Name: "values", Length: 0, Fn: aValues},
 		{Name: "entries", Length: 0, Fn: aEntries},
@@ -63,6 +63,7 @@ func Setup(v *vm.VM) {
 		{Name: "findLastIndex", Length: 1, Fn: aFindLastIndex},
 		{Name: "reduce", Length: 1, Fn: aReduce},
 		{Name: "reduceRight", Length: 1, Fn: aReduceRight},
+		{Name: "flatMap", Length: 1, Fn: aFlatMap},
 		{Name: "toLocaleString", Length: 0, Fn: aToLocaleString},
 	})
 
