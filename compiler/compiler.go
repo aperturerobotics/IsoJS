@@ -1080,10 +1080,10 @@ func (c *bytecodeCompiler) compileStmt(st Stmt) *CompileError {
 	case *VarDecl:
 		return c.compileVarDecl(s)
 	case *FuncDecl:
-		if s.Declare {
-			return nil
-		}
-		return c.compileFuncDecl(s)
+		// A list defines its functions when its scope starts; one standing
+		// as an if branch or a label's body is never defined, as in
+		// psychoscript, so its binding stays undefined.
+		return nil
 	case *ClassDecl:
 		if s.Declare {
 			return nil
@@ -2193,6 +2193,15 @@ func (c *bytecodeCompiler) compileSwitch(s *SwitchStmt) *CompileError {
 	c.emit(Op{Code: OpSetLocal, A: discSlot})
 	for _, cs := range s.Cases {
 		c.initHoistedLexicals(cs.Cons)
+	}
+	for _, cs := range s.Cases {
+		for _, st := range cs.Cons {
+			if fd, ok := st.(*FuncDecl); ok && !fd.Declare {
+				if err := c.compileFuncDecl(fd); err != nil {
+					return err
+				}
+			}
+		}
 	}
 
 	// Register the switch control entry.

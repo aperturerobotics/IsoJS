@@ -871,6 +871,7 @@ func (p *parser) parseFuncDecl(isAsync, isDeclare bool) *FuncDecl {
 		Async:     isAsync,
 		Generator: isGen,
 		Declare:   isDeclare,
+		Sloppy:    !p.strict,
 	}
 }
 

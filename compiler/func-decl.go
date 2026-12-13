@@ -18,6 +18,9 @@ type FuncDecl struct {
 	Generator bool
 	// Declare reports whether this is a TypeScript ambient declaration.
 	Declare bool
+	// Sloppy reports that the declaration stands in sloppy code, where a
+	// plain function's binding may leave its block (Annex B).
+	Sloppy bool
 }
 
 // Span returns the source span of the node.

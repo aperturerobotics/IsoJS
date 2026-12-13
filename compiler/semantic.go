@@ -102,6 +102,7 @@ func analyzeProgram(prog *ProgramAST) (*semanticInfo, *CompileError) {
 			argsSym:   make(map[int]symID),
 		},
 		fnCallBefore: make(map[symID]uint32),
+		annexSym:     make(map[*FuncDecl]symID),
 	}
 
 	// Create the root scope and hoist the program's declarations.
@@ -109,6 +110,7 @@ func analyzeProgram(prog *ProgramAST) (*semanticInfo, *CompileError) {
 	a.info.fnScopeOf[prog] = rootID
 	a.hoistStmts(prog.Body, rootID)
 	a.hoistLexical(prog.Body, rootID, false)
+	a.hoistAnnexB(prog.Body, rootID)
 
 	// Visit every top level statement, stopping at the first analysis error.
 	for _, st := range prog.Body {
@@ -130,6 +132,9 @@ type analyzer struct {
 	info         *semanticInfo
 	orderCounter int
 	fnCallBefore map[symID]uint32
+	// annexSym holds the function scope binding hoistAnnexB chose for a
+	// function declared in a block or as an if branch or label body.
+	annexSym map[*FuncDecl]symID
 }
 
 func (a *analyzer) pushScope(parent int, isFunc bool) int {
@@ -434,6 +439,11 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 		if s.Declare {
 			return
 		}
+		// A function standing as an if branch or a label's body, outside
+		// any statement list, is declared here but never defined.
+		if _, listed := a.info.nodeSym[s]; !listed && s.Name != "" {
+			a.declareBlockFunc(s, scopeID, false)
+		}
 		a.visitFuncBody(s, "", s.Params, s.Body, scopeID)
 	case *ClassDecl:
 		if s.Declare {
@@ -497,6 +507,9 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 		sScope := a.pushScope(scopeID, false)
 		a.info.fnScopeOf[s] = sScope
 		for _, c := range s.Cases {
+			a.hoistBlockFuncs(c.Cons, sScope)
+		}
+		for _, c := range s.Cases {
 			a.hoistLexical(c.Cons, sScope, true)
 		}
 		for _, c := range s.Cases {
@@ -516,6 +529,7 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 				a.declarePattern(s.Handler.Param, cScope, VarKindLet, false)
 				a.visitPatternDefaults(s.Handler.Param, cScope)
 			}
+			a.hoistBlockFuncs(s.Handler.Body.Body, cScope)
 			a.hoistLexical(s.Handler.Body.Body, cScope, false)
 			for _, cs := range s.Handler.Body.Body {
 				a.visitStmt(cs, cScope)
@@ -557,12 +571,118 @@ func (a *analyzer) hoistLexical(stmts []Stmt, scopeID int, keepCheck bool) {
 	}
 }
 
+// hoistBlockFuncs declares the function declarations of block scopeID's
+// statements, which the block defines when it starts.
 func (a *analyzer) hoistBlockFuncs(stmts []Stmt, scopeID int) {
 	for _, st := range stmts {
 		if fd, ok := st.(*FuncDecl); ok && !fd.Declare && fd.Name != "" {
-			id := a.declare(scopeID, fd.Name, VarKindLet, fd.NameSpan.Start, false, true, false)
-			a.info.nodeSym[fd] = id
+			a.info.nodeSym[fd] = a.declareBlockFunc(fd, scopeID, true)
 		}
+	}
+}
+
+// declareBlockFunc declares function fd found in block scopeID: the
+// binding hoistAnnexB chose for it, which the block maps its name to as well
+// so its references reach it past any scope between that shadows the name,
+// or else a binding of the block's own. When the block binds the name
+// already, as a catch parameter may, a function of its list (listed) fails
+// as a redeclaration, and an if branch or label body leaves the binding.
+func (a *analyzer) declareBlockFunc(fd *FuncDecl, scopeID int, listed bool) symID {
+	sc := a.info.scopes[scopeID]
+	if id, ok := a.annexSym[fd]; ok {
+		prev, bound := sc.bindings[fd.Name]
+		switch {
+		case !bound:
+			sc.bindings[fd.Name] = id
+		case prev != id && listed && a.info.err == nil:
+			a.info.err = parseErrorAt("Identifier '"+fd.Name+"' has already been declared", fd.NameSpan.Start)
+		}
+		return id
+	}
+	return a.declare(scopeID, fd.Name, VarKindLet, fd.NameSpan.Start, false, true, false)
+}
+
+// hoistAnnexB declares in function scope fnScope the bindings of the
+// functions its blocks declare, before any reference resolves, walking
+// stmts in source order as oxc's binder does. A function standing as an if
+// branch or label body of the function's own list binds a var there. One in
+// a block, when it is a plain function in sloppy code, binds the name in
+// fnScope too (Annex B), unless fnScope bound it at a point before the
+// function: a binding there after it is shared when it is a var or
+// function, and a lexical one fails as a redeclaration. Functions of the
+// same name in one block share the binding.
+func (a *analyzer) hoistAnnexB(stmts []Stmt, fnScope int) {
+	for _, st := range stmts {
+		a.annexStmt(st, fnScope, nil, false)
+	}
+}
+
+// annexStmt walks statement st of hoistAnnexB. moved maps the names moved
+// from the block whose list holds st, which is nil for the function's own
+// list; sub marks st as an if branch, loop or label body.
+func (a *analyzer) annexStmt(st Stmt, fnScope int, moved map[string]symID, sub bool) {
+	switch s := st.(type) {
+	case *FuncDecl:
+		if s.Declare || s.Name == "" {
+			return
+		}
+		pos := s.NameSpan.Start
+		switch {
+		case moved == nil && sub:
+			a.annexSym[s] = a.declare(fnScope, s.Name, VarKindVar, pos, false, true, false)
+		case moved == nil, !s.Sloppy, s.Async, s.Generator:
+		default:
+			if id, ok := moved[s.Name]; ok {
+				a.annexSym[s] = id
+				return
+			}
+			prev, bound := a.info.scopes[fnScope].bindings[s.Name]
+			if bound && a.info.symbols[prev].declPos < pos {
+				return
+			}
+			id := a.declare(fnScope, s.Name, VarKindVar, pos, false, true, false)
+			moved[s.Name] = id
+			a.annexSym[s] = id
+		}
+	case *BlockStmt:
+		a.annexList(s.Body, fnScope)
+	case *IfStmt:
+		a.annexStmt(s.Cons, fnScope, moved, true)
+		if s.Alt != nil {
+			a.annexStmt(s.Alt, fnScope, moved, true)
+		}
+	case *WhileStmt:
+		a.annexStmt(s.Body, fnScope, moved, true)
+	case *DoWhileStmt:
+		a.annexStmt(s.Body, fnScope, moved, true)
+	case *ForStmt:
+		a.annexStmt(s.Body, fnScope, map[string]symID{}, true)
+	case *ForInOfStmt:
+		a.annexStmt(s.Body, fnScope, map[string]symID{}, true)
+	case *LabeledStmt:
+		a.annexStmt(s.Body, fnScope, moved, true)
+	case *TryStmt:
+		a.annexList(s.Block.Body, fnScope)
+		if s.Handler != nil {
+			a.annexList(s.Handler.Body.Body, fnScope)
+		}
+		if s.Final != nil {
+			a.annexList(s.Final.Body, fnScope)
+		}
+	case *SwitchStmt:
+		var cons []Stmt
+		for _, c := range s.Cases {
+			cons = append(cons, c.Cons...)
+		}
+		a.annexList(cons, fnScope)
+	}
+}
+
+// annexList walks the statements of one block for hoistAnnexB.
+func (a *analyzer) annexList(stmts []Stmt, fnScope int) {
+	moved := map[string]symID{}
+	for _, st := range stmts {
+		a.annexStmt(st, fnScope, moved, false)
 	}
 }
 
@@ -594,6 +714,7 @@ func (a *analyzer) visitFuncBody(node Node, name string, params []FuncParam, bod
 	if body != nil {
 		a.hoistStmts(body.Body, fScope)
 		a.hoistLexical(body.Body, fScope, false)
+		a.hoistAnnexB(body.Body, fScope)
 		for _, st := range body.Body {
 			a.visitStmt(st, fScope)
 		}
@@ -654,6 +775,7 @@ func (a *analyzer) visitClassMember(m *ClassMember, scopeID int) {
 		sScope := a.pushScope(scopeID, true)
 		a.info.fnScopeOf[m.StaticBody] = sScope
 		a.hoistStmts(m.StaticBody.Body, sScope)
+		a.hoistAnnexB(m.StaticBody.Body, sScope)
 		for _, st := range m.StaticBody.Body {
 			a.visitStmt(st, sScope)
 		}
