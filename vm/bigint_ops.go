@@ -1,0 +1,309 @@
+package vm
+
+import (
+	"math"
+	"math/big"
+)
+
+// MaxBigIntBits bounds a BigInt's magnitude as psychoscript does: every value
+// lies in [-2^MaxBigIntBits, 2^MaxBigIntBits). Past about a million bits one
+// multiplication or decimal conversion takes too long to run on a request.
+const MaxBigIntBits = (1 << 20) - 64
+
+// bigTooBig is the RangeError message for a result past MaxBigIntBits.
+const bigTooBig = "Maximum BigInt size exceeded"
+
+// bigMix is the TypeError message for an operator mixing BigInt and Number.
+const bigMix = "Cannot mix BigInt and other types, use explicit conversions."
+
+// bigFits reports whether n lies within the MaxBigIntBits range.
+func bigFits(n *big.Int) bool {
+	bits := n.BitLen()
+	if bits <= MaxBigIntBits {
+		return true
+	}
+	// -2^MaxBigIntBits is the one value with MaxBigIntBits+1 bits in range.
+	return n.Sign() < 0 && bits == MaxBigIntBits+1 && n.TrailingZeroBits() == MaxBigIntBits
+}
+
+// execBigBinary evaluates binary op code when either operand is a BigInt.
+// It reports handled=false for operators BigInt does not change (equality,
+// in, instanceof, string concatenation), which the caller evaluates as usual.
+func (v *Vm) execBigBinary(code OpCode, a, b Value) (res Value, errVal *Value, handled bool) {
+	// Comparisons accept any primitive; leave equality and concatenation to the caller.
+	switch code {
+	case OpStrictEq, OpStrictNe, OpEq, OpNe, OpIn, OpInstanceOf:
+		return Value{}, nil, false
+	case OpAdd:
+		if a.Kind == KindStr || b.Kind == KindStr {
+			return Value{}, nil, false
+		}
+	case OpLt, OpLe, OpGt, OpGe:
+		ord, ok, errVal := v.bigCompare(a, b)
+		if errVal != nil {
+			return Value{}, errVal, true
+		}
+		if !ok {
+			return BoolValue(false), nil, true
+		}
+		switch code {
+		case OpLt:
+			return BoolValue(ord < 0), nil, true
+		case OpLe:
+			return BoolValue(ord <= 0), nil, true
+		case OpGt:
+			return BoolValue(ord > 0), nil, true
+		default:
+			return BoolValue(ord >= 0), nil, true
+		}
+	}
+	if a.Kind != KindBig || b.Kind != KindBig {
+		e := v.TypeError(bigMix)
+		return Value{}, &e, true
+	}
+	n, msg, rangeErr := bigArith(code, v.BigOf(a).Int(), v.BigOf(b).Int())
+	if msg != "" {
+		var e Value
+		if rangeErr {
+			e = v.RangeError(msg)
+		} else {
+			e = v.TypeError(msg)
+		}
+		return Value{}, &e, true
+	}
+	return v.bigVal(n), nil, true
+}
+
+// bigArith computes x op y. On failure it returns the error message and
+// whether the error is a RangeError (otherwise a TypeError).
+func bigArith(code OpCode, x, y *big.Int) (*big.Int, string, bool) {
+	z := new(big.Int)
+	switch code {
+	case OpAdd:
+		z.Add(x, y)
+	case OpSub:
+		z.Sub(x, y)
+	case OpMul:
+		if x.BitLen()+y.BitLen() > MaxBigIntBits+2 {
+			return nil, bigTooBig, true
+		}
+		z.Mul(x, y)
+	case OpDiv, OpMod:
+		if y.Sign() == 0 {
+			return nil, "Division by zero", true
+		}
+		// Quo and Rem truncate toward zero, as BigInt division does.
+		if code == OpDiv {
+			z.Quo(x, y)
+		} else {
+			z.Rem(x, y)
+		}
+	case OpPow:
+		if y.Sign() < 0 {
+			return nil, "Exponent must be non-negative", true
+		}
+		absOne := x.CmpAbs(big.NewInt(1)) == 0
+		if x.Sign() == 0 || absOne || y.Cmp(big.NewInt(1)) <= 0 {
+			switch {
+			case y.Sign() == 0:
+				return big.NewInt(1), "", false
+			case x.Sign() < 0 && absOne && y.Bit(0) == 0:
+				return big.NewInt(1), "", false
+			default:
+				return new(big.Int).Set(x), "", false
+			}
+		}
+		if !y.IsUint64() || y.Uint64() >= MaxBigIntBits ||
+			uint64(x.BitLen()-1)*y.Uint64() >= MaxBigIntBits {
+			return nil, bigTooBig, true
+		}
+		z.Exp(x, y, nil)
+	case OpBitAnd:
+		z.And(x, y)
+	case OpBitOr:
+		z.Or(x, y)
+	case OpBitXor:
+		z.Xor(x, y)
+	case OpShl:
+		return bigShiftLeft(x, y)
+	case OpShr:
+		return bigShiftLeft(x, new(big.Int).Neg(y))
+	default:
+		return nil, "BigInts have no unsigned right shift, use >> instead.", false
+	}
+	if !bigFits(z) {
+		return nil, bigTooBig, true
+	}
+	return z, "", false
+}
+
+// bigShiftLeft shifts x left by `by` bits, or right (flooring) when by is negative.
+func bigShiftLeft(x, by *big.Int) (*big.Int, string, bool) {
+	// A right shift past the value's bits leaves only its sign.
+	if x.Sign() == 0 || by.Sign() <= 0 {
+		mag := new(big.Int).Abs(by)
+		if mag.IsUint64() && mag.Uint64() <= uint64(x.BitLen()) {
+			// Rsh on a negative big.Int rounds toward negative infinity.
+			return new(big.Int).Rsh(x, uint(mag.Uint64())), "", false
+		}
+		if x.Sign() < 0 {
+			return big.NewInt(-1), "", false
+		}
+		return new(big.Int), "", false
+	}
+	if !by.IsUint64() || by.Uint64() >= MaxBigIntBits {
+		return nil, bigTooBig, true
+	}
+	z := new(big.Int).Lsh(x, uint(by.Uint64()))
+	if !bigFits(z) {
+		return nil, bigTooBig, true
+	}
+	return z, "", false
+}
+
+// bigCompare orders a against b when either is a BigInt. ok is false when
+// the comparison is undefined (NaN, or a string that is not an integer).
+func (v *Vm) bigCompare(a, b Value) (ord int, ok bool, errVal *Value) {
+	if a.Kind == KindBig && b.Kind == KindBig {
+		return v.BigOf(a).Cmp(v.BigOf(b)), true, nil
+	}
+	if a.Kind == KindBig {
+		ord, ok, errVal = v.bigCompareOther(v.BigOf(a).Int(), b)
+		return ord, ok, errVal
+	}
+	ord, ok, errVal = v.bigCompareOther(v.BigOf(b).Int(), a)
+	return -ord, ok, errVal
+}
+
+// bigCompareOther orders BigInt x against non-BigInt primitive o.
+func (v *Vm) bigCompareOther(x *big.Int, o Value) (int, bool, *Value) {
+	// A string compares as the integer it parses to, never as a float.
+	if o.Kind == KindStr {
+		y, ok := ParseBig(v.Atoms.Get(o.Str))
+		if !ok {
+			return 0, false, nil
+		}
+		return x.Cmp(y.Int()), true, nil
+	}
+	n, errVal := v.toNumber(o)
+	if errVal != nil {
+		return 0, false, errVal
+	}
+	ord, ok := cmpBigNum(x, n)
+	return ord, ok, nil
+}
+
+// cmpBigNum orders BigInt x against number n; ok is false for NaN.
+func cmpBigNum(x *big.Int, n float64) (int, bool) {
+	// NaN is unordered and the infinities lie past every BigInt.
+	if math.IsNaN(n) {
+		return 0, false
+	}
+	if math.IsInf(n, 1) {
+		return -1, true
+	}
+	if math.IsInf(n, -1) {
+		return 1, true
+	}
+	t := math.Trunc(n)
+	ti, _ := new(big.Float).SetFloat64(t).Int(nil)
+	if c := x.Cmp(ti); c != 0 {
+		return c, true
+	}
+
+	// Equal integer parts: the number's fraction decides.
+	switch frac := n - t; {
+	case frac > 0:
+		return -1, true
+	case frac < 0:
+		return 1, true
+	default:
+		return 0, true
+	}
+}
+
+// bigLooseEq implements == between a BigInt and a Number or String.
+func (v *Vm) bigLooseEq(x BigNum, o Value) bool {
+	switch o.Kind {
+	case KindNum:
+		ord, ok := cmpBigNum(x.Int(), o.Num)
+		return ok && ord == 0
+	case KindStr:
+		y, ok := ParseBig(v.Atoms.Get(o.Str))
+		return ok && x.Cmp(y) == 0
+	default:
+		return false
+	}
+}
+
+// execBigUnary applies unary -, ++, -- or ~ to BigInt operand a.
+func (v *Vm) execBigUnary(code OpCode, a Value) (Value, *Value) {
+	x := v.BigOf(a).Int()
+	switch code {
+	case OpNeg:
+		x.Neg(x)
+	case OpInc:
+		x.Add(x, big.NewInt(1))
+	case OpDec:
+		x.Sub(x, big.NewInt(1))
+	case OpBitNot:
+		x.Not(x)
+	default:
+		e := v.TypeError(bigMix)
+		return Value{}, &e
+	}
+	if !bigFits(x) {
+		e := v.RangeError(bigTooBig)
+		return Value{}, &e
+	}
+	return v.bigVal(x), nil
+}
+
+// relational evaluates <, <=, > or >= on primitives a and b: two strings
+// compare by UTF-16 code units, a BigInt against anything compares exactly,
+// and everything else compares as numbers. An undefined order (NaN) is false.
+func (v *Vm) relational(code OpCode, a, b Value) (bool, *Value) {
+	// Two strings compare as text and a BigInt operand compares exactly.
+	if a.Kind == KindStr && b.Kind == KindStr {
+		return compareStrings(code, v.Atoms.Get(a.Str), v.Atoms.Get(b.Str)), nil
+	}
+	if a.Kind == KindBig || b.Kind == KindBig {
+		ord, ok, errVal := v.bigCompare(a, b)
+		if errVal != nil || !ok {
+			return false, errVal
+		}
+		switch code {
+		case OpLt:
+			return ord < 0, nil
+		case OpLe:
+			return ord <= 0, nil
+		case OpGt:
+			return ord > 0, nil
+		default:
+			return ord >= 0, nil
+		}
+	}
+	na, errVal := v.toNumber(a)
+	if errVal != nil {
+		return false, errVal
+	}
+	nb, errVal := v.toNumber(b)
+	if errVal != nil {
+		return false, errVal
+	}
+	return evalNumericBinary(code, na, nb).Bool, nil
+}
+
+// compareArith evaluates the comparison ArithOp ar on any two operands.
+func (v *Vm) compareArith(ar ArithOp, a, b Value) (bool, *Value) {
+	if a.Kind == KindNum && b.Kind == KindNum {
+		return compareNum(ar, a.Num, b.Num), nil
+	}
+	switch ar {
+	case ArithStrictEq:
+		return v.StrictEq(a, b), nil
+	case ArithStrictNe:
+		return !v.StrictEq(a, b), nil
+	}
+	return v.relational(arithOpCodes[ar], a, b)
+}
