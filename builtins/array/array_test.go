@@ -107,7 +107,7 @@ func TestArraySearchSliceMutateAndImmutable(t *testing.T) {
 	}
 
 	// Frozen arrays reject mutation.
-	v.Obj(b.Obj).Flags |= vm.FlagFrozen
+	v.Obj(b.Obj).Flags |= vm.FlagFrozen | vm.FlagSealed | vm.FlagNonExtensible
 	if _, err := v.CallMethod(b, "push", vm.NumVal(99)); err == nil {
 		t.Fatalf("expected error pushing to frozen array")
 	}
@@ -610,9 +610,9 @@ func TestArrayReverseAndToReversed(t *testing.T) {
 	if got := dump(t, v, call(t, v, holey(v), "reverse")); got != "" {
 		t.Fatalf("[].reverse() = %q", got)
 	}
-	v.Obj(a.Obj).Flags |= vm.FlagFrozen
+	v.Obj(a.Obj).Flags |= vm.FlagFrozen | vm.FlagSealed | vm.FlagNonExtensible
 	_, err := v.CallMethod(a, "reverse")
-	wantErr(t, err, "frozen")
+	wantErr(t, err, "Cannot assign to read only property '0'.")
 }
 
 func TestArraySortComparators(t *testing.T) {
@@ -687,9 +687,9 @@ func TestArraySortComparators(t *testing.T) {
 		t.Fatalf("toSorted mutated original: %q", got)
 	}
 
-	v.Obj(orig.Obj).Flags |= vm.FlagFrozen
+	v.Obj(orig.Obj).Flags |= vm.FlagFrozen | vm.FlagSealed | vm.FlagNonExtensible
 	_, err = v.CallMethod(orig, "sort")
-	wantErr(t, err, "frozen")
+	wantErr(t, err, "Cannot assign to read only property '0'.")
 }
 
 // ---------- splice family ----------
@@ -746,17 +746,17 @@ func TestArraySpliceAndToSpliced(t *testing.T) {
 
 	// Sealed arrays allow same-size replacement but not resizing; non-extensible arrays cannot grow.
 	sealed := mk()
-	v.Obj(sealed.Obj).Flags |= vm.FlagSealed
+	v.Obj(sealed.Obj).Flags |= vm.FlagSealed | vm.FlagNonExtensible
 	call(t, v, sealed, "splice", vm.NumVal(0), vm.NumVal(1), v.StrVal("s"))
 	if got := dump(t, v, sealed); got != "s,1,2,3,4" {
 		t.Fatalf("sealed replace = %q", got)
 	}
 	_, err := v.CallMethod(sealed, "splice", vm.NumVal(0), vm.NumVal(1))
-	wantErr(t, err, "sealed")
+	wantErr(t, err, "Cannot delete property '4'.")
 	ne := mk()
 	v.Obj(ne.Obj).Flags |= vm.FlagNonExtensible
 	_, err = v.CallMethod(ne, "splice", vm.NumVal(0), vm.NumVal(0), vm.NumVal(9))
-	wantErr(t, err, "non-extensible")
+	wantErr(t, err, "object is not extensible")
 	call(t, v, ne, "splice", vm.NumVal(0), vm.NumVal(1))
 	if got := dump(t, v, ne); got != "1,2,3,4" {
 		t.Fatalf("non-extensible shrink = %q", got)
@@ -795,21 +795,31 @@ func TestArrayPushPopShiftUnshift(t *testing.T) {
 	}
 
 	frozenEmpty := holey(v)
-	v.Obj(frozenEmpty.Obj).Flags |= vm.FlagFrozen
-	for _, name := range []string{"pop", "shift", "push", "unshift"} {
+	v.Obj(frozenEmpty.Obj).Flags |= vm.FlagFrozen | vm.FlagSealed | vm.FlagNonExtensible
+	// Psychoscript's messages: removing from a frozen array writes length,
+	// adding to it adds an element.
+	frozenWant := map[string]string{
+		"pop": "read only property 'length'", "shift": "read only property 'length'",
+		"push": "object is not extensible", "unshift": "object is not extensible",
+	}
+	for name, want := range frozenWant {
 		_, err := v.CallMethod(frozenEmpty, name, vm.NumVal(1))
-		wantErr(t, err, "frozen")
+		wantErr(t, err, want)
 	}
 	sealed := numArray(v, 1, 2)
-	v.Obj(sealed.Obj).Flags |= vm.FlagSealed
-	for _, name := range []string{"pop", "shift", "push", "unshift"} {
+	v.Obj(sealed.Obj).Flags |= vm.FlagSealed | vm.FlagNonExtensible
+	sealedWant := map[string]string{
+		"pop": "Cannot delete property '1'.", "shift": "Cannot delete property '1'.",
+		"push": "object is not extensible", "unshift": "object is not extensible",
+	}
+	for name, want := range sealedWant {
 		_, err := v.CallMethod(sealed, name, vm.NumVal(1))
-		wantErr(t, err, "sealed")
+		wantErr(t, err, want)
 	}
 	ne := numArray(v, 1, 2)
 	v.Obj(ne.Obj).Flags |= vm.FlagNonExtensible
 	_, err := v.CallMethod(ne, "push", vm.NumVal(3))
-	wantErr(t, err, "non-extensible")
+	wantErr(t, err, "object is not extensible")
 	if r := call(t, v, ne, "pop"); r.Num != 2 {
 		t.Fatalf("non-extensible pop = %v", r)
 	}
@@ -865,11 +875,11 @@ func TestArrayFillAndCopyWithin(t *testing.T) {
 	}
 
 	frozen := numArray(v, 1)
-	v.Obj(frozen.Obj).Flags |= vm.FlagFrozen
+	v.Obj(frozen.Obj).Flags |= vm.FlagFrozen | vm.FlagSealed | vm.FlagNonExtensible
 	_, err = v.CallMethod(frozen, "fill", vm.NumVal(0))
-	wantErr(t, err, "frozen")
+	wantErr(t, err, "Cannot assign to read only property '0'.")
 	_, err = v.CallMethod(frozen, "copyWithin", vm.NumVal(0))
-	wantErr(t, err, "frozen")
+	wantErr(t, err, "Cannot assign to read only property '0'.")
 }
 
 // ---------- iterators ----------

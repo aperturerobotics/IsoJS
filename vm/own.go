@@ -173,3 +173,43 @@ func (v *Vm) HasOwn(id Id, key Atom) bool {
 	_, ok := v.OwnSlot(id, key)
 	return ok
 }
+
+// KeyOf converts val to a property key (ToPropertyKey). A symbol value's Sym
+// holds its key atom; any other value converts to its string text, so an
+// object's toString or valueOf may run.
+func (v *Vm) KeyOf(val Value) (Atom, error) {
+	// A symbol is already a key, and an object first becomes a primitive.
+	if val.Kind == KindSym {
+		return Atom(val.Sym), nil
+	}
+	if val.Kind == KindObj {
+		p, err := v.ToPrimitive(val, HintString)
+		if err != nil {
+			return 0, err
+		}
+		val = p
+		if val.Kind == KindSym {
+			return Atom(val.Sym), nil
+		}
+	}
+
+	// Every other primitive keys by its text.
+	s, errVal := v.toStringText(val)
+	if errVal != nil {
+		return 0, v.Throw(*errVal)
+	}
+	return v.Atoms.Intern(s), nil
+}
+
+// KeyValue returns the JavaScript value of property key: a symbol value for a
+// symbol key, the inverse of KeyOf, and a string otherwise.
+func (v *Vm) KeyValue(key Atom) Value {
+	if v.IsSymbolKey(key) {
+		return SymValue(uint32(key))
+	}
+	return v.AtomVal(key)
+}
+
+// HasProperty reports whether key is an own or inherited property of object
+// id, as the in operator does.
+func (v *Vm) HasProperty(id Id, key Atom) bool { return v.hasProperty(id, key) }

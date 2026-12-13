@@ -1895,7 +1895,9 @@ func (v *Vm) execSetElem(objVal, key, val Value) (Value, execStatus) {
 			return UndefValue(), execContinue
 		}
 	}
-	if obj.Kind == ObjArray && key.Kind == KindNum {
+	// The element fast path serves unrestricted arrays; setProp applies the
+	// frozen and non-extensible rules to the rest.
+	if obj.Kind == ObjArray && key.Kind == KindNum && obj.Flags&(FlagFrozen|FlagNonExtensible) == 0 {
 		if idx, ok := FastIndex(key.Num); ok && idx < MaxArrayItems {
 			if idx < len(obj.Items) {
 				obj.Items[idx] = val

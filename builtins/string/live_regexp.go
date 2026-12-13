@@ -15,6 +15,9 @@ type liveRegExp struct {
 	flags  string
 }
 
+// JSTag returns "RegExp" for Object.prototype.toString.
+func (*liveRegExp) JSTag() string { return "RegExp" }
+
 func (r *liveRegExp) has(flag byte) bool {
 	for i := 0; i < len(r.flags); i++ {
 		if r.flags[i] == flag {

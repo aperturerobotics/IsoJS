@@ -1,0 +1,766 @@
+package object
+
+import (
+	"strconv"
+
+	jsvm "github.com/aperturerobotics/isojs/vm"
+)
+
+// live.go installs Object, its static methods and Object.prototype's methods
+// on the live VM (package vm), ported from psychoscript's builtins/object.rs
+// and the Object.groupBy and Object.fromEntries of builtins/sets.rs. The rest
+// of this package still targets builtins/rt.
+
+// toStringTagKey is the key atom text of Symbol.toStringTag.
+const toStringTagKey = "Symbol.toStringTag"
+
+// Install installs the Object constructor, its statics and the methods of
+// Object.prototype on v, in psychoscript's order.
+func Install(v *jsvm.Vm) {
+	op := v.Realm.ObjectProto
+	ctor := v.Ctor("Object", 1, liveObjectCtor, op, jsvm.UndefValue())
+	v.Methods(ctor.Obj, []jsvm.MethodSpec{
+		{Name: "keys", Length: 1, Fn: liveKeys},
+		{Name: "values", Length: 1, Fn: liveValues},
+		{Name: "entries", Length: 1, Fn: liveEntries},
+		{Name: "hasOwn", Length: 2, Fn: liveHasOwn},
+		{Name: "is", Length: 2, Fn: liveIs},
+		{Name: "assign", Length: 2, Fn: liveAssign},
+		{Name: "freeze", Length: 1, Fn: setFlags(jsvm.FlagFrozen | jsvm.FlagSealed | jsvm.FlagNonExtensible)},
+		{Name: "seal", Length: 1, Fn: setFlags(jsvm.FlagSealed | jsvm.FlagNonExtensible)},
+		{Name: "preventExtensions", Length: 1, Fn: setFlags(jsvm.FlagNonExtensible)},
+		{Name: "isFrozen", Length: 1, Fn: hasFlags(jsvm.FlagFrozen)},
+		{Name: "isSealed", Length: 1, Fn: hasFlags(jsvm.FlagSealed)},
+		{Name: "isExtensible", Length: 1, Fn: liveIsExtensible},
+		{Name: "getPrototypeOf", Length: 1, Fn: liveGetPrototypeOf},
+		{Name: "create", Length: 2, Fn: liveCreate},
+		{Name: "defineProperty", Length: 3, Fn: liveDefineProperty},
+		{Name: "defineProperties", Length: 2, Fn: liveDefineProperties},
+		{Name: "getOwnPropertyDescriptor", Length: 2, Fn: liveGetOwnPropertyDescriptor},
+		{Name: "getOwnPropertyDescriptors", Length: 1, Fn: liveGetOwnPropertyDescriptors},
+		{Name: "getOwnPropertySymbols", Length: 1, Fn: liveGetOwnPropertySymbols},
+		{Name: "getOwnPropertyNames", Length: 1, Fn: liveGetOwnPropertyNames},
+		{Name: "groupBy", Length: 2, Fn: liveGroupBy},
+		{Name: "fromEntries", Length: 1, Fn: liveFromEntries},
+	})
+	v.Methods(op, []jsvm.MethodSpec{
+		{Name: "hasOwnProperty", Length: 1, Fn: liveHasOwnProperty},
+		{Name: "isPrototypeOf", Length: 1, Fn: liveIsPrototypeOf},
+		{Name: "propertyIsEnumerable", Length: 1, Fn: livePropertyIsEnumerable},
+		{Name: "toString", Length: 0, Fn: liveProtoToString},
+		{Name: "toLocaleString", Length: 0, Fn: liveProtoToLocaleString},
+		{Name: "valueOf", Length: 0, Fn: liveProtoValueOf},
+	})
+}
+
+// liveObjectCtor is Object(value): a new object for null or undefined, the
+// object itself, and a TypeError for a primitive, which has no wrapper object.
+func liveObjectCtor(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	x := jsvm.Arg(args, 0)
+	switch x.Kind {
+	case jsvm.KindUndef, jsvm.KindUninit, jsvm.KindNull:
+		return jsvm.ObjValue(v.NewObject()), nil
+	case jsvm.KindObj:
+		return x, nil
+	}
+	return jsvm.UndefValue(), v.ThrowTypeError("Object(" + v.TypeOf(x) + ") wrapper objects are not supported; use the primitive value directly.")
+}
+
+// isPromise reports whether val is a promise object.
+func isPromise(v *jsvm.Vm, val jsvm.Value) bool {
+	return val.Kind == jsvm.KindObj && v.Heap.Get(val.Obj).Kind == jsvm.ObjPromise
+}
+
+// enumerableSource rejects the values the enumerating statics cannot read:
+// null, undefined and an un-awaited promise. label names the caller.
+func enumerableSource(v *jsvm.Vm, label string, val jsvm.Value) error {
+	switch {
+	case val.Kind == jsvm.KindNull:
+		return v.ThrowTypeError(label + " cannot convert null to an object.")
+	case val.Kind == jsvm.KindUndef || val.Kind == jsvm.KindUninit:
+		return v.ThrowTypeError(label + " cannot convert undefined to an object.")
+	case isPromise(v, val):
+		return v.Throw(v.InvalidData(label + " received an un-awaited Promise; await it before inspecting the result."))
+	}
+	return nil
+}
+
+// ownEntries returns the enumerable own string-keyed entries of val in key
+// order, running getters in turn. A key that an earlier getter deleted or made
+// non-enumerable is skipped. A string's entries are its UTF-16 units, and any
+// other primitive has none.
+func ownEntries(v *jsvm.Vm, val jsvm.Value) ([]jsvm.Atom, []jsvm.Value, error) {
+	// A string reads as the array of its units.
+	if val.Kind == jsvm.KindStr {
+		units := jsvm.UnitsOf(v.Text(val.Str))
+		keys := make([]jsvm.Atom, len(units))
+		vals := make([]jsvm.Value, len(units))
+		for i, u := range units {
+			keys[i], vals[i] = v.Atoms.Intern(strconv.Itoa(i)), v.CharStr(u)
+		}
+		return keys, vals, nil
+	}
+	if val.Kind != jsvm.KindObj {
+		return nil, nil, nil
+	}
+
+	// An object's keys are listed once, then each is checked as it is reached.
+	var keys []jsvm.Atom
+	var vals []jsvm.Value
+	for _, k := range v.OwnKeys(val.Obj) {
+		if s, ok := v.OwnSlot(val.Obj, k); !ok || !s.Enumerable {
+			continue
+		}
+		x, err := v.Get(val.Obj, k)
+		if err != nil {
+			return nil, nil, err
+		}
+		keys, vals = append(keys, k), append(vals, x)
+	}
+	return keys, vals, nil
+}
+
+// liveKeys is Object.keys.
+func liveKeys(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// An object lists its keys without reading any value.
+	x := jsvm.Arg(args, 0)
+	if x.Kind == jsvm.KindObj && !isPromise(v, x) {
+		keys := v.OwnKeys(x.Obj)
+		out := make([]jsvm.Value, len(keys))
+		for i, k := range keys {
+			out[i] = v.AtomVal(k)
+		}
+		return v.NewArray(out), nil
+	}
+
+	// Anything else reads as an object first.
+	if err := enumerableSource(v, "Object.keys(...)", x); err != nil {
+		return jsvm.UndefValue(), err
+	}
+	keys, _, err := ownEntries(v, x)
+	if err != nil {
+		return jsvm.UndefValue(), err
+	}
+	out := make([]jsvm.Value, len(keys))
+	for i, k := range keys {
+		out[i] = v.AtomVal(k)
+	}
+	return v.NewArray(out), nil
+}
+
+// liveValues is Object.values.
+func liveValues(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// Reject null and undefined, then collect the enumerable own values.
+	x := jsvm.Arg(args, 0)
+	if err := enumerableSource(v, "Object.values(...)", x); err != nil {
+		return jsvm.UndefValue(), err
+	}
+	_, vals, err := ownEntries(v, x)
+	if err != nil {
+		return jsvm.UndefValue(), err
+	}
+	return v.NewArray(vals), nil
+}
+
+// liveEntries is Object.entries.
+func liveEntries(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// Reject null and undefined, then pair each enumerable own key with its value.
+	x := jsvm.Arg(args, 0)
+	if err := enumerableSource(v, "Object.entries(...)", x); err != nil {
+		return jsvm.UndefValue(), err
+	}
+	keys, vals, err := ownEntries(v, x)
+	if err != nil {
+		return jsvm.UndefValue(), err
+	}
+	out := make([]jsvm.Value, len(keys))
+	for i, k := range keys {
+		out[i] = v.NewArray([]jsvm.Value{v.AtomVal(k), vals[i]})
+	}
+	return v.NewArray(out), nil
+}
+
+// liveAssign is Object.assign: every enumerable own property of each source,
+// string keys then symbols, read and then written to the target, so getters
+// and setters run in key order.
+func liveAssign(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// The target must be an object, and every source must be readable.
+	target := jsvm.Arg(args, 0)
+	if target.Kind != jsvm.KindObj {
+		return jsvm.UndefValue(), v.ThrowTypeError("Object.assign expects a data object or array target, received " + v.DescribeValue(target) + ".")
+	}
+	var sources []jsvm.Value
+	if len(args) > 1 {
+		sources = args[1:]
+	}
+	for _, src := range sources {
+		if src.Kind == jsvm.KindNull || src.Kind == jsvm.KindUndef {
+			continue
+		}
+		if err := enumerableSource(v, "Object.assign(...)", src); err != nil {
+			return jsvm.UndefValue(), err
+		}
+	}
+
+	// Copy each source in turn.
+	for _, src := range sources {
+		if err := assignFrom(v, target.Obj, src); err != nil {
+			return jsvm.UndefValue(), err
+		}
+	}
+	return target, nil
+}
+
+// assignFrom copies the enumerable own properties of src onto object t.
+func assignFrom(v *jsvm.Vm, t jsvm.Id, src jsvm.Value) error {
+	// A string copies its units; other primitives have nothing to copy.
+	if src.Kind != jsvm.KindObj {
+		keys, vals, err := ownEntries(v, src)
+		if err != nil {
+			return err
+		}
+		for i, k := range keys {
+			if err := v.SetProp(t, k, vals[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	// An object copies string keys, then symbols, each checked as reached.
+	for _, k := range v.OwnPropertyKeys(src.Obj) {
+		s, ok := v.OwnSlot(src.Obj, k)
+		if !ok || !s.Enumerable {
+			continue
+		}
+		x, err := v.Get(src.Obj, k)
+		if err != nil {
+			return err
+		}
+		if err := v.SetProp(t, k, x); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// liveHasOwn is Object.hasOwn.
+func liveHasOwn(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// Reject null and undefined, then look the converted key up as an own property.
+	o := jsvm.Arg(args, 0)
+	if err := enumerableSource(v, "Object.hasOwn(...)", o); err != nil {
+		return jsvm.UndefValue(), err
+	}
+	k, err := v.KeyOf(jsvm.Arg(args, 1))
+	if err != nil {
+		return jsvm.UndefValue(), err
+	}
+	return jsvm.BoolValue(liveHasOwnKey(v, o, k)), nil
+}
+
+// liveHasOwnKey reports whether val has own property k, a string as the array
+// of its units.
+func liveHasOwnKey(v *jsvm.Vm, val jsvm.Value, k jsvm.Atom) bool {
+	if val.Kind == jsvm.KindObj {
+		return v.HasOwn(val.Obj, k)
+	}
+	_, ok := primitiveSlot(v, val, k)
+	return ok
+}
+
+// liveIs is Object.is (SameValue).
+func liveIs(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	return jsvm.BoolValue(v.SameValue(jsvm.Arg(args, 0), jsvm.Arg(args, 1))), nil
+}
+
+// setFlags returns freeze, seal or preventExtensions, which set the object
+// flags; readers fold them into the attributes (see vm.OwnSlot).
+func setFlags(flags jsvm.ObjFlags) jsvm.HostFn {
+	return func(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+		x := jsvm.Arg(args, 0)
+		if x.Kind == jsvm.KindObj {
+			v.Heap.Get(x.Obj).Flags |= flags
+		}
+		return x, nil
+	}
+}
+
+// hasFlags returns isFrozen or isSealed: true for a primitive, for an object
+// with the flag set, and for a non-extensible object whose own properties
+// all look as freeze or seal would leave them.
+func hasFlags(flag jsvm.ObjFlags) jsvm.HostFn {
+	return func(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+		// A primitive is frozen and sealed; an object with the flag is too.
+		x := jsvm.Arg(args, 0)
+		if x.Kind != jsvm.KindObj {
+			return jsvm.BoolValue(true), nil
+		}
+		f := v.Heap.Get(x.Obj).Flags
+		if f&flag != 0 {
+			return jsvm.BoolValue(true), nil
+		}
+		if f&jsvm.FlagNonExtensible == 0 {
+			return jsvm.BoolValue(false), nil
+		}
+
+		// Otherwise every own property must already be fixed.
+		for _, k := range v.OwnPropertyKeys(x.Obj) {
+			s, ok := v.OwnSlot(x.Obj, k)
+			if !ok {
+				continue
+			}
+			if s.Configurable || (flag == jsvm.FlagFrozen && s.Writable && !s.Accessor) {
+				return jsvm.BoolValue(false), nil
+			}
+		}
+		return jsvm.BoolValue(true), nil
+	}
+}
+
+// liveIsExtensible is Object.isExtensible; a primitive is not extensible.
+func liveIsExtensible(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	x := jsvm.Arg(args, 0)
+	return jsvm.BoolValue(x.Kind == jsvm.KindObj && v.Heap.Get(x.Obj).Flags&jsvm.FlagNonExtensible == 0), nil
+}
+
+// liveGetPrototypeOf is Object.getPrototypeOf; a primitive reports its
+// kind's prototype.
+func liveGetPrototypeOf(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	x := jsvm.Arg(args, 0)
+	if x.Kind == jsvm.KindObj {
+		return protoValue(v.Heap.Get(x.Obj).Proto), nil
+	}
+	if p := v.ProtoOf(x); p != jsvm.NoID {
+		return jsvm.ObjValue(p), nil
+	}
+	return jsvm.UndefValue(), v.ThrowTypeError("Object.getPrototypeOf cannot convert " + v.DescribeValue(x) + " to an object.")
+}
+
+// protoValue is prototype p as a value: null for none.
+func protoValue(p jsvm.Id) jsvm.Value {
+	if p == jsvm.NoID {
+		return jsvm.NullValue()
+	}
+	return jsvm.ObjValue(p)
+}
+
+// liveCreate is Object.create.
+func liveCreate(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// The prototype is an object or null.
+	proto := jsvm.NoID
+	switch p := jsvm.Arg(args, 0); p.Kind {
+	case jsvm.KindObj:
+		proto = p.Obj
+	case jsvm.KindNull:
+	default:
+		return jsvm.UndefValue(), v.ThrowTypeError("Object prototype may only be an Object or null.")
+	}
+
+	// Optional property descriptors define the new object's properties.
+	id := v.Plain(proto)
+	if props := jsvm.Arg(args, 1); props.Kind != jsvm.KindUndef {
+		if err := defineProperties(v, id, props); err != nil {
+			return jsvm.UndefValue(), err
+		}
+	}
+	return jsvm.ObjValue(id), nil
+}
+
+// requireTarget returns the object Object.defineProperty or defineProperties
+// defines on.
+func requireTarget(v *jsvm.Vm, x jsvm.Value, name string) (jsvm.Id, error) {
+	if x.Kind != jsvm.KindObj {
+		return jsvm.NoID, v.ThrowTypeError("Object." + name + " called on non-object")
+	}
+	return x.Obj, nil
+}
+
+// defineProperties is ObjectDefineProperties: every descriptor is read, with
+// its getters, before the first one is defined.
+func defineProperties(v *jsvm.Vm, id jsvm.Id, props jsvm.Value) error {
+	// Read the descriptors from props' enumerable own properties.
+	var keys []jsvm.Atom
+	var descs []jsvm.Descriptor
+	switch props.Kind {
+	case jsvm.KindUndef, jsvm.KindUninit, jsvm.KindNull:
+		return v.ThrowTypeError("Cannot convert " + v.TypeOf(props) + " to object")
+	case jsvm.KindObj:
+		for _, k := range v.OwnPropertyKeys(props.Obj) {
+			if s, ok := v.OwnSlot(props.Obj, k); !ok || !s.Enumerable {
+				continue
+			}
+			dv, err := v.Get(props.Obj, k)
+			if err != nil {
+				return err
+			}
+			d, err := v.ToDescriptor(dv)
+			if err != nil {
+				return err
+			}
+			keys, descs = append(keys, k), append(descs, d)
+		}
+	case jsvm.KindStr:
+		ks, vals, err := ownEntries(v, props)
+		if err != nil {
+			return err
+		}
+		for i, k := range ks {
+			d, err := v.ToDescriptor(vals[i])
+			if err != nil {
+				return err
+			}
+			keys, descs = append(keys, k), append(descs, d)
+		}
+	}
+
+	// Then define them in order.
+	for i, k := range keys {
+		if err := v.DefineOwnProperty(id, k, descs[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// liveDefineProperty is Object.defineProperty.
+func liveDefineProperty(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// The target must be an object and the attributes a descriptor object.
+	id, err := requireTarget(v, jsvm.Arg(args, 0), "defineProperty")
+	if err != nil {
+		return jsvm.UndefValue(), err
+	}
+	k, err := v.KeyOf(jsvm.Arg(args, 1))
+	if err != nil {
+		return jsvm.UndefValue(), err
+	}
+	d, err := v.ToDescriptor(jsvm.Arg(args, 2))
+	if err != nil {
+		return jsvm.UndefValue(), err
+	}
+	if err := v.DefineOwnProperty(id, k, d); err != nil {
+		return jsvm.UndefValue(), err
+	}
+	return jsvm.ObjValue(id), nil
+}
+
+// liveDefineProperties is Object.defineProperties.
+func liveDefineProperties(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	id, err := requireTarget(v, jsvm.Arg(args, 0), "defineProperties")
+	if err != nil {
+		return jsvm.UndefValue(), err
+	}
+	if err := defineProperties(v, id, jsvm.Arg(args, 1)); err != nil {
+		return jsvm.UndefValue(), err
+	}
+	return jsvm.ObjValue(id), nil
+}
+
+// requireCoercible is RequireObjectCoercible for the descriptor readers.
+func requireCoercible(v *jsvm.Vm, x jsvm.Value, name string) error {
+	switch x.Kind {
+	case jsvm.KindNull:
+		return v.ThrowTypeError("Object." + name + " cannot convert null to an object.")
+	case jsvm.KindUndef, jsvm.KindUninit:
+		return v.ThrowTypeError("Object." + name + " cannot convert undefined to an object.")
+	}
+	return nil
+}
+
+// primitiveSlot returns own property k of a primitive after ToObject, which
+// only a string has: its read-only units and length.
+func primitiveSlot(v *jsvm.Vm, x jsvm.Value, k jsvm.Atom) (jsvm.OwnSlot, bool) {
+	// Only a string has own properties.
+	if x.Kind != jsvm.KindStr {
+		return jsvm.OwnSlot{}, false
+	}
+	units := jsvm.UnitsOf(v.Text(x.Str))
+	if k == v.Names.Length {
+		return jsvm.OwnSlot{Value: jsvm.NumValue(float64(len(units)))}, true
+	}
+
+	// An index within the string names one unit.
+	i, err := strconv.Atoi(v.Atoms.Text(k))
+	if err != nil || i < 0 || i >= len(units) || strconv.Itoa(i) != v.Atoms.Text(k) {
+		return jsvm.OwnSlot{}, false
+	}
+	return jsvm.OwnSlot{Value: v.CharStr(units[i]), Enumerable: true}, true
+}
+
+// ownPropertyKeys lists x's own keys, a string's being its indexes and length.
+func ownPropertyKeys(v *jsvm.Vm, x jsvm.Value) []jsvm.Atom {
+	// An object lists its own keys.
+	if x.Kind == jsvm.KindObj {
+		return v.OwnPropertyKeys(x.Obj)
+	}
+	if x.Kind != jsvm.KindStr {
+		return nil
+	}
+
+	// A string has its indexes, then length.
+	n := len(jsvm.UnitsOf(v.Text(x.Str)))
+	keys := make([]jsvm.Atom, 0, n+1)
+	for i := range n {
+		keys = append(keys, v.Atoms.Intern(strconv.Itoa(i)))
+	}
+	return append(keys, v.Names.Length)
+}
+
+// ownSlotOf returns own property k of x, object or primitive.
+func ownSlotOf(v *jsvm.Vm, x jsvm.Value, k jsvm.Atom) (jsvm.OwnSlot, bool) {
+	if x.Kind == jsvm.KindObj {
+		return v.OwnSlot(x.Obj, k)
+	}
+	return primitiveSlot(v, x, k)
+}
+
+// liveGetOwnPropertyDescriptor is Object.getOwnPropertyDescriptor.
+func liveGetOwnPropertyDescriptor(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// Reject null and undefined, then describe the own property if present.
+	x := jsvm.Arg(args, 0)
+	if err := requireCoercible(v, x, "getOwnPropertyDescriptor"); err != nil {
+		return jsvm.UndefValue(), err
+	}
+	k, err := v.KeyOf(jsvm.Arg(args, 1))
+	if err != nil {
+		return jsvm.UndefValue(), err
+	}
+	s, ok := ownSlotOf(v, x, k)
+	if !ok {
+		return jsvm.UndefValue(), nil
+	}
+	return v.DescriptorObject(s), nil
+}
+
+// liveGetOwnPropertyDescriptors is Object.getOwnPropertyDescriptors.
+func liveGetOwnPropertyDescriptors(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// Reject null and undefined, then describe every own property.
+	x := jsvm.Arg(args, 0)
+	if err := requireCoercible(v, x, "getOwnPropertyDescriptors"); err != nil {
+		return jsvm.UndefValue(), err
+	}
+	out := v.NewObject()
+	for _, k := range ownPropertyKeys(v, x) {
+		if s, ok := ownSlotOf(v, x, k); ok {
+			v.Define(out, k, v.DescriptorObject(s))
+		}
+	}
+	return jsvm.ObjValue(out), nil
+}
+
+// liveGetOwnPropertyNames is Object.getOwnPropertyNames: the own string keys,
+// enumerable or not.
+func liveGetOwnPropertyNames(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// Reject null and undefined, then list the string keys.
+	x := jsvm.Arg(args, 0)
+	if err := requireCoercible(v, x, "getOwnPropertyNames"); err != nil {
+		return jsvm.UndefValue(), err
+	}
+	var out []jsvm.Value
+	for _, k := range ownPropertyKeys(v, x) {
+		if !v.IsSymbolKey(k) {
+			out = append(out, v.AtomVal(k))
+		}
+	}
+	return v.NewArray(out), nil
+}
+
+// liveGetOwnPropertySymbols is Object.getOwnPropertySymbols.
+func liveGetOwnPropertySymbols(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// Reject null and undefined, then list the symbol keys.
+	x := jsvm.Arg(args, 0)
+	if err := requireCoercible(v, x, "getOwnPropertySymbols"); err != nil {
+		return jsvm.UndefValue(), err
+	}
+	var out []jsvm.Value
+	if x.Kind == jsvm.KindObj {
+		for _, k := range v.OwnPropertyKeys(x.Obj) {
+			if v.IsSymbolKey(k) {
+				out = append(out, v.KeyValue(k))
+			}
+		}
+	}
+	return v.NewArray(out), nil
+}
+
+// requireCallback checks a callback argument as psychoscript's
+// require_callback does.
+func requireCallback(v *jsvm.Vm, f jsvm.Value, name string) error {
+	if v.SupportedCallback(f) {
+		return nil
+	}
+	if v.TypeOf(f) == "function" {
+		return v.ThrowTypeError(name + " cannot use this callable as a callback; wrap it in an arrow function, e.g. (value) => fn(value).")
+	}
+	return v.ThrowTypeError(name + " expects a function callback.")
+}
+
+// liveGroupBy is Object.groupBy: a null-prototype object of arrays, keyed by
+// the callback's result for each item in iteration order.
+func liveGroupBy(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// Check the arguments and collect the items.
+	items, f := jsvm.Arg(args, 0), jsvm.Arg(args, 1)
+	if items.Kind == jsvm.KindNull || items.Kind == jsvm.KindUndef {
+		return jsvm.UndefValue(), v.ThrowTypeError("Object.groupBy expects an iterable collection.")
+	}
+	if err := requireCallback(v, f, "Object.groupBy"); err != nil {
+		return jsvm.UndefValue(), err
+	}
+	list, err := v.CollectIterable(items)
+	if err != nil {
+		return jsvm.UndefValue(), err
+	}
+
+	// Key each item, keeping the groups in first-seen order.
+	var order []jsvm.Atom
+	groups := make(map[jsvm.Atom][]jsvm.Value)
+	for i, x := range list {
+		kv, err := v.Invoke(f, jsvm.UndefValue(), []jsvm.Value{x, jsvm.NumValue(float64(i))})
+		if err != nil {
+			return jsvm.UndefValue(), err
+		}
+		k, err := v.KeyOf(kv)
+		if err != nil {
+			return jsvm.UndefValue(), err
+		}
+		if _, ok := groups[k]; !ok {
+			order = append(order, k)
+		}
+		groups[k] = append(groups[k], x)
+	}
+
+	// Build the result object.
+	out := v.Plain(jsvm.NoID)
+	for _, k := range order {
+		v.Define(out, k, v.NewArray(groups[k]))
+	}
+	return jsvm.ObjValue(out), nil
+}
+
+// liveFromEntries is Object.fromEntries: each entry's key is read and
+// converted, then its value read and defined.
+func liveFromEntries(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// Read every entry first, then define each key on a fresh object.
+	entries, err := v.CollectIterable(jsvm.Arg(args, 0))
+	if err != nil {
+		return jsvm.UndefValue(), err
+	}
+	out := v.NewObject()
+	zero, one := v.Atoms.Intern("0"), v.Atoms.Intern("1")
+	for _, e := range entries {
+		if e.Kind != jsvm.KindObj {
+			return jsvm.UndefValue(), v.ThrowTypeError("Object.fromEntries expects [key, value] entry objects.")
+		}
+		kv, err := v.Get(e.Obj, zero)
+		if err != nil {
+			return jsvm.UndefValue(), err
+		}
+		k, err := v.KeyOf(kv)
+		if err != nil {
+			return jsvm.UndefValue(), err
+		}
+		x, err := v.Get(e.Obj, one)
+		if err != nil {
+			return jsvm.UndefValue(), err
+		}
+		v.Define(out, k, x)
+	}
+	return jsvm.ObjValue(out), nil
+}
+
+// incompatible is the TypeError for a method called on a receiver it does
+// not accept.
+func incompatible(v *jsvm.Vm, method string, this jsvm.Value) error {
+	return v.ThrowTypeError(method + " called on incompatible receiver " + v.DescribeValue(this) + ".")
+}
+
+// liveHasOwnProperty is Object.prototype.hasOwnProperty: the key converts
+// before the receiver is checked.
+func liveHasOwnProperty(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	k, err := v.KeyOf(jsvm.Arg(args, 0))
+	if err != nil {
+		return jsvm.UndefValue(), err
+	}
+	if err := requireCoercible(v, this, "prototype.hasOwnProperty"); err != nil {
+		return jsvm.UndefValue(), err
+	}
+	return jsvm.BoolValue(liveHasOwnKey(v, this, k)), nil
+}
+
+// liveIsPrototypeOf is Object.prototype.isPrototypeOf.
+func liveIsPrototypeOf(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// A primitive receiver is incompatible; otherwise walk the argument's chain.
+	if this.Kind != jsvm.KindObj {
+		return jsvm.UndefValue(), incompatible(v, "Object.prototype.isPrototypeOf", this)
+	}
+	x := jsvm.Arg(args, 0)
+	if x.Kind != jsvm.KindObj {
+		return jsvm.BoolValue(false), nil
+	}
+	for cur := v.Heap.Get(x.Obj).Proto; cur != jsvm.NoID; cur = v.Heap.Get(cur).Proto {
+		if cur == this.Obj {
+			return jsvm.BoolValue(true), nil
+		}
+	}
+	return jsvm.BoolValue(false), nil
+}
+
+// livePropertyIsEnumerable is Object.prototype.propertyIsEnumerable.
+func livePropertyIsEnumerable(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// Convert the key, then report whether the own property is enumerable.
+	k, err := v.KeyOf(jsvm.Arg(args, 0))
+	if err != nil {
+		return jsvm.UndefValue(), err
+	}
+	if err := requireCoercible(v, this, "prototype.propertyIsEnumerable"); err != nil {
+		return jsvm.UndefValue(), err
+	}
+	s, ok := ownSlotOf(v, this, k)
+	return jsvm.BoolValue(ok && s.Enumerable), nil
+}
+
+// liveProtoToString is Object.prototype.toString: a string
+// Symbol.toStringTag, own or inherited, names the value, and otherwise its
+// class tag does.
+func liveProtoToString(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// Read the tag through the receiver's prototype chain.
+	tag := jsvm.UndefValue()
+	key := v.Atoms.Intern(toStringTagKey)
+	var err error
+	switch this.Kind {
+	case jsvm.KindObj:
+		tag, err = v.Get(this.Obj, key)
+	case jsvm.KindUndef, jsvm.KindUninit, jsvm.KindNull:
+	default:
+		if p := v.ProtoOf(this); p != jsvm.NoID {
+			tag, err = v.Get(p, key)
+		}
+	}
+	if err != nil {
+		return jsvm.UndefValue(), err
+	}
+
+	// A string tag wins over the class tag.
+	if tag.Kind == jsvm.KindStr {
+		return v.StrVal("[object " + v.Text(tag.Str) + "]"), nil
+	}
+	return v.StrVal("[object " + v.ClassTag(this) + "]"), nil
+}
+
+// liveProtoToLocaleString is Object.prototype.toLocaleString, which calls
+// the receiver's toString.
+func liveProtoToLocaleString(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	switch this.Kind {
+	case jsvm.KindUndef, jsvm.KindUninit, jsvm.KindNull:
+		return jsvm.UndefValue(), v.ThrowTypeError("Object.prototype.toLocaleString called on null or undefined.")
+	}
+	return v.CallMethod(this, "toString")
+}
+
+// liveProtoValueOf is Object.prototype.valueOf, which returns the receiver.
+func liveProtoValueOf(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	switch this.Kind {
+	case jsvm.KindUndef, jsvm.KindUninit, jsvm.KindNull:
+		return jsvm.UndefValue(), v.ThrowTypeError("Object.prototype.valueOf called on null or undefined.")
+	}
+	return this, nil
+}

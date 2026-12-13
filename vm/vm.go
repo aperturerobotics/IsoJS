@@ -588,8 +588,23 @@ func (v *Vm) MakeError(proto Id, msg string) Value {
 	return ObjValue(id)
 }
 
+// NewErrorObject creates the error an Error constructor returns: an error
+// object over proto with a hidden message only when one was given, a stack,
+// and the failure record uncaught errors report.
+func (v *Vm) NewErrorObject(proto Id, msg string, hasMsg bool) Id {
+	// Allocate the error and give it a message only when one was passed.
+	id := v.Alloc(NewObj(proto, ObjError))
+	if hasMsg {
+		v.Heap.Get(id).Props.PushNew(v.Names.Message, v.StrVal(msg), PropHidden)
+	}
+	v.addStack(id, msg)
+	v.Heap.Get(id).Failure = &Failure{Kind: DiagnosticExecutionFailure, Message: msg}
+	return id
+}
+
 // addStack gives error id its stack property: its name and message.
 func (v *Vm) addStack(id Id, msg string) {
+	// Name the error from its prototype chain, then join the message.
 	name := "Error"
 	if n := v.getObjProp(id, v.Names.Name); n.Kind == KindStr {
 		name = v.Atoms.Get(n.Str)

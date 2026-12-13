@@ -16,6 +16,7 @@ import (
 	"github.com/aperturerobotics/isojs/builtins/collections"
 	"github.com/aperturerobotics/isojs/builtins/iterator"
 	mathnum "github.com/aperturerobotics/isojs/builtins/mathnum"
+	"github.com/aperturerobotics/isojs/builtins/object"
 	strbuiltin "github.com/aperturerobotics/isojs/builtins/string"
 	"github.com/aperturerobotics/isojs/builtins/uri"
 	"github.com/aperturerobotics/isojs/vm"
@@ -99,11 +100,11 @@ func InstallBuiltinsWithConfig(v *vm.Vm, cfg BuiltinsConfig) {
 	installJSON(v, setGlobal)
 
 	// Object, Array, String, Function, Number, Boolean, Date, RegExp, Errors, WeakMap
-	installObject(v, setGlobal)
+	object.Install(v)
 	array.Setup(v)
 	strbuiltin.Install(v)
 	installBoolean(setGlobal, v)
-	installErrors(v, setGlobal)
+	object.InstallErrors(v)
 	installExtendedBuiltins(v, setGlobal)
 
 	// globalThis (omitted when confined hosts disable it).
@@ -167,106 +168,6 @@ func installJSON(v *vm.Vm, setGlobal func(string, vm.Value)) {
 	setGlobal("JSON", vm.ObjValue(id))
 }
 
-func installObject(v *vm.Vm, setGlobal func(string, vm.Value)) {
-	id := v.NewObject()
-	v.Define(id, v.Atoms.Intern("keys"), v.NewNativeFunc("keys", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-		if len(args) == 0 || args[0].Kind != vm.KindObj {
-			return vm.Ok(vmInst.NewArray(nil))
-		}
-		obj := vmInst.Heap.Get(args[0].Obj)
-		var out []vm.Value
-		for i := range obj.Items {
-			out = append(out, vmInst.StrVal(strconv.Itoa(i)))
-		}
-		for _, p := range obj.Props.List {
-			if p.Flags&vm.PropDefault != 0 {
-				out = append(out, vmInst.StrVal(vmInst.Atoms.Text(p.Key)))
-			}
-		}
-		return vm.Ok(vmInst.NewArray(out))
-	}))
-	v.Define(id, v.Atoms.Intern("values"), v.NewNativeFunc("values", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-		if len(args) == 0 || args[0].Kind != vm.KindObj {
-			return vm.Ok(vmInst.NewArray(nil))
-		}
-		obj := vmInst.Heap.Get(args[0].Obj)
-		var out []vm.Value
-		out = append(out, obj.Items...)
-		for _, p := range obj.Props.List {
-			if p.Flags&vm.PropDefault != 0 {
-				out = append(out, p.Value)
-			}
-		}
-		return vm.Ok(vmInst.NewArray(out))
-	}))
-	v.Define(id, v.Atoms.Intern("entries"), v.NewNativeFunc("entries", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-		if len(args) == 0 || args[0].Kind != vm.KindObj {
-			return vm.Ok(vmInst.NewArray(nil))
-		}
-		obj := vmInst.Heap.Get(args[0].Obj)
-		var out []vm.Value
-		for i, el := range obj.Items {
-			out = append(out, vmInst.NewArray([]vm.Value{vmInst.StrVal(strconv.Itoa(i)), el}))
-		}
-		for _, p := range obj.Props.List {
-			if p.Flags&vm.PropDefault != 0 {
-				out = append(out, vmInst.NewArray([]vm.Value{vmInst.StrVal(vmInst.Atoms.Text(p.Key)), p.Value}))
-			}
-		}
-		return vm.Ok(vmInst.NewArray(out))
-	}))
-	v.Define(id, v.Atoms.Intern("assign"), v.NewNativeFunc("assign", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-		if len(args) == 0 || args[0].Kind != vm.KindObj {
-			return vm.ErrRes(vmInst.TypeError("Cannot convert undefined or null to object"))
-		}
-		dst := args[0].Obj
-		for _, src := range args[1:] {
-			if src.Kind != vm.KindObj {
-				continue
-			}
-			for _, p := range vmInst.Heap.Get(src.Obj).Props.List {
-				if p.Flags&vm.PropDefault != 0 {
-					vmInst.Define(dst, p.Key, p.Value)
-				}
-			}
-		}
-		return vm.Ok(args[0])
-	}))
-	v.Define(id, v.Atoms.Intern("fromEntries"), v.NewNativeFunc("fromEntries", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-		out := vmInst.NewObject()
-		if len(args) > 0 && args[0].Kind == vm.KindObj {
-			for _, entry := range vmInst.Heap.Get(args[0].Obj).Items {
-				if entry.Kind == vm.KindObj {
-					pair := vmInst.Heap.Get(entry.Obj).Items
-					if len(pair) >= 2 {
-						ks, _ := vmInst.ToString(pair[0])
-						vmInst.Define(out, vmInst.Atoms.Intern(ks), pair[1])
-					}
-				}
-			}
-		}
-		return vm.Ok(vm.ObjValue(out))
-	}))
-	v.Define(id, v.Atoms.Intern("create"), v.NewNativeFunc("create", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-		proto := vm.NoID
-		if len(args) > 0 && args[0].Kind == vm.KindObj {
-			proto = args[0].Obj
-		}
-		return vm.Ok(vm.ObjValue(vmInst.Alloc(vm.NewObj(proto, vm.ObjOrdinary))))
-	}))
-	v.Define(id, v.Atoms.Intern("is"), v.NewNativeFunc("is", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-		var a, b vm.Value
-		if len(args) > 0 {
-			a = args[0]
-		}
-		if len(args) > 1 {
-			b = args[1]
-		}
-		return vm.Ok(vm.BoolValue(vmInst.SameValue(a, b)))
-	}))
-	setGlobal("Object", vm.ObjValue(id))
-}
-
 func installBoolean(setGlobal func(string, vm.Value), v *vm.Vm) {
 	boolCtor := v.NewNativeFunc("Boolean", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
 		if len(args) == 0 {
@@ -275,36 +176,6 @@ func installBoolean(setGlobal func(string, vm.Value), v *vm.Vm) {
 		return vm.Ok(vm.BoolValue(vmInst.Truthy(args[0])))
 	})
 	setGlobal("Boolean", boolCtor)
-}
-
-func installErrors(v *vm.Vm, setGlobal func(string, vm.Value)) {
-	mkErr := func(name string, proto vm.Id) {
-		fn := v.NewNativeFunc(name, func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-			msg := ""
-			if len(args) > 0 && args[0].Kind != vm.KindUndef {
-				msg, _ = vmInst.ToString(args[0])
-			}
-			val := vmInst.Failure(proto, msg, vm.DiagnosticExecutionFailure)
-			if val.Kind == vm.KindObj {
-				vmInst.DefineHidden(val.Obj, vmInst.Names.Name, vmInst.StrVal(name))
-				vmInst.DefineHidden(val.Obj, vmInst.Names.Message, vmInst.StrVal(msg))
-				stack := name
-				if msg != "" {
-					stack = name + ": " + msg
-				}
-				vmInst.DefineHidden(val.Obj, vmInst.Atoms.Intern("stack"), vmInst.StrVal(stack))
-			}
-			return vm.Ok(val)
-		})
-		v.Heap.Get(fn.Obj).Flags |= vm.FlagConstructor
-		v.DefineHidden(fn.Obj, v.Names.Prototype, vm.ObjValue(proto))
-		setGlobal(name, fn)
-	}
-	mkErr("Error", v.Realm.ErrorProto)
-	mkErr("TypeError", v.Realm.TypeErrorProto)
-	mkErr("RangeError", v.Realm.RangeErrorProto)
-	mkErr("SyntaxError", v.Realm.SyntaxErrorProto)
-	mkErr("ReferenceError", v.Realm.ReferenceErrorProto)
 }
 
 func stableMergeSort(items, tmp []vm.Value, vmInst *vm.Vm, cb *vm.CallbackRunner) {

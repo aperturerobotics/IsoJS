@@ -82,20 +82,35 @@ func arrId(v *vm.VM, this vm.Value, method string) (vm.Id, error) {
 	return vm.InvalidId, v.ThrowTypeError(fmt.Sprintf("Array.prototype.%s requires that 'this' be an Array.", method))
 }
 
-func checkMutable(v *vm.VM, id vm.Id, growth int) error {
-	// Enforce frozen, sealed, and non-extensible object invariants.
+// checkMutable is psychoscript's check of what a mutating method's first
+// write would hit on a frozen, sealed or non-extensible array. writesLength
+// marks the methods that always write length, and growth is how many items
+// they add, or remove when negative.
+func checkMutable(v *vm.VM, id vm.Id, growth int, writesLength bool) error {
+	// An unrestricted array accepts every write.
 	obj := v.Obj(id)
 	if obj == nil {
 		return v.ThrowTypeError("Invalid array.")
 	}
-	if obj.Flags&vm.FlagFrozen != 0 {
-		return v.ThrowTypeError("Cannot modify a frozen array.")
+	flags := obj.Flags
+	if flags&(vm.FlagNonExtensible|vm.FlagSealed|vm.FlagFrozen) == 0 {
+		return nil
 	}
-	if growth != 0 && obj.Flags&(vm.FlagSealed|vm.FlagFrozen) != 0 {
-		return v.ThrowTypeError("Cannot resize a sealed array.")
+
+	// Otherwise report the first write the method would make.
+	n := len(obj.Items)
+	if growth > 0 && flags&vm.FlagNonExtensible != 0 {
+		return v.ThrowTypeError(fmt.Sprintf("Cannot add property %d, object is not extensible.", n))
 	}
-	if growth > 0 && obj.Flags&(vm.FlagNonExtensible|vm.FlagSealed|vm.FlagFrozen) != 0 {
-		return v.ThrowTypeError("Cannot add elements to a non-extensible array.")
+	if growth < 0 && n > 0 && flags&vm.FlagSealed != 0 {
+		return v.ThrowTypeError(fmt.Sprintf("Cannot delete property '%d'.", n-1))
+	}
+	if flags&vm.FlagFrozen != 0 && (n > 0 || writesLength) {
+		k := "length"
+		if n > 0 {
+			k = "0"
+		}
+		return v.ThrowTypeError("Cannot assign to read only property '" + k + "'.")
 	}
 	return nil
 }
@@ -638,7 +653,7 @@ func aReverse(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) 
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	if err := checkMutable(v, id, 0); err != nil {
+	if err := checkMutable(v, id, 0, false); err != nil {
 		return vm.UndefVal(), err
 	}
 	items := denseItems(v, id)
@@ -742,7 +757,7 @@ func aSort(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	if err := checkMutable(v, id, 0); err != nil {
+	if err := checkMutable(v, id, 0, false); err != nil {
 		return vm.UndefVal(), err
 	}
 	items := denseItems(v, id)
@@ -816,7 +831,7 @@ func aSplice(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	if err := checkMutable(v, id, len(insert)-delCount); err != nil {
+	if err := checkMutable(v, id, len(insert)-delCount, true); err != nil {
 		return vm.UndefVal(), err
 	}
 	removed := make([]vm.Value, delCount)
@@ -858,7 +873,7 @@ func aPush(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	if err := checkMutable(v, id, len(args)); err != nil {
+	if err := checkMutable(v, id, len(args), true); err != nil {
 		return vm.UndefVal(), err
 	}
 	items := append(denseItems(v, id), args...)
@@ -874,12 +889,12 @@ func aPop(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
 	}
 	items := denseItems(v, id)
 	if len(items) == 0 {
-		if err := checkMutable(v, id, 0); err != nil {
+		if err := checkMutable(v, id, -1, true); err != nil {
 			return vm.UndefVal(), err
 		}
 		return vm.UndefVal(), nil
 	}
-	if err := checkMutable(v, id, -1); err != nil {
+	if err := checkMutable(v, id, -1, true); err != nil {
 		return vm.UndefVal(), err
 	}
 	last := undefHole(items[len(items)-1])
@@ -895,12 +910,12 @@ func aShift(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
 	}
 	items := denseItems(v, id)
 	if len(items) == 0 {
-		if err := checkMutable(v, id, 0); err != nil {
+		if err := checkMutable(v, id, -1, true); err != nil {
 			return vm.UndefVal(), err
 		}
 		return vm.UndefVal(), nil
 	}
-	if err := checkMutable(v, id, -1); err != nil {
+	if err := checkMutable(v, id, -1, true); err != nil {
 		return vm.UndefVal(), err
 	}
 	first := undefHole(items[0])
@@ -914,7 +929,7 @@ func aUnshift(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	if err := checkMutable(v, id, len(args)); err != nil {
+	if err := checkMutable(v, id, len(args), true); err != nil {
 		return vm.UndefVal(), err
 	}
 	items := denseItems(v, id)
@@ -931,7 +946,7 @@ func aFill(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	if err := checkMutable(v, id, 0); err != nil {
+	if err := checkMutable(v, id, 0, false); err != nil {
 		return vm.UndefVal(), err
 	}
 	items := denseItems(v, id)
@@ -956,7 +971,7 @@ func aCopyWithin(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, e
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	if err := checkMutable(v, id, 0); err != nil {
+	if err := checkMutable(v, id, 0, false); err != nil {
 		return vm.UndefVal(), err
 	}
 	items := denseItems(v, id)
