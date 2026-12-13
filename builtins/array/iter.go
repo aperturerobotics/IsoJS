@@ -219,7 +219,7 @@ func reduceScan(v *vm.VM, this vm.Value, args []vm.Value, method string, reverse
 		}
 	}
 	if !hasAcc {
-		return vm.UndefVal(), v.ThrowTypeError("Reduce of empty array with no initial value.")
+		return vm.UndefVal(), v.ThrowTypeError("Array." + method + " of an empty array with no initial value.")
 	}
 	return acc, nil
 }

@@ -166,7 +166,7 @@ func arrayCtor(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 		n := args[0].Num
 		// Items are stored densely, so the cap is the VM's item limit.
 		if math.IsNaN(n) || math.IsInf(n, 0) || n < 0 || n > float64(vm.MaxArrayItems) || math.Trunc(n) != n {
-			return vm.UndefVal(), v.ThrowRangeError("Invalid array length")
+			return vm.UndefVal(), v.ThrowRangeError("Invalid array length.")
 		}
 		// Every element starts as a hole.
 		holes := make([]vm.Value, int(n))
@@ -270,6 +270,7 @@ func collectArrayLike(v *vm.VM, src vm.Value) ([]vm.Value, error) {
 		return out, nil
 	}
 
+	// Any other object is array-like: read its length as a number.
 	lenVal, err := v.Get(src.Obj, v.Names.Length)
 	if err != nil {
 		return nil, err
@@ -278,7 +279,13 @@ func collectArrayLike(v *vm.VM, src vm.Value) ([]vm.Value, error) {
 	if err != nil {
 		return nil, err
 	}
-	n := int(math.Max(0, math.Min(vm.ToInteger(num), float64(vm.MaxArrayLen))))
+
+	// An array-like longer than an array may be fails before any read.
+	length := math.Max(0, vm.ToInteger(num))
+	if length > vm.MaxArrayItems {
+		return nil, v.ThrowRangeError("Invalid array length.")
+	}
+	n := int(length)
 	out := make([]vm.Value, n)
 	for i := 0; i < n; i++ {
 		el, err := v.Get(src.Obj, v.Atoms.Intern(strconv.Itoa(i)))

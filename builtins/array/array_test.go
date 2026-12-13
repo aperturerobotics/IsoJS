@@ -1073,9 +1073,9 @@ func TestArrayReduceAndReduceRight(t *testing.T) {
 		t.Fatalf("[].reduce(cb, undefined) = %v", r)
 	}
 	_, err := v.CallMethod(holey(v), "reduce", cat)
-	wantErr(t, err, "Reduce of empty array")
+	wantErr(t, err, "Array.reduce of an empty array with no initial value.")
 	_, err = v.CallMethod(holey(v, vm.UninitVal(), vm.UninitVal()), "reduceRight", cat)
-	wantErr(t, err, "Reduce of empty array")
+	wantErr(t, err, "Array.reduceRight of an empty array with no initial value.")
 	if r := call(t, v, holey(v, vm.UninitVal(), v.StrVal("x")), "reduce", cat); v.Text(r.Str) != "x" {
 		t.Fatalf("single-element reduce = %v", r)
 	}

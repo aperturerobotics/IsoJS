@@ -9,12 +9,15 @@ import (
 
 func typedFrom(elem Elem) vm.HostFn {
 	return func(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+		// A mapFn must be a callback, checked before the source is read.
 		src := vm.Arg(args, 0)
 		mapFn := vm.Arg(args, 1)
 		thisArg := vm.Arg(args, 2)
 		hasMap := mapFn.Kind != vm.KindUndef
-		if hasMap && !m.IsCallable(mapFn) {
-			return vm.Undef(), m.ThrowTypeError("TypedArray.from mapFn is not a function")
+		if hasMap {
+			if err := m.RequireCallback(mapFn, elem.Name()+".from"); err != nil {
+				return vm.Undef(), err
+			}
 		}
 
 		items, err := collectSource(m, src, elem.Name()+".from", elem, hasMap)
@@ -52,10 +55,10 @@ func typedOf(elem Elem) vm.HostFn {
 	}
 }
 
-func typedAt(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-	b, ok := AsTyped(m, this)
-	if !ok {
-		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.at called on incompatible receiver")
+func typedAt(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
+	b, _, err := receiver(m, e, this, "at", anyView)
+	if err != nil {
+		return vm.Undef(), err
 	}
 	n, err := m.ToNumber(vm.Arg(args, 0))
 	if err != nil {
@@ -78,10 +81,10 @@ func typedAt(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 	return v, nil
 }
 
-func typedSet(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-	b, ok := AsTyped(m, this)
-	if !ok {
-		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.set called on incompatible receiver")
+func typedSet(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
+	b, _, err := receiver(m, e, this, "set", anyView)
+	if err != nil {
+		return vm.Undef(), err
 	}
 
 	// Collect and convert the source's values, as psychoscript's collect
@@ -126,19 +129,19 @@ func reverseInPlace(m *vm.VM, b Bytes) {
 	}
 }
 
-func typedReverse(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
-	b, ok := AsTyped(m, this)
-	if !ok {
-		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.reverse called on incompatible receiver")
+func typedReverse(m *vm.VM, e Elem, this vm.Value, _ []vm.Value) (vm.Value, error) {
+	b, _, err := receiver(m, e, this, "reverse", anyView)
+	if err != nil {
+		return vm.Undef(), err
 	}
 	reverseInPlace(m, b)
 	return this, nil
 }
 
-func typedToReversed(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
-	b, ok := AsTyped(m, this)
-	if !ok {
-		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.toReversed called on incompatible receiver")
+func typedToReversed(m *vm.VM, e Elem, this vm.Value, _ []vm.Value) (vm.Value, error) {
+	b, _, err := receiver(m, e, this, "toReversed", elementView)
+	if err != nil {
+		return vm.Undef(), err
 	}
 	cp := make([]byte, b.ByteLen())
 	copy(cp, b.Data(m))
@@ -178,14 +181,20 @@ func compareNumeric(x, y float64) int {
 	return 0
 }
 
-func sortInPlace(m *vm.VM, b Bytes, compareFn vm.Value) error {
-	if compareFn.Kind != vm.KindUndef && !m.IsCallable(compareFn) {
-		return m.ThrowTypeError("The comparison function must be either a function or undefined")
+// sortInPlace sorts b's elements by compareFn, or numerically when it is
+// undefined; name labels a bad comparator's error, as "Uint8Array.sort".
+func sortInPlace(m *vm.VM, b Bytes, compareFn vm.Value, name string) error {
+	// Reject a comparator that is not a callback before reading elements.
+	if compareFn.Kind != vm.KindUndef {
+		if err := m.RequireCallback(compareFn, name); err != nil {
+			return err
+		}
 	}
 	if b.Len <= 1 {
 		return nil
 	}
 
+	// Sort a copy of the elements, then write them back.
 	vals := make([]vm.Value, b.Len)
 	for i := 0; i < b.Len; i++ {
 		vals[i], _ = b.Value(m, i)
@@ -230,35 +239,35 @@ func sortInPlace(m *vm.VM, b Bytes, compareFn vm.Value) error {
 	return nil
 }
 
-func typedSort(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-	b, ok := AsTyped(m, this)
-	if !ok {
-		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.sort called on incompatible receiver")
+func typedSort(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
+	b, label, err := receiver(m, e, this, "sort", elementView)
+	if err != nil {
+		return vm.Undef(), err
 	}
-	if err := sortInPlace(m, b, vm.Arg(args, 0)); err != nil {
+	if err := sortInPlace(m, b, vm.Arg(args, 0), label+".sort"); err != nil {
 		return vm.Undef(), err
 	}
 	return this, nil
 }
 
-func typedToSorted(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-	b, ok := AsTyped(m, this)
-	if !ok {
-		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.toSorted called on incompatible receiver")
+func typedToSorted(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
+	b, label, err := receiver(m, e, this, "toSorted", elementView)
+	if err != nil {
+		return vm.Undef(), err
 	}
 	cp := make([]byte, b.ByteLen())
 	copy(cp, b.Data(m))
 	out := NewTyped(m, cp, b.Elem)
-	if err := sortInPlace(m, BytesRef(m, out.Obj), vm.Arg(args, 0)); err != nil {
+	if err := sortInPlace(m, BytesRef(m, out.Obj), vm.Arg(args, 0), label+".toSorted"); err != nil {
 		return vm.Undef(), err
 	}
 	return out, nil
 }
 
-func typedWith(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-	b, ok := AsTyped(m, this)
-	if !ok {
-		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.with called on incompatible receiver")
+func typedWith(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
+	b, _, err := receiver(m, e, this, "with", elementView)
+	if err != nil {
+		return vm.Undef(), err
 	}
 	n, err := m.ToNumber(vm.Arg(args, 0))
 	if err != nil {
@@ -288,10 +297,10 @@ func typedWith(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, err
 	return NewTyped(m, cp, b.Elem), nil
 }
 
-func typedCopyWithin(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-	b, ok := AsTyped(m, this)
-	if !ok {
-		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.copyWithin called on incompatible receiver")
+func typedCopyWithin(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
+	b, _, err := receiver(m, e, this, "copyWithin", elementView)
+	if err != nil {
+		return vm.Undef(), err
 	}
 	to, err := RelIndex(m, vm.Arg(args, 0), b.Len, 0)
 	if err != nil {
@@ -332,10 +341,10 @@ func sameElemValue(m *vm.VM, b Bytes, i int, target vm.Value, sameValueZero bool
 	return cur == target.Num
 }
 
-func typedIndexOf(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-	b, ok := AsTyped(m, this)
-	if !ok {
-		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.indexOf called on incompatible receiver")
+func typedIndexOf(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
+	b, _, err := receiver(m, e, this, "indexOf", anyView)
+	if err != nil {
+		return vm.Undef(), err
 	}
 	if b.Len == 0 {
 		return vm.NumVal(-1), nil
@@ -353,10 +362,10 @@ func typedIndexOf(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, 
 	return vm.NumVal(-1), nil
 }
 
-func typedLastIndexOf(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-	b, ok := AsTyped(m, this)
-	if !ok {
-		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.lastIndexOf called on incompatible receiver")
+func typedLastIndexOf(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
+	b, _, err := receiver(m, e, this, "lastIndexOf", anyView)
+	if err != nil {
+		return vm.Undef(), err
 	}
 	if b.Len == 0 {
 		return vm.NumVal(-1), nil
@@ -390,10 +399,10 @@ func typedLastIndexOf(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Val
 	return vm.NumVal(-1), nil
 }
 
-func typedIncludes(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-	b, ok := AsTyped(m, this)
-	if !ok {
-		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.includes called on incompatible receiver")
+func typedIncludes(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
+	b, _, err := receiver(m, e, this, "includes", anyView)
+	if err != nil {
+		return vm.Undef(), err
 	}
 	if b.Len == 0 {
 		return vm.BoolVal(false), nil
@@ -411,18 +420,18 @@ func typedIncludes(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value,
 	return vm.BoolVal(false), nil
 }
 
-func typedToString(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
-	b, ok := AsTyped(m, this)
-	if !ok {
-		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.toString called on incompatible receiver")
+func typedToString(m *vm.VM, e Elem, this vm.Value, _ []vm.Value) (vm.Value, error) {
+	b, _, err := receiver(m, e, this, "toString", anyView)
+	if err != nil {
+		return vm.Undef(), err
 	}
 	return m.StrVal(JoinNums(m, b, ",")), nil
 }
 
-func typedIter(kind vm.IterKind) vm.HostFn {
+func typedIter(e Elem, name string, kind vm.IterKind) vm.HostFn {
 	return func(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
-		if _, ok := AsTyped(m, this); !ok {
-			return vm.Undef(), m.ThrowTypeError("TypedArray iterator called on incompatible receiver")
+		if _, _, err := receiver(m, e, this, name, anyView); err != nil {
+			return vm.Undef(), err
 		}
 		target := this.Obj
 		pos := 0
@@ -443,14 +452,14 @@ func typedIter(kind vm.IterKind) vm.HostFn {
 	}
 }
 
-func typedMap(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-	b, ok := AsTyped(m, this)
-	if !ok {
-		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.map called on incompatible receiver")
+func typedMap(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
+	b, label, err := receiver(m, e, this, "map", elementView)
+	if err != nil {
+		return vm.Undef(), err
 	}
 	fn := vm.Arg(args, 0)
-	if !m.IsCallable(fn) {
-		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.map callback is not a function")
+	if err := m.RequireCallback(fn, label+".map"); err != nil {
+		return vm.Undef(), err
 	}
 	thisArg := vm.Arg(args, 1)
 	out := NewLike(m, make([]byte, b.ByteLen()), b)
@@ -468,14 +477,14 @@ func typedMap(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, erro
 	return out, nil
 }
 
-func typedFilter(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-	b, ok := AsTyped(m, this)
-	if !ok {
-		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.filter called on incompatible receiver")
+func typedFilter(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
+	b, label, err := receiver(m, e, this, "filter", elementView)
+	if err != nil {
+		return vm.Undef(), err
 	}
 	fn := vm.Arg(args, 0)
-	if !m.IsCallable(fn) {
-		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.filter callback is not a function")
+	if err := m.RequireCallback(fn, label+".filter"); err != nil {
+		return vm.Undef(), err
 	}
 	thisArg := vm.Arg(args, 1)
 	var kept []vm.Value
@@ -499,14 +508,14 @@ func typedFilter(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, e
 	return out, nil
 }
 
-func typedForEach(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-	b, ok := AsTyped(m, this)
-	if !ok {
-		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.forEach called on incompatible receiver")
+func typedForEach(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
+	b, label, err := receiver(m, e, this, "forEach", elementView)
+	if err != nil {
+		return vm.Undef(), err
 	}
 	fn := vm.Arg(args, 0)
-	if !m.IsCallable(fn) {
-		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.forEach callback is not a function")
+	if err := m.RequireCallback(fn, label+".forEach"); err != nil {
+		return vm.Undef(), err
 	}
 	thisArg := vm.Arg(args, 1)
 	for i := 0; i < b.Len; i++ {
@@ -518,14 +527,14 @@ func typedForEach(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, 
 	return vm.Undef(), nil
 }
 
-func typedSome(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-	b, ok := AsTyped(m, this)
-	if !ok {
-		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.some called on incompatible receiver")
+func typedSome(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
+	b, label, err := receiver(m, e, this, "some", elementView)
+	if err != nil {
+		return vm.Undef(), err
 	}
 	fn := vm.Arg(args, 0)
-	if !m.IsCallable(fn) {
-		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.some callback is not a function")
+	if err := m.RequireCallback(fn, label+".some"); err != nil {
+		return vm.Undef(), err
 	}
 	thisArg := vm.Arg(args, 1)
 	for i := 0; i < b.Len; i++ {
@@ -541,14 +550,14 @@ func typedSome(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, err
 	return vm.BoolVal(false), nil
 }
 
-func typedEvery(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-	b, ok := AsTyped(m, this)
-	if !ok {
-		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.every called on incompatible receiver")
+func typedEvery(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
+	b, label, err := receiver(m, e, this, "every", elementView)
+	if err != nil {
+		return vm.Undef(), err
 	}
 	fn := vm.Arg(args, 0)
-	if !m.IsCallable(fn) {
-		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.every callback is not a function")
+	if err := m.RequireCallback(fn, label+".every"); err != nil {
+		return vm.Undef(), err
 	}
 	thisArg := vm.Arg(args, 1)
 	for i := 0; i < b.Len; i++ {
@@ -564,16 +573,19 @@ func typedEvery(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, er
 	return vm.BoolVal(true), nil
 }
 
-func typedFind(reverse bool, returnIndex bool) vm.HostFn {
+func typedFind(e Elem, name string, reverse bool, returnIndex bool) vm.HostFn {
 	return func(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-		b, ok := AsTyped(m, this)
-		if !ok {
-			return vm.Undef(), m.ThrowTypeError("TypedArray find called on incompatible receiver")
+		// Check the receiver, then the callback.
+		b, label, err := receiver(m, e, this, name, elementView)
+		if err != nil {
+			return vm.Undef(), err
 		}
 		fn := vm.Arg(args, 0)
-		if !m.IsCallable(fn) {
-			return vm.Undef(), m.ThrowTypeError("TypedArray find callback is not a function")
+		if err := m.RequireCallback(fn, label+"."+name); err != nil {
+			return vm.Undef(), err
 		}
+
+		// Call fn on each element in the chosen direction.
 		thisArg := vm.Arg(args, 1)
 		start, end, step := 0, b.Len, 1
 		if reverse {
@@ -599,20 +611,27 @@ func typedFind(reverse bool, returnIndex bool) vm.HostFn {
 	}
 }
 
-func typedReduce(right bool) vm.HostFn {
+func typedReduce(e Elem, right bool) vm.HostFn {
+	name := "reduce"
+	if right {
+		name = "reduceRight"
+	}
 	return func(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-		b, ok := AsTyped(m, this)
-		if !ok {
-			return vm.Undef(), m.ThrowTypeError("TypedArray reduce called on incompatible receiver")
+		// Check the receiver and callback; an empty array needs a seed.
+		b, label, err := receiver(m, e, this, name, elementView)
+		if err != nil {
+			return vm.Undef(), err
 		}
 		fn := vm.Arg(args, 0)
-		if !m.IsCallable(fn) {
-			return vm.Undef(), m.ThrowTypeError("TypedArray reduce callback is not a function")
+		if err := m.RequireCallback(fn, label+"."+name); err != nil {
+			return vm.Undef(), err
 		}
 		hasInit := len(args) > 1
 		if b.Len == 0 && !hasInit {
-			return vm.Undef(), m.ThrowTypeError("Reduce of empty array with no initial value")
+			return vm.Undef(), m.ThrowTypeError(label + "." + name + " of an empty array with no initial value.")
 		}
+
+		// Fold the elements in the chosen direction from the seed.
 		start, end, step := 0, b.Len, 1
 		if right {
 			start, end, step = b.Len-1, -1, -1
@@ -636,12 +655,10 @@ func typedReduce(right bool) vm.HostFn {
 	}
 }
 
-func requireUint8(m *vm.VM, this vm.Value, name string) (Bytes, error) {
-	b, ok := AsTyped(m, this)
-	if !ok || b.Elem != ElemU8 {
-		return Bytes{}, m.ThrowTypeError(name + " requires a Uint8Array receiver")
-	}
-	return b, nil
+// uint8Receiver checks the receiver of a Uint8Array only method.
+func uint8Receiver(m *vm.VM, this vm.Value, name string) (Bytes, error) {
+	b, _, err := receiver(m, ElemU8, this, name, anyView)
+	return b, err
 }
 
 func readBase64Options(m *vm.VM, v vm.Value, name string, withPad bool) (url bool, pad bool, lastMode int, err error) {
@@ -862,7 +879,7 @@ func uint8FromHex(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, err
 }
 
 func uint8ToBase64(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-	b, err := requireUint8(m, this, "Uint8Array.prototype.toBase64")
+	b, err := uint8Receiver(m, this, "toBase64")
 	if err != nil {
 		return vm.Undef(), err
 	}
@@ -874,7 +891,7 @@ func uint8ToBase64(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value,
 }
 
 func uint8ToHex(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
-	b, err := requireUint8(m, this, "Uint8Array.prototype.toHex")
+	b, err := uint8Receiver(m, this, "toHex")
 	if err != nil {
 		return vm.Undef(), err
 	}
@@ -889,7 +906,7 @@ func makeReadWritten(m *vm.VM, read, written int) vm.Value {
 }
 
 func uint8SetFromBase64(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-	b, err := requireUint8(m, this, "Uint8Array.prototype.setFromBase64")
+	b, err := uint8Receiver(m, this, "setFromBase64")
 	if err != nil {
 		return vm.Undef(), err
 	}
@@ -910,7 +927,7 @@ func uint8SetFromBase64(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.V
 }
 
 func uint8SetFromHex(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-	b, err := requireUint8(m, this, "Uint8Array.prototype.setFromHex")
+	b, err := uint8Receiver(m, this, "setFromHex")
 	if err != nil {
 		return vm.Undef(), err
 	}

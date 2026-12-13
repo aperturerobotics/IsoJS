@@ -878,22 +878,22 @@ func setupTyped(m *vm.VM, e Elem) {
 	setupAccessors(m, proto, e.Name(), "length", "byteLength", "byteOffset", "buffer")
 
 	// Element access, search and conversion methods.
-	m.Method(proto, "at", 1, typedAt)
-	m.Method(proto, "slice", 2, typedSlice)
-	m.Method(proto, "subarray", 2, typedSubarray)
-	m.Method(proto, "set", 1, typedSet)
-	m.Method(proto, "fill", 1, typedFill)
-	m.Method(proto, "reverse", 0, typedReverse)
-	m.Method(proto, "sort", 1, typedSort)
-	m.Method(proto, "toSorted", 1, typedToSorted)
-	m.Method(proto, "toReversed", 0, typedToReversed)
-	m.Method(proto, "with", 2, typedWith)
-	m.Method(proto, "copyWithin", 2, typedCopyWithin)
-	m.Method(proto, "indexOf", 1, typedIndexOf)
-	m.Method(proto, "lastIndexOf", 1, typedLastIndexOf)
-	m.Method(proto, "includes", 1, typedIncludes)
-	m.Method(proto, "join", 1, typedJoin)
-	m.Method(proto, "toString", 0, typedToString)
+	m.Method(proto, "at", 1, bindElem(e, typedAt))
+	m.Method(proto, "slice", 2, bindElem(e, typedSlice))
+	m.Method(proto, "subarray", 2, bindElem(e, typedSubarray))
+	m.Method(proto, "set", 1, bindElem(e, typedSet))
+	m.Method(proto, "fill", 1, bindElem(e, typedFill))
+	m.Method(proto, "reverse", 0, bindElem(e, typedReverse))
+	m.Method(proto, "sort", 1, bindElem(e, typedSort))
+	m.Method(proto, "toSorted", 1, bindElem(e, typedToSorted))
+	m.Method(proto, "toReversed", 0, bindElem(e, typedToReversed))
+	m.Method(proto, "with", 2, bindElem(e, typedWith))
+	m.Method(proto, "copyWithin", 2, bindElem(e, typedCopyWithin))
+	m.Method(proto, "indexOf", 1, bindElem(e, typedIndexOf))
+	m.Method(proto, "lastIndexOf", 1, bindElem(e, typedLastIndexOf))
+	m.Method(proto, "includes", 1, bindElem(e, typedIncludes))
+	m.Method(proto, "join", 1, bindElem(e, typedJoin))
+	m.Method(proto, "toString", 0, bindElem(e, typedToString))
 	if e == ElemU8 {
 		m.Method(proto, "toBase64", 0, uint8ToBase64)
 		m.Method(proto, "toHex", 0, uint8ToHex)
@@ -902,28 +902,28 @@ func setupTyped(m *vm.VM, e Elem) {
 	}
 
 	// Iteration and callback methods, then Symbol.iterator as values.
-	m.Method(proto, "keys", 0, typedIter(vm.IterKeys))
-	m.Method(proto, "values", 0, typedIter(vm.IterValues))
-	m.Method(proto, "entries", 0, typedIter(vm.IterEntries))
-	m.Method(proto, "map", 1, typedMap)
-	m.Method(proto, "filter", 1, typedFilter)
-	m.Method(proto, "forEach", 1, typedForEach)
-	m.Method(proto, "some", 1, typedSome)
-	m.Method(proto, "every", 1, typedEvery)
-	m.Method(proto, "find", 1, typedFind(false, false))
-	m.Method(proto, "findIndex", 1, typedFind(false, true))
-	m.Method(proto, "findLast", 1, typedFind(true, false))
-	m.Method(proto, "findLastIndex", 1, typedFind(true, true))
-	m.Method(proto, "reduce", 1, typedReduce(false))
-	m.Method(proto, "reduceRight", 1, typedReduce(true))
+	m.Method(proto, "keys", 0, typedIter(e, "keys", vm.IterKeys))
+	m.Method(proto, "values", 0, typedIter(e, "values", vm.IterValues))
+	m.Method(proto, "entries", 0, typedIter(e, "entries", vm.IterEntries))
+	m.Method(proto, "map", 1, bindElem(e, typedMap))
+	m.Method(proto, "filter", 1, bindElem(e, typedFilter))
+	m.Method(proto, "forEach", 1, bindElem(e, typedForEach))
+	m.Method(proto, "some", 1, bindElem(e, typedSome))
+	m.Method(proto, "every", 1, bindElem(e, typedEvery))
+	m.Method(proto, "find", 1, typedFind(e, "find", false, false))
+	m.Method(proto, "findIndex", 1, typedFind(e, "findIndex", false, true))
+	m.Method(proto, "findLast", 1, typedFind(e, "findLast", true, false))
+	m.Method(proto, "findLastIndex", 1, typedFind(e, "findLastIndex", true, true))
+	m.Method(proto, "reduce", 1, typedReduce(e, false))
+	m.Method(proto, "reduceRight", 1, typedReduce(e, true))
 	m.DefineHidden(proto, vm.SymIterator, m.GetObj(proto, m.Atoms.Intern("values")))
 }
 
-func typedSubarray(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+func typedSubarray(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
 	// Resolve relative [begin, end) bounds and return a view sharing storage.
-	b, ok := AsTyped(m, this)
-	if !ok {
-		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.subarray called on incompatible receiver")
+	b, _, err := receiver(m, e, this, "subarray", anyView)
+	if err != nil {
+		return vm.Undef(), err
 	}
 	start, err := RelIndex(m, vm.Arg(args, 0), b.Len, 0)
 	if err != nil {
@@ -939,11 +939,11 @@ func typedSubarray(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value,
 	return ViewValue(m, b.View(b.Start+start*b.Elem.Size(), end-start, b.Elem)), nil
 }
 
-func typedSlice(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+func typedSlice(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
 	// Copy elements in [begin, end) into a new typed array with independent storage.
-	b, ok := AsTyped(m, this)
-	if !ok {
-		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.slice called on incompatible receiver")
+	b, _, err := receiver(m, e, this, "slice", anyView)
+	if err != nil {
+		return vm.Undef(), err
 	}
 	start, err := RelIndex(m, vm.Arg(args, 0), b.Len, 0)
 	if err != nil {
@@ -963,11 +963,11 @@ func typedSlice(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, er
 	return NewLike(m, cp, b), nil
 }
 
-func typedFill(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+func typedFill(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
 	// Fill elements in [start, end) with the coerced fill value.
-	b, ok := AsTyped(m, this)
-	if !ok {
-		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.fill called on incompatible receiver")
+	b, _, err := receiver(m, e, this, "fill", anyView)
+	if err != nil {
+		return vm.Undef(), err
 	}
 	raw, err := ElementBytes(m, b.Elem, vm.Arg(args, 0))
 	if err != nil {
@@ -989,11 +989,11 @@ func typedFill(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, err
 	return this, nil
 }
 
-func typedJoin(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+func typedJoin(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
 	// Join elements with ',' or the stringified separator argument.
-	b, ok := AsTyped(m, this)
-	if !ok {
-		return vm.Undef(), m.ThrowTypeError("TypedArray.prototype.join called on incompatible receiver")
+	b, _, err := receiver(m, e, this, "join", anyView)
+	if err != nil {
+		return vm.Undef(), err
 	}
 	sep := ","
 	if len(args) > 0 && args[0].Kind != vm.KindUndef {

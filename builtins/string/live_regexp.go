@@ -369,7 +369,8 @@ func lMatchAll(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 	}
 	if !r.d.global() {
 		return jsvm.UndefVal(), v.ThrowTypeError(fmt.Sprintf(
-			"String.prototype.matchAll called with a non-global RegExp argument /%s/%s", r.d.source, r.d.flags))
+			"String.matchAll requires a regular expression with the global (g) flag: write /%s/%sg, or use String.match for a single match.",
+			r.d.source, r.d.flags))
 	}
 	start, err := r.lastIndex(v)
 	if err != nil {
@@ -412,7 +413,9 @@ func lSearch(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 // Every match is found before the first callback runs.
 func liveRegExpReplace(v *jsvm.Vm, s string, r reRef, rep jsvm.Value, callable, all bool) (jsvm.Value, error) {
 	if all && !r.d.global() {
-		return jsvm.UndefVal(), v.ThrowTypeError("String.prototype.replaceAll called with a non-global RegExp argument")
+		return jsvm.UndefVal(), v.ThrowTypeError(fmt.Sprintf(
+			"String.replaceAll requires a regular expression with the global (g) flag: write /%s/%sg, or use String.replace to replace only the first match.",
+			r.d.source, r.d.flags))
 	}
 	template := ""
 	if !callable {
