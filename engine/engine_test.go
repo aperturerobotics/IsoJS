@@ -128,8 +128,8 @@ func TestArrayConstructorRejectsInvalidLength(t *testing.T) {
 	for _, code := range []string{"Array(-1)", "Array(1.5)", "Array(NaN)", "Array(16777217)", "Array(1e12)"} {
 		probe := "(() => { try { " + code + "; return 'no error' } catch (e) { return e instanceof RangeError && e.message } })()"
 		val, err := sess.Eval(probe)
-		if err != nil || sess.Format(val) != `"Invalid array length"` {
-			t.Errorf("Eval(%q) = %v, %v; want RangeError: Invalid array length", code, sess.Format(val), err)
+		if err != nil || sess.Format(val) != `"Invalid array length."` {
+			t.Errorf("Eval(%q) = %v, %v; want RangeError: Invalid array length.", code, sess.Format(val), err)
 		}
 	}
 
