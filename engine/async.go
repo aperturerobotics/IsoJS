@@ -357,8 +357,8 @@ func (s *Session) extractJSError(errVal vm.Value) error {
 		if mp, ok := obj.Props.Get(s.vm.Names.Message); ok && mp.Value.Kind == vm.KindStr {
 			je.Message = s.vm.Text(mp.Value.Str)
 		}
-		if sp, ok := obj.Props.Get(s.vm.Atoms.Intern("stack")); ok && sp.Value.Kind == vm.KindStr {
-			je.Stack = s.vm.Text(sp.Value.Str)
+		if sv, ok := s.vm.FixedStack(errVal.Obj); ok && sv.Kind == vm.KindStr {
+			je.Stack = s.vm.Text(sv.Str)
 		}
 		if je.Name == "" && je.Message != "" {
 			je.Name = "Error"

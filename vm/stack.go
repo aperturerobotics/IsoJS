@@ -1,0 +1,365 @@
+package vm
+
+import (
+	"sort"
+	"strconv"
+	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
+)
+
+// An error's stack is an own data property, not enumerable, ported from
+// psychoscript's stack.rs. Its "    at" lines are fixed when the error is
+// made: the Error constructors take the program's frames then, and a failure
+// the VM raises gets them where it is first thrown (locateStack). Its
+// "Name: message" header is formatted when the property is first read
+// (fixStack), so a subclass constructor that sets this.name is in it. Until
+// then the property holds the lines alone and has PropPendingStack among its
+// flags; every read through getProp or OwnSlot formats it, and every write
+// or definition replaces the property and drops the flag.
+
+// stackLimit is how many frames a stack shows.
+const stackLimit = 10
+
+const (
+	// maxAwaitHops bounds the async walk, as a forged saved state could make
+	// the awaiting coroutines a cycle.
+	maxAwaitHops = 100
+	// maxFrameNameUnits is the most UTF-16 units of a name a stack line shows.
+	maxFrameNameUnits = 200
+	// anonymousName labels a frame whose function has no name.
+	anonymousName = "<anonymous>"
+	// programFile names the program's source in a stack line.
+	programFile = "<program>"
+)
+
+// StackTrace returns the program frames on the stack as stack lines,
+// innermost first, each at the instruction it is at, then "at async" lines
+// for the async functions awaiting the one the stack started in, each at its
+// await. Native frames and implicit constructors are left out, and at most
+// stackLimit lines are shown.
+func (v *Vm) StackTrace() string {
+	// List the synchronous frames, innermost first.
+	var trace strings.Builder
+	shown := 0
+	for i := len(v.Frames) - 1; i >= 0 && shown < stackLimit; i-- {
+		f := v.Frames[i]
+		site, ok := frameSite(f)
+		if !ok {
+			continue
+		}
+		name, named := v.nameOf(f.Func, v.frameCallee(f))
+		trace.WriteString(v.stackLine(f.Func, site, name, named, false))
+		shown++
+	}
+
+	// Follow the coroutines awaiting the outermost frame's, each at its await.
+	if len(v.Frames) == 0 || v.Frames[0].Kind.Tag != FrameKindAsync {
+		return trace.String()
+	}
+	root := v.Frames[0].Kind.Coroutine
+	for hops := 0; shown < stackLimit && hops < maxAwaitHops; hops++ {
+		if int(root) >= len(v.Coroutines) || v.Coroutines[root].Promise == NoID {
+			break
+		}
+		c, ok := v.awaiter(v.Coroutines[root].Promise)
+		if !ok {
+			break
+		}
+		root = c
+		f, callee, ok := v.parkedFrame(c)
+		if !ok {
+			break
+		}
+		if site, ok := posAt(f.Func, f.PC-1); ok {
+			name, named := v.nameOf(f.Func, callee)
+			trace.WriteString(v.stackLine(f.Func, site, name, named, true))
+			shown++
+		}
+	}
+	return trace.String()
+}
+
+// posAt returns the source offset of instruction at of proto, if it has one.
+func posAt(proto *FuncProto, at int) (uint32, bool) {
+	if proto == nil || at < 0 || at >= len(proto.Pos) {
+		return 0, false
+	}
+	return proto.Pos[at], true
+}
+
+// frameSite returns the site a frame shows: none for a native frame or an
+// implicit constructor.
+func frameSite(f *Frame) (uint32, bool) {
+	if f.Kind.Tag == FrameKindNative || f.Func == nil || f.Func.Implicit {
+		return 0, false
+	}
+	return posAt(f.Func, max(f.PC-1, 0))
+}
+
+// frameCallee returns the function a running frame was called as: the slot
+// below its this.
+func (v *Vm) frameCallee(f *Frame) Value {
+	if f.Base >= 0 && f.Base < len(v.Stack) {
+		return v.Stack[f.Base]
+	}
+	return UndefValue()
+}
+
+// nameOf returns the name a frame of proto called as callee shows: the
+// callee's name property, else the prototype's own name, else <anonymous>;
+// false for the top-level body of the program or a module.
+func (v *Vm) nameOf(proto *FuncProto, callee Value) (string, bool) {
+	// An entry body is unnamed; a function reads its callee's name first.
+	if proto.IsEntry {
+		return "", false
+	}
+	var name string
+	if callee.Kind == KindObj && v.IsCallable(callee) {
+		if n := v.peek(callee.Obj, v.Names.Name); n.Kind == KindStr {
+			name = v.Text(n.Str)
+		}
+	} else {
+		name = v.Atoms.Text(proto.Name)
+	}
+	if name == "" {
+		return anonymousName, true
+	}
+	return name, true
+}
+
+// awaiter returns the coroutine awaiting promise p, by its first await
+// reaction.
+func (v *Vm) awaiter(p Id) (uint32, bool) {
+	// Find the promise's payload, then its first await reaction.
+	if p == NoID || int(p) >= v.Heap.Len() {
+		return 0, false
+	}
+	pd := v.Heap.Get(p).Promise
+	if pd == nil {
+		return 0, false
+	}
+	for _, r := range pd.Reactions {
+		if r.Kind == ReactionAwait {
+			return r.Coroutine, true
+		}
+	}
+	return 0, false
+}
+
+// parkedFrame returns the frame coroutine c waits in and the function it
+// was called as.
+func (v *Vm) parkedFrame(c uint32) (*Frame, Value, bool) {
+	// Find the coroutine's saved frame; slot 0 of its stack is the callee.
+	if int(c) >= len(v.Coroutines) {
+		return nil, Value{}, false
+	}
+	saved := v.Coroutines[c].Saved
+	if saved == nil || saved.Frame == nil || saved.Frame.Func == nil {
+		return nil, Value{}, false
+	}
+	callee := UndefValue()
+	if len(saved.Stack) > 0 {
+		callee = saved.Stack[0]
+	}
+	return saved.Frame, callee, true
+}
+
+// stackLine returns one stack line for offset in proto's source:
+// "at name (<program>:line:col)", or "at <program>:line:col" unnamed, with
+// "async " after "at" for a frame awaiting the one above it. A name is cut to
+// one line of at most 200 UTF-16 units, so it cannot make lines of its own.
+func (v *Vm) stackLine(proto *FuncProto, offset uint32, name string, named, awaiting bool) string {
+	// Locate the line and column, then build the location text.
+	line, col := uint32(1), uint32(1)
+	if proto.Src != nil {
+		line, col = v.lineCol(proto.Src, offset)
+	}
+	at := ""
+	if awaiting {
+		at = "async "
+	}
+	place := programFile + ":" + strconv.FormatUint(uint64(line), 10) + ":" + strconv.FormatUint(uint64(col), 10)
+	if !named {
+		return "\n    at " + at + place
+	}
+	return "\n    at " + at + frameLabel(name) + " (" + place + ")"
+}
+
+// lineCol returns the 1-based line and UTF-16 column of byte offset in the
+// program text src: a binary search of its line starts, then a count of the
+// UTF-16 units before offset on that line.
+func (v *Vm) lineCol(src *string, offset uint32) (uint32, uint32) {
+	// Find the last line starting at or before offset.
+	code := *src
+	end := min(int(offset), len(code))
+	starts := v.lineStartsOf(src)
+	i := sort.Search(len(starts), func(i int) bool { return int(starts[i]) > end }) - 1
+	col := uint32(1)
+	for _, r := range code[starts[i]:end] {
+		col++
+		if r >= 0x10000 {
+			col++
+		}
+	}
+	return uint32(i + 1), col
+}
+
+// lineStartsOf returns the byte offset of each line start in src, the first
+// 0, computed once per program text and kept for the VM's life. CR, LF,
+// CRLF, U+2028 and U+2029 end a line.
+func (v *Vm) lineStartsOf(src *string) []uint32 {
+	// Reuse the index of a text seen before.
+	if starts, ok := v.lineStarts[src]; ok {
+		return starts
+	}
+
+	// Record the offset after each line terminator; CRLF ends one line.
+	code := *src
+	starts := []uint32{0}
+	for i := 0; i < len(code); {
+		r, size := utf8.DecodeRuneInString(code[i:])
+		i += size
+		switch {
+		case r == '\r' && i < len(code) && code[i] == '\n':
+		case r == '\n' || r == '\r' || r == '\u2028' || r == '\u2029':
+			starts = append(starts, uint32(i))
+		}
+	}
+	if v.lineStarts == nil {
+		v.lineStarts = make(map[*string][]uint32)
+	}
+	v.lineStarts[src] = starts
+	return starts
+}
+
+// frameLabel cuts name to 200 UTF-16 units and turns line terminators into
+// spaces.
+func frameLabel(name string) string {
+	units := utf16.Encode([]rune(name))
+	if len(units) > maxFrameNameUnits {
+		units = units[:maxFrameNameUnits]
+	}
+	return strings.Map(func(r rune) rune {
+		switch r {
+		case '\r', '\n', '\u2028', '\u2029':
+			return ' '
+		}
+		return r
+	}, string(utf16.Decode(units)))
+}
+
+// peek reads key on id's prototype chain without running program code: a
+// getter reads as undefined.
+func (v *Vm) peek(id Id, key Atom) Value {
+	for cur := id; cur != NoID && int(cur) < v.Heap.Len(); cur = v.Heap.Get(cur).Proto {
+		obj := v.Heap.Get(cur)
+		if p, ok := obj.Props.Get(key); ok {
+			if p.IsAccessor() {
+				return UndefValue()
+			}
+			return p.Value
+		}
+		if val, ok := v.funcVirtual(obj, key); ok {
+			return val
+		}
+	}
+	return UndefValue()
+}
+
+// quietText is a primitive's text, or "" for a symbol or an object, whose
+// conversion would run program code.
+func (v *Vm) quietText(val Value) string {
+	if val.Kind == KindObj || val.Kind == KindSym {
+		return ""
+	}
+	s, err := v.ToString(val)
+	if err != nil {
+		return ""
+	}
+	return s
+}
+
+// errorHeader formats error id's "name: message" header as psychoscript's
+// error_parts does, reading data properties only: an undefined name is
+// "Error", an undefined message empty, and an empty part is left out.
+func (v *Vm) errorHeader(id Id) string {
+	// Read the name and message without running code, then join them.
+	name, msg := "Error", ""
+	if n := v.peek(id, v.Names.Name); n.Kind != KindUndef {
+		name = v.quietText(n)
+	}
+	if m := v.peek(id, v.Names.Message); m.Kind != KindUndef {
+		msg = v.quietText(m)
+	}
+	switch {
+	case msg == "":
+		return name
+	case name == "":
+		return msg
+	}
+	return name + ": " + msg
+}
+
+// addStack gives the new error id its pending stack, whose lines are trace,
+// after the properties it has so far.
+func (v *Vm) addStack(id Id, trace string) {
+	v.Heap.Get(id).Props.PushNew(v.Names.Stack, v.StrVal(trace), PropHidden|PropPendingStack)
+}
+
+// locateStack gives a thrown error whose pending stack has no lines yet the
+// program's frames where it is thrown, as psychoscript's locate_top does for
+// a failure at the instruction that raised it.
+func (v *Vm) locateStack(e Value) {
+	// Only an error object's own pending stack without lines is located.
+	if e.Kind != KindObj || int(e.Obj) >= v.Heap.Len() {
+		return
+	}
+	obj := v.Heap.Get(e.Obj)
+	if obj.Kind != ObjError {
+		return
+	}
+	p, ok := obj.Props.Get(v.Names.Stack)
+	if !ok || p.Flags&PropPendingStack == 0 || p.Value.Kind != KindStr || v.Text(p.Value.Str) != "" {
+		return
+	}
+
+	// Compute the trace first: reading callee names cannot move the property.
+	trace := v.StackTrace()
+	if trace == "" {
+		return
+	}
+	if p, ok := v.Heap.Get(e.Obj).Props.Get(v.Names.Stack); ok && p.Flags&PropPendingStack != 0 {
+		p.Value = v.StrVal(trace)
+	}
+}
+
+// fixStack formats the pending stack property p of error id at its first
+// read: its header, then its lines. The result is its value from then on.
+func (v *Vm) fixStack(id Id, p *Prop) Value {
+	// Format the header before touching p again: it reads only data
+	// properties, which neither run code nor move the table.
+	lines := ""
+	if p.Value.Kind == KindStr {
+		lines = v.Text(p.Value.Str)
+	}
+	text := v.StrVal(v.errorHeader(id) + lines)
+	if q, ok := v.Heap.Get(id).Props.Get(v.Names.Stack); ok {
+		q.Value = text
+		q.Flags &^= PropPendingStack
+	}
+	return text
+}
+
+// FixedStack returns error id's own stack value, formatting a pending one,
+// for readers outside the VM that look at the property directly.
+func (v *Vm) FixedStack(id Id) (Value, bool) {
+	p, ok := v.Heap.Get(id).Props.Get(v.Names.Stack)
+	if !ok || p.IsAccessor() {
+		return Value{}, false
+	}
+	if p.Flags&PropPendingStack != 0 {
+		return v.fixStack(id, p), true
+	}
+	return p.Value, true
+}

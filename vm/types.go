@@ -145,6 +145,11 @@ const (
 	PropDefault PropFlags = PropWritable | PropEnumerable | PropConfigurable
 	// PropHidden is writable and configurable but not enumerable.
 	PropHidden PropFlags = PropWritable | PropConfigurable
+	// PropPendingStack marks an error's stack whose value holds only its
+	// lines until the first read formats its header (see stack.go). It is
+	// not an attribute: descriptors never report it, and any write or
+	// definition of the property drops it.
+	PropPendingStack PropFlags = 1 << 3
 )
 
 // ObjKind discriminates the internal storage of a heap Obj.

@@ -1,4 +1,3 @@
-// known-broken: RegExp instances own lastIndex, Error stack lacks frames, Iterator.from tag
 function desc(ds) { let f = (ds.writable ? "w" : "-") + (ds.enumerable ? "e" : "-") + (ds.configurable ? "c" : "-"); if (ds.get || ds.set) return f + " get=" + typeof ds.get + " set=" + typeof ds.set; const v = ds.value; let t = typeof v; if (t === "function") t += "/" + v.length + "/" + v.name; else if (t !== "object") t += "=" + String(v); return f + " " + t }
 function show(name, make) {
   let o; try { o = make() } catch (e) { console.log(name, "!" + e.name); return }

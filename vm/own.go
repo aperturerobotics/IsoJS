@@ -110,6 +110,9 @@ func (v *Vm) OwnSlot(id Id, key Atom) (OwnSlot, bool) {
 		return s, true
 	}
 	s.Value = p.Value
+	if p.Flags&PropPendingStack != 0 {
+		s.Value = v.fixStack(id, p)
+	}
 	s.Writable = p.Flags&PropWritable != 0 && !frozen
 	return s, true
 }

@@ -147,6 +147,9 @@ type Vm struct {
 	// Frames is the call stack, innermost last.
 	Frames      []*Frame
 	spareFrames []*Frame
+	// lineStarts caches the line start offsets of each program text a stack
+	// line has located an offset in (see lineStartsOf).
+	lineStarts map[*string][]uint32
 	// handlers is the exception handlers of all frames, innermost last.
 	handlers []Handler
 
@@ -648,7 +651,7 @@ func (v *Vm) MakeError(proto Id, msg string) Value {
 	id := v.Alloc(NewObj(proto, ObjError))
 	text := v.StrVal(msg)
 	v.Heap.Get(id).Props.PushNew(v.Names.Message, text, PropHidden)
-	v.addStack(id, msg)
+	v.addStack(id, "")
 	return ObjValue(id)
 }
 
@@ -661,24 +664,9 @@ func (v *Vm) NewErrorObject(proto Id, msg string, hasMsg bool) Id {
 	if hasMsg {
 		v.Heap.Get(id).Props.PushNew(v.Names.Message, v.StrVal(msg), PropHidden)
 	}
-	v.addStack(id, msg)
+	v.addStack(id, v.StackTrace())
 	v.Heap.Get(id).Failure = &Failure{Kind: DiagnosticExecutionFailure, Message: msg}
 	return id
-}
-
-// addStack gives error id its stack property: its name and message.
-func (v *Vm) addStack(id Id, msg string) {
-	// Name the error from its prototype chain, then join the message.
-	name := "Error"
-	if n := v.getObjProp(id, v.Names.Name); n.Kind == KindStr {
-		name = v.Atoms.Get(n.Str)
-	}
-	stack := name
-	if msg != "" {
-		stack = name + ": " + msg
-	}
-	sv := v.StrVal(stack)
-	v.Heap.Get(id).Props.PushNew(v.Names.Stack, sv, PropHidden)
 }
 
 // Failure creates an interpreter failure: a program error that also records its diagnostic kind.
@@ -1078,6 +1066,9 @@ func (v *Vm) getProp(id Id, key Atom, receiver Value) Res {
 				}
 				return Ok(UndefValue())
 			}
+			if p.Flags&PropPendingStack != 0 {
+				return Ok(v.fixStack(cur, p))
+			}
 			return Ok(p.Value)
 		}
 		if obj.Kind == ObjClosure || obj.Kind == ObjNative {
@@ -1186,6 +1177,7 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 			return ErrRes(v.readOnlyError(key))
 		}
 		p.Value = val
+		p.Flags &^= PropPendingStack
 		return Ok(val)
 	}
 

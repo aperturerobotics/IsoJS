@@ -1,4 +1,3 @@
-// known-broken: Error stack lacks call frames
 const out = [];
 function inner() { return new Error("in") }
 function outer() { return inner() }

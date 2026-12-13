@@ -1027,6 +1027,7 @@ func (c *bytecodeCompiler) compileFunction(
 	return c.finishProto(f, protoShape{
 		name: name, nparams: nparams, length: length, text: [2]uint32{sp.Start, sp.End},
 		isAsync: isAsync, isGen: isGen, isArrow: isArrow, class: classKind,
+		implicit: node == c.defaultCtor,
 	}), nil
 }
 
@@ -1045,6 +1046,8 @@ type protoShape struct {
 	isAsync, isGen, isArrow bool
 	// class is ClassBase or ClassDerived for a class constructor.
 	class uint8
+	// implicit marks a default class constructor, which a stack leaves out.
+	implicit bool
 }
 
 // finishProto registers closed function state f as a prototype and returns
@@ -1073,6 +1076,7 @@ func (c *bytecodeCompiler) finishProto(f *fnState, shape protoShape) uint32 {
 		IsGenerator: shape.isGen,
 		IsArrow:     shape.isArrow,
 		Class:       shape.class,
+		Implicit:    shape.implicit,
 		Home:        f.hasHome,
 		NeedsExtra:  f.needsExtra,
 	})
@@ -2654,7 +2658,18 @@ func (c *bytecodeCompiler) assignTarget(target Expr) *CompileError {
 
 // --- Expressions ---
 
+// compileExpr emits expr with its instructions at expr's start, then puts
+// back the enclosing expression's source offset, as psychoscript's expr does,
+// so an instruction emitted after a subexpression keeps its own site.
 func (c *bytecodeCompiler) compileExpr(expr Expr) *CompileError {
+	saved := c.pos
+	err := c.compileExprAt(expr)
+	c.pos = saved
+	return err
+}
+
+// compileExprAt emits expr with c.pos at its start.
+func (c *bytecodeCompiler) compileExprAt(expr Expr) *CompileError {
 	if expr == nil {
 		c.emit(Op{Code: OpUndef})
 		return nil

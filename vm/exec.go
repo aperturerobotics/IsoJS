@@ -2476,7 +2476,12 @@ func (v *Vm) finishFrame(val Value) (Exit, bool) {
 // Returns (handled, exitVal, errVal, isErr).
 func (v *Vm) handleThrow(e Value) (bool, Exit, Value, bool) {
 	// A fatal error cannot be caught: it unwinds straight through handlers.
+	// Any other failure still without stack lines gets the frames it is
+	// thrown in before they unwind.
 	fatal := v.Fatal != nil
+	if !fatal {
+		v.locateStack(e)
+	}
 	for len(v.Frames) > 0 {
 		f := v.Frames[len(v.Frames)-1]
 		if !fatal && len(v.handlers) > int(f.HBase) {

@@ -101,9 +101,15 @@ func TranslateProgram(v *vm.Vm, prog *compiler.Program, atoms *compiler.Strings)
 			IsCtor:    cp.Class != 0,
 			IsDerived: cp.Class == compiler.ClassDerived,
 			Source:    cp.SourceTag,
+			Src:       src,
+			IsEntry:   cp.IsProgram || cp.IsModuleEntry,
+			Implicit:  cp.Implicit,
 		}
 		if cp.Meta != nil && cp.Meta.Text != nil {
-			vp.Src, vp.Span = src, *cp.Meta.Text
+			vp.Span = *cp.Meta.Text
+		}
+		if cp.Meta != nil {
+			vp.Pos = cp.Meta.Pos
 		}
 		if cp.Meta != nil && len(cp.Meta.Callees) > 0 {
 			vp.Callees = make([][2]uint32, len(cp.Meta.Callees))

@@ -35,13 +35,23 @@ type FuncProto struct {
 	// from, shared by every prototype of that program, or is nil when the
 	// text was not retained.
 	Src *string
-	// Span is the start and end byte offsets of the function's text in Src.
+	// Span is the start and end byte offsets of the function's text in Src;
+	// an empty span, as the program body has, keeps no text.
 	Span [2]uint32
 	// Callees pairs the code index of each call or new instruction with the
 	// atom naming its callee in errors, sorted by code index.
 	Callees [][2]uint32
 	// ICSlots holds the inline cache slots of property reads.
 	ICSlots []ICSlot
+	// Pos holds the source offset in Src of each instruction, parallel to
+	// Code, for the sites an error's stack names.
+	Pos []uint32
+	// IsEntry marks the top-level body of the program or of a module, whose
+	// stack line has no name.
+	IsEntry bool
+	// Implicit marks a synthesized prototype, such as a default class
+	// constructor, that a stack leaves out.
+	Implicit bool
 }
 
 // inlineCall reports whether a plain call may push p's frame directly: async

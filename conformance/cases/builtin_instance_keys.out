@@ -59,34 +59,34 @@ matchd object [object Array] 7
 error object [object Error] 2
   message w-c string=m
   stack w-c string=Error: m
-    at <anonymous> (<program>:26:21)
-    at show (<program>:4:20)
-    at <program>:26:1
+    at <anonymous> (<program>:25:21)
+    at show (<program>:3:20)
+    at <program>:25:1
 error_cause object [object Error] 3
   message w-c string=m
   stack w-c string=Error: m
-    at <anonymous> (<program>:27:27)
-    at show (<program>:4:20)
-    at <program>:27:1
+    at <anonymous> (<program>:26:27)
+    at show (<program>:3:20)
+    at <program>:26:1
   cause w-c number=1
 typeerror object [object Error] 2
   message w-c string=m
   stack w-c string=TypeError: m
-    at <anonymous> (<program>:28:25)
-    at show (<program>:4:20)
-    at <program>:28:1
+    at <anonymous> (<program>:27:25)
+    at show (<program>:3:20)
+    at <program>:27:1
 thrown object [object Error] 2
   message w-c string=Cannot read properties of null (reading 'x').
   stack w-c string=TypeError: Cannot read properties of null (reading 'x').
-    at <anonymous> (<program>:29:30)
-    at show (<program>:4:20)
-    at <program>:29:1
+    at <anonymous> (<program>:28:30)
+    at show (<program>:3:20)
+    at <program>:28:1
 aggregate object [object Error] 3
   message w-c string=m
   stack w-c string=AggregateError: m
-    at <anonymous> (<program>:30:25)
-    at show (<program>:4:20)
-    at <program>:30:1
+    at <anonymous> (<program>:29:25)
+    at show (<program>:3:20)
+    at <program>:29:1
   errors w-c object
 string !TypeError
 number !TypeError

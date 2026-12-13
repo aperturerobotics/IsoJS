@@ -158,6 +158,12 @@ type snapProto struct {
 	Span [2]uint32
 	// Callees is FuncProto.Callees.
 	Callees [][2]uint32
+	// Pos is FuncProto.Pos.
+	Pos []uint32
+	// IsEntry is FuncProto.IsEntry.
+	IsEntry bool
+	// Implicit is FuncProto.Implicit.
+	Implicit bool
 }
 
 type vmSnapshot struct {
@@ -266,6 +272,9 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 			Source:    fp.Source,
 			Span:      fp.Span,
 			Callees:   fp.Callees,
+			Pos:       fp.Pos,
+			IsEntry:   fp.IsEntry,
+			Implicit:  fp.Implicit,
 		}
 		if fp.Src != nil {
 			protos[i].Src = sourceIndex(fp.Src, srcIndex, &sources)
@@ -503,6 +512,9 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 			Source:    sp.Source,
 			Span:      sp.Span,
 			Callees:   sp.Callees,
+			Pos:       sp.Pos,
+			IsEntry:   sp.IsEntry,
+			Implicit:  sp.Implicit,
 		}
 		if sp.Src > 0 && int(sp.Src) <= len(srcs) {
 			v.Protos[i].Src = srcs[sp.Src-1]
