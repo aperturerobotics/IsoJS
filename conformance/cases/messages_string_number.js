@@ -1,0 +1,31 @@
+// known-broken: error messages differ from psychoscript
+const out = [];
+function t(name, fn) { try { out.push(name + ": " + JSON.stringify(fn())); } catch (e) { out.push(name + ": " + e.name + ": " + e.message); } }
+t("sumPrecise bad", () => Math.sumPrecise(5));
+t("sumPrecise strings", () => Math.sumPrecise(["1"]));
+t("localeCompare null locales", () => "a".localeCompare("b", null));
+t("localeCompare null options", () => "a".localeCompare("b", undefined, null));
+t("localeCompare bad locale", () => "a".localeCompare("b", [5]));
+t("string method null", () => String.prototype.trim.call(null));
+t("string at undefined", () => String.prototype.at.call(undefined, 0));
+t("raw bad", () => String.raw({}));
+t("raw null", () => String.raw(null));
+t("repeat negative", () => "a".repeat(-1));
+t("repeat infinite", () => "a".repeat(Infinity));
+t("toFixed range", () => (1).toFixed(101));
+t("toString radix", () => (1).toString(1));
+t("toString radix 37", () => (1).toString(37));
+t("bigint radix", () => (1n).toString(40));
+t("bigint safe", () => BigInt(1.5));
+t("bigint number", () => BigInt(1e400));
+t("bigint receiver", () => BigInt.prototype.toString.call(1));
+t("bigint valueOf receiver", () => BigInt.prototype.valueOf.call("x"));
+t("asIntN bad", () => BigInt.asIntN(-1, 1n));
+t("asUintN bad", () => BigInt.asUintN(2 ** 60, 1n));
+t("string too long", () => "a".repeat(2 ** 29).repeat(4).length);
+t("padStart too long", () => "a".padStart(2 ** 31).length);
+t("join too long", () => { const s = "a".repeat(2 ** 28); return [s, s, s, s, s].join("").length });
+t("concat too long", () => { const s = "a".repeat(2 ** 28); return (s + s + s + s + s).length });
+t("json too long", () => { const s = "a".repeat(2 ** 28); return JSON.stringify([s, s, s, s]).length });
+t("template too long", () => { const s = "a".repeat(2 ** 28); return `${s}${s}${s}${s}${s}`.length });
+return out;

@@ -1,0 +1,31 @@
+// known-broken: error messages differ from psychoscript
+const out = [];
+function t(name, fn) { try { out.push(name + ": " + JSON.stringify(fn())); } catch (e) { out.push(name + ": " + e.name + ": " + e.message); } }
+t("super no proto", () => { const o = { m() { return super.x } }; Object.setPrototypeOf(o, null); return o.m() });
+t("super call no proto", () => { const o = { m() { return super.m() } }; Object.setPrototypeOf(o, null); return o.m() });
+t("super null proto", () => ({ __proto__: null, m() { return super.x } }).m());
+t("super call null proto", () => ({ __proto__: null, m() { return super.m() } }).m());
+t("class call", () => { class A {} return A() });
+t("extends number", () => { class A extends 5 {} return 1 });
+t("extends object", () => { class A extends {} {} return 1 });
+t("extends arrow", () => { class A extends (() => {}) {} return 1 });
+t("extends null new", () => { class A extends null {} return new A() });
+t("static prototype", () => { const k = "prototype"; class A { static [k]() {} } return 1 });
+t("derived return", () => { class A {} class B extends A { constructor() { super(); return 5 } } return new B() });
+t("toPrimitive bad", () => { const o = { [Symbol.toPrimitive]: 5 }; return o + 1 });
+t("iterator next bad", () => { const it = { [Symbol.iterator]() { return { next: 5 } } }; return [...it] });
+t("for of next bad", () => { const it = { [Symbol.iterator]() { return { next: 5 } } }; for (const x of it) {} return 1 });
+t("destructure next bad", () => { const it = { [Symbol.iterator]() { return { next: 5 } } }; const [a] = it; return a });
+t("from next bad", () => Array.from({ [Symbol.iterator]() { return { next: 5 } } }));
+t("map next bad", () => new Map({ [Symbol.iterator]() { return { next: 5 } } }));
+t("iterator return bad", () => { const it = { [Symbol.iterator]() { return { next() { return { done: false, value: 1 } }, return() { return 5 } } } }; for (const x of it) break; return 1 });
+t("helper return bad", () => { const it = Iterator.from({ next() { return { done: false, value: 1 } }, return() { return 5 } }); it.take(1).toArray(); return it.return() });
+t("destructure null", () => { const { a } = null; return a });
+t("destructure undefined", () => { const [b] = undefined; return b });
+t("destructure param", () => (({ a }) => a)(undefined));
+t("json circular", () => { const a = []; a.push(a); return JSON.stringify(a) });
+t("json circular obj", () => { const o = {}; o.self = o; return JSON.stringify(o) });
+t("json circular deep", () => { const o = { a: { b: {} } }; o.a.b.c = o; return JSON.stringify(o) });
+t("json circular replacer", () => { const o = {}; o.o = o; return JSON.stringify(o, (k, v) => v) });
+t("json circular indent", () => { const o = {}; o.o = o; return JSON.stringify(o, null, 2) });
+return out;

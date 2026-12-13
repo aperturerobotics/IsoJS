@@ -1,0 +1,206 @@
+array object [object Array] 3
+  0 wec number=1
+  1 wec number=2
+  length w-- number=2
+sparse object [object Array] 2
+  0 wec number=1
+  length w-- number=3
+fn function [object Function] 2
+  length --c number=2
+  name --c string=f
+arrow function [object Function] 2
+  length --c number=1
+  name --c string=
+asyncfn function [object AsyncFunction] 2
+  length --c number=0
+  name --c string=g
+genfn function [object GeneratorFunction] 3
+  length --c number=0
+  name --c string=h
+  prototype w-c object
+method function [object Function] 2
+  length --c number=0
+  name --c string=m
+getter function [object Function] 2
+  length --c number=0
+  name --c string=get x
+class function [object Function] 4
+  length --c number=1
+  name --c string=K
+  prototype --- object
+  s w-c function/0/s
+classinst object [object Object] 1
+  x wec number=1
+bound function [object Function] 2
+  length --c number=2
+  name --c string=bound f
+args object [object Arguments] 3
+  0 wec number=1
+  1 wec number=2
+  length w-c number=2
+  @Symbol.iterator w-c function/0/argumentsValues
+regexp object [object RegExp] 0
+regexp2 object [object RegExp] 0
+match object [object Array] 6
+  0 wec string=ab
+  1 wec string=b
+  length w-- number=2
+  index wec number=1
+  input wec string=xab
+  groups wec undefined=undefined
+matchd object [object Array] 7
+  0 wec string=ab
+  1 wec string=b
+  length w-- number=2
+  index wec number=1
+  input wec string=xab
+  groups wec object
+  indices wec object
+error object [object Error] 2
+  message w-c string=m
+  stack w-c string=Error: m
+    at <anonymous> (<program>:26:21)
+    at show (<program>:4:20)
+    at <program>:26:1
+error_cause object [object Error] 3
+  message w-c string=m
+  stack w-c string=Error: m
+    at <anonymous> (<program>:27:27)
+    at show (<program>:4:20)
+    at <program>:27:1
+  cause w-c number=1
+typeerror object [object Error] 2
+  message w-c string=m
+  stack w-c string=TypeError: m
+    at <anonymous> (<program>:28:25)
+    at show (<program>:4:20)
+    at <program>:28:1
+thrown object [object Error] 2
+  message w-c string=Cannot read properties of null (reading 'x').
+  stack w-c string=TypeError: Cannot read properties of null (reading 'x').
+    at <anonymous> (<program>:29:30)
+    at show (<program>:4:20)
+    at <program>:29:1
+aggregate object [object Error] 3
+  message w-c string=m
+  stack w-c string=AggregateError: m
+    at <anonymous> (<program>:30:25)
+    at show (<program>:4:20)
+    at <program>:30:1
+  errors w-c object
+string !TypeError
+number !TypeError
+boolean !TypeError
+date object [object Date] 0
+map object [object Map] 0
+set object [object Set] 0
+weakmap object [object WeakMap] 0
+promise object [object Promise] 0
+u8 object [object Uint8Array] 2
+  0 wec number=0
+  1 wec number=0
+f64 object [object Float64Array] 2
+  0 wec number=0
+  1 wec number=0
+ab object [object ArrayBuffer] 0
+dv object [object DataView] 0
+buffer object [object Uint8Array] 2
+  0 wec number=97
+  1 wec number=98
+url object [object URL] 0
+usp object [object URLSearchParams] 0
+headers object [object Headers] 0
+te object [object TextEncoder] 0
+td object [object TextDecoder] 0
+iter object [object Array Iterator] 0
+mapiter object [object Map Iterator] 0
+striter object [object String Iterator] 0
+gen object [object Generator] 0
+objlit object [object Object] 4
+  0 wec number=4
+  1 wec number=3
+  b wec number=1
+  a wec number=2
+json object [object Object] 2
+  z wec number=1
+  y wec object
+sym !TypeError
+bigint !TypeError
+iterator_from object [object Generator] 0
+helper object [object Generator] 0
+crypto object [object Crypto] 2
+  randomUUID w-c function/0/randomUUID
+  getRandomValues w-c function/1/getRandomValues
+console object [object Object] 17
+  log w-c function/0/log
+  info w-c function/0/info
+  debug w-c function/0/debug
+  warn w-c function/0/warn
+  error w-c function/0/error
+  dir w-c function/0/dir
+  table w-c function/0/table
+  assert w-c function/0/assert
+  count w-c function/0/count
+  countReset w-c function/0/countReset
+  group w-c function/0/group
+  groupCollapsed w-c function/0/groupCollapsed
+  groupEnd w-c function/0/groupEnd
+  trace w-c function/0/trace
+  time w-c function/0/time
+  timeLog w-c function/0/timeLog
+  timeEnd w-c function/0/timeEnd
+json_ns object [object JSON] 2
+  parse w-c function/2/parse
+  stringify w-c function/3/stringify
+math object [object Math] 45
+  PI --- number=3.141592653589793
+  E --- number=2.718281828459045
+  LN2 --- number=0.6931471805599453
+  LN10 --- number=2.302585092994046
+  LOG2E --- number=1.4426950408889634
+  LOG10E --- number=0.4342944819032518
+  SQRT2 --- number=1.4142135623730951
+  SQRT1_2 --- number=0.7071067811865476
+  random w-c function/0/random
+  max w-c function/2/max
+  min w-c function/2/min
+  hypot w-c function/2/hypot
+  abs w-c function/1/abs
+  acos w-c function/1/acos
+  acosh w-c function/1/acosh
+  asin w-c function/1/asin
+  asinh w-c function/1/asinh
+  atan w-c function/1/atan
+  atan2 w-c function/2/atan2
+  atanh w-c function/1/atanh
+  floor w-c function/1/floor
+  ceil w-c function/1/ceil
+  round w-c function/1/round
+  trunc w-c function/1/trunc
+  sign w-c function/1/sign
+  sqrt w-c function/1/sqrt
+  cbrt w-c function/1/cbrt
+  pow w-c function/2/pow
+  cos w-c function/1/cos
+  cosh w-c function/1/cosh
+  sin w-c function/1/sin
+  sinh w-c function/1/sinh
+  tan w-c function/1/tan
+  tanh w-c function/1/tanh
+  log w-c function/1/log
+  log2 w-c function/1/log2
+  log10 w-c function/1/log10
+  log1p w-c function/1/log1p
+  exp w-c function/1/exp
+  expm1 w-c function/1/expm1
+  f16round w-c function/1/f16round
+  fround w-c function/1/fround
+  clz32 w-c function/1/clz32
+  imul w-c function/2/imul
+  sumPrecise w-c function/1/sumPrecise
+structured object [object Object] 2
+  a wec object
+  b wec object
+require function [object Function] 2
+  length --c number=1
+  name --c string=require
