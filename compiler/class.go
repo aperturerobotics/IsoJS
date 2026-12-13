@@ -22,9 +22,10 @@ const (
 // compileClassDecl compiles a class declaration, binding its name before the
 // static fields run.
 func (c *bytecodeCompiler) compileClassDecl(cl *ClassDecl) *CompileError {
-	// Start the name in its dead zone and bind it once the class is built.
+	// Start the name in its dead zone, unless its block did, and bind it once
+	// the class is built.
 	sid, ok := c.sem.nodeSym[cl]
-	if ok {
+	if ok && !c.sem.hoisted[cl] {
 		c.initLexicalSlot(sid)
 	}
 	bind := func() {
@@ -306,12 +307,12 @@ func (c *bytecodeCompiler) compileSuperCall(args []Expr) *CompileError {
 }
 
 // bindSuperThis copies the this super() left on the stack into derived
-// constructor f's this binding. The store is not an initialization: super()
-// may run conditionally, so later reads keep their check.
+// constructor f's this binding. The binding keeps its checks (keepCheck),
+// since super() may run conditionally.
 func (c *bytecodeCompiler) bindSuperThis(f *fnState) {
 	if f.hasThis {
 		c.emit(Op{Code: OpDup})
-		c.emitSetSym(f.thisSym, false)
+		c.emitSetSym(f.thisSym, true)
 	}
 }
 

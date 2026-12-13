@@ -230,7 +230,7 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 	case OpGetPropW, OpGetMethod:
 		return v.execGetProp(f, v.pop(), Atom(op.A), -1)
 	case OpThrowConst:
-		return Exit{}, v.TypeError("Assignment to constant variable."), execThrow
+		return Exit{}, v.TypeError("Cannot assign to constant '" + v.Atoms.Text(Atom(op.A)) + "'."), execThrow
 	case OpToKey:
 		val := v.pop()
 		if val.Kind != KindSym {

@@ -48,9 +48,12 @@ type symbol struct {
 	captured   bool
 	mutated    bool
 	tdz        bool
-	constVal   constPrim
-	safeFold   bool
-	declOrder  int
+	// keepCheck keeps every read's TDZ check after the declaration compiles:
+	// a switch case can jump past a declaration in its scope.
+	keepCheck bool
+	constVal  constPrim
+	safeFold  bool
+	declOrder int
 }
 
 // scope tracks lexical and function scopes during semantic analysis.
@@ -72,6 +75,10 @@ type semanticInfo struct {
 	// thisSym maps a derived class constructor to its this binding, which
 	// super() initializes and the constructor's arrows capture.
 	thisSym map[Node]symID
+	// hoisted holds the let, const and class declarations whose bindings
+	// were declared at the start of their block, whose slots the compiler
+	// initializes at block entry.
+	hoisted map[Node]bool
 	err     *CompileError
 }
 
@@ -84,12 +91,14 @@ func analyzeProgram(prog *ProgramAST) (*semanticInfo, *CompileError) {
 			identSym:  make(map[*IdentExpr]symID),
 			fnScopeOf: make(map[Node]int),
 			thisSym:   make(map[Node]symID),
+			hoisted:   make(map[Node]bool),
 		},
 		fnCallBefore: make(map[symID]uint32),
 	}
 	rootID := a.pushScope(-1, true)
 	a.info.fnScopeOf[prog] = rootID
 	a.hoistStmts(prog.Body, rootID)
+	a.hoistLexical(prog.Body, rootID, false)
 	for _, st := range prog.Body {
 		a.visitStmt(st, rootID)
 		if a.info.err != nil {
@@ -350,6 +359,7 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 		bScope := a.pushScope(scopeID, false)
 		a.info.fnScopeOf[s] = bScope
 		a.hoistBlockFuncs(s.Body, bScope)
+		a.hoistLexical(s.Body, bScope, false)
 		for _, child := range s.Body {
 			a.visitStmt(child, bScope)
 		}
@@ -360,7 +370,7 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 			return
 		}
 		for _, d := range s.Decls {
-			if s.Kind != VarKindVar {
+			if s.Kind != VarKindVar && !a.info.hoisted[s] {
 				a.declarePattern(d.ID, scopeID, s.Kind, false)
 			}
 			if d.Init != nil {
@@ -391,7 +401,7 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 		if s.Declare {
 			return
 		}
-		if s.Name != "" {
+		if s.Name != "" && !a.info.hoisted[s] {
 			id := a.declare(scopeID, s.Name, VarKindLet, s.NameSpan.Start, false, false, true)
 			a.info.nodeSym[s] = id
 		}
@@ -449,6 +459,9 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 		sScope := a.pushScope(scopeID, false)
 		a.info.fnScopeOf[s] = sScope
 		for _, c := range s.Cases {
+			a.hoistLexical(c.Cons, sScope, true)
+		}
+		for _, c := range s.Cases {
 			if c.Test != nil {
 				a.visitExpr(c.Test, sScope)
 			}
@@ -465,6 +478,7 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 				a.declarePattern(s.Handler.Param, cScope, VarKindLet, false)
 				a.visitPatternDefaults(s.Handler.Param, cScope)
 			}
+			a.hoistLexical(s.Handler.Body.Body, cScope, false)
 			for _, cs := range s.Handler.Body.Body {
 				a.visitStmt(cs, cScope)
 			}
@@ -472,6 +486,36 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 		if s.Final != nil {
 			a.visitStmt(s.Final, scopeID)
 		}
+	}
+}
+
+// hoistLexical declares the let, const and class bindings of stmts in
+// scopeID before any of its statements are visited, so a reference that
+// precedes its declaration, such as one in an earlier function, resolves to
+// the binding and meets its dead zone. With keepCheck the bindings keep every
+// read's check, as a switch's must.
+func (a *analyzer) hoistLexical(stmts []Stmt, scopeID int, keepCheck bool) {
+	first := len(a.info.symbols)
+	for _, st := range stmts {
+		switch s := st.(type) {
+		case *VarDecl:
+			if s.Declare || s.Kind == VarKindVar {
+				continue
+			}
+			for _, d := range s.Decls {
+				a.declarePattern(d.ID, scopeID, s.Kind, false)
+			}
+			a.info.hoisted[s] = true
+		case *ClassDecl:
+			if s.Declare || s.Name == "" {
+				continue
+			}
+			a.info.nodeSym[s] = a.declare(scopeID, s.Name, VarKindLet, s.NameSpan.Start, false, false, true)
+			a.info.hoisted[s] = true
+		}
+	}
+	for i := first; i < len(a.info.symbols); i++ {
+		a.info.symbols[i].keepCheck = keepCheck
 	}
 }
 
@@ -497,6 +541,7 @@ func (a *analyzer) visitFuncBody(node Node, params []FuncParam, body *BlockStmt,
 	}
 	if body != nil {
 		a.hoistStmts(body.Body, fScope)
+		a.hoistLexical(body.Body, fScope, false)
 		for _, st := range body.Body {
 			a.visitStmt(st, fScope)
 		}
@@ -509,7 +554,8 @@ func (a *analyzer) visitFuncBody(node Node, params []FuncParam, body *BlockStmt,
 // an initializer function. A computed field key is evaluated once, when the
 // class is defined, into a hidden binding the initializer captures, recorded
 // in nodeSym under its member. A derived class's constructor keeps this in a
-// captured binding named "this", recorded in thisSym.
+// captured binding named "this", recorded in thisSym, which keeps its checks
+// because super() may run conditionally.
 func (a *analyzer) visitClassMembers(members []ClassMember, scopeID int, derived bool) {
 	instScope, staticScope := -1, -1
 	for i := range members {
@@ -519,6 +565,7 @@ func (a *analyzer) visitClassMembers(members []ClassMember, scopeID int, derived
 			if derived && m.Kind == ClassMethod && !m.Static && !m.Computed && m.KeyName == "constructor" && m.Method != nil {
 				id := a.declare(a.info.fnScopeOf[m.Method], "this", VarKindLet, m.Sp.Start, false, false, false)
 				a.info.symbols[id].captured = true
+				a.info.symbols[id].keepCheck = true
 				a.info.thisSym[m.Method] = id
 			}
 			continue

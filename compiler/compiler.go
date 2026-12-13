@@ -691,23 +691,23 @@ func (c *bytecodeCompiler) emitThis() {
 func (c *bytecodeCompiler) emitSetSym(sid symID, isInit bool) {
 	// Emit a local/cell/upvalue store, rejecting assignment to const bindings.
 	st := c.resolveStore(sid)
+	// An assignment to a binding in its dead zone throws before it stores,
+	// and before a const binding refuses it.
+	if !isInit && st.tdz {
+		c.emitGetSym(sid)
+		c.emit(Op{Code: OpPop})
+	}
 	if !isInit && st.isCon {
-		c.emit(Op{Code: OpThrowConst})
+		c.emit(Op{Code: OpThrowConst, A: uint32(c.atom(c.sem.symbols[sid].name))})
 		return
 	}
 	switch st.kind {
 	case storeLocal:
 		c.emit(Op{Code: OpSetLocal, A: st.index})
-		if isInit && st.tdz {
-			st.tdz = false
-			c.cur().stores[sid] = st
-		}
+		c.markInit(sid, st, isInit)
 	case storeCell:
 		c.emit(Op{Code: OpSetCell, A: st.index})
-		if isInit && st.tdz {
-			st.tdz = false
-			c.cur().stores[sid] = st
-		}
+		c.markInit(sid, st, isInit)
 	case storeUpval:
 		c.emit(Op{Code: OpSetUpval, A: st.index})
 	}
@@ -725,6 +725,16 @@ func (c *bytecodeCompiler) initHoistedVars(fnScope int) {
 				c.emit(Op{Code: OpSetLocal, A: st.index})
 			}
 		}
+	}
+}
+
+// markInit drops the TDZ check from later reads of sid in this function
+// after an initializing store, which every later read in compile order
+// follows at run time, unless the binding keeps its checks.
+func (c *bytecodeCompiler) markInit(sid symID, st symStore, isInit bool) {
+	if isInit && st.tdz && !c.sem.symbols[sid].keepCheck {
+		st.tdz = false
+		c.cur().stores[sid] = st
 	}
 }
 
@@ -749,23 +759,9 @@ func (c *bytecodeCompiler) compileProgram(prog *ProgramAST) *CompileError {
 	c.fns = append(c.fns, f)
 	c.initHoistedVars(rootScope)
 
-	// Compile hoisted top-level function declarations first.
-	for _, st := range prog.Body {
-		if fd, ok := st.(*FuncDecl); ok && !fd.Declare {
-			if err := c.compileFuncDecl(fd); err != nil {
-				return err
-			}
-		}
-	}
-
-	// Compile remaining top-level statements.
-	for _, st := range prog.Body {
-		if _, isFn := st.(*FuncDecl); isFn {
-			continue
-		}
-		if err := c.compileStmt(st); err != nil {
-			return err
-		}
+	// Compile the top-level statements.
+	if err := c.compileStmtList(prog.Body); err != nil {
+		return err
 	}
 
 	// Return undefined from the program body and close its function state.
@@ -927,20 +923,8 @@ func (c *bytecodeCompiler) compileFunction(
 
 	// Compile function body (block or concise arrow expression).
 	if bodyStmt != nil {
-		for _, st := range bodyStmt.Body {
-			if fd, ok := st.(*FuncDecl); ok && !fd.Declare {
-				if err := c.compileFuncDecl(fd); err != nil {
-					return 0, err
-				}
-			}
-		}
-		for _, st := range bodyStmt.Body {
-			if _, isFn := st.(*FuncDecl); isFn {
-				continue
-			}
-			if err := c.compileStmt(st); err != nil {
-				return 0, err
-			}
+		if err := c.compileStmtList(bodyStmt.Body); err != nil {
+			return 0, err
 		}
 		c.emit(Op{Code: OpUndef})
 		if isCtor && isDerived {
@@ -1079,15 +1063,23 @@ func (c *bytecodeCompiler) compileStmt(st Stmt) *CompileError {
 }
 
 func (c *bytecodeCompiler) compileBlock(b *BlockStmt) *CompileError {
-	// Pre-initialize lexical block functions, then compile statements in order.
-	for _, st := range b.Body {
+	return c.compileStmtList(b.Body)
+}
+
+// compileStmtList compiles the statements of one scope: it starts the
+// scope's hoisted lexical bindings in their dead zone, so closures made
+// before a declaration share its cell, defines the function declarations,
+// then compiles the other statements in order.
+func (c *bytecodeCompiler) compileStmtList(stmts []Stmt) *CompileError {
+	c.initHoistedLexicals(stmts)
+	for _, st := range stmts {
 		if fd, ok := st.(*FuncDecl); ok && !fd.Declare {
 			if err := c.compileFuncDecl(fd); err != nil {
 				return err
 			}
 		}
 	}
-	for _, st := range b.Body {
+	for _, st := range stmts {
 		if _, isFn := st.(*FuncDecl); isFn {
 			continue
 		}
@@ -1096,6 +1088,24 @@ func (c *bytecodeCompiler) compileBlock(b *BlockStmt) *CompileError {
 		}
 	}
 	return nil
+}
+
+// initHoistedLexicals starts the let, const and class bindings the analyzer
+// hoisted from stmts in their dead zone.
+func (c *bytecodeCompiler) initHoistedLexicals(stmts []Stmt) {
+	for _, st := range stmts {
+		if !c.sem.hoisted[st] {
+			continue
+		}
+		switch s := st.(type) {
+		case *VarDecl:
+			for _, d := range s.Decls {
+				c.initPatternSlots(d.ID)
+			}
+		case *ClassDecl:
+			c.initLexicalSlot(c.sem.nodeSym[s])
+		}
+	}
 }
 
 func (c *bytecodeCompiler) compileExprStmt(e Expr) *CompileError {
@@ -1159,15 +1169,14 @@ func (c *bytecodeCompiler) compileVarDecl(d *VarDecl) *CompileError {
 					if st.kind == storeLocal && st.index <= math.MaxUint8 {
 						dst := uint8(st.index)
 						if c.tryEmitLocalStore(dst, decl.Init) || c.tryEmitLocalStoreImm(dst, decl.Init) {
-							st.tdz = false
-							c.cur().stores[sid] = st
+							c.markInit(sid, st, true)
 							continue
 						}
 					}
 				}
 			}
 		}
-		if d.Kind != VarKindVar {
+		if d.Kind != VarKindVar && !c.sem.hoisted[d] {
 			c.initPatternSlots(decl.ID)
 		}
 		if decl.Init != nil {
@@ -1889,6 +1898,9 @@ func (c *bytecodeCompiler) compileSwitch(s *SwitchStmt) *CompileError {
 	}
 	discSlot := c.newLocal()
 	c.emit(Op{Code: OpSetLocal, A: discSlot})
+	for _, cs := range s.Cases {
+		c.initHoistedLexicals(cs.Cons)
+	}
 
 	// Register the switch control entry.
 	f := c.cur()

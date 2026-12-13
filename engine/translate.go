@@ -170,7 +170,7 @@ func translateOp(op compiler.Op, mapAtom func(compiler.Atom) vm.Atom) (vm.Op, er
 		compiler.OpDefineField, compiler.OpDefineMethod, compiler.OpDefineAccessor,
 		compiler.OpGetMethod, compiler.OpDestructProp, compiler.OpGetSuper, compiler.OpPutSuper,
 		compiler.OpThrowType, compiler.OpThrowRange, compiler.OpThrowReference,
-		compiler.OpThrowSyntax, compiler.OpThrowUnsupported:
+		compiler.OpThrowSyntax, compiler.OpThrowUnsupported, compiler.OpThrowConst:
 		out.A = uint32(mapAtom(compiler.Atom(op.A)))
 	case compiler.OpGetPropLocal, compiler.OpGetLocalChk, compiler.OpGetCellChk, compiler.OpGetUpvalChk:
 		out.B = uint32(mapAtom(compiler.Atom(op.B)))
