@@ -730,7 +730,7 @@ func readBase64Options(m *vm.VM, v vm.Value, name string, withPad bool) (url boo
 	lastVal := m.GetObj(v.Obj, m.Atoms.Intern("lastChunkHandling"))
 	if lastVal.Kind != vm.KindUndef {
 		if lastVal.Kind != vm.KindStr {
-			return false, false, 0, m.ThrowTypeError(name + " requires that lastChunkHandling be \"loose\", \"strict\" or \"stop-before-partial\".")
+			return false, false, 0, m.ThrowTypeError(name + " requires that lastChunkHandling be \"loose\" or \"strict\" or \"stop-before-partial\".")
 		}
 		switch m.Text(lastVal.Str) {
 		case "loose":
@@ -740,7 +740,7 @@ func readBase64Options(m *vm.VM, v vm.Value, name string, withPad bool) (url boo
 		case "stop-before-partial":
 			lastMode = 2
 		default:
-			return false, false, 0, m.ThrowTypeError(name + " requires that lastChunkHandling be \"loose\", \"strict\" or \"stop-before-partial\".")
+			return false, false, 0, m.ThrowTypeError(name + " requires that lastChunkHandling be \"loose\" or \"strict\" or \"stop-before-partial\".")
 		}
 	}
 	return url, true, lastMode, nil
@@ -905,7 +905,7 @@ func uint8FromHex(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, err
 	}
 	s := m.Text(first.Str)
 	if len(s)%2 != 0 {
-		return vm.Undef(), m.NewError(m.Realm.SyntaxErrorProto, "SyntaxError", "Uint8Array.fromHex: the string must have an even length.")
+		return vm.Undef(), m.NewError(m.Realm.SyntaxErrorProto, "SyntaxError", "Uint8Array.fromHex: the string is not valid hex.")
 	}
 	out := make([]byte, len(s)/2)
 	for i := 0; i < len(s); i += 2 {
@@ -984,7 +984,7 @@ func uint8SetFromHex(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Valu
 	}
 	s := m.Text(first.Str)
 	if len(s)%2 != 0 {
-		return vm.Undef(), m.NewError(m.Realm.SyntaxErrorProto, "SyntaxError", "Uint8Array.prototype.setFromHex: the string must have an even length.")
+		return vm.Undef(), m.NewError(m.Realm.SyntaxErrorProto, "SyntaxError", "Uint8Array.prototype.setFromHex: the string is not valid hex.")
 	}
 
 	// Decode pairs of hex digits into the array while it has room, and reject a

@@ -1,4 +1,3 @@
-// known-broken: Uint8Array hex odd length message and partial setFromHex writes
 const t = (f) => { try { return f() } catch (e) { return e.name + ': ' + e.message } }
 // Uint8Array.fromHex, toHex and setFromHex.
 const h = Uint8Array.fromHex('0aFF10')

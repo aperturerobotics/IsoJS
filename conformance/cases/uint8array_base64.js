@@ -1,4 +1,3 @@
-// known-broken: Uint8Array.fromBase64 lastChunkHandling message
 const t = (f) => { try { return f() } catch (e) { return e.name + ': ' + e.message } }
 // Uint8Array.fromBase64, toBase64 and setFromBase64 with their options.
 const u = Uint8Array.fromBase64('aGVsbG8=')
