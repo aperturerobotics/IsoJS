@@ -2,6 +2,7 @@ package modules
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -221,5 +222,40 @@ func TestRunIndexedReportsWorkerPanic(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), compileFailures.panicked) {
 		t.Fatalf("expected panic message %q, got %q", compileFailures.panicked, err.Error())
+	}
+}
+
+// TestLoweredExpansionLimit checks lowering that grows a module past its raw source by more than the source limit
+// plus loweringBaseOverhead is refused, for an imported module and for an entry, while a module whose lowering
+// stays within the allowance compiles.
+func TestLoweredExpansionLimit(t *testing.T) {
+	// Each exported name becomes a property getter many times its size, so a long export list expands far.
+	const limit = 20000
+	names := make([]string, 2000)
+	for i := range names {
+		names[i] = "a" + strconv.Itoa(i)
+	}
+	code := "export{" + strings.Join(names, ",") + "};"
+	if len(code) > limit {
+		t.Fatalf("test module is %d bytes, over the %d byte limit", len(code), limit)
+	}
+	want := "Lowered program is larger than " + strconv.Itoa(len(code)+limit+loweringBaseOverhead) + " bytes."
+
+	// A module whose lowering expands past the allowance is refused before compiling.
+	cfg := ForModules(&Limits{MaxSourceBytes: limit}, nil, nil)
+	_, err := PrepareDynamicRoot(nil, cfg, "wide.js", code, false)
+	if err == nil || err.Kind != ModuleErrorParse || err.Message != want {
+		t.Fatalf("expanded module: %+v", err)
+	}
+
+	// So is an entry.
+	_, err = New(NewMemoryLoader()).WithLimits(Limits{MaxSourceBytes: limit}).PrepareEntry(code, "entry.js", false)
+	if err == nil || err.Kind != ModuleErrorParse || err.Message != want {
+		t.Fatalf("expanded entry: %+v", err)
+	}
+
+	// A short export list stays within the allowance.
+	if err := cfg.checkLoweredLimit(strings.Repeat("x", 100+limit+loweringBaseOverhead), 100, "ok.js"); err != nil {
+		t.Fatalf("lowering at the allowance: %+v", err)
 	}
 }

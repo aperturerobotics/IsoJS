@@ -85,11 +85,39 @@ func (c *CompileConfig) checkSourceLimit(code, name string) *ModuleError {
 	}
 }
 
+// loweringBaseOverhead is the fixed byte allowance, on top of the raw source limit, for what lowering adds to a
+// module (factory prologue, import loads, export getters): enough for a normal module right at the limit, while
+// bounding pathological expansion.
+const loweringBaseOverhead = 4096
+
+// checkLoweredLimit refuses lowered code that grew past its raw source by more than the source limit plus
+// loweringBaseOverhead. Without a known limit there is nothing to bound it by, so it passes.
+func (c *CompileConfig) checkLoweredLimit(lowered string, rawLen int, name string) *ModuleError {
+	// Pass anything within the allowance.
+	if c.knownLimits == nil {
+		return nil
+	}
+	maxOverhead := saturatingAdd(c.sourceLimit, loweringBaseOverhead)
+	if len(lowered)-rawLen <= maxOverhead {
+		return nil
+	}
+
+	// Report the largest lowered size the raw source could have had.
+	reason := fmt.Sprintf("Lowered program is larger than %d bytes.", saturatingAdd(rawLen, maxOverhead))
+	return &ModuleError{
+		Kind:    ModuleErrorParse,
+		Name:    name,
+		Message: reason,
+		Diag:    &Diagnostic{Kind: DiagnosticParse, Message: reason},
+	}
+}
+
 // compileLowered compiles lowered code whose raw source already passed checkSourceLimit.
 //
 // Lowering wraps a module in a factory, so its output is larger than its source: a module right at the limit
 // would then be refused for bytes lowering added, not for its own size. The limit handed to the compiler carries
-// exactly that overhead, so the boundary stays where the raw source put it.
+// that overhead up to the source limit plus loweringBaseOverhead (see checkLoweredLimit), so the boundary stays
+// where the raw source put it while pathological expansion is refused.
 func (c *CompileConfig) compileLowered(
 	lowered string,
 	rawLen int,
@@ -97,6 +125,10 @@ func (c *CompileConfig) compileLowered(
 	typescript bool,
 	lineOffset uint32,
 ) (CompiledModule, *ModuleError) {
+	// Refuse lowering that expanded past its allowance before compiling it.
+	if err := c.checkLoweredLimit(lowered, rawLen, name); err != nil {
+		return CompiledModule{}, err
+	}
 	compiler := c.base
 	if c.knownLimits != nil {
 		limits := *c.knownLimits
@@ -353,6 +385,9 @@ func build(
 	isTLA := func(specifier string) bool { return depTLA(state.edges, rootReferrer, specifier) }
 	lowered, err := lowerModule(rootCode, rootName, rootTypeScript, LowerKind{IsEntry: true}, isTLA)
 	if err != nil {
+		return nil, err
+	}
+	if err := config.checkLoweredLimit(lowered.Code, len(rootCode), rootName); err != nil {
 		return nil, err
 	}
 	graph.EntryLowered = &lowered
