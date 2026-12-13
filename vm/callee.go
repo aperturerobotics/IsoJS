@@ -64,3 +64,7 @@ func (v *Vm) notAConstructor(f Value) Value {
 	}
 	return v.TypeError(name + " is not a constructor.")
 }
+
+// CalleeName names the call the innermost program frame is making, as an
+// error about it names it: the recorded callee text, or "The called value".
+func (v *Vm) CalleeName() string { return v.calleeName() }

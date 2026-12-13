@@ -8,4 +8,6 @@ type ExoticIterData struct {
 	Pos int
 	// Kind selects keys, values, or entries.
 	Kind IterKind
+	// Str marks a string's iterator, whose Target holds its code points.
+	Str bool
 }

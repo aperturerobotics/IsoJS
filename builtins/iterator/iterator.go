@@ -62,8 +62,16 @@ type Helper struct {
 	Counter float64
 	// State is the lifecycle state of the helper.
 	State HelperState
-	// Site is the helper object that owns this state.
-	Site vm.Value
+	// Site names the call that made the helper, for its failed calls.
+	Site string
+}
+
+// siteName is the name a failed call made while stepping h reports.
+func (h *Helper) siteName() string {
+	if h.Site == "" {
+		return "The called value"
+	}
+	return h.Site
 }
 
 // Setup installs Iterator.prototype.next and @@iterator in v.
@@ -189,12 +197,17 @@ func inheritsIterator(v *vm.VM, val vm.Value) bool {
 	return false
 }
 
-func getFlattenable(v *vm.VM, val vm.Value, allowStrings bool, name string) (vm.Value, vm.Value, error) {
-	// Obtain an iterator record from an iterable, string (if allowed), or raw iterator object.
+// getFlattenable opens an iterator record from an iterable, a string when
+// allowStrings, or an iterator object, as psychoscript's flattenable does. A
+// non-callable @@iterator is a failed call named site.
+func getFlattenable(v *vm.VM, val vm.Value, allowStrings bool, name, site string) (vm.Value, vm.Value, error) {
+	// Only an object other than a namespace, or an allowed string, flattens.
+	ok := (val.Kind == vm.KindStr && allowStrings) ||
+		(val.Kind == vm.KindObj && v.Obj(val.Obj).Kind != vm.ObjNamespace)
+	if !ok {
+		return vm.UndefVal(), vm.UndefVal(), v.ThrowTypeError(fmt.Sprintf("%s expects an iterable or iterator, received %s.", name, v.DescribeValue(val)))
+	}
 	if val.Kind == vm.KindStr {
-		if !allowStrings {
-			return vm.UndefVal(), vm.UndefVal(), v.ThrowTypeError(fmt.Sprintf("%s requires an object.", name))
-		}
 		// Strings iterate by code point.
 		var chars []vm.Value
 		for _, r := range v.Text(val.Str) {
@@ -204,9 +217,6 @@ func getFlattenable(v *vm.VM, val vm.Value, allowStrings bool, name string) (vm.
 		next, err := v.Get(iter.Obj, v.Names.Next)
 		return iter, next, err
 	}
-	if val.Kind != vm.KindObj {
-		return vm.UndefVal(), vm.UndefVal(), v.ThrowTypeError(fmt.Sprintf("%s requires an object.", name))
-	}
 
 	// Prefer explicit @@iterator method if defined on the object or prototype chain.
 	symMethod, err := v.Get(val.Obj, symIter(v))
@@ -215,7 +225,7 @@ func getFlattenable(v *vm.VM, val vm.Value, allowStrings bool, name string) (vm.
 	}
 	if !symMethod.IsNullish() {
 		if !v.IsCallable(symMethod) {
-			return vm.UndefVal(), vm.UndefVal(), v.ThrowTypeError("@@iterator is not a function.")
+			return vm.UndefVal(), vm.UndefVal(), v.ThrowTypeError(site + " is not a function.")
 		}
 		iter, err := v.Invoke(symMethod, val, nil)
 		if err != nil {
@@ -238,17 +248,19 @@ func getFlattenable(v *vm.VM, val vm.Value, allowStrings bool, name string) (vm.
 	return getDirect(v, val)
 }
 
-func stepRecord(v *vm.VM, iter, next vm.Value) (vm.Value, bool, error) {
+// stepRecord calls next on iter and reads { done, value }. A next that is
+// not callable is a failed call named site.
+func stepRecord(v *vm.VM, iter, next vm.Value, site string) (vm.Value, bool, error) {
 	// Invoke next.call(iter) and inspect { done, value }.
 	if !v.IsCallable(next) {
-		return vm.UndefVal(), true, v.ThrowTypeError("Iterator next is not a function.")
+		return vm.UndefVal(), true, v.ThrowTypeError(site + " is not a function.")
 	}
 	res, err := v.Invoke(next, iter, nil)
 	if err != nil {
 		return vm.UndefVal(), true, err
 	}
 	if res.Kind != vm.KindObj {
-		return vm.UndefVal(), true, v.ThrowTypeError("Iterator result is not an object.")
+		return vm.UndefVal(), true, v.ThrowTypeError("Iterator next() result must be an object.")
 	}
 
 	// Read done flag and yield value when not finished.
@@ -276,14 +288,14 @@ func closeIter(v *vm.VM, iter vm.Value) error {
 		return err
 	}
 	if !v.IsCallable(retFn) {
-		return v.ThrowTypeError("Iterator return is not a function.")
+		return v.ThrowTypeError("Iterator return must be a function.")
 	}
 	res, err := v.Invoke(retFn, iter, nil)
 	if err != nil {
 		return err
 	}
 	if res.Kind != vm.KindObj {
-		return v.ThrowTypeError("Iterator return result is not an object.")
+		return v.ThrowTypeError("Iterator return() result must be an object.")
 	}
 	return nil
 }
@@ -307,7 +319,8 @@ func newHelper(v *vm.VM, h *Helper) vm.Value {
 
 func iteratorFrom(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Return iterator directly if it already inherits Iterator.prototype, else wrap it.
-	iter, next, err := getFlattenable(v, vm.Arg(args, 0), true, "Iterator.from")
+	site := v.CalleeName()
+	iter, next, err := getFlattenable(v, vm.Arg(args, 0), true, "Iterator.from", site)
 	if err != nil {
 		return vm.UndefVal(), err
 	}
@@ -319,22 +332,18 @@ func iteratorFrom(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, err
 		Next:  next,
 		Op:    HelperWrap,
 		State: HelperStart,
-		Site:  v.StrVal("Iterator.from"),
+		Site:  site,
 	}), nil
 }
 
 func callbackHelper(v *vm.VM, this vm.Value, args []vm.Value, op HelperOp, name string) (vm.Value, error) {
-	// Validate receiver and callback, closing the iterator if callback is not callable.
-	if this.Kind != vm.KindObj {
-		return vm.UndefVal(), v.ThrowTypeError(fmt.Sprintf("Iterator.prototype.%s requires an object.", name))
-	}
-	cb := vm.Arg(args, 0)
-	if !v.IsCallable(cb) {
-		_ = closeIter(v, this)
-		return vm.UndefVal(), v.ThrowTypeError(fmt.Sprintf("Iterator.prototype.%s callback must be a function.", name))
-	}
+	// Read next before checking the callback; neither failure closes.
 	iter, next, err := getDirect(v, this)
 	if err != nil {
+		return vm.UndefVal(), err
+	}
+	cb := vm.Arg(args, 0)
+	if err := v.RequireCallback(cb, "Iterator.prototype."+name); err != nil {
 		return vm.UndefVal(), err
 	}
 	return newHelper(v, &Helper{
@@ -343,31 +352,28 @@ func callbackHelper(v *vm.VM, this vm.Value, args []vm.Value, op HelperOp, name 
 		Op:    op,
 		Fn:    cb,
 		State: HelperStart,
+		Site:  v.CalleeName(),
 	}), nil
 }
 
 func countHelper(v *vm.VM, this vm.Value, args []vm.Value, op HelperOp, name string) (vm.Value, error) {
-	// Validate non-negative integer limit (or +Infinity), closing receiver on invalid limit.
-	if this.Kind != vm.KindObj {
-		return vm.UndefVal(), v.ThrowTypeError(fmt.Sprintf("Iterator.prototype.%s requires an object.", name))
-	}
-	num, err := v.ToNumber(vm.Arg(args, 0))
-	if err != nil {
-		return vm.UndefVal(), closeOnError(v, this, err)
-	}
-
-	// Per spec, NaN is rejected before truncation; negativity is checked after
-	// ToIntegerOrInfinity so values in (-1, 0) truncate to 0 and are accepted.
-	if math.IsNaN(num) {
-		return vm.UndefVal(), closeOnError(v, this, v.ThrowRangeError(fmt.Sprintf("Iterator.prototype.%s limit must be non-negative.", name)))
-	}
-	limit := vm.ToInteger(num)
-	if limit < 0 {
-		return vm.UndefVal(), closeOnError(v, this, v.ThrowRangeError(fmt.Sprintf("Iterator.prototype.%s limit must be non-negative.", name)))
-	}
+	// Read next before converting the count; neither failure closes.
 	iter, next, err := getDirect(v, this)
 	if err != nil {
 		return vm.UndefVal(), err
+	}
+	num, err := v.ToNumber(vm.Arg(args, 0))
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+
+	// NaN is rejected; values in (-1, 0) truncate to 0 and are accepted.
+	limit := num
+	if !math.IsInf(num, 0) {
+		limit = math.Trunc(num)
+	}
+	if math.IsNaN(num) || limit < 0 {
+		return vm.UndefVal(), v.ThrowRangeError(fmt.Sprintf("Iterator.prototype.%s expects a non-negative count, received %s.", name, vm.NumToString(num)))
 	}
 	return newHelper(v, &Helper{
 		Iter:  iter,
@@ -375,6 +381,7 @@ func countHelper(v *vm.VM, this vm.Value, args []vm.Value, op HelperOp, name str
 		Op:    op,
 		Limit: limit,
 		State: HelperStart,
+		Site:  v.CalleeName(),
 	}), nil
 }
 
@@ -406,7 +413,7 @@ func helperOf(v *vm.VM, this vm.Value, method string) (*Helper, error) {
 			}
 		}
 	}
-	return nil, v.ThrowTypeError(fmt.Sprintf("IteratorHelper.prototype.%s requires an iterator helper.", method))
+	return nil, v.ThrowTypeError(fmt.Sprintf("%%IteratorHelper%%.%s called on incompatible receiver %s.", method, v.DescribeValue(this)))
 }
 
 func helperReturn(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
@@ -467,10 +474,10 @@ func stepHelper(v *vm.VM, h *Helper) (vm.Value, bool, error) {
 	// Execute the helper's operation until it yields one value or completes.
 	switch h.Op {
 	case HelperWrap:
-		return stepRecord(v, h.Iter, h.Next)
+		return stepRecord(v, h.Iter, h.Next, h.siteName())
 
 	case HelperMap:
-		val, done, err := stepRecord(v, h.Iter, h.Next)
+		val, done, err := stepRecord(v, h.Iter, h.Next, h.siteName())
 		if err != nil || done {
 			return vm.UndefVal(), true, err
 		}
@@ -484,7 +491,7 @@ func stepHelper(v *vm.VM, h *Helper) (vm.Value, bool, error) {
 
 	case HelperFilter:
 		for {
-			val, done, err := stepRecord(v, h.Iter, h.Next)
+			val, done, err := stepRecord(v, h.Iter, h.Next, h.siteName())
 			if err != nil || done {
 				return vm.UndefVal(), true, err
 			}
@@ -507,22 +514,22 @@ func stepHelper(v *vm.VM, h *Helper) (vm.Value, bool, error) {
 			return vm.UndefVal(), true, nil
 		}
 		h.Limit--
-		return stepRecord(v, h.Iter, h.Next)
+		return stepRecord(v, h.Iter, h.Next, h.siteName())
 
 	case HelperDrop:
 		for h.Limit > 0 {
 			h.Limit--
-			_, done, err := stepRecord(v, h.Iter, h.Next)
+			_, done, err := stepRecord(v, h.Iter, h.Next, h.siteName())
 			if err != nil || done {
 				return vm.UndefVal(), true, err
 			}
 		}
-		return stepRecord(v, h.Iter, h.Next)
+		return stepRecord(v, h.Iter, h.Next, h.siteName())
 
 	case HelperFlatMap:
 		for {
 			if h.HasInner {
-				val, done, err := stepRecord(v, h.InnerIter, h.InnerNext)
+				val, done, err := stepRecord(v, h.InnerIter, h.InnerNext, h.siteName())
 				if err != nil {
 					h.HasInner = false
 					return vm.UndefVal(), true, closeOnError(v, h.Iter, err)
@@ -532,7 +539,7 @@ func stepHelper(v *vm.VM, h *Helper) (vm.Value, bool, error) {
 				}
 				h.HasInner = false
 			}
-			outerVal, done, err := stepRecord(v, h.Iter, h.Next)
+			outerVal, done, err := stepRecord(v, h.Iter, h.Next, h.siteName())
 			if err != nil || done {
 				return vm.UndefVal(), true, err
 			}
@@ -542,7 +549,7 @@ func stepHelper(v *vm.VM, h *Helper) (vm.Value, bool, error) {
 			if err != nil {
 				return vm.UndefVal(), true, closeOnError(v, h.Iter, err)
 			}
-			inIter, inNext, err := getFlattenable(v, mapped, false, "Iterator.prototype.flatMap")
+			inIter, inNext, err := getFlattenable(v, mapped, false, "Iterator.prototype.flatMap", h.siteName())
 			if err != nil {
 				return vm.UndefVal(), true, closeOnError(v, h.Iter, err)
 			}
@@ -558,13 +565,14 @@ func stepHelper(v *vm.VM, h *Helper) (vm.Value, bool, error) {
 
 func itToArray(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Drain the iterator into a new Array.
+	site := v.CalleeName()
 	iter, next, err := getDirect(v, this)
 	if err != nil {
 		return vm.UndefVal(), err
 	}
 	var out []vm.Value
 	for {
-		val, done, err := stepRecord(v, iter, next)
+		val, done, err := stepRecord(v, iter, next, site)
 		if err != nil {
 			return vm.UndefVal(), err
 		}
@@ -577,16 +585,17 @@ func itToArray(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error)
 
 func itForEach(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Invoke callback(value, counter) for every element of the iterator.
+	site := v.CalleeName()
 	iter, next, err := getDirect(v, this)
 	if err != nil {
 		return vm.UndefVal(), err
 	}
 	cb := vm.Arg(args, 0)
-	if !v.IsCallable(cb) {
-		return vm.UndefVal(), closeOnError(v, iter, v.ThrowTypeError("Iterator.prototype.forEach callback must be a function."))
+	if err := v.RequireCallback(cb, "Iterator.prototype.forEach"); err != nil {
+		return vm.UndefVal(), err
 	}
 	for counter := 0.0; ; counter++ {
-		val, done, err := stepRecord(v, iter, next)
+		val, done, err := stepRecord(v, iter, next, site)
 		if err != nil {
 			return vm.UndefVal(), err
 		}
@@ -601,16 +610,17 @@ func itForEach(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, err
 
 func itPredicate(v *vm.VM, this vm.Value, args []vm.Value, mode string) (vm.Value, error) {
 	// Shared loop for some, every, and find with early iterator closing.
+	site := v.CalleeName()
 	iter, next, err := getDirect(v, this)
 	if err != nil {
 		return vm.UndefVal(), err
 	}
 	cb := vm.Arg(args, 0)
-	if !v.IsCallable(cb) {
-		return vm.UndefVal(), closeOnError(v, iter, v.ThrowTypeError(fmt.Sprintf("Iterator.prototype.%s callback must be a function.", mode)))
+	if err := v.RequireCallback(cb, "Iterator.prototype."+mode); err != nil {
+		return vm.UndefVal(), err
 	}
 	for counter := 0.0; ; counter++ {
-		val, done, err := stepRecord(v, iter, next)
+		val, done, err := stepRecord(v, iter, next, site)
 		if err != nil {
 			return vm.UndefVal(), err
 		}
@@ -663,13 +673,14 @@ func itFind(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 
 func itReduce(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Fold iterator elements left-to-right with optional initial accumulator.
+	site := v.CalleeName()
 	iter, next, err := getDirect(v, this)
 	if err != nil {
 		return vm.UndefVal(), err
 	}
 	cb := vm.Arg(args, 0)
-	if !v.IsCallable(cb) {
-		return vm.UndefVal(), closeOnError(v, iter, v.ThrowTypeError("Iterator.prototype.reduce callback must be a function."))
+	if err := v.RequireCallback(cb, "Iterator.prototype.reduce"); err != nil {
+		return vm.UndefVal(), err
 	}
 	hasAcc := len(args) >= 2
 	var acc vm.Value
@@ -677,12 +688,12 @@ func itReduce(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 	if hasAcc {
 		acc = args[1]
 	} else {
-		first, done, err := stepRecord(v, iter, next)
+		first, done, err := stepRecord(v, iter, next, site)
 		if err != nil {
 			return vm.UndefVal(), err
 		}
 		if done {
-			return vm.UndefVal(), v.ThrowTypeError("Reduce of empty iterator with no initial value.")
+			return vm.UndefVal(), v.ThrowTypeError("Iterator.prototype.reduce of an empty iterator with no initial value.")
 		}
 		acc = first
 		counter = 1.0
@@ -690,7 +701,7 @@ func itReduce(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 
 	// Fold each remaining element into the accumulator.
 	for ; ; counter++ {
-		val, done, err := stepRecord(v, iter, next)
+		val, done, err := stepRecord(v, iter, next, site)
 		if err != nil {
 			return vm.UndefVal(), err
 		}

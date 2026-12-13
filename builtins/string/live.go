@@ -164,6 +164,12 @@ func installLiveString(v *jsvm.Vm) {
 		specs[i] = jsvm.MethodSpec{Name: m.name, Length: m.length, Fn: strMethod(m.name, m.body)}
 	}
 	v.Methods(sp, specs)
+
+	// String.prototype[Symbol.iterator] steps the receiver's code points.
+	iter := strMethod("[Symbol.iterator]", func(v *jsvm.Vm, s string, _ []jsvm.Value) (jsvm.Value, error) {
+		return v.StringIter(lstr(v, s)), nil
+	})
+	v.DefineHidden(sp, jsvm.SymIterator, v.NativeFunction("[Symbol.iterator]", 0, iter, jsvm.UndefVal()))
 }
 
 // mapBody returns a method body that maps the receiver's text and reads no arguments.

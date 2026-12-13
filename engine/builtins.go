@@ -66,6 +66,7 @@ func InstallBuiltinsWithConfig(v *vm.Vm, cfg BuiltinsConfig) {
 	collections.Setup(v)
 	bytes.Setup(v)
 	iterator.Setup(v)
+	iterator.SetupHelpers(v)
 
 	// console.{log,info,warn,error}
 	consoleID := v.NewObject()

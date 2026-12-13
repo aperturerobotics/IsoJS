@@ -334,7 +334,7 @@ func TestIteratorCtorAndFrom(t *testing.T) {
 	// Primitive non-strings are rejected.
 	for _, bad := range []vm.Value{vm.NumVal(1), vm.UndefVal(), vm.NullVal()} {
 		_, err := v.CallMethod(ctor, "from", bad)
-		expectErr(t, err, "Iterator.from requires an object")
+		expectErr(t, err, "Iterator.from expects an iterable or iterator, received")
 	}
 
 	// Already-inheriting iterators are returned as-is.
@@ -382,7 +382,7 @@ func TestIteratorCtorAndFrom(t *testing.T) {
 	nonCallable := v.Plain(v.Realm.ObjectProto)
 	v.Define(nonCallable, vm.SymIterator, vm.NumVal(1))
 	_, err = v.CallMethod(ctor, "from", vm.ObjVal(nonCallable))
-	expectErr(t, err, "@@iterator is not a function")
+	expectErr(t, err, "is not a function")
 
 	throwing := v.Plain(v.Realm.ObjectProto)
 	symMethod(v, throwing, func(v *vm.VM, _ vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
@@ -423,7 +423,7 @@ func TestIteratorHelperReceiverErrors(t *testing.T) {
 	cb := native(v, func([]vm.Value) (vm.Value, error) { return vm.BoolVal(true), nil })
 	for _, name := range []string{"map", "filter", "flatMap", "take", "drop"} {
 		_, err := v.Invoke(iterProtoFn(t, v, name), vm.NumVal(1), []vm.Value{cb})
-		expectErr(t, err, "Iterator.prototype."+name+" requires an object")
+		expectErr(t, err, "An iterator must be an object")
 	}
 	for _, name := range []string{"toArray", "forEach", "some", "every", "find", "reduce"} {
 		_, err := v.Invoke(iterProtoFn(t, v, name), vm.NumVal(1), []vm.Value{cb})
@@ -438,17 +438,18 @@ func TestIteratorHelperReceiverErrors(t *testing.T) {
 		f := mustGet(t, v, hp, name)
 		for _, recv := range []vm.Value{vm.NumVal(1), m.obj} {
 			_, err := v.Invoke(f, recv, nil)
-			expectErr(t, err, "IteratorHelper.prototype."+name+" requires an iterator helper")
+			expectErr(t, err, "%IteratorHelper%."+name+" called on incompatible receiver")
 		}
 	}
 
-	// Non-callable callbacks close the receiver.
+	// A non-callable callback fails after next is read and, as in
+	// psychoscript, leaves the receiver open.
 	for _, name := range []string{"map", "filter", "flatMap", "forEach", "some", "every", "find", "reduce"} {
 		m := newMock(v, nums(1)...)
 		_, err := v.CallMethod(m.obj, name, vm.NumVal(1))
-		expectErr(t, err, "callback must be a function")
-		if m.closed != 1 {
-			t.Fatalf("%s: non-callable callback did not close source (closed=%d)", name, m.closed)
+		expectErr(t, err, "Iterator.prototype."+name+" expects a function callback.")
+		if m.closed != 0 {
+			t.Fatalf("%s: non-callable callback closed source (closed=%d)", name, m.closed)
 		}
 	}
 }
@@ -462,16 +463,16 @@ func TestIteratorTakeDropLimits(t *testing.T) {
 		for _, bad := range []vm.Value{vm.NumVal(math.NaN()), vm.NumVal(-1), vm.UndefVal(), v.StrVal("x")} {
 			m := newMock(v, nums(1)...)
 			_, err := v.CallMethod(m.obj, name, bad)
-			expectErr(t, err, "limit must be non-negative")
-			if m.closed != 1 {
-				t.Fatalf("%s(%v) should close source", name, bad)
+			expectErr(t, err, "Iterator.prototype."+name+" expects a non-negative count, received")
+			if m.closed != 0 {
+				t.Fatalf("%s(%v) should leave source open, as psychoscript does", name, bad)
 			}
 		}
 		m := newMock(v, nums(1)...)
 		_, err := v.CallMethod(m.obj, name, throwingNum(v))
 		expectErr(t, err, "valueOf boom")
-		if m.closed != 1 {
-			t.Fatalf("%s: ToNumber error should close source", name)
+		if m.closed != 0 {
+			t.Fatalf("%s: ToNumber error should leave source open", name)
 		}
 		// Values in (-1, 0) truncate to 0 and are accepted.
 		m = newMock(v, nums(1, 2)...)
@@ -600,7 +601,7 @@ func TestIteratorFlatMap(t *testing.T) {
 		m := newMock(v, nums(1)...)
 		h := mustCall(t, v, m.obj, "flatMap", native(v, func([]vm.Value) (vm.Value, error) { return ret, nil }))
 		_, err := v.CallMethod(h, "next")
-		expectErr(t, err, "flatMap requires an object")
+		expectErr(t, err, "Iterator.prototype.flatMap expects an iterable or iterator, received")
 		if m.closed != 1 {
 			t.Fatalf("flatMap(non-object) should close source")
 		}
@@ -667,9 +668,9 @@ func TestIteratorProtocolErrors(t *testing.T) {
 		return mustCall(t, v, ctor, "from", vm.ObjVal(o))
 	}
 	_, err := v.CallMethod(mkRaw(vm.NumVal(1)), "next")
-	expectErr(t, err, "Iterator next is not a function")
+	expectErr(t, err, "is not a function")
 	_, err = v.CallMethod(mkRaw(native(v, func([]vm.Value) (vm.Value, error) { return vm.NumVal(1), nil })), "next")
-	expectErr(t, err, "Iterator result is not an object")
+	expectErr(t, err, "Iterator next() result must be an object.")
 
 	getterResult := func(field vm.Atom) vm.Value {
 		return native(v, func([]vm.Value) (vm.Value, error) {
@@ -690,7 +691,7 @@ func TestIteratorProtocolErrors(t *testing.T) {
 	m := newMock(v, nums(1)...)
 	m.retMode = "prim"
 	_, err = v.CallMethod(m.obj, "find", pred)
-	expectErr(t, err, "Iterator return result is not an object")
+	expectErr(t, err, "Iterator return() result must be an object.")
 
 	noRet := v.Plain(v.Realm.IterProto)
 	v.Define(noRet, v.Names.Next, mustGet(t, v, newMock(v, nums(4)...).obj.Obj, "next"))
@@ -702,7 +703,7 @@ func TestIteratorProtocolErrors(t *testing.T) {
 	v.Define(nonCallRet, v.Names.Next, mustGet(t, v, newMock(v, nums(4)...).obj.Obj, "next"))
 	v.Define(nonCallRet, v.Names.Return, vm.NumVal(1))
 	_, err = v.CallMethod(vm.ObjVal(nonCallRet), "find", pred)
-	expectErr(t, err, "Iterator return is not a function")
+	expectErr(t, err, "Iterator return must be a function.")
 
 	retGetter := v.Plain(v.Realm.IterProto)
 	v.Define(retGetter, v.Names.Next, mustGet(t, v, newMock(v, nums(4)...).obj.Obj, "next"))
@@ -783,7 +784,7 @@ func TestIteratorEagerConsumers(t *testing.T) {
 		t.Fatalf("empty reduce(init) = %v", r.Num)
 	}
 	_, err := v.CallMethod(newMock(v).obj, "reduce", sum)
-	expectErr(t, err, "Reduce of empty iterator")
+	expectErr(t, err, "Iterator.prototype.reduce of an empty iterator with no initial value.")
 
 	// Callback errors close the source; next errors propagate without closing.
 	for _, name := range []string{"forEach", "some", "every", "find", "reduce"} {

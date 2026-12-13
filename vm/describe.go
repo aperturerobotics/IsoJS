@@ -92,6 +92,9 @@ func (v *Vm) TagOf(val Value) string {
 			return byteKindNames[obj.Bytes.Elem]
 		}
 	case ObjExoticIter:
+		if obj.Exotic != nil && obj.Exotic.Str {
+			return "String Iterator"
+		}
 		return "Array Iterator"
 	}
 	if obj.Failure != nil {

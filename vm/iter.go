@@ -60,6 +60,14 @@ func (v *Vm) newListIter(items []Value) Value {
 	return v.NewExoticIter(arr.Obj, IterValues)
 }
 
+// StringIter returns an iterator over string s's code points, as
+// String.prototype[Symbol.iterator] gives it; its tag is String Iterator.
+func (v *Vm) StringIter(s Value) Value {
+	it := v.newListIter(v.codePoints(s))
+	v.Heap.Get(it.Obj).Exotic.Str = true
+	return it
+}
+
 // newMapIter returns a built-in iterator over Map or Set id's entries.
 func (v *Vm) newMapIter(id Id, kind IterKind) Value {
 	obj := NewObj(v.Realm.IterProto, ObjMapIter)
