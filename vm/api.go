@@ -1,0 +1,805 @@
+package vm
+
+// This file is the host-facing helper API used by the built-in packages
+// (builtins/bytes, builtins/collections, builtins/uri) and by conversion.
+// Host functions are ordinary Go functions returning (Value, error); they are
+// adapted to the VM's Res-based NativeFn calling convention here, and thrown
+// JavaScript values travel through Go code as *RuntimeError.
+
+import (
+	"fmt"
+	"math"
+)
+
+// VM is the host-facing name of the virtual machine.
+type VM = Vm
+
+// ID is the host-facing name of a heap object identifier.
+type ID = Id
+
+// KindBigInt is the host-facing name of the BigInt value kind.
+const KindBigInt = KindBig
+
+// NumByteKinds is the number of byte view kinds: twelve typed arrays plus
+// ArrayBuffer and DataView. Realm.BytesProtos is indexed by their element code.
+const NumByteKinds = 14
+
+// SymIteratorName is the property name under which Symbol.iterator methods are stored.
+const SymIteratorName = "Symbol.iterator"
+
+// Undef returns the undefined value.
+func Undef() Value { return UndefValue() }
+
+// Arg returns args[i], or undefined when fewer arguments were passed.
+func Arg(args []Value, i int) Value {
+	if i >= 0 && i < len(args) {
+		return args[i]
+	}
+	return UndefValue()
+}
+
+// IsPrimitive reports whether v is not an object.
+func (v Value) IsPrimitive() bool { return v.Kind != KindObj }
+
+// FormatNumber formats x as ECMAScript Number::toString does.
+func FormatNumber(x float64) string { return formatJSNumber(x) }
+
+// SameValue implements ECMAScript SameValue for values that need no string
+// table: numbers, booleans, objects, symbols, and BigInts. Strings are equal
+// only when they share a buffer; use (*Vm).SameValue to compare string text.
+func SameValue(a, b Value) bool {
+	if a.Kind != b.Kind {
+		return false
+	}
+	switch a.Kind {
+	case KindNum:
+		x, y := a.Num, b.Num
+		return (math.IsNaN(x) && math.IsNaN(y)) || (x == y && math.Signbit(x) == math.Signbit(y))
+	case KindBig:
+		if a.Big != nil && b.Big != nil {
+			return a.Big.Cmp(*b.Big) == 0
+		}
+		return a.Big == nil && b.Big == nil && a.Obj == b.Obj
+	case KindStr:
+		return a.Str == b.Str
+	case KindObj:
+		return a.Obj == b.Obj
+	case KindBool:
+		return a.Bool == b.Bool
+	case KindSym:
+		return a.Sym == b.Sym
+	default:
+		return true
+	}
+}
+
+// NewDefault creates a VM with no host integration, no limits, and a fresh
+// string table, which is what tests and standalone tools need.
+func NewDefault() *Vm {
+	return New(RunHost{}, Limits{}, NewStrings())
+}
+
+// ---------- host object payloads ----------
+
+// ObjFlags holds host-level flags on an object.
+type ObjFlags uint8
+
+const (
+	// FlagOpaque marks host objects whose conversion to a primitive must not
+	// call program methods; they convert as "[object Object]".
+	FlagOpaque ObjFlags = 1 << iota
+	// FlagNotCallback marks built-ins that may not be passed as callbacks.
+	FlagNotCallback
+	// FlagConstructor marks host constructors, which receive an uninitialized
+	// receiver when called with new and allocate their own instance.
+	FlagConstructor
+	// FlagNonExtensible marks objects that may not gain new elements or properties.
+	FlagNonExtensible
+	// FlagSealed marks objects whose elements and properties may not be added or removed.
+	FlagSealed
+	// FlagFrozen marks objects whose elements and properties may not change at all.
+	FlagFrozen
+)
+
+// Hint is the preferred type for ToPrimitive.
+type Hint uint8
+
+const (
+	HintDefault Hint = iota
+	HintNumber
+	HintString
+)
+
+// MapIterData is the cursor of a Map or Set iterator.
+type MapIterData struct {
+	// Target is the Map or Set being iterated.
+	Target Id
+	// Pos is the next entry index to inspect in Target's table.
+	Pos int
+	// Kind selects keys, values, or entries.
+	Kind IterKind
+}
+
+// HostGenState is the lifecycle state of a host-driven generator.
+type HostGenState uint8
+
+const (
+	GenSuspendedStart HostGenState = iota
+	GenSuspendedYield
+	GenExecuting
+	GenCompleted
+)
+
+// GeneratorData drives a generator object from Go. Step receives the resume
+// mode (0 next, 1 return, 2 throw) and argument, and returns the produced
+// value and whether the generator finished.
+type GeneratorData struct {
+	State HostGenState
+	Step  func(m *Vm, mode uint8, arg Value) (Value, bool, error)
+}
+
+// BytesView describes an ArrayBuffer, DataView, or typed array over a storage object.
+type BytesView struct {
+	// Store is the ObjStorage object holding the bytes.
+	Store Id
+	// Start is the byte offset of the view within the storage.
+	Start int
+	// Len is the element count (the byte count for ArrayBuffer and DataView).
+	Len int
+	// Buffer marks a Node Buffer rather than a plain Uint8Array.
+	Buffer bool
+	// Elem is the element code of the view kind.
+	Elem uint8
+}
+
+// DecoderData holds the options of a TextDecoder.
+type DecoderData struct {
+	Encoding  string
+	Fatal     bool
+	IgnoreBOM bool
+}
+
+// CombKind selects a promise combinator.
+type CombKind uint8
+
+const (
+	CombAll CombKind = iota
+	CombAllSettled
+	CombAny
+	CombRace
+)
+
+// ---------- errors ----------
+
+// RuntimeError is a thrown JavaScript value carried through Go code.
+type RuntimeError struct {
+	// Val is the thrown value.
+	Val Value
+	// Msg describes Val, for example "TypeError: x is not a function".
+	Msg string
+}
+
+// Error returns the description of the thrown value.
+func (e *RuntimeError) Error() string { return e.Msg }
+
+// Throw wraps the thrown value val as a Go error.
+func (v *Vm) Throw(val Value) error {
+	return &RuntimeError{Val: val, Msg: v.describeThrown(val)}
+}
+
+// describeThrown renders a thrown value as "Name: message" for errors, or as
+// its string conversion otherwise.
+func (v *Vm) describeThrown(val Value) string {
+	if val.Kind == KindObj {
+		name, _ := v.toStringText(v.getObjProp(val.Obj, v.Names.Name))
+		msg, _ := v.toStringText(v.getObjProp(val.Obj, v.Names.Message))
+		switch {
+		case name == "undefined" || name == "":
+			return msg
+		case msg == "" || msg == "undefined":
+			return name
+		default:
+			return name + ": " + msg
+		}
+	}
+	s, _ := v.toStringText(val)
+	return s
+}
+
+// ThrowTypeError returns a thrown TypeError with message msg.
+func (v *Vm) ThrowTypeError(msg string) error { return v.Throw(v.TypeError(msg)) }
+
+// ThrowRangeError returns a thrown RangeError with message msg.
+func (v *Vm) ThrowRangeError(msg string) error { return v.Throw(v.RangeError(msg)) }
+
+// URIError creates a URIError object with message msg.
+func (v *Vm) URIError(msg string) Value { return v.MakeError(v.Realm.URIErrorProto, msg) }
+
+// ThrowURIError returns a thrown URIError with message msg.
+func (v *Vm) ThrowURIError(msg string) error { return v.Throw(v.URIError(msg)) }
+
+// NewError returns a thrown error inheriting from proto whose name property is
+// name, for error kinds without a prototype of their own (such as DOMException names).
+func (v *Vm) NewError(proto Id, name, msg string) error {
+	errVal := v.MakeError(proto, msg)
+	v.DefineHidden(errVal.Obj, v.Names.Name, v.StrVal(name))
+	return v.Throw(errVal)
+}
+
+// ErrorValue returns the JavaScript value for err: the thrown value of a
+// *RuntimeError, or a new Error carrying err's text for any other error.
+func (v *Vm) ErrorValue(err error) Value {
+	if re, ok := err.(*RuntimeError); ok {
+		return re.Val
+	}
+	return v.MakeError(v.Realm.ErrorProto, err.Error())
+}
+
+// ---------- objects and properties ----------
+
+// Obj returns the heap object id, or nil if id does not name an object.
+func (v *Vm) Obj(id Id) *Obj {
+	if int(id) >= v.Heap.Len() {
+		return nil
+	}
+	return v.Heap.Get(id)
+}
+
+// NewPlain allocates an empty ordinary object inheriting from Object.prototype.
+func (v *Vm) NewPlain() Id { return v.NewObject() }
+
+// GetObj reads property key of object id along its prototype chain, calling
+// getters. A throwing getter reads as undefined.
+func (v *Vm) GetObj(id Id, key Atom) Value { return v.getObjProp(id, key) }
+
+// Get reads property key of object id, reporting a throwing getter as an error.
+func (v *Vm) Get(id Id, key Atom) (Value, error) {
+	r := v.getProp(id, key, ObjValue(id))
+	if r.IsErr {
+		return UndefValue(), v.Throw(r.Err)
+	}
+	return r.Value, nil
+}
+
+// defineOwn creates or replaces own property key of object id as a data property.
+func (v *Vm) defineOwn(id Id, key Atom, val Value, flags PropFlags) {
+	obj := v.Heap.Get(id)
+	if p, ok := obj.Props.Get(key); ok {
+		*p = Prop{Key: key, Value: val, Flags: flags}
+	} else {
+		obj.Props.PushNew(key, val, flags)
+	}
+	v.reshape(obj)
+}
+
+// Define creates or replaces an enumerable, writable, configurable own property.
+func (v *Vm) Define(id Id, key Atom, val Value) { v.defineOwn(id, key, val, PropDefault) }
+
+// DefineHidden creates or replaces a non-enumerable own property, as built-in methods are.
+func (v *Vm) DefineHidden(id Id, key Atom, val Value) { v.defineOwn(id, key, val, PropHidden) }
+
+// DefineGetter creates or replaces a non-enumerable accessor property with getter fn.
+func (v *Vm) DefineGetter(id Id, key Atom, fn Value) {
+	obj := v.Heap.Get(id)
+	getter := fn
+	prop := Prop{Key: key, Value: UndefValue(), Flags: PropConfigurable, Getter: &getter}
+	if p, ok := obj.Props.Get(key); ok {
+		*p = prop
+	} else {
+		obj.Props.PushNew(key, UndefValue(), PropConfigurable)
+		p, _ := obj.Props.Get(key)
+		*p = prop
+	}
+	v.reshape(obj)
+}
+
+// Global defines the global binding name as val for programs loaded afterwards.
+func (v *Vm) Global(name string, val Value) {
+	a := v.Atoms.Intern(name)
+	v.GlobalMap[a] = val
+	// Keep an already loaded program's slot in sync.
+	for i, g := range v.GlobalNames {
+		if g == a && i < len(v.Globals) {
+			v.Globals[i] = val
+		}
+	}
+}
+
+// GetGlobal returns the global binding name, or undefined if it is not defined.
+func (v *Vm) GetGlobal(name string) Value {
+	if val, ok := v.GlobalMap[v.Atoms.Intern(name)]; ok {
+		return val
+	}
+	return UndefValue()
+}
+
+// IterResult allocates an iterator result object { value, done }.
+func (v *Vm) IterResult(val Value, done bool) Value { return v.makeIterResult(val, done) }
+
+// ---------- functions ----------
+
+// HostFn is a built-in function written in Go. this is the uninitialized
+// value when a constructor is called with new; callee is the function object.
+type HostFn func(m *Vm, this Value, args []Value, callee Id) (Value, error)
+
+// NativeFunction allocates a function object that runs fn, with the given
+// name and length properties and data available through CalleeData.
+func (v *Vm) NativeFunction(name string, length int, fn HostFn, data Value) Value {
+	native := func(m *Vm, this Value, args []Value, callee Id) Res {
+		val, err := fn(m, this, args, callee)
+		if err != nil {
+			return ErrRes(m.ErrorValue(err))
+		}
+		return Ok(val)
+	}
+	obj := NewObj(v.Realm.FunctionProto, ObjNative)
+	obj.Native = &NativeData{Fn: native, Data: data, Name: name}
+	obj.Props.PushNew(v.Names.Length, NumValue(float64(length)), PropConfigurable)
+	obj.Props.PushNew(v.Names.Name, v.StaticStr(name), PropConfigurable)
+	return ObjValue(v.Alloc(obj))
+}
+
+// CalleeData returns the data value a native function was created with.
+func (v *Vm) CalleeData(callee Id) Value {
+	if o := v.Obj(callee); o != nil && o.Native != nil {
+		return o.Native.Data
+	}
+	return UndefValue()
+}
+
+// Method defines a non-enumerable method name on target and returns the function.
+func (v *Vm) Method(target Id, name string, length int, fn HostFn) Value {
+	f := v.NativeFunction(name, length, fn, UndefValue())
+	v.DefineHidden(target, v.Atoms.Intern(name), f)
+	return f
+}
+
+// Ctor creates the constructor name over prototype proto, links
+// proto.constructor back to it, and defines it as a global. fn receives the
+// uninitialized value as this when called with new.
+func (v *Vm) Ctor(name string, length int, fn HostFn, proto Id, data Value) Value {
+	ctor := v.NativeFunction(name, length, fn, data)
+	v.Heap.Get(ctor.Obj).Flags |= FlagConstructor
+	v.defineOwn(ctor.Obj, v.Names.Prototype, ObjValue(proto), 0)
+	v.DefineHidden(proto, v.Names.Constructor, ctor)
+	v.Global(name, ctor)
+	return ctor
+}
+
+// IsCallable reports whether val is a function.
+func (v *Vm) IsCallable(val Value) bool {
+	if val.Kind != KindObj {
+		return false
+	}
+	o := v.Obj(val.Obj)
+	return o != nil && (o.Kind == ObjClosure || o.Kind == ObjNative || o.Kind == ObjBound)
+}
+
+// SupportedCallback reports whether val may be passed to a built-in as a callback.
+func (v *Vm) SupportedCallback(val Value) bool {
+	return v.IsCallable(val) && v.Heap.Get(val.Obj).Flags&FlagNotCallback == 0
+}
+
+// TypeOf returns the typeof string of val.
+func (v *Vm) TypeOf(val Value) string { return v.typeofStr(val) }
+
+// Truthy implements ECMAScript ToBoolean.
+func (v *Vm) Truthy(val Value) bool { return v.truthy(val) }
+
+// Invoke calls f with receiver this and args, returning a thrown value as an error.
+func (v *Vm) Invoke(f Value, this Value, args []Value) (Value, error) {
+	r := v.Call(f, this, args)
+	if r.IsErr {
+		return UndefValue(), v.Throw(r.Err)
+	}
+	return r.Value, nil
+}
+
+// Construct calls f as a constructor with args, as the new operator does.
+func (v *Vm) Construct(f Value, args []Value) (Value, error) {
+	if !v.IsCallable(f) {
+		return UndefValue(), v.ThrowTypeError("The value is not a constructor.")
+	}
+	if v.Heap.Get(f.Obj).Flags&FlagConstructor != 0 {
+		return v.Invoke(f, UninitValue(), args)
+	}
+
+	// Ordinary functions receive a fresh instance inheriting from f.prototype.
+	protoID := v.Realm.ObjectProto
+	if p := v.getObjProp(f.Obj, v.Names.Prototype); p.Kind == KindObj {
+		protoID = p.Obj
+	}
+	inst := ObjValue(v.Alloc(NewObj(protoID, ObjOrdinary)))
+	res, err := v.Invoke(f, inst, args)
+	if err != nil {
+		return UndefValue(), err
+	}
+	if res.Kind == KindObj {
+		return res, nil
+	}
+	return inst, nil
+}
+
+// ---------- conversions ----------
+
+// toPrimitive implements OrdinaryToPrimitive: it tries valueOf and toString in
+// the order given by hint and returns the first primitive result.
+func (v *Vm) toPrimitive(val Value, hint Hint) (Value, error) {
+	if val.Kind != KindObj {
+		return val, nil
+	}
+	if o := v.Obj(val.Obj); o != nil && o.Flags&FlagOpaque != 0 {
+		return v.StaticStr("[object Object]"), nil
+	}
+	order := [2]Atom{v.Names.ValueOf, v.Names.ToString}
+	if hint == HintString {
+		order = [2]Atom{v.Names.ToString, v.Names.ValueOf}
+	}
+	for _, key := range order {
+		fn, err := v.Get(val.Obj, key)
+		if err != nil {
+			return UndefValue(), err
+		}
+		if !v.IsCallable(fn) {
+			continue
+		}
+		res, err := v.Invoke(fn, val, nil)
+		if err != nil {
+			return UndefValue(), err
+		}
+		if res.IsPrimitive() {
+			return res, nil
+		}
+	}
+	// Objects without conversion methods (no Object.prototype installed) fall
+	// back to the default object text rather than throwing.
+	if !v.hasMethod(val.Obj, v.Names.ValueOf) && !v.hasMethod(val.Obj, v.Names.ToString) {
+		return v.StaticStr("[object Object]"), nil
+	}
+	return UndefValue(), v.ThrowTypeError("Cannot convert object to primitive value")
+}
+
+// hasMethod reports whether key resolves to a callable on object id.
+func (v *Vm) hasMethod(id Id, key Atom) bool {
+	return v.IsCallable(v.getObjProp(id, key))
+}
+
+// ToNumber implements ECMAScript ToNumber, calling valueOf/toString on objects.
+func (v *Vm) ToNumber(val Value) (float64, error) {
+	prim, err := v.toPrimitive(val, HintNumber)
+	if err != nil {
+		return 0, err
+	}
+	n, thrown := v.toNumber(prim)
+	if thrown != nil {
+		return 0, v.Throw(*thrown)
+	}
+	return n, nil
+}
+
+// ToString implements ECMAScript ToString, calling toString/valueOf on objects.
+func (v *Vm) ToString(val Value) (string, error) {
+	prim, err := v.toPrimitive(val, HintString)
+	if err != nil {
+		return "", err
+	}
+	s, thrown := v.toStringText(prim)
+	if thrown != nil {
+		return "", v.Throw(*thrown)
+	}
+	return s, nil
+}
+
+// BigOf returns the value of a BigInt Value, whether host-created or interned.
+// Non-BigInt values yield zero.
+func (v *Vm) BigOf(val Value) BigNum {
+	if val.Kind != KindBig {
+		return BigNum{}
+	}
+	if val.Big != nil {
+		return *val.Big
+	}
+	if n, ok := InlineBig(val.Obj); ok {
+		return BigSmall(n)
+	}
+	if o := v.Obj(val.Obj); o != nil {
+		return Big(o.BigInt)
+	}
+	return BigNum{}
+}
+
+// ToBigInt implements ECMAScript ToBigInt.
+func (v *Vm) ToBigInt(val Value) (BigNum, error) {
+	prim, err := v.toPrimitive(val, HintNumber)
+	if err != nil {
+		return BigNum{}, err
+	}
+	switch prim.Kind {
+	case KindBig:
+		return v.BigOf(prim), nil
+	case KindBool:
+		if prim.Bool {
+			return BigSmall(1), nil
+		}
+		return BigSmall(0), nil
+	case KindStr:
+		text := v.Atoms.Get(prim.Str)
+		if b, ok := ParseBig(text); ok {
+			return b, nil
+		}
+		return BigNum{}, v.Throw(v.SyntaxError(fmt.Sprintf("Cannot convert %s to a BigInt", text)))
+	case KindNum:
+		return BigNum{}, v.ThrowTypeError(fmt.Sprintf("Cannot convert %s to a BigInt", formatJSNumber(prim.Num)))
+	default:
+		s, _ := v.toStringText(prim)
+		if prim.Kind == KindSym {
+			s = "Symbol"
+		}
+		return BigNum{}, v.ThrowTypeError(fmt.Sprintf("Cannot convert %s to a BigInt", s))
+	}
+}
+
+// ---------- promises ----------
+
+// Fulfill fulfills pending promise p with val.
+func (v *Vm) Fulfill(p Id, val Value) { v.ResolvePromise(p, val) }
+
+// Reject rejects pending promise p with reason.
+func (v *Vm) Reject(p Id, reason Value) { v.RejectPromise(p, reason) }
+
+// isPromise reports whether val is a promise object.
+func (v *Vm) isPromise(val Value) bool {
+	if val.Kind != KindObj {
+		return false
+	}
+	o := v.Obj(val.Obj)
+	return o != nil && o.Kind == ObjPromise && o.Promise != nil
+}
+
+// ResolveWith resolves p with val as a promise resolve function does: a
+// promise or thenable is adopted, anything else fulfills p.
+func (v *Vm) ResolveWith(p Id, val Value) {
+	if val.Kind != KindObj {
+		v.ResolvePromise(p, val)
+		return
+	}
+	if val.Obj == p {
+		v.RejectPromise(p, v.TypeError("Chaining cycle detected for promise"))
+		return
+	}
+	r := v.getProp(val.Obj, v.Names.Then, val)
+	if r.IsErr {
+		v.RejectPromise(p, r.Err)
+		return
+	}
+	then := r.Value
+	if !v.IsCallable(then) {
+		v.ResolvePromise(p, val)
+		return
+	}
+
+	// Built-in promises with the intrinsic then settle p directly; other
+	// thenables are called from a microtask.
+	if v.isPromise(val) && (v.Realm.PromiseThen == NoID || then.Obj == v.Realm.PromiseThen) {
+		v.PerformThen(val.Obj, Reaction{Kind: ReactionResolve, Target: p})
+		return
+	}
+	v.EnqueueJob(Job{Kind: JobThenable, Promise: p, Thenable: val, Then: then})
+}
+
+// CreateResolvers returns resolve and reject functions for p. Only the first
+// call to either has an effect.
+func (v *Vm) CreateResolvers(p Id) (resolve, reject Value) {
+	settled := false
+	resolve = v.NativeFunction("", 1, func(m *Vm, _ Value, args []Value, _ Id) (Value, error) {
+		if !settled {
+			settled = true
+			m.ResolveWith(p, Arg(args, 0))
+		}
+		return UndefValue(), nil
+	}, UndefValue())
+	reject = v.NativeFunction("", 1, func(m *Vm, _ Value, args []Value, _ Id) (Value, error) {
+		if !settled {
+			settled = true
+			m.RejectPromise(p, Arg(args, 0))
+		}
+		return UndefValue(), nil
+	}, UndefValue())
+	return resolve, reject
+}
+
+// PromiseResolve implements Promise.resolve: promises are returned as is and
+// any other value is wrapped in a promise resolved with it.
+func (v *Vm) PromiseResolve(val Value) Id {
+	if v.isPromise(val) {
+		return val.Obj
+	}
+	p := v.NewPromise()
+	v.ResolveWith(p, val)
+	return p
+}
+
+// PerformThen registers reaction on promise p and marks p as handled.
+func (v *Vm) PerformThen(p Id, reaction Reaction) {
+	if o := v.Obj(p); o != nil && o.Promise != nil {
+		o.Promise.Handled = true
+	}
+	v.AddReaction(p, reaction)
+}
+
+// RunJobs runs queued microtasks, including any they enqueue, until the queue
+// is empty. It returns an error only when the run hits a fatal condition.
+func (v *Vm) RunJobs() error {
+	for len(v.Jobs) > 0 {
+		job := v.Jobs[0]
+		v.Jobs[0] = Job{}
+		v.Jobs = v.Jobs[1:]
+		if len(v.Jobs) == 0 {
+			v.Jobs = nil
+		}
+		v.runJob(job)
+		if v.Fatal != nil {
+			return fmt.Errorf("%s", v.Fatal.Message)
+		}
+	}
+	return nil
+}
+
+// ---------- host built-in helpers ----------
+
+// BigInline marks a BigInt Value whose Obj field stores a signed 31-bit
+// integer inline rather than referencing a heap BigInt object.
+const BigInline Id = 1 << 31
+
+// InlineBig decodes the integer stored in an inline BigInt id; ok is false for
+// ids that reference heap objects.
+func InlineBig(id Id) (n int64, ok bool) {
+	if id&BigInline == 0 {
+		return 0, false
+	}
+	return int64(int32(id<<1) >> 1), true
+}
+
+// MethodSpec describes a built-in method installed by Methods.
+type MethodSpec struct {
+	Name   string
+	Length int
+	Fn     HostFn
+}
+
+// Methods defines each method in specs on target as a non-enumerable property.
+func (v *Vm) Methods(target Id, specs []MethodSpec) {
+	for _, s := range specs {
+		v.Method(target, s.Name, s.Length, s.Fn)
+	}
+}
+
+// Plain allocates an empty ordinary object inheriting from proto.
+func (v *Vm) Plain(proto Id) Id { return v.Alloc(NewObj(proto, ObjOrdinary)) }
+
+// ChargeHeap adds n bytes of host allocation to the heap meter, if metering.
+func (v *Vm) ChargeHeap(n uint64) { v.chargeHeap(n) }
+
+// IsArray reports whether val is an Array object.
+func (v *Vm) IsArray(val Value) bool {
+	if val.Kind != KindObj {
+		return false
+	}
+	o := v.Obj(val.Obj)
+	return o != nil && o.Kind == ObjArray
+}
+
+// ToPrimitive converts val to a primitive, calling valueOf/toString on objects
+// in the order given by hint.
+func (v *Vm) ToPrimitive(val Value, hint Hint) (Value, error) { return v.toPrimitive(val, hint) }
+
+// ProtoOf returns the prototype methods are looked up on for val: the object's
+// own prototype, or the realm prototype of a primitive's type. Nullish values,
+// and primitives whose prototype is not installed, yield NoID.
+func (v *Vm) ProtoOf(val Value) Id {
+	switch val.Kind {
+	case KindObj:
+		if o := v.Obj(val.Obj); o != nil {
+			return o.Proto
+		}
+		return NoID
+	case KindStr:
+		return v.Realm.StringProto
+	case KindNum:
+		return v.Realm.NumberProto
+	case KindBool:
+		return v.Realm.BooleanProto
+	case KindSym:
+		return v.Realm.SymbolProto
+	case KindBig:
+		return v.Realm.BigIntProto
+	default:
+		return NoID
+	}
+}
+
+// CallMethod looks up method name on recv, which may be a primitive, and
+// calls it with recv as the receiver.
+func (v *Vm) CallMethod(recv Value, name string, args ...Value) (Value, error) {
+	key := v.Atoms.Intern(name)
+	var fn Value
+	if recv.Kind == KindObj {
+		f, err := v.Get(recv.Obj, key)
+		if err != nil {
+			return UndefValue(), err
+		}
+		fn = f
+	} else {
+		if recv.IsNullish() {
+			return UndefValue(), v.ThrowTypeError(fmt.Sprintf("Cannot read properties of %s (reading '%s').", nullishName(recv), name))
+		}
+		proto := v.ProtoOf(recv)
+		if proto != NoID {
+			r := v.getProp(proto, key, recv)
+			if r.IsErr {
+				return UndefValue(), v.Throw(r.Err)
+			}
+			fn = r.Value
+		}
+	}
+	if !v.IsCallable(fn) {
+		return UndefValue(), v.ThrowTypeError(fmt.Sprintf("%s is not a function.", name))
+	}
+	return v.Invoke(fn, recv, args)
+}
+
+// ExoticIterData is the cursor of a live iterator over an array or byte view.
+type ExoticIterData struct {
+	// Target is the array or byte view being iterated.
+	Target Id
+	// Pos is the next element index to produce.
+	Pos int
+	// Kind selects keys, values, or entries.
+	Kind IterKind
+}
+
+// NewExoticIter allocates a live iterator over the elements of target that
+// inherits from Iterator.prototype.
+func (v *Vm) NewExoticIter(target Id, kind IterKind) Value {
+	obj := NewObj(v.Realm.IterProto, ObjExoticIter)
+	obj.Exotic = &ExoticIterData{Target: target, Kind: kind}
+	return ObjValue(v.Alloc(obj))
+}
+
+// BytesElemUint8 is the element code of Uint8Array views, which Node Buffers share.
+const BytesElemUint8 uint8 = 0
+
+// AsBytes describes the bytes of a Uint8Array or Buffer view. Buf aliases the
+// shared storage, so writes through it are visible to every view.
+func (v *Vm) AsBytes(id Id) (*BytesData, bool) {
+	o := v.Obj(id)
+	if o == nil || o.Kind != ObjBytes || o.Bytes == nil || o.Bytes.Elem != BytesElemUint8 {
+		return nil, false
+	}
+	view := *o.Bytes
+	store := v.Obj(view.Store)
+	if store == nil || store.Kind != ObjStorage {
+		return nil, false
+	}
+	return &BytesData{Buf: store.Storage, Offset: view.Start, Length: view.Len, IsBuffer: view.Buffer, Store: view.Store}, true
+}
+
+// NewBytes allocates a Uint8Array, or a Buffer when isBuffer is set, owning data.
+func (v *Vm) NewBytes(data []byte, isBuffer bool) Value {
+	store := NewObj(NoID, ObjStorage)
+	store.Storage = data
+	v.chargeHeap(uint64(len(data)))
+	return v.NewBytesView(v.Alloc(store), 0, len(data), isBuffer)
+}
+
+// NewBytesView allocates a Uint8Array, or a Buffer when isBuffer is set, over
+// length bytes of the storage object store starting at byte offset start.
+func (v *Vm) NewBytesView(store Id, start, length int, isBuffer bool) Value {
+	proto := v.Realm.BytesProtos[BytesElemUint8]
+	if isBuffer && v.Realm.BufferProto != NoID {
+		proto = v.Realm.BufferProto
+	}
+	obj := NewObj(proto, ObjBytes)
+	obj.Bytes = &BytesView{Store: store, Start: start, Len: length, Buffer: isBuffer, Elem: BytesElemUint8}
+	return ObjValue(v.Alloc(obj))
+}

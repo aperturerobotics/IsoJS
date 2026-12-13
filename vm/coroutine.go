@@ -1,0 +1,747 @@
+package vm
+
+// NewPromise allocates a new pending Promise object and returns its Id.
+func (v *Vm) NewPromise() Id {
+	obj := NewObj(v.Realm.PromiseProto, ObjPromise)
+	obj.Promise = &PromiseData{Status: PromisePending}
+	return v.Alloc(obj)
+}
+
+// AddReaction registers reaction on promise p, or immediately enqueues a microtask if p is settled.
+func (v *Vm) AddReaction(p Id, reaction Reaction) {
+	// Queue the reaction on a pending promise, or dispatch immediately if settled.
+	pd := v.Heap.Get(p).Promise
+	if pd == nil {
+		return
+	}
+	if pd.Status == PromisePending {
+		pd.Reactions = append(pd.Reactions, reaction)
+		return
+	}
+
+	// Already settled: schedule the reaction on the microtask queue immediately.
+	pd.Handled = true
+	outcome := Ok(pd.Value)
+	if pd.Status == PromiseRejected {
+		outcome = ErrRes(pd.Value)
+	}
+	v.Jobs = append(v.Jobs, Job{
+		Kind:     JobReaction,
+		Reaction: reaction,
+		Outcome:  outcome,
+	})
+}
+
+// ResolvePromise fulfills a pending promise with val and enqueues all registered reactions.
+func (v *Vm) ResolvePromise(p Id, val Value) {
+	// Transition a pending promise to fulfilled and take its waiting reactions.
+	pd := v.Heap.Get(p).Promise
+	if pd == nil || pd.Status != PromisePending {
+		return
+	}
+	pd.Status = PromiseFulfilled
+	pd.Value = val
+	reactions := pd.Reactions
+	pd.Reactions = nil
+
+	// Enqueue one microtask job per waiting reaction.
+	for _, r := range reactions {
+		v.Jobs = append(v.Jobs, Job{
+			Kind:     JobReaction,
+			Reaction: r,
+			Outcome:  Ok(val),
+		})
+	}
+}
+
+// RejectPromise rejects a pending promise with reason and enqueues all registered reactions.
+func (v *Vm) RejectPromise(p Id, reason Value) {
+	// Transition a pending promise to rejected and take its waiting reactions.
+	pd := v.Heap.Get(p).Promise
+	if pd == nil || pd.Status != PromisePending {
+		return
+	}
+	pd.Status = PromiseRejected
+	pd.Value = reason
+	reactions := pd.Reactions
+	pd.Reactions = nil
+
+	// Enqueue one rejection microtask job per waiting reaction.
+	for _, r := range reactions {
+		v.Jobs = append(v.Jobs, Job{
+			Kind:     JobReaction,
+			Reaction: r,
+			Outcome:  ErrRes(reason),
+		})
+	}
+}
+
+// EnqueueJob appends a microtask job to the VM's job queue.
+func (v *Vm) EnqueueJob(job Job) {
+	v.Jobs = append(v.Jobs, job)
+}
+
+// EnqueueInbox appends a settled host promise result to the VM's inbox queue.
+func (v *Vm) EnqueueInbox(p Id, s Settlement) {
+	v.Inbox = append(v.Inbox, InboxEntry{Promise: p, Settlement: s})
+}
+
+// allocCoroutine creates or reuses a Coroutine slot bound to promise p.
+func (v *Vm) allocCoroutine(p Id) uint32 {
+	if n := len(v.freeCoroutines); n > 0 {
+		c := v.freeCoroutines[n-1]
+		v.freeCoroutines = v.freeCoroutines[:n-1]
+		v.Coroutines[c] = Coroutine{Promise: p}
+		return c
+	}
+	c := uint32(len(v.Coroutines))
+	v.Coroutines = append(v.Coroutines, Coroutine{Promise: p})
+	return c
+}
+
+// settleCoroutine resolves or rejects the promise of coroutine c and recycles its slot.
+func (v *Vm) settleCoroutine(c uint32, outcome Res) {
+	if int(c) >= len(v.Coroutines) {
+		return
+	}
+	co := &v.Coroutines[c]
+	p := co.Promise
+	co.Saved = nil
+	co.Promise = NoID
+	v.freeCoroutines = append(v.freeCoroutines, c)
+
+	// Settle the coroutine's promise if one is attached.
+	if p != NoID {
+		if outcome.IsErr {
+			v.RejectPromise(p, outcome.Err)
+		} else {
+			v.ResolvePromise(p, outcome.Value)
+		}
+	}
+}
+
+// saveCurrentFrame suspends the top frame and its stack/handler slice into a SavedFrame.
+func (v *Vm) saveCurrentFrame(started bool) *SavedFrame {
+	f := v.recycleFrame()
+	stackSeg := make([]Slot, len(v.Stack)-f.Base)
+	copy(stackSeg, v.Stack[f.Base:])
+	v.Stack = v.Stack[:f.Base]
+
+	// Detach exception handlers belonging to this frame.
+	var handlerSeg []Handler
+	if len(v.handlers) > int(f.HBase) {
+		handlerSeg = make([]Handler, len(v.handlers)-int(f.HBase))
+		copy(handlerSeg, v.handlers[f.HBase:])
+		for i := range handlerSeg {
+			handlerSeg[i].SP -= uint32(f.Base)
+		}
+		v.handlers = v.handlers[:f.HBase]
+	}
+
+	return &SavedFrame{
+		Frame:    f,
+		Stack:    stackSeg,
+		Handlers: handlerSeg,
+		Started:  started,
+	}
+}
+
+// restoreFrame restores a SavedFrame onto the active VM stack and frame stack.
+func (v *Vm) restoreFrame(saved *SavedFrame) bool {
+	if saved == nil || saved.Frame == nil {
+		return false
+	}
+	f := saved.Frame
+	saved.Frame = nil
+	base := len(v.Stack)
+	hbase := uint32(len(v.handlers))
+
+	// Rebase the frame's stack and handler offsets to the current stack top.
+	f.Base = base
+	f.HBase = hbase
+	f.IsBase = true
+	v.Stack = append(v.Stack, saved.Stack...)
+	saved.Stack = nil
+	for _, h := range saved.Handlers {
+		h.SP += uint32(base)
+		v.handlers = append(v.handlers, h)
+	}
+	saved.Handlers = nil
+	v.pushFrame(f)
+	return true
+}
+
+// ResumeCoroutine restores suspended coroutine c with outcome and runs it until its next pause or completion.
+func (v *Vm) ResumeCoroutine(c uint32, outcome Res) Res {
+	if int(c) >= len(v.Coroutines) || v.Coroutines[c].Saved == nil {
+		return Ok(UndefValue())
+	}
+	saved := v.Coroutines[c].Saved
+	if !v.restoreFrame(saved) {
+		return Ok(UndefValue())
+	}
+
+	// Deliver either the fulfilled value or throw the rejection reason into the restored frame.
+	if outcome.IsErr {
+		handled, _, errVal, isErr := v.handleThrow(outcome.Err)
+		if !handled {
+			if isErr {
+				return ErrRes(errVal)
+			}
+			return Ok(UndefValue())
+		}
+	} else {
+		v.push(outcome.Value)
+	}
+
+	// Resume execution of the restored coroutine frame.
+	_, thrown, hasErr := v.Run()
+	if hasErr {
+		return ErrRes(thrown)
+	}
+	return Ok(UndefValue())
+}
+
+// IsAsyncGenerator reports whether heap object g is an async generator.
+func (v *Vm) IsAsyncGenerator(g Id) bool {
+	return int(g) < v.Heap.Len() && v.Heap.Get(g).Kind == ObjAsyncGenerator
+}
+
+// execCoroOp executes generator, async await, and suspension opcodes.
+func (v *Vm) execCoroOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatus) {
+	switch op.Code {
+	case OpGeneratorStart:
+		// Suspend the newly created generator frame and return the generator object to the caller.
+		isBase := f.IsBase
+		saved := v.saveCurrentFrame(false)
+		var g Id
+		if f.Func.IsAsync {
+			obj := NewObj(v.Realm.AsyncGeneratorProto, ObjAsyncGenerator)
+			obj.AsyncGen = &AsyncGenState{State: GenState{Status: GenSuspended, Saved: saved}}
+			g = v.Alloc(obj)
+		} else {
+			obj := NewObj(v.Realm.GeneratorProto, ObjGenerator)
+			obj.Gen = &GenState{Status: GenSuspended, Saved: saved}
+			g = v.Alloc(obj)
+		}
+		if isBase {
+			return Exit{Kind: ExitReturn, Value: ObjValue(g)}, UndefValue(), execExit
+		}
+		v.push(ObjValue(g))
+		return Exit{}, UndefValue(), execContinue
+
+	case OpYield, OpYieldDrop, OpYieldStar:
+		// Suspend the active generator frame and return the yielded value.
+		val := v.pop()
+		f.YieldPC = uint32(f.PC - 1)
+		g := f.Kind.GenID
+		isBase := f.IsBase
+		resume := f.Kind.Resume
+		f = v.recycleFrame()
+		v.leaveGenerator(g, f)
+		if isBase {
+			if resume.Tag == ResumeCollect {
+				arrObj := v.Heap.Get(resume.CollectID)
+				arrObj.Items = append(arrObj.Items, val)
+				if v.enterGenerator(g, resume, true) {
+					v.push(UndefValue())
+				}
+				return Exit{}, UndefValue(), execContinue
+			}
+			return Exit{Kind: ExitYield, Value: val}, UndefValue(), execExit
+		}
+		if resume.Tag == ResumeCollect {
+			arrObj := v.Heap.Get(resume.CollectID)
+			arrObj.Items = append(arrObj.Items, val)
+			if v.enterGenerator(g, resume, false) {
+				v.push(UndefValue())
+			}
+			return Exit{}, UndefValue(), execContinue
+		}
+		v.push(v.makeIterResult(val, false))
+		return Exit{}, UndefValue(), execContinue
+
+	case OpAwait:
+		// Suspend the current async frame waiting on the awaited value's promise.
+		awaited := v.pop()
+		var p Id
+		if awaited.Kind == KindObj && v.Heap.Get(awaited.Obj).Kind == ObjPromise {
+			p = awaited.Obj
+		} else {
+			p = v.NewPromise()
+			v.ResolvePromise(p, awaited)
+		}
+		coIdx := f.Kind.Coroutine
+		if f.Kind.Tag != FrameKindAsync {
+			coIdx = v.allocCoroutine(v.NewPromise())
+			f.Kind = FrameKind{Tag: FrameKindAsync, Coroutine: coIdx}
+		}
+		isBase := f.IsBase
+		result := v.coroutineResult(coIdx)
+		v.Coroutines[coIdx].Saved = v.saveCurrentFrame(true)
+		v.AddReaction(p, Reaction{Kind: ReactionAwait, Coroutine: coIdx})
+
+		// A base frame exits with its promise; a nested call hands it to the caller and continues.
+		if isBase {
+			return Exit{Kind: ExitReturn, Value: result}, UndefValue(), execExit
+		}
+		v.push(result)
+		return Exit{}, UndefValue(), execContinue
+
+	case OpEntryPause:
+		if resumable {
+			v.Suspended = true
+			return Exit{Kind: ExitSuspend}, UndefValue(), execExit
+		}
+	}
+	return Exit{}, UndefValue(), execContinue
+}
+
+// enterGenerator resumes a suspended generator at its last yield.
+func (v *Vm) enterGenerator(g Id, resume Resume, isBase bool) bool {
+	return v.enterGeneratorAt(g, resume, isBase, true)
+}
+
+// enterGeneratorAt swaps the VM stack with the suspended generator's saved stack and pushes its frame.
+func (v *Vm) enterGeneratorAt(g Id, resume Resume, isBase bool, fromYield bool) bool {
+	// Extract the GenState pointer from either a sync or async generator object.
+	obj := v.Heap.Get(g)
+	var state *GenState
+	switch obj.Kind {
+	case ObjGenerator:
+		state = obj.Gen
+	case ObjAsyncGenerator:
+		state = &obj.AsyncGen.State
+	default:
+		return false
+	}
+	if state == nil || state.Status != GenSuspended || state.Saved == nil || state.Saved.Frame == nil {
+		return false
+	}
+
+	// Swap operand stacks and attach the generator's saved exception handlers.
+	saved := state.Saved
+	frame := saved.Frame
+	saved.Frame = nil
+	saved.Started = true
+	v.Stack, saved.Stack = saved.Stack, v.Stack
+	hbase := uint32(len(v.handlers))
+	if len(saved.Handlers) > 0 {
+		v.handlers = append(v.handlers, saved.Handlers...)
+		saved.Handlers = nil
+	}
+	state.Status = GenRunning
+
+	// Configure and push the generator frame onto the call stack.
+	frame.Kind = FrameKind{Tag: FrameKindGenerator, GenID: g, Resume: resume}
+	frame.IsBase = isBase
+	frame.HBase = hbase
+	frame.Base = 0
+	v.pushFrame(frame)
+	pushes := frame.YieldPC != NoYield &&
+		int(frame.YieldPC) < len(frame.Func.Code) &&
+		frame.Func.Code[frame.YieldPC].Code != OpYieldDrop
+	if fromYield && frame.YieldPC != NoYield &&
+		int(frame.YieldPC) < len(frame.Func.Code) &&
+		frame.Func.Code[frame.YieldPC].Code == OpYieldStar {
+		v.spend(1)
+	}
+	return pushes
+}
+
+// leaveGenerator restores the caller's stack after a generator yields or completes.
+func (v *Vm) leaveGenerator(g Id, frame *Frame) {
+	// Locate the generator's state record.
+	obj := v.Heap.Get(g)
+	var state *GenState
+	switch obj.Kind {
+	case ObjGenerator:
+		state = obj.Gen
+	case ObjAsyncGenerator:
+		state = &obj.AsyncGen.State
+	default:
+		return
+	}
+	if state == nil || state.Status != GenRunning || state.Saved == nil {
+		return
+	}
+
+	// Swap back to the caller's operand stack and detach generator handlers.
+	saved := state.Saved
+	v.Stack, saved.Stack = saved.Stack, v.Stack
+	if frame != nil {
+		if len(v.handlers) > int(frame.HBase) {
+			saved.Handlers = append(saved.Handlers[:0], v.handlers[frame.HBase:]...)
+			v.handlers = v.handlers[:frame.HBase]
+		}
+		saved.Frame = frame
+		state.Status = GenSuspended
+	} else {
+		state.Status = GenDone
+		state.Saved = nil
+	}
+}
+
+// deliverAbrupt delivers a return or throw completion into the active generator frame.
+func (v *Vm) deliverAbrupt(kind uint8, val Value) (bool, Exit, Value, bool) {
+	if kind == ReqReturn {
+		exit, done := v.finishFrame(val)
+		if done {
+			return false, exit, UndefValue(), false
+		}
+		return true, Exit{}, UndefValue(), false
+	}
+	return v.handleThrow(val)
+}
+
+// generatorDone delivers a generator's final return value according to its Resume mode.
+func (v *Vm) generatorDone(resume Resume, val Value) {
+	switch resume.Tag {
+	case ResumeResult:
+		v.push(v.makeIterResult(val, true))
+	case ResumeCollect:
+		v.push(ObjValue(resume.CollectID))
+	default:
+		v.push(val)
+	}
+}
+
+// makeIterResult allocates an iterator result object { value, done }.
+func (v *Vm) makeIterResult(val Value, done bool) Value {
+	id := v.NewObject()
+	v.setObjProp(id, v.Names.Value, val)
+	v.setObjProp(id, v.Names.Done, BoolValue(done))
+	return ObjValue(id)
+}
+
+// ResumeGenerator advances synchronous generator g with mode (0=next, 1=return, 2=throw) and value v.
+// Returns (resultValue, done, thrownErr).
+func (v *Vm) ResumeGenerator(g Id, mode uint8, val Value) (Value, bool, *Value) {
+	// Inspect the generator's current lifecycle state.
+	obj := v.Heap.Get(g)
+	if obj.Kind != ObjGenerator || obj.Gen == nil {
+		errVal := v.TypeError("Object is not a generator.")
+		return UndefValue(), true, &errVal
+	}
+	if obj.Gen.Status == GenRunning {
+		errVal := v.TypeError("Generator is already running.")
+		return UndefValue(), true, &errVal
+	}
+	if obj.Gen.Status == GenDone || obj.Gen.Saved == nil {
+		if mode == 0 {
+			return UndefValue(), true, nil
+		}
+		if mode == 1 {
+			return val, true, nil
+		}
+		return UndefValue(), true, &val
+	}
+
+	// An unstarted generator receiving return or throw closes immediately without running its body.
+	if !obj.Gen.Saved.Started && mode != 0 {
+		obj.Gen.Status = GenDone
+		obj.Gen.Saved = nil
+		if mode == 1 {
+			return val, true, nil
+		}
+		return UndefValue(), true, &val
+	}
+
+	// Enter the generator frame and deliver the requested resumption mode.
+	wants := v.enterGenerator(g, Resume{Tag: ResumeIter}, true)
+	var exit Exit
+	var thrown Value
+	var hasErr bool
+	if mode == 0 {
+		if wants {
+			v.push(val)
+		}
+		exit, thrown, hasErr = v.Run()
+	} else {
+		kind := ReqThrow
+		if mode == 1 {
+			kind = ReqReturn
+		}
+		handled, abExit, abErr, abIsErr := v.deliverAbrupt(kind, val)
+		if handled {
+			exit, thrown, hasErr = v.Run()
+		} else {
+			exit, thrown, hasErr = abExit, abErr, abIsErr
+		}
+	}
+
+	// Translate the VM exit into (value, done, error).
+	if hasErr {
+		return UndefValue(), true, &thrown
+	}
+	switch exit.Kind {
+	case ExitYield:
+		return exit.Value, false, nil
+	case ExitSuspend:
+		return UndefValue(), false, nil
+	default:
+		return exit.Value, true, nil
+	}
+}
+
+// CollectGenerator runs generator g to completion and returns all yielded values.
+func (v *Vm) CollectGenerator(g Id) ([]Value, *Value) {
+	// Only a suspended generator can run; a finished one yields nothing, and
+	// running anything else would resume unrelated frames on the stack.
+	if int(g) >= v.Heap.Len() {
+		errVal := v.TypeError("Object is not a generator.")
+		return nil, &errVal
+	}
+	var state *GenState
+	switch obj := v.Heap.Get(g); obj.Kind {
+	case ObjGenerator:
+		state = obj.Gen
+	case ObjAsyncGenerator:
+		state = &obj.AsyncGen.State
+	}
+	if state == nil {
+		errVal := v.TypeError("Object is not a generator.")
+		return nil, &errVal
+	}
+	if state.Status == GenRunning {
+		errVal := v.TypeError("Generator is already running.")
+		return nil, &errVal
+	}
+	if state.Status == GenDone || state.Saved == nil || state.Saved.Frame == nil {
+		return nil, nil
+	}
+
+	// Collect yielded values into a temporary array until the generator finishes.
+	arrID := v.NewArray(nil).Obj
+	if v.enterGenerator(g, Resume{Tag: ResumeCollect, CollectID: arrID}, true) {
+		v.push(UndefValue())
+	}
+	_, thrown, hasErr := v.Run()
+	if hasErr {
+		return nil, &thrown
+	}
+	items := v.Heap.Get(arrID).Items
+	v.Heap.Get(arrID).Items = nil
+	return items, nil
+}
+
+// RunAsyncGenerator runs an async generator's body for a request (awaited=false)
+// or with the outcome of an awaited promise (awaited=true).
+func (v *Vm) RunAsyncGenerator(g Id, kind uint8, outcome Res, awaited bool) Res {
+	// Enter the async generator frame and deliver the awaited or request value.
+	wants := v.enterGeneratorAt(g, Resume{Tag: ResumeIter}, true, !awaited)
+	if awaited {
+		if outcome.IsErr {
+			handled, _, errVal, isErr := v.handleThrow(outcome.Err)
+			if !handled {
+				if isErr {
+					return ErrRes(errVal)
+				}
+				return Ok(UndefValue())
+			}
+		} else {
+			v.push(outcome.Value)
+		}
+	} else {
+		val := outcome.Value
+		if outcome.IsErr {
+			val = outcome.Err
+		}
+		if kind == ReqNext {
+			if wants {
+				v.push(val)
+			}
+		} else {
+			handled, _, errVal, isErr := v.deliverAbrupt(kind, val)
+			if !handled {
+				if isErr {
+					return ErrRes(errVal)
+				}
+				return Ok(UndefValue())
+			}
+		}
+	}
+
+	// Execute the async generator body until it yields, awaits, or completes.
+	_, thrown, hasErr := v.Run()
+	if hasErr {
+		return ErrRes(thrown)
+	}
+	return Ok(UndefValue())
+}
+
+// Drive runs queued microtask jobs and delivers host inbox settlements until the VM
+// reaches an Outcome, suspends, waits on pending host work, or hits a fatal error.
+func (v *Vm) Drive() Res {
+	for {
+		// Stop once the program has completed, suspended, or hit a fatal error.
+		if v.Outcome != nil || v.Suspended {
+			return Ok(UndefValue())
+		}
+		if v.SuspendWanted || v.Host.SuspendReq {
+			v.Suspended = true
+			return Ok(UndefValue())
+		}
+		if v.Fatal != nil {
+			return ErrRes(UndefValue())
+		}
+
+		// Drain any settled host tasks into the inbox.
+		if v.Host.HasReady() {
+			for _, task := range v.Host.PollReady() {
+				v.Inbox = append(v.Inbox, InboxEntry{Promise: task.Promise, Settlement: task.Settlement})
+			}
+		}
+
+		// Run the next queued microtask job if available.
+		if len(v.Jobs) > 0 {
+			job := v.Jobs[0]
+			v.Jobs[0] = Job{}
+			v.Jobs = v.Jobs[1:]
+			if len(v.Jobs) == 0 {
+				v.Jobs = nil
+			}
+			if r := v.tick(); r.IsErr {
+				return r
+			}
+			v.handover()
+			if r := v.runJob(job); r.IsErr && v.Fatal != nil {
+				return r
+			}
+			continue
+		}
+
+		// Deliver the next settled host inbox entry if available.
+		if len(v.Inbox) > 0 {
+			entry := v.Inbox[0]
+			v.Inbox[0] = InboxEntry{}
+			v.Inbox = v.Inbox[1:]
+			if len(v.Inbox) == 0 {
+				v.Inbox = nil
+			}
+			if r := v.CheckTime(); r.IsErr {
+				return r
+			}
+			// Nothing else could run: a new stretch starts with the awaited outcome.
+			if v.Slice != nil {
+				v.sliceRestart()
+			}
+			if v.Host.OnSettle != nil {
+				v.Host.OnSettle(v, entry.Promise, entry.Settlement)
+			} else if entry.Settlement.IsErr {
+				v.RejectPromise(entry.Promise, entry.Settlement.Err)
+			} else {
+				v.ResolvePromise(entry.Promise, entry.Settlement.Value)
+			}
+			continue
+		}
+
+		// Launch queued host calls or pause if host tasks are in flight.
+		if len(v.Host.Queued) > 0 {
+			if v.Host.OnLaunch != nil {
+				v.Host.OnLaunch(v)
+			} else {
+				v.Host.Queued = nil
+			}
+			continue
+		}
+		if v.Host.Waiting() {
+			v.slicePause()
+			return Ok(UndefValue())
+		}
+
+		// Nothing left to run and no outcome: report an unsettled-promise deadlock.
+		errVal := v.MakeError(
+			v.Realm.ErrorProto,
+			"The program is waiting on a promise that can never settle: nothing else is running, so nothing can resolve it.",
+		)
+		res := ErrRes(errVal)
+		v.Outcome = &res
+		return Ok(UndefValue())
+	}
+}
+
+// runJob executes a single microtask Job from the VM job queue.
+func (v *Vm) runJob(job Job) Res {
+	if job.Kind == JobThenable {
+		// NewPromiseResolveThenableJob: call then(resolve, reject) on the thenable;
+		// a synchronous throw rejects unless a resolver already ran.
+		resolve, reject := v.CreateResolvers(job.Promise)
+		if r := v.Call(job.Then, job.Thenable, []Value{resolve, reject}); r.IsErr {
+			v.Call(reject, UndefValue(), []Value{r.Err})
+		}
+		return Ok(UndefValue())
+	}
+
+	// Dispatch promise settlement reactions.
+	react := job.Reaction
+	switch react.Kind {
+	case ReactionProgram:
+		out := job.Outcome
+		v.Outcome = &out
+	case ReactionAwait:
+		return v.ResumeCoroutine(react.Coroutine, job.Outcome)
+	case ReactionResolve:
+		if job.Outcome.IsErr {
+			v.RejectPromise(react.Target, job.Outcome.Err)
+		} else {
+			v.ResolvePromise(react.Target, job.Outcome.Value)
+		}
+	case ReactionThen:
+		handler := react.OnFul
+		arg := job.Outcome.Value
+		if job.Outcome.IsErr {
+			handler = react.OnRej
+			arg = job.Outcome.Err
+		}
+		if handler.Kind == KindUndef || handler.Kind == KindNull {
+			if job.Outcome.IsErr {
+				v.RejectPromise(react.Derived, job.Outcome.Err)
+			} else {
+				v.ResolvePromise(react.Derived, job.Outcome.Value)
+			}
+			return Ok(UndefValue())
+		}
+		r := v.Call(handler, UndefValue(), []Value{arg})
+		if r.IsErr {
+			v.RejectPromise(react.Derived, r.Err)
+		} else {
+			// The derived promise's resolve function adopts a returned promise
+			// or thenable and rejects self-resolution.
+			v.ResolveWith(react.Derived, r.Value)
+		}
+	case ReactionFinally:
+		// Run the cleanup; a returned promise or thenable is awaited before the
+		// original outcome is restored onto the derived promise.
+		r := v.Call(react.Cleanup, UndefValue(), nil)
+		if r.IsErr {
+			v.RejectPromise(react.Derived, r.Err)
+			return Ok(UndefValue())
+		}
+		p := v.PromiseResolve(r.Value)
+		v.AddReaction(p, Reaction{Kind: ReactionRestore, Derived: react.Derived, Outcome: job.Outcome})
+	case ReactionRestore:
+		// A rejected cleanup overrides the original outcome; otherwise restore it.
+		if job.Outcome.IsErr {
+			v.RejectPromise(react.Derived, job.Outcome.Err)
+		} else if react.Outcome.IsErr {
+			v.RejectPromise(react.Derived, react.Outcome.Err)
+		} else {
+			v.ResolvePromise(react.Derived, react.Outcome.Value)
+		}
+	case ReactionAwaitGen:
+		return v.RunAsyncGenerator(react.GenID, ReqNext, job.Outcome, true)
+	}
+	return Ok(UndefValue())
+}
+
+// delegateContinue resolves the target PC after a yield* delegation answers a throw or return.
+func delegateContinue(code []Op, at int) int {
+	if at >= 0 && at < len(code) && code[at].Code == OpJump {
+		t := int(code[at].A)
+		if t >= 0 && t < len(code) && code[t].Code == OpYieldStar {
+			return t
+		}
+	}
+	return at
+}

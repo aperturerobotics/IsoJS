@@ -1,0 +1,993 @@
+// Package array implements JavaScript Array and Array.prototype methods.
+package array
+
+import (
+	"fmt"
+	"math"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode/utf16"
+
+	"github.com/aperturerobotics/isojs/vm"
+)
+
+// Setup registers the Array constructor, static methods, and Array.prototype methods in v.
+func Setup(v *vm.VM) {
+	// Wire the Array constructor and static methods.
+	ap := v.Realm.ArrayProto
+	ctor := v.Ctor("Array", 1, arrayCtor, ap, vm.UndefVal())
+	v.Methods(ctor.Obj, []vm.MethodSpec{
+		{Name: "isArray", Length: 1, Fn: arrayIsArray},
+		{Name: "of", Length: 0, Fn: arrayOf},
+		{Name: "from", Length: 1, Fn: arrayFrom},
+	})
+
+	// Register Array.prototype methods.
+	v.Methods(ap, []vm.MethodSpec{
+		{Name: "join", Length: 1, Fn: aJoin},
+		{Name: "toString", Length: 0, Fn: aToString},
+		{Name: "includes", Length: 1, Fn: aIncludes},
+		{Name: "indexOf", Length: 1, Fn: aIndexOf},
+		{Name: "lastIndexOf", Length: 1, Fn: aLastIndexOf},
+		{Name: "at", Length: 1, Fn: aAt},
+		{Name: "slice", Length: 2, Fn: aSlice},
+		{Name: "concat", Length: 1, Fn: aConcat},
+		{Name: "flat", Length: 0, Fn: aFlat},
+		{Name: "flatMap", Length: 1, Fn: aFlatMap},
+		{Name: "reverse", Length: 0, Fn: aReverse},
+		{Name: "toReversed", Length: 0, Fn: aToReversed},
+		{Name: "sort", Length: 1, Fn: aSort},
+		{Name: "toSorted", Length: 1, Fn: aToSorted},
+		{Name: "splice", Length: 2, Fn: aSplice},
+		{Name: "toSpliced", Length: 2, Fn: aToSpliced},
+		{Name: "push", Length: 1, Fn: aPush},
+		{Name: "pop", Length: 0, Fn: aPop},
+		{Name: "shift", Length: 0, Fn: aShift},
+		{Name: "unshift", Length: 1, Fn: aUnshift},
+		{Name: "fill", Length: 1, Fn: aFill},
+		{Name: "copyWithin", Length: 2, Fn: aCopyWithin},
+		{Name: "with", Length: 2, Fn: aWith},
+		{Name: "keys", Length: 0, Fn: aKeys},
+		{Name: "values", Length: 0, Fn: aValues},
+		{Name: "entries", Length: 0, Fn: aEntries},
+		{Name: "map", Length: 1, Fn: aMap},
+		{Name: "filter", Length: 1, Fn: aFilter},
+		{Name: "forEach", Length: 1, Fn: aForEach},
+		{Name: "some", Length: 1, Fn: aSome},
+		{Name: "every", Length: 1, Fn: aEvery},
+		{Name: "find", Length: 1, Fn: aFind},
+		{Name: "findIndex", Length: 1, Fn: aFindIndex},
+		{Name: "findLast", Length: 1, Fn: aFindLast},
+		{Name: "findLastIndex", Length: 1, Fn: aFindLastIndex},
+		{Name: "reduce", Length: 1, Fn: aReduce},
+		{Name: "reduceRight", Length: 1, Fn: aReduceRight},
+		{Name: "toLocaleString", Length: 0, Fn: aToLocaleString},
+	})
+
+	// Alias Array.prototype[Symbol.iterator] to Array.prototype.values.
+	if valuesFn, err := v.Get(ap, v.Atoms.Intern("values")); err == nil {
+		v.DefineHidden(ap, v.Atoms.Intern(vm.SymIteratorName), valuesFn)
+	}
+}
+
+func arrId(v *vm.VM, this vm.Value, method string) (vm.Id, error) {
+	// Verify that the receiver is an Array object.
+	if this.Kind == vm.KindObj {
+		if v.IsArray(this) {
+			return this.Obj, nil
+		}
+	}
+	return vm.InvalidId, v.ThrowTypeError(fmt.Sprintf("Array.prototype.%s requires that 'this' be an Array.", method))
+}
+
+func checkMutable(v *vm.VM, id vm.Id, growth int) error {
+	// Enforce frozen, sealed, and non-extensible object invariants.
+	obj := v.Obj(id)
+	if obj == nil {
+		return v.ThrowTypeError("Invalid array.")
+	}
+	if obj.Flags&vm.FlagFrozen != 0 {
+		return v.ThrowTypeError("Cannot modify a frozen array.")
+	}
+	if growth != 0 && obj.Flags&(vm.FlagSealed|vm.FlagFrozen) != 0 {
+		return v.ThrowTypeError("Cannot resize a sealed array.")
+	}
+	if growth > 0 && obj.Flags&(vm.FlagNonExtensible|vm.FlagSealed|vm.FlagFrozen) != 0 {
+		return v.ThrowTypeError("Cannot add elements to a non-extensible array.")
+	}
+	return nil
+}
+
+func denseItems(v *vm.VM, id vm.Id) []vm.Value {
+	return v.Obj(id).Items
+}
+
+func undefHole(val vm.Value) vm.Value {
+	if val.IsUninit() {
+		return vm.UndefVal()
+	}
+	return val
+}
+
+func clampRelIndex(v *vm.VM, arg vm.Value, length int, def int) (int, error) {
+	// Convert relative index argument per ECMAScript Clamp/RelativeIndex rules.
+	if arg.IsUndef() {
+		return def, nil
+	}
+	num, err := v.ToNumber(arg)
+	if err != nil {
+		return 0, err
+	}
+	idx := vm.ToInteger(num)
+	if math.IsInf(idx, -1) {
+		return 0, nil
+	}
+	if math.IsInf(idx, 1) {
+		return length, nil
+	}
+
+	// Resolve negative offsets from length and clamp to [0, length].
+	i := int(idx)
+	if i < 0 {
+		i = length + i
+		if i < 0 {
+			return 0, nil
+		}
+	}
+	if i > length {
+		return length, nil
+	}
+	return i, nil
+}
+
+func arrayCtor(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Single numeric argument creates a sparse array of that length; otherwise wrap args.
+	if len(args) == 1 && args[0].Kind == vm.KindNum {
+		n := args[0].Num
+		if math.IsNaN(n) || math.IsInf(n, 0) || n < 0 || n > float64(vm.MaxArrayLen) || math.Trunc(n) != n {
+			return vm.UndefVal(), v.ThrowRangeError("Invalid array length.")
+		}
+		// Holes read as undefined, so preallocate them directly.
+		holes := make([]vm.Value, int(n))
+		for i := range holes {
+			holes[i] = vm.UndefVal()
+		}
+		return v.NewArray(holes), nil
+	}
+	out := make([]vm.Value, len(args))
+	copy(out, args)
+	return v.NewArray(out), nil
+}
+
+func arrayIsArray(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	val := vm.Arg(args, 0)
+	if val.Kind == vm.KindObj {
+		return vm.BoolVal(v.IsArray(val)), nil
+	}
+	return vm.BoolVal(false), nil
+}
+
+func arrayOf(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	out := make([]vm.Value, len(args))
+	copy(out, args)
+	return v.NewArray(out), nil
+}
+
+func arrayFrom(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Validate optional mapping function and collect elements from source.
+	src := vm.Arg(args, 0)
+	if src.IsNullish() {
+		return vm.UndefVal(), v.ThrowTypeError("Cannot convert undefined or null to object.")
+	}
+	mapFn := vm.Arg(args, 1)
+	thisArg := vm.Arg(args, 2)
+	if !mapFn.IsUndef() && !v.IsCallable(mapFn) {
+		return vm.UndefVal(), v.ThrowTypeError("Array.from mapFn is not a function.")
+	}
+
+	raw, err := collectArrayLike(v, src)
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	if mapFn.IsUndef() {
+		return v.NewArray(raw), nil
+	}
+
+	out := make([]vm.Value, len(raw))
+	for i, item := range raw {
+		mapped, err := v.Invoke(mapFn, thisArg, []vm.Value{item, vm.NumVal(float64(i))})
+		if err != nil {
+			return vm.UndefVal(), err
+		}
+		out[i] = mapped
+	}
+	return v.NewArray(out), nil
+}
+
+func collectArrayLike(v *vm.VM, src vm.Value) ([]vm.Value, error) {
+	// Support strings, arrays, byte views, and generic array-like objects with length.
+	if src.Kind == vm.KindStr {
+		runes := []rune(v.Text(src.Str))
+		out := make([]vm.Value, len(runes))
+		for i, r := range runes {
+			out[i] = v.StrVal(string(r))
+		}
+		return out, nil
+	}
+	if src.Kind != vm.KindObj {
+		return []vm.Value{}, nil
+	}
+	if v.IsArray(src) {
+		items := denseItems(v, src.Obj)
+		out := make([]vm.Value, len(items))
+		for i, item := range items {
+			out[i] = undefHole(item)
+		}
+		return out, nil
+	}
+	if bd, ok := v.AsBytes(src.Obj); ok {
+		data := bd.Slice()
+		out := make([]vm.Value, len(data))
+		for i, b := range data {
+			out[i] = vm.NumVal(float64(b))
+		}
+		return out, nil
+	}
+
+	lenVal, err := v.Get(src.Obj, v.Names.Length)
+	if err != nil {
+		return nil, err
+	}
+	num, err := v.ToNumber(lenVal)
+	if err != nil {
+		return nil, err
+	}
+	n := int(math.Max(0, math.Min(vm.ToInteger(num), float64(vm.MaxArrayLen))))
+	out := make([]vm.Value, n)
+	for i := 0; i < n; i++ {
+		el, err := v.Get(src.Obj, v.Atoms.Intern(strconv.Itoa(i)))
+		if err != nil {
+			return nil, err
+		}
+		out[i] = el
+	}
+	return out, nil
+}
+
+// Join formats the elements of array id separated by sep, returning "" on cycles.
+func Join(v *vm.VM, id vm.Id, sep string, seen *[]vm.Id) (string, error) {
+	// Detect re-entrant cycles and return an empty string per ECMAScript.
+	for _, s := range *seen {
+		if s == id {
+			return "", nil
+		}
+	}
+	*seen = append(*seen, id)
+	defer func() { *seen = (*seen)[:len(*seen)-1] }()
+
+	n := len(denseItems(v, id))
+	var b strings.Builder
+	for i := 0; i < n; i++ {
+		var el vm.Value = vm.UndefVal()
+		if cur := denseItems(v, id); i < len(cur) {
+			el = cur[i]
+		}
+		if i > 0 {
+			b.WriteString(sep)
+		}
+		switch {
+		case el.IsNullish():
+			// null, undefined, and holes produce empty strings.
+		case el.Kind == vm.KindStr:
+			b.WriteString(v.Text(el.Str))
+		case el.Kind == vm.KindNum:
+			b.WriteString(vm.NumToString(el.Num))
+		case el.Kind == vm.KindObj:
+			if v.IsArray(el) {
+				nested, err := Join(v, el.Obj, ",", seen)
+				if err != nil {
+					return "", err
+				}
+				b.WriteString(nested)
+			} else {
+				s, err := v.ToString(el)
+				if err != nil {
+					return "", err
+				}
+				b.WriteString(s)
+			}
+		default:
+			s, err := v.ToString(el)
+			if err != nil {
+				return "", err
+			}
+			b.WriteString(s)
+		}
+		if b.Len() > vm.MaxStringLen {
+			return "", v.ThrowRangeError("Invalid string length")
+		}
+	}
+	return b.String(), nil
+}
+
+func aJoin(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Default separator to "," when omitted or undefined.
+	id, err := arrId(v, this, "join")
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	sep := ","
+	if a := vm.Arg(args, 0); !a.IsUndef() {
+		sep, err = v.ToString(a)
+		if err != nil {
+			return vm.UndefVal(), err
+		}
+	}
+	var seen []vm.Id
+	s, err := Join(v, id, sep, &seen)
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	return v.StrVal(s), nil
+}
+
+func aToString(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Join array elements with a comma separator.
+	id, err := arrId(v, this, "toString")
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	var seen []vm.Id
+	s, err := Join(v, id, ",", &seen)
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	return v.StrVal(s), nil
+}
+
+func aToLocaleString(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Invoke each non-nullish element's toLocaleString with locales and options, joined by ",".
+	id, err := arrId(v, this, "toLocaleString")
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	locales := vm.Arg(args, 0)
+	options := vm.Arg(args, 1)
+	var b strings.Builder
+	for i := 0; i < len(denseItems(v, id)); i++ {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		item := undefHole(denseItems(v, id)[i])
+		if item.IsNullish() {
+			continue
+		}
+		res, err := v.CallMethod(item, "toLocaleString", locales, options)
+		if err != nil {
+			return vm.UndefVal(), err
+		}
+		s, err := v.ToString(res)
+		if err != nil {
+			return vm.UndefVal(), err
+		}
+		b.WriteString(s)
+	}
+	return v.StrVal(b.String()), nil
+}
+
+func aIncludes(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Search from optional relative fromIndex using SameValueZero.
+	id, err := arrId(v, this, "includes")
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	items := denseItems(v, id)
+	target := vm.Arg(args, 0)
+	from, err := clampRelIndex(v, vm.Arg(args, 1), len(items), 0)
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+
+	// Scan elements from the clamped starting index.
+	for i := from; i < len(items); i++ {
+		if v.SameValueZero(undefHole(items[i]), target) {
+			return vm.BoolVal(true), nil
+		}
+	}
+	return vm.BoolVal(false), nil
+}
+
+func aIndexOf(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Search forward skipping holes using strict equality (===).
+	id, err := arrId(v, this, "indexOf")
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	items := denseItems(v, id)
+	target := vm.Arg(args, 0)
+	from, err := clampRelIndex(v, vm.Arg(args, 1), len(items), 0)
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	for i := from; i < len(items); i++ {
+		if !items[i].IsUninit() && v.StrictEq(items[i], target) {
+			return vm.NumVal(float64(i)), nil
+		}
+	}
+	return vm.NumVal(-1), nil
+}
+
+func aLastIndexOf(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Search backward skipping holes using strict equality (===).
+	id, err := arrId(v, this, "lastIndexOf")
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	items := denseItems(v, id)
+	if len(items) == 0 {
+		return vm.NumVal(-1), nil
+	}
+	target := vm.Arg(args, 0)
+	from := len(items) - 1
+	if len(args) >= 2 {
+		num, err := v.ToNumber(args[1])
+		if err != nil {
+			return vm.UndefVal(), err
+		}
+		idx := vm.ToInteger(num)
+		if math.IsInf(idx, -1) {
+			return vm.NumVal(-1), nil
+		}
+		if idx < 0 {
+			from = len(items) + int(idx)
+		} else if idx < float64(len(items)) {
+			from = int(idx)
+		}
+	}
+
+	for i := from; i >= 0; i-- {
+		if !items[i].IsUninit() && v.StrictEq(items[i], target) {
+			return vm.NumVal(float64(i)), nil
+		}
+	}
+	return vm.NumVal(-1), nil
+}
+
+func aAt(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Return element at relative index or undefined when out of range.
+	id, err := arrId(v, this, "at")
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	items := denseItems(v, id)
+	num, err := v.ToNumber(vm.Arg(args, 0))
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	f := vm.ToInteger(num)
+	if math.IsInf(f, 0) {
+		return vm.UndefVal(), nil
+	}
+
+	idx := int(f)
+	if idx < 0 {
+		idx += len(items)
+	}
+	if idx < 0 || idx >= len(items) {
+		return vm.UndefVal(), nil
+	}
+	return undefHole(items[idx]), nil
+}
+
+func aWith(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Return a shallow dense copy with element at relative index replaced.
+	id, err := arrId(v, this, "with")
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	items := denseItems(v, id)
+	num, err := v.ToNumber(vm.Arg(args, 0))
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	f := vm.ToInteger(num)
+	if math.IsInf(f, 0) {
+		return vm.UndefVal(), v.ThrowRangeError("Invalid index.")
+	}
+
+	idx := int(f)
+	if idx < 0 {
+		idx += len(items)
+	}
+	if idx < 0 || idx >= len(items) {
+		return vm.UndefVal(), v.ThrowRangeError("Invalid index.")
+	}
+
+	out := make([]vm.Value, len(items))
+	for i, el := range items {
+		out[i] = undefHole(el)
+	}
+	out[idx] = vm.Arg(args, 1)
+	return v.NewArray(out), nil
+}
+
+func aSlice(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Copy elements in [start, end) preserving holes.
+	id, err := arrId(v, this, "slice")
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	items := denseItems(v, id)
+	start, err := clampRelIndex(v, vm.Arg(args, 0), len(items), 0)
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	end, err := clampRelIndex(v, vm.Arg(args, 1), len(items), len(items))
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	if end <= start {
+		return v.NewArray([]vm.Value{}), nil
+	}
+	out := make([]vm.Value, end-start)
+	copy(out, items[start:end])
+	return v.NewArray(out), nil
+}
+
+func aConcat(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Concatenate this array with each argument, flattening Array arguments one level.
+	id, err := arrId(v, this, "concat")
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	items := denseItems(v, id)
+	out := make([]vm.Value, len(items))
+	copy(out, items)
+	for _, arg := range args {
+		if arg.Kind == vm.KindObj {
+			if v.IsArray(arg) {
+				out = append(out, denseItems(v, arg.Obj)...)
+				continue
+			}
+		}
+		out = append(out, arg)
+	}
+	return v.NewArray(out), nil
+}
+
+func aFlat(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Flatten nested arrays up to depth (default 1), skipping holes.
+	id, err := arrId(v, this, "flat")
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	depth := 1.0
+	if d := vm.Arg(args, 0); !d.IsUndef() {
+		num, err := v.ToNumber(d)
+		if err != nil {
+			return vm.UndefVal(), err
+		}
+		depth = vm.ToInteger(num)
+	}
+	var out []vm.Value
+	flattenInto(v, id, depth, &out)
+	return v.NewArray(out), nil
+}
+
+func flattenInto(v *vm.VM, id vm.Id, depth float64, out *[]vm.Value) {
+	// Recursively append non-hole elements, descending into nested arrays while depth > 0.
+	for _, el := range denseItems(v, id) {
+		if el.IsUninit() {
+			continue
+		}
+		if depth > 0 && el.Kind == vm.KindObj && v.IsArray(el) {
+			flattenInto(v, el.Obj, depth-1, out)
+			continue
+		}
+		*out = append(*out, el)
+	}
+}
+
+func aFlatMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Map each non-hole element with callback and flatten array results by one level.
+	id, err := arrId(v, this, "flatMap")
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	cb := vm.Arg(args, 0)
+	if !v.IsCallable(cb) {
+		return vm.UndefVal(), v.ThrowTypeError("Array.prototype.flatMap callback must be a function.")
+	}
+	thisArg := vm.Arg(args, 1)
+	n := len(denseItems(v, id))
+	var out []vm.Value
+	for i := 0; i < n; i++ {
+		cur := denseItems(v, id)
+		if i >= len(cur) || cur[i].IsUninit() {
+			continue
+		}
+		res, err := v.Invoke(cb, thisArg, []vm.Value{cur[i], vm.NumVal(float64(i)), this})
+		if err != nil {
+			return vm.UndefVal(), err
+		}
+		if res.Kind == vm.KindObj && v.IsArray(res) {
+			flattenInto(v, res.Obj, 0, &out)
+			continue
+		}
+		out = append(out, res)
+	}
+	return v.NewArray(out), nil
+}
+
+func aReverse(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Reverse elements in place and return this.
+	id, err := arrId(v, this, "reverse")
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	if err := checkMutable(v, id, 0); err != nil {
+		return vm.UndefVal(), err
+	}
+	items := denseItems(v, id)
+	for l, r := 0, len(items)-1; l < r; l, r = l+1, r-1 {
+		items[l], items[r] = items[r], items[l]
+	}
+	return this, nil
+}
+
+func aToReversed(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Return a reversed dense copy with holes converted to undefined.
+	id, err := arrId(v, this, "toReversed")
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	items := denseItems(v, id)
+	n := len(items)
+	out := make([]vm.Value, n)
+	for i := 0; i < n; i++ {
+		out[i] = undefHole(items[n-1-i])
+	}
+	return v.NewArray(out), nil
+}
+
+func sortItems(v *vm.VM, src []vm.Value, cmp vm.Value) ([]vm.Value, error) {
+	// Partition non-undefined values, undefined values, and holes; stably sort non-undefined values.
+	if !cmp.IsUndef() && !v.IsCallable(cmp) {
+		return nil, v.ThrowTypeError("The comparison function must be either a function or undefined.")
+	}
+	var defined []vm.Value
+	undefCount := 0
+	holeCount := 0
+	for _, el := range src {
+		if el.IsUninit() {
+			holeCount++
+		} else if el.IsUndef() {
+			undefCount++
+		} else {
+			defined = append(defined, el)
+		}
+	}
+
+	var sortErr error
+	if cmp.IsUndef() {
+		// Default JS sort compares ToString representations by UTF-16 code units,
+		// which differs from UTF-8 byte order for supplementary-plane characters.
+		type pair struct {
+			val vm.Value
+			key []uint16
+		}
+		pairs := make([]pair, len(defined))
+		for i, el := range defined {
+			s, err := v.ToString(el)
+			if err != nil {
+				return nil, err
+			}
+			pairs[i] = pair{val: el, key: utf16.Encode([]rune(s))}
+		}
+		sort.SliceStable(pairs, func(i, j int) bool {
+			return slices.Compare(pairs[i].key, pairs[j].key) < 0
+		})
+		for i := range pairs {
+			defined[i] = pairs[i].val
+		}
+	} else {
+		sort.SliceStable(defined, func(i, j int) bool {
+			if sortErr != nil {
+				return false
+			}
+			res, err := v.Invoke(cmp, vm.UndefVal(), []vm.Value{defined[i], defined[j]})
+			if err != nil {
+				sortErr = err
+				return false
+			}
+			num, err := v.ToNumber(res)
+			if err != nil {
+				sortErr = err
+				return false
+			}
+			return num < 0
+		})
+		if sortErr != nil {
+			return nil, sortErr
+		}
+	}
+
+	out := make([]vm.Value, 0, len(src))
+	out = append(out, defined...)
+	for i := 0; i < undefCount; i++ {
+		out = append(out, vm.UndefVal())
+	}
+	for i := 0; i < holeCount; i++ {
+		out = append(out, vm.UninitVal())
+	}
+	return out, nil
+}
+
+func aSort(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Stably sort the array in place and return this.
+	id, err := arrId(v, this, "sort")
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	if err := checkMutable(v, id, 0); err != nil {
+		return vm.UndefVal(), err
+	}
+	items := denseItems(v, id)
+	sorted, err := sortItems(v, items, vm.Arg(args, 0))
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	v.Obj(id).Items = sorted
+	return this, nil
+}
+
+func aToSorted(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Return a stably sorted dense copy with holes converted to undefined.
+	id, err := arrId(v, this, "toSorted")
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	items := denseItems(v, id)
+	dense := make([]vm.Value, len(items))
+	for i, el := range items {
+		dense[i] = undefHole(el)
+	}
+	sorted, err := sortItems(v, dense, vm.Arg(args, 0))
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	return v.NewArray(sorted), nil
+}
+
+func spliceBounds(v *vm.VM, args []vm.Value, length int) (int, int, []vm.Value, error) {
+	// Compute clamped start index, deleteCount, and inserted items.
+	if len(args) == 0 {
+		return 0, 0, nil, nil
+	}
+	start, err := clampRelIndex(v, args[0], length, 0)
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	var delCount int
+	if len(args) == 1 {
+		delCount = length - start
+	} else {
+		num, err := v.ToNumber(args[1])
+		if err != nil {
+			return 0, 0, nil, err
+		}
+		d := vm.ToInteger(num)
+		if d < 0 {
+			d = 0
+		}
+		if d > float64(length-start) {
+			d = float64(length - start)
+		}
+		delCount = int(d)
+	}
+	var insert []vm.Value
+	if len(args) > 2 {
+		insert = args[2:]
+	}
+	return start, delCount, insert, nil
+}
+
+func aSplice(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Mutate array in place by removing delCount elements and inserting new ones.
+	id, err := arrId(v, this, "splice")
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	items := denseItems(v, id)
+	start, delCount, insert, err := spliceBounds(v, args, len(items))
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	if err := checkMutable(v, id, len(insert)-delCount); err != nil {
+		return vm.UndefVal(), err
+	}
+	removed := make([]vm.Value, delCount)
+	copy(removed, items[start:start+delCount])
+
+	next := make([]vm.Value, 0, len(items)-delCount+len(insert))
+	next = append(next, items[:start]...)
+	next = append(next, insert...)
+	next = append(next, items[start+delCount:]...)
+	v.Obj(id).Items = next
+	return v.NewArray(removed), nil
+}
+
+func aToSpliced(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Return a dense copy with elements removed/inserted without mutating this.
+	id, err := arrId(v, this, "toSpliced")
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	items := denseItems(v, id)
+	start, delCount, insert, err := spliceBounds(v, args, len(items))
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	out := make([]vm.Value, 0, len(items)-delCount+len(insert))
+	for _, el := range items[:start] {
+		out = append(out, undefHole(el))
+	}
+	out = append(out, insert...)
+	for _, el := range items[start+delCount:] {
+		out = append(out, undefHole(el))
+	}
+	return v.NewArray(out), nil
+}
+
+func aPush(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Append args to the end of the array and return the new length.
+	id, err := arrId(v, this, "push")
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	if err := checkMutable(v, id, len(args)); err != nil {
+		return vm.UndefVal(), err
+	}
+	items := append(denseItems(v, id), args...)
+	v.Obj(id).Items = items
+	return vm.NumVal(float64(len(v.Obj(id).Items))), nil
+}
+
+func aPop(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Remove and return the last element, or undefined if empty.
+	id, err := arrId(v, this, "pop")
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	items := denseItems(v, id)
+	if len(items) == 0 {
+		if err := checkMutable(v, id, 0); err != nil {
+			return vm.UndefVal(), err
+		}
+		return vm.UndefVal(), nil
+	}
+	if err := checkMutable(v, id, -1); err != nil {
+		return vm.UndefVal(), err
+	}
+	last := undefHole(items[len(items)-1])
+	v.Obj(id).Items = items[:len(items)-1]
+	return last, nil
+}
+
+func aShift(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Remove and return the first element, shifting remaining elements left.
+	id, err := arrId(v, this, "shift")
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	items := denseItems(v, id)
+	if len(items) == 0 {
+		if err := checkMutable(v, id, 0); err != nil {
+			return vm.UndefVal(), err
+		}
+		return vm.UndefVal(), nil
+	}
+	if err := checkMutable(v, id, -1); err != nil {
+		return vm.UndefVal(), err
+	}
+	first := undefHole(items[0])
+	v.Obj(id).Items = items[1:]
+	return first, nil
+}
+
+func aUnshift(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Prepend args to the front of the array and return the new length.
+	id, err := arrId(v, this, "unshift")
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	if err := checkMutable(v, id, len(args)); err != nil {
+		return vm.UndefVal(), err
+	}
+	items := denseItems(v, id)
+	next := make([]vm.Value, 0, len(args)+len(items))
+	next = append(next, args...)
+	next = append(next, items...)
+	v.Obj(id).Items = next
+	return vm.NumVal(float64(len(v.Obj(id).Items))), nil
+}
+
+func aFill(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Fill elements in [start, end) with val in place and return this.
+	id, err := arrId(v, this, "fill")
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	if err := checkMutable(v, id, 0); err != nil {
+		return vm.UndefVal(), err
+	}
+	items := denseItems(v, id)
+	val := vm.Arg(args, 0)
+	start, err := clampRelIndex(v, vm.Arg(args, 1), len(items), 0)
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	end, err := clampRelIndex(v, vm.Arg(args, 2), len(items), len(items))
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	for i := start; i < end; i++ {
+		items[i] = val
+	}
+	return this, nil
+}
+
+func aCopyWithin(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Shallow-copy [start, end) to target within the same array.
+	id, err := arrId(v, this, "copyWithin")
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	if err := checkMutable(v, id, 0); err != nil {
+		return vm.UndefVal(), err
+	}
+	items := denseItems(v, id)
+	n := len(items)
+	to, err := clampRelIndex(v, vm.Arg(args, 0), n, 0)
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	from, err := clampRelIndex(v, vm.Arg(args, 1), n, 0)
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	final, err := clampRelIndex(v, vm.Arg(args, 2), n, n)
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	count := final - from
+	if n-to < count {
+		count = n - to
+	}
+	if count > 0 {
+		copy(items[to:to+count], items[from:from+count])
+	}
+	return this, nil
+}
+
+func makeArrayIter(v *vm.VM, this vm.Value, kind vm.IterKind, method string) (vm.Value, error) {
+	id, err := arrId(v, this, method)
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	return v.NewExoticIter(id, kind), nil
+}
+
+func aKeys(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
+	return makeArrayIter(v, this, vm.IterKeys, "keys")
+}
+
+func aValues(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
+	return makeArrayIter(v, this, vm.IterValues, "values")
+}
+
+func aEntries(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
+	return makeArrayIter(v, this, vm.IterEntries, "entries")
+}

@@ -1,0 +1,87 @@
+package mobile
+
+import (
+	"math"
+	"sync"
+	"time"
+)
+
+const (
+	// defaultTargetNanos is the 60 Hz frame budget in nanoseconds.
+	defaultTargetNanos int64 = 16_666_667
+	// minFrameDeltaSeconds filters out bursty or sub-240Hz frame intervals.
+	minFrameDeltaSeconds = 0.004
+)
+
+// HintReporter receives target work duration updates and actual frame work durations.
+type HintReporter interface {
+	UpdateTarget(nanos int64)
+	ReportActual(nanos int64)
+}
+
+// HintSession tracks frame target duration and active work duration for a single run.
+type HintSession struct {
+	mu       sync.Mutex
+	reporter HintReporter
+	target   int64
+	active   bool
+	since    time.Time
+}
+
+// NewHintSession creates a HintSession backed by reporter (which may be nil for a no-op session).
+func NewHintSession(reporter HintReporter) *HintSession {
+	return &HintSession{
+		reporter: reporter,
+		target:   defaultTargetNanos,
+	}
+}
+
+// Frame records the start of a frame with optional inter-frame delta dtSeconds.
+func (h *HintSession) Frame(dtSeconds *float64) {
+	// Convert valid frame deltas to nanoseconds and tighten target if faster.
+	var dtNanos int64
+	hasDT := false
+	if dtSeconds != nil && !math.IsNaN(*dtSeconds) && !math.IsInf(*dtSeconds, 0) && *dtSeconds > minFrameDeltaSeconds {
+		dtNanos = int64(*dtSeconds * 1e9)
+		hasDT = true
+	}
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if hasDT && dtNanos < h.target {
+		h.target = dtNanos
+		if h.reporter != nil {
+			h.reporter.UpdateTarget(dtNanos)
+		}
+	}
+	h.since = time.Now()
+	h.active = true
+}
+
+// Idle reports the elapsed work duration of the active frame, if any.
+func (h *HintSession) Idle() {
+	// Report elapsed frame work in nanoseconds (clamped to at least 1 ns).
+	h.mu.Lock()
+	if !h.active {
+		h.mu.Unlock()
+		return
+	}
+	elapsed := time.Since(h.since).Nanoseconds()
+	if elapsed < 1 {
+		elapsed = 1
+	}
+	h.active = false
+	reporter := h.reporter
+	h.mu.Unlock()
+
+	if reporter != nil {
+		reporter.ReportActual(elapsed)
+	}
+}
+
+// Target returns the current target work duration in nanoseconds.
+func (h *HintSession) Target() int64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.target
+}

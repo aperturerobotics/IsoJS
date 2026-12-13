@@ -1,0 +1,66 @@
+package syntax_test
+
+import (
+	"testing"
+
+	"github.com/aperturerobotics/isojs/syntax"
+)
+
+func TestLexerAndParserCoreConstructs(t *testing.T) {
+	// Parse a representative JS program covering literals, operators, control flow, and functions.
+	src := "const hex = 0xFF; const big = 1_000n; const re = /foo\\d+/g; function add(a, b = 1) { return a + b; }"
+	prog, err := syntax.Parse(src, syntax.ParseOptions{})
+	if err != nil {
+		t.Fatalf("Parse failed: %s at %d", err.Message, err.Offset)
+	}
+	if len(prog.Body) != 4 {
+		t.Fatalf("expected 4 top-level statements, got %d", len(prog.Body))
+	}
+
+	// Verify scope analysis resolves parameters and local bindings.
+	sc := syntax.Analyze(prog)
+	if len(sc.Symbols) < 6 {
+		t.Fatalf("expected at least 6 resolved symbols, got %d", len(sc.Symbols))
+	}
+}
+
+func TestScopeCaptureAndArgumentsTracking(t *testing.T) {
+	// Verify closures mark outer variables as captured and track implicit arguments usage.
+	src := "function outer(x) { const a = () => arguments; return () => x + a.length; }"
+	prog, err := syntax.Parse(src, syntax.ParseOptions{})
+	if err != nil {
+		t.Fatalf("Parse failed: %s", err.Message)
+	}
+	sc := syntax.Analyze(prog)
+
+	capturedX := false
+	for _, sym := range sc.Symbols {
+		if sym.Name == "x" && sym.Captured {
+			capturedX = true
+		}
+	}
+	if !capturedX {
+		t.Fatalf("expected parameter x to be marked captured")
+	}
+
+	fd := prog.Body[0].(*syntax.FuncDecl)
+	viaArrow, ok := sc.ArgsOwner[fd.Func.ScopeID]
+	if !ok || !viaArrow {
+		t.Fatalf("expected outer function scope to own arguments via arrow, got ok=%v viaArrow=%v", ok, viaArrow)
+	}
+}
+
+func TestParseErrorReporting(t *testing.T) {
+	// Verify syntax errors return a non-nil ParseError with offset.
+	cases := []string{
+		"const x;",
+		"function (",
+		"\"unterminated",
+		"/unterminated",
+	}
+	for _, src := range cases {
+		if _, err := syntax.Parse(src, syntax.ParseOptions{}); err == nil {
+			t.Errorf("expected ParseError for %q", src)
+		}
+	}
+}

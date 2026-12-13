@@ -1,0 +1,565 @@
+package date
+
+import (
+	"math"
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+// Parse parses an ECMAScript date-time string (ISO-8601 first, then legacy fallback
+// formats) using clock for local-time resolution when no zone is specified, and
+// clips the result to the valid ECMAScript time range.
+func Parse(s string, clock ClockProvider) float64 {
+	if t, ok := parseISO(s, clock); ok {
+		return TimeClip(t)
+	}
+	if t, ok := parseLegacy(strings.TrimSpace(s), clock); ok {
+		return TimeClip(t)
+	}
+	return math.NaN()
+}
+
+func readDigits(s string, idx *int, n int) (int64, bool) {
+	if *idx+n > len(s) {
+		return 0, false
+	}
+	var val int64
+	for k := 0; k < n; k++ {
+		c := s[*idx+k]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		val = val*10 + int64(c-'0')
+	}
+	*idx += n
+	return val, true
+}
+
+// parseISO parses the ECMAScript ISO-8601 date-time string format.
+func parseISO(s string, clock ClockProvider) (float64, bool) {
+	if len(s) == 0 {
+		return 0, false
+	}
+	i := 0
+	var year int64
+	if s[0] == '+' || s[0] == '-' {
+		neg := s[0] == '-'
+		i = 1
+		y, ok := readDigits(s, &i, 6)
+		if !ok || (neg && y == 0) {
+			return 0, false
+		}
+		if neg {
+			year = -y
+		} else {
+			year = y
+		}
+	} else {
+		y, ok := readDigits(s, &i, 4)
+		if !ok {
+			return 0, false
+		}
+		year = y
+	}
+
+	month, dt := int64(1), int64(1)
+	if i < len(s) && s[i] == '-' {
+		i++
+		m, ok := readDigits(s, &i, 2)
+		if !ok {
+			return 0, false
+		}
+		month = m
+		if i < len(s) && s[i] == '-' {
+			i++
+			d, ok := readDigits(s, &i, 2)
+			if !ok {
+				return 0, false
+			}
+			dt = d
+		}
+	}
+	if month < 1 || month > 12 || dt < 1 || dt > 31 {
+		return 0, false
+	}
+
+	var h, m, sec int64
+	var ms float64
+	hasOffset := false
+	var offset float64
+	hasTime := false
+
+	if i < len(s) && (s[i] == 'T' || s[i] == 't') {
+		hasTime = true
+		i++
+		var ok bool
+		h, ok = readDigits(s, &i, 2)
+		if !ok || i >= len(s) || s[i] != ':' {
+			return 0, false
+		}
+		i++
+		m, ok = readDigits(s, &i, 2)
+		if !ok {
+			return 0, false
+		}
+		if i < len(s) && s[i] == ':' {
+			i++
+			sec, ok = readDigits(s, &i, 2)
+			if !ok {
+				return 0, false
+			}
+			if i < len(s) && s[i] == '.' {
+				i++
+				start := i
+				for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+					i++
+				}
+				if i == start {
+					return 0, false
+				}
+				// Take up to 3 fractional digits, right-padding with zeros to milliseconds.
+				fracLen := i - start
+				if fracLen > 3 {
+					fracLen = 3
+				}
+				var msInt int64
+				for k := 0; k < 3; k++ {
+					msInt *= 10
+					if k < fracLen {
+						msInt += int64(s[start+k] - '0')
+					}
+				}
+				ms = float64(msInt)
+			}
+		}
+		if h > 24 || m > 59 || sec > 59 || (h == 24 && (m > 0 || sec > 0 || ms > 0)) {
+			return 0, false
+		}
+		if i < len(s) {
+			switch s[i] {
+			case 'Z', 'z':
+				hasOffset = true
+				offset = 0
+				i++
+			case '+', '-':
+				sign := 1.0
+				if s[i] == '-' {
+					sign = -1.0
+				}
+				i++
+				oh, ok := readDigits(s, &i, 2)
+				if !ok {
+					return 0, false
+				}
+				if i < len(s) && s[i] == ':' {
+					i++
+				}
+				om, ok := readDigits(s, &i, 2)
+				if !ok || oh > 23 || om > 59 {
+					return 0, false
+				}
+				hasOffset = true
+				offset = sign * float64(oh*60+om) * msPerMinute
+			}
+		}
+	} else if i < len(s) && (s[i] == 'Z' || s[i] == 'z') {
+		hasOffset = true
+		offset = 0
+		i++
+	}
+
+	if i != len(s) {
+		return 0, false
+	}
+
+	dayn := makeDay(float64(year), float64(month-1), float64(dt))
+	t := makeDate(dayn, makeTime(float64(h), float64(m), float64(sec), ms))
+	if hasOffset {
+		return t - offset, true
+	}
+	if hasTime {
+		return utc(t, clock), true
+	}
+	return t, true
+}
+
+type tokKind uint8
+
+const (
+	tokNum tokKind = iota
+	tokWord
+	tokSign
+	tokPunct
+)
+
+type token struct {
+	kind  tokKind
+	num   int64
+	width int
+	word  string
+	ch    byte
+}
+
+func tokenizeLegacy(s string) ([]token, bool) {
+	var out []token
+	runes := []rune(s)
+	depth := 0
+	for i := 0; i < len(runes); {
+		c := runes[i]
+		if depth > 0 {
+			i++
+			switch c {
+			case '(':
+				depth++
+			case ')':
+				depth--
+			}
+			continue
+		}
+		switch {
+		case c == '(':
+			depth = 1
+			i++
+		case c >= '0' && c <= '9':
+			start := i
+			for i < len(runes) && runes[i] >= '0' && runes[i] <= '9' {
+				i++
+			}
+			digits := string(runes[start:i])
+			n, err := strconv.ParseInt(digits, 10, 64)
+			if err != nil {
+				n = math.MaxInt64
+			}
+			out = append(out, token{kind: tokNum, num: n, width: i - start})
+		case unicode.IsLetter(c):
+			var b strings.Builder
+			for i < len(runes) && (unicode.IsLetter(runes[i]) || runes[i] == '.') {
+				if runes[i] != '.' {
+					if runes[i] >= 'A' && runes[i] <= 'Z' {
+						b.WriteRune(runes[i] + ('a' - 'A'))
+					} else {
+						b.WriteRune(runes[i])
+					}
+				}
+				i++
+			}
+			out = append(out, token{kind: tokWord, word: b.String()})
+		case c == '+' || c == '-':
+			out = append(out, token{kind: tokSign, ch: byte(c)})
+			i++
+		case unicode.IsSpace(c) || c == ',':
+			if c == ',' {
+				out = append(out, token{kind: tokPunct, ch: ','})
+			}
+			i++
+		case c == ':' || c == '/' || c == '.':
+			out = append(out, token{kind: tokPunct, ch: byte(c)})
+			i++
+		default:
+			return nil, false
+		}
+	}
+	return out, true
+}
+
+var fullMonthNames = [12]string{
+	"january", "february", "march", "april", "may", "june",
+	"july", "august", "september", "october", "november", "december",
+}
+
+var fullWeekdayNames = [7]string{
+	"sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
+}
+
+func monthOf(w string) (int64, bool) {
+	if len(w) < 3 {
+		return 0, false
+	}
+	for i, name := range fullMonthNames {
+		if strings.HasPrefix(name, w) {
+			return int64(i), true
+		}
+	}
+	return 0, false
+}
+
+func isWeekdayWord(w string) bool {
+	if len(w) < 3 {
+		return false
+	}
+	for _, name := range fullWeekdayNames {
+		if strings.HasPrefix(name, w) {
+			return true
+		}
+	}
+	return false
+}
+
+func zoneWordOffset(w string) (int64, bool) {
+	switch w {
+	case "gmt", "utc", "ut", "z":
+		return 0, true
+	case "est":
+		return -300, true
+	case "edt":
+		return -240, true
+	case "cst":
+		return -360, true
+	case "cdt":
+		return -300, true
+	case "mst":
+		return -420, true
+	case "mdt":
+		return -360, true
+	case "pst":
+		return -480, true
+	case "pdt":
+		return -420, true
+	default:
+		return 0, false
+	}
+}
+
+func expandTwoDigitYear(y int64, width int) int64 {
+	if width > 2 {
+		return y
+	}
+	if y < 50 {
+		return y + 2000
+	}
+	return y + 1900
+}
+
+// parseLegacy parses RFC 2822, Date.prototype.toString output, "Month D, YYYY",
+// "M/D/YYYY", and similar legacy formats in local time unless a zone is given.
+func parseLegacy(s string, clock ClockProvider) (float64, bool) {
+	toks, ok := tokenizeLegacy(s)
+	if !ok {
+		return 0, false
+	}
+
+	var year, month, dt *int64
+	var h *int64
+	var mi, sec, ms int64
+	var pm *bool
+	var offset *int64
+	type numPair struct {
+		n int64
+		w int
+	}
+	var nums []numPair
+
+	numAt := func(idx int) (int64, int, bool) {
+		if idx < len(toks) && toks[idx].kind == tokNum {
+			return toks[idx].num, toks[idx].width, true
+		}
+		return 0, 0, false
+	}
+	punctAt := func(idx int, ch byte) bool {
+		return idx < len(toks) && toks[idx].kind == tokPunct && toks[idx].ch == ch
+	}
+	signAt := func(idx int) (byte, bool) {
+		if idx < len(toks) && toks[idx].kind == tokSign {
+			return toks[idx].ch, true
+		}
+		return 0, false
+	}
+
+	for i := 0; i < len(toks); {
+		tok := toks[i]
+		switch tok.kind {
+		case tokWord:
+			if m, ok := monthOf(tok.word); ok {
+				if month != nil {
+					return 0, false
+				}
+				mv := m
+				month = &mv
+			} else if tok.word == "am" || tok.word == "pm" {
+				isPM := tok.word == "pm"
+				pm = &isPM
+			} else if z, ok := zoneWordOffset(tok.word); ok {
+				zv := z
+				offset = &zv
+				if sg, ok := signAt(i + 1); ok {
+					if n, l, ok := numAt(i + 2); ok {
+						var mins int64
+						if l <= 2 {
+							mins = n * 60
+						} else {
+							mins = (n/100)*60 + n%100
+						}
+						if sg == '-' {
+							mins = -mins
+						}
+						offset = &mins
+						i += 2
+					}
+				}
+			} else if !isWeekdayWord(tok.word) {
+				return 0, false
+			}
+			i++
+
+		case tokNum:
+			n, l := tok.num, tok.width
+			if punctAt(i+1, ':') && h == nil {
+				hv := n
+				h = &hv
+				mVal, _, ok := numAt(i + 2)
+				if !ok {
+					return 0, false
+				}
+				mi = mVal
+				i += 3
+				if punctAt(i, ':') {
+					sVal, _, ok := numAt(i + 1)
+					if !ok {
+						return 0, false
+					}
+					sec = sVal
+					i += 2
+					if punctAt(i, '.') {
+						if f, fl, ok := numAt(i + 1); ok {
+							ms = int64(math.Floor(float64(f) / math.Pow10(fl-3)))
+							i += 2
+						}
+					}
+				}
+				continue
+			}
+			if punctAt(i+1, '/') {
+				b2, _, ok := numAt(i + 2)
+				if !ok {
+					return 0, false
+				}
+				var hasC bool
+				var cVal int64
+				var cLen int
+				if punctAt(i+3, '/') {
+					cVal, cLen, ok = numAt(i + 4)
+					if !ok {
+						return 0, false
+					}
+					hasC = true
+					i += 5
+				} else {
+					i += 3
+				}
+				if l >= 3 {
+					if !hasC {
+						return 0, false
+					}
+					yv, mv, dv := n, b2-1, cVal
+					year, month, dt = &yv, &mv, &dv
+				} else {
+					mv, dv := n-1, b2
+					month, dt = &mv, &dv
+					if hasC {
+						yv := expandTwoDigitYear(cVal, cLen)
+						year = &yv
+					}
+				}
+				continue
+			}
+			if sg, ok := signAt(i + 1); ok && sg == '-' {
+				if b2, _, ok := numAt(i + 2); ok {
+					if sg2, ok := signAt(i + 3); ok && sg2 == '-' {
+						if c, _, ok := numAt(i + 4); ok {
+							yv, mv, dv := n, b2-1, c
+							year, month, dt = &yv, &mv, &dv
+							i += 5
+							continue
+						}
+					}
+					return 0, false
+				}
+			}
+			nums = append(nums, numPair{n: n, w: l})
+			i++
+
+		case tokSign:
+			n, l, ok := numAt(i + 1)
+			if !ok {
+				return 0, false
+			}
+			if (h != nil && offset == nil) || (offset != nil && *offset == 0 && l == 4) {
+				var mins int64
+				if l <= 2 {
+					mins = n * 60
+				} else {
+					mins = (n/100)*60 + n%100
+				}
+				if tok.ch == '-' {
+					mins = -mins
+				}
+				offset = &mins
+				i += 2
+			} else {
+				return 0, false
+			}
+
+		case tokPunct:
+			i++
+		}
+	}
+
+	if month == nil && len(nums) > 0 && nums[0].n >= 1 && nums[0].n <= 12 {
+		mv := nums[0].n - 1
+		month = &mv
+		nums = nums[1:]
+	}
+	for _, p := range nums {
+		switch {
+		case month != nil && dt == nil && p.w <= 2 && p.n <= 31:
+			dv := p.n
+			dt = &dv
+		case year == nil:
+			yv := expandTwoDigitYear(p.n, p.w)
+			year = &yv
+		case dt == nil && p.n <= 31:
+			dv := p.n
+			dt = &dv
+		default:
+			return 0, false
+		}
+	}
+
+	if month == nil {
+		return 0, false
+	}
+	yVal := int64(2001)
+	if year != nil {
+		yVal = *year
+	}
+	dVal := int64(1)
+	if dt != nil {
+		dVal = *dt
+	}
+	hour := int64(0)
+	if h != nil {
+		hour = *h
+	}
+	if pm != nil {
+		if hour > 12 {
+			return 0, false
+		}
+		if hour == 12 {
+			hour = 0
+		}
+		if *pm {
+			hour += 12
+		}
+	}
+	if *month < 0 || *month > 11 || dVal < 1 || dVal > 31 || hour > 24 || mi > 59 || sec > 59 {
+		return 0, false
+	}
+
+	dayn := makeDay(float64(yVal), float64(*month), float64(dVal))
+	t := makeDate(dayn, makeTime(float64(hour), float64(mi), float64(sec), float64(ms)))
+	if offset != nil {
+		return t - float64(*offset)*msPerMinute, true
+	}
+	return utc(t, clock), true
+}

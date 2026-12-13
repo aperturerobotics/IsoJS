@@ -1,0 +1,30 @@
+# Compiled binaries and Go test artifacts
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.txt
+coverage.html
+
+# Local CLI builds
+/isojs
+/isojs-repl
+/live
+/bin/
+/dist/
+/build/
+
+# Go workspace files
+go.work
+go.work.sum
+
+# Editor and OS files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+*~

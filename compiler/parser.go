@@ -1,0 +1,2574 @@
+package compiler
+
+import (
+	"fmt"
+	"strings"
+)
+
+// parser converts a token stream from lexer into a ProgramAST.
+type parser struct {
+	lex        *lexer
+	cur        token
+	typescript bool
+	syncModule bool
+	inFunc     int
+	inAsync    int
+	inGen      int
+	inLoop     int
+	inSwitch   int
+	inClass    int
+	inAmbient  int
+	depth      uint32
+	err        *CompileError
+}
+
+type parserState struct {
+	pos int
+	cur token
+	err *CompileError
+}
+
+func newParser(src string, typescript, syncModule bool) *parser {
+	// Initialize lexer and prime the lookahead token.
+	p := &parser{
+		lex:        newLexer(src),
+		typescript: typescript,
+		syncModule: syncModule,
+	}
+	p.next()
+	return p
+}
+
+func (p *parser) save() parserState {
+	return parserState{pos: p.lex.pos, cur: p.cur, err: p.err}
+}
+
+func (p *parser) restore(st parserState) {
+	// Rewind lexer position and lookahead token to saved checkpoint.
+	p.lex.pos = st.pos
+	p.lex.err = nil
+	p.cur = st.cur
+	p.err = st.err
+}
+
+func (p *parser) next() token {
+	// Advance to the next token and propagate any lexer error.
+	prev := p.cur
+	p.cur = p.lex.nextToken()
+	if p.lex.err != nil && p.err == nil {
+		p.err = p.lex.err
+	}
+	return prev
+}
+
+func (p *parser) fail(msg string, at uint32) {
+	if p.err == nil {
+		p.err = parseErrorAt(msg, at)
+	}
+}
+
+func (p *parser) failUnsupported(msg string, at uint32) {
+	if p.err == nil {
+		off := at
+		p.err = &CompileError{
+			Kind:    DiagnosticUnsupportedSyntax,
+			Message: msg,
+			Offset:  &off,
+		}
+	}
+}
+
+func (p *parser) enter() bool {
+	// Enforce MaxNesting to bound recursion depth during parsing.
+	p.depth++
+	if p.depth > MaxNesting {
+		if p.err == nil {
+			off := p.cur.start
+			p.err = &CompileError{
+				Kind:    DiagnosticParseError,
+				Message: fmt.Sprintf("SyntaxError: Program is nested more than %d levels deep.", MaxNesting),
+				Offset:  &off,
+			}
+		}
+		return false
+	}
+	return true
+}
+
+func (p *parser) leave() {
+	if p.depth > 0 {
+		p.depth--
+	}
+}
+
+func (p *parser) expect(k tokenKind) token {
+	// Consume expected token kind or record a syntax error.
+	if p.cur.kind != k {
+		p.fail("Unexpected token", p.cur.start)
+		return p.cur
+	}
+	return p.next()
+}
+
+func (p *parser) isContextual(word string) bool {
+	return p.cur.kind == tokIdent && !p.cur.escaped && p.cur.text == word
+}
+
+func (p *parser) consumeSemi() {
+	// Consume an explicit semicolon or apply Automatic Semicolon Insertion.
+	if p.cur.kind == tokSemi {
+		p.next()
+		return
+	}
+	if p.cur.kind == tokEOF || p.cur.kind == tokRBrace || p.cur.lineBefore {
+		return
+	}
+	p.fail("Unexpected token", p.cur.start)
+}
+
+func (p *parser) allowAwaitOp() bool {
+	if p.inFunc > 0 {
+		return p.inAsync > 0
+	}
+	return !p.syncModule
+}
+
+// parseProgram parses the full source into a ProgramAST.
+func (p *parser) parseProgram() (*ProgramAST, *CompileError) {
+	// Parse top-level statements until EOF or first error.
+	start := p.cur.start
+	var body []Stmt
+	for p.cur.kind != tokEOF && p.err == nil {
+		st := p.parseStmt()
+		if p.err != nil {
+			return nil, p.err
+		}
+		if st != nil {
+			body = append(body, st)
+		}
+	}
+	if p.err != nil {
+		return nil, p.err
+	}
+	return &ProgramAST{
+		Sp:   Span{Start: start, End: p.cur.end},
+		Body: body,
+	}, nil
+}
+
+// parseStmt parses a single statement or declaration.
+func (p *parser) parseStmt() Stmt {
+	// Enforce nesting depth, reject decorators, handle TS statements, and dispatch JS statements.
+	if !p.enter() {
+		return nil
+	}
+	defer p.leave()
+
+	// Reject decorators immediately: JS mode reports unexpected '@', TS mode reports unsupported syntax.
+	if p.cur.kind == tokAt {
+		if !p.typescript {
+			p.fail("Unexpected character '@'", p.cur.start)
+		} else {
+			p.failUnsupported("SyntaxError: Decorators are not supported.", p.cur.start)
+		}
+		return nil
+	}
+
+	// Handle TypeScript-specific statement forms when enabled.
+	if p.typescript {
+		if st, handled := p.tryParseTSStmt(); handled {
+			return st
+		}
+	}
+
+	// Dispatch statement keywords.
+	switch p.cur.kind {
+	case tokSemi:
+		tok := p.next()
+		return &EmptyStmt{Sp: Span{Start: tok.start, End: tok.end}}
+	case tokLBrace:
+		return p.parseBlock()
+	case tokVar, tokConst:
+		return p.parseVarDecl(false)
+	case tokFunction:
+		return p.parseFuncDecl(false, false)
+	case tokClass:
+		return p.parseClassDecl(false, false)
+	case tokIf:
+		return p.parseIf()
+	case tokWhile:
+		return p.parseWhile()
+	case tokDo:
+		return p.parseDoWhile()
+	case tokFor:
+		return p.parseFor()
+	case tokReturn:
+		return p.parseReturn()
+	case tokThrow:
+		return p.parseThrow()
+	case tokBreak:
+		return p.parseBreak()
+	case tokContinue:
+		return p.parseContinue()
+	case tokSwitch:
+		return p.parseSwitch()
+	case tokTry:
+		return p.parseTry()
+	case tokDebugger:
+		tok := p.next()
+		p.consumeSemi()
+		return &DebuggerStmt{Sp: Span{Start: tok.start, End: tok.end}}
+	case tokWith:
+		p.err = unsupportedAt("'with' statement", p.cur.start)
+		return nil
+	case tokImport:
+		return p.parseImportStmt()
+	case tokExport:
+		return p.parseExportStmt()
+	}
+
+	// Handle contextual 'let' declaration.
+	if p.isContextual("let") && p.looksLikeLetDecl() {
+		return p.parseVarDecl(false)
+	}
+
+	// Handle contextual 'async function'.
+	if p.isContextual("async") {
+		st := p.save()
+		p.next()
+		if p.cur.kind == tokFunction && !p.cur.lineBefore {
+			return p.parseFuncDecl(true, false)
+		}
+		p.restore(st)
+	}
+
+	// Handle labeled statements (ident : stmt).
+	if p.cur.kind == tokIdent {
+		st := p.save()
+		lbl := p.next()
+		if p.cur.kind == tokColon {
+			p.next()
+			body := p.parseStmt()
+			if p.err != nil {
+				return nil
+			}
+			return &LabeledStmt{
+				Sp:    Span{Start: lbl.start, End: body.Span().End},
+				Label: lbl.text,
+				Body:  body,
+			}
+		}
+		p.restore(st)
+	}
+
+	// Fallback: expression statement.
+	expr := p.parseExpr(true)
+	if p.err != nil {
+		return nil
+	}
+	p.consumeSemi()
+	return &ExprStmt{Sp: expr.Span(), Expr: expr}
+}
+
+func (p *parser) looksLikeLetDecl() bool {
+	// Peek past 'let' to distinguish a declaration from an identifier expression.
+	st := p.save()
+	p.next()
+	k := p.cur.kind
+	line := p.cur.lineBefore
+	p.restore(st)
+	if line {
+		return k == tokLBrace || k == tokLBracket
+	}
+	return k == tokIdent || k == tokLBrace || k == tokLBracket
+}
+
+func (p *parser) parseBlock() *BlockStmt {
+	// Parse '{' stmt* '}'.
+	open := p.expect(tokLBrace)
+	var body []Stmt
+	for p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
+		st := p.parseStmt()
+		if st != nil {
+			body = append(body, st)
+		}
+	}
+	closeTok := p.expect(tokRBrace)
+	return &BlockStmt{Sp: Span{Start: open.start, End: closeTok.end}, Body: body}
+}
+
+func (p *parser) parseImportStmt() Stmt {
+	// Handle import() expression vs unsupported import declarations.
+	start := p.cur.start
+	st := p.save()
+	p.next()
+	if p.cur.kind == tokLParen || p.cur.kind == tokDot {
+		p.restore(st)
+		expr := p.parseExpr(true)
+		if p.err != nil {
+			return nil
+		}
+		p.consumeSemi()
+		return &ExprStmt{Sp: expr.Span(), Expr: expr}
+	}
+	if p.typescript && p.isContextual("type") {
+		p.skipToStmtEnd()
+		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}
+	}
+	if p.typescript && p.cur.kind == tokIdent {
+		p.next()
+		if p.cur.kind == tokAssign {
+			if p.inAmbient == 0 {
+				p.failUnsupported("SyntaxError: TypeScript 'import =' declarations are not supported.", start)
+				return nil
+			}
+			p.skipToStmtEnd()
+			return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}
+		}
+	}
+	p.err = unsupportedAt("'import' declaration", start)
+	return nil
+}
+
+func (p *parser) parseExportStmt() Stmt {
+	// Handle TypeScript 'export =' and type-only exports, otherwise reject runtime export.
+	start := p.cur.start
+	p.next()
+	if p.typescript && p.cur.kind == tokAssign {
+		if p.inAmbient == 0 {
+			p.failUnsupported("SyntaxError: TypeScript 'export =' declarations are not supported.", start)
+			return nil
+		}
+		p.skipToStmtEnd()
+		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}
+	}
+	if p.typescript && p.isContextual("type") {
+		p.skipToStmtEnd()
+		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}
+	}
+	if p.inAmbient > 0 {
+		return p.parseStmt()
+	}
+	off := start
+	p.err = &CompileError{
+		Kind:    DiagnosticParseError,
+		Message: "SyntaxError: Exports aren't available. Return the result instead.",
+		Offset:  &off,
+	}
+	return nil
+}
+
+// tryParseTSStmt handles TypeScript declarations that are erased or rejected.
+func (p *parser) tryParseTSStmt() (Stmt, bool) {
+	// Attempt to parse TS type/interface/declare/enum/namespace/abstract declarations.
+	start := p.cur.start
+
+	// Handle 'type Name = ...' alias declarations.
+	if p.isContextual("type") {
+		st := p.save()
+		p.next()
+		if p.cur.kind == tokIdent && !p.cur.lineBefore {
+			p.next()
+			if p.cur.kind == tokLT {
+				p.skipTypeArgsOrParams()
+			}
+			if p.cur.kind == tokAssign {
+				p.next()
+				p.skipTSType()
+				p.consumeSemi()
+				return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}, true
+			}
+		}
+		p.restore(st)
+	}
+
+	// Handle 'interface Name { ... }' declarations.
+	if p.isContextual("interface") {
+		st := p.save()
+		p.next()
+		if p.cur.kind == tokIdent && !p.cur.lineBefore {
+			p.next()
+			if p.cur.kind == tokLT {
+				p.skipTypeArgsOrParams()
+			}
+			if p.cur.kind == tokExtends {
+				p.next()
+				for p.cur.kind != tokLBrace && p.cur.kind != tokEOF {
+					p.next()
+				}
+			}
+			if p.cur.kind == tokLBrace {
+				p.skipBalanced(tokLBrace, tokRBrace)
+				return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}, true
+			}
+		}
+		p.restore(st)
+	}
+
+	// Handle 'declare ...' ambient declarations.
+	if p.isContextual("declare") {
+		st := p.save()
+		p.next()
+		if !p.cur.lineBefore && (p.cur.kind == tokVar || p.cur.kind == tokConst || p.cur.kind == tokFunction ||
+			p.cur.kind == tokClass || p.isContextual("let") || p.isContextual("enum") ||
+			p.isContextual("namespace") || p.isContextual("module") || p.isContextual("global") ||
+			p.isContextual("type") || p.isContextual("interface") || p.isContextual("abstract") ||
+			p.isContextual("async")) {
+			p.inAmbient++
+			_ = p.parseAmbientDecl(start)
+			p.inAmbient--
+			return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}, true
+		}
+		p.restore(st)
+	}
+
+	// Handle 'const enum' and 'enum'.
+	if p.cur.kind == tokConst {
+		st := p.save()
+		p.next()
+		if p.isContextual("enum") && !p.cur.lineBefore {
+			if p.inAmbient == 0 {
+				p.failUnsupported("SyntaxError: TypeScript enums are not supported. Use a plain object instead.", start)
+				return nil, true
+			}
+			p.skipToBlockOrSemi()
+			return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}, true
+		}
+		p.restore(st)
+	}
+	if p.isContextual("enum") {
+		st := p.save()
+		p.next()
+		if p.cur.kind == tokIdent && !p.cur.lineBefore {
+			if p.inAmbient == 0 {
+				p.failUnsupported("SyntaxError: TypeScript enums are not supported. Use a plain object instead.", start)
+				return nil, true
+			}
+			p.skipToBlockOrSemi()
+			return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}, true
+		}
+		p.restore(st)
+	}
+
+	// Handle 'namespace Foo { ... }' and 'module Foo { ... }'.
+	if p.isContextual("namespace") || p.isContextual("module") {
+		st := p.save()
+		p.next()
+		if !p.cur.lineBefore && (p.cur.kind == tokIdent || p.cur.kind == tokString) {
+			return p.parseTSNamespace(start), true
+		}
+		p.restore(st)
+	}
+
+	// Handle 'abstract class'.
+	if p.isContextual("abstract") {
+		st := p.save()
+		p.next()
+		if p.cur.kind == tokClass && !p.cur.lineBefore {
+			return p.parseClassDecl(p.inAmbient > 0, true), true
+		}
+		p.restore(st)
+	}
+
+	return nil, false
+}
+
+func (p *parser) parseAmbientDecl(start uint32) Stmt {
+	// Skip ambient TS declaration body without emitting runtime bytecode.
+	if p.isContextual("global") {
+		p.next()
+		if p.cur.kind == tokLBrace {
+			p.skipBalanced(tokLBrace, tokRBrace)
+		}
+		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}
+	}
+	p.skipToBlockOrSemi()
+	return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}
+}
+
+func (p *parser) parseTSNamespace(start uint32) Stmt {
+	// Parse namespace header and check whether body contains only type declarations.
+	isStringMod := p.cur.kind == tokString
+	p.next()
+	for p.cur.kind == tokDot {
+		p.next()
+		p.expect(tokIdent)
+	}
+	if p.cur.kind != tokLBrace {
+		p.consumeSemi()
+		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}
+	}
+	if p.inAmbient > 0 {
+		p.skipBalanced(tokLBrace, tokRBrace)
+		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}
+	}
+	if isStringMod {
+		p.failUnsupported("SyntaxError: TypeScript namespaces with runtime values are not supported.", start)
+		return nil
+	}
+
+	// Inspect statements inside namespace block to ensure all are type-only.
+	p.next() // skip '{'
+	for p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
+		if p.cur.kind == tokSemi {
+			p.next()
+			continue
+		}
+		if p.cur.kind == tokExport {
+			p.next()
+		}
+		if p.isContextual("type") || p.isContextual("interface") || p.isContextual("declare") {
+			_, _ = p.tryParseTSStmt()
+			continue
+		}
+		if p.isContextual("namespace") || p.isContextual("module") {
+			_, _ = p.tryParseTSStmt()
+			continue
+		}
+		p.failUnsupported("SyntaxError: TypeScript namespaces with runtime values are not supported.", start)
+		return nil
+	}
+	p.expect(tokRBrace)
+	return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}
+}
+
+func (p *parser) skipToStmtEnd() {
+	// Skip tokens until semicolon, newline, or closing brace.
+	for p.cur.kind != tokEOF && p.cur.kind != tokSemi && p.cur.kind != tokRBrace {
+		if p.cur.kind == tokLBrace {
+			p.skipBalanced(tokLBrace, tokRBrace)
+			if p.cur.lineBefore {
+				return
+			}
+			continue
+		}
+		p.next()
+		if p.cur.lineBefore {
+			return
+		}
+	}
+	if p.cur.kind == tokSemi {
+		p.next()
+	}
+}
+
+func (p *parser) skipToBlockOrSemi() {
+	// Advance past a declaration header and either its block body or terminating semicolon.
+	for p.cur.kind != tokEOF && p.cur.kind != tokSemi && p.cur.kind != tokLBrace {
+		p.next()
+		if p.cur.lineBefore && p.cur.kind != tokLBrace {
+			return
+		}
+	}
+	if p.cur.kind == tokLBrace {
+		p.skipBalanced(tokLBrace, tokRBrace)
+		return
+	}
+	if p.cur.kind == tokSemi {
+		p.next()
+	}
+}
+
+func (p *parser) skipBalanced(open, closeKind tokenKind) {
+	// Consume a balanced pair of delimiters.
+	if p.cur.kind != open {
+		return
+	}
+	depth := 0
+	for p.cur.kind != tokEOF {
+		if p.cur.kind == open {
+			depth++
+		} else if p.cur.kind == closeKind {
+			depth--
+			p.next()
+			if depth == 0 {
+				return
+			}
+			continue
+		}
+		p.next()
+	}
+}
+
+func (p *parser) skipTypeArgsOrParams() bool {
+	// Skip a balanced '<...>' type parameter or type argument list.
+	if p.cur.kind != tokLT {
+		return false
+	}
+	depth := 0
+	for p.cur.kind != tokEOF {
+		switch p.cur.kind {
+		case tokLT:
+			depth++
+			p.next()
+		case tokGT:
+			depth--
+			p.next()
+			if depth == 0 {
+				return true
+			}
+		case tokShr: // '>>' closes two angle brackets
+			depth -= 2
+			p.next()
+			if depth <= 0 {
+				return true
+			}
+		case tokUShr: // '>>>' closes three angle brackets
+			depth -= 3
+			p.next()
+			if depth <= 0 {
+				return true
+			}
+		case tokLBrace:
+			p.skipBalanced(tokLBrace, tokRBrace)
+		case tokLParen:
+			p.skipBalanced(tokLParen, tokRParen)
+		case tokLBracket:
+			p.skipBalanced(tokLBracket, tokRBracket)
+		case tokSemi:
+			return false
+		default:
+			p.next()
+		}
+	}
+	return false
+}
+
+// skipTSType skips a TypeScript type annotation expression.
+func (p *parser) skipTSType() {
+	// Consume leading union/intersection bars if present.
+	for p.cur.kind == tokPipe || p.cur.kind == tokAmp {
+		p.next()
+	}
+	p.skipTSTypePrimary()
+	// Consume postfix array brackets, unions, intersections, and conditional types.
+	for p.cur.kind != tokEOF {
+		if p.cur.kind == tokLBracket && !p.cur.lineBefore {
+			p.skipBalanced(tokLBracket, tokRBracket)
+			continue
+		}
+		if p.cur.kind == tokPipe || p.cur.kind == tokAmp {
+			p.next()
+			p.skipTSTypePrimary()
+			continue
+		}
+		if p.cur.kind == tokExtends && !p.cur.lineBefore {
+			p.next()
+			p.skipTSTypePrimary()
+			if p.cur.kind == tokQuestion {
+				p.next()
+				p.skipTSType()
+				if p.cur.kind == tokColon {
+					p.next()
+					p.skipTSType()
+				}
+			}
+			continue
+		}
+		break
+	}
+}
+
+func (p *parser) skipTSTypePrimary() {
+	// Skip a single primary TypeScript type atom (function type, object type, tuple, typeof, literal, or named ref).
+	switch p.cur.kind {
+	case tokLParen:
+		p.skipBalanced(tokLParen, tokRParen)
+		if p.cur.kind == tokArrow {
+			p.next()
+			p.skipTSType()
+		}
+		return
+	case tokLBrace:
+		p.skipBalanced(tokLBrace, tokRBrace)
+		return
+	case tokLBracket:
+		p.skipBalanced(tokLBracket, tokRBracket)
+		return
+	case tokLT:
+		p.skipTypeArgsOrParams()
+		if p.cur.kind == tokLParen {
+			p.skipBalanced(tokLParen, tokRParen)
+			if p.cur.kind == tokArrow {
+				p.next()
+				p.skipTSType()
+			}
+		}
+		return
+	case tokTypeof:
+		p.next()
+		p.skipTSTypePrimary()
+		return
+	case tokNew:
+		p.next()
+		p.skipTSTypePrimary()
+		return
+	case tokMinus:
+		p.next()
+		p.next()
+		return
+	case tokString, tokNumber, tokBigInt, tokTrue, tokFalse, tokNull, tokVoid, tokThis, tokNoSubTemplate:
+		p.next()
+		return
+	}
+	// Handle contextual type prefix keywords like keyof, readonly, unique, infer.
+	if p.isContextual("keyof") || p.isContextual("readonly") || p.isContextual("unique") || p.isContextual("infer") {
+		p.next()
+		p.skipTSTypePrimary()
+		return
+	}
+	if p.cur.kind == tokIdent {
+		p.next()
+		for p.cur.kind == tokDot {
+			p.next()
+			if p.cur.kind == tokIdent {
+				p.next()
+			}
+		}
+		if p.cur.kind == tokLT {
+			p.skipTypeArgsOrParams()
+		}
+		if p.isContextual("is") && !p.cur.lineBefore {
+			p.next()
+			p.skipTSType()
+		}
+		return
+	}
+}
+
+func (p *parser) parseVarDecl(inForHead bool) *VarDecl {
+	// Parse var/let/const followed by comma-separated declarators.
+	start := p.cur.start
+	var kind VarKind
+	switch {
+	case p.cur.kind == tokVar:
+		kind = VarKindVar
+	case p.cur.kind == tokConst:
+		kind = VarKindConst
+	default:
+		kind = VarKindLet
+	}
+	p.next()
+
+	var decls []VarDeclarator
+	for {
+		dStart := p.cur.start
+		pat := p.parsePattern()
+		if p.err != nil {
+			return nil
+		}
+		if p.typescript && p.cur.kind == tokBang {
+			p.next()
+		}
+		if p.typescript && p.cur.kind == tokColon {
+			p.next()
+			p.skipTSType()
+		}
+		var init Expr
+		if p.cur.kind == tokAssign {
+			p.next()
+			init = p.parseAssignExpr(!inForHead)
+			if p.err != nil {
+				return nil
+			}
+		} else if kind == VarKindConst && !inForHead && p.inAmbient == 0 {
+			p.fail("Missing initializer in const declaration", dStart)
+			return nil
+		}
+		end := pat.Span().End
+		if init != nil {
+			end = init.Span().End
+		}
+		decls = append(decls, VarDeclarator{Sp: Span{Start: dStart, End: end}, ID: pat, Init: init})
+		if p.cur.kind != tokComma {
+			break
+		}
+		p.next()
+	}
+	if !inForHead {
+		p.consumeSemi()
+	}
+	return &VarDecl{
+		Sp:      Span{Start: start, End: decls[len(decls)-1].Sp.End},
+		Kind:    kind,
+		Declare: p.inAmbient > 0,
+		Decls:   decls,
+	}
+}
+
+func (p *parser) parseFuncDecl(isAsync, isDeclare bool) *FuncDecl {
+	// Parse function [*] name (params) { body }.
+	start := p.cur.start
+	p.expect(tokFunction)
+	isGen := false
+	if p.cur.kind == tokStar {
+		isGen = true
+		p.next()
+	}
+	nameTok := p.expectIdentName()
+	if p.typescript && p.cur.kind == tokLT {
+		p.skipTypeArgsOrParams()
+	}
+	params := p.parseParamList(false)
+	if p.typescript && p.cur.kind == tokColon {
+		p.next()
+		p.skipTSType()
+	}
+	// Handle TypeScript overload signature (no body).
+	if p.typescript && p.cur.kind != tokLBrace {
+		p.consumeSemi()
+		return &FuncDecl{Sp: Span{Start: start, End: p.cur.start}, Name: nameTok.text, Declare: true}
+	}
+	p.inFunc++
+	if isAsync {
+		p.inAsync++
+	}
+	if isGen {
+		p.inGen++
+	}
+	body := p.parseBlock()
+	if isGen {
+		p.inGen--
+	}
+	if isAsync {
+		p.inAsync--
+	}
+	p.inFunc--
+	if p.err != nil {
+		return nil
+	}
+	return &FuncDecl{
+		Sp:        Span{Start: start, End: body.Sp.End},
+		Name:      nameTok.text,
+		NameSpan:  Span{Start: nameTok.start, End: nameTok.end},
+		Params:    params,
+		Body:      body,
+		Async:     isAsync,
+		Generator: isGen,
+		Declare:   isDeclare,
+	}
+}
+
+func (p *parser) parseParamList(isCtor bool) []FuncParam {
+	// Parse '(' [param (',' param)*] ')'.
+	p.expect(tokLParen)
+	var params []FuncParam
+	for p.cur.kind != tokRParen && p.cur.kind != tokEOF && p.err == nil {
+		pStart := p.cur.start
+		if p.cur.kind == tokAt {
+			p.failUnsupported("SyntaxError: Decorators are not supported.", p.cur.start)
+			return nil
+		}
+		// Reject TypeScript parameter properties unless inside an ambient declaration.
+		if p.typescript && p.isParamModifier() {
+			if p.inAmbient == 0 {
+				p.failUnsupported("SyntaxError: TypeScript parameter properties are not supported. Declare and assign the field in the constructor instead.", pStart)
+				return nil
+			}
+			for p.isParamModifier() {
+				p.next()
+			}
+		}
+		// Skip TypeScript 'this: Type' pseudo-parameter.
+		if p.typescript && p.cur.kind == tokThis {
+			p.next()
+			if p.cur.kind == tokColon {
+				p.next()
+				p.skipTSType()
+			}
+			if p.cur.kind == tokComma {
+				p.next()
+			}
+			continue
+		}
+		isRest := false
+		if p.cur.kind == tokSpread {
+			isRest = true
+			p.next()
+		}
+		pat := p.parsePattern()
+		if p.err != nil {
+			return nil
+		}
+		if p.typescript && p.cur.kind == tokQuestion {
+			p.next()
+		}
+		if p.typescript && p.cur.kind == tokColon {
+			p.next()
+			p.skipTSType()
+		}
+		var def Expr
+		if p.cur.kind == tokAssign {
+			if isRest {
+				p.fail("Rest parameter may not have a default initializer", p.cur.start)
+				return nil
+			}
+			p.next()
+			def = p.parseAssignExpr(true)
+		}
+		end := pat.Span().End
+		if def != nil {
+			end = def.Span().End
+		}
+		params = append(params, FuncParam{Sp: Span{Start: pStart, End: end}, Pattern: pat, Default: def, Rest: isRest})
+		if p.cur.kind == tokComma {
+			p.next()
+			if isRest && p.cur.kind == tokRParen {
+				p.fail("Rest element must be last element", p.cur.start)
+				return nil
+			}
+			continue
+		}
+		break
+	}
+	_ = isCtor
+	p.expect(tokRParen)
+	return params
+}
+
+func (p *parser) isParamModifier() bool {
+	return p.isContextual("public") || p.isContextual("private") ||
+		p.isContextual("protected") || p.isContextual("readonly") || p.isContextual("override")
+}
+
+func (p *parser) parseClassDecl(isDeclare, isAbstract bool) *ClassDecl {
+	// Parse class Name [extends Super] { members... }.
+	start := p.cur.start
+	p.expect(tokClass)
+	nameTok := p.expectIdentName()
+	if p.typescript && p.cur.kind == tokLT {
+		p.skipTypeArgsOrParams()
+	}
+	var sup Expr
+	if p.cur.kind == tokExtends {
+		p.next()
+		sup = p.parseLeftHandSideExpr()
+		if p.typescript && p.cur.kind == tokLT {
+			p.skipTypeArgsOrParams()
+		}
+	}
+	if p.typescript && p.isContextual("implements") {
+		p.next()
+		for p.cur.kind != tokLBrace && p.cur.kind != tokEOF {
+			p.skipTSType()
+			if p.cur.kind == tokComma {
+				p.next()
+				continue
+			}
+			break
+		}
+	}
+	members, end := p.parseClassBody()
+	if p.err != nil {
+		return nil
+	}
+	return &ClassDecl{
+		Sp:       Span{Start: start, End: end},
+		Name:     nameTok.text,
+		NameSpan: Span{Start: nameTok.start, End: nameTok.end},
+		Super:    sup,
+		Members:  members,
+		Declare:  isDeclare,
+		Abstract: isAbstract,
+	}
+}
+
+func (p *parser) parseClassBody() ([]ClassMember, uint32) {
+	// Parse '{' classMember* '}'.
+	p.expect(tokLBrace)
+	p.inClass++
+	defer func() { p.inClass-- }()
+	var members []ClassMember
+	for p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
+		if p.cur.kind == tokSemi {
+			p.next()
+			continue
+		}
+		if p.cur.kind == tokAt {
+			p.failUnsupported("SyntaxError: Decorators are not supported.", p.cur.start)
+			return nil, 0
+		}
+		m := p.parseClassMember()
+		if p.err != nil {
+			return nil, 0
+		}
+		if m != nil {
+			members = append(members, *m)
+		}
+	}
+	closeTok := p.expect(tokRBrace)
+	return members, closeTok.end
+}
+
+func (p *parser) parseClassMember() *ClassMember {
+	// Parse modifiers, static block, method, accessor, or field inside a class body.
+	start := p.cur.start
+	isStatic := false
+	isDeclare := false
+	isAbstract := false
+	isAsync := false
+	isGen := false
+	kind := ClassMethod
+
+	// Consume leading TS/JS member modifiers.
+	for {
+		if p.isContextual("static") {
+			st := p.save()
+			p.next()
+			if p.cur.kind == tokLBrace {
+				body := p.parseBlock()
+				return &ClassMember{Sp: Span{Start: start, End: body.Sp.End}, Kind: ClassStaticBlock, Static: true, StaticBody: body}
+			}
+			if p.cur.kind != tokLParen && p.cur.kind != tokAssign && p.cur.kind != tokSemi && p.cur.kind != tokColon && p.cur.kind != tokRBrace {
+				isStatic = true
+				continue
+			}
+			p.restore(st)
+			break
+		}
+		if p.typescript && (p.isContextual("public") || p.isContextual("private") || p.isContextual("protected") ||
+			p.isContextual("readonly") || p.isContextual("override") || p.isContextual("declare") || p.isContextual("abstract")) {
+			st := p.save()
+			w := p.cur.text
+			p.next()
+			if p.cur.kind != tokLParen && p.cur.kind != tokAssign && p.cur.kind != tokSemi && p.cur.kind != tokColon && p.cur.kind != tokRBrace {
+				if w == "declare" {
+					isDeclare = true
+				}
+				if w == "abstract" {
+					isAbstract = true
+				}
+				continue
+			}
+			p.restore(st)
+			break
+		}
+		break
+	}
+
+	if p.isContextual("async") {
+		st := p.save()
+		p.next()
+		if !p.cur.lineBefore && p.cur.kind != tokLParen && p.cur.kind != tokAssign && p.cur.kind != tokSemi && p.cur.kind != tokColon {
+			isAsync = true
+		} else {
+			p.restore(st)
+		}
+	}
+	if p.cur.kind == tokStar {
+		isGen = true
+		p.next()
+	}
+	if !isAsync && !isGen && (p.isContextual("get") || p.isContextual("set")) {
+		st := p.save()
+		w := p.cur.text
+		p.next()
+		if p.cur.kind != tokLParen && p.cur.kind != tokAssign && p.cur.kind != tokSemi && p.cur.kind != tokColon && p.cur.kind != tokRBrace {
+			if w == "get" {
+				kind = ClassGetter
+			} else {
+				kind = ClassSetter
+			}
+		} else {
+			p.restore(st)
+		}
+	}
+
+	// Reject private class members.
+	if p.cur.kind == tokPrivateIdent {
+		p.err = unsupportedAt("Private class member", p.cur.start)
+		return nil
+	}
+
+	// Parse property key (computed or static).
+	computed := false
+	var keyExpr Expr
+	var keyName string
+	if p.cur.kind == tokLBracket {
+		computed = true
+		p.next()
+		// Skip TS index signature [k: string]: T.
+		if p.typescript && p.cur.kind == tokIdent {
+			st := p.save()
+			p.next()
+			if p.cur.kind == tokColon {
+				p.skipTSType()
+				p.expect(tokRBracket)
+				if p.cur.kind == tokColon {
+					p.next()
+					p.skipTSType()
+				}
+				p.consumeSemi()
+				return nil
+			}
+			p.restore(st)
+		}
+		keyExpr = p.parseAssignExpr(true)
+		p.expect(tokRBracket)
+	} else {
+		keyExpr, keyName = p.parsePropertyKey()
+	}
+
+	// Optional '?' or '!' on TS class field/method.
+	if p.typescript && (p.cur.kind == tokQuestion || p.cur.kind == tokBang) {
+		p.next()
+	}
+	if p.typescript && p.cur.kind == tokLT {
+		p.skipTypeArgsOrParams()
+	}
+
+	// Distinguish method vs field.
+	if p.cur.kind == tokLParen {
+		params := p.parseParamList(keyName == "constructor")
+		if p.typescript && p.cur.kind == tokColon {
+			p.next()
+			p.skipTSType()
+		}
+		if p.typescript && p.cur.kind != tokLBrace {
+			p.consumeSemi()
+			return nil
+		}
+		p.inFunc++
+		if isAsync {
+			p.inAsync++
+		}
+		if isGen {
+			p.inGen++
+		}
+		body := p.parseBlock()
+		if isGen {
+			p.inGen--
+		}
+		if isAsync {
+			p.inAsync--
+		}
+		p.inFunc--
+		if p.err != nil {
+			return nil
+		}
+		return &ClassMember{
+			Sp:       Span{Start: start, End: body.Sp.End},
+			Kind:     kind,
+			Static:   isStatic,
+			Computed: computed,
+			Key:      keyExpr,
+			KeyName:  keyName,
+			Method: &FuncExpr{
+				Sp:        Span{Start: start, End: body.Sp.End},
+				Name:      keyName,
+				Params:    params,
+				Body:      body,
+				Async:     isAsync,
+				Generator: isGen,
+			},
+			Declare:  isDeclare,
+			Abstract: isAbstract,
+		}
+	}
+
+	// Class field declaration.
+	if p.typescript && p.cur.kind == tokColon {
+		p.next()
+		p.skipTSType()
+	}
+	var val Expr
+	if p.cur.kind == tokAssign {
+		p.next()
+		val = p.parseAssignExpr(true)
+	}
+	p.consumeSemi()
+	if isDeclare || isAbstract {
+		return nil
+	}
+	end := p.cur.start
+	if val != nil {
+		end = val.Span().End
+	}
+	return &ClassMember{
+		Sp:       Span{Start: start, End: end},
+		Kind:     ClassField,
+		Static:   isStatic,
+		Computed: computed,
+		Key:      keyExpr,
+		KeyName:  keyName,
+		Value:    val,
+	}
+}
+
+func (p *parser) parseIf() *IfStmt {
+	// Parse if (test) cons [else alt].
+	start := p.cur.start
+	p.expect(tokIf)
+	p.expect(tokLParen)
+	test := p.parseExpr(true)
+	p.expect(tokRParen)
+	cons := p.parseStmt()
+	if p.err != nil {
+		return nil
+	}
+	var alt Stmt
+	end := cons.Span().End
+	if p.cur.kind == tokElse {
+		p.next()
+		alt = p.parseStmt()
+		if p.err != nil {
+			return nil
+		}
+		end = alt.Span().End
+	}
+	return &IfStmt{Sp: Span{Start: start, End: end}, Test: test, Cons: cons, Alt: alt}
+}
+
+func (p *parser) parseWhile() *WhileStmt {
+	// Parse while (test) body.
+	start := p.cur.start
+	p.expect(tokWhile)
+	p.expect(tokLParen)
+	test := p.parseExpr(true)
+	p.expect(tokRParen)
+	p.inLoop++
+	body := p.parseStmt()
+	p.inLoop--
+	if p.err != nil {
+		return nil
+	}
+	return &WhileStmt{Sp: Span{Start: start, End: body.Span().End}, Test: test, Body: body}
+}
+
+func (p *parser) parseDoWhile() *DoWhileStmt {
+	// Parse do body while (test);.
+	start := p.cur.start
+	p.expect(tokDo)
+	p.inLoop++
+	body := p.parseStmt()
+	p.inLoop--
+	p.expect(tokWhile)
+	p.expect(tokLParen)
+	test := p.parseExpr(true)
+	closeTok := p.expect(tokRParen)
+	if p.cur.kind == tokSemi {
+		p.next()
+	}
+	if p.err != nil {
+		return nil
+	}
+	return &DoWhileStmt{Sp: Span{Start: start, End: closeTok.end}, Body: body, Test: test}
+}
+
+func (p *parser) parseFor() Stmt {
+	// Parse for [await] (init; test; update) or for [await] (left in/of right).
+	start := p.cur.start
+	p.expect(tokFor)
+	isAwait := false
+	if p.isContextual("await") {
+		if !p.allowAwaitOp() {
+			if p.inFunc == 0 && p.syncModule {
+				off := p.cur.start
+				p.err = &CompileError{
+					Kind:    DiagnosticParseError,
+					Message: "SyntaxError: Top-level `for await` is not supported in synchronous modules.",
+					Offset:  &off,
+				}
+			} else {
+				p.fail("for await is only valid in async functions and top-level async programs", p.cur.start)
+			}
+			return nil
+		}
+		isAwait = true
+		p.next()
+	}
+	p.expect(tokLParen)
+
+	var initDecl *VarDecl
+	var initExpr Expr
+	if p.cur.kind != tokSemi {
+		if p.cur.kind == tokVar || p.cur.kind == tokConst || (p.isContextual("let") && p.looksLikeLetDecl()) {
+			initDecl = p.parseVarDecl(true)
+		} else {
+			initExpr = p.parseExpr(false)
+		}
+		if p.err != nil {
+			return nil
+		}
+		// Detect for-in / for-of / for-await-of.
+		if p.cur.kind == tokIn || p.isContextual("of") {
+			isOf := p.isContextual("of")
+			p.next()
+			var right Expr
+			if isOf {
+				right = p.parseAssignExpr(true)
+			} else {
+				right = p.parseExpr(true)
+			}
+			p.expect(tokRParen)
+			p.inLoop++
+			body := p.parseStmt()
+			p.inLoop--
+			if p.err != nil {
+				return nil
+			}
+			return &ForInOfStmt{
+				Sp:       Span{Start: start, End: body.Span().End},
+				IsOf:     isOf,
+				IsAwait:  isAwait,
+				LeftDecl: initDecl,
+				LeftExpr: initExpr,
+				Right:    right,
+				Body:     body,
+			}
+		}
+	}
+
+	if isAwait {
+		p.fail("Unexpected token", p.cur.start)
+		return nil
+	}
+	p.expect(tokSemi)
+	var test, update Expr
+	if p.cur.kind != tokSemi {
+		test = p.parseExpr(true)
+	}
+	p.expect(tokSemi)
+	if p.cur.kind != tokRParen {
+		update = p.parseExpr(true)
+	}
+	p.expect(tokRParen)
+	p.inLoop++
+	body := p.parseStmt()
+	p.inLoop--
+	if p.err != nil {
+		return nil
+	}
+	return &ForStmt{
+		Sp:       Span{Start: start, End: body.Span().End},
+		InitDecl: initDecl,
+		InitExpr: initExpr,
+		Test:     test,
+		Update:   update,
+		Body:     body,
+	}
+}
+
+func (p *parser) parseReturn() *ReturnStmt {
+	// Parse return [expr]; with no-line-terminator restriction.
+	tok := p.expect(tokReturn)
+	var arg Expr
+	end := tok.end
+	if p.cur.kind != tokSemi && p.cur.kind != tokRBrace && p.cur.kind != tokEOF && !p.cur.lineBefore {
+		arg = p.parseExpr(true)
+		if arg != nil {
+			end = arg.Span().End
+		}
+	}
+	p.consumeSemi()
+	return &ReturnStmt{Sp: Span{Start: tok.start, End: end}, Arg: arg}
+}
+
+func (p *parser) parseThrow() *ThrowStmt {
+	// Parse throw expr; forbidding a newline immediately after 'throw'.
+	tok := p.expect(tokThrow)
+	if p.cur.lineBefore {
+		p.fail("Illegal newline after throw", p.cur.start)
+		return nil
+	}
+	arg := p.parseExpr(true)
+	if p.err != nil {
+		return nil
+	}
+	p.consumeSemi()
+	return &ThrowStmt{Sp: Span{Start: tok.start, End: arg.Span().End}, Arg: arg}
+}
+
+func (p *parser) parseBreak() *BreakStmt {
+	// Parse break [label];.
+	tok := p.expect(tokBreak)
+	label := ""
+	end := tok.end
+	if p.cur.kind == tokIdent && !p.cur.lineBefore {
+		label = p.cur.text
+		end = p.cur.end
+		p.next()
+	}
+	p.consumeSemi()
+	return &BreakStmt{Sp: Span{Start: tok.start, End: end}, Label: label}
+}
+
+func (p *parser) parseContinue() *ContinueStmt {
+	// Parse continue [label];.
+	tok := p.expect(tokContinue)
+	label := ""
+	end := tok.end
+	if p.cur.kind == tokIdent && !p.cur.lineBefore {
+		label = p.cur.text
+		end = p.cur.end
+		p.next()
+	}
+	p.consumeSemi()
+	return &ContinueStmt{Sp: Span{Start: tok.start, End: end}, Label: label}
+}
+
+func (p *parser) parseSwitch() *SwitchStmt {
+	// Parse switch (disc) { case/default clauses... }.
+	start := p.cur.start
+	p.expect(tokSwitch)
+	p.expect(tokLParen)
+	disc := p.parseExpr(true)
+	p.expect(tokRParen)
+	p.expect(tokLBrace)
+	p.inSwitch++
+	var cases []SwitchCase
+	for p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
+		cStart := p.cur.start
+		var test Expr
+		if p.cur.kind == tokCase {
+			p.next()
+			test = p.parseExpr(true)
+			p.expect(tokColon)
+		} else if p.cur.kind == tokDefault {
+			p.next()
+			p.expect(tokColon)
+		} else {
+			p.fail("Unexpected token in switch", p.cur.start)
+			break
+		}
+		var cons []Stmt
+		for p.cur.kind != tokCase && p.cur.kind != tokDefault && p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
+			st := p.parseStmt()
+			if st != nil {
+				cons = append(cons, st)
+			}
+		}
+		cases = append(cases, SwitchCase{Sp: Span{Start: cStart, End: p.cur.start}, Test: test, Cons: cons})
+	}
+	p.inSwitch--
+	closeTok := p.expect(tokRBrace)
+	return &SwitchStmt{Sp: Span{Start: start, End: closeTok.end}, Disc: disc, Cases: cases}
+}
+
+func (p *parser) parseTry() *TryStmt {
+	// Parse try { ... } [catch [(param)] { ... }] [finally { ... }].
+	start := p.cur.start
+	p.expect(tokTry)
+	block := p.parseBlock()
+	var handler *CatchClause
+	var finalBlock *BlockStmt
+	if p.cur.kind == tokCatch {
+		cStart := p.cur.start
+		p.next()
+		var param Pattern
+		if p.cur.kind == tokLParen {
+			p.next()
+			param = p.parsePattern()
+			if p.typescript && p.cur.kind == tokColon {
+				p.next()
+				p.skipTSType()
+			}
+			p.expect(tokRParen)
+		}
+		body := p.parseBlock()
+		if body != nil {
+			handler = &CatchClause{Sp: Span{Start: cStart, End: body.Sp.End}, Param: param, Body: body}
+		}
+	}
+	if p.cur.kind == tokFinally {
+		p.next()
+		finalBlock = p.parseBlock()
+	}
+	if handler == nil && finalBlock == nil {
+		p.fail("Missing catch or finally after try", start)
+		return nil
+	}
+	end := block.Sp.End
+	if finalBlock != nil {
+		end = finalBlock.Sp.End
+	} else if handler != nil {
+		end = handler.Sp.End
+	}
+	return &TryStmt{Sp: Span{Start: start, End: end}, Block: block, Handler: handler, Final: finalBlock}
+}
+
+// --- Patterns ---
+
+func (p *parser) parsePattern() Pattern {
+	// Parse identifier, array destructuring, or object destructuring binding pattern.
+	switch p.cur.kind {
+	case tokLBracket:
+		return p.parseArrayPattern()
+	case tokLBrace:
+		return p.parseObjectPattern()
+	default:
+		tok := p.expectIdentName()
+		return &IdentPattern{Sp: Span{Start: tok.start, End: tok.end}, Name: tok.text}
+	}
+}
+
+func (p *parser) parseArrayPattern() *ArrayPattern {
+	// Parse '[' elements with optional holes, defaults, and rest element ']'.
+	open := p.expect(tokLBracket)
+	var elems []ArrayPatternElem
+	for p.cur.kind != tokRBracket && p.cur.kind != tokEOF && p.err == nil {
+		if p.cur.kind == tokComma {
+			elems = append(elems, ArrayPatternElem{Sp: Span{Start: p.cur.start, End: p.cur.end}})
+			p.next()
+			continue
+		}
+		eStart := p.cur.start
+		isRest := false
+		if p.cur.kind == tokSpread {
+			isRest = true
+			p.next()
+		}
+		pat := p.parsePattern()
+		var def Expr
+		if !isRest && p.cur.kind == tokAssign {
+			p.next()
+			def = p.parseAssignExpr(true)
+		}
+		elems = append(elems, ArrayPatternElem{Sp: Span{Start: eStart, End: p.cur.start}, Pattern: pat, Default: def, Rest: isRest})
+		if p.cur.kind == tokComma {
+			p.next()
+			continue
+		}
+		break
+	}
+	closeTok := p.expect(tokRBracket)
+	return &ArrayPattern{Sp: Span{Start: open.start, End: closeTok.end}, Elems: elems}
+}
+
+func (p *parser) parseObjectPattern() *ObjectPattern {
+	// Parse '{' property bindings, shorthand bindings, defaults, and rest binding '}'.
+	open := p.expect(tokLBrace)
+	var props []ObjectPatternProp
+	for p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
+		pStart := p.cur.start
+		if p.cur.kind == tokSpread {
+			p.next()
+			pat := p.parsePattern()
+			props = append(props, ObjectPatternProp{Sp: Span{Start: pStart, End: pat.Span().End}, Value: pat, Rest: true})
+			if p.cur.kind == tokComma {
+				p.next()
+			}
+			continue
+		}
+		computed := false
+		var keyExpr Expr
+		var keyName string
+		if p.cur.kind == tokLBracket {
+			computed = true
+			p.next()
+			keyExpr = p.parseAssignExpr(true)
+			p.expect(tokRBracket)
+		} else {
+			keyExpr, keyName = p.parsePropertyKey()
+		}
+		var val Pattern
+		var def Expr
+		if p.cur.kind == tokColon {
+			p.next()
+			val = p.parsePattern()
+			if p.cur.kind == tokAssign {
+				p.next()
+				def = p.parseAssignExpr(true)
+			}
+		} else {
+			if computed || keyName == "" {
+				p.fail("Expected ':' in object pattern", p.cur.start)
+				return nil
+			}
+			val = &IdentPattern{Sp: keyExpr.Span(), Name: keyName}
+			if p.cur.kind == tokAssign {
+				p.next()
+				def = p.parseAssignExpr(true)
+			}
+		}
+		props = append(props, ObjectPatternProp{
+			Sp:       Span{Start: pStart, End: p.cur.start},
+			Computed: computed,
+			Key:      keyExpr,
+			KeyName:  keyName,
+			Value:    val,
+			Default:  def,
+		})
+		if p.cur.kind == tokComma {
+			p.next()
+			continue
+		}
+		break
+	}
+	closeTok := p.expect(tokRBrace)
+	return &ObjectPattern{Sp: Span{Start: open.start, End: closeTok.end}, Props: props}
+}
+
+// --- Expressions ---
+
+func (p *parser) parseExpr(allowIn bool) Expr {
+	// Parse comma-separated sequence expression.
+	first := p.parseAssignExpr(allowIn)
+	if p.err != nil || p.cur.kind != tokComma {
+		return first
+	}
+	exprs := []Expr{first}
+	for p.cur.kind == tokComma && p.err == nil {
+		p.next()
+		exprs = append(exprs, p.parseAssignExpr(allowIn))
+	}
+	return &SeqExpr{Sp: Span{Start: first.Span().Start, End: exprs[len(exprs)-1].Span().End}, Exprs: exprs}
+}
+
+func (p *parser) parseAssignExpr(allowIn bool) Expr {
+	if !p.enter() {
+		return nil
+	}
+	defer p.leave()
+
+	// Handle yield / yield* inside generators.
+	if p.inGen > 0 && p.isContextual("yield") {
+		return p.parseYieldExpr(allowIn)
+	}
+
+	// Check for arrow function starting with single identifier, async, or parenthesized/generic params.
+	if arrow := p.tryParseArrow(allowIn); arrow != nil {
+		return arrow
+	}
+	if p.err != nil {
+		return nil
+	}
+
+	left := p.parseCondExpr(allowIn)
+	if p.err != nil {
+		return nil
+	}
+
+	// Parse right-associative assignment operators.
+	if op, ok := assignOpText(p.cur.kind); ok {
+		p.next()
+		right := p.parseAssignExpr(allowIn)
+		if p.err != nil {
+			return nil
+		}
+		return &AssignExpr{
+			Sp:    Span{Start: left.Span().Start, End: right.Span().End},
+			Op:    op,
+			Left:  left,
+			Right: right,
+		}
+	}
+	return left
+}
+
+func assignOpText(k tokenKind) (string, bool) {
+	switch k {
+	case tokAssign:
+		return "=", true
+	case tokAddAssign:
+		return "+=", true
+	case tokSubAssign:
+		return "-=", true
+	case tokMulAssign:
+		return "*=", true
+	case tokDivAssign:
+		return "/=", true
+	case tokModAssign:
+		return "%=", true
+	case tokPowAssign:
+		return "**=", true
+	case tokShlAssign:
+		return "<<=", true
+	case tokShrAssign:
+		return ">>=", true
+	case tokUShrAssign:
+		return ">>>=", true
+	case tokAndAssign:
+		return "&=", true
+	case tokOrAssign:
+		return "|=", true
+	case tokXorAssign:
+		return "^=", true
+	case tokLogAndAssign:
+		return "&&=", true
+	case tokLogOrAssign:
+		return "||=", true
+	case tokNullishAssign:
+		return "??=", true
+	default:
+		return "", false
+	}
+}
+
+func (p *parser) tryParseArrow(allowIn bool) *ArrowExpr {
+	// Speculatively parse single-ident, parenthesized, or async arrow function headers.
+	st := p.save()
+	start := p.cur.start
+	isAsync := false
+	if p.isContextual("async") {
+		p.next()
+		if p.cur.lineBefore {
+			p.restore(st)
+			return nil
+		}
+		isAsync = true
+	}
+
+	// Optional TS generic parameter list on arrow function: <T>(x: T) => ...
+	if p.typescript && p.cur.kind == tokLT {
+		if !p.skipTypeArgsOrParams() {
+			p.restore(st)
+			return nil
+		}
+	}
+
+	var params []FuncParam
+	if p.cur.kind == tokIdent {
+		tok := p.next()
+		if p.cur.kind != tokArrow || p.cur.lineBefore {
+			p.restore(st)
+			return nil
+		}
+		params = []FuncParam{{Sp: Span{Start: tok.start, End: tok.end}, Pattern: &IdentPattern{Sp: Span{Start: tok.start, End: tok.end}, Name: tok.text}}}
+	} else if p.cur.kind == tokLParen {
+		params = p.parseParamList(false)
+		if p.err != nil {
+			p.restore(st)
+			return nil
+		}
+		if p.typescript && p.cur.kind == tokColon {
+			p.next()
+			p.skipTSType()
+		}
+		if p.cur.kind != tokArrow || p.cur.lineBefore {
+			p.restore(st)
+			return nil
+		}
+	} else {
+		p.restore(st)
+		return nil
+	}
+
+	// Commit to arrow function after seeing '=>'.
+	p.expect(tokArrow)
+	p.inFunc++
+	if isAsync {
+		p.inAsync++
+	}
+	var bodyStmt *BlockStmt
+	var bodyExpr Expr
+	var end uint32
+	if p.cur.kind == tokLBrace {
+		bodyStmt = p.parseBlock()
+		if bodyStmt != nil {
+			end = bodyStmt.Sp.End
+		}
+	} else {
+		bodyExpr = p.parseAssignExpr(allowIn)
+		if bodyExpr != nil {
+			end = bodyExpr.Span().End
+		}
+	}
+	if isAsync {
+		p.inAsync--
+	}
+	p.inFunc--
+	if p.err != nil {
+		return nil
+	}
+	return &ArrowExpr{
+		Sp:       Span{Start: start, End: end},
+		Params:   params,
+		BodyStmt: bodyStmt,
+		BodyExpr: bodyExpr,
+		Async:    isAsync,
+	}
+}
+
+func (p *parser) parseYieldExpr(allowIn bool) *YieldExpr {
+	// Parse yield [* expr].
+	tok := p.next()
+	delegate := false
+	var arg Expr
+	end := tok.end
+	if !p.cur.lineBefore && p.cur.kind != tokSemi && p.cur.kind != tokRBrace &&
+		p.cur.kind != tokRParen && p.cur.kind != tokRBracket && p.cur.kind != tokComma &&
+		p.cur.kind != tokColon && p.cur.kind != tokEOF {
+		if p.cur.kind == tokStar {
+			delegate = true
+			p.next()
+		}
+		arg = p.parseAssignExpr(allowIn)
+		if arg != nil {
+			end = arg.Span().End
+		}
+	}
+	return &YieldExpr{Sp: Span{Start: tok.start, End: end}, Arg: arg, Delegate: delegate}
+}
+
+func (p *parser) parseCondExpr(allowIn bool) Expr {
+	// Parse test ? cons : alt.
+	test := p.parseBinaryExpr(allowIn, 1)
+	if p.err != nil || p.cur.kind != tokQuestion {
+		return test
+	}
+	p.next()
+	cons := p.parseAssignExpr(true)
+	p.expect(tokColon)
+	alt := p.parseAssignExpr(allowIn)
+	if p.err != nil {
+		return nil
+	}
+	return &CondExpr{Sp: Span{Start: test.Span().Start, End: alt.Span().End}, Test: test, Cons: cons, Alt: alt}
+}
+
+func binaryPrec(k tokenKind, allowIn bool) (int, string, bool) {
+	switch k {
+	case tokNullish:
+		return 1, "??", false
+	case tokPipePipe:
+		return 2, "||", false
+	case tokAmpAmp:
+		return 3, "&&", false
+	case tokPipe:
+		return 4, "|", false
+	case tokCaret:
+		return 5, "^", false
+	case tokAmp:
+		return 6, "&", false
+	case tokEq:
+		return 7, "==", false
+	case tokNe:
+		return 7, "!=", false
+	case tokStrictEq:
+		return 7, "===", false
+	case tokStrictNe:
+		return 7, "!==", false
+	case tokLT:
+		return 8, "<", false
+	case tokLE:
+		return 8, "<=", false
+	case tokGT:
+		return 8, ">", false
+	case tokGE:
+		return 8, ">=", false
+	case tokInstanceOf:
+		return 8, "instanceof", false
+	case tokIn:
+		if !allowIn {
+			return 0, "", false
+		}
+		return 8, "in", false
+	case tokShl:
+		return 9, "<<", false
+	case tokShr:
+		return 9, ">>", false
+	case tokUShr:
+		return 9, ">>>", false
+	case tokPlus:
+		return 10, "+", false
+	case tokMinus:
+		return 10, "-", false
+	case tokStar:
+		return 11, "*", false
+	case tokSlash:
+		return 11, "/", false
+	case tokPercent:
+		return 11, "%", false
+	case tokStarStar:
+		return 12, "**", true
+	default:
+		return 0, "", false
+	}
+}
+
+func (p *parser) parseBinaryExpr(allowIn bool, minPrec int) Expr {
+	// Parse binary and logical operators using precedence climbing, plus TS 'as'/'satisfies'.
+	left := p.parseUnaryExpr()
+	if p.err != nil {
+		return nil
+	}
+	for p.err == nil {
+		// Handle TypeScript 'expr as Type' and 'expr satisfies Type'.
+		if p.typescript && !p.cur.lineBefore && (p.isContextual("as") || p.isContextual("satisfies")) {
+			p.next()
+			p.skipTSType()
+			continue
+		}
+		prec, op, rightAssoc := binaryPrec(p.cur.kind, allowIn)
+		if prec < minPrec {
+			break
+		}
+		p.next()
+		nextMin := prec + 1
+		if rightAssoc {
+			nextMin = prec
+		}
+		right := p.parseBinaryExpr(allowIn, nextMin)
+		if p.err != nil {
+			return nil
+		}
+		sp := Span{Start: left.Span().Start, End: right.Span().End}
+		if op == "&&" || op == "||" || op == "??" {
+			left = &LogicalExpr{Sp: sp, Op: op, Left: left, Right: right}
+		} else {
+			left = &BinaryExpr{Sp: sp, Op: op, Left: left, Right: right}
+		}
+	}
+	return left
+}
+
+func (p *parser) parseUnaryExpr() Expr {
+	// Parse prefix unary operators, await, prefix ++/--, and reject TS <Type>expr assertions.
+	start := p.cur.start
+
+	// Reject TypeScript angle-bracket type assertion '<Type>expr'.
+	if p.typescript && p.cur.kind == tokLT {
+		p.failUnsupported("SyntaxError: Angle-bracket type assertions are not supported. Use 'as' instead.", start)
+		return nil
+	}
+
+	// Parse await expression when allowed in current context, or reject top-level await in sync modules.
+	if p.isContextual("await") && p.looksLikeAwaitExpr() {
+		if p.inFunc == 0 && p.syncModule {
+			off := start
+			p.err = &CompileError{
+				Kind:    DiagnosticParseError,
+				Message: "SyntaxError: Top-level `await` is not supported in synchronous modules.",
+				Offset:  &off,
+			}
+			return nil
+		}
+		if p.allowAwaitOp() {
+			p.next()
+			arg := p.parseUnaryExpr()
+			if p.err != nil {
+				return nil
+			}
+			return &AwaitExpr{Sp: Span{Start: start, End: arg.Span().End}, Arg: arg}
+		}
+	}
+
+	switch p.cur.kind {
+	case tokDelete, tokVoid, tokTypeof, tokPlus, tokMinus, tokTilde, tokBang:
+		op := unaryOpText(p.cur.kind)
+		p.next()
+		arg := p.parseUnaryExpr()
+		if p.err != nil {
+			return nil
+		}
+		return &UnaryExpr{Sp: Span{Start: start, End: arg.Span().End}, Op: op, Arg: arg}
+	case tokPlusPlus, tokMinusMinus:
+		op := "++"
+		if p.cur.kind == tokMinusMinus {
+			op = "--"
+		}
+		p.next()
+		arg := p.parseUnaryExpr()
+		if p.err != nil {
+			return nil
+		}
+		return &UpdateExpr{Sp: Span{Start: start, End: arg.Span().End}, Op: op, Prefix: true, Arg: arg}
+	}
+
+	return p.parseUpdateExpr()
+}
+
+func (p *parser) looksLikeAwaitExpr() bool {
+	// Distinguish 'await expr' from 'await' used as a plain identifier.
+	st := p.save()
+	p.next()
+	k := p.cur.kind
+	p.restore(st)
+	switch k {
+	case tokEOF, tokSemi, tokComma, tokRParen, tokRBracket, tokRBrace, tokColon,
+		tokAssign, tokAddAssign, tokSubAssign, tokMulAssign, tokDivAssign,
+		tokPlus, tokMinus, tokStar, tokSlash, tokPercent, tokEq, tokNe, tokStrictEq, tokStrictNe,
+		tokLT, tokLE, tokGT, tokGE, tokAmpAmp, tokPipePipe, tokNullish, tokQuestion, tokDot, tokOptChain:
+		return false
+	default:
+		return true
+	}
+}
+
+func unaryOpText(k tokenKind) string {
+	switch k {
+	case tokDelete:
+		return "delete"
+	case tokVoid:
+		return "void"
+	case tokTypeof:
+		return "typeof"
+	case tokPlus:
+		return "+"
+	case tokMinus:
+		return "-"
+	case tokTilde:
+		return "~"
+	case tokBang:
+		return "!"
+	default:
+		return ""
+	}
+}
+
+func (p *parser) parseUpdateExpr() Expr {
+	// Parse left-hand side expression followed by optional postfix ++/--, or TS non-null '!'.
+	expr := p.parseLeftHandSideExpr()
+	if p.err != nil {
+		return nil
+	}
+	if p.typescript && p.cur.kind == tokBang && !p.cur.lineBefore {
+		p.next()
+	}
+	if !p.cur.lineBefore && (p.cur.kind == tokPlusPlus || p.cur.kind == tokMinusMinus) {
+		op := "++"
+		if p.cur.kind == tokMinusMinus {
+			op = "--"
+		}
+		tok := p.next()
+		return &UpdateExpr{Sp: Span{Start: expr.Span().Start, End: tok.end}, Op: op, Prefix: false, Arg: expr}
+	}
+	return expr
+}
+
+func (p *parser) parseLeftHandSideExpr() Expr {
+	// Parse new expressions, primary expressions, member accesses, calls, optional chains, and tagged templates.
+	var expr Expr
+	if p.cur.kind == tokNew {
+		expr = p.parseNewExpr()
+	} else {
+		expr = p.parsePrimaryExpr()
+	}
+	if p.err != nil {
+		return nil
+	}
+	hasOpt := false
+	for p.err == nil {
+		switch p.cur.kind {
+		case tokDot:
+			p.next()
+			prop := p.expectPropName()
+			expr = &MemberExpr{Sp: Span{Start: expr.Span().Start, End: prop.end}, Object: expr, Property: &IdentExpr{Sp: Span{Start: prop.start, End: prop.end}, Name: prop.text}}
+		case tokOptChain:
+			hasOpt = true
+			p.next()
+			if p.cur.kind == tokLBracket {
+				p.next()
+				idx := p.parseExpr(true)
+				closeTok := p.expect(tokRBracket)
+				expr = &MemberExpr{Sp: Span{Start: expr.Span().Start, End: closeTok.end}, Object: expr, Property: idx, Computed: true, Optional: true}
+			} else if p.cur.kind == tokLParen {
+				args, end := p.parseCallArgs()
+				expr = &CallExpr{Sp: Span{Start: expr.Span().Start, End: end}, Callee: expr, Args: args, Optional: true}
+			} else {
+				prop := p.expectPropName()
+				expr = &MemberExpr{Sp: Span{Start: expr.Span().Start, End: prop.end}, Object: expr, Property: &IdentExpr{Sp: Span{Start: prop.start, End: prop.end}, Name: prop.text}, Optional: true}
+			}
+		case tokLBracket:
+			p.next()
+			idx := p.parseExpr(true)
+			closeTok := p.expect(tokRBracket)
+			expr = &MemberExpr{Sp: Span{Start: expr.Span().Start, End: closeTok.end}, Object: expr, Property: idx, Computed: true}
+		case tokLParen:
+			args, end := p.parseCallArgs()
+			expr = &CallExpr{Sp: Span{Start: expr.Span().Start, End: end}, Callee: expr, Args: args}
+		case tokNoSubTemplate, tokTemplateHead:
+			tpl := p.parseTemplateLiteral()
+			if p.err != nil {
+				return nil
+			}
+			expr = &TaggedTemplateExpr{Sp: Span{Start: expr.Span().Start, End: tpl.Sp.End}, Tag: expr, Quasi: tpl}
+		case tokBang:
+			if p.typescript && !p.cur.lineBefore {
+				p.next()
+				continue
+			}
+			goto done
+		case tokLT:
+			// Handle TypeScript generic call type arguments: fn<T>(x).
+			if p.typescript {
+				st := p.save()
+				if p.skipTypeArgsOrParams() && (p.cur.kind == tokLParen || p.cur.kind == tokNoSubTemplate || p.cur.kind == tokTemplateHead) {
+					continue
+				}
+				p.restore(st)
+			}
+			goto done
+		default:
+			goto done
+		}
+	}
+done:
+	if hasOpt {
+		return &ChainExpr{Sp: expr.Span(), Expr: expr}
+	}
+	return expr
+}
+
+func (p *parser) parseNewExpr() Expr {
+	// Parse new.target or new Callee[(args)].
+	tok := p.expect(tokNew)
+	if p.cur.kind == tokDot {
+		p.next()
+		prop := p.expectIdentName()
+		return &MetaPropExpr{Sp: Span{Start: tok.start, End: prop.end}, Meta: "new", Prop: prop.text}
+	}
+	var callee Expr
+	if p.cur.kind == tokNew {
+		callee = p.parseNewExpr()
+	} else {
+		callee = p.parsePrimaryExpr()
+	}
+	for p.err == nil {
+		if p.cur.kind == tokDot {
+			p.next()
+			prop := p.expectPropName()
+			callee = &MemberExpr{Sp: Span{Start: callee.Span().Start, End: prop.end}, Object: callee, Property: &IdentExpr{Sp: Span{Start: prop.start, End: prop.end}, Name: prop.text}}
+		} else if p.cur.kind == tokLBracket {
+			p.next()
+			idx := p.parseExpr(true)
+			closeTok := p.expect(tokRBracket)
+			callee = &MemberExpr{Sp: Span{Start: callee.Span().Start, End: closeTok.end}, Object: callee, Property: idx, Computed: true}
+		} else if p.typescript && p.cur.kind == tokLT {
+			st := p.save()
+			if !p.skipTypeArgsOrParams() {
+				p.restore(st)
+				break
+			}
+		} else {
+			break
+		}
+	}
+	var args []Expr
+	end := callee.Span().End
+	if p.cur.kind == tokLParen {
+		args, end = p.parseCallArgs()
+	}
+	return &NewExpr{Sp: Span{Start: tok.start, End: end}, Callee: callee, Args: args}
+}
+
+func (p *parser) parseCallArgs() ([]Expr, uint32) {
+	// Parse '(' [arg (',' arg)*] ')' supporting spread arguments.
+	p.expect(tokLParen)
+	var args []Expr
+	for p.cur.kind != tokRParen && p.cur.kind != tokEOF && p.err == nil {
+		if p.cur.kind == tokSpread {
+			sStart := p.cur.start
+			p.next()
+			arg := p.parseAssignExpr(true)
+			if p.err != nil {
+				return nil, 0
+			}
+			args = append(args, &SpreadExpr{Sp: Span{Start: sStart, End: arg.Span().End}, Arg: arg})
+		} else {
+			arg := p.parseAssignExpr(true)
+			if p.err != nil {
+				return nil, 0
+			}
+			args = append(args, arg)
+		}
+		if p.cur.kind == tokComma {
+			p.next()
+			continue
+		}
+		break
+	}
+	closeTok := p.expect(tokRParen)
+	return args, closeTok.end
+}
+
+func (p *parser) parsePrimaryExpr() Expr {
+	// Parse literal, identifier, grouping, array, object, function, class, template, or regex.
+	switch p.cur.kind {
+	case tokIdent:
+		if p.isContextual("async") {
+			st := p.save()
+			p.next()
+			if p.cur.kind == tokFunction && !p.cur.lineBefore {
+				return p.parseFuncExpr(true)
+			}
+			p.restore(st)
+		}
+		tok := p.next()
+		return &IdentExpr{Sp: Span{Start: tok.start, End: tok.end}, Name: tok.text}
+	case tokThis:
+		tok := p.next()
+		return &ThisExpr{Sp: Span{Start: tok.start, End: tok.end}}
+	case tokSuper:
+		tok := p.next()
+		return &SuperExpr{Sp: Span{Start: tok.start, End: tok.end}}
+	case tokNull:
+		tok := p.next()
+		return &NullLit{Sp: Span{Start: tok.start, End: tok.end}}
+	case tokTrue:
+		tok := p.next()
+		return &BoolLit{Sp: Span{Start: tok.start, End: tok.end}, Val: true}
+	case tokFalse:
+		tok := p.next()
+		return &BoolLit{Sp: Span{Start: tok.start, End: tok.end}, Val: false}
+	case tokNumber:
+		tok := p.next()
+		return &NumLit{Sp: Span{Start: tok.start, End: tok.end}, Val: tok.num, Raw: tok.raw}
+	case tokBigInt:
+		tok := p.next()
+		return &BigIntLit{Sp: Span{Start: tok.start, End: tok.end}, Val: tok.bigInt, Raw: tok.raw}
+	case tokString:
+		tok := p.next()
+		return &StrLit{Sp: Span{Start: tok.start, End: tok.end}, Val: tok.text}
+	case tokNoSubTemplate, tokTemplateHead:
+		return p.parseTemplateLiteral()
+	case tokSlash, tokDivAssign:
+		return p.parseRegExpLiteral()
+	case tokLParen:
+		open := p.next()
+		inner := p.parseExpr(true)
+		closeTok := p.expect(tokRParen)
+		return &ParenExpr{Sp: Span{Start: open.start, End: closeTok.end}, Expr: inner}
+	case tokLBracket:
+		return p.parseArrayLiteral()
+	case tokLBrace:
+		return p.parseObjectLiteral()
+	case tokFunction:
+		return p.parseFuncExpr(false)
+	case tokClass:
+		return p.parseClassExpr()
+	case tokPrivateIdent:
+		p.err = unsupportedAt("Private class member", p.cur.start)
+		return nil
+	default:
+		p.fail("Unexpected token", p.cur.start)
+		return nil
+	}
+}
+
+func (p *parser) parseRegExpLiteral() *RegExpLit {
+	// Re-lex from '/' as a regular expression literal.
+	start := p.cur.start
+	pat, flags, end, ok := p.lex.scanRegExp(int(start))
+	if !ok {
+		p.err = p.lex.err
+		return nil
+	}
+	p.next()
+	return &RegExpLit{Sp: Span{Start: start, End: end}, Pattern: pat, Flags: flags}
+}
+
+func (p *parser) parseTemplateLiteral() *TemplateExpr {
+	// Parse template literal quasis and interpolated expressions.
+	start := p.cur.start
+	if p.cur.kind == tokNoSubTemplate {
+		tok := p.next()
+		return &TemplateExpr{
+			Sp:          Span{Start: start, End: tok.end},
+			Quasis:      []string{tok.text},
+			QuasisValid: []bool{tok.validCook},
+			RawQuasis:   []string{tok.raw},
+		}
+	}
+	head := p.next()
+	quasis := []string{head.text}
+	valid := []bool{head.validCook}
+	raws := []string{head.raw}
+	var exprs []Expr
+	for p.err == nil {
+		expr := p.parseExpr(true)
+		if p.err != nil {
+			return nil
+		}
+		exprs = append(exprs, expr)
+		if p.cur.kind != tokRBrace {
+			p.fail("Unterminated template expression", p.cur.start)
+			return nil
+		}
+		// Re-scan continuation starting from the closing '}'.
+		braceStart := int(p.cur.start)
+		p.lex.pos = braceStart
+		cont := p.lex.scanTemplate(braceStart, false, false)
+		if p.lex.err != nil {
+			p.err = p.lex.err
+			return nil
+		}
+		quasis = append(quasis, cont.text)
+		valid = append(valid, cont.validCook)
+		raws = append(raws, cont.raw)
+		p.next()
+		if cont.kind == tokTemplateTail {
+			return &TemplateExpr{
+				Sp:          Span{Start: start, End: cont.end},
+				Quasis:      quasis,
+				QuasisValid: valid,
+				RawQuasis:   raws,
+				Exprs:       exprs,
+			}
+		}
+	}
+	return nil
+}
+
+func (p *parser) parseArrayLiteral() *ArrayExpr {
+	// Parse '[' elements with holes and spread elements ']'.
+	open := p.expect(tokLBracket)
+	var elems []Expr
+	for p.cur.kind != tokRBracket && p.cur.kind != tokEOF && p.err == nil {
+		if p.cur.kind == tokComma {
+			elems = append(elems, nil)
+			p.next()
+			continue
+		}
+		if p.cur.kind == tokSpread {
+			sStart := p.cur.start
+			p.next()
+			arg := p.parseAssignExpr(true)
+			if p.err != nil {
+				return nil
+			}
+			elems = append(elems, &SpreadExpr{Sp: Span{Start: sStart, End: arg.Span().End}, Arg: arg})
+		} else {
+			el := p.parseAssignExpr(true)
+			if p.err != nil {
+				return nil
+			}
+			elems = append(elems, el)
+		}
+		if p.cur.kind == tokComma {
+			p.next()
+			continue
+		}
+		break
+	}
+	closeTok := p.expect(tokRBracket)
+	return &ArrayExpr{Sp: Span{Start: open.start, End: closeTok.end}, Elems: elems}
+}
+
+func (p *parser) parseObjectLiteral() *ObjectExpr {
+	// Parse '{' properties, shorthand, methods, accessors, and spread '}'.
+	open := p.expect(tokLBrace)
+	var props []ObjProp
+	for p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
+		pStart := p.cur.start
+		if p.cur.kind == tokSpread {
+			p.next()
+			arg := p.parseAssignExpr(true)
+			if p.err != nil {
+				return nil
+			}
+			props = append(props, ObjProp{Sp: Span{Start: pStart, End: arg.Span().End}, Kind: ObjPropSpread, Value: arg})
+			if p.cur.kind == tokComma {
+				p.next()
+			}
+			continue
+		}
+		isAsync := false
+		isGen := false
+		propKind := ObjPropInit
+		if p.isContextual("async") {
+			st := p.save()
+			p.next()
+			if !p.cur.lineBefore && p.cur.kind != tokColon && p.cur.kind != tokComma && p.cur.kind != tokRBrace && p.cur.kind != tokLParen {
+				isAsync = true
+			} else {
+				p.restore(st)
+			}
+		}
+		if p.cur.kind == tokStar {
+			isGen = true
+			p.next()
+		}
+		if !isAsync && !isGen && (p.isContextual("get") || p.isContextual("set")) {
+			st := p.save()
+			w := p.cur.text
+			p.next()
+			if p.cur.kind != tokColon && p.cur.kind != tokComma && p.cur.kind != tokRBrace && p.cur.kind != tokLParen && p.cur.kind != tokAssign {
+				if w == "get" {
+					propKind = ObjPropGet
+				} else {
+					propKind = ObjPropSet
+				}
+			} else {
+				p.restore(st)
+			}
+		}
+		computed := false
+		var keyExpr Expr
+		var keyName string
+		if p.cur.kind == tokLBracket {
+			computed = true
+			p.next()
+			keyExpr = p.parseAssignExpr(true)
+			p.expect(tokRBracket)
+		} else {
+			keyExpr, keyName = p.parsePropertyKey()
+		}
+		if p.cur.kind == tokLParen || isAsync || isGen || propKind == ObjPropGet || propKind == ObjPropSet {
+			if propKind == ObjPropInit {
+				propKind = ObjPropMethod
+			}
+			params := p.parseParamList(false)
+			if p.typescript && p.cur.kind == tokColon {
+				p.next()
+				p.skipTSType()
+			}
+			p.inFunc++
+			if isAsync {
+				p.inAsync++
+			}
+			if isGen {
+				p.inGen++
+			}
+			body := p.parseBlock()
+			if isGen {
+				p.inGen--
+			}
+			if isAsync {
+				p.inAsync--
+			}
+			p.inFunc--
+			if p.err != nil {
+				return nil
+			}
+			fn := &FuncExpr{Sp: Span{Start: pStart, End: body.Sp.End}, Name: keyName, Params: params, Body: body, Async: isAsync, Generator: isGen}
+			props = append(props, ObjProp{Sp: Span{Start: pStart, End: body.Sp.End}, Kind: propKind, Computed: computed, Key: keyExpr, KeyName: keyName, Value: fn})
+		} else if p.cur.kind == tokColon {
+			p.next()
+			val := p.parseAssignExpr(true)
+			if p.err != nil {
+				return nil
+			}
+			props = append(props, ObjProp{Sp: Span{Start: pStart, End: val.Span().End}, Kind: ObjPropInit, Computed: computed, Key: keyExpr, KeyName: keyName, Value: val})
+		} else {
+			// Shorthand property or cover initialized name (for destructuring assignment).
+			if computed || keyName == "" {
+				p.fail("Expected ':' in object literal", p.cur.start)
+				return nil
+			}
+			var val Expr = &IdentExpr{Sp: keyExpr.Span(), Name: keyName}
+			if p.cur.kind == tokAssign {
+				p.next()
+				def := p.parseAssignExpr(true)
+				val = &AssignExpr{Sp: Span{Start: pStart, End: def.Span().End}, Op: "=", Left: val, Right: def}
+			}
+			props = append(props, ObjProp{Sp: Span{Start: pStart, End: val.Span().End}, Kind: ObjPropInit, Shorthand: true, Key: keyExpr, KeyName: keyName, Value: val})
+		}
+		if p.cur.kind == tokComma {
+			p.next()
+			continue
+		}
+		break
+	}
+	closeTok := p.expect(tokRBrace)
+	return &ObjectExpr{Sp: Span{Start: open.start, End: closeTok.end}, Props: props}
+}
+
+func (p *parser) parseFuncExpr(isAsync bool) *FuncExpr {
+	// Parse function [*] [name] (params) { body }.
+	start := p.cur.start
+	p.expect(tokFunction)
+	isGen := false
+	if p.cur.kind == tokStar {
+		isGen = true
+		p.next()
+	}
+	name := ""
+	if p.cur.kind == tokIdent {
+		name = p.next().text
+	}
+	if p.typescript && p.cur.kind == tokLT {
+		p.skipTypeArgsOrParams()
+	}
+	params := p.parseParamList(false)
+	if p.typescript && p.cur.kind == tokColon {
+		p.next()
+		p.skipTSType()
+	}
+	p.inFunc++
+	if isAsync {
+		p.inAsync++
+	}
+	if isGen {
+		p.inGen++
+	}
+	body := p.parseBlock()
+	if isGen {
+		p.inGen--
+	}
+	if isAsync {
+		p.inAsync--
+	}
+	p.inFunc--
+	if p.err != nil {
+		return nil
+	}
+	return &FuncExpr{
+		Sp:        Span{Start: start, End: body.Sp.End},
+		Name:      name,
+		Params:    params,
+		Body:      body,
+		Async:     isAsync,
+		Generator: isGen,
+	}
+}
+
+func (p *parser) parseClassExpr() *ClassExpr {
+	// Parse class [Name] [extends Super] { members... }.
+	start := p.cur.start
+	p.expect(tokClass)
+	name := ""
+	if p.cur.kind == tokIdent {
+		name = p.next().text
+	}
+	if p.typescript && p.cur.kind == tokLT {
+		p.skipTypeArgsOrParams()
+	}
+	var sup Expr
+	if p.cur.kind == tokExtends {
+		p.next()
+		sup = p.parseLeftHandSideExpr()
+	}
+	members, end := p.parseClassBody()
+	if p.err != nil {
+		return nil
+	}
+	return &ClassExpr{Sp: Span{Start: start, End: end}, Name: name, Super: sup, Members: members}
+}
+
+func (p *parser) parsePropertyKey() (Expr, string) {
+	// Parse an identifier, keyword, string, or number property key.
+	tok := p.cur
+	switch tok.kind {
+	case tokString:
+		p.next()
+		return &StrLit{Sp: Span{Start: tok.start, End: tok.end}, Val: tok.text}, tok.text
+	case tokNumber:
+		p.next()
+		return &NumLit{Sp: Span{Start: tok.start, End: tok.end}, Val: tok.num, Raw: tok.raw}, NumToString(tok.num)
+	case tokBigInt:
+		p.next()
+		return &BigIntLit{Sp: Span{Start: tok.start, End: tok.end}, Val: tok.bigInt, Raw: tok.raw}, tok.bigInt.String()
+	default:
+		prop := p.expectPropName()
+		return &IdentExpr{Sp: Span{Start: prop.start, End: prop.end}, Name: prop.text}, prop.text
+	}
+}
+
+func (p *parser) expectIdentName() token {
+	// Consume a binding/reference identifier token.
+	if p.cur.kind == tokIdent {
+		return p.next()
+	}
+	p.fail("Expected identifier", p.cur.start)
+	return p.cur
+}
+
+func (p *parser) expectPropName() token {
+	// Consume an identifier or reserved keyword allowed as a property name.
+	if p.cur.kind == tokIdent || p.cur.kind >= tokBreak {
+		tok := p.next()
+		if tok.text == "" {
+			tok.text = p.lex.src[tok.start:tok.end]
+		}
+		return tok
+	}
+	p.fail(fmt.Sprintf("Expected property name at %d", p.cur.start), p.cur.start)
+	return p.cur
+}
+
+// isBlankSource reports whether src contains only whitespace/comments.
+func isBlankSource(src string) bool {
+	return strings.TrimSpace(src) == ""
+}

@@ -1,0 +1,1077 @@
+package compiler
+
+import (
+	"math/big"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// tokenKind identifies a lexical token class.
+type tokenKind uint16
+
+const (
+	tokEOF tokenKind = iota
+	tokIdent
+	tokPrivateIdent
+	tokNumber
+	tokBigInt
+	tokString
+	tokNoSubTemplate // template without substitutions
+	tokTemplateHead  // template head ending with $ {
+	tokTemplateMid   // template middle }...$ {
+	tokTemplateTail  // template tail }...backtick
+
+	// Punctuators
+	tokLParen        // (
+	tokRParen        // )
+	tokLBrace        // {
+	tokRBrace        // }
+	tokLBracket      // [
+	tokRBracket      // ]
+	tokSemi          // ;
+	tokComma         // ,
+	tokDot           // .
+	tokSpread        // ...
+	tokQuestion      // ?
+	tokOptChain      // ?.
+	tokColon         // :
+	tokArrow         // =>
+	tokAt            // @
+	tokPlus          // +
+	tokMinus         // -
+	tokStar          // *
+	tokStarStar      // **
+	tokSlash         // /
+	tokPercent       // %
+	tokPlusPlus      // ++
+	tokMinusMinus    // --
+	tokBang          // !
+	tokTilde         // ~
+	tokAmp           // &
+	tokPipe          // |
+	tokCaret         // ^
+	tokAmpAmp        // &&
+	tokPipePipe      // ||
+	tokNullish       // ??
+	tokLT            // <
+	tokGT            // >
+	tokLE            // <=
+	tokGE            // >=
+	tokEq            // ==
+	tokNe            // !=
+	tokStrictEq      // ===
+	tokStrictNe      // !==
+	tokShl           // <<
+	tokShr           // >>
+	tokUShr          // >>>
+	tokAssign        // =
+	tokAddAssign     // +=
+	tokSubAssign     // -=
+	tokMulAssign     // *=
+	tokDivAssign     // /=
+	tokModAssign     // %=
+	tokPowAssign     // **=
+	tokShlAssign     // <<=
+	tokShrAssign     // >>=
+	tokUShrAssign    // >>>=
+	tokAndAssign     // &=
+	tokOrAssign      // |=
+	tokXorAssign     // ^=
+	tokLogAndAssign  // &&=
+	tokLogOrAssign   // ||=
+	tokNullishAssign // ??=
+
+	// Reserved keywords
+	tokBreak
+	tokCase
+	tokCatch
+	tokClass
+	tokConst
+	tokContinue
+	tokDebugger
+	tokDefault
+	tokDelete
+	tokDo
+	tokElse
+	tokExport
+	tokExtends
+	tokFalse
+	tokFinally
+	tokFor
+	tokFunction
+	tokIf
+	tokImport
+	tokIn
+	tokInstanceOf
+	tokNew
+	tokNull
+	tokReturn
+	tokSuper
+	tokSwitch
+	tokThis
+	tokThrow
+	tokTrue
+	tokTry
+	tokTypeof
+	tokVar
+	tokVoid
+	tokWhile
+	tokWith
+)
+
+var keywords = map[string]tokenKind{
+	"break":      tokBreak,
+	"case":       tokCase,
+	"catch":      tokCatch,
+	"class":      tokClass,
+	"const":      tokConst,
+	"continue":   tokContinue,
+	"debugger":   tokDebugger,
+	"default":    tokDefault,
+	"delete":     tokDelete,
+	"do":         tokDo,
+	"else":       tokElse,
+	"export":     tokExport,
+	"extends":    tokExtends,
+	"false":      tokFalse,
+	"finally":    tokFinally,
+	"for":        tokFor,
+	"function":   tokFunction,
+	"if":         tokIf,
+	"import":     tokImport,
+	"in":         tokIn,
+	"instanceof": tokInstanceOf,
+	"new":        tokNew,
+	"null":       tokNull,
+	"return":     tokReturn,
+	"super":      tokSuper,
+	"switch":     tokSwitch,
+	"this":       tokThis,
+	"throw":      tokThrow,
+	"true":       tokTrue,
+	"try":        tokTry,
+	"typeof":     tokTypeof,
+	"var":        tokVar,
+	"void":       tokVoid,
+	"while":      tokWhile,
+	"with":       tokWith,
+}
+
+// token holds a single lexed token with its span and decoded payload.
+type token struct {
+	kind       tokenKind
+	start      uint32
+	end        uint32
+	lineBefore bool
+	escaped    bool
+	text       string
+	raw        string
+	validCook  bool
+	num        float64
+	bigInt     *big.Int
+}
+
+// lexer tokenizes JavaScript and TypeScript source text.
+type lexer struct {
+	src string
+	pos int
+	err *CompileError
+}
+
+func newLexer(src string) *lexer {
+	// Initialize lexer and skip leading UTF-8 BOM or hashbang line if present.
+	l := &lexer{src: src}
+	if strings.HasPrefix(src, "\uFEFF") {
+		l.pos = len("\uFEFF")
+	}
+	if strings.HasPrefix(l.src[l.pos:], "#!") {
+		for l.pos < len(l.src) && l.src[l.pos] != '\n' && l.src[l.pos] != '\r' {
+			l.pos++
+		}
+	}
+	return l
+}
+
+func (l *lexer) fail(msg string, at int) token {
+	if l.err == nil {
+		l.err = parseErrorAt(msg, uint32(at))
+	}
+	return token{kind: tokEOF, start: uint32(at), end: uint32(at)}
+}
+
+func (l *lexer) failRaw(msg string, at int) token {
+	if l.err == nil {
+		off := uint32(at)
+		l.err = &CompileError{
+			Kind:    DiagnosticParseError,
+			Message: msg,
+			Offset:  &off,
+		}
+	}
+	return token{kind: tokEOF, start: uint32(at), end: uint32(at)}
+}
+
+func isLineTerm(r rune) bool {
+	return r == '\n' || r == '\r' || r == '\u2028' || r == '\u2029'
+}
+
+func isIdentStart(r rune) bool {
+	return r == '$' || r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= 0x80 && unicode.IsLetter(r))
+}
+
+func isIdentPart(r rune) bool {
+	return isIdentStart(r) || (r >= '0' && r <= '9') || r == '\u200C' || r == '\u200D' || (r >= 0x80 && (unicode.IsDigit(r) || unicode.IsMark(r) || unicode.Is(unicode.Pc, r)))
+}
+
+func isHexDigit(b byte) bool {
+	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+func hexVal(b byte) int {
+	switch {
+	case b >= '0' && b <= '9':
+		return int(b - '0')
+	case b >= 'a' && b <= 'f':
+		return int(b-'a') + 10
+	case b >= 'A' && b <= 'F':
+		return int(b-'A') + 10
+	default:
+		return -1
+	}
+}
+
+// skipSpaceAndComments advances past whitespace and JS comments, returning whether a line terminator was crossed.
+func (l *lexer) skipSpaceAndComments() bool {
+	sawLine := false
+	for l.pos < len(l.src) {
+		ch := l.src[l.pos]
+		// Handle ASCII whitespace and line terminators quickly.
+		if ch == ' ' || ch == '\t' || ch == '\v' || ch == '\f' {
+			l.pos++
+			continue
+		}
+		if ch == '\n' || ch == '\r' {
+			sawLine = true
+			l.pos++
+			continue
+		}
+		// Handle single-line and multi-line comments.
+		if ch == '/' && l.pos+1 < len(l.src) {
+			next := l.src[l.pos+1]
+			if next == '/' {
+				l.pos += 2
+				for l.pos < len(l.src) {
+					r, sz := utf8.DecodeRuneInString(l.src[l.pos:])
+					if isLineTerm(r) {
+						break
+					}
+					l.pos += sz
+				}
+				continue
+			}
+			if next == '*' {
+				start := l.pos
+				l.pos += 2
+				closed := false
+				for l.pos < len(l.src) {
+					if l.src[l.pos] == '*' && l.pos+1 < len(l.src) && l.src[l.pos+1] == '/' {
+						l.pos += 2
+						closed = true
+						break
+					}
+					r, sz := utf8.DecodeRuneInString(l.src[l.pos:])
+					if isLineTerm(r) {
+						sawLine = true
+					}
+					l.pos += sz
+				}
+				if !closed {
+					l.fail("Unterminated comment", start)
+					return sawLine
+				}
+				continue
+			}
+		}
+		// Handle non-ASCII Unicode whitespace and line separators.
+		if ch >= 0x80 {
+			r, sz := utf8.DecodeRuneInString(l.src[l.pos:])
+			if isLineTerm(r) {
+				sawLine = true
+				l.pos += sz
+				continue
+			}
+			if unicode.IsSpace(r) || r == '\uFEFF' {
+				l.pos += sz
+				continue
+			}
+		}
+		break
+	}
+	return sawLine
+}
+
+// nextToken scans and returns the next lexical token.
+func (l *lexer) nextToken() token {
+	// Skip whitespace/comments, then dispatch by leading character.
+	lineBefore := l.skipSpaceAndComments()
+	if l.err != nil || l.pos >= len(l.src) {
+		return token{kind: tokEOF, start: uint32(l.pos), end: uint32(l.pos), lineBefore: lineBefore}
+	}
+	start := l.pos
+	ch := l.src[l.pos]
+
+	// Dispatch identifiers, private identifiers, numbers, strings, and templates.
+	if ch == '#' {
+		return l.scanPrivateIdent(start, lineBefore)
+	}
+	if ch == '\'' || ch == '"' {
+		return l.scanString(start, lineBefore)
+	}
+	if ch == 0x60 {
+		return l.scanTemplate(start, lineBefore, true)
+	}
+	if (ch >= '0' && ch <= '9') || (ch == '.' && l.pos+1 < len(l.src) && l.src[l.pos+1] >= '0' && l.src[l.pos+1] <= '9') {
+		return l.scanNumber(start, lineBefore)
+	}
+	if ch == '\\' || ch == '$' || ch == '_' || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch >= 0x80 {
+		r, _ := utf8.DecodeRuneInString(l.src[l.pos:])
+		if ch == '\\' || isIdentStart(r) {
+			return l.scanIdent(start, lineBefore)
+		}
+	}
+	return l.scanPunct(start, lineBefore)
+}
+
+func (l *lexer) scanPrivateIdent(start int, lineBefore bool) token {
+	// Scan identifier body after '#' and attach '#' prefix.
+	l.pos++ // skip '#'
+	tok := l.scanIdent(start+1, lineBefore)
+	if l.err != nil {
+		return tok
+	}
+
+	// Mark as private identifier spanning from '#'.
+	tok.kind = tokPrivateIdent
+	tok.start = uint32(start)
+	tok.text = "#" + tok.text
+	return tok
+}
+
+func (l *lexer) scanUnicodeEscape(at int) (rune, bool) {
+	if l.pos+1 >= len(l.src) || l.src[l.pos] != '\\' || l.src[l.pos+1] != 'u' {
+		l.fail("Invalid Unicode escape sequence", at)
+		return 0, false
+	}
+	l.pos += 2
+	// Handle braced \u{H...} code point escape.
+	if l.pos < len(l.src) && l.src[l.pos] == '{' {
+		l.pos++
+		var val rune
+		digits := 0
+		for l.pos < len(l.src) && l.src[l.pos] != '}' {
+			v := hexVal(l.src[l.pos])
+			if v < 0 {
+				l.fail("Invalid Unicode escape sequence", at)
+				return 0, false
+			}
+			val = (val << 4) | rune(v)
+			if val > 0x10FFFF {
+				l.fail("Code point out of bounds", at)
+				return 0, false
+			}
+			digits++
+			l.pos++
+		}
+		if digits == 0 || l.pos >= len(l.src) || l.src[l.pos] != '}' {
+			l.fail("Invalid Unicode escape sequence", at)
+			return 0, false
+		}
+		l.pos++
+		return val, true
+	}
+	// Handle fixed 4-digit \uXXXX escape.
+	if l.pos+4 > len(l.src) {
+		l.fail("Invalid Unicode escape sequence", at)
+		return 0, false
+	}
+	var val rune
+	for i := 0; i < 4; i++ {
+		v := hexVal(l.src[l.pos+i])
+		if v < 0 {
+			l.fail("Invalid Unicode escape sequence", at)
+			return 0, false
+		}
+		val = (val << 4) | rune(v)
+	}
+	l.pos += 4
+	return val, true
+}
+
+func (l *lexer) scanIdent(start int, lineBefore bool) token {
+	var b strings.Builder
+	escaped := false
+	first := true
+	// Consume identifier characters and any \u escapes.
+	for l.pos < len(l.src) {
+		ch := l.src[l.pos]
+		if ch == '\\' {
+			r, ok := l.scanUnicodeEscape(l.pos)
+			if !ok {
+				return token{kind: tokEOF, start: uint32(start), end: uint32(l.pos)}
+			}
+			if (first && !isIdentStart(r)) || (!first && !isIdentPart(r)) {
+				return l.fail("Invalid identifier escape", start)
+			}
+			b.WriteRune(r)
+			escaped = true
+			first = false
+			continue
+		}
+		r, sz := utf8.DecodeRuneInString(l.src[l.pos:])
+		if first {
+			if !isIdentStart(r) {
+				return l.fail("Unexpected character", start)
+			}
+			first = false
+		} else if !isIdentPart(r) {
+			break
+		}
+		b.WriteRune(r)
+		l.pos += sz
+	}
+	text := b.String()
+	kind := tokIdent
+	if !escaped {
+		if kw, ok := keywords[text]; ok {
+			kind = kw
+		}
+	}
+	return token{
+		kind:       kind,
+		start:      uint32(start),
+		end:        uint32(l.pos),
+		lineBefore: lineBefore,
+		escaped:    escaped,
+		text:       text,
+	}
+}
+
+func (l *lexer) scanNumber(start int, lineBefore bool) token {
+	isFloat := false
+	radix := 10
+	digitStart := l.pos
+
+	// Detect radix prefixes (0x, 0b, 0o).
+	if l.src[l.pos] == '0' && l.pos+1 < len(l.src) {
+		next := l.src[l.pos+1]
+		switch next {
+		case 'x', 'X':
+			radix = 16
+			l.pos += 2
+			digitStart = l.pos
+		case 'b', 'B':
+			radix = 2
+			l.pos += 2
+			digitStart = l.pos
+		case 'o', 'O':
+			radix = 8
+			l.pos += 2
+			digitStart = l.pos
+		}
+	}
+
+	// Scan integer part digits with optional numeric separators.
+	scanDigits := func(base int) int {
+		count := 0
+		prevSep := false
+		for l.pos < len(l.src) {
+			c := l.src[l.pos]
+			if c == '_' {
+				if count == 0 || prevSep {
+					l.fail("Numeric separator is not allowed here", l.pos)
+					return count
+				}
+				prevSep = true
+				l.pos++
+				continue
+			}
+			ok := false
+			switch base {
+			case 2:
+				ok = c == '0' || c == '1'
+			case 8:
+				ok = c >= '0' && c <= '7'
+			case 10:
+				ok = c >= '0' && c <= '9'
+			case 16:
+				ok = isHexDigit(c)
+			}
+			if !ok {
+				break
+			}
+			prevSep = false
+			count++
+			l.pos++
+		}
+		if prevSep {
+			l.fail("Numeric separator is not allowed at end of literal", l.pos-1)
+		}
+		return count
+	}
+
+	intDigits := scanDigits(radix)
+	if l.err != nil {
+		return token{kind: tokEOF, start: uint32(start), end: uint32(l.pos)}
+	}
+	if radix != 10 && intDigits == 0 {
+		return l.fail("Expected digits after radix prefix", start)
+	}
+
+	// Scan optional fractional and exponent parts for base-10 literals.
+	if radix == 10 {
+		if l.pos < len(l.src) && l.src[l.pos] == '.' {
+			isFloat = true
+			l.pos++
+			scanDigits(10)
+			if l.err != nil {
+				return token{kind: tokEOF, start: uint32(start), end: uint32(l.pos)}
+			}
+		}
+		if l.pos < len(l.src) && (l.src[l.pos] == 'e' || l.src[l.pos] == 'E') {
+			isFloat = true
+			l.pos++
+			if l.pos < len(l.src) && (l.src[l.pos] == '+' || l.src[l.pos] == '-') {
+				l.pos++
+			}
+			if scanDigits(10) == 0 {
+				return l.fail("Missing exponent digits", start)
+			}
+		}
+	}
+
+	// Handle BigInt 'n' suffix.
+	if l.pos < len(l.src) && l.src[l.pos] == 'n' {
+		if isFloat {
+			return l.fail("Invalid BigInt literal", start)
+		}
+		rawDigits := strings.ReplaceAll(l.src[digitStart:l.pos], "_", "")
+		l.pos++
+		bi, ok := new(big.Int).SetString(rawDigits, radix)
+		if !ok {
+			return l.fail("Invalid BigInt literal", start)
+		}
+		if bi.BitLen() > maxBigIntBits {
+			return l.failRaw("RangeError: Maximum BigInt size exceeded", start)
+		}
+		return token{
+			kind:       tokBigInt,
+			start:      uint32(start),
+			end:        uint32(l.pos),
+			lineBefore: lineBefore,
+			raw:        l.src[start:l.pos],
+			bigInt:     bi,
+		}
+	}
+
+	// Reject identifier immediately following a number literal.
+	if l.pos < len(l.src) {
+		r, _ := utf8.DecodeRuneInString(l.src[l.pos:])
+		if isIdentStart(r) {
+			return l.fail("Identifier directly after number", l.pos)
+		}
+	}
+
+	raw := l.src[start:l.pos]
+	clean := strings.ReplaceAll(raw, "_", "")
+	var val float64
+	if radix == 10 {
+		val, _ = strconv.ParseFloat(clean, 64)
+	} else {
+		digits := strings.ReplaceAll(l.src[digitStart:l.pos], "_", "")
+		bi, ok := new(big.Int).SetString(digits, radix)
+		if !ok {
+			return l.fail("Invalid numeric literal", start)
+		}
+		val, _ = new(big.Float).SetInt(bi).Float64()
+	}
+
+	return token{
+		kind:       tokNumber,
+		start:      uint32(start),
+		end:        uint32(l.pos),
+		lineBefore: lineBefore,
+		raw:        raw,
+		num:        val,
+	}
+}
+
+func (l *lexer) scanString(start int, lineBefore bool) token {
+	quote := l.src[l.pos]
+	l.pos++
+	var b strings.Builder
+	// Scan string characters and escape sequences until matching quote.
+	for l.pos < len(l.src) {
+		ch := l.src[l.pos]
+		if ch == quote {
+			l.pos++
+			return token{
+				kind:       tokString,
+				start:      uint32(start),
+				end:        uint32(l.pos),
+				lineBefore: lineBefore,
+				text:       b.String(),
+			}
+		}
+		if ch == '\n' || ch == '\r' {
+			return l.fail("Unterminated string constant", start)
+		}
+		if ch == '\\' {
+			if !l.scanEscape(&b, false) {
+				return token{kind: tokEOF, start: uint32(start), end: uint32(l.pos)}
+			}
+			continue
+		}
+		r, sz := utf8.DecodeRuneInString(l.src[l.pos:])
+		b.WriteRune(r)
+		l.pos += sz
+	}
+	return l.fail("Unterminated string constant", start)
+}
+
+func (l *lexer) scanEscape(b *strings.Builder, inTemplate bool) bool {
+	escAt := l.pos
+	l.pos++ // skip backslash
+	if l.pos >= len(l.src) {
+		l.fail("Unterminated escape sequence", escAt)
+		return false
+	}
+	ch := l.src[l.pos]
+	// Handle line continuation inside string or template.
+	if ch == '\r' {
+		l.pos++
+		if l.pos < len(l.src) && l.src[l.pos] == '\n' {
+			l.pos++
+		}
+		return true
+	}
+	if ch == '\n' {
+		l.pos++
+		return true
+	}
+	switch ch {
+	case 'n':
+		l.pos++
+		b.WriteByte('\n')
+	case 'r':
+		l.pos++
+		b.WriteByte('\r')
+	case 't':
+		l.pos++
+		b.WriteByte('\t')
+	case 'b':
+		l.pos++
+		b.WriteByte('\b')
+	case 'f':
+		l.pos++
+		b.WriteByte('\f')
+	case 'v':
+		l.pos++
+		b.WriteByte('\v')
+	case '0':
+		l.pos++
+		b.WriteByte(0)
+	case 'x':
+		l.pos++
+		if l.pos+2 > len(l.src) || !isHexDigit(l.src[l.pos]) || !isHexDigit(l.src[l.pos+1]) {
+			if inTemplate {
+				return false
+			}
+			l.fail("Invalid hexadecimal escape sequence", escAt)
+			return false
+		}
+		val := (hexVal(l.src[l.pos]) << 4) | hexVal(l.src[l.pos+1])
+		l.pos += 2
+		b.WriteRune(rune(val))
+	case 'u':
+		l.pos-- // rewind to backslash
+		r, ok := l.scanUnicodeEscape(escAt)
+		if !ok {
+			return false
+		}
+		b.WriteRune(r)
+	default:
+		r, sz := utf8.DecodeRuneInString(l.src[l.pos:])
+		if r == '\u2028' || r == '\u2029' {
+			l.pos += sz
+			return true
+		}
+		b.WriteRune(r)
+		l.pos += sz
+	}
+	return true
+}
+
+// scanTemplate scans a template literal starting at backtick (isHead=true) or continuing after '}' (isHead=false).
+func (l *lexer) scanTemplate(start int, lineBefore bool, isHead bool) token {
+	l.pos++ // skip backtick or '}'
+	rawStart := l.pos
+	var cooked strings.Builder
+	validCook := true
+	// Read characters until closing backtick or template interpolation.
+	for l.pos < len(l.src) {
+		ch := l.src[l.pos]
+		if ch == 0x60 {
+			raw := normalizeTemplateRaw(l.src[rawStart:l.pos])
+			l.pos++
+			kind := tokTemplateTail
+			if isHead {
+				kind = tokNoSubTemplate
+			}
+			return token{
+				kind:       kind,
+				start:      uint32(start),
+				end:        uint32(l.pos),
+				lineBefore: lineBefore,
+				text:       cooked.String(),
+				raw:        raw,
+				validCook:  validCook,
+			}
+		}
+		if ch == '$' && l.pos+1 < len(l.src) && l.src[l.pos+1] == '{' {
+			raw := normalizeTemplateRaw(l.src[rawStart:l.pos])
+			l.pos += 2
+			kind := tokTemplateMid
+			if isHead {
+				kind = tokTemplateHead
+			}
+			return token{
+				kind:       kind,
+				start:      uint32(start),
+				end:        uint32(l.pos),
+				lineBefore: lineBefore,
+				text:       cooked.String(),
+				raw:        raw,
+				validCook:  validCook,
+			}
+		}
+		if ch == '\\' {
+			savedErr := l.err
+			if !l.scanEscape(&cooked, true) {
+				validCook = false
+				l.err = savedErr
+			}
+			continue
+		}
+		if ch == '\r' {
+			l.pos++
+			if l.pos < len(l.src) && l.src[l.pos] == '\n' {
+				l.pos++
+			}
+			cooked.WriteByte('\n')
+			continue
+		}
+		r, sz := utf8.DecodeRuneInString(l.src[l.pos:])
+		cooked.WriteRune(r)
+		l.pos += sz
+	}
+	return l.fail("Unterminated template literal", start)
+}
+
+func normalizeTemplateRaw(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	return strings.ReplaceAll(s, "\r", "\n")
+}
+
+// scanRegExp scans a regex literal starting at the opening '/' at startPos.
+func (l *lexer) scanRegExp(startPos int) (pattern, flags string, end uint32, ok bool) {
+	l.pos = startPos + 1 // skip '/'
+	inClass := false
+	patStart := l.pos
+	// Scan pattern body until unescaped '/' outside character classes.
+	for l.pos < len(l.src) {
+		ch := l.src[l.pos]
+		if ch == '\n' || ch == '\r' {
+			l.fail("Unterminated regular expression", startPos)
+			return "", "", 0, false
+		}
+		if ch == '\\' {
+			if l.pos+1 >= len(l.src) || l.src[l.pos+1] == '\n' || l.src[l.pos+1] == '\r' {
+				l.fail("Unterminated regular expression", startPos)
+				return "", "", 0, false
+			}
+			l.pos += 2
+			continue
+		}
+		if ch == '[' {
+			inClass = true
+			l.pos++
+			continue
+		}
+		if ch == ']' {
+			inClass = false
+			l.pos++
+			continue
+		}
+		if ch == '/' && !inClass {
+			pattern = l.src[patStart:l.pos]
+			l.pos++
+			flagStart := l.pos
+			for l.pos < len(l.src) {
+				r, sz := utf8.DecodeRuneInString(l.src[l.pos:])
+				if !isIdentPart(r) {
+					break
+				}
+				l.pos += sz
+			}
+			flags = l.src[flagStart:l.pos]
+			if !validRegExpFlags(flags) {
+				l.fail("Invalid regular expression flag", startPos+1)
+				return "", "", 0, false
+			}
+			return pattern, flags, uint32(l.pos), true
+		}
+		l.pos++
+	}
+	l.fail("Unterminated regular expression", startPos)
+	return "", "", 0, false
+}
+
+// validRegExpFlags validates ECMAScript regular expression flags (unique subset of dgimsuvy, not both u and v).
+func validRegExpFlags(flags string) bool {
+	var seen uint8
+	for i := 0; i < len(flags); i++ {
+		var bit uint8
+		switch flags[i] {
+		case 'd':
+			bit = 1 << 0
+		case 'g':
+			bit = 1 << 1
+		case 'i':
+			bit = 1 << 2
+		case 'm':
+			bit = 1 << 3
+		case 's':
+			bit = 1 << 4
+		case 'u':
+			bit = 1 << 5
+		case 'v':
+			bit = 1 << 6
+		case 'y':
+			bit = 1 << 7
+		default:
+			return false
+		}
+		if seen&bit != 0 {
+			return false
+		}
+		seen |= bit
+	}
+	// Flags 'u' and 'v' are mutually exclusive.
+	return seen&((1<<5)|(1<<6)) != ((1 << 5) | (1 << 6))
+}
+
+func (l *lexer) scanPunct(start int, lineBefore bool) token {
+	ch := l.src[l.pos]
+	l.pos++
+	next := byte(0)
+	if l.pos < len(l.src) {
+		next = l.src[l.pos]
+	}
+	next2 := byte(0)
+	if l.pos+1 < len(l.src) {
+		next2 = l.src[l.pos+1]
+	}
+	makeTok := func(k tokenKind) token {
+		return token{kind: k, start: uint32(start), end: uint32(l.pos), lineBefore: lineBefore}
+	}
+
+	// Match multi-character and single-character punctuators.
+	switch ch {
+	case '(':
+		return makeTok(tokLParen)
+	case ')':
+		return makeTok(tokRParen)
+	case '{':
+		return makeTok(tokLBrace)
+	case '}':
+		return makeTok(tokRBrace)
+	case '[':
+		return makeTok(tokLBracket)
+	case ']':
+		return makeTok(tokRBracket)
+	case ';':
+		return makeTok(tokSemi)
+	case ',':
+		return makeTok(tokComma)
+	case ':':
+		return makeTok(tokColon)
+	case '~':
+		return makeTok(tokTilde)
+	case '@':
+		return makeTok(tokAt)
+	case '.':
+		if next == '.' && next2 == '.' {
+			l.pos += 2
+			return makeTok(tokSpread)
+		}
+		return makeTok(tokDot)
+	case '?':
+		if next == '.' && !(next2 >= '0' && next2 <= '9') {
+			l.pos++
+			return makeTok(tokOptChain)
+		}
+		if next == '?' {
+			l.pos++
+			if next2 == '=' {
+				l.pos++
+				return makeTok(tokNullishAssign)
+			}
+			return makeTok(tokNullish)
+		}
+		return makeTok(tokQuestion)
+	case '+':
+		if next == '+' {
+			l.pos++
+			return makeTok(tokPlusPlus)
+		}
+		if next == '=' {
+			l.pos++
+			return makeTok(tokAddAssign)
+		}
+		return makeTok(tokPlus)
+	case '-':
+		if next == '-' {
+			l.pos++
+			return makeTok(tokMinusMinus)
+		}
+		if next == '=' {
+			l.pos++
+			return makeTok(tokSubAssign)
+		}
+		return makeTok(tokMinus)
+	case '*':
+		if next == '*' {
+			l.pos++
+			if next2 == '=' {
+				l.pos++
+				return makeTok(tokPowAssign)
+			}
+			return makeTok(tokStarStar)
+		}
+		if next == '=' {
+			l.pos++
+			return makeTok(tokMulAssign)
+		}
+		return makeTok(tokStar)
+	case '/':
+		if next == '=' {
+			l.pos++
+			return makeTok(tokDivAssign)
+		}
+		return makeTok(tokSlash)
+	case '%':
+		if next == '=' {
+			l.pos++
+			return makeTok(tokModAssign)
+		}
+		return makeTok(tokPercent)
+	case '!':
+		if next == '=' {
+			l.pos++
+			if next2 == '=' {
+				l.pos++
+				return makeTok(tokStrictNe)
+			}
+			return makeTok(tokNe)
+		}
+		return makeTok(tokBang)
+	case '=':
+		if next == '>' {
+			l.pos++
+			return makeTok(tokArrow)
+		}
+		if next == '=' {
+			l.pos++
+			if next2 == '=' {
+				l.pos++
+				return makeTok(tokStrictEq)
+			}
+			return makeTok(tokEq)
+		}
+		return makeTok(tokAssign)
+	case '<':
+		if next == '=' {
+			l.pos++
+			return makeTok(tokLE)
+		}
+		if next == '<' {
+			l.pos++
+			if next2 == '=' {
+				l.pos++
+				return makeTok(tokShlAssign)
+			}
+			return makeTok(tokShl)
+		}
+		return makeTok(tokLT)
+	case '>':
+		if next == '=' {
+			l.pos++
+			return makeTok(tokGE)
+		}
+		if next == '>' {
+			l.pos++
+			if next2 == '>' {
+				l.pos++
+				if l.pos < len(l.src) && l.src[l.pos] == '=' {
+					l.pos++
+					return makeTok(tokUShrAssign)
+				}
+				return makeTok(tokUShr)
+			}
+			if next2 == '=' {
+				l.pos++
+				return makeTok(tokShrAssign)
+			}
+			return makeTok(tokShr)
+		}
+		return makeTok(tokGT)
+	case '&':
+		if next == '&' {
+			l.pos++
+			if next2 == '=' {
+				l.pos++
+				return makeTok(tokLogAndAssign)
+			}
+			return makeTok(tokAmpAmp)
+		}
+		if next == '=' {
+			l.pos++
+			return makeTok(tokAndAssign)
+		}
+		return makeTok(tokAmp)
+	case '|':
+		if next == '|' {
+			l.pos++
+			if next2 == '=' {
+				l.pos++
+				return makeTok(tokLogOrAssign)
+			}
+			return makeTok(tokPipePipe)
+		}
+		if next == '=' {
+			l.pos++
+			return makeTok(tokOrAssign)
+		}
+		return makeTok(tokPipe)
+	case '^':
+		if next == '=' {
+			l.pos++
+			return makeTok(tokXorAssign)
+		}
+		return makeTok(tokCaret)
+	default:
+		return l.fail("Unexpected token", start)
+	}
+}

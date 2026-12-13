@@ -1,0 +1,456 @@
+package vm
+
+import (
+	"math"
+	"strconv"
+	"strings"
+)
+
+const (
+	// exactIntLimit is 2^53, the upper bound for exact IEEE-754 integer representation.
+	exactIntLimit uint64 = 1 << 53
+	// fastIndexLimit is 2^31, the exclusive upper bound for non-negative 31-bit array indices.
+	fastIndexLimit float64 = 2_147_483_648.0
+	// smallPowMax is the upper bound for square-and-multiply integer exponents in JsPow.
+	smallPowMax float64 = 1000.0
+	// int32Modulus is 2^32, used by ECMAScript ToInt32.
+	int32Modulus float64 = 4_294_967_296.0
+)
+
+// JsRem computes the ECMAScript remainder operator (x % y) with a fast path for
+// non-negative 32-bit integers and exact IEEE-754 semantics for all other values.
+func JsRem(x, y float64) float64 {
+	// Fast non-negative 32-bit integer path using bitmasking for powers of two.
+	ai, bi := int32(x), int32(y)
+	if ai >= 0 && bi > 0 && float64(ai) == x && float64(bi) == y {
+		if ai == 0 {
+			// Preserve -0.0 when x is -0.0 and +0.0 when x is +0.0.
+			return x
+		}
+		au, bu := uint32(ai), uint32(bi)
+		if bu&(bu-1) == 0 {
+			return float64(au & (bu - 1))
+		}
+		return float64(au % bu)
+	}
+	return jsRemSlow(x, y)
+}
+
+// jsRemSlow handles negative, large, fractional, and special IEEE-754 inputs for JsRem.
+func jsRemSlow(x, y float64) float64 {
+	// Exact integer path for values strictly below 2^53.
+	a, b := int64(x), int64(y)
+	if float64(a) == x && float64(b) == y && b != 0 &&
+		absUint64(a) < exactIntLimit && absUint64(b) < exactIntLimit {
+		r := float64(a % b)
+		if r == 0.0 && math.Signbit(x) {
+			return math.Copysign(0.0, -1.0)
+		}
+		return r
+	}
+
+	// Special IEEE-754 cases: zero divisor, NaN, and infinities.
+	if y == 0.0 || math.IsInf(x, 0) || math.IsNaN(x) || math.IsNaN(y) {
+		return math.NaN()
+	}
+	if math.IsInf(y, 0) {
+		return x
+	}
+	return math.Mod(x, y)
+}
+
+// absUint64 returns the magnitude of n as an unsigned 64-bit integer without overflow.
+func absUint64(n int64) uint64 {
+	if n < 0 {
+		return uint64(-n)
+	}
+	return uint64(n)
+}
+
+// JsPow computes ECMAScript exponentiation (x ** y / Math.pow):
+// square roots for +/-0.5, square-and-multiply for small non-negative integer exponents,
+// and IEEE-754 pow otherwise.
+func JsPow(x, y float64) float64 {
+	// ECMAScript specifies NaN when |x| == 1 and y is +/-Infinity.
+	if math.IsNaN(y) || ((x == 1.0 || x == -1.0) && math.IsInf(y, 0)) {
+		return math.NaN()
+	}
+
+	// Handle +/-0.5 via sqrt to match JavaScript engine rounding and +/-0 handling.
+	absX := math.Abs(x)
+	if y == 0.5 {
+		if absX == 0.0 {
+			return 0.0
+		}
+		if math.IsInf(absX, 1) {
+			return math.Inf(1)
+		}
+		return math.Sqrt(x)
+	}
+	if y == -0.5 {
+		if absX == 0.0 {
+			return math.Inf(1)
+		}
+		if math.IsInf(absX, 1) {
+			return 0.0
+		}
+		return 1.0 / math.Sqrt(x)
+	}
+
+	// Square-and-multiply for small non-negative integer exponents.
+	if y >= 0.0 && y <= smallPowMax && math.Trunc(y) == y {
+		n := uint32(y)
+		result := 1.0
+		base := x
+		for n != 0 {
+			if n&1 == 1 {
+				result *= base
+			}
+			base *= base
+			n >>= 1
+		}
+		return result
+	}
+	return math.Pow(x, y)
+}
+
+// FastIndex converts a non-negative 31-bit integer float64 into a slice index.
+// Indices outside [0, 2^31) or with fractional parts return (0, false).
+func FastIndex(x float64) (int, bool) {
+	if x >= 0.0 && x < fastIndexLimit {
+		i := int32(x)
+		if float64(i) == x {
+			return int(i), true
+		}
+	}
+	return 0, false
+}
+
+// ToInt32 implements ECMAScript ToInt32 conversion on a float64.
+func ToInt32(x float64) int32 {
+	// Zero, NaN, and infinities map to 0 per ECMAScript ToInt32.
+	if math.IsNaN(x) || math.IsInf(x, 0) || x == 0.0 {
+		return 0
+	}
+	n := math.Mod(math.Trunc(x), int32Modulus)
+	if n < 0 {
+		n += int32Modulus
+	}
+	return int32(uint32(n))
+}
+
+// arithNum evaluates a numeric binary arithmetic or comparison operation.
+func arithNum(op ArithOp, x, y float64) Value {
+	switch op {
+	case ArithAdd:
+		return NumValue(x + y)
+	case ArithSub:
+		return NumValue(x - y)
+	case ArithMul:
+		return NumValue(x * y)
+	case ArithDiv:
+		return NumValue(x / y)
+	case ArithMod:
+		return NumValue(JsRem(x, y))
+	case ArithLt:
+		return BoolValue(x < y)
+	case ArithLe:
+		return BoolValue(x <= y)
+	case ArithGt:
+		return BoolValue(x > y)
+	case ArithGe:
+		return BoolValue(x >= y)
+	case ArithStrictEq:
+		return BoolValue(x == y)
+	case ArithStrictNe:
+		return BoolValue(x != y)
+	default:
+		return UndefValue()
+	}
+}
+
+// compareNum evaluates a numeric relational or strict equality comparison.
+func compareNum(op ArithOp, x, y float64) bool {
+	switch op {
+	case ArithLt:
+		return x < y
+	case ArithLe:
+		return x <= y
+	case ArithGt:
+		return x > y
+	case ArithGe:
+		return x >= y
+	case ArithStrictEq:
+		return x == y
+	case ArithStrictNe:
+		return x != y
+	default:
+		return false
+	}
+}
+
+// truthy implements ECMAScript ToBoolean for a VM value.
+func (v *Vm) truthy(val Value) bool {
+	switch val.Kind {
+	case KindUndef, KindNull, KindUninit:
+		return false
+	case KindBool:
+		return val.Bool
+	case KindNum:
+		return val.Num != 0.0 && !math.IsNaN(val.Num)
+	case KindStr:
+		return len(v.Atoms.Get(val.Str)) > 0
+	case KindBig:
+		return v.BigOf(val).Sign() != 0
+	default:
+		return true
+	}
+}
+
+// toNumber converts a Value to an IEEE-754 float64 using ECMAScript ToNumber rules.
+func (v *Vm) toNumber(val Value) (float64, *Value) {
+	switch val.Kind {
+	case KindNum:
+		return val.Num, nil
+	case KindUndef:
+		return math.NaN(), nil
+	case KindNull:
+		return 0.0, nil
+	case KindBool:
+		if val.Bool {
+			return 1.0, nil
+		}
+		return 0.0, nil
+	case KindStr:
+		return parseJSNumber(v.Atoms.Get(val.Str)), nil
+	case KindSym, KindBig:
+		errVal := v.TypeError("Cannot convert value to a number.")
+		return 0.0, &errVal
+	default:
+		return math.NaN(), nil
+	}
+}
+
+// parseJSNumber parses a trimmed JavaScript numeric string into float64.
+func parseJSNumber(s string) float64 {
+	// Empty strings and explicit Infinity tokens are handled before ParseFloat.
+	trimmed := strings.TrimFunc(s, IsJSWhitespace)
+	if trimmed == "" {
+		return 0.0
+	}
+	if trimmed == "Infinity" || trimmed == "+Infinity" {
+		return math.Inf(1)
+	}
+	if trimmed == "-Infinity" {
+		return math.Inf(-1)
+	}
+
+	// Integer literals with a radix prefix.
+	if len(trimmed) > 2 && trimmed[0] == '0' {
+		base := 0
+		switch trimmed[1] {
+		case 'x', 'X':
+			base = 16
+		case 'o', 'O':
+			base = 8
+		case 'b', 'B':
+			base = 2
+		}
+		if base != 0 {
+			return parseRadixDigits(trimmed[2:], base)
+		}
+	}
+
+	// Decimal literals only: reject Go-only spellings such as "inf", "nan", hex floats, and underscores.
+	for i := 0; i < len(trimmed); i++ {
+		c := trimmed[i]
+		if (c < '0' || c > '9') && c != '.' && c != 'e' && c != 'E' && c != '+' && c != '-' {
+			return math.NaN()
+		}
+	}
+	f, err := strconv.ParseFloat(trimmed, 64)
+	if err != nil {
+		// Overflow parses to an infinity, which ParseFloat reports alongside a range error.
+		if ne, ok := err.(*strconv.NumError); ok && ne.Err == strconv.ErrRange {
+			return f
+		}
+		return math.NaN()
+	}
+	return f
+}
+
+// parseRadixDigits parses unsigned digits in base, returning NaN for any invalid digit.
+func parseRadixDigits(s string, base int) float64 {
+	n := 0.0
+	for i := 0; i < len(s); i++ {
+		d := digitValue(s[i])
+		if d < 0 || d >= base {
+			return math.NaN()
+		}
+		n = n*float64(base) + float64(d)
+	}
+	return n
+}
+
+// digitValue returns the numeric value of an ASCII digit or letter, or -1.
+func digitValue(c byte) int {
+	switch {
+	case c >= '0' && c <= '9':
+		return int(c - '0')
+	case c >= 'a' && c <= 'z':
+		return int(c-'a') + 10
+	case c >= 'A' && c <= 'Z':
+		return int(c-'A') + 10
+	default:
+		return -1
+	}
+}
+
+// toStringText converts a Value into its ECMAScript string representation.
+func (v *Vm) toStringText(val Value) (string, *Value) {
+	switch val.Kind {
+	case KindStr:
+		return v.Atoms.Get(val.Str), nil
+	case KindUndef:
+		return "undefined", nil
+	case KindNull:
+		return "null", nil
+	case KindBool:
+		if val.Bool {
+			return "true", nil
+		}
+		return "false", nil
+	case KindNum:
+		return formatJSNumber(val.Num), nil
+	case KindBig:
+		return v.BigOf(val).String(), nil
+	case KindSym:
+		errVal := v.TypeError("Cannot convert a Symbol value to a string.")
+		return "", &errVal
+	default:
+		return "[object Object]", nil
+	}
+}
+
+// formatJSNumber formats a float64 following ECMAScript Number::toString conventions.
+func formatJSNumber(x float64) string {
+	// Format special IEEE-754 values explicitly before general decimal formatting.
+	if math.IsNaN(x) {
+		return "NaN"
+	}
+	if x == 0.0 {
+		return "0"
+	}
+	if math.IsInf(x, 1) {
+		return "Infinity"
+	}
+	if math.IsInf(x, -1) {
+		return "-Infinity"
+	}
+
+	// Split the shortest round-tripping digits from the decimal exponent.
+	sign := ""
+	if x < 0 {
+		sign = "-"
+		x = -x
+	}
+	sci := strconv.FormatFloat(x, 'e', -1, 64)
+	mant, expText, _ := strings.Cut(sci, "e")
+	digits := strings.Replace(mant, ".", "", 1)
+	exp, _ := strconv.Atoi(expText)
+	k := len(digits)
+	n := exp + 1
+
+	// Lay the digits out as an integer, a fraction, or scientific notation per Number::toString.
+	switch {
+	case k <= n && n <= 21:
+		return sign + digits + strings.Repeat("0", n-k)
+	case 0 < n && n <= 21:
+		return sign + digits[:n] + "." + digits[n:]
+	case -6 < n && n <= 0:
+		return sign + "0." + strings.Repeat("0", -n) + digits
+	}
+	expSign := "+"
+	if n-1 < 0 {
+		expSign = "-"
+	}
+	e := strconv.Itoa(abs(n - 1))
+	if k == 1 {
+		return sign + digits + "e" + expSign + e
+	}
+	return sign + digits[:1] + "." + digits[1:] + "e" + expSign + e
+}
+
+// abs returns the magnitude of n.
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
+}
+
+// typeofStr returns the ECMAScript typeof string for val.
+func (v *Vm) typeofStr(val Value) string {
+	switch val.Kind {
+	case KindUndef, KindUninit:
+		return "undefined"
+	case KindNull:
+		return "object"
+	case KindBool:
+		return "boolean"
+	case KindNum:
+		return "number"
+	case KindStr:
+		return "string"
+	case KindSym:
+		return "symbol"
+	case KindBig:
+		return "bigint"
+	case KindObj:
+		k := v.Heap.Get(val.Obj).Kind
+		if k == ObjClosure || k == ObjNative || k == ObjBound {
+			return "function"
+		}
+		return "object"
+	default:
+		return "undefined"
+	}
+}
+
+// boolNum converts a boolean to its numeric value, as ToNumber does.
+func boolNum(b bool) float64 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// abstractEq implements ECMAScript Abstract Equality Comparison (==).
+func (v *Vm) abstractEq(a, b Value) bool {
+	// Same-kind values use strict equality; null and undefined match each other.
+	if a.Kind == b.Kind {
+		return v.StrictEq(a, b)
+	}
+	if (a.Kind == KindNull && b.Kind == KindUndef) ||
+		(a.Kind == KindUndef && b.Kind == KindNull) {
+		return true
+	}
+
+	// Booleans compare as numbers against whatever the other operand is, so
+	// true == Symbol() is false rather than a failed ToNumber(Symbol).
+	if a.Kind == KindBool {
+		return v.abstractEq(NumValue(boolNum(a.Bool)), b)
+	}
+	if b.Kind == KindBool {
+		return v.abstractEq(a, NumValue(boolNum(b.Bool)))
+	}
+
+	// Coerce strings and numbers to numeric comparison.
+	if a.Kind == KindNum && b.Kind == KindStr {
+		return a.Num == parseJSNumber(v.Atoms.Get(b.Str))
+	}
+	if a.Kind == KindStr && b.Kind == KindNum {
+		return parseJSNumber(v.Atoms.Get(a.Str)) == b.Num
+	}
+	return false
+}

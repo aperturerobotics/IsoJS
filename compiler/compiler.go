@@ -1,0 +1,2966 @@
+package compiler
+
+import (
+	"math"
+	"math/big"
+)
+
+// Compile parses and compiles a JavaScript or TypeScript program into bytecode.
+func Compile(source string, typescript bool, atoms *Strings) (*Program, *CompileError) {
+	return compileAs(source, typescript, atoms, false, false)
+}
+
+// CompileModule compiles a synchronous named module where top-level return yields
+// the module value directly and top-level await / for-await are rejected.
+func CompileModule(source string, typescript bool, atoms *Strings) (*Program, *CompileError) {
+	return compileAs(source, typescript, atoms, false, true)
+}
+
+// CompileInternal compiles an internal runtime prelude where $Call and $ArraySet
+// lower directly to bytecode call/element-store sequences.
+func CompileInternal(source string, atoms *Strings) (*Program, *CompileError) {
+	return compileAs(source, false, atoms, true, false)
+}
+
+func compileAs(source string, typescript bool, atoms *Strings, internal, syncModule bool) (*Program, *CompileError) {
+	// Reject empty or whitespace-only source.
+	if isBlankSource(source) {
+		return nil, &CompileError{
+			Kind:    DiagnosticParseError,
+			Message: "Code cannot be empty.",
+		}
+	}
+	if atoms == nil {
+		atoms = NewStrings()
+	}
+
+	// Parse source into AST.
+	p := newParser(source, typescript, syncModule)
+	ast, err := p.parseProgram()
+	if err != nil {
+		return nil, err
+	}
+
+	// Run semantic scope, capture, and constant-folding analysis.
+	sem, err := analyzeProgram(ast)
+	if err != nil {
+		return nil, err
+	}
+
+	// Emit bytecode for the program and all nested prototypes.
+	c := newBytecodeCompiler(source, sem, atoms, typescript, internal, syncModule)
+	if err := c.compileProgram(ast); err != nil {
+		return nil, err
+	}
+	return &Program{
+		Protos:           c.protos,
+		Consts:           c.consts,
+		BigInts:          c.bigints,
+		Globals:          c.globals,
+		Templates:        c.templates,
+		NamesConstructor: c.namesConstructor,
+	}, nil
+}
+
+// storageKind describes how a symbol is stored in the current function frame.
+type storageKind uint8
+
+const (
+	storeLocal storageKind = iota
+	storeCell
+	storeUpval
+)
+
+type symStore struct {
+	kind  storageKind
+	index uint32
+	tdz   bool
+	isCon bool
+}
+
+type controlKind uint8
+
+const (
+	ctrlLoop controlKind = iota
+	ctrlSwitch
+	ctrlLabel
+	ctrlTryFinally
+)
+
+type controlEntry struct {
+	kind      controlKind
+	labels    []string
+	breaks    []int
+	continues []int
+	iterSlot  uint32
+	hasIter   bool
+	iterAsync bool
+	finBlock  *BlockStmt
+}
+
+type fnState struct {
+	fnScope     int
+	code        []Op
+	pos         []uint32
+	barrier     int
+	nlocals     uint32
+	callees     [][2]uint32
+	sites       [][3]uint32
+	captures    []Capture
+	stores      map[symID]symStore
+	controls    []controlEntry
+	isAsync     bool
+	isGenerator bool
+	isArrow     bool
+	isCtor      bool
+	isDerived   bool
+	hasHome     bool
+	needsExtra  bool
+	pendingLbls []string
+}
+
+type bytecodeCompiler struct {
+	source           string
+	sem              *semanticInfo
+	atoms            *Strings
+	typescript       bool
+	internal         bool
+	syncModule       bool
+	pos              uint32
+	protos           []*FuncProto
+	consts           []Value
+	numConsts        map[uint64]uint32
+	strConsts        map[string]uint32
+	bigints          []*big.Int
+	globals          []Atom
+	globalOf         map[Atom]uint32
+	templates        []TemplateSite
+	namesConstructor bool
+	fns              []*fnState
+	err              *CompileError
+}
+
+func newBytecodeCompiler(source string, sem *semanticInfo, atoms *Strings, typescript, internal, syncModule bool) *bytecodeCompiler {
+	// Initialize compiler tables and constant deduplication maps.
+	return &bytecodeCompiler{
+		source:     source,
+		sem:        sem,
+		atoms:      atoms,
+		typescript: typescript,
+		internal:   internal,
+		syncModule: syncModule,
+		numConsts:  make(map[uint64]uint32),
+		strConsts:  make(map[string]uint32),
+		globalOf:   make(map[Atom]uint32),
+	}
+}
+
+func (c *bytecodeCompiler) cur() *fnState {
+	return c.fns[len(c.fns)-1]
+}
+
+func (c *bytecodeCompiler) atom(s string) Atom {
+	if s == "constructor" {
+		c.namesConstructor = true
+	}
+	return c.atoms.Intern(s)
+}
+
+func (c *bytecodeCompiler) globalIdx(name string) uint32 {
+	// Intern global name into the program's globals table.
+	a := c.atom(name)
+	if idx, ok := c.globalOf[a]; ok {
+		return idx
+	}
+	idx := uint32(len(c.globals))
+	c.globals = append(c.globals, a)
+	c.globalOf[a] = idx
+	return idx
+}
+
+func (c *bytecodeCompiler) addNumConst(n float64) uint32 {
+	// Deduplicate float64 constants by canonical IEEE-754 bit pattern.
+	if math.IsNaN(n) {
+		n = math.NaN()
+	}
+	bits := math.Float64bits(n)
+	if idx, ok := c.numConsts[bits]; ok {
+		return idx
+	}
+	idx := uint32(len(c.consts))
+	c.consts = append(c.consts, NumValue(n))
+	c.numConsts[bits] = idx
+	return idx
+}
+
+func (c *bytecodeCompiler) addStrConst(s string) uint32 {
+	// Deduplicate string constants in the program's constant pool.
+	if idx, ok := c.strConsts[s]; ok {
+		return idx
+	}
+	idx := uint32(len(c.consts))
+	c.consts = append(c.consts, StrValue(s))
+	c.strConsts[s] = idx
+	return idx
+}
+
+func (c *bytecodeCompiler) newLocal() uint32 {
+	// Allocate the next local register slot in the active function frame.
+	f := c.cur()
+	slot := f.nlocals
+	f.nlocals++
+	return slot
+}
+
+func (c *bytecodeCompiler) here() uint32 {
+	// Mark a jump target barrier so peephole fusion does not cross basic block boundaries.
+	f := c.cur()
+	f.barrier = len(f.code)
+	return uint32(len(f.code))
+}
+
+func (c *bytecodeCompiler) patch(at int) {
+	// Patch the jump target of instruction at to the current bytecode offset.
+	target := c.here()
+	c.cur().code[at].A = target
+}
+
+func (c *bytecodeCompiler) patchTo(at int, target uint32) {
+	c.cur().code[at].A = target
+}
+
+// emit appends op with peephole fusion against preceding instructions in the same basic block.
+func (c *bytecodeCompiler) emit(op Op) int {
+	// Attempt peephole fusions before appending op and its source offset.
+	pos := c.pos
+	f := c.cur()
+
+	// Fuse GetLocal2(a, b) + Lt/Le + JumpIfFalse(t) into JumpIfFalseLtLocal/LeLocal.
+	if op.Code == OpJumpIfFalse {
+		n := len(f.code)
+		if n >= 2 && f.barrier+2 <= n && f.code[n-2].Code == OpGetLocal2 {
+			a, b := f.code[n-2].A, f.code[n-2].B
+			if a <= math.MaxUint16 && b <= math.MaxUint16 {
+				ab := a | (b << 16)
+				var fusedCode OpCode
+				switch f.code[n-1].Code {
+				case OpLt:
+					fusedCode = OpJumpIfFalseLtLocal
+				case OpLe:
+					fusedCode = OpJumpIfFalseLeLocal
+				}
+				if fusedCode != 0 {
+					cmpPos := f.pos[n-1]
+					f.code = f.code[:n-1]
+					f.pos = f.pos[:n-1]
+					f.code[n-2] = Op{Code: fusedCode, A: op.A, B: ab}
+					f.pos[n-2] = cmpPos
+					return n - 2
+				}
+			}
+		}
+	}
+
+	// Fuse single-instruction predecessor patterns when no jump lands between them.
+	if f.barrier != len(f.code) && len(f.code) > 0 {
+		lastIdx := len(f.code) - 1
+		prev := f.code[lastIdx]
+
+		// Int(k) + Arith -> AddI/SubI/MulI/DivI/ArithI.
+		if prev.Code == OpInt {
+			if arith, ok := ArithOf(op.Code); ok {
+				f.pos[lastIdx] = pos
+				switch arith {
+				case ArithAdd:
+					f.code[lastIdx] = Op{Code: OpAddI, I: prev.I}
+				case ArithSub:
+					f.code[lastIdx] = Op{Code: OpSubI, I: prev.I}
+				case ArithMul:
+					f.code[lastIdx] = Op{Code: OpMulI, I: prev.I}
+				case ArithDiv:
+					f.code[lastIdx] = Op{Code: OpDivI, I: prev.I}
+				default:
+					f.code[lastIdx] = Op{Code: OpArithI, Arith: arith, I: prev.I}
+				}
+				return lastIdx
+			}
+		}
+
+		// GetLocal(a) + GetLocal(b) -> GetLocal2(a, b).
+		if prev.Code == OpGetLocal && op.Code == OpGetLocal {
+			f.code[lastIdx] = Op{Code: OpGetLocal2, A: prev.A, B: op.A}
+			return lastIdx
+		}
+
+		// GetLocal(i) + GetProp(a, _) -> GetPropLocal(i, a).
+		if prev.Code == OpGetLocal && op.Code == OpGetProp && prev.A <= math.MaxUint16 {
+			f.pos[lastIdx] = pos
+			f.code[lastIdx] = Op{Code: OpGetPropLocal, A: prev.A, B: op.A}
+			return lastIdx
+		}
+
+		// GetLocal2(a, b) + GetProp(k, _) -> GetLocal(a) + GetPropLocal(b, k).
+		if prev.Code == OpGetLocal2 && op.Code == OpGetProp && prev.B <= math.MaxUint16 {
+			f.code[lastIdx] = Op{Code: OpGetLocal, A: prev.A}
+			f.code = append(f.code, Op{Code: OpGetPropLocal, A: prev.B, B: op.A})
+			f.pos = append(f.pos, pos)
+			return len(f.code) - 1
+		}
+
+		// ArithI(cmp, k) + JumpIfFalse(t) -> JumpUnlessI(cmp, k, t).
+		if prev.Code == OpArithI && prev.Arith.IsComparison() && op.Code == OpJumpIfFalse {
+			f.code[lastIdx] = Op{Code: OpJumpUnlessI, A: op.A, Arith: prev.Arith, I: prev.I}
+			return lastIdx
+		}
+
+		// ArithLocals(Lt/Le, a, b) + JumpIfFalse(t) -> JumpIfFalseLtLocal/LeLocal.
+		if prev.Code == OpArithLocals && op.Code == OpJumpIfFalse && prev.A <= math.MaxUint16 && prev.B <= math.MaxUint16 {
+			if prev.Arith == ArithLt {
+				f.code[lastIdx] = Op{Code: OpJumpIfFalseLtLocal, A: op.A, B: prev.A | (prev.B << 16)}
+				return lastIdx
+			}
+			if prev.Arith == ArithLe {
+				f.code[lastIdx] = Op{Code: OpJumpIfFalseLeLocal, A: op.A, B: prev.A | (prev.B << 16)}
+				return lastIdx
+			}
+		}
+
+		// Lt/Le + JumpIfFalse(t) -> JumpUnless(cmp, t).
+		if op.Code == OpJumpIfFalse {
+			if arith, ok := ArithOf(prev.Code); ok && arith.IsComparison() {
+				f.code[lastIdx] = Op{Code: OpJumpUnless, A: op.A, Arith: arith}
+				return lastIdx
+			}
+		}
+
+		// Eliminate dead Uninit + SetLocal(l) immediately overwritten by SetLocal(l).
+		n := len(f.code)
+		if op.Code == OpSetLocal && n >= 2 && f.barrier+2 <= n &&
+			f.code[n-2].Code == OpUninit && f.code[n-1].Code == OpSetLocal && f.code[n-1].A == op.A {
+			f.code = f.code[:n-2]
+			f.pos = f.pos[:n-2]
+		}
+	}
+
+	f.code = append(f.code, op)
+	f.pos = append(f.pos, pos)
+	return len(f.code) - 1
+}
+
+func (c *bytecodeCompiler) emitAt(pos uint32, op Op) int {
+	// Emit op with a temporary source offset without clobbering c.pos.
+	saved := c.pos
+	c.pos = pos
+	at := c.emit(op)
+	c.pos = saved
+	return at
+}
+
+func (c *bytecodeCompiler) plainLocalExpr(expr Expr) (symID, uint32, bool) {
+	// Return symbol and slot for a plain, initialized local variable of the current function.
+	id, ok := unwrapParens(expr).(*IdentExpr)
+	if !ok {
+		return 0, 0, false
+	}
+	sid, ok := c.sem.identSym[id]
+	if !ok || c.sem.symbols[sid].fnScope != c.cur().fnScope {
+		return 0, 0, false
+	}
+	st := c.resolveStore(sid)
+	if st.kind != storeLocal || st.tdz {
+		return 0, 0, false
+	}
+	return sid, st.index, true
+}
+
+func (c *bytecodeCompiler) plainLocalReadU8(expr Expr) (uint8, bool) {
+	_, slot, ok := c.plainLocalExpr(expr)
+	if !ok || slot > math.MaxUint8 {
+		return 0, false
+	}
+	return uint8(slot), true
+}
+
+func (c *bytecodeCompiler) i32Const(expr Expr) (int32, bool) {
+	// Return exact 32-bit integer constant (excluding -0) for immediate superinstructions.
+	cp, ok := evalConstExprCompile(c.sem, expr)
+	if !ok || cp.kind != constPrimNum || math.IsNaN(cp.num) || math.IsInf(cp.num, 0) {
+		return 0, false
+	}
+	i := int32(cp.num)
+	if float64(i) != cp.num || (cp.num == 0 && math.Signbit(cp.num)) {
+		return 0, false
+	}
+	return i, true
+}
+
+func (c *bytecodeCompiler) u8PosConst(expr Expr) (uint8, bool) {
+	k, ok := c.i32Const(expr)
+	if !ok || k <= 0 || k > math.MaxUint8 {
+		return 0, false
+	}
+	return uint8(k), true
+}
+
+func (c *bytecodeCompiler) tryEmitLocalStore(dst uint8, rhs Expr) bool {
+	// Emit OpLocalStore directly into dst for local-local arithmetic or local[idx + off] reads.
+	switch r := unwrapParens(rhs).(type) {
+	case *BinaryExpr:
+		a, aok := c.plainLocalReadU8(r.Left)
+		b, bok := c.plainLocalReadU8(r.Right)
+		if !aok || !bok {
+			return false
+		}
+		var kind uint8
+		switch r.Op {
+		case "+":
+			kind = LocalOpAdd
+		case "-":
+			kind = LocalOpSub
+		case "*":
+			kind = LocalOpMul
+		case "/":
+			kind = LocalOpDiv
+		default:
+			return false
+		}
+		dstA := uint32(dst) | (uint32(a) << 16)
+		c.emitAt(r.Sp.Start, Op{Code: OpLocalStore, Flags: kind, A: dstA, B: uint32(b)})
+		return true
+	case *MemberExpr:
+		if !r.Computed || r.Optional {
+			return false
+		}
+		arr, ok := c.plainLocalReadU8(r.Object)
+		if !ok {
+			return false
+		}
+		key := unwrapParens(r.Property)
+		var idx, off uint8
+		if i, ok := c.plainLocalReadU8(key); ok {
+			idx = i
+		} else if b, ok := key.(*BinaryExpr); ok && b.Op == "+" {
+			i, iok := c.plainLocalReadU8(b.Left)
+			o, ook := c.u8PosConst(b.Right)
+			if !iok || !ook {
+				return false
+			}
+			idx, off = i, o
+		} else {
+			return false
+		}
+		dstArr := uint32(dst) | (uint32(arr) << 16)
+		idxOff := uint32(idx) | (uint32(off) << 16)
+		at := c.emitAt(r.Sp.Start, Op{Code: OpLocalStore, Flags: LocalOpGetElem, A: dstArr, B: idxOff})
+		objPos := unwrapParens(r.Object).Span().Start
+		keyPos := key.Span().Start
+		if objPos != r.Sp.Start || keyPos != r.Sp.Start {
+			c.cur().sites = append(c.cur().sites, [3]uint32{uint32(at), objPos, keyPos})
+		}
+		return true
+	}
+	return false
+}
+
+func (c *bytecodeCompiler) tryEmitLocalStoreImm(dst uint8, rhs Expr) bool {
+	// Emit OpLocalStore with a 32-bit integer immediate directly into dst.
+	b, ok := unwrapParens(rhs).(*BinaryExpr)
+	if !ok {
+		return false
+	}
+	var kind uint8
+	var src uint8
+	var k int32
+	switch b.Op {
+	case "+":
+		s, sok := c.plainLocalReadU8(b.Left)
+		imm, kok := c.i32Const(b.Right)
+		if !sok || !kok {
+			return false
+		}
+		kind, src, k = LocalOpAddI, s, imm
+	case "-":
+		if s, sok := c.plainLocalReadU8(b.Left); sok {
+			if imm, kok := c.i32Const(b.Right); kok {
+				kind, src, k = LocalOpSubI, s, imm
+				break
+			}
+		}
+		if imm, kok := c.i32Const(b.Left); kok {
+			if s, sok := c.plainLocalReadU8(b.Right); sok {
+				kind, src, k = LocalOpSubImm, s, imm
+				break
+			}
+		}
+		return false
+	case "*":
+		if s, sok := c.plainLocalReadU8(b.Left); sok {
+			if imm, kok := c.i32Const(b.Right); kok {
+				kind, src, k = LocalOpMulI, s, imm
+				break
+			}
+		}
+		if imm, kok := c.i32Const(b.Left); kok {
+			if s, sok := c.plainLocalReadU8(b.Right); sok {
+				kind, src, k = LocalOpMulI, s, imm
+				break
+			}
+		}
+		return false
+	case "/":
+		s, sok := c.plainLocalReadU8(b.Left)
+		imm, kok := c.i32Const(b.Right)
+		if !sok || !kok {
+			return false
+		}
+		kind, src, k = LocalOpDivI, s, imm
+	default:
+		return false
+	}
+
+	// Pack dst/src local slots and emit the immediate LocalStore instruction.
+	dstSrc := uint32(dst) | (uint32(src) << 16)
+	c.emitAt(b.Sp.Start, Op{Code: OpLocalStore, Flags: kind, A: dstSrc, B: uint32(k)})
+	return true
+}
+
+func (c *bytecodeCompiler) emitNum(n float64) {
+	// Emit compact OpInt for exact 32-bit integers (excluding -0), otherwise OpConst.
+	if !math.IsNaN(n) && !math.IsInf(n, 0) {
+		i := int32(n)
+		if float64(i) == n && !(n == 0 && math.Signbit(n)) {
+			c.emit(Op{Code: OpInt, I: i})
+			return
+		}
+	}
+	idx := c.addNumConst(n)
+	c.emit(Op{Code: OpConst, A: idx})
+}
+
+func (c *bytecodeCompiler) emitConstPrim(cp constPrim) {
+	switch cp.kind {
+	case constPrimNum:
+		c.emitNum(cp.num)
+	case constPrimBool:
+		if cp.b {
+			c.emit(Op{Code: OpTrue})
+		} else {
+			c.emit(Op{Code: OpFalse})
+		}
+	case constPrimNull:
+		c.emit(Op{Code: OpNull})
+	case constPrimUndef:
+		c.emit(Op{Code: OpUndef})
+	}
+}
+
+func (c *bytecodeCompiler) allocSym(sid symID) symStore {
+	// Allocate a local slot or heap cell for a symbol in the current function frame.
+	f := c.cur()
+	if st, ok := f.stores[sid]; ok {
+		return st
+	}
+	sym := &c.sem.symbols[sid]
+	slot := c.newLocal()
+	kind := storeLocal
+	if sym.captured {
+		kind = storeCell
+	}
+
+	st := symStore{
+		kind:  kind,
+		index: slot,
+		tdz:   sym.tdz,
+		isCon: sym.kind == VarKindConst,
+	}
+	f.stores[sid] = st
+	return st
+}
+
+func (c *bytecodeCompiler) resolveStore(sid symID) symStore {
+	// Return storage location for sid in the current function, creating an upvalue capture chain if needed.
+	return c.resolveStoreAt(len(c.fns)-1, sid)
+}
+
+func (c *bytecodeCompiler) resolveStoreAt(fnIdx int, sid symID) symStore {
+	f := c.fns[fnIdx]
+	if st, ok := f.stores[sid]; ok {
+		return st
+	}
+	sym := &c.sem.symbols[sid]
+	if sym.fnScope == f.fnScope {
+		slot := f.nlocals
+		f.nlocals++
+		kind := storeLocal
+		if sym.captured {
+			kind = storeCell
+		}
+		st := symStore{kind: kind, index: slot, tdz: sym.tdz, isCon: sym.kind == VarKindConst}
+		f.stores[sid] = st
+		return st
+	}
+	// Resolve in enclosing function and capture into current function's upvalue list.
+	if fnIdx == 0 {
+		slot := f.nlocals
+		f.nlocals++
+		st := symStore{kind: storeLocal, index: slot, tdz: sym.tdz, isCon: sym.kind == VarKindConst}
+		f.stores[sid] = st
+		return st
+	}
+	outer := c.resolveStoreAt(fnIdx-1, sid)
+	capKind := CaptureCell
+	if outer.kind == storeUpval {
+		capKind = CaptureUpval
+	}
+	upIdx := uint32(len(f.captures))
+	f.captures = append(f.captures, Capture{Kind: capKind, Index: outer.index})
+	st := symStore{kind: storeUpval, index: upIdx, tdz: sym.tdz, isCon: sym.kind == VarKindConst}
+	f.stores[sid] = st
+	return st
+}
+
+func (c *bytecodeCompiler) emitGetSym(sid symID) {
+	// Emit a folded constant or local/cell/upvalue load (with TDZ check when required).
+	sym := &c.sem.symbols[sid]
+	if sym.safeFold && sym.constVal.kind != constPrimNone {
+		c.emitConstPrim(sym.constVal)
+		return
+	}
+	st := c.resolveStore(sid)
+	switch st.kind {
+	case storeLocal:
+		if st.tdz {
+			c.emit(Op{Code: OpGetLocalChk, A: st.index})
+		} else {
+			c.emit(Op{Code: OpGetLocal, A: st.index})
+		}
+	case storeCell:
+		if st.tdz {
+			c.emit(Op{Code: OpGetCellChk, A: st.index})
+		} else {
+			c.emit(Op{Code: OpGetCell, A: st.index})
+		}
+	case storeUpval:
+		if st.tdz && !sym.safeUpval {
+			c.emit(Op{Code: OpGetUpvalChk, A: st.index})
+		} else {
+			c.emit(Op{Code: OpGetUpval, A: st.index})
+		}
+	}
+}
+
+func (c *bytecodeCompiler) emitSetSym(sid symID, isInit bool) {
+	// Emit a local/cell/upvalue store, rejecting assignment to const bindings.
+	st := c.resolveStore(sid)
+	if !isInit && st.isCon {
+		c.emit(Op{Code: OpThrowConst})
+		return
+	}
+	switch st.kind {
+	case storeLocal:
+		c.emit(Op{Code: OpSetLocal, A: st.index})
+		if isInit && st.tdz {
+			st.tdz = false
+			c.cur().stores[sid] = st
+		}
+	case storeCell:
+		c.emit(Op{Code: OpSetCell, A: st.index})
+		if isInit && st.tdz {
+			st.tdz = false
+			c.cur().stores[sid] = st
+		}
+	case storeUpval:
+		c.emit(Op{Code: OpSetUpval, A: st.index})
+	}
+}
+
+func (c *bytecodeCompiler) initHoistedVars(fnScope int) {
+	// Pre-allocate locals/cells for hoisted var and function declarations in fnScope.
+	for i := range c.sem.symbols {
+		sym := &c.sem.symbols[i]
+		if sym.fnScope == fnScope && sym.kind == VarKindVar && !sym.isParam {
+			st := c.allocSym(sym.id)
+			if st.kind == storeCell {
+				c.emit(Op{Code: OpUndef})
+				c.emit(Op{Code: OpNewCell})
+				c.emit(Op{Code: OpSetLocal, A: st.index})
+			}
+		}
+	}
+}
+
+func (c *bytecodeCompiler) initLexicalSlot(sid symID) {
+	// Initialize a lexical binding slot with Uninit TDZ marker (wrapped in a cell if captured).
+	st := c.allocSym(sid)
+	c.emit(Op{Code: OpUninit})
+	if st.kind == storeCell {
+		c.emit(Op{Code: OpNewCell})
+	}
+	c.emit(Op{Code: OpSetLocal, A: st.index})
+}
+
+func (c *bytecodeCompiler) compileProgram(prog *ProgramAST) *CompileError {
+	// Compile top-level statements into program prototype 0 and shift nested Closure indices.
+	rootScope := c.sem.fnScopeOf[prog]
+	f := &fnState{
+		fnScope: rootScope,
+		stores:  make(map[symID]symStore),
+		isAsync: !c.syncModule,
+	}
+	c.fns = append(c.fns, f)
+	c.initHoistedVars(rootScope)
+
+	// Compile hoisted top-level function declarations first.
+	for _, st := range prog.Body {
+		if fd, ok := st.(*FuncDecl); ok && !fd.Declare {
+			if err := c.compileFuncDecl(fd); err != nil {
+				return err
+			}
+		}
+	}
+	// Compile remaining top-level statements.
+	for _, st := range prog.Body {
+		if _, isFn := st.(*FuncDecl); isFn {
+			continue
+		}
+		if err := c.compileStmt(st); err != nil {
+			return err
+		}
+	}
+
+	c.emit(Op{Code: OpUndef})
+	c.emit(Op{Code: OpReturn})
+	c.fns = c.fns[:len(c.fns)-1]
+
+	icLen := AssignICSlots(f.code)
+	var ic Ic
+	if !c.syncModule {
+		ic = NewIc(int(icLen))
+	}
+	progProto := &FuncProto{
+		IC:            ic,
+		Code:          f.code,
+		Meta:          &ProtoMeta{Pos: f.pos, Callees: f.callees, Sites: f.sites, ICLen: icLen},
+		Name:          c.atom("<program>"),
+		NLocals:       f.nlocals,
+		SourceTag:     ProgramSourceTag,
+		IsAsync:       !c.syncModule,
+		IsProgram:     !c.syncModule,
+		IsModuleEntry: c.syncModule,
+	}
+
+	// Insert program prototype at index 0 and shift all OpClosure indices by +1.
+	c.protos = append([]*FuncProto{progProto}, c.protos...)
+	for _, proto := range c.protos {
+		for i := range proto.Code {
+			if proto.Code[i].Code == OpClosure {
+				proto.Code[i].A++
+			}
+		}
+	}
+	return nil
+}
+
+func (c *bytecodeCompiler) compileFuncDecl(fd *FuncDecl) *CompileError {
+	// Compile function declaration and bind its closure to its hoisted symbol.
+	idx, err := c.compileFunction(fd, fd.Name, fd.Params, fd.Body, nil, fd.Async, fd.Generator, false, false, false, fd.Sp)
+	if err != nil {
+		return err
+	}
+	c.pos = fd.Sp.Start
+	c.emit(Op{Code: OpClosure, A: idx})
+	if sid, ok := c.sem.nodeSym[fd]; ok {
+		c.emitSetSym(sid, true)
+	} else {
+		c.emit(Op{Code: OpPop})
+	}
+	return nil
+}
+
+func (c *bytecodeCompiler) compileFunction(
+	node Node,
+	name string,
+	params []FuncParam,
+	bodyStmt *BlockStmt,
+	bodyExpr Expr,
+	isAsync, isGen, isArrow, isCtor, isDerived bool,
+	sp Span,
+) (uint32, *CompileError) {
+	// Push new function compilation state, bind parameters, emit body, and finalize FuncProto.
+	fScope := c.sem.fnScopeOf[node]
+	f := &fnState{
+		fnScope:     fScope,
+		stores:      make(map[symID]symStore),
+		isAsync:     isAsync,
+		isGenerator: isGen,
+		isArrow:     isArrow,
+		isCtor:      isCtor,
+		isDerived:   isDerived,
+	}
+	c.fns = append(c.fns, f)
+
+	// Calculate formal parameter count and Function.prototype.length (params before first default/rest).
+	var length uint32
+	sawDefaultOrRest := false
+	for _, param := range params {
+		if param.Rest || param.Default != nil {
+			sawDefaultOrRest = true
+		}
+		if !sawDefaultOrRest {
+			length++
+		}
+	}
+	nparams := uint32(len(params))
+	for i, param := range params {
+		if param.Rest {
+			nparams = uint32(i)
+			break
+		}
+	}
+
+	// Bind parameters into local/cell slots.
+	for i, param := range params {
+		if param.Rest {
+			c.emit(Op{Code: OpRest, A: uint32(i)})
+			if err := c.bindPattern(param.Pattern, true); err != nil {
+				return 0, err
+			}
+			continue
+		}
+		if ip, ok := param.Pattern.(*IdentPattern); ok && param.Default == nil {
+			if sid, found := c.sem.nodeSym[ip]; found {
+				st := c.allocSym(sid)
+				if st.kind == storeCell {
+					c.emit(Op{Code: OpGetLocal, A: st.index})
+					c.emit(Op{Code: OpNewCell})
+					c.emit(Op{Code: OpSetLocal, A: st.index})
+				}
+				continue
+			}
+		}
+		slot := c.newLocal()
+		c.emit(Op{Code: OpGetLocal, A: slot})
+		if param.Default != nil {
+			skip := c.emit(Op{Code: OpJumpIfNotUndef})
+			c.emit(Op{Code: OpPop})
+			if err := c.compileExpr(param.Default); err != nil {
+				return 0, err
+			}
+			c.patch(skip)
+		}
+		if err := c.bindPattern(param.Pattern, true); err != nil {
+			return 0, err
+		}
+	}
+
+	if isGen {
+		c.emit(Op{Code: OpGeneratorStart})
+	}
+	c.initHoistedVars(fScope)
+
+	// Compile function body (block or concise arrow expression).
+	if bodyStmt != nil {
+		for _, st := range bodyStmt.Body {
+			if fd, ok := st.(*FuncDecl); ok && !fd.Declare {
+				if err := c.compileFuncDecl(fd); err != nil {
+					return 0, err
+				}
+			}
+		}
+		for _, st := range bodyStmt.Body {
+			if _, isFn := st.(*FuncDecl); isFn {
+				continue
+			}
+			if err := c.compileStmt(st); err != nil {
+				return 0, err
+			}
+		}
+		if isCtor && isDerived {
+			c.emit(Op{Code: OpCtorReturn})
+		} else {
+			c.emit(Op{Code: OpUndef})
+			c.emit(Op{Code: OpReturn})
+		}
+	} else if bodyExpr != nil {
+		if err := c.compileExpr(bodyExpr); err != nil {
+			return 0, err
+		}
+		c.emit(Op{Code: OpReturn})
+	}
+
+	c.fns = c.fns[:len(c.fns)-1]
+	icLen := AssignICSlots(f.code)
+	textSpan := [2]uint32{sp.Start, sp.End}
+	classKind := uint8(0)
+	if isCtor {
+		if isDerived {
+			classKind = ClassDerived
+		} else {
+			classKind = ClassBase
+		}
+	}
+
+	protoIdx := uint32(len(c.protos))
+	c.protos = append(c.protos, &FuncProto{
+		IC:   NewIc(int(icLen)),
+		Code: f.code,
+		Meta: &ProtoMeta{
+			Pos:      f.pos,
+			Captures: f.captures,
+			Callees:  f.callees,
+			Sites:    f.sites,
+			Text:     &textSpan,
+			ICLen:    icLen,
+		},
+		Name:        c.atom(name),
+		NParams:     nparams,
+		Length:      length,
+		NLocals:     f.nlocals,
+		IsAsync:     isAsync,
+		IsGenerator: isGen,
+		IsArrow:     isArrow,
+		Class:       classKind,
+		Home:        f.hasHome,
+		NeedsExtra:  f.needsExtra,
+	})
+	return protoIdx, nil
+}
+
+func (c *bytecodeCompiler) compileStmt(st Stmt) *CompileError {
+	if st == nil {
+		return nil
+	}
+	c.pos = st.Span().Start
+	// Dispatch bytecode emission for each statement node kind.
+	switch s := st.(type) {
+	case *EmptyStmt, *DebuggerStmt:
+		return nil
+	case *BlockStmt:
+		return c.compileBlock(s)
+	case *ExprStmt:
+		return c.compileExprStmt(s.Expr)
+	case *VarDecl:
+		return c.compileVarDecl(s)
+	case *FuncDecl:
+		if s.Declare {
+			return nil
+		}
+		return c.compileFuncDecl(s)
+	case *ClassDecl:
+		if s.Declare {
+			return nil
+		}
+		return c.compileClassDecl(s)
+	case *IfStmt:
+		return c.compileIf(s)
+	case *WhileStmt:
+		return c.compileWhile(s)
+	case *DoWhileStmt:
+		return c.compileDoWhile(s)
+	case *ForStmt:
+		return c.compileFor(s)
+	case *ForInOfStmt:
+		return c.compileForInOf(s)
+	case *ReturnStmt:
+		return c.compileReturn(s)
+	case *ThrowStmt:
+		if err := c.compileExpr(s.Arg); err != nil {
+			return err
+		}
+		c.emit(Op{Code: OpThrow})
+		return nil
+	case *BreakStmt:
+		return c.compileJumpOut(true, s.Label, s.Sp.Start)
+	case *ContinueStmt:
+		return c.compileJumpOut(false, s.Label, s.Sp.Start)
+	case *LabeledStmt:
+		return c.compileLabeled(s)
+	case *SwitchStmt:
+		return c.compileSwitch(s)
+	case *TryStmt:
+		return c.compileTry(s)
+	default:
+		return nil
+	}
+}
+
+func (c *bytecodeCompiler) compileBlock(b *BlockStmt) *CompileError {
+	// Pre-initialize lexical block functions, then compile statements in order.
+	for _, st := range b.Body {
+		if fd, ok := st.(*FuncDecl); ok && !fd.Declare {
+			if err := c.compileFuncDecl(fd); err != nil {
+				return err
+			}
+		}
+	}
+	for _, st := range b.Body {
+		if _, isFn := st.(*FuncDecl); isFn {
+			continue
+		}
+		if err := c.compileStmt(st); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *bytecodeCompiler) compileExprStmt(e Expr) *CompileError {
+	// Lower standalone increment/decrement and yield statements cleanly without extra stack traffic.
+	if u, ok := e.(*UpdateExpr); ok {
+		if id, ok := unwrapParens(u.Arg).(*IdentExpr); ok {
+			if sid, found := c.sem.identSym[id]; found {
+				st := c.resolveStore(sid)
+				if st.kind == storeLocal && !st.tdz && !st.isCon {
+					if u.Op == "++" {
+						c.emit(Op{Code: OpIncLocal, A: st.index})
+					} else {
+						c.emit(Op{Code: OpDecLocal, A: st.index})
+					}
+					return nil
+				}
+			}
+		}
+	}
+	if a, ok := e.(*AssignExpr); ok && a.Op == "=" {
+		if id, ok := unwrapParens(a.Left).(*IdentExpr); ok {
+			if sid, found := c.sem.identSym[id]; found {
+				st := c.resolveStore(sid)
+				if st.kind == storeLocal && !st.tdz && !st.isCon && st.index <= math.MaxUint8 {
+					dst := uint8(st.index)
+					if c.tryEmitLocalStore(dst, a.Right) || c.tryEmitLocalStoreImm(dst, a.Right) {
+						return nil
+					}
+				}
+			}
+		}
+	}
+	if y, ok := e.(*YieldExpr); ok && !y.Delegate {
+		if y.Arg != nil {
+			if err := c.compileExpr(y.Arg); err != nil {
+				return err
+			}
+		} else {
+			c.emit(Op{Code: OpUndef})
+		}
+		c.emit(Op{Code: OpYieldDrop})
+		return nil
+	}
+	if err := c.compileExpr(e); err != nil {
+		return err
+	}
+	c.emit(Op{Code: OpPop})
+	return nil
+}
+
+func (c *bytecodeCompiler) compileVarDecl(d *VarDecl) *CompileError {
+	if d.Declare {
+		return nil
+	}
+	// Initialize each declarator in order, preserving TDZ markers for lexical bindings.
+	for _, decl := range d.Decls {
+		if decl.Init != nil {
+			if idPat, ok := decl.ID.(*IdentPattern); ok {
+				if sid, found := c.sem.nodeSym[idPat]; found {
+					st := c.resolveStore(sid)
+					if st.kind == storeLocal && st.index <= math.MaxUint8 {
+						dst := uint8(st.index)
+						if c.tryEmitLocalStore(dst, decl.Init) || c.tryEmitLocalStoreImm(dst, decl.Init) {
+							st.tdz = false
+							c.cur().stores[sid] = st
+							continue
+						}
+					}
+				}
+			}
+		}
+		if d.Kind != VarKindVar {
+			c.initPatternSlots(decl.ID)
+		}
+		if decl.Init != nil {
+			if err := c.compileExpr(decl.Init); err != nil {
+				return err
+			}
+			if err := c.bindPattern(decl.ID, true); err != nil {
+				return err
+			}
+		} else if d.Kind != VarKindVar {
+			c.emit(Op{Code: OpUndef})
+			if err := c.bindPattern(decl.ID, true); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (c *bytecodeCompiler) initPatternSlots(pat Pattern) {
+	switch p := pat.(type) {
+	case *IdentPattern:
+		if sid, ok := c.sem.nodeSym[p]; ok {
+			c.initLexicalSlot(sid)
+		}
+	case *ArrayPattern:
+		for _, el := range p.Elems {
+			if el.Pattern != nil {
+				c.initPatternSlots(el.Pattern)
+			}
+		}
+	case *ObjectPattern:
+		for _, prop := range p.Props {
+			c.initPatternSlots(prop.Value)
+		}
+	}
+}
+
+func (c *bytecodeCompiler) compileIf(s *IfStmt) *CompileError {
+	// Emit conditional branch around consequent and optional alternate.
+	if err := c.compileExpr(s.Test); err != nil {
+		return err
+	}
+	jmpElse := c.emit(Op{Code: OpJumpIfFalse})
+	if err := c.compileStmt(s.Cons); err != nil {
+		return err
+	}
+	if s.Alt != nil {
+		jmpEnd := c.emit(Op{Code: OpJump})
+		c.patch(jmpElse)
+		if err := c.compileStmt(s.Alt); err != nil {
+			return err
+		}
+		c.patch(jmpEnd)
+	} else {
+		c.patch(jmpElse)
+	}
+	return nil
+}
+
+func (c *bytecodeCompiler) takePendingLabels() []string {
+	f := c.cur()
+	lbls := f.pendingLbls
+	f.pendingLbls = nil
+	return lbls
+}
+
+func (c *bytecodeCompiler) compileWhile(w *WhileStmt) *CompileError {
+	// Emit while-loop test, body, and jump back with break/continue control entry.
+	lbls := c.takePendingLabels()
+	f := c.cur()
+	f.controls = append(f.controls, controlEntry{kind: ctrlLoop, labels: lbls})
+
+	loopTop := c.here()
+	if err := c.compileExpr(w.Test); err != nil {
+		return err
+	}
+	exitJmp := c.emit(Op{Code: OpJumpIfFalse})
+	if err := c.compileStmt(w.Body); err != nil {
+		return err
+	}
+	c.emit(Op{Code: OpJump, A: loopTop})
+	c.patch(exitJmp)
+
+	ctrl := f.controls[len(f.controls)-1]
+	f.controls = f.controls[:len(f.controls)-1]
+	for _, cont := range ctrl.continues {
+		c.patchTo(cont, loopTop)
+	}
+	endPos := c.here()
+	for _, brk := range ctrl.breaks {
+		c.patchTo(brk, endPos)
+	}
+	return nil
+}
+
+func (c *bytecodeCompiler) compileDoWhile(w *DoWhileStmt) *CompileError {
+	// Emit do-while body followed by test and conditional back-edge.
+	lbls := c.takePendingLabels()
+	f := c.cur()
+	f.controls = append(f.controls, controlEntry{kind: ctrlLoop, labels: lbls})
+
+	bodyTop := c.here()
+	if err := c.compileStmt(w.Body); err != nil {
+		return err
+	}
+	contPos := c.here()
+	if err := c.compileExpr(w.Test); err != nil {
+		return err
+	}
+	c.emit(Op{Code: OpJumpIfTrue, A: bodyTop})
+
+	ctrl := f.controls[len(f.controls)-1]
+	f.controls = f.controls[:len(f.controls)-1]
+	for _, cont := range ctrl.continues {
+		c.patchTo(cont, contPos)
+	}
+	endPos := c.here()
+	for _, brk := range ctrl.breaks {
+		c.patchTo(brk, endPos)
+	}
+	return nil
+}
+
+// tryFuseNumericForLoop checks whether a classic for-loop can safely fuse into OpForLoopLt/Le.
+func (c *bytecodeCompiler) tryFuseNumericForLoop(s *ForStmt) (idxSym, boundSym symID, op OpCode, ok bool) {
+	// Require a simple numeric init (let/var i = <num> or i = <num>) without side-effecting mutations of i.
+	if s.Test == nil || s.Update == nil {
+		return 0, 0, 0, false
+	}
+
+	var initSym symID
+	hasInit := false
+	if s.InitDecl != nil {
+		if s.InitDecl.Kind == VarKindConst || len(s.InitDecl.Decls) != 1 {
+			return 0, 0, 0, false
+		}
+		d := s.InitDecl.Decls[0]
+		ip, isIdent := d.ID.(*IdentPattern)
+		if !isIdent || d.Init == nil {
+			return 0, 0, 0, false
+		}
+		if _, isNum := unwrapParens(d.Init).(*NumLit); !isNum {
+			return 0, 0, 0, false
+		}
+		sid, found := c.sem.nodeSym[ip]
+		if !found {
+			return 0, 0, 0, false
+		}
+		initSym = sid
+		hasInit = true
+	} else if s.InitExpr != nil {
+		as, isAssign := unwrapParens(s.InitExpr).(*AssignExpr)
+		if !isAssign || as.Op != "=" {
+			return 0, 0, 0, false
+		}
+		id, isIdent := unwrapParens(as.Left).(*IdentExpr)
+		if !isIdent {
+			return 0, 0, 0, false
+		}
+		if _, isNum := unwrapParens(as.Right).(*NumLit); !isNum {
+			return 0, 0, 0, false
+		}
+		sid, found := c.sem.identSym[id]
+		if !found {
+			return 0, 0, 0, false
+		}
+		initSym = sid
+		hasInit = true
+	}
+	if !hasInit {
+		return 0, 0, 0, false
+	}
+
+	sym := &c.sem.symbols[initSym]
+	if sym.captured || sym.kind == VarKindConst {
+		return 0, 0, 0, false
+	}
+
+	// Require test of the form: i < bound or i <= bound, where bound is a non-captured local.
+	bin, isBin := unwrapParens(s.Test).(*BinaryExpr)
+	if !isBin || (bin.Op != "<" && bin.Op != "<=") {
+		return 0, 0, 0, false
+	}
+	leftID, isLeftID := unwrapParens(bin.Left).(*IdentExpr)
+	rightID, isRightID := unwrapParens(bin.Right).(*IdentExpr)
+	if !isLeftID || !isRightID {
+		return 0, 0, 0, false
+	}
+	if lSid, found := c.sem.identSym[leftID]; !found || lSid != initSym {
+		return 0, 0, 0, false
+	}
+	rSid, found := c.sem.identSym[rightID]
+	if !found || rSid == initSym || c.sem.symbols[rSid].captured {
+		return 0, 0, 0, false
+	}
+
+	// Require update of the form: i++, ++i, i += 1, or i = i + 1.
+	if !c.isSimpleAddOneUpdate(s.Update, initSym) {
+		return 0, 0, 0, false
+	}
+
+	// Verify the loop body never mutates or redeclares the induction variable.
+	if c.stmtMutatesSym(s.Body, initSym) {
+		return 0, 0, 0, false
+	}
+
+	loopOp := OpForLoopLt
+	if bin.Op == "<=" {
+		loopOp = OpForLoopLe
+	}
+	return initSym, rSid, loopOp, true
+}
+
+func (c *bytecodeCompiler) isSimpleAddOneUpdate(upd Expr, target symID) bool {
+	// Recognize i++, ++i, i += 1, or i = i + 1.
+	switch u := unwrapParens(upd).(type) {
+	case *UpdateExpr:
+		if u.Op != "++" {
+			return false
+		}
+		if id, ok := unwrapParens(u.Arg).(*IdentExpr); ok {
+			return c.sem.identSym[id] == target
+		}
+	case *AssignExpr:
+		id, ok := unwrapParens(u.Left).(*IdentExpr)
+		if !ok || c.sem.identSym[id] != target {
+			return false
+		}
+		if u.Op == "+=" {
+			if n, ok := unwrapParens(u.Right).(*NumLit); ok && n.Val == 1 {
+				return true
+			}
+		}
+		if u.Op == "=" {
+			if b, ok := unwrapParens(u.Right).(*BinaryExpr); ok && b.Op == "+" {
+				if lid, ok := unwrapParens(b.Left).(*IdentExpr); ok && c.sem.identSym[lid] == target {
+					if n, ok := unwrapParens(b.Right).(*NumLit); ok && n.Val == 1 {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (c *bytecodeCompiler) stmtMutatesSym(st Stmt, target symID) bool {
+	// Conservatively check whether st assigns to, updates, or re-initializes target.
+	if st == nil {
+		return false
+	}
+	switch s := st.(type) {
+	case *BlockStmt:
+		for _, child := range s.Body {
+			if c.stmtMutatesSym(child, target) {
+				return true
+			}
+		}
+	case *ExprStmt:
+		return c.exprMutatesSym(s.Expr, target)
+	case *VarDecl:
+		for _, d := range s.Decls {
+			if c.patternHasSym(d.ID, target) {
+				return true
+			}
+			if d.Init != nil && c.exprMutatesSym(d.Init, target) {
+				return true
+			}
+		}
+	case *IfStmt:
+		return c.exprMutatesSym(s.Test, target) || c.stmtMutatesSym(s.Cons, target) || c.stmtMutatesSym(s.Alt, target)
+	case *WhileStmt:
+		return c.exprMutatesSym(s.Test, target) || c.stmtMutatesSym(s.Body, target)
+	case *DoWhileStmt:
+		return c.stmtMutatesSym(s.Body, target) || c.exprMutatesSym(s.Test, target)
+	case *ForStmt:
+		if s.InitDecl != nil && c.stmtMutatesSym(s.InitDecl, target) {
+			return true
+		}
+		return c.exprMutatesSym(s.InitExpr, target) || c.exprMutatesSym(s.Test, target) ||
+			c.exprMutatesSym(s.Update, target) || c.stmtMutatesSym(s.Body, target)
+	case *ForInOfStmt:
+		if s.LeftDecl != nil && c.stmtMutatesSym(s.LeftDecl, target) {
+			return true
+		}
+		return c.exprMutatesSym(s.LeftExpr, target) || c.exprMutatesSym(s.Right, target) || c.stmtMutatesSym(s.Body, target)
+	case *ReturnStmt:
+		return c.exprMutatesSym(s.Arg, target)
+	case *ThrowStmt:
+		return c.exprMutatesSym(s.Arg, target)
+	case *LabeledStmt:
+		return c.stmtMutatesSym(s.Body, target)
+	case *SwitchStmt:
+		if c.exprMutatesSym(s.Disc, target) {
+			return true
+		}
+		for _, cs := range s.Cases {
+			if c.exprMutatesSym(cs.Test, target) {
+				return true
+			}
+			for _, sub := range cs.Cons {
+				if c.stmtMutatesSym(sub, target) {
+					return true
+				}
+			}
+		}
+	case *TryStmt:
+		if c.stmtMutatesSym(s.Block, target) {
+			return true
+		}
+		if s.Handler != nil && c.stmtMutatesSym(s.Handler.Body, target) {
+			return true
+		}
+		return c.stmtMutatesSym(s.Final, target)
+	}
+	return false
+}
+
+func (c *bytecodeCompiler) patternHasSym(pat Pattern, target symID) bool {
+	switch p := pat.(type) {
+	case *IdentPattern:
+		return c.sem.nodeSym[p] == target
+	case *ArrayPattern:
+		for _, el := range p.Elems {
+			if c.patternHasSym(el.Pattern, target) {
+				return true
+			}
+		}
+	case *ObjectPattern:
+		for _, prop := range p.Props {
+			if c.patternHasSym(prop.Value, target) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (c *bytecodeCompiler) exprMutatesSym(expr Expr, target symID) bool {
+	if expr == nil {
+		return false
+	}
+	switch e := expr.(type) {
+	case *ParenExpr:
+		return c.exprMutatesSym(e.Expr, target)
+	case *AssignExpr:
+		if c.targetHasSym(e.Left, target) {
+			return true
+		}
+		return c.exprMutatesSym(e.Left, target) || c.exprMutatesSym(e.Right, target)
+	case *UpdateExpr:
+		if c.targetHasSym(e.Arg, target) {
+			return true
+		}
+		return c.exprMutatesSym(e.Arg, target)
+	case *BinaryExpr:
+		return c.exprMutatesSym(e.Left, target) || c.exprMutatesSym(e.Right, target)
+	case *LogicalExpr:
+		return c.exprMutatesSym(e.Left, target) || c.exprMutatesSym(e.Right, target)
+	case *CondExpr:
+		return c.exprMutatesSym(e.Test, target) || c.exprMutatesSym(e.Cons, target) || c.exprMutatesSym(e.Alt, target)
+	case *UnaryExpr:
+		return c.exprMutatesSym(e.Arg, target)
+	case *SeqExpr:
+		for _, sub := range e.Exprs {
+			if c.exprMutatesSym(sub, target) {
+				return true
+			}
+		}
+	case *CallExpr:
+		if c.exprMutatesSym(e.Callee, target) {
+			return true
+		}
+		for _, a := range e.Args {
+			if c.exprMutatesSym(a, target) {
+				return true
+			}
+		}
+	case *MemberExpr:
+		return c.exprMutatesSym(e.Object, target) || (e.Computed && c.exprMutatesSym(e.Property, target))
+	case *ArrayExpr:
+		for _, el := range e.Elems {
+			if c.exprMutatesSym(el, target) {
+				return true
+			}
+		}
+	case *ObjectExpr:
+		for _, prop := range e.Props {
+			if c.exprMutatesSym(prop.Value, target) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (c *bytecodeCompiler) targetHasSym(expr Expr, target symID) bool {
+	switch t := unwrapParens(expr).(type) {
+	case *IdentExpr:
+		return c.sem.identSym[t] == target
+	case *ArrayExpr:
+		for _, el := range t.Elems {
+			if c.targetHasSym(el, target) {
+				return true
+			}
+		}
+	case *ObjectExpr:
+		for _, prop := range t.Props {
+			if c.targetHasSym(prop.Value, target) {
+				return true
+			}
+		}
+	case *SpreadExpr:
+		return c.targetHasSym(t.Arg, target)
+	case *AssignExpr:
+		return c.targetHasSym(t.Left, target)
+	}
+	return false
+}
+
+func (c *bytecodeCompiler) compileFor(s *ForStmt) *CompileError {
+	// Emit init, then either fused ForLoopLt/Le or standard test/body/update loop.
+	lbls := c.takePendingLabels()
+	if s.InitDecl != nil {
+		if err := c.compileVarDecl(s.InitDecl); err != nil {
+			return err
+		}
+	} else if s.InitExpr != nil {
+		if err := c.compileExpr(s.InitExpr); err != nil {
+			return err
+		}
+		c.emit(Op{Code: OpPop})
+	}
+
+	f := c.cur()
+	f.controls = append(f.controls, controlEntry{kind: ctrlLoop, labels: lbls})
+
+	if idxSym, boundSym, loopOp, ok := c.tryFuseNumericForLoop(s); ok {
+		iStore := c.resolveStore(idxSym)
+		bStore := c.resolveStore(boundSym)
+		// Initial guard check before entering fused body.
+		c.emit(Op{Code: OpGetLocal, A: iStore.index})
+		c.emit(Op{Code: OpGetLocal, A: bStore.index})
+		if loopOp == OpForLoopLt {
+			c.emit(Op{Code: OpLt})
+		} else {
+			c.emit(Op{Code: OpLe})
+		}
+		exitJmp := c.emit(Op{Code: OpJumpIfFalse})
+		bodyTop := c.here()
+		if err := c.compileStmt(s.Body); err != nil {
+			return err
+		}
+		contPos := c.here()
+		c.emit(Op{Code: loopOp, A: iStore.index, B: bStore.index, C: bodyTop})
+		c.patch(exitJmp)
+
+		ctrl := f.controls[len(f.controls)-1]
+		f.controls = f.controls[:len(f.controls)-1]
+		for _, cont := range ctrl.continues {
+			c.patchTo(cont, contPos)
+		}
+		endPos := c.here()
+		for _, brk := range ctrl.breaks {
+			c.patchTo(brk, endPos)
+		}
+		return nil
+	}
+
+	loopTop := c.here()
+	exitJmp := -1
+	if s.Test != nil {
+		if err := c.compileExpr(s.Test); err != nil {
+			return err
+		}
+		exitJmp = c.emit(Op{Code: OpJumpIfFalse})
+	}
+	if err := c.compileStmt(s.Body); err != nil {
+		return err
+	}
+	contPos := c.here()
+	if s.Update != nil {
+		if err := c.compileExprStmt(s.Update); err != nil {
+			return err
+		}
+	}
+	c.emit(Op{Code: OpJump, A: loopTop})
+	if exitJmp >= 0 {
+		c.patch(exitJmp)
+	}
+
+	ctrl := f.controls[len(f.controls)-1]
+	f.controls = f.controls[:len(f.controls)-1]
+	for _, cont := range ctrl.continues {
+		c.patchTo(cont, contPos)
+	}
+	endPos := c.here()
+	for _, brk := range ctrl.breaks {
+		c.patchTo(brk, endPos)
+	}
+	return nil
+}
+
+func (c *bytecodeCompiler) compileForInOf(s *ForInOfStmt) *CompileError {
+	// Emit iterator setup, loop step, binding, body, and iterator close for for-in/for-of/for-await-of.
+	lbls := c.takePendingLabels()
+	if err := c.compileExpr(s.Right); err != nil {
+		return err
+	}
+	iterSlot := c.newLocal()
+	if !s.IsOf {
+		c.emit(Op{Code: OpForIn})
+	} else if s.IsAwait {
+		c.emit(Op{Code: OpGetAsyncIter})
+	} else {
+		c.emit(Op{Code: OpGetIter})
+	}
+	c.emit(Op{Code: OpSetLocal, A: iterSlot})
+
+	f := c.cur()
+	f.controls = append(f.controls, controlEntry{
+		kind:      ctrlLoop,
+		labels:    lbls,
+		iterSlot:  iterSlot,
+		hasIter:   s.IsOf,
+		iterAsync: s.IsAwait,
+	})
+
+	loopTop := c.here()
+	c.emit(Op{Code: OpGetLocal, A: iterSlot})
+	if s.IsAwait {
+		c.emit(Op{Code: OpIterNext})
+		c.emit(Op{Code: OpAwait})
+		c.emit(Op{Code: OpIterStep})
+	} else {
+		c.emit(Op{Code: OpIterNext})
+	}
+	exitJmp := c.emit(Op{Code: OpJumpIfFalse})
+
+	// Bind iteration value to left-hand declaration or target.
+	if s.LeftDecl != nil && len(s.LeftDecl.Decls) > 0 {
+		if s.LeftDecl.Kind != VarKindVar {
+			c.initPatternSlots(s.LeftDecl.Decls[0].ID)
+		}
+		if err := c.bindPattern(s.LeftDecl.Decls[0].ID, true); err != nil {
+			return err
+		}
+	} else if s.LeftExpr != nil {
+		if err := c.assignTarget(s.LeftExpr); err != nil {
+			return err
+		}
+		c.emit(Op{Code: OpPop})
+	}
+
+	if err := c.compileStmt(s.Body); err != nil {
+		return err
+	}
+	c.emit(Op{Code: OpJump, A: loopTop})
+	c.patch(exitJmp)
+
+	ctrl := f.controls[len(f.controls)-1]
+	f.controls = f.controls[:len(f.controls)-1]
+	for _, cont := range ctrl.continues {
+		c.patchTo(cont, loopTop)
+	}
+	endPos := c.here()
+	for _, brk := range ctrl.breaks {
+		c.patchTo(brk, endPos)
+	}
+	return nil
+}
+
+func (c *bytecodeCompiler) compileReturn(s *ReturnStmt) *CompileError {
+	// Evaluate return value, unwind enclosing finally/iterator blocks, and emit OpReturn.
+	if s.Arg != nil {
+		if err := c.compileExpr(s.Arg); err != nil {
+			return err
+		}
+	} else {
+		c.emit(Op{Code: OpUndef})
+	}
+	f := c.cur()
+	if err := c.unwindControls(len(f.controls)-1, 0); err != nil {
+		return err
+	}
+	if f.isCtor && f.isDerived {
+		c.emit(Op{Code: OpCtorReturn})
+	} else {
+		c.emit(Op{Code: OpReturn})
+	}
+	return nil
+}
+
+func (c *bytecodeCompiler) unwindControls(from, to int) *CompileError {
+	// Close active iterators and run enclosing finally blocks before leaving control scopes.
+	f := c.cur()
+	for i := from; i >= to; i-- {
+		ctrl := f.controls[i]
+		if ctrl.hasIter {
+			if ctrl.iterAsync {
+				c.emit(Op{Code: OpAsyncClose, A: ctrl.iterSlot})
+				c.emit(Op{Code: OpAwait})
+			} else {
+				c.emit(Op{Code: OpIterClose, A: ctrl.iterSlot})
+			}
+		}
+		if ctrl.kind == ctrlTryFinally && ctrl.finBlock != nil {
+			c.emit(Op{Code: OpPopTry})
+			if err := c.compileBlock(ctrl.finBlock); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (c *bytecodeCompiler) compileJumpOut(isBreak bool, label string, at uint32) *CompileError {
+	// Resolve target loop/switch/label control entry, unwind intermediate frames, and emit jump.
+	f := c.cur()
+	target := -1
+	for i := len(f.controls) - 1; i >= 0; i-- {
+		ctrl := f.controls[i]
+		if label != "" {
+			matched := false
+			for _, l := range ctrl.labels {
+				if l == label {
+					matched = true
+					break
+				}
+			}
+			if matched {
+				if !isBreak && ctrl.kind != ctrlLoop {
+					return parseErrorAt("Illegal continue statement", at)
+				}
+				target = i
+				break
+			}
+		} else {
+			if isBreak && (ctrl.kind == ctrlLoop || ctrl.kind == ctrlSwitch) {
+				target = i
+				break
+			}
+			if !isBreak && ctrl.kind == ctrlLoop {
+				target = i
+				break
+			}
+		}
+	}
+	if target < 0 {
+		if isBreak {
+			return parseErrorAt("Illegal break statement", at)
+		}
+		return parseErrorAt("Illegal continue statement", at)
+	}
+	unwindTo := target
+	if !isBreak {
+		unwindTo = target + 1
+	}
+	if err := c.unwindControls(len(f.controls)-1, unwindTo); err != nil {
+		return err
+	}
+	jmp := c.emit(Op{Code: OpJump})
+	if isBreak {
+		f.controls[target].breaks = append(f.controls[target].breaks, jmp)
+	} else {
+		f.controls[target].continues = append(f.controls[target].continues, jmp)
+	}
+	return nil
+}
+
+func (c *bytecodeCompiler) compileLabeled(s *LabeledStmt) *CompileError {
+	// Attach label to a loop/switch or wrap a non-loop statement in a label control entry.
+	f := c.cur()
+	switch s.Body.(type) {
+	case *WhileStmt, *DoWhileStmt, *ForStmt, *ForInOfStmt, *SwitchStmt, *LabeledStmt:
+		f.pendingLbls = append(f.pendingLbls, s.Label)
+		return c.compileStmt(s.Body)
+	default:
+		lbls := append(c.takePendingLabels(), s.Label)
+		f.controls = append(f.controls, controlEntry{kind: ctrlLabel, labels: lbls})
+		if err := c.compileStmt(s.Body); err != nil {
+			return err
+		}
+		ctrl := f.controls[len(f.controls)-1]
+		f.controls = f.controls[:len(f.controls)-1]
+		endPos := c.here()
+		for _, brk := range ctrl.breaks {
+			c.patchTo(brk, endPos)
+		}
+		return nil
+	}
+}
+
+func (c *bytecodeCompiler) compileSwitch(s *SwitchStmt) *CompileError {
+	// Emit discriminant evaluation, strict equality dispatch table, and case bodies.
+	lbls := c.takePendingLabels()
+	if err := c.compileExpr(s.Disc); err != nil {
+		return err
+	}
+	discSlot := c.newLocal()
+	c.emit(Op{Code: OpSetLocal, A: discSlot})
+
+	f := c.cur()
+	f.controls = append(f.controls, controlEntry{kind: ctrlSwitch, labels: lbls})
+
+	caseJmps := make([]int, len(s.Cases))
+	defaultIdx := -1
+	for i, cs := range s.Cases {
+		if cs.Test == nil {
+			defaultIdx = i
+			caseJmps[i] = -1
+			continue
+		}
+		c.emit(Op{Code: OpGetLocal, A: discSlot})
+		if err := c.compileExpr(cs.Test); err != nil {
+			return err
+		}
+		c.emit(Op{Code: OpStrictEq})
+		caseJmps[i] = c.emit(Op{Code: OpJumpIfTrue})
+	}
+	defaultJmp := c.emit(Op{Code: OpJump})
+
+	for i, cs := range s.Cases {
+		if caseJmps[i] >= 0 {
+			c.patch(caseJmps[i])
+		}
+		if i == defaultIdx {
+			c.patch(defaultJmp)
+		}
+		for _, sub := range cs.Cons {
+			if err := c.compileStmt(sub); err != nil {
+				return err
+			}
+		}
+	}
+	if defaultIdx < 0 {
+		c.patch(defaultJmp)
+	}
+
+	ctrl := f.controls[len(f.controls)-1]
+	f.controls = f.controls[:len(f.controls)-1]
+	endPos := c.here()
+	for _, brk := range ctrl.breaks {
+		c.patchTo(brk, endPos)
+	}
+	return nil
+}
+
+func (c *bytecodeCompiler) compileTry(t *TryStmt) *CompileError {
+	// Emit PushFinally/PushCatch guards, try block, catch handler, and finally block.
+	f := c.cur()
+	pushFin := -1
+	if t.Final != nil {
+		pushFin = c.emit(Op{Code: OpPushFinally})
+		f.controls = append(f.controls, controlEntry{kind: ctrlTryFinally, finBlock: t.Final})
+	}
+
+	pushCatch := -1
+	if t.Handler != nil {
+		pushCatch = c.emit(Op{Code: OpPushCatch})
+	}
+	if err := c.compileBlock(t.Block); err != nil {
+		return err
+	}
+	if t.Handler != nil {
+		c.emit(Op{Code: OpPopTry})
+		skipCatch := c.emit(Op{Code: OpJump})
+		c.patch(pushCatch)
+		if t.Handler.Param != nil {
+			c.initPatternSlots(t.Handler.Param)
+			if err := c.bindPattern(t.Handler.Param, true); err != nil {
+				return err
+			}
+		} else {
+			c.emit(Op{Code: OpPop})
+		}
+		if err := c.compileBlock(t.Handler.Body); err != nil {
+			return err
+		}
+		c.patch(skipCatch)
+	}
+
+	if t.Final != nil {
+		f.controls = f.controls[:len(f.controls)-1]
+		c.emit(Op{Code: OpPopTry})
+		if err := c.compileBlock(t.Final); err != nil {
+			return err
+		}
+		skipErrFin := c.emit(Op{Code: OpJump})
+		c.patch(pushFin)
+		errSlot := c.newLocal()
+		c.emit(Op{Code: OpSetLocal, A: errSlot})
+		if err := c.compileBlock(t.Final); err != nil {
+			return err
+		}
+		c.emit(Op{Code: OpGetLocal, A: errSlot})
+		c.emit(Op{Code: OpThrow})
+		c.patch(skipErrFin)
+	}
+	return nil
+}
+
+// --- Patterns and Assignment Targets ---
+
+func (c *bytecodeCompiler) bindPattern(pat Pattern, isInit bool) *CompileError {
+	// Bind value on top of stack into an identifier, array pattern, or object pattern.
+	switch p := pat.(type) {
+	case *IdentPattern:
+		if sid, ok := c.sem.nodeSym[p]; ok {
+			c.emitSetSym(sid, isInit)
+		} else {
+			c.emit(Op{Code: OpPop})
+		}
+		return nil
+	case *ArrayPattern:
+		iterSlot := c.newLocal()
+		c.emit(Op{Code: OpGetIter})
+		c.emit(Op{Code: OpSetLocal, A: iterSlot})
+		for _, el := range p.Elems {
+			if el.Rest {
+				c.emit(Op{Code: OpGetLocal, A: iterSlot})
+				c.emit(Op{Code: OpIterRest})
+				if err := c.bindPattern(el.Pattern, isInit); err != nil {
+					return err
+				}
+				continue
+			}
+			c.emit(Op{Code: OpGetLocal, A: iterSlot})
+			c.emit(Op{Code: OpIterNext})
+			c.emit(Op{Code: OpPop})
+			if el.Pattern == nil {
+				c.emit(Op{Code: OpPop})
+				continue
+			}
+			if el.Default != nil {
+				skip := c.emit(Op{Code: OpJumpIfNotUndef})
+				c.emit(Op{Code: OpPop})
+				if err := c.compileExpr(el.Default); err != nil {
+					return err
+				}
+				c.patch(skip)
+			}
+			if err := c.bindPattern(el.Pattern, isInit); err != nil {
+				return err
+			}
+		}
+		c.emit(Op{Code: OpIterCloseQuiet, A: iterSlot})
+		return nil
+	case *ObjectPattern:
+		c.emit(Op{Code: OpRequireCoercible})
+		objSlot := c.newLocal()
+		c.emit(Op{Code: OpSetLocal, A: objSlot})
+		var excluded []Atom
+		for _, prop := range p.Props {
+			if prop.Rest {
+				c.emit(Op{Code: OpGetLocal, A: objSlot})
+				c.emit(Op{Code: OpObjRest, A: uint32(len(excluded))})
+				if err := c.bindPattern(prop.Value, isInit); err != nil {
+					return err
+				}
+				continue
+			}
+			c.emit(Op{Code: OpGetLocal, A: objSlot})
+			if prop.Computed {
+				if err := c.compileExpr(prop.Key); err != nil {
+					return err
+				}
+				c.emit(Op{Code: OpDestructElem})
+			} else {
+				a := c.atom(prop.KeyName)
+				excluded = append(excluded, a)
+				c.emit(Op{Code: OpDestructProp, A: uint32(a)})
+			}
+			if prop.Default != nil {
+				skip := c.emit(Op{Code: OpJumpIfNotUndef})
+				c.emit(Op{Code: OpPop})
+				if err := c.compileExpr(prop.Default); err != nil {
+					return err
+				}
+				c.patch(skip)
+			}
+			if err := c.bindPattern(prop.Value, isInit); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return nil
+}
+
+func (c *bytecodeCompiler) assignTarget(target Expr) *CompileError {
+	// Assign value on top of stack to target, leaving the assigned value on the stack.
+	if err := CheckAssignment(target); err != nil {
+		return err
+	}
+	switch t := unwrapParens(target).(type) {
+	case *IdentExpr:
+		c.emit(Op{Code: OpDup})
+		if sid, ok := c.sem.identSym[t]; ok {
+			c.emitSetSym(sid, false)
+		} else {
+			g := c.globalIdx(t.Name)
+			c.emit(Op{Code: OpSetProp, A: g})
+		}
+		return nil
+	case *MemberExpr:
+		valSlot := c.newLocal()
+		c.emit(Op{Code: OpSetLocal, A: valSlot})
+		if _, isSuper := unwrapParens(t.Object).(*SuperExpr); isSuper {
+			c.emit(Op{Code: OpHome})
+			c.emit(Op{Code: OpGetLocal, A: valSlot})
+			if !t.Computed {
+				if id, ok := t.Property.(*IdentExpr); ok {
+					c.emit(Op{Code: OpPutSuper, A: uint32(c.atom(id.Name))})
+					c.emit(Op{Code: OpGetLocal, A: valSlot})
+					return nil
+				}
+			}
+			c.emit(Op{Code: OpPutSuper})
+			c.emit(Op{Code: OpGetLocal, A: valSlot})
+			return nil
+		}
+		if err := c.compileExpr(t.Object); err != nil {
+			return err
+		}
+		if t.Computed {
+			if err := c.compileExpr(t.Property); err != nil {
+				return err
+			}
+			c.emit(Op{Code: OpGetLocal, A: valSlot})
+			c.emit(Op{Code: OpSetElem})
+		} else {
+			id := t.Property.(*IdentExpr)
+			c.emit(Op{Code: OpGetLocal, A: valSlot})
+			c.emit(Op{Code: OpSetProp, A: uint32(c.atom(id.Name))})
+		}
+		return nil
+	case *ArrayExpr:
+		valSlot := c.newLocal()
+		c.emit(Op{Code: OpDup})
+		c.emit(Op{Code: OpSetLocal, A: valSlot})
+		iterSlot := c.newLocal()
+		c.emit(Op{Code: OpGetIter})
+		c.emit(Op{Code: OpSetLocal, A: iterSlot})
+		for _, el := range t.Elems {
+			if el == nil {
+				c.emit(Op{Code: OpGetLocal, A: iterSlot})
+				c.emit(Op{Code: OpIterNext})
+				c.emit(Op{Code: OpPop})
+				c.emit(Op{Code: OpPop})
+				continue
+			}
+			if sp, ok := el.(*SpreadExpr); ok {
+				c.emit(Op{Code: OpGetLocal, A: iterSlot})
+				c.emit(Op{Code: OpIterRest})
+				if err := c.assignTarget(sp.Arg); err != nil {
+					return err
+				}
+				c.emit(Op{Code: OpPop})
+				continue
+			}
+			c.emit(Op{Code: OpGetLocal, A: iterSlot})
+			c.emit(Op{Code: OpIterNext})
+			c.emit(Op{Code: OpPop})
+			if as, ok := el.(*AssignExpr); ok && as.Op == "=" {
+				skip := c.emit(Op{Code: OpJumpIfNotUndef})
+				c.emit(Op{Code: OpPop})
+				if err := c.compileExpr(as.Right); err != nil {
+					return err
+				}
+				c.patch(skip)
+				if err := c.assignTarget(as.Left); err != nil {
+					return err
+				}
+			} else {
+				if err := c.assignTarget(el); err != nil {
+					return err
+				}
+			}
+			c.emit(Op{Code: OpPop})
+		}
+		c.emit(Op{Code: OpIterCloseQuiet, A: iterSlot})
+		c.emit(Op{Code: OpGetLocal, A: valSlot})
+		return nil
+	case *ObjectExpr:
+		valSlot := c.newLocal()
+		c.emit(Op{Code: OpDup})
+		c.emit(Op{Code: OpSetLocal, A: valSlot})
+		c.emit(Op{Code: OpRequireCoercible})
+		objSlot := c.newLocal()
+		c.emit(Op{Code: OpSetLocal, A: objSlot})
+		var excluded uint32
+		for _, prop := range t.Props {
+			if prop.Kind == ObjPropSpread {
+				c.emit(Op{Code: OpGetLocal, A: objSlot})
+				c.emit(Op{Code: OpObjRest, A: excluded})
+				if err := c.assignTarget(prop.Value); err != nil {
+					return err
+				}
+				c.emit(Op{Code: OpPop})
+				continue
+			}
+			c.emit(Op{Code: OpGetLocal, A: objSlot})
+			if prop.Computed {
+				if err := c.compileExpr(prop.Key); err != nil {
+					return err
+				}
+				c.emit(Op{Code: OpDestructElem})
+			} else {
+				excluded++
+				c.emit(Op{Code: OpDestructProp, A: uint32(c.atom(prop.KeyName))})
+			}
+			if as, ok := prop.Value.(*AssignExpr); ok && as.Op == "=" {
+				skip := c.emit(Op{Code: OpJumpIfNotUndef})
+				c.emit(Op{Code: OpPop})
+				if err := c.compileExpr(as.Right); err != nil {
+					return err
+				}
+				c.patch(skip)
+				if err := c.assignTarget(as.Left); err != nil {
+					return err
+				}
+			} else {
+				if err := c.assignTarget(prop.Value); err != nil {
+					return err
+				}
+			}
+			c.emit(Op{Code: OpPop})
+		}
+		c.emit(Op{Code: OpGetLocal, A: valSlot})
+		return nil
+	}
+	return nil
+}
+
+// --- Expressions ---
+
+func (c *bytecodeCompiler) compileExpr(expr Expr) *CompileError {
+	if expr == nil {
+		c.emit(Op{Code: OpUndef})
+		return nil
+	}
+	c.pos = expr.Span().Start
+	// Dispatch bytecode emission across expression node kinds.
+	switch e := expr.(type) {
+	case *ParenExpr:
+		return c.compileExpr(e.Expr)
+	case *NullLit:
+		c.emit(Op{Code: OpNull})
+	case *BoolLit:
+		if e.Val {
+			c.emit(Op{Code: OpTrue})
+		} else {
+			c.emit(Op{Code: OpFalse})
+		}
+	case *NumLit:
+		c.emitNum(e.Val)
+	case *BigIntLit:
+		idx := uint32(len(c.bigints))
+		c.bigints = append(c.bigints, new(big.Int).Set(e.Val))
+		c.emit(Op{Code: OpConst, A: idx, Flags: 1})
+	case *StrLit:
+		idx := c.addStrConst(e.Val)
+		c.emit(Op{Code: OpConst, A: idx})
+	case *RegExpLit:
+		patIdx := c.addStrConst(e.Pattern)
+		flagIdx := c.addStrConst(e.Flags)
+		c.emit(Op{Code: OpRegExp, A: patIdx, B: flagIdx})
+	case *ThisExpr:
+		c.emit(Op{Code: OpThis})
+	case *SuperExpr:
+		c.cur().hasHome = true
+		c.emit(Op{Code: OpHome})
+	case *MetaPropExpr:
+		c.cur().needsExtra = true
+		c.emit(Op{Code: OpCallee})
+	case *IdentExpr:
+		if sid, ok := c.sem.identSym[e]; ok {
+			c.emitGetSym(sid)
+		} else if e.Name == "undefined" {
+			c.emit(Op{Code: OpUndef})
+		} else if e.Name == "arguments" {
+			c.cur().needsExtra = true
+			c.emit(Op{Code: OpArguments})
+		} else {
+			g := c.globalIdx(e.Name)
+			c.emit(Op{Code: OpGetGlobal, A: g})
+		}
+	case *TemplateExpr:
+		return c.compileTemplate(e)
+	case *TaggedTemplateExpr:
+		return c.compileTaggedTemplate(e)
+	case *ArrayExpr:
+		return c.compileArrayLit(e)
+	case *ObjectExpr:
+		return c.compileObjectLit(e)
+	case *FuncExpr:
+		idx, err := c.compileFunction(e, e.Name, e.Params, e.Body, nil, e.Async, e.Generator, false, false, false, e.Sp)
+		if err != nil {
+			return err
+		}
+		c.emit(Op{Code: OpClosure, A: idx})
+	case *ArrowExpr:
+		idx, err := c.compileFunction(e, "", e.Params, e.BodyStmt, e.BodyExpr, e.Async, false, true, false, false, e.Sp)
+		if err != nil {
+			return err
+		}
+		c.emit(Op{Code: OpClosure, A: idx})
+	case *ClassExpr:
+		return c.compileClass(e.Name, e.Super, e.Members, e.Sp)
+	case *UnaryExpr:
+		if cp, ok := evalConstExprCompile(c.sem, e); ok {
+			c.emitConstPrim(cp)
+			return nil
+		}
+		return c.compileUnary(e)
+	case *UpdateExpr:
+		return c.compileUpdate(e)
+	case *BinaryExpr:
+		if cp, ok := evalConstExprCompile(c.sem, e); ok {
+			c.emitConstPrim(cp)
+			return nil
+		}
+		return c.compileBinary(e)
+	case *LogicalExpr:
+		return c.compileLogical(e)
+	case *CondExpr:
+		return c.compileCond(e)
+	case *AssignExpr:
+		return c.compileAssign(e)
+	case *SeqExpr:
+		for i, sub := range e.Exprs {
+			if err := c.compileExpr(sub); err != nil {
+				return err
+			}
+			if i+1 < len(e.Exprs) {
+				c.emit(Op{Code: OpPop})
+			}
+		}
+	case *MemberExpr:
+		return c.compileMember(e, false)
+	case *CallExpr:
+		return c.compileCall(e)
+	case *NewExpr:
+		return c.compileNew(e)
+	case *ChainExpr:
+		return c.compileChain(e)
+	case *AwaitExpr:
+		if err := c.compileExpr(e.Arg); err != nil {
+			return err
+		}
+		c.emit(Op{Code: OpAwait})
+	case *YieldExpr:
+		return c.compileYield(e)
+	}
+	return nil
+}
+
+func (c *bytecodeCompiler) compileTemplate(t *TemplateExpr) *CompileError {
+	// Emit string concatenation for template literal quasis and interpolated expressions.
+	if len(t.Exprs) == 0 {
+		idx := c.addStrConst(t.Quasis[0])
+		c.emit(Op{Code: OpConst, A: idx})
+		return nil
+	}
+	parts := uint32(0)
+	if t.Quasis[0] != "" {
+		c.emit(Op{Code: OpConst, A: c.addStrConst(t.Quasis[0])})
+		parts++
+	}
+	for i, expr := range t.Exprs {
+		if err := c.compileExpr(expr); err != nil {
+			return err
+		}
+		c.emit(Op{Code: OpToStr})
+		parts++
+		if i+1 < len(t.Quasis) && t.Quasis[i+1] != "" {
+			c.emit(Op{Code: OpConst, A: c.addStrConst(t.Quasis[i+1])})
+			parts++
+		}
+	}
+	if parts == 1 {
+		return nil
+	}
+	c.emit(Op{Code: OpConcat, A: parts})
+	return nil
+}
+
+func (c *bytecodeCompiler) compileTaggedTemplate(t *TaggedTemplateExpr) *CompileError {
+	// Register TemplateSite in Program.Templates and invoke tag(templateObj, ...exprs).
+	siteIdx := uint32(len(c.templates))
+	c.templates = append(c.templates, TemplateSite{
+		Cooked:      t.Quasi.Quasis,
+		CookedValid: t.Quasi.QuasisValid,
+		Raw:         t.Quasi.RawQuasis,
+	})
+	if err := c.compileExpr(t.Tag); err != nil {
+		return err
+	}
+	c.emit(Op{Code: OpUndef})
+	c.emit(Op{Code: OpTemplate, A: siteIdx})
+	for _, expr := range t.Quasi.Exprs {
+		if err := c.compileExpr(expr); err != nil {
+			return err
+		}
+	}
+	c.emit(Op{Code: OpCall, A: uint32(1 + len(t.Quasi.Exprs))})
+	return nil
+}
+
+func (c *bytecodeCompiler) compileArrayLit(a *ArrayExpr) *CompileError {
+	// Emit fast OpNewArray for non-spread literals or incremental push/spread otherwise.
+	if n, static := ArrayLen(a.Elems); static {
+		for _, el := range a.Elems {
+			if el == nil {
+				c.emit(Op{Code: OpUninit})
+			} else if err := c.compileExpr(el); err != nil {
+				return err
+			}
+		}
+		c.emit(Op{Code: OpNewArray, A: n})
+		return nil
+	}
+	c.emit(Op{Code: OpNewArray, A: 0})
+	for _, el := range a.Elems {
+		if el == nil {
+			c.emit(Op{Code: OpUninit})
+			c.emit(Op{Code: OpArrayPush})
+			continue
+		}
+		if sp, ok := el.(*SpreadExpr); ok {
+			if err := c.compileExpr(sp.Arg); err != nil {
+				return err
+			}
+			c.emit(Op{Code: OpArraySpread})
+			continue
+		}
+		if err := c.compileExpr(el); err != nil {
+			return err
+		}
+		c.emit(Op{Code: OpArrayPush})
+	}
+	return nil
+}
+
+func (c *bytecodeCompiler) compileObjectLit(o *ObjectExpr) *CompileError {
+	// Emit OpNewObject followed by field, method, accessor, and spread definitions.
+	c.emit(Op{Code: OpNewObject})
+	for _, prop := range o.Props {
+		if prop.Kind == ObjPropSpread {
+			if err := c.compileExpr(prop.Value); err != nil {
+				return err
+			}
+			c.emit(Op{Code: OpObjectSpread})
+			continue
+		}
+		if prop.Computed {
+			if err := c.compileExpr(prop.Key); err != nil {
+				return err
+			}
+			if err := c.compileExpr(prop.Value); err != nil {
+				return err
+			}
+			switch prop.Kind {
+			case ObjPropGet:
+				c.emit(Op{Code: OpDefineAccessorElem, Flags: 0})
+			case ObjPropSet:
+				c.emit(Op{Code: OpDefineAccessorElem, Flags: 1})
+			default:
+				c.emit(Op{Code: OpDefineElem})
+			}
+			continue
+		}
+		keyAtom := c.atom(prop.KeyName)
+		if err := c.compileExpr(prop.Value); err != nil {
+			return err
+		}
+		switch prop.Kind {
+		case ObjPropGet:
+			c.emit(Op{Code: OpDefineAccessor, A: uint32(keyAtom), Flags: 0})
+		case ObjPropSet:
+			c.emit(Op{Code: OpDefineAccessor, A: uint32(keyAtom), Flags: 1})
+		case ObjPropMethod:
+			c.emit(Op{Code: OpDefineMethod, A: uint32(keyAtom)})
+		default:
+			c.emit(Op{Code: OpDefineField, A: uint32(keyAtom)})
+		}
+	}
+	return nil
+}
+
+func (c *bytecodeCompiler) compileUnary(u *UnaryExpr) *CompileError {
+	// Emit unary operations including typeof global and delete member.
+	switch u.Op {
+	case "typeof":
+		if id, ok := unwrapParens(u.Arg).(*IdentExpr); ok {
+			if _, local := c.sem.identSym[id]; !local {
+				g := c.globalIdx(id.Name)
+				c.emit(Op{Code: OpTypeofGlobal, A: g})
+				return nil
+			}
+		}
+		if err := c.compileExpr(u.Arg); err != nil {
+			return err
+		}
+		c.emit(Op{Code: OpTypeof})
+	case "delete":
+		if m, ok := unwrapParens(u.Arg).(*MemberExpr); ok {
+			if _, isSuper := unwrapParens(m.Object).(*SuperExpr); isSuper {
+				c.emit(Op{Code: OpThrowReference})
+				return nil
+			}
+			if err := c.compileExpr(m.Object); err != nil {
+				return err
+			}
+			if m.Computed {
+				if err := c.compileExpr(m.Property); err != nil {
+					return err
+				}
+				c.emit(Op{Code: OpDelElem})
+			} else {
+				id := m.Property.(*IdentExpr)
+				c.emit(Op{Code: OpDelProp, A: uint32(c.atom(id.Name))})
+			}
+			return nil
+		}
+		if err := c.compileExpr(u.Arg); err != nil {
+			return err
+		}
+		c.emit(Op{Code: OpPop})
+		c.emit(Op{Code: OpTrue})
+	case "void":
+		if err := c.compileExpr(u.Arg); err != nil {
+			return err
+		}
+		c.emit(Op{Code: OpPop})
+		c.emit(Op{Code: OpUndef})
+	case "+":
+		if err := c.compileExpr(u.Arg); err != nil {
+			return err
+		}
+		c.emit(Op{Code: OpToNumber})
+	case "-":
+		if err := c.compileExpr(u.Arg); err != nil {
+			return err
+		}
+		c.emit(Op{Code: OpNeg})
+	case "!":
+		if err := c.compileExpr(u.Arg); err != nil {
+			return err
+		}
+		c.emit(Op{Code: OpNot})
+	case "~":
+		if err := c.compileExpr(u.Arg); err != nil {
+			return err
+		}
+		c.emit(Op{Code: OpBitNot})
+	}
+	return nil
+}
+
+func (c *bytecodeCompiler) compileUpdate(u *UpdateExpr) *CompileError {
+	// Emit prefix or postfix ++/-- on identifiers and member expressions.
+	if err := CheckAssignmentAt(u.Arg, u.Sp.Start); err != nil {
+		return err
+	}
+	op := OpInc
+	if u.Op == "--" {
+		op = OpDec
+	}
+	if err := c.compileExpr(u.Arg); err != nil {
+		return err
+	}
+	if u.Prefix {
+		c.emit(Op{Code: op})
+		return c.assignTarget(u.Arg)
+	}
+	c.emit(Op{Code: OpToNumeric})
+	oldSlot := c.newLocal()
+	c.emit(Op{Code: OpDup})
+	c.emit(Op{Code: OpSetLocal, A: oldSlot})
+	c.emit(Op{Code: op})
+	if err := c.assignTarget(u.Arg); err != nil {
+		return err
+	}
+	c.emit(Op{Code: OpPop})
+	c.emit(Op{Code: OpGetLocal, A: oldSlot})
+	return nil
+}
+
+func (c *bytecodeCompiler) compileBinary(b *BinaryExpr) *CompileError {
+	// Emit fused local-operand arithmetic when operands are plain initialized locals.
+	opCode := binaryOpCode(b.Op)
+	if arith, ok := ArithOf(opCode); ok {
+		lsym, lslot, lok := c.plainLocalExpr(b.Left)
+		_, rslot, rok := c.plainLocalExpr(b.Right)
+		_, rightIsInt := c.i32Const(b.Right)
+		switch {
+		case lok && rok:
+			c.emit(Op{Code: OpArithLocals, Arith: arith, A: lslot, B: rslot})
+			return nil
+		case !lok && rok:
+			if err := c.compileExpr(b.Left); err != nil {
+				return err
+			}
+			c.emit(Op{Code: OpArithLocalR, Arith: arith, A: rslot})
+			return nil
+		case lok && !rok && !rightIsInt && !c.exprMutatesSym(b.Right, lsym):
+			if err := c.compileExpr(b.Right); err != nil {
+				return err
+			}
+			c.emit(Op{Code: OpArithLocalL, Arith: arith, A: lslot})
+			return nil
+		}
+	}
+
+	// Emit operands and corresponding binary opcode.
+	if err := c.compileExpr(b.Left); err != nil {
+		return err
+	}
+	if err := c.compileExpr(b.Right); err != nil {
+		return err
+	}
+	c.emit(Op{Code: opCode})
+	return nil
+}
+
+func binaryOpCode(op string) OpCode {
+	switch op {
+	case "+":
+		return OpAdd
+	case "-":
+		return OpSub
+	case "*":
+		return OpMul
+	case "/":
+		return OpDiv
+	case "%":
+		return OpMod
+	case "**":
+		return OpPow
+	case "&":
+		return OpBitAnd
+	case "|":
+		return OpBitOr
+	case "^":
+		return OpBitXor
+	case "<<":
+		return OpShl
+	case ">>":
+		return OpShr
+	case ">>>":
+		return OpUShr
+	case "==":
+		return OpEq
+	case "!=":
+		return OpNe
+	case "===":
+		return OpStrictEq
+	case "!==":
+		return OpStrictNe
+	case "<":
+		return OpLt
+	case "<=":
+		return OpLe
+	case ">":
+		return OpGt
+	case ">=":
+		return OpGe
+	case "in":
+		return OpIn
+	case "instanceof":
+		return OpInstanceOf
+	default:
+		return OpNop
+	}
+}
+
+func (c *bytecodeCompiler) compileLogical(l *LogicalExpr) *CompileError {
+	// Emit short-circuiting &&, ||, or ?? expression.
+	if err := c.compileExpr(l.Left); err != nil {
+		return err
+	}
+	var jmp int
+	switch l.Op {
+	case "&&":
+		jmp = c.emit(Op{Code: OpJumpIfFalseKeep})
+	case "||":
+		jmp = c.emit(Op{Code: OpJumpIfTrueKeep})
+	case "??":
+		jmp = c.emit(Op{Code: OpJumpIfNotNullishKeep})
+	}
+	c.emit(Op{Code: OpPop})
+	if err := c.compileExpr(l.Right); err != nil {
+		return err
+	}
+	c.patch(jmp)
+	return nil
+}
+
+func (c *bytecodeCompiler) compileCond(cond *CondExpr) *CompileError {
+	// Emit ternary conditional expression.
+	if err := c.compileExpr(cond.Test); err != nil {
+		return err
+	}
+	jmpAlt := c.emit(Op{Code: OpJumpIfFalse})
+	if err := c.compileExpr(cond.Cons); err != nil {
+		return err
+	}
+	jmpEnd := c.emit(Op{Code: OpJump})
+	c.patch(jmpAlt)
+	if err := c.compileExpr(cond.Alt); err != nil {
+		return err
+	}
+	c.patch(jmpEnd)
+	return nil
+}
+
+func (c *bytecodeCompiler) compileAssign(a *AssignExpr) *CompileError {
+	// Emit plain, compound, or logical assignment.
+	if err := CheckAssignmentAt(a.Left, a.Sp.Start); err != nil {
+		return err
+	}
+	if a.Op == "=" {
+		if err := c.compileExpr(a.Right); err != nil {
+			return err
+		}
+		return c.assignTarget(a.Left)
+	}
+	// Logical assignments (&&=, ||=, ??=).
+	if a.Op == "&&=" || a.Op == "||=" || a.Op == "??=" {
+		if err := c.compileExpr(a.Left); err != nil {
+			return err
+		}
+		var jmp int
+		switch a.Op {
+		case "&&=":
+			jmp = c.emit(Op{Code: OpJumpIfFalseKeep})
+		case "||=":
+			jmp = c.emit(Op{Code: OpJumpIfTrueKeep})
+		case "??=":
+			jmp = c.emit(Op{Code: OpJumpIfNotNullishKeep})
+		}
+		c.emit(Op{Code: OpPop})
+		if err := c.compileExpr(a.Right); err != nil {
+			return err
+		}
+		if err := c.assignTarget(a.Left); err != nil {
+			return err
+		}
+		c.patch(jmp)
+		return nil
+	}
+	// Compound assignments (+=, -=, etc.).
+	if err := c.compileExpr(a.Left); err != nil {
+		return err
+	}
+	if err := c.compileExpr(a.Right); err != nil {
+		return err
+	}
+	binOp := a.Op[:len(a.Op)-1]
+	c.emit(Op{Code: binaryOpCode(binOp)})
+	return c.assignTarget(a.Left)
+}
+
+func (c *bytecodeCompiler) compileMember(m *MemberExpr, forOpt bool) *CompileError {
+	// Emit property or element read, recording site metadata and supporting super.
+	if _, isSuper := unwrapParens(m.Object).(*SuperExpr); isSuper {
+		c.cur().hasHome = true
+		c.emit(Op{Code: OpHome})
+		if m.Computed {
+			if err := c.compileExpr(m.Property); err != nil {
+				return err
+			}
+			c.emit(Op{Code: OpGetSuper})
+		} else {
+			id := m.Property.(*IdentExpr)
+			c.emit(Op{Code: OpGetSuper, A: uint32(c.atom(id.Name))})
+		}
+		return nil
+	}
+	// Fuse plain local[idx + off] element reads into OpGetElemLocalOff.
+	if m.Computed && !m.Optional {
+		if arr, ok := c.plainLocalReadU8(m.Object); ok {
+			if b, ok := unwrapParens(m.Property).(*BinaryExpr); ok && b.Op == "+" {
+				if idx, iok := c.plainLocalReadU8(b.Left); iok {
+					if off, ook := c.u8PosConst(b.Right); ook {
+						at := c.emit(Op{Code: OpGetElemLocalOff, I: int32(off), A: uint32(arr), B: uint32(idx)})
+						objPos := unwrapParens(m.Object).Span().Start
+						keyPos := unwrapParens(m.Property).Span().Start
+						if objPos != c.pos || keyPos != c.pos {
+							c.cur().sites = append(c.cur().sites, [3]uint32{uint32(at), objPos, keyPos})
+						}
+						return nil
+					}
+				}
+			}
+		}
+	}
+	if err := c.compileExpr(m.Object); err != nil {
+		return err
+	}
+	if m.Optional {
+		c.emit(Op{Code: OpOptChain})
+	}
+	_ = forOpt
+	var at int
+	if m.Computed {
+		if err := c.compileExpr(m.Property); err != nil {
+			return err
+		}
+		at = c.emit(Op{Code: OpGetElem})
+	} else {
+		id := m.Property.(*IdentExpr)
+		at = c.emit(Op{Code: OpGetProp, A: uint32(c.atom(id.Name))})
+	}
+	objPos := unwrapParens(m.Object).Span().Start
+	keyPos := c.pos
+	if m.Computed {
+		keyPos = unwrapParens(m.Property).Span().Start
+	}
+	if objPos != c.pos || keyPos != c.pos {
+		c.cur().sites = append(c.cur().sites, [3]uint32{uint32(at), objPos, keyPos})
+	}
+	return nil
+}
+
+func (c *bytecodeCompiler) compileCall(call *CallExpr) *CompileError {
+	// Handle internal $Call / $ArraySet intrinsics, super(), method calls, and regular calls.
+	if c.internal {
+		if id, ok := unwrapParens(call.Callee).(*IdentExpr); ok {
+			if id.Name == "$Call" && len(call.Args) >= 2 {
+				if err := c.compileExpr(call.Args[0]); err != nil {
+					return err
+				}
+				if err := c.compileExpr(call.Args[1]); err != nil {
+					return err
+				}
+				return c.emitCallArgs(call.Args[2:], false, false)
+			}
+			if id.Name == "$ArraySet" && len(call.Args) == 3 {
+				if err := c.compileExpr(call.Args[0]); err != nil {
+					return err
+				}
+				if err := c.compileExpr(call.Args[1]); err != nil {
+					return err
+				}
+				if err := c.compileExpr(call.Args[2]); err != nil {
+					return err
+				}
+				c.emit(Op{Code: OpSetElem})
+				return nil
+			}
+		}
+	}
+
+	// Super constructor call: super(...args).
+	if _, isSuper := unwrapParens(call.Callee).(*SuperExpr); isSuper {
+		for _, arg := range call.Args {
+			if sp, ok := arg.(*SpreadExpr); ok {
+				if err := c.compileExpr(sp.Arg); err != nil {
+					return err
+				}
+			} else if err := c.compileExpr(arg); err != nil {
+				return err
+			}
+		}
+		c.emit(Op{Code: OpSuperCall, A: uint32(len(call.Args))})
+		return nil
+	}
+
+	// Method call: obj.method(...args).
+	if m, ok := unwrapParens(call.Callee).(*MemberExpr); ok && !m.Optional {
+		if err := c.compileExpr(m.Object); err != nil {
+			return err
+		}
+		c.emit(Op{Code: OpDup})
+		if m.Computed {
+			if err := c.compileExpr(m.Property); err != nil {
+				return err
+			}
+			c.emit(Op{Code: OpGetElem})
+		} else {
+			id := m.Property.(*IdentExpr)
+			c.emit(Op{Code: OpGetMethod, A: uint32(c.atom(id.Name))})
+		}
+		c.emit(Op{Code: OpSwap})
+		return c.emitCallArgs(call.Args, call.Optional, false)
+	}
+
+	if err := c.compileExpr(call.Callee); err != nil {
+		return err
+	}
+	c.emit(Op{Code: OpUndef})
+	at := len(c.cur().code)
+	if err := c.emitCallArgs(call.Args, call.Optional, false); err != nil {
+		return err
+	}
+	if name := Callee(call.Callee); name != "" {
+		c.cur().callees = append(c.cur().callees, [2]uint32{uint32(at), uint32(c.atom(name))})
+	}
+	return nil
+}
+
+func (c *bytecodeCompiler) emitCallArgs(args []Expr, optional, isNew bool) *CompileError {
+	// Emit argument list, using spread call/new instructions when any SpreadExpr is present.
+	hasSpread := false
+	for _, a := range args {
+		if _, ok := a.(*SpreadExpr); ok {
+			hasSpread = true
+			break
+		}
+	}
+	if !hasSpread {
+		for _, a := range args {
+			if err := c.compileExpr(a); err != nil {
+				return err
+			}
+		}
+		if isNew {
+			c.emit(Op{Code: OpNew, A: uint32(len(args))})
+		} else if optional {
+			c.emit(Op{Code: OpOptCall, A: uint32(len(args))})
+		} else {
+			c.emit(Op{Code: OpCall, A: uint32(len(args))})
+		}
+		return nil
+	}
+	c.emit(Op{Code: OpNewArray, A: 0})
+	for _, a := range args {
+		if sp, ok := a.(*SpreadExpr); ok {
+			if err := c.compileExpr(sp.Arg); err != nil {
+				return err
+			}
+			c.emit(Op{Code: OpArraySpread})
+		} else {
+			if err := c.compileExpr(a); err != nil {
+				return err
+			}
+			c.emit(Op{Code: OpArrayPush})
+		}
+	}
+	if isNew {
+		c.emit(Op{Code: OpNewSpread})
+	} else {
+		c.emit(Op{Code: OpCallSpread})
+	}
+	return nil
+}
+
+func (c *bytecodeCompiler) compileNew(n *NewExpr) *CompileError {
+	if err := c.compileExpr(n.Callee); err != nil {
+		return err
+	}
+	return c.emitCallArgs(n.Args, false, true)
+}
+
+func (c *bytecodeCompiler) compileChain(ch *ChainExpr) *CompileError {
+	return c.compileExpr(ch.Expr)
+}
+
+func (c *bytecodeCompiler) compileYield(y *YieldExpr) *CompileError {
+	// Emit yield or yield* delegation sequence.
+	if y.Arg != nil {
+		if err := c.compileExpr(y.Arg); err != nil {
+			return err
+		}
+	} else {
+		c.emit(Op{Code: OpUndef})
+	}
+	if !y.Delegate {
+		c.emit(Op{Code: OpYield})
+		return nil
+	}
+	slot := c.newLocal()
+	flags := uint8(0)
+	if c.cur().isAsync {
+		c.emit(Op{Code: OpGetAsyncIter})
+		flags |= DelegateAsync
+	} else {
+		c.emit(Op{Code: OpGetIter})
+	}
+	c.emit(Op{Code: OpSetLocal, A: slot})
+	c.emit(Op{Code: OpYieldStar, A: slot})
+	c.emit(Op{Code: OpDelegateCall, A: slot, Flags: flags})
+	c.emit(Op{Code: OpDelegateResult, A: slot})
+	return nil
+}
+
+func (c *bytecodeCompiler) compileClassDecl(cl *ClassDecl) *CompileError {
+	// Compile class expression and bind to its lexical class symbol.
+	if err := c.compileClass(cl.Name, cl.Super, cl.Members, cl.Sp); err != nil {
+		return err
+	}
+	if sid, ok := c.sem.nodeSym[cl]; ok {
+		c.initLexicalSlot(sid)
+		c.emitSetSym(sid, true)
+	} else {
+		c.emit(Op{Code: OpPop})
+	}
+	return nil
+}
+
+func (c *bytecodeCompiler) compileClass(name string, super Expr, members []ClassMember, sp Span) *CompileError {
+	// Compile superclass, constructor, methods, accessors, fields, and static blocks.
+	isDerived := super != nil
+	if isDerived {
+		if err := c.compileExpr(super); err != nil {
+			return err
+		}
+	} else {
+		c.emit(Op{Code: OpUndef})
+	}
+
+	// Find explicit constructor or synthesize a default constructor prototype.
+	var ctor *FuncExpr
+	for i := range members {
+		if members[i].Kind == ClassMethod && !members[i].Static && !members[i].Computed && members[i].KeyName == "constructor" {
+			ctor = members[i].Method
+			break
+		}
+	}
+	var ctorIdx uint32
+	var err *CompileError
+	if ctor != nil {
+		c.namesConstructor = true
+		ctorIdx, err = c.compileFunction(ctor, name, ctor.Params, ctor.Body, nil, false, false, false, true, isDerived, ctor.Sp)
+	} else {
+		emptyBody := &BlockStmt{Sp: sp}
+		ctorIdx, err = c.compileFunction(emptyBody, name, nil, emptyBody, nil, false, false, false, true, isDerived, sp)
+	}
+	if err != nil {
+		return err
+	}
+	c.emit(Op{Code: OpClosure, A: ctorIdx})
+	c.emit(Op{Code: OpClass, A: uint32(c.atom(name))})
+
+	// Emit class methods, accessors, fields, and static initialization blocks.
+	for i := range members {
+		m := &members[i]
+		if m.Kind == ClassMethod && !m.Static && !m.Computed && m.KeyName == "constructor" {
+			continue
+		}
+		switch m.Kind {
+		case ClassMethod, ClassGetter, ClassSetter:
+			fnIdx, err := c.compileFunction(m.Method, m.KeyName, m.Method.Params, m.Method.Body, nil, m.Method.Async, m.Method.Generator, false, false, false, m.Method.Sp)
+			if err != nil {
+				return err
+			}
+			if m.Computed {
+				if err := c.compileExpr(m.Key); err != nil {
+					return err
+				}
+			}
+			c.emit(Op{Code: OpClosure, A: fnIdx})
+			c.emit(Op{Code: OpSetHome})
+			if m.Computed {
+				c.emit(Op{Code: OpDefineElem})
+			} else if m.Kind == ClassGetter {
+				c.emit(Op{Code: OpDefineAccessor, A: uint32(c.atom(m.KeyName)), Flags: 0})
+			} else if m.Kind == ClassSetter {
+				c.emit(Op{Code: OpDefineAccessor, A: uint32(c.atom(m.KeyName)), Flags: 1})
+			} else {
+				c.emit(Op{Code: OpDefineMethod, A: uint32(c.atom(m.KeyName))})
+			}
+		case ClassField:
+			if m.Value != nil {
+				if err := c.compileExpr(m.Value); err != nil {
+					return err
+				}
+			} else {
+				c.emit(Op{Code: OpUndef})
+			}
+			if m.Static {
+				c.emit(Op{Code: OpInitStatic, A: uint32(c.atom(m.KeyName))})
+			} else {
+				c.emit(Op{Code: OpDefineClassField, A: uint32(c.atom(m.KeyName))})
+			}
+		case ClassStaticBlock:
+			fnIdx, err := c.compileFunction(m.StaticBody, "<static>", nil, m.StaticBody, nil, false, false, false, false, false, m.Sp)
+			if err != nil {
+				return err
+			}
+			c.emit(Op{Code: OpClosure, A: fnIdx})
+			c.emit(Op{Code: OpInitStatic})
+		}
+	}
+	return nil
+}

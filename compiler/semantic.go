@@ -1,0 +1,888 @@
+package compiler
+
+import "math"
+
+// constPrimKind tags a compile-time constant primitive value.
+type constPrimKind uint8
+
+const (
+	constPrimNone constPrimKind = iota
+	constPrimNum
+	constPrimBool
+	constPrimNull
+	constPrimUndef
+)
+
+// constPrim represents a compile-time constant eligible for folding.
+type constPrim struct {
+	kind constPrimKind
+	num  float64
+	b    bool
+}
+
+func numConstPrim(n float64) constPrim {
+	// Canonicalize NaN bit patterns so bytecode constants match across architectures.
+	if math.IsNaN(n) {
+		n = math.NaN()
+	}
+	return constPrim{kind: constPrimNum, num: n}
+}
+
+// symID uniquely identifies a declared binding in the program.
+type symID uint32
+
+// symbol describes a single declared variable, parameter, function, or class binding.
+type symbol struct {
+	id         symID
+	name       string
+	kind       VarKind
+	fnScope    int
+	blockScope int
+	declPos    uint32
+	isParam    bool
+	isFuncDecl bool
+	isClass    bool
+	captured   bool
+	mutated    bool
+	tdz        bool
+	constVal   constPrim
+	safeFold   bool
+	safeUpval  bool
+	declOrder  int
+}
+
+// scope tracks lexical and function scopes during semantic analysis.
+type scope struct {
+	id       int
+	parent   int
+	isFunc   bool
+	fnScope  int
+	bindings map[string]symID
+}
+
+// semanticInfo holds the results of scope, capture, and constant-folding analysis.
+type semanticInfo struct {
+	scopes    []scope
+	symbols   []symbol
+	nodeSym   map[Node]symID
+	identSym  map[*IdentExpr]symID
+	fnScopeOf map[Node]int
+	err       *CompileError
+}
+
+// analyzeProgram resolves scopes, captures, constant folding, and mutation info for prog.
+func analyzeProgram(prog *ProgramAST) (*semanticInfo, *CompileError) {
+	// Create root program scope and run two-pass declaration + reference analysis.
+	a := &analyzer{
+		info: &semanticInfo{
+			nodeSym:   make(map[Node]symID),
+			identSym:  make(map[*IdentExpr]symID),
+			fnScopeOf: make(map[Node]int),
+		},
+		fnCallBefore: make(map[symID]uint32),
+	}
+	rootID := a.pushScope(-1, true)
+	a.info.fnScopeOf[prog] = rootID
+	a.hoistStmts(prog.Body, rootID)
+	for _, st := range prog.Body {
+		a.visitStmt(st, rootID)
+		if a.info.err != nil {
+			return nil, a.info.err
+		}
+	}
+	a.finalizeConstFolding()
+	if a.info.err != nil {
+		return nil, a.info.err
+	}
+	return a.info, nil
+}
+
+type analyzer struct {
+	info         *semanticInfo
+	orderCounter int
+	fnCallBefore map[symID]uint32
+}
+
+func (a *analyzer) pushScope(parent int, isFunc bool) int {
+	// Allocate a new scope linked to parent and inheriting or starting a function scope.
+	id := len(a.info.scopes)
+	fnSc := id
+	if !isFunc && parent >= 0 {
+		fnSc = a.info.scopes[parent].fnScope
+	}
+	a.info.scopes = append(a.info.scopes, scope{
+		id:       id,
+		parent:   parent,
+		isFunc:   isFunc,
+		fnScope:  fnSc,
+		bindings: make(map[string]symID),
+	})
+	return id
+}
+
+func (a *analyzer) declare(scopeID int, name string, kind VarKind, pos uint32, isParam, isFuncDecl, isClass bool) symID {
+	// Register a binding in scopeID (or enclosing function scope for var), checking lexical redeclarations.
+	targetScope := scopeID
+	if kind == VarKindVar {
+		targetScope = a.info.scopes[scopeID].fnScope
+	}
+	sc := &a.info.scopes[targetScope]
+	if existing, ok := sc.bindings[name]; ok {
+		prev := &a.info.symbols[existing]
+		if kind != VarKindVar || prev.kind != VarKindVar {
+			if !isFuncDecl || !prev.isFuncDecl {
+				if a.info.err == nil {
+					a.info.err = parseErrorAt("Identifier '"+name+"' has already been declared", pos)
+				}
+			}
+		}
+		return existing
+	}
+
+	a.orderCounter++
+	id := symID(len(a.info.symbols))
+	a.info.symbols = append(a.info.symbols, symbol{
+		id:         id,
+		name:       name,
+		kind:       kind,
+		fnScope:    sc.fnScope,
+		blockScope: targetScope,
+		declPos:    pos,
+		isParam:    isParam,
+		isFuncDecl: isFuncDecl,
+		isClass:    isClass,
+		tdz:        kind == VarKindLet || kind == VarKindConst || isClass,
+		declOrder:  a.orderCounter,
+	})
+	sc.bindings[name] = id
+	return id
+}
+
+func (a *analyzer) resolve(scopeID int, name string) (symID, bool) {
+	// Walk enclosing scopes from innermost to root to resolve name.
+	for cur := scopeID; cur >= 0; cur = a.info.scopes[cur].parent {
+		if id, ok := a.info.scopes[cur].bindings[name]; ok {
+			return id, true
+		}
+	}
+	return 0, false
+}
+
+func (a *analyzer) hoistStmts(stmts []Stmt, scopeID int) {
+	// Pre-declare hoisted var and function declarations in the current scope.
+	for _, st := range stmts {
+		switch s := st.(type) {
+		case *FuncDecl:
+			if !s.Declare && s.Name != "" {
+				id := a.declare(scopeID, s.Name, VarKindVar, s.NameSpan.Start, false, true, false)
+				a.info.nodeSym[s] = id
+			}
+		case *VarDecl:
+			if !s.Declare && s.Kind == VarKindVar {
+				for _, d := range s.Decls {
+					a.declarePattern(d.ID, scopeID, VarKindVar, false)
+				}
+			}
+		case *BlockStmt:
+			a.hoistVarsOnly(s.Body, scopeID)
+		case *IfStmt:
+			a.hoistVarsStmt(s.Cons, scopeID)
+			if s.Alt != nil {
+				a.hoistVarsStmt(s.Alt, scopeID)
+			}
+		case *WhileStmt:
+			a.hoistVarsStmt(s.Body, scopeID)
+		case *DoWhileStmt:
+			a.hoistVarsStmt(s.Body, scopeID)
+		case *ForStmt:
+			if s.InitDecl != nil && s.InitDecl.Kind == VarKindVar {
+				for _, d := range s.InitDecl.Decls {
+					a.declarePattern(d.ID, scopeID, VarKindVar, false)
+				}
+			}
+			a.hoistVarsStmt(s.Body, scopeID)
+		case *ForInOfStmt:
+			if s.LeftDecl != nil && s.LeftDecl.Kind == VarKindVar {
+				for _, d := range s.LeftDecl.Decls {
+					a.declarePattern(d.ID, scopeID, VarKindVar, false)
+				}
+			}
+			a.hoistVarsStmt(s.Body, scopeID)
+		case *TryStmt:
+			a.hoistVarsOnly(s.Block.Body, scopeID)
+			if s.Handler != nil {
+				a.hoistVarsOnly(s.Handler.Body.Body, scopeID)
+			}
+			if s.Final != nil {
+				a.hoistVarsOnly(s.Final.Body, scopeID)
+			}
+		case *SwitchStmt:
+			for _, c := range s.Cases {
+				a.hoistVarsOnly(c.Cons, scopeID)
+			}
+		case *LabeledStmt:
+			a.hoistVarsStmt(s.Body, scopeID)
+		}
+	}
+}
+
+func (a *analyzer) hoistVarsOnly(stmts []Stmt, scopeID int) {
+	for _, st := range stmts {
+		a.hoistVarsStmt(st, scopeID)
+	}
+}
+
+func (a *analyzer) hoistVarsStmt(st Stmt, scopeID int) {
+	// Recursively hoist var declarations without entering nested functions.
+	switch s := st.(type) {
+	case *VarDecl:
+		if !s.Declare && s.Kind == VarKindVar {
+			for _, d := range s.Decls {
+				a.declarePattern(d.ID, scopeID, VarKindVar, false)
+			}
+		}
+	case *BlockStmt:
+		a.hoistVarsOnly(s.Body, scopeID)
+	case *IfStmt:
+		a.hoistVarsStmt(s.Cons, scopeID)
+		if s.Alt != nil {
+			a.hoistVarsStmt(s.Alt, scopeID)
+		}
+	case *WhileStmt:
+		a.hoistVarsStmt(s.Body, scopeID)
+	case *DoWhileStmt:
+		a.hoistVarsStmt(s.Body, scopeID)
+	case *ForStmt:
+		if s.InitDecl != nil && s.InitDecl.Kind == VarKindVar {
+			for _, d := range s.InitDecl.Decls {
+				a.declarePattern(d.ID, scopeID, VarKindVar, false)
+			}
+		}
+		a.hoistVarsStmt(s.Body, scopeID)
+	case *ForInOfStmt:
+		if s.LeftDecl != nil && s.LeftDecl.Kind == VarKindVar {
+			for _, d := range s.LeftDecl.Decls {
+				a.declarePattern(d.ID, scopeID, VarKindVar, false)
+			}
+		}
+		a.hoistVarsStmt(s.Body, scopeID)
+	case *TryStmt:
+		a.hoistVarsOnly(s.Block.Body, scopeID)
+		if s.Handler != nil {
+			a.hoistVarsOnly(s.Handler.Body.Body, scopeID)
+		}
+		if s.Final != nil {
+			a.hoistVarsOnly(s.Final.Body, scopeID)
+		}
+	case *SwitchStmt:
+		for _, c := range s.Cases {
+			a.hoistVarsOnly(c.Cons, scopeID)
+		}
+	case *LabeledStmt:
+		a.hoistVarsStmt(s.Body, scopeID)
+	}
+}
+
+func (a *analyzer) declarePattern(pat Pattern, scopeID int, kind VarKind, isParam bool) {
+	// Declare all identifier bindings introduced by a destructuring or simple pattern.
+	if pat == nil {
+		return
+	}
+	switch p := pat.(type) {
+	case *IdentPattern:
+		id := a.declare(scopeID, p.Name, kind, p.Sp.Start, isParam, false, false)
+		a.info.nodeSym[p] = id
+	case *ArrayPattern:
+		for _, el := range p.Elems {
+			if el.Pattern != nil {
+				a.declarePattern(el.Pattern, scopeID, kind, isParam)
+			}
+		}
+	case *ObjectPattern:
+		for _, prop := range p.Props {
+			a.declarePattern(prop.Value, scopeID, kind, isParam)
+		}
+	}
+}
+
+func (a *analyzer) visitPatternDefaults(pat Pattern, scopeID int) {
+	// Visit default-value expressions and computed property keys inside a pattern.
+	if pat == nil {
+		return
+	}
+	switch p := pat.(type) {
+	case *ArrayPattern:
+		for _, el := range p.Elems {
+			if el.Default != nil {
+				a.visitExpr(el.Default, scopeID)
+			}
+			a.visitPatternDefaults(el.Pattern, scopeID)
+		}
+	case *ObjectPattern:
+		for _, prop := range p.Props {
+			if prop.Computed && prop.Key != nil {
+				a.visitExpr(prop.Key, scopeID)
+			}
+			if prop.Default != nil {
+				a.visitExpr(prop.Default, scopeID)
+			}
+			a.visitPatternDefaults(prop.Value, scopeID)
+		}
+	}
+}
+
+func (a *analyzer) visitStmt(st Stmt, scopeID int) {
+	if st == nil || a.info.err != nil {
+		return
+	}
+	// Dispatch semantic analysis across statement kinds.
+	switch s := st.(type) {
+	case *EmptyStmt, *DebuggerStmt, *BreakStmt, *ContinueStmt:
+		return
+	case *BlockStmt:
+		bScope := a.pushScope(scopeID, false)
+		a.info.fnScopeOf[s] = bScope
+		a.hoistBlockFuncs(s.Body, bScope)
+		for _, child := range s.Body {
+			a.visitStmt(child, bScope)
+		}
+	case *ExprStmt:
+		a.visitExpr(s.Expr, scopeID)
+	case *VarDecl:
+		if s.Declare {
+			return
+		}
+		for _, d := range s.Decls {
+			if s.Kind != VarKindVar {
+				a.declarePattern(d.ID, scopeID, s.Kind, false)
+			}
+			if d.Init != nil {
+				a.visitExpr(d.Init, scopeID)
+			}
+			a.visitPatternDefaults(d.ID, scopeID)
+			// Record compile-time constant primitive value for simple const declarations.
+			if s.Kind == VarKindConst && d.Init != nil {
+				if ip, ok := d.ID.(*IdentPattern); ok {
+					if sid, found := a.info.nodeSym[ip]; found {
+						if cp, ok := a.evalConstExpr(d.Init, scopeID); ok {
+							a.info.symbols[sid].constVal = cp
+						}
+					}
+				}
+			}
+			// Mark var re-initialization as mutation for loop-fusion soundness.
+			if s.Kind == VarKindVar && d.Init != nil {
+				a.markPatternMutated(d.ID)
+			}
+		}
+	case *FuncDecl:
+		if s.Declare {
+			return
+		}
+		a.visitFuncBody(s, s.Params, s.Body, scopeID)
+	case *ClassDecl:
+		if s.Declare {
+			return
+		}
+		if s.Name != "" {
+			id := a.declare(scopeID, s.Name, VarKindLet, s.NameSpan.Start, false, false, true)
+			a.info.nodeSym[s] = id
+		}
+		if s.Super != nil {
+			a.visitExpr(s.Super, scopeID)
+		}
+		for i := range s.Members {
+			a.visitClassMember(&s.Members[i], scopeID)
+		}
+	case *IfStmt:
+		a.visitExpr(s.Test, scopeID)
+		a.visitStmt(s.Cons, scopeID)
+		if s.Alt != nil {
+			a.visitStmt(s.Alt, scopeID)
+		}
+	case *WhileStmt:
+		a.visitExpr(s.Test, scopeID)
+		a.visitStmt(s.Body, scopeID)
+	case *DoWhileStmt:
+		a.visitStmt(s.Body, scopeID)
+		a.visitExpr(s.Test, scopeID)
+	case *ForStmt:
+		fScope := a.pushScope(scopeID, false)
+		a.info.fnScopeOf[s] = fScope
+		if s.InitDecl != nil {
+			a.visitStmt(s.InitDecl, fScope)
+		} else if s.InitExpr != nil {
+			a.visitExpr(s.InitExpr, fScope)
+		}
+		if s.Test != nil {
+			a.visitExpr(s.Test, fScope)
+		}
+		if s.Update != nil {
+			a.visitExpr(s.Update, fScope)
+		}
+		a.visitStmt(s.Body, fScope)
+	case *ForInOfStmt:
+		fScope := a.pushScope(scopeID, false)
+		a.info.fnScopeOf[s] = fScope
+		a.visitExpr(s.Right, fScope)
+		if s.LeftDecl != nil {
+			a.visitStmt(s.LeftDecl, fScope)
+		} else if s.LeftExpr != nil {
+			a.visitAssignTarget(s.LeftExpr, fScope)
+		}
+		a.visitStmt(s.Body, fScope)
+	case *ReturnStmt:
+		if s.Arg != nil {
+			a.visitExpr(s.Arg, scopeID)
+		}
+	case *ThrowStmt:
+		a.visitExpr(s.Arg, scopeID)
+	case *LabeledStmt:
+		a.visitStmt(s.Body, scopeID)
+	case *SwitchStmt:
+		a.visitExpr(s.Disc, scopeID)
+		sScope := a.pushScope(scopeID, false)
+		a.info.fnScopeOf[s] = sScope
+		for _, c := range s.Cases {
+			if c.Test != nil {
+				a.visitExpr(c.Test, sScope)
+			}
+			for _, cs := range c.Cons {
+				a.visitStmt(cs, sScope)
+			}
+		}
+	case *TryStmt:
+		a.visitStmt(s.Block, scopeID)
+		if s.Handler != nil {
+			cScope := a.pushScope(scopeID, false)
+			a.info.fnScopeOf[s.Handler] = cScope
+			if s.Handler.Param != nil {
+				a.declarePattern(s.Handler.Param, cScope, VarKindLet, false)
+				a.visitPatternDefaults(s.Handler.Param, cScope)
+			}
+			for _, cs := range s.Handler.Body.Body {
+				a.visitStmt(cs, cScope)
+			}
+		}
+		if s.Final != nil {
+			a.visitStmt(s.Final, scopeID)
+		}
+	}
+}
+
+func (a *analyzer) hoistBlockFuncs(stmts []Stmt, scopeID int) {
+	for _, st := range stmts {
+		if fd, ok := st.(*FuncDecl); ok && !fd.Declare && fd.Name != "" {
+			id := a.declare(scopeID, fd.Name, VarKindLet, fd.NameSpan.Start, false, true, false)
+			a.info.nodeSym[fd] = id
+		}
+	}
+}
+
+func (a *analyzer) visitFuncBody(node Node, params []FuncParam, body *BlockStmt, outerScope int) {
+	// Create a new function scope, bind parameters, hoist body declarations, and walk statements.
+	fScope := a.pushScope(outerScope, true)
+	a.info.fnScopeOf[node] = fScope
+	for _, param := range params {
+		a.declarePattern(param.Pattern, fScope, VarKindVar, true)
+		if param.Default != nil {
+			a.visitExpr(param.Default, fScope)
+		}
+		a.visitPatternDefaults(param.Pattern, fScope)
+	}
+	if body != nil {
+		a.hoistStmts(body.Body, fScope)
+		for _, st := range body.Body {
+			a.visitStmt(st, fScope)
+		}
+	}
+}
+
+func (a *analyzer) visitClassMember(m *ClassMember, scopeID int) {
+	// Visit computed keys, field initializers, methods, and static blocks.
+	if m.Computed && m.Key != nil {
+		a.visitExpr(m.Key, scopeID)
+	}
+	if m.Value != nil {
+		a.visitExpr(m.Value, scopeID)
+	}
+	if m.Method != nil {
+		a.visitFuncBody(m.Method, m.Method.Params, m.Method.Body, scopeID)
+	}
+	if m.StaticBody != nil {
+		sScope := a.pushScope(scopeID, true)
+		a.info.fnScopeOf[m.StaticBody] = sScope
+		a.hoistStmts(m.StaticBody.Body, sScope)
+		for _, st := range m.StaticBody.Body {
+			a.visitStmt(st, sScope)
+		}
+	}
+}
+
+func (a *analyzer) visitExpr(expr Expr, scopeID int) {
+	if expr == nil || a.info.err != nil {
+		return
+	}
+	// Resolve identifier references, captures, and nested expressions.
+	switch e := expr.(type) {
+	case *IdentExpr:
+		if sid, ok := a.resolve(scopeID, e.Name); ok {
+			a.info.identSym[e] = sid
+			sym := &a.info.symbols[sid]
+			if sym.fnScope != a.info.scopes[scopeID].fnScope {
+				sym.captured = true
+			}
+		}
+	case *ParenExpr:
+		a.visitExpr(e.Expr, scopeID)
+	case *ChainExpr:
+		a.visitExpr(e.Expr, scopeID)
+	case *SpreadExpr:
+		a.visitExpr(e.Arg, scopeID)
+	case *UnaryExpr:
+		a.visitExpr(e.Arg, scopeID)
+	case *UpdateExpr:
+		a.visitAssignTarget(e.Arg, scopeID)
+	case *BinaryExpr:
+		a.visitExpr(e.Left, scopeID)
+		a.visitExpr(e.Right, scopeID)
+	case *LogicalExpr:
+		a.visitExpr(e.Left, scopeID)
+		a.visitExpr(e.Right, scopeID)
+	case *CondExpr:
+		a.visitExpr(e.Test, scopeID)
+		a.visitExpr(e.Cons, scopeID)
+		a.visitExpr(e.Alt, scopeID)
+	case *AssignExpr:
+		a.visitAssignTarget(e.Left, scopeID)
+		a.visitExpr(e.Right, scopeID)
+	case *SeqExpr:
+		for _, sub := range e.Exprs {
+			a.visitExpr(sub, scopeID)
+		}
+	case *MemberExpr:
+		a.visitExpr(e.Object, scopeID)
+		if e.Computed {
+			a.visitExpr(e.Property, scopeID)
+		}
+	case *CallExpr:
+		// Track calls to hoisted functions so early calls prevent unsafe const folding.
+		if id, ok := unwrapParens(e.Callee).(*IdentExpr); ok {
+			if sid, found := a.resolve(scopeID, id.Name); found && a.info.symbols[sid].isFuncDecl {
+				if prev, exists := a.fnCallBefore[sid]; !exists || e.Sp.Start < prev {
+					a.fnCallBefore[sid] = e.Sp.Start
+				}
+			}
+		}
+		a.visitExpr(e.Callee, scopeID)
+		for _, arg := range e.Args {
+			a.visitExpr(arg, scopeID)
+		}
+	case *NewExpr:
+		a.visitExpr(e.Callee, scopeID)
+		for _, arg := range e.Args {
+			a.visitExpr(arg, scopeID)
+		}
+	case *AwaitExpr:
+		a.visitExpr(e.Arg, scopeID)
+	case *YieldExpr:
+		if e.Arg != nil {
+			a.visitExpr(e.Arg, scopeID)
+		}
+	case *ArrayExpr:
+		for _, el := range e.Elems {
+			if el != nil {
+				a.visitExpr(el, scopeID)
+			}
+		}
+	case *ObjectExpr:
+		for _, prop := range e.Props {
+			if prop.Computed && prop.Key != nil {
+				a.visitExpr(prop.Key, scopeID)
+			}
+			a.visitExpr(prop.Value, scopeID)
+		}
+	case *TemplateExpr:
+		for _, sub := range e.Exprs {
+			a.visitExpr(sub, scopeID)
+		}
+	case *TaggedTemplateExpr:
+		a.visitExpr(e.Tag, scopeID)
+		a.visitExpr(e.Quasi, scopeID)
+	case *FuncExpr:
+		fScope := a.pushScope(scopeID, true)
+		if e.Name != "" {
+			a.declare(fScope, e.Name, VarKindConst, e.Sp.Start, false, false, false)
+		}
+		a.info.fnScopeOf[e] = fScope
+		for _, param := range e.Params {
+			a.declarePattern(param.Pattern, fScope, VarKindVar, true)
+			if param.Default != nil {
+				a.visitExpr(param.Default, fScope)
+			}
+			a.visitPatternDefaults(param.Pattern, fScope)
+		}
+		if e.Body != nil {
+			a.hoistStmts(e.Body.Body, fScope)
+			for _, st := range e.Body.Body {
+				a.visitStmt(st, fScope)
+			}
+		}
+	case *ArrowExpr:
+		fScope := a.pushScope(scopeID, true)
+		a.info.fnScopeOf[e] = fScope
+		for _, param := range e.Params {
+			a.declarePattern(param.Pattern, fScope, VarKindVar, true)
+			if param.Default != nil {
+				a.visitExpr(param.Default, fScope)
+			}
+			a.visitPatternDefaults(param.Pattern, fScope)
+		}
+		if e.BodyStmt != nil {
+			a.hoistStmts(e.BodyStmt.Body, fScope)
+			for _, st := range e.BodyStmt.Body {
+				a.visitStmt(st, fScope)
+			}
+		} else if e.BodyExpr != nil {
+			a.visitExpr(e.BodyExpr, fScope)
+		}
+	case *ClassExpr:
+		cScope := a.pushScope(scopeID, false)
+		if e.Name != "" {
+			a.declare(cScope, e.Name, VarKindConst, e.Sp.Start, false, false, true)
+		}
+		if e.Super != nil {
+			a.visitExpr(e.Super, cScope)
+		}
+		for i := range e.Members {
+			a.visitClassMember(&e.Members[i], cScope)
+		}
+	}
+}
+
+func (a *analyzer) visitAssignTarget(expr Expr, scopeID int) {
+	// Mark assigned identifiers as mutated and visit any nested target expressions.
+	switch t := unwrapParens(expr).(type) {
+	case *IdentExpr:
+		a.visitExpr(t, scopeID)
+		if sid, ok := a.info.identSym[t]; ok {
+			a.info.symbols[sid].mutated = true
+		}
+	case *ArrayExpr:
+		for _, el := range t.Elems {
+			if el == nil {
+				continue
+			}
+			if sp, ok := el.(*SpreadExpr); ok {
+				a.visitAssignTarget(sp.Arg, scopeID)
+			} else if as, ok := el.(*AssignExpr); ok && as.Op == "=" {
+				a.visitAssignTarget(as.Left, scopeID)
+				a.visitExpr(as.Right, scopeID)
+			} else {
+				a.visitAssignTarget(el, scopeID)
+			}
+		}
+	case *ObjectExpr:
+		for _, prop := range t.Props {
+			if prop.Kind == ObjPropSpread {
+				a.visitAssignTarget(prop.Value, scopeID)
+				continue
+			}
+			if prop.Computed && prop.Key != nil {
+				a.visitExpr(prop.Key, scopeID)
+			}
+			if as, ok := prop.Value.(*AssignExpr); ok && as.Op == "=" {
+				a.visitAssignTarget(as.Left, scopeID)
+				a.visitExpr(as.Right, scopeID)
+			} else {
+				a.visitAssignTarget(prop.Value, scopeID)
+			}
+		}
+	default:
+		a.visitExpr(expr, scopeID)
+	}
+}
+
+func (a *analyzer) markPatternMutated(pat Pattern) {
+	switch p := pat.(type) {
+	case *IdentPattern:
+		if sid, ok := a.info.nodeSym[p]; ok {
+			a.info.symbols[sid].mutated = true
+		}
+	case *ArrayPattern:
+		for _, el := range p.Elems {
+			a.markPatternMutated(el.Pattern)
+		}
+	case *ObjectPattern:
+		for _, prop := range p.Props {
+			a.markPatternMutated(prop.Value)
+		}
+	}
+}
+
+func jsToInt32(n float64) int32 {
+	// Implement ECMAScript ToInt32: NaN, ±Inf, and ±0 yield 0; otherwise wrap modulo 2^32.
+	if math.IsNaN(n) || math.IsInf(n, 0) || n == 0 {
+		return 0
+	}
+	t := math.Trunc(n)
+	rem := math.Mod(t, 4294967296.0)
+	if rem < 0 {
+		rem += 4294967296.0
+	}
+	return int32(uint32(rem))
+}
+
+func jsPow(base, exp float64) float64 {
+	// Handle ECMAScript ** edge cases where Go's math.Pow differs.
+	if math.IsNaN(exp) {
+		return math.NaN()
+	}
+	if math.Abs(base) == 1 && math.IsInf(exp, 0) {
+		return math.NaN()
+	}
+	return math.Pow(base, exp)
+}
+
+func (a *analyzer) evalConstExpr(expr Expr, scopeID int) (constPrim, bool) {
+	nodes := 0
+	return evalConstExprBounded(expr, 0, &nodes, func(e *IdentExpr) (constPrim, bool) {
+		// Resolve unshadowed primitive globals and earlier const bindings in scope.
+		if e.Name == "undefined" {
+			if _, shadowed := a.resolve(scopeID, "undefined"); !shadowed {
+				return constPrim{kind: constPrimUndef}, true
+			}
+		}
+		if e.Name == "NaN" {
+			if _, shadowed := a.resolve(scopeID, "NaN"); !shadowed {
+				return numConstPrim(math.NaN()), true
+			}
+		}
+		if e.Name == "Infinity" {
+			if _, shadowed := a.resolve(scopeID, "Infinity"); !shadowed {
+				return numConstPrim(math.Inf(1)), true
+			}
+		}
+		if sid, ok := a.resolve(scopeID, e.Name); ok {
+			sym := &a.info.symbols[sid]
+			if sym.kind == VarKindConst && sym.constVal.kind != constPrimNone && sym.declPos < e.Sp.Start {
+				return sym.constVal, true
+			}
+		}
+		return constPrim{}, false
+	})
+}
+
+func evalConstExprCompile(sem *semanticInfo, expr Expr) (constPrim, bool) {
+	nodes := 0
+	return evalConstExprBounded(expr, 0, &nodes, func(e *IdentExpr) (constPrim, bool) {
+		if sid, ok := sem.identSym[e]; ok {
+			sym := &sem.symbols[sid]
+			if sym.safeFold {
+				return sym.constVal, true
+			}
+			return constPrim{}, false
+		}
+		switch e.Name {
+		case "undefined":
+			return constPrim{kind: constPrimUndef}, true
+		case "NaN":
+			return numConstPrim(math.NaN()), true
+		case "Infinity":
+			return numConstPrim(math.Inf(1)), true
+		}
+		return constPrim{}, false
+	})
+}
+
+func evalConstExprBounded(expr Expr, depth int, nodes *int, resolveIdent func(*IdentExpr) (constPrim, bool)) (constPrim, bool) {
+	// Evaluate pure primitive constant expressions within depth and node budgets.
+	if expr == nil || depth > maxConstFoldDepth {
+		return constPrim{}, false
+	}
+	*nodes++
+	if *nodes > maxConstFoldNodes {
+		return constPrim{}, false
+	}
+	switch e := unwrapParens(expr).(type) {
+	case *NumLit:
+		return numConstPrim(e.Val), true
+	case *BoolLit:
+		return constPrim{kind: constPrimBool, b: e.Val}, true
+	case *NullLit:
+		return constPrim{kind: constPrimNull}, true
+	case *IdentExpr:
+		return resolveIdent(e)
+	case *UnaryExpr:
+		v, ok := evalConstExprBounded(e.Arg, depth+1, nodes, resolveIdent)
+		if !ok {
+			return constPrim{}, false
+		}
+		switch e.Op {
+		case "-":
+			if v.kind == constPrimNum {
+				return numConstPrim(-v.num), true
+			}
+		case "+":
+			if v.kind == constPrimNum {
+				return numConstPrim(v.num), true
+			}
+		case "!":
+			if v.kind == constPrimBool {
+				return constPrim{kind: constPrimBool, b: !v.b}, true
+			}
+		case "~":
+			if v.kind == constPrimNum {
+				return numConstPrim(float64(^jsToInt32(v.num))), true
+			}
+		case "void":
+			return constPrim{kind: constPrimUndef}, true
+		}
+	case *BinaryExpr:
+		lv, lok := evalConstExprBounded(e.Left, depth+1, nodes, resolveIdent)
+		rv, rok := evalConstExprBounded(e.Right, depth+1, nodes, resolveIdent)
+		if !lok || !rok || lv.kind != constPrimNum || rv.kind != constPrimNum {
+			return constPrim{}, false
+		}
+		switch e.Op {
+		case "+":
+			return numConstPrim(lv.num + rv.num), true
+		case "-":
+			return numConstPrim(lv.num - rv.num), true
+		case "*":
+			return numConstPrim(lv.num * rv.num), true
+		case "/":
+			return numConstPrim(lv.num / rv.num), true
+		case "%":
+			return numConstPrim(math.Mod(lv.num, rv.num)), true
+		case "**":
+			return numConstPrim(jsPow(lv.num, rv.num)), true
+		}
+	}
+	return constPrim{}, false
+}
+
+func (a *analyzer) finalizeConstFolding() {
+	// Enable folding and elide upvalue TDZ checks for bindings that cannot be observed before initialization.
+	for i := range a.info.symbols {
+		sym := &a.info.symbols[i]
+		if sym.kind == VarKindVar {
+			continue
+		}
+		// If any hoisted function in the same enclosing function scope is called before this binding's declaration,
+		// keep the runtime TDZ upvalue check instead of folding or eliding.
+		earlyCall := false
+		for fnSymID, callPos := range a.fnCallBefore {
+			if a.info.symbols[fnSymID].fnScope == sym.fnScope && callPos < sym.declPos {
+				earlyCall = true
+				break
+			}
+		}
+		if !earlyCall {
+			sym.safeUpval = true
+			if sym.kind == VarKindConst && sym.constVal.kind != constPrimNone && !sym.mutated {
+				sym.safeFold = true
+			}
+		}
+	}
+}

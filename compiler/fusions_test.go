@@ -1,0 +1,235 @@
+package compiler
+
+import (
+	"math"
+	"strings"
+	"testing"
+)
+
+func TestLocalStoreVariantsAndAssignments(t *testing.T) {
+	// Exercise all OpLocalStore register-register, register-immediate, and element-read forms.
+	src := `
+		function f(a, b, arr, idx) {
+			const rAdd = a + b;
+			const rSub = a - b;
+			const rMul = a * b;
+			const rDiv = a / b;
+			const rAddI = a + 7;
+			const rSubI = a - 3;
+			const rSubImm = 10 - a;
+			const rMulI = a * 5;
+			const rMulIL = 6 * a;
+			const rDivI = a / 2;
+			const rElem0 = arr[idx];
+			const rElemOff = arr[idx + 4];
+			let dst = 0;
+			dst = a + b;
+			dst = a * 9;
+			dst = arr[idx + 2];
+			return rAdd + rSub + rMul + rDiv + rAddI + rSubI + rSubImm + rMulI + rMulIL + rDivI + rElem0 + rElemOff + dst;
+		}
+	`
+	_, _, f := compileF(t, src)
+
+	wantKinds := map[uint8]bool{
+		LocalOpAdd:     false,
+		LocalOpSub:     false,
+		LocalOpMul:     false,
+		LocalOpDiv:     false,
+		LocalOpAddI:    false,
+		LocalOpSubI:    false,
+		LocalOpSubImm:  false,
+		LocalOpMulI:    false,
+		LocalOpDivI:    false,
+		LocalOpGetElem: false,
+	}
+	for _, op := range f.Code {
+		if op.Code == OpLocalStore {
+			wantKinds[op.Flags] = true
+		}
+	}
+	for k, seen := range wantKinds {
+		if !seen {
+			t.Fatalf("expected OpLocalStore kind %d in %+v", k, f.Code)
+		}
+	}
+}
+
+func TestArithLocalOperandFusions(t *testing.T) {
+	// Exercise OpArithLocals, OpArithLocalL, OpArithLocalR, and JumpIfFalseLtLocal/LeLocal.
+	src := `
+		function f(a, b, g) {
+			let x = g() + b;
+			let y = a + g();
+			if (a < b) {
+				x = x + 1;
+			}
+			if (a <= b) {
+				y = y + 1;
+			}
+			return x + y;
+		}
+	`
+	_, _, f := compileF(t, src)
+	requireOps(t, f, "local arith fusions",
+		OpArithLocalR,
+		OpArithLocalL,
+		OpJumpIfFalseLtLocal,
+		OpJumpIfFalseLeLocal,
+	)
+
+	// When RHS mutates the LHS local, OpArithLocalL must not be emitted.
+	_, _, m := compileF(t, "function f(a) { return a + (a = 2); }")
+	if hasOp(m, OpArithLocalL) {
+		t.Fatalf("must not fuse OpArithLocalL when RHS mutates LHS: %+v", m.Code)
+	}
+}
+
+func TestConstFoldingEdgeCases(t *testing.T) {
+	// Verify ToInt32 (~), Math.pow (**), unary ops, and unshadowed vs shadowed globals.
+	src := `
+		const a = ~NaN;
+		const b = ~Infinity;
+		const c = ~4294967297;
+		const d = ~(-1.9);
+		const e = 1 ** Infinity;
+		const f = (-1) ** -Infinity;
+		const g = 2 ** 3;
+		const h = +5;
+		const i = !false;
+		const j = void 0;
+		const k = 10 % 3;
+		const l = undefined;
+		const m = null;
+		const n = -4.5;
+		return [a, b, c, d, e, f, g, h, i, j, k, l, m, n];
+	`
+	atoms := NewStrings()
+	prog, err := Compile(src, false, atoms)
+	if err != nil {
+		t.Fatalf("Compile failed: %v", err)
+	}
+	if !hasOp(prog.Protos[0], OpTrue) || !hasOp(prog.Protos[0], OpNull) || !hasOp(prog.Protos[0], OpUndef) {
+		t.Fatalf("expected folded bool/null/undef ops in %+v", prog.Protos[0].Code)
+	}
+
+	// Verify jsToInt32 and jsPow edge cases directly.
+	if jsToInt32(math.NaN()) != 0 || jsToInt32(math.Inf(1)) != 0 || jsToInt32(math.Inf(-1)) != 0 || jsToInt32(0) != 0 {
+		t.Fatalf("jsToInt32 special values must be 0")
+	}
+	if jsToInt32(4294967297.0) != 1 || jsToInt32(-1.9) != -1 {
+		t.Fatalf("jsToInt32 wraparound mismatch: %d %d", jsToInt32(4294967297.0), jsToInt32(-1.9))
+	}
+	if !math.IsNaN(jsPow(1, math.Inf(1))) || !math.IsNaN(jsPow(-1, math.Inf(-1))) || !math.IsNaN(jsPow(2, math.NaN())) {
+		t.Fatalf("jsPow special NaN cases failed")
+	}
+	if jsPow(2, 10) != 1024 {
+		t.Fatalf("jsPow(2, 10) = %v, want 1024", jsPow(2, 10))
+	}
+
+	// Deeply nested constant expression exceeds folding budget gracefully and still compiles.
+	var sb strings.Builder
+	sb.WriteString("return ")
+	for idx := 0; idx < 80; idx++ {
+		sb.WriteString("1 + (")
+	}
+	sb.WriteString("0")
+	for idx := 0; idx < 80; idx++ {
+		sb.WriteString(")")
+	}
+	sb.WriteString(";")
+	if _, err := Compile(sb.String(), false, NewStrings()); err != nil {
+		t.Fatalf("deep const expression should still compile: %v", err)
+	}
+}
+
+func TestBigIntSizeLimit(t *testing.T) {
+	// BigInt exceeding maxBigIntBits returns DiagnosticParseError with RangeError message.
+	huge := "0x" + strings.Repeat("f", (maxBigIntBits/4)+2) + "n;"
+	_, err := Compile(huge, false, NewStrings())
+	if err == nil || err.Kind != DiagnosticParseError || err.Message != "RangeError: Maximum BigInt size exceeded" || err.Offset == nil {
+		t.Fatalf("expected RangeError BigInt limit diagnostic, got %+v", err)
+	}
+}
+
+func TestFuncAndClassExpressions(t *testing.T) {
+	// Exercise parseFuncExpr, parseClassExpr, async/generator expressions, and class features.
+	src := `
+		const f1 = function named(a, b = 1, ...rest) { return a + b + rest.length; };
+		const f2 = async function*(x) { yield await x; };
+		const Base = class BaseCls {
+			static count = 0;
+			static { BaseCls.count += 1; }
+			value = 10;
+			constructor(v) { this.value = v; }
+			get doubled() { return this.value * 2; }
+			set doubled(v) { this.value = v / 2; }
+			["comp"]() { return this.value; }
+		};
+		const Sub = class extends Base {
+			constructor(v) { super(v); }
+			callSuper() { return super.doubled; }
+		};
+		return [f1, f2, Base, Sub];
+	`
+	atoms := NewStrings()
+	prog, err := Compile(src, false, atoms)
+	if err != nil {
+		t.Fatalf("Compile failed: %v", err)
+	}
+	if !prog.NamesConstructor {
+		t.Fatalf("expected NamesConstructor to be true")
+	}
+	entry := prog.Protos[0]
+	requireOps(t, entry, "class expressions", OpClass, OpDefineAccessor, OpDefineElem, OpDefineClassField, OpInitStatic)
+}
+
+func TestControlFlowHoistingAndTSErasure(t *testing.T) {
+	// Exercise if/else-if/else, block-scoped function hoisting, loop mutation checks, and TS erasure.
+	src := `
+		import type { Foo } from "mod";
+		export type Bar = Foo & { x: [number, string] | null };
+		declare const env: Record<string, unknown>;
+		declare function ext(a: number): void;
+		namespace TypesOnly {
+			export interface I { k: number; }
+			export type T = I["k"];
+		}
+		function run(n: number): number {
+			let out = 0;
+			if (n < 0) {
+				out = -1;
+			} else if (n === 0) {
+				out = 0;
+			} else {
+				function helper(v: number): number { return v * 2; }
+				out = helper(n);
+			}
+			for (let i = 0; i < n; i += 1) {
+				if (i === 2) {
+					i++;
+				}
+			}
+			for (let j = 0; j < n; j += 1) {
+				try {
+					out += j;
+				} catch (e) {
+					j = 99;
+				} finally {
+					out += 1;
+				}
+			}
+			return out;
+		}
+		return run(5);
+	`
+	atoms := NewStrings()
+	prog, err := Compile(src, true, atoms)
+	if err != nil {
+		t.Fatalf("Compile TS failed: %v", err)
+	}
+	run := findProto(t, prog, atoms, "run")
+	if hasOp(run, OpForLoopLt) {
+		t.Fatalf("loops whose induction var is mutated in body must not fuse to ForLoopLt: %+v", run.Code)
+	}
+}
