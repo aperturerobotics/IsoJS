@@ -781,6 +781,54 @@ func TestLiveGpuCanvasesAndResize(t *testing.T) {
 	}
 }
 
+// TestLiveGpuRemovedCanvasFrames checks a dropped canvas's presented frame is released, and a
+// re-added canvas is neither presented nor told live until the program draws to it again.
+func TestLiveGpuRemovedCanvasFrames(t *testing.T) {
+	live, ctx, _, eng := readyRun(t, "a", "b")
+	hasFrame := func(key string) bool {
+		live.surfaces.mu.Lock()
+		defer live.surfaces.mu.Unlock()
+		_, ok := live.surfaces.frames[key]
+		return ok
+	}
+	liveEvents := func() int {
+		ctx.mu.Lock()
+		defer ctx.mu.Unlock()
+		n := 0
+		for _, ev := range ctx.states {
+			if ev.key != nil && *ev.key == "a" && ev.state.State == CanvasLive {
+				n++
+			}
+		}
+		return n
+	}
+	live.Batch(nil, nil)
+	if !hasFrame("a") || !hasFrame("b") || liveEvents() != 1 {
+		t.Fatalf("drawn canvases should present and go live once, a live events = %d", liveEvents())
+	}
+
+	// Dropping a releases its frame.
+	live.Canvases([]string{"b"})
+	if hasFrame("a") {
+		t.Fatal("a removed canvas kept its presented frame")
+	}
+
+	// Re-adding a and presenting without drawing to it shows nothing stale and tells nothing.
+	live.Canvases([]string{"a", "b"})
+	live.stateMu.Lock()
+	live.present(&live.state)
+	live.stateMu.Unlock()
+	if hasFrame("a") || liveEvents() != 1 {
+		t.Fatalf("a re-added canvas was presented before a draw, a live events = %d", liveEvents())
+	}
+
+	// Drawing to it presents it and tells it live again.
+	live.Batch(nil, nil)
+	if !hasFrame("a") || liveEvents() != 2 || eng.canvases["a"].Version != 2 {
+		t.Fatalf("a redrawn canvas should present and go live, a live events = %d", liveEvents())
+	}
+}
+
 func TestLiveGpuLossAndReplacement(t *testing.T) {
 	live, ctx, mgr, eng := readyRun(t, "a", "b", "c")
 	eng.errors["c"] = &GpuError{Message: "stopped already"}

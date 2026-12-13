@@ -36,9 +36,13 @@ type heldOp struct {
 	height  uint32
 }
 
+// canvasVersion is a canvas's last seen version and, when told is set, the opaque state last
+// told to the host as live. A canvas added to the list starts as an untold baseline, so its
+// pre-removal texture is neither presented again nor announced until the program draws to it.
 type canvasVersion struct {
 	version uint64
 	opaque  bool
+	told    bool
 }
 
 type canvasSize struct {
@@ -440,7 +444,7 @@ func (g *LiveGpu) replace() {
 				g.frameEndLoss(&g.state)
 			}
 		case heldCanvases:
-			canvasesIn(&g.state, h.keys)
+			canvasesIn(&g.state, g.surfaces, h.keys)
 		case heldResize:
 			resizeIn(&g.state, h.key, h.width, h.height)
 		}
@@ -547,16 +551,16 @@ func (g *LiveGpu) present(st *runState) {
 		}
 		opaque := canvas.Alpha == basegpu.AlphaOpaque
 		prev, seen := st.versions[key]
-		st.versions[key] = canvasVersion{version: canvas.Version, opaque: opaque}
 		if seen && prev.version == canvas.Version {
 			continue
 		}
+		st.versions[key] = canvasVersion{version: canvas.Version, opaque: opaque, told: true}
 
 		// Hand the new frame to the surfaces and tell the host when the canvas goes live.
 		started := time.Now()
 		g.surfaces.Present(key, Frame{Texture: canvas.Texture, Alpha: canvas.Alpha, Dev: st.dev})
 		g.surfaces.RecordPresent(float64(time.Since(started).Microseconds()))
-		if !seen || prev.opaque != opaque {
+		if !seen || !prev.told || prev.opaque != opaque {
 			k := key
 			g.tell(&k, LiveCanvasState(opaque))
 		}
@@ -685,7 +689,7 @@ func (g *LiveGpu) Canvases(keys []string) {
 		})
 		return
 	}
-	canvasesIn(&g.state, keys)
+	canvasesIn(&g.state, g.surfaces, keys)
 }
 
 // Resize updates the target dimensions for canvas key.
@@ -705,12 +709,10 @@ func (g *LiveGpu) Resize(key string, width, height uint32) {
 	resizeIn(&g.state, key, width, height)
 }
 
-func canvasesIn(st *runState, keys []string) {
-	if st.gpu == nil {
-		st.keys = append([]string(nil), keys...)
-		return
-	}
-
+// canvasesIn makes keys the run's canvas list. A dropped canvas loses its engine target, its
+// version, and its presented frame, so nothing stale is kept or shown again; an added canvas
+// starts at its last known size with its current version as an untold baseline.
+func canvasesIn(st *runState, surfaces *SurfaceManager, keys []string) {
 	// Build lookup sets so canvas reconciliation runs in O(n) instead of O(n^2).
 	newSet := make(map[string]struct{}, len(keys))
 	for _, k := range keys {
@@ -720,19 +722,29 @@ func canvasesIn(st *runState, keys []string) {
 	for _, oldKey := range st.keys {
 		oldSet[oldKey] = struct{}{}
 		if _, kept := newSet[oldKey]; !kept {
-			st.gpu.Remove(oldKey)
-		}
-	}
-	// Initialize newly added canvases at their last known size and prune stale versions.
-	for _, newKey := range keys {
-		if _, existed := oldSet[newKey]; !existed {
-			sz := st.sizes[newKey]
-			st.gpu.Resize(newKey, sz.width, sz.height)
+			surfaces.Remove(oldKey)
+			if st.gpu != nil {
+				st.gpu.Remove(oldKey)
+			}
 		}
 	}
 	for k := range st.versions {
 		if _, kept := newSet[k]; !kept {
 			delete(st.versions, k)
+		}
+	}
+
+	// Initialize newly added canvases at their last known size, recording their baseline version.
+	if st.gpu != nil {
+		for _, newKey := range keys {
+			if _, existed := oldSet[newKey]; existed {
+				continue
+			}
+			sz := st.sizes[newKey]
+			st.gpu.Resize(newKey, sz.width, sz.height)
+			if canvas := st.gpu.Canvas(newKey); canvas != nil {
+				st.versions[newKey] = canvasVersion{version: canvas.Version}
+			}
 		}
 	}
 	st.keys = append([]string(nil), keys...)

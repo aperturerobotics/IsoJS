@@ -171,6 +171,14 @@ func (m *SurfaceManager) Detach(key string) {
 	m.mu.Unlock()
 }
 
+// Remove forgets canvas key's presented frame after the program drops the canvas, so the frame
+// is neither retained nor shown again; an attached surface stays until the host detaches it.
+func (m *SurfaceManager) Remove(key string) {
+	m.mu.Lock()
+	delete(m.frames, key)
+	m.mu.Unlock()
+}
+
 // Present records a new frame for canvas key.
 func (m *SurfaceManager) Present(key string, frame Frame) {
 	m.mu.Lock()

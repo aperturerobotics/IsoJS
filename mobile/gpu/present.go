@@ -414,6 +414,15 @@ func (s *Surfaces) Detach(key string) {
 	}
 }
 
+// Remove forgets canvas key's latest frame and pending present after the program drops the
+// canvas; an attached surface stays until Detach.
+func (s *Surfaces) Remove(key string) {
+	s.mu.Lock()
+	delete(s.latest, key)
+	delete(s.dirty, key)
+	s.mu.Unlock()
+}
+
 // Failures returns and clears all accumulated background presentation errors.
 func (s *Surfaces) Failures() []PresentFailure {
 	s.failMu.Lock()
@@ -531,8 +540,9 @@ func (s *Surfaces) presentOne(item workItem, blit *Blit) {
 	}
 	item.slot.mu.Unlock()
 	if shown == ShownTimeout {
+		// A timed-out present tries again unless the canvas was removed meanwhile.
 		s.mu.Lock()
-		if !s.stopped {
+		if _, live := s.latest[item.key]; live && !s.stopped {
 			s.dirty[item.key] = struct{}{}
 		}
 		s.mu.Unlock()
