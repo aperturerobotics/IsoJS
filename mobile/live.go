@@ -33,6 +33,10 @@ const liveInboxSize = 16
 // defaultSliceBudgetMs is the slice budget of LiveOptions that leave it 0.
 const defaultSliceBudgetMs = 50
 
+// maxSliceBudgetMs caps LiveOptions.SliceBudgetMs at one year, far inside time.Duration's
+// int64 nanoseconds.
+const maxSliceBudgetMs = 365 * 24 * 60 * 60 * 1000
+
 // hostWatchPollInterval is the minimum interval Watch reschedules while host code is running.
 const hostWatchPollInterval = 5 * time.Millisecond
 
@@ -940,7 +944,13 @@ func (l *LiveRun) startStretchLocked() {
 }
 
 func (l *LiveRun) sliceBudget() time.Duration {
-	return time.Duration(l.options.sliceBudgetMs()) * time.Millisecond
+	return sliceBudget(l.options.sliceBudgetMs())
+}
+
+// sliceBudget converts a slice budget in milliseconds to a Duration, clamped to
+// maxSliceBudgetMs so the multiply cannot wrap negative and now.Add(budget) stays in range.
+func sliceBudget(ms uint64) time.Duration {
+	return time.Duration(min(ms, maxSliceBudgetMs)) * time.Millisecond
 }
 
 // enterHost starts host code on the run's goroutine, whose time isn't the program's; call

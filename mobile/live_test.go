@@ -796,6 +796,23 @@ func TestLiveHostSliceBudget(t *testing.T) {
 	}
 }
 
+// TestSliceBudgetClamp checks huge slice budgets clamp to one year instead of wrapping negative,
+// which would end every slice at once.
+func TestSliceBudgetClamp(t *testing.T) {
+	if got := sliceBudget(50); got != 50*time.Millisecond {
+		t.Fatalf("sliceBudget(50) = %v", got)
+	}
+	year := time.Duration(maxSliceBudgetMs) * time.Millisecond
+	for _, ms := range []uint64{maxSliceBudgetMs + 1, math.MaxInt64, math.MaxUint64} {
+		if got := sliceBudget(ms); got != year {
+			t.Fatalf("sliceBudget(%d) = %v, want %v", ms, got, year)
+		}
+	}
+	if now := time.Now(); !now.Add(sliceBudget(math.MaxUint64)).After(now) {
+		t.Fatal("now + the clamped budget is not in the future")
+	}
+}
+
 func TestLiveHostSliceBudgetSparesWaits(t *testing.T) {
 	handler := newHostHandler()
 	live, _ := startScript(t, func(h hostAPI) core.Outcome {
