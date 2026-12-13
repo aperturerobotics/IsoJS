@@ -536,6 +536,36 @@ func (v *Vm) collectIterable(src Value) ([]Value, Value, bool) {
 			}
 			return out, UndefValue(), false
 		}
+		if obj.Kind == ObjMapIter && obj.MapIter != nil && obj.MapIter.Target != NoID {
+			target := v.Heap.Get(obj.MapIter.Target)
+			var out []Value
+			if target.Table != nil {
+				for i := obj.MapIter.Pos; i < len(target.Table.Entries); i++ {
+					e := target.Table.Entries[i]
+					if e.Deleted {
+						continue
+					}
+					switch obj.MapIter.Kind {
+					case IterKeys:
+						out = append(out, e.Key)
+					case IterValues:
+						if target.Kind == ObjSet {
+							out = append(out, e.Key)
+						} else {
+							out = append(out, e.Val)
+						}
+					default:
+						if target.Kind == ObjSet {
+							out = append(out, v.NewArray([]Value{e.Key, e.Key}))
+						} else {
+							out = append(out, v.NewArray([]Value{e.Key, e.Val}))
+						}
+					}
+				}
+				obj.MapIter.Pos = len(target.Table.Entries)
+			}
+			return out, UndefValue(), false
+		}
 		if obj.Kind == ObjBytes && obj.Bytes != nil && obj.Bytes.Store != NoID {
 			buf := v.Heap.Get(obj.Bytes.Store).Storage
 			end := obj.Bytes.Start + obj.Bytes.Len

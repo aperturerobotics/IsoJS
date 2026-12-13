@@ -838,6 +838,33 @@ func installArray(v *vm.Vm, setGlobal func(string, vm.Value)) {
 						items = append(items, vmInst.NewArray([]vm.Value{e.Key, e.Val}))
 					}
 				}
+			case obj.Kind == vm.ObjMapIter && obj.MapIter != nil && obj.MapIter.Target != vm.NoID:
+				target := vmInst.Heap.Get(obj.MapIter.Target)
+				if target.Table != nil {
+					for i := obj.MapIter.Pos; i < len(target.Table.Entries); i++ {
+						e := target.Table.Entries[i]
+						if e.Deleted {
+							continue
+						}
+						switch obj.MapIter.Kind {
+						case vm.IterKeys:
+							items = append(items, e.Key)
+						case vm.IterValues:
+							if target.Kind == vm.ObjSet {
+								items = append(items, e.Key)
+							} else {
+								items = append(items, e.Val)
+							}
+						default:
+							if target.Kind == vm.ObjSet {
+								items = append(items, vmInst.NewArray([]vm.Value{e.Key, e.Key}))
+							} else {
+								items = append(items, vmInst.NewArray([]vm.Value{e.Key, e.Val}))
+							}
+						}
+					}
+					obj.MapIter.Pos = len(target.Table.Entries)
+				}
 			case obj.Kind == vm.ObjBytes && obj.Bytes != nil && obj.Bytes.Store != vm.NoID:
 				buf := vmInst.Heap.Get(obj.Bytes.Store).Storage
 				end := obj.Bytes.Start + obj.Bytes.Len
