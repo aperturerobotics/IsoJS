@@ -391,7 +391,7 @@ func isForbiddenDomainByte(c byte) bool {
 }
 
 // parseHost validates and serializes a host: an IPv6 literal, a special-scheme domain
-// (percent-decoded and lowercased), or an opaque host for other schemes.
+// (percent-decoded, then parsed by parseDomain), or an opaque host for other schemes.
 func parseHost(s string, special bool) (string, bool) {
 	// Accept a bracketed IPv6 literal, an opaque host for a scheme that is not
 	// special, or else a percent-decoded domain.
@@ -418,12 +418,7 @@ func parseHost(s string, special bool) (string, bool) {
 	if host == "" || !utf8.ValidString(host) {
 		return "", false
 	}
-	for i := 0; i < len(host); i++ {
-		if isForbiddenDomainByte(host[i]) {
-			return "", false
-		}
-	}
-	return strings.ToLower(host), true
+	return parseDomain(host)
 }
 
 // serializeIPv6 writes an IPv6 address in WHATWG form: lowercase hex pieces with the
