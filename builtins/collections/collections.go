@@ -586,7 +586,7 @@ func combinePromises(m *vm.VM, kind vm.CombKind, items []vm.Value) vm.Value {
 		case vm.CombAll, vm.CombAllSettled:
 			m.Fulfill(out, m.NewArray(nil))
 		case vm.CombAny:
-			m.Reject(out, m.ErrorValue(m.NewError(m.Realm.ErrorProto, "AggregateError", "All promises were rejected")))
+			m.Reject(out, anyRejection(m, nil))
 		case vm.CombRace:
 			// psychoscript rejects a race that could never settle.
 			m.Reject(out, m.TypeError("Promise.race([]) would never settle; provide at least one promise or value."))
@@ -641,10 +641,7 @@ func combinePromises(m *vm.VM, kind vm.CombKind, items []vm.Value) vm.Value {
 				results[i] = reason
 				remaining--
 				if remaining == 0 {
-					errObj := m.NewError(m.Realm.ErrorProto, "AggregateError", "All promises were rejected")
-					errVal := m.ErrorValue(errObj)
-					m.Define(errVal.Obj, m.Atoms.Intern("errors"), m.NewArray(results))
-					m.Reject(out, errVal)
+					m.Reject(out, anyRejection(m, results))
 				}
 			}
 			return vm.Undef(), nil
@@ -652,6 +649,15 @@ func combinePromises(m *vm.VM, kind vm.CombKind, items []vm.Value) vm.Value {
 		m.PerformThen(p, vm.Reaction{OnFul: onFul, OnRej: onRej, Derived: m.NewPromise()})
 	}
 	return vm.ObjVal(out)
+}
+
+// anyRejection is the AggregateError Promise.any rejects with once every
+// input rejected: psychoscript's message, with the reasons in input order
+// as a hidden errors array.
+func anyRejection(m *vm.VM, reasons []vm.Value) vm.Value {
+	e := m.ErrorValue(m.NewError(m.Realm.AggregateErrorProto, "AggregateError", "All promises were rejected"))
+	m.DefineHidden(e.Obj, m.Atoms.Intern("errors"), m.NewArray(reasons))
+	return e
 }
 
 func requirePromise(m *vm.VM, this vm.Value, method string) (vm.ID, error) {

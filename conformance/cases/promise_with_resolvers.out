@@ -1,3 +1,5 @@
 1 function
 [["fulfilled",1,null],["rejected",null,"x"],["fulfilled",3,null]]
 2 AggregateError 0
+AggregateError All promises were rejected true {"value":[],"writable":true,"enumerable":false,"configurable":true} 
+AggregateError true [1,2] [object Error] AggregateError: All promises were rejected 
