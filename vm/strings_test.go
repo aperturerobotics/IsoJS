@@ -4,6 +4,7 @@ import (
 	"math"
 	"math/big"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -61,8 +62,41 @@ func TestDecodeUTF16Strict(t *testing.T) {
 	if s, ok := DecodeUTF16Strict(nil); !ok || s != "" {
 		t.Fatal("empty input decodes to the empty string")
 	}
-	if FromUTF16Units([]uint16{'o', 'k', 0xD83D, 0xDE00}) != "ok😀" {
-		t.Fatal("FromUTF16Units must decode pairs")
+	if StringFromUnits([]uint16{'o', 'k', 0xD83D, 0xDE00}) != "ok😀" {
+		t.Fatal("StringFromUnits must decode pairs")
+	}
+	for _, units := range [][]uint16{{0xD83D}, {0xDE00, 'a'}, {0xDBFF, 0xDFFF}, {'a', 0xDE00, 0xD83D}} {
+		if got := UnitsOf(StringFromUnits(units)); !slices.Equal(got, units) {
+			t.Errorf("UnitsOf(StringFromUnits(%x)) = %x", units, got)
+		}
+	}
+}
+
+// TestStringsPairMarks checks that every way Strings stores text joins a
+// marked high surrogate and a marked low surrogate into one code point, so
+// equal UTF-16 sequences have one spelling.
+func TestStringsPairMarks(t *testing.T) {
+	var st Strings
+	hi, lo := EncodeLoneSurrogate(0xD83D), EncodeLoneSurrogate(0xDE00)
+	long := strings.Repeat("x", 40)
+	cases := map[string]StrID{
+		"alloc":  st.Alloc(hi + lo),
+		"pair":   st.ConcatPair(st.Alloc(hi), st.Alloc(lo)),
+		"rope":   st.ConcatPair(st.Alloc(long+hi), st.Alloc(lo)),
+		"concat": st.Concat([]StrID{st.Alloc(hi), st.Alloc(lo)}),
+		"intern": st.AtomStr(st.Intern(hi + lo)),
+	}
+	for name, id := range cases {
+		want := "😀"
+		if name == "rope" {
+			want = long + "😀"
+		}
+		if got := st.Get(id); got != want {
+			t.Errorf("%s: got %q, want %q", name, got, want)
+		}
+	}
+	if UnitLen(hi) != 1 || UnitLen("a😀") != 3 {
+		t.Fatal("UnitLen must count UTF-16 units")
 	}
 }
 

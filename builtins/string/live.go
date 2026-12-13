@@ -1,0 +1,683 @@
+package strbuiltin
+
+import (
+	"cmp"
+	"fmt"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+
+	jsvm "github.com/aperturerobotics/isojs/vm"
+)
+
+// The files live.go and live_regexp.go install String and RegExp on the live
+// VM (package vm). The rest of this package still targets its own object
+// model in runtime.go; its text helpers are shared. Those helpers work on
+// WTF-8, while the live VM marks lone surrogates with U+10FFFF, so every text
+// crossing the boundary goes through wtfText or vmText.
+
+// strBody is the work of a String.prototype method once the receiver is text.
+type strBody func(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error)
+
+// Install installs the String constructor, String.prototype, and RegExp on v.
+func Install(v *jsvm.Vm) {
+	installLiveString(v)
+	installLiveRegExp(v)
+}
+
+// wtfText converts live VM text to WTF-8.
+func wtfText(s string) string {
+	if !jsvm.HasMark(s) {
+		return s
+	}
+	return fromUnits(jsvm.UnitsOf(s))
+}
+
+// vmText converts WTF-8 to live VM text.
+func vmText(s string) string {
+	if !containsSurrogate(s) && !strings.ContainsRune(s, jsvm.LoneSurrogateMark) {
+		return s
+	}
+	return jsvm.StringFromUnits(units(s))
+}
+
+// lstr returns the WTF-8 text s as a live string value.
+func lstr(v *jsvm.Vm, s string) jsvm.Value { return v.StrVal(vmText(s)) }
+
+// lnewStr returns s as a value, failing when it is longer than the string cap.
+func lnewStr(v *jsvm.Vm, s string) (jsvm.Value, error) {
+	if len(s) > DefaultMaxStringLength && len16(s) > DefaultMaxStringLength {
+		return jsvm.UndefVal(), v.ThrowRangeError("Invalid string length")
+	}
+	return lstr(v, s), nil
+}
+
+// ltext converts x with ToString and returns it as WTF-8.
+func ltext(v *jsvm.Vm, x jsvm.Value) (string, error) {
+	s, err := v.ToString(x)
+	return wtfText(s), err
+}
+
+// lnum converts argument i with ToNumber.
+func lnum(v *jsvm.Vm, args []jsvm.Value, i int) (float64, error) {
+	return v.ToNumber(jsvm.Arg(args, i))
+}
+
+// lpos converts argument i with ToIntegerOrInfinity.
+func lpos(v *jsvm.Vm, args []jsvm.Value, i int) (float64, error) {
+	n, err := lnum(v, args, i)
+	return jsvm.ToInteger(n), err
+}
+
+// isUndef reports whether x is undefined.
+func isUndef(x jsvm.Value) bool { return x.Kind == jsvm.KindUndef }
+
+// lrelIndex resolves a slice bound: undefined is def, a negative position
+// counts from the end, and the result is clamped into [0, length].
+func lrelIndex(v *jsvm.Vm, x jsvm.Value, length, def int) (int, error) {
+	if isUndef(x) {
+		return def, nil
+	}
+	n, err := v.ToNumber(x)
+	if err != nil {
+		return 0, err
+	}
+	i := jsvm.ToInteger(n)
+	if i < 0 {
+		i += float64(length)
+	}
+	return clampIndex(i, length), nil
+}
+
+// strMethod wraps body as a String.prototype method: the receiver must not be
+// null or undefined and converts with ToString before any argument.
+func strMethod(name string, body strBody) jsvm.HostFn {
+	return func(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+		if this.Kind == jsvm.KindUndef || this.Kind == jsvm.KindNull {
+			return jsvm.UndefVal(), v.ThrowTypeError(fmt.Sprintf("String.prototype.%s called on null or undefined.", name))
+		}
+		s, err := ltext(v, this)
+		if err != nil {
+			return jsvm.UndefVal(), err
+		}
+		return body(v, s, args)
+	}
+}
+
+// installLiveString installs the String constructor and String.prototype.
+func installLiveString(v *jsvm.Vm) {
+	sp := v.Realm.StringProto
+	ctor := v.Ctor("String", 1, lStringCtor, sp, jsvm.UndefVal())
+	v.Methods(ctor.Obj, []jsvm.MethodSpec{
+		{Name: "fromCharCode", Length: 1, Fn: lFromCharCode},
+		{Name: "fromCodePoint", Length: 1, Fn: lFromCodePoint},
+		{Name: "raw", Length: 1, Fn: lRaw},
+	})
+	methods := []struct {
+		name   string
+		length int
+		body   strBody
+	}{
+		{"toString", 0, lIdentity},
+		{"valueOf", 0, lIdentity},
+		{"toLowerCase", 0, mapBody(toLowerFull)},
+		{"toUpperCase", 0, mapBody(toUpperFull)},
+		{"toLocaleLowerCase", 0, mapBody(toLowerFull)},
+		{"toLocaleUpperCase", 0, mapBody(toUpperFull)},
+		{"trim", 0, mapBody(func(s string) string { return trimJS(s, true, true) })},
+		{"trimStart", 0, mapBody(func(s string) string { return trimJS(s, true, false) })},
+		{"trimLeft", 0, mapBody(func(s string) string { return trimJS(s, true, false) })},
+		{"trimEnd", 0, mapBody(func(s string) string { return trimJS(s, false, true) })},
+		{"trimRight", 0, mapBody(func(s string) string { return trimJS(s, false, true) })},
+		{"localeCompare", 1, lLocaleCompare},
+		{"normalize", 0, lNormalize},
+		{"split", 2, lSplit},
+		{"slice", 2, lSlice},
+		{"includes", 1, lIncludes},
+		{"startsWith", 1, lStartsWith},
+		{"endsWith", 1, lEndsWith},
+		{"indexOf", 1, lIndexOf},
+		{"lastIndexOf", 1, lLastIndexOf},
+		{"replace", 2, lReplace(false)},
+		{"replaceAll", 2, lReplace(true)},
+		{"match", 1, lMatch},
+		{"matchAll", 1, lMatchAll},
+		{"search", 1, lSearch},
+		{"repeat", 1, lRepeat},
+		{"padStart", 2, lPad(true)},
+		{"padEnd", 2, lPad(false)},
+		{"charAt", 1, lCharAt},
+		{"charCodeAt", 1, lCharCodeAt},
+		{"codePointAt", 1, lCodePointAt},
+		{"at", 1, lAt},
+		{"substring", 2, lSubstring},
+		{"substr", 2, lSubstr},
+		{"concat", 1, lConcat},
+		{"isWellFormed", 0, func(_ *jsvm.Vm, s string, _ []jsvm.Value) (jsvm.Value, error) {
+			return jsvm.BoolVal(!containsSurrogate(s)), nil
+		}},
+		{"toWellFormed", 0, mapBody(toWellFormed)},
+	}
+	specs := make([]jsvm.MethodSpec, len(methods))
+	for i, m := range methods {
+		specs[i] = jsvm.MethodSpec{Name: m.name, Length: m.length, Fn: strMethod(m.name, m.body)}
+	}
+	v.Methods(sp, specs)
+}
+
+// mapBody returns a method body that maps the receiver's text and reads no arguments.
+func mapBody(f func(string) string) strBody {
+	return func(v *jsvm.Vm, s string, _ []jsvm.Value) (jsvm.Value, error) {
+		return lstr(v, f(s)), nil
+	}
+}
+
+func lIdentity(v *jsvm.Vm, s string, _ []jsvm.Value) (jsvm.Value, error) { return lstr(v, s), nil }
+
+// ---------- constructor and static methods ----------
+
+func lStringCtor(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	if len(args) == 0 {
+		return v.StrVal(""), nil
+	}
+	s, err := v.ToString(args[0])
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	return v.StrVal(s), nil
+}
+
+func lFromCharCode(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// One unit reuses the VM's shared one-character strings without allocating.
+	if len(args) == 1 && args[0].Kind == jsvm.KindNum {
+		return v.CharStr(uint16(toUint32(args[0].Num) & codeUnitMask)), nil
+	}
+
+	// Several units are encoded together so adjacent surrogates pair.
+	us := make([]uint16, len(args))
+	for i, a := range args {
+		n, err := v.ToNumber(a)
+		if err != nil {
+			return jsvm.UndefVal(), err
+		}
+		us[i] = uint16(toUint32(n) & codeUnitMask)
+	}
+	return v.StrVal(jsvm.StringFromUnits(us)), nil
+}
+
+func lFromCodePoint(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	buf := make([]byte, 0, len(args))
+	for _, a := range args {
+		n, err := v.ToNumber(a)
+		if err != nil {
+			return jsvm.UndefVal(), err
+		}
+		if n != math.Trunc(n) || n < 0 || n > maxCodePoint {
+			return jsvm.UndefVal(), v.ThrowRangeError("Arguments contain a value that is out of range of code points")
+		}
+		buf = appendWTF8(buf, rune(n))
+	}
+	return lnewStr(v, string(buf))
+}
+
+// lRaw implements String.raw: the template's raw literals, each but the last
+// followed by its substitution.
+func lRaw(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	template := jsvm.Arg(args, 0)
+	if template.Kind != jsvm.KindObj {
+		return jsvm.UndefVal(), v.ThrowTypeError("String.raw expects a template object with a raw array.")
+	}
+	raw, err := v.Get(template.Obj, v.Atoms.Intern("raw"))
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	if raw.Kind != jsvm.KindObj {
+		return jsvm.UndefVal(), v.ThrowTypeError("String.raw expects a template object with a raw array.")
+	}
+	lenVal, err := v.Get(raw.Obj, v.Names.Length)
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	n, err := v.ToNumber(lenVal)
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	count := math.Max(jsvm.ToInteger(n), 0)
+	if count > float64(jsvm.MaxArrayItems) {
+		return jsvm.UndefVal(), v.ThrowRangeError("Invalid array length")
+	}
+	var b wtf8Builder
+	for i := 0; i < int(count); i++ {
+		p, err := v.Get(raw.Obj, v.Atoms.Intern(strconv.Itoa(i)))
+		if err != nil {
+			return jsvm.UndefVal(), err
+		}
+		t, err := ltext(v, p)
+		if err != nil {
+			return jsvm.UndefVal(), err
+		}
+		b.WriteString(t)
+		if i+1 < int(count) && i+1 < len(args) {
+			if t, err = ltext(v, args[i+1]); err != nil {
+				return jsvm.UndefVal(), err
+			}
+			b.WriteString(t)
+		}
+		if b.Len() > DefaultMaxStringLength {
+			return jsvm.UndefVal(), v.ThrowRangeError("Invalid string length")
+		}
+	}
+	return lnewStr(v, b.String())
+}
+
+// ---------- character access ----------
+
+func lCharAt(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	i, err := lpos(v, args, 0)
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	if u, ok := unitAt(s, i); ok {
+		return lstr(v, unitString(u)), nil
+	}
+	return v.StrVal(""), nil
+}
+
+func lCharCodeAt(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	i, err := lpos(v, args, 0)
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	if u, ok := unitAt(s, i); ok {
+		return jsvm.NumVal(float64(u)), nil
+	}
+	return jsvm.NumVal(math.NaN()), nil
+}
+
+func lCodePointAt(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	i, err := lpos(v, args, 0)
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	hi, ok := unitAt(s, i)
+	if !ok {
+		return jsvm.UndefVal(), nil
+	}
+	if isHighSurrogate(hi) {
+		if lo, ok := unitAt(s, i+1); ok && isLowSurrogate(lo) {
+			return jsvm.NumVal(float64(combineSurrogates(hi, lo))), nil
+		}
+	}
+	return jsvm.NumVal(float64(hi)), nil
+}
+
+func lAt(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	i, err := lpos(v, args, 0)
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	if i < 0 {
+		i += float64(len16(s))
+	}
+	if u, ok := unitAt(s, i); ok {
+		return lstr(v, unitString(u)), nil
+	}
+	return jsvm.UndefVal(), nil
+}
+
+// ---------- searching ----------
+
+func lIndexOf(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	needle, err := ltext(v, jsvm.Arg(args, 0))
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	pos, err := lpos(v, args, 1)
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	return jsvm.NumVal(float64(find16(s, needle, clampIndex(pos, len16(s))))), nil
+}
+
+func lLastIndexOf(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	needle, err := ltext(v, jsvm.Arg(args, 0))
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	pos, err := lnum(v, args, 1)
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	from := math.MaxInt
+	if !math.IsNaN(pos) {
+		from = clampIndex(jsvm.ToInteger(pos), math.MaxInt32)
+	}
+	return jsvm.NumVal(float64(rfind16(s, needle, from))), nil
+}
+
+// lNeedle returns the search text of includes, startsWith, or endsWith,
+// refusing a RegExp.
+func lNeedle(v *jsvm.Vm, args []jsvm.Value, name string) (string, error) {
+	if _, ok := asLiveRegExp(v, jsvm.Arg(args, 0)); ok {
+		return "", v.ThrowTypeError(fmt.Sprintf(
+			"String.%s cannot take a regular expression; use regex.test(string) or String.search instead.", name))
+	}
+	return ltext(v, jsvm.Arg(args, 0))
+}
+
+func lIncludes(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	needle, err := lNeedle(v, args, "includes")
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	pos, err := lpos(v, args, 1)
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	return jsvm.BoolVal(find16(s, needle, clampIndex(pos, len16(s))) >= 0), nil
+}
+
+func lStartsWith(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	needle, err := lNeedle(v, args, "startsWith")
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	pos, err := lpos(v, args, 1)
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	from := clampIndex(pos, len16(s))
+	if isASCII(s) && isASCII(needle) {
+		return jsvm.BoolVal(strings.HasPrefix(s[from:], needle)), nil
+	}
+	h, n := units(s), units(needle)
+	return jsvm.BoolVal(len(h) >= from+len(n) && slices.Equal(h[from:from+len(n)], n)), nil
+}
+
+func lEndsWith(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	needle, err := lNeedle(v, args, "endsWith")
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	end := len16(s)
+	if x := jsvm.Arg(args, 1); !isUndef(x) {
+		n, err := v.ToNumber(x)
+		if err != nil {
+			return jsvm.UndefVal(), err
+		}
+		end = clampIndex(jsvm.ToInteger(n), end)
+	}
+	if isASCII(s) && isASCII(needle) {
+		return jsvm.BoolVal(strings.HasSuffix(s[:end], needle)), nil
+	}
+	h, n := units(s), units(needle)
+	return jsvm.BoolVal(end >= len(n) && slices.Equal(h[end-len(n):end], n)), nil
+}
+
+// ---------- extraction ----------
+
+func lSlice(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	n := len16(s)
+	start, err := lrelIndex(v, jsvm.Arg(args, 0), n, 0)
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	end, err := lrelIndex(v, jsvm.Arg(args, 1), n, n)
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	return lstr(v, slice16(s, start, end)), nil
+}
+
+func lSubstring(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	n := len16(s)
+	a, err := lpos(v, args, 0)
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	start, end := clampIndex(a, n), n
+	if x := jsvm.Arg(args, 1); !isUndef(x) {
+		b, err := v.ToNumber(x)
+		if err != nil {
+			return jsvm.UndefVal(), err
+		}
+		end = clampIndex(jsvm.ToInteger(b), n)
+	}
+	return lstr(v, slice16(s, min(start, end), max(start, end))), nil
+}
+
+func lSubstr(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	n := len16(s)
+	start, err := lrelIndex(v, jsvm.Arg(args, 0), n, 0)
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	count := n
+	if x := jsvm.Arg(args, 1); !isUndef(x) {
+		c, err := v.ToNumber(x)
+		if err != nil {
+			return jsvm.UndefVal(), err
+		}
+		count = clampIndex(jsvm.ToInteger(c), n)
+	}
+	return lstr(v, slice16(s, start, min(start+count, n))), nil
+}
+
+func lConcat(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	parts := make([]string, 0, len(args)+1)
+	parts = append(parts, s)
+	for _, a := range args {
+		t, err := ltext(v, a)
+		if err != nil {
+			return jsvm.UndefVal(), err
+		}
+		parts = append(parts, t)
+	}
+	return lnewStr(v, joinStrings(parts...))
+}
+
+// ---------- padding and repetition ----------
+
+// lPad returns the body of padStart or padEnd.
+func lPad(atStart bool) strBody {
+	return func(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+		target, err := lpos(v, args, 0)
+		if err != nil {
+			return jsvm.UndefVal(), err
+		}
+		fill := " "
+		if x := jsvm.Arg(args, 1); !isUndef(x) {
+			if fill, err = ltext(v, x); err != nil {
+				return jsvm.UndefVal(), err
+			}
+		}
+		n := len16(s)
+		if target <= float64(n) || fill == "" {
+			return lstr(v, s), nil
+		}
+		if target > float64(DefaultMaxStringLength) {
+			return jsvm.UndefVal(), v.ThrowRangeError("Invalid string length")
+		}
+		fillUnits := units(fill)
+		need := int(target) - n
+		var padding wtf8Builder
+		for i := 0; i < need; i++ {
+			padding.WriteUnit(fillUnits[i%len(fillUnits)])
+		}
+		if atStart {
+			return lstr(v, joinStrings(padding.String(), s)), nil
+		}
+		return lstr(v, joinStrings(s, padding.String())), nil
+	}
+}
+
+func lRepeat(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	n, err := lnum(v, args, 0)
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	// psychoscript refuses NaN (so an omitted count) as well as negative and
+	// infinite counts.
+	if math.IsNaN(n) || math.IsInf(n, 0) || n < 0 {
+		return jsvm.UndefVal(), v.ThrowRangeError("String.repeat expects a finite non-negative count.")
+	}
+	n = math.Trunc(n)
+	if s == "" || n == 0 {
+		return v.StrVal(""), nil
+	}
+	if float64(len(s))*n > float64(DefaultMaxStringLength) {
+		return jsvm.UndefVal(), v.ThrowRangeError("Invalid string length")
+	}
+	if !containsSurrogate(s) {
+		return lstr(v, strings.Repeat(s, int(n))), nil
+	}
+	// A lone low surrogate at the start may pair with a lone high surrogate at
+	// the end of the copy before it.
+	var b wtf8Builder
+	for i := 0; i < int(n); i++ {
+		b.WriteString(s)
+	}
+	return lstr(v, b.String()), nil
+}
+
+// ---------- split ----------
+
+func lSplit(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	sepArg, limArg := jsvm.Arg(args, 0), jsvm.Arg(args, 1)
+	lim := uint32(math.MaxUint32)
+	if !isUndef(limArg) {
+		n, err := v.ToNumber(limArg)
+		if err != nil {
+			return jsvm.UndefVal(), err
+		}
+		lim = toUint32(n)
+	}
+	if re, ok := asLiveRegExp(v, sepArg); ok {
+		return liveRegExpSplit(v, s, re, lim)
+	}
+	if isUndef(sepArg) {
+		if lim == 0 {
+			return v.NewArray(nil), nil
+		}
+		return v.NewArray([]jsvm.Value{lstr(v, s)}), nil
+	}
+	sep, err := ltext(v, sepArg)
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	limit := int(min(lim, uint32(jsvm.MaxArrayItems)))
+	var pieces []string
+	switch {
+	case lim == 0:
+	case sep == "":
+		us := units(s)
+		pieces = make([]string, 0, min(limit, len(us)))
+		for _, u := range us[:min(limit, len(us))] {
+			pieces = append(pieces, unitString(u))
+		}
+	case containsSurrogate(s) || containsSurrogate(sep):
+		// A separator can cut a pair, so text with lone surrogates splits by code units.
+		pieces = splitUnits(units(s), units(sep), limit)
+	default:
+		for from := 0; len(pieces) < limit; {
+			at := strings.Index(s[from:], sep)
+			if at < 0 {
+				pieces = append(pieces, s[from:])
+				break
+			}
+			pieces = append(pieces, s[from:from+at])
+			from += at + len(sep)
+		}
+	}
+	items := make([]jsvm.Value, len(pieces))
+	for i, p := range pieces {
+		items[i] = lstr(v, p)
+	}
+	return v.NewArray(items), nil
+}
+
+// ---------- replace ----------
+
+// lReplace returns the body of replace or replaceAll.
+func lReplace(all bool) strBody {
+	name := "replace"
+	if all {
+		name = "replaceAll"
+	}
+	return func(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+		patArg, rep := jsvm.Arg(args, 0), jsvm.Arg(args, 1)
+		callable := v.IsCallable(rep)
+		if re, ok := asLiveRegExp(v, patArg); ok {
+			return liveRegExpReplace(v, s, re, rep, callable, all)
+		}
+		pat, err := ltext(v, patArg)
+		if err != nil {
+			return jsvm.UndefVal(), err
+		}
+		template := ""
+		if !callable {
+			if template, err = ltext(v, rep); err != nil {
+				return jsvm.UndefVal(), err
+			}
+		}
+		subject, needle := units(s), units(pat)
+		positions := matchPositions(subject, needle, all)
+		if len(positions) == 0 {
+			return lstr(v, s), nil
+		}
+		tmpl := units(template)
+		var out []uint16
+		last := 0
+		for _, pos := range positions {
+			out = append(out, subject[last:pos]...)
+			if callable {
+				r, err := v.Invoke(rep, jsvm.UndefVal(), []jsvm.Value{lstr(v, pat), jsvm.NumVal(float64(pos)), lstr(v, s)})
+				if err != nil {
+					return jsvm.UndefVal(), err
+				}
+				text, err := ltext(v, r)
+				if err != nil {
+					return jsvm.UndefVal(), err
+				}
+				out = append(out, units(text)...)
+			} else {
+				out = expandReplacement(out, tmpl, needle, pos, subject)
+			}
+			if len(out) > DefaultMaxStringLength {
+				return jsvm.UndefVal(), v.ThrowRangeError(fmt.Sprintf("String.%s result is too long.", name))
+			}
+			last = pos + len(needle)
+		}
+		out = append(out, subject[last:]...)
+		return v.StrVal(jsvm.StringFromUnits(out)), nil
+	}
+}
+
+// ---------- locale and Unicode ----------
+
+// lLocaleCompare orders by the UTF-16 code units of the NFC forms, as
+// psychoscript does without a host locale.
+func lLocaleCompare(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	other, err := ltext(v, jsvm.Arg(args, 0))
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	return jsvm.NumVal(float64(cmp.Compare(nfcOrder(s, other), 0))), nil
+}
+
+func lNormalize(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	name := "NFC"
+	if x := jsvm.Arg(args, 0); !isUndef(x) {
+		var err error
+		if name, err = ltext(v, x); err != nil {
+			return jsvm.UndefVal(), err
+		}
+	}
+	form, ok := parseNormalForm(name)
+	if !ok {
+		return jsvm.UndefVal(), v.ThrowRangeError(fmt.Sprintf(
+			"String.normalize expects the form \"NFC\", \"NFD\", \"NFKC\", or \"NFKD\" (got %s).", quoteString(name)))
+	}
+	return lstr(v, normalize(s, form)), nil
+}

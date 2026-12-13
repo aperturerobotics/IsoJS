@@ -3,8 +3,8 @@ package vm
 import (
 	"fmt"
 	"math"
-	"regexp"
 	"strconv"
+	"unicode/utf16"
 )
 
 // execExtOp executes extended compiler opcodes (fused local ops, spread/rest,
@@ -271,7 +271,7 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 	case OpRegExp:
 		pat, _ := v.toStringText(v.Consts[op.A])
 		flags, _ := v.toStringText(v.Consts[op.B])
-		reObj, errVal, isErr := v.newRegExpObj(pat, flags)
+		reObj, errVal, isErr := v.NewRegExp(pat, flags)
 		if isErr {
 			return Exit{}, errVal, execThrow
 		}
@@ -639,9 +639,22 @@ func (v *Vm) collectIterable(src Value) ([]Value, Value, bool) {
 		return nil, v.TypeError("value is not iterable"), true
 	case KindStr:
 		s := v.Text(src.Str)
+		// Strings iterate by code point; a lone surrogate is its own step.
 		var out []Value
-		for _, r := range s {
-			out = append(out, v.StrVal(string(r)))
+		if !HasMark(s) {
+			for _, r := range s {
+				out = append(out, v.StrVal(string(r)))
+			}
+			return out, UndefValue(), false
+		}
+		units := UnitsOf(s)
+		for i := 0; i < len(units); i++ {
+			n := 1
+			if utf16.IsSurrogate(rune(units[i])) && i+1 < len(units) && units[i] < 0xDC00 && units[i+1] >= 0xDC00 && units[i+1] <= 0xDFFF {
+				n = 2
+			}
+			out = append(out, v.StrVal(StringFromUnits(units[i:i+n])))
+			i += n - 1
 		}
 		return out, UndefValue(), false
 	default:
@@ -651,11 +664,6 @@ func (v *Vm) collectIterable(src Value) ([]Value, Value, bool) {
 
 func (v *Vm) newSliceIter(items []Value) Value {
 	proto := v.Realm.ObjectProto
-	if reCtor, ok := v.GlobalMap[v.Atoms.Intern("RegExp")]; ok && reCtor.Kind == KindObj {
-		if rp := v.getObjProp(reCtor.Obj, v.Names.Prototype); rp.Kind == KindObj {
-			proto = rp.Obj
-		}
-	}
 	id := v.Alloc(NewObj(proto, ObjOrdinary))
 	v.Heap.Get(id).Items = items
 	v.defineOwn(id, v.Atoms.Intern("__idx"), NumValue(0), PropHidden)
@@ -682,63 +690,18 @@ func (v *Vm) errToValue(err error) Value {
 	return v.TypeError(err.Error())
 }
 
-// NewRegExp constructs a RegExp object from pattern and flags.
+// NewRegExp constructs a RegExp object from pattern and flags through
+// RegExpFactory. It returns the thrown value and true when the pattern or the
+// flags are invalid.
 func (v *Vm) NewRegExp(pattern, flags string) (Value, Value, bool) {
-	return v.newRegExpObj(pattern, flags)
-}
-
-func (v *Vm) newRegExpObj(pattern, flags string) (Value, Value, bool) {
-	goPat := pattern
-	if containsChar(flags, 'i') {
-		goPat = "(?i)" + goPat
+	if v.RegExpFactory == nil {
+		return UndefValue(), v.SyntaxError("Regular expressions are not available in this runtime."), true
 	}
-	if containsChar(flags, 'm') {
-		goPat = "(?m)" + goPat
-	}
-	if containsChar(flags, 's') {
-		goPat = "(?s)" + goPat
-	}
-	re, err := regexp.Compile(goPat)
+	re, err := v.RegExpFactory(v, pattern, flags)
 	if err != nil {
-		return UndefValue(), v.SyntaxError(fmt.Sprintf("Invalid regular expression: /%s/: %v", pattern, err)), true
+		return UndefValue(), v.ErrorValue(err), true
 	}
-	proto := v.Realm.ObjectProto
-	if reCtor, ok := v.GlobalMap[v.Atoms.Intern("RegExp")]; ok && reCtor.Kind == KindObj {
-		if rp := v.getObjProp(reCtor.Obj, v.Names.Prototype); rp.Kind == KindObj {
-			proto = rp.Obj
-		}
-	}
-	id := v.Alloc(NewObj(proto, ObjOrdinary))
-	v.defineOwn(id, v.Atoms.Intern("source"), v.StrVal(pattern), PropHidden)
-	v.defineOwn(id, v.Atoms.Intern("flags"), v.StrVal(flags), PropHidden)
-	v.defineOwn(id, v.Atoms.Intern("global"), BoolValue(containsChar(flags, 'g')), PropHidden)
-	v.defineOwn(id, v.Atoms.Intern("ignoreCase"), BoolValue(containsChar(flags, 'i')), PropHidden)
-	v.defineOwn(id, v.Atoms.Intern("multiline"), BoolValue(containsChar(flags, 'm')), PropHidden)
-	v.defineOwn(id, v.Atoms.Intern("lastIndex"), NumValue(0), PropDefault)
-
-	v.defineOwn(id, v.Atoms.Intern("test"), v.NewNativeFunc("test", func(vm *Vm, _ Value, args []Value) Res {
-		if len(args) == 0 {
-			return Ok(BoolValue(false))
-		}
-		s, _ := vm.toStringText(args[0])
-		return Ok(BoolValue(re.MatchString(s)))
-	}), PropHidden)
-	v.defineOwn(id, v.Atoms.Intern("exec"), v.NewNativeFunc("exec", func(vm *Vm, _ Value, args []Value) Res {
-		if len(args) == 0 {
-			return Ok(NullValue())
-		}
-		s, _ := vm.toStringText(args[0])
-		m := re.FindStringSubmatch(s)
-		if m == nil {
-			return Ok(NullValue())
-		}
-		vals := make([]Value, len(m))
-		for i, part := range m {
-			vals[i] = vm.StrVal(part)
-		}
-		return Ok(vm.NewArray(vals))
-	}), PropHidden)
-	return ObjValue(id), UndefValue(), false
+	return re, UndefValue(), false
 }
 
 // AppendProgram appends a compiled Program's constants, BigInts, templates,
@@ -820,13 +783,4 @@ func (v *Vm) NewNativeFunc(name string, fn func(*Vm, Value, []Value) Res) Value 
 		},
 	}
 	return ObjValue(v.Alloc(obj))
-}
-
-func containsChar(s string, c byte) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] == c {
-			return true
-		}
-	}
-	return false
 }

@@ -93,6 +93,7 @@ func NewStrings() Strings {
 
 // Intern returns the Atom for s, allocating a new string entry if needed.
 func (st *Strings) Intern(s string) Atom {
+	s = pairMarks(s)
 	// Return the existing atom if this string was already interned.
 	if st.Interned == nil {
 		st.Interned = make(map[string]Atom)
@@ -110,6 +111,7 @@ func (st *Strings) Intern(s string) Atom {
 
 // Alloc allocates a new string buffer for s and returns its StrID.
 func (st *Strings) Alloc(s string) StrID {
+	s = pairMarks(s)
 	sid := StrID(len(st.Bufs))
 	st.Bufs = append(st.Bufs, StrEntry{Text: s, ByteLen: len(s)})
 	return sid
@@ -142,7 +144,7 @@ func (st *Strings) ConcatPair(a, b StrID) StrID {
 	}
 	total := la + lb
 	if !ea.IsRope && !eb.IsRope && total <= 32 {
-		return st.Alloc(ea.Text + eb.Text)
+		return st.Alloc(pairMarks(ea.Text + eb.Text))
 	}
 	sid := StrID(len(st.Bufs))
 	st.Bufs = append(st.Bufs, StrEntry{Left: a, Right: b, ByteLen: total, IsRope: true})
@@ -172,7 +174,7 @@ func (st *Strings) Get(id StrID) string {
 		}
 		stack = append(stack, ce.Right, ce.Left)
 	}
-	flat := sb.String()
+	flat := pairMarks(sb.String())
 	e.Text = flat
 	e.IsRope = false
 	return flat
@@ -232,6 +234,57 @@ func (st *Strings) Concat(parts []StrID) StrID {
 		b.WriteString(st.Get(p))
 	}
 	sid := StrID(len(st.Bufs))
-	st.Bufs = append(st.Bufs, StrEntry{Text: b.String(), Builder: true})
+	st.Bufs = append(st.Bufs, StrEntry{Text: pairMarks(b.String()), Builder: true})
 	return sid
+}
+
+// StringFromUnits encodes UTF-16 code units as VM text. Valid surrogate pairs
+// become one code point, a lone surrogate becomes its U+10FFFF mark, and a
+// literal U+10FFFF is doubled, so UnitsOf(StringFromUnits(u)) returns u.
+func StringFromUnits(units []uint16) string {
+	var b strings.Builder
+	b.Grow(len(units))
+	for i := 0; i < len(units); i++ {
+		u := units[i]
+		switch {
+		case u >= 0xD800 && u <= 0xDBFF && i+1 < len(units) && units[i+1] >= 0xDC00 && units[i+1] <= 0xDFFF:
+			r := utf16.DecodeRune(rune(u), rune(units[i+1]))
+			i++
+			if r == LoneSurrogateMark {
+				b.WriteRune(LoneSurrogateMark)
+			}
+			b.WriteRune(r)
+		case u >= 0xD800 && u <= 0xDFFF:
+			b.WriteString(EncodeLoneSurrogate(u))
+		default:
+			b.WriteRune(rune(u))
+		}
+	}
+	return b.String()
+}
+
+// pairMarks returns s with each marked high surrogate that is followed by a
+// marked low surrogate replaced by the code point they form. Such a pair
+// arises only when text is joined, inside or outside the VM, so Strings
+// applies it to all text it stores: Alloc, Intern and every join. That keeps
+// one spelling per UTF-16 sequence, which equality and interning rely on.
+// Text without a mark is returned unchanged after one scan.
+func pairMarks(s string) string {
+	if !HasMark(s) {
+		return s
+	}
+	return StringFromUnits(UnitsOf(s))
+}
+
+// UnitLen returns the UTF-16 length of VM text s, counting a marked lone
+// surrogate as one unit.
+func UnitLen(s string) int {
+	if HasMark(s) {
+		return len(UnitsOf(s))
+	}
+	n := 0
+	for _, r := range s {
+		n += utf16.RuneLen(r)
+	}
+	return n
 }

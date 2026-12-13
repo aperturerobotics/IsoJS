@@ -37,6 +37,8 @@ type Realm struct {
 	BytesProtos [NumByteKinds]Id
 	// DecoderProto is TextDecoder.prototype.
 	DecoderProto Id
+	// RegExpProto is RegExp.prototype. The RegExp built-in installs its methods.
+	RegExpProto Id
 	// BigIntProto is BigInt.prototype, or NoID until builtins/bigint is set up.
 	BigIntProto Id
 	// BufferProto is the Node Buffer prototype, or NoID until builtins/buffer is set up.

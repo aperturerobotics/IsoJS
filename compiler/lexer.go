@@ -642,7 +642,7 @@ func (l *lexer) scanString(start int, lineBefore bool) token {
 			continue
 		}
 		r, sz := utf8.DecodeRuneInString(l.src[l.pos:])
-		b.WriteRune(r)
+		writeTextRune(&b, r)
 		l.pos += sz
 	}
 	return l.fail("Unterminated string constant", start)
@@ -709,14 +709,14 @@ func (l *lexer) scanEscape(b *strings.Builder, inTemplate bool) bool {
 		if !ok {
 			return false
 		}
-		b.WriteRune(r)
+		writeTextRune(b, r)
 	default:
 		r, sz := utf8.DecodeRuneInString(l.src[l.pos:])
 		if r == '\u2028' || r == '\u2029' {
 			l.pos += sz
 			return true
 		}
-		b.WriteRune(r)
+		writeTextRune(b, r)
 		l.pos += sz
 	}
 	return true
@@ -783,7 +783,7 @@ func (l *lexer) scanTemplate(start int, lineBefore bool, isHead bool) token {
 			continue
 		}
 		r, sz := utf8.DecodeRuneInString(l.src[l.pos:])
-		cooked.WriteRune(r)
+		writeTextRune(&cooked, r)
 		l.pos += sz
 	}
 	return l.fail("Unterminated template literal", start)
@@ -1084,5 +1084,23 @@ func (l *lexer) scanPunct(start int, lineBefore bool) token {
 		return makeTok(tokCaret)
 	default:
 		return l.fail("Unexpected token", start)
+	}
+}
+
+// writeTextRune appends r to string literal text in the VM's encoding. A lone
+// surrogate from an escape becomes the U+10FFFF mark followed by
+// 0xE000+(r-0xD800), and a literal U+10FFFF is doubled, matching
+// vm.EncodeLoneSurrogate. The VM pairs a marked high and low surrogate when
+// it stores the text.
+func writeTextRune(b *strings.Builder, r rune) {
+	switch {
+	case r >= 0xD800 && r <= 0xDFFF:
+		b.WriteRune(0x10FFFF)
+		b.WriteRune(0xE000 + (r - 0xD800))
+	case r == 0x10FFFF:
+		b.WriteRune(0x10FFFF)
+		b.WriteRune(0x10FFFF)
+	default:
+		b.WriteRune(r)
 	}
 }

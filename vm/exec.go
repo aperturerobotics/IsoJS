@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"unicode/utf16"
 )
 
 // Call invokes a callable JavaScript value (closure, native function, bound function, or namespace)
@@ -1735,7 +1734,7 @@ func (v *Vm) execGetProp(f *Frame, objVal Value, key Atom, icIdx int) (Exit, Val
 	}
 	if objVal.Kind == KindStr {
 		if key == v.Names.Length {
-			v.push(NumValue(float64(len(utf16.Encode([]rune(v.Atoms.Get(objVal.Str)))))))
+			v.push(NumValue(float64(UnitLen(v.Atoms.Get(objVal.Str)))))
 			return Exit{}, UndefValue(), execContinue
 		}
 		if v.Realm.StringProto != NoID {
@@ -1815,7 +1814,7 @@ func (v *Vm) execGetElem(objVal, key Value) (Exit, Value, execStatus) {
 	}
 	if objVal.Kind == KindStr {
 		// A string reads its length or a code unit by numeric or canonical index key.
-		units := utf16.Encode([]rune(v.Atoms.Get(objVal.Str)))
+		units := UnitsOf(v.Atoms.Get(objVal.Str))
 		idx, ok := FastIndex(key.Num)
 		if key.Kind != KindNum {
 			ks, errVal := v.toStringText(key)
@@ -1931,7 +1930,7 @@ func nullishName(val Value) string {
 
 // compareStrings applies relational opcode code to two strings ordered by UTF-16 code units.
 func compareStrings(code OpCode, a, b string) bool {
-	c := slices.Compare(utf16.Encode([]rune(a)), utf16.Encode([]rune(b)))
+	c := slices.Compare(UnitsOf(a), UnitsOf(b))
 	switch code {
 	case OpLt:
 		return c < 0

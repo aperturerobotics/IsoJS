@@ -141,14 +141,18 @@ type Vm struct {
 	// handlers is the exception handlers of all frames, innermost last.
 	handlers []Handler
 
-	Realm       Realm
-	Names       Names
-	Globals     []Value
-	GlobalNames []Atom
-	GlobalMap   map[Atom]Value
-	Consts      []Value
-	Protos      []*FuncProto
-	templates   []TemplateSite
+	Realm Realm
+	// RegExpFactory builds a RegExp object for a literal or the constructor.
+	// The RegExp built-in owns the pattern engine and sets it at install; a
+	// VM without it rejects every regular expression.
+	RegExpFactory func(v *Vm, pattern, flags string) (Value, error)
+	Names         Names
+	Globals       []Value
+	GlobalNames   []Atom
+	GlobalMap     map[Atom]Value
+	Consts        []Value
+	Protos        []*FuncProto
+	templates     []TemplateSite
 	// templateObjs is each tagged template site's strings array once made, or NoID.
 	templateObjs []Id
 
@@ -288,6 +292,7 @@ func (v *Vm) setupRealm() {
 	r.PromiseProto = plain()
 	r.MapProto = plain()
 	r.SetProto = plain()
+	r.RegExpProto = plain()
 	r.GeneratorProto = v.Alloc(NewObj(r.IterProto, ObjOrdinary))
 	r.AsyncGeneratorProto = plain()
 	r.AsyncFromSyncProto = plain()
@@ -457,7 +462,7 @@ func (v *Vm) CharStr(c uint16) Value {
 	if int(c) < len(v.CharStrs) {
 		return StrValue(v.CharStrs[c])
 	}
-	return v.StringVal(FromUTF16Units([]uint16{c}))
+	return v.StringVal(StringFromUnits([]uint16{c}))
 }
 
 // ConcatStrs returns the concatenation of parts.

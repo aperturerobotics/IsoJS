@@ -4,7 +4,6 @@ package vm
 
 import (
 	"math"
-	"unicode/utf16"
 )
 
 // Id identifies a heap-allocated object in the VM.
@@ -100,11 +99,6 @@ func Ok(v Value) Res { return Res{Value: v} }
 
 // ErrRes constructs an error Res carrying the thrown value e.
 func ErrRes(e Value) Res { return Res{Err: e, IsErr: true} }
-
-// FromUTF16Units converts UTF-16 code units into a Go string.
-func FromUTF16Units(units []uint16) string {
-	return string(utf16.Decode(units))
-}
 
 // PropFlags describes property descriptor attributes.
 type PropFlags uint8

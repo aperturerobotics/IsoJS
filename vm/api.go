@@ -221,6 +221,15 @@ func (v *Vm) Get(id Id, key Atom) (Value, error) {
 	return r.Value, nil
 }
 
+// SetProp assigns key on object id as an assignment expression does, running
+// setters and honoring non-writable properties.
+func (v *Vm) SetProp(id Id, key Atom, val Value) error {
+	if r := v.setProp(id, key, val); r.IsErr {
+		return v.Throw(r.Err)
+	}
+	return nil
+}
+
 // defineOwn creates or replaces own property key of object id as a data property.
 func (v *Vm) defineOwn(id Id, key Atom, val Value, flags PropFlags) {
 	obj := v.Heap.Get(id)

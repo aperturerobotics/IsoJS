@@ -15,10 +15,8 @@ func installExtendedBuiltins(v *vm.Vm, setGlobal func(string, vm.Value)) {
 	installObjectProto(v, setGlobal)
 	installFunctionProto(v)
 	installNumberAndBoolProto(v)
-	installStringExtras(v)
 	installMathExtras(v)
 	installDateInstances(v, setGlobal)
-	installRegExpCtor(v, setGlobal)
 	installErrorProto(v)
 	installWeakMap(v, setGlobal)
 }
@@ -243,130 +241,6 @@ func installNumberAndBoolProto(v *vm.Vm) {
 	}))
 }
 
-func installStringExtras(v *vm.Vm) {
-	sp := v.Realm.StringProto
-	v.DefineHidden(sp, v.Atoms.Intern("padEnd"), v.NewNativeFunc("padEnd", func(vmInst *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
-		s, _ := vmInst.ToString(this)
-		if len(args) == 0 {
-			return vm.Ok(vmInst.StrVal(s))
-		}
-		targetLenF, _ := vmInst.ToNumber(args[0])
-		targetLen := int(targetLenF)
-		runes := []rune(s)
-		if targetLen <= len(runes) {
-			return vm.Ok(vmInst.StrVal(s))
-		}
-		pad := " "
-		if len(args) > 1 && args[1].Kind != vm.KindUndef {
-			pad, _ = vmInst.ToString(args[1])
-		}
-		padRunes := []rune(pad)
-		if len(padRunes) == 0 {
-			return vm.Ok(vmInst.StrVal(s))
-		}
-		need := targetLen - len(runes)
-		var sb strings.Builder
-		sb.WriteString(s)
-		for need > 0 {
-			if need >= len(padRunes) {
-				sb.WriteString(pad)
-				need -= len(padRunes)
-			} else {
-				sb.WriteString(string(padRunes[:need]))
-				need = 0
-			}
-		}
-		return vm.Ok(vmInst.StrVal(sb.String()))
-	}))
-	v.DefineHidden(sp, v.Atoms.Intern("padStart"), v.NewNativeFunc("padStart", func(vmInst *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
-		s, _ := vmInst.ToString(this)
-		if len(args) == 0 {
-			return vm.Ok(vmInst.StrVal(s))
-		}
-		targetLenF, _ := vmInst.ToNumber(args[0])
-		targetLen := int(targetLenF)
-		runes := []rune(s)
-		if targetLen <= len(runes) {
-			return vm.Ok(vmInst.StrVal(s))
-		}
-		pad := " "
-		if len(args) > 1 && args[1].Kind != vm.KindUndef {
-			pad, _ = vmInst.ToString(args[1])
-		}
-		padRunes := []rune(pad)
-		if len(padRunes) == 0 {
-			return vm.Ok(vmInst.StrVal(s))
-		}
-		need := targetLen - len(runes)
-		var sb strings.Builder
-		for need > 0 {
-			if need >= len(padRunes) {
-				sb.WriteString(pad)
-				need -= len(padRunes)
-			} else {
-				sb.WriteString(string(padRunes[:need]))
-				need = 0
-			}
-		}
-		sb.WriteString(s)
-		return vm.Ok(vmInst.StrVal(sb.String()))
-	}))
-	v.DefineHidden(sp, v.Atoms.Intern("charCodeAt"), v.NewNativeFunc("charCodeAt", func(vmInst *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
-		s, _ := vmInst.ToString(this)
-		idx := 0
-		if len(args) > 0 {
-			n, _ := vmInst.ToNumber(args[0])
-			idx = int(n)
-		}
-		runes := []rune(s)
-		if idx < 0 || idx >= len(runes) {
-			return vm.Ok(vm.NumValue(math.NaN()))
-		}
-		return vm.Ok(vm.NumValue(float64(runes[idx])))
-	}))
-	v.DefineHidden(sp, v.Atoms.Intern("charAt"), v.NewNativeFunc("charAt", func(vmInst *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
-		s, _ := vmInst.ToString(this)
-		idx := 0
-		if len(args) > 0 {
-			n, _ := vmInst.ToNumber(args[0])
-			idx = int(n)
-		}
-		runes := []rune(s)
-		if idx < 0 || idx >= len(runes) {
-			return vm.Ok(vmInst.StrVal(""))
-		}
-		return vm.Ok(vmInst.StrVal(string(runes[idx])))
-	}))
-	v.DefineHidden(sp, v.Atoms.Intern("substring"), v.NewNativeFunc("substring", func(vmInst *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
-		s, _ := vmInst.ToString(this)
-		runes := []rune(s)
-		n := len(runes)
-		start, end := 0, n
-		if len(args) > 0 && args[0].Kind != vm.KindUndef {
-			v0, _ := vmInst.ToNumber(args[0])
-			start = int(v0)
-		}
-		if len(args) > 1 && args[1].Kind != vm.KindUndef {
-			v1, _ := vmInst.ToNumber(args[1])
-			end = int(v1)
-		}
-		if start < 0 {
-			start = 0
-		} else if start > n {
-			start = n
-		}
-		if end < 0 {
-			end = 0
-		} else if end > n {
-			end = n
-		}
-		if start > end {
-			start, end = end, start
-		}
-		return vm.Ok(vmInst.StrVal(string(runes[start:end])))
-	}))
-}
-
 func installMathExtras(v *vm.Vm) {
 	mathGlobal, ok := v.GlobalMap[v.Atoms.Intern("Math")]
 	if !ok || mathGlobal.Kind != vm.KindObj {
@@ -489,40 +363,6 @@ func installDateInstances(v *vm.Vm, setGlobal func(string, vm.Value)) {
 		return vm.Ok(vm.NumValue(float64(time.Now().UnixMilli())))
 	}))
 	setGlobal("Date", dateCtor)
-}
-
-func installRegExpCtor(v *vm.Vm, setGlobal func(string, vm.Value)) {
-	reProto := v.NewObject()
-	reCtor := v.NewNativeFunc("RegExp", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-		pat, flags := "", ""
-		if len(args) > 0 && args[0].Kind != vm.KindUndef {
-			if args[0].Kind == vm.KindObj {
-				if sp, ok := vmInst.Heap.Get(args[0].Obj).Props.Get(vmInst.Atoms.Intern("source")); ok {
-					pat, _ = vmInst.ToString(sp.Value)
-					if fp, ok2 := vmInst.Heap.Get(args[0].Obj).Props.Get(vmInst.Atoms.Intern("flags")); ok2 {
-						flags, _ = vmInst.ToString(fp.Value)
-					}
-				} else {
-					pat, _ = vmInst.ToString(args[0])
-				}
-			} else {
-				pat, _ = vmInst.ToString(args[0])
-			}
-		}
-		if len(args) > 1 && args[1].Kind != vm.KindUndef {
-			flags, _ = vmInst.ToString(args[1])
-		}
-		val, errVal, isErr := vmInst.NewRegExp(pat, flags)
-		if isErr {
-			return vm.ErrRes(errVal)
-		}
-		vmInst.Heap.Get(val.Obj).Proto = reProto
-		return vm.Ok(val)
-	})
-	v.Heap.Get(reCtor.Obj).Flags |= vm.FlagConstructor
-	v.DefineHidden(reCtor.Obj, v.Names.Prototype, vm.ObjValue(reProto))
-	v.DefineHidden(reProto, v.Names.Constructor, reCtor)
-	setGlobal("RegExp", reCtor)
 }
 
 func installErrorProto(v *vm.Vm) {

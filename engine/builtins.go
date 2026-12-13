@@ -14,6 +14,7 @@ import (
 	"github.com/aperturerobotics/isojs/builtins/bigint"
 	"github.com/aperturerobotics/isojs/builtins/bytes"
 	"github.com/aperturerobotics/isojs/builtins/collections"
+	strbuiltin "github.com/aperturerobotics/isojs/builtins/string"
 	"github.com/aperturerobotics/isojs/builtins/iterator"
 	"github.com/aperturerobotics/isojs/builtins/uri"
 	"github.com/aperturerobotics/isojs/vm"
@@ -155,7 +156,7 @@ func InstallBuiltinsWithConfig(v *vm.Vm, cfg BuiltinsConfig) {
 	// Object, Array, String, Function, Number, Boolean, Date, RegExp, Errors, WeakMap
 	installObject(v, setGlobal)
 	array.Setup(v)
-	installString(v, setGlobal)
+	strbuiltin.Install(v)
 	installNumber(v, setGlobal)
 	installErrors(v, setGlobal)
 	installExtendedBuiltins(v, setGlobal)
@@ -401,144 +402,6 @@ func installObject(v *vm.Vm, setGlobal func(string, vm.Value)) {
 	setGlobal("Object", vm.ObjValue(id))
 }
 
-func installString(v *vm.Vm, setGlobal func(string, vm.Value)) {
-	proto := v.Realm.StringProto
-	v.DefineHidden(proto, v.Atoms.Intern("toUpperCase"), v.NewNativeFunc("toUpperCase", func(vmInst *vm.Vm, this vm.Value, _ []vm.Value) vm.Res {
-		s, _ := vmInst.ToString(this)
-		return vm.Ok(vmInst.StrVal(strings.ToUpper(s)))
-	}))
-	v.DefineHidden(proto, v.Atoms.Intern("toLowerCase"), v.NewNativeFunc("toLowerCase", func(vmInst *vm.Vm, this vm.Value, _ []vm.Value) vm.Res {
-		s, _ := vmInst.ToString(this)
-		return vm.Ok(vmInst.StrVal(strings.ToLower(s)))
-	}))
-	v.DefineHidden(proto, v.Atoms.Intern("trim"), v.NewNativeFunc("trim", func(vmInst *vm.Vm, this vm.Value, _ []vm.Value) vm.Res {
-		s, _ := vmInst.ToString(this)
-		return vm.Ok(vmInst.StrVal(strings.TrimSpace(s)))
-	}))
-	v.DefineHidden(proto, v.Atoms.Intern("split"), v.NewNativeFunc("split", func(vmInst *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
-		s, _ := vmInst.ToString(this)
-		if len(args) == 0 || args[0].Kind == vm.KindUndef {
-			return vm.Ok(vmInst.NewArray([]vm.Value{vmInst.StrVal(s)}))
-		}
-		sep, _ := vmInst.ToString(args[0])
-		parts := strings.Split(s, sep)
-		out := make([]vm.Value, len(parts))
-		for i, p := range parts {
-			out[i] = vmInst.StrVal(p)
-		}
-		return vm.Ok(vmInst.NewArray(out))
-	}))
-	v.DefineHidden(proto, v.Atoms.Intern("slice"), v.NewNativeFunc("slice", func(vmInst *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
-		s, _ := vmInst.ToString(this)
-		runes := []rune(s)
-		n := len(runes)
-		start, end := 0, n
-		if len(args) > 0 && args[0].Kind != vm.KindUndef {
-			v0, _ := vmInst.ToNumber(args[0])
-			start = clampIdx(int(v0), n)
-		}
-		if len(args) > 1 && args[1].Kind != vm.KindUndef {
-			v1, _ := vmInst.ToNumber(args[1])
-			end = clampIdx(int(v1), n)
-		}
-		if start > end {
-			start = end
-		}
-		return vm.Ok(vmInst.StrVal(string(runes[start:end])))
-	}))
-	v.DefineHidden(proto, v.Atoms.Intern("includes"), v.NewNativeFunc("includes", func(vmInst *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
-		s, _ := vmInst.ToString(this)
-		if len(args) == 0 {
-			return vm.Ok(vm.BoolValue(false))
-		}
-		sub, _ := vmInst.ToString(args[0])
-		return vm.Ok(vm.BoolValue(strings.Contains(s, sub)))
-	}))
-	v.DefineHidden(proto, v.Atoms.Intern("startsWith"), v.NewNativeFunc("startsWith", func(vmInst *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
-		s, _ := vmInst.ToString(this)
-		if len(args) == 0 {
-			return vm.Ok(vm.BoolValue(false))
-		}
-		sub, _ := vmInst.ToString(args[0])
-		return vm.Ok(vm.BoolValue(strings.HasPrefix(s, sub)))
-	}))
-	v.DefineHidden(proto, v.Atoms.Intern("endsWith"), v.NewNativeFunc("endsWith", func(vmInst *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
-		s, _ := vmInst.ToString(this)
-		if len(args) == 0 {
-			return vm.Ok(vm.BoolValue(false))
-		}
-		sub, _ := vmInst.ToString(args[0])
-		return vm.Ok(vm.BoolValue(strings.HasSuffix(s, sub)))
-	}))
-	v.DefineHidden(proto, v.Atoms.Intern("indexOf"), v.NewNativeFunc("indexOf", func(vmInst *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
-		s, _ := vmInst.ToString(this)
-		if len(args) == 0 {
-			return vm.Ok(vm.NumValue(-1))
-		}
-		sub, _ := vmInst.ToString(args[0])
-		return vm.Ok(vm.NumValue(float64(strings.Index(s, sub))))
-	}))
-	v.DefineHidden(proto, v.Atoms.Intern("replace"), v.NewNativeFunc("replace", func(vmInst *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
-		s, _ := vmInst.ToString(this)
-		if len(args) < 2 {
-			return vm.Ok(vmInst.StrVal(s))
-		}
-		old, _ := vmInst.ToString(args[0])
-		rep, _ := vmInst.ToString(args[1])
-		return vm.Ok(vmInst.StrVal(strings.Replace(s, old, rep, 1)))
-	}))
-	v.DefineHidden(proto, v.Atoms.Intern("replaceAll"), v.NewNativeFunc("replaceAll", func(vmInst *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
-		s, _ := vmInst.ToString(this)
-		if len(args) < 2 {
-			return vm.Ok(vmInst.StrVal(s))
-		}
-		old, _ := vmInst.ToString(args[0])
-		rep, _ := vmInst.ToString(args[1])
-		return vm.Ok(vmInst.StrVal(strings.ReplaceAll(s, old, rep)))
-	}))
-	v.DefineHidden(proto, v.Atoms.Intern("repeat"), v.NewNativeFunc("repeat", func(vmInst *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
-		s, _ := vmInst.ToString(this)
-		n := 0
-		if len(args) > 0 {
-			f, _ := vmInst.ToNumber(args[0])
-			n = int(f)
-		}
-		if n < 0 {
-			return vm.ErrRes(vmInst.RangeError("Invalid count value"))
-		}
-		return vm.Ok(vmInst.StrVal(strings.Repeat(s, n)))
-	}))
-	strCtor := v.NewNativeFunc("String", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-		if len(args) == 0 {
-			return vm.Ok(vmInst.StrVal(""))
-		}
-		s, _ := vmInst.ToString(args[0])
-		return vm.Ok(vmInst.StrVal(s))
-	})
-	var asciiChars [128]vm.Value
-	for i := 0; i < 128; i++ {
-		asciiChars[i] = v.StrVal(string(byte(i)))
-	}
-	v.Define(strCtor.Obj, v.Atoms.Intern("fromCharCode"), v.NewNativeFunc("fromCharCode", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-		if len(args) == 1 {
-			n, _ := vmInst.ToNumber(args[0])
-			code := uint16(int(n))
-			if code < 128 {
-				return vm.Ok(asciiChars[code])
-			}
-			return vm.Ok(vmInst.StrVal(string(rune(code))))
-		}
-		runes := make([]rune, len(args))
-		for i, a := range args {
-			n, _ := vmInst.ToNumber(a)
-			runes[i] = rune(uint16(int(n)))
-		}
-		return vm.Ok(vmInst.StrVal(string(runes)))
-	}))
-	v.DefineHidden(strCtor.Obj, v.Names.Prototype, vm.ObjValue(proto))
-	setGlobal("String", strCtor)
-}
-
 func installNumber(v *vm.Vm, setGlobal func(string, vm.Value)) {
 	numCtor := v.NewNativeFunc("Number", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
 		if len(args) == 0 {
@@ -679,19 +542,6 @@ func stableMergeSort(items, tmp []vm.Value, vmInst *vm.Vm, cb *vm.CallbackRunner
 	}
 }
 
-func clampIdx(i, n int) int {
-	if i < 0 {
-		i += n
-		if i < 0 {
-			return 0
-		}
-	}
-	if i > n {
-		return n
-	}
-	return i
-}
-
 // FormatValue renders a VM value in a concise, human-friendly REPL format.
 func FormatValue(v *vm.Vm, val vm.Value) string {
 	return formatValueDepth(v, val, 0)
@@ -771,8 +621,38 @@ func formatValueDepth(v *vm.Vm, val vm.Value, depth int) string {
 	}
 }
 
+// writeJSONString appends s as a JSON string literal. A lone surrogate is
+// written as a lowercase \uXXXX escape, as JSON.stringify requires; the rest
+// of the text stays in VM encoding.
 func writeJSONString(sb *strings.Builder, s string) {
 	sb.WriteByte('"')
+	if !vm.HasMark(s) {
+		writeJSONText(sb, s)
+		sb.WriteByte('"')
+		return
+	}
+	units := vm.UnitsOf(s)
+	start := 0
+	for i := 0; i < len(units); i++ {
+		u := units[i]
+		if u >= 0xD800 && u <= 0xDBFF && i+1 < len(units) && units[i+1] >= 0xDC00 && units[i+1] <= 0xDFFF {
+			i++
+			continue
+		}
+		if u < 0xD800 || u > 0xDFFF {
+			continue
+		}
+		writeJSONText(sb, vm.StringFromUnits(units[start:i]))
+		fmt.Fprintf(sb, `\u%04x`, u)
+		start = i + 1
+	}
+	writeJSONText(sb, vm.StringFromUnits(units[start:]))
+	sb.WriteByte('"')
+}
+
+// writeJSONText appends s with JSON escapes for quotes, backslashes and
+// control characters, without the surrounding quotes.
+func writeJSONText(sb *strings.Builder, s string) {
 	start := 0
 	for i := 0; i < len(s); i++ {
 		c := s[i]
@@ -805,7 +685,6 @@ func writeJSONString(sb *strings.Builder, s string) {
 	if start < len(s) {
 		sb.WriteString(s[start:])
 	}
-	sb.WriteByte('"')
 }
 
 func writeJSONValue(v *vm.Vm, sb *strings.Builder, val vm.Value, depth int) {
