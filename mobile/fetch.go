@@ -166,23 +166,53 @@ func isDocumentationV4(b [4]byte) bool {
 		(b[0] == 203 && b[1] == 0 && b[2] == 113)
 }
 
+// isPublicV6 reports whether an IPv6 address is globally reachable. It allowlists global unicast (2000::/3), then
+// refuses the ranges inside it that are not globally reachable, and judges an address that embeds an IPv4 address
+// (NAT64 64:ff9b::/96, 6to4, ISATAP) by that IPv4 address, so NAT64 keeps working on IPv6-only cellular networks
+// while a private, loopback or link-local IPv4 address cannot be reached through it.
 func isPublicV6(ip netip.Addr) bool {
-	if ip.IsLoopback() || ip.IsUnspecified() || ip.IsMulticast() {
-		return false
+	// Judge an IPv4-mapped address and the NAT64 well-known prefix (RFC 6052) by their embedded IPv4 address.
+	if ip.Is4In6() {
+		return isPublicV4(ip.Unmap().As4())
 	}
 	raw := ip.As16()
-	first := uint16(raw[0])<<8 | uint16(raw[1])
-	second := uint16(raw[2])<<8 | uint16(raw[3])
-	// Reject ULA (fc00::/7), link-local (fe80::/10), site-local (fec0::/10), documentation (2001:db8::/32).
-	if (first&0xfe00) == 0xfc00 || (first&0xffc0) == 0xfe80 || (first&0xffc0) == 0xfec0 {
+	var s [8]uint16
+	for i := range s {
+		s[i] = uint16(raw[2*i])<<8 | uint16(raw[2*i+1])
+	}
+	embedded := func(hi, lo uint16) [4]byte { return [4]byte{byte(hi >> 8), byte(hi), byte(lo >> 8), byte(lo)} }
+	if s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0 {
+		return isPublicV4(embedded(s[6], s[7]))
+	}
+
+	// Refuse everything outside global unicast: ::/8, 100::/8, 64:ff9b:1::/48, ULA, link-local, site-local,
+	// multicast and unassigned space.
+	if s[0]&0xe000 != 0x2000 {
 		return false
 	}
-	if first == 0x2001 && second == 0x0db8 {
+
+	// Judge 6to4 (2002::/16) by the IPv4 address in its second and third segments.
+	if s[0] == 0x2002 && !isPublicV4(embedded(s[1], s[2])) {
 		return false
 	}
-	// Reject deprecated IPv4-compatible addresses (::w.x.y.z) whose embedded IPv4 is non-public.
-	if [12]byte(raw[:12]) == ([12]byte{}) && !isPublicV4([4]byte(raw[12:])) {
+
+	// Refuse the ranges inside 2000::/3 that are not globally reachable: Teredo (2001::/32), benchmarking
+	// (2001:2::/48), ORCHID (2001:10::/28), ORCHIDv2 (2001:20::/28), Drone Remote ID (2001:30::/28), and
+	// documentation (2001:db8::/32, 3fff::/20).
+	if s[0] == 0x2001 {
+		switch {
+		case s[1] == 0, s[1] == 0x0002 && s[2] == 0, s[1]&0xfff0 == 0x0010, s[1]&0xfff0 == 0x0020,
+			s[1]&0xfff0 == 0x0030, s[1] == 0x0db8:
+			return false
+		}
+	}
+	if s[0] == 0x3fff && s[1]&0xf000 == 0 {
 		return false
+	}
+
+	// Judge ISATAP (RFC 5214) by the IPv4 address in its lower 32 bits.
+	if s[4]&0xfcff == 0 && s[5] == 0x5efe {
+		return isPublicV4(embedded(s[6], s[7]))
 	}
 	return true
 }

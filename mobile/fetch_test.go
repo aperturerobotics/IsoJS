@@ -78,7 +78,7 @@ func TestIsPublicAddress(t *testing.T) {
 		"fec0::1": false, "feff::1": false, "2001:db8::1": false, "2001:db8:ffff::1": false,
 		// IPv4-mapped and IPv4-compatible.
 		"::ffff:127.0.0.1": false, "::ffff:10.0.0.1": false, "::ffff:8.8.8.8": true, "[::ffff:8.8.8.8]": true,
-		"::127.0.0.1": false, "::10.1.2.3": false, "::8.8.8.8": true,
+		"::127.0.0.1": false, "::10.1.2.3": false, "::8.8.8.8": false,
 		// Not addresses.
 		"": false, "example.com": false, "256.1.1.1": false, "1.2.3": false, "::g": false, "8.8.8.8:53": false,
 		"2606:4700:4700::1111%en0": false, "fe80::1%en0": false,
@@ -86,6 +86,38 @@ func TestIsPublicAddress(t *testing.T) {
 	for addr, want := range cases {
 		if got := IsPublicAddress(addr); got != want {
 			t.Errorf("IsPublicAddress(%q) = %v, want %v", addr, got, want)
+		}
+	}
+}
+
+// TestIsPublicAddressEmbeddedAndReservedV6 checks IPv6 addresses that embed a non-public IPv4 address (NAT64, 6to4,
+// ISATAP) or sit in reserved or non-global ranges are not public, while public NAT64 and 6to4 addresses and the
+// fake-IP range mobile VPN apps answer DNS with stay reachable.
+func TestIsPublicAddressEmbeddedAndReservedV6(t *testing.T) {
+	blocked := []string{
+		// NAT64 well-known prefix embedding non-public IPv4, and the local-use NAT64 prefix.
+		"64:ff9b::127.0.0.1", "64:ff9b::10.0.0.1", "64:ff9b::169.254.169.254", "64:ff9b:1::8.8.8.8", "64:ff9b:0:1::1",
+		// 6to4 and ISATAP embedding non-public IPv4.
+		"2002:7f00:0001::1", "2002:a9fe:a9fe::1",
+		"::5efe:127.0.0.1", "2001:4860::5efe:127.0.0.1", "2001:4860::200:5efe:169.254.169.254",
+		// Non-globally-reachable ranges inside 2000::/3.
+		"2001::1", "2001:2::1", "2001:10::1", "2001:20::1", "2001:30::1", "2001:db8::1", "3fff::1",
+		// Outside global unicast.
+		"100::1", "100:0:0:1::1", "5f00::1", "fe00::1", "::10.0.0.1", "::ffff:0:127.0.0.1", "::ffff:0:10.0.0.1",
+		"::ffff:0:8.8.8.8", "fc00::1", "fec0::1", "ff02::1",
+	}
+	for _, addr := range blocked {
+		if IsPublicAddress(addr) {
+			t.Errorf("IsPublicAddress(%q) = true, want false", addr)
+		}
+	}
+	allowed := []string{
+		"2606:4700:4700::1111", "64:ff9b::8.8.8.8", "2002:0101:0101::1", "2002:0808:0808::1",
+		"198.18.0.2", "::ffff:198.18.0.1", "64:ff9b::198.18.0.1",
+	}
+	for _, addr := range allowed {
+		if !IsPublicAddress(addr) {
+			t.Errorf("IsPublicAddress(%q) = false, want true", addr)
 		}
 	}
 }
