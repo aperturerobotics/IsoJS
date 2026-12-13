@@ -87,6 +87,9 @@ const (
 	ctrlSwitch
 	ctrlLabel
 	ctrlTryFinally
+	// ctrlTry is a try block guarded by a catch handler; leaving it pops
+	// the handler.
+	ctrlTry
 )
 
 type controlEntry struct {
@@ -1887,6 +1890,9 @@ func (c *bytecodeCompiler) unwindControls(from, to int) *CompileError {
 				c.emit(Op{Code: OpIterClose, A: ctrl.iterSlot})
 			}
 		}
+		if ctrl.kind == ctrlTry {
+			c.emit(Op{Code: OpPopTry})
+		}
 		if ctrl.kind == ctrlTryFinally && ctrl.finBlock != nil {
 			c.emit(Op{Code: OpPopTry})
 			if err := c.compileOuterFinally(i, ctrl.finBlock); err != nil {
@@ -2068,11 +2074,13 @@ func (c *bytecodeCompiler) compileTry(t *TryStmt) *CompileError {
 	pushCatch := -1
 	if t.Handler != nil {
 		pushCatch = c.emit(Op{Code: OpPushCatch})
+		f.controls = append(f.controls, controlEntry{kind: ctrlTry})
 	}
 	if err := c.compileBlock(t.Block); err != nil {
 		return err
 	}
 	if t.Handler != nil {
+		f.controls = f.controls[:len(f.controls)-1]
 		c.emit(Op{Code: OpPopTry})
 		skipCatch := c.emit(Op{Code: OpJump})
 		c.patch(pushCatch)
