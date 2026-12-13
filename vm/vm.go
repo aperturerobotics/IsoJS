@@ -5,6 +5,7 @@ import (
 	"math"
 	"math/big"
 	"strconv"
+	"sync/atomic"
 	"time"
 )
 
@@ -364,6 +365,9 @@ type Vm struct {
 	SuspendWanted bool
 	// Suspended reports the run stopped for a suspend request.
 	Suspended bool
+	// interrupted is set from another goroutine (e.g. context cancellation) to
+	// abort active JS execution cleanly at the next loop back-edge or call.
+	interrupted atomic.Bool
 	// RoundtripEvery is the back-edge count between round-trip checkpoints, 0 when off.
 	RoundtripEvery uint32
 	// ResumableRun lets the next top-level Run stop at a back-edge and continue later.
@@ -819,8 +823,27 @@ func (v *Vm) SyntaxError(msg string) Value {
 
 // ---------- fuel and limits ----------
 
+// Interrupt signals the VM from any goroutine to abort execution at the next
+// loop back-edge or function call.
+func (v *Vm) Interrupt() {
+	v.interrupted.Store(true)
+}
+
+// ClearInterrupt resets any pending interrupt signal before a new evaluation.
+func (v *Vm) ClearInterrupt() {
+	v.interrupted.Store(false)
+}
+
+// IsInterrupted reports whether an interrupt signal is currently pending.
+func (v *Vm) IsInterrupted() bool {
+	return v.interrupted.Load()
+}
+
 // tick charges one step: a back-edge, a function call, or a job.
 func (v *Vm) tick() Res {
+	if v.interrupted.Load() {
+		return ErrRes(v.Failure(v.Realm.ErrorProto, "Execution interrupted.", DiagnosticExecutionFailure))
+	}
 	v.budget--
 	if v.budget <= 0 {
 		return v.budgetOut(true)
@@ -840,6 +863,9 @@ func (v *Vm) spend(n int32) {
 // budgetOut settles a spent budget: enforces the step cap, hands over to the host,
 // checks the heap and, when check is set and fuel ran out, the clock.
 func (v *Vm) budgetOut(check bool) Res {
+	if v.interrupted.Load() {
+		return ErrRes(v.Failure(v.Realm.ErrorProto, "Execution interrupted.", DiagnosticExecutionFailure))
+	}
 	spent := v.budgetStart - v.budget
 	v.settleBudget()
 	if cap := v.Limits.MaxSteps; cap != nil && v.Host.Meter.Steps > *cap {

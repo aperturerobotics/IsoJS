@@ -520,6 +520,38 @@ func (v *Vm) collectIterable(src Value) ([]Value, Value, bool) {
 			copy(out, obj.Items)
 			return out, UndefValue(), false
 		}
+		if obj.Kind == ObjMap && obj.Table != nil {
+			out := make([]Value, 0, obj.Table.Live)
+			for _, e := range obj.Table.Entries {
+				if !e.Deleted {
+					out = append(out, v.NewArray([]Value{e.Key, e.Val}))
+				}
+			}
+			return out, UndefValue(), false
+		}
+		if obj.Kind == ObjSet && obj.Table != nil {
+			out := make([]Value, 0, obj.Table.Live)
+			for _, e := range obj.Table.Entries {
+				if !e.Deleted {
+					out = append(out, e.Key)
+				}
+			}
+			return out, UndefValue(), false
+		}
+		if obj.Kind == ObjBytes && obj.Bytes != nil && obj.Bytes.Store != NoID {
+			buf := v.Heap.Get(obj.Bytes.Store).Storage
+			end := obj.Bytes.Start + obj.Bytes.Len
+			if end > len(buf) {
+				end = len(buf)
+			}
+			if obj.Bytes.Start >= 0 && obj.Bytes.Start <= end {
+				out := make([]Value, end-obj.Bytes.Start)
+				for i, b := range buf[obj.Bytes.Start:end] {
+					out[i] = NumValue(float64(b))
+				}
+				return out, UndefValue(), false
+			}
+		}
 		if p, ok := obj.Props.Get(v.Atoms.Intern("__items")); ok {
 			itemsVal := p.Value
 			if p.Getter != nil {
@@ -536,6 +568,35 @@ func (v *Vm) collectIterable(src Value) ([]Value, Value, bool) {
 				return out, UndefValue(), false
 			}
 		}
+		// Fall back to the ES Symbol.iterator protocol if present on the prototype chain.
+		iterMethod := v.getObjProp(src.Obj, v.Atoms.Intern(SymIteratorName))
+		if v.IsCallable(iterMethod) {
+			itRes := v.Call(iterMethod, src, nil)
+			if itRes.IsErr {
+				return nil, itRes.Err, true
+			}
+			if itRes.Value.Kind == KindObj {
+				nextMethod := v.getObjProp(itRes.Value.Obj, v.Atoms.Intern("next"))
+				if v.IsCallable(nextMethod) {
+					var out []Value
+					for {
+						stepRes := v.Call(nextMethod, itRes.Value, nil)
+						if stepRes.IsErr {
+							return nil, stepRes.Err, true
+						}
+						if stepRes.Value.Kind != KindObj {
+							break
+						}
+						done := v.getObjProp(stepRes.Value.Obj, v.Atoms.Intern("done"))
+						if v.Truthy(done) {
+							break
+						}
+						out = append(out, v.getObjProp(stepRes.Value.Obj, v.Atoms.Intern("value")))
+					}
+					return out, UndefValue(), false
+				}
+			}
+		}
 		return nil, v.TypeError("value is not iterable"), true
 	case KindStr:
 		s := v.Text(src.Str)
@@ -550,7 +611,13 @@ func (v *Vm) collectIterable(src Value) ([]Value, Value, bool) {
 }
 
 func (v *Vm) newSliceIter(items []Value) Value {
-	id := v.NewObject()
+	proto := v.Realm.ObjectProto
+	if reCtor, ok := v.GlobalMap[v.Atoms.Intern("RegExp")]; ok && reCtor.Kind == KindObj {
+		if rp := v.getObjProp(reCtor.Obj, v.Names.Prototype); rp.Kind == KindObj {
+			proto = rp.Obj
+		}
+	}
+	id := v.Alloc(NewObj(proto, ObjOrdinary))
 	v.Heap.Get(id).Items = items
 	v.defineOwn(id, v.Atoms.Intern("__idx"), NumValue(0), PropHidden)
 	return ObjValue(id)
@@ -576,6 +643,11 @@ func (v *Vm) errToValue(err error) Value {
 	return v.TypeError(err.Error())
 }
 
+// NewRegExp constructs a RegExp object from pattern and flags.
+func (v *Vm) NewRegExp(pattern, flags string) (Value, Value, bool) {
+	return v.newRegExpObj(pattern, flags)
+}
+
 func (v *Vm) newRegExpObj(pattern, flags string) (Value, Value, bool) {
 	goPat := pattern
 	if containsChar(flags, 'i') {
@@ -591,7 +663,13 @@ func (v *Vm) newRegExpObj(pattern, flags string) (Value, Value, bool) {
 	if err != nil {
 		return UndefValue(), v.SyntaxError(fmt.Sprintf("Invalid regular expression: /%s/: %v", pattern, err)), true
 	}
-	id := v.NewObject()
+	proto := v.Realm.ObjectProto
+	if reCtor, ok := v.GlobalMap[v.Atoms.Intern("RegExp")]; ok && reCtor.Kind == KindObj {
+		if rp := v.getObjProp(reCtor.Obj, v.Names.Prototype); rp.Kind == KindObj {
+			proto = rp.Obj
+		}
+	}
+	id := v.Alloc(NewObj(proto, ObjOrdinary))
 	v.defineOwn(id, v.Atoms.Intern("source"), v.StrVal(pattern), PropHidden)
 	v.defineOwn(id, v.Atoms.Intern("flags"), v.StrVal(flags), PropHidden)
 	v.defineOwn(id, v.Atoms.Intern("global"), BoolValue(containsChar(flags, 'g')), PropHidden)

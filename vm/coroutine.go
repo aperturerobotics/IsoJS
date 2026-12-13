@@ -39,6 +39,26 @@ func (v *Vm) ResolvePromise(p Id, val Value) {
 	if pd == nil || pd.Status != PromisePending {
 		return
 	}
+	// ECMAScript [[Resolve]]: unwrap promise values so async functions returning
+	// another Promise settle with the inner promise's eventual outcome.
+	if val.Kind == KindObj && val.Obj != p {
+		if inner := v.Heap.Get(val.Obj).Promise; inner != nil {
+			switch inner.Status {
+			case PromiseFulfilled:
+				v.ResolvePromise(p, inner.Value)
+				return
+			case PromiseRejected:
+				v.RejectPromise(p, inner.Value)
+				return
+			case PromisePending:
+				inner.Reactions = append(inner.Reactions, Reaction{
+					Kind:    ReactionThen,
+					Derived: p,
+				})
+				return
+			}
+		}
+	}
 	pd.Status = PromiseFulfilled
 	pd.Value = val
 	reactions := pd.Reactions

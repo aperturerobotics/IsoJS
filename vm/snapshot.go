@@ -1,0 +1,499 @@
+package vm
+
+import (
+	"bytes"
+	"encoding/binary"
+	"encoding/gob"
+	"fmt"
+	"math/big"
+)
+
+var snapshotMagic = [8]byte{'I', 'S', 'O', 'J', 'S', 'N', 'A', 'P'}
+
+const snapshotVersion uint32 = 1
+
+type snapValue struct {
+	Kind ValueKind
+	Bool bool
+	Num  float64
+	Str  StrID
+	Obj  Id
+	Sym  uint32
+	Big  string
+}
+
+type snapProp struct {
+	Key       Atom
+	Value     snapValue
+	Flags     PropFlags
+	HasGetter bool
+	Getter    snapValue
+	HasSetter bool
+	Setter    snapValue
+}
+
+type snapMapEntry struct {
+	Key snapValue
+	Val snapValue
+}
+
+type snapClosure struct {
+	ProtoIdx int
+	Upvals   []uint32
+	Home     Id
+}
+
+type snapNative struct {
+	Name string
+	Data snapValue
+}
+
+type snapBound struct {
+	Target snapValue
+	This   snapValue
+	Args   []snapValue
+}
+
+type snapPromise struct {
+	Status  PromiseStatus
+	Value   snapValue
+	Handled bool
+}
+
+type snapObj struct {
+	Proto   Id
+	Kind    ObjKind
+	Flags   ObjFlags
+	Props   []snapProp
+	Items   []snapValue
+	Closure *snapClosure
+	Native  *snapNative
+	Bound   *snapBound
+	Failure *Failure
+	Promise *snapPromise
+	BigInt  string
+	Table   []snapMapEntry
+	Storage []byte
+	Bytes   *BytesView
+}
+
+type snapProto struct {
+	Name    Atom
+	Params  uint32
+	Locals  uint32
+	Code    []Op
+	IsAsync bool
+	IsGen   bool
+	IsArrow bool
+	IsCtor  bool
+	NoExtra bool
+	Source  uint32
+}
+
+type vmSnapshot struct {
+	Bufs        []string
+	AtomStrs    []StrID
+	Names       Names
+	Consts      []snapValue
+	Protos      []snapProto
+	Templates   []TemplateSite
+	GlobalNames []Atom
+	Globals     []snapValue
+	GlobalKeys  []Atom
+	GlobalVals  []snapValue
+	Cells       []snapValue
+	Realm       Realm
+	Objs        []snapObj
+}
+
+func encodeSnapVal(val Value) snapValue {
+	sv := snapValue{
+		Kind: val.Kind,
+		Bool: val.Bool,
+		Num:  val.Num,
+		Str:  val.Str,
+		Obj:  val.Obj,
+		Sym:  val.Sym,
+	}
+	if val.Kind == KindBig && val.Big != nil {
+		sv.Big = val.Big.String()
+	}
+	return sv
+}
+
+func decodeSnapVal(sv snapValue) Value {
+	val := Value{
+		Kind: sv.Kind,
+		Bool: sv.Bool,
+		Num:  sv.Num,
+		Str:  sv.Str,
+		Obj:  sv.Obj,
+		Sym:  sv.Sym,
+	}
+	if sv.Kind == KindBig && sv.Big != "" {
+		if bi, ok := new(big.Int).SetString(sv.Big, 10); ok {
+			bn := Big(bi)
+			val.Big = &bn
+		}
+	}
+	return val
+}
+
+// SaveSnapshot serializes the VM's persistent state (strings, atoms, constants,
+// compiled prototypes, globals, upvalue cells, realm, and heap objects) into a
+// self-contained binary blob suitable for RestoreSnapshot.
+func (v *Vm) SaveSnapshot() ([]byte, error) {
+	protoIndex := make(map[*FuncProto]int, len(v.Protos))
+	protos := make([]snapProto, len(v.Protos))
+	for i, fp := range v.Protos {
+		protoIndex[fp] = i
+		protos[i] = snapProto{
+			Name:    fp.Name,
+			Params:  fp.Params,
+			Locals:  fp.Locals,
+			Code:    fp.Code,
+			IsAsync: fp.IsAsync,
+			IsGen:   fp.IsGen,
+			IsArrow: fp.IsArrow,
+			IsCtor:  fp.IsCtor,
+			NoExtra: fp.NoExtra,
+			Source:  fp.Source,
+		}
+	}
+
+	bufs := make([]string, len(v.Atoms.Bufs))
+	for i := range v.Atoms.Bufs {
+		bufs[i] = v.Atoms.Get(StrID(i))
+	}
+
+	consts := make([]snapValue, len(v.Consts))
+	for i, c := range v.Consts {
+		consts[i] = encodeSnapVal(c)
+	}
+
+	globals := make([]snapValue, len(v.Globals))
+	for i, g := range v.Globals {
+		globals[i] = encodeSnapVal(g)
+	}
+
+	gKeys := make([]Atom, 0, len(v.GlobalMap))
+	gVals := make([]snapValue, 0, len(v.GlobalMap))
+	for k, val := range v.GlobalMap {
+		gKeys = append(gKeys, k)
+		gVals = append(gVals, encodeSnapVal(val))
+	}
+
+	cells := make([]snapValue, len(v.Cells))
+	for i, c := range v.Cells {
+		cells[i] = encodeSnapVal(c)
+	}
+
+	objs := make([]snapObj, len(v.Heap.Objs))
+	for i := range v.Heap.Objs {
+		o := &v.Heap.Objs[i]
+		so := snapObj{
+			Proto:   o.Proto,
+			Kind:    o.Kind,
+			Flags:   o.Flags,
+			Failure: o.Failure,
+			Storage: o.Storage,
+			Bytes:   o.Bytes,
+		}
+		if len(o.Props.List) > 0 {
+			so.Props = make([]snapProp, len(o.Props.List))
+			for j, p := range o.Props.List {
+				sp := snapProp{
+					Key:   p.Key,
+					Value: encodeSnapVal(p.Value),
+					Flags: p.Flags,
+				}
+				if p.Getter != nil {
+					sp.HasGetter = true
+					sp.Getter = encodeSnapVal(*p.Getter)
+				}
+				if p.Setter != nil {
+					sp.HasSetter = true
+					sp.Setter = encodeSnapVal(*p.Setter)
+				}
+				so.Props[j] = sp
+			}
+		}
+		if len(o.Items) > 0 {
+			so.Items = make([]snapValue, len(o.Items))
+			for j, it := range o.Items {
+				so.Items[j] = encodeSnapVal(it)
+			}
+		}
+		if o.Closure != nil {
+			idx := -1
+			if pIdx, ok := protoIndex[o.Closure.Proto]; ok {
+				idx = pIdx
+			}
+			so.Closure = &snapClosure{
+				ProtoIdx: idx,
+				Upvals:   o.Closure.Upvals,
+				Home:     o.Closure.Home,
+			}
+		}
+		if o.Native != nil {
+			so.Native = &snapNative{
+				Name: o.Native.Name,
+				Data: encodeSnapVal(o.Native.Data),
+			}
+		}
+		if o.Bound != nil {
+			args := make([]snapValue, len(o.Bound.Args))
+			for j, a := range o.Bound.Args {
+				args[j] = encodeSnapVal(a)
+			}
+			so.Bound = &snapBound{
+				Target: encodeSnapVal(o.Bound.Target),
+				This:   encodeSnapVal(o.Bound.This),
+				Args:   args,
+			}
+		}
+		if o.Promise != nil {
+			so.Promise = &snapPromise{
+				Status:  o.Promise.Status,
+				Value:   encodeSnapVal(o.Promise.Value),
+				Handled: o.Promise.Handled,
+			}
+		}
+		if o.BigInt != nil {
+			so.BigInt = o.BigInt.String()
+		}
+		if o.Table != nil && o.Table.Live > 0 {
+			so.Table = make([]snapMapEntry, 0, o.Table.Live)
+			for _, e := range o.Table.Entries {
+				if !e.Deleted {
+					so.Table = append(so.Table, snapMapEntry{
+						Key: encodeSnapVal(e.Key),
+						Val: encodeSnapVal(e.Val),
+					})
+				}
+			}
+		}
+		objs[i] = so
+	}
+
+	snap := vmSnapshot{
+		Bufs:        bufs,
+		AtomStrs:    v.Atoms.AtomStrs,
+		Names:       v.Names,
+		Consts:      consts,
+		Protos:      protos,
+		Templates:   v.templates,
+		GlobalNames: v.GlobalNames,
+		Globals:     globals,
+		GlobalKeys:  gKeys,
+		GlobalVals:  gVals,
+		Cells:       cells,
+		Realm:       v.Realm,
+		Objs:        objs,
+	}
+
+	var buf bytes.Buffer
+	buf.Write(snapshotMagic[:])
+	var ver [4]byte
+	binary.LittleEndian.PutUint32(ver[:], snapshotVersion)
+	buf.Write(ver[:])
+	if err := gob.NewEncoder(&buf).Encode(&snap); err != nil {
+		return nil, fmt.Errorf("encode vm snapshot: %w", err)
+	}
+	return buf.Bytes(), nil
+}
+
+// RestoreSnapshot replaces v's heap, strings, prototypes, cells, and globals
+// from a blob produced by SaveSnapshot, rebinding native functions from
+// hostNatives and v's pre-installed built-in native functions.
+func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error {
+	if len(data) < 12 || !bytes.Equal(data[:8], snapshotMagic[:]) {
+		return fmt.Errorf("invalid isojs snapshot header")
+	}
+	ver := binary.LittleEndian.Uint32(data[8:12])
+	if ver != snapshotVersion {
+		return fmt.Errorf("unsupported isojs snapshot version %d (want %d)", ver, snapshotVersion)
+	}
+
+	var snap vmSnapshot
+	if err := gob.NewDecoder(bytes.NewReader(data[12:])).Decode(&snap); err != nil {
+		return fmt.Errorf("decode vm snapshot: %w", err)
+	}
+
+	// Capture existing built-in native functions by Id and Name before replacing Heap.
+	builtinByID := make(map[Id]NativeFn, 128)
+	builtinByName := make(map[string]NativeFn, 128)
+	for i := range v.Heap.Objs {
+		if o := &v.Heap.Objs[i]; o.Kind == ObjNative && o.Native != nil && o.Native.Fn != nil {
+			builtinByID[Id(i)] = o.Native.Fn
+			if o.Native.Name != "" {
+				if _, exists := builtinByName[o.Native.Name]; !exists {
+					builtinByName[o.Native.Name] = o.Native.Fn
+				}
+			}
+		}
+	}
+
+	// Rebuild Strings & Atoms.
+	st := Strings{
+		Bufs:     make([]StrEntry, len(snap.Bufs)),
+		AtomStrs: append([]StrID(nil), snap.AtomStrs...),
+		Interned: make(map[string]Atom, len(snap.AtomStrs)),
+	}
+	for i, s := range snap.Bufs {
+		st.Bufs[i] = StrEntry{Text: s, ByteLen: len(s)}
+	}
+	for a, sid := range st.AtomStrs {
+		if int(sid) < len(st.Bufs) {
+			st.Interned[st.Bufs[sid].Text] = Atom(a)
+		}
+	}
+	v.Atoms = st
+	v.Names = snap.Names
+
+	// Rebuild Protos.
+	v.Protos = make([]*FuncProto, len(snap.Protos))
+	for i, sp := range snap.Protos {
+		v.Protos[i] = &FuncProto{
+			Name:    sp.Name,
+			Params:  sp.Params,
+			Locals:  sp.Locals,
+			Code:    sp.Code,
+			IsAsync: sp.IsAsync,
+			IsGen:   sp.IsGen,
+			IsArrow: sp.IsArrow,
+			IsCtor:  sp.IsCtor,
+			NoExtra: sp.NoExtra,
+			Source:  sp.Source,
+		}
+	}
+	v.templates = snap.Templates
+
+	// Rebuild Consts, Globals, Cells, Realm.
+	v.Consts = make([]Value, len(snap.Consts))
+	for i, c := range snap.Consts {
+		v.Consts[i] = decodeSnapVal(c)
+	}
+	v.GlobalNames = append([]Atom(nil), snap.GlobalNames...)
+	v.Globals = make([]Value, len(snap.Globals))
+	for i, g := range snap.Globals {
+		v.Globals[i] = decodeSnapVal(g)
+	}
+	v.GlobalMap = make(map[Atom]Value, len(snap.GlobalKeys))
+	for i, k := range snap.GlobalKeys {
+		v.GlobalMap[k] = decodeSnapVal(snap.GlobalVals[i])
+	}
+	v.Cells = make([]Value, len(snap.Cells))
+	for i, c := range snap.Cells {
+		v.Cells[i] = decodeSnapVal(c)
+	}
+	v.Realm = snap.Realm
+
+	// Rebuild Heap objects.
+	objs := make([]Obj, len(snap.Objs))
+	for i, so := range snap.Objs {
+		o := Obj{
+			Proto:   so.Proto,
+			Kind:    so.Kind,
+			Flags:   so.Flags,
+			Failure: so.Failure,
+			Storage: so.Storage,
+			Bytes:   so.Bytes,
+		}
+		for _, sp := range so.Props {
+			o.Props.Set(sp.Key, decodeSnapVal(sp.Value), sp.Flags)
+			if sp.HasGetter || sp.HasSetter {
+				if p, ok := o.Props.Get(sp.Key); ok {
+					if sp.HasGetter {
+						gv := decodeSnapVal(sp.Getter)
+						p.Getter = &gv
+					}
+					if sp.HasSetter {
+						sv := decodeSnapVal(sp.Setter)
+						p.Setter = &sv
+					}
+				}
+			}
+		}
+		if len(so.Items) > 0 {
+			o.Items = make([]Value, len(so.Items))
+			for j, it := range so.Items {
+				o.Items[j] = decodeSnapVal(it)
+			}
+		}
+		if so.Closure != nil {
+			var fp *FuncProto
+			if so.Closure.ProtoIdx >= 0 && so.Closure.ProtoIdx < len(v.Protos) {
+				fp = v.Protos[so.Closure.ProtoIdx]
+			}
+			o.Closure = &ClosureData{
+				Proto:  fp,
+				Upvals: so.Closure.Upvals,
+				Home:   so.Closure.Home,
+			}
+		}
+		if so.Native != nil {
+			var fn NativeFn
+			if hostNatives != nil {
+				fn = hostNatives[so.Native.Name]
+			}
+			if fn == nil {
+				fn = builtinByID[Id(i)]
+			}
+			if fn == nil {
+				fn = builtinByName[so.Native.Name]
+			}
+			o.Native = &NativeData{
+				Name: so.Native.Name,
+				Fn:   fn,
+				Data: decodeSnapVal(so.Native.Data),
+			}
+		}
+		if so.Bound != nil {
+			args := make([]Value, len(so.Bound.Args))
+			for j, a := range so.Bound.Args {
+				args[j] = decodeSnapVal(a)
+			}
+			o.Bound = &BoundData{
+				Target: decodeSnapVal(so.Bound.Target),
+				This:   decodeSnapVal(so.Bound.This),
+				Args:   args,
+			}
+		}
+		if so.Promise != nil {
+			o.Promise = &PromiseData{
+				Status:  so.Promise.Status,
+				Value:   decodeSnapVal(so.Promise.Value),
+				Handled: so.Promise.Handled,
+			}
+		}
+		if so.BigInt != "" {
+			if bi, ok := new(big.Int).SetString(so.BigInt, 10); ok {
+				o.BigInt = bi
+			}
+		}
+		if so.Kind == ObjMap || so.Kind == ObjSet {
+			tbl := NewOrderedMap()
+			for _, e := range so.Table {
+				kv := decodeSnapVal(e.Key)
+				vv := decodeSnapVal(e.Val)
+				tbl.Set(v.MapKey(kv), kv, vv)
+			}
+			o.Table = tbl
+		}
+		objs[i] = o
+	}
+	v.Heap.Objs = objs
+
+	// Reset transient execution state.
+	v.Stack = v.Stack[:0]
+	v.Frames = v.Frames[:0]
+	v.handlers = v.handlers[:0]
+	v.Jobs = v.Jobs[:0]
+	v.Fatal = nil
+	v.Outcome = nil
+	v.Suspended = false
+	v.SuspendWanted = false
+	v.interrupted.Store(false)
+	return nil
+}

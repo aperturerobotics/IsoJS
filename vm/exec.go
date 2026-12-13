@@ -1701,15 +1701,39 @@ func (v *Vm) execGetProp(f *Frame, objVal Value, key Atom, icIdx int) (Exit, Val
 		v.push(UndefValue())
 		return Exit{}, UndefValue(), execContinue
 	}
+	if objVal.Kind == KindNum {
+		if v.Realm.NumberProto != NoID {
+			if val := v.getObjProp(v.Realm.NumberProto, key); val.Kind != KindUndef {
+				v.push(val)
+				return Exit{}, UndefValue(), execContinue
+			}
+		}
+		v.push(UndefValue())
+		return Exit{}, UndefValue(), execContinue
+	}
+	if objVal.Kind == KindBool {
+		if v.Realm.BooleanProto != NoID {
+			if val := v.getObjProp(v.Realm.BooleanProto, key); val.Kind != KindUndef {
+				v.push(val)
+				return Exit{}, UndefValue(), execContinue
+			}
+		}
+		v.push(UndefValue())
+		return Exit{}, UndefValue(), execContinue
+	}
 	if objVal.Kind != KindObj {
 		v.push(UndefValue())
 		return Exit{}, UndefValue(), execContinue
 	}
 
-	// Fast array length and monomorphic inline cache check.
+	// Fast array and typed-array length and monomorphic inline cache check.
 	obj := v.Heap.Get(objVal.Obj)
 	if obj.Kind == ObjArray && key == v.Names.Length {
 		v.push(NumValue(float64(len(obj.Items))))
+		return Exit{}, UndefValue(), execContinue
+	}
+	if obj.Kind == ObjBytes && obj.Bytes != nil && key == v.Names.Length {
+		v.push(NumValue(float64(obj.Bytes.Len)))
 		return Exit{}, UndefValue(), execContinue
 	}
 	if icIdx >= 0 && icIdx < len(f.Func.ICSlots) {
@@ -1770,12 +1794,24 @@ func (v *Vm) execGetElem(objVal, key Value) (Exit, Value, execStatus) {
 		return Exit{}, UndefValue(), execContinue
 	}
 
-	// Fast indexed access for arrays, falling back to string property lookup.
+	// Fast indexed access for arrays and typed arrays, falling back to string property lookup.
 	obj := v.Heap.Get(objVal.Obj)
 	if obj.Kind == ObjArray && key.Kind == KindNum {
 		if idx, ok := FastIndex(key.Num); ok {
 			if idx < len(obj.Items) {
 				v.push(obj.Items[idx])
+			} else {
+				v.push(UndefValue())
+			}
+			return Exit{}, UndefValue(), execContinue
+		}
+	}
+	if obj.Kind == ObjBytes && obj.Bytes != nil && obj.Bytes.Store != NoID && key.Kind == KindNum {
+		if idx, ok := FastIndex(key.Num); ok {
+			buf := v.Heap.Get(obj.Bytes.Store).Storage
+			pos := obj.Bytes.Start + idx
+			if idx < obj.Bytes.Len && pos >= 0 && pos < len(buf) {
+				v.push(NumValue(float64(buf[pos])))
 			} else {
 				v.push(UndefValue())
 			}
@@ -1800,6 +1836,20 @@ func (v *Vm) execSetElem(objVal, key, val Value) (Value, execStatus) {
 		return v.TypeError("Cannot set properties of non-object."), execThrow
 	}
 	obj := v.Heap.Get(objVal.Obj)
+	if obj.Kind == ObjBytes && obj.Bytes != nil && obj.Bytes.Store != NoID && key.Kind == KindNum {
+		if idx, ok := FastIndex(key.Num); ok {
+			buf := v.Heap.Get(obj.Bytes.Store).Storage
+			pos := obj.Bytes.Start + idx
+			if idx < obj.Bytes.Len && pos >= 0 && pos < len(buf) {
+				n, errVal := v.toNumber(val)
+				if errVal != nil {
+					return *errVal, execThrow
+				}
+				buf[pos] = ToU8(n)
+			}
+			return UndefValue(), execContinue
+		}
+	}
 	if obj.Kind == ObjArray && key.Kind == KindNum {
 		if idx, ok := FastIndex(key.Num); ok && idx < maxArrayLen {
 			if idx < len(obj.Items) {

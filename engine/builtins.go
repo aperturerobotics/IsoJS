@@ -5,20 +5,41 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"net/url"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
+	"github.com/aperturerobotics/isojs/builtins/bigint"
+	"github.com/aperturerobotics/isojs/builtins/bytes"
+	"github.com/aperturerobotics/isojs/builtins/collections"
+	"github.com/aperturerobotics/isojs/builtins/iterator"
+	"github.com/aperturerobotics/isojs/builtins/uri"
 	"github.com/aperturerobotics/isojs/vm"
 )
 
+// BuiltinsConfig configures standard built-in installation on a VM.
+type BuiltinsConfig struct {
+	Stdout         io.Writer
+	Stderr         io.Writer
+	OmitGlobalThis bool
+}
+
 // InstallBuiltins populates the standard JavaScript globals and prototypes on v.
 func InstallBuiltins(v *vm.Vm, stdout io.Writer) {
+	InstallBuiltinsWithConfig(v, BuiltinsConfig{Stdout: stdout})
+}
+
+// InstallBuiltinsWithConfig populates standard JS globals and prototypes on v
+// with separate stdout/stderr writers and optional globalThis omission.
+func InstallBuiltinsWithConfig(v *vm.Vm, cfg BuiltinsConfig) {
+	stdout := cfg.Stdout
 	if stdout == nil {
 		stdout = os.Stdout
+	}
+	stderr := cfg.Stderr
+	if stderr == nil {
+		stderr = stdout
 	}
 	setGlobal := func(name string, val vm.Value) {
 		a := v.Atoms.Intern(name)
@@ -91,28 +112,16 @@ func InstallBuiltins(v *vm.Vm, stdout io.Writer) {
 		}
 		return vm.Ok(vm.NumValue(f))
 	}))
-	setGlobal("encodeURIComponent", v.NewNativeFunc("encodeURIComponent", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-		if len(args) == 0 {
-			return vm.Ok(vmInst.StrVal("undefined"))
-		}
-		s, _ := vmInst.ToString(args[0])
-		return vm.Ok(vmInst.StrVal(url.QueryEscape(s)))
-	}))
-	setGlobal("decodeURIComponent", v.NewNativeFunc("decodeURIComponent", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-		if len(args) == 0 {
-			return vm.Ok(vmInst.StrVal("undefined"))
-		}
-		s, _ := vmInst.ToString(args[0])
-		dec, err := url.QueryUnescape(s)
-		if err != nil {
-			return vm.ErrRes(vmInst.TypeError("URI malformed"))
-		}
-		return vm.Ok(vmInst.StrVal(dec))
-	}))
+	// Standard VM-native built-in suites (URI, BigInt, Promise/Map/Set, TypedArrays/TextEncoder/TextDecoder, Iterator).
+	uri.Setup(v)
+	bigint.Setup(v)
+	collections.Setup(v)
+	bytes.Setup(v)
+	iterator.Setup(v)
 
 	// console.{log,info,warn,error}
 	consoleID := v.NewObject()
-	logFn := func(prefix string) vm.Value {
+	logFn := func(dst io.Writer, prefix string) vm.Value {
 		return v.NewNativeFunc("log", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
 			parts := make([]string, len(args))
 			for i, a := range args {
@@ -123,17 +132,17 @@ func InstallBuiltins(v *vm.Vm, stdout io.Writer) {
 				}
 			}
 			if prefix != "" {
-				fmt.Fprintf(stdout, "%s %s\n", prefix, strings.Join(parts, " "))
+				fmt.Fprintf(dst, "%s %s\n", prefix, strings.Join(parts, " "))
 			} else {
-				fmt.Fprintln(stdout, strings.Join(parts, " "))
+				fmt.Fprintln(dst, strings.Join(parts, " "))
 			}
 			return vm.Ok(vm.UndefValue())
 		})
 	}
-	v.Define(consoleID, v.Atoms.Intern("log"), logFn(""))
-	v.Define(consoleID, v.Atoms.Intern("info"), logFn(""))
-	v.Define(consoleID, v.Atoms.Intern("warn"), logFn("[warn]"))
-	v.Define(consoleID, v.Atoms.Intern("error"), logFn("[error]"))
+	v.Define(consoleID, v.Atoms.Intern("log"), logFn(stdout, ""))
+	v.Define(consoleID, v.Atoms.Intern("info"), logFn(stdout, ""))
+	v.Define(consoleID, v.Atoms.Intern("warn"), logFn(stderr, ""))
+	v.Define(consoleID, v.Atoms.Intern("error"), logFn(stderr, ""))
 	setGlobal("console", vm.ObjValue(consoleID))
 
 	// Math
@@ -142,21 +151,22 @@ func InstallBuiltins(v *vm.Vm, stdout io.Writer) {
 	// JSON
 	installJSON(v, setGlobal)
 
-	// Object & Array & String prototypes
+	// Object, Array, String, Function, Number, Boolean, Date, RegExp, Errors, WeakMap
 	installObject(v, setGlobal)
 	installArray(v, setGlobal)
 	installString(v, setGlobal)
 	installNumber(v, setGlobal)
-	installDate(v, setGlobal)
 	installErrors(v, setGlobal)
-	installMapSet(v, setGlobal)
+	installExtendedBuiltins(v, setGlobal)
 
-	// globalThis
-	globalID := v.NewObject()
-	for a, val := range v.GlobalMap {
-		v.Define(globalID, a, val)
+	// globalThis (omitted when confined hosts disable it).
+	if !cfg.OmitGlobalThis {
+		globalID := v.NewObject()
+		for a, val := range v.GlobalMap {
+			v.Define(globalID, a, val)
+		}
+		setGlobal("globalThis", vm.ObjValue(globalID))
 	}
-	setGlobal("globalThis", vm.ObjValue(globalID))
 }
 
 func installMath(v *vm.Vm, setGlobal func(string, vm.Value)) {
@@ -750,14 +760,43 @@ func installArray(v *vm.Vm, setGlobal func(string, vm.Value)) {
 		var items []vm.Value
 		if args[0].Kind == vm.KindObj {
 			obj := vmInst.Heap.Get(args[0].Obj)
-			if obj.Kind == vm.ObjArray {
+			switch {
+			case obj.Kind == vm.ObjArray:
 				items = append([]vm.Value(nil), obj.Items...)
-			} else if lp, ok := obj.Props.Get(vmInst.Names.Length); ok {
-				n := int(lp.Value.Num)
-				if n > 0 {
-					items = make([]vm.Value, n)
-					for i := 0; i < n; i++ {
-						items[i] = vm.UndefValue()
+			case obj.Kind == vm.ObjSet && obj.Table != nil:
+				items = make([]vm.Value, 0, obj.Table.Live)
+				for _, e := range obj.Table.Entries {
+					if !e.Deleted {
+						items = append(items, e.Key)
+					}
+				}
+			case obj.Kind == vm.ObjMap && obj.Table != nil:
+				items = make([]vm.Value, 0, obj.Table.Live)
+				for _, e := range obj.Table.Entries {
+					if !e.Deleted {
+						items = append(items, vmInst.NewArray([]vm.Value{e.Key, e.Val}))
+					}
+				}
+			case obj.Kind == vm.ObjBytes && obj.Bytes != nil && obj.Bytes.Store != vm.NoID:
+				buf := vmInst.Heap.Get(obj.Bytes.Store).Storage
+				end := obj.Bytes.Start + obj.Bytes.Len
+				if end > len(buf) {
+					end = len(buf)
+				}
+				if obj.Bytes.Start >= 0 && obj.Bytes.Start <= end {
+					items = make([]vm.Value, end-obj.Bytes.Start)
+					for i, b := range buf[obj.Bytes.Start:end] {
+						items[i] = vm.NumValue(float64(b))
+					}
+				}
+			default:
+				if lp, ok := obj.Props.Get(vmInst.Names.Length); ok {
+					n := int(lp.Value.Num)
+					if n > 0 {
+						items = make([]vm.Value, n)
+						for i := 0; i < n; i++ {
+							items[i] = vm.UndefValue()
+						}
 					}
 				}
 			}
@@ -960,16 +999,6 @@ func installNumber(v *vm.Vm, setGlobal func(string, vm.Value)) {
 	setGlobal("Boolean", boolCtor)
 }
 
-func installDate(v *vm.Vm, setGlobal func(string, vm.Value)) {
-	dateCtor := v.NewNativeFunc("Date", func(vmInst *vm.Vm, _ vm.Value, _ []vm.Value) vm.Res {
-		return vm.Ok(vmInst.StrVal(time.Now().UTC().Format(time.RFC3339)))
-	})
-	v.Define(dateCtor.Obj, v.Atoms.Intern("now"), v.NewNativeFunc("now", func(_ *vm.Vm, _ vm.Value, _ []vm.Value) vm.Res {
-		return vm.Ok(vm.NumValue(float64(time.Now().UnixMilli())))
-	}))
-	setGlobal("Date", dateCtor)
-}
-
 func installErrors(v *vm.Vm, setGlobal func(string, vm.Value)) {
 	mkErr := func(name string, proto vm.Id) {
 		fn := v.NewNativeFunc(name, func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
@@ -977,7 +1006,17 @@ func installErrors(v *vm.Vm, setGlobal func(string, vm.Value)) {
 			if len(args) > 0 && args[0].Kind != vm.KindUndef {
 				msg, _ = vmInst.ToString(args[0])
 			}
-			return vm.Ok(vmInst.Failure(proto, msg, vm.DiagnosticExecutionFailure))
+			val := vmInst.Failure(proto, msg, vm.DiagnosticExecutionFailure)
+			if val.Kind == vm.KindObj {
+				vmInst.DefineHidden(val.Obj, vmInst.Names.Name, vmInst.StrVal(name))
+				vmInst.DefineHidden(val.Obj, vmInst.Names.Message, vmInst.StrVal(msg))
+				stack := name
+				if msg != "" {
+					stack = name + ": " + msg
+				}
+				vmInst.DefineHidden(val.Obj, vmInst.Atoms.Intern("stack"), vmInst.StrVal(stack))
+			}
+			return vm.Ok(val)
 		})
 		v.Heap.Get(fn.Obj).Flags |= vm.FlagConstructor
 		v.DefineHidden(fn.Obj, v.Names.Prototype, vm.ObjValue(proto))
@@ -988,126 +1027,6 @@ func installErrors(v *vm.Vm, setGlobal func(string, vm.Value)) {
 	mkErr("RangeError", v.Realm.RangeErrorProto)
 	mkErr("SyntaxError", v.Realm.SyntaxErrorProto)
 	mkErr("ReferenceError", v.Realm.ReferenceErrorProto)
-}
-
-func installMapSet(v *vm.Vm, setGlobal func(string, vm.Value)) {
-	mapCtor := v.NewNativeFunc("Map", func(vmInst *vm.Vm, _ vm.Value, _ []vm.Value) vm.Res {
-		id := vmInst.NewObject()
-		type mapEntry struct {
-			key vm.Value
-			val vm.Value
-		}
-		data := make(map[string]mapEntry)
-		order := make([]string, 0)
-		v.Define(id, v.Atoms.Intern("set"), v.NewNativeFunc("set", func(vm2 *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
-			if len(args) >= 2 {
-				k, _ := vm2.ToString(args[0])
-				if _, ok := data[k]; !ok {
-					order = append(order, k)
-				}
-				data[k] = mapEntry{key: args[0], val: args[1]}
-			}
-			return vm.Ok(this)
-		}))
-		v.Define(id, v.Atoms.Intern("get"), v.NewNativeFunc("get", func(vm2 *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-			if len(args) == 0 {
-				return vm.Ok(vm.UndefValue())
-			}
-			k, _ := vm2.ToString(args[0])
-			if entry, ok := data[k]; ok {
-				return vm.Ok(entry.val)
-			}
-			return vm.Ok(vm.UndefValue())
-		}))
-		v.Define(id, v.Atoms.Intern("has"), v.NewNativeFunc("has", func(vm2 *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-			if len(args) == 0 {
-				return vm.Ok(vm.BoolValue(false))
-			}
-			k, _ := vm2.ToString(args[0])
-			_, ok := data[k]
-			return vm.Ok(vm.BoolValue(ok))
-		}))
-		v.Define(id, v.Atoms.Intern("delete"), v.NewNativeFunc("delete", func(vm2 *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-			if len(args) == 0 {
-				return vm.Ok(vm.BoolValue(false))
-			}
-			k, _ := vm2.ToString(args[0])
-			_, ok := data[k]
-			delete(data, k)
-			return vm.Ok(vm.BoolValue(ok))
-		}))
-		v.DefineGetter(id, v.Atoms.Intern("size"), v.NewNativeFunc("size", func(_ *vm.Vm, _ vm.Value, _ []vm.Value) vm.Res {
-			return vm.Ok(vm.NumValue(float64(len(data))))
-		}))
-		v.DefineGetter(id, v.Atoms.Intern("__items"), v.NewNativeFunc("__items", func(vm2 *vm.Vm, _ vm.Value, _ []vm.Value) vm.Res {
-			out := make([]vm.Value, 0, len(data))
-			for _, k := range order {
-				if entry, ok := data[k]; ok {
-					out = append(out, vm2.NewArray([]vm.Value{entry.key, entry.val}))
-				}
-			}
-			return vm.Ok(vm2.NewArray(out))
-		}))
-		return vm.Ok(vm.ObjValue(id))
-	})
-	v.Heap.Get(mapCtor.Obj).Flags |= vm.FlagConstructor
-	setGlobal("Map", mapCtor)
-
-	setCtor := v.NewNativeFunc("Set", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-		id := vmInst.NewObject()
-		data := make(map[string]vm.Value)
-		order := make([]string, 0)
-		addItem := func(val vm.Value) {
-			k, _ := vmInst.ToString(val)
-			if _, ok := data[k]; !ok {
-				order = append(order, k)
-			}
-			data[k] = val
-		}
-		if len(args) > 0 && args[0].Kind == vm.KindObj {
-			for _, el := range vmInst.Heap.Get(args[0].Obj).Items {
-				addItem(el)
-			}
-		}
-		v.Define(id, v.Atoms.Intern("add"), v.NewNativeFunc("add", func(_ *vm.Vm, this vm.Value, a []vm.Value) vm.Res {
-			if len(a) > 0 {
-				addItem(a[0])
-			}
-			return vm.Ok(this)
-		}))
-		v.Define(id, v.Atoms.Intern("has"), v.NewNativeFunc("has", func(vm2 *vm.Vm, _ vm.Value, a []vm.Value) vm.Res {
-			if len(a) == 0 {
-				return vm.Ok(vm.BoolValue(false))
-			}
-			k, _ := vm2.ToString(a[0])
-			_, ok := data[k]
-			return vm.Ok(vm.BoolValue(ok))
-		}))
-		v.Define(id, v.Atoms.Intern("delete"), v.NewNativeFunc("delete", func(vm2 *vm.Vm, _ vm.Value, a []vm.Value) vm.Res {
-			if len(a) == 0 {
-				return vm.Ok(vm.BoolValue(false))
-			}
-			k, _ := vm2.ToString(a[0])
-			_, ok := data[k]
-			delete(data, k)
-			return vm.Ok(vm.BoolValue(ok))
-		}))
-		v.DefineGetter(id, v.Atoms.Intern("size"), v.NewNativeFunc("size", func(_ *vm.Vm, _ vm.Value, _ []vm.Value) vm.Res {
-			return vm.Ok(vm.NumValue(float64(len(data))))
-		}))
-		v.DefineGetter(id, v.Atoms.Intern("__items"), v.NewNativeFunc("__items", func(vm2 *vm.Vm, _ vm.Value, _ []vm.Value) vm.Res {
-			out := make([]vm.Value, 0, len(data))
-			for _, k := range order {
-				if val, ok := data[k]; ok {
-					out = append(out, val)
-				}
-			}
-			return vm.Ok(vm2.NewArray(out))
-		}))
-		return vm.Ok(vm.ObjValue(id))
-	})
-	v.Heap.Get(setCtor.Obj).Flags |= vm.FlagConstructor
-	setGlobal("Set", setCtor)
 }
 
 func stableMergeSort(items, tmp []vm.Value, vmInst *vm.Vm, cb *vm.CallbackRunner) {

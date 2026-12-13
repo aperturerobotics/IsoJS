@@ -1,7 +1,7 @@
 package engine
 
 import (
-	"fmt"
+	"context"
 	"io"
 	"os"
 	"strings"
@@ -76,6 +76,14 @@ func (e *Engine) Execute(compiled core.Compiled, cfg core.ExecuteConfig) core.Ou
 	if err != nil {
 		runtimeKind := "Error"
 		msg := err.Error()
+		if je, ok := err.(*JSError); ok {
+			if je.Name != "" {
+				runtimeKind = je.Name
+			}
+			if je.Message != "" {
+				msg = je.Message
+			}
+		}
 		if k, rest, ok := strings.Cut(msg, ": "); ok && strings.HasSuffix(k, "Error") {
 			runtimeKind = k
 			msg = rest
@@ -96,24 +104,20 @@ func (e *Engine) Execute(compiled core.Compiled, cfg core.ExecuteConfig) core.Ou
 // Session holds a persistent VM whose globals and top-level bindings survive
 // across Eval calls (used for interactive REPLs and multi-turn evaluation).
 type Session struct {
-	vm     *vm.Vm
-	stdout io.Writer
+	vm           *vm.Vm
+	stdout       io.Writer
+	stderr       io.Writer
 	// vars tracks top-level REPL variable names that persist across Eval calls.
-	vars map[string]vm.Value
+	vars         map[string]vm.Value
+	activeCtx    context.Context
+	settleCh     chan asyncSettlement
+	pendingAsync int
+	natives      map[string]vm.NativeFn
 }
 
 // NewSession creates a fresh persistent JS execution session.
 func NewSession(stdout io.Writer) *Session {
-	if stdout == nil {
-		stdout = os.Stdout
-	}
-	v := vm.New(vm.RunHost{}, vm.Limits{}, vm.NewStrings())
-	InstallBuiltins(v, stdout)
-	return &Session{
-		vm:     v,
-		stdout: stdout,
-		vars:   make(map[string]vm.Value),
-	}
+	return NewSessionWithConfig(SessionConfig{Stdout: stdout})
 }
 
 // VM returns the underlying *vm.Vm for inspection or host binding.
@@ -138,73 +142,7 @@ func (s *Session) VarNames() []string {
 // Eval compiles and executes source in the persistent session, returning the
 // result value (expressions automatically yield their value).
 func (s *Session) Eval(source string) (vm.Value, error) {
-	trimmed := strings.TrimSpace(source)
-	if trimmed == "" {
-		return vm.UndefValue(), nil
-	}
-
-	// Track top-level var/let/const/function names so they persist across REPL turns.
-	declared := extractTopLevelNames(trimmed)
-
-	// Try wrapping as a return-expression first (so `1 + 2 * 3` yields 7),
-	// falling back to statement execution with declared-name capture.
-	wrapped, isExpr := wrapREPLSource(trimmed, declared)
-	atoms := compiler.NewStrings()
-	cprog, cerr := compiler.Compile(wrapped, false, atoms)
-	if cerr != nil && isExpr {
-		wrapped = wrapREPLStatements(trimmed, declared)
-		atoms = compiler.NewStrings()
-		cprog, cerr = compiler.Compile(wrapped, false, atoms)
-	}
-	if cerr != nil {
-		return vm.UndefValue(), fmt.Errorf("%s", cerr.Message)
-	}
-
-	entryProto, err := AppendProgram(s.vm, cprog, atoms)
-	if err != nil {
-		return vm.UndefValue(), err
-	}
-
-	// Run the top-level program prototype for this turn.
-	obj := vm.NewObj(s.vm.Realm.FunctionProto, vm.ObjClosure)
-	obj.Closure = &vm.ClosureData{Proto: entryProto, Home: vm.NoID}
-	fn := vm.ObjValue(s.vm.Alloc(obj))
-	res := s.vm.Call(fn, vm.UndefValue(), nil)
-	if res.IsErr {
-		return vm.UndefValue(), fmt.Errorf("%s", FormatValue(s.vm, res.Err))
-	}
-	if err := s.vm.RunJobs(); err != nil {
-		return vm.UndefValue(), err
-	}
-
-	// Unwrap top-level async program promises (compiler emits IsAsync=true for top-level await).
-	val := res.Value
-	if val.Kind == vm.KindObj && s.vm.Heap.Get(val.Obj).Promise != nil {
-		pd := s.vm.Heap.Get(val.Obj).Promise
-		switch pd.Status {
-		case vm.PromiseFulfilled:
-			val = pd.Value
-		case vm.PromiseRejected:
-			return vm.UndefValue(), fmt.Errorf("%s", FormatValue(s.vm, pd.Value))
-		}
-	}
-
-	// Persist any captured top-level bindings back into the session's GlobalMap.
-	if len(declared) > 0 && val.Kind == vm.KindObj {
-		captureObj := s.vm.Heap.Get(val.Obj)
-		if captureObj.Kind == vm.ObjOrdinary {
-			for _, name := range declared {
-				if p, ok := captureObj.Props.Get(s.vm.Atoms.Intern(name)); ok {
-					s.SetGlobal(name, p.Value)
-				}
-			}
-			if p, ok := captureObj.Props.Get(s.vm.Atoms.Intern("__repl_result")); ok {
-				return p.Value, nil
-			}
-			return vm.UndefValue(), nil
-		}
-	}
-	return val, nil
+	return s.EvalContext(context.Background(), source)
 }
 
 // Format formats a VM value for REPL display.

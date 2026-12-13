@@ -544,10 +544,19 @@ type (
 	Engine = engine.Engine
 	// REPLSession holds a persistent IsoJS VM whose bindings survive across Eval calls.
 	REPLSession = engine.Session
+	// REPLSessionConfig configures a persistent IsoJS REPLSession.
+	REPLSessionConfig = engine.SessionConfig
+	// JSError wraps a thrown or rejected JavaScript error value.
+	JSError = engine.JSError
 )
 
 // NewEngine returns a new Engine backed by the IsoJS compiler and VM.
 func NewEngine() *Engine { return engine.New() }
 
-// NewREPLSession creates a fresh persistent JS execution session.
+// NewREPLSession creates a fresh persistent JS execution session writing to stdout.
 func NewREPLSession(stdout io.Writer) *REPLSession { return engine.NewSession(stdout) }
+
+// NewREPLSessionWithConfig creates a fresh persistent JS execution session with explicit config.
+func NewREPLSessionWithConfig(cfg REPLSessionConfig) *REPLSession {
+	return engine.NewSessionWithConfig(cfg)
+}

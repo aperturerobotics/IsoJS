@@ -1,0 +1,478 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"sort"
+	"strings"
+
+	"github.com/aperturerobotics/isojs/compiler"
+	"github.com/aperturerobotics/isojs/vm"
+)
+
+// SessionConfig configures a persistent IsoJS Session.
+type SessionConfig struct {
+	Stdout         io.Writer
+	Stderr         io.Writer
+	Limits         vm.Limits
+	OmitGlobalThis bool
+}
+
+// JSError wraps a thrown or rejected JavaScript error value so callers can
+// inspect the raw VM value (name, message, stack) alongside the formatted text.
+type JSError struct {
+	Value   vm.Value
+	Name    string
+	Message string
+	Stack   string
+}
+
+func (e *JSError) Error() string {
+	if e.Name != "" && e.Message != "" {
+		return e.Name + ": " + e.Message
+	}
+	if e.Message != "" {
+		return e.Message
+	}
+	if e.Name != "" {
+		return e.Name
+	}
+	return "Error"
+}
+
+type asyncSettlement struct {
+	promiseID vm.Id
+	settle    func(*vm.Vm) (val vm.Value, errVal vm.Value, isErr bool)
+}
+
+// NewSessionWithConfig creates a fresh persistent JS execution session with
+// explicit limits, separate stdout/stderr writers, and confinement options.
+func NewSessionWithConfig(cfg SessionConfig) *Session {
+	if cfg.Stdout == nil {
+		cfg.Stdout = os.Stdout
+	}
+	if cfg.Stderr == nil {
+		cfg.Stderr = cfg.Stdout
+	}
+	v := vm.New(vm.RunHost{}, cfg.Limits, vm.NewStrings())
+	InstallBuiltinsWithConfig(v, BuiltinsConfig{
+		Stdout:         cfg.Stdout,
+		Stderr:         cfg.Stderr,
+		OmitGlobalThis: cfg.OmitGlobalThis,
+	})
+	return &Session{
+		vm:       v,
+		stdout:   cfg.Stdout,
+		stderr:   cfg.Stderr,
+		vars:     make(map[string]vm.Value),
+		settleCh: make(chan asyncSettlement, 64),
+		natives:  make(map[string]vm.NativeFn),
+	}
+}
+
+// Interrupt aborts any currently executing JavaScript loop or host call on s.
+// Safe to call concurrently from any goroutine.
+func (s *Session) Interrupt() {
+	s.vm.Interrupt()
+}
+
+// RegisterNative registers a named synchronous native function on the session
+// (and records it in the snapshot rebinding registry) returning its vm.Value.
+func (s *Session) RegisterNative(name string, fn func(*vm.Vm, vm.Value, []vm.Value) vm.Res) vm.Value {
+	wrapped := func(vmInst *vm.Vm, this vm.Value, args []vm.Value, _ vm.Id) vm.Res {
+		return fn(vmInst, this, args)
+	}
+	if s.natives != nil {
+		s.natives[name] = wrapped
+	}
+	obj := vm.NewObj(s.vm.Realm.FunctionProto, vm.ObjNative)
+	obj.Native = &vm.NativeData{Name: name, Fn: wrapped}
+	return vm.ObjValue(s.vm.Alloc(obj))
+}
+
+// NewAsyncRawFunc creates an asynchronous native host function returning a JS
+// Promise. start runs on the VM goroutine and returns a blocking work closure
+// that executes on its own Go goroutine; work returns a settle closure executed
+// back on the VM goroutine to resolve or reject the Promise.
+func (s *Session) NewAsyncRawFunc(
+	name string,
+	start func(ctx context.Context, v *vm.Vm, this vm.Value, args []vm.Value) func() func(*vm.Vm) (vm.Value, vm.Value, bool),
+) vm.Value {
+	return s.RegisterNative(name, func(vmInst *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
+		ctx := s.activeCtx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		work := start(ctx, vmInst, this, args)
+		pid := vmInst.NewPromise()
+		s.pendingAsync++
+		go func() {
+			settle := work()
+			s.settleCh <- asyncSettlement{promiseID: pid, settle: settle}
+		}()
+		return vm.Ok(vm.ObjValue(pid))
+	})
+}
+
+// NewAsyncFunc creates an asynchronous native host function whose Go callback
+// receives converted Go arguments and returns a Go value or error.
+func (s *Session) NewAsyncFunc(name string, fn func(ctx context.Context, args []any) (any, error)) vm.Value {
+	return s.NewAsyncRawFunc(name, func(ctx context.Context, v *vm.Vm, _ vm.Value, args []vm.Value) func() func(*vm.Vm) (vm.Value, vm.Value, bool) {
+		goArgs := make([]any, len(args))
+		for i, a := range args {
+			goArgs[i] = vmToGo(v, a, 0)
+		}
+		return func() func(*vm.Vm) (vm.Value, vm.Value, bool) {
+			res, err := fn(ctx, goArgs)
+			return func(v2 *vm.Vm) (vm.Value, vm.Value, bool) {
+				if err != nil {
+					return vm.UndefValue(), v2.Failure(v2.Realm.ErrorProto, err.Error(), vm.DiagnosticExecutionFailure), true
+				}
+				return GoToVM(v2, res), vm.UndefValue(), false
+			}
+		}
+	})
+}
+
+// EvalModule compiles and invokes source immediately inside the active VM
+// without wrapping it in REPL scaffolding. Safe to call re-entrantly from a
+// native host function (such as __eval_cell_module during rlm.act).
+func (s *Session) EvalModule(source string) (vm.Value, error) {
+	atoms := compiler.NewStrings()
+	cprog, cerr := compiler.Compile(source, false, atoms)
+	if cerr != nil {
+		return vm.UndefValue(), &JSError{Name: "SyntaxError", Message: cerr.Message}
+	}
+	entryProto, err := AppendProgram(s.vm, cprog, atoms)
+	if err != nil {
+		return vm.UndefValue(), err
+	}
+	obj := vm.NewObj(s.vm.Realm.FunctionProto, vm.ObjClosure)
+	obj.Closure = &vm.ClosureData{Proto: entryProto, Home: vm.NoID}
+	fn := vm.ObjValue(s.vm.Alloc(obj))
+	res := s.vm.Call(fn, vm.UndefValue(), nil)
+	if res.IsErr {
+		return vm.UndefValue(), s.extractJSError(res.Err)
+	}
+	return res.Value, nil
+}
+
+// EvalRawContext compiles and executes source verbatim (without REPL wrapping),
+// drives microtasks and concurrent async host promises until settlement, and
+// honors ctx cancellation (interrupting both in-flight host calls and pure-JS
+// CPU loops).
+func (s *Session) EvalRawContext(ctx context.Context, source string) (vm.Value, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.vm.ClearInterrupt()
+	prevCtx := s.activeCtx
+	s.activeCtx = ctx
+	var done chan struct{}
+	if ctx.Done() != nil {
+		done = make(chan struct{})
+		go func() {
+			select {
+			case <-ctx.Done():
+				s.vm.Interrupt()
+			case <-done:
+			}
+		}()
+	}
+	defer func() {
+		if done != nil {
+			close(done)
+		}
+		s.activeCtx = prevCtx
+		s.vm.ClearInterrupt()
+	}()
+
+	val, err := s.EvalModule(source)
+	if err != nil {
+		return vm.UndefValue(), err
+	}
+	return s.drivePromise(ctx, val)
+}
+
+// EvalContext is the context-aware equivalent of Eval for persistent REPL turns.
+func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	trimmed := strings.TrimSpace(source)
+	if trimmed == "" {
+		return vm.UndefValue(), nil
+	}
+
+	declared := extractTopLevelNames(trimmed)
+	wrapped, isExpr := wrapREPLSource(trimmed, declared)
+	atoms := compiler.NewStrings()
+	cprog, cerr := compiler.Compile(wrapped, false, atoms)
+	if cerr != nil && isExpr {
+		wrapped = wrapREPLStatements(trimmed, declared)
+		atoms = compiler.NewStrings()
+		cprog, cerr = compiler.Compile(wrapped, false, atoms)
+	}
+	if cerr != nil {
+		return vm.UndefValue(), &JSError{Name: "SyntaxError", Message: cerr.Message}
+	}
+
+	s.vm.ClearInterrupt()
+	prevCtx := s.activeCtx
+	s.activeCtx = ctx
+	var done chan struct{}
+	if ctx.Done() != nil {
+		done = make(chan struct{})
+		go func() {
+			select {
+			case <-ctx.Done():
+				s.vm.Interrupt()
+			case <-done:
+			}
+		}()
+	}
+	defer func() {
+		if done != nil {
+			close(done)
+		}
+		s.activeCtx = prevCtx
+		s.vm.ClearInterrupt()
+	}()
+
+	entryProto, err := AppendProgram(s.vm, cprog, atoms)
+	if err != nil {
+		return vm.UndefValue(), err
+	}
+	obj := vm.NewObj(s.vm.Realm.FunctionProto, vm.ObjClosure)
+	obj.Closure = &vm.ClosureData{Proto: entryProto, Home: vm.NoID}
+	fn := vm.ObjValue(s.vm.Alloc(obj))
+	res := s.vm.Call(fn, vm.UndefValue(), nil)
+	if res.IsErr {
+		return vm.UndefValue(), s.extractJSError(res.Err)
+	}
+
+	val, err := s.drivePromise(ctx, res.Value)
+	if err != nil {
+		return vm.UndefValue(), err
+	}
+
+	if len(declared) > 0 && val.Kind == vm.KindObj {
+		captureObj := s.vm.Heap.Get(val.Obj)
+		if captureObj.Kind == vm.ObjOrdinary {
+			for _, name := range declared {
+				if p, ok := captureObj.Props.Get(s.vm.Atoms.Intern(name)); ok {
+					s.SetGlobal(name, p.Value)
+				}
+			}
+			if p, ok := captureObj.Props.Get(s.vm.Atoms.Intern("__repl_result")); ok {
+				return p.Value, nil
+			}
+			return vm.UndefValue(), nil
+		}
+	}
+	return val, nil
+}
+
+func (s *Session) drivePromise(ctx context.Context, val vm.Value) (vm.Value, error) {
+	if err := s.vm.RunJobs(); err != nil {
+		return vm.UndefValue(), err
+	}
+	for val.Kind == vm.KindObj && s.vm.Heap.Get(val.Obj).Promise != nil {
+		pd := s.vm.Heap.Get(val.Obj).Promise
+		switch pd.Status {
+		case vm.PromiseFulfilled:
+			val = pd.Value
+			continue
+		case vm.PromiseRejected:
+			return vm.UndefValue(), s.extractJSError(pd.Value)
+		case vm.PromisePending:
+			if s.pendingAsync <= 0 {
+				return val, nil
+			}
+			select {
+			case item := <-s.settleCh:
+				s.applySettlement(item)
+				// Drain any other settlements already ready before running jobs.
+				for draining := true; draining; {
+					select {
+					case extra := <-s.settleCh:
+						s.applySettlement(extra)
+					default:
+						draining = false
+					}
+				}
+				if err := s.vm.RunJobs(); err != nil {
+					return vm.UndefValue(), err
+				}
+			case <-ctx.Done():
+				s.vm.Interrupt()
+				return vm.UndefValue(), ctx.Err()
+			}
+		}
+	}
+	return val, nil
+}
+
+func (s *Session) applySettlement(item asyncSettlement) {
+	s.pendingAsync--
+	val, errVal, isErr := item.settle(s.vm)
+	if isErr {
+		s.vm.RejectPromise(item.promiseID, errVal)
+	} else {
+		s.vm.ResolvePromise(item.promiseID, val)
+	}
+}
+
+func (s *Session) extractJSError(errVal vm.Value) error {
+	je := &JSError{Value: errVal}
+	if errVal.Kind == vm.KindObj {
+		obj := s.vm.Heap.Get(errVal.Obj)
+		if obj.Failure != nil {
+			je.Message = obj.Failure.Message
+		}
+		if np, ok := obj.Props.Get(s.vm.Names.Name); ok && np.Value.Kind == vm.KindStr {
+			je.Name = s.vm.Text(np.Value.Str)
+		}
+		if mp, ok := obj.Props.Get(s.vm.Names.Message); ok && mp.Value.Kind == vm.KindStr {
+			je.Message = s.vm.Text(mp.Value.Str)
+		}
+		if sp, ok := obj.Props.Get(s.vm.Atoms.Intern("stack")); ok && sp.Value.Kind == vm.KindStr {
+			je.Stack = s.vm.Text(sp.Value.Str)
+		}
+		if je.Name == "" && je.Message != "" {
+			je.Name = "Error"
+		}
+		if je.Message == "" && je.Name == "" {
+			je.Message = FormatValue(s.vm, errVal)
+		}
+		return je
+	}
+	if errVal.Kind == vm.KindStr {
+		je.Message = s.vm.Text(errVal.Str)
+		return je
+	}
+	je.Message = FormatValue(s.vm, errVal)
+	return je
+}
+
+// GoToVM converts a standard Go value (nil, bool, numbers, string, []byte,
+// []any, map[string]any) into a vm.Value.
+func GoToVM(v *vm.Vm, raw any) vm.Value {
+	switch x := raw.(type) {
+	case nil:
+		return vm.NullValue()
+	case vm.Value:
+		return x
+	case bool:
+		return vm.BoolValue(x)
+	case int:
+		return vm.NumValue(float64(x))
+	case int32:
+		return vm.NumValue(float64(x))
+	case int64:
+		return vm.NumValue(float64(x))
+	case uint:
+		return vm.NumValue(float64(x))
+	case uint32:
+		return vm.NumValue(float64(x))
+	case uint64:
+		return vm.NumValue(float64(x))
+	case float32:
+		return vm.NumValue(float64(x))
+	case float64:
+		return vm.NumValue(x)
+	case string:
+		return v.StrVal(x)
+	case []byte:
+		storeID := v.Alloc(vm.Obj{Kind: vm.ObjStorage, Storage: append([]byte(nil), x...)})
+		id := v.Alloc(vm.Obj{
+			Proto: v.Realm.BytesProtos[0],
+			Kind:  vm.ObjBytes,
+			Bytes: &vm.BytesView{Store: storeID, Start: 0, Len: len(x), Elem: 0},
+		})
+		return vm.ObjValue(id)
+	case []string:
+		items := make([]vm.Value, len(x))
+		for i, el := range x {
+			items[i] = v.StrVal(el)
+		}
+		return v.NewArray(items)
+	case []any:
+		items := make([]vm.Value, len(x))
+		for i, el := range x {
+			items[i] = GoToVM(v, el)
+		}
+		return v.NewArray(items)
+	case map[string]any:
+		id := v.NewObject()
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			v.Define(id, v.Atoms.Intern(k), GoToVM(v, x[k]))
+		}
+		return vm.ObjValue(id)
+	default:
+		return v.StrVal(fmt.Sprint(x))
+	}
+}
+
+// VMToGo converts a vm.Value into a standard Go value (nil, bool, float64,
+// string, []byte, []any, map[string]any).
+func VMToGo(v *vm.Vm, val vm.Value) any {
+	return vmToGoWithBytes(v, val, 0)
+}
+
+func vmToGoWithBytes(v *vm.Vm, val vm.Value, depth int) any {
+	if depth > 32 {
+		return nil
+	}
+	switch val.Kind {
+	case vm.KindNull, vm.KindUndef, vm.KindUninit:
+		return nil
+	case vm.KindBool:
+		return val.Bool
+	case vm.KindNum:
+		if math.IsNaN(val.Num) || math.IsInf(val.Num, 0) {
+			return nil
+		}
+		return val.Num
+	case vm.KindStr:
+		return v.Text(val.Str)
+	case vm.KindObj:
+		obj := v.Heap.Get(val.Obj)
+		if obj.Kind == vm.ObjBytes && obj.Bytes != nil && obj.Bytes.Store != vm.NoID {
+			buf := v.Heap.Get(obj.Bytes.Store).Storage
+			end := obj.Bytes.Start + obj.Bytes.Len
+			if end > len(buf) {
+				end = len(buf)
+			}
+			if obj.Bytes.Start >= 0 && obj.Bytes.Start <= end {
+				out := make([]byte, end-obj.Bytes.Start)
+				copy(out, buf[obj.Bytes.Start:end])
+				return out
+			}
+		}
+		if obj.Kind == vm.ObjArray {
+			out := make([]any, len(obj.Items))
+			for i, el := range obj.Items {
+				out[i] = vmToGoWithBytes(v, el, depth+1)
+			}
+			return out
+		}
+		m := make(map[string]any, len(obj.Props.List))
+		for _, p := range obj.Props.List {
+			if p.Flags&vm.PropDefault != 0 {
+				m[v.Atoms.Text(p.Key)] = vmToGoWithBytes(v, p.Value, depth+1)
+			}
+		}
+		return m
+	default:
+		return nil
+	}
+}
