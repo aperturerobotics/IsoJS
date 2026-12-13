@@ -172,9 +172,12 @@ func (s *Session) EvalRawContext(ctx context.Context, source string) (vm.Value, 
 	prevCtx := s.activeCtx
 	s.activeCtx = ctx
 	var done chan struct{}
+	var watcherDone chan struct{}
 	if ctx.Done() != nil {
 		done = make(chan struct{})
+		watcherDone = make(chan struct{})
 		go func() {
+			defer close(watcherDone)
 			select {
 			case <-ctx.Done():
 				s.vm.Interrupt()
@@ -185,6 +188,7 @@ func (s *Session) EvalRawContext(ctx context.Context, source string) (vm.Value, 
 	defer func() {
 		if done != nil {
 			close(done)
+			<-watcherDone
 		}
 		s.activeCtx = prevCtx
 		s.vm.ClearInterrupt()
@@ -224,9 +228,12 @@ func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, err
 	prevCtx := s.activeCtx
 	s.activeCtx = ctx
 	var done chan struct{}
+	var watcherDone chan struct{}
 	if ctx.Done() != nil {
 		done = make(chan struct{})
+		watcherDone = make(chan struct{})
 		go func() {
+			defer close(watcherDone)
 			select {
 			case <-ctx.Done():
 				s.vm.Interrupt()
@@ -237,6 +244,7 @@ func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, err
 	defer func() {
 		if done != nil {
 			close(done)
+			<-watcherDone
 		}
 		s.activeCtx = prevCtx
 		s.vm.ClearInterrupt()
