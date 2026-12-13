@@ -10,7 +10,7 @@ import (
 
 var snapshotMagic = [8]byte{'I', 'S', 'O', 'J', 'S', 'N', 'A', 'P'}
 
-const snapshotVersion uint32 = 4
+const snapshotVersion uint32 = 5
 
 type snapValue struct {
 	Kind ValueKind
@@ -38,9 +38,14 @@ type snapMapEntry struct {
 }
 
 type snapClosure struct {
+	// ProtoIdx indexes the closure's prototype in Protos.
 	ProtoIdx int
-	Upvals   []uint32
-	Home     Id
+	// Upvals is ClosureData.Upvals.
+	Upvals []uint32
+	// Home is ClosureData.Home.
+	Home Id
+	// This is ClosureData.This.
+	This snapValue
 }
 
 type snapNative struct {
@@ -293,6 +298,7 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 				ProtoIdx: idx,
 				Upvals:   o.Closure.Upvals,
 				Home:     o.Closure.Home,
+				This:     encodeSnapVal(o.Closure.This),
 			}
 		}
 		if o.Native != nil {
@@ -504,6 +510,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 				Proto:  fp,
 				Upvals: so.Closure.Upvals,
 				Home:   so.Closure.Home,
+				This:   decodeSnapVal(so.Closure.This),
 			}
 		}
 		if so.Native != nil {

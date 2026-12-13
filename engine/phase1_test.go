@@ -162,6 +162,7 @@ func TestPhase1SnapshotRestore(t *testing.T) {
 		__env.bytes = new Uint8Array([1, 2, 3]);
 		__env.keys = { [Symbol.iterator]: 'sym', ['Symbol.iterator']: 'str' };
 		__env.when = new Date(Date.UTC(2021, 11, 31, 23, 59, 58, 7));
+		__env.arrow = ({ v: 6, m() { return () => this.v; } }).m();
 		return __env.counter(5);
 	`)
 	if err != nil {
@@ -206,12 +207,12 @@ func TestPhase1SnapshotRestore(t *testing.T) {
 	// length, and a function of a later program its own text.
 	val, err = s2.EvalRawContext(context.Background(), `
 		const later = (a, b) => a;
-		return [__env.counter.toString(), __env.counter.length, Math.max.length, later.toString()].join('|');
+		return [__env.counter.toString(), __env.counter.length, Math.max.length, later.toString(), __env.arrow.call({ v: 0 })].join('|');
 	`)
 	if err != nil {
 		t.Fatalf("post-restore function text eval failed: %v", err)
 	}
-	if got := s2.Format(val); got != `"(step) => { n += step; return n; }|1|2|(a, b) => a"` {
+	if got := s2.Format(val); got != `"(step) => { n += step; return n; }|1|2|(a, b) => a|6"` {
 		t.Fatalf("function text after restore = %s", got)
 	}
 

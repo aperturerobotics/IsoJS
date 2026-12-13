@@ -55,6 +55,10 @@ type CallbackRunner struct {
 	depth  uint32
 	frame  Frame
 	fast   bool
+	// arrow marks an arrow callee, which is called with lexThis rather
+	// than the receiver it is given.
+	arrow   bool
+	lexThis Value
 }
 
 // PrepareCallback prepares a fast invoker for callee when it is a plain JS
@@ -97,7 +101,9 @@ func (v *Vm) PrepareCallback(callee Value) CallbackRunner {
 						Pinned:  true,
 						YieldPC: NoYield,
 					},
-					fast: true,
+					fast:    true,
+					arrow:   proto.IsArrow,
+					lexThis: obj.Closure.This,
 				}
 			}
 		}
@@ -122,6 +128,9 @@ func (r *CallbackRunner) CallFast(this Value, args []Value) Res {
 	}
 	v.Stack[fpos] = r.callee
 	v.Stack[fpos+1] = this
+	if r.arrow {
+		v.Stack[fpos+1] = r.lexThis
+	}
 	nCopy := len(args)
 	if nCopy > r.params {
 		nCopy = r.params
@@ -169,6 +178,9 @@ func (r *CallbackRunner) CallFast2(a, b Value) Res {
 	}
 	v.Stack[fpos] = r.callee
 	v.Stack[fpos+1] = Value{Kind: KindUndef}
+	if r.arrow {
+		v.Stack[fpos+1] = r.lexThis
+	}
 	if r.params >= 1 {
 		v.Stack[fpos+2] = a
 	}
@@ -281,6 +293,9 @@ func (v *Vm) pushClosureFrame(id Id, fpos int, argc int, isBase bool) Res {
 	proto := cl.Proto
 	params := int(proto.Params)
 	locals := int(proto.Locals)
+	if proto.IsArrow {
+		v.Stack[fpos+1] = cl.This
+	}
 
 	// Capture extra arguments beyond declared parameters and size the local window.
 	var extra []Value
@@ -858,6 +873,9 @@ func (v *Vm) runFrames(resumable bool) (Exit, Value, bool) {
 				if cObj.Kind == ObjClosure && cObj.Closure != nil && !cObj.Closure.Proto.IsAsync && !cObj.Closure.Proto.IsGen {
 					v.budget--
 					proto := cObj.Closure.Proto
+					if proto.IsArrow {
+						v.Stack[fpos+1] = cObj.Closure.This
+					}
 					params := int(proto.Params)
 					locals := int(proto.Locals)
 					if locals < params {
@@ -2218,6 +2236,11 @@ func (v *Vm) makeClosure(f *Frame, idx uint32) Value {
 	}
 	obj := NewObj(v.Realm.FunctionProto, ObjClosure)
 	obj.Closure = &ClosureData{Proto: proto, Upvals: upvals, Home: NoID}
+
+	// An arrow keeps the this of the frame that creates it.
+	if proto.IsArrow {
+		obj.Closure.This = v.Stack[f.Base+1]
+	}
 	return ObjValue(v.Alloc(obj))
 }
 
