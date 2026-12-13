@@ -214,11 +214,17 @@ type DataKind uint8
 
 // Host JSON kinds.
 const (
+	// DataNull is JSON null.
 	DataNull DataKind = iota
+	// DataBool is a JSON boolean, held in Data.Bool.
 	DataBool
+	// DataNumber is a JSON number, held in Data.Number.
 	DataNumber
+	// DataString is a JSON string, held in Data.String.
 	DataString
+	// DataArray is a JSON array, its elements in Data.Items.
 	DataArray
+	// DataObject is a JSON object, its fields in Data.Fields.
 	DataObject
 	// DataFunctionMarker stands for a function under TranslateFunctionsMarker.
 	DataFunctionMarker
@@ -382,6 +388,8 @@ func (vm *VM) dateISOString(t float64) string {
 
 // initRealm makes the intrinsic prototypes and their built-in properties.
 func (vm *VM) initRealm() {
+	// Start with the optional intrinsics absent, so a realm without them reads
+	// NoObject.
 	r := &vm.Realm
 	r.URLProto = NoObject
 	r.PromiseThen = NoObject
@@ -429,6 +437,7 @@ func (vm *VM) newOrdinary(proto value.Id) value.Id {
 
 // newErrorProto allocates an error prototype with its name and message.
 func (vm *VM) newErrorProto(proto value.Id, name string) value.Id {
+	// Make the object, then give it the hidden name and an empty message.
 	id := vm.newOrdinary(proto)
 	props := &vm.Heap[id].Props
 	props.PushNew(vm.Names.Name, vm.StaticStr(name), object.FlagHidden)
@@ -539,6 +548,7 @@ func (vm *VM) AllocBigInt(n *big.Int) value.Value {
 
 // BigIntVal returns the integer of a BigInt heap id, or nil if id is not one.
 func (vm *VM) BigIntVal(id value.Id) *big.Int {
+	// The id must be in the heap and hold a BigInt with an integer.
 	if int(id) >= len(vm.Heap) {
 		return nil
 	}
@@ -556,6 +566,8 @@ func (vm *VM) BigIntVal(id value.Id) *big.Int {
 
 // ErrorVal makes an error object of the named kind with msg as its message.
 func (vm *VM) ErrorVal(kind, msg string) value.Value {
+	// Pick the error prototype by kind; TypeError and RangeError have their own,
+	// and the others are Error with the kind as name.
 	proto := vm.Realm.ErrorProto
 	switch kind {
 	case "TypeError":
@@ -785,6 +797,9 @@ func (vm *VM) getFrom(start value.Id, receiver value.Value, key object.Atom) val
 
 // ownGet reads id's own property key for receiver.
 func (vm *VM) ownGet(id value.Id, receiver value.Value, key object.Atom) (value.Value, bool) {
+	// A virtual own property, such as an array length, answers first; then the
+	// ordinary property, whose accessor, pending stack, or built-in accessor each
+	// have to be resolved.
 	if v, ok := vm.virtualGet(id, key); ok {
 		return v, true
 	}
@@ -807,12 +822,15 @@ func (vm *VM) ownGet(id value.Id, receiver value.Value, key object.Atom) (value.
 
 // fixStack completes an error's pending stack: its header, then its frames.
 func (vm *VM) fixStack(id value.Id, key object.Atom) {
+	// Find the pending stack's lines in the property.
 	props := &vm.Heap[id].Props
 	i, ok := props.Find(key)
 	if !ok {
 		return
 	}
 	lines := (*props.Items.Own())[i].Value()
+
+	// Build the text: the error's header, then the frames if there are any.
 	header, err := vm.ToString(value.ObjVal(id))
 	if err != nil {
 		header = "Error"
@@ -821,6 +839,8 @@ func (vm *VM) fixStack(id value.Id, key object.Atom) {
 	if lines.Kind == value.KindStr && vm.Text(lines.Str) != "" {
 		text += "\n" + vm.Text(lines.Str)
 	}
+
+	// Store the text over the pending lines and clear the pending flag.
 	p := &(*vm.Heap[id].Props.Items.Own())[i]
 	p.SetValue(vm.AllocStr(text))
 	p.Flags &^= object.FlagPendingStack
@@ -925,6 +945,8 @@ func setElement(arr *object.KindArray, i int, v value.Value) {
 
 // setArrayLength truncates an array, or grows it with holes.
 func (vm *VM) setArrayLength(id value.Id, v value.Value) error {
+	// A length must be an integer in range; then cut the items short or grow them
+	// with holes.
 	n := v.AsNum()
 	if n < 0 || n != math.Trunc(n) || n >= math.MaxUint32 {
 		return throwErr(vm.RangeError(invalidLengthMessage))
@@ -953,11 +975,14 @@ const maxDenseLength = 1 << 24
 // RangeError; anything but a sparse array is left alone. An element that is
 // an accessor stays a property, over the hole beneath it.
 func (vm *VM) Densify(id value.Id) error {
+	// Only a sparse array is made dense.
 	o := &vm.Heap[id]
 	arr, ok := o.Kind.(*object.KindArray)
 	if !ok || o.Flags&object.FlagSparse == 0 {
 		return nil
 	}
+
+	// Make the item list at the array's full length, holes where no item exists.
 	n := vm.ArrayLen(id)
 	if n > maxDenseLength {
 		return throwErr(vm.RangeError(invalidLengthMessage))
@@ -967,6 +992,9 @@ func (vm *VM) Densify(id value.Id) error {
 	for i := copied; i < n; i++ {
 		items[i] = value.Uninit()
 	}
+
+	// Move each element held as an own property into the list, noting which
+	// properties were moved.
 	var moved []object.Atom
 	for _, p := range o.Props.Items.Slice() {
 		if p.Key == vm.Names.Length {
@@ -980,6 +1008,8 @@ func (vm *VM) Densify(id value.Id) error {
 		items[i] = p.Value()
 		moved = append(moved, p.Key)
 	}
+
+	// Remove the moved properties, install the list, and clear the sparse flag.
 	for _, k := range moved {
 		o.Props.Remove(k)
 	}
@@ -1007,6 +1037,9 @@ type foundProp struct {
 
 // findOwn classifies id's own property key without changing it.
 func (vm *VM) findOwn(id value.Id, key object.Atom) foundProp {
+	// A virtual property, such as an array length, is plain data; otherwise
+	// classify the stored property as missing, accessor, built-in accessor, or
+	// data.
 	o := &vm.Heap[id]
 	frozen := o.Flags&object.FlagFrozen != 0
 	if _, ok := vm.virtualGet(id, key); ok {
@@ -1105,6 +1138,8 @@ func (vm *VM) callSetter(setter, receiver value.Value, key object.Atom, v value.
 
 // writeOwn replaces the value of id's own writable data property key.
 func (vm *VM) writeOwn(id value.Id, key object.Atom, v value.Value) error {
+	// An array or arguments object keeps its elements and an array its length in
+	// items; any other property is stored with the default attributes.
 	vm.markContained(v)
 	o := &vm.Heap[id]
 	switch k := o.Kind.(type) {
@@ -1128,6 +1163,8 @@ func (vm *VM) writeOwn(id value.Id, key object.Atom, v value.Value) error {
 
 // addOwn creates key on the receiver, which must be an extensible object.
 func (vm *VM) addOwn(receiver value.Value, key object.Atom, v value.Value) error {
+	// A receiver that is not an object, or is not extensible, refuses the
+	// property; otherwise define it.
 	id, ok := receiver.AsObj()
 	if !ok {
 		text, _ := vm.ToString(receiver)
@@ -1412,6 +1449,8 @@ func (vm *VM) Call(fn value.Value, args []value.Value) Result {
 
 // CallWithThis calls fn with this and args, running it to completion.
 func (vm *VM) CallWithThis(fn, this value.Value, args []value.Value) Result {
+	// Refuse a callee that is not callable or a call nested too deeply, and count
+	// the call while it runs.
 	id, ok := fn.AsObj()
 	if !ok || !vm.Heap[id].IsCallable() {
 		text, _ := vm.ToString(fn)
@@ -1426,6 +1465,8 @@ func (vm *VM) CallWithThis(fn, this value.Value, args []value.Value) Result {
 	vm.callDepth++
 	defer func() { vm.callDepth-- }()
 
+	// Call a native function, a closure's native body, or a bound function's
+	// target with its bound this and arguments; anything else cannot be called.
 	switch k := vm.Heap[id].Kind.(type) {
 	case *object.KindNative:
 		f, _ := k.F.(NativeFn)
@@ -1447,6 +1488,8 @@ func (vm *VM) CallWithThis(fn, this value.Value, args []value.Value) Result {
 // runNative runs a Go function body, failing it if it reached a program
 // accessor it could not call. A fault left by the caller is kept for it.
 func (vm *VM) runNative(f NativeFn, this value.Value, args []value.Value, callee value.Id) Result {
+	// Without a body there is nothing to run; otherwise keep the caller's pending
+	// fault out of the call and put it back afterwards.
 	if f == nil {
 		return OkResult(value.Undef())
 	}
@@ -1570,6 +1613,8 @@ func stepFunc(op NativeOp, sub uint16) (StepFn, bool) {
 // (for StepDone) replaces callee, this, and the slots on the stack, and is
 // also returned.
 func (vm *VM) EnterNativeWith(op NativeOp, sub uint16, callee, this value.Value, slots []value.Value) Result {
+	// Refuse a frame kind with no step; otherwise push the callee, this and slots,
+	// start a frame over them and run it to completion.
 	if _, ok := stepFunc(op, sub); !ok {
 		return ErrResult(vm.ErrorVal("Error", fmt.Sprintf("no native frame %d of family %d", sub, op)))
 	}
@@ -1631,6 +1676,7 @@ func (vm *VM) exitFrame(i int, v *value.Value) {
 
 // callFromStack pops a pushed call and makes it.
 func (vm *VM) callFromStack(argc int) Result {
+	// Read the callee, this and arguments off the stack, drop them, and call.
 	n := len(vm.Stack)
 	at := n - argc - 2
 	callee, this := vm.Stack[at].Get(), vm.Stack[at+1].Get()

@@ -23,36 +23,85 @@ const (
 type Code uint8
 
 const (
+	// CodeNone means there is no syntax error.
 	CodeNone Code = iota
+	// CodePatternTooLarge reports a pattern too large to compile.
 	CodePatternTooLarge
+	// CodeQuantifierOutOfOrder reports a {} quantifier whose numbers are out of
+	// order.
 	CodeQuantifierOutOfOrder
+	// CodeQuantifierWithoutAtom reports a quantifier with nothing before it to
+	// repeat.
 	CodeQuantifierWithoutAtom
+	// CodeQuantifierTooLarge reports a number too large in a {} quantifier.
 	CodeQuantifierTooLarge
+	// CodeQuantifierIncomplete reports an incomplete {} quantifier in a Unicode
+	// pattern.
 	CodeQuantifierIncomplete
+	// CodeCantQuantifyAtom reports a quantifier that cannot follow what precedes
+	// it.
 	CodeCantQuantifyAtom
+	// CodeMissingParentheses reports a group that is missing its closing
+	// parenthesis.
 	CodeMissingParentheses
+	// CodeBracketUnmatched reports a lone ] or } in a Unicode pattern.
 	CodeBracketUnmatched
+	// CodeParenthesesUnmatched reports a closing parenthesis with no group to
+	// close.
 	CodeParenthesesUnmatched
+	// CodeParenthesesTypeInvalid reports an unrecognized character after (?.
 	CodeParenthesesTypeInvalid
+	// CodeInvalidGroupName reports a group name that is not a valid identifier.
 	CodeInvalidGroupName
+	// CodeDuplicateGroupName reports a group name used by more than one group.
 	CodeDuplicateGroupName
+	// CodeCharacterClassUnmatched reports a character class missing its closing
+	// bracket.
 	CodeCharacterClassUnmatched
+	// CodeCharacterClassRangeOutOfOrder reports a character class range whose ends
+	// are out of order.
 	CodeCharacterClassRangeOutOfOrder
+	// CodeCharacterClassRangeInvalid reports a character class range with a class
+	// as one end, in a Unicode pattern.
 	CodeCharacterClassRangeInvalid
+	// CodeClassStringDisjunctionUnmatched reports a class string disjunction
+	// missing its closing brace.
 	CodeClassStringDisjunctionUnmatched
+	// CodeEscapeUnterminated reports a backslash at the end of the pattern.
 	CodeEscapeUnterminated
+	// CodeInvalidUnicodeEscape reports a malformed \u escape.
 	CodeInvalidUnicodeEscape
+	// CodeInvalidUnicodeCodePointEscape reports a malformed \u{} code point
+	// escape.
 	CodeInvalidUnicodeCodePointEscape
+	// CodeInvalidBackreference reports a numeric backreference to a group that
+	// does not exist, in a Unicode pattern.
 	CodeInvalidBackreference
+	// CodeInvalidNamedBackReference reports a malformed \k<> named backreference.
 	CodeInvalidNamedBackReference
+	// CodeInvalidIdentityEscape reports a backslash before a character that cannot
+	// be escaped in a Unicode pattern.
 	CodeInvalidIdentityEscape
+	// CodeInvalidOctalEscape reports a backslash and digits that would be an octal escape, in a Unicode pattern.
 	CodeInvalidOctalEscape
+	// CodeInvalidControlLetterEscape reports a malformed \c escape in a Unicode
+	// pattern.
 	CodeInvalidControlLetterEscape
+	// CodeInvalidUnicodePropertyExpression reports a malformed Unicode property
+	// expression.
 	CodeInvalidUnicodePropertyExpression
+	// CodeInvalidClassSetOperation reports an invalid operation in a class set.
 	CodeInvalidClassSetOperation
+	// CodeNegatedClassSetMayContainStrings reports a negated class set that may
+	// contain strings.
 	CodeNegatedClassSetMayContainStrings
+	// CodeInvalidClassSetCharacter reports a character that is invalid in a class
+	// set.
 	CodeInvalidClassSetCharacter
+	// CodeInvalidRegularExpressionModifier reports an invalid regular expression
+	// modifier.
 	CodeInvalidRegularExpressionModifier
+	// CodeTooManyCaptures reports a pattern with more captures than are allowed.
 	CodeTooManyCaptures
 )
 
@@ -687,6 +736,8 @@ func (p *regexpParser) escape(mode escapeMode) (rxToken, rxItem) {
 		return tokAtom, rxItem{kind: itemChar, ch: ch}
 	}
 
+	// Handle the escape by its first character: boundary escapes, class escapes,
+	// numbers as backreferences or octal, and control and Unicode escapes.
 	switch c {
 	case 'b':
 		p.consume()
@@ -1323,6 +1374,8 @@ func (s *classSet) unionIfDefault() {
 }
 
 func (s *classSet) nestedBegin(invert bool, err *Code) {
+	// Flush the pending element, save the enclosing class's state, and start the
+	// nested class empty with the given inversion.
 	s.flush(err)
 	s.nesting = append(s.nesting, setFrame{op: s.op, strings: s.strings, inverted: s.inverted})
 	s.op = setOpDefault
@@ -1332,6 +1385,9 @@ func (s *classSet) nestedBegin(invert bool, err *Code) {
 
 // nestedEnd ends a class, reporting true when it was the outermost.
 func (s *classSet) nestedEnd(err *Code) bool {
+	// Flush the pending element, then reject a negated class that may contain
+	// strings, and reject a dangling operator or hyphen at the end of the
+	// outermost class.
 	s.flush(err)
 	if s.inverted && s.strings {
 		*err = CodeNegatedClassSetMayContainStrings
@@ -1346,6 +1402,8 @@ func (s *classSet) nestedEnd(err *Code) bool {
 		}
 		return true
 	}
+
+	// Pop the enclosing class and restore its state.
 	outer := s.nesting[len(s.nesting)-1]
 	s.nesting = s.nesting[:len(s.nesting)-1]
 	inner := s.strings
@@ -1353,6 +1411,9 @@ func (s *classSet) nestedEnd(err *Code) bool {
 	s.inverted = outer.inverted
 	s.strings = outer.strings
 	s.state = setAfterOperand
+
+	// Work out whether the class may contain strings, given what the inner class
+	// contained.
 	s.computeStrings(inner)
 	return false
 }

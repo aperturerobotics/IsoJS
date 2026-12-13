@@ -25,6 +25,8 @@ func (s FsScope) Roots() []string {
 // resolveRead resolves raw against cwd and, for a restricted scope, checks that the path, after following
 // every symbolic link, stays inside one of the roots.
 func (s FsScope) resolveRead(cwd, raw string) (string, error) {
+	// Return the path unchecked when the scope is unrestricted, and refuse a path
+	// containing a NUL byte otherwise.
 	if !s.restricted {
 		if filepath.IsAbs(raw) {
 			return filepath.Clean(raw), nil

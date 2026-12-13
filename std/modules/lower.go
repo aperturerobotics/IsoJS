@@ -48,13 +48,16 @@ const defaultExportName = "default"
 
 // StaticImport describes a single static import declaration found in module source.
 type StaticImport struct {
+	// Specifier is the specifier that is imported.
 	Specifier string
-	Kind      ImportKind
+	// Kind is how the specifier is imported.
+	Kind ImportKind
 }
 
 // analyzeModule finds a module's runtime imports and whether it awaits at its top level, validating its
 // syntax and import attributes on the way.
 func analyzeModule(code string, name string, typescript bool) (ModuleAnalysis, *ModuleError) {
+	// Parse the module, then report a syntax error as it is.
 	parsed, err := parseModule(code, name, typescript)
 	if err != nil {
 		return ModuleAnalysis{}, err
@@ -91,6 +94,7 @@ func lowerModule(
 	kind LowerKind,
 	depHasTLA func(specifier string) bool,
 ) (LoweredModule, *ModuleError) {
+	// Parse the module and report any syntax error.
 	parsed, err := parseModule(code, name, typescript)
 	if err != nil {
 		return LoweredModule{}, err
@@ -101,6 +105,8 @@ func lowerModule(
 		return LoweredModule{Code: code}, nil
 	}
 
+	// Collect the imports, exports and dynamic imports, and produce the lowered
+	// code.
 	lowering := newLowerer(parsed, kind, depHasTLA)
 	lowering.collect()
 	return lowering.finish(), nil
@@ -108,6 +114,8 @@ func lowerModule(
 
 // lineColumn returns the 1-based line and 1-based UTF-16 column of a byte offset in code.
 func lineColumn(code string, offset int) (uint32, uint32) {
+	// Count lines and UTF-16 units up to the offset, snapped to a character
+	// boundary.
 	at := runeBoundary(code, offset)
 	before := code[:at]
 	line := uint32(strings.Count(before, "\n") + 1)
@@ -397,6 +405,8 @@ func (p *parsedModule) checkGap(start, end int) *ModuleError {
 
 // checkDirective fails when a comment body starts with the syntax-error directive.
 func (p *parsedModule) checkDirective(body string, offset int) *ModuleError {
+	// Ignore a comment that is not the directive, and otherwise fail with the
+	// first line of the reason after it.
 	trimmed := strings.TrimSpace(body)
 	if !strings.HasPrefix(trimmed, syntaxErrorDirective) {
 		return nil
@@ -636,16 +646,28 @@ type scopeWalker struct {
 // walk records top-level await, top-level return and dynamic import calls in tokens. enclosed reports
 // whether the tokens already sit inside a function, as a template substitution can.
 func (w *scopeWalker) walk(tokens []token, enclosed bool) {
+	// Read the scope facts to fill in and the offset that marks the end of the
+	// source.
 	facts := &w.module.scope
 	eof := len(w.module.code)
+
+	// Track the open scopes, the arrow bodies in progress and how many function
+	// frames are open.
 	var stack []scopeFrame
 	var arrows []arrowFrame
 	functionFrames := 0
+
+	// Remember a function or class keyword whose body has not opened yet, and the
+	// scope that closed last.
 	pending := pendingFunction{}
 	pendingClass := -1
 	lastClosed, lastClosedAt := scopeFrame{}, -1
+
+	// Report whether the walk is currently inside a function.
 	inFunction := func() bool { return enclosed || functionFrames > 0 || len(arrows) > 0 }
 
+	// Visit every token, closing the arrow bodies it ends and recording scopes,
+	// await, return, function, class and import.
 	for i, tok := range tokens {
 		prev := tokenAt(tokens, i-1, eof)
 		next := tokenAt(tokens, i+1, eof)
@@ -859,9 +881,12 @@ func (p *parsedModule) collectDeclarations() *ModuleError {
 
 // parseImport parses the import declaration at index i. TypeScript import-equals declarations are left alone.
 func (p *parsedModule) parseImport(i int) (*moduleDecl, int, *ModuleError) {
+	// Start the declaration at the import keyword.
 	decl := &moduleDecl{kind: declImport, start: p.tokens[i].start, semicolonAt: -1}
 	j := i + 1
 
+	// Read a side-effect import's source, or else the optional default, namespace
+	// and named bindings followed by from and the source.
 	if p.at(j).kind == tokString {
 		// A side-effect import names only its source.
 		decl.specifier = unquoteJS(p.at(j).text)
@@ -945,6 +970,8 @@ func (p *parsedModule) parseImport(i int) (*moduleDecl, int, *ModuleError) {
 	j = p.skipSemicolon(next)
 	decl.end = p.at(j - 1).end
 
+	// Refuse a JSON import of anything but the default export, unless the name is
+	// a namespace or a type erased in TypeScript.
 	if kind == ImportKindJSON {
 		for _, binding := range decl.bindings {
 			if binding.namespace || binding.imported == defaultExportName || (p.typescript && binding.typeOnly) {
@@ -1014,6 +1041,8 @@ func isTypeModifierFollower(tok token) bool {
 // parseAttributes parses an optional with { ... } clause at index j and returns the import kind it requests.
 // The legacy assert { ... } form is rejected.
 func (p *parsedModule) parseAttributes(j int, specifier string) (ImportKind, int, *ModuleError) {
+	// Reject the legacy assert form, and return a JavaScript import when there is
+	// no with clause.
 	if p.isIdent(j, "assert") && p.isPunct(j+1, "{") {
 		return ImportKindJS, j, p.fail("Import assertions (`assert`) are not supported; use `with` for import attributes.", p.at(j).start)
 	}
@@ -1099,6 +1128,7 @@ func (p *parsedModule) bindingExport(exportTok token, names []string) *moduleDec
 // parseExportClause parses export * [as ns] from "m" and export { ... } [from "m"] starting at index j.
 // forcedType marks an export type clause.
 func (p *parsedModule) parseExportClause(i, j int, forcedType bool) (*moduleDecl, int, *ModuleError) {
+	// Start the declaration at the export keyword and assume it names a source.
 	decl := &moduleDecl{start: p.tokens[i].start, semicolonAt: -1, typeOnly: forcedType}
 	hasSource := true
 
@@ -1164,6 +1194,7 @@ func (p *parsedModule) parseExportClause(i, j int, forcedType bool) (*moduleDecl
 
 // parseExportDefault parses what follows export default, starting at index k.
 func (p *parsedModule) parseExportDefault(i, k int) (*moduleDecl, int, *ModuleError) {
+	// Begin a declaration spanning from the export keyword to its target.
 	exportTok := p.tokens[i]
 	target := p.at(k)
 	decl := &moduleDecl{start: exportTok.start, end: target.start, semicolonAt: -1}
@@ -1174,6 +1205,8 @@ func (p *parsedModule) parseExportDefault(i, k int) (*moduleDecl, int, *ModuleEr
 		return decl, k, nil
 	}
 
+	// Classify the target as a function or class and find its name, or treat
+	// anything else as an expression.
 	isFunction := p.isIdent(k, "function") || (p.isIdent(k, "async") && p.isIdent(k+1, "function") && !p.asiBreak(target, p.at(k+1)))
 	isClass := p.isIdent(k, "class") || (p.isIdent(k, "abstract") && p.isIdent(k+1, "class"))
 	var names []string
@@ -1200,6 +1233,8 @@ func (p *parsedModule) parseExportDefault(i, k int) (*moduleDecl, int, *ModuleEr
 
 // functionName returns the name of the function declaration whose async or function keyword is at index k.
 func (p *parsedModule) functionName(k int) []string {
+	// Skip the async and function keywords and a generator star, then take the
+	// name if there is one.
 	if p.isIdent(k, "async") {
 		k++
 	}
@@ -1487,6 +1522,7 @@ func (l *lowerer) getter(name, value string) {
 // loadCall returns the runtime call that loads specifier, awaited when this module and the dependency are
 // both asynchronous.
 func (l *lowerer) loadCall(specifier string, kind ImportKind) string {
+	// Build the require call with the import kind label, awaited when both this module and the dependency are asynchronous.
 	label := importKindLabelJS
 	if kind == ImportKindJSON {
 		label = importKindLabelJSON
@@ -1562,6 +1598,8 @@ func (l *lowerer) collect() {
 
 // lowerImport removes an import declaration and binds each imported name in the prologue.
 func (l *lowerer) lowerImport(decl *moduleDecl) {
+	// Blank out the declaration, and stop there for a type-only import, which
+	// binds nothing at run time.
 	l.blank(decl.start, decl.end)
 	if decl.typeOnly {
 		return
@@ -1596,8 +1634,12 @@ func (l *lowerer) lowerImport(decl *moduleDecl) {
 // lowerDefaultExpression turns export default <expression> into an assignment to the default helper, padded
 // so the expression keeps its column.
 func (l *lowerer) lowerDefaultExpression(decl *moduleDecl) {
+	// Register the default export as a getter on the helper variable.
 	l.usesDefault = true
 	l.getter(defaultExportName, l.defaultVar)
+
+	// Build the assignment padded with spaces on one line, or with the same
+	// newlines and last line width on several, so the expression keeps its place.
 	assignment := l.defaultVar + "="
 	replaced := l.module.code[decl.start:decl.end]
 	newlines := strings.Count(replaced, "\n")
@@ -1608,6 +1650,8 @@ func (l *lowerer) lowerDefaultExpression(decl *moduleDecl) {
 		lastLine := replaced[strings.LastIndexByte(replaced, '\n')+1:]
 		text = assignment + strings.Repeat("\n", newlines) + strings.Repeat(" ", utf16Width(lastLine))
 	}
+
+	// Replace the declaration with the assignment and keep its original semicolon.
 	l.edits = append(l.edits, sourceEdit{start: decl.start, end: decl.end, text: text})
 	if decl.semicolonAt >= 0 {
 		l.edits = append(l.edits, sourceEdit{start: decl.semicolonAt, end: decl.semicolonAt, text: ";"})
@@ -1626,6 +1670,7 @@ func (l *lowerer) lowerDynamicImports() {
 
 // finish applies the edits and wraps the body with its single-line prologue.
 func (l *lowerer) finish() LoweredModule {
+	// Apply the edits to the source and start the output.
 	body := applySourceEdits(l.module.code, l.edits)
 	var out strings.Builder
 
@@ -1670,6 +1715,7 @@ func (l *lowerer) finish() LoweredModule {
 
 // applySourceEdits applies non-overlapping edits from the end of the source backwards in O(n) time.
 func applySourceEdits(code string, edits []sourceEdit) string {
+	// Return the code as it is when there are no edits.
 	if len(edits) == 0 {
 		return code
 	}

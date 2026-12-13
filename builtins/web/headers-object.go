@@ -156,6 +156,9 @@ func thisHeaders(m *vm.VM, this vm.Value, name string) (*headersData, error) {
 // headersNamed checks the argument count and receiver of method name and
 // converts and checks its name argument; raw is the name as given.
 func headersNamed(m *vm.VM, this vm.Value, args []vm.Value, name string, n int) (d *headersData, raw, key string, err error) {
+	// Check the argument count, the receiver and the name argument. A method that
+	// takes a value leaves the check of the name until after it converts the
+	// value.
 	if err = requiresArgs(m, args, "Headers", name, n); err != nil {
 		return nil, "", "", err
 	}
@@ -188,6 +191,7 @@ func namedValue(m *vm.VM, args []vm.Value, raw string) (key, value string, err e
 
 // headersAppend is Headers.prototype.append(name, value).
 func headersAppend(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	// Find the headers, convert the name and value, and add the pair.
 	d, raw, _, err := headersNamed(m, this, args, "append", 2)
 	if err != nil {
 		return vm.Undef(), err
@@ -213,6 +217,7 @@ func headersDelete(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value,
 // headersGet is Headers.prototype.get(name): the values joined by ", ", or
 // null.
 func headersGet(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	// Find the headers and collect the values stored under the name.
 	d, _, k, err := headersNamed(m, this, args, "get", 1)
 	if err != nil {
 		return vm.Undef(), err
@@ -231,6 +236,7 @@ func headersGet(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, er
 
 // headersGetSetCookie is Headers.prototype.getSetCookie().
 func headersGetSetCookie(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
+	// Find the headers and collect each Set-Cookie value separately.
 	d, err := thisHeaders(m, this, "getSetCookie")
 	if err != nil {
 		return vm.Undef(), err
@@ -255,6 +261,7 @@ func headersHas(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, er
 
 // headersSet is Headers.prototype.set(name, value).
 func headersSet(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	// Find the headers, convert the name and value, and replace the pair.
 	d, raw, _, err := headersNamed(m, this, args, "set", 2)
 	if err != nil {
 		return vm.Undef(), err

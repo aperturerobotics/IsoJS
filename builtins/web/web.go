@@ -26,6 +26,7 @@ type protos struct {
 // Setup installs the URL, URLSearchParams and Headers globals with their
 // prototypes, then crypto and structuredClone, in psychoscript's setup order.
 func Setup(m *vm.VM) {
+	// Make the three prototype objects, then install each global in order.
 	p := &protos{
 		url:     m.Plain(m.Realm.ObjectProto),
 		params:  m.Plain(m.Realm.ObjectProto),
@@ -155,6 +156,8 @@ func readPairs(m *vm.VM, init vm.Value, headers bool) ([]Pair, error) {
 	if m.IsIterable(init) {
 		var rows [][]string
 		err := m.ForOf(init, func(pair vm.Value) error {
+			// Require each pair to be an iterable that is not a string, and read
+			// its parts as strings.
 			if !m.IsIterable(pair) || pair.Kind == vm.KindStr {
 				return m.ThrowTypeError(pairsLabel(headers) + " expects iterable [name, value] pairs.")
 			}
@@ -207,6 +210,8 @@ func readPairs(m *vm.VM, init vm.Value, headers bool) ([]Pair, error) {
 // pairsForEach calls args[0] with each pair's value, name and this, with
 // args[1] as the receiver.
 func pairsForEach(m *vm.VM, this vm.Value, args []vm.Value, pairs []Pair, label string) (vm.Value, error) {
+	// Require a callback, then call it with each pair's value, name and the
+	// object.
 	f := vm.Arg(args, 0)
 	if err := m.RequireCallback(f, label); err != nil {
 		return vm.Undef(), err

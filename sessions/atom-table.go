@@ -7,8 +7,10 @@ import (
 
 // AtomTable interns strings to compact Atom IDs.
 type AtomTable struct {
+	// Bufs is the interned strings, indexed by atom.
 	Bufs []AtomBuf
-	Map  map[string]Atom
+	// Map is the atom of each interned string.
+	Map map[string]Atom
 }
 
 // NewAtomTable creates an AtomTable with well-known symbol slots reserved.
@@ -46,6 +48,8 @@ func (t *AtomTable) Text(a Atom) string {
 
 // Index parses a canonical non-negative array index key (0 .. MaxArrayLen-1).
 func (t *AtomTable) Index(a Atom) (uint32, bool) {
+	// Reject empty text and leading zeros, which are not canonical indexes, then
+	// parse base 10 and require the value to stay below MaxArrayLen.
 	s := t.Text(a)
 	if len(s) == 0 || (len(s) > 1 && s[0] == '0') {
 		return 0, false

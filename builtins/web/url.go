@@ -46,6 +46,8 @@ func isSpecialScheme(scheme string) bool {
 }
 
 func isValidScheme(scheme string) bool {
+	// Accept a scheme that starts with a letter and goes on with letters, digits,
+	// plus, minus and dot.
 	if len(scheme) == 0 {
 		return false
 	}
@@ -93,6 +95,8 @@ func inUserinfoSet(c byte) bool { return inPathSet(c) || strings.IndexByte("/:;=
 
 // percentEncode encodes every byte of s in set as %XX. Existing '%' escapes are left untouched.
 func percentEncode(s string, set func(byte) bool) string {
+	// Count the bytes in the set, then copy the string in one allocation, escaping
+	// those bytes.
 	n := 0
 	for i := 0; i < len(s); i++ {
 		if set(s[i]) {
@@ -164,6 +168,8 @@ func (p *ParsedURL) cannotHaveCredentials() bool {
 
 // ParseURL parses raw as an absolute URL, or resolves it against base when base is non-empty.
 func ParseURL(raw, base string) (*ParsedURL, error) {
+	// Parse the input as absolute when there is no base, and otherwise parse the
+	// base and resolve the input against it.
 	input := stripURLControls(raw)
 	if base == "" {
 		return parseAbsolute(input)
@@ -185,6 +191,8 @@ func splitScheme(input string) (scheme, rest string, ok bool) {
 }
 
 func parseAbsolute(input string) (*ParsedURL, error) {
+	// Split off the scheme, query and fragment, then parse the rest by the
+	// scheme's kind: special, with an authority, with a rooted path, or opaque.
 	scheme, rest, ok := splitScheme(input)
 	if !ok {
 		return nil, errInvalidScheme
@@ -213,6 +221,9 @@ func parseAbsolute(input string) (*ParsedURL, error) {
 
 // resolve parses input relative to the base URL p.
 func (p *ParsedURL) resolve(input string) (*ParsedURL, error) {
+	// Parse an input with its own scheme as absolute unless it is a relative
+	// reference to the base's special scheme, and let a base with an opaque path
+	// accept only a fragment.
 	if scheme, rest, ok := splitScheme(input); ok {
 		// Only a special scheme matching the base's, without "//", stays relative.
 		if scheme != p.scheme || !p.special() || strings.HasPrefix(rest, "//") ||
@@ -230,6 +241,7 @@ func (p *ParsedURL) resolve(input string) (*ParsedURL, error) {
 		return &u, nil
 	}
 
+	// Parse the query and fragment, and a leading authority if there is one.
 	u := &ParsedURL{scheme: p.scheme}
 	rest := u.splitQueryFragment(input)
 	if u.special() {
@@ -280,6 +292,7 @@ func (p *ParsedURL) splitQueryFragment(rest string) string {
 
 // parseAuthorityAndPath parses "[userinfo@]host[:port][/path]" (the text after "//").
 func (p *ParsedURL) parseAuthorityAndPath(s string) error {
+	// Split the authority from the path, and the credentials from the host.
 	authority, path := s, ""
 	if i := strings.IndexByte(s, '/'); i >= 0 {
 		authority, path = s[:i], s[i:]
@@ -290,6 +303,8 @@ func (p *ParsedURL) parseAuthorityAndPath(s string) error {
 		p.password = percentEncode(pass, inUserinfoSet)
 		authority = authority[i+1:]
 	}
+
+	// Parse the host and the optional port.
 	hostText, portText := splitHostPort(authority)
 	host, ok := parseHost(hostText, p.special())
 	if !ok {
@@ -302,6 +317,9 @@ func (p *ParsedURL) parseAuthorityAndPath(s string) error {
 		}
 		p.port = p.portText(n)
 	}
+
+	// Refuse credentials or a port on an empty host, then store the host and the
+	// normalized path, which is a slash at least for a special scheme.
 	if host == "" && (p.username != "" || p.password != "" || p.port != "") {
 		return errInvalidHost
 	}
@@ -375,6 +393,8 @@ func isForbiddenDomainByte(c byte) bool {
 // parseHost validates and serializes a host: an IPv6 literal, a special-scheme domain
 // (percent-decoded and lowercased), or an opaque host for other schemes.
 func parseHost(s string, special bool) (string, bool) {
+	// Accept a bracketed IPv6 literal, an opaque host for a scheme that is not
+	// special, or else a percent-decoded domain.
 	if strings.HasPrefix(s, "[") {
 		if !strings.HasSuffix(s, "]") {
 			return "", false
@@ -409,6 +429,8 @@ func parseHost(s string, special bool) (string, bool) {
 // serializeIPv6 writes an IPv6 address in WHATWG form: lowercase hex pieces with the
 // first longest run of two or more zero pieces compressed to "::".
 func serializeIPv6(ip net.IP) string {
+	// Read the eight 16-bit pieces and find the first longest run of zero pieces,
+	// then write the pieces with that run compressed.
 	ip = ip.To16()
 	var pieces [8]uint16
 	for i := range pieces {
@@ -459,6 +481,8 @@ func isDoubleDotSegment(s string) bool {
 // normalizePath removes "." and ".." segments from an absolute path, keeping a trailing slash
 // when the path ends in one of them. Paths not starting with '/' are returned unchanged.
 func normalizePath(path string) string {
+	// Resolve each dot segment of the path, keeping a trailing slash after a dot
+	// segment at the end.
 	if !strings.HasPrefix(path, "/") {
 		return path
 	}
@@ -487,6 +511,8 @@ func normalizePath(path string) string {
 
 // Href returns the full serialized URL string.
 func (p *ParsedURL) Href() string {
+	// Write the scheme, the authority with its credentials, the path, the query
+	// and the fragment.
 	var b strings.Builder
 	b.WriteString(p.scheme)
 	b.WriteByte(':')
@@ -652,12 +678,17 @@ func (p *ParsedURL) setHostname(text string) {
 		p.host, p.hasHost = "", true
 		return
 	}
+
+	// Cut the input at the end of the host and refuse a colon after it.
 	cut := cutHostInput(removeTabNewline(text), p.special())
 	hostText, _ := splitHostPort(cut)
 	if len(hostText) < len(cut) {
 		// A colon after the host fails the setter, as in the url crate.
 		return
 	}
+
+	// Parse the host, and refuse an empty one when credentials or a port need a
+	// host.
 	host, ok := parseHost(hostText, p.special())
 	if !ok {
 		return
@@ -684,6 +715,8 @@ func (p *ParsedURL) setPort(text string) {
 }
 
 func (p *ParsedURL) setPathname(text string) {
+	// Ignore an opaque URL, and otherwise normalize the path, with a leading slash
+	// when the scheme or the host calls for one.
 	if p.opaque {
 		return
 	}

@@ -176,6 +176,7 @@ func findScan(v *vm.VM, this vm.Value, args []vm.Value, method string, reverse, 
 		return vm.UndefVal(), err
 	}
 
+	// Take the length the scan runs up to.
 	n := v.ArrayLen(id)
 	start, end, step := 0, n, 1
 	if reverse {
@@ -223,6 +224,7 @@ func reduceScan(v *vm.VM, this vm.Value, args []vm.Value, method string, reverse
 		return vm.UndefVal(), err
 	}
 
+	// Use the initial value as the accumulator when one was given.
 	hasAcc := len(args) >= 2
 	var acc vm.Value
 	if hasAcc {

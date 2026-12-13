@@ -11,13 +11,18 @@ import (
 type SecretErrorKind uint8
 
 const (
+	// SecretUnknown means the handle has no value in this run.
 	SecretUnknown SecretErrorKind = iota
+	// SecretNotText means a secret that is not UTF-8 text stands inside a JSON
+	// string.
 	SecretNotText
 )
 
 // SecretError reports why secret handles could not be revealed.
 type SecretError struct {
-	Kind   SecretErrorKind
+	// Kind is the class of the failure.
+	Kind SecretErrorKind
+	// Handle is the handle that has no value.
 	Handle string
 }
 
@@ -33,8 +38,11 @@ func (e *SecretError) Error() string {
 type Encoding uint8
 
 const (
+	// EncodingJSON escapes a secret for the inside of a JSON string.
 	EncodingJSON Encoding = iota
+	// EncodingForm escapes a secret for a form-encoded body.
 	EncodingForm
+	// EncodingURL escapes a secret for a URL.
 	EncodingURL
 )
 
@@ -42,10 +50,15 @@ const (
 type SyntaxKind uint8
 
 const (
+	// SyntaxRaw writes secrets unchanged.
 	SyntaxRaw SyntaxKind = iota
+	// SyntaxURL percent-encodes secrets for a URL.
 	SyntaxURL
+	// SyntaxJSON escapes secrets that stand inside JSON strings.
 	SyntaxJSON
+	// SyntaxForm form-encodes secrets.
 	SyntaxForm
+	// SyntaxMultipart writes secrets in a multipart body.
 	SyntaxMultipart
 )
 
@@ -195,9 +208,14 @@ func PlainRevealed(data []byte) Revealed {
 
 // Secrets defines the embedder boundary for splitting, revealing, and sealing secret handles.
 type Secrets interface {
+	// Split divides data into plain text and secret handle pieces.
 	Split(data []byte) ([]Piece, error)
+	// Reveal replaces every secret handle in data with its value.
 	Reveal(data []byte) (Revealed, error)
+	// RevealAs replaces every secret handle in data with its value, encoded for
+	// the syntax at that position.
 	RevealAs(data []byte, syntax Syntax) (Revealed, error)
+	// Seal stores data as a secret and returns its handle.
 	Seal(data []byte) string
 }
 

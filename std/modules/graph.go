@@ -137,6 +137,8 @@ func (c *CompileConfig) compileLowered(
 		compiler = c.base.WithLimits(limits)
 	}
 
+	// Compile the lowered code with the adjusted limits and wrap a diagnostic as a
+	// compile error.
 	options := CompileOptions{TypeScript: typescript, LineOffset: lineOffset}
 	module, diag := compiler.CompileModuleWith(lowered, name, options)
 	if diag != nil {
@@ -298,6 +300,7 @@ func build(
 	rootTypeScript bool,
 	rootCompiled bool,
 ) (*ResolvedGraph, *ModuleError) {
+	// Refuse an oversized root and analyze it for its static imports.
 	if err := config.checkSourceLimit(rootCode, rootName); err != nil {
 		return nil, err
 	}
@@ -327,6 +330,8 @@ func build(
 		return nil, err
 	}
 
+	// Gather the discovered modules into the graph, which for a compiled root is
+	// done once the root's id is set.
 	graph := &ResolvedGraph{
 		Compiled:    state.compiled,
 		Values:      state.values,
@@ -474,6 +479,8 @@ func (d *discovery) rootHasTLA(
 // compileAll lowers every source module against the final top-level await of what it imports and compiles it,
 // compiles every JSON module from its text, and caches the results.
 func (d *discovery) compileAll(loader ModuleLoader, config *CompileConfig, effective map[string]bool) *ModuleError {
+	// Collect every source and JSON module as one work item and order the items by
+	// key so the result is deterministic.
 	work := make([]compileItem, 0, len(d.sources)+len(d.jsonSources))
 	for id, source := range d.sources {
 		work = append(work, compileItem{kind: ImportKindJS, id: id, js: source, hasTLA: effective[id]})
@@ -483,6 +490,8 @@ func (d *discovery) compileAll(loader ModuleLoader, config *CompileConfig, effec
 	}
 	sort.Slice(work, func(a, b int) bool { return work[a].key().less(work[b].key()) })
 
+	// Compile the items and cache each result, recording top-level await only for
+	// JavaScript modules.
 	compiled, err := lowerAndCompile(loader, config, d.edges, work)
 	if err != nil {
 		return err
@@ -500,6 +509,8 @@ func propagate(
 	nodes map[ModuleKey]struct{},
 	localTLA map[string]bool,
 ) map[string]bool {
+	// Start from each JavaScript module's own top-level await and index which
+	// compiled JavaScript modules import which.
 	effective := make(map[string]bool)
 	for key := range nodes {
 		if key.Kind == ImportKindJS {
@@ -549,6 +560,8 @@ func lowerAndCompile(
 	edges map[EdgeKey]ResolvedEdge,
 	work []compileItem,
 ) ([]keyedModule, *ModuleError) {
+	// Return early when there is nothing to compile, and go parallel when the item
+	// count or total size is big enough.
 	if len(work) == 0 {
 		return nil, nil
 	}
@@ -570,6 +583,8 @@ func compileOne(
 	item compileItem,
 	edges map[EdgeKey]ResolvedEdge,
 ) (keyedModule, *ModuleError) {
+	// Compile a JSON module, telling the loader about it only when the loader
+	// asked for kind-aware caching.
 	if item.kind == ImportKindJSON {
 		module, err := compileJSONModule(config, item.id, item.json.code)
 		if err != nil {
@@ -581,6 +596,7 @@ func compileOne(
 		return keyedModule{key: item.key(), module: module}, nil
 	}
 
+	// Compile a JavaScript module and tell the loader what it became.
 	module, err := compileSource(config, item.id, item.js, item.hasTLA, edges)
 	if err != nil {
 		return keyedModule{}, err
@@ -718,6 +734,8 @@ func (s *jsonScanner) value() (opened bool, err *ModuleError) {
 
 // openObject scans "{", and either "}" or the first property name and its ":".
 func (s *jsonScanner) openObject() (bool, *ModuleError) {
+	// Refuse nesting past the limit, then step over the brace and accept an empty
+	// object, or else scan the first property name.
 	if len(s.stack) >= maxJSONDepth {
 		return false, s.fail(s.pos, "JSON nesting depth exceeds maximum")
 	}
@@ -736,6 +754,8 @@ func (s *jsonScanner) openObject() (bool, *ModuleError) {
 
 // openArray scans "[", and "]" when the array is empty.
 func (s *jsonScanner) openArray() (bool, *ModuleError) {
+	// Refuse nesting past the limit, then step over the bracket and accept an
+	// empty array.
 	if len(s.stack) >= maxJSONDepth {
 		return false, s.fail(s.pos, "JSON nesting depth exceeds maximum")
 	}
@@ -751,6 +771,7 @@ func (s *jsonScanner) openArray() (bool, *ModuleError) {
 
 // propertyName scans a property name and the ":" after it, failing with missing when there is no name.
 func (s *jsonScanner) propertyName(missing string) *ModuleError {
+	// Require a quoted name followed by a colon.
 	if !s.is('"') {
 		return s.fail(s.pos, missing)
 	}
@@ -826,6 +847,8 @@ func (s *jsonScanner) scanString() *ModuleError {
 
 // scanEscape scans an escape sequence whose backslash is at the scanner's position.
 func (s *jsonScanner) scanEscape() *ModuleError {
+	// Read the escape character: a one-letter escape stands alone, and a unicode
+	// escape needs four hex digits.
 	s.pos++
 	esc, ok := s.at()
 	if !ok {
@@ -863,6 +886,8 @@ func (s *jsonScanner) scanLiteral() *ModuleError {
 // scanNumber scans a number: an optional minus, an integer part without leading zeros, an optional fraction and
 // an optional exponent.
 func (s *jsonScanner) scanNumber() *ModuleError {
+	// Scan the sign and integer part, which may not have a leading zero, then the
+	// optional fraction and exponent.
 	if s.is('-') {
 		s.pos++
 	}
@@ -914,6 +939,8 @@ func compileJSONModule(config *CompileConfig, id, code string) (CompiledModule, 
 // jsonStringLiteral encodes text as a JSON string literal: quotes, backslashes and control characters escaped,
 // everything else as it is, and the Unicode line terminators escaped too so the factory stays on a single line.
 func jsonStringLiteral(text string) string {
+	// Escape the text byte by byte, using short escapes where JSON has them and a
+	// six-character escape for other control characters.
 	const hex = "0123456789abcdef"
 	var out strings.Builder
 	out.Grow(len(text) + 2)
@@ -949,6 +976,8 @@ func jsonStringLiteral(text string) string {
 
 // loadEdge loads one edge: the loader's answer, and for source, its static imports and local top-level await.
 func loadEdge(loader ModuleLoader, config *CompileConfig, key EdgeKey) (loadedEdge, *ModuleError) {
+	// Pass the referrer as nil for an entry, load through the loader, and hand
+	// JSON imports to the JSON path.
 	var referrer *string
 	if key.Referrer != "" {
 		referrer = &key.Referrer
@@ -981,6 +1010,9 @@ func loadJSONEdge(
 	specifier string,
 	outcome loadOutcome,
 ) (loadedEdge, *ModuleError) {
+	// Settle the cases where the loader gave no usable text: a host module, a host
+	// value and a compilation not cached as JSON are errors, and a cached JSON
+	// compilation is used as it is.
 	loaded := outcome.loaded
 	switch {
 	case loaded == nil:
@@ -993,6 +1025,8 @@ func loadJSONEdge(
 		return loadedEdge{kind: loadedEdgeCompiled, id: loaded.ID, module: loaded.Module}, nil
 	}
 
+	// Check the size and syntax of the JSON text before keeping it as a source to
+	// compile.
 	if err := config.checkSourceLimit(loaded.Code, loaded.ID); err != nil {
 		return loadedEdge{}, err
 	}
@@ -1006,6 +1040,8 @@ func loadJSONEdge(
 // loadJSEdge takes in what the loader gave for a JavaScript import, analyzing source for its static imports and
 // local top-level await. A specifier the loader does not hold falls through to the host.
 func loadJSEdge(config *CompileConfig, loaded *LoadedModule) (loadedEdge, *ModuleError) {
+	// Settle the cases that need no analysis: a miss falls through to the host,
+	// and a value or a compilation is used as it is.
 	switch {
 	case loaded == nil:
 		return loadedEdge{kind: loadedEdgeFallthrough}, nil
@@ -1015,6 +1051,8 @@ func loadJSEdge(config *CompileConfig, loaded *LoadedModule) (loadedEdge, *Modul
 		return loadedEdge{kind: loadedEdgeCompiled, id: loaded.ID, module: loaded.Module, hasTLA: loaded.HasTLA}, nil
 	}
 
+	// Check the size of the source and analyze it for its imports and top-level
+	// await.
 	if err := config.checkSourceLimit(loaded.Code, loaded.ID); err != nil {
 		return loadedEdge{}, err
 	}
@@ -1098,6 +1136,8 @@ func spreadIndexed[T, R any](
 	work func(T) (R, *ModuleError),
 	failures parallelFailures,
 ) []indexedResult[R] {
+	// Start workers that take items by an atomic counter, each reporting a panic
+	// as an error sorted last.
 	var next atomic.Int64
 	batches := make(chan []indexedResult[R], workers)
 	for range workers {
@@ -1116,6 +1156,7 @@ func spreadIndexed[T, R any](
 		}()
 	}
 
+	// Gather the batches each worker sent back.
 	done := make([]indexedResult[R], 0, len(items))
 	for range workers {
 		done = append(done, <-batches...)
@@ -1125,6 +1166,8 @@ func spreadIndexed[T, R any](
 
 // collectIndexed puts the results of n items back in order, returning the first error among them.
 func collectIndexed[R any](done []indexedResult[R], n int, failures parallelFailures) ([]R, *ModuleError) {
+	// Sort the results by item index and, if some are missing, return the first
+	// error found among those that came back.
 	sort.Slice(done, func(a, b int) bool { return done[a].index < done[b].index })
 	if len(done) != n {
 		for _, result := range done {

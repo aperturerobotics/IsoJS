@@ -6,44 +6,79 @@ import (
 
 // VM represents the virtual machine state driven by a Program.
 type VM struct {
-	Host             Host
-	Limits           Limits
-	Start            time.Time
-	CPU              *CPUMeter
-	Slice            *SliceTracker
-	PendingBlock     *PendingBlock
-	Inbox            []TaskResult
-	Frames           int
-	StackBudget      int
+	// Host is the host state.
+	Host Host
+	// Limits holds the run limits.
+	Limits Limits
+	// Start is when the run started.
+	Start time.Time
+	// CPU meters CPU time.
+	CPU *CPUMeter
+	// Slice tracks the current time slice.
+	Slice *SliceTracker
+	// PendingBlock is the wait the program is blocked on, or nil.
+	PendingBlock *PendingBlock
+	// Inbox holds settled tasks waiting for delivery.
+	Inbox []TaskResult
+	// Frames is the number of active call frames.
+	Frames int
+	// StackBudget is the remaining stack budget.
+	StackBudget int
+	// CooperativeBlock reports whether blocks are handled cooperatively.
 	CooperativeBlock bool
-	Suspended        bool
-	SuspendWanted    bool
-	Resumed          bool
-	Outcome          *Outcome
-	Fatal            *Diagnostic
-	Session          *SessionState
-	Live             *LiveRoots
-	HeapLen          int
+	// Suspended reports whether the VM is suspended.
+	Suspended bool
+	// SuspendWanted reports whether a suspend was requested.
+	SuspendWanted bool
+	// Resumed reports whether the VM was resumed from a snapshot.
+	Resumed bool
+	// Outcome is the final outcome, or nil while the run goes on.
+	Outcome *Outcome
+	// Fatal is the fatal diagnostic, or nil when none occurred.
+	Fatal *Diagnostic
+	// Session is the session state, or nil outside a session.
+	Session *SessionState
+	// Live holds the live roots of the VM.
+	Live *LiveRoots
+	// HeapLen is the current heap length.
+	HeapLen int
+	// SnapshotBaseHeap is the length of the snapshot's base heap.
 	SnapshotBaseHeap int
-	GCPending        bool
+	// GCPending reports whether a garbage collection point is due.
+	GCPending bool
+	// HeapMeterEnabled reports whether the heap meter is enabled.
 	HeapMeterEnabled bool
 
-	// Step and lifecycle hooks that concrete VM implementations or tests provide.
-	CheckTimeFn      func(*VM) error
-	CallMainFn       func(*VM, int)
+	// CheckTimeFn checks the run's limits at each step.
+	CheckTimeFn func(*VM) error
+	// CallMainFn calls the entry function with the given prototype index.
+	CallMainFn func(*VM, int)
+	// ContinueFramesFn continues the pending call frames.
 	ContinueFramesFn func(*VM)
-	DriveFn          func(*VM)
-	GCPointFn        func(*VM)
-	GCIdleFn         func(*VM)
-	HeapPointFn      func(*VM, int)
-	HeapWaitFn       func(*VM)
-	StartStepFn      func(*VM)
+	// DriveFn drives the run forward.
+	DriveFn func(*VM)
+	// GCPointFn runs a garbage collection point.
+	GCPointFn func(*VM)
+	// GCIdleFn runs garbage collection while the VM is idle.
+	GCIdleFn func(*VM)
+	// HeapPointFn runs a heap measurement point.
+	HeapPointFn func(*VM, int)
+	// HeapWaitFn waits for the heap measurement.
+	HeapWaitFn func(*VM)
+	// StartStepFn starts one step of the run.
+	StartStepFn func(*VM)
+	// StartRoundTripFn starts a round trip through a snapshot.
 	StartRoundTripFn func(*VM, uint32)
-	BudgetUsedFn     func(*VM) (time.Duration, Carried)
-	RebudgetFn       func(*VM)
-	RestartCallsFn   func(*VM)
-	FinishFn         func(*VM, string) Outcome
-	OutcomeFn        func(*VM, string) Outcome
+	// BudgetUsedFn returns the active time used and the carried accounting.
+	BudgetUsedFn func(*VM) (time.Duration, Carried)
+	// RebudgetFn recomputes the time budget after a restore.
+	RebudgetFn func(*VM)
+	// RestartCallsFn restarts host calls after a restore.
+	RestartCallsFn func(*VM)
+	// FinishFn finishes the run for the given code and returns its outcome.
+	FinishFn func(*VM, string) Outcome
+	// OutcomeFn builds the outcome for the given code.
+	OutcomeFn func(*VM, string) Outcome
 }
 
 // CheckTime verifies whether the VM has exceeded its configured time limit.

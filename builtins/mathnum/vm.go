@@ -9,20 +9,37 @@ import (
 
 // VM is the execution environment for String, Number, and Math builtins.
 type VM struct {
-	Atoms            *StringTable
-	Heap             []*Object
-	Globals          map[string]Value
-	Realm            Realm
-	RNG              uint64
-	Host             HostHooks
-	Locale           LocaleProvider
-	MaxStringLen     int
-	MaxArrayLen      int
-	Stack            []Value
-	Frames           []*NativeFrame
-	FuelNativeCalls  int
-	FuelSteps        int
-	FuelMethodCalls  int
+	// Atoms holds the interned and allocated strings.
+	Atoms *StringTable
+	// Heap holds the objects, and slot 0 is a sentinel.
+	Heap []*Object
+	// Globals holds the global variables.
+	Globals map[string]Value
+	// Realm holds the ids of the built-in prototypes and objects.
+	Realm Realm
+	// RNG is the state of the random number generator.
+	RNG uint64
+	// Host holds the host-provided capabilities.
+	Host HostHooks
+	// Locale is the locale provider, or nil when there is none.
+	Locale LocaleProvider
+	// MaxStringLen is the upper bound on string length in UTF-16 code units.
+	MaxStringLen int
+	// MaxArrayLen is the upper bound on array length.
+	MaxArrayLen int
+	// Stack is the value stack.
+	Stack []Value
+	// Frames holds the active resumable native frames, innermost last.
+	Frames []*NativeFrame
+	// FuelNativeCalls counts the native calls the built-ins made, for fuel
+	// accounting.
+	FuelNativeCalls int
+	// FuelSteps counts the steps the built-ins ran, for fuel accounting.
+	FuelSteps int
+	// FuelMethodCalls counts the method calls the built-ins made, for fuel
+	// accounting.
+	FuelMethodCalls int
+	// BytecodeBuiltins counts the built-in calls that stood in for bytecode.
 	BytecodeBuiltins int
 }
 
@@ -546,6 +563,8 @@ func (vm *VM) EnterNative(op NativeOp, callee ObjectID, this Value, slots []Valu
 		vm.Frames = vm.Frames[:len(vm.Frames)-1]
 	}()
 
+	// Run the replace operation to completion, and treat any other operation as a
+	// no-op.
 	if op == NativeOpReplaceWith {
 		return vm.runReplaceWith(fr)
 	}
@@ -581,6 +600,8 @@ func (vm *VM) runReplaceWith(fr *NativeFrame) (Value, error) {
 }
 
 func (vm *VM) invokeCallback(callee Value, args []Value) (Value, error) {
+	// Reject a callee that is not a heap object, then call the Go callback if the
+	// object has one, else its native function.
 	if callee.Kind != KindObj || int(callee.Obj) >= len(vm.Heap) {
 		return UndefValue(), vm.TypeError("callback is not a function")
 	}
@@ -626,6 +647,8 @@ func (vm *VM) EnterForOf(handler ForOfHandler, callee ObjectID, this Value, sour
 }
 
 func (vm *VM) convertValue(v Value, hint Hint) (Value, error) {
+	// Return values that are not heap objects, or are opaque operands, unchanged,
+	// then apply the object's own conversion.
 	if v.Kind != KindObj || int(v.Obj) >= len(vm.Heap) {
 		return v, nil
 	}

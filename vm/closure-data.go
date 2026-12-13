@@ -2,7 +2,9 @@ package vm
 
 // ClosureData holds the function prototype and captured cell indices of a closure.
 type ClosureData struct {
-	Proto  *FuncProto
+	// Proto is the function prototype.
+	Proto *FuncProto
+	// Upvals is the cell indexes of the captured variables.
 	Upvals []uint32
 	// Home is the object super reads from: a method's class prototype or
 	// constructor, or NoID.

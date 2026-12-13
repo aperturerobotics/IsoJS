@@ -9,10 +9,15 @@ import (
 // Handled=false means the iterator is not VM-driven; MethodMissing=true means
 // the VM-driven iterator lacks the requested throw/return method.
 type SyncDelegateResult struct {
-	Handled       bool
+	// Handled is set when the VM drives the iterator.
+	Handled bool
+	// MethodMissing is set when a VM-driven iterator lacks the requested
+	// method.
 	MethodMissing bool
-	Val           Value
-	Done          bool
+	// Val is the value the step gave.
+	Val Value
+	// Done is set when the step finished the iterator.
+	Done bool
 }
 
 // IterateToVec eagerly collects all items produced by iterating v into a slice.
@@ -52,6 +57,8 @@ func (vm *VM) IterateToVec(v Value) ([]Value, error) {
 		}
 	}
 
+	// A string iterates by Unicode code point without running the iterator
+	// protocol, reusing the cached single-character strings for ASCII.
 	if v.Tag == TagStr {
 		// Split string by Unicode code points, reusing cached ASCII single-char strings.
 		text := vm.Atoms.Get(v.Str)
@@ -352,6 +359,8 @@ func (vm *VM) requestName(kind uint8) Atom {
 // DelegateCall invokes an iterator's next, throw, or return method for yield* or for-await.
 // It returns (result, true, nil) when invoked, or (Undef, false, nil) when throw/return is absent.
 func (vm *VM) DelegateCall(it Value, kind uint8, arg *Value, cachedNext Value, _ uint32) (Value, bool, error) {
+	// An async-from-sync wrapper answers the call itself, charging fuel for throw
+	// and return.
 	if it.Tag == TagObj {
 		o := vm.Heap.Get(it.ID)
 		if o.Kind == KindAsyncFromSync {
@@ -366,6 +375,7 @@ func (vm *VM) DelegateCall(it Value, kind uint8, arg *Value, cachedNext Value, _
 		}
 	}
 
+	// Look up the method to call, using the cached next when the caller has one.
 	var method Value
 	if kind == ReqNext && !cachedNext.IsNullish() {
 		method = cachedNext
@@ -376,6 +386,9 @@ func (vm *VM) DelegateCall(it Value, kind uint8, arg *Value, cachedNext Value, _
 			return Value{}, false, err
 		}
 	}
+
+	// A missing throw or return is no call, and one that is not callable is a
+	// type error.
 	if kind != ReqNext && method.IsNullish() {
 		return UndefVal(), false, nil
 	}
@@ -383,6 +396,9 @@ func (vm *VM) DelegateCall(it Value, kind uint8, arg *Value, cachedNext Value, _
 		name := vm.Atoms.Text(vm.requestName(kind))
 		return Value{}, false, vm.typeError(fmt.Sprintf("Iterator %s must be a function.", name))
 	}
+
+	// Charge fuel for the native call and call the method with the optional
+	// argument.
 	if kind != ReqNext {
 		vm.Fuel(NativeFuel)
 	}
@@ -399,6 +415,8 @@ func (vm *VM) DelegateCall(it Value, kind uint8, arg *Value, cachedNext Value, _
 
 // IterResultParts validates an iterator result object and extracts its (value, done) pair.
 func (vm *VM) IterResultParts(r Value, kind uint8) (Value, bool, error) {
+	// The result must be an object; read done before value, in the order the
+	// protocol requires.
 	if r.Tag != TagObj {
 		name := vm.Atoms.Text(vm.requestName(kind))
 		return Value{}, false, vm.typeError(fmt.Sprintf("Iterator %s() result must be an object.", name))
@@ -417,6 +435,8 @@ func (vm *VM) IterResultParts(r Value, kind uint8) (Value, bool, error) {
 
 // GetAsyncIterator opens an async iterator for v, adapting a synchronous iterator when needed.
 func (vm *VM) GetAsyncIterator(v Value, ctx uint8, _ uint32) (Value, error) {
+	// Prefer the object's own async iterator method, charging fuel unless it is a
+	// closure that costs its own.
 	if v.Tag == TagObj {
 		fn, err := vm.getCalling(v.ID, SymAsyncIterator)
 		if err != nil {
@@ -468,9 +488,13 @@ func (vm *VM) rejectPromise(id ID, reason Value) {
 }
 
 func (vm *VM) asyncFromSyncCall(syncID ID, next Value, kind uint8, arg *Value) (Value, error) {
+	// Create the promise the wrapped step settles, and keep the wrapped iterator
+	// as a value.
 	made := vm.NewPromise()
 	sv := ObjVal(syncID)
 
+	// A next call steps the wrapped iterator; a thrown error rejects the promise
+	// and any other error aborts.
 	if kind == ReqNext {
 		val, done, err := vm.syncStep(syncID, arg, next)
 		if err != nil {
@@ -510,6 +534,8 @@ func (vm *VM) asyncFromSyncCall(syncID ID, next Value, kind uint8, arg *Value) (
 		return ObjVal(made), nil
 	}
 
+	// Call the wrapped iterator's method with the optional argument and settle the
+	// promise with its result, rejecting on a thrown error.
 	var args []Value
 	if arg != nil {
 		args = []Value{*arg}
@@ -535,12 +561,16 @@ func (vm *VM) asyncFromSyncCall(syncID ID, next Value, kind uint8, arg *Value) (
 }
 
 func (vm *VM) syncStep(syncID ID, arg *Value, next Value) (Value, bool, error) {
+	// Charge fuel when the wrapped iterator is a generator or iterator helper.
 	it := ObjVal(syncID)
 	o := vm.Heap.Get(syncID)
 	isGen := o.Kind == KindGenerator || o.Kind == KindIterHelper
 	if isGen {
 		vm.Fuel(NativeFuel)
 	}
+
+	// Try the VM's own step first when no next method was cached, and use its
+	// answer if it handled the step.
 	if next.IsNullish() {
 		rec := UndefVal()
 		if arg != nil {
@@ -554,6 +584,8 @@ func (vm *VM) syncStep(syncID ID, arg *Value, next Value) (Value, bool, error) {
 			return step.Val, step.Done, nil
 		}
 	}
+
+	// Find the next method, reading it from the iterator when none was cached.
 	method := next
 	if method.IsNullish() {
 		var err error
@@ -562,6 +594,9 @@ func (vm *VM) syncStep(syncID ID, arg *Value, next Value) (Value, bool, error) {
 			return Value{}, false, err
 		}
 	}
+
+	// Call the method, counting the call unless the iterator is a generator, and
+	// read the result object.
 	var args []Value
 	if arg != nil {
 		args = []Value{*arg}
@@ -627,6 +662,8 @@ func (vm *VM) RecordNext(it Value) (Value, error) {
 // IterStepWith advances iterator it by one step, using cached next when non-nullish.
 // It returns (value, true, nil) for a yielded item or (Undef, false, nil) when exhausted.
 func (vm *VM) IterStepWith(it, next Value) (Value, bool, error) {
+	// An iterator that is not an object is exhausted; otherwise remember whether
+	// the cached next may be skipped.
 	if it.Tag != TagObj {
 		return UndefVal(), false, nil
 	}
@@ -634,6 +671,8 @@ func (vm *VM) IterStepWith(it, next Value) (Value, bool, error) {
 	direct := next.IsNullish()
 	o := vm.Heap.Get(id)
 
+	// Step the built-in iterators directly when no custom next was cached, and
+	// fall back to the generic protocol for the rest.
 	switch {
 	case o.Kind == KindArrayIter && direct:
 		targetID := o.IterTarget

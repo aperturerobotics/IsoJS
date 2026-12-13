@@ -9,8 +9,11 @@ import (
 // carrier, its UTF-16 code units, for code-unit arithmetic as JavaScript does
 // it. Units is nil for a string that is not a carrier.
 type StrRef struct {
-	S     string
+	// S is the borrowed string text.
+	S string
+	// ASCII reports whether every code unit is below 0x80.
 	ASCII bool
+	// Units holds the UTF-16 code units of a carrier, and is nil otherwise.
 	Units []uint16
 }
 
@@ -107,6 +110,7 @@ func (r StrRef) WellFormed() bool {
 // Slice16 returns the code units [start, end), clamped to the string, as run
 // text. A slice that cuts a surrogate pair holds a lone surrogate.
 func (r StrRef) Slice16(start, end int) string {
+	// Slice ASCII text by byte offsets after clamping them to the string.
 	if r.ASCII {
 		s, e := clamp(start, len(r.S)), clamp(end, len(r.S))
 		if s >= e {

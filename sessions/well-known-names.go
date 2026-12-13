@@ -2,7 +2,10 @@ package sessions
 
 // WellKnownNames caches frequently used atom keys.
 type WellKnownNames struct {
-	Name    Atom
+	// Name is the atom of "name".
+	Name Atom
+	// Message is the atom of "message".
 	Message Atom
-	Length  Atom
+	// Length is the atom of "length".
+	Length Atom
 }

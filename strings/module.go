@@ -9,7 +9,9 @@ import (
 // StrTable provides read-only string and atom lookup shared between full
 // Strings arenas and compact ModuleStrings tables.
 type StrTable interface {
+	// GetStr returns the text of string id.
 	GetStr(id StrID) string
+	// AtomText returns the text of the string that atom a interns.
 	AtomText(a Atom) string
 }
 
@@ -35,6 +37,7 @@ func NewModuleStrings(s *Strings) (*ModuleStrings, error) {
 	deltaBufs := max(totalBufs-baseBufs, 0)
 	deltaAtoms := max(totalAtoms-baseAtoms, 0)
 
+	// Concatenate the delta strings into one text and record where each ends.
 	var text stdstrings.Builder
 	ends := make([]uint32, 0, deltaBufs)
 	for i := baseBufs; i < totalBufs; i++ {
@@ -45,6 +48,7 @@ func NewModuleStrings(s *Strings) (*ModuleStrings, error) {
 		ends = append(ends, uint32(text.Len()))
 	}
 
+	// Collect the string backing each delta atom and build the compact table.
 	atomStr := make([]StrID, 0, deltaAtoms)
 	for a := baseAtoms; a < totalAtoms; a++ {
 		atomStr = append(atomStr, s.AtomStr(Atom(a)))
@@ -93,6 +97,9 @@ func (m *ModuleStrings) Get(id StrID) string {
 	if idx < baseBufs {
 		return base.Get(id)
 	}
+
+	// Slice the delta string out of the shared text using the recorded end
+	// offsets.
 	i := idx - baseBufs
 	start := 0
 	if i > 0 {
@@ -104,6 +111,7 @@ func (m *ModuleStrings) Get(id StrID) string {
 
 // AtomStr returns the StrID backing atom a.
 func (m *ModuleStrings) AtomStr(a Atom) StrID {
+	// Resolve a base atom from the base image, or look up a delta atom.
 	base := baseImage
 	baseAtoms := len(base.atomStr)
 	idx := int(a)

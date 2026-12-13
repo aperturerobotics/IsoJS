@@ -20,6 +20,7 @@ func (r Resolver[T]) Resolve(value T) {
 	close(r.slot.doneCh)
 	r.slot.mu.Unlock()
 
+	// Wake each registered waiter.
 	for _, wake := range wakers {
 		wake()
 	}

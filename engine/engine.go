@@ -81,6 +81,7 @@ func (e *Engine) CompileModule(source, name string) (core.CompiledModule, *core.
 
 // Execute compiles and executes compiled on a fresh VM with builtins and host globals.
 func (e *Engine) Execute(compiled core.Compiled, cfg core.ExecuteConfig) core.Outcome {
+	// Create a session with the configured globals and evaluate the source.
 	sess := NewSession(e.Stdout)
 	for _, g := range cfg.Globals {
 		sess.SetGlobal(g.Name, hostToVM(sess.vm, g.Value))
@@ -138,6 +139,7 @@ func wrapREPLSource(trimmed string, declared []string) (string, bool) {
 }
 
 func wrapREPLStatements(trimmed string, declared []string) string {
+	// Start from the source and look for a trailing expression to capture.
 	body := trimmed
 	hasResult := false
 
@@ -153,6 +155,8 @@ func wrapREPLStatements(trimmed string, declared []string) string {
 		}
 		return trimmed
 	}
+
+	// Return an object literal holding the declared names and the captured result.
 	var b strings.Builder
 	b.WriteString(body)
 	b.WriteString("\nreturn { ")
@@ -174,6 +178,7 @@ func wrapREPLStatements(trimmed string, declared []string) string {
 // splitTrailingExpr splits src into (prefix, lastExpr, true) when src ends with
 // a trailing expression statement after a top-level ';' or '}'.
 func splitTrailingExpr(src string) (string, string, bool) {
+	// Strip trailing semicolons and whitespace and give up on empty source.
 	s := strings.TrimSpace(src)
 	s = strings.TrimSuffix(s, ";")
 	s = strings.TrimSpace(s)
@@ -224,6 +229,8 @@ func splitTrailingExpr(src string) (string, string, bool) {
 			}
 		}
 	}
+
+	// Split the source at that point and reject an empty tail.
 	if splitAt <= 0 {
 		return "", "", false
 	}
@@ -232,7 +239,11 @@ func splitTrailingExpr(src string) (string, string, bool) {
 	if tail == "" {
 		return "", "", false
 	}
-	for _, kw := range []string{"const ", "let ", "var ", "function ", "async function ", "class ", "if ", "if(", "for ", "for(", "while ", "while(", "try ", "try{", "throw ", "return ", "switch "} {
+	for _, kw := range []string{
+		"const ", "let ", "var ", "function ", "async function ", "class ",
+		"if ", "if(", "for ", "for(", "while ", "while(",
+		"try ", "try{", "throw ", "return ", "switch ",
+	} {
 		if strings.HasPrefix(tail, kw) {
 			return "", "", false
 		}
@@ -243,6 +254,7 @@ func splitTrailingExpr(src string) (string, string, bool) {
 // extractTopLevelNames extracts simple top-level let/const/var/function/class
 // identifiers so REPL turns persist them across evaluations.
 func extractTopLevelNames(src string) []string {
+	// Collect the declared top level names from each line's declaration keyword.
 	var names []string
 	seen := make(map[string]bool)
 	add := func(name string) {
@@ -300,6 +312,8 @@ func hostToVM(v *vm.Vm, hv core.HostValue) vm.Value {
 		return vm.ObjValue(id)
 	case core.KindFunction:
 		return v.NewNativeFunc("host", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
+			// Convert the arguments, call the host function and turn a host
+			// failure into a thrown error.
 			hArgs := make([]core.HostValue, len(args))
 			for i, a := range args {
 				hArgs[i] = vmToHost(vmInst, a, 0)

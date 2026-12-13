@@ -3,7 +3,9 @@ package std
 // Revealed holds outgoing bytes with all secret handles substituted, plus the secret values
 // that were written so callers can redact them from values returned to a VM.
 type Revealed struct {
-	Bytes   []byte
+	// Bytes is the data with every secret handle replaced by its value.
+	Bytes []byte
+	// Secrets lists the secret values that were written.
 	Secrets [][]byte
 }
 

@@ -47,6 +47,8 @@ func (m *Manager) makeAndPublish() {
 	factory := m.factory
 	m.mu.Unlock()
 
+	// Make the device with the factory, and treat a failure set by GpuFailDevices
+	// as the factory's failure.
 	if factory == nil {
 		factory = defaultFactory
 	}
@@ -71,6 +73,7 @@ func (m *Manager) makeAndPublish() {
 	m.cond.Broadcast()
 	m.mu.Unlock()
 
+	// Tell each listener a device is ready.
 	for _, l := range listeners {
 		l.Replaced()
 	}
@@ -138,6 +141,7 @@ func (m *Manager) NotifyLost(generation uint64, reason, message string) {
 	listeners := append([]LossListener(nil), m.listeners...)
 	m.mu.Unlock()
 
+	// Tell each listener of the loss, then make a replacement device.
 	for _, l := range listeners {
 		l.Lost(reason, message)
 	}

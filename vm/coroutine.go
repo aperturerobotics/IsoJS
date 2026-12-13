@@ -122,6 +122,7 @@ func (v *Vm) allocCoroutine(p Id) uint32 {
 
 // settleCoroutine resolves or rejects the promise of coroutine c and recycles its slot.
 func (v *Vm) settleCoroutine(c uint32, outcome Res) {
+	// Ignore an unknown coroutine, then detach its promise and free the slot.
 	if int(c) >= len(v.Coroutines) {
 		return
 	}
@@ -143,6 +144,7 @@ func (v *Vm) settleCoroutine(c uint32, outcome Res) {
 
 // saveCurrentFrame suspends the top frame and its stack/handler slice into a SavedFrame.
 func (v *Vm) saveCurrentFrame(started bool) *SavedFrame {
+	// Copy the frame's stack segment out of the VM stack and truncate the stack.
 	f := v.recycleFrame()
 	stackSeg := make([]Slot, len(v.Stack)-f.Base)
 	copy(stackSeg, v.Stack[f.Base:])
@@ -169,6 +171,8 @@ func (v *Vm) saveCurrentFrame(started bool) *SavedFrame {
 
 // restoreFrame restores a SavedFrame onto the active VM stack and frame stack.
 func (v *Vm) restoreFrame(saved *SavedFrame) bool {
+	// Take the frame out of the saved record and note the current stack and
+	// handler tops.
 	if saved == nil || saved.Frame == nil {
 		return false
 	}
@@ -177,10 +181,12 @@ func (v *Vm) restoreFrame(saved *SavedFrame) bool {
 	base := len(v.Stack)
 	hbase := uint32(len(v.handlers))
 
-	// Rebase the frame's stack and handler offsets to the current stack top.
+	// Rebase the frame's base offsets onto the current stack top.
 	f.Base = base
 	f.HBase = hbase
 	f.IsBase = true
+
+	// Move the saved stack segment back onto the VM stack.
 	v.Stack = append(v.Stack, saved.Stack...)
 	saved.Stack = nil
 	for _, h := range saved.Handlers {
@@ -189,11 +195,14 @@ func (v *Vm) restoreFrame(saved *SavedFrame) bool {
 	}
 	saved.Handlers = nil
 	v.pushFrame(f)
+
+	// Push the frame onto the frame stack.
 	return true
 }
 
 // ResumeCoroutine restores suspended coroutine c with outcome and runs it until its next pause or completion.
 func (v *Vm) ResumeCoroutine(c uint32, outcome Res) Res {
+	// Look up the suspended frame and restore it onto the VM stack.
 	if int(c) >= len(v.Coroutines) || v.Coroutines[c].Saved == nil {
 		return Ok(UndefValue())
 	}
@@ -352,6 +361,8 @@ func (v *Vm) execCoroOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatu
 // op's target, a return on the return path after the op and a throw at a
 // yield*'s throw forwarding or here, or else suspends and leaves Run.
 func (v *Vm) asyncYield(f *Frame, op Op, val Value) (Exit, Value, execStatus) {
+	// Take the oldest queued request, or suspend the generator when none is
+	// waiting.
 	at := int(f.YieldPC)
 	req, ok := v.asyncGeneratorYielded(f.Kind.GenID, val)
 	if !ok {
@@ -848,6 +859,7 @@ func delegateContinue(code []Op, at int) int {
 
 // Coroutine is a suspended async function and the promise it settles.
 type Coroutine struct {
+	// Saved is the suspended frame of the async function.
 	Saved *SavedFrame
 	// Promise is the coroutine's result promise, or NoID.
 	Promise Id

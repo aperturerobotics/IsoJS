@@ -4,7 +4,6 @@ package compiler
 import (
 	"fmt"
 	"math"
-	"math/big"
 	"strconv"
 	"strings"
 )
@@ -127,45 +126,11 @@ const (
 // Atom is an interned string identifier.
 type Atom uint32
 
-// Strings interns identifier and property names into dense Atom IDs.
-type Strings struct {
-	list  []string
-	index map[string]Atom
-}
-
 // NewStrings creates an empty string interning table.
 func NewStrings() *Strings {
 	return &Strings{
 		index: make(map[string]Atom),
 	}
-}
-
-// Intern returns the Atom for s, inserting it if not already present.
-func (s *Strings) Intern(str string) Atom {
-	// Return existing atom or append a new interned entry.
-	if s.index == nil {
-		s.index = make(map[string]Atom)
-	}
-	if a, ok := s.index[str]; ok {
-		return a
-	}
-	a := Atom(len(s.list))
-	s.list = append(s.list, str)
-	s.index[str] = a
-	return a
-}
-
-// Text returns the string associated with atom a, or empty string if out of range.
-func (s *Strings) Text(a Atom) string {
-	if int(a) < 0 || int(a) >= len(s.list) {
-		return ""
-	}
-	return s.list[a]
-}
-
-// Len returns the number of interned strings.
-func (s *Strings) Len() int {
-	return len(s.list)
 }
 
 // Atoms returns a copy of all interned strings in Atom order.
@@ -194,18 +159,6 @@ const (
 	// ValueStr is a string constant held in Value.Str.
 	ValueStr
 )
-
-// Value represents a compile-time constant stored in Program.Consts.
-type Value struct {
-	// Kind selects which of the other fields holds the value.
-	Kind ValueKind
-	// Bool holds the value when Kind is ValueBool.
-	Bool bool
-	// Num holds the value when Kind is ValueNum.
-	Num float64
-	// Str holds the value when Kind is ValueStr.
-	Str string
-}
 
 // UndefValue returns an undefined constant Value.
 func UndefValue() Value { return Value{Kind: ValueUndef} }
@@ -325,14 +278,6 @@ const (
 	// CaptureUpval forwards an upvalue from the enclosing closure.
 	CaptureUpval
 )
-
-// Capture describes one captured upvalue slot in a function prototype.
-type Capture struct {
-	// Kind says whether the source is a cell local or an upvalue of the enclosing function.
-	Kind CaptureKind
-	// Index is the local slot or upvalue index in the enclosing function.
-	Index uint32
-}
 
 // OpCode enumerates all bytecode instructions emitted by the compiler.
 type OpCode uint16
@@ -681,7 +626,8 @@ const (
 	OpForIn
 	// OpGetIter pops an iterable and pushes an iterator over its values.
 	OpGetIter
-	// OpGetAsyncIter pops an iterable and opens record A for a for await or an async yield* (context in Flags): its [Symbol.asyncIterator](), or its sync iterator adapted.
+	// OpGetAsyncIter pops an iterable and opens record A for a for await or an async yield* (context in Flags): its [Symbol.asyncIterator](), or its sync
+	// iterator adapted.
 	OpGetAsyncIter
 	// OpIterNext steps the iterator in slot A, jumping to B when it is done.
 	OpIterNext
@@ -704,7 +650,8 @@ const (
 	OpYieldDrop
 	// OpYieldStar suspends a yield*, yielding the popped value: next(v) resumes at its OpDelegateCall A with v pushed, return(v) one past it and throw(e) two past it.
 	OpYieldStar
-	// OpDelegateCall forwards a yield* request (kind in the low bits of Flags) with the popped value to the iterator in slot A, jumping to B with the value when its throw or return is missing.
+	// OpDelegateCall forwards a yield* request (kind in the low bits of Flags) with the popped value to the iterator in slot A, jumping to B with the value
+	// when its throw or return is missing.
 	OpDelegateCall
 	// OpDelegateResult pops a delegated result of request kind B and pushes its value, jumping to A once it is done.
 	OpDelegateResult
@@ -712,30 +659,15 @@ const (
 	OpAwait
 )
 
-// Op is a single bytecode instruction with its operands.
-type Op struct {
-	// Code selects the instruction.
-	Code OpCode
-	// A is the first operand; its meaning depends on Code.
-	A uint32
-	// B is the second operand; its meaning depends on Code.
-	B uint32
-	// C is the third operand; its meaning depends on Code.
-	C uint32
-	// I is the signed immediate operand.
-	I int32
-	// Arith selects the fused arithmetic or comparison for arithmetic-immediate instructions.
-	Arith Arith
-	// Flags holds small per-instruction options such as the LocalOp kind or the accessor kind.
-	Flags uint8
-}
-
 // Flags of OpDefineAccessor and OpDefineAccessorElem: AccessorSetter defines
 // the setter half rather than the getter, and AccessorClass marks a class
 // member, which is not enumerable, where an object literal's accessor is.
 const (
+	// AccessorSetter marks an accessor that is a setter and not a getter.
 	AccessorSetter uint8 = 1 << 0
-	AccessorClass  uint8 = 1 << 1
+	// AccessorClass marks an accessor defined by a class member, which is not
+	// enumerable.
+	AccessorClass uint8 = 1 << 1
 )
 
 // Flags of OpDefineMethod, matching the VM's. MethodClass marks a class
@@ -762,12 +694,6 @@ const (
 	SuperComputed uint8 = 1 << 1
 )
 
-// Ic stores inline-cache slot indices allocated for a prototype.
-type Ic struct {
-	// Slots holds one cache entry per property-access instruction, indexed by the slot number assigned in the code.
-	Slots []uint32
-}
-
 // NewIc allocates an inline-cache table of size n.
 func NewIc(n int) Ic {
 	if n <= 0 {
@@ -792,93 +718,6 @@ func AssignICSlots(code []Op) uint32 {
 	}
 	return next
 }
-
-// TemplateSite holds the cooked and raw strings for a tagged template literal.
-type TemplateSite struct {
-	// Cooked holds the cooked text of each string part.
-	Cooked []string
-	// CookedValid reports per part whether the cooked text is defined; a part with an invalid escape cooks to undefined.
-	CookedValid []bool
-	// Raw holds the raw source text of each string part.
-	Raw []string
-}
-
-// ProtoMeta holds out-of-line metadata for a compiled function prototype.
-type ProtoMeta struct {
-	// Pos holds the source offset of each instruction, parallel to the code.
-	Pos []uint32
-	// Captures lists how the closure captures bindings from the enclosing function.
-	Captures []Capture
-	// Callees pairs the code index of each call with the atom of its callee name, for error messages.
-	Callees [][2]uint32
-	// Sites records, for each member access, its code index and the source offsets of the object and key expressions.
-	Sites [][3]uint32
-	// Text is the start and end source offsets of the function text, or nil when it is not retained.
-	Text *[2]uint32
-	// ICLen is the number of inline-cache slots the code uses.
-	ICLen uint32
-}
-
-// FuncProto is a compiled function, method, arrow, or top-level program prototype.
-type FuncProto struct {
-	// IC is the inline-cache table for the property accesses in Code.
-	IC Ic
-	// Code is the instruction sequence.
-	Code []Op
-	// Meta holds out-of-line metadata, or nil when none was recorded.
-	Meta *ProtoMeta
-	// Name is the atom of the function's name.
-	Name Atom
-	// NParams is the number of declared parameter slots.
-	NParams uint32
-	// Length is the value of the function's length property.
-	Length uint32
-	// NLocals is the number of local slots the frame needs.
-	NLocals uint32
-	// SourceTag identifies the source unit; it is ProgramSourceTag for top-level programs.
-	SourceTag uint32
-	// IsAsync reports an async function.
-	IsAsync bool
-	// IsGenerator reports a generator function.
-	IsGenerator bool
-	// IsArrow reports an arrow function, which has no own this or arguments.
-	IsArrow bool
-	// IsProgram reports a top-level program prototype.
-	IsProgram bool
-	// IsModuleEntry reports the entry prototype of a module.
-	IsModuleEntry bool
-	// Class is ClassBase or ClassDerived for a class constructor, otherwise zero.
-	Class uint8
-	// Home reports that the function uses super and needs a home object.
-	Home bool
-	// NeedsExtra reports that the function reads arguments or new.target and needs the extra frame state.
-	NeedsExtra bool
-	// Implicit marks a synthesized prototype that is not shown in stack traces.
-	Implicit bool
-}
-
-// Program is the output of compiling a JavaScript or TypeScript source unit.
-type Program struct {
-	// Source is the compiled text; each prototype's Meta.Text indexes it.
-	Source string
-	// Protos lists the function prototypes; index 0 is the top-level program.
-	Protos []*FuncProto
-	// Consts is the constant pool referenced by OpConst and OpRegExp.
-	Consts []Value
-	// BigInts lists the BigInt literals in order of appearance.
-	BigInts []*big.Int
-	// BigIntSlots holds, for each BigInts entry, the Consts slot reserved for
-	// it; the loader replaces that placeholder with the BigInt value.
-	BigIntSlots []uint32
-	// Globals lists the global names referenced by global slot instructions, indexed by slot.
-	Globals []Atom
-	// Templates lists the tagged-template sites referenced by OpTemplate.
-	Templates []TemplateSite
-	// NamesConstructor reports that compilation interned the name constructor, for example by defining a class constructor.
-	NamesConstructor bool
-}
-
-// --- Exported capability-contract helpers ---
 
 // Add emits an addition or constant-folded add instruction onto code.
 func Add(code *[]Op, imm *int32) int {

@@ -22,11 +22,22 @@ type StrID uint32
 type DiagnosticKind uint8
 
 const (
+	// DiagnosticExecutionFailure is the generic failure kind for errors raised
+	// while running the program.
 	DiagnosticExecutionFailure DiagnosticKind = iota
+	// DiagnosticInvalidDataValue is the kind for values that cannot cross the host
+	// boundary, such as circular values.
 	DiagnosticInvalidDataValue
+	// DiagnosticUnsupportedSyntax is the kind for syntax that compiled to an
+	// unsupported-feature throw.
 	DiagnosticUnsupportedSyntax
+	// DiagnosticTimeoutExceeded is the kind for a run that passed
+	// Limits.TimeoutMS.
 	DiagnosticTimeoutExceeded
+	// DiagnosticSliceExceeded is the kind for a stretch that ran past
+	// Limits.SliceMS without awaiting.
 	DiagnosticSliceExceeded
+	// DiagnosticStepExceeded is the kind for a run that passed Limits.MaxSteps.
 	DiagnosticStepExceeded
 )
 
@@ -34,33 +45,52 @@ const (
 type Clock uint8
 
 const (
+	// ClockWall is the wall clock time source.
 	ClockWall Clock = iota
+	// ClockThreadCPU is the thread CPU time source.
 	ClockThreadCPU
 )
 
 // Limits configures execution bounds for a VM run.
 type Limits struct {
-	TimeoutMS      *uint64
-	SliceMS        *uint64
-	MaxHeapBytes   *uint64
-	MaxSteps       *uint64
+	// TimeoutMS is the total execution timeout in milliseconds, or nil for none.
+	TimeoutMS *uint64
+	// SliceMS is the longest stretch in milliseconds between awaits, or nil for
+	// none.
+	SliceMS *uint64
+	// MaxHeapBytes is the heap size cap in bytes, or nil for none.
+	MaxHeapBytes *uint64
+	// MaxSteps is the step cap, or nil for none.
+	MaxSteps *uint64
+	// MaxOutputBytes is the cap in bytes on console output, or nil for none.
 	MaxOutputBytes *uint64
-	Clock          Clock
-	Seed           uint64
+	// Clock is the time source used for the timeout.
+	Clock Clock
+	// Seed is a seed value carried with the limits. The VM itself seeds its random source from the clock.
+	Seed uint64
 }
 
 // ValueKind discriminates the runtime type of a Value.
 type ValueKind uint8
 
 const (
+	// KindUndef is the undefined value.
 	KindUndef ValueKind = iota
+	// KindNull is the null value.
 	KindNull
+	// KindBool is a boolean, held in Value.Bool.
 	KindBool
+	// KindNum is a number, held in Value.Num.
 	KindNum
+	// KindStr is a string, held in Value.Str.
 	KindStr
+	// KindObj is an object, held in Value.Obj.
 	KindObj
+	// KindBig is a BigInt, held in Value.Obj.
 	KindBig
+	// KindSym is a symbol, held in Value.Sym.
 	KindSym
+	// KindUninit is the uninitialized temporal dead zone marker.
 	KindUninit
 )
 
@@ -104,28 +134,46 @@ func ErrRes(e Value) Res { return Res{Err: e, IsErr: true} }
 type PropFlags uint8
 
 const (
-	PropWritable     PropFlags = 1 << 0
-	PropEnumerable   PropFlags = 1 << 1
+	// PropWritable marks a property whose value can be assigned.
+	PropWritable PropFlags = 1 << 0
+	// PropEnumerable marks a property that shows up in key enumeration.
+	PropEnumerable PropFlags = 1 << 1
+	// PropConfigurable marks a property that can be deleted or redefined.
 	PropConfigurable PropFlags = 1 << 2
-	PropDefault      PropFlags = PropWritable | PropEnumerable | PropConfigurable
-	PropHidden       PropFlags = PropWritable | PropConfigurable
+	// PropDefault is the flag set of a plain assigned property, with all three
+	// attributes.
+	PropDefault PropFlags = PropWritable | PropEnumerable | PropConfigurable
+	// PropHidden is writable and configurable but not enumerable.
+	PropHidden PropFlags = PropWritable | PropConfigurable
 )
 
 // ObjKind discriminates the internal storage of a heap Obj.
 type ObjKind uint8
 
 const (
+	// ObjOrdinary is a plain object.
 	ObjOrdinary ObjKind = iota
+	// ObjArray is an array.
 	ObjArray
+	// ObjClosure is a function with a bytecode body.
 	ObjClosure
+	// ObjNative is a function implemented by the host.
 	ObjNative
+	// ObjBound is a function bound to a this value and leading arguments.
 	ObjBound
+	// ObjError is an error object.
 	ObjError
+	// ObjGenerator is a generator instance.
 	ObjGenerator
+	// ObjAsyncGenerator is an async generator instance.
 	ObjAsyncGenerator
+	// ObjPromise is a promise.
 	ObjPromise
+	// ObjBigInt is an interned BigInt value.
 	ObjBigInt
+	// ObjNamespace is a module namespace object.
 	ObjNamespace
+	// ObjTemplate is the object kind reserved for tagged template strings objects.
 	ObjTemplate
 
 	// Kinds whose payloads are managed by the host built-in packages.
@@ -170,8 +218,11 @@ const ObjPlain = ObjOrdinary
 type GenStatus uint8
 
 const (
+	// GenSuspended is a generator that has not started or is stopped at a yield.
 	GenSuspended GenStatus = iota
+	// GenRunning is a generator that is executing.
 	GenRunning
+	// GenDone is a generator that has finished.
 	GenDone
 )
 
@@ -179,7 +230,10 @@ const (
 type PromiseStatus uint8
 
 const (
+	// PromisePending is a promise that is not settled yet.
 	PromisePending PromiseStatus = iota
+	// PromiseFulfilled is a promise settled with a value.
 	PromiseFulfilled
+	// PromiseRejected is a promise settled with a reason.
 	PromiseRejected
 )

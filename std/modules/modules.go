@@ -198,6 +198,8 @@ func (m *Modules) prepareEntry(rt *Runtime, code, name string, typescript bool) 
 // PrepareModule prepares a synchronous module for a synchronous evaluation: its imports are cached, and what it
 // returns is its exports. A module with top-level await cannot be evaluated synchronously, so it is refused.
 func (m *Modules) PrepareModule(code, name string, typescript bool) (CompiledModule, *ModuleError) {
+	// Prepare the program as an entry, and refuse it when it awaits at its top
+	// level.
 	entry, err := m.PrepareEntry(code, name, typescript)
 	if err != nil {
 		return CompiledModule{}, err
@@ -227,6 +229,8 @@ func (m *Modules) Run(rt *Runtime, code, name string, typescript bool) Outcome {
 
 // RunWith is Run with the run's own program options; typescript is applied to them.
 func (m *Modules) RunWith(rt *Runtime, code, name string, typescript bool, opts ProgramOptions) Outcome {
+	// Prepare and compile the entry, reporting either failure as the run's
+	// diagnostic.
 	entry, err := m.PrepareEntryWith(rt, code, name, typescript)
 	if err != nil {
 		diag := err.IntoDiagnostic()
@@ -258,8 +262,12 @@ func (m *Modules) ScopeID() (string, bool) {
 // Globals returns __ps_mod_host: what the boot module's __ps_mod asks for a specifier, a module's factory and a
 // host value. Each call takes the cache lock only for a lookup or an insert, and evaluates modules outside it.
 func (m *Modules) Globals() map[string]HostValue {
+	// Answer the runtime's lookup of a specifier by resolving its edge and
+	// describing it as a host object.
 	inner := m.inner
 	lookup := func(_ *EvalContext, args []HostValue) (HostValue, error) {
+		// Resolve the edge, and report a syntax error in the module as data, not
+		// as a failure of the call.
 		referrer, specifier, kind := argText(args, 0), argText(args, 1), argKind(args, 2)
 		edge, syntax, err := inner.resolveEdge(referrer, specifier, kind)
 		if err != nil {
@@ -282,7 +290,9 @@ func (m *Modules) Globals() map[string]HostValue {
 		}
 	}
 
+	// Evaluate a module that an earlier lookup cached.
 	eval := func(ctx *EvalContext, args []HostValue) (HostValue, error) {
+		// Read the module id and import kind from the arguments.
 		id, kind := argText(args, 0), argKind(args, 1)
 
 		// Copy the module and drop the lock before evaluating: a module's evaluation may import another and come
@@ -296,7 +306,9 @@ func (m *Modules) Globals() map[string]HostValue {
 		return ctx.EvalCompiled(cached.Module)
 	}
 
+	// Return a host value that an earlier lookup cached.
 	value := func(_ *EvalContext, args []HostValue) (HostValue, error) {
+		// Read the value id from the argument and look it up under the read lock.
 		id := argText(args, 0)
 		inner.mu.RLock()
 		found, ok := inner.cache.values[id]
@@ -321,24 +333,23 @@ func (m *Modules) Globals() map[string]HostValue {
 //go:embed runtime.js
 var runtimeSource string
 
-var (
-	bootOnce   sync.Once
-	bootModule *CompiledModule
-)
+// bootModule compiles the module runtime once for the process and returns it, or nil when compilation failed.
+var bootModule = sync.OnceValue(func() *CompiledModule {
+	module, diag := NewRuntime().CompileModule(runtimeSource, bootModuleName)
+	if diag != nil {
+		return nil
+	}
+	return &module
+})
 
 // BootModules returns the module runtime, compiled once for the process. A failure would be a bug in this
 // package, and leaves the module runtime uninstalled rather than panicking.
 func (m *Modules) BootModules() []CompiledModule {
-	bootOnce.Do(func() {
-		module, diag := NewRuntime().CompileModule(runtimeSource, bootModuleName)
-		if diag == nil {
-			bootModule = &module
-		}
-	})
-	if bootModule == nil {
+	boot := bootModule()
+	if boot == nil {
 		return nil
 	}
-	return []CompiledModule{*bootModule}
+	return []CompiledModule{*boot}
 }
 
 // merge takes a resolved graph in, replacing what was cached for the same ids and edges. When rootKey is
@@ -413,6 +424,7 @@ func (in *modulesInner) resolveEdge(referrer, specifier string, kind ImportKind)
 	}
 	loaded := outcome.loaded
 
+	// Hand a JSON import to the JSON resolver.
 	if kind == ImportKindJSON {
 		return in.resolveJSONEdge(key, specifier, outcome)
 	}

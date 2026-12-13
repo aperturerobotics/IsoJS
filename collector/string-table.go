@@ -8,18 +8,30 @@ import (
 // StringTable stores strings, interned property-name atoms, shared short-string
 // grow buffers, and WTF-16 side buffers alongside lazy string GC state.
 type StringTable struct {
-	Bufs      []StrBuf
-	AtomStr   []StrId
+	// Bufs holds the string buffers.
+	Bufs []StrBuf
+	// AtomStr maps each atom to the string that holds its text.
+	AtomStr []StrId
+	// AtomIndex holds the array index each atom spells, or math.MaxUint32 for
+	// none.
 	AtomIndex []uint32
-	Map       map[string]Atom
+	// Map maps string text to its atom.
+	Map map[string]Atom
 	// MapCap tracks the peak Map size since creation or last rebuild for 4x hysteresis shrinking.
-	MapCap  int
-	Grow    []string
-	Arena   uint32
-	Wtf     [][]uint16
+	MapCap int
+	// Grow holds the shared buffers that short strings are packed into.
+	Grow []string
+	// Arena is the index of the grow buffer being filled, or NoGrow.
+	Arena uint32
+	// Wtf holds the UTF-16 code units of carrier strings.
+	Wtf [][]uint16
+	// GcLimit is the buffer count below which allocation appends without polling
+	// the collector.
 	GcLimit int
+	// Metered reports whether reuse of freed slots is counted.
 	Metered bool
-	Gc      LazyStrGc
+	// Gc is the lazily built collector state of the table.
+	Gc LazyStrGc
 }
 
 // NewStringTable constructs an empty StringTable with initial GC limits.
@@ -154,6 +166,7 @@ func (s *StringTable) ResumeFree(p PausedStrFree) {
 // ReuseGrow stores shared buffer buf in a freed grow slot (marking it live for
 // the active cycle) or appends a new slot if none are free.
 func (s *StringTable) ReuseGrow(buf string) int {
+	// Take a reusable grow slot from the trim batch or the free list.
 	arena := int(s.Arena)
 	gc := s.Gc.DerefMut()
 	var (
@@ -169,10 +182,14 @@ func (s *StringTable) ReuseGrow(buf string) int {
 		gc.GrowFree = gc.GrowFree[:n-1]
 		ok = true
 	}
+
+	// Append a new buffer when no slot can be reused.
 	if !ok {
 		s.Grow = append(s.Grow, buf)
 		return len(s.Grow) - 1
 	}
+
+	// Mark the slot live and not retired, then store the buffer in it.
 	if g < len(gc.GrowLive) {
 		gc.GrowLive[g] = true
 	}
@@ -185,6 +202,8 @@ func (s *StringTable) ReuseGrow(buf string) int {
 
 // ReuseWtf stores units in a cleared WTF-16 slot or appends a new slot.
 func (s *StringTable) ReuseWtf(units []uint16) uint32 {
+	// Append a new carrier buffer when none is free, otherwise start taking a free
+	// one.
 	if !s.HasFreeWtf() {
 		s.Wtf = append(s.Wtf, units)
 		return uint32(len(s.Wtf) - 1)
@@ -228,12 +247,16 @@ func (s *StringTable) ReleaseWtfBuilder(w int) {
 // PushSlow handles string allocation past GcLimit: records debt, keeps the
 // string's shared buffer live during an active cycle, and returns a reused slot if available.
 func (s *StringTable) PushSlow(grow uint32) (StrId, bool) {
+	// Record the allocation as collector debt and keep the grow buffer alive
+	// during a cycle.
 	gc := s.Gc.DerefMut()
 	gc.Debt++
 	gc.Wanted = true
 	if gc.phase != PhaseIdle && int(grow) < len(gc.GrowLive) {
 		gc.GrowLive[grow] = true
 	}
+
+	// Take a free string slot from the trim batch or the free list.
 	var (
 		id StrId
 		ok bool
@@ -250,6 +273,8 @@ func (s *StringTable) PushSlow(grow uint32) (StrId, bool) {
 	if !ok {
 		return 0, false
 	}
+
+	// Count the reuse and color the slot for the current phase.
 	if s.Metered {
 		gc.Reused++
 	}
@@ -287,6 +312,8 @@ func (s *StringTable) sweepStr(i int) int {
 // startCycle prepares string colors and shared buffer tracking for a new cycle,
 // keeping buffers referenced by base strings below base and retiring oversized arenas.
 func (s *StringTable) startCycle(base int) {
+	// Begin the mark phase and size the color tables for the buffers and grow
+	// slots.
 	gc := s.Gc.DerefMut()
 	gc.phase = PhaseMark
 	s.GcLimit = 0
@@ -294,6 +321,8 @@ func (s *StringTable) startCycle(base int) {
 	gc.GrowLive = resizeSlice(gc.GrowLive[:0], len(s.Grow), false)
 	gc.Retired = resizeSlice(gc.Retired, len(s.Grow), false)
 
+	// Mark the grow buffers that the base strings use, and retire the open arena
+	// when it is shared.
 	limit := min(base, len(s.Bufs))
 	for i := 0; i < limit; i++ {
 		g := int(s.Bufs[i].Grow)
@@ -309,6 +338,7 @@ func (s *StringTable) startCycle(base int) {
 
 // sweepAtom frees atom a if its backing string remained white. Returns work units done.
 func (s *StringTable) sweepAtom(a int) int {
+	// Keep the atom when its string is marked, otherwise unregister and free it.
 	strID := int(s.AtomStr[a])
 	gc := s.Gc.DerefMut()
 	if strID >= len(gc.Color) || gc.Color[strID] != ColorWhite {
@@ -324,6 +354,8 @@ func (s *StringTable) sweepAtom(a int) int {
 // InsertAtomSlow inserts an atom past GcLimit, reusing a freed atom slot when
 // available and shading the atom so it survives the active cycle.
 func (s *StringTable) InsertAtomSlow(text string, id StrId) Atom {
+	// Look up the array index of the text and take a free atom slot when one
+	// exists.
 	idx := parseArrayIndex(text)
 	gc := s.Gc.DerefMut()
 	var (
@@ -356,6 +388,7 @@ func (s *StringTable) InsertAtomSlow(text string, id StrId) Atom {
 
 // FreeAtomSlot appends a freed atom placeholder (used when restoring a saved run).
 func (s *StringTable) FreeAtomSlot() {
+	// Append an empty atom slot and put it on the free list.
 	a := Atom(len(s.AtomStr))
 	s.AtomStr = append(s.AtomStr, StrId(NoAtom))
 	s.AtomIndex = append(s.AtomIndex, math.MaxUint32)
@@ -367,9 +400,12 @@ func (s *StringTable) FreeAtomSlot() {
 // ShadeAtom is the interner write barrier: an atom handed out during an active
 // cycle stays alive until both the atom sweep and string sweep have passed it.
 func (s *StringTable) ShadeAtom(a Atom) Atom {
+	// Return atoms that are out of range.
 	if int(a) >= len(s.AtomStr) {
 		return a
 	}
+
+	// Decide whether the string is still unswept in the current phase.
 	id := int(s.AtomStr[a])
 	gc := s.Gc.DerefMut()
 	var unswept bool
@@ -381,6 +417,8 @@ func (s *StringTable) ShadeAtom(a Atom) Atom {
 	case PhaseSweep:
 		unswept = int(a) >= gc.AtomSweep[0] || id >= gc.Sweep[0]
 	}
+
+	// Blacken an unswept white string and keep its grow buffer live.
 	if !unswept || id >= len(gc.Color) || gc.Color[id] != ColorWhite {
 		return a
 	}
@@ -395,6 +433,7 @@ func (s *StringTable) ShadeAtom(a Atom) Atom {
 // MarkStr marks string id black during marking (idempotent), keeping its
 // non-retired shared buffer live.
 func (s *StringTable) MarkStr(id StrId) {
+	// Blacken a white string and keep its grow buffer live.
 	i := int(id)
 	gc := s.Gc.DerefMut()
 	if i >= len(gc.Color) || gc.Color[i] != ColorWhite {

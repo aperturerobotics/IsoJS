@@ -8,9 +8,13 @@ import (
 
 // BytesData holds the backing byte buffer and view slice for a Uint8Array or Node Buffer.
 type BytesData struct {
-	Buf      []byte
-	Offset   int
-	Length   int
+	// Buf is the backing buffer.
+	Buf []byte
+	// Offset is the start of the view within Buf.
+	Offset int
+	// Length is the byte length of the view.
+	Length int
+	// IsBuffer reports whether the view is a Node Buffer rather than a Uint8Array.
 	IsBuffer bool
 	// Store is the storage object Buf belongs to, for creating further views.
 	Store Id

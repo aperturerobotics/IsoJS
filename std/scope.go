@@ -182,6 +182,8 @@ func resolveFollowingLinks(path string, depth int) (string, bool) {
 		resolved = abs
 	}
 
+	// Join the segments one by one and, on a symbolic link, restart from its
+	// target with the remaining segments.
 	for i, seg := range rest {
 		resolved = filepath.Join(resolved, seg)
 		info, err := os.Lstat(resolved)
@@ -421,12 +423,16 @@ func ScopeDigest(parts []string, fsScope FsScope, httpScope HttpScope, envKeys [
 			d.Text(h)
 		}
 	}
+
+	// Mix the sorted environment keys.
 	keys := append([]string(nil), envKeys...)
 	slices.Sort(keys)
 	d.Count(len(keys))
 	for _, k := range keys {
 		d.Text(k)
 	}
+
+	// Mix the canonicalized working directory and finish the digest.
 	resolvedCwd := cwd
 	if c, ok := CanonicalizeLoose(cwd); ok {
 		resolvedCwd = c

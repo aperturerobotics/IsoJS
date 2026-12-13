@@ -113,9 +113,12 @@ func (v *Vm) PrepareCallback(callee Value) CallbackRunner {
 
 // CallFast invokes the prepared callback with this and args.
 func (r *CallbackRunner) CallFast(this Value, args []Value) Res {
+	// Fall back to the generic call path when the callee has no prepared frame.
 	if !r.fast {
 		return r.v.Call(r.callee, this, args)
 	}
+
+	// Grow the stack to hold the callee, this and the locals window.
 	v := r.v
 	fpos := len(v.Stack)
 	need := fpos + 2 + r.locals
@@ -126,11 +129,15 @@ func (r *CallbackRunner) CallFast(this Value, args []Value) Res {
 			v.Stack = append(v.Stack, Value{Kind: KindUndef})
 		}
 	}
+
+	// Place the callee and this, with an arrow function taking its lexical this.
 	v.Stack[fpos] = r.callee
 	v.Stack[fpos+1] = this
 	if r.arrow {
 		v.Stack[fpos+1] = r.lexThis
 	}
+
+	// Copy up to the declared number of arguments and clear the remaining locals.
 	nCopy := len(args)
 	if nCopy > r.params {
 		nCopy = r.params
@@ -141,16 +148,22 @@ func (r *CallbackRunner) CallFast(this Value, args []Value) Res {
 	for i := nCopy; i < r.locals; i++ {
 		v.Stack[fpos+2+i] = Value{Kind: KindUndef}
 	}
+
+	// Point the prepared frame at the new stack window and push it.
 	r.frame.PC = 0
 	r.frame.Base = fpos
 	r.frame.HBase = uint32(len(v.handlers))
 	r.frame.Argc = uint32(len(args))
 	v.Frames = append(v.Frames, &r.frame)
+
+	// Run the frame under the native and run depth counters.
 	v.nativeDepth++
 	v.runDepth += 2
 	exit, thrown, hasErr := v.runFrames(false)
 	v.runDepth -= 2
 	v.nativeDepth--
+
+	// Return the thrown value, undefined for a suspended run, or the exit value.
 	if hasErr {
 		return ErrRes(thrown)
 	}
@@ -162,10 +175,13 @@ func (r *CallbackRunner) CallFast(this Value, args []Value) Res {
 
 // CallFast2 invokes the prepared callback with undefined this and two arguments.
 func (r *CallbackRunner) CallFast2(a, b Value) Res {
+	// Fall back to the generic call path when the callee has no prepared frame.
 	if !r.fast {
 		args := [2]Value{a, b}
 		return r.v.Call(r.callee, UndefValue(), args[:])
 	}
+
+	// Grow the stack to hold the callee, this and the locals window.
 	v := r.v
 	fpos := len(v.Stack)
 	need := fpos + 2 + r.locals
@@ -176,11 +192,17 @@ func (r *CallbackRunner) CallFast2(a, b Value) Res {
 			v.Stack = append(v.Stack, Value{Kind: KindUndef})
 		}
 	}
+
+	// Place the callee and an undefined this, with an arrow function taking its
+	// lexical this.
 	v.Stack[fpos] = r.callee
 	v.Stack[fpos+1] = Value{Kind: KindUndef}
 	if r.arrow {
 		v.Stack[fpos+1] = r.lexThis
 	}
+
+	// Store the two arguments into the declared parameters and clear the remaining
+	// locals.
 	if r.params >= 1 {
 		v.Stack[fpos+2] = a
 	}
@@ -190,16 +212,22 @@ func (r *CallbackRunner) CallFast2(a, b Value) Res {
 	for i := 2; i < r.locals; i++ {
 		v.Stack[fpos+2+i] = Value{Kind: KindUndef}
 	}
+
+	// Point the prepared frame at the new stack window and push it.
 	r.frame.PC = 0
 	r.frame.Base = fpos
 	r.frame.HBase = uint32(len(v.handlers))
 	r.frame.Argc = 2
 	v.Frames = append(v.Frames, &r.frame)
+
+	// Run the frame under the native and run depth counters.
 	v.nativeDepth++
 	v.runDepth += 2
 	exit, thrown, hasErr := v.runFrames(false)
 	v.runDepth -= 2
 	v.nativeDepth--
+
+	// Return the thrown value, undefined for a suspended run, or the exit value.
 	if hasErr {
 		return ErrRes(thrown)
 	}
@@ -324,15 +352,19 @@ func (v *Vm) pushClosureFrame(id Id, fpos int, argc int, isBase, construct bool)
 		v.push(UndefValue())
 	}
 
-	// Build and push the activation frame.
+	// Allocate the activation frame at the closure's code and stack window.
 	f := v.allocFrame()
 	f.Func = proto
 	f.PC = 0
 	f.Base = fpos
+
+	// Bind the captured variables, handler base and extra arguments.
 	f.Upvals = cl.Upvals
 	f.HBase = uint32(len(v.handlers))
 	f.Extra = extra
 	f.Argc = uint32(argc)
+
+	// Mark the frame kind, giving an async function its own coroutine.
 	f.Kind = FrameKind{Tag: FrameKindNormal}
 	if proto.IsAsync && !proto.IsGen {
 		// An async function settles its own promise through a coroutine.
@@ -340,6 +372,8 @@ func (v *Vm) pushClosureFrame(id Id, fpos int, argc int, isBase, construct bool)
 	}
 	f.IsBase = isBase
 	f.YieldPC = NoYield
+
+	// Push the frame.
 	v.pushFrame(f)
 	return Ok(UndefValue())
 }
@@ -364,6 +398,7 @@ func (v *Vm) Run() (Exit, Value, bool) {
 
 // ContinueFrames resumes frames left on the stack by an earlier suspension.
 func (v *Vm) ContinueFrames() Res {
+	// Do nothing when no frames were left suspended.
 	if len(v.Frames) == 0 {
 		return Ok(UndefValue())
 	}
@@ -379,6 +414,7 @@ func (v *Vm) ContinueFrames() Res {
 // runFrames is the main bytecode dispatch loop with an inlined hot path for
 // numeric, local, jump, loop, and direct closure call instructions.
 func (v *Vm) runFrames(resumable bool) (Exit, Value, bool) {
+	// Nothing to run when the frame stack is empty.
 	if len(v.Frames) == 0 {
 		return Exit{Kind: ExitReturn, Value: UndefValue()}, UndefValue(), false
 	}
@@ -386,6 +422,7 @@ func (v *Vm) runFrames(resumable bool) (Exit, Value, bool) {
 	code := f.Func.Code
 	base := f.Base + 2
 
+	// Dispatch instructions of the top frame until it exits, throws or suspends.
 	for {
 		if f.PC >= len(code) {
 			if exit, done := v.finishFrame(UndefValue()); done {
@@ -690,7 +727,8 @@ func (v *Vm) runFrames(resumable bool) (Exit, Value, bool) {
 			n := len(v.Stack) - 1
 			cond := v.Stack[n]
 			v.Stack = v.Stack[:n]
-			if (cond.Kind == KindBool && !cond.Bool) || cond.Kind == KindNull || cond.Kind == KindUndef || (cond.Kind == KindNum && (cond.Num == 0 || cond.Num != cond.Num)) {
+			if (cond.Kind == KindBool && !cond.Bool) || cond.Kind == KindNull || cond.Kind == KindUndef ||
+				(cond.Kind == KindNum && (cond.Num == 0 || cond.Num != cond.Num)) {
 				target := int(op.A)
 				if target >= f.PC {
 					f.PC = target
@@ -1339,6 +1377,7 @@ func (v *Vm) execBinary(code OpCode, a, b Value) (Exit, Value, execStatus) {
 		}
 	}
 
+	// Hand BigInt operands to the BigInt arithmetic.
 	if a.Kind == KindBig || b.Kind == KindBig {
 		res, errVal, handled := v.execBigBinary(code, a, b)
 		if errVal != nil {
@@ -1592,6 +1631,8 @@ func (v *Vm) execForLoop(f *Frame, op Op, resumable bool) (Exit, Value, execStat
 		}
 		return Exit{}, UndefValue(), execContinue
 	}
+
+	// A BigInt counter increments and compares as a BigInt.
 	if idxVal.Kind == KindBig {
 		next, errVal := v.execBigUnary(OpInc, idxVal)
 		if errVal != nil {
@@ -1607,6 +1648,8 @@ func (v *Vm) execForLoop(f *Frame, op Op, resumable bool) (Exit, Value, execStat
 		}
 		return Exit{}, UndefValue(), execContinue
 	}
+
+	// Any other counter converts both operands to numbers.
 	na, errA := v.toNumber(idxVal)
 	if errA != nil {
 		return Exit{}, *errA, execThrow
@@ -1617,6 +1660,8 @@ func (v *Vm) execForLoop(f *Frame, op Op, resumable bool) (Exit, Value, execStat
 	}
 	next := na + 1
 	v.Stack[base+int(op.A)] = NumValue(next)
+
+	// Increment the counter, store it and loop back while it is within the bound.
 	cond := next < nb
 	if op.Code == OpForLoopLe {
 		cond = next <= nb
@@ -1629,6 +1674,7 @@ func (v *Vm) execForLoop(f *Frame, op Op, resumable bool) (Exit, Value, execStat
 
 // execJumpOp evaluates branch and jump instructions, metering backward edges.
 func (v *Vm) execJumpOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatus) {
+	// Read the jump target and assume the branch is not taken.
 	target := int(op.A)
 	take := false
 
@@ -2010,6 +2056,8 @@ func (v *Vm) execGetElem(objVal, key Value) (Exit, Value, execStatus) {
 			return Exit{}, UndefValue(), execContinue
 		}
 	}
+
+	// Convert the key and read the property through the generic lookup.
 	a, errVal := v.propKey(key)
 	if errVal != nil {
 		return Exit{}, *errVal, execThrow
@@ -2060,6 +2108,7 @@ func (v *Vm) execSetElem(objVal, key, val Value) (Value, execStatus) {
 			return UndefValue(), execContinue
 		}
 	}
+
 	// The element fast path serves unrestricted arrays; setProp applies the
 	// frozen and non-extensible rules to the rest.
 	if obj.Kind == ObjArray && key.Kind == KindNum && obj.Flags&(FlagFrozen|FlagNonExtensible|FlagSparse) == 0 {
@@ -2161,6 +2210,7 @@ func (v *Vm) hasProperty(id Id, key Atom) bool {
 
 // instanceOf walks the prototype chain of a looking for the prototype property of constructor b.
 func (v *Vm) instanceOf(a, b Value) (bool, *Value) {
+	// Reject a non-callable constructor and a non-object left operand.
 	if v.typeofStr(b) != "function" {
 		err := v.TypeError("Right-hand side of 'instanceof' is not callable.")
 		return false, &err
@@ -2168,6 +2218,7 @@ func (v *Vm) instanceOf(a, b Value) (bool, *Value) {
 	if a.Kind != KindObj {
 		return false, nil
 	}
+
 	// Bound functions test against their target.
 	ctor := b.Obj
 	for v.Heap.Get(ctor).Kind == ObjBound && v.Heap.Get(ctor).Bound.Target.Kind == KindObj {
@@ -2258,6 +2309,7 @@ func (v *Vm) execCallOp(f *Frame, op Op) (Exit, Value, execStatus) {
 
 // makeClosure instantiates a closure for prototype index idx, capturing upvalues from f.
 func (v *Vm) makeClosure(f *Frame, idx uint32) Value {
+	// Capture each upvalue from the enclosing frame's locals or its own upvalues.
 	proto := v.Protos[idx]
 	upvals := make([]uint32, len(proto.Captures))
 	for i, cap := range proto.Captures {
@@ -2363,6 +2415,8 @@ func (v *Vm) execNewInstruction(argc int) (Exit, Value, execStatus) {
 	args := make([]Value, argc)
 	copy(args, v.Stack[fpos+1:])
 	v.Stack = v.Stack[:fpos]
+
+	// Run the construction, throwing its error or pushing the new object.
 	r := v.construct(callee, args)
 	if r.IsErr {
 		return Exit{}, r.Err, execThrow
@@ -2373,6 +2427,7 @@ func (v *Vm) execNewInstruction(argc int) (Exit, Value, execStatus) {
 
 // finishFrame pops the current frame and delivers its return value to the caller or generator.
 func (v *Vm) finishFrame(val Value) (Exit, bool) {
+	// Pop the frame and drop its handlers and stack window.
 	f := v.recycleFrame()
 	v.handlers = v.handlers[:f.HBase]
 	v.Stack = v.Stack[:f.Base]

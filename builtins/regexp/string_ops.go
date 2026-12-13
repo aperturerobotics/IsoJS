@@ -10,11 +10,15 @@ import (
 
 // NamedGroup holds a named capture's name and optional matched string.
 type NamedGroup struct {
-	Name  string
+	// Name is the group's name.
+	Name string
+	// Value is the text the group matched, or nil when it did not take part.
 	Value *string
 }
 
 func patternArg(vm *runtime.VM, pat runtime.Value, defaultFlags string) (runtime.Id, error) {
+	// Use a RegExp as it is, and otherwise compile the pattern text with the
+	// default flags.
 	if id, ok := AsRegExp(vm, pat); ok {
 		return id, nil
 	}
@@ -35,6 +39,7 @@ func patternArg(vm *runtime.VM, pat runtime.Value, defaultFlags string) (runtime
 
 // StringMatch implements String.prototype.match against a RegExp or pattern value.
 func StringMatch(vm *runtime.VM, s runtime.StrId, pat runtime.Value) (runtime.Value, error) {
+	// Match once for a regexp that is not global.
 	id, err := patternArg(vm, pat, "")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -74,6 +79,8 @@ func StringMatch(vm *runtime.VM, s runtime.StrId, pat runtime.Value) (runtime.Va
 
 // StringMatchAll implements String.prototype.matchAll, returning an ArrayIterator of match arrays.
 func StringMatchAll(vm *runtime.VM, s runtime.StrId, pat runtime.Value) (runtime.Value, error) {
+	// Require the global flag, then copy the regexp so that the iteration does not
+	// change the caller's lastIndex.
 	id, err := patternArg(vm, pat, "g")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -110,6 +117,8 @@ func StringMatchAll(vm *runtime.VM, s runtime.StrId, pat runtime.Value) (runtime
 			cr.LastIndex = float64(subject.Advance(m.End, unicode))
 		}
 	}
+
+	// Wrap the match arrays in an array iterator that yields values.
 	target := vm.NewArray(out).Obj
 	iterID := vm.Alloc(vm.Realm.IterProto, runtime.ObjArrayIter)
 	iterObj := vm.Obj(iterID)
@@ -121,6 +130,8 @@ func StringMatchAll(vm *runtime.VM, s runtime.StrId, pat runtime.Value) (runtime
 
 // StringSearch implements String.prototype.search, returning the first match index or -1.
 func StringSearch(vm *runtime.VM, s runtime.StrId, pat runtime.Value) (runtime.Value, error) {
+	// Find the first match and answer with its index, or -1 when there is none or
+	// a sticky regexp did not match at zero.
 	id, err := patternArg(vm, pat, "")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -143,6 +154,7 @@ func Substitute(
 	captures []*string,
 	groups []NamedGroup,
 ) string {
+	// Return a template with no dollar sign unchanged.
 	if !strings.ContainsRune(template, '$') {
 		return template
 	}
@@ -287,12 +299,14 @@ func buildFoundMatch(subject *Subject, m *Match) foundMatch {
 // StringReplace implements String.prototype.replace / replaceAll with a RegExp and
 // either a replacement string template or a replacer function.
 func StringReplace(vm *runtime.VM, s runtime.StrId, reID runtime.Id, replacement runtime.Value, all bool) (runtime.Value, error) {
+	// Find the matches, and return the string unchanged when there are none.
 	subject := NewSubject(vm, s)
 	matches := collectMatches(vm, reID, subject, all)
 	if len(matches) == 0 {
 		return runtime.StrValue(subject.Text), nil
 	}
 
+	// Take the replacement as a function, or convert it to a template string.
 	isFn := replacement.IsObj() && (vm.Obj(replacement.Obj).Kind == runtime.ObjFunction || vm.Obj(replacement.Obj).Kind == runtime.ObjBound)
 	var template string
 	if !isFn {
@@ -330,6 +344,7 @@ func evalReplacement(
 	fnVal runtime.Value,
 	template string,
 ) (string, error) {
+	// Expand the template for a string replacement.
 	if !isFn {
 		return Substitute(template, subject, fm.start, fm.end, fm.captures, fm.groups), nil
 	}
@@ -367,6 +382,7 @@ func StringSplit(vm *runtime.VM, s runtime.StrId, reID runtime.Id, limitVal runt
 		return vm.NewArray(nil), nil
 	}
 
+	// Convert the limit, and answer with an empty array when it is zero.
 	subject := NewSubject(vm, s)
 	r := regexpData(vm, reID)
 	unicode := r.FullUnicode()

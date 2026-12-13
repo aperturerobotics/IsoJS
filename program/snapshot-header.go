@@ -6,9 +6,14 @@ import (
 
 // SnapshotHeader stores metadata extracted from a Snapshot before restoring a VM.
 type SnapshotHeader struct {
-	Code       string
+	// Code is the program source text.
+	Code string
+	// TypeScript reports whether the source is TypeScript.
 	TypeScript bool
-	Active     time.Duration
-	Carried    Carried
-	IsSession  bool
+	// Active is the active time spent so far.
+	Active time.Duration
+	// Carried is the accounting carried over from earlier runs.
+	Carried Carried
+	// IsSession reports whether the run is a session.
+	IsSession bool
 }

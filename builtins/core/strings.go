@@ -17,6 +17,8 @@ func NewStrings() Strings {
 
 // Intern interns s and returns its Atom ID.
 func (s *Strings) Intern(text string) Atom {
+	// Create the lookup table on first use, return the existing atom for text, or
+	// append text as a new atom.
 	if s.byText == nil {
 		s.byText = make(map[string]Atom)
 		s.bufs = 1

@@ -64,12 +64,19 @@ func (h HostString) ToStringLossy() string {
 type DataKind uint8
 
 const (
+	// DataNull is JSON null.
 	DataNull DataKind = iota
+	// DataBool is a boolean.
 	DataBool
+	// DataNumber is a number.
 	DataNumber
+	// DataString is a string.
 	DataString
+	// DataArray is an array.
 	DataArray
+	// DataObject is an object.
 	DataObject
+	// DataFunctionMarker is a marker standing for a function.
 	DataFunctionMarker
 )
 
@@ -89,34 +96,49 @@ func StringData(s string) Data { return Data{Kind: DataString, Str: NewHostStrin
 type DiagnosticKind uint8
 
 const (
+	// DiagnosticSyntax is a syntax error in the source.
 	DiagnosticSyntax DiagnosticKind = iota
+	// DiagnosticRuntime is an error thrown while running.
 	DiagnosticRuntime
+	// DiagnosticExecutionFailure is a failure of execution itself.
 	DiagnosticExecutionFailure
+	// DiagnosticInternal is an internal error.
 	DiagnosticInternal
 )
 
 // Extension contributes globals, module aliases, boot modules, and a capability scope.
 type Extension interface {
+	// Globals returns the globals the extension installs into a run.
 	Globals(run *Run) []GlobalEntry
+	// Modules returns the module specifiers the extension aliases to globals.
 	Modules() []ModuleAlias
+	// BootModules returns the modules compiled before the program runs.
 	BootModules() []CompiledModule
+	// ScopeID returns the capability scope identifier, and false when there is
+	// none.
 	ScopeID() (string, bool)
 }
 
 // LocaleProvider formats dates/numbers and compares strings for locale built-ins.
 type LocaleProvider interface {
+	// Locale returns the locale tag in use.
 	Locale() string
 }
 
 // ClockProvider supplies wall-clock time and local time zone offset.
 type ClockProvider interface {
+	// NowUnixMillis returns the current time in Unix milliseconds.
 	NowUnixMillis() int64
+	// TimeZoneOffsetMinutes returns the local time zone offset from UTC at
+	// unixMillis in minutes.
 	TimeZoneOffsetMinutes(unixMillis int64) int
 }
 
 // RandomProvider supplies randomness for Math.random and crypto built-ins.
 type RandomProvider interface {
+	// Float64 returns a random float in [0, 1).
 	Float64() float64
+	// FillBytes fills dst with random bytes.
 	FillBytes(dst []byte)
 }
 

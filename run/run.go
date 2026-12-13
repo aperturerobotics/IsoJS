@@ -14,11 +14,19 @@ import (
 
 // Stack budget constants governing inline vs bounded compilation.
 const (
+	// CompileStackPerLevel is the bytes of compile stack charged for each level of
+	// syntactic nesting.
 	CompileStackPerLevel = 1 << 10
-	RunStackBudget       = 512 << 10
-	ThreadStackBase      = 256 << 10
-	MaxCompileLevels     = 1 << 16
-	compileNestedBase    = 64 << 10
+	// RunStackBudget is the default stack budget in bytes for compiling and running a
+	// program.
+	RunStackBudget = 512 << 10
+	// ThreadStackBase is the base thread stack size in bytes that hosts may reserve
+	// before adding the compile budget; this package does not read it.
+	ThreadStackBase = 256 << 10
+	// MaxCompileLevels is the maximum nesting level a program may have and still
+	// compile.
+	MaxCompileLevels  = 1 << 16
+	compileNestedBase = 64 << 10
 )
 
 // Binary module serialization header constants.
@@ -37,6 +45,7 @@ const (
 
 // DecodeError reports a corrupt, truncated, or incompatible serialized module blob.
 type DecodeError struct {
+	// Message is the human-readable description of what is wrong with the blob.
 	Message string
 }
 
@@ -49,7 +58,9 @@ func (e *DecodeError) Error() string {
 type CodeKind uint8
 
 const (
+	// CodeKindSource marks a Code that holds raw source text.
 	CodeKindSource CodeKind = iota
+	// CodeKindCompiled marks a Code that holds a precompiled module.
 	CodeKindCompiled
 )
 
@@ -77,6 +88,7 @@ func CompiledModuleFromBytes(data []byte) (*CompiledModule, error) {
 		return nil, &DecodeError{Message: fmt.Sprintf("unsupported module version %d", ver)}
 	}
 
+	// Hash the payload with FNV-64a and compare it with the stored checksum.
 	wantSum := binary.LittleEndian.Uint64(data[8:16])
 	payload := data[16:]
 	h := fnv.New64a()
@@ -100,11 +112,13 @@ func CompiledModuleFromBytes(data []byte) (*CompiledModule, error) {
 		return nil, err
 	}
 
+	// Read the line offset that maps positions back to the original file.
 	var lineOffset uint32
 	if err := binary.Read(r, binary.LittleEndian, &lineOffset); err != nil {
 		return nil, &DecodeError{Message: "truncated line offset"}
 	}
 
+	// Read the string table and program, then reject any trailing bytes.
 	entries, err := readStringTable(r)
 	if err != nil {
 		return nil, err
@@ -161,6 +175,7 @@ func writeProto(b *bytes.Buffer, pr *FuncProto) {
 		flags |= 1 << 4
 	}
 
+	// Pack the home, extra-state, and implicit flags into the upper flag bits.
 	if pr.Home {
 		flags |= 1 << 5
 	}
@@ -171,6 +186,8 @@ func writeProto(b *bytes.Buffer, pr *FuncProto) {
 		flags |= 1 << 7
 	}
 
+	// Write the name, parameter, length, and local counts, then source tag and
+	// class.
 	_ = binary.Write(b, binary.LittleEndian, uint32(pr.Name))
 	_ = binary.Write(b, binary.LittleEndian, pr.NParams)
 	_ = binary.Write(b, binary.LittleEndian, pr.Length)
@@ -178,6 +195,7 @@ func writeProto(b *bytes.Buffer, pr *FuncProto) {
 	_ = binary.Write(b, binary.LittleEndian, pr.SourceTag)
 	_ = binary.Write(b, binary.LittleEndian, pr.Class)
 
+	// Write the flags and opcode count, then one byte per opcode.
 	_ = binary.Write(b, binary.LittleEndian, flags)
 	_ = binary.Write(b, binary.LittleEndian, uint32(len(pr.Code)))
 	for _, op := range pr.Code {
@@ -186,6 +204,8 @@ func writeProto(b *bytes.Buffer, pr *FuncProto) {
 }
 
 func readString(r *bytes.Reader) (string, error) {
+	// Read the length prefix, bound it by the remaining payload, then read the
+	// bytes.
 	var n uint32
 	if err := binary.Read(r, binary.LittleEndian, &n); err != nil {
 		return "", &DecodeError{Message: "truncated string length"}
@@ -253,6 +273,7 @@ func readProgram(r *bytes.Reader, code string) (*Program, error) {
 		globals[i] = Atom(a)
 	}
 
+	// Read the proto count, bound it, and decode each prototype in order.
 	var protoCount uint32
 	if err := binary.Read(r, binary.LittleEndian, &protoCount); err != nil {
 		return nil, &DecodeError{Message: "truncated proto count"}
@@ -297,6 +318,8 @@ func readProto(r *bytes.Reader) (*FuncProto, error) {
 		return nil, &DecodeError{Message: "truncated proto nlocals"}
 	}
 
+	// Read the source tag, class flag, flags, and opcode count, then bound the
+	// count.
 	if err := binary.Read(r, binary.LittleEndian, &sourceTag); err != nil {
 		return nil, &DecodeError{Message: "truncated proto sourceTag"}
 	}
@@ -313,6 +336,7 @@ func readProto(r *bytes.Reader) (*FuncProto, error) {
 		return nil, &DecodeError{Message: "proto opcode count exceeds bounds"}
 	}
 
+	// Copy the opcode bytes into Ops and unpack the flag bits into the proto.
 	rawOps := make([]byte, opCount)
 	if _, err := io.ReadFull(r, rawOps); err != nil {
 		return nil, &DecodeError{Message: "truncated proto opcodes"}
@@ -448,6 +472,7 @@ func compileWithBudget(
 		}
 	}
 
+	// Dispatch to the custom compiler hook when set, else the default compiler.
 	if hook != nil {
 		return hook(code, typescript, atoms, syncModule)
 	}
@@ -475,6 +500,7 @@ func compileDiagnostic(code string, name string, lineOffset uint32, e *CompileEr
 
 // Execute compiles and runs code in rt, recovering any internal panic as an ExecutionFailure.
 func Execute(rt *Runtime, code Code, options *ProgramOptions) (out Outcome) {
+	// Turn any panic during compile or run into an internal error outcome.
 	defer func() {
 		if r := recover(); r != nil {
 			out = internalError()
@@ -548,6 +574,7 @@ func initBootVM(
 		}
 	}
 
+	// Append the program after the boot prototypes and report its entry index.
 	entryProto, _ := vm.AppendProgramAfterBoot(program, programAtoms)
 	return vm, entryProto
 }
@@ -555,6 +582,7 @@ func initBootVM(
 // Start compiles code (if not already compiled) and constructs a Running VM instance,
 // or returns a failed Outcome when compilation or boot setup fails.
 func Start(rt *Runtime, code Code, options *ProgramOptions) (*Running, *Outcome) {
+	// Default the options and fetch the runtime setup.
 	if options == nil {
 		options = &ProgramOptions{}
 	}
@@ -608,6 +636,8 @@ func Start(rt *Runtime, code Code, options *ProgramOptions) (*Running, *Outcome)
 		return r, nil
 	}
 
+	// Without a boot image, build a fresh VM that only defines the program's
+	// globals.
 	host := newSetupHost(setup, globals, run, nil)
 	vm := NewVM(host, setup.Limits, atoms)
 	vm.InstallHostGlobals(prog.Globals)
@@ -649,6 +679,7 @@ func configureVMRun(vm *VM, setup *RuntimeSetup, options *ProgramOptions, src st
 
 // StartForResume recompiles saved source and prepares a VM to restore a suspended snapshot.
 func StartForResume(rt *Runtime, restored Restored) (*Resumed, error) {
+	// Recompile the saved source with the budget the snapshot was taken under.
 	setup := rt.Setup()
 	atoms := FreshStrings()
 	prog, cerr := compileWithBudget(
@@ -690,11 +721,14 @@ func StartForResume(rt *Runtime, restored Restored) (*Resumed, error) {
 		return &Resumed{Running: r, Bytecode: bytecode}, nil
 	}
 
+	// Without a boot image, build a plain VM that restores the saved step count.
 	host := newSetupHost(setup, globals, run, nil)
 	vm := NewVM(host, restored.Limits, atoms)
 	vm.Host.Meter.Steps = restored.Steps
 	vm.InstallHostGlobals(prog.Globals)
 	configureVMRun(vm, setup, &ProgramOptions{}, restored.Code, restored.LineOffset)
+
+	// Load the program and wrap the VM in a Running for the resumed snapshot.
 	vm.Load(prog)
 	r := NewRunning(vm, restored.Code, restored.TypeScript)
 	r.runHook = setup.RunHook
@@ -732,6 +766,8 @@ func CallMain(vm *VM, entry int) {
 			Fields: UndefValue(),
 		},
 	})
+
+	// Invoke the closure in resumable mode and clear the flag afterwards.
 	vm.ResumableRun = true
 	val, err := vm.Call(ObjValue(mainID), UndefValue(), nil)
 	vm.ResumableRun = false
@@ -834,6 +870,8 @@ func collectWarnings(vm *VM, code string) []Diagnostic {
 		return unhandled[i].Promise < unhandled[j].Promise
 	})
 
+	// Diagnose each unhandled rejection, exposing its recorded throw site to the
+	// diagnosis.
 	warns := make([]Diagnostic, 0, len(unhandled))
 	for _, u := range unhandled {
 		vm.ThrownVal = nil
@@ -903,6 +941,7 @@ func diagnoseText(vm *VM, e Value, code string) (DiagnosticKind, string, *Locati
 		thrown = *vm.ThrownInfo
 	}
 
+	// Diagnose Error objects from their structured failure or their stack.
 	if id, ok := e.AsObj(); ok && int(id) < len(vm.Heap) && vm.Heap[id].Kind == KindError {
 		if vm.Heap[id].ErrFailure != nil {
 			return diagnoseStructuredError(vm, id, vm.Heap[id].ErrFailure, code)
@@ -946,6 +985,7 @@ func diagnoseStructuredError(vm *VM, id ID, f *ErrorFailure, code string) (Diagn
 		trace = *f.Trace
 	}
 
+	// Pick the message by whether the failure came from the host or the program.
 	var msg string
 	switch {
 	case f.Host && f.Message == "":
@@ -976,6 +1016,8 @@ func diagnoseErrorObj(vm *VM, id ID, thrown Thrown, code string) (DiagnosticKind
 		stack = vm.Peek(id, sk)
 	}
 
+	// Prefer the stack text over ErrorToString, and use a module frame as the
+	// location when one exists.
 	text := vm.ErrorToString(id)
 	if stack.Kind == ValStr && vm.Text(stack.Str) != "" {
 		text = vm.Text(stack.Str)
@@ -984,6 +1026,8 @@ func diagnoseErrorObj(vm *VM, id ID, thrown Thrown, code string) (DiagnosticKind
 		return DiagExecutionFailure, text, loc, nil
 	}
 
+	// Otherwise locate the throw offset in its source and append the matching
+	// frame line.
 	file, srcCode, lineOffset := resolveSource(vm, thrown.Source, code)
 	var loc *Location
 	if thrown.Offset != nil {
@@ -1095,6 +1139,8 @@ func splitJSLineTerminators(s string) []string {
 // programRange returns the byte offset range [start, end) of 1-based lines [first, last] inclusive.
 func programRange(code string, lines [2]uint32) [2]uint32 {
 	startOf := func(line uint32) uint32 {
+		// Walk past line-1 newlines to find where line begins, or the end of code
+		// if it has fewer lines.
 		if line <= 1 {
 			return 0
 		}
@@ -1119,6 +1165,7 @@ func programRange(code string, lines [2]uint32) [2]uint32 {
 
 // boundOutput enforces max_output_bytes independently on result, warnings, and logs.
 func boundOutput(outcome Outcome, maxBytes *int, dropped int) Outcome {
+	// Without a limit nothing is truncated, and a negative limit counts as zero.
 	if maxBytes == nil {
 		return outcome
 	}
@@ -1175,6 +1222,8 @@ func boundOutput(outcome Outcome, maxBytes *int, dropped int) Outcome {
 	logBudget := max - cappedVal
 	usedLogs := 0
 	kept := 0
+
+	// Keep log lines while their running size fits the log budget.
 	for _, line := range outcome.Logs {
 		usedLogs += len(line.ToStringLossy()) + 1
 		if usedLogs > logBudget {

@@ -79,15 +79,18 @@ type LiveRun struct {
 
 // loop runs the program, then hands over what the posts still hold and reports the exit.
 func (l *LiveRun) loop() {
+	// Run the program to its end.
 	defer close(l.done)
 	l.computing()
 	outcome := l.runtime().Execute(l.compiled)
 
+	// Read what ended the run, under the lock.
 	l.mu.Lock()
 	l.busy = false
 	endedErr, stopped, overran := l.endedErr, l.stopped, l.why == whyOverrun
 	l.mu.Unlock()
 
+	// Turn what ended the run into its exit and its error.
 	exit, exitErr := LiveExitCompleted, (*IsoJSError)(nil)
 	switch {
 	case endedErr != nil:
@@ -123,6 +126,8 @@ func (l *LiveRun) loop() {
 
 // end marks the run ended, ends the encoder's posts, and wakes anything still waiting.
 func (l *LiveRun) end() {
+	// End the encoder's posts, mark the run ended and release anything still
+	// waiting.
 	if enc := l.lockEncoder(); enc != nil {
 		enc.Ended()
 		l.encMu.Unlock()
@@ -138,6 +143,7 @@ func (l *LiveRun) end() {
 
 // runtime configures the VM with the input global, __host, and the run's limits.
 func (l *LiveRun) runtime() *core.RuntimeBuilder {
+	// Provide the input global and the __host functions.
 	rt := core.NewRuntime().
 		WithGlobals(func(_ *core.Run) []core.NamedGlobal {
 			return []core.NamedGlobal{
@@ -164,6 +170,8 @@ func (l *LiveRun) runtime() *core.RuntimeBuilder {
 }
 
 func (l *LiveRun) hostInput(args []core.HostValue, _ *core.CallContext) (core.HostValue, error) {
+	// Fail when the run is stopping, then give the program a copy of its input,
+	// which an encoder may rewrite.
 	if err := l.check(); err != nil {
 		return core.Undefined(), err
 	}
@@ -181,6 +189,8 @@ func (l *LiveRun) hostInput(args []core.HostValue, _ *core.CallContext) (core.Ho
 }
 
 func (l *LiveRun) hostPost(args []core.HostValue, call *core.CallContext) (core.HostValue, error) {
+	// Check that the run is going, enter host code and refuse function arguments
+	// the encoder cannot take.
 	if err := l.check(); err != nil {
 		return core.Undefined(), err
 	}
@@ -189,6 +199,8 @@ func (l *LiveRun) hostPost(args []core.HostValue, call *core.CallContext) (core.
 	if err := l.unmarked(args, 1, "__host.post"); err != nil {
 		return core.Undefined(), err
 	}
+
+	// Record where the program posted from.
 	var at *core.Location
 	if call != nil && call.Location != nil {
 		loc := *call.Location
@@ -197,6 +209,8 @@ func (l *LiveRun) hostPost(args []core.HostValue, call *core.CallContext) (core.
 	l.mu.Lock()
 	l.postAt = at
 	l.mu.Unlock()
+
+	// Queue the message.
 	message := core.Undefined()
 	if len(args) > 0 {
 		message = args[0]
@@ -205,6 +219,8 @@ func (l *LiveRun) hostPost(args []core.HostValue, call *core.CallContext) (core.
 }
 
 func (l *LiveRun) hostNow(args []core.HostValue, _ *core.CallContext) (core.HostValue, error) {
+	// Check that the run is going and refuse arguments, then answer with the run's
+	// clock.
 	if err := l.check(); err != nil {
 		return core.Undefined(), err
 	}
@@ -272,6 +288,8 @@ func (l *LiveRun) received(message core.HostValue) {
 }
 
 func (l *LiveRun) hostSleep(args []core.HostValue, _ *core.CallContext) (core.HostValue, error) {
+	// Refuse function arguments and read the duration, which is zero unless it is
+	// a number.
 	if err := l.unmarked(args, 0, "__host.sleep"); err != nil {
 		return core.Undefined(), err
 	}
@@ -327,6 +345,7 @@ func (l *LiveRun) hostSleep(args []core.HostValue, _ *core.CallContext) (core.Ho
 }
 
 func (l *LiveRun) hostFetch(args []core.HostValue, _ *core.CallContext) (core.HostValue, error) {
+	// Refuse function arguments and start the fetch from the request.
 	if err := l.unmarked(args, 0, "__host.fetch"); err != nil {
 		return core.Undefined(), err
 	}
@@ -368,11 +387,13 @@ func (l *LiveRun) hostFetch(args []core.HostValue, _ *core.CallContext) (core.Ho
 // startFetch checks a fetch against the capability and budget and starts it on a worker
 // goroutine; its result arrives in the slot (under mu), which wakes the run.
 func (l *LiveRun) startFetch(request *core.HostValue) *fetchSlot {
+	// Count the fetch as in flight and define how it finishes.
 	slot := &fetchSlot{}
 	l.mu.Lock()
 	l.fetching++
 	l.mu.Unlock()
 	finish := func(value core.HostValue, rej *FetchRejection) {
+		// Store the outcome in the slot, then wake the run.
 		l.mu.Lock()
 		slot.done = true
 		slot.value = value
@@ -383,6 +404,9 @@ func (l *LiveRun) startFetch(request *core.HostValue) *fetchSlot {
 		l.mu.Unlock()
 		l.wakeAll()
 	}
+
+	// Finish at once when the widget cannot fetch, the request is invalid or the
+	// budget is spent.
 	if l.options.HTTPSHosts == nil || l.transport == nil {
 		finish(core.Undefined(), DeniedRejection("this widget has no https capability"))
 		return slot
@@ -396,6 +420,8 @@ func (l *LiveRun) startFetch(request *core.HostValue) *fetchSlot {
 		finish(core.Undefined(), rej)
 		return slot
 	}
+
+	// Run the fetch on a worker goroutine.
 	hosts := append([]string(nil), l.options.HTTPSHosts...)
 	go func() {
 		value, rej := PerformFetch(l.ctx, l.transport, hosts, l.options.AllowLocalNetwork, parsed, nil)
@@ -407,6 +433,7 @@ func (l *LiveRun) startFetch(request *core.HostValue) *fetchSlot {
 
 // check fails a host call once the run is stopping or went over its slice budget.
 func (l *LiveRun) check() error {
+	// Fail when the run was interrupted or went over its slice budget.
 	if l.interrupted.Load() {
 		return errInterrupted
 	}
@@ -436,6 +463,7 @@ func (l *LiveRun) unmarked(args []core.HostValue, from int, label string) error 
 // post queues a post and returns what the program's post call returns: undefined, or with
 // an encoder what it says. An encoder's failure is thrown at the post.
 func (l *LiveRun) post(message core.HostValue) (core.HostValue, error) {
+	// Queue a JSON post when there is no encoder.
 	enc := l.lockEncoder()
 	if enc == nil {
 		text := core.Data{Value: message}.ToJSONString()
@@ -498,6 +526,7 @@ func (l *LiveRun) lockEncoder() EncodePosts {
 
 // tellDelivered tells the encoder (encMu held) of the messages delivered since.
 func (l *LiveRun) tellDelivered() {
+	// Take the delivered messages under the lock and tell the encoder of each.
 	l.mu.Lock()
 	delivered := l.delivered
 	l.delivered = nil
@@ -522,6 +551,7 @@ func (l *LiveRun) scheduleDue(at time.Time) {
 
 // takeHeld moves the encoder's due posts, or with all every held-back one, into the outbox.
 func (l *LiveRun) takeHeld(all bool) {
+	// Reset the woken flag when taking only due posts, then lock the encoder.
 	if !all {
 		l.woken.Store(false)
 	}
@@ -562,6 +592,7 @@ func (l *LiveRun) flush() {
 // handOver hands the queued posts to the app: JSON posts together as one JSON array, and
 // each encoded post's bytes.
 func (l *LiveRun) handOver() {
+	// Take the queued output under the lock, then pass it to the handler.
 	l.mu.Lock()
 	posts, bytes := l.outJSON, l.outBytes
 	l.outJSON, l.outBytes = nil, nil
@@ -644,6 +675,7 @@ func (l *LiveRun) waiting() {
 }
 
 func (l *LiveRun) startStretchLocked() {
+	// Start the stretch now and arm the slice watch when none is armed.
 	now := time.Now()
 	l.busy = true
 	l.sliceStart = now
@@ -664,6 +696,8 @@ func (l *LiveRun) sliceBudget() time.Duration {
 // enterHost starts host code on the run's goroutine, whose time isn't the program's; call
 // the function it returns as the host code ends.
 func (l *LiveRun) enterHost() func() {
+	// Count the entry into host code, timing it from the outermost one, and return
+	// the function that ends it.
 	l.mu.Lock()
 	if l.hostDepth == 0 {
 		l.hostSince = time.Now()
@@ -683,12 +717,15 @@ func (l *LiveRun) enterHost() func() {
 // Watch is the timer's slice budget check (Control): a stretch of compute past its budget,
 // less the time spent in host code, ends the run at its next host call.
 func (l *LiveRun) Watch() {
+	// Disarm the watch and stop unless a stretch of compute is going.
 	l.mu.Lock()
 	l.armed = false
 	if !l.busy || l.ended || l.why != whyNone {
 		l.mu.Unlock()
 		return
 	}
+
+	// Measure the stretch's time with the host's left out.
 	now := time.Now()
 	host := l.hostTime
 	if l.hostDepth > 0 {
@@ -696,6 +733,8 @@ func (l *LiveRun) Watch() {
 	}
 	vm := now.Sub(l.sliceStart) - host
 	left := l.sliceBudget() - vm
+
+	// Re-arm the watch for the time left, or mark the run as overrun.
 	switch {
 	case l.hostDepth > 0:
 		l.armed = true
@@ -746,6 +785,7 @@ func (l *LiveRun) Deliver(messageJSON string) error {
 // DeliverValue enqueues message for __host.receive, without JSON; it is held while paused.
 // It fails once the run has ended or while its inbox is full.
 func (l *LiveRun) DeliverValue(message core.HostValue) error {
+	// Queue the message unless the run ended or its inbox is full.
 	l.mu.Lock()
 	if l.ended {
 		l.mu.Unlock()
@@ -824,17 +864,22 @@ func (l *LiveRun) GpuPixels(key string) (uint32, uint32, []byte, bool) {
 // stops, and delivered messages and finished fetches are held. No-op when already paused or
 // ended.
 func (l *LiveRun) Pause() {
+	// Do nothing when the run is paused or ended.
 	l.mu.Lock()
 	if l.ended || l.paused {
 		l.mu.Unlock()
 		return
 	}
+
+	// Freeze the clock and record when the pause began.
 	now := time.Now()
 	l.offsetMs += float64(now.Sub(l.base)) / float64(time.Millisecond)
 	l.paused = true
 	l.pausedAt = now
 	l.pausedWall = wallMs()
 	l.mu.Unlock()
+
+	// Wake the host calls so they see the pause.
 	l.wakeAll()
 }
 
@@ -848,6 +893,7 @@ func (l *LiveRun) Restore() {
 // Resume continues a paused run; the program first receives {type: "resumed", pausedMs}.
 // It fails with ErrorInvalidState once the run ended or when it isn't paused.
 func (l *LiveRun) Resume() error {
+	// Fail unless the run is paused, then measure how long it was paused.
 	l.mu.Lock()
 	if l.ended {
 		l.mu.Unlock()
@@ -870,6 +916,7 @@ func (l *LiveRun) Resume() error {
 }
 
 func (l *LiveRun) unpause() bool {
+	// Clear the pause and restart the clock when it was paused.
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if !l.paused {
@@ -884,6 +931,8 @@ func (l *LiveRun) unpause() bool {
 // Resume continues it here. It fails with ErrorInvalidState unless paused, and with
 // ErrorSnapshot while a fetch is in flight.
 func (l *LiveRun) Snapshot() ([]byte, error) {
+	// Refuse unless the run is paused with no fetch in flight, then copy its clock
+	// and sleeps.
 	l.mu.Lock()
 	if l.ended {
 		l.mu.Unlock()
@@ -929,6 +978,7 @@ func (l *LiveRun) Snapshot() ([]byte, error) {
 // Stop interrupts the live run and waits for its goroutine to finish: a waiting program wakes
 // to an interrupted host call, and in-flight fetches are canceled.
 func (l *LiveRun) Stop() {
+	// Mark the run as stopped under the lock.
 	l.mu.Lock()
 	if !l.ended {
 		l.stopped = true

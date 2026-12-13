@@ -2,7 +2,9 @@ package collector
 
 // WeakTable stores ephemeron entries for WeakMap and WeakSet objects.
 type WeakTable struct {
+	// Entries holds the entries in insertion order.
 	Entries []WeakEntry
+	// Live is the number of live entries.
 	Live    int
 	nextPos uint64
 	index   map[Id]int
@@ -17,6 +19,7 @@ func NewWeakTable() *WeakTable {
 
 // Set inserts or updates key -> val in the weak table.
 func (w *WeakTable) Set(key Id, val Value) {
+	// Create the index on first use and update the value when the key is present.
 	if w.index == nil {
 		w.index = make(map[Id]int)
 	}
@@ -38,6 +41,7 @@ func (w *WeakTable) Set(key Id, val Value) {
 
 // Delete removes key from the weak table, returning whether it was present.
 func (w *WeakTable) Delete(key Id) bool {
+	// Ignore a delete when there is no index or the key is absent.
 	if w.index == nil {
 		return false
 	}
@@ -98,6 +102,7 @@ func (w *WeakTable) findPos(pos uint64) int {
 // ScanWeak visits up to limit entries starting from logical position *pos.
 // Returns the number of entries scanned.
 func (w *WeakTable) ScanWeak(pos *uint64, limit int, fn func(key Value, val Value)) int {
+	// Stop for an empty table or limit, then find the entry at the scan position.
 	if w == nil || limit <= 0 {
 		return 0
 	}
@@ -118,6 +123,7 @@ func (w *WeakTable) ScanWeak(pos *uint64, limit int, fn func(key Value, val Valu
 // SweepWeak deletes entries whose keys fail keep(key), scanning up to limit slots from *pos.
 // Returns the number of entries inspected.
 func (w *WeakTable) SweepWeak(pos *uint64, limit int, keep func(key Id) bool) int {
+	// Stop for an empty table or limit, then find the entry at the scan position.
 	if w == nil || limit <= 0 {
 		return 0
 	}
@@ -140,6 +146,8 @@ func (w *WeakTable) SweepWeak(pos *uint64, limit int, keep func(key Id) bool) in
 
 // CompactWithin compacts tombstones when live entries are less than half the slice length.
 func (w *WeakTable) CompactWithin(limit int) int {
+	// Compact only when at most half of the entries are live and the table fits
+	// the limit.
 	if w == nil || w.Live*2 >= len(w.Entries) || len(w.Entries) == 0 {
 		return 0
 	}

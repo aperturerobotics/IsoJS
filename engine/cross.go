@@ -470,6 +470,8 @@ func (w *crossWalk) classify(val vm.Value, depth int) (core.HostValue, bool, err
 	if val.Kind != vm.KindObj || v.IsCallable(val) {
 		return core.HostValue{}, false, nil
 	}
+
+	// Expand a host form, then reject byte buffers and circular references.
 	id := val.Obj
 	if form, ok := crossHostForm(v, id); ok {
 		return w.classify(form, depth)

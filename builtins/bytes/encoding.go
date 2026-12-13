@@ -152,8 +152,11 @@ func HexEncode(data []byte) string {
 
 // Decoder holds configuration for a TextDecoder instance.
 type Decoder struct {
-	Encoding  string
-	Fatal     bool
+	// Encoding is the encoding label.
+	Encoding string
+	// Fatal makes decoding fail on invalid UTF-8 instead of replacing it.
+	Fatal bool
+	// IgnoreBOM keeps a leading UTF-8 byte order mark instead of stripping it.
 	IgnoreBOM bool
 }
 
@@ -216,6 +219,8 @@ func setupEncoding(m *vm.VM) {
 	m.DefineHidden(encProto, m.Atoms.Intern("encoding"), m.StaticStr("utf-8"))
 	m.Ctor("TextEncoder", 0, textEncoderCtor(encProto), encProto, vm.Undef())
 
+	// Register decode on the realm's decoder prototype, and the TextDecoder
+	// constructor.
 	decProto := m.Realm.DecoderProto
 	m.Method(decProto, "decode", 0, textDecoderDecode)
 	m.Ctor("TextDecoder", 0, textDecoderCtor, decProto, vm.Undef())

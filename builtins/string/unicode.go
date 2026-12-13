@@ -77,6 +77,8 @@ func trailingHighSurrogate(b []byte) (uint16, bool) {
 // joinStrings concatenates WTF-8 strings, pairing a high surrogate at the end of one part with a low surrogate at
 // the start of the next.
 func joinStrings(parts ...string) string {
+	// Size the builder from the total length, then append each part through it so
+	// that surrogate pairs meeting at a seam are joined.
 	total := 0
 	for _, p := range parts {
 		total += len(p)
@@ -208,16 +210,22 @@ func unitBoundary(s string, idx int) (int, bool) {
 
 // codeUnitAt returns the UTF-16 code unit of s at index i.
 func codeUnitAt(s string, i int) (uint16, bool) {
+	// Negative indexes have no unit, and an ASCII prefix answers directly.
 	if i < 0 {
 		return 0, false
 	}
 	if i < len(s) && isASCII(s[:i+1]) {
 		return uint16(s[i]), true
 	}
+
+	// Locate the code point that holds the unit; past the end there is none.
 	off, second := unitBoundary(s, i)
 	if off >= len(s) {
 		return 0, false
 	}
+
+	// A code point below the supplementary range is its own unit; otherwise the
+	// first unit is its high surrogate and the second its low surrogate.
 	cp, _ := decodeWTF8(s[off:])
 	if cp < supplementaryMin {
 		return uint16(cp), true
@@ -231,17 +239,24 @@ func codeUnitAt(s string, i int) (uint16, bool) {
 
 // slice16 returns the code units [start, end) of s, which must satisfy 0 <= start <= end <= len16(s).
 func slice16(s string, start, end int) string {
+	// An empty range is empty, and ASCII text slices by bytes.
 	if start >= end {
 		return ""
 	}
 	if isASCII(s) {
 		return s[start:end]
 	}
+
+	// Locate the byte offsets of both bounds; when neither splits a surrogate
+	// pair, the bytes are a plain slice.
 	bs, splitStart := unitBoundary(s, start)
 	be, splitEnd := unitBoundary(s, end)
 	if !splitStart && !splitEnd {
 		return s[bs:be]
 	}
+
+	// Otherwise rebuild the ends: a split start keeps the low surrogate of its
+	// pair, and a split end keeps the high surrogate of its pair.
 	var b wtf8Builder
 	if splitStart {
 		lo, _ := codeUnitAt(s[bs:], 1)
@@ -326,6 +341,9 @@ const (
 
 // toUpperFull maps s to uppercase with the full Unicode mappings (for example, ß becomes SS).
 func toUpperFull(s string) string {
+	// Map ASCII directly; otherwise map each code point through the special
+	// multi-character sequences, then the simple mapping, leaving lone surrogates
+	// as they are.
 	if isASCII(s) {
 		return strings.ToUpper(s)
 	}
@@ -350,6 +368,9 @@ func toUpperFull(s string) string {
 
 // toLowerFull maps s to lowercase with the full Unicode mappings, including the final sigma rule.
 func toLowerFull(s string) string {
+	// Map ASCII directly; otherwise map each code point through the final sigma
+	// rule, the special multi-character sequences, and the simple mapping, leaving
+	// lone surrogates as they are.
 	if isASCII(s) {
 		return strings.ToLower(s)
 	}
@@ -384,6 +405,8 @@ func toLowerFull(s string) string {
 // isFinalSigma reports whether the sigma at s[at:next] ends a word: a cased letter precedes it and none follows,
 // skipping case-ignorable characters on both sides.
 func isFinalSigma(s string, at, next int) bool {
+	// Look back past case-ignorable characters for a cased letter, then look ahead
+	// past them for one that would make the sigma not final.
 	before := false
 	for j := at; j > 0; {
 		cp, size := utf8.DecodeLastRuneInString(s[:j])
@@ -431,9 +454,13 @@ type NormalForm uint8
 
 // Unicode normalization forms.
 const (
+	// NFC is canonical composition.
 	NFC NormalForm = iota
+	// NFD is canonical decomposition.
 	NFD
+	// NFKC is compatibility composition.
 	NFKC
+	// NFKD is compatibility decomposition.
 	NFKD
 )
 
@@ -467,9 +494,12 @@ const (
 
 // normalize returns s in the normalization form f. Lone surrogates pass through as starters.
 func normalize(s string, f NormalForm) string {
+	// ASCII text is already normalized in every form.
 	if isASCII(s) {
 		return s
 	}
+
+	// Decompose every code point, with the compatibility mappings for the K forms.
 	tables := loadUnicodeTables()
 	compat := f == NFKC || f == NFKD
 	cps := make([]rune, 0, len(s))
@@ -478,10 +508,15 @@ func normalize(s string, f NormalForm) string {
 		i += size
 		cps = tables.decompose(cps, cp, compat)
 	}
+
+	// Order the combining marks canonically and, for the composing forms, compose
+	// them again.
 	tables.canonicalOrder(cps)
 	if f == NFC || f == NFKC {
 		cps = tables.compose(cps)
 	}
+
+	// Encode the code points back to WTF-8.
 	buf := make([]byte, 0, len(s))
 	for _, cp := range cps {
 		buf = appendWTF8(buf, cp)
@@ -529,6 +564,8 @@ func (t *unicodeTables) canonicalOrder(cps []rune) {
 
 // compose applies canonical composition in place and returns the shortened slice.
 func (t *unicodeTables) compose(cps []rune) []rune {
+	// Walk the code points, merging each with the last starter when they compose
+	// and appending it otherwise.
 	out := cps[:0]
 	starter := -1
 	var lastClass uint8
@@ -564,6 +601,8 @@ func (t *unicodeTables) primaryComposite(a, b rune) (rune, bool) {
 
 // combiningClass returns the canonical combining class of cp.
 func (t *unicodeTables) combiningClass(cp rune) uint8 {
+	// Code points below U+0300 have class 0; otherwise search the runs for the one
+	// that holds the code point.
 	if cp < 0x300 {
 		return 0
 	}
@@ -593,35 +632,30 @@ type unicodeTables struct {
 	specialLower  map[rune][]rune
 }
 
-var (
-	tablesOnce sync.Once
-	tables     *unicodeTables
-)
+// loadUnicodeTables returns the Unicode data, decoding it on first use.
+var loadUnicodeTables = sync.OnceValue(buildUnicodeTables)
 
-// loadUnicodeTables decodes the Unicode data on first use.
-func loadUnicodeTables() *unicodeTables {
-	tablesOnce.Do(func() {
-		t := &unicodeTables{
-			canonical:     parseMapping(canonicalDecompositionData),
-			compatibility: parseMapping(compatibilityDecompositionData),
-			specialUpper:  parseMapping(specialUpperData),
-			specialLower:  parseMapping(specialLowerData),
-			composition:   make(map[uint64]rune),
-		}
-		for _, entry := range splitEntries(compositionData) {
-			pair, to, _ := strings.Cut(entry, "=")
-			a, b, _ := strings.Cut(pair, ".")
-			t.composition[pairKey(hexRune(a), hexRune(b))] = hexRune(to)
-		}
-		for _, entry := range splitEntries(combiningClassData) {
-			span, class, _ := strings.Cut(entry, ":")
-			first, last, _ := strings.Cut(span, "-")
-			cc, _ := strconv.ParseUint(class, 10, 8)
-			t.classes = append(t.classes, classRun{first: hexRune(first), last: hexRune(last), class: uint8(cc)})
-		}
-		tables = t
-	})
-	return tables
+// buildUnicodeTables decodes the generated mapping, composition, and combining class data into lookup tables.
+func buildUnicodeTables() *unicodeTables {
+	t := &unicodeTables{
+		canonical:     parseMapping(canonicalDecompositionData),
+		compatibility: parseMapping(compatibilityDecompositionData),
+		specialUpper:  parseMapping(specialUpperData),
+		specialLower:  parseMapping(specialLowerData),
+		composition:   make(map[uint64]rune),
+	}
+	for _, entry := range splitEntries(compositionData) {
+		pair, to, _ := strings.Cut(entry, "=")
+		a, b, _ := strings.Cut(pair, ".")
+		t.composition[pairKey(hexRune(a), hexRune(b))] = hexRune(to)
+	}
+	for _, entry := range splitEntries(combiningClassData) {
+		span, class, _ := strings.Cut(entry, ":")
+		first, last, _ := strings.Cut(span, "-")
+		cc, _ := strconv.ParseUint(class, 10, 8)
+		t.classes = append(t.classes, classRun{first: hexRune(first), last: hexRune(last), class: uint8(cc)})
+	}
+	return t
 }
 
 // pairKey packs two code points into one map key.
@@ -665,6 +699,10 @@ const (
 
 // isValidLanguageTag reports whether tag is a well-formed BCP 47 language tag; underscores are rejected.
 func isValidLanguageTag(tag string) bool {
+	// Reject empty tags and underscores and check the primary language subtag,
+	// then walk the other subtags: before the first singleton each must be a
+	// script, region, or variant, singletons start extensions, and a private-use
+	// sequence ends the tag.
 	if tag == "" || strings.Contains(tag, "_") {
 		return false
 	}
@@ -760,6 +798,8 @@ func isASCIIAlnum(s string) bool {
 
 // quoteString formats s as a double-quoted string literal for error messages.
 func quoteString(s string) string {
+	// Escape quotes, backslashes, tabs, line breaks, and lone surrogates, and
+	// write every other code point as it is.
 	var b strings.Builder
 	b.WriteByte('"')
 	for i := 0; i < len(s); {

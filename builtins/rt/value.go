@@ -27,23 +27,36 @@ const MaxStringLen = 1 << 24
 
 // Well-known symbol identifiers.
 const (
-	SymIterator      uint32 = 1
+	// SymIterator is the identifier of Symbol.iterator.
+	SymIterator uint32 = 1
+	// SymAsyncIterator is the identifier of Symbol.asyncIterator.
 	SymAsyncIterator uint32 = 2
-	SymToStringTag   uint32 = 3
+	// SymToStringTag is the identifier of Symbol.toStringTag.
+	SymToStringTag uint32 = 3
 )
 
 // ValueKind discriminates JavaScript values stored in a Value.
 type ValueKind uint8
 
 const (
+	// KindUndef is the undefined value.
 	KindUndef ValueKind = iota
+	// KindUninit is the uninitialized receiver sentinel passed to constructor
+	// calls.
 	KindUninit
+	// KindNull is the null value.
 	KindNull
+	// KindBool is a boolean.
 	KindBool
+	// KindNum is a number.
 	KindNum
+	// KindStr is a string.
 	KindStr
+	// KindSym is a symbol, identified by Sym.
 	KindSym
+	// KindBig is a BigInt, held in Big.
 	KindBig
+	// KindObj is an object reference.
 	KindObj
 )
 
@@ -51,22 +64,34 @@ const (
 type HelperOp uint8
 
 const (
+	// HelperMap applies a mapper to each value.
 	HelperMap HelperOp = iota
+	// HelperFilter keeps the values for which the predicate is truthy.
 	HelperFilter
+	// HelperTake stops after a limit of values.
 	HelperTake
+	// HelperDrop skips a limit of leading values.
 	HelperDrop
+	// HelperFlatMap flattens the iterables the mapper returns.
 	HelperFlatMap
 )
 
 // Value is a tagged JavaScript value.
 type Value struct {
+	// Kind is the tag that selects which other fields are meaningful.
 	Kind ValueKind
+	// Bool holds the value of a KindBool value.
 	Bool bool
-	Num  float64
-	Str  string
-	Sym  uint32
-	Big  BigNum
-	Obj  Id
+	// Num holds the value of a KindNum value.
+	Num float64
+	// Str holds the text of a KindStr value.
+	Str string
+	// Sym holds the identifier of a KindSym value.
+	Sym uint32
+	// Big holds the integer of a KindBig value.
+	Big BigNum
+	// Obj holds the heap id of a KindObj value.
+	Obj Id
 }
 
 // UndefValue returns the undefined Value.
@@ -204,19 +229,33 @@ func ToMapKey(v Value) MapKey {
 type Elem uint8
 
 const (
+	// ElemArrayBuffer is an ArrayBuffer.
 	ElemArrayBuffer Elem = iota
+	// ElemDataView is a DataView.
 	ElemDataView
+	// ElemInt8 is an Int8Array.
 	ElemInt8
+	// ElemUint8 is a Uint8Array.
 	ElemUint8
+	// ElemUint8Clamped is a Uint8ClampedArray.
 	ElemUint8Clamped
+	// ElemInt16 is an Int16Array.
 	ElemInt16
+	// ElemUint16 is a Uint16Array.
 	ElemUint16
+	// ElemInt32 is an Int32Array.
 	ElemInt32
+	// ElemUint32 is a Uint32Array.
 	ElemUint32
+	// ElemFloat16 is a Float16Array.
 	ElemFloat16
+	// ElemFloat32 is a Float32Array.
 	ElemFloat32
+	// ElemFloat64 is a Float64Array.
 	ElemFloat64
+	// ElemBigInt64 is a BigInt64Array.
 	ElemBigInt64
+	// ElemBigUint64 is a BigUint64Array.
 	ElemBigUint64
 )
 
@@ -340,6 +379,8 @@ func TrimJSWhitespace(s string) string {
 
 // ParseFloatPrefix implements ECMAScript parseFloat prefix parsing.
 func ParseFloatPrefix(s string) float64 {
+	// Skip leading whitespace, and return NaN for an empty rest, or an infinity
+	// for the Infinity literals.
 	t := strings.TrimLeftFunc(s, IsJSWhitespace)
 	if t == "" {
 		return math.NaN()
@@ -350,6 +391,9 @@ func ParseFloatPrefix(s string) float64 {
 	if strings.HasPrefix(t, "-Infinity") {
 		return math.Inf(-1)
 	}
+
+	// Read an optional sign, then the integer and fraction digits, requiring at
+	// least one digit.
 	i := 0
 	if t[i] == '+' || t[i] == '-' {
 		i++
@@ -369,6 +413,8 @@ func ParseFloatPrefix(s string) float64 {
 	if !digits {
 		return math.NaN()
 	}
+
+	// Read an optional exponent, keeping it only when it has digits.
 	expStart := i
 	if i < len(t) && (t[i] == 'e' || t[i] == 'E') {
 		j := i + 1
@@ -399,6 +445,8 @@ func ParseFloatPrefix(s string) float64 {
 
 // FormatNumber formats a float64 using JavaScript number-to-string conventions.
 func FormatNumber(n float64) string {
+	// Spell out NaN, the infinities and zero, and use the shortest round-trip form
+	// for any other number.
 	if math.IsNaN(n) {
 		return "NaN"
 	}

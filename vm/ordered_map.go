@@ -4,9 +4,13 @@ import "math"
 
 // MapKey is a canonical SameValueZero hash key for JS Map, Set, WeakMap, and WeakSet.
 type MapKey struct {
+	// Kind is the kind of the key's value.
 	Kind ValueKind
+	// Bits is the numeric payload of the key, such as the number's bits or the
+	// object id.
 	Bits uint64
-	Big  string
+	// Big is the decimal text of a host-created BigInt key.
+	Big string
 }
 
 // CanonicalMapKey computes the SameValueZero key for v.

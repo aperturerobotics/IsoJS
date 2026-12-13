@@ -36,6 +36,8 @@ func DecodeUTF8(buf []byte) string {
 // UTF-8 sequence at the start of b (Unicode Table 3-7): a lead byte followed by
 // as many valid continuation bytes as it allows before the sequence breaks.
 func invalidPrefixLen(b []byte) int {
+	// Classify the lead byte of a UTF-8 sequence and the range its first
+	// continuation byte must fall in.
 	need, lo, hi := 0, byte(0x80), byte(0xBF)
 	switch c := b[0]; {
 	case c >= 0xC2 && c <= 0xDF:
@@ -178,6 +180,7 @@ func (p *jsonParser) parseWord() jsonTok {
 		return jsonTok{kind: tokLit, lit: NullValue()}
 	}
 
+	// Scan the identifier and return it as a word token.
 	end := 0
 	for end < len(rest) && isIdentContinue(rest[end]) {
 		end++

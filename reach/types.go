@@ -29,10 +29,15 @@ const (
 // Ref is a single reference discovered during a reachability walk: an object,
 // a string, a closure cell, or an atom.
 type Ref struct {
+	// Kind selects which of the other fields the reference holds.
 	Kind RefKind
-	Obj  Id
-	Str  StrId
+	// Obj is the object of a RefObj reference.
+	Obj Id
+	// Str is the string of a RefStr reference.
+	Str StrId
+	// Cell is the cell index of a RefCell reference.
 	Cell uint32
+	// Atom is the atom of a RefAtom reference.
 	Atom Atom
 }
 
@@ -52,9 +57,13 @@ func AtomRef(a Atom) Ref { return Ref{Kind: RefAtom, Atom: a} }
 type ValueKind uint8
 
 const (
+	// ValOther is a value that holds no reference, such as a number or boolean.
 	ValOther ValueKind = iota
+	// ValObj is an object value.
 	ValObj
+	// ValBig is a BigInt value.
 	ValBig
+	// ValStr is a string value.
 	ValStr
 )
 
@@ -71,7 +80,9 @@ func StrValue(id StrId) Value { return Value{Kind: ValStr, Str: id} }
 type FrameKind uint8
 
 const (
+	// FrameNormal is a frame that runs ordinary code.
 	FrameNormal FrameKind = iota
+	// FrameGenerator is a frame that runs a generator.
 	FrameGenerator
 )
 
@@ -79,7 +90,9 @@ const (
 type ResumeKind uint8
 
 const (
+	// ResumeNormal is a frame that resumes where it stopped.
 	ResumeNormal ResumeKind = iota
+	// ResumeCollect is a frame that resumes by collecting into an object.
 	ResumeCollect
 )
 
@@ -87,8 +100,11 @@ const (
 type GenStateKind uint8
 
 const (
+	// GenDone is a generator that has finished.
 	GenDone GenStateKind = iota
+	// GenSuspended is a generator waiting to be resumed.
 	GenSuspended
+	// GenRunning is a generator that is running.
 	GenRunning
 )
 
@@ -96,16 +112,28 @@ const (
 type ReactionKind uint8
 
 const (
+	// ReactionThen is the reaction of a then call.
 	ReactionThen ReactionKind = iota
+	// ReactionAwait is the reaction that resumes an awaiting function.
 	ReactionAwait
+	// ReactionProgram is the reaction that settles the program's result.
 	ReactionProgram
+	// ReactionCross is the reaction that continues a crossing walk once a promise
+	// it awaits settles.
 	ReactionCross
+	// ReactionResolve is the reaction that resolves another promise.
 	ReactionResolve
+	// ReactionComb is the reaction of a promise combinator.
 	ReactionComb
+	// ReactionFinally is the reaction of a finally call.
 	ReactionFinally
+	// ReactionRestore is the reaction that reinstates a saved outcome.
 	ReactionRestore
+	// ReactionAwaitGen is the reaction that resumes a generator awaiting a value.
 	ReactionAwaitGen
+	// ReactionGenReturn is the reaction that finishes a generator return.
 	ReactionGenReturn
+	// ReactionFromSync is the reaction of an async-from-sync iterator.
 	ReactionFromSync
 )
 
@@ -113,7 +141,9 @@ const (
 type JobKind uint8
 
 const (
+	// JobReaction is a job that runs a reaction.
 	JobReaction JobKind = iota
+	// JobThenable is a job that calls a thenable's then method.
 	JobThenable
 )
 
@@ -121,8 +151,11 @@ const (
 type ConvertKind uint8
 
 const (
+	// ConvertOne is a request to convert one value.
 	ConvertOne ConvertKind = iota
+	// ConvertList is a request to convert a list of values.
 	ConvertList
+	// ConvertRead is a request to convert values read from an object.
 	ConvertRead
 )
 
@@ -130,7 +163,9 @@ const (
 type HostQueuedKind uint8
 
 const (
+	// QueuedCall is a queued host call.
 	QueuedCall HostQueuedKind = iota
+	// QueuedWork is a queued background work item.
 	QueuedWork
 )
 
@@ -138,41 +173,77 @@ const (
 type ObjKind uint8
 
 const (
+	// KindOrdinary is a plain object.
 	KindOrdinary ObjKind = iota
+	// KindArray is an array.
 	KindArray
+	// KindArguments is an arguments object.
 	KindArguments
+	// KindListIter is an iterator over a list of values.
 	KindListIter
+	// KindMap is a Map.
 	KindMap
+	// KindSet is a Set.
 	KindSet
+	// KindWeakMap is a WeakMap.
 	KindWeakMap
+	// KindWeakSet is a WeakSet.
 	KindWeakSet
+	// KindError is an error.
 	KindError
+	// KindRegExp is a regular expression.
 	KindRegExp
+	// KindDate is a Date.
 	KindDate
+	// KindTextDecoder is a text decoder.
 	KindTextDecoder
+	// KindHeaders is a Headers object.
 	KindHeaders
+	// KindBigInt is a BigInt held in the heap.
 	KindBigInt
+	// KindStrIter is a string iterator.
 	KindStrIter
+	// KindBytes is a byte buffer.
 	KindBytes
+	// KindStorage is a byte storage object.
 	KindStorage
+	// KindHostItems is an object whose missing keys are the host's.
 	KindHostItems
+	// KindNamespace is a namespace object.
 	KindNamespace
+	// KindClosure is a program function.
 	KindClosure
+	// KindNative is a function implemented in Go.
 	KindNative
+	// KindBound is a bound function.
 	KindBound
+	// KindPromise is a promise.
 	KindPromise
+	// KindGenerator is a generator.
 	KindGenerator
+	// KindArrayIter is an array iterator.
 	KindArrayIter
+	// KindMapIter is a Map or Set iterator.
 	KindMapIter
+	// KindExoticIter is an iterator of an exotic object.
 	KindExoticIter
+	// KindResolvers is the shared state of a promise's resolve and reject pair.
 	KindResolvers
+	// KindCross is the resumable walk that carries a result to the host.
 	KindCross
+	// KindCombinator is the state of a promise combinator.
 	KindCombinator
+	// KindIterHelper is an iterator helper.
 	KindIterHelper
+	// KindURL is a URL.
 	KindURL
+	// KindSearchParams is a URL search params object.
 	KindSearchParams
+	// KindAsyncGenerator is an async generator.
 	KindAsyncGenerator
+	// KindAccessor is a getter and setter pair.
 	KindAccessor
+	// KindAsyncFromSync is an async iterator adapting a synchronous one.
 	KindAsyncFromSync
 )
 
@@ -180,11 +251,17 @@ const (
 type HelperOpKind uint8
 
 const (
+	// HelperWrap is a helper that wraps an iterator unchanged.
 	HelperWrap HelperOpKind = iota
+	// HelperTake is a take helper.
 	HelperTake
+	// HelperDrop is a drop helper.
 	HelperDrop
+	// HelperMap is a map helper.
 	HelperMap
+	// HelperFilter is a filter helper.
 	HelperFilter
+	// HelperFlatMap is a flatMap helper.
 	HelperFlatMap
 )
 
@@ -192,7 +269,10 @@ const (
 type PromiseStateKind uint8
 
 const (
+	// PromisePending is a promise that is not settled.
 	PromisePending PromiseStateKind = iota
+	// PromiseFulfilled is a promise that settled with a value.
 	PromiseFulfilled
+	// PromiseRejected is a promise that settled with a reason.
 	PromiseRejected
 )

@@ -85,6 +85,7 @@ func (s *GpuSurface) Window() (uintptr, bool) {
 
 // Close releases the underlying native surface reference once.
 func (s *GpuSurface) Close() {
+	// Mark the surface closed once, taking the pointer to release.
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()

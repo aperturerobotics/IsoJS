@@ -10,57 +10,101 @@ import (
 type PropFlags uint8
 
 const (
-	PropWritable     PropFlags = 1 << 0
-	PropEnumerable   PropFlags = 1 << 1
+	// PropWritable allows the value to be changed.
+	PropWritable PropFlags = 1 << 0
+	// PropEnumerable includes the property in enumeration.
+	PropEnumerable PropFlags = 1 << 1
+	// PropConfigurable allows the property to be deleted or redefined.
 	PropConfigurable PropFlags = 1 << 2
-	PropAccessor     PropFlags = 1 << 3
+	// PropAccessor marks a getter and setter property.
+	PropAccessor PropFlags = 1 << 3
 
+	// PropDefault is the default for an ordinary assignment: writable, enumerable
+	// and configurable.
 	PropDefault = PropWritable | PropEnumerable | PropConfigurable
-	PropHidden  = PropWritable | PropConfigurable
-	PropFixed   = 0
+	// PropHidden is writable and configurable but not enumerable, as built-in
+	// methods are.
+	PropHidden = PropWritable | PropConfigurable
+	// PropFixed is no flags, which makes a property read only, hidden and
+	// permanent.
+	PropFixed = 0
 )
 
 // ObjFlags tracks object-level integrity and capability flags.
 type ObjFlags uint8
 
 const (
-	ObjSealed        ObjFlags = 1 << 0
-	ObjFrozen        ObjFlags = 1 << 1
+	// ObjSealed marks a sealed object.
+	ObjSealed ObjFlags = 1 << 0
+	// ObjFrozen marks a frozen object.
+	ObjFrozen ObjFlags = 1 << 1
+	// ObjNonExtensible marks an object that cannot be extended.
 	ObjNonExtensible ObjFlags = 1 << 2
-	ObjHasAccessors  ObjFlags = 1 << 3
-	ObjNamespace     ObjFlags = 1 << 4
+	// ObjHasAccessors marks an object with at least one accessor property.
+	ObjHasAccessors ObjFlags = 1 << 3
+	// ObjNamespace marks a module namespace object.
+	ObjNamespace ObjFlags = 1 << 4
 )
 
 // ObjKind discriminates internal object slots on the VM heap.
 type ObjKind uint8
 
 const (
+	// ObjPlain is an ordinary object.
 	ObjPlain ObjKind = iota
+	// ObjArray is an array, whose elements are in ArrayItems.
 	ObjArray
+	// ObjArguments is an arguments object.
 	ObjArguments
+	// ObjFunction is a native function.
 	ObjFunction
+	// ObjBound is a bound function.
 	ObjBound
+	// ObjError is an error object.
 	ObjError
+	// ObjPromise is a promise.
 	ObjPromise
+	// ObjMap is a Map, whose entries are in MapData.
 	ObjMap
+	// ObjSet is a Set, whose entries are in MapData.
 	ObjSet
+	// ObjWeakMap is a WeakMap.
 	ObjWeakMap
+	// ObjWeakSet is a WeakSet.
 	ObjWeakSet
+	// ObjGenerator is a generator.
 	ObjGenerator
+	// ObjIterHelper is an iterator helper.
 	ObjIterHelper
+	// ObjArrayIter is an array iterator.
 	ObjArrayIter
+	// ObjMapIter is a Map or Set iterator.
 	ObjMapIter
+	// ObjStrIter is a string iterator.
 	ObjStrIter
+	// ObjExoticIter is a live iterator over an array or a byte view.
 	ObjExoticIter
+	// ObjRegExp is a RegExp, whose state is in RegExpData.
 	ObjRegExp
+	// ObjDate is a Date.
 	ObjDate
+	// ObjBytes is an ArrayBuffer, DataView, or typed array, which BytesData
+	// describes.
 	ObjBytes
+	// ObjStorage is the raw byte store that the byte views share, which Storage
+	// holds.
 	ObjStorage
+	// ObjURL is a URL.
 	ObjURL
+	// ObjSearchParams is a URLSearchParams.
 	ObjSearchParams
+	// ObjHeaders is a Headers.
 	ObjHeaders
+	// ObjBoolean is a Boolean wrapper object, whose primitive is in PrimVal.
 	ObjBoolean
+	// ObjNumber is a Number wrapper object.
 	ObjNumber
+	// ObjString is a String wrapper object.
 	ObjString
 )
 
@@ -68,8 +112,11 @@ const (
 type IterKind uint8
 
 const (
+	// IterKeys yields the keys.
 	IterKeys IterKind = iota
+	// IterValues yields the values.
 	IterValues
+	// IterEntries yields the key and value pairs.
 	IterEntries
 )
 
@@ -78,28 +125,46 @@ type NativeFn func(vm *VM, this Value, args []Value, callee Id) (Value, error)
 
 // VM holds the heap, realm, console log buffer, and host buffer lends.
 type VM struct {
-	Heap         []*Object // index 0 is unused sentinel so Id(0) means null
-	Realm        Realm
-	Logs         []string
+	// Heap holds the objects, and slot 0 is an unused sentinel so that Id 0 means
+	// null.
+	Heap []*Object
+	// Realm holds the ids of the well-known prototypes and global objects.
+	Realm Realm
+	// Logs holds the console output lines.
+	Logs []string
+	// ConsoleState holds the state of the console built-in.
 	ConsoleState any
-	Lends        []HostLend
-	NextSym      uint32
-	NowMS        func() float64
-	Strings      []string
-	StringIndex  map[string]StrId
+	// Lends records the host buffers lent to storage objects.
+	Lends []HostLend
+	// NextSym is the next symbol identifier to allocate, above the well-known
+	// symbols.
+	NextSym uint32
+	// NowMS returns the current time in milliseconds when it is set, for console
+	// timers.
+	NowMS func() float64
+	// Strings holds the interned strings, indexed by StrId.
+	Strings []string
+	// StringIndex maps an interned string to its StrId.
+	StringIndex map[string]StrId
 }
 
 // NewVM initializes a VM with core prototypes ready for built-in setup.
 func NewVM() *VM {
+	// Create the VM with an unused heap slot 0, and the string table.
 	vm := &VM{
 		Heap:        []*Object{nil},
 		NextSym:     100,
 		StringIndex: make(map[string]StrId),
 	}
+
+	// Create the typed prototype table, and the Object, Function and Array
+	// prototypes.
 	vm.Realm.TypedProtos = make(map[Elem]Id)
 	vm.Realm.ObjectProto = vm.Alloc(0, ObjPlain)
 	vm.Realm.FunctionProto = vm.Alloc(vm.Realm.ObjectProto, ObjFunction)
 	vm.Realm.ArrayProto = vm.Alloc(vm.Realm.ObjectProto, ObjPlain)
+
+	// Create the Error prototype and the error classes that inherit from it.
 	vm.Realm.ErrorProto = vm.Alloc(vm.Realm.ObjectProto, ObjPlain)
 	vm.Realm.TypeErrorProto = vm.Alloc(vm.Realm.ErrorProto, ObjPlain)
 	vm.Realm.RangeErrorProto = vm.Alloc(vm.Realm.ErrorProto, ObjPlain)
@@ -107,6 +172,9 @@ func NewVM() *VM {
 	vm.Realm.ReferenceErrorProto = vm.Alloc(vm.Realm.ErrorProto, ObjPlain)
 	vm.Realm.AggregateErrorProto = vm.Alloc(vm.Realm.ErrorProto, ObjPlain)
 	vm.Realm.URIErrorProto = vm.Alloc(vm.Realm.ErrorProto, ObjPlain)
+
+	// Create the primitive wrapper, collection and iterator prototypes, and the
+	// global object.
 	vm.Realm.BooleanProto = vm.Alloc(vm.Realm.ObjectProto, ObjPlain)
 	vm.Realm.SymbolProto = vm.Alloc(vm.Realm.ObjectProto, ObjPlain)
 	vm.Realm.MapProto = vm.Alloc(vm.Realm.ObjectProto, ObjPlain)
@@ -133,6 +201,7 @@ func (vm *VM) Obj(id Id) *Object {
 
 // InternString interns s and returns its StrId.
 func (vm *VM) InternString(s string) StrId {
+	// Return the existing id for a known string, otherwise append it to the table.
 	if id, ok := vm.StringIndex[s]; ok {
 		return id
 	}
@@ -165,12 +234,16 @@ func (vm *VM) NewArray(items []Value) Value {
 
 // NewNativeFn allocates a native function object.
 func (vm *VM) NewNativeFn(name string, length int, fn NativeFn, data Value) Value {
+	// Allocate the function object, and record its native function, data, name and
+	// length.
 	id := vm.Alloc(vm.Realm.FunctionProto, ObjFunction)
 	o := vm.Heap[id]
 	o.Native = fn
 	o.NativeData = data
 	o.FnName = name
 	o.FnLen = length
+
+	// Define the name and length properties.
 	o.SetOwn("name", StrValue(name), PropConfigurable)
 	o.SetOwn("length", NumValue(float64(length)), PropConfigurable)
 	return ObjValue(id)
@@ -192,6 +265,8 @@ func (vm *VM) GetGlobal(name string) Value {
 // DefineCtor creates a constructor function, links its prototype and constructor properties,
 // and registers it on the global object.
 func (vm *VM) DefineCtor(name string, length int, fn NativeFn, proto Id, data Value) Id {
+	// Create the constructor, link it with its prototype, and register it as a
+	// global.
 	v := vm.NewNativeFn(name, length, fn, data)
 	ctorID := v.Obj
 	vm.Heap[ctorID].SetOwn("prototype", ObjValue(proto), PropFixed)
@@ -243,6 +318,10 @@ func (vm *VM) GetProp(id Id, key string) (Value, error) {
 
 // SetProp sets a property on id, honoring non-extensible/frozen flags and setters.
 func (vm *VM) SetProp(id Id, key string, val Value) error {
+	// Reject a missing object. For an array index key, update the item in place
+	// and grow the array with undefined when the index is past its end. Otherwise
+	// call the setter, update a writable property, or add a property to an
+	// extensible object.
 	o := vm.Obj(id)
 	if o == nil {
 		return vm.TypeError("Cannot set properties of null or undefined")
@@ -320,6 +399,8 @@ func (vm *VM) Construct(ctor Value, args []Value) (Value, error) {
 
 // NewError creates a JSError backed by a heap Error object.
 func (vm *VM) NewError(name, msg string, proto Id) error {
+	// Allocate the error object, set its name and message, and return the Go error
+	// that refers to it.
 	id := vm.Alloc(proto, ObjError)
 	o := vm.Heap[id]
 	o.ErrorName = name

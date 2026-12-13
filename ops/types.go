@@ -37,17 +37,25 @@ const (
 // Iteration contexts passed to [VM.GetIteratorIn] and [VM.NotIterable];
 // they select the wording of a "not iterable" error.
 const (
+	// IterForOf is a for...of loop.
 	IterForOf uint8 = iota
+	// IterSpread is a spread element.
 	IterSpread
+	// IterDestructure is an array destructuring pattern.
 	IterDestructure
+	// IterDelegate is a yield* delegation.
 	IterDelegate
+	// IterForAwait is a for await...of loop.
 	IterForAwait
 )
 
 // Iterator requests: which method of a delegated iterator a step calls.
 const (
+	// ReqNext calls the next method.
 	ReqNext uint8 = iota
+	// ReqThrow calls the throw method.
 	ReqThrow
+	// ReqReturn calls the return method.
 	ReqReturn
 )
 
@@ -65,9 +73,12 @@ const (
 
 // Sentinels for "no object", "no atom" and "no string".
 const (
-	NoID   ID    = 0
-	NoAtom Atom  = 0
-	NoStr  StrID = 0
+	// NoID is the id that names no object.
+	NoID ID = 0
+	// NoAtom is the atom that names no key.
+	NoAtom Atom = 0
+	// NoStr is the id that names no string.
+	NoStr StrID = 0
 )
 
 // ---------- identifiers ----------
@@ -84,9 +95,13 @@ type StrID uint32
 
 // Well-known symbols, reserved at the bottom of the atom space.
 const (
+	// SymIterator is the well-known Symbol.iterator.
 	SymIterator Atom = iota + 1
+	// SymAsyncIterator is the well-known Symbol.asyncIterator.
 	SymAsyncIterator
+	// SymToPrimitive is the well-known Symbol.toPrimitive.
 	SymToPrimitive
+	// SymToStringTag is the well-known Symbol.toStringTag.
 	SymToStringTag
 	// SymLast is the largest atom reserved for symbols.
 	SymLast Atom = 64
@@ -129,13 +144,21 @@ type Tag uint8
 
 // Value tags.
 const (
+	// TagUndef tags undefined.
 	TagUndef Tag = iota
+	// TagNull tags null.
 	TagNull
+	// TagBool tags a boolean, held in Bool.
 	TagBool
+	// TagNum tags a number, held in Num.
 	TagNum
+	// TagStr tags a string, held in Str.
 	TagStr
+	// TagObj tags an object, held in ID.
 	TagObj
+	// TagSym tags a symbol, held in Sym.
 	TagSym
+	// TagBig tags a BigInt, held in ID.
 	TagBig
 	// TagUninit marks an array hole or an accessor not yet materialised.
 	TagUninit
@@ -144,12 +167,18 @@ const (
 // Value is a program value. Only the field selected by Tag is meaningful:
 // Bool, Num, Str (strings), ID (objects and BigInts) or Sym (symbols).
 type Value struct {
-	Tag  Tag
+	// Tag selects which of the other fields holds the value.
+	Tag Tag
+	// Bool is the value of a boolean.
 	Bool bool
-	Num  float64
-	Str  StrID
-	ID   ID
-	Sym  Atom
+	// Num is the value of a number.
+	Num float64
+	// Str is the string of a string value.
+	Str StrID
+	// ID is the object or BigInt of an object or BigInt value.
+	ID ID
+	// Sym is the atom of a symbol value.
+	Sym Atom
 }
 
 // UndefVal returns undefined.
@@ -241,31 +270,57 @@ type ObjKindTag uint8
 
 // Object kinds.
 const (
+	// KindOrdinary is a plain object.
 	KindOrdinary ObjKindTag = iota
+	// KindArray is an array.
 	KindArray
+	// KindArguments is an arguments object.
 	KindArguments
+	// KindClosure is a program function.
 	KindClosure
+	// KindNative is a function implemented in Go.
 	KindNative
+	// KindBound is a bound function.
 	KindBound
+	// KindAccessorPair is a getter and setter pair stored as a property value.
 	KindAccessorPair
+	// KindError is an error object.
 	KindError
+	// KindDate is a Date.
 	KindDate
+	// KindBytes is a byte buffer or typed array.
 	KindBytes
+	// KindMap is a Map.
 	KindMap
+	// KindSet is a Set.
 	KindSet
+	// KindPromise is a promise.
 	KindPromise
+	// KindGenerator is a generator.
 	KindGenerator
+	// KindAsyncGenerator is an async generator.
 	KindAsyncGenerator
+	// KindIterHelper is an iterator helper.
 	KindIterHelper
+	// KindArrayIter is an array iterator.
 	KindArrayIter
+	// KindMapIter is a Map or Set iterator.
 	KindMapIter
+	// KindStrIter is a string iterator.
 	KindStrIter
+	// KindListIter is an iterator over a shared list of values.
 	KindListIter
+	// KindExoticIter is an iterator of an exotic object.
 	KindExoticIter
+	// KindAsyncFromSync is an async iterator that adapts a synchronous one.
 	KindAsyncFromSync
+	// KindNamespace is a module namespace object.
 	KindNamespace
+	// KindHostItems is an object whose missing keys are the host's.
 	KindHostItems
+	// KindExotic is an object whose indexed elements the host supplies.
 	KindExotic
+	// KindBigInt is a BigInt held in the heap.
 	KindBigInt
 )
 
@@ -321,12 +376,19 @@ type MapKeyKind uint8
 
 // Map key kinds.
 const (
+	// MapKeyUndef is the key undefined.
 	MapKeyUndef MapKeyKind = iota
+	// MapKeyNull is the key null.
 	MapKeyNull
+	// MapKeyBool is the key of a boolean.
 	MapKeyBool
+	// MapKeyNum is the key of a number.
 	MapKeyNum
+	// MapKeyStr is the key of a string.
 	MapKeyStr
+	// MapKeyObj is the key of an object.
 	MapKeyObj
+	// MapKeySym is the key of a symbol.
 	MapKeySym
 )
 
@@ -339,8 +401,11 @@ type IterKind uint8
 
 // Iterator kinds.
 const (
+	// IterValues yields the values.
 	IterValues IterKind = iota
+	// IterKeys yields the keys.
 	IterKeys
+	// IterEntries yields key and value pairs.
 	IterEntries
 )
 
@@ -349,8 +414,11 @@ type GenState uint8
 
 // Generator states.
 const (
+	// GenSuspended is a generator that is not running and has not finished.
 	GenSuspended GenState = iota
+	// GenRunning is a generator that is running.
 	GenRunning
+	// GenCompleted is a generator that has finished.
 	GenCompleted
 )
 
@@ -359,8 +427,11 @@ type PromiseState uint8
 
 // Promise states.
 const (
+	// PromisePending is a promise that is not settled.
 	PromisePending PromiseState = iota
+	// PromiseFulfilled is a promise that settled with a value.
 	PromiseFulfilled
+	// PromiseRejected is a promise that settled with a reason.
 	PromiseRejected
 )
 
@@ -379,16 +450,27 @@ type ArithOp uint8
 
 // Binary operators.
 const (
+	// ArithAdd is the + operator.
 	ArithAdd ArithOp = iota
+	// ArithSub is the - operator.
 	ArithSub
+	// ArithMul is the * operator.
 	ArithMul
+	// ArithDiv is the / operator.
 	ArithDiv
+	// ArithMod is the % operator.
 	ArithMod
+	// ArithLt is the < operator.
 	ArithLt
+	// ArithLe is the <= operator.
 	ArithLe
+	// ArithGt is the > operator.
 	ArithGt
+	// ArithGe is the >= operator.
 	ArithGe
+	// ArithStrictEq is the === operator.
 	ArithStrictEq
+	// ArithStrictNe is the !== operator.
 	ArithStrictNe
 )
 
@@ -399,7 +481,9 @@ type ErrorKind uint8
 const (
 	// DiagThrown is a value thrown by the program.
 	DiagThrown ErrorKind = iota
+	// DiagTypeError is a TypeError.
 	DiagTypeError
+	// DiagRangeError is a RangeError.
 	DiagRangeError
 	// DiagInvalidDataValue rejects a value that is not data, such as a function
 	// or an un-awaited promise, where data is required.
@@ -424,6 +508,7 @@ type Site uint8
 
 // Error sites.
 const (
+	// SiteNone locates no operand.
 	SiteNone Site = iota
 	// SiteObject blames the object being read or written.
 	SiteObject
@@ -542,6 +627,8 @@ func nextUTF16Unit(s string, pos int, pending uint16) (unit uint16, nextPos int,
 
 // Cmp16 compares a and b by UTF-16 code units, returning -1, 0 or +1.
 func Cmp16(a, b string) int {
+	// Skip the common prefix; strings that end together are equal, and the one
+	// that ends first is smaller.
 	i := 0
 	for i < len(a) && i < len(b) && a[i] == b[i] {
 		i++

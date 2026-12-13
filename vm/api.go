@@ -109,8 +109,11 @@ const (
 type Hint uint8
 
 const (
+	// HintDefault is the hint for operations that do not prefer a type.
 	HintDefault Hint = iota
+	// HintNumber is the hint that prefers a number.
 	HintNumber
+	// HintString is the hint that prefers a string.
 	HintString
 )
 
@@ -128,9 +131,13 @@ type MapIterData struct {
 type CombKind uint8
 
 const (
+	// CombAll is Promise.all.
 	CombAll CombKind = iota
+	// CombAllSettled is Promise.allSettled.
 	CombAllSettled
+	// CombAny is Promise.any.
 	CombAny
+	// CombRace is Promise.race.
 	CombRace
 )
 
@@ -248,6 +255,8 @@ func (v *Vm) DefineConst(id Id, key Atom, val Value) { v.defineOwn(id, key, val,
 
 // DefineGetter creates or replaces a non-enumerable accessor property with getter fn.
 func (v *Vm) DefineGetter(id Id, key Atom, fn Value) {
+	// Build the accessor property, then replace the existing property of that key
+	// or append a new one, and reshape the object.
 	obj := v.Heap.Get(id)
 	getter := fn
 	prop := Prop{Key: key, Value: UndefValue(), Flags: PropConfigurable, Getter: &getter}
@@ -324,6 +333,8 @@ func (v *Vm) Method(target Id, name string, length int, fn HostFn) Value {
 // proto.constructor back to it, and defines it as a global. fn receives the
 // uninitialized value as this when called with new.
 func (v *Vm) Ctor(name string, length int, fn HostFn, proto Id, data Value) Value {
+	// Create the native function, mark it as a constructor, link it with its
+	// prototype in both directions, and define it as a global.
 	ctor := v.NativeFunction(name, length, fn, data)
 	v.Heap.Get(ctor.Obj).Flags |= FlagConstructor
 	v.defineOwn(ctor.Obj, v.Names.Prototype, ObjValue(proto), 0)
@@ -428,6 +439,8 @@ const errNoPrimitive = "Cannot convert object to primitive value."
 // exoticPrimitive calls an object's Symbol.toPrimitive method f with the
 // hint's name; the result must be a primitive.
 func (v *Vm) exoticPrimitive(val, f Value, hint Hint) (Value, error) {
+	// The method must be callable and its result a primitive, and the hint is
+	// passed to it by name.
 	if !v.IsCallable(f) {
 		return UndefValue(), v.ThrowTypeError("Symbol.toPrimitive must be a function.")
 	}
@@ -444,6 +457,8 @@ func (v *Vm) exoticPrimitive(val, f Value, hint Hint) (Value, error) {
 
 // ToNumber implements ECMAScript ToNumber, calling valueOf/toString on objects.
 func (v *Vm) ToNumber(val Value) (float64, error) {
+	// Reduce the value to a primitive, then convert it to a number. A thrown
+	// conversion becomes a Go error.
 	prim, err := v.toPrimitive(val, HintNumber)
 	if err != nil {
 		return 0, err
@@ -457,6 +472,8 @@ func (v *Vm) ToNumber(val Value) (float64, error) {
 
 // ToString implements ECMAScript ToString, calling toString/valueOf on objects.
 func (v *Vm) ToString(val Value) (string, error) {
+	// Reduce the value to a primitive, then convert it to text. A thrown
+	// conversion becomes a Go error.
 	prim, err := v.toPrimitive(val, HintString)
 	if err != nil {
 		return "", err
@@ -471,6 +488,8 @@ func (v *Vm) ToString(val Value) (string, error) {
 // BigOf returns the value of a BigInt Value, whether host-created or interned.
 // Non-BigInt values yield zero.
 func (v *Vm) BigOf(val Value) BigNum {
+	// Non-BigInts are zero. A host-created BigInt carries its value, and otherwise
+	// it is an inline small value or an interned heap object.
 	if val.Kind != KindBig {
 		return BigNum{}
 	}
@@ -537,6 +556,8 @@ func (v *Vm) isPromise(val Value) bool {
 // ResolveWith resolves p with val as a promise resolve function does: a
 // promise or thenable is adopted, anything else fulfills p.
 func (v *Vm) ResolveWith(p Id, val Value) {
+	// A non-object fulfills the promise. An object cannot resolve to itself, and a
+	// failing then lookup rejects the promise.
 	if val.Kind != KindObj {
 		v.ResolvePromise(p, val)
 		return
@@ -715,6 +736,8 @@ func (v *Vm) ProtoOf(val Value) Id {
 // CallMethod looks up method name on recv, which may be a primitive, and
 // calls it with recv as the receiver.
 func (v *Vm) CallMethod(recv Value, name string, args ...Value) (Value, error) {
+	// Look the method up on the object itself or, for a primitive, on its
+	// prototype, rejecting null and undefined receivers.
 	key := v.Atoms.Intern(name)
 	var fn Value
 	if recv.Kind == KindObj {
@@ -756,6 +779,7 @@ const BytesElemUint8 uint8 = 0
 // AsBytes describes the bytes of a Uint8Array or Buffer view. Buf aliases the
 // shared storage, so writes through it are visible to every view.
 func (v *Vm) AsBytes(id Id) (*BytesData, bool) {
+	// Only a Uint8Array or Buffer view over a live storage object has bytes.
 	o := v.Obj(id)
 	if o == nil || o.Kind != ObjBytes || o.Bytes == nil || o.Bytes.Elem != BytesElemUint8 {
 		return nil, false
@@ -786,6 +810,8 @@ func (v *Vm) NewBytes(data []byte, isBuffer bool) Value {
 // NewBytesView allocates a Uint8Array, or a Buffer when isBuffer is set, over
 // length bytes of the storage object store starting at byte offset start.
 func (v *Vm) NewBytesView(store Id, start, length int, isBuffer bool) Value {
+	// Buffers use the Buffer prototype once it is installed and other views use
+	// the Uint8Array prototype.
 	proto := v.Realm.BytesProtos[BytesElemUint8]
 	if isBuffer && v.Realm.BufferProto != NoID {
 		proto = v.Realm.BufferProto

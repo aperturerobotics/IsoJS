@@ -8,8 +8,11 @@ import (
 // Missing is non-empty, the program getters to read before the body runs
 // again (its value and error are then placeholders and dropped).
 type ReadsOutcome struct {
-	Value   value.Value
-	Err     error
+	// Value is the body's value, a placeholder while getters are missing.
+	Value value.Value
+	// Err is the body's error, a placeholder while getters are missing.
+	Err error
+	// Missing are the program getters to read before the body runs again.
 	Missing []MissingRead
 }
 

@@ -4,7 +4,8 @@ package object
 // object so a rethrow reports the same diagnostic.
 type Failure struct {
 	// Kind is the diagnostic kind's name.
-	Kind    string
+	Kind string
+	// Message is the diagnostic message.
 	Message string
 	// Offset is the source offset of the raising instruction, set when first
 	// thrown.
@@ -22,6 +23,7 @@ type Failure struct {
 
 // Clone returns a deep copy of f, or nil for nil.
 func (f *Failure) Clone() *Failure {
+	// Copy the struct, then give the copy its own Offset and Trace.
 	if f == nil {
 		return nil
 	}

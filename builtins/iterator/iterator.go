@@ -678,10 +678,15 @@ func itReduce(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 	if err != nil {
 		return vm.UndefVal(), err
 	}
+
+	// Check that the callback can be called.
 	cb := vm.Arg(args, 0)
 	if err := v.RequireCallback(cb, "Iterator.prototype.reduce"); err != nil {
 		return vm.UndefVal(), err
 	}
+
+	// Take the initial accumulator from the arguments, or else from the first
+	// element.
 	hasAcc := len(args) >= 2
 	var acc vm.Value
 	counter := 0.0

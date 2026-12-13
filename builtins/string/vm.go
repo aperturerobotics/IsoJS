@@ -9,13 +9,18 @@ import (
 
 // VM is the execution environment: heap, globals, intrinsics, and host hooks.
 type VM struct {
-	Heap    []*Object
+	// Heap holds the objects of the heap by id; slot 0 is reserved.
+	Heap []*Object
+	// Globals maps the names of the global bindings to their values.
 	Globals map[string]Value
-	Realm   Realm
+	// Realm holds the intrinsic prototypes.
+	Realm Realm
 
-	// Locale, when set, performs locale-sensitive comparison and formatting.
+	// Locale performs locale-sensitive comparison and formatting when set; without
+	// it comparison orders by NFC code units and numbers format as ToString.
 	Locale LocaleProvider
-	// Random, when set, supplies Math.random; otherwise a xorshift generator seeded by RNG is used.
+	// Random supplies Math.random values when set; otherwise a xorshift generator
+	// seeded by RNG is used.
 	Random RandomSource
 	// RNG is the state of the fallback Math.random generator; it must be non-zero.
 	RNG uint64
@@ -28,6 +33,8 @@ type VM struct {
 
 // NewVM creates a VM with its intrinsic prototypes but no globals; call Setup to install String, Number, and Math.
 func NewVM() *VM {
+	// Create the VM with an empty heap whose slot 0 is reserved, and with the
+	// default limits and random seed.
 	vm := &VM{
 		Heap:            []*Object{nil}, // ObjID 0 is reserved
 		Globals:         make(map[string]Value),
@@ -35,6 +42,9 @@ func NewVM() *VM {
 		MaxStringLength: DefaultMaxStringLength,
 		MaxArrayLength:  DefaultMaxArrayLength,
 	}
+
+	// Create the core prototypes, with Object.prototype first so the others
+	// inherit from it.
 	r := &vm.Realm
 	r.ObjectProto = vm.Alloc(&Object{Kind: ObjOrdinary})
 	r.FunctionProto = vm.NewObjectWithProto(r.ObjectProto)
@@ -43,9 +53,14 @@ func NewVM() *VM {
 	r.NumberProto = vm.NewObjectWithProto(r.ObjectProto)
 	r.RegExpProto = vm.NewObjectWithProto(r.ObjectProto)
 	r.PromiseProto = vm.NewObjectWithProto(r.ObjectProto)
+
+	// Create the iterator prototype and the prototypes of array and string
+	// iterators, which inherit from it.
 	r.IteratorProto = vm.NewObjectWithProto(r.ObjectProto)
 	r.ArrayIteratorProto = vm.NewObjectWithProto(r.IteratorProto)
 	r.StringIteratorProto = vm.NewObjectWithProto(r.IteratorProto)
+
+	// Install the intrinsic methods and return the VM.
 	vm.installIntrinsics()
 	return vm
 }
@@ -53,6 +68,7 @@ func NewVM() *VM {
 // installIntrinsics defines the few Object, Function, Array, and iterator
 // methods that conversions and iteration rely on.
 func (vm *VM) installIntrinsics() {
+	// Define the toString and valueOf methods that conversions rely on.
 	r := vm.Realm
 	vm.Method(r.ObjectProto, "toString", 0, objectToString)
 	vm.Method(r.ObjectProto, "valueOf", 0, func(_ *VM, this Value, _ []Value, _ ObjID) (Value, error) {
@@ -67,6 +83,9 @@ func (vm *VM) installIntrinsics() {
 	vm.Method(r.RegExpProto, "toString", 0, func(vm *VM, this Value, _ []Value, _ ObjID) (Value, error) {
 		return StringValue(vm.builtinString(this)), nil
 	})
+
+	// Make iterators iterable, give arrays a values method, and define the next
+	// methods of array and string iterators.
 	self := vm.NewFunction("[Symbol.iterator]", 0, func(_ *VM, this Value, _ []Value, _ ObjID) (Value, error) {
 		return this, nil
 	})
@@ -135,6 +154,7 @@ func (vm *VM) NewFunction(name string, length int, fn NativeFunc) Value {
 }
 
 func (vm *VM) newFunction(name string, length int, fn NativeFunc, fast FastMath) Value {
+	// Allocate the function object, then define its length and name properties.
 	id := vm.Alloc(&Object{
 		Kind:   ObjFunction,
 		Proto:  vm.Realm.FunctionProto,
@@ -198,6 +218,8 @@ func (vm *VM) Methods(target ObjID, specs []MethodSpec) {
 
 // Ctor creates a constructor function linked with proto and binds it as a global.
 func (vm *VM) Ctor(name string, length int, fn NativeFunc, proto ObjID) ObjID {
+	// Create the function, link its prototype property to proto and the
+	// constructor property of proto back to it, and bind it as a global.
 	ctor := vm.NewFunction(name, length, fn)
 	if o := vm.Object(ctor.Obj); o != nil {
 		o.setProp(Property{Key: Key("prototype"), Value: ObjectValue(proto)})
@@ -235,6 +257,10 @@ func (vm *VM) lookup(id ObjID, key PropKey) (*Property, bool) {
 
 // Get reads key from v, invoking accessors and consulting the prototype of primitives.
 func (vm *VM) Get(v Value, key PropKey) (Value, error) {
+	// Find the object that holds the property: the object itself, with array
+	// length and elements answered directly, or the prototype of a string or
+	// number, with string length and indexes answered directly; then read it,
+	// calling a getter.
 	var holder ObjID
 	switch v.Kind {
 	case KindObj:
@@ -384,6 +410,9 @@ func (vm *VM) isNamespace(id ObjID) bool {
 // ToPrimitive converts an object to a primitive, consulting Symbol.toPrimitive, then valueOf and toString in the
 // order the hint prefers. Primitives and opaque operands are returned unchanged.
 func (vm *VM) ToPrimitive(v Value, hint Hint) (Value, error) {
+	// Return primitives and opaque operands unchanged; call Symbol.toPrimitive
+	// when present; otherwise try valueOf and toString in the order the hint
+	// prefers and take the first primitive result.
 	if v.Kind != KindObj || vm.IsOpaqueOperand(v) {
 		return v, nil
 	}
@@ -620,6 +649,8 @@ func (vm *VM) DescribeData(v Value) string {
 
 // arrayJoin joins the elements of an array with commas, as Array.prototype.toString does.
 func (vm *VM) arrayJoin(this Value) (Value, error) {
+	// Fall back to the default object string unless this is an array; join the
+	// elements with commas, leaving nullish elements empty.
 	o := vm.objectOf(this)
 	if o == nil || o.Kind != ObjArray {
 		return objectToString(vm, this, nil, 0)
@@ -674,6 +705,8 @@ func (vm *VM) IsIterable(v Value) bool {
 
 // GetIterator returns the iterator of v through its Symbol.iterator method.
 func (vm *VM) GetIterator(v Value) (Value, error) {
+	// Strings iterate directly; otherwise call the Symbol.iterator method and
+	// require an object result.
 	if v.Kind == KindStr {
 		return vm.NewStringIterator(v.Str), nil
 	}
@@ -701,6 +734,8 @@ func (vm *VM) notIterable(v Value) error {
 
 // Iterate calls each for every value v yields, closing the iterator when each fails or stops early.
 func (vm *VM) Iterate(v Value, each func(Value) error) error {
+	// Get the iterator and its next method, then step it until it is done, closing
+	// it when each fails or stops early.
 	if !vm.IsIterable(v) {
 		return vm.notIterable(v)
 	}

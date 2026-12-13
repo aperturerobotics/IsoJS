@@ -8,9 +8,13 @@ import (
 
 // Obj is a heap object.
 type Obj struct {
+	// Proto is the prototype, or nil for none.
 	Proto *value.Id
+	// Props holds the object's own properties.
 	Props Props
-	Kind  Kind
+	// Kind is the object's kind and its state.
+	Kind Kind
+	// Flags holds the object flags.
 	Flags uint8
 	// Contained is set once a reference to this object has been stored in a
 	// data container; an uncontained object can only form a cycle with itself.

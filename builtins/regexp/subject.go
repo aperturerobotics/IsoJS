@@ -14,9 +14,13 @@ import (
 // indexed directly by byte offset, while non-ASCII text maintains UTF-16 code
 // units and a byte-offset mapping for regexp matching.
 type Subject struct {
-	Text      string
-	Units     []uint16
-	UnitToPos []int // byte offset in Text for each UTF-16 code unit boundary
+	// Text is the text being searched.
+	Text string
+	// Units holds its UTF-16 code units, and is nil when the text is ASCII.
+	Units []uint16
+	// UnitToPos maps each UTF-16 code unit boundary to a byte offset in Text, and
+	// is nil when the text is ASCII.
+	UnitToPos []int
 }
 
 // NewSubject builds a Subject from an interned string in vm.
@@ -26,6 +30,7 @@ func NewSubject(vm *runtime.VM, s runtime.StrId) *Subject {
 
 // NewSubjectFromString builds a Subject directly from a Go string.
 func NewSubjectFromString(text string) *Subject {
+	// Index ASCII text directly by byte offset.
 	if runtime.IsASCII(text) {
 		return &Subject{Text: text}
 	}
@@ -57,6 +62,7 @@ func (s *Subject) Len() int {
 
 // Slice returns the substring spanning UTF-16 code unit range [start, end).
 func (s *Subject) Slice(start, end int) string {
+	// Clamp the range to the subject and return an empty string when it is empty.
 	n := s.Len()
 	if start > n {
 		start = n
@@ -120,6 +126,7 @@ func (s *Subject) unitOffset(byteOff int) int {
 
 // Find locates the leftmost match of re in subject starting at or after UTF-16 offset start.
 func Find(re *regexp.Regexp, _ bool, subject *Subject, start int) *Match {
+	// Refuse a start outside the subject.
 	if start < 0 || start > subject.Len() {
 		return nil
 	}
@@ -146,6 +153,7 @@ func Find(re *regexp.Regexp, _ bool, subject *Subject, start int) *Match {
 		}
 	}
 
+	// Take the group names without the entry for the whole match.
 	names := re.SubexpNames()
 	if len(names) > 1 {
 		names = names[1:]

@@ -40,6 +40,7 @@ func (c LiveContext) Wake() {
 // PostLocation returns the line and column of the __host.post the run is handling, when the
 // engine knows it.
 func (c LiveContext) PostLocation() *core.Location {
+	// Copy the location of the post under the run's lock.
 	if c.run == nil {
 		return nil
 	}

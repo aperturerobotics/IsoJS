@@ -179,6 +179,9 @@ func scanTemplate(code string, start int, ends map[int]int) int {
 }
 
 func scanRegexLiteral(code string, start int) int {
+	// Scan from the byte after the opening slash to the closing slash, skipping
+	// escapes and treating a slash inside a character class as text, then take the
+	// flags after it.
 	i := start + 1
 	n := len(code)
 	inClass := false
@@ -230,6 +233,8 @@ func scanPunct(code string, start int) int {
 }
 
 func expectsRegex(tokens []token) bool {
+	// Treat a regex as possible at the start, after a keyword that takes an
+	// operand, and after punctuation other than a closing bracket or an increment.
 	if len(tokens) == 0 {
 		return true
 	}
@@ -296,6 +301,8 @@ func quoteJS(text string) string {
 }
 
 func unquoteJS(raw string) string {
+	// Return a short string as it is, and decode a double-quoted string with the
+	// JSON decoder when it parses.
 	if len(raw) < 2 {
 		return raw
 	}
@@ -381,6 +388,7 @@ func PickPrefix(code string) string {
 }
 
 func u32ToString(v uint32) string {
+	// Write the decimal digits from the end of the buffer backwards.
 	if v == 0 {
 		return "0"
 	}

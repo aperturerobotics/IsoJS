@@ -6,7 +6,9 @@ import (
 
 // LiveExit describes the termination reason for a live program run.
 type LiveExit struct {
-	Kind   LiveExitKind
+	// Kind says why the run ended.
+	Kind LiveExitKind
+	// Detail carries the failure text when the run failed.
 	Detail string
 }
 

@@ -27,6 +27,7 @@ func hasRestProp(props []ObjectPatternProp) bool {
 // OpDestructElem. With keep, a computed key is also stored in a local so an
 // object rest can exclude it.
 func (c *bytecodeCompiler) destructKey(key Expr, name string, computed, keep bool) (destructKeyRef, *CompileError) {
+	// For a static key, emit the property destructure and return a name reference.
 	if !computed {
 		c.emit(Op{Code: OpDestructProp, A: uint32(c.atom(name))})
 		return destructKeyRef{name: name}, nil

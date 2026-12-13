@@ -19,19 +19,33 @@ import (
 type Elem uint8
 
 const (
+	// ElemU8 is Uint8Array.
 	ElemU8 Elem = iota
+	// ElemU16 is Uint16Array.
 	ElemU16
+	// ElemU32 is Uint32Array.
 	ElemU32
+	// ElemI32 is Int32Array.
 	ElemI32
+	// ElemF32 is Float32Array.
 	ElemF32
+	// ElemF64 is Float64Array.
 	ElemF64
+	// ElemArrayBuffer is ArrayBuffer.
 	ElemArrayBuffer
+	// ElemDataView is DataView.
 	ElemDataView
+	// ElemI8 is Int8Array.
 	ElemI8
+	// ElemU8C is Uint8ClampedArray.
 	ElemU8C
+	// ElemI16 is Int16Array.
 	ElemI16
+	// ElemF16 is Float16Array.
 	ElemF16
+	// ElemBigI64 is BigInt64Array.
 	ElemBigI64
+	// ElemBigU64 is BigUint64Array.
 	ElemBigU64
 )
 
@@ -374,6 +388,8 @@ func BigBytes(m *vm.VM, v vm.Value) [8]byte {
 // element takes BuiltinNumber of v, and a BigInt element converts v, or an
 // object's BuiltinString text, with BigInt's own conversion.
 func ElementBytes(m *vm.VM, elem Elem, v vm.Value) ([8]byte, error) {
+	// Convert a BigInt element from the value, or from an object's text, with
+	// BigInt's own conversion; convert any other element through BuiltinNumber.
 	var raw [8]byte
 	if elem.IsBig() {
 		if v.Kind == vm.KindObj {
@@ -402,11 +418,17 @@ func ElementBytes(m *vm.VM, elem Elem, v vm.Value) ([8]byte, error) {
 
 // Bytes describes a typed-array, DataView, or ArrayBuffer view over a VM storage object.
 type Bytes struct {
-	Store  vm.ID
-	Start  int
-	Len    int
+	// Store is the storage object that holds the bytes.
+	Store vm.ID
+	// Start is the byte offset of the view within the storage.
+	Start int
+	// Len is the number of elements in the view.
+	Len int
+	// Buffer marks a view that inherits from Buffer.prototype once Buffer is
+	// installed.
 	Buffer bool
-	Elem   Elem
+	// Elem is the element kind.
+	Elem Elem
 }
 
 // Storage returns the immutable byte slice of storage object store.
@@ -804,6 +826,9 @@ func RelIndex(m *vm.VM, v vm.Value, length int, def int) (int, error) {
 	if math.IsInf(n, 1) {
 		return length, nil
 	}
+
+	// Truncate the number, wrapping a negative index from the end, and clamp it to
+	// the length.
 	idx := int(math.Trunc(n))
 	if idx < 0 {
 		idx += length
@@ -877,11 +902,13 @@ func setupTyped(m *vm.VM, e Elem) {
 	m.DefineHidden(proto, m.Atoms.Intern("BYTES_PER_ELEMENT"), vm.NumVal(float64(e.Size())))
 	setupAccessors(m, proto, e.Name(), "length", "byteLength", "byteOffset", "buffer")
 
-	// Element access, search and conversion methods.
+	// Element access and copying methods.
 	m.Method(proto, "at", 1, bindElem(e, typedAt))
 	m.Method(proto, "slice", 2, bindElem(e, typedSlice))
 	m.Method(proto, "subarray", 2, bindElem(e, typedSubarray))
 	m.Method(proto, "set", 1, bindElem(e, typedSet))
+
+	// Fill, reorder, and copy with a change.
 	m.Method(proto, "fill", 1, bindElem(e, typedFill))
 	m.Method(proto, "reverse", 0, bindElem(e, typedReverse))
 	m.Method(proto, "sort", 1, bindElem(e, typedSort))
@@ -889,9 +916,14 @@ func setupTyped(m *vm.VM, e Elem) {
 	m.Method(proto, "toReversed", 0, bindElem(e, typedToReversed))
 	m.Method(proto, "with", 2, bindElem(e, typedWith))
 	m.Method(proto, "copyWithin", 2, bindElem(e, typedCopyWithin))
+
+	// Search methods.
 	m.Method(proto, "indexOf", 1, bindElem(e, typedIndexOf))
 	m.Method(proto, "lastIndexOf", 1, bindElem(e, typedLastIndexOf))
 	m.Method(proto, "includes", 1, bindElem(e, typedIncludes))
+
+	// Join and string conversion methods, and the Base64 and hex methods that only
+	// Uint8Array has.
 	m.Method(proto, "join", 1, bindElem(e, typedJoin))
 	m.Method(proto, "toString", 0, bindElem(e, typedToString))
 	if e == ElemU8 {
@@ -901,7 +933,7 @@ func setupTyped(m *vm.VM, e Elem) {
 		m.Method(proto, "setFromHex", 1, uint8SetFromHex)
 	}
 
-	// Iteration and callback methods, then Symbol.iterator as values.
+	// Methods that produce an iterator, and callback methods that visit each element.
 	m.Method(proto, "keys", 0, typedIter(e, "keys", vm.IterKeys))
 	m.Method(proto, "values", 0, typedIter(e, "values", vm.IterValues))
 	m.Method(proto, "entries", 0, typedIter(e, "entries", vm.IterEntries))
@@ -910,12 +942,16 @@ func setupTyped(m *vm.VM, e Elem) {
 	m.Method(proto, "forEach", 1, bindElem(e, typedForEach))
 	m.Method(proto, "some", 1, bindElem(e, typedSome))
 	m.Method(proto, "every", 1, bindElem(e, typedEvery))
+
+	// Find and reduce methods.
 	m.Method(proto, "find", 1, typedFind(e, "find", false, false))
 	m.Method(proto, "findIndex", 1, typedFind(e, "findIndex", false, true))
 	m.Method(proto, "findLast", 1, typedFind(e, "findLast", true, false))
 	m.Method(proto, "findLastIndex", 1, typedFind(e, "findLastIndex", true, true))
 	m.Method(proto, "reduce", 1, typedReduce(e, false))
 	m.Method(proto, "reduceRight", 1, typedReduce(e, true))
+
+	// Make Symbol.iterator the same function as values.
 	m.DefineHidden(proto, vm.SymIterator, m.GetObj(proto, m.Atoms.Intern("values")))
 }
 
@@ -945,6 +981,8 @@ func typedSlice(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, err
 	if err != nil {
 		return vm.Undef(), err
 	}
+
+	// Resolve the relative bounds, making an inverted range empty.
 	start, err := RelIndex(m, vm.Arg(args, 0), b.Len, 0)
 	if err != nil {
 		return vm.Undef(), err
@@ -956,6 +994,8 @@ func typedSlice(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, err
 	if end < start {
 		end = start
 	}
+
+	// Copy the bytes of the range into new storage.
 	size := b.Elem.Size()
 	src := b.Data(m)[start*size : end*size]
 	cp := make([]byte, len(src))
@@ -969,6 +1009,8 @@ func typedFill(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, erro
 	if err != nil {
 		return vm.Undef(), err
 	}
+
+	// Encode the fill value as element bytes, and resolve the range.
 	raw, err := ElementBytes(m, b.Elem, vm.Arg(args, 0))
 	if err != nil {
 		return vm.Undef(), err
@@ -981,6 +1023,8 @@ func typedFill(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, erro
 	if err != nil {
 		return vm.Undef(), err
 	}
+
+	// Write the value into each element of the range.
 	size := b.Elem.Size()
 	d := b.DataMut(m)
 	for i := start; i < end; i++ {

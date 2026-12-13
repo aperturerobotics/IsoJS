@@ -4,7 +4,9 @@ import "math"
 
 // Slot is a VM stack slot holding raw bits (which may encode a cell index) and its decoded Value.
 type Slot struct {
-	Raw   uint64
+	// Raw is the raw slot bits, which may encode a cell index.
+	Raw uint64
+	// Value is the decoded value.
 	Value Value
 }
 

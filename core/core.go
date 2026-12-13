@@ -13,9 +13,11 @@ const DefaultMaxSourceBytes = 8 * 1024 * 1024
 
 // ThrownError wraps a thrown HostValue so it satisfies the Go error interface.
 type ThrownError struct {
+	// Value is the thrown value.
 	Value HostValue
 }
 
+// Error formats the thrown value as a message.
 func (e *ThrownError) Error() string {
 	if e.Value.Kind == KindError {
 		if e.Value.ErrKind != "" {
@@ -61,7 +63,11 @@ func NewAsyncHostFunction(fn func(args []HostValue) Returned) *HostFunction {
 
 // ClockProvider supplies wall-clock time and timezone offset to the runtime.
 type ClockProvider interface {
+	// NowMs returns the current wall clock time in milliseconds since the Unix
+	// epoch.
 	NowMs() (float64, error)
+	// UTCOffsetMs returns the UTC offset in milliseconds and the zone name at
+	// utcMs.
 	UTCOffsetMs(utcMs float64) (float64, string)
 }
 

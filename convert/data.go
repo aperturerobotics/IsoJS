@@ -41,17 +41,23 @@ func WalkDepth(vm *rt.VM) int {
 type KeyKind uint8
 
 const (
+	// KeyEmpty marks the empty key of the root value.
 	KeyEmpty KeyKind = iota
+	// KeyIndex marks an array index key.
 	KeyIndex
+	// KeyAtom marks a property atom key.
 	KeyAtom
 )
 
 // Key represents the key a value is serialized under, materialized as a VM
 // string only when a toJSON method or replacer needs it.
 type Key struct {
-	Kind  KeyKind
+	// Kind selects which of Index and Atom is meaningful.
+	Kind KeyKind
+	// Index is the array index when Kind is KeyIndex.
 	Index int
-	Atom  pstr.Atom
+	// Atom is the property name when Kind is KeyAtom.
+	Atom pstr.Atom
 }
 
 func keyValue(vm *rt.VM, k Key) rt.Value {
@@ -207,9 +213,11 @@ func objToData(vm *rt.VM, id rt.ID, stack *[]rt.ID) (rt.Data, bool, *rt.Value) {
 		return rt.NullData(), false, &err
 	}
 
+	// Track the object on the active stack for the duration of the walk.
 	*stack = append(*stack, id)
 	defer func() { *stack = (*stack)[:len(*stack)-1] }()
 
+	// Convert the object's contents according to its kind.
 	switch obj.Kind {
 	case rt.KindArray:
 		items := append([]rt.Value(nil), obj.Items...)

@@ -6,7 +6,10 @@ import (
 
 // Frame is a canvas's newest rendered texture and the device generation that owns it.
 type Frame struct {
+	// Texture is the rendered texture to show.
 	Texture PresentTexture
-	Alpha   basegpu.AlphaMode
-	Dev     *Dev
+	// Alpha is the texture's alpha mode.
+	Alpha basegpu.AlphaMode
+	// Dev is the device that owns the texture.
+	Dev *Dev
 }

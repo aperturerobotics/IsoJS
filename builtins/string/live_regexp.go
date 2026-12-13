@@ -54,6 +54,7 @@ type reRef struct {
 
 // asLiveRegExp returns the RegExp behind x, if x is one.
 func asLiveRegExp(v *jsvm.Vm, x jsvm.Value) (reRef, bool) {
+	// Reject non-objects, then test whether the object's payload is a liveRegExp.
 	if x.Kind != jsvm.KindObj {
 		return reRef{}, false
 	}
@@ -68,6 +69,8 @@ func asLiveRegExp(v *jsvm.Vm, x jsvm.Value) (reRef, bool) {
 // newLiveRegExp is the VM's RegExpFactory: it compiles pattern with flags and
 // allocates the RegExp object.
 func newLiveRegExp(v *jsvm.Vm, pattern, flags string) (jsvm.Value, error) {
+	// Compile the pattern, turning invalid flags or syntax into a SyntaxError,
+	// then allocate the object with a hidden lastIndex of zero.
 	wp := wtfText(pattern)
 	re, canonical, err := compileRegExp(wp, flags)
 	if err == errInvalidFlags {
@@ -87,6 +90,8 @@ func newLiveRegExp(v *jsvm.Vm, pattern, flags string) (jsvm.Value, error) {
 // installLiveRegExp installs RegExp, RegExp.prototype, and the factory the VM
 // uses for literals.
 func installLiveRegExp(v *jsvm.Vm) {
+	// Register the factory, constructor and prototype methods, then define the
+	// source, flags and per-flag getters.
 	v.RegExpFactory = newLiveRegExp
 	rp := v.Realm.RegExpProto
 	v.Ctor("RegExp", 2, lRegExpCtor, rp, jsvm.UndefVal())
@@ -119,6 +124,8 @@ func installLiveRegExp(v *jsvm.Vm) {
 }
 
 func lRegExpCtor(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// Take the pattern and flags from an existing RegExp, or convert the arguments
+	// to strings, then compile.
 	patArg, flagArg := jsvm.Arg(args, 0), jsvm.Arg(args, 1)
 	pattern, flags := "", ""
 	if r, ok := asLiveRegExp(v, patArg); ok {
@@ -153,6 +160,7 @@ func thisRegExp(v *jsvm.Vm, this jsvm.Value, name string) (reRef, error) {
 }
 
 func lReExec(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// Run exec on the string argument and return the match array, or null.
 	r, err := thisRegExp(v, this, "exec")
 	if err != nil {
 		return jsvm.UndefVal(), err
@@ -170,6 +178,7 @@ func lReExec(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Va
 }
 
 func lReTest(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// Report whether the string argument has a match.
 	r, err := thisRegExp(v, this, "test")
 	if err != nil {
 		return jsvm.UndefVal(), err
@@ -208,6 +217,8 @@ func (r reRef) setLastIndex(v *jsvm.Vm, n int) error {
 // exec runs RegExpBuiltinExec over sub, honoring and updating lastIndex for
 // global and sticky patterns.
 func (r reRef) exec(v *jsvm.Vm, sub *subject) (*Match, error) {
+	// Read lastIndex for global and sticky patterns, find the match, and update
+	// lastIndex.
 	tracked := r.d.global() || r.d.sticky()
 	start := 0
 	if tracked {
@@ -260,17 +271,23 @@ func liveNamedGroups(v *jsvm.Vm, sub *subject, m *Match) jsvm.Value {
 // liveMatchArray builds the result array of a successful exec: the match and
 // its captures, with index, input, groups, and (for the d flag) indices.
 func liveMatchArray(v *jsvm.Vm, sub *subject, m *Match, indices bool) jsvm.Value {
+	// Build the array of the match and its capture groups.
 	items := make([]jsvm.Value, len(m.Groups))
 	for i, g := range m.Groups {
 		items[i] = liveGroup(v, sub, g)
 	}
 	arr := v.NewArray(items)
+
+	// Define the index, input and groups properties, returning early unless the d
+	// flag asks for indices.
 	v.Define(arr.Obj, v.Atoms.Intern("index"), jsvm.NumVal(float64(m.Start())))
 	v.Define(arr.Obj, v.Atoms.Intern("input"), lstr(v, sub.text))
 	v.Define(arr.Obj, v.Atoms.Intern("groups"), liveNamedGroups(v, sub, m))
 	if !indices {
 		return arr
 	}
+
+	// Build the start and end span of every capture group.
 	span := func(g Range) jsvm.Value {
 		if !g.Valid {
 			return jsvm.UndefVal()
@@ -281,6 +298,8 @@ func liveMatchArray(v *jsvm.Vm, sub *subject, m *Match, indices bool) jsvm.Value
 	for i, g := range m.Groups {
 		spans[i] = span(g)
 	}
+
+	// Build the indices array with its groups object and attach it.
 	ind := v.NewArray(spans)
 	groups := jsvm.UndefVal()
 	if len(m.NamedOrder) > 0 {
@@ -298,6 +317,8 @@ func liveMatchArray(v *jsvm.Vm, sub *subject, m *Match, indices bool) jsvm.Value
 // patternRegExp returns the RegExp a match, matchAll, or search pattern names:
 // a RegExp as is, anything else compiled from its text with flags.
 func patternRegExp(v *jsvm.Vm, pat jsvm.Value, flags string) (reRef, error) {
+	// Return a RegExp argument as is, otherwise compile its text, defaulting to
+	// the empty pattern.
 	if r, ok := asLiveRegExp(v, pat); ok {
 		return r, nil
 	}
@@ -319,6 +340,8 @@ func patternRegExp(v *jsvm.Vm, pat jsvm.Value, flags string) (reRef, error) {
 
 // lMatch implements String.prototype.match.
 func lMatch(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	// Compile the pattern and, without the g flag, return the first match array or
+	// null.
 	r, err := patternRegExp(v, jsvm.Arg(args, 0), "")
 	if err != nil {
 		return jsvm.UndefVal(), err
@@ -331,6 +354,9 @@ func lMatch(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 		}
 		return liveMatchArray(v, sub, m, r.d.has('d')), nil
 	}
+
+	// With the g flag, reset lastIndex and collect the text of every match,
+	// stepping past empty matches.
 	if err := r.setLastIndex(v, 0); err != nil {
 		return jsvm.UndefVal(), err
 	}
@@ -363,6 +389,7 @@ func lMatch(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 // match of a global pattern. It runs on a copy, leaving the pattern's
 // lastIndex alone.
 func lMatchAll(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	// Require a global pattern and read its starting lastIndex.
 	r, err := patternRegExp(v, jsvm.Arg(args, 0), "g")
 	if err != nil {
 		return jsvm.UndefVal(), err
@@ -376,6 +403,9 @@ func lMatchAll(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
+
+	// Collect every match from that position, leaving lastIndex alone, and return
+	// the values iterator.
 	sub := newSubject(s)
 	var out []jsvm.Value
 	for pos := int(max(start, 0)); pos <= sub.len(); {
@@ -398,6 +428,7 @@ func lMatchAll(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 // lSearch implements String.prototype.search: the index of the first match,
 // or -1. lastIndex is left alone.
 func lSearch(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	// Compile the pattern and return the index of the first match, or -1.
 	r, err := patternRegExp(v, jsvm.Arg(args, 0), "")
 	if err != nil {
 		return jsvm.UndefVal(), err
@@ -412,6 +443,8 @@ func lSearch(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 // liveRegExpReplace implements replace and replaceAll with a RegExp pattern.
 // Every match is found before the first callback runs.
 func liveRegExpReplace(v *jsvm.Vm, s string, r reRef, rep jsvm.Value, callable, all bool) (jsvm.Value, error) {
+	// Reject replaceAll with a non-global pattern, and read the template text for
+	// a string replacement.
 	if all && !r.d.global() {
 		return jsvm.UndefVal(), v.ThrowTypeError(fmt.Sprintf(
 			"String.replaceAll requires a regular expression with the global (g) flag: write /%s/%sg, or use String.replace to replace only the first match.",
@@ -425,6 +458,9 @@ func liveRegExpReplace(v *jsvm.Vm, s string, r reRef, rep jsvm.Value, callable, 
 		}
 		template = t
 	}
+
+	// Reset lastIndex for a global pattern and find every match before running any
+	// callback.
 	sub := newSubject(s)
 	if r.d.global() {
 		if err := r.setLastIndex(v, 0); err != nil {
@@ -450,6 +486,9 @@ func liveRegExpReplace(v *jsvm.Vm, s string, r reRef, rep jsvm.Value, callable, 
 			}
 		}
 	}
+
+	// Build the result from the unmatched gaps and the replacements, enforcing the
+	// maximum string length.
 	var out wtf8Builder
 	pos := 0
 	for _, m := range matches {
@@ -489,21 +528,29 @@ func liveRegExpReplace(v *jsvm.Vm, s string, r reRef, rep jsvm.Value, callable, 
 
 // liveRegExpSplit implements String.prototype.split with a RegExp separator.
 func liveRegExpSplit(v *jsvm.Vm, s string, r reRef, lim uint32) (jsvm.Value, error) {
+	// Return an empty array for a zero limit.
 	if lim == 0 {
 		return v.NewArray(nil), nil
 	}
+
 	// The separator matches anywhere, as if without the sticky flag, and
 	// leaves the pattern's lastIndex alone.
 	unanchored := *r.d.re
 	unanchored.sticky = false
 	re := &unanchored
 	sub := newSubject(s)
+
+	// Split an empty subject into nothing when the separator matches it, otherwise
+	// into itself.
 	if sub.len() == 0 {
 		if sub.find(re, 0) != nil {
 			return v.NewArray(nil), nil
 		}
 		return v.NewArray([]jsvm.Value{lstr(v, s)}), nil
 	}
+
+	// Collect the pieces and capture groups between matches, stopping at the
+	// limit.
 	var out []jsvm.Value
 	push := func(x jsvm.Value) (bool, error) {
 		if len(out) >= jsvm.MaxArrayItems {

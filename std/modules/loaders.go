@@ -184,6 +184,7 @@ func (m *MemoryLoader) ClearCache() {
 
 // Scope returns a digest of every module the loader holds, identifying what it would answer.
 func (m *MemoryLoader) Scope() string {
+	// Hold the read lock while hashing the entries.
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
@@ -194,6 +195,8 @@ func (m *MemoryLoader) Scope() string {
 	}
 	slices.Sort(keys)
 
+	// Hash the entry count and then each entry's key and the fields that decide
+	// what it answers, with a marker for each kind.
 	digest := newScopeDigest(memoryScopeLabel)
 	digest.count(len(keys))
 	for _, key := range keys {
@@ -250,6 +253,8 @@ func (m *MemoryLoader) loadForKind(referrer *string, specifier string, kind Impo
 		base = resolved
 	}
 
+	// Hold the write lock, then try each candidate key for the base, and fail only
+	// for a relative specifier that matched nothing.
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, candidate := range keyCandidates(base) {
@@ -302,6 +307,8 @@ func (m *MemoryLoader) OnCompiled(id string, mod CompiledModule, hasTLA bool) {
 // OnCompiledWithKind caches a compilation of the source module id for the given import kind, provided the
 // loader handed out its current source for that kind.
 func (m *MemoryLoader) OnCompiledWithKind(kind ImportKind, id string, mod CompiledModule, hasTLA bool) {
+	// Hold the write lock and keep the compilation only if the entry is a source
+	// whose current source was handed out for this kind.
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	entry, ok := m.entries[normalizeKey(id)]
@@ -341,6 +348,8 @@ func scopeDenied(raw string) error {
 
 // existingAncestor splits path into its deepest existing ancestor and the missing segments below it.
 func existingAncestor(path string) (string, []string) {
+	// Climb from the path towards the root until a component exists, remembering
+	// the names passed on the way.
 	var missing []string
 	current := path
 	for {
@@ -376,6 +385,8 @@ func resolveExisting(path string) (string, []string, bool) {
 // canonicalizeLoose resolves the deepest existing ancestor of path through symbolic links and re-attaches the
 // segments that do not exist yet.
 func canonicalizeLoose(path string) (string, bool) {
+	// Make the path absolute, canonicalize its deepest existing ancestor, and join
+	// the missing segments back on.
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return "", false
@@ -393,6 +404,8 @@ func canonicalizeLoose(path string) (string, bool) {
 // followLinks resolves path through every symbolic link, including dangling links among its missing
 // segments, giving up after maxLinkHops links.
 func followLinks(path string, hops int) (string, bool) {
+	// Give up past the hop limit, canonicalize the existing ancestor, then walk
+	// the missing segments looking for a dangling link.
 	if hops > maxLinkHops {
 		return "", false
 	}
@@ -595,6 +608,8 @@ func isBareSpecifier(specifier string) bool {
 
 // keyCandidates returns the memory keys a specifier may name, in the order they are tried.
 func keyCandidates(base string) []string {
+	// List the base itself, then the base with each module extension, then the
+	// base with each index file.
 	candidates := make([]string, 0, 1+len(moduleExtensions)+len(indexFiles))
 	candidates = append(candidates, base)
 	for _, extension := range moduleExtensions {

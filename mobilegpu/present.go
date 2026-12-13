@@ -12,9 +12,15 @@ import (
 type Shown uint8
 
 const (
+	// ShownYes is a frame that was presented.
 	ShownYes Shown = iota
+	// ShownTimeout is a surface that timed out giving a texture, to be tried
+	// again.
 	ShownTimeout
+	// ShownHidden is a frame that was not presented because the surface is
+	// unsized, hidden or lost with its device.
 	ShownHidden
+	// ShownOutdated is a surface whose configuration is outdated and was reset.
 	ShownOutdated
 )
 
@@ -22,10 +28,15 @@ const (
 type CompositeAlphaMode uint8
 
 const (
+	// CompositeAlphaAuto lets the platform choose the alpha mode.
 	CompositeAlphaAuto CompositeAlphaMode = iota
+	// CompositeAlphaOpaque ignores alpha.
 	CompositeAlphaOpaque
+	// CompositeAlphaPreMultiplied composites with alpha premultiplied.
 	CompositeAlphaPreMultiplied
+	// CompositeAlphaPostMultiplied composites with alpha not premultiplied.
 	CompositeAlphaPostMultiplied
+	// CompositeAlphaInherit takes the alpha mode from the platform's native layer.
 	CompositeAlphaInherit
 )
 
@@ -33,12 +44,20 @@ const (
 type SurfaceTextureStatus uint8
 
 const (
+	// SurfaceTextureSuccess is a texture acquired.
 	SurfaceTextureSuccess SurfaceTextureStatus = iota
+	// SurfaceTextureSuboptimal is a texture acquired that no longer matches the
+	// surface exactly.
 	SurfaceTextureSuboptimal
+	// SurfaceTextureTimeout is a texture not available in time.
 	SurfaceTextureTimeout
+	// SurfaceTextureOccluded is a surface that is not visible.
 	SurfaceTextureOccluded
+	// SurfaceTextureOutdated is a surface whose configuration is outdated.
 	SurfaceTextureOutdated
+	// SurfaceTextureLost is a surface that was lost.
 	SurfaceTextureLost
+	// SurfaceTextureValidation is a surface whose texture failed validation.
 	SurfaceTextureValidation
 )
 
@@ -46,33 +65,46 @@ const (
 type SurfaceUsageFlags uint32
 
 const (
+	// SurfaceUsageRenderAttachment is the usage as a render attachment.
 	SurfaceUsageRenderAttachment SurfaceUsageFlags = 1 << iota
+	// SurfaceUsageCopyDst is the usage as a copy destination.
 	SurfaceUsageCopyDst
 )
 
 // SurfaceCapabilities describes formats, alpha modes, and usages a surface supports.
 type SurfaceCapabilities struct {
-	Formats    []wgpu.TextureFormat
+	// Formats lists the texture formats the surface supports.
+	Formats []wgpu.TextureFormat
+	// AlphaModes lists the alpha modes the surface supports.
 	AlphaModes []CompositeAlphaMode
-	Usages     SurfaceUsageFlags
+	// Usages is the set of texture usages the surface supports.
+	Usages SurfaceUsageFlags
 }
 
 // SurfaceBackend abstracts the underlying GPU swapchain created from a GpuSurface.
 type SurfaceBackend interface {
+	// Capabilities returns what the surface supports.
 	Capabilities() SurfaceCapabilities
+	// Configure configures the swapchain.
 	Configure(cfg SurfaceConfig)
+	// GetCurrentTexture acquires the next texture and reports the status of the
+	// acquisition.
 	GetCurrentTexture() (SurfaceTextureStatus, *SurfaceTexture)
+	// Present presents an acquired texture.
 	Present(target *SurfaceTexture)
+	// Close releases the swapchain.
 	Close()
 }
 
 // SurfaceFactory creates a SurfaceBackend for a native GpuSurface.
 type SurfaceFactory interface {
+	// CreateSurface creates the backend for a native surface.
 	CreateSurface(native *GpuSurface) (SurfaceBackend, error)
 }
 
 // DeviceProvider supplies the currently active Dev generation.
 type DeviceProvider interface {
+	// Current returns the active device generation, or nil when none exists.
 	Current() *Dev
 }
 
@@ -109,6 +141,8 @@ func configureSurface(
 	width, height uint32,
 	alpha gpu.AlphaMode,
 ) (SurfaceConfig, error) {
+	// Limit the size so its long side fits the device's largest texture, keeping
+	// the aspect ratio.
 	caps := surface.Capabilities()
 	maxDim := dev.MaxTextureDimension2D
 	if maxDim < 1 {
@@ -169,6 +203,8 @@ func configureSurface(
 		return SurfaceConfig{}, fmt.Errorf("the surface takes no format")
 	}
 
+	// Add copy destination usage when the surface supports it, and build the
+	// configuration.
 	usage := SurfaceUsageRenderAttachment
 	if (caps.Usages & SurfaceUsageCopyDst) != 0 {
 		usage |= SurfaceUsageCopyDst

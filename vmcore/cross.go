@@ -80,13 +80,17 @@ const (
 // Cross is a walk in progress: the values it crosses (Roots), what it has
 // crossed of them, and the visits running now, outermost first.
 type Cross struct {
-	Roots   []value.Value
+	// Roots are the values the walk crosses, taken in order.
+	Roots []value.Value
+	// Crossed holds what the walk made of each root it has finished, in order.
 	Crossed []value.Value
-	Stack   []Visit
+	// Stack holds the visits running now, outermost first.
+	Stack []Visit
 	// Ancestors are the containers the walk is inside, for the circular
 	// check.
 	Ancestors []value.Value
-	Waiting   Waiting
+	// Waiting tells what the walk awaits, if anything.
+	Waiting Waiting
 	// Owed is set when a resumed walk owes its loop a back-edge, spent when
 	// the walk yields or ends again.
 	Owed bool
@@ -112,6 +116,8 @@ const (
 // BigInt with a toJSON, or too many revisits of shared objects. A circular
 // value, one too deep, or a BigInt without toJSON fails.
 func Fast(vm *VM, v value.Value) (FastResult, error) {
+	// A primitive crosses at once; otherwise try the flat object shortcut, then a
+	// depth-limited walk that gives up when the full walk is needed.
 	switch v.Kind {
 	case value.KindUndef, value.KindUninit:
 		return FastResult{Kind: FastJSON}, nil
@@ -156,6 +162,8 @@ func stringData(vm *VM, s value.StrId) Data {
 // flat is the JSON of a plain object of at most four data properties, all
 // primitives, without its own toJSON.
 func flat(vm *VM, v value.Value) (Data, bool) {
+	// Only a plain object of Object.prototype qualifies: no program accessors, at
+	// most four properties, and no toJSON of its own.
 	id, ok := v.AsObj()
 	if !ok {
 		return Data{}, false
@@ -170,6 +178,8 @@ func flat(vm *VM, v value.Value) (Data, bool) {
 		return Data{}, false
 	}
 
+	// Copy the enumerable string-keyed primitives in order, leaving out undefined
+	// values and __proto__; an accessor or any other value disqualifies it.
 	props := o.Props.Items.Slice()
 	out := make([]DataField, 0, len(props))
 	for i := range props {
@@ -222,6 +232,8 @@ const (
 // visit returns cur's JSON (nil for undefined), or walk set when the walk is
 // needed.
 func (w *fastWalk) visit(vm *VM, cur value.Value, depth uint32) (d *Data, walk bool, err error) {
+	// Classify cur first; a finished or walk-needing value ends here, and an
+	// object to open has its children copied.
 	kind, d, id, err := w.step(vm, cur, depth)
 	switch {
 	case err != nil:
@@ -247,6 +259,8 @@ func done(d Data) (visitedKind, *Data, value.Id, error) { return visitedDone, &d
 
 // step classifies cur: its JSON, a need for the walk, or an object to open.
 func (w *fastWalk) step(vm *VM, cur value.Value, depth uint32) (visitedKind, *Data, value.Id, error) {
+	// Past the depth limit the value throws; primitives and symbols are finished
+	// at once, and a BigInt needs the walk if it has a toJSON.
 	if depth > w.max {
 		return 0, nil, 0, throwErr(vm.RangeError(fmt.Sprintf("Value exceeds the maximum depth of %d.", w.max)))
 	}
@@ -277,7 +291,7 @@ func (w *fastWalk) step(vm *VM, cur value.Value, depth uint32) (visitedKind, *Da
 		return visitedWalk, nil, 0, nil
 	}
 
-	// Program getters run in the walk.
+	// Program getters run in the walk; a revisit of a shared object is counted.
 	if o.Flags&object.FlagAccessors != 0 || vm.HasProgramGetter(id, vm.Names.ToJSON) ||
 		(isError && (vm.HasProgramGetter(id, vm.Names.Name) || vm.HasProgramGetter(id, vm.Names.Message))) {
 		return visitedWalk, nil, 0, nil
@@ -290,6 +304,9 @@ func (w *fastWalk) step(vm *VM, cur value.Value, depth uint32) (visitedKind, *Da
 	} else {
 		w.seen[id] = struct{}{}
 	}
+
+	// Read the value's toJSON, unless it is a plain object without its own, and
+	// use a built-in Date or URL toJSON without calling it.
 	toJSON := value.Undef()
 	if _, own := vm.Heap[id].Props.Find(vm.Names.ToJSON); own || !isPlain(vm, id) {
 		r := vm.Get(cur, vm.Names.ToJSON)
@@ -304,6 +321,9 @@ func (w *fastWalk) step(vm *VM, cur value.Value, depth uint32) (visitedKind, *Da
 		}
 		return visitedWalk, nil, 0, nil
 	}
+
+	// A bytes view, URLSearchParams or Headers cross as their host JSON, a cycle
+	// through an ancestor throws, and anything else is opened.
 	switch vm.Heap[id].Kind.(type) {
 	case *object.KindBytes:
 		if r := exoticJSON(vm, cur); r.Threw {
@@ -354,6 +374,8 @@ func (w *fastWalk) items(vm *VM, id value.Id, depth uint32) (*Data, bool, error)
 // fields is an object's own enumerable data, an error's name and message
 // first.
 func (w *fastWalk) fields(vm *VM, id value.Id, depth uint32) (*Data, bool, error) {
+	// An error's name and message come first, then the object's own enumerable
+	// entries.
 	_, isError := vm.Heap[id].Kind.(*object.KindError)
 	nk, mk := vm.Names.Name, vm.Names.Message
 	var entries []Entry
@@ -444,6 +466,8 @@ func isPlain(vm *VM, id value.Id) bool {
 // prototype's, made without calling it, even when the program replaced the
 // prototype's method; false for anything else.
 func builtinToJSON(vm *VM, id value.Id, f value.Value) (Data, bool) {
+	// Only a Date or URL qualifies, and only while f is the very function its
+	// prototype holds.
 	var proto value.Id
 	switch vm.Heap[id].Kind.(type) {
 	case *object.KindDate:
@@ -485,6 +509,8 @@ func exoticJSON(vm *VM, v value.Value) Result {
 // plainJSON is what the walk built as host JSON; false for undefined. A
 // function here is one the result marks, as the walk leaves out every other.
 func plainJSON(vm *VM, v value.Value) (Data, bool) {
+	// Anything not an object is a scalar; an array becomes an array with holes and
+	// omitted values as null, and a marked function is the marker.
 	id, ok := v.AsObj()
 	if !ok {
 		return plainScalar(vm, v)
@@ -504,6 +530,9 @@ func plainJSON(vm *VM, v value.Value) (Data, bool) {
 	if o.IsCallable() {
 		return Data{Kind: DataFunctionMarker}, true
 	}
+
+	// Any other object becomes an object of its enumerable string-keyed properties
+	// whose values are JSON.
 	props := o.Props.Items.Slice()
 	out := make([]DataField, 0, len(props))
 	for i := range props {
@@ -575,6 +604,8 @@ func ProgramResult(vm *VM, v value.Value) error {
 // thenable reports whether v is a promise, or an object, not a namespace,
 // with a callable then.
 func thenable(vm *VM, v value.Value) bool {
+	// Only an object can be thenable: a promise is, a namespace is not, and any
+	// other counts when it has a callable then.
 	id, ok := v.AsObj()
 	if !ok {
 		return false
@@ -602,6 +633,7 @@ func Start(vm *VM, roots []value.Value) value.Id {
 
 // crossOf returns the walk id holds, if it holds one.
 func crossOf(vm *VM, id value.Id) (*Cross, bool) {
+	// The id must be inside the heap and hold a walk.
 	if int(id) >= len(vm.Heap) {
 		return nil, false
 	}
@@ -620,6 +652,8 @@ func crossOf(vm *VM, id value.Id) (*Cross, bool) {
 // CrossFrameStep). A waiting host call (see WaitAsync) resumes here too, by
 // the same reaction. Only a fatal error is returned.
 func Advance(vm *VM, id value.Id, resumed *Result) error {
+	// When resuming a host wait, which keeps its state in an array, continue it.
+	// Otherwise run the walk.
 	if resumed != nil && int(id) < len(vm.Heap) {
 		if _, isArray := vm.Heap[id].Kind.(*object.KindArray); isArray {
 			return resumeWait(vm, id, *resumed)
@@ -691,6 +725,7 @@ type walked struct {
 // walk runs the walk id until it awaits, calls, or ends; only a fatal error
 // is returned as an error. The walk leaves the heap once it ends.
 func walk(vm *VM, id value.Id, resume crossResume) (walked, error) {
+	// The id must hold a walk that is not already running.
 	c, ok := crossOf(vm, id)
 	if !ok {
 		return walked{}, throwErr(vm.TypeError(notRunningMessage))
@@ -769,11 +804,15 @@ func enterCrossFrame(vm *VM, id value.Id, phase int, call [3]value.Value) Result
 // hands each result back to the walk. A walk that awaits leaves the rest to
 // a job (see CrossReaction).
 func CrossFrameStep(vm *VM, fr Frame, in Input) (NativeStep, error) {
+	// Find the walk the frame runs, and its phase.
 	id, ok := fr.Get(vm, crossSlotCross).AsObj()
 	if !ok {
 		return DoneStep(value.Undef()), nil
 	}
 	phase := fr.Index(vm, crossSlotPhase)
+
+	// Work out how this run of the walk starts from the input and phase; a start
+	// in the call phase makes the call at once.
 	var resume crossResume
 	switch {
 	case in.Kind == InputStart && phase == crossPhaseCall:
@@ -787,6 +826,9 @@ func CrossFrameStep(vm *VM, fr Frame, in Input) (NativeStep, error) {
 	default:
 		resume = crossResume{kind: resumeSettled, outcome: OkResult(in.Value)}
 	}
+
+	// Run the walk and then make its call, await its promise, or hand over its
+	// outcome.
 	w, err := walk(vm, id, resume)
 	if err != nil {
 		return NativeStep{}, err
@@ -818,6 +860,8 @@ func callCrossFn(vm *VM, fr Frame) (NativeStep, error) {
 
 // finish hands an ended walk's outcome to the run.
 func finish(vm *VM, w walked) {
+	// A failed walk gives its error as the outcome; otherwise the last root's
+	// JSON, or null, is the result.
 	if w.failed {
 		vm.ProgramOutcome = Some(ErrResult(w.err))
 		return
@@ -1004,6 +1048,8 @@ func runCross(vm *VM, c *Cross, a act, rootAwaited bool) (pause, error) {
 
 // classifyAct is what the innermost visit does with v past its toJSON.
 func classifyAct(vm *VM, c *Cross, v value.Value) (act, error) {
+	// Classify the value; a primitive or special value returns at once, and a
+	// container is entered with its children.
 	cls, err := classify(vm, v, c.Ancestors)
 	if err != nil {
 		return act{}, err
@@ -1032,6 +1078,8 @@ func classifyAct(vm *VM, c *Cross, v value.Value) (act, error) {
 
 // enter starts the innermost visit's loop over target's children.
 func enter(vm *VM, c *Cross, target value.Value) (act, error) {
+	// An array loops over its length and anything else over its names; each starts
+	// with an output container and returns at once when it has no children.
 	if vm.IsArray(target) {
 		out := vm.NewArray(nil)
 		r := vm.Get(target, vm.Names.Length)
@@ -1059,6 +1107,8 @@ func enter(vm *VM, c *Cross, target value.Value) (act, error) {
 
 // child opens the visit of the child at the innermost visit's index.
 func child(vm *VM, c *Cross) act {
+	// Find the holder and key of the child at the visit's index; an unopened visit
+	// returns undefined.
 	top := c.top()
 	var holder, key value.Value
 	switch top.Step.Kind {
@@ -1070,6 +1120,8 @@ func child(vm *VM, c *Cross) act {
 	default:
 		return act{kind: actReturn, v: value.Undef()}
 	}
+
+	// Charge the fuel the child's visit costs, then push the visit and read it.
 	depth := top.Depth + 1
 	vm.Fuel(1)
 	vm.Fuel(NativeFuel)
@@ -1090,6 +1142,8 @@ func doneVisit(c *Cross) act {
 // returned writes v, what the innermost visit's child returned, into the
 // visit's output, then takes the loop's back-edge.
 func returned(vm *VM, c *Cross, v value.Value) (act, error) {
+	// Write the child's result into the output array or object and advance the
+	// index, then read the next child or end the visit.
 	s := &c.top().Step
 	more := false
 	switch s.Kind {
@@ -1141,6 +1195,8 @@ const (
 // classify classes v at the boundary, failing for a BigInt or a circular
 // value.
 func classify(vm *VM, v value.Value, ancestors []value.Value) (class, error) {
+	// Primitives class by kind with non-finite numbers as null; a symbol is
+	// special and a BigInt fails.
 	switch v.Kind {
 	case value.KindUndef, value.KindUninit:
 		return classUndefined, nil
@@ -1203,6 +1259,8 @@ func special(vm *VM, v value.Value) (value.Value, error) {
 // jsonNames are the keys the walk visits: an error's name and message
 // first, then the own keys but __proto__.
 func jsonNames(vm *VM, target value.Value) []value.Value {
+	// An error's name and message lead; every other own key follows, except
+	// __proto__.
 	id, ok := target.AsObj()
 	if !ok {
 		return nil
@@ -1224,6 +1282,8 @@ func jsonNames(vm *VM, target value.Value) []value.Value {
 
 // Values returns the values a walk holds, for reachability and snapshots.
 func Values(c *Cross) []value.Value {
+	// Gather every value the walk keeps alive: roots, crossed values, ancestors,
+	// and each visit's holder, key and output.
 	out := make([]value.Value, 0, len(c.Roots)+len(c.Crossed)+len(c.Ancestors)+4*len(c.Stack))
 	out = append(out, c.Roots...)
 	out = append(out, c.Crossed...)
@@ -1322,6 +1382,8 @@ func awaitFor(vm *VM, state value.Id, v value.Value) {
 // resumeWait goes on with an asynchronous wait once the promise it awaited
 // settled with outcome.
 func resumeWait(vm *VM, state value.Id, outcome Result) error {
+	// Read the wait state, find the promise it settles and the next index,
+	// rejecting at once if the awaited promise rejected.
 	item := func(i int) value.Value {
 		if arr, ok := vm.Heap[state].Kind.(*object.KindArray); ok && i < len(arr.Items) {
 			return arr.Items[i]
@@ -1432,6 +1494,8 @@ func cantWait(vm *VM, callee value.Value) value.Value {
 
 // WaitStep is the step of a synchronous wait (see WaitSync).
 func WaitStep(vm *VM, fr Frame, in Input) (NativeStep, error) {
+	// On start, find a coroutine to park as and park for the first promise; a
+	// throw fails; otherwise go on to the next promise or the call.
 	phase := fr.Index(vm, waitSlotPhase)
 	switch {
 	case in.Kind == InputStart:
@@ -1464,6 +1528,8 @@ func WaitStep(vm *VM, fr Frame, in Input) (NativeStep, error) {
 // async function as an await does; what it settles with comes back to this
 // frame.
 func parkFor(vm *VM, fr Frame, index int) (NativeStep, error) {
+	// Find the promise at the index, record where the wait is, and park the frames
+	// with a Park native called from this frame.
 	awaited := value.Undef()
 	if promises := list(vm, fr.Get(vm, waitSlotPromises)); index < len(promises) {
 		awaited = promises[index]

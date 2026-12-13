@@ -37,22 +37,32 @@ func (k LiveExitKind) String() string {
 
 // LiveHandler receives asynchronous callbacks from a running live program.
 type LiveHandler interface {
+	// OnPostsBytes receives a batch of posted messages as raw bytes.
 	OnPostsBytes(messages [][]byte)
+	// OnPosts receives a batch of posted messages as JSON strings.
 	OnPosts(messagesJSON []string)
+	// OnWarning receives a warning raised by the program.
 	OnWarning(message string)
+	// OnGpuCanvas receives the new state of a GPU canvas, where a nil key is the
+	// default canvas.
 	OnGpuCanvas(key *string, state GpuCanvasState)
+	// OnExit receives the final exit of the run.
 	OnExit(exit LiveExit)
 }
 
 // LiveRun controls an active live program instance.
 type LiveRun interface {
+	// Deliver queues a JSON message for the program.
 	Deliver(messageJSON string) error
+	// Pause pauses the run.
 	Pause() error
+	// Stop stops the run and waits for it to finish.
 	Stop()
 }
 
 // Program is a compiled script that can start one or more live runs.
 type Program interface {
+	// StartLive starts a live run with the given input and handler.
 	StartLive(inputJSON string, handler LiveHandler, options LiveOptions) (LiveRun, error)
 }
 

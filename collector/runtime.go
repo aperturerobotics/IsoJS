@@ -5,12 +5,19 @@ import "time"
 // Runtime coordinates the incremental mark-sweep collector across Heap, Gc,
 // StringTable, and closure Cells.
 type Runtime struct {
-	Heap          *Heap
-	Gc            *Gc
-	Strings       *StringTable
-	Cells         []Value
-	SnapshotBase  SnapshotBase
-	Stats         *HeapStats
+	// Heap is the object heap.
+	Heap *Heap
+	// Gc is the collector state.
+	Gc *Gc
+	// Strings is the string table.
+	Strings *StringTable
+	// Cells holds the closure cells.
+	Cells []Value
+	// SnapshotBase records how much of each arena belongs to the snapshot base.
+	SnapshotBase SnapshotBase
+	// Stats receives heap accounting, or nil when none is kept.
+	Stats *HeapStats
+	// SuspendWanted asks the host to suspend at the next safe point.
 	SuspendWanted bool
 
 	// Busy reports whether unrooted host/native values temporarily prevent GC steps.
@@ -68,6 +75,7 @@ func (r *Runtime) GcAlloc() (Id, bool) {
 		ok = true
 	}
 
+	// Reuse the freed slot, or grow the heap past its limit.
 	if ok {
 		r.Heap.marks.color[id] = reusedColor(phase, int(id), r.Gc.objSweepAt, ColorBlack)
 		if r.Gc.recording {
@@ -86,6 +94,7 @@ func (r *Runtime) GcAlloc() (Id, bool) {
 		}
 	}
 
+	// Poll the collector and return the slot.
 	r.Poll()
 	return id, ok
 }
@@ -148,6 +157,7 @@ func (r *Runtime) GcNewCell() uint32 {
 		ok = true
 	}
 
+	// Reuse a freed cell, or append a new one.
 	if ok {
 		r.Cells[c] = UndefValue()
 		r.Gc.cellColor[c] = reusedColor(r.Gc.phase, int(c), r.Gc.cellSweepAt, ColorBlack)
@@ -223,6 +233,7 @@ func (r *Runtime) Poll() {
 		return
 	}
 
+	// Run a collection request when usage reaches the trigger.
 	used := r.Used()
 	if used >= r.Gc.trigger {
 		r.Gc.ObjLimit = 0
@@ -327,6 +338,7 @@ func (r *Runtime) LiveExit(usedBefore int) {
 	}
 	used := r.Used()
 
+	// Collect immediately when the arenas are nearly full.
 	nearCap := func() bool {
 		return (r.Heap.Len()-r.Gc.FreeLen() >= MaxObjects*3/4) ||
 			r.Strings.AtLimit(MaxStrings*3/4)
@@ -342,6 +354,7 @@ func (r *Runtime) LiveExit(usedBefore int) {
 		return
 	}
 
+	// Step the collector once usage reaches the trigger.
 	if used >= r.Gc.trigger {
 		stepped := false
 		if r.Gc.phase == PhaseIdle {
@@ -369,6 +382,7 @@ func (r *Runtime) LiveExit(usedBefore int) {
 		return
 	}
 
+	// Run a step when one was requested or the idle room is used up.
 	if r.Gc.requested ||
 		(used <= IdleMax && (r.Gc.phase != PhaseIdle || used >= r.Gc.live+max(IdleRoom, r.Gc.live/2))) {
 		r.Gc.shrinkMode.Upgrade(ShrinkIdle)
@@ -544,6 +558,7 @@ func (r *Runtime) step() {
 		mutStr.Debt = 0
 	}
 
+	// Advance the collector by the phase it is in.
 	switch r.Gc.phase {
 	case PhaseIdle:
 		r.start()
@@ -557,6 +572,7 @@ func (r *Runtime) step() {
 		r.sweep(budget)
 	}
 
+	// Request another step when debt remains and record the pause.
 	if r.Gc.phase != PhaseIdle && (Stress() || r.Gc.debt >= Step) {
 		r.request()
 	}
@@ -572,11 +588,14 @@ func (r *Runtime) start() {
 	r.Gc.ObjLimit = 0
 	r.Gc.CellLimit = 0
 	r.Gc.weak = nil
+
+	// Size the color tables and start a string cycle.
 	r.Heap.marks.color = resizeSlice(r.Heap.marks.color, r.Heap.Len(), ColorWhite)
 	r.Gc.cellColor = resizeSlice(r.Gc.cellColor, len(r.Cells), ColorWhite)
 	r.Strings.startCycle(r.SnapshotBase.Bufs)
 	r.Heap.Marking = true
 
+	// Shade the base objects grey and mark the roots.
 	base := min(r.SnapshotBase.Heap, r.Heap.Len())
 	for id := 0; id < base; id++ {
 		r.Heap.marks.color[id] = ColorGrey
@@ -594,6 +613,9 @@ func (r *Runtime) mark(budget int) {
 	if !done {
 		return
 	}
+
+	// End marking, then sweep at once without weak tables or else restart the weak
+	// table scan from the first table.
 	r.Heap.Marking = false
 	if r.Gc.weak == nil {
 		r.startSweep()
@@ -627,10 +649,14 @@ func (r *Runtime) startSweep() {
 	r.Gc.phase = PhaseSweep
 	strGc := r.Strings.Gc.DerefMut()
 	strGc.phase = PhaseSweep
+
+	// Freeze the object and cell sweep bounds.
 	r.Gc.objSweepAt = r.SnapshotBase.Heap
 	r.Gc.objSweepEnd = r.Heap.Len()
 	r.Gc.cellSweepAt = r.SnapshotBase.Cells
 	r.Gc.cellSweepEnd = len(r.Gc.cellColor)
+
+	// Set the string and atom sweep ranges.
 	strGc.Sweep = [2]int{r.SnapshotBase.Bufs, len(strGc.Color)}
 	strGc.AtomSweep = [2]int{r.SnapshotBase.Atoms, len(r.Strings.AtomStr)}
 }
@@ -652,8 +678,10 @@ func (r *Runtime) withMarker(fn func(m *marker)) {
 	strGc.GrowLive = nil
 	r.Gc.weak = nil
 
+	// Run the function against a marker built from the saved state.
 	fn(&m)
 
+	// Save the marker's state back into the collector.
 	r.Gc.weak = m.weak
 	r.Heap.marks = m.marks
 	r.Gc.cellColor = m.cells
@@ -724,6 +752,8 @@ func (r *Runtime) sweep(budget int) {
 		strGc.Sweep[0]++
 	}
 
+	// Subtract the freed slots from the live count and stop when the budget is
+	// spent.
 	freed := r.Gc.FreeLen() + r.CellFreeLen() + r.Strings.BufsFreeLen() - freeBefore
 	r.Gc.live = max(r.Gc.live-freed, 0)
 	if work >= budget {

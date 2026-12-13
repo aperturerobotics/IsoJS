@@ -206,12 +206,6 @@ type timingHandler struct {
 	now    func() time.Time
 }
 
-var (
-	_ mobile.LiveHandler          = (*timingHandler)(nil)
-	_ mobile.LiveWarningHandler   = (*timingHandler)(nil)
-	_ mobile.LiveGpuCanvasHandler = (*timingHandler)(nil)
-)
-
 // newTimingHandler returns a handler sending arrival times to posts and reports to errOut.
 func newTimingHandler(posts chan<- time.Time, errOut io.Writer) *timingHandler {
 	return &timingHandler{posts: posts, errOut: errOut, now: time.Now}
@@ -285,8 +279,6 @@ type liveEngine struct {
 	fallback core.Engine
 }
 
-var _ core.Engine = liveEngine{}
-
 // newLiveEngine returns an engine falling back to fallback (unwrapping another liveEngine
 // so the fallback never recurses).
 func newLiveEngine(fallback core.Engine) liveEngine {
@@ -353,6 +345,8 @@ func outcome(err error) core.Outcome {
 
 // toDiagnostic describes a program's error as a runtime diagnostic.
 func toDiagnostic(err error) *core.Diagnostic {
+	// Return a diagnostic the error already is, or one made from a core failure,
+	// or a generic runtime error.
 	var diag *core.Diagnostic
 	if errors.As(err, &diag) {
 		return diag
@@ -385,6 +379,7 @@ func newHost(globals []core.NamedGlobal) host {
 
 // call calls the global function name, or the method of a global object when method is set.
 func (h host) call(name, method string, args ...core.HostValue) (core.HostValue, error) {
+	// Name the callee for the error message, then look up the function.
 	label := name
 	if method != "" {
 		label = name + "." + method
@@ -428,6 +423,8 @@ func runEcho(h host) error {
 // runFrames reads the dot count, then draws every frame message it receives until receive
 // fails (the run is stopping).
 func runFrames(h host) error {
+	// Read the dot count from the input, failing as the program would for a null
+	// input.
 	input, err := h.call(inputGlobal, "")
 	if err != nil {
 		return err
@@ -465,6 +462,7 @@ func runFrames(h host) error {
 
 // drawMessage builds the draw post of one frame: the background, then dots orbiting.
 func drawMessage(frame core.HostValue, dots float64) core.HostValue {
+	// Read the frame's time and size, then make the background rectangle command.
 	t := math.NaN()
 	if v, _ := frame.Field("t"); v.Kind == core.KindNumber {
 		t = v.Number
@@ -505,6 +503,7 @@ func fill(color string) core.HostValue {
 
 // run registers the engine and runs the three phases, printing their reports to cfg.Out.
 func run(cfg config) error {
+	// Check the configuration and install the engine.
 	if err := cfg.validate(); err != nil {
 		return err
 	}
@@ -512,6 +511,7 @@ func run(cfg config) error {
 	defer restore()
 	errOut := &lockedWriter{w: cfg.ErrOut}
 
+	// Run the three phases in order.
 	if err := wakePhase(cfg, errOut); err != nil {
 		return fmt.Errorf("wake to post: %w", err)
 	}
@@ -560,6 +560,7 @@ func waitPost(posts <-chan time.Time, timeout time.Duration) (time.Time, error) 
 
 // wakePhase measures delivering a message to a waiting program until its post arrives.
 func wakePhase(cfg config, errOut io.Writer) error {
+	// Compile the echo program and start it as a live run.
 	program, err := mobile.NewProgram(cfg.EchoSource, inputGlobal)
 	if err != nil {
 		return err
@@ -573,7 +574,7 @@ func wakePhase(cfg config, errOut io.Writer) error {
 	// Deliver one message at a time, each after a short pause, and time its echo.
 	latencies := make([]time.Duration, 0, cfg.WakeIterations)
 	for i := 0; i < cfg.WakeIterations; i++ {
-		time.Sleep(cfg.WakeInterval)
+		time.Sleep(cfg.WakeInterval) //gostyle:timer deadline
 		sent := time.Now()
 		if err := echo.Deliver(fmt.Sprintf(`{"i":%d}`, i)); err != nil {
 			return err
@@ -590,6 +591,7 @@ func wakePhase(cfg config, errOut io.Writer) error {
 
 // framePhase drives the frames program at the frame rate, then measures it paused.
 func framePhase(cfg config, errOut io.Writer) error {
+	// Compile the frames program and start it as a live run.
 	program, err := mobile.NewProgram(cfg.FramesSource, inputGlobal)
 	if err != nil {
 		return err
@@ -608,7 +610,7 @@ func framePhase(cfg config, errOut io.Writer) error {
 		t := float64(i) / cfg.FrameRateHz
 		due := start.Add(time.Duration(t * float64(time.Second)))
 		if wait := time.Until(due); wait > 0 {
-			time.Sleep(wait)
+			time.Sleep(wait) //gostyle:timer deadline
 		}
 		sent := time.Now()
 		if err := frames.Deliver(frameMessage(t)); err != nil {
@@ -626,10 +628,11 @@ func framePhase(cfg config, errOut io.Writer) error {
 	// Paused: nothing should run.
 	frames.Pause()
 	pausedCPU0 := cfg.Metrics.CPUSeconds()
-	time.Sleep(cfg.PauseDuration)
+	time.Sleep(cfg.PauseDuration) //gostyle:timer deadline
 	pausedCPU := cfg.Metrics.CPUSeconds() - pausedCPU0
 	frames.Stop()
 
+	// Print the frame times, then the CPU share and the paused CPU.
 	if err := report(cfg.Out, "60 fps frame (deliver -> 50 commands posted)", perFrame); err != nil {
 		return err
 	}
@@ -646,11 +649,12 @@ func framePhase(cfg config, errOut io.Writer) error {
 
 // idlePhase measures the resident memory of live runs waiting in receive.
 func idlePhase(cfg config, errOut io.Writer) error {
+	// Compile the frames program, wait, and take the baseline memory.
 	program, err := mobile.NewProgram(cfg.FramesSource, inputGlobal)
 	if err != nil {
 		return err
 	}
-	time.Sleep(cfg.IdleBeforeDelay)
+	time.Sleep(cfg.IdleBeforeDelay) //gostyle:timer deadline
 	before := cfg.Metrics.RSSKB()
 
 	// Start the runs, keeping each (and its posts) alive until the measurement is taken.
@@ -669,9 +673,10 @@ func idlePhase(cfg config, errOut io.Writer) error {
 		runs = append(runs, r)
 		held = append(held, posts)
 	}
-	time.Sleep(cfg.IdleAfterDelay)
+	time.Sleep(cfg.IdleAfterDelay) //gostyle:timer deadline
 	after := cfg.Metrics.RSSKB()
 
+	// Print the memory used by each run.
 	fmt.Fprintf(cfg.Out, "idle live run: %d KB resident each (%d runs waiting in receive)\n",
 		saturatingSub(after, before)/uint64(cfg.IdleRuns), len(held))
 	return nil
@@ -689,6 +694,7 @@ func saturatingSub(a, b uint64) uint64 {
 
 // formatReport summarizes times: mean, p50, p99 and max.
 func formatReport(what string, times []time.Duration) (string, error) {
+	// Fail when there are no measurements, then sort a copy and sum it.
 	n := len(times)
 	if n == 0 {
 		return "", fmt.Errorf("%s: no measurements", what)
@@ -730,8 +736,6 @@ type osMetrics struct {
 	ps       func(field string) (string, error)
 }
 
-var _ processMetrics = osMetrics{}
-
 // newOSMetrics returns metrics of the running process.
 func newOSMetrics() osMetrics {
 	return osMetrics{readFile: os.ReadFile, ps: psField}
@@ -769,6 +773,7 @@ func (m osMetrics) RSSKB() uint64 {
 // parseProcStatCPUSeconds sums utime and stime of a /proc/<pid>/stat line, read after the
 // command name's closing parenthesis (which may itself contain spaces or parentheses).
 func parseProcStatCPUSeconds(stat string) (float64, bool) {
+	// Find the end of the command name and take the fields after it.
 	end := strings.LastIndexByte(stat, ')')
 	if end < 0 {
 		return 0, false
@@ -788,6 +793,7 @@ func parseProcStatCPUSeconds(stat string) (float64, bool) {
 
 // parsePSCpuTime parses ps cputime, [[hh:]mm:]ss.cc, as seconds; unparsable parts count 0.
 func parsePSCpuTime(out string) float64 {
+	// Treat an empty output as zero seconds and parse each colon separated part.
 	trimmed := strings.TrimSpace(out)
 	if trimmed == "" {
 		return 0
@@ -816,9 +822,11 @@ func parsePSRSSKB(out string) uint64 {
 
 // runMain parses args, runs the benchmark, and returns the process exit code.
 func runMain(args []string, stdout, stderr io.Writer) int {
+	// Start from the default configuration writing to the given streams.
 	cfg := defaultConfig()
 	cfg.Out, cfg.ErrOut = stdout, stderr
 
+	// Define the flags that override the configuration.
 	flags := flag.NewFlagSet("live", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.IntVar(&cfg.WakeIterations, "wake", cfg.WakeIterations, "messages the wake-to-post phase delivers")
@@ -848,3 +856,12 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 func main() {
 	os.Exit(runMain(os.Args[1:], os.Stdout, os.Stderr))
 }
+
+// The types satisfy the interfaces their users expect.
+var (
+	_ mobile.LiveHandler          = (*timingHandler)(nil)
+	_ mobile.LiveWarningHandler   = (*timingHandler)(nil)
+	_ mobile.LiveGpuCanvasHandler = (*timingHandler)(nil)
+	_ core.Engine                 = liveEngine{}
+	_ processMetrics              = osMetrics{}
+)

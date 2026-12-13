@@ -2,7 +2,9 @@ package hostfunc
 
 // HostResult is the outcome of a host function call: either a returned Value or a Thrown value.
 type HostResult struct {
-	Value  HostValue
+	// Value is the value returned when nothing was thrown.
+	Value HostValue
+	// Thrown is the thrown value, or nil when the call returned.
 	Thrown *HostValue
 }
 

@@ -21,6 +21,7 @@ func resolveFsPath(
 	args []core.HostValue,
 	through func(FsScope, string, string) (string, error),
 ) (string, error) {
+	// Read the path argument and resolve it through the scope.
 	raw, ok := textFrom(argAt(args, 0))
 	if !ok || raw == "" {
 		return "", typeError("a path is a non-empty string")
@@ -156,6 +157,7 @@ func validUTF8OrLossy(b []byte) string {
 
 // FsNamespace constructs the host "fs" namespace: read, write, list, stat, and remove.
 func FsNamespace(cwd string, secrets Secrets, scope FsScope) core.HostValue {
+	// Make read(path, options), which returns a file's contents.
 	readFn := core.NewAsyncHostFunction(func(args []core.HostValue) core.Returned {
 		// Validate path and options synchronously before spawning disk I/O.
 		path, err := resolveFsPath(scope, cwd, args, FsScope.ResolveRead)
@@ -170,6 +172,8 @@ func FsNamespace(cwd string, secrets Secrets, scope FsScope) core.HostValue {
 		secret := flagFrom(fieldOf(options, "secret"))
 
 		return runAsync(func() (core.HostValue, error) {
+			// Read the file, then seal it, return its bytes, or decode it as
+			// UTF-8.
 			data, err := os.ReadFile(path)
 			if err != nil {
 				return core.Undefined(), ioError(err, path)
@@ -189,6 +193,7 @@ func FsNamespace(cwd string, secrets Secrets, scope FsScope) core.HostValue {
 		})
 	})
 
+	// Make write(path, data, options), which writes a file atomically.
 	writeFn := core.NewAsyncHostFunction(func(args []core.HostValue) core.Returned {
 		// Validate path, payload bytes, secret handles, and optional mode before writing.
 		path, err := resolveFsPath(scope, cwd, args, FsScope.ResolveWrite)
@@ -218,12 +223,14 @@ func FsNamespace(cwd string, secrets Secrets, scope FsScope) core.HostValue {
 		})
 	})
 
+	// Make list(path), which names the entries in a directory.
 	listFn := core.NewAsyncHostFunction(func(args []core.HostValue) core.Returned {
 		path, err := resolveFsPath(scope, cwd, args, FsScope.ResolveDir)
 		if err != nil {
 			return core.Now(core.Undefined(), err)
 		}
 		return runAsync(func() (core.HostValue, error) {
+			// Read the directory.
 			entries, err := os.ReadDir(path)
 			if err != nil {
 				return core.Undefined(), ioError(err, "fs.list")
@@ -241,12 +248,16 @@ func FsNamespace(cwd string, secrets Secrets, scope FsScope) core.HostValue {
 		})
 	})
 
+	// Make stat(path), which describes an entry or returns null when it is
+	// missing.
 	statFn := core.NewAsyncHostFunction(func(args []core.HostValue) core.Returned {
 		path, err := resolveFsPath(scope, cwd, args, FsScope.ResolveStat)
 		if err != nil {
 			return core.Now(core.Undefined(), err)
 		}
 		return runAsync(func() (core.HostValue, error) {
+			// Stat the entry without following links and describe its type, size,
+			// modification time and mode.
 			info, err := os.Lstat(path)
 			if errors.Is(err, os.ErrNotExist) {
 				return core.Null(), nil
@@ -265,6 +276,7 @@ func FsNamespace(cwd string, secrets Secrets, scope FsScope) core.HostValue {
 		})
 	})
 
+	// Make remove(path, options), which deletes a file or a directory.
 	removeFn := core.NewAsyncHostFunction(func(args []core.HostValue) core.Returned {
 		path, err := resolveFsPath(scope, cwd, args, FsScope.ResolveRemove)
 		if err != nil {
@@ -272,6 +284,8 @@ func FsNamespace(cwd string, secrets Secrets, scope FsScope) core.HostValue {
 		}
 		recursive := flagFrom(fieldOf(argAt(args, 1), "recursive"))
 		return runAsync(func() (core.HostValue, error) {
+			// Return false when the entry is missing, else remove a file, or a
+			// directory with its contents when recursive.
 			info, err := os.Lstat(path)
 			if errors.Is(err, os.ErrNotExist) {
 				return core.BoolValue(false), nil

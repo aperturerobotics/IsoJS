@@ -34,11 +34,17 @@ const (
 // Data represents JSON data as produced by a program, preserving object key order
 // and unpaired UTF-16 surrogates in strings and keys.
 type Data struct {
-	Kind   DataKind
-	Bool   bool
+	// Kind selects which of the other fields is meaningful.
+	Kind DataKind
+	// Bool is the value of a boolean.
+	Bool bool
+	// Number is the value of a number.
 	Number json.Number
-	Str    HostString
-	Array  []Data
+	// Str is the value of a string.
+	Str HostString
+	// Array holds the elements of an array.
+	Array []Data
+	// Object holds the fields of an object.
 	Object []Field
 }
 

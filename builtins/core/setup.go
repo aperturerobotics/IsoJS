@@ -13,9 +13,12 @@ const maxIntAsFloat = float64(math.MaxInt)
 
 // MethodSpec describes a native method for bulk installation via VM.Methods.
 type MethodSpec struct {
-	Name   string
+	// Name is the method's property name.
+	Name string
+	// Length is the method's declared parameter count.
 	Length uint8
-	Fn     NativeFunc
+	// Fn is the native function that implements the method.
+	Fn NativeFunc
 }
 
 // Arg returns args[index] when in bounds, or undefined otherwise.
@@ -167,10 +170,11 @@ func (vm *VM) Setup() {
 		return
 	}
 
-	// Create Object.prototype, Function.prototype (callable no-op), and Array.prototype (empty array).
+	// Create Object.prototype, the root of the prototype chain.
 	objectProto := vm.Alloc(NewObj(nil, ObjOrdinary))
 	vm.Realm.ObjectProto = objectProto
 
+	// Create Function.prototype as a native function that returns undefined.
 	emptyName := vm.Atoms.InternStatic("")
 	fpObj := NewObj(&objectProto, ObjNative)
 	fpObj.Native = &NativeInfo{
@@ -184,16 +188,19 @@ func (vm *VM) Setup() {
 	functionProto := vm.Alloc(fpObj)
 	vm.Realm.FunctionProto = functionProto
 
+	// Create Array.prototype as an empty array.
 	arrayProtoObj := NewObj(&objectProto, ObjArray)
 	vm.Realm.ArrayProto = vm.Alloc(arrayProtoObj)
 
-	// Allocate primitive wrapper, error, collection, promise, and iterator prototypes.
+	// Allocate the primitive wrapper prototypes and Error.prototype.
 	vm.Realm.StringProto = vm.Plain(objectProto)
 	vm.Realm.NumberProto = vm.Plain(objectProto)
 	vm.Realm.BooleanProto = vm.Plain(objectProto)
 	vm.Realm.SymbolProto = vm.Plain(objectProto)
 	vm.Realm.ErrorProto = vm.Plain(objectProto)
 
+	// Derive the TypeError, RangeError, SyntaxError, ReferenceError and
+	// AggregateError prototypes from Error.prototype.
 	ep := vm.Realm.ErrorProto
 	vm.Realm.TypeErrorProto = vm.Plain(ep)
 	vm.Realm.RangeErrorProto = vm.Plain(ep)
@@ -201,6 +208,7 @@ func (vm *VM) Setup() {
 	vm.Realm.ReferenceErrorProto = vm.Plain(ep)
 	vm.Realm.AggregateErrorProto = vm.Plain(ep)
 
+	// Allocate the Promise, Map, Set and Iterator prototypes.
 	vm.Realm.PromiseProto = vm.Plain(objectProto)
 	vm.Realm.MapProto = vm.Plain(objectProto)
 	vm.Realm.SetProto = vm.Plain(objectProto)
@@ -219,7 +227,7 @@ func (vm *VM) Setup() {
 		vm.Realm.ArgumentsValues = id
 	}
 
-	// Run core built-in module setups and install global numeric/undefined bindings.
+	// Run the core module setup hooks and the async iteration setup.
 	vm.Hooks.ObjectSetup(vm)
 	vm.Hooks.ArraySetup(vm)
 	vm.Hooks.StringSetup(vm)
@@ -228,6 +236,7 @@ func (vm *VM) Setup() {
 	vm.Hooks.IteratorSetupHelpers(vm)
 	vm.SetupAsyncIteration()
 
+	// Install the NaN, Infinity and undefined globals.
 	vm.Global("NaN", NumValue(math.NaN()))
 	vm.Global("Infinity", NumValue(math.Inf(1)))
 	vm.Global("undefined", UndefValue())

@@ -50,31 +50,26 @@ type liveStore struct {
 	data   map[reflect.Type]any
 }
 
-var (
-	liveStoresMu sync.RWMutex
-	liveStores   = make(map[uint64]*liveStore)
-)
+// liveStores maps a live session's id to its store. It is a sync.Map because
+// sessions register and unregister concurrently while closures look stores up.
+var liveStores sync.Map
 
 func registerLiveStore(liveID uint64) {
 	// Allocate and register an empty liveStore for liveID.
-	store := &liveStore{data: make(map[reflect.Type]any)}
-	liveStoresMu.Lock()
-	liveStores[liveID] = store
-	liveStoresMu.Unlock()
+	liveStores.Store(liveID, &liveStore{data: make(map[reflect.Type]any)})
 }
 
 func unregisterLiveStore(liveID uint64) {
-	liveStoresMu.Lock()
-	delete(liveStores, liveID)
-	liveStoresMu.Unlock()
+	liveStores.Delete(liveID)
 }
 
 func getLiveStore(liveID uint64) *liveStore {
-	// Look up the liveStore for liveID under a shared read lock.
-	liveStoresMu.RLock()
-	store := liveStores[liveID]
-	liveStoresMu.RUnlock()
-	return store
+	// Look up the liveStore for liveID, or nil when it is not registered.
+	v, ok := liveStores.Load(liveID)
+	if !ok {
+		return nil
+	}
+	return v.(*liveStore)
 }
 
 func insertLocalFn(liveID uint64, fn LocalFn) (uint32, uint32, bool) {
@@ -102,7 +97,7 @@ func insertLocalFn(liveID uint64, fn LocalFn) (uint32, uint32, bool) {
 }
 
 func lookupLocalFn(liveID uint64, slot uint32, generation uint32) LocalFn {
-	// Verify generation matches before returning the stored closure.
+	// Generation zero is never issued, and an unknown session has no store.
 	if generation == 0 {
 		return nil
 	}
@@ -110,11 +105,15 @@ func lookupLocalFn(liveID uint64, slot uint32, generation uint32) LocalFn {
 	if store == nil {
 		return nil
 	}
+
+	// Under the read lock, reject slots past the table.
 	store.mu.RLock()
 	defer store.mu.RUnlock()
 	if int(slot) >= len(store.fns) {
 		return nil
 	}
+
+	// Verify generation matches before returning the stored closure.
 	entry := &store.fns[slot]
 	if entry.generation != generation {
 		return nil
@@ -168,6 +167,8 @@ func CallLocal(vm *VM, liveID uint64, slot uint32, generation uint32, this Value
 	if watched {
 		vm.Host.LeaveSync()
 	}
+
+	// A thrown value passes through as the JS exception, and any other error becomes an Error object.
 	if err != nil {
 		if tv, ok := ThrownVal(err); ok {
 			ev := tv.v
@@ -211,11 +212,13 @@ func storeWithData(liveID uint64, typ reflect.Type, f func(any)) bool {
 }
 
 func storeWithDataMut(liveID uint64, typ reflect.Type, f func(*any)) bool {
-	// Mutate the stored value in place while holding the store lock.
+	// A missing store or type has nothing to mutate.
 	store := getLiveStore(liveID)
 	if store == nil || typ == nil {
 		return false
 	}
+
+	// Mutate the stored value in place while holding the store lock.
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	val, ok := store.data[typ]

@@ -2,7 +2,9 @@ package vm
 
 // Heap stores all allocated objects indexed by Id.
 type Heap struct {
-	Objs  []Obj
+	// Objs is the objects, indexed by id.
+	Objs []Obj
+	// Shape is the last shape number handed out, which only grows.
 	Shape uint32
 }
 

@@ -10,20 +10,35 @@ import (
 
 // Numeric formatting and IEEE 754 constants.
 const (
-	MaxSafeInteger     = 9007199254740991.0  // 2^53 - 1
-	MinSafeInteger     = -9007199254740991.0 // -(2^53 - 1)
+	// MaxSafeInteger is 2^53 - 1, the largest integer that Number represents
+	// exactly and uniquely.
+	MaxSafeInteger = 9007199254740991.0
+	// MinSafeInteger is -(2^53 - 1), the smallest such integer.
+	MinSafeInteger = -9007199254740991.0
+	// MinPositiveFloat64 is the smallest positive double.
 	MinPositiveFloat64 = math.SmallestNonzeroFloat64
-	MaxFloat64         = math.MaxFloat64
-	Float64Epsilon     = 2.220446049250313e-16 // 2^-52
+	// MaxFloat64 is the largest finite double.
+	MaxFloat64 = math.MaxFloat64
+	// Float64Epsilon is 2^-52, the gap between 1 and the next double.
+	Float64Epsilon = 2.220446049250313e-16
 
-	MinRadix           = 2
-	MaxRadix           = 36
-	DefaultRadix       = 10
-	MinFixedDigits     = 0
-	MaxFixedDigits     = 100
+	// MinRadix is the smallest radix that toString accepts.
+	MinRadix = 2
+	// MaxRadix is the largest radix that toString accepts.
+	MaxRadix = 36
+	// DefaultRadix is the radix that toString uses when none is given.
+	DefaultRadix = 10
+	// MinFixedDigits is the smallest digit count that toFixed accepts.
+	MinFixedDigits = 0
+	// MaxFixedDigits is the largest digit count that toFixed accepts.
+	MaxFixedDigits = 100
+	// MinPrecisionDigits is the smallest digit count that toPrecision accepts.
 	MinPrecisionDigits = 1
+	// MaxPrecisionDigits is the largest digit count that toPrecision accepts.
 	MaxPrecisionDigits = 100
-	FixedExpThreshold  = 1e21
+	// FixedExpThreshold is the magnitude from which toFixed formats a number as if
+	// by ToString.
+	FixedExpThreshold = 1e21
 
 	f64SignMask     = 1 << 63
 	f64ExpShift     = 52
@@ -36,7 +51,7 @@ const (
 	f16FracBits     = 10
 	f16FracShift    = f64ExpShift - f16FracBits // 42
 	f16QuietNaN     = 0x7E00
-	uint32Modulus   = 4294967296.0 // 2^32
+	uint32Modulus   = 4294967296.0
 	radixDigits     = "0123456789abcdefghijklmnopqrstuvwxyz"
 )
 
@@ -207,6 +222,8 @@ func ToExponential(x float64, digits int, hasDigits bool) string {
 	if neg {
 		x = -x
 	}
+
+	// Format with the requested digits, and split the mantissa from the exponent.
 	prec := -1
 	if hasDigits {
 		prec = digits
@@ -215,6 +232,8 @@ func ToExponential(x float64, digits int, hasDigits bool) string {
 	eIdx := strings.IndexByte(s, 'e')
 	mant := s[:eIdx]
 	exp, _ := strconv.Atoi(s[eIdx+1:])
+
+	// Write the exponent with an explicit sign, then the sign of a negative value.
 	sign := ""
 	if neg {
 		sign = "-"
@@ -388,6 +407,8 @@ func SumPrecise(values []float64) float64 {
 		partials = growExpansion(partials, x)
 	}
 
+	// Give NaN for NaN or opposite infinities, and the infinity for one of a
+	// single sign, then sum the expansion, with a signed zero when it is empty.
 	if hasNaN || (hasPosInf && hasNegInf) {
 		return math.NaN()
 	}
@@ -407,6 +428,8 @@ func SumPrecise(values []float64) float64 {
 }
 
 func growExpansion(partials []float64, x float64) []float64 {
+	// Fold x into each partial with an error-free two-sum, keeping the non-zero
+	// error terms in order, then append the remaining sum.
 	i := 0
 	for _, y := range partials {
 		if math.Abs(x) < math.Abs(y) {
@@ -451,6 +474,9 @@ func sumExpansion(partials []float64) float64 {
 
 // JSPow computes x**y following ECMA-262 Math.pow edge cases.
 func JSPow(x, y float64) float64 {
+	// Return the ECMAScript results that differ from math.Pow: NaN for a NaN
+	// exponent or base, 1 for a zero exponent, and NaN for a base of magnitude one
+	// with an infinite exponent.
 	if math.IsNaN(y) {
 		return math.NaN()
 	}
@@ -558,6 +584,7 @@ func ParseFloat(s string) float64 {
 }
 
 func scanFloatPrefix(s string) int {
+	// Skip an optional sign, then count the integer digits.
 	i := 0
 	if i < len(s) && (s[i] == '+' || s[i] == '-') {
 		i++
@@ -567,6 +594,8 @@ func scanFloatPrefix(s string) int {
 		i++
 		digits++
 	}
+
+	// Read the fraction digits, and require at least one digit overall.
 	if i < len(s) && s[i] == '.' {
 		i++
 		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
@@ -577,6 +606,8 @@ func scanFloatPrefix(s string) int {
 	if digits == 0 {
 		return 0
 	}
+
+	// Take the exponent into the match only when it has digits.
 	validEnd := i
 	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
 		j := i + 1

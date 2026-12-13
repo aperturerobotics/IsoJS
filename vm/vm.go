@@ -37,8 +37,11 @@ const NoYield uint32 = math.MaxUint32
 
 // Generator request kinds, as delegation and async generator queues number them.
 const (
-	ReqNext   uint8 = 0
-	ReqThrow  uint8 = 1
+	// ReqNext is a next request.
+	ReqNext uint8 = 0
+	// ReqThrow is a throw request.
+	ReqThrow uint8 = 1
+	// ReqReturn is a return request.
 	ReqReturn uint8 = 2
 )
 
@@ -132,9 +135,14 @@ const (
 
 // Vm is the stack machine: heap, strings, operand stack, frames, and the microtask driver.
 type Vm struct {
-	Heap  Heap
+	// Heap is the object heap.
+	Heap Heap
+	// Cells is the captured variable cells, shared by closures through their
+	// upvalue indexes.
 	Cells []Slot
+	// Atoms is the string and atom table.
 	Atoms Strings
+	// Stack is the operand stack.
 	Stack []Slot
 	// Frames is the call stack, innermost last.
 	Frames      []*Frame
@@ -142,6 +150,7 @@ type Vm struct {
 	// handlers is the exception handlers of all frames, innermost last.
 	handlers []Handler
 
+	// Realm is the intrinsic prototype ids.
 	Realm Realm
 	// RegExpFactory builds a RegExp object for a literal or the constructor.
 	// The RegExp built-in owns the pattern engine and sets it at install; a
@@ -154,39 +163,54 @@ type Vm struct {
 	// TypedSet converts val to typed array id's element type and writes
 	// element idx, writing nothing out of range. The bytes built-in sets it
 	// at install.
-	TypedSet    func(v *Vm, id Id, idx int, val Value) error
-	Names       Names
-	Globals     []Value
+	TypedSet func(v *Vm, id Id, idx int, val Value) error
+	// Names is the atoms of the property names the VM reads directly.
+	Names Names
+	// Globals is the global variable slots.
+	Globals []Value
+	// GlobalNames is the name of each global slot.
 	GlobalNames []Atom
-	GlobalMap   map[Atom]Value
-	Consts      []Value
-	Protos      []*FuncProto
-	templates   []TemplateSite
+	// GlobalMap is the globals defined by name rather than by slot.
+	GlobalMap map[Atom]Value
+	// Consts is the constant pool.
+	Consts []Value
+	// Protos is the function prototypes.
+	Protos    []*FuncProto
+	templates []TemplateSite
 	// templateObjs is each tagged template site's strings array once made, or NoID.
 	templateObjs []Id
 
-	Jobs           []Job
-	Inbox          []InboxEntry
+	// Jobs is the queue of pending microtask jobs.
+	Jobs []Job
+	// Inbox is the settled host promise results waiting to be delivered.
+	Inbox []InboxEntry
+	// Coroutines is the async function coroutines, indexed by their slot.
 	Coroutines     []Coroutine
 	freeCoroutines []uint32
-	Logs           []string
+	// Logs is the console lines written so far.
+	Logs []string
 
-	Host   RunHost
+	// Host is the host the VM runs on.
+	Host RunHost
+	// Limits is the execution limits of the run.
 	Limits Limits
-	Start  time.Time
+	// Start is when the current run started.
+	Start time.Time
 	// budget is the steps left before budgetOut; budgetStart is what it was set to.
 	budget      int32
 	budgetStart int32
 
-	// Fatal, once set, ends the run at its next check.
+	// Fatal is the error that, once set, ends the run at its next check.
 	Fatal *FatalError
 	// Outcome is the program's result once it has settled.
 	Outcome *Res
 
 	nativeDepth int
 	runDepth    uint32
-	CharStrs    []StrID
-	Rng         uint64
+	// CharStrs is the shared one character strings for the ASCII range.
+	CharStrs []StrID
+	// Rng is the state of the random number generator.
+	Rng uint64
 	// SuspendWanted asks the run to stop at its next safe point.
 	SuspendWanted bool
 	// Suspended reports the run stopped for a suspend request.
@@ -307,11 +331,15 @@ func (v *Vm) setupRealm() {
 	r.NumberProto = plain()
 	r.BooleanProto = plain()
 	r.SymbolProto = plain()
+
+	// The iterator, promise, collection, and RegExp prototypes are ordinary too.
 	r.IterProto = plain()
 	r.PromiseProto = plain()
 	r.MapProto = plain()
 	r.SetProto = plain()
 	r.RegExpProto = plain()
+
+	// Generator prototypes inherit from the iterator prototypes, and the function prototypes from Function.prototype.
 	r.GeneratorProto = v.Alloc(NewObj(r.IterProto, ObjOrdinary))
 	r.AsyncIterProto = plain()
 	r.AsyncGeneratorProto = v.Alloc(NewObj(r.AsyncIterProto, ObjOrdinary))
@@ -319,6 +347,8 @@ func (v *Vm) setupRealm() {
 	r.GeneratorFunctionProto = v.Alloc(NewObj(r.FunctionProto, ObjOrdinary))
 	r.AsyncFunctionProto = v.Alloc(NewObj(r.FunctionProto, ObjOrdinary))
 	r.AsyncGeneratorFunctionProto = v.Alloc(NewObj(r.FunctionProto, ObjOrdinary))
+
+	// Function slots stay empty until the built-ins that own them are installed.
 	r.PromiseThen = NoID
 	r.ArgumentsValues = NoID
 	r.ArrayValues = NoID
@@ -350,6 +380,8 @@ func (v *Vm) setupRealm() {
 	r.IterHelperProto = NoID
 	r.MathObj = NoID
 	r.JSONObj = NoID
+
+	// Install the async iteration prototypes and the shared arguments values function.
 	v.setupAsyncIteration()
 	r.ArgumentsValues = v.nativeRes("argumentsValues", 0, argumentsValues).Obj
 }
@@ -368,6 +400,8 @@ func (v *Vm) LoadBigints(program *Program) {
 
 // Load installs a compiled program's constants, templates, function prototypes, and global slots.
 func (v *Vm) Load(program *Program) {
+	// Install the constants, templates, and function prototypes, with no template
+	// objects made yet.
 	v.LoadBigints(program)
 	v.templateObjs = make([]Id, len(program.Templates))
 	for i := range v.templateObjs {
@@ -391,6 +425,8 @@ func (v *Vm) Load(program *Program) {
 
 // bigVal returns the interned BigInt value for n: each distinct value has one object.
 func (v *Vm) bigVal(n *big.Int) Value {
+	// A nil BigInt is zero, and a value already interned returns its existing
+	// object.
 	if n == nil {
 		n = new(big.Int)
 	}
@@ -501,6 +537,9 @@ func (v *Vm) ConcatStrs(parts []StrID) Value {
 
 // chargeConcat charges the heap meter with the bytes a concatenation copies.
 func (v *Vm) chargeConcat(parts []StrID) {
+	// Total the bytes of every part, minus the first part's bytes when the
+	// concatenation appends to its buffer in place, and charge double for the
+	// copy.
 	total := 0
 	for _, p := range parts {
 		total += v.Atoms.ByteLen(p)
@@ -602,6 +641,7 @@ func (v *Vm) SameValueZero(a, b Value) bool {
 
 // MakeError creates an error object inheriting from proto with message msg.
 func (v *Vm) MakeError(proto Id, msg string) Value {
+	// Allocate the error object, give it a hidden message, and add its stack.
 	id := v.Alloc(NewObj(proto, ObjError))
 	text := v.StrVal(msg)
 	v.Heap.Get(id).Props.PushNew(v.Names.Message, text, PropHidden)
@@ -719,15 +759,20 @@ func (v *Vm) spend(n int32) {
 // budgetOut settles a spent budget: enforces the step cap, hands over to the host,
 // checks the heap and, when check is set and fuel ran out, the clock.
 func (v *Vm) budgetOut(check bool) Res {
+	// An interrupt from another goroutine fails the run immediately.
 	if v.interrupted.Load() {
 		return ErrRes(v.Failure(v.Realm.ErrorProto, "Execution interrupted.", DiagnosticExecutionFailure))
 	}
+
+	// Charge the spent steps to the meters, then fail when the step cap is passed.
 	spent := v.budgetStart - v.budget
 	v.settleBudget()
 	if cap := v.Limits.MaxSteps; cap != nil && v.Host.Meter.Steps > *cap {
 		v.stepExceeded(*cap)
 		return ErrRes(UndefValue())
 	}
+
+	// Hand over to the host when its countdown runs out, and check the heap meter.
 	if v.Host.Meter.Handover <= 0 {
 		v.Host.Meter.Handover = HandoverFuel
 		v.handover()
@@ -735,6 +780,9 @@ func (v *Vm) budgetOut(check bool) Res {
 	if v.HeapMeter != nil {
 		v.heapPoint(uint64(max(spent, 0)))
 	}
+
+	// When fuel ran out, restart it, run the checkpoint, and check the clock, then
+	// reset the budget.
 	r := Ok(UndefValue())
 	if check && v.Host.Meter.Fuel <= 0 {
 		v.Host.Meter.Fuel = Fuel
@@ -747,6 +795,8 @@ func (v *Vm) budgetOut(check bool) Res {
 
 // settleBudget charges what was spent since the budget was set to the meter's counters.
 func (v *Vm) settleBudget() {
+	// Subtract the spent steps from the handover and fuel counters, add them to
+	// the step count when a step cap is set, and restart the budget count.
 	used := v.budgetStart - v.budget
 	v.Host.Meter.Handover -= used
 	v.Host.Meter.Fuel -= used
@@ -948,6 +998,7 @@ func (v *Vm) push(val Value) {
 
 // pop removes and returns the top of the operand stack, or undefined if empty.
 func (v *Vm) pop() Value {
+	// An empty stack pops as undefined.
 	n := len(v.Stack)
 	if n == 0 {
 		return UndefValue()
@@ -1178,6 +1229,8 @@ func (v *Vm) setObjProp(id Id, key Atom, val Value) {
 
 // setArrayLength truncates or extends array id to the length val.
 func (v *Vm) setArrayLength(id Id, val Value) Res {
+	// Convert the length to a number and reject anything that is not an integer
+	// below 2^32 or that exceeds MaxArrayItems.
 	n, errVal := v.toNumber(val)
 	if errVal != nil {
 		return ErrRes(*errVal)
@@ -1189,6 +1242,9 @@ func (v *Vm) setArrayLength(id Id, val Value) Res {
 	if length > MaxArrayItems {
 		return ErrRes(v.RangeError("Invalid array length"))
 	}
+
+	// Unsparse a sparse array, else truncate or pad the items with uninitialized
+	// slots.
 	obj := v.Heap.Get(id)
 	if obj.Flags&FlagSparse != 0 {
 		v.unsparse(id, length)
@@ -1209,8 +1265,12 @@ func (v *Vm) setArrayLength(id Id, val Value) Res {
 // deleted (non-configurable, on a sealed or frozen object, or an array's
 // length) throws a TypeError.
 func (v *Vm) deleteObjProp(id Id, key Atom) Res {
+	// A sealed or frozen object keeps all its properties.
 	obj := v.Heap.Get(id)
 	fixed := obj.Flags&(FlagFrozen|FlagSealed) != 0
+
+	// An element of a typed array view, and an array's length, cannot be deleted. An array element
+	// is cleared to a hole unless the array is sealed or frozen.
 	if b := typedView(obj); b != nil {
 		if idx, ok := v.typedIndex(key); ok && idx < b.Len {
 			return ErrRes(v.cannotDeleteError(key))
@@ -1228,6 +1288,8 @@ func (v *Vm) deleteObjProp(id Id, key Atom) Res {
 			return Ok(BoolValue(true))
 		}
 	}
+
+	// A missing own property deletes fine, and it may be a function's virtual name or length.
 	p, ok := obj.Props.Get(key)
 	if !ok {
 		// A function's virtual name or length is deleted by its flag.
@@ -1243,6 +1305,8 @@ func (v *Vm) deleteObjProp(id Id, key Atom) Res {
 		}
 		return Ok(BoolValue(true))
 	}
+
+	// An existing property is deleted only when it is configurable on an object that is not fixed.
 	if fixed || p.Flags&PropConfigurable == 0 || !obj.Props.Delete(key) {
 		return ErrRes(v.cannotDeleteError(key))
 	}

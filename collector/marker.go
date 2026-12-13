@@ -218,6 +218,8 @@ func (m *marker) scanWeak(budget int) {
 	at := m.weak.atTable
 	pos := m.weak.atPos
 	id := m.weak.tables[at]
+
+	// Choose a bounded chunk for this table and scan it.
 	chunkSize := Chunk
 	if Stress() {
 		chunkSize = StressChunk
@@ -228,6 +230,8 @@ func (m *marker) scanWeak(budget int) {
 	if o.Kind == KindWeakMap && o.Weak != nil {
 		n = o.Weak.ScanWeak(&pos, limit, m.ephemeron)
 	}
+
+	// Count the work and move to the next table once the current one is done.
 	m.work += max(n, 1)
 	if n == 0 {
 		m.weak.atTable = at + 1
@@ -248,6 +252,8 @@ func (m *marker) ephemeron(k Value, v Value) {
 	case ValueBig:
 		parks = v.OnHeap
 	}
+
+	// Mark the value now when it cannot be parked.
 	if !parks {
 		return
 	}
@@ -261,6 +267,8 @@ func (m *marker) ephemeron(k Value, v Value) {
 		m.markVal(v)
 		return
 	}
+
+	// Park the value on the key's wait list until the key is marked.
 	if len(m.weak.waiting) == 0 {
 		m.weak.waiting = make([]uint32, len(m.marks.color))
 	}

@@ -6,6 +6,7 @@ import (
 
 // ModuleError describes a failure to load, parse or compile a module.
 type ModuleError struct {
+	// Kind is the class of the failure.
 	Kind ModuleErrorKind
 	// Name is the module a parse or compile error is in.
 	Name string

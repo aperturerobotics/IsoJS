@@ -10,11 +10,17 @@ import (
 type ErrorKind uint8
 
 const (
+	// ErrorSyntax is a source that does not parse.
 	ErrorSyntax ErrorKind = iota
+	// ErrorRuntime is an error the program raised while running.
 	ErrorRuntime
+	// ErrorTimeout is a run that exceeded its time limit.
 	ErrorTimeout
+	// ErrorOutputTooLarge is a run whose output exceeded its limit.
 	ErrorOutputTooLarge
+	// ErrorMemoryLimitExceeded is a run that exceeded its memory limit.
 	ErrorMemoryLimitExceeded
+	// ErrorInvalidInput is an input that is not valid.
 	ErrorInvalidInput
 	// ErrorInvalidState is a call on a live run that has already ended, or isn't in the state
 	// the call needs (Resume of a run that isn't paused, Snapshot of one that is running).
@@ -29,14 +35,24 @@ const (
 
 // IsoJSError is the structured error returned across the mobile boundary.
 type IsoJSError struct {
-	Kind           ErrorKind
-	RuntimeKind    string
-	ReasonText     string
-	Line           *uint32
-	Column         *uint32
-	TimeoutMs      *uint64
+	// Kind is the category of the error.
+	Kind ErrorKind
+	// RuntimeKind is the name of the program's error type, for ErrorRuntime.
+	RuntimeKind string
+	// ReasonText is the error message.
+	ReasonText string
+	// Line is the line of the error, when known.
+	Line *uint32
+	// Column is the column of the error, when known.
+	Column *uint32
+	// TimeoutMs is the time limit that was exceeded, for ErrorTimeout.
+	TimeoutMs *uint64
+	// MaxOutputBytes is the output limit that was exceeded, for
+	// ErrorOutputTooLarge.
 	MaxOutputBytes uint64
-	MaxHeapBytes   *uint64
+	// MaxHeapBytes is the memory limit that was exceeded, for
+	// ErrorMemoryLimitExceeded.
+	MaxHeapBytes *uint64
 	// BudgetMs is the slice budget an ErrorSliceBudget went over, in milliseconds.
 	BudgetMs uint64
 }

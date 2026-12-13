@@ -8,9 +8,10 @@ import (
 
 // Checks validates GPU op batches against host limits, handle lifetimes, and argument shapes.
 type Checks struct {
-	handles   map[uint64]*handleEntry
-	last      float64
-	live      int
+	handles map[uint64]*handleEntry
+	last    float64
+	live    int
+	// Resources is the bytes the live buffers and textures take together.
 	Resources float64
 	passes    uint32
 	draws     uint32
@@ -97,6 +98,8 @@ func (c *Checks) notCanvas(h float64, p valPath) error {
 }
 
 func (c *Checks) copied(v *Arg, p valPath) error {
+	// Check the handle is a number and not a canvas's texture, then that it is a
+	// live texture.
 	h, err := checkWhole(v, p)
 	if err != nil {
 		return err
@@ -109,7 +112,7 @@ func (c *Checks) copied(v *Arg, p valPath) error {
 }
 
 func (c *Checks) create(v *Arg, p valPath, made *handleEntry) error {
-	// Verify monotonicity and enforce handle and resource memory limits.
+	// Verify the handle number is a new, higher one.
 	h, err := checkWhole(v, p)
 	if err != nil {
 		return err
@@ -117,12 +120,16 @@ func (c *Checks) create(v *Arg, p valPath, made *handleEntry) error {
 	if h <= c.last {
 		return checkFail(fmt.Sprintf("handle %s was already used", fmtNum(h)))
 	}
+
+	// Record the handle and count it against the live handle limit.
 	c.last = h
 	c.handles[uint64(h)] = made
 	c.live++
 	if _, err := checkLimit(float64(c.live), float64(MaxHandles), textPath("the number of live handles")); err != nil {
 		return err
 	}
+
+	// Count the resource's bytes against the memory limit.
 	if made.bytes != 0 {
 		c.Resources += made.bytes
 		if _, err := checkLimit(c.Resources, MaxResources, textPath("the size of buffers and textures")); err != nil {
@@ -176,6 +183,8 @@ func (c *Checks) RenderedInto(ops []Arg, keys []string) []string {
 		}
 	}
 
+	// Define the canvas key of a context handle, from this batch's contexts first
+	// and then the live handles.
 	resolveContext := func(h float64) (string, bool) {
 		if key, ok := contexts[math.Float64bits(h)]; ok {
 			return key, true
@@ -244,9 +253,13 @@ func (c *Checks) RenderedInto(ops []Arg, keys []string) []string {
 
 // Batch validates a complete batch of GPU ops and its byte payload.
 func (c *Checks) Batch(ops []Arg, bytes int, canvas func(string) bool) *Failed {
+	// Define how an error becomes a Failed, telling stale handles from missing
+	// ones.
 	c.ensureInit()
 	stale := c.stale
 	wrap := func(err error, at int) *Failed {
+		// Mark a handle from before a device loss as stale, or say which handle is
+		// missing, or give the message with the op index.
 		inv := err.(*invalidErr)
 		prefix := ""
 		if at >= 0 {
@@ -286,7 +299,7 @@ func (c *Checks) Batch(ops []Arg, bytes int, canvas func(string) bool) *Failed {
 }
 
 func (c *Checks) checkOp(o *Arg, open *bool, bytes int, canvas func(string) bool) error {
-	// Verify op shape, name, arity, and pass nesting rules.
+	// Verify the op is a list with a known name and the arity that name takes.
 	if o.Kind != ArgList || len(o.L) == 0 || o.L[0].Kind != ArgStr {
 		return checkFail("an op is a list that starts with its name")
 	}
@@ -298,6 +311,8 @@ func (c *Checks) checkOp(o *Arg, open *bool, bytes int, canvas func(string) bool
 	if len(o.L) != arity+1 {
 		return checkFail(fmt.Sprintf("%q takes %d arguments", name, arity))
 	}
+
+	// Fail an error op with its message, and open a render pass at a pass op.
 	if name == "error" {
 		msg, err := checkText(&o.L[1], argPath(name, 1))
 		if err != nil {
@@ -315,6 +330,9 @@ func (c *Checks) checkOp(o *Arg, open *bool, bytes int, canvas func(string) bool
 		*open = true
 		return nil
 	}
+
+	// Check the op is allowed inside or outside a render pass, then check its
+	// arguments.
 	inPass := inPassOps[name]
 	if inPass && !*open {
 		return checkFail(fmt.Sprintf("%q outside a render pass", name))
@@ -870,13 +888,15 @@ func (c *Checks) checkBindGroup(hArg, dArg *Arg, hPath, arg valPath) error {
 }
 
 func (c *Checks) checkPipeline(d rec, at valPath) error {
-	// Validate pipeline layout and vertex stage.
+	// Validate the pipeline layout.
 	layoutArg := d.get("layout")
 	if layoutArg == nil || layoutArg.Kind != ArgStr || layoutArg.S != "auto" {
 		if _, err := c.find(layoutArg, at.fld("layout"), kindPipelineLayout); err != nil {
 			return err
 		}
 	}
+
+	// Validate the vertex module and entry point.
 	vp := at.fld("vertex")
 	vertex, err := checkRecord(d.get("vertex"), vp)
 	if err != nil {
@@ -890,6 +910,8 @@ func (c *Checks) checkPipeline(d rec, at valPath) error {
 			return err
 		}
 	}
+
+	// Validate the vertex buffers and their attributes.
 	bufsPath := vp.fld("buffers")
 	bufs, err := checkList(vertex.get("buffers"), bufsPath, -1)
 	if err != nil {
@@ -999,7 +1021,7 @@ func (c *Checks) checkPipeline(d rec, at valPath) error {
 		}
 	}
 
-	// Validate primitive, optional depthStencil, and multisample states.
+	// Validate the primitive state.
 	pp := at.fld("primitive")
 	prim, err := checkRecord(d.get("primitive"), pp)
 	if err != nil {
@@ -1019,6 +1041,8 @@ func (c *Checks) checkPipeline(d rec, at valPath) error {
 	if _, err := checkOneOf(prim.get("cullMode"), []string{"none", "front", "back"}, pp.fld("cullMode")); err != nil {
 		return err
 	}
+
+	// Validate the optional depth and stencil state.
 	if !isNullArg(d.get("depthStencil")) {
 		dp := at.fld("depthStencil")
 		depth, err := checkRecord(d.get("depthStencil"), dp)
@@ -1035,6 +1059,8 @@ func (c *Checks) checkPipeline(d rec, at valPath) error {
 			return err
 		}
 	}
+
+	// Validate the multisample state.
 	mp := at.fld("multisample")
 	ms, err := checkRecord(d.get("multisample"), mp)
 	if err != nil {
@@ -1051,7 +1077,7 @@ func (c *Checks) checkPipeline(d rec, at valPath) error {
 }
 
 func (c *Checks) checkPass(v *Arg) error {
-	// Validate color attachments, optional depth-stencil attachment, and pass limit.
+	// Validate the color attachments.
 	at := argPath("pass", 1)
 	d, err := checkRecord(v, at)
 	if err != nil {
@@ -1097,6 +1123,8 @@ func (c *Checks) checkPass(v *Arg) error {
 		}
 	}
 
+	// Validate the optional depth and stencil attachment, then count the pass
+	// against the pass limit.
 	if !isNullArg(d.get("depthStencilAttachment")) {
 		dp := at.fld("depthStencilAttachment")
 		depth, err := checkRecord(d.get("depthStencilAttachment"), dp)

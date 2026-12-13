@@ -52,11 +52,14 @@ func LocalCompiler(source string, _ string) (Program, error) {
 }
 
 type framesInput struct {
+	// Dots is the number of animated circles per frame.
 	Dots int `json:"dots"`
 }
 
 type frameMessage struct {
-	Type  string `json:"type"`
+	// Type is the message type.
+	Type string `json:"type"`
+	// Frame is the frame size and timestamp posted by the program.
 	Frame struct {
 		T      float64 `json:"t"`
 		Width  float64 `json:"width"`
@@ -154,6 +157,7 @@ func (r *localRun) Stop() {
 	close(r.stopCh)
 	r.mu.Unlock()
 
+	// Wait for the run loop to finish.
 	<-r.doneCh
 }
 

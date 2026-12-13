@@ -18,7 +18,9 @@ const (
 
 // ProcessMetrics provides process-level CPU time and resident memory measurements.
 type ProcessMetrics interface {
+	// CPUSeconds returns the CPU time the process has used in seconds.
 	CPUSeconds() float64
+	// RSSKB returns the resident memory of the process in kilobytes.
 	RSSKB() uint64
 }
 

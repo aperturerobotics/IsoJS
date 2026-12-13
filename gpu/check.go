@@ -9,16 +9,26 @@ import (
 
 // Host-side WebGPU batch validation limits.
 const (
-	MaxOps       = 20_000
-	MaxBytes     = 4 * 1024 * 1024
-	MaxPasses    = 16
-	MaxDraws     = 10_000
-	MaxHandles   = 4096
+	// MaxOps is the most ops in a batch.
+	MaxOps = 20_000
+	// MaxBytes is the most bytes in a batch's payload.
+	MaxBytes = 4 * 1024 * 1024
+	// MaxPasses is the most render passes in a frame.
+	MaxPasses = 16
+	// MaxDraws is the most draws in a frame.
+	MaxDraws = 10_000
+	// MaxHandles is the most handles alive at once.
+	MaxHandles = 4096
+	// MaxResources is the most bytes all live buffers and textures take together.
 	MaxResources = 256.0 * 1024.0 * 1024.0
-	MaxShader    = 256.0 * 1024.0
-	MaxBuffer    = 64.0 * 1024.0 * 1024.0
+	// MaxShader is the largest shader source, in bytes.
+	MaxShader = 256.0 * 1024.0
+	// MaxBuffer is the largest buffer, in bytes.
+	MaxBuffer = 64.0 * 1024.0 * 1024.0
+	// MaxDimension is the largest texture width or height.
 	MaxDimension = 4096.0
-	MaxLayers    = 256.0
+	// MaxLayers is the most layers a texture has.
+	MaxLayers = 256.0
 
 	maxWriteMask = 15.0
 	twoPow32     = 4_294_967_296.0
@@ -114,6 +124,7 @@ const (
 	kindBindGroup
 )
 
+// String returns the kind's name for messages.
 func (k handleKind) String() string {
 	names := [...]string{
 		"context", "buffer", "texture", "view", "sampler",
@@ -137,6 +148,7 @@ type invalidErr struct {
 	isMiss  bool
 }
 
+// Error returns the validation message.
 func (e *invalidErr) Error() string { return e.msg }
 
 func checkFail(msg string) error {
@@ -176,6 +188,8 @@ func textPath(t string) valPath        { return valPath{text: t, kind: 1} }
 func (p valPath) fld(f string) valPath { return valPath{parent: &p, field: f, kind: 2} }
 func (p valPath) idx(i int) valPath    { return valPath{parent: &p, index: i, kind: 3} }
 
+// String returns the path in words for validation messages, such as the argument
+// or field it points at.
 func (p valPath) String() string {
 	switch p.kind {
 	case 0:

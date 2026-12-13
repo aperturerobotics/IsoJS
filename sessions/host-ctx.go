@@ -272,6 +272,8 @@ func (c *HostCtx) finishWrite(o Val, setter *Value, v Val) error {
 
 // Keys returns the own enumerable string keys of o in JavaScript key order.
 func (c *HostCtx) Keys(o Val) []Val {
+	// Anything but an object has no keys. Otherwise take the VM's own key atoms
+	// and convert each to a string value.
 	if o.v.Kind != KindObj {
 		return nil
 	}
@@ -316,6 +318,8 @@ func (c *HostCtx) Call(f, this Val, args []Val) (Val, error) {
 
 // EvalCompiled merges a precompiled module into this live VM and executes it synchronously.
 func (c *HostCtx) EvalCompiled(module *CompiledModule) (Val, error) {
+	// Refuse on a fatal VM, load the module into the VM (a load failure is thrown
+	// as the error), then call its entry function with no arguments.
 	if c.vm.Fatal != nil {
 		return Val{}, &ThrownError{Val: Undefined()}
 	}
@@ -463,6 +467,7 @@ func (c *HostCtx) SetGlobal(name string, v Val) error {
 // ForEachOwn walks the own enumerable string properties of o in JS key order,
 // invoking getters where present and passing (key, val) to f.
 func (c *HostCtx) ForEachOwn(o Val, f func(key string, val Val) error) error {
+	// Non-objects, out of range ids, and freed objects have no properties to walk.
 	if o.v.Kind != KindObj || int(o.v.ID) >= len(c.vm.Heap.Objs) {
 		return nil
 	}

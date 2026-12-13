@@ -2,6 +2,7 @@ package program
 
 // SnapshotError indicates a snapshot could not be validated or restored.
 type SnapshotError struct {
+	// Message describes why the snapshot failed.
 	Message string
 }
 

@@ -2,9 +2,13 @@ package modules
 
 // Diagnostic describes a parse, compile, or execution failure.
 type Diagnostic struct {
-	Kind        DiagnosticKind
-	Message     string
-	Location    *Location
+	// Kind is the class of the failure.
+	Kind DiagnosticKind
+	// Message describes the failure.
+	Message string
+	// Location is the position of the failure in the source, when known.
+	Location *Location
+	// Suggestions lists fixes for the failure.
 	Suggestions []string
 }
 

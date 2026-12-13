@@ -164,6 +164,8 @@ func installLiveMath(v *jsvm.Vm) {
 // lSumPrecise is Math.sumPrecise: it sums an iterable of numbers exactly and
 // throws a TypeError for any other element.
 func lSumPrecise(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// Collect the iterable, then require every item to be a number and sum them
+	// exactly.
 	items, err := v.CollectIterable(jsvm.Arg(args, 0))
 	if err != nil {
 		return jsvm.UndefVal(), err
@@ -182,6 +184,8 @@ func installLiveNumber(v *jsvm.Vm) {
 	// Install the Number constructor, its constants and static methods.
 	np := v.Realm.NumberProto
 	ctor := v.Ctor("Number", 1, lNumberCtor, np, jsvm.UndefVal())
+
+	// List the Number constants, and define each on the constructor.
 	constants := []struct {
 		name string
 		val  float64
@@ -198,6 +202,9 @@ func installLiveNumber(v *jsvm.Vm) {
 	for _, c := range constants {
 		v.DefineConst(ctor.Obj, v.Atoms.Intern(c.name), jsvm.NumValue(c.val))
 	}
+
+	// Create parseInt and parseFloat, define the static predicates on the
+	// constructor, and add the two functions to it.
 	parseInt := v.NativeFunction("parseInt", 2, lParseInt, jsvm.UndefVal())
 	parseFloat := v.NativeFunction("parseFloat", 1, lParseFloat, jsvm.UndefVal())
 	v.Methods(ctor.Obj, []jsvm.MethodSpec{
@@ -255,6 +262,8 @@ func coercedPred(p func(float64) bool) jsvm.HostFn {
 // lNumberCtor is Number(value). psychoscript has no Number wrapper objects,
 // so new Number throws; a BigInt converts by value.
 func lNumberCtor(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// Reject new, return 0 without arguments, then convert a BigInt by value and
+	// any other primitive with ToNumber.
 	if this.Kind == jsvm.KindUninit {
 		return jsvm.UndefVal(), v.ThrowTypeError("new Number(...) is not supported; call Number(...) without new instead.")
 	}
@@ -273,6 +282,8 @@ func lNumberCtor(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsv
 }
 
 func lParseInt(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// Convert the argument to text, and parse with the detected radix when none is
+	// given, otherwise with the radix converted to an int32.
 	s, err := v.ToString(jsvm.Arg(args, 0))
 	if err != nil {
 		return jsvm.UndefVal(), err
@@ -308,6 +319,7 @@ func lthisNum(v *jsvm.Vm, this jsvm.Value, name string) (float64, error) {
 // numFormat wraps a Number.prototype formatter that returns text.
 func numFormat(name string, body func(v *jsvm.Vm, x float64, args []jsvm.Value) (string, error)) jsvm.HostFn {
 	return func(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+		// Require a Number receiver, then format it with body.
 		x, err := lthisNum(v, this, name)
 		if err != nil {
 			return jsvm.UndefVal(), err

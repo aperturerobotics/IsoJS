@@ -6,6 +6,7 @@ import (
 
 // Thrown carries a thrown program value through Go code as an error.
 type Thrown struct {
+	// Value is the program value that was thrown.
 	Value value.Value
 }
 

@@ -190,6 +190,7 @@ func nToExponential(vm *VM, this Value, args []Value, _ ObjectID) (Value, error)
 		return UndefValue(), err
 	}
 	return formatting(vm, args, func(vm *VM, vals []Value) (Value, error) {
+		// Read the optional digit count, remembering whether it was given.
 		hasDigits := false
 		digits := 0.0
 		if v := Arg(vals, 0); v.Kind != KindUndef {
@@ -217,6 +218,9 @@ func nToPrecision(vm *VM, this Value, args []Value, _ ObjectID) (Value, error) {
 		return UndefValue(), err
 	}
 	return formatting(vm, args, func(vm *VM, vals []Value) (Value, error) {
+		// Return the default string without a precision, otherwise read the
+		// precision, and return the default string for NaN and infinities, and
+		// require the precision in range.
 		if Arg(vals, 0).Kind == KindUndef {
 			return vm.StringVal(NumToString(x)), nil
 		}

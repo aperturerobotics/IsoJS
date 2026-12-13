@@ -10,27 +10,43 @@ import (
 
 // Native sub-op codes for iteration frames.
 const (
-	OpOpen      uint16 = 0
-	OpNext      uint16 = 1
-	OpStep      uint16 = 2
-	OpRest      uint16 = 3
-	OpSpread    uint16 = 4
-	OpClose     uint16 = 5
-	OpCall      uint16 = 6
-	OpResume    uint16 = 7
-	OpAdapt     uint16 = 8
+	// OpOpen opens the iterator for a value.
+	OpOpen uint16 = 0
+	// OpNext steps the iterator and reads its next result.
+	OpNext uint16 = 1
+	// OpStep performs one step of a running iteration.
+	OpStep uint16 = 2
+	// OpRest collects the remaining items into an array.
+	OpRest uint16 = 3
+	// OpSpread spreads the iterator into a list.
+	OpSpread uint16 = 4
+	// OpClose closes the iterator.
+	OpClose uint16 = 5
+	// OpCall calls the iterator's next method.
+	OpCall uint16 = 6
+	// OpResume resumes a delegated generator.
+	OpResume uint16 = 7
+	// OpAdapt adapts a sync iterator for async iteration.
+	OpAdapt uint16 = 8
+	// OpAsyncOpen opens an async iterator.
 	OpAsyncOpen uint16 = 9
-	OpResult    uint16 = 10
-	OpMethod    uint16 = 11
+	// OpResult reads an iterator result object.
+	OpResult uint16 = 10
+	// OpMethod looks up the iterator method of a value.
+	OpMethod uint16 = 11
 )
 
 // Adapt execution modes for async-from-sync iteration.
 const (
+	// ByUncounted marks a loop that does not count its iterations.
 	ByUncounted = 0
-	ByCounted   = 1
-	ByResume    = 2
-	ByClose     = 3
-	byParts     = 4
+	// ByCounted marks a loop that counts its iterations.
+	ByCounted = 1
+	// ByResume marks a delegation resumed through a generator.
+	ByResume = 2
+	// ByClose marks a close driven by an abrupt exit.
+	ByClose = 3
+	byParts = 4
 )
 
 // Shared frame slot indices.
@@ -161,6 +177,7 @@ func ReadResult(vm *rt.VM, r rt.Slot, catching *rt.Frame) (item *rt.Value, pushe
 		return nil, &st, nil
 	}
 
+	// Read done, finishing the iteration when it is truthy, then read the value.
 	d, err := vm.GetObj(rid, vm.Names.Done)
 	if err != nil {
 		return nil, nil, err
@@ -187,6 +204,9 @@ func ReadParts(vm *rt.VM, r rt.Value, catching rt.Frame) (*rt.Step, *rt.Value) {
 	if !vm.HasProgramGetter(rid, vm.Names.Done) && !vm.HasProgramGetter(rid, vm.Names.Value) {
 		return nil, nil
 	}
+
+	// Push a handler and enter the iteration native, which reads done and value
+	// through getters.
 	sp := uint32(len(vm.Stack) - catching.Base(vm))
 	vm.PushHandler(rt.Handler{PC: rt.ThrewPC, SP: sp})
 	vm.EnterNativeWith(rt.NativeOpIteration, OpResult, rt.Undef(), rt.Undef(), []rt.Value{
@@ -630,6 +650,9 @@ func resumeStep(vm *rt.VM, fr rt.Frame, input rt.Input) (rt.Step, *rt.Value) {
 	if !ok || vm.Heap[genID].GenNextFn == nil {
 		return rt.Step{Kind: rt.StepDone, Value: rt.Undef()}, nil
 	}
+
+	// Run the generator's step function and wrap its result as an iterator result
+	// object.
 	val, done, thrown := vm.Heap[genID].GenNextFn(vm, fr.Index(vm, resumeMode), fr.Get(vm, resumeSent))
 	if thrown != nil {
 		return rt.Step{}, thrown
@@ -809,6 +832,8 @@ func resultStep(vm *rt.VM, fr rt.Frame, input rt.Input) (rt.Step, *rt.Value) {
 	mode := fr.Index(vm, resFor)
 	phase := fr.Index(vm, resAt)
 
+	// On the first resume read done through the stepping getter, queuing a call
+	// when it is a getter.
 	if input.Kind == rt.InputStart {
 		got, thrown := vm.GetStepping(rid, vm.Names.Done)
 		if thrown != nil {
@@ -821,6 +846,7 @@ func resultStep(vm *rt.VM, fr rt.Frame, input rt.Input) (rt.Step, *rt.Value) {
 		return resultAfterDone(vm, fr, rid, mode, got.Value)
 	}
 
+	// On the second phase, finish with the done value the getter returned.
 	if phase == 1 {
 		return resultAfterDone(vm, fr, rid, mode, input.Slot.Get())
 	}

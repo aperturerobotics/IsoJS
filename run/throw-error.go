@@ -2,6 +2,7 @@ package run
 
 // ThrowError carries a thrown JavaScript value through Go error returns.
 type ThrowError struct {
+	// Value is the thrown value.
 	Value Value
 }
 

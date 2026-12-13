@@ -2,11 +2,17 @@ package modules
 
 // CompiledModule holds a compiled module's bytecode and metadata.
 type CompiledModule struct {
-	Name       string
-	Code       string
+	// Name is the name of the module.
+	Name string
+	// Code is the source code the module was compiled from.
+	Code string
+	// TypeScript is whether the source is TypeScript.
 	TypeScript bool
+	// LineOffset is the number of lines added before the source, which are
+	// subtracted when a position is reported.
 	LineOffset uint32
-	Bytes      []byte
+	// Bytes is the module serialized in the .psbc format, when it is held.
+	Bytes []byte
 }
 
 // ToBytes serializes the compiled module into a portable .psbc byte slice.

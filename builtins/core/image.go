@@ -5,12 +5,18 @@ import "sync"
 // Image captures the initialized fresh runtime built once per process by Setup.
 // Individual runs clone this image rather than rebuilding core prototypes and globals.
 type Image struct {
-	Atoms     Strings
-	Heap      Heap
-	Realm     Realm
-	Names     Names
+	// Atoms is the interned string table after Setup.
+	Atoms Strings
+	// Heap holds the prototype and global objects Setup allocated.
+	Heap Heap
+	// Realm holds the prototype IDs Setup created.
+	Realm Realm
+	// Names holds the cached property name atoms.
+	Names Names
+	// GlobalMap maps global name atoms to their values.
 	GlobalMap map[Atom]Value
-	CharStrs  []StrID
+	// CharStrs caches the single character strings by code unit.
+	CharStrs []StrID
 }
 
 // Seeds reports whether atoms started from this image's interned string table.

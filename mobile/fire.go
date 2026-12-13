@@ -2,8 +2,11 @@ package mobile
 
 // Fire describes the callback or control notification triggered at a deadline.
 type Fire struct {
-	Kind    FireKind
-	Wake    func()
+	// Kind is which action the fire performs.
+	Kind FireKind
+	// Wake is called for FireWake.
+	Wake func()
+	// Control is notified for FireWatch and FireDue.
 	Control Control
 }
 

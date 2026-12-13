@@ -529,6 +529,7 @@ func (v *Vm) abstractEq(a, b Value) bool {
 		return v.abstractEq(a, NumValue(boolNum(b.Bool)))
 	}
 
+	// Compare a BigInt operand against the other side by BigInt loose equality.
 	if a.Kind == KindBig {
 		return v.bigLooseEq(v.BigOf(a), b)
 	}

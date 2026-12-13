@@ -32,7 +32,9 @@ const (
 
 // Entry represents one file or directory in a ZIP archive. Directory names end with "/".
 type Entry struct {
+	// Name is the path of the entry within the archive.
 	Name string
+	// Data is the uncompressed content of the entry.
 	Data []byte
 	// Mode holds the Unix file mode including file-type bits.
 	Mode uint32
@@ -42,13 +44,18 @@ type Entry struct {
 type ZipErrorKind uint8
 
 const (
+	// ZipErrTooLarge means the archive or its contents pass the size limits.
 	ZipErrTooLarge ZipErrorKind = iota
+	// ZipErrMalformed means the data is not a valid archive.
 	ZipErrMalformed
+	// ZipErrMethod means an entry uses an unsupported compression method.
 	ZipErrMethod
+	// ZipErrChecksum means an entry does not match its checksum.
 	ZipErrChecksum
 )
 
 func deflateBytes(data []byte) []byte {
+	// Deflate the data, returning nil when compression fails.
 	var buf bytes.Buffer
 	w, err := flate.NewWriter(&buf, flate.DefaultCompression)
 	if err != nil {
@@ -73,12 +80,14 @@ func appendU32(dst []byte, v uint32) []byte {
 
 // CreateZip builds a deterministic ZIP archive from entries in the given order.
 func CreateZip(entries []Entry) ([]byte, error) {
+	// Reject too many entries, then start the file and directory records.
 	if len(entries) > math.MaxUint16 {
 		return nil, &ZipError{Kind: ZipErrTooLarge}
 	}
 	var out []byte
 	var directory []byte
 
+	// Write each entry's local record and queue its central directory record.
 	for _, entry := range entries {
 		// Compress with deflate when smaller; otherwise store uncompressed.
 		crc := crc32.ChecksumIEEE(entry.Data)
@@ -99,14 +108,19 @@ func CreateZip(entries []Entry) ([]byte, error) {
 		nameLen := uint16(len(entry.Name))
 
 		appendShared := func(dst []byte) []byte {
+			// Write the version, flags, method and date.
 			dst = appendU16(dst, zipVersionNeeded)
 			dst = appendU16(dst, zipFlagUTF8)
 			dst = appendU16(dst, method)
 			dst = appendU16(dst, 0)
 			dst = appendU16(dst, zipDosDate)
+
+			// Write the checksum and the sizes.
 			dst = appendU32(dst, crc)
 			dst = appendU32(dst, packedSize)
 			dst = appendU32(dst, rawSize)
+
+			// Write the name length and an empty extra field.
 			dst = appendU16(dst, nameLen)
 			dst = appendU16(dst, 0) // extra field length
 			return dst
@@ -126,16 +140,20 @@ func CreateZip(entries []Entry) ([]byte, error) {
 		directory = append(directory, entry.Name...)
 	}
 
-	// Append central directory and end-of-central-directory record.
+	// Reject an archive too large to address, then take the counts and offsets.
 	if len(out) > math.MaxUint32 || len(directory) > math.MaxUint32 {
 		return nil, &ZipError{Kind: ZipErrTooLarge}
 	}
 	count := uint16(len(entries))
 	dirOffset := uint32(len(out))
 	dirSize := uint32(len(directory))
+
+	// Append the central directory and the start of the end record.
 	out = append(out, directory...)
 	out = appendU32(out, zipEndOfDirectory)
 	out = append(out, 0, 0, 0, 0) // disk numbers
+
+	// Write the entry counts, the directory size and offset, and an empty comment.
 	out = appendU16(out, count)
 	out = appendU16(out, count)
 	out = appendU32(out, dirSize)
@@ -189,6 +207,7 @@ func readZipWithLimit(data []byte, maxBytes uint64) ([]Entry, error) {
 		return nil, &ZipError{Kind: ZipErrMalformed, Detail: "it has no end-of-directory record"}
 	}
 
+	// Read the entry count and the directory offset from the end record.
 	eocd := zipCursor{data: data, at: end + 8}
 	if _, err := eocd.u16(); err != nil {
 		return nil, err
@@ -205,6 +224,7 @@ func readZipWithLimit(data []byte, maxBytes uint64) ([]Entry, error) {
 		return nil, err
 	}
 
+	// Size the entry list from the count, but to no more than the data could hold.
 	capHint := int(count)
 	if maxPossible := len(data) / zipMinCentralHeader; capHint > maxPossible {
 		capHint = maxPossible
@@ -213,6 +233,7 @@ func readZipWithLimit(data []byte, maxBytes uint64) ([]Entry, error) {
 	cursor := zipCursor{data: data, at: int(dirOffset)}
 	remaining := maxBytes
 
+	// Read each central directory record and its entry.
 	for range int(count) {
 		sig, err := cursor.u32()
 		if err != nil {
@@ -363,6 +384,8 @@ func readZipWithLimit(data []byte, maxBytes uint64) ([]Entry, error) {
 // ZipNamespace constructs the host "zip" namespace with create(entries) and read(bytes).
 func ZipNamespace() core.HostValue {
 	createFn := core.NewSyncHostFunction(func(args []core.HostValue) (core.HostValue, error) {
+		// Read each entry's name, data and mode, giving the mode a default file
+		// type, then build the archive.
 		var entries []Entry
 		for _, item := range itemsOf(argAt(args, 0)) {
 			name, ok := textFrom(fieldOf(&item, "name"))
@@ -400,6 +423,7 @@ func ZipNamespace() core.HostValue {
 	})
 
 	readFn := core.NewSyncHostFunction(func(args []core.HostValue) (core.HostValue, error) {
+		// Read the archive and describe each of its entries.
 		data, ok := bytesFrom(argAt(args, 0))
 		if !ok {
 			return core.Undefined(), typeError("zip.read takes the archive's bytes")

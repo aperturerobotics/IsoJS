@@ -6,6 +6,7 @@ import (
 
 // Heap stores every object; slot 0 is reserved for [NoID].
 type Heap struct {
+	// Objs holds the objects, indexed by id; slot 0 stays nil.
 	Objs []*Obj
 	// BigInts holds the value of each BigInt, keyed by its object id.
 	BigInts map[ID]*big.Int

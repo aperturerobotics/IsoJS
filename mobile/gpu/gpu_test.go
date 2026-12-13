@@ -8,19 +8,20 @@ import (
 	basegpu "github.com/aperturerobotics/isojs/gpu"
 )
 
+// reset stops recording and drops the collected times.
+func (l *submitLog) reset() {
+	l.mu.Lock()
+	l.recording, l.times = false, nil
+	l.mu.Unlock()
+}
+
 // resetHooks clears every test hook and gives the process a fresh, unmade shared device.
 func resetHooks(t *testing.T) {
 	t.Helper()
-	submitMu.Lock()
-	recording, submitTimes = false, nil
-	submitMu.Unlock()
+	submits.reset()
 	loseAtFrameEnd.Store(0)
-	failMu.Lock()
-	failAfter = nil
-	failMu.Unlock()
-	formatMu.Lock()
-	inputFormat = nil
-	formatMu.Unlock()
+	failAfter.Store(nil)
+	inputFormat.Store(nil)
 	defaultManager = NewManager(nil)
 }
 

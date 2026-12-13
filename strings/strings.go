@@ -35,10 +35,14 @@ type Atom uint32
 // Well-known symbol atoms pre-populated in the shared base image. They are the
 // only symbols, and every atom up to SymLast is one.
 const (
-	SymIterator      Atom = 0
+	// SymIterator is the atom of Symbol.iterator.
+	SymIterator Atom = 0
+	// SymAsyncIterator is the atom of Symbol.asyncIterator.
 	SymAsyncIterator Atom = 1
-	SymToPrimitive   Atom = 2
-	SymToStringTag   Atom = 3
+	// SymToPrimitive is the atom of Symbol.toPrimitive.
+	SymToPrimitive Atom = 2
+	// SymToStringTag is the atom of Symbol.toStringTag.
+	SymToStringTag Atom = 3
 	// SymLast is the last well-known symbol atom.
 	SymLast Atom = SymToStringTag
 )
@@ -229,6 +233,8 @@ func (st *Strings) AllocStatic(s string) StrID {
 // surrogates. Well-formed units become plain text; others become a carrier
 // that keeps a copy of the units.
 func (st *Strings) AllocUnits(units []uint16) StrID {
+	// Allocate plain text directly, or store a carrier string with its code units
+	// kept aside.
 	text := FromUnits(units)
 	if !HasMark(text) {
 		return st.push(text, IsASCII(text))
@@ -301,6 +307,7 @@ func (st *Strings) newGrow(capacity int) int {
 
 // pushGrown records the text of buffer g from byte start on as a new string.
 func (st *Strings) pushGrown(g, start int, ascii bool) StrID {
+	// Push the grown suffix as a string and record where it lives in its arena.
 	text := st.grow[g].String()[start:]
 	id := st.push(text, ascii)
 	m := &st.meta[id]
@@ -325,6 +332,8 @@ func (st *Strings) AppendsInPlace(first StrID) bool {
 // i + "k" when numFirst), writing the number straight into the shared buffer.
 // It reports false for a string it does not take, which Concat joins instead.
 func (st *Strings) ConcatNum(id StrID, n float64, numFirst bool) (StrID, bool) {
+	// Reject strings the in-place path cannot take, then write after the arena
+	// tail.
 	if !st.valid(id) || st.IsWTF(id) || st.ByteLen(id)+24 >= growMin {
 		return 0, false
 	}
@@ -350,6 +359,7 @@ func (st *Strings) ConcatNum(id StrID, n float64, numFirst bool) (StrID, bool) {
 // buffer of its own and a short one goes in the shared short strings' buffer.
 // An empty parts list yields a new empty string.
 func (st *Strings) Concat(parts []StrID) StrID {
+	// Return the empty string when there is nothing to join.
 	if len(parts) == 0 {
 		return st.AllocStatic("")
 	}
@@ -400,6 +410,7 @@ func (st *Strings) concatWTF(parts []StrID, total int) StrID {
 // PushInPlace appends b to builder string a itself. Use it only for a string
 // nothing else can observe; strings made from a earlier keep their text.
 func (st *Strings) PushInPlace(a, b StrID) {
+	// Fall back to the carrier path when either operand holds lone surrogates.
 	if !st.valid(a) || !st.valid(b) {
 		return
 	}
@@ -431,12 +442,16 @@ func (st *Strings) PushInPlace(a, b StrID) {
 // pushWTF is PushInPlace with a carrier: the joined text is decoded afresh
 // into a's entry, which keeps its builder flag.
 func (st *Strings) pushWTF(a, b StrID) {
+	// Release the carrier units of a, if it has any, and join the units of a and
+	// b.
 	am := st.buf(a)
 	if am.IsWTF() {
 		st.releaseWTF(am.wtf)
 	}
 	units := append(UnitsOf(st.Bufs[a]), UnitsOf(st.Bufs[b])...)
 	text := FromUnits(units)
+
+	// Store the joined text in a, recording its ASCII and carrier state.
 	entry := plainBuf(IsASCII(text))
 	entry.Builder = am.Builder
 	if HasMark(text) {
@@ -450,6 +465,7 @@ func (st *Strings) pushWTF(a, b StrID) {
 // Sref returns a borrowed view of id for code-unit arithmetic. An out-of-range
 // id yields an empty view.
 func (st *Strings) Sref(id StrID) StrRef {
+	// Return an empty ASCII view for an invalid id.
 	if !st.valid(id) {
 		return StrRef{ASCII: true}
 	}
@@ -505,6 +521,7 @@ func (st *Strings) Lookup(s string) (Atom, bool) {
 
 // insertAtom records a new atom for text backed by string id.
 func (st *Strings) insertAtom(text string, id StrID) Atom {
+	// Create the index on first use and register the new atom.
 	if st.index == nil {
 		st.index = make(map[string]Atom)
 	}

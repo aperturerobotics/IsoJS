@@ -42,6 +42,9 @@ func registerTypedArray(vm *runtime.VM, objProto runtime.Id, elem runtime.Elem) 
 	vm.Realm.TypedProtos[elem] = proto
 	data := runtime.NumValue(float64(elem))
 	ctor := vm.DefineCtor(elem.Name(), 3, typedCtor, proto, data)
+
+	// Define BYTES_PER_ELEMENT on both the constructor and the prototype, and add
+	// the static from and of methods.
 	size := runtime.NumValue(float64(elem.Size()))
 	vm.DefineConstant(ctor, "BYTES_PER_ELEMENT", size)
 	vm.DefineConstant(proto, "BYTES_PER_ELEMENT", size)
@@ -101,6 +104,9 @@ func FromBuffer(vm *runtime.VM, elem runtime.Elem, bufID runtime.Id, offsetVal, 
 	total := buf.Len
 	size := elem.Size()
 	name := elem.Name()
+
+	// Convert the start offset, and reject one outside the buffer or not a
+	// multiple of the element size.
 	startF, ok, err := toIndex(offsetVal)
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -182,6 +188,8 @@ func FromHost(vm *runtime.VM, t *runtime.HostTypedArray, label string) (runtime.
 		))
 	}
 
+	// Wrap the view in an object, and when it is an ArrayBuffer over storage
+	// with no prototype yet, use that object as the storage prototype.
 	proto := vm.Realm.TypedProto(t.Kind)
 	id := vm.Alloc(proto, runtime.ObjBytes)
 	vm.Obj(id).BytesData = view
@@ -192,6 +200,8 @@ func FromHost(vm *runtime.VM, t *runtime.HostTypedArray, label string) (runtime.
 }
 
 func allocTyped(vm *runtime.VM, elem runtime.Elem, length int) (runtime.Id, error) {
+	// Reject a length that exceeds the array or buffer limits, then allocate
+	// zeroed storage and the typed array that views it.
 	if length < 0 || length > runtime.MaxArrayLen || length*elem.Size() > MaxBufferBytes {
 		return 0, vm.RangeError("Invalid typed array length")
 	}
@@ -207,6 +217,8 @@ func allocTyped(vm *runtime.VM, elem runtime.Elem, length int) (runtime.Id, erro
 }
 
 func typedCtor(vm *runtime.VM, this runtime.Value, args []runtime.Value, callee runtime.Id) (runtime.Value, error) {
+	// Require new, then build the typed array from an ArrayBuffer, from another
+	// object, or from a length.
 	elem := elemOf(vm, callee)
 	if err := requireNew(vm, this, elem.Name()); err != nil {
 		return runtime.UndefValue(), err
@@ -266,11 +278,15 @@ func constructFromSource(vm *runtime.VM, elem runtime.Elem, src runtime.Value) (
 }
 
 func typedFrom(vm *runtime.VM, _ runtime.Value, args []runtime.Value, callee runtime.Id) (runtime.Value, error) {
+	// Collect the source items.
 	elem := elemOf(vm, callee)
 	items, err := object.ArrayLike(vm, runtime.Arg(args, 0))
 	if err != nil {
 		return runtime.UndefValue(), err
 	}
+
+	// Allocate the result, and store each item, mapped first when a map function
+	// is given.
 	mapFn := runtime.Arg(args, 1)
 	thisArg := runtime.Arg(args, 2)
 	id, err := allocTyped(vm, elem, len(items))
@@ -293,6 +309,7 @@ func typedFrom(vm *runtime.VM, _ runtime.Value, args []runtime.Value, callee run
 }
 
 func typedOf(vm *runtime.VM, _ runtime.Value, args []runtime.Value, callee runtime.Id) (runtime.Value, error) {
+	// Allocate the result and store each argument in it.
 	elem := elemOf(vm, callee)
 	id, err := allocTyped(vm, elem, len(args))
 	if err != nil {
@@ -332,6 +349,8 @@ func setElem(vm *runtime.VM, b *runtime.Bytes, i int, v runtime.Value) error {
 }
 
 func typedAt(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Convert the index to an integer, counting a negative one from the end, and
+	// return undefined when it is out of range.
 	_, b, err := requireTyped(vm, this, "TypedArray.prototype.at")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -351,6 +370,7 @@ func typedAt(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime
 }
 
 func typedSlice(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Require a typed array receiver and clamp the range.
 	_, b, err := requireTyped(vm, this, "TypedArray.prototype.slice")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -359,6 +379,8 @@ func typedSlice(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runt
 	if err != nil {
 		return runtime.UndefValue(), err
 	}
+
+	// Allocate the result and copy the bytes of the range into it.
 	id, err := allocTyped(vm, b.Elem, end-start)
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -369,6 +391,8 @@ func typedSlice(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runt
 }
 
 func typedSubarray(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Require a typed array receiver and clamp the range, then return a new view
+	// over the same storage.
 	_, b, err := requireTyped(vm, this, "TypedArray.prototype.subarray")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -388,6 +412,7 @@ func typedSubarray(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ r
 }
 
 func typedSet(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Require a typed array receiver and convert the offset.
 	_, b, err := requireTyped(vm, this, "TypedArray.prototype.set")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -399,6 +424,9 @@ func typedSet(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtim
 	if !ok {
 		return runtime.UndefValue(), vm.RangeError("offset is out of bounds")
 	}
+
+	// Copy from another typed array, through a snapshot so that overlapping ranges
+	// behave like memmove.
 	offset := int(offF)
 	src := runtime.Arg(args, 0)
 	if srcView, ok := AsView(vm, src); ok && srcView.Elem != runtime.ElemDataView {
@@ -417,6 +445,8 @@ func typedSet(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtim
 		}
 		return runtime.UndefValue(), nil
 	}
+
+	// Otherwise copy from an array-like source.
 	items, err := object.ArrayLike(vm, src)
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -433,6 +463,8 @@ func typedSet(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtim
 }
 
 func typedFill(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Require a typed array receiver, clamp the range, and store the value in
+	// every element of it.
 	_, b, err := requireTyped(vm, this, "TypedArray.prototype.fill")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -539,6 +571,8 @@ func sortInPlace(vm *runtime.VM, b *runtime.Bytes, cmp runtime.Value) error {
 }
 
 func numericLess(a, b runtime.Value) bool {
+	// Order BigInts by value, put NaN last, and put negative zero before positive
+	// zero.
 	if a.Kind == runtime.KindBig && b.Kind == runtime.KindBig {
 		return a.Big.Value.Cmp(b.Big.Value) < 0
 	}
@@ -555,6 +589,7 @@ func numericLess(a, b runtime.Value) bool {
 }
 
 func typedWith(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Require a typed array receiver.
 	_, b, err := requireTyped(vm, this, "TypedArray.prototype.with")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -563,6 +598,9 @@ func typedWith(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runti
 	if err != nil {
 		return runtime.UndefValue(), err
 	}
+
+	// Resolve the index, counting a negative one from the end, and reject one out
+	// of range.
 	idx := int(runtime.ToInteger(idxF))
 	if idx < 0 {
 		idx += b.Len
@@ -570,6 +608,8 @@ func typedWith(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runti
 	if idx < 0 || idx >= b.Len {
 		return runtime.UndefValue(), vm.RangeError("Invalid typed array index")
 	}
+
+	// Copy the array and replace the element.
 	copied, err := typedSlice(vm, this, nil, 0)
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -591,6 +631,9 @@ func typedCopyWithin(vm *runtime.VM, this runtime.Value, args []runtime.Value, _
 		return runtime.UndefValue(), err
 	}
 	to := clampIndex(runtime.ToInteger(tF), b.Len)
+
+	// Clamp the source range, and limit the count to what fits after the
+	// destination.
 	from, final, err := clampRange(b.Len, runtime.Arg(args, 1), runtime.Arg(args, 2))
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -608,6 +651,8 @@ func typedCopyWithin(vm *runtime.VM, this runtime.Value, args []runtime.Value, _
 }
 
 func typedIndexOf(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Require a typed array receiver and resolve the start index, then return the
+	// first element strictly equal to the search value.
 	_, b, err := requireTyped(vm, this, "TypedArray.prototype.indexOf")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -634,6 +679,8 @@ func typedIndexOf(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ ru
 }
 
 func typedLastIndexOf(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Require a typed array receiver and resolve the start index, then return the
+	// last element strictly equal to the search value.
 	_, b, err := requireTyped(vm, this, "TypedArray.prototype.lastIndexOf")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -670,6 +717,8 @@ func typedLastIndexOf(vm *runtime.VM, this runtime.Value, args []runtime.Value, 
 }
 
 func typedIncludes(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Require a typed array receiver and resolve the start index, then report
+	// whether an element equals the search value, treating NaN as equal to itself.
 	_, b, err := requireTyped(vm, this, "TypedArray.prototype.includes")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -692,6 +741,8 @@ func typedIncludes(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ r
 }
 
 func typedJoin(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Require a typed array receiver and take the separator, then join the
+	// elements as strings.
 	_, b, err := requireTyped(vm, this, "TypedArray.prototype.join")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -719,6 +770,7 @@ func typedToString(vm *runtime.VM, this runtime.Value, _ []runtime.Value, callee
 }
 
 func typedIter(vm *runtime.VM, this runtime.Value, name string, kind runtime.IterKind) (runtime.Value, error) {
+	// Require a typed array receiver and allocate an iterator over it.
 	id, _, err := requireTyped(vm, this, name)
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -743,6 +795,8 @@ func typedEntries(vm *runtime.VM, this runtime.Value, _ []runtime.Value, _ runti
 }
 
 func typedMap(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Require a typed array receiver, then store the callback result for each
+	// element in a new typed array of the same type.
 	_, b, err := requireTyped(vm, this, "TypedArray.prototype.map")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -765,10 +819,13 @@ func typedMap(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtim
 }
 
 func typedFilter(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Require a typed array receiver.
 	_, b, err := requireTyped(vm, this, "TypedArray.prototype.filter")
 	if err != nil {
 		return runtime.UndefValue(), err
 	}
+
+	// Keep the elements the callback accepts.
 	cb, thisArg := runtime.Arg(args, 0), runtime.Arg(args, 1)
 	var kept []runtime.Value
 	for i := 0; i < b.Len; i++ {
@@ -781,6 +838,8 @@ func typedFilter(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ run
 			kept = append(kept, el)
 		}
 	}
+
+	// Copy the kept elements into a new typed array of the same type.
 	outID, err := allocTyped(vm, b.Elem, len(kept))
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -794,6 +853,7 @@ func typedFilter(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ run
 }
 
 func typedForEach(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Require a typed array receiver and call the callback on each element.
 	_, b, err := requireTyped(vm, this, "TypedArray.prototype.forEach")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -808,6 +868,8 @@ func typedForEach(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ ru
 }
 
 func typedSome(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Require a typed array receiver, then return true at the first element the
+	// callback accepts.
 	_, b, err := requireTyped(vm, this, "TypedArray.prototype.some")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -826,6 +888,8 @@ func typedSome(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runti
 }
 
 func typedEvery(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Require a typed array receiver, then return false at the first element the
+	// callback rejects.
 	_, b, err := requireTyped(vm, this, "TypedArray.prototype.every")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -844,6 +908,8 @@ func typedEvery(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runt
 }
 
 func typedFind(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Require a typed array receiver, then return the first element the callback
+	// accepts.
 	_, b, err := requireTyped(vm, this, "TypedArray.prototype.find")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -863,6 +929,8 @@ func typedFind(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runti
 }
 
 func typedFindIndex(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Require a typed array receiver, then return the index of the first element
+	// the callback accepts.
 	_, b, err := requireTyped(vm, this, "TypedArray.prototype.findIndex")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -881,6 +949,8 @@ func typedFindIndex(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ 
 }
 
 func typedFindLast(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Require a typed array receiver, then return the last element the callback
+	// accepts.
 	_, b, err := requireTyped(vm, this, "TypedArray.prototype.findLast")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -900,6 +970,8 @@ func typedFindLast(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ r
 }
 
 func typedFindLastIndex(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Require a typed array receiver, then return the index of the last element
+	// the callback accepts.
 	_, b, err := requireTyped(vm, this, "TypedArray.prototype.findLastIndex")
 	if err != nil {
 		return runtime.UndefValue(), err
@@ -918,6 +990,8 @@ func typedFindLastIndex(vm *runtime.VM, this runtime.Value, args []runtime.Value
 }
 
 func typedReduceImpl(vm *runtime.VM, this runtime.Value, args []runtime.Value, right bool) (runtime.Value, error) {
+	// Pick the method name, require a typed array receiver, and reject an empty
+	// array with no initial value.
 	name := "TypedArray.prototype.reduce"
 	if right {
 		name = "TypedArray.prototype.reduceRight"

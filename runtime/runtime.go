@@ -15,9 +15,13 @@ const unmeasuredHeapBytes uint64 = math.MaxUint64
 type TranslateFunctions uint8
 
 const (
+	// TranslateFunctionsError rejects a program function with an error.
 	TranslateFunctionsError TranslateFunctions = iota
+	// TranslateFunctionsDrop drops a program function from the arguments.
 	TranslateFunctionsDrop
+	// TranslateFunctionsMark replaces a program function with a marker.
 	TranslateFunctionsMark
+	// TranslateFunctionsSource replaces a program function with its source text.
 	TranslateFunctionsSource
 )
 
@@ -25,7 +29,9 @@ const (
 type TranslatePromises uint8
 
 const (
+	// TranslatePromisesError rejects a program promise with an error.
 	TranslatePromisesError TranslatePromises = iota
+	// TranslatePromisesAwait awaits a program promise before the call.
 	TranslatePromisesAwait
 )
 
@@ -191,6 +197,7 @@ func (r Runtime) Modules(aliases []ModuleAlias) Runtime {
 
 // Extension adds an Extension's globals, module aliases, boot modules, and scope ID.
 func (r Runtime) Extension(ext Extension) Runtime {
+	// Leave the runtime unchanged for a nil extension.
 	if ext == nil {
 		return r
 	}

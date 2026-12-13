@@ -7,9 +7,13 @@ import (
 
 // StrBuf represents one string slot managed by StringTable.
 type StrBuf struct {
-	Text   string
-	Grow   uint32
+	// Text is the string text.
+	Text string
+	// Grow is the index of the grow buffer holding the text, or NoGrow.
+	Grow uint32
+	// WtfIdx is the index of the carrier code units in the Wtf table.
 	WtfIdx uint32
+	// HasWtf reports whether the string has carrier code units.
 	HasWtf bool
 }
 
@@ -33,6 +37,7 @@ func parseArrayIndex(text string) uint32 {
 
 // resizeSlice grows or truncates s to n elements, filling newly appended slots with fill.
 func resizeSlice[T any](s []T, n int, fill T) []T {
+	// Reslice when shrinking, otherwise grow into a new slice filled with fill.
 	if n <= len(s) {
 		return s[:n]
 	}

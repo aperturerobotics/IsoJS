@@ -15,6 +15,7 @@ const MaxBufferBytes = runtime.MaxArrayLen * 8
 
 // AsArrayBuffer returns the heap Id of v if v is an ArrayBuffer object.
 func AsArrayBuffer(vm *runtime.VM, v runtime.Value) (runtime.Id, bool) {
+	// Reject anything that is not an object backed by an ArrayBuffer.
 	if !v.IsObj() {
 		return 0, false
 	}
@@ -30,6 +31,8 @@ func AsArrayBuffer(vm *runtime.VM, v runtime.Value) (runtime.Id, bool) {
 
 // AsView returns a copy of the Bytes descriptor if v is a DataView or TypedArray.
 func AsView(vm *runtime.VM, v runtime.Value) (runtime.Bytes, bool) {
+	// Reject anything that is not an object backed by bytes, or that is an
+	// ArrayBuffer itself.
 	if !v.IsObj() {
 		return runtime.Bytes{}, false
 	}
@@ -69,6 +72,8 @@ func toIndex(v runtime.Value) (float64, bool, error) {
 // ---------- ArrayBuffer ----------
 
 func bufferCtor(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Require new, then convert the length to an index and reject one that is too
+	// large.
 	if err := requireNew(vm, this, "ArrayBuffer"); err != nil {
 		return runtime.UndefValue(), err
 	}
@@ -189,6 +194,7 @@ var viewSpecs = []viewTypeSpec{
 }
 
 func viewCtor(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Require new, an ArrayBuffer argument, and a start offset inside the buffer.
 	if err := requireNew(vm, this, "DataView"); err != nil {
 		return runtime.UndefValue(), err
 	}
@@ -255,6 +261,7 @@ func viewGet(vm *runtime.VM, this runtime.Value, args []runtime.Value, callee ru
 		return runtime.UndefValue(), vm.RangeError("Offset is outside the bounds of the DataView")
 	}
 
+	// Read the bytes at the offset, in the requested byte order.
 	raw := vm.StorageBytes(dv.Store)[dv.Start+int(offF) : dv.Start+int(offF)+size]
 	le := runtime.Arg(args, 1).Truthy()
 	return readBytes(spec.elem, raw, le), nil
@@ -276,6 +283,7 @@ func viewSet(vm *runtime.VM, this runtime.Value, args []runtime.Value, callee ru
 		return runtime.UndefValue(), vm.RangeError("Offset is outside the bounds of the DataView")
 	}
 
+	// Encode the value into the bytes at the offset, in the requested byte order.
 	raw := vm.StorageBytes(dv.Store)[dv.Start+int(offF) : dv.Start+int(offF)+size]
 	le := runtime.Arg(args, 2).Truthy()
 	if err := writeBytes(vm, spec.elem, raw, runtime.Arg(args, 1), le); err != nil {
@@ -325,6 +333,7 @@ func readBytes(elem runtime.Elem, raw []byte, littleEndian bool) runtime.Value {
 var uint64Mask = new(big.Int).SetUint64(^uint64(0))
 
 func writeBytes(vm *runtime.VM, elem runtime.Elem, raw []byte, v runtime.Value, littleEndian bool) error {
+	// Store a BigInt as 64 bits.
 	bo := byteOrder(littleEndian)
 	if elem.IsBigInt() {
 		if v.Kind != runtime.KindBig || v.Big.Value == nil {
@@ -335,6 +344,7 @@ func writeBytes(vm *runtime.VM, elem runtime.Elem, raw []byte, v runtime.Value, 
 		return nil
 	}
 
+	// Convert the value to a number, and encode it as the element type.
 	n, err := runtime.NumberOf(v)
 	if err != nil {
 		return err

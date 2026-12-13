@@ -6,8 +6,11 @@ import (
 
 // Pointer describes the active pointer coordinates and press state for a frame.
 type Pointer struct {
-	X    float64
-	Y    float64
+	// X is the pointer's horizontal position.
+	X float64
+	// Y is the pointer's vertical position.
+	Y float64
+	// Down reports whether the pointer is pressed.
 	Down bool
 }
 

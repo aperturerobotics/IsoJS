@@ -59,6 +59,8 @@ func (s *Surfaces) Attach(key string, surface *GpuSurface, width, height uint32)
 
 // Publish records the newest rendered Frame for canvas key and wakes the presenter.
 func (s *Surfaces) Publish(key string, frame Frame) {
+	// Keep the frame as the newest for key, and mark it for presenting if a
+	// surface is attached.
 	s.mu.Lock()
 	if s.stopped {
 		s.mu.Unlock()
@@ -74,6 +76,8 @@ func (s *Surfaces) Publish(key string, frame Frame) {
 
 // Detach removes key's attached surface, waiting only for any active present on key.
 func (s *Surfaces) Detach(key string) {
+	// Forget the key's slot and pending present, then wait for any active present
+	// on the slot before clearing its surface.
 	s.mu.Lock()
 	slot := s.slots[key]
 	delete(s.slots, key)
@@ -98,6 +102,7 @@ func (s *Surfaces) Remove(key string) {
 
 // Failures returns and clears all accumulated background presentation errors.
 func (s *Surfaces) Failures() []PresentFailure {
+	// Take the failures and leave none behind.
 	s.failMu.Lock()
 	out := s.failed
 	s.failed = nil
@@ -107,24 +112,30 @@ func (s *Surfaces) Failures() []PresentFailure {
 
 // Stop halts the background presenter goroutine and releases all attached surfaces.
 func (s *Surfaces) Stop() {
-	// Mark stopped, drain slots, wake the presenter, and release each slot.
+	// Return early if the presenter is already stopped.
 	s.mu.Lock()
 	if s.stopped {
 		s.mu.Unlock()
 		return
 	}
+
+	// Mark the presenter stopped and collect the attached slots.
 	s.stopped = true
 	started := s.started
 	slots := make([]*surfaceSlot, 0, len(s.slots))
 	for _, sl := range s.slots {
 		slots = append(slots, sl)
 	}
+
+	// Drop every pending frame and surface.
 	clear(s.slots)
 	clear(s.latest)
 	clear(s.attaching)
 	clear(s.dirty)
 	s.mu.Unlock()
 
+	// Wake the presenter and wait for it to exit if it started, then release each
+	// slot's surface.
 	s.cond.Broadcast()
 	if started {
 		<-s.done

@@ -6,12 +6,21 @@ import (
 
 // Limits configures per-run and per-entry execution budgets.
 type Limits struct {
-	TimeoutMs      *uint64
-	SliceMs        *uint64
-	MaxHeapBytes   *uint64
+	// TimeoutMs is the time one entry or run may take, in milliseconds, or nil for
+	// no limit.
+	TimeoutMs *uint64
+	// SliceMs is the time one slice of execution may take, in milliseconds, or nil
+	// for no limit.
+	SliceMs *uint64
+	// MaxHeapBytes is the most heap bytes a run may use, or nil for no limit.
+	MaxHeapBytes *uint64
+	// MaxSourceBytes is the longest module source accepted, or nil for no limit.
 	MaxSourceBytes *int
-	MaxSteps       *uint64
-	Clock          Clock
+	// MaxSteps is the most calls through Call an entry may make, or nil for no
+	// limit.
+	MaxSteps *uint64
+	// Clock is how the timeouts are measured.
+	Clock Clock
 }
 
 // Validate checks that the configured limits are internally consistent.

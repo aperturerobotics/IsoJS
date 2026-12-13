@@ -12,8 +12,11 @@ import (
 type DiagnosticKind string
 
 const (
-	DiagnosticParse            DiagnosticKind = "Parse"
-	DiagnosticCompile          DiagnosticKind = "Compile"
+	// DiagnosticParse marks a failure to parse the source.
+	DiagnosticParse DiagnosticKind = "Parse"
+	// DiagnosticCompile marks a failure to compile the source.
+	DiagnosticCompile DiagnosticKind = "Compile"
+	// DiagnosticExecutionFailure marks a failure while running the program.
 	DiagnosticExecutionFailure DiagnosticKind = "ExecutionFailure"
 )
 
@@ -23,20 +26,27 @@ const DefaultMaxSourceBytes = 8 * 1024 * 1024
 const precompiledMagic = "PSBC"
 
 func encodeCompiledModule(m CompiledModule) []byte {
+	// Take the bytes of the name and the code.
 	nameBytes := []byte(m.Name)
 	codeBytes := []byte(m.Code)
 
 	// Header: 4-byte magic + 1-byte flags + 4-byte lineOffset + 4-byte nameLen + 4-byte codeLen.
 	out := make([]byte, 0, 17+len(nameBytes)+len(codeBytes))
 	out = append(out, precompiledMagic...)
+
+	// Set bit 0 of the flags byte for a TypeScript module.
 	var flags byte
 	if m.TypeScript {
 		flags |= 1
 	}
 	out = append(out, flags)
+
+	// Write the line offset and the lengths of the name and code.
 	out = binary.LittleEndian.AppendUint32(out, m.LineOffset)
 	out = binary.LittleEndian.AppendUint32(out, uint32(len(nameBytes)))
 	out = binary.LittleEndian.AppendUint32(out, uint32(len(codeBytes)))
+
+	// Append the name and then the code.
 	out = append(out, nameBytes...)
 	out = append(out, codeBytes...)
 	return out
@@ -44,9 +54,13 @@ func encodeCompiledModule(m CompiledModule) []byte {
 
 // DecodeCompiledModule decodes .psbc bytes back into a CompiledModule.
 func DecodeCompiledModule(data []byte) (CompiledModule, error) {
+	// Reject data too short to hold a header or lacking the magic.
 	if len(data) < 17 || string(data[:4]) != precompiledMagic {
 		return CompiledModule{}, DecodeError{Message: "invalid module header"}
 	}
+
+	// Read the flags, line offset and lengths from the header, and check that the
+	// payload is exactly as long as they say.
 	ts := (data[4] & 1) != 0
 	lineOffset := binary.LittleEndian.Uint32(data[5:9])
 	nameLen := int(binary.LittleEndian.Uint32(data[9:13]))
@@ -54,6 +68,8 @@ func DecodeCompiledModule(data []byte) (CompiledModule, error) {
 	if 17+nameLen+codeLen != len(data) {
 		return CompiledModule{}, DecodeError{Message: "truncated module payload"}
 	}
+
+	// Copy the name, the code and the raw bytes out of data.
 	name := string(data[17 : 17+nameLen])
 	code := string(data[17+nameLen:])
 	cp := make([]byte, len(data))
@@ -71,13 +87,21 @@ func DecodeCompiledModule(data []byte) (CompiledModule, error) {
 type HostValueKind int
 
 const (
+	// HostUndefined is an undefined value.
 	HostUndefined HostValueKind = iota
+	// HostNull is null.
 	HostNull
+	// HostBool is a boolean.
 	HostBool
+	// HostNumber is a number.
 	HostNumber
+	// HostString is a string.
 	HostString
+	// HostObject is an object.
 	HostObject
+	// HostFunction is a function.
 	HostFunction
+	// HostRaw is an opaque host value.
 	HostRaw
 )
 
@@ -162,6 +186,8 @@ func (r *Runtime) CompileModule(code string, name string) (CompiledModule, *Diag
 
 // CompileModuleWith compiles a named module with explicit CompileOptions.
 func (r *Runtime) CompileModuleWith(code string, name string, opts CompileOptions) (CompiledModule, *Diagnostic) {
+	// Refuse source over the size limit, then give the host's compile check, if
+	// there is one, a chance to reject it.
 	if limit := r.limits.sourceLimit(); len(code) > limit {
 		return CompiledModule{}, &Diagnostic{
 			Kind:    DiagnosticCompile,

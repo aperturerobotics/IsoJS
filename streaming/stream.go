@@ -164,6 +164,8 @@ func (s *stream) tee() (*stream, *HostValue) {
 	source := s.body
 	s.body = endedBody{}
 
+	// Share the source between two halves and give one to this stream and one to
+	// the copy.
 	shared := newTeeState(source)
 	s.body = &halfBody{tee: shared, side: 0}
 	return newStream(&halfBody{tee: shared, side: 1}), nil
@@ -274,6 +276,8 @@ func (s *stream) startRead(ticket, reader uint64) *progress {
 }
 
 func (s *stream) startNext(ticket, iterID uint64) *progress {
+	// End the stream when the iterator is unknown or finished, otherwise queue a
+	// read for the ticket.
 	it, ok := s.iters[iterID]
 	if !ok || it.finished {
 		s.markEnded()
@@ -285,6 +289,7 @@ func (s *stream) startNext(ticket, iterID uint64) *progress {
 }
 
 func (s *stream) startReturn(iterID uint64) *progress {
+	// End the stream when the iterator is unknown or finished.
 	it, ok := s.iters[iterID]
 	if !ok || it.finished {
 		s.markEnded()
@@ -348,6 +353,7 @@ func (s *stream) release(reader uint64) {
 }
 
 func (s *stream) attach() (uint64, *HostValue) {
+	// Reject the attach when a reader already holds the stream.
 	if s.hasReader {
 		errVal := lockedError()
 		return 0, &errVal
@@ -461,6 +467,7 @@ func (h *streamHandle) pump(ctx context.Context, ticket uint64) HostResult {
 // abandon forgets a started call whose caller stopped waiting (its context
 // ended), so it no longer holds its place at the front of the read queue.
 func (h *streamHandle) abandon(ticket uint64) {
+	// Forget the ticket and wake the stream so the next reader can proceed.
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	delete(h.s.started, ticket)
@@ -563,8 +570,11 @@ func consumeBody(kind consumeKind, buf []byte) HostResult {
 // endedBody is a placeholder HttpBody with no chunks used during teeing.
 type endedBody struct{}
 
+// NextChunk reports that the stream ended and has no more chunks.
 func (endedBody) NextChunk(context.Context) ([]byte, bool, *HostValue) { return nil, false, nil }
-func (endedBody) Cancel(HostValue)                                     {}
+
+// Cancel ignores a cancel on a stream that already ended.
+func (endedBody) Cancel(HostValue) {}
 
 // teeState splits one HttpBody into two independent halves for Response.clone().
 type teeState struct {
@@ -595,6 +605,7 @@ type halfBody struct {
 	side int
 }
 
+// NextChunk returns the next chunk for this half of the tee.
 func (h *halfBody) NextChunk(ctx context.Context) ([]byte, bool, *HostValue) {
 	side := h.side
 	other := 1 - side
@@ -659,6 +670,7 @@ func (h *halfBody) NextChunk(ctx context.Context) ([]byte, bool, *HostValue) {
 	}
 }
 
+// Cancel cancels this half of the tee.
 func (h *halfBody) Cancel(reason HostValue) {
 	// Cancel the underlying source only once both halves have been cancelled.
 	h.tee.mu.Lock()

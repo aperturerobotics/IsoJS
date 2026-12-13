@@ -5,20 +5,30 @@ import "math"
 // HeapStats is a snapshot of heap accounting: live and peak slot counts of
 // each kind, plus the cost of collection steps taken so far.
 type HeapStats struct {
+	// Objects is the number of live objects.
 	Objects uint64
-	Cells   uint64
+	// Cells is the number of live cells.
+	Cells uint64
+	// Strings is the number of live strings.
 	Strings uint64
-	Atoms   uint64
+	// Atoms is the number of live atoms.
+	Atoms uint64
 
+	// PeakObjects is the most objects that were live at once.
 	PeakObjects uint64
-	PeakCells   uint64
+	// PeakCells is the most cells that were live at once.
+	PeakCells uint64
+	// PeakStrings is the most strings that were live at once.
 	PeakStrings uint64
-	PeakAtoms   uint64
+	// PeakAtoms is the most atoms that were live at once.
+	PeakAtoms uint64
 
 	// Steps counts collection steps; GCNs is their total duration and
 	// PausesNs holds each step's duration clamped to math.MaxUint32.
-	Steps    uint64
-	GCNs     uint64
+	Steps uint64
+	// GCNs is the total duration of collection steps in nanoseconds.
+	GCNs uint64
+	// PausesNs holds the duration of each step in nanoseconds.
 	PausesNs []uint32
 }
 
@@ -38,6 +48,7 @@ func HeapCounts(heap *Heap, gc *Gc, cellsLen, bufsLen, bufsFreeLen, atomStrLen, 
 		cellFree = gc.CellFreeLen()
 	}
 
+	// Subtract the free totals from the arena lengths, saturating at zero.
 	objects = satSub(heapLen, objFree)
 	cells = satSub(cellsLen, cellFree)
 	stringsCount = satSub(bufsLen, bufsFreeLen)

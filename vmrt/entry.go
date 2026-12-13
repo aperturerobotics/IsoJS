@@ -6,6 +6,8 @@ import (
 
 // Entry is an own enumerable data property.
 type Entry struct {
-	Key   pstr.Atom
+	// Key is the property key.
+	Key pstr.Atom
+	// Value is the property value.
 	Value Value
 }

@@ -7,12 +7,18 @@ import (
 
 // Limits configures per-run execution budgets.
 type Limits struct {
-	TimeoutMS      *uint64
-	MaxHeapBytes   *uint64
+	// TimeoutMS is the wall clock budget in milliseconds, or nil for none.
+	TimeoutMS *uint64
+	// MaxHeapBytes is the heap size cap in bytes, or nil for none.
+	MaxHeapBytes *uint64
+	// MaxSourceBytes is the source size cap in bytes, or nil for none.
 	MaxSourceBytes *uint64
-	MaxSteps       *uint64
-	MaxValueDepth  *uint32
-	SliceMS        *uint64
+	// MaxSteps is the step budget, or nil for none.
+	MaxSteps *uint64
+	// MaxValueDepth is the nesting depth cap for data values, or nil for none.
+	MaxValueDepth *uint32
+	// SliceMS is the time slice in milliseconds, or nil for none.
+	SliceMS *uint64
 }
 
 // Validate checks that all configured limits are within valid ranges.

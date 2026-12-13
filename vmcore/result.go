@@ -7,7 +7,9 @@ import (
 // Result is the outcome of running code a program can observe: a value, or,
 // when Threw is set, the value thrown.
 type Result struct {
+	// Value is the value produced, or the value thrown when Threw is set.
 	Value value.Value
+	// Threw is set when the code threw.
 	Threw bool
 }
 

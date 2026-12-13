@@ -23,7 +23,9 @@ func (k ImportKind) String() string {
 
 // ModuleKey names a compiled module by id and the kind it was compiled as.
 type ModuleKey struct {
-	ID   string
+	// ID is the module's id.
+	ID string
+	// Kind is the kind the module was imported as.
 	Kind ImportKind
 }
 
@@ -88,6 +90,7 @@ type KindAwareCompiled interface {
 
 // cacheClearer is a loader whose compilation cache can be cleared.
 type cacheClearer interface {
+	// ClearCache clears the compilation cache.
 	ClearCache()
 }
 
@@ -102,6 +105,8 @@ type loadOutcome struct {
 // loadWithKind loads specifier as kind. A loader that does not see import kinds loads it as JavaScript; a nil
 // loader holds nothing.
 func loadWithKind(loader ModuleLoader, referrer *string, specifier string, kind ImportKind) loadOutcome {
+	// Return an empty outcome for a nil loader, then load through the
+	// context-aware method when the loader has one.
 	if loader == nil {
 		return loadOutcome{}
 	}

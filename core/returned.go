@@ -2,10 +2,14 @@ package core
 
 // Returned represents either an immediate host call result or an asynchronous one.
 type Returned struct {
+	// Immediate reports whether Value and Err hold the result.
 	Immediate bool
-	Value     HostValue
-	Err       error
-	Pending   <-chan AsyncResult
+	// Value is the result of an immediate call.
+	Value HostValue
+	// Err is the error of an immediate call.
+	Err error
+	// Pending delivers the result of an asynchronous call.
+	Pending <-chan AsyncResult
 }
 
 // Await blocks until the Returned result is ready and returns its value or error.

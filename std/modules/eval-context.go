@@ -2,6 +2,7 @@ package modules
 
 // EvalContext provides host function helpers and compiled module evaluation.
 type EvalContext struct {
+	// EvalCompiledFn evaluates a compiled module for EvalCompiled.
 	EvalCompiledFn func(mod CompiledModule) (HostValue, error)
 }
 

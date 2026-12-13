@@ -72,11 +72,24 @@ func BaseOf(vm *VM) Base {
 	}
 }
 
-var (
-	buildIDOnce    sync.Once
-	cachedShape    uint64
-	cachedBareBase []map[string]any
-)
+// bareBaseline is the built-in layout of a fresh bare VM.
+type bareBaseline struct {
+	// shape is the digest of the fresh VM built-in layout.
+	shape uint64
+	// base is the encoded heap objects of the fresh VM.
+	base []map[string]any
+}
+
+// bareBaselineOnce builds the bare baseline on first use.
+var bareBaselineOnce = sync.OnceValue(func() bareBaseline {
+	fresh := NewVM(BareRunHost(), Limits{}, FreshStrings())
+	b := bareBaseline{shape: vmShape(fresh), base: make([]map[string]any, len(fresh.Heap.Objs))}
+	for id := range fresh.Heap.Objs {
+		enc, _ := encodeObj(&fresh.Heap.Objs[id], nil)
+		b.base[id] = enc
+	}
+	return b
+})
 
 // vmShape computes a deterministic FNV-1a fingerprint of a fresh VM's built-in layout
 // and native function order, without incorporating any memory addresses.
@@ -108,22 +121,8 @@ func vmShape(vm *VM) uint64 {
 
 // BuildID returns the build identifier embedded in snapshots: package version plus
 // a 16-hex digest of the fresh VM built-in layout.
-func initBareBaseline() {
-	buildIDOnce.Do(func() {
-		fresh := NewVM(BareRunHost(), Limits{}, FreshStrings())
-		cachedShape = vmShape(fresh)
-		cachedBareBase = make([]map[string]any, len(fresh.Heap.Objs))
-		for id := range fresh.Heap.Objs {
-			enc, _ := encodeObj(&fresh.Heap.Objs[id], nil)
-			cachedBareBase[id] = enc
-		}
-	})
-}
-
-// BuildID returns the identifier of this build.
 func BuildID() string {
-	initBareBaseline()
-	return fmt.Sprintf("%s+%016x", PackageVersion, cachedShape)
+	return fmt.Sprintf("%s+%016x", PackageVersion, bareBaselineOnce().shape)
 }
 
 func hashHex(data []byte) string {
@@ -683,8 +682,7 @@ func encodeVMState(vm *VM, protoIndex map[uintptr]int) (map[string]any, error) {
 	if vm.Host != nil && vm.Host.BootImage != nil {
 		bootObjs = vm.Host.BootImage.HeapObjs
 	} else {
-		initBareBaseline()
-		bareBase = cachedBareBase
+		bareBase = bareBaselineOnce().base
 	}
 
 	// Limit the changed object scan to the baseline heap, which may have been truncated.

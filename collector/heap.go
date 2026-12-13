@@ -29,11 +29,13 @@ type parkedValue struct {
 // layered over an optional copy-on-write base image. Writes during marking
 // trigger a Yuasa snapshot-at-the-beginning write barrier via GetMut.
 type Heap struct {
-	chunks      [][]Obj
-	baseShared  []Obj // non-nil when sharing an immutable boot/base slice
-	baseOwn     []Obj // non-nil once copied on first write or created from boot
-	len         int
-	Marking     bool
+	chunks     [][]Obj
+	baseShared []Obj // non-nil when sharing an immutable boot/base slice
+	baseOwn    []Obj // non-nil once copied on first write or created from boot
+	len        int
+	// Marking reports whether incremental marking is in progress.
+	Marking bool
+	// WeakEnabled reports whether weak tables take part in collection.
 	WeakEnabled bool
 	marks       marks
 }
@@ -55,6 +57,7 @@ func (h *Heap) baseSlice() []Obj {
 
 // CloneBase creates a fresh run's heap sharing h's first chunk as a copy-on-write base.
 func (h *Heap) CloneBase() *Heap {
+	// Require a single boot chunk and share it as the base of the clone.
 	if len(h.chunks) != 1 {
 		panic(fmt.Sprintf("collector: eager builtins image heap must fit in a single chunk (got %d)", len(h.chunks)))
 	}
@@ -80,6 +83,8 @@ func (h *Heap) FlattenForBoot() ([]Obj, error) {
 
 // FromBoot initializes a fresh Heap from a cached boot object slice.
 func FromBoot(objs []Obj, weak bool) (*Heap, error) {
+	// Clone every boot object into a base slice, failing on the first object that
+	// cannot be cloned.
 	base := make([]Obj, 0, len(objs))
 	for i := range objs {
 		cp, err := objs[i].CloneBoot()
@@ -262,6 +267,8 @@ func (h *Heap) Put(i int, o Obj) {
 // dropFreeTail drops free trailing slots from to (clamped to baseLen) to the end,
 // removing at most one chunk per call. Returns the number of slots dropped.
 func (h *Heap) dropFreeTail(to int) int {
+	// Clamp the target length to the base image and stop when there is nothing to
+	// drop.
 	baseLen := len(h.baseSlice())
 	if to < baseLen {
 		to = baseLen
@@ -346,6 +353,8 @@ func (h *Heap) IsContained(id Id) bool {
 // barrier traces object i before its first mutation during marking so no
 // reference present at the start of the cycle is lost.
 func (h *Heap) barrier(i int) {
+	// Ignore objects that are outside the mark colors or already past white and
+	// grey.
 	m := &h.marks
 	if i >= len(m.color) {
 		return
@@ -379,6 +388,7 @@ func (h *Heap) barrier(i int) {
 // sweepWeak deletes entries with non-black keys from live WeakMaps and WeakSets
 // in bounded chunks until budget is exhausted. Returns true when all tables are swept.
 func (h *Heap) sweepWeak(weak *Weak, budget int) bool {
+	// Choose the chunk size and read the position of the weak table scan.
 	chunkSize := Chunk
 	if Stress() {
 		chunkSize = StressChunk
@@ -412,6 +422,7 @@ func (h *Heap) sweepWeak(weak *Weak, budget int) bool {
 		}
 	}
 
+	// Save the scan position and report whether every table was scanned.
 	weak.atTable = at
 	weak.atPos = pos
 	return at >= len(weak.tables)

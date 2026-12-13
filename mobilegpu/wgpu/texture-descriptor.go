@@ -2,8 +2,12 @@ package wgpu
 
 // TextureDescriptor configures a texture allocation.
 type TextureDescriptor struct {
-	Label  string
-	Size   Extent3D
+	// Label is a debug name for the texture.
+	Label string
+	// Size is the size of the texture.
+	Size Extent3D
+	// Format is the format of the texture.
 	Format TextureFormat
-	Usage  uint32
+	// Usage is the set of usage flags of the texture.
+	Usage uint32
 }

@@ -2,16 +2,22 @@ package vm
 
 // Frame is one activation record on the VM call stack.
 type Frame struct {
-	Func   *FuncProto
-	PC     int
-	Base   int
+	// Func is the function prototype being run.
+	Func *FuncProto
+	// PC is the index of the next instruction in the function's code.
+	PC int
+	// Base is the operand stack index where the frame's locals start.
+	Base int
+	// Upvals is the cell indexes of the frame's captured variables.
 	Upvals []uint32
 	// HBase is where this frame's exception handlers start in the handler stack.
 	HBase uint32
 	// Extra holds arguments beyond the declared parameters, for rest parameters and arguments.
 	Extra []Value
-	Argc  uint32
-	Kind  FrameKind
+	// Argc is the number of arguments the call passed.
+	Argc uint32
+	// Kind is the frame's kind.
+	Kind FrameKind
 	// IsBase marks a frame whose completion returns from Run rather than to a caller frame.
 	IsBase bool
 	// Pinned marks a reusable callback frame owned by a CallbackRunner (not returned to spareFrames).

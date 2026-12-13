@@ -21,6 +21,7 @@ func NewFetchBudget() *FetchBudget {
 
 // Admit checks concurrency and rate limits and reserves a fetch slot if permitted.
 func (b *FetchBudget) Admit() *FetchRejection {
+	// Hold the lock until the call returns.
 	b.mu.Lock()
 	defer b.mu.Unlock()
 

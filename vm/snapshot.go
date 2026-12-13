@@ -13,27 +13,43 @@ var snapshotMagic = [8]byte{'I', 'S', 'O', 'J', 'S', 'N', 'A', 'P'}
 const snapshotVersion uint32 = 7
 
 type snapValue struct {
+	// Kind is the value's kind, which selects the field that holds its payload.
 	Kind ValueKind
+	// Bool is the payload of a boolean.
 	Bool bool
-	Num  float64
-	Str  StrID
-	Obj  Id
-	Sym  uint32
-	Big  string
+	// Num is the payload of a number.
+	Num float64
+	// Str is the payload of a string.
+	Str StrID
+	// Obj is the payload of an object or BigInt.
+	Obj Id
+	// Sym is the payload of a symbol.
+	Sym uint32
+	// Big is the decimal text of a host-created BigInt, or empty.
+	Big string
 }
 
 type snapProp struct {
-	Key       Atom
-	Value     snapValue
-	Flags     PropFlags
+	// Key is the property's atom key.
+	Key Atom
+	// Value is the data property's value.
+	Value snapValue
+	// Flags is the property's attribute flags.
+	Flags PropFlags
+	// HasGetter reports whether the property has a getter.
 	HasGetter bool
-	Getter    snapValue
+	// Getter is the getter function value, meaningful when HasGetter is set.
+	Getter snapValue
+	// HasSetter reports whether the property has a setter.
 	HasSetter bool
-	Setter    snapValue
+	// Setter is the setter function value, meaningful when HasSetter is set.
+	Setter snapValue
 }
 
 type snapMapEntry struct {
+	// Key is the entry's key.
 	Key snapValue
+	// Val is the entry's value.
 	Val snapValue
 }
 
@@ -60,32 +76,52 @@ type snapNative struct {
 }
 
 type snapBound struct {
+	// Target is the bound target function.
 	Target snapValue
-	This   snapValue
-	Args   []snapValue
+	// This is the bound this value.
+	This snapValue
+	// Args is the leading arguments of the bound function.
+	Args []snapValue
 }
 
 type snapPromise struct {
-	Status  PromiseStatus
-	Value   snapValue
+	// Status is the promise's settlement status.
+	Status PromiseStatus
+	// Value is the fulfilled value or rejection reason.
+	Value snapValue
+	// Handled reports whether a rejection handler has been attached.
 	Handled bool
 }
 
 type snapObj struct {
-	Proto   Id
-	Kind    ObjKind
-	Flags   ObjFlags
-	Props   []snapProp
-	Items   []snapValue
+	// Proto is the prototype object's id.
+	Proto Id
+	// Kind is the object's kind.
+	Kind ObjKind
+	// Flags is the object's flags.
+	Flags ObjFlags
+	// Props is the object's own properties.
+	Props []snapProp
+	// Items is the array elements.
+	Items []snapValue
+	// Closure is the closure payload, or nil.
 	Closure *snapClosure
-	Native  *snapNative
-	Bound   *snapBound
+	// Native is the native function payload, or nil.
+	Native *snapNative
+	// Bound is the bound function payload, or nil.
+	Bound *snapBound
+	// Failure is the error object's failure record, or nil.
 	Failure *Failure
+	// Promise is the promise payload, or nil.
 	Promise *snapPromise
-	BigInt  string
-	Table   []snapMapEntry
+	// BigInt is the decimal text of a BigInt object.
+	BigInt string
+	// Table is the entries of a Map or Set.
+	Table []snapMapEntry
+	// Storage is the raw bytes of an ObjStorage object.
 	Storage []byte
-	Bytes   *BytesView
+	// Bytes is the byte view description, or nil.
+	Bytes *BytesView
 	// Date is an ObjDate's time value.
 	Date float64
 }
@@ -207,6 +243,8 @@ func sourceIndex(src *string, index map[*string]uint32, sources *[]string) uint3
 // compiled prototypes, globals, upvalue cells, realm, and heap objects) into a
 // self-contained binary blob suitable for RestoreSnapshot.
 func (v *Vm) SaveSnapshot() ([]byte, error) {
+	// Index every prototype by pointer for closure encoding and copy its fields,
+	// storing each program's source text once.
 	protoIndex := make(map[*FuncProto]int, len(v.Protos))
 	protos := make([]snapProto, len(v.Protos))
 	srcIndex := make(map[*string]uint32)
@@ -234,21 +272,25 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 		}
 	}
 
+	// Copy the text of every string buffer.
 	bufs := make([]string, len(v.Atoms.Bufs))
 	for i := range v.Atoms.Bufs {
 		bufs[i] = v.Atoms.Get(StrID(i))
 	}
 
+	// Encode the constant pool.
 	consts := make([]snapValue, len(v.Consts))
 	for i, c := range v.Consts {
 		consts[i] = encodeSnapVal(c)
 	}
 
+	// Encode the global slots.
 	globals := make([]snapValue, len(v.Globals))
 	for i, g := range v.Globals {
 		globals[i] = encodeSnapVal(g)
 	}
 
+	// Encode the global name map as parallel key and value slices.
 	gKeys := make([]Atom, 0, len(v.GlobalMap))
 	gVals := make([]snapValue, 0, len(v.GlobalMap))
 	for k, val := range v.GlobalMap {
@@ -256,11 +298,15 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 		gVals = append(gVals, encodeSnapVal(val))
 	}
 
+	// Encode the captured upvalue cells.
 	cells := make([]snapValue, len(v.Cells))
 	for i, c := range v.Cells {
 		cells[i] = encodeSnapVal(c)
 	}
 
+	// Encode every heap object with only the payloads its kind uses. Closures
+	// point at their prototype's index and Map and Set tables keep only live
+	// entries.
 	objs := make([]snapObj, len(v.Heap.Objs))
 	for i := range v.Heap.Objs {
 		o := &v.Heap.Objs[i]
@@ -355,6 +401,7 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 		objs[i] = so
 	}
 
+	// Assemble the snapshot from the encoded parts and the VM's tables.
 	snap := vmSnapshot{
 		Bufs:        bufs,
 		AtomStrs:    v.Atoms.AtomStrs,
@@ -372,6 +419,7 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 		Objs:        objs,
 	}
 
+	// Write the magic bytes and format version, then the gob encoded snapshot.
 	var buf bytes.Buffer
 	buf.Write(snapshotMagic[:])
 	var ver [4]byte
@@ -387,6 +435,7 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 // from a blob produced by SaveSnapshot, rebinding native functions from
 // hostNatives and v's pre-installed built-in native functions.
 func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error {
+	// Reject data that lacks the snapshot magic or has a different format version.
 	if len(data) < 12 || !bytes.Equal(data[:8], snapshotMagic[:]) {
 		return fmt.Errorf("invalid isojs snapshot header")
 	}
@@ -395,6 +444,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 		return fmt.Errorf("unsupported isojs snapshot version %d (want %d)", ver, snapshotVersion)
 	}
 
+	// Decode the gob payload that follows the 12 byte header.
 	var snap vmSnapshot
 	if err := gob.NewDecoder(bytes.NewReader(data[12:])).Decode(&snap); err != nil {
 		return fmt.Errorf("decode vm snapshot: %w", err)
@@ -460,20 +510,26 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 	}
 	v.templates = snap.Templates
 
-	// Rebuild Consts, Globals, Cells, Realm.
+	// Rebuild the constant pool.
 	v.Consts = make([]Value, len(snap.Consts))
 	for i, c := range snap.Consts {
 		v.Consts[i] = decodeSnapVal(c)
 	}
+
+	// Rebuild the global name list and the global slots.
 	v.GlobalNames = append([]Atom(nil), snap.GlobalNames...)
 	v.Globals = make([]Value, len(snap.Globals))
 	for i, g := range snap.Globals {
 		v.Globals[i] = decodeSnapVal(g)
 	}
+
+	// Rebuild the global map from its parallel key and value slices.
 	v.GlobalMap = make(map[Atom]Value, len(snap.GlobalKeys))
 	for i, k := range snap.GlobalKeys {
 		v.GlobalMap[k] = decodeSnapVal(snap.GlobalVals[i])
 	}
+
+	// Rebuild the cells and take the intrinsic prototype ids as they are.
 	v.Cells = make([]Value, len(snap.Cells))
 	for i, c := range snap.Cells {
 		v.Cells[i] = decodeSnapVal(c)
@@ -582,11 +638,14 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 	}
 	v.Heap.Objs = objs
 
-	// Reset transient execution state.
+	// Drop the operand stack, frames, handlers, and queued jobs.
 	v.Stack = v.Stack[:0]
 	v.Frames = v.Frames[:0]
 	v.handlers = v.handlers[:0]
 	v.Jobs = v.Jobs[:0]
+
+	// Clear any fatal error and outcome and the suspension and interrupt flags,
+	// since a restored VM is idle.
 	v.Fatal = nil
 	v.Outcome = nil
 	v.Suspended = false

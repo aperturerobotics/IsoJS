@@ -2,6 +2,7 @@ package run
 
 // Run identifies one run and holds the metadata it reports.
 type Run struct {
+	// ID is the run's id.
 	ID       string
 	metadata Data
 }

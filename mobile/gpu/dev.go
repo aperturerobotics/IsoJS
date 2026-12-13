@@ -8,14 +8,23 @@ import (
 // after losses), its canvas texture format, the presentation device behind it, and the
 // factory for per-run replay engines on it.
 type Dev struct {
-	Adapter    string
-	Backend    Backend
-	Format     string
+	// Adapter is the adapter's name.
+	Adapter string
+	// Backend is the graphics API the device runs on.
+	Backend Backend
+	// Format is the device's canvas texture format.
+	Format string
+	// Generation counts the devices made, so a replacement after a loss has a
+	// higher one.
 	Generation uint64
-	Limits     Limits
-	MadeMs     float64
-	Device     PresentDevice
-	Engine     func(format string) (GpuEngine, error)
+	// Limits is the device's WebGPU limits.
+	Limits Limits
+	// MadeMs is how long making the device took, in milliseconds.
+	MadeMs float64
+	// Device is the device the presenter draws surfaces with.
+	Device PresentDevice
+	// Engine makes the replay engine for a run, given the canvas texture format.
+	Engine func(format string) (GpuEngine, error)
 
 	manager   *Manager
 	destroyed atomic.Bool

@@ -43,19 +43,27 @@ var proxyEnvVars = []string{
 type DownloadErrorKind uint8
 
 const (
+	// DownloadErrTransport is a failure to connect, send or read.
 	DownloadErrTransport DownloadErrorKind = iota
+	// DownloadErrStatus is an answer with a status outside 200 to 299.
 	DownloadErrStatus
+	// DownloadErrTooLarge is a body over the size limit.
 	DownloadErrTooLarge
 )
 
 // DownloadError describes why Download failed.
 type DownloadError struct {
-	Kind    DownloadErrorKind
+	// Kind is the class of the failure.
+	Kind DownloadErrorKind
+	// Message describes a transport failure.
 	Message string
-	Status  uint16
-	Limit   uint64
+	// Status is the HTTP status of a DownloadErrStatus failure.
+	Status uint16
+	// Limit is the size limit that a DownloadErrTooLarge body passed.
+	Limit uint64
 }
 
+// Error describes the failure.
 func (e *DownloadError) Error() string {
 	switch e.Kind {
 	case DownloadErrStatus:
@@ -179,6 +187,7 @@ func Download(
 		},
 	}
 
+	// Build the GET request with the user agent and headers.
 	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, &DownloadError{Kind: DownloadErrTransport, Message: err.Error()}
@@ -190,17 +199,20 @@ func Download(
 		req.Header.Add(h[0], h[1])
 	}
 
+	// Send the request.
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, &DownloadError{Kind: DownloadErrTransport, Message: err.Error()}
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	// Reject a status outside 200 to 299.
 	status := uint16(resp.StatusCode)
 	if status < 200 || status >= 300 {
 		return nil, &DownloadError{Kind: DownloadErrStatus, Status: status}
 	}
 
+	// Read at most one byte past the limit, then reject a body over the limit.
 	readLimit := int64(math.MaxInt64)
 	if limit < math.MaxInt64 {
 		readLimit = int64(limit) + 1
@@ -239,6 +251,7 @@ type pathStep struct {
 
 // parsePath parses a JSON path expression such as "$.a.b[0].*" or "$.items[*].secret".
 func parsePath(path string) ([]pathStep, bool) {
+	// Parse the "$" root, then each dot-separated step and its bracket indexes.
 	if !strings.HasPrefix(path, "$") {
 		return nil, false
 	}
@@ -444,6 +457,7 @@ func (q *responseBodyQueue) abortErr() error {
 	return thrownError("AbortError", "the request was aborted")
 }
 
+// Cancel closes the queue.
 func (q *responseBodyQueue) Cancel(_ core.HostValue) {
 	q.close()
 }
@@ -462,6 +476,8 @@ type requestStreamReader struct {
 	ended   bool
 }
 
+// Read reads from the current piece, taking the next piece from the channel once
+// it is used up.
 func (r *requestStreamReader) Read(p []byte) (int, error) {
 	for r.at >= len(r.current) {
 		if r.ended {
@@ -593,6 +609,7 @@ func runExchange(
 	cancelled *atomic.Bool,
 	scope HttpScope,
 ) {
+	// Clear the request body, header and URL secrets when the exchange ends.
 	defer func() {
 		zeroBytes(bodyBytes)
 		for _, h := range req.headers {
@@ -603,16 +620,21 @@ func runExchange(
 		}
 	}()
 
+	// Start the timeout clock and copy the request, which redirects may rewrite.
 	started := time.Now()
 	method := req.method
 	currentURL := req.url
 	headers := make([]headerBytes, len(req.headers))
 	copy(headers, req.headers)
+
+	// Track the request body and redirect state across hops.
 	hasBytesBody := bodyBytes != nil
 	streamSent := false
 	hops := 0
 	redirected := false
 
+	// Send the request and follow redirects until the head resolves or the
+	// exchange is cancelled.
 	for {
 		if cancelled.Load() {
 			return
@@ -743,7 +765,8 @@ func runExchange(
 				}
 				headers = filtered
 			} else if streamSent {
-				head.Resolve(headResult{failed: true, failKind: headFailedNetwork, failReason: "the request body was streamed, so it cannot be sent again after a redirect"})
+				head.Resolve(headResult{failed: true, failKind: headFailedNetwork, failReason: "the request body was streamed, " +
+					"so it cannot be sent again after a redirect"})
 				return
 			}
 
@@ -782,6 +805,7 @@ func deliverAnswer(
 	aborted <-chan struct{},
 	cancelled *atomic.Bool,
 ) {
+	// Close the response and release its context when the answer is delivered.
 	defer func() {
 		_ = resp.Body.Close()
 		if cancelCtx != nil {
@@ -789,6 +813,8 @@ func deliverAnswer(
 		}
 	}()
 
+	// Work out the status and whether paths are sealed, and queue a body unless
+	// the answer has none.
 	status := uint16(resp.StatusCode)
 	sealing := len(seal) > 0
 	var queue *responseBodyQueue
@@ -798,6 +824,8 @@ func deliverAnswer(
 		body = queue
 	}
 
+	// Resolve the head with the status, URL and headers, leaving out the lengths
+	// when sealing changes the body.
 	streaming := core.NewStreamingResponse(status, body)
 	streaming.StatusText = http.StatusText(int(status))
 	streaming.Redirected = redirected
@@ -897,6 +925,7 @@ func FetchNamespace(client *http.Client, userAgent string, secrets Secrets, scop
 	}
 
 	openFn := core.NewSyncHostFunction(func(args []core.HostValue) (core.HostValue, error) {
+		// Read the URL, reveal it and accept only http and https.
 		given := argAt(args, 0)
 		rawURL, ok := textFrom(fieldOf(given, "url"))
 		if !ok {
@@ -955,6 +984,7 @@ func FetchNamespace(client *http.Client, userAgent string, secrets Secrets, scop
 			sealPaths = append(sealPaths, parsed)
 		}
 
+		// Read the method, redirect mode and timeout.
 		method, ok := textFrom(fieldOf(given, "method"))
 		if !ok {
 			method = http.MethodGet
@@ -977,6 +1007,7 @@ func FetchNamespace(client *http.Client, userAgent string, secrets Secrets, scop
 			timeoutPtr = &d
 		}
 
+		// Collect the request fields.
 		req := fetchRequest{
 			method:     method,
 			url:        urlStr,
@@ -987,6 +1018,7 @@ func FetchNamespace(client *http.Client, userAgent string, secrets Secrets, scop
 			seal:       sealPaths,
 		}
 
+		// Open the request body as a stream, or reveal its bytes.
 		var bodyBytes []byte
 		var bodyStream *requestStreamReader
 		var bodyCh chan reqPiece
@@ -1001,6 +1033,8 @@ func FetchNamespace(client *http.Client, userAgent string, secrets Secrets, scop
 			bodyBytes = revealedBody
 		}
 
+		// Make the head promise, the abort context and the handle that the
+		// functions share.
 		headPromise := core.NewPromise[headResult]()
 		cancelled := &atomic.Bool{}
 		abortCtx, abortExchange := context.WithCancel(context.Background())
@@ -1014,9 +1048,12 @@ func FetchNamespace(client *http.Client, userAgent string, secrets Secrets, scop
 			guard:     guard,
 		}
 
+		// Run the exchange off the VM thread.
 		go runExchange(client, userAgent, req, bodyBytes, bodyStream, secrets, headPromise, abortCtx, cancelled, scope)
 
+		// Make write(chunk), which queues a chunk of the request body.
 		writeFn := core.NewSyncHostFunction(func(args []core.HostValue) (core.HostValue, error) {
+			// Reveal the chunk.
 			chunk, ok := bytesFrom(argAt(args, 0))
 			if !ok {
 				return core.Undefined(), typeError("a request body's chunks are bytes or strings")
@@ -1025,6 +1062,9 @@ func FetchNamespace(client *http.Client, userAgent string, secrets Secrets, scop
 			if err != nil {
 				return core.Undefined(), err
 			}
+
+			// Queue the chunk and return true, or return false after marking the
+			// body done when the body is closed or the exchange cancelled.
 			handle.mu.Lock()
 			ch := handle.bodyCh
 			handle.mu.Unlock()
@@ -1040,7 +1080,9 @@ func FetchNamespace(client *http.Client, userAgent string, secrets Secrets, scop
 			return core.BoolValue(true), nil
 		}).BlocksSuspend(guard)
 
+		// Make close(), which ends the request body.
 		closeFn := core.NewSyncHostFunction(func(_ []core.HostValue) (core.HostValue, error) {
+			// Take the body channel, mark the body done and send the end piece.
 			handle.mu.Lock()
 			ch := handle.bodyCh
 			handle.bodyCh = nil
@@ -1054,7 +1096,9 @@ func FetchNamespace(client *http.Client, userAgent string, secrets Secrets, scop
 			return core.Undefined(), nil
 		}).BlocksSuspend(guard)
 
+		// Make head(), which waits for the response head once.
 		headFn := core.NewAsyncHostFunction(func(_ []core.HostValue) core.Returned {
+			// Take the head promise, failing if it was already taken.
 			handle.mu.Lock()
 			if handle.headTaken {
 				handle.mu.Unlock()
@@ -1065,6 +1109,7 @@ func FetchNamespace(client *http.Client, userAgent string, secrets Secrets, scop
 			handle.mu.Unlock()
 
 			return runAsync(func() (core.HostValue, error) {
+				// Wait for the head, then map a failure to the error it names.
 				res := <-p.Wait()
 				handle.mu.Lock()
 				handle.headDone = true
@@ -1084,10 +1129,14 @@ func FetchNamespace(client *http.Client, userAgent string, secrets Secrets, scop
 			})
 		}).BlocksSuspend(guard)
 
+		// Make abort(), which cancels the exchange and fails the head.
 		abortFn := core.NewSyncHostFunction(func(_ []core.HostValue) (core.HostValue, error) {
+			// Lock the handle and cancel the exchange.
 			handle.mu.Lock()
 			handle.cancelled.Store(true)
 			handle.abort()
+
+			// Mark the body and head done and release the guard.
 			ch := handle.bodyCh
 			handle.bodyCh = nil
 			handle.bodyDone = true
@@ -1095,6 +1144,8 @@ func FetchNamespace(client *http.Client, userAgent string, secrets Secrets, scop
 			handle.guard.Release()
 			p := handle.head
 			handle.mu.Unlock()
+
+			// Close the body channel and fail the head as aborted.
 			if ch != nil {
 				close(ch)
 			}

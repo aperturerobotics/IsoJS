@@ -83,6 +83,8 @@ func timeWithinDay(t float64) float64 {
 
 // daysFromCivil returns days since the Unix epoch for a proleptic Gregorian date (month 1-12).
 func daysFromCivil(y, m, d int64) int64 {
+	// Count days in 400-year eras, with the year starting in March so that leap
+	// days fall at its end.
 	if m <= 2 {
 		y--
 	}
@@ -96,6 +98,7 @@ func daysFromCivil(y, m, d int64) int64 {
 
 // civilFromDays converts a day number since the Unix epoch into (year, month 0-11, date 1-31).
 func civilFromDays(z int64) (int64, int64, int64) {
+	// Split the day count into 400-year eras and the day within the era.
 	z += 719_468
 	era := divEuclidInt64(z, 146_097)
 	doe := z - era*146_097
@@ -104,6 +107,9 @@ func civilFromDays(z int64) (int64, int64, int64) {
 	doy := doe - (365*yoe + yoe/4 - yoe/100)
 	mp := (5*doy + 2) / 153
 	d := doy - (153*mp+2)/5 + 1
+
+	// Convert the March-based month to a calendar month, and move January and
+	// February to the next year.
 	var m int64
 	if mp < 10 {
 		m = mp + 3
@@ -159,6 +165,9 @@ func makeTime(h, m, s, ms float64) float64 {
 
 // makeDay computes the ECMAScript MakeDay abstract operation.
 func makeDay(year, month, date float64) float64 {
+	// Reject non-finite arguments, carry whole years out of the month, reject a
+	// year outside the supported range, then add the days of the first day of the
+	// month and the date.
 	if !isFinite(year) || !isFinite(month) || !isFinite(date) {
 		return math.NaN()
 	}
@@ -197,6 +206,8 @@ func TimeClip(t float64) float64 {
 // SystemUTCOffsetMS returns the host time zone's offset from UTC in milliseconds
 // at UTC timestamp t along with its zone designation.
 func SystemUTCOffsetMS(t float64) (float64, string) {
+	// Clamp the timestamp to the host offset range, then look up the host zone
+	// offset and name, using UTC when the host gives no name.
 	secsFloat := math.Floor(t / msPerSecond)
 	if secsFloat < -maxHostOffsetSecs {
 		secsFloat = -maxHostOffsetSecs
@@ -259,6 +270,8 @@ func localTime(t float64, clock ClockProvider) float64 {
 
 // utc converts a local time value back to UTC using a two-step offset lookup.
 func utc(t float64, clock ClockProvider) float64 {
+	// Reject a non-finite time, then subtract the offset found at the time, and
+	// again at the corrected guess.
 	if !isFinite(t) {
 		return math.NaN()
 	}
@@ -335,6 +348,7 @@ func zoneName(designation string, offset float64) string {
 
 // timeString formats the local time-of-day and zone offset for Date.prototype.toTimeString.
 func timeString(t float64, clock ClockProvider) string {
+	// Format the local time and the offset as GMT+hhmm, with the zone name.
 	offset, designation := offsetAt(t, clock)
 	f := fields(t + offset)
 	mins := int64(offset / msPerMinute)
@@ -442,6 +456,8 @@ var dateSetters = [15]setterSpec{
 
 // Setup installs the Date constructor and Date.prototype methods on vm.
 func Setup(vm VM) {
+	// Create the Date prototype and constructor, with the static methods and the
+	// shared prototype methods.
 	proto := vm.NewPlainObject(vm.ObjectProto())
 	vm.SetDateProto(proto)
 	ctor := vm.NewCtor("Date", maxDateCtorArgs, dateCtor, proto, UndefValue())
@@ -507,6 +523,8 @@ func argAt(args []Value, idx int) Value {
 
 // convertNumbers converts up to 7 component arguments to float64 via Number hint.
 func convertNumbers(vm VM, args []Value) ([]float64, error) {
+	// Take at most seven arguments, convert them with the Number hint, and read
+	// each as a number.
 	n := len(args)
 	if n > maxDateCtorArgs {
 		n = maxDateCtorArgs
@@ -530,6 +548,8 @@ func convertNumbers(vm VM, args []Value) ([]float64, error) {
 // FromComponents combines up to 7 calendar components (year, month, date, hours,
 // minutes, seconds, ms) as new Date(...) and Date.UTC(...) do, mapping years 0..99 to 1900..1999.
 func FromComponents(nums []float64) float64 {
+	// Read each component, with a default when absent, and map two-digit years to
+	// the 1900s, then build the date.
 	get := func(i int, def float64) float64 {
 		if i < len(nums) {
 			return nums[i]
@@ -696,6 +716,7 @@ func ReadLocaleArgs(
 	booleanIdx int,
 	numeric func(int) bool,
 ) (LocaleArgs, error) {
+	// Declare the tags and the options read.
 	var tags []Value
 	var opted []OptionEntry
 
@@ -769,6 +790,7 @@ func ReadLocaleArgs(
 		return LocaleArgs{}, err
 	}
 
+	// Convert each tag to text, and pair each converted option with its index.
 	texts := make([]string, n)
 	for i := 0; i < n; i++ {
 		s, err := vm.StringOf(values[i])
@@ -786,6 +808,8 @@ func ReadLocaleArgs(
 
 // toLocale implements Date.prototype.toLocale{,Date,Time}String.
 func toLocale(vm VM, this Value, args []Value, kind DateKind, name string) (Value, error) {
+	// Require a Date receiver, and format with the fallback when there is no
+	// locale provider.
 	_, t, err := thisDate(vm, this, name)
 	if err != nil {
 		return UndefValue(), err
@@ -794,6 +818,8 @@ func toLocale(vm VM, this Value, args []Value, kind DateKind, name string) (Valu
 	if provider == nil {
 		return vm.StringVal(LocaleFallback(t, kind)), nil
 	}
+
+	// Reject null locales or options, then read and format.
 	locales := argAt(args, 0)
 	options := argAt(args, 1)
 	if locales.Kind == KindNull || options.Kind == KindNull {
@@ -817,6 +843,8 @@ func toLocaleTimeString(vm VM, this Value, args []Value, _ ObjID) (Value, error)
 
 // localeRead reads DateTimeFormat options, resolves them, and formats t through provider.
 func localeRead(vm VM, provider LocaleProvider, kind DateKind, t float64, locales, options Value) (Value, error) {
+	// Read the locale tags and options, converting fractionalSecondDigits with the
+	// Number hint.
 	parsed, err := ReadLocaleArgs(vm, locales, options, DateTimeOptions, optHour12Idx, func(at int) bool {
 		return at == optFractionalSecondDigitsIdx
 	})
@@ -824,6 +852,7 @@ func localeRead(vm VM, provider LocaleProvider, kind DateKind, t float64, locale
 		return UndefValue(), err
 	}
 
+	// Start with empty resolved options.
 	var resolved DateLocaleOptions
 
 	// Map string-valued DateTimeOptions indices directly to their target fields.
@@ -866,6 +895,8 @@ func localeRead(vm VM, provider LocaleProvider, kind DateKind, t float64, locale
 		}
 	}
 
+	// Resolve the request, mapping a LocaleError to the matching JS error, then
+	// format with the provider.
 	req := &DateLocaleRequest{
 		Kind:    kind,
 		Tags:    parsed.Tags,
@@ -906,6 +937,7 @@ func getTimezoneOffset(vm VM, this Value, _ []Value, _ ObjID) (Value, error) {
 
 // dateGetter dispatches all 16 local and UTC calendar field getters.
 func dateGetter(vm VM, this Value, _ []Value, callee ObjID) (Value, error) {
+	// Find which getter was called, and require a Date receiver.
 	which := 0
 	if data := vm.NativeData(callee); data.Kind == KindNum {
 		which = int(data.Num)
@@ -914,12 +946,17 @@ func dateGetter(vm VM, this Value, _ []Value, callee ObjID) (Value, error) {
 	if err != nil {
 		return UndefValue(), err
 	}
+
+	// Return NaN for an invalid time, and convert to local time for a local
+	// getter.
 	if !isFinite(t) {
 		return NumValue(math.NaN()), nil
 	}
 	if which < 8 {
 		t = localTime(t, vm.Clock())
 	}
+
+	// Pick the field out of the calendar fields.
 	f := fields(t)
 	var val int64
 	switch which % 8 {
@@ -951,6 +988,7 @@ func dateSetter(vm VM, this Value, args []Value, callee ObjID) (Value, error) {
 
 // setDateField converts setter arguments and updates the Date object's internal time value.
 func setDateField(vm VM, this Value, args []Value, callee ObjID) (Value, error) {
+	// Find which setter was called and require a Date receiver.
 	which := 0
 	if data := vm.NativeData(callee); data.Kind == KindNum {
 		which = int(data.Num)
@@ -961,6 +999,8 @@ func setDateField(vm VM, this Value, args []Value, callee ObjID) (Value, error) 
 		return UndefValue(), err
 	}
 
+	// Take at most the arguments the setter accepts, and convert them with the
+	// time value, using the Number hint.
 	givenLen := len(args)
 	if givenLen > spec.length {
 		givenLen = spec.length
@@ -972,6 +1012,7 @@ func setDateField(vm VM, this Value, args []Value, callee ObjID) (Value, error) 
 		return UndefValue(), err
 	}
 
+	// Read the time value and the arguments as numbers.
 	timeVal = listed[0].Num
 	vals := make([]float64, givenLen)
 	for i := 0; i < givenLen; i++ {
@@ -982,11 +1023,14 @@ func setDateField(vm VM, this Value, args []Value, callee ObjID) (Value, error) 
 		vals[i] = num
 	}
 
+	// Return NaN when the time is invalid, except for setTime and the setFullYear
+	// setters.
 	fullYear := which >= 13
 	if which != 0 && !fullYear && math.IsNaN(timeVal) {
 		return NumValue(math.NaN()), nil
 	}
 
+	// Define a helper that returns an argument or its default.
 	argOr := func(i int, def float64) float64 {
 		if i < len(vals) {
 			return vals[i]
@@ -994,6 +1038,8 @@ func setDateField(vm VM, this Value, args []Value, callee ObjID) (Value, error) 
 		return def
 	}
 
+	// Compute the updated time value. setTime clips its argument; any other setter
+	// replaces the fields it sets, in local time or in UTC.
 	var updated float64
 	if which == 0 {
 		updated = TimeClip(argOr(0, math.NaN()))

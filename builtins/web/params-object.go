@@ -37,6 +37,8 @@ func (*paramsData) IterTag() string { return "URLSearchParams Iterator" }
 
 // setupParams installs URLSearchParams with its size accessor and methods.
 func setupParams(m *vm.VM, p *protos) {
+	// Define the constructor and the size accessor, then the methods, and make
+	// entries the default iterator.
 	m.Ctor("URLSearchParams", 0, func(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 		return paramsCtor(m, p, this, args)
 	}, p.params, vm.Undef())
@@ -132,6 +134,7 @@ func paramsSize(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error
 
 // paramsAppend is URLSearchParams.prototype.append(name, value).
 func paramsAppend(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	// Find the list, convert the value, and add the pair.
 	d, k, err := paramsKeyed(m, this, args, "append", 2)
 	if err != nil {
 		return vm.Undef(), err
@@ -148,6 +151,7 @@ func paramsAppend(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, 
 // paramsKeyed checks the argument count and receiver of method name and
 // converts its name argument.
 func paramsKeyed(m *vm.VM, this vm.Value, args []vm.Value, name string, n int) (*paramsData, string, error) {
+	// Check the argument count and the receiver, and convert the name.
 	if err := requiresArgs(m, args, "URLSearchParams", name, n); err != nil {
 		return nil, "", err
 	}
@@ -171,6 +175,7 @@ func optionalValue(m *vm.VM, args []vm.Value) (value string, present bool, err e
 
 // paramsDelete is URLSearchParams.prototype.delete(name, value).
 func paramsDelete(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	// Find the list and the optional value, and drop the pairs that match.
 	d, k, err := paramsKeyed(m, this, args, "delete", 1)
 	if err != nil {
 		return vm.Undef(), err
@@ -202,6 +207,7 @@ func paramsGet(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, err
 
 // paramsGetAll is URLSearchParams.prototype.getAll(name).
 func paramsGetAll(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	// Collect the values stored under the name.
 	d, k, err := paramsKeyed(m, this, args, "getAll", 1)
 	if err != nil {
 		return vm.Undef(), err
@@ -217,6 +223,7 @@ func paramsGetAll(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, 
 
 // paramsHas is URLSearchParams.prototype.has(name, value).
 func paramsHas(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	// Find the list and the optional value, and report whether a pair matches.
 	d, k, err := paramsKeyed(m, this, args, "has", 1)
 	if err != nil {
 		return vm.Undef(), err
@@ -232,6 +239,7 @@ func paramsHas(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, err
 
 // paramsSet is URLSearchParams.prototype.set(name, value).
 func paramsSet(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	// Find the list, convert the value, and replace the pair.
 	d, k, err := paramsKeyed(m, this, args, "set", 2)
 	if err != nil {
 		return vm.Undef(), err
@@ -248,6 +256,7 @@ func paramsSet(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, err
 // paramsSort is URLSearchParams.prototype.sort: a stable sort by name in
 // UTF-16 code unit order.
 func paramsSort(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
+	// Sort the pairs by name in UTF-16 order and update the URL.
 	d, err := thisParams(m, this, "sort")
 	if err != nil {
 		return vm.Undef(), err

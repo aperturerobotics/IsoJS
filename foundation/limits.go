@@ -5,14 +5,22 @@ import "fmt"
 // Limits bounds a run's execution time, output, reachable heap, value depth,
 // source size, compute slice, and step count.
 type Limits struct {
-	TimeoutMs      *uint64
+	// TimeoutMs is the wall clock budget in milliseconds, or nil for none.
+	TimeoutMs *uint64
+	// MaxOutputBytes is the output size cap in bytes, or nil for none.
 	MaxOutputBytes *int
-	MaxHeapBytes   *uint64
-	MaxValueDepth  *int
+	// MaxHeapBytes is the heap size cap in bytes, or nil for none.
+	MaxHeapBytes *uint64
+	// MaxValueDepth is the nesting depth cap for data values, or nil for none.
+	MaxValueDepth *int
+	// MaxSourceBytes is the source size cap in bytes, or nil for none.
 	MaxSourceBytes *int
-	Clock          Clock
-	SliceMs        *uint64
-	MaxSteps       *uint64
+	// Clock supplies time for the limits.
+	Clock Clock
+	// SliceMs is the time slice in milliseconds, or nil for none.
+	SliceMs *uint64
+	// MaxSteps is the step budget, or nil for none.
+	MaxSteps *uint64
 }
 
 // SourceLimit returns the effective maximum source length in bytes.

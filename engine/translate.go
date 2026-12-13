@@ -21,6 +21,7 @@ func AppendProgram(v *vm.Vm, prog *compiler.Program, atoms *compiler.Strings) (*
 // TranslateProgram lowers a compiler.Program and its interned compiler.Strings
 // into a vm.Program ready to load and execute on v.
 func TranslateProgram(v *vm.Vm, prog *compiler.Program, atoms *compiler.Strings) (*vm.Program, error) {
+	// Reject a nil program.
 	if prog == nil {
 		return nil, fmt.Errorf("engine: nil compiled program")
 	}
@@ -155,6 +156,7 @@ func mapArith(a compiler.Arith) vm.ArithOp {
 }
 
 func translateOp(op compiler.Op, mapAtom func(compiler.Atom) vm.Atom) (vm.Op, error) {
+	// Copy the operands, arithmetic kind and flags.
 	out := vm.Op{
 		A:     op.A,
 		B:     op.B,
@@ -183,6 +185,7 @@ func translateOp(op compiler.Op, mapAtom func(compiler.Atom) vm.Atom) (vm.Op, er
 		out.C = op.A
 	}
 
+	// Look up the VM opcode that matches the compiler opcode.
 	code, ok := opCodeTable[op.Code]
 	if !ok {
 		return vm.Op{}, fmt.Errorf("engine: unmapped compiler opcode %d", op.Code)

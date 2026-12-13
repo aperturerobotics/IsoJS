@@ -7,7 +7,9 @@ import (
 
 // Syntax describes how secret handles should be encoded when revealed into outgoing text.
 type Syntax struct {
-	Kind     SyntaxKind
+	// Kind is the document format.
+	Kind SyntaxKind
+	// Boundary is the multipart boundary, used when Kind is SyntaxMultipart.
 	Boundary string
 }
 

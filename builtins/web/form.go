@@ -74,6 +74,7 @@ func Serialize(list []Pair) string {
 
 // parseQuery decodes a query string (with optional leading '?') into pairs.
 func parseQuery(s string) []Pair {
+	// Drop a leading question mark, then decode each non-empty name=value segment.
 	s = strings.TrimPrefix(s, "?")
 	if s == "" {
 		return nil
@@ -96,6 +97,8 @@ func parseQuery(s string) []Pair {
 // setPair replaces the first entry matching key and drops later duplicates in a single pass,
 // or appends (key, val) if key is not present.
 func setPair(list []Pair, key, val string) []Pair {
+	// Replace the first entry with the key and drop its later duplicates, or add
+	// the pair when the key was absent.
 	found := false
 	out := list[:0]
 	for _, entry := range list {
@@ -131,6 +134,9 @@ func (c *utf16Cursor) next() (uint16, bool) {
 	if c.pos >= len(c.s) {
 		return 0, false
 	}
+
+	// Return an ASCII byte as it is, and otherwise decode a rune and buffer the
+	// low surrogate of one beyond the basic plane.
 	if b := c.s[c.pos]; b < utf8.RuneSelf {
 		c.pos++
 		return uint16(b), true

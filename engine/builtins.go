@@ -46,6 +46,8 @@ func InstallBuiltins(v *vm.Vm, stdout io.Writer) {
 // InstallBuiltinsWithConfig populates standard JS globals and prototypes on v
 // with separate stdout and stderr writers.
 func InstallBuiltinsWithConfig(v *vm.Vm, cfg BuiltinsConfig) {
+	// Default the output writers and define the helper that sets a global in all
+	// of its tables.
 	stdout := cfg.Stdout
 	if stdout == nil {
 		stdout = os.Stdout
@@ -100,6 +102,8 @@ func InstallBuiltinsWithConfig(v *vm.Vm, cfg BuiltinsConfig) {
 	object.InstallFunction(v)
 	object.InstallSymbol(v)
 	date.Install(v)
+
+	// Install the array, string, boolean, error and extended builtins.
 	array.Setup(v)
 	strbuiltin.Install(v)
 	installBoolean(setGlobal, v)
@@ -118,10 +122,13 @@ func installBoolean(setGlobal func(string, vm.Value), v *vm.Vm) {
 }
 
 func stableMergeSort(items, tmp []vm.Value, vmInst *vm.Vm, cb *vm.CallbackRunner) {
+	// Return early for a list too short to need sorting.
 	n := len(items)
 	if n <= 1 {
 		return
 	}
+
+	// Sort short runs by insertion.
 	if n <= 16 {
 		for i := 1; i < n; i++ {
 			key := items[i]
@@ -147,9 +154,12 @@ func stableMergeSort(items, tmp []vm.Value, vmInst *vm.Vm, cb *vm.CallbackRunner
 		}
 		return
 	}
+
+	// Sort both halves recursively.
 	mid := n / 2
 	stableMergeSort(items[:mid], tmp[:mid], vmInst, cb)
 	stableMergeSort(items[mid:], tmp[mid:], vmInst, cb)
+
 	// Fast check: if already ordered, skip merge.
 	r := cb.CallFast2(items[mid-1], items[mid])
 	if !r.IsErr {
@@ -163,6 +173,8 @@ func stableMergeSort(items, tmp []vm.Value, vmInst *vm.Vm, cb *vm.CallbackRunner
 			return
 		}
 	}
+
+	// Merge the halves from a copy, taking the left item on ties to stay stable.
 	copy(tmp[:n], items)
 	i, j, k := 0, mid, 0
 	for i < mid && j < n {

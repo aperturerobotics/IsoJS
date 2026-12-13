@@ -98,26 +98,34 @@ type VM struct {
 	strs     []string
 	strIndex map[string]StrID
 
-	Names  Names
-	Realm  Realm
-	Host   *RunHost
+	// Names holds the interned names of well-known properties.
+	Names Names
+	// Realm holds the IDs of the intrinsic prototypes and Error constructors.
+	Realm Realm
+	// Host is the host side of the run: its globals, modules, providers, and
+	// meter.
+	Host *RunHost
+	// Limits are the limits this run was started with.
 	Limits Limits
 
-	// Protos are the function bodies loaded; Entry is the index of the program's entry body.
+	// Protos are the function bodies loaded.
 	Protos []*FuncProto
-	Entry  int
+	// Entry is the index in Protos of the program's entry body.
+	Entry int
 	// GlobalMap holds the run's global bindings.
 	GlobalMap map[Atom]Value
 
 	// Fatal ends the run whatever handlers the program has.
 	Fatal *FatalError
-	// OutcomeVal and OutcomeErr are the run's completion value or uncaught throw.
+	// OutcomeVal is the run's completion value.
 	OutcomeVal *Value
+	// OutcomeErr is the uncaught throw that ended the run.
 	OutcomeErr *Value
 	// ResultData is a result already converted to data, which wins over OutcomeVal's conversion.
 	ResultData *Data
-	// ThrownVal and ThrownInfo are the value the run last threw and where.
-	ThrownVal  *Value
+	// ThrownVal is the value the run last threw.
+	ThrownVal *Value
+	// ThrownInfo is where ThrownVal was thrown.
 	ThrownInfo *Thrown
 
 	// Inbox holds completed host calls waiting to settle their promises.
@@ -127,32 +135,49 @@ type VM struct {
 	logsDropped int
 	logBytes    int
 
-	// Constructing is set while a constructor frame is entered; NewTarget is new.target for a native construct.
+	// Constructing is set while a constructor frame is entered.
 	Constructing bool
-	NewTarget    *ID
-	// OpAccess makes a property read hand a program getter back in GetterHit instead of calling it.
-	OpAccess  bool
+	// NewTarget is new.target for a native construct.
+	NewTarget *ID
+	// OpAccess makes a property read hand a program getter back in GetterHit instead
+	// of calling it.
+	OpAccess bool
+	// GetterHit is the program getter an OpAccess read handed back.
 	GetterHit *Value
 	// ResumableRun is set while the program runs in a run that can suspend.
 	ResumableRun bool
 	// BytecodeCount counts built-ins finished as bytecode finishes them (see BytecodeBuiltin).
 	BytecodeCount uint64
 
-	SnapshotBase  SnapshotBase
-	LineOffset    uint32
-	Code          string
-	ProgramRange  *[2]uint32
-	Locale        string
+	// SnapshotBase is the heap and atom lengths a snapshot is taken relative to.
+	SnapshotBase SnapshotBase
+	// LineOffset is the number of wrapper lines to remove from reported lines of
+	// Code.
+	LineOffset uint32
+	// Code is the program's source text.
+	Code string
+	// ProgramRange is the byte range of Code that holds the program's own lines,
+	// when the setup names one.
+	ProgramRange *[2]uint32
+	// Locale is the locale the setup selected for the run.
+	Locale string
+	// ModuleSources are the sources of the loaded modules, indexed by source tag
+	// minus one.
 	ModuleSources []*ModuleSource
 
-	// CallHook, EnterClosureHook, and CallOpHook let an interpreter (or a test) run program code.
-	CallHook         CallHookFunc
+	// CallHook is the hook Call runs program functions through, installed by an
+	// interpreter or a test.
+	CallHook CallHookFunc
+	// EnterClosureHook is the hook EnterClosure uses to push a program function's
+	// frame.
 	EnterClosureHook EnterClosureHookFunc
-	CallOpHook       CallOpHookFunc
+	// CallOpHook is the hook CallOp uses to execute a call instruction.
+	CallOpHook CallOpHookFunc
 }
 
 // NewVM returns a VM for host with limits, interning keys into atoms. A nil host or atom table gets a fresh one.
 func NewVM(host *RunHost, limits Limits, atoms *Strings) *VM {
+	// Default a missing atom table and host, then build the VM and its realm.
 	if atoms == nil {
 		atoms = FreshStrings()
 	}
@@ -176,6 +201,7 @@ var errorKinds = []string{"Error", "TypeError", "RangeError", "ReferenceError", 
 
 // setupRealm allocates the intrinsic prototypes and the Error constructors.
 func (vm *VM) setupRealm() {
+	// Allocate the base prototypes and record them in the realm.
 	objProto := vm.Alloc(NewObj(nil, KindOrdinary))
 	fnProto := vm.Alloc(&Obj{Proto: &objProto, Kind: KindNative, Native: &NativeData{}})
 	vm.Realm = Realm{
@@ -354,6 +380,8 @@ func (vm *VM) IsErrorCtor(id ID) bool {
 
 // ErrorParts returns an error's name and message as its prototype chain holds them, without calling getters.
 func (vm *VM) ErrorParts(id ID) (string, string) {
+	// Read the name and message through the prototype chain, defaulting to "Error"
+	// and empty.
 	name := "Error"
 	if v := vm.lookupData(id, vm.Names.Name); v.Kind != ValUndef {
 		name = vm.QuietString(v)
@@ -412,6 +440,8 @@ func (vm *VM) AccessorError(_ ID, key Atom) Value {
 // LineColWithOffset returns the 1-based line and UTF-16 column of byte offset in code, with lineOffset
 // wrapper lines removed from the line (never below line 1).
 func LineColWithOffset(code string, offset uint32, lineOffset uint32) Location {
+	// Clamp the offset to the code and count the line and UTF-16 column that
+	// precede it.
 	end := int(offset)
 	if end > len(code) {
 		end = len(code)
@@ -420,6 +450,8 @@ func LineColWithOffset(code string, offset uint32, lineOffset uint32) Location {
 	line := uint32(strings.Count(before, "\n")) + 1
 	lineStart := strings.LastIndexByte(before, '\n') + 1
 	col := uint32(utf16Len(before[lineStart:])) + 1
+
+	// Remove the wrapper lines from the line number, never going below line 1.
 	if line > lineOffset {
 		line -= lineOffset
 	} else {

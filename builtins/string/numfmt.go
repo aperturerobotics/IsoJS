@@ -68,12 +68,16 @@ func jsPow(x, y float64) float64 {
 
 // parseIntString implements the text scan of parseInt. radix 0 selects 10, or 16 with a 0x prefix.
 func parseIntString(s string, radix int) float64 {
+	// Skip leading whitespace and read an optional sign.
 	s = trimJS(s, true, false)
 	negative := false
 	if s != "" && (s[0] == '+' || s[0] == '-') {
 		negative = s[0] == '-'
 		s = s[1:]
 	}
+
+	// Choose the radix; 0 selects 10, and only radix 16 or an unspecified radix
+	// allows a 0x prefix.
 	stripPrefix := true
 	switch {
 	case radix == 0:
@@ -83,10 +87,14 @@ func parseIntString(s string, radix int) float64 {
 	case radix != hexRadix:
 		stripPrefix = false
 	}
+
+	// Strip a 0x prefix, which selects radix 16.
 	if stripPrefix && len(s) >= 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X') {
 		s = s[2:]
 		radix = hexRadix
 	}
+
+	// Find the end of the longest prefix of valid digits.
 	end := 0
 	for end < len(s) {
 		d := digitValue(s[end])
@@ -95,6 +103,8 @@ func parseIntString(s string, radix int) float64 {
 		}
 		end++
 	}
+
+	// Fail when there are no digits; otherwise convert them and apply the sign.
 	if end == 0 {
 		return math.NaN()
 	}
@@ -271,6 +281,9 @@ func (x *xsum) add(value float64) {
 		x.carryPropagate()
 	}
 
+	// Decompose the double into exponent and mantissa; zeros only count the add,
+	// infinities and NaN are tracked apart, and subnormals use the lowest
+	// exponent.
 	ivalue := int64(math.Float64bits(value))
 	exp := (ivalue >> xmBits) & xeMask
 	mantissa := ivalue & xmMask
@@ -290,6 +303,8 @@ func (x *xsum) add(value float64) {
 		mantissa |= 1 << xmBits
 	}
 
+	// Split the mantissa across two adjacent chunks and add it to them, or
+	// subtract it for a negative value.
 	lo := int64(uint64(mantissa)<<uint(low)) & xLowMMask
 	hi := mantissa >> uint(xLowMBits-low)
 	if ivalue < 0 {
@@ -351,6 +366,8 @@ func (x *xsum) compute() float64 {
 	more := 2 + xmBits + xeBias - e
 	ivalue <<= uint(more)
 
+	// Fold the next lower chunks into the aligned value, leaving the remaining low
+	// bits in lower.
 	j := i - 1
 	lower := c[j]
 	if more >= xLowMBits {
@@ -366,6 +383,7 @@ func (x *xsum) compute() float64 {
 	ivalue += lower >> uint(xLowMBits-more)
 	lower &= (int64(1) << uint(xLowMBits-more)) - 1
 
+	// Report whether any chunk below idx is nonzero.
 	nonzeroBelow := func(idx int) bool {
 		for idx > 0 {
 			idx--

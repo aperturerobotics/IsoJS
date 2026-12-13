@@ -9,8 +9,12 @@ import (
 
 // Range is a half-open [Start, End) UTF-16 code-unit span.
 type Range struct {
+	// Start is the offset of the first code unit in the span.
 	Start int
-	End   int
+	// End is the offset just past the last code unit in the span.
+	End int
+	// Valid is whether the group took part in the match; an unmatched group is not
+	// valid.
 	Valid bool
 }
 
@@ -71,6 +75,8 @@ type reParser struct {
 }
 
 func compileEngine(pattern string, ignoreCase, multiline, dotAll, fullUnicode, sticky bool) (*Regex, error) {
+	// Parse the whole pattern as an alternation and require that it consumes all
+	// of the input.
 	p := &reParser{
 		runes:    patternRunes(pattern, fullUnicode),
 		namedMap: make(map[string][]int),
@@ -136,6 +142,8 @@ func (p *reParser) resolveNamedRefs(n *node) error {
 }
 
 func (p *reParser) parseAlt() (node, error) {
+	// Parse the first alternative, then each further alternative after a vertical
+	// bar.
 	first, err := p.parseSeq()
 	if err != nil {
 		return node{}, err
@@ -156,6 +164,8 @@ func (p *reParser) parseAlt() (node, error) {
 }
 
 func (p *reParser) parseSeq() (node, error) {
+	// Parse atoms with their quantifiers up to an alternation bar or a closing
+	// parenthesis, then collapse empty and single-item sequences.
 	var items []node
 	for p.pos < len(p.runes) {
 		c := p.runes[p.pos]
@@ -314,6 +324,8 @@ func (p *reParser) expect(ch rune) error {
 }
 
 func (p *reParser) parseQuantifier(atom node) (node, error) {
+	// Read a quantifier after the atom: star, plus, question mark, or a braced
+	// range; a malformed brace is left unconsumed as a literal.
 	if p.pos >= len(p.runes) {
 		return atom, nil
 	}
@@ -344,6 +356,8 @@ func (p *reParser) parseQuantifier(atom node) (node, error) {
 	if !hasQ {
 		return atom, nil
 	}
+
+	// A trailing question mark makes the repeat lazy.
 	greedy := true
 	if p.pos < len(p.runes) && p.runes[p.pos] == '?' {
 		greedy = false
@@ -353,11 +367,15 @@ func (p *reParser) parseQuantifier(atom node) (node, error) {
 }
 
 func (p *reParser) tryBracedQuantifier() (int, int, bool) {
+	// Read the opening brace and the lower bound.
 	p.pos++ // consume '{'
 	lo, ok := p.readDigits()
 	if !ok {
 		return 0, 0, false
 	}
+
+	// A closing brace after the lower bound makes an exact count; anything but a
+	// comma is not a quantifier.
 	if p.pos < len(p.runes) && p.runes[p.pos] == '}' {
 		p.pos++
 		return lo, lo, true
@@ -365,11 +383,15 @@ func (p *reParser) tryBracedQuantifier() (int, int, bool) {
 	if p.pos >= len(p.runes) || p.runes[p.pos] != ',' {
 		return 0, 0, false
 	}
+
+	// A closing brace after the comma leaves the count unbounded above.
 	p.pos++ // consume ','
 	if p.pos < len(p.runes) && p.runes[p.pos] == '}' {
 		p.pos++
 		return lo, -1, true
 	}
+
+	// Read the upper bound and the closing brace.
 	hi, ok := p.readDigits()
 	if !ok || p.pos >= len(p.runes) || p.runes[p.pos] != '}' {
 		return 0, 0, false
@@ -389,6 +411,8 @@ func (p *reParser) readDigits() (int, bool) {
 }
 
 func (p *reParser) parseEscape() (node, error) {
+	// Consume the backslash and the escaped character, then build the node it
+	// denotes: an assertion, a class, a backreference, or a literal.
 	p.pos++ // consume '\'
 	if p.pos >= len(p.runes) {
 		return node{}, fmt.Errorf("\\ at end of pattern")
@@ -493,6 +517,8 @@ func (p *reParser) decodeCharEscape(c rune) (rune, error) {
 }
 
 func (p *reParser) readHex(count int) (rune, bool) {
+	// Read count hex digits at the cursor, advancing past them only when all of
+	// them are digits.
 	if p.pos+count > len(p.runes) {
 		return 0, false
 	}
@@ -522,6 +548,8 @@ func hexDigit(r rune) (rune, bool) {
 }
 
 func (p *reParser) parseClass() (node, error) {
+	// Consume the bracket and any negation, then read members up to the closing
+	// bracket, which must be present.
 	p.pos++ // consume '['
 	cls := &charClass{}
 	if p.pos < len(p.runes) && p.runes[p.pos] == '^' {
@@ -565,6 +593,8 @@ func (p *reParser) parseClass() (node, error) {
 }
 
 func (p *reParser) parseClassAtom() (rune, byte, error) {
+	// Read one class member: a plain character, a builtin class escape, a
+	// backspace escape, or a character escape.
 	c := p.runes[p.pos]
 	p.pos++
 	if c != '\\' {
@@ -744,6 +774,8 @@ func (c *matchCtx) execSeq(items []node, pos int, cont contFn) (int, bool) {
 }
 
 func (c *matchCtx) execRepeat(atom *node, minQ, maxQ int, greedy bool, count, pos int, cont contFn) (int, bool) {
+	// Below the minimum count the atom must match again; at the maximum count the
+	// continuation runs.
 	if count < minQ {
 		return c.exec(atom, pos, func(nextPos int) (int, bool) {
 			return c.execRepeat(atom, minQ, maxQ, greedy, count+1, nextPos, cont)
@@ -792,6 +824,8 @@ func (c *matchCtx) equalRune(a, b rune) bool {
 }
 
 func (c *matchCtx) matchClass(cls *charClass, ch rune) bool {
+	// The class matches when any builtin class or range matches, and negation
+	// inverts the result.
 	hit := false
 	for _, b := range cls.builtins {
 		if matchBuiltinClass(b, ch) {
@@ -814,6 +848,8 @@ func (c *matchCtx) matchClass(cls *charClass, ch rune) bool {
 }
 
 func (c *matchCtx) inRange(ch, lo, hi rune) bool {
+	// Compare directly, then when ignoring case compare the upper-case forms and
+	// the lower-case forms.
 	if ch >= lo && ch <= hi {
 		return true
 	}

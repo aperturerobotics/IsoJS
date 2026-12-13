@@ -2,5 +2,10 @@ package wgpu
 
 // Origin3D is a texel offset inside a texture.
 type Origin3D struct {
-	X, Y, Z uint32
+	// X is the offset in texels along the X axis.
+	X uint32
+	// Y is the offset in texels along the Y axis.
+	Y uint32
+	// Z is the offset in texels along the Z axis.
+	Z uint32
 }

@@ -6,13 +6,19 @@ import (
 
 // Running holds the active VM and execution bookkeeping for a single program run.
 type Running struct {
-	VM             *VM
-	Code           string
-	EntryProto     int
-	TypeScript     bool
-	started        bool
-	timerArmed     bool
-	ActiveBefore   time.Duration
+	// VM is the VM that runs the program.
+	VM *VM
+	// Code is the program source text.
+	Code string
+	// EntryProto is the index of the entry prototype.
+	EntryProto int
+	// TypeScript reports whether the source is TypeScript.
+	TypeScript bool
+	started    bool
+	timerArmed bool
+	// ActiveBefore is the active time spent before this resume.
+	ActiveBefore time.Duration
+	// Carried is the accounting carried over from earlier runs.
 	Carried        Carried
 	roundTripEvery uint32
 	skip           uint32

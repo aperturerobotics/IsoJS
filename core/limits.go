@@ -6,8 +6,12 @@ import (
 
 // Limits configures compile-time and per-run resource limits. Nil fields use defaults.
 type Limits struct {
-	TimeoutMs     *uint64
-	MaxHeapBytes  *uint64
+	// TimeoutMs is the run's wall clock timeout in milliseconds.
+	TimeoutMs *uint64
+	// MaxHeapBytes is the heap size cap in bytes.
+	MaxHeapBytes *uint64
+	// MaxValueDepth is the deepest nesting allowed in a value crossing to the
+	// host.
 	MaxValueDepth *uint32
 	// MaxSourceBytes caps source size accepted by Compile; defaults to DefaultMaxSourceBytes.
 	MaxSourceBytes *int

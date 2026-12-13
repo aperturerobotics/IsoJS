@@ -110,9 +110,13 @@ func (t *trim) take(free *[]Id, color []uint8) (Id, bool) {
 // Gc holds collector state for heap objects and closure cells.
 // String collector state lives in StrGc inside Strings.
 type Gc struct {
-	phase        Phase
-	shrinkMode   ShrinkMode
-	ObjLimit     int
+	phase      Phase
+	shrinkMode ShrinkMode
+	// ObjLimit is the object count below which allocation appends without polling
+	// the collector.
+	ObjLimit int
+	// CellLimit is the cell count below which allocation appends without polling
+	// the collector.
 	CellLimit    int
 	free         []Id
 	cellFree     []uint32
@@ -184,6 +188,8 @@ func (g *Gc) TableBytes() int {
 
 // RecordMade starts recording reused object IDs and returns any outer recording in progress.
 func (g *Gc) RecordMade() ([]Id, bool) {
+	// Swap in a fresh made list and report the one it replaces and whether
+	// recording was on.
 	outer := g.made
 	wasRecording := g.recording
 	g.made = nil
@@ -229,6 +235,8 @@ func tryShrinkVec[T any](s *[]T, floor int, work *int, budget int, shrunk *bool)
 	if *shrunk || (*work > 0 && *work+length >= budget) {
 		return false
 	}
+
+	// Copy the slice into a smaller backing array and record the work done.
 	target := shrinkVecTarget(length, floor)
 	next := make([]T, length, target)
 	copy(next, *s)

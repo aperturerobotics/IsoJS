@@ -66,6 +66,7 @@ func newCompressCodec(format string) (*compressCodec, bool) {
 	return c, true
 }
 
+// Write compresses chunk and returns the compressed bytes produced so far.
 func (c *compressCodec) Write(chunk []byte) ([]byte, error) {
 	if len(chunk) > 0 {
 		if _, err := c.writer.Write(chunk); err != nil {
@@ -77,6 +78,7 @@ func (c *compressCodec) Write(chunk []byte) ([]byte, error) {
 	return out, nil
 }
 
+// Finish ends the stream and returns the remaining compressed bytes.
 func (c *compressCodec) Finish() ([]byte, error) {
 	if err := c.writer.Close(); err != nil {
 		return nil, err
@@ -86,6 +88,7 @@ func (c *compressCodec) Finish() ([]byte, error) {
 	return out, nil
 }
 
+// Close ends the stream and drops any output.
 func (c *compressCodec) Close() {
 	_ = c.writer.Close()
 }
@@ -111,6 +114,7 @@ func newFeedReader() *feedReader {
 	return f
 }
 
+// Read copies pending input into p, waiting for input, EOF or a close.
 func (f *feedReader) Read(p []byte) (int, error) {
 	// Wait until input bytes arrive, EOF is signaled, or the stream is closed.
 	f.mu.Lock()
@@ -122,6 +126,7 @@ func (f *feedReader) Read(p []byte) (int, error) {
 	}
 	f.waiting = false
 
+	// Fail when closed, report EOF when drained, else hand out the pending input.
 	if f.closed {
 		return 0, io.ErrClosedPipe
 	}
@@ -136,6 +141,7 @@ func (f *feedReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
+// ReadByte reads a single byte.
 func (f *feedReader) ReadByte() (byte, error) {
 	var b [1]byte
 	n, err := f.Read(b[:])
@@ -152,6 +158,7 @@ func (f *feedReader) pushOutput(data []byte) {
 }
 
 func (f *feedReader) finishWorker(err error) {
+	// Record the worker's result and wake the waiters.
 	f.mu.Lock()
 	f.err = err
 	f.done = true
@@ -237,6 +244,8 @@ func runDecompress(format string, feed *feedReader, limit uint64) {
 	feed.finishWorker(nil)
 }
 
+// Write feeds chunk to the decoder and returns the decompressed bytes produced so
+// far.
 func (d *decompressCodec) Write(chunk []byte) ([]byte, error) {
 	// Feed the chunk and wait until the worker needs more input or terminates.
 	d.feed.mu.Lock()
@@ -268,6 +277,7 @@ func (d *decompressCodec) Write(chunk []byte) ([]byte, error) {
 	return out, nil
 }
 
+// Finish signals the end of input and returns the remaining decompressed bytes.
 func (d *decompressCodec) Finish() ([]byte, error) {
 	// Signal EOF and wait for the worker to verify trailers and exit.
 	d.feed.mu.Lock()
@@ -277,6 +287,8 @@ func (d *decompressCodec) Finish() ([]byte, error) {
 	for !d.feed.done {
 		d.feed.cond.Wait()
 	}
+
+	// Return the worker's error, else take the output it produced.
 	if d.feed.err != nil {
 		return nil, d.feed.err
 	}
@@ -285,6 +297,7 @@ func (d *decompressCodec) Finish() ([]byte, error) {
 	return out, nil
 }
 
+// Close stops the decoder and wakes the worker.
 func (d *decompressCodec) Close() {
 	d.feed.mu.Lock()
 	d.feed.closed = true
@@ -294,8 +307,11 @@ func (d *decompressCodec) Close() {
 
 // Codec represents a streaming compression or decompression codec.
 type Codec interface {
+	// Write takes a chunk and returns the bytes it produced.
 	Write(chunk []byte) ([]byte, error)
+	// Finish ends the stream and returns the last bytes.
 	Finish() ([]byte, error)
+	// Close ends the stream without producing output.
 	Close()
 }
 
@@ -314,6 +330,7 @@ func openCodecWithLimit(format string, compress bool, limit uint64) (Codec, bool
 // CompressNamespace constructs the host "compress" namespace with open(format, direction).
 func CompressNamespace() core.HostValue {
 	openFn := core.NewSyncHostFunction(func(args []core.HostValue) (core.HostValue, error) {
+		// Read the format and direction, then open the codec.
 		format, _ := textFrom(argAt(args, 0))
 		direction, ok := textFrom(argAt(args, 1))
 		if !ok {
@@ -326,11 +343,16 @@ func CompressNamespace() core.HostValue {
 			))
 		}
 
+		// Make the guard that blocks suspending while the stream is open, and the
+		// codec the functions share.
 		guard := core.NewSuspendGuard(fmt.Sprintf("open %s %s stream", format, direction))
 		var mu sync.Mutex
 		active := codec
 
+		// Make write(chunk), which returns the bytes the chunk produces.
 		writeFn := core.NewSyncHostFunction(func(args []core.HostValue) (core.HostValue, error) {
+			// Take the bytes, then write them through the codec and close the
+			// stream when that fails.
 			chunk, ok := bytesFrom(argAt(args, 0))
 			if !ok {
 				return core.Undefined(), typeError("a compression stream takes bytes")
@@ -350,12 +372,16 @@ func CompressNamespace() core.HostValue {
 			return core.BytesValue(out), nil
 		}).BlocksSuspend(guard)
 
+		// Make finish(), which ends the stream and returns the last bytes.
 		finishFn := core.NewSyncHostFunction(func(_ []core.HostValue) (core.HostValue, error) {
+			// Take the open codec so the stream is closed.
 			mu.Lock()
 			taken := active
 			active = nil
 			mu.Unlock()
 			guard.Release()
+
+			// Finish the codec and return its last output.
 			if taken == nil {
 				return core.Undefined(), typeError("the compression stream is closed")
 			}
@@ -366,7 +392,9 @@ func CompressNamespace() core.HostValue {
 			return core.BytesValue(out), nil
 		}).BlocksSuspend(guard)
 
+		// Make close(), which ends the stream and drops any output.
 		closeFn := core.NewSyncHostFunction(func(_ []core.HostValue) (core.HostValue, error) {
+			// Take the open codec, if any, and close it.
 			mu.Lock()
 			taken := active
 			active = nil

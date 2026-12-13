@@ -39,6 +39,7 @@ var errInvalidFlags = fmt.Errorf("Invalid flags supplied to RegExp constructor."
 
 // compileRegExp validates flags, returning them in canonical order, and compiles pattern.
 func compileRegExp(pattern, flags string) (*Regex, string, error) {
+	// Reject unknown and repeated flags, and the combination of u with v.
 	var seen [len(regexpFlagOrder)]bool
 	for i := 0; i < len(flags); i++ {
 		idx := strings.IndexByte(regexpFlagOrder, flags[i])
@@ -50,12 +51,16 @@ func compileRegExp(pattern, flags string) (*Regex, string, error) {
 	if seen[flagIndexUnicode] && seen[flagIndexSets] {
 		return nil, "", errInvalidFlags
 	}
+
+	// Spell the accepted flags in canonical order.
 	var canonical strings.Builder
 	for i := range seen {
 		if seen[i] {
 			canonical.WriteByte(regexpFlagOrder[i])
 		}
 	}
+
+	// Compile the pattern with the parsed flags.
 	re, err := compileEngine(pattern, seen[flagIndexIgnoreCase], seen[flagIndexMultiline], seen[flagIndexDotAll],
 		seen[flagIndexUnicode] || seen[flagIndexSets], seen[flagIndexSticky])
 	if err != nil {
@@ -66,6 +71,9 @@ func compileRegExp(pattern, flags string) (*Regex, string, error) {
 
 // regexpSource formats pattern as RegExp.prototype.source does: escaped so it reads back as a literal.
 func regexpSource(pattern string) string {
+	// An empty pattern has the source (?:); otherwise escape slashes outside
+	// character classes and line terminators, tracking whether the scan is inside
+	// a class.
 	if pattern == "" {
 		return emptyRegExpSource
 	}
@@ -119,6 +127,8 @@ func escapeLineTerminator(c rune, escaped bool) string {
 
 // NewRegExp creates a RegExp object, or returns a SyntaxError for invalid flags or an invalid pattern.
 func (vm *VM) NewRegExp(pattern, flags string) (Value, error) {
+	// Compile, reporting invalid flags and invalid patterns as distinct
+	// SyntaxErrors, then allocate the RegExp object.
 	re, canonical, err := compileRegExp(pattern, flags)
 	if err == errInvalidFlags {
 		return Undefined(), vm.SyntaxError(fmt.Sprintf(
@@ -193,6 +203,9 @@ func (s *subject) find(re *Regex, start int) *Match {
 
 // exec runs RegExpBuiltinExec over sub, honoring and updating lastIndex for global and sticky patterns.
 func (r *RegExpData) exec(sub *subject) *Match {
+	// Start at lastIndex for a global or sticky pattern, failing and resetting it
+	// when it is past the end; then find a match, which a sticky pattern requires
+	// to begin at the start, and store the new lastIndex.
 	tracked := r.Global() || r.Sticky()
 	start := 0
 	if tracked {
@@ -239,14 +252,20 @@ func (vm *VM) namedGroups(sub *subject, m *Match) Value {
 // matchArray builds the result array of a successful exec: the match and its captures, with index, input, groups,
 // and (for the d flag) indices.
 func (vm *VM) matchArray(sub *subject, m *Match, indices bool) Value {
+	// Build the array of the match and its captures.
 	items := make([]Value, len(m.Groups))
 	for i, g := range m.Groups {
 		items[i] = groupValue(sub, g)
 	}
+
+	// Attach the index, the input, and the named groups to the array.
 	arr := vm.NewArray(items)
 	vm.Define(arr.Obj, Key("index"), NumberValue(float64(m.Start())))
 	vm.Define(arr.Obj, Key("input"), StringValue(sub.text))
 	vm.Define(arr.Obj, Key("groups"), vm.namedGroups(sub, m))
+
+	// Without the d flag the array is complete; otherwise define a helper that
+	// turns a group into a start and end pair.
 	if !indices {
 		return arr
 	}
@@ -256,10 +275,15 @@ func (vm *VM) matchArray(sub *subject, m *Match, indices bool) Value {
 		}
 		return vm.NewArray([]Value{NumberValue(float64(g.Start)), NumberValue(float64(g.End))})
 	}
+
+	// Build the pairs of every group.
 	spans := make([]Value, len(m.Groups))
 	for i, g := range m.Groups {
 		spans[i] = span(g)
 	}
+
+	// Build the indices array, with a groups object of pairs when the pattern has
+	// named groups.
 	ind := vm.NewArray(spans)
 	groups := Undefined()
 	if len(m.NamedOrder) > 0 {
@@ -269,6 +293,9 @@ func (vm *VM) matchArray(sub *subject, m *Match, indices bool) Value {
 		}
 		groups = ObjectValue(id)
 	}
+
+	// Attach the groups and the indices to their arrays and return the match
+	// array.
 	vm.Define(ind.Obj, Key("groups"), groups)
 	vm.Define(arr.Obj, Key("indices"), ind)
 	return arr
@@ -279,6 +306,8 @@ func (vm *VM) matchArray(sub *subject, m *Match, indices bool) Value {
 // patternRegExp returns the RegExp a match, matchAll, or search pattern names: a RegExp as is, anything else
 // compiled from its text with flags.
 func (vm *VM) patternRegExp(name string, pat Value, flags string) (*RegExpData, error) {
+	// Use a RegExp as is, refuse opaque operands, and otherwise compile the
+	// pattern text, where undefined is the empty pattern.
 	if r := vm.asRegExp(pat); r != nil {
 		return r, nil
 	}
@@ -302,11 +331,14 @@ func (vm *VM) patternRegExp(name string, pat Value, flags string) (*RegExpData, 
 
 // regexpMatch implements String.prototype.match.
 func (vm *VM) regexpMatch(s string, pat Value) (Value, error) {
+	// Look up the pattern's RegExp and prepare the subject.
 	r, err := vm.patternRegExp("match", pat, "")
 	if err != nil {
 		return Undefined(), err
 	}
 	sub := newSubject(s)
+
+	// Without the g flag, return the first match as an exec result.
 	if !r.Global() {
 		m := r.exec(sub)
 		if m == nil {
@@ -314,6 +346,9 @@ func (vm *VM) regexpMatch(s string, pat Value) (Value, error) {
 		}
 		return vm.matchArray(sub, m, r.Has('d')), nil
 	}
+
+	// With the g flag, collect the text of every match from the start, stepping
+	// past empty matches.
 	r.LastIndex = 0
 	var out []Value
 	for {
@@ -329,6 +364,8 @@ func (vm *VM) regexpMatch(s string, pat Value) (Value, error) {
 			r.LastIndex = float64(sub.advance(m.End(), r.FullUnicode()))
 		}
 	}
+
+	// Return null when nothing matched, otherwise the array of matches.
 	if len(out) == 0 {
 		return Null(), nil
 	}
@@ -337,6 +374,7 @@ func (vm *VM) regexpMatch(s string, pat Value) (Value, error) {
 
 // regexpMatchAll implements String.prototype.matchAll: an iterator over every match of a global pattern.
 func (vm *VM) regexpMatchAll(s string, pat Value) (Value, error) {
+	// Look up the pattern's RegExp and require the g flag.
 	r, err := vm.patternRegExp("matchAll", pat, "g")
 	if err != nil {
 		return Undefined(), err
@@ -345,6 +383,9 @@ func (vm *VM) regexpMatchAll(s string, pat Value) (Value, error) {
 		return Undefined(), vm.TypeError(fmt.Sprintf(
 			"String.prototype.matchAll called with a non-global RegExp argument /%s/%s", r.Source, r.Flags))
 	}
+
+	// Run a clone, so the caller's lastIndex is untouched, collecting a match
+	// array for every match.
 	c := vm.cloneRegExp(r)
 	sub := newSubject(s)
 	var out []Value
@@ -366,6 +407,8 @@ func (vm *VM) regexpMatchAll(s string, pat Value) (Value, error) {
 
 // regexpSearch implements String.prototype.search: the index of the first match, or -1. lastIndex is left alone.
 func (vm *VM) regexpSearch(s string, pat Value) (Value, error) {
+	// Find the first match from the start and report its index; a sticky pattern
+	// must match at index 0.
 	r, err := vm.patternRegExp("search", pat, "")
 	if err != nil {
 		return Undefined(), err
@@ -380,6 +423,8 @@ func (vm *VM) regexpSearch(s string, pat Value) (Value, error) {
 
 // regexpReplace implements replace and replaceAll with a RegExp pattern; rep is a supported callback or a template.
 func (vm *VM) regexpReplace(s string, r *RegExpData, rep Value, all bool) (Value, error) {
+	// Reject replaceAll with a non-global pattern, read a template unless the
+	// replacement is a callback, and reset lastIndex for a global pattern.
 	if all && !r.Global() {
 		return Undefined(), vm.TypeError("String.prototype.replaceAll called with a non-global RegExp argument")
 	}
@@ -451,6 +496,9 @@ func (vm *VM) regexpReplace(s string, r *RegExpData, rep Value, all bool) (Value
 
 // substitute implements GetSubstitution for a RegExp match: $$, $&, $`, $', $n, $nn, and $<name>.
 func substitute(template string, sub *subject, m *Match) string {
+	// Copy the template, replacing each dollar sequence with the match, its
+	// context, a capture, or a named group, and keeping a dollar that names
+	// nothing.
 	captures := m.Groups[1:]
 	var out wtf8Builder
 	t := []byte(template)
@@ -511,6 +559,8 @@ func substitute(template string, sub *subject, m *Match) string {
 // captureIndex reads the one- or two-digit capture reference at the start of digits, preferring two digits when
 // they name a capture. It returns the 1-based capture and the digits consumed, or 0 when neither names a capture.
 func captureIndex(digits []byte, count int) (int, int) {
+	// Prefer a two-digit reference when it names a capture, then a one-digit
+	// reference.
 	isDigit := func(c byte) bool { return c >= '0' && c <= '9' }
 	one := int(digits[0] - '0')
 	if len(digits) > 1 && isDigit(digits[1]) {
@@ -526,6 +576,8 @@ func captureIndex(digits []byte, count int) (int, int) {
 
 // regexpSplit implements String.prototype.split with a RegExp separator; limit is undefined or a primitive.
 func (vm *VM) regexpSplit(s string, r *RegExpData, limit Value) (Value, error) {
+	// Read the limit, where undefined means no limit, and return an empty array
+	// for a limit of zero.
 	lim := uint32(math.MaxUint32)
 	if !limit.IsUndefined() {
 		n, err := vm.ToNumber(limit)
@@ -543,12 +595,18 @@ func (vm *VM) regexpSplit(s string, r *RegExpData, limit Value) (Value, error) {
 	unanchored.sticky = false
 	re := &unanchored
 	sub := newSubject(s)
+
+	// An empty string splits into nothing when the separator matches it and into
+	// itself otherwise.
 	if sub.len() == 0 {
 		if sub.find(re, 0) != nil {
 			return vm.NewArray(nil), nil
 		}
 		return vm.NewArray([]Value{StringValue(s)}), nil
 	}
+
+	// Collect pieces through push, which reports when the limit is reached or the
+	// array is too long.
 	var out []Value
 	push := func(v Value) (bool, error) {
 		if len(out) >= vm.MaxArrayLength {
@@ -557,6 +615,10 @@ func (vm *VM) regexpSplit(s string, r *RegExpData, limit Value) (Value, error) {
 		out = append(out, v)
 		return uint32(len(out)) >= lim, nil
 	}
+
+	// Walk the string finding separators; an empty match where the last piece
+	// ended separates nothing, and every other match pushes the piece before it
+	// and then its captures.
 	p, q := 0, 0
 	for q < sub.len() {
 		m := sub.find(re, q)
@@ -579,6 +641,8 @@ func (vm *VM) regexpSplit(s string, r *RegExpData, limit Value) (Value, error) {
 		}
 		q = p
 	}
+
+	// The text after the last separator is the final piece.
 	if _, err := push(StringValue(sub.slice(p, sub.len()))); err != nil {
 		return Undefined(), err
 	}

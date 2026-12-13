@@ -231,6 +231,7 @@ func WriteNum(out *stdstrings.Builder, n float64) {
 		return
 	}
 
+	// Write integers and plain decimals with strconv.
 	var buf [32]byte
 	abs := math.Abs(n)
 	if math.Trunc(n) == n && abs < 9007199254740992.0 {

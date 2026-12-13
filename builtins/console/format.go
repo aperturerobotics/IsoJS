@@ -146,6 +146,7 @@ func (f *formatter) object(id vm.ID) {
 // array writes an array as [a,b], a hole as nothing. A sparse array shows
 // its dense items, then ",…" for the rest.
 func (f *formatter) array(id vm.ID) {
+	// Write each item in turn between the brackets.
 	items := f.m.Obj(id).Items
 	f.out.WriteByte('[')
 	for i := range items {

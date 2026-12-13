@@ -6,17 +6,23 @@ package mobilegpu
 type GpuErrorKind uint8
 
 const (
+	// GpuErrorClient is a failure caused by the caller's arguments.
 	GpuErrorClient GpuErrorKind = iota
+	// GpuErrorDevice is a failure of the GPU device.
 	GpuErrorDevice
+	// GpuErrorSurface is a failure of the presentation surface.
 	GpuErrorSurface
 )
 
 // GpuFailure is an error returned by mobile GPU surface and device operations.
 type GpuFailure struct {
-	Kind    GpuErrorKind
+	// Kind is the category of the failure.
+	Kind GpuErrorKind
+	// Message is the failure message.
 	Message string
 }
 
+// Error returns the failure message.
 func (e *GpuFailure) Error() string {
 	return e.Message
 }
@@ -37,12 +43,15 @@ const (
 // MetalLayer wraps a CAMetalLayer pointer, retaining it until Close is called.
 // Fails with a client GpuFailure on zero pointers or non-Apple platforms.
 func MetalLayer(pointer uint64) (*GpuSurface, *GpuFailure) {
+	// Reject a missing layer and a non-Apple platform.
 	if pointer == 0 {
 		return nil, ClientFailure("no CAMetalLayer")
 	}
 	if !isApplePlatform {
 		return nil, ClientFailure("a CAMetalLayer exists only on Apple platforms")
 	}
+
+	// Read the retain and release hooks under the lock, then retain the layer.
 	ptr := uintptr(pointer)
 	metalHooksMu.RLock()
 	retain := retainMetalLayer
@@ -51,6 +60,8 @@ func MetalLayer(pointer uint64) (*GpuSurface, *GpuFailure) {
 	if retain != nil {
 		retain(ptr)
 	}
+
+	// Wrap the retained layer.
 	return &GpuSurface{
 		kind:    nativeMetalLayer,
 		ptr:     ptr,

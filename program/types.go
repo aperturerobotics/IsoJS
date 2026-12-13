@@ -55,7 +55,9 @@ const (
 
 // Diagnostic describes an error produced during compilation or execution.
 type Diagnostic struct {
-	Kind    DiagnosticKind
+	// Kind is the category of the diagnostic.
+	Kind DiagnosticKind
+	// Message is the human readable description.
 	Message string
 }
 
@@ -116,9 +118,13 @@ func newOtherSuspendError(message string) *SuspendError {
 
 // SuspendWatch is the observation interface exposed by Shared to the host layer.
 type SuspendWatch interface {
+	// Requested reports whether a suspend was requested.
 	Requested() bool
+	// Watched reports whether the run is under watch.
 	Watched() bool
+	// EnterSync marks entry into a sync call identified by key and path.
 	EnterSync(key, path string)
+	// LeaveSync marks the end of the sync call.
 	LeaveSync()
 }
 

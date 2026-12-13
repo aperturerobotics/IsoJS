@@ -48,8 +48,10 @@ const (
 
 // RegExpData holds the compiled pattern, canonical source and flags, and lastIndex of a RegExp object.
 type RegExpData struct {
+	// Source is the canonical pattern source text.
 	Source string
-	Flags  string
+	// Flags is the canonical flag string.
+	Flags string
 	// Regex is the compiled pattern.
 	Regex *Regex
 	// LastIndex is the position a global or sticky match starts from.

@@ -21,6 +21,8 @@ func NewStringTable() *StringTable {
 
 // InternStatic interns a valid UTF-8 string and returns its StrID.
 func (t *StringTable) InternStatic(s string) StrID {
+	// Return the existing id for a known string, otherwise append an entry and
+	// index it.
 	if id, ok := t.intern[s]; ok {
 		return id
 	}
@@ -41,6 +43,8 @@ func (t *StringTable) Alloc(s string) StrID {
 
 // AllocUnits allocates a string from UTF-16 code units, preserving lone surrogates.
 func (t *StringTable) AllocUnits(units []uint16) StrID {
+	// Return the empty string for no units, then scan the units for non-ASCII
+	// units and unpaired surrogates.
 	if len(units) == 0 {
 		return t.InternStatic("")
 	}
@@ -61,6 +65,9 @@ func (t *StringTable) AllocUnits(units []uint16) StrID {
 			hasLone = true
 		}
 	}
+
+	// Intern the text directly when it is ASCII, or when it has no unpaired
+	// surrogates.
 	if ascii {
 		buf := make([]byte, len(units))
 		for i, u := range units {
@@ -71,6 +78,9 @@ func (t *StringTable) AllocUnits(units []uint16) StrID {
 	if !hasLone {
 		return t.InternStatic(string(utf16.Decode(units)))
 	}
+
+	// Otherwise append an entry that keeps the code units, because the UTF-8 text
+	// cannot hold the unpaired surrogates.
 	copied := make([]uint16, len(units))
 	copy(copied, units)
 	lossy := string(utf16.Decode(copied))

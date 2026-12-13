@@ -21,6 +21,7 @@ func Parse(s string, clock ClockProvider) float64 {
 }
 
 func readDigits(s string, idx *int, n int) (int64, bool) {
+	// Require n digits at idx, then read them and advance idx past them.
 	if *idx+n > len(s) {
 		return 0, false
 	}
@@ -38,6 +39,8 @@ func readDigits(s string, idx *int, n int) (int64, bool) {
 
 // parseISO parses the ECMAScript ISO-8601 date-time string format.
 func parseISO(s string, clock ClockProvider) (float64, bool) {
+	// Reject an empty string, then read the year as four digits, or as a sign and
+	// six digits for an extended year.
 	if len(s) == 0 {
 		return 0, false
 	}
@@ -63,6 +66,7 @@ func parseISO(s string, clock ClockProvider) (float64, bool) {
 		year = y
 	}
 
+	// Read the optional month and day, then check their ranges.
 	month, dt := int64(1), int64(1)
 	if i < len(s) && s[i] == '-' {
 		i++
@@ -84,12 +88,15 @@ func parseISO(s string, clock ClockProvider) (float64, bool) {
 		return 0, false
 	}
 
+	// Declare the time fields, with flags for a time and an explicit offset.
 	var h, m, sec int64
 	var ms float64
 	hasOffset := false
 	var offset float64
 	hasTime := false
 
+	// Read the time after the T, with optional seconds and a fraction, and then
+	// the optional offset, or read a bare Z after a date.
 	if i < len(s) && (s[i] == 'T' || s[i] == 't') {
 		hasTime = true
 		i++
@@ -169,10 +176,13 @@ func parseISO(s string, clock ClockProvider) (float64, bool) {
 		i++
 	}
 
+	// Reject any text left after the date.
 	if i != len(s) {
 		return 0, false
 	}
 
+	// Build the time value, subtracting an explicit offset, and reading a date
+	// with a time but no offset as local time.
 	dayn := makeDay(float64(year), float64(month-1), float64(dt))
 	t := makeDate(dayn, makeTime(float64(h), float64(m), float64(sec), ms))
 	if hasOffset {
@@ -202,6 +212,8 @@ type token struct {
 }
 
 func tokenizeLegacy(s string) ([]token, bool) {
+	// Split the string into number, word, sign and punctuation tokens, skipping
+	// parenthesized comments and spaces, and failing on any other character.
 	var out []token
 	runes := []rune(s)
 	depth := 0
@@ -334,11 +346,14 @@ func expandTwoDigitYear(y int64, width int) int64 {
 // parseLegacy parses RFC 2822, Date.prototype.toString output, "Month D, YYYY",
 // "M/D/YYYY", and similar legacy formats in local time unless a zone is given.
 func parseLegacy(s string, clock ClockProvider) (float64, bool) {
+	// Split the string into tokens.
 	toks, ok := tokenizeLegacy(s)
 	if !ok {
 		return 0, false
 	}
 
+	// Declare the date, time and offset fields, which stay nil until read, and the
+	// bare numbers set aside.
 	var year, month, dt *int64
 	var h *int64
 	var mi, sec, ms int64
@@ -350,6 +365,8 @@ func parseLegacy(s string, clock ClockProvider) (float64, bool) {
 	}
 	var nums []numPair
 
+	// Define helpers that read the token at an index as a number, a punctuation
+	// mark, or a sign.
 	numAt := func(idx int) (int64, int, bool) {
 		if idx < len(toks) && toks[idx].kind == tokNum {
 			return toks[idx].num, toks[idx].width, true
@@ -366,6 +383,8 @@ func parseLegacy(s string, clock ClockProvider) (float64, bool) {
 		return 0, false
 	}
 
+	// Walk the tokens, reading month, am/pm and zone words, times, slash and dash
+	// dates, and signed offsets, and setting bare numbers aside.
 	for i := 0; i < len(toks); {
 		tok := toks[i]
 		switch tok.kind {
@@ -505,6 +524,8 @@ func parseLegacy(s string, clock ClockProvider) (float64, bool) {
 		}
 	}
 
+	// Take a leading bare number from 1 to 12 as the month when no month name was
+	// read, then assign the other bare numbers to the day and year.
 	if month == nil && len(nums) > 0 && nums[0].n >= 1 && nums[0].n <= 12 {
 		mv := nums[0].n - 1
 		month = &mv
@@ -526,6 +547,7 @@ func parseLegacy(s string, clock ClockProvider) (float64, bool) {
 		}
 	}
 
+	// Require a month, and default the year to 2001 and the day to 1.
 	if month == nil {
 		return 0, false
 	}
@@ -537,6 +559,8 @@ func parseLegacy(s string, clock ClockProvider) (float64, bool) {
 	if dt != nil {
 		dVal = *dt
 	}
+
+	// Default the hour to 0, and convert a 12-hour clock to 24 hours.
 	hour := int64(0)
 	if h != nil {
 		hour = *h
@@ -552,10 +576,14 @@ func parseLegacy(s string, clock ClockProvider) (float64, bool) {
 			hour += 12
 		}
 	}
+
+	// Reject values out of range.
 	if *month < 0 || *month > 11 || dVal < 1 || dVal > 31 || hour > 24 || mi > 59 || sec > 59 {
 		return 0, false
 	}
 
+	// Build the time value, subtracting an explicit offset, and reading a time
+	// with no offset as local time.
 	dayn := makeDay(float64(yVal), float64(*month), float64(dVal))
 	t := makeDate(dayn, makeTime(float64(hour), float64(mi), float64(sec), float64(ms)))
 	if offset != nil {

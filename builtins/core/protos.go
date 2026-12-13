@@ -6,19 +6,33 @@ import "math/bits"
 type Elem uint8
 
 const (
+	// ElemU8 is a Uint8Array.
 	ElemU8 Elem = iota
+	// ElemInt8 is an Int8Array.
 	ElemInt8
+	// ElemUint8Clamped is a Uint8ClampedArray.
 	ElemUint8Clamped
+	// ElemInt16 is an Int16Array.
 	ElemInt16
+	// ElemUint16 is a Uint16Array.
 	ElemUint16
+	// ElemInt32 is an Int32Array.
 	ElemInt32
+	// ElemUint32 is a Uint32Array.
 	ElemUint32
+	// ElemFloat16 is a Float16Array.
 	ElemFloat16
+	// ElemFloat32 is a Float32Array.
 	ElemFloat32
+	// ElemFloat64 is a Float64Array.
 	ElemFloat64
+	// ElemBigInt64 is a BigInt64Array.
 	ElemBigInt64
+	// ElemBigUint64 is a BigUint64Array.
 	ElemBigUint64
+	// ElemArrayBuffer is an ArrayBuffer.
 	ElemArrayBuffer
+	// ElemDataView is a DataView.
 	ElemDataView
 )
 
@@ -40,18 +54,34 @@ var TypedElems = [...]Elem{
 
 // Lazy built-in group bitmasks stored in StdProtos.Loaded.
 const (
-	LazyRegExp      uint16 = 1 << 0
-	LazyDate        uint16 = 1 << 1
-	LazyBytes       uint16 = 1 << 2
+	// LazyRegExp is the bit of the RegExp group.
+	LazyRegExp uint16 = 1 << 0
+	// LazyDate is the bit of the Date group.
+	LazyDate uint16 = 1 << 1
+	// LazyBytes is the bit of the group with Uint8Array, Buffer, TextEncoder,
+	// TextDecoder, atob and btoa.
+	LazyBytes uint16 = 1 << 2
+	// LazyCollections is the bit of the group with Map, Set, Object, WeakMap and
+	// WeakSet.
 	LazyCollections uint16 = 1 << 3
-	LazyURI         uint16 = 1 << 4
-	LazyWeb         uint16 = 1 << 5
-	LazyWebGlobals  uint16 = 1 << 6
-	LazyBigInt      uint16 = 1 << 7
-	LazyConsole     uint16 = 1 << 8
-	LazySymbols     uint16 = 1 << 9
-	LazyFromAsync   uint16 = 1 << 10
-	LazyTyped       uint16 = 1 << 11
+	// LazyURI is the bit of the URI encoding and decoding functions group.
+	LazyURI uint16 = 1 << 4
+	// LazyWeb is the bit of the group with URL, URLSearchParams and Headers.
+	LazyWeb uint16 = 1 << 5
+	// LazyWebGlobals is the bit of the group with crypto and structuredClone.
+	LazyWebGlobals uint16 = 1 << 6
+	// LazyBigInt is the bit of the BigInt group.
+	LazyBigInt uint16 = 1 << 7
+	// LazyConsole is the bit of the console group.
+	LazyConsole uint16 = 1 << 8
+	// LazySymbols is the bit of the group with Symbol and the Object symbol
+	// support.
+	LazySymbols uint16 = 1 << 9
+	// LazyFromAsync is the bit of the Array.fromAsync group.
+	LazyFromAsync uint16 = 1 << 10
+	// LazyTyped is the bit of the group with ArrayBuffer, DataView and the typed
+	// arrays other than Uint8Array.
+	LazyTyped uint16 = 1 << 11
 
 	typedArraySlotCount = 11
 	lazyGroupSlotCount  = 12
@@ -59,27 +89,49 @@ const (
 
 // StdProtos holds the standard-library prototype IDs beyond core Realm slots.
 type StdProtos struct {
-	RegExp         ID
-	Date           ID
-	Uint8          ID
-	Buffer         ID
-	TextEncoder    ID
-	TextDecoder    ID
-	WeakMap        ID
-	WeakSet        ID
+	// RegExp is the RegExp prototype.
+	RegExp ID
+	// Date is the Date prototype.
+	Date ID
+	// Uint8 is the Uint8Array prototype.
+	Uint8 ID
+	// Buffer is the Buffer prototype.
+	Buffer ID
+	// TextEncoder is the TextEncoder prototype.
+	TextEncoder ID
+	// TextDecoder is the TextDecoder prototype.
+	TextDecoder ID
+	// WeakMap is the WeakMap prototype.
+	WeakMap ID
+	// WeakSet is the WeakSet prototype.
+	WeakSet ID
+	// IteratorHelper is the iterator helper prototype.
 	IteratorHelper ID
-	URIError       ID
-	URL            ID
-	Params         ID
-	Headers        ID
-	ArrayBuffer    ID
-	DataView       ID
-	Math           ID
-	JSON           ID
-	Crypto         ID
-	BigInt         ID
-	Typed          [typedArraySlotCount]ID
-	Loaded         uint16
+	// URIError is the URIError prototype.
+	URIError ID
+	// URL is the URL prototype.
+	URL ID
+	// Params is the URLSearchParams prototype.
+	Params ID
+	// Headers is the Headers prototype.
+	Headers ID
+	// ArrayBuffer is the ArrayBuffer prototype.
+	ArrayBuffer ID
+	// DataView is the DataView prototype.
+	DataView ID
+	// Math is the Math object.
+	Math ID
+	// JSON is the JSON object.
+	JSON ID
+	// Crypto is the crypto object.
+	Crypto ID
+	// BigInt is the BigInt prototype.
+	BigInt ID
+	// Typed holds the typed array prototypes from Int8Array through
+	// BigUint64Array, indexed by element kind minus ElemInt8.
+	Typed [typedArraySlotCount]ID
+	// Loaded is the bitmask of lazy groups already installed.
+	Loaded uint16
 }
 
 // TypedProto returns the prototype ID for a typed array element kind,
@@ -128,23 +180,33 @@ var lazyGroups = [...]lazyGroupSpec{
 	{LazyFromAsync, []string{"Array"}, setupLazyFromAsync},
 }
 
-var (
-	lazyBitsByGlobal map[string]uint16
-	lazySetupBySlot  [lazyGroupSlotCount]func(*VM)
-)
+// lazyBitsByGlobal maps each global name to the bits of the lazy groups it triggers.
+var lazyBitsByGlobal = buildLazyBitsByGlobal()
 
-func init() {
-	// Build O(1) lookup tables mapping global names to bitmasks and bit positions to setup functions.
-	lazyBitsByGlobal = make(map[string]uint16, 40)
+// lazySetupBySlot maps each lazy group's bit position to its setup function.
+var lazySetupBySlot = buildLazySetupBySlot()
+
+// buildLazyBitsByGlobal builds the O(1) lookup table from global names to lazy group bitmasks.
+func buildLazyBitsByGlobal() map[string]uint16 {
+	table := make(map[string]uint16, 40)
+	for _, g := range lazyGroups {
+		for _, name := range g.names {
+			table[name] |= g.bit
+		}
+	}
+	return table
+}
+
+// buildLazySetupBySlot builds the O(1) lookup table from bit positions to group setup functions.
+func buildLazySetupBySlot() [lazyGroupSlotCount]func(*VM) {
+	var table [lazyGroupSlotCount]func(*VM)
 	for _, g := range lazyGroups {
 		slot := bits.TrailingZeros16(g.bit)
 		if slot < lazyGroupSlotCount {
-			lazySetupBySlot[slot] = g.setup
-		}
-		for _, name := range g.names {
-			lazyBitsByGlobal[name] |= g.bit
+			table[slot] = g.setup
 		}
 	}
+	return table
 }
 
 // Ensure installs the lazy built-in group identified by bit at most once.

@@ -417,6 +417,7 @@ func genThrow(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, erro
 // value arg, as psychoscript's gen_resume does, and wraps the step in an
 // iterator result.
 func genResume(m *vm.VM, this vm.Value, mode uint8, arg vm.Value) (vm.Value, error) {
+	// Throw unless the receiver is a generator object.
 	if this.Kind != vm.KindObj {
 		return vm.Undef(), m.ThrowTypeError("Generator method called on incompatible receiver")
 	}

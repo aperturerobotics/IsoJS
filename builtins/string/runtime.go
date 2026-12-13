@@ -34,20 +34,29 @@ type ValueKind uint8
 
 // Value kinds.
 const (
+	// KindUndef is the undefined value.
 	KindUndef ValueKind = iota
 	// KindUninit is the receiver a constructor sees when it is invoked with new.
 	KindUninit
+	// KindNull is the null value.
 	KindNull
+	// KindBool is a boolean.
 	KindBool
+	// KindNum is a number.
 	KindNum
+	// KindStr is a string.
 	KindStr
+	// KindBig is a BigInt.
 	KindBig
+	// KindSym is a symbol.
 	KindSym
+	// KindObj is a reference to an object.
 	KindObj
 )
 
 // Symbol is a unique symbol value. Symbols compare by identity.
 type Symbol struct {
+	// Description is the text describing the symbol.
 	Description string
 }
 
@@ -97,14 +106,24 @@ type ObjKind uint8
 
 // Object kinds.
 const (
+	// ObjOrdinary is a plain object with no internal slots.
 	ObjOrdinary ObjKind = iota
+	// ObjArray is an array, which holds Items.
 	ObjArray
+	// ObjFunction is a function, which holds Fn.
 	ObjFunction
+	// ObjRegExp is a RegExp, which holds RegExp.
 	ObjRegExp
+	// ObjPromise is a promise, which conversions keep and data sites refuse.
 	ObjPromise
+	// ObjNamespace is a namespace object, which conversions keep and data sites
+	// refuse.
 	ObjNamespace
+	// ObjDate is a Date, which holds Time.
 	ObjDate
+	// ObjStringIterator is a string iterator, which holds its text and position.
 	ObjStringIterator
+	// ObjArrayIterator is an array iterator, which holds its target and position.
 	ObjArrayIterator
 )
 
@@ -114,6 +133,8 @@ type NativeFunc func(vm *VM, this Value, args []Value, callee ObjID) (Value, err
 
 // RandomSource supplies Math.random values in [0, 1).
 type RandomSource interface {
+	// NextFloat64 returns the next number in [0, 1), or an error when the source
+	// fails.
 	NextFloat64() (float64, error)
 }
 
@@ -135,6 +156,8 @@ func describeNullish(v Value) string {
 
 // arrayIndex parses a canonical array index key.
 func arrayIndex(key PropKey) (int, bool) {
+	// Reject symbol keys, empty keys, keys longer than ten digits, and leading
+	// zeros; otherwise read the decimal digits.
 	s := key.Name
 	if key.Sym != nil || s == "" || len(s) > 10 || (len(s) > 1 && s[0] == '0') {
 		return 0, false
@@ -156,14 +179,19 @@ func arrayIndex(key PropKey) (int, bool) {
 
 // Error names of the errors built-ins throw.
 const (
-	ErrorName            = "Error"
-	TypeErrorName        = "TypeError"
-	RangeErrorName       = "RangeError"
-	SyntaxErrorName      = "SyntaxError"
+	// ErrorName is the name of a generic error.
+	ErrorName = "Error"
+	// TypeErrorName is the name of a type error.
+	TypeErrorName = "TypeError"
+	// RangeErrorName is the name of a range error.
+	RangeErrorName = "RangeError"
+	// SyntaxErrorName is the name of a syntax error.
+	SyntaxErrorName = "SyntaxError"
+	// InvalidDataValueName is the name of the error for a value that is not data.
 	InvalidDataValueName = "InvalidDataValue"
 )
 
-// ErrorName returns the name of err if it is a *JSError, else "".
+// ErrorNameOf returns the name of err if it is a *JSError, else the empty string.
 func ErrorNameOf(err error) string {
 	var je *JSError
 	if errors.As(err, &je) {
@@ -179,11 +207,15 @@ type Hint uint8
 
 // Conversion hints.
 const (
+	// HintDefault selects the default conversion, which suits the value itself.
 	HintDefault Hint = iota
+	// HintNumber selects conversion to a number.
 	HintNumber
+	// HintString selects conversion to a string.
 	HintString
 )
 
+// String returns the name of the hint as it appears in messages.
 func (h Hint) String() string {
 	switch h {
 	case HintNumber:
@@ -219,6 +251,8 @@ func arrayValues(vm *VM, this Value, _ []Value, _ ObjID) (Value, error) {
 }
 
 func arrayIteratorNext(vm *VM, this Value, _ []Value, _ ObjID) (Value, error) {
+	// Check the receiver, end the iteration when the target is gone or exhausted,
+	// and otherwise yield the next element.
 	it := vm.objectOf(this)
 	if it == nil || it.Kind != ObjArrayIterator {
 		return Undefined(), vm.TypeError("next method called on incompatible receiver.")
@@ -234,6 +268,8 @@ func arrayIteratorNext(vm *VM, this Value, _ []Value, _ ObjID) (Value, error) {
 }
 
 func stringIteratorNext(vm *VM, this Value, _ []Value, _ ObjID) (Value, error) {
+	// Check the receiver, end the iteration at the end of the text, and otherwise
+	// yield the next code point as a string.
 	it := vm.objectOf(this)
 	if it == nil || it.Kind != ObjStringIterator {
 		return Undefined(), vm.TypeError("next method called on incompatible receiver.")

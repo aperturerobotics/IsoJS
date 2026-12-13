@@ -12,10 +12,14 @@ import (
 
 // Object, cell, and string mark colors.
 const (
+	// ColorWhite marks an object the collector has not reached.
 	ColorWhite uint8 = 0
-	ColorGrey  uint8 = 1
+	// ColorGrey marks an object that is reached but not yet scanned.
+	ColorGrey uint8 = 1
+	// ColorBlack marks an object that is reached and scanned.
 	ColorBlack uint8 = 2
-	ColorFree  uint8 = 3
+	// ColorFree marks a freed slot.
+	ColorFree uint8 = 3
 )
 
 // Collector pacing and memory-management thresholds.
@@ -53,7 +57,9 @@ const (
 
 	// HeapChunkBits and HeapChunk define the fixed chunk size (1,024 objects).
 	HeapChunkBits = 10
-	HeapChunk     = 1 << HeapChunkBits
+	// HeapChunk is the number of objects in one heap chunk.
+	HeapChunk = 1 << HeapChunkBits
+	// HeapChunkMask masks an index down to its offset within a chunk.
 	HeapChunkMask = HeapChunk - 1
 
 	// ArenaMoveFrom is the length at which flat arenas double into a fresh slice.
@@ -73,12 +79,15 @@ const (
 	// AuxShrinkCount is the number of auxiliary structures visited in AuxShrink.
 	AuxShrinkCount uint8 = 18
 
-	// Sentinel identifiers for absent atom and non-shared string buffers.
-	NoAtom Atom   = ^Atom(0)
+	// NoAtom is the sentinel for an absent atom.
+	NoAtom Atom = ^Atom(0)
+	// NoGrow is the sentinel for a string buffer that is not in a shared grow
+	// buffer.
 	NoGrow uint32 = ^uint32(0)
 
-	// Hard arena occupancy limits used by live-session exit pacing.
+	// MaxObjects is the hard limit on objects, used by live session exit pacing.
 	MaxObjects = 1 << 22
+	// MaxStrings is the hard limit on strings, used by live session exit pacing.
 	MaxStrings = 1 << 22
 )
 
@@ -108,8 +117,11 @@ const (
 type ShrinkMode uint8
 
 const (
+	// ShrinkCompute trims during compute slices.
 	ShrinkCompute ShrinkMode = iota
+	// ShrinkIdle trims while the program is idle.
 	ShrinkIdle
+	// ShrinkFull trims everything in one go.
 	ShrinkFull
 )
 
@@ -144,9 +156,10 @@ func (m *ShrinkMode) Upgrade(next ShrinkMode) {
 }
 
 var (
-	stressOnce     sync.Once
-	stressEnv      bool
-	stressOverride atomic.Int32 // 0 = env, 1 = force off, 2 = force on
+	// stressEnv reads ISOJS_GC_STRESS once and caches the result.
+	stressEnv = sync.OnceValue(func() bool { return os.Getenv("ISOJS_GC_STRESS") == "1" })
+	// stressOverride forces Stress: 0 follows the environment, 1 forces it off, 2 forces it on.
+	stressOverride atomic.Int32
 )
 
 // Stress reports whether GC stress mode is enabled (ISOJS_GC_STRESS=1).
@@ -157,10 +170,7 @@ func Stress() bool {
 	case 2:
 		return true
 	}
-	stressOnce.Do(func() {
-		stressEnv = os.Getenv("ISOJS_GC_STRESS") == "1"
-	})
-	return stressEnv
+	return stressEnv()
 }
 
 // SetStressForTest overrides Stress() in tests; pass nil to restore env behavior.
@@ -186,16 +196,22 @@ func FirstLimit() int {
 type RefKind uint8
 
 const (
+	// RefObj refers to an object.
 	RefObj RefKind = iota
+	// RefStr refers to a string.
 	RefStr
+	// RefAtom refers to an atom.
 	RefAtom
+	// RefCell refers to a closure cell.
 	RefCell
 )
 
 // Ref is a typed reference traced by the collector.
 type Ref struct {
+	// Kind says what the reference points at.
 	Kind RefKind
-	ID   uint32
+	// ID is the id of the referenced item.
+	ID uint32
 }
 
 // ObjRef constructs an object Ref.
@@ -214,10 +230,15 @@ func CellRef(c uint32) Ref { return Ref{Kind: RefCell, ID: c} }
 type ValueKind uint8
 
 const (
+	// ValueUndef is an undefined value.
 	ValueUndef ValueKind = iota
+	// ValueNum is a number.
 	ValueNum
+	// ValueObj is an object reference.
 	ValueObj
+	// ValueStr is a string reference.
 	ValueStr
+	// ValueBig is a BigInt.
 	ValueBig
 )
 
@@ -237,9 +258,13 @@ func BigValue(id Id, onHeap bool) Value { return Value{Kind: ValueBig, ID: uint3
 type ObjKind uint8
 
 const (
+	// KindOrdinary is an ordinary object.
 	KindOrdinary ObjKind = iota
+	// KindStorage is a byte storage object.
 	KindStorage
+	// KindWeakMap is a weak map.
 	KindWeakMap
+	// KindWeakSet is a weak set.
 	KindWeakSet
 )
 

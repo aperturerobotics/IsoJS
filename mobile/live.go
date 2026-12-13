@@ -54,20 +54,26 @@ var errInterrupted = core.Failure{Kind: "Interrupted", Message: "the live run wa
 // array, as soon as it waits again; with an encoder, OnPostsBytes gets each post's bytes
 // instead. OnExit is called once, after the last posts.
 type LiveHandler interface {
+	// OnPosts receives the JSON posts of one wake-up of the program.
 	OnPosts(postsJSON string)
+	// OnPostsBytes receives the bytes of one encoded post.
 	OnPostsBytes(postsBytes []byte)
+	// OnExit is told once how the run exited and, when it failed, why.
 	OnExit(exit LiveExit, err *IsoJSError)
 }
 
 // LiveWarningHandler is a LiveHandler that is also told of warnings: a fetch the run's
 // capability denied (once, as the program gets its error).
 type LiveWarningHandler interface {
+	// OnWarning receives a warning of the run.
 	OnWarning(message string)
 }
 
 // LiveGpuCanvasHandler is a LiveHandler that is also told of its GPU canvases' states: the
 // canvas key, or nil for every GPU canvas of the run.
 type LiveGpuCanvasHandler interface {
+	// OnGpuCanvas receives the state of the run's GPU canvas key, or of every GPU
+	// canvas when key is nil.
 	OnGpuCanvas(key *string, state gpu.GpuCanvasState)
 }
 
@@ -100,6 +106,7 @@ type gpuContext struct {
 	LiveContext
 }
 
+// Deliver delivers message to the run and reports nothing.
 func (g gpuContext) Deliver(message core.HostValue) {
 	g.LiveContext.Deliver(message)
 }
@@ -158,6 +165,7 @@ func RestoreLiveRun(
 	transport FetchTransport,
 	encoder *ValueEncoder,
 ) (*LiveRun, *IsoJSError) {
+	// Decode the snapshot and its input.
 	state, perr := decodeSnapshot(snapshot)
 	if perr != nil {
 		return nil, perr
@@ -166,11 +174,15 @@ func RestoreLiveRun(
 	if err != nil {
 		return nil, snapshotError(fmt.Sprintf("the snapshot's input isn't JSON: %v", err))
 	}
+
+	// Rebuild the run with its saved clock and pending sleeps.
 	run := newLiveRun(compiled, inputName, state.Input, parsedInput, handler, options, transport, encoder)
 	run.offsetMs = state.Clock
 	for key, deadline := range state.Sleeps {
 		run.sleeps[key] = deadline
 	}
+
+	// Load the encoder's saved state.
 	if run.posts != nil && len(state.Encoder) > 0 {
 		saved, err := ParseInput(string(state.Encoder))
 		if err != nil {
@@ -178,6 +190,8 @@ func RestoreLiveRun(
 		}
 		run.posts.Load(core.Data{Value: saved})
 	}
+
+	// Greet the program with the time since the pause and start it.
 	run.greet(math.Max(0, wallMs()-state.PausedAt))
 	go run.loop()
 	return run, nil
@@ -193,6 +207,7 @@ func newLiveRun(
 	transport FetchTransport,
 	encoder *ValueEncoder,
 ) *LiveRun {
+	// Make the run's context, hint reporter and run state.
 	ctx, cancel := context.WithCancel(context.Background())
 	reporter, _ := handler.(HintReporter)
 	run := &LiveRun{
@@ -240,16 +255,24 @@ func sliceBudget(ms uint64) time.Duration {
 // when it paused (wall ms), its pending sleeps' deadlines in running time, and its encoder's
 // Save.
 type snapshotState struct {
-	Format   string             `json:"format"`
-	Version  int                `json:"version"`
-	Input    string             `json:"input"`
-	Clock    float64            `json:"clock"`
-	PausedAt float64            `json:"pausedAt"`
-	Sleeps   map[string]float64 `json:"sleeps"`
-	Encoder  json.RawMessage    `json:"encoder,omitempty"`
+	// Format is the name of the snapshot format.
+	Format string `json:"format"`
+	// Version is the version of the snapshot format.
+	Version int `json:"version"`
+	// Input is the run's input as JSON.
+	Input string `json:"input"`
+	// Clock is the run's running time in milliseconds.
+	Clock float64 `json:"clock"`
+	// PausedAt is the wall time the run paused at in milliseconds.
+	PausedAt float64 `json:"pausedAt"`
+	// Sleeps holds the pending sleeps' deadlines in running time, by sleep.
+	Sleeps map[string]float64 `json:"sleeps"`
+	// Encoder is the encoder's saved state as JSON.
+	Encoder json.RawMessage `json:"encoder,omitempty"`
 }
 
 func decodeSnapshot(snapshot []byte) (*snapshotState, *IsoJSError) {
+	// Decode the bytes and check their format and version.
 	var state snapshotState
 	if err := json.Unmarshal(snapshot, &state); err != nil {
 		return nil, snapshotError(fmt.Sprintf("the bytes aren't a live run's snapshot: %v", err))

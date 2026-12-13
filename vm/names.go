@@ -2,26 +2,48 @@ package vm
 
 // Names holds the atoms of property names the VM uses directly.
 type Names struct {
-	Length      Atom
-	Name        Atom
-	Prototype   Atom
+	// Length is the atom for "length".
+	Length Atom
+	// Name is the atom for "name".
+	Name Atom
+	// Prototype is the atom for "prototype".
+	Prototype Atom
+	// Constructor is the atom for "constructor".
 	Constructor Atom
-	Message     Atom
-	Next        Atom
-	Done        Atom
-	Value       Atom
-	Then        Atom
-	ToString    Atom
-	ValueOf     Atom
-	ToJSON      Atom
-	Size        Atom
-	Return      Atom
-	Cause       Atom
-	Stack       Atom
-	Status      Atom
-	Reason      Atom
-	Errors      Atom
-	ByteLength  Atom
-	ByteOffset  Atom
-	Buffer      Atom
+	// Message is the atom for "message".
+	Message Atom
+	// Next is the atom for "next".
+	Next Atom
+	// Done is the atom for "done".
+	Done Atom
+	// Value is the atom for "value".
+	Value Atom
+	// Then is the atom for "then".
+	Then Atom
+	// ToString is the atom for "toString".
+	ToString Atom
+	// ValueOf is the atom for "valueOf".
+	ValueOf Atom
+	// ToJSON is the atom for "toJSON".
+	ToJSON Atom
+	// Size is the atom for "size".
+	Size Atom
+	// Return is the atom for "return".
+	Return Atom
+	// Cause is the atom for "cause".
+	Cause Atom
+	// Stack is the atom for "stack".
+	Stack Atom
+	// Status is the atom for "status".
+	Status Atom
+	// Reason is the atom for "reason".
+	Reason Atom
+	// Errors is the atom for "errors".
+	Errors Atom
+	// ByteLength is the atom for "byteLength".
+	ByteLength Atom
+	// ByteOffset is the atom for "byteOffset".
+	ByteOffset Atom
+	// Buffer is the atom for "buffer".
+	Buffer Atom
 }

@@ -7,11 +7,17 @@ import (
 // Descriptor is a property descriptor a program gave, as ToPropertyDescriptor
 // makes it: a field is non-nil when the descriptor has it.
 type Descriptor struct {
-	Value        *value.Value
-	Writable     *bool
-	Get          *value.Value
-	Set          *value.Value
-	Enumerable   *bool
+	// Value is the descriptor's value field.
+	Value *value.Value
+	// Writable is the descriptor's writable field.
+	Writable *bool
+	// Get is the descriptor's get field.
+	Get *value.Value
+	// Set is the descriptor's set field.
+	Set *value.Value
+	// Enumerable is the descriptor's enumerable field.
+	Enumerable *bool
+	// Configurable is the descriptor's configurable field.
 	Configurable *bool
 }
 

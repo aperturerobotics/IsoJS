@@ -7,10 +7,16 @@ import (
 
 // VM holds the state the operations act on.
 type VM struct {
-	Heap  *Heap
+	// Heap holds every object and BigInt.
+	Heap *Heap
+	// Atoms is the table of interned names and string contents.
 	Atoms *Strings
+	// Names caches the atoms of keys the operations consult by name.
 	Names Names
+	// Realm holds the ids of the built-in prototypes.
 	Realm Realm
+	// Hooks is how the operations reach behavior that lives outside this
+	// package.
 	Hooks VMHooks
 
 	// CharStrs caches the single-character ASCII strings.
@@ -25,20 +31,26 @@ type VM struct {
 	// ConvertOK allows conversions that may run program code to restart.
 	ConvertOK bool
 	// OpAccess makes a setter hit record its setter in SetterHit instead of calling it.
-	OpAccess  bool
+	OpAccess bool
+	// SetterHit is the setter an OpAccess write met instead of calling it.
 	SetterHit *Value
 	// ReadFault records the first key whose setter could not be called.
 	ReadFault *Atom
 
-	// The next method of the iterator most recently opened by GetIterator,
-	// kept so its record does not read it twice.
-	HasOpened    bool
+	// HasOpened is set when OpenedNextID and OpenedNextFn hold the next method
+	// of the iterator most recently opened by GetIterator, kept so its record
+	// does not read it twice.
+	HasOpened bool
+	// OpenedNextID is the iterator whose next method OpenedNextFn holds.
 	OpenedNextID ID
+	// OpenedNextFn is the next method read when OpenedNextID was opened.
 	OpenedNextFn Value
 }
 
 // NewVM returns a VM with an empty heap and its built-in prototypes allocated.
 func NewVM() *VM {
+	// Intern the atoms first, then build the VM and cache the single-character
+	// strings.
 	atoms := NewStrings()
 	vm := &VM{
 		Heap:         NewHeap(),
@@ -51,7 +63,7 @@ func NewVM() *VM {
 		vm.CharStrs[c] = atoms.AtomStr(atoms.Intern(string(rune(c))))
 	}
 
-	// Build the prototype graph: everything inherits from Object.prototype.
+	// Everything inherits from Object.prototype: allocate it, then the function, array, string, number and boolean prototypes.
 	r := &vm.Realm
 	r.ObjectProto = vm.Heap.Alloc(&Obj{})
 	proto := func() ID { return vm.Heap.Alloc(&Obj{Proto: r.ObjectProto}) }
@@ -60,6 +72,9 @@ func NewVM() *VM {
 	r.StringProto = proto()
 	r.NumberProto = proto()
 	r.BooleanProto = proto()
+
+	// Allocate the symbol, BigInt, error, promise, collection, iterator and
+	// generator prototypes.
 	r.SymbolProto = proto()
 	r.BigIntProto = proto()
 	r.ErrorProto = proto()
@@ -68,6 +83,9 @@ func NewVM() *VM {
 	r.SetProto = proto()
 	r.IterProto = proto()
 	r.GeneratorProto = vm.Heap.Alloc(&Obj{Proto: r.IterProto})
+
+	// Allocate the remaining prototypes and give Error.prototype its default name
+	// and message.
 	r.AsyncGeneratorProto = proto()
 	r.AsyncFromSyncProto = proto()
 	r.URLProto = proto()
@@ -94,6 +112,8 @@ func (vm *VM) NewString(s string) Value { return StrVal(vm.Atoms.AllocStr(s)) }
 
 // NewBigInt returns the BigInt n; equal values share one id.
 func (vm *VM) NewBigInt(n *big.Int) Value {
+	// BigInts are interned by their decimal text, so equal values share one heap
+	// entry.
 	text := n.String()
 	if id, ok := vm.Heap.bigByText[text]; ok {
 		return BigVal(id)

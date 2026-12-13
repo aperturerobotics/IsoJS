@@ -22,6 +22,8 @@ func NewStrings() *Strings {
 
 // Intern returns the atom for text, adding it if new.
 func (s *Strings) Intern(text string) object.Atom {
+	// An interned text keeps its atom; a new one takes the next id and is recorded
+	// for lookup.
 	if a, ok := s.atoms[text]; ok {
 		return a
 	}

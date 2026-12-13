@@ -2,13 +2,21 @@ package collector
 
 // Obj is a heap-allocated object managed by Heap and Gc.
 type Obj struct {
-	Kind      ObjKind
+	// Kind says what kind of object this is.
+	Kind ObjKind
+	// Contained reports whether the object lives inside another object's storage.
 	Contained bool
-	Proto     *Id
-	Props     []Prop
-	Elements  []Value
-	Storage   []byte
-	Weak      *WeakTable
+	// Proto is the prototype id, or nil when there is none.
+	Proto *Id
+	// Props holds the object's properties.
+	Props []Prop
+	// Elements holds the array elements.
+	Elements []Value
+	// Storage holds the raw byte storage.
+	Storage []byte
+	// Weak holds the entries of a weak collection.
+	Weak *WeakTable
+	// ExtraRefs holds extra references the collector must trace.
 	ExtraRefs []Ref
 }
 
@@ -27,6 +35,8 @@ func NewObj(proto *Id, kind ObjKind) Obj {
 
 // CloneBase clones a boot/base object for copy-on-write heap mutation.
 func (o *Obj) CloneBase() Obj {
+	// Copy the scalar fields and the weak table into the clone, then copy the
+	// prototype.
 	cp := Obj{
 		Kind:      o.Kind,
 		Contained: o.Contained,

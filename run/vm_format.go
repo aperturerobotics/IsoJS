@@ -76,6 +76,7 @@ func (vm *VM) symbolDescription(a Atom) string {
 // DescribeValue names v in a message: primitives as their string, functions as FormatValue shows them,
 // other objects as "#<Name>" after their constructor.
 func (vm *VM) DescribeValue(v Value) string {
+	// Quote strings and print other primitives quietly; only objects fall through.
 	switch v.Kind {
 	case ValStr:
 		return "\"" + vm.Text(v.Str) + "\""
@@ -105,6 +106,7 @@ func (vm *VM) FormatValue(v Value) string {
 
 // formatValue is FormatValue at nesting depth with the objects being shown in seen.
 func (vm *VM) formatValue(v Value, depth int, seen map[ID]bool) string {
+	// Format primitives directly; only objects fall through to the kind cases.
 	switch v.Kind {
 	case ValStr:
 		return "'" + strings.ReplaceAll(vm.Text(v.Str), "'", "\\'") + "'"
@@ -235,6 +237,8 @@ func (vm *VM) HoldsRuntimeReference(v Value) bool {
 
 // holdsRuntimeReference is HoldsRuntimeReference with the objects already visited.
 func (vm *VM) holdsRuntimeReference(v Value, seen map[ID]bool) bool {
+	// Stop at non-objects and objects already visited, and flag runtime-only
+	// kinds.
 	id, ok := v.AsObj()
 	if !ok || int(id) >= len(vm.Heap) || seen[id] {
 		return false
@@ -273,6 +277,7 @@ func (vm *VM) ToData(v Value) (Data, error) {
 
 // toData is ToData with the objects being converted.
 func (vm *VM) toData(v Value, seen map[ID]bool) (Data, error) {
+	// Convert primitives directly; only objects fall through.
 	switch v.Kind {
 	case ValUndef, ValNull, ValUninit:
 		return NullData(), nil
@@ -300,6 +305,8 @@ func (vm *VM) toData(v Value, seen map[ID]bool) (Data, error) {
 	}
 	seen[id] = true
 	defer delete(seen, id)
+
+	// Convert arrays element by element.
 	if o.Kind == KindArray {
 		items := make([]Data, len(o.ArrayItems))
 		for i, item := range o.ArrayItems {
@@ -311,6 +318,8 @@ func (vm *VM) toData(v Value, seen map[ID]bool) (Data, error) {
 		}
 		return ArrayData(items), nil
 	}
+
+	// Convert plain objects from their visible string-keyed properties.
 	var fields []DataField
 	for _, p := range o.Props.Items {
 		if p.Flags&(PropHidden|PropAccessor) != 0 || p.Key <= SymLast {
@@ -360,6 +369,7 @@ func (vm *VM) FromData(d Data) Value {
 // SettlePromise settles a pending promise as s says. A rejection nothing handles is recorded as unhandled;
 // an interrupted settlement rejects with an interruption error.
 func (vm *VM) SettlePromise(id ID, s Settlement) {
+	// Ignore ids outside the heap and promises that are already settled.
 	if int(id) >= len(vm.Heap) {
 		return
 	}
@@ -425,6 +435,7 @@ func (vm *VM) Load(prog *Program) {
 // function bodies, moving its names into the VM's table. It returns the program's entry body and the number
 // of globals bound before it.
 func (vm *VM) AppendProgramAfterBoot(program *Program, programAtoms *Strings) (int, int) {
+	// Remember how many globals are bound before the program's.
 	globalBase := len(vm.GlobalMap)
 
 	// The boot image's global values come first.

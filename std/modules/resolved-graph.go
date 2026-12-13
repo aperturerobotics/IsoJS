@@ -13,7 +13,9 @@ type ResolvedGraph struct {
 	// EntryLowered is the lowered entry, when the graph was built for an entry.
 	EntryLowered *LoweredModule
 	// RootID is the root module's id, when HasRootID reports the graph was built for a dynamic root.
-	RootID    string
+	RootID string
+	// HasRootID is whether the graph was built for a dynamic root, which RootID
+	// names.
 	HasRootID bool
 	// LoadedCount is how many modules and values were loaded.
 	LoadedCount int

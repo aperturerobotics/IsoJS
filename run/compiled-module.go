@@ -70,6 +70,7 @@ func (m *CompiledModule) ToBytes() []byte {
 	_, _ = h.Write(payload.Bytes())
 	sum := h.Sum64()
 
+	// Write the header and then the payload into one pre-sized buffer.
 	var out bytes.Buffer
 	out.Grow(16 + payload.Len())
 	out.WriteString(psbcMagic)

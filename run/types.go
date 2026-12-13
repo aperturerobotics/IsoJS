@@ -27,10 +27,15 @@ type StrID uint32
 
 // Well-known symbols occupy the lowest atoms.
 const (
+	// SymIterator is the atom of Symbol.iterator.
 	SymIterator Atom = iota
+	// SymAsyncIterator is the atom of Symbol.asyncIterator.
 	SymAsyncIterator
+	// SymHasInstance is the atom of Symbol.hasInstance.
 	SymHasInstance
+	// SymToPrimitive is the atom of Symbol.toPrimitive.
 	SymToPrimitive
+	// SymToStringTag is the atom of Symbol.toStringTag.
 	SymToStringTag
 	// SymLast is the highest atom reserved for a well-known symbol.
 	SymLast = SymToStringTag
@@ -57,12 +62,19 @@ func SymbolShown(key Atom) string {
 type ValKind uint8
 
 const (
+	// ValUndef is the kind of undefined.
 	ValUndef ValKind = iota
+	// ValNull is the kind of null.
 	ValNull
+	// ValBool is the kind of a boolean, held in Bool.
 	ValBool
+	// ValNum is the kind of a number, held in Num.
 	ValNum
+	// ValStr is the kind of a string, held in Str.
 	ValStr
+	// ValSym is the kind of a symbol, held in Sym.
 	ValSym
+	// ValObj is the kind of an object, held in Obj.
 	ValObj
 	// ValUninit marks an uninitialized binding, an array hole, or a built-in accessor slot.
 	ValUninit
@@ -70,12 +82,18 @@ const (
 
 // Value is a JavaScript value as the VM stores it.
 type Value struct {
+	// Kind says which of the other fields holds the value.
 	Kind ValKind
+	// Bool is the value of a ValBool.
 	Bool bool
-	Num  float64
-	Str  StrID
-	Sym  Atom
-	Obj  ID
+	// Num is the value of a ValNum.
+	Num float64
+	// Str is the string table index of a ValStr.
+	Str StrID
+	// Sym is the atom of a ValSym.
+	Sym Atom
+	// Obj is the heap index of a ValObj.
+	Obj ID
 }
 
 // UndefValue returns undefined.
@@ -197,14 +215,19 @@ type Op uint8
 
 // Instructions referenced outside the interpreter.
 const (
+	// OpNop is the instruction that does nothing.
 	OpNop Op = iota
+	// OpReturn is the instruction that returns from the function.
 	OpReturn
 )
 
 // Class flags of a FuncProto.
 const (
-	ClassNone    uint8 = 0
-	ClassBase    uint8 = 1
+	// ClassNone marks a function that is not a class constructor.
+	ClassNone uint8 = 0
+	// ClassBase marks the constructor of a class with no parent.
+	ClassBase uint8 = 1
+	// ClassDerived marks the constructor of a class that extends another.
 	ClassDerived uint8 = 2
 )
 
@@ -248,6 +271,7 @@ func NestingBound(code string, _ bool) int {
 // scanDelimiters walks code tracking bracket depth, skipping strings and comments. It returns the
 // byte offset and message of the first structural error.
 func scanDelimiters(code string, onDepth func(int)) (int, string, bool) {
+	// Track the open brackets and the last significant character while scanning.
 	var open []byte
 	closes := map[byte]byte{')': '(', ']': '[', '}': '{'}
 	lastSignificant := byte(0)
@@ -309,12 +333,20 @@ func scanDelimiters(code string, onDepth func(int)) (int, string, bool) {
 type DiagnosticKind uint8
 
 const (
+	// DiagParseError means the source failed to parse.
 	DiagParseError DiagnosticKind = iota
+	// DiagUnsupportedSyntax means the source uses syntax the runtime does not
+	// support.
 	DiagUnsupportedSyntax
+	// DiagExecutionFailure means the program failed while running.
 	DiagExecutionFailure
+	// DiagInvalidDataValue means a value could not be converted to host data.
 	DiagInvalidDataValue
+	// DiagTimeout means the run timed out.
 	DiagTimeout
+	// DiagMemoryLimit means the run hit its memory limit.
 	DiagMemoryLimit
+	// DiagTruncated means a result or the logs were truncated.
 	DiagTruncated
 )
 
@@ -349,6 +381,7 @@ func (h HostString) ToRunText() string { return string(h) }
 
 // ToStringLossy returns valid UTF-8, each unpaired surrogate or invalid byte becoming U+FFFD.
 func (h HostString) ToStringLossy() string {
+	// Valid UTF-8 passes through unchanged.
 	s := string(h)
 	if utf8.ValidString(s) {
 		return s
@@ -376,11 +409,17 @@ func (h HostString) ToStringLossy() string {
 type DataKind uint8
 
 const (
+	// DataNull is the kind of null.
 	DataNull DataKind = iota
+	// DataBool is the kind of a boolean, held in Bool.
 	DataBool
+	// DataNumber is the kind of a number, held in Number.
 	DataNumber
+	// DataString is the kind of a string, held in Str.
 	DataString
+	// DataArray is the kind of an array, held in Items.
 	DataArray
+	// DataObject is the kind of an object, held in Fields.
 	DataObject
 )
 
@@ -430,6 +469,7 @@ func writeJSONString(b *strings.Builder, s string) {
 
 // NumberToString formats a number as JavaScript's Number.prototype.toString does.
 func NumberToString(n float64) string {
+	// Format NaN, the infinities and zero by name.
 	switch {
 	case math.IsNaN(n):
 		return "NaN"
@@ -505,6 +545,7 @@ func BytecodeHash(p *Program) string {
 
 // HostsIDWith fingerprints the host globals, scope ids, and boot image a run was set up with.
 func HostsIDWith(globals map[string]Value, scopeIDs []string, bootDigest *string) string {
+	// Sort the global names so the fingerprint does not depend on map order.
 	names := make([]string, 0, len(globals))
 	for k := range globals {
 		names = append(names, k)
@@ -547,20 +588,36 @@ const (
 type ObjKind uint8
 
 const (
+	// KindOrdinary is a plain object.
 	KindOrdinary ObjKind = iota
+	// KindArray is an array, whose elements are in ArrayItems.
 	KindArray
+	// KindClosure is a function made from bytecode, with its payload in Closure.
 	KindClosure
+	// KindNative is a native function, with its payload in Native.
 	KindNative
+	// KindAccessorPair is an accessor pair, with its payload in Pair.
 	KindAccessorPair
+	// KindError is an error object.
 	KindError
+	// KindPromise is a promise, with its payload in Promise.
 	KindPromise
+	// KindGenerator is a generator, with its state in GenState.
 	KindGenerator
+	// KindArrayIter is an array iterator.
 	KindArrayIter
+	// KindMapIter is a map iterator.
 	KindMapIter
+	// KindStrIter is a string iterator, which walks IterText.
 	KindStrIter
+	// KindListIter is a list iterator.
 	KindListIter
+	// KindIterHelper is an iterator helper, whose steps for...of does not count.
 	KindIterHelper
+	// KindExoticIter is an exotic iterator, whose steps for...of counts unless it
+	// steps it directly.
 	KindExoticIter
+	// KindArguments is an arguments object, whose elements are in ArrayItems.
 	KindArguments
 )
 
@@ -568,9 +625,13 @@ const (
 type GenState uint8
 
 const (
+	// GenSuspendedStart is a generator that has not started.
 	GenSuspendedStart GenState = iota
+	// GenSuspendedYield is a generator suspended at a yield.
 	GenSuspendedYield
+	// GenRunning is a generator that is running.
 	GenRunning
+	// GenCompleted is a generator that finished.
 	GenCompleted
 )
 
@@ -581,8 +642,11 @@ type NativeFunc func(vm *VM, call NativeArgs) (Value, error)
 type PromiseState uint8
 
 const (
+	// PromisePending means the promise has not settled.
 	PromisePending PromiseState = iota
+	// PromiseFulfilled means the promise fulfilled with a value.
 	PromiseFulfilled
+	// PromiseRejected means the promise rejected with a reason.
 	PromiseRejected
 )
 
@@ -590,6 +654,8 @@ const (
 type SlotKind uint8
 
 const (
+	// SlotData is an own property that holds a value.
 	SlotData SlotKind = iota
+	// SlotAccessor is an own property that holds an accessor pair.
 	SlotAccessor
 )

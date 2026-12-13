@@ -2,9 +2,13 @@ package run
 
 // Running is a started run: its VM, its source, and the entry body to call.
 type Running struct {
-	VM         *VM
-	Code       string
-	Entry      int
+	// VM is the machine that runs the program.
+	VM *VM
+	// Code is the program text.
+	Code string
+	// Entry is the index of the function the run calls.
+	Entry int
+	// TypeScript is true when the source is TypeScript.
 	TypeScript bool
 	runHook    RunHook
 }

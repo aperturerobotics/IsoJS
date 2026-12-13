@@ -8,6 +8,8 @@ type Strings struct {
 
 // Intern returns the atom for s, adding it when new.
 func (s *Strings) Intern(text string) Atom {
+	// Return the existing atom for text, or assign the next atom after the
+	// symbols.
 	if a, ok := s.index[text]; ok {
 		return a
 	}

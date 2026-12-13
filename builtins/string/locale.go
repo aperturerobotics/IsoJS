@@ -46,11 +46,19 @@ const (
 // CollatorOptions are the resolved options of a localeCompare call that passed locales or options. Optional
 // settings are nil when the call left them undefined.
 type CollatorOptions struct {
-	Usage             Usage
-	Collation         *string
-	Numeric           *bool
-	CaseFirst         *CaseFirst
-	Sensitivity       *Sensitivity
+	// Usage is whether the collator orders strings for sorting or for searching.
+	Usage Usage
+	// Collation is the requested collation, or nil when undefined.
+	Collation *string
+	// Numeric is whether digit runs compare by numeric value, or nil when
+	// undefined.
+	Numeric *bool
+	// CaseFirst is which letter case orders first, or nil when undefined.
+	CaseFirst *CaseFirst
+	// Sensitivity is which differences between strings count as unequal, or nil
+	// when undefined.
+	Sensitivity *Sensitivity
+	// IgnorePunctuation is whether punctuation is skipped when comparing.
 	IgnorePunctuation bool
 }
 
@@ -59,6 +67,8 @@ type CollatorOptions struct {
 // options.
 type CollatorProvider interface {
 	LocaleProvider
+	// CompareWithOptions compares a and b under the locale tags and options,
+	// returning a negative, zero, or positive order.
 	CompareWithOptions(a, b string, tags []string, options *CollatorOptions) (int, error)
 }
 
@@ -81,6 +91,7 @@ const (
 
 func sLocaleCompare(vm *VM, this Value, args []Value, callee ObjID) (Value, error) {
 	return simple(vm, callee, this, args, []Hint{HintString}, func(vm *VM, s string, args []Value) (Value, error) {
+		// Read the string to compare against and the optional locales and options.
 		other, err := argStr(vm, "localeCompare", args, 0)
 		if err != nil {
 			return Undefined(), err
@@ -89,15 +100,23 @@ func sLocaleCompare(vm *VM, this Value, args []Value, callee ObjID) (Value, erro
 		if err != nil {
 			return Undefined(), err
 		}
+
+		// Without a locale provider, order by the UTF-16 code units of the NFC
+		// forms.
 		if vm.Locale == nil {
 			return NumberValue(float64(nfcOrder(s, other))), nil
 		}
+
+		// Compare through the provider, passing the options when it honours them.
 		var order int
 		if p, ok := vm.Locale.(CollatorProvider); ok {
 			order, err = p.CompareWithOptions(s, other, tags, options)
 		} else {
 			order, err = vm.Locale.Compare(s, other, tags)
 		}
+
+		// Report provider failures as a RangeError and return only the sign of the
+		// order.
 		if err != nil {
 			return Undefined(), vm.RangeError(err.Error())
 		}
@@ -116,14 +135,21 @@ func nfcOrder(a, b string) int {
 // collatorArgs returns the locale tags and resolved options of a localeCompare call; the options are nil when both
 // locales and options are undefined.
 func collatorArgs(vm *VM, args []Value) ([]string, *CollatorOptions, error) {
+	// Read the locales and options arguments; with neither given there is nothing
+	// to resolve.
 	locales, options := arg(args, 1), arg(args, 2)
 	if locales.IsUndefined() && options.IsUndefined() {
 		return nil, nil, nil
 	}
+
+	// Reject null for either argument.
 	if locales.Kind == KindNull || options.Kind == KindNull {
 		return nil, nil, vm.TypeError(
 			"String.localeCompare cannot take null locales or options; pass undefined for the defaults.")
 	}
+
+	// Decide which arguments are objects to read, and read the locale list from a
+	// locales object.
 	localeList := locales.Kind == KindObj && !vm.isNamespace(locales.Obj)
 	optionObj := options.Kind == KindObj && !vm.isNamespace(options.Obj)
 	var values []Value
@@ -134,6 +160,9 @@ func collatorArgs(vm *VM, args []Value) ([]string, *CollatorOptions, error) {
 		}
 		values = read
 	}
+
+	// Append the option values after the tags, reading object-valued boolean
+	// options as true.
 	tagCount := len(values)
 	if optionObj {
 		for i, key := range collatorOptionKeys {
@@ -148,10 +177,14 @@ func collatorArgs(vm *VM, args []Value) ([]string, *CollatorOptions, error) {
 			values = append(values, v)
 		}
 	}
+
+	// Convert every collected value to a string.
 	values, err := convertAll(vm, []Hint{HintString}, values)
 	if err != nil {
 		return nil, nil, err
 	}
+
+	// Take the tags from the locale list or from the single locale string.
 	var tags []Value
 	switch {
 	case localeList:
@@ -159,6 +192,8 @@ func collatorArgs(vm *VM, args []Value) ([]string, *CollatorOptions, error) {
 	case locales.Kind == KindStr:
 		tags = []Value{locales}
 	}
+
+	// Split out the option values and resolve them.
 	opts := make([]Value, optCount)
 	if optionObj {
 		copy(opts, values[tagCount:])
@@ -168,6 +203,8 @@ func collatorArgs(vm *VM, args []Value) ([]string, *CollatorOptions, error) {
 
 // readLocaleList reads the elements of an array-like locale list.
 func readLocaleList(vm *VM, list Value) ([]Value, error) {
+	// Read the length of the list, then each index up to it, refusing lists longer
+	// than the array limit.
 	lenVal, err := vm.Get(list, Key("length"))
 	if err != nil {
 		return nil, err
@@ -192,6 +229,7 @@ func readLocaleList(vm *VM, list Value) ([]Value, error) {
 
 // resolveCollator validates the locale tags and resolves the collator options.
 func resolveCollator(vm *VM, tagValues, opts []Value) ([]string, *CollatorOptions, error) {
+	// Check every locale tag, rejecting non-strings and malformed tags.
 	rangeErr := func(msg string) error { return vm.RangeError("String.localeCompare: " + msg) }
 	tags := make([]string, 0, len(tagValues))
 	for _, t := range tagValues {
@@ -203,6 +241,9 @@ func resolveCollator(vm *VM, tagValues, opts []Value) ([]string, *CollatorOption
 		}
 		tags = append(tags, t.Str)
 	}
+
+	// Define the helpers that read an option as an optional string and restrict it
+	// to a set of allowed values.
 	text := func(v Value) (*string, error) {
 		if v.IsUndefined() {
 			return nil, nil
@@ -211,6 +252,8 @@ func resolveCollator(vm *VM, tagValues, opts []Value) ([]string, *CollatorOption
 		return &s, err
 	}
 	choose := func(i int, allowed ...string) (*string, error) {
+		// Return the option text when it is allowed; otherwise report the allowed
+		// values in a RangeError.
 		t, err := text(opts[i])
 		if err != nil || t == nil || slices.Contains(allowed, *t) {
 			return t, err
@@ -225,6 +268,8 @@ func resolveCollator(vm *VM, tagValues, opts []Value) ([]string, *CollatorOption
 		}
 		return nil, rangeErr(fmt.Sprintf("%s must be either %s", collatorOptionKeys[i], said))
 	}
+
+	// Validate usage and localeMatcher.
 	usage, err := choose(optUsage, "sort", "search")
 	if err != nil {
 		return nil, nil, err
@@ -232,6 +277,8 @@ func resolveCollator(vm *VM, tagValues, opts []Value) ([]string, *CollatorOption
 	if _, err := choose(optLocaleMatcher, "lookup", "best fit"); err != nil {
 		return nil, nil, err
 	}
+
+	// Read the collation and require it to be well formed.
 	collation, err := text(opts[optCollation])
 	if err != nil {
 		return nil, nil, err
@@ -239,11 +286,15 @@ func resolveCollator(vm *VM, tagValues, opts []Value) ([]string, *CollatorOption
 	if collation != nil && !isWellFormedCollation(*collation) {
 		return nil, nil, rangeErr("collation is not a well-formed collation value")
 	}
+
+	// Read numeric as a boolean when it is present.
 	var numeric *bool
 	if !opts[optNumeric].IsUndefined() {
 		b := vm.Truthy(opts[optNumeric])
 		numeric = &b
 	}
+
+	// Validate caseFirst and sensitivity against their allowed values.
 	caseFirst, err := choose(optCaseFirst, "upper", "lower", "false")
 	if err != nil {
 		return nil, nil, err
@@ -252,6 +303,9 @@ func resolveCollator(vm *VM, tagValues, opts []Value) ([]string, *CollatorOption
 	if err != nil {
 		return nil, nil, err
 	}
+
+	// Build the resolved options, mapping the validated strings to their enum
+	// values.
 	resolved := &CollatorOptions{
 		Collation:         collation,
 		Numeric:           numeric,

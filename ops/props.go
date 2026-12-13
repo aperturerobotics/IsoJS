@@ -277,6 +277,8 @@ func (vm *VM) hostItemGet(id ID, getFn Value, key Atom, computed bool) (Value, e
 }
 
 func (vm *VM) hostItemSet(id ID, setFn Value, key Atom, val Value, computed bool) (bool, error) {
+	// Decline a write the host does not own: symbols, a missing hook, or a key the
+	// object already has.
 	if key <= SymLast || !vm.IsCallable(setFn) || vm.HasKey(id, key) {
 		return false, nil
 	}
@@ -291,6 +293,7 @@ func (vm *VM) hostItemSet(id ID, setFn Value, key Atom, val Value, computed bool
 }
 
 func (vm *VM) hostItemDelete(id ID, delFn Value, key Atom, computed bool) (bool, error) {
+	// Decline unless the object has a callable delete hook.
 	if !vm.IsCallable(delFn) {
 		return false, nil
 	}
@@ -363,6 +366,7 @@ func (vm *VM) inheritedAccessor(id ID, key Atom) (Value, bool) {
 }
 
 func (vm *VM) accessorWrite(pair, receiver Value, key Atom, val Value) error {
+	// A setter-less accessor rejects the write, naming the receiver.
 	var setter Value
 	if pair.Tag == TagObj {
 		setter = vm.Heap.Get(pair.ID).SetFn
@@ -407,6 +411,8 @@ func (vm *VM) ownFarElem(id ID, i int) (Value, bool) {
 }
 
 func (vm *VM) inheritedElem(id ID, i int) (Value, bool) {
+	// A far sparse element of the object itself wins, then the prototype's own key
+	// when it is interned.
 	if v, ok := vm.ownFarElem(id, i); ok {
 		return v, true
 	}
@@ -545,6 +551,7 @@ func isTraversableDataKind(k ObjKindTag) bool {
 }
 
 func (vm *VM) reachesContainer(container, start ID) bool {
+	// The walk only starts in an array, arguments or plain data object.
 	const inlineCap = 8
 	if !isTraversableDataKind(vm.Heap.Get(start).Kind) {
 		return false
@@ -557,6 +564,8 @@ func (vm *VM) reachesContainer(container, start ID) bool {
 	pLen := 1
 	sLen := 0
 
+	// Visit the pending objects depth first, stopping at the container and
+	// skipping those already seen.
 	for pLen > 0 {
 		pLen--
 		id := pending[pLen]
@@ -637,6 +646,8 @@ func (vm *VM) reachesContainerSlow(container, current ID, restPending, priorSeen
 		seen[id] = struct{}{}
 	}
 
+	// Visit the pending objects depth first, stopping at the container and
+	// skipping those already seen.
 	for len(pending) > 0 {
 		id := pending[len(pending)-1]
 		pending = pending[:len(pending)-1]
@@ -673,6 +684,8 @@ func (vm *VM) reachesContainerSlow(container, current ID, restPending, priorSeen
 
 // RejectCircular rejects storing v into container when container is reachable from v.
 func (vm *VM) RejectCircular(container ID, v Value, label string) error {
+	// A non-object cannot reach the container, the container itself closes a
+	// cycle, and an uncontained container needs no walk.
 	start, ok := v.AsObj()
 	if !ok {
 		return nil
@@ -725,6 +738,8 @@ func (vm *VM) Set(v Value, key Atom, val Value) error {
 }
 
 func (vm *VM) setComputed(v Value, key Atom, val Value, computed bool) error {
+	// Objects write directly, nullish values throw, and a primitive writes only
+	// through a setter it inherits.
 	switch v.Tag {
 	case TagObj:
 		return vm.setObjComputed(v.ID, key, val, computed)
@@ -770,6 +785,7 @@ func (vm *VM) SetObj(id ID, key Atom, val Value) error {
 }
 
 func (vm *VM) setObjComputed(id ID, key Atom, val Value, computed bool) error {
+	// Promises refuse new keys and host item objects try their set hook first.
 	o := vm.Heap.Get(id)
 	switch o.Kind {
 	case KindPromise:
@@ -783,6 +799,8 @@ func (vm *VM) setObjComputed(id ID, key Atom, val Value, computed bool) error {
 		}
 	}
 
+	// Mark the stored value as contained and cache the key facts the kind-specific
+	// rules need.
 	vm.Heap.MarkContained(val)
 	o = vm.Heap.Get(id)
 	flags := o.Flags
@@ -850,6 +868,8 @@ func (vm *VM) setObjComputed(id ID, key Atom, val Value, computed bool) error {
 		return nil
 	}
 
+	// Reaching here the key is new: an inherited setter runs, a built-in accessor
+	// may refuse, and a non-extensible object rejects the new key.
 	if pair, ok := vm.inheritedAccessor(id, key); ok {
 		return vm.accessorWrite(pair, ObjVal(id), key, val)
 	}
@@ -865,6 +885,8 @@ func (vm *VM) setObjComputed(id ID, key Atom, val Value, computed bool) error {
 }
 
 func (vm *VM) setArrayIndex(id ID, key Atom, i int, val Value) error {
+	// A frozen array rejects the write, and an existing element is overwritten in
+	// place.
 	o := vm.Heap.Get(id)
 	flags := o.Flags
 	if flags&ObjFrozen != 0 {
@@ -903,6 +925,7 @@ func (vm *VM) setArrayIndex(id ID, key Atom, i int, val Value) error {
 }
 
 func (vm *VM) setArrayLength(id ID, key Atom, val Value) error {
+	// A frozen array rejects the write, and the new length is read as a number.
 	o := vm.Heap.Get(id)
 	if o.Flags&ObjFrozen != 0 {
 		return vm.readOnlyError(key)
@@ -990,6 +1013,8 @@ func (vm *VM) notExtensibleError(key Atom) error {
 
 // SetElem performs a computed bracket write (v[k] = val) with fast paths for typed and dense arrays.
 func (vm *VM) SetElem(v, k, val Value) error {
+	// Namespace objects reject numeric and symbol keys, and typed arrays and dense
+	// arrays take integer writes without the general path.
 	if v.Tag == TagObj && (k.Tag == TagNum || k.Tag == TagSym) && vm.isNamespace(v.ID) {
 		return vm.namespaceKeyError(v.ID)
 	}
@@ -1037,6 +1062,7 @@ func (vm *VM) SetElem(v, k, val Value) error {
 }
 
 func (vm *VM) writePastEnd(id ID, i int, val Value) {
+	// Only arrays grow past their end.
 	o := vm.Heap.Get(id)
 	if o.Kind != KindArray {
 		return
@@ -1065,6 +1091,8 @@ func (vm *VM) Define(id ID, key Atom, val Value) {
 }
 
 func (vm *VM) defineOther(id ID, key Atom, val Value) {
+	// An index write on an array lands in the dense items, past the end, or in the
+	// sparse properties, and any other key is a field.
 	idx, isIndex := vm.Atoms.Index(key)
 	o := vm.Heap.Get(id)
 	if o.Kind == KindArray && isIndex {
@@ -1100,12 +1128,15 @@ func (vm *VM) Delete(v Value, key Atom) (bool, error) {
 }
 
 func (vm *VM) deleteComputed(v Value, key Atom, computed bool) (bool, error) {
+	// A primitive takes the primitive delete rules, and an object is checked for
+	// the hooks of its kind.
 	if v.Tag != TagObj {
 		return vm.deletePrimitive(v, key)
 	}
 	id := v.ID
 	o := vm.Heap.Get(id)
 
+	// Exotic objects and host item objects handle the delete themselves.
 	if o.Kind == KindExotic && vm.Hooks.ExoticDelete != nil {
 		if handled, ok, err := vm.Hooks.ExoticDelete(vm, id, key); handled {
 			return ok, err
@@ -1122,6 +1153,7 @@ func (vm *VM) deleteComputed(v Value, key Atom, computed bool) (bool, error) {
 		return false, vm.typeError(fmt.Sprintf("Cannot delete property '%s'.", vm.KeyText(key)))
 	}
 
+	// Cache the key facts the kind-specific rules need.
 	flags := o.Flags
 	idx, isIndex := vm.Atoms.Index(key)
 	fixed := flags&(ObjFrozen|ObjSealed) != 0
@@ -1194,6 +1226,7 @@ func (vm *VM) deleteComputed(v Value, key Atom, computed bool) (bool, error) {
 		}
 	}
 
+	// A refused delete throws, and otherwise the property is removed.
 	if refused {
 		return false, vm.typeError(fmt.Sprintf("Cannot delete property '%s'.", vm.KeyText(key)))
 	}
@@ -1282,6 +1315,8 @@ func (vm *VM) HasOwn(id ID, key Atom) bool {
 
 // InstanceOf implements the JavaScript instanceof operator (v instanceof c).
 func (vm *VM) InstanceOf(v, c Value) (bool, error) {
+	// The right side must be a callable with a prototype object, and a non-object
+	// left side is never an instance.
 	if c.Tag != TagObj || !vm.IsCallable(c) || vm.isNamespace(c.ID) {
 		return false, vm.typeError("The right-hand side of 'instanceof' is not callable.")
 	}
@@ -1318,6 +1353,8 @@ func (vm *VM) ArrayLen(id ID) int {
 }
 
 func (vm *VM) sparseSet(id ID, key Atom, i int, val Value) {
+	// Mark the array sparse, store the element, and extend the length when it lies
+	// past the end.
 	curLen := vm.ArrayLen(id)
 	o := vm.Heap.Get(id)
 	o.Flags |= ObjSparse
@@ -1329,6 +1366,7 @@ func (vm *VM) sparseSet(id ID, key Atom, i int, val Value) {
 
 // SparseTail returns the sorted (index, value) entries stored past the dense prefix of array id.
 func (vm *VM) SparseTail(id ID) []SparseEntry {
+	// Collect the integer-keyed properties and order them by index.
 	o := vm.Heap.Get(id)
 	var tail []SparseEntry
 	for i := range o.Props.Items {
@@ -1344,6 +1382,8 @@ func (vm *VM) SparseTail(id ID) []SparseEntry {
 }
 
 func (vm *VM) unsparse(id ID, n int) {
+	// Remember the sparse tail, then drop the integer keys and the explicit length
+	// from the properties.
 	tail := vm.SparseTail(id)
 	lk := vm.Names.Length
 	o := vm.Heap.Get(id)
@@ -1358,6 +1398,8 @@ func (vm *VM) unsparse(id ID, n int) {
 	})
 	o.Flags &^= ObjSparse
 
+	// Only arrays have dense items to rebuild: resize to the target length with
+	// holes, then restore the tail entries that fit.
 	if o.Kind != KindArray {
 		return
 	}
@@ -1378,6 +1420,8 @@ func (vm *VM) unsparse(id ID, n int) {
 
 // Densify converts a sparse array back to dense storage, failing if its length exceeds MaxArrayLen.
 func (vm *VM) Densify(id ID) error {
+	// A dense array needs no work, a length above the maximum fails, and otherwise
+	// the tail folds back into the items.
 	if vm.Heap.Get(id).Flags&ObjSparse == 0 {
 		return nil
 	}
@@ -1416,6 +1460,8 @@ func (vm *VM) unawaited() error {
 // OwnKeys returns an object's own enumerable string keys in ECMAScript property order
 // (array indices ascending, then string keys in insertion order).
 func (vm *VM) OwnKeys(id ID) []Atom {
+	// A namespace lists the names its host supplies, or none when there is no hook
+	// or it fails.
 	if vm.isNamespace(id) {
 		if vm.Hooks.NamespaceNames != nil {
 			names, err := vm.Hooks.NamespaceNames(vm, id)
@@ -1426,6 +1472,7 @@ func (vm *VM) OwnKeys(id ID) []Atom {
 		return nil
 	}
 
+	// Arrays, arguments and exotic objects list their indices first.
 	var out []Atom
 	o := vm.Heap.Get(id)
 	switch o.Kind {
@@ -1469,21 +1516,24 @@ func (vm *VM) OwnKeys(id ID) []Atom {
 	// Functions place enumerable length and name ahead of other string keys.
 	if o.Kind == KindClosure || o.Kind == KindNative {
 		lk, nk := vm.Names.Length, vm.Names.Name
-		var lead []Atom
-		for _, candidate := range []Atom{lk, nk} {
-			if slices.Contains(strs, candidate) {
-				lead = append(lead, candidate)
+		hasLen, hasName := false, false
+		filtered := strs[:0]
+		for _, k := range strs {
+			switch k {
+			case lk:
+				hasLen = true
+			case nk:
+				hasName = true
+			default:
+				filtered = append(filtered, k)
 			}
 		}
-		if len(lead) > 0 {
-			filtered := strs[:0]
-			for _, k := range strs {
-				if !slices.Contains(lead, k) {
-					filtered = append(filtered, k)
-				}
-			}
-			strs = filtered
-			out = append(out, lead...)
+		strs = filtered
+		if hasLen {
+			out = append(out, lk)
+		}
+		if hasName {
+			out = append(out, nk)
 		}
 	}
 	out = append(out, strs...)
@@ -1492,6 +1542,8 @@ func (vm *VM) OwnKeys(id ID) []Atom {
 
 // OwnEntries returns own enumerable string key-value pairs in property order.
 func (vm *VM) OwnEntries(id ID) []Entry {
+	// Plain objects and errors with only named data properties are read directly,
+	// skipping the key ordering.
 	o := vm.Heap.Get(id)
 	if o.Kind == KindOrdinary || o.Kind == KindError {
 		simple := true
@@ -1523,6 +1575,7 @@ func (vm *VM) OwnEntries(id ID) []Entry {
 
 // OwnSymbolEntries returns own enumerable well-known symbol entries of id.
 func (vm *VM) OwnSymbolEntries(id ID) []Entry {
+	// Gather the enumerable well-known symbol keys and read each value.
 	o := vm.Heap.Get(id)
 	var keys []Atom
 	for i := range o.Props.Items {
@@ -1556,6 +1609,8 @@ func (vm *VM) CopyProps(target ID, src Value, excluded []Atom) error {
 		return slices.Contains(excluded, k)
 	}
 
+	// Copy by source type: objects copy their own properties and strings copy
+	// their code units.
 	switch src.Tag {
 	case TagObj:
 		id := src.ID
@@ -1707,6 +1762,7 @@ func WithoutHoles(items []Value) []Value {
 // Props is an insertion-ordered list of own properties, indexed by key once
 // it grows past a few entries.
 type Props struct {
+	// Items is the properties in insertion order.
 	Items []Prop
 	index map[Atom]int
 }

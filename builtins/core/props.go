@@ -55,6 +55,8 @@ func (p *Props) GetEntry(key Atom) (PropEntry, bool) {
 
 // Clone returns a deep copy of the property table.
 func (p *Props) Clone() Props {
+	// Return an empty table when there are no entries, otherwise copy the entries
+	// and rebuild the key index.
 	if len(p.entries) == 0 {
 		return Props{}
 	}

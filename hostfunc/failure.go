@@ -2,8 +2,11 @@ package hostfunc
 
 // Failure represents a structured diagnostic failure with a kind, message, and suggestions.
 type Failure struct {
-	Kind        string
-	Message     HostString
+	// Kind names the category of the failure.
+	Kind string
+	// Message describes the failure.
+	Message HostString
+	// Suggestions lists suggested fixes.
 	Suggestions []HostString
 }
 

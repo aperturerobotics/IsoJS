@@ -13,7 +13,8 @@ import (
 
 const (
 	flagOrder  = "dgimsuvy"
-	escapeHint = "To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. \"\\\\(\") or test for them with String.includes instead."
+	escapeHint = "To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash " +
+		"(e.g. \"\\\\(\") or test for them with String.includes instead."
 
 	// Canonical bit positions within flagOrder ("dgimsuvy").
 	flagIdxIgnoreCase  = 2
@@ -27,13 +28,18 @@ const (
 type CompileErrorKind uint8
 
 const (
+	// CompileErrorFlags means the flags were not valid.
 	CompileErrorFlags CompileErrorKind = iota
+	// CompileErrorPattern means the pattern was not valid.
 	CompileErrorPattern
 )
 
 // CompileError reports why a regular expression failed to compile.
 type CompileError struct {
-	Kind   CompileErrorKind
+	// Kind says which part of the call failed.
+	Kind CompileErrorKind
+	// Reason is the description of the pattern error, set for a
+	// CompileErrorPattern.
 	Reason string
 }
 
@@ -150,6 +156,8 @@ func Setup(vm *runtime.VM) {
 
 // escapeSource normalizes empty patterns to "(?:)" and escapes unescaped slashes/newlines.
 func escapeSource(pattern string) string {
+	// Return the empty pattern as (?:), then copy the pattern, escaping a slash
+	// and a line break unless a backslash already escapes it.
 	if pattern == "" {
 		return "(?:)"
 	}
@@ -189,6 +197,7 @@ func quoteJSON(s string) string {
 
 // NewRegExp compiles pattern and flags and allocates a RegExp object on vm.
 func NewRegExp(vm *runtime.VM, pattern, flags string) (runtime.Value, error) {
+	// Compile the pattern and describe a failure as a SyntaxError.
 	re, ordered, cerr := Compile(pattern, flags)
 	if cerr != nil {
 		if cerr.Kind == CompileErrorFlags {
@@ -315,6 +324,7 @@ func Inspect(vm *runtime.VM, id runtime.Id) string {
 
 // CloneRegExp allocates a fresh RegExp with the same pattern and flags and lastIndex reset to 0.
 func CloneRegExp(vm *runtime.VM, id runtime.Id) runtime.Value {
+	// Copy the pattern and flags into a new data record with lastIndex 0.
 	r := regexpData(vm, id)
 	copyData := &RegExpData{
 		Source:    r.Source,
@@ -358,6 +368,7 @@ func regexpCtor(vm *runtime.VM, this runtime.Value, args []runtime.Value, callee
 		return NewRegExp(vm, pattern, flags)
 	}
 
+	// Convert the arguments to text, and build a RegExp from them.
 	pattern := ""
 	if !patArg.IsUndef() {
 		var err error
@@ -378,6 +389,9 @@ func regexpCtor(vm *runtime.VM, this runtime.Value, args []runtime.Value, callee
 }
 
 func regexpEscape(vm *runtime.VM, _ runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Escape the string as RegExp.escape does: a leading letter or digit and the
+	// punctuation of the grammar become escapes, and whitespace becomes a hex or
+	// Unicode escape.
 	v := runtime.Arg(args, 0)
 	if v.Kind != runtime.KindStr {
 		return runtime.UndefValue(), vm.TypeError("RegExp.escape requires a string argument")
@@ -444,6 +458,9 @@ func execRaw(vm *runtime.VM, id runtime.Id, subject *Subject) *Match {
 		start = int(li)
 	}
 
+	// Run the search from the start index, and update lastIndex for a global or
+	// sticky regexp: to the end of the match, or to zero when it failed or a
+	// sticky match was not at the start.
 	m := Find(r.Regex, r.FullUnicode(), subject, start)
 	if m == nil || (sticky && m.Start != start) {
 		if global || sticky {
@@ -535,6 +552,8 @@ func matchToArray(vm *runtime.VM, subject *Subject, m *Match, includeIndices boo
 }
 
 func reExec(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Require a RegExp receiver and a string argument, and answer with the match
+	// array or null.
 	id, ok := AsRegExp(vm, this)
 	if !ok {
 		return runtime.UndefValue(), vm.TypeError("RegExp.prototype.exec requires a RegExp receiver")
@@ -552,6 +571,8 @@ func reExec(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.
 }
 
 func reTest(vm *runtime.VM, this runtime.Value, args []runtime.Value, _ runtime.Id) (runtime.Value, error) {
+	// Require a RegExp receiver and a string argument, and answer whether it
+	// matches.
 	id, ok := AsRegExp(vm, this)
 	if !ok {
 		return runtime.UndefValue(), vm.TypeError("RegExp.prototype.test requires a RegExp receiver")

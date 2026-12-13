@@ -8,10 +8,14 @@ import (
 // Surface holds all methods, live accessors, optional body surface, and suspend
 // guard constructed when a StreamingResponse crosses into a program.
 type Surface struct {
-	Methods  []NamedMethod
+	// Methods lists the methods of the response.
+	Methods []NamedMethod
+	// BodyUsed reads whether the body has been used.
 	BodyUsed Getter
-	Body     *BodySurface
-	Held     *SuspendGuard
+	// Body is the body surface, or nil when the response has no body.
+	Body *BodySurface
+	// Held keeps the VM from suspending while the body can still deliver data.
+	Held *SuspendGuard
 }
 
 // Method looks up a response method by JavaScript name (e.g. "text", "clone").
@@ -162,6 +166,8 @@ func buildBodySurface(handle *streamHandle, epoch Epoch, held *SuspendGuard) *Bo
 			return nil, false
 		}
 		closedFn := newAsyncFunc("", 0, held, func(ctx context.Context, _ []HostValue) HostResult {
+			// Observe the epoch, then wait for the reader's closed state outside
+			// the lock.
 			handle.mu.Lock()
 			handle.s.observe(epoch.Load())
 			attached := handle.s.hasReader && handle.s.reader == readerID
@@ -187,6 +193,7 @@ func buildBodySurface(handle *streamHandle, epoch Epoch, held *SuspendGuard) *Bo
 		})},
 	}
 
+	// Build the async iterator and return the assembled body surface.
 	iterateFn := buildAsyncIteratorFunc(handle, epoch, held)
 	return &BodySurface{
 		Locked:      isLocked,
@@ -234,6 +241,8 @@ func buildReaderObject(handle *streamHandle, epoch Epoch, readerID uint64, held 
 		return handle.runOp(ctx, epoch, streamOp{kind: opCancelReader, id: readerID, reason: firstArg(args)})
 	})
 	releaseFn := newSyncFunc("releaseLock", 0, held, func([]HostValue) HostResult {
+		// Release the reader's lock and return the reader object with its read,
+		// cancel and releaseLock methods.
 		handle.mu.Lock()
 		handle.s.observe(epoch.Load())
 		handle.s.release(readerID)

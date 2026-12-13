@@ -268,7 +268,10 @@ type redactedError struct {
 	err error
 }
 
+// Error returns the redacted message.
 func (e *redactedError) Error() string { return e.msg }
+
+// Unwrap returns the original error.
 func (e *redactedError) Unwrap() error { return e.err }
 
 func runProcess(spec execSpec) (result execResult, err error) {
@@ -314,6 +317,9 @@ func runProcess(spec execSpec) (result execResult, err error) {
 		_ = stderrR.Close()
 		_ = stderrW.Close()
 	}
+
+	// Point the command's output at the pipes and open its stdin pipe when it has
+	// input.
 	cmd.Stdout = stdoutW
 	cmd.Stderr = stderrW
 	var stdinPipe io.WriteCloser
@@ -363,6 +369,7 @@ func runProcess(spec execSpec) (result execResult, err error) {
 	timer := time.NewTimer(spec.timeout)
 	defer timer.Stop()
 
+	// Take the exit result, or kill the child when the timeout fires.
 	var waitErr error
 	select {
 	case waitErr = <-waitCh:
@@ -376,6 +383,8 @@ func runProcess(spec execSpec) (result execResult, err error) {
 
 	// Drain stdout and stderr within the remaining timeout budget.
 	collect := func(ch <-chan pipeResult) (pipeResult, bool) {
+		// Wait for the result until the deadline, taking a result that is already
+		// there once time is up.
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
 			select {
@@ -471,6 +480,8 @@ func ProcessNamespace(cwd string, secrets Secrets, fsScope FsScope) core.HostVal
 			timeout = execTimeout(millis)
 		}
 
+		// Collect the options in a spec, and clear its secrets unless the spec is
+		// handed off.
 		spec := execSpec{
 			cwd:     runDir,
 			timeout: timeout,
@@ -490,6 +501,7 @@ func ProcessNamespace(cwd string, secrets Secrets, fsScope FsScope) core.HostVal
 			return rev.Bytes, nil
 		}
 
+		// Reveal each argument of the command, refusing NUL bytes.
 		for _, item := range itemsOf(argAt(args, 0)) {
 			argText, ok := textFrom(&item)
 			if !ok {
@@ -508,6 +520,7 @@ func ProcessNamespace(cwd string, secrets Secrets, fsScope FsScope) core.HostVal
 			return core.Now(core.Undefined(), typeError("process.exec takes the command as an array of strings: the program, then its arguments"))
 		}
 
+		// Reveal each environment variable, refusing bad names and NUL bytes.
 		for _, entry := range entriesOf(fieldOf(options, "env")) {
 			if entry.Key == "" || strings.Contains(entry.Key, "=") || strings.IndexByte(entry.Key, 0) >= 0 {
 				return core.Now(core.Undefined(), typeError("an environment variable name is non-empty and has no '=' or NUL"))
@@ -526,6 +539,7 @@ func ProcessNamespace(cwd string, secrets Secrets, fsScope FsScope) core.HostVal
 			spec.env = append(spec.env, envEntry{name: entry.Key, value: revealed})
 		}
 
+		// Reveal the stdin bytes, if given.
 		if stdinBytes, ok := bytesFrom(fieldOf(options, "stdin")); ok {
 			revealed, err := reveal(stdinBytes)
 			if err != nil {
@@ -535,15 +549,21 @@ func ProcessNamespace(cwd string, secrets Secrets, fsScope FsScope) core.HostVal
 			spec.hasIn = true
 		}
 
+		// Check the working directory against the scope when the scope is
+		// restricted.
 		if fsScope.IsRestricted() {
 			if _, err := fsScope.ResolveDir(cwd, spec.cwd); err != nil {
 				return core.Now(core.Undefined(), ioError(err, "process.exec"))
 			}
 		}
 
+		// Keep a redacted program name for errors and hand the spec to the
+		// asynchronous run.
 		program := validUTF8OrLossy(redactBytes(append([]byte(nil), spec.argv[0]...), spec.secrets))
 		handedOff = true
 		return runAsync(func() (core.HostValue, error) {
+			// Run the process and fail when it cannot start or runs past its
+			// timeout.
 			ran, err := runProcess(spec)
 			if err != nil {
 				return core.Undefined(), ioError(err, fmt.Sprintf("process.exec %s", program))

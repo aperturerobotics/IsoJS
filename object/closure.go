@@ -7,9 +7,11 @@ import (
 // Closure is a program function: its prototype, captured cells, and bindings.
 type Closure struct {
 	// Proto and Upvals are shared, not copied, by Clone.
-	Proto  *FuncProto
+	Proto *FuncProto
+	// Upvals holds the captured cells.
 	Upvals []uint32
-	This   value.Value
+	// This is the this an arrow function keeps from the frame that made it.
+	This value.Value
 	// Home is the object a method was defined on, which super reads from;
 	// undefined for others.
 	Home value.Value

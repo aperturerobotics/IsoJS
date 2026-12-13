@@ -9,8 +9,10 @@ import (
 // Options[i] is the value of NumberOptionsNames[i], or nil when the option was absent.
 type NumberLocaleRequest struct {
 	// Method names the calling built-in (e.g. "Number.prototype.toLocaleString") for error messages.
-	Method  string
-	Tags    []string
+	Method string
+	// Tags holds the locale tags, as text.
+	Tags []string
+	// Options holds the option values, indexed like NumberOptionsNames.
 	Options []*Prim
 }
 
@@ -25,6 +27,8 @@ func (r *NumberLocaleRequest) get(name string) *Prim {
 
 // getString implements GetOption for a string: one of allowed (if non-empty), or a RangeError with errMsg.
 func (r *NumberLocaleRequest) getString(name string, allowed []string, errMsg string) (string, bool, *LocaleError) {
+	// Return absent when the option is missing, then read it as text and require
+	// one of the allowed values.
 	val := r.get(name)
 	if val == nil {
 		return "", false, nil
@@ -41,6 +45,8 @@ func (r *NumberLocaleRequest) getString(name string, allowed []string, errMsg st
 
 // getNumber implements GetNumberOption: an integer in [minVal, maxVal] (floored), or a RangeError.
 func (r *NumberLocaleRequest) getNumber(name string, minVal, maxVal float64) (float64, bool, *LocaleError) {
+	// Return absent when the option is missing, then read it as a number and
+	// require it to be in range.
 	val := r.get(name)
 	if val == nil {
 		return 0, false, nil

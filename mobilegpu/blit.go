@@ -17,6 +17,8 @@ type Blit struct {
 
 // Draw encodes a full-screen triangle blit from from into to.
 func (b *Blit) Draw(dev *Dev, encoder wgpu.CommandEncoder, from, to wgpu.Texture, format wgpu.TextureFormat) {
+	// Make the resources of this device generation on first use or after a device
+	// change.
 	if !b.hasMade || b.gen != dev.Generation {
 		b.layout = dev.Device.CreateBindGroupLayout([]wgpu.BindGroupLayoutEntry{
 			{Binding: 0, Visibility: wgpu.ShaderStageFragment, Kind: "texture"},
@@ -31,6 +33,8 @@ func (b *Blit) Draw(dev *Dev, encoder wgpu.CommandEncoder, from, to wgpu.Texture
 		b.hasMade = true
 		b.pipelines = make(map[wgpu.TextureFormat]wgpu.RenderPipeline)
 	}
+
+	// Find or make the render pipeline for the target format.
 	pipeline, ok := b.pipelines[format]
 	if !ok {
 		pl := dev.Device.CreatePipelineLayout([]wgpu.BindGroupLayout{b.layout})
@@ -47,11 +51,15 @@ func (b *Blit) Draw(dev *Dev, encoder wgpu.CommandEncoder, from, to wgpu.Texture
 		pipeline = dev.Device.CreateRenderPipeline(desc)
 		b.pipelines[format] = pipeline
 	}
+
+	// Bind the source texture and the sampler.
 	srcView := from.CreateView(wgpu.ViewDescriptor{})
 	group := dev.Device.CreateBindGroup(b.layout, []wgpu.BindGroupEntry{
 		{Binding: 0, View: srcView},
 		{Binding: 1, Sampler: b.sampler},
 	})
+
+	// Draw one full-screen triangle into the target, clearing it first.
 	dstView := to.CreateView(wgpu.ViewDescriptor{})
 	pass := encoder.BeginRenderPass(wgpu.RenderPassDescriptor{
 		Label: "blit",

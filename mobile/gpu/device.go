@@ -12,42 +12,90 @@ import (
 type Backend string
 
 const (
-	BackendMetal  Backend = "Metal"
+	// BackendMetal is the Metal API, used on Apple platforms.
+	BackendMetal Backend = "Metal"
+	// BackendVulkan is the Vulkan API, used on Linux and Android.
 	BackendVulkan Backend = "Vulkan"
 )
 
 // Limits holds the WebGPU device limits required by the canvas specification.
 type Limits struct {
-	MaxTextureDimension1D               uint32
-	MaxTextureDimension2D               uint32
-	MaxTextureDimension3D               uint32
-	MaxTextureArrayLayers               uint32
-	MaxBindGroups                       uint32
-	MaxBindingsPerBindGroup             uint32
+	// MaxTextureDimension1D is the largest width of a 1D texture.
+	MaxTextureDimension1D uint32
+	// MaxTextureDimension2D is the largest width or height of a 2D texture.
+	MaxTextureDimension2D uint32
+	// MaxTextureDimension3D is the largest width, height or depth of a 3D texture.
+	MaxTextureDimension3D uint32
+	// MaxTextureArrayLayers is the most layers a 2D texture array has.
+	MaxTextureArrayLayers uint32
+	// MaxBindGroups is the most bind groups a pipeline layout has.
+	MaxBindGroups uint32
+	// MaxBindingsPerBindGroup is the most bindings in one bind group.
+	MaxBindingsPerBindGroup uint32
+	// MaxDynamicUniformBuffersPerPipeline is the most dynamic uniform buffers in a
+	// pipeline layout.
 	MaxDynamicUniformBuffersPerPipeline uint32
+	// MaxDynamicStorageBuffersPerPipeline is the most dynamic storage buffers in a
+	// pipeline layout.
 	MaxDynamicStorageBuffersPerPipeline uint32
-	MaxSampledTexturesPerShaderStage    uint32
-	MaxSamplersPerShaderStage           uint32
-	MaxStorageBuffersPerShaderStage     uint32
-	MaxStorageTexturesPerShaderStage    uint32
-	MaxUniformBuffersPerShaderStage     uint32
-	MaxUniformBufferBindingSize         uint32
-	MaxStorageBufferBindingSize         uint32
-	MinUniformBufferOffsetAlignment     uint32
-	MinStorageBufferOffsetAlignment     uint32
-	MaxVertexBuffers                    uint32
-	MaxBufferSize                       uint64
-	MaxVertexAttributes                 uint32
-	MaxVertexBufferArrayStride          uint32
-	MaxInterStageShaderVariables        uint32
-	MaxColorAttachments                 uint32
-	MaxColorAttachmentBytesPerSample    uint32
-	MaxComputeWorkgroupStorageSize      uint32
-	MaxComputeInvocationsPerWorkgroup   uint32
-	MaxComputeWorkgroupSizeX            uint32
-	MaxComputeWorkgroupSizeY            uint32
-	MaxComputeWorkgroupSizeZ            uint32
-	MaxComputeWorkgroupsPerDimension    uint32
+	// MaxSampledTexturesPerShaderStage is the most sampled textures a shader stage
+	// uses.
+	MaxSampledTexturesPerShaderStage uint32
+	// MaxSamplersPerShaderStage is the most samplers a shader stage uses.
+	MaxSamplersPerShaderStage uint32
+	// MaxStorageBuffersPerShaderStage is the most storage buffers a shader stage
+	// uses.
+	MaxStorageBuffersPerShaderStage uint32
+	// MaxStorageTexturesPerShaderStage is the most storage textures a shader stage
+	// uses.
+	MaxStorageTexturesPerShaderStage uint32
+	// MaxUniformBuffersPerShaderStage is the most uniform buffers a shader stage
+	// uses.
+	MaxUniformBuffersPerShaderStage uint32
+	// MaxUniformBufferBindingSize is the largest size of a uniform buffer binding,
+	// in bytes.
+	MaxUniformBufferBindingSize uint32
+	// MaxStorageBufferBindingSize is the largest size of a storage buffer binding,
+	// in bytes.
+	MaxStorageBufferBindingSize uint32
+	// MinUniformBufferOffsetAlignment is the alignment of a uniform buffer
+	// binding's offset, in bytes; the device must offer no more.
+	MinUniformBufferOffsetAlignment uint32
+	// MinStorageBufferOffsetAlignment is the alignment of a storage buffer
+	// binding's offset, in bytes; the device must offer no more.
+	MinStorageBufferOffsetAlignment uint32
+	// MaxVertexBuffers is the most vertex buffers a pipeline reads.
+	MaxVertexBuffers uint32
+	// MaxBufferSize is the largest size of a buffer, in bytes.
+	MaxBufferSize uint64
+	// MaxVertexAttributes is the most vertex attributes a pipeline reads.
+	MaxVertexAttributes uint32
+	// MaxVertexBufferArrayStride is the largest stride of a vertex buffer's array,
+	// in bytes.
+	MaxVertexBufferArrayStride uint32
+	// MaxInterStageShaderVariables is the most variables passed between the vertex
+	// and fragment stages.
+	MaxInterStageShaderVariables uint32
+	// MaxColorAttachments is the most color attachments in a render pass.
+	MaxColorAttachments uint32
+	// MaxColorAttachmentBytesPerSample is the most bytes per sample all color
+	// attachments of a render pass take.
+	MaxColorAttachmentBytesPerSample uint32
+	// MaxComputeWorkgroupStorageSize is the most workgroup storage a compute
+	// shader uses, in bytes.
+	MaxComputeWorkgroupStorageSize uint32
+	// MaxComputeInvocationsPerWorkgroup is the most invocations in one compute
+	// workgroup.
+	MaxComputeInvocationsPerWorkgroup uint32
+	// MaxComputeWorkgroupSizeX is the largest X size of a compute workgroup.
+	MaxComputeWorkgroupSizeX uint32
+	// MaxComputeWorkgroupSizeY is the largest Y size of a compute workgroup.
+	MaxComputeWorkgroupSizeY uint32
+	// MaxComputeWorkgroupSizeZ is the largest Z size of a compute workgroup.
+	MaxComputeWorkgroupSizeZ uint32
+	// MaxComputeWorkgroupsPerDimension is the most workgroups a compute dispatch
+	// runs in one dimension.
+	MaxComputeWorkgroupsPerDimension uint32
 }
 
 // DeviceLimits returns the minimum WebGPU limits required for GPU canvases.
@@ -143,6 +191,8 @@ func Under(required, has Limits) string {
 		}
 	}
 
+	// Compare each limit with what the device has, taking the two alignment limits
+	// as upper bounds and the rest as lower bounds.
 	entries := []struct {
 		name      string
 		want, got uint64

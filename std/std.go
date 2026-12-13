@@ -8,8 +8,6 @@ import (
 	"github.com/aperturerobotics/isojs/core"
 )
 
-var _ core.Extension = (*Std)(nil)
-
 // BootStatement is the statement a program starts with to install standard library globals
 // when the embedder does not use the runtime's cached boot modules.
 const BootStatement = "__std_boot();"
@@ -17,21 +15,32 @@ const BootStatement = "__std_boot();"
 // librarySource is the JavaScript half of the standard library compiled once per process.
 const librarySource = "({ __std_ready: true });"
 
-var (
-	libraryOnce   sync.Once
-	libraryCached core.CompiledModule
-	libraryErr    string
-)
+// libraryCache holds the library module compiled once, or the message of the diagnostic that
+// stopped it compiling.
+type libraryCache struct {
+	once sync.Once
+	mod  core.CompiledModule
+	err  string
+}
+
+// get compiles the library module on the first call and returns the same result afterwards.
+func (c *libraryCache) get() (core.CompiledModule, string) {
+	c.once.Do(func() {
+		c.mod, c.err = compileLibraryModule(core.NewRuntime())
+	})
+	return c.mod, c.err
+}
+
+// library is the process-wide library module cache.
+var library libraryCache
 
 func libraryModule() (core.CompiledModule, error) {
 	// Compile the shared JavaScript library module once per process.
-	libraryOnce.Do(func() {
-		libraryCached, libraryErr = compileLibraryModule(core.NewRuntime())
-	})
-	if libraryErr != "" {
-		return core.CompiledModule{}, &StdError{Kind: ErrSource, Message: libraryErr}
+	mod, msg := library.get()
+	if msg != "" {
+		return core.CompiledModule{}, &StdError{Kind: ErrSource, Message: msg}
 	}
-	return libraryCached, nil
+	return mod, nil
 }
 
 // compileLibraryModule compiles the library module with rt, returning the diagnostic's
@@ -62,12 +71,19 @@ func DefaultHost() Host {
 type Part uint8
 
 const (
+	// PartFetch enables the fetch namespace.
 	PartFetch Part = iota
+	// PartCrypto enables the crypto namespace.
 	PartCrypto
+	// PartEnv enables the env namespace.
 	PartEnv
+	// PartFs enables the fs namespace.
 	PartFs
+	// PartProcess enables the process namespace.
 	PartProcess
+	// PartTime enables the time namespace.
 	PartTime
+	// PartCompression enables the compress and zip namespaces.
 	PartCompression
 	partCount
 )
@@ -169,11 +185,13 @@ func WithParts(host Host, parts []Part) (*Std, error) {
 		}
 	}
 
+	// Take the shared library module.
 	module, err := libraryModule()
 	if err != nil {
 		return nil, err
 	}
 
+	// Compile the parts manifest module for the selected parts.
 	partsSource := formatPartsSource(partNames)
 	partsModule, diag := core.NewRuntime().CompileModule(partsSource, "std:parts")
 	if diag != nil {
@@ -326,9 +344,11 @@ func (s *Std) nativeNamespace() core.HostValue {
 		partValues[i] = core.StringValue(p.String())
 	}
 
+	// Start the namespace with the names of the enabled parts.
 	native := make([]core.HostField, 0, len(s.parts)+3)
 	native = append(native, core.HostField{Key: "parts", Value: core.ArrayValue(partValues)})
 
+	// Add the namespace of each enabled part.
 	for _, p := range s.parts {
 		switch p {
 		case PartFetch:
@@ -393,3 +413,5 @@ func envNamespace(host *Host) core.HostValue {
 	})
 	return core.ObjectValue(core.HostField{Key: "get", Value: getFn})
 }
+
+var _ core.Extension = (*Std)(nil)

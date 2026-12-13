@@ -12,8 +12,13 @@ const OffloadAfter = time.Millisecond
 // Offload holds a run's offload timing and the Home channel used to hand host work back
 // to the driving goroutine while computing on a worker.
 type Offload struct {
-	At   *time.Time
-	Due  bool
+	// At is when the run's current compute stretch began, or nil when it is not
+	// computing.
+	At *time.Time
+	// Due is set once the stretch has run past OffloadAfter.
+	Due bool
+	// Home is the handle for host work handed back to the driving goroutine, or
+	// nil when the run is not offloaded.
 	Home *Home
 }
 
@@ -149,6 +154,7 @@ func (q *homeQueue) close() {
 	q.items = nil
 	q.head = 0
 
+	// Detach the waker and broadcast so blocked receivers observe the closed queue.
 	wake := q.wake
 	q.wake = nil
 	q.cond.Broadcast()
@@ -191,6 +197,7 @@ type awaitAdapter struct {
 	once  sync.Once
 }
 
+// Poll polls the inner future and, once it is ready, delivers the result to the worker's reply channel.
 func (a *awaitAdapter) Poll(wake func()) (any, bool) {
 	// Poll the underlying future and forward the completed value to the waiting worker.
 	res, ready := a.inner.Poll(wake)
@@ -204,6 +211,7 @@ func (a *awaitAdapter) Poll(wake func()) (any, bool) {
 	return nil, true
 }
 
+// Cancel cancels the inner future and closes the reply channel exactly once.
 func (a *awaitAdapter) Cancel() {
 	// Cancel the inner future and close the reply channel so the worker unblocks.
 	a.once.Do(func() {
@@ -248,22 +256,28 @@ func runComputeCatchPanic(r *Running, home *Home) (msg toHomeMsg) {
 
 // computeRun executes one stretch of VM compute on the worker goroutine.
 func computeRun(r *Running, home *Home) {
-	// Enter CPU accounting and install the Home handle for the duration of the compute stretch.
+	// A run without a VM has nothing to compute.
 	if r == nil || r.VM == nil {
 		return
 	}
+
+	// Enter CPU accounting and install the Home handle for the duration of the compute stretch.
 	vm := r.VM
 	if vm.CPU != nil {
 		vm.CPU.Enter()
 	}
 	vm.StackBudget = RunStackBudget
 	vm.Host.OffloadState().Home = home
+
+	// Resume the continuation hook, then drive the VM unless it suspended again.
 	if vm.OnContinue != nil {
 		vm.OnContinue(vm)
 	}
 	if !vm.Suspended && vm.OnDrive != nil {
 		vm.OnDrive(vm)
 	}
+
+	// Drop the Home handle and leave CPU accounting.
 	vm.Host.OffloadState().Home = nil
 	if vm.CPU != nil {
 		vm.CPU.Leave(false)

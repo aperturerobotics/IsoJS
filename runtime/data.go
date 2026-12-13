@@ -3,11 +3,17 @@ package runtime
 // Data is JSON-like host data that preserves unpaired surrogates and supports
 // iterative deep cloning without stack overflow on deeply nested values.
 type Data struct {
-	Kind   DataKind
-	Bool   bool
-	Num    float64
-	Str    HostString
-	Array  []Data
+	// Kind selects which payload field is meaningful.
+	Kind DataKind
+	// Bool is the payload of a boolean.
+	Bool bool
+	// Num is the payload of a number.
+	Num float64
+	// Str is the payload of a string.
+	Str HostString
+	// Array is the payload of an array.
+	Array []Data
+	// Object is the payload of an object.
 	Object []DataEntry
 }
 

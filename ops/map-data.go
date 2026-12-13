@@ -2,9 +2,11 @@ package ops
 
 // MapData is the insertion-ordered table behind a Map or Set.
 type MapData struct {
+	// Entries holds the slots in insertion order, deleted ones as tombstones.
 	Entries []MapEntry
-	Live    int
-	index   map[MapKey]int
+	// Live is the number of entries that are not deleted.
+	Live  int
+	index map[MapKey]int
 }
 
 // NewMapData returns an empty table.
@@ -35,6 +37,8 @@ func (m *MapData) Set(key MapKey, raw, val Value) {
 
 // Delete removes key, reporting whether it was present.
 func (m *MapData) Delete(key MapKey) bool {
+	// Forget the key and leave a tombstone where its entry was, so iteration
+	// positions hold; nothing is done for a missing key.
 	i, ok := m.index[key]
 	if !ok {
 		return false

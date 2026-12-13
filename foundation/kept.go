@@ -2,6 +2,7 @@ package foundation
 
 // Kept holds Data on behalf of a host (such as metadata or durable call payloads).
 type Kept struct {
+	// Data is the retained data.
 	Data Data
 }
 

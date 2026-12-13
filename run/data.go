@@ -8,11 +8,17 @@ import (
 
 // Data is a JSON-like value exchanged with the host.
 type Data struct {
-	Kind   DataKind
-	Bool   bool
+	// Kind selects which of the other fields holds the value.
+	Kind DataKind
+	// Bool is the value of a DataBool.
+	Bool bool
+	// Number is the value of a DataNumber.
 	Number float64
-	Str    HostString
-	Items  []Data
+	// Str is the value of a DataString.
+	Str HostString
+	// Items holds the elements of a DataArray.
+	Items []Data
+	// Fields holds the key and value pairs of a DataObject.
 	Fields []DataField
 }
 

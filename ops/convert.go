@@ -14,8 +14,11 @@ import (
 type Hint uint8
 
 const (
+	// HintDefault is the hint to use when the operation has no preference.
 	HintDefault Hint = iota
+	// HintNumber is the hint to prefer a number.
 	HintNumber
+	// HintString is the hint to prefer a string.
 	HintString
 )
 
@@ -396,6 +399,8 @@ func (vm *VM) concatIDs(x, y StrID) (Value, error) {
 }
 
 func (vm *VM) bigBinary(op ArithOp, pa, pb Value) (Value, error) {
+	// Both operands must be BigInts; the result is a new BigInt, and division or
+	// remainder by zero is a RangeError.
 	if pa.Tag != TagBig || pb.Tag != TagBig {
 		return Value{}, vm.typeError("Cannot mix BigInt and other types, use explicit conversions.")
 	}
@@ -437,6 +442,8 @@ func (vm *VM) Add(a, b Value) (Value, error) {
 		return vm.concatStrings(value.NumToString(a.Num), vm.Atoms.Get(b.Str))
 	}
 
+	// Convert both operands to primitives in order, since either conversion may
+	// throw.
 	if err := vm.DataOperands(a, b); err != nil {
 		return Value{}, err
 	}
@@ -448,6 +455,9 @@ func (vm *VM) Add(a, b Value) (Value, error) {
 	if err != nil {
 		return Value{}, err
 	}
+
+	// Concatenate as strings when either primitive is a string; symbols cannot be
+	// converted.
 	if pa.Tag == TagStr || pb.Tag == TagStr {
 		if pa.Tag == TagSym || pb.Tag == TagSym {
 			return Value{}, vm.typeError("Cannot convert a symbol to a string")
@@ -462,9 +472,14 @@ func (vm *VM) Add(a, b Value) (Value, error) {
 		}
 		return vm.concatIDs(x, y)
 	}
+
+	// Add as BigInts when either primitive is a BigInt, which also rejects mixing
+	// them with numbers.
 	if pa.Tag == TagBig || pb.Tag == TagBig {
 		return vm.bigBinary(ArithAdd, pa, pb)
 	}
+
+	// Otherwise add the primitives as numbers.
 	x, err := vm.operandNumber(pa)
 	if err != nil {
 		return Value{}, err
@@ -596,6 +611,7 @@ func parseJSBigInt(s string) (*big.Int, bool) {
 }
 
 func (vm *VM) bigLessThan(pa, pb Value) (bool, bool, error) {
+	// Two BigInts compare directly.
 	if pa.Tag == TagBig && pb.Tag == TagBig {
 		return vm.Heap.BigInts[pa.ID].Cmp(vm.Heap.BigInts[pb.ID]) < 0, true, nil
 	}
@@ -625,7 +641,7 @@ func (vm *VM) bigLessThan(pa, pb Value) (bool, bool, error) {
 		return cmp > 0, true, nil
 	}
 
-	// Compare BigInt with Number using exact rational comparison.
+	// Compare the BigInt with a Number exactly, as rationals; NaN is unordered and infinities order by sign.
 	numVal, err := vm.operandNumber(other)
 	if err != nil {
 		return false, false, err
@@ -639,6 +655,9 @@ func (vm *VM) bigLessThan(pa, pb Value) (bool, bool, error) {
 	if math.IsInf(numVal, -1) {
 		return !bigOnLeft, true, nil
 	}
+
+	// Compare the two as exact rationals, ordering the BigInt by which side it
+	// came from.
 	bigRat := new(big.Rat).SetInt(bigVal)
 	numRat := new(big.Rat).SetFloat64(numVal)
 	cmp := bigRat.Cmp(numRat)
@@ -650,6 +669,8 @@ func (vm *VM) bigLessThan(pa, pb Value) (bool, bool, error) {
 
 // LessThan implements ECMAScript IsLessThan, returning (less, valid, err) where valid=false indicates NaN.
 func (vm *VM) LessThan(a, b Value, leftFirst bool) (bool, bool, error) {
+	// Convert both operands to numbers in the order the caller asked for, since
+	// conversion has effects.
 	var pa, pb Value
 	var err error
 	if leftFirst {
@@ -671,12 +692,17 @@ func (vm *VM) LessThan(a, b Value, leftFirst bool) (bool, bool, error) {
 			return false, false, err
 		}
 	}
+
+	// Two strings compare by UTF-16 code units, and a BigInt operand takes the
+	// mixed comparison.
 	if pa.Tag == TagStr && pb.Tag == TagStr {
 		return Cmp16(vm.Atoms.Get(pa.Str), vm.Atoms.Get(pb.Str)) < 0, true, nil
 	}
 	if pa.Tag == TagBig || pb.Tag == TagBig {
 		return vm.bigLessThan(pa, pb)
 	}
+
+	// Otherwise compare as numbers, where NaN is unordered.
 	x, err := vm.operandNumber(pa)
 	if err != nil {
 		return false, false, err
@@ -692,6 +718,9 @@ func (vm *VM) LessThan(a, b Value, leftFirst bool) (bool, bool, error) {
 }
 
 func (vm *VM) bigLooseEq(a, b Value) (bool, error) {
+	// Pick out the BigInt and its partner, then compare for equality by the
+	// partner's type: a string parses as a BigInt, and a number must be a finite
+	// integer.
 	var bigVal *big.Int
 	var other Value
 	if a.Tag == TagBig {

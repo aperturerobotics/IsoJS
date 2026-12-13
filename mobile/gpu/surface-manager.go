@@ -69,6 +69,7 @@ func (m *SurfaceManager) Clear() {
 
 // Stop releases all surfaces and frames when a run ends.
 func (m *SurfaceManager) Stop() {
+	// Drop the attached surfaces, frames and queued failures.
 	m.mu.Lock()
 	clear(m.attached)
 	clear(m.frames)
@@ -85,6 +86,7 @@ func (m *SurfaceManager) RecordFailure(key, why string) {
 
 // DrainFailures returns and clears all pending surface failures.
 func (m *SurfaceManager) DrainFailures() []surfaceFailure {
+	// Take the queued failures and leave the queue empty.
 	m.mu.Lock()
 	out := m.failures
 	m.failures = nil
@@ -108,6 +110,7 @@ func (m *SurfaceManager) Stats() GpuStats {
 
 // Pixels returns readback pixels for canvas key if available.
 func (m *SurfaceManager) Pixels(key string) (uint32, uint32, []byte, bool) {
+	// Copy the key's pixels so the caller does not share the buffer.
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	buf, ok := m.pixels[key]

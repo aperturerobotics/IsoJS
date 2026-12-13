@@ -2,8 +2,11 @@ package hostfunc
 
 // DurableFunction represents a host function whose work persists across suspend and resume.
 type DurableFunction struct {
-	Start      DurableStartFunc
-	Wait       DurableWaitFunc
+	// Start starts the durable work.
+	Start DurableStartFunc
+	// Wait waits for the durable work to finish.
+	Wait DurableWaitFunc
+	// Cancel cancels the durable work.
 	Cancel     DurableCancelFunc
 	properties []HostProperty
 }

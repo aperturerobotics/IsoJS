@@ -45,6 +45,7 @@ func (s *Scheduler) Schedule(at time.Time, fire Fire) {
 	}
 	s.mu.Unlock()
 
+	// Wake the worker when the new entry is due before every queued one.
 	if earliest {
 		s.signal()
 	}
@@ -62,6 +63,7 @@ func (s *Scheduler) Close() {
 	started := s.started
 	s.mu.Unlock()
 
+	// Wake the worker and wait for it to exit.
 	if started {
 		s.signal()
 		<-s.done

@@ -7,9 +7,13 @@ import (
 
 // RegExpData stores the compiled regular expression and mutable lastIndex state.
 type RegExpData struct {
-	Source    string
-	Flags     string
-	Regex     *regexp.Regexp
+	// Source is the pattern text as RegExp.prototype.source reports it.
+	Source string
+	// Flags is the flags in canonical order.
+	Flags string
+	// Regex is the compiled pattern.
+	Regex *regexp.Regexp
+	// LastIndex is the index at which the next global or sticky match starts.
 	LastIndex float64
 }
 

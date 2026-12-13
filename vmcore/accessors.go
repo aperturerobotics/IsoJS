@@ -93,8 +93,10 @@ var ErrReadAhead = errors.New("isojs: program getters must be read ahead")
 
 // MissingRead is a program getter a built-in met but has not read yet.
 type MissingRead struct {
+	// Receiver is the value the program getter is read from.
 	Receiver value.Value
-	Key      object.Atom
+	// Key is the property key of the getter.
+	Key object.Atom
 }
 
 // addMissing appends a read to list unless it is there already.
@@ -287,6 +289,8 @@ func (vm *VM) SymbolAccessor(id value.Id, key object.Atom) bool {
 // CompanionValue reads the built-in accessor key for receiver, or returns
 // Uninit when the accessor does not serve it.
 func (vm *VM) CompanionValue(receiver value.Value, key object.Atom) value.Value {
+	// A symbol serves only its description; anything else must be a heap object
+	// that may be a built-in size accessor or an exotic property.
 	if receiver.Kind == value.KindSym {
 		if key == vm.Names.Description {
 			return vm.AllocStr(vm.Strings.Text(value.StrId(receiver.Sym)))
@@ -356,11 +360,16 @@ func (vm *VM) CheckedNative(r Result) Result {
 // caller to run, after which the body runs again from the start. So body
 // must be repeatable until it finishes.
 func (vm *VM) WithReads(body func(*VM) (value.Value, error)) ReadsOutcome {
+	// Open a read round: set aside the outer round's missing reads and run the
+	// body one level deeper.
 	outer := vm.Reads.Missing
 	vm.Reads.Missing = nil
 	vm.Reads.Depth++
 	v, err := body(vm)
 	vm.Reads.Depth--
+
+	// Close the round and restore the outer list; the body's outcome stands only
+	// if no getter was missing.
 	missing := vm.Reads.Missing
 	vm.Reads.Missing = outer
 	if len(missing) == 0 {
@@ -409,6 +418,8 @@ func (vm *VM) Reading(body func(*VM) (value.Value, error)) (value.Value, error) 
 // and a data property, or no property, becomes an accessor with only this
 // half.
 func (vm *VM) DefineAccessorHalf(id value.Id, key object.Atom, setter bool, f value.Value, enumerable bool) {
+	// Start from the existing accessor's halves, or from two undefined halves, and
+	// replace the half being defined.
 	a := object.Accessor{Get: value.Undef(), Set: value.Undef()}
 	if p, ok := vm.Heap[id].Props.Prop(key); ok && p.Flags&object.FlagAccessor != 0 {
 		a = vm.Pair(p.Value())
@@ -501,6 +512,8 @@ func (vm *VM) AccessorLabel(pairVal value.Value) string {
 // Peek is [[Get]] of key on id for display and diagnostics, which never run
 // program code: a program getter reads as undefined.
 func (vm *VM) Peek(id value.Id, key object.Atom) value.Value {
+	// Read with program code held off, and drop any getter the read reached so it
+	// shows as undefined.
 	outer := vm.OpAccess
 	vm.OpAccess = true
 	v := vm.GetObj(id, key)
@@ -535,6 +548,8 @@ func (vm *VM) takeSetterHit() Optional[value.Value] {
 // ShownEntries returns id's own enumerable string-keyed properties for
 // display, which runs no program code: a program accessor shows as its label.
 func (vm *VM) ShownEntries(id value.Id) []ShownEntry {
+	// Without program accessors on the object, the plain own entries are the
+	// display entries; otherwise each key is checked for a program accessor.
 	if vm.Heap[id].Flags&object.FlagAccessors == 0 {
 		entries := vm.OwnEntries(id)
 		out := make([]ShownEntry, len(entries))
@@ -580,6 +595,8 @@ func (vm *VM) ShownProperty(id value.Id, key object.Atom) (v value.Value, label 
 // getter met is not called here, but pushed as a call for the step to return,
 // so it runs from a frame of its own.
 func (vm *VM) GetStepping(id value.Id, key object.Atom) (Got, error) {
+	// Read with the getter call held off, so a program getter is returned as a
+	// call to make rather than run.
 	outer := vm.OpAccess
 	vm.OpAccess = true
 	v := vm.GetObj(id, key)
@@ -589,6 +606,8 @@ func (vm *VM) GetStepping(id value.Id, key object.Atom) (Got, error) {
 
 // GetSteppingValue is GetStepping for any value, read as Get reads it.
 func (vm *VM) GetSteppingValue(v value.Value, key object.Atom) (Got, error) {
+	// Read through the generic Get, which may throw; a throw is the step's error
+	// and any getter hit with it is dropped.
 	outer := vm.OpAccess
 	vm.OpAccess = true
 	r := vm.Get(v, key)
@@ -613,6 +632,8 @@ func (vm *VM) got(v, receiver value.Value) Got {
 // GetCalling is [[Get]] of key on id calling a program getter here, inline,
 // to completion.
 func (vm *VM) GetCalling(id value.Id, key object.Atom) Result {
+	// Read with the getter call held off, then run a program getter, if the read
+	// met one, to completion with the object as this.
 	outer := vm.OpAccess
 	vm.OpAccess = true
 	v := vm.GetObj(id, key)
@@ -627,6 +648,8 @@ func (vm *VM) GetCalling(id value.Id, key object.Atom) Result {
 
 // GetCallingValue is GetCalling for any value, read as Get reads it.
 func (vm *VM) GetCallingValue(v value.Value, key object.Atom) Result {
+	// Read through the generic Get, then run a program getter, if it met one and
+	// the read did not throw, to completion with the value as this.
 	outer := vm.OpAccess
 	vm.OpAccess = true
 	r := vm.Get(v, key)
@@ -729,6 +752,8 @@ func (vm *VM) EnterSetterDrop(s, receiver, v value.Value) error {
 // CopyByFrame copies the sources' own enumerable properties to target by a
 // copy frame (see CopyStep) in the given mode, leaving excluded keys out.
 func (vm *VM) CopyByFrame(mode int, target value.Value, sources []value.Value, excluded []object.Atom) Result {
+	// Gather the sources into an array and the excluded keys into another, then
+	// start the copy frame with its slots at their initial values.
 	list := value.ObjVal(vm.NewArray(sources))
 	skip := value.Undef()
 	if len(excluded) > 0 {
@@ -767,6 +792,8 @@ func (vm *VM) elementAttrs(id value.Id) (writable, enumerable, configurable bool
 // object's elements, a function's name and length, a built-in accessor (whose
 // halves become its companions from then on), or an ordinary property.
 func (vm *VM) OwnSlotOf(id value.Id, key object.Atom) (OwnSlot, bool) {
+	// Take the object's flags and the key's index form, then answer from its
+	// kind's own exotic slots, if it has one for key.
 	o := &vm.Heap[id]
 	flags := o.Flags
 	fixedAll := flags&(object.FlagFrozen|object.FlagSealed) != 0
@@ -803,6 +830,8 @@ func (vm *VM) OwnSlotOf(id value.Id, key object.Atom) (OwnSlot, bool) {
 		}
 	}
 
+	// Find the ordinary property, settle a pending stack property, and turn a
+	// built-in accessor into its companions the first time it is described.
 	i, ok := o.Props.Find(key)
 	if !ok {
 		return OwnSlot{}, false
@@ -820,6 +849,9 @@ func (vm *VM) OwnSlotOf(id value.Id, key object.Atom) (OwnSlot, bool) {
 		own.Flags = object.FlagAccessor
 		return OwnSlot{Accessor: true, Get: get, Set: set, Configurable: !fixedAll}, true
 	}
+
+	// Describe the ordinary property: an accessor gives its halves, a data
+	// property its value and attributes.
 	slot := OwnSlot{
 		Enumerable:   p.Flags&object.FlagEnumerable != 0,
 		Configurable: p.Flags&object.FlagFixed == 0 && !fixedAll,
@@ -838,6 +870,7 @@ func (vm *VM) OwnSlotOf(id value.Id, key object.Atom) (OwnSlot, bool) {
 // length, then integer keys ascending (before a function's length and name),
 // other string keys in insertion order, and symbol keys.
 func (vm *VM) OwnPropertyKeys(id value.Id) []object.Atom {
+	// A namespace's names come from the host and it has no other own keys.
 	o := &vm.Heap[id]
 	if _, isNS := o.Kind.(*object.KindNamespace); isNS {
 		if vm.NamespaceNames != nil {
@@ -845,7 +878,11 @@ func (vm *VM) OwnPropertyKeys(id value.Id) []object.Atom {
 		}
 		return nil
 	}
+
+	// Collect the element indices of an array, arguments object, or bytes view,
+	// skipping holes.
 	var out, leading []object.Atom
+	var leadsLength, leadsName bool
 	_, isArray := o.Kind.(*object.KindArray)
 	isFn := vm.isFunction(id)
 	var items []value.Value
@@ -867,15 +904,21 @@ func (vm *VM) OwnPropertyKeys(id value.Id) []object.Atom {
 			out = append(out, vm.Strings.Intern(strconv.Itoa(i)))
 		}
 	}
+
+	// A function's length and name lead the string keys unless they were deleted.
 	if isFn {
 		if _, own := o.Props.Find(vm.Names.Length); own || o.Flags&object.FlagLengthDeleted == 0 {
 			leading = append(leading, vm.Names.Length)
+			leadsLength = true
 		}
 		if _, own := o.Props.Find(vm.Names.Name); own || o.Flags&object.FlagNameDeleted == 0 {
 			leading = append(leading, vm.Names.Name)
+			leadsName = true
 		}
 	}
 
+	// Sort the ordinary properties into integer keys, other string keys, and
+	// symbols, leaving out the leading keys already placed.
 	type indexed struct {
 		i   uint32
 		key object.Atom
@@ -884,7 +927,7 @@ func (vm *VM) OwnPropertyKeys(id value.Id) []object.Atom {
 	var strs, syms []object.Atom
 	for _, p := range o.Props.Items.Slice() {
 		switch {
-		case slices.Contains(leading, p.Key):
+		case leadsLength && p.Key == vm.Names.Length, leadsName && p.Key == vm.Names.Name:
 		case IsSymbolAtom(p.Key):
 			syms = append(syms, p.Key)
 		default:
@@ -912,6 +955,9 @@ func (vm *VM) OwnPropertyKeys(id value.Id) []object.Atom {
 // ToPropertyDescriptor converts a program's descriptor object, reading each
 // field through its chain in the order the language reads them.
 func (vm *VM) ToPropertyDescriptor(v value.Value) (Descriptor, error) {
+	// An object that is not a namespace is required; then read each descriptor
+	// field in the language's order, so reads with side effects happen in that
+	// order.
 	id, ok := v.AsObj()
 	if !ok || vm.IsNamespace(id) {
 		return Descriptor{}, vm.typeErr("Property description must be an object: %s", vm.DescribeValue(v))
@@ -977,6 +1023,8 @@ func (vm *VM) GetOwnPropertyDescriptor(id value.Id, key object.Atom) value.Value
 // DescriptorObject is FromPropertyDescriptor: an object holding slot's fields,
 // or undefined when ok is false.
 func (vm *VM) DescriptorObject(slot OwnSlot, ok bool) value.Value {
+	// An absent property gives undefined; otherwise build the object with the
+	// accessor or data fields and then the shared attributes.
 	if !ok {
 		return value.Undef()
 	}
@@ -996,6 +1044,8 @@ func (vm *VM) DescriptorObject(slot OwnSlot, ok bool) value.Value {
 // DefineProperty is DefinePropertyOrThrow: it defines id's own property key
 // as desc describes, or fails with a TypeError.
 func (vm *VM) DefineProperty(id value.Id, key object.Atom, desc Descriptor) error {
+	// For an object value, refuse a circular result first; then define the
+	// property and explain the refusal.
 	if desc.Value != nil && desc.Value.Kind == value.KindObj {
 		label := "Object assignment result"
 		if _, isArray := vm.Heap[id].Kind.(*object.KindArray); isArray {
@@ -1023,6 +1073,8 @@ func (vm *VM) DefineProperty(id value.Id, key object.Atom, desc Descriptor) erro
 // whose attributes differ from their array's shared ones). Everything is
 // checked before anything changes.
 func (vm *VM) DefineOwnProperty(id value.Id, key object.Atom, desc Descriptor) (bool, error) {
+	// Refuse when the property cannot be added or changed, then dispatch an
+	// element or length definition to its exotic handler.
 	current, exists := vm.OwnSlotOf(id, key)
 	if !exists && vm.Heap[id].Flags&object.FlagNonExtensible != 0 {
 		return false, nil
@@ -1054,7 +1106,7 @@ func (vm *VM) DefineOwnProperty(id value.Id, key object.Atom, desc Descriptor) (
 			// An argument with other attributes, or made an accessor, becomes
 			// an ordinary property.
 			slot := vm.applied(cur, desc)
-			if !slot.Accessor && slot.Writable && slot.Enumerable && slot.Configurable {
+			if !slot.Accessor && slot.attrs() == allDataAttrs {
 				k.Items[index] = slot.Value
 				vm.markContained(slot.Value)
 				return true, nil
@@ -1071,6 +1123,9 @@ func (vm *VM) DefineOwnProperty(id value.Id, key object.Atom, desc Descriptor) (
 // compatible reports whether desc may change current; a configurable current
 // may change in any way.
 func (vm *VM) compatible(current OwnSlot, desc Descriptor) bool {
+	// A configurable property may change freely; otherwise forbid making it
+	// configurable or changing its enumerability, then check what a fixed property
+	// still allows.
 	switch {
 	case current.Configurable:
 		return true
@@ -1118,6 +1173,8 @@ func created(desc Descriptor, enumerable, configurable bool) OwnSlot {
 // applied is the property desc makes: a new one, or current with desc's
 // fields applied, where a change of kind keeps only the attributes.
 func (vm *VM) applied(current *OwnSlot, desc Descriptor) OwnSlot {
+	// A property made from nothing starts from desc alone; otherwise merge desc
+	// into current, starting over when the kind changes.
 	if current == nil {
 		return created(desc, boolOr(desc.Enumerable, false), boolOr(desc.Configurable, false))
 	}
@@ -1145,6 +1202,8 @@ func (vm *VM) applied(current *OwnSlot, desc Descriptor) OwnSlot {
 
 // writeSlot stores slot as id's ordinary own property key.
 func (vm *VM) writeSlot(id value.Id, key object.Atom, slot OwnSlot) {
+	// Translate the slot's attributes to flags, then keep the accessor pair or the
+	// data value and store it.
 	var flags uint8
 	if slot.Enumerable {
 		flags |= object.FlagEnumerable
@@ -1171,6 +1230,9 @@ func (vm *VM) writeSlot(id value.Id, key object.Atom, slot OwnSlot) {
 // defineElement defines an array element: elements have no slots of their
 // own, so only data with the array's shared attributes fits.
 func (vm *VM) defineElement(id value.Id, i uint32, current *OwnSlot, desc Descriptor) (bool, error) {
+	// Reject an accessor element, take the element's current attributes as
+	// defaults, require them to equal the array's shared ones, then store a given
+	// value.
 	if desc.IsAccessor() {
 		return false, throwErr(vm.TypeError(elementAccessorMessage))
 	}
@@ -1190,6 +1252,8 @@ func (vm *VM) defineElement(id value.Id, i uint32, current *OwnSlot, desc Descri
 
 // defineByte defines an indexed element on a KindBytes view.
 func (vm *VM) defineByte(id value.Id, i uint32, key object.Atom, desc Descriptor) (bool, error) {
+	// Reject an accessor, refuse an index past the view, require the attributes a
+	// bytes element always has, then write a given value.
 	if desc.IsAccessor() {
 		return false, throwErr(vm.TypeError(elementAccessorMessage))
 	}
@@ -1214,6 +1278,8 @@ func (vm *VM) defineByte(id value.Id, i uint32, key object.Atom, desc Descriptor
 // defineLength defines an array's length: its value, or making it read-only,
 // which the shared element attributes cannot hold apart from freezing.
 func (vm *VM) defineLength(id value.Id, desc Descriptor) (bool, error) {
+	// Refuse what a fixed length cannot do, then apply a given value: unchanged is
+	// fine, a frozen array refuses, anything else resizes the array.
 	if desc.IsAccessor() || boolOr(desc.Configurable, false) || boolOr(desc.Enumerable, false) {
 		return false, nil
 	}
@@ -1320,6 +1386,8 @@ func SetterDropStep(vm *VM, fr Frame, in Input) (NativeStep, error) {
 // it meets, and for Object.assign each program setter on the target's chain,
 // is called from a frame of its own, so it may wait and be suspended.
 func CopyStep(vm *VM, fr Frame, in Input) (NativeStep, error) {
+	// Take the pending call kind out of the frame and handle the input; a throw
+	// ends the copy and a getter's return is stored as the key's value.
 	calling := fr.Index(vm, copySlotCalling)
 	fr.SetIndex(vm, copySlotCalling, copyCallNone)
 	switch in.Kind {
@@ -1402,6 +1470,8 @@ func CopyStep(vm *VM, fr Frame, in Input) (NativeStep, error) {
 // does. For Object.assign meeting a program setter it returns that call as
 // the step to make, with ok set.
 func (vm *VM) copyValue(fr Frame, v value.Value) (step NativeStep, ok bool, err error) {
+	// Read the key just copied and the target; then store the value as the mode
+	// does: entries and values append, assign sets, and the rest define.
 	kv, _ := vm.listItem(fr.Get(vm, copySlotKeys), fr.Index(vm, copySlotKeyI)-1)
 	k, err := vm.ToPropertyKey(kv)
 	if err != nil {
@@ -1471,6 +1541,7 @@ func (vm *VM) copyNextSource(fr Frame, i int) {
 
 // listItem returns item i of the internal array list.
 func (vm *VM) listItem(list value.Value, i int) (value.Value, bool) {
+	// Item i of list when list is an array in range, otherwise false.
 	id, ok := list.AsObj()
 	if !ok || int(id) >= len(vm.Heap) {
 		return value.Undef(), false

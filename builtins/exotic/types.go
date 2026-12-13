@@ -8,17 +8,29 @@ import (
 type Kind uint8
 
 const (
+	// KindOrdinary is an ordinary object with no exotic behavior.
 	KindOrdinary Kind = iota
+	// KindRegExp is a RegExp.
 	KindRegExp
+	// KindBytes is a byte buffer or typed array.
 	KindBytes
+	// KindTextDecoder is a TextDecoder.
 	KindTextDecoder
+	// KindURL is a URL.
 	KindURL
+	// KindSearchParams is a URLSearchParams.
 	KindSearchParams
+	// KindMap is a Map.
 	KindMap
+	// KindSet is a Set.
 	KindSet
+	// KindDate is a Date.
 	KindDate
+	// KindWeakMap is a WeakMap.
 	KindWeakMap
+	// KindWeakSet is a WeakSet.
 	KindWeakSet
+	// KindHeaders is a Headers.
 	KindHeaders
 )
 
@@ -47,18 +59,26 @@ type ObjID uint32
 type ValueKind uint8
 
 const (
+	// ValueUndefined is the undefined value.
 	ValueUndefined ValueKind = iota
+	// ValueNumber is a number held in Num.
 	ValueNumber
+	// ValueString is a string held in Str.
 	ValueString
+	// ValueObj is an object reference held in Obj.
 	ValueObj
 )
 
 // Value represents a dynamically typed runtime value.
 type Value struct {
+	// Kind says which of the other fields holds the value.
 	Kind ValueKind
-	Num  float64
-	Str  string
-	Obj  ObjID
+	// Num holds the number when Kind is ValueNumber.
+	Num float64
+	// Str holds the string when Kind is ValueString.
+	Str string
+	// Obj holds the heap index when Kind is ValueObj.
+	Obj ObjID
 }
 
 // NumberValue constructs a numeric Value.
@@ -83,34 +103,61 @@ func (v Value) IsObj() bool {
 
 // RegExpHooks supplies RegExp-specific property and inspection behavior.
 type RegExpHooks interface {
+	// GetProp reads a RegExp accessor, reporting false when key is an ordinary
+	// property.
 	GetProp(vm *VM, id ObjID, key Atom) (Value, bool)
+	// SetProp writes a RegExp accessor, reporting false when key is an ordinary
+	// property.
 	SetProp(vm *VM, id ObjID, key Atom, val Value) (bool, error)
+	// Inspect returns the console representation of a RegExp.
 	Inspect(vm *VM, id ObjID) string
 }
 
 // BytesHooks supplies byte-buffer, typed-array, and TextDecoder behavior.
 type BytesHooks interface {
+	// GetProp reads an indexed element or accessor of a byte buffer, reporting
+	// false when key is an ordinary property.
 	GetProp(vm *VM, id ObjID, key Atom) (Value, bool)
+	// DecoderProp reads a TextDecoder accessor, reporting false when key is an
+	// ordinary property.
 	DecoderProp(vm *VM, id ObjID, key Atom) (Value, bool)
+	// SetProp writes an indexed element or accessor, reporting false when key is
+	// an ordinary property.
 	SetProp(vm *VM, id ObjID, key Atom, val Value) (bool, error)
+	// HasOwn reports whether key is an own indexed element.
 	HasOwn(vm *VM, id ObjID, key Atom) bool
+	// IndexLen returns the number of indexed elements.
 	IndexLen(vm *VM, id ObjID) int
+	// Inspect returns the console representation of the byte buffer.
 	Inspect(vm *VM, id ObjID) string
+	// JSONValue returns the value to serialize in place of the byte buffer, where
+	// boundary is true when serialization crosses the host boundary.
 	JSONValue(vm *VM, id ObjID, boundary bool) (Value, error)
 }
 
 // WebHooks supplies URL, URLSearchParams, and Headers behavior.
 type WebHooks interface {
+	// URLGet reads a URL accessor, reporting false when key is an ordinary
+	// property.
 	URLGet(vm *VM, id ObjID, key Atom) (Value, bool)
+	// URLSet writes a URL accessor, reporting false when key is an ordinary
+	// property.
 	URLSet(vm *VM, id ObjID, key Atom, val Value) (bool, error)
+	// URLHref returns the URL as a string.
 	URLHref(vm *VM, id ObjID) string
+	// ParamsSize returns the number of search parameters.
 	ParamsSize(vm *VM, id ObjID) int
+	// ParamsText returns the serialized search parameters.
 	ParamsText(vm *VM, id ObjID) string
+	// HeadersInspect returns the console representation of a Headers.
 	HeadersInspect(vm *VM, id ObjID) string
+	// HeadersObject returns the plain object a Headers serializes as.
 	HeadersObject(vm *VM, id ObjID) Value
 }
 
 // DateHooks supplies Date formatting behavior.
 type DateHooks interface {
+	// Display returns the console representation of a Date with the given time
+	// value.
 	Display(millis float64) string
 }

@@ -7,7 +7,10 @@ import (
 
 // Frame is a canvas's newest rendered texture and its device generation.
 type Frame struct {
+	// Texture is the rendered texture.
 	Texture wgpu.Texture
-	Alpha   gpu.AlphaMode
-	Dev     *Dev
+	// Alpha is how the texture's alpha composites.
+	Alpha gpu.AlphaMode
+	// Dev is the device generation the texture belongs to.
+	Dev *Dev
 }

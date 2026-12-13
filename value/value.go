@@ -20,27 +20,43 @@ type StrId = uint32
 type Kind uint8
 
 const (
+	// KindUndef is the undefined value kind.
 	KindUndef Kind = iota
+	// KindNull is the null value kind.
 	KindNull
+	// KindBool is the boolean value kind.
 	KindBool
+	// KindNum is the number value kind.
 	KindNum
+	// KindStr is the string value kind.
 	KindStr
+	// KindObj is the object value kind.
 	KindObj
+	// KindSym is the symbol value kind.
 	KindSym
+	// KindBig is the BigInt value kind.
 	KindBig
+	// KindUninit is the kind of a binding still in its temporal dead zone.
 	KindUninit
 )
 
 // Value represents a program value. KindUninit marks a binding in its temporal
 // dead zone and never escapes to user programs.
 type Value struct {
+	// Kind selects which payload field is meaningful.
 	Kind Kind
+	// Bool is the payload of a boolean value.
 	Bool bool
-	Num  float64
-	Str  StrId
-	Obj  Id
-	Sym  uint32
-	Big  Id
+	// Num is the payload of a number value.
+	Num float64
+	// Str is the string table id of a string value.
+	Str StrId
+	// Obj is the object id of an object value.
+	Obj Id
+	// Sym is the symbol atom of a symbol value.
+	Sym uint32
+	// Big is the object id of a BigInt value.
+	Big Id
 }
 
 // Undef returns the undefined Value.
@@ -116,6 +132,8 @@ var pow10Uint = [16]uint64{
 // positive x, and the base-10 exponent of the first digit. When two candidates
 // are equally close, JavaScript chooses the even last digit.
 func ShortestDigits(x float64) (string, int) {
+	// Format the shortest round-trip decimal and split it into mantissa and
+	// exponent.
 	formatted := strconv.FormatFloat(x, 'e', -1, 64)
 	mantissa, expStr, found := strings.Cut(formatted, "e")
 	exp := 0
@@ -154,6 +172,7 @@ func ShortestDigits(x float64) (string, int) {
 
 // equalsDecimal reports whether finite positive x equals digits * 10^q exactly.
 func equalsDecimal(x float64, digits string, q int) bool {
+	// Parse the digits and pull apart the mantissa and exponent of x.
 	d, ok := new(big.Int).SetString(digits, 10)
 	if !ok {
 		return false
@@ -169,6 +188,9 @@ func equalsDecimal(x float64, digits string, q int) bool {
 		m = (bits & ((1 << 52) - 1)) | (1 << 52)
 		p = rawExp - 1075
 	}
+
+	// Strip trailing zero bits from the mantissa, raising the binary exponent to
+	// match.
 	for m != 0 && m&1 == 0 {
 		m >>= 1
 		p++
@@ -193,6 +215,7 @@ func equalsDecimal(x float64, digits string, q int) bool {
 
 // WriteInt writes an integer's decimal digits directly into out.
 func WriteInt(out *strings.Builder, n int64) {
+	// Pick the magnitude of n and write its digits backward into a stack buffer.
 	var buf [20]byte
 	at := len(buf)
 	var m uint64
@@ -224,6 +247,7 @@ func NumToString(x float64) string {
 
 // WriteNum appends ECMAScript Number::toString (radix 10) for x to out.
 func WriteNum(out *strings.Builder, x float64) {
+	// Write NaN, zero, the infinities and safe integers directly.
 	if math.IsNaN(x) {
 		out.WriteString("NaN")
 		return
@@ -244,6 +268,9 @@ func WriteNum(out *strings.Builder, x float64) {
 		WriteInt(out, int64(x))
 		return
 	}
+
+	// Write the sign, then lay out the shortest digits in integer, decimal or
+	// exponent notation.
 	if x < 0 {
 		out.WriteByte('-')
 	}
@@ -299,6 +326,7 @@ func NumToFixed(x float64, digits int) string {
 // fixedFast formats x with digits fractional places using FMA when the scaled
 // value fits in 52 bits and the rounding direction is unambiguous.
 func fixedFast(x float64, digits int) (string, bool) {
+	// Reject digit counts and magnitudes the fast path cannot round exactly.
 	if digits < 0 || digits >= len(pow10Float) {
 		return "", false
 	}
@@ -308,6 +336,9 @@ func fixedFast(x float64, digits int) (string, bool) {
 	if p >= fixedFastLimit || (a != 0 && a < fixedMinNormal) {
 		return "", false
 	}
+
+	// Measure the rounding error of the product with FMA and decide whether to
+	// round up, giving up when the direction is ambiguous.
 	lost := math.FMA(a, scale, -p)
 	floor := math.Floor(p)
 	past := (p - floor) - 0.5
@@ -320,10 +351,14 @@ func fixedFast(x float64, digits int) (string, bool) {
 	default:
 		return "", false
 	}
+
+	// Apply the rounding to the scaled integer.
 	n := uint64(floor)
 	if up {
 		n++
 	}
+
+	// Write the sign, the integer part and the zero padded fraction.
 	unit := pow10Uint[digits]
 	var out strings.Builder
 	out.Grow(24)
@@ -345,12 +380,17 @@ func fixedFast(x float64, digits int) (string, bool) {
 
 // fixedExact formats x from its exact binary decimal expansion.
 func fixedExact(x float64, digits int) string {
+	// Format x with extra fractional digits so the exact decimal expansion is
+	// available.
 	prec := exactFracDigits
 	if digits+1 > prec {
 		prec = digits + 1
 	}
 	exact := strconv.FormatFloat(math.Abs(x), 'f', prec, 64)
 	intPart, fracPart, _ := strings.Cut(exact, ".")
+
+	// Copy the integer part and as many fractional digits as requested, padding
+	// with zeros.
 	buf := make([]byte, 0, len(intPart)+digits+1)
 	buf = append(buf, intPart...)
 	if digits <= len(fracPart) {
@@ -361,6 +401,8 @@ func fixedExact(x float64, digits int) string {
 			buf = append(buf, '0')
 		}
 	}
+
+	// Round half up on the first dropped digit, propagating the carry.
 	if digits < len(fracPart) && fracPart[digits] >= '5' {
 		carry := true
 		for i := len(buf) - 1; i >= 0 && carry; i-- {
@@ -375,6 +417,8 @@ func fixedExact(x float64, digits int) string {
 			buf = append([]byte{'1'}, buf...)
 		}
 	}
+
+	// Check whether every kept digit is zero so negative zero loses its sign.
 	split := len(buf) - digits
 	nonZero := false
 	for _, b := range buf {
@@ -383,6 +427,8 @@ func fixedExact(x float64, digits int) string {
 			break
 		}
 	}
+
+	// Write the sign, the integer digits and the fraction.
 	var out strings.Builder
 	out.Grow(len(buf) + 2)
 	if x < 0 && nonZero {
@@ -413,6 +459,7 @@ func IsJSWhitespace(r rune) bool {
 
 // StrToNum implements ECMAScript ToNumber applied to a string.
 func StrToNum(s string) float64 {
+	// Trim whitespace and split off the sign.
 	t := strings.TrimFunc(s, IsJSWhitespace)
 	if len(t) == 0 {
 		return 0
@@ -429,6 +476,8 @@ func StrToNum(s string) float64 {
 	if body == "Infinity" {
 		return sign * math.Inf(1)
 	}
+
+	// Parse a 0x, 0o or 0b integer literal when no sign precedes it.
 	if len(t) > 2 && len(body) == len(t) {
 		var radix int
 		switch t[:2] {
@@ -451,6 +500,8 @@ func StrToNum(s string) float64 {
 			return v
 		}
 	}
+
+	// Parse the decimal literal, accepting overflow to infinity.
 	if !isDecimalLiteral(body) {
 		return math.NaN()
 	}
@@ -483,12 +534,15 @@ func asciiDigit(b byte, radix int) (int, bool) {
 }
 
 func isDecimalLiteral(s string) bool {
+	// Scan the integer digits.
 	i := 0
 	n := len(s)
 	intStart := i
 	for i < n && s[i] >= '0' && s[i] <= '9' {
 		i++
 	}
+
+	// Scan an optional fraction, requiring at least one digit overall.
 	hasDigits := i > intStart
 	if i < n && s[i] == '.' {
 		i++
@@ -501,6 +555,8 @@ func isDecimalLiteral(s string) bool {
 	if !hasDigits {
 		return false
 	}
+
+	// Scan an optional exponent, then require that it ends the string.
 	if i < n && (s[i] == 'e' || s[i] == 'E') {
 		i++
 		if i < n && (s[i] == '+' || s[i] == '-') {
@@ -519,6 +575,7 @@ func isDecimalLiteral(s string) bool {
 
 // ParseFloatPrefix parses the longest decimal prefix accepted by parseFloat.
 func ParseFloatPrefix(s string) float64 {
+	// Skip whitespace and an optional sign, answering an Infinity prefix directly.
 	t := strings.TrimLeftFunc(s, IsJSWhitespace)
 	n := len(t)
 	i := 0
@@ -531,6 +588,8 @@ func ParseFloatPrefix(s string) float64 {
 		}
 		return math.Inf(1)
 	}
+
+	// Scan the integer and fraction digits, giving NaN when there are none.
 	start := i
 	for i < n && t[i] >= '0' && t[i] <= '9' {
 		i++
@@ -544,6 +603,8 @@ func ParseFloatPrefix(s string) float64 {
 	if i == start || t[start:i] == "." {
 		return math.NaN()
 	}
+
+	// Extend the accepted prefix over a well-formed exponent.
 	mantissaEnd := i
 	if i < n && (t[i] == 'e' || t[i] == 'E') {
 		j := i + 1
@@ -558,6 +619,9 @@ func ParseFloatPrefix(s string) float64 {
 			i = j
 		}
 	}
+
+	// Parse the accepted prefix, failing only on syntax errors and not on
+	// overflow.
 	end := mantissaEnd
 	if i > mantissaEnd {
 		end = i
@@ -604,6 +668,7 @@ func ToInteger(x float64) float64 {
 // IndexOfKey returns the canonical array index for s ("0", "17", not "01"),
 // or (0, false) if s is not a valid canonical array index (< 2^32 - 1).
 func IndexOfKey(s string) (uint32, bool) {
+	// Reject text that cannot be a canonical array index.
 	n := len(s)
 	if n == 0 || n > 10 || (n > 1 && s[0] == '0') {
 		return 0, false
@@ -641,11 +706,16 @@ const (
 type Slot uint64
 
 const (
-	SlotUndef  Slot = Slot(tagUndef << 48)
-	SlotNull   Slot = Slot(tagNull << 48)
+	// SlotUndef is the undefined slot encoding.
+	SlotUndef Slot = Slot(tagUndef << 48)
+	// SlotNull is the null slot encoding.
+	SlotNull Slot = Slot(tagNull << 48)
+	// SlotUninit is the uninitialized slot encoding.
 	SlotUninit Slot = Slot(tagUninit << 48)
-	SlotFalse  Slot = Slot(tagBool << 48)
-	SlotTrue   Slot = Slot((tagBool << 48) | 1)
+	// SlotFalse is the false slot encoding.
+	SlotFalse Slot = Slot(tagBool << 48)
+	// SlotTrue is the true slot encoding.
+	SlotTrue Slot = Slot((tagBool << 48) | 1)
 )
 
 // SlotBool packs a boolean into a Slot.

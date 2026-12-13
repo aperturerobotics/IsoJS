@@ -2,15 +2,25 @@ package streaming
 
 // HostValue is a host-side value exchanged with the program across streaming APIs.
 type HostValue struct {
-	Kind     ValueKind
-	Bool     bool
-	Number   float64
-	Str      string
-	Bytes    []byte
-	Array    []HostValue
-	Object   []ObjectField
-	Err      *HostError
-	Func     *HostFunction
+	// Kind selects which payload field is meaningful.
+	Kind ValueKind
+	// Bool is the payload of a boolean.
+	Bool bool
+	// Number is the payload of a number.
+	Number float64
+	// Str is the payload of a string.
+	Str string
+	// Bytes is the payload of a byte buffer.
+	Bytes []byte
+	// Array is the payload of an array.
+	Array []HostValue
+	// Object is the payload of an object.
+	Object []ObjectField
+	// Err is the payload of an error.
+	Err *HostError
+	// Func is the payload of a function.
+	Func *HostFunction
+	// Response is the payload of a streaming response.
 	Response *StreamingResponse
 }
 

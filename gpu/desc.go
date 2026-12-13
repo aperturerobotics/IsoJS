@@ -20,9 +20,12 @@ const (
 
 // Fail describes why parsing an op argument or WebGPU descriptor failed.
 type Fail struct {
+	// Message is the failure's message.
 	Message string
+	// Missing is the handle that does not exist, when IsMiss is set.
 	Missing uint32
-	IsMiss  bool
+	// IsMiss says a handle was missing rather than an argument malformed.
+	IsMiss bool
 }
 
 // Error implements the error interface.
@@ -122,6 +125,7 @@ func Of(a *Arg, what string) (Obj, error) {
 
 // OptEnum reads an optional enum string field through parse.
 func OptEnum[T any](o Obj, k string, parse func(string) (T, bool)) (T, bool, error) {
+	// Read the field if present, failing unless it is a string the subset knows.
 	var zero T
 	v := o.Get(k)
 	if v == nil {
@@ -148,25 +152,45 @@ func Enumeration[T any](o Obj, k string, def T, parse func(string) (T, bool)) (T
 
 // WebGPU subset enum types.
 type (
-	FormatName           string // WebGPU texture format name; canvas formats use TextureFormat
+	// FormatName is a WebGPU texture format name; canvas formats use TextureFormat
+	// instead.
+	FormatName string
+	// TextureViewDimension is a texture view's dimension name.
 	TextureViewDimension string
-	TextureAspect        string
-	AddressMode          string
-	FilterMode           string
-	MipmapFilterMode     string
-	CompareFunction      string
-	BufferBindingType    string
-	SamplerBindingType   string
-	TextureSampleType    string
-	VertexFormat         string
-	VertexStepMode       string
-	PrimitiveTopology    string
-	IndexFormat          string
-	FrontFace            string
-	CullMode             string
-	BlendFactor          string
-	BlendOperation       string
-	StoreOp              string
+	// TextureAspect is a texture view's aspect name.
+	TextureAspect string
+	// AddressMode is a sampler's address mode name.
+	AddressMode string
+	// FilterMode is a sampler's filter mode name.
+	FilterMode string
+	// MipmapFilterMode is a sampler's mipmap filter mode name.
+	MipmapFilterMode string
+	// CompareFunction is a comparison function name.
+	CompareFunction string
+	// BufferBindingType is a buffer binding type name.
+	BufferBindingType string
+	// SamplerBindingType is a sampler binding type name.
+	SamplerBindingType string
+	// TextureSampleType is a texture sample type name.
+	TextureSampleType string
+	// VertexFormat is a vertex attribute format name.
+	VertexFormat string
+	// VertexStepMode is a vertex buffer step mode name.
+	VertexStepMode string
+	// PrimitiveTopology is a primitive topology name.
+	PrimitiveTopology string
+	// IndexFormat is an index format name.
+	IndexFormat string
+	// FrontFace is a front face winding name.
+	FrontFace string
+	// CullMode is a cull mode name.
+	CullMode string
+	// BlendFactor is a blend factor name.
+	BlendFactor string
+	// BlendOperation is a blend operation name.
+	BlendOperation string
+	// StoreOp is a store operation name.
+	StoreOp string
 )
 
 func makeSet[T ~string](vals ...T) map[string]T {
@@ -269,7 +293,7 @@ func ParseView(d Obj) (TextureViewDescriptor, error) {
 		return TextureViewDescriptor{}, err
 	}
 
-	// Parse mip and array layer bounds.
+	// Parse the mip level bounds.
 	baseMip, err := d.U32("baseMipLevel", 0)
 	if err != nil {
 		return TextureViewDescriptor{}, err
@@ -278,6 +302,8 @@ func ParseView(d Obj) (TextureViewDescriptor, error) {
 	if err != nil {
 		return TextureViewDescriptor{}, err
 	}
+
+	// Parse the array layer bounds and build the descriptor.
 	baseLayer, err := d.U32("baseArrayLayer", 0)
 	if err != nil {
 		return TextureViewDescriptor{}, err
@@ -310,6 +336,7 @@ func ParseSampler(d Obj) (SamplerDescriptor, error) {
 	filt := func(s string) (FilterMode, bool) { return inSet(s, filterSet) }
 	mipFilt := func(s string) (MipmapFilterMode, bool) { return inSet(s, mipmapFilterSet) }
 
+	// Parse the address modes of the three axes.
 	u, err := Enumeration(d, "addressModeU", AddressMode("clamp-to-edge"), addr)
 	if err != nil {
 		return SamplerDescriptor{}, err
@@ -322,6 +349,8 @@ func ParseSampler(d Obj) (SamplerDescriptor, error) {
 	if err != nil {
 		return SamplerDescriptor{}, err
 	}
+
+	// Parse the magnification, minification and mipmap filters.
 	mag, err := Enumeration(d, "magFilter", FilterMode("nearest"), filt)
 	if err != nil {
 		return SamplerDescriptor{}, err
@@ -439,6 +468,7 @@ func ParseLayoutEntry(e Obj) (BindGroupLayoutEntry, error) {
 		return BindGroupLayoutEntry{}, failMsg("a bind group layout entry needs buffer, sampler or texture")
 	}
 
+	// Parse the binding index and return the entry.
 	binding, err := e.U32("binding", 0)
 	if err != nil {
 		return BindGroupLayoutEntry{}, err
@@ -491,7 +521,7 @@ func ParseVertexBuffer(b Obj) (VertexBufferLayout, error) {
 
 // ParsePrimitive parses a PrimitiveState from a descriptor Obj.
 func ParsePrimitive(p Obj) (PrimitiveState, error) {
-	// Reject unclippedDepth and parse topology, winding, and culling.
+	// Reject unclippedDepth, which the subset leaves out.
 	unclipped, err := p.Bool("unclippedDepth", false)
 	if err != nil {
 		return PrimitiveState{}, err
@@ -499,6 +529,8 @@ func ParsePrimitive(p Obj) (PrimitiveState, error) {
 	if unclipped {
 		return PrimitiveState{}, failMsg("unclippedDepth is not in the subset")
 	}
+
+	// Parse the topology and strip index format.
 	topo, err := Enumeration(p, "topology", PrimitiveTopology("triangle-list"), func(s string) (PrimitiveTopology, bool) {
 		return inSet(s, topologySet)
 	})
@@ -509,6 +541,8 @@ func ParsePrimitive(p Obj) (PrimitiveState, error) {
 	if err != nil {
 		return PrimitiveState{}, err
 	}
+
+	// Parse the winding and culling and build the state.
 	ff, err := Enumeration(p, "frontFace", FrontFace("ccw"), func(s string) (FrontFace, bool) {
 		return inSet(s, frontFaceSet)
 	})
@@ -580,13 +614,15 @@ func ParseDepthStencil(d Obj) (DepthStencilState, error) {
 }
 
 func parseBlendComponent(c Obj) (BlendComponent, error) {
-	// Parse source factor, destination factor, and blend operation.
+	// Parse the source factor.
 	factor := func(s string) (BlendFactor, bool) { return inSet(s, blendFactorSet) }
 	op := func(s string) (BlendOperation, bool) { return inSet(s, blendOpSet) }
 	src, err := Enumeration(c, "srcFactor", BlendFactor("one"), factor)
 	if err != nil {
 		return BlendComponent{}, err
 	}
+
+	// Parse the destination factor and the blend operation.
 	dst, err := Enumeration(c, "dstFactor", BlendFactor("zero"), factor)
 	if err != nil {
 		return BlendComponent{}, err

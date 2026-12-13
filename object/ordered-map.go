@@ -171,6 +171,7 @@ func (m *OrderedMap) Set(key MapKey, k, v value.Value) {
 // Delete removes key and reports whether it was present. It compacts the
 // storage once tombstones outnumber max(live, minCompactTombstones).
 func (m *OrderedMap) Delete(key MapKey) bool {
+	// Look the key up in the index and drop it, leaving a tombstone.
 	i, ok := m.index[key]
 	if !ok {
 		return false
@@ -237,6 +238,7 @@ func (m *OrderedMap) SweepWeak(at *uint64, limit int, live func(value.Id) bool) 
 // scanRange returns the storage range of up to n slots from logical
 // position at.
 func (m *OrderedMap) scanRange(at uint64, n int) (from, to int) {
+	// Find the first slot and clamp the end to n slots from it.
 	from = m.slotAt(at)
 	if n <= 0 {
 		return from, from
@@ -272,6 +274,7 @@ func (m *OrderedMap) CompactWithin(limit int) int {
 // Clear removes every entry. Entries added afterwards follow every position
 // handed out before, so iterators continue with them.
 func (m *OrderedMap) Clear() {
+	// Drop every slot and index entry, then restart the positions at the end.
 	end := m.End()
 	clear(m.entries)
 	m.entries = m.entries[:0]
@@ -284,6 +287,7 @@ func (m *OrderedMap) Clear() {
 // When few tombstones lie behind the leading run, it drops only that run,
 // moving the rest down without touching the index.
 func (m *OrderedMap) compact() {
+	// Count the leading tombstones.
 	end := m.End()
 	front := 0
 	for front < len(m.entries) && !m.entries[front].Live {

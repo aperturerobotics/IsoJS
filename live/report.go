@@ -17,11 +17,16 @@ var ErrNoSamples = errors.New("no latency samples recorded")
 
 // LatencyStats holds summary statistics for a set of latency measurements.
 type LatencyStats struct {
+	// Count is the number of samples.
 	Count int
-	Mean  time.Duration
-	P50   time.Duration
-	P99   time.Duration
-	Max   time.Duration
+	// Mean is the mean latency.
+	Mean time.Duration
+	// P50 is the median latency.
+	P50 time.Duration
+	// P99 is the 99th percentile latency.
+	P99 time.Duration
+	// Max is the largest latency.
+	Max time.Duration
 }
 
 // SummarizeLatencies computes mean, p50, p99, and max without mutating the input slice.

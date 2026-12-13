@@ -13,6 +13,7 @@ const wakeBufferSize = 1
 
 // Waker notifies an executor or task set that a future may be able to make progress.
 type Waker interface {
+	// Wake schedules the owner of the waker to be polled again.
 	Wake()
 }
 
@@ -56,6 +57,7 @@ func Pending[T any]() Poll[T] {
 
 // Future represents an asynchronous computation driven by polling with a Context.
 type Future[T any] interface {
+	// Poll polls the future once, using cx to schedule another poll.
 	Poll(cx *Context) Poll[T]
 }
 
@@ -73,6 +75,7 @@ type BoxFuture[T any] = Future[T]
 // Canceler is an optional interface that a Future may implement to release
 // resources when cancelled via Tasks.Clear or a rejected Home.Run.
 type Canceler interface {
+	// Cancel cancels the work behind a future that will not be polled again.
 	Cancel()
 }
 
@@ -85,6 +88,7 @@ func cancelFuture[T any](f BoxFuture[T]) {
 // Home runs an initial future poll on the goroutine or executor driving a run.
 // Run returns false if the run is shutting down and fn was not executed.
 type Home interface {
+	// Run runs fn on the context that owns the future and reports whether it ran.
 	Run(fn func()) bool
 }
 
@@ -151,6 +155,7 @@ func (s *sharedState) wakeTask(entry readyEntry) {
 	parent := s.parent
 	s.mu.Unlock()
 
+	// Wake the parent outside the lock.
 	if parent != nil {
 		parent.Wake()
 	}
@@ -172,6 +177,7 @@ type taskWaker struct {
 	shared *sharedState
 }
 
+// Wake wakes the task through the shared ready queue.
 func (w *taskWaker) Wake() {
 	w.shared.wakeTask(w.entry)
 }
@@ -180,6 +186,7 @@ type parentWaker struct {
 	shared *sharedState
 }
 
+// Wake wakes the parent of the shared state.
 func (w *parentWaker) Wake() {
 	w.shared.wakeParent()
 }
@@ -200,15 +207,23 @@ type deadline struct {
 
 type deadlineHeap []deadline
 
-func (h deadlineHeap) Len() int           { return len(h) }
-func (h deadlineHeap) Less(i, j int) bool { return h[i].at.Before(h[j].at) }
-func (h deadlineHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+// Len returns the number of pending deadlines.
+func (h deadlineHeap) Len() int { return len(h) }
 
+// Less orders deadlines by their wake time.
+func (h deadlineHeap) Less(i, j int) bool { return h[i].at.Before(h[j].at) }
+
+// Swap swaps two deadlines.
+func (h deadlineHeap) Swap(i, j int) { h[i], h[j] = h[j], h[i] }
+
+// Push appends a deadline for the heap package.
 func (h *deadlineHeap) Push(x any) {
 	*h = append(*h, x.(deadline))
 }
 
+// Pop removes the last deadline for the heap package.
 func (h *deadlineHeap) Pop() any {
+	// Take the last entry and clear its slot so the waker is released.
 	old := *h
 	n := len(old)
 	item := old[n-1]
@@ -291,10 +306,8 @@ func (tm *sharedTimer) run() {
 	}
 }
 
-var (
-	globalTimerOnce sync.Once
-	globalTimer     *sharedTimer
-)
+// globalTimer starts the shared timer goroutine on first use.
+var globalTimer = sync.OnceValue(newSharedTimer)
 
 // WakeAt schedules waker to be woken at or after at using a single shared timer
 // goroutine started lazily on first use. A nil waker is ignored.
@@ -302,8 +315,5 @@ func WakeAt(at time.Time, waker Waker) {
 	if waker == nil {
 		return
 	}
-	globalTimerOnce.Do(func() {
-		globalTimer = newSharedTimer()
-	})
-	globalTimer.schedule(at, waker)
+	globalTimer().schedule(at, waker)
 }

@@ -48,6 +48,8 @@ func (t *Thrown) Function(label string, arg int) core.HostValue {
 // Name gives err the recorded kind when it is the failure thrown: a Runtime error of kind
 // ExecutionFailure whose reason holds the thrown message. The record is used up either way.
 func (t *Thrown) Name(err *IsoJSError) {
+	// Take the recorded name under the lock, then apply it to a runtime error that
+	// holds the thrown message.
 	t.mu.Lock()
 	n := t.named
 	t.named = nil

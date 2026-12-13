@@ -7,10 +7,14 @@ import (
 // HostError represents an error crossing the host boundary, with its standard name,
 // message, optional cause, and own properties.
 type HostError struct {
-	Name    HostString
+	// Name is the error constructor name.
+	Name HostString
+	// Message is the error message.
 	Message HostString
-	Cause   *HostValue
-	Fields  []HostProperty
+	// Cause is the error cause, or nil when there is none.
+	Cause *HostValue
+	// Fields holds extra properties of the error.
+	Fields []HostProperty
 }
 
 // NewHostError constructs an Error with the given message.

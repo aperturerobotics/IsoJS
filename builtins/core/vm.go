@@ -6,31 +6,53 @@ import (
 
 // VM holds the runtime state required by built-in setup and operations.
 type VM struct {
-	Atoms         Strings
-	Heap          Heap
-	Realm         Realm
-	Names         Names
-	GlobalMap     map[Atom]Value
-	CharStrs      []StrID
-	Stack         []Value
-	Handlers      []Handler
+	// Atoms interns property keys and runtime strings.
+	Atoms Strings
+	// Heap stores every allocated object.
+	Heap Heap
+	// Realm holds the prototype IDs.
+	Realm Realm
+	// Names holds the cached property name atoms.
+	Names Names
+	// GlobalMap maps global name atoms to their values.
+	GlobalMap map[Atom]Value
+	// CharStrs caches the single character strings by code unit.
+	CharStrs []StrID
+	// Stack holds the value slots of native frames.
+	Stack []Value
+	// Handlers is the stack of active exception handlers.
+	Handlers []Handler
+	// RestrictedHit is set when a read met a restricted accessor.
 	RestrictedHit bool
-	Fatal         error
+	// Fatal is set once metering has failed past recovery; the budget check then
+	// throws.
+	Fatal error
 
-	// Metering hooks for budget_point.
-	HeapMeter   func(delta int)
+	// HeapMeter reports a heap size change of delta for budget metering.
+	HeapMeter func(delta int)
+	// ReplayMeter is set while replaying, and the budget check then skips heap
+	// metering.
 	ReplayMeter func(delta int)
+	// TimeChecker returns an error once the execution time budget is exceeded.
 	TimeChecker func() error
 
-	// Optional override hooks for VM operations.
-	OnDensify        func(vm *VM, id ID) error
-	OnGetCalling     func(vm *VM, id ID, key Atom) (Value, error)
+	// OnDensify overrides Densify, which makes an array's backing storage dense.
+	OnDensify func(vm *VM, id ID) error
+	// OnGetCalling overrides GetCalling, which reads a property from an object.
+	OnGetCalling func(vm *VM, id ID, key Atom) (Value, error)
+	// OnSetupAsyncIter runs the async iteration setup.
 	OnSetupAsyncIter func(vm *VM)
+	// OnMakingBuiltins overrides MakingBuiltins, which runs fn in built-in
+	// construction mode.
 	OnMakingBuiltins func(vm *VM, fn func(*VM))
+	// OnSymbolAccessor overrides SymbolAccessor.
 	OnSymbolAccessor func(vm *VM, this ID, key Atom) bool
-	OnStringOf       func(vm *VM, v Value) (StrID, error)
-	OnNumberOf       func(vm *VM, v Value) (float64, error)
-	Hooks            ModuleHooks
+	// OnStringOf overrides StringOf, the string conversion of a value.
+	OnStringOf func(vm *VM, v Value) (StrID, error)
+	// OnNumberOf overrides NumberOf, the number conversion of a value.
+	OnNumberOf func(vm *VM, v Value) (float64, error)
+	// Hooks holds the submodule setup and formatting callbacks.
+	Hooks ModuleHooks
 }
 
 // Alloc allocates an object on the VM heap and returns its ID.
@@ -117,6 +139,8 @@ func (vm *VM) SetupAsyncIteration() {
 
 // SymbolAccessor reports whether (this, key) targets Symbol.prototype.description.
 func (vm *VM) SymbolAccessor(this ID, key Atom) bool {
+	// Defer to the override when set, otherwise report a description read whose
+	// receiver inherits from Symbol.prototype.
 	if vm.OnSymbolAccessor != nil {
 		return vm.OnSymbolAccessor(vm, this, key)
 	}
@@ -227,6 +251,8 @@ func (vm *VM) RangeError(msg string) Value {
 }
 
 func (vm *VM) newError(proto ID, name, msg string) Value {
+	// Allocate an error object inheriting from proto when it exists, with hidden
+	// name and message properties.
 	var p *ID
 	if vm.Heap.Len() > int(proto) {
 		p = &proto

@@ -7,6 +7,8 @@ import (
 
 // Entry is one own property's key and value.
 type Entry struct {
-	Key   object.Atom
+	// Key is the property's key.
+	Key object.Atom
+	// Value is the property's value.
 	Value value.Value
 }

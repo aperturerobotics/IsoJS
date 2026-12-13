@@ -73,26 +73,48 @@ var ErrNilCompiler = errors.New("program compiler must not be nil")
 
 // Config controls benchmark parameters and injectable system dependencies.
 type Config struct {
-	InputGlobal       string
-	WakeIterations    int
-	WakeInterval      time.Duration
-	ReceiveTimeout    time.Duration
-	FrameCount        int
-	FrameRateHz       float64
+	// InputGlobal names the global that receives the run's input.
+	InputGlobal string
+	// WakeIterations is how many wake to post latencies are sampled.
+	WakeIterations int
+	// WakeInterval is the pause between wake samples.
+	WakeInterval time.Duration
+	// ReceiveTimeout is how long to wait for a post before failing with
+	// ErrPostTimeout.
+	ReceiveTimeout time.Duration
+	// FrameCount is how many frames the frame loop delivers.
+	FrameCount int
+	// FrameRateHz is the frame rate the loop paces itself at.
+	FrameRateHz float64
+	// FrameDeltaSeconds is the time delta in seconds sent with each frame.
 	FrameDeltaSeconds float64
-	FrameWidth        int
-	FrameHeight       int
-	FrameScale        int
-	FrameDots         int
-	PauseDuration     time.Duration
-	IdleRuns          int
-	IdleBeforeDelay   time.Duration
-	IdleAfterDelay    time.Duration
-	Metrics           ProcessMetrics
-	Now               func() time.Time
-	Sleep             func(time.Duration)
-	Out               io.Writer
-	ErrOut            io.Writer
+	// FrameWidth is the frame width sent with each frame.
+	FrameWidth int
+	// FrameHeight is the frame height sent with each frame.
+	FrameHeight int
+	// FrameScale is the display scale factor sent with each frame.
+	FrameScale int
+	// FrameDots is how many animated circles are drawn per frame.
+	FrameDots int
+	// PauseDuration is how long the frame run stays paused while CPU is measured.
+	PauseDuration time.Duration
+	// IdleRuns is how many idle live runs are created to estimate memory per run.
+	IdleRuns int
+	// IdleBeforeDelay is how long to wait before measuring the idle runs.
+	IdleBeforeDelay time.Duration
+	// IdleAfterDelay is how long to wait after creating the idle runs before
+	// measuring again.
+	IdleAfterDelay time.Duration
+	// Metrics supplies the CPU and memory measurements.
+	Metrics ProcessMetrics
+	// Now returns the current time.
+	Now func() time.Time
+	// Sleep pauses for the given duration.
+	Sleep func(time.Duration)
+	// Out receives the report output.
+	Out io.Writer
+	// ErrOut receives progress and error output.
+	ErrOut io.Writer
 }
 
 // DefaultConfig returns the standard live benchmark configuration.

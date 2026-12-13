@@ -10,6 +10,7 @@ import (
 // ClockProvider supplies a custom UTC offset in milliseconds for an instant
 // when no explicit timeZone option is provided.
 type ClockProvider interface {
+	// UTCOffsetMs returns the UTC offset in milliseconds at the instant epochMs.
 	UTCOffsetMs(epochMs float64) float64
 }
 
@@ -17,16 +18,27 @@ type ClockProvider interface {
 type DateFields uint8
 
 const (
+	// DateFieldsNone means no date-side field.
 	DateFieldsNone DateFields = iota
+	// DateFieldsY means the year.
 	DateFieldsY
+	// DateFieldsM means the month.
 	DateFieldsM
+	// DateFieldsYM means the year and month.
 	DateFieldsYM
+	// DateFieldsD means the day.
 	DateFieldsD
+	// DateFieldsMD means the month and day.
 	DateFieldsMD
+	// DateFieldsYMD means the year, month, and day.
 	DateFieldsYMD
+	// DateFieldsE means the weekday.
 	DateFieldsE
+	// DateFieldsDE means the day and weekday.
 	DateFieldsDE
+	// DateFieldsMDE means the month, day, and weekday.
 	DateFieldsMDE
+	// DateFieldsYMDE means the year, month, day, and weekday.
 	DateFieldsYMDE
 )
 
@@ -36,30 +48,58 @@ func (df DateFields) IsCalendarPeriod() bool {
 	return df == DateFieldsY || df == DateFieldsM || df == DateFieldsYM
 }
 
+// dateFieldSet is the set of date-side fields requested for formatting.
+type dateFieldSet uint8
+
+const (
+	// fieldYear is set when either the era or the year is requested, because the
+	// era only appears alongside a year.
+	fieldYear dateFieldSet = 1 << iota
+	// fieldMonth is set when the month is requested.
+	fieldMonth
+	// fieldDay is set when the day is requested.
+	fieldDay
+	// fieldWeekday is set when the weekday is requested.
+	fieldWeekday
+)
+
 // SelectDateFields maps the requested date-side booleans to a DateFields set.
 // Era implies a year field because era only appears alongside a year.
 func SelectDateFields(era, year, month, day, weekday bool) DateFields {
-	e, y, m, d, w := era, year, month, day, weekday
-	switch {
-	case !e && !y && !m && !d && !w:
+	// Collect the requested fields into a set.
+	var set dateFieldSet
+	if era || year {
+		set |= fieldYear
+	}
+	if month {
+		set |= fieldMonth
+	}
+	if day {
+		set |= fieldDay
+	}
+	if weekday {
+		set |= fieldWeekday
+	}
+	switch set {
+	case 0:
 		return DateFieldsNone
-	case !m && !d && !w:
+	case fieldYear:
 		return DateFieldsY
-	case !e && !y && !d && !w:
+	case fieldMonth:
 		return DateFieldsM
-	case !d && !w:
+	case fieldYear | fieldMonth:
 		return DateFieldsYM
-	case !e && !y && !m && !w:
+	case fieldDay:
 		return DateFieldsD
-	case !e && !y && !w:
+	case fieldMonth | fieldDay:
 		return DateFieldsMD
-	case !w:
+	case fieldYear | fieldDay, fieldYear | fieldMonth | fieldDay:
 		return DateFieldsYMD
-	case !e && !y && !m && !d:
+	case fieldWeekday:
 		return DateFieldsE
-	case !e && !y && !m:
+	case fieldDay | fieldWeekday:
 		return DateFieldsDE
-	case !e && !y:
+	case fieldMonth | fieldWeekday, fieldMonth | fieldDay | fieldWeekday:
 		return DateFieldsMDE
 	default:
 		return DateFieldsYMDE
@@ -303,6 +343,8 @@ func formatTimeValue(inst time.Time, hour, minute, second Digits, frac uint8, o 
 	var hVal int
 	var suffix string
 
+	// Choose AM or PM and the hour value for a 12-hour clock, or the hour value
+	// for a 24-hour clock.
 	if use12 {
 		if h24 < 12 {
 			suffix = " AM"

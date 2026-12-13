@@ -20,6 +20,8 @@ func typedFrom(elem Elem) vm.HostFn {
 			}
 		}
 
+		// Collect the source items, then store each one into a new typed array,
+		// mapped first when a map function is given.
 		items, err := collectSource(m, src, elem.Name()+".from", elem, hasMap)
 		if err != nil {
 			return vm.Undef(), err
@@ -56,6 +58,7 @@ func typedOf(elem Elem) vm.HostFn {
 }
 
 func typedAt(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
+	// Require a typed array receiver and convert the index.
 	b, _, err := receiver(m, e, this, "at", anyView)
 	if err != nil {
 		return vm.Undef(), err
@@ -64,6 +67,9 @@ func typedAt(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error)
 	if err != nil {
 		return vm.Undef(), err
 	}
+
+	// Truncate the index, returning undefined for infinity, and wrap a negative
+	// index from the end before reading the element.
 	idx := 0
 	if !math.IsNaN(n) {
 		if math.IsInf(n, 0) {
@@ -82,6 +88,7 @@ func typedAt(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error)
 }
 
 func typedSet(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
+	// Require a typed array receiver.
 	b, _, err := receiver(m, e, this, "set", anyView)
 	if err != nil {
 		return vm.Undef(), err
@@ -139,6 +146,7 @@ func typedReverse(m *vm.VM, e Elem, this vm.Value, _ []vm.Value) (vm.Value, erro
 }
 
 func typedToReversed(m *vm.VM, e Elem, this vm.Value, _ []vm.Value) (vm.Value, error) {
+	// Require a typed array receiver, then reverse a copy of its bytes.
 	b, _, err := receiver(m, e, this, "toReversed", elementView)
 	if err != nil {
 		return vm.Undef(), err
@@ -151,6 +159,7 @@ func typedToReversed(m *vm.VM, e Elem, this vm.Value, _ []vm.Value) (vm.Value, e
 }
 
 func compareNumeric(x, y float64) int {
+	// Order two NaNs as equal, NaN after every number, and other numbers by value.
 	xNaN, yNaN := math.IsNaN(x), math.IsNaN(y)
 	if xNaN && yNaN {
 		return 0
@@ -251,6 +260,7 @@ func typedSort(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, erro
 }
 
 func typedToSorted(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
+	// Require a typed array receiver, then sort a copy of its bytes.
 	b, label, err := receiver(m, e, this, "toSorted", elementView)
 	if err != nil {
 		return vm.Undef(), err
@@ -265,6 +275,7 @@ func typedToSorted(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, 
 }
 
 func typedWith(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
+	// Require a typed array receiver, and convert the index and the new value.
 	b, _, err := receiver(m, e, this, "with", elementView)
 	if err != nil {
 		return vm.Undef(), err
@@ -277,6 +288,8 @@ func typedWith(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, erro
 	if err != nil {
 		return vm.Undef(), err
 	}
+
+	// Resolve the index, rejecting infinity and an index out of range.
 	if math.IsInf(n, 0) {
 		return vm.Undef(), m.ThrowRangeError("Invalid index")
 	}
@@ -290,6 +303,8 @@ func typedWith(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, erro
 	if idx < 0 || idx >= b.Len {
 		return vm.Undef(), m.ThrowRangeError("Invalid index")
 	}
+
+	// Copy the bytes and replace the element.
 	cp := make([]byte, b.ByteLen())
 	copy(cp, b.Data(m))
 	size := b.Elem.Size()
@@ -298,6 +313,8 @@ func typedWith(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, erro
 }
 
 func typedCopyWithin(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
+	// Require a typed array receiver, and resolve the destination, source, and end
+	// indexes.
 	b, _, err := receiver(m, e, this, "copyWithin", elementView)
 	if err != nil {
 		return vm.Undef(), err
@@ -314,6 +331,8 @@ func typedCopyWithin(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value
 	if err != nil {
 		return vm.Undef(), err
 	}
+
+	// Copy the overlapping range, limited to the room after the destination.
 	count := min(final-from, b.Len-to)
 	if count > 0 {
 		size := b.Elem.Size()
@@ -324,6 +343,9 @@ func typedCopyWithin(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value
 }
 
 func sameElemValue(m *vm.VM, b Bytes, i int, target vm.Value, sameValueZero bool) bool {
+	// Compare a BigInt element with a BigInt target by value, and any other
+	// element with a number target, where NaN equals NaN only when sameValueZero
+	// is set.
 	if b.Elem.IsBig() {
 		if target.Kind != vm.KindBigInt {
 			return false
@@ -342,6 +364,8 @@ func sameElemValue(m *vm.VM, b Bytes, i int, target vm.Value, sameValueZero bool
 }
 
 func typedIndexOf(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
+	// Require a typed array receiver, return -1 for an empty one, and resolve the
+	// start index, then return the first element equal to the target.
 	b, _, err := receiver(m, e, this, "indexOf", anyView)
 	if err != nil {
 		return vm.Undef(), err
@@ -363,6 +387,9 @@ func typedIndexOf(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, e
 }
 
 func typedLastIndexOf(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
+	// Require a typed array receiver, return -1 for an empty one, and resolve the
+	// start index, where a negative one counts from the end, then return the last
+	// element equal to the target.
 	b, _, err := receiver(m, e, this, "lastIndexOf", anyView)
 	if err != nil {
 		return vm.Undef(), err
@@ -400,6 +427,9 @@ func typedLastIndexOf(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Valu
 }
 
 func typedIncludes(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
+	// Require a typed array receiver, answer false for an empty one, and resolve
+	// the start index, then report whether an element equals the target, treating
+	// NaN as equal to itself.
 	b, _, err := receiver(m, e, this, "includes", anyView)
 	if err != nil {
 		return vm.Undef(), err
@@ -430,6 +460,8 @@ func typedToString(m *vm.VM, e Elem, this vm.Value, _ []vm.Value) (vm.Value, err
 
 func typedIter(e Elem, name string, kind vm.IterKind) vm.HostFn {
 	return func(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
+		// Check the receiver, then build an iterator object whose next method
+		// steps over the view from the current position.
 		if _, _, err := receiver(m, e, this, name, anyView); err != nil {
 			return vm.Undef(), err
 		}
@@ -453,6 +485,7 @@ func typedIter(e Elem, name string, kind vm.IterKind) vm.HostFn {
 }
 
 func typedMap(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
+	// Require a typed array receiver and a callable callback.
 	b, label, err := receiver(m, e, this, "map", elementView)
 	if err != nil {
 		return vm.Undef(), err
@@ -461,6 +494,8 @@ func typedMap(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error
 	if err := m.RequireCallback(fn, label+".map"); err != nil {
 		return vm.Undef(), err
 	}
+
+	// Allocate the result and store the callback result for each element in it.
 	thisArg := vm.Arg(args, 1)
 	out := NewLike(m, make([]byte, b.ByteLen()), b)
 	ob := BytesRef(m, out.Obj)
@@ -478,6 +513,7 @@ func typedMap(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error
 }
 
 func typedFilter(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
+	// Require a typed array receiver and a callable callback.
 	b, label, err := receiver(m, e, this, "filter", elementView)
 	if err != nil {
 		return vm.Undef(), err
@@ -486,6 +522,8 @@ func typedFilter(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, er
 	if err := m.RequireCallback(fn, label+".filter"); err != nil {
 		return vm.Undef(), err
 	}
+
+	// Keep the elements the callback accepts.
 	thisArg := vm.Arg(args, 1)
 	var kept []vm.Value
 	for i := 0; i < b.Len; i++ {
@@ -498,6 +536,8 @@ func typedFilter(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, er
 			kept = append(kept, v)
 		}
 	}
+
+	// Copy the kept elements into a new typed array.
 	out := NewLike(m, make([]byte, len(kept)*b.Elem.Size()), b)
 	ob := BytesRef(m, out.Obj)
 	for i, v := range kept {
@@ -509,6 +549,8 @@ func typedFilter(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, er
 }
 
 func typedForEach(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
+	// Require a typed array receiver and a callable callback, then call it on each
+	// element.
 	b, label, err := receiver(m, e, this, "forEach", elementView)
 	if err != nil {
 		return vm.Undef(), err
@@ -528,6 +570,8 @@ func typedForEach(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, e
 }
 
 func typedSome(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
+	// Require a typed array receiver and a callable callback, then return true at
+	// the first element it accepts.
 	b, label, err := receiver(m, e, this, "some", elementView)
 	if err != nil {
 		return vm.Undef(), err
@@ -551,6 +595,8 @@ func typedSome(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, erro
 }
 
 func typedEvery(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
+	// Require a typed array receiver and a callable callback, then return false at
+	// the first element it rejects.
 	b, label, err := receiver(m, e, this, "every", elementView)
 	if err != nil {
 		return vm.Undef(), err
@@ -643,6 +689,8 @@ func typedReduce(e Elem, right bool) vm.HostFn {
 			acc, _ = b.Value(m, start)
 			start += step
 		}
+
+		// Fold each remaining element into the accumulator.
 		for i := start; i != end; i += step {
 			v, _ := b.Value(m, i)
 			var err error
@@ -662,6 +710,8 @@ func uint8Receiver(m *vm.VM, this vm.Value, name string) (Bytes, error) {
 }
 
 func readBase64Options(m *vm.VM, v vm.Value, name string, withPad bool) (url bool, pad bool, lastMode int, err error) {
+	// Return the defaults when the options are undefined, and reject options that
+	// are not an object, then read the alphabet.
 	pad = true
 	if v.Kind == vm.KindUndef {
 		return false, true, 0, nil
@@ -744,6 +794,7 @@ func decodeBase64Chunk(chunk []uint32, strict bool, out *[]byte) bool {
 // decodeBase64Proposal decodes base64 per the TC39 Uint8Array base64 proposal.
 // When maxBytes >= 0, stops before exceeding maxBytes and reports UTF-16 code units read.
 func decodeBase64Proposal(text string, url bool, lastMode int, maxBytes int) ([]byte, int, bool) {
+	// Collect the code points and define a helper that skips ASCII whitespace.
 	runes := []rune(text)
 	skipWS := func(i int) int {
 		for i < len(runes) && isASCIIWS(runes[i]) {
@@ -751,6 +802,9 @@ func decodeBase64Proposal(text string, url bool, lastMode int, maxBytes int) ([]
 		}
 		return i
 	}
+
+	// Select the alphabet, and set up the state of the decoder: the output, the
+	// pending group of up to four values, and the position read.
 	urlMode := 0
 	if url {
 		urlMode = 1
@@ -842,6 +896,7 @@ func hexNibble(b byte) (byte, bool) {
 }
 
 func uint8FromBase64(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	// Require a string, read the options, and decode it as base64.
 	first := vm.Arg(args, 0)
 	if first.Kind != vm.KindStr {
 		return vm.Undef(), m.ThrowTypeError("Uint8Array.fromBase64 expects a string.")
@@ -858,6 +913,7 @@ func uint8FromBase64(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, 
 }
 
 func uint8FromHex(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	// Require a string of even length, and decode each pair of hex digits.
 	first := vm.Arg(args, 0)
 	if first.Kind != vm.KindStr {
 		return vm.Undef(), m.ThrowTypeError("Uint8Array.fromHex expects a string.")
@@ -879,6 +935,8 @@ func uint8FromHex(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, err
 }
 
 func uint8ToBase64(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	// Require a Uint8Array receiver and read the options, then encode its bytes as
+	// base64.
 	b, err := uint8Receiver(m, this, "toBase64")
 	if err != nil {
 		return vm.Undef(), err
@@ -906,6 +964,7 @@ func makeReadWritten(m *vm.VM, read, written int) vm.Value {
 }
 
 func uint8SetFromBase64(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	// Require a Uint8Array receiver and a string.
 	b, err := uint8Receiver(m, this, "setFromBase64")
 	if err != nil {
 		return vm.Undef(), err
@@ -914,6 +973,8 @@ func uint8SetFromBase64(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.V
 	if first.Kind != vm.KindStr {
 		return vm.Undef(), m.ThrowTypeError("Uint8Array.prototype.setFromBase64 expects a string.")
 	}
+
+	// Decode as much of the string as fits, and copy it into the array.
 	url, _, lastMode, err := readBase64Options(m, vm.Arg(args, 1), "Uint8Array.prototype.setFromBase64", false)
 	if err != nil {
 		return vm.Undef(), err
@@ -927,6 +988,7 @@ func uint8SetFromBase64(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.V
 }
 
 func uint8SetFromHex(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	// Require a Uint8Array receiver and a string of even length.
 	b, err := uint8Receiver(m, this, "setFromHex")
 	if err != nil {
 		return vm.Undef(), err
@@ -939,6 +1001,9 @@ func uint8SetFromHex(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Valu
 	if len(s)%2 != 0 {
 		return vm.Undef(), m.NewError(m.Realm.SyntaxErrorProto, "SyntaxError", "Uint8Array.prototype.setFromHex: the string must have an even length.")
 	}
+
+	// Decode pairs of hex digits into the array while it has room, and reject a
+	// digit that is not hex.
 	d := b.DataMut(m)
 	written := 0
 	for i := 0; i < len(s) && written < b.Len; i += 2 {

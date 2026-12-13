@@ -3,8 +3,11 @@ package program
 // RunOutcome describes how a run ended: either completed with an Outcome or
 // suspended with its saved state.
 type RunOutcome struct {
-	Kind      RunOutcomeKind
-	Outcome   *Outcome
+	// Kind says whether the run finished or suspended.
+	Kind RunOutcomeKind
+	// Outcome is the outcome when the run finished.
+	Outcome *Outcome
+	// Suspended is the suspended state when the run suspended.
 	Suspended *Suspended
 }
 

@@ -28,6 +28,8 @@ var urlFields = [...]string{
 
 // setupURL installs URL with its accessors, statics and methods.
 func setupURL(m *vm.VM, p *protos) {
+	// Define the constructor, an accessor for each field, the static methods and
+	// the string methods.
 	ctor := m.Ctor("URL", 1, func(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 		return urlCtor(m, p, this, args)
 	}, p.url, vm.Undef())
@@ -50,6 +52,8 @@ func setupURL(m *vm.VM, p *protos) {
 // defineURLAccessor defines field name on proto: a getter, and a setter for
 // each field but origin and searchParams, which only have getters.
 func defineURLAccessor(m *vm.VM, proto vm.ID, name string) {
+	// Define the getter for the field, and a setter for each field that can be
+	// written.
 	key := m.Atoms.Intern(name)
 	get := m.NativeFunction("get "+name, 0, func(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
 		d, err := thisURL(m, this, name)
@@ -125,6 +129,8 @@ func parseURLArgs(m *vm.VM, args []vm.Value) (u *ParsedURL, ok bool, err error) 
 
 // newURL allocates a URL over u with its linked searchParams object.
 func newURL(m *vm.VM, p *protos, u *ParsedURL) vm.Value {
+	// Build the search parameters over the URL's query, and link each object to
+	// the other.
 	pd := &paramsData{list: queryPairs(u), url: vm.NoID}
 	params := m.NewHost(p.params, pd)
 	id := m.NewHost(p.url, &urlData{url: u, params: params})

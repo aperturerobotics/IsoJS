@@ -102,6 +102,8 @@ func formatObj(vm *rt.VM, out *stdstrings.Builder, id rt.ID, seen *[]rt.ID) {
 	*seen = append(*seen, id)
 	defer func() { *seen = (*seen)[:len(*seen)-1] }()
 
+	// Format the object by its kind, starting with array items and the sparse
+	// marker.
 	o := &vm.Heap[id]
 	switch o.Kind {
 	case rt.KindArray:

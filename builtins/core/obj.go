@@ -2,19 +2,33 @@ package core
 
 // Obj represents a heap-allocated object.
 type Obj struct {
-	Proto     *ID
-	Kind      ObjKind
-	Flags     uint32
-	Props     Props
-	Elements  []Value
-	Native    *NativeInfo
-	DateMs    float64
-	Bytes     *BytesData
+	// Proto is the object's prototype, or nil when it has none.
+	Proto *ID
+	// Kind selects the object's representation and which other fields apply.
+	Kind ObjKind
+	// Flags holds object flags such as NotCallback.
+	Flags uint32
+	// Props is the object's own property table.
+	Props Props
+	// Elements holds an array's elements.
+	Elements []Value
+	// Native holds the metadata of a native function.
+	Native *NativeInfo
+	// DateMs is a date's time value in milliseconds.
+	DateMs float64
+	// Bytes holds the backing storage and view of a bytes object.
+	Bytes *BytesData
+	// ListItems holds the items a list iterator walks.
 	ListItems []Value
-	IterPos   int
+	// IterPos is the index in ListItems of the next item a list iterator returns.
+	IterPos int
+	// RegExpSrc is a regular expression's source pattern.
 	RegExpSrc string
+	// RegExpFlg is a regular expression's flags text.
 	RegExpFlg string
-	URLText   string
+	// URLText is a URL object's href text.
+	URLText string
+	// ParamsTxt is a URLSearchParams object's query text.
 	ParamsTxt string
 }
 
@@ -30,6 +44,8 @@ func (o *Obj) IsCallable() bool {
 
 // Clone returns a deep copy of the object.
 func (o *Obj) Clone() Obj {
+	// Copy the object, then replace each shared reference (prototype, properties,
+	// elements, native info, bytes and list items) with its own copy.
 	cp := *o
 	if o.Proto != nil {
 		p := *o.Proto

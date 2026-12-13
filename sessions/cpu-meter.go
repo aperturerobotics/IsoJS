@@ -6,9 +6,12 @@ import (
 
 // CPUMeter tracks per-entry CPU time.
 type CPUMeter struct {
+	// EnteredAt is when the current stretch of metering began.
 	EnteredAt time.Time
-	Active    bool
-	Total     time.Duration
+	// Active is set while a stretch is being metered.
+	Active bool
+	// Total is the time accumulated by finished stretches.
+	Total time.Duration
 }
 
 // Enter starts metering at the current time.

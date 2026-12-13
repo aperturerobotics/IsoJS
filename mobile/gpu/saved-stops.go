@@ -2,7 +2,9 @@ package gpu
 
 // SavedStops records all persisted stops for a run's snapshot.
 type SavedStops struct {
-	All      *SavedStop
+	// All is the stop of every canvas of the run, if an error stopped them all.
+	All *SavedStop
+	// Canvases is the stops of single canvases, by canvas key.
 	Canvases map[string]SavedStop
 }
 

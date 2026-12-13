@@ -2,17 +2,31 @@ package sessions
 
 // HostState holds host-side tables, meters, logs, and offload state on a VM.
 type HostState struct {
-	Functions          []FnEntry
-	Logs               []string
-	Unhandled          []UnhandledRejection
-	Steps              uint64
-	NextCallID         uint64
-	SyncDepth          int
-	SuspendGuards      int
+	// Functions is the host functions that program functions can call.
+	Functions []FnEntry
+	// Logs is the log lines the program has written.
+	Logs []string
+	// Unhandled is the rejected promises that have no handler yet.
+	Unhandled []UnhandledRejection
+	// Steps is the calls made through Call since the entry began, counted against
+	// the step limit.
+	Steps uint64
+	// NextCallID is the id given to the last watched call.
+	NextCallID uint64
+	// SyncDepth is the number of watched synchronous host calls in flight.
+	SyncDepth int
+	// SuspendGuards is the number of suspend guards held, each of which refuses a
+	// snapshot.
+	SuspendGuards int
+	// StreamingResponses is the number of streaming responses that are live, each
+	// of which refuses a snapshot.
 	StreamingResponses int
-	Offload            *Offload
-	HeapBytes          uint64
-	Metadata           map[string]string
+	// Offload is the run's offload state, created on first use.
+	Offload *Offload
+	// HeapBytes is the heap size recorded by the last measurement.
+	HeapBytes uint64
+	// Metadata is the key and value strings the host attached to the session.
+	Metadata map[string]string
 }
 
 // OffloadState returns the VM's offload state, initializing it on demand.

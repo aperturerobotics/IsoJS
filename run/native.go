@@ -3,13 +3,21 @@ package run
 import (
 	"errors"
 	"fmt"
+	"sync/atomic"
 )
 
 // Continuation PCs for native frames: returned value, caught throw, initial start, or generator finish.
 const (
+	// NativeReturned is the continuation PC a native frame gets when a call it
+	// made returned.
 	NativeReturned = 0
-	NativeThrew    = 1
-	NativeStart    = 2
+	// NativeThrew is the continuation PC a native frame gets when a call it made
+	// threw.
+	NativeThrew = 1
+	// NativeStart is the continuation PC a native frame gets when it starts.
+	NativeStart = 2
+	// NativeFinished is the continuation PC a native frame gets when its generator
+	// finished.
 	NativeFinished = 3
 )
 
@@ -17,27 +25,72 @@ const (
 type NativeOp uint16
 
 const (
+	// NativeArrayEach is the NativeOp of the array each step, which a built-in
+	// installs with RegisterStep.
 	NativeArrayEach NativeOp = iota
+	// NativeArrayReduce is the NativeOp of the array reduce step, which a built-in
+	// installs with RegisterStep.
 	NativeArrayReduce
+	// NativeSortWith is the NativeOp of the sort with step, which a built-in
+	// installs with RegisterStep.
 	NativeSortWith
+	// NativeArrayFromIterable is the NativeOp of the array from iterable step,
+	// which a built-in installs with RegisterStep.
 	NativeArrayFromIterable
+	// NativeFillCollection is the NativeOp of the fill collection step, which a
+	// built-in installs with RegisterStep.
 	NativeFillCollection
+	// NativeSettle is the NativeOp of the settle step, which a built-in installs
+	// with RegisterStep.
 	NativeSettle
+	// NativeCallList is the NativeOp of the call list step, which this package
+	// runs until a built-in installs another.
 	NativeCallList
+	// NativeMapForEach is the NativeOp of the map for each step, which a built-in
+	// installs with RegisterStep.
 	NativeMapForEach
+	// NativeFlatMap is the NativeOp of the flat map step, which a built-in
+	// installs with RegisterStep.
 	NativeFlatMap
+	// NativeArrayFromLike is the NativeOp of the array from array-like step, which
+	// a built-in installs with RegisterStep.
 	NativeArrayFromLike
+	// NativeToLocaleString is the NativeOp of the to locale string step, which a
+	// built-in installs with RegisterStep.
 	NativeToLocaleString
+	// NativeGroupBy is the NativeOp of the group by step, which a built-in
+	// installs with RegisterStep.
 	NativeGroupBy
+	// NativeReplaceWith is the NativeOp of the replace with step, which a built-in
+	// installs with RegisterStep.
 	NativeReplaceWith
+	// NativeIterConsume is the NativeOp of the iterator consume step, which a
+	// built-in installs with RegisterStep.
 	NativeIterConsume
+	// NativeRevive is the NativeOp of the revive step, which a built-in installs
+	// with RegisterStep.
 	NativeRevive
+	// NativeInvoke is the NativeOp of the invoke step, which a built-in installs
+	// with RegisterStep.
 	NativeInvoke
+	// NativeArrays is a NativeOp for array built-ins, with the frame's Sub
+	// choosing the member and a built-in installing the step with RegisterStep.
 	NativeArrays
+	// NativeIterators is a NativeOp for iterator built-ins, with the frame's Sub
+	// choosing the member and a built-in installing the step with RegisterStep.
 	NativeIterators
+	// NativeCollections is a NativeOp for collection built-ins, with the frame's
+	// Sub choosing the member and a built-in installing the step with
+	// RegisterStep.
 	NativeCollections
+	// NativeCallbacks is a NativeOp for callback built-ins, with the frame's Sub
+	// choosing the member and a built-in installing the step with RegisterStep.
 	NativeCallbacks
+	// NativeIteration is a NativeOp for iteration built-ins, with the frame's Sub
+	// choosing the member and a built-in installing the step with RegisterStep.
 	NativeIteration
+	// NativeConvert is a NativeOp for conversion built-ins, with the frame's Sub
+	// choosing the member and a built-in installing the step with RegisterStep.
 	NativeConvert
 	// NativeEntryPause parks a frame at entry or blocks on a cooperative host call; never serialized.
 	NativeEntryPause
@@ -85,46 +138,84 @@ func NativeOpFromCode(code uint16) (NativeOp, bool) {
 type InputKind uint8
 
 const (
+	// InputKindStart means the frame is starting.
 	InputKindStart InputKind = iota
+	// InputKindReturned means a call the frame made returned the value in Slot.
 	InputKindReturned
+	// InputKindThrew means a call the frame made threw the value in Threw.
 	InputKindThrew
+	// InputKindFinished means the frame's generator finished with the value in
+	// Slot.
 	InputKindFinished
 )
 
 // Input carries the continuation event delivered to a native frame step.
 type Input struct {
-	Kind  InputKind
-	Slot  Slot
+	// Kind says which of the other fields the event uses.
+	Kind InputKind
+	// Slot is the returned or finished value.
+	Slot Slot
+	// Threw is the thrown value.
 	Threw Value
 }
 
-// Input constructors.
-func InputStart() Input          { return Input{Kind: InputKindStart} }
+// InputStart returns the input for a frame that is starting.
+func InputStart() Input { return Input{Kind: InputKindStart} }
+
+// InputReturned returns the input for a call that returned s.
 func InputReturned(s Slot) Input { return Input{Kind: InputKindReturned, Slot: s} }
-func InputThrew(v Value) Input   { return Input{Kind: InputKindThrew, Threw: v} }
+
+// InputThrew returns the input for a call that threw v.
+func InputThrew(v Value) Input { return Input{Kind: InputKindThrew, Threw: v} }
+
+// InputFinished returns the input for a generator that finished with s.
 func InputFinished(s Slot) Input { return Input{Kind: InputKindFinished, Slot: s} }
 
 // StepKind discriminates what a native step asks of the VM dispatch loop.
 type StepKind uint8
 
 const (
+	// StepKindCall asks the dispatch loop to make the call whose callee, this and
+	// Argc arguments were pushed.
 	StepKindCall StepKind = iota
+	// StepKindPushed reports that a frame was pushed for the dispatch loop to run.
 	StepKindPushed
+	// StepKindPause pauses the run.
 	StepKindPause
+	// StepKindDoneEmpty finishes the frame with no value of its own.
 	StepKindDoneEmpty
+	// StepKindCallUncounted asks for a call like StepKindCall, which this package
+	// builds with StepCallUncounted.
 	StepKindCallUncounted
+	// StepKindCallSettling asks for a call like StepKindCall, which this package
+	// builds with StepCallSettling.
 	StepKindCallSettling
+	// StepKindDone finishes the frame with the value in Val.
 	StepKindDone
 )
 
-// Step constructors.
-func StepCall(argc int) Step          { return Step{Kind: StepKindCall, Argc: argc} }
-func StepPushed() Step                { return Step{Kind: StepKindPushed} }
-func StepPause() Step                 { return Step{Kind: StepKindPause} }
-func StepDoneEmpty() Step             { return Step{Kind: StepKindDoneEmpty} }
+// StepCall returns a step that makes a call with argc arguments.
+func StepCall(argc int) Step { return Step{Kind: StepKindCall, Argc: argc} }
+
+// StepPushed returns a step reporting that a frame was pushed.
+func StepPushed() Step { return Step{Kind: StepKindPushed} }
+
+// StepPause returns a step that pauses the run.
+func StepPause() Step { return Step{Kind: StepKindPause} }
+
+// StepDoneEmpty returns a step that finishes the frame with no value of its own.
+func StepDoneEmpty() Step { return Step{Kind: StepKindDoneEmpty} }
+
+// StepCallUncounted returns a call step of kind StepKindCallUncounted with argc
+// arguments.
 func StepCallUncounted(argc int) Step { return Step{Kind: StepKindCallUncounted, Argc: argc} }
-func StepCallSettling(argc int) Step  { return Step{Kind: StepKindCallSettling, Argc: argc} }
-func StepDone(v Value) Step           { return Step{Kind: StepKindDone, Val: v} }
+
+// StepCallSettling returns a call step of kind StepKindCallSettling with argc
+// arguments.
+func StepCallSettling(argc int) Step { return Step{Kind: StepKindCallSettling, Argc: argc} }
+
+// StepDone returns a step that finishes the frame with v.
+func StepDone(v Value) Step { return Step{Kind: StepKindDone, Val: v} }
 
 // Proto returns the synthetic FuncProto shared by all native frames (4 OpNop slots for continuation PCs).
 func Proto() FuncProto {
@@ -138,11 +229,24 @@ func Proto() FuncProto {
 // StepFunc is the step of one NativeOp: sub selects a family member, fr addresses the frame's slots.
 type StepFunc func(vm *VM, sub uint16, fr Frame, input Input) (Step, error)
 
-// nativeSteps holds the step of each serializable NativeOp, installed by the built-ins that own them.
-var nativeSteps = [len(serializableNativeOps)]StepFunc{
-	NativeCallList: func(vm *VM, _ uint16, fr Frame, input Input) (Step, error) {
-		return callListStep(vm, fr, input)
-	},
+// nativeSteps holds the step of each serializable NativeOp, installed by the built-ins that own them. A nil
+// pointer means no built-in installed one, and NativeCallList then runs this package's own step.
+var nativeSteps [len(serializableNativeOps)]atomic.Pointer[StepFunc]
+
+// callListOp is the step NativeCallList runs until a built-in installs another.
+func callListOp(vm *VM, _ uint16, fr Frame, input Input) (Step, error) {
+	return callListStep(vm, fr, input)
+}
+
+// stepFor returns the step installed for op, or nil when there is none; op must be below len(nativeSteps).
+func stepFor(op NativeOp) StepFunc {
+	if p := nativeSteps[op].Load(); p != nil {
+		return *p
+	}
+	if op == NativeCallList {
+		return callListOp
+	}
+	return nil
 }
 
 // RegisterStep installs the step function a built-in runs for op. NativeEntryPause cannot be registered.
@@ -150,7 +254,7 @@ func RegisterStep(op NativeOp, fn StepFunc) {
 	if int(op) >= len(nativeSteps) {
 		panic(fmt.Sprintf("native op %d has no registrable step", op))
 	}
-	nativeSteps[op] = fn
+	nativeSteps[op].Store(&fn)
 }
 
 // RegisterForOf installs a ForOf built-in as op's step.
@@ -173,10 +277,10 @@ func StepOp(vm *VM, op NativeOp, sub uint16, base int, input Input) (Step, error
 		}
 		return vm.Host.BlockStep(vm, sub)
 	}
-	if int(op) >= len(nativeSteps) || nativeSteps[op] == nil {
+	if int(op) >= len(nativeSteps) || stepFor(op) == nil {
 		return Step{}, fmt.Errorf("native op %d has no step installed", op)
 	}
-	return nativeSteps[op](vm, sub, fr, input)
+	return stepFor(op)(vm, sub, fr, input)
 }
 
 // StepFrame runs one step of the innermost native frame with input.
@@ -192,15 +296,22 @@ func StepFrame(vm *VM, input Input) (Step, error) {
 type FlowKind uint8
 
 const (
+	// FlowKindNext goes on to the next item.
 	FlowKindNext FlowKind = iota
+	// FlowKindStop stops the loop with the value in Val.
 	FlowKindStop
+	// FlowKindCall makes the call in Step.
 	FlowKindCall
 )
 
-// Flow constructors.
-func FlowNext() Flow        { return Flow{Kind: FlowKindNext} }
+// FlowNext returns a flow that goes on to the next item.
+func FlowNext() Flow { return Flow{Kind: FlowKindNext} }
+
+// FlowStop returns a flow that stops the loop with v.
 func FlowStop(v Value) Flow { return Flow{Kind: FlowKindStop, Val: v} }
-func FlowCall(s Step) Flow  { return Flow{Kind: FlowKindCall, Step: s} }
+
+// FlowCall returns a flow that makes the call s.
+func FlowCall(s Step) Flow { return Flow{Kind: FlowKindCall, Step: s} }
 
 // ForOf is a built-in that iterates a value as for...of does: Item runs for each value, Finish gives the result
 // once the iterator is done. The optional hooks ForOfReturner, ForOfStopper, ForOfDoner, and ForOfAfterer refine it.
@@ -213,21 +324,25 @@ type ForOf interface {
 
 // ForOfReturner handles what a call the body made returned; without it the loop goes on.
 type ForOfReturner interface {
+	// Returned handles what a call the body made returned in r.
 	Returned(vm *VM, fr Frame, r Slot) (Flow, error)
 }
 
 // ForOfStopper runs when the body stopped the loop and the iterator closed.
 type ForOfStopper interface {
+	// Stopped runs when the body stopped the loop and the iterator closed.
 	Stopped(vm *VM)
 }
 
 // ForOfDoner replaces finishing with Finish once the iterator is done; its next step goes to After.
 type ForOfDoner interface {
+	// Done replaces finishing once the iterator is done.
 	Done(vm *VM, fr Frame) (Step, error)
 }
 
 // ForOfAfterer is the step after Done called; without it the frame finishes with undefined.
 type ForOfAfterer interface {
+	// After takes the step after Done called.
 	After(vm *VM, fr Frame, input Input) (Step, error)
 }
 
@@ -281,6 +396,7 @@ func EntryGet(vm *VM, fr Frame, x Value, at int, index int) (EntryGetResult, err
 		return EntryGetResult{}, err
 	}
 
+	// Return a plain value at once, or stage a getter call under a throw handler.
 	if got.Kind == GotValue {
 		return EntryGetResult{Val: got.Value}, nil
 	}
@@ -353,6 +469,7 @@ const (
 	loopNext   = 2
 	loopPhase  = 3
 	loopStash  = 4
+	// ForOfSlots is the number of slots the loop state machine owns.
 	ForOfSlots = 5
 )
 
@@ -431,6 +548,7 @@ func ForOfStep(c ForOf, vm *VM, fr Frame, input Input) (Step, error) {
 		return forOfAfter(c, vm, fr, input)
 	}
 
+	// Track a getter call that handling the input leaves pending.
 	var pendingFlow *Flow
 	var pendingErr error
 	hasPending := false
@@ -624,12 +742,15 @@ func finishOpenIterator(vm *VM, fr Frame, phase int, r Slot) (Step, bool, error)
 		next = got.Value
 	}
 
+	// Require a callable next method and charge fuel for the open count.
 	if !vm.IsCallable(next) {
 		return Step{}, false, ThrowValue(vm.TypeError("Iterator next must be a function."))
 	}
 	open := fr.Index(vm, loopStash)
 	vm.Fuel(open)
 	source := fr.Get(vm, loopSource)
+
+	// Record the next read and store the iterator and its next method.
 	recorded, err := vm.RecordNextRead(source, it, next)
 	if err != nil {
 		return Step{}, false, err
@@ -698,6 +819,7 @@ func openWith(vm *VM, fr Frame, method Value, open int) (Step, bool, error) {
 		return Step{}, false, nil
 	}
 
+	// Require a callable iterator method, then call it with the source as this.
 	if !vm.IsCallable(method) {
 		return Step{}, false, ThrowValue(vm.TypeError("Iterator method must be a function."))
 	}
@@ -718,6 +840,7 @@ func nextForOfItem(c ForOf, vm *VM, fr Frame) (Value, bool, Step, bool, error) {
 	direct := next.IsNullish()
 	kind := vm.Heap[id].Kind
 
+	// Step built-in iterators directly and resume generators through NativeResume.
 	switch {
 	case direct && (kind == KindArrayIter || kind == KindMapIter || kind == KindStrIter || kind == KindListIter):
 		v, ok, err := vm.IterStepWith(it, next)
@@ -796,6 +919,7 @@ func closeIter(c ForOf, vm *VM, fr Frame, result Value, errVal Value, throwing b
 	fr.Set(vm, loopStash, stash)
 	fr.SetIndex(vm, loopPhase, phase)
 
+	// Without an iterator object there is nothing to close.
 	it := fr.Get(vm, loopIt)
 	id, ok := it.AsObj()
 	if !ok || int(id) >= len(vm.Heap) {
@@ -908,12 +1032,14 @@ func EnterCallList(
 	calls []Value,
 	result Value,
 ) (Value, error) {
-	// Compute call count and pack header + flattened arguments into the native frame slots.
+	// Work out how many calls the list holds, treating an arity below 1 as 1.
 	denom := arity
 	if denom < 1 {
 		denom = 1
 	}
 	n := len(calls) / denom
+
+	// Allocate the slots and store the header fields.
 	slots := make([]Value, listArgs+len(calls))
 	slots[listFn] = fn
 	slots[listThis] = thisArg
@@ -921,6 +1047,8 @@ func EnterCallList(
 	slots[listN] = NumValue(float64(n))
 	slots[listK] = NumValue(0)
 	slots[listArity] = NumValue(float64(arity))
+
+	// Copy the flattened arguments and enter the native frame.
 	copy(slots[listArgs:], calls)
 	return vm.EnterNative(NativeCallList, callee, UndefValue(), slots)
 }
@@ -937,11 +1065,13 @@ func callListStep(vm *VM, fr Frame, input Input) (Step, error) {
 		return Step{}, ThrowValue(input.Threw)
 	}
 
+	// Finish with the result once every call has run.
 	if k >= fr.Index(vm, listN) {
 		vm.BytecodeBuiltin()
 		return StepDone(fr.Get(vm, listResult)), nil
 	}
 
+	// Push the callee, this and the next call's arguments, then make the call.
 	arity := fr.Index(vm, listArity)
 	at := fr.Base() + listArgs + k*arity
 	fn := fr.Slot(vm, listFn)

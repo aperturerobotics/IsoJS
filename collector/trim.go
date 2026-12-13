@@ -93,6 +93,7 @@ func (r *Runtime) trim(work *int, budget int) bool {
 		chunks++
 	}
 
+	// Return false when the trim cannot make progress yet.
 	if t.scanning || t.back > t.front || (t.hi == r.Heap.Len() && t.lo < t.hi) {
 		return false
 	}
@@ -264,6 +265,7 @@ func (r *Runtime) auxTrim(work *int, budget int) bool {
 		return false
 	}
 
+	// Resume the auxiliary trim and dispatch on the kind of table it is trimming.
 	base := r.SnapshotBase
 	shrunk := false
 	for {

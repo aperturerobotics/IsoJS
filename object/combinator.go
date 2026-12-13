@@ -8,9 +8,13 @@ import (
 
 // Combinator is the shared state of a Promise.all-family combinator.
 type Combinator struct {
-	Kind      CombKind
-	Promise   value.Id
-	Values    []value.Value
+	// Kind is which combinator this is.
+	Kind CombKind
+	// Promise is the promise the combinator settles.
+	Promise value.Id
+	// Values holds the outcome recorded for each input, by input index.
+	Values []value.Value
+	// Remaining is how many inputs have yet to settle.
 	Remaining int
 }
 

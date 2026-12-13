@@ -3,6 +3,7 @@ package vmrt
 // Frame is a handle to vm.Frames[Idx]. It stays valid while frames are pushed
 // above it, because it holds an index rather than a pointer.
 type Frame struct {
+	// Idx is the index of the frame in vm.Frames.
 	Idx int
 }
 

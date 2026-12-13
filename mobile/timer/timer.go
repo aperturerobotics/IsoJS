@@ -9,12 +9,15 @@ import (
 
 // Waker wakes a suspended asynchronous waiter.
 type Waker interface {
+	// Wake wakes the waiter.
 	Wake()
 }
 
 // Controller receives live-run timer notifications.
 type Controller interface {
+	// Watch is called when the run's watchdog deadline arrives.
 	Watch()
+	// Due is called when the run's due deadline arrives.
 	Due()
 }
 
@@ -22,15 +25,21 @@ type Controller interface {
 type FireKind uint8
 
 const (
+	// FireWake wakes a waker.
 	FireWake FireKind = iota
+	// FireWatch calls the controller's Watch.
 	FireWatch
+	// FireDue calls the controller's Due.
 	FireDue
 )
 
 // Fire describes the callback invoked when a timer deadline expires.
 type Fire struct {
-	Kind       FireKind
-	Waker      Waker
+	// Kind is which action the entry performs.
+	Kind FireKind
+	// Waker is the waker, for FireWake.
+	Waker Waker
+	// Controller is the controller, for FireWatch and FireDue.
 	Controller Controller
 }
 
@@ -58,8 +67,10 @@ type entry struct {
 // entryHeap orders timer entries earliest-first, breaking ties by insertion seq.
 type entryHeap []entry
 
+// Len returns the number of entries.
 func (h entryHeap) Len() int { return len(h) }
 
+// Less reports whether entry i is due before entry j.
 func (h entryHeap) Less(i, j int) bool {
 	if h[i].at.Equal(h[j].at) {
 		return h[i].seq < h[j].seq
@@ -67,11 +78,15 @@ func (h entryHeap) Less(i, j int) bool {
 	return h[i].at.Before(h[j].at)
 }
 
+// Swap swaps entries i and j.
 func (h entryHeap) Swap(i, j int) { h[i], h[j] = h[j], h[i] }
 
+// Push appends x, which must be an entry.
 func (h *entryHeap) Push(x any) { *h = append(*h, x.(entry)) }
 
+// Pop removes and returns the last entry, as the heap package requires.
 func (h *entryHeap) Pop() any {
+	// Take the last entry off the heap and return it.
 	old := *h
 	n := len(old)
 	item := old[n-1]
@@ -96,15 +111,10 @@ func invoke(f Fire) {
 	}
 }
 
-var (
-	defaultOnce sync.Once
-	defaultInst *Scheduler
-)
+// defaultInst returns the process-wide scheduler, making it on first use.
+var defaultInst = sync.OnceValue(NewScheduler)
 
 // Schedule queues fire on the process-wide shared timer scheduler.
 func Schedule(at time.Time, fire Fire) {
-	defaultOnce.Do(func() {
-		defaultInst = NewScheduler()
-	})
-	defaultInst.Schedule(at, fire)
+	defaultInst().Schedule(at, fire)
 }

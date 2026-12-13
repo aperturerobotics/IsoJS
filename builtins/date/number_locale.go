@@ -18,8 +18,12 @@ const DefaultLocale = "en-US"
 
 // Numeric is an input to locale number formatting: either a float64 or a base-10 BigInt string.
 type Numeric struct {
-	IsBigInt  bool
-	Num       float64
+	// IsBigInt reports whether the value is a BigInt, which is held in BigDigits
+	// and not in Num.
+	IsBigInt bool
+	// Num holds the value when IsBigInt is false.
+	Num float64
+	// BigDigits holds the decimal text of the value when IsBigInt is true.
 	BigDigits string
 }
 
@@ -229,6 +233,7 @@ func ResolveNumberOptions(req *NumberLocaleRequest) (NumberOptions, *LocaleError
 		return NumberOptions{}, NewRangeError("numberingSystem is not a well-formed numbering system value")
 	}
 
+	// Read the style, defaulting to decimal.
 	style, hasStyle, err := req.getString("style", validStyles,
 		"style must be either \"decimal\", \"percent\", \"currency\", or \"unit\"")
 	if err != nil {
@@ -238,6 +243,7 @@ func ResolveNumberOptions(req *NumberLocaleRequest) (NumberOptions, *LocaleError
 		style = "decimal"
 	}
 
+	// Read the currency code, and validate the currency display and sign options.
 	currency, hasCurrency, err := req.getString("currency", nil, "")
 	if err != nil {
 		return NumberOptions{}, err
@@ -254,6 +260,8 @@ func ResolveNumberOptions(req *NumberLocaleRequest) (NumberOptions, *LocaleError
 		return NumberOptions{}, err
 	}
 
+	// Read the unit, validate the unit display, and require a currency or unit for
+	// the matching style.
 	unit, hasUnit, err := req.getString("unit", nil, "")
 	if err != nil {
 		return NumberOptions{}, err
@@ -272,6 +280,7 @@ func ResolveNumberOptions(req *NumberLocaleRequest) (NumberOptions, *LocaleError
 		return NumberOptions{}, NewTypeError("unit must be a string")
 	}
 
+	// Read the notation, defaulting to standard.
 	notation, hasNotation, err := req.getString("notation", []string{"standard", "scientific", "engineering", "compact"},
 		"notation must be either \"standard\", \"scientific\", \"engineering\", or \"compact\"")
 	if err != nil {
@@ -291,6 +300,7 @@ func ResolveNumberOptions(req *NumberLocaleRequest) (NumberOptions, *LocaleError
 		minInteger = uint8(minIntVal)
 	}
 
+	// Read the rounding increment and require one of the allowed values.
 	incVal, hasInc, err := req.getNumber("roundingIncrement", roundingIncMin, roundingIncMax)
 	if err != nil {
 		return NumberOptions{}, err
@@ -304,6 +314,7 @@ func ResolveNumberOptions(req *NumberLocaleRequest) (NumberOptions, *LocaleError
 			"roundingIncrement must be one of 1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000")
 	}
 
+	// Read the rounding mode, defaulting to halfExpand.
 	modeStr, hasMode, err := req.getString("roundingMode", validRoundingModes,
 		"roundingMode must be either \"ceil\", \"floor\", \"expand\", \"trunc\", \"halfCeil\", \"halfFloor\", \"halfExpand\", \"halfTrunc\", or \"halfEven\"")
 	if err != nil {
@@ -313,6 +324,7 @@ func ResolveNumberOptions(req *NumberLocaleRequest) (NumberOptions, *LocaleError
 		modeStr = "halfExpand"
 	}
 
+	// Read the rounding priority, defaulting to auto.
 	priority, hasPriority, err := req.getString("roundingPriority", []string{"auto", "morePrecision", "lessPrecision"},
 		"roundingPriority must be either \"auto\", \"morePrecision\", or \"lessPrecision\"")
 	if err != nil {
@@ -322,6 +334,7 @@ func ResolveNumberOptions(req *NumberLocaleRequest) (NumberOptions, *LocaleError
 		priority = "auto"
 	}
 
+	// Read trailingZeroDisplay.
 	trailing, _, err := req.getString("trailingZeroDisplay", []string{"auto", "stripIfInteger"},
 		"trailingZeroDisplay must be either \"auto\" or \"stripIfInteger\"")
 	if err != nil {
@@ -338,6 +351,7 @@ func ResolveNumberOptions(req *NumberLocaleRequest) (NumberOptions, *LocaleError
 	needSignificant := priority != "auto" || hasSignificant
 	needFraction := priority != "auto" || !hasSignificant
 
+	// Read the significant digit bounds when they apply.
 	minSig, maxSig := uint8(sigDigitsMin), uint8(sigDigitsMax)
 	if needSignificant && hasSignificant {
 		minV, hasMinV, err := req.getNumber("minimumSignificantDigits", sigDigitsMin, sigDigitsMax)
@@ -357,6 +371,8 @@ func ResolveNumberOptions(req *NumberLocaleRequest) (NumberOptions, *LocaleError
 		minSig, maxSig = uint8(minV), uint8(maxV)
 	}
 
+	// Read the fraction digit bounds when they apply, defaulting a missing one
+	// from the other.
 	minFrac, maxFrac := minFracDefault, maxFracDefault
 	if needFraction && hasFraction {
 		minV, hasMinV, err := req.getNumber("minimumFractionDigits", fracDigitsMin, fracDigitsMax)
@@ -382,6 +398,7 @@ func ResolveNumberOptions(req *NumberLocaleRequest) (NumberOptions, *LocaleError
 		}
 	}
 
+	// Choose the rounding type from the priority and the digit options.
 	roundingType := RoundingTypeFractionDigits
 	switch {
 	case priority == "morePrecision":
@@ -392,6 +409,8 @@ func ResolveNumberOptions(req *NumberLocaleRequest) (NumberOptions, *LocaleError
 		roundingType = RoundingTypeSignificantDigits
 	}
 
+	// Reject a rounding increment other than one with a rounding type other than
+	// fraction digits, or with different fraction digit bounds.
 	if increment != 1 {
 		if roundingType != RoundingTypeFractionDigits {
 			return NumberOptions{}, NewTypeError("rounding type is not fraction-digits while roundingIncrement is specified")
@@ -521,6 +540,7 @@ func wellFormedType(value string) bool {
 
 // wellFormedUnit implements IsWellFormedUnitIdentifier: a sanctioned unit, or two joined by "-per-".
 func wellFormedUnit(unit string) bool {
+	// Accept a sanctioned unit, or two sanctioned units joined by "-per-".
 	if _, ok := sanctionedUnits[unit]; ok {
 		return true
 	}
@@ -601,6 +621,7 @@ type localeSymbols struct {
 
 // localeSymbolsFor returns the CLDR decimal conventions for tag's language and region.
 func localeSymbolsFor(tag string) localeSymbols {
+	// Lowercase the tag, and take its language and its first region subtag.
 	lower := strings.ToLower(tag)
 	parts := strings.Split(lower, "-")
 	lang := parts[0]
@@ -615,6 +636,8 @@ func localeSymbolsFor(tag string) localeSymbols {
 		}
 	}
 
+	// Start from the default symbols, then apply the overrides for the language
+	// and region.
 	sym := localeSymbols{
 		decimal: ".", group: ",", minus: minusSignASCII,
 		primary: defaultGroupSize, secondary: defaultGroupSize, minGroup: 1,
@@ -726,6 +749,8 @@ func resolveDigitZero(optionNu, tag string) rune {
 
 // transliterateDigits maps ASCII digits in s onto the numbering system whose zero is zero.
 func transliterateDigits(s string, zero rune) string {
+	// Return the text unchanged for ASCII digits, otherwise map each ASCII digit
+	// onto the numbering system.
 	if zero == '0' {
 		return s
 	}
@@ -766,6 +791,8 @@ func (d bigDecimal) isZero() bool {
 
 // parseBigDecimal parses a plain decimal string: optional sign, digits, optional fraction.
 func parseBigDecimal(s string) (bigDecimal, bool) {
+	// Read the optional sign, then move the fraction digits into the exponent and
+	// require digits only.
 	neg := false
 	if s != "" && (s[0] == '-' || s[0] == '+') {
 		neg = s[0] == '-'
@@ -789,16 +816,23 @@ func pow10Big(n int) *big.Int {
 
 // roundToStep rounds d to a multiple of step * 10^targetExp using mode.
 func roundToStep(d bigDecimal, targetExp int, step uint16, mode RoundingMode) bigDecimal {
+	// Raise the coefficient to the target exponent when it is finer than the
+	// target.
 	out := d.clone()
 	if out.exp > targetExp {
 		out.coef.Mul(out.coef, pow10Big(out.exp-targetExp))
 		out.exp = targetExp
 	}
+
+	// Divide by the step in units of the target exponent, returning when the
+	// divisor is one.
 	divisor := pow10Big(targetExp - out.exp)
 	divisor.Mul(divisor, big.NewInt(int64(step)))
 	if divisor.Cmp(bigOne) == 0 {
 		return out
 	}
+
+	// Round the quotient up when the mode says so, then scale it back by the step.
 	q, r := new(big.Int).QuoRem(out.coef, divisor, new(big.Int))
 	if shouldRoundUp(q, r, divisor, out.negative, mode) {
 		q.Add(q, bigOne)
@@ -811,6 +845,8 @@ func roundToStep(d bigDecimal, targetExp int, step uint16, mode RoundingMode) bi
 
 // shouldRoundUp reports whether to increment the magnitude |q| given remainder r >= 0 and divisor d > 0.
 func shouldRoundUp(q, r, d *big.Int, negative bool, mode RoundingMode) bool {
+	// Return the cases the mode decides without the halfway point, including an
+	// exact result.
 	if r.Sign() == 0 {
 		return false
 	}
@@ -825,6 +861,8 @@ func shouldRoundUp(q, r, d *big.Int, negative bool, mode RoundingMode) bool {
 		return negative
 	}
 
+	// Compare twice the remainder with the divisor, and let the half modes decide
+	// a tie.
 	cmp := new(big.Int).Lsh(r, 1).Cmp(d)
 	if cmp != 0 {
 		return cmp > 0
@@ -881,6 +919,8 @@ func (d bigDecimal) nonzeroMagnitudeStart() int {
 // roundFraction implements ToRawFixed: round to maximumFractionDigits by the increment, then pad to
 // minimumFractionDigits.
 func roundFraction(d bigDecimal, opts *NumberOptions) bigDecimal {
+	// Round to the maximum fraction digits by the increment, then trim and pad to
+	// the minimum.
 	increment := opts.RoundingIncrement
 	if increment == 0 {
 		increment = 1
@@ -893,6 +933,8 @@ func roundFraction(d bigDecimal, opts *NumberOptions) bigDecimal {
 
 // roundSignificant implements ToRawPrecision, also returning the magnitude of the rounding's last digit.
 func roundSignificant(d bigDecimal, opts *NumberOptions) (bigDecimal, int) {
+	// Round at the maximum significant digits below the leading digit, then trim
+	// and pad to the minimum.
 	minSig, maxSig := int(opts.MinimumSignificantDigits), int(opts.MaximumSignificantDigits)
 	start := d.nonzeroMagnitudeStart()
 	rounded := roundToStep(d, start-maxSig+1, 1, opts.RoundingMode)
@@ -956,6 +998,8 @@ func signPrefix(negative, isZero bool, display SignDisplay, minus string) string
 
 // applyGrouping inserts group separators into the integer digits per the locale and strategy.
 func applyGrouping(intPart string, sym localeSymbols, mode Grouping) string {
+	// Return the digits ungrouped when grouping is off or the digits are too few
+	// for the strategy.
 	n := len(intPart)
 	if mode == GroupingNever || n <= sym.primary {
 		return intPart
@@ -968,6 +1012,8 @@ func applyGrouping(intPart string, sym localeSymbols, mode Grouping) string {
 		return intPart
 	}
 
+	// Cut groups off the right end, the primary size first and then the secondary
+	// size, and join them with the separator.
 	var groups []string
 	end := n
 	width := sym.primary
@@ -985,6 +1031,8 @@ func applyGrouping(intPart string, sym localeSymbols, mode Grouping) string {
 // resolved options, as a LocaleProvider's FormatNumber does. NaN and infinities render as "NaN" and
 // "\u221e" in every locale.
 func FormatNumber(input Numeric, tags []string, opts *NumberOptions) (string, error) {
+	// Take the first valid tag, or the default locale, with its symbols and
+	// numbering system.
 	tag, lerr := localeOf(tags)
 	if lerr != nil {
 		tag = DefaultLocale
@@ -992,6 +1040,7 @@ func FormatNumber(input Numeric, tags []string, opts *NumberOptions) (string, er
 	sym := localeSymbolsFor(tag)
 	zero := resolveDigitZero(opts.NumberingSystem, tag)
 
+	// Render NaN and infinities directly, since they have no digits to round.
 	if !input.IsBigInt {
 		if math.IsNaN(input.Num) {
 			if opts.SignDisplay == SignDisplayAlways {
@@ -1042,6 +1091,8 @@ func FormatNumber(input Numeric, tags []string, opts *NumberOptions) (string, er
 		intPart = strings.Repeat("0", minInt-len(intPart)) + intPart
 	}
 
+	// Assemble the sign, the grouped integer digits, and the fraction digits, in
+	// the numbering system's digits.
 	out := signPrefix(dec.negative, dec.isZero(), opts.SignDisplay, sym.minus) +
 		transliterateDigits(applyGrouping(intPart, sym, opts.UseGrouping), zero)
 	if fracPart != "" {
@@ -1056,6 +1107,8 @@ func FormatNumber(input Numeric, tags []string, opts *NumberOptions) (string, er
 // are read through ReadLocaleArgs, validated, and formatted by the provider; method names the caller for
 // error messages.
 func NumberToLocaleString(vm VM, input Numeric, args []Value, method string) (Value, error) {
+	// Use the fallback text when there is no locale provider, and reject null
+	// locales or options, then read and format.
 	provider := vm.Locale()
 	if provider == nil {
 		return vm.StringVal(FallbackNumber(input)), nil
@@ -1077,6 +1130,7 @@ func numberLocaleRead(
 	locales, options Value,
 	method string,
 ) (Value, error) {
+	// Read the locale list and options, and convert each option to a primitive.
 	parsed, err := ReadLocaleArgs(vm, locales, options, NumberOptionsNames, -1, IsNumericOption)
 	if err != nil {
 		return UndefValue(), err
@@ -1090,6 +1144,8 @@ func numberLocaleRead(
 		primOpts[entry.Index] = prim
 	}
 
+	// Validate the tags, resolve the options, and format with the provider,
+	// mapping errors to JS errors.
 	req := NumberLocaleRequest{Method: method, Tags: parsed.Tags, Options: primOpts}
 	if _, lerr := localeOf(req.Tags); lerr != nil {
 		return UndefValue(), localeErrorToVM(vm, lerr)

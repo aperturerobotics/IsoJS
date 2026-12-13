@@ -41,17 +41,20 @@ func (a *Attached) Close() {
 
 // Present copies or blits frame into the attached surface's next texture.
 func (a *Attached) Present(frame *Frame, blit *Blit) (Shown, error) {
+	// Push an error scope for each class of device error.
 	dev := frame.Dev.Device
 	validation := dev.PushErrorScope(wgpu.ErrorFilterValidation)
 	memory := dev.PushErrorScope(wgpu.ErrorFilterOutOfMemory)
 	internal := dev.PushErrorScope(wgpu.ErrorFilterInternal)
 
+	// Present, retrying once when the surface reported outdated configuration.
 	shown, err := a.tryPresent(frame, blit)
 	if err == nil && shown == ShownOutdated {
 		// Retry once when the surface reported outdated configuration.
 		shown, err = a.tryPresent(frame, blit)
 	}
 
+	// Pop the scopes and fail with the most severe error, if any.
 	intErr := internal.Pop()
 	memErr := memory.Pop()
 	valErr := validation.Pop()
@@ -112,6 +115,8 @@ func (a *Attached) tryPresent(frame *Frame, blit *Blit) (Shown, error) {
 		a.surface.askedH == a.height &&
 		a.surface.alpha == frame.Alpha
 
+	// Configure the swapchain under error scopes, closing the surface when the
+	// device was lost.
 	if !configured {
 		cfg, err := configureSurface(a.surface.surface, dev, a.width, a.height, frame.Alpha)
 		if err != nil {
@@ -158,6 +163,8 @@ func (a *Attached) tryPresent(frame *Frame, blit *Blit) (Shown, error) {
 		a.surface.alpha = frame.Alpha
 	}
 
+	// Acquire the next swapchain texture and turn each status other than success
+	// into its outcome.
 	cfg := a.surface.config
 	status, target := a.surface.surface.GetCurrentTexture()
 	switch status {
@@ -194,6 +201,7 @@ func (a *Attached) tryPresent(frame *Frame, blit *Blit) (Shown, error) {
 		blit.Draw(dev, encoder, frame.Texture, target.Texture, cfg.Format)
 	}
 
+	// Submit the encoded commands and present the texture.
 	var unlock func()
 	if dev.OnSubmitLock != nil {
 		unlock = dev.OnSubmitLock()

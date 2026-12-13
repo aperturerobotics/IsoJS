@@ -15,9 +15,12 @@ import (
 // GpuDeviceInfo describes the shared GPU device once made: its adapter's name, its backend,
 // and how long making it took.
 type GpuDeviceInfo struct {
+	// Adapter is the adapter's name.
 	Adapter string
+	// Backend is the graphics API's name.
 	Backend string
-	MadeMs  float64
+	// MadeMs is how long making the device took, in milliseconds.
+	MadeMs float64
 }
 
 // GpuErrorKind says whose a GPU error is.
@@ -89,19 +92,22 @@ func FromGpuError(e *basegpu.GpuError) *GpuFailure {
 	return ClientFailure(e.Message)
 }
 
+// submitLog collects each submit's GPU time once recording has started. Its mutex guards both
+// fields.
+type submitLog struct {
+	mu        sync.Mutex
+	recording bool
+	times     []float64
+}
+
 // Test hook state, shared by every run in the process.
 var (
-	submitMu    sync.Mutex
-	recording   bool
-	submitTimes []float64
+	submits submitLog
 
 	loseAtFrameEnd atomic.Uint32
 
-	failMu    sync.Mutex
-	failAfter *time.Duration
-
-	formatMu    sync.Mutex
-	inputFormat *string
+	failAfter   atomic.Pointer[time.Duration]
+	inputFormat atomic.Pointer[string]
 )
 
 // GpuLoseDevice destroys the shared device, as a driver reset would lose it: every run is told,
@@ -118,7 +124,7 @@ func GpuLoseDevice() {
 		if !dev.Poll(false) {
 			break
 		}
-		time.Sleep(time.Millisecond)
+		time.Sleep(time.Millisecond) //gostyle:timer external
 	}
 }
 
@@ -133,25 +139,35 @@ func GpuWaitIdle() {
 // GpuSubmitTimes returns the GPU time in milliseconds of each submit since the last call;
 // the first call starts recording.
 func GpuSubmitTimes() []float64 {
-	// Start recording and drain the times collected since the last call.
-	submitMu.Lock()
-	defer submitMu.Unlock()
-	recording = true
-	out := submitTimes
-	submitTimes = nil
+	return submits.drain()
+}
+
+// drain starts recording and returns the times collected since the last drain.
+func (l *submitLog) drain() []float64 {
+	// Start recording and take the times collected so far.
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.recording = true
+	out := l.times
+	l.times = nil
 	if out == nil {
 		return []float64{}
 	}
 	return out
 }
 
+// add records one submit's GPU time in milliseconds, if recording has started.
+func (l *submitLog) add(ms float64) {
+	l.mu.Lock()
+	if l.recording {
+		l.times = append(l.times, ms)
+	}
+	l.mu.Unlock()
+}
+
 // recordSubmitTime adds one submit's GPU time in milliseconds, if recording has started.
 func recordSubmitTime(ms float64) {
-	submitMu.Lock()
-	if recording {
-		submitTimes = append(submitTimes, ms)
-	}
-	submitMu.Unlock()
+	submits.add(ms)
 }
 
 // GpuLoseDeviceAtFrameEnd has the run that next ends a frame lose the device right then, with
@@ -174,9 +190,7 @@ func takeLoseAtFrameEnd() uint32 {
 func GpuFailDevices(afterMs uint64) {
 	// Store the delay every later device creation waits before failing.
 	d := time.Duration(afterMs) * time.Millisecond
-	failMu.Lock()
-	failAfter = &d
-	failMu.Unlock()
+	failAfter.Store(&d)
 }
 
 // errDeviceFailed is the failure of a device made while GpuFailDevices is in effect.
@@ -185,32 +199,27 @@ var errDeviceFailed = errors.New("the GPU device could not be made")
 // failDevice reports whether devices must fail, after waiting the configured delay.
 func failDevice() error {
 	// Read the configured delay, if any, and fail once it has passed.
-	failMu.Lock()
-	d := failAfter
-	failMu.Unlock()
+	d := failAfter.Load()
 	if d == nil {
 		return nil
 	}
-	time.Sleep(*d)
+	time.Sleep(*d) //gostyle:timer deadline
 	return errDeviceFailed
 }
 
 // GpuInputFormat has LiveGpu.Input's format say format: a program may configure either
 // canvas format.
 func GpuInputFormat(format string) {
-	formatMu.Lock()
-	inputFormat = &format
-	formatMu.Unlock()
+	inputFormat.Store(&format)
 }
 
 // inputFormatOverride returns the format set by GpuInputFormat, if any.
 func inputFormatOverride() (string, bool) {
-	formatMu.Lock()
-	defer formatMu.Unlock()
-	if inputFormat == nil {
+	f := inputFormat.Load()
+	if f == nil {
 		return "", false
 	}
-	return *inputFormat, true
+	return *f, true
 }
 
 // GpuDevice returns the shared device's info if one is made, or nil before that or without one.

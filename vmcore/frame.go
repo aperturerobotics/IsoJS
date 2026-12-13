@@ -7,7 +7,9 @@ import (
 // Frame is a native frame: its family, which frame of it, and its slots on
 // the stack. Below its slots lie its callee and this.
 type Frame struct {
-	Op   NativeOp
+	// Op is the frame's family of native steps.
+	Op NativeOp
+	// Sub tells which frame of its family this one is.
 	Sub  uint16
 	base int
 	size int

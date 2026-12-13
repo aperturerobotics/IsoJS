@@ -172,6 +172,8 @@ func (g *LiveGpu) start(st *runState) error {
 // Input returns { available, format } for the guest program at startup.
 // While the device is still initializing, posted GPU batches are queued until it is ready.
 func (g *LiveGpu) Input() core.HostValue {
+	// Start the engine now if the device is ready, wait for the device if it is
+	// still being made, or note why there is no GPU.
 	g.stateMu.Lock()
 	var unavailable string
 	if g.state.gpu == nil && !g.state.waiting {
@@ -207,6 +209,8 @@ func (g *LiveGpu) Input() core.HostValue {
 	}
 	g.stateMu.Unlock()
 
+	// Tell the host why there is no GPU, then return whether one is available and
+	// its format.
 	if unavailable != "" {
 		g.tell(nil, UnavailableCanvasState(unavailable))
 	}
@@ -233,6 +237,7 @@ func (g *LiveGpu) Saved() (uint64, SavedStops) {
 // Restored initializes GPU state for a run resumed from a snapshot.
 // The guest is notified of a device loss so it recreates resources, while previously stopped canvases remain stopped.
 func (g *LiveGpu) Restored(last uint64, keys []string, stops SavedStops) {
+	// Record the canvases and keep the snapshot to restore.
 	g.stateMu.Lock()
 	for _, k := range keys {
 		if _, ok := g.state.sizes[k]; !ok {
@@ -258,6 +263,8 @@ func (g *LiveGpu) Restored(last uint64, keys []string, stops SavedStops) {
 		g.state.held = &empty
 	}
 
+	// Restore the snapshot into the engine if one started, keeping the stops to
+	// tell.
 	var told []restoredStopNotice
 	if g.state.gpu != nil {
 		told = g.restoreIn(&g.state)
@@ -281,6 +288,7 @@ type restoredStopNotice struct {
 }
 
 func (g *LiveGpu) restoreIn(st *runState) []restoredStopNotice {
+	// Take the snapshot to restore, if an engine and a snapshot are both present.
 	if st.gpu == nil || st.restore == nil {
 		return nil
 	}
@@ -339,6 +347,7 @@ func (g *LiveGpu) Due() {
 }
 
 func (g *LiveGpu) processLoss() {
+	// Take the pending loss, if any.
 	g.lossMu.Lock()
 	ev := g.loss
 	g.loss = nil
@@ -358,12 +367,17 @@ func (g *LiveGpu) processLoss() {
 		g.stateMu.Unlock()
 		return
 	}
+
+	// Collect the canvases that no error had already stopped.
 	var lostKeys []string
 	for _, k := range g.state.keys {
 		if g.state.gpu.Error(k) == nil {
 			lostKeys = append(lostKeys, k)
 		}
 	}
+
+	// Hold operations until a replacement device is ready, and forget the lost
+	// device's versions and flights.
 	if g.state.held == nil {
 		empty := []heldOp{}
 		g.state.held = &empty
@@ -391,18 +405,21 @@ func (g *LiveGpu) processLoss() {
 }
 
 func (g *LiveGpu) replace() {
+	// Do nothing unless operations are held for a device.
 	g.stateMu.Lock()
 	if g.state.held == nil {
 		g.stateMu.Unlock()
 		return
 	}
 
-	// Attempt to start or reset the GPU engine on the current shared device.
+	// Take the held operations and note whether this is the first device the run waited for.
 	first := g.state.waiting
 	g.state.waiting = false
 	held := *g.state.held
 	g.state.held = nil
 
+	// Start or reset the engine on the current device, telling the host when that
+	// fails.
 	dev, startErr := g.startOrReset(&g.state)
 	if startErr != nil {
 		g.state.gpu = nil
@@ -452,6 +469,7 @@ func (g *LiveGpu) replace() {
 }
 
 func (g *LiveGpu) startOrReset(st *runState) (*Dev, *GpuError) {
+	// Take the current device, then reset the existing engine on it or build one.
 	dev := g.devices.Current()
 	if dev == nil {
 		_, errMsg, isReady := g.devices.Ready()
@@ -489,6 +507,7 @@ func (g *LiveGpu) shapeIn(st *runState, ops []Arg, hasOps bool, message string, 
 }
 
 func (g *LiveGpu) batchIn(st *runState, ops []Arg, data []byte, at *core.Location) {
+	// Do nothing without an engine.
 	if st.gpu == nil {
 		return
 	}
@@ -628,6 +647,8 @@ func (g *LiveGpu) Batch(ops []Arg, data []byte) {
 
 // ShapeError reports a malformed GPU batch posted by the guest program.
 func (g *LiveGpu) ShapeError(ops []Arg, hasOps bool, message string) {
+	// Take the post location, then hold the error while operations are held or
+	// report it now.
 	var at *core.Location
 	if g.ctx != nil {
 		at = g.ctx.PostLocation()

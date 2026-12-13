@@ -2,8 +2,10 @@ package vmcore
 
 // Optional is a value that may be absent.
 type Optional[T any] struct {
+	// Val is the held value, meaningful only when Ok is set.
 	Val T
-	Ok  bool
+	// Ok is set when a value is held.
+	Ok bool
 }
 
 // Or returns the held value, or fallback when absent.

@@ -23,6 +23,7 @@ type checkFailure struct {
 
 // Checks validates batches against host resource limits and handle liveness.
 type Checks struct {
+	// Resources is the total byte size of the live resources.
 	Resources    uint64
 	lastHandle   uint64
 	lostUpTo     uint64

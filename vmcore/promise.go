@@ -137,19 +137,30 @@ const (
 // Reaction is a promise reaction: what to do once the promise settles.
 // Which fields it uses depends on its Kind; the zero Kind is ReactionThen.
 type Reaction struct {
-	Kind        ReactionKind
+	// Kind is what the reaction does once its promise settles.
+	Kind ReactionKind
+	// OnFulfilled is the handler a ReactionThen calls on fulfillment.
 	OnFulfilled value.Value
-	OnRejected  value.Value
+	// OnRejected is the handler a ReactionThen calls on rejection.
+	OnRejected value.Value
 	// Target is the promise the reaction settles.
-	Target    value.Id
-	Cleanup   value.Value
-	Restored  Result
+	Target value.Id
+	// Cleanup is the cleanup function a ReactionFinally calls.
+	Cleanup value.Value
+	// Restored is the outcome a ReactionRestore settles Target with.
+	Restored Result
+	// Coroutine is the coroutine a ReactionAwait resumes.
 	Coroutine uint32
-	Gen       value.Id
-	Comb      value.Id
-	Index     int
-	Done      bool
-	Close     Optional[value.Id]
+	// Gen is the async generator a ReactionAwaitGen or ReactionGenReturn works on.
+	Gen value.Id
+	// Comb is the combinator a ReactionComb records into.
+	Comb value.Id
+	// Index is the element of the combinator a ReactionComb records.
+	Index int
+	// Done is the done flag of the iterator result a ReactionFromSync makes.
+	Done bool
+	// Close is the sync iterator a ReactionFromSync closes on a rejection, if any.
+	Close Optional[value.Id]
 }
 
 // ThenReaction is a then(onFulfilled, onRejected) whose result settles
@@ -212,6 +223,8 @@ func (vm *VM) EnterSettle(callee value.Value, kind int, target, a, b, f, this va
 
 // enterSettleJob runs a settle frame for a job, leaving the stack as it was.
 func (vm *VM) enterSettleJob(kind int, target, a, b, f, this value.Value, args []value.Value) Result {
+	// Run the settle frame, then put the stack back; a throw out of the frame is
+	// the job's failure.
 	mark := len(vm.Stack)
 	r := vm.EnterSettle(value.Undef(), kind, target, a, b, f, this, args)
 	vm.Stack = vm.Stack[:mark]
@@ -234,6 +247,9 @@ func settleArgs(vm *VM, fr Frame) []value.Value {
 // SettleStep is the step of a settle frame: it calls the frame's function,
 // then settles the frame's target with how the call ended.
 func SettleStep(vm *VM, fr Frame, in Input) (NativeStep, error) {
+	// Read the frame's kind and target, then say what happened: the first input
+	// makes the call, a getter's result is handled by its continuation, and a
+	// call's return or throw is its outcome.
 	kind := fr.Index(vm, settleSlotKind)
 	target := fr.Get(vm, settleSlotTarget)
 	var outcome Result
@@ -258,6 +274,8 @@ func SettleStep(vm *VM, fr Frame, in Input) (NativeStep, error) {
 		return DoneStep(value.Undef()), nil
 	}
 
+	// Settle the target as the kind says; the executor and try kinds then give
+	// the target as the frame's value, and the others undefined.
 	p, _ := target.AsObj()
 	switch kind {
 	case SettleThen, SettleTry:
@@ -307,6 +325,8 @@ func SettleStep(vm *VM, fr Frame, in Input) (NativeStep, error) {
 // settleSessionGot continues a session call once its export's getter gave
 // f: f is called as a Promise.try callback, or the call is rejected.
 func (vm *VM) settleSessionGot(fr Frame, target, f value.Value) (NativeStep, error) {
+	// A callable export is called as a Promise.try callback; otherwise reject the
+	// call, naming the function the session lacks.
 	if vm.IsCallable(f) {
 		fr.SetIndex(vm, settleSlotKind, SettleTry)
 		return fr.CallSlots(vm, f, fr.Get(vm, settleSlotThis), settleArgs(vm, fr)...)
@@ -360,6 +380,8 @@ func (vm *VM) AsPromise(v value.Value) (value.Id, bool) {
 
 // promiseData returns p's state, or nil when p is not a promise.
 func (vm *VM) promiseData(p value.Id) *object.PromiseData {
+	// The id must be in the heap and hold a promise; its state is created when it
+	// has none.
 	if int(p) >= len(vm.Heap) {
 		return nil
 	}
@@ -384,6 +406,8 @@ func (vm *VM) IsPending(p value.Id) bool {
 // promise, is left alone. A rejection with no reaction yet is recorded in
 // UnhandledRejections.
 func (vm *VM) Settle(p value.Id, outcome Result) {
+	// Settle a pending promise, noting an unhandled rejection, and queue a job for
+	// each reaction.
 	d := vm.promiseData(p)
 	if d == nil || d.State.Kind != object.PromisePending {
 		return
@@ -413,6 +437,8 @@ func (vm *VM) Reject(p value.Id, e value.Value) { vm.Settle(p, ErrResult(e)) }
 // PerformThen adds reaction to p: kept until p settles, or queued at once
 // if it has. Reacting to a rejected promise handles its rejection.
 func (vm *VM) PerformThen(p value.Id, reaction Reaction) {
+	// Keep the reaction while the promise is pending; once settled, queue it with
+	// the outcome, which handles a rejection.
 	d := vm.promiseData(p)
 	if d == nil {
 		return
@@ -483,6 +509,7 @@ func (vm *VM) AwaitValue(v value.Value, c uint32) {
 // CreateResolvers returns p's resolve and reject functions: one-shot, so
 // only the first call of either does anything.
 func (vm *VM) CreateResolvers(p value.Id) (resolve, reject value.Value) {
+	// Make the shared one-shot state, then the two functions that read it.
 	state := value.ObjVal(vm.Alloc(object.NewObj(idPtr(vm.Realm.ObjectProto), &object.KindResolvers{Promise: p})))
 	name := vm.Strings.InternStatic("")
 	resolve = value.ObjVal(vm.NewNative(resolverResolve, state, name, resolverLength))
@@ -493,6 +520,8 @@ func (vm *VM) CreateResolvers(p value.Id) (resolve, reject value.Value) {
 // takeResolver marks the resolver pair callee belongs to used, returning its
 // promise if this is the first use.
 func (vm *VM) takeResolver(callee value.Id) (value.Id, bool) {
+	// Find the shared state of the resolver pair; only the first use returns the
+	// promise.
 	n, ok := vm.nativeOf(value.ObjVal(callee))
 	if !ok {
 		return 0, false
@@ -645,11 +674,15 @@ func (vm *VM) iterClose(sync value.Id) {
 // combinatorStep records element index's outcome in a Promise.all-family
 // combinator, settling its promise once the outcome is decided.
 func (vm *VM) combinatorStep(comb value.Id, index int, outcome Result) {
+	// Find the combinator the element belongs to.
 	k, ok := vm.Heap[comb].Kind.(*object.KindCombinator)
 	if !ok || k.Combinator == nil {
 		return
 	}
 	c := k.Combinator
+
+	// Record the element: an allSettled gets a status record; all and any may
+	// decide the promise at once.
 	var record value.Value
 	if c.Kind == object.CombAllSettled {
 		record = vm.settledRecord(outcome)
@@ -668,6 +701,8 @@ func (vm *VM) combinatorStep(comb value.Id, index int, outcome Result) {
 	default:
 		c.Values[index] = outcome.Value
 	}
+
+	// Count the element in; the last one takes the values as an array.
 	c.Remaining--
 	if c.Remaining != 0 {
 		return
@@ -675,6 +710,9 @@ func (vm *VM) combinatorStep(comb value.Id, index int, outcome Result) {
 	values := c.Values
 	c.Values = nil
 	arr := value.ObjVal(vm.NewArray(values))
+
+	// With every element in, all and allSettled resolve with the array and any
+	// rejects with an AggregateError holding it.
 	if c.Kind != object.CombAny {
 		vm.ResolvePromise(c.Promise, arr)
 		return
@@ -707,10 +745,13 @@ func (vm *VM) settledRecord(outcome Result) value.Value {
 // prototype's next, return, and throw, and the async generator function and
 // async function prototypes. It runs while built-ins are set up.
 func (vm *VM) SetupAsyncIteration() {
+	// Install the async iterator's own asyncIterator method.
 	r := &vm.Realm
 	self := vm.NewNative(asyncIterSelf, value.Undef(), vm.Strings.InternStatic("[Symbol.asyncIterator]"), asyncIterSelfLength)
 	vm.Heap[r.AsyncIterProto].Props.Insert(object.SymAsyncIterator, value.ObjVal(self), object.FlagHidden)
 
+	// Give the async generator prototype its constructor and its next, return, and
+	// throw methods, and make the async function prototype.
 	agp := r.AsyncGenProto
 	agfp := vm.newOrdinary(r.FunctionProto)
 	r.AsyncGenFunctionProto = agfp
@@ -751,6 +792,8 @@ func (vm *VM) asyncGen(g value.Id) *object.AsyncGen {
 // one. A request that arrives while the body runs is answered when the body
 // reaches it.
 func (vm *VM) asyncGenRequest(this value.Value, kind uint8, v value.Value) Result {
+	// Make the request's promise and find the generator it is for; a receiver that
+	// is not one rejects the promise.
 	p := vm.NewPromise()
 	g, isObj := this.AsObj()
 	a := (*object.AsyncGen)(nil)
@@ -761,6 +804,9 @@ func (vm *VM) asyncGenRequest(this value.Value, kind uint8, v value.Value) Resul
 		vm.Reject(p, vm.TypeError(fmt.Sprintf("AsyncGenerator.prototype.%s called on incompatible receiver.", asyncGenMethodNames[kind])))
 		return OkResult(value.ObjVal(p))
 	}
+
+	// Answer at once what needs no body: next after completion, and throw on a
+	// generator not running.
 	phase := a.Phase
 	idle := phase == object.AsyncPhaseStart || phase == object.AsyncPhaseCompleted
 	switch {
@@ -773,6 +819,9 @@ func (vm *VM) asyncGenRequest(this value.Value, kind uint8, v value.Value) Resul
 		vm.Reject(p, v)
 		return OkResult(value.ObjVal(p))
 	}
+
+	// Queue the request; a return on an idle generator awaits its value, and a
+	// running body answers it when it reaches it.
 	a.Queue = append(a.Queue, object.AsyncRequest{Kind: kind, Value: v, Promise: p})
 	if kind == ReqReturn && idle {
 		a.Phase = object.AsyncPhaseAwaitingReturn
@@ -783,6 +832,9 @@ func (vm *VM) asyncGenRequest(this value.Value, kind uint8, v value.Value) Resul
 	if phase != object.AsyncPhaseStart && phase != object.AsyncPhaseYield {
 		return OkResult(value.ObjVal(p))
 	}
+
+	// Run the body for the request now; it throws or fails when no runner is
+	// installed.
 	a.Phase = object.AsyncPhaseExecuting
 	if vm.RunAsyncGenerator == nil {
 		return ErrResult(vm.ErrorVal("Error", noAsyncGenMessage))
@@ -796,6 +848,7 @@ func (vm *VM) asyncGenRequest(this value.Value, kind uint8, v value.Value) Resul
 // completeStep answers g's oldest request with an iterator result, or
 // rejects it.
 func (vm *VM) completeStep(g value.Id, outcome Result, done bool) {
+	// Take the oldest request off the queue and answer its promise.
 	a := vm.asyncGen(g)
 	if a == nil || len(a.Queue) == 0 {
 		return
@@ -813,6 +866,8 @@ func (vm *VM) completeStep(g value.Id, outcome Result, done bool) {
 // returns the next queued request's kind and value to continue the body
 // with, or ok false when none waits and g suspends at the yield.
 func (vm *VM) AsyncGeneratorYielded(g value.Id, v value.Value) (kind uint8, next value.Value, ok bool) {
+	// Answer the oldest request with the yield; the next queued request, if any,
+	// continues the body, and otherwise the generator suspends.
 	vm.completeStep(g, OkResult(v), false)
 	a := vm.asyncGen(g)
 	if a == nil {

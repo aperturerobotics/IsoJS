@@ -6,6 +6,7 @@ import (
 
 // SuspendGuard blocks VM suspension while a streaming body can still deliver data.
 type SuspendGuard struct {
+	// Label is the diagnostic label of the guard.
 	Label    string
 	released atomic.Bool
 }

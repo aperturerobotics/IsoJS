@@ -3,9 +3,12 @@ package vm
 // OrderedMap preserves insertion order with O(1) lookup, insertion, and deletion.
 // The zero value is an empty map ready to use.
 type OrderedMap struct {
+	// Entries is the entries in insertion order, including deleted ones.
 	Entries []MapEntry
-	Index   map[MapKey]int
-	Live    int
+	// Index is the position in Entries of each key.
+	Index map[MapKey]int
+	// Live is the number of entries that are not deleted.
+	Live int
 }
 
 // NewOrderedMap allocates an empty OrderedMap.

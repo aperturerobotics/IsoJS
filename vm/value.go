@@ -65,8 +65,11 @@ func (v Value) IsNullish() bool {
 type IterKind uint8
 
 const (
+	// IterKeys is the iteration kind that yields keys.
 	IterKeys IterKind = iota
+	// IterValues is the iteration kind that yields values.
 	IterValues
+	// IterEntries is the iteration kind that yields key and value pairs.
 	IterEntries
 )
 
@@ -110,6 +113,7 @@ func NumToString(n float64) string {
 // messages, as psychoscript's convert::quote does: JSON's escapes, with
 // other control characters and lone surrogates as lowercase \u escapes.
 func QuoteString(s string) string {
+	// Quote the text, escaping each rune. A string holding lone surrogates is walked by UTF-16 units instead.
 	var b strings.Builder
 	b.Grow(len(s) + 2)
 	b.WriteByte('"')
@@ -165,12 +169,18 @@ func quoteRune(b *strings.Builder, r rune) {
 
 // Value represents a dynamically typed JavaScript value.
 type Value struct {
+	// Kind is the value's kind, which selects the field that holds its payload.
 	Kind ValueKind
+	// Bool is the payload of a boolean.
 	Bool bool
-	Num  float64
-	Str  StrID
-	Obj  Id
-	Sym  uint32
+	// Num is the payload of a number.
+	Num float64
+	// Str is the payload of a string.
+	Str StrID
+	// Obj is the payload of an object or an interned BigInt.
+	Obj Id
+	// Sym is the payload of a symbol.
+	Sym uint32
 	// Big carries a host-created BigInt (see BigVal); nil for BigInts the VM
 	// interned on its heap, which are referenced by Obj instead.
 	Big *BigNum

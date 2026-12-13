@@ -11,12 +11,19 @@ type MapKeyKind uint8
 
 // Map key kinds.
 const (
+	// MapKeyUndef is the key undefined.
 	MapKeyUndef MapKeyKind = iota
+	// MapKeyNull is the key null.
 	MapKeyNull
+	// MapKeyBool is a boolean key.
 	MapKeyBool
+	// MapKeyNum is a number key.
 	MapKeyNum
+	// MapKeyStr is a string key.
 	MapKeyStr
+	// MapKeyObj is an object key.
 	MapKeyObj
+	// MapKeySym is a symbol key.
 	MapKeySym
 )
 
@@ -27,6 +34,7 @@ const canonicalNaN uint64 = 0x7ff8000000000000
 // interned atom and numbers by normalized bits. It is comparable and used
 // directly as a Go map key.
 type MapKey struct {
+	// Kind is which type of key this is.
 	Kind MapKeyKind
 	// Bits is the payload: the boolean (0 or 1), the number's bits, the atom,
 	// the object id, or the symbol.

@@ -50,10 +50,15 @@ const (
 // Reject is why an encoder's call fails. Build one with FailureReject, FunctionReject,
 // ThrowReject, or EndReject.
 type Reject struct {
-	Kind    RejectKind
+	// Kind is which kind of rejection this is.
+	Kind RejectKind
+	// Failure is the failure thrown, for RejectFailure and RejectEnd.
 	Failure core.Failure
-	Arg     int
-	Value   core.HostValue
+	// Arg is the position of the rejected argument, counted from 1, for
+	// RejectFunction.
+	Arg int
+	// Value is the value thrown, for RejectThrow.
+	Value core.HostValue
 }
 
 // FailureReject returns a RejectFailure for f.

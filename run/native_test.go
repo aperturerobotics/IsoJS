@@ -405,8 +405,15 @@ func TestNativeRegistrationAndDispatch(t *testing.T) {
 		t.Fatalf("unexpected constructor kinds")
 	}
 
-	saved := nativeSteps
-	defer func() { nativeSteps = saved }()
+	var saved [len(nativeSteps)]*StepFunc
+	for i := range nativeSteps {
+		saved[i] = nativeSteps[i].Load()
+	}
+	defer func() {
+		for i := range nativeSteps {
+			nativeSteps[i].Store(saved[i])
+		}
+	}()
 
 	vm := NewVM(nil, Limits{}, nil)
 	if _, err := StepFrame(vm, InputStart()); err == nil || err.Error() != "no native frame to step" {
@@ -414,7 +421,7 @@ func TestNativeRegistrationAndDispatch(t *testing.T) {
 	}
 
 	// Ops without an installed step fail.
-	nativeSteps[NativeArrayEach] = nil
+	nativeSteps[NativeArrayEach].Store(nil)
 	if _, err := StepOp(vm, NativeArrayEach, 0, 0, InputStart()); err == nil || !strings.Contains(err.Error(), "no step installed") {
 		t.Fatalf("expected missing-step error, got %v", err)
 	}

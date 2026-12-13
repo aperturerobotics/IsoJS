@@ -569,6 +569,26 @@ func measureVMTables(vm *VM, seen map[uintptr]struct{}) uint64 {
 	return vmTables
 }
 
+// metaOwner says which accounting bucket a prototype metadata block is charged to.
+type metaOwner uint8
+
+const (
+	// metaLocal means only this VM holds the metadata.
+	metaLocal metaOwner = iota
+	// metaShared means the boot image or an earlier VM already holds the metadata.
+	metaShared
+)
+
+// metaOwnership classifies the metadata block at addr against the boot image and the metadata already charged as shared.
+func metaOwnership(addr uintptr, bootMetas, seenShared map[uintptr]struct{}) metaOwner {
+	_, inBoot := bootMetas[addr]
+	_, alreadySeen := seenShared[addr]
+	if inBoot || alreadySeen {
+		return metaShared
+	}
+	return metaLocal
+}
+
 func measureProtos(vm *VM, seenShared map[uintptr]struct{}) (owned, shared uint64) {
 	// Identify prototypes belonging to a shared BootImage so they are deduplicated across VMs.
 	bootProtos := make(map[uintptr]struct{})
@@ -618,9 +638,7 @@ func measureProtos(vm *VM, seenShared map[uintptr]struct{}) (owned, shared uint6
 			continue
 		}
 		mAddr := uintptr(unsafe.Pointer(p.Meta))
-		_, metaInBoot := bootMetas[mAddr]
-		_, metaAlreadySeen := seenShared[mAddr]
-		if metaInBoot || metaAlreadySeen {
+		if metaOwnership(mAddr, bootMetas, seenShared) == metaShared {
 			if markSeen(seenShared, mAddr) {
 				shared = saturatingAdd(shared, protoMetaBytes(p.Meta))
 			}

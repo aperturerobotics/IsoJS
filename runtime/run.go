@@ -38,6 +38,8 @@ func (r *Run) HeapBytes() (uint64, bool) {
 
 // SetHeapBytes records the latest measured reachable heap bytes.
 func (r *Run) SetHeapBytes(bytes uint64) {
+	// Clamp the measurement below the unmeasured marker and record it as the
+	// latest heap size.
 	if bytes >= unmeasuredHeapBytes {
 		bytes = unmeasuredHeapBytes - 1
 	}

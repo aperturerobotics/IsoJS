@@ -7,10 +7,14 @@ import (
 
 // Prim holds an option value after object-to-primitive conversion.
 type Prim struct {
+	// Kind says which kind of primitive the value is.
 	Kind PrimKind
+	// Bool is the value when Kind is PrimBool.
 	Bool bool
-	Num  float64
-	Str  string
+	// Num is the value when Kind is PrimNum.
+	Num float64
+	// Str is the text when Kind is PrimStr, PrimBig, or PrimObj.
+	Str string
 }
 
 // Text implements ECMAScript ToString on a Prim.

@@ -15,7 +15,9 @@ const (
 
 // HintReporter receives target work duration updates and actual frame work durations.
 type HintReporter interface {
+	// UpdateTarget sets the target work duration of a frame.
 	UpdateTarget(nanos int64)
+	// ReportActual reports the work duration of a frame.
 	ReportActual(nanos int64)
 }
 
@@ -46,6 +48,7 @@ func (h *HintSession) Frame(dtSeconds *float64) {
 		hasDT = true
 	}
 
+	// Tighten the target when frames come faster, then mark the frame active.
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if hasDT && dtNanos < h.target {
@@ -74,6 +77,7 @@ func (h *HintSession) Idle() {
 	reporter := h.reporter
 	h.mu.Unlock()
 
+	// Report the elapsed work outside the lock.
 	if reporter != nil {
 		reporter.ReportActual(elapsed)
 	}

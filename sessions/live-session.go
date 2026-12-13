@@ -44,15 +44,19 @@ func (s *LiveSession) EnterWith(limits Limits, f func(*HostCtx)) (diag *Diagnost
 		return vm.Fatal
 	}
 
-	// Save previous limits, heap meter, CPU/slice meters, and step counter, restoring on exit.
+	// Save previous limits, step counter, and heap meter, restoring on exit.
 	previous := vm.Limits
 	previousSteps := vm.Host.Steps
 	savedHeap := vm.EnterHeapLimit(limits.MaxHeapBytes)
+
+	// A wall clock override suspends the CPU meter until the call returns.
 	var savedCPU *CPUMeter
 	if limits.Clock == ClockWall {
 		savedCPU = vm.CPU
 		vm.CPU = nil
 	}
+
+	// An override without a slice limit suspends the slice meter until the call returns.
 	previousHadSlice := vm.Slice != nil
 	var savedSlice *SliceMeter
 	if limits.SliceMs == nil {
@@ -61,8 +65,10 @@ func (s *LiveSession) EnterWith(limits Limits, f func(*HostCtx)) (diag *Diagnost
 	}
 	vm.Limits = limits
 
+	// Restore all saved execution meters and limits regardless of normal return or panic.
 	defer func() {
-		// Restore all saved execution meters and limits regardless of normal return or panic.
+		// Put back the limits and heap meter, then the CPU meter. A wall clock caller had none, and
+		// otherwise the saved or surviving meter is reset to start fresh.
 		vm.Limits = previous
 		vm.RestoreHeapLimit(savedHeap)
 		if previous.Clock == ClockWall {
@@ -73,6 +79,8 @@ func (s *LiveSession) EnterWith(limits Limits, f func(*HostCtx)) (diag *Diagnost
 		} else if vm.CPU != nil {
 			vm.CPU.Reset()
 		}
+
+		// Restore the slice meter the caller had, or none, and the step counter.
 		if previous.SliceMs == nil {
 			vm.Slice = nil
 		} else if savedSlice != nil {
@@ -102,11 +110,14 @@ func (s *LiveSession) EnterWith(limits Limits, f func(*HostCtx)) (diag *Diagnost
 	// Execute f and drain any queued microtasks, converting panics into a sticky fatal failure.
 	panicked := false
 	func() {
+		// A panic in f or in the job drain marks the call as panicked instead of unwinding.
 		defer func() {
 			if recover() != nil {
 				panicked = true
 			}
 		}()
+
+		// Run f, close its host span, and drain pending jobs unless the VM went fatal.
 		ctx := NewHostCtx(vm, &now)
 		f(ctx)
 		vm.EndHostSpan(ctx.span)
@@ -142,9 +153,12 @@ func (s *LiveSession) TakeLogs() []string {
 // TakeUnhandledRejections drains all queued unhandled promise rejections and returns
 // their formatted reasons without invoking JavaScript.
 func (s *LiveSession) TakeUnhandledRejections() []string {
+	// Take the queue so a later call returns only newer rejections.
 	vm := s.vm()
 	unhandled := vm.Host.Unhandled
 	vm.Host.Unhandled = nil
+
+	// Format each rejection reason without running JavaScript.
 	out := make([]string, len(unhandled))
 	for i, u := range unhandled {
 		out[i] = FormatValReadonly(vm, u.Reason)

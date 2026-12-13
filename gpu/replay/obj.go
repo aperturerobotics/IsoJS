@@ -38,6 +38,8 @@ func (o Obj) List(key string) ([]Arg, error) {
 
 // Obj returns an optional nested object field.
 func (o Obj) Obj(key string) (*Obj, error) {
+	// Read the field as an optional object, returning nil when it is absent or
+	// null.
 	a := o.Get(key)
 	if a == nil || a.Kind == ArgNull {
 		return nil, nil

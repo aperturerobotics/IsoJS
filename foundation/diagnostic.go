@@ -37,15 +37,25 @@ const (
 )
 
 var (
-	DiagnosticParseError          = DiagnosticKind{code: diagParseError}
-	DiagnosticUnsupportedSyntax   = DiagnosticKind{code: diagUnsupportedSyntax}
-	DiagnosticInvalidDataValue    = DiagnosticKind{code: diagInvalidDataValue}
-	DiagnosticTimeoutExceeded     = DiagnosticKind{code: diagTimeoutExceeded}
-	DiagnosticSliceExceeded       = DiagnosticKind{code: diagSliceExceeded}
+	// DiagnosticParseError reports source text that does not parse.
+	DiagnosticParseError = DiagnosticKind{code: diagParseError}
+	// DiagnosticUnsupportedSyntax reports source syntax the engine does not
+	// support.
+	DiagnosticUnsupportedSyntax = DiagnosticKind{code: diagUnsupportedSyntax}
+	// DiagnosticInvalidDataValue reports a value that cannot cross as data.
+	DiagnosticInvalidDataValue = DiagnosticKind{code: diagInvalidDataValue}
+	// DiagnosticTimeoutExceeded reports a run that exceeded its timeout.
+	DiagnosticTimeoutExceeded = DiagnosticKind{code: diagTimeoutExceeded}
+	// DiagnosticSliceExceeded reports a run that exceeded its time slice.
+	DiagnosticSliceExceeded = DiagnosticKind{code: diagSliceExceeded}
+	// DiagnosticMemoryLimitExceeded reports a run that exceeded its memory limit.
 	DiagnosticMemoryLimitExceeded = DiagnosticKind{code: diagMemoryLimitExceeded}
-	DiagnosticStepExceeded        = DiagnosticKind{code: diagStepExceeded}
-	DiagnosticExecutionFailure    = DiagnosticKind{code: diagExecutionFailure}
-	DiagnosticTruncated           = DiagnosticKind{code: diagTruncated}
+	// DiagnosticStepExceeded reports a run that exceeded its step limit.
+	DiagnosticStepExceeded = DiagnosticKind{code: diagStepExceeded}
+	// DiagnosticExecutionFailure reports a failure while executing the program.
+	DiagnosticExecutionFailure = DiagnosticKind{code: diagExecutionFailure}
+	// DiagnosticTruncated reports output that was cut short.
+	DiagnosticTruncated = DiagnosticKind{code: diagTruncated}
 )
 
 // HostDiagnosticKind constructs a host-defined diagnostic kind with the given name.
@@ -84,9 +94,13 @@ func NamedDiagnosticKind(name string) DiagnosticKind {
 // Diagnostic represents a program failure or warning, keeping message and
 // suggestion text intact including unpaired UTF-16 surrogates.
 type Diagnostic struct {
-	Kind        DiagnosticKind
-	Message     HostString
-	Location    *Location
+	// Kind is the category of the diagnostic.
+	Kind DiagnosticKind
+	// Message is the human readable description.
+	Message HostString
+	// Location is where in the source the problem lies, or nil when unknown.
+	Location *Location
+	// Suggestions lists suggested fixes.
 	Suggestions []HostString
 }
 

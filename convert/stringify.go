@@ -20,18 +20,25 @@ const (
 )
 
 type textBuf interface {
+	// Write appends raw bytes.
 	Write([]byte) (int, error)
+	// WriteByte appends one byte.
 	WriteByte(byte) error
+	// WriteString appends a string.
 	WriteString(string) (int, error)
+	// WriteRune appends one rune.
 	WriteRune(rune) (int, error)
 }
 
 // Stringify configures JSON.stringify indentation, replacer callback, and
 // property allow-list.
 type Stringify struct {
-	Indent     string
+	// Indent is the per level indentation text.
+	Indent string
+	// ReplacerFn is the replacer function, or nil when none was given.
 	ReplacerFn *rt.Value
-	Allow      []pstr.Atom
+	// Allow lists the property names the output is restricted to.
+	Allow []pstr.Atom
 }
 
 type walkMode struct {
@@ -76,6 +83,8 @@ func StringifyValue(vm *rt.VM, v rt.Value, opts Stringify) (out string, ok bool,
 	var stack []rt.ID
 	written, err := writeJSON(vm, &buf, Key{Kind: KeyEmpty}, v, &opts, mode, &stack, "")
 
+	// Return the failure, a restart request or the empty result before the
+	// finished text.
 	if err != nil {
 		return "", false, false, err
 	}
@@ -96,6 +105,8 @@ func EnterStringify(vm *rt.VM, _ rt.ID, v rt.Value, opts Stringify) (rt.Value, *
 	emptyAtom := vm.Atoms.InternStatic("")
 	vm.Define(holder, emptyAtom, v)
 
+	// Walk the root value into a buffer, returning undefined when nothing was
+	// written.
 	var out bytes.Buffer
 	var stack []rt.ID
 	written, thrown := walkJSON(vm, &out, rt.ObjVal(holder), Key{Kind: KeyEmpty}, v, &opts, &stack, "", WalkDepth(vm))
@@ -142,6 +153,7 @@ func walkJSON(
 		}
 	}
 
+	// Walk an object by its fields, or write a primitive directly.
 	if v.Tag == rt.ValObj {
 		return walkJSONObj(vm, out, v.ID, opts, stack, gap, maxDepth)
 	}
@@ -199,6 +211,7 @@ func walkJSONObj(
 	*stack = append(*stack, id)
 	defer func() { *stack = (*stack)[:len(*stack)-1] }()
 
+	// Walk an array or object with the extended indentation.
 	inner := gap + opts.Indent
 	if obj.Kind == rt.KindArray {
 		return true, walkJSONArray(vm, out, id, opts, stack, gap, inner, maxDepth)
@@ -382,6 +395,7 @@ func writeJSON(
 		}
 	}
 
+	// Apply toJSON and the replacer, stopping when the walk must restart.
 	var thrown *rt.Value
 	v, thrown = applyToJSON(vm, v, key, mode)
 	if thrown != nil {
@@ -391,6 +405,7 @@ func writeJSON(
 		return false, nil
 	}
 
+	// Write the object or primitive and enforce the maximum string length.
 	var written bool
 	if v.Tag == rt.ValObj {
 		written, thrown = writeJSONObj(vm, out, v.ID, opts, mode, stack, gap)
@@ -434,9 +449,12 @@ func writeJSONObj(
 		return false, &err
 	}
 
+	// Track the object on the active stack for the duration of the walk.
 	*stack = append(*stack, id)
 	defer func() { *stack = (*stack)[:len(*stack)-1] }()
 
+	// Write items or fields according to the object's kind and enforce the maximum
+	// string length.
 	inner := gap + opts.Indent
 	if o.Kind == rt.KindArray {
 		if err := writeItems(vm, out, id, opts, mode, stack, gap, inner); err != nil {

@@ -2,12 +2,18 @@ package core
 
 // StreamingResponse carries HTTP response metadata and an optional streaming body.
 type StreamingResponse struct {
-	Status     uint16
+	// Status is the HTTP status code.
+	Status uint16
+	// StatusText is the HTTP status text.
 	StatusText string
+	// Redirected reports whether the response followed a redirect.
 	Redirected bool
-	URL        string
-	Headers    []HeaderEntry
-	Body       HttpBody
+	// URL is the response URL.
+	URL string
+	// Headers lists the response headers.
+	Headers []HeaderEntry
+	// Body is the response body stream, or nil when there is none.
+	Body HttpBody
 }
 
 // NewStreamingResponse creates a StreamingResponse with the given status and optional body.

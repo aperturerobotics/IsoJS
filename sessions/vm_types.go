@@ -45,19 +45,29 @@ const (
 
 // Object flags.
 const (
-	FlagFrozen        uint16 = 1 << 0
-	FlagSealed        uint16 = 1 << 1
+	// FlagFrozen is set on an object whose properties may not change.
+	FlagFrozen uint16 = 1 << 0
+	// FlagSealed is set on an object that may not gain or lose properties.
+	FlagSealed uint16 = 1 << 1
+	// FlagNonExtensible is set on an object that may not gain properties.
 	FlagNonExtensible uint16 = 1 << 2
-	FlagSparse        uint16 = 1 << 3
-	FlagNamespace     uint16 = 1 << 4
+	// FlagSparse is set on an array whose far elements are stored as properties.
+	FlagSparse uint16 = 1 << 3
+	// FlagNamespace is set on a module namespace object.
+	FlagNamespace uint16 = 1 << 4
 )
 
 // Property descriptor flags.
 const (
-	PropEnumerable   uint8 = 1 << 0
-	PropWritable     uint8 = 1 << 1
+	// PropEnumerable is set on a property that enumeration visits.
+	PropEnumerable uint8 = 1 << 0
+	// PropWritable is set on a data property that assignment may change.
+	PropWritable uint8 = 1 << 1
+	// PropConfigurable is set on a property that may be deleted or redefined.
 	PropConfigurable uint8 = 1 << 2
-	PropAccessor     uint8 = 1 << 3
+	// PropAccessor is set on a property that has a getter and setter.
+	PropAccessor uint8 = 1 << 3
+	// PropPendingStack is set on an error's stack property that has not been read.
 	PropPendingStack uint8 = 1 << 4
 )
 
@@ -77,17 +87,26 @@ type BigID uint32
 type DiagnosticKind int
 
 const (
+	// DiagnosticParseError is a failure to parse the source.
 	DiagnosticParseError DiagnosticKind = iota
+	// DiagnosticExecutionFailure is a failure of the session or of host code, such
+	// as a panic or a missing VM, rather than an error the program threw.
 	DiagnosticExecutionFailure
+	// DiagnosticTimeout is a run that exceeded its time or step limit.
 	DiagnosticTimeout
+	// DiagnosticMemoryLimit is a run that exceeded its heap limit.
 	DiagnosticMemoryLimit
+	// DiagnosticInterrupted is a run that was interrupted.
 	DiagnosticInterrupted
+	// DiagnosticRuntimeError is an error the program threw.
 	DiagnosticRuntimeError
 )
 
 // Diagnostic describes an execution or compilation failure.
 type Diagnostic struct {
-	Kind    DiagnosticKind
+	// Kind is the class of the failure.
+	Kind DiagnosticKind
+	// Message is the text describing the failure.
 	Message string
 }
 
@@ -100,11 +119,17 @@ func (d *Diagnostic) Error() string {
 type Refusal int
 
 const (
+	// RefusalNone is no refusal.
 	RefusalNone Refusal = iota
+	// RefusalHostCallInFlight is refused because a host call is in flight.
 	RefusalHostCallInFlight
+	// RefusalSuspendGuard is refused because a suspend guard is held.
 	RefusalSuspendGuard
+	// RefusalStreamingResponse is refused because a streaming response is live.
 	RefusalStreamingResponse
+	// RefusalSessionFailed is refused because the session has failed or has no VM.
 	RefusalSessionFailed
+	// RefusalNotSnapshotable is refused because the session is a live session.
 	RefusalNotSnapshotable
 )
 
@@ -153,7 +178,9 @@ func Capture(vm *VM, buildID string, bytecodeHash uint64) (*Snapshot, error) {
 type Clock int
 
 const (
+	// ClockWall measures timeouts by wall time.
 	ClockWall Clock = iota
+	// ClockThreadCPU measures timeouts by the CPU time of the thread.
 	ClockThreadCPU
 )
 
@@ -164,14 +191,23 @@ type Data any
 type ValueKind uint8
 
 const (
+	// KindUndef is undefined.
 	KindUndef ValueKind = iota
+	// KindUninit is an array hole or an accessor not yet materialized.
 	KindUninit
+	// KindNull is null.
 	KindNull
+	// KindBool is a boolean.
 	KindBool
+	// KindNum is a number.
 	KindNum
+	// KindStr is a string.
 	KindStr
+	// KindSym is a symbol.
 	KindSym
+	// KindBig is a BigInt.
 	KindBig
+	// KindObj is an object.
 	KindObj
 )
 
@@ -255,21 +291,37 @@ func isASCII(s string) bool {
 type ObjKind uint8
 
 const (
+	// ObjOrdinary is a plain object.
 	ObjOrdinary ObjKind = iota
+	// ObjArray is an array.
 	ObjArray
+	// ObjClosure is a program function.
 	ObjClosure
+	// ObjNative is a native or host function.
 	ObjNative
+	// ObjBound is a bound function.
 	ObjBound
+	// ObjPromise is a promise.
 	ObjPromise
+	// ObjBytes is a typed array, ArrayBuffer or DataView.
 	ObjBytes
+	// ObjDate is a Date.
 	ObjDate
+	// ObjRegExp is a regular expression.
 	ObjRegExp
+	// ObjMap is a Map.
 	ObjMap
+	// ObjSet is a Set.
 	ObjSet
+	// ObjWeakMap is a WeakMap.
 	ObjWeakMap
+	// ObjWeakSet is a WeakSet.
 	ObjWeakSet
+	// ObjError is an error.
 	ObjError
+	// ObjHostItems is an object whose missing keys are the host's.
 	ObjHostItems
+	// ObjArguments is an arguments object.
 	ObjArguments
 )
 
@@ -277,10 +329,15 @@ const (
 type BytesElemKind uint8
 
 const (
+	// ElemUint8 is a Uint8Array.
 	ElemUint8 BytesElemKind = iota
+	// ElemInt32 is an Int32Array.
 	ElemInt32
+	// ElemFloat64 is a Float64Array.
 	ElemFloat64
+	// ElemArrayBuffer is an ArrayBuffer.
 	ElemArrayBuffer
+	// ElemDataView is a DataView.
 	ElemDataView
 )
 
@@ -311,10 +368,15 @@ func (k BytesElemKind) Name() string {
 type GCPhase uint8
 
 const (
+	// GCIdle is no collection in progress.
 	GCIdle GCPhase = iota
+	// GCMark is marking the objects reachable from the roots.
 	GCMark
+	// GCSweepWeak is handling weak references before the sweep.
 	GCSweepWeak
+	// GCSweep is freeing the objects that were not marked.
 	GCSweep
+	// GCTrim is finishing the cycle.
 	GCTrim
 )
 
@@ -322,7 +384,9 @@ const (
 type CalleeKind uint8
 
 const (
+	// CalleeDirect is a function called directly.
 	CalleeDirect CalleeKind = iota
+	// CalleeLocal is a function held in a live store.
 	CalleeLocal
 )
 

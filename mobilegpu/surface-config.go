@@ -6,10 +6,16 @@ import (
 
 // SurfaceConfig describes a configured swapchain.
 type SurfaceConfig struct {
-	Usage                      SurfaceUsageFlags
-	Format                     wgpu.TextureFormat
-	Width                      uint32
-	Height                     uint32
-	AlphaMode                  CompositeAlphaMode
+	// Usage is the texture usage.
+	Usage SurfaceUsageFlags
+	// Format is the texture format.
+	Format wgpu.TextureFormat
+	// Width is the width in pixels.
+	Width uint32
+	// Height is the height in pixels.
+	Height uint32
+	// AlphaMode is how the swapchain composites alpha.
+	AlphaMode CompositeAlphaMode
+	// DesiredMaximumFrameLatency is the number of frames the swapchain may queue.
 	DesiredMaximumFrameLatency uint32
 }

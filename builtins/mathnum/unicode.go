@@ -10,16 +10,28 @@ import (
 
 // UTF-16 surrogate and code point constants.
 const (
+	// HighSurrogateMin is the first high (leading) surrogate code unit.
 	HighSurrogateMin = 0xD800
+	// HighSurrogateMax is the last high surrogate code unit.
 	HighSurrogateMax = 0xDBFF
-	LowSurrogateMin  = 0xDC00
-	LowSurrogateMax  = 0xDFFF
-	SurrogateOffset  = 0x10000
-	SurrogateShift   = 10
-	CodeUnitMask     = 0xFFFF
-	MaxCodePoint     = 0x10FFFF
-	ASCIIBound       = 0x80
-	ReplacementChar  = '\uFFFD'
+	// LowSurrogateMin is the first low (trailing) surrogate code unit.
+	LowSurrogateMin = 0xDC00
+	// LowSurrogateMax is the last low surrogate code unit.
+	LowSurrogateMax = 0xDFFF
+	// SurrogateOffset is the offset added when a surrogate pair is combined into a
+	// code point.
+	SurrogateOffset = 0x10000
+	// SurrogateShift is the number of bits a high surrogate contributes to a code
+	// point.
+	SurrogateShift = 10
+	// CodeUnitMask masks a UTF-16 code unit.
+	CodeUnitMask = 0xFFFF
+	// MaxCodePoint is the largest Unicode code point.
+	MaxCodePoint = 0x10FFFF
+	// ASCIIBound is the first code unit that is not ASCII.
+	ASCIIBound = 0x80
+	// ReplacementChar is the Unicode replacement character.
+	ReplacementChar = '\uFFFD'
 )
 
 // Hangul syllable algorithmic composition/decomposition constants (Unicode Standard 3.12).
@@ -40,7 +52,9 @@ type StrID uint32
 
 // StrRef provides read-only access to a string's UTF-8 text and UTF-16 code units.
 type StrRef struct {
-	Text  string
+	// Text is the UTF-8 text of the string.
+	Text string
+	// ASCII reports whether the string is entirely ASCII.
 	ASCII bool
 	units []uint16 // non-nil when the string contains lone surrogates
 	wtf   bool     // true when units contains at least one lone surrogate
@@ -206,6 +220,8 @@ func IsJSWhitespace(r rune) bool {
 
 // QuoteString formats s as a double-quoted JS string literal for error messages.
 func QuoteString(s string) string {
+	// Wrap the text in quotes, escaping quotes, backslashes, newlines, returns and
+	// tabs.
 	var b strings.Builder
 	b.WriteByte('"')
 	for _, r := range s {
@@ -230,6 +246,7 @@ func QuoteString(s string) string {
 
 // IsValidLanguageTag validates a BCP-47 language tag (rejecting underscores and malformed subtags).
 func IsValidLanguageTag(tag string) bool {
+	// Reject an empty tag or one with underscores, then split it into subtags.
 	if tag == "" || strings.Contains(tag, "_") {
 		return false
 	}
@@ -385,6 +402,8 @@ func combiningClass(r rune) uint8 {
 // NormalizeUnicode normalizes s according to form ("NFC", "NFD", "NFKC", or "NFKD").
 // Returns ("", false) if form is not one of the four valid normalization forms.
 func NormalizeUnicode(s, form string) (string, bool) {
+	// Reject an unknown form, return ASCII text unchanged, then decompose it, put
+	// the combining marks in canonical order, and compose for NFC and NFKC.
 	switch form {
 	case "NFC", "NFD", "NFKC", "NFKD":
 	default:
@@ -455,6 +474,8 @@ func canonicalOrder(runes []rune) {
 }
 
 func composeRunes(runes []rune) []rune {
+	// Combine each rune into the last starter when no mark of the same or a higher
+	// combining class sits between them, and otherwise keep it.
 	if len(runes) == 0 {
 		return runes
 	}

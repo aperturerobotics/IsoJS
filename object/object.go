@@ -18,10 +18,15 @@ type Atom = uint32
 // Well-known symbol atoms. They occupy the lowest atoms; SymLast is the
 // highest of them.
 const (
+	// SymIterator is the Symbol.iterator atom.
 	SymIterator Atom = iota
+	// SymAsyncIterator is the Symbol.asyncIterator atom.
 	SymAsyncIterator
+	// SymToStringTag is the Symbol.toStringTag atom.
 	SymToStringTag
+	// SymToPrimitive is the Symbol.toPrimitive atom.
 	SymToPrimitive
+	// SymLast is the highest well-known symbol atom.
 	SymLast = SymToPrimitive
 )
 
@@ -72,7 +77,9 @@ const (
 // Prop is one property: its key, its flags, and its value packed in a Slot.
 type Prop struct {
 	value value.Slot
-	Key   Atom
+	// Key is the property's atom.
+	Key Atom
+	// Flags holds the property flags.
 	Flags uint8
 }
 
@@ -274,6 +281,7 @@ func writeJSONRune(out *strings.Builder, r rune) {
 
 // writeUnicodeEscape writes \uXXXX with lowercase hex digits.
 func writeUnicodeEscape(out *strings.Builder, c uint16) {
+	// Write the escape prefix, then the four hex digits from the high nibble.
 	const hex = "0123456789abcdef"
 	out.WriteString("\\u")
 	out.WriteByte(hex[c>>12&0xf])
@@ -300,8 +308,11 @@ type PromiseStateKind uint8
 
 // Promise states.
 const (
+	// PromisePending is a promise not yet settled.
 	PromisePending PromiseStateKind = iota
+	// PromiseFulfilled is a promise settled with a value.
 	PromiseFulfilled
+	// PromiseRejected is a promise settled with a reason.
 	PromiseRejected
 )
 
@@ -310,8 +321,11 @@ type IterKind uint8
 
 // Iterator kinds.
 const (
+	// IterKeys yields property keys.
 	IterKeys IterKind = iota
+	// IterValues yields property values.
 	IterValues
+	// IterEntries yields key and value pairs.
 	IterEntries
 )
 
@@ -334,6 +348,7 @@ type AsyncPhase uint8
 
 // Async generator phases.
 const (
+	// AsyncPhaseStart is an async generator that has not started.
 	AsyncPhaseStart AsyncPhase = iota
 	// AsyncPhaseYield is suspended at a yield, waiting for a request.
 	AsyncPhaseYield
@@ -342,6 +357,8 @@ const (
 	// AsyncPhaseAwaitingReturn is settling a return request after the body
 	// ended.
 	AsyncPhaseAwaitingReturn
+	// AsyncPhaseCompleted is an async generator whose body has ended and whose
+	// requests are settled.
 	AsyncPhaseCompleted
 )
 
@@ -351,21 +368,37 @@ type FastMath uint8
 
 // FastMath built-ins.
 const (
+	// FastMathNone is no fast built-in.
 	FastMathNone FastMath = iota
+	// FastMathGeneratorNext is a generator's next.
 	FastMathGeneratorNext
+	// FastMathStrCharCodeAt is String.prototype.charCodeAt.
 	FastMathStrCharCodeAt
+	// FastMathFloor is Math.floor.
 	FastMathFloor
+	// FastMathCeil is Math.ceil.
 	FastMathCeil
+	// FastMathTrunc is Math.trunc.
 	FastMathTrunc
+	// FastMathRound is Math.round.
 	FastMathRound
+	// FastMathAbs is Math.abs.
 	FastMathAbs
+	// FastMathSqrt is Math.sqrt.
 	FastMathSqrt
+	// FastMathSin is Math.sin.
 	FastMathSin
+	// FastMathCos is Math.cos.
 	FastMathCos
+	// FastMathLog is Math.log.
 	FastMathLog
+	// FastMathFround is Math.fround.
 	FastMathFround
+	// FastMathMin is Math.min.
 	FastMathMin
+	// FastMathMax is Math.max.
 	FastMathMax
+	// FastMathImul is Math.imul.
 	FastMathImul
 )
 
@@ -374,8 +407,11 @@ type CombKind uint8
 
 // Combinator kinds.
 const (
+	// CombAll is Promise.all.
 	CombAll CombKind = iota
+	// CombAllSettled is Promise.allSettled.
 	CombAllSettled
+	// CombAny is Promise.any.
 	CombAny
 )
 
@@ -384,6 +420,7 @@ type NativeFn any
 
 // Cloner is implemented by payloads that copy themselves for CloneBoot.
 type Cloner interface {
+	// Clone returns a copy of the payload.
 	Clone() any
 }
 
@@ -393,161 +430,14 @@ type Kind interface {
 	isKind()
 }
 
-// Object kinds.
-type (
-	// KindOrdinary is a plain object.
-	KindOrdinary struct{}
-	// KindArray is an array's dense elements.
-	KindArray struct{ Items []value.Value }
-	// KindArguments is an arguments object's elements.
-	KindArguments struct{ Items []value.Value }
-	// KindClosure is a program function.
-	KindClosure struct{ Closure *Closure }
-	// KindNative is a built-in function.
-	KindNative struct {
-		F      NativeFn
-		Data   value.Value
-		Name   Atom
-		Length uint8
-		Ctor   bool
-		Fast   FastMath
-	}
-	// KindBound is a bound function: target, bound this, and bound arguments.
-	KindBound struct {
-		Target value.Value
-		This   value.Value
-		Args   []value.Value
-	}
-	// KindError is an error object and the failure it carries, if any.
-	KindError struct{ Failure *Failure }
-	// KindPromise is a promise.
-	KindPromise struct{ Data *PromiseData }
-	// KindMap is a Map's entries.
-	KindMap struct{ Map *OrderedMap }
-	// KindSet is a Set's entries.
-	KindSet struct{ Map *OrderedMap }
-	// KindGenerator is a generator.
-	KindGenerator struct{ State GenState }
-	// KindArrayIter is an iterator over an array.
-	KindArrayIter struct {
-		Target value.Id
-		Pos    uint32
-		Kind   IterKind
-	}
-	// KindMapIter is an iterator over a Map or Set; Pos is the logical
-	// position to continue from, math.MaxUint64 once done.
-	KindMapIter struct {
-		Target value.Id
-		Pos    uint64
-		Kind   IterKind
-	}
-	// KindStrIter is an iterator over a string.
-	KindStrIter struct {
-		S   value.StrId
-		Pos uint32
-	}
-	// KindListIter is an iterator over a shared list of values.
-	KindListIter struct {
-		Items []value.Value
-		Pos   uint32
-	}
-	// KindNamespace is a path into a host namespace among the globals.
-	KindNamespace struct{ Path NsPath }
-	// KindHostItems is an object whose keys missing from it and its
-	// prototypes are the host's; Hooks are get, set, and delete.
-	KindHostItems struct{ Hooks [3]value.Value }
-	// KindResolvers is the shared state of a promise's resolve/reject pair.
-	KindResolvers struct {
-		Promise value.Id
-		Done    bool
-	}
-	// KindCombinator is the shared state of a Promise.all-family combinator.
-	KindCombinator struct{ Combinator *Combinator }
-	// KindRegExp is a regular expression.
-	KindRegExp struct{ Data *Payload }
-	// KindDate is a Date's time value.
-	KindDate struct{ Time float64 }
-	// KindBytes is an ArrayBuffer or typed array view.
-	KindBytes struct{ Data *Payload }
-	// KindStorage is a typed array buffer's bytes, never seen by programs.
-	KindStorage struct{ Bytes []byte }
-	// KindTextDecoder is a TextDecoder.
-	KindTextDecoder struct{ Data *Payload }
-	// KindWeakMap is a WeakMap's entries.
-	KindWeakMap struct{ Map *OrderedMap }
-	// KindWeakSet is a WeakSet's entries.
-	KindWeakSet struct{ Map *OrderedMap }
-	// KindIterHelper is an iterator helper.
-	KindIterHelper struct{ Data *Payload }
-	// KindUrl is a URL object.
-	KindUrl struct{ Data *UrlData }
-	// KindSearchParams is a URLSearchParams object.
-	KindSearchParams struct{ Data *SearchParamsData }
-	// KindHeaders is a Headers object.
-	KindHeaders struct{ Data *HeaderList }
-	// KindCross is a crossing to the host in progress.
-	KindCross struct{ Data *Payload }
-	// KindExoticIter is a live iterator over a standard-library collection.
-	KindExoticIter struct {
-		Target value.Id
-		Pos    uint32
-		Kind   IterKind
-	}
-	// KindAsyncGenerator is an async generator.
-	KindAsyncGenerator struct{ Gen *AsyncGen }
-	// KindAsyncFromSync is an async iterator over a sync one.
-	KindAsyncFromSync struct {
-		Sync value.Id
-		Next value.Value
-	}
-	// KindAccessor is an accessor property's getter and setter, never
-	// reachable as a value.
-	KindAccessor struct{ Accessor *Accessor }
-	// KindBigInt is a BigInt's integer, never reachable as an object.
-	KindBigInt struct{ Num *Payload }
-)
-
-func (*KindOrdinary) isKind()       {}
-func (*KindArray) isKind()          {}
-func (*KindArguments) isKind()      {}
-func (*KindClosure) isKind()        {}
-func (*KindNative) isKind()         {}
-func (*KindBound) isKind()          {}
-func (*KindError) isKind()          {}
-func (*KindPromise) isKind()        {}
-func (*KindMap) isKind()            {}
-func (*KindSet) isKind()            {}
-func (*KindGenerator) isKind()      {}
-func (*KindArrayIter) isKind()      {}
-func (*KindMapIter) isKind()        {}
-func (*KindStrIter) isKind()        {}
-func (*KindListIter) isKind()       {}
-func (*KindNamespace) isKind()      {}
-func (*KindHostItems) isKind()      {}
-func (*KindResolvers) isKind()      {}
-func (*KindCombinator) isKind()     {}
-func (*KindRegExp) isKind()         {}
-func (*KindDate) isKind()           {}
-func (*KindBytes) isKind()          {}
-func (*KindStorage) isKind()        {}
-func (*KindTextDecoder) isKind()    {}
-func (*KindWeakMap) isKind()        {}
-func (*KindWeakSet) isKind()        {}
-func (*KindIterHelper) isKind()     {}
-func (*KindUrl) isKind()            {}
-func (*KindSearchParams) isKind()   {}
-func (*KindHeaders) isKind()        {}
-func (*KindCross) isKind()          {}
-func (*KindExoticIter) isKind()     {}
-func (*KindAsyncGenerator) isKind() {}
-func (*KindAsyncFromSync) isKind()  {}
-func (*KindAccessor) isKind()       {}
-func (*KindBigInt) isKind()         {}
-
 // Errors CloneBoot returns for kinds a finished boot image cannot hold.
 var (
+	// ErrBootPendingReactions is the reason a pending promise reaction blocks
+	// cloning.
 	ErrBootPendingReactions = errors.New("boot module left pending promise reactions")
-	ErrBootActive           = errors.New("boot module left an active generator or host crossing")
+	// ErrBootActive is the reason an active generator or host crossing blocks
+	// cloning.
+	ErrBootActive = errors.New("boot module left an active generator or host crossing")
 )
 
 // NewObjContained returns an object with the given prototype, kind, and

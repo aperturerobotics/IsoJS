@@ -18,16 +18,22 @@ const ThrewPC uint32 = math.MaxUint32
 // Generator resume requests, shared by delegated generators and
 // async-from-sync iterator adaptation.
 const (
-	ReqNext   = 0
+	// ReqNext resumes the generator as next() does.
+	ReqNext = 0
+	// ReqReturn resumes the generator as return() does.
 	ReqReturn = 1
-	ReqThrow  = 2
+	// ReqThrow resumes the generator as throw() does.
+	ReqThrow = 2
 )
 
 // Promise settlement states stored in Obj.PromiseSt.
 const (
-	PromisePending   PromiseState = 0
+	// PromisePending is a promise that is not settled.
+	PromisePending PromiseState = 0
+	// PromiseFulfilled is a promise settled with a value.
 	PromiseFulfilled PromiseState = 1
-	PromiseRejected  PromiseState = 2
+	// PromiseRejected is a promise settled with a rejection.
+	PromiseRejected PromiseState = 2
 )
 
 // ---------------------------------------------------------------------------
@@ -110,12 +116,18 @@ const (
 
 // VM holds the heap, strings, stack, and native frames of one run.
 type VM struct {
-	Heap   []Obj
-	Atoms  *AtomTable
-	Names  Names
+	// Heap is the object heap.
+	Heap []Obj
+	// Atoms interns property keys and symbols.
+	Atoms *AtomTable
+	// Names caches the atoms of frequently read property keys.
+	Names Names
+	// Limits holds the run's resource limits.
 	Limits Limits
 
-	Stack  []Slot
+	// Stack is the value stack.
+	Stack []Slot
+	// Frames holds the native frames.
 	Frames []NativeFrame
 	// Entered is set when a native frame is pushed; drivers clear it once
 	// they have taken over the new frame.
@@ -133,7 +145,8 @@ type VM struct {
 	// DateProtoID and URLProtoID identify built-in prototypes whose toJSON is
 	// native; 0 means absent.
 	DateProtoID ID
-	URLProtoID  ID
+	// URLProtoID identifies the built-in URL prototype.
+	URLProtoID ID
 
 	bigs      []*big.Int
 	jsonStamp uint32
@@ -403,6 +416,8 @@ func (vm *VM) IsCallable(v Value) bool {
 // Call invokes fn with receiver this and args, returning the result or the
 // thrown value.
 func (vm *VM) Call(fn, this Value, args []Value) (Value, *Value) {
+	// Reject non-callable values and exhausted call depth, then run the native
+	// body.
 	if !vm.IsCallable(fn) {
 		err := vm.TypeError("Value is not a function.")
 		return Undef(), &err

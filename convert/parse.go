@@ -127,6 +127,7 @@ func (p *jsonParser) object(vm *rt.VM) (rt.Value, *rt.Value) {
 		return p.snapshotOf(vm, rt.ObjVal(id), children, hasChildren), nil
 	}
 
+	// Parse each quoted key, its colon and its value until the closing brace.
 	for {
 		p.ws()
 		if p.i >= len(p.text) || p.text[p.i] != '"' {
@@ -189,6 +190,7 @@ func (p *jsonParser) array(vm *rt.VM) (rt.Value, *rt.Value) {
 		return p.snapshotOf(vm, vm.NewArray(items), children, hasChildren), nil
 	}
 
+	// Parse each element and any trailing comma until the closing bracket.
 	for {
 		p.ws()
 		v, thrown := p.value(vm)
@@ -284,6 +286,8 @@ func (p *jsonParser) parseNumber(vm *rt.VM) (rt.Value, *rt.Value) {
 			return rt.Undef(), &err
 		}
 	}
+
+	// Parse the validated number, treating overflow as infinity.
 	n, err := strconv.ParseFloat(p.text[start:p.i], 64)
 	if err != nil {
 		if nErr, ok := err.(*strconv.NumError); ok && nErr.Err == strconv.ErrRange {

@@ -151,6 +151,8 @@ func simpleStringMethod(
 		return UndefValue(), err
 	}
 
+	// Resolve the receiver string, append the unconverted trailing arguments to
+	// the converted ones, and run the body.
 	s, err := thisStr(vm, list[0], callee)
 	if err != nil {
 		return UndefValue(), err
@@ -313,6 +315,7 @@ func rawParts(vm *VM, args []Value) ([]Value, error) {
 		return nil, vm.RangeError("Invalid array length")
 	}
 
+	// Collect each raw string, followed by its substitution while one remains.
 	n := int(count)
 	parts := make([]Value, 0, n*2)
 	for i := 0; i < n; i++ {
@@ -330,6 +333,8 @@ func rawParts(vm *VM, args []Value) ([]Value, error) {
 
 func sCharAt(vm *VM, this Value, args []Value, callee ObjectID) (Value, error) {
 	return simpleStringMethod(vm, callee, this, args, []Hint{HintNumber}, func(vm *VM, _ *Conversions, s StrID, args []Value) (Value, error) {
+		// Return the code unit at the index as a one-character string, or the
+		// empty string when the index is out of range.
 		i, err := posArg(vm, "charAt", args, 0)
 		if err != nil {
 			return UndefValue(), err
@@ -346,6 +351,8 @@ func sCharAt(vm *VM, this Value, args []Value, callee ObjectID) (Value, error) {
 
 func sCharCodeAt(vm *VM, this Value, args []Value, callee ObjectID) (Value, error) {
 	return simpleStringMethod(vm, callee, this, args, []Hint{HintNumber}, func(vm *VM, _ *Conversions, s StrID, args []Value) (Value, error) {
+		// Return the code unit at the index, or NaN when the index is out of
+		// range.
 		i, err := posArg(vm, "charCodeAt", args, 0)
 		if err != nil {
 			return UndefValue(), err
@@ -362,6 +369,8 @@ func sCharCodeAt(vm *VM, this Value, args []Value, callee ObjectID) (Value, erro
 
 func sCodePointAt(vm *VM, this Value, args []Value, callee ObjectID) (Value, error) {
 	return simpleStringMethod(vm, callee, this, args, []Hint{HintNumber}, func(vm *VM, _ *Conversions, s StrID, args []Value) (Value, error) {
+		// Return the code point at the index, combining a high and low surrogate
+		// pair into one code point, or undefined when out of range.
 		i, err := posArg(vm, "codePointAt", args, 0)
 		if err != nil {
 			return UndefValue(), err
@@ -382,6 +391,8 @@ func sCodePointAt(vm *VM, this Value, args []Value, callee ObjectID) (Value, err
 
 func sAt(vm *VM, this Value, args []Value, callee ObjectID) (Value, error) {
 	return simpleStringMethod(vm, callee, this, args, []Hint{HintNumber}, func(vm *VM, _ *Conversions, s StrID, args []Value) (Value, error) {
+		// Count a negative index from the end and return the one-unit string
+		// there, or undefined when out of range.
 		ref := vm.Atoms.SRef(s)
 		length := float64(ref.Len16())
 		i, err := posArg(vm, "at", args, 0)
@@ -467,6 +478,8 @@ func rfind16(hay, needle StrRef, from int) int {
 
 func sIndexOf(vm *VM, this Value, args []Value, callee ObjectID) (Value, error) {
 	return simpleStringMethod(vm, callee, this, args, []Hint{HintString, HintNumber}, func(vm *VM, _ *Conversions, s StrID, args []Value) (Value, error) {
+		// Convert the search string and start position, then return the first
+		// match at or after the clamped start.
 		n, err := argStr(vm, "indexOf", args, 0)
 		if err != nil {
 			return UndefValue(), err
@@ -483,6 +496,7 @@ func sIndexOf(vm *VM, this Value, args []Value, callee ObjectID) (Value, error) 
 
 func sLastIndexOf(vm *VM, this Value, args []Value, callee ObjectID) (Value, error) {
 	return simpleStringMethod(vm, callee, this, args, []Hint{HintString, HintNumber}, func(vm *VM, _ *Conversions, s StrID, args []Value) (Value, error) {
+		// Read the search string and the position argument.
 		n, err := argStr(vm, "lastIndexOf", args, 0)
 		if err != nil {
 			return UndefValue(), err
@@ -495,6 +509,9 @@ func sLastIndexOf(vm *VM, this Value, args []Value, callee ObjectID) (Value, err
 		if err != nil {
 			return UndefValue(), err
 		}
+
+		// Default the start to the string end, clamp a given position into range,
+		// and return the last match at or before it.
 		from := vm.Atoms.SRef(s).Len16()
 		if !math.IsNaN(pos) {
 			from = int(clampFloat(ToInteger(pos), 0, float64(from)))
@@ -515,6 +532,8 @@ func rejectRegexp(vm *VM, args []Value, name string) error {
 
 func sIncludes(vm *VM, this Value, args []Value, callee ObjectID) (Value, error) {
 	return simpleStringMethod(vm, callee, this, args, nil, func(vm *VM, c *Conversions, s StrID, args []Value) (Value, error) {
+		// Reject a regular expression search and convert the search string and
+		// position.
 		if err := rejectRegexp(vm, args, "includes"); err != nil {
 			return UndefValue(), err
 		}
@@ -523,6 +542,9 @@ func sIncludes(vm *VM, this Value, args []Value, callee ObjectID) (Value, error)
 		if err != nil {
 			return UndefValue(), err
 		}
+
+		// Read the search string and position, clamp the position into range, and
+		// report whether the string occurs at or after it.
 		n, err := argStr(vm, "includes", conv, 0)
 		if err != nil {
 			return UndefValue(), err
@@ -539,6 +561,8 @@ func sIncludes(vm *VM, this Value, args []Value, callee ObjectID) (Value, error)
 
 func sStartsWith(vm *VM, this Value, args []Value, callee ObjectID) (Value, error) {
 	return simpleStringMethod(vm, callee, this, args, nil, func(vm *VM, c *Conversions, s StrID, args []Value) (Value, error) {
+		// Reject a regular expression search and convert the search string and
+		// position.
 		if err := rejectRegexp(vm, args, "startsWith"); err != nil {
 			return UndefValue(), err
 		}
@@ -547,6 +571,8 @@ func sStartsWith(vm *VM, this Value, args []Value, callee ObjectID) (Value, erro
 		if err != nil {
 			return UndefValue(), err
 		}
+
+		// Read the search string and position, and clamp the position into range.
 		n, err := argStr(vm, "startsWith", conv, 0)
 		if err != nil {
 			return UndefValue(), err
@@ -557,6 +583,9 @@ func sStartsWith(vm *VM, this Value, args []Value, callee ObjectID) (Value, erro
 			return UndefValue(), err
 		}
 		from := int(clampFloat(pos, 0, float64(hRef.Len16())))
+
+		// Compare the bytes when both are ASCII, otherwise compare UTF-16 units at
+		// the position.
 		if hRef.ASCII && nRef.ASCII {
 			return BoolValue(strings.HasPrefix(hRef.Text[from:], nRef.Text)), nil
 		}
@@ -567,6 +596,8 @@ func sStartsWith(vm *VM, this Value, args []Value, callee ObjectID) (Value, erro
 
 func sEndsWith(vm *VM, this Value, args []Value, callee ObjectID) (Value, error) {
 	return simpleStringMethod(vm, callee, this, args, nil, func(vm *VM, c *Conversions, s StrID, args []Value) (Value, error) {
+		// Reject a regular expression search and convert the search string and end
+		// position.
 		if err := rejectRegexp(vm, args, "endsWith"); err != nil {
 			return UndefValue(), err
 		}
@@ -575,6 +606,8 @@ func sEndsWith(vm *VM, this Value, args []Value, callee ObjectID) (Value, error)
 		if err != nil {
 			return UndefValue(), err
 		}
+
+		// Read the search string and the end position argument.
 		n, err := argStr(vm, "endsWith", conv, 0)
 		if err != nil {
 			return UndefValue(), err
@@ -585,6 +618,9 @@ func sEndsWith(vm *VM, this Value, args []Value, callee ObjectID) (Value, error)
 		if err != nil {
 			return UndefValue(), err
 		}
+
+		// Default the end to the string length, clamp a given end into range, and
+		// compare the suffix.
 		end := length
 		if endVal.Kind != KindUndef {
 			num, err := vm.NumberOf(endVal)
@@ -603,6 +639,7 @@ func sEndsWith(vm *VM, this Value, args []Value, callee ObjectID) (Value, error)
 
 func sSlice(vm *VM, this Value, args []Value, callee ObjectID) (Value, error) {
 	return simpleStringMethod(vm, callee, this, args, []Hint{HintNumber, HintNumber}, func(vm *VM, _ *Conversions, s StrID, args []Value) (Value, error) {
+		// Read the start index argument.
 		ref := vm.Atoms.SRef(s)
 		length := ref.Len16()
 		startVal, err := dataArg(vm, "slice", args, 0)
@@ -613,6 +650,8 @@ func sSlice(vm *VM, this Value, args []Value, callee ObjectID) (Value, error) {
 		if err != nil {
 			return UndefValue(), err
 		}
+
+		// Read the end index argument, defaulting to the string length.
 		endVal, err := dataArg(vm, "slice", args, 1)
 		if err != nil {
 			return UndefValue(), err
@@ -621,6 +660,9 @@ func sSlice(vm *VM, this Value, args []Value, callee ObjectID) (Value, error) {
 		if err != nil {
 			return UndefValue(), err
 		}
+
+		// Return the whole string when nothing is cut, otherwise slice by bytes
+		// for ASCII or by UTF-16 units.
 		if start == 0 && end >= length {
 			return StrValue(s), nil
 		}
@@ -636,6 +678,7 @@ func sSlice(vm *VM, this Value, args []Value, callee ObjectID) (Value, error) {
 
 func sSubstring(vm *VM, this Value, args []Value, callee ObjectID) (Value, error) {
 	return simpleStringMethod(vm, callee, this, args, []Hint{HintNumber, HintNumber}, func(vm *VM, _ *Conversions, s StrID, args []Value) (Value, error) {
+		// Read the first bound and clamp it into range.
 		ref := vm.Atoms.SRef(s)
 		length := ref.Len16()
 		aPos, err := posArg(vm, "substring", args, 0)
@@ -643,6 +686,9 @@ func sSubstring(vm *VM, this Value, args []Value, callee ObjectID) (Value, error
 			return UndefValue(), err
 		}
 		a := int(clampFloat(aPos, 0, float64(length)))
+
+		// Read the second bound, defaulting to the string length, and clamp it
+		// into range.
 		bVal, err := dataArg(vm, "substring", args, 1)
 		if err != nil {
 			return UndefValue(), err
@@ -655,6 +701,8 @@ func sSubstring(vm *VM, this Value, args []Value, callee ObjectID) (Value, error
 			}
 			b = int(clampFloat(ToInteger(bn), 0, float64(length)))
 		}
+
+		// Order the two bounds and slice by bytes for ASCII or by UTF-16 units.
 		lo, hi := min(a, b), max(a, b)
 		if ref.ASCII {
 			return vm.StringVal(ref.Text[lo:hi]), nil
@@ -665,6 +713,7 @@ func sSubstring(vm *VM, this Value, args []Value, callee ObjectID) (Value, error
 
 func sSubstr(vm *VM, this Value, args []Value, callee ObjectID) (Value, error) {
 	return simpleStringMethod(vm, callee, this, args, []Hint{HintNumber, HintNumber}, func(vm *VM, _ *Conversions, s StrID, args []Value) (Value, error) {
+		// Read the start index argument.
 		ref := vm.Atoms.SRef(s)
 		length := ref.Len16()
 		startVal, err := dataArg(vm, "substr", args, 0)
@@ -675,6 +724,9 @@ func sSubstr(vm *VM, this Value, args []Value, callee ObjectID) (Value, error) {
 		if err != nil {
 			return UndefValue(), err
 		}
+
+		// Read the count, defaulting to the rest of the string and clamping a
+		// negative count to zero.
 		countVal, err := dataArg(vm, "substr", args, 1)
 		if err != nil {
 			return UndefValue(), err
@@ -692,6 +744,9 @@ func sSubstr(vm *VM, this Value, args []Value, callee ObjectID) (Value, error) {
 				count = int(c)
 			}
 		}
+
+		// Clip the end to the string length and slice by bytes for ASCII or by
+		// UTF-16 units.
 		end := min(start+count, length)
 		if ref.ASCII {
 			if start >= end {
@@ -742,6 +797,7 @@ func padString(vm *VM, callee ObjectID, this Value, args []Value, atStart bool) 
 		name = "padStart"
 	}
 	return simpleStringMethod(vm, callee, this, args, []Hint{HintNumber, HintString}, func(vm *VM, _ *Conversions, s StrID, args []Value) (Value, error) {
+		// Read the target length and reject one beyond the maximum string length.
 		target, err := posArg(vm, name, args, 0)
 		if err != nil {
 			return UndefValue(), err
@@ -749,6 +805,8 @@ func padString(vm *VM, callee ObjectID, this Value, args []Value, atStart bool) 
 		if target > float64(vm.MaxStringLen) {
 			return UndefValue(), vm.RangeError("Invalid string length")
 		}
+
+		// Read the fill string, defaulting to a single space.
 		fillID := vm.Atoms.InternStatic(" ")
 		if Arg(args, 1).Kind != KindUndef {
 			fillID, err = argStr(vm, name, args, 1)
@@ -756,6 +814,9 @@ func padString(vm *VM, callee ObjectID, this Value, args []Value, atStart bool) 
 				return UndefValue(), err
 			}
 		}
+
+		// Return the string unchanged when no padding is needed, otherwise compute
+		// how many units to add.
 		sRef := vm.Atoms.SRef(s)
 		fRef := vm.Atoms.SRef(fillID)
 		sLen := sRef.Len16()
@@ -791,6 +852,9 @@ func padString(vm *VM, callee ObjectID, this Value, args []Value, atStart bool) 
 		if !atStart {
 			out = append(out, sUnits...)
 		}
+
+		// Append fill units up to the pad target, cutting the last repeat short,
+		// and place the string before or after them.
 		padTarget := need
 		if !atStart {
 			padTarget = sLen + need
@@ -816,6 +880,7 @@ func sPadEnd(vm *VM, this Value, args []Value, callee ObjectID) (Value, error) {
 
 func sRepeat(vm *VM, this Value, args []Value, callee ObjectID) (Value, error) {
 	return simpleStringMethod(vm, callee, this, args, []Hint{HintNumber}, func(vm *VM, _ *Conversions, s StrID, args []Value) (Value, error) {
+		// Read the count and reject a negative, infinite or NaN value.
 		v, err := dataArg(vm, "repeat", args, 0)
 		if err != nil {
 			return UndefValue(), err
@@ -827,6 +892,9 @@ func sRepeat(vm *VM, this Value, args []Value, callee ObjectID) (Value, error) {
 		if math.IsNaN(n) || math.IsInf(n, 0) || n < 0 {
 			return UndefValue(), vm.RangeError("String.repeat expects a finite non-negative count.")
 		}
+
+		// Reject a result longer than the maximum string length and return the
+		// empty string for a zero count.
 		count := math.Trunc(n)
 		ref := vm.Atoms.SRef(s)
 		if float64(ref.Len16())*count > float64(vm.MaxStringLen) {
@@ -836,6 +904,9 @@ func sRepeat(vm *VM, this Value, args []Value, callee ObjectID) (Value, error) {
 		if k == 0 || ref.Len16() == 0 {
 			return vm.StaticStr(""), nil
 		}
+
+		// Repeat the UTF-16 units when the string has lone surrogates, otherwise
+		// repeat the text.
 		if ref.wtf {
 			units := ref.UTF16()
 			out := make([]uint16, 0, len(units)*k)
@@ -879,6 +950,8 @@ func splitBody(vm *VM, c *Conversions, s StrID, args []Value) (Value, error) {
 		return RegExpSplit(vm, s, re, limitVal)
 	}
 
+	// Parse the limit, then return early for an undefined separator or a zero
+	// limit.
 	limit := int(math.MaxUint32)
 	if limitVal.Kind != KindUndef {
 		n, err := vm.NumberOf(limitVal)
@@ -1025,7 +1098,7 @@ func replaceCommon(vm *VM, callee ObjectID, this Value, args []Value, all bool) 
 }
 
 func replaceBody(vm *VM, c *Conversions, s StrID, args []Value, all bool) (Value, error) {
-	// Convert non-RegExp pattern and non-callable replacement in one pass.
+	// Choose which pattern and replacement values need string conversion.
 	re := AsRegExp(vm, Arg(args, 0))
 	rep := Arg(args, 1)
 	callable := vm.SupportedCallback(rep)
@@ -1038,6 +1111,9 @@ func replaceBody(vm *VM, c *Conversions, s StrID, args []Value, all bool) (Value
 	if callable {
 		repArg = UndefValue()
 	}
+
+	// Convert the pattern and replacement in one pass, name the method, and refuse
+	// an unsupported callback.
 	listed := []Value{patArg, repArg}
 	if err := c.Convert(vm, []Hint{HintString}, listed); err != nil {
 		return UndefValue(), err
@@ -1049,6 +1125,8 @@ func replaceBody(vm *VM, c *Conversions, s StrID, args []Value, all bool) (Value
 	if refused {
 		return UndefValue(), vm.UnsupportedCallableError("String."+name, "replacer", "(match) => fn(match)")
 	}
+
+	// Hand a RegExp pattern to RegExpReplace.
 	if re != nil {
 		repVal := rep
 		if !callable {
@@ -1060,6 +1138,9 @@ func replaceBody(vm *VM, c *Conversions, s StrID, args []Value, all bool) (Value
 		}
 		return RegExpReplace(vm, c, s, re, repVal, all)
 	}
+
+	// Read the string pattern and the template, and take the UTF-16 path unless
+	// both strings are ASCII.
 	pat, err := argStr(vm, name, listed, 0)
 	if err != nil {
 		return UndefValue(), err
@@ -1103,6 +1184,9 @@ func replaceBody(vm *VM, c *Conversions, s StrID, args []Value, all bool) (Value
 			}
 		}
 	}
+
+	// Hand off to the callback path when one is given, and return the string
+	// unchanged when nothing matched.
 	if callable {
 		c.Handoff(vm)
 	}
@@ -1112,6 +1196,8 @@ func replaceBody(vm *VM, c *Conversions, s StrID, args []Value, all bool) (Value
 		}
 		return StrValue(s), nil
 	}
+
+	// With a callback, pass the gaps and call arguments to EnterReplaceWith.
 	if callable {
 		gaps := make([]Value, 0, len(positions))
 		calls := make([][]Value, 0, len(positions))
@@ -1124,6 +1210,8 @@ func replaceBody(vm *VM, c *Conversions, s StrID, args []Value, all bool) (Value
 		tail := vm.StringVal(subject[last:])
 		return EnterReplaceWith(vm, rep, gaps, calls, tail, false)
 	}
+
+	// Without a callback, expand the replacement template at each match.
 	var out strings.Builder
 	out.Grow(len(subject))
 	last := 0
@@ -1164,6 +1252,9 @@ func replace16(vm *VM, c *Conversions, s, pat StrID, rep Value, tmpl string, cal
 			}
 		}
 	}
+
+	// Hand off to the callback path when one is given, and return the string
+	// unchanged when nothing matched.
 	if callable {
 		c.Handoff(vm)
 	}
@@ -1173,6 +1264,8 @@ func replace16(vm *VM, c *Conversions, s, pat StrID, rep Value, tmpl string, cal
 		}
 		return StrValue(s), nil
 	}
+
+	// With a callback, pass the gaps and call arguments to EnterReplaceWith.
 	if callable {
 		gaps := make([]Value, 0, len(positions))
 		calls := make([][]Value, 0, len(positions))
@@ -1185,6 +1278,8 @@ func replace16(vm *VM, c *Conversions, s, pat StrID, rep Value, tmpl string, cal
 		tail := StrValue(vm.Atoms.AllocUnits(subject[last:]))
 		return EnterReplaceWith(vm, rep, gaps, calls, tail, false)
 	}
+
+	// Without a callback, expand the replacement template at each match.
 	tmplUnits := UnitsOf(tmpl)
 	out := make([]uint16, 0, len(subject))
 	last := 0
@@ -1208,6 +1303,8 @@ func EnterReplaceWith(vm *VM, f Value, gaps []Value, calls [][]Value, tail Value
 		slots = append(slots, gaps[i], vm.NewArray(calls[i]))
 	}
 	slots = append(slots, tail)
+
+	// Use the callback object as the frame callee and enter the native frame.
 	var callee ObjectID
 	if f.Kind == KindObj {
 		callee = f.Obj
@@ -1225,6 +1322,8 @@ func ReplaceWithStep(vm *VM, fr *NativeFrame, input FrameInput) (StepResult, err
 		}
 	}
 
+	// Apply the callback result to the output and advance the match index, or
+	// propagate an error thrown by the callback.
 	k := fr.Index(repSlotIndex)
 	switch input.Kind {
 	case InputReturned:
@@ -1283,6 +1382,8 @@ func ReplaceWithStep(vm *VM, fr *NativeFrame, input FrameInput) (StepResult, err
 
 func sConcat(vm *VM, this Value, args []Value, callee ObjectID) (Value, error) {
 	return simpleStringMethod(vm, callee, this, args, nil, func(vm *VM, c *Conversions, s StrID, args []Value) (Value, error) {
+		// Convert every argument to a string and concatenate them after the
+		// receiver.
 		conv, err := c.Converted(vm, []Hint{HintString}, args)
 		if err != nil {
 			return UndefValue(), err
@@ -1329,6 +1430,8 @@ func orderValue(cmp int) Value {
 
 func sLocaleCompare(vm *VM, this Value, args []Value, callee ObjectID) (Value, error) {
 	return simpleStringMethod(vm, callee, this, args, []Hint{HintString}, func(vm *VM, c *Conversions, s StrID, args []Value) (Value, error) {
+		// Read the comparison string and the collator arguments, then compare with
+		// the installed locale or by NFC code units.
 		o, err := argStr(vm, "localeCompare", args, 0)
 		if err != nil {
 			return UndefValue(), err
@@ -1371,6 +1474,8 @@ func collatorOptions(vm *VM, c *Conversions, locales, options Value) ([]string, 
 	hasLocaleList := locales.Kind == KindObj && !vm.IsNamespace(locales.Obj)
 	hasOptionObj := options.Kind == KindObj && !vm.IsNamespace(options.Obj)
 
+	// Read the locale list and the option values into one list so that they
+	// convert in a single pass.
 	var read []Value
 	if hasLocaleList {
 		lenVal, err := vm.GetObj(locales.Obj, "length")
@@ -1454,6 +1559,8 @@ func resolveCollator(vm *VM, tags, opts []Value) ([]string, CollatorOptions, err
 		texts = append(texts, text)
 	}
 
+	// Define helpers that read an option as text and check it against its allowed
+	// values.
 	optText := func(v Value) (string, bool, error) {
 		if v.Kind == KindUndef {
 			return "", false, nil
@@ -1475,7 +1582,7 @@ func resolveCollator(vm *VM, tags, opts []Value) ([]string, CollatorOptions, err
 		return t, true, nil
 	}
 
-	// Validate usage, localeMatcher, collation, numeric, caseFirst, sensitivity, ignorePunctuation.
+	// Validate usage, localeMatcher and the collation value.
 	usageStr, _, err := choose(opts[0], "usage", []string{"sort", "search"}, "\"sort\" or \"search\"")
 	if err != nil {
 		return nil, CollatorOptions{}, err
@@ -1490,6 +1597,9 @@ func resolveCollator(vm *VM, tags, opts []Value) ([]string, CollatorOptions, err
 	if hasColl && !isValidCollationValue(collStr) {
 		return nil, CollatorOptions{}, rangeErr("collation is not a well-formed collation value")
 	}
+
+	// Read the numeric flag, validate caseFirst and sensitivity, and read the
+	// ignorePunctuation flag.
 	var numeric *bool
 	if opts[3].Kind != KindUndef {
 		b := vm.Truthy(opts[3])
@@ -1508,6 +1618,7 @@ func resolveCollator(vm *VM, tags, opts []Value) ([]string, CollatorOptions, err
 		ignorePunct = vm.Truthy(opts[6])
 	}
 
+	// Build the resolved options, setting only the options that were present.
 	resolved := CollatorOptions{
 		Usage:             UsageSort,
 		Numeric:           numeric,
@@ -1599,6 +1710,7 @@ func sSearch(vm *VM, this Value, args []Value, callee ObjectID) (Value, error) {
 
 func sNormalize(vm *VM, this Value, args []Value, callee ObjectID) (Value, error) {
 	return simpleStringMethod(vm, callee, this, args, []Hint{HintString}, func(vm *VM, _ *Conversions, s StrID, args []Value) (Value, error) {
+		// Default the form to NFC, normalize the text, and reject an unknown form.
 		form := "NFC"
 		if Arg(args, 0).Kind != KindUndef {
 			fID, err := argStr(vm, "normalize", args, 0)

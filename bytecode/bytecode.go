@@ -8,43 +8,65 @@ import (
 
 // Class constructor kind tags.
 const (
-	ClassNone    uint8 = 0
-	ClassBase    uint8 = 1
+	// ClassNone is a function that is not a class constructor.
+	ClassNone uint8 = 0
+	// ClassBase is a base class constructor.
+	ClassBase uint8 = 1
+	// ClassDerived is a derived class constructor.
 	ClassDerived uint8 = 2
 )
 
 // Iterator protocol kind tags.
 const (
-	IterForOf       uint8 = 0
-	IterForAwait    uint8 = 1
+	// IterForOf is a for-of loop.
+	IterForOf uint8 = 0
+	// IterForAwait is a for-await-of loop.
+	IterForAwait uint8 = 1
+	// IterDestructure is an array destructuring pattern.
 	IterDestructure uint8 = 2
-	IterDelegate    uint8 = 3
+	// IterDelegate is a yield* delegation.
+	IterDelegate uint8 = 3
 )
 
 // Generator / async-generator delegation request tags.
 const (
-	ReqNext   uint8 = 0
+	// ReqNext resumes the generator as next() does.
+	ReqNext uint8 = 0
+	// ReqReturn resumes the generator as return() does.
 	ReqReturn uint8 = 1
-	ReqThrow  uint8 = 2
+	// ReqThrow resumes the generator as throw() does.
+	ReqThrow uint8 = 2
 )
 
 // Delegate flags used by DelegateCall and DelegateResult.
 const (
+	// DelegateAsync marks a delegation step in an async generator.
 	DelegateAsync uint8 = 4
+	// DelegateNoArg marks a delegation step that forwards no argument.
 	DelegateNoArg uint8 = 8
 )
 
 // LocalStore fused operation tags.
 const (
-	LocalOpAdd     uint8 = 0
-	LocalOpSub     uint8 = 1
-	LocalOpMul     uint8 = 2
-	LocalOpDiv     uint8 = 3
-	LocalOpAddI    uint8 = 4
-	LocalOpSubI    uint8 = 5
-	LocalOpSubImm  uint8 = 6
-	LocalOpMulI    uint8 = 7
-	LocalOpDivI    uint8 = 8
+	// LocalOpAdd stores local[a] + local[b].
+	LocalOpAdd uint8 = 0
+	// LocalOpSub stores local[a] - local[b].
+	LocalOpSub uint8 = 1
+	// LocalOpMul stores local[a] * local[b].
+	LocalOpMul uint8 = 2
+	// LocalOpDiv stores local[a] / local[b].
+	LocalOpDiv uint8 = 3
+	// LocalOpAddI stores local[src] + k.
+	LocalOpAddI uint8 = 4
+	// LocalOpSubI stores local[src] - k.
+	LocalOpSubI uint8 = 5
+	// LocalOpSubImm stores k - local[src].
+	LocalOpSubImm uint8 = 6
+	// LocalOpMulI stores local[src] * k.
+	LocalOpMulI uint8 = 7
+	// LocalOpDivI stores local[src] / k.
+	LocalOpDivI uint8 = 8
+	// LocalOpGetElem stores an element read with a local index and offset.
 	LocalOpGetElem uint8 = 9
 )
 
@@ -55,11 +77,17 @@ const ProgramSourceTag uint32 = 0
 type Arith uint8
 
 const (
+	// ArithAdd is addition.
 	ArithAdd Arith = iota
+	// ArithSub is subtraction.
 	ArithSub
+	// ArithMul is multiplication.
 	ArithMul
+	// ArithDiv is division.
 	ArithDiv
+	// ArithLt is less than.
 	ArithLt
+	// ArithLe is less than or equal.
 	ArithLe
 )
 
@@ -100,7 +128,10 @@ const (
 
 // Capture describes one captured variable in a function prototype.
 type Capture struct {
+	// Kind says whether the source is a cell local or an upvalue of the enclosing
+	// function.
 	Kind CaptureKind
+	// Slot is the local slot or upvalue index in the enclosing function.
 	Slot uint32
 }
 
@@ -446,7 +477,8 @@ const (
 	OpForIn
 	// OpGetIter pops an iterable and pushes an iterator over its values.
 	OpGetIter
-	// OpGetAsyncIter pops an iterable and opens record A for a for await or an async yield* (context in Flags): its [Symbol.asyncIterator](), or its sync iterator adapted.
+	// OpGetAsyncIter pops an iterable and opens record A for a for await or an async yield* (context in Flags): its [Symbol.asyncIterator](), or
+	// its sync iterator adapted.
 	OpGetAsyncIter
 	// OpIterNext steps the iterator in slot A, jumping to B when it is done.
 	OpIterNext
@@ -468,7 +500,8 @@ const (
 	OpYieldStar
 	// OpAwait awaits the top.
 	OpAwait
-	// OpDelegateCall forwards a yield* request (kind in the low bits of Flags) with the popped value to the iterator in slot A, jumping to B with the value when its throw or return is missing.
+	// OpDelegateCall forwards a yield* request (kind in the low bits of Flags) with the popped value to the iterator in slot A, jumping to B with
+	// the value when its throw or return is missing.
 	OpDelegateCall
 	// OpDelegateResult pops a delegated result of request kind B and pushes its value, jumping to A once it is done.
 	OpDelegateResult

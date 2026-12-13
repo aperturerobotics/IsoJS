@@ -59,6 +59,7 @@ func (t *ListTrim[T]) advance(
 	budget int,
 	isFree func(int) bool,
 ) bool {
+	// Stop scanning when the trim has not reached the end of the arena.
 	if t.hi != arenaLen {
 		t.scanning = false
 	}

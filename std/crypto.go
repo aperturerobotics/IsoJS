@@ -403,6 +403,8 @@ func randomBytes(length int) ([]byte, error) {
 
 // randomText draws length runes uniformly from alphabet using rejection sampling.
 func randomText(length int, alphabet []rune) ([]byte, error) {
+	// Keep random bytes below the largest multiple of the alphabet size, so each
+	// rune is equally likely, until the text is full.
 	count := len(alphabet)
 	fair := 256 - (256 % count)
 	out := make([]byte, 0, length)
@@ -484,7 +486,9 @@ func CryptoNamespace(secrets Secrets) core.HostValue {
 		return &k, nil
 	}
 
+	// Make a function that reveals an argument to its bytes.
 	revealArg := func(v *core.HostValue, what string) ([]byte, error) {
+		// Read the argument's bytes, then reveal them through the secret store.
 		given, ok := bytesFrom(v)
 		if !ok {
 			return nil, typeError(fmt.Sprintf("%s is a string, an ArrayBuffer or a view of one", what))
@@ -496,7 +500,9 @@ func CryptoNamespace(secrets Secrets) core.HostValue {
 		return revealed.Bytes, nil
 	}
 
+	// Make random(n), which returns n random bytes.
 	randomFn := core.NewSyncHostFunction(func(args []core.HostValue) (core.HostValue, error) {
+		// Clamp the length, refuse one past the limit, then draw the bytes.
 		n, _ := numberFrom(argAt(args, 0))
 		if n < 0 {
 			n = 0
@@ -514,7 +520,9 @@ func CryptoNamespace(secrets Secrets) core.HostValue {
 		return core.BytesValue(b), nil
 	})
 
+	// Make uuid(), which returns a random version 4 UUID.
 	uuidFn := core.NewSyncHostFunction(func(_ []core.HostValue) (core.HostValue, error) {
+		// Draw 16 random bytes.
 		b, err := randomBytes(16)
 		if err != nil {
 			return core.Undefined(), err
@@ -527,7 +535,10 @@ func CryptoNamespace(secrets Secrets) core.HostValue {
 		return core.StringValue(fmt.Sprintf("%s-%s-%s-%s-%s", h[0:8], h[8:12], h[12:16], h[16:20], h[20:32])), nil
 	})
 
+	// Make digest(hash, data), which returns the hash of the revealed data.
 	digestFn := core.NewSyncHostFunction(func(args []core.HostValue) (core.HostValue, error) {
+		// Pick the hash, reveal the data and hash it, clearing the data
+		// afterwards.
 		h, err := hashOf(argAt(args, 0))
 		if err != nil {
 			return core.Undefined(), err
@@ -633,16 +644,23 @@ func CryptoNamespace(secrets Secrets) core.HostValue {
 		return core.BoolValue(hmac.Equal(mac.Sum(nil), given)), nil
 	})
 
+	// Make randomSecret(length, alphabet), which seals a random text and returns
+	// its handle.
 	randomSecretFn := core.NewSyncHostFunction(func(args []core.HostValue) (core.HostValue, error) {
+		// Read the length and check that it is in range.
 		length, _ := numberFrom(argAt(args, 0))
 		if length < 1 || length > maxSecretLength {
 			return core.Undefined(), typeError(fmt.Sprintf("randomSecret makes 1 to %d characters", maxSecretLength))
 		}
+
+		// Read the alphabet and check its size.
 		alphaText, _ := textFrom(argAt(args, 1))
 		alphabet := []rune(alphaText)
 		if len(alphabet) < 2 || len(alphabet) > 256 {
 			return core.Undefined(), typeError("the alphabet of randomSecret has 2 to 256 characters")
 		}
+
+		// Draw the text, seal it and return its handle.
 		made, err := randomText(int(length), alphabet)
 		if err != nil {
 			return core.Undefined(), err

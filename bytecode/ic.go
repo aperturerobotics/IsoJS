@@ -2,6 +2,7 @@ package bytecode
 
 // IC stores inline cache slots for property/method lookups in a FuncProto.
 type IC struct {
+	// Slots holds one cache entry per inline cache site.
 	Slots []uint64
 }
 

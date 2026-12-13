@@ -236,6 +236,7 @@ var arithNames = [arithCount]string{"Add", "Sub", "Mul", "Div", "Lt", "Le"}
 // formatFingerprint identifies this build's opcode schema, sub-opcode constants,
 // and base string/atom image. Blobs produced under a different schema are rejected.
 var formatFingerprint = sync.OnceValue(func() uint64 {
+	// Hash the magic bytes and the format version.
 	h := fingerprint(fnvOffset)
 	h.bytes(moduleMagic[:])
 	h.u64(uint64(FormatVersion))
@@ -537,6 +538,7 @@ var opWireTag = buildOpWireTags()
 // buildOpWireTags inverts opSpecs, panicking if any OpKind is missing or
 // duplicated, since that is a programming error in this file.
 func buildOpWireTags() [opKindCount]uint8 {
+	// Check the table fits one-byte wire tags and map every kind to its tag.
 	if len(opSpecs) > math.MaxUint8+1 {
 		panic("bytecode: opcode table exceeds one-byte wire tags")
 	}
@@ -616,6 +618,7 @@ func (e *encoder) str(s string) error {
 
 // EncodeModule serializes mod into the PSBC binary format.
 func EncodeModule(mod *CompiledModule) ([]byte, error) {
+	// Reject modules the format cannot encode and start the encoder.
 	if mod == nil {
 		return nil, errors.New("bytecode: cannot encode nil module")
 	}
@@ -624,6 +627,7 @@ func EncodeModule(mod *CompiledModule) ([]byte, error) {
 	}
 	e := &encoder{out: make([]byte, headerLen, initialEncodeSize+len(mod.Source.Name)+len(mod.Source.Code))}
 
+	// Write the source, string table and program sections.
 	if err := e.source(&mod.Source); err != nil {
 		return nil, err
 	}
@@ -649,6 +653,7 @@ func EncodeModule(mod *CompiledModule) ([]byte, error) {
 
 // source writes the module name, code, flags byte, and optional line offset.
 func (e *encoder) source(src *ModuleSource) error {
+	// Write the name and code, then the flags and the optional line offset.
 	if err := e.str(src.Name); err != nil {
 		return err
 	}
@@ -671,10 +676,14 @@ func (e *encoder) source(src *ModuleSource) error {
 
 // strings writes the delta text blob, per-string lengths, and delta atom StrIDs.
 func (e *encoder) strings(atoms *psstrings.ModuleStrings) error {
+	// Write the delta text blob.
 	text := atoms.DeltaText()
 	if err := e.str(text); err != nil {
 		return err
 	}
+
+	// Write the string end offsets as deltas, checking they are ordered and cover
+	// the text.
 	ends := atoms.DeltaEnds()
 	if err := e.length(len(ends)); err != nil {
 		return err
@@ -690,6 +699,8 @@ func (e *encoder) strings(atoms *psstrings.ModuleStrings) error {
 	if int(prev) != len(text) {
 		return errors.New("bytecode: module string table offsets do not cover the text")
 	}
+
+	// Write the delta atom string IDs.
 	ids := atoms.DeltaAtomStr()
 	if err := e.length(len(ids)); err != nil {
 		return err
@@ -702,6 +713,7 @@ func (e *encoder) strings(atoms *psstrings.ModuleStrings) error {
 
 // program writes the program tables and every function prototype.
 func (e *encoder) program(p *Program) error {
+	// Write whether the program names its constructors.
 	e.boolean(p.NamesConstructor)
 
 	// Constant pool literals.
@@ -773,6 +785,8 @@ func (e *encoder) program(p *Program) error {
 
 // bigInt writes a const index, sign tag, and little-endian magnitude.
 func (e *encoder) bigInt(b BigIntConst) error {
+	// Reject constants with no value or too large, then write the index, sign and
+	// magnitude.
 	if b.Value == nil {
 		return fmt.Errorf("bytecode: BigInt const %d has no value", b.Index)
 	}
@@ -801,6 +815,7 @@ func (e *encoder) bigInt(b BigIntConst) error {
 
 // template writes cooked strings (absent for invalid escapes) and raw strings.
 func (e *encoder) template(site *TemplateSite) error {
+	// Write the cooked strings, absent for invalid escapes, then the raw strings.
 	if err := e.length(len(site.Cooked)); err != nil {
 		return err
 	}
@@ -829,6 +844,7 @@ func (e *encoder) template(site *TemplateSite) error {
 
 // proto writes one function prototype's signature, flags, metadata, and code.
 func (e *encoder) proto(p *FuncProto) error {
+	// Reject a prototype without metadata or with a mismatched position table.
 	if p == nil || p.Meta == nil {
 		return errors.New("missing prototype or metadata")
 	}
@@ -836,12 +852,16 @@ func (e *encoder) proto(p *FuncProto) error {
 	if len(meta.Pos) != len(p.Code) {
 		return fmt.Errorf("position table length %d does not match code length %d", len(meta.Pos), len(p.Code))
 	}
+
+	// Write the name, signature, flags and class.
 	e.varU32(uint32(p.Name))
 	e.varU32(p.NParams)
 	e.varU32(p.Length)
 	e.varU32(p.NLocals)
 	e.u8(packProtoFlags(p))
 	e.u8(p.Class)
+
+	// Write the optional source text span.
 	if meta.Text == nil {
 		e.u8(tagAbsent)
 	} else {
@@ -922,11 +942,14 @@ func packProtoFlags(p *FuncProto) uint8 {
 
 // op writes an opcode wire tag followed by the operand fields of its shape.
 func (e *encoder) op(op Op) error {
+	// Look up the opcode wire tag.
 	spec, tag, ok := specOf(op.Kind)
 	if !ok {
 		return fmt.Errorf("unknown opcode kind %d", op.Kind)
 	}
 	f := spec.fields
+
+	// Reject operands the opcode shape does not encode and unknown Arith tags.
 	if stray := (op.Tag != 0 && f&(fTag|fArith) == 0) ||
 		(op.Flag && f&fFlag == 0) ||
 		(op.Imm != 0 && f&fImm == 0) ||
@@ -938,6 +961,8 @@ func (e *encoder) op(op Op) error {
 	if f&fArith != 0 && int(op.Tag) >= arithCount {
 		return fmt.Errorf("%s has unknown Arith tag %d", spec.name, op.Tag)
 	}
+
+	// Write the wire tag and the operand fields the shape carries.
 	e.u8(tag)
 	if f&(fTag|fArith) != 0 {
 		e.u8(op.Tag)
@@ -1070,6 +1095,7 @@ func (r *reader) count(minBytes int) (int, *DecodeError) {
 
 // str reads a length-prefixed UTF-8 string.
 func (r *reader) str() (string, *DecodeError) {
+	// Read the length, check it fits the input and decode the UTF-8 text.
 	n, err := r.varU32()
 	if err != nil {
 		return "", err
@@ -1101,6 +1127,7 @@ type moduleDecoder struct {
 // DecodeModule decodes and fully validates a PSBC blob produced by EncodeModule
 // in the same build.
 func DecodeModule(data []byte) (*CompiledModule, *DecodeError) {
+	// Check the header and read the source and string table sections.
 	if err := checkHeader(data); err != nil {
 		return nil, err
 	}
@@ -1111,6 +1138,8 @@ func DecodeModule(data []byte) (*CompiledModule, *DecodeError) {
 	if err := d.decodeStrings(); err != nil {
 		return nil, err
 	}
+
+	// Read the program and reject trailing bytes.
 	prog, err := d.decodeProgram()
 	if err != nil {
 		return nil, err
@@ -1118,6 +1147,8 @@ func DecodeModule(data []byte) (*CompiledModule, *DecodeError) {
 	if n := d.r.remaining(); n != 0 {
 		return nil, invalidf("%d trailing byte(s).", n)
 	}
+
+	// Validate the decoded program and build the module.
 	if err := validateProgram(prog, d.atoms, len(d.source.Code)); err != nil {
 		return nil, err
 	}
@@ -1126,6 +1157,7 @@ func DecodeModule(data []byte) (*CompiledModule, *DecodeError) {
 
 // checkHeader verifies magic, version, build fingerprint, payload length, and checksum.
 func checkHeader(data []byte) *DecodeError {
+	// Check the magic and the header length.
 	if len(data) < magicLen || [magicLen]byte(data[:magicLen]) != moduleMagic {
 		if len(data) < magicLen {
 			return errEOF()
@@ -1135,6 +1167,8 @@ func checkHeader(data []byte) *DecodeError {
 	if len(data) < headerLen {
 		return errEOF()
 	}
+
+	// Check the format version and the build fingerprint.
 	if v := binary.LittleEndian.Uint32(data[offVersion:]); v != FormatVersion {
 		return &DecodeError{message: fmt.Sprintf(
 			"Unsupported module bytecode format version %d (expected %d).", v, FormatVersion)}
@@ -1142,6 +1176,8 @@ func checkHeader(data []byte) *DecodeError {
 	if binary.LittleEndian.Uint64(data[offFingerprint:]) != formatFingerprint() {
 		return &DecodeError{message: "Incompatible module bytes: produced by a different build of isojs."}
 	}
+
+	// Check the payload length and checksum.
 	payload := data[headerLen:]
 	want := binary.LittleEndian.Uint32(data[offPayloadLen:])
 	switch {
@@ -1158,6 +1194,7 @@ func checkHeader(data []byte) *DecodeError {
 
 // decodeSource reads the ModuleSource section.
 func (d *moduleDecoder) decodeSource() *DecodeError {
+	// Read the name and code.
 	r := &d.r
 	name, err := r.str()
 	if err != nil {
@@ -1167,6 +1204,8 @@ func (d *moduleDecoder) decodeSource() *DecodeError {
 	if err != nil {
 		return err
 	}
+
+	// Read the flags and reject unknown ones.
 	flags, err := r.u8()
 	if err != nil {
 		return err
@@ -1174,6 +1213,8 @@ func (d *moduleDecoder) decodeSource() *DecodeError {
 	if flags&^srcFlagsKnown != 0 {
 		return invalidf("unknown module source flags.")
 	}
+
+	// Read the optional line offset and build the source.
 	var lineOffset uint32
 	if flags&srcFlagLineOffset != 0 {
 		if lineOffset, err = r.varU32(); err != nil {
@@ -1191,6 +1232,7 @@ func (d *moduleDecoder) decodeSource() *DecodeError {
 
 // decodeStrings reads the delta string table relative to the base image.
 func (d *moduleDecoder) decodeStrings() *DecodeError {
+	// Read the text blob and the base image sizes.
 	r := &d.r
 	text, err := r.str()
 	if err != nil {
@@ -1279,6 +1321,7 @@ func atomValid(atoms *psstrings.ModuleStrings, total int, a psstrings.Atom) bool
 
 // decodeProgram reads the Program tables and prototypes.
 func (d *moduleDecoder) decodeProgram() (*Program, *DecodeError) {
+	// Read the names constructors flag, the constants and the BigInts.
 	r := &d.r
 	prog := &Program{}
 	var err *DecodeError
@@ -1306,6 +1349,7 @@ func (d *moduleDecoder) decodeProgram() (*Program, *DecodeError) {
 		prog.Globals = append(prog.Globals, g)
 	}
 
+	// Read the tagged template sites.
 	if prog.Templates, err = d.decodeTemplates(); err != nil {
 		return nil, err
 	}
@@ -1331,6 +1375,7 @@ func (d *moduleDecoder) decodeProgram() (*Program, *DecodeError) {
 
 // decodeConsts reads the constant pool literals.
 func (d *moduleDecoder) decodeConsts() ([]value.Value, *DecodeError) {
+	// Read the pool size and decode each literal by its tag.
 	r := &d.r
 	n, err := r.count(1)
 	if err != nil {
@@ -1374,6 +1419,7 @@ func (d *moduleDecoder) decodeConsts() ([]value.Value, *DecodeError) {
 
 // decodeBigInts reads BigInt literals bound to strictly ascending, empty const slots.
 func (d *moduleDecoder) decodeBigInts(consts []value.Value) ([]BigIntConst, *DecodeError) {
+	// Read the BigInt count and each literal bound to its const slot.
 	r := &d.r
 	n, err := r.count(minBigIntBytes)
 	if err != nil {
@@ -1434,6 +1480,7 @@ func (d *moduleDecoder) decodeBigInts(consts []value.Value) ([]BigIntConst, *Dec
 
 // decodeTemplates reads tagged template sites with matching cooked/raw lengths.
 func (d *moduleDecoder) decodeTemplates() ([]TemplateSite, *DecodeError) {
+	// Read the template site count and each site's cooked and raw values.
 	r := &d.r
 	n, err := r.count(minTemplateBytes)
 	if err != nil {
@@ -1486,6 +1533,7 @@ func (d *moduleDecoder) decodeTemplates() ([]TemplateSite, *DecodeError) {
 
 // decodeProto reads one function prototype and assigns its inline cache slots.
 func (d *moduleDecoder) decodeProto(entry bool) (*FuncProto, *DecodeError) {
+	// Read the name and signature.
 	r := &d.r
 	name, err := d.atom()
 	if err != nil {
@@ -1501,6 +1549,8 @@ func (d *moduleDecoder) decodeProto(entry bool) (*FuncProto, *DecodeError) {
 	if nlocals > MaxLocals || nparams > nlocals {
 		return nil, invalidf("invalid function local/param counts.")
 	}
+
+	// Read the flags and class.
 	flags, err := r.u8()
 	if err != nil {
 		return nil, err
@@ -1509,6 +1559,8 @@ func (d *moduleDecoder) decodeProto(entry bool) (*FuncProto, *DecodeError) {
 	if err != nil {
 		return nil, err
 	}
+
+	// Build the prototype from the decoded fields.
 	p := &FuncProto{
 		Name:          name,
 		NParams:       nparams,
@@ -1529,6 +1581,7 @@ func (d *moduleDecoder) decodeProto(entry bool) (*FuncProto, *DecodeError) {
 		return nil, err
 	}
 
+	// Read the source text span.
 	meta := &ProtoMeta{}
 	if meta.Text, err = d.decodeTextSpan(); err != nil {
 		return nil, err
@@ -1629,6 +1682,7 @@ func (d *moduleDecoder) decodeProto(entry bool) (*FuncProto, *DecodeError) {
 		meta.Sites = append(meta.Sites, MemberSite{PC: s[0], Object: s[1], Key: s[2]})
 	}
 
+	// Assign inline cache slots and attach the code and metadata.
 	meta.ICLen = AssignICSlots(code)
 	p.Code = code
 	p.Meta = meta
@@ -1638,6 +1692,8 @@ func (d *moduleDecoder) decodeProto(entry bool) (*FuncProto, *DecodeError) {
 
 // checkProtoFlags enforces the flag invariants of entry and nested prototypes.
 func checkProtoFlags(p *FuncProto, entry bool) *DecodeError {
+	// Reject unknown class kinds, program prototypes and entry flags on nested
+	// prototypes.
 	if p.Class != ClassNone && p.Class != ClassBase && p.Class != ClassDerived {
 		return invalidf("unknown class kind %d.", p.Class)
 	}
@@ -1650,8 +1706,7 @@ func checkProtoFlags(p *FuncProto, entry bool) *DecodeError {
 		}
 		return nil
 	}
-	if !p.IsModuleEntry || p.IsAsync || p.IsGenerator || p.IsArrow || p.Home ||
-		p.NeedsExtra || p.Implicit || p.Class != ClassNone || p.NParams != 0 || p.Length != 0 {
+	if packProtoFlags(p) != protoModuleEntry || p.Class != ClassNone || p.NParams != 0 || p.Length != 0 {
 		return invalidf("invalid module entry prototype flags or signature.")
 	}
 	return nil
@@ -1659,6 +1714,7 @@ func checkProtoFlags(p *FuncProto, entry bool) *DecodeError {
 
 // decodeTextSpan reads an optional function source span within the module code.
 func (d *moduleDecoder) decodeTextSpan() (*SourceRange, *DecodeError) {
+	// Read the presence tag.
 	r := &d.r
 	tag, err := r.u8()
 	if err != nil {
@@ -1671,6 +1727,8 @@ func (d *moduleDecoder) decodeTextSpan() (*SourceRange, *DecodeError) {
 	default:
 		return nil, invalidf("unknown text span tag %d.", tag)
 	}
+
+	// Read the start and end offsets.
 	start, err := r.varU32()
 	if err != nil {
 		return nil, err
@@ -1679,6 +1737,8 @@ func (d *moduleDecoder) decodeTextSpan() (*SourceRange, *DecodeError) {
 	if err != nil {
 		return nil, err
 	}
+
+	// Check the span lies on character boundaries within the code.
 	code := d.source.Code
 	if start > end || uint64(end) > uint64(len(code)) ||
 		!isCharBoundary(code, int(start)) || !isCharBoundary(code, int(end)) {
@@ -1689,6 +1749,7 @@ func (d *moduleDecoder) decodeTextSpan() (*SourceRange, *DecodeError) {
 
 // op reads one opcode and the operand fields of its shape.
 func (r *reader) op() (Op, *DecodeError) {
+	// Read the wire tag and look up its shape.
 	tag, err := r.u8()
 	if err != nil {
 		return Op{}, err
@@ -1699,6 +1760,8 @@ func (r *reader) op() (Op, *DecodeError) {
 	spec := opSpecs[tag]
 	f := spec.fields
 	op := Op{Kind: spec.kind}
+
+	// Read the tag operand and check an Arith tag.
 	if f&(fTag|fArith) != 0 {
 		if op.Tag, err = r.u8(); err != nil {
 			return Op{}, err
@@ -1707,6 +1770,8 @@ func (r *reader) op() (Op, *DecodeError) {
 			return Op{}, invalidf("unknown Arith tag %d.", op.Tag)
 		}
 	}
+
+	// Read the flag, immediate and A and B operands.
 	if f&fFlag != 0 {
 		if op.Flag, err = r.boolean(); err != nil {
 			return Op{}, err
@@ -1852,6 +1917,8 @@ func validateProgram(prog *Program, atoms *psstrings.ModuleStrings, sourceLen in
 // validateProto checks one prototype, including exclusive NewCell initialization
 // of every closure cell slot.
 func (v *protoValidator) validateProto(p *FuncProto) *DecodeError {
+	// Require a terminating Return or Throw and visit every instruction with fresh
+	// slot flags.
 	v.proto = p
 	if last := p.Code[len(p.Code)-1].Kind; last != OpReturn && last != OpThrow {
 		return invalidf("function bytecode does not terminate with Return/Throw.")
@@ -2076,6 +2143,8 @@ func (v *protoValidator) atomWithFlags(op Op, mask uint8, name string) *DecodeEr
 // its low byte and the source local in its high half; B is a local, a packed
 // element offset, or an immediate depending on Tag.
 func (v *protoValidator) validateLocalStore(op Op) *DecodeError {
+	// Check the kind, the destination encoding and the destination and source
+	// locals.
 	if op.Tag > maxLocalOp {
 		return invalidf("invalid LocalStore kind %d.", op.Tag)
 	}

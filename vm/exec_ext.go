@@ -397,6 +397,7 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 }
 
 func (v *Vm) execLocalStore(f *Frame, op Op) (Exit, Value, execStatus) {
+	// Decode the destination and left local slots and read the left operand.
 	dst := int(op.A & 0xFFFF)
 	lhs := int(op.A >> 16)
 	aVal := v.Stack[f.Base+2+lhs]
@@ -495,6 +496,7 @@ func (v *Vm) execLocalStore(f *Frame, op Op) (Exit, Value, execStatus) {
 }
 
 func (v *Vm) execFusedTriad(f *Frame, op Op) (Exit, Value, execStatus) {
+	// Convert the three local operands to numbers, throwing on the first failure.
 	a, errA := v.toNumber(v.Stack[f.Base+2+int(op.A)])
 	if errA != nil {
 		return Exit{}, *errA, execThrow
@@ -526,6 +528,7 @@ func (v *Vm) execFusedTriad(f *Frame, op Op) (Exit, Value, execStatus) {
 // and returns its values; psychoscript's builtins report a non-iterable with
 // the for-of message.
 func (v *Vm) CollectIterable(src Value) ([]Value, error) {
+	// Densify any sparse array in src, then open its for-of iterator.
 	if errVal := v.densifyWalked(src); errVal != nil {
 		return nil, v.Throw(*errVal)
 	}
@@ -551,21 +554,30 @@ func (v *Vm) CollectIterable(src Value) ([]Value, error) {
 // its other half, and any other property is replaced. flags holds
 // AccessorSetter and AccessorClass.
 func (v *Vm) defineAccessorHalf(id Id, key Atom, fn Value, flags uint8) {
+	// Choose the attributes: non-writable by default, configurable only for class
+	// bodies.
 	obj := v.Heap.Get(id)
 	attrs := PropDefault &^ PropWritable
 	if flags&AccessorClass != 0 {
 		attrs = PropConfigurable
 	}
+
+	// Start from the new property, keeping the other half of an existing accessor.
 	p := Prop{Key: key, Value: UndefValue(), Flags: attrs}
 	if old, ok := obj.Props.Get(key); ok && old.IsAccessor() {
 		p.Getter, p.Setter = old.Getter, old.Setter
 	}
+
+	// Store the function as the setter or the getter.
 	f := fn
 	if flags&AccessorSetter != 0 {
 		p.Setter = &f
 	} else {
 		p.Getter = &f
 	}
+
+	// Replace the existing property or append the new one, then reshape the
+	// object.
 	if old, ok := obj.Props.Get(key); ok {
 		*old = p
 	} else {
@@ -601,10 +613,13 @@ func (v *Vm) NewRegExp(pattern, flags string) (Value, Value, bool) {
 // prototypes, and globals onto v without clobbering earlier loaded prototypes
 // (for persistent REPL sessions), returning the new program's entry prototype.
 func (v *Vm) AppendProgram(vp *Program) *FuncProto {
+	// Record where this program's constants, prototypes and templates will start.
 	constBase := uint32(len(v.Consts))
 	protoBase := uint32(len(v.Protos))
 	tplBase := uint32(len(v.templates))
 
+	// Map each of the program's globals to a slot in the VM's global table, adding
+	// names it lacks.
 	globalRemap := make([]uint32, len(vp.Globals))
 	globalIndex := make(map[Atom]uint32, len(v.GlobalNames))
 	for i, a := range v.GlobalNames {
@@ -629,6 +644,8 @@ func (v *Vm) AppendProgram(vp *Program) *FuncProto {
 		}
 	}
 
+	// Rebase each prototype's operands onto the appended tables and record whether
+	// it needs extra arguments.
 	for _, fp := range vp.Protos {
 		usesExtra := false
 		for i := range fp.Code {
@@ -654,6 +671,8 @@ func (v *Vm) AppendProgram(vp *Program) *FuncProto {
 		fp.NoExtra = !usesExtra
 	}
 
+	// Append the constants and patch BigInt constants, then append templates and
+	// prototypes.
 	v.Consts = append(v.Consts, vp.Consts...)
 	for _, bi := range vp.BigInts {
 		idx := constBase + bi.Index

@@ -48,6 +48,7 @@ func (v *Vm) HostData(val Value) (any, bool) {
 // property of id with getter get and setter set; an undefined set leaves the
 // property without a setter.
 func (v *Vm) DefineAccessor(id Id, key Atom, get, set Value) {
+	// Install the getter, and stop there when no setter is given.
 	v.DefineGetter(id, key, get)
 	if set.Kind == KindUndef {
 		return

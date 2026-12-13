@@ -2,7 +2,6 @@ package core
 
 import (
 	"bytes"
-	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -12,19 +11,33 @@ import (
 type ValueKind uint8
 
 const (
+	// KindUndefined is the undefined value.
 	KindUndefined ValueKind = iota
+	// KindNull is the null value.
 	KindNull
+	// KindBool is a boolean.
 	KindBool
+	// KindNumber is a number.
 	KindNumber
+	// KindString is a string.
 	KindString
+	// KindBytes is a byte sequence.
 	KindBytes
+	// KindArray is an array.
 	KindArray
+	// KindObject is an object.
 	KindObject
+	// KindFunction is a host function.
 	KindFunction
+	// KindDirectFunction is a host function that runs on the evaluation context.
 	KindDirectFunction
+	// KindMarkedFunction is a placeholder for a script function.
 	KindMarkedFunction
+	// KindSecretHandle is a handle to a secret kept on the host.
 	KindSecretHandle
+	// KindResponse is an HTTP response.
 	KindResponse
+	// KindError is an error.
 	KindError
 )
 
@@ -33,57 +46,32 @@ const KindFunctionMarker = KindMarkedFunction
 
 // HostField is one ordered key/value entry inside an object HostValue.
 type HostField struct {
-	Key   string
+	// Key is the field name.
+	Key string
+	// Value is the field value.
 	Value HostValue
 }
 
 // ObjectField is an alias of HostField.
 type ObjectField = HostField
 
-// CallContext carries per-invocation metadata for a host function call.
-type CallContext struct {
-	Run *Run
-	// Location is the call's line and column in the program, when the engine knows it.
-	Location *Location
-}
-
 // HostFunc is a synchronous host function callable from a script.
 type HostFunc func(args []HostValue, call *CallContext) (HostValue, error)
 
 // EvalContext provides low-level VM access for direct host functions such as boot loaders.
 type EvalContext interface {
+	// EvalCompiled compiles and evaluates the module.
 	EvalCompiled(module CompiledModule) (HostValue, error)
+	// Keys returns the property names of val.
 	Keys(val HostValue) []string
+	// Get reads the property key of obj.
 	Get(obj HostValue, key string) (HostValue, error)
+	// SetGlobal sets the global name to val.
 	SetGlobal(name string, val HostValue) error
 }
 
 // DirectHostFunc is a host function that operates directly on the VM evaluation context.
 type DirectHostFunc func(ctx EvalContext, args []HostValue) (HostValue, error)
-
-// HostValue represents a value crossing the boundary between a script and its host.
-//
-// Kind selects which of the remaining fields is meaningful. A KindFunction value
-// carries either Func (a guarded, possibly asynchronous HostFunction) or CallFn
-// (a plain synchronous HostFunc).
-type HostValue struct {
-	Kind       ValueKind
-	Bool       bool
-	Number     float64
-	Str        string
-	Bytes      []byte
-	Array      []HostValue
-	Object     []HostField
-	Func       *HostFunction
-	CallFn     HostFunc
-	DirectFunc DirectHostFunc
-	MarkerID   uint64
-	SecretID   uint64
-	Response   *StreamingResponse
-	ErrKind    string
-	ErrMsg     string
-	Located    bool
-}
 
 // Undefined returns the undefined HostValue.
 func Undefined() HostValue { return HostValue{Kind: KindUndefined} }
@@ -151,81 +139,8 @@ func LocatedError(kind, message string) HostValue {
 	return HostValue{Kind: KindError, ErrKind: kind, ErrMsg: message, Located: true}
 }
 
-// Field looks up the last occurrence of key in an object HostValue.
-// Matching JavaScript object semantics, later fields with the same key override earlier ones.
-func (v HostValue) Field(key string) (HostValue, bool) {
-	if v.Kind != KindObject {
-		return Undefined(), false
-	}
-	for i := len(v.Object) - 1; i >= 0; i-- {
-		if v.Object[i].Key == key {
-			return v.Object[i].Value, true
-		}
-	}
-	return Undefined(), false
-}
-
-// AsStr returns the string payload when v is a KindString value.
-func (v HostValue) AsStr() (string, bool) {
-	if v.Kind != KindString {
-		return "", false
-	}
-	return v.Str, true
-}
-
-// Get is an alias of Field.
-func (v HostValue) Get(key string) (HostValue, bool) { return v.Field(key) }
-
-// Call invokes a KindFunction value, whichever host function form backs it.
-func (v HostValue) Call(args []HostValue, call *CallContext) (HostValue, error) {
-	switch {
-	case v.Kind != KindFunction:
-		return Undefined(), fmt.Errorf("value of kind %d is not callable", v.Kind)
-	case v.CallFn != nil:
-		return v.CallFn(args, call)
-	case v.Func != nil:
-		return v.Func.CallAwait(args...)
-	default:
-		return Undefined(), fmt.Errorf("function value has no implementation")
-	}
-}
-
-// Clone returns a deep copy of the HostValue so runs cannot mutate shared input state.
-func (v HostValue) Clone() HostValue {
-	switch v.Kind {
-	case KindBytes:
-		return BytesValue(v.Bytes)
-	case KindArray:
-		out := make([]HostValue, len(v.Array))
-		for i, item := range v.Array {
-			out[i] = item.Clone()
-		}
-		return ArrayValue(out)
-	case KindObject:
-		out := make([]HostField, len(v.Object))
-		for i, f := range v.Object {
-			out[i] = HostField{Key: f.Key, Value: f.Value.Clone()}
-		}
-		return ObjectValue(out...)
-	default:
-		return v
-	}
-}
-
-// Data wraps a program completion value returned from execution.
-type Data struct {
-	Value HostValue
-}
-
 // NullData returns Data holding null.
 func NullData() Data { return Data{Value: Null()} }
-
-// ToJSONString serializes the completion value as JSON, mapping undefined to "null".
-func (d Data) ToJSONString() string {
-	var buf bytes.Buffer
-	writeJSONValue(&buf, d.Value)
-	return buf.String()
-}
 
 // writeJSONString writes s as a JSON string the way JSON.stringify does:
 // it escapes only the quote, the backslash, and control characters, and
@@ -380,39 +295,9 @@ func writeJSONValue(buf *bytes.Buffer, v HostValue) {
 	}
 }
 
-// Failure represents a typed runtime failure raised by a host component or encoder.
-type Failure struct {
-	Kind    string
-	Message string
-}
-
-// Error implements the error interface.
-func (f Failure) Error() string {
-	if f.Kind == "" {
-		return f.Message
-	}
-	return fmt.Sprintf("%s: %s", f.Kind, f.Message)
-}
-
-// MessageString returns the failure message.
-func (f Failure) MessageString() string { return f.Message }
-
-// HostError is a named error under construction that becomes a KindError HostValue.
-type HostError struct {
-	Kind    string
-	Message string
-	Fields  []HostField
-}
-
 // NamedHostError starts a HostError with the given error name and message.
 func NamedHostError(kind, message string) *HostError {
 	return &HostError{Kind: kind, Message: message}
-}
-
-// WithField attaches an extra property to the error object and returns e.
-func (e *HostError) WithField(key string, value HostValue) *HostError {
-	e.Fields = append(e.Fields, HostField{Key: key, Value: value})
-	return e
 }
 
 // LocatedErrorValue converts e into a KindError HostValue tagged for call-site location

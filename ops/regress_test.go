@@ -315,5 +315,3 @@ func TestForInKeysFunctionAndExoticShadowing(t *testing.T) {
 		}
 	}
 }
-
-

@@ -2,6 +2,7 @@ package sessions
 
 // SnapshotError is returned when restoring a session snapshot fails.
 type SnapshotError struct {
+	// Message is the reason the restore failed.
 	Message string
 }
 

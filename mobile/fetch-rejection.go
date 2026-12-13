@@ -8,7 +8,9 @@ import (
 
 // FetchRejection represents a structured fetch error visible to guest code.
 type FetchRejection struct {
-	Kind    string
+	// Kind is the category of the rejection, such as Network or Timeout.
+	Kind string
+	// Message is the message the program sees.
 	Message string
 }
 

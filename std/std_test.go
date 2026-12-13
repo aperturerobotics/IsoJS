@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -661,14 +660,17 @@ func installEngine(t *testing.T, eng core.Engine) {
 	t.Cleanup(func() { core.SetDefaultEngine(prev) })
 }
 
+// reset forgets the compiled library module so the next get compiles it again.
+func (c *libraryCache) reset() {
+	*c = libraryCache{}
+}
+
 // resetLibraryModule clears the process-wide library module cache now and again when the
 // test ends, so a failure cached by the test never reaches another test.
 func resetLibraryModule(t *testing.T) {
 	t.Helper()
 	reset := func() {
-		libraryOnce = sync.Once{}
-		libraryCached = core.CompiledModule{}
-		libraryErr = ""
+		library.reset()
 	}
 	reset()
 	t.Cleanup(reset)

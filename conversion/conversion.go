@@ -4,53 +4,101 @@ import "github.com/aperturerobotics/isojs/vm"
 
 // Operation codes for restartable convert frames.
 const (
+	// OpSub is the frame code of subtraction.
 	OpSub uint8 = iota
+	// OpMul is the frame code of multiplication.
 	OpMul
+	// OpDiv is the frame code of division.
 	OpDiv
+	// OpMod is the frame code of remainder.
 	OpMod
+	// OpPow is the frame code of exponentiation.
 	OpPow
+	// OpBitAnd is the frame code of bitwise AND.
 	OpBitAnd
+	// OpBitOr is the frame code of bitwise OR.
 	OpBitOr
+	// OpBitXor is the frame code of bitwise XOR.
 	OpBitXor
+	// OpShl is the frame code of left shift.
 	OpShl
+	// OpShr is the frame code of signed right shift.
 	OpShr
+	// OpUshr is the frame code of unsigned right shift.
 	OpUshr
+	// OpAdd is the frame code of addition.
 	OpAdd
+	// OpLt is the frame code of less than.
 	OpLt
+	// OpGt is the frame code of greater than.
 	OpGt
+	// OpLe is the frame code of less than or equal.
 	OpLe
+	// OpGe is the frame code of greater than or equal.
 	OpGe
+	// OpArith is the frame code of an arithmetic operator named by an Arith code.
 	OpArith
+	// OpEq is the frame code of loose equality.
 	OpEq
+	// OpNe is the frame code of loose inequality.
 	OpNe
+	// OpNeg is the frame code of negation.
 	OpNeg
+	// OpToNumber is the frame code of conversion to a number.
 	OpToNumber
+	// OpBitNot is the frame code of bitwise NOT.
 	OpBitNot
+	// OpInc is the frame code of increment.
 	OpInc
+	// OpDec is the frame code of decrement.
 	OpDec
+	// OpToStr is the frame code of conversion to a string.
 	OpToStr
+	// OpGetElem is the frame code of an element read.
 	OpGetElem
+	// OpSetElem is the frame code of an element write.
 	OpSetElem
+	// OpDelElem is the frame code of an element delete.
 	OpDelElem
+	// OpDefineElem is the frame code of an element definition.
 	OpDefineElem
+	// OpToKey is the frame code of conversion to a property key.
 	OpToKey
+	// OpIn is the frame code of the in operator.
 	OpIn
+	// OpJumpUnless is the frame code of a conditional jump.
 	OpJumpUnless
+	// OpAddLocal is the frame code of adding into a local.
 	OpAddLocal
+	// OpIncLocal is the frame code of incrementing a local.
 	OpIncLocal
+	// OpWriteKey is the frame code of writing a property key.
 	OpWriteKey
+	// OpSubLocal is the frame code of subtracting from a local.
 	OpSubLocal
+	// OpGetElemOff is the frame code of an element read at an offset.
 	OpGetElemOff
+	// OpSetElemOff is the frame code of an element write at an offset.
 	OpSetElemOff
+	// OpPrepElemOff is the frame code of preparing an element at an offset.
 	OpPrepElemOff
+	// OpArithLocal is the frame code of arithmetic into a local.
 	OpArithLocal
+	// OpGetElemLocal is the frame code of an element read through a local index.
 	OpGetElemLocal
+	// OpAddMul is the frame code of a fused add and multiply.
 	OpAddMul
+	// OpMulAdd is the frame code of a fused multiply and add.
 	OpMulAdd
+	// OpSubMul is the frame code of a fused subtract and multiply.
 	OpSubMul
+	// OpMulSub is the frame code of a fused multiply and subtract.
 	OpMulSub
+	// OpDot2 is the frame code of the two term sum of products.
 	OpDot2
+	// OpForLoopCmp is the frame code of a for loop comparison.
 	OpForLoopCmp
+	// OpForLoopInc is the frame code of a for loop increment.
 	OpForLoopInc
 )
 
@@ -58,16 +106,27 @@ const (
 type Arith uint8
 
 const (
+	// ArithAdd is the addition operator.
 	ArithAdd Arith = iota
+	// ArithSub is the subtraction operator.
 	ArithSub
+	// ArithMul is the multiplication operator.
 	ArithMul
+	// ArithDiv is the division operator.
 	ArithDiv
+	// ArithMod is the remainder operator.
 	ArithMod
+	// ArithLt is the less than comparison.
 	ArithLt
+	// ArithLe is the less than or equal comparison.
 	ArithLe
+	// ArithGt is the greater than comparison.
 	ArithGt
+	// ArithGe is the greater than or equal comparison.
 	ArithGe
+	// ArithStrictEq is the strict equality comparison.
 	ArithStrictEq
+	// ArithStrictNe is the strict inequality comparison.
 	ArithStrictNe
 )
 
@@ -86,15 +145,20 @@ type Meter = vm.Meter
 type RequestKind uint8
 
 const (
+	// ReqOne asks for the conversion of one value.
 	ReqOne RequestKind = iota
+	// ReqList asks for the conversion of a list of values.
 	ReqList
+	// ReqRead asks for the prefetch of getter reads.
 	ReqRead
 )
 
 // ReadPair identifies a (receiver, propertyKey) getter read-ahead pair.
 type ReadPair struct {
+	// Receiver is the object whose property is read.
 	Receiver vm.Value
-	Key      vm.Atom
+	// Key is the property name to read.
+	Key vm.Atom
 }
 
 const maxConvertDepth = 16

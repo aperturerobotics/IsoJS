@@ -145,10 +145,13 @@ func BigFromF64(f float64) (BigNum, bool) {
 // surrounding whitespace, an optional sign for decimal, and 0x/0o/0b prefixes.
 // The empty string parses as zero.
 func ParseBig(s string) (BigNum, bool) {
+	// Trim JS whitespace, with an empty string parsing as zero.
 	s = strings.TrimFunc(s, IsJSWhitespace)
 	if s == "" {
 		return BigNum{}, true
 	}
+
+	// Detect a 0x, 0o or 0b prefix and strip it.
 	base := 10
 	if len(s) > 2 && s[0] == '0' {
 		switch s[1] {
@@ -163,12 +166,16 @@ func ParseBig(s string) (BigNum, bool) {
 			s = s[2:]
 		}
 	}
+
+	// Reject a sign after a non-decimal prefix and any numeric separator.
 	if base != 10 && (s[0] == '+' || s[0] == '-') {
 		return BigNum{}, false
 	}
 	if strings.ContainsRune(s, '_') {
 		return BigNum{}, false
 	}
+
+	// Parse the digits in the chosen base.
 	n, ok := new(big.Int).SetString(s, base)
 	if !ok {
 		return BigNum{}, false
@@ -181,6 +188,7 @@ func ParseBig(s string) (BigNum, bool) {
 // Float64ToFloat16 rounds f to the nearest IEEE-754 binary16 value (ties to
 // even) and returns its bit pattern. NaN maps to the canonical quiet NaN 0x7E00.
 func Float64ToFloat16(f float64) uint16 {
+	// Map NaN to the canonical quiet NaN.
 	if math.IsNaN(f) {
 		return 0x7E00
 	}
@@ -213,6 +221,7 @@ func Float64ToFloat16(f float64) uint16 {
 
 // Float16ToFloat64 converts an IEEE-754 binary16 bit pattern to float64.
 func Float16ToFloat64(h uint16) float64 {
+	// Split the sign, exponent and mantissa fields of the half float.
 	sign := 1.0
 	if h&0x8000 != 0 {
 		sign = -1
@@ -254,6 +263,7 @@ func ToUint32(n float64) uint32 {
 // whitespace and parses the longest prefix that forms a decimal literal or
 // Infinity, returning NaN when there is none.
 func ParseFloatPrefix(s string) float64 {
+	// Skip leading whitespace, then scan the longest decimal prefix.
 	s = strings.TrimLeftFunc(s, IsJSWhitespace)
 	i := 0
 	if i < len(s) && (s[i] == '+' || s[i] == '-') {

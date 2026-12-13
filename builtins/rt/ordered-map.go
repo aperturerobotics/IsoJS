@@ -2,9 +2,12 @@ package rt
 
 // OrderedMap preserves insertion order while supporting O(1) lookup, update, and deletion.
 type OrderedMap struct {
+	// Entries holds the entries in insertion order, including tombstones.
 	Entries []OrderedEntry
-	Index   map[MapKey]int
-	Live    int
+	// Index maps a key to the position of its entry.
+	Index map[MapKey]int
+	// Live counts the entries that are not deleted.
+	Live int
 }
 
 // NewOrderedMap creates an empty OrderedMap.
@@ -28,6 +31,8 @@ func (m *OrderedMap) Has(k MapKey) bool {
 
 // Set inserts or updates the entry for k.
 func (m *OrderedMap) Set(k MapKey, rawKey, val Value) {
+	// Create the index on first use, then update the value of an existing key, or
+	// append a new entry.
 	if m.Index == nil {
 		m.Index = make(map[MapKey]int)
 	}
@@ -42,6 +47,8 @@ func (m *OrderedMap) Set(k MapKey, rawKey, val Value) {
 
 // Delete removes k from the map and reports whether it was present.
 func (m *OrderedMap) Delete(k MapKey) bool {
+	// Look up the key, then drop it from the index and turn its entry into a
+	// tombstone.
 	idx, ok := m.Index[k]
 	if !ok {
 		return false

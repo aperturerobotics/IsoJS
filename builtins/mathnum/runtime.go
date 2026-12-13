@@ -9,12 +9,20 @@ import (
 
 // Engine limits and well-known symbol keys.
 const (
+	// DefaultMaxStringLen is the default upper bound on string length in UTF-16
+	// code units.
 	DefaultMaxStringLen = 1 << 28
-	DefaultMaxArrayLen  = 1 << 24
-	DefaultRNGSeed      = 0x853c49e6748fea9b
+	// DefaultMaxArrayLen is the default upper bound on array length.
+	DefaultMaxArrayLen = 1 << 24
+	// DefaultRNGSeed is the default seed of the random number generator.
+	DefaultRNGSeed = 0x853c49e6748fea9b
 
-	SymIterator     = "Symbol.iterator"
-	SubSumPrecise   = 1
+	// SymIterator is the property key of Symbol.iterator.
+	SymIterator = "Symbol.iterator"
+	// SubSumPrecise selects the Math.sumPrecise operation of a callbacks frame.
+	SubSumPrecise = 1
+	// ForOfSlotOffset is the index of the frame slot that holds the accumulator
+	// array of a for-of loop.
 	ForOfSlotOffset = 0
 )
 
@@ -22,13 +30,21 @@ const (
 type ValueKind uint8
 
 const (
+	// KindUndef is the undefined value.
 	KindUndef ValueKind = iota
+	// KindNull is the null value.
 	KindNull
+	// KindBool is a boolean.
 	KindBool
+	// KindNum is a number.
 	KindNum
+	// KindStr is a string, identified by Str.
 	KindStr
+	// KindBig is a BigInt, held in Big.
 	KindBig
+	// KindObj is an object reference.
 	KindObj
+	// KindUninit is the sentinel receiver of a new constructor invocation.
 	KindUninit
 )
 
@@ -37,12 +53,18 @@ type ObjectID uint32
 
 // Value represents a JavaScript runtime value.
 type Value struct {
+	// Kind is the tag that selects which other fields are meaningful.
 	Kind ValueKind
+	// Bool holds the value of a KindBool value.
 	Bool bool
-	Num  float64
-	Str  StrID
-	Big  *big.Int
-	Obj  ObjectID
+	// Num holds the value of a KindNum value.
+	Num float64
+	// Str identifies the string of a KindStr value.
+	Str StrID
+	// Big holds the integer of a KindBig value.
+	Big *big.Int
+	// Obj identifies the object of a KindObj value.
+	Obj ObjectID
 }
 
 // UndefValue returns the JavaScript undefined value.
@@ -78,8 +100,11 @@ func (v Value) IsNullish() bool {
 type Hint uint8
 
 const (
+	// HintDefault converts with the default preference.
 	HintDefault Hint = iota
+	// HintString prefers the string representation.
 	HintString
+	// HintNumber prefers the numeric representation.
 	HintNumber
 )
 
@@ -87,21 +112,37 @@ const (
 type FastMath uint8
 
 const (
+	// FastMathNone marks a method with no fast path.
 	FastMathNone FastMath = iota
+	// FastMathGeneratorNext marks generator next.
 	FastMathGeneratorNext
+	// FastMathStrCharCodeAt marks String.prototype.charCodeAt.
 	FastMathStrCharCodeAt
+	// FastMathFloor marks Math.floor.
 	FastMathFloor
+	// FastMathCeil marks Math.ceil.
 	FastMathCeil
+	// FastMathTrunc marks Math.trunc.
 	FastMathTrunc
+	// FastMathRound marks Math.round.
 	FastMathRound
+	// FastMathAbs marks Math.abs.
 	FastMathAbs
+	// FastMathSqrt marks Math.sqrt.
 	FastMathSqrt
+	// FastMathSin marks Math.sin.
 	FastMathSin
+	// FastMathCos marks Math.cos.
 	FastMathCos
+	// FastMathLog marks Math.log.
 	FastMathLog
+	// FastMathFround marks Math.fround.
 	FastMathFround
+	// FastMathMin marks Math.min.
 	FastMathMin
+	// FastMathMax marks Math.max.
 	FastMathMax
+	// FastMathImul marks Math.imul.
 	FastMathImul
 )
 
@@ -112,18 +153,27 @@ type NativeFn func(vm *VM, this Value, args []Value, callee ObjectID) (Value, er
 type ObjectKind uint8
 
 const (
+	// ObjPlain is an ordinary object.
 	ObjPlain ObjectKind = iota
+	// ObjArray is an array, whose elements are in Items.
 	ObjArray
+	// ObjNative is a built-in function implemented by Fn.
 	ObjNative
+	// ObjRegExp is a RegExp.
 	ObjRegExp
+	// ObjNamespace is a namespace object.
 	ObjNamespace
+	// ObjPromise is a promise.
 	ObjPromise
+	// ObjFunction is a function object.
 	ObjFunction
+	// ObjIterator is an iterator over IterItems.
 	ObjIterator
 )
 
 // RandomProvider supplies host-backed random numbers in [0, 1).
 type RandomProvider interface {
+	// NextFloat64 returns the next random number in [0, 1).
 	NextFloat64() (float64, error)
 }
 
@@ -131,7 +181,9 @@ type RandomProvider interface {
 type Usage uint8
 
 const (
+	// UsageSort selects comparison for sorting.
 	UsageSort Usage = iota
+	// UsageSearch selects comparison for searching.
 	UsageSearch
 )
 
@@ -139,8 +191,11 @@ const (
 type CaseFirst uint8
 
 const (
+	// CaseFirstUpper sorts upper case before lower case.
 	CaseFirstUpper CaseFirst = iota
+	// CaseFirstLower sorts lower case before upper case.
 	CaseFirstLower
+	// CaseFirstFalse leaves the case order to the locale.
 	CaseFirstFalse
 )
 
@@ -148,15 +203,22 @@ const (
 type Sensitivity uint8
 
 const (
+	// SensitivityBase treats only differences between base letters as significant.
 	SensitivityBase Sensitivity = iota
+	// SensitivityAccent treats differences in accents as significant too.
 	SensitivityAccent
+	// SensitivityCase treats differences in case as significant too.
 	SensitivityCase
+	// SensitivityVariant treats every difference as significant.
 	SensitivityVariant
 )
 
 // LocaleProvider implements host-backed collation and locale number formatting.
 type LocaleProvider interface {
+	// Compare compares a and b for the locale tags and the collator options,
+	// returning a negative number, zero, or a positive number.
 	Compare(a, b string, tags []string, opts *CollatorOptions) (int, error)
+	// FormatNumber formats x for the toLocaleString arguments in args.
 	FormatNumber(x float64, args []Value) (string, error)
 }
 
@@ -164,7 +226,10 @@ type LocaleProvider interface {
 type NativeOp uint8
 
 const (
+	// NativeOpReplaceWith is the String replace operation that calls a replacement
+	// function.
 	NativeOpReplaceWith NativeOp = iota + 1
+	// NativeOpCallbacks is an operation that a ForOfHandler drives.
 	NativeOpCallbacks
 )
 
@@ -172,9 +237,13 @@ const (
 type FrameInputKind uint8
 
 const (
+	// InputStart starts the frame.
 	InputStart FrameInputKind = iota
+	// InputReturned delivers the value that a call or conversion returned.
 	InputReturned
+	// InputThrew delivers the error that a call or conversion threw.
 	InputThrew
+	// InputFinished delivers the end of the frame's work.
 	InputFinished
 )
 
@@ -182,7 +251,9 @@ const (
 type StepKind uint8
 
 const (
+	// StepCall asks for a call or conversion before the frame continues.
 	StepCall StepKind = iota
+	// StepDone ends the frame with its final value.
 	StepDone
 )
 
@@ -190,13 +261,17 @@ const (
 type ForOfFlow uint8
 
 const (
+	// FlowNext continues with the next item.
 	FlowNext ForOfFlow = iota
+	// FlowBreak stops the iteration.
 	FlowBreak
 )
 
 // ForOfHandler receives items from a resumable for-of native loop.
 type ForOfHandler interface {
+	// Item receives one iterated item.
 	Item(vm *VM, fr *NativeFrame, x Value) (ForOfFlow, error)
+	// Finish produces the final result once the iteration ends.
 	Finish(vm *VM, fr *NativeFrame) (Value, error)
 }
 
@@ -234,6 +309,8 @@ func stringToNumber(s string) float64 {
 		return float64(n)
 	}
 
+	// Parse the text as a decimal floating point number, giving NaN when it is not
+	// one.
 	f, err := strconv.ParseFloat(s, 64)
 	if err != nil {
 		return math.NaN()
@@ -310,6 +387,9 @@ func RegExpSplit(vm *VM, s StrID, re *Object, limitVal Value) (Value, error) {
 	if limit == 0 {
 		return vm.NewArray(nil), nil
 	}
+
+	// Find every match, returning the subject whole when there are none, then cut
+	// the subject between the matches.
 	text := vm.Text(s)
 	locs := re.RegExp.FindAllStringSubmatchIndex(text, -1)
 	if len(locs) == 0 {
@@ -412,6 +492,8 @@ func RegExpReplace(vm *VM, c *Conversions, s StrID, reObj *Object, rep Value, al
 	if all && !strings.Contains(reObj.RegExpFlag, "g") {
 		return UndefValue(), vm.TypeError("String.prototype.replaceAll called with a non-global RegExp argument")
 	}
+
+	// Find the matches, all of them for a global RegExp and otherwise the first.
 	global := all || strings.Contains(reObj.RegExpFlag, "g")
 	text := vm.Text(s)
 	var locs [][]int
@@ -420,6 +502,9 @@ func RegExpReplace(vm *VM, c *Conversions, s StrID, reObj *Object, rep Value, al
 	} else if loc := reObj.RegExp.FindStringSubmatchIndex(text); loc != nil {
 		locs = [][]int{loc}
 	}
+
+	// Hand off the conversion state when the replacement is a supported function,
+	// and return the subject unchanged when nothing matched.
 	callable := vm.SupportedCallback(rep)
 	if callable {
 		c.Handoff(vm)
@@ -430,6 +515,9 @@ func RegExpReplace(vm *VM, c *Conversions, s StrID, reObj *Object, rep Value, al
 		}
 		return StrValue(s), nil
 	}
+
+	// Replace through the callback, passing each match with its groups, its offset
+	// and the subject.
 	if callable {
 		gaps := make([]Value, 0, len(locs))
 		calls := make([][]Value, 0, len(locs))
@@ -453,11 +541,16 @@ func RegExpReplace(vm *VM, c *Conversions, s StrID, reObj *Object, rep Value, al
 		tail := vm.StringVal(text[last:])
 		return EnterReplaceWith(vm, rep, gaps, calls, tail, true)
 	}
+
+	// Read the replacement text as a template.
 	repID, err := vm.StringOf(rep)
 	if err != nil {
 		return UndefValue(), err
 	}
 	tmpl := vm.Text(repID)
+
+	// Build the result from the text between the matches and the expanded
+	// replacements.
 	var out strings.Builder
 	out.Grow(len(text))
 	last := 0
@@ -471,6 +564,8 @@ func RegExpReplace(vm *VM, c *Conversions, s StrID, reObj *Object, rep Value, al
 }
 
 func toRegExpObj(vm *VM, pat Value, defaultFlags string) (*Object, error) {
+	// Return a RegExp object as is, otherwise compile the pattern text, empty when
+	// undefined, with the default flags.
 	if re := AsRegExp(vm, pat); re != nil {
 		return re, nil
 	}
@@ -490,6 +585,8 @@ func toRegExpObj(vm *VM, pat Value, defaultFlags string) (*Object, error) {
 }
 
 func buildMatchArray(vm *VM, text string, loc []int) Value {
+	// Collect the match and its groups, with undefined for groups that did not
+	// take part, then add the index and input properties.
 	items := make([]Value, 0, len(loc)/2)
 	for g := 0; g < len(loc); g += 2 {
 		if loc[g] < 0 {

@@ -2,7 +2,10 @@ package vm
 
 // MethodSpec describes a built-in method installed by Methods.
 type MethodSpec struct {
-	Name   string
+	// Name is the method's name.
+	Name string
+	// Length is the method's declared length.
 	Length int
-	Fn     HostFn
+	// Fn is the host function that implements the method.
+	Fn HostFn
 }

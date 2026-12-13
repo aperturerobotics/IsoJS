@@ -20,6 +20,8 @@ func Setup(vm *VM) {
 
 // setupString installs the String constructor, its static methods, and String.prototype.
 func setupString(vm *VM) {
+	// Create the String constructor with its static methods, then install the
+	// prototype methods and the iterator.
 	sp := vm.Realm.StringProto
 	ctor := vm.Ctor("String", 1, stringCtor, sp)
 	vm.Methods(ctor, []MethodSpec{
@@ -91,6 +93,8 @@ func thisStr(vm *VM, this Value, callee ObjID) (string, error) {
 // convertAll converts a copy of values to primitives in order, each with the hint at its position; values past the
 // end of hints use the last hint. Promises and namespaces are kept as they are.
 func convertAll(vm *VM, hints []Hint, values []Value) ([]Value, error) {
+	// Copy the values, extend the hints to one per value, and convert them as one
+	// list.
 	out := append([]Value(nil), values...)
 	if len(hints) == 0 {
 		return out, nil
@@ -108,11 +112,14 @@ func convertAll(vm *VM, hints []Hint, values []Value) ([]Value, error) {
 // simple runs a String.prototype method: the receiver (with the string hint) and the arguments the method reads
 // (one per hint) convert as one list, after the receiver's null check and before body runs.
 func simple(vm *VM, callee ObjID, this Value, args []Value, hints []Hint, body stringBody) (Value, error) {
+	// Note whether the receiver or any argument the method reads is an object.
 	n := min(len(hints), len(args))
 	hasObject := this.Kind == KindObj
 	for _, a := range args[:n] {
 		hasObject = hasObject || a.Kind == KindObj
 	}
+
+	// With no objects there is nothing to convert, so call the body directly.
 	if !hasObject {
 		s, err := thisStr(vm, this, callee)
 		if err != nil {
@@ -120,16 +127,23 @@ func simple(vm *VM, callee ObjID, this Value, args []Value, hints []Hint, body s
 		}
 		return body(vm, s, args)
 	}
+
+	// A nullish receiver fails the receiver check before any conversion.
 	if this.IsNullish() {
 		_, err := thisStr(vm, this, callee)
 		return Undefined(), err
 	}
+
+	// Convert the receiver and the arguments the method reads as one list.
 	list := make([]Value, 0, n+1)
 	list = append(append(list, this), args[:n]...)
 	kinds := append([]Hint{HintString}, hints[:n]...)
 	if err := vm.convertList(kinds, list); err != nil {
 		return Undefined(), err
 	}
+
+	// Check the converted receiver and pass it to the body with the remaining
+	// arguments.
 	s, err := thisStr(vm, list[0], callee)
 	if err != nil {
 		return Undefined(), err
@@ -180,6 +194,8 @@ func clampIndex(x float64, limit int) int {
 // relativeIndex resolves a slice bound: undefined is def, a negative position counts from the end, and the result
 // is clamped into [0, length].
 func relativeIndex(vm *VM, v Value, length, def int) (int, error) {
+	// Undefined is the default; otherwise convert to an integer, count a negative
+	// position from the end, and clamp.
 	if v.IsUndefined() {
 		return def, nil
 	}
@@ -211,6 +227,8 @@ func (vm *VM) newString(s string) (Value, error) {
 // ---------- constructor and static methods ----------
 
 func stringCtor(vm *VM, this Value, args []Value, _ ObjID) (Value, error) {
+	// Reject construction with new, return the empty string without arguments, and
+	// otherwise convert the first argument, spelling a symbol as its description.
 	if this.Kind == KindUninit {
 		return Undefined(), vm.TypeError("new String(...) is not supported; call String(...) without new instead.")
 	}
@@ -264,6 +282,8 @@ func stringFromCodePoint(vm *VM, _ Value, args []Value, _ ObjID) (Value, error) 
 }
 
 func stringRaw(vm *VM, _ Value, args []Value, _ ObjID) (Value, error) {
+	// Read the literals and substitutions, convert them as one list, and join
+	// their texts.
 	parts, err := rawParts(vm, args)
 	if err != nil {
 		return Undefined(), err
@@ -283,6 +303,7 @@ func stringRaw(vm *VM, _ Value, args []Value, _ ObjID) (Value, error) {
 
 // rawParts returns String.raw's literals, each but the last followed by its substitution.
 func rawParts(vm *VM, args []Value) ([]Value, error) {
+	// Read the raw property of the template when it is an object.
 	template := arg(args, 0)
 	raw := Undefined()
 	if template.Kind == KindObj && !vm.isNamespace(template.Obj) {
@@ -302,9 +323,13 @@ func rawParts(vm *VM, args []Value) ([]Value, error) {
 		}
 		raw = vm.NewArray(items)
 	}
+
+	// The raw value must be an object by now.
 	if raw.Kind != KindObj {
 		return nil, vm.TypeError("String.raw expects a template object with a raw array.")
 	}
+
+	// Read the length of the raw array-like as a number.
 	lenVal, err := vm.Get(raw, Key("length"))
 	if err != nil {
 		return nil, err
@@ -313,10 +338,15 @@ func rawParts(vm *VM, args []Value) ([]Value, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	// Bound the count by the array limit.
 	count := math.Max(toInteger(n), 0)
 	if count > float64(vm.MaxArrayLength) {
 		return nil, vm.errArrayLength()
 	}
+
+	// Collect each literal followed by its substitution, except after the last
+	// literal.
 	parts := make([]Value, 0, 2*int(count))
 	for i := 0; i < int(count); i++ {
 		p, err := vm.GetIndex(raw, i)
@@ -369,6 +399,8 @@ func sCharCodeAt(vm *VM, this Value, args []Value, callee ObjID) (Value, error) 
 
 func sCodePointAt(vm *VM, this Value, args []Value, callee ObjID) (Value, error) {
 	return simple(vm, callee, this, args, []Hint{HintNumber}, func(vm *VM, s string, args []Value) (Value, error) {
+		// Read the position, then return the code unit there, combined with a
+		// following low surrogate when it starts a pair.
 		i, err := posArg(vm, "codePointAt", args, 0)
 		if err != nil {
 			return Undefined(), err
@@ -388,6 +420,8 @@ func sCodePointAt(vm *VM, this Value, args []Value, callee ObjID) (Value, error)
 
 func sAt(vm *VM, this Value, args []Value, callee ObjID) (Value, error) {
 	return simple(vm, callee, this, args, []Hint{HintNumber}, func(vm *VM, s string, args []Value) (Value, error) {
+		// Read the position, count a negative one from the end, and return the
+		// code unit there as a string, or undefined.
 		n := float64(len16(s))
 		i, err := posArg(vm, "at", args, 0)
 		if err != nil {
@@ -431,6 +465,8 @@ func indexUnits(h, n []uint16, from int) int {
 
 // rfind16 returns the last code unit index at or before from where needle occurs in hay, or -1.
 func rfind16(hay, needle string, from int) int {
+	// A negative start finds nothing; ASCII text searches bytes, and other text
+	// compares code units backward from the start.
 	if from < 0 {
 		return -1
 	}
@@ -456,6 +492,8 @@ func rfind16(hay, needle string, from int) int {
 func sIndexOf(vm *VM, this Value, args []Value, callee ObjID) (Value, error) {
 	hints := []Hint{HintString, HintNumber}
 	return simple(vm, callee, this, args, hints, func(vm *VM, s string, args []Value) (Value, error) {
+		// Read the needle and the position, then search forward from the clamped
+		// position.
 		needle, err := argStr(vm, "indexOf", args, 0)
 		if err != nil {
 			return Undefined(), err
@@ -471,6 +509,8 @@ func sIndexOf(vm *VM, this Value, args []Value, callee ObjID) (Value, error) {
 func sLastIndexOf(vm *VM, this Value, args []Value, callee ObjID) (Value, error) {
 	hints := []Hint{HintString, HintNumber}
 	return simple(vm, callee, this, args, hints, func(vm *VM, s string, args []Value) (Value, error) {
+		// Read the needle and the position; a NaN position searches from the end,
+		// and any other searches from the clamped position.
 		needle, err := argStr(vm, "lastIndexOf", args, 0)
 		if err != nil {
 			return Undefined(), err
@@ -501,6 +541,8 @@ func rejectRegExp(vm *VM, args []Value, name string) error {
 func substringTest(vm *VM, callee ObjID, this Value, args []Value, name string,
 	test func(vm *VM, s, needle string, args []Value) (bool, error)) (Value, error) {
 	return simple(vm, callee, this, args, nil, func(vm *VM, s string, args []Value) (Value, error) {
+		// Refuse a RegExp argument, convert the needle and the position as one
+		// list, and run the test.
 		if err := rejectRegExp(vm, args, name); err != nil {
 			return Undefined(), err
 		}
@@ -526,6 +568,8 @@ func sIncludes(vm *VM, this Value, args []Value, callee ObjID) (Value, error) {
 
 func sStartsWith(vm *VM, this Value, args []Value, callee ObjID) (Value, error) {
 	return substringTest(vm, callee, this, args, "startsWith", func(vm *VM, s, needle string, args []Value) (bool, error) {
+		// Read the position, then compare the needle with the text at that
+		// position, as bytes for ASCII and as code units otherwise.
 		pos, err := posArg(vm, "startsWith", args, 1)
 		if err != nil {
 			return false, err
@@ -541,6 +585,9 @@ func sStartsWith(vm *VM, this Value, args []Value, callee ObjID) (Value, error) 
 
 func sEndsWith(vm *VM, this Value, args []Value, callee ObjID) (Value, error) {
 	return substringTest(vm, callee, this, args, "endsWith", func(vm *VM, s, needle string, args []Value) (bool, error) {
+		// Read the optional end position, clamp it to the length, and compare the
+		// needle with the text before it, as bytes for ASCII and as code units
+		// otherwise.
 		end := len16(s)
 		v, err := dataArg(vm, "endsWith", args, 1)
 		if err != nil {
@@ -566,6 +613,7 @@ func sEndsWith(vm *VM, this Value, args []Value, callee ObjID) (Value, error) {
 func sSlice(vm *VM, this Value, args []Value, callee ObjID) (Value, error) {
 	hints := []Hint{HintNumber, HintNumber}
 	return simple(vm, callee, this, args, hints, func(vm *VM, s string, args []Value) (Value, error) {
+		// Read the start bound relative to the length.
 		n := len16(s)
 		startArg, err := dataArg(vm, "slice", args, 0)
 		if err != nil {
@@ -575,6 +623,8 @@ func sSlice(vm *VM, this Value, args []Value, callee ObjID) (Value, error) {
 		if err != nil {
 			return Undefined(), err
 		}
+
+		// Read the end bound the same way, defaulting to the length.
 		endArg, err := dataArg(vm, "slice", args, 1)
 		if err != nil {
 			return Undefined(), err
@@ -583,6 +633,8 @@ func sSlice(vm *VM, this Value, args []Value, callee ObjID) (Value, error) {
 		if err != nil {
 			return Undefined(), err
 		}
+
+		// Return the whole text without slicing when the bounds cover it.
 		if start == 0 && end >= n {
 			return StringValue(s), nil
 		}
@@ -593,6 +645,8 @@ func sSlice(vm *VM, this Value, args []Value, callee ObjID) (Value, error) {
 func sSubstring(vm *VM, this Value, args []Value, callee ObjID) (Value, error) {
 	hints := []Hint{HintNumber, HintNumber}
 	return simple(vm, callee, this, args, hints, func(vm *VM, s string, args []Value) (Value, error) {
+		// Read the start position, then the optional end position, clamping both
+		// to the length.
 		n := len16(s)
 		a, err := posArg(vm, "substring", args, 0)
 		if err != nil {
@@ -617,6 +671,7 @@ func sSubstring(vm *VM, this Value, args []Value, callee ObjID) (Value, error) {
 func sSubstr(vm *VM, this Value, args []Value, callee ObjID) (Value, error) {
 	hints := []Hint{HintNumber, HintNumber}
 	return simple(vm, callee, this, args, hints, func(vm *VM, s string, args []Value) (Value, error) {
+		// Read the start bound relative to the length.
 		n := len16(s)
 		startArg, err := dataArg(vm, "substr", args, 0)
 		if err != nil {
@@ -626,6 +681,8 @@ func sSubstr(vm *VM, this Value, args []Value, callee ObjID) (Value, error) {
 		if err != nil {
 			return Undefined(), err
 		}
+
+		// Read the optional count, which defaults to the rest of the text.
 		count := n
 		v, err := dataArg(vm, "substr", args, 1)
 		if err != nil {
@@ -679,6 +736,7 @@ func pad(vm *VM, callee ObjID, this Value, args []Value, atStart bool) (Value, e
 	}
 	hints := []Hint{HintNumber, HintString}
 	return simple(vm, callee, this, args, hints, func(vm *VM, s string, args []Value) (Value, error) {
+		// Read the target length and refuse one past the string limit.
 		target, err := posArg(vm, name, args, 0)
 		if err != nil {
 			return Undefined(), err
@@ -686,16 +744,24 @@ func pad(vm *VM, callee ObjID, this Value, args []Value, atStart bool) (Value, e
 		if target > float64(vm.MaxStringLength) {
 			return Undefined(), vm.errStringLength()
 		}
+
+		// The fill defaults to a space when undefined.
 		fill := " "
 		if !arg(args, 1).IsUndefined() {
 			if fill, err = argStr(vm, name, args, 1); err != nil {
 				return Undefined(), err
 			}
 		}
+
+		// Return the text unchanged when it already reaches the target or the fill
+		// is empty.
 		n := len16(s)
 		if target <= float64(n) || fill == "" {
 			return StringValue(s), nil
 		}
+
+		// Repeat the fill's code units to make the padding, then put it before or
+		// after the text.
 		fillUnits := units(fill)
 		need := int(target) - n
 		var padding wtf8Builder
@@ -755,6 +821,7 @@ func sSplit(vm *VM, this Value, args []Value, callee ObjID) (Value, error) {
 
 // split is the body of split: the limit, then a separator that is not a RegExp, convert as one list.
 func split(vm *VM, s string, args []Value) (Value, error) {
+	// Convert the limit and a separator that is not a RegExp as one list.
 	re := vm.asRegExp(arg(args, 0))
 	sepArg := arg(args, 0)
 	if re != nil {
@@ -776,9 +843,13 @@ func split(vm *VM, s string, args []Value) (Value, error) {
 			return Undefined(), err
 		}
 	}
+
+	// A RegExp separator splits through the regex engine.
 	if re != nil {
 		return vm.regexpSplit(s, re, limit)
 	}
+
+	// Convert the limit with ToUint32, where no limit means the maximum.
 	lim := math.MaxUint32
 	if !limit.IsUndefined() {
 		n, err := vm.ToNumber(limit)
@@ -787,16 +858,24 @@ func split(vm *VM, s string, args []Value) (Value, error) {
 		}
 		lim = int(toUint32(n))
 	}
+
+	// An undefined separator yields the whole text, or nothing for a limit of
+	// zero.
 	if arg(args, 0).IsUndefined() {
 		if lim == 0 {
 			return vm.NewArray(nil), nil
 		}
 		return vm.NewArray([]Value{StringValue(s)}), nil
 	}
+
+	// Convert the separator to text.
 	sep, err := argStr(vm, "split", listed[1:], 0)
 	if err != nil {
 		return Undefined(), err
 	}
+
+	// Split into at most lim pieces: an empty separator gives code units, text
+	// with surrogates splits by code units, and other text splits on bytes.
 	var pieces []string
 	switch {
 	case sep == "":
@@ -819,6 +898,9 @@ func split(vm *VM, s string, args []Value) (Value, error) {
 			from += at + len(sep)
 		}
 	}
+
+	// Refuse more pieces than the array limit, then wrap each piece as a string
+	// value.
 	if len(pieces) > vm.MaxArrayLength {
 		return Undefined(), vm.errArrayLength()
 	}
@@ -831,6 +913,8 @@ func split(vm *VM, s string, args []Value) (Value, error) {
 
 // splitUnits splits h at each occurrence of the non-empty n, keeping at most limit pieces.
 func splitUnits(h, n []uint16, limit int) []string {
+	// Scan for the separator, cutting a piece at each occurrence until there are
+	// limit pieces, and keep the rest as the last piece when there is room.
 	var pieces []string
 	start, i := 0, 0
 	for len(pieces) < limit && i+len(n) <= len(h) {
@@ -867,6 +951,8 @@ func replace(vm *VM, callee ObjID, this Value, args []Value, all bool) (Value, e
 // replaceIn is the body of replace and replaceAll: a pattern that is not a RegExp, then a replacement that is not a
 // callback, convert as one list.
 func replaceIn(vm *VM, s string, args []Value, all bool) (Value, error) {
+	// Name the method for messages and note whether the pattern is a RegExp and
+	// the replacement a callback.
 	name := "replace"
 	if all {
 		name = "replaceAll"
@@ -875,7 +961,7 @@ func replaceIn(vm *VM, s string, args []Value, all bool) (Value, error) {
 	rep := arg(args, 1)
 	callable := vm.SupportedCallback(rep)
 
-	// A function callback sites don't admit fails once the pattern converted.
+	// A function callback sites don't admit fails once the pattern converted; a RegExp pattern and a callback skip conversion, and the rest convert as one list.
 	refused := !callable && vm.TypeOf(rep) == "function"
 	listed := []Value{arg(args, 0), rep}
 	if re != nil {
@@ -888,9 +974,14 @@ func replaceIn(vm *VM, s string, args []Value, all bool) (Value, error) {
 	if err != nil {
 		return Undefined(), err
 	}
+
+	// Report a refused function now that the pattern has converted.
 	if refused {
 		return Undefined(), vm.UnsupportedCallable("String."+name, "replacer", "(match) => fn(match)")
 	}
+
+	// A RegExp pattern replaces through the regex engine, with the replacement as
+	// text unless it is a callback.
 	if re != nil {
 		if !callable {
 			if rep, err = dataArg(vm, name, listed, 1); err != nil {
@@ -899,6 +990,9 @@ func replaceIn(vm *VM, s string, args []Value, all bool) (Value, error) {
 		}
 		return vm.regexpReplace(s, re, rep, all)
 	}
+
+	// Read the pattern and, unless the replacement is a callback, the template as
+	// text.
 	pat, err := argStr(vm, name, listed, 0)
 	if err != nil {
 		return Undefined(), err
@@ -909,11 +1003,16 @@ func replaceIn(vm *VM, s string, args []Value, all bool) (Value, error) {
 			return Undefined(), err
 		}
 	}
+
+	// Find where the pattern occurs; with no occurrence the text is unchanged.
 	subject, needle := units(s), units(pat)
 	positions := matchPositions(subject, needle, all)
 	if len(positions) == 0 {
 		return StringValue(s), nil
 	}
+
+	// Build the result from the text between matches and each match's replacement,
+	// which is the callback's result or the expanded template.
 	tmpl := units(template)
 	var out []uint16
 	last := 0
@@ -994,6 +1093,8 @@ func expandReplacement(out, template, matched []uint16, pos int, subject []uint1
 
 func sConcat(vm *VM, this Value, args []Value, callee ObjID) (Value, error) {
 	return simple(vm, callee, this, args, nil, func(vm *VM, s string, args []Value) (Value, error) {
+		// Convert the arguments as one list, check that each is data, and join
+		// them after the receiver.
 		converted, err := convertAll(vm, []Hint{HintString}, args)
 		if err != nil {
 			return Undefined(), err
@@ -1021,6 +1122,7 @@ func sToString(vm *VM, this Value, args []Value, callee ObjID) (Value, error) {
 
 // patternValue returns a RegExp argument as is and converts anything else with the string hint.
 func patternValue(vm *VM, args []Value) (Value, error) {
+	// Keep a RegExp as is and convert anything else to a string.
 	p := arg(args, 0)
 	if vm.asRegExp(p) != nil {
 		return p, nil
@@ -1060,6 +1162,8 @@ func sSearch(vm *VM, this Value, args []Value, callee ObjID) (Value, error) {
 
 func sNormalize(vm *VM, this Value, args []Value, callee ObjID) (Value, error) {
 	return simple(vm, callee, this, args, []Hint{HintString}, func(vm *VM, s string, args []Value) (Value, error) {
+		// Read the normalization form, defaulting to NFC, reject unknown forms,
+		// and normalize.
 		name := "NFC"
 		if !arg(args, 0).IsUndefined() {
 			var err error

@@ -40,12 +40,19 @@ type resource struct {
 
 // Canvas tracks a named render target surface managed by Gpu.
 type Canvas struct {
-	Key     string
-	Width   uint32
-	Height  uint32
-	Format  string
-	Alpha   AlphaMode
-	Fresh   bool
+	// Key is the canvas's name.
+	Key string
+	// Width is the texture's width in pixels.
+	Width uint32
+	// Height is the texture's height in pixels.
+	Height uint32
+	// Format is the texture's format name.
+	Format string
+	// Alpha is how the host composites the texture's alpha.
+	Alpha AlphaMode
+	// Fresh says no render pass drew to the canvas in the current frame.
+	Fresh bool
+	// Version counts the submits that drew to the canvas.
 	Version uint64
 	madeGen uint64
 	tex     Texture
@@ -103,6 +110,7 @@ func argAt(args []Arg, idx int) *Arg {
 }
 
 func sliceData(bytes []byte, offset, length *Arg) ([]byte, error) {
+	// Read the offset and length, and slice the batch's bytes with them.
 	o, err := u64Of(offset, "byteOffset")
 	if err != nil {
 		return nil, err
@@ -140,9 +148,12 @@ func parseStoreOp(s string) (bool, bool) {
 }
 
 func parseColor(a *Arg) (ColorRGBA, error) {
+	// Treat a missing clear value as transparent black, else read it as an object.
 	if a == nil || a.Kind == ArgNull {
 		return ColorRGBA{}, nil
 	}
+
+	// Read the clear value's object and its red and green channels.
 	o, err := objOf(a, "clearValue")
 	if err != nil {
 		return ColorRGBA{}, err
@@ -155,6 +166,8 @@ func parseColor(a *Arg) (ColorRGBA, error) {
 	if err != nil {
 		return ColorRGBA{}, err
 	}
+
+	// Read the blue and alpha channels and build the color.
 	b, err := o.F64("b", 0)
 	if err != nil {
 		return ColorRGBA{}, err

@@ -25,6 +25,8 @@ type mathFunc func(float64) float64
 
 // setupMath installs the Math namespace with its constants and functions.
 func setupMath(vm *VM) {
+	// Create the Math object, define its constants, install its functions, and
+	// bind it as a global.
 	m := vm.NewObject()
 	vm.Realm.Math = m
 	for _, c := range []struct {
@@ -105,6 +107,8 @@ func numberAt(vm *VM, args []Value, i int) (float64, error) {
 
 // numbers converts values with the number hint as one list, then returns their numbers.
 func numbers(vm *VM, values []Value) ([]float64, error) {
+	// Convert all the values with the number hint as one list, then read each
+	// converted value as a number.
 	converted, err := convertAll(vm, []Hint{HintNumber}, values)
 	if err != nil {
 		return nil, err
@@ -136,6 +140,8 @@ func math1(f mathFunc) NativeFunc {
 // math2 makes the Math method of two arguments computing f; when either is an object both convert as one list.
 func math2(f func(x, y float64) float64) NativeFunc {
 	return func(vm *VM, _ Value, args []Value, _ ObjID) (Value, error) {
+		// When either argument is an object, convert both as one list; otherwise
+		// convert them one at a time.
 		if (len(args) > 0 && args[0].Kind == KindObj) || (len(args) > 1 && args[1].Kind == KindObj) {
 			xs, err := numbers(vm, []Value{arg(args, 0), arg(args, 1)})
 			if err != nil {
@@ -154,6 +160,8 @@ func math2(f func(x, y float64) float64) NativeFunc {
 
 // mathRound is Math.round: ties round toward +Infinity, and [-0.5, -0] rounds to -0.
 func mathRound(x float64) float64 {
+	// Return NaN, the infinities, and zero unchanged; otherwise round half up and
+	// keep the sign of a negative that rounds to zero.
 	if math.IsNaN(x) || math.IsInf(x, 0) || x == 0 {
 		return x
 	}
@@ -189,6 +197,8 @@ func clz32(x float64) float64 { return float64(bits.LeadingZeros32(toUint32(x)))
 func imul(x, y float64) float64 { return float64(int32(toUint32(x)) * int32(toUint32(y))) }
 
 func mMax(vm *VM, _ Value, args []Value, _ ObjID) (Value, error) {
+	// Convert every argument first, then take the largest, where NaN wins and +0
+	// is larger than -0.
 	xs, err := numbers(vm, args)
 	if err != nil {
 		return Undefined(), err
@@ -206,6 +216,8 @@ func mMax(vm *VM, _ Value, args []Value, _ ObjID) (Value, error) {
 }
 
 func mMin(vm *VM, _ Value, args []Value, _ ObjID) (Value, error) {
+	// Convert every argument first, then take the smallest, where NaN wins and -0
+	// is smaller than +0.
 	xs, err := numbers(vm, args)
 	if err != nil {
 		return Undefined(), err
@@ -233,6 +245,7 @@ func mHypot(vm *VM, _ Value, args []Value, _ ObjID) (Value, error) {
 
 // hypot computes Math.hypot: libm for two values, a scaled sum for three, and a running scaled fused sum beyond.
 func hypot(xs []float64) float64 {
+	// Infinity wins over NaN, so look for an infinity before looking for a NaN.
 	for _, x := range xs {
 		if math.IsInf(x, 0) {
 			return math.Inf(1)
@@ -278,6 +291,7 @@ func hypot(xs []float64) float64 {
 }
 
 func mRandom(vm *VM, _ Value, _ []Value, _ ObjID) (Value, error) {
+	// Use the host random source when one is configured.
 	if vm.Random != nil {
 		n, err := vm.Random.NextFloat64()
 		if err != nil {
@@ -285,6 +299,8 @@ func mRandom(vm *VM, _ Value, _ []Value, _ ObjID) (Value, error) {
 		}
 		return NumberValue(n), nil
 	}
+
+	// Otherwise advance the xorshift state and scale its top 53 bits into [0, 1).
 	x := vm.RNG
 	if x == 0 {
 		x = fallbackRNGSeed
@@ -297,6 +313,8 @@ func mRandom(vm *VM, _ Value, _ []Value, _ ObjID) (Value, error) {
 }
 
 func mSumPrecise(vm *VM, _ Value, args []Value, _ ObjID) (Value, error) {
+	// Collect the numbers of the iterable, rejecting anything that is not a number
+	// or exceeds the array limit, then sum them exactly.
 	source := arg(args, 0)
 	if !vm.IsIterable(source) {
 		return Undefined(), vm.notIterable(source)

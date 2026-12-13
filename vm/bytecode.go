@@ -4,16 +4,27 @@ package vm
 type ArithOp uint8
 
 const (
+	// ArithAdd is addition.
 	ArithAdd ArithOp = iota
+	// ArithSub is subtraction.
 	ArithSub
+	// ArithMul is multiplication.
 	ArithMul
+	// ArithDiv is division.
 	ArithDiv
+	// ArithMod is the remainder.
 	ArithMod
+	// ArithLt is the less than comparison.
 	ArithLt
+	// ArithLe is the less than or equal comparison.
 	ArithLe
+	// ArithGt is the greater than comparison.
 	ArithGt
+	// ArithGe is the greater than or equal comparison.
 	ArithGe
+	// ArithStrictEq is strict equality.
 	ArithStrictEq
+	// ArithStrictNe is strict inequality.
 	ArithStrictNe
 )
 
@@ -335,7 +346,8 @@ const (
 	OpForIn
 	// OpGetIter pops an iterable and pushes an iterator over its values.
 	OpGetIter
-	// OpGetAsyncIter pops an iterable and opens record A for a for await or an async yield* (context in Flags): its [Symbol.asyncIterator](), or its sync iterator adapted.
+	// OpGetAsyncIter pops an iterable and opens record A for a for await or an async yield* (context in Flags): its [Symbol.asyncIterator](), or
+	// its sync iterator adapted.
 	OpGetAsyncIter
 	// OpIterNext steps the iterator in slot A, jumping to B when it is done.
 	OpIterNext
@@ -403,7 +415,8 @@ const (
 	OpWriteKey
 	// OpAsyncClose takes the async iterator out of record A and pushes its return() result to await, or jumps to B when it has none.
 	OpAsyncClose
-	// OpDelegateCall forwards a yield* request (kind in the low bits of Flags) with the popped value to the iterator in slot A, jumping to B with the value when its throw or return is missing.
+	// OpDelegateCall forwards a yield* request (kind in the low bits of Flags) with the popped value to the iterator in slot A, jumping to B with
+	// the value when its throw or return is missing.
 	OpDelegateCall
 	// OpDelegateResult pops a delegated result of request kind B and pushes its value, jumping to A once it is done.
 	OpDelegateResult
@@ -417,12 +430,19 @@ const (
 
 // Op represents a single decoded bytecode instruction.
 type Op struct {
-	Code  OpCode
-	A     uint32
-	B     uint32
-	C     uint32
-	Imm   int32
+	// Code is the instruction's opcode.
+	Code OpCode
+	// A is the first operand, whose meaning depends on the opcode.
+	A uint32
+	// B is the second operand, whose meaning depends on the opcode.
+	B uint32
+	// C is the third operand, whose meaning depends on the opcode.
+	C uint32
+	// Imm is the signed immediate operand.
+	Imm int32
+	// Arith is the operator of a fused arithmetic or comparison opcode.
 	Arith ArithOp
+	// Flags is the opcode specific flag bits.
 	Flags uint8
 }
 
@@ -430,6 +450,9 @@ type Op struct {
 // the setter half rather than the getter, and AccessorClass marks a class
 // member, which is not enumerable, where an object literal's accessor is.
 const (
+	// AccessorSetter defines the setter half of an accessor rather than the
+	// getter.
 	AccessorSetter uint8 = 1 << 0
-	AccessorClass  uint8 = 1 << 1
+	// AccessorClass marks a class member, which is not enumerable.
+	AccessorClass uint8 = 1 << 1
 )

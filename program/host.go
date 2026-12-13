@@ -7,18 +7,30 @@ import (
 
 // Host holds host-bridge state attached to a VM.
 type Host struct {
-	RunID             string
-	Shared            SuspendWatch
-	Calls             []*HostCall
-	Queued            []func(*VM)
-	Tasks             TaskQueue
-	Offload           *OffloadState
-	Suspending        atomic.Bool
-	Interrupted       bool
-	MetadataFn        func() any
+	// RunID identifies the run.
+	RunID string
+	// Shared reports suspend requests and the sync calls being watched.
+	Shared SuspendWatch
+	// Calls lists the host calls in flight.
+	Calls []*HostCall
+	// Queued holds work queued to run on the VM.
+	Queued []func(*VM)
+	// Tasks holds the settled tasks to deliver.
+	Tasks TaskQueue
+	// Offload tracks a pending offload of the run.
+	Offload *OffloadState
+	// Suspending reports whether the VM is suspending.
+	Suspending atomic.Bool
+	// Interrupted reports whether the run was interrupted.
+	Interrupted bool
+	// MetadataFn returns the metadata published with the outcome.
+	MetadataFn func() any
+	// SuspendBlockersFn returns the reasons the VM cannot suspend now.
 	SuspendBlockersFn func(*VM) SuspendBlockers
-	RoundTripBlocker  bool
-	AbandonedBlocks   int
+	// RoundTripBlocker reports whether a round trip is blocked.
+	RoundTripBlocker bool
+	// AbandonedBlocks counts blockers that were abandoned.
+	AbandonedBlocks int
 }
 
 // Key formats the "<runId>:<callId>" key for a host call.

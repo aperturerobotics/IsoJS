@@ -255,6 +255,7 @@ func BulkLenOf(o *Obj, ephemerons bool) int {
 
 // sliceRange clamps [from, to) to [0, len(s)] without panicking.
 func sliceRange[T any](s []T, from, to int) []T {
+	// Clamp both bounds into [0, n], and return nil for an empty range.
 	n := len(s)
 	if from < 0 {
 		from = 0

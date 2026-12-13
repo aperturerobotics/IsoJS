@@ -6,9 +6,13 @@ import (
 
 // HostFunction wraps a synchronous or asynchronous host callback exposed to the program.
 type HostFunction struct {
-	Name    string
-	Arity   int
+	// Name is the function name.
+	Name string
+	// Arity is the number of declared parameters.
+	Arity int
+	// IsAsync reports whether the function returns a promise.
 	IsAsync bool
+	// Held keeps the VM from suspending while the function can still deliver data.
 	Held    *SuspendGuard
 	syncFn  func(args []HostValue) HostResult
 	asyncFn func(ctx context.Context, args []HostValue) HostResult

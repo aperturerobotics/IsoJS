@@ -8,25 +8,44 @@ import (
 // HostValue is a value on the host side of the runtime boundary.
 // The zero value represents undefined.
 type HostValue struct {
-	Kind         HostValueKind
-	BoolVal      bool
-	NumVal       float64
-	StrVal       HostString
-	ArrayVal     []*HostValue // nil entry denotes a sparse hole
-	ObjectVal    []HostProperty
-	MapVal       []HostEntry
-	SetVal       []HostValue
-	FuncVal      *HostFunction
-	DurableVal   *DurableFunction
+	// Kind selects which of the payload fields is meaningful.
+	Kind HostValueKind
+	// BoolVal is the payload of a boolean.
+	BoolVal bool
+	// NumVal is the payload of a number.
+	NumVal float64
+	// StrVal is the payload of a string.
+	StrVal HostString
+	// ArrayVal is the payload of an array.
+	ArrayVal []*HostValue // nil entry denotes a sparse hole
+	// ObjectVal is the payload of an object.
+	ObjectVal []HostProperty
+	// MapVal is the payload of a Map.
+	MapVal []HostEntry
+	// SetVal is the payload of a Set.
+	SetVal []HostValue
+	// FuncVal is the payload of a function.
+	FuncVal *HostFunction
+	// DurableVal is the payload of a durable function.
+	DurableVal *DurableFunction
+	// NamespaceVal is the payload of a namespace.
 	NamespaceVal *Namespace
-	ErrVal       *HostError
-	FailureVal   *Failure
-	RegExpFlags  string
-	URLVal       string
-	PairsVal     []NameValue
-	BytesVal     []byte
-	TypedVal     *TypedArray
-	ResponseVal  *StreamingResponse
+	// ErrVal is the payload of an error.
+	ErrVal *HostError
+	// FailureVal is the payload of a failure.
+	FailureVal *Failure
+	// RegExpFlags is the flag text of a RegExp, whose source is held in StrVal.
+	RegExpFlags string
+	// URLVal is the text of a URL.
+	URLVal string
+	// PairsVal is the payload of URLSearchParams and Headers.
+	PairsVal []NameValue
+	// BytesVal is the payload of a byte buffer.
+	BytesVal []byte
+	// TypedVal is the payload of a typed array.
+	TypedVal *TypedArray
+	// ResponseVal is the payload of a streaming response.
+	ResponseVal *StreamingResponse
 }
 
 // Get returns the value of key when v is an object containing that key.

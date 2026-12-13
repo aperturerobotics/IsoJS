@@ -27,6 +27,8 @@ func (vm *VM) NativeCall(argc int) (Step, error) {
 // its first slot. It returns the uninitialized marker: the frame is pushed and its result comes when the
 // dispatch loop finishes it.
 func (vm *VM) EnterNativeSub(op NativeOp, sub uint16, callee ID, this Value, slots []Value) (Value, error) {
+	// Push the callee, this, and slots, then record the native frame over the
+	// slots.
 	vm.Push(ObjValue(callee))
 	vm.Push(this)
 	base := len(vm.Stack)
@@ -133,6 +135,7 @@ func (vm *VM) RecordNextRead(_ Value, it Value, next Value) (Value, error) {
 
 // IterStepWith steps a built-in iterator, reporting its next value and whether it had one.
 func (vm *VM) IterStepWith(it Value, _ Value) (Value, bool, error) {
+	// Report exhaustion for a non-object iterator, else load its heap object.
 	id, ok := it.AsObj()
 	if !ok {
 		return UndefValue(), false, nil
@@ -197,6 +200,7 @@ func truthy(vm *VM, v Value) bool {
 // NativeResume resumes generator id as next, return, or throw (mode) with val. A nil result means the
 // generator's frame was pushed and the dispatch loop runs it.
 func (vm *VM) NativeResume(id ID, mode int, val Value) (*IterResult, error) {
+	// Reject non-generators and generators that are already running.
 	o := vm.Heap[id]
 	if o.Kind != KindGenerator {
 		return nil, ThrowValue(vm.TypeError("next method called on incompatible receiver"))

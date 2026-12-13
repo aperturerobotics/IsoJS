@@ -18,7 +18,9 @@ type Getter = func() HostValue
 
 // HostError represents a named JavaScript error such as TypeError or SyntaxError.
 type HostError struct {
-	Name    string
+	// Name is the error constructor name.
+	Name string
+	// Message is the error message.
 	Message string
 }
 
@@ -36,16 +38,27 @@ func NamedError(name, message string) *HostError {
 type ValueKind uint8
 
 const (
+	// KindUndefined is the undefined value.
 	KindUndefined ValueKind = iota
+	// KindNull is the null value.
 	KindNull
+	// KindBool is a boolean.
 	KindBool
+	// KindNumber is a number.
 	KindNumber
+	// KindString is a string.
 	KindString
+	// KindBytes is a byte buffer.
 	KindBytes
+	// KindArray is an array.
 	KindArray
+	// KindObject is an object.
 	KindObject
+	// KindError is an error.
 	KindError
+	// KindFunction is a function.
 	KindFunction
+	// KindResponse is a streaming response.
 	KindResponse
 )
 

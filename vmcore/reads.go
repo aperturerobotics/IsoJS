@@ -19,7 +19,9 @@ type Reads struct {
 	// HasFault is set once a built-in outside WithReads reached a program
 	// accessor; Fault is its key.
 	HasFault bool
-	Fault    object.Atom
+	// Fault is the key of the program accessor a built-in met, when HasFault is
+	// set.
+	Fault object.Atom
 }
 
 // takeFault clears the pending fault and returns it.

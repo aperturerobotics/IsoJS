@@ -2,7 +2,9 @@ package strbuiltin
 
 // Object is a heap-allocated object.
 type Object struct {
-	Kind  ObjKind
+	// Kind is the kind of object, which selects how its other fields are used.
+	Kind ObjKind
+	// Proto is the prototype of the object.
 	Proto ObjID
 
 	props []Property
@@ -11,13 +13,19 @@ type Object struct {
 	// Items holds the elements of an array.
 	Items []Value
 
-	// Function slots.
-	Fn          NativeFunc
-	Name        string
-	Length      int
-	Data        Value
-	Fast        FastMath
-	NotCallback bool // excluded from callback sites (wrap it in an arrow function instead)
+	// Fn is the native function that runs when a function object is called.
+	Fn NativeFunc
+	// Name is the name of a function object.
+	Name string
+	// Length is the declared parameter count of a function object.
+	Length int
+	// Data is an extra value slot of the object that this package never reads.
+	Data Value
+	// Fast is the fast-path identity of a native Math function, or FastNone.
+	Fast FastMath
+	// NotCallback excludes the function from callback sites; wrap it in an arrow
+	// function instead.
+	NotCallback bool
 
 	// RegExp holds the compiled pattern of a RegExp object.
 	RegExp *RegExpData

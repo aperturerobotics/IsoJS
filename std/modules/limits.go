@@ -8,7 +8,8 @@ import (
 type Limits struct {
 	// MaxSourceBytes caps a program's source size; zero means DefaultMaxSourceBytes.
 	MaxSourceBytes int
-	MaxHeapBytes   uint64
+	// MaxHeapBytes is the heap ceiling, in bytes, for running modules.
+	MaxHeapBytes uint64
 }
 
 // sourceLimit returns the source size limit l enforces.

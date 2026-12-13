@@ -2,6 +2,8 @@ package reach
 
 // CombinatorData holds references owned by a Promise combinator state.
 type CombinatorData struct {
+	// Promise is the promise the combinator settles.
 	Promise Id
-	Values  []Value
+	// Values is the results the combinator has collected so far.
+	Values []Value
 }

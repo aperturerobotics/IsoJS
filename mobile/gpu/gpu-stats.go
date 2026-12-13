@@ -3,11 +3,17 @@ package gpu
 // GpuStats is a run's GPU work so far: batches replayed and canvases presented, with their
 // time in microseconds.
 type GpuStats struct {
-	Batches      uint64
-	ReplayUs     float64
-	ReplayMaxUs  float64
-	Presents     uint64
-	PresentUs    float64
+	// Batches counts the batches replayed.
+	Batches uint64
+	// ReplayUs is the total replay time in microseconds.
+	ReplayUs float64
+	// ReplayMaxUs is the longest single replay in microseconds.
+	ReplayMaxUs float64
+	// Presents counts the canvas frames presented.
+	Presents uint64
+	// PresentUs is the total present time in microseconds.
+	PresentUs float64
+	// PresentMaxUs is the longest single present in microseconds.
 	PresentMaxUs float64
 }
 

@@ -5,6 +5,7 @@ import (
 	"math"
 	"reflect"
 	"strconv"
+	"sync/atomic"
 )
 
 // MaxCrossItems is the most items an array from the host can have.
@@ -17,14 +18,14 @@ var uncrossed = map[string]bool{
 }
 
 // hostNativePC identifies hostNative among native bodies.
-var hostNativePC uintptr
+var hostNativePC atomic.Uintptr
 
-func init() { hostNativePC = reflect.ValueOf(NativeFunc(hostNative)).Pointer() }
+func init() { hostNativePC.Store(reflect.ValueOf(NativeFunc(hostNative)).Pointer()) }
 
 // isHostNative reports whether o is a function made from the host.
 func isHostNative(o *Obj) bool {
 	return o.Kind == KindNative && o.Native != nil && o.Native.Fn != nil &&
-		reflect.ValueOf(o.Native.Fn).Pointer() == hostNativePC && len(o.Native.Data) > 0
+		reflect.ValueOf(o.Native.Fn).Pointer() == hostNativePC.Load() && len(o.Native.Data) > 0
 }
 
 // toHost converts program values to host values.

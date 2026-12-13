@@ -36,8 +36,11 @@ type LocaleProvider interface {
 type DateKind uint8
 
 const (
+	// DateKindDateTime formats both the date and the time.
 	DateKindDateTime DateKind = iota
+	// DateKindDate formats the date only.
 	DateKindDate
+	// DateKindTime formats the time only.
 	DateKindTime
 )
 
@@ -45,9 +48,13 @@ const (
 type HourCycle uint8
 
 const (
+	// HourCycleH11 numbers hours of a 12 hour clock from 0 to 11.
 	HourCycleH11 HourCycle = iota
+	// HourCycleH12 numbers hours of a 12 hour clock from 1 to 12.
 	HourCycleH12
+	// HourCycleH23 numbers hours of a 24 hour clock from 0 to 23.
 	HourCycleH23
+	// HourCycleH24 numbers hours of a 24 hour clock from 1 to 24.
 	HourCycleH24
 )
 
@@ -55,9 +62,13 @@ const (
 type Style uint8
 
 const (
+	// StyleFull is the full date or time style.
 	StyleFull Style = iota
+	// StyleLong is the long date or time style.
 	StyleLong
+	// StyleMedium is the medium date or time style.
 	StyleMedium
+	// StyleShort is the short date or time style.
 	StyleShort
 )
 
@@ -65,8 +76,11 @@ const (
 type Width uint8
 
 const (
+	// WidthNarrow is the narrow text width.
 	WidthNarrow Width = iota
+	// WidthShort is the short text width.
 	WidthShort
+	// WidthLong is the long text width.
 	WidthLong
 )
 
@@ -74,7 +88,9 @@ const (
 type Digits uint8
 
 const (
+	// DigitsNumeric shows the field as a number.
 	DigitsNumeric Digits = iota
+	// DigitsTwoDigit shows the field as a number padded to two digits.
 	DigitsTwoDigit
 )
 
@@ -82,10 +98,15 @@ const (
 type Month uint8
 
 const (
+	// MonthNumeric shows the month as a number.
 	MonthNumeric Month = iota
+	// MonthTwoDigit shows the month as a number padded to two digits.
 	MonthTwoDigit
+	// MonthNarrow shows the month as a narrow name.
 	MonthNarrow
+	// MonthShort shows the month as a short name.
 	MonthShort
+	// MonthLong shows the month as a long name.
 	MonthLong
 )
 
@@ -93,41 +114,68 @@ const (
 type TimeZoneName uint8
 
 const (
+	// TimeZoneNameShort is the short time zone name.
 	TimeZoneNameShort TimeZoneName = iota
+	// TimeZoneNameLong is the long time zone name.
 	TimeZoneNameLong
+	// TimeZoneNameShortOffset is the short offset from UTC.
 	TimeZoneNameShortOffset
+	// TimeZoneNameLongOffset is the long offset from UTC.
 	TimeZoneNameLongOffset
+	// TimeZoneNameShortGeneric is the short generic name of the zone.
 	TimeZoneNameShortGeneric
+	// TimeZoneNameLongGeneric is the long generic name of the zone.
 	TimeZoneNameLongGeneric
 )
 
 // DateOptions holds resolved Intl.DateTimeFormat options for a toLocale*String call.
 type DateOptions struct {
-	Kind                   DateKind
-	Calendar               *string
-	Hour12                 *bool
-	HourCycle              *HourCycle
-	TimeZone               *string
-	DateStyle              *Style
-	TimeStyle              *Style
-	Weekday                *Width
-	Era                    *Width
-	Year                   *Digits
-	Month                  *Month
-	Day                    *Digits
-	DayPeriod              *Width
-	Hour                   *Digits
-	Minute                 *Digits
-	Second                 *Digits
+	// Kind says which of the date, the time or both is formatted.
+	Kind DateKind
+	// Calendar is the calendar, or nil for the locale default.
+	Calendar *string
+	// Hour12 forces a 12 hour clock on or off, or nil for the locale default.
+	Hour12 *bool
+	// HourCycle is the hour cycle, or nil for the locale default.
+	HourCycle *HourCycle
+	// TimeZone is the time zone, or nil for the host zone.
+	TimeZone *string
+	// DateStyle is the date style, or nil when unset.
+	DateStyle *Style
+	// TimeStyle is the time style, or nil when unset.
+	TimeStyle *Style
+	// Weekday is the weekday format, or nil when omitted.
+	Weekday *Width
+	// Era is the era format, or nil when omitted.
+	Era *Width
+	// Year is the year format, or nil when omitted.
+	Year *Digits
+	// Month is the month format, or nil when omitted.
+	Month *Month
+	// Day is the day format, or nil when omitted.
+	Day *Digits
+	// DayPeriod is the day period format, or nil when omitted.
+	DayPeriod *Width
+	// Hour is the hour format, or nil when omitted.
+	Hour *Digits
+	// Minute is the minute format, or nil when omitted.
+	Minute *Digits
+	// Second is the second format, or nil when omitted.
+	Second *Digits
+	// FractionalSecondDigits is the number of fractional second digits, or nil
+	// when omitted.
 	FractionalSecondDigits *uint8
-	TimeZoneName           *TimeZoneName
+	// TimeZoneName is the time zone name format, or nil when omitted.
+	TimeZoneName *TimeZoneName
 }
 
 // NumericKind discriminates between a floating-point Number and a BigInt.
 type NumericKind uint8
 
 const (
+	// NumericKindNumber is a floating point number.
 	NumericKindNumber NumericKind = iota
+	// NumericKindBigInt is a BigInt.
 	NumericKindBigInt
 )
 
@@ -145,9 +193,15 @@ func NumericBigInt(digits string) Numeric {
 type RoundingType uint8
 
 const (
+	// RoundingTypeFractionDigits rounds to a number of fraction digits.
 	RoundingTypeFractionDigits RoundingType = iota
+	// RoundingTypeSignificantDigits rounds to a number of significant digits.
 	RoundingTypeSignificantDigits
+	// RoundingTypeMorePrecision rounds to whichever of fraction and significant
+	// digits keeps more precision.
 	RoundingTypeMorePrecision
+	// RoundingTypeLessPrecision rounds to whichever of fraction and significant
+	// digits keeps less precision.
 	RoundingTypeLessPrecision
 )
 
@@ -155,14 +209,23 @@ const (
 type RoundingMode uint8
 
 const (
+	// RoundingModeCeil rounds toward positive infinity.
 	RoundingModeCeil RoundingMode = iota
+	// RoundingModeFloor rounds toward negative infinity.
 	RoundingModeFloor
+	// RoundingModeExpand rounds away from zero.
 	RoundingModeExpand
+	// RoundingModeTrunc rounds toward zero.
 	RoundingModeTrunc
+	// RoundingModeHalfCeil rounds halves toward positive infinity.
 	RoundingModeHalfCeil
+	// RoundingModeHalfFloor rounds halves toward negative infinity.
 	RoundingModeHalfFloor
+	// RoundingModeHalfExpand rounds halves away from zero.
 	RoundingModeHalfExpand
+	// RoundingModeHalfTrunc rounds halves toward zero.
 	RoundingModeHalfTrunc
+	// RoundingModeHalfEven rounds halves to the even neighbor.
 	RoundingModeHalfEven
 )
 
@@ -170,9 +233,13 @@ const (
 type Grouping uint8
 
 const (
+	// GroupingAuto groups digits in the way the locale prefers.
 	GroupingAuto Grouping = iota
+	// GroupingAlways always groups digits.
 	GroupingAlways
+	// GroupingMin2 groups digits only when the group has at least two digits.
 	GroupingMin2
+	// GroupingNever never groups digits.
 	GroupingNever
 )
 
@@ -180,10 +247,15 @@ const (
 type SignDisplay uint8
 
 const (
+	// SignDisplayAuto shows the sign of negative numbers only.
 	SignDisplayAuto SignDisplay = iota
+	// SignDisplayNever never shows a sign.
 	SignDisplayNever
+	// SignDisplayAlways always shows a sign.
 	SignDisplayAlways
+	// SignDisplayExceptZero shows a sign except for zero.
 	SignDisplayExceptZero
+	// SignDisplayNegative shows a sign for negative numbers except negative zero.
 	SignDisplayNegative
 )
 
@@ -191,7 +263,9 @@ const (
 type Usage uint8
 
 const (
+	// UsageSort sorts strings.
 	UsageSort Usage = iota
+	// UsageSearch searches for strings.
 	UsageSearch
 )
 
@@ -199,8 +273,11 @@ const (
 type CaseFirst uint8
 
 const (
+	// CaseFirstUpper sorts upper case first.
 	CaseFirstUpper CaseFirst = iota
+	// CaseFirstLower sorts lower case first.
 	CaseFirstLower
+	// CaseFirstFalse uses the locale default case order.
 	CaseFirstFalse
 )
 
@@ -208,9 +285,13 @@ const (
 type Sensitivity uint8
 
 const (
+	// SensitivityBase distinguishes base letters only.
 	SensitivityBase Sensitivity = iota
+	// SensitivityAccent distinguishes base letters and accents.
 	SensitivityAccent
+	// SensitivityCase distinguishes base letters and case.
 	SensitivityCase
+	// SensitivityVariant distinguishes base letters, accents and case.
 	SensitivityVariant
 )
 
@@ -358,6 +439,8 @@ func formatTimePart(t time.Time, options DateOptions) string {
 
 // FormatNumber formats number according to grouping, sign display, and fraction digit options.
 func (IcuLocale) FormatNumber(number Numeric, _ []string, options NumberOptions) (string, error) {
+	// Resolve the minimum and maximum fraction digits, keeping the maximum at or
+	// above the minimum.
 	minFrac := int(options.MinimumFractionDigits)
 	maxFrac := max(int(options.MaximumFractionDigits), minFrac)
 
@@ -410,6 +493,8 @@ func finishNumber(intPart, fracPart string, minFrac int, neg bool, options Numbe
 // fraction digits. Modes are applied to the signed value, so neg reports whether
 // the original number was negative (which matters for ceil/floor variants).
 func roundDecimal(exact string, decimals int, mode RoundingMode, neg bool) (intPart, fracPart string) {
+	// Split the exact decimal at the point and return it unchanged when it fits
+	// the requested decimals.
 	intPart, fracPart, _ = strings.Cut(exact, ".")
 	if len(fracPart) <= decimals {
 		return intPart, fracPart
@@ -517,6 +602,7 @@ func applySignAndGrouping(intPart, fracPart string, neg, isZero bool, options Nu
 		}
 	}
 
+	// Join the grouped integer digits with the fraction when there is one.
 	if fracPart != "" {
 		return prefix + grouped + "." + fracPart
 	}

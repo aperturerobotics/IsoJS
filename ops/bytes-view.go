@@ -6,7 +6,8 @@ type BytesView struct {
 	HasElements bool
 	// IsBig marks BigInt elements, which the numeric fast paths skip.
 	IsBig bool
-	Data  []float64
+	// Data holds the elements as float64 values, indexed by element.
+	Data []float64
 }
 
 // GetNum returns element i.

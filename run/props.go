@@ -2,6 +2,7 @@ package run
 
 // Props is an object's ordered own properties.
 type Props struct {
+	// Items are the properties in definition order.
 	Items []Prop
 }
 

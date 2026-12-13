@@ -4,8 +4,10 @@ package object
 // read from (Parent) and the name read (Name). A namespace global has no
 // parent, and its name is the global's label.
 type NsPath struct {
+	// Parent is the path the name was read from, or NsPathRoot.
 	Parent uint32
-	Name   Atom
+	// Name is the atom of the name read.
+	Name Atom
 }
 
 // IsRoot reports whether p is a namespace global itself.

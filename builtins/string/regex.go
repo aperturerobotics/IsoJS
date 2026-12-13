@@ -15,6 +15,8 @@ type Regex struct {
 
 // FindFrom returns the leftmost match starting at or after UTF-16 offset start.
 func (re *Regex) FindFrom(units []uint16, start int) *Match {
+	// Reject a start outside the text, then try each start position up to the
+	// limit, which is start itself for a sticky regex.
 	if start < 0 || start > len(units) {
 		return nil
 	}

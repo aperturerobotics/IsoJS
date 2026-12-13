@@ -7,6 +7,8 @@ import (
 
 // setupNumber installs the Number constructor, its constants and static methods, and Number.prototype.
 func setupNumber(vm *VM) {
+	// Create the Number constructor, define its constants, and install the static
+	// and prototype methods.
 	np := vm.Realm.NumberProto
 	number := vm.Ctor("Number", 1, numberCtor, np)
 	for _, c := range []struct {
@@ -43,6 +45,8 @@ func setupNumber(vm *VM) {
 }
 
 func numberCtor(vm *VM, this Value, args []Value, _ ObjID) (Value, error) {
+	// Reject construction with new, return 0 without arguments, and otherwise
+	// convert the first argument, taking a BigInt to its nearest number.
 	if this.Kind == KindUninit {
 		return Undefined(), vm.TypeError("new Number(...) is not supported; call Number(...) without new instead.")
 	}
@@ -89,6 +93,7 @@ func nIsNaN(_ *VM, _ Value, args []Value, _ ObjID) (Value, error) {
 }
 
 func numberParseInt(vm *VM, _ Value, args []Value, _ ObjID) (Value, error) {
+	// Convert the string, read the radix as an int32 when it is given, and parse.
 	s, err := vm.ToString(arg(args, 0))
 	if err != nil {
 		return Undefined(), err
@@ -136,6 +141,7 @@ func integerArg(vm *VM, v Value) (float64, error) {
 }
 
 func nToFixed(vm *VM, this Value, args []Value, _ ObjID) (Value, error) {
+	// Read the receiver and convert the digits argument.
 	x, err := thisNum(vm, this, "toFixed")
 	if err != nil {
 		return Undefined(), err
@@ -148,6 +154,9 @@ func nToFixed(vm *VM, this Value, args []Value, _ ObjID) (Value, error) {
 	if err != nil {
 		return Undefined(), err
 	}
+
+	// Reject digit counts outside 0 to 100, and print NaN and values past the
+	// fixed-notation limit with the default conversion.
 	if d < 0 || d > maxFractionDigits {
 		return Undefined(), vm.RangeError("toFixed() argument must be between 0 and 100")
 	}
@@ -164,6 +173,7 @@ func nToFixed(vm *VM, this Value, args []Value, _ ObjID) (Value, error) {
 }
 
 func nToString(vm *VM, this Value, args []Value, _ ObjID) (Value, error) {
+	// Read the receiver and the radix argument, which is 10 when undefined.
 	x, err := thisNum(vm, this, "toString")
 	if err != nil {
 		return Undefined(), err
@@ -178,6 +188,9 @@ func nToString(vm *VM, this Value, args []Value, _ ObjID) (Value, error) {
 			return Undefined(), err
 		}
 	}
+
+	// Reject radixes outside 2 to 36, then format in decimal or in the requested
+	// radix.
 	if radix < minRadix || radix > maxRadix {
 		return Undefined(), vm.RangeError("toString() radix argument must be between 2 and 36")
 	}
@@ -188,6 +201,8 @@ func nToString(vm *VM, this Value, args []Value, _ ObjID) (Value, error) {
 }
 
 func nToExponential(vm *VM, this Value, args []Value, _ ObjID) (Value, error) {
+	// Read the receiver and the fraction digits argument, which stays -1 when
+	// undefined.
 	x, err := thisNum(vm, this, "toExponential")
 	if err != nil {
 		return Undefined(), err
@@ -202,6 +217,9 @@ func nToExponential(vm *VM, this Value, args []Value, _ ObjID) (Value, error) {
 			return Undefined(), err
 		}
 	}
+
+	// Print NaN and the infinities with the default conversion, reject digit
+	// counts outside 0 to 100, then format.
 	if math.IsNaN(x) || math.IsInf(x, 0) {
 		return StringValue(NumberToString(x)), nil
 	}
@@ -212,6 +230,7 @@ func nToExponential(vm *VM, this Value, args []Value, _ ObjID) (Value, error) {
 }
 
 func nToPrecision(vm *VM, this Value, args []Value, _ ObjID) (Value, error) {
+	// Read the receiver and the precision argument.
 	x, err := thisNum(vm, this, "toPrecision")
 	if err != nil {
 		return Undefined(), err
@@ -220,6 +239,9 @@ func nToPrecision(vm *VM, this Value, args []Value, _ ObjID) (Value, error) {
 	if err != nil {
 		return Undefined(), err
 	}
+
+	// Without a precision, use the default conversion; otherwise convert it to an
+	// integer.
 	if v.IsUndefined() {
 		return StringValue(NumberToString(x)), nil
 	}
@@ -227,6 +249,9 @@ func nToPrecision(vm *VM, this Value, args []Value, _ ObjID) (Value, error) {
 	if err != nil {
 		return Undefined(), err
 	}
+
+	// Print NaN and the infinities with the default conversion, reject precisions
+	// outside 1 to 100, then format.
 	if math.IsNaN(x) || math.IsInf(x, 0) {
 		return StringValue(NumberToString(x)), nil
 	}
@@ -244,6 +269,8 @@ func nValueOf(vm *VM, this Value, _ []Value, _ ObjID) (Value, error) {
 // nToLocaleString formats the receiver through the VM's locale provider for the locales argument (a tag or a list
 // of tags); without a provider it is the receiver's ToString.
 func nToLocaleString(vm *VM, this Value, args []Value, _ ObjID) (Value, error) {
+	// Read the receiver, then format it through the locale provider for the
+	// requested tags when there is one.
 	x, err := thisNum(vm, this, "toLocaleString")
 	if err != nil {
 		return Undefined(), err
@@ -265,6 +292,8 @@ func nToLocaleString(vm *VM, this Value, args []Value, _ ObjID) (Value, error) {
 // localeTags returns the tags of a locales argument: none for undefined, one for a string, and the elements, as
 // strings, of a list.
 func localeTags(vm *VM, locales Value) ([]string, error) {
+	// Collect the locale values from the argument, convert them to strings, and
+	// return them as tags.
 	var values []Value
 	switch {
 	case locales.IsUndefined():

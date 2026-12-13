@@ -42,6 +42,8 @@ func NewSurfaces(provider DeviceProvider) *Surfaces {
 
 // Attach binds or resizes a native surface for canvas key and ensures the presenter loop is running.
 func (s *Surfaces) Attach(key string, surface *GpuSurface, width, height uint32) {
+	// Record the attachment as new or as a pending resize, mark the canvas dirty
+	// and start the presenter.
 	s.mu.Lock()
 	if s.stopped {
 		s.mu.Unlock()
@@ -66,6 +68,7 @@ func (s *Surfaces) Attach(key string, surface *GpuSurface, width, height uint32)
 
 // Detach unbinds key, waiting only for any in-progress present on key to finish.
 func (s *Surfaces) Detach(key string) {
+	// Forget the pending attachment and the slot under the lock.
 	s.mu.Lock()
 	delete(s.attaching, key)
 	slot := s.slots[key]
@@ -84,6 +87,7 @@ func (s *Surfaces) Detach(key string) {
 
 // Frame records the newest rendered Frame for canvas key and wakes the presenter if attached.
 func (s *Surfaces) Frame(key string, frame Frame) {
+	// Store the frame, mark it dirty and note whether a slot is waiting for it.
 	s.mu.Lock()
 	s.latest[key] = frame
 	s.dirty[key] = struct{}{}
@@ -104,6 +108,7 @@ func (s *Surfaces) Clear() {
 
 // Failures drains and returns accumulated presentation failures.
 func (s *Surfaces) Failures() []PresentFailure {
+	// Take the accumulated failures.
 	s.failedMu.Lock()
 	out := s.failed
 	s.failed = nil
@@ -120,10 +125,13 @@ func (s *Surfaces) Stats() GpuStats {
 
 // Stop terminates the presenter goroutine and releases all attached surfaces.
 func (s *Surfaces) Stop() {
+	// Stop accepting work and drop the queued frames and attachments.
 	s.mu.Lock()
 	s.stopped = true
 	clear(s.latest)
 	clear(s.attaching)
+
+	// Take the slots and the presenter's done channel.
 	slots := make([]*surfaceSlot, 0, len(s.slots))
 	for _, sl := range s.slots {
 		slots = append(slots, sl)
@@ -132,6 +140,7 @@ func (s *Surfaces) Stop() {
 	done := s.done
 	s.mu.Unlock()
 
+	// Wake the presenter, wait for it to exit, then close each slot's surface.
 	s.cond.Broadcast()
 	if done != nil {
 		<-done

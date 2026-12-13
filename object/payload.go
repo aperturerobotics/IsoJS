@@ -4,6 +4,7 @@ package object
 // outside this package. Clone copies it through Cloner when it implements it,
 // and shares it otherwise.
 type Payload struct {
+	// Data is the runtime's data.
 	Data any
 }
 

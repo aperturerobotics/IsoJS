@@ -14,6 +14,7 @@ const maxArrayIndex = 1<<32 - 2
 
 // arrayIndex parses key as a canonical array index.
 func (vm *VM) arrayIndex(key Atom) (int, bool) {
+	// Accept only canonical decimal text of a number up to the largest index.
 	if key <= SymLast {
 		return 0, false
 	}
@@ -30,6 +31,8 @@ func hasItems(o *Obj) bool { return o.Kind == KindArray || o.Kind == KindArgumen
 
 // exoticOwn reads an own property an object holds outside its property list: an array's items and length.
 func (vm *VM) exoticOwn(id ID, key Atom) (Value, bool) {
+	// Answer length and present items for array-like objects; others hold nothing
+	// outside their properties.
 	o := vm.Heap[id]
 	if !hasItems(o) {
 		return UndefValue(), false
@@ -224,6 +227,8 @@ func (vm *VM) DefineAccessorHalf(id ID, key Atom, isSetter bool, fn Value, enume
 // AccessorRead runs the getter of the accessor pair for receiver. Under OpAccess a program getter is not
 // called but handed back in GetterHit. What a getter throws reads as undefined.
 func (vm *VM) AccessorRead(pair Value, receiver Value, _ Atom) Value {
+	// Read a missing getter as undefined, and under OpAccess record a program
+	// getter instead of calling it.
 	getter := vm.PairOf(pair).Get
 	gid, ok := getter.AsObj()
 	if !ok || int(gid) >= len(vm.Heap) {
@@ -275,6 +280,7 @@ func (vm *VM) CompanionSet(this Value, args []Value, id ID) error {
 // CheckAssignmentAt rejects an assignment of key on target that strict mode forbids: a read-only own
 // property, or a new property on a non-extensible object.
 func (vm *VM) CheckAssignmentAt(target Value, key Atom, _ Value) error {
+	// Ignore non-object targets and reject writes to a read-only own property.
 	id, ok := target.AsObj()
 	if !ok || int(id) >= len(vm.Heap) {
 		return nil
@@ -296,6 +302,7 @@ func (vm *VM) CheckAssignmentAt(target Value, key Atom, _ Value) error {
 // OpWriteComputed writes target[key] = v as an assignment does. A program setter on the chain is not
 // called but returned for the caller to call; native setters run now.
 func (vm *VM) OpWriteComputed(target Value, key Atom, v Value, _ bool) (*Value, error) {
+	// Fail with a TypeError that names the key when the target is not an object.
 	id, ok := target.AsObj()
 	if !ok || int(id) >= len(vm.Heap) {
 		return nil, ThrowValue(vm.TypeError(fmt.Sprintf(
@@ -336,6 +343,8 @@ func (vm *VM) OpWriteComputed(target Value, key Atom, v Value, _ bool) (*Value, 
 
 // writeOwn stores v as id's own key, into its items when key is an index of an array.
 func (vm *VM) writeOwn(id ID, key Atom, v Value) {
+	// Write an index of an array-like object into its items, padding any gap with
+	// holes.
 	o := vm.Heap[id]
 	if hasItems(o) {
 		if i, ok := vm.arrayIndex(key); ok {
@@ -356,6 +365,7 @@ func (vm *VM) writeOwn(id ID, key Atom, v Value) {
 
 // DefineOwnProperty defines key on id from desc as [[DefineOwnProperty]] does, reporting whether it could.
 func (vm *VM) DefineOwnProperty(id ID, key Atom, desc *Descriptor) (bool, error) {
+	// Load the object and note whether desc defines an accessor.
 	o := vm.Heap[id]
 	isAccessor := desc.Get != nil || desc.Set != nil
 
@@ -374,6 +384,7 @@ func (vm *VM) DefineOwnProperty(id ID, key Atom, desc *Descriptor) (bool, error)
 		}
 	}
 
+	// Add a missing property only when the object is extensible.
 	p := o.Props.Prop(key)
 	if p == nil {
 		if o.NotExtensible {
@@ -420,6 +431,8 @@ func boolOr(b *bool, def bool) bool {
 
 // applyDescriptor writes desc onto key, absent attributes keeping those of current.
 func (vm *VM) applyDescriptor(id ID, key Atom, desc *Descriptor, current uint8) {
+	// Start from the current flags minus accessor state and apply the enumerable
+	// and configurable attributes.
 	flags := current &^ (PropAccessor | PropPendingStack)
 	setFlag := func(attr *bool, flag uint8, clearWhenTrue bool) {
 		if attr == nil {
@@ -498,6 +511,8 @@ func (vm *VM) callNative(id ID, this Value, args []Value, newTarget *ID) (Value,
 // Call calls callee with this and args. Natives run directly; program functions run through CallHook (an
 // interpreter), except bodies that only return undefined.
 func (vm *VM) Call(callee Value, this Value, args []Value) (Value, error) {
+	// Run through the interpreter's call hook when it is installed, else reject
+	// non-functions and run natives directly.
 	if vm.CallHook != nil {
 		return vm.CallHook(vm, callee, this, args)
 	}
@@ -545,15 +560,20 @@ func (vm *VM) frameArgs(fpos int, argc int) []Value {
 // CallOp executes a call instruction over [fn, this, args...] on top of the stack. A program function's
 // frame is pushed (true); a native's result replaces the call (false).
 func (vm *VM) CallOp(argc int) (bool, error) {
+	// Hand the call to the interpreter's hook when it is installed.
 	if vm.CallOpHook != nil {
 		return vm.CallOpHook(vm, argc)
 	}
+
+	// Find the callee in its frame and reject values that are not functions.
 	fpos := len(vm.Stack) - argc - 2
 	fn := vm.Stack[fpos].Get()
 	if !vm.IsCallable(fn) {
 		vm.Stack = vm.Stack[:fpos]
 		return false, ThrowValue(vm.TypeError(vm.DescribeValue(fn) + " is not a function"))
 	}
+
+	// Program closures push a frame, but classes cannot be called without new.
 	if vm.Heap[fn.Obj].Kind == KindClosure {
 		if vm.ClassOf(fn) != ClassNone {
 			vm.Stack = vm.Stack[:fpos]
@@ -564,6 +584,8 @@ func (vm *VM) CallOp(argc int) (bool, error) {
 		}
 		return true, nil
 	}
+
+	// Natives run now and their result replaces the call frame.
 	v, err := vm.callNative(fn.Obj, vm.Stack[fpos+1].Get(), vm.frameArgs(fpos, argc), nil)
 	if err != nil {
 		vm.Stack = vm.Stack[:fpos]
@@ -576,6 +598,7 @@ func (vm *VM) CallOp(argc int) (bool, error) {
 // ConstructOp executes new over [ctor, receiver, args...] on top of the stack, with vm.NewTarget (or the
 // constructor itself) as new.target. A class's frame is pushed (true); a native's result replaces it (false).
 func (vm *VM) ConstructOp(argc int) (bool, error) {
+	// Find the constructor in its frame and reject values that are not objects.
 	fpos := len(vm.Stack) - argc - 2
 	ctor := vm.Stack[fpos].Get()
 	id, ok := ctor.AsObj()

@@ -2,6 +2,7 @@ package run
 
 // SnapshotError reports a state that cannot resume.
 type SnapshotError struct {
+	// Message is the error text, which Error returns.
 	Message string
 }
 

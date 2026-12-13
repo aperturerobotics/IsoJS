@@ -544,6 +544,8 @@ func (p *Program) runOrOffload(r *Running) (movedAway bool) {
 	}
 	r.VM.CooperativeBlock = false
 
+	// Run garbage collection and heap metering at a safe point when no block is
+	// pending.
 	if r.VM.PendingBlock == nil {
 		if r.VM.GCPending && r.VM.Fatal == nil {
 			r.VM.GCPoint()
@@ -655,6 +657,8 @@ func (p *Program) finishRun() (bool, RunOutcome, error) {
 	if p.session {
 		return true, DoneOutcome(vmOutcome(p.running.VM, p.running.Code)), nil
 	}
+
+	// Detach the finished run and close its worker.
 	r := p.running
 	p.state = stateDone
 	p.running = nil
@@ -662,10 +666,14 @@ func (p *Program) finishRun() (bool, RunOutcome, error) {
 		p.worker.close()
 		p.worker = nil
 	}
+
+	// Report an interrupted run as a failure.
 	if r.VM.Host.Interrupted {
 		p.shared.finish(DoneOutcome(failedInterrupted()))
 		return true, RunOutcome{}, ErrInterrupted
 	}
+
+	// Finish the run normally and publish its outcome.
 	outcome := DoneOutcome(finishRunning(r))
 	p.shared.finish(outcome)
 	return true, outcome, nil
@@ -681,11 +689,13 @@ func (p *Program) checkpoint() *RunOutcome {
 	r.VM.SuspendWanted = false
 	launchHostCalls(r.VM)
 
+	// Skip the checkpoint when no suspend was requested and no round trip is due.
 	hasRequest, maxBytes := p.shared.takeRequest()
 	if !hasRequest && p.shouldSkipRoundTrip(r) {
 		return nil
 	}
 
+	// Measure the run's budget and capture a snapshot of the VM.
 	used, carried := r.VM.BudgetUsed()
 	active := max(used, r.ActiveBefore)
 	snap, refusal := p.rt.captureSnapshot(r.VM, CaptureParams{
@@ -695,6 +705,7 @@ func (p *Program) checkpoint() *RunOutcome {
 		Carried:    carried,
 	})
 
+	// Answer the suspend request, or perform a round trip.
 	if hasRequest {
 		return p.answerSuspendRequest(r, snap, refusal, maxBytes)
 	}
@@ -765,6 +776,7 @@ func (p *Program) performRoundTrip(r *Running, snap Snapshot, refusal *Refusal, 
 	saved := max(r.VM.HeapLen-r.VM.SnapshotBaseHeap, 0)
 	skip := uint32(saved/roundTripHeapDivisor + len(bytes)/roundTripBytesDivisor)
 
+	// Decode the snapshot and restore a fresh run, failing the VM on error.
 	decoded, err := p.rt.snapshotFromBytes(bytes, snap.Header)
 	if err != nil {
 		return
@@ -821,6 +833,7 @@ func (p *Program) armTimeout(r *Running) {
 		return
 	}
 
+	// Arm the CPU wake timer when it is not already set in the future.
 	now := time.Now()
 	if r.VM.CPU.Armed == nil || !r.VM.CPU.Armed.After(now) {
 		waitLeft := r.VM.CPU.RemainingWait(limit)
@@ -848,23 +861,17 @@ func (p *Program) roundTripsEnabled(vm *VM) bool {
 	return roundTripEnvEnabled()
 }
 
-var (
-	roundTripOnce sync.Once
-	roundTripOn   bool
-)
-
-func roundTripEnvEnabled() bool {
-	roundTripOnce.Do(func() {
-		roundTripOn = os.Getenv("ISOJS_ROUNDTRIP") == "1"
-	})
-	return roundTripOn
-}
+// roundTripEnvEnabled reports whether ISOJS_ROUNDTRIP=1, read once.
+var roundTripEnvEnabled = sync.OnceValue(func() bool { return os.Getenv("ISOJS_ROUNDTRIP") == "1" })
 
 func restore(rt *Runtime, state *Snapshot) (*Running, error) {
 	// Rebuild a fresh Running instance from the snapshot header and restore VM state.
 	if state == nil {
 		return nil, NewSnapshotError("snapshot is nil")
 	}
+
+	// Build the running instance from the runtime's resume hook or from the
+	// header.
 	var (
 		running *Running
 		err     error
@@ -881,11 +888,15 @@ func restore(rt *Runtime, state *Snapshot) (*Running, error) {
 		}
 		running = New(vm, state.Header.Code, state.Header.TypeScript)
 	}
+
+	// Restore the VM state through the runtime hook.
 	if rt != nil && rt.RestoreFn != nil {
 		if err := rt.RestoreFn(running.VM, state); err != nil {
 			return nil, err
 		}
 	}
+
+	// Rebudget the VM and carry the run's accounting over from the header.
 	running.VM.Rebudget()
 	running.ActiveBefore = state.Header.Active
 	running.Carried = state.Header.Carried

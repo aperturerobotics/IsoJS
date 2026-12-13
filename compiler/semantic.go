@@ -103,16 +103,22 @@ func analyzeProgram(prog *ProgramAST) (*semanticInfo, *CompileError) {
 		},
 		fnCallBefore: make(map[symID]uint32),
 	}
+
+	// Create the root scope and hoist the program's declarations.
 	rootID := a.pushScope(-1, true)
 	a.info.fnScopeOf[prog] = rootID
 	a.hoistStmts(prog.Body, rootID)
 	a.hoistLexical(prog.Body, rootID, false)
+
+	// Visit every top level statement, stopping at the first analysis error.
 	for _, st := range prog.Body {
 		a.visitStmt(st, rootID)
 		if a.info.err != nil {
 			return nil, a.info.err
 		}
 	}
+
+	// Fold constants and report any error that raised.
 	a.finalizeConstFolding()
 	if a.info.err != nil {
 		return nil, a.info.err

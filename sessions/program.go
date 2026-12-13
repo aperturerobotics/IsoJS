@@ -8,6 +8,8 @@ type Program struct {
 
 // NewProgram creates a Program backed by a fresh VM.
 func NewProgram(rt *Runtime, code Code, opts ProgramOptions, live bool) *Program {
+	// Build the VM from the per-program limits (falling back to the runtime's) and copy in
+	// the runtime's host globals, builtin globals, and the program's metadata.
 	limits := rt.Limits
 	if opts.Limits != nil {
 		limits = *opts.Limits
@@ -83,6 +85,7 @@ func (p *Program) sessionVM() *VM {
 }
 
 func (p *Program) driveSessionGuarded(fn func(vm *VM) (Value, *Value)) Outcome {
+	// A closed session or a VM that already failed fatally is reported without running fn.
 	vm := p.sessionVM()
 	if vm == nil {
 		return Outcome{Err: &Diagnostic{Kind: DiagnosticExecutionFailure, Message: "session has no active VM"}}
@@ -90,12 +93,16 @@ func (p *Program) driveSessionGuarded(fn func(vm *VM) (Value, *Value)) Outcome {
 	if vm.Fatal != nil {
 		return Outcome{Err: vm.Fatal, Metadata: cloneMetadata(vm.Host.Metadata)}
 	}
+
+	// Run fn, drain queued jobs unless it failed fatally, and capture the logs and metadata.
 	res, errVal := fn(vm)
 	if vm.Fatal == nil {
 		vm.DrainJobs()
 	}
 	logs := vm.TakeLogs()
 	meta := cloneMetadata(vm.Host.Metadata)
+
+	// Report a fatal diagnostic first, then a thrown value, and otherwise the converted result.
 	if vm.Fatal != nil {
 		return Outcome{Err: vm.Fatal, Logs: logs, Metadata: meta}
 	}

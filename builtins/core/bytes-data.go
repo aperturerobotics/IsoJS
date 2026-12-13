@@ -3,10 +3,18 @@ package core
 // BytesData holds backing storage and view metadata for ArrayBuffer, DataView,
 // TypedArray, and Buffer objects.
 type BytesData struct {
-	Elem   Elem
+	// Elem is the element kind of the view, or ElemArrayBuffer or ElemDataView for
+	// buffers and data views.
+	Elem Elem
+	// Buffer marks a Uint8 view that is a Buffer, which converts to a string by
+	// decoding its bytes.
 	Buffer bool
-	Data   []byte
+	// Data is the backing byte storage.
+	Data []byte
+	// Offset is the index in Data where the view starts.
 	Offset int
+	// Length is the number of bytes in the view; zero with a zero Offset selects
+	// all of Data.
 	Length int
 }
 

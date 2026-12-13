@@ -8,11 +8,18 @@ package bytecode
 //   - Arith / flags / sub-opcodes use Tag (uint8) and Flag (bool).
 //   - Atoms, slot indices, and counts use A, B, C (uint32).
 type Op struct {
+	// Kind selects the instruction.
 	Kind OpKind
-	Tag  uint8
+	// Tag is the arithmetic, sub-operation or mode selector.
+	Tag uint8
+	// Flag is a boolean option of the instruction.
 	Flag bool
-	Imm  int32
-	A    uint32
-	B    uint32
-	C    uint32
+	// Imm is the signed immediate operand.
+	Imm int32
+	// A is the first operand.
+	A uint32
+	// B is the second operand.
+	B uint32
+	// C is the third operand.
+	C uint32
 }

@@ -7,12 +7,18 @@ import (
 // Outcome describes how a run ended: its value or failure diagnostic, warnings,
 // logged lines, truncation state, and final metadata.
 type Outcome struct {
-	Result    Data
-	Err       *Diagnostic
-	Warnings  []Diagnostic
-	Logs      []HostString
+	// Result is the value the run produced.
+	Result Data
+	// Err is the failure diagnostic, or nil when the run succeeded.
+	Err *Diagnostic
+	// Warnings lists the non fatal diagnostics.
+	Warnings []Diagnostic
+	// Logs lists the logged lines.
+	Logs []HostString
+	// Truncated reports whether the logged output was cut short.
 	Truncated bool
-	Metadata  Data
+	// Metadata is the final metadata of the run.
+	Metadata Data
 }
 
 // Clone returns an independent deep copy of Outcome without recursion.

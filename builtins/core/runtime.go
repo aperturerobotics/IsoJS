@@ -21,13 +21,20 @@ type StrID uint32
 
 // Property attribute flags stored on object property descriptors.
 const (
-	FlagWritable     uint8 = 1 << 0
-	FlagEnumerable   uint8 = 1 << 1
+	// FlagWritable marks a property as writable.
+	FlagWritable uint8 = 1 << 0
+	// FlagEnumerable marks a property as enumerable.
+	FlagEnumerable uint8 = 1 << 1
+	// FlagConfigurable marks a property as configurable.
 	FlagConfigurable uint8 = 1 << 2
 
+	// DefaultFlags is the attribute set with every flag on.
 	DefaultFlags uint8 = FlagWritable | FlagEnumerable | FlagConfigurable
-	FixedFlags   uint8 = 0
-	HiddenFlags  uint8 = FlagWritable | FlagConfigurable
+	// FixedFlags is the attribute set with every flag off.
+	FixedFlags uint8 = 0
+	// HiddenFlags is the attribute set that is writable and configurable but not
+	// enumerable.
+	HiddenFlags uint8 = FlagWritable | FlagConfigurable
 
 	// NotCallback marks native functions that callback sites reject.
 	NotCallback uint32 = 1 << 0
@@ -43,26 +50,42 @@ const (
 type ValueKind uint8
 
 const (
+	// KindUndef is the undefined value.
 	KindUndef ValueKind = iota
+	// KindUninit is the uninitialized sentinel used for accessor slots.
 	KindUninit
+	// KindNull is the null value.
 	KindNull
+	// KindBool is a boolean value.
 	KindBool
+	// KindNum is a number value.
 	KindNum
+	// KindStr is a string value.
 	KindStr
+	// KindSymbol is a symbol value.
 	KindSymbol
+	// KindBigInt is a BigInt value.
 	KindBigInt
+	// KindObj is an object reference.
 	KindObj
 )
 
 // Value represents a dynamically typed runtime value.
 type Value struct {
-	Kind   ValueKind
-	Bool   bool
-	Num    float64
-	Str    StrID
+	// Kind selects which of the other fields holds the value.
+	Kind ValueKind
+	// Bool holds the value of a KindBool value.
+	Bool bool
+	// Num holds the value of a KindNum value.
+	Num float64
+	// Str is the interned string ID of a KindStr value.
+	Str StrID
+	// Symbol is the ID of a KindSymbol value.
 	Symbol uint32
+	// BigInt is the text of a KindBigInt value.
 	BigInt string
-	ObjID  ID
+	// ObjID is the object ID of a KindObj value.
+	ObjID ID
 }
 
 // UndefValue returns the undefined value.
@@ -104,6 +127,7 @@ func (v Value) AsObj() (ID, bool) {
 type FastMath uint8
 
 const (
+	// FastMathNone is the tag of functions that have no fast-path dispatch.
 	FastMathNone FastMath = iota
 )
 
@@ -114,23 +138,41 @@ type NativeFunc func(vm *VM, this Value, args []Value, callee ID) (Value, error)
 type ObjKind uint8
 
 const (
+	// ObjOrdinary is a plain object.
 	ObjOrdinary ObjKind = iota
+	// ObjArray is an array.
 	ObjArray
+	// ObjNative is a native function.
 	ObjNative
+	// ObjClosure is a closure.
 	ObjClosure
+	// ObjBound is a bound function.
 	ObjBound
+	// ObjDate is a date.
 	ObjDate
+	// ObjRegExp is a regular expression.
 	ObjRegExp
+	// ObjBytes is a bytes object: an ArrayBuffer, DataView, typed array or Buffer.
 	ObjBytes
+	// ObjError is an error.
 	ObjError
+	// ObjNamespace is a namespace reference.
 	ObjNamespace
+	// ObjPromise is a promise.
 	ObjPromise
+	// ObjGenerator is a generator.
 	ObjGenerator
+	// ObjArrayIter is an array iterator.
 	ObjArrayIter
+	// ObjMapIter is a map iterator.
 	ObjMapIter
+	// ObjStrIter is a string iterator.
 	ObjStrIter
+	// ObjListIter is a list iterator over a snapshot of items.
 	ObjListIter
+	// ObjURL is a URL.
 	ObjURL
+	// ObjSearchParams is a URLSearchParams.
 	ObjSearchParams
 )
 
@@ -153,14 +195,20 @@ func InitNames(atoms *Strings) Names {
 type Hint uint8
 
 const (
+	// HintDefault leaves the preferred primitive type to the conversion.
 	HintDefault Hint = iota
+	// HintNumber prefers a number.
 	HintNumber
+	// HintString prefers a string.
 	HintString
 )
 
 // Frame provides the native frame interface used by ConvertCatching.
 type Frame interface {
+	// Base returns the frame's base index into the VM stack.
 	Base() int
+	// Convert starts converting v to a primitive using hint and returns the
+	// resulting step.
 	Convert(vm *VM, v Value, hint Hint) (Step, error)
 }
 
@@ -178,6 +226,7 @@ func NewScratchVM() *VM {
 }
 
 func formatJSNumber(n float64) string {
+	// Return the fixed text for NaN, the infinities and zero.
 	switch {
 	case math.IsNaN(n):
 		return "NaN"

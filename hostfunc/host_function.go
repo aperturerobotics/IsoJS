@@ -138,18 +138,31 @@ func (s HostString) EqualStr(other string) bool {
 type TypedKind uint8
 
 const (
+	// TypedKindArrayBuffer is the kind of an ArrayBuffer.
 	TypedKindArrayBuffer TypedKind = iota
+	// TypedKindDataView is the kind of a DataView.
 	TypedKindDataView
+	// TypedKindInt8 is the kind of an Int8Array.
 	TypedKindInt8
+	// TypedKindUint8 is the kind of a Uint8Array.
 	TypedKindUint8
+	// TypedKindUint8Clamped is the kind of a Uint8ClampedArray.
 	TypedKindUint8Clamped
+	// TypedKindInt16 is the kind of an Int16Array.
 	TypedKindInt16
+	// TypedKindUint16 is the kind of a Uint16Array.
 	TypedKindUint16
+	// TypedKindInt32 is the kind of an Int32Array.
 	TypedKindInt32
+	// TypedKindUint32 is the kind of a Uint32Array.
 	TypedKindUint32
+	// TypedKindFloat32 is the kind of a Float32Array.
 	TypedKindFloat32
+	// TypedKindFloat64 is the kind of a Float64Array.
 	TypedKindFloat64
+	// TypedKindBigInt64 is the kind of a BigInt64Array.
 	TypedKindBigInt64
+	// TypedKindBigUint64 is the kind of a BigUint64Array.
 	TypedKindBigUint64
 )
 
@@ -251,31 +264,57 @@ func TypedArrayFromFloat32(values []float32) *TypedArray {
 type HostValueKind uint8
 
 const (
+	// HostUndefined is the undefined value.
 	HostUndefined HostValueKind = iota
+	// HostNull is the null value.
 	HostNull
+	// HostBool is a boolean.
 	HostBool
+	// HostNumber is a number.
 	HostNumber
+	// HostKindString is a string.
 	HostKindString
+	// HostArray is an array.
 	HostArray
+	// HostObject is a plain object.
 	HostObject
+	// HostMap is a Map.
 	HostMap
+	// HostSet is a Set.
 	HostSet
+	// HostKindFunction is a host function.
 	HostKindFunction
+	// HostKindDurable is a durable host function.
 	HostKindDurable
+	// HostKindNamespace is a namespace of host functions.
 	HostKindNamespace
+	// HostKindError is an error.
 	HostKindError
+	// HostKindFailure is a failure.
 	HostKindFailure
+	// HostKindLocated is a value with a source location.
 	HostKindLocated
+	// HostDate is a Date.
 	HostDate
+	// HostRegExp is a RegExp.
 	HostRegExp
+	// HostURL is a URL.
 	HostURL
+	// HostSearchParams is a URLSearchParams.
 	HostSearchParams
+	// HostHeaders is a Headers.
 	HostHeaders
+	// HostBytes is a byte buffer.
 	HostBytes
+	// HostBuffer is a Node style Buffer.
 	HostBuffer
+	// HostKindTypedArray is a typed array.
 	HostKindTypedArray
+	// HostResponse is a streaming response.
 	HostResponse
+	// HostFunctionMarker marks a function as a host function in a snapshot.
 	HostFunctionMarker
+	// HostInterrupt is an interrupt request.
 	HostInterrupt
 )
 
@@ -471,6 +510,7 @@ func IsValidTime(ms float64) bool {
 // using a signed 6-digit year outside the range 0000..9999. Time values outside
 // the valid range (see IsValidTime) format as InvalidDateString.
 func FormatISOString(ms float64) string {
+	// Report an invalid time as the invalid date string.
 	if !IsValidTime(ms) {
 		return InvalidDateString
 	}
@@ -635,8 +675,11 @@ type DurableCancelFunc func(ctx context.Context, data any, call DurableCall)
 type ResolvedKind uint8
 
 const (
+	// ResolvedFunction is a resolved host function.
 	ResolvedFunction ResolvedKind = iota
+	// ResolvedDurable is a resolved durable function.
 	ResolvedDurable
+	// ResolvedMissing is a path that resolved to nothing.
 	ResolvedMissing
 )
 

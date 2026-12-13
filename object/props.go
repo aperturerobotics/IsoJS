@@ -9,6 +9,7 @@ import (
 // Props holds insertion-ordered properties. Small objects scan linearly;
 // larger ones keep a hash index from key to position.
 type Props struct {
+	// Items holds the properties in insertion order.
 	Items Items
 	index map[Atom]uint32
 }
@@ -125,6 +126,7 @@ func (p *Props) PushNew(key Atom, v value.Value, flags uint8) {
 // InsertBefore puts a key known to be absent just before the property
 // before, or last if before is absent.
 func (p *Props) InsertBefore(before, key Atom, v value.Value, flags uint8) {
+	// Find the property to insert before, or append when it is absent.
 	i, ok := p.Find(before)
 	if !ok {
 		p.PushNew(key, v, flags)
@@ -139,6 +141,7 @@ func (p *Props) InsertBefore(before, key Atom, v value.Value, flags uint8) {
 
 // Remove deletes key and reports whether it was present.
 func (p *Props) Remove(key Atom) bool {
+	// Find the property and cut it out of the items.
 	i, ok := p.Find(key)
 	if !ok {
 		return false

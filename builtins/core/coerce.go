@@ -36,6 +36,8 @@ func isJSWhitespace(r rune) bool {
 // parseRadixInteger parses an unsigned integer literal in radix, falling back to
 // arbitrary precision for values beyond 64 bits. Invalid digits yield NaN.
 func parseRadixInteger(digits string, radix int) float64 {
+	// Parse as a uint64 when the digits fit, fall back to arbitrary precision when
+	// they overflow it, and yield NaN for invalid digits.
 	if u, err := strconv.ParseUint(digits, radix, 64); err == nil {
 		return float64(u)
 	} else if !errors.Is(err, strconv.ErrRange) {

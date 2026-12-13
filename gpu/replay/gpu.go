@@ -7,7 +7,9 @@ import (
 
 // Gpu manages GPU resources, canvases, and command batch replay for a run.
 type Gpu struct {
-	Device    Device
+	// Device is the device that creates resources and error scopes.
+	Device Device
+	// Queue is the queue that takes buffer and texture writes and submissions.
 	Queue     Queue
 	res       map[uint32]*resource
 	canvases  []*Canvas
@@ -79,6 +81,7 @@ func (g *Gpu) Replay(ops []Arg, bytes []byte) error {
 	memory := g.Device.PushErrorScope(ErrorOutOfMemory)
 	internal := g.Device.PushErrorScope(ErrorInternal)
 
+	// Run each op in order until one fails.
 	var run batchRun
 	var failed error
 	i := 0
@@ -181,6 +184,7 @@ func (g *Gpu) getPipeline(a *Arg) (RenderPipeline, error) {
 }
 
 func (g *Gpu) copyTexture(a []Arg, at int) (TexelCopyTextureInfo, error) {
+	// Read the texture, mip level and origin of a copy endpoint.
 	tex, err := g.getTexture(argAt(a, at))
 	if err != nil {
 		return TexelCopyTextureInfo{}, err
@@ -207,6 +211,7 @@ func (g *Gpu) execOp(ops []Arg, i *int, bytes []byte, run *batchRun) error {
 		return err
 	}
 
+	// Create the resource an op makes, or run an op that makes none.
 	var made *resource
 	switch name {
 	case "context":
@@ -265,6 +270,7 @@ func (g *Gpu) execOp(ops []Arg, i *int, bytes []byte, run *batchRun) error {
 }
 
 func (g *Gpu) opContext(a []Arg) (*resource, error) {
+	// Read the canvas key, format and alpha mode, then set up the canvas target.
 	k, f, al := argAt(a, 1), argAt(a, 2), argAt(a, 3)
 	if k == nil || k.Kind != ArgStr || f == nil || f.Kind != ArgStr || al == nil || al.Kind != ArgStr {
 		return nil, failMsg("a context op's shape")
@@ -284,6 +290,7 @@ func (g *Gpu) opContext(a []Arg) (*resource, error) {
 }
 
 func (g *Gpu) opBuffer(a []Arg) (*resource, error) {
+	// Read the size and usage and create the buffer.
 	size, err := u64Of(argAt(a, 1), "size")
 	if err != nil {
 		return nil, err
@@ -296,10 +303,13 @@ func (g *Gpu) opBuffer(a []Arg) (*resource, error) {
 }
 
 func (g *Gpu) opTexture(a []Arg) (*resource, error) {
+	// Read the texture's format name.
 	fmtArg := argAt(a, 4)
 	if fmtArg == nil || fmtArg.Kind != ArgStr || fmtArg.Str == "" {
 		return nil, failMsg("a texture's format")
 	}
+
+	// Read the size and layer count.
 	w, err := u32Of(argAt(a, 1), "width")
 	if err != nil {
 		return nil, err
@@ -312,6 +322,8 @@ func (g *Gpu) opTexture(a []Arg) (*resource, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	// Read the usage, mip level count and sample count, then create the texture.
 	usage, err := u32Of(argAt(a, 5), "usage")
 	if err != nil {
 		return nil, err
@@ -329,6 +341,8 @@ func (g *Gpu) opTexture(a []Arg) (*resource, error) {
 }
 
 func (g *Gpu) opView(a []Arg) (*resource, error) {
+	// Read the texture, the descriptor and the resource the handle names, then
+	// create the view.
 	t, err := handleOf(argAt(a, 1), "texture")
 	if err != nil {
 		return nil, err
@@ -376,6 +390,7 @@ func (g *Gpu) opBindGroupLayout(a []Arg) (*resource, error) {
 }
 
 func (g *Gpu) opPipelineLayout(a []Arg) (*resource, error) {
+	// Resolve each bind group layout and create the pipeline layout.
 	items, err := listOf(argAt(a, 1), "bindGroupLayouts")
 	if err != nil {
 		return nil, err
@@ -428,6 +443,7 @@ func (g *Gpu) opRenderPipeline(a []Arg) (*resource, error) {
 }
 
 func (g *Gpu) opAutoLayout(a []Arg) (*resource, error) {
+	// Read the pipeline and group index and take that bind group layout.
 	p, err := g.getPipeline(argAt(a, 1))
 	if err != nil {
 		return nil, err
@@ -440,7 +456,7 @@ func (g *Gpu) opAutoLayout(a []Arg) (*resource, error) {
 }
 
 func (g *Gpu) opBindGroup(a []Arg) (*resource, error) {
-	// Validate buffer alignment/size, sampler, or non-canvas texture view per entry.
+	// Read the descriptor, its layout and its entries.
 	d, err := objOf(argAt(a, 1), "the descriptor")
 	if err != nil {
 		return nil, err
@@ -453,6 +469,8 @@ func (g *Gpu) opBindGroup(a []Arg) (*resource, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	// Resolve each entry and create the bind group.
 	entries := make([]BindGroupEntry, 0, len(rawEntries))
 	for idx := range rawEntries {
 		eObj, err := objOf(&rawEntries[idx], "an entry")
@@ -477,6 +495,8 @@ func (g *Gpu) opBindGroup(a []Arg) (*resource, error) {
 }
 
 func (g *Gpu) resolveBindGroupEntry(binding uint32, rObj Obj) (BindGroupEntry, error) {
+	// Read a buffer binding, checking its offset alignment and size, or else read
+	// a sampler or a texture view.
 	if rObj.Has("buffer") {
 		offset, err := rObj.U64("offset", 0)
 		if err != nil {
@@ -539,6 +559,7 @@ func (g *Gpu) opDestroy(a []Arg) error {
 }
 
 func (g *Gpu) opWriteBuffer(a []Arg, bytes []byte) error {
+	// Read the buffer, offset and data range, then write the buffer.
 	buf, err := g.getBuffer(argAt(a, 0))
 	if err != nil {
 		return err
@@ -556,6 +577,7 @@ func (g *Gpu) opWriteBuffer(a []Arg, bytes []byte) error {
 }
 
 func (g *Gpu) opWriteTexture(a []Arg, bytes []byte) error {
+	// Read the destination texture and the data to write.
 	dst, err := g.copyTexture(a, 0)
 	if err != nil {
 		return err
@@ -564,6 +586,8 @@ func (g *Gpu) opWriteTexture(a []Arg, bytes []byte) error {
 	if err != nil {
 		return err
 	}
+
+	// Read the data layout and size, then write the texture.
 	bpr, err := optU32(argAt(a, 5), "bytesPerRow")
 	if err != nil {
 		return err
@@ -581,6 +605,7 @@ func (g *Gpu) opWriteTexture(a []Arg, bytes []byte) error {
 }
 
 func (g *Gpu) opCopyBufferToBuffer(a []Arg, run *batchRun) error {
+	// Read the source buffer and offset.
 	src, err := g.getBuffer(argAt(a, 0))
 	if err != nil {
 		return err
@@ -589,6 +614,8 @@ func (g *Gpu) opCopyBufferToBuffer(a []Arg, run *batchRun) error {
 	if err != nil {
 		return err
 	}
+
+	// Read the destination buffer and offset.
 	dst, err := g.getBuffer(argAt(a, 2))
 	if err != nil {
 		return err
@@ -597,6 +624,8 @@ func (g *Gpu) opCopyBufferToBuffer(a []Arg, run *batchRun) error {
 	if err != nil {
 		return err
 	}
+
+	// Read the size and record the copy.
 	size, err := u64Of(argAt(a, 4), "size")
 	if err != nil {
 		return err
@@ -606,6 +635,7 @@ func (g *Gpu) opCopyBufferToBuffer(a []Arg, run *batchRun) error {
 }
 
 func (g *Gpu) opCopyBufferToTexture(a []Arg, run *batchRun) error {
+	// Read the source buffer and its offset.
 	src, err := g.getBuffer(argAt(a, 0))
 	if err != nil {
 		return err
@@ -614,6 +644,8 @@ func (g *Gpu) opCopyBufferToTexture(a []Arg, run *batchRun) error {
 	if err != nil {
 		return err
 	}
+
+	// Read the row layout of the source.
 	bpr, err := optU32(argAt(a, 2), "bytesPerRow")
 	if err != nil {
 		return err
@@ -622,6 +654,8 @@ func (g *Gpu) opCopyBufferToTexture(a []Arg, run *batchRun) error {
 	if err != nil {
 		return err
 	}
+
+	// Read the destination texture and the copy size, then record the copy.
 	dst, err := g.copyTexture(a, 4)
 	if err != nil {
 		return err
@@ -635,6 +669,7 @@ func (g *Gpu) opCopyBufferToTexture(a []Arg, run *batchRun) error {
 }
 
 func (g *Gpu) opCopyTextureToTexture(a []Arg, run *batchRun) error {
+	// Read both texture endpoints and the size, then record the copy.
 	src, err := g.copyTexture(a, 0)
 	if err != nil {
 		return err
@@ -652,6 +687,8 @@ func (g *Gpu) opCopyTextureToTexture(a []Arg, run *batchRun) error {
 }
 
 func (g *Gpu) opSubmit(run *batchRun) error {
+	// Finish the encoder, submit it and count a new version on each canvas drawn
+	// to.
 	var cmd any
 	if run.encoder != nil {
 		cmd = run.encoder.Finish()
@@ -667,6 +704,7 @@ func (g *Gpu) opSubmit(run *batchRun) error {
 }
 
 func (g *Gpu) resolveAttachment(a *Arg, written *[]int) (TextureView, bool, error) {
+	// Look up the view's resource and require it to be a texture view.
 	h, err := handleOf(a, "view")
 	if err != nil {
 		return nil, false, err
@@ -678,9 +716,13 @@ func (g *Gpu) resolveAttachment(a *Arg, written *[]int) (TextureView, bool, erro
 	if r.kind != resView {
 		return nil, false, failMsg(fmt.Sprintf("%d is not a texture view", h))
 	}
+
+	// Use a plain texture's view as it is.
 	if !r.view.isCanvas {
 		return r.view.textureView, true, nil
 	}
+
+	// Skip a canvas that is stopped or has no texture.
 	c := g.canvases[r.view.canvasIdx]
 	if _, stopped := g.stopped[c.Key]; stopped {
 		return nil, false, nil
@@ -689,6 +731,9 @@ func (g *Gpu) resolveAttachment(a *Arg, written *[]int) (TextureView, bool, erro
 	if tex == nil {
 		return nil, false, nil
 	}
+
+	// Make the canvas view again when the canvas texture changed, and note the
+	// canvas as written.
 	if r.view.madeView == nil || r.view.madeGen != c.madeGen {
 		r.view.madeView = tex.CreateView(r.view.desc)
 		r.view.madeGen = c.madeGen
@@ -939,6 +984,7 @@ func (g *Gpu) execPassCmd(pass RenderPass, name string, a []Arg) error {
 }
 
 func (g *Gpu) execSetBuffer(pass RenderPass, vertex bool, a []Arg) error {
+	// Find the buffer and read its offset.
 	bufArg := argAt(a, 0)
 	if vertex {
 		bufArg = argAt(a, 1)
@@ -951,6 +997,9 @@ func (g *Gpu) execSetBuffer(pass RenderPass, vertex bool, a []Arg) error {
 	if err != nil {
 		return err
 	}
+
+	// Work out the size, which runs to the end of the buffer when the size
+	// argument is -1.
 	whole := buf.Size()
 	var size uint64
 	if sArg := argAt(a, 3); sArg != nil && sArg.Kind == ArgNum && sArg.Num == -1 && offset <= whole {
@@ -965,6 +1014,8 @@ func (g *Gpu) execSetBuffer(pass RenderPass, vertex bool, a []Arg) error {
 		}
 		size = s
 	}
+
+	// Skip an empty range, else bind the buffer as a vertex or index buffer.
 	if size == 0 {
 		return nil
 	}
@@ -985,6 +1036,7 @@ func (g *Gpu) execSetBuffer(pass RenderPass, vertex bool, a []Arg) error {
 }
 
 func (g *Gpu) execDraw(pass RenderPass, indexed bool, a []Arg) error {
+	// Read the vertex count, instance count and first vertex.
 	count, err := u32Of(argAt(a, 0), "count")
 	if err != nil {
 		return err
@@ -997,6 +1049,8 @@ func (g *Gpu) execDraw(pass RenderPass, indexed bool, a []Arg) error {
 	if err != nil {
 		return err
 	}
+
+	// Read the first instance and check that the draw range fits in 32 bits.
 	firstInstIdx := 3
 	if indexed {
 		firstInstIdx = 4
@@ -1008,6 +1062,8 @@ func (g *Gpu) execDraw(pass RenderPass, indexed bool, a []Arg) error {
 	if uint64(first)+uint64(count) > math.MaxUint32 || uint64(firstInst)+uint64(instances) > math.MaxUint32 {
 		return failMsg("the draw's range is past 2^32")
 	}
+
+	// Draw with a base vertex when the draw is indexed.
 	if indexed {
 		bArg := argAt(a, 3)
 		if bArg == nil || bArg.Kind != ArgNum || bArg.Num < math.MinInt32 || bArg.Num > math.MaxInt32 {

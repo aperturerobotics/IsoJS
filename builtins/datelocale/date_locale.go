@@ -36,7 +36,9 @@ const (
 
 // DateError represents a RangeError or TypeError raised during locale or option resolution.
 type DateError struct {
-	Kind    ErrorKind
+	// Kind says whether the error is a RangeError or a TypeError.
+	Kind ErrorKind
+	// Message is the error description.
 	Message string
 }
 
@@ -55,8 +57,11 @@ func typeErr(msg string) *DateError  { return &DateError{Kind: ErrType, Message:
 type DateKind uint8
 
 const (
+	// KindDateTime is for toLocaleString, which formats the date and the time.
 	KindDateTime DateKind = iota
+	// KindDate is for toLocaleDateString, which formats the date.
 	KindDate
+	// KindTime is for toLocaleTimeString, which formats the time.
 	KindTime
 )
 
@@ -64,8 +69,11 @@ const (
 type Width uint8
 
 const (
+	// WidthNarrow is the narrow width.
 	WidthNarrow Width = iota + 1
+	// WidthShort is the short width.
 	WidthShort
+	// WidthLong is the long width.
 	WidthLong
 )
 
@@ -73,7 +81,9 @@ const (
 type Digits uint8
 
 const (
+	// DigitsTwoDigit is the two-digit form.
 	DigitsTwoDigit Digits = iota + 1
+	// DigitsNumeric is the numeric form.
 	DigitsNumeric
 )
 
@@ -81,10 +91,15 @@ const (
 type Month uint8
 
 const (
+	// MonthTwoDigit is the two-digit form.
 	MonthTwoDigit Month = iota + 1
+	// MonthNumeric is the numeric form.
 	MonthNumeric
+	// MonthNarrow is the narrow name.
 	MonthNarrow
+	// MonthShort is the short name.
 	MonthShort
+	// MonthLong is the long name.
 	MonthLong
 )
 
@@ -92,9 +107,13 @@ const (
 type HourCycle uint8
 
 const (
+	// HourCycleH11 is the h11 cycle.
 	HourCycleH11 HourCycle = iota + 1
+	// HourCycleH12 is the h12 cycle.
 	HourCycleH12
+	// HourCycleH23 is the h23 cycle.
 	HourCycleH23
+	// HourCycleH24 is the h24 cycle.
 	HourCycleH24
 )
 
@@ -102,9 +121,13 @@ const (
 type Style uint8
 
 const (
+	// StyleFull is the full style.
 	StyleFull Style = iota + 1
+	// StyleLong is the long style.
 	StyleLong
+	// StyleMedium is the medium style.
 	StyleMedium
+	// StyleShort is the short style.
 	StyleShort
 )
 
@@ -112,11 +135,17 @@ const (
 type TimeZoneName uint8
 
 const (
+	// TZShort is the short zone name.
 	TZShort TimeZoneName = iota + 1
+	// TZLong is the long zone name.
 	TZLong
+	// TZShortOffset is the short offset form.
 	TZShortOffset
+	// TZLongOffset is the long offset form.
 	TZLongOffset
+	// TZShortGeneric is the short generic name.
 	TZShortGeneric
+	// TZLongGeneric is the long generic name.
 	TZLongGeneric
 )
 
@@ -145,6 +174,8 @@ func Resolve(t float64, request *Request, zoneData bool) (*DateOptions, error) {
 		return nil, nil
 	}
 
+	// Copy the request kind and the validated zone and clock options into the
+	// resolved options.
 	resolved := &DateOptions{
 		Kind:      request.Kind,
 		Calendar:  cloneStr(o.Calendar),
@@ -260,6 +291,8 @@ func validateExtensions(parts []string) bool {
 // by keywords, each a key (alnum then alpha) with optional 3-8 alnum values.
 // At least one attribute or keyword is required.
 func parseUnicodeExtension(parts []string, idx int) (int, bool) {
+	// Take the attribute subtags, then require each following subtag to be a key
+	// or a value that follows a key.
 	start := idx
 	for idx < len(parts) && len(parts[idx]) >= 3 && len(parts[idx]) <= 8 && isASCIIAlnum(parts[idx]) {
 		idx++
@@ -289,6 +322,8 @@ func parseUnicodeExtension(parts []string, idx int) (int, bool) {
 // identifier followed by fields, each a key (alpha then digit) with at least
 // one 3-8 alnum value. A language or at least one field is required.
 func parseTransformExtension(parts []string, idx int) (int, bool) {
+	// Take the optional source language identifier, then read the key and value
+	// subtags of the fields.
 	hasLang := false
 	if idx < len(parts) && isLanguageSubtag(parts[idx]) {
 		hasLang = true
@@ -330,6 +365,8 @@ func parseTransformExtension(parts []string, idx int) (int, bool) {
 // parsePartialLangID consumes a language identifier inside a -t- extension,
 // stopping at the first subtag that cannot continue it.
 func parsePartialLangID(parts []string, idx int) (int, bool) {
+	// Skip the first subtag, then accept script, region, and variant subtags in
+	// order, rejecting a repeated variant.
 	idx++
 	const (
 		posScript = iota
@@ -605,6 +642,7 @@ func resolveStyles(request *Request, resolved *DateOptions) (bool, error) {
 		return false, typeErr("timeStyle is specified while formatting date is requested")
 	}
 
+	// Record the styles in the resolved options.
 	resolved.DateStyle = dateStyle
 	resolved.TimeStyle = timeStyle
 	return true, nil
@@ -765,6 +803,8 @@ func parseFixedOffset(name string) (*time.Location, bool) {
 		return nil, false
 	}
 
+	// Reject an hour or minute out of range, and build a fixed zone for the
+	// offset.
 	if hh > 23 || mm > 59 {
 		return nil, false
 	}

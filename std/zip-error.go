@@ -6,10 +6,13 @@ import (
 
 // ZipError describes a failure while building or reading a ZIP archive.
 type ZipError struct {
-	Kind   ZipErrorKind
+	// Kind is the class of the failure.
+	Kind ZipErrorKind
+	// Detail names the entry or describes the failure.
 	Detail string
 }
 
+// Error describes the failure.
 func (e *ZipError) Error() string {
 	switch e.Kind {
 	case ZipErrTooLarge:

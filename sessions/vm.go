@@ -11,47 +11,89 @@ import (
 
 // VM is the execution engine instance owned by a Session or LiveSession.
 type VM struct {
-	Heap            Heap
-	Atoms           *AtomTable
-	BigInts         []string
-	Names           WellKnownNames
-	Globals         []Value
-	GlobalNames     []Atom
-	GlobalMap       map[Atom]Value
+	// Heap is the object heap and its collector state.
+	Heap Heap
+	// Atoms is the table of interned strings.
+	Atoms *AtomTable
+	// BigInts is the decimal text of each BigInt, indexed by id.
+	BigInts []string
+	// Names is the atoms of the keys the VM looks up by name.
+	Names WellKnownNames
+	// Globals is the values of the global slots compiled code reads.
+	Globals []Value
+	// GlobalNames is the atom of each global slot.
+	GlobalNames []Atom
+	// GlobalMap is the value of each global by name.
+	GlobalMap map[Atom]Value
+	// ResolvedGlobals is the globals whose values the host has set or resolved.
 	ResolvedGlobals map[Atom]struct{}
-	Host            HostState
-	Limits          Limits
-	Fatal           *Diagnostic
-	Session         *SessionState
-	Live            *LiveRoots
-	ObjectIDs       *ObjIds
-	CPU             *CPUMeter
-	Slice           *SliceMeter
-	HeapMeter       *HeapMeter
-	PendingJobs     []func(*VM)
-	Suspended       bool
-	Protos          []*FuncProto
-	LoadedModules   []*CompiledModule
-	LazyLoaded      uint32
-	HostGlobals     map[string]func(*VM) Value
-	BuiltinGlobals  map[string]func(*VM) Value
-	Start           time.Time
-	StackBudget     int
-	ErrorProto      ObjID
-	TypeErrorProto  ObjID
-	SyntaxErrProto  ObjID
-	RangeErrProto   ObjID
-	FunctionProto   ObjID
-	ObjectProto     ObjID
-	ArrayProto      ObjID
-	BuildID         string
-	BytecodeHash    uint64
-	OnContinue      func(*VM)
-	OnDrive         func(*VM)
+	// Host is the host-side tables, meters and logs.
+	Host HostState
+	// Limits is the limits the VM runs under.
+	Limits Limits
+	// Fatal is the failure that ended the session, or nil while it is usable.
+	Fatal *Diagnostic
+	// Session is the state of a durable session, or nil for a live session.
+	Session *SessionState
+	// Live is the pinned roots of a live session, or nil for a durable session.
+	Live *LiveRoots
+	// ObjectIDs is the stable ids handed out for objects, or nil until the first
+	// is requested.
+	ObjectIDs *ObjIds
+	// CPU is the CPU time meter, or nil when none is in force.
+	CPU *CPUMeter
+	// Slice is the slice time meter, or nil when none is in force.
+	Slice *SliceMeter
+	// HeapMeter is the heap usage meter, or nil when there is no heap limit.
+	HeapMeter *HeapMeter
+	// PendingJobs is the microtasks waiting to run.
+	PendingJobs []func(*VM)
+	// Suspended is set while the run is parked and cannot be driven.
+	Suspended bool
+	// Protos is the compiled function prototypes.
+	Protos []*FuncProto
+	// LoadedModules is the modules merged into the VM.
+	LoadedModules []*CompiledModule
+	// LazyLoaded is the bits of the lazily initialized builtins that have been
+	// loaded.
+	LazyLoaded uint32
+	// HostGlobals is the constructors of the globals the host supplies.
+	HostGlobals map[string]func(*VM) Value
+	// BuiltinGlobals is the constructors of the built-in globals.
+	BuiltinGlobals map[string]func(*VM) Value
+	// Start is when the current entry began.
+	Start time.Time
+	// StackBudget is the native stack bytes the run may still use.
+	StackBudget int
+	// ErrorProto is the prototype of Error.
+	ErrorProto ObjID
+	// TypeErrorProto is the prototype of TypeError.
+	TypeErrorProto ObjID
+	// SyntaxErrProto is the prototype of SyntaxError.
+	SyntaxErrProto ObjID
+	// RangeErrProto is the prototype of RangeError.
+	RangeErrProto ObjID
+	// FunctionProto is the prototype of functions.
+	FunctionProto ObjID
+	// ObjectProto is the prototype of plain objects.
+	ObjectProto ObjID
+	// ArrayProto is the prototype of arrays.
+	ArrayProto ObjID
+	// BuildID names the build whose snapshots the VM can restore.
+	BuildID string
+	// BytecodeHash is the hash of the bytecode the VM runs.
+	BytecodeHash uint64
+	// OnContinue is called to continue a run that was parked, or nil when there is
+	// none.
+	OnContinue func(*VM)
+	// OnDrive is called to drive the run's pending work, or nil when there is
+	// none.
+	OnDrive func(*VM)
 }
 
 // NewVM initializes a fresh VM with core prototypes and tables.
 func NewVM(limits Limits) *VM {
+	// Build the empty VM with its tables and limits, and no objects yet.
 	atoms := NewAtomTable()
 	vm := &VM{
 		Atoms:           atoms,
@@ -66,11 +108,16 @@ func NewVM(limits Limits) *VM {
 		StackBudget:    RunStackBudget,
 		BuildID:        "isojs-go-1",
 	}
+
+	// Intern the atoms that error and array machinery look up by name.
 	vm.Names = WellKnownNames{
 		Name:    atoms.Intern("name"),
 		Message: atoms.Intern("message"),
 		Length:  atoms.Intern("length"),
 	}
+
+	// Allocate the core prototypes. Array and Function prototypes chain to Object, and the error
+	// prototypes come from allocErrorProto.
 	vm.ObjectProto = vm.Alloc(Obj{Kind: ObjOrdinary})
 	vm.ArrayProto = vm.Alloc(Obj{Proto: &vm.ObjectProto, Kind: ObjOrdinary})
 	vm.FunctionProto = vm.Alloc(Obj{Proto: &vm.ObjectProto, Kind: ObjOrdinary})
@@ -78,6 +125,8 @@ func NewVM(limits Limits) *VM {
 	vm.TypeErrorProto = vm.allocErrorProto("TypeError")
 	vm.SyntaxErrProto = vm.allocErrorProto("SyntaxError")
 	vm.RangeErrProto = vm.allocErrorProto("RangeError")
+
+	// Create only the meters that the limits ask for.
 	if limits.MaxHeapBytes != nil {
 		vm.HeapMeter = &HeapMeter{Limit: *limits.MaxHeapBytes}
 	}
@@ -102,9 +151,12 @@ func (vm *VM) allocErrorProto(name string) ObjID {
 
 // Alloc allocates a new object on the VM heap and returns its ObjID.
 func (vm *VM) Alloc(o Obj) ObjID {
+	// Objects born during marking start marked, so this cycle cannot sweep them.
 	if vm.Heap.Marking {
 		o.Marked = true
 	}
+
+	// Append the object and update the live, used, and debt counters, charging the heap meter if any.
 	id := ObjID(len(vm.Heap.Objs))
 	vm.Heap.Objs = append(vm.Heap.Objs, o)
 	vm.Heap.LiveCount++
@@ -124,6 +176,7 @@ func (vm *VM) NewObject() ObjID {
 
 // NewArray allocates a dense array containing items.
 func (vm *VM) NewArray(items []Value) Value {
+	// Copy items so the array owns its backing slice, then allocate it with the Array prototype.
 	p := vm.ArrayProto
 	copied := make([]Value, len(items))
 	copy(copied, items)
@@ -275,6 +328,7 @@ func (vm *VM) GCShadeValue(v Value) {
 
 // GCIsDoomed reports whether v points to a freed or un-marked object during sweep phases.
 func (vm *VM) GCIsDoomed(v Value) bool {
+	// Non-objects are never collected, and an out of range or freed object is already gone.
 	if v.Kind != KindObj {
 		return false
 	}
@@ -285,6 +339,8 @@ func (vm *VM) GCIsDoomed(v Value) bool {
 	if o.Freed {
 		return true
 	}
+
+	// A live object is doomed only in the sweep phases and only while it is unmarked.
 	if (vm.Heap.Phase == GCSweepWeak || vm.Heap.Phase == GCSweep) && !o.Marked {
 		return true
 	}
@@ -303,9 +359,12 @@ func (vm *VM) GCPending() bool {
 
 // GCStart begins an incremental mark-sweep GC cycle.
 func (vm *VM) GCStart() {
+	// Only an idle collector can start a cycle.
 	if vm.Heap.Phase != GCIdle {
 		return
 	}
+
+	// Clear every mark, enter the mark phase with the sweep cursor at zero, and mark the roots.
 	for i := range vm.Heap.Objs {
 		vm.Heap.Objs[i].Marked = false
 	}
@@ -316,6 +375,7 @@ func (vm *VM) GCStart() {
 }
 
 func (vm *VM) markRoots() {
+	// The core prototypes and the global tables are always roots.
 	coreProtos := []ObjID{
 		vm.ObjectProto, vm.ArrayProto, vm.FunctionProto,
 		vm.ErrorProto, vm.TypeErrorProto, vm.SyntaxErrProto, vm.RangeErrProto,
@@ -329,6 +389,8 @@ func (vm *VM) markRoots() {
 	for _, v := range vm.Globals {
 		vm.markVal(v)
 	}
+
+	// The session exports, the live roots, and the unhandled rejections keep their values alive.
 	if vm.Session != nil && vm.Session.Exports != nil {
 		vm.markVal(*vm.Session.Exports)
 	}
@@ -510,6 +572,7 @@ func (vm *VM) ObjectID(id ObjID) (uint64, bool) {
 
 // OpRead reads property key from target v, walking the prototype chain and handling getters / HostItems.
 func (vm *VM) OpRead(v Value, key Atom) (ReadResult, *Value) {
+	// Reading from undefined or null throws a TypeError, and any other non-object reads as undefined.
 	if v.Kind == KindUndef || v.Kind == KindUninit || v.Kind == KindNull {
 		errVal := vm.TypeErrorVal(fmt.Sprintf("Cannot read properties of %s (reading '%s')", vm.TypeOf(v), vm.Atoms.Text(key)))
 		return ReadResult{}, &errVal
@@ -532,6 +595,8 @@ func (vm *VM) OpRead(v Value, key Atom) (ReadResult, *Value) {
 			return ReadResult{Val: ValueUndef()}, nil
 		}
 	}
+
+	// Walk the prototype chain for the key, reporting a getter for the caller to invoke.
 	cur := &id
 	for hops := 0; cur != nil && hops < maxProtoHops; hops++ {
 		if int(*cur) >= len(vm.Heap.Objs) {
@@ -549,6 +614,8 @@ func (vm *VM) OpRead(v Value, key Atom) (ReadResult, *Value) {
 		}
 		cur = obj.Proto
 	}
+
+	// A host items object that has no such property asks its read hook, and anything else reads undefined.
 	if o.Kind == ObjHostItems && key > SymLast && vm.IsCallable(o.HostHooks[0]) {
 		res, errVal := vm.Call(o.HostHooks[0], v, []Value{vm.AtomVal(key), ValueBool(false)})
 		if errVal != nil {
@@ -561,12 +628,16 @@ func (vm *VM) OpRead(v Value, key Atom) (ReadResult, *Value) {
 
 // OpWrite writes property key on target v, checking extensibility/writability and returning any setter to invoke.
 func (vm *VM) OpWrite(v Value, key Atom, val Value) (*Value, *Value) {
+	// Only objects have properties to set.
 	if v.Kind != KindObj || int(v.ID) >= len(vm.Heap.Objs) {
 		errVal := vm.TypeErrorVal(fmt.Sprintf("Cannot set properties of %s", vm.TypeOf(v)))
 		return nil, &errVal
 	}
 	id := ObjID(v.ID)
 	o := &vm.Heap.Objs[id]
+
+	// An own property is either an accessor, whose setter is returned for the caller to invoke, or a
+	// data slot that must be writable on an unfrozen object.
 	if p := o.PropFind(key); p != nil {
 		if p.Flags&PropAccessor != 0 {
 			if p.Setter.Kind == KindUndef || p.Setter.Kind == KindUninit {
@@ -584,6 +655,8 @@ func (vm *VM) OpWrite(v Value, key Atom, val Value) (*Value, *Value) {
 		p.Val = val
 		return nil, nil
 	}
+
+	// A host items object forwards a missing property to its write hook.
 	if o.Kind == ObjHostItems && key > SymLast && vm.IsCallable(o.HostHooks[1]) {
 		_, errVal := vm.Call(o.HostHooks[1], v, []Value{vm.AtomVal(key), val, ValueBool(false)})
 		if errVal != nil {
@@ -591,6 +664,8 @@ func (vm *VM) OpWrite(v Value, key Atom, val Value) (*Value, *Value) {
 		}
 		return nil, nil
 	}
+
+	// Otherwise add a new enumerable, writable, configurable property unless the object is not extensible.
 	if o.Flags&(FlagFrozen|FlagSealed|FlagNonExtensible) != 0 {
 		errVal := vm.TypeErrorVal(fmt.Sprintf("Cannot add property %s, object is not extensible", vm.Atoms.Text(key)))
 		return nil, &errVal
@@ -606,10 +681,13 @@ func (vm *VM) OpWrite(v Value, key Atom, val Value) (*Value, *Value) {
 
 // OpReadElem reads an indexed element from v.
 func (vm *VM) OpReadElem(v Value, key Value) (ReadResult, *Value) {
+	// Element reads only work on objects.
 	if v.Kind != KindObj || int(v.ID) >= len(vm.Heap.Objs) {
 		errVal := vm.TypeErrorVal("Cannot read element of non-object")
 		return ReadResult{}, &errVal
 	}
+
+	// An integer key reads straight from an array, a Uint8 byte buffer, or a host items read hook.
 	o := &vm.Heap.Objs[v.ID]
 	if key.Kind == KindNum && key.Num >= 0 && key.Num <= MaxArrayLen && key.Num == math.Trunc(key.Num) {
 		idx := uint32(key.Num)
@@ -634,16 +712,22 @@ func (vm *VM) OpReadElem(v Value, key Value) (ReadResult, *Value) {
 			}
 		}
 	}
+
+	// Any other key is converted to text and read as a named property.
 	atom := vm.Atoms.Intern(FormatValReadonly(vm, key))
 	return vm.OpRead(v, atom)
 }
 
 // OpWriteElem writes an indexed element on v.
 func (vm *VM) OpWriteElem(v Value, key Value, val Value) (*Value, *Value) {
+	// Element writes only work on objects.
 	if v.Kind != KindObj || int(v.ID) >= len(vm.Heap.Objs) {
 		errVal := vm.TypeErrorVal("Cannot write element of non-object")
 		return nil, &errVal
 	}
+
+	// An integer key writes straight into an array (growing it unless sealed), a Uint8 byte buffer,
+	// or a host items write hook.
 	o := &vm.Heap.Objs[v.ID]
 	if key.Kind == KindNum && key.Num >= 0 && key.Num <= MaxArrayLen && key.Num == math.Trunc(key.Num) {
 		idx := uint32(key.Num)
@@ -689,6 +773,8 @@ func (vm *VM) OpWriteElem(v Value, key Value, val Value) (*Value, *Value) {
 			}
 		}
 	}
+
+	// Any other key is converted to text and written as a named property.
 	atom := vm.Atoms.Intern(FormatValReadonly(vm, key))
 	return vm.OpWrite(v, atom, val)
 }
@@ -707,6 +793,7 @@ func (vm *VM) RejectCircular(id ObjID, val Value, context string) *Value {
 
 // OwnKeys returns the own enumerable string keys of obj in JS property order.
 func (vm *VM) OwnKeys(id ObjID) []Atom {
+	// Stale or freed ids have no keys.
 	if int(id) >= len(vm.Heap.Objs) {
 		return nil
 	}
@@ -714,6 +801,8 @@ func (vm *VM) OwnKeys(id ObjID) []Atom {
 	if o.Freed {
 		return nil
 	}
+
+	// Array indexes that hold a value come first, followed by the enumerable named properties.
 	var keys []Atom
 	if o.Kind == ObjArray {
 		for i, item := range o.Items {
@@ -733,6 +822,7 @@ func (vm *VM) OwnKeys(id ObjID) []Atom {
 
 // Call invokes a callable Value synchronously.
 func (vm *VM) Call(fn Value, this Value, args []Value) (Value, *Value) {
+	// A fatal VM fails the call, and the step budget turns an overrun into a fatal timeout.
 	if vm.Fatal != nil {
 		u := ValueUndef()
 		return ValueUndef(), &u
@@ -743,6 +833,9 @@ func (vm *VM) Call(fn Value, this Value, args []Value) (Value, *Value) {
 		u := ValueUndef()
 		return ValueUndef(), &u
 	}
+
+	// Dispatch on the callee kind. A closure runs its prototype's entry, and a native runs its direct
+	// function or the host function table entry.
 	if !vm.IsCallable(fn) {
 		errVal := vm.TypeErrorVal("Value is not a function")
 		return ValueUndef(), &errVal
@@ -777,10 +870,13 @@ func (vm *VM) Call(fn Value, this Value, args []Value) (Value, *Value) {
 
 // LoadModule registers a compiled module's entry prototype and returns its index.
 func (vm *VM) LoadModule(m *CompiledModule) (int, *Value) {
+	// A nil module is a TypeError.
 	if m == nil {
 		errVal := vm.TypeErrorVal("nil module")
 		return 0, &errVal
 	}
+
+	// Keep the module alive for memory accounting and register a prototype whose entry runs the module.
 	vm.LoadedModules = append(vm.LoadedModules, m)
 	idx := len(vm.Protos)
 	vm.Protos = append(vm.Protos, &FuncProto{
@@ -848,6 +944,7 @@ func (vm *VM) AllocatedBytes() AllocatedBytes {
 
 // AllocatedBytesDedup computes approximate bytes, deduplicating shared structures via seenShared.
 func (vm *VM) AllocatedBytesDedup(seenShared map[uintptr]struct{}) AllocatedBytes {
+	// Measure the heap, then the atom, global, live root, and object id tables.
 	heapBytes := int(vm.MeasureHeapBytes())
 	tableBytes := len(vm.Atoms.Bufs)*atomBufEntryBytes + len(vm.GlobalMap)*globalMapEntryBytes + len(vm.Globals)*globalSlotBytes
 	if vm.Live != nil {
@@ -869,6 +966,8 @@ func (vm *VM) AllocatedBytesDedup(seenShared map[uintptr]struct{}) AllocatedByte
 			sharedBytes += int(unsafe.Sizeof(*m)) + len(m.Name) + len(m.Source)
 		}
 	}
+
+	// Add the live store, if any, and total the four parts.
 	liveStoreBytes := 0
 	if vm.Live != nil {
 		liveStoreBytes = liveStoreBytesFor(vm.Live.liveID)

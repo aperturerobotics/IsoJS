@@ -2,9 +2,12 @@ package runtime
 
 // Diagnostic describes a compiler or runtime error/warning.
 type Diagnostic struct {
-	Kind    DiagnosticKind
+	// Kind is the category of the diagnostic.
+	Kind DiagnosticKind
+	// Message is the human readable description.
 	Message HostString
-	Line    uint32
+	// Line is the source line the diagnostic points at.
+	Line uint32
 }
 
 // Error implements the error interface.

@@ -63,7 +63,9 @@ var droppedHeaders = map[string]struct{}{
 
 // HttpHeader is a single HTTP header name/value pair.
 type HttpHeader struct {
-	Name  string
+	// Name is the header name.
+	Name string
+	// Value is the header value.
 	Value string
 }
 
@@ -210,6 +212,7 @@ func RateLimitedRejection(message string) *FetchRejection {
 
 // ParseFetchRequest parses and validates a guest fetch argument ({ url, method?, headers?, body? | body64? } or URL string).
 func ParseFetchRequest(value *core.HostValue) (*ParsedRequest, *FetchRejection) {
+	// Build the rejection for an invalid request, then require a request value.
 	bad := func(msg string) *FetchRejection {
 		return NewFetchRejection("Network", fmt.Sprintf("invalid request: %s", msg))
 	}
@@ -251,6 +254,7 @@ func ParseFetchRequest(value *core.HostValue) (*ParsedRequest, *FetchRejection) 
 }
 
 func extractRequestURL(value *core.HostValue, bad func(string) *FetchRejection) (string, *FetchRejection) {
+	// Take the URL from a string request or from the url field.
 	if value.Kind == core.KindString {
 		return value.Str, nil
 	}
@@ -266,6 +270,8 @@ func extractRequestURL(value *core.HostValue, bad func(string) *FetchRejection) 
 }
 
 func extractRequestMethod(value *core.HostValue, bad func(string) *FetchRejection) (string, *FetchRejection) {
+	// Default to GET when no method is given, else require an allowed method
+	// string.
 	field, ok := value.Get("method")
 	if !ok || field.Kind == core.KindUndefined || field.Kind == core.KindNull {
 		return "GET", nil
@@ -282,6 +288,8 @@ func extractRequestMethod(value *core.HostValue, bad func(string) *FetchRejectio
 }
 
 func extractRequestHeaders(value *core.HostValue) []HttpHeader {
+	// Keep the headers whose values are strings, numbers or booleans and which are
+	// neither malformed nor forbidden.
 	field, ok := value.Get("headers")
 	if !ok || field.Kind != core.KindObject {
 		return nil
@@ -373,6 +381,7 @@ func HostAllowed(host string, port uint16, allowed []string) bool {
 }
 
 func splitHostPortPattern(entry string) (string, uint16, bool) {
+	// Split off a trailing port when the entry has one.
 	idx := strings.LastIndexByte(entry, ':')
 	if idx < 0 {
 		return entry, 0, false
@@ -392,6 +401,7 @@ func splitHostPortPattern(entry string) (string, uint16, bool) {
 type HostResolver func(host string) ([]netip.Addr, error)
 
 func defaultResolveHost(host string) ([]netip.Addr, error) {
+	// Look the name up and keep the addresses that are not mapped IPv4.
 	ips, err := net.LookupIP(host)
 	if err != nil {
 		return nil, err
@@ -472,6 +482,8 @@ func urlPortOrDefault(u *url.URL) uint16 {
 }
 
 func resolveAndFilterAddresses(name string, localNetwork bool, resolve HostResolver) ([]netip.Addr, *FetchRejection) {
+	// Return IP literals as they are and refuse local names unless the local
+	// network is allowed.
 	if ip, err := netip.ParseAddr(name); err == nil {
 		return []netip.Addr{ip.Unmap()}, nil
 	}
@@ -520,6 +532,7 @@ func PerformFetch(
 	headers := append([]HttpHeader(nil), request.Headers...)
 	body := request.Body
 
+	// Check, send and verify each hop, following redirects up to the limit.
 	for hop := 0; ; hop++ {
 		addresses, rej := checkFetchURL(currentURL, allowed, localNetwork, resolve)
 		if rej != nil {
@@ -713,6 +726,8 @@ func Base64Encode(data []byte) string {
 // wherever they appear, and leftover bits of an incomplete final group are dropped. It fails
 // only on a byte outside the standard alphabet.
 func Base64Decode(text string) ([]byte, bool) {
+	// Skip whitespace and padding and collect the bytes of each full group of
+	// bits.
 	out := make([]byte, 0, len(text)/4*3)
 	var n uint32
 	bits := 0

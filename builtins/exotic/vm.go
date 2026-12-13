@@ -7,10 +7,15 @@ import (
 // VM holds the heap, interned atoms, realm state, and subsystem hooks needed
 // by exotic object operations.
 type VM struct {
-	Heap  []Object
+	// Heap holds every allocated object, indexed by ObjID.
+	Heap []Object
+	// Atoms interns property names.
 	Atoms *AtomTable
+	// Names caches the atoms of well-known property names.
 	Names WellKnownNames
+	// Realm holds the per-realm standard-library state.
 	Realm Realm
+	// Hooks holds the subsystem delegates.
 	Hooks Hooks
 }
 

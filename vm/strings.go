@@ -78,10 +78,15 @@ func DecodeUTF16Strict(units []uint16) (string, bool) {
 
 // Strings manages interned atoms and allocated string buffers for a VM.
 type Strings struct {
-	Bufs     []StrEntry
+	// Bufs holds every string buffer, flat or rope, indexed by StrID.
+	Bufs []StrEntry
+	// AtomStrs maps each atom to the StrID holding its text.
 	AtomStrs []StrID
+	// Interned maps interned text to its atom, leaving out the symbol atoms.
 	Interned map[string]Atom
-	Freed    int
+	// Freed is the number of buffers counted as released, which AtLimit subtracts
+	// from the buffer count.
+	Freed int
 }
 
 // The well-known symbols are the only symbols, as in psychoscript's
@@ -128,7 +133,9 @@ func IsSymbolAtom(a Atom) bool { return a <= SymLast }
 
 // Intern returns the Atom for s, allocating a new string entry if needed.
 func (st *Strings) Intern(s string) Atom {
+	// Join marked surrogate halves so equal text has one spelling.
 	s = pairMarks(s)
+
 	// Return the existing atom if this string was already interned.
 	if st.Interned == nil {
 		st.Interned = make(map[string]Atom)
@@ -162,12 +169,15 @@ func (st *Strings) Alloc(s string) StrID {
 // ConcatPair concatenates two StrIDs in O(1) time using an immutable cons-string rope
 // for strings larger than 32 bytes, flattening lazily on first Get.
 func (st *Strings) ConcatPair(a, b StrID) StrID {
+	// An out-of-range operand yields the other one.
 	if int(a) >= len(st.Bufs) {
 		return b
 	}
 	if int(b) >= len(st.Bufs) {
 		return a
 	}
+
+	// Measure both operands, taking a flat string's length from its text.
 	ea := &st.Bufs[a]
 	eb := &st.Bufs[b]
 	la := ea.ByteLen
@@ -178,12 +188,16 @@ func (st *Strings) ConcatPair(a, b StrID) StrID {
 	if !eb.IsRope {
 		lb = len(eb.Text)
 	}
+
+	// An empty operand yields the other one.
 	if la == 0 {
 		return b
 	}
 	if lb == 0 {
 		return a
 	}
+
+	// Join short flat strings eagerly, and otherwise record a rope node.
 	total := la + lb
 	if !ea.IsRope && !eb.IsRope && total <= 32 {
 		return st.Alloc(pairMarks(ea.Text + eb.Text))
@@ -195,6 +209,7 @@ func (st *Strings) ConcatPair(a, b StrID) StrID {
 
 // Get returns the text of string buffer id, lazily flattening ropes once.
 func (st *Strings) Get(id StrID) string {
+	// Out-of-range ids read as empty and flat strings return their text.
 	if int(id) >= len(st.Bufs) {
 		return ""
 	}
@@ -202,6 +217,8 @@ func (st *Strings) Get(id StrID) string {
 	if !e.IsRope {
 		return e.Text
 	}
+
+	// Walk the rope's leaves left to right with an explicit stack.
 	var sb strings.Builder
 	sb.Grow(e.ByteLen)
 	stack := make([]StrID, 0, 32)
@@ -216,6 +233,8 @@ func (st *Strings) Get(id StrID) string {
 		}
 		stack = append(stack, ce.Right, ce.Left)
 	}
+
+	// Cache the flattened text with paired marks joined and drop the rope.
 	flat := pairMarks(sb.String())
 	e.Text = flat
 	e.IsRope = false

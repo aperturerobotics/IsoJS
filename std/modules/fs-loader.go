@@ -45,6 +45,8 @@ func NewFsLoader(baseDir string, scope FsScope) (*FsLoader, error) {
 
 // reconfigured returns a copy of the loader's configuration, changed by apply, with empty caches.
 func (f *FsLoader) reconfigured(apply func(*FsLoader)) *FsLoader {
+	// Copy the configuration into a fresh loader, let apply change it, and return
+	// it.
 	next := newFsLoader(f.baseDir, slices.Clone(f.roots), f.scope)
 	next.bareInRoots = f.bareInRoots
 	next.resolver = f.resolver
@@ -99,6 +101,8 @@ func (f *FsLoader) ClearCache() {
 
 // ScopeID returns a digest identifying the loader's scope, base directory and resolution configuration.
 func (f *FsLoader) ScopeID() (string, bool) {
+	// Hash the scope: the sorted canonical roots of a restricted scope, or a
+	// marker for an unrestricted one, then the canonical base directory.
 	digest := newScopeDigest(fsScopeLabel)
 	if f.scope.restricted {
 		digest.text("fs:roots")
@@ -192,6 +196,9 @@ func (f *FsLoader) loadForKind(referrer *string, specifier string, kind ImportKi
 
 // resolverContext returns the referrer's path as a resolver sees it and the directory its candidates resolve in.
 func (f *FsLoader) resolverContext(referrer *string) (*string, string) {
+	// Return no referrer path and the base directory for an entry, otherwise the
+	// path the loader recorded for the referrer id, or the id joined onto the base
+	// directory when it is unknown.
 	if referrer == nil {
 		return nil, f.baseDir
 	}
@@ -207,6 +214,8 @@ func (f *FsLoader) resolverContext(referrer *string) (*string, string) {
 // referrerDirs returns the directories a relative specifier is tried in: the referrer's own directory, or,
 // for an entry or a referrer the loader never handed out, its position under each root.
 func (f *FsLoader) referrerDirs(referrer *string) []string {
+	// Try each root for an entry, and otherwise use the directory of the path the
+	// loader recorded for the referrer id.
 	if referrer == nil {
 		return slices.Clone(f.roots)
 	}
@@ -264,6 +273,8 @@ func (f *FsLoader) findIn(dir, specifier string) (string, fs.FileInfo, bool, err
 // resolveConfinedFile confines and checks a candidate a resolver named, so a custom specifier reaches no
 // further than a default one.
 func (f *FsLoader) resolveConfinedFile(cwd, candidate, specifier string) (string, fs.FileInfo, error) {
+	// Check the candidate against the scope, then stat it and reject anything
+	// missing or not a regular file as an unknown module.
 	resolved, err := f.scope.resolveRead(cwd, candidate)
 	if err != nil {
 		return "", nil, err
@@ -288,6 +299,8 @@ func (f *FsLoader) resolveConfinedFile(cwd, candidate, specifier string) (string
 // canonicalConfined resolves a found file through its symbolic links and re-checks the result against the
 // scope, guarding against a link that appears between the scope's check and the read.
 func (f *FsLoader) canonicalConfined(cwd, resolved string) (string, error) {
+	// Follow the file's symbolic links to its real path and check that path
+	// against the scope again.
 	canonical, err := filepath.EvalSymlinks(resolved)
 	if err != nil {
 		return "", err
@@ -365,6 +378,7 @@ func (f *FsLoader) depsUnchanged(root string) bool {
 // loadAt records the file the resolution settled on, answers from the cache when the file and its
 // dependencies are unchanged, and otherwise reads the file for compilation.
 func (f *FsLoader) loadAt(referrer *string, canonical string, info fs.FileInfo, kind ImportKind, ctx *LoadContext) (*LoadedModule, error) {
+	// Name the file by its id and take its stamp before reading anything.
 	id := f.idOf(canonical)
 	preStamp := stampOf(info)
 
@@ -388,6 +402,9 @@ func (f *FsLoader) loadAt(referrer *string, canonical string, info fs.FileInfo, 
 	}
 	f.mu.Unlock()
 
+	// Answer from the cache when it holds a compilation of the requested kind: a
+	// JSON one for a JSON import, and a JavaScript one whose dependencies are
+	// unchanged otherwise.
 	if kind == ImportKindJSON && cachedJSON != nil {
 		f.cacheHits.Add(1)
 		if ctx != nil {
@@ -424,6 +441,7 @@ func (f *FsLoader) loadAt(referrer *string, canonical string, info fs.FileInfo, 
 	}
 	f.mu.Unlock()
 
+	// Return the source, flagged as TypeScript for a .ts or .mts extension.
 	extension := filepath.Ext(canonical)
 	return &LoadedModule{
 		Kind:       LoadedSource,
@@ -441,6 +459,8 @@ func (f *FsLoader) OnCompiled(id string, mod CompiledModule, hasTLA bool) {
 // OnCompiledWithKind caches a compilation of the file known as id for the given import kind, provided the file
 // on disk still matches the stamp recorded when its bytes were read.
 func (f *FsLoader) OnCompiledWithKind(kind ImportKind, id string, mod CompiledModule, hasTLA bool) {
+	// Look up the path the id was handed out for and stat it, ignoring ids this
+	// loader never issued.
 	f.mu.RLock()
 	canonical, ok := f.idToPath[id]
 	f.mu.RUnlock()
@@ -453,6 +473,8 @@ func (f *FsLoader) OnCompiledWithKind(kind ImportKind, id string, mod CompiledMo
 	}
 	current := stampOf(info)
 
+	// Store the compilation under the lock, only if the file's stamp still matches
+	// the one recorded when it was read.
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	entry, ok := f.cache[canonical]

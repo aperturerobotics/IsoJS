@@ -7,13 +7,19 @@ import (
 // StreamingResponse is a live HTTP response whose body the host streams for as
 // long as the program holds it. Shallow clones share the underlying stream handle.
 type StreamingResponse struct {
+	// ResponseType is the response type, such as basic or cors.
 	ResponseType string
-	URL          string
-	Status       uint16
-	StatusText   string
-	Headers      []Header
-	Redirected   bool
-	body         *streamHandle
+	// URL is the final URL of the response.
+	URL string
+	// Status is the HTTP status code.
+	Status uint16
+	// StatusText is the HTTP status text.
+	StatusText string
+	// Headers lists the response headers.
+	Headers []Header
+	// Redirected reports whether the response followed a redirect.
+	Redirected bool
+	body       *streamHandle
 }
 
 // WithType sets the response type and returns r for chaining.

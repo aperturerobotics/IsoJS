@@ -36,6 +36,8 @@ type asyncSettlement struct {
 // NewSessionWithConfig creates a fresh persistent JS execution session with
 // explicit limits, separate stdout/stderr writers, and confinement options.
 func NewSessionWithConfig(cfg SessionConfig) *Session {
+	// Default the output writers, create the VM and install builtins, then build
+	// the session.
 	if cfg.Stdout == nil {
 		cfg.Stdout = os.Stdout
 	}
@@ -66,6 +68,8 @@ func (s *Session) Interrupt() {
 // RegisterNative registers a named synchronous native function on the session
 // (and records it in the snapshot rebinding registry) returning its vm.Value.
 func (s *Session) RegisterNative(name string, fn func(*vm.Vm, vm.Value, []vm.Value) vm.Res) vm.Value {
+	// Wrap the native so it ignores the callee id, and register it by name for
+	// later lookup.
 	wrapped := func(vmInst *vm.Vm, this vm.Value, args []vm.Value, _ vm.Id) vm.Res {
 		return fn(vmInst, this, args)
 	}
@@ -86,6 +90,8 @@ func (s *Session) NewAsyncRawFunc(
 	start func(ctx context.Context, v *vm.Vm, this vm.Value, args []vm.Value) func() func(*vm.Vm) (vm.Value, vm.Value, bool),
 ) vm.Value {
 	return s.RegisterNative(name, func(vmInst *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
+		// Run the starter under the active context, then settle the promise from a
+		// goroutine.
 		ctx := s.activeCtx
 		if ctx == nil {
 			ctx = context.Background()
@@ -125,15 +131,20 @@ func (s *Session) NewAsyncFunc(name string, fn func(ctx context.Context, args []
 // without wrapping it in REPL scaffolding. Safe to call re-entrantly from a
 // native host function (such as __eval_cell_module during rlm.act).
 func (s *Session) EvalModule(source string) (vm.Value, error) {
+	// Compile the module source, reporting syntax errors as JSError.
 	atoms := compiler.NewStrings()
 	cprog, cerr := compiler.Compile(source, false, atoms)
 	if cerr != nil {
 		return vm.UndefValue(), &JSError{Name: "SyntaxError", Message: cerr.Message}
 	}
+
+	// Append the compiled program to the VM.
 	entryProto, err := AppendProgram(s.vm, cprog, atoms)
 	if err != nil {
 		return vm.UndefValue(), err
 	}
+
+	// Run the entry closure and convert a thrown error.
 	obj := vm.NewObj(s.vm.Realm.FunctionProto, vm.ObjClosure)
 	obj.Closure = &vm.ClosureData{Proto: entryProto, Home: vm.NoID}
 	fn := vm.ObjValue(s.vm.Alloc(obj))
@@ -149,6 +160,7 @@ func (s *Session) EvalModule(source string) (vm.Value, error) {
 // honors ctx cancellation (interrupting both in-flight host calls and pure-JS
 // CPU loops).
 func (s *Session) EvalRawContext(ctx context.Context, source string) (vm.Value, error) {
+	// Install the context's interrupt watcher while the module runs.
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -178,6 +190,7 @@ func (s *Session) EvalRawContext(ctx context.Context, source string) (vm.Value, 
 		s.vm.ClearInterrupt()
 	}()
 
+	// Evaluate the module and drive its result promise to completion.
 	val, err := s.EvalModule(source)
 	if err != nil {
 		return vm.UndefValue(), err
@@ -187,6 +200,7 @@ func (s *Session) EvalRawContext(ctx context.Context, source string) (vm.Value, 
 
 // EvalContext is the context-aware equivalent of Eval for persistent REPL turns.
 func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, error) {
+	// Default the context and ignore empty source.
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -195,6 +209,8 @@ func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, err
 		return vm.UndefValue(), nil
 	}
 
+	// Wrap the source for the REPL, falling back to statement form when the
+	// expression form fails to compile.
 	declared := extractTopLevelNames(trimmed)
 	wrapped, isExpr := wrapREPLSource(trimmed, declared)
 	atoms := compiler.NewStrings()
@@ -208,6 +224,7 @@ func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, err
 		return vm.UndefValue(), &JSError{Name: "SyntaxError", Message: cerr.Message}
 	}
 
+	// Install the context's interrupt watcher while the program runs.
 	s.vm.ClearInterrupt()
 	prevCtx := s.activeCtx
 	s.activeCtx = ctx
@@ -234,6 +251,7 @@ func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, err
 		s.vm.ClearInterrupt()
 	}()
 
+	// Append and call the compiled program, converting a thrown error.
 	entryProto, err := AppendProgram(s.vm, cprog, atoms)
 	if err != nil {
 		return vm.UndefValue(), err
@@ -246,11 +264,14 @@ func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, err
 		return vm.UndefValue(), s.extractJSError(res.Err)
 	}
 
+	// Drive the result promise to completion.
 	val, err := s.drivePromise(ctx, res.Value)
 	if err != nil {
 		return vm.UndefValue(), err
 	}
 
+	// Copy declared names out of the captured scope into globals and return the
+	// captured result.
 	if len(declared) > 0 && val.Kind == vm.KindObj {
 		captureObj := s.vm.Heap.Get(val.Obj)
 		if captureObj.Kind == vm.ObjOrdinary {
@@ -322,6 +343,8 @@ func (s *Session) applySettlement(item asyncSettlement) {
 }
 
 func (s *Session) extractJSError(errVal vm.Value) error {
+	// Fill the error from the thrown value's failure data and its name, message
+	// and stack properties.
 	je := &JSError{Value: errVal}
 	if errVal.Kind == vm.KindObj {
 		obj := s.vm.Heap.Get(errVal.Obj)

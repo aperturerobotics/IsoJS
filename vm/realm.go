@@ -2,37 +2,63 @@ package vm
 
 // Realm holds the intrinsic objects of a VM.
 type Realm struct {
-	ObjectProto         Id
-	FunctionProto       Id
-	ArrayProto          Id
-	StringProto         Id
-	NumberProto         Id
-	BooleanProto        Id
-	SymbolProto         Id
-	ErrorProto          Id
-	TypeErrorProto      Id
-	RangeErrorProto     Id
-	SyntaxErrorProto    Id
+	// ObjectProto is Object.prototype.
+	ObjectProto Id
+	// FunctionProto is Function.prototype.
+	FunctionProto Id
+	// ArrayProto is Array.prototype.
+	ArrayProto Id
+	// StringProto is String.prototype.
+	StringProto Id
+	// NumberProto is Number.prototype.
+	NumberProto Id
+	// BooleanProto is Boolean.prototype.
+	BooleanProto Id
+	// SymbolProto is Symbol.prototype.
+	SymbolProto Id
+	// ErrorProto is Error.prototype.
+	ErrorProto Id
+	// TypeErrorProto is TypeError.prototype.
+	TypeErrorProto Id
+	// RangeErrorProto is RangeError.prototype.
+	RangeErrorProto Id
+	// SyntaxErrorProto is SyntaxError.prototype.
+	SyntaxErrorProto Id
+	// ReferenceErrorProto is ReferenceError.prototype.
 	ReferenceErrorProto Id
+	// AggregateErrorProto is AggregateError.prototype.
 	AggregateErrorProto Id
-	PromiseProto        Id
-	PromiseThen         Id
-	MapProto            Id
-	SetProto            Id
-	GeneratorProto      Id
-	ArgumentsValues     Id
+	// PromiseProto is Promise.prototype.
+	PromiseProto Id
+	// PromiseThen is the Promise.prototype.then function, which the VM compares
+	// against to detect an unmodified then.
+	PromiseThen Id
+	// MapProto is Map.prototype.
+	MapProto Id
+	// SetProto is Set.prototype.
+	SetProto Id
+	// GeneratorProto is the generator object prototype.
+	GeneratorProto Id
+	// ArgumentsValues is the shared values function of arguments objects.
+	ArgumentsValues Id
 	// ArrayValues is Array.prototype.values; an array whose Symbol.iterator
 	// is still this function is iterated by the VM directly.
-	ArrayValues                 Id
-	AsyncGeneratorProto         Id
-	GeneratorFunctionProto      Id
-	AsyncFunctionProto          Id
+	ArrayValues Id
+	// AsyncGeneratorProto is the async generator object prototype.
+	AsyncGeneratorProto Id
+	// GeneratorFunctionProto is GeneratorFunction.prototype.
+	GeneratorFunctionProto Id
+	// AsyncFunctionProto is AsyncFunction.prototype.
+	AsyncFunctionProto Id
+	// AsyncGeneratorFunctionProto is AsyncGeneratorFunction.prototype.
 	AsyncGeneratorFunctionProto Id
-	AsyncFromSyncProto          Id
+	// AsyncFromSyncProto is the prototype of async from sync iterator objects.
+	AsyncFromSyncProto Id
 	// AsyncIterProto is %AsyncIteratorPrototype%, whose
 	// [Symbol.asyncIterator] returns this.
 	AsyncIterProto Id
-	IterProto      Id
+	// IterProto is Iterator.prototype.
+	IterProto Id
 
 	// URIErrorProto is the prototype of errors thrown by the URI functions.
 	URIErrorProto Id
@@ -52,8 +78,10 @@ type Realm struct {
 	IterHelperProto Id
 	// DateProto is Date.prototype, or NoID until builtins/date is set up.
 	DateProto Id
-	// MathObj and JSONObj are the Math and JSON namespaces, or NoID until
-	// installed; Object.prototype.toString tags them and their heirs.
+	// MathObj is the Math namespace, or NoID until installed;
+	// Object.prototype.toString tags it.
 	MathObj Id
+	// JSONObj is the JSON namespace, or NoID until installed;
+	// Object.prototype.toString tags it.
 	JSONObj Id
 }

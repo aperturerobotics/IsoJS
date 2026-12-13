@@ -182,6 +182,7 @@ func (p *Program) runBytes(s *slot, options RunOptions, encoder *ValueEncoder) (
 		return nil, err
 	}
 
+	// Take a copy of the first input and start an encoding step for it.
 	input := core.Undefined()
 	if s.first != nil {
 		input = s.first.Clone()
@@ -191,6 +192,7 @@ func (p *Program) runBytes(s *slot, options RunOptions, encoder *ValueEncoder) (
 		thrown: &Thrown{},
 	}
 
+	// Run the program.
 	data, runErr := p.execute(s, &options, encoder, state)
 
 	// An emitted failure takes precedence over whatever the run itself returned.
@@ -206,6 +208,8 @@ func (p *Program) runBytes(s *slot, options RunOptions, encoder *ValueEncoder) (
 		state.thrown.Name(runErr)
 		return nil, runErr
 	}
+
+	// Finish the encoding and enforce the output limit.
 	encoded, fail := state.step.Finish(data)
 	if fail != nil {
 		return nil, refused(*fail)
@@ -232,6 +236,7 @@ func (p *Program) execute(
 		emitName = encoder.EmitName()
 	}
 
+	// Guard the slot's reads with a lock and take the input global's name.
 	var slotMu sync.Mutex
 	inputName := p.inputName
 
@@ -283,10 +288,12 @@ func (p *Program) execute(
 			MaxValueDepth: maxValueDepth,
 		})
 
+	// Restrict the program to its own lines when they are given.
 	if options.ProgramLines != nil {
 		rt = rt.WithProgramLines(options.ProgramLines.First, options.ProgramLines.Last)
 	}
 
+	// Execute the program and turn a diagnostic into an error.
 	outcome := rt.Execute(p.compiled)
 	if outcome.Diagnostic != nil {
 		return core.Data{}, FromDiagnostic(outcome.Diagnostic, options.TimeoutMs, options.MaxHeapBytes)

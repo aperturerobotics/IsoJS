@@ -25,6 +25,7 @@ func (q *TaskQueue) Enqueue(result TaskResult) {
 
 // PollReady drains and returns all currently ready task results.
 func (q *TaskQueue) PollReady() []TaskResult {
+	// Take the ready results under the lock and clear the queue.
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if len(q.ready) == 0 {

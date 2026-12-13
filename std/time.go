@@ -15,7 +15,9 @@ const maxSleep = time.Hour
 type ClockKind uint8
 
 const (
+	// ClockSystem reads the wall clock and sleeps in real time.
 	ClockSystem ClockKind = iota
+	// ClockManual keeps a deterministic time that sleeping advances.
 	ClockManual
 )
 
@@ -148,7 +150,7 @@ func TimeNamespace(clock Clock) core.HostValue {
 		}
 		wait := systemSleepWait(millis)
 		go func() {
-			time.Sleep(wait)
+			time.Sleep(wait) //gostyle:timer deadline
 			ch <- core.AsyncResult{Value: core.Undefined()}
 			close(ch)
 		}()

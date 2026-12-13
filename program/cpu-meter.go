@@ -6,10 +6,15 @@ import (
 
 // CPUMeter tracks thread/compute CPU usage and wait deadlines.
 type CPUMeter struct {
-	Armed    *time.Time
-	Active   time.Duration
-	Carried  Carried
+	// Armed is when the active timer started, or nil when it is not running.
+	Armed *time.Time
+	// Active is the active time accumulated so far.
+	Active time.Duration
+	// Carried is the accounting carried over from earlier runs.
+	Carried Carried
+	// InFlight reports whether a host call is in flight.
 	InFlight bool
+	// WaitLeft returns how long the program may keep waiting within limit.
 	WaitLeft func(limit time.Duration) time.Duration
 }
 

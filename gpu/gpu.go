@@ -21,10 +21,15 @@ const (
 type Backend uint8
 
 const (
+	// BackendMetal is Apple's Metal.
 	BackendMetal Backend = iota
+	// BackendDx12 is Direct3D 12.
 	BackendDx12
+	// BackendVulkan is Vulkan.
 	BackendVulkan
+	// BackendGL is OpenGL.
 	BackendGL
+	// BackendWebGPU is the browser's WebGPU.
 	BackendWebGPU
 )
 
@@ -32,8 +37,11 @@ const (
 type TextureFormat uint8
 
 const (
+	// FormatBgra8Unorm is 8-bit blue, green, red and alpha, normalized.
 	FormatBgra8Unorm TextureFormat = iota
+	// FormatRgba8Unorm is 8-bit red, green, blue and alpha, normalized.
 	FormatRgba8Unorm
+	// FormatOther is any other format.
 	FormatOther
 )
 
@@ -51,20 +59,27 @@ func (f TextureFormat) String() string {
 
 // Texture represents an allocated GPU canvas texture.
 type Texture interface {
+	// Width returns the texture's width in pixels.
 	Width() uint32
+	// Height returns the texture's height in pixels.
 	Height() uint32
+	// Format returns the texture's pixel format.
 	Format() TextureFormat
 }
 
 // Device abstracts the host GPU device.
 type Device interface {
+	// Limits returns the device's limits.
 	Limits() Limits
+	// Poll processes the device's completions without blocking.
 	Poll() error
+	// CreateTexture allocates a texture described by desc.
 	CreateTexture(desc TextureDescriptor) Texture
 }
 
 // Queue abstracts the host GPU submission queue.
 type Queue interface {
+	// OnSubmittedWorkDone calls cb once the work submitted so far has finished.
 	OnSubmittedWorkDone(cb func())
 }
 
@@ -109,7 +124,9 @@ func PreferredFormat(backend Backend) TextureFormat {
 type ErrorKind uint8
 
 const (
+	// ErrorProgram is the program's error, such as invalid WGSL.
 	ErrorProgram ErrorKind = iota
+	// ErrorClient is the client's error, such as a driver failure.
 	ErrorClient
 )
 
@@ -117,7 +134,9 @@ const (
 type AlphaMode uint8
 
 const (
+	// AlphaOpaque ignores the texture's alpha.
 	AlphaOpaque AlphaMode = iota
+	// AlphaPremultiplied composites with color premultiplied by alpha.
 	AlphaPremultiplied
 )
 
@@ -584,10 +603,15 @@ func (g *Gpu) judgeHangs(now time.Time, after time.Duration) error {
 			kept = append(kept, t)
 		}
 	}
+
+	// Count finished work toward the strikes of a device loss.
 	g.submits = kept
 	if completed {
 		g.strikes.finished()
 	}
+
+	// Stop the canvases of the newly hung submissions, or every canvas when one
+	// had none.
 	if !found || g.all != nil {
 		return nil
 	}

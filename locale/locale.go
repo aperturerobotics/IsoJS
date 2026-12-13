@@ -25,9 +25,13 @@ const (
 
 // Tag represents a canonicalized BCP-47 language tag.
 type Tag struct {
+	// Language is the language subtag.
 	Language string
-	Script   string
-	Region   string
+	// Script is the script subtag, or empty.
+	Script string
+	// Region is the region subtag, or empty.
+	Region string
+	// Variants lists the variant subtags.
 	Variants []string
 }
 
@@ -46,6 +50,8 @@ func Parse(input string) (Tag, error) {
 		return Tag{}, ErrInvalidTag
 	}
 
+	// Start the tag from its language subtag and parse the remaining subtags from
+	// the second.
 	tag := Tag{Language: lang}
 	idx := 1
 
@@ -61,19 +67,19 @@ func Parse(input string) (Tag, error) {
 		idx++
 	}
 
-	// Parse remaining variant subtags and sort them canonically.
+	// Parse remaining variant subtags, sort them canonically and reject duplicates.
 	for idx < len(parts) {
 		v := strings.ToLower(parts[idx])
 		if !isValidVariant(v) {
-			return Tag{}, ErrInvalidTag
-		}
-		if slices.Contains(tag.Variants, v) {
 			return Tag{}, ErrInvalidTag
 		}
 		tag.Variants = append(tag.Variants, v)
 		idx++
 	}
 	slices.Sort(tag.Variants)
+	if len(slices.Compact(tag.Variants)) != len(tag.Variants) {
+		return Tag{}, ErrInvalidTag
+	}
 	return tag, nil
 }
 

@@ -11,7 +11,9 @@ import (
 
 // Control receives slice budget watchdog and due-post notifications from the timer.
 type Control interface {
+	// Watch is called when a slice budget deadline arrives.
 	Watch()
+	// Due is called when the encoder's held-back posts are due.
 	Due()
 }
 
@@ -19,8 +21,11 @@ type Control interface {
 type FireKind uint8
 
 const (
+	// FireWake calls the wake function.
 	FireWake FireKind = iota
+	// FireWatch calls the control's Watch.
 	FireWatch
+	// FireDue calls the control's Due.
 	FireDue
 )
 
@@ -47,8 +52,10 @@ type timerEntry struct {
 
 type entryHeap []timerEntry
 
+// Len returns the number of entries.
 func (h entryHeap) Len() int { return len(h) }
 
+// Less reports whether entry i is due before entry j.
 func (h entryHeap) Less(i, j int) bool {
 	if !h[i].at.Equal(h[j].at) {
 		return h[i].at.Before(h[j].at)
@@ -56,13 +63,17 @@ func (h entryHeap) Less(i, j int) bool {
 	return h[i].seq < h[j].seq
 }
 
+// Swap swaps entries i and j.
 func (h entryHeap) Swap(i, j int) { h[i], h[j] = h[j], h[i] }
 
+// Push appends x, which must be a timer entry.
 func (h *entryHeap) Push(x any) {
 	*h = append(*h, x.(timerEntry))
 }
 
+// Pop removes and returns the last entry, as the heap package requires.
 func (h *entryHeap) Pop() any {
+	// Take the last entry off the heap and return it.
 	old := *h
 	n := len(old)
 	item := old[n-1]
@@ -92,6 +103,7 @@ func NewTimer() *Timer {
 
 // Schedule enqueues fire to run at or after at.
 func (t *Timer) Schedule(at time.Time, fire Fire) {
+	// Enqueue the entry unless the timer is closed.
 	t.mu.Lock()
 	if t.closed {
 		t.mu.Unlock()
@@ -113,6 +125,7 @@ func (t *Timer) Schedule(at time.Time, fire Fire) {
 
 // Close stops the Timer worker goroutine and waits for it to exit.
 func (t *Timer) Close() {
+	// Mark the timer closed.
 	t.mu.Lock()
 	if t.closed {
 		t.mu.Unlock()
@@ -121,6 +134,7 @@ func (t *Timer) Close() {
 	t.closed = true
 	t.mu.Unlock()
 
+	// Wake the worker and wait for it to exit.
 	select {
 	case t.wakeup <- struct{}{}:
 	default:
@@ -187,15 +201,10 @@ func (t *Timer) run() {
 	}
 }
 
-var (
-	defaultTimerOnce sync.Once
-	defaultTimer     *Timer
-)
+// defaultTimer returns the shared process-wide Timer, starting it on first use.
+var defaultTimer = sync.OnceValue(NewTimer)
 
 // Schedule registers fire on the shared process-wide Timer.
 func Schedule(at time.Time, fire Fire) {
-	defaultTimerOnce.Do(func() {
-		defaultTimer = NewTimer()
-	})
-	defaultTimer.Schedule(at, fire)
+	defaultTimer().Schedule(at, fire)
 }

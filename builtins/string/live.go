@@ -76,6 +76,8 @@ func isUndef(x jsvm.Value) bool { return x.Kind == jsvm.KindUndef }
 // lrelIndex resolves a slice bound: undefined is def, a negative position
 // counts from the end, and the result is clamped into [0, length].
 func lrelIndex(v *jsvm.Vm, x jsvm.Value, length, def int) (int, error) {
+	// Resolve an undefined bound to the default, convert any other, and count a
+	// negative bound from the end.
 	if isUndef(x) {
 		return def, nil
 	}
@@ -107,6 +109,8 @@ func strMethod(name string, body strBody) jsvm.HostFn {
 
 // installLiveString installs the String constructor and String.prototype.
 func installLiveString(v *jsvm.Vm) {
+	// Create the String constructor with its static methods, then list the
+	// prototype methods and install them with the receiver check.
 	sp := v.Realm.StringProto
 	ctor := v.Ctor("String", 1, lStringCtor, sp, jsvm.UndefVal())
 	v.Methods(ctor.Obj, []jsvm.MethodSpec{
@@ -230,6 +234,7 @@ func lFromCodePoint(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsv
 // lRaw implements String.raw: the template's raw literals, each but the last
 // followed by its substitution.
 func lRaw(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// Read the template's raw property, which must be an object.
 	template := jsvm.Arg(args, 0)
 	if template.Kind != jsvm.KindObj {
 		return jsvm.UndefVal(), v.ThrowTypeError("String.raw expects a template object with a raw array.")
@@ -241,6 +246,8 @@ func lRaw(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, e
 	if raw.Kind != jsvm.KindObj {
 		return jsvm.UndefVal(), v.ThrowTypeError("String.raw expects a template object with a raw array.")
 	}
+
+	// Read the length of the raw array, capped at the maximum array length.
 	lenVal, err := v.Get(raw.Obj, v.Names.Length)
 	if err != nil {
 		return jsvm.UndefVal(), err
@@ -253,6 +260,9 @@ func lRaw(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, e
 	if count > float64(jsvm.MaxArrayItems) {
 		return jsvm.UndefVal(), v.ThrowRangeError("Invalid array length")
 	}
+
+	// Join each raw string, followed by its substitution, enforcing the maximum
+	// string length.
 	var b wtf8Builder
 	for i := 0; i < int(count); i++ {
 		p, err := v.Get(raw.Obj, v.Atoms.Intern(strconv.Itoa(i)))
@@ -302,6 +312,8 @@ func lCharCodeAt(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 }
 
 func lCodePointAt(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	// Read the unit at the index, combining a high surrogate with a following low
+	// surrogate.
 	i, err := lpos(v, args, 0)
 	if err != nil {
 		return jsvm.UndefVal(), err
@@ -319,6 +331,8 @@ func lCodePointAt(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 }
 
 func lAt(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	// Count a negative index from the end and return the one-unit string there, or
+	// undefined.
 	i, err := lpos(v, args, 0)
 	if err != nil {
 		return jsvm.UndefVal(), err
@@ -335,6 +349,7 @@ func lAt(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 // ---------- searching ----------
 
 func lIndexOf(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	// Convert the search text and position, then search from the clamped position.
 	needle, err := ltext(v, jsvm.Arg(args, 0))
 	if err != nil {
 		return jsvm.UndefVal(), err
@@ -347,6 +362,8 @@ func lIndexOf(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 }
 
 func lLastIndexOf(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	// Convert the search text and position, default the start to the end when the
+	// position is NaN, and search backwards.
 	needle, err := ltext(v, jsvm.Arg(args, 0))
 	if err != nil {
 		return jsvm.UndefVal(), err
@@ -373,6 +390,7 @@ func lNeedle(v *jsvm.Vm, args []jsvm.Value, name string) (string, error) {
 }
 
 func lIncludes(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	// Convert the search text and position and report whether the text occurs.
 	needle, err := lNeedle(v, args, "includes")
 	if err != nil {
 		return jsvm.UndefVal(), err
@@ -385,6 +403,8 @@ func lIncludes(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 }
 
 func lStartsWith(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	// Convert the search text and position, then compare the prefix at the
+	// position by bytes for ASCII or by UTF-16 units.
 	needle, err := lNeedle(v, args, "startsWith")
 	if err != nil {
 		return jsvm.UndefVal(), err
@@ -402,6 +422,8 @@ func lStartsWith(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 }
 
 func lEndsWith(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	// Convert the search text and the optional end position, then compare the
+	// suffix ending there by bytes for ASCII or by UTF-16 units.
 	needle, err := lNeedle(v, args, "endsWith")
 	if err != nil {
 		return jsvm.UndefVal(), err
@@ -424,6 +446,7 @@ func lEndsWith(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 // ---------- extraction ----------
 
 func lSlice(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	// Resolve the start and end bounds and slice between them.
 	n := len16(s)
 	start, err := lrelIndex(v, jsvm.Arg(args, 0), n, 0)
 	if err != nil {
@@ -437,6 +460,8 @@ func lSlice(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 }
 
 func lSubstring(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	// Clamp the start and the optional end, then slice between the lower and the
+	// higher of them.
 	n := len16(s)
 	a, err := lpos(v, args, 0)
 	if err != nil {
@@ -454,6 +479,7 @@ func lSubstring(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 }
 
 func lSubstr(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	// Resolve the start, clamp the optional count, and slice that many units.
 	n := len16(s)
 	start, err := lrelIndex(v, jsvm.Arg(args, 0), n, 0)
 	if err != nil {
@@ -488,6 +514,7 @@ func lConcat(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 // lPad returns the body of padStart or padEnd.
 func lPad(atStart bool) strBody {
 	return func(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+		// Read the target length and the fill text, defaulting to a space.
 		target, err := lpos(v, args, 0)
 		if err != nil {
 			return jsvm.UndefVal(), err
@@ -498,6 +525,9 @@ func lPad(atStart bool) strBody {
 				return jsvm.UndefVal(), err
 			}
 		}
+
+		// Return the string unchanged when no padding is needed, and refuse a
+		// target past the maximum string length.
 		n := len16(s)
 		if target <= float64(n) || fill == "" {
 			return lstr(v, s), nil
@@ -505,6 +535,9 @@ func lPad(atStart bool) strBody {
 		if target > float64(DefaultMaxStringLength) {
 			return jsvm.UndefVal(), v.ThrowRangeError("Invalid string length")
 		}
+
+		// Build the padding by repeating the fill units and place it before or
+		// after the string.
 		fillUnits := units(fill)
 		need := int(target) - n
 		var padding wtf8Builder
@@ -519,10 +552,12 @@ func lPad(atStart bool) strBody {
 }
 
 func lRepeat(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	// Read the repeat count.
 	n, err := lnum(v, args, 0)
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
+
 	// psychoscript refuses NaN (so an omitted count) as well as negative and
 	// infinite counts.
 	if math.IsNaN(n) || math.IsInf(n, 0) || n < 0 {
@@ -538,6 +573,7 @@ func lRepeat(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 	if !containsSurrogate(s) {
 		return lstr(v, strings.Repeat(s, int(n))), nil
 	}
+
 	// A lone low surrogate at the start may pair with a lone high surrogate at
 	// the end of the copy before it.
 	var b wtf8Builder
@@ -550,6 +586,8 @@ func lRepeat(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 // ---------- split ----------
 
 func lSplit(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	// Read the separator and limit, hand a RegExp separator to liveRegExpSplit,
+	// and answer an undefined separator directly.
 	sepArg, limArg := jsvm.Arg(args, 0), jsvm.Arg(args, 1)
 	lim := uint32(math.MaxUint32)
 	if !isUndef(limArg) {
@@ -568,6 +606,9 @@ func lSplit(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 		}
 		return v.NewArray([]jsvm.Value{lstr(v, s)}), nil
 	}
+
+	// Convert the separator and split it out, by code unit for an empty separator
+	// or lone surrogates and by byte search otherwise, up to the limit.
 	sep, err := ltext(v, sepArg)
 	if err != nil {
 		return jsvm.UndefVal(), err
@@ -596,6 +637,8 @@ func lSplit(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 			from += at + len(sep)
 		}
 	}
+
+	// Wrap the pieces in an array of strings.
 	items := make([]jsvm.Value, len(pieces))
 	for i, p := range pieces {
 		items[i] = lstr(v, p)
@@ -612,6 +655,8 @@ func lReplace(all bool) strBody {
 		name = "replaceAll"
 	}
 	return func(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+		// Hand a RegExp pattern to liveRegExpReplace, otherwise convert the
+		// pattern to text.
 		patArg, rep := jsvm.Arg(args, 0), jsvm.Arg(args, 1)
 		callable := v.IsCallable(rep)
 		if re, ok := asLiveRegExp(v, patArg); ok {
@@ -621,6 +666,9 @@ func lReplace(all bool) strBody {
 		if err != nil {
 			return jsvm.UndefVal(), err
 		}
+
+		// Read the template text, find the match positions, and return the string
+		// unchanged when none match.
 		template := ""
 		if !callable {
 			if template, err = ltext(v, rep); err != nil {
@@ -632,6 +680,9 @@ func lReplace(all bool) strBody {
 		if len(positions) == 0 {
 			return lstr(v, s), nil
 		}
+
+		// Rebuild the string from the gaps and the callback results or expanded
+		// templates, enforcing the maximum string length.
 		tmpl := units(template)
 		var out []uint16
 		last := 0
@@ -673,6 +724,7 @@ func lLocaleCompare(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error)
 }
 
 func lNormalize(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+	// Default the form to NFC, reject an unknown form name, and normalize.
 	name := "NFC"
 	if x := jsvm.Arg(args, 0); !isUndef(x) {
 		var err error

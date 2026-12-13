@@ -9,22 +9,34 @@ import (
 type ArgKind uint8
 
 const (
+	// ArgNull is JSON null; the Arg has no payload.
 	ArgNull ArgKind = iota
+	// ArgBool is a boolean; B holds the value.
 	ArgBool
+	// ArgNum is a number; N holds the value.
 	ArgNum
+	// ArgStr is a string; S holds the value.
 	ArgStr
+	// ArgList is a list; L holds the items.
 	ArgList
+	// ArgMap is a map; M holds the entries.
 	ArgMap
 )
 
 // Arg represents a dynamically typed argument inside a WebGPU replay batch.
 type Arg struct {
+	// Kind says which payload the Arg carries.
 	Kind ArgKind
-	B    bool
-	N    float64
-	S    string
-	L    []Arg
-	M    map[string]Arg
+	// B is the payload of an ArgBool.
+	B bool
+	// N is the payload of an ArgNum.
+	N float64
+	// S is the payload of an ArgStr.
+	S string
+	// L is the payload of an ArgList.
+	L []Arg
+	// M is the payload of an ArgMap.
+	M map[string]Arg
 }
 
 // FromJSON parses a JSON value into an Arg tree.

@@ -82,6 +82,8 @@ func (r *RuntimeBuilder) CompileModule(source string, name string) (CompiledModu
 
 // Execute runs a compiled program with the configured globals, limits, and extensions.
 func (r *RuntimeBuilder) Execute(compiled Compiled) Outcome {
+	// Pick the engine and collect the globals of the extensions and global
+	// functions.
 	engine := compiled.Engine
 	if engine == nil {
 		engine = r.engine

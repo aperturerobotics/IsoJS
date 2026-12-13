@@ -10,23 +10,34 @@ const thisBeforeSuperMsg = "Must call super constructor in derived class before 
 
 // Bitflags for DefineMethod.
 const (
-	MethodFlagStatic   uint8 = 1 << 0
+	// MethodFlagStatic marks a method installed on the constructor instead of the
+	// prototype.
+	MethodFlagStatic uint8 = 1 << 0
+	// MethodFlagComputed marks a method whose key is popped from the stack.
 	MethodFlagComputed uint8 = 1 << 1
-	MethodFlagGetter   uint8 = 1 << 2
-	MethodFlagSetter   uint8 = 1 << 3
+	// MethodFlagGetter marks the getter half of an accessor.
+	MethodFlagGetter uint8 = 1 << 2
+	// MethodFlagSetter marks the setter half of an accessor.
+	MethodFlagSetter uint8 = 1 << 3
+	// MethodFlagAccessor is the mask of both accessor halves.
 	MethodFlagAccessor uint8 = MethodFlagGetter | MethodFlagSetter
 )
 
 // Bitflags for GetSuper and PutSuper.
 const (
+	// SuperFlagKeepThis pushes this above the result of a super property read.
 	SuperFlagKeepThis uint8 = 1 << 0
+	// SuperFlagComputed marks a super property whose key is popped from the stack.
 	SuperFlagComputed uint8 = 1 << 1
 )
 
 // Modes for NameByKey.
 const (
-	NameKeyPlain  uint8 = 0
+	// NameKeyPlain names a function by its key alone.
+	NameKeyPlain uint8 = 0
+	// NameKeyGetter names a function by its key prefixed with "get ".
 	NameKeyGetter uint8 = 1
+	// NameKeySetter names a function by its key prefixed with "set ".
 	NameKeySetter uint8 = 2
 )
 
@@ -35,7 +46,9 @@ const SuperCallSpreadArgs uint32 = math.MaxUint32
 
 // SuperGetter holds a program getter and its receiver returned by GetSuper.
 type SuperGetter struct {
-	Getter   Value
+	// Getter is the program getter the caller must invoke.
+	Getter Value
+	// Receiver is the this value to call Getter with.
 	Receiver Value
 }
 
@@ -223,6 +236,8 @@ func (vm *VM) DefineMethod(key Atom, flags uint8) error {
 		return nil
 	}
 
+	// Name an accessor with its get or set prefix and install it as that half of
+	// the pair.
 	isSetter := flags&MethodFlagSetter != 0
 	prefix := "get"
 	if isSetter {
@@ -376,6 +391,7 @@ func (vm *VM) SuperCall(base int, argc uint32, nt uint32) (bool, error) {
 		}
 	}
 
+	// Drop the call frame and throw, naming the parent that is not constructible.
 	vm.Stack = vm.Stack[:fpos]
 	pVal := NullValue()
 	if parent != nil {
@@ -601,6 +617,7 @@ func (vm *VM) DefineClassField(key Atom, computed bool) error {
 		return nil
 	}
 
+	// Define the field as an enumerable, writable, configurable data property.
 	t := true
 	desc := &Descriptor{
 		Value:        &v,
@@ -673,6 +690,7 @@ func (vm *VM) InstanceClassName(id ID) (string, bool) {
 		return "", false
 	}
 
+	// Report no name for a class that has none.
 	name := vm.ownName(ctorID)
 	if name == "" {
 		return "", false

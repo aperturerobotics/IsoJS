@@ -2,6 +2,7 @@ package vm
 
 // PropTable stores own properties on an object with an optional index for fast lookup.
 type PropTable struct {
+	// List is the properties in insertion order.
 	List  []Prop
 	index map[Atom]int
 }
