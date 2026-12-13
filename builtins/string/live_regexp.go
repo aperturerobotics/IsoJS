@@ -113,8 +113,7 @@ func compileLiveRegExp(v *jsvm.Vm, pattern, flags, method string) (jsvm.Value, e
 // installLiveRegExp installs RegExp, RegExp.prototype, and the factory the VM
 // uses for literals.
 func installLiveRegExp(v *jsvm.Vm) {
-	// Register the factory, constructor and prototype methods, then define the
-	// source, flags and per-flag getters.
+	// Register the factory, constructor and prototype methods.
 	v.RegExpFactory = newLiveRegExp
 	rp := v.Realm.RegExpProto
 	v.Ctor("RegExp", 2, lRegExpCtor, rp, jsvm.UndefVal())
@@ -123,26 +122,32 @@ func installLiveRegExp(v *jsvm.Vm) {
 		{Name: "test", Length: 1, Fn: lReTest},
 		{Name: "toString", Length: 0, Fn: lReToString},
 	})
-	getter := func(name string, get func(v *jsvm.Vm, r *liveRegExp) jsvm.Value) {
+
+	// Define the source, flags and per-flag getters. Read from RegExp.prototype itself, a getter gives the empty pattern's
+	// value, protoVal; any other receiver that is not a RegExp throws.
+	getter := func(name string, protoVal func(v *jsvm.Vm) jsvm.Value, get func(v *jsvm.Vm, r *liveRegExp) jsvm.Value) {
 		fn := v.NativeFunction("get "+name, 0, func(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 			r, ok := asLiveRegExp(v, this)
 			if !ok {
 				if this.Kind == jsvm.KindObj && this.Obj == rp {
-					return jsvm.UndefVal(), nil
+					return protoVal(v), nil
 				}
-				return jsvm.UndefVal(), v.ThrowTypeError(fmt.Sprintf("RegExp.prototype.%s getter called on a non-RegExp.", name))
+				return jsvm.UndefVal(), v.ThrowIncompatible("RegExp.prototype."+name, this)
 			}
 			return get(v, r.d), nil
 		}, jsvm.UndefVal())
 		v.DefineGetter(rp, v.Atoms.Intern(name), fn)
 	}
-	getter("source", func(v *jsvm.Vm, r *liveRegExp) jsvm.Value { return lstr(v, r.source) })
-	getter("flags", func(v *jsvm.Vm, r *liveRegExp) jsvm.Value { return v.StrVal(r.flags) })
+	undef := func(*jsvm.Vm) jsvm.Value { return jsvm.UndefVal() }
+	getter("source", func(v *jsvm.Vm) jsvm.Value { return v.StrVal(emptyRegExpSource) },
+		func(v *jsvm.Vm, r *liveRegExp) jsvm.Value { return lstr(v, r.source) })
+	getter("flags", func(v *jsvm.Vm) jsvm.Value { return v.StrVal("") },
+		func(v *jsvm.Vm, r *liveRegExp) jsvm.Value { return v.StrVal(r.flags) })
 	for name, flag := range map[string]byte{
 		"hasIndices": 'd', "global": 'g', "ignoreCase": 'i', "multiline": 'm',
 		"dotAll": 's', "unicode": 'u', "unicodeSets": 'v', "sticky": 'y',
 	} {
-		getter(name, func(_ *jsvm.Vm, r *liveRegExp) jsvm.Value { return jsvm.BoolVal(r.has(flag)) })
+		getter(name, undef, func(_ *jsvm.Vm, r *liveRegExp) jsvm.Value { return jsvm.BoolVal(r.has(flag)) })
 	}
 }
 
@@ -177,7 +182,7 @@ func lRegExpCtor(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.V
 func thisRegExp(v *jsvm.Vm, this jsvm.Value, name string) (reRef, error) {
 	r, ok := asLiveRegExp(v, this)
 	if !ok {
-		return reRef{}, v.ThrowTypeError(fmt.Sprintf("RegExp.prototype.%s called on a non-RegExp.", name))
+		return reRef{}, v.ThrowIncompatible("RegExp.prototype."+name, this)
 	}
 	return r, nil
 }
@@ -215,6 +220,10 @@ func lReTest(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Va
 }
 
 func lReToString(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// RegExp.prototype itself shows as the empty pattern.
+	if this.Kind == jsvm.KindObj && this.Obj == v.Realm.RegExpProto {
+		return v.StrVal("/" + emptyRegExpSource + "/"), nil
+	}
 	r, err := thisRegExp(v, this, "toString")
 	if err != nil {
 		return jsvm.UndefVal(), err
