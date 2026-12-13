@@ -509,6 +509,8 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 		}
 	}
 	v.templates = snap.Templates
+	v.templateObjs = nil
+	v.padTemplateObjs()
 
 	// Rebuild the constant pool.
 	v.Consts = make([]Value, len(snap.Consts))

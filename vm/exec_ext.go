@@ -711,6 +711,7 @@ func (v *Vm) AppendProgram(vp *Program) *FuncProto {
 		}
 	}
 	v.templates = append(v.templates, vp.Templates...)
+	v.padTemplateObjs()
 	v.Protos = append(v.Protos, vp.Protos...)
 	return vp.Protos[0]
 }

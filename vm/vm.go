@@ -403,11 +403,9 @@ func (v *Vm) Load(program *Program) {
 	// Install the constants, templates, and function prototypes, with no template
 	// objects made yet.
 	v.LoadBigints(program)
-	v.templateObjs = make([]Id, len(program.Templates))
-	for i := range v.templateObjs {
-		v.templateObjs[i] = NoID
-	}
 	v.templates = program.Templates
+	v.templateObjs = nil
+	v.padTemplateObjs()
 	v.Consts = program.Consts
 	v.Protos = program.Protos
 
@@ -904,6 +902,15 @@ func (v *Vm) HandlersRef() []Handler {
 // HandlersMut returns a pointer to the exception handler stack for modification.
 func (v *Vm) HandlersMut() *[]Handler {
 	return &v.handlers
+}
+
+// padTemplateObjs gives every tagged template site a cache entry, NoID until
+// the site first runs, so a site appended after load still returns one
+// strings array for every evaluation.
+func (v *Vm) padTemplateObjs() {
+	for len(v.templateObjs) < len(v.templates) {
+		v.templateObjs = append(v.templateObjs, NoID)
+	}
 }
 
 // TemplateObjsRef returns each template site's strings array, or NoID if not yet made.
