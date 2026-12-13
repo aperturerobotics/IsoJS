@@ -75,6 +75,8 @@ type snapObj struct {
 	Table   []snapMapEntry
 	Storage []byte
 	Bytes   *BytesView
+	// Date is an ObjDate's time value.
+	Date float64
 }
 
 type snapProto struct {
@@ -261,6 +263,9 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 		}
 		if o.BigInt != nil {
 			so.BigInt = o.BigInt.String()
+		}
+		if d, ok := o.Data.(*DateData); ok && o.Kind == ObjDate {
+			so.Date = d.Time
 		}
 		if o.Table != nil && o.Table.Live > 0 {
 			so.Table = make([]snapMapEntry, 0, o.Table.Live)
@@ -471,6 +476,9 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 			if bi, ok := new(big.Int).SetString(so.BigInt, 10); ok {
 				o.BigInt = bi
 			}
+		}
+		if so.Kind == ObjDate {
+			o.Data = &DateData{Time: so.Date}
 		}
 		if so.Kind == ObjMap || so.Kind == ObjSet {
 			tbl := NewOrderedMap()

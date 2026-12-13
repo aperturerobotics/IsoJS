@@ -1,16 +1,12 @@
 package engine
 
 import (
-	"math"
-	"time"
-
 	"github.com/aperturerobotics/isojs/vm"
 )
 
 func installExtendedBuiltins(v *vm.Vm, setGlobal func(string, vm.Value)) {
 	installFunctionProto(v)
 	installBoolProto(v)
-	installDateInstances(v, setGlobal)
 	installWeakMap(v, setGlobal)
 }
 
@@ -72,112 +68,6 @@ func installBoolProto(v *vm.Vm) {
 		}
 		return vm.Ok(vmInst.StrVal("false"))
 	}))
-}
-
-// dateData is the payload (Obj.Data) of a stand-in Date instance; the time
-// value is its hidden __date_ms property. It names the instance's tag.
-type dateData struct{}
-
-// JSTag returns "Date" for Object.prototype.toString.
-func (dateData) JSTag() string { return "Date" }
-
-func installDateInstances(v *vm.Vm, setGlobal func(string, vm.Value)) {
-	dateProto := v.NewObject()
-	msAtom := v.Atoms.Intern("__date_ms")
-	v.DefineHidden(dateProto, v.Atoms.Intern("getTime"), v.NewNativeFunc("getTime", func(vmInst *vm.Vm, this vm.Value, _ []vm.Value) vm.Res {
-		if this.Kind != vm.KindObj {
-			return vm.Ok(vm.NumValue(math.NaN()))
-		}
-		if p, ok := vmInst.Heap.Get(this.Obj).Props.Get(msAtom); ok {
-			return vm.Ok(p.Value)
-		}
-		return vm.Ok(vm.NumValue(math.NaN()))
-	}))
-	v.DefineHidden(dateProto, v.Atoms.Intern("valueOf"), v.NewNativeFunc("valueOf", func(vmInst *vm.Vm, this vm.Value, _ []vm.Value) vm.Res {
-		if this.Kind != vm.KindObj {
-			return vm.Ok(vm.NumValue(math.NaN()))
-		}
-		if p, ok := vmInst.Heap.Get(this.Obj).Props.Get(msAtom); ok {
-			return vm.Ok(p.Value)
-		}
-		return vm.Ok(vm.NumValue(math.NaN()))
-	}))
-	v.DefineHidden(dateProto, v.Atoms.Intern("toISOString"), v.NewNativeFunc("toISOString", func(vmInst *vm.Vm, this vm.Value, _ []vm.Value) vm.Res {
-		if this.Kind != vm.KindObj {
-			return vm.ErrRes(vmInst.TypeError("this is not a Date object"))
-		}
-		p, ok := vmInst.Heap.Get(this.Obj).Props.Get(msAtom)
-		if !ok || p.Value.Kind != vm.KindNum || math.IsNaN(p.Value.Num) {
-			return vm.ErrRes(vmInst.RangeError("Invalid time value"))
-		}
-		t := time.UnixMilli(int64(p.Value.Num)).UTC()
-		return vm.Ok(vmInst.StrVal(t.Format("2006-01-02T15:04:05.000Z")))
-	}))
-	v.DefineHidden(dateProto, v.Atoms.Intern("toString"), v.NewNativeFunc("toString", func(vmInst *vm.Vm, this vm.Value, _ []vm.Value) vm.Res {
-		if this.Kind != vm.KindObj {
-			return vm.Ok(vmInst.StrVal("Invalid Date"))
-		}
-		p, ok := vmInst.Heap.Get(this.Obj).Props.Get(msAtom)
-		if !ok || p.Value.Kind != vm.KindNum || math.IsNaN(p.Value.Num) {
-			return vm.Ok(vmInst.StrVal("Invalid Date"))
-		}
-		return vm.Ok(vmInst.StrVal(time.UnixMilli(int64(p.Value.Num)).UTC().Format(time.RFC3339)))
-	}))
-
-	// toJSON is null for an invalid date and toISOString otherwise.
-	v.Method(dateProto, "toJSON", 1, func(m *vm.Vm, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
-		// A time value that is not finite serializes as null.
-		tv, err := m.ToPrimitive(this, vm.HintNumber)
-		if err != nil {
-			return vm.UndefValue(), err
-		}
-		if tv.Kind == vm.KindNum && (math.IsNaN(tv.Num) || math.IsInf(tv.Num, 0)) {
-			return vm.NullValue(), nil
-		}
-		if this.Kind != vm.KindObj {
-			return vm.UndefValue(), m.ThrowTypeError("Date.prototype.toJSON called on a non-object")
-		}
-		f, err := m.Get(this.Obj, m.Atoms.Intern("toISOString"))
-		if err != nil {
-			return vm.UndefValue(), err
-		}
-		return m.Invoke(f, this, nil)
-	})
-	dateCtor := v.NewNativeFunc("Date", func(vmInst *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
-		// Called without `new`: return current timestamp string.
-		if this.Kind != vm.KindUninit {
-			return vm.Ok(vmInst.StrVal(time.Now().UTC().Format(time.RFC3339)))
-		}
-		var ms float64
-		if len(args) == 0 {
-			ms = float64(time.Now().UnixMilli())
-		} else if args[0].Kind == vm.KindNum {
-			ms = args[0].Num
-		} else if args[0].Kind == vm.KindStr {
-			s := vmInst.Text(args[0].Str)
-			if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
-				ms = float64(t.UnixMilli())
-			} else if t, err := time.Parse(time.RFC3339, s); err == nil {
-				ms = float64(t.UnixMilli())
-			} else {
-				ms = math.NaN()
-			}
-		} else {
-			n, _ := vmInst.ToNumber(args[0])
-			ms = n
-		}
-		id := vmInst.Alloc(vm.NewObj(dateProto, vm.ObjOrdinary))
-		vmInst.Heap.Get(id).Data = dateData{}
-		vmInst.DefineHidden(id, msAtom, vm.NumValue(ms))
-		return vm.Ok(vm.ObjValue(id))
-	})
-	v.Heap.Get(dateCtor.Obj).Flags |= vm.FlagConstructor
-	v.DefineHidden(dateCtor.Obj, v.Names.Prototype, vm.ObjValue(dateProto))
-	v.DefineHidden(dateProto, v.Names.Constructor, dateCtor)
-	v.Define(dateCtor.Obj, v.Atoms.Intern("now"), v.NewNativeFunc("now", func(_ *vm.Vm, _ vm.Value, _ []vm.Value) vm.Res {
-		return vm.Ok(vm.NumValue(float64(time.Now().UnixMilli())))
-	}))
-	setGlobal("Date", dateCtor)
 }
 
 func installWeakMap(v *vm.Vm, setGlobal func(string, vm.Value)) {

@@ -414,10 +414,8 @@ func (v *Vm) toPrimitive(val Value, hint Hint) (Value, error) {
 	}
 
 	// A Date's default hint is string, as psychoscript's Date conversion is.
-	if hint == HintDefault && o != nil {
-		if t, ok := o.Data.(Tagged); ok && t.JSTag() == "Date" {
-			hint = HintString
-		}
+	if hint == HintDefault && o != nil && o.Kind == ObjDate {
+		hint = HintString
 	}
 
 	// Otherwise valueOf and toString are tried in the hint's order.

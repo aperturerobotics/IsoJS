@@ -146,6 +146,8 @@ const (
 	ObjExoticIter
 	// ObjIterHelper is an iterator helper object; Data holds the host helper state.
 	ObjIterHelper
+	// ObjDate is a Date instance; Data holds its *DateData.
+	ObjDate
 )
 
 // ObjPlain is an alias of ObjOrdinary used by host code for plain objects.

@@ -431,6 +431,12 @@ func vmToGoWithBytes(v *vm.Vm, val vm.Value, depth int) any {
 	case vm.KindStr:
 		return v.Text(val.Str)
 	case vm.KindObj:
+		if text, valid, ok := dateHostText(v, val); ok {
+			if !valid {
+				return nil
+			}
+			return text
+		}
 		obj := v.Heap.Get(val.Obj)
 		if obj.Kind == vm.ObjBytes && obj.Bytes != nil && obj.Bytes.Store != vm.NoID {
 			buf := v.Heap.Get(obj.Bytes.Store).Storage

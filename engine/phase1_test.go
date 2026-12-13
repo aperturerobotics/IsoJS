@@ -161,6 +161,7 @@ func TestPhase1SnapshotRestore(t *testing.T) {
 		__env.set = new Set([3, 4]);
 		__env.bytes = new Uint8Array([1, 2, 3]);
 		__env.keys = { [Symbol.iterator]: 'sym', ['Symbol.iterator']: 'str' };
+		__env.when = new Date(Date.UTC(2021, 11, 31, 23, 59, 58, 7));
 		return __env.counter(5);
 	`)
 	if err != nil {
@@ -199,5 +200,19 @@ func TestPhase1SnapshotRestore(t *testing.T) {
 	}
 	if got := s2.Format(val); got != `"sym,str,,Symbol(Symbol.iterator)"` {
 		t.Fatalf("symbol keys after restore = %s", got)
+	}
+
+	// A Date keeps its time value and stays a Date: its methods and setters
+	// work on the restored payload.
+	val, err = s2.EvalRawContext(context.Background(), `
+		const w = __env.when, before = w.toISOString();
+		w.setUTCFullYear(2000);
+		return [before, w instanceof Date, w.getTime()].join();
+	`)
+	if err != nil {
+		t.Fatalf("post-restore date eval failed: %v", err)
+	}
+	if got := s2.Format(val); got != `"2021-12-31T23:59:58.007Z,true,978307198007"` {
+		t.Fatalf("date after restore = %s", got)
 	}
 }

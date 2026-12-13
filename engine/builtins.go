@@ -12,6 +12,7 @@ import (
 	"github.com/aperturerobotics/isojs/builtins/bigint"
 	"github.com/aperturerobotics/isojs/builtins/bytes"
 	"github.com/aperturerobotics/isojs/builtins/collections"
+	"github.com/aperturerobotics/isojs/builtins/date"
 	"github.com/aperturerobotics/isojs/builtins/iterator"
 	"github.com/aperturerobotics/isojs/builtins/json"
 	mathnum "github.com/aperturerobotics/isojs/builtins/mathnum"
@@ -101,6 +102,7 @@ func InstallBuiltinsWithConfig(v *vm.Vm, cfg BuiltinsConfig) {
 	// Object, Array, String, Function, Number, Boolean, Date, RegExp, Errors, WeakMap
 	object.Install(v)
 	object.InstallSymbol(v)
+	date.Install(v)
 	array.Setup(v)
 	strbuiltin.Install(v)
 	installBoolean(setGlobal, v)
@@ -273,6 +275,21 @@ func formatValueDepth(v *vm.Vm, val vm.Value, depth int) string {
 	}
 }
 
+// dateHostText returns a Date's host form, as psychoscript's result JSON
+// gives it: ok reports whether val is a Date, valid whether its time is
+// finite, and text is its ISO string when valid. core.HostValue has no Date
+// kind, so a Date crosses to the host as this text or null.
+func dateHostText(v *vm.Vm, val vm.Value) (text string, valid, ok bool) {
+	d := v.DateOf(val)
+	if d == nil {
+		return "", false, false
+	}
+	if math.IsNaN(d.Time) || math.IsInf(d.Time, 0) {
+		return "", false, true
+	}
+	return date.ISOString(d.Time), true, true
+}
+
 func vmToGo(v *vm.Vm, val vm.Value, depth int) any {
 	if depth > 32 {
 		return nil
@@ -290,6 +307,12 @@ func vmToGo(v *vm.Vm, val vm.Value, depth int) any {
 	case vm.KindStr:
 		return v.Text(val.Str)
 	case vm.KindObj:
+		if text, valid, ok := dateHostText(v, val); ok {
+			if !valid {
+				return nil
+			}
+			return text
+		}
 		obj := v.Heap.Get(val.Obj)
 		if obj.Kind == vm.ObjArray {
 			out := make([]any, len(obj.Items))

@@ -329,6 +329,12 @@ func vmToHost(v *vm.Vm, val vm.Value, depth int) core.HostValue {
 	case vm.KindStr:
 		return core.StringValue(v.Text(val.Str))
 	case vm.KindObj:
+		if text, valid, ok := dateHostText(v, val); ok {
+			if !valid {
+				return core.NullValue()
+			}
+			return core.StringValue(text)
+		}
 		obj := v.Heap.Get(val.Obj)
 		if obj.Kind == vm.ObjArray {
 			items := make([]core.HostValue, len(obj.Items))
