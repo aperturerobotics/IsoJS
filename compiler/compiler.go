@@ -2552,6 +2552,10 @@ func (c *bytecodeCompiler) compileExpr(expr Expr) *CompileError {
 	case *SuperExpr:
 		c.cur().hasHome = true
 		c.emit(Op{Code: OpHome})
+	case *PrivateNameExpr:
+		// Private names parse but are unsupported, as in psychoscript; the
+		// class that declares one throws before this code can run.
+		c.emit(Op{Code: OpThrowUnsupported, A: uint32(c.atom(privateUnsupported))})
 	case *MetaPropExpr:
 		// new.target parses but is unsupported, as in psychoscript: it
 		// throws a SyntaxError only when it runs.

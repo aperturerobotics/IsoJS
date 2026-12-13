@@ -507,12 +507,18 @@ func TestTypeScriptErasureAndRejections(t *testing.T) {
 		}
 	}
 
-	// Unsupported JS syntax: with statement and private class members.
+	// Unsupported JS syntax: the with statement fails to compile.
 	if _, err := Compile("with (obj) { a = 1; }", false, atoms); err == nil || err.Kind != DiagnosticUnsupportedSyntax {
 		t.Fatalf("expected UnsupportedSyntax for with statement, got %+v", err)
 	}
-	if _, err := Compile("class A { #x = 1; }", false, atoms); err == nil || err.Kind != DiagnosticUnsupportedSyntax {
-		t.Fatalf("expected UnsupportedSyntax for private class member, got %+v", err)
+
+	// A declared private name compiles and throws only when it runs, as in
+	// psychoscript; an undeclared one fails to compile.
+	if _, err := Compile("class A { #x = 1; }", false, atoms); err != nil {
+		t.Fatalf("expected private class member to compile, got %+v", err)
+	}
+	if _, err := Compile("class A { f(o) { return o.#y; } }", false, atoms); err == nil || !strings.Contains(err.Message, "Private class members") {
+		t.Fatalf("expected a private name error for an undeclared name, got %+v", err)
 	}
 }
 

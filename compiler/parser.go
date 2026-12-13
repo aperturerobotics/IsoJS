@@ -17,6 +17,7 @@ type parser struct {
 	inLoop     int
 	inSwitch   int
 	inClass    int
+	privates   []privateScope
 	inAmbient  int
 	depth      uint32
 	err        *CompileError
@@ -995,6 +996,12 @@ func (p *parser) parseClassBody() ([]ClassMember, uint32) {
 	p.expect(tokLBrace)
 	p.inClass++
 	defer func() { p.inClass-- }()
+
+	// Open the body's private name scope; closing it resolves its uses.
+	p.privates = append(p.privates, privateScope{declared: map[string]bool{}})
+	defer p.closePrivateScope()
+
+	// Parse members until the closing brace.
 	var members []ClassMember
 	for p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
 		if p.cur.kind == tokSemi {
@@ -1092,17 +1099,15 @@ func (p *parser) parseClassMember() *ClassMember {
 		}
 	}
 
-	// Reject private class members.
-	if p.cur.kind == tokPrivateIdent {
-		p.err = unsupportedAt("Private class member", p.cur.start)
-		return nil
-	}
-
-	// Parse property key (computed or static).
-	computed := false
+	// Parse property key (private, computed or static).
+	computed, private := false, false
 	var keyExpr Expr
 	var keyName string
-	if p.cur.kind == tokLBracket {
+	if p.cur.kind == tokPrivateIdent {
+		private, keyName = true, p.cur.text
+		p.privates[len(p.privates)-1].declared[keyName] = true
+		p.next()
+	} else if p.cur.kind == tokLBracket {
 		computed = true
 		p.next()
 		// Skip TS index signature [k: string]: T.
@@ -1169,6 +1174,7 @@ func (p *parser) parseClassMember() *ClassMember {
 			Kind:     kind,
 			Static:   isStatic,
 			Computed: computed,
+			Private:  private,
 			Key:      keyExpr,
 			KeyName:  keyName,
 			Method: &FuncExpr{
@@ -1208,6 +1214,7 @@ func (p *parser) parseClassMember() *ClassMember {
 		Kind:     ClassField,
 		Static:   isStatic,
 		Computed: computed,
+		Private:  private,
 		Key:      keyExpr,
 		KeyName:  keyName,
 		Value:    val,
@@ -1925,7 +1932,16 @@ func binaryPrec(k tokenKind, allowIn bool) (int, string, bool) {
 
 func (p *parser) parseBinaryExpr(allowIn bool, minPrec int) Expr {
 	// Parse binary and logical operators using precedence climbing, plus TS 'as'/'satisfies'.
-	left := p.parseUnaryExpr()
+	var left Expr
+	if inPrec, _, _ := binaryPrec(tokIn, true); p.cur.kind == tokPrivateIdent && allowIn && minPrec <= inPrec {
+		// A private name is an operand only as the left side of #x in o.
+		left = p.privateName()
+		if p.cur.kind != tokIn {
+			p.fail("Unexpected token", p.cur.start)
+		}
+	} else {
+		left = p.parseUnaryExpr()
+	}
 	if p.err != nil {
 		return nil
 	}
@@ -2090,6 +2106,10 @@ func (p *parser) parseLeftHandSideExpr() Expr {
 		switch p.cur.kind {
 		case tokDot:
 			p.next()
+			if p.cur.kind == tokPrivateIdent {
+				expr = p.privateMember(expr, false)
+				continue
+			}
 			prop := p.expectPropName()
 			expr = &MemberExpr{Sp: Span{Start: expr.Span().Start, End: prop.end},
 				Object: expr, Property: &IdentExpr{Sp: Span{Start: prop.start, End: prop.end}, Name: prop.text}}
@@ -2104,6 +2124,8 @@ func (p *parser) parseLeftHandSideExpr() Expr {
 			} else if p.cur.kind == tokLParen {
 				args, end := p.parseCallArgs()
 				expr = &CallExpr{Sp: Span{Start: expr.Span().Start, End: end}, Callee: expr, Args: args, Optional: true}
+			} else if p.cur.kind == tokPrivateIdent {
+				expr = p.privateMember(expr, true)
 			} else {
 				prop := p.expectPropName()
 				expr = &MemberExpr{Sp: Span{Start: expr.Span().Start, End: prop.end},
@@ -2170,6 +2192,10 @@ func (p *parser) parseNewExpr() Expr {
 	for p.err == nil {
 		if p.cur.kind == tokDot {
 			p.next()
+			if p.cur.kind == tokPrivateIdent {
+				callee = p.privateMember(callee, false)
+				continue
+			}
 			prop := p.expectPropName()
 			callee = &MemberExpr{Sp: Span{Start: callee.Span().Start, End: prop.end},
 				Object: callee, Property: &IdentExpr{Sp: Span{Start: prop.start, End: prop.end}, Name: prop.text}}
@@ -2285,9 +2311,6 @@ func (p *parser) parsePrimaryExpr() Expr {
 		return p.parseFuncExpr(false)
 	case tokClass:
 		return p.parseClassExpr()
-	case tokPrivateIdent:
-		p.err = unsupportedAt("Private class member", p.cur.start)
-		return nil
 	default:
 		p.fail("Unexpected token", p.cur.start)
 		return nil
@@ -2639,4 +2662,59 @@ func (p *parser) expectPropName() token {
 // isBlankSource reports whether src contains only whitespace/comments.
 func isBlankSource(src string) bool {
 	return strings.TrimSpace(src) == ""
+}
+
+// privateScope is one class body's private names: those its members declare
+// and those its code uses, with where each use starts.
+type privateScope struct {
+	declared map[string]bool
+	used     []privateUse
+}
+
+// privateUse is a private name used at byte offset at.
+type privateUse struct {
+	name string
+	at   uint32
+}
+
+// privateName consumes the private identifier at the cursor, records its use
+// in the innermost class body, and returns its node. Outside any class body
+// it fails as psychoscript's parser does.
+func (p *parser) privateName() *PrivateNameExpr {
+	tok := p.cur
+	p.next()
+	if len(p.privates) == 0 {
+		p.fail("SyntaxError: "+privateUnsupported, tok.start)
+	} else {
+		top := &p.privates[len(p.privates)-1]
+		top.used = append(top.used, privateUse{name: tok.text, at: tok.start})
+	}
+	return &PrivateNameExpr{Sp: Span{Start: tok.start, End: tok.end}, Name: tok.text}
+}
+
+// privateMember parses the private key after '.' or '?.' on obj as a computed
+// member whose key is the private name.
+func (p *parser) privateMember(obj Expr, optional bool) Expr {
+	name := p.privateName()
+	return &MemberExpr{Sp: Span{Start: obj.Span().Start, End: name.Sp.End},
+		Object: obj, Property: name, Computed: true, Optional: optional}
+}
+
+// closePrivateScope ends a class body: a used name the body doesn't declare
+// must be declared by an enclosing class body, and with none it is the parse
+// error psychoscript reports for an undeclared private name.
+func (p *parser) closePrivateScope() {
+	top := p.privates[len(p.privates)-1]
+	p.privates = p.privates[:len(p.privates)-1]
+	for _, u := range top.used {
+		if top.declared[u.name] {
+			continue
+		}
+		if len(p.privates) == 0 {
+			p.fail("SyntaxError: "+privateUnsupported, u.at)
+			return
+		}
+		outer := &p.privates[len(p.privates)-1]
+		outer.used = append(outer.used, u)
+	}
 }

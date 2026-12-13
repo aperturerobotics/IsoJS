@@ -1,0 +1,9 @@
+! 0 SyntaxError Private class members (#name) are not supported. Use a regular property instead.
+! 1 SyntaxError Private class members (#name) are not supported. Use a regular property instead.
+! 2 SyntaxError Private class members (#name) are not supported. Use a regular property instead.
+! 3 SyntaxError Private class members (#name) are not supported. Use a regular property instead.
+! 4 SyntaxError Private class members (#name) are not supported. Use a regular property instead.
+! 5 SyntaxError Private class members (#name) are not supported. Use a regular property instead.
+6 function
+end
+=> 1
