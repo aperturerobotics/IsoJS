@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"time"
 )
 
 // DefaultLocale is the host default BCP 47 locale tag when none is supplied.
@@ -742,74 +741,6 @@ func resolveFields(request *Request, resolved *DateOptions) error {
 	resolved.FractionalSecondDigits = fractional
 	resolved.TimeZoneName = zoneName
 	return nil
-}
-
-// parseTimeZone resolves an IANA time zone name or fixed UTC offset string.
-func parseTimeZone(name string) (*time.Location, error) {
-	// Reject empty names and normalize common UTC aliases.
-	// "Local" is Go's alias for the host zone, not an IANA time zone name.
-	if name == "" || name == "Local" {
-		return nil, fmt.Errorf("unknown time zone %q", name)
-	}
-	if strings.EqualFold(name, "UTC") || strings.EqualFold(name, "GMT") || name == "Z" {
-		return time.UTC, nil
-	}
-
-	// Support fixed UTC offsets such as +05:30, -04:00, +0200, or UTC+02:00.
-	if loc, ok := parseFixedOffset(name); ok {
-		return loc, nil
-	}
-
-	// Delegate IANA names to Go's tzdata loader.
-	return time.LoadLocation(name)
-}
-
-func parseFixedOffset(name string) (*time.Location, bool) {
-	// Strip optional UTC/GMT prefix for offset forms like UTC+02:00.
-	s := name
-	if strings.HasPrefix(s, "UTC") || strings.HasPrefix(s, "GMT") {
-		s = s[3:]
-	}
-	if len(s) < 3 || (s[0] != '+' && s[0] != '-') {
-		return nil, false
-	}
-	sign := 1
-	if s[0] == '-' {
-		sign = -1
-	}
-
-	// Parse HH, HHMM, or HH:MM hour and minute components.
-	rest := s[1:]
-	var hh, mm int
-	switch len(rest) {
-	case 2:
-		if !isASCIIDigit(rest) {
-			return nil, false
-		}
-		hh = int(rest[0]-'0')*10 + int(rest[1]-'0')
-	case 4:
-		if !isASCIIDigit(rest) {
-			return nil, false
-		}
-		hh = int(rest[0]-'0')*10 + int(rest[1]-'0')
-		mm = int(rest[2]-'0')*10 + int(rest[3]-'0')
-	case 5:
-		if rest[2] != ':' || !isASCIIDigit(rest[:2]) || !isASCIIDigit(rest[3:]) {
-			return nil, false
-		}
-		hh = int(rest[0]-'0')*10 + int(rest[1]-'0')
-		mm = int(rest[3]-'0')*10 + int(rest[4]-'0')
-	default:
-		return nil, false
-	}
-
-	// Reject an hour or minute out of range, and build a fixed zone for the
-	// offset.
-	if hh > 23 || mm > 59 {
-		return nil, false
-	}
-	offsetSecs := sign * (hh*3600 + mm*60)
-	return time.FixedZone(name, offsetSecs), true
 }
 
 func cloneStr(s *string) *string {

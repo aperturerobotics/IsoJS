@@ -1,4 +1,3 @@
-// known-broken: Date toLocaleDateString ignores the en-GB pattern
 const t = (f) => { try { return f() } catch (e) { return e.name + ': ' + e.message } }
 // toLocaleString on numbers, dates, arrays and bigints with locales.
 const d = new Date(Date.UTC(2021, 2, 4, 15, 6, 7))

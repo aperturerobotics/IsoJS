@@ -15,11 +15,17 @@
 //! - `calendar_data.go`: the lunar calendars' year tables and the regional calendar preferences;
 //! - `testdata/calendar.txt`: rata dice and ICU4X's fields for each in every calendar;
 //! - `testdata/calendar_resolve.txt`: tags and the calendar ICU4X's `DateTimeFormatter` resolves for each.
+//! - `datetime.bin`: the date, time and glue patterns and the year, month, weekday and day period names, read by
+//!   `datetime_data.go`;
+//! - `testdata/datetime.txt`: tags, hour cycles, field sets and instants, and ICU4X's `DateTimeFormatter` output for
+//!   each.
 //!
 //! It formats the Go files with `gofmt`, which must be on the path.
 //!
 //! The Go side ports the fallback algorithm and the formatter's symbol and digit lookups; the test data checks the
 //! port against ICU4X itself.
+
+extern crate alloc;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -54,6 +60,9 @@ mod icu {
     }
     pub mod decimal {
         pub use icu_decimal::*;
+    }
+    pub mod datetime {
+        pub use icu_datetime::*;
     }
 }
 
@@ -108,6 +117,8 @@ fn main() {
     fs::write(dir.join("calendar_data.go"), calendar_go()).expect("write calendar_data.go");
     fs::write(dir.join("testdata/calendar.txt"), calendar_test()).expect("write calendar.txt");
     fs::write(dir.join("testdata/calendar_resolve.txt"), calendar_resolve_test(&tags)).expect("write calendar_resolve.txt");
+    fs::write(dir.join("datetime.bin"), datetime_blob()).expect("write datetime.bin");
+    fs::write(dir.join("testdata/datetime.txt"), datetime_test(&tags)).expect("write datetime.txt");
 
     // Format the Go files as the repository keeps them.
     let status = std::process::Command::new("gofmt")
@@ -1142,6 +1153,456 @@ fn calendar_resolve_test(tags: &[String]) -> String {
         let lang = ls.0.try_into_tinystr().expect("language").to_string();
         let script = ls.1.try_into_tinystr().expect("script").to_string();
         emit(format!("{lang}-{script}"), &mut out);
+    }
+    out
+}
+
+/// A provider over the datetime data that can also list its identifiers.
+struct Datetimes;
+const _: () = {
+    use icu_datetime_data::*;
+    make_provider!(Datetimes);
+    impl_datetime_patterns_date_buddhist_v1!(Datetimes, ITER);
+    impl_datetime_patterns_date_chinese_v1!(Datetimes, ITER);
+    impl_datetime_patterns_date_coptic_v1!(Datetimes, ITER);
+    impl_datetime_patterns_date_dangi_v1!(Datetimes, ITER);
+    impl_datetime_patterns_date_ethiopian_v1!(Datetimes, ITER);
+    impl_datetime_patterns_date_gregorian_v1!(Datetimes, ITER);
+    impl_datetime_patterns_date_hebrew_v1!(Datetimes, ITER);
+    impl_datetime_patterns_date_indian_v1!(Datetimes, ITER);
+    impl_datetime_patterns_date_hijri_v1!(Datetimes, ITER);
+    impl_datetime_patterns_date_japanese_v1!(Datetimes, ITER);
+    impl_datetime_patterns_date_persian_v1!(Datetimes, ITER);
+    impl_datetime_patterns_date_roc_v1!(Datetimes, ITER);
+    impl_datetime_patterns_time_v1!(Datetimes, ITER);
+    impl_datetime_patterns_glue_v1!(Datetimes, ITER);
+    impl_datetime_names_year_buddhist_v1!(Datetimes, ITER);
+    impl_datetime_names_year_chinese_v1!(Datetimes, ITER);
+    impl_datetime_names_year_coptic_v1!(Datetimes, ITER);
+    impl_datetime_names_year_dangi_v1!(Datetimes, ITER);
+    impl_datetime_names_year_ethiopian_v1!(Datetimes, ITER);
+    impl_datetime_names_year_gregorian_v1!(Datetimes, ITER);
+    impl_datetime_names_year_hebrew_v1!(Datetimes, ITER);
+    impl_datetime_names_year_indian_v1!(Datetimes, ITER);
+    impl_datetime_names_year_hijri_v1!(Datetimes, ITER);
+    impl_datetime_names_year_japanese_v1!(Datetimes, ITER);
+    impl_datetime_names_year_persian_v1!(Datetimes, ITER);
+    impl_datetime_names_year_roc_v1!(Datetimes, ITER);
+    impl_datetime_names_month_buddhist_v1!(Datetimes, ITER);
+    impl_datetime_names_month_chinese_v1!(Datetimes, ITER);
+    impl_datetime_names_month_coptic_v1!(Datetimes, ITER);
+    impl_datetime_names_month_dangi_v1!(Datetimes, ITER);
+    impl_datetime_names_month_ethiopian_v1!(Datetimes, ITER);
+    impl_datetime_names_month_gregorian_v1!(Datetimes, ITER);
+    impl_datetime_names_month_hebrew_v1!(Datetimes, ITER);
+    impl_datetime_names_month_indian_v1!(Datetimes, ITER);
+    impl_datetime_names_month_hijri_v1!(Datetimes, ITER);
+    impl_datetime_names_month_japanese_v1!(Datetimes, ITER);
+    impl_datetime_names_month_persian_v1!(Datetimes, ITER);
+    impl_datetime_names_month_roc_v1!(Datetimes, ITER);
+    impl_datetime_names_weekday_v1!(Datetimes, ITER);
+    impl_datetime_names_dayperiod_v1!(Datetimes, ITER);
+};
+
+/// Writes each distinct table of marker `M` once, preceded by their count, and returns the `attribute/locale` keys
+/// with the index of their table.
+fn datetime_tables<M, F>(b: &mut Blob, write: F) -> Vec<(String, u32)>
+where
+    M: DataMarker,
+    Datetimes: DataProvider<M> + IterableDataProvider<M>,
+    F: Fn(&mut Blob, &<M::DataStruct as icu_provider::prelude::yoke::Yokeable<'_>>::Output),
+{
+    let mut seen: BTreeMap<Vec<u8>, u32> = BTreeMap::new();
+    let mut body = Blob(Vec::new());
+    let mut keys = Vec::new();
+    for id in IterableDataProvider::<M>::iter_ids(&Datetimes).expect("ids") {
+        let req = DataRequest { id: id.as_borrowed(), ..Default::default() };
+        let payload = DataProvider::<M>::load(&Datetimes, req).expect("load").payload;
+        let mut one = Blob(Vec::new());
+        write(&mut one, payload.get());
+        let n = seen.len() as u32;
+        let idx = *seen.entry(one.0.clone()).or_insert_with(|| {
+            body.0.extend_from_slice(&one.0);
+            n
+        });
+        keys.push((format!("{}/{}", id.marker_attributes.as_str(), id.locale), idx));
+    }
+    b.len(seen.len());
+    b.0.extend_from_slice(&body.0);
+    keys
+}
+
+/// Writes a key table: its count, then each key and table index.
+fn datetime_keys(b: &mut Blob, keys: Vec<(String, u32)>) {
+    b.len(keys.len());
+    for (k, v) in keys {
+        b.str(&k);
+        b.u32(v);
+    }
+}
+
+/// A field length's index: 1 to 6 for its letter count, 17 plus the override for a numeric override.
+fn field_length_idx(l: icu_datetime::provider::fields::FieldLength) -> u8 {
+    use icu_datetime::provider::fields::FieldLength::*;
+    match l {
+        One => 1,
+        Two => 2,
+        Three => 3,
+        Four => 4,
+        Five => 5,
+        Six => 6,
+        NumericOverride(o) => 17 + o as u8,
+    }
+}
+
+/// A pattern's items as bytes: a field is 0x01, its symbol letter and its length index; a fractional second is 0x02,
+/// its digit count and its length index; a literal is its UTF-8.
+fn pattern_bytes(items: impl Iterator<Item = icu_datetime::provider::pattern::PatternItem>) -> Vec<u8> {
+    use icu_datetime::provider::fields::FieldSymbol;
+    use icu_datetime::provider::pattern::PatternItem;
+    let mut out = Vec::new();
+    for item in items {
+        match item {
+            PatternItem::Field(f) => {
+                if let FieldSymbol::DecimalSecond(ds) = f.symbol {
+                    out.extend([2, ds as u8, field_length_idx(f.length)]);
+                } else {
+                    let c = char::from(f.symbol);
+                    assert!(c.is_ascii(), "field letter {c}");
+                    out.extend([1, c as u8, field_length_idx(f.length)]);
+                }
+            }
+            PatternItem::Literal(c) => {
+                assert!(c > '\u{2}', "literal {c:?}");
+                let mut buf = [0; 4];
+                out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+            }
+        }
+    }
+    out
+}
+
+/// A pattern's metadata byte, its time granularity: 0 none, 1 hours, 2 minutes, 3 seconds, 4 nanoseconds.
+fn pattern_metadata(p: &icu_datetime::provider::pattern::runtime::Pattern<'_>) -> u8 {
+    let d = format!("{:?}", p.metadata);
+    d.trim_start_matches("PatternMetadata(").trim_end_matches(')').parse().unwrap_or_else(|_| panic!("metadata {d}"))
+}
+
+/// A packed patterns table: the standard, variant 0 and variant 1 patterns, each at the long, medium and short lengths,
+/// as their metadata byte and items; a missing variant repeats the standard patterns.
+fn packed_patterns(b: &mut Blob, d: &icu_datetime::provider::packed_pattern::PackedPatterns<'_>) {
+    let builder = d.to_builder();
+    let standard = &builder.standard;
+    for variant in [Some(standard), builder.variant0.as_ref(), builder.variant1.as_ref()] {
+        let v = variant.unwrap_or(standard);
+        for p in [&v.long, &v.medium, &v.short] {
+            let p = p.other();
+            b.u8(pattern_metadata(p));
+            let items = pattern_bytes(p.items.iter());
+            b.len(items.len());
+            b.0.extend_from_slice(&items);
+        }
+    }
+}
+
+/// A single placeholder pattern as text with U+0001 where the placeholder goes; a few leap month patterns have none.
+fn single_placeholder(p: &icu_pattern::SinglePlaceholderPattern) -> String {
+    use writeable::Writeable;
+    let s = p.interpolate(["\u{1}"]).write_to_string().into_owned();
+    assert!(s.matches('\u{1}').count() <= 1, "placeholders in {s:?}");
+    s
+}
+
+/// Year names: 0 and the names by era index for fixed eras, 1 and the names by cyclic year for cyclic years.
+fn year_names(b: &mut Blob, d: &icu_datetime::provider::names::YearNames<'_>) {
+    use icu_datetime::provider::names::YearNames;
+    #[allow(unreachable_patterns)]
+    let (kind, names) = match d {
+        YearNames::FixedEras(v) => (0, v),
+        YearNames::Cyclic(v) => (1, v),
+        _ => panic!("year names {d:?}"),
+    };
+    b.u8(kind);
+    b.len(names.len());
+    names.iter().for_each(|s| b.str(s));
+}
+
+/// Month names: 0 and the names for linear names; 1 and the leap pattern for leap numeric; 2 and the leap and base
+/// offsets and patterns for leap numeric with base; 3 for numeric; 4 and the names with the leap and base patterns last
+/// for leap patterns.
+fn month_names(b: &mut Blob, d: &icu_datetime::provider::names::MonthNames<'_>) {
+    use icu_datetime::provider::names::MonthNames;
+    #[allow(unreachable_patterns)]
+    match d {
+        MonthNames::Linear(v) => {
+            b.u8(0);
+            b.len(v.len());
+            v.iter().for_each(|s| b.str(s));
+        }
+        MonthNames::LeapNumeric(p) => {
+            b.u8(1);
+            b.str(&single_placeholder(p));
+        }
+        MonthNames::LeapNumericWithBase(v) => {
+            b.u8(2);
+            b.len(v.len());
+            for t in v.iter() {
+                b.u8(t.sized as u8);
+                b.str(&single_placeholder(&t.variable));
+            }
+        }
+        MonthNames::Numeric => b.u8(3),
+        MonthNames::LeapPattern(v) => {
+            b.u8(4);
+            b.len(v.len());
+            let n = v.len();
+            for (i, s) in v.iter().enumerate() {
+                if i + 2 >= n {
+                    let p = icu_pattern::SinglePlaceholderPattern::from_ref_store(s).expect("leap pattern");
+                    b.str(&single_placeholder(p));
+                } else {
+                    b.str(s);
+                }
+            }
+        }
+        _ => panic!("month names {d:?}"),
+    }
+}
+
+/// A list of names.
+fn names_list(b: &mut Blob, v: &zerovec::VarZeroVec<'_, str>) {
+    b.len(v.len());
+    v.iter().for_each(|s| b.str(s));
+}
+
+/// The datetime blob: the magic, then for each calendar's date patterns, the time patterns, the glue patterns, each
+/// calendar's year names, each calendar's month names, the weekday names and the day period names, the distinct tables
+/// and their `attribute/locale` keys. Calendars are in the order of `DATETIME_CALENDARS`.
+fn datetime_blob() -> Vec<u8> {
+    use icu_datetime::provider::names::*;
+    use icu_datetime::provider::semantic_skeletons::*;
+    let mut b = Blob(Vec::new());
+    b.0.extend_from_slice(b"ICU4XDATETIME24\0");
+    macro_rules! section {
+        ($m:ty, $f:expr) => {{
+            let keys = datetime_tables::<$m, _>(&mut b, $f);
+            datetime_keys(&mut b, keys);
+        }};
+    }
+    macro_rules! dates {
+        ($($m:ty),*) => {$(section!($m, |b, d| packed_patterns(b, d));)*};
+    }
+    dates!(
+        DatetimePatternsDateBuddhistV1, DatetimePatternsDateChineseV1, DatetimePatternsDateCopticV1,
+        DatetimePatternsDateDangiV1, DatetimePatternsDateEthiopianV1, DatetimePatternsDateGregorianV1,
+        DatetimePatternsDateHebrewV1, DatetimePatternsDateIndianV1, DatetimePatternsDateHijriV1,
+        DatetimePatternsDateJapaneseV1, DatetimePatternsDatePersianV1, DatetimePatternsDateRocV1
+    );
+    section!(DatetimePatternsTimeV1, |b, d| packed_patterns(b, d));
+    section!(DatetimePatternsGlueV1, |b, d| {
+        use icu_datetime::provider::pattern::GenericPatternItem;
+        let mut out = Vec::new();
+        for item in d.pattern.items.iter() {
+            match item {
+                GenericPatternItem::Placeholder(n) => out.extend([1, n]),
+                GenericPatternItem::Literal(c) => {
+                    assert!(c > '\u{1}', "glue literal {c:?}");
+                    let mut buf = [0; 4];
+                    out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+                }
+            }
+        }
+        b.len(out.len());
+        b.0.extend_from_slice(&out);
+    });
+    macro_rules! years {
+        ($($m:ty),*) => {$(section!($m, |b, d| year_names(b, d));)*};
+    }
+    years!(
+        DatetimeNamesYearBuddhistV1, DatetimeNamesYearChineseV1, DatetimeNamesYearCopticV1, DatetimeNamesYearDangiV1,
+        DatetimeNamesYearEthiopianV1, DatetimeNamesYearGregorianV1, DatetimeNamesYearHebrewV1, DatetimeNamesYearIndianV1,
+        DatetimeNamesYearHijriV1, DatetimeNamesYearJapaneseV1, DatetimeNamesYearPersianV1, DatetimeNamesYearRocV1
+    );
+    macro_rules! months {
+        ($($m:ty),*) => {$(section!($m, |b, d| month_names(b, d));)*};
+    }
+    months!(
+        DatetimeNamesMonthBuddhistV1, DatetimeNamesMonthChineseV1, DatetimeNamesMonthCopticV1, DatetimeNamesMonthDangiV1,
+        DatetimeNamesMonthEthiopianV1, DatetimeNamesMonthGregorianV1, DatetimeNamesMonthHebrewV1,
+        DatetimeNamesMonthIndianV1, DatetimeNamesMonthHijriV1, DatetimeNamesMonthJapaneseV1,
+        DatetimeNamesMonthPersianV1, DatetimeNamesMonthRocV1
+    );
+    section!(DatetimeNamesWeekdayV1, |b, d| names_list(b, &d.names));
+    section!(DatetimeNamesDayperiodV1, |b, d| names_list(b, &d.names));
+    b.0
+}
+
+/// The date field sets, lengths, alignments, year styles and time precisions the test data combines, by the names the
+/// Go test reads.
+const DATETIME_DATES: &[&str] = &["-", "D", "MD", "YMD", "DE", "MDE", "YMDE", "E", "M", "YM", "Y"];
+const DATETIME_LENGTHS: &[&str] = &["-", "l", "m", "s"];
+const DATETIME_ALIGNMENTS: &[&str] = &["-", "a", "c"];
+const DATETIME_YEAR_STYLES: &[&str] = &["-", "a", "f", "e", "n"];
+const DATETIME_TIMES: &[&str] = &["-", "h", "m", "s", "s1", "s2", "s3", "s9"];
+const DATETIME_HOUR_CYCLES: &[&str] = &["-", "h11", "h12", "h23", "c12", "c24"];
+
+/// The builder a test spec names: date fields, length, alignment, year style and time precision.
+fn datetime_builder(spec: [&str; 5]) -> icu_datetime::fieldsets::builder::FieldSetBuilder {
+    use icu_datetime::fieldsets::builder::{DateFields, FieldSetBuilder};
+    use icu_datetime::options::{Alignment, Length, SubsecondDigits, TimePrecision, YearStyle};
+    let mut b = FieldSetBuilder::default();
+    b.date_fields = match spec[0] {
+        "D" => Some(DateFields::D),
+        "MD" => Some(DateFields::MD),
+        "YMD" => Some(DateFields::YMD),
+        "DE" => Some(DateFields::DE),
+        "MDE" => Some(DateFields::MDE),
+        "YMDE" => Some(DateFields::YMDE),
+        "E" => Some(DateFields::E),
+        "M" => Some(DateFields::M),
+        "YM" => Some(DateFields::YM),
+        "Y" => Some(DateFields::Y),
+        _ => None,
+    };
+    b.length = match spec[1] {
+        "l" => Some(Length::Long),
+        "m" => Some(Length::Medium),
+        "s" => Some(Length::Short),
+        _ => None,
+    };
+    b.alignment = match spec[2] {
+        "a" => Some(Alignment::Auto),
+        "c" => Some(Alignment::Column),
+        _ => None,
+    };
+    b.year_style = match spec[3] {
+        "a" => Some(YearStyle::Auto),
+        "f" => Some(YearStyle::Full),
+        "e" => Some(YearStyle::WithEra),
+        "n" => Some(YearStyle::NoEra),
+        _ => None,
+    };
+    b.time_precision = match spec[4] {
+        "h" => Some(TimePrecision::Hour),
+        "m" => Some(TimePrecision::Minute),
+        "s" => Some(TimePrecision::Second),
+        "s1" => Some(TimePrecision::Subsecond(SubsecondDigits::S1)),
+        "s2" => Some(TimePrecision::Subsecond(SubsecondDigits::S2)),
+        "s3" => Some(TimePrecision::Subsecond(SubsecondDigits::S3)),
+        "s9" => Some(TimePrecision::Subsecond(SubsecondDigits::S9)),
+        _ => None,
+    };
+    b
+}
+
+/// ICU4X's output for a tag, an hour cycle preference, a builder spec and an instant in UTC, as psychoscript's
+/// format_with_clock formats it, or `ERR build` when the builder doesn't build.
+fn datetime_format(tag: &str, hc: &str, spec: [&str; 5], ms: i64) -> String {
+    use icu_datetime::input::{TimeZone, UtcOffset, ZonedDateTime};
+    use icu_datetime::preferences::HourCycle;
+    use icu_time::zone::ZoneNameTimestamp;
+    let locale: Locale = tag.parse().expect("tag");
+    let mut prefs = DateTimeFormatterPreferences::from(&locale);
+    match hc {
+        "h11" => prefs.hour_cycle = Some(HourCycle::H11),
+        "h12" => prefs.hour_cycle = Some(HourCycle::H12),
+        "h23" => prefs.hour_cycle = Some(HourCycle::H23),
+        "c12" => prefs.hour_cycle = Some(HourCycle::Clock12),
+        "c24" => prefs.hour_cycle = Some(HourCycle::Clock24),
+        _ => {}
+    }
+    let Ok(fset) = datetime_builder(spec).build_composite() else {
+        return "ERR build".to_owned();
+    };
+    let Ok(formatter) = DateTimeFormatter::try_new(prefs, fset) else {
+        return "ERR load".to_owned();
+    };
+    let base = ZonedDateTime::from_epoch_milliseconds_and_utc_offset(ms, UtcOffset::zero());
+    let zone = TimeZone::from_iana_id("UTC")
+        .with_offset(Some(UtcOffset::zero()))
+        .with_zone_name_timestamp(ZoneNameTimestamp::from_epoch_seconds(ms.div_euclid(1000)));
+    let input = ZonedDateTime { date: base.date, time: base.time, zone };
+    formatter.format(&input).to_string()
+}
+
+/// The locales every calendar and field set combination is tried with.
+const DATETIME_LOCALES: &[&str] = &[
+    "en", "en-US", "en-GB", "de", "fr", "ja", "zh", "zh-Hant", "ko", "ar", "ar-EG", "fa", "he", "hi", "th", "ru",
+    "es-419", "pt-BR", "am", "bn", "my", "km", "ur", "vi", "sr-Latn", "und", "en-u-nu-arab", "ja-JP-u-rg-uszzzz",
+    "en-u-hc-h11", "fr-CA", "ta", "lo", "mr", "ne", "ckb", "ps", "uz-Arab", "en-IN",
+];
+
+/// Tags, hour cycles, field set specs, instants and ICU4X's output for each: every calendar and spec with a few
+/// locales, the whole spec grid in English, and random specs with every test tag.
+fn datetime_test(tags: &[String]) -> String {
+    let mut rng = Rand(0xDA7E_F0E3);
+    let mut out = String::new();
+    let span: i64 = 8_640_000_000_000_000;
+    let modern = (iso_rd(1900, 1, 1) - iso_rd(1970, 1, 1)) * 86_400_000;
+    let instant = |rng: &mut Rand| -> i64 {
+        match rng.below(4) {
+            0 => rng.next() as i64 % span,
+            1 => rng.next() as i64 % 100_000_000_000_000,
+            _ => modern + (rng.next() % 6_000_000_000_000) as i64,
+        }
+    };
+    // Random specs, keeping about one in eight that doesn't build.
+    let spec = |rng: &mut Rand| -> [&'static str; 5] {
+        loop {
+            let s = [
+                DATETIME_DATES[rng.below(DATETIME_DATES.len())],
+                DATETIME_LENGTHS[rng.below(DATETIME_LENGTHS.len())],
+                DATETIME_ALIGNMENTS[rng.below(DATETIME_ALIGNMENTS.len())],
+                DATETIME_YEAR_STYLES[rng.below(DATETIME_YEAR_STYLES.len())],
+                DATETIME_TIMES[rng.below(DATETIME_TIMES.len())],
+            ];
+            if datetime_builder(s).build_composite().is_ok() || rng.below(8) == 0 {
+                return s;
+            }
+        }
+    };
+    let row = |tag: &str, hc: &str, s: [&str; 5], ms: i64, out: &mut String| {
+        writeln!(out, "{tag}\t{hc}\t{}\t{ms}\t{}", s.join(" "), datetime_format(tag, hc, s, ms)).unwrap_or(());
+    };
+
+    // The whole grid in English, and the grid's field sets that build in the Japanese calendar before the eras.
+    for d in DATETIME_DATES {
+        for l in DATETIME_LENGTHS {
+            for a in DATETIME_ALIGNMENTS {
+                for y in DATETIME_YEAR_STYLES {
+                    for t in DATETIME_TIMES {
+                        let s = [*d, *l, *a, *y, *t];
+                        row("en", "-", s, 1_614_870_367_089, &mut out);
+                        if datetime_builder(s).build_composite().is_ok() {
+                            row("en-u-ca-japanese", "-", s, -61_000_000_000_000, &mut out);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Every locale, calendar and hour cycle with random specs and instants.
+    for base in DATETIME_LOCALES {
+        for &(ca, _) in CALENDARS.iter().chain([("iso8601", AnyCalendarKind::Iso), ("islamic", AnyCalendarKind::Iso)].iter()) {
+            let tag = if base.contains("-u-") { format!("{base}-ca-{ca}") } else { format!("{base}-u-ca-{ca}") };
+            for _ in 0..12 {
+                let s = spec(&mut rng);
+                let ms = instant(&mut rng);
+                let hc = DATETIME_HOUR_CYCLES[rng.below(DATETIME_HOUR_CYCLES.len())];
+                row(&tag, hc, s, ms, &mut out);
+            }
+        }
+    }
+
+    // Every test tag with random specs, hour cycles and instants.
+    for tag in tags {
+        for _ in 0..4 {
+            let s = spec(&mut rng);
+            let ms = instant(&mut rng);
+            let hc = DATETIME_HOUR_CYCLES[rng.below(DATETIME_HOUR_CYCLES.len())];
+            row(tag, hc, s, ms, &mut out);
+        }
     }
     out
 }

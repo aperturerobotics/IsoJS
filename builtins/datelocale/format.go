@@ -1,10 +1,13 @@
 package datelocale
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"strings"
 	"time"
+
+	"github.com/aperturerobotics/isojs/locale/cldr"
 )
 
 // ClockProvider supplies a custom UTC offset in milliseconds for an instant
@@ -133,67 +136,207 @@ func Format(t float64, tags []string, options *DateOptions) (string, error) {
 	return FormatWithClock(t, tags, options, nil)
 }
 
-// FormatWithClock formats instant t using clock's UTC offset when options does
-// not specify an explicit TimeZone.
+// FormatWithClock formats instant t as ICU4X's DateTimeFormatter does for the
+// options, using clock's UTC offset when options names no TimeZone.
 func FormatWithClock(t float64, tags []string, options *DateOptions, clock ClockProvider) (string, error) {
-	// Return "Invalid Date" for non-finite timestamps.
-	if math.IsNaN(t) || math.IsInf(t, 0) {
-		return "Invalid Date", nil
+	// Resolve the zone, then project the clipped instant into it.
+	tag, err := LocaleOf(tags)
+	if err != nil || tag == "" {
+		tag = "en-US"
 	}
-
-	// Resolve time zone and project the clipped timestamp into that zone.
-	loc, zoneName, err := resolveLocation(options.TimeZone, t, clock)
+	offset, zoneName, err := resolveZone(options.TimeZone, t, clock)
 	if err != nil {
 		return "", err
 	}
-	ms := timeClipMs(t)
-	inst := time.UnixMilli(ms).In(loc)
-
-	// Handle the standalone 2-digit Gregorian/ISO8601 year fast path.
-	if s, ok := formatTwoDigitYearAlone(options, inst); ok {
+	if math.IsNaN(t) || math.IsInf(t, 0) {
+		return "Invalid Date", nil
+	}
+	in := cldr.DateTimeFromEpochMillis(timeClipMs(t) + int64(offset)*1000)
+	if s, ok := formatTwoDigitYearAlone(options, tag, in); ok {
 		return s, nil
 	}
 
-	// Format either style presets or explicit component fields.
-	locale, _ := LocaleOf(tags)
-	var out string
-	if options.DateStyle != 0 || options.TimeStyle != 0 {
-		out = formatStyled(inst, locale, zoneName, options)
-	} else {
-		out = formatComponents(inst, locale, zoneName, options)
+	// Build the field set, then the formatter, falling back to plain en-US
+	// when the locale's data cannot build one.
+	b, zone := fieldSet(options, cldr.CalendarISO.FromRataDie(in.RataDie).ExtendedYear)
+	f, err := cldr.NewDateTimeFormatter(tag, preferences(options), b)
+	if errors.Is(err, cldr.ErrDatetimeData) {
+		f, err = cldr.NewDateTimeFormatter("en-US", cldr.DateTimePrefs{}, b)
 	}
-	return strings.ReplaceAll(out, " ", " "), nil
+	if err != nil {
+		return "Invalid Date", nil
+	}
+	out := f.Format(in)
+	if zone != 0 {
+		// TODO(phase 3): format zones with ICU4X's zone data and glue.
+		out += " " + formatZone(offset, zoneName, zone)
+	}
+	return strings.ReplaceAll(out, "\u202f", " "), nil
 }
 
-func resolveLocation(tzName *string, t float64, clock ClockProvider) (*time.Location, string, error) {
-	// Explicit timeZone option takes precedence.
+// preferences are the formatter preferences the options override: the
+// calendar and the hour cycle, hour12 winning over hourCycle.
+func preferences(o *DateOptions) cldr.DateTimePrefs {
+	var p cldr.DateTimePrefs
+	if o.Calendar != nil {
+		p.Calendar, _ = CalendarAlgorithm(*o.Calendar)
+	}
+	switch {
+	case o.Hour12 != nil && *o.Hour12:
+		p.HourCycle = cldr.HourCycleClock12
+	case o.Hour12 != nil:
+		p.HourCycle = cldr.HourCycleClock24
+	case o.HourCycle == HourCycleH11:
+		p.HourCycle = cldr.HourCycleH11
+	case o.HourCycle == HourCycleH12:
+		p.HourCycle = cldr.HourCycleH12
+	case o.HourCycle == HourCycleH23, o.HourCycle == HourCycleH24:
+		// ICU4X has no h24; its closest 24-hour cycle is h23.
+		p.HourCycle = cldr.HourCycleH23
+	}
+	return p
+}
+
+// cldrDateFields maps DateFields to the formatter's field sets.
+var cldrDateFields = [...]cldr.DateFields{
+	DateFieldsNone: cldr.DateNone,
+	DateFieldsY:    cldr.DateY,
+	DateFieldsM:    cldr.DateM,
+	DateFieldsYM:   cldr.DateYM,
+	DateFieldsD:    cldr.DateD,
+	DateFieldsMD:   cldr.DateMD,
+	DateFieldsYMD:  cldr.DateYMD,
+	DateFieldsE:    cldr.DateE,
+	DateFieldsDE:   cldr.DateDE,
+	DateFieldsMDE:  cldr.DateMDE,
+	DateFieldsYMDE: cldr.DateYMDE,
+}
+
+// fieldSet is the formatter's field set for the options and the zone name
+// style to append, isoYear picking the numeric year style.
+func fieldSet(o *DateOptions, isoYear int64) (cldr.FieldSetBuilder, TimeZoneName) {
+	// Styles have their own field sets.
+	if o.DateStyle != 0 || o.TimeStyle != 0 {
+		return styleFieldSet(o)
+	}
+
+	// The length follows the longest name requested.
+	var b cldr.FieldSetBuilder
+	df := SelectDateFields(o.Era != 0, o.Year != 0, o.Month != 0, o.Day != 0, o.Weekday != 0)
+	switch {
+	case o.Month == MonthLong || o.Weekday == WidthLong || o.DayPeriod == WidthLong:
+		b.Length = cldr.LengthLong
+	case o.Month == MonthShort || o.Month == MonthNarrow || o.Weekday != 0 || o.DayPeriod != 0:
+		b.Length = cldr.LengthMedium
+	case o.Month != 0:
+		b.Length = cldr.LengthShort
+	}
+
+	// Two-digit fields align in columns.
+	if o.Month == MonthTwoDigit || o.Day == DigitsTwoDigit || o.Hour == DigitsTwoDigit {
+		b.Alignment = cldr.AlignmentColumn
+	}
+
+	// The year style follows the era and year options.
+	switch {
+	case o.Era != 0:
+		b.YearStyle = cldr.YearStyleWithEra
+	case o.Year == DigitsNumeric && isoYear >= 1000:
+		// ICU4X's Full shows an era under year 1000 and NoEra shortens the
+		// present century; the reference shows neither.
+		b.YearStyle = cldr.YearStyleFull
+	case o.Year == DigitsNumeric:
+		b.YearStyle = cldr.YearStyleNoEra
+	case o.Year == DigitsTwoDigit:
+		b.YearStyle = cldr.YearStyleAuto
+	}
+
+	// The time precision is the smallest unit requested.
+	switch {
+	case o.FractionalSecondDigits != 0:
+		b.Time = cldr.TimeSubsecond + cldr.TimePrecision(min(o.FractionalSecondDigits, 3))
+	case o.Second != 0:
+		b.Time = cldr.TimeSecond
+	case o.Minute != 0:
+		b.Time = cldr.TimeMinute
+	case o.Hour != 0 || o.DayPeriod != 0:
+		b.Time = cldr.TimeHour
+	}
+
+	// ICU4X cannot combine a year, month or year-month with a time or zone;
+	// widen it to year, month and day as the reference's field bag does.
+	if df.IsCalendarPeriod() && (b.Time != cldr.TimeNone || o.TimeZoneName != 0) {
+		df = DateFieldsYMD
+	}
+	b.Date = cldrDateFields[df]
+	return b, o.TimeZoneName
+}
+
+// styleFieldSet is the field set of dateStyle and timeStyle.
+func styleFieldSet(o *DateOptions) (cldr.FieldSetBuilder, TimeZoneName) {
+	// The date style picks the date fields, length and year style.
+	var b cldr.FieldSetBuilder
+	switch o.DateStyle {
+	case StyleFull:
+		b.Length, b.Date, b.YearStyle = cldr.LengthLong, cldr.DateYMDE, cldr.YearStyleFull
+	case StyleLong:
+		b.Length, b.Date, b.YearStyle = cldr.LengthLong, cldr.DateYMD, cldr.YearStyleFull
+	case StyleMedium:
+		b.Length, b.Date, b.YearStyle = cldr.LengthMedium, cldr.DateYMD, cldr.YearStyleFull
+	case StyleShort:
+		b.Length, b.Date, b.YearStyle = cldr.LengthShort, cldr.DateYMD, cldr.YearStyleAuto
+	}
+
+	// The time style picks the precision and zone name.
+	var zone TimeZoneName
+	switch o.TimeStyle {
+	case StyleFull:
+		b.Time, zone = cldr.TimeSecond, TZLong
+	case StyleLong:
+		b.Time, zone = cldr.TimeSecond, TZShort
+	case StyleMedium:
+		b.Time = cldr.TimeSecond
+	case StyleShort:
+		b.Time = cldr.TimeMinute
+	}
+	return b, zone
+}
+
+// resolveZone returns the UTC offset in seconds at t and the zone's name:
+// the timeZone option's, else clock's, else the host's.
+func resolveZone(tzName *string, t float64, clock ClockProvider) (int, string, error) {
+	// The instant in whole seconds, clamped as psychoscript does.
+	secs := int64(math.Max(-maxEpochSecs, math.Min(maxEpochSecs, math.Floor(t/1000.0))))
+	if math.IsNaN(t) {
+		secs = 0
+	}
 	if tzName != nil {
 		loc, err := parseTimeZone(*tzName)
 		if err != nil {
-			return nil, "", fmt.Errorf("invalid time zone: %s", *tzName)
+			return 0, "", fmt.Errorf("invalid time zone: %s", *tzName)
 		}
-		return loc, *tzName, nil
+		_, offset := time.Unix(secs, 0).In(loc).Zone()
+		return utcOffset(offset), *tzName, nil
 	}
-
-	// Fall back to the run clock's UTC offset when supplied.
+	var offset int
 	if clock != nil {
-		offsetMs := clock.UTCOffsetMs(t)
-		offsetSecs := int(math.Round(offsetMs / 1000.0))
-		if offsetSecs == 0 {
-			return time.UTC, "UTC", nil
-		}
-		name := formatOffsetShort(offsetSecs)
-		return time.FixedZone(name, offsetSecs), name, nil
+		offset = int(math.Round(clock.UTCOffsetMs(t) / 1000.0))
+	} else {
+		_, offset = time.Unix(secs, 0).In(time.Local).Zone()
 	}
+	if offset = utcOffset(offset); offset == 0 {
+		return 0, "UTC", nil
+	}
+	return offset, "", nil
+}
 
-	// Otherwise use the host's local zone, naming zero-offset UTC explicitly.
-	secs := int64(math.Max(-maxEpochSecs, math.Min(maxEpochSecs, math.Floor(t/1000.0))))
-	localInst := time.Unix(secs, 0).In(time.Local)
-	name, offset := localInst.Zone()
-	if offset == 0 {
-		return time.UTC, "UTC", nil
+// utcOffset is an offset as ICU4X's UtcOffset holds it: zero when it is
+// beyond 18 hours, as UtcOffset::try_from_seconds rejects it.
+func utcOffset(secs int) int {
+	if secs > 18*3600 || secs < -18*3600 {
+		return 0
 	}
-	return time.Local, name, nil
+	return secs
 }
 
 func timeClipMs(t float64) int64 {
@@ -203,8 +346,12 @@ func timeClipMs(t float64) int64 {
 	return int64(math.Trunc(t))
 }
 
-func formatTwoDigitYearAlone(o *DateOptions, inst time.Time) (string, bool) {
-	// Match standalone { year: "2-digit" } with no other date/time/style options.
+// formatTwoDigitYearAlone formats { year: "2-digit" } on its own. The
+// reference always prints two digits but ICU4X's field sets print the year
+// alone in full, so this writes the "yy" pattern in the Gregorian calendar
+// with the locale's digits, for the Gregorian and ISO calendars.
+func formatTwoDigitYearAlone(o *DateOptions, tag string, in cldr.DateTimeInput) (string, bool) {
+	// Only the year alone takes this path.
 	if o.Kind == KindTime || o.Year != DigitsTwoDigit ||
 		o.Era != 0 || o.Month != 0 || o.Day != 0 || o.Weekday != 0 ||
 		o.DayPeriod != 0 || o.Hour != 0 || o.Minute != 0 || o.Second != 0 ||
@@ -212,294 +359,43 @@ func formatTwoDigitYearAlone(o *DateOptions, inst time.Time) (string, bool) {
 		o.DateStyle != 0 || o.TimeStyle != 0 {
 		return "", false
 	}
-
-	// Restrict to Gregorian or ISO 8601 calendars (the default when unset).
+	prefs := cldr.ParseCalendarPrefs(tag)
 	if o.Calendar != nil {
-		cal, ok := CalendarAlgorithm(*o.Calendar)
-		if ok && cal != "gregory" && cal != "iso8601" {
-			return "", false
+		if a, ok := CalendarAlgorithm(*o.Calendar); ok {
+			prefs.Algorithm = a
 		}
 	}
-	y := inst.Year() % 100
-	if y < 0 {
-		y = -y
+	if c := prefs.Resolve(); c != cldr.CalendarGregorian && c != cldr.CalendarISO {
+		return "", false
 	}
-	return fmt.Sprintf("%02d", y), true
+	l, nu := cldr.ParseLocale(tag)
+	_, digits := cldr.Decimal(l, nu)
+	y := cldr.CalendarGregorian.FromRataDie(in.RataDie).Year % 100
+	return string([]rune{digits[y/10], digits[y%10]}), true
 }
 
-func formatStyled(inst time.Time, locale, zoneName string, o *DateOptions) string {
-	// Format dateStyle and timeStyle parts independently, then join.
-	var parts []string
-	if o.DateStyle != 0 {
-		parts = append(parts, formatDateStyle(inst, o.DateStyle))
-	}
-	if o.TimeStyle != 0 {
-		parts = append(parts, formatTimeStyle(inst, zoneName, o))
-	}
-	if len(parts) == 2 && (o.DateStyle == StyleFull || o.DateStyle == StyleLong) {
-		return parts[0] + " at " + parts[1]
-	}
-	return strings.Join(parts, ", ")
-}
-
-func formatDateStyle(inst time.Time, style Style) string {
-	switch style {
-	case StyleFull:
-		return inst.Format("Monday, January 2, 2006")
-	case StyleLong:
-		return inst.Format("January 2, 2006")
-	case StyleMedium:
-		return inst.Format("Jan 2, 2006")
-	case StyleShort:
-		return fmt.Sprintf("%d/%d/%02d", int(inst.Month()), inst.Day(), inst.Year()%100)
-	default:
-		return ""
-	}
-}
-
-func formatTimeStyle(inst time.Time, zoneName string, o *DateOptions) string {
-	// Derive time precision and zone suffix from timeStyle.
-	withSec := o.TimeStyle != StyleShort
-	timeStr := formatTimeValue(inst, DigitsNumeric, DigitsNumeric, boolDigits(withSec), 0, o)
-	switch o.TimeStyle {
-	case StyleFull:
-		return timeStr + " " + formatZone(inst, zoneName, TZLong)
-	case StyleLong:
-		return timeStr + " " + formatZone(inst, zoneName, TZShort)
-	default:
-		return timeStr
-	}
-}
-
-func formatComponents(inst time.Time, locale, zoneName string, o *DateOptions) string {
-	// Determine date field set and widen calendar-period sets when combined with time/zone.
-	df := SelectDateFields(o.Era != 0, o.Year != 0, o.Month != 0, o.Day != 0, o.Weekday != 0)
-	hasTime := o.Hour != 0 || o.Minute != 0 || o.Second != 0 || o.FractionalSecondDigits != 0 || o.DayPeriod != 0
-	if df.IsCalendarPeriod() && (hasTime || o.TimeZoneName != 0) {
-		df = DateFieldsYMD
-	}
-
-	// Assemble date, time, and time-zone segments.
-	var parts []string
-	if df != DateFieldsNone {
-		parts = append(parts, formatDatePart(inst, df, o))
-	}
-	if hasTime {
-		parts = append(parts, formatTimeValue(inst, o.Hour, o.Minute, o.Second, o.FractionalSecondDigits, o))
-	}
-	out := strings.Join(parts, ", ")
-	if o.TimeZoneName != 0 {
-		z := formatZone(inst, zoneName, o.TimeZoneName)
-		if out != "" {
-			out += " " + z
-		} else {
-			out = z
-		}
-	}
-	return out
-}
-
-func formatDatePart(inst time.Time, df DateFields, o *DateOptions) string {
-	// Format numeric slash dates when month is numeric/2-digit and no weekday/era is shown.
-	isNumericMonth := o.Month == MonthNumeric || o.Month == MonthTwoDigit || o.Month == 0
-	if df == DateFieldsYMD && isNumericMonth && o.Era == 0 {
-		m := formatMonthValue(inst, defaultMonth(o.Month))
-		d := formatDayValue(inst, defaultDigits(o.Day))
-		y := formatYearValue(inst, defaultDigits(o.Year))
-		return m + "/" + d + "/" + y
-	}
-
-	// Build textual date representation for all other combinations.
-	var segs []string
-	if o.Weekday != 0 {
-		segs = append(segs, formatWeekdayValue(inst, o.Weekday))
-	}
-	var md []string
-	if df == DateFieldsM || df == DateFieldsYM || df == DateFieldsMD || df == DateFieldsYMD || df == DateFieldsMDE || df == DateFieldsYMDE {
-		md = append(md, formatMonthValue(inst, defaultMonth(o.Month)))
-	}
-	if df == DateFieldsD || df == DateFieldsMD || df == DateFieldsYMD || df == DateFieldsDE || df == DateFieldsMDE || df == DateFieldsYMDE {
-		md = append(md, formatDayValue(inst, defaultDigits(o.Day)))
-	}
-	if len(md) > 0 {
-		segs = append(segs, strings.Join(md, " "))
-	}
-
-	// Append year and optional era suffix.
-	if df == DateFieldsY || df == DateFieldsYM || df == DateFieldsYMD || df == DateFieldsYMDE {
-		y := formatYearValue(inst, defaultDigits(o.Year))
-		if o.Era != 0 {
-			y += " " + formatEraValue(inst, o.Era)
-		}
-		segs = append(segs, y)
-	}
-	return strings.Join(segs, ", ")
-}
-
-func formatTimeValue(inst time.Time, hour, minute, second Digits, frac uint8, o *DateOptions) string {
-	// Resolve effective 12-hour vs 24-hour cycle.
-	use12, hc := resolveEffectiveClock(o)
-	h24 := inst.Hour()
-	var hVal int
-	var suffix string
-
-	// Choose AM or PM and the hour value for a 12-hour clock, or the hour value
-	// for a 24-hour clock.
-	if use12 {
-		if h24 < 12 {
-			suffix = " AM"
-		} else {
-			suffix = " PM"
-		}
-		hVal = h24 % 12
-		if hc != HourCycleH11 && hVal == 0 {
-			hVal = 12
-		}
-	} else {
-		hVal = h24
-		if hc == HourCycleH24 && hVal == 0 {
-			hVal = 24
-		}
-	}
-
-	// Format requested time components (hour, minute, second, fractional seconds).
-	var cols []string
-	if hour != 0 || o.DayPeriod != 0 {
-		if hour == DigitsTwoDigit || (!use12 && hour != 0) {
-			cols = append(cols, fmt.Sprintf("%02d", hVal))
-		} else {
-			cols = append(cols, fmt.Sprintf("%d", hVal))
-		}
-	}
-	if minute != 0 {
-		cols = append(cols, fmt.Sprintf("%02d", inst.Minute()))
-	}
-	if second != 0 || frac != 0 {
-		s := fmt.Sprintf("%02d", inst.Second())
-		if frac > 0 {
-			ms := inst.Nanosecond() / 1_000_000
-			fracStr := fmt.Sprintf("%03d", ms)
-			s += "." + fracStr[:frac]
-		}
-		cols = append(cols, s)
-	}
-	return strings.Join(cols, ":") + suffix
-}
-
-func resolveEffectiveClock(o *DateOptions) (bool, HourCycle) {
-	if o.Hour12 != nil {
-		if *o.Hour12 {
-			return true, HourCycleH12
-		}
-		return false, HourCycleH23
-	}
-	switch o.HourCycle {
-	case HourCycleH11:
-		return true, HourCycleH11
-	case HourCycleH12:
-		return true, HourCycleH12
-	case HourCycleH23:
-		return false, HourCycleH23
-	case HourCycleH24:
-		return false, HourCycleH24
-	default:
-		return true, HourCycleH12
-	}
-}
-
-func formatWeekdayValue(inst time.Time, w Width) string {
-	switch w {
-	case WidthNarrow:
-		return inst.Weekday().String()[:1]
-	case WidthShort:
-		return inst.Format("Mon")
-	default:
-		return inst.Format("Monday")
-	}
-}
-
-func formatMonthValue(inst time.Time, m Month) string {
-	switch m {
-	case MonthTwoDigit:
-		return fmt.Sprintf("%02d", int(inst.Month()))
-	case MonthNumeric:
-		return fmt.Sprintf("%d", int(inst.Month()))
-	case MonthNarrow:
-		return inst.Month().String()[:1]
-	case MonthShort:
-		return inst.Format("Jan")
-	case MonthLong:
-		return inst.Format("January")
-	default:
-		return fmt.Sprintf("%d", int(inst.Month()))
-	}
-}
-
-func formatDayValue(inst time.Time, d Digits) string {
-	if d == DigitsTwoDigit {
-		return fmt.Sprintf("%02d", inst.Day())
-	}
-	return fmt.Sprintf("%d", inst.Day())
-}
-
-func formatYearValue(inst time.Time, y Digits) string {
-	// Convert astronomical year <= 0 to positive BC year and format to requested width.
-	yr := inst.Year()
-	if yr <= 0 {
-		yr = 1 - yr
-	}
-	if y == DigitsTwoDigit {
-		return fmt.Sprintf("%02d", yr%100)
-	}
-	return fmt.Sprintf("%d", yr)
-}
-
-func formatEraValue(inst time.Time, w Width) string {
-	ad := inst.Year() > 0
-	switch w {
-	case WidthNarrow:
-		if ad {
-			return "A"
-		}
-		return "B"
-	case WidthLong:
-		if ad {
-			return "Anno Domini"
-		}
-		return "Before Christ"
-	default:
-		if ad {
-			return "AD"
-		}
-		return "BC"
-	}
-}
-
-func formatZone(inst time.Time, zoneName string, kind TimeZoneName) string {
-	abbr, offset := inst.Zone()
+// formatZone writes a zone name for an offset in seconds as the en-US
+// reference does.
+func formatZone(offset int, zoneName string, kind TimeZoneName) string {
 	switch kind {
 	case TZShortOffset:
 		return formatOffsetShort(offset)
 	case TZLongOffset:
 		return formatOffsetLong(offset)
 	case TZLong, TZLongGeneric:
-		if zoneName != "" {
-			return zoneName
+		if zoneName == "UTC" {
+			return "Coordinated Universal Time"
 		}
-		return abbr
-	default:
-		if abbr != "" {
-			return abbr
+	case TZShort, TZShortGeneric:
+		if zoneName == "UTC" {
+			return "UTC"
 		}
-		return formatOffsetShort(offset)
 	}
+	return formatOffsetShort(offset)
 }
 
 func formatOffsetShort(offsetSecs int) string {
 	// Render compact GMT offset without leading hour zero or zero minutes.
-	if offsetSecs == 0 {
-		return "GMT"
-	}
 	sign := "+"
 	if offsetSecs < 0 {
 		sign = "-"
@@ -515,9 +411,6 @@ func formatOffsetShort(offsetSecs int) string {
 
 func formatOffsetLong(offsetSecs int) string {
 	// Render padded GMT±HH:MM offset.
-	if offsetSecs == 0 {
-		return "GMT"
-	}
 	sign := "+"
 	if offsetSecs < 0 {
 		sign = "-"
@@ -526,25 +419,4 @@ func formatOffsetLong(offsetSecs int) string {
 	h := offsetSecs / 3600
 	m := (offsetSecs % 3600) / 60
 	return fmt.Sprintf("GMT%s%02d:%02d", sign, h, m)
-}
-
-func defaultMonth(m Month) Month {
-	if m == 0 {
-		return MonthNumeric
-	}
-	return m
-}
-
-func defaultDigits(d Digits) Digits {
-	if d == 0 {
-		return DigitsNumeric
-	}
-	return d
-}
-
-func boolDigits(on bool) Digits {
-	if on {
-		return DigitsNumeric
-	}
-	return 0
 }

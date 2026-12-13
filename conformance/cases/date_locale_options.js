@@ -1,4 +1,3 @@
-// known-broken: Date toLocaleString narrow widths, zone names, calendars and locales
 const t = (f) => { try { return f() } catch (e) { return e.name + ': ' + e.message } }
 // Date.prototype.toLocaleString, toLocaleDateString and toLocaleTimeString
 // with styles, fields, hour cycles, calendars and time zone names.

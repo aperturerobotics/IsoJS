@@ -19,11 +19,15 @@ icu_collections = { version = "=2.4.0", features = ["serde"] }
 icu_decimal = "=2.4.0"
 icu_decimal_data = "=2.4.0"
 icu_datetime = "=2.4.0"
+icu_datetime_data = "=2.4.0"
 icu_locale_core = "=2.4.0"
 icu_locale_fallback = "=2.4.0"
 icu_locale_fallback_data = "=2.4.0"
 icu_normalizer = "=2.4.0"
+icu_pattern = "=0.5.1"
 icu_provider = { version = "=2.4.0", features = ["baked"] }
+icu_time = "=2.4.0"
+writeable = "0.6"
 zerovec = "0.11"
 
 [profile.release]
