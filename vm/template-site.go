@@ -6,4 +6,7 @@ type TemplateSite struct {
 	Cooked []string
 	// Raw is the template strings as written.
 	Raw []string
+	// Invalid marks the parts with an invalid escape, which cook to
+	// undefined; nil marks none.
+	Invalid []bool
 }

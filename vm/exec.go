@@ -2256,6 +2256,9 @@ func (v *Vm) templateObject(i int) Value {
 	cooked := make([]Value, len(site.Cooked))
 	for j, s := range site.Cooked {
 		cooked[j] = v.StrVal(s)
+		if j < len(site.Invalid) && site.Invalid[j] {
+			cooked[j] = UndefValue()
+		}
 	}
 	raw := make([]Value, len(site.Raw))
 	for j, s := range site.Raw {

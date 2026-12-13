@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -21,6 +22,14 @@ type parser struct {
 	inAmbient  int
 	depth      uint32
 	err        *CompileError
+	// strict reports that the code being read is strict mode code.
+	strict bool
+	// legacySeen records that a legacy octal literal was read since the
+	// current directive prologue began.
+	legacySeen bool
+	// labelFunc reports that a function declaration may be the body of a
+	// label the next statement starts; parseStmt resets it.
+	labelFunc bool
 }
 
 type parserState struct {
@@ -35,6 +44,7 @@ func newParser(src string, typescript, syncModule bool) *parser {
 		lex:        newLexer(src),
 		typescript: typescript,
 		syncModule: syncModule,
+		labelFunc:  true,
 	}
 	p.next()
 	return p
@@ -58,6 +68,14 @@ func (p *parser) next() token {
 	p.cur = p.lex.nextToken()
 	if p.lex.err != nil && p.err == nil {
 		p.err = p.lex.err
+	}
+
+	// Strict code has no legacy octal literal.
+	if prev.legacy {
+		p.legacySeen = true
+		if p.strict {
+			p.fail("Octal literals are not allowed in strict mode", prev.start)
+		}
 	}
 	return prev
 }
@@ -142,16 +160,7 @@ func (p *parser) allowAwaitOp() bool {
 func (p *parser) parseProgram() (*ProgramAST, *CompileError) {
 	// Parse top-level statements until EOF or first error.
 	start := p.cur.start
-	var body []Stmt
-	for p.cur.kind != tokEOF && p.err == nil {
-		st := p.parseStmt()
-		if p.err != nil {
-			return nil, p.err
-		}
-		if st != nil {
-			body = append(body, st)
-		}
-	}
+	body, _ := p.parseStmtList(tokEOF, true)
 	if p.err != nil {
 		return nil, p.err
 	}
@@ -168,6 +177,8 @@ func (p *parser) parseStmt() Stmt {
 		return nil
 	}
 	defer p.leave()
+	labelFunc := p.labelFunc
+	p.labelFunc = true
 
 	// Reject decorators immediately: JS mode reports unexpected '@', TS mode reports unsupported syntax.
 	if p.cur.kind == tokAt {
@@ -255,8 +266,9 @@ func (p *parser) parseStmt() Stmt {
 		st := p.save()
 		lbl := p.next()
 		if p.cur.kind == tokColon {
+			p.checkIdentRef(lbl.text, lbl.start)
 			p.next()
-			body := p.parseStmt()
+			body := p.parseSubStmt(labelFunc, labelFunc)
 			if p.err != nil {
 				return nil
 			}
@@ -279,15 +291,13 @@ func (p *parser) parseStmt() Stmt {
 }
 
 func (p *parser) looksLikeLetDecl() bool {
-	// Peek past 'let' to distinguish a declaration from an identifier expression.
+	// Peek past 'let' to distinguish a declaration from an identifier
+	// expression: a binding may follow on the next line, as no semicolon
+	// is inserted where the declaration continues.
 	st := p.save()
 	p.next()
 	k := p.cur.kind
-	line := p.cur.lineBefore
 	p.restore(st)
-	if line {
-		return k == tokLBrace || k == tokLBracket
-	}
 	return k == tokIdent || k == tokLBrace || k == tokLBracket
 }
 
@@ -766,6 +776,15 @@ func (p *parser) parseVarDecl(inForHead bool) *VarDecl {
 		if p.err != nil {
 			return nil
 		}
+		// A lexical declaration may not bind let.
+		if kind != VarKindVar {
+			for _, id := range patternBindings(pat, nil) {
+				if id.Name == "let" {
+					p.fail("let is disallowed as a lexically bound name", id.Sp.Start)
+					return nil
+				}
+			}
+		}
 		if p.typescript && p.cur.kind == tokBang {
 			p.next()
 		}
@@ -831,21 +850,13 @@ func (p *parser) parseFuncDecl(isAsync, isDeclare bool) *FuncDecl {
 	}
 
 	// Parse the body inside the function context.
-	p.inFunc++
-	if isAsync {
-		p.inAsync++
-	}
-	if isGen {
-		p.inGen++
-	}
-	body := p.parseBlock()
-	if isGen {
-		p.inGen--
-	}
-	if isAsync {
-		p.inAsync--
-	}
-	p.inFunc--
+	body := p.parseFuncBody(funcCtx{
+		params:  params,
+		name:    nameTok.text,
+		nameAt:  nameTok.start,
+		isAsync: isAsync,
+		isGen:   isGen,
+	})
 
 	// Report a body error and build the declaration node.
 	if p.err != nil {
@@ -926,11 +937,12 @@ func (p *parser) parseParamList(isCtor bool) []FuncParam {
 		}
 		params = append(params, FuncParam{Sp: Span{Start: pStart, End: end}, Pattern: pat, Default: def, Rest: isRest})
 		if p.cur.kind == tokComma {
-			p.next()
-			if isRest && p.cur.kind == tokRParen {
+			// A rest parameter ends the list, without a trailing comma.
+			if isRest {
 				p.fail("Rest element must be last element", p.cur.start)
 				return nil
 			}
+			p.next()
 			continue
 		}
 		break
@@ -949,7 +961,13 @@ func (p *parser) parseClassDecl(isDeclare, isAbstract bool) *ClassDecl {
 	// Parse class Name [extends Super] { members... }.
 	start := p.cur.start
 	p.expect(tokClass)
+
+	// A class, from its name on, is strict code.
+	outer := p.strict
+	p.strict = true
+	defer func() { p.strict = outer }()
 	nameTok := p.expectIdentName()
+	p.checkBinding(nameTok.text, nameTok.start, true)
 	if p.typescript && p.cur.kind == tokLT {
 		p.skipTypeArgsOrParams()
 	}
@@ -1151,21 +1169,7 @@ func (p *parser) parseClassMember() *ClassMember {
 			p.consumeSemi()
 			return nil
 		}
-		p.inFunc++
-		if isAsync {
-			p.inAsync++
-		}
-		if isGen {
-			p.inGen++
-		}
-		body := p.parseBlock()
-		if isGen {
-			p.inGen--
-		}
-		if isAsync {
-			p.inAsync--
-		}
-		p.inFunc--
+		body := p.parseFuncBody(funcCtx{params: params, isAsync: isAsync, isGen: isGen, unique: true})
 		if p.err != nil {
 			return nil
 		}
@@ -1228,7 +1232,7 @@ func (p *parser) parseIf() *IfStmt {
 	p.expect(tokLParen)
 	test := p.parseExpr(true)
 	p.expect(tokRParen)
-	cons := p.parseStmt()
+	cons := p.parseSubStmt(true, false)
 	if p.err != nil {
 		return nil
 	}
@@ -1238,7 +1242,7 @@ func (p *parser) parseIf() *IfStmt {
 	end := cons.Span().End
 	if p.cur.kind == tokElse {
 		p.next()
-		alt = p.parseStmt()
+		alt = p.parseSubStmt(true, false)
 		if p.err != nil {
 			return nil
 		}
@@ -1257,7 +1261,7 @@ func (p *parser) parseWhile() *WhileStmt {
 
 	// Parse the body inside the loop context.
 	p.inLoop++
-	body := p.parseStmt()
+	body := p.parseSubStmt(false, false)
 	p.inLoop--
 	if p.err != nil {
 		return nil
@@ -1270,7 +1274,7 @@ func (p *parser) parseDoWhile() *DoWhileStmt {
 	start := p.cur.start
 	p.expect(tokDo)
 	p.inLoop++
-	body := p.parseStmt()
+	body := p.parseSubStmt(false, false)
 	p.inLoop--
 
 	// Parse the while test and the optional semicolon.
@@ -1335,7 +1339,7 @@ func (p *parser) parseFor() Stmt {
 			}
 			p.expect(tokRParen)
 			p.inLoop++
-			body := p.parseStmt()
+			body := p.parseSubStmt(false, false)
 			p.inLoop--
 			if p.err != nil {
 				return nil
@@ -1372,7 +1376,7 @@ func (p *parser) parseFor() Stmt {
 
 	// Parse the body inside the loop context and build the node.
 	p.inLoop++
-	body := p.parseStmt()
+	body := p.parseSubStmt(false, false)
 	p.inLoop--
 	if p.err != nil {
 		return nil
@@ -1544,6 +1548,7 @@ func (p *parser) parsePattern() Pattern {
 		return p.parseObjectPattern()
 	default:
 		tok := p.expectIdentName()
+		p.checkBinding(tok.text, tok.start, p.strict)
 		return &IdentPattern{Sp: Span{Start: tok.start, End: tok.end}, Name: tok.text}
 	}
 }
@@ -1621,6 +1626,7 @@ func (p *parser) parseObjectPattern() *ObjectPattern {
 				p.fail("Expected ':' in object pattern", p.cur.start)
 				return nil
 			}
+			p.checkBinding(keyName, keyExpr.Span().Start, p.strict)
 			val = &IdentPattern{Sp: keyExpr.Span(), Name: keyName}
 			if p.cur.kind == tokAssign {
 				p.next()
@@ -1689,6 +1695,7 @@ func (p *parser) parseAssignExpr(allowIn bool) Expr {
 
 	// Parse right-associative assignment operators.
 	if op, ok := assignOpText(p.cur.kind); ok {
+		p.checkAssignTarget(left)
 		p.next()
 		right := p.parseAssignExpr(allowIn)
 		if p.err != nil {
@@ -1795,32 +1802,34 @@ func (p *parser) tryParseArrow(allowIn bool) *ArrowExpr {
 
 	// Commit to arrow function after seeing '=>'.
 	p.expect(tokArrow)
-	p.inFunc++
-	if isAsync {
-		p.inAsync++
-	}
 
-	// Parse the block or expression body.
+	// Parse the block or expression body; an expression body has no
+	// directives, so its parameters are checked in the enclosing mode.
 	var bodyStmt *BlockStmt
 	var bodyExpr Expr
 	var end uint32
 	if p.cur.kind == tokLBrace {
-		bodyStmt = p.parseBlock()
+		bodyStmt = p.parseFuncBody(funcCtx{params: params, isAsync: isAsync, unique: true})
 		if bodyStmt != nil {
 			end = bodyStmt.Sp.End
 		}
 	} else {
+		p.inFunc++
+		if isAsync {
+			p.inAsync++
+		}
 		bodyExpr = p.parseAssignExpr(allowIn)
 		if bodyExpr != nil {
 			end = bodyExpr.Span().End
 		}
+		if isAsync {
+			p.inAsync--
+		}
+		p.inFunc--
+		if p.err == nil {
+			p.checkParams(params, p.strict, false, true, start)
+		}
 	}
-
-	// Leave the function context and build the arrow node.
-	if isAsync {
-		p.inAsync--
-	}
-	p.inFunc--
 	if p.err != nil {
 		return nil
 	}
@@ -1956,6 +1965,12 @@ func (p *parser) parseBinaryExpr(allowIn bool, minPrec int) Expr {
 		if prec < minPrec {
 			break
 		}
+		// A unary or await operand left of ** needs parentheses.
+		if op == "**" && isUnaryOperand(left) {
+			p.fail("Unexpected token", p.cur.start)
+			return nil
+		}
+		opAt := p.cur.start
 		p.next()
 		nextMin := prec + 1
 		if rightAssoc {
@@ -1963,6 +1978,11 @@ func (p *parser) parseBinaryExpr(allowIn bool, minPrec int) Expr {
 		}
 		right := p.parseBinaryExpr(allowIn, nextMin)
 		if p.err != nil {
+			return nil
+		}
+		// ?? mixes with && or || only through parentheses.
+		if mixesNullish(op, left) || mixesNullish(op, right) {
+			p.fail("Unexpected token", opAt)
 			return nil
 		}
 		sp := Span{Start: left.Span().Start, End: right.Span().End}
@@ -1973,6 +1993,26 @@ func (p *parser) parseBinaryExpr(allowIn bool, minPrec int) Expr {
 		}
 	}
 	return left
+}
+
+// isUnaryOperand reports whether e is an unparenthesized unary or await
+// expression, which may not be the base of **.
+func isUnaryOperand(e Expr) bool {
+	switch e.(type) {
+	case *UnaryExpr, *AwaitExpr:
+		return true
+	}
+	return false
+}
+
+// mixesNullish reports whether operand e, unparenthesized, is a logical
+// expression that op may not combine with: ?? beside && or ||.
+func mixesNullish(op string, e Expr) bool {
+	l, ok := e.(*LogicalExpr)
+	if !ok || l.Op == op {
+		return false
+	}
+	return op == "??" || l.Op == "??"
 }
 
 func (p *parser) parseUnaryExpr() Expr {
@@ -2015,6 +2055,11 @@ func (p *parser) parseUnaryExpr() Expr {
 		if p.err != nil {
 			return nil
 		}
+		// Strict code deletes no plain name.
+		if _, ok := unwrapParens(arg).(*IdentExpr); ok && op == "delete" && p.strict {
+			p.fail("Deleting local variable in strict mode", start)
+			return nil
+		}
 		return &UnaryExpr{Sp: Span{Start: start, End: arg.Span().End}, Op: op, Arg: arg}
 	case tokPlusPlus, tokMinusMinus:
 		op := "++"
@@ -2026,6 +2071,7 @@ func (p *parser) parseUnaryExpr() Expr {
 		if p.err != nil {
 			return nil
 		}
+		p.checkAssignTarget(arg)
 		return &UpdateExpr{Sp: Span{Start: start, End: arg.Span().End}, Op: op, Prefix: true, Arg: arg}
 	}
 
@@ -2084,6 +2130,7 @@ func (p *parser) parseUpdateExpr() Expr {
 		if p.cur.kind == tokMinusMinus {
 			op = "--"
 		}
+		p.checkAssignTarget(expr)
 		tok := p.next()
 		return &UpdateExpr{Sp: Span{Start: expr.Span().Start, End: tok.end}, Op: op, Prefix: false, Arg: expr}
 	}
@@ -2269,6 +2316,7 @@ func (p *parser) parsePrimaryExpr() Expr {
 			p.restore(st)
 		}
 		tok := p.next()
+		p.checkIdentRef(tok.text, tok.start)
 		return &IdentExpr{Sp: Span{Start: tok.start, End: tok.end}, Name: tok.text}
 	case tokThis:
 		tok := p.next()
@@ -2295,7 +2343,13 @@ func (p *parser) parsePrimaryExpr() Expr {
 		tok := p.next()
 		return &StrLit{Sp: Span{Start: tok.start, End: tok.end}, Val: tok.text}
 	case tokNoSubTemplate, tokTemplateHead:
-		return p.parseTemplateLiteral()
+		// Only a tagged template may have an invalid escape.
+		tpl := p.parseTemplateLiteral()
+		if tpl != nil && slices.Contains(tpl.QuasisValid, false) {
+			p.fail("Bad escape sequence in untagged template literal", tpl.Sp.Start)
+			return nil
+		}
+		return tpl
 	case tokSlash, tokDivAssign:
 		return p.parseRegExpLiteral()
 	case tokLParen:
@@ -2486,21 +2540,7 @@ func (p *parser) parseObjectLiteral() *ObjectExpr {
 				p.next()
 				p.skipTSType()
 			}
-			p.inFunc++
-			if isAsync {
-				p.inAsync++
-			}
-			if isGen {
-				p.inGen++
-			}
-			body := p.parseBlock()
-			if isGen {
-				p.inGen--
-			}
-			if isAsync {
-				p.inAsync--
-			}
-			p.inFunc--
+			body := p.parseFuncBody(funcCtx{params: params, isAsync: isAsync, isGen: isGen, unique: true})
 			if p.err != nil {
 				return nil
 			}
@@ -2520,6 +2560,7 @@ func (p *parser) parseObjectLiteral() *ObjectExpr {
 				p.fail("Expected ':' in object literal", p.cur.start)
 				return nil
 			}
+			p.checkIdentRef(keyName, keyExpr.Span().Start)
 			var val Expr = &IdentExpr{Sp: keyExpr.Span(), Name: keyName}
 			if p.cur.kind == tokAssign {
 				p.next()
@@ -2550,6 +2591,7 @@ func (p *parser) parseFuncExpr(isAsync bool) *FuncExpr {
 
 	// Parse the optional name, type parameters and parameters.
 	name := ""
+	nameAt := p.cur.start
 	if p.cur.kind == tokIdent {
 		name = p.next().text
 	}
@@ -2563,21 +2605,7 @@ func (p *parser) parseFuncExpr(isAsync bool) *FuncExpr {
 	}
 
 	// Parse the body inside the function context.
-	p.inFunc++
-	if isAsync {
-		p.inAsync++
-	}
-	if isGen {
-		p.inGen++
-	}
-	body := p.parseBlock()
-	if isGen {
-		p.inGen--
-	}
-	if isAsync {
-		p.inAsync--
-	}
-	p.inFunc--
+	body := p.parseFuncBody(funcCtx{params: params, name: name, nameAt: nameAt, isAsync: isAsync, isGen: isGen})
 
 	// Report a body error and build the expression node.
 	if p.err != nil {
@@ -2597,9 +2625,16 @@ func (p *parser) parseClassExpr() *ClassExpr {
 	// Parse class [Name] [extends Super] { members... }.
 	start := p.cur.start
 	p.expect(tokClass)
+
+	// A class, from its name on, is strict code.
+	outer := p.strict
+	p.strict = true
+	defer func() { p.strict = outer }()
 	name := ""
 	if p.cur.kind == tokIdent {
-		name = p.next().text
+		tok := p.next()
+		name = tok.text
+		p.checkBinding(name, tok.start, true)
 	}
 	if p.typescript && p.cur.kind == tokLT {
 		p.skipTypeArgsOrParams()

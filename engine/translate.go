@@ -71,6 +71,14 @@ func TranslateProgram(v *vm.Vm, prog *compiler.Program, atoms *compiler.Strings)
 			Cooked: append([]string(nil), ts.Cooked...),
 			Raw:    append([]string(nil), ts.Raw...),
 		}
+		for j, ok := range ts.CookedValid {
+			if !ok {
+				if templates[i].Invalid == nil {
+					templates[i].Invalid = make([]bool, len(ts.Cooked))
+				}
+				templates[i].Invalid[j] = true
+			}
+		}
 	}
 
 	// Convert global atom references.

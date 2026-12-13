@@ -1,0 +1,7 @@
+8 511 8 9.5 190 0
+1:65 1:0 2:0/56 1:56 1:57 2:32/48 2:83/52
+2 undefined
+U|U a\1b|c\xZ U \u{ U \08
+TypeError: Only data fields may be deleted.
+3
+0.5 4 1

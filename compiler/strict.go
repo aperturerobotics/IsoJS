@@ -1,0 +1,290 @@
+package compiler
+
+// strict.go applies strict mode's early errors in the parser, as
+// psychoscript's oxc parser does. Code is strict inside a class or after a
+// "use strict" directive opening the program or a function body; the parser
+// tracks it in p.strict while it reads that code. Parameters and a function
+// name precede the directive that may make their function strict, so they
+// are checked once the body is read.
+
+// strictReserved lists the words strict code may not use as identifiers.
+var strictReserved = map[string]bool{
+	"implements": true,
+	"interface":  true,
+	"let":        true,
+	"package":    true,
+	"private":    true,
+	"protected":  true,
+	"public":     true,
+	"static":     true,
+	"yield":      true,
+}
+
+// checkIdentRef fails when strict code names a reserved word at at.
+func (p *parser) checkIdentRef(name string, at uint32) {
+	if p.strict && strictReserved[name] {
+		p.fail("Unexpected strict mode reserved word", at)
+	}
+}
+
+// checkBinding fails when name may not be bound in code of the given
+// strictness: strict code binds no reserved word, eval or arguments.
+func (p *parser) checkBinding(name string, at uint32, strict bool) {
+	if !strict {
+		return
+	}
+	if strictReserved[name] {
+		p.fail("Unexpected strict mode reserved word", at)
+		return
+	}
+	if name == "eval" || name == "arguments" {
+		p.fail("Binding "+name+" in strict mode", at)
+	}
+}
+
+// checkAssignTarget fails when strict code assigns eval or arguments,
+// directly or inside a destructuring target.
+func (p *parser) checkAssignTarget(target Expr) {
+	if !p.strict {
+		return
+	}
+	switch t := target.(type) {
+	case *IdentExpr:
+		p.checkBinding(t.Name, t.Sp.Start, true)
+	case *ParenExpr:
+		p.checkAssignTarget(t.Expr)
+	case *AssignExpr:
+		p.checkAssignTarget(t.Left)
+	case *SpreadExpr:
+		p.checkAssignTarget(t.Arg)
+	case *ArrayExpr:
+		for _, el := range t.Elems {
+			if el != nil {
+				p.checkAssignTarget(el)
+			}
+		}
+	case *ObjectExpr:
+		for i := range t.Props {
+			if t.Props[i].Value != nil {
+				p.checkAssignTarget(t.Props[i].Value)
+			}
+		}
+	}
+}
+
+// patternBindings appends the identifiers pattern pat binds to out.
+func patternBindings(pat Pattern, out []*IdentPattern) []*IdentPattern {
+	switch pt := pat.(type) {
+	case *IdentPattern:
+		out = append(out, pt)
+	case *ArrayPattern:
+		for _, el := range pt.Elems {
+			if el.Pattern != nil {
+				out = patternBindings(el.Pattern, out)
+			}
+		}
+	case *ObjectPattern:
+		for _, prop := range pt.Props {
+			out = patternBindings(prop.Value, out)
+		}
+	}
+	return out
+}
+
+// simpleParams reports whether params are plain names, with no default,
+// pattern or rest.
+func simpleParams(params []FuncParam) bool {
+	for _, prm := range params {
+		if _, ok := prm.Pattern.(*IdentPattern); !ok || prm.Default != nil || prm.Rest {
+			return false
+		}
+	}
+	return true
+}
+
+// checkParams applies a parameter list's early errors once its function's
+// mode is known. A "use strict" directive needs simple parameters. A name
+// may repeat only in a sloppy function's simple list, never an arrow's or a
+// method's (unique). Strict code binds no reserved word, eval or arguments.
+func (p *parser) checkParams(params []FuncParam, strict, useStrict, unique bool, at uint32) {
+	// The directive needs a simple list.
+	simple := simpleParams(params)
+	if useStrict && !simple {
+		p.fail("Illegal 'use strict' directive in function with non-simple parameter list", at)
+		return
+	}
+
+	// Check each bound name and its repeats.
+	var names []*IdentPattern
+	for _, prm := range params {
+		names = patternBindings(prm.Pattern, names)
+	}
+	seen := make(map[string]bool, len(names))
+	for _, id := range names {
+		p.checkBinding(id.Name, id.Sp.Start, strict)
+		if seen[id.Name] && (strict || unique || !simple) {
+			p.fail("Identifier '"+id.Name+"' has already been declared", id.Sp.Start)
+		}
+		if p.err != nil {
+			return
+		}
+		seen[id.Name] = true
+	}
+}
+
+// parseStmtList parses statements up to end. With prologue set, its
+// leading string literal statements are a directive prologue, and a
+// "use strict" directive among them makes the code strict from there on;
+// useStrict reports one. A legacy octal string before it is an error.
+func (p *parser) parseStmtList(end tokenKind, prologue bool) (body []Stmt, useStrict bool) {
+	p.legacySeen = false
+	for p.cur.kind != end && p.cur.kind != tokEOF && p.err == nil {
+		// Parse the statement, noting whether it may be a directive.
+		directive := prologue && p.cur.kind == tokString
+		st := p.parseStmt()
+		if p.err != nil {
+			return nil, false
+		}
+		if st != nil {
+			body = append(body, st)
+		}
+		if !directive {
+			prologue = false
+			continue
+		}
+
+		// A directive is a lone string literal statement.
+		es, ok := st.(*ExprStmt)
+		if !ok {
+			prologue = false
+			continue
+		}
+		lit, ok := es.Expr.(*StrLit)
+		if !ok {
+			prologue = false
+			continue
+		}
+		raw := p.lex.src[lit.Sp.Start:lit.Sp.End]
+		if raw != "'use strict'" && raw != `"use strict"` {
+			continue
+		}
+		useStrict = true
+		p.strict = true
+		if p.legacySeen {
+			p.fail("Octal escape sequences are not allowed in strict mode", lit.Sp.Start)
+		}
+	}
+	return body, useStrict
+}
+
+// funcCtx describes the function whose body parseFuncBody reads.
+type funcCtx struct {
+	// params are the function's parameters, already parsed.
+	params []FuncParam
+	// name is the function's own name, bound inside it, or empty.
+	name string
+	// nameAt is the offset of name.
+	nameAt uint32
+	// isAsync and isGen mark an async or generator function.
+	isAsync bool
+	isGen   bool
+	// unique forbids repeated parameter names, as in arrows and methods.
+	unique bool
+}
+
+// parseFuncBody parses a function's block body in its async and generator
+// context and in its mode: strict when the enclosing code is or the body's
+// directive prologue says "use strict". It then checks the parameters and
+// the name against that mode.
+func (p *parser) parseFuncBody(fn funcCtx) *BlockStmt {
+	// Read the body in the function's own context.
+	outer := p.strict
+	p.inFunc++
+	if fn.isAsync {
+		p.inAsync++
+	}
+	if fn.isGen {
+		p.inGen++
+	}
+	open := p.expect(tokLBrace)
+	stmts, useStrict := p.parseStmtList(tokRBrace, true)
+	closeTok := p.expect(tokRBrace)
+
+	// Leave the function's context, keeping the mode its body chose.
+	strict := p.strict
+	p.strict = outer
+	if fn.isGen {
+		p.inGen--
+	}
+	if fn.isAsync {
+		p.inAsync--
+	}
+	p.inFunc--
+	if p.err != nil {
+		return nil
+	}
+
+	// Check what preceded the body against the function's mode.
+	p.checkParams(fn.params, strict, useStrict, fn.unique, open.start)
+	if fn.name != "" {
+		p.checkBinding(fn.name, fn.nameAt, strict)
+	}
+	if p.err != nil {
+		return nil
+	}
+	return &BlockStmt{Sp: Span{Start: open.start, End: closeTok.end}, Body: stmts}
+}
+
+// parseSubStmt parses the body of an if, loop or label, where no
+// declaration stands alone: no class, let, const, async or generator
+// function. A plain function declaration may be an if branch or a label's
+// body (allowFunc) in sloppy code only; a label inside an if or loop body
+// may not label one (labelFunc false).
+func (p *parser) parseSubStmt(allowFunc, labelFunc bool) Stmt {
+	// Reject a declaration that needs a block.
+	at := p.cur.start
+	switch {
+	case p.cur.kind == tokClass, p.cur.kind == tokConst:
+		p.fail("Unexpected token", at)
+		return nil
+	case p.isContextual("let") && p.looksLikeLetDecl():
+		// Here let names a variable unless a binding follows on its line,
+		// and it never starts a statement before [.
+		st := p.save()
+		p.next()
+		decl := p.cur.kind == tokLBracket || !p.cur.lineBefore
+		p.restore(st)
+		if decl {
+			p.fail("Lexical declaration cannot appear in a single-statement context", at)
+			return nil
+		}
+		expr := p.parseExpr(true)
+		if p.err != nil {
+			return nil
+		}
+		p.consumeSemi()
+		return &ExprStmt{Sp: expr.Span(), Expr: expr}
+	case p.cur.kind == tokFunction:
+		st := p.save()
+		p.next()
+		gen := p.cur.kind == tokStar
+		p.restore(st)
+		if !allowFunc || p.strict || gen {
+			p.fail("Unexpected token", at)
+			return nil
+		}
+	case p.isContextual("async"):
+		st := p.save()
+		p.next()
+		fn := p.cur.kind == tokFunction && !p.cur.lineBefore
+		p.restore(st)
+		if fn {
+			p.fail("Unexpected token", at)
+			return nil
+		}
+	}
+
+	// A label's body inherits whether a function may stand there.
+	p.labelFunc = labelFunc
+	return p.parseStmt()
+}

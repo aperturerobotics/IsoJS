@@ -169,8 +169,12 @@ type token struct {
 	text       string
 	raw        string
 	validCook  bool
-	num        float64
-	bigInt     *big.Int
+	// legacy marks a legacy octal or non-octal-decimal number such as 010
+	// or 08, or a string with a legacy octal escape such as "\1" or "\8";
+	// strict code rejects them.
+	legacy bool
+	num    float64
+	bigInt *big.Int
 }
 
 // lexer tokenizes JavaScript and TypeScript source text.
@@ -178,6 +182,9 @@ type lexer struct {
 	src string
 	pos int
 	err *CompileError
+	// legacyEscape records that the string being scanned has a legacy
+	// octal escape.
+	legacyEscape bool
 }
 
 func newLexer(src string) *lexer {
@@ -474,6 +481,11 @@ func (l *lexer) scanNumber(start int, lineBefore bool) token {
 	radix := 10
 	digitStart := l.pos
 
+	// A 0 followed by a digit or separator starts a legacy literal.
+	if l.src[l.pos] == '0' && l.pos+1 < len(l.src) && (l.src[l.pos+1] == '_' || (l.src[l.pos+1] >= '0' && l.src[l.pos+1] <= '9')) {
+		return l.scanLegacyNumber(start, lineBefore)
+	}
+
 	// Detect radix prefixes (0x, 0b, 0o).
 	if l.src[l.pos] == '0' && l.pos+1 < len(l.src) {
 		next := l.src[l.pos+1]
@@ -621,11 +633,83 @@ func (l *lexer) scanNumber(start int, lineBefore bool) token {
 	}
 }
 
+// scanLegacyNumber scans a number literal at l.pos that starts with 0 and
+// a digit. With only octal digits it is a legacy octal integer, 010 being 8,
+// which ends at its last digit. With an 8 or 9 it is a decimal, 08 being 8,
+// which may have a fraction and exponent. Neither allows numeric separators
+// or a BigInt suffix.
+func (l *lexer) scanLegacyNumber(start int, lineBefore bool) token {
+	// Scan the integer digits, noting whether all are octal.
+	octal := true
+	for l.pos < len(l.src) && (l.src[l.pos] == '_' || (l.src[l.pos] >= '0' && l.src[l.pos] <= '9')) {
+		if l.src[l.pos] == '_' {
+			return l.fail("Numeric separators are not allowed here", l.pos)
+		}
+		if l.src[l.pos] >= '8' {
+			octal = false
+		}
+		l.pos++
+	}
+
+	// A decimal one continues with a fraction and exponent.
+	if !octal {
+		if l.pos < len(l.src) && l.src[l.pos] == '.' {
+			l.pos++
+			for l.pos < len(l.src) && l.src[l.pos] >= '0' && l.src[l.pos] <= '9' {
+				l.pos++
+			}
+		}
+		if l.pos < len(l.src) && (l.src[l.pos] == 'e' || l.src[l.pos] == 'E') {
+			l.pos++
+			if l.pos < len(l.src) && (l.src[l.pos] == '+' || l.src[l.pos] == '-') {
+				l.pos++
+			}
+			digits := l.pos
+			for l.pos < len(l.src) && l.src[l.pos] >= '0' && l.src[l.pos] <= '9' {
+				l.pos++
+			}
+			if l.pos == digits {
+				return l.fail("Missing exponent digits", start)
+			}
+		}
+	}
+
+	// No identifier, BigInt suffix or separator may follow.
+	if l.pos < len(l.src) {
+		if c := l.src[l.pos]; c == '_' {
+			return l.fail("Numeric separators are not allowed here", l.pos)
+		}
+		if r, _ := utf8.DecodeRuneInString(l.src[l.pos:]); isIdentStart(r) {
+			return l.fail("Identifier directly after number", l.pos)
+		}
+	}
+
+	// Value the digits in base 8 or 10.
+	raw := l.src[start:l.pos]
+	var val float64
+	if octal {
+		bi, _ := new(big.Int).SetString(raw[1:], 8)
+		val, _ = new(big.Float).SetInt(bi).Float64()
+	} else {
+		val, _ = strconv.ParseFloat(raw, 64)
+	}
+	return token{
+		kind:       tokNumber,
+		start:      uint32(start),
+		end:        uint32(l.pos),
+		lineBefore: lineBefore,
+		raw:        raw,
+		num:        val,
+		legacy:     true,
+	}
+}
+
 func (l *lexer) scanString(start int, lineBefore bool) token {
 	// Remember the opening quote and start an empty string.
 	quote := l.src[l.pos]
 	l.pos++
 	var b strings.Builder
+	l.legacyEscape = false
 
 	// Scan string characters and escape sequences until matching quote.
 	for l.pos < len(l.src) {
@@ -638,6 +722,7 @@ func (l *lexer) scanString(start int, lineBefore bool) token {
 				end:        uint32(l.pos),
 				lineBefore: lineBefore,
 				text:       b.String(),
+				legacy:     l.legacyEscape,
 			}
 		}
 		if ch == '\n' || ch == '\r' {
@@ -697,9 +782,8 @@ func (l *lexer) scanEscape(b *strings.Builder, inTemplate bool) bool {
 	case 'v':
 		l.pos++
 		b.WriteByte('\v')
-	case '0':
-		l.pos++
-		b.WriteByte(0)
+	case '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+		return l.scanLegacyEscape(b, inTemplate)
 	case 'x':
 		l.pos++
 		if l.pos+2 > len(l.src) || !isHexDigit(l.src[l.pos]) || !isHexDigit(l.src[l.pos+1]) {
@@ -728,6 +812,46 @@ func (l *lexer) scanEscape(b *strings.Builder, inTemplate bool) bool {
 		writeTextRune(b, r)
 		l.pos += sz
 	}
+	return true
+}
+
+// scanLegacyEscape scans a digit escape at l.pos. \0 not followed by a
+// digit is NUL. Otherwise it is a legacy escape: up to three octal digits
+// valued at most 0o377, or \8 and \9 standing for themselves. A template
+// has no legacy escapes, so there it reports an invalid cooked text.
+func (l *lexer) scanLegacyEscape(b *strings.Builder, inTemplate bool) bool {
+	// \0 alone is the one digit escape every context allows.
+	d0 := l.src[l.pos]
+	nextDigit := l.pos+1 < len(l.src) && l.src[l.pos+1] >= '0' && l.src[l.pos+1] <= '9'
+	if d0 == '0' && !nextDigit {
+		l.pos++
+		b.WriteByte(0)
+		return true
+	}
+	if inTemplate {
+		l.pos++
+		return false
+	}
+	l.legacyEscape = true
+
+	// \8 and \9 are the digits themselves.
+	if d0 >= '8' {
+		l.pos++
+		b.WriteByte(d0)
+		return true
+	}
+
+	// Read up to three octal digits, two when the first is 4 to 7.
+	maxDigits := 3
+	if d0 >= '4' {
+		maxDigits = 2
+	}
+	val := 0
+	for n := 0; n < maxDigits && l.pos < len(l.src) && l.src[l.pos] >= '0' && l.src[l.pos] <= '7'; n++ {
+		val = val*8 + int(l.src[l.pos]-'0')
+		l.pos++
+	}
+	b.WriteRune(rune(val))
 	return true
 }
 

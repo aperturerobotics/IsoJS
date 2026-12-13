@@ -867,14 +867,28 @@ func (c *bytecodeCompiler) compileFunction(
 
 	// Reserve the parameter slots first: the frame passes parameter i in
 	// local i. A plain parameter is its own binding; any other parameter
-	// gets a slot that its pattern is bound from below.
+	// gets a slot that its pattern is bound from below. A sloppy function
+	// may repeat a plain name, whose last parameter is the binding: an
+	// earlier one keeps a slot nothing binds from (shadowed).
+	last := make(map[symID]int, nparams)
+	for i := range nparams {
+		if ip, ok := params[i].Pattern.(*IdentPattern); ok && params[i].Default == nil {
+			if sid, found := c.sem.nodeSym[ip]; found {
+				last[sid] = int(i)
+			}
+		}
+	}
 	slots := make([]symStore, nparams)
 	plain := make([]bool, nparams)
+	shadowed := make([]bool, nparams)
 	for i := range slots {
 		if ip, ok := params[i].Pattern.(*IdentPattern); ok && params[i].Default == nil {
 			if sid, found := c.sem.nodeSym[ip]; found {
-				slots[i], plain[i] = c.allocSym(sid), true
-				continue
+				if last[sid] == i {
+					slots[i], plain[i] = c.allocSym(sid), true
+					continue
+				}
+				shadowed[i] = true
 			}
 		}
 		slots[i] = symStore{kind: storeLocal, index: c.newLocal()}
@@ -903,6 +917,9 @@ func (c *bytecodeCompiler) compileFunction(
 			continue
 		}
 		st := slots[i]
+		if shadowed[i] {
+			continue
+		}
 		if plain[i] {
 			if st.kind == storeCell {
 				c.emit(Op{Code: OpGetLocal, A: st.index})
@@ -2838,6 +2855,13 @@ func (c *bytecodeCompiler) compileUnary(u *UnaryExpr) *CompileError {
 				id := m.Property.(*IdentExpr)
 				c.emit(Op{Code: OpDelProp, A: uint32(c.atom(id.Name))})
 			}
+			return nil
+		}
+		// Deleting a name fails when it runs, as in psychoscript; the true
+		// after the throw keeps the stack shape of a delete.
+		if _, ok := unwrapParens(u.Arg).(*IdentExpr); ok {
+			c.emit(Op{Code: OpThrowType, A: uint32(c.atom("Only data fields may be deleted."))})
+			c.emit(Op{Code: OpTrue})
 			return nil
 		}
 		if err := c.compileExpr(u.Arg); err != nil {
