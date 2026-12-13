@@ -957,15 +957,8 @@ func CheckAssignmentAt(target Expr, offset uint32) *CompileError {
 	if target == nil {
 		return parseErrorAt("Invalid left-hand side in assignment", offset)
 	}
-	switch t := unwrapParens(target).(type) {
-	case *IdentExpr:
-		if t.Name == "eval" || t.Name == "arguments" {
-			return parseErrorAt(fmt.Sprintf("Assigning to %s in strict mode", t.Name), offset)
-		}
-		return nil
-	case *MemberExpr:
-		return nil
-	case *ArrayExpr, *ObjectExpr:
+	switch unwrapParens(target).(type) {
+	case *IdentExpr, *MemberExpr, *ArrayExpr, *ObjectExpr:
 		return nil
 	default:
 		return parseErrorAt("Invalid left-hand side in assignment", offset)

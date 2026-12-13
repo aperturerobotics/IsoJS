@@ -1,6 +1,9 @@
 package vm
 
-import "testing"
+import (
+	"strconv"
+	"testing"
+)
 
 // closureOf allocates a closure object for proto with no captured cells.
 func closureOf(v *Vm, proto *FuncProto) Value {
@@ -65,6 +68,26 @@ func items(t *testing.T, v *Vm, val Value) []Value {
 		t.Fatalf("expected an array, got %+v", val)
 	}
 	return v.Heap.Get(val.Obj).Items
+}
+
+// argValues reads an arguments object's values by its length and index
+// keys, failing t when val is not one.
+func argValues(t *testing.T, v *Vm, val Value) []Value {
+	t.Helper()
+	if val.Kind != KindObj || v.Heap.Get(val.Obj).Kind != ObjArguments {
+		t.Fatalf("expected an arguments object, got %+v", val)
+	}
+	n, err := v.Get(val.Obj, v.Names.Length)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make([]Value, int(n.Num))
+	for i := range out {
+		if out[i], err = v.Get(val.Obj, v.Atoms.Intern(strconv.Itoa(i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return out
 }
 
 // nativeFn wraps a Go function as a VM native function value.

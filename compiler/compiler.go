@@ -865,7 +865,35 @@ func (c *bytecodeCompiler) compileFunction(
 		}
 	}
 
-	// Bind parameters into local/cell slots.
+	// Reserve the parameter slots first: the frame passes parameter i in
+	// local i. A plain parameter is its own binding; any other parameter
+	// gets a slot that its pattern is bound from below.
+	slots := make([]symStore, nparams)
+	plain := make([]bool, nparams)
+	for i := range slots {
+		if ip, ok := params[i].Pattern.(*IdentPattern); ok && params[i].Default == nil {
+			if sid, found := c.sem.nodeSym[ip]; found {
+				slots[i], plain[i] = c.allocSym(sid), true
+				continue
+			}
+		}
+		slots[i] = symStore{kind: storeLocal, index: c.newLocal()}
+	}
+
+	// Build the arguments object once, before the parameters bind: a
+	// captured parameter's slot turns into its cell.
+	if sid, ok := c.sem.argsSym[fScope]; ok {
+		f.needsExtra = true
+		st := c.allocSym(sid)
+		c.emit(Op{Code: OpArguments})
+		if st.kind == storeCell {
+			c.emit(Op{Code: OpNewCell})
+		}
+		c.emit(Op{Code: OpSetLocal, A: st.index})
+	}
+
+	// Bind the parameters in order: box captured plain ones into cells,
+	// apply defaults, destructure patterns and collect the rest.
 	for i, param := range params {
 		if param.Rest {
 			c.emit(Op{Code: OpRest, A: uint32(i)})
@@ -874,19 +902,16 @@ func (c *bytecodeCompiler) compileFunction(
 			}
 			continue
 		}
-		if ip, ok := param.Pattern.(*IdentPattern); ok && param.Default == nil {
-			if sid, found := c.sem.nodeSym[ip]; found {
-				st := c.allocSym(sid)
-				if st.kind == storeCell {
-					c.emit(Op{Code: OpGetLocal, A: st.index})
-					c.emit(Op{Code: OpNewCell})
-					c.emit(Op{Code: OpSetLocal, A: st.index})
-				}
-				continue
+		st := slots[i]
+		if plain[i] {
+			if st.kind == storeCell {
+				c.emit(Op{Code: OpGetLocal, A: st.index})
+				c.emit(Op{Code: OpNewCell})
+				c.emit(Op{Code: OpSetLocal, A: st.index})
 			}
+			continue
 		}
-		slot := c.newLocal()
-		c.emit(Op{Code: OpGetLocal, A: slot})
+		c.emit(Op{Code: OpGetLocal, A: st.index})
 		if param.Default != nil {
 			skip := c.emit(Op{Code: OpJumpIfNotUndef})
 			c.emit(Op{Code: OpPop})
@@ -2536,9 +2561,6 @@ func (c *bytecodeCompiler) compileExpr(expr Expr) *CompileError {
 			c.emitGetSym(sid)
 		} else if e.Name == "undefined" {
 			c.emit(Op{Code: OpUndef})
-		} else if e.Name == "arguments" {
-			c.cur().needsExtra = true
-			c.emit(Op{Code: OpArguments})
 		} else {
 			g := c.globalIdx(e.Name)
 			c.emit(Op{Code: OpGetGlobal, A: g})
@@ -2773,7 +2795,9 @@ func (c *bytecodeCompiler) compileUnary(u *UnaryExpr) *CompileError {
 	// Emit unary operations including typeof global and delete member.
 	switch u.Op {
 	case "typeof":
-		if id, ok := unwrapParens(u.Arg).(*IdentExpr); ok {
+		// An unbound name reads as "undefined", except a top level
+		// arguments, which throws as psychoscript's does.
+		if id, ok := unwrapParens(u.Arg).(*IdentExpr); ok && id.Name != "arguments" {
 			if _, local := c.sem.identSym[id]; !local {
 				g := c.globalIdx(id.Name)
 				c.emit(Op{Code: OpTypeofGlobal, A: g})

@@ -2221,17 +2221,7 @@ func (v *Vm) execCallOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		copy(rest, f.Extra)
 		v.push(v.NewArray(rest))
 	case OpArguments:
-		args := make([]Value, 0, int(f.Argc))
-		params := int(f.Func.Params)
-		bound := int(f.Argc)
-		if bound > params {
-			bound = params
-		}
-		for i := 0; i < bound; i++ {
-			args = append(args, v.Stack[f.Base+2+i])
-		}
-		args = append(args, f.Extra...)
-		v.push(v.NewArray(args))
+		v.push(v.newArguments(f))
 	case OpCall:
 		return v.execCallInstruction(int(op.A))
 	case OpNew:

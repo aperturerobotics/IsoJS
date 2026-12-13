@@ -68,6 +68,8 @@ func (v *Vm) TagOf(val Value) string {
 	switch obj.Kind {
 	case ObjArray:
 		return "Array"
+	case ObjArguments:
+		return "Arguments"
 	case ObjClosure, ObjNative, ObjBound:
 		return "Function"
 	case ObjError:
@@ -142,6 +144,8 @@ func (v *Vm) DescribeValue(val Value) string {
 		switch obj.Kind {
 		case ObjArray:
 			return "an array"
+		case ObjArguments:
+			return "an Arguments"
 		case ObjNamespace:
 			return "a namespace reference"
 		case ObjClosure, ObjNative, ObjBound:

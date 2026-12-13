@@ -581,8 +581,8 @@ func TestExportedContractHelpers(t *testing.T) {
 	if err := CheckAssignment(&NumLit{Val: 1}); err == nil {
 		t.Fatalf("expected CheckAssignment error for literal")
 	}
-	if err := CheckAssignment(&IdentExpr{Name: "eval"}); err == nil {
-		t.Fatalf("expected CheckAssignment error for eval")
+	if err := CheckAssignment(&IdentExpr{Name: "eval"}); err != nil {
+		t.Fatalf("eval is assignable as in psychoscript: %v", err)
 	}
 	if NumToString(math.NaN()) != "NaN" || NumToString(math.Inf(1)) != "Infinity" || NumToString(math.Copysign(0, -1)) != "0" {
 		t.Fatalf("unexpected NumToString output")
@@ -996,8 +996,8 @@ func TestUpdateExpressions(t *testing.T) {
 	if _, err := Compile("function f() { 1++; }", false, NewStrings()); err == nil {
 		t.Fatalf("expected invalid update target error")
 	}
-	if _, err := Compile("function f() { eval++; }", false, NewStrings()); err == nil {
-		t.Fatalf("expected eval update error")
+	if _, err := Compile("function f() { eval++; }", false, NewStrings()); err != nil {
+		t.Fatalf("eval updates compile as in psychoscript: %v", err)
 	}
 }
 
@@ -1125,7 +1125,7 @@ func TestCompoundAndLogicalAssignment(t *testing.T) {
 	_, _, f := compileF(t, "function f(v) { someGlobal = v; }")
 	requireOps(t, f, "global assign", OpGetGlobal, OpThrowConst)
 	// Invalid assignment targets.
-	for _, src := range []string{"function f() { 1 = 2; }", "function f(a) { a + 1 += 2; }", "function f() { arguments = 1; }"} {
+	for _, src := range []string{"function f() { 1 = 2; }", "function f(a) { a + 1 += 2; }"} {
 		if _, err := Compile(src, false, NewStrings()); err == nil {
 			t.Fatalf("expected invalid assignment error for %q", src)
 		}
@@ -1553,9 +1553,6 @@ func TestCalleeAndCheckAssignment(t *testing.T) {
 		want string
 	}{
 		{&NumLit{Val: 1, Sp: Span{Start: 4}}, "SyntaxError: Invalid left-hand side in assignment"},
-		{&IdentExpr{Name: "eval", Sp: Span{Start: 4}}, "SyntaxError: Assigning to eval in strict mode"},
-		{&IdentExpr{Name: "arguments", Sp: Span{Start: 4}}, "SyntaxError: Assigning to arguments in strict mode"},
-		{&ParenExpr{Expr: &IdentExpr{Name: "eval"}, Sp: Span{Start: 4}}, "SyntaxError: Assigning to eval in strict mode"},
 		{&CallExpr{Callee: id, Sp: Span{Start: 4}}, "SyntaxError: Invalid left-hand side in assignment"},
 		{&ThisExpr{Sp: Span{Start: 4}}, "SyntaxError: Invalid left-hand side in assignment"},
 	}

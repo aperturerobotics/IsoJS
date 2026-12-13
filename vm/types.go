@@ -151,6 +151,9 @@ const (
 	// ObjAsyncFromSync adapts a sync iterator for a for await or an async
 	// yield*; Data holds its *asyncFromSync.
 	ObjAsyncFromSync
+	// ObjArguments is a function's arguments object: an ordinary object with
+	// index keys, a hidden length and a hidden Symbol.iterator.
+	ObjArguments
 )
 
 // ObjPlain is an alias of ObjOrdinary used by host code for plain objects.

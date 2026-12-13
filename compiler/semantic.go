@@ -63,6 +63,9 @@ type scope struct {
 	isFunc   bool
 	fnScope  int
 	bindings map[string]symID
+	// ownsArgs marks the scope of a function that is not an arrow, which
+	// owns the arguments binding its body and nested arrows read.
+	ownsArgs bool
 }
 
 // semanticInfo holds the results of scope, capture, and constant-folding analysis.
@@ -79,6 +82,10 @@ type semanticInfo struct {
 	// were declared at the start of their block, whose slots the compiler
 	// initializes at block entry.
 	hoisted map[Node]bool
+	// argsSym maps a function scope to its arguments binding, declared at
+	// the first reference that resolves to no other binding. The compiler
+	// builds the object into it once, before the parameters bind.
+	argsSym map[int]symID
 	err     *CompileError
 }
 
@@ -92,6 +99,7 @@ func analyzeProgram(prog *ProgramAST) (*semanticInfo, *CompileError) {
 			fnScopeOf: make(map[Node]int),
 			thisSym:   make(map[Node]symID),
 			hoisted:   make(map[Node]bool),
+			argsSym:   make(map[int]symID),
 		},
 		fnCallBefore: make(map[symID]uint32),
 	}
@@ -180,6 +188,30 @@ func (a *analyzer) resolve(scopeID int, name string) (symID, bool) {
 		if id, ok := a.info.scopes[cur].bindings[name]; ok {
 			return id, true
 		}
+	}
+	return 0, false
+}
+
+// resolveRef resolves a reference to name from scopeID. An arguments
+// reference that no binding up to the nearest function that is not an arrow
+// shadows resolves to that function's arguments binding, declared on first
+// use; at the top level it stays a global.
+func (a *analyzer) resolveRef(scopeID int, name string) (symID, bool) {
+	if name != "arguments" {
+		return a.resolve(scopeID, name)
+	}
+	for cur := scopeID; cur >= 0; cur = a.info.scopes[cur].parent {
+		sc := &a.info.scopes[cur]
+		if id, ok := sc.bindings[name]; ok {
+			return id, true
+		}
+		if !sc.ownsArgs {
+			continue
+		}
+		id := a.declare(cur, name, VarKindLet, 0, false, false, false)
+		a.info.symbols[id].tdz = false
+		a.info.argsSym[cur] = id
+		return id, true
 	}
 	return 0, false
 }
@@ -536,6 +568,8 @@ func (a *analyzer) visitFuncBody(node Node, name string, params []FuncParam, bod
 	// Create the function scope, under the name's scope when it has one.
 	fScope := a.pushScope(outerScope, true)
 	a.info.fnScopeOf[node] = fScope
+	_, isArrow := node.(*ArrowExpr)
+	a.info.scopes[fScope].ownsArgs = !isArrow
 	if name != "" {
 		nScope := a.pushScope(outerScope, false)
 		a.info.scopes[nScope].fnScope = fScope
@@ -627,7 +661,7 @@ func (a *analyzer) visitExpr(expr Expr, scopeID int) {
 	// Resolve identifier references, captures, and nested expressions.
 	switch e := expr.(type) {
 	case *IdentExpr:
-		if sid, ok := a.resolve(scopeID, e.Name); ok {
+		if sid, ok := a.resolveRef(scopeID, e.Name); ok {
 			a.info.identSym[e] = sid
 			sym := &a.info.symbols[sid]
 			if sym.fnScope != a.info.scopes[scopeID].fnScope {

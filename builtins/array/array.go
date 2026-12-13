@@ -82,7 +82,7 @@ func arrId(v *vm.VM, this vm.Value, method string) (vm.Id, error) {
 			return this.Obj, nil
 		}
 	}
-	return vm.InvalidId, v.ThrowTypeError(fmt.Sprintf("Array.prototype.%s requires that 'this' be an Array.", method))
+	return vm.InvalidId, v.ThrowTypeError(fmt.Sprintf("Array.prototype.%s called on incompatible receiver %s.", method, v.DescribeValue(this)))
 }
 
 // checkMutable is psychoscript's check of what a mutating method's first

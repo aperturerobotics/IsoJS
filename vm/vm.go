@@ -342,6 +342,7 @@ func (v *Vm) setupRealm() {
 	r.MathObj = NoID
 	r.JSONObj = NoID
 	v.setupAsyncIteration()
+	r.ArgumentsValues = v.nativeRes("argumentsValues", 0, argumentsValues).Obj
 }
 
 // ---------- loading ----------

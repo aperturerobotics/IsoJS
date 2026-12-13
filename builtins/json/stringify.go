@@ -392,9 +392,9 @@ type entry struct {
 
 // entries lists the members of object id JSON.stringify writes. An error
 // writes its name and message first, then its other own enumerable
-// properties; an ordinary object its own enumerable properties; other kinds,
-// such as Map, Set, Date and RegExp, nothing. A replacer list picks the
-// listed keys present among those, in list order.
+// properties; an ordinary or arguments object its own enumerable
+// properties; other kinds, such as Map, Set, Date and RegExp, nothing. A
+// replacer list picks the listed keys present among those, in list order.
 func (w *walker) entries(id jsvm.Id) ([]entry, error) {
 	// Collect the members the object's kind gives.
 	var out []entry
@@ -411,7 +411,7 @@ func (w *walker) entries(id jsvm.Id) ([]entry, error) {
 			return nil, err
 		}
 		out = append(out, rest...)
-	case obj.Kind == jsvm.ObjOrdinary && obj.Data == nil:
+	case obj.Kind == jsvm.ObjOrdinary && obj.Data == nil, obj.Kind == jsvm.ObjArguments:
 		rest, err := w.ownEntries(id, false)
 		if err != nil {
 			return nil, err

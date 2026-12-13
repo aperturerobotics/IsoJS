@@ -357,7 +357,7 @@ func TestArrayMethodsRejectNonArrayReceiver(t *testing.T) {
 	for _, recv := range []vm.Value{vm.NumVal(1), vm.ObjVal(v.NewPlain())} {
 		for _, name := range names {
 			_, err := v.Invoke(protoFn(t, v, name), recv, []vm.Value{fn(v, func(vm.Value, []vm.Value) (vm.Value, error) { return vm.UndefVal(), nil })})
-			wantErr(t, err, "Array.prototype."+name+" requires")
+			wantErr(t, err, "Array.prototype."+name+" called on incompatible receiver")
 		}
 	}
 }

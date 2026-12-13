@@ -947,12 +947,12 @@ func TestCallsAndFrames(t *testing.T) {
 	if rest := items(t, v, got[2]); len(rest) != 2 || rest[0].Num != 3 || rest[1].Num != 4 {
 		t.Fatalf("rest = %+v", rest)
 	}
-	if args := items(t, v, got[3]); len(args) != 4 || args[0].Num != 1 || args[3].Num != 4 {
+	if args := argValues(t, v, got[3]); len(args) != 4 || args[0].Num != 1 || args[3].Num != 4 {
 		t.Fatalf("arguments = %+v", args)
 	}
 	// Fewer arguments than parameters pad with undefined.
 	got = items(t, v, mustOk(t, v, v.Call(closureOf(v, callee), UndefValue(), []Value{NumValue(1)})))
-	if got[5].Kind != KindUndef || len(items(t, v, got[3])) != 1 || len(items(t, v, got[2])) != 0 {
+	if got[5].Kind != KindUndef || len(argValues(t, v, got[3])) != 1 || len(items(t, v, got[2])) != 0 {
 		t.Fatalf("short call = %+v", got)
 	}
 
