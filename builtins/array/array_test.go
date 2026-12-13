@@ -1177,3 +1177,37 @@ func TestArrayToLocaleStringAndSymbolIterator(t *testing.T) {
 	_, err = v.CallMethod(v.NewArray([]vm.Value{vm.ObjVal(badRet)}), "toLocaleString")
 	wantErr(t, err, "cb boom")
 }
+
+func TestArrayHugeFiniteIndices(t *testing.T) {
+	// Verify that a finite index beyond the int range clamps like an infinite
+	// one; converting it to int first gives a platform dependent result.
+	v := setupVM()
+	a := numArray(v, 1, 2, 3, 1)
+	huge, negHuge := vm.NumVal(1e20), vm.NumVal(-1e20)
+
+	// Relative ranges clamp to the length or to zero.
+	if got := dump(t, v, call(t, v, a, "slice", vm.NumVal(0), huge)); got != "1,2,3,1" {
+		t.Fatalf("slice(0, 1e20) = %q, want 1,2,3,1", got)
+	}
+	if got := dump(t, v, call(t, v, a, "slice", negHuge)); got != "1,2,3,1" {
+		t.Fatalf("slice(-1e20) = %q, want 1,2,3,1", got)
+	}
+
+	// Single indices out of range read undefined or throw.
+	for _, idx := range []vm.Value{huge, negHuge} {
+		if r := call(t, v, a, "at", idx); !r.IsUndef() {
+			t.Fatalf("at(%v) = %v, want undefined", idx.Num, r)
+		}
+		_, err := v.CallMethod(a, "with", idx, vm.NumVal(0))
+		wantErr(t, err, "Invalid index")
+	}
+
+	// lastIndexOf searches everything from a huge start and nothing from a huge
+	// negative one.
+	if r := call(t, v, a, "lastIndexOf", vm.NumVal(1), huge); r.Num != 3 {
+		t.Fatalf("lastIndexOf(1, 1e20) = %v, want 3", r.Num)
+	}
+	if r := call(t, v, a, "lastIndexOf", vm.NumVal(1), negHuge); r.Num != -1 {
+		t.Fatalf("lastIndexOf(1, -1e20) = %v, want -1", r.Num)
+	}
+}

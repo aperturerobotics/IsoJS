@@ -820,27 +820,15 @@ func RelIndex(m *vm.VM, v vm.Value, length int, def int) (int, error) {
 	if math.IsNaN(n) {
 		return 0, nil
 	}
-	if math.IsInf(n, -1) {
-		return 0, nil
-	}
-	if math.IsInf(n, 1) {
-		return length, nil
-	}
 
 	// Truncate the number, wrapping a negative index from the end, and clamp it to
-	// the length.
-	idx := int(math.Trunc(n))
+	// [0, length] in float64, so an infinite or huge index never reaches the int
+	// conversion, whose result Go leaves to the platform.
+	idx := math.Trunc(n)
 	if idx < 0 {
-		idx += length
-		if idx < 0 {
-			return 0, nil
-		}
-		return idx, nil
+		return int(max(float64(length)+idx, 0)), nil
 	}
-	if idx > length {
-		return length, nil
-	}
-	return idx, nil
+	return int(min(idx, float64(length))), nil
 }
 
 // IterStep returns the next yielded value for a typed-array iterator at position pos.

@@ -205,25 +205,14 @@ func clampRelIndex(v *vm.VM, arg vm.Value, length int, def int) (int, error) {
 		return 0, err
 	}
 	idx := vm.ToInteger(num)
-	if math.IsInf(idx, -1) {
-		return 0, nil
-	}
-	if math.IsInf(idx, 1) {
-		return length, nil
-	}
 
-	// Resolve negative offsets from length and clamp to [0, length].
-	i := int(idx)
-	if i < 0 {
-		i = length + i
-		if i < 0 {
-			return 0, nil
-		}
+	// Resolve a negative offset from length and clamp to [0, length] in float64,
+	// so an infinite or huge index never reaches the int conversion, whose result
+	// Go leaves to the platform.
+	if idx < 0 {
+		return int(max(float64(length)+idx, 0)), nil
 	}
-	if i > length {
-		return length, nil
-	}
-	return i, nil
+	return int(min(idx, float64(length))), nil
 }
 
 func arrayCtor(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
@@ -638,7 +627,7 @@ func aLastIndexOf(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, 
 			return vm.NumVal(-1), nil
 		}
 		if idx < 0 {
-			from = n + int(idx)
+			from = int(max(float64(n)+idx, -1))
 		} else if idx < float64(n) {
 			from = int(idx)
 		}
@@ -673,22 +662,20 @@ func aAt(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 		return vm.UndefVal(), err
 	}
 	f := vm.ToInteger(num)
-	if math.IsInf(f, 0) {
-		return vm.UndefVal(), nil
-	}
 
 	// Take the length the index is counted against.
 	n := v.ArrayLen(id)
 
 	// Count a negative index from the end, and return undefined outside the array.
-	idx := int(f)
-	if idx < 0 {
-		idx += n
+	// The range check runs in float64 so an infinite or huge index is never
+	// converted to int.
+	if f < 0 {
+		f += float64(n)
 	}
-	if idx < 0 || idx >= n {
+	if f < 0 || f >= float64(n) {
 		return vm.UndefVal(), nil
 	}
-	return item(v, id, idx), nil
+	return item(v, id, int(f)), nil
 }
 
 func aWith(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
@@ -703,16 +690,14 @@ func aWith(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 		return vm.UndefVal(), err
 	}
 	f := vm.ToInteger(num)
-	if math.IsInf(f, 0) {
-		return vm.UndefVal(), v.ThrowRangeError("Invalid index.")
-	}
 
-	// Count a negative index from the end, and refuse one outside the array.
-	idx := int(f)
-	if idx < 0 {
-		idx += len(items)
+	// Count a negative index from the end, and refuse one outside the array. The
+	// range check runs in float64 so an infinite or huge index is never converted
+	// to int.
+	if f < 0 {
+		f += float64(len(items))
 	}
-	if idx < 0 || idx >= len(items) {
+	if f < 0 || f >= float64(len(items)) {
 		return vm.UndefVal(), v.ThrowRangeError("Invalid index.")
 	}
 
@@ -722,7 +707,7 @@ func aWith(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 	for i, el := range items {
 		out[i] = undefHole(el)
 	}
-	out[idx] = vm.Arg(args, 1)
+	out[int(f)] = vm.Arg(args, 1)
 	return v.NewArray(out), nil
 }
 

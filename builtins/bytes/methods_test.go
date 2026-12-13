@@ -503,3 +503,39 @@ func TestTypedArraySearchAndSortEdgeCases(t *testing.T) {
 	}
 	invokeMethodErr(t, m, u8, "sort", vm.NumVal(42))
 }
+
+func TestTypedArrayHugeFiniteIndices(t *testing.T) {
+	// Verify that a finite index beyond the int range clamps like an infinite
+	// one; converting it to int first gives a platform dependent result.
+	m := vm.NewDefault()
+	Setup(m)
+	arr := invokeMethod(t, m, m.GetGlobal("Uint8Array"), "of", vm.NumVal(3), vm.NumVal(1), vm.NumVal(2), vm.NumVal(1))
+	huge, negHuge := vm.NumVal(1e20), vm.NumVal(-1e20)
+
+	// Relative ranges clamp to the length or to zero.
+	if got := m.Text(invokeMethod(t, m, invokeMethod(t, m, arr, "slice", vm.NumVal(0), huge), "join").Str); got != "3,1,2,1" {
+		t.Fatalf("slice(0, 1e20) = %q, want 3,1,2,1", got)
+	}
+	if got := m.Text(invokeMethod(t, m, invokeMethod(t, m, arr, "subarray", negHuge), "join").Str); got != "3,1,2,1" {
+		t.Fatalf("subarray(-1e20) = %q, want 3,1,2,1", got)
+	}
+
+	// Single indices out of range read undefined or throw.
+	if v := invokeMethod(t, m, arr, "at", huge); v.Kind != vm.KindUndef {
+		t.Fatalf("at(1e20) = %v, want undefined", v)
+	}
+	if v := invokeMethod(t, m, arr, "at", negHuge); v.Kind != vm.KindUndef {
+		t.Fatalf("at(-1e20) = %v, want undefined", v)
+	}
+	invokeMethodErr(t, m, arr, "with", huge, vm.NumVal(0))
+	invokeMethodErr(t, m, arr, "with", negHuge, vm.NumVal(0))
+
+	// lastIndexOf searches everything from a huge start and nothing from a huge
+	// negative one.
+	if got := invokeMethod(t, m, arr, "lastIndexOf", vm.NumVal(1), huge).Num; got != 3 {
+		t.Fatalf("lastIndexOf(1, 1e20) = %v, want 3", got)
+	}
+	if got := invokeMethod(t, m, arr, "lastIndexOf", vm.NumVal(1), negHuge).Num; got != -1 {
+		t.Fatalf("lastIndexOf(1, -1e20) = %v, want -1", got)
+	}
+}

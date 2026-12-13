@@ -68,22 +68,17 @@ func typedAt(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error)
 		return vm.Undef(), err
 	}
 
-	// Truncate the index, returning undefined for infinity, and wrap a negative
-	// index from the end before reading the element.
-	idx := 0
-	if !math.IsNaN(n) {
-		if math.IsInf(n, 0) {
-			return vm.Undef(), nil
-		}
-		idx = int(math.Trunc(n))
-	}
+	// Truncate the index, wrap a negative index from the end, and return undefined
+	// outside the array. The range check runs in float64 so an infinite or huge
+	// index is never converted to int.
+	idx := vm.ToInteger(n)
 	if idx < 0 {
-		idx += b.Len
+		idx += float64(b.Len)
 	}
-	if idx < 0 || idx >= b.Len {
+	if idx < 0 || idx >= float64(b.Len) {
 		return vm.Undef(), nil
 	}
-	v, _ := b.Value(m, idx)
+	v, _ := b.Value(m, int(idx))
 	return v, nil
 }
 
@@ -289,25 +284,20 @@ func typedWith(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, erro
 		return vm.Undef(), err
 	}
 
-	// Resolve the index, rejecting infinity and an index out of range.
-	if math.IsInf(n, 0) {
-		return vm.Undef(), m.ThrowRangeError("Invalid index")
+	// Resolve the index, rejecting one out of range. The range check runs in
+	// float64 so an infinite or huge index is never converted to int.
+	rel := vm.ToInteger(n)
+	if rel < 0 {
+		rel += float64(b.Len)
 	}
-	idx := 0
-	if !math.IsNaN(n) {
-		idx = int(math.Trunc(n))
-	}
-	if idx < 0 {
-		idx += b.Len
-	}
-	if idx < 0 || idx >= b.Len {
+	if rel < 0 || rel >= float64(b.Len) {
 		return vm.Undef(), m.ThrowRangeError("Invalid index")
 	}
 
 	// Copy the bytes and replace the element.
 	cp := make([]byte, b.ByteLen())
 	copy(cp, b.Data(m))
-	size := b.Elem.Size()
+	idx, size := int(rel), b.Elem.Size()
 	copy(cp[idx*size:idx*size+size], raw[:size])
 	return NewTyped(m, cp, b.Elem), nil
 }
@@ -403,18 +393,13 @@ func typedLastIndexOf(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Valu
 		if err != nil {
 			return vm.Undef(), err
 		}
-		if math.IsInf(n, -1) {
-			return vm.NumVal(-1), nil
-		}
-		if !math.IsNaN(n) && !math.IsInf(n, 1) {
-			idx := int(math.Trunc(n))
-			if idx < 0 {
-				from = b.Len + idx
-			} else if idx < from {
-				from = idx
-			}
-		} else if math.IsNaN(n) {
-			from = 0
+		// Clamp in float64 so an infinite or huge index is never converted to int;
+		// a start below -length leaves no element to search.
+		idx := vm.ToInteger(n)
+		if idx < 0 {
+			from = int(max(float64(b.Len)+idx, -1))
+		} else if idx < float64(from) {
+			from = int(idx)
 		}
 	}
 	target := vm.Arg(args, 0)
