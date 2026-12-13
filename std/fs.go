@@ -88,28 +88,48 @@ func writeAtomic(path string, data []byte, mode *uint32) error {
 	seq := tempSeq.Add(1)
 	temp := fmt.Sprintf("%s.tmp%d-%d", path, os.Getpid(), seq)
 
-	// Write exclusively to the temporary file, apply any requested permissions, and rename into place.
-	f, err := os.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+	return writeViaTemp(path, temp, data, mode)
+}
+
+// openTemp exclusively creates temp with the requested permission bits already applied, so a restricted file is never
+// readable by others while its bytes are written. Setuid, setgid, and sticky bits wait for the chmod after the write.
+func openTemp(temp string, mode *uint32) (*os.File, error) {
+	// Create with the lower nine bits of the requested mode, or the default 0o666 before the umask.
+	perm := fs.FileMode(0o666)
+	if mode != nil {
+		perm = fs.FileMode(*mode & 0o777)
+	}
+	return os.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+}
+
+// writeViaTemp writes data to the new file temp, applies the full mode through the open handle, and renames it onto
+// path. It removes temp on any failure after creating it.
+func writeViaTemp(path, temp string, data []byte, mode *uint32) error {
+	// Create the temporary file already restricted to the requested permissions.
+	f, err := openTemp(temp, mode)
 	if err != nil {
 		return err
 	}
-	_, writeErr := f.Write(data)
-	closeErr := f.Close()
-	if writeErr != nil {
-		_ = os.Remove(temp)
-		return writeErr
-	}
-	if closeErr != nil {
-		_ = os.Remove(temp)
-		return closeErr
-	}
 
-	if mode != nil {
-		if err := os.Chmod(temp, unixToFileMode(*mode)); err != nil {
-			_ = os.Remove(temp)
+	// Write the data, then apply the full mode including special bits through the handle.
+	err = func() error {
+		if _, err := f.Write(data); err != nil {
 			return err
 		}
+		if mode != nil {
+			if err := f.Chmod(unixToFileMode(*mode)); err != nil {
+				return err
+			}
+		}
+		return f.Close()
+	}()
+	if err != nil {
+		_ = f.Close()
+		_ = os.Remove(temp)
+		return err
 	}
+
+	// Rename into place so readers see the old or the new file, never half of one.
 	if err := os.Rename(temp, path); err != nil {
 		_ = os.Remove(temp)
 		return err

@@ -480,3 +480,55 @@ func TestUnixModeConversionAndFileKind(t *testing.T) {
 		t.Fatalf("pipe fileKind = %q, want other", got)
 	}
 }
+
+// TestFsOpenTempAppliesModeAtCreation checks the temporary file starts with the requested permission bits before any
+// byte is written, defers special bits, and still accepts a write when the mode is read-only.
+func TestFsOpenTempAppliesModeAtCreation(t *testing.T) {
+	dir := t.TempDir()
+	modeOf := func(f *os.File) uint32 {
+		t.Helper()
+		info, err := f.Stat()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fileModeToUnix(info.Mode())
+	}
+	u32 := func(v uint32) *uint32 { return &v }
+
+	// A restricted mode leaks no group or other bits at creation.
+	f, err := openTemp(filepath.Join(dir, "secret.tmp"), u32(0o600))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := modeOf(f); got != 0o600 {
+		t.Fatalf("created mode = %#o, want 0o600", got)
+	}
+	_ = f.Close()
+
+	// Setuid waits for the chmod after the write.
+	f, err = openTemp(filepath.Join(dir, "special.tmp"), u32(0o4755))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := modeOf(f); got&0o7000 != 0 {
+		t.Fatalf("created mode = %#o, want no special bits", got)
+	}
+	_ = f.Close()
+
+	// A read-only mode still lets the open handle write and then renames into place with that mode.
+	path := filepath.Join(dir, "readonly")
+	if err := writeViaTemp(path, path+".tmp", []byte("secret"), u32(0o400)); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != "secret" {
+		t.Fatalf("read = %q, %v", data, err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fileModeToUnix(info.Mode()); got != 0o400 {
+		t.Fatalf("final mode = %#o, want 0o400", got)
+	}
+}
