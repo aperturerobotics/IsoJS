@@ -318,14 +318,16 @@ func newHelper(v *vm.VM, h *Helper) vm.Value {
 }
 
 func iteratorFrom(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
-	// Return iterator directly if it already inherits Iterator.prototype, else wrap it.
+	// Return the argument itself when it already inherits Iterator.prototype,
+	// without reading its Symbol.iterator, as psychoscript's iterator_from.
+	// Any other iterable's iterator is wrapped, even one that inherits.
+	if arg := vm.Arg(args, 0); inheritsIterator(v, arg) {
+		return arg, nil
+	}
 	site := v.CalleeName()
 	iter, next, err := getFlattenable(v, vm.Arg(args, 0), true, "Iterator.from", site)
 	if err != nil {
 		return vm.UndefVal(), err
-	}
-	if inheritsIterator(v, iter) {
-		return iter, nil
 	}
 	return newHelper(v, &Helper{
 		Iter:  iter,
