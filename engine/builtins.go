@@ -14,8 +14,9 @@ import (
 	"github.com/aperturerobotics/isojs/builtins/bigint"
 	"github.com/aperturerobotics/isojs/builtins/bytes"
 	"github.com/aperturerobotics/isojs/builtins/collections"
-	strbuiltin "github.com/aperturerobotics/isojs/builtins/string"
 	"github.com/aperturerobotics/isojs/builtins/iterator"
+	mathnum "github.com/aperturerobotics/isojs/builtins/mathnum"
+	strbuiltin "github.com/aperturerobotics/isojs/builtins/string"
 	"github.com/aperturerobotics/isojs/builtins/uri"
 	"github.com/aperturerobotics/isojs/vm"
 )
@@ -58,62 +59,6 @@ func InstallBuiltinsWithConfig(v *vm.Vm, cfg BuiltinsConfig) {
 	setGlobal("NaN", vm.NumValue(math.NaN()))
 	setGlobal("Infinity", vm.NumValue(math.Inf(1)))
 
-	// Global numeric / URI helpers.
-	setGlobal("isNaN", v.NewNativeFunc("isNaN", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-		if len(args) == 0 {
-			return vm.Ok(vm.BoolValue(true))
-		}
-		n, err := vmInst.ToNumber(args[0])
-		if err != nil {
-			return vm.Ok(vm.BoolValue(true))
-		}
-		return vm.Ok(vm.BoolValue(math.IsNaN(n)))
-	}))
-	setGlobal("isFinite", v.NewNativeFunc("isFinite", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-		if len(args) == 0 {
-			return vm.Ok(vm.BoolValue(false))
-		}
-		n, err := vmInst.ToNumber(args[0])
-		if err != nil {
-			return vm.Ok(vm.BoolValue(false))
-		}
-		return vm.Ok(vm.BoolValue(!math.IsNaN(n) && !math.IsInf(n, 0)))
-	}))
-	setGlobal("parseInt", v.NewNativeFunc("parseInt", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-		if len(args) == 0 {
-			return vm.Ok(vm.NumValue(math.NaN()))
-		}
-		s, _ := vmInst.ToString(args[0])
-		s = strings.TrimSpace(s)
-		radix := 10
-		if len(args) > 1 && args[1].Kind != vm.KindUndef {
-			if r, err := vmInst.ToNumber(args[1]); err == nil && r != 0 {
-				radix = int(r)
-			}
-		} else if strings.HasPrefix(s, "0x") || strings.HasPrefix(s, "0X") {
-			radix = 16
-			s = s[2:]
-		}
-		if radix < 2 || radix > 36 {
-			return vm.Ok(vm.NumValue(math.NaN()))
-		}
-		n, err := strconv.ParseInt(s, radix, 64)
-		if err != nil {
-			return vm.Ok(vm.NumValue(math.NaN()))
-		}
-		return vm.Ok(vm.NumValue(float64(n)))
-	}))
-	setGlobal("parseFloat", v.NewNativeFunc("parseFloat", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-		if len(args) == 0 {
-			return vm.Ok(vm.NumValue(math.NaN()))
-		}
-		s, _ := vmInst.ToString(args[0])
-		f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
-		if err != nil {
-			return vm.Ok(vm.NumValue(math.NaN()))
-		}
-		return vm.Ok(vm.NumValue(f))
-	}))
 	// Standard VM-native built-in suites (URI, BigInt, Promise/Map/Set, TypedArrays/TextEncoder/TextDecoder, Iterator).
 	uri.Setup(v)
 	bigint.Setup(v)
@@ -147,8 +92,8 @@ func InstallBuiltinsWithConfig(v *vm.Vm, cfg BuiltinsConfig) {
 	v.Define(consoleID, v.Atoms.Intern("error"), logFn(stderr, ""))
 	setGlobal("console", vm.ObjValue(consoleID))
 
-	// Math
-	installMath(v, setGlobal)
+	// Math, Number, Number.prototype, parseInt, parseFloat, isNaN, isFinite
+	mathnum.Install(v)
 
 	// JSON
 	installJSON(v, setGlobal)
@@ -157,7 +102,7 @@ func InstallBuiltinsWithConfig(v *vm.Vm, cfg BuiltinsConfig) {
 	installObject(v, setGlobal)
 	array.Setup(v)
 	strbuiltin.Install(v)
-	installNumber(v, setGlobal)
+	installBoolean(setGlobal, v)
 	installErrors(v, setGlobal)
 	installExtendedBuiltins(v, setGlobal)
 
@@ -169,86 +114,6 @@ func InstallBuiltinsWithConfig(v *vm.Vm, cfg BuiltinsConfig) {
 		}
 		setGlobal("globalThis", vm.ObjValue(globalID))
 	}
-}
-
-func installMath(v *vm.Vm, setGlobal func(string, vm.Value)) {
-	id := v.NewObject()
-	v.Define(id, v.Atoms.Intern("PI"), vm.NumValue(math.Pi))
-	v.Define(id, v.Atoms.Intern("E"), vm.NumValue(math.E))
-	v.Define(id, v.Atoms.Intern("LN2"), vm.NumValue(math.Ln2))
-	v.Define(id, v.Atoms.Intern("LN10"), vm.NumValue(math.Ln10))
-	v.Define(id, v.Atoms.Intern("SQRT2"), vm.NumValue(math.Sqrt2))
-	unary := func(name string, fn func(float64) float64) {
-		v.Define(id, v.Atoms.Intern(name), v.NewNativeFunc(name, func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-			if len(args) == 0 {
-				return vm.Ok(vm.NumValue(math.NaN()))
-			}
-			n, _ := vmInst.ToNumber(args[0])
-			return vm.Ok(vm.NumValue(fn(n)))
-		}))
-	}
-	unary("abs", math.Abs)
-	unary("floor", math.Floor)
-	unary("ceil", math.Ceil)
-	unary("round", math.Round)
-	unary("trunc", math.Trunc)
-	unary("sqrt", math.Sqrt)
-	unary("cbrt", math.Cbrt)
-	unary("sin", math.Sin)
-	unary("cos", math.Cos)
-	unary("tan", math.Tan)
-	unary("asin", math.Asin)
-	unary("acos", math.Acos)
-	unary("atan", math.Atan)
-	unary("exp", math.Exp)
-	unary("log", math.Log)
-	unary("log2", math.Log2)
-	unary("log10", math.Log10)
-	unary("sign", func(x float64) float64 {
-		switch {
-		case math.IsNaN(x) || x == 0:
-			return x
-		case x > 0:
-			return 1
-		default:
-			return -1
-		}
-	})
-	v.Define(id, v.Atoms.Intern("pow"), v.NewNativeFunc("pow", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-		if len(args) < 2 {
-			return vm.Ok(vm.NumValue(math.NaN()))
-		}
-		a, _ := vmInst.ToNumber(args[0])
-		b, _ := vmInst.ToNumber(args[1])
-		return vm.Ok(vm.NumValue(math.Pow(a, b)))
-	}))
-	v.Define(id, v.Atoms.Intern("min"), v.NewNativeFunc("min", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-		if len(args) == 0 {
-			return vm.Ok(vm.NumValue(math.Inf(1)))
-		}
-		best, _ := vmInst.ToNumber(args[0])
-		for _, a := range args[1:] {
-			n, _ := vmInst.ToNumber(a)
-			if math.IsNaN(n) || n < best {
-				best = n
-			}
-		}
-		return vm.Ok(vm.NumValue(best))
-	}))
-	v.Define(id, v.Atoms.Intern("max"), v.NewNativeFunc("max", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-		if len(args) == 0 {
-			return vm.Ok(vm.NumValue(math.Inf(-1)))
-		}
-		best, _ := vmInst.ToNumber(args[0])
-		for _, a := range args[1:] {
-			n, _ := vmInst.ToNumber(a)
-			if math.IsNaN(n) || n > best {
-				best = n
-			}
-		}
-		return vm.Ok(vm.NumValue(best))
-	}))
-	setGlobal("Math", vm.ObjValue(id))
 }
 
 func installJSON(v *vm.Vm, setGlobal func(string, vm.Value)) {
@@ -402,31 +267,7 @@ func installObject(v *vm.Vm, setGlobal func(string, vm.Value)) {
 	setGlobal("Object", vm.ObjValue(id))
 }
 
-func installNumber(v *vm.Vm, setGlobal func(string, vm.Value)) {
-	numCtor := v.NewNativeFunc("Number", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-		if len(args) == 0 {
-			return vm.Ok(vm.NumValue(0))
-		}
-		n, _ := vmInst.ToNumber(args[0])
-		return vm.Ok(vm.NumValue(n))
-	})
-	v.Define(numCtor.Obj, v.Atoms.Intern("isNaN"), v.NewNativeFunc("isNaN", func(_ *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-		return vm.Ok(vm.BoolValue(len(args) > 0 && args[0].Kind == vm.KindNum && math.IsNaN(args[0].Num)))
-	}))
-	v.Define(numCtor.Obj, v.Atoms.Intern("isFinite"), v.NewNativeFunc("isFinite", func(_ *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-		return vm.Ok(vm.BoolValue(len(args) > 0 && args[0].Kind == vm.KindNum && !math.IsNaN(args[0].Num) && !math.IsInf(args[0].Num, 0)))
-	}))
-	v.Define(numCtor.Obj, v.Atoms.Intern("isInteger"), v.NewNativeFunc("isInteger", func(_ *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-		if len(args) == 0 || args[0].Kind != vm.KindNum {
-			return vm.Ok(vm.BoolValue(false))
-		}
-		f := args[0].Num
-		return vm.Ok(vm.BoolValue(!math.IsNaN(f) && !math.IsInf(f, 0) && math.Trunc(f) == f))
-	}))
-	v.Define(numCtor.Obj, v.Atoms.Intern("MAX_SAFE_INTEGER"), vm.NumValue(9007199254740991))
-	v.Define(numCtor.Obj, v.Atoms.Intern("MIN_SAFE_INTEGER"), vm.NumValue(-9007199254740991))
-	setGlobal("Number", numCtor)
-
+func installBoolean(setGlobal func(string, vm.Value), v *vm.Vm) {
 	boolCtor := v.NewNativeFunc("Boolean", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
 		if len(args) == 0 {
 			return vm.Ok(vm.BoolValue(false))
@@ -562,16 +403,7 @@ func formatValueDepth(v *vm.Vm, val vm.Value, depth int) string {
 		}
 		return "false"
 	case vm.KindNum:
-		if math.IsNaN(val.Num) {
-			return "NaN"
-		}
-		if math.IsInf(val.Num, 1) {
-			return "Infinity"
-		}
-		if math.IsInf(val.Num, -1) {
-			return "-Infinity"
-		}
-		return strconv.FormatFloat(val.Num, 'g', -1, 64)
+		return vm.NumToString(val.Num)
 	case vm.KindStr:
 		return strconv.Quote(v.Text(val.Str))
 	case vm.KindBigInt:

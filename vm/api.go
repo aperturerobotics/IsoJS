@@ -247,6 +247,10 @@ func (v *Vm) Define(id Id, key Atom, val Value) { v.defineOwn(id, key, val, Prop
 // DefineHidden creates or replaces a non-enumerable own property, as built-in methods are.
 func (v *Vm) DefineHidden(id Id, key Atom, val Value) { v.defineOwn(id, key, val, PropHidden) }
 
+// DefineConst creates or replaces a read-only, non-enumerable,
+// non-configurable own property, as built-in constants such as Math.PI are.
+func (v *Vm) DefineConst(id Id, key Atom, val Value) { v.defineOwn(id, key, val, 0) }
+
 // DefineGetter creates or replaces a non-enumerable accessor property with getter fn.
 func (v *Vm) DefineGetter(id Id, key Atom, fn Value) {
 	obj := v.Heap.Get(id)

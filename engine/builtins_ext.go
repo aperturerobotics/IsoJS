@@ -3,9 +3,7 @@ package engine
 import (
 	"fmt"
 	"math"
-	"math/rand/v2"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/aperturerobotics/isojs/vm"
@@ -14,8 +12,7 @@ import (
 func installExtendedBuiltins(v *vm.Vm, setGlobal func(string, vm.Value)) {
 	installObjectProto(v, setGlobal)
 	installFunctionProto(v)
-	installNumberAndBoolProto(v)
-	installMathExtras(v)
+	installBoolProto(v)
 	installDateInstances(v, setGlobal)
 	installErrorProto(v)
 	installWeakMap(v, setGlobal)
@@ -164,125 +161,13 @@ func installFunctionProto(v *vm.Vm) {
 	}))
 }
 
-func installNumberAndBoolProto(v *vm.Vm) {
-	np := v.Realm.NumberProto
-	v.DefineHidden(np, v.Atoms.Intern("toString"), v.NewNativeFunc("toString", func(vmInst *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
-		n, _ := vmInst.ToNumber(this)
-		radix := 10
-		if len(args) > 0 && args[0].Kind != vm.KindUndef {
-			r, _ := vmInst.ToNumber(args[0])
-			radix = int(r)
-		}
-		if radix < 2 || radix > 36 {
-			return vm.ErrRes(vmInst.RangeError("toString() radix must be between 2 and 36"))
-		}
-		if math.IsNaN(n) {
-			return vm.Ok(vmInst.StrVal("NaN"))
-		}
-		if math.IsInf(n, 1) {
-			return vm.Ok(vmInst.StrVal("Infinity"))
-		}
-		if math.IsInf(n, -1) {
-			return vm.Ok(vmInst.StrVal("-Infinity"))
-		}
-		if radix == 10 {
-			return vm.Ok(vmInst.StrVal(strconv.FormatFloat(n, 'g', -1, 64)))
-		}
-		// Base-N formatting for integer and fractional parts (e.g. Math.random().toString(36)).
-		neg := n < 0
-		if neg {
-			n = -n
-		}
-		intPart := math.Floor(n)
-		fracPart := n - intPart
-		var sb strings.Builder
-		if neg {
-			sb.WriteByte('-')
-		}
-		if intPart <= float64(math.MaxInt64) {
-			sb.WriteString(strconv.FormatInt(int64(intPart), radix))
-		} else {
-			sb.WriteString(strconv.FormatFloat(intPart, 'f', 0, 64))
-		}
-		if fracPart > 0 {
-			sb.WriteByte('.')
-			const digits = "0123456789abcdefghijklmnopqrstuvwxyz"
-			for i := 0; i < 12 && fracPart > 0; i++ {
-				fracPart *= float64(radix)
-				d := int(fracPart)
-				if d >= radix {
-					d = radix - 1
-				}
-				sb.WriteByte(digits[d])
-				fracPart -= float64(d)
-			}
-		}
-		return vm.Ok(vmInst.StrVal(sb.String()))
-	}))
-	v.DefineHidden(np, v.Atoms.Intern("toFixed"), v.NewNativeFunc("toFixed", func(vmInst *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
-		n, _ := vmInst.ToNumber(this)
-		prec := 0
-		if len(args) > 0 && args[0].Kind != vm.KindUndef {
-			p, _ := vmInst.ToNumber(args[0])
-			prec = int(p)
-		}
-		if prec < 0 || prec > 100 {
-			return vm.ErrRes(vmInst.RangeError("toFixed() digits argument must be between 0 and 100"))
-		}
-		return vm.Ok(vmInst.StrVal(strconv.FormatFloat(n, 'f', prec, 64)))
-	}))
-
+func installBoolProto(v *vm.Vm) {
 	bp := v.Realm.BooleanProto
 	v.DefineHidden(bp, v.Atoms.Intern("toString"), v.NewNativeFunc("toString", func(vmInst *vm.Vm, this vm.Value, _ []vm.Value) vm.Res {
 		if this.Bool {
 			return vm.Ok(vmInst.StrVal("true"))
 		}
 		return vm.Ok(vmInst.StrVal("false"))
-	}))
-}
-
-func installMathExtras(v *vm.Vm) {
-	mathGlobal, ok := v.GlobalMap[v.Atoms.Intern("Math")]
-	if !ok || mathGlobal.Kind != vm.KindObj {
-		return
-	}
-	id := mathGlobal.Obj
-	v.Define(id, v.Atoms.Intern("random"), v.NewNativeFunc("random", func(_ *vm.Vm, _ vm.Value, _ []vm.Value) vm.Res {
-		return vm.Ok(vm.NumValue(rand.Float64()))
-	}))
-	unary := func(name string, fn func(float64) float64) {
-		v.Define(id, v.Atoms.Intern(name), v.NewNativeFunc(name, func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-			if len(args) == 0 {
-				return vm.Ok(vm.NumValue(math.NaN()))
-			}
-			n, _ := vmInst.ToNumber(args[0])
-			return vm.Ok(vm.NumValue(fn(n)))
-		}))
-	}
-	unary("trunc", math.Trunc)
-	unary("log", math.Log)
-	unary("log2", math.Log2)
-	unary("log10", math.Log10)
-	unary("exp", math.Exp)
-	unary("sin", math.Sin)
-	unary("cos", math.Cos)
-	unary("tan", math.Tan)
-	unary("sign", func(x float64) float64 {
-		if math.IsNaN(x) || x == 0 {
-			return x
-		}
-		if x > 0 {
-			return 1
-		}
-		return -1
-	})
-	v.Define(id, v.Atoms.Intern("imul"), v.NewNativeFunc("imul", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-		if len(args) < 2 {
-			return vm.Ok(vm.NumValue(0))
-		}
-		a, _ := vmInst.ToNumber(args[0])
-		b, _ := vmInst.ToNumber(args[1])
-		return vm.Ok(vm.NumValue(float64(int32(uint32(int64(a)) * uint32(int64(b))))))
 	}))
 }
 

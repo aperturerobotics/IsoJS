@@ -1,0 +1,401 @@
+package builtins
+
+import (
+	"fmt"
+	"math"
+	"math/bits"
+	"math/rand/v2"
+
+	jsvm "github.com/aperturerobotics/isojs/vm"
+)
+
+// live.go installs Math, Number, Number.prototype and the global number
+// functions on the live VM (package vm). The rest of this package still
+// targets its own object model in vm.go; the numeric helpers (MathRound,
+// ParseInt, ToPrecision and the rest) are shared by both.
+
+// Install installs Math, Number and the global number functions on v.
+func Install(v *jsvm.Vm) {
+	installLiveMath(v)
+	installLiveNumber(v)
+}
+
+// lnums converts every argument with ToNumber, in order.
+func lnums(v *jsvm.Vm, args []jsvm.Value) ([]float64, error) {
+	xs := make([]float64, len(args))
+	for i, a := range args {
+		n, err := v.ToNumber(a)
+		if err != nil {
+			return nil, err
+		}
+		xs[i] = n
+	}
+	return xs, nil
+}
+
+// lunary wraps f as a one-argument Math method; a missing argument is NaN.
+func lunary(f func(float64) float64) jsvm.HostFn {
+	return func(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+		x, err := v.ToNumber(jsvm.Arg(args, 0))
+		if err != nil {
+			return jsvm.UndefVal(), err
+		}
+		return jsvm.NumValue(f(x)), nil
+	}
+}
+
+// lbinary wraps f as a two-argument Math method, converting both first.
+func lbinary(f func(float64, float64) float64) jsvm.HostFn {
+	return func(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+		xs, err := lnums(v, []jsvm.Value{jsvm.Arg(args, 0), jsvm.Arg(args, 1)})
+		if err != nil {
+			return jsvm.UndefVal(), err
+		}
+		return jsvm.NumValue(f(xs[0], xs[1])), nil
+	}
+}
+
+// lmany wraps f as a variadic Math method over all converted arguments.
+func lmany(f func([]float64) float64) jsvm.HostFn {
+	return func(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+		xs, err := lnums(v, args)
+		if err != nil {
+			return jsvm.UndefVal(), err
+		}
+		return jsvm.NumValue(f(xs)), nil
+	}
+}
+
+// maxSlice is Math.max: NaN wins, and +0 beats -0.
+func maxSlice(xs []float64) float64 {
+	r := math.Inf(-1)
+	for _, x := range xs {
+		r = MathMax2(r, x)
+	}
+	return r
+}
+
+// minSlice is Math.min: NaN wins, and -0 beats +0.
+func minSlice(xs []float64) float64 {
+	r := math.Inf(1)
+	for _, x := range xs {
+		r = MathMin2(r, x)
+	}
+	return r
+}
+
+// signOf is Math.sign, keeping NaN and the sign of zero.
+func signOf(x float64) float64 {
+	if math.IsNaN(x) || x == 0 {
+		return x
+	}
+	if x > 0 {
+		return 1
+	}
+	return -1
+}
+
+func installLiveMath(v *jsvm.Vm) {
+	// Create Math with its constants.
+	m := v.NewObject()
+	constants := []struct {
+		name string
+		val  float64
+	}{
+		{"PI", math.Pi},
+		{"E", math.E},
+		{"LN2", math.Ln2},
+		{"LN10", math.Ln10},
+		{"LOG2E", math.Log2E},
+		{"LOG10E", math.Log10E},
+		{"SQRT2", math.Sqrt2},
+		{"SQRT1_2", 1.0 / math.Sqrt2},
+	}
+	for _, c := range constants {
+		v.DefineConst(m, v.Atoms.Intern(c.name), jsvm.NumValue(c.val))
+	}
+
+	// Install the methods psychoscript's Math has, in its order.
+	v.Methods(m, []jsvm.MethodSpec{
+		{Name: "random", Length: 0, Fn: func(*jsvm.Vm, jsvm.Value, []jsvm.Value, jsvm.Id) (jsvm.Value, error) {
+			return jsvm.NumValue(rand.Float64()), nil
+		}},
+		{Name: "max", Length: 2, Fn: lmany(maxSlice)},
+		{Name: "min", Length: 2, Fn: lmany(minSlice)},
+		{Name: "hypot", Length: 2, Fn: lmany(hypotSlice)},
+		{Name: "abs", Length: 1, Fn: lunary(math.Abs)},
+		{Name: "acos", Length: 1, Fn: lunary(math.Acos)},
+		{Name: "acosh", Length: 1, Fn: lunary(math.Acosh)},
+		{Name: "asin", Length: 1, Fn: lunary(math.Asin)},
+		{Name: "asinh", Length: 1, Fn: lunary(math.Asinh)},
+		{Name: "atan", Length: 1, Fn: lunary(math.Atan)},
+		{Name: "atan2", Length: 2, Fn: lbinary(math.Atan2)},
+		{Name: "atanh", Length: 1, Fn: lunary(math.Atanh)},
+		{Name: "floor", Length: 1, Fn: lunary(math.Floor)},
+		{Name: "ceil", Length: 1, Fn: lunary(math.Ceil)},
+		{Name: "round", Length: 1, Fn: lunary(MathRound)},
+		{Name: "trunc", Length: 1, Fn: lunary(math.Trunc)},
+		{Name: "sign", Length: 1, Fn: lunary(signOf)},
+		{Name: "sqrt", Length: 1, Fn: lunary(math.Sqrt)},
+		{Name: "cbrt", Length: 1, Fn: lunary(math.Cbrt)},
+		{Name: "pow", Length: 2, Fn: lbinary(JSPow)},
+		{Name: "cos", Length: 1, Fn: lunary(math.Cos)},
+		{Name: "cosh", Length: 1, Fn: lunary(math.Cosh)},
+		{Name: "sin", Length: 1, Fn: lunary(math.Sin)},
+		{Name: "sinh", Length: 1, Fn: lunary(math.Sinh)},
+		{Name: "tan", Length: 1, Fn: lunary(math.Tan)},
+		{Name: "tanh", Length: 1, Fn: lunary(math.Tanh)},
+		{Name: "log", Length: 1, Fn: lunary(math.Log)},
+		{Name: "log2", Length: 1, Fn: lunary(math.Log2)},
+		{Name: "log10", Length: 1, Fn: lunary(math.Log10)},
+		{Name: "log1p", Length: 1, Fn: lunary(math.Log1p)},
+		{Name: "exp", Length: 1, Fn: lunary(math.Exp)},
+		{Name: "expm1", Length: 1, Fn: lunary(math.Expm1)},
+		{Name: "f16round", Length: 1, Fn: lunary(F16Round)},
+		{Name: "fround", Length: 1, Fn: lunary(func(x float64) float64 { return float64(float32(x)) })},
+		{Name: "clz32", Length: 1, Fn: lunary(func(x float64) float64 { return float64(bits.LeadingZeros32(ToUint32(x))) })},
+		{Name: "imul", Length: 2, Fn: lbinary(Imul)},
+		{Name: "sumPrecise", Length: 1, Fn: lSumPrecise},
+	})
+	v.Global("Math", jsvm.ObjValue(m))
+}
+
+// lSumPrecise is Math.sumPrecise: it sums an iterable of numbers exactly and
+// throws a TypeError for any other element.
+func lSumPrecise(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	items, err := v.CollectIterable(jsvm.Arg(args, 0))
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	xs := make([]float64, len(items))
+	for i, it := range items {
+		if it.Kind != jsvm.KindNum {
+			return jsvm.UndefVal(), v.ThrowTypeError("Math.sumPrecise requires an iterable of numbers.")
+		}
+		xs[i] = it.Num
+	}
+	return jsvm.NumValue(SumPrecise(xs)), nil
+}
+
+func installLiveNumber(v *jsvm.Vm) {
+	// Install the Number constructor, its constants and static methods.
+	np := v.Realm.NumberProto
+	ctor := v.Ctor("Number", 1, lNumberCtor, np, jsvm.UndefVal())
+	constants := []struct {
+		name string
+		val  float64
+	}{
+		{"MAX_SAFE_INTEGER", MaxSafeInteger},
+		{"MIN_SAFE_INTEGER", MinSafeInteger},
+		{"MAX_VALUE", MaxFloat64},
+		{"MIN_VALUE", MinPositiveFloat64},
+		{"EPSILON", Float64Epsilon},
+		{"NaN", math.NaN()},
+		{"POSITIVE_INFINITY", math.Inf(1)},
+		{"NEGATIVE_INFINITY", math.Inf(-1)},
+	}
+	for _, c := range constants {
+		v.DefineConst(ctor.Obj, v.Atoms.Intern(c.name), jsvm.NumValue(c.val))
+	}
+	parseInt := v.NativeFunction("parseInt", 2, lParseInt, jsvm.UndefVal())
+	parseFloat := v.NativeFunction("parseFloat", 1, lParseFloat, jsvm.UndefVal())
+	v.Methods(ctor.Obj, []jsvm.MethodSpec{
+		{Name: "isInteger", Length: 1, Fn: numPred(func(n float64) bool { return isFiniteNum(n) && math.Trunc(n) == n })},
+		{Name: "isFinite", Length: 1, Fn: numPred(isFiniteNum)},
+		{Name: "isNaN", Length: 1, Fn: numPred(math.IsNaN)},
+		{Name: "isSafeInteger", Length: 1, Fn: numPred(func(n float64) bool {
+			return isFiniteNum(n) && math.Trunc(n) == n && math.Abs(n) <= MaxSafeInteger
+		})},
+	})
+	v.DefineHidden(ctor.Obj, v.Atoms.Intern("parseInt"), parseInt)
+	v.DefineHidden(ctor.Obj, v.Atoms.Intern("parseFloat"), parseFloat)
+
+	// Number.parseInt and parseFloat are the same objects as the globals.
+	v.Global("parseInt", parseInt)
+	v.Global("parseFloat", parseFloat)
+	v.Global("isNaN", v.NativeFunction("isNaN", 1, coercedPred(math.IsNaN), jsvm.UndefVal()))
+	v.Global("isFinite", v.NativeFunction("isFinite", 1, coercedPred(isFiniteNum), jsvm.UndefVal()))
+
+	// Install Number.prototype.
+	v.Methods(np, []jsvm.MethodSpec{
+		{Name: "toFixed", Length: 1, Fn: lToFixed},
+		{Name: "toLocaleString", Length: 0, Fn: numFormat("toLocaleString", func(v *jsvm.Vm, x float64, _ []jsvm.Value) (string, error) {
+			return NumToString(x), nil
+		})},
+		{Name: "toExponential", Length: 1, Fn: lToExponential},
+		{Name: "toPrecision", Length: 1, Fn: lToPrecision},
+		{Name: "toString", Length: 1, Fn: lNumToString},
+		{Name: "valueOf", Length: 0, Fn: func(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+			x, err := lthisNum(v, this, "valueOf")
+			return jsvm.NumValue(x), err
+		}},
+	})
+}
+
+// isFiniteNum reports whether n is neither NaN nor infinite.
+func isFiniteNum(n float64) bool { return !math.IsNaN(n) && !math.IsInf(n, 0) }
+
+// numPred wraps a Number.isX predicate: a non-number argument is false.
+func numPred(p func(float64) bool) jsvm.HostFn {
+	return func(_ *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+		a := jsvm.Arg(args, 0)
+		return jsvm.BoolValue(a.Kind == jsvm.KindNum && p(a.Num)), nil
+	}
+}
+
+// coercedPred wraps a global isX predicate, which converts with ToNumber.
+func coercedPred(p func(float64) bool) jsvm.HostFn {
+	return func(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+		n, err := v.ToNumber(jsvm.Arg(args, 0))
+		return jsvm.BoolValue(p(n)), err
+	}
+}
+
+// lNumberCtor is Number(value). psychoscript has no Number wrapper objects,
+// so new Number throws; a BigInt converts by value.
+func lNumberCtor(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	if this.Kind == jsvm.KindUninit {
+		return jsvm.UndefVal(), v.ThrowTypeError("new Number(...) is not supported; call Number(...) without new instead.")
+	}
+	if len(args) == 0 {
+		return jsvm.NumValue(0), nil
+	}
+	prim, err := v.ToPrimitive(args[0], jsvm.HintNumber)
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	if prim.Kind == jsvm.KindBig {
+		return jsvm.NumValue(BigToFloat64(v.BigOf(prim).Int())), nil
+	}
+	n, err := v.ToNumber(prim)
+	return jsvm.NumValue(n), err
+}
+
+func lParseInt(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	s, err := v.ToString(jsvm.Arg(args, 0))
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	radix := jsvm.Arg(args, 1)
+	if radix.Kind == jsvm.KindUndef {
+		return jsvm.NumValue(ParseInt(s, 0, false)), nil
+	}
+	rn, err := v.ToNumber(radix)
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	return jsvm.NumValue(ParseInt(s, int(int32(ToUint32(rn))), true)), nil
+}
+
+func lParseFloat(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	s, err := v.ToString(jsvm.Arg(args, 0))
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	return jsvm.NumValue(ParseFloat(s)), nil
+}
+
+// lthisNum returns the receiver of a Number.prototype method, which must be
+// a number.
+func lthisNum(v *jsvm.Vm, this jsvm.Value, name string) (float64, error) {
+	if this.Kind == jsvm.KindNum {
+		return this.Num, nil
+	}
+	return 0, v.ThrowTypeError(fmt.Sprintf("Number.prototype.%s requires that 'this' be a Number.", name))
+}
+
+// numFormat wraps a Number.prototype formatter that returns text.
+func numFormat(name string, body func(v *jsvm.Vm, x float64, args []jsvm.Value) (string, error)) jsvm.HostFn {
+	return func(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+		x, err := lthisNum(v, this, name)
+		if err != nil {
+			return jsvm.UndefVal(), err
+		}
+		s, err := body(v, x, args)
+		if err != nil {
+			return jsvm.UndefVal(), err
+		}
+		return v.StrVal(s), nil
+	}
+}
+
+var lToFixed = numFormat("toFixed", func(v *jsvm.Vm, x float64, args []jsvm.Value) (string, error) {
+	// Check the digit bounds, then format, keeping the sign of a value that
+	// rounds to zero: (-0.0001).toFixed(2) is "-0.00".
+	n, err := v.ToNumber(jsvm.Arg(args, 0))
+	if err != nil {
+		return "", err
+	}
+	d := ToInteger(n)
+	if d < MinFixedDigits || d > MaxFixedDigits {
+		return "", v.ThrowRangeError("toFixed() argument must be between 0 and 100")
+	}
+	if !isFiniteNum(x) || math.Abs(x) >= FixedExpThreshold {
+		return NumToString(x), nil
+	}
+	sign := ""
+	if x < 0 {
+		sign = "-"
+	}
+	return sign + NumToFixed(math.Abs(x), int(d)), nil
+})
+
+var lNumToString = numFormat("toString", func(v *jsvm.Vm, x float64, args []jsvm.Value) (string, error) {
+	// Default the radix to 10 and check it lies in [2, 36].
+	radix := float64(DefaultRadix)
+	if a := jsvm.Arg(args, 0); a.Kind != jsvm.KindUndef {
+		n, err := v.ToNumber(a)
+		if err != nil {
+			return "", err
+		}
+		radix = ToInteger(n)
+	}
+	if radix < MinRadix || radix > MaxRadix {
+		return "", v.ThrowRangeError("toString() radix argument must be between 2 and 36")
+	}
+	if radix == DefaultRadix {
+		return NumToString(x), nil
+	}
+	return ToRadix(x, int(radix)), nil
+})
+
+var lToExponential = numFormat("toExponential", func(v *jsvm.Vm, x float64, args []jsvm.Value) (string, error) {
+	// Read the optional digit count before checking for non-finite values.
+	hasDigits := false
+	digits := 0.0
+	if a := jsvm.Arg(args, 0); a.Kind != jsvm.KindUndef {
+		n, err := v.ToNumber(a)
+		if err != nil {
+			return "", err
+		}
+		digits = ToInteger(n)
+		hasDigits = true
+	}
+	if !isFiniteNum(x) {
+		return NumToString(x), nil
+	}
+	if hasDigits && (digits < MinFixedDigits || digits > MaxFixedDigits) {
+		return "", v.ThrowRangeError("toExponential() argument must be between 0 and 100")
+	}
+	return ToExponential(x, int(digits), hasDigits), nil
+})
+
+var lToPrecision = numFormat("toPrecision", func(v *jsvm.Vm, x float64, args []jsvm.Value) (string, error) {
+	// An undefined precision formats like toString.
+	a := jsvm.Arg(args, 0)
+	if a.Kind == jsvm.KindUndef {
+		return NumToString(x), nil
+	}
+	n, err := v.ToNumber(a)
+	if err != nil {
+		return "", err
+	}
+	p := ToInteger(n)
+	if !isFiniteNum(x) {
+		return NumToString(x), nil
+	}
+	if p < MinPrecisionDigits || p > MaxPrecisionDigits {
+		return "", v.ThrowRangeError("toPrecision() argument must be between 1 and 100")
+	}
+	return ToPrecision(x, int(p)), nil
+})
