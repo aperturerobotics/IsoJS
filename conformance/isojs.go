@@ -97,8 +97,13 @@ func TimeIsoJS(source string, n int) []time.Duration {
 }
 
 // thrownKind names a thrown value: its error name, or `value` for a non-error.
+// A run the VM ended for exceeding its time limit is `timeout`, as the
+// reference runner reports TimeoutExceeded.
 func thrownKind(v *vm.Vm, thrown vm.Value) string {
-	// Read the thrown object's error name.
+	// Name a VM timeout first: its thrown value is not an error object.
+	if v.Fatal != nil && v.Fatal.Kind == vm.DiagnosticTimeoutExceeded {
+		return "timeout"
+	}
 	if thrown.Kind != vm.KindObj {
 		return "value"
 	}

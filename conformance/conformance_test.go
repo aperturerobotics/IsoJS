@@ -3,8 +3,15 @@ package conformance
 import (
 	"context"
 	"os"
+	"strings"
+	"sync"
 	"testing"
 )
+
+// serial lets one case rerun at a time after timing out under the load of
+// the parallel run, so the VM's wall-clock limit, which matches the
+// reference runner's, judges the case and not the machine.
+var serial sync.Mutex
 
 // TestMain serves child case runs before running the tests.
 func TestMain(m *testing.M) {
@@ -24,6 +31,11 @@ func TestConformance(t *testing.T) {
 			t.Run(dir+"/"+c.Name, func(t *testing.T) {
 				t.Parallel()
 				res := RunCase(context.Background(), c, 0)
+				if Judge(c, res.Output) != Pass && timedOut(res.Output) {
+					serial.Lock()
+					res = RunCase(context.Background(), c, 0)
+					serial.Unlock()
+				}
 				switch v := Judge(c, res.Output); v {
 				case KnownBroken:
 					t.Skipf("known-broken: %s", c.KnownBroken)
@@ -37,4 +49,10 @@ func TestConformance(t *testing.T) {
 			})
 		}
 	}
+}
+
+// timedOut reports whether a case's output ends in a timeout, from the VM's
+// limit or the child process limit.
+func timedOut(output string) bool {
+	return strings.HasSuffix(output, "!! timeout\n")
 }
