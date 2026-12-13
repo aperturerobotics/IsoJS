@@ -1,7 +1,6 @@
 package strbuiltin
 
 import (
-	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -716,16 +715,6 @@ func lReplace(all bool) strBody {
 }
 
 // ---------- locale and Unicode ----------
-
-// lLocaleCompare orders by the UTF-16 code units of the NFC forms, as
-// psychoscript does without a host locale.
-func lLocaleCompare(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
-	other, err := ltext(v, jsvm.Arg(args, 0))
-	if err != nil {
-		return jsvm.UndefVal(), err
-	}
-	return jsvm.NumVal(float64(cmp.Compare(nfcOrder(s, other), 0))), nil
-}
 
 func lNormalize(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 	// Default the form to NFC, reject an unknown form name, and normalize.

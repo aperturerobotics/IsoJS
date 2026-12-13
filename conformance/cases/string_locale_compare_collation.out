@@ -1,0 +1,14 @@
+ c _a -b 1 10 2 a A á Á ä ae æ b B ss ß
+1 -1 -1 -1 -1 -1
+0 0 0 -1 1
+-1 1 1 1 -1
+a 1b a1b a2b a02b a10b x1.5 x1.9 x1.10
+o ö oe z | o oe z ö | o oe ö z | o oe ö z
+c cz d h ch | l lz ll m | n ñ o | a z å ä
+大 国 人 中 | 人 大 中 国 | あ ア か カ | ㄱ 가 ㄴ 나
+c ç d | ı I i İ | cote côte coté côté | cote coté côte côté
+a ä z | a ä z | a ä z | a z ä
+1 0 -1
+0,0 1,0 -1,0 1,0
+0 0 -1 0
+resume Resume RESUME résumé Résumé | RESUME Resume resume Résumé résumé

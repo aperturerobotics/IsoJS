@@ -1,4 +1,3 @@
-// known-broken: localeCompare ignores locales and collator options
 const t = (f) => { try { return f() } catch (e) { return e.name + ': ' + e.message } }
 // String.prototype.localeCompare with collator options and locales.
 const c = (a, b, l, o) => t(() => a.localeCompare(b, l, o))

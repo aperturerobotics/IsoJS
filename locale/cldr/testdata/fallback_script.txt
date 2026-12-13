@@ -1,0 +1,842 @@
+ady	ady und-Cyrl und
+ady-Cyrl	ady und-Cyrl und
+ady-RU	ady-RU ady und-Cyrl und
+af	af und-Latn und
+af-Latn	af und-Latn und
+af-ZA	af-ZA af und-Latn und
+ak	ak und-Latn und
+ak-GH	ak-GH ak und-Latn und
+ak-Latn	ak und-Latn und
+am	am und-Ethi und
+am-ET	am-ET am und-Ethi und
+am-Ethi	am und-Ethi und
+ar	ar und-Arab und
+ar-001	ar-001 ar und-Arab und
+ar-AE	ar-AE ar und-Arab und
+ar-Arab	ar und-Arab und
+ar-Arab-EG	ar-EG ar und-Arab und
+ar-BH	ar-BH ar und-Arab und
+ar-DJ	ar-DJ ar und-Arab und
+ar-DZ	ar-DZ ar und-Arab und
+ar-EG	ar-EG ar und-Arab und
+ar-ER	ar-ER ar und-Arab und
+ar-IL	ar-IL ar und-Arab und
+ar-IQ	ar-IQ ar und-Arab und
+ar-JO	ar-JO ar und-Arab und
+ar-KM	ar-KM ar und-Arab und
+ar-KW	ar-KW ar und-Arab und
+ar-LB	ar-LB ar und-Arab und
+ar-LY	ar-LY ar und-Arab und
+ar-Latn	ar-Latn und-Latn und
+ar-MA	ar-MA ar und-Arab und
+ar-MR	ar-MR ar und-Arab und
+ar-OM	ar-OM ar und-Arab und
+ar-PS	ar-PS ar und-Arab und
+ar-QA	ar-QA ar und-Arab und
+ar-SA	ar-SA ar und-Arab und
+ar-SD	ar-SD ar und-Arab und
+ar-SO	ar-SO ar und-Arab und
+ar-SS	ar-SS ar und-Arab und
+ar-SY	ar-SY ar und-Arab und
+ar-TD	ar-TD ar und-Arab und
+ar-TN	ar-TN ar und-Arab und
+ar-YE	ar-YE ar und-Arab und
+as	as und-Beng und
+as-Beng	as und-Beng und
+as-IN	as-IN as und-Beng und
+ast	ast und-Latn und
+ast-ES	ast-ES ast und-Latn und
+ast-Latn	ast und-Latn und
+az	az und-Latn und
+az-AZ	az-AZ az und-Latn und
+az-Arab	az-Arab und-Arab und
+az-IQ	az-IQ az-Arab und-Arab und
+az-IR	az-IR az-Arab und-Arab und
+az-Latn	az und-Latn und
+az-RU	az-RU az-Cyrl und-Cyrl und
+ba	ba und-Cyrl und
+ba-Cyrl	ba und-Cyrl und
+ba-RU	ba-RU ba und-Cyrl und
+bal	bal und-Arab und
+bal-Arab	bal und-Arab und
+bal-PK	bal-PK bal und-Arab und
+be	be und-Cyrl und
+be-BY	be-BY be und-Cyrl und
+be-Cyrl	be und-Cyrl und
+be-tarask	be-tarask be und-Cyrl-tarask und-Cyrl und
+bg	bg und-Cyrl und
+bg-BG	bg-BG bg und-Cyrl und
+bg-Cyrl	bg und-Cyrl und
+bgc	bgc und-Deva und
+bgc-Deva	bgc und-Deva und
+bgc-IN	bgc-IN bgc und-Deva und
+bho	bho und-Deva und
+bho-Deva	bho und-Deva und
+bho-IN	bho-IN bho und-Deva und
+blo	blo und-Latn und
+blo-BJ	blo-BJ blo und-Latn und
+blo-Latn	blo und-Latn und
+bn	bn und-Beng und
+bn-BD	bn-BD bn und-Beng und
+bn-Beng	bn und-Beng und
+bn-IN	bn-IN bn und-Beng und
+bo	bo und
+br	br und-Latn und
+br-FR	br-FR br und-Latn und
+br-Latn	br und-Latn und
+brx	brx und-Deva und
+brx-Deva	brx und-Deva und
+brx-IN	brx-IN brx und-Deva und
+bs	bs und-Latn und
+bs-BA	bs-BA bs und-Latn und
+bs-Cyrl	bs-Cyrl und-Cyrl und
+bs-Latn	bs und-Latn und
+bua	bua und-Cyrl und
+bua-Cyrl	bua und-Cyrl und
+bua-RU	bua-RU bua und-Cyrl und
+ca	ca und-Latn und
+ca-ES	ca-ES ca und-Latn und
+ca-ES-valencia	ca-ES-valencia ca-ES ca-valencia ca und-Latn-valencia und-Latn und
+ca-Latn	ca und-Latn und
+ceb	ceb und-Latn und
+ceb-Latn	ceb und-Latn und
+ceb-PH	ceb-PH ceb und-Latn und
+chr	chr und-Cher und
+chr-Cher	chr und-Cher und
+chr-US	chr-US chr und-Cher und
+ckb	ckb und-Arab und
+ckb-Arab	ckb und-Arab und
+ckb-IQ	ckb-IQ ckb und-Arab und
+cop	cop und-Copt und
+cop-Copt	cop und-Copt und
+cop-EG	cop-EG cop und-Copt und
+cs	cs und-Latn und
+cs-CZ	cs-CZ cs und-Latn und
+cs-Latn	cs und-Latn und
+csw	csw und-Cans und
+csw-CA	csw-CA csw und-Cans und
+csw-Cans	csw und-Cans und
+cv	cv und-Cyrl und
+cv-Cyrl	cv und-Cyrl und
+cv-RU	cv-RU cv und-Cyrl und
+cy	cy und-Latn und
+cy-GB	cy-GB cy und-Latn und
+cy-Latn	cy und-Latn und
+da	da und-Latn und
+da-DK	da-DK da und-Latn und
+da-Latn	da und-Latn und
+da-u-kf-false	da und-Latn und
+de	de und-Latn und
+de-AT	de-AT de und-Latn und
+de-CH	de-CH de und-Latn und
+de-DE	de-DE de und-Latn und
+de-LI	de-LI de und-Latn und
+de-Latn	de und-Latn und
+de-u-co-phonebk	de und-Latn und
+doi	doi und-Deva und
+doi-Deva	doi und-Deva und
+doi-IN	doi-IN doi und-Deva und
+dsb	dsb und-Latn und
+dsb-DE	dsb-DE dsb und-Latn und
+dsb-Latn	dsb und-Latn und
+dz	dz und
+ee	ee und-Latn und
+ee-GH	ee-GH ee und-Latn und
+ee-Latn	ee und-Latn und
+el	el und-Grek und
+el-CY	el-CY el und-Grek und
+el-GR	el-GR el und-Grek und
+el-Grek	el und-Grek und
+en	en und-Latn und
+en-001	en-001 en und-Latn und
+en-150	en-150 en-001 en und-Latn und
+en-AG	en-AG en-001 en und-Latn und
+en-AI	en-AI en-001 en und-Latn und
+en-AT	en-AT en-150 en-001 en und-Latn und
+en-AU	en-AU en-001 en und-Latn und
+en-Arab-IN	en-Arab-IN en-Arab und-Arab und
+en-BB	en-BB en-001 en und-Latn und
+en-BE	en-BE en-150 en-001 en und-Latn und
+en-BM	en-BM en-001 en und-Latn und
+en-BS	en-BS en-001 en und-Latn und
+en-BW	en-BW en-001 en und-Latn und
+en-BZ	en-BZ en-001 en und-Latn und
+en-CC	en-CC en-001 en und-Latn und
+en-CH	en-CH en-150 en-001 en und-Latn und
+en-CK	en-CK en-001 en und-Latn und
+en-CM	en-CM en-001 en und-Latn und
+en-CX	en-CX en-001 en und-Latn und
+en-CY	en-CY en-001 en und-Latn und
+en-CZ	en-CZ en-150 en-001 en und-Latn und
+en-Cyrl	en-Cyrl und-Cyrl und
+en-DE	en-DE en-150 en-001 en und-Latn und
+en-DG	en-DG en-001 en und-Latn und
+en-DK	en-DK en-150 en-001 en und-Latn und
+en-DM	en-DM en-001 en und-Latn und
+en-EE	en-EE en-150 en-001 en und-Latn und
+en-ER	en-ER en-001 en und-Latn und
+en-ES	en-ES en-150 en-001 en und-Latn und
+en-FI	en-FI en-150 en-001 en und-Latn und
+en-FJ	en-FJ en-001 en und-Latn und
+en-FK	en-FK en-001 en und-Latn und
+en-FM	en-FM en-001 en und-Latn und
+en-FR	en-FR en-150 en-001 en und-Latn und
+en-GB	en-GB en-001 en und-Latn und
+en-GD	en-GD en-001 en und-Latn und
+en-GE	en-GE en-150 en-001 en und-Latn und
+en-GG	en-GG en-001 en und-Latn und
+en-GH	en-GH en-001 en und-Latn und
+en-GI	en-GI en-001 en und-Latn und
+en-GM	en-GM en-001 en und-Latn und
+en-GS	en-GS en-001 en und-Latn und
+en-GY	en-GY en-001 en und-Latn und
+en-HK	en-HK en-001 en und-Latn und
+en-HU	en-HU en-150 en-001 en und-Latn und
+en-ID	en-ID en-001 en und-Latn und
+en-IE	en-IE en-001 en und-Latn und
+en-IL	en-IL en-001 en und-Latn und
+en-IM	en-IM en-001 en und-Latn und
+en-IN	en-IN en-001 en und-Latn und
+en-IO	en-IO en-001 en und-Latn und
+en-IT	en-IT en-150 en-001 en und-Latn und
+en-JE	en-JE en-001 en und-Latn und
+en-JM	en-JM en-001 en und-Latn und
+en-KE	en-KE en-001 en und-Latn und
+en-KI	en-KI en-001 en und-Latn und
+en-KN	en-KN en-001 en und-Latn und
+en-KY	en-KY en-001 en und-Latn und
+en-LC	en-LC en-001 en und-Latn und
+en-LR	en-LR en-001 en und-Latn und
+en-LS	en-LS en-001 en und-Latn und
+en-LT	en-LT en-150 en-001 en und-Latn und
+en-LV	en-LV en-150 en-001 en und-Latn und
+en-Latn	en und-Latn und
+en-Latn-US	en-US en und-Latn und
+en-MG	en-MG en-001 en und-Latn und
+en-MO	en-MO en-001 en und-Latn und
+en-MS	en-MS en-001 en und-Latn und
+en-MT	en-MT en-001 en und-Latn und
+en-MU	en-MU en-001 en und-Latn und
+en-MV	en-MV en-001 en und-Latn und
+en-MW	en-MW en-001 en und-Latn und
+en-MY	en-MY en-001 en und-Latn und
+en-NA	en-NA en-001 en und-Latn und
+en-NF	en-NF en-001 en und-Latn und
+en-NG	en-NG en-001 en und-Latn und
+en-NL	en-NL en-150 en-001 en und-Latn und
+en-NO	en-NO en-150 en-001 en und-Latn und
+en-NR	en-NR en-001 en und-Latn und
+en-NU	en-NU en-001 en und-Latn und
+en-NZ	en-NZ en-001 en und-Latn und
+en-PG	en-PG en-001 en und-Latn und
+en-PK	en-PK en-001 en und-Latn und
+en-PL	en-PL en-150 en-001 en und-Latn und
+en-PN	en-PN en-001 en und-Latn und
+en-PT	en-PT en-150 en-001 en und-Latn und
+en-PW	en-PW en-001 en und-Latn und
+en-RO	en-RO en-150 en-001 en und-Latn und
+en-RW	en-RW en-001 en und-Latn und
+en-SB	en-SB en-001 en und-Latn und
+en-SC	en-SC en-001 en und-Latn und
+en-SD	en-SD en-001 en und-Latn und
+en-SE	en-SE en-150 en-001 en und-Latn und
+en-SG	en-SG en-001 en und-Latn und
+en-SH	en-SH en-001 en und-Latn und
+en-SI	en-SI en-150 en-001 en und-Latn und
+en-SK	en-SK en-150 en-001 en und-Latn und
+en-SL	en-SL en-001 en und-Latn und
+en-SS	en-SS en-001 en und-Latn und
+en-SX	en-SX en-001 en und-Latn und
+en-SZ	en-SZ en-001 en und-Latn und
+en-Shaw	en-Shaw und-Shaw und
+en-TC	en-TC en-001 en und-Latn und
+en-TK	en-TK en-001 en und-Latn und
+en-TO	en-TO en-001 en und-Latn und
+en-TT	en-TT en-001 en und-Latn und
+en-TV	en-TV en-001 en und-Latn und
+en-TZ	en-TZ en-001 en und-Latn und
+en-UA	en-UA en-150 en-001 en und-Latn und
+en-UG	en-UG en-001 en und-Latn und
+en-US	en-US en und-Latn und
+en-US-fonipa	en-US-fonipa en-US en-fonipa en und-Latn-fonipa und-Latn und
+en-US-posix	en-US-posix en-US en-posix en und-Latn-posix und-Latn und
+en-US-u-sd-usca	en-US-u-sd-usca en-US en und-Latn und
+en-VC	en-VC en-001 en und-Latn und
+en-VG	en-VG en-001 en und-Latn und
+en-VU	en-VU en-001 en und-Latn und
+en-WS	en-WS en-001 en und-Latn und
+en-ZA	en-ZA en-001 en und-Latn und
+en-ZM	en-ZM en-001 en und-Latn und
+en-ZW	en-ZW en-001 en und-Latn und
+en-fonipa	en-fonipa en und-Latn-fonipa und-Latn und
+en-u-co-emoji	en und-Latn und
+en-u-co-eor	en und-Latn und
+en-u-kf-lower	en und-Latn und
+en-u-kf-upper	en und-Latn und
+en-u-kn	en und-Latn und
+en-u-kn-false	en und-Latn und
+en-u-rg-gbzzzz	en und-Latn und
+en-u-sd-gbsct	en-GB-u-sd-gbsct en-GB en-001 en und-Latn und
+eo	eo und-Latn und
+eo-001	eo-001 eo und-Latn und
+eo-Latn	eo und-Latn und
+es	es und-Latn und
+es-419	es-419 es und-Latn und
+es-AR	es-AR es-419 es und-Latn und
+es-BO	es-BO es-419 es und-Latn und
+es-BR	es-BR es-419 es und-Latn und
+es-BZ	es-BZ es-419 es und-Latn und
+es-CL	es-CL es-419 es und-Latn und
+es-CO	es-CO es-419 es und-Latn und
+es-CR	es-CR es-419 es und-Latn und
+es-CU	es-CU es-419 es und-Latn und
+es-DO	es-DO es-419 es und-Latn und
+es-EC	es-EC es-419 es und-Latn und
+es-ES	es-ES es und-Latn und
+es-GT	es-GT es-419 es und-Latn und
+es-HN	es-HN es-419 es und-Latn und
+es-JP	es-JP es-419 es und-Latn und
+es-Latn	es und-Latn und
+es-MX	es-MX es-419 es und-Latn und
+es-NI	es-NI es-419 es und-Latn und
+es-PA	es-PA es-419 es und-Latn und
+es-PE	es-PE es-419 es und-Latn und
+es-PR	es-PR es-419 es und-Latn und
+es-PY	es-PY es-419 es und-Latn und
+es-SV	es-SV es-419 es und-Latn und
+es-US	es-US es-419 es und-Latn und
+es-UY	es-UY es-419 es und-Latn und
+es-VE	es-VE es-419 es und-Latn und
+es-u-co-trad	es und-Latn und
+et	et und-Latn und
+et-EE	et-EE et und-Latn und
+et-Latn	et und-Latn und
+eu	eu und-Latn und
+eu-ES	eu-ES eu und-Latn und
+eu-Latn	eu und-Latn und
+fa	fa und-Arab und
+fa-AF	fa-AF fa und-Arab und
+fa-Arab	fa und-Arab und
+fa-IR	fa-IR fa und-Arab und
+ff	ff und-Latn und
+ff-Adlm	ff-Adlm und-Adlm und
+ff-Latn	ff und-Latn und
+ff-Latn-SN	ff-SN ff und-Latn und
+ff-SN	ff-SN ff und-Latn und
+fi	fi und-Latn und
+fi-FI	fi-FI fi und-Latn und
+fi-Latn	fi und-Latn und
+fil	fil und-Latn und
+fil-Latn	fil und-Latn und
+fil-PH	fil-PH fil und-Latn und
+fo	fo und-Latn und
+fo-FO	fo-FO fo und-Latn und
+fo-Latn	fo und-Latn und
+fr	fr und-Latn und
+fr-CA	fr-CA fr und-Latn und
+fr-CH	fr-CH fr und-Latn und
+fr-FR	fr-FR fr und-Latn und
+fr-LU	fr-LU fr und-Latn und
+fr-Latn	fr und-Latn und
+fr-MA	fr-MA fr und-Latn und
+fr-RW	fr-RW fr und-Latn und
+fy	fy und-Latn und
+fy-Latn	fy und-Latn und
+fy-NL	fy-NL fy und-Latn und
+ga	ga und-Latn und
+ga-IE	ga-IE ga und-Latn und
+ga-Latn	ga und-Latn und
+gaa	gaa und-Latn und
+gaa-GH	gaa-GH gaa und-Latn und
+gaa-Latn	gaa und-Latn und
+gd	gd und-Latn und
+gd-GB	gd-GB gd und-Latn und
+gd-Latn	gd und-Latn und
+gl	gl und-Latn und
+gl-ES	gl-ES gl und-Latn und
+gl-Latn	gl und-Latn und
+gu	gu und-Gujr und
+gu-Gujr	gu und-Gujr und
+gu-IN	gu-IN gu und-Gujr und
+ha	ha und-Latn und
+ha-CM	ha-CM ha-Arab und-Arab und
+ha-Latn	ha und-Latn und
+ha-NG	ha-NG ha und-Latn und
+ha-SD	ha-SD ha-Arab und-Arab und
+haw	haw und
+he	he und-Hebr und
+he-Hebr	he und-Hebr und
+he-IL	he-IL he und-Hebr und
+hi	hi und-Deva und
+hi-Deva	hi und-Deva und
+hi-IN	hi-IN hi und-Deva und
+hi-Latn	hi-Latn en-IN en-001 en und-Latn und
+hr	hr und-Latn und
+hr-HR	hr-HR hr und-Latn und
+hr-Latn	hr und-Latn und
+hsb	hsb und-Latn und
+hsb-DE	hsb-DE hsb und-Latn und
+hsb-Latn	hsb und-Latn und
+hu	hu und-Latn und
+hu-HU	hu-HU hu und-Latn und
+hu-Latn	hu und-Latn und
+hy	hy und-Armn und
+hy-AM	hy-AM hy und-Armn und
+hy-Armn	hy und-Armn und
+ia	ia und-Latn und
+ia-001	ia-001 ia und-Latn und
+ia-Latn	ia und-Latn und
+id	id und-Latn und
+id-ID	id-ID id und-Latn und
+id-Latn	id und-Latn und
+ie	ie und-Latn und
+ie-EE	ie-EE ie und-Latn und
+ie-Latn	ie und-Latn und
+ig	ig und-Latn und
+ig-Latn	ig und-Latn und
+ig-NG	ig-NG ig und-Latn und
+ii	ii und-Yiii und
+ii-CN	ii-CN ii und-Yiii und
+ii-Yiii	ii und-Yiii und
+in	in und
+is	is und-Latn und
+is-IS	is-IS is und-Latn und
+is-Latn	is und-Latn und
+it	it und-Latn und
+it-CH	it-CH it und-Latn und
+it-IT	it-IT it und-Latn und
+it-Latn	it und-Latn und
+iw	iw und
+ja	ja und-Jpan und
+ja-JP	ja-JP ja und-Jpan und
+ja-Jpan	ja und-Jpan und
+ja-u-co-unihan	ja und-Jpan und
+ji	ji und
+jv	jv und-Latn und
+jv-ID	jv-ID jv und-Latn und
+jv-Latn	jv und-Latn und
+ka	ka und-Geor und
+ka-GE	ka-GE ka und-Geor und
+ka-Geor	ka und-Geor und
+kbd	kbd und-Cyrl und
+kbd-Cyrl	kbd und-Cyrl und
+kbd-RU	kbd-RU kbd und-Cyrl und
+kea	kea und-Latn und
+kea-CV	kea-CV kea und-Latn und
+kea-Latn	kea und-Latn und
+kek	kek und-Latn und
+kek-GT	kek-GT kek und-Latn und
+kek-Latn	kek und-Latn und
+kgp	kgp und-Latn und
+kgp-BR	kgp-BR kgp und-Latn und
+kgp-Latn	kgp und-Latn und
+ki	ki und-Latn und
+ki-KE	ki-KE ki und-Latn und
+ki-Latn	ki und-Latn und
+kk	kk und-Cyrl und
+kk-AF	kk-AF kk-Arab und-Arab und
+kk-Arab	kk-Arab und-Arab und
+kk-CN	kk-CN kk-Arab und-Arab und
+kk-Cyrl	kk und-Cyrl und
+kk-IR	kk-IR kk-Arab und-Arab und
+kk-KZ	kk-KZ kk und-Cyrl und
+kk-MN	kk-MN kk-Arab und-Arab und
+km	km und-Khmr und
+km-KH	km-KH km und-Khmr und
+km-Khmr	km und-Khmr und
+kn	kn und-Knda und
+kn-IN	kn-IN kn und-Knda und
+kn-Knda	kn und-Knda und
+ko	ko und-Kore und
+ko-KR	ko-KR ko und-Kore und
+ko-Kore	ko und-Kore und
+ko-u-co-searchjl	ko und-Kore und
+kok	kok und-Deva und
+kok-Deva	kok und-Deva und
+kok-IN	kok-IN kok und-Deva und
+kok-Latn	kok-Latn und-Latn und
+ks	ks und-Arab und
+ks-Arab	ks und-Arab und
+ks-Deva	ks-Deva und-Deva und
+ks-IN	ks-IN ks und-Arab und
+ksh	ksh und-Latn und
+ksh-DE	ksh-DE ksh und-Latn und
+ksh-Latn	ksh und-Latn und
+ku	ku und-Latn und
+ku-AM	ku-AM ku-Cyrl und-Cyrl und
+ku-AZ	ku-AZ ku-Cyrl und-Cyrl und
+ku-Arab	ku-Arab und-Arab und
+ku-Cyrl	ku-Cyrl und-Cyrl und
+ku-GE	ku-GE ku-Cyrl und-Cyrl und
+ku-IQ	ku-IQ ku-Arab und-Arab und
+ku-IR	ku-IR ku-Arab und-Arab und
+ku-LB	ku-LB ku-Arab und-Arab und
+ku-Latn	ku und-Latn und
+ku-TM	ku-TM ku-Cyrl und-Cyrl und
+ku-TR	ku-TR ku und-Latn und
+ku-Yezi	ku-Yezi und-Yezi und
+kxv	kxv und-Latn und
+kxv-Deva	kxv-Deva und-Deva und
+kxv-IN	kxv-IN kxv und-Latn und
+kxv-Latn	kxv und-Latn und
+kxv-Orya	kxv-Orya und-Orya und
+kxv-Telu	kxv-Telu und-Telu und
+ky	ky und-Cyrl und
+ky-Arab	ky-Arab und-Arab und
+ky-CN	ky-CN ky-Arab und-Arab und
+ky-Cyrl	ky und-Cyrl und
+ky-KG	ky-KG ky und-Cyrl und
+ky-Latn	ky-Latn und-Latn und
+ky-TR	ky-TR ky-Latn und-Latn und
+lb	lb und-Latn und
+lb-LU	lb-LU lb und-Latn und
+lb-Latn	lb und-Latn und
+lij	lij und-Latn und
+lij-IT	lij-IT lij und-Latn und
+lij-Latn	lij und-Latn und
+lld	lld und-Latn und
+lld-IT	lld-IT lld und-Latn und
+lld-Latn	lld und-Latn und
+lmo	lmo und-Latn und
+lmo-IT	lmo-IT lmo und-Latn und
+lmo-Latn	lmo und-Latn und
+ln	ln und
+lo	lo und-Laoo und
+lo-LA	lo-LA lo und-Laoo und
+lo-Laoo	lo und-Laoo und
+lt	lt und-Latn und
+lt-LT	lt-LT lt und-Latn und
+lt-Latn	lt und-Latn und
+lv	lv und-Latn und
+lv-LV	lv-LV lv und-Latn und
+lv-Latn	lv und-Latn und
+mai	mai und-Deva und
+mai-Deva	mai und-Deva und
+mai-IN	mai-IN mai und-Deva und
+mi	mi und-Latn und
+mi-Latn	mi und-Latn und
+mi-NZ	mi-NZ mi und-Latn und
+mk	mk und-Cyrl und
+mk-Cyrl	mk und-Cyrl und
+mk-MK	mk-MK mk und-Cyrl und
+ml	ml und-Mlym und
+ml-IN	ml-IN ml und-Mlym und
+ml-Mlym	ml und-Mlym und
+mn	mn und-Cyrl und
+mn-CN	mn-CN mn-Mong und-Mong und
+mn-Cyrl	mn und-Cyrl und
+mn-MN	mn-MN mn und-Cyrl und
+mn-Mong	mn-Mong und-Mong und
+mni	mni und-Beng und
+mni-Beng	mni und-Beng und
+mni-IN	mni-IN mni und-Beng und
+mo	mo und
+mr	mr und-Deva und
+mr-Deva	mr und-Deva und
+mr-IN	mr-IN mr und-Deva und
+ms	ms und-Latn und
+ms-Arab	ms-Arab und-Arab und
+ms-BN	ms-BN ms und-Latn und
+ms-CC	ms-CC ms-Arab und-Arab und
+ms-ID	ms-ID ms und-Latn und
+ms-Latn	ms und-Latn und
+ms-MY	ms-MY ms und-Latn und
+mt	mt und-Latn und
+mt-Latn	mt und-Latn und
+mt-MT	mt-MT mt und-Latn und
+my	my und-Mymr und
+my-MM	my-MM my und-Mymr und
+my-Mymr	my und-Mymr und
+nb	nb no und
+nds	nds und-Latn und
+nds-DE	nds-DE nds und-Latn und
+nds-Latn	nds und-Latn und
+ne	ne und-Deva und
+ne-Deva	ne und-Deva und
+ne-IN	ne-IN ne und-Deva und
+ne-NP	ne-NP ne und-Deva und
+nl	nl und-Latn und
+nl-Latn	nl und-Latn und
+nl-NL	nl-NL nl und-Latn und
+nn	nn no und-Latn und
+nn-Latn	nn no und-Latn und
+nn-NO	nn-NO nn no und-Latn und
+no	no und-Latn und
+no-Latn	no und-Latn und
+no-NO	no-NO no und-Latn und
+nqo	nqo und-Nkoo und
+nqo-GN	nqo-GN nqo und-Nkoo und
+nqo-Nkoo	nqo und-Nkoo und
+nso	nso und-Latn und
+nso-Latn	nso und-Latn und
+nso-ZA	nso-ZA nso und-Latn und
+oc	oc und-Latn und
+oc-FR	oc-FR oc und-Latn und
+oc-Latn	oc und-Latn und
+om	om und-Latn und
+om-ET	om-ET om und-Latn und
+om-Latn	om und-Latn und
+or	or und-Orya und
+or-IN	or-IN or und-Orya und
+or-Orya	or und-Orya und
+pa	pa und-Guru und
+pa-Arab	pa-Arab und-Arab und
+pa-Guru	pa und-Guru und
+pa-IN	pa-IN pa und-Guru und
+pa-PK	pa-PK pa-Arab und-Arab und
+pcm	pcm und-Latn und
+pcm-Latn	pcm und-Latn und
+pcm-NG	pcm-NG pcm und-Latn und
+pl	pl und-Latn und
+pl-Latn	pl und-Latn und
+pl-PL	pl-PL pl und-Latn und
+pms	pms und-Latn und
+pms-IT	pms-IT pms und-Latn und
+pms-Latn	pms und-Latn und
+prg	prg und-Latn und
+prg-Latn	prg und-Latn und
+prg-PL	prg-PL prg und-Latn und
+ps	ps und-Arab und
+ps-AF	ps-AF ps und-Arab und
+ps-Arab	ps und-Arab und
+pt	pt und-Latn und
+pt-AO	pt-AO pt-PT pt und-Latn und
+pt-BR	pt-BR pt und-Latn und
+pt-CH	pt-CH pt-PT pt und-Latn und
+pt-CV	pt-CV pt-PT pt und-Latn und
+pt-FR	pt-FR pt-PT pt und-Latn und
+pt-GQ	pt-GQ pt-PT pt und-Latn und
+pt-GW	pt-GW pt-PT pt und-Latn und
+pt-LU	pt-LU pt-PT pt und-Latn und
+pt-Latn	pt und-Latn und
+pt-MO	pt-MO pt-PT pt und-Latn und
+pt-MZ	pt-MZ pt-PT pt und-Latn und
+pt-PT	pt-PT pt und-Latn und
+pt-ST	pt-ST pt-PT pt und-Latn und
+pt-TL	pt-TL pt-PT pt und-Latn und
+qu	qu und-Latn und
+qu-BO	qu-BO qu und-Latn und
+qu-Latn	qu und-Latn und
+qu-PE	qu-PE qu und-Latn und
+quc	quc und-Latn und
+quc-GT	quc-GT quc und-Latn und
+quc-Latn	quc und-Latn und
+raj	raj und-Deva und
+raj-Deva	raj und-Deva und
+raj-IN	raj-IN raj und-Deva und
+rm	rm und-Latn und
+rm-CH	rm-CH rm und-Latn und
+rm-Latn	rm und-Latn und
+ro	ro und-Latn und
+ro-Latn	ro und-Latn und
+ro-RO	ro-RO ro und-Latn und
+ru	ru und-Cyrl und
+ru-Cyrl	ru und-Cyrl und
+ru-RU	ru-RU ru und-Cyrl und
+ru-UA	ru-UA ru und-Cyrl und
+rw	rw und-Latn und
+rw-Latn	rw und-Latn und
+rw-RW	rw-RW rw und-Latn und
+sa	sa und-Deva und
+sa-Deva	sa und-Deva und
+sa-IN	sa-IN sa und-Deva und
+sah	sah und-Cyrl und
+sah-Cyrl	sah und-Cyrl und
+sah-RU	sah-RU sah und-Cyrl und
+sat	sat und-Olck und
+sat-IN	sat-IN sat und-Olck und
+sat-Olck	sat und-Olck und
+sc	sc und-Latn und
+sc-IT	sc-IT sc und-Latn und
+sc-Latn	sc und-Latn und
+scn	scn und-Latn und
+scn-IT	scn-IT scn und-Latn und
+scn-Latn	scn und-Latn und
+sd	sd und-Arab und
+sd-Arab	sd und-Arab und
+sd-Deva	sd-Deva und-Deva und
+sd-IN	sd-IN sd-Deva und-Deva und
+sd-Khoj	sd-Khoj und-Khoj und
+sd-PK	sd-PK sd und-Arab und
+sd-Sind	sd-Sind und-Sind und
+sh	sh und
+shn	shn und-Mymr und
+shn-MM	shn-MM shn und-Mymr und
+shn-Mymr	shn und-Mymr und
+si	si und-Sinh und
+si-LK	si-LK si und-Sinh und
+si-Sinh	si und-Sinh und
+sk	sk und-Latn und
+sk-Latn	sk und-Latn und
+sk-SK	sk-SK sk und-Latn und
+sl	sl und-Latn und
+sl-Latn	sl und-Latn und
+sl-SI	sl-SI sl und-Latn und
+so	so und-Latn und
+so-Latn	so und-Latn und
+so-SO	so-SO so und-Latn und
+sq	sq und-Latn und
+sq-AL	sq-AL sq und-Latn und
+sq-Latn	sq und-Latn und
+sr	sr und-Cyrl und
+sr-Cyrl	sr und-Cyrl und
+sr-Latn	sr-Latn und-Latn und
+sr-Latn-ME	sr-ME sr-Latn und-Latn und
+sr-ME	sr-ME sr-Latn und-Latn und
+sr-RO	sr-RO sr-Latn und-Latn und
+sr-RS	sr-RS sr und-Cyrl und
+sr-TR	sr-TR sr-Latn und-Latn und
+st	st und-Latn und
+st-Latn	st und-Latn und
+st-ZA	st-ZA st und-Latn und
+su	su und-Latn und
+su-ID	su-ID su und-Latn und
+su-Latn	su und-Latn und
+suz	suz und-Deva und
+suz-Deva	suz und-Deva und
+suz-NP	suz-NP suz und-Deva und
+sv	sv und-Latn und
+sv-Latn	sv und-Latn und
+sv-SE	sv-SE sv und-Latn und
+sv-u-co-search	sv und-Latn und
+sw	sw und-Latn und
+sw-CD	sw-CD sw und-Latn und
+sw-Latn	sw und-Latn und
+sw-TZ	sw-TZ sw und-Latn und
+syr	syr und-Syrc und
+syr-IQ	syr-IQ syr und-Syrc und
+syr-Syrc	syr und-Syrc und
+szl	szl und-Latn und
+szl-Latn	szl und-Latn und
+szl-PL	szl-PL szl und-Latn und
+ta	ta und-Taml und
+ta-IN	ta-IN ta und-Taml und
+ta-LK	ta-LK ta und-Taml und
+ta-MY	ta-MY ta und-Taml und
+ta-SG	ta-SG ta und-Taml und
+ta-Taml	ta und-Taml und
+te	te und-Telu und
+te-IN	te-IN te und-Telu und
+te-Telu	te und-Telu und
+tg	tg und-Cyrl und
+tg-Arab	tg-Arab und-Arab und
+tg-Cyrl	tg und-Cyrl und
+tg-PK	tg-PK tg-Arab und-Arab und
+tg-TJ	tg-TJ tg und-Cyrl und
+th	th und-Thai und
+th-TH	th-TH th und-Thai und
+th-Thai	th und-Thai und
+ti	ti und-Ethi und
+ti-ET	ti-ET ti und-Ethi und
+ti-Ethi	ti und-Ethi und
+tk	tk und-Latn und
+tk-Latn	tk und-Latn und
+tk-TM	tk-TM tk und-Latn und
+tl	tl und
+tn	tn und-Latn und
+tn-Latn	tn und-Latn und
+tn-ZA	tn-ZA tn und-Latn und
+to	to und-Latn und
+to-Latn	to und-Latn und
+to-TO	to-TO to und-Latn und
+tr	tr und-Latn und
+tr-CY	tr-CY tr und-Latn und
+tr-Latn	tr und-Latn und
+tr-TR	tr-TR tr und-Latn und
+tt	tt und-Cyrl und
+tt-Cyrl	tt und-Cyrl und
+tt-RU	tt-RU tt und-Cyrl und
+tyv	tyv und-Cyrl und
+tyv-Cyrl	tyv und-Cyrl und
+tyv-RU	tyv-RU tyv und-Cyrl und
+ug	ug und-Arab und
+ug-Arab	ug und-Arab und
+ug-CN	ug-CN ug und-Arab und
+ug-Cyrl	ug-Cyrl und-Cyrl und
+ug-KZ	ug-KZ ug-Cyrl und-Cyrl und
+ug-MN	ug-MN ug-Cyrl und-Cyrl und
+uk	uk und-Cyrl und
+uk-Cyrl	uk und-Cyrl und
+uk-UA	uk-UA uk und-Cyrl und
+und	und
+und-Cyrl	und-Cyrl und
+und-Hani	und-Hani und
+und-Hans	und-Hans und-Hani und
+und-Hant	und-Hant und-Hani und
+ur	ur und-Arab und
+ur-Arab	ur und-Arab und
+ur-IN	ur-IN ur und-Arab und
+ur-PK	ur-PK ur und-Arab und
+uz	uz und-Latn und
+uz-AF	uz-AF uz-Arab und-Arab und
+uz-Arab	uz-Arab und-Arab und
+uz-CN	uz-CN uz-Cyrl und-Cyrl und
+uz-Cyrl	uz-Cyrl und-Cyrl und
+uz-Latn	uz und-Latn und
+uz-UZ	uz-UZ uz und-Latn und
+vec	vec und-Latn und
+vec-IT	vec-IT vec und-Latn und
+vec-Latn	vec und-Latn und
+vi	vi und-Latn und
+vi-Latn	vi und-Latn und
+vi-VN	vi-VN vi und-Latn und
+vmw	vmw und-Latn und
+vmw-Latn	vmw und-Latn und
+vmw-MZ	vmw-MZ vmw und-Latn und
+wo	wo und-Latn und
+wo-Latn	wo und-Latn und
+wo-SN	wo-SN wo und-Latn und
+xh	xh und-Latn und
+xh-Latn	xh und-Latn und
+xh-ZA	xh-ZA xh und-Latn und
+xnr	xnr und-Deva und
+xnr-Deva	xnr und-Deva und
+xnr-IN	xnr-IN xnr und-Deva und
+xx	xx und
+xx-Cyrl	xx-Cyrl und-Cyrl und
+xx-EG	xx-EG xx und
+yo	yo und-Latn und
+yo-Latn	yo und-Latn und
+yo-NG	yo-NG yo und-Latn und
+yrl	yrl und-Latn und
+yrl-BR	yrl-BR yrl und-Latn und
+yrl-Latn	yrl und-Latn und
+yue	yue und-Hant und-Hani und
+yue-CN	yue-CN yue-Hans und-Hans und-Hani und
+yue-HK	yue-HK yue und-Hant und-Hani und
+yue-Hans	yue-Hans und-Hans und-Hani und
+yue-Hant	yue und-Hant und-Hani und
+za	za und-Latn und
+za-CN	za-CN za und-Latn und
+za-Latn	za und-Latn und
+zh	zh und-Hans und-Hani und
+zh-AU	zh-AU zh-Hant und-Hant und-Hani und
+zh-BN	zh-BN zh-Hant und-Hant und-Hani und
+zh-Bopo	zh-Bopo und-Bopo und
+zh-CN	zh-CN zh und-Hans und-Hani und
+zh-GB	zh-GB zh-Hant und-Hant und-Hani und
+zh-GF	zh-GF zh-Hant und-Hant und-Hani und
+zh-HK	zh-HK zh-Hant und-Hant und-Hani und
+zh-Hanb	zh-Hanb und-Hanb und
+zh-Hans	zh und-Hans und-Hani und
+zh-Hans-HK	zh-Hans-HK zh und-Hans und-Hani und
+zh-Hant	zh-Hant und-Hant und-Hani und
+zh-Hant-HK	zh-HK zh-Hant und-Hant und-Hani und
+zh-Hant-MO	zh-MO zh-Hant und-Hant und-Hani und
+zh-ID	zh-ID zh-Hant und-Hant und-Hani und
+zh-MO	zh-MO zh-Hant und-Hant und-Hani und
+zh-PA	zh-PA zh-Hant und-Hant und-Hani und
+zh-PF	zh-PF zh-Hant und-Hant und-Hani und
+zh-PH	zh-PH zh-Hant und-Hant und-Hani und
+zh-SG	zh-SG zh und-Hans und-Hani und
+zh-SR	zh-SR zh-Hant und-Hant und-Hani und
+zh-TH	zh-TH zh-Hant und-Hant und-Hani und
+zh-TW	zh-TW zh-Hant und-Hant und-Hani und
+zh-US	zh-US zh-Hant und-Hant und-Hani und
+zh-VN	zh-VN zh-Hant und-Hant und-Hani und
+zh-u-co-pinyin	zh und-Hans und-Hani und
+zh-u-co-stroke	zh und-Hans und-Hani und
+zh-u-co-zhuyin	zh und-Hans und-Hani und
+zu	zu und-Latn und
+zu-Latn	zu und-Latn und
+zu-ZA	zu-ZA zu und-Latn und

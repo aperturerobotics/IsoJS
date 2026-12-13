@@ -6,8 +6,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/aperturerobotics/isojs/hostfunc"
 )
@@ -624,123 +622,10 @@ func insertCommas(digits string) string {
 	return b.String()
 }
 
-// Compare compares two HostStrings respecting CollatorOptions such as sensitivity,
-// ignorePunctuation, numeric ordering, and caseFirst.
-func (IcuLocale) Compare(a, b HostString, _ []string, options *CollatorOptions) (int, error) {
-	// Normalize inputs according to collator options before comparing.
-	sa := a.ToStringLossy()
-	sb := b.ToStringLossy()
-	if options == nil {
-		return compareUTF16(a.ToUTF16(), b.ToUTF16()), nil
-	}
-	if options.IgnorePunctuation {
-		sa = stripPunctuation(sa)
-		sb = stripPunctuation(sb)
-	}
-	if options.Numeric != nil && *options.Numeric {
-		return compareNumericStrings(sa, sb, options), nil
-	}
-	return compareWithSensitivity(sa, sb, options), nil
-}
-
-func stripPunctuation(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsPunct(r) || unicode.IsSpace(r) {
-			return -1
-		}
-		return r
-	}, s)
-}
-
-func compareWithSensitivity(a, b string, options *CollatorOptions) int {
-	// Perform case-insensitive primary comparison first.
-	la, lb := strings.ToLower(a), strings.ToLower(b)
-	if la < lb {
-		return -1
-	}
-	if la > lb {
-		return 1
-	}
-	if options.Sensitivity != nil && (*options.Sensitivity == SensitivityBase || *options.Sensitivity == SensitivityAccent) {
-		return 0
-	}
-
-	// Break ties by rune case, honoring CaseFirst when set.
-	ra, rb := []rune(a), []rune(b)
-	limit := min(len(ra), len(rb))
-	for i := range limit {
-		if ra[i] == rb[i] {
-			continue
-		}
-		aUpper := unicode.IsUpper(ra[i])
-		bUpper := unicode.IsUpper(rb[i])
-		if aUpper != bUpper {
-			if options.CaseFirst != nil && *options.CaseFirst == CaseFirstUpper {
-				if aUpper {
-					return -1
-				}
-				return 1
-			}
-			if aUpper {
-				return 1
-			}
-			return -1
-		}
-		if ra[i] < rb[i] {
-			return -1
-		}
-		return 1
-	}
-	return 0
-}
-
-func compareNumericStrings(a, b string, options *CollatorOptions) int {
-	// Scan both strings, comparing digit runs numerically and non-digit runs textually.
-	ia, ib := 0, 0
-	for ia < len(a) && ib < len(b) {
-		aDigit := a[ia] >= '0' && a[ia] <= '9'
-		bDigit := b[ib] >= '0' && b[ib] <= '9'
-		if aDigit && bDigit {
-			ja, jb := ia, ib
-			for ja < len(a) && a[ja] >= '0' && a[ja] <= '9' {
-				ja++
-			}
-			for jb < len(b) && b[jb] >= '0' && b[jb] <= '9' {
-				jb++
-			}
-			na := strings.TrimLeft(a[ia:ja], "0")
-			nb := strings.TrimLeft(b[ib:jb], "0")
-			if len(na) != len(nb) {
-				if len(na) < len(nb) {
-					return -1
-				}
-				return 1
-			}
-			if na != nb {
-				if na < nb {
-					return -1
-				}
-				return 1
-			}
-			ia, ib = ja, jb
-			continue
-		}
-		// Compare whole runes so multi-byte characters are never split.
-		_, sa := utf8.DecodeRuneInString(a[ia:])
-		_, sb := utf8.DecodeRuneInString(b[ib:])
-		if cmp := compareWithSensitivity(a[ia:ia+sa], b[ib:ib+sb], options); cmp != 0 {
-			return cmp
-		}
-		ia += sa
-		ib += sb
-	}
-	if ia < len(a) {
-		return 1
-	}
-	if ib < len(b) {
-		return -1
-	}
-	return 0
+// Compare orders two HostStrings with ICU4X's collation for the first tag
+// and options, through Collate.
+func (IcuLocale) Compare(a, b HostString, tags []string, options *CollatorOptions) (int, error) {
+	return Collate(a.ToUTF16(), b.ToUTF16(), tags, options), nil
 }
 
 // ResolveLocaleProvider returns host when non-nil, or the default IcuLocale provider.

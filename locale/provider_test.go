@@ -490,8 +490,8 @@ func TestIcuFormatNumberSignDisplay(t *testing.T) {
 	}
 }
 
-func TestCompareNilOptionsUsesUTF16(t *testing.T) {
-	// IcuLocale with nil options and FallbackLocale with any options order by UTF-16 code units.
+func TestFallbackCompareUsesUTF16(t *testing.T) {
+	// FallbackLocale orders by UTF-16 code units whatever the options.
 	ill := hostfunc.HostStringFromUTF16([]uint16{'a', 0xD800})
 	cases := []struct {
 		a, b HostString
@@ -513,15 +513,39 @@ func TestCompareNilOptionsUsesUTF16(t *testing.T) {
 	}
 	numeric := true
 	for _, tc := range cases {
-		if got, err := (IcuLocale{}).Compare(tc.a, tc.b, nil, nil); err != nil || got != tc.want {
-			t.Errorf("Icu.Compare(%v, %v, nil) = (%d, %v), want %d", tc.a, tc.b, got, err, tc.want)
-		}
 		if got, err := (FallbackLocale{}).Compare(tc.a, tc.b, []string{"de"}, &CollatorOptions{Numeric: &numeric, IgnorePunctuation: true}); err != nil || got != tc.want {
 			t.Errorf("Fallback.Compare(%v, %v) = (%d, %v), want %d", tc.a, tc.b, got, err, tc.want)
 		}
 	}
 	if got := compareUTF16([]uint16{1, 2}, []uint16{1, 2}); got != 0 {
 		t.Fatalf("compareUTF16 equal = %d", got)
+	}
+}
+
+// TestIcuCompareNilOptionsUsesRoot checks that a call without locales or
+// options collates with the root collation, ordering a lone surrogate as an
+// unassigned code point between the assigned characters and U+FFFD.
+func TestIcuCompareNilOptionsUsesRoot(t *testing.T) {
+	cases := []struct {
+		a, b HostString
+		want int
+	}{
+		{hs(""), hs(""), 0},
+		{hs(""), hs("a"), -1},
+		{hs("a"), hs("ab"), -1},
+		{hs("B"), hs("a"), 1},
+		{hs("a"), hs("B"), -1},
+		{hs("abc"), hs("abd"), -1},
+		{hs("\u212a"), hs("K"), 0},
+		{hostfunc.HostStringFromUTF16([]uint16{'a', 0xD800}), hs("a"), 1},
+		{hostfunc.HostStringFromUTF16([]uint16{0xD800}), hs("\U0001F600"), 1},
+		{hostfunc.HostStringFromUTF16([]uint16{0xD800}), hs("\uFFFD"), -1},
+		{hostfunc.HostStringFromUTF16([]uint16{0xD800}), hostfunc.HostStringFromUTF16([]uint16{0xDC00}), -1},
+	}
+	for _, tc := range cases {
+		if got, err := (IcuLocale{}).Compare(tc.a, tc.b, nil, nil); err != nil || got != tc.want {
+			t.Errorf("Icu.Compare(%v, %v, nil) = (%d, %v), want %d", tc.a, tc.b, got, err, tc.want)
+		}
 	}
 }
 
@@ -552,8 +576,7 @@ func TestIcuCompareSensitivityAndCaseFirst(t *testing.T) {
 		{"caseFirst false", "A", "a", CollatorOptions{CaseFirst: ptr(CaseFirstFalse)}, 1},
 		{"caseFirst ignored by base", "A", "a", CollatorOptions{CaseFirst: ptr(CaseFirstUpper), Sensitivity: ptr(SensitivityBase)}, 0},
 		{"tie on later rune", "aB", "ab", CollatorOptions{}, 1},
-		{"same case different rune", "K", "K", CollatorOptions{}, -1},
-		{"same case different rune reversed", "K", "K", CollatorOptions{}, 1},
+		{"kelvin sign is canonically K", "\u212a", "K", CollatorOptions{}, 0},
 		{"punctuation counts by default", "a-b", "ab", CollatorOptions{}, -1},
 		{"ignore punctuation", "a, b!", "ab", CollatorOptions{IgnorePunctuation: true, Sensitivity: ptr(SensitivityBase)}, 0},
 		{"ignore punctuation still primary", "a-c", "ab", CollatorOptions{IgnorePunctuation: true}, 1},
@@ -591,13 +614,13 @@ func TestIcuCompareNumeric(t *testing.T) {
 		{"letter vs digit", "x", "1", CollatorOptions{}, 1},
 		{"digit vs letter", "1", "x", CollatorOptions{}, -1},
 		{"multi-segment", "1.10", "1.9", CollatorOptions{}, 1},
-		{"multibyte runes differ", "é1", "è1", CollatorOptions{}, 1},
-		{"multibyte runes differ reversed", "è1", "é1", CollatorOptions{}, -1},
+		{"acute before grave", "é1", "è1", CollatorOptions{}, -1},
+		{"acute before grave reversed", "è1", "é1", CollatorOptions{}, 1},
 		{"multibyte then number", "ü2", "ü10", CollatorOptions{}, -1},
 		{"numeric with base case", "A2", "a2", CollatorOptions{Sensitivity: ptr(SensitivityBase)}, 0},
 		{"numeric with variant case", "A2", "a2", CollatorOptions{Sensitivity: ptr(SensitivityVariant)}, 1},
 		{"numeric with caseFirst upper", "A2", "a2", CollatorOptions{CaseFirst: ptr(CaseFirstUpper)}, -1},
-		{"numeric with ignore punctuation", "1,000", "999", CollatorOptions{IgnorePunctuation: true}, 1},
+		{"ignored comma still splits a digit run", "1,000", "999", CollatorOptions{IgnorePunctuation: true}, -1},
 	}
 	for _, tc := range cases {
 		opts := tc.opts

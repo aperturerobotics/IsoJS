@@ -1,7 +1,9 @@
 // Package cldr holds the CLDR data psychoscript formats with, generated from
 // ICU4X 2.4's compiled data by conformance/psychoscript/src/bin/cldr-tables.rs,
-// and the ICU4X algorithms that read it: locale fallback and the decimal
-// formatter's symbol and digit lookups. Regenerate the tables with
+// and the ICU4X algorithms that read it: locale fallback, the decimal
+// formatter's symbol and digit lookups, and the collator, a port of
+// icu_collator 2.4's comparison over the embedded collation.bin. Regenerate
+// the tables with
 //
 //	cd conformance/psychoscript && cargo run --release --bin cldr-tables ../../locale/cldr
 //

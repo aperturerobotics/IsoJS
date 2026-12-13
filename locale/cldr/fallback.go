@@ -11,15 +11,31 @@ import "strings"
 // region (moving to an explicit parent when one is listed, and keeping a
 // script the language alone doesn't imply), and finally the language.
 func Fallback(l Locale, yield func(Locale) bool) {
+	walk(l, false, yield)
+}
+
+// FallbackScript calls yield with each locale ICU4X's script-priority
+// LocaleFallbacker steps through from l, ending with "und", until yield
+// returns false; collation data falls back this way. It ports normalize and
+// step_script: after the subdivision, variant and region go, a script the
+// language implies goes and the region comes back, so "sr-Latn-ME" reaches
+// "sr-ME" before "und-Latn"; a locale whose script differs from its
+// language's moves to "und" with the script kept, then drops it.
+func FallbackScript(l Locale, yield func(Locale) bool) {
+	walk(l, true, yield)
+}
+
+// walk normalizes l and steps it to "und" with the given priority.
+func walk(l Locale, script bool, yield func(Locale) bool) {
 	// Normalize: keep only a subdivision of the region, and drop a script the
 	// language and region imply. maxScript is the locale's script, written or
 	// implied, which the region step keeps when the language alone implies
-	// another.
+	// another. Script priority always resolves the implied script.
 	if l.Subdivision != "" && (l.Region == "" || !strings.HasPrefix(l.Subdivision, strings.ToLower(l.Region)) || strings.HasSuffix(l.Subdivision, "zzzz")) {
 		l.Subdivision = ""
 	}
 	defaultScript := ""
-	if l.Script != "" || l.Region != "" {
+	if l.Script != "" || l.Region != "" || script {
 		defaultScript = impliedScript(l.Language, l.Region)
 		if l.Script == defaultScript {
 			l.Script = ""
@@ -33,16 +49,22 @@ func Fallback(l Locale, yield func(Locale) bool) {
 	// Step until the chain reaches "und".
 	f := fallbacker{maxScript: maxScript}
 	for yield(l) && !l.IsUnknown() {
-		f.step(&l)
+		if script {
+			f.stepScript(&l)
+		} else {
+			f.step(&l)
+		}
 	}
 }
 
 // fallbacker is the state of one fallback chain: the script the locale had
-// after normalizing, and the subdivision and variant a step set aside.
+// after normalizing, and the subdivision, variant and region a step set
+// aside.
 type fallbacker struct {
 	maxScript         string
 	backupVariant     string
 	backupSubdivision string
+	backupRegion      string
 }
 
 // step moves l to the next locale of its chain, as step_language does.
@@ -52,23 +74,66 @@ func (f *fallbacker) step(l *Locale) {
 		f.backupSubdivision, l.Subdivision = l.Subdivision, ""
 	case l.Variant != "":
 		f.backupVariant, l.Variant = l.Variant, ""
+	case f.explicitParent(l):
+	case l.Region != "":
+		f.dropRegion(l)
 	default:
-		if p, ok := parents[l.String()]; ok {
-			l.Language, l.Script, l.Region = p.Language, p.Script, p.Region
-			l.Variant, f.backupVariant = f.backupVariant, ""
-			return
-		}
-		if l.Region != "" {
-			l.Script = ""
-			if likelyScript[l.Language] != f.maxScript {
-				l.Script = f.maxScript
-			}
-			l.Region = ""
-			l.Variant, f.backupVariant = f.backupVariant, ""
-			return
-		}
 		l.Script, l.Language = "", undLanguage
 	}
+}
+
+// stepScript moves l to the next locale of its chain, as step_script does.
+func (f *fallbacker) stepScript(l *Locale) {
+	switch {
+	case l.Subdivision != "":
+		f.backupSubdivision, l.Subdivision = l.Subdivision, ""
+	case l.Variant != "":
+		f.backupVariant, l.Variant = l.Variant, ""
+	case f.explicitParent(l):
+	case l.Region != "":
+		f.backupRegion = l.Region
+		f.dropRegion(l)
+	case l.Language != undLanguage:
+		// Drop a script the language implies and bring the region back, or
+		// else move to "und" in the locale's script.
+		if l.Script != "" && likelyScript[l.Language] == l.Script {
+			l.Script = ""
+			if f.backupRegion != "" {
+				l.Region, f.backupRegion = f.backupRegion, ""
+				l.Subdivision, f.backupSubdivision = f.backupSubdivision, ""
+				l.Variant, f.backupVariant = f.backupVariant, ""
+			}
+			return
+		}
+		l.Language, l.Script = undLanguage, f.maxScript
+		if l.Script != "" {
+			l.Variant, f.backupVariant = f.backupVariant, ""
+		}
+	default:
+		l.Script = ""
+	}
+}
+
+// explicitParent moves l to its listed parent locale, restoring the variant,
+// and reports whether it had one.
+func (f *fallbacker) explicitParent(l *Locale) bool {
+	p, ok := parents[l.String()]
+	if ok {
+		l.Language, l.Script, l.Region = p.Language, p.Script, p.Region
+		l.Variant, f.backupVariant = f.backupVariant, ""
+	}
+	return ok
+}
+
+// dropRegion removes l's region, keeping the locale's script when the
+// language alone implies another, and restores the variant.
+func (f *fallbacker) dropRegion(l *Locale) {
+	l.Script = ""
+	if likelyScript[l.Language] != f.maxScript {
+		l.Script = f.maxScript
+	}
+	l.Region = ""
+	l.Variant, f.backupVariant = f.backupVariant, ""
 }
 
 // impliedScript is the likely script of language in region, or of language
