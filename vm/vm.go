@@ -1095,11 +1095,16 @@ func (v *Vm) getObjProp(id Id, key Atom) Value {
 // every write, a read-only own property refuses its write, an accessor
 // without a setter refuses the write wherever on the chain it is found, an
 // inherited read-only data property is shadowed, and a non-extensible object
-// refuses a new property. Each refusal is a TypeError.
+// refuses a new property, and a promise refuses a member it does not have.
+// Each refusal is a TypeError.
 func (v *Vm) setProp(id Id, key Atom, val Value) Res {
-	// Whatever takes the write, val may now be held by id.
-	v.markContained(val)
+	// A promise takes no member it does not have: a missing await. Whatever
+	// takes the write, val may now be held by id.
 	obj := v.Heap.Get(id)
+	if obj.Kind == ObjPromise && !v.hasProperty(id, key) {
+		return ErrRes(v.unawaited())
+	}
+	v.markContained(val)
 	flags := obj.Flags
 
 	// A typed array stores every index write as an element, or drops it

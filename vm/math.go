@@ -230,6 +230,10 @@ func (v *Vm) toNumber(val Value) (float64, *Value) {
 		errVal := v.TypeError("Cannot convert a BigInt value to a number.")
 		return 0.0, &errVal
 	case KindObj:
+		// An opaque value converts without a call, to its text: never a number.
+		if v.OpaqueOperand(val) {
+			return math.NaN(), nil
+		}
 		prim, thrown := v.primitiveOf(val, HintNumber)
 		if thrown != nil {
 			return 0.0, thrown
@@ -343,10 +347,15 @@ func digitValue(c byte) int {
 }
 
 // toStringText is ECMAScript ToString: an object first becomes a primitive
-// through its toString or valueOf.
+// through its toString or valueOf, and an opaque one converts without them.
 func (v *Vm) toStringText(val Value) (string, *Value) {
+	// A primitive and an opaque value convert without running program code;
+	// any other object converts through its methods first.
 	if val.Kind != KindObj {
 		return v.primitiveText(val)
+	}
+	if v.OpaqueOperand(val) {
+		return v.opaqueString(val)
 	}
 	prim, thrown := v.primitiveOf(val, HintString)
 	if thrown != nil {

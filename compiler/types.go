@@ -512,7 +512,8 @@ const (
 	OpTypeof
 	// OpToNumber evaluates unary +.
 	OpToNumber
-	// OpToNumeric converts the top to a number or BigInt.
+	// OpToNumeric converts the top to a number or BigInt for a postfix
+	// update, -- when A is 1, else ++.
 	OpToNumeric
 	// OpToStr converts the top to a string.
 	OpToStr

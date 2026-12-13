@@ -384,10 +384,12 @@ func (v *Vm) Construct(f Value, args []Value) (Value, error) {
 // ---------- conversions ----------
 
 // toPrimitive implements OrdinaryToPrimitive: it tries valueOf and toString in
-// the order given by hint and returns the first primitive result.
+// the order given by hint and returns the first primitive result. An opaque
+// value stays as it is, as psychoscript's primitive_of keeps it, so that what
+// reads it refuses it or converts it without its methods.
 func (v *Vm) toPrimitive(val Value, hint Hint) (Value, error) {
 	// Primitives are already converted; opaque host objects never run code.
-	if val.Kind != KindObj {
+	if val.Kind != KindObj || v.OpaqueOperand(val) {
 		return val, nil
 	}
 	o := v.Obj(val.Obj)

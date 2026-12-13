@@ -72,6 +72,9 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 	case OpObjectSpread:
 		src := v.pop()
 		dst := v.top()
+		if v.isPromise(src) {
+			return Exit{}, v.notInspectable("Object spread"), execThrow
+		}
 		if dst.Kind == KindObj {
 			if errVal, isErr := v.copyEnumerable(dst.Obj, src, nil); isErr {
 				return Exit{}, errVal, execThrow
@@ -110,7 +113,11 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 	// Iterators and for-in / for-of.
 	case OpForIn:
 		at := iterSlots(f, op.A)
-		v.Stack[at] = v.newListIter(v.forInKeys(v.pop()))
+		src := v.pop()
+		if v.isPromise(src) {
+			return Exit{}, v.notInspectable("for...in"), execThrow
+		}
+		v.Stack[at] = v.newListIter(v.forInKeys(src))
 		v.Stack[at+1] = UndefValue()
 	case OpGetIter, OpGetAsyncIter:
 		// Open the record; an async one adapts a sync iterator.
@@ -232,10 +239,24 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 
 	// Destructuring.
 	case OpDestructElem:
+		// A destructured promise reads its members as data, with no missing
+		// await check, as in psychoscript.
 		key := v.pop()
-		return v.execGetElem(v.pop(), key)
+		base := v.pop()
+		if v.isPromise(base) {
+			a, errVal := v.propKey(key)
+			if errVal != nil {
+				return Exit{}, *errVal, execThrow
+			}
+			return v.pushRes(v.getProp(base.Obj, a, base))
+		}
+		return v.execGetElem(base, key)
 	case OpDestructProp:
-		return v.execGetProp(f, v.pop(), Atom(op.A), -1)
+		base := v.pop()
+		if v.isPromise(base) {
+			return v.pushRes(v.getProp(base.Obj, Atom(op.A), base))
+		}
+		return v.execGetProp(f, base, Atom(op.A), -1)
 	case OpObjRest:
 		// The keys are already keys: static names or ToKey results.
 		n := len(v.Stack) - int(op.A)
@@ -250,6 +271,9 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 			excl[a] = true
 		}
 		src := v.pop()
+		if v.isPromise(src) {
+			return Exit{}, v.notInspectable("Object destructuring"), execThrow
+		}
 		out := v.NewObject()
 		if errVal, isErr := v.copyEnumerable(out, src, excl); isErr {
 			return Exit{}, errVal, execThrow
@@ -296,6 +320,9 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		v.push(val)
 	case OpToNumeric:
 		val := v.pop()
+		if e := v.dataOperand(val, updateNotData(op.A == 1)); e != nil {
+			return Exit{}, *e, execThrow
+		}
 		if val.Kind != KindBigInt {
 			n, errVal := v.toNumber(val)
 			if errVal != nil {
@@ -418,6 +445,9 @@ func (v *Vm) execLocalStore(f *Frame, op Op) (Exit, Value, execStatus) {
 	dst := int(op.A & 0xFFFF)
 	lhs := int(op.A >> 16)
 	aVal := v.Stack[f.Base+2+lhs]
+	if e := v.localOperands(f, op, aVal); e != nil {
+		return Exit{}, *e, execThrow
+	}
 	var out Value
 	switch op.Flags {
 	case 0: // LocalOpAdd
@@ -512,8 +542,29 @@ func (v *Vm) execLocalStore(f *Frame, op Op) (Exit, Value, execStatus) {
 	return Exit{}, UndefValue(), execContinue
 }
 
+// localOperands checks the operands of the local store op: a binary
+// operator's left a and right local B, or an immediate operator's a alone.
+// An element read takes anything.
+func (v *Vm) localOperands(f *Frame, op Op, a Value) *Value {
+	switch {
+	case op.Flags <= 3:
+		return v.dataOperands(a, v.Stack[f.Base+2+int(op.B)])
+	case op.Flags <= 8:
+		return v.dataOperand(a, binaryNotData)
+	}
+	return nil
+}
+
 func (v *Vm) execFusedTriad(f *Frame, op Op) (Exit, Value, execStatus) {
-	// Convert the three local operands to numbers, throwing on the first failure.
+	// Refuse an opaque operand before converting any.
+	for _, slot := range [3]uint32{op.A, op.B, op.C} {
+		if e := v.dataOperand(v.Stack[f.Base+2+int(slot)], binaryNotData); e != nil {
+			return Exit{}, *e, execThrow
+		}
+	}
+
+	// Convert the three local operands to numbers, throwing on the first
+	// failure.
 	a, errA := v.toNumber(v.Stack[f.Base+2+int(op.A)])
 	if errA != nil {
 		return Exit{}, *errA, execThrow

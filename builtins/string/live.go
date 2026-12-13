@@ -95,6 +95,8 @@ func lrelIndex(v *jsvm.Vm, x jsvm.Value, length, def int) (int, error) {
 // null or undefined and converts with ToString before any argument.
 func strMethod(name string, body strBody) jsvm.HostFn {
 	return func(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+		// Convert the receiver, then the arguments read as data, and run the
+		// body on the converted list.
 		if this.Kind == jsvm.KindUndef || this.Kind == jsvm.KindNull {
 			return jsvm.UndefVal(), v.ThrowTypeError(fmt.Sprintf("String.prototype.%s called on null or undefined.", name))
 		}
@@ -102,8 +104,106 @@ func strMethod(name string, body strBody) jsvm.HostFn {
 		if err != nil {
 			return jsvm.UndefVal(), err
 		}
+		args, err = dataArgs(v, name, args)
+		if err != nil {
+			return jsvm.UndefVal(), err
+		}
 		return body(v, s, args)
 	}
+}
+
+// dataRead is an argument a String method reads as data, converted with hint.
+type dataRead struct {
+	at   int
+	hint jsvm.Hint
+}
+
+var (
+	// numData reads a position as its first argument.
+	numData = []dataRead{{0, jsvm.HintNumber}}
+	// textData reads text as its first argument.
+	textData = []dataRead{{0, jsvm.HintString}}
+	// searchData reads search text and a position.
+	searchData = []dataRead{{0, jsvm.HintString}, {1, jsvm.HintNumber}}
+	// rangeData reads two positions.
+	rangeData = []dataRead{{0, jsvm.HintNumber}, {1, jsvm.HintNumber}}
+	// padData reads a length and fill text.
+	padData = []dataRead{{0, jsvm.HintNumber}, {1, jsvm.HintString}}
+	// replaceData reads a pattern and a replacement.
+	replaceData = []dataRead{{0, jsvm.HintString}, {1, jsvm.HintString}}
+)
+
+// methodData lists, per String method, the arguments it reads as data in
+// the order psychoscript's simple converts them; split converts its limit
+// before its separator.
+var methodData = map[string][]dataRead{
+	"at": numData, "charAt": numData, "charCodeAt": numData, "codePointAt": numData,
+	"repeat": numData, "localeCompare": textData, "normalize": textData,
+	"endsWith": searchData, "includes": searchData, "indexOf": searchData,
+	"lastIndexOf": searchData, "startsWith": searchData,
+	"slice": rangeData, "substr": rangeData, "substring": rangeData,
+	"padEnd": padData, "padStart": padData,
+	"replace": replaceData, "replaceAll": replaceData,
+	"split": {{1, jsvm.HintNumber}, {0, jsvm.HintString}},
+}
+
+// dataArgs converts the arguments the String method name reads as data to
+// primitives, then refuses one that is opaque, as psychoscript's simple and
+// data_arg: every conversion runs before any refusal. concat reads every
+// argument; a RegExp pattern and a replace callback are not data and stay.
+func dataArgs(v *jsvm.Vm, name string, args []jsvm.Value) ([]jsvm.Value, error) {
+	// List the arguments read; concat reads all of them.
+	read := methodData[name]
+	if name == "concat" {
+		read = make([]dataRead, len(args))
+		for i := range read {
+			read[i] = dataRead{i, jsvm.HintString}
+		}
+	}
+	if len(read) == 0 {
+		return args, nil
+	}
+
+	// Convert each object read as data, copying the list on the first.
+	var out []jsvm.Value
+	for _, d := range read {
+		a := jsvm.Arg(args, d.at)
+		if a.Kind != jsvm.KindObj || v.OpaqueOperand(a) || !takesData(v, name, d.at, a) {
+			continue
+		}
+		p, err := v.ToPrimitive(a, d.hint)
+		if err != nil {
+			return nil, err
+		}
+		if out == nil {
+			out = append([]jsvm.Value(nil), args...)
+		}
+		out[d.at] = p
+	}
+
+	// Refuse the first opaque argument read as data.
+	for _, d := range read {
+		if a := jsvm.Arg(args, d.at); v.OpaqueOperand(a) && takesData(v, name, d.at, a) {
+			return nil, v.Throw(v.InvalidData(fmt.Sprintf("String.%s expects argument %d to be a data value.", name, d.at+1)))
+		}
+	}
+	if out == nil {
+		return args, nil
+	}
+	return out, nil
+}
+
+// takesData reports whether argument at of the String method name is read
+// as data: a RegExp pattern or separator, and a replace callback, are not.
+func takesData(v *jsvm.Vm, name string, at int, a jsvm.Value) bool {
+	switch {
+	case at == 0 && (name == "split" || name == "replace" || name == "replaceAll"):
+		_, re := asLiveRegExp(v, a)
+		return !re
+	case at == 1 && (name == "replace" || name == "replaceAll"):
+		return !v.IsCallable(a)
+	}
+	return true
 }
 
 // installLiveString installs the String constructor and String.prototype.

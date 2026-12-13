@@ -377,7 +377,8 @@ const (
 	OpThrowConst
 	// OpToKey converts the top to a property key, so a key read and written converts once.
 	OpToKey
-	// OpToNumeric converts the top to a number or BigInt.
+	// OpToNumeric converts the top to a number or BigInt for a postfix
+	// update, -- when A is 1, else ++.
 	OpToNumeric
 	// OpCheckObject throws a TypeError unless the top, an async close's awaited return() result, is an object.
 	OpCheckObject

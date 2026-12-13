@@ -1934,11 +1934,15 @@ func (c *bytecodeCompiler) compileForInOf(s *ForInOfStmt) *CompileError {
 	if s.IsAwait {
 		return c.compileForAwait(s, lbls)
 	}
+
+	// for...in opens at its right side, where a promise fails; for...of at
+	// the statement, as in psychoscript.
 	slot := c.newIterSlot()
 	guard := -1
+	right := unwrapParens(s.Right).Span().Start
 	switch {
 	case !s.IsOf:
-		c.emit(Op{Code: OpForIn, A: slot})
+		c.emitAt(right, Op{Code: OpForIn, A: slot})
 	default:
 		c.emit(Op{Code: OpGetIter, A: slot, Flags: IterForOf})
 	}
@@ -2921,7 +2925,7 @@ func (c *bytecodeCompiler) compileObjectLit(o *ObjectExpr) *CompileError {
 			if err := c.compileExpr(prop.Value); err != nil {
 				return err
 			}
-			c.emit(Op{Code: OpObjectSpread})
+			c.emitAt(prop.Sp.Start, Op{Code: OpObjectSpread})
 			continue
 		}
 		if prop.Computed {
@@ -3100,7 +3104,11 @@ func (c *bytecodeCompiler) compileUpdate(u *UpdateExpr) *CompileError {
 	}
 
 	// A postfix update keeps the old numeric value, stores the new one and yields the old.
-	c.emit(Op{Code: OpToNumeric})
+	dec := uint32(0)
+	if u.Op == "--" {
+		dec = 1
+	}
+	c.emit(Op{Code: OpToNumeric, A: dec})
 	oldSlot := c.newLocal()
 	c.emit(Op{Code: OpDup})
 	c.emit(Op{Code: OpSetLocal, A: oldSlot})

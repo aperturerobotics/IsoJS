@@ -121,7 +121,11 @@ func (w *walker) prepare(holder, key, val jsvm.Value) (jsvm.Value, bool, error) 
 		return val, false, w.v.ThrowRangeError(fmt.Sprintf("Value exceeds the maximum depth of %d.", limit))
 	}
 
-	// toJSON and the replacer may replace the value.
+	// A promise is a missing await, refused before toJSON and the replacer
+	// see it; then they may replace the value.
+	if val.Kind == jsvm.KindObj && w.v.Heap.Get(val.Obj).Kind == jsvm.ObjPromise {
+		return val, false, w.v.Throw(w.v.InvalidData("JSON.stringify received an un-awaited Promise; await it first - e.g. `const result = await load(...)`."))
+	}
 	val, err := w.transform(holder, key, val)
 	if err != nil || w.restart {
 		return val, false, err

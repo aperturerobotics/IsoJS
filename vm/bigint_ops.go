@@ -279,6 +279,11 @@ func (v *Vm) execBigUnary(code OpCode, a Value) (Value, *Value) {
 // compare by UTF-16 code units, a BigInt against anything compares exactly,
 // and everything else compares as numbers. An undefined order (NaN) is false.
 func (v *Vm) relational(code OpCode, a, b Value) (bool, *Value) {
+	// Refuse an opaque operand before converting either.
+	if e := v.dataOperands(a, b); e != nil {
+		return false, e
+	}
+
 	// Two strings compare as text and a BigInt operand compares exactly.
 	if a.Kind == KindStr && b.Kind == KindStr {
 		return compareStrings(code, v.Atoms.Get(a.Str), v.Atoms.Get(b.Str)), nil

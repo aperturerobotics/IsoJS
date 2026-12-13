@@ -1202,7 +1202,17 @@ func (v *Vm) execArithOrUnary(op Op) (Exit, Value, execStatus) {
 		}
 	}
 
-	// Handle unary operators first.
+	// Handle unary operators first, refusing an opaque operand.
+	switch op.Code {
+	case OpNeg, OpBitNot, OpToNumber, OpInc, OpDec:
+		msg := unaryNotData
+		if op.Code == OpInc || op.Code == OpDec {
+			msg = updateNotData(op.Code == OpDec)
+		}
+		if e := v.dataOperand(v.top(), msg); e != nil {
+			return Exit{}, *e, execThrow
+		}
+	}
 	switch op.Code {
 	case OpNeg:
 		n, errVal := v.toNumber(v.pop())
@@ -1267,7 +1277,10 @@ func (v *Vm) execArithOrUnary(op Op) (Exit, Value, execStatus) {
 // a string on either side concatenates, a BigInt pair adds as BigInts, and
 // anything else adds as numbers.
 func (v *Vm) addValues(a, b Value) (Value, *Value) {
-	// Objects convert first, left then right.
+	// Opaque operands fail; objects convert first, left then right.
+	if e := v.dataOperands(a, b); e != nil {
+		return UndefValue(), e
+	}
 	var thrown *Value
 	if a.Kind == KindObj {
 		if a, thrown = v.primitiveOf(a, HintDefault); thrown != nil {
@@ -1352,8 +1365,12 @@ func (v *Vm) execBinary(code OpCode, a, b Value) (Exit, Value, execStatus) {
 		}
 	}
 
-	// + has its own conversion; other operators but equality, in and
-	// instanceof convert objects to primitives with the number hint.
+	// Refuse an opaque operand. + has its own conversion; other operators
+	// but equality, in and instanceof convert objects to primitives with the
+	// number hint.
+	if e := v.binaryOperands(code, a, b); e != nil {
+		return Exit{}, *e, execThrow
+	}
 	switch code {
 	case OpAdd:
 		sum, thrown := v.addValues(a, b)
@@ -1519,6 +1536,9 @@ func (v *Vm) execFusedOp(f *Frame, op Op, resumable bool) (Exit, Value, execStat
 		v.Stack[base+int(op.A)] = NumValue(na - float64(op.Imm))
 	case OpIncLocal:
 		lv := v.Stack[base+int(op.A)]
+		if e := v.dataOperand(lv, updateNotData(false)); e != nil {
+			return Exit{}, *e, execThrow
+		}
 		if lv.Kind == KindBig {
 			res, errVal := v.execBigUnary(OpInc, lv)
 			if errVal != nil {
@@ -1534,6 +1554,9 @@ func (v *Vm) execFusedOp(f *Frame, op Op, resumable bool) (Exit, Value, execStat
 		v.Stack[base+int(op.A)] = NumValue(na + 1)
 	case OpDecLocal:
 		lv := v.Stack[base+int(op.A)]
+		if e := v.dataOperand(lv, updateNotData(true)); e != nil {
+			return Exit{}, *e, execThrow
+		}
 		if lv.Kind == KindBig {
 			res, errVal := v.execBigUnary(OpDec, lv)
 			if errVal != nil {
@@ -1649,7 +1672,13 @@ func (v *Vm) execForLoop(f *Frame, op Op, resumable bool) (Exit, Value, execStat
 		return Exit{}, UndefValue(), execContinue
 	}
 
-	// Any other counter converts both operands to numbers.
+	// Any other counter converts both operands to numbers; opaque ones fail.
+	if e := v.dataOperand(idxVal, incNotData); e != nil {
+		return Exit{}, *e, execThrow
+	}
+	if e := v.dataOperand(limVal, binaryNotData); e != nil {
+		return Exit{}, *e, execThrow
+	}
 	na, errA := v.toNumber(idxVal)
 	if errA != nil {
 		return Exit{}, *errA, execThrow
@@ -1910,12 +1939,29 @@ func (v *Vm) execGetProp(f *Frame, objVal Value, key Atom, icIdx int) (Exit, Val
 			}
 		}
 	}
-	r := v.getProp(objVal.Obj, key, objVal)
+	r := v.memberRead(objVal.Obj, key)
 	if r.IsErr {
 		return Exit{}, r.Err, execThrow
 	}
 	v.push(r.Value)
 	return Exit{}, UndefValue(), execContinue
+}
+
+// memberRead reads member key of object id for a member expression: a
+// promise's missing member is a missing await, as psychoscript's
+// get_computed reports it.
+func (v *Vm) memberRead(id Id, key Atom) Res {
+	r := v.getProp(id, key, ObjValue(id))
+	if !r.IsErr && r.Value.Kind == KindUndef && v.Heap.Get(id).Kind == ObjPromise && !v.hasProperty(id, key) {
+		return ErrRes(v.unawaited())
+	}
+	return r
+}
+
+// unawaited is the failure for a member a promise does not have, read or
+// written: a missing await, which points at the member's object.
+func (v *Vm) unawaited() Value {
+	return v.atSite(v.InvalidData(unawaitedMsg), SiteObject)
 }
 
 // primitiveWriteError is psychoscript's TypeError for assigning key on
@@ -1989,7 +2035,9 @@ func (v *Vm) propKey(val Value) (Atom, *Value) {
 	if val.Kind == KindSym {
 		return Atom(val.Sym), nil
 	}
-	s, thrown := v.primitiveText(val)
+
+	// An opaque key stayed an object and keys by its text.
+	s, thrown := v.toStringText(val)
 	if thrown != nil {
 		return 0, thrown
 	}
@@ -2054,7 +2102,7 @@ func (v *Vm) execGetElem(objVal, key Value) (Exit, Value, execStatus) {
 	if errVal != nil {
 		return Exit{}, *errVal, execThrow
 	}
-	r := v.getProp(objVal.Obj, a, objVal)
+	r := v.memberRead(objVal.Obj, a)
 	if r.IsErr {
 		return Exit{}, r.Err, execThrow
 	}
