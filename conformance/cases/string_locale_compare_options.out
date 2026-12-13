@@ -1,0 +1,5 @@
+0,0 -1,0 0,-1 -1,-1
+1 -1 -1 1 0
+210aábB 0
+-1 1 -1 1 RangeError: String.localeCompare: invalid language tag: xx-invalid-!! RangeError: String.localeCompare: sensitivity must be either "base", "accent", "case", or "variant"
+0 -1 1 1 0

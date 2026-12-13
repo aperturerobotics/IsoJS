@@ -1,0 +1,4 @@
+Function Function Function false
+[object AsyncFunction] [object GeneratorFunction] [object AsyncGeneratorFunction]
+undefined undefined undefined
+TypeError: The Function constructor is not supported; write the function inline. TypeError: The Function constructor is not supported; write the function inline.

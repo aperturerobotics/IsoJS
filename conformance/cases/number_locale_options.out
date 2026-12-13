@@ -1,0 +1,6 @@
+0 +1 -0 0 5 RangeError: signDisplay must be either "auto", "never", "always", "exceptZero", or "negative"
+-2 -3 -3 -2 -2 -2 -3 -3 -2 RangeError: roundingMode must be either "ceil", "floor", "expand", "trunc", "halfCeil", "halfFloor", "halfExpand", "halfTrunc", or "halfEven"
+1.00 1.2 1.235
+1 1.50 RangeError: maximumFractionDigits and minimumFractionDigits are different while roundingIncrement is specified 1234 1,234
+RangeError: Number.prototype.toLocaleString: notation "compact" is not supported in the Rust implementation, only "standard" RangeError: Number.prototype.toLocaleString: notation "scientific" is not supported in the Rust implementation, only "standard" RangeError: Number.prototype.toLocaleString: notation "engineering" is not supported in the Rust implementation, only "standard" RangeError: Number.prototype.toLocaleString: style "unit" is not supported in the Rust implementation, only "decimal"; format the number yourself, e.g. with toFixed RangeError: Number.prototype.toLocaleString: style "currency" is not supported in the Rust implementation, only "decimal"; format the number yourself, e.g. with toFixed TypeError: unit must be a string
+١٬٢٣٤٫٥ ๑,๒๓๔.๕ 1,234.5 1,23,45,67,89,01,23,45,67,890 1

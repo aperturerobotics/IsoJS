@@ -1,0 +1,4 @@
+12343412feffffff3ff8000000000000 4660 4660 4660 -2 1.5
+cdcccc3dffff0201 0.10000000149011612 -1 258 3452750909 4294902273 1036831949
+02000003ffffffff -1 2 2
+RangeError: The value of "value" is out of range. It must be >= 0 and <= 65535. Received 70000 RangeError: Attempt to access memory outside buffer bounds RangeError: The value of "offset" is out of range. It must be >= 0 and <= 1. Received 5

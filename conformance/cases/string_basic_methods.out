@@ -1,0 +1,5 @@
+b "" abc ABC 2 SS
+["a","a  ","  a","a  ","  a","a"]
+😀a RangeError: Arguments contain a value that is out of range of code points RangeError: Arguments contain a value that is out of range of code points A
+false true fffd
+2/é/2 1/fi/2 1/1/1 2/Å/2 RangeError: String.normalize expects the form "NFC", "NFD", "NFKC", or "NFKD" (got "x").

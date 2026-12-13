@@ -1,0 +1,5 @@
+hé 3
+true false utf-8 TypeError: TextDecoder.decode: the input is not valid utf-8. �A
+"h" é
+{"read":2,"written":3} 97,195,169,0
+utf-8 utf-8 RangeError: The "utf-16le" encoding is not supported; only UTF-8 is. RangeError: The "nope" encoding is not supported; only UTF-8 is.

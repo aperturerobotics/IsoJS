@@ -1,0 +1,4 @@
+2 0003040000 1 0
+true 2 4 false 1
+7 {"type":"Buffer","data":[1,2,3,4,5]} true true false
+3 2 RangeError: The value of "targetStart" is out of range. It must be >= 0 and <= 4503599627370495. Received -1

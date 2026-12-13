@@ -1,0 +1,4 @@
+10,255,16 0aff10 
+SyntaxError: Uint8Array.fromHex: the string is not valid hex. SyntaxError: Uint8Array.fromHex: the string is not valid hex. TypeError: Uint8Array.fromHex expects a string.
+{"read":4,"written":2} 171,1
+SyntaxError: Uint8Array.prototype.setFromHex: the string is not valid hex. 1,0,0 SyntaxError: Uint8Array.prototype.setFromHex: the string is not valid hex. 1,0,0

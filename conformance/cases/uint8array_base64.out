@@ -1,0 +1,5 @@
+104,101,108,108,111 aGVsbG8= aGVsbG8 aGVsbG8=
+5 3
+SyntaxError: Uint8Array.fromBase64: the string is not valid base64. SyntaxError: Uint8Array.fromBase64: the string is not valid base64. 3
+{"read":4,"written":3} 1,2,3,0 SyntaxError: Uint8Array.prototype.setFromBase64: the string is not valid base64. TypeError: Uint8Array.fromBase64 expects a string. TypeError: Uint8Array.prototype.toBase64 requires that alphabet be "base64" or "base64url".
+5 TypeError: Uint8Array.fromBase64 requires that lastChunkHandling be "loose" or "strict" or "stop-before-partial".

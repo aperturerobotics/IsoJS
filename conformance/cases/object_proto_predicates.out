@@ -1,0 +1,4 @@
+true true false false
+false true false true false
+[object Null] [object Undefined] [object Arguments]
+TypeError: Object.prototype.propertyIsEnumerable cannot convert null to an object. TypeError: Object.prototype.isPrototypeOf called on incompatible receiver null. TypeError: Object.prototype.isPrototypeOf called on incompatible receiver null.

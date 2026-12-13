@@ -1,0 +1,3 @@
+c01dfeabcdef050000000000 -4186626 -123456 11259375 5
+ffff03040506 -4244372218 6618611974143
+RangeError: The value of "byteLength" is out of range. It must be >= 1 and <= 6. Received 7 RangeError: The value of "byteLength" is out of range. It must be >= 1 and <= 6. Received 0 RangeError: The value of "value" is out of range. It must be >= 0 and <= 255. Received 256
