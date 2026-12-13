@@ -588,7 +588,8 @@ func combinePromises(m *vm.VM, kind vm.CombKind, items []vm.Value) vm.Value {
 		case vm.CombAny:
 			m.Reject(out, m.ErrorValue(m.NewError(m.Realm.ErrorProto, "AggregateError", "All promises were rejected")))
 		case vm.CombRace:
-			// Promise.race([]) remains forever pending.
+			// psychoscript rejects a race that could never settle.
+			m.Reject(out, m.TypeError("Promise.race([]) would never settle; provide at least one promise or value."))
 		}
 		return vm.ObjVal(out)
 	}

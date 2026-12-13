@@ -60,6 +60,17 @@ func (v *Vm) ResolvePromise(p Id, val Value) {
 			}
 		}
 	}
+	v.fulfillPromise(p, val)
+}
+
+// fulfillPromise fulfills pending promise p with val as it is, without
+// adopting a promise, and enqueues the registered reactions.
+func (v *Vm) fulfillPromise(p Id, val Value) {
+	// Transition the pending promise and take its waiting reactions.
+	pd := v.Heap.Get(p).Promise
+	if pd == nil || pd.Status != PromisePending {
+		return
+	}
 	pd.Status = PromiseFulfilled
 	pd.Value = val
 	reactions := pd.Reactions
@@ -320,15 +331,9 @@ func (v *Vm) execCoroOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatu
 			return Exit{Kind: ExitReturn, Value: UndefValue()}, UndefValue(), execExit
 		}
 
-		// Suspend the current async frame waiting on the awaited value's promise.
-		awaited := v.pop()
-		var p Id
-		if awaited.Kind == KindObj && v.Heap.Get(awaited.Obj).Kind == ObjPromise {
-			p = awaited.Obj
-		} else {
-			p = v.NewPromise()
-			v.ResolvePromise(p, awaited)
-		}
+		// Suspend the current async frame waiting on the awaited value's
+		// promise, which adopts a thenable as Promise.resolve does.
+		p := v.PromiseResolve(v.pop())
 		coIdx := f.Kind.Coroutine
 		if f.Kind.Tag != FrameKindAsync {
 			coIdx = v.allocCoroutine(v.NewPromise())
@@ -771,12 +776,7 @@ func (v *Vm) Drive() Res {
 // runJob executes a single microtask Job from the VM job queue.
 func (v *Vm) runJob(job Job) Res {
 	if job.Kind == JobThenable {
-		// NewPromiseResolveThenableJob: call then(resolve, reject) on the thenable;
-		// a synchronous throw rejects unless a resolver already ran.
-		resolve, reject := v.CreateResolvers(job.Promise)
-		if r := v.Call(job.Then, job.Thenable, []Value{resolve, reject}); r.IsErr {
-			v.Call(reject, UndefValue(), []Value{r.Err})
-		}
+		v.runThenableJob(job)
 		return Ok(UndefValue())
 	}
 

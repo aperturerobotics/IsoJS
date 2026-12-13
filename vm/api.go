@@ -566,6 +566,13 @@ func (v *Vm) ResolveWith(p Id, val Value) {
 		v.RejectPromise(p, v.TypeError("Chaining cycle detected for promise"))
 		return
 	}
+
+	// As in psychoscript, a then the program defines as a getter is read
+	// in the job, not now; the job's Then is left undefined.
+	if v.ProgramGetter(val.Obj, v.Names.Then) {
+		v.EnqueueJob(Job{Kind: JobThenable, Promise: p, Thenable: val, Then: UndefValue()})
+		return
+	}
 	r := v.getProp(val.Obj, v.Names.Then, val)
 	if r.IsErr {
 		v.RejectPromise(p, r.Err)
@@ -584,6 +591,34 @@ func (v *Vm) ResolveWith(p Id, val Value) {
 		return
 	}
 	v.EnqueueJob(Job{Kind: JobThenable, Promise: p, Thenable: val, Then: then})
+}
+
+// runThenableJob runs NewPromiseResolveThenableJob: it calls
+// then(resolve, reject) on the thenable, and a synchronous throw rejects
+// unless a resolver already ran. A job with no Then reads the thenable's
+// program getter for it first: a throw rejects p, and a then that is not
+// callable fulfills p with the thenable itself.
+func (v *Vm) runThenableJob(job Job) {
+	// Make the resolvers, and read the then getter when the job has none.
+	resolve, reject := v.CreateResolvers(job.Promise)
+	then := job.Then
+	if then.Kind == KindUndef {
+		r := v.getProp(job.Thenable.Obj, v.Names.Then, job.Thenable)
+		if r.IsErr {
+			v.Call(reject, UndefValue(), []Value{r.Err})
+			return
+		}
+		if !v.IsCallable(r.Value) {
+			v.fulfillPromise(job.Promise, job.Thenable)
+			return
+		}
+		then = r.Value
+	}
+
+	// Call then with the resolvers.
+	if r := v.Call(then, job.Thenable, []Value{resolve, reject}); r.IsErr {
+		v.Call(reject, UndefValue(), []Value{r.Err})
+	}
 }
 
 // CreateResolvers returns resolve and reject functions for p. Only the first

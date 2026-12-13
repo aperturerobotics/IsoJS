@@ -633,8 +633,8 @@ func TestPromiseCombinators(t *testing.T) {
 		if st, v := comb("race", list(pending(), rejected("first"), resolved(1))); st != vm.PromiseRejected || m.Text(v.Str) != "first" {
 			t.Fatalf("race rejection = %v, %v", st, v)
 		}
-		if st, _ := comb("race", list()); st != vm.PromisePending {
-			t.Fatal("race([]) should stay pending forever")
+		if st, v := comb("race", list()); st != vm.PromiseRejected || !strings.Contains(errMessage(m, v), "would never settle") {
+			t.Fatal("race([]) should reject as psychoscript's does")
 		}
 	})
 

@@ -1,0 +1,1 @@
+=> [["sync","get","get","get"],["sync","then","after"],"t",[true,["get"]],"g","TypeError: Promise.race([]) would never settle; provide at least one promise or value.",3]
