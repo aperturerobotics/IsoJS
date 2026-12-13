@@ -319,7 +319,9 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 			}
 			v.defineOwn(obj.Obj, a, val, PropDefault)
 		}
-	case OpNameByKey, OpSetFields, OpSetHome, OpInitFields, OpInitStatic, OpSuperBind:
+	case OpNameByKey:
+		v.nameByKey(op.A)
+	case OpSetFields, OpSetHome, OpInitFields, OpInitStatic, OpSuperBind:
 		// Advisory class metadata hooks.
 	case OpHome:
 		v.push(UndefValue())
@@ -808,4 +810,40 @@ func (v *Vm) copyEnumerable(dst Id, src Value, excl map[Atom]bool) (Value, bool)
 		}
 	}
 	return UndefValue(), false
+}
+
+// nameByKey names the closure on top of the stack by the property key under
+// it, as psychoscript's name_by_key does: mode 1 prefixes "get ", mode 2
+// "set ", and a symbol key shows as "[Symbol.iterator]". A class whose own
+// name is an accessor or not a string keeps it.
+func (v *Vm) nameByKey(mode uint32) {
+	// Only a closure under a converted key is named.
+	n := len(v.Stack)
+	fn := v.Stack[n-1]
+	if fn.Kind != KindObj {
+		return
+	}
+	obj := v.Heap.Get(fn.Obj)
+	if obj.Kind != ObjClosure {
+		return
+	}
+	if p, ok := obj.Props.Get(v.Names.Name); ok && (p.IsAccessor() || p.Value.Kind != KindStr) {
+		return
+	}
+
+	// Show the key and store the name as a read-only, hidden property.
+	key := v.Stack[n-2]
+	var shown string
+	if key.Kind == KindSym {
+		shown = "[" + v.Atoms.Text(Atom(key.Sym)) + "]"
+	} else {
+		shown = v.Text(key.Str)
+	}
+	switch mode {
+	case 1:
+		shown = "get " + shown
+	case 2:
+		shown = "set " + shown
+	}
+	v.defineOwn(fn.Obj, v.Names.Name, v.StrVal(shown), PropConfigurable)
 }

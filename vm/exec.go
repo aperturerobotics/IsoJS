@@ -2094,6 +2094,11 @@ func (v *Vm) hasProperty(id Id, key Atom) bool {
 		if _, ok := obj.Props.Get(key); ok {
 			return true
 		}
+		if obj.Kind == ObjClosure {
+			if _, ok := v.closureVirtual(obj, key); ok {
+				return true
+			}
+		}
 	}
 	return false
 }

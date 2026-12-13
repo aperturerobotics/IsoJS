@@ -79,6 +79,7 @@ func TranslateProgram(v *vm.Vm, prog *compiler.Program, atoms *compiler.Strings)
 		vp := &vm.FuncProto{
 			Name:    mapAtom(cp.Name),
 			Params:  cp.NParams,
+			Length:  cp.Length,
 			Locals:  cp.NLocals,
 			IsAsync: cp.IsAsync,
 			IsGen:   cp.IsGenerator,

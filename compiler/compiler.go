@@ -856,7 +856,7 @@ func (c *bytecodeCompiler) compileFunction(
 		if param.Default != nil {
 			skip := c.emit(Op{Code: OpJumpIfNotUndef})
 			c.emit(Op{Code: OpPop})
-			if err := c.compileExpr(param.Default); err != nil {
+			if err := c.compileNamed(param.Default, patternName(param.Pattern)); err != nil {
 				return 0, err
 			}
 			c.patch(skip)
@@ -1093,7 +1093,7 @@ func (c *bytecodeCompiler) compileVarDecl(d *VarDecl) *CompileError {
 			c.initPatternSlots(decl.ID)
 		}
 		if decl.Init != nil {
-			if err := c.compileExpr(decl.Init); err != nil {
+			if err := c.compileNamed(decl.Init, patternName(decl.ID)); err != nil {
 				return err
 			}
 			if err := c.bindPattern(decl.ID, true); err != nil {
@@ -1953,7 +1953,7 @@ func (c *bytecodeCompiler) bindPattern(pat Pattern, isInit bool) *CompileError {
 			if el.Default != nil {
 				skip := c.emit(Op{Code: OpJumpIfNotUndef})
 				c.emit(Op{Code: OpPop})
-				if err := c.compileExpr(el.Default); err != nil {
+				if err := c.compileNamed(el.Default, patternName(el.Pattern)); err != nil {
 					return err
 				}
 				c.patch(skip)
@@ -1992,7 +1992,7 @@ func (c *bytecodeCompiler) bindPattern(pat Pattern, isInit bool) *CompileError {
 			if prop.Default != nil {
 				skip := c.emit(Op{Code: OpJumpIfNotUndef})
 				c.emit(Op{Code: OpPop})
-				if err := c.compileExpr(prop.Default); err != nil {
+				if err := c.compileNamed(prop.Default, patternName(prop.Value)); err != nil {
 					return err
 				}
 				c.patch(skip)
@@ -2131,7 +2131,12 @@ func (c *bytecodeCompiler) assignTarget(target Expr) *CompileError {
 			if as, ok := prop.Value.(*AssignExpr); ok && as.Op == "=" {
 				skip := c.emit(Op{Code: OpJumpIfNotUndef})
 				c.emit(Op{Code: OpPop})
-				if err := c.compileExpr(as.Right); err != nil {
+				// Only a shorthand target names its default, as in psychoscript.
+				hint := ""
+				if prop.Shorthand {
+					hint = targetName(as.Left)
+				}
+				if err := c.compileNamed(as.Right, hint); err != nil {
 					return err
 				}
 				c.patch(skip)
@@ -2216,17 +2221,9 @@ func (c *bytecodeCompiler) compileExpr(expr Expr) *CompileError {
 	case *ObjectExpr:
 		return c.compileObjectLit(e)
 	case *FuncExpr:
-		idx, err := c.compileFunction(e, e.Name, e.Params, e.Body, nil, e.Async, e.Generator, false, false, false, e.Sp)
-		if err != nil {
-			return err
-		}
-		c.emit(Op{Code: OpClosure, A: idx})
+		return c.compileFuncExpr(e, e.Name)
 	case *ArrowExpr:
-		idx, err := c.compileFunction(e, "", e.Params, e.BodyStmt, e.BodyExpr, e.Async, false, true, false, false, e.Sp)
-		if err != nil {
-			return err
-		}
-		c.emit(Op{Code: OpClosure, A: idx})
+		return c.compileArrowExpr(e, "")
 	case *ClassExpr:
 		return c.compileClass(e.Name, e.Super, e.Members, e.Sp)
 	case *UnaryExpr:
@@ -2376,11 +2373,17 @@ func (c *bytecodeCompiler) compileObjectLit(o *ObjectExpr) *CompileError {
 			continue
 		}
 		if prop.Computed {
+			// The key converts once, before the value, and names an
+			// anonymous function value when the literal runs.
 			if err := c.compileExpr(prop.Key); err != nil {
 				return err
 			}
+			c.emit(Op{Code: OpToKey})
 			if err := c.compileExpr(prop.Value); err != nil {
 				return err
+			}
+			if isAnonymousFn(prop.Value) {
+				c.emit(Op{Code: OpNameByKey, A: nameByKeyMode(prop.Kind)})
 			}
 			switch prop.Kind {
 			case ObjPropGet:
@@ -2393,7 +2396,7 @@ func (c *bytecodeCompiler) compileObjectLit(o *ObjectExpr) *CompileError {
 			continue
 		}
 		keyAtom := c.atom(prop.KeyName)
-		if err := c.compileExpr(prop.Value); err != nil {
+		if err := c.compilePropValue(prop); err != nil {
 			return err
 		}
 		switch prop.Kind {
@@ -2651,7 +2654,7 @@ func (c *bytecodeCompiler) compileAssign(a *AssignExpr) *CompileError {
 		return err
 	}
 	if a.Op == "=" {
-		if err := c.compileExpr(a.Right); err != nil {
+		if err := c.compileNamed(a.Right, targetName(a.Left)); err != nil {
 			return err
 		}
 		return c.assignTarget(a.Left)
@@ -2672,7 +2675,7 @@ func (c *bytecodeCompiler) compileAssign(a *AssignExpr) *CompileError {
 			jmp = c.emit(Op{Code: OpJumpIfNotNullishKeep})
 		}
 		c.emit(Op{Code: OpPop})
-		if err := c.compileExpr(a.Right); err != nil {
+		if err := c.compileNamed(a.Right, targetName(a.Left)); err != nil {
 			return err
 		}
 		if err := c.assignTarget(a.Left); err != nil {
@@ -3007,7 +3010,11 @@ func (c *bytecodeCompiler) compileClass(name string, super Expr, members []Class
 			}
 		case ClassField:
 			if m.Value != nil {
-				if err := c.compileExpr(m.Value); err != nil {
+				hint := ""
+				if !m.Computed {
+					hint = m.KeyName
+				}
+				if err := c.compileNamed(m.Value, hint); err != nil {
 					return err
 				}
 			} else {

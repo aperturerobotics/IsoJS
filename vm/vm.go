@@ -992,6 +992,11 @@ func (v *Vm) getProp(id Id, key Atom, receiver Value) Res {
 			}
 			return Ok(p.Value)
 		}
+		if obj.Kind == ObjClosure {
+			if val, ok := v.closureVirtual(obj, key); ok {
+				return Ok(val)
+			}
+		}
 		cur = obj.Proto
 	}
 	return Ok(UndefValue())
@@ -1049,6 +1054,12 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 			}
 			return Ok(val)
 		}
+	}
+
+	// A function's name and length refuse every write, as psychoscript's
+	// set_obj_computed does, whatever own property holds them.
+	if (key == v.Names.Name || key == v.Names.Length) && (obj.Kind == ObjClosure || obj.Kind == ObjNative || obj.Kind == ObjBound) {
+		return ErrRes(v.readOnlyError(key))
 	}
 
 	// An own property: call its setter or overwrite a writable value.
@@ -1158,6 +1169,17 @@ func (v *Vm) deleteObjProp(id Id, key Atom) Res {
 	}
 	p, ok := obj.Props.Get(key)
 	if !ok {
+		// A closure's virtual name or length is deleted by its flag.
+		if _, virtual := v.closureVirtual(obj, key); virtual {
+			if fixed {
+				return ErrRes(v.cannotDeleteError(key))
+			}
+			if key == v.Names.Name {
+				obj.Flags |= FlagNameDeleted
+			} else {
+				obj.Flags |= FlagLengthDeleted
+			}
+		}
 		return Ok(BoolValue(true))
 	}
 	if fixed || p.Flags&PropConfigurable == 0 || !obj.Props.Delete(key) {

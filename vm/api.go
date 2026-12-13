@@ -96,6 +96,10 @@ const (
 	FlagSealed
 	// FlagFrozen marks objects whose elements and properties may not change at all.
 	FlagFrozen
+	// FlagNameDeleted marks a closure whose virtual name was deleted.
+	FlagNameDeleted
+	// FlagLengthDeleted marks a closure whose virtual length was deleted.
+	FlagLengthDeleted
 )
 
 // Hint is the preferred type for ToPrimitive.

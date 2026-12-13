@@ -1,0 +1,1 @@
+=> ["bound f",1,["length","name"],"{\"value\":\"bound f\",\"writable\":false,\"enumerable\":false,\"configurable\":true}","bound bound f",0,"bound ","TypeError: Cannot assign to read only property 'name'.",1,"bound max"]

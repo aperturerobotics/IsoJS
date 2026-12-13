@@ -2,16 +2,32 @@ package vm
 
 // FuncProto holds the compiled bytecode and metadata for a function.
 type FuncProto struct {
-	Name     Atom
-	Code     []Op
-	Params   uint32
-	Locals   uint32
+	// Name is the function's name property until a definition replaces it.
+	Name Atom
+	// Code is the instruction stream.
+	Code []Op
+	// Params counts the formal parameters, including defaults and rest.
+	Params uint32
+	// Length is the function's length property: the parameters before the
+	// first default or rest parameter.
+	Length uint32
+	// Locals counts the frame's local slots.
+	Locals uint32
+	// Captures lists the upvalues a closure of this prototype captures.
 	Captures []Capture
-	IsAsync  bool
-	IsGen    bool
-	IsArrow  bool
-	IsCtor   bool
-	NoExtra  bool
-	Source   uint32
-	ICSlots  []ICSlot
+	// IsAsync marks an async function.
+	IsAsync bool
+	// IsGen marks a generator function.
+	IsGen bool
+	// IsArrow marks an arrow function, which has no this of its own.
+	IsArrow bool
+	// IsCtor marks a class constructor.
+	IsCtor bool
+	// NoExtra marks a function that reads neither arguments nor new.target,
+	// so its frame skips the extra state.
+	NoExtra bool
+	// Source identifies the source unit; 0 is the top-level program.
+	Source uint32
+	// ICSlots holds the inline cache slots of property reads.
+	ICSlots []ICSlot
 }

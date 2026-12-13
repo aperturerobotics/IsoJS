@@ -10,7 +10,7 @@ import (
 
 var snapshotMagic = [8]byte{'I', 'S', 'O', 'J', 'S', 'N', 'A', 'P'}
 
-const snapshotVersion uint32 = 2
+const snapshotVersion uint32 = 3
 
 type snapValue struct {
 	Kind ValueKind
@@ -80,16 +80,28 @@ type snapObj struct {
 }
 
 type snapProto struct {
-	Name    Atom
-	Params  uint32
-	Locals  uint32
-	Code    []Op
+	// Name is FuncProto.Name.
+	Name Atom
+	// Params is FuncProto.Params.
+	Params uint32
+	// Length is FuncProto.Length.
+	Length uint32
+	// Locals is FuncProto.Locals.
+	Locals uint32
+	// Code is FuncProto.Code.
+	Code []Op
+	// IsAsync is FuncProto.IsAsync.
 	IsAsync bool
-	IsGen   bool
+	// IsGen is FuncProto.IsGen.
+	IsGen bool
+	// IsArrow is FuncProto.IsArrow.
 	IsArrow bool
-	IsCtor  bool
+	// IsCtor is FuncProto.IsCtor.
+	IsCtor bool
+	// NoExtra is FuncProto.NoExtra.
 	NoExtra bool
-	Source  uint32
+	// Source is FuncProto.Source.
+	Source uint32
 }
 
 type vmSnapshot struct {
@@ -152,6 +164,7 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 		protos[i] = snapProto{
 			Name:    fp.Name,
 			Params:  fp.Params,
+			Length:  fp.Length,
 			Locals:  fp.Locals,
 			Code:    fp.Code,
 			IsAsync: fp.IsAsync,
@@ -362,6 +375,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 		v.Protos[i] = &FuncProto{
 			Name:    sp.Name,
 			Params:  sp.Params,
+			Length:  sp.Length,
 			Locals:  sp.Locals,
 			Code:    sp.Code,
 			IsAsync: sp.IsAsync,

@@ -83,9 +83,13 @@ func (v *Vm) OwnSlot(id Id, key Atom) (OwnSlot, bool) {
 		}
 	}
 
-	// An ordinary property reports its own flags with the object's applied.
+	// An ordinary property reports its own flags with the object's applied;
+	// a closure's virtual name and length are read-only and hidden.
 	p, ok := obj.Props.Get(key)
 	if !ok {
+		if val, virtual := v.closureVirtual(obj, key); virtual {
+			return OwnSlot{Value: val, Configurable: !fixed}, true
+		}
 		return OwnSlot{}, false
 	}
 	s := OwnSlot{Enumerable: p.Flags&PropEnumerable != 0, Configurable: p.Flags&PropConfigurable != 0 && !fixed}
@@ -99,6 +103,39 @@ func (v *Vm) OwnSlot(id Id, key Atom) (OwnSlot, bool) {
 	return s, true
 }
 
+// closureVirtual returns a closure's virtual name or length, as psychoscript
+// keeps them (ops.rs get_obj): read from the closure's prototype until a
+// definition stores a real property or delete sets the matching flag. Any
+// other object or key reports false.
+func (v *Vm) closureVirtual(obj *Obj, key Atom) (Value, bool) {
+	// Only a closure without a real property for key and without the
+	// matching deletion flag has the virtual property.
+	if obj.Kind != ObjClosure || obj.Closure == nil {
+		return UndefValue(), false
+	}
+	var deleted ObjFlags
+	switch key {
+	case v.Names.Name:
+		deleted = FlagNameDeleted
+	case v.Names.Length:
+		deleted = FlagLengthDeleted
+	default:
+		return UndefValue(), false
+	}
+	if obj.Flags&deleted != 0 {
+		return UndefValue(), false
+	}
+	if _, ok := obj.Props.Get(key); ok {
+		return UndefValue(), false
+	}
+
+	// The prototype holds the compiled name and parameter count.
+	if key == v.Names.Name {
+		return v.AtomVal(obj.Closure.Proto.Name), true
+	}
+	return NumValue(float64(obj.Closure.Proto.Length)), true
+}
+
 // indexKey is an own property key that is an array index, for sorting.
 type indexKey struct {
 	idx int
@@ -106,8 +143,9 @@ type indexKey struct {
 }
 
 // ownKeys lists object id's own keys in JavaScript order: array elements, an
-// array's length, then integer keys ascending, other strings in insertion
-// order, and symbols. With all false it lists only enumerable string keys.
+// array's length, then integer keys ascending, a function's length and name,
+// other strings in insertion order, and symbols. With all false it lists only
+// enumerable string keys.
 func (v *Vm) ownKeys(id Id, all bool) []Atom {
 	// An array's present elements come first, in index order.
 	obj := v.Heap.Get(id)
@@ -143,16 +181,54 @@ func (v *Vm) ownKeys(id Id, all bool) []Atom {
 		strs = append(strs, p.Key)
 	}
 
-	// Integer keys go in ascending order, then strings, then symbols.
+	// Integer keys go in ascending order, then a function's length and name
+	// where psychoscript lists them, then strings, then symbols.
 	slices.SortFunc(ints, func(a, b indexKey) int { return cmp.Compare(a.idx, b.idx) })
 	for _, k := range ints {
 		out = append(out, k.key)
+	}
+	if obj.Kind == ObjClosure || obj.Kind == ObjNative {
+		out, strs = v.leadFunctionKeys(obj, out, strs, all)
 	}
 	out = append(out, strs...)
 	if all {
 		out = append(out, syms...)
 	}
 	return out
+}
+
+// leadFunctionKeys moves a function's length and name from strs to the end
+// of out, adding a closure's virtual ones when all is set, since they are
+// never enumerable.
+func (v *Vm) leadFunctionKeys(obj *Obj, out, strs []Atom, all bool) ([]Atom, []Atom) {
+	// Take the real length and name out of strs in one pass.
+	var hasLength, hasName bool
+	rest := strs[:0]
+	for _, k := range strs {
+		switch k {
+		case v.Names.Length:
+			hasLength = true
+		case v.Names.Name:
+			hasName = true
+		default:
+			rest = append(rest, k)
+		}
+	}
+
+	// A closure's virtual ones take the same places.
+	if !hasLength && all {
+		_, hasLength = v.closureVirtual(obj, v.Names.Length)
+	}
+	if !hasName && all {
+		_, hasName = v.closureVirtual(obj, v.Names.Name)
+	}
+	if hasLength {
+		out = append(out, v.Names.Length)
+	}
+	if hasName {
+		out = append(out, v.Names.Name)
+	}
+	return out, rest
 }
 
 // OwnKeys returns object id's own enumerable string keys in JavaScript order:
