@@ -43,9 +43,11 @@ Features:
 
 ## Status
 
-IsoJS is in active early development (initial bootstrap). The Go module
-(`github.com/aperturerobotics/isojs`) is being built from first principles as a
-pure-Go confined JavaScript runtime.
+IsoJS is in active development. The Go module
+(`github.com/aperturerobotics/isojs`) includes a working pure-Go strict-mode
+JavaScript compiler, bytecode VM, built-in standard library, host capability
+boundary, snapshot codec, and interactive REPL (`cmd/isojs`). APIs may still
+evolve before `v1.0.0`.
 
 ## Architecture
 
