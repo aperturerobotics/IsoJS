@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"hash"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -502,18 +503,16 @@ func CryptoNamespace(secrets Secrets) core.HostValue {
 
 	// Make random(n), which returns n random bytes.
 	randomFn := core.NewSyncHostFunction(func(args []core.HostValue) (core.HostValue, error) {
-		// Clamp the length, refuse one past the limit, then draw the bytes.
+		// Clamp the length, refuse one past the limit, then draw the bytes. The
+		// limit is checked in float64 so a huge length is never converted to int.
 		n, _ := numberFrom(argAt(args, 0))
-		if n < 0 {
-			n = 0
-		}
-		length := int(n)
-		if length > maxRandomBytes {
+		n = math.Trunc(max(n, 0))
+		if n > maxRandomBytes {
 			return core.Undefined(), thrownError("QuotaExceededError", fmt.Sprintf(
 				"getRandomValues fills at most %d bytes at a time", maxRandomBytes,
 			))
 		}
-		b, err := randomBytes(length)
+		b, err := randomBytes(int(n))
 		if err != nil {
 			return core.Undefined(), err
 		}

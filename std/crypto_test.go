@@ -130,8 +130,12 @@ func TestCryptoRandom(t *testing.T) {
 		t.Fatal("random returned identical 32-byte draws")
 	}
 
-	_, err := callNs(t, ns, "random", core.NumberValue(maxRandomBytes+1))
-	expectThrown(t, err, "QuotaExceededError", "65536")
+	// A length past the limit throws, including one past the int range, which
+	// must not be converted to int before the check.
+	for _, n := range []float64{maxRandomBytes + 1, 1e20} {
+		_, err := callNs(t, ns, "random", core.NumberValue(n))
+		expectThrown(t, err, "QuotaExceededError", "65536")
+	}
 }
 
 func TestCryptoUUID(t *testing.T) {
