@@ -56,6 +56,7 @@ func setupSet(m *vm.VM) {
 	m.DefineHidden(sp, m.Atoms.Intern("keys"), values)
 	m.DefineHidden(sp, vm.SymIterator, values)
 	m.Method(sp, "forEach", 1, mapForEach(true))
+	setupSetMethods(m)
 }
 
 func setupPromise(m *vm.VM) {
@@ -119,7 +120,7 @@ func requireTable(m *vm.VM, this vm.Value, isSet bool, method string) (vm.ID, *v
 			return this.Obj, o.Table, nil
 		}
 	}
-	return 0, nil, m.ThrowTypeError(fmt.Sprintf("%s.prototype.%s called on incompatible receiver", label, method))
+	return 0, nil, m.ThrowTypeError(fmt.Sprintf("%s.prototype.%s called on incompatible receiver %s.", label, method, m.DescribeValue(this)))
 }
 
 func drainIterator(m *vm.VM, iter vm.Value) ([]vm.Value, error) {
