@@ -194,8 +194,12 @@ func newLexer(src string) *lexer {
 	return l
 }
 
+// fail records the first lexical error at byte offset at, naming the token a generic "Unexpected token" means.
 func (l *lexer) fail(msg string, at int) token {
 	if l.err == nil {
+		if msg == "Unexpected token" {
+			msg = unexpectedToken(l.src, uint32(at))
+		}
 		l.err = parseErrorAt(msg, uint32(at))
 	}
 	return token{kind: tokEOF, start: uint32(at), end: uint32(at)}

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -36,16 +37,29 @@ func (e *Engine) Compile(source string) (core.Compiled, *core.Diagnostic) {
 	}
 	atoms := compiler.NewStrings()
 	if _, err := compiler.Compile(source, false, atoms); err != nil {
-		line := uint32(1)
-		col := uint32(1)
-		return core.Compiled{}, &core.Diagnostic{
-			Kind:    core.DiagnosticSyntax,
-			Message: err.Message,
-			Line:    &line,
-			Column:  &col,
-		}
+		return core.Compiled{}, compileDiagnostic(source, err)
 	}
 	return core.Compiled{Source: source, Engine: e}, nil
+}
+
+// compileDiagnostic locates a compile error in source and, for a parse error, appends the program frame line and
+// the source lines around it with a caret under the column.
+func compileDiagnostic(source string, err *compiler.CompileError) *core.Diagnostic {
+	// Errors without an offset (such as empty code) carry no location.
+	d := &core.Diagnostic{Kind: core.DiagnosticSyntax, Message: err.Message}
+	if err.Offset == nil {
+		return d
+	}
+
+	// Locate the offset and append the frame line and, for a parse error, the code frame.
+	line, col := compiler.LineCol(source, *err.Offset)
+	d.Line, d.Column = &line, &col
+	d.Location = &core.Location{Line: line, Column: col}
+	d.Message += fmt.Sprintf("\n    at <program>:%d:%d", line, col)
+	if err.Kind == compiler.DiagnosticParseError {
+		d.Message += compiler.CodeFrame(source, *err.Offset)
+	}
+	return d
 }
 
 // CompileModule validates and parses a named JS module.

@@ -77,3 +77,47 @@ func TestCoreRuntimeDefaultEngine(t *testing.T) {
 		t.Fatalf("Execute(21*2) = %+v, want 42", out.Data.Value)
 	}
 }
+
+func TestCompileSyntaxErrorNamesTokenAndShowsSource(t *testing.T) {
+	// Each unexpected token is named the way V8 names it.
+	e := engine.New()
+	cases := []struct {
+		code string
+		want string
+	}{
+		{"return 1 +", "SyntaxError: Unexpected end of input"},
+		{"x = 1 'a'", "SyntaxError: Unexpected string"},
+		{"x = 1 2", "SyntaxError: Unexpected number"},
+		{"x = 1 if", "SyntaxError: Unexpected token 'if'"},
+		{"x = 1 été", "SyntaxError: Unexpected identifier 'été'"},
+		{"a ) b", "SyntaxError: Unexpected token ')'"},
+	}
+	for _, c := range cases {
+		_, diag := e.Compile(c.code)
+		if diag == nil {
+			t.Fatalf("Compile(%q) succeeded, want %q", c.code, c.want)
+		}
+		if got, _, _ := strings.Cut(diag.Message, "\n"); got != c.want {
+			t.Errorf("Compile(%q) reason = %q, want %q", c.code, got, c.want)
+		}
+	}
+
+	// A located parse error ends with the frame line and the source lines around it.
+	_, diag := e.Compile("const a = 1\nconst b = 2\nreturn a +* b")
+	want := "SyntaxError: Unexpected token '*'\n    at <program>:3:11\n\n  2 | const b = 2\n> 3 | return a +* b\n    |           ^"
+	if diag == nil || diag.Message != want || diag.Line == nil || *diag.Line != 3 || *diag.Column != 11 {
+		t.Fatalf("Compile diagnostic = %+v, want %q at 3:11", diag, want)
+	}
+
+	// A long line shows the 120 UTF-16 units around the error, without the line before.
+	long := "const a = 1\n\t" + strings.Repeat("x", 200) + " ) " + strings.Repeat("y", 200)
+	_, diag = e.Compile(long)
+	frame := strings.Split(diag.Message, "\n")[3:]
+	wantFrame := []string{
+		"> 2 | …" + strings.Repeat("x", 59) + " ) " + strings.Repeat("y", 58) + "…",
+		"    | " + strings.Repeat(" ", 61) + "^",
+	}
+	if strings.Join(frame, "\n") != strings.Join(wantFrame, "\n") {
+		t.Fatalf("long line frame = %q, want %q", frame, wantFrame)
+	}
+}

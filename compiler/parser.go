@@ -61,8 +61,12 @@ func (p *parser) next() token {
 	return prev
 }
 
+// fail records the first parse error at byte offset at, naming the token a generic "Unexpected token" means.
 func (p *parser) fail(msg string, at uint32) {
 	if p.err == nil {
+		if msg == "Unexpected token" {
+			msg = unexpectedToken(p.lex.src, at)
+		}
 		p.err = parseErrorAt(msg, at)
 	}
 }
