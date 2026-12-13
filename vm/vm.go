@@ -42,8 +42,9 @@ const (
 	ReqReturn uint8 = 2
 )
 
-// maxArrayLen bounds the index a dense array write may grow an array to.
-const maxArrayLen = 1 << 24
+// MaxArrayItems bounds the length any array may take: a dense index write, a length assignment, the Array
+// constructor, and JSON.parse all fail with RangeError "Invalid array length" past it.
+const MaxArrayItems = 1 << 24
 
 // elementBytes approximates the heap cost of one array element for the heap meter.
 const elementBytes uint64 = 16
@@ -1177,7 +1178,7 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 		if key == v.Names.Length {
 			return v.setArrayLength(id, val)
 		}
-		if idx, ok := arrayIndex(v.Atoms.Text(key)); ok && idx < maxArrayLen {
+		if idx, ok := arrayIndex(v.Atoms.Text(key)); ok && idx < MaxArrayItems {
 			for len(obj.Items) < idx {
 				obj.Items = append(obj.Items, UndefValue())
 			}
@@ -1247,7 +1248,7 @@ func (v *Vm) setArrayLength(id Id, val Value) Res {
 		return ErrRes(v.RangeError("Invalid array length"))
 	}
 	length := int(n)
-	if length > maxArrayLen {
+	if length > MaxArrayItems {
 		return ErrRes(v.RangeError("Invalid array length"))
 	}
 	obj := v.Heap.Get(id)

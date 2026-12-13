@@ -1851,7 +1851,7 @@ func (v *Vm) execSetElem(objVal, key, val Value) (Value, execStatus) {
 		}
 	}
 	if obj.Kind == ObjArray && key.Kind == KindNum {
-		if idx, ok := FastIndex(key.Num); ok && idx < maxArrayLen {
+		if idx, ok := FastIndex(key.Num); ok && idx < MaxArrayItems {
 			if idx < len(obj.Items) {
 				obj.Items[idx] = val
 				return UndefValue(), execContinue

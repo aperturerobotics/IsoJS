@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -280,12 +281,18 @@ func installJSON(v *vm.Vm, setGlobal func(string, vm.Value)) {
 		return vm.Ok(vmInst.StrVal(string(b)))
 	}))
 	v.Define(id, v.Atoms.Intern("parse"), v.NewNativeFunc("parse", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
+		// Reject a missing argument as empty JSON input.
 		if len(args) == 0 {
 			return vm.ErrRes(vmInst.SyntaxError("Unexpected end of JSON input"))
 		}
+
+		// Parse the text, throwing a RangeError for an over-long array and a SyntaxError otherwise.
 		s, _ := vmInst.ToString(args[0])
 		p := jsonParser{v: vmInst, s: s}
 		val, err := p.parse()
+		if err == errJSONArrayLength {
+			return vm.ErrRes(vmInst.RangeError(err.Error()))
+		}
 		if err != nil {
 			return vm.ErrRes(vmInst.SyntaxError(err.Error()))
 		}
@@ -729,11 +736,14 @@ func installArray(v *vm.Vm, setGlobal func(string, vm.Value)) {
 	// Array constructor
 	arrCtor := v.NewNativeFunc("Array", func(vmInst *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
 		if len(args) == 1 && args[0].Kind == vm.KindNum {
-			n := int(args[0].Num)
-			if n < 0 {
+			// Reject a fractional, negative, NaN, or over-cap length before allocating its items.
+			num := args[0].Num
+			if !(num >= 0 && num <= vm.MaxArrayItems) || num != math.Trunc(num) {
 				return vm.ErrRes(vmInst.RangeError("Invalid array length"))
 			}
-			items := make([]vm.Value, n)
+
+			// Fill the new array with undefined holes.
+			items := make([]vm.Value, int(num))
 			for i := range items {
 				items[i] = vm.UndefValue()
 			}
@@ -1297,6 +1307,10 @@ func writeJSONValue(v *vm.Vm, sb *strings.Builder, val vm.Value, depth int) {
 	}
 }
 
+// errJSONArrayLength is the JSON.parse failure for an array longer than vm.MaxArrayItems, thrown as a RangeError
+// like the other array-creating built-ins rather than as a SyntaxError.
+var errJSONArrayLength = errors.New("Invalid array length")
+
 type jsonParser struct {
 	v   *vm.Vm
 	s   string
@@ -1411,18 +1425,25 @@ func (p *jsonParser) parseObject(depth int) (vm.Value, error) {
 	}
 }
 
+// parseArray parses a JSON array at p.pos, failing with errJSONArrayLength once it would pass vm.MaxArrayItems.
 func (p *jsonParser) parseArray(depth int) (vm.Value, error) {
-	p.pos++ // skip '['
+	// Consume '[' and return early for an empty array.
+	p.pos++
 	p.skipWS()
 	if p.pos < len(p.s) && p.s[p.pos] == ']' {
 		p.pos++
 		return p.v.NewArray(nil), nil
 	}
+
+	// Parse elements until ']', checking the length cap after each element so a malformed tail stays a SyntaxError.
 	items := make([]vm.Value, 0, 8)
 	for {
 		val, err := p.parseValue(depth)
 		if err != nil {
 			return vm.UndefValue(), err
+		}
+		if len(items) >= vm.MaxArrayItems {
+			return vm.UndefValue(), errJSONArrayLength
 		}
 		items = append(items, val)
 		p.skipWS()

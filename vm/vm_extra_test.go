@@ -130,7 +130,7 @@ func TestVmPropertiesArraysAndAccessors(t *testing.T) {
 	if r := v.setProp(arr, v.Names.Length, NumValue(2)); r.IsErr || len(v.Heap.Get(arr).Items) != 2 {
 		t.Fatal("setArrayLength truncate failed")
 	}
-	for _, badLen := range []Value{NumValue(-1), NumValue(1.5), NumValue(float64(maxArrayLen) + 1), SymValue(1)} {
+	for _, badLen := range []Value{NumValue(-1), NumValue(1.5), NumValue(float64(MaxArrayItems) + 1), SymValue(1)} {
 		if r := v.setProp(arr, v.Names.Length, badLen); !r.IsErr {
 			t.Fatalf("expected setArrayLength error for %+v", badLen)
 		}

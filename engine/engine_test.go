@@ -121,3 +121,21 @@ func TestCompileSyntaxErrorNamesTokenAndShowsSource(t *testing.T) {
 		t.Fatalf("long line frame = %q, want %q", frame, wantFrame)
 	}
 }
+
+func TestArrayConstructorRejectsInvalidLength(t *testing.T) {
+	// The Array constructor fails before allocating a fractional, negative, NaN, or over-cap length.
+	sess := engine.NewSession(&bytes.Buffer{})
+	for _, code := range []string{"Array(-1)", "Array(1.5)", "Array(NaN)", "Array(16777217)", "Array(1e12)"} {
+		probe := "(() => { try { " + code + "; return 'no error' } catch (e) { return e instanceof RangeError && e.message } })()"
+		val, err := sess.Eval(probe)
+		if err != nil || sess.Format(val) != `"Invalid array length"` {
+			t.Errorf("Eval(%q) = %v, %v; want RangeError: Invalid array length", code, sess.Format(val), err)
+		}
+	}
+
+	// A valid length still makes an array of that many holes.
+	val, err := sess.Eval("Array(3).length")
+	if err != nil || sess.Format(val) != "3" {
+		t.Fatalf("Array(3).length = %v, %v; want 3", sess.Format(val), err)
+	}
+}
