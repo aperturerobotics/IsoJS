@@ -121,8 +121,11 @@ type fnState struct {
 	ntLocal uint32
 	// thisSym is a derived constructor's this binding when hasThis is set;
 	// see semanticInfo.thisSym.
-	thisSym     symID
-	hasThis     bool
+	thisSym symID
+	hasThis bool
+	// chain collects the short-circuit jumps of the optional chain being
+	// compiled, which compileChain patches to the chain's end.
+	chain       *[]int
 	hasHome     bool
 	needsExtra  bool
 	pendingLbls []string
@@ -2579,6 +2582,31 @@ func (c *bytecodeCompiler) compileObjectLit(o *ObjectExpr) *CompileError {
 	return nil
 }
 
+// compileDeleteChain compiles delete of optional chain member m, which is
+// true when the chain short-circuits.
+func (c *bytecodeCompiler) compileDeleteChain(m *MemberExpr) *CompileError {
+	// Delete within the chain, collecting its short-circuit jumps.
+	f := c.cur()
+	saved := f.chain
+	var jumps []int
+	f.chain = &jumps
+	err := c.compileUnary(&UnaryExpr{Sp: m.Sp, Op: "delete", Arg: m})
+	f.chain = saved
+	if err != nil {
+		return err
+	}
+
+	// A short-circuit leaves undefined, which becomes true.
+	done := c.emit(Op{Code: OpJump})
+	for _, j := range jumps {
+		c.patch(j)
+	}
+	c.emit(Op{Code: OpPop})
+	c.emit(Op{Code: OpTrue})
+	c.patch(done)
+	return nil
+}
+
 func (c *bytecodeCompiler) compileUnary(u *UnaryExpr) *CompileError {
 	// Emit unary operations including typeof global and delete member.
 	switch u.Op {
@@ -2595,6 +2623,11 @@ func (c *bytecodeCompiler) compileUnary(u *UnaryExpr) *CompileError {
 		}
 		c.emit(Op{Code: OpTypeof})
 	case "delete":
+		if ch, ok := unwrapParens(u.Arg).(*ChainExpr); ok {
+			if m, ok := ch.Expr.(*MemberExpr); ok {
+				return c.compileDeleteChain(m)
+			}
+		}
 		if m, ok := unwrapParens(u.Arg).(*MemberExpr); ok {
 			if _, isSuper := unwrapParens(m.Object).(*SuperExpr); isSuper {
 				c.emit(Op{Code: OpThrowReference})
@@ -2602,6 +2635,9 @@ func (c *bytecodeCompiler) compileUnary(u *UnaryExpr) *CompileError {
 			}
 			if err := c.compileExpr(m.Object); err != nil {
 				return err
+			}
+			if m.Optional {
+				c.emitOptJump(OpOptChain)
 			}
 			if m.Computed {
 				if err := c.compileExpr(m.Property); err != nil {
@@ -2893,7 +2929,7 @@ func (c *bytecodeCompiler) compileMember(m *MemberExpr, forOpt bool) *CompileErr
 		return err
 	}
 	if m.Optional {
-		c.emit(Op{Code: OpOptChain})
+		c.emitOptJump(OpOptChain)
 	}
 	_ = forOpt
 	var at int
@@ -2930,7 +2966,7 @@ func (c *bytecodeCompiler) compileCall(call *CallExpr) *CompileError {
 				if err := c.compileExpr(call.Args[1]); err != nil {
 					return err
 				}
-				return c.emitCallArgs(nil, call.Args[2:], false, false)
+				return c.emitCallArgs(nil, call.Args[2:], false)
 			}
 			if id.Name == "$ArraySet" && len(call.Args) == 3 {
 				if err := c.compileExpr(call.Args[0]); err != nil {
@@ -2959,14 +2995,19 @@ func (c *bytecodeCompiler) compileCall(call *CallExpr) *CompileError {
 			if err := c.emitSuperRead(m, SuperKeep); err != nil {
 				return err
 			}
-			return c.emitCallArgs(call.Callee, call.Args, call.Optional, false)
+			c.emitOptCall(call)
+			return c.emitCallArgs(call.Callee, call.Args, false)
 		}
 	}
 
-	// Method call: obj.method(...args).
-	if m, ok := unwrapParens(call.Callee).(*MemberExpr); ok && !m.Optional {
+	// Method call: obj.method(...args), or obj?.method(...args), which
+	// short-circuits on a nullish obj.
+	if m, ok := unwrapParens(call.Callee).(*MemberExpr); ok {
 		if err := c.compileExpr(m.Object); err != nil {
 			return err
+		}
+		if m.Optional {
+			c.emitOptJump(OpOptChain)
 		}
 		c.emit(Op{Code: OpDup})
 		if m.Computed {
@@ -2979,7 +3020,8 @@ func (c *bytecodeCompiler) compileCall(call *CallExpr) *CompileError {
 			c.emit(Op{Code: OpGetMethod, A: uint32(c.atom(id.Name))})
 		}
 		c.emit(Op{Code: OpSwap})
-		return c.emitCallArgs(call.Callee, call.Args, call.Optional, false)
+		c.emitOptCall(call)
+		return c.emitCallArgs(call.Callee, call.Args, false)
 	}
 
 	// Compile the callee, push an undefined receiver and emit the call arguments.
@@ -2987,12 +3029,30 @@ func (c *bytecodeCompiler) compileCall(call *CallExpr) *CompileError {
 		return err
 	}
 	c.emit(Op{Code: OpUndef})
-	return c.emitCallArgs(call.Callee, call.Args, call.Optional, false)
+	c.emitOptCall(call)
+	return c.emitCallArgs(call.Callee, call.Args, false)
+}
+
+// emitOptCall emits, for an optional call f?.(...) with [callee, receiver]
+// on the stack, the short-circuit taken when the callee is nullish.
+func (c *bytecodeCompiler) emitOptCall(call *CallExpr) {
+	if call.Optional {
+		c.emitOptJump(OpOptCall)
+	}
+}
+
+// emitOptJump emits optional chain check code, whose jump to the end of the
+// enclosing chain compileChain patches.
+func (c *bytecodeCompiler) emitOptJump(code OpCode) {
+	at := c.emit(Op{Code: code})
+	if f := c.cur(); f.chain != nil {
+		*f.chain = append(*f.chain, at)
+	}
 }
 
 // emitCallArgs emits the arguments and the call or new instruction for
 // callee, whose name it records for errors; callee is nil for internal calls.
-func (c *bytecodeCompiler) emitCallArgs(callee Expr, args []Expr, optional, isNew bool) *CompileError {
+func (c *bytecodeCompiler) emitCallArgs(callee Expr, args []Expr, isNew bool) *CompileError {
 	// Emit argument list, using spread call/new instructions when any SpreadExpr is present.
 	hasSpread := false
 	for _, a := range args {
@@ -3009,8 +3069,6 @@ func (c *bytecodeCompiler) emitCallArgs(callee Expr, args []Expr, optional, isNe
 		}
 		if isNew {
 			c.emit(Op{Code: OpNew, A: uint32(len(args))})
-		} else if optional {
-			c.emit(Op{Code: OpOptCall, A: uint32(len(args))})
 		} else {
 			c.emit(Op{Code: OpCall, A: uint32(len(args))})
 		}
@@ -3044,11 +3102,23 @@ func (c *bytecodeCompiler) compileNew(n *NewExpr) *CompileError {
 	if err := c.compileExpr(n.Callee); err != nil {
 		return err
 	}
-	return c.emitCallArgs(n.Callee, n.Args, false, true)
+	return c.emitCallArgs(n.Callee, n.Args, true)
 }
 
+// compileChain compiles optional chain ch: a nullish link skips the rest of
+// the chain, which then evaluates to undefined.
 func (c *bytecodeCompiler) compileChain(ch *ChainExpr) *CompileError {
-	return c.compileExpr(ch.Expr)
+	// Compile the chain collecting its short-circuits, then land them here.
+	f := c.cur()
+	saved := f.chain
+	var jumps []int
+	f.chain = &jumps
+	err := c.compileExpr(ch.Expr)
+	f.chain = saved
+	for _, j := range jumps {
+		c.patch(j)
+	}
+	return err
 }
 
 func (c *bytecodeCompiler) compileYield(y *YieldExpr) *CompileError {

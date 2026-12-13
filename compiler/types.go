@@ -617,7 +617,7 @@ const (
 	OpCall
 	// OpCallSpread calls with an arguments array.
 	OpCallSpread
-	// OpOptCall replaces a nullish callee and its receiver with undefined and jumps to A.
+	// OpOptCall replaces a nullish callee, below its receiver, and the receiver with undefined and jumps to A.
 	OpOptCall
 	// OpOptChain replaces a nullish top with undefined and jumps to A.
 	OpOptChain

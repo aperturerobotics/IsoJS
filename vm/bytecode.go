@@ -354,7 +354,7 @@ const (
 	OpObjRest
 	// OpOptChain replaces a nullish top with undefined and jumps to A.
 	OpOptChain
-	// OpOptCall replaces a nullish callee and its receiver with undefined and jumps to A.
+	// OpOptCall replaces a nullish callee, below its receiver, and the receiver with undefined and jumps to A.
 	OpOptCall
 	// OpGetMethod reads method atom A for a call, using inline-cache slot B: obj -> f obj.
 	OpGetMethod

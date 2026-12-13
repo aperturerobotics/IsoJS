@@ -216,8 +216,8 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 			}
 		}
 	case OpOptCall:
-		top := v.top()
-		if top.Kind == KindNull || top.Kind == KindUndef {
+		callee := v.Stack[len(v.Stack)-2]
+		if callee.Kind == KindNull || callee.Kind == KindUndef {
 			v.pop()
 			v.pop()
 			v.push(UndefValue())

@@ -387,7 +387,7 @@ const (
 	OpJumpIfNotUndef
 	// OpOptChain replaces a nullish top with undefined and jumps to A.
 	OpOptChain
-	// OpOptCall replaces a nullish callee and its receiver with undefined and jumps to A.
+	// OpOptCall replaces a nullish callee, below its receiver, and the receiver with undefined and jumps to A.
 	OpOptCall
 	// OpClosure pushes a new closure of function prototype A.
 	OpClosure
