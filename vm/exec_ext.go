@@ -72,10 +72,12 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		}
 	case OpCallSpread, OpNewSpread:
 		argsVal := v.pop()
-		callee := v.pop()
-		var recv Value
+		var callee, recv Value
 		if op.Code == OpCallSpread {
 			recv = v.pop()
+			callee = v.pop()
+		} else {
+			callee = v.pop()
 		}
 		var args []Value
 		if argsVal.Kind == KindObj {

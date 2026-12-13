@@ -38,6 +38,7 @@ func TestPhase1BuiltinsAndConfinement(t *testing.T) {
 		{"map_set_iterable", `const m = new Map([["a", 1], ["b", 2]]); const st = new Set([10, 20]); let sum = 0; for (const [, v] of m) sum += v; for (const x of st) sum += x; sum`, "33"},
 		{"error_stack", `const e = new TypeError("boom"); e.name === "TypeError" && e.message === "boom" && typeof e.stack === "string"`, "true"},
 		{"es6_class_methods", `class Box { constructor(v) { this.v = v; } get() { return this.v * 2; } } new Box(21).get()`, "42"},
+		{"call_spread", `const sum = (a, b, c) => a + b + c; const wrap = (...xs) => sum(...xs); wrap(10, 20, 12)`, "42"},
 	}
 
 	for _, tc := range cases {
