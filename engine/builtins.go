@@ -650,6 +650,57 @@ func installArray(v *vm.Vm, setGlobal func(string, vm.Value)) {
 		}
 		return vm.Ok(vm.UndefValue())
 	}))
+	v.DefineHidden(proto, v.Atoms.Intern("findIndex"), v.NewNativeFunc("findIndex", func(vmInst *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
+		if this.Kind != vm.KindObj || len(args) == 0 {
+			return vm.Ok(vm.NumValue(-1))
+		}
+		items := append([]vm.Value(nil), vmInst.Heap.Get(this.Obj).Items...)
+		for i, el := range items {
+			res := vmInst.Call(args[0], vm.UndefValue(), []vm.Value{el, vm.NumValue(float64(i)), this})
+			if res.IsErr {
+				return res
+			}
+			if vmInst.Truthy(res.Value) {
+				return vm.Ok(vm.NumValue(float64(i)))
+			}
+		}
+		return vm.Ok(vm.NumValue(-1))
+	}))
+	v.DefineHidden(proto, v.Atoms.Intern("splice"), v.NewNativeFunc("splice", func(vmInst *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
+		if this.Kind != vm.KindObj {
+			return vm.Ok(vmInst.NewArray(nil))
+		}
+		obj := vmInst.Heap.Get(this.Obj)
+		n := len(obj.Items)
+		if len(args) == 0 {
+			return vm.Ok(vmInst.NewArray(nil))
+		}
+		startF, _ := vmInst.ToNumber(args[0])
+		start := clampIdx(int(startF), n)
+		delCount := n - start
+		if len(args) > 1 && args[1].Kind != vm.KindUndef {
+			dF, _ := vmInst.ToNumber(args[1])
+			delCount = int(dF)
+			if delCount < 0 {
+				delCount = 0
+			}
+			if delCount > n-start {
+				delCount = n - start
+			}
+		}
+		removed := make([]vm.Value, delCount)
+		copy(removed, obj.Items[start:start+delCount])
+		var insert []vm.Value
+		if len(args) > 2 {
+			insert = args[2:]
+		}
+		next := make([]vm.Value, 0, n-delCount+len(insert))
+		next = append(next, obj.Items[:start]...)
+		next = append(next, insert...)
+		next = append(next, obj.Items[start+delCount:]...)
+		obj.Items = next
+		return vm.Ok(vmInst.NewArray(removed))
+	}))
 	v.DefineHidden(proto, v.Atoms.Intern("some"), v.NewNativeFunc("some", func(vmInst *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
 		if this.Kind != vm.KindObj || len(args) == 0 {
 			return vm.Ok(vm.BoolValue(false))
