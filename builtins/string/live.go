@@ -10,7 +10,7 @@ import (
 	jsvm "github.com/aperturerobotics/isojs/vm"
 )
 
-// The files live.go and live_regexp.go install String and RegExp on the live
+// The files live.go and live-regexp.go install String and RegExp on the live
 // VM (package vm). The rest of this package still targets its own object
 // model in runtime.go; its text helpers are shared. Those helpers work on
 // WTF-8, while the live VM marks lone surrogates with U+10FFFF, so every text

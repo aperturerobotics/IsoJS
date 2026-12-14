@@ -779,7 +779,7 @@ func TestErrorProto(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// host_function.go
+// host-call.go
 
 func TestHostCallSuspending(t *testing.T) {
 	var nilCall *HostCall
@@ -806,7 +806,7 @@ func TestHostFunctionIsAsync(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// host_convert.go
+// host-convert.go
 
 func TestToHostPrimitives(t *testing.T) {
 	vm := hostVM(nil, nil)
@@ -1321,7 +1321,7 @@ func TestFromHostDepth(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// host_call.go
+// make-function.go
 
 func TestCallSyncHostFunction(t *testing.T) {
 	var gotArgs []HostValue

@@ -48,9 +48,6 @@ func CanonicalMapKey(v Value) MapKey {
 	}
 }
 
-// MakeMapKey is an alias of CanonicalMapKey.
-func MakeMapKey(v Value) MapKey { return CanonicalMapKey(v) }
-
 // MapKey returns the SameValueZero key for val. Unlike CanonicalMapKey it keys
 // strings and BigInts by content, so equal values allocated separately match.
 func (v *Vm) MapKey(val Value) MapKey {

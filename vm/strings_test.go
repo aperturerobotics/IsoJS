@@ -209,7 +209,7 @@ func TestCanonicalMapKey(t *testing.T) {
 	if CanonicalMapKey(NumValue(1)) == CanonicalMapKey(NumValue(2)) {
 		t.Fatal("distinct numbers must differ")
 	}
-	if MakeMapKey(BoolValue(true)) == MakeMapKey(BoolValue(false)) || MakeMapKey(BoolValue(true)) != CanonicalMapKey(BoolValue(true)) {
+	if CanonicalMapKey(BoolValue(true)) == CanonicalMapKey(BoolValue(false)) || CanonicalMapKey(BoolValue(true)) != CanonicalMapKey(BoolValue(true)) {
 		t.Fatal("bool keys wrong")
 	}
 	if CanonicalMapKey(UndefValue()) == CanonicalMapKey(NullValue()) {
