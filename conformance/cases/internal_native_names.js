@@ -31,4 +31,25 @@ out.push(['resolver_reject', t(() => typeof resolver_reject)])
 out.push(t(() => typeof $Callback), t(() => typeof $Throw))
 out.push(t(() => Object.groupBy([1, 2, 3], (x) => (x % 2 ? 'odd' : 'even'))), t(() => [...Map.groupBy([1, 2], (x) => x > 1)]))
 out.push(t(() => typeof Response), t(() => typeof ReadableStream), t(() => typeof fetch))
+const code = (f) => { try { f(); return null } catch (e) { return e.code } }
+out.push([
+  code(() => Buffer.from('x', 'bogus')) === 'ERR_UNKNOWN_ENCODING',
+  code(() => Buffer.from(123)) === 'ERR_INVALID_ARG_TYPE',
+  code(() => Buffer.alloc(2).readUInt8(5)) === 'ERR_OUT_OF_RANGE',
+  code(() => Buffer.alloc(3).swap32()) === 'ERR_INVALID_BUFFER_SIZE',
+  code(() => Buffer.alloc(2).readUInt32LE(0)) === 'ERR_BUFFER_OUT_OF_BOUNDS',
+])
+out.push([
+  Object.prototype.toString.call(null) === '[object Null]',
+  Object.prototype.toString.call(undefined) === '[object Undefined]',
+  (function () { return Object.prototype.toString.call(arguments) })() === '[object Arguments]',
+  t(() => Object.prototype.toString.call(crypto) === '[object Crypto]'),
+])
+out.push(t(() => typeof Array$fromAsync))
+// A Response exists only when a host function returns one, and the runner has
+// no host, so none of its members is reachable.
+for (const m of ['arrayBuffer', 'bodyUsed', 'cancel', 'formData', 'mode', 'pipeThrough', 'pipeTo', 'redirected', 'releaseLock', 'statusText', 'tee']) {
+  out.push([m, t(() => Response.prototype[m]), t(() => new Response('x')[m])])
+}
+out.push(await (async () => (await fetch('https://example.invalid')).statusText)().then((v) => v, (e) => [e.name, e.message]))
 return out

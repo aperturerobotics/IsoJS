@@ -66,27 +66,15 @@ the sanctioned units and Node core modules, and `builtin_name_tables` the
 Date.parse words, calendar and collation ids, Buffer codes and argument names,
 regexp escapes and flag order, tags, UTF-8 labels and rounding priorities.
 `internal_native_names` checks where the internal natives' names could
-leak: function names and source text, stacks and unbound identifiers.
+leak (function names and source text, stacks, unbound identifiers), each Buffer
+error code and tag the output only shows, and each `Response` member, which a
+case without a host reaches only as an unknown identifier: a `Response` exists
+only when a host function returns `HostValue::Response`. `string_builder_aliases`
+runs the JS programs from the crate's own string and array tests.
 
-With psychoscript 0.9.0 the check lists 858 names, and these 33 remain, each
-checked against the crate's source:
-
-- Output values the `.out` files hold: `Null`, `Undefined`, `Arguments`,
-  `Crypto` and the codes `ERR_BUFFER_OUT_OF_BOUNDS`, `ERR_INVALID_ARG_TYPE`,
-  `ERR_INVALID_BUFFER_SIZE`, `ERR_OUT_OF_RANGE` and `ERR_UNKNOWN_ENCODING`.
-- `Array$fromAsync`, the prelude's internal atom: `internal_native_names`
-  shows `Array.fromAsync` named `fromAsync` and no frame of it in stacks.
-- `Response` members `arrayBuffer`, `bodyUsed`, `cancel`, `formData`, `mode`,
-  `pipeThrough`, `pipeTo`, `redirected`, `releaseLock`, `statusText` and
-  `tee`: a `Response` exists only when a host function returns
-  `HostValue::Response` (`host.rs` `response_from_host`), and the runner's
-  `Runtime::make()` registers no host functions.
-- Test fixtures inside `#[cfg(test)]` modules: `_MUTATED`, `builder_lower`,
-  `BUILDER_UPPER`, `hello_world_123` and `HELLO_WORLD_123` (`builtins/string.rs`)
-  and `world` (`builtins/array.rs`).
-- Rust only text: `compiler` and `wasm32` in `cfg` attributes, `Run` and
-  `metadata` in `Run`'s `Debug` impl, and `Derivations` and `groupKey` in doc
-  comments.
+With psychoscript 0.9.0 the check lists 858 names, and six remain, none of them
+JS behavior: `compiler` and `wasm32` in `cfg` attributes, `Run` and `metadata`
+in `Run`'s `Debug` impl, and `Derivations` and `groupKey` in doc comments.
 
 ## Running
 
