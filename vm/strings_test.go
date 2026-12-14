@@ -130,11 +130,11 @@ func TestStringsTable(t *testing.T) {
 	if st.AppendsInPlace(StrID(1 << 20)) {
 		t.Fatal("unknown ids cannot append in place")
 	}
-	if st.AtLimit(len(st.Bufs)+1) || !st.AtLimit(len(st.Bufs)) {
+	if st.AtLimit(st.Len()+1) || !st.AtLimit(st.Len()) {
 		t.Fatal("AtLimit must compare live slots with the limit")
 	}
 	st.Freed = 1
-	if st.AtLimit(len(st.Bufs)) {
+	if st.AtLimit(st.Len()) {
 		t.Fatal("freed slots do not count toward the limit")
 	}
 }
@@ -295,8 +295,8 @@ func TestOrderedMap(t *testing.T) {
 
 	// More than half tombstones: Compact rebuilds the dense slice and index.
 	m.Compact()
-	if len(m.Entries) != 5 || m.Len() != 5 {
-		t.Fatalf("Compact left %d entries", len(m.Entries))
+	if m.entries.Len() != 5 || m.Len() != 5 {
+		t.Fatalf("Compact left %d entries", m.entries.Len())
 	}
 	for i := 15; i < 20; i++ {
 		if v, ok := m.Get(key(i)); !ok || v.Num != float64(i*10) {
@@ -324,7 +324,7 @@ func TestOrderedMapCompactThresholds(t *testing.T) {
 		m.Delete(key(i))
 	}
 	m.Compact()
-	if len(m.Entries) != 10 {
+	if m.entries.Len() != 10 {
 		t.Fatal("maps of 16 or fewer slots are not compacted")
 	}
 	// Exactly half live: still not compacted.
@@ -336,13 +336,13 @@ func TestOrderedMapCompactThresholds(t *testing.T) {
 		m.Delete(key(i))
 	}
 	m.Compact()
-	if len(m.Entries) != 20 {
+	if m.entries.Len() != 20 {
 		t.Fatal("compaction needs more than half tombstones")
 	}
 	m.Delete(key(10))
 	m.Compact()
-	if len(m.Entries) != 9 {
-		t.Fatalf("expected compaction to 9 entries, got %d", len(m.Entries))
+	if m.entries.Len() != 9 {
+		t.Fatalf("expected compaction to 9 entries, got %d", m.entries.Len())
 	}
 }
 

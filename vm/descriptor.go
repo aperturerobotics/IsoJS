@@ -322,10 +322,10 @@ func (v *Vm) defineElement(id Id, idx int, key Atom, cur OwnSlot, exists bool, d
 		return nil
 	}
 	for len(obj.Items) < idx {
-		obj.Items = append(obj.Items, Value{Kind: KindUninit})
+		obj.Items = AppendItems(obj.Items, Value{Kind: KindUninit})
 	}
 	if idx == len(obj.Items) {
-		obj.Items = append(obj.Items, d.Value)
+		obj.Items = AppendItems(obj.Items, d.Value)
 	} else {
 		obj.Items[idx] = d.Value
 	}

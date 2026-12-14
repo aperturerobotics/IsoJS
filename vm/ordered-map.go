@@ -3,9 +3,10 @@ package vm
 // OrderedMap preserves insertion order with O(1) lookup, insertion, and deletion.
 // The zero value is an empty map ready to use.
 type OrderedMap struct {
-	// Entries is the entries in insertion order, including deleted ones.
-	Entries []MapEntry
-	// Index is the position in Entries of each key.
+	// entries is the entries in insertion order, including deleted ones.
+	// Chunked storage keeps a growing map from copying every entry.
+	entries chunkList[MapEntry]
+	// Index is the position in entries of each key.
 	Index map[MapKey]int
 	// Live is the number of entries that are not deleted.
 	Live int
@@ -19,7 +20,7 @@ func NewOrderedMap() *OrderedMap {
 // Get returns the value for key if present.
 func (m *OrderedMap) Get(key MapKey) (Value, bool) {
 	if idx, ok := m.Index[key]; ok {
-		return m.Entries[idx].Val, true
+		return m.entries.At(idx).Val, true
 	}
 	return UndefValue(), false
 }
@@ -34,14 +35,13 @@ func (m *OrderedMap) Has(key MapKey) bool {
 func (m *OrderedMap) Set(key MapKey, entryKey Value, val Value) {
 	// Update existing entry in place to preserve insertion order.
 	if idx, ok := m.Index[key]; ok {
-		m.Entries[idx].Val = val
+		m.entries.At(idx).Val = val
 		return
 	}
 	if m.Index == nil {
 		m.Index = make(map[MapKey]int)
 	}
-	m.Index[key] = len(m.Entries)
-	m.Entries = append(m.Entries, MapEntry{MapKey: key, Key: entryKey, Val: val})
+	m.Index[key] = m.entries.Push(MapEntry{MapKey: key, Key: entryKey, Val: val})
 	m.Live++
 }
 
@@ -53,8 +53,8 @@ func (m *OrderedMap) Len() int { return m.Live }
 // the end is reached. A cleared map restarts positions from zero, so cursors
 // beyond the end simply report completion.
 func (m *OrderedMap) NextEntry(pos *int) (key, val Value, ok bool) {
-	for *pos < len(m.Entries) {
-		e := &m.Entries[*pos]
+	for *pos < m.entries.Len() {
+		e := m.entries.At(*pos)
 		*pos++
 		if !e.Deleted {
 			return e.Key, e.Val, true
@@ -65,22 +65,25 @@ func (m *OrderedMap) NextEntry(pos *int) (key, val Value, ok bool) {
 
 // Delete removes key if present, returning whether it existed.
 func (m *OrderedMap) Delete(key MapKey) bool {
-	// Look up the slot and mark it as a tombstone if present.
+	// Look up the slot and drop it from the index if present.
 	idx, ok := m.Index[key]
 	if !ok {
 		return false
 	}
 	delete(m.Index, key)
-	m.Entries[idx].Deleted = true
-	m.Entries[idx].Key = UndefValue()
-	m.Entries[idx].Val = UndefValue()
+
+	// Leave a tombstone so iteration cursors keep their positions.
+	e := m.entries.At(idx)
+	e.Deleted = true
+	e.Key = UndefValue()
+	e.Val = UndefValue()
 	m.Live--
 	return true
 }
 
 // Clear removes all entries.
 func (m *OrderedMap) Clear() {
-	m.Entries = nil
+	m.entries.Reset()
 	clear(m.Index)
 	m.Live = 0
 }
@@ -88,8 +91,8 @@ func (m *OrderedMap) Clear() {
 // LiveKeys returns all non-deleted keys in insertion order.
 func (m *OrderedMap) LiveKeys() []Value {
 	out := make([]Value, 0, m.Live)
-	for _, e := range m.Entries {
-		if !e.Deleted {
+	for i := range m.entries.Len() {
+		if e := m.entries.At(i); !e.Deleted {
 			out = append(out, e.Key)
 		}
 	}
@@ -99,29 +102,29 @@ func (m *OrderedMap) LiveKeys() []Value {
 // LiveEntries returns all non-deleted (key, value) pairs in insertion order.
 func (m *OrderedMap) LiveEntries() []MapEntry {
 	out := make([]MapEntry, 0, m.Live)
-	for _, e := range m.Entries {
-		if !e.Deleted {
-			out = append(out, e)
+	for i := range m.entries.Len() {
+		if e := m.entries.At(i); !e.Deleted {
+			out = append(out, *e)
 		}
 	}
 	return out
 }
 
-// Compact drops deleted tombstones when they exceed half the backing slice.
+// Compact drops deleted tombstones when they exceed half the entries.
 func (m *OrderedMap) Compact() {
-	// Skip compaction unless tombstones exceed half of a non-trivial slice.
-	if len(m.Entries) <= 16 || m.Live*2 >= len(m.Entries) {
+	// Skip compaction unless tombstones exceed half of a non-trivial table.
+	n := m.entries.Len()
+	if n <= 16 || m.Live*2 >= n {
 		return
 	}
 
-	// Rebuild dense entries slice and refresh index map.
-	kept := make([]MapEntry, 0, m.Live)
+	// Rebuild dense entries and refresh the index map.
+	old := m.entries
+	m.entries.Reset()
 	clear(m.Index)
-	for _, e := range m.Entries {
-		if !e.Deleted {
-			m.Index[e.MapKey] = len(kept)
-			kept = append(kept, e)
+	for i := range n {
+		if e := old.At(i); !e.Deleted {
+			m.Index[e.MapKey] = m.entries.Push(*e)
 		}
 	}
-	m.Entries = kept
 }

@@ -77,7 +77,7 @@ func aFilter(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error
 			return vm.UndefVal(), err
 		}
 		if v.Truthy(res) {
-			out = append(out, el)
+			out = vm.AppendItems(out, el)
 		}
 	}
 	return v.NewArray(out), nil

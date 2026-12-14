@@ -285,8 +285,8 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 	}
 
 	// Copy the text of every string buffer.
-	bufs := make([]string, len(v.Atoms.Bufs))
-	for i := range v.Atoms.Bufs {
+	bufs := make([]string, v.Atoms.Len())
+	for i := range bufs {
 		bufs[i] = v.Atoms.Get(StrID(i))
 	}
 
@@ -401,13 +401,11 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 		}
 		if o.Table != nil && o.Table.Live > 0 {
 			so.Table = make([]snapMapEntry, 0, o.Table.Live)
-			for _, e := range o.Table.Entries {
-				if !e.Deleted {
-					so.Table = append(so.Table, snapMapEntry{
-						Key: encodeSnapVal(e.Key),
-						Val: encodeSnapVal(e.Val),
-					})
-				}
+			for _, e := range o.Table.LiveEntries() {
+				so.Table = append(so.Table, snapMapEntry{
+					Key: encodeSnapVal(e.Key),
+					Val: encodeSnapVal(e.Val),
+				})
 			}
 		}
 		objs[i] = so
@@ -478,16 +476,15 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 
 	// Rebuild Strings & Atoms.
 	st := Strings{
-		Bufs:     make([]StrEntry, len(snap.Bufs)),
 		AtomStrs: append([]StrID(nil), snap.AtomStrs...),
 		Interned: make(map[string]Atom, len(snap.AtomStrs)),
 	}
-	for i, s := range snap.Bufs {
-		st.Bufs[i] = StrEntry{Text: s, ByteLen: len(s)}
+	for _, s := range snap.Bufs {
+		st.push(StrEntry{Text: s, ByteLen: len(s)})
 	}
 	for a, sid := range st.AtomStrs {
-		if int(sid) < len(st.Bufs) && !IsSymbolAtom(Atom(a)) {
-			st.Interned[st.Bufs[sid].Text] = Atom(a)
+		if int(sid) < len(snap.Bufs) && !IsSymbolAtom(Atom(a)) {
+			st.Interned[snap.Bufs[sid]] = Atom(a)
 		}
 	}
 	v.Atoms = st

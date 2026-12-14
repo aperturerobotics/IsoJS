@@ -101,7 +101,7 @@ func (v *Vm) unsparse(id Id, n int) {
 		v.chargeHeap(uint64(n-len(obj.Items)) * elementBytes)
 		obj.Items = slices.Grow(obj.Items, n-len(obj.Items))
 		for len(obj.Items) < n {
-			obj.Items = append(obj.Items, Value{Kind: KindUninit})
+			obj.Items = AppendItems(obj.Items, Value{Kind: KindUninit})
 		}
 	}
 	for _, e := range tail {

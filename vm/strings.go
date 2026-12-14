@@ -78,8 +78,9 @@ func DecodeUTF16Strict(units []uint16) (string, bool) {
 
 // Strings manages interned atoms and allocated string buffers for a VM.
 type Strings struct {
-	// Bufs holds every string buffer, flat or rope, indexed by StrID.
-	Bufs []StrEntry
+	// bufs holds every string buffer, flat or rope, indexed by StrID.
+	// Chunked storage keeps a growing table from copying every entry.
+	bufs chunkList[StrEntry]
 	// AtomStrs maps each atom to the StrID holding its text.
 	AtomStrs []StrID
 	// Interned maps interned text to its atom, leaving out the symbol atoms.
@@ -123,8 +124,7 @@ func NewStrings() Strings {
 // reserveSymbols gives an empty table its symbol atoms, outside Interned.
 func (st *Strings) reserveSymbols() {
 	for _, name := range symbolNames {
-		st.AtomStrs = append(st.AtomStrs, StrID(len(st.Bufs)))
-		st.Bufs = append(st.Bufs, StrEntry{Text: name, ByteLen: len(name)})
+		st.AtomStrs = append(st.AtomStrs, st.push(StrEntry{Text: name, ByteLen: len(name)}))
 	}
 }
 
@@ -143,8 +143,7 @@ func (st *Strings) Intern(s string) Atom {
 	if a, ok := st.Interned[s]; ok {
 		return a
 	}
-	sid := StrID(len(st.Bufs))
-	st.Bufs = append(st.Bufs, StrEntry{Text: s, ByteLen: len(s)})
+	sid := st.push(StrEntry{Text: s, ByteLen: len(s)})
 	a := Atom(len(st.AtomStrs))
 	st.AtomStrs = append(st.AtomStrs, sid)
 	st.Interned[s] = a
@@ -161,25 +160,29 @@ func (st *Strings) Lookup(s string) (Atom, bool) {
 // Alloc allocates a new string buffer for s and returns its StrID.
 func (st *Strings) Alloc(s string) StrID {
 	s = pairMarks(s)
-	sid := StrID(len(st.Bufs))
-	st.Bufs = append(st.Bufs, StrEntry{Text: s, ByteLen: len(s)})
-	return sid
+	return st.push(StrEntry{Text: s, ByteLen: len(s)})
 }
+
+// push appends e to the buffer table and returns its StrID.
+func (st *Strings) push(e StrEntry) StrID { return StrID(st.bufs.Push(e)) }
+
+// Len returns the number of string buffers, including released ones.
+func (st *Strings) Len() int { return st.bufs.Len() }
 
 // ConcatPair concatenates two StrIDs in O(1) time using an immutable cons-string rope
 // for strings larger than 32 bytes, flattening lazily on first Get.
 func (st *Strings) ConcatPair(a, b StrID) StrID {
 	// An out-of-range operand yields the other one.
-	if int(a) >= len(st.Bufs) {
+	if int(a) >= st.bufs.Len() {
 		return b
 	}
-	if int(b) >= len(st.Bufs) {
+	if int(b) >= st.bufs.Len() {
 		return a
 	}
 
 	// Measure both operands, taking a flat string's length from its text.
-	ea := &st.Bufs[a]
-	eb := &st.Bufs[b]
+	ea := st.bufs.At(int(a))
+	eb := st.bufs.At(int(b))
 	la := ea.ByteLen
 	if !ea.IsRope {
 		la = len(ea.Text)
@@ -202,18 +205,16 @@ func (st *Strings) ConcatPair(a, b StrID) StrID {
 	if !ea.IsRope && !eb.IsRope && total <= 32 {
 		return st.Alloc(pairMarks(ea.Text + eb.Text))
 	}
-	sid := StrID(len(st.Bufs))
-	st.Bufs = append(st.Bufs, StrEntry{Left: a, Right: b, ByteLen: total, IsRope: true})
-	return sid
+	return st.push(StrEntry{Left: a, Right: b, ByteLen: total, IsRope: true})
 }
 
 // Get returns the text of string buffer id, lazily flattening ropes once.
 func (st *Strings) Get(id StrID) string {
 	// Out-of-range ids read as empty and flat strings return their text.
-	if int(id) >= len(st.Bufs) {
+	if int(id) >= st.bufs.Len() {
 		return ""
 	}
-	e := &st.Bufs[id]
+	e := st.bufs.At(int(id))
 	if !e.IsRope {
 		return e.Text
 	}
@@ -226,7 +227,7 @@ func (st *Strings) Get(id StrID) string {
 	for len(stack) > 0 {
 		cur := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		ce := &st.Bufs[cur]
+		ce := st.bufs.At(int(cur))
 		if !ce.IsRope {
 			sb.WriteString(ce.Text)
 			continue
@@ -264,12 +265,12 @@ func (st *Strings) ByteLen(id StrID) int {
 
 // AppendsInPlace reports whether buffer id can be extended in place.
 func (st *Strings) AppendsInPlace(id StrID) bool {
-	return int(id) < len(st.Bufs) && st.Bufs[id].Builder
+	return int(id) < st.bufs.Len() && st.bufs.At(int(id)).Builder
 }
 
 // AtLimit reports whether live string slots have reached limit.
 func (st *Strings) AtLimit(limit int) bool {
-	return len(st.Bufs)-st.Freed >= limit
+	return st.bufs.Len()-st.Freed >= limit
 }
 
 // Concat concatenates the given string parts into a new string buffer.
@@ -294,9 +295,7 @@ func (st *Strings) Concat(parts []StrID) StrID {
 	for _, p := range parts {
 		b.WriteString(st.Get(p))
 	}
-	sid := StrID(len(st.Bufs))
-	st.Bufs = append(st.Bufs, StrEntry{Text: pairMarks(b.String()), Builder: true})
-	return sid
+	return st.push(StrEntry{Text: pairMarks(b.String()), Builder: true})
 }
 
 // StringFromUnits encodes UTF-16 code units as VM text. Valid surrogate pairs

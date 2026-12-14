@@ -301,7 +301,7 @@ func (v *Vm) execCoroOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatu
 			if resume.Tag == ResumeCollect {
 				v.markContained(val)
 				arrObj := v.Heap.Get(resume.CollectID)
-				arrObj.Items = append(arrObj.Items, val)
+				arrObj.Items = AppendItems(arrObj.Items, val)
 				if v.enterGenerator(g, resume, true) {
 					v.push(UndefValue())
 				}
@@ -312,7 +312,7 @@ func (v *Vm) execCoroOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatu
 		if resume.Tag == ResumeCollect {
 			v.markContained(val)
 			arrObj := v.Heap.Get(resume.CollectID)
-			arrObj.Items = append(arrObj.Items, val)
+			arrObj.Items = AppendItems(arrObj.Items, val)
 			if v.enterGenerator(g, resume, false) {
 				v.push(UndefValue())
 			}

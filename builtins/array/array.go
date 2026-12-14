@@ -1240,7 +1240,7 @@ func aPush(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 	if len(denseItems(v, id))+len(args) > vm.MaxArrayItems {
 		return vm.UndefVal(), v.ThrowRangeError("Invalid array length.")
 	}
-	items := append(denseItems(v, id), args...)
+	items := vm.AppendItems(denseItems(v, id), args...)
 	v.Obj(id).Items = items
 	return vm.NumVal(float64(len(v.Obj(id).Items))), nil
 }

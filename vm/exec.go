@@ -1790,7 +1790,7 @@ func (v *Vm) execObjOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		if arr.Kind == KindObj && v.Heap.Get(arr.Obj).Kind == ObjArray {
 			v.markContained(val)
 			obj := v.Heap.Get(arr.Obj)
-			obj.Items = append(obj.Items, val)
+			obj.Items = AppendItems(obj.Items, val)
 		}
 	case OpGetProp:
 		return v.execGetProp(f, v.pop(), Atom(op.A), int(op.B))
@@ -2160,9 +2160,9 @@ func (v *Vm) execSetElem(objVal, key, val Value) (Value, execStatus) {
 			// Grow the array with holes up to the new index.
 			v.chargeHeap(uint64(idx+1-len(obj.Items)) * elementBytes)
 			for len(obj.Items) < idx {
-				obj.Items = append(obj.Items, Value{Kind: KindUninit})
+				obj.Items = AppendItems(obj.Items, Value{Kind: KindUninit})
 			}
-			obj.Items = append(obj.Items, val)
+			obj.Items = AppendItems(obj.Items, val)
 			return UndefValue(), execContinue
 		}
 	}

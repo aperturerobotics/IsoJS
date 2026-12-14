@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"math/big"
-	"strconv"
 	"sync/atomic"
 	"time"
 )
@@ -496,7 +495,7 @@ func (v *Vm) stringLimit() {
 	if v.Fatal == nil {
 		v.Fatal = &FatalError{
 			Kind:    DiagnosticStringLimitExceeded,
-			Message: fmt.Sprintf("Execution reached its live string limit of %d (%d live strings).", MaxStrings, len(v.Atoms.Bufs)-v.Atoms.Freed),
+			Message: fmt.Sprintf("Execution reached its live string limit of %d (%d live strings).", MaxStrings, v.Atoms.Len()-v.Atoms.Freed),
 		}
 		v.stopSoon()
 	}
@@ -559,7 +558,7 @@ func (v *Vm) CharStr(c uint16) Value {
 
 // ConcatStrs returns the concatenation of parts.
 func (v *Vm) ConcatStrs(parts []StrID) Value {
-	if len(v.Atoms.Bufs) >= MaxStrings {
+	if v.Atoms.Len() >= MaxStrings {
 		v.stringsFull()
 	}
 	if v.HeapMeter != nil {
@@ -591,7 +590,7 @@ func (v *Vm) StrVal(s string) Value {
 
 // StringVal allocates a string value with text s, charging the heap meter.
 func (v *Vm) StringVal(s string) Value {
-	if len(v.Atoms.Bufs) >= MaxStrings {
+	if v.Atoms.Len() >= MaxStrings {
 		v.stringsFull()
 	}
 	v.chargeHeap(2 * uint64(len(s)))
@@ -1057,11 +1056,24 @@ func (v *Vm) reshape(obj *Obj) {
 
 // arrayIndex parses s as a canonical array index.
 func arrayIndex(s string) (int, bool) {
+	// Reject empty, too long and leading-zero names before scanning.
 	if s == "" || len(s) > 10 || (len(s) > 1 && s[0] == '0') {
 		return 0, false
 	}
-	n, err := strconv.ParseUint(s, 10, 32)
-	if err != nil || n == math.MaxUint32 {
+
+	// Parse by hand: every property read on an array asks, and
+	// strconv.ParseUint allocates an error for each non-numeric name.
+	var n uint64
+	for i := 0; i < len(s); i++ {
+		d := s[i] - '0'
+		if d > 9 {
+			return 0, false
+		}
+		n = n*10 + uint64(d)
+	}
+
+	// 2^32-1 is the largest length, not an index.
+	if n >= math.MaxUint32 {
 		return 0, false
 	}
 	return int(n), true
@@ -1183,10 +1195,10 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 				return Ok(val)
 			}
 			for len(obj.Items) < idx {
-				obj.Items = append(obj.Items, Value{Kind: KindUninit})
+				obj.Items = AppendItems(obj.Items, Value{Kind: KindUninit})
 			}
 			if idx == len(obj.Items) {
-				obj.Items = append(obj.Items, val)
+				obj.Items = AppendItems(obj.Items, val)
 			} else {
 				obj.Items[idx] = val
 			}
@@ -1301,7 +1313,7 @@ func (v *Vm) setArrayLength(id Id, val Value) Res {
 		obj.Items = obj.Items[:length]
 	} else {
 		for len(obj.Items) < length {
-			obj.Items = append(obj.Items, Value{Kind: KindUninit})
+			obj.Items = AppendItems(obj.Items, Value{Kind: KindUninit})
 		}
 	}
 	return Ok(val)
