@@ -23,6 +23,7 @@ func aMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	if err != nil {
 		return vm.UndefVal(), err
 	}
+	fn := newIterCallback(v, cb, thisArg, this)
 	if v.ArrayLen(id) > vm.MaxArrayItems {
 		return vm.UndefVal(), v.ThrowRangeError("Invalid array length.")
 	}
@@ -43,7 +44,7 @@ func aMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 		if !ok {
 			continue
 		}
-		res, err := v.Invoke(cb, thisArg, []vm.Value{el, vm.NumVal(float64(i)), this})
+		res, err := fn.call(el, i)
 		if err != nil {
 			return vm.UndefVal(), err
 		}
@@ -58,6 +59,7 @@ func aFilter(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error
 	if err != nil {
 		return vm.UndefVal(), err
 	}
+	fn := newIterCallback(v, cb, thisArg, this)
 	var out []vm.Value
 
 	// Visit each element the array holds, reading it live.
@@ -72,7 +74,7 @@ func aFilter(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error
 		if !ok {
 			continue
 		}
-		res, err := v.Invoke(cb, thisArg, []vm.Value{el, vm.NumVal(float64(i)), this})
+		res, err := fn.call(el, i)
 		if err != nil {
 			return vm.UndefVal(), err
 		}
@@ -89,6 +91,7 @@ func aForEach(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 	if err != nil {
 		return vm.UndefVal(), err
 	}
+	fn := newIterCallback(v, cb, thisArg, this)
 
 	// Visit each element the array holds, reading it live.
 	n := v.ArrayLen(id)
@@ -102,7 +105,7 @@ func aForEach(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 		if !ok {
 			continue
 		}
-		if _, err := v.Invoke(cb, thisArg, []vm.Value{el, vm.NumVal(float64(i)), this}); err != nil {
+		if _, err := fn.call(el, i); err != nil {
 			return vm.UndefVal(), err
 		}
 	}
@@ -115,6 +118,7 @@ func aSome(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 	if err != nil {
 		return vm.UndefVal(), err
 	}
+	fn := newIterCallback(v, cb, thisArg, this)
 
 	// Visit each element the array holds, reading it live.
 	n := v.ArrayLen(id)
@@ -128,7 +132,7 @@ func aSome(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 		if !ok {
 			continue
 		}
-		res, err := v.Invoke(cb, thisArg, []vm.Value{el, vm.NumVal(float64(i)), this})
+		res, err := fn.call(el, i)
 		if err != nil {
 			return vm.UndefVal(), err
 		}
@@ -145,6 +149,7 @@ func aEvery(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 	if err != nil {
 		return vm.UndefVal(), err
 	}
+	fn := newIterCallback(v, cb, thisArg, this)
 
 	// Visit each element the array holds, reading it live.
 	n := v.ArrayLen(id)
@@ -158,7 +163,7 @@ func aEvery(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 		if !ok {
 			continue
 		}
-		res, err := v.Invoke(cb, thisArg, []vm.Value{el, vm.NumVal(float64(i)), this})
+		res, err := fn.call(el, i)
 		if err != nil {
 			return vm.UndefVal(), err
 		}
@@ -175,6 +180,7 @@ func findScan(v *vm.VM, this vm.Value, args []vm.Value, method string, reverse, 
 	if err != nil {
 		return vm.UndefVal(), err
 	}
+	fn := newIterCallback(v, cb, thisArg, this)
 
 	// Take the length the scan runs up to.
 	n := v.ArrayLen(id)
@@ -184,7 +190,7 @@ func findScan(v *vm.VM, this vm.Value, args []vm.Value, method string, reverse, 
 	}
 	for i := start; i != end; i += step {
 		el := item(v, id, i)
-		res, err := v.Invoke(cb, thisArg, []vm.Value{el, vm.NumVal(float64(i)), this})
+		res, err := fn.call(el, i)
 		if err != nil {
 			return vm.UndefVal(), err
 		}
@@ -223,6 +229,7 @@ func reduceScan(v *vm.VM, this vm.Value, args []vm.Value, method string, reverse
 	if err != nil {
 		return vm.UndefVal(), err
 	}
+	fn := newIterCallback(v, cb, vm.UndefVal(), this)
 
 	// Use the initial value as the accumulator when one was given.
 	hasAcc := len(args) >= 2
@@ -252,7 +259,7 @@ func reduceScan(v *vm.VM, this vm.Value, args []vm.Value, method string, reverse
 			hasAcc = true
 			continue
 		}
-		acc, err = v.Invoke(cb, vm.UndefVal(), []vm.Value{acc, el, vm.NumVal(float64(i)), this})
+		acc, err = fn.reduce(acc, el, i)
 		if err != nil {
 			return vm.UndefVal(), err
 		}
@@ -269,4 +276,31 @@ func aReduce(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error
 
 func aReduceRight(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	return reduceScan(v, this, args, "reduceRight", true)
+}
+
+// iterCallback calls an array method's callback with one reused argument
+// buffer through the VM's prepared callback frame, so a plain closure
+// callback costs no allocation per element.
+type iterCallback struct {
+	run  vm.CallbackRunner
+	this vm.Value
+	arr  vm.Value
+	args [4]vm.Value
+}
+
+// newIterCallback prepares cb for calls with receiver this over array arr.
+func newIterCallback(v *vm.VM, cb, this, arr vm.Value) *iterCallback {
+	return &iterCallback{run: v.PrepareCallback(cb), this: this, arr: arr}
+}
+
+// call invokes the callback with (element, index, array).
+func (c *iterCallback) call(el vm.Value, i int) (vm.Value, error) {
+	c.args[0], c.args[1], c.args[2] = el, vm.NumVal(float64(i)), c.arr
+	return c.run.Invoke(c.this, c.args[:3])
+}
+
+// reduce invokes the callback with (accumulator, element, index, array).
+func (c *iterCallback) reduce(acc, el vm.Value, i int) (vm.Value, error) {
+	c.args[0], c.args[1], c.args[2], c.args[3] = acc, el, vm.NumVal(float64(i)), c.arr
+	return c.run.Invoke(c.this, c.args[:4])
 }

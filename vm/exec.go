@@ -237,6 +237,23 @@ func (r *CallbackRunner) CallFast2(a, b Value) Res {
 	return Ok(exit.Value)
 }
 
+// Invoke calls the prepared callback with this and args and returns a thrown
+// value as an error, as Vm.Invoke does. The caller may reuse args once Invoke
+// returns: the prepared path copies them into its frame, and the generic path
+// passes a copy because a native callee may keep its argument slice.
+func (r *CallbackRunner) Invoke(this Value, args []Value) (Value, error) {
+	var res Res
+	if r.fast {
+		res = r.CallFast(this, args)
+	} else {
+		res = r.v.Call(r.callee, this, slices.Clone(args))
+	}
+	if res.IsErr {
+		return UndefValue(), r.v.Throw(res.Err)
+	}
+	return res.Value, nil
+}
+
 // callClosure pushes a base closure frame and runs it to completion.
 func (v *Vm) callClosure(callee Value, id Id, this Value, args []Value) Res {
 	return v.runClosure(callee, id, this, args, false)
