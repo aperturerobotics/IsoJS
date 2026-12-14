@@ -106,12 +106,12 @@ func (v *Vm) notInspectable(label string) Value {
 }
 
 // pushRes pushes r's value or throws its error.
-func (v *Vm) pushRes(r Res) (Exit, Value, execStatus) {
+func (v *Vm) pushRes(r Res) execStatus {
 	if r.IsErr {
-		return Exit{}, r.Err, execThrow
+		return v.throwOp(r.Err)
 	}
 	v.push(r.Value)
-	return Exit{}, UndefValue(), execContinue
+	return execContinue
 }
 
 // isNullish reports whether val is null or undefined.

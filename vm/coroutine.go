@@ -249,7 +249,7 @@ func (v *Vm) IsAsyncGenerator(g Id) bool {
 }
 
 // execCoroOp executes generator, async await, and suspension opcodes.
-func (v *Vm) execCoroOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatus) {
+func (v *Vm) execCoroOp(f *Frame, op Op, resumable bool) execStatus {
 	switch op.Code {
 	case OpGeneratorStart:
 		// Suspend the newly created generator frame and return the generator object to the caller.
@@ -277,10 +277,10 @@ func (v *Vm) execCoroOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatu
 			g = v.Alloc(obj)
 		}
 		if isBase {
-			return Exit{Kind: ExitReturn, Value: ObjValue(g)}, UndefValue(), execExit
+			return v.exitOp(Exit{Kind: ExitReturn, Value: ObjValue(g)})
 		}
 		v.push(ObjValue(g))
-		return Exit{}, UndefValue(), execContinue
+		return execContinue
 
 	case OpYield, OpYieldDrop, OpYieldStar:
 		// Suspend the active generator frame and return the yielded value. A
@@ -305,9 +305,9 @@ func (v *Vm) execCoroOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatu
 				if v.enterGenerator(g, resume, true) {
 					v.push(UndefValue())
 				}
-				return Exit{}, UndefValue(), execContinue
+				return execContinue
 			}
-			return Exit{Kind: ExitYield, Value: val}, UndefValue(), execExit
+			return v.exitOp(Exit{Kind: ExitYield, Value: val})
 		}
 		if resume.Tag == ResumeCollect {
 			v.markContained(val)
@@ -316,10 +316,10 @@ func (v *Vm) execCoroOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatu
 			if v.enterGenerator(g, resume, false) {
 				v.push(UndefValue())
 			}
-			return Exit{}, UndefValue(), execContinue
+			return execContinue
 		}
 		v.push(v.makeIterResult(val, false))
-		return Exit{}, UndefValue(), execContinue
+		return execContinue
 
 	case OpAwait:
 		// An async generator leaves its Run and resumes from a job.
@@ -328,7 +328,7 @@ func (v *Vm) execCoroOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatu
 			p := v.PromiseResolve(v.pop())
 			v.leaveGenerator(g, v.recycleFrame())
 			v.AddReaction(p, Reaction{Kind: ReactionAwaitGen, GenID: g})
-			return Exit{Kind: ExitReturn, Value: UndefValue()}, UndefValue(), execExit
+			return v.exitOp(Exit{Kind: ExitReturn, Value: UndefValue()})
 		}
 
 		// Suspend the current async frame waiting on the awaited value's
@@ -346,18 +346,18 @@ func (v *Vm) execCoroOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatu
 
 		// A base frame exits with its promise; a nested call hands it to the caller and continues.
 		if isBase {
-			return Exit{Kind: ExitReturn, Value: result}, UndefValue(), execExit
+			return v.exitOp(Exit{Kind: ExitReturn, Value: result})
 		}
 		v.push(result)
-		return Exit{}, UndefValue(), execContinue
+		return execContinue
 
 	case OpEntryPause:
 		if resumable {
 			v.Suspended = true
-			return Exit{Kind: ExitSuspend}, UndefValue(), execExit
+			return v.exitOp(Exit{Kind: ExitSuspend})
 		}
 	}
-	return Exit{}, UndefValue(), execContinue
+	return execContinue
 }
 
 // asyncYield answers the oldest request of the async generator running in
@@ -365,14 +365,14 @@ func (v *Vm) execCoroOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatu
 // for one: it continues at once with the next queued request, a next at the
 // op's target, a return on the return path after the op and a throw at a
 // yield*'s throw forwarding or here, or else suspends and leaves Run.
-func (v *Vm) asyncYield(f *Frame, op Op, val Value) (Exit, Value, execStatus) {
+func (v *Vm) asyncYield(f *Frame, op Op, val Value) execStatus {
 	// Take the oldest queued request, or suspend the generator when none is
 	// waiting.
 	at := int(f.YieldPC)
 	req, ok := v.asyncGeneratorYielded(f.Kind.GenID, val)
 	if !ok {
 		v.leaveGenerator(f.Kind.GenID, v.recycleFrame())
-		return Exit{Kind: ExitYield, Value: val}, UndefValue(), execExit
+		return v.exitOp(Exit{Kind: ExitYield, Value: val})
 	}
 	switch req.Kind {
 	case ReqNext:
@@ -384,12 +384,12 @@ func (v *Vm) asyncYield(f *Frame, op Op, val Value) (Exit, Value, execStatus) {
 		f.PC = at + 1
 	default:
 		if op.Code != OpYieldStar {
-			return Exit{}, req.Value, execThrow
+			return v.throwOp(req.Value)
 		}
 		v.push(req.Value)
 		f.PC = at + 2
 	}
-	return Exit{}, UndefValue(), execContinue
+	return execContinue
 }
 
 // enterGenerator resumes a suspended generator at its last yield.

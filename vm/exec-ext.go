@@ -8,7 +8,7 @@ import (
 
 // execExtOp executes extended compiler opcodes (fused local ops, spread/rest,
 // iterators, destructuring, optional chaining, regex, and classes).
-func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
+func (v *Vm) execExtOp(f *Frame, op Op) execStatus {
 	switch op.Code {
 	case OpLocalStore:
 		return v.execLocalStore(f, op)
@@ -18,14 +18,14 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		arr := v.Stack[f.Base+2+int(op.A)]
 		n, errVal := v.toNumber(v.Stack[f.Base+2+int(op.B)])
 		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		return v.execGetElem(arr, NumValue(n+float64(op.Imm)))
 	case OpPrepElemLocalOff:
 		arr := v.Stack[f.Base+2+int(op.A)]
 		n, errVal := v.toNumber(v.Stack[f.Base+2+int(op.B)])
 		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		v.push(arr)
 		v.push(NumValue(n + float64(op.Imm)))
@@ -34,10 +34,10 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		arr := v.Stack[f.Base+2+int(op.A)]
 		n, errVal := v.toNumber(v.Stack[f.Base+2+int(op.B)])
 		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		if errV, st := v.execSetElem(arr, NumValue(n+float64(op.Imm)), val); st != execContinue {
-			return Exit{}, errV, execThrow
+			return v.throwOp(errV)
 		}
 		v.push(val)
 
@@ -47,17 +47,17 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		src := v.pop()
 		arr := v.top()
 		if errVal := v.densifyWalked(src); errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		it, next, errVal := v.openIter(src, iterSpread)
 		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		var items []Value
 		for {
 			val, ok, errVal := v.iterStep(it, next)
 			if errVal != nil {
-				return Exit{}, *errVal, execThrow
+				return v.throwOp(*errVal)
 			}
 			if !ok {
 				break
@@ -73,11 +73,11 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		src := v.pop()
 		dst := v.top()
 		if v.isPromise(src) {
-			return Exit{}, v.notInspectable("Object spread"), execThrow
+			return v.throwOp(v.notInspectable("Object spread"))
 		}
 		if dst.Kind == KindObj {
 			if errVal, isErr := v.copyEnumerable(dst.Obj, src, nil); isErr {
-				return Exit{}, errVal, execThrow
+				return v.throwOp(errVal)
 			}
 		}
 	case OpCallSpread, OpNewSpread:
@@ -96,16 +96,16 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		if op.Code == OpNewSpread {
 			val, err := v.Construct(callee, args)
 			if err != nil {
-				return Exit{}, v.errToValue(err), execThrow
+				return v.throwOp(v.errToValue(err))
 			}
 			v.push(val)
 		} else {
 			if !v.IsCallable(callee) {
-				return Exit{}, v.notAFunction(), execThrow
+				return v.throwOp(v.notAFunction())
 			}
 			res := v.Call(callee, recv, args)
 			if res.IsErr {
-				return Exit{}, res.Err, execThrow
+				return v.throwOp(res.Err)
 			}
 			v.push(res.Value)
 		}
@@ -115,7 +115,7 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		at := iterSlots(f, op.A)
 		src := v.pop()
 		if v.isPromise(src) {
-			return Exit{}, v.notInspectable("for...in"), execThrow
+			return v.throwOp(v.notInspectable("for...in"))
 		}
 		v.Stack[at] = v.newListIter(v.forInKeys(src))
 		v.Stack[at+1] = UndefValue()
@@ -129,7 +129,7 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 			it, next, errVal = v.openIter(v.pop(), op.Flags)
 		}
 		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		at := iterSlots(f, op.A)
 		v.Stack[at] = it
@@ -142,20 +142,20 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		val, ok, errVal := v.iterStep(v.Stack[at], v.Stack[at+1])
 		if errVal != nil {
 			v.Stack[at] = UndefValue()
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		if !ok {
 			v.Stack[at] = UndefValue()
 			if op.Code == OpIterNext {
 				f.PC = int(op.B)
-				return Exit{}, UndefValue(), execContinue
+				return execContinue
 			}
 		}
 		v.push(val)
 	case OpIterRest:
 		items, errVal := v.iterRest(f, op.A)
 		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		v.push(v.NewArray(items))
 	case OpAsyncClose:
@@ -166,11 +166,11 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		v.Stack[at] = UndefValue()
 		r, skip, errVal := v.asyncClose(it)
 		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		if skip {
 			f.PC = int(op.B)
-			return Exit{}, UndefValue(), execContinue
+			return execContinue
 		}
 		v.push(r)
 	case OpIterClose, OpIterCloseQuiet:
@@ -179,7 +179,7 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		it := v.Stack[at]
 		v.Stack[at] = UndefValue()
 		if errVal := v.iterClose(it); errVal != nil && op.Code != OpIterCloseQuiet {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 	case OpDelegateCall:
 		// Forward a yield* request, kind in the low bits of Flags, with the
@@ -194,12 +194,12 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		if op.Flags&delegateAsync == 0 && next.Kind == KindUndef && it.Kind == KindObj {
 			val, done, missing, errVal := v.delegateDirect(it, kind, received)
 			if errVal != nil {
-				return Exit{}, *errVal, execThrow
+				return v.throwOp(*errVal)
 			}
 			if missing {
 				v.push(received)
 				f.PC = int(op.B)
-				return Exit{}, UndefValue(), execContinue
+				return execContinue
 			}
 			v.push(val)
 			if f.PC < len(f.Func.Code) && f.Func.Code[f.PC].Code == OpDelegateResult {
@@ -209,20 +209,20 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 					f.PC++
 				}
 			}
-			return Exit{}, UndefValue(), execContinue
+			return execContinue
 		}
 		if a := v.fromSyncOf(it); a != nil {
 			v.push(v.asyncFromSyncCall(a, kind, received, op.Flags&delegateNoArg != 0))
-			return Exit{}, UndefValue(), execContinue
+			return execContinue
 		}
 		r, missing, errVal := v.delegateCall(it, next, kind, received, op.Flags&delegateNoArg != 0)
 		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		if missing {
 			v.push(received)
 			f.PC = int(op.B)
-			return Exit{}, UndefValue(), execContinue
+			return execContinue
 		}
 		v.push(r)
 	case OpDelegateResult:
@@ -230,7 +230,7 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		// jumping to A once it is done.
 		val, done, errVal := v.iterResultParts(v.pop(), uint8(op.B))
 		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		v.push(val)
 		if done {
@@ -246,7 +246,7 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		if v.isPromise(base) {
 			a, errVal := v.propKey(key)
 			if errVal != nil {
-				return Exit{}, *errVal, execThrow
+				return v.throwOp(*errVal)
 			}
 			return v.pushRes(v.getProp(base.Obj, a, base))
 		}
@@ -266,17 +266,17 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		for _, k := range keys {
 			a, errVal := v.propKey(k)
 			if errVal != nil {
-				return Exit{}, *errVal, execThrow
+				return v.throwOp(*errVal)
 			}
 			excl[a] = true
 		}
 		src := v.pop()
 		if v.isPromise(src) {
-			return Exit{}, v.notInspectable("Object destructuring"), execThrow
+			return v.throwOp(v.notInspectable("Object destructuring"))
 		}
 		out := v.NewObject()
 		if errVal, isErr := v.copyEnumerable(out, src, excl); isErr {
-			return Exit{}, errVal, execThrow
+			return v.throwOp(errVal)
 		}
 		v.push(ObjValue(out))
 
@@ -307,13 +307,13 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 	case OpGetPropW, OpGetMethod:
 		return v.execGetProp(f, v.pop(), Atom(op.A), -1)
 	case OpThrowConst:
-		return Exit{}, v.TypeError("Cannot assign to constant '" + v.Atoms.Text(Atom(op.A)) + "'."), execThrow
+		return v.throwOp(v.TypeError("Cannot assign to constant '" + v.Atoms.Text(Atom(op.A)) + "'."))
 	case OpToKey:
 		val := v.pop()
 		if val.Kind != KindSym {
 			s, errVal := v.toStringText(val)
 			if errVal != nil {
-				return Exit{}, *errVal, execThrow
+				return v.throwOp(*errVal)
 			}
 			val = v.StrVal(s)
 		}
@@ -321,12 +321,12 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 	case OpToNumeric:
 		val := v.pop()
 		if e := v.dataOperand(val, updateNotData(op.A == 1)); e != nil {
-			return Exit{}, *e, execThrow
+			return v.throwOp(*e)
 		}
 		if val.Kind != KindBigInt {
 			n, errVal := v.toNumber(val)
 			if errVal != nil {
-				return Exit{}, *errVal, execThrow
+				return v.throwOp(*errVal)
 			}
 			val = NumValue(n)
 		}
@@ -334,7 +334,7 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 	case OpCheckObject:
 		// Only an async close checks its awaited return() result.
 		if v.top().Kind != KindObj {
-			return Exit{}, v.TypeError("Iterator return() result must be an object."), execThrow
+			return v.throwOp(v.TypeError("Iterator return() result must be an object."))
 		}
 	case OpRequireCoercible:
 		top := v.top()
@@ -343,7 +343,7 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 			if top.Kind == KindNull {
 				t = "null"
 			}
-			return Exit{}, v.TypeError("Cannot destructure " + t + " as it is " + t + "."), execThrow
+			return v.throwOp(v.TypeError("Cannot destructure " + t + " as it is " + t + "."))
 		}
 
 	// Regular expressions.
@@ -352,22 +352,22 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		flags, _ := v.toStringText(v.Consts[op.B])
 		reObj, errVal, isErr := v.NewRegExp(pat, flags)
 		if isErr {
-			return Exit{}, errVal, execThrow
+			return v.throwOp(errVal)
 		}
 		v.push(reObj)
 
 	// Classes and accessors.
 	case OpClass:
 		if errVal, ok := v.defineClass(op.B != 0); !ok {
-			return Exit{}, errVal, execThrow
+			return v.throwOp(errVal)
 		}
 	case OpCtorReturn:
 		ret, ok := v.ctorReturn(f)
 		if !ok {
-			return Exit{}, ret, execThrow
+			return v.throwOp(ret)
 		}
 		if exit, done := v.finishFrame(ret); done {
-			return exit, UndefValue(), execExit
+			return v.exitOp(exit)
 		}
 	case OpDefineAccessor:
 		fn := v.pop()
@@ -382,7 +382,7 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		if obj.Kind == KindObj {
 			a, errVal := v.propKey(key)
 			if errVal != nil {
-				return Exit{}, *errVal, execThrow
+				return v.throwOp(*errVal)
 			}
 			v.defineAccessorHalf(obj.Obj, a, fn, op.Flags)
 		}
@@ -393,10 +393,10 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		if obj.Kind == KindObj {
 			a, errVal := v.propKey(key)
 			if errVal != nil {
-				return Exit{}, *errVal, execThrow
+				return v.throwOp(*errVal)
 			}
 			if errVal, ok := v.defineField(obj.Obj, a, val); !ok {
-				return Exit{}, errVal, execThrow
+				return v.throwOp(errVal)
 			}
 		}
 	case OpWriteKey:
@@ -406,7 +406,7 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		if obj.Kind == KindObj {
 			a, errVal := v.propKey(key)
 			if errVal != nil {
-				return Exit{}, *errVal, execThrow
+				return v.throwOp(*errVal)
 			}
 			v.defineOwn(obj.Obj, a, val, PropDefault)
 		}
@@ -416,7 +416,7 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		v.setFields()
 	case OpInitStatic:
 		if errVal, ok := v.initStatic(); !ok {
-			return Exit{}, errVal, execThrow
+			return v.throwOp(errVal)
 		}
 	case OpSuperBind:
 		v.Stack[f.Base+1] = v.pop()
@@ -424,29 +424,29 @@ func (v *Vm) execExtOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		v.push(v.homeOf(f))
 	case OpSuperCall:
 		if errVal, ok := v.superCall(f, op); !ok {
-			return Exit{}, errVal, execThrow
+			return v.throwOp(errVal)
 		}
 	case OpGetSuper:
 		if errVal, ok := v.getSuper(Atom(op.A), op.Flags); !ok {
-			return Exit{}, errVal, execThrow
+			return v.throwOp(errVal)
 		}
 	case OpPutSuper:
 		if errVal, ok := v.putSuper(Atom(op.A), op.Flags); !ok {
-			return Exit{}, errVal, execThrow
+			return v.throwOp(errVal)
 		}
 	default:
-		return Exit{}, v.TypeError(fmt.Sprintf("unsupported opcode %d", op.Code)), execThrow
+		return v.throwOp(v.TypeError(fmt.Sprintf("unsupported opcode %d", op.Code)))
 	}
-	return Exit{}, UndefValue(), execContinue
+	return execContinue
 }
 
-func (v *Vm) execLocalStore(f *Frame, op Op) (Exit, Value, execStatus) {
+func (v *Vm) execLocalStore(f *Frame, op Op) execStatus {
 	// Decode the destination and left local slots and read the left operand.
 	dst := int(op.A & 0xFFFF)
 	lhs := int(op.A >> 16)
 	aVal := v.Stack[f.Base+2+lhs]
 	if e := v.localOperands(f, op, aVal); e != nil {
-		return Exit{}, *e, execThrow
+		return v.throwOp(*e)
 	}
 	var out Value
 	switch op.Flags {
@@ -459,68 +459,68 @@ func (v *Vm) execLocalStore(f *Frame, op Op) (Exit, Value, execStatus) {
 		} else {
 			sum, thrown := v.addValues(aVal, bVal)
 			if thrown != nil {
-				return Exit{}, *thrown, execThrow
+				return v.throwOp(*thrown)
 			}
 			out = sum
 		}
 	case 1: // LocalOpSub
 		na, errA := v.operandNumber(aVal)
 		if errA != nil {
-			return Exit{}, *errA, execThrow
+			return v.throwOp(*errA)
 		}
 		nb, errB := v.operandNumber(v.Stack[f.Base+2+int(op.B)])
 		if errB != nil {
-			return Exit{}, *errB, execThrow
+			return v.throwOp(*errB)
 		}
 		out = NumValue(na - nb)
 	case 2: // LocalOpMul
 		na, errA := v.operandNumber(aVal)
 		if errA != nil {
-			return Exit{}, *errA, execThrow
+			return v.throwOp(*errA)
 		}
 		nb, errB := v.operandNumber(v.Stack[f.Base+2+int(op.B)])
 		if errB != nil {
-			return Exit{}, *errB, execThrow
+			return v.throwOp(*errB)
 		}
 		out = NumValue(na * nb)
 	case 3: // LocalOpDiv
 		na, errA := v.operandNumber(aVal)
 		if errA != nil {
-			return Exit{}, *errA, execThrow
+			return v.throwOp(*errA)
 		}
 		nb, errB := v.operandNumber(v.Stack[f.Base+2+int(op.B)])
 		if errB != nil {
-			return Exit{}, *errB, execThrow
+			return v.throwOp(*errB)
 		}
 		out = NumValue(na / nb)
 	case 4: // LocalOpAddI
 		na, errA := v.operandNumber(aVal)
 		if errA != nil {
-			return Exit{}, *errA, execThrow
+			return v.throwOp(*errA)
 		}
 		out = NumValue(na + float64(int32(op.B)))
 	case 5: // LocalOpSubI
 		na, errA := v.operandNumber(aVal)
 		if errA != nil {
-			return Exit{}, *errA, execThrow
+			return v.throwOp(*errA)
 		}
 		out = NumValue(na - float64(int32(op.B)))
 	case 6: // LocalOpSubImm
 		na, errA := v.operandNumber(aVal)
 		if errA != nil {
-			return Exit{}, *errA, execThrow
+			return v.throwOp(*errA)
 		}
 		out = NumValue(float64(int32(op.B)) - na)
 	case 7: // LocalOpMulI
 		na, errA := v.operandNumber(aVal)
 		if errA != nil {
-			return Exit{}, *errA, execThrow
+			return v.throwOp(*errA)
 		}
 		out = NumValue(na * float64(int32(op.B)))
 	case 8: // LocalOpDivI
 		na, errA := v.operandNumber(aVal)
 		if errA != nil {
-			return Exit{}, *errA, execThrow
+			return v.throwOp(*errA)
 		}
 		out = NumValue(na / float64(int32(op.B)))
 	case 9: // LocalOpGetElem
@@ -528,18 +528,17 @@ func (v *Vm) execLocalStore(f *Frame, op Op) (Exit, Value, execStatus) {
 		off := int(op.B >> 16)
 		ni, errI := v.toNumber(v.Stack[f.Base+2+idxSlot])
 		if errI != nil {
-			return Exit{}, *errI, execThrow
+			return v.throwOp(*errI)
 		}
-		exit, thrown, st := v.execGetElem(aVal, NumValue(ni+float64(off)))
-		if st != execContinue {
-			return exit, thrown, st
+		if st := v.execGetElem(aVal, NumValue(ni+float64(off))); st != execContinue {
+			return st
 		}
 		out = v.pop()
 	default:
 		out = UndefValue()
 	}
 	v.Stack[f.Base+2+dst] = out
-	return Exit{}, UndefValue(), execContinue
+	return execContinue
 }
 
 // localOperands checks the operands of the local store op: a binary
@@ -555,11 +554,11 @@ func (v *Vm) localOperands(f *Frame, op Op, a Value) *Value {
 	return nil
 }
 
-func (v *Vm) execFusedTriad(f *Frame, op Op) (Exit, Value, execStatus) {
+func (v *Vm) execFusedTriad(f *Frame, op Op) execStatus {
 	// Refuse an opaque operand before converting any.
 	for _, slot := range [3]uint32{op.A, op.B, op.C} {
 		if e := v.dataOperand(v.Stack[f.Base+2+int(slot)], binaryNotData); e != nil {
-			return Exit{}, *e, execThrow
+			return v.throwOp(*e)
 		}
 	}
 
@@ -567,15 +566,15 @@ func (v *Vm) execFusedTriad(f *Frame, op Op) (Exit, Value, execStatus) {
 	// failure.
 	a, errA := v.toNumber(v.Stack[f.Base+2+int(op.A)])
 	if errA != nil {
-		return Exit{}, *errA, execThrow
+		return v.throwOp(*errA)
 	}
 	b, errB := v.toNumber(v.Stack[f.Base+2+int(op.B)])
 	if errB != nil {
-		return Exit{}, *errB, execThrow
+		return v.throwOp(*errB)
 	}
 	c, errC := v.toNumber(v.Stack[f.Base+2+int(op.C)])
 	if errC != nil {
-		return Exit{}, *errC, execThrow
+		return v.throwOp(*errC)
 	}
 	switch op.Code {
 	case OpAddMulLocals:
@@ -589,7 +588,7 @@ func (v *Vm) execFusedTriad(f *Frame, op Op) (Exit, Value, execStatus) {
 	case OpDot2Locals:
 		v.push(NumValue(math.FMA(a, b, c)))
 	}
-	return Exit{}, UndefValue(), execContinue
+	return execContinue
 }
 
 // CollectIterable drains src through the iteration protocol, as for-of does,

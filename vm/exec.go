@@ -950,8 +950,7 @@ func (v *Vm) runFrames(resumable bool) (Exit, Value, bool) {
 		// Cold path: delegate to execOp.
 		op = code[f.PC]
 		f.PC++
-		exit, thrown, status := v.execOp(f, op, resumable)
-		switch status {
+		switch v.execOp(f, op, resumable) {
 		case execContinue:
 			if len(v.Frames) == 0 {
 				return Exit{Kind: ExitReturn, Value: UndefValue()}, UndefValue(), false
@@ -960,8 +959,12 @@ func (v *Vm) runFrames(resumable bool) (Exit, Value, bool) {
 			code = f.Func.Code
 			base = f.Base + 2
 		case execExit:
+			exit := v.pendingExit
+			v.pendingExit = Exit{}
 			return exit, UndefValue(), false
 		case execThrow:
+			thrown := v.pendingThrow
+			v.pendingThrow = Value{}
 			if handled, exitVal, errVal, isErr := v.handleThrow(thrown); !handled {
 				if isErr {
 					return Exit{}, errVal, true
@@ -978,6 +981,12 @@ func (v *Vm) runFrames(resumable bool) (Exit, Value, bool) {
 	}
 }
 
+// execStatus is how an instruction handler left the dispatch loop. A handler
+// returning execExit or execThrow parks its exit or thrown value in
+// Vm.pendingExit or Vm.pendingThrow through exitOp or throwOp, and runFrames
+// takes and clears it at once, so a nested run never sees another's payload.
+// Returning one byte keeps the cold path's result in a register instead of
+// spilling a 73 byte triple through the stack on every instruction.
 type execStatus uint8
 
 const (
@@ -986,11 +995,23 @@ const (
 	execThrow
 )
 
+// throwOp parks thrown for runFrames and reports execThrow.
+func (v *Vm) throwOp(thrown Value) execStatus {
+	v.pendingThrow = thrown
+	return execThrow
+}
+
+// exitOp parks exit for runFrames and reports execExit.
+func (v *Vm) exitOp(exit Exit) execStatus {
+	v.pendingExit = exit
+	return execExit
+}
+
 // execOp executes a single bytecode instruction in frame f.
-func (v *Vm) execOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatus) {
+func (v *Vm) execOp(f *Frame, op Op, resumable bool) execStatus {
 	switch op.Code {
 	case OpNop:
-		return Exit{}, UndefValue(), execContinue
+		return execContinue
 
 	// Constants and literals.
 	case OpUndef:
@@ -1040,14 +1061,14 @@ func (v *Vm) execOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatus) {
 	case OpGetLocalChk:
 		val := v.Stack[f.Base+2+int(op.A)]
 		if val.Kind == KindUninit {
-			return Exit{}, v.tdzError(Atom(op.B)), execThrow
+			return v.throwOp(v.tdzError(Atom(op.B)))
 		}
 		v.push(val)
 	case OpGetGlobal:
 		val := v.Globals[op.A]
 		if val.Kind == KindUninit {
 			name := v.Atoms.Text(v.GlobalNames[op.A])
-			return Exit{}, v.ReferenceError(fmt.Sprintf("Unknown identifier '%s'.", name)), execThrow
+			return v.throwOp(v.ReferenceError(fmt.Sprintf("Unknown identifier '%s'.", name)))
 		}
 		v.push(val)
 	case OpSetGlobal:
@@ -1062,7 +1083,7 @@ func (v *Vm) execOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatus) {
 	case OpGetUpvalChk:
 		val := v.Cells[f.Upvals[op.A]]
 		if val.Kind == KindUninit {
-			return Exit{}, v.tdzError(Atom(op.B)), execThrow
+			return v.throwOp(v.tdzError(Atom(op.B)))
 		}
 		v.push(val)
 	case OpNewCell:
@@ -1083,7 +1104,7 @@ func (v *Vm) execOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatus) {
 		idx := uint32(v.Stack[f.Base+2+int(op.A)].Num)
 		val := v.Cells[idx]
 		if val.Kind == KindUninit {
-			return Exit{}, v.tdzError(Atom(op.B)), execThrow
+			return v.throwOp(v.tdzError(Atom(op.B)))
 		}
 		v.push(val)
 
@@ -1125,17 +1146,17 @@ func (v *Vm) execOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatus) {
 			v.handlers = v.handlers[:len(v.handlers)-1]
 		}
 	case OpThrow:
-		return Exit{}, v.pop(), execThrow
+		return v.throwOp(v.pop())
 	case OpThrowType:
-		return Exit{}, v.TypeError(v.Atoms.Text(Atom(op.A))), execThrow
+		return v.throwOp(v.TypeError(v.Atoms.Text(Atom(op.A))))
 	case OpThrowRange:
-		return Exit{}, v.RangeError(v.Atoms.Text(Atom(op.A))), execThrow
+		return v.throwOp(v.RangeError(v.Atoms.Text(Atom(op.A))))
 	case OpThrowReference:
-		return Exit{}, v.ReferenceError(v.Atoms.Text(Atom(op.A))), execThrow
+		return v.throwOp(v.ReferenceError(v.Atoms.Text(Atom(op.A))))
 	case OpThrowSyntax:
-		return Exit{}, v.SyntaxError(v.Atoms.Text(Atom(op.A))), execThrow
+		return v.throwOp(v.SyntaxError(v.Atoms.Text(Atom(op.A))))
 	case OpThrowUnsupported:
-		return Exit{}, v.Failure(v.Realm.SyntaxErrorProto, v.Atoms.Text(Atom(op.A)), DiagnosticUnsupportedSyntax), execThrow
+		return v.throwOp(v.Failure(v.Realm.SyntaxErrorProto, v.Atoms.Text(Atom(op.A)), DiagnosticUnsupportedSyntax))
 
 	// Generators, coroutines, and suspension.
 	case OpGeneratorStart, OpYield, OpYieldDrop, OpYieldStar, OpAwait, OpEntryPause:
@@ -1144,21 +1165,21 @@ func (v *Vm) execOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatus) {
 	default:
 		return v.execExtOp(f, op)
 	}
-	return Exit{}, UndefValue(), execContinue
+	return execContinue
 }
 
 // execArithOrUnary evaluates standard stack-based arithmetic, bitwise, comparison, and unary ops.
-func (v *Vm) execArithOrUnary(op Op) (Exit, Value, execStatus) {
+func (v *Vm) execArithOrUnary(op Op) execStatus {
 	// BigInt operands of -, ++, -- and ~ stay BigInts.
 	switch op.Code {
 	case OpNeg, OpInc, OpDec, OpBitNot:
 		if v.top().Kind == KindBig {
 			res, errVal := v.execBigUnary(op.Code, v.pop())
 			if errVal != nil {
-				return Exit{}, *errVal, execThrow
+				return v.throwOp(*errVal)
 			}
 			v.push(res)
-			return Exit{}, UndefValue(), execContinue
+			return execContinue
 		}
 	}
 
@@ -1170,61 +1191,61 @@ func (v *Vm) execArithOrUnary(op Op) (Exit, Value, execStatus) {
 			msg = updateNotData(op.Code == OpDec)
 		}
 		if e := v.dataOperand(v.top(), msg); e != nil {
-			return Exit{}, *e, execThrow
+			return v.throwOp(*e)
 		}
 	}
 	switch op.Code {
 	case OpNeg:
 		n, errVal := v.toNumber(v.pop())
 		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		v.push(NumValue(-n))
-		return Exit{}, UndefValue(), execContinue
+		return execContinue
 	case OpInc:
 		n, errVal := v.toNumber(v.pop())
 		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		v.push(NumValue(n + 1))
-		return Exit{}, UndefValue(), execContinue
+		return execContinue
 	case OpDec:
 		n, errVal := v.toNumber(v.pop())
 		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		v.push(NumValue(n - 1))
-		return Exit{}, UndefValue(), execContinue
+		return execContinue
 	case OpBitNot:
 		n, errVal := v.toNumber(v.pop())
 		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		v.push(NumValue(float64(^ToInt32(n))))
-		return Exit{}, UndefValue(), execContinue
+		return execContinue
 	case OpNot:
 		v.push(BoolValue(!v.truthy(v.pop())))
-		return Exit{}, UndefValue(), execContinue
+		return execContinue
 	case OpTypeof:
 		v.push(v.StaticStr(v.typeofStr(v.pop())))
-		return Exit{}, UndefValue(), execContinue
+		return execContinue
 	case OpTypeofGlobal:
 		v.push(v.StaticStr(v.typeofStr(v.Globals[op.A])))
-		return Exit{}, UndefValue(), execContinue
+		return execContinue
 	case OpToNumber:
 		n, errVal := v.toNumber(v.pop())
 		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		v.push(NumValue(n))
-		return Exit{}, UndefValue(), execContinue
+		return execContinue
 	case OpToStr:
 		s, errVal := v.toStringText(v.pop())
 		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		v.push(v.StrVal(s))
-		return Exit{}, UndefValue(), execContinue
+		return execContinue
 	}
 
 	// Pop right then left operand for binary operators.
@@ -1288,40 +1309,40 @@ func (v *Vm) addValues(a, b Value) (Value, *Value) {
 }
 
 // execBinary evaluates a binary opcode on operands a and b and pushes the result.
-func (v *Vm) execBinary(code OpCode, a, b Value) (Exit, Value, execStatus) {
+func (v *Vm) execBinary(code OpCode, a, b Value) execStatus {
 	// Fast numeric path for common arithmetic and comparison operators.
 	if a.Kind == KindNum && b.Kind == KindNum {
 		switch code {
 		case OpAdd:
 			v.push(NumValue(a.Num + b.Num))
-			return Exit{}, UndefValue(), execContinue
+			return execContinue
 		case OpSub:
 			v.push(NumValue(a.Num - b.Num))
-			return Exit{}, UndefValue(), execContinue
+			return execContinue
 		case OpMul:
 			v.push(NumValue(a.Num * b.Num))
-			return Exit{}, UndefValue(), execContinue
+			return execContinue
 		case OpDiv:
 			v.push(NumValue(a.Num / b.Num))
-			return Exit{}, UndefValue(), execContinue
+			return execContinue
 		case OpMod:
 			v.push(NumValue(JsRem(a.Num, b.Num)))
-			return Exit{}, UndefValue(), execContinue
+			return execContinue
 		case OpPow:
 			v.push(NumValue(JsPow(a.Num, b.Num)))
-			return Exit{}, UndefValue(), execContinue
+			return execContinue
 		case OpLt:
 			v.push(BoolValue(a.Num < b.Num))
-			return Exit{}, UndefValue(), execContinue
+			return execContinue
 		case OpLe:
 			v.push(BoolValue(a.Num <= b.Num))
-			return Exit{}, UndefValue(), execContinue
+			return execContinue
 		case OpGt:
 			v.push(BoolValue(a.Num > b.Num))
-			return Exit{}, UndefValue(), execContinue
+			return execContinue
 		case OpGe:
 			v.push(BoolValue(a.Num >= b.Num))
-			return Exit{}, UndefValue(), execContinue
+			return execContinue
 		}
 	}
 
@@ -1329,27 +1350,27 @@ func (v *Vm) execBinary(code OpCode, a, b Value) (Exit, Value, execStatus) {
 	// but equality, in and instanceof convert objects to primitives with the
 	// number hint.
 	if e := v.binaryOperands(code, a, b); e != nil {
-		return Exit{}, *e, execThrow
+		return v.throwOp(*e)
 	}
 	switch code {
 	case OpAdd:
 		sum, thrown := v.addValues(a, b)
 		if thrown != nil {
-			return Exit{}, *thrown, execThrow
+			return v.throwOp(*thrown)
 		}
 		v.push(sum)
-		return Exit{}, UndefValue(), execContinue
+		return execContinue
 	case OpStrictEq, OpStrictNe, OpEq, OpNe, OpIn, OpInstanceOf:
 	default:
 		var thrown *Value
 		if a.Kind == KindObj {
 			if a, thrown = v.primitiveOf(a, HintNumber); thrown != nil {
-				return Exit{}, *thrown, execThrow
+				return v.throwOp(*thrown)
 			}
 		}
 		if b.Kind == KindObj {
 			if b, thrown = v.primitiveOf(b, HintNumber); thrown != nil {
-				return Exit{}, *thrown, execThrow
+				return v.throwOp(*thrown)
 			}
 		}
 	}
@@ -1358,11 +1379,11 @@ func (v *Vm) execBinary(code OpCode, a, b Value) (Exit, Value, execStatus) {
 	if a.Kind == KindBig || b.Kind == KindBig {
 		res, errVal, handled := v.execBigBinary(code, a, b)
 		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		if handled {
 			v.push(res)
-			return Exit{}, UndefValue(), execContinue
+			return execContinue
 		}
 	}
 
@@ -1375,48 +1396,48 @@ func (v *Vm) execBinary(code OpCode, a, b Value) (Exit, Value, execStatus) {
 	case OpEq:
 		eq, thrown := v.looseEqual(a, b)
 		if thrown != nil {
-			return Exit{}, *thrown, execThrow
+			return v.throwOp(*thrown)
 		}
 		v.push(BoolValue(eq))
 	case OpNe:
 		eq, thrown := v.looseEqual(a, b)
 		if thrown != nil {
-			return Exit{}, *thrown, execThrow
+			return v.throwOp(*thrown)
 		}
 		v.push(BoolValue(!eq))
 	case OpIn:
 		if b.Kind != KindObj {
-			return Exit{}, v.TypeError("The 'in' operator requires a data object on the right-hand side."), execThrow
+			return v.throwOp(v.TypeError("The 'in' operator requires a data object on the right-hand side."))
 		}
 		key, err := v.KeyOf(a)
 		if err != nil {
-			return Exit{}, v.ErrorValue(err), execThrow
+			return v.throwOp(v.ErrorValue(err))
 		}
 		v.push(BoolValue(v.hasProperty(b.Obj, key)))
 	case OpLt, OpLe, OpGt, OpGe:
 		ok, errVal := v.relational(code, a, b)
 		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		v.push(BoolValue(ok))
 	case OpInstanceOf:
 		ok, errVal := v.instanceOf(a, b)
 		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		v.push(BoolValue(ok))
 	default:
 		na, errA := v.operandNumber(a)
 		if errA != nil {
-			return Exit{}, *errA, execThrow
+			return v.throwOp(*errA)
 		}
 		nb, errB := v.operandNumber(b)
 		if errB != nil {
-			return Exit{}, *errB, execThrow
+			return v.throwOp(*errB)
 		}
 		v.push(evalNumericBinary(code, na, nb))
 	}
-	return Exit{}, UndefValue(), execContinue
+	return execContinue
 }
 
 // evalNumericBinary computes a numeric or bitwise binary operation on coerced float64 operands.
@@ -1458,7 +1479,7 @@ func evalNumericBinary(code OpCode, na, nb float64) Value {
 }
 
 // execFusedOp executes fused immediate, local-register, and counted-loop instructions.
-func (v *Vm) execFusedOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatus) {
+func (v *Vm) execFusedOp(f *Frame, op Op, resumable bool) execStatus {
 	base := f.Base + 2
 	switch op.Code {
 	case OpAddI:
@@ -1476,58 +1497,58 @@ func (v *Vm) execFusedOp(f *Frame, op Op, resumable bool) (Exit, Value, execStat
 		lv := v.Stack[base+int(op.A)]
 		if lv.Kind == KindNum {
 			v.Stack[base+int(op.A)] = NumValue(lv.Num + float64(op.Imm))
-			return Exit{}, UndefValue(), execContinue
+			return execContinue
 		}
 		na, errVal := v.toNumber(lv)
 		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		v.Stack[base+int(op.A)] = NumValue(na + float64(op.Imm))
 	case OpSubLocalI:
 		lv := v.Stack[base+int(op.A)]
 		if lv.Kind == KindNum {
 			v.Stack[base+int(op.A)] = NumValue(lv.Num - float64(op.Imm))
-			return Exit{}, UndefValue(), execContinue
+			return execContinue
 		}
 		na, errVal := v.toNumber(lv)
 		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		v.Stack[base+int(op.A)] = NumValue(na - float64(op.Imm))
 	case OpIncLocal:
 		lv := v.Stack[base+int(op.A)]
 		if e := v.dataOperand(lv, updateNotData(false)); e != nil {
-			return Exit{}, *e, execThrow
+			return v.throwOp(*e)
 		}
 		if lv.Kind == KindBig {
 			res, errVal := v.execBigUnary(OpInc, lv)
 			if errVal != nil {
-				return Exit{}, *errVal, execThrow
+				return v.throwOp(*errVal)
 			}
 			v.Stack[base+int(op.A)] = res
-			return Exit{}, UndefValue(), execContinue
+			return execContinue
 		}
 		na, errVal := v.toNumber(lv)
 		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		v.Stack[base+int(op.A)] = NumValue(na + 1)
 	case OpDecLocal:
 		lv := v.Stack[base+int(op.A)]
 		if e := v.dataOperand(lv, updateNotData(true)); e != nil {
-			return Exit{}, *e, execThrow
+			return v.throwOp(*e)
 		}
 		if lv.Kind == KindBig {
 			res, errVal := v.execBigUnary(OpDec, lv)
 			if errVal != nil {
-				return Exit{}, *errVal, execThrow
+				return v.throwOp(*errVal)
 			}
 			v.Stack[base+int(op.A)] = res
-			return Exit{}, UndefValue(), execContinue
+			return execContinue
 		}
 		na, errVal := v.toNumber(lv)
 		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		v.Stack[base+int(op.A)] = NumValue(na - 1)
 	case OpArithI:
@@ -1541,7 +1562,7 @@ func (v *Vm) execFusedOp(f *Frame, op Op, resumable bool) (Exit, Value, execStat
 		a := v.Stack[base+int(op.A)]
 		if a.Kind == KindNum && b.Kind == KindNum {
 			v.push(arithNum(op.Arith, a.Num, b.Num))
-			return Exit{}, UndefValue(), execContinue
+			return execContinue
 		}
 		return v.execArithOp(op.Arith, a, b)
 	case OpArithLocalR:
@@ -1549,7 +1570,7 @@ func (v *Vm) execFusedOp(f *Frame, op Op, resumable bool) (Exit, Value, execStat
 		b := v.Stack[base+int(op.A)]
 		if a.Kind == KindNum && b.Kind == KindNum {
 			v.push(arithNum(op.Arith, a.Num, b.Num))
-			return Exit{}, UndefValue(), execContinue
+			return execContinue
 		}
 		return v.execArithOp(op.Arith, a, b)
 	case OpArithLocals:
@@ -1557,17 +1578,17 @@ func (v *Vm) execFusedOp(f *Frame, op Op, resumable bool) (Exit, Value, execStat
 		b := v.Stack[base+int(op.B)]
 		if a.Kind == KindNum && b.Kind == KindNum {
 			v.push(arithNum(op.Arith, a.Num, b.Num))
-			return Exit{}, UndefValue(), execContinue
+			return execContinue
 		}
 		return v.execArithOp(op.Arith, a, b)
 	case OpForLoopLt, OpForLoopLe:
 		return v.execForLoop(f, op, resumable)
 	}
-	return Exit{}, UndefValue(), execContinue
+	return execContinue
 }
 
 // execArithOp maps an ArithOp to execBinary for non-numeric fallback operands.
-func (v *Vm) execArithOp(ar ArithOp, a, b Value) (Exit, Value, execStatus) {
+func (v *Vm) execArithOp(ar ArithOp, a, b Value) execStatus {
 	return v.execBinary(arithOpCodes[ar], a, b)
 }
 
@@ -1587,15 +1608,15 @@ var arithOpCodes = [11]OpCode{
 }
 
 // execForLoop increments local A, compares against local B, and jumps back to C if the loop continues.
-func (v *Vm) execForLoop(f *Frame, op Op, resumable bool) (Exit, Value, execStatus) {
+func (v *Vm) execForLoop(f *Frame, op Op, resumable bool) execStatus {
 	// Charge fuel on the loop back-edge and honor suspend requests.
 	if r := v.tick(); r.IsErr {
-		return Exit{}, r.Err, execThrow
+		return v.throwOp(r.Err)
 	}
 	if resumable && v.SuspendWanted {
 		f.PC--
 		v.Suspended = true
-		return Exit{Kind: ExitSuspend}, UndefValue(), execExit
+		return v.exitOp(Exit{Kind: ExitSuspend})
 	}
 
 	// Increment the loop counter and compare against the bound local.
@@ -1612,40 +1633,40 @@ func (v *Vm) execForLoop(f *Frame, op Op, resumable bool) (Exit, Value, execStat
 		if cond {
 			f.PC = int(op.C)
 		}
-		return Exit{}, UndefValue(), execContinue
+		return execContinue
 	}
 
 	// A BigInt counter increments and compares as a BigInt.
 	if idxVal.Kind == KindBig {
 		next, errVal := v.execBigUnary(OpInc, idxVal)
 		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		v.Stack[base+int(op.A)] = next
 		ord, ok, errCmp := v.bigCompare(next, limVal)
 		if errCmp != nil {
-			return Exit{}, *errCmp, execThrow
+			return v.throwOp(*errCmp)
 		}
 		if ok && (ord < 0 || (ord == 0 && op.Code == OpForLoopLe)) {
 			f.PC = int(op.C)
 		}
-		return Exit{}, UndefValue(), execContinue
+		return execContinue
 	}
 
 	// Any other counter converts both operands to numbers; opaque ones fail.
 	if e := v.dataOperand(idxVal, incNotData); e != nil {
-		return Exit{}, *e, execThrow
+		return v.throwOp(*e)
 	}
 	if e := v.dataOperand(limVal, binaryNotData); e != nil {
-		return Exit{}, *e, execThrow
+		return v.throwOp(*e)
 	}
 	na, errA := v.toNumber(idxVal)
 	if errA != nil {
-		return Exit{}, *errA, execThrow
+		return v.throwOp(*errA)
 	}
 	nb, errB := v.toNumber(limVal)
 	if errB != nil {
-		return Exit{}, *errB, execThrow
+		return v.throwOp(*errB)
 	}
 	next := na + 1
 	v.Stack[base+int(op.A)] = NumValue(next)
@@ -1658,11 +1679,11 @@ func (v *Vm) execForLoop(f *Frame, op Op, resumable bool) (Exit, Value, execStat
 	if cond {
 		f.PC = int(op.C)
 	}
-	return Exit{}, UndefValue(), execContinue
+	return execContinue
 }
 
 // execJumpOp evaluates branch and jump instructions, metering backward edges.
-func (v *Vm) execJumpOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatus) {
+func (v *Vm) execJumpOp(f *Frame, op Op, resumable bool) execStatus {
 	// Read the jump target and assume the branch is not taken.
 	target := int(op.A)
 	take := false
@@ -1689,13 +1710,13 @@ func (v *Vm) execJumpOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatu
 		a := v.pop()
 		ok, errVal := v.compareArith(op.Arith, a, b)
 		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		take = !ok
 	case OpJumpUnlessI:
 		ok, errVal := v.compareArith(op.Arith, v.pop(), NumValue(float64(op.Imm)))
 		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		take = !ok
 	case OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal:
@@ -1709,7 +1730,7 @@ func (v *Vm) execJumpOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatu
 		}
 		ok, errVal := v.relational(code, a, b)
 		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		take = !ok
 	}
@@ -1718,22 +1739,22 @@ func (v *Vm) execJumpOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatu
 	if take {
 		if target < f.PC {
 			if r := v.tick(); r.IsErr {
-				return Exit{}, r.Err, execThrow
+				return v.throwOp(r.Err)
 			}
 			if resumable && v.SuspendWanted {
 				// The condition is already consumed: continue at the loop head.
 				f.PC = target
 				v.Suspended = true
-				return Exit{Kind: ExitSuspend}, UndefValue(), execExit
+				return v.exitOp(Exit{Kind: ExitSuspend})
 			}
 		}
 		f.PC = target
 	}
-	return Exit{}, UndefValue(), execContinue
+	return execContinue
 }
 
 // execObjOp handles object, array, property, element, concatenation, and template ops.
-func (v *Vm) execObjOp(f *Frame, op Op) (Exit, Value, execStatus) {
+func (v *Vm) execObjOp(f *Frame, op Op) execStatus {
 	switch op.Code {
 	case OpNewObject:
 		// Reserve the literal's named property slots up front.
@@ -1766,23 +1787,23 @@ func (v *Vm) execObjOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		val := v.pop()
 		objVal := v.pop()
 		if objVal.Kind != KindObj {
-			return Exit{}, v.primitiveWriteError(objVal, Atom(op.A)), execThrow
+			return v.throwOp(v.primitiveWriteError(objVal, Atom(op.A)))
 		}
 		if e := v.checkAssignment(objVal.Obj, Atom(op.A), val); e != nil {
-			return Exit{}, *e, execThrow
+			return v.throwOp(*e)
 		}
 		if r := v.setProp(objVal.Obj, Atom(op.A), val); r.IsErr {
-			return Exit{}, r.Err, execThrow
+			return v.throwOp(r.Err)
 		}
 		v.push(val)
 	case OpDelProp:
 		objVal := v.pop()
 		if objVal.Kind != KindObj {
-			return Exit{}, v.deletePrimitive(objVal, Atom(op.A)), execThrow
+			return v.throwOp(v.deletePrimitive(objVal, Atom(op.A)))
 		}
 		r := v.deleteObjProp(objVal.Obj, Atom(op.A))
 		if r.IsErr {
-			return Exit{}, r.Err, execThrow
+			return v.throwOp(r.Err)
 		}
 		v.push(r.Value)
 	case OpGetElem:
@@ -1794,7 +1815,7 @@ func (v *Vm) execObjOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		key := v.pop()
 		objVal := v.pop()
 		if errVal, status := v.execSetElem(objVal, key, val); status != execContinue {
-			return Exit{}, errVal, execThrow
+			return v.throwOp(errVal)
 		}
 		if op.Code == OpSetElem {
 			v.push(val)
@@ -1805,14 +1826,14 @@ func (v *Vm) execObjOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		objVal := v.pop()
 		a, errVal := v.propKey(key)
 		if errVal != nil {
-			return Exit{}, *errVal, execThrow
+			return v.throwOp(*errVal)
 		}
 		if objVal.Kind != KindObj {
-			return Exit{}, v.deletePrimitive(objVal, a), execThrow
+			return v.throwOp(v.deletePrimitive(objVal, a))
 		}
 		r := v.deleteObjProp(objVal.Obj, a)
 		if r.IsErr {
-			return Exit{}, r.Err, execThrow
+			return v.throwOp(r.Err)
 		}
 		v.push(r.Value)
 	case OpDefineField:
@@ -1824,7 +1845,7 @@ func (v *Vm) execObjOp(f *Frame, op Op) (Exit, Value, execStatus) {
 	case OpDefineMethod:
 		if op.Flags&MethodClass != 0 {
 			if errVal, ok := v.defineClassMethod(Atom(op.A), op.Flags); !ok {
-				return Exit{}, errVal, execThrow
+				return v.throwOp(errVal)
 			}
 			break
 		}
@@ -1845,7 +1866,7 @@ func (v *Vm) execObjOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		key := v.pop()
 		objVal := v.top()
 		if errVal, status := v.execSetElem(objVal, key, val); status != execContinue {
-			return Exit{}, errVal, execThrow
+			return v.throwOp(errVal)
 		}
 	case OpConcat:
 		n := int(op.A)
@@ -1854,7 +1875,7 @@ func (v *Vm) execObjOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		for i := 0; i < n; i++ {
 			s, errVal := v.toStringText(v.Stack[start+i])
 			if errVal != nil {
-				return Exit{}, *errVal, execThrow
+				return v.throwOp(*errVal)
 			}
 			parts[i] = v.Atoms.Alloc(s)
 		}
@@ -1863,15 +1884,15 @@ func (v *Vm) execObjOp(f *Frame, op Op) (Exit, Value, execStatus) {
 	case OpTemplate:
 		v.push(v.templateObject(int(op.A)))
 	}
-	return Exit{}, UndefValue(), execContinue
+	return execContinue
 }
 
 // execGetProp reads property key from objVal, using an inline cache slot when available.
-func (v *Vm) execGetProp(f *Frame, objVal Value, key Atom, icIdx int) (Exit, Value, execStatus) {
+func (v *Vm) execGetProp(f *Frame, objVal Value, key Atom, icIdx int) execStatus {
 	// Nullish receivers throw; other primitives read string length or their
 	// realm prototype with the primitive as the getter's receiver.
 	if objVal.Kind == KindUndef || objVal.Kind == KindNull {
-		return Exit{}, v.nullishRead(objVal, v.atomText(key)), execThrow
+		return v.throwOp(v.nullishRead(objVal, v.atomText(key)))
 	}
 	if objVal.Kind != KindObj {
 		return v.execGetPrimitive(objVal, key)
@@ -1881,17 +1902,17 @@ func (v *Vm) execGetProp(f *Frame, objVal Value, key Atom, icIdx int) (Exit, Val
 	obj := v.Heap.Get(objVal.Obj)
 	if obj.Kind == ObjArray && key == v.Names.Length {
 		v.push(NumValue(float64(v.arrayLen(obj))))
-		return Exit{}, UndefValue(), execContinue
+		return execContinue
 	}
 	if b := typedView(obj); b != nil && key == v.Names.Length {
 		v.push(NumValue(float64(b.Len)))
-		return Exit{}, UndefValue(), execContinue
+		return execContinue
 	}
 	if icIdx >= 0 && icIdx < len(f.Func.ICSlots) {
 		ic := &f.Func.ICSlots[icIdx]
 		if ic.Shape != 0 && ic.Shape == obj.Shape && int(ic.Index) < len(obj.Props.List) && isDataProp(&obj.Props.List[ic.Index]) {
 			v.push(obj.Props.List[ic.Index].Value)
-			return Exit{}, UndefValue(), execContinue
+			return execContinue
 		}
 		if obj.Kind == ObjOrdinary && obj.Shape != 0 {
 			for i := range obj.Props.List {
@@ -1899,17 +1920,17 @@ func (v *Vm) execGetProp(f *Frame, objVal Value, key Atom, icIdx int) (Exit, Val
 					ic.Shape = obj.Shape
 					ic.Index = int32(i)
 					v.push(obj.Props.List[i].Value)
-					return Exit{}, UndefValue(), execContinue
+					return execContinue
 				}
 			}
 		}
 	}
 	r := v.memberRead(objVal.Obj, key)
 	if r.IsErr {
-		return Exit{}, r.Err, execThrow
+		return v.throwOp(r.Err)
 	}
 	v.push(r.Value)
-	return Exit{}, UndefValue(), execContinue
+	return execContinue
 }
 
 // memberRead reads member key of object id for a member expression: a
@@ -1964,23 +1985,23 @@ func (v *Vm) isStringData(val Value, key Atom) bool {
 
 // execGetPrimitive pushes property key of primitive val: a string's length,
 // or the property its realm prototype gives with val as the receiver.
-func (v *Vm) execGetPrimitive(val Value, key Atom) (Exit, Value, execStatus) {
+func (v *Vm) execGetPrimitive(val Value, key Atom) execStatus {
 	// A string's length is its UTF-16 unit count.
 	if val.Kind == KindStr && key == v.Names.Length {
 		v.push(NumValue(float64(UnitLen(v.Atoms.Get(val.Str)))))
-		return Exit{}, UndefValue(), execContinue
+		return execContinue
 	}
 	proto := v.ProtoOf(val)
 	if proto == NoID {
 		v.push(UndefValue())
-		return Exit{}, UndefValue(), execContinue
+		return execContinue
 	}
 	r := v.getProp(proto, key, val)
 	if r.IsErr {
-		return Exit{}, r.Err, execThrow
+		return v.throwOp(r.Err)
 	}
 	v.push(r.Value)
-	return Exit{}, UndefValue(), execContinue
+	return execContinue
 }
 
 // propKey converts val to a property key atom (ToPropertyKey): a symbol keys
@@ -2010,10 +2031,10 @@ func (v *Vm) propKey(val Value) (Atom, *Value) {
 }
 
 // execGetElem reads an indexed element or computed property from objVal.
-func (v *Vm) execGetElem(objVal, key Value) (Exit, Value, execStatus) {
+func (v *Vm) execGetElem(objVal, key Value) execStatus {
 	// Nullish receivers throw; strings index by UTF-16 code unit.
 	if objVal.Kind == KindUndef || objVal.Kind == KindNull {
-		return Exit{}, v.nullishRead(objVal, v.keyMessage(key)), execThrow
+		return v.throwOp(v.nullishRead(objVal, v.keyMessage(key)))
 	}
 	if objVal.Kind == KindStr {
 		// A string reads its length or a code unit by numeric or canonical index key.
@@ -2022,7 +2043,7 @@ func (v *Vm) execGetElem(objVal, key Value) (Exit, Value, execStatus) {
 		if !ok || key.Kind != KindNum {
 			a, thrown := v.propKey(key)
 			if thrown != nil {
-				return Exit{}, *thrown, execThrow
+				return v.throwOp(*thrown)
 			}
 			if idx, ok = arrayIndex(v.Atoms.Text(a)); !ok || IsSymbolAtom(a) {
 				return v.execGetPrimitive(objVal, a)
@@ -2033,12 +2054,12 @@ func (v *Vm) execGetElem(objVal, key Value) (Exit, Value, execStatus) {
 		} else {
 			v.push(UndefValue())
 		}
-		return Exit{}, UndefValue(), execContinue
+		return execContinue
 	}
 	if objVal.Kind != KindObj {
 		a, thrown := v.propKey(key)
 		if thrown != nil {
-			return Exit{}, *thrown, execThrow
+			return v.throwOp(*thrown)
 		}
 		return v.execGetPrimitive(objVal, a)
 	}
@@ -2052,27 +2073,27 @@ func (v *Vm) execGetElem(objVal, key Value) (Exit, Value, execStatus) {
 			} else {
 				v.push(UndefValue())
 			}
-			return Exit{}, UndefValue(), execContinue
+			return execContinue
 		}
 	}
 	if b := typedView(obj); b != nil && key.Kind == KindNum {
 		if idx, ok := FastIndex(key.Num); ok {
 			v.push(v.typedGet(objVal.Obj, b, idx))
-			return Exit{}, UndefValue(), execContinue
+			return execContinue
 		}
 	}
 
 	// Convert the key and read the property through the generic lookup.
 	a, errVal := v.propKey(key)
 	if errVal != nil {
-		return Exit{}, *errVal, execThrow
+		return v.throwOp(*errVal)
 	}
 	r := v.memberRead(objVal.Obj, a)
 	if r.IsErr {
-		return Exit{}, r.Err, execThrow
+		return v.throwOp(r.Err)
 	}
 	v.push(r.Value)
-	return Exit{}, UndefValue(), execContinue
+	return execContinue
 }
 
 // execSetElem writes an indexed element or computed property on objVal.
@@ -2282,7 +2303,7 @@ func (v *Vm) templateObject(i int) Value {
 }
 
 // execCallOp handles closure creation, calls, constructors, returns, and frame accessors.
-func (v *Vm) execCallOp(f *Frame, op Op) (Exit, Value, execStatus) {
+func (v *Vm) execCallOp(f *Frame, op Op) execStatus {
 	switch op.Code {
 	case OpClosure:
 		v.push(v.makeClosure(f, op.A))
@@ -2290,7 +2311,7 @@ func (v *Vm) execCallOp(f *Frame, op Op) (Exit, Value, execStatus) {
 		// A derived constructor's this is uninitialized until super() binds it.
 		this := v.Stack[f.Base+1]
 		if this.Kind == KindUninit {
-			return Exit{}, v.ReferenceError(thisBeforeSuper), execThrow
+			return v.throwOp(v.ReferenceError(thisBeforeSuper))
 		}
 		v.push(this)
 	case OpCallee:
@@ -2308,10 +2329,10 @@ func (v *Vm) execCallOp(f *Frame, op Op) (Exit, Value, execStatus) {
 	case OpReturn:
 		val := v.pop()
 		if exit, done := v.finishFrame(val); done {
-			return exit, UndefValue(), execExit
+			return v.exitOp(exit)
 		}
 	}
-	return Exit{}, UndefValue(), execContinue
+	return execContinue
 }
 
 // makeClosure instantiates a closure for prototype index idx, capturing upvalues from f.
@@ -2365,17 +2386,17 @@ func (v *Vm) makeClosure(f *Frame, idx uint32) Value {
 }
 
 // execCallInstruction invokes the callee on the stack with argc arguments.
-func (v *Vm) execCallInstruction(argc int) (Exit, Value, execStatus) {
+func (v *Vm) execCallInstruction(argc int) execStatus {
 	// Charge call fuel and locate the callee and receiver on the operand stack.
 	if r := v.tick(); r.IsErr {
-		return Exit{}, r.Err, execThrow
+		return v.throwOp(r.Err)
 	}
 	fpos := len(v.Stack) - argc - 2
 	callee := v.Stack[fpos]
 	thisVal := v.Stack[fpos+1]
 	if callee.Kind != KindObj {
 		v.Stack = v.Stack[:fpos]
-		return Exit{}, v.notAFunction(), execThrow
+		return v.throwOp(v.notAFunction())
 	}
 
 	// Push a closure frame directly, or invoke native/bound/namespace callees.
@@ -2384,19 +2405,19 @@ func (v *Vm) execCallInstruction(argc int) (Exit, Value, execStatus) {
 	case ObjClosure:
 		if r := v.pushClosureFrame(callee.Obj, fpos, argc, false, false); r.IsErr {
 			v.Stack = v.Stack[:fpos]
-			return Exit{}, r.Err, execThrow
+			return v.throwOp(r.Err)
 		}
-		return Exit{}, UndefValue(), execContinue
+		return execContinue
 	case ObjNative:
 		args := make([]Value, argc)
 		copy(args, v.Stack[fpos+2:])
 		v.Stack = v.Stack[:fpos]
 		r := v.callNative(obj.Native.Fn, callee.Obj, thisVal, args)
 		if r.IsErr {
-			return Exit{}, r.Err, execThrow
+			return v.throwOp(r.Err)
 		}
 		v.push(r.Value)
-		return Exit{}, UndefValue(), execContinue
+		return execContinue
 	case ObjBound, ObjNamespace:
 		// Bound functions and host namespaces dispatch through Call.
 		args := make([]Value, argc)
@@ -2404,18 +2425,18 @@ func (v *Vm) execCallInstruction(argc int) (Exit, Value, execStatus) {
 		v.Stack = v.Stack[:fpos]
 		r := v.Call(callee, thisVal, args)
 		if r.IsErr {
-			return Exit{}, r.Err, execThrow
+			return v.throwOp(r.Err)
 		}
 		v.push(r.Value)
-		return Exit{}, UndefValue(), execContinue
+		return execContinue
 	default:
 		v.Stack = v.Stack[:fpos]
-		return Exit{}, v.notAFunction(), execThrow
+		return v.throwOp(v.notAFunction())
 	}
 }
 
 // execNewInstruction constructs a new object and invokes the constructor on the stack.
-func (v *Vm) execNewInstruction(argc int) (Exit, Value, execStatus) {
+func (v *Vm) execNewInstruction(argc int) execStatus {
 	// Take the constructor and its arguments off the stack and construct.
 	fpos := len(v.Stack) - argc - 1
 	callee := v.Stack[fpos]
@@ -2426,10 +2447,10 @@ func (v *Vm) execNewInstruction(argc int) (Exit, Value, execStatus) {
 	// Run the construction, throwing its error or pushing the new object.
 	r := v.construct(callee, args)
 	if r.IsErr {
-		return Exit{}, r.Err, execThrow
+		return v.throwOp(r.Err)
 	}
 	v.push(r.Value)
-	return Exit{}, UndefValue(), execContinue
+	return execContinue
 }
 
 // finishFrame pops the current frame and delivers its return value to the caller or generator.
