@@ -726,43 +726,27 @@ func Base64Encode(data []byte) string {
 // wherever they appear, and leftover bits of an incomplete final group are dropped. It fails
 // only on a byte outside the standard alphabet.
 func Base64Decode(text string) ([]byte, bool) {
-	// Skip whitespace and padding and collect the bytes of each full group of
-	// bits.
-	out := make([]byte, 0, len(text)/4*3)
-	var n uint32
-	bits := 0
-	for i := 0; i < len(text); i++ {
-		c := text[i]
-		if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '=' {
-			continue
+	// Drop whitespace and padding anywhere, then drop a lone trailing symbol
+	// whose six bits cannot complete a byte once it is known to be valid.
+	cleaned := strings.Map(func(r rune) rune {
+		if r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f' || r == '=' {
+			return -1
 		}
-		v, ok := base64Value(c)
-		if !ok {
+		return r
+	}, text)
+	if len(cleaned)%4 == 1 {
+		last := cleaned[len(cleaned)-1:]
+		if _, err := base64.RawStdEncoding.DecodeString(last + "A"); err != nil {
 			return nil, false
 		}
-		n = n<<6 | v
-		bits += 6
-		if bits >= 8 {
-			bits -= 8
-			out = append(out, byte(n>>bits))
-		}
+		cleaned = cleaned[:len(cleaned)-1]
+	}
+
+	// The unpadded decoder rejects bytes outside the alphabet and, outside
+	// strict mode, discards the bits of an incomplete final group.
+	out, err := base64.RawStdEncoding.DecodeString(cleaned)
+	if err != nil {
+		return nil, false
 	}
 	return out, true
-}
-
-func base64Value(c byte) (uint32, bool) {
-	switch {
-	case c >= 'A' && c <= 'Z':
-		return uint32(c - 'A'), true
-	case c >= 'a' && c <= 'z':
-		return uint32(c-'a') + 26, true
-	case c >= '0' && c <= '9':
-		return uint32(c-'0') + 52, true
-	case c == '+':
-		return 62, true
-	case c == '/':
-		return 63, true
-	default:
-		return 0, false
-	}
 }

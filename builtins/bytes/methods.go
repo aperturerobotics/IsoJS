@@ -935,7 +935,7 @@ func uint8ToBase64(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value,
 	if err != nil {
 		return vm.Undef(), err
 	}
-	return m.StrVal(Base64Encode(b.Data(m), url, pad)), nil
+	return m.StrVal(vm.Base64Encode(b.Data(m), url, pad)), nil
 }
 
 func uint8ToHex(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
@@ -943,7 +943,7 @@ func uint8ToHex(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error
 	if err != nil {
 		return vm.Undef(), err
 	}
-	return m.StrVal(HexEncode(b.Data(m))), nil
+	return m.StrVal(vm.HexEncode(b.Data(m))), nil
 }
 
 func makeReadWritten(m *vm.VM, read, written int) vm.Value {

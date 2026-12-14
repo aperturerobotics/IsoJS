@@ -1,6 +1,7 @@
 package bytes
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"slices"
@@ -9,48 +10,6 @@ import (
 
 	"github.com/aperturerobotics/isojs/vm"
 )
-
-const (
-	b64Std = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-	b64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-	hexLo  = "0123456789abcdef"
-)
-
-// Base64Encode encodes data in standard or URL-safe base64, with optional '=' padding.
-func Base64Encode(data []byte, url bool, pad bool) string {
-	// Select alphabet and preallocate output builder.
-	table := b64Std
-	if url {
-		table = b64URL
-	}
-	var out strings.Builder
-	out.Grow(((len(data) + 2) / 3) * 4)
-
-	// Encode 3-byte chunks into 4 base64 characters.
-	for i := 0; i < len(data); i += 3 {
-		rem := len(data) - i
-		n := uint32(data[i]) << 16
-		if rem > 1 {
-			n |= uint32(data[i+1]) << 8
-		}
-		if rem > 2 {
-			n |= uint32(data[i+2])
-		}
-		out.WriteByte(table[(n>>18)&63])
-		out.WriteByte(table[(n>>12)&63])
-		if rem > 1 {
-			out.WriteByte(table[(n>>6)&63])
-		} else if pad {
-			out.WriteByte('=')
-		}
-		if rem > 2 {
-			out.WriteByte(table[n&63])
-		} else if pad {
-			out.WriteByte('=')
-		}
-	}
-	return out.String()
-}
 
 func b64Val(r rune, urlMode int) (uint32, bool) {
 	// urlMode: -1 = either, 0 = standard only, 1 = URL only.
@@ -76,51 +35,25 @@ func b64Val(r rune, urlMode int) (uint32, bool) {
 
 // Base64Decode implements WHATWG forgiving-base64 decoding (used by atob).
 func Base64Decode(text string) ([]byte, bool) {
-	// Strip ASCII whitespace and optional trailing '=' padding.
-	cleaned := make([]rune, 0, len(text))
-	for _, r := range text {
+	// Strip ASCII whitespace and up to two '=' that end a whole quantum.
+	cleaned := strings.Map(func(r rune) rune {
 		if r == ' ' || r == '\t' || r == '\n' || r == '\f' || r == '\r' {
-			continue
+			return -1
 		}
-		cleaned = append(cleaned, r)
+		return r
+	}, text)
+	if len(cleaned)%4 == 0 {
+		cleaned = strings.TrimSuffix(cleaned, "=")
+		cleaned = strings.TrimSuffix(cleaned, "=")
 	}
-	if len(cleaned)%4 == 0 && len(cleaned) > 0 && cleaned[len(cleaned)-1] == '=' {
-		cleaned = cleaned[:len(cleaned)-1]
-		if len(cleaned) > 0 && cleaned[len(cleaned)-1] == '=' {
-			cleaned = cleaned[:len(cleaned)-1]
-		}
-	}
-	if len(cleaned)%4 == 1 {
+
+	// The unpadded decoder rejects stray '=' and non-alphabet bytes and,
+	// outside strict mode, discards the trailing bits as the spec does.
+	out, err := base64.RawStdEncoding.DecodeString(cleaned)
+	if err != nil {
 		return nil, false
 	}
-
-	// Accumulate 6-bit groups into output bytes.
-	out := make([]byte, 0, len(cleaned)*3/4)
-	var acc uint32
-	bits := 0
-	for _, r := range cleaned {
-		v, ok := b64Val(r, 0)
-		if !ok {
-			return nil, false
-		}
-		acc = (acc << 6) | v
-		bits += 6
-		if bits >= 8 {
-			bits -= 8
-			out = append(out, byte(acc>>bits))
-		}
-	}
 	return out, true
-}
-
-// HexEncode encodes data as a lowercase hexadecimal string.
-func HexEncode(data []byte) string {
-	out := make([]byte, len(data)*2)
-	for i, b := range data {
-		out[i*2] = hexLo[b>>4]
-		out[i*2+1] = hexLo[b&0x0F]
-	}
-	return string(out)
 }
 
 // DecodeChunk decodes chunk with d's options as psychoscript's
@@ -292,7 +225,7 @@ func btoaFn(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 		}
 		raw = append(raw, byte(r))
 	}
-	return m.StrVal(Base64Encode(raw, false, true)), nil
+	return m.StrVal(vm.Base64Encode(raw, false, true)), nil
 }
 
 func textEncoderCtor(proto vm.ID) vm.HostFn {

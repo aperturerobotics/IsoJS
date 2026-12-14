@@ -47,7 +47,7 @@ func cryptoRandomUUID(m *vm.VM, _ vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, er
 	b[8] = b[8]&0x3f | 0x80
 
 	// Group the hex digits 8-4-4-4-12.
-	h := jsbytes.HexEncode(b)
+	h := vm.HexEncode(b)
 	return jsText(m, h[0:8]+"-"+h[8:12]+"-"+h[12:16]+"-"+h[16:20]+"-"+h[20:32]), nil
 }
 

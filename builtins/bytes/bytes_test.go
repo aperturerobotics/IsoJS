@@ -237,3 +237,32 @@ func TestAtobBtoa(t *testing.T) {
 		}
 	}
 }
+
+func TestBase64DecodeForgiving(t *testing.T) {
+	// Expectations follow the WHATWG forgiving-base64 decode algorithm.
+	cases := []struct {
+		in   string
+		want string
+		ok   bool
+	}{
+		{"", "", true},
+		{"YQ==", "a", true},
+		{"YQ", "a", true},
+		{" Y Q\t=\n= ", "a", true},
+		{"YR==", "a", true},
+		{"YWJj", "abc", true},
+		{"YQ=", "", false},
+		{"YQ===", "", false},
+		{"Y=Q=", "", false},
+		{"Y", "", false},
+		{"YWJjZ", "", false},
+		{"YW-j", "", false},
+		{"éééé", "", false},
+	}
+	for _, c := range cases {
+		got, ok := Base64Decode(c.in)
+		if ok != c.ok || (ok && string(got) != c.want) {
+			t.Errorf("Base64Decode(%q) = %q, %v; want %q, %v", c.in, got, ok, c.want, c.ok)
+		}
+	}
+}
