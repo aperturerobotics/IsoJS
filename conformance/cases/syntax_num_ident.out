@@ -1,0 +1,1 @@
+!! syntax 1:9 SyntaxError: Identifier directly after number. Code must be plain JavaScript written as a program body.\n    at <program>:1:9\n\n> 1 | return 3in [];\n    |         ^

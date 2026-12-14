@@ -85,12 +85,12 @@ func TestCompileSyntaxErrorNamesTokenAndShowsSource(t *testing.T) {
 		code string
 		want string
 	}{
-		{"return 1 +", "SyntaxError: Unexpected end of input"},
-		{"x = 1 'a'", "SyntaxError: Unexpected string"},
-		{"x = 1 2", "SyntaxError: Unexpected number"},
-		{"x = 1 if", "SyntaxError: Unexpected token 'if'"},
-		{"x = 1 été", "SyntaxError: Unexpected identifier 'été'"},
-		{"a ) b", "SyntaxError: Unexpected token ')'"},
+		{"return 1 +", "SyntaxError: Unexpected end of input. Code must be plain JavaScript written as a program body."},
+		{"x = 1 'a'", "SyntaxError: Unexpected string. Code must be plain JavaScript written as a program body."},
+		{"x = 1 2", "SyntaxError: Unexpected number. Code must be plain JavaScript written as a program body."},
+		{"x = 1 if", "SyntaxError: Unexpected token 'if'. Code must be plain JavaScript written as a program body."},
+		{"x = 1 été", "SyntaxError: Unexpected identifier 'été'. Code must be plain JavaScript written as a program body."},
+		{"a ) b", "SyntaxError: Unexpected token ')'. Code must be plain JavaScript written as a program body."},
 	}
 	for _, c := range cases {
 		_, diag := e.Compile(c.code)
@@ -104,7 +104,7 @@ func TestCompileSyntaxErrorNamesTokenAndShowsSource(t *testing.T) {
 
 	// A located parse error ends with the frame line and the source lines around it.
 	_, diag := e.Compile("const a = 1\nconst b = 2\nreturn a +* b")
-	want := "SyntaxError: Unexpected token '*'\n    at <program>:3:11\n\n  2 | const b = 2\n> 3 | return a +* b\n    |           ^"
+	want := "SyntaxError: Unexpected token '*'. Code must be plain JavaScript written as a program body.\n    at <program>:3:11\n\n  2 | const b = 2\n> 3 | return a +* b\n    |           ^"
 	if diag == nil || diag.Message != want || diag.Line == nil || *diag.Line != 3 || *diag.Column != 11 {
 		t.Fatalf("Compile diagnostic = %+v, want %q at 3:11", diag, want)
 	}

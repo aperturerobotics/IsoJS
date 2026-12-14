@@ -1,0 +1,1 @@
+!! syntax 1:18 SyntaxError: Classes can't have a field named 'constructor'. Code must be plain JavaScript written as a program body.\n    at <program>:1:18\n\n> 1 | class A { static constructor = 1; }\n    |                  ^

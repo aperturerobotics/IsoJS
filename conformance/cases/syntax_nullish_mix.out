@@ -1,1 +1,1 @@
-!! syntax
+!! syntax 1:18 SyntaxError: Logical expressions and coalesce expressions cannot be mixed. Wrap either by parentheses. Code must be plain JavaScript written as a program body.\n    at <program>:1:18\n\n> 1 | return null ?? 1 || 2;\n    |                  ^

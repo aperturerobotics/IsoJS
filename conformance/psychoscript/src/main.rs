@@ -76,10 +76,13 @@ fn normalize(outcome: &Outcome) -> String {
 }
 
 /// failure names a failed run: the thrown error's name, `value` for a thrown non-error, or the limit or phase that
-/// stopped it.
+/// stopped it. A syntax failure also gives its location and message, the text a host shows the model.
 fn failure(diag: &Diagnostic) -> String {
     match &diag.kind {
-        DiagnosticKind::ParseError | DiagnosticKind::UnsupportedSyntax => "syntax".into(),
+        DiagnosticKind::ParseError | DiagnosticKind::UnsupportedSyntax => {
+            let at = diag.location.map(|(l, c)| format!("{l}:{c}")).unwrap_or_else(|| "-".into());
+            format!("syntax {at} {}", diag.message_lossy().replace('\n', "\\n"))
+        }
         DiagnosticKind::TimeoutExceeded => "timeout".into(),
         DiagnosticKind::ExecutionFailure => error_name(&diag.message_lossy()),
         other => format!("{other:?}"),

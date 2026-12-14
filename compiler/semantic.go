@@ -176,7 +176,9 @@ func (a *analyzer) declare(scopeID int, name string, kind VarKind, pos uint32, i
 		if kind != VarKindVar || prev.kind != VarKindVar {
 			if !isFuncDecl || !prev.isFuncDecl {
 				if a.info.err == nil {
-					a.info.err = parseErrorAt("Identifier '"+name+"' has already been declared", pos)
+					// Hoisting declares out of source order; acorn reports the
+					// later declaration.
+					a.info.err = parseErrorAt("Identifier '"+name+"' has already been declared", max(pos, prev.declPos))
 				}
 			}
 		}
@@ -261,6 +263,8 @@ func (a *analyzer) hoistStmts(stmts []Stmt, scopeID int) {
 			}
 		case *WhileStmt:
 			a.hoistVarsStmt(s.Body, scopeID)
+		case *WithStmt:
+			a.hoistVarsStmt(s.Body, scopeID)
 		case *DoWhileStmt:
 			a.hoistVarsStmt(s.Body, scopeID)
 		case *ForStmt:
@@ -318,6 +322,8 @@ func (a *analyzer) hoistVarsStmt(st Stmt, scopeID int) {
 			a.hoistVarsStmt(s.Alt, scopeID)
 		}
 	case *WhileStmt:
+		a.hoistVarsStmt(s.Body, scopeID)
+	case *WithStmt:
 		a.hoistVarsStmt(s.Body, scopeID)
 	case *DoWhileStmt:
 		a.hoistVarsStmt(s.Body, scopeID)
@@ -476,6 +482,9 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 	case *WhileStmt:
 		a.visitExpr(s.Test, scopeID)
 		a.visitStmt(s.Body, scopeID)
+	case *WithStmt:
+		a.visitExpr(s.Object, scopeID)
+		a.visitStmt(s.Body, scopeID)
 	case *DoWhileStmt:
 		a.visitStmt(s.Body, scopeID)
 		a.visitExpr(s.Test, scopeID)
@@ -595,7 +604,7 @@ func (a *analyzer) declareImport(scopeID int, id *IdentPattern) {
 		prev := &a.info.symbols[existing]
 		if prev.isImport || prev.isFuncDecl {
 			if a.info.err == nil {
-				a.info.err = parseErrorAt("Identifier '"+id.Name+"' has already been declared", id.Sp.Start)
+				a.info.err = parseErrorAt("Identifier '"+id.Name+"' has already been declared", max(id.Sp.Start, prev.declPos))
 			}
 			return
 		}
@@ -689,6 +698,8 @@ func (a *analyzer) annexStmt(st Stmt, fnScope int, moved map[string]symID, sub b
 			a.annexStmt(s.Alt, fnScope, moved, true)
 		}
 	case *WhileStmt:
+		a.annexStmt(s.Body, fnScope, moved, true)
+	case *WithStmt:
 		a.annexStmt(s.Body, fnScope, moved, true)
 	case *DoWhileStmt:
 		a.annexStmt(s.Body, fnScope, moved, true)

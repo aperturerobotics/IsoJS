@@ -10,6 +10,9 @@ type VarDecl struct {
 	Declare bool
 	// Decls lists the declarators in source order.
 	Decls []VarDeclarator
+	// Using marks a using or await using declaration. psychoscript parses
+	// these but disposes nothing, so one binds as a const.
+	Using bool
 }
 
 // Span returns the source span of the node.

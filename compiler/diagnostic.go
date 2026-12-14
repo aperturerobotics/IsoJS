@@ -28,6 +28,32 @@ const codeFrameWidth = 120
 // codeFrameEllipsis marks a code frame line cut short.
 const codeFrameEllipsis = '…'
 
+// nextTokenStart returns the offset of the first token at or after at,
+// skipping white space, line terminators and comments.
+func nextTokenStart(src string, at uint32) uint32 {
+	i := int(at)
+	for i < len(src) {
+		r, size := utf8.DecodeRuneInString(src[i:])
+		switch {
+		case r == ' ' || r == '\t' || r == '\v' || r == '\f' || r == '\uFEFF' || isLineTerm(r) || unicode.Is(unicode.Zs, r):
+			i += size
+		case strings.HasPrefix(src[i:], "//"):
+			for i < len(src) && src[i] != '\n' && src[i] != '\r' {
+				i++
+			}
+		case strings.HasPrefix(src[i:], "/*"):
+			end := strings.Index(src[i+2:], "*/")
+			if end < 0 {
+				return uint32(len(src))
+			}
+			i += end + 4
+		default:
+			return uint32(i)
+		}
+	}
+	return uint32(i)
+}
+
 // unexpectedToken names what the parser found unexpected at byte offset at the way V8 does, so a reader can tell
 // which token a generic "Unexpected token" means: a string, template, number, keyword, identifier, or punctuator.
 func unexpectedToken(src string, at uint32) string {

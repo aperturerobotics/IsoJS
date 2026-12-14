@@ -1,0 +1,1 @@
+!! syntax 1:8 SyntaxError: Unexpected identifier 'let'. Code must be plain JavaScript written as a program body.\n    at <program>:1:8\n\n> 1 | if (1) let\n    |        ^

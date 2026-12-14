@@ -72,10 +72,10 @@ func (c *bytecodeCompiler) compileClass(name string, super Expr, members []Class
 	for i := range members {
 		switch {
 		case members[i].Kind == ClassStaticBlock:
-			c.emit(Op{Code: OpThrowUnsupported, A: uint32(c.atom(staticBlockUnsupported))})
+			c.emitAt(members[i].Sp.Start, Op{Code: OpThrowUnsupported, A: uint32(c.atom(staticBlockUnsupported))})
 			return nil
 		case members[i].Private:
-			c.emit(Op{Code: OpThrowUnsupported, A: uint32(c.atom(privateUnsupported))})
+			c.emitAt(members[i].Sp.Start, Op{Code: OpThrowUnsupported, A: uint32(c.atom(privateUnsupported))})
 			return nil
 		}
 	}
@@ -349,4 +349,10 @@ func (c *bytecodeCompiler) emitSuperRead(m *MemberExpr, keep uint8) *CompileErro
 	}
 	c.emit(Op{Code: OpGetSuper, A: key, Flags: flags | keep})
 	return nil
+}
+
+// syntaxUnsupported is the failure for a statement kind psychoscript parses
+// but does not run, named by its ESTree kind.
+func syntaxUnsupported(kind string) string {
+	return "Syntax '" + kind + "' is not supported. " + SupportedSyntax
 }

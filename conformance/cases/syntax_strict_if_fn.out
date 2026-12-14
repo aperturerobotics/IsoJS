@@ -1,0 +1,1 @@
+!! syntax 1:22 SyntaxError: Unexpected token 'function'. Code must be plain JavaScript written as a program body.\n    at <program>:1:22\n\n> 1 | 'use strict'; if (1) function f() {}\n    |                      ^

@@ -1,1 +1,1 @@
-!! syntax
+!! syntax 1:19 SyntaxError: Setter cannot use rest params. Code must be plain JavaScript written as a program body.\n    at <program>:1:19\n\n> 1 | const o = { set x(...a) {} };\n    |                   ^

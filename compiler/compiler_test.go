@@ -507,9 +507,10 @@ func TestTypeScriptErasureAndRejections(t *testing.T) {
 		}
 	}
 
-	// Unsupported JS syntax: the with statement fails to compile.
-	if _, err := Compile("with (obj) { a = 1; }", false, atoms); err == nil || err.Kind != DiagnosticUnsupportedSyntax {
-		t.Fatalf("expected UnsupportedSyntax for with statement, got %+v", err)
+	// A sloppy with statement compiles and throws UnsupportedSyntax when it
+	// runs, as psychoscript reports it.
+	if _, err := Compile("with (obj) { a = 1; }", false, atoms); err != nil {
+		t.Fatalf("with statement: got %+v, want a runtime throw", err)
 	}
 
 	// A declared private name compiles and throws only when it runs, as in
@@ -762,15 +763,15 @@ func TestLabeledBreakAndContinue(t *testing.T) {
 	// Continue targeting a non-loop label is illegal.
 	atoms := NewStrings()
 	_, err := Compile("function f() { lbl: { continue lbl; } }", false, atoms)
-	if err == nil || err.Kind != DiagnosticParseError || !strings.Contains(err.Message, "Illegal continue statement") {
-		t.Fatalf("expected illegal continue for non-loop label, got %+v", err)
+	if err == nil || err.Kind != DiagnosticParseError || !strings.Contains(err.Message, "Unsyntactic continue") {
+		t.Fatalf("expected unsyntactic continue for non-loop label, got %+v", err)
 	}
 	// Break to an unknown label is rejected.
 	if _, err := Compile("function f() { while (1) { break nope; } }", false, atoms); err == nil {
 		t.Fatalf("expected error for unknown break label")
 	}
 	_, err = Compile("break;", false, atoms)
-	if err == nil || !strings.Contains(err.Message, "Illegal break statement") || err.Offset == nil {
+	if err == nil || !strings.Contains(err.Message, "Unsyntactic break") || err.Offset == nil {
 		t.Fatalf("expected illegal break message with offset, got %+v", err)
 	}
 }
@@ -1558,9 +1559,10 @@ func TestCalleeAndCheckAssignment(t *testing.T) {
 		e    Expr
 		want string
 	}{
-		{&NumLit{Val: 1, Sp: Span{Start: 4}}, "SyntaxError: Invalid left-hand side in assignment"},
-		{&CallExpr{Callee: id, Sp: Span{Start: 4}}, "SyntaxError: Invalid left-hand side in assignment"},
-		{&ThisExpr{Sp: Span{Start: 4}}, "SyntaxError: Invalid left-hand side in assignment"},
+		{&NumLit{Val: 1, Sp: Span{Start: 4}}, "SyntaxError: Assigning to rvalue. Code must be plain JavaScript written as a program body."},
+		{&CallExpr{Callee: id, Sp: Span{Start: 4}}, "SyntaxError: Assigning to rvalue. Code must be plain JavaScript written as a program body."},
+		{&ThisExpr{Sp: Span{Start: 4}}, "SyntaxError: Assigning to rvalue. Code must be plain JavaScript written as a program body."},
+		{&ChainExpr{Expr: id, Sp: Span{Start: 4}}, "SyntaxError: Optional chaining cannot appear in left-hand side. Code must be plain JavaScript written as a program body."},
 	}
 	for _, tc := range invalid {
 		err := CheckAssignment(tc.e)
@@ -1572,14 +1574,11 @@ func TestCalleeAndCheckAssignment(t *testing.T) {
 			t.Fatalf("CheckAssignmentAt(%T, 17) = %+v", tc.e, err)
 		}
 	}
-	if err := CheckAssignmentAt(nil, 9); err == nil || *err.Offset != 9 || err.Message != "SyntaxError: Invalid left-hand side in assignment" {
+	if err := CheckAssignmentAt(nil, 9); err == nil || *err.Offset != 9 || err.Message != "SyntaxError: Assigning to rvalue. Code must be plain JavaScript written as a program body." {
 		t.Fatalf("CheckAssignmentAt(nil) = %+v", err)
 	}
-	if parseMessage("SyntaxError: x") != "SyntaxError: x" || parseMessage("x") != "SyntaxError: x" {
+	if parseMessage("SyntaxError: x") != "SyntaxError: x" || parseMessage("x") != "SyntaxError: x. Code must be plain JavaScript written as a program body." {
 		t.Fatalf("parseMessage prefixing")
-	}
-	if err := unsupportedAt("Thing", 2); err.Kind != DiagnosticUnsupportedSyntax || !strings.HasPrefix(err.Message, "Thing is not supported.") || *err.Offset != 2 {
-		t.Fatalf("unsupportedAt: %+v", err)
 	}
 }
 

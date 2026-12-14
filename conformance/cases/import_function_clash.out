@@ -1,1 +1,1 @@
-!! syntax
+!! syntax 2:10 SyntaxError: Identifier 'M' has already been declared. Code must be plain JavaScript written as a program body.\n    at <program>:2:10\n\n  1 | import M from 'Math';\n> 2 | function M() {}\n    |          ^

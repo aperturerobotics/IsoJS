@@ -1,0 +1,1 @@
+!! syntax 2:14 SyntaxError: Unexpected token '*'. Code must be plain JavaScript written as a program body.\n    at <program>:2:14\n\n  1 | if (1) function f() {}\n> 2 | foo: function* g() {}\n    |              ^

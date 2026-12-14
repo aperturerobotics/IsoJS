@@ -1,0 +1,1 @@
+!! syntax 1:22 SyntaxError: Deleting local variable in strict mode. Code must be plain JavaScript written as a program body.\n    at <program>:1:22\n\n> 1 | 'use strict'; let a; delete a;\n    |                      ^

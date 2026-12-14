@@ -1,1 +1,1 @@
-!! syntax
+!! syntax 1:21 SyntaxError: Binding eval in strict mode. Code must be plain JavaScript written as a program body.\n    at <program>:1:21\n\n> 1 | class A { m() { var eval = 1; } }\n    |                     ^

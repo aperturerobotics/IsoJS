@@ -1,0 +1,1 @@
+!! syntax 1:24 SyntaxError: Identifier 'e' has already been declared. Code must be plain JavaScript written as a program body.\n    at <program>:1:24\n\n> 1 | try {} catch (e) { let e; }\n    |                        ^

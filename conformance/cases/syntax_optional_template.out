@@ -1,0 +1,1 @@
+!! syntax 1:4 SyntaxError: Optional chaining cannot appear in the tag of tagged template expressions. Code must be plain JavaScript written as a program body.\n    at <program>:1:4\n\n> 1 | a?.`x`;\n    |    ^

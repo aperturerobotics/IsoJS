@@ -3,6 +3,7 @@ package conformance
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -32,7 +33,8 @@ func RunIsoJS(source string) string {
 	atoms := compiler.NewStrings()
 	prog, cerr := compiler.Compile(source, false, atoms)
 	if cerr != nil {
-		return format(&logs, "!! syntax")
+		d := engine.CompileDiagnostic(source, cerr)
+		return format(&logs, "!! "+syntaxFailure(d.Location, d.Message))
 	}
 	proto, err := engine.AppendProgram(v, prog, atoms)
 	if err != nil {
@@ -85,6 +87,44 @@ func RunIsoJS(source string) string {
 	return format(&logs, "=> "+text)
 }
 
+// syntaxFailure names a syntax failure with its location, or - when it has
+// none, and its message on one line, as the reference runner records it.
+func syntaxFailure(loc *core.Location, msg string) string {
+	at := "-"
+	if loc != nil {
+		at = fmt.Sprintf("%d:%d", loc.Line, loc.Column)
+	}
+	return "syntax " + at + " " + strings.ReplaceAll(msg, "\n", `\n`)
+}
+
+// unsupportedFailure gives a thrown unsupported syntax failure as the
+// reference runner records it: the stack, located at its innermost frame.
+func unsupportedFailure(v *vm.Vm, thrown vm.Value) string {
+	stack := v.GetObj(thrown.Obj, v.Atoms.Intern("stack"))
+	if stack.Kind != vm.KindStr {
+		return syntaxFailure(nil, v.Heap.Get(thrown.Obj).Failure.Message)
+	}
+	text := v.Text(stack.Str)
+	return syntaxFailure(frameLocation(text), text)
+}
+
+// frameLocation reads the <program>:line:column of the first frame in a
+// stack, or nil when it names none.
+func frameLocation(stack string) *core.Location {
+	// The first <program>: names the innermost frame.
+	_, rest, ok := strings.Cut(stack, "<program>:")
+	if !ok {
+		return nil
+	}
+
+	// Read the line and column that follow it.
+	var loc core.Location
+	if _, err := fmt.Sscanf(rest, "%d:%d", &loc.Line, &loc.Column); err != nil {
+		return nil
+	}
+	return &loc
+}
+
 // TimeIsoJS runs source n times on fresh VMs and gives each run's wall time.
 func TimeIsoJS(source string, n int) []time.Duration {
 	out := make([]time.Duration, n)
@@ -115,7 +155,7 @@ func thrownKind(v *vm.Vm, thrown vm.Value) string {
 		case vm.DiagnosticInvalidDataValue:
 			return "InvalidDataValue"
 		case vm.DiagnosticUnsupportedSyntax:
-			return "syntax"
+			return unsupportedFailure(v, thrown)
 		}
 	}
 	name := v.GetObj(thrown.Obj, v.Atoms.Intern("name"))

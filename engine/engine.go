@@ -36,14 +36,14 @@ func (e *Engine) Compile(source string) (core.Compiled, *core.Diagnostic) {
 	}
 	atoms := compiler.NewStrings()
 	if _, err := compiler.Compile(source, false, atoms); err != nil {
-		return core.Compiled{}, compileDiagnostic(source, err)
+		return core.Compiled{}, CompileDiagnostic(source, err)
 	}
 	return core.Compiled{Source: source, Engine: e}, nil
 }
 
-// compileDiagnostic locates a compile error in source and, for a parse error, appends the program frame line and
-// the source lines around it with a caret under the column.
-func compileDiagnostic(source string, err *compiler.CompileError) *core.Diagnostic {
+// CompileDiagnostic locates a compile error in source and, for a parse error, appends the program frame line and
+// the source lines around it with a caret under the column, as psychoscript's compile_diagnostic.
+func CompileDiagnostic(source string, err *compiler.CompileError) *core.Diagnostic {
 	// Errors without an offset (such as empty code) carry no location.
 	d := &core.Diagnostic{Kind: core.DiagnosticSyntax, Message: err.Message}
 	if err.Offset == nil {

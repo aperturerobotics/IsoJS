@@ -1,1 +1,1 @@
-!! syntax
+!! syntax 2:16 SyntaxError: Optional chaining cannot appear in the callee of new expressions. Code must be plain JavaScript written as a program body.\n    at <program>:2:16\n\n  1 | class A {}\n> 2 | const x = new A?.();\n    |                ^

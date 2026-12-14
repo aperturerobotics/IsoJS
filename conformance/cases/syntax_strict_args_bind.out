@@ -1,0 +1,1 @@
+!! syntax 1:26 SyntaxError: Binding arguments in strict mode. Code must be plain JavaScript written as a program body.\n    at <program>:1:26\n\n> 1 | 'use strict'; function f(arguments) {}\n    |                          ^

@@ -1,0 +1,1 @@
+!! syntax 1:18 SyntaxError: Redefinition of __proto__ property. Code must be plain JavaScript written as a program body.\n    at <program>:1:18\n\n> 1 | ({ __proto__: 1, __proto__: 2 });\n    |                  ^

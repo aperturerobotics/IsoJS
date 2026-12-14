@@ -2,7 +2,6 @@
 package compiler
 
 import (
-	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -794,14 +793,13 @@ func CheckAssignment(target Expr) *CompileError {
 
 // CheckAssignmentAt validates that target is a legal assignment target, reporting errors at offset.
 func CheckAssignmentAt(target Expr, offset uint32) *CompileError {
-	if target == nil {
-		return parseErrorAt("Invalid left-hand side in assignment", offset)
-	}
 	switch unwrapParens(target).(type) {
 	case *IdentExpr, *MemberExpr, *ArrayExpr, *ObjectExpr:
 		return nil
+	case *ChainExpr:
+		return parseErrorAt("Optional chaining cannot appear in left-hand side", offset)
 	default:
-		return parseErrorAt("Invalid left-hand side in assignment", offset)
+		return parseErrorAt("Assigning to rvalue", offset)
 	}
 }
 
@@ -867,18 +865,22 @@ func parseErrorAt(reason string, offset uint32) *CompileError {
 	}
 }
 
+// parseMessage words a parse error as psychoscript's parse_message: the
+// reason with the hint that code must be a plain program body, except for
+// the class features it names as refused. A reason already worded as a
+// SyntaxError stays as it is.
 func parseMessage(reason string) string {
-	if strings.HasPrefix(reason, "SyntaxError:") {
+	switch {
+	case strings.HasPrefix(reason, "SyntaxError:"):
 		return reason
+	case reason == "Unexpected character '@'":
+		return "SyntaxError: Decorators are not supported."
+	case strings.HasPrefix(reason, "Private field '#"):
+		return "SyntaxError: " + privateUnsupported
 	}
-	return "SyntaxError: " + reason
-}
-
-func unsupportedAt(what string, offset uint32) *CompileError {
-	off := offset
-	return &CompileError{
-		Kind:    DiagnosticUnsupportedSyntax,
-		Message: fmt.Sprintf("%s is not supported. This is a restricted JavaScript-like language: use plain functions and data objects instead.", what),
-		Offset:  &off,
+	dot := "."
+	if strings.HasSuffix(reason, ".") {
+		dot = ""
 	}
+	return "SyntaxError: " + reason + dot + " Code must be plain JavaScript written as a program body."
 }

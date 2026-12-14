@@ -22,24 +22,38 @@ var strictReserved = map[string]bool{
 
 // checkIdentRef fails when strict code names a reserved word at at.
 func (p *parser) checkIdentRef(name string, at uint32) {
+	if name == "enum" {
+		p.fail(reservedWord(name), at)
+		return
+	}
 	if p.strict && strictReserved[name] {
-		p.fail("Unexpected strict mode reserved word", at)
+		p.fail(reservedWord(name), at)
 	}
 }
 
 // checkBinding fails when name may not be bound in code of the given
 // strictness: strict code binds no reserved word, eval or arguments.
 func (p *parser) checkBinding(name string, at uint32, strict bool) {
+	if name == "enum" {
+		p.fail(reservedWord(name), at)
+		return
+	}
 	if !strict {
 		return
 	}
 	if strictReserved[name] {
-		p.fail("Unexpected strict mode reserved word", at)
+		p.fail(reservedWord(name), at)
 		return
 	}
 	if name == "eval" || name == "arguments" {
 		p.fail("Binding "+name+" in strict mode", at)
 	}
+}
+
+// reservedWord is the failure for a strict mode reserved word, as acorn
+// words it.
+func reservedWord(name string) string {
+	return "The keyword '" + name + "' is reserved"
 }
 
 // checkAssignTarget fails when strict code assigns eval or arguments,
@@ -50,6 +64,10 @@ func (p *parser) checkAssignTarget(target Expr) {
 	}
 	switch t := target.(type) {
 	case *IdentExpr:
+		if t.Name == "eval" || t.Name == "arguments" {
+			p.fail("Assigning to "+t.Name+" in strict mode", t.Sp.Start)
+			return
+		}
 		p.checkBinding(t.Name, t.Sp.Start, true)
 	case *ParenExpr:
 		p.checkAssignTarget(t.Expr)
@@ -123,7 +141,7 @@ func (p *parser) checkParams(params []FuncParam, strict, useStrict, unique bool,
 	for _, id := range names {
 		p.checkBinding(id.Name, id.Sp.Start, strict)
 		if seen[id.Name] && (strict || unique || !simple) {
-			p.fail("Identifier '"+id.Name+"' has already been declared", id.Sp.Start)
+			p.fail("Argument name clash", id.Sp.Start)
 		}
 		if p.err != nil {
 			return
@@ -141,6 +159,7 @@ func (p *parser) parseStmtList(end tokenKind, prologue bool) (body []Stmt, useSt
 	for p.cur.kind != end && p.cur.kind != tokEOF && p.err == nil {
 		// Parse the statement, noting whether it may be a directive.
 		directive := prologue && p.cur.kind == tokString
+		p.usingBare = end == tokEOF
 		st := p.parseStmt()
 		if p.err != nil {
 			return nil, false
@@ -171,7 +190,7 @@ func (p *parser) parseStmtList(end tokenKind, prologue bool) (body []Stmt, useSt
 		useStrict = true
 		p.strict = true
 		if p.legacySeen {
-			p.fail("Octal escape sequences are not allowed in strict mode", lit.Sp.Start)
+			p.failLegacy(p.legacyTok)
 		}
 	}
 	return body, useStrict
@@ -190,6 +209,10 @@ type funcCtx struct {
 	isGen   bool
 	// unique forbids repeated parameter names, as in arrows and methods.
 	unique bool
+	// start is where oxc starts the function, which a misplaced "use
+	// strict" reports: its async or function keyword, a method's parameter
+	// list, an arrow's head.
+	start uint32
 }
 
 // parseFuncBody parses a function's block body in its async and generator
@@ -199,6 +222,11 @@ type funcCtx struct {
 func (p *parser) parseFuncBody(fn funcCtx) *BlockStmt {
 	// Read the body in the function's own context.
 	outer := p.strict
+	outerStatic := p.staticBlock
+	p.staticBlock = false
+	defer func() { p.staticBlock = outerStatic }()
+
+	// Enter the function's async and generator context.
 	p.inFunc++
 	if fn.isAsync {
 		p.inAsync++
@@ -225,7 +253,7 @@ func (p *parser) parseFuncBody(fn funcCtx) *BlockStmt {
 	}
 
 	// Check what preceded the body against the function's mode.
-	p.checkParams(fn.params, strict, useStrict, fn.unique, open.start)
+	p.checkParams(fn.params, strict, useStrict, fn.unique, fn.start)
 	if fn.name != "" {
 		p.checkBinding(fn.name, fn.nameAt, strict)
 	}
@@ -250,12 +278,20 @@ func (p *parser) parseSubStmt(allowFunc, labelFunc bool) Stmt {
 	case p.isContextual("let") && p.looksLikeLetDecl():
 		// Here let names a variable unless a binding follows on its line,
 		// and it never starts a statement before [.
+		// acorn reads let as a name and fails at what follows it, or at
+		// let itself before [, which no statement may start with.
 		st := p.save()
 		p.next()
-		decl := p.cur.kind == tokLBracket || !p.cur.lineBefore
+		bracket := p.cur.kind == tokLBracket
+		decl := bracket || !p.cur.lineBefore
+		next := p.cur.start
 		p.restore(st)
+		if bracket {
+			p.fail("Unexpected token", at)
+			return nil
+		}
 		if decl {
-			p.fail("Lexical declaration cannot appear in a single-statement context", at)
+			p.fail("Unexpected token", next)
 			return nil
 		}
 		expr := p.parseExpr(true)
@@ -265,11 +301,17 @@ func (p *parser) parseSubStmt(allowFunc, labelFunc bool) Stmt {
 		p.consumeSemi()
 		return &ExprStmt{Sp: expr.Span(), Expr: expr}
 	case p.cur.kind == tokFunction:
+		// A generator fails at its star, any other function at its keyword.
 		st := p.save()
 		p.next()
 		gen := p.cur.kind == tokStar
+		star := p.cur.start
 		p.restore(st)
-		if !allowFunc || p.strict || gen {
+		if gen {
+			p.fail("Unexpected token", star)
+			return nil
+		}
+		if !allowFunc || p.strict {
 			p.fail("Unexpected token", at)
 			return nil
 		}
@@ -279,12 +321,13 @@ func (p *parser) parseSubStmt(allowFunc, labelFunc bool) Stmt {
 		fn := p.cur.kind == tokFunction && !p.cur.lineBefore
 		p.restore(st)
 		if fn {
-			p.fail("Unexpected token", at)
+			p.fail("Async functions can only be declared at the top level or inside a block", at)
 			return nil
 		}
 	}
 
 	// A label's body inherits whether a function may stand there.
 	p.labelFunc = labelFunc
+	p.usingBare = true
 	return p.parseStmt()
 }

@@ -1,1 +1,1 @@
-!! syntax
+!! syntax 1:12 SyntaxError: Unexpected token '{'. Code must be plain JavaScript written as a program body.\n    at <program>:1:12\n\n> 1 | const { ...{ a } } = { a: 1 };\n    |            ^

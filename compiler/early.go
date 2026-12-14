@@ -1,5 +1,7 @@
 package compiler
 
+import "strings"
+
 // early.go applies the early errors that depend on where a construct stands,
 // after parsing, as oxc's semantic checker does for psychoscript: super and
 // new.target outside the functions that allow them, arguments in a class
@@ -36,8 +38,13 @@ type earlyCtx struct {
 	superProp bool
 	// newTarget allows new.target: any non-arrow function or class element.
 	newTarget bool
-	// noArguments forbids arguments: a field initializer or static block.
-	noArguments bool
+	// noArguments names where arguments is forbidden: "class field
+	// initializer" or "static initialization block"; empty allows it.
+	noArguments string
+	// method marks code whose innermost enclosing non-arrow function is a
+	// method, where a misplaced super() is outside a subclass constructor
+	// rather than outside a method.
+	method bool
 	// labels are the enclosing labels within the current function.
 	labels []string
 }
@@ -45,13 +52,16 @@ type earlyCtx struct {
 // earlyChecker walks a program for its early errors.
 type earlyChecker struct {
 	err *CompileError
+	// src is the program's source, which places errors at tokens the AST
+	// does not keep.
+	src string
 }
 
 // checkEarly returns the first early error in prog, or nil. The top level
 // of a program, unless it is a synchronous module, is async.
-func checkEarly(prog *ProgramAST, syncModule bool) *CompileError {
+func checkEarly(prog *ProgramAST, src string, syncModule bool) *CompileError {
 	// Walk the body from the top level's await context.
-	c := &earlyChecker{}
+	c := &earlyChecker{src: src}
 	top := earlyCtx{await: awaitTop}
 	if syncModule {
 		top.await = awaitName
@@ -67,11 +77,28 @@ func (c *earlyChecker) fail(msg string, at uint32) {
 	}
 }
 
+// failUnexpected records an unexpected token at the first token at or after
+// at, named as unexpectedToken names it.
+func (c *earlyChecker) failUnexpected(at uint32) {
+	at = nextTokenStart(c.src, at)
+	c.fail(unexpectedToken(c.src, at), at)
+}
+
+// after returns the offset of the first b at or after at, or at.
+func (c *earlyChecker) after(at uint32, b byte) uint32 {
+	if int(at) <= len(c.src) {
+		if i := strings.IndexByte(c.src[at:], b); i >= 0 {
+			return at + uint32(i)
+		}
+	}
+	return at
+}
+
 // fnCtx is the context inside a non-arrow function: new.target and
 // arguments are allowed, super only as a method allows it, await and yield
 // as its kind makes them, and no label crosses in.
 func fnCtx(superProp, superCall, async, gen bool) earlyCtx {
-	ctx := earlyCtx{newTarget: true, superProp: superProp, superCall: superCall, gen: gen}
+	ctx := earlyCtx{newTarget: true, superProp: superProp, superCall: superCall, gen: gen, method: superProp}
 	if async {
 		ctx.await = awaitAsync
 	}
@@ -82,10 +109,10 @@ func fnCtx(superProp, superCall, async, gen bool) earlyCtx {
 // function, yield in a generator.
 func (c *earlyChecker) binding(name string, at uint32, ctx earlyCtx) {
 	if name == "await" && ctx.await == awaitAsync {
-		c.fail("Cannot use `await` as an identifier in an async context", at)
+		c.fail("Cannot use 'await' as identifier inside an async function", at)
 	}
 	if name == "yield" && ctx.gen {
-		c.fail("Cannot use `yield` as an identifier in a generator context", at)
+		c.fail("Cannot use 'yield' as identifier inside a generator", at)
 	}
 }
 
@@ -120,6 +147,9 @@ func (c *earlyChecker) stmt(st Stmt, ctx earlyCtx) {
 		c.stmt(s.Alt, ctx)
 	case *WhileStmt:
 		c.expr(s.Test, ctx)
+		c.stmt(s.Body, ctx)
+	case *WithStmt:
+		c.expr(s.Object, ctx)
 		c.stmt(s.Body, ctx)
 	case *DoWhileStmt:
 		c.stmt(s.Body, ctx)
@@ -166,13 +196,14 @@ func (c *earlyChecker) stmt(st Stmt, ctx earlyCtx) {
 // labeled fails when a label repeats an enclosing one in the same function,
 // or names await where await is reserved.
 func (c *earlyChecker) labeled(s *LabeledStmt, ctx earlyCtx) {
-	// Refuse an await label where await is reserved, and a repeated label.
-	if s.Label == "await" && ctx.await != awaitName {
-		c.fail("Cannot use `await` as an identifier in an async context", s.Sp.Start)
+	// Refuse an await or yield label where it is an operator, at the colon
+	// the operator cannot take, and a repeated label.
+	if (s.Label == "await" && ctx.await != awaitName) || (s.Label == "yield" && ctx.gen) {
+		c.failUnexpected(s.Sp.Start + uint32(len(s.Label)))
 	}
 	for _, l := range ctx.labels {
 		if l == s.Label {
-			c.fail("Label `"+s.Label+"` has already been declared", s.Sp.Start)
+			c.fail("Label '"+s.Label+"' is already declared", s.Sp.Start)
 			return
 		}
 	}
@@ -226,20 +257,32 @@ func (c *earlyChecker) function(params []FuncParam, body *BlockStmt, ctx earlyCt
 }
 
 // accessor fails when a getter takes a parameter or a setter does not take
-// exactly one plain one.
-func (c *earlyChecker) accessor(getter bool, fn *FuncExpr) {
+// exactly one plain one. A count error stands at the parameter list, the
+// first ( after the key ending at keyEnd.
+func (c *earlyChecker) accessor(getter bool, fn *FuncExpr, keyEnd uint32) {
 	if fn == nil {
 		return
 	}
 	if getter && len(fn.Params) != 0 {
-		c.fail("A 'get' accessor must not have any formal parameters.", fn.Sp.Start)
+		c.fail("getter should have no params", c.after(keyEnd, '('))
 	}
 	if !getter && len(fn.Params) != 1 {
-		c.fail("A 'set' accessor must have exactly one parameter.", fn.Sp.Start)
+		c.fail("setter should have exactly one param", c.after(keyEnd, '('))
 	}
 	if !getter && len(fn.Params) == 1 && fn.Params[0].Rest {
-		c.fail("A 'set' accessor cannot have rest parameter.", fn.Params[0].Sp.Start)
+		c.fail("Setter cannot use rest params", fn.Params[0].Sp.Start)
 	}
+}
+
+// keyEnd returns where a member's key ends: past the ] of a computed key.
+func (c *earlyChecker) keyEnd(key Expr, computed bool, start uint32) uint32 {
+	if key == nil {
+		return start
+	}
+	if computed {
+		return c.after(key.Span().End, ']')
+	}
+	return key.Span().End
 }
 
 // class walks a class: its heritage and computed keys in the outer context,
@@ -260,14 +303,14 @@ func (c *earlyChecker) class(super Expr, members []ClassMember, ctx earlyCtx) {
 		switch {
 		case m.Method != nil:
 			if m.Kind != ClassMethod {
-				c.accessor(m.Kind == ClassGetter, m.Method)
+				c.accessor(m.Kind == ClassGetter, m.Method, c.keyEnd(m.Key, m.Computed, m.Sp.Start))
 			}
 			isCtor := isClassCtor(m)
 			c.function(m.Method.Params, m.Method.Body, fnCtx(true, isCtor && derived, m.Method.Async, m.Method.Generator))
 		case m.StaticBody != nil:
-			c.stmts(m.StaticBody.Body, earlyCtx{newTarget: true, superProp: true, noArguments: true})
+			c.stmts(m.StaticBody.Body, earlyCtx{newTarget: true, superProp: true, noArguments: "static initialization block", method: ctx.method})
 		case m.Kind == ClassField:
-			c.expr(m.Value, earlyCtx{newTarget: true, superProp: true, noArguments: true})
+			c.expr(m.Value, earlyCtx{newTarget: true, superProp: true, noArguments: "class field initializer", method: ctx.method})
 		}
 	}
 }
@@ -283,20 +326,32 @@ func (c *earlyChecker) classMemberName(m *ClassMember, ctorSeen *bool) {
 	if m.Computed || m.Private || m.Kind == ClassStaticBlock {
 		return
 	}
+	// Most errors stand at the key; acorn reads an identifier constructor
+	// as a method and fails at the token after it.
+	key := m.Sp.Start
+	if m.Key != nil {
+		key = m.Key.Span().Start
+	}
 	switch {
-	case isClassCtor(m) && m.Method != nil && (m.Method.Async || m.Method.Generator):
-		c.fail("Constructor can't be an async method or a generator", m.Sp.Start)
+	case isClassCtor(m) && m.Method != nil && m.Method.Async:
+		c.fail("Constructor can't be an async method", key)
+	case isClassCtor(m) && m.Method != nil && m.Method.Generator:
+		c.fail("Constructor can't be a generator", key)
 	case isClassCtor(m):
 		if *ctorSeen {
-			c.fail("Multiple constructor implementations are not allowed.", m.Sp.Start)
+			c.fail("Duplicate constructor in the same class", m.Sp.Start)
 		}
 		*ctorSeen = true
 	case m.KeyName == "constructor" && m.Kind == ClassField:
-		c.fail("Classes may not have a field named 'constructor'", m.Sp.Start)
+		if _, ident := m.Key.(*IdentExpr); ident && !m.Static {
+			c.failUnexpected(m.Key.Span().End)
+			return
+		}
+		c.fail("Classes can't have a field named 'constructor'", key)
 	case m.KeyName == "constructor" && !m.Static:
-		c.fail("Constructor can't have get/set modifier", m.Sp.Start)
+		c.fail("Constructor can't have get/set modifier", key)
 	case m.KeyName == "prototype" && m.Static:
-		c.fail("Classes may not have a static property named 'prototype'", m.Sp.Start)
+		c.fail("Classes can't have a static field named 'prototype'", key)
 	}
 }
 
@@ -305,13 +360,11 @@ func (c *earlyChecker) classMemberName(m *ClassMember, ctorSeen *bool) {
 func (c *earlyChecker) target(e Expr, ctx earlyCtx) {
 	switch t := e.(type) {
 	case *ObjectExpr:
-		if t.SpreadComma {
-			c.fail("Rest element must be last element", t.Sp.Start)
-		}
+		c.spreadComma(t.SpreadComma)
 		for i := range t.Props {
 			pr := &t.Props[i]
 			if pr.Kind == ObjPropSpread && isLiteralPattern(pr.Value) {
-				c.fail("`...` must be followed by an assignable reference in assignment contexts", pr.Sp.Start)
+				c.fail("Invalid rest element target in destructuring assignment", pr.Value.Span().Start)
 			}
 			if pr.Computed {
 				c.expr(pr.Key, ctx)
@@ -319,9 +372,7 @@ func (c *earlyChecker) target(e Expr, ctx earlyCtx) {
 			c.target(pr.Value, ctx)
 		}
 	case *ArrayExpr:
-		if t.SpreadComma {
-			c.fail("Rest element must be last element", t.Sp.Start)
-		}
+		c.spreadComma(t.SpreadComma)
 		for _, el := range t.Elems {
 			c.target(el, ctx)
 		}
@@ -336,6 +387,18 @@ func (c *earlyChecker) target(e Expr, ctx earlyCtx) {
 		c.expr(t.Right, ctx)
 	default:
 		c.expr(e, ctx)
+	}
+}
+
+// spreadComma fails on a spread an assignment target's literal has before
+// a comma: at the comma when the literal closes after it, else at the spread.
+func (c *earlyChecker) spreadComma(sc *SpreadComma) {
+	switch {
+	case sc == nil:
+	case sc.Trailing:
+		c.fail("Comma is not permitted after the rest element", sc.Comma)
+	default:
+		c.fail("Spread must be last element", sc.Spread)
 	}
 }
 
@@ -354,10 +417,14 @@ func (c *earlyChecker) object(o *ObjectExpr, ctx earlyCtx) {
 		if pr.Computed {
 			c.expr(pr.Key, ctx)
 		}
+		if a, ok := pr.Value.(*AssignExpr); ok && pr.Shorthand {
+			c.fail("Shorthand property assignments are valid only in destructuring patterns", c.after(a.Left.Span().End, '='))
+			return
+		}
 		fn, isFn := pr.Value.(*FuncExpr)
 		switch {
 		case pr.Kind == ObjPropGet || pr.Kind == ObjPropSet:
-			c.accessor(pr.Kind == ObjPropGet, fn)
+			c.accessor(pr.Kind == ObjPropGet, fn, c.keyEnd(pr.Key, pr.Computed, pr.Sp.Start))
 			if isFn {
 				c.function(fn.Params, fn.Body, fnCtx(true, false, false, false))
 			}
@@ -383,25 +450,30 @@ func (c *earlyChecker) expr(expr Expr, ctx earlyCtx) {
 	}
 	switch e := expr.(type) {
 	case *IdentExpr:
+		// Where await is the operator, acorn reads it as one and fails at
+		// the token it cannot take as an operand.
 		if e.Name == "await" && ctx.await != awaitName {
-			c.fail("Cannot use `await` as an identifier in an async context", e.Sp.Start)
+			c.failUnexpected(e.Sp.End)
+		}
+		if e.Name == "yield" && ctx.gen && ctx.params {
+			c.fail("yield expression not allowed in formal parameter", e.Sp.Start)
 		}
 		if e.Name == "yield" && ctx.gen {
-			c.fail("Cannot use `yield` as an identifier in a generator context", e.Sp.Start)
+			c.fail("Cannot use 'yield' as identifier inside a generator", e.Sp.Start)
 		}
-		if ctx.noArguments && e.Name == "arguments" {
-			c.fail("'arguments' is not allowed in class field initializer or static initialization block", e.Sp.Start)
+		if ctx.noArguments != "" && e.Name == "arguments" {
+			c.fail("'arguments' is not allowed in "+ctx.noArguments, e.Sp.Start)
 		}
 	case *SuperExpr:
-		c.fail("'super' can only be referenced in members of derived classes or object literal expressions.", e.Sp.Start)
+		c.fail("'super' keyword outside a method", e.Sp.Start)
 	case *MetaPropExpr:
 		if e.Meta == "new" && !ctx.newTarget {
-			c.fail("Unexpected new.target expression", e.Sp.Start)
+			c.fail("'new.target' can only be used in functions and class static block", e.Sp.Start)
 		}
 	case *MemberExpr:
 		if _, ok := e.Object.(*SuperExpr); ok {
 			if !ctx.superProp {
-				c.fail("'super' can only be referenced in members of derived classes or object literal expressions.", e.Sp.Start)
+				c.fail("'super' keyword outside a method", e.Sp.Start)
 			}
 		} else {
 			c.expr(e.Object, ctx)
@@ -411,8 +483,11 @@ func (c *earlyChecker) expr(expr Expr, ctx earlyCtx) {
 		}
 	case *CallExpr:
 		if _, ok := e.Callee.(*SuperExpr); ok {
+			if !ctx.superCall && ctx.method {
+				c.fail("super() call outside constructor of a subclass", e.Sp.Start)
+			}
 			if !ctx.superCall {
-				c.fail("Super calls are not permitted outside constructors or in nested functions inside constructors.", e.Sp.Start)
+				c.fail("'super' keyword outside a method", e.Sp.Start)
 			}
 		} else {
 			c.expr(e.Callee, ctx)
@@ -445,12 +520,12 @@ func (c *earlyChecker) expr(expr Expr, ctx earlyCtx) {
 		c.exprs(e.Elems, ctx)
 	case *AwaitExpr:
 		if ctx.params {
-			c.fail("await is not allowed in function parameters", e.Sp.Start)
+			c.fail("await expression not allowed in formal parameter", e.Sp.Start)
 		}
 		c.expr(e.Arg, ctx)
 	case *YieldExpr:
 		if ctx.params {
-			c.fail("yield is not allowed in function parameters", e.Sp.Start)
+			c.fail("yield expression not allowed in formal parameter", e.Sp.Start)
 		}
 		c.expr(e.Arg, ctx)
 	case *SpreadExpr:

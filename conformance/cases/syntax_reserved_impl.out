@@ -1,0 +1,1 @@
+!! syntax 1:19 SyntaxError: The keyword 'implements' is reserved. Code must be plain JavaScript written as a program body.\n    at <program>:1:19\n\n> 1 | 'use strict'; var implements;\n    |                   ^

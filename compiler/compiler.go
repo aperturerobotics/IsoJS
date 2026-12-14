@@ -43,7 +43,7 @@ func compileAs(source string, typescript bool, atoms *Strings, internal, syncMod
 	}
 
 	// Apply the early errors that depend on where a construct stands.
-	if err := checkEarly(ast, syncModule); err != nil {
+	if err := checkEarly(ast, source, syncModule); err != nil {
 		return nil, err
 	}
 
@@ -1097,7 +1097,13 @@ func (c *bytecodeCompiler) compileStmt(st Stmt) *CompileError {
 			c.emitAt(s.Sp.Start, Op{Code: OpThrowSyntax, A: uint32(c.atom(importNotTop))})
 		}
 		return nil
-	case *EmptyStmt, *DebuggerStmt:
+	case *EmptyStmt:
+		return nil
+	case *DebuggerStmt:
+		c.emitAt(s.Sp.Start, Op{Code: OpThrowUnsupported, A: uint32(c.atom(syntaxUnsupported("DebuggerStatement")))})
+		return nil
+	case *WithStmt:
+		c.emitAt(s.Sp.Start, Op{Code: OpThrowUnsupported, A: uint32(c.atom(syntaxUnsupported("WithStatement")))})
 		return nil
 	case *BlockStmt:
 		return c.compileBlock(s)
@@ -1682,6 +1688,8 @@ func (c *bytecodeCompiler) stmtMutatesSym(st Stmt, target symID) bool {
 		return c.exprMutatesSym(s.Test, target) || c.stmtMutatesSym(s.Cons, target) || c.stmtMutatesSym(s.Alt, target)
 	case *WhileStmt:
 		return c.exprMutatesSym(s.Test, target) || c.stmtMutatesSym(s.Body, target)
+	case *WithStmt:
+		return c.exprMutatesSym(s.Object, target) || c.stmtMutatesSym(s.Body, target)
 	case *DoWhileStmt:
 		return c.stmtMutatesSym(s.Body, target) || c.exprMutatesSym(s.Test, target)
 	case *ForStmt:
@@ -2289,7 +2297,7 @@ func (c *bytecodeCompiler) compileJumpOut(isBreak bool, label string, at uint32)
 			}
 			if matched {
 				if !isBreak && ctrl.kind != ctrlLoop {
-					return parseErrorAt("Illegal continue statement", at)
+					return parseErrorAt("Unsyntactic continue", at)
 				}
 				target = i
 				break
@@ -2309,9 +2317,9 @@ func (c *bytecodeCompiler) compileJumpOut(isBreak bool, label string, at uint32)
 	// Report a jump with no matching target.
 	if target < 0 {
 		if isBreak {
-			return parseErrorAt("Illegal break statement", at)
+			return parseErrorAt("Unsyntactic break", at)
 		}
-		return parseErrorAt("Illegal continue statement", at)
+		return parseErrorAt("Unsyntactic continue", at)
 	}
 
 	// Unwind the intervening control entries and emit the jump, recording it for patching.

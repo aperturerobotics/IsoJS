@@ -6,9 +6,9 @@ type ArrayExpr struct {
 	Sp Span
 	// Elems lists the elements in source order.
 	Elems []Expr // nil for hole
-	// SpreadComma reports that a comma follows a spread element, which an
-	// assignment target may not have.
-	SpreadComma bool
+	// SpreadComma is the first spread element a comma follows, which an
+	// assignment target may not have; nil when there is none.
+	SpreadComma *SpreadComma
 }
 
 // Span returns the source span of the node.

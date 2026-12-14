@@ -1,0 +1,1 @@
+!! syntax 1:4 SyntaxError: Label 'a' is already declared. Code must be plain JavaScript written as a program body.\n    at <program>:1:4\n\n> 1 | a: a: ;\n    |    ^

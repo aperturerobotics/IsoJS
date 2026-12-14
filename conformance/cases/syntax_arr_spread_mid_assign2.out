@@ -1,0 +1,1 @@
+!! syntax 1:5 SyntaxError: Spread must be last element. Code must be plain JavaScript written as a program body.\n    at <program>:1:5\n\n> 1 | [a, ...b, c] = [];\n    |     ^

@@ -1,0 +1,1 @@
+try { { using x = { [Symbol.dispose]() { throw new Error('d'); } }; throw new Error('b'); } } catch (e) { return [e.name, e.message, e.error && e.error.message, e.suppressed && e.suppressed.message]; }

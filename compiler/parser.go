@@ -15,23 +15,33 @@ type parser struct {
 	typescript bool
 	syncModule bool
 	inFunc     int
-	inAsync    int
-	inGen      int
-	inLoop     int
-	inSwitch   int
-	inClass    int
-	privates   []privateScope
-	inAmbient  int
-	depth      uint32
-	err        *CompileError
+	// usingBare marks a statement position where a using declaration may
+	// not stand: the program's top level, a bare case clause or a single
+	// statement body. Each caller of parseStmt sets it.
+	usingBare bool
+	// staticBlock marks a class static block's body, outside any function
+	// in it, where return is refused.
+	staticBlock bool
+	inAsync     int
+	inGen       int
+	inLoop      int
+	inSwitch    int
+	inClass     int
+	privates    []privateScope
+	inAmbient   int
+	depth       uint32
+	err         *CompileError
 	// strict reports that the code being read is strict mode code.
 	strict bool
 	// legacySeen records that a legacy octal literal was read since the
-	// current directive prologue began.
+	// current directive prologue began, and legacyTok the first one.
 	legacySeen bool
+	legacyTok  token
 	// labelFunc reports that a function declaration may be the body of a
 	// label the next statement starts; parseStmt resets it.
 	labelFunc bool
+	// definite marks the recorded error as one no other reading avoids.
+	definite bool
 }
 
 type parserState struct {
@@ -62,6 +72,7 @@ func (p *parser) restore(st parserState) {
 	p.lex.err = nil
 	p.cur = st.cur
 	p.err = st.err
+	p.definite = false
 }
 
 func (p *parser) next() token {
@@ -74,12 +85,34 @@ func (p *parser) next() token {
 
 	// Strict code has no legacy octal literal.
 	if prev.legacy {
+		if !p.legacySeen {
+			p.legacyTok = prev
+		}
 		p.legacySeen = true
 		if p.strict {
-			p.fail("Octal literals are not allowed in strict mode", prev.start)
+			p.failLegacy(prev)
 		}
 	}
 	return prev
+}
+
+// failLegacy records the strict mode error for legacy token tok as acorn
+// words it: a legacy number is invalid; a string with \8 or \9 first has a
+// bad escape, placed as oxc labels it two past the quote; any other legacy
+// string is an octal literal at its first backslash.
+func (p *parser) failLegacy(tok token) {
+	switch {
+	case tok.kind != tokString:
+		p.fail("Invalid number", tok.start)
+	case tok.legacyDigit:
+		p.fail("Bad character escape sequence", tok.start+2)
+	default:
+		at := tok.start
+		if i := strings.IndexByte(p.lex.src[tok.start:tok.end], '\\'); i >= 0 {
+			at += uint32(i)
+		}
+		p.fail("Octal literal in strict mode", at)
+	}
 }
 
 // fail records the first parse error at byte offset at, naming the token a generic "Unexpected token" means.
@@ -90,6 +123,47 @@ func (p *parser) fail(msg string, at uint32) {
 		}
 		p.err = parseErrorAt(msg, at)
 	}
+}
+
+// failDefinite records an error no other reading of the source avoids, so a
+// speculative parse, such as an arrow's parameters, keeps it.
+func (p *parser) failDefinite(msg string, at uint32) {
+	p.fail(msg, at)
+	p.definite = true
+}
+
+// failRestComma records a comma after a rest element at restAt, the current
+// token: a trailing one before closer, or one before more elements, as acorn
+// words them. Only a parameter list's rest is definite: a bracketed pattern
+// that fails here may still read as an array or object literal.
+func (p *parser) failRestComma(notLast string, restAt uint32, closer tokenKind) {
+	// Only a parameter list is certainly a pattern, so only it fails
+	// definitely.
+	fail := p.fail
+	if closer == tokRParen {
+		fail = p.failDefinite
+	}
+
+	// A comma right before the closer is a trailing comma; otherwise the
+	// rest is followed by more elements.
+	comma := p.cur.start
+	next := nextTokenStart(p.lex.src, p.cur.end)
+	if int(next) < len(p.lex.src) && p.lex.src[next] == closerByte(closer) {
+		fail("Comma is not permitted after the rest element", comma)
+		return
+	}
+	fail(notLast, restAt)
+}
+
+// closerByte is the source byte of a closing bracket token.
+func closerByte(k tokenKind) byte {
+	switch k {
+	case tokRParen:
+		return ')'
+	case tokRBracket:
+		return ']'
+	}
+	return '}'
 }
 
 func (p *parser) failUnsupported(msg string, at uint32) {
@@ -237,8 +311,7 @@ func (p *parser) parseStmt() Stmt {
 		p.consumeSemi()
 		return &DebuggerStmt{Sp: Span{Start: tok.start, End: tok.end}}
 	case tokWith:
-		p.err = unsupportedAt("'with' statement", p.cur.start)
-		return nil
+		return p.parseWith()
 	case tokImport:
 		return p.parseImportStmt()
 	case tokExport:
@@ -250,6 +323,15 @@ func (p *parser) parseStmt() Stmt {
 		return p.parseVarDecl(false)
 	}
 
+	// Handle a using or await using declaration where one may stand.
+	if p.looksLikeUsingDecl(false) {
+		if p.usingBare {
+			p.fail("Using declaration cannot appear in the top level when source type is `script` or in the bare case statement", p.cur.start)
+			return nil
+		}
+		return p.parseVarDecl(false)
+	}
+
 	// Handle contextual 'async function'.
 	if p.isContextual("async") {
 		st := p.save()
@@ -257,6 +339,9 @@ func (p *parser) parseStmt() Stmt {
 		if p.cur.kind == tokFunction && !p.cur.lineBefore {
 			// The function's text starts at async.
 			fd := p.parseFuncDecl(true, false)
+			if fd == nil {
+				return nil
+			}
 			fd.Sp.Start = st.cur.start
 			return fd
 		}
@@ -303,11 +388,33 @@ func (p *parser) looksLikeLetDecl() bool {
 	return k == tokIdent || k == tokLBrace || k == tokLBracket
 }
 
+// looksLikeUsingDecl reports whether a using declaration starts here:
+// using, or await using where await is an operator, then a binding name,
+// with no line break between them. In a for head, using of starts a for-of
+// over the name using.
+func (p *parser) looksLikeUsingDecl(inForHead bool) bool {
+	// Look ahead from using or await using without consuming tokens.
+	if !p.isContextual("using") && !(p.isContextual("await") && p.allowAwaitOp()) {
+		return false
+	}
+	st := p.save()
+	defer p.restore(st)
+	if p.isContextual("await") {
+		p.next()
+		if !p.isContextual("using") || p.cur.lineBefore {
+			return false
+		}
+	}
+	p.next()
+	return p.cur.kind == tokIdent && !p.cur.lineBefore && !(inForHead && p.isContextual("of"))
+}
+
 func (p *parser) parseBlock() *BlockStmt {
 	// Parse '{' stmt* '}'.
 	open := p.expect(tokLBrace)
 	var body []Stmt
 	for p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
+		p.usingBare = false
 		st := p.parseStmt()
 		if st != nil {
 			body = append(body, st)
@@ -860,11 +967,17 @@ func (p *parser) parseVarDecl(inForHead bool) *VarDecl {
 	// Parse var/let/const followed by comma-separated declarators.
 	start := p.cur.start
 	var kind VarKind
+	using := false
 	switch {
 	case p.cur.kind == tokVar:
 		kind = VarKindVar
 	case p.cur.kind == tokConst:
 		kind = VarKindConst
+	case p.isContextual("using"), p.isContextual("await"):
+		kind, using = VarKindConst, true
+		if p.isContextual("await") {
+			p.next()
+		}
 	default:
 		kind = VarKindLet
 	}
@@ -901,8 +1014,16 @@ func (p *parser) parseVarDecl(inForHead bool) *VarDecl {
 			if p.err != nil {
 				return nil
 			}
+		} else if using && !inForHead {
+			p.fail("Missing initializer in using declaration", nextTokenStart(p.lex.src, pat.Span().End))
+			return nil
+		} else if _, plain := pat.(*IdentPattern); !plain && !inForHead && p.inAmbient == 0 {
+			p.fail("Complex binding patterns require an initialization value", nextTokenStart(p.lex.src, pat.Span().End))
+			return nil
 		} else if kind == VarKindConst && !inForHead && p.inAmbient == 0 {
-			p.fail("Missing initializer in const declaration", dStart)
+			// acorn reads a const without = as wanting one next.
+			at := nextTokenStart(p.lex.src, pat.Span().End)
+			p.fail(unexpectedToken(p.lex.src, at), at)
 			return nil
 		}
 		end := pat.Span().End
@@ -923,13 +1044,29 @@ func (p *parser) parseVarDecl(inForHead bool) *VarDecl {
 		Kind:    kind,
 		Declare: p.inAmbient > 0,
 		Decls:   decls,
+		Using:   using,
 	}
+}
+
+// asyncStart returns where a function whose function keyword is at fn
+// starts: at the async keyword before it when async.
+func (p *parser) asyncStart(async bool, fn uint32) uint32 {
+	if !async {
+		return fn
+	}
+	if i := strings.LastIndex(p.lex.src[:fn], "async"); i >= 0 {
+		return uint32(i)
+	}
+	return fn
 }
 
 func (p *parser) parseFuncDecl(isAsync, isDeclare bool) *FuncDecl {
 	// Parse function [*] name (params) { body }.
 	start := p.cur.start
+	fnStart := p.asyncStart(isAsync, start)
 	p.expect(tokFunction)
+
+	// Read the generator star and the name.
 	isGen := false
 	if p.cur.kind == tokStar {
 		isGen = true
@@ -958,6 +1095,7 @@ func (p *parser) parseFuncDecl(isAsync, isDeclare bool) *FuncDecl {
 		nameAt:  nameTok.start,
 		isAsync: isAsync,
 		isGen:   isGen,
+		start:   fnStart,
 	})
 
 	// Report a body error and build the declaration node.
@@ -1010,6 +1148,7 @@ func (p *parser) parseParamList(isCtor bool) []FuncParam {
 			continue
 		}
 		isRest := false
+		restAt := p.cur.start
 		if p.cur.kind == tokSpread {
 			isRest = true
 			p.next()
@@ -1028,7 +1167,7 @@ func (p *parser) parseParamList(isCtor bool) []FuncParam {
 		var def Expr
 		if p.cur.kind == tokAssign {
 			if isRest {
-				p.fail("Rest parameter may not have a default initializer", p.cur.start)
+				p.failDefinite("Unexpected token", p.cur.start)
 				return nil
 			}
 			p.next()
@@ -1042,7 +1181,7 @@ func (p *parser) parseParamList(isCtor bool) []FuncParam {
 		if p.cur.kind == tokComma {
 			// A rest parameter ends the list, without a trailing comma.
 			if isRest {
-				p.fail("Rest element must be last element", p.cur.start)
+				p.failRestComma("A rest parameter must be last in a parameter list", restAt, tokRParen)
 				return nil
 			}
 			p.next()
@@ -1069,6 +1208,10 @@ func (p *parser) parseClassDecl(isDeclare, isAbstract bool) *ClassDecl {
 	outer := p.strict
 	p.strict = true
 	defer func() { p.strict = outer }()
+	if p.cur.kind == tokLBrace || p.cur.kind == tokExtends {
+		p.fail("A class name is required", start)
+		return nil
+	}
 	nameTok := p.expectIdentName()
 	p.checkBinding(nameTok.text, nameTok.start, true)
 	if p.typescript && p.cur.kind == tokLT {
@@ -1119,7 +1262,7 @@ func (p *parser) parseClassBody() ([]ClassMember, uint32) {
 	defer func() { p.inClass-- }()
 
 	// Open the body's private name scope; closing it resolves its uses.
-	p.privates = append(p.privates, privateScope{declared: map[string]bool{}})
+	p.privates = append(p.privates, privateScope{declared: map[string]bool{}, accessors: map[string]uint8{}})
 	defer p.closePrivateScope()
 
 	// Parse members until the closing brace.
@@ -1161,7 +1304,13 @@ func (p *parser) parseClassMember() *ClassMember {
 			st := p.save()
 			p.next()
 			if p.cur.kind == tokLBrace {
+				outerStatic := p.staticBlock
+				p.staticBlock = true
 				body := p.parseBlock()
+				p.staticBlock = outerStatic
+				if p.err != nil {
+					return nil
+				}
 				return &ClassMember{Sp: Span{Start: start, End: body.Sp.End}, Kind: ClassStaticBlock, Static: true, StaticBody: body}
 			}
 			if p.cur.kind != tokLParen && p.cur.kind != tokAssign && p.cur.kind != tokSemi && p.cur.kind != tokColon && p.cur.kind != tokRBrace {
@@ -1226,7 +1375,10 @@ func (p *parser) parseClassMember() *ClassMember {
 	var keyName string
 	if p.cur.kind == tokPrivateIdent {
 		private, keyName = true, p.cur.text
-		p.privates[len(p.privates)-1].declared[keyName] = true
+		if !p.declarePrivate(keyName, kind) {
+			p.fail("Identifier '"+keyName+"' has already been declared", p.cur.start)
+			return nil
+		}
 		p.next()
 	} else if p.cur.kind == tokLBracket {
 		computed = true
@@ -1263,6 +1415,7 @@ func (p *parser) parseClassMember() *ClassMember {
 
 	// Distinguish method vs field.
 	if p.cur.kind == tokLParen {
+		paramsAt := p.cur.start
 		params := p.parseParamList(keyName == "constructor")
 		if p.typescript && p.cur.kind == tokColon {
 			p.next()
@@ -1272,7 +1425,7 @@ func (p *parser) parseClassMember() *ClassMember {
 			p.consumeSemi()
 			return nil
 		}
-		body := p.parseFuncBody(funcCtx{params: params, isAsync: isAsync, isGen: isGen, unique: true})
+		body := p.parseFuncBody(funcCtx{params: params, isAsync: isAsync, isGen: isGen, unique: true, start: paramsAt})
 		if p.err != nil {
 			return nil
 		}
@@ -1409,7 +1562,7 @@ func (p *parser) parseFor() Stmt {
 					Offset:  &off,
 				}
 			} else {
-				p.fail("for await is only valid in async functions and top-level async programs", p.cur.start)
+				p.fail("`for await` loops are only allowed within async functions and at the top levels of modules", p.cur.start)
 			}
 			return nil
 		}
@@ -1422,7 +1575,7 @@ func (p *parser) parseFor() Stmt {
 	var initDecl *VarDecl
 	var initExpr Expr
 	if p.cur.kind != tokSemi {
-		if p.cur.kind == tokVar || p.cur.kind == tokConst || (p.isContextual("let") && p.looksLikeLetDecl()) {
+		if p.cur.kind == tokVar || p.cur.kind == tokConst || (p.isContextual("let") && p.looksLikeLetDecl()) || p.looksLikeUsingDecl(true) {
 			initDecl = p.parseVarDecl(true)
 		} else {
 			initExpr = p.parseExpr(false)
@@ -1501,6 +1654,10 @@ func (p *parser) parseFor() Stmt {
 func (p *parser) parseReturn() *ReturnStmt {
 	// Parse return [expr]; with no-line-terminator restriction.
 	tok := p.expect(tokReturn)
+	if p.staticBlock {
+		p.fail("'return' outside of function", tok.start)
+		return nil
+	}
 	var arg Expr
 	end := tok.end
 	if p.cur.kind != tokSemi && p.cur.kind != tokRBrace && p.cur.kind != tokEOF && !p.cur.lineBefore {
@@ -1513,11 +1670,34 @@ func (p *parser) parseReturn() *ReturnStmt {
 	return &ReturnStmt{Sp: Span{Start: tok.start, End: end}, Arg: arg}
 }
 
+// parseWith parses with (object) body, which strict code may not contain.
+func (p *parser) parseWith() Stmt {
+	// Strict code may not contain with at all.
+	tok := p.expect(tokWith)
+	if p.strict {
+		p.fail("'with' in strict mode", tok.start)
+		return nil
+	}
+
+	// Read the object and the body; the compiler refuses it at run time.
+	p.expect(tokLParen)
+	obj := p.parseExpr(true)
+	p.expect(tokRParen)
+	if p.err != nil {
+		return nil
+	}
+	body := p.parseSubStmt(false, false)
+	if p.err != nil {
+		return nil
+	}
+	return &WithStmt{Sp: Span{Start: tok.start, End: body.Span().End}, Object: obj, Body: body}
+}
+
 func (p *parser) parseThrow() *ThrowStmt {
 	// Parse throw expr; forbidding a newline immediately after 'throw'.
 	tok := p.expect(tokThrow)
 	if p.cur.lineBefore {
-		p.fail("Illegal newline after throw", p.cur.start)
+		p.fail("Illegal newline after throw", tok.start)
 		return nil
 	}
 	arg := p.parseExpr(true)
@@ -1568,6 +1748,7 @@ func (p *parser) parseSwitch() *SwitchStmt {
 	// Parse the case clauses until the closing brace.
 	p.inSwitch++
 	var cases []SwitchCase
+	sawDefault := false
 	for p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
 		cStart := p.cur.start
 		var test Expr
@@ -1576,14 +1757,20 @@ func (p *parser) parseSwitch() *SwitchStmt {
 			test = p.parseExpr(true)
 			p.expect(tokColon)
 		} else if p.cur.kind == tokDefault {
+			if sawDefault {
+				p.fail("Multiple default clauses", p.cur.start)
+				break
+			}
+			sawDefault = true
 			p.next()
 			p.expect(tokColon)
 		} else {
-			p.fail("Unexpected token in switch", p.cur.start)
+			p.fail("Expected switch clause", p.cur.start)
 			break
 		}
 		var cons []Stmt
 		for p.cur.kind != tokCase && p.cur.kind != tokDefault && p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
+			p.usingBare = true
 			st := p.parseStmt()
 			if st != nil {
 				cons = append(cons, st)
@@ -1630,7 +1817,7 @@ func (p *parser) parseTry() *TryStmt {
 		finalBlock = p.parseBlock()
 	}
 	if handler == nil && finalBlock == nil {
-		p.fail("Missing catch or finally after try", start)
+		p.fail("Missing catch or finally clause", start)
 		return nil
 	}
 
@@ -1678,13 +1865,21 @@ func (p *parser) parseArrayPattern() *ArrayPattern {
 		}
 		pat := p.parsePattern()
 		var def Expr
+		if isRest && p.cur.kind == tokAssign && pat != nil {
+			p.failDefinite("A rest element cannot have an initializer", pat.Span().Start)
+			return nil
+		}
 		if !isRest && p.cur.kind == tokAssign {
 			p.next()
 			def = p.parseAssignExpr(true)
 		}
 		elems = append(elems, ArrayPatternElem{Sp: Span{Start: eStart, End: p.cur.start}, Pattern: pat, Default: def, Rest: isRest})
+		if isRest && p.cur.kind == tokComma {
+			p.failRestComma("A rest element must be last in a destructuring pattern", eStart, tokRBracket)
+			return nil
+		}
 		if isRest && p.cur.kind != tokRBracket {
-			p.fail("Rest element must be last element", p.cur.start)
+			p.fail("Unexpected token", p.cur.start)
 			return nil
 		}
 		if p.cur.kind == tokComma {
@@ -1710,11 +1905,15 @@ func (p *parser) parseObjectPattern() *ObjectPattern {
 				return nil
 			}
 			if _, ok := pat.(*IdentPattern); !ok {
-				p.fail("`...` must be followed by an identifier in declaration contexts", pat.Span().Start)
+				p.fail("Unexpected token", pat.Span().Start)
+				return nil
+			}
+			if p.cur.kind == tokComma {
+				p.failRestComma("A rest element must be last in a destructuring pattern", pStart, tokRBrace)
 				return nil
 			}
 			if p.cur.kind != tokRBrace {
-				p.fail("Rest element must be last element", p.cur.start)
+				p.fail("Unexpected token", p.cur.start)
 				return nil
 			}
 			props = append(props, ObjectPatternProp{Sp: Span{Start: pStart, End: pat.Span().End}, Value: pat, Rest: true})
@@ -1783,6 +1982,34 @@ func (p *parser) parseExpr(allowIn bool) Expr {
 		p.next()
 		exprs = append(exprs, p.parseAssignExpr(allowIn))
 	}
+	if p.err != nil {
+		return nil
+	}
+	return &SeqExpr{Sp: Span{Start: first.Span().Start, End: exprs[len(exprs)-1].Span().End}, Exprs: exprs}
+}
+
+// parseParenInner parses a parenthesized expression's contents, refusing
+// the trailing comma only an arrow's parameter list may have.
+func (p *parser) parseParenInner() Expr {
+	// A single expression needs no sequence.
+	first := p.parseAssignExpr(true)
+	if p.err != nil || p.cur.kind != tokComma {
+		return first
+	}
+
+	// Gather the sequence, refusing a comma right before the paren.
+	exprs := []Expr{first}
+	for p.cur.kind == tokComma && p.err == nil {
+		comma := p.next()
+		if p.cur.kind == tokRParen {
+			p.fail("Parenthesized expressions may not have a trailing comma", comma.start)
+			return nil
+		}
+		exprs = append(exprs, p.parseAssignExpr(true))
+	}
+	if p.err != nil {
+		return nil
+	}
 	return &SeqExpr{Sp: Span{Start: first.Span().Start, End: exprs[len(exprs)-1].Span().End}, Exprs: exprs}
 }
 
@@ -1816,7 +2043,7 @@ func (p *parser) parseAssignExpr(allowIn bool) Expr {
 	if op, ok := assignOpText(p.cur.kind); ok {
 		p.checkAssignTarget(left)
 		if op != "=" && isLiteralPattern(left) {
-			p.fail("Cannot assign to this expression", left.Span().Start)
+			p.fail("Invalid left-hand side in assignment", left.Span().Start)
 			return nil
 		}
 		p.next()
@@ -1907,14 +2134,20 @@ func (p *parser) tryParseArrow(allowIn bool) *ArrowExpr {
 	} else if p.cur.kind == tokLParen {
 		params = p.parseParamList(false)
 		if p.err != nil {
-			p.restore(st)
+			if !p.definite {
+				p.restore(st)
+			}
 			return nil
 		}
 		if p.typescript && p.cur.kind == tokColon {
 			p.next()
 			p.skipTSType()
 		}
-		if p.cur.kind != tokArrow || p.cur.lineBefore {
+		if p.cur.kind == tokArrow && p.cur.lineBefore {
+			p.fail("Line terminator not permitted before arrow", p.cur.start)
+			return nil
+		}
+		if p.cur.kind != tokArrow {
 			p.restore(st)
 			return nil
 		}
@@ -1932,7 +2165,7 @@ func (p *parser) tryParseArrow(allowIn bool) *ArrowExpr {
 	var bodyExpr Expr
 	var end uint32
 	if p.cur.kind == tokLBrace {
-		bodyStmt = p.parseFuncBody(funcCtx{params: params, isAsync: isAsync, unique: true})
+		bodyStmt = p.parseFuncBody(funcCtx{params: params, isAsync: isAsync, unique: true, start: start})
 		if bodyStmt != nil {
 			end = bodyStmt.Sp.End
 		}
@@ -2089,9 +2322,11 @@ func (p *parser) parseBinaryExpr(allowIn bool, minPrec int) Expr {
 			break
 		}
 		// A unary or await operand left of ** needs parentheses.
-		if op == "**" && isUnaryOperand(left) {
-			p.fail("Unexpected token", p.cur.start)
-			return nil
+		if op == "**" {
+			if name := unaryOperator(left); name != "" {
+				p.fail("A unary expression with the '"+name+"' operator cannot be used as the left operand of an exponentiation expression", left.Span().Start)
+				return nil
+			}
 		}
 		opAt := p.cur.start
 		p.next()
@@ -2103,9 +2338,14 @@ func (p *parser) parseBinaryExpr(allowIn bool, minPrec int) Expr {
 		if p.err != nil {
 			return nil
 		}
-		// ?? mixes with && or || only through parentheses.
-		if mixesNullish(op, left) || mixesNullish(op, right) {
-			p.fail("Unexpected token", opAt)
+		// ?? mixes with && or || only through parentheses; the failure
+		// stands at the later of the two operators.
+		if mixesNullish(op, left) {
+			p.failNullishMix(opAt)
+			return nil
+		}
+		if mixesNullish(op, right) {
+			p.failNullishMix(nextTokenStart(p.lex.src, right.(*LogicalExpr).Left.Span().End))
 			return nil
 		}
 		sp := Span{Start: left.Span().Start, End: right.Span().End}
@@ -2118,14 +2358,21 @@ func (p *parser) parseBinaryExpr(allowIn bool, minPrec int) Expr {
 	return left
 }
 
-// isUnaryOperand reports whether e is an unparenthesized unary or await
-// expression, which may not be the base of **.
-func isUnaryOperand(e Expr) bool {
-	switch e.(type) {
-	case *UnaryExpr, *AwaitExpr:
-		return true
+// failNullishMix records ?? mixed with && or || at the later operator.
+func (p *parser) failNullishMix(at uint32) {
+	p.fail("Logical expressions and coalesce expressions cannot be mixed. Wrap either by parentheses", at)
+}
+
+// unaryOperator names the operator of e when it is an unparenthesized unary
+// or await expression, which may not be the base of **, else "".
+func unaryOperator(e Expr) string {
+	switch t := e.(type) {
+	case *UnaryExpr:
+		return t.Op
+	case *AwaitExpr:
+		return "await"
 	}
-	return false
+	return ""
 }
 
 // mixesNullish reports whether operand e, unparenthesized, is a logical
@@ -2177,6 +2424,13 @@ func (p *parser) parseUnaryExpr() Expr {
 		arg := p.parseUnaryExpr()
 		if p.err != nil {
 			return nil
+		}
+		// No code deletes a private member.
+		if m, ok := unwrapParens(arg).(*MemberExpr); ok && op == "delete" {
+			if _, priv := m.Property.(*PrivateNameExpr); priv {
+				p.fail("Private fields can not be deleted", start)
+				return nil
+			}
 		}
 		// Strict code deletes no plain name.
 		if _, ok := unwrapParens(arg).(*IdentExpr); ok && op == "delete" && p.strict {
@@ -2296,6 +2550,9 @@ func (p *parser) parseLeftHandSideExpr() Expr {
 				expr = &CallExpr{Sp: Span{Start: expr.Span().Start, End: end}, Callee: expr, Args: args, Optional: true}
 			} else if p.cur.kind == tokPrivateIdent {
 				expr = p.privateMember(expr, true)
+			} else if p.cur.kind == tokNoSubTemplate || p.cur.kind == tokTemplateHead {
+				p.fail("Optional chaining cannot appear in the tag of tagged template expressions", p.cur.start)
+				return nil
 			} else {
 				prop := p.expectPropName()
 				expr = &MemberExpr{Sp: Span{Start: expr.Span().Start, End: prop.end},
@@ -2310,6 +2567,10 @@ func (p *parser) parseLeftHandSideExpr() Expr {
 			args, end := p.parseCallArgs()
 			expr = &CallExpr{Sp: Span{Start: expr.Span().Start, End: end}, Callee: expr, Args: args}
 		case tokNoSubTemplate, tokTemplateHead:
+			if hasOpt {
+				p.fail("Optional chaining cannot appear in the tag of tagged template expressions", p.cur.start)
+				return nil
+			}
 			tpl := p.parseTemplateLiteral()
 			if p.err != nil {
 				return nil
@@ -2358,7 +2619,7 @@ func (p *parser) parseNewExpr() Expr {
 	case tokNew:
 		callee = p.parseNewExpr()
 	case tokImport:
-		p.fail("Cannot use new with import(...)", p.cur.start)
+		p.fail("Cannot use new with dynamic import", p.cur.start)
 	default:
 		callee = p.parsePrimaryExpr()
 	}
@@ -2444,6 +2705,9 @@ func (p *parser) parsePrimaryExpr() Expr {
 			p.next()
 			if p.cur.kind == tokFunction && !p.cur.lineBefore {
 				fe := p.parseFuncExpr(true)
+				if fe == nil {
+					return nil
+				}
 				fe.Sp.Start = st.cur.start
 				return fe
 			}
@@ -2480,7 +2744,7 @@ func (p *parser) parsePrimaryExpr() Expr {
 		// Only a tagged template may have an invalid escape.
 		tpl := p.parseTemplateLiteral()
 		if tpl != nil && slices.Contains(tpl.QuasisValid, false) {
-			p.fail("Bad escape sequence in untagged template literal", tpl.Sp.Start)
+			p.fail("Bad escape sequence in untagged template literal", tpl.badEsc)
 			return nil
 		}
 		return tpl
@@ -2488,7 +2752,7 @@ func (p *parser) parsePrimaryExpr() Expr {
 		return p.parseRegExpLiteral()
 	case tokLParen:
 		open := p.next()
-		inner := p.parseExpr(true)
+		inner := p.parseParenInner()
 		closeTok := p.expect(tokRParen)
 		return &ParenExpr{Sp: Span{Start: open.start, End: closeTok.end}, Expr: inner}
 	case tokLBracket:
@@ -2513,8 +2777,13 @@ func (p *parser) parseImportCall() Expr {
 	// Reject import.meta, a spread and an empty argument list.
 	tok := p.next()
 	if p.cur.kind == tokDot {
-		p.fail("Cannot use 'import.meta' outside a module", tok.start)
-		return nil
+		p.next()
+		if p.cur.kind != tokIdent || p.cur.text != "meta" {
+			p.fail("The only valid meta property for import is 'import.meta'", p.cur.start)
+			return nil
+		}
+		prop := p.next()
+		return &MetaPropExpr{Sp: Span{Start: tok.start, End: prop.end}, Meta: "import", Prop: "meta"}
 	}
 	p.expect(tokLParen)
 	if p.cur.kind == tokSpread || p.cur.kind == tokRParen {
@@ -2619,6 +2888,7 @@ func (p *parser) parseTemplateLiteral() *TemplateExpr {
 			Quasis:      []string{tok.text},
 			QuasisValid: []bool{tok.validCook},
 			RawQuasis:   []string{tok.raw},
+			badEsc:      tok.badEsc,
 		}
 	}
 
@@ -2627,6 +2897,7 @@ func (p *parser) parseTemplateLiteral() *TemplateExpr {
 	quasis := []string{head.text}
 	valid := []bool{head.validCook}
 	raws := []string{head.raw}
+	badEsc := head.badEsc
 	var exprs []Expr
 	for p.err == nil {
 		expr := p.parseExpr(true)
@@ -2649,6 +2920,9 @@ func (p *parser) parseTemplateLiteral() *TemplateExpr {
 		quasis = append(quasis, cont.text)
 		valid = append(valid, cont.validCook)
 		raws = append(raws, cont.raw)
+		if badEsc == 0 {
+			badEsc = cont.badEsc
+		}
 		p.next()
 		if cont.kind == tokTemplateTail {
 			return &TemplateExpr{
@@ -2657,6 +2931,7 @@ func (p *parser) parseTemplateLiteral() *TemplateExpr {
 				QuasisValid: valid,
 				RawQuasis:   raws,
 				Exprs:       exprs,
+				badEsc:      badEsc,
 			}
 		}
 	}
@@ -2667,7 +2942,7 @@ func (p *parser) parseArrayLiteral() *ArrayExpr {
 	// Parse '[' elements with holes and spread elements ']'.
 	open := p.expect(tokLBracket)
 	var elems []Expr
-	spreadComma := false
+	var spreadComma *SpreadComma
 	for p.cur.kind != tokRBracket && p.cur.kind != tokEOF && p.err == nil {
 		if p.cur.kind == tokComma {
 			elems = append(elems, nil)
@@ -2682,7 +2957,9 @@ func (p *parser) parseArrayLiteral() *ArrayExpr {
 				return nil
 			}
 			elems = append(elems, &SpreadExpr{Sp: Span{Start: sStart, End: arg.Span().End}, Arg: arg})
-			spreadComma = spreadComma || p.cur.kind == tokComma
+			if spreadComma == nil && p.cur.kind == tokComma {
+				spreadComma = p.spreadComma(sStart, ']')
+			}
 		} else {
 			el := p.parseAssignExpr(true)
 			if p.err != nil {
@@ -2700,11 +2977,19 @@ func (p *parser) parseArrayLiteral() *ArrayExpr {
 	return &ArrayExpr{Sp: Span{Start: open.start, End: closeTok.end}, Elems: elems, SpreadComma: spreadComma}
 }
 
+// spreadComma places the comma at the current token after the spread at
+// spread, noting whether closer follows it.
+func (p *parser) spreadComma(spread uint32, closer byte) *SpreadComma {
+	next := nextTokenStart(p.lex.src, p.cur.end)
+	trailing := int(next) < len(p.lex.src) && p.lex.src[next] == closer
+	return &SpreadComma{Spread: spread, Comma: p.cur.start, Trailing: trailing}
+}
+
 func (p *parser) parseObjectLiteral() *ObjectExpr {
 	// Parse '{' properties, shorthand, methods, accessors, and spread '}'.
 	open := p.expect(tokLBrace)
 	var props []ObjProp
-	spreadComma := false
+	var spreadComma *SpreadComma
 	for p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
 		pStart := p.cur.start
 		if p.cur.kind == tokSpread {
@@ -2715,7 +3000,9 @@ func (p *parser) parseObjectLiteral() *ObjectExpr {
 			}
 			props = append(props, ObjProp{Sp: Span{Start: pStart, End: arg.Span().End}, Kind: ObjPropSpread, Value: arg})
 			if p.cur.kind == tokComma {
-				spreadComma = true
+				if spreadComma == nil {
+					spreadComma = p.spreadComma(pStart, '}')
+				}
 				p.next()
 			}
 			continue
@@ -2765,12 +3052,13 @@ func (p *parser) parseObjectLiteral() *ObjectExpr {
 			if propKind == ObjPropInit {
 				propKind = ObjPropMethod
 			}
+			paramsAt := p.cur.start
 			params := p.parseParamList(false)
 			if p.typescript && p.cur.kind == tokColon {
 				p.next()
 				p.skipTSType()
 			}
-			body := p.parseFuncBody(funcCtx{params: params, isAsync: isAsync, isGen: isGen, unique: true})
+			body := p.parseFuncBody(funcCtx{params: params, isAsync: isAsync, isGen: isGen, unique: true, start: paramsAt})
 			if p.err != nil {
 				return nil
 			}
@@ -2812,6 +3100,7 @@ func (p *parser) parseObjectLiteral() *ObjectExpr {
 func (p *parser) parseFuncExpr(isAsync bool) *FuncExpr {
 	// Parse function [*] [name] (params) { body }.
 	start := p.cur.start
+	fnStart := p.asyncStart(isAsync, start)
 	p.expect(tokFunction)
 	isGen := false
 	if p.cur.kind == tokStar {
@@ -2835,7 +3124,7 @@ func (p *parser) parseFuncExpr(isAsync bool) *FuncExpr {
 	}
 
 	// Parse the body inside the function context.
-	body := p.parseFuncBody(funcCtx{params: params, name: name, nameAt: nameAt, isAsync: isAsync, isGen: isGen})
+	body := p.parseFuncBody(funcCtx{params: params, name: name, nameAt: nameAt, isAsync: isAsync, isGen: isGen, start: fnStart})
 
 	// Report a body error and build the expression node.
 	if p.err != nil {
@@ -2907,8 +3196,24 @@ func (p *parser) expectIdentName() token {
 	if p.cur.kind == tokIdent {
 		return p.next()
 	}
-	p.fail("Expected identifier", p.cur.start)
+	p.failIdentExpected(p.cur.start)
 	return p.cur
+}
+
+// failIdentExpected records the token at at, where a name belongs, as acorn
+// names it: a reserved word as a keyword, anything else as unexpected.
+func (p *parser) failIdentExpected(at uint32) {
+	word := p.lex.src[at:p.cur.end]
+	switch {
+	case p.cur.start != at:
+		p.fail(unexpectedToken(p.lex.src, at), at)
+	case word == "enum":
+		p.fail("The keyword 'enum' is reserved", at)
+	case slices.Contains(unexpectedKeywords, word):
+		p.fail("Unexpected keyword '"+word+"'", at)
+	default:
+		p.fail(unexpectedToken(p.lex.src, at), at)
+	}
 }
 
 func (p *parser) expectPropName() token {
@@ -2933,7 +3238,39 @@ func isBlankSource(src string) bool {
 // and those its code uses, with where each use starts.
 type privateScope struct {
 	declared map[string]bool
-	used     []privateUse
+	// accessors records the accessor kinds each private name has so far:
+	// privGet, privSet, or privFull for any other member.
+	accessors map[string]uint8
+	used      []privateUse
+}
+
+// Private name declaration kinds, as bits of privateScope.accessors.
+const (
+	privGet  uint8 = 1
+	privSet  uint8 = 2
+	privFull       = privGet | privSet
+)
+
+// declarePrivate declares private name in the innermost class body for a
+// member of kind, reporting false for a repeat other than the second half of
+// a getter and setter pair.
+func (p *parser) declarePrivate(name string, kind ClassMemberKind) bool {
+	// Name which part of the name this member claims.
+	top := &p.privates[len(p.privates)-1]
+	bit := privFull
+	switch kind {
+	case ClassGetter:
+		bit = privGet
+	case ClassSetter:
+		bit = privSet
+	}
+	had := top.accessors[name]
+	if had&bit != 0 || (had != 0 && bit == privFull) {
+		return false
+	}
+	top.accessors[name] = had | bit
+	top.declared[name] = true
+	return true
 }
 
 // privateUse is a private name used at byte offset at.
@@ -3000,18 +3337,42 @@ func isLiteralPattern(e Expr) bool {
 // than one declaration, an initializer other than a sloppy for-in var's
 // plain name, or a for-of left side that is the bare name async.
 func (p *parser) checkForHead(decl *VarDecl, left Expr, isOf, isAwait bool) {
+	// A using declaration may head only a for-of.
+	if decl != nil && decl.Using && !isOf {
+		p.fail("The left-hand side of a for...in statement cannot be an using declaration", decl.Sp.Start)
+		return
+	}
+
+	// acorn reads a second declaration as the end of the head and fails
+	// at the in or of after it.
 	if decl != nil && len(decl.Decls) > 1 {
-		p.fail("Only a single declaration is allowed in a `for...in` or `for...of` statement", decl.Sp.Start)
+		at := nextTokenStart(p.lex.src, decl.Sp.End)
+		p.fail(unexpectedToken(p.lex.src, at), at)
 		return
 	}
 	if decl != nil && decl.Decls[0].Init != nil {
 		_, plain := decl.Decls[0].ID.(*IdentPattern)
 		if isOf || p.strict || decl.Kind != VarKindVar || !plain {
-			p.fail("Initializers are not allowed in a `for...in` or `for...of` head", decl.Sp.Start)
+			loop := "for-in"
+			if isOf {
+				loop = "for-of"
+			}
+			p.fail(loop+" loop variable declaration may not have an initializer", decl.Sp.Start)
 		}
 		return
 	}
+
+	// A for-of left side may not begin with the name let.
+	if left != nil && isOf && strings.HasPrefix(p.lex.src[left.Span().Start:], "let") {
+		p.fail("The left-hand side of a for-of loop may not start with 'let'", left.Span().Start)
+		return
+	}
+
+	// acorn reads async of as an arrow head and fails at the token after
+	// of.
 	if id, ok := left.(*IdentExpr); ok && isOf && !isAwait && id.Name == "async" {
-		p.fail("The left-hand side of a `for...of` statement may not be `async`", id.Sp.Start)
+		of := nextTokenStart(p.lex.src, id.Sp.End)
+		at := nextTokenStart(p.lex.src, of+2)
+		p.fail(unexpectedToken(p.lex.src, at), at)
 	}
 }

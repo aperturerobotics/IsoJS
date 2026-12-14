@@ -1,0 +1,1 @@
+!! syntax 1:9 SyntaxError: Numeric separator is not allowed at the first of digits. Code must be plain JavaScript written as a program body.\n    at <program>:1:9\n\n> 1 | return 0_1;\n    |         ^

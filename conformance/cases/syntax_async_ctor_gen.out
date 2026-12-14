@@ -1,0 +1,1 @@
+!! syntax 1:18 SyntaxError: Constructor can't be an async method. Code must be plain JavaScript written as a program body.\n    at <program>:1:18\n\n> 1 | class A { async *constructor() {} }\n    |                  ^

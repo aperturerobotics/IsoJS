@@ -1,0 +1,1 @@
+!! syntax 1:8 SyntaxError: The left-hand side of a for...in statement cannot be an using declaration. Code must be plain JavaScript written as a program body.\n    at <program>:1:8\n\n> 1 | { for (using x in {}) {} }\n    |        ^

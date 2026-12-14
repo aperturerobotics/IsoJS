@@ -1,0 +1,1 @@
+!! syntax 1:22 SyntaxError: A unary expression with the '-' operator cannot be used as the left operand of an exponentiation expression. Code must be plain JavaScript written as a program body.\n    at <program>:1:22\n\n> 1 | async function f() { -await 1 ** 2; }\n    |                      ^

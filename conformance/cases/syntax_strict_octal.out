@@ -1,1 +1,1 @@
-!! syntax
+!! syntax 2:8 SyntaxError: Invalid number. Code must be plain JavaScript written as a program body.\n    at <program>:2:8\n\n  1 | "use strict";\n> 2 | return 010;\n    |        ^

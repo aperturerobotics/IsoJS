@@ -1,1 +1,1 @@
-!! syntax
+!! syntax 1:32 SyntaxError: super() call outside constructor of a subclass. Code must be plain JavaScript written as a program body.\n    at <program>:1:32\n\n> 1 | class A extends Object { m() { super(); } }\n    |                                ^

@@ -22,6 +22,13 @@ thrown error's name, `value` for a thrown non-error, `syntax`, `timeout`,
 `crash` (IsoJS died without a report), or a psychoscript diagnostic kind such as
 `InvalidDataValue`.
 
+A `syntax` failure also carries `L:C message`: the parse error's line, column
+and full message with its source frame, or for syntax that compiles but is
+refused when it runs (`with`, `debugger`, `import.meta`, class static blocks,
+private members), the first frame of the thrown error's stack and its stack.
+The `syntax_*` cases pin psychoscript's wording and positions for each parse
+error, so a message that drifts from oxc's fails the suite.
+
 ## Known-broken cases
 
 A case IsoJS fails carries a header line:

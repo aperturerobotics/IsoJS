@@ -1,1 +1,1 @@
-!! syntax
+!! syntax 1:30 SyntaxError: Redefinition of __proto__ property. Code must be plain JavaScript written as a program body.\n    at <program>:1:30\n\n> 1 | const o = { __proto__: null, __proto__: null };\n    |                              ^

@@ -1,0 +1,1 @@
+!! syntax 1:8 SyntaxError: A unary expression with the 'typeof' operator cannot be used as the left operand of an exponentiation expression. Code must be plain JavaScript written as a program body.\n    at <program>:1:8\n\n> 1 | return typeof 2 ** 2;\n    |        ^

@@ -1,0 +1,1 @@
+!! syntax 1:20 SyntaxError: for-in loop variable declaration may not have an initializer. Code must be plain JavaScript written as a program body.\n    at <program>:1:20\n\n> 1 | 'use strict'; for (var a = 1 in {}) {}\n    |                    ^

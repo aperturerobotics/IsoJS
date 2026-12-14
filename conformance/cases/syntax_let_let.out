@@ -1,0 +1,1 @@
+!! syntax 1:5 SyntaxError: let is disallowed as a lexically bound name. Code must be plain JavaScript written as a program body.\n    at <program>:1:5\n\n> 1 | let let = 1;\n    |     ^

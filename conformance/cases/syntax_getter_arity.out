@@ -1,1 +1,1 @@
-!! syntax
+!! syntax 1:18 SyntaxError: getter should have no params. Code must be plain JavaScript written as a program body.\n    at <program>:1:18\n\n> 1 | const o = { get x(a) { return a; } };\n    |                  ^

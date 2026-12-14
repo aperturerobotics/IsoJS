@@ -12,6 +12,9 @@ type TemplateExpr struct {
 	RawQuasis []string
 	// Exprs lists the substituted expressions between the string parts.
 	Exprs []Expr
+	// badEsc is the offset of the first invalid escape's backslash, which
+	// an untagged template reports; zero when every part is valid.
+	badEsc uint32
 }
 
 // Span returns the source span of the node.

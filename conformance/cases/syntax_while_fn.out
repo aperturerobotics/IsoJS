@@ -1,0 +1,1 @@
+!! syntax 1:11 SyntaxError: Unexpected token 'function'. Code must be plain JavaScript written as a program body.\n    at <program>:1:11\n\n> 1 | while (0) function f() {}\n    |           ^

@@ -54,10 +54,10 @@ func TestCompileErrorFidelity(t *testing.T) {
 		t.Fatalf("export statement: got %+v", err)
 	}
 
-	// Decorator in JS mode -> ParseError unexpected '@'.
+	// Decorator in JS mode -> ParseError naming decorators as refused.
 	if _, err := compiler.Compile("@dec class A {}", false, atoms); err == nil ||
 		err.Kind != compiler.DiagnosticParseError ||
-		err.Message != "SyntaxError: Unexpected character '@'" ||
+		err.Message != "SyntaxError: Decorators are not supported." ||
 		err.Offset == nil || *err.Offset != 0 {
 		t.Fatalf("JS decorator: got %+v", err)
 	}
@@ -87,12 +87,20 @@ func TestCompileErrorFidelity(t *testing.T) {
 	}
 
 	// Invalid regular expression flags (unknown, duplicate, mutually exclusive u+v).
-	for _, src := range []string{"return /abc/z;", "return /abc/gg;", "return /abc/uv;"} {
-		_, err := compiler.Compile(src, false, atoms)
+	const hint = ". Code must be plain JavaScript written as a program body."
+	for _, tc := range []struct {
+		src  string
+		want string
+		off  uint32
+	}{
+		{"return /abc/z;", "SyntaxError: Invalid regular expression flag" + hint, 8},
+		{"return /abc/gg;", "SyntaxError: Duplicate regular expression flag" + hint, 8},
+		{"return /abc/uv;", "SyntaxError: The 'u' and 'v' regular expression flags cannot be enabled at the same time" + hint, 7},
+	} {
+		_, err := compiler.Compile(tc.src, false, atoms)
 		if err == nil || err.Kind != compiler.DiagnosticParseError ||
-			err.Message != "SyntaxError: Invalid regular expression flag" ||
-			err.Offset == nil || *err.Offset != 8 {
-			t.Fatalf("regex %q: got %+v", src, err)
+			err.Message != tc.want || err.Offset == nil || *err.Offset != tc.off {
+			t.Fatalf("regex %q: got %+v, want %q at %d", tc.src, err, tc.want, tc.off)
 		}
 	}
 

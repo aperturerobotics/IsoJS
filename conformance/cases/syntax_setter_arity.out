@@ -1,0 +1,1 @@
+!! syntax 1:18 SyntaxError: setter should have exactly one param. Code must be plain JavaScript written as a program body.\n    at <program>:1:18\n\n> 1 | const o = { set x() {} };\n    |                  ^

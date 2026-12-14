@@ -1,0 +1,1 @@
+!! syntax 1:23 SyntaxError: Multiple default clauses. Code must be plain JavaScript written as a program body.\n    at <program>:1:23\n\n> 1 | switch (1) { default: default: }\n    |                       ^

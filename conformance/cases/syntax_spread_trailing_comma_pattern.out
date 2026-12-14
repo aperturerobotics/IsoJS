@@ -1,1 +1,1 @@
-!! syntax
+!! syntax 2:6 SyntaxError: Comma is not permitted after the rest element. Code must be plain JavaScript written as a program body.\n    at <program>:2:6\n\n  1 | let a;\n> 2 | [...a,] = [1];\n    |      ^

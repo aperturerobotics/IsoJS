@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"fmt"
 	"math/big"
 	"strconv"
 	"strings"
@@ -173,6 +174,12 @@ type token struct {
 	// or 08, or a string with a legacy octal escape such as "\1" or "\8";
 	// strict code rejects them.
 	legacy bool
+	// legacyDigit marks a string whose first legacy escape is \8 or \9,
+	// which strict code words as a bad escape rather than an octal one.
+	legacyDigit bool
+	// badEsc is the offset of the backslash of a template part's first
+	// invalid escape, when validCook is false.
+	badEsc uint32
 	num    float64
 	bigInt *big.Int
 }
@@ -183,8 +190,9 @@ type lexer struct {
 	pos int
 	err *CompileError
 	// legacyEscape records that the string being scanned has a legacy
-	// octal escape.
+	// octal escape, and legacyDigit that the first one is \8 or \9.
 	legacyEscape bool
+	legacyDigit  bool
 }
 
 func newLexer(src string) *lexer {
@@ -210,6 +218,17 @@ func (l *lexer) fail(msg string, at int) token {
 		l.err = parseErrorAt(msg, uint32(at))
 	}
 	return token{kind: tokEOF, start: uint32(at), end: uint32(at)}
+}
+
+// failExponent records an exponent with no digits: the character that stands
+// where a digit belongs, or at the end of the source the number that began at
+// start, as acorn words them.
+func (l *lexer) failExponent(start int) token {
+	if l.pos >= len(l.src) {
+		return l.fail("Invalid number", start)
+	}
+	r, _ := utf8.DecodeRuneInString(l.src[l.pos:])
+	return l.fail(fmt.Sprintf("Unexpected character '%c'", r), l.pos)
 }
 
 func (l *lexer) failRaw(msg string, at int) token {
@@ -371,57 +390,85 @@ func (l *lexer) scanPrivateIdent(start int, lineBefore bool) token {
 	return tok
 }
 
-func (l *lexer) scanUnicodeEscape(at int) (rune, bool) {
+// unicodeEscapeFail says why a \u escape failed, for its caller to word.
+type unicodeEscapeFail uint8
+
+const (
+	// escapeOK is no failure.
+	escapeOK unicodeEscapeFail = iota
+	// escapeBad is a malformed escape.
+	escapeBad
+	// escapeBadBraced is a malformed \u{...} escape.
+	escapeBadBraced
+	// escapeOutOfBounds is a well formed \u{...} escape above U+10FFFF.
+	escapeOutOfBounds
+)
+
+// scanUnicodeEscape scans the \u escape at l.pos and returns its code point,
+// or why it failed. It records no error.
+func (l *lexer) scanUnicodeEscape() (rune, unicodeEscapeFail) {
 	// Require the \u prefix of the escape.
 	if l.pos+1 >= len(l.src) || l.src[l.pos] != '\\' || l.src[l.pos+1] != 'u' {
-		l.fail("Invalid Unicode escape sequence", at)
-		return 0, false
+		return 0, escapeBad
 	}
 	l.pos += 2
 
-	// Handle braced \u{H...} code point escape.
+	// Handle braced \u{H...} code point escape. A closed run of hex digits
+	// above U+10FFFF is out of bounds; anything else malformed is bad.
 	if l.pos < len(l.src) && l.src[l.pos] == '{' {
 		l.pos++
 		var val rune
 		digits := 0
+		over := false
 		for l.pos < len(l.src) && l.src[l.pos] != '}' {
 			v := hexVal(l.src[l.pos])
 			if v < 0 {
-				l.fail("Invalid Unicode escape sequence", at)
-				return 0, false
+				return 0, escapeBadBraced
 			}
-			val = (val << 4) | rune(v)
-			if val > 0x10FFFF {
-				l.fail("Code point out of bounds", at)
-				return 0, false
+			if !over {
+				val = (val << 4) | rune(v)
 			}
+			over = over || val > 0x10FFFF
 			digits++
 			l.pos++
 		}
-		if digits == 0 || l.pos >= len(l.src) || l.src[l.pos] != '}' {
-			l.fail("Invalid Unicode escape sequence", at)
-			return 0, false
+		if digits == 0 || l.pos >= len(l.src) {
+			return 0, escapeBadBraced
 		}
 		l.pos++
-		return val, true
+		if over {
+			return 0, escapeOutOfBounds
+		}
+		return val, escapeOK
 	}
 
 	// Handle fixed 4-digit \uXXXX escape.
 	if l.pos+4 > len(l.src) {
-		l.fail("Invalid Unicode escape sequence", at)
-		return 0, false
+		return 0, escapeBad
 	}
 	var val rune
 	for i := 0; i < 4; i++ {
 		v := hexVal(l.src[l.pos+i])
 		if v < 0 {
-			l.fail("Invalid Unicode escape sequence", at)
-			return 0, false
+			return 0, escapeBad
 		}
 		val = (val << 4) | rune(v)
 	}
 	l.pos += 4
-	return val, true
+	return val, escapeOK
+}
+
+// failStringEscape records a string's failed \u escape at backslash at as
+// acorn words it: past the \u{ for a braced escape, past the \u otherwise.
+func (l *lexer) failStringEscape(why unicodeEscapeFail, at int) {
+	switch why {
+	case escapeOutOfBounds:
+		l.fail("Code point out of bounds", at+3)
+	case escapeBadBraced:
+		l.fail("Bad character escape sequence", at+3)
+	default:
+		l.fail("Bad character escape sequence", at+2)
+	}
 }
 
 func (l *lexer) scanIdent(start int, lineBefore bool) token {
@@ -434,12 +481,15 @@ func (l *lexer) scanIdent(start int, lineBefore bool) token {
 	for l.pos < len(l.src) {
 		ch := l.src[l.pos]
 		if ch == '\\' {
-			r, ok := l.scanUnicodeEscape(l.pos)
-			if !ok {
-				return token{kind: tokEOF, start: uint32(start), end: uint32(l.pos)}
+			// A malformed escape fails past its backslash; a well formed one
+			// naming no identifier character fails past the escape.
+			escAt := l.pos
+			r, why := l.scanUnicodeEscape()
+			if why != escapeOK || (r >= 0xD800 && r <= 0xDFFF) {
+				return l.fail("Invalid Unicode escape sequence", escAt+1)
 			}
 			if (first && !isIdentStart(r)) || (!first && !isIdentPart(r)) {
-				return l.fail("Invalid identifier escape", start)
+				return l.fail(fmt.Sprintf("Unexpected character '%c'", r), l.pos)
 			}
 			b.WriteRune(r)
 			escaped = true
@@ -449,7 +499,7 @@ func (l *lexer) scanIdent(start int, lineBefore bool) token {
 		r, sz := utf8.DecodeRuneInString(l.src[l.pos:])
 		if first {
 			if !isIdentStart(r) {
-				return l.fail("Unexpected character", start)
+				return l.fail(fmt.Sprintf("Unexpected character '%c'", r), l.pos)
 			}
 			first = false
 		} else if !isIdentPart(r) {
@@ -513,8 +563,12 @@ func (l *lexer) scanNumber(start int, lineBefore bool) token {
 		for l.pos < len(l.src) {
 			c := l.src[l.pos]
 			if c == '_' {
-				if count == 0 || prevSep {
-					l.fail("Numeric separator is not allowed here", l.pos)
+				if prevSep {
+					l.fail("Numeric separator must be exactly one underscore", l.pos)
+					return count
+				}
+				if count == 0 {
+					l.fail("Numeric separator is not allowed at the first of digits", l.pos)
 					return count
 				}
 				prevSep = true
@@ -540,7 +594,7 @@ func (l *lexer) scanNumber(start int, lineBefore bool) token {
 			l.pos++
 		}
 		if prevSep {
-			l.fail("Numeric separator is not allowed at end of literal", l.pos-1)
+			l.fail("Numeric separator is not allowed at the last of digits", l.pos-1)
 		}
 		return count
 	}
@@ -551,7 +605,7 @@ func (l *lexer) scanNumber(start int, lineBefore bool) token {
 		return token{kind: tokEOF, start: uint32(start), end: uint32(l.pos)}
 	}
 	if radix != 10 && intDigits == 0 {
-		return l.fail("Expected digits after radix prefix", start)
+		return l.fail(fmt.Sprintf("Expected number in radix %d", radix), l.pos)
 	}
 
 	// Scan optional fractional and exponent parts for base-10 literals.
@@ -571,7 +625,7 @@ func (l *lexer) scanNumber(start int, lineBefore bool) token {
 				l.pos++
 			}
 			if scanDigits(10) == 0 {
-				return l.fail("Missing exponent digits", start)
+				return l.failExponent(start)
 			}
 		}
 	}
@@ -579,7 +633,7 @@ func (l *lexer) scanNumber(start int, lineBefore bool) token {
 	// Handle BigInt 'n' suffix.
 	if l.pos < len(l.src) && l.src[l.pos] == 'n' {
 		if isFloat {
-			return l.fail("Invalid BigInt literal", start)
+			return l.fail("Identifier directly after number", l.pos)
 		}
 		rawDigits := strings.ReplaceAll(l.src[digitStart:l.pos], "_", "")
 		l.pos++
@@ -643,7 +697,7 @@ func (l *lexer) scanLegacyNumber(start int, lineBefore bool) token {
 	octal := true
 	for l.pos < len(l.src) && (l.src[l.pos] == '_' || (l.src[l.pos] >= '0' && l.src[l.pos] <= '9')) {
 		if l.src[l.pos] == '_' {
-			return l.fail("Numeric separators are not allowed here", l.pos)
+			return l.fail("Numeric separator is not allowed at the first of digits", l.pos)
 		}
 		if l.src[l.pos] >= '8' {
 			octal = false
@@ -669,7 +723,7 @@ func (l *lexer) scanLegacyNumber(start int, lineBefore bool) token {
 				l.pos++
 			}
 			if l.pos == digits {
-				return l.fail("Missing exponent digits", start)
+				return l.failExponent(start)
 			}
 		}
 	}
@@ -677,7 +731,7 @@ func (l *lexer) scanLegacyNumber(start int, lineBefore bool) token {
 	// No identifier, BigInt suffix or separator may follow.
 	if l.pos < len(l.src) {
 		if c := l.src[l.pos]; c == '_' {
-			return l.fail("Numeric separators are not allowed here", l.pos)
+			return l.fail("Numeric separator is not allowed at the first of digits", l.pos)
 		}
 		if r, _ := utf8.DecodeRuneInString(l.src[l.pos:]); isIdentStart(r) {
 			return l.fail("Identifier directly after number", l.pos)
@@ -710,6 +764,7 @@ func (l *lexer) scanString(start int, lineBefore bool) token {
 	l.pos++
 	var b strings.Builder
 	l.legacyEscape = false
+	l.legacyDigit = false
 
 	// Scan string characters and escape sequences until matching quote.
 	for l.pos < len(l.src) {
@@ -717,12 +772,13 @@ func (l *lexer) scanString(start int, lineBefore bool) token {
 		if ch == quote {
 			l.pos++
 			return token{
-				kind:       tokString,
-				start:      uint32(start),
-				end:        uint32(l.pos),
-				lineBefore: lineBefore,
-				text:       b.String(),
-				legacy:     l.legacyEscape,
+				kind:        tokString,
+				start:       uint32(start),
+				end:         uint32(l.pos),
+				lineBefore:  lineBefore,
+				text:        b.String(),
+				legacy:      l.legacyEscape,
+				legacyDigit: l.legacyDigit,
 			}
 		}
 		if ch == '\n' || ch == '\r' {
@@ -790,7 +846,7 @@ func (l *lexer) scanEscape(b *strings.Builder, inTemplate bool) bool {
 			if inTemplate {
 				return false
 			}
-			l.fail("Invalid hexadecimal escape sequence", escAt)
+			l.fail("Bad character escape sequence", escAt+2)
 			return false
 		}
 		val := (hexVal(l.src[l.pos]) << 4) | hexVal(l.src[l.pos+1])
@@ -798,8 +854,11 @@ func (l *lexer) scanEscape(b *strings.Builder, inTemplate bool) bool {
 		b.WriteRune(rune(val))
 	case 'u':
 		l.pos-- // rewind to backslash
-		r, ok := l.scanUnicodeEscape(escAt)
-		if !ok {
+		r, why := l.scanUnicodeEscape()
+		if why != escapeOK {
+			if !inTemplate {
+				l.failStringEscape(why, escAt)
+			}
 			return false
 		}
 		writeTextRune(b, r)
@@ -832,6 +891,9 @@ func (l *lexer) scanLegacyEscape(b *strings.Builder, inTemplate bool) bool {
 		l.pos++
 		return false
 	}
+	if !l.legacyEscape {
+		l.legacyDigit = d0 >= '8'
+	}
 	l.legacyEscape = true
 
 	// \8 and \9 are the digits themselves.
@@ -862,6 +924,7 @@ func (l *lexer) scanTemplate(start int, lineBefore bool, isHead bool) token {
 	rawStart := l.pos
 	var cooked strings.Builder
 	validCook := true
+	var badEsc uint32
 
 	// Read characters until closing backtick or template interpolation.
 	for l.pos < len(l.src) {
@@ -881,6 +944,7 @@ func (l *lexer) scanTemplate(start int, lineBefore bool, isHead bool) token {
 				text:       cooked.String(),
 				raw:        raw,
 				validCook:  validCook,
+				badEsc:     badEsc,
 			}
 		}
 		if ch == '$' && l.pos+1 < len(l.src) && l.src[l.pos+1] == '{' {
@@ -898,11 +962,16 @@ func (l *lexer) scanTemplate(start int, lineBefore bool, isHead bool) token {
 				text:       cooked.String(),
 				raw:        raw,
 				validCook:  validCook,
+				badEsc:     badEsc,
 			}
 		}
 		if ch == '\\' {
 			savedErr := l.err
 			if !l.scanEscape(&cooked, true) {
+				// acorn places a bad escape at its template element's start.
+				if validCook {
+					badEsc = uint32(rawStart)
+				}
 				validCook = false
 				l.err = savedErr
 			}
@@ -920,7 +989,7 @@ func (l *lexer) scanTemplate(start int, lineBefore bool, isHead bool) token {
 		writeTextRune(&cooked, r)
 		l.pos += sz
 	}
-	return l.fail("Unterminated template literal", start)
+	return l.fail("Unterminated template", start+1)
 }
 
 func normalizeTemplateRaw(s string) string {
@@ -972,8 +1041,12 @@ func (l *lexer) scanRegExp(startPos int) (pattern, flags string, end uint32, ok 
 				l.pos += sz
 			}
 			flags = l.src[flagStart:l.pos]
-			if !validRegExpFlags(flags) {
-				l.fail("Invalid regular expression flag", startPos+1)
+			if msg, atSlash := regExpFlagsError(flags); msg != "" {
+				at := startPos + 1
+				if atSlash {
+					at = startPos
+				}
+				l.fail(msg, at)
 				return "", "", 0, false
 			}
 			return pattern, flags, uint32(l.pos), true
@@ -982,6 +1055,24 @@ func (l *lexer) scanRegExp(startPos int) (pattern, flags string, end uint32, ok 
 	}
 	l.fail("Unterminated regular expression", startPos)
 	return "", "", 0, false
+}
+
+// regExpFlagsError words what is wrong with a literal's flags as acorn does,
+// or returns "" when they are a unique subset of dgimsuvy without both u and
+// v. atSlash places the failure at the opening slash rather than past it.
+func regExpFlagsError(flags string) (msg string, atSlash bool) {
+	if !validRegExpFlags(flags) {
+		for i := 0; i < len(flags); i++ {
+			if !strings.ContainsRune("dgimsuvy", rune(flags[i])) {
+				return "Invalid regular expression flag", false
+			}
+			if strings.IndexByte(flags[:i], flags[i]) >= 0 {
+				return "Duplicate regular expression flag", false
+			}
+		}
+		return "The 'u' and 'v' regular expression flags cannot be enabled at the same time", true
+	}
+	return "", false
 }
 
 // validRegExpFlags validates ECMAScript regular expression flags (unique subset of dgimsuvy, not both u and v).
@@ -1149,6 +1240,9 @@ func (l *lexer) scanPunct(start int, lineBefore bool) token {
 		}
 		return makeTok(tokAssign)
 	case '<':
+		if strings.HasPrefix(l.src[start:], "<!--") {
+			return l.fail("HTML comments are not allowed in modules", start)
+		}
 		if next == '=' {
 			l.pos++
 			return makeTok(tokLE)
@@ -1219,7 +1313,8 @@ func (l *lexer) scanPunct(start int, lineBefore bool) token {
 		}
 		return makeTok(tokCaret)
 	default:
-		return l.fail("Unexpected token", start)
+		r, _ := utf8.DecodeRuneInString(l.src[start:])
+		return l.fail(fmt.Sprintf("Unexpected character '%c'", r), start)
 	}
 }
 

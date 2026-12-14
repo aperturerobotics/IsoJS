@@ -1,0 +1,1 @@
+!! syntax 1:16 SyntaxError: A rest element must be last in a destructuring pattern. Code must be plain JavaScript written as a program body.\n    at <program>:1:16\n\n> 1 | try {} catch ([...a, b]) {}\n    |                ^

@@ -1,1 +1,1 @@
-!! syntax
+!! syntax 2:11 SyntaxError: Cannot use new with dynamic import. Code must be plain JavaScript written as a program body.\n    at <program>:2:11\n\n  1 | const r = [];\n> 2 | try { new import('a'); } catch (e) { r.push(e); }\n    |           ^

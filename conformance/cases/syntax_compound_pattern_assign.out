@@ -1,1 +1,1 @@
-!! syntax
+!! syntax 2:1 SyntaxError: Invalid left-hand side in assignment. Code must be plain JavaScript written as a program body.\n    at <program>:2:1\n\n  1 | let a;\n> 2 | [a] += 1;\n    | ^

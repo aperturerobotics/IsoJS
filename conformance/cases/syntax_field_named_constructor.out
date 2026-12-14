@@ -1,1 +1,1 @@
-!! syntax
+!! syntax 1:23 SyntaxError: Unexpected token '='. Code must be plain JavaScript written as a program body.\n    at <program>:1:23\n\n> 1 | class A { constructor = 1; }\n    |                       ^

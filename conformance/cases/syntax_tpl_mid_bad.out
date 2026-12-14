@@ -1,0 +1,1 @@
+!! syntax 1:14 SyntaxError: Bad escape sequence in untagged template literal. Code must be plain JavaScript written as a program body.\n    at <program>:1:14\n\n> 1 | return `a${1}b\xg`;\n    |              ^
