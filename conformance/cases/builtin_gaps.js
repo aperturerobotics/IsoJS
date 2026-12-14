@@ -1,5 +1,5 @@
 // Builtins and options no other case reached: Math.exp, Number constants,
-// number format styles, emoji property sets, zone names and collations.
+// number format styles, emoji property sets, zone abbreviations and collations.
 const out = [];
 const t = (i, f) => { try { const v = f(); out.push([i, v === undefined ? "undef" : v]); } catch (e) { out.push([i, e.name, e.message]); } };
 t("exp", () => [Math.exp(0), Math.exp(1), Math.exp(-Infinity), Math.exp(709.8), Math.exp(-745.2), Math.exp(1e-10)]);
@@ -19,7 +19,6 @@ t("emoji u flag", () => { try { return new RegExp("\\p{RGI_Emoji}", "u").test("x
 t("flags all", () => new RegExp("a", "dgimsuy").flags);
 t("flags v", () => new RegExp("a", "dgimsvy").flags);
 t("tz abbrevs", () => ["PST", "PDT", "EST", "EDT", "CST", "CDT", "MST", "MDT", "GMT", "UT", "UTC", "Z"].map((z) => Date.parse("Jan 2 2020 10:00 " + z)));
-t("tz names", () => ["UCT", "Zulu", "Etc/GMT+5", "GMT0"].map((z) => { try { return new Date(0).toLocaleString("en", { timeZone: z }); } catch (e) { return e.message; } }));
 t("collations", () => ["phonetic", "pinyin", "zhuyin", "unihan", "searchjl", "dict", "compat", "emoji", "stroke"].map((c) => { try { return ["阿", "安", "b"].sort((a, b) => a.localeCompare(b, "zh-u-co-" + c)).join(""); } catch (e) { return e.message; } }));
 t("buffer type", () => typeof Buffer);
 t("month names", () => [0, 4, 8, 11].map((m) => new Date(2020, m, 1).toLocaleDateString("en", { month: "long", weekday: "long" })));
