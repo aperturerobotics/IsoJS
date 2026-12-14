@@ -319,9 +319,9 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 	// Encode every heap object with only the payloads its kind uses. Closures
 	// point at their prototype's index and Map and Set tables keep only live
 	// entries.
-	objs := make([]snapObj, len(v.Heap.Objs))
-	for i := range v.Heap.Objs {
-		o := &v.Heap.Objs[i]
+	objs := make([]snapObj, v.Heap.Len())
+	for i := range objs {
+		o := v.Heap.Get(Id(i))
 		so := snapObj{
 			Proto:   o.Proto,
 			Kind:    o.Kind,
@@ -465,8 +465,8 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 	// Capture existing built-in native functions by Id and Name before replacing Heap.
 	builtinByID := make(map[Id]NativeFn, 128)
 	builtinByName := make(map[string]NativeFn, 128)
-	for i := range v.Heap.Objs {
-		if o := &v.Heap.Objs[i]; o.Kind == ObjNative && o.Native != nil && o.Native.Fn != nil {
+	for i := range v.Heap.Len() {
+		if o := v.Heap.Get(Id(i)); o.Kind == ObjNative && o.Native != nil && o.Native.Fn != nil {
 			builtinByID[Id(i)] = o.Native.Fn
 			if o.Native.Name != "" {
 				if _, exists := builtinByName[o.Native.Name]; !exists {
@@ -654,7 +654,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 		}
 		objs[i] = o
 	}
-	v.Heap.Objs = objs
+	v.Heap.Reset(objs)
 
 	// Drop the operand stack, frames, handlers, and queued jobs.
 	v.Stack = v.Stack[:0]

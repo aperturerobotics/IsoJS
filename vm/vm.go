@@ -283,7 +283,7 @@ func New(host RunHost, limits Limits, atoms Strings) *Vm {
 		seed = 0x9e3779b97f4a7c15
 	}
 	v := &Vm{
-		Heap:      Heap{Objs: make([]Obj, 0, 320)},
+		Heap:      Heap{},
 		Atoms:     atoms,
 		Stack:     make([]Slot, 0, 128),
 		Frames:    make([]*Frame, 0, 64),
