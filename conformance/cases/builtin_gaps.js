@@ -23,5 +23,5 @@ t("tz names", () => ["UCT", "Zulu", "Etc/GMT+5", "GMT0"].map((z) => { try { retu
 t("collations", () => ["phonetic", "pinyin", "zhuyin", "unihan", "searchjl", "dict", "compat", "emoji", "stroke"].map((c) => { try { return ["阿", "安", "b"].sort((a, b) => a.localeCompare(b, "zh-u-co-" + c)).join(""); } catch (e) { return e.message; } }));
 t("buffer type", () => typeof Buffer);
 t("month names", () => [0, 4, 8, 11].map((m) => new Date(2020, m, 1).toLocaleDateString("en", { month: "long", weekday: "long" })));
-t("parse names", () => ["2 january 2020", "Wednesday, May 6 2020", "sep 9 2020", "Sept 9 2020", "december 25, 2020 tuesday"].map((s) => Date.parse(s)));
+t("parse names", () => ["2 january 2020", "Wednesday, May 6 2020", "sep 9 2020", "Sept 9 2020", "december 25, 2020 tuesday"].map((s) => Date.parse(s + " GMT")));
 console.log(JSON.stringify(out));
