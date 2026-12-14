@@ -64,3 +64,19 @@ func TestParseErrorReporting(t *testing.T) {
 		}
 	}
 }
+
+func TestParseParenthesizedTemplateSubstitution(t *testing.T) {
+	// Arrow lookahead skips parenthesized templates; a substitution's closing
+	// brace must resume the template rather than open a new one.
+	cases := []string{
+		"(`a${R}b`);",
+		"(await f(`cd ${R} && git diff --stat`)).output;",
+		"(f(`${x}`, `${{ a: 1 }.a} ${`n${y}`}`));",
+		"const g = (s = `${x}`) => s;",
+	}
+	for _, src := range cases {
+		if _, err := syntax.Parse(src, syntax.ParseOptions{}); err != nil {
+			t.Errorf("Parse(%q): %s at %d", src, err.Message, err.Offset)
+		}
+	}
+}

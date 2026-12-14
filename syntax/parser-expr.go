@@ -160,11 +160,14 @@ func (p *Parser) looksLikeArrowParams() bool {
 	savedCur := p.cur
 	savedPeek := p.peek
 	savedHasPeek := p.hasPeek
+	savedErr, savedLexErr, savedLexErrPos := p.err, p.lex.err, p.lex.errPos
 	defer func() {
+		// A failed lookahead must not leave its errors for the real parse.
 		p.lex.SetPos(savedPos)
 		p.cur = savedCur
 		p.peek = savedPeek
 		p.hasPeek = savedHasPeek
+		p.err, p.lex.err, p.lex.errPos = savedErr, savedLexErr, savedLexErrPos
 	}()
 
 	// Skip the parenthesized parameters and an optional TypeScript return type annotation.
@@ -516,11 +519,14 @@ func (p *Parser) looksLikeCallTypeArgs() bool {
 	savedCur := p.cur
 	savedPeek := p.peek
 	savedHasPeek := p.hasPeek
+	savedErr, savedLexErr, savedLexErrPos := p.err, p.lex.err, p.lex.errPos
 	defer func() {
+		// A failed lookahead must not leave its errors for the real parse.
 		p.lex.SetPos(savedPos)
 		p.cur = savedCur
 		p.peek = savedPeek
 		p.hasPeek = savedHasPeek
+		p.err, p.lex.err, p.lex.errPos = savedErr, savedLexErr, savedLexErrPos
 	}()
 	p.skipTSTypeArgs()
 	return p.cur.Kind == TokLParen || p.cur.Kind == TokNoSubTemplate || p.cur.Kind == TokTemplateHead

@@ -1202,6 +1202,10 @@ func (p *Parser) skipBalanced(open, close TokenKind) {
 	}
 	depth := 0
 	for p.cur.Kind != TokEOF {
+		if p.cur.Kind == TokTemplateHead {
+			p.skipTemplate()
+			continue
+		}
 		if p.cur.Kind == open {
 			depth++
 		} else if p.cur.Kind == close {
@@ -1213,6 +1217,40 @@ func (p *Parser) skipBalanced(open, close TokenKind) {
 		}
 		p.next()
 	}
+}
+
+// skipTemplate skips a template literal whose head is the current token. The
+// lexer cannot tell a substitution's closing brace from any other, so each
+// continuation is rescanned explicitly, as parseTemplate does.
+func (p *Parser) skipTemplate() {
+	// Skip each substitution up to its closing brace, then rescan the next element.
+	for p.cur.Kind == TokTemplateHead || p.cur.Kind == TokTemplateMid {
+		p.next()
+		depth := 0
+		for p.cur.Kind != TokEOF {
+			if p.cur.Kind == TokTemplateHead {
+				p.skipTemplate()
+				continue
+			}
+			if p.cur.Kind == TokLBrace {
+				depth++
+			} else if p.cur.Kind == TokRBrace {
+				if depth == 0 {
+					break
+				}
+				depth--
+			}
+			p.next()
+		}
+		if p.cur.Kind != TokRBrace {
+			return
+		}
+		p.hasPeek = false
+		p.cur = p.lex.ScanTemplateContinuation(int(p.cur.Span.Start))
+	}
+
+	// Consume the tail element.
+	p.next()
 }
 
 func (p *Parser) skipTSTypeParams() {
