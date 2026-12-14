@@ -406,6 +406,12 @@ func formatJSNumber(x float64) string {
 		return "-Infinity"
 	}
 
+	// Safe integers print as their plain decimal digits, so skip the
+	// scientific round trip for the common loop counter and index case.
+	if x == math.Trunc(x) && math.Abs(x) <= MaxSafeInteger {
+		return strconv.FormatInt(int64(x), 10)
+	}
+
 	// Split the shortest round-tripping digits from the decimal exponent.
 	sign := ""
 	if x < 0 {
