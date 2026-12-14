@@ -117,7 +117,7 @@ const (
 	HourCycleClock24
 )
 
-// FieldSetBuilder is ICU4X's FieldSetBuilder without zones.
+// FieldSetBuilder is ICU4X's FieldSetBuilder.
 type FieldSetBuilder struct {
 	// Date is the date fields.
 	Date DateFields
@@ -129,13 +129,16 @@ type FieldSetBuilder struct {
 	YearStyle YearStyle
 	// Time is the time precision.
 	Time TimePrecision
+	// Zone is the zone style.
+	Zone ZoneStyle
 }
 
 // The builder errors, ICU4X's BuilderError.
 var (
 	// ErrMissingDateFields reports a field set with no date or time.
 	ErrMissingDateFields = errors.New("cldr: field set has no date or time fields")
-	// ErrInvalidDateFields reports a calendar period combined with a time.
+	// ErrInvalidDateFields reports a calendar period combined with a time or
+	// zone.
 	ErrInvalidDateFields = errors.New("cldr: date fields do not combine with a time")
 	// ErrSuperfluousOptions reports options the fields do not take.
 	ErrSuperfluousOptions = errors.New("cldr: field set has options its fields do not take")
@@ -153,24 +156,29 @@ type dtRaw struct {
 	alignment Alignment
 	yearStyle YearStyle
 	precision TimePrecision
+	zone      ZoneStyle
 }
 
-// build checks b as build_composite does without zones.
+// build checks b as build_composite does: a zone alone takes no options,
+// and a date with a zone takes the options a date alone takes.
 func (b FieldSetBuilder) build() (dtRaw, error) {
 	// Split the field set into its parts.
-	r := dtRaw{date: b.Date, time: b.Time != TimeNone}
+	r := dtRaw{date: b.Date, time: b.Time != TimeNone, zone: b.Zone}
 
 	// Reject field sets ICU4X cannot build.
+	period := b.Date == DateM || b.Date == DateYM || b.Date == DateY
 	switch {
-	case b.Date == DateNone && b.Time == TimeNone:
+	case b.Date == DateNone && b.Time == TimeNone && b.Zone == ZoneNone:
 		return r, ErrMissingDateFields
-	case b.Time != TimeNone && (b.Date == DateM || b.Date == DateYM || b.Date == DateY):
+	case (b.Time != TimeNone || b.Zone != ZoneNone) && period:
 		return r, ErrInvalidDateFields
 	}
 
-	// Take the options the fields use.
-	r.length, b.Length = b.Length, LengthNone
-	if r.time || b.Date != DateE {
+	// Take the options the date and time use.
+	if b.Date != DateNone || r.time {
+		r.length, b.Length = b.Length, LengthNone
+	}
+	if r.time || b.Date != DateNone && b.Date != DateE {
 		r.alignment, b.Alignment = b.Alignment, AlignmentNone
 	}
 	withYear := b.Date == DateYMD || b.Date == DateYMDE
@@ -181,7 +189,7 @@ func (b FieldSetBuilder) build() (dtRaw, error) {
 		r.yearStyle, b.YearStyle = b.YearStyle, YearStyleNone
 	}
 	r.precision, b.Time = b.Time, TimeNone
-	b.Date = DateNone
+	b.Date, b.Zone = DateNone, ZoneNone
 
 	// Any option left over is superfluous.
 	if b != (FieldSetBuilder{}) {
@@ -196,5 +204,6 @@ var dtDateAttrs = [...]string{
 	DateE: "e", DateM: "m0", DateYM: "ym0", DateY: "y",
 }
 
-// dtGlueAttrs are the date time glue attributes by length.
-var dtGlueAttrs = [...]string{LengthLong: "ldt", LengthMedium: "mdt", LengthShort: "sdt"}
+// dtGlueLengths are the glue attributes' length prefixes; the glue type
+// follows: "dt", "dz", "tz" or "dtz".
+var dtGlueLengths = [...]string{LengthLong: "l", LengthMedium: "m", LengthShort: "s"}

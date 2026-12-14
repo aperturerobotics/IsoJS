@@ -144,7 +144,7 @@ func FormatWithClock(t float64, tags []string, options *DateOptions, clock Clock
 	if err != nil || tag == "" {
 		tag = "en-US"
 	}
-	offset, zoneName, err := resolveZone(options.TimeZone, t, clock)
+	zone, offset, secs, err := resolveZone(options.TimeZone, t, clock)
 	if err != nil {
 		return "", err
 	}
@@ -152,13 +152,14 @@ func FormatWithClock(t float64, tags []string, options *DateOptions, clock Clock
 		return "Invalid Date", nil
 	}
 	in := cldr.DateTimeFromEpochMillis(timeClipMs(t) + int64(offset)*1000)
+	in.Zone = cldr.NewTimeZoneInfo(zone, int32(offset), secs)
 	if s, ok := formatTwoDigitYearAlone(options, tag, in); ok {
 		return s, nil
 	}
 
 	// Build the field set, then the formatter, falling back to plain en-US
 	// when the locale's data cannot build one.
-	b, zone := fieldSet(options, cldr.CalendarISO.FromRataDie(in.RataDie).ExtendedYear)
+	b := fieldSet(options, cldr.CalendarISO.FromRataDie(in.RataDie).ExtendedYear)
 	f, err := cldr.NewDateTimeFormatter(tag, preferences(options), b)
 	if errors.Is(err, cldr.ErrDatetimeData) {
 		f, err = cldr.NewDateTimeFormatter("en-US", cldr.DateTimePrefs{}, b)
@@ -166,12 +167,7 @@ func FormatWithClock(t float64, tags []string, options *DateOptions, clock Clock
 	if err != nil {
 		return "Invalid Date", nil
 	}
-	out := f.Format(in)
-	if zone != 0 {
-		// TODO(phase 3): format zones with ICU4X's zone data and glue.
-		out += " " + formatZone(offset, zoneName, zone)
-	}
-	return strings.ReplaceAll(out, "\u202f", " "), nil
+	return strings.ReplaceAll(f.Format(in), "\u202f", " "), nil
 }
 
 // preferences are the formatter preferences the options override: the
@@ -212,9 +208,20 @@ var cldrDateFields = [...]cldr.DateFields{
 	DateFieldsYMDE: cldr.DateYMDE,
 }
 
-// fieldSet is the formatter's field set for the options and the zone name
-// style to append, isoYear picking the numeric year style.
-func fieldSet(o *DateOptions, isoYear int64) (cldr.FieldSetBuilder, TimeZoneName) {
+// cldrZones maps timeZoneName to the formatter's zone styles.
+var cldrZones = [...]cldr.ZoneStyle{
+	0:              cldr.ZoneNone,
+	TZShort:        cldr.ZoneSpecificShort,
+	TZLong:         cldr.ZoneSpecificLong,
+	TZShortOffset:  cldr.ZoneOffsetShort,
+	TZLongOffset:   cldr.ZoneOffsetLong,
+	TZShortGeneric: cldr.ZoneGenericShort,
+	TZLongGeneric:  cldr.ZoneGenericLong,
+}
+
+// fieldSet is the formatter's field set for the options, isoYear picking
+// the numeric year style.
+func fieldSet(o *DateOptions, isoYear int64) cldr.FieldSetBuilder {
 	// Styles have their own field sets.
 	if o.DateStyle != 0 || o.TimeStyle != 0 {
 		return styleFieldSet(o)
@@ -268,12 +275,12 @@ func fieldSet(o *DateOptions, isoYear int64) (cldr.FieldSetBuilder, TimeZoneName
 	if df.IsCalendarPeriod() && (b.Time != cldr.TimeNone || o.TimeZoneName != 0) {
 		df = DateFieldsYMD
 	}
-	b.Date = cldrDateFields[df]
-	return b, o.TimeZoneName
+	b.Date, b.Zone = cldrDateFields[df], cldrZones[o.TimeZoneName]
+	return b
 }
 
 // styleFieldSet is the field set of dateStyle and timeStyle.
-func styleFieldSet(o *DateOptions) (cldr.FieldSetBuilder, TimeZoneName) {
+func styleFieldSet(o *DateOptions) cldr.FieldSetBuilder {
 	// The date style picks the date fields, length and year style.
 	var b cldr.FieldSetBuilder
 	switch o.DateStyle {
@@ -288,23 +295,24 @@ func styleFieldSet(o *DateOptions) (cldr.FieldSetBuilder, TimeZoneName) {
 	}
 
 	// The time style picks the precision and zone name.
-	var zone TimeZoneName
 	switch o.TimeStyle {
 	case StyleFull:
-		b.Time, zone = cldr.TimeSecond, TZLong
+		b.Time, b.Zone = cldr.TimeSecond, cldr.ZoneSpecificLong
 	case StyleLong:
-		b.Time, zone = cldr.TimeSecond, TZShort
+		b.Time, b.Zone = cldr.TimeSecond, cldr.ZoneSpecificShort
 	case StyleMedium:
 		b.Time = cldr.TimeSecond
 	case StyleShort:
 		b.Time = cldr.TimeMinute
 	}
-	return b, zone
+	return b
 }
 
-// resolveZone returns the UTC offset in seconds at t and the zone's name:
-// the timeZone option's, else clock's, else the host's.
-func resolveZone(tzName *string, t float64, clock ClockProvider) (int, string, error) {
+// resolveZone returns the zone's BCP-47 id, its UTC offset in seconds at t
+// and t in whole seconds: the timeZone option's zone, else clock's or the
+// host's offset, named "utc" when zero and "unk" otherwise as psychoscript
+// names a zone it only knows by offset.
+func resolveZone(tzName *string, t float64, clock ClockProvider) (string, int, int64, error) {
 	// The instant in whole seconds, clamped as psychoscript does.
 	secs := int64(math.Max(-maxEpochSecs, math.Min(maxEpochSecs, math.Floor(t/1000.0))))
 	if math.IsNaN(t) {
@@ -313,10 +321,10 @@ func resolveZone(tzName *string, t float64, clock ClockProvider) (int, string, e
 	if tzName != nil {
 		loc, err := parseTimeZone(*tzName)
 		if err != nil {
-			return 0, "", fmt.Errorf("invalid time zone: %s", *tzName)
+			return "", 0, 0, fmt.Errorf("invalid time zone: %s", *tzName)
 		}
 		_, offset := time.Unix(secs, 0).In(loc).Zone()
-		return utcOffset(offset), *tzName, nil
+		return cldr.TimeZoneFromIANA(*tzName), utcOffset(offset), secs, nil
 	}
 	var offset int
 	if clock != nil {
@@ -325,9 +333,9 @@ func resolveZone(tzName *string, t float64, clock ClockProvider) (int, string, e
 		_, offset = time.Unix(secs, 0).In(time.Local).Zone()
 	}
 	if offset = utcOffset(offset); offset == 0 {
-		return 0, "UTC", nil
+		return "utc", 0, secs, nil
 	}
-	return offset, "", nil
+	return "unk", offset, secs, nil
 }
 
 // utcOffset is an offset as ICU4X's UtcOffset holds it: zero when it is
@@ -372,51 +380,4 @@ func formatTwoDigitYearAlone(o *DateOptions, tag string, in cldr.DateTimeInput) 
 	_, digits := cldr.Decimal(l, nu)
 	y := cldr.CalendarGregorian.FromRataDie(in.RataDie).Year % 100
 	return string([]rune{digits[y/10], digits[y%10]}), true
-}
-
-// formatZone writes a zone name for an offset in seconds as the en-US
-// reference does.
-func formatZone(offset int, zoneName string, kind TimeZoneName) string {
-	switch kind {
-	case TZShortOffset:
-		return formatOffsetShort(offset)
-	case TZLongOffset:
-		return formatOffsetLong(offset)
-	case TZLong, TZLongGeneric:
-		if zoneName == "UTC" {
-			return "Coordinated Universal Time"
-		}
-	case TZShort, TZShortGeneric:
-		if zoneName == "UTC" {
-			return "UTC"
-		}
-	}
-	return formatOffsetShort(offset)
-}
-
-func formatOffsetShort(offsetSecs int) string {
-	// Render compact GMT offset without leading hour zero or zero minutes.
-	sign := "+"
-	if offsetSecs < 0 {
-		sign = "-"
-		offsetSecs = -offsetSecs
-	}
-	h := offsetSecs / 3600
-	m := (offsetSecs % 3600) / 60
-	if m == 0 {
-		return fmt.Sprintf("GMT%s%d", sign, h)
-	}
-	return fmt.Sprintf("GMT%s%d:%02d", sign, h, m)
-}
-
-func formatOffsetLong(offsetSecs int) string {
-	// Render padded GMT±HH:MM offset.
-	sign := "+"
-	if offsetSecs < 0 {
-		sign = "-"
-		offsetSecs = -offsetSecs
-	}
-	h := offsetSecs / 3600
-	m := (offsetSecs % 3600) / 60
-	return fmt.Sprintf("GMT%s%02d:%02d", sign, h, m)
 }

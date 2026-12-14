@@ -13,6 +13,8 @@ type DateTimeInput struct {
 	Second int
 	// Nanosecond is the fraction of the second.
 	Nanosecond int
+	// Zone is the zone a formatter with a zone style names.
+	Zone TimeZoneInfo
 }
 
 // DateTimeFromEpochMillis splits ms since the Unix epoch into a date and

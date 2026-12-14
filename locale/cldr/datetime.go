@@ -17,13 +17,14 @@ type dtPart struct {
 	hour      byte // the hour symbol to use, zero to keep the pattern's
 }
 
-// DateTimeFormatter formats dates and times as ICU4X's DateTimeFormatter
-// does without zones. It is immutable once built.
+// DateTimeFormatter formats dates, times and zones as ICU4X's
+// DateTimeFormatter does. It is immutable once built.
 type DateTimeFormatter struct {
 	cal       Calendar
 	raw       dtRaw
 	date      *dtPart
 	time      *dtPart
+	zone      *dtZone
 	glue      []dtGlueItem
 	years     *dtYearNames
 	months    *dtMonthNames
@@ -98,7 +99,7 @@ func NewDateTimeFormatter(tag string, p DateTimePrefs, b FieldSetBuilder) (*Date
 
 	// A weekday and time without an hour cycle preference may have an
 	// overlap pattern, which stands alone.
-	if raw.date == DateE && raw.time && hc == HourCycleNone {
+	if raw.date == DateE && raw.time && raw.zone == ZoneNone && hc == HourCycleNone {
 		if p, ok := t.dates[ci].lookup("ej", l); ok {
 			f.time = &dtPart{packed: p, alignment: raw.alignment, isTime: true}
 		}
@@ -129,8 +130,25 @@ func NewDateTimeFormatter(tag string, p DateTimePrefs, b FieldSetBuilder) (*Date
 			}
 			f.time = &dtPart{packed: p, alignment: raw.alignment, isTime: true, hour: hour}
 		}
-		if f.date != nil && f.time != nil {
-			g, ok := t.glue.lookup(dtGlueAttrs[length], l)
+		if raw.zone != ZoneNone {
+			if f.zone, err = loadZone(raw.zone, l); err != nil {
+				return nil, err
+			}
+		}
+
+		// Two or three parts take the glue of their type.
+		glue := ""
+		if f.date != nil {
+			glue += "d"
+		}
+		if f.time != nil {
+			glue += "t"
+		}
+		if f.zone != nil {
+			glue += "z"
+		}
+		if len(glue) > 1 {
+			g, ok := t.glue.lookup(dtGlueLengths[length]+glue, l)
 			if !ok {
 				return nil, ErrDatetimeData
 			}
@@ -149,7 +167,10 @@ func NewDateTimeFormatter(tag string, p DateTimePrefs, b FieldSetBuilder) (*Date
 			}
 		}
 	}
-	if f.numeric {
+
+	// A zone may write its offset, which loads the decimal formatter.
+	if f.numeric || f.zone != nil {
+		f.numeric = true
 		f.symbols, f.digits = Decimal(l, nu)
 	}
 	return f, nil
@@ -331,6 +352,8 @@ func (f *DateTimeFormatter) Format(in DateTimeInput) string {
 			s.writePattern(datePat, f.date, 0, granularity)
 		case g.ph == 0 && timePat != nil:
 			s.writePattern(timePat, f.time, digits, granularity)
+		case g.ph == 2 && f.zone != nil:
+			s.writeZone(in.Zone)
 		}
 	}
 	return s.b.String()

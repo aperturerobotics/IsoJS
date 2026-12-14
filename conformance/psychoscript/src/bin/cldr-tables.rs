@@ -119,6 +119,9 @@ fn main() {
     fs::write(dir.join("testdata/calendar_resolve.txt"), calendar_resolve_test(&tags)).expect("write calendar_resolve.txt");
     fs::write(dir.join("datetime.bin"), datetime_blob()).expect("write datetime.bin");
     fs::write(dir.join("testdata/datetime.txt"), datetime_test(&tags)).expect("write datetime.txt");
+    fs::write(dir.join("timezone.bin"), timezone_blob()).expect("write timezone.bin");
+    fs::write(dir.join("testdata/timezone.txt"), timezone_test(&tags)).expect("write timezone.txt");
+    fs::write(dir.join("testdata/timezone_iana.txt"), timezone_iana_test()).expect("write timezone_iana.txt");
 
     // Format the Go files as the repository keeps them.
     let status = std::process::Command::new("gofmt")
@@ -1202,6 +1205,14 @@ const _: () = {
     impl_datetime_names_month_roc_v1!(Datetimes, ITER);
     impl_datetime_names_weekday_v1!(Datetimes, ITER);
     impl_datetime_names_dayperiod_v1!(Datetimes, ITER);
+    impl_timezone_names_essentials_v1!(Datetimes, ITER);
+    impl_timezone_names_locations_override_v1!(Datetimes, ITER);
+    impl_timezone_names_locations_root_v1!(Datetimes, ITER);
+    impl_timezone_names_generic_long_v1!(Datetimes, ITER);
+    impl_timezone_names_generic_short_v1!(Datetimes, ITER);
+    impl_timezone_names_standard_long_v1!(Datetimes, ITER);
+    impl_timezone_names_specific_long_v1!(Datetimes, ITER);
+    impl_timezone_names_specific_short_v1!(Datetimes, ITER);
 };
 
 /// Writes each distinct table of marker `M` once, preceded by their count, and returns the `attribute/locale` keys
@@ -1605,4 +1616,328 @@ fn datetime_test(tags: &[String]) -> String {
         }
     }
     out
+}
+
+// ---------- time zones ----------
+
+/// A single or double placeholder pattern as text with U+0001 and U+0002 where the placeholders go.
+fn double_placeholder(p: &icu_pattern::DoublePlaceholderPattern) -> String {
+    use writeable::Writeable;
+    p.interpolate(["\u{1}", "\u{2}"]).write_to_string().into_owned()
+}
+
+/// A zone-keyed name map: its count, then each BCP-47 zone and name.
+fn zone_map(b: &mut Blob, m: &zerovec::ZeroMap<'_, icu_time::TimeZone, str>) {
+    b.len(m.len());
+    for (k, v) in m.iter() {
+        b.str(un::<icu_time::TimeZone>(k).as_str());
+        b.str(v);
+    }
+}
+
+/// Generic metazone names: the defaults by metazone, then the overrides by zone.
+fn generic_names(b: &mut Blob, d: &icu_datetime::provider::time_zones::MetazoneGenericNames<'_>) {
+    b.len(d.defaults.len());
+    for (k, v) in d.defaults.iter() {
+        b.u8(un::<icu_time::provider::MetazoneId>(k).get());
+        b.str(v);
+    }
+    zone_map(b, &d.overrides);
+}
+
+/// Specific metazone names: the defaults by metazone and variant, the overrides by zone and variant, then the
+/// metazones whose standard long name is their generic standard name.
+fn specific_names(b: &mut Blob, d: &icu_datetime::provider::time_zones::MetazoneSpecificNames<'_>) {
+    use icu_time::provider::{MetazoneId, TimeZoneVariant};
+    b.len(d.defaults.len());
+    for (k, v) in d.defaults.iter() {
+        let (mz, variant) = un::<(MetazoneId, TimeZoneVariant)>(k);
+        b.u8(mz.get());
+        b.u8(variant_idx(variant));
+        b.str(v);
+    }
+    b.len(d.overrides.len());
+    for (k, v) in d.overrides.iter() {
+        let (tz, variant) = un::<(icu_time::TimeZone, TimeZoneVariant)>(k);
+        b.str(tz.as_str());
+        b.u8(variant_idx(variant));
+        b.str(v);
+    }
+    b.len(d.use_standard.len());
+    for mz in d.use_standard.iter() {
+        b.u8(mz.get());
+    }
+}
+
+/// The time zone blob: the magic; every IANA name ICU4X parses, lowercased, and its BCP-47 zone; each zone's metazone
+/// periods as their start in quarter hours since the epoch, standard and daylight offsets in seconds, metazone and
+/// membership kind; then the distinct tables and `attribute/locale` keys of the essentials, locations, root locations,
+/// generic long, generic short, standard long, specific long and specific short names. The exemplar cities are left out:
+/// only the VVV style reads them and JS has no option that selects it.
+fn timezone_blob() -> Vec<u8> {
+    use icu_datetime::provider::time_zones::*;
+    use icu_time::provider::{MetazoneMembershipKind, TimezonePeriodsV1};
+    use icu_time::zone::ZoneNameTimestamp;
+    let mut b = Blob(Vec::new());
+    b.0.extend_from_slice(b"ICU4XTIMEZONE24\0");
+
+    // The IANA names, checked against the parser psychoscript calls.
+    let parser = icu_time::zone::iana::IanaParserExtended::new();
+    let mut names: BTreeMap<String, String> = BTreeMap::new();
+    for z in parser.iter_all() {
+        let tz = z.time_zone.as_str().to_owned();
+        assert_eq!(icu_time::TimeZone::from_iana_id(z.normalized).as_str(), tz, "{}", z.normalized);
+        names.insert(z.normalized.to_ascii_lowercase(), tz);
+    }
+    b.len(names.len());
+    for (k, v) in &names {
+        b.str(k);
+        b.str(v);
+    }
+
+    // Each zone's periods, as TimezonePeriods::get reads them at each period's start.
+    let periods = DataProvider::<TimezonePeriodsV1>::load(&icu_time::provider::Baked, Default::default())
+        .expect("periods")
+        .payload;
+    let p = periods.get();
+    let zones: BTreeSet<String> = names.values().cloned().chain(["unk".to_owned()]).collect();
+    let mut rows = Vec::new();
+    for tz in &zones {
+        let Some(idx) = p.index.get(tz) else { continue };
+        let entry = p.list.get(idx).expect("period list");
+        let starts: Vec<ZoneNameTimestamp> = [ZoneNameTimestamp::far_in_past()]
+            .into_iter()
+            .chain(entry.variable.iter().map(|(t, _, _)| t.0))
+            .collect();
+        let id = icu_time::TimeZone(tz.parse().expect("zone"));
+        let mut one = Blob(Vec::new());
+        one.len(starts.len());
+        for t in starts {
+            let (os, mz) = p.get(id, t).expect("period");
+            one.u32(u32::from_unaligned(t.to_unaligned()));
+            one.u32(os.standard.to_seconds() as u32);
+            match os.daylight {
+                Some(d) => {
+                    one.u8(1);
+                    one.u32(d.to_seconds() as u32);
+                }
+                None => {
+                    one.u8(0);
+                    one.u32(0);
+                }
+            }
+            match mz {
+                Some(mz) => {
+                    one.u8(mz.id.get());
+                    one.u8(match mz.kind {
+                        MetazoneMembershipKind::BehavesLikeGolden => 0,
+                        MetazoneMembershipKind::CustomVariants => 1,
+                        MetazoneMembershipKind::CustomTransitions => 2,
+                        _ => panic!("membership kind"),
+                    });
+                }
+                None => {
+                    one.u8(0);
+                    one.u8(0);
+                }
+            }
+        }
+        rows.push((tz.clone(), one.0));
+    }
+    b.len(rows.len());
+    for (tz, one) in rows {
+        b.str(&tz);
+        b.0.extend_from_slice(&one);
+    }
+
+    macro_rules! section {
+        ($m:ty, $f:expr) => {{
+            let keys = datetime_tables::<$m, _>(&mut b, $f);
+            datetime_keys(&mut b, keys);
+        }};
+    }
+    section!(TimezoneNamesEssentialsV1, |b, d| {
+        b.str(&d.offset_separator);
+        b.str(&single_placeholder(&d.offset_pattern));
+        b.str(&d.offset_unknown);
+    });
+    let locations = |b: &mut Blob, d: &Locations<'_>| {
+        zone_map(b, &d.locations);
+        b.str(&single_placeholder(&d.pattern_generic));
+        b.str(&single_placeholder(&d.pattern_standard));
+        b.str(&single_placeholder(&d.pattern_daylight));
+        b.str(&double_placeholder(&d.pattern_partial_location));
+    };
+    section!(TimezoneNamesLocationsOverrideV1, locations);
+    section!(TimezoneNamesLocationsRootV1, locations);
+    section!(TimezoneNamesGenericLongV1, |b, d| generic_names(b, d));
+    section!(TimezoneNamesGenericShortV1, |b, d| generic_names(b, d));
+    section!(TimezoneNamesStandardLongV1, |b, d| generic_names(b, d));
+    section!(TimezoneNamesSpecificLongV1, |b, d| specific_names(b, d));
+    section!(TimezoneNamesSpecificShortV1, |b, d| specific_names(b, d));
+    b.0
+}
+
+/// The zone styles the zone test data tries, by the field the Go test reads: specific, offset and generic, short and
+/// long.
+const ZONE_STYLES: &[&str] = &["z", "zzzz", "O", "OOOO", "v", "vvvv"];
+
+/// ICU4X's output for a tag, a builder spec, a zone style, a BCP-47 zone, a UTC offset in seconds and an instant, as
+/// psychoscript's format_with_clock formats it, or `ERR build` when the builder doesn't build.
+fn zone_format(tag: &str, spec: [&str; 5], style: &str, tz: &str, offset: i32, ms: i64) -> String {
+    use icu_datetime::fieldsets::builder::ZoneStyle;
+    use icu_datetime::input::{UtcOffset, ZonedDateTime};
+    use icu_time::zone::ZoneNameTimestamp;
+    let locale: Locale = tag.parse().expect("tag");
+    let prefs = DateTimeFormatterPreferences::from(&locale);
+    let mut builder = datetime_builder(spec);
+    builder.zone_style = Some(match style {
+        "z" => ZoneStyle::SpecificShort,
+        "zzzz" => ZoneStyle::SpecificLong,
+        "O" => ZoneStyle::LocalizedOffsetShort,
+        "OOOO" => ZoneStyle::LocalizedOffsetLong,
+        "v" => ZoneStyle::GenericShort,
+        _ => ZoneStyle::GenericLong,
+    });
+    let Ok(fset) = builder.build_composite() else {
+        return "ERR build".to_owned();
+    };
+    let Ok(formatter) = DateTimeFormatter::try_new(prefs, fset) else {
+        return "ERR load".to_owned();
+    };
+    let offset = UtcOffset::try_from_seconds(offset).expect("offset");
+    let base = ZonedDateTime::from_epoch_milliseconds_and_utc_offset(ms, offset);
+    let zone = icu_time::TimeZone(tz.parse().expect("zone"))
+        .with_offset(Some(offset))
+        .with_zone_name_timestamp(ZoneNameTimestamp::from_epoch_seconds(ms.div_euclid(1000)));
+    let input = ZonedDateTime { date: base.date, time: base.time, zone };
+    formatter.format(&input).to_string()
+}
+
+/// Tags, builder specs, zone styles, zones, offsets, instants and ICU4X's output for each: every zone in every style in
+/// English, every zone with a few locales, and random zones and specs with every test tag. The offsets are the zone's
+/// own standard or daylight offset at the instant when it has one, or another, so the fallbacks run.
+fn timezone_test(tags: &[String]) -> String {
+    use icu_time::provider::TimezonePeriodsV1;
+    use icu_time::zone::ZoneNameTimestamp;
+    let mut rng = Rand(0x7153_20E5);
+    let mut out = String::new();
+    let parser = icu_time::zone::iana::IanaParserExtended::new();
+    let zones: Vec<String> = parser
+        .iter()
+        .map(|z| z.time_zone.as_str().to_owned())
+        .chain(["unk".to_owned(), "utc".to_owned(), "gblon".to_owned()])
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let periods = DataProvider::<TimezonePeriodsV1>::load(&icu_time::provider::Baked, Default::default())
+        .expect("periods")
+        .payload;
+    let modern = (iso_rd(1900, 1, 1) - iso_rd(1970, 1, 1)) * 86_400_000;
+    let instant = |rng: &mut Rand| -> i64 {
+        match rng.below(8) {
+            0 => (rng.next() % 8_640_000_000_000_000) as i64 * if rng.below(2) == 0 { 1 } else { -1 },
+            1 => [0, 1_000, 63_593_070_000, 576_041_460_000][rng.below(4)],
+            _ => modern + (rng.next() % 6_400_000_000_000) as i64,
+        }
+    };
+    let offset = |rng: &mut Rand, tz: &str, ms: i64| -> i32 {
+        let t = ZoneNameTimestamp::from_epoch_seconds(ms.div_euclid(1000));
+        let own = periods.get().get(icu_time::TimeZone(tz.parse().expect("zone")), t);
+        match (rng.below(8), own) {
+            (0..=3, Some((os, _))) => os.standard.to_seconds(),
+            (4..=5, Some((os, _))) => os.daylight.unwrap_or(os.standard).to_seconds(),
+            (6, _) => [0, 3600, -18_000, 19_800, 20_700, -1_234, 45_296, 50_400][rng.below(8)],
+            _ => (rng.below(113) as i32 - 56) * 900,
+        }
+    };
+    let spec = |rng: &mut Rand| -> [&'static str; 5] {
+        match rng.below(4) {
+            0 => ["-", "-", "-", "-", ["h", "m", "s"][rng.below(3)]],
+            1 => ["-", "-", "-", "-", "-"],
+            _ => loop {
+                let s = [
+                    DATETIME_DATES[rng.below(DATETIME_DATES.len())],
+                    DATETIME_LENGTHS[rng.below(DATETIME_LENGTHS.len())],
+                    DATETIME_ALIGNMENTS[rng.below(DATETIME_ALIGNMENTS.len())],
+                    DATETIME_YEAR_STYLES[rng.below(DATETIME_YEAR_STYLES.len())],
+                    DATETIME_TIMES[rng.below(DATETIME_TIMES.len())],
+                ];
+                if datetime_builder(s).build_composite().is_ok() || rng.below(8) == 0 {
+                    return s;
+                }
+            },
+        }
+    };
+    let row = |tag: &str, s: [&str; 5], style: &str, tz: &str, off: i32, ms: i64, out: &mut String| {
+        let got = zone_format(tag, s, style, tz, off, ms);
+        writeln!(out, "{tag}\t{}\t{style}\t{tz}\t{off}\t{ms}\t{got}", s.join(" ")).unwrap_or(());
+    };
+
+    // Every zone in every style in English, at an hour, at its own offsets and others.
+    for tz in &zones {
+        for style in ZONE_STYLES {
+            for _ in 0..3 {
+                let ms = instant(&mut rng);
+                let off = offset(&mut rng, tz, ms);
+                row("en", ["-", "-", "-", "-", "h"], style, tz, off, ms, &mut out);
+            }
+        }
+    }
+
+    // Every zone with a few locales and random specs.
+    for tag in DATETIME_LOCALES {
+        for tz in &zones {
+            if rng.below(4) != 0 {
+                continue;
+            }
+            let ms = instant(&mut rng);
+            let off = offset(&mut rng, tz, ms);
+            row(tag, spec(&mut rng), ZONE_STYLES[rng.below(ZONE_STYLES.len())], tz, off, ms, &mut out);
+        }
+    }
+
+    // Every test tag with random zones, specs and instants.
+    for tag in tags {
+        for _ in 0..3 {
+            let tz = &zones[rng.below(zones.len())];
+            let ms = instant(&mut rng);
+            let off = offset(&mut rng, tz, ms);
+            row(tag, spec(&mut rng), ZONE_STYLES[rng.below(ZONE_STYLES.len())], tz, off, ms, &mut out);
+        }
+    }
+    out
+}
+
+/// IANA names and the BCP-47 zone ICU4X's IanaParser gives each: every name ICU4X knows as written, lowercased and
+/// uppercased, and names it doesn't.
+fn timezone_iana_test() -> String {
+    let parser = icu_time::zone::iana::IanaParserExtended::new();
+    let mut inputs: BTreeSet<String> = BTreeSet::new();
+    for z in parser.iter_all() {
+        inputs.insert(z.normalized.to_owned());
+        inputs.insert(z.normalized.to_ascii_lowercase());
+        inputs.insert(z.normalized.to_ascii_uppercase());
+    }
+    for s in [
+        "", " UTC", "UTC ", ":UTC", "/UTC", "Etc", "Etc/", "europe", "Europe/", "Europe/Londo", "Europe/London/",
+        "EST5EDT,M3.2.0,M11.1.0", "unk", "Etc/Unknown", "_utc", "Ütc", "America//New_York", "localtime", "Local",
+        "/usr/share/zoneinfo/UTC",
+    ] {
+        inputs.insert(s.to_owned());
+    }
+    let mut out = String::new();
+    for s in inputs {
+        writeln!(out, "{s}\t{}", icu_time::TimeZone::from_iana_id(&s).as_str()).unwrap_or(());
+    }
+    out
+}
+
+/// A zone variant's index: 0 for standard, 1 for daylight.
+fn variant_idx(v: icu_time::provider::TimeZoneVariant) -> u8 {
+    match v {
+        icu_time::provider::TimeZoneVariant::Standard => 0,
+        icu_time::provider::TimeZoneVariant::Daylight => 1,
+        _ => panic!("zone variant"),
+    }
 }
