@@ -1,0 +1,1 @@
+!! syntax 1:12 SyntaxError: Expected function body. Code must be plain JavaScript written as a program body.\n    at <program>:1:12\n\n> 1 | class A { m(); }\n    |            ^

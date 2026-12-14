@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"fmt"
 	"math"
 	"math/big"
 )
@@ -24,6 +25,15 @@ func CompileInternal(source string, atoms *Strings) (*Program, *CompileError) {
 }
 
 func compileAs(source string, typescript bool, atoms *Strings, internal, syncModule bool) (*Program, *CompileError) {
+	// Refuse a program past DefaultMaxSourceBytes before parsing it, as
+	// psychoscript does; internal preludes are the runtime's own.
+	if !internal && len(source) > DefaultMaxSourceBytes {
+		return nil, &CompileError{
+			Kind:    DiagnosticParseError,
+			Message: fmt.Sprintf("Program is larger than %d bytes.", DefaultMaxSourceBytes),
+		}
+	}
+
 	// Reject empty or whitespace-only source.
 	if isBlankSource(source) {
 		return nil, &CompileError{
@@ -2062,7 +2072,7 @@ func (c *bytecodeCompiler) compileForBody(s *ForInOfStmt) *CompileError {
 			return err
 		}
 	} else if s.LeftExpr != nil {
-		if err := c.assignTarget(s.LeftExpr); err != nil {
+		if err := c.assignPatternTarget(s.LeftExpr); err != nil {
 			return err
 		}
 		c.emit(Op{Code: OpPop})
@@ -2599,6 +2609,22 @@ func (c *bytecodeCompiler) assignTarget(target Expr) *CompileError {
 	return err
 }
 
+// assignPatternTarget assigns to a destructuring or for-in/of head target.
+// A super member there compiles to a throw, as psychoscript's super_target
+// does; a plain assignment to one is supported.
+func (c *bytecodeCompiler) assignPatternTarget(target Expr) *CompileError {
+	if m, ok := unwrapParens(target).(*MemberExpr); ok {
+		if sup, isSuper := unwrapParens(m.Object).(*SuperExpr); isSuper {
+			saved := c.pos
+			c.pos = sup.Span().Start
+			c.emit(Op{Code: OpThrowUnsupported, A: uint32(c.atom(superDestructureUnsupported))})
+			c.pos = saved
+			return nil
+		}
+	}
+	return c.assignTarget(target)
+}
+
 func (c *bytecodeCompiler) assignTargetAt(target Expr) *CompileError {
 	// Assign value on top of stack to target, leaving the assigned value on the stack.
 	if err := CheckAssignment(target); err != nil {
@@ -2664,7 +2690,7 @@ func (c *bytecodeCompiler) assignTargetAt(target Expr) *CompileError {
 			}
 			if sp, ok := el.(*SpreadExpr); ok {
 				c.emit(Op{Code: OpIterRest, A: slot})
-				if err := c.assignTarget(sp.Arg); err != nil {
+				if err := c.assignPatternTarget(sp.Arg); err != nil {
 					return err
 				}
 				c.emit(Op{Code: OpPop})
@@ -2678,11 +2704,11 @@ func (c *bytecodeCompiler) assignTargetAt(target Expr) *CompileError {
 					return err
 				}
 				c.patch(skip)
-				if err := c.assignTarget(as.Left); err != nil {
+				if err := c.assignPatternTarget(as.Left); err != nil {
 					return err
 				}
 			} else {
-				if err := c.assignTarget(el); err != nil {
+				if err := c.assignPatternTarget(el); err != nil {
 					return err
 				}
 			}
@@ -2709,7 +2735,7 @@ func (c *bytecodeCompiler) assignTargetAt(target Expr) *CompileError {
 			if prop.Kind == ObjPropSpread {
 				c.pushKeys(keys)
 				c.emit(Op{Code: OpObjRest, A: uint32(len(keys))})
-				if err := c.assignTarget(prop.Value); err != nil {
+				if err := c.assignPatternTarget(prop.Value); err != nil {
 					return err
 				}
 				c.emit(Op{Code: OpPop})
@@ -2734,11 +2760,11 @@ func (c *bytecodeCompiler) assignTargetAt(target Expr) *CompileError {
 					return err
 				}
 				c.patch(skip)
-				if err := c.assignTarget(as.Left); err != nil {
+				if err := c.assignPatternTarget(as.Left); err != nil {
 					return err
 				}
 			} else {
-				if err := c.assignTarget(prop.Value); err != nil {
+				if err := c.assignPatternTarget(prop.Value); err != nil {
 					return err
 				}
 			}

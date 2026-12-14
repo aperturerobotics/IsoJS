@@ -213,6 +213,10 @@ type funcCtx struct {
 	// strict" reports: its async or function keyword, a method's parameter
 	// list, an arrow's head.
 	start uint32
+	// bodyless marks a declaration or method, whose missing body oxc
+	// reports as "Expected function body" at start; a function expression
+	// without one fails at the token instead.
+	bodyless bool
 }
 
 // parseFuncBody parses a function's block body in its async and generator
@@ -233,6 +237,9 @@ func (p *parser) parseFuncBody(fn funcCtx) *BlockStmt {
 	}
 	if fn.isGen {
 		p.inGen++
+	}
+	if fn.bodyless && p.cur.kind != tokLBrace {
+		p.fail("Expected function body", fn.start)
 	}
 	open := p.expect(tokLBrace)
 	stmts, useStrict := p.parseStmtList(tokRBrace, true)

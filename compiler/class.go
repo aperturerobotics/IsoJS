@@ -17,6 +17,9 @@ const (
 	privateUnsupported     = "Private class members (#name) are not supported. Use a regular property instead."
 	superArrowUnsupported  = "super() inside an arrow function is not supported. Call super() directly in the constructor."
 	superUnsupported       = "'super' is only supported in class methods."
+	// superDestructureUnsupported is thrown by a super member used as a
+	// destructuring or for-in/of target.
+	superDestructureUnsupported = "Destructuring into super.x is not supported."
 )
 
 // compileClassDecl compiles a class declaration, binding its name before the

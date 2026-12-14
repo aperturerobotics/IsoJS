@@ -1090,12 +1090,13 @@ func (p *parser) parseFuncDecl(isAsync, isDeclare bool) *FuncDecl {
 
 	// Parse the body inside the function context.
 	body := p.parseFuncBody(funcCtx{
-		params:  params,
-		name:    nameTok.text,
-		nameAt:  nameTok.start,
-		isAsync: isAsync,
-		isGen:   isGen,
-		start:   fnStart,
+		params:   params,
+		name:     nameTok.text,
+		nameAt:   nameTok.start,
+		isAsync:  isAsync,
+		isGen:    isGen,
+		start:    fnStart,
+		bodyless: true,
 	})
 
 	// Report a body error and build the declaration node.
@@ -1425,7 +1426,7 @@ func (p *parser) parseClassMember() *ClassMember {
 			p.consumeSemi()
 			return nil
 		}
-		body := p.parseFuncBody(funcCtx{params: params, isAsync: isAsync, isGen: isGen, unique: true, start: paramsAt})
+		body := p.parseFuncBody(funcCtx{params: params, isAsync: isAsync, isGen: isGen, unique: true, start: paramsAt, bodyless: true})
 		if p.err != nil {
 			return nil
 		}
@@ -3058,7 +3059,7 @@ func (p *parser) parseObjectLiteral() *ObjectExpr {
 				p.next()
 				p.skipTSType()
 			}
-			body := p.parseFuncBody(funcCtx{params: params, isAsync: isAsync, isGen: isGen, unique: true, start: paramsAt})
+			body := p.parseFuncBody(funcCtx{params: params, isAsync: isAsync, isGen: isGen, unique: true, start: paramsAt, bodyless: true})
 			if p.err != nil {
 				return nil
 			}
