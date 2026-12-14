@@ -4,6 +4,9 @@ package compiler
 type EmptyStmt struct {
 	// Sp is the source span of the node.
 	Sp Span
+	// Erased reports whether this stands for a TypeScript declaration the
+	// parser erased, rather than a written ;.
+	Erased bool
 }
 
 // Span returns the source span of the node.

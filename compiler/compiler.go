@@ -784,7 +784,7 @@ func (c *bytecodeCompiler) compileProgram(prog *ProgramAST) *CompileError {
 	// compile the top-level statements.
 	c.initHoistedLexicals(prog.Body)
 	c.emitImports(prog.Body)
-	if err := c.compileStmtBody(prog.Body); err != nil {
+	if err := c.compileProgramBody(prog.Body); err != nil {
 		return err
 	}
 
@@ -1159,6 +1159,54 @@ func (c *bytecodeCompiler) compileBlock(b *BlockStmt) *CompileError {
 func (c *bytecodeCompiler) compileStmtList(stmts []Stmt) *CompileError {
 	c.initHoistedLexicals(stmts)
 	return c.compileStmtBody(stmts)
+}
+
+// compileProgramBody compiles a script's top-level stmts. As psychoscript's
+// compile_program, the last runtime statement, past erased TypeScript
+// declarations, returns its value when it is an expression statement: the
+// program's completion value, which the host awaits and prints. A module
+// entry returns nothing.
+func (c *bytecodeCompiler) compileProgramBody(stmts []Stmt) *CompileError {
+	// Find the last runtime statement; with none, or in a module entry, the
+	// body compiles as any other.
+	last := len(stmts) - 1
+	for c.typescript && last >= 0 && erasedStmt(stmts[last]) {
+		last--
+	}
+	if last < 0 || c.syncModule {
+		return c.compileStmtBody(stmts)
+	}
+	es, ok := stmts[last].(*ExprStmt)
+	if !ok {
+		return c.compileStmtBody(stmts)
+	}
+
+	// The erased statements past last compile to nothing.
+	if err := c.compileStmtBody(stmts[:last]); err != nil {
+		return err
+	}
+	c.pos = es.Sp.Start
+	if err := c.compileExpr(es.Expr); err != nil {
+		return err
+	}
+	c.emit(Op{Code: OpReturn})
+	return nil
+}
+
+// erasedStmt reports whether st is a TypeScript declaration that compiles
+// to nothing, as psychoscript's is_erased_stmt.
+func erasedStmt(st Stmt) bool {
+	switch s := st.(type) {
+	case *EmptyStmt:
+		return s.Erased
+	case *FuncDecl:
+		return s.Declare
+	case *VarDecl:
+		return s.Declare
+	case *ClassDecl:
+		return s.Declare
+	}
+	return false
 }
 
 // compileStmtBody compiles stmts whose hoisted lexical bindings have

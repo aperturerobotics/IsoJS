@@ -333,7 +333,7 @@ func (p *parser) parseImportStmt() Stmt {
 	}
 	if p.typescript && p.isContextual("type") {
 		p.skipToStmtEnd()
-		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}
+		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
 	}
 	if p.typescript && p.cur.kind == tokIdent {
 		p.next()
@@ -343,7 +343,7 @@ func (p *parser) parseImportStmt() Stmt {
 				return nil
 			}
 			p.skipToStmtEnd()
-			return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}
+			return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
 		}
 	}
 	return p.parseImportDecl(start)
@@ -460,11 +460,11 @@ func (p *parser) parseExportStmt() Stmt {
 			return nil
 		}
 		p.skipToStmtEnd()
-		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}
+		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
 	}
 	if p.typescript && p.isContextual("type") {
 		p.skipToStmtEnd()
-		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}
+		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
 	}
 	if p.inAmbient > 0 {
 		return p.parseStmt()
@@ -496,7 +496,7 @@ func (p *parser) tryParseTSStmt() (Stmt, bool) {
 				p.next()
 				p.skipTSType()
 				p.consumeSemi()
-				return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}, true
+				return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}, true
 			}
 		}
 		p.restore(st)
@@ -519,7 +519,7 @@ func (p *parser) tryParseTSStmt() (Stmt, bool) {
 			}
 			if p.cur.kind == tokLBrace {
 				p.skipBalanced(tokLBrace, tokRBrace)
-				return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}, true
+				return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}, true
 			}
 		}
 		p.restore(st)
@@ -537,7 +537,7 @@ func (p *parser) tryParseTSStmt() (Stmt, bool) {
 			p.inAmbient++
 			_ = p.parseAmbientDecl(start)
 			p.inAmbient--
-			return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}, true
+			return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}, true
 		}
 		p.restore(st)
 	}
@@ -552,7 +552,7 @@ func (p *parser) tryParseTSStmt() (Stmt, bool) {
 				return nil, true
 			}
 			p.skipToBlockOrSemi()
-			return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}, true
+			return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}, true
 		}
 		p.restore(st)
 	}
@@ -565,7 +565,7 @@ func (p *parser) tryParseTSStmt() (Stmt, bool) {
 				return nil, true
 			}
 			p.skipToBlockOrSemi()
-			return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}, true
+			return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}, true
 		}
 		p.restore(st)
 	}
@@ -600,10 +600,10 @@ func (p *parser) parseAmbientDecl(start uint32) Stmt {
 		if p.cur.kind == tokLBrace {
 			p.skipBalanced(tokLBrace, tokRBrace)
 		}
-		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}
+		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
 	}
 	p.skipToBlockOrSemi()
-	return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}
+	return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
 }
 
 func (p *parser) parseTSNamespace(start uint32) Stmt {
@@ -616,11 +616,11 @@ func (p *parser) parseTSNamespace(start uint32) Stmt {
 	}
 	if p.cur.kind != tokLBrace {
 		p.consumeSemi()
-		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}
+		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
 	}
 	if p.inAmbient > 0 {
 		p.skipBalanced(tokLBrace, tokRBrace)
-		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}
+		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
 	}
 	if isStringMod {
 		p.failUnsupported("SyntaxError: TypeScript namespaces with runtime values are not supported.", start)
@@ -649,7 +649,7 @@ func (p *parser) parseTSNamespace(start uint32) Stmt {
 		return nil
 	}
 	p.expect(tokRBrace)
-	return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}}
+	return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
 }
 
 func (p *parser) skipToStmtEnd() {
