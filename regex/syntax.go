@@ -1,5 +1,7 @@
 package regex
 
+import "unicode"
+
 // syntax.go ports psychoscript's regexp_syntax.rs: the early error check
 // that runs on every pattern before regress compiles it, and alone on a
 // regular expression literal. It scans UTF-16 code units and reports the
@@ -849,14 +851,8 @@ func (p *synParser) identifierChar() uint32 {
 // Identifier sets as psychoscript asks regress for them: \p{L} to start,
 // and [\p{L}\p{Mn}\p{Mc}\p{Nd}\p{Pc}] to continue.
 var (
-	synIDStart    = cpSetFromPairs(generalCategories["L"])
-	synIDContinue = func() cpSet {
-		s := synIDStart.clone()
-		for _, gc := range []string{"Mn", "Mc", "Nd", "Pc"} {
-			s.addSet(cpSetFromPairs(generalCategories[gc]))
-		}
-		return s
-	}()
+	synIDStart    = setOf(unicode.L)
+	synIDContinue = setOf(unicode.L, unicode.Mn, unicode.Mc, unicode.Nd, unicode.Pc)
 )
 
 func isSynIdentifier(ch uint32, start bool) bool {

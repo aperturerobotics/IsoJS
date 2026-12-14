@@ -1455,8 +1455,8 @@ func (p *parser) tryConsumeGroupName() (string, bool) {
 
 // Identifier code point sets for group names.
 var (
-	idStart    = cpSetFromPairs(tabIdStart)
-	idContinue = cpSetFromPairs(tabIdContinue)
+	idStart       = stdIDStart()
+	idContinue, _ = stdBinary("ID_Continue")
 )
 
 // parseCaptureGroups prescans the pattern for its capture count and named

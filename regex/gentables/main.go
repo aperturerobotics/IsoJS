@@ -7,16 +7,25 @@
 // The source is regress 0.12.0's generated unicodetables.rs. The command
 // reads its interval constants, its string set statics, its two fold tables
 // and the match arms that map property names and aliases to them.
+//
+// regex/stdprops.go answers General_Category, Script and most binary
+// properties from the Go unicode package, so for those names the command
+// writes only scriptAliases and an FNV-64a digest of regress's intervals
+// (stdDigests), which TestStdPropsMatchRegress holds the unicode package to.
+// It must run with a Go release whose unicode.Version equals regress's.
 package main
 
 import (
 	"bufio"
+	"encoding/binary"
 	"fmt"
+	"hash/fnv"
 	"os"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 var (
@@ -281,42 +290,32 @@ func write(t *tables, out *os.File) error {
 	fmt.Fprintln(w, "package regex")
 	fmt.Fprintln(w)
 
-	// The alias maps.
-	maps := []struct{ name, doc, fromStr, ranges string }{
-		{"binaryProperties", "maps a binary property name or alias to its code point intervals.", "unicode_property_binary_from_str", "binary_property_ranges"},
-		{
-			"generalCategories",
-			"maps a General_Category value or alias to its code point intervals.",
-			"unicode_property_value_general_category_from_str",
-			"general_category_property_value_ranges",
-		},
-		{"scripts", "maps a Script value or alias to its code point intervals.", "unicode_property_value_script_from_str", "script_value_ranges"},
-		{
-			"scriptExtensions",
-			"maps a Script_Extensions value or alias to its code point intervals.",
-			"unicode_property_value_script_from_str",
-			"script_extensions_value_ranges",
-		},
-		{"stringProperties", "maps a property of strings to its strings, in source order.", "unicode_string_property_from_str", "string_property_sets"},
+	// Choose what to emit, then write the alias and digest maps.
+	p, err := newPlan(t)
+	if err != nil {
+		return err
+	}
+	writeStringMap(w, "scriptAliases", "maps a Script value's four letter alias to its long name.", p.scriptAliases)
+	writeDigests(w, p.digests)
+
+	// The alias maps the unicode package cannot answer.
+	maps := []struct {
+		name, doc string
+		aliases   map[string]string
+	}{
+		{"binaryProperties", "maps a binary property name or alias the unicode package lacks to its code point intervals.", p.bin},
+		{"scriptExtensions", "maps a Script_Extensions value or alias whose code points differ from its Script's to its code point intervals.", p.scx},
+		{"stringProperties", "maps a property of strings to its strings, in source order.", p.strs},
 	}
 	used := map[string]bool{}
 	for _, m := range maps {
-		aliases, err := t.lookup(m.fromStr, m.ranges)
-		if err != nil {
-			return err
-		}
-		keys := make([]string, 0, len(aliases))
-		for k := range aliases {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
 		typ := "[]uint32"
 		if m.name == "stringProperties" {
 			typ = "[][]uint32"
 		}
 		fmt.Fprintf(w, "// %s %s\nvar %s = map[string]%s{\n", m.name, m.doc, m.name, typ)
-		for _, k := range keys {
-			c := aliases[k]
+		for _, k := range sortedKeys(m.aliases) {
+			c := m.aliases[k]
 			used[c] = true
 			fmt.Fprintf(w, "\t%q: %s,\n", k, goName(c))
 		}
@@ -365,6 +364,182 @@ func write(t *tables, out *os.File) error {
 		fmt.Fprintln(w)
 	}
 	return nil
+}
+
+// plan is what write emits: the alias maps the unicode package cannot answer,
+// and for the names it can, digests and script aliases.
+type plan struct {
+	// bin, scx and strs map names to the constants still emitted.
+	bin, scx, strs map[string]string
+	// digests maps kind:name to the digest of regress's intervals.
+	digests map[string]uint64
+	// scriptAliases maps a short Script alias to its unicode.Scripts name.
+	scriptAliases map[string]string
+}
+
+// newPlan resolves the alias maps and splits off the names the unicode
+// package answers.
+func newPlan(t *tables) (*plan, error) {
+	// Resolve every alias map.
+	maps := map[string]map[string]string{}
+	for _, l := range [][3]string{
+		{"gc", "unicode_property_value_general_category_from_str", "general_category_property_value_ranges"},
+		{"sc", "unicode_property_value_script_from_str", "script_value_ranges"},
+		{"scx", "unicode_property_value_script_from_str", "script_extensions_value_ranges"},
+		{"bin", "unicode_property_binary_from_str", "binary_property_ranges"},
+		{"strs", "unicode_string_property_from_str", "string_property_sets"},
+	} {
+		m, err := t.lookup(l[1], l[2])
+		if err != nil {
+			return nil, err
+		}
+		maps[l[0]] = m
+	}
+	p := &plan{bin: maps["bin"], scx: maps["scx"], strs: maps["strs"], digests: map[string]uint64{}}
+
+	// Digest every General_Category and Script name.
+	for _, kind := range []string{"gc", "sc"} {
+		for k, c := range maps[kind] {
+			p.digests[kind+":"+k] = digest(t.intervals[c])
+		}
+	}
+
+	// Move the derived binary properties to digests.
+	if err := p.splitBinary(t); err != nil {
+		return nil, err
+	}
+
+	// Keep only Script_Extensions that differ from their Script.
+	for k, c := range p.scx {
+		if c == maps["sc"][k] {
+			delete(p.scx, k)
+		}
+	}
+
+	// Name each Script alias's long name.
+	var err error
+	p.scriptAliases, err = scriptAliases(maps["sc"])
+	return p, err
+}
+
+// splitBinary moves every alias of a stdBinaryNames property from bin to
+// digests.
+func (p *plan) splitBinary(t *tables) error {
+	// Find the constants the derived properties use.
+	std := map[string]bool{}
+	for long := range stdBinaryNames {
+		c, ok := p.bin[long]
+		if !ok {
+			return fmt.Errorf("binary property %s missing", long)
+		}
+		std[c] = true
+	}
+
+	// Move every alias of those constants.
+	for k, c := range p.bin {
+		if std[c] {
+			p.digests["bin:"+k] = digest(t.intervals[c])
+			delete(p.bin, k)
+		}
+	}
+	return nil
+}
+
+// scriptAliases maps each Script name in sc that unicode.Scripts lacks to
+// the name it has for the same constant. Unknown has no table there and
+// stands for itself.
+func scriptAliases(sc map[string]string) (map[string]string, error) {
+	// Name each constant by its unicode.Scripts key.
+	long := map[string]string{}
+	for k, c := range sc {
+		if _, ok := unicode.Scripts[k]; ok || k == "Unknown" {
+			long[c] = k
+		}
+	}
+
+	// Point every other name at it.
+	out := map[string]string{}
+	for k, c := range sc {
+		l, ok := long[c]
+		if !ok {
+			return nil, fmt.Errorf("script %s has no long name in unicode.Scripts", k)
+		}
+		if l != k {
+			out[k] = l
+		}
+	}
+	return out, nil
+}
+
+// writeDigests writes stdDigests.
+func writeDigests(w *bufio.Writer, digests map[string]uint64) {
+	// Write one digest per kind:name, sorted.
+	fmt.Fprintln(w, "// stdDigests holds the FNV-64a digest of regress's intervals for each")
+	fmt.Fprintln(w, "// property name regex/stdprops.go answers, keyed kind:name.")
+	fmt.Fprintln(w, "var stdDigests = map[string]uint64{")
+	for _, k := range sortedKeys(digests) {
+		fmt.Fprintf(w, "\t%q: 0x%016x,\n", k, digests[k])
+	}
+	fmt.Fprintln(w, "}")
+	fmt.Fprintln(w)
+}
+
+// writeStringMap writes a map[string]string variable.
+func writeStringMap(w *bufio.Writer, name, doc string, m map[string]string) {
+	fmt.Fprintf(w, "// %s %s\nvar %s = map[string]string{\n", name, doc, name)
+	for _, k := range sortedKeys(m) {
+		fmt.Fprintf(w, "\t%q: %q,\n", k, m[k])
+	}
+	fmt.Fprintln(w, "}")
+	fmt.Fprintln(w)
+}
+
+// stdBinaryNames lists, by long name, the binary properties regex/stdprops.go
+// derives from the unicode package.
+var stdBinaryNames = map[string]bool{
+	"ASCII": true, "ASCII_Hex_Digit": true, "Alphabetic": true, "Any": true,
+	"Assigned": true, "Bidi_Control": true, "Cased": true, "Dash": true,
+	"Default_Ignorable_Code_Point": true, "Deprecated": true, "Diacritic": true,
+	"Extender": true, "Grapheme_Base": true, "Grapheme_Extend": true,
+	"Hex_Digit": true, "IDS_Binary_Operator": true, "IDS_Trinary_Operator": true,
+	"ID_Continue": true, "ID_Start": true, "Ideographic": true,
+	"Join_Control": true, "Logical_Order_Exception": true, "Lowercase": true,
+	"Math": true, "Noncharacter_Code_Point": true, "Pattern_Syntax": true,
+	"Pattern_White_Space": true, "Quotation_Mark": true, "Radical": true,
+	"Regional_Indicator": true, "Sentence_Terminal": true, "Soft_Dotted": true,
+	"Terminal_Punctuation": true, "Unified_Ideograph": true, "Uppercase": true,
+	"Variation_Selector": true, "White_Space": true,
+}
+
+// digest returns the FNV-64a digest of first, last pairs after merging
+// adjacent intervals, each value written little endian.
+func digest(pairs []uint32) uint64 {
+	// Merge adjacent intervals so the digest matches a normalized cpSet.
+	var merged []uint32
+	for i := 0; i+1 < len(pairs); i += 2 {
+		if n := len(merged); n > 0 && merged[n-1]+1 >= pairs[i] {
+			merged[n-1] = max(merged[n-1], pairs[i+1])
+			continue
+		}
+		merged = append(merged, pairs[i], pairs[i+1])
+	}
+	h := fnv.New64a()
+	var b [4]byte
+	for _, v := range merged {
+		binary.LittleEndian.PutUint32(b[:], v)
+		h.Write(b[:])
+	}
+	return h.Sum64()
+}
+
+// sortedKeys returns m's keys in order.
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 // joinU formats values separated by commas.

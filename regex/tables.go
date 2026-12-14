@@ -2,17 +2,677 @@
 
 package regex
 
-// binaryProperties maps a binary property name or alias to its code point intervals.
+// scriptAliases maps a Script value's four letter alias to its long name.
+var scriptAliases = map[string]string{
+	"Adlm": "Adlam",
+	"Aghb": "Caucasian_Albanian",
+	"Arab": "Arabic",
+	"Armi": "Imperial_Aramaic",
+	"Armn": "Armenian",
+	"Avst": "Avestan",
+	"Bali": "Balinese",
+	"Bamu": "Bamum",
+	"Bass": "Bassa_Vah",
+	"Batk": "Batak",
+	"Beng": "Bengali",
+	"Berf": "Beria_Erfe",
+	"Bhks": "Bhaiksuki",
+	"Bopo": "Bopomofo",
+	"Brah": "Brahmi",
+	"Brai": "Braille",
+	"Bugi": "Buginese",
+	"Buhd": "Buhid",
+	"Cakm": "Chakma",
+	"Cans": "Canadian_Aboriginal",
+	"Cari": "Carian",
+	"Cher": "Cherokee",
+	"Chrs": "Chorasmian",
+	"Copt": "Coptic",
+	"Cpmn": "Cypro_Minoan",
+	"Cprt": "Cypriot",
+	"Cyrl": "Cyrillic",
+	"Deva": "Devanagari",
+	"Diak": "Dives_Akuru",
+	"Dogr": "Dogra",
+	"Dsrt": "Deseret",
+	"Dupl": "Duployan",
+	"Egyp": "Egyptian_Hieroglyphs",
+	"Elba": "Elbasan",
+	"Elym": "Elymaic",
+	"Ethi": "Ethiopic",
+	"Gara": "Garay",
+	"Geor": "Georgian",
+	"Glag": "Glagolitic",
+	"Gong": "Gunjala_Gondi",
+	"Gonm": "Masaram_Gondi",
+	"Goth": "Gothic",
+	"Gran": "Grantha",
+	"Grek": "Greek",
+	"Gujr": "Gujarati",
+	"Gukh": "Gurung_Khema",
+	"Guru": "Gurmukhi",
+	"Hang": "Hangul",
+	"Hani": "Han",
+	"Hano": "Hanunoo",
+	"Hatr": "Hatran",
+	"Hebr": "Hebrew",
+	"Hira": "Hiragana",
+	"Hluw": "Anatolian_Hieroglyphs",
+	"Hmng": "Pahawh_Hmong",
+	"Hmnp": "Nyiakeng_Puachue_Hmong",
+	"Hung": "Old_Hungarian",
+	"Ital": "Old_Italic",
+	"Java": "Javanese",
+	"Kali": "Kayah_Li",
+	"Kana": "Katakana",
+	"Khar": "Kharoshthi",
+	"Khmr": "Khmer",
+	"Khoj": "Khojki",
+	"Kits": "Khitan_Small_Script",
+	"Knda": "Kannada",
+	"Krai": "Kirat_Rai",
+	"Kthi": "Kaithi",
+	"Lana": "Tai_Tham",
+	"Laoo": "Lao",
+	"Latn": "Latin",
+	"Lepc": "Lepcha",
+	"Limb": "Limbu",
+	"Lina": "Linear_A",
+	"Linb": "Linear_B",
+	"Lyci": "Lycian",
+	"Lydi": "Lydian",
+	"Mahj": "Mahajani",
+	"Maka": "Makasar",
+	"Mand": "Mandaic",
+	"Mani": "Manichaean",
+	"Marc": "Marchen",
+	"Medf": "Medefaidrin",
+	"Mend": "Mende_Kikakui",
+	"Merc": "Meroitic_Cursive",
+	"Mero": "Meroitic_Hieroglyphs",
+	"Mlym": "Malayalam",
+	"Mong": "Mongolian",
+	"Mroo": "Mro",
+	"Mtei": "Meetei_Mayek",
+	"Mult": "Multani",
+	"Mymr": "Myanmar",
+	"Nagm": "Nag_Mundari",
+	"Nand": "Nandinagari",
+	"Narb": "Old_North_Arabian",
+	"Nbat": "Nabataean",
+	"Nkoo": "Nko",
+	"Nshu": "Nushu",
+	"Ogam": "Ogham",
+	"Olck": "Ol_Chiki",
+	"Onao": "Ol_Onal",
+	"Orkh": "Old_Turkic",
+	"Orya": "Oriya",
+	"Osge": "Osage",
+	"Osma": "Osmanya",
+	"Ougr": "Old_Uyghur",
+	"Palm": "Palmyrene",
+	"Pauc": "Pau_Cin_Hau",
+	"Perm": "Old_Permic",
+	"Phag": "Phags_Pa",
+	"Phli": "Inscriptional_Pahlavi",
+	"Phlp": "Psalter_Pahlavi",
+	"Phnx": "Phoenician",
+	"Plrd": "Miao",
+	"Prti": "Inscriptional_Parthian",
+	"Qaac": "Coptic",
+	"Qaai": "Inherited",
+	"Rjng": "Rejang",
+	"Rohg": "Hanifi_Rohingya",
+	"Runr": "Runic",
+	"Samr": "Samaritan",
+	"Sarb": "Old_South_Arabian",
+	"Saur": "Saurashtra",
+	"Sgnw": "SignWriting",
+	"Shaw": "Shavian",
+	"Shrd": "Sharada",
+	"Sidd": "Siddham",
+	"Sidt": "Sidetic",
+	"Sind": "Khudawadi",
+	"Sinh": "Sinhala",
+	"Sogd": "Sogdian",
+	"Sogo": "Old_Sogdian",
+	"Sora": "Sora_Sompeng",
+	"Soyo": "Soyombo",
+	"Sund": "Sundanese",
+	"Sunu": "Sunuwar",
+	"Sylo": "Syloti_Nagri",
+	"Syrc": "Syriac",
+	"Tagb": "Tagbanwa",
+	"Takr": "Takri",
+	"Tale": "Tai_Le",
+	"Talu": "New_Tai_Lue",
+	"Taml": "Tamil",
+	"Tang": "Tangut",
+	"Tavt": "Tai_Viet",
+	"Tayo": "Tai_Yo",
+	"Telu": "Telugu",
+	"Tfng": "Tifinagh",
+	"Tglg": "Tagalog",
+	"Thaa": "Thaana",
+	"Tibt": "Tibetan",
+	"Tirh": "Tirhuta",
+	"Tnsa": "Tangsa",
+	"Todr": "Todhri",
+	"Tols": "Tolong_Siki",
+	"Tutg": "Tulu_Tigalari",
+	"Ugar": "Ugaritic",
+	"Vaii": "Vai",
+	"Vith": "Vithkuqi",
+	"Wara": "Warang_Citi",
+	"Wcho": "Wancho",
+	"Xpeo": "Old_Persian",
+	"Xsux": "Cuneiform",
+	"Yezi": "Yezidi",
+	"Yiii": "Yi",
+	"Zanb": "Zanabazar_Square",
+	"Zinh": "Inherited",
+	"Zyyy": "Common",
+	"Zzzz": "Unknown",
+}
+
+// stdDigests holds the FNV-64a digest of regress's intervals for each
+// property name regex/stdprops.go answers, keyed kind:name.
+var stdDigests = map[string]uint64{
+	"bin:AHex":                         0x55a83156a555d2bc,
+	"bin:ASCII":                        0xcb0210b61fa4692a,
+	"bin:ASCII_Hex_Digit":              0x55a83156a555d2bc,
+	"bin:Alpha":                        0xb9a04b9a47608be9,
+	"bin:Alphabetic":                   0xb9a04b9a47608be9,
+	"bin:Any":                          0x3df71d862b513f1b,
+	"bin:Assigned":                     0x466b6b63990bbd04,
+	"bin:Bidi_C":                       0xffb392f4e655ef9f,
+	"bin:Bidi_Control":                 0xffb392f4e655ef9f,
+	"bin:Cased":                        0x7a025a6e8080f271,
+	"bin:DI":                           0xede877cb65e1cec3,
+	"bin:Dash":                         0x2adeb6fe886a34d2,
+	"bin:Default_Ignorable_Code_Point": 0xede877cb65e1cec3,
+	"bin:Dep":                          0xb8a724f8b627b3f4,
+	"bin:Deprecated":                   0xb8a724f8b627b3f4,
+	"bin:Dia":                          0x98afe77521378ac9,
+	"bin:Diacritic":                    0x98afe77521378ac9,
+	"bin:Ext":                          0xf624c932d7d1d0f8,
+	"bin:Extender":                     0xf624c932d7d1d0f8,
+	"bin:Gr_Base":                      0x320cdcf2eb7a231e,
+	"bin:Gr_Ext":                       0x0983a59a8a4c3afb,
+	"bin:Grapheme_Base":                0x320cdcf2eb7a231e,
+	"bin:Grapheme_Extend":              0x0983a59a8a4c3afb,
+	"bin:Hex":                          0x9debdef0329ccc65,
+	"bin:Hex_Digit":                    0x9debdef0329ccc65,
+	"bin:IDC":                          0x3ac343da81aff5e5,
+	"bin:IDS":                          0x148ac4cbc2515a1c,
+	"bin:IDSB":                         0x0765d6b3ce24977d,
+	"bin:IDST":                         0x359b26f745271ee8,
+	"bin:IDS_Binary_Operator":          0x0765d6b3ce24977d,
+	"bin:IDS_Trinary_Operator":         0x359b26f745271ee8,
+	"bin:ID_Continue":                  0x3ac343da81aff5e5,
+	"bin:ID_Start":                     0x148ac4cbc2515a1c,
+	"bin:Ideo":                         0xb5d679d6cc0615ab,
+	"bin:Ideographic":                  0xb5d679d6cc0615ab,
+	"bin:Join_C":                       0x454ee6e1cd5082b4,
+	"bin:Join_Control":                 0x454ee6e1cd5082b4,
+	"bin:LOE":                          0xb758340e7bbf1a93,
+	"bin:Logical_Order_Exception":      0xb758340e7bbf1a93,
+	"bin:Lower":                        0x34acab0b830064a5,
+	"bin:Lowercase":                    0x34acab0b830064a5,
+	"bin:Math":                         0x181753c9f002434f,
+	"bin:NChar":                        0x1f59468cb215c67f,
+	"bin:Noncharacter_Code_Point":      0x1f59468cb215c67f,
+	"bin:Pat_Syn":                      0xe3b8d25f5a8f3212,
+	"bin:Pat_WS":                       0xb576acb9cb2f21a1,
+	"bin:Pattern_Syntax":               0xe3b8d25f5a8f3212,
+	"bin:Pattern_White_Space":          0xb576acb9cb2f21a1,
+	"bin:QMark":                        0xf20db775668c9668,
+	"bin:Quotation_Mark":               0xf20db775668c9668,
+	"bin:RI":                           0x3a9216a5f44cc6b0,
+	"bin:Radical":                      0x18b5bc501f025eb9,
+	"bin:Regional_Indicator":           0x3a9216a5f44cc6b0,
+	"bin:SD":                           0x72bb633ecec72487,
+	"bin:STerm":                        0x3944f3a68d85c765,
+	"bin:Sentence_Terminal":            0x3944f3a68d85c765,
+	"bin:Soft_Dotted":                  0x72bb633ecec72487,
+	"bin:Term":                         0xcec1fc5704cd2ab6,
+	"bin:Terminal_Punctuation":         0xcec1fc5704cd2ab6,
+	"bin:UIdeo":                        0x46e734f19389ab6e,
+	"bin:Unified_Ideograph":            0x46e734f19389ab6e,
+	"bin:Upper":                        0x05f21f10dc7a5a70,
+	"bin:Uppercase":                    0x05f21f10dc7a5a70,
+	"bin:VS":                           0x12c22c53f04973e3,
+	"bin:Variation_Selector":           0x12c22c53f04973e3,
+	"bin:White_Space":                  0xbec8a15d104ad47a,
+	"bin:space":                        0xbec8a15d104ad47a,
+	"gc:C":                             0x8b3d84739b532885,
+	"gc:Cased_Letter":                  0x953aca7402bc5c17,
+	"gc:Cc":                            0x1344c12103b11ffa,
+	"gc:Cf":                            0x1c5d1300349e7350,
+	"gc:Close_Punctuation":             0x226e1f95fd520370,
+	"gc:Cn":                            0xf56d856285158a35,
+	"gc:Co":                            0x112821a18e2542ae,
+	"gc:Combining_Mark":                0x1a9b2c2f7b281164,
+	"gc:Connector_Punctuation":         0x2ef29bdc80e27e77,
+	"gc:Control":                       0x1344c12103b11ffa,
+	"gc:Cs":                            0x06d81587727e0583,
+	"gc:Currency_Symbol":               0x808a3d220b53a378,
+	"gc:Dash_Punctuation":              0x877402894bb3b3ca,
+	"gc:Decimal_Number":                0xacddeddb65ad3d0d,
+	"gc:Enclosing_Mark":                0xb6bbdbcf098cabdd,
+	"gc:Final_Punctuation":             0xa93266c92a8e5961,
+	"gc:Format":                        0x1c5d1300349e7350,
+	"gc:Initial_Punctuation":           0x28399d9551c2a6a6,
+	"gc:L":                             0x3a616696135998e4,
+	"gc:LC":                            0x953aca7402bc5c17,
+	"gc:Letter":                        0x3a616696135998e4,
+	"gc:Letter_Number":                 0x88495d25756a601f,
+	"gc:Line_Separator":                0x573a7f5546c05605,
+	"gc:Ll":                            0xc4f226fd25c63982,
+	"gc:Lm":                            0xafa7bc8deb89b62e,
+	"gc:Lo":                            0x2d49cae3a3ec7d78,
+	"gc:Lowercase_Letter":              0xc4f226fd25c63982,
+	"gc:Lt":                            0x99e9f5e58a36caa6,
+	"gc:Lu":                            0x30ec405fe555de0f,
+	"gc:M":                             0x1a9b2c2f7b281164,
+	"gc:Mark":                          0x1a9b2c2f7b281164,
+	"gc:Math_Symbol":                   0xd86cd094c2acf1e0,
+	"gc:Mc":                            0xe61d5024ecc15607,
+	"gc:Me":                            0xb6bbdbcf098cabdd,
+	"gc:Mn":                            0x8fa496764fb69176,
+	"gc:Modifier_Letter":               0xafa7bc8deb89b62e,
+	"gc:Modifier_Symbol":               0x43c843c2a9f36cd5,
+	"gc:N":                             0x89ba510ffca1bee1,
+	"gc:Nd":                            0xacddeddb65ad3d0d,
+	"gc:Nl":                            0x88495d25756a601f,
+	"gc:No":                            0x96eeecef0c0871d8,
+	"gc:Nonspacing_Mark":               0x8fa496764fb69176,
+	"gc:Number":                        0x89ba510ffca1bee1,
+	"gc:Open_Punctuation":              0x04955bb6c6f78aad,
+	"gc:Other":                         0x8b3d84739b532885,
+	"gc:Other_Letter":                  0x2d49cae3a3ec7d78,
+	"gc:Other_Number":                  0x96eeecef0c0871d8,
+	"gc:Other_Punctuation":             0xc82bc5bf716c0e68,
+	"gc:Other_Symbol":                  0x818a42f89e35d3c5,
+	"gc:P":                             0x5f2c1a970be4596a,
+	"gc:Paragraph_Separator":           0x839b81c01d1211b5,
+	"gc:Pc":                            0x2ef29bdc80e27e77,
+	"gc:Pd":                            0x877402894bb3b3ca,
+	"gc:Pe":                            0x226e1f95fd520370,
+	"gc:Pf":                            0xa93266c92a8e5961,
+	"gc:Pi":                            0x28399d9551c2a6a6,
+	"gc:Po":                            0xc82bc5bf716c0e68,
+	"gc:Private_Use":                   0x112821a18e2542ae,
+	"gc:Ps":                            0x04955bb6c6f78aad,
+	"gc:Punctuation":                   0x5f2c1a970be4596a,
+	"gc:S":                             0xaa53c3cd59991da3,
+	"gc:Sc":                            0x808a3d220b53a378,
+	"gc:Separator":                     0x187b81e121d24d1e,
+	"gc:Sk":                            0x43c843c2a9f36cd5,
+	"gc:Sm":                            0xd86cd094c2acf1e0,
+	"gc:So":                            0x818a42f89e35d3c5,
+	"gc:Space_Separator":               0xe3eb3ea3038d0f2f,
+	"gc:Spacing_Mark":                  0xe61d5024ecc15607,
+	"gc:Surrogate":                     0x06d81587727e0583,
+	"gc:Symbol":                        0xaa53c3cd59991da3,
+	"gc:Titlecase_Letter":              0x99e9f5e58a36caa6,
+	"gc:Unassigned":                    0xf56d856285158a35,
+	"gc:Uppercase_Letter":              0x30ec405fe555de0f,
+	"gc:Z":                             0x187b81e121d24d1e,
+	"gc:Zl":                            0x573a7f5546c05605,
+	"gc:Zp":                            0x839b81c01d1211b5,
+	"gc:Zs":                            0xe3eb3ea3038d0f2f,
+	"gc:cntrl":                         0x1344c12103b11ffa,
+	"gc:digit":                         0xacddeddb65ad3d0d,
+	"gc:punct":                         0x5f2c1a970be4596a,
+	"sc:Adlam":                         0xd69366eb7985d776,
+	"sc:Adlm":                          0xd69366eb7985d776,
+	"sc:Aghb":                          0xa1b06565b631cbf6,
+	"sc:Ahom":                          0x367c6175f7ec1fe3,
+	"sc:Anatolian_Hieroglyphs":         0x5f32e55f398a43c5,
+	"sc:Arab":                          0xdcff48590cd99670,
+	"sc:Arabic":                        0xdcff48590cd99670,
+	"sc:Armenian":                      0x12adb5066ba0bb23,
+	"sc:Armi":                          0x2fe6754da9962ad8,
+	"sc:Armn":                          0x12adb5066ba0bb23,
+	"sc:Avestan":                       0x2d3fa68669e781aa,
+	"sc:Avst":                          0x2d3fa68669e781aa,
+	"sc:Bali":                          0x1754d1b4a79dc21c,
+	"sc:Balinese":                      0x1754d1b4a79dc21c,
+	"sc:Bamu":                          0x7add0a3f6cd7d53c,
+	"sc:Bamum":                         0x7add0a3f6cd7d53c,
+	"sc:Bass":                          0xe30dd8b4db64f3c5,
+	"sc:Bassa_Vah":                     0xe30dd8b4db64f3c5,
+	"sc:Batak":                         0xb3155d9ee18450dd,
+	"sc:Batk":                          0xb3155d9ee18450dd,
+	"sc:Beng":                          0x35a72ab52233062d,
+	"sc:Bengali":                       0x35a72ab52233062d,
+	"sc:Berf":                          0x8c04cb25c9afe271,
+	"sc:Beria_Erfe":                    0x8c04cb25c9afe271,
+	"sc:Bhaiksuki":                     0x08ad97abaf620ee0,
+	"sc:Bhks":                          0x08ad97abaf620ee0,
+	"sc:Bopo":                          0x44890f8d2605ac7d,
+	"sc:Bopomofo":                      0x44890f8d2605ac7d,
+	"sc:Brah":                          0x141e16258acbe99f,
+	"sc:Brahmi":                        0x141e16258acbe99f,
+	"sc:Brai":                          0x7dd958fcd7863c1a,
+	"sc:Braille":                       0x7dd958fcd7863c1a,
+	"sc:Bugi":                          0x5e7b61cae8a4985f,
+	"sc:Buginese":                      0x5e7b61cae8a4985f,
+	"sc:Buhd":                          0x2f62998565c32762,
+	"sc:Buhid":                         0x2f62998565c32762,
+	"sc:Cakm":                          0x492533231ef9be78,
+	"sc:Canadian_Aboriginal":           0xd18ff206c837e596,
+	"sc:Cans":                          0xd18ff206c837e596,
+	"sc:Cari":                          0xd29be9889ac64a39,
+	"sc:Carian":                        0xd29be9889ac64a39,
+	"sc:Caucasian_Albanian":            0xa1b06565b631cbf6,
+	"sc:Chakma":                        0x492533231ef9be78,
+	"sc:Cham":                          0x677bed989a0ebc58,
+	"sc:Cher":                          0xf5a1abf89eab3e06,
+	"sc:Cherokee":                      0xf5a1abf89eab3e06,
+	"sc:Chorasmian":                    0x3eb387ef3920e03a,
+	"sc:Chrs":                          0x3eb387ef3920e03a,
+	"sc:Common":                        0xd2a48b9d19daf677,
+	"sc:Copt":                          0x473aae1e96ce74d1,
+	"sc:Coptic":                        0x473aae1e96ce74d1,
+	"sc:Cpmn":                          0xcdad2a8d074d9b63,
+	"sc:Cprt":                          0xcbbbfdfa486efcf0,
+	"sc:Cuneiform":                     0xfa5c960e41378c5b,
+	"sc:Cypriot":                       0xcbbbfdfa486efcf0,
+	"sc:Cypro_Minoan":                  0xcdad2a8d074d9b63,
+	"sc:Cyrillic":                      0xd082747dcd08acc0,
+	"sc:Cyrl":                          0xd082747dcd08acc0,
+	"sc:Deseret":                       0xf2996a6879cb7b0a,
+	"sc:Deva":                          0x6caa7a686b8ac69c,
+	"sc:Devanagari":                    0x6caa7a686b8ac69c,
+	"sc:Diak":                          0xd7cc11324525e449,
+	"sc:Dives_Akuru":                   0xd7cc11324525e449,
+	"sc:Dogr":                          0x708416f393ec369e,
+	"sc:Dogra":                         0x708416f393ec369e,
+	"sc:Dsrt":                          0xf2996a6879cb7b0a,
+	"sc:Dupl":                          0xf80883e94b120e81,
+	"sc:Duployan":                      0xf80883e94b120e81,
+	"sc:Egyp":                          0x4459f49e27cda107,
+	"sc:Egyptian_Hieroglyphs":          0x4459f49e27cda107,
+	"sc:Elba":                          0x7588c08200ad620e,
+	"sc:Elbasan":                       0x7588c08200ad620e,
+	"sc:Elym":                          0xb535667d37fbd78f,
+	"sc:Elymaic":                       0xb535667d37fbd78f,
+	"sc:Ethi":                          0x50fb1b1118c2e30b,
+	"sc:Ethiopic":                      0x50fb1b1118c2e30b,
+	"sc:Gara":                          0x6cc92090fa1d5c39,
+	"sc:Garay":                         0x6cc92090fa1d5c39,
+	"sc:Geor":                          0x2b371c7af1e3efa4,
+	"sc:Georgian":                      0x2b371c7af1e3efa4,
+	"sc:Glag":                          0xddcddef8ce500d15,
+	"sc:Glagolitic":                    0xddcddef8ce500d15,
+	"sc:Gong":                          0x2b0ba754ff4a0220,
+	"sc:Gonm":                          0xcdbbf266bcbe0a1b,
+	"sc:Goth":                          0x8d325418feb3800b,
+	"sc:Gothic":                        0x8d325418feb3800b,
+	"sc:Gran":                          0x854aa9d935058625,
+	"sc:Grantha":                       0x854aa9d935058625,
+	"sc:Greek":                         0x10ee9ad0cd2c35b7,
+	"sc:Grek":                          0x10ee9ad0cd2c35b7,
+	"sc:Gujarati":                      0x85cd7191bc9d4692,
+	"sc:Gujr":                          0x85cd7191bc9d4692,
+	"sc:Gukh":                          0x68b8994fb07708ec,
+	"sc:Gunjala_Gondi":                 0x2b0ba754ff4a0220,
+	"sc:Gurmukhi":                      0x16fea9773c8afbf9,
+	"sc:Guru":                          0x16fea9773c8afbf9,
+	"sc:Gurung_Khema":                  0x68b8994fb07708ec,
+	"sc:Han":                           0x3b6006db62ef345b,
+	"sc:Hang":                          0xa36e8c600b7d26c9,
+	"sc:Hangul":                        0xa36e8c600b7d26c9,
+	"sc:Hani":                          0x3b6006db62ef345b,
+	"sc:Hanifi_Rohingya":               0x461714688ff9abd7,
+	"sc:Hano":                          0x11dea134e8848711,
+	"sc:Hanunoo":                       0x11dea134e8848711,
+	"sc:Hatr":                          0x2083eba04e4a2c62,
+	"sc:Hatran":                        0x2083eba04e4a2c62,
+	"sc:Hebr":                          0xe56984a0140fb9ea,
+	"sc:Hebrew":                        0xe56984a0140fb9ea,
+	"sc:Hira":                          0x560ef9351943581b,
+	"sc:Hiragana":                      0x560ef9351943581b,
+	"sc:Hluw":                          0x5f32e55f398a43c5,
+	"sc:Hmng":                          0x695db3bf2c676b5d,
+	"sc:Hmnp":                          0xae1feb20bbf8c394,
+	"sc:Hung":                          0x45cbe262f610ab88,
+	"sc:Imperial_Aramaic":              0x2fe6754da9962ad8,
+	"sc:Inherited":                     0x14f4aabb249ef087,
+	"sc:Inscriptional_Pahlavi":         0x30b9d6fccf01aa58,
+	"sc:Inscriptional_Parthian":        0x4d011ecf965e39a3,
+	"sc:Ital":                          0x5751a830240b3f1c,
+	"sc:Java":                          0x97be56fb904fff08,
+	"sc:Javanese":                      0x97be56fb904fff08,
+	"sc:Kaithi":                        0xb747c496b7def097,
+	"sc:Kali":                          0xfb5a6dfd291708ac,
+	"sc:Kana":                          0x061c1c921991cb48,
+	"sc:Kannada":                       0x70e657bc63d8b048,
+	"sc:Katakana":                      0x061c1c921991cb48,
+	"sc:Kawi":                          0x985afbd8f074bd09,
+	"sc:Kayah_Li":                      0xfb5a6dfd291708ac,
+	"sc:Khar":                          0x41b6cbe8a1931021,
+	"sc:Kharoshthi":                    0x41b6cbe8a1931021,
+	"sc:Khitan_Small_Script":           0x9819dfff89a63185,
+	"sc:Khmer":                         0x800b6b09d1279607,
+	"sc:Khmr":                          0x800b6b09d1279607,
+	"sc:Khoj":                          0x562906a7ba3da526,
+	"sc:Khojki":                        0x562906a7ba3da526,
+	"sc:Khudawadi":                     0x98c087aac673beb2,
+	"sc:Kirat_Rai":                     0xf9bbd8af9111b13c,
+	"sc:Kits":                          0x9819dfff89a63185,
+	"sc:Knda":                          0x70e657bc63d8b048,
+	"sc:Krai":                          0xf9bbd8af9111b13c,
+	"sc:Kthi":                          0xb747c496b7def097,
+	"sc:Lana":                          0x385ff7cc46925199,
+	"sc:Lao":                           0x48a4a1814d204ed3,
+	"sc:Laoo":                          0x48a4a1814d204ed3,
+	"sc:Latin":                         0x47818e2cc877f147,
+	"sc:Latn":                          0x47818e2cc877f147,
+	"sc:Lepc":                          0x68e669479ce0e882,
+	"sc:Lepcha":                        0x68e669479ce0e882,
+	"sc:Limb":                          0x6fcee06e47641ed4,
+	"sc:Limbu":                         0x6fcee06e47641ed4,
+	"sc:Lina":                          0x6071f34eadd16aa6,
+	"sc:Linb":                          0x8252e9e7706926e3,
+	"sc:Linear_A":                      0x6071f34eadd16aa6,
+	"sc:Linear_B":                      0x8252e9e7706926e3,
+	"sc:Lisu":                          0x2620e2130dde6c12,
+	"sc:Lyci":                          0x308a7ce0def5a4dd,
+	"sc:Lycian":                        0x308a7ce0def5a4dd,
+	"sc:Lydi":                          0xef1d42b0c3f915a0,
+	"sc:Lydian":                        0xef1d42b0c3f915a0,
+	"sc:Mahajani":                      0x729e1bbdedc078a3,
+	"sc:Mahj":                          0x729e1bbdedc078a3,
+	"sc:Maka":                          0x196f7d435e7832b9,
+	"sc:Makasar":                       0x196f7d435e7832b9,
+	"sc:Malayalam":                     0x926e7df1462ac19c,
+	"sc:Mand":                          0xb08e219c7d1ca59e,
+	"sc:Mandaic":                       0xb08e219c7d1ca59e,
+	"sc:Mani":                          0x5cdf48d72a860a96,
+	"sc:Manichaean":                    0x5cdf48d72a860a96,
+	"sc:Marc":                          0x1804ea98051f47f0,
+	"sc:Marchen":                       0x1804ea98051f47f0,
+	"sc:Masaram_Gondi":                 0xcdbbf266bcbe0a1b,
+	"sc:Medefaidrin":                   0x5baf3c110c0ff03b,
+	"sc:Medf":                          0x5baf3c110c0ff03b,
+	"sc:Meetei_Mayek":                  0x4648330140adbd5f,
+	"sc:Mend":                          0x1416c131d08c4500,
+	"sc:Mende_Kikakui":                 0x1416c131d08c4500,
+	"sc:Merc":                          0xddd3aaef56ee63c0,
+	"sc:Mero":                          0x795a4d22b131936e,
+	"sc:Meroitic_Cursive":              0xddd3aaef56ee63c0,
+	"sc:Meroitic_Hieroglyphs":          0x795a4d22b131936e,
+	"sc:Miao":                          0xefa6455b5841ccab,
+	"sc:Mlym":                          0x926e7df1462ac19c,
+	"sc:Modi":                          0x009b16f3f06a0bc4,
+	"sc:Mong":                          0xcfe2493a37ec1f61,
+	"sc:Mongolian":                     0xcfe2493a37ec1f61,
+	"sc:Mro":                           0x4b4f7dc678ec98af,
+	"sc:Mroo":                          0x4b4f7dc678ec98af,
+	"sc:Mtei":                          0x4648330140adbd5f,
+	"sc:Mult":                          0x58b06f2ffa10e8d8,
+	"sc:Multani":                       0x58b06f2ffa10e8d8,
+	"sc:Myanmar":                       0xe282e7c3a27d69a0,
+	"sc:Mymr":                          0xe282e7c3a27d69a0,
+	"sc:Nabataean":                     0x43fd86f41b1edcb3,
+	"sc:Nag_Mundari":                   0x0b6a6a1a60df8ddc,
+	"sc:Nagm":                          0x0b6a6a1a60df8ddc,
+	"sc:Nand":                          0x99145c9904f9540d,
+	"sc:Nandinagari":                   0x99145c9904f9540d,
+	"sc:Narb":                          0xab964000bdffb76a,
+	"sc:Nbat":                          0x43fd86f41b1edcb3,
+	"sc:New_Tai_Lue":                   0x1a66f7a5170f8bdc,
+	"sc:Newa":                          0x3f14f18cd9a435a2,
+	"sc:Nko":                           0x1b2507303b621485,
+	"sc:Nkoo":                          0x1b2507303b621485,
+	"sc:Nshu":                          0x81b4c72865fa0197,
+	"sc:Nushu":                         0x81b4c72865fa0197,
+	"sc:Nyiakeng_Puachue_Hmong":        0xae1feb20bbf8c394,
+	"sc:Ogam":                          0x2c6e65932f3d7029,
+	"sc:Ogham":                         0x2c6e65932f3d7029,
+	"sc:Ol_Chiki":                      0xf67155f5be48b372,
+	"sc:Ol_Onal":                       0x3612f30ed583735b,
+	"sc:Olck":                          0xf67155f5be48b372,
+	"sc:Old_Hungarian":                 0x45cbe262f610ab88,
+	"sc:Old_Italic":                    0x5751a830240b3f1c,
+	"sc:Old_North_Arabian":             0xab964000bdffb76a,
+	"sc:Old_Permic":                    0x2e3c32cc9a353adb,
+	"sc:Old_Persian":                   0x112e467864b2269f,
+	"sc:Old_Sogdian":                   0xe9712f7ea7dc099e,
+	"sc:Old_South_Arabian":             0x0a3721d285d9c5aa,
+	"sc:Old_Turkic":                    0xf5c8912b60005bad,
+	"sc:Old_Uyghur":                    0xa3ff37dcb4103b9c,
+	"sc:Onao":                          0x3612f30ed583735b,
+	"sc:Oriya":                         0xbd28100203cb500e,
+	"sc:Orkh":                          0xf5c8912b60005bad,
+	"sc:Orya":                          0xbd28100203cb500e,
+	"sc:Osage":                         0x6d7fd96f5a6011ed,
+	"sc:Osge":                          0x6d7fd96f5a6011ed,
+	"sc:Osma":                          0x9a2fe7e1c6a33081,
+	"sc:Osmanya":                       0x9a2fe7e1c6a33081,
+	"sc:Ougr":                          0xa3ff37dcb4103b9c,
+	"sc:Pahawh_Hmong":                  0x695db3bf2c676b5d,
+	"sc:Palm":                          0x246f81a37cf3484a,
+	"sc:Palmyrene":                     0x246f81a37cf3484a,
+	"sc:Pau_Cin_Hau":                   0xb8fb2c341d532711,
+	"sc:Pauc":                          0xb8fb2c341d532711,
+	"sc:Perm":                          0x2e3c32cc9a353adb,
+	"sc:Phag":                          0x57f48eb1b6593732,
+	"sc:Phags_Pa":                      0x57f48eb1b6593732,
+	"sc:Phli":                          0x30b9d6fccf01aa58,
+	"sc:Phlp":                          0xb5b15456f7b40073,
+	"sc:Phnx":                          0xde358496e65ec00e,
+	"sc:Phoenician":                    0xde358496e65ec00e,
+	"sc:Plrd":                          0xefa6455b5841ccab,
+	"sc:Prti":                          0x4d011ecf965e39a3,
+	"sc:Psalter_Pahlavi":               0xb5b15456f7b40073,
+	"sc:Qaac":                          0x473aae1e96ce74d1,
+	"sc:Qaai":                          0x14f4aabb249ef087,
+	"sc:Rejang":                        0xfc3b1406eefd21ae,
+	"sc:Rjng":                          0xfc3b1406eefd21ae,
+	"sc:Rohg":                          0x461714688ff9abd7,
+	"sc:Runic":                         0xb3e7b678c71d6989,
+	"sc:Runr":                          0xb3e7b678c71d6989,
+	"sc:Samaritan":                     0x51f46846547fa8e6,
+	"sc:Samr":                          0x51f46846547fa8e6,
+	"sc:Sarb":                          0x0a3721d285d9c5aa,
+	"sc:Saur":                          0x102e33357dc97667,
+	"sc:Saurashtra":                    0x102e33357dc97667,
+	"sc:Sgnw":                          0xe6e09487d384e88e,
+	"sc:Sharada":                       0x8bf6bb9f44a8e725,
+	"sc:Shavian":                       0xa4a157809fa101aa,
+	"sc:Shaw":                          0xa4a157809fa101aa,
+	"sc:Shrd":                          0x8bf6bb9f44a8e725,
+	"sc:Sidd":                          0x54de2dd3b58365bd,
+	"sc:Siddham":                       0x54de2dd3b58365bd,
+	"sc:Sidetic":                       0x03f5e4e524e2a0fc,
+	"sc:Sidt":                          0x03f5e4e524e2a0fc,
+	"sc:SignWriting":                   0xe6e09487d384e88e,
+	"sc:Sind":                          0x98c087aac673beb2,
+	"sc:Sinh":                          0x2b5070dd42b9af83,
+	"sc:Sinhala":                       0x2b5070dd42b9af83,
+	"sc:Sogd":                          0xe64d3409ce2a582c,
+	"sc:Sogdian":                       0xe64d3409ce2a582c,
+	"sc:Sogo":                          0xe9712f7ea7dc099e,
+	"sc:Sora":                          0xb4d2d4bed5fbca14,
+	"sc:Sora_Sompeng":                  0xb4d2d4bed5fbca14,
+	"sc:Soyo":                          0xa33f5d35a7a3dba3,
+	"sc:Soyombo":                       0xa33f5d35a7a3dba3,
+	"sc:Sund":                          0x95dd31a9501366e9,
+	"sc:Sundanese":                     0x95dd31a9501366e9,
+	"sc:Sunu":                          0xb7bb33a03eda00bd,
+	"sc:Sunuwar":                       0xb7bb33a03eda00bd,
+	"sc:Sylo":                          0xdb8f2e8f2f10f259,
+	"sc:Syloti_Nagri":                  0xdb8f2e8f2f10f259,
+	"sc:Syrc":                          0x5851dab6afc07a45,
+	"sc:Syriac":                        0x5851dab6afc07a45,
+	"sc:Tagalog":                       0xb6341ea7a2ff432c,
+	"sc:Tagb":                          0x56f667b7fea3d282,
+	"sc:Tagbanwa":                      0x56f667b7fea3d282,
+	"sc:Tai_Le":                        0x5b7ec4bda7e0e778,
+	"sc:Tai_Tham":                      0x385ff7cc46925199,
+	"sc:Tai_Viet":                      0x401b8fe126a510d7,
+	"sc:Tai_Yo":                        0xefcebd059020d64b,
+	"sc:Takr":                          0xd294d278e6adb065,
+	"sc:Takri":                         0xd294d278e6adb065,
+	"sc:Tale":                          0x5b7ec4bda7e0e778,
+	"sc:Talu":                          0x1a66f7a5170f8bdc,
+	"sc:Tamil":                         0xf5cdff1f12788096,
+	"sc:Taml":                          0xf5cdff1f12788096,
+	"sc:Tang":                          0x3a52a687776c1fd4,
+	"sc:Tangsa":                        0x434c833c1138ebee,
+	"sc:Tangut":                        0x3a52a687776c1fd4,
+	"sc:Tavt":                          0x401b8fe126a510d7,
+	"sc:Tayo":                          0xefcebd059020d64b,
+	"sc:Telu":                          0x00e602942e42d535,
+	"sc:Telugu":                        0x00e602942e42d535,
+	"sc:Tfng":                          0x62ca5911b417e66d,
+	"sc:Tglg":                          0xb6341ea7a2ff432c,
+	"sc:Thaa":                          0x6b38805ccd475434,
+	"sc:Thaana":                        0x6b38805ccd475434,
+	"sc:Thai":                          0x83e51474ef7825a9,
+	"sc:Tibetan":                       0x9dc767a3b76ed373,
+	"sc:Tibt":                          0x9dc767a3b76ed373,
+	"sc:Tifinagh":                      0x62ca5911b417e66d,
+	"sc:Tirh":                          0xd547531b02d19a0b,
+	"sc:Tirhuta":                       0xd547531b02d19a0b,
+	"sc:Tnsa":                          0x434c833c1138ebee,
+	"sc:Todhri":                        0xed3c9ddb3ba89c8a,
+	"sc:Todr":                          0xed3c9ddb3ba89c8a,
+	"sc:Tolong_Siki":                   0xedf5e3fccf3dfffb,
+	"sc:Tols":                          0xedf5e3fccf3dfffb,
+	"sc:Toto":                          0x43bdef90ba48cea7,
+	"sc:Tulu_Tigalari":                 0x65c1ca502b656102,
+	"sc:Tutg":                          0x65c1ca502b656102,
+	"sc:Ugar":                          0x7f0960aca47f95ac,
+	"sc:Ugaritic":                      0x7f0960aca47f95ac,
+	"sc:Unknown":                       0x80804b2af3224aa6,
+	"sc:Vai":                           0x3baceb4bca7c5e43,
+	"sc:Vaii":                          0x3baceb4bca7c5e43,
+	"sc:Vith":                          0x07f600a69b61d57b,
+	"sc:Vithkuqi":                      0x07f600a69b61d57b,
+	"sc:Wancho":                        0x6b4e2dc18e61b62c,
+	"sc:Wara":                          0xfc62cd113a347897,
+	"sc:Warang_Citi":                   0xfc62cd113a347897,
+	"sc:Wcho":                          0x6b4e2dc18e61b62c,
+	"sc:Xpeo":                          0x112e467864b2269f,
+	"sc:Xsux":                          0xfa5c960e41378c5b,
+	"sc:Yezi":                          0xadbd7235b175dbab,
+	"sc:Yezidi":                        0xadbd7235b175dbab,
+	"sc:Yi":                            0x38dc2861a827dd13,
+	"sc:Yiii":                          0x38dc2861a827dd13,
+	"sc:Zanabazar_Square":              0xd73625b3cb964b12,
+	"sc:Zanb":                          0xd73625b3cb964b12,
+	"sc:Zinh":                          0x14f4aabb249ef087,
+	"sc:Zyyy":                          0xd2a48b9d19daf677,
+	"sc:Zzzz":                          0x80804b2af3224aa6,
+}
+
+// binaryProperties maps a binary property name or alias the unicode package lacks to its code point intervals.
 var binaryProperties = map[string][]uint32{
-	"AHex":                         tabAsciiHexDigit,
-	"ASCII":                        tabAscii,
-	"ASCII_Hex_Digit":              tabAsciiHexDigit,
-	"Alpha":                        tabAlphabetic,
-	"Alphabetic":                   tabAlphabetic,
-	"Any":                          tabAny,
-	"Assigned":                     tabAssigned,
-	"Bidi_C":                       tabBidiControl,
-	"Bidi_Control":                 tabBidiControl,
 	"Bidi_M":                       tabBidiMirrored,
 	"Bidi_Mirrored":                tabBidiMirrored,
 	"CI":                           tabCaseIgnorable,
@@ -23,20 +683,12 @@ var binaryProperties = map[string][]uint32{
 	"CWT":                          tabChangesWhenTitlecased,
 	"CWU":                          tabChangesWhenUppercased,
 	"Case_Ignorable":               tabCaseIgnorable,
-	"Cased":                        tabCased,
 	"Changes_When_Casefolded":      tabChangesWhenCasefolded,
 	"Changes_When_Casemapped":      tabChangesWhenCasemapped,
 	"Changes_When_Lowercased":      tabChangesWhenLowercased,
 	"Changes_When_NFKC_Casefolded": tabChangesWhenNfkcCasefolded,
 	"Changes_When_Titlecased":      tabChangesWhenTitlecased,
 	"Changes_When_Uppercased":      tabChangesWhenUppercased,
-	"DI":                           tabDefaultIgnorableCodePoint,
-	"Dash":                         tabDash,
-	"Default_Ignorable_Code_Point": tabDefaultIgnorableCodePoint,
-	"Dep":                          tabDeprecated,
-	"Deprecated":                   tabDeprecated,
-	"Dia":                          tabDiacritic,
-	"Diacritic":                    tabDiacritic,
 	"EBase":                        tabEmojiModifierBase,
 	"EComp":                        tabEmojiComponent,
 	"EMod":                         tabEmojiModifier,
@@ -46,842 +698,217 @@ var binaryProperties = map[string][]uint32{
 	"Emoji_Modifier":               tabEmojiModifier,
 	"Emoji_Modifier_Base":          tabEmojiModifierBase,
 	"Emoji_Presentation":           tabEmojiPresentation,
-	"Ext":                          tabExtender,
 	"ExtPict":                      tabExtendedPictographic,
 	"Extended_Pictographic":        tabExtendedPictographic,
-	"Extender":                     tabExtender,
-	"Gr_Base":                      tabGraphemeBase,
-	"Gr_Ext":                       tabGraphemeExtend,
-	"Grapheme_Base":                tabGraphemeBase,
-	"Grapheme_Extend":              tabGraphemeExtend,
-	"Hex":                          tabHexDigit,
-	"Hex_Digit":                    tabHexDigit,
-	"IDC":                          tabIdContinue,
-	"IDS":                          tabIdStart,
-	"IDSB":                         tabIdsBinaryOperator,
-	"IDST":                         tabIdsTrinaryOperator,
-	"IDS_Binary_Operator":          tabIdsBinaryOperator,
-	"IDS_Trinary_Operator":         tabIdsTrinaryOperator,
-	"ID_Continue":                  tabIdContinue,
-	"ID_Start":                     tabIdStart,
-	"Ideo":                         tabIdeographic,
-	"Ideographic":                  tabIdeographic,
-	"Join_C":                       tabJoinControl,
-	"Join_Control":                 tabJoinControl,
-	"LOE":                          tabLogicalOrderException,
-	"Logical_Order_Exception":      tabLogicalOrderException,
-	"Lower":                        tabLowercase,
-	"Lowercase":                    tabLowercase,
-	"Math":                         tabMath,
-	"NChar":                        tabNoncharacterCodePoint,
-	"Noncharacter_Code_Point":      tabNoncharacterCodePoint,
-	"Pat_Syn":                      tabPatternSyntax,
-	"Pat_WS":                       tabPatternWhiteSpace,
-	"Pattern_Syntax":               tabPatternSyntax,
-	"Pattern_White_Space":          tabPatternWhiteSpace,
-	"QMark":                        tabQuotationMark,
-	"Quotation_Mark":               tabQuotationMark,
-	"RI":                           tabRegionalIndicator,
-	"Radical":                      tabRadical,
-	"Regional_Indicator":           tabRegionalIndicator,
-	"SD":                           tabSoftDotted,
-	"STerm":                        tabSentenceTerminal,
-	"Sentence_Terminal":            tabSentenceTerminal,
-	"Soft_Dotted":                  tabSoftDotted,
-	"Term":                         tabTerminalPunctuation,
-	"Terminal_Punctuation":         tabTerminalPunctuation,
-	"UIdeo":                        tabUnifiedIdeograph,
-	"Unified_Ideograph":            tabUnifiedIdeograph,
-	"Upper":                        tabUppercase,
-	"Uppercase":                    tabUppercase,
-	"VS":                           tabVariationSelector,
-	"Variation_Selector":           tabVariationSelector,
-	"White_Space":                  tabWhiteSpace,
 	"XIDC":                         tabXidContinue,
 	"XIDS":                         tabXidStart,
 	"XID_Continue":                 tabXidContinue,
 	"XID_Start":                    tabXidStart,
-	"space":                        tabWhiteSpace,
 }
 
-// generalCategories maps a General_Category value or alias to its code point intervals.
-var generalCategories = map[string][]uint32{
-	"C":                     tabOther,
-	"Cased_Letter":          tabCasedLetter,
-	"Cc":                    tabControl,
-	"Cf":                    tabFormat,
-	"Close_Punctuation":     tabClosePunctuation,
-	"Cn":                    tabUnassigned,
-	"Co":                    tabPrivateUse,
-	"Combining_Mark":        tabMark,
-	"Connector_Punctuation": tabConnectorPunctuation,
-	"Control":               tabControl,
-	"Cs":                    tabSurrogate,
-	"Currency_Symbol":       tabCurrencySymbol,
-	"Dash_Punctuation":      tabDashPunctuation,
-	"Decimal_Number":        tabDecimalNumber,
-	"Enclosing_Mark":        tabEnclosingMark,
-	"Final_Punctuation":     tabFinalPunctuation,
-	"Format":                tabFormat,
-	"Initial_Punctuation":   tabInitialPunctuation,
-	"L":                     tabLetter,
-	"LC":                    tabCasedLetter,
-	"Letter":                tabLetter,
-	"Letter_Number":         tabLetterNumber,
-	"Line_Separator":        tabLineSeparator,
-	"Ll":                    tabLowercaseLetter,
-	"Lm":                    tabModifierLetter,
-	"Lo":                    tabOtherLetter,
-	"Lowercase_Letter":      tabLowercaseLetter,
-	"Lt":                    tabTitlecaseLetter,
-	"Lu":                    tabUppercaseLetter,
-	"M":                     tabMark,
-	"Mark":                  tabMark,
-	"Math_Symbol":           tabMathSymbol,
-	"Mc":                    tabSpacingMark,
-	"Me":                    tabEnclosingMark,
-	"Mn":                    tabNonspacingMark,
-	"Modifier_Letter":       tabModifierLetter,
-	"Modifier_Symbol":       tabModifierSymbol,
-	"N":                     tabNumber,
-	"Nd":                    tabDecimalNumber,
-	"Nl":                    tabLetterNumber,
-	"No":                    tabOtherNumber,
-	"Nonspacing_Mark":       tabNonspacingMark,
-	"Number":                tabNumber,
-	"Open_Punctuation":      tabOpenPunctuation,
-	"Other":                 tabOther,
-	"Other_Letter":          tabOtherLetter,
-	"Other_Number":          tabOtherNumber,
-	"Other_Punctuation":     tabOtherPunctuation,
-	"Other_Symbol":          tabOtherSymbol,
-	"P":                     tabPunctuation,
-	"Paragraph_Separator":   tabParagraphSeparator,
-	"Pc":                    tabConnectorPunctuation,
-	"Pd":                    tabDashPunctuation,
-	"Pe":                    tabClosePunctuation,
-	"Pf":                    tabFinalPunctuation,
-	"Pi":                    tabInitialPunctuation,
-	"Po":                    tabOtherPunctuation,
-	"Private_Use":           tabPrivateUse,
-	"Ps":                    tabOpenPunctuation,
-	"Punctuation":           tabPunctuation,
-	"S":                     tabSymbol,
-	"Sc":                    tabCurrencySymbol,
-	"Separator":             tabSeparator,
-	"Sk":                    tabModifierSymbol,
-	"Sm":                    tabMathSymbol,
-	"So":                    tabOtherSymbol,
-	"Space_Separator":       tabSpaceSeparator,
-	"Spacing_Mark":          tabSpacingMark,
-	"Surrogate":             tabSurrogate,
-	"Symbol":                tabSymbol,
-	"Titlecase_Letter":      tabTitlecaseLetter,
-	"Unassigned":            tabUnassigned,
-	"Uppercase_Letter":      tabUppercaseLetter,
-	"Z":                     tabSeparator,
-	"Zl":                    tabLineSeparator,
-	"Zp":                    tabParagraphSeparator,
-	"Zs":                    tabSpaceSeparator,
-	"cntrl":                 tabControl,
-	"digit":                 tabDecimalNumber,
-	"punct":                 tabPunctuation,
-}
-
-// scripts maps a Script value or alias to its code point intervals.
-var scripts = map[string][]uint32{
-	"Adlam":                  tabAdlam,
-	"Adlm":                   tabAdlam,
-	"Aghb":                   tabCaucasianAlbanian,
-	"Ahom":                   tabAhom,
-	"Anatolian_Hieroglyphs":  tabAnatolianHieroglyphs,
-	"Arab":                   tabArabic,
-	"Arabic":                 tabArabic,
-	"Armenian":               tabArmenian,
-	"Armi":                   tabImperialAramaic,
-	"Armn":                   tabArmenian,
-	"Avestan":                tabAvestan,
-	"Avst":                   tabAvestan,
-	"Bali":                   tabBalinese,
-	"Balinese":               tabBalinese,
-	"Bamu":                   tabBamum,
-	"Bamum":                  tabBamum,
-	"Bass":                   tabBassaVah,
-	"Bassa_Vah":              tabBassaVah,
-	"Batak":                  tabBatak,
-	"Batk":                   tabBatak,
-	"Beng":                   tabBengali,
-	"Bengali":                tabBengali,
-	"Berf":                   tabBeriaErfe,
-	"Beria_Erfe":             tabBeriaErfe,
-	"Bhaiksuki":              tabBhaiksuki,
-	"Bhks":                   tabBhaiksuki,
-	"Bopo":                   tabBopomofo,
-	"Bopomofo":               tabBopomofo,
-	"Brah":                   tabBrahmi,
-	"Brahmi":                 tabBrahmi,
-	"Brai":                   tabBraille,
-	"Braille":                tabBraille,
-	"Bugi":                   tabBuginese,
-	"Buginese":               tabBuginese,
-	"Buhd":                   tabBuhid,
-	"Buhid":                  tabBuhid,
-	"Cakm":                   tabChakma,
-	"Canadian_Aboriginal":    tabCanadianAboriginal,
-	"Cans":                   tabCanadianAboriginal,
-	"Cari":                   tabCarian,
-	"Carian":                 tabCarian,
-	"Caucasian_Albanian":     tabCaucasianAlbanian,
-	"Chakma":                 tabChakma,
-	"Cham":                   tabCham,
-	"Cher":                   tabCherokee,
-	"Cherokee":               tabCherokee,
-	"Chorasmian":             tabChorasmian,
-	"Chrs":                   tabChorasmian,
-	"Common":                 tabCommon,
-	"Copt":                   tabCoptic,
-	"Coptic":                 tabCoptic,
-	"Cpmn":                   tabCyproMinoan,
-	"Cprt":                   tabCypriot,
-	"Cuneiform":              tabCuneiform,
-	"Cypriot":                tabCypriot,
-	"Cypro_Minoan":           tabCyproMinoan,
-	"Cyrillic":               tabCyrillic,
-	"Cyrl":                   tabCyrillic,
-	"Deseret":                tabDeseret,
-	"Deva":                   tabDevanagari,
-	"Devanagari":             tabDevanagari,
-	"Diak":                   tabDivesAkuru,
-	"Dives_Akuru":            tabDivesAkuru,
-	"Dogr":                   tabDogra,
-	"Dogra":                  tabDogra,
-	"Dsrt":                   tabDeseret,
-	"Dupl":                   tabDuployan,
-	"Duployan":               tabDuployan,
-	"Egyp":                   tabEgyptianHieroglyphs,
-	"Egyptian_Hieroglyphs":   tabEgyptianHieroglyphs,
-	"Elba":                   tabElbasan,
-	"Elbasan":                tabElbasan,
-	"Elym":                   tabElymaic,
-	"Elymaic":                tabElymaic,
-	"Ethi":                   tabEthiopic,
-	"Ethiopic":               tabEthiopic,
-	"Gara":                   tabGaray,
-	"Garay":                  tabGaray,
-	"Geor":                   tabGeorgian,
-	"Georgian":               tabGeorgian,
-	"Glag":                   tabGlagolitic,
-	"Glagolitic":             tabGlagolitic,
-	"Gong":                   tabGunjalaGondi,
-	"Gonm":                   tabMasaramGondi,
-	"Goth":                   tabGothic,
-	"Gothic":                 tabGothic,
-	"Gran":                   tabGrantha,
-	"Grantha":                tabGrantha,
-	"Greek":                  tabGreek,
-	"Grek":                   tabGreek,
-	"Gujarati":               tabGujarati,
-	"Gujr":                   tabGujarati,
-	"Gukh":                   tabGurungKhema,
-	"Gunjala_Gondi":          tabGunjalaGondi,
-	"Gurmukhi":               tabGurmukhi,
-	"Guru":                   tabGurmukhi,
-	"Gurung_Khema":           tabGurungKhema,
-	"Han":                    tabHan,
-	"Hang":                   tabHangul,
-	"Hangul":                 tabHangul,
-	"Hani":                   tabHan,
-	"Hanifi_Rohingya":        tabHanifiRohingya,
-	"Hano":                   tabHanunoo,
-	"Hanunoo":                tabHanunoo,
-	"Hatr":                   tabHatran,
-	"Hatran":                 tabHatran,
-	"Hebr":                   tabHebrew,
-	"Hebrew":                 tabHebrew,
-	"Hira":                   tabHiragana,
-	"Hiragana":               tabHiragana,
-	"Hluw":                   tabAnatolianHieroglyphs,
-	"Hmng":                   tabPahawhHmong,
-	"Hmnp":                   tabNyiakengPuachueHmong,
-	"Hung":                   tabOldHungarian,
-	"Imperial_Aramaic":       tabImperialAramaic,
-	"Inherited":              tabInherited,
-	"Inscriptional_Pahlavi":  tabInscriptionalPahlavi,
-	"Inscriptional_Parthian": tabInscriptionalParthian,
-	"Ital":                   tabOldItalic,
-	"Java":                   tabJavanese,
-	"Javanese":               tabJavanese,
-	"Kaithi":                 tabKaithi,
-	"Kali":                   tabKayahLi,
-	"Kana":                   tabKatakana,
-	"Kannada":                tabKannada,
-	"Katakana":               tabKatakana,
-	"Kawi":                   tabKawi,
-	"Kayah_Li":               tabKayahLi,
-	"Khar":                   tabKharoshthi,
-	"Kharoshthi":             tabKharoshthi,
-	"Khitan_Small_Script":    tabKhitanSmallScript,
-	"Khmer":                  tabKhmer,
-	"Khmr":                   tabKhmer,
-	"Khoj":                   tabKhojki,
-	"Khojki":                 tabKhojki,
-	"Khudawadi":              tabKhudawadi,
-	"Kirat_Rai":              tabKiratRai,
-	"Kits":                   tabKhitanSmallScript,
-	"Knda":                   tabKannada,
-	"Krai":                   tabKiratRai,
-	"Kthi":                   tabKaithi,
-	"Lana":                   tabTaiTham,
-	"Lao":                    tabLao,
-	"Laoo":                   tabLao,
-	"Latin":                  tabLatin,
-	"Latn":                   tabLatin,
-	"Lepc":                   tabLepcha,
-	"Lepcha":                 tabLepcha,
-	"Limb":                   tabLimbu,
-	"Limbu":                  tabLimbu,
-	"Lina":                   tabLinearA,
-	"Linb":                   tabLinearB,
-	"Linear_A":               tabLinearA,
-	"Linear_B":               tabLinearB,
-	"Lisu":                   tabLisu,
-	"Lyci":                   tabLycian,
-	"Lycian":                 tabLycian,
-	"Lydi":                   tabLydian,
-	"Lydian":                 tabLydian,
-	"Mahajani":               tabMahajani,
-	"Mahj":                   tabMahajani,
-	"Maka":                   tabMakasar,
-	"Makasar":                tabMakasar,
-	"Malayalam":              tabMalayalam,
-	"Mand":                   tabMandaic,
-	"Mandaic":                tabMandaic,
-	"Mani":                   tabManichaean,
-	"Manichaean":             tabManichaean,
-	"Marc":                   tabMarchen,
-	"Marchen":                tabMarchen,
-	"Masaram_Gondi":          tabMasaramGondi,
-	"Medefaidrin":            tabMedefaidrin,
-	"Medf":                   tabMedefaidrin,
-	"Meetei_Mayek":           tabMeeteiMayek,
-	"Mend":                   tabMendeKikakui,
-	"Mende_Kikakui":          tabMendeKikakui,
-	"Merc":                   tabMeroiticCursive,
-	"Mero":                   tabMeroiticHieroglyphs,
-	"Meroitic_Cursive":       tabMeroiticCursive,
-	"Meroitic_Hieroglyphs":   tabMeroiticHieroglyphs,
-	"Miao":                   tabMiao,
-	"Mlym":                   tabMalayalam,
-	"Modi":                   tabModi,
-	"Mong":                   tabMongolian,
-	"Mongolian":              tabMongolian,
-	"Mro":                    tabMro,
-	"Mroo":                   tabMro,
-	"Mtei":                   tabMeeteiMayek,
-	"Mult":                   tabMultani,
-	"Multani":                tabMultani,
-	"Myanmar":                tabMyanmar,
-	"Mymr":                   tabMyanmar,
-	"Nabataean":              tabNabataean,
-	"Nag_Mundari":            tabNagMundari,
-	"Nagm":                   tabNagMundari,
-	"Nand":                   tabNandinagari,
-	"Nandinagari":            tabNandinagari,
-	"Narb":                   tabOldNorthArabian,
-	"Nbat":                   tabNabataean,
-	"New_Tai_Lue":            tabNewTaiLue,
-	"Newa":                   tabNewa,
-	"Nko":                    tabNko,
-	"Nkoo":                   tabNko,
-	"Nshu":                   tabNushu,
-	"Nushu":                  tabNushu,
-	"Nyiakeng_Puachue_Hmong": tabNyiakengPuachueHmong,
-	"Ogam":                   tabOgham,
-	"Ogham":                  tabOgham,
-	"Ol_Chiki":               tabOlChiki,
-	"Ol_Onal":                tabOlOnal,
-	"Olck":                   tabOlChiki,
-	"Old_Hungarian":          tabOldHungarian,
-	"Old_Italic":             tabOldItalic,
-	"Old_North_Arabian":      tabOldNorthArabian,
-	"Old_Permic":             tabOldPermic,
-	"Old_Persian":            tabOldPersian,
-	"Old_Sogdian":            tabOldSogdian,
-	"Old_South_Arabian":      tabOldSouthArabian,
-	"Old_Turkic":             tabOldTurkic,
-	"Old_Uyghur":             tabOldUyghur,
-	"Onao":                   tabOlOnal,
-	"Oriya":                  tabOriya,
-	"Orkh":                   tabOldTurkic,
-	"Orya":                   tabOriya,
-	"Osage":                  tabOsage,
-	"Osge":                   tabOsage,
-	"Osma":                   tabOsmanya,
-	"Osmanya":                tabOsmanya,
-	"Ougr":                   tabOldUyghur,
-	"Pahawh_Hmong":           tabPahawhHmong,
-	"Palm":                   tabPalmyrene,
-	"Palmyrene":              tabPalmyrene,
-	"Pau_Cin_Hau":            tabPauCinHau,
-	"Pauc":                   tabPauCinHau,
-	"Perm":                   tabOldPermic,
-	"Phag":                   tabPhagsPa,
-	"Phags_Pa":               tabPhagsPa,
-	"Phli":                   tabInscriptionalPahlavi,
-	"Phlp":                   tabPsalterPahlavi,
-	"Phnx":                   tabPhoenician,
-	"Phoenician":             tabPhoenician,
-	"Plrd":                   tabMiao,
-	"Prti":                   tabInscriptionalParthian,
-	"Psalter_Pahlavi":        tabPsalterPahlavi,
-	"Qaac":                   tabCoptic,
-	"Qaai":                   tabInherited,
-	"Rejang":                 tabRejang,
-	"Rjng":                   tabRejang,
-	"Rohg":                   tabHanifiRohingya,
-	"Runic":                  tabRunic,
-	"Runr":                   tabRunic,
-	"Samaritan":              tabSamaritan,
-	"Samr":                   tabSamaritan,
-	"Sarb":                   tabOldSouthArabian,
-	"Saur":                   tabSaurashtra,
-	"Saurashtra":             tabSaurashtra,
-	"Sgnw":                   tabSignwriting,
-	"Sharada":                tabSharada,
-	"Shavian":                tabShavian,
-	"Shaw":                   tabShavian,
-	"Shrd":                   tabSharada,
-	"Sidd":                   tabSiddham,
-	"Siddham":                tabSiddham,
-	"Sidetic":                tabSidetic,
-	"Sidt":                   tabSidetic,
-	"SignWriting":            tabSignwriting,
-	"Sind":                   tabKhudawadi,
-	"Sinh":                   tabSinhala,
-	"Sinhala":                tabSinhala,
-	"Sogd":                   tabSogdian,
-	"Sogdian":                tabSogdian,
-	"Sogo":                   tabOldSogdian,
-	"Sora":                   tabSoraSompeng,
-	"Sora_Sompeng":           tabSoraSompeng,
-	"Soyo":                   tabSoyombo,
-	"Soyombo":                tabSoyombo,
-	"Sund":                   tabSundanese,
-	"Sundanese":              tabSundanese,
-	"Sunu":                   tabSunuwar,
-	"Sunuwar":                tabSunuwar,
-	"Sylo":                   tabSylotiNagri,
-	"Syloti_Nagri":           tabSylotiNagri,
-	"Syrc":                   tabSyriac,
-	"Syriac":                 tabSyriac,
-	"Tagalog":                tabTagalog,
-	"Tagb":                   tabTagbanwa,
-	"Tagbanwa":               tabTagbanwa,
-	"Tai_Le":                 tabTaiLe,
-	"Tai_Tham":               tabTaiTham,
-	"Tai_Viet":               tabTaiViet,
-	"Tai_Yo":                 tabTaiYo,
-	"Takr":                   tabTakri,
-	"Takri":                  tabTakri,
-	"Tale":                   tabTaiLe,
-	"Talu":                   tabNewTaiLue,
-	"Tamil":                  tabTamil,
-	"Taml":                   tabTamil,
-	"Tang":                   tabTangut,
-	"Tangsa":                 tabTangsa,
-	"Tangut":                 tabTangut,
-	"Tavt":                   tabTaiViet,
-	"Tayo":                   tabTaiYo,
-	"Telu":                   tabTelugu,
-	"Telugu":                 tabTelugu,
-	"Tfng":                   tabTifinagh,
-	"Tglg":                   tabTagalog,
-	"Thaa":                   tabThaana,
-	"Thaana":                 tabThaana,
-	"Thai":                   tabThai,
-	"Tibetan":                tabTibetan,
-	"Tibt":                   tabTibetan,
-	"Tifinagh":               tabTifinagh,
-	"Tirh":                   tabTirhuta,
-	"Tirhuta":                tabTirhuta,
-	"Tnsa":                   tabTangsa,
-	"Todhri":                 tabTodhri,
-	"Todr":                   tabTodhri,
-	"Tolong_Siki":            tabTolongSiki,
-	"Tols":                   tabTolongSiki,
-	"Toto":                   tabToto,
-	"Tulu_Tigalari":          tabTuluTigalari,
-	"Tutg":                   tabTuluTigalari,
-	"Ugar":                   tabUgaritic,
-	"Ugaritic":               tabUgaritic,
-	"Unknown":                tabUnknown,
-	"Vai":                    tabVai,
-	"Vaii":                   tabVai,
-	"Vith":                   tabVithkuqi,
-	"Vithkuqi":               tabVithkuqi,
-	"Wancho":                 tabWancho,
-	"Wara":                   tabWarangCiti,
-	"Warang_Citi":            tabWarangCiti,
-	"Wcho":                   tabWancho,
-	"Xpeo":                   tabOldPersian,
-	"Xsux":                   tabCuneiform,
-	"Yezi":                   tabYezidi,
-	"Yezidi":                 tabYezidi,
-	"Yi":                     tabYi,
-	"Yiii":                   tabYi,
-	"Zanabazar_Square":       tabZanabazarSquare,
-	"Zanb":                   tabZanabazarSquare,
-	"Zinh":                   tabInherited,
-	"Zyyy":                   tabCommon,
-	"Zzzz":                   tabUnknown,
-}
-
-// scriptExtensions maps a Script_Extensions value or alias to its code point intervals.
+// scriptExtensions maps a Script_Extensions value or alias whose code points differ from its Script's to its code point intervals.
 var scriptExtensions = map[string][]uint32{
-	"Adlam":                  tabAdlamExtensions,
-	"Adlm":                   tabAdlamExtensions,
-	"Aghb":                   tabCaucasianAlbanianExtensions,
-	"Ahom":                   tabAhom,
-	"Anatolian_Hieroglyphs":  tabAnatolianHieroglyphs,
-	"Arab":                   tabArabicExtensions,
-	"Arabic":                 tabArabicExtensions,
-	"Armenian":               tabArmenianExtensions,
-	"Armi":                   tabImperialAramaic,
-	"Armn":                   tabArmenianExtensions,
-	"Avestan":                tabAvestanExtensions,
-	"Avst":                   tabAvestanExtensions,
-	"Bali":                   tabBalinese,
-	"Balinese":               tabBalinese,
-	"Bamu":                   tabBamum,
-	"Bamum":                  tabBamum,
-	"Bass":                   tabBassaVah,
-	"Bassa_Vah":              tabBassaVah,
-	"Batak":                  tabBatak,
-	"Batk":                   tabBatak,
-	"Beng":                   tabBengaliExtensions,
-	"Bengali":                tabBengaliExtensions,
-	"Berf":                   tabBeriaErfe,
-	"Beria_Erfe":             tabBeriaErfe,
-	"Bhaiksuki":              tabBhaiksuki,
-	"Bhks":                   tabBhaiksuki,
-	"Bopo":                   tabBopomofoExtensions,
-	"Bopomofo":               tabBopomofoExtensions,
-	"Brah":                   tabBrahmi,
-	"Brahmi":                 tabBrahmi,
-	"Brai":                   tabBraille,
-	"Braille":                tabBraille,
-	"Bugi":                   tabBugineseExtensions,
-	"Buginese":               tabBugineseExtensions,
-	"Buhd":                   tabBuhidExtensions,
-	"Buhid":                  tabBuhidExtensions,
-	"Cakm":                   tabChakmaExtensions,
-	"Canadian_Aboriginal":    tabCanadianAboriginal,
-	"Cans":                   tabCanadianAboriginal,
-	"Cari":                   tabCarianExtensions,
-	"Carian":                 tabCarianExtensions,
-	"Caucasian_Albanian":     tabCaucasianAlbanianExtensions,
-	"Chakma":                 tabChakmaExtensions,
-	"Cham":                   tabCham,
-	"Cher":                   tabCherokeeExtensions,
-	"Cherokee":               tabCherokeeExtensions,
-	"Chorasmian":             tabChorasmian,
-	"Chrs":                   tabChorasmian,
-	"Common":                 tabCommonExtensions,
-	"Copt":                   tabCopticExtensions,
-	"Coptic":                 tabCopticExtensions,
-	"Cpmn":                   tabCyproMinoanExtensions,
-	"Cprt":                   tabCypriotExtensions,
-	"Cuneiform":              tabCuneiform,
-	"Cypriot":                tabCypriotExtensions,
-	"Cypro_Minoan":           tabCyproMinoanExtensions,
-	"Cyrillic":               tabCyrillicExtensions,
-	"Cyrl":                   tabCyrillicExtensions,
-	"Deseret":                tabDeseret,
-	"Deva":                   tabDevanagariExtensions,
-	"Devanagari":             tabDevanagariExtensions,
-	"Diak":                   tabDivesAkuru,
-	"Dives_Akuru":            tabDivesAkuru,
-	"Dogr":                   tabDograExtensions,
-	"Dogra":                  tabDograExtensions,
-	"Dsrt":                   tabDeseret,
-	"Dupl":                   tabDuployanExtensions,
-	"Duployan":               tabDuployanExtensions,
-	"Egyp":                   tabEgyptianHieroglyphs,
-	"Egyptian_Hieroglyphs":   tabEgyptianHieroglyphs,
-	"Elba":                   tabElbasanExtensions,
-	"Elbasan":                tabElbasanExtensions,
-	"Elym":                   tabElymaic,
-	"Elymaic":                tabElymaic,
-	"Ethi":                   tabEthiopicExtensions,
-	"Ethiopic":               tabEthiopicExtensions,
-	"Gara":                   tabGarayExtensions,
-	"Garay":                  tabGarayExtensions,
-	"Geor":                   tabGeorgianExtensions,
-	"Georgian":               tabGeorgianExtensions,
-	"Glag":                   tabGlagoliticExtensions,
-	"Glagolitic":             tabGlagoliticExtensions,
-	"Gong":                   tabGunjalaGondiExtensions,
-	"Gonm":                   tabMasaramGondiExtensions,
-	"Goth":                   tabGothicExtensions,
-	"Gothic":                 tabGothicExtensions,
-	"Gran":                   tabGranthaExtensions,
-	"Grantha":                tabGranthaExtensions,
-	"Greek":                  tabGreekExtensions,
-	"Grek":                   tabGreekExtensions,
-	"Gujarati":               tabGujaratiExtensions,
-	"Gujr":                   tabGujaratiExtensions,
-	"Gukh":                   tabGurungKhemaExtensions,
-	"Gunjala_Gondi":          tabGunjalaGondiExtensions,
-	"Gurmukhi":               tabGurmukhiExtensions,
-	"Guru":                   tabGurmukhiExtensions,
-	"Gurung_Khema":           tabGurungKhemaExtensions,
-	"Han":                    tabHanExtensions,
-	"Hang":                   tabHangulExtensions,
-	"Hangul":                 tabHangulExtensions,
-	"Hani":                   tabHanExtensions,
-	"Hanifi_Rohingya":        tabHanifiRohingyaExtensions,
-	"Hano":                   tabHanunooExtensions,
-	"Hanunoo":                tabHanunooExtensions,
-	"Hatr":                   tabHatran,
-	"Hatran":                 tabHatran,
-	"Hebr":                   tabHebrewExtensions,
-	"Hebrew":                 tabHebrewExtensions,
-	"Hira":                   tabHiraganaExtensions,
-	"Hiragana":               tabHiraganaExtensions,
-	"Hluw":                   tabAnatolianHieroglyphs,
-	"Hmng":                   tabPahawhHmong,
-	"Hmnp":                   tabNyiakengPuachueHmong,
-	"Hung":                   tabOldHungarianExtensions,
-	"Imperial_Aramaic":       tabImperialAramaic,
-	"Inherited":              tabInheritedExtensions,
-	"Inscriptional_Pahlavi":  tabInscriptionalPahlavi,
-	"Inscriptional_Parthian": tabInscriptionalParthian,
-	"Ital":                   tabOldItalic,
-	"Java":                   tabJavaneseExtensions,
-	"Javanese":               tabJavaneseExtensions,
-	"Kaithi":                 tabKaithiExtensions,
-	"Kali":                   tabKayahLiExtensions,
-	"Kana":                   tabKatakanaExtensions,
-	"Kannada":                tabKannadaExtensions,
-	"Katakana":               tabKatakanaExtensions,
-	"Kawi":                   tabKawi,
-	"Kayah_Li":               tabKayahLiExtensions,
-	"Khar":                   tabKharoshthi,
-	"Kharoshthi":             tabKharoshthi,
-	"Khitan_Small_Script":    tabKhitanSmallScript,
-	"Khmer":                  tabKhmer,
-	"Khmr":                   tabKhmer,
-	"Khoj":                   tabKhojkiExtensions,
-	"Khojki":                 tabKhojkiExtensions,
-	"Khudawadi":              tabKhudawadiExtensions,
-	"Kirat_Rai":              tabKiratRai,
-	"Kits":                   tabKhitanSmallScript,
-	"Knda":                   tabKannadaExtensions,
-	"Krai":                   tabKiratRai,
-	"Kthi":                   tabKaithiExtensions,
-	"Lana":                   tabTaiTham,
-	"Lao":                    tabLao,
-	"Laoo":                   tabLao,
-	"Latin":                  tabLatinExtensions,
-	"Latn":                   tabLatinExtensions,
-	"Lepc":                   tabLepcha,
-	"Lepcha":                 tabLepcha,
-	"Limb":                   tabLimbuExtensions,
-	"Limbu":                  tabLimbuExtensions,
-	"Lina":                   tabLinearAExtensions,
-	"Linb":                   tabLinearBExtensions,
-	"Linear_A":               tabLinearAExtensions,
-	"Linear_B":               tabLinearBExtensions,
-	"Lisu":                   tabLisuExtensions,
-	"Lyci":                   tabLycianExtensions,
-	"Lycian":                 tabLycianExtensions,
-	"Lydi":                   tabLydianExtensions,
-	"Lydian":                 tabLydianExtensions,
-	"Mahajani":               tabMahajaniExtensions,
-	"Mahj":                   tabMahajaniExtensions,
-	"Maka":                   tabMakasar,
-	"Makasar":                tabMakasar,
-	"Malayalam":              tabMalayalamExtensions,
-	"Mand":                   tabMandaicExtensions,
-	"Mandaic":                tabMandaicExtensions,
-	"Mani":                   tabManichaeanExtensions,
-	"Manichaean":             tabManichaeanExtensions,
-	"Marc":                   tabMarchen,
-	"Marchen":                tabMarchen,
-	"Masaram_Gondi":          tabMasaramGondiExtensions,
-	"Medefaidrin":            tabMedefaidrin,
-	"Medf":                   tabMedefaidrin,
-	"Meetei_Mayek":           tabMeeteiMayek,
-	"Mend":                   tabMendeKikakui,
-	"Mende_Kikakui":          tabMendeKikakui,
-	"Merc":                   tabMeroiticCursive,
-	"Mero":                   tabMeroiticHieroglyphsExtensions,
-	"Meroitic_Cursive":       tabMeroiticCursive,
-	"Meroitic_Hieroglyphs":   tabMeroiticHieroglyphsExtensions,
-	"Miao":                   tabMiao,
-	"Mlym":                   tabMalayalamExtensions,
-	"Modi":                   tabModiExtensions,
-	"Mong":                   tabMongolianExtensions,
-	"Mongolian":              tabMongolianExtensions,
-	"Mro":                    tabMro,
-	"Mroo":                   tabMro,
-	"Mtei":                   tabMeeteiMayek,
-	"Mult":                   tabMultaniExtensions,
-	"Multani":                tabMultaniExtensions,
-	"Myanmar":                tabMyanmarExtensions,
-	"Mymr":                   tabMyanmarExtensions,
-	"Nabataean":              tabNabataean,
-	"Nag_Mundari":            tabNagMundari,
-	"Nagm":                   tabNagMundari,
-	"Nand":                   tabNandinagariExtensions,
-	"Nandinagari":            tabNandinagariExtensions,
-	"Narb":                   tabOldNorthArabian,
-	"Nbat":                   tabNabataean,
-	"New_Tai_Lue":            tabNewTaiLue,
-	"Newa":                   tabNewaExtensions,
-	"Nko":                    tabNkoExtensions,
-	"Nkoo":                   tabNkoExtensions,
-	"Nshu":                   tabNushu,
-	"Nushu":                  tabNushu,
-	"Nyiakeng_Puachue_Hmong": tabNyiakengPuachueHmong,
-	"Ogam":                   tabOgham,
-	"Ogham":                  tabOgham,
-	"Ol_Chiki":               tabOlChiki,
-	"Ol_Onal":                tabOlOnalExtensions,
-	"Olck":                   tabOlChiki,
-	"Old_Hungarian":          tabOldHungarianExtensions,
-	"Old_Italic":             tabOldItalic,
-	"Old_North_Arabian":      tabOldNorthArabian,
-	"Old_Permic":             tabOldPermicExtensions,
-	"Old_Persian":            tabOldPersian,
-	"Old_Sogdian":            tabOldSogdian,
-	"Old_South_Arabian":      tabOldSouthArabian,
-	"Old_Turkic":             tabOldTurkicExtensions,
-	"Old_Uyghur":             tabOldUyghurExtensions,
-	"Onao":                   tabOlOnalExtensions,
-	"Oriya":                  tabOriyaExtensions,
-	"Orkh":                   tabOldTurkicExtensions,
-	"Orya":                   tabOriyaExtensions,
-	"Osage":                  tabOsageExtensions,
-	"Osge":                   tabOsageExtensions,
-	"Osma":                   tabOsmanya,
-	"Osmanya":                tabOsmanya,
-	"Ougr":                   tabOldUyghurExtensions,
-	"Pahawh_Hmong":           tabPahawhHmong,
-	"Palm":                   tabPalmyrene,
-	"Palmyrene":              tabPalmyrene,
-	"Pau_Cin_Hau":            tabPauCinHau,
-	"Pauc":                   tabPauCinHau,
-	"Perm":                   tabOldPermicExtensions,
-	"Phag":                   tabPhagsPaExtensions,
-	"Phags_Pa":               tabPhagsPaExtensions,
-	"Phli":                   tabInscriptionalPahlavi,
-	"Phlp":                   tabPsalterPahlaviExtensions,
-	"Phnx":                   tabPhoenician,
-	"Phoenician":             tabPhoenician,
-	"Plrd":                   tabMiao,
-	"Prti":                   tabInscriptionalParthian,
-	"Psalter_Pahlavi":        tabPsalterPahlaviExtensions,
-	"Qaac":                   tabCopticExtensions,
-	"Qaai":                   tabInheritedExtensions,
-	"Rejang":                 tabRejang,
-	"Rjng":                   tabRejang,
-	"Rohg":                   tabHanifiRohingyaExtensions,
-	"Runic":                  tabRunicExtensions,
-	"Runr":                   tabRunicExtensions,
-	"Samaritan":              tabSamaritanExtensions,
-	"Samr":                   tabSamaritanExtensions,
-	"Sarb":                   tabOldSouthArabian,
-	"Saur":                   tabSaurashtra,
-	"Saurashtra":             tabSaurashtra,
-	"Sgnw":                   tabSignwriting,
-	"Sharada":                tabSharadaExtensions,
-	"Shavian":                tabShavianExtensions,
-	"Shaw":                   tabShavianExtensions,
-	"Shrd":                   tabSharadaExtensions,
-	"Sidd":                   tabSiddham,
-	"Siddham":                tabSiddham,
-	"Sidetic":                tabSidetic,
-	"Sidt":                   tabSidetic,
-	"SignWriting":            tabSignwriting,
-	"Sind":                   tabKhudawadiExtensions,
-	"Sinh":                   tabSinhalaExtensions,
-	"Sinhala":                tabSinhalaExtensions,
-	"Sogd":                   tabSogdianExtensions,
-	"Sogdian":                tabSogdianExtensions,
-	"Sogo":                   tabOldSogdian,
-	"Sora":                   tabSoraSompeng,
-	"Sora_Sompeng":           tabSoraSompeng,
-	"Soyo":                   tabSoyombo,
-	"Soyombo":                tabSoyombo,
-	"Sund":                   tabSundanese,
-	"Sundanese":              tabSundanese,
-	"Sunu":                   tabSunuwarExtensions,
-	"Sunuwar":                tabSunuwarExtensions,
-	"Sylo":                   tabSylotiNagriExtensions,
-	"Syloti_Nagri":           tabSylotiNagriExtensions,
-	"Syrc":                   tabSyriacExtensions,
-	"Syriac":                 tabSyriacExtensions,
-	"Tagalog":                tabTagalogExtensions,
-	"Tagb":                   tabTagbanwaExtensions,
-	"Tagbanwa":               tabTagbanwaExtensions,
-	"Tai_Le":                 tabTaiLeExtensions,
-	"Tai_Tham":               tabTaiTham,
-	"Tai_Viet":               tabTaiViet,
-	"Tai_Yo":                 tabTaiYo,
-	"Takr":                   tabTakriExtensions,
-	"Takri":                  tabTakriExtensions,
-	"Tale":                   tabTaiLeExtensions,
-	"Talu":                   tabNewTaiLue,
-	"Tamil":                  tabTamilExtensions,
-	"Taml":                   tabTamilExtensions,
-	"Tang":                   tabTangutExtensions,
-	"Tangsa":                 tabTangsa,
-	"Tangut":                 tabTangutExtensions,
-	"Tavt":                   tabTaiViet,
-	"Tayo":                   tabTaiYo,
-	"Telu":                   tabTeluguExtensions,
-	"Telugu":                 tabTeluguExtensions,
-	"Tfng":                   tabTifinaghExtensions,
-	"Tglg":                   tabTagalogExtensions,
-	"Thaa":                   tabThaanaExtensions,
-	"Thaana":                 tabThaanaExtensions,
-	"Thai":                   tabThaiExtensions,
-	"Tibetan":                tabTibetanExtensions,
-	"Tibt":                   tabTibetanExtensions,
-	"Tifinagh":               tabTifinaghExtensions,
-	"Tirh":                   tabTirhutaExtensions,
-	"Tirhuta":                tabTirhutaExtensions,
-	"Tnsa":                   tabTangsa,
-	"Todhri":                 tabTodhriExtensions,
-	"Todr":                   tabTodhriExtensions,
-	"Tolong_Siki":            tabTolongSiki,
-	"Tols":                   tabTolongSiki,
-	"Toto":                   tabTotoExtensions,
-	"Tulu_Tigalari":          tabTuluTigalariExtensions,
-	"Tutg":                   tabTuluTigalariExtensions,
-	"Ugar":                   tabUgaritic,
-	"Ugaritic":               tabUgaritic,
-	"Unknown":                tabUnknownExtensions,
-	"Vai":                    tabVai,
-	"Vaii":                   tabVai,
-	"Vith":                   tabVithkuqi,
-	"Vithkuqi":               tabVithkuqi,
-	"Wancho":                 tabWancho,
-	"Wara":                   tabWarangCiti,
-	"Warang_Citi":            tabWarangCiti,
-	"Wcho":                   tabWancho,
-	"Xpeo":                   tabOldPersian,
-	"Xsux":                   tabCuneiform,
-	"Yezi":                   tabYezidiExtensions,
-	"Yezidi":                 tabYezidiExtensions,
-	"Yi":                     tabYiExtensions,
-	"Yiii":                   tabYiExtensions,
-	"Zanabazar_Square":       tabZanabazarSquare,
-	"Zanb":                   tabZanabazarSquare,
-	"Zinh":                   tabInheritedExtensions,
-	"Zyyy":                   tabCommonExtensions,
-	"Zzzz":                   tabUnknownExtensions,
+	"Adlam":                tabAdlamExtensions,
+	"Adlm":                 tabAdlamExtensions,
+	"Aghb":                 tabCaucasianAlbanianExtensions,
+	"Arab":                 tabArabicExtensions,
+	"Arabic":               tabArabicExtensions,
+	"Armenian":             tabArmenianExtensions,
+	"Armn":                 tabArmenianExtensions,
+	"Avestan":              tabAvestanExtensions,
+	"Avst":                 tabAvestanExtensions,
+	"Beng":                 tabBengaliExtensions,
+	"Bengali":              tabBengaliExtensions,
+	"Bopo":                 tabBopomofoExtensions,
+	"Bopomofo":             tabBopomofoExtensions,
+	"Bugi":                 tabBugineseExtensions,
+	"Buginese":             tabBugineseExtensions,
+	"Buhd":                 tabBuhidExtensions,
+	"Buhid":                tabBuhidExtensions,
+	"Cakm":                 tabChakmaExtensions,
+	"Cari":                 tabCarianExtensions,
+	"Carian":               tabCarianExtensions,
+	"Caucasian_Albanian":   tabCaucasianAlbanianExtensions,
+	"Chakma":               tabChakmaExtensions,
+	"Cher":                 tabCherokeeExtensions,
+	"Cherokee":             tabCherokeeExtensions,
+	"Common":               tabCommonExtensions,
+	"Copt":                 tabCopticExtensions,
+	"Coptic":               tabCopticExtensions,
+	"Cpmn":                 tabCyproMinoanExtensions,
+	"Cprt":                 tabCypriotExtensions,
+	"Cypriot":              tabCypriotExtensions,
+	"Cypro_Minoan":         tabCyproMinoanExtensions,
+	"Cyrillic":             tabCyrillicExtensions,
+	"Cyrl":                 tabCyrillicExtensions,
+	"Deva":                 tabDevanagariExtensions,
+	"Devanagari":           tabDevanagariExtensions,
+	"Dogr":                 tabDograExtensions,
+	"Dogra":                tabDograExtensions,
+	"Dupl":                 tabDuployanExtensions,
+	"Duployan":             tabDuployanExtensions,
+	"Elba":                 tabElbasanExtensions,
+	"Elbasan":              tabElbasanExtensions,
+	"Ethi":                 tabEthiopicExtensions,
+	"Ethiopic":             tabEthiopicExtensions,
+	"Gara":                 tabGarayExtensions,
+	"Garay":                tabGarayExtensions,
+	"Geor":                 tabGeorgianExtensions,
+	"Georgian":             tabGeorgianExtensions,
+	"Glag":                 tabGlagoliticExtensions,
+	"Glagolitic":           tabGlagoliticExtensions,
+	"Gong":                 tabGunjalaGondiExtensions,
+	"Gonm":                 tabMasaramGondiExtensions,
+	"Goth":                 tabGothicExtensions,
+	"Gothic":               tabGothicExtensions,
+	"Gran":                 tabGranthaExtensions,
+	"Grantha":              tabGranthaExtensions,
+	"Greek":                tabGreekExtensions,
+	"Grek":                 tabGreekExtensions,
+	"Gujarati":             tabGujaratiExtensions,
+	"Gujr":                 tabGujaratiExtensions,
+	"Gukh":                 tabGurungKhemaExtensions,
+	"Gunjala_Gondi":        tabGunjalaGondiExtensions,
+	"Gurmukhi":             tabGurmukhiExtensions,
+	"Guru":                 tabGurmukhiExtensions,
+	"Gurung_Khema":         tabGurungKhemaExtensions,
+	"Han":                  tabHanExtensions,
+	"Hang":                 tabHangulExtensions,
+	"Hangul":               tabHangulExtensions,
+	"Hani":                 tabHanExtensions,
+	"Hanifi_Rohingya":      tabHanifiRohingyaExtensions,
+	"Hano":                 tabHanunooExtensions,
+	"Hanunoo":              tabHanunooExtensions,
+	"Hebr":                 tabHebrewExtensions,
+	"Hebrew":               tabHebrewExtensions,
+	"Hira":                 tabHiraganaExtensions,
+	"Hiragana":             tabHiraganaExtensions,
+	"Hung":                 tabOldHungarianExtensions,
+	"Inherited":            tabInheritedExtensions,
+	"Java":                 tabJavaneseExtensions,
+	"Javanese":             tabJavaneseExtensions,
+	"Kaithi":               tabKaithiExtensions,
+	"Kali":                 tabKayahLiExtensions,
+	"Kana":                 tabKatakanaExtensions,
+	"Kannada":              tabKannadaExtensions,
+	"Katakana":             tabKatakanaExtensions,
+	"Kayah_Li":             tabKayahLiExtensions,
+	"Khoj":                 tabKhojkiExtensions,
+	"Khojki":               tabKhojkiExtensions,
+	"Khudawadi":            tabKhudawadiExtensions,
+	"Knda":                 tabKannadaExtensions,
+	"Kthi":                 tabKaithiExtensions,
+	"Latin":                tabLatinExtensions,
+	"Latn":                 tabLatinExtensions,
+	"Limb":                 tabLimbuExtensions,
+	"Limbu":                tabLimbuExtensions,
+	"Lina":                 tabLinearAExtensions,
+	"Linb":                 tabLinearBExtensions,
+	"Linear_A":             tabLinearAExtensions,
+	"Linear_B":             tabLinearBExtensions,
+	"Lisu":                 tabLisuExtensions,
+	"Lyci":                 tabLycianExtensions,
+	"Lycian":               tabLycianExtensions,
+	"Lydi":                 tabLydianExtensions,
+	"Lydian":               tabLydianExtensions,
+	"Mahajani":             tabMahajaniExtensions,
+	"Mahj":                 tabMahajaniExtensions,
+	"Malayalam":            tabMalayalamExtensions,
+	"Mand":                 tabMandaicExtensions,
+	"Mandaic":              tabMandaicExtensions,
+	"Mani":                 tabManichaeanExtensions,
+	"Manichaean":           tabManichaeanExtensions,
+	"Masaram_Gondi":        tabMasaramGondiExtensions,
+	"Mero":                 tabMeroiticHieroglyphsExtensions,
+	"Meroitic_Hieroglyphs": tabMeroiticHieroglyphsExtensions,
+	"Mlym":                 tabMalayalamExtensions,
+	"Modi":                 tabModiExtensions,
+	"Mong":                 tabMongolianExtensions,
+	"Mongolian":            tabMongolianExtensions,
+	"Mult":                 tabMultaniExtensions,
+	"Multani":              tabMultaniExtensions,
+	"Myanmar":              tabMyanmarExtensions,
+	"Mymr":                 tabMyanmarExtensions,
+	"Nand":                 tabNandinagariExtensions,
+	"Nandinagari":          tabNandinagariExtensions,
+	"Newa":                 tabNewaExtensions,
+	"Nko":                  tabNkoExtensions,
+	"Nkoo":                 tabNkoExtensions,
+	"Ol_Onal":              tabOlOnalExtensions,
+	"Old_Hungarian":        tabOldHungarianExtensions,
+	"Old_Permic":           tabOldPermicExtensions,
+	"Old_Turkic":           tabOldTurkicExtensions,
+	"Old_Uyghur":           tabOldUyghurExtensions,
+	"Onao":                 tabOlOnalExtensions,
+	"Oriya":                tabOriyaExtensions,
+	"Orkh":                 tabOldTurkicExtensions,
+	"Orya":                 tabOriyaExtensions,
+	"Osage":                tabOsageExtensions,
+	"Osge":                 tabOsageExtensions,
+	"Ougr":                 tabOldUyghurExtensions,
+	"Perm":                 tabOldPermicExtensions,
+	"Phag":                 tabPhagsPaExtensions,
+	"Phags_Pa":             tabPhagsPaExtensions,
+	"Phlp":                 tabPsalterPahlaviExtensions,
+	"Psalter_Pahlavi":      tabPsalterPahlaviExtensions,
+	"Qaac":                 tabCopticExtensions,
+	"Qaai":                 tabInheritedExtensions,
+	"Rohg":                 tabHanifiRohingyaExtensions,
+	"Runic":                tabRunicExtensions,
+	"Runr":                 tabRunicExtensions,
+	"Samaritan":            tabSamaritanExtensions,
+	"Samr":                 tabSamaritanExtensions,
+	"Sharada":              tabSharadaExtensions,
+	"Shavian":              tabShavianExtensions,
+	"Shaw":                 tabShavianExtensions,
+	"Shrd":                 tabSharadaExtensions,
+	"Sind":                 tabKhudawadiExtensions,
+	"Sinh":                 tabSinhalaExtensions,
+	"Sinhala":              tabSinhalaExtensions,
+	"Sogd":                 tabSogdianExtensions,
+	"Sogdian":              tabSogdianExtensions,
+	"Sunu":                 tabSunuwarExtensions,
+	"Sunuwar":              tabSunuwarExtensions,
+	"Sylo":                 tabSylotiNagriExtensions,
+	"Syloti_Nagri":         tabSylotiNagriExtensions,
+	"Syrc":                 tabSyriacExtensions,
+	"Syriac":               tabSyriacExtensions,
+	"Tagalog":              tabTagalogExtensions,
+	"Tagb":                 tabTagbanwaExtensions,
+	"Tagbanwa":             tabTagbanwaExtensions,
+	"Tai_Le":               tabTaiLeExtensions,
+	"Takr":                 tabTakriExtensions,
+	"Takri":                tabTakriExtensions,
+	"Tale":                 tabTaiLeExtensions,
+	"Tamil":                tabTamilExtensions,
+	"Taml":                 tabTamilExtensions,
+	"Tang":                 tabTangutExtensions,
+	"Tangut":               tabTangutExtensions,
+	"Telu":                 tabTeluguExtensions,
+	"Telugu":               tabTeluguExtensions,
+	"Tfng":                 tabTifinaghExtensions,
+	"Tglg":                 tabTagalogExtensions,
+	"Thaa":                 tabThaanaExtensions,
+	"Thaana":               tabThaanaExtensions,
+	"Thai":                 tabThaiExtensions,
+	"Tibetan":              tabTibetanExtensions,
+	"Tibt":                 tabTibetanExtensions,
+	"Tifinagh":             tabTifinaghExtensions,
+	"Tirh":                 tabTirhutaExtensions,
+	"Tirhuta":              tabTirhutaExtensions,
+	"Todhri":               tabTodhriExtensions,
+	"Todr":                 tabTodhriExtensions,
+	"Toto":                 tabTotoExtensions,
+	"Tulu_Tigalari":        tabTuluTigalariExtensions,
+	"Tutg":                 tabTuluTigalariExtensions,
+	"Unknown":              tabUnknownExtensions,
+	"Yezi":                 tabYezidiExtensions,
+	"Yezidi":               tabYezidiExtensions,
+	"Yi":                   tabYiExtensions,
+	"Yiii":                 tabYiExtensions,
+	"Zinh":                 tabInheritedExtensions,
+	"Zyyy":                 tabCommonExtensions,
+	"Zzzz":                 tabUnknownExtensions,
 }
 
 // stringProperties maps a property of strings to its strings, in source order.
@@ -1313,106 +1340,6 @@ var toUppercase = []foldRange{
 	{0x1E922, 34, -34, 1},
 }
 
-// tabAlphabetic holds the intervals of ALPHABETIC as first, last pairs.
-var tabAlphabetic = []uint32{
-	65, 90, 97, 122, 170, 170, 181, 181, 186, 186, 192, 214, 216, 246, 248, 705,
-	710, 721, 736, 740, 748, 748, 750, 750, 837, 837, 867, 884, 886, 887, 890, 893,
-	895, 895, 902, 902, 904, 906, 908, 908, 910, 929, 931, 1013, 1015, 1153, 1162, 1327,
-	1329, 1366, 1369, 1369, 1376, 1416, 1456, 1469, 1471, 1471, 1473, 1474, 1476, 1477, 1479, 1479,
-	1488, 1514, 1519, 1522, 1552, 1562, 1568, 1623, 1625, 1631, 1646, 1747, 1749, 1756, 1761, 1768,
-	1773, 1775, 1786, 1788, 1791, 1791, 1808, 1855, 1869, 1969, 1994, 2026, 2036, 2037, 2042, 2042,
-	2048, 2071, 2074, 2092, 2112, 2136, 2144, 2154, 2160, 2183, 2185, 2191, 2199, 2199, 2208, 2249,
-	2260, 2271, 2275, 2281, 2288, 2363, 2365, 2380, 2382, 2384, 2389, 2403, 2417, 2435, 2437, 2444,
-	2447, 2448, 2451, 2472, 2474, 2480, 2482, 2482, 2486, 2489, 2493, 2500, 2503, 2504, 2507, 2508,
-	2510, 2510, 2519, 2519, 2524, 2525, 2527, 2531, 2544, 2545, 2556, 2556, 2561, 2563, 2565, 2570,
-	2575, 2576, 2579, 2600, 2602, 2608, 2610, 2611, 2613, 2614, 2616, 2617, 2622, 2626, 2631, 2632,
-	2635, 2636, 2641, 2641, 2649, 2652, 2654, 2654, 2672, 2677, 2689, 2691, 2693, 2701, 2703, 2705,
-	2707, 2728, 2730, 2736, 2738, 2739, 2741, 2745, 2749, 2757, 2759, 2761, 2763, 2764, 2768, 2768,
-	2784, 2787, 2809, 2812, 2817, 2819, 2821, 2828, 2831, 2832, 2835, 2856, 2858, 2864, 2866, 2867,
-	2869, 2873, 2877, 2884, 2887, 2888, 2891, 2892, 2902, 2903, 2908, 2909, 2911, 2915, 2929, 2929,
-	2946, 2947, 2949, 2954, 2958, 2960, 2962, 2965, 2969, 2970, 2972, 2972, 2974, 2975, 2979, 2980,
-	2984, 2986, 2990, 3001, 3006, 3010, 3014, 3016, 3018, 3020, 3024, 3024, 3031, 3031, 3072, 3084,
-	3086, 3088, 3090, 3112, 3114, 3129, 3133, 3140, 3142, 3144, 3146, 3148, 3157, 3158, 3160, 3162,
-	3164, 3165, 3168, 3171, 3200, 3203, 3205, 3212, 3214, 3216, 3218, 3240, 3242, 3251, 3253, 3257,
-	3261, 3268, 3270, 3272, 3274, 3276, 3285, 3286, 3292, 3294, 3296, 3299, 3313, 3315, 3328, 3340,
-	3342, 3344, 3346, 3386, 3389, 3396, 3398, 3400, 3402, 3404, 3406, 3406, 3412, 3415, 3423, 3427,
-	3450, 3455, 3457, 3459, 3461, 3478, 3482, 3505, 3507, 3515, 3517, 3517, 3520, 3526, 3535, 3540,
-	3542, 3542, 3544, 3551, 3570, 3571, 3585, 3642, 3648, 3654, 3661, 3661, 3713, 3714, 3716, 3716,
-	3718, 3722, 3724, 3747, 3749, 3749, 3751, 3769, 3771, 3773, 3776, 3780, 3782, 3782, 3789, 3789,
-	3804, 3807, 3840, 3840, 3904, 3911, 3913, 3948, 3953, 3971, 3976, 3991, 3993, 4028, 4096, 4150,
-	4152, 4152, 4155, 4159, 4176, 4239, 4250, 4253, 4256, 4293, 4295, 4295, 4301, 4301, 4304, 4346,
-	4348, 4680, 4682, 4685, 4688, 4694, 4696, 4696, 4698, 4701, 4704, 4744, 4746, 4749, 4752, 4784,
-	4786, 4789, 4792, 4798, 4800, 4800, 4802, 4805, 4808, 4822, 4824, 4880, 4882, 4885, 4888, 4954,
-	4992, 5007, 5024, 5109, 5112, 5117, 5121, 5740, 5743, 5759, 5761, 5786, 5792, 5866, 5870, 5880,
-	5888, 5907, 5919, 5939, 5952, 5971, 5984, 5996, 5998, 6000, 6002, 6003, 6016, 6067, 6070, 6088,
-	6103, 6103, 6108, 6108, 6176, 6264, 6272, 6314, 6320, 6389, 6400, 6430, 6432, 6443, 6448, 6456,
-	6480, 6509, 6512, 6516, 6528, 6571, 6576, 6601, 6656, 6683, 6688, 6750, 6753, 6772, 6823, 6823,
-	6847, 6848, 6860, 6862, 6912, 6963, 6965, 6979, 6981, 6988, 7040, 7081, 7084, 7087, 7098, 7141,
-	7143, 7153, 7168, 7222, 7245, 7247, 7258, 7293, 7296, 7306, 7312, 7354, 7357, 7359, 7401, 7404,
-	7406, 7411, 7413, 7414, 7418, 7418, 7424, 7615, 7635, 7668, 7680, 7957, 7960, 7965, 7968, 8005,
-	8008, 8013, 8016, 8023, 8025, 8025, 8027, 8027, 8029, 8029, 8031, 8061, 8064, 8116, 8118, 8124,
-	8126, 8126, 8130, 8132, 8134, 8140, 8144, 8147, 8150, 8155, 8160, 8172, 8178, 8180, 8182, 8188,
-	8305, 8305, 8319, 8319, 8336, 8348, 8450, 8450, 8455, 8455, 8458, 8467, 8469, 8469, 8473, 8477,
-	8484, 8484, 8486, 8486, 8488, 8488, 8490, 8493, 8495, 8505, 8508, 8511, 8517, 8521, 8526, 8526,
-	8544, 8584, 9398, 9449, 11264, 11492, 11499, 11502, 11506, 11507, 11520, 11557, 11559, 11559, 11565, 11565,
-	11568, 11623, 11631, 11631, 11648, 11670, 11680, 11686, 11688, 11694, 11696, 11702, 11704, 11710, 11712, 11718,
-	11720, 11726, 11728, 11734, 11736, 11742, 11744, 11775, 11823, 11823, 12293, 12295, 12321, 12329, 12337, 12341,
-	12344, 12348, 12353, 12438, 12445, 12447, 12449, 12538, 12540, 12543, 12549, 12591, 12593, 12686, 12704, 12735,
-	12784, 12799, 13312, 19903, 19968, 42124, 42192, 42237, 42240, 42508, 42512, 42527, 42538, 42539, 42560, 42606,
-	42612, 42619, 42623, 42735, 42775, 42783, 42786, 42888, 42891, 42972, 42993, 43013, 43015, 43047, 43072, 43123,
-	43136, 43203, 43205, 43205, 43250, 43255, 43259, 43259, 43261, 43263, 43274, 43306, 43312, 43346, 43360, 43388,
-	43392, 43442, 43444, 43455, 43471, 43471, 43488, 43503, 43514, 43518, 43520, 43574, 43584, 43597, 43616, 43638,
-	43642, 43710, 43712, 43712, 43714, 43714, 43739, 43741, 43744, 43759, 43762, 43765, 43777, 43782, 43785, 43790,
-	43793, 43798, 43808, 43814, 43816, 43822, 43824, 43866, 43868, 43881, 43888, 44010, 44032, 55203, 55216, 55238,
-	55243, 55291, 63744, 64109, 64112, 64217, 64256, 64262, 64275, 64279, 64285, 64296, 64298, 64310, 64312, 64316,
-	64318, 64318, 64320, 64321, 64323, 64324, 64326, 64433, 64467, 64829, 64848, 64911, 64914, 64967, 65008, 65019,
-	65136, 65140, 65142, 65276, 65313, 65338, 65345, 65370, 65382, 65470, 65474, 65479, 65482, 65487, 65490, 65495,
-	65498, 65500, 65536, 65547, 65549, 65574, 65576, 65594, 65596, 65597, 65599, 65613, 65616, 65629, 65664, 65786,
-	65856, 65908, 66176, 66204, 66208, 66256, 66304, 66335, 66349, 66378, 66384, 66426, 66432, 66461, 66464, 66499,
-	66504, 66511, 66513, 66517, 66560, 66717, 66736, 66771, 66776, 66811, 66816, 66855, 66864, 66915, 66928, 66938,
-	66940, 66954, 66956, 66962, 66964, 66965, 66967, 66977, 66979, 66993, 66995, 67001, 67003, 67004, 67008, 67059,
-	67072, 67382, 67392, 67413, 67424, 67431, 67456, 67461, 67463, 67504, 67506, 67514, 67584, 67589, 67592, 67592,
-	67594, 67637, 67639, 67640, 67644, 67644, 67647, 67669, 67680, 67702, 67712, 67742, 67808, 67826, 67828, 67829,
-	67840, 67861, 67872, 67897, 67904, 67929, 67968, 68023, 68030, 68031, 68096, 68099, 68101, 68102, 68108, 68115,
-	68117, 68119, 68121, 68149, 68192, 68220, 68224, 68252, 68288, 68295, 68297, 68324, 68352, 68405, 68416, 68437,
-	68448, 68466, 68480, 68497, 68608, 68680, 68736, 68786, 68800, 68850, 68864, 68903, 68938, 68965, 68969, 68969,
-	68975, 68997, 69248, 69289, 69291, 69292, 69296, 69297, 69314, 69319, 69370, 69372, 69376, 69404, 69415, 69415,
-	69424, 69445, 69488, 69505, 69552, 69572, 69600, 69622, 69632, 69701, 69745, 69749, 69760, 69816, 69826, 69826,
-	69840, 69864, 69888, 69938, 69956, 69959, 69968, 70002, 70006, 70006, 70016, 70079, 70081, 70084, 70094, 70095,
-	70106, 70106, 70108, 70108, 70144, 70161, 70163, 70196, 70199, 70199, 70206, 70209, 70272, 70278, 70280, 70280,
-	70282, 70285, 70287, 70301, 70303, 70312, 70320, 70376, 70400, 70403, 70405, 70412, 70415, 70416, 70419, 70440,
-	70442, 70448, 70450, 70451, 70453, 70457, 70461, 70468, 70471, 70472, 70475, 70476, 70480, 70480, 70487, 70487,
-	70493, 70499, 70528, 70537, 70539, 70539, 70542, 70542, 70544, 70581, 70583, 70592, 70594, 70594, 70597, 70597,
-	70599, 70602, 70604, 70605, 70609, 70609, 70611, 70611, 70656, 70721, 70723, 70725, 70727, 70730, 70751, 70753,
-	70784, 70849, 70852, 70853, 70855, 70855, 71040, 71093, 71096, 71102, 71128, 71133, 71168, 71230, 71232, 71232,
-	71236, 71236, 71296, 71349, 71352, 71352, 71424, 71450, 71453, 71466, 71488, 71494, 71680, 71736, 71840, 71903,
-	71935, 71942, 71945, 71945, 71948, 71955, 71957, 71958, 71960, 71989, 71991, 71992, 71995, 71996, 71999, 72002,
-	72096, 72103, 72106, 72151, 72154, 72159, 72161, 72161, 72163, 72164, 72192, 72242, 72245, 72254, 72272, 72343,
-	72349, 72349, 72368, 72440, 72544, 72551, 72640, 72672, 72704, 72712, 72714, 72758, 72760, 72766, 72768, 72768,
-	72818, 72847, 72850, 72871, 72873, 72886, 72960, 72966, 72968, 72969, 72971, 73014, 73018, 73018, 73020, 73021,
-	73023, 73025, 73027, 73027, 73030, 73031, 73056, 73061, 73063, 73064, 73066, 73102, 73104, 73105, 73107, 73110,
-	73112, 73112, 73136, 73179, 73440, 73462, 73472, 73488, 73490, 73530, 73534, 73536, 73648, 73648, 73728, 74649,
-	74752, 74862, 74880, 75075, 77712, 77808, 77824, 78895, 78913, 78918, 78944, 82938, 82944, 83526, 90368, 90414,
-	92160, 92728, 92736, 92766, 92784, 92862, 92880, 92909, 92928, 92975, 92992, 92995, 93027, 93047, 93053, 93071,
-	93504, 93548, 93760, 93823, 93856, 93880, 93883, 93907, 93952, 94026, 94031, 94087, 94095, 94111, 94176, 94177,
-	94179, 94179, 94192, 94198, 94208, 101589, 101631, 101662, 101760, 101874, 110576, 110579, 110581, 110587, 110589, 110590,
-	110592, 110882, 110898, 110898, 110928, 110930, 110933, 110933, 110948, 110951, 110960, 111355, 113664, 113770, 113776, 113788,
-	113792, 113800, 113808, 113817, 113822, 113822, 119808, 119892, 119894, 119964, 119966, 119967, 119970, 119970, 119973, 119974,
-	119977, 119980, 119982, 119993, 119995, 119995, 119997, 120003, 120005, 120069, 120071, 120074, 120077, 120084, 120086, 120092,
-	120094, 120121, 120123, 120126, 120128, 120132, 120134, 120134, 120138, 120144, 120146, 120485, 120488, 120512, 120514, 120538,
-	120540, 120570, 120572, 120596, 120598, 120628, 120630, 120654, 120656, 120686, 120688, 120712, 120714, 120744, 120746, 120770,
-	120772, 120779, 122624, 122654, 122661, 122666, 122880, 122886, 122888, 122904, 122907, 122913, 122915, 122916, 122918, 122922,
-	122928, 122989, 123023, 123023, 123136, 123180, 123191, 123197, 123214, 123214, 123536, 123565, 123584, 123627, 124112, 124139,
-	124368, 124397, 124400, 124400, 124608, 124638, 124640, 124661, 124670, 124671, 124896, 124902, 124904, 124907, 124909, 124910,
-	124912, 124926, 124928, 125124, 125184, 125251, 125255, 125255, 125259, 125259, 126464, 126467, 126469, 126495, 126497, 126498,
-	126500, 126500, 126503, 126503, 126505, 126514, 126516, 126519, 126521, 126521, 126523, 126523, 126530, 126530, 126535, 126535,
-	126537, 126537, 126539, 126539, 126541, 126543, 126545, 126546, 126548, 126548, 126551, 126551, 126553, 126553, 126555, 126555,
-	126557, 126557, 126559, 126559, 126561, 126562, 126564, 126564, 126567, 126570, 126572, 126578, 126580, 126583, 126585, 126588,
-	126590, 126590, 126592, 126601, 126603, 126619, 126625, 126627, 126629, 126633, 126635, 126651, 127280, 127305, 127312, 127337,
-	127344, 127369, 131072, 173791, 173824, 178205, 178208, 183981, 183984, 191456, 191472, 192093, 194560, 195101, 196608, 201546,
-	201552, 210041,
-}
-
 // tabCaseIgnorable holds the intervals of CASE_IGNORABLE as first, last pairs.
 var tabCaseIgnorable = []uint32{
 	39, 39, 46, 46, 58, 58, 94, 94, 96, 96, 168, 168, 173, 173, 175, 175,
@@ -1473,30 +1400,6 @@ var tabCaseIgnorable = []uint32{
 	121505, 121519, 122880, 122886, 122888, 122904, 122907, 122913, 122915, 122916, 122918, 122922, 122928, 122989, 123023, 123023,
 	123184, 123197, 123566, 123566, 123628, 123631, 124139, 124143, 124398, 124399, 124643, 124643, 124646, 124646, 124654, 124655,
 	124661, 124661, 124671, 124671, 125136, 125142, 125252, 125259, 127995, 127999, 917505, 917505, 917536, 917631, 917760, 917999,
-}
-
-// tabCased holds the intervals of CASED as first, last pairs.
-var tabCased = []uint32{
-	65, 90, 97, 122, 170, 170, 181, 181, 186, 186, 192, 214, 216, 246, 248, 442,
-	444, 447, 452, 659, 662, 696, 704, 705, 736, 740, 837, 837, 880, 883, 886, 887,
-	890, 893, 895, 895, 902, 902, 904, 906, 908, 908, 910, 929, 931, 1013, 1015, 1153,
-	1162, 1327, 1329, 1366, 1376, 1416, 4256, 4293, 4295, 4295, 4301, 4301, 4304, 4346, 4348, 4351,
-	5024, 5109, 5112, 5117, 7296, 7306, 7312, 7354, 7357, 7359, 7424, 7615, 7680, 7957, 7960, 7965,
-	7968, 8005, 8008, 8013, 8016, 8023, 8025, 8025, 8027, 8027, 8029, 8029, 8031, 8061, 8064, 8116,
-	8118, 8124, 8126, 8126, 8130, 8132, 8134, 8140, 8144, 8147, 8150, 8155, 8160, 8172, 8178, 8180,
-	8182, 8188, 8305, 8305, 8319, 8319, 8336, 8348, 8450, 8450, 8455, 8455, 8458, 8467, 8469, 8469,
-	8473, 8477, 8484, 8484, 8486, 8486, 8488, 8488, 8490, 8493, 8495, 8500, 8505, 8505, 8508, 8511,
-	8517, 8521, 8526, 8526, 8544, 8575, 8579, 8580, 9398, 9449, 11264, 11492, 11499, 11502, 11506, 11507,
-	11520, 11557, 11559, 11559, 11565, 11565, 42560, 42605, 42624, 42653, 42786, 42887, 42891, 42894, 42896, 42972,
-	42993, 42998, 43000, 43002, 43824, 43866, 43868, 43881, 43888, 43967, 64256, 64262, 64275, 64279, 65313, 65338,
-	65345, 65370, 66560, 66639, 66736, 66771, 66776, 66811, 66928, 66938, 66940, 66954, 66956, 66962, 66964, 66965,
-	66967, 66977, 66979, 66993, 66995, 67001, 67003, 67004, 67456, 67456, 67459, 67461, 67463, 67504, 67506, 67514,
-	68736, 68786, 68800, 68850, 68944, 68965, 68976, 68997, 71840, 71903, 93760, 93823, 93856, 93880, 93883, 93907,
-	119808, 119892, 119894, 119964, 119966, 119967, 119970, 119970, 119973, 119974, 119977, 119980, 119982, 119993, 119995, 119995,
-	119997, 120003, 120005, 120069, 120071, 120074, 120077, 120084, 120086, 120092, 120094, 120121, 120123, 120126, 120128, 120132,
-	120134, 120134, 120138, 120144, 120146, 120485, 120488, 120512, 120514, 120538, 120540, 120570, 120572, 120596, 120598, 120628,
-	120630, 120654, 120656, 120686, 120688, 120712, 120714, 120744, 120746, 120770, 120772, 120779, 122624, 122633, 122635, 122654,
-	122661, 122666, 122928, 122989, 125184, 125251, 127280, 127305, 127312, 127337, 127344, 127369,
 }
 
 // tabChangesWhenCasefolded holds the intervals of CHANGES_WHEN_CASEFOLDED as first, last pairs.
@@ -1853,398 +1756,6 @@ var tabChangesWhenUppercased = []uint32{
 	93883, 93907, 125218, 125251,
 }
 
-// tabDefaultIgnorableCodePoint holds the intervals of DEFAULT_IGNORABLE_CODE_POINT as first, last pairs.
-var tabDefaultIgnorableCodePoint = []uint32{
-	173, 173, 847, 847, 1564, 1564, 4447, 4448, 6068, 6069, 6155, 6159, 8203, 8207, 8234, 8238,
-	8288, 8303, 12644, 12644, 65024, 65039, 65279, 65279, 65440, 65440, 65520, 65528, 113824, 113827, 119155, 119162,
-	917504, 921599,
-}
-
-// tabGraphemeBase holds the intervals of GRAPHEME_BASE as first, last pairs.
-var tabGraphemeBase = []uint32{
-	32, 126, 160, 172, 174, 767, 880, 887, 890, 895, 900, 906, 908, 908, 910, 929,
-	931, 1154, 1162, 1327, 1329, 1366, 1369, 1418, 1421, 1423, 1470, 1470, 1472, 1472, 1475, 1475,
-	1478, 1478, 1488, 1514, 1519, 1524, 1542, 1551, 1563, 1563, 1565, 1610, 1632, 1647, 1649, 1749,
-	1758, 1758, 1765, 1766, 1769, 1769, 1774, 1805, 1808, 1808, 1810, 1839, 1869, 1957, 1969, 1969,
-	1984, 2026, 2036, 2042, 2046, 2069, 2074, 2074, 2084, 2084, 2088, 2088, 2096, 2110, 2112, 2136,
-	2142, 2142, 2144, 2154, 2160, 2191, 2208, 2249, 2307, 2361, 2363, 2363, 2365, 2368, 2377, 2380,
-	2382, 2384, 2392, 2401, 2404, 2432, 2434, 2435, 2437, 2444, 2447, 2448, 2451, 2472, 2474, 2480,
-	2482, 2482, 2486, 2489, 2493, 2493, 2495, 2496, 2503, 2504, 2507, 2508, 2510, 2510, 2524, 2525,
-	2527, 2529, 2534, 2557, 2563, 2563, 2565, 2570, 2575, 2576, 2579, 2600, 2602, 2608, 2610, 2611,
-	2613, 2614, 2616, 2617, 2622, 2624, 2649, 2652, 2654, 2654, 2662, 2671, 2674, 2676, 2678, 2678,
-	2691, 2691, 2693, 2701, 2703, 2705, 2707, 2728, 2730, 2736, 2738, 2739, 2741, 2745, 2749, 2752,
-	2761, 2761, 2763, 2764, 2768, 2768, 2784, 2785, 2790, 2801, 2809, 2809, 2818, 2819, 2821, 2828,
-	2831, 2832, 2835, 2856, 2858, 2864, 2866, 2867, 2869, 2873, 2877, 2877, 2880, 2880, 2887, 2888,
-	2891, 2892, 2908, 2909, 2911, 2913, 2918, 2935, 2947, 2947, 2949, 2954, 2958, 2960, 2962, 2965,
-	2969, 2970, 2972, 2972, 2974, 2975, 2979, 2980, 2984, 2986, 2990, 3001, 3007, 3007, 3009, 3010,
-	3014, 3016, 3018, 3020, 3024, 3024, 3046, 3066, 3073, 3075, 3077, 3084, 3086, 3088, 3090, 3112,
-	3114, 3129, 3133, 3133, 3137, 3140, 3160, 3162, 3164, 3165, 3168, 3169, 3174, 3183, 3191, 3200,
-	3202, 3212, 3214, 3216, 3218, 3240, 3242, 3251, 3253, 3257, 3261, 3262, 3265, 3265, 3267, 3268,
-	3292, 3294, 3296, 3297, 3302, 3311, 3313, 3315, 3330, 3340, 3342, 3344, 3346, 3386, 3389, 3389,
-	3391, 3392, 3398, 3400, 3402, 3404, 3406, 3407, 3412, 3414, 3416, 3425, 3430, 3455, 3458, 3459,
-	3461, 3478, 3482, 3505, 3507, 3515, 3517, 3517, 3520, 3526, 3536, 3537, 3544, 3550, 3558, 3567,
-	3570, 3572, 3585, 3632, 3634, 3635, 3647, 3654, 3663, 3675, 3713, 3714, 3716, 3716, 3718, 3722,
-	3724, 3747, 3749, 3749, 3751, 3760, 3762, 3763, 3773, 3773, 3776, 3780, 3782, 3782, 3792, 3801,
-	3804, 3807, 3840, 3863, 3866, 3892, 3894, 3894, 3896, 3896, 3898, 3911, 3913, 3948, 3967, 3967,
-	3973, 3973, 3976, 3980, 4030, 4037, 4039, 4044, 4046, 4058, 4096, 4140, 4145, 4145, 4152, 4152,
-	4155, 4156, 4159, 4183, 4186, 4189, 4193, 4208, 4213, 4225, 4227, 4228, 4231, 4236, 4238, 4252,
-	4254, 4293, 4295, 4295, 4301, 4301, 4304, 4680, 4682, 4685, 4688, 4694, 4696, 4696, 4698, 4701,
-	4704, 4744, 4746, 4749, 4752, 4784, 4786, 4789, 4792, 4798, 4800, 4800, 4802, 4805, 4808, 4822,
-	4824, 4880, 4882, 4885, 4888, 4954, 4960, 4988, 4992, 5017, 5024, 5109, 5112, 5117, 5120, 5788,
-	5792, 5880, 5888, 5905, 5919, 5937, 5941, 5942, 5952, 5969, 5984, 5996, 5998, 6000, 6016, 6067,
-	6070, 6070, 6078, 6085, 6087, 6088, 6100, 6108, 6112, 6121, 6128, 6137, 6144, 6154, 6160, 6169,
-	6176, 6264, 6272, 6276, 6279, 6312, 6314, 6314, 6320, 6389, 6400, 6430, 6435, 6438, 6441, 6443,
-	6448, 6449, 6451, 6456, 6464, 6464, 6468, 6509, 6512, 6516, 6528, 6571, 6576, 6601, 6608, 6618,
-	6622, 6678, 6681, 6682, 6686, 6741, 6743, 6743, 6753, 6753, 6755, 6756, 6765, 6770, 6784, 6793,
-	6800, 6809, 6816, 6829, 6916, 6963, 6974, 6977, 6981, 6988, 6990, 7018, 7028, 7039, 7042, 7073,
-	7078, 7079, 7086, 7141, 7143, 7143, 7146, 7148, 7150, 7150, 7164, 7211, 7220, 7221, 7227, 7241,
-	7245, 7306, 7312, 7354, 7357, 7367, 7379, 7379, 7393, 7393, 7401, 7404, 7406, 7411, 7413, 7415,
-	7418, 7418, 7424, 7615, 7680, 7957, 7960, 7965, 7968, 8005, 8008, 8013, 8016, 8023, 8025, 8025,
-	8027, 8027, 8029, 8029, 8031, 8061, 8064, 8116, 8118, 8132, 8134, 8147, 8150, 8155, 8157, 8175,
-	8178, 8180, 8182, 8190, 8192, 8202, 8208, 8231, 8239, 8287, 8304, 8305, 8308, 8334, 8336, 8348,
-	8352, 8385, 8448, 8587, 8592, 9257, 9280, 9290, 9312, 11123, 11126, 11502, 11506, 11507, 11513, 11557,
-	11559, 11559, 11565, 11565, 11568, 11623, 11631, 11632, 11648, 11670, 11680, 11686, 11688, 11694, 11696, 11702,
-	11704, 11710, 11712, 11718, 11720, 11726, 11728, 11734, 11736, 11742, 11776, 11869, 11904, 11929, 11931, 12019,
-	12032, 12245, 12272, 12329, 12336, 12351, 12353, 12438, 12443, 12543, 12549, 12591, 12593, 12686, 12688, 12773,
-	12783, 12830, 12832, 42124, 42128, 42182, 42192, 42539, 42560, 42606, 42611, 42611, 42622, 42653, 42656, 42735,
-	42738, 42743, 42752, 42972, 42993, 43009, 43011, 43013, 43015, 43018, 43020, 43044, 43047, 43051, 43056, 43065,
-	43072, 43127, 43136, 43203, 43214, 43225, 43250, 43262, 43264, 43301, 43310, 43334, 43346, 43346, 43359, 43388,
-	43395, 43442, 43444, 43445, 43450, 43451, 43454, 43455, 43457, 43469, 43471, 43481, 43486, 43492, 43494, 43518,
-	43520, 43560, 43567, 43568, 43571, 43572, 43584, 43586, 43588, 43595, 43597, 43597, 43600, 43609, 43612, 43643,
-	43645, 43695, 43697, 43697, 43701, 43702, 43705, 43709, 43712, 43712, 43714, 43714, 43739, 43755, 43758, 43765,
-	43777, 43782, 43785, 43790, 43793, 43798, 43808, 43814, 43816, 43822, 43824, 43883, 43888, 44004, 44006, 44007,
-	44009, 44012, 44016, 44025, 44032, 55203, 55216, 55238, 55243, 55291, 63744, 64109, 64112, 64217, 64256, 64262,
-	64275, 64279, 64285, 64285, 64287, 64310, 64312, 64316, 64318, 64318, 64320, 64321, 64323, 64324, 64326, 64975,
-	65008, 65023, 65040, 65049, 65072, 65106, 65108, 65126, 65128, 65131, 65136, 65140, 65142, 65276, 65281, 65437,
-	65440, 65470, 65474, 65479, 65482, 65487, 65490, 65495, 65498, 65500, 65504, 65510, 65512, 65518, 65532, 65533,
-	65536, 65547, 65549, 65574, 65576, 65594, 65596, 65597, 65599, 65613, 65616, 65629, 65664, 65786, 65792, 65794,
-	65799, 65843, 65847, 65934, 65936, 65948, 65952, 65952, 66000, 66044, 66176, 66204, 66208, 66256, 66273, 66299,
-	66304, 66339, 66349, 66378, 66384, 66421, 66432, 66461, 66463, 66499, 66504, 66517, 66560, 66717, 66720, 66729,
-	66736, 66771, 66776, 66811, 66816, 66855, 66864, 66915, 66927, 66938, 66940, 66954, 66956, 66962, 66964, 66965,
-	66967, 66977, 66979, 66993, 66995, 67001, 67003, 67004, 67008, 67059, 67072, 67382, 67392, 67413, 67424, 67431,
-	67456, 67461, 67463, 67504, 67506, 67514, 67584, 67589, 67592, 67592, 67594, 67637, 67639, 67640, 67644, 67644,
-	67647, 67669, 67671, 67742, 67751, 67759, 67808, 67826, 67828, 67829, 67835, 67867, 67871, 67897, 67903, 67929,
-	67968, 68023, 68028, 68047, 68050, 68096, 68112, 68115, 68117, 68119, 68121, 68149, 68160, 68168, 68176, 68184,
-	68192, 68255, 68288, 68324, 68331, 68342, 68352, 68405, 68409, 68437, 68440, 68466, 68472, 68497, 68505, 68508,
-	68521, 68527, 68608, 68680, 68736, 68786, 68800, 68850, 68858, 68899, 68912, 68921, 68928, 68965, 68974, 68997,
-	69006, 69007, 69216, 69246, 69248, 69289, 69293, 69293, 69296, 69297, 69314, 69319, 69328, 69336, 69376, 69415,
-	69424, 69445, 69457, 69465, 69488, 69505, 69510, 69513, 69552, 69579, 69600, 69622, 69632, 69632, 69634, 69687,
-	69703, 69709, 69714, 69743, 69745, 69746, 69749, 69749, 69762, 69810, 69815, 69816, 69819, 69820, 69822, 69825,
-	69840, 69864, 69872, 69881, 69891, 69926, 69932, 69932, 69942, 69959, 69968, 70002, 70004, 70006, 70018, 70069,
-	70079, 70079, 70081, 70088, 70093, 70094, 70096, 70111, 70113, 70132, 70144, 70161, 70163, 70190, 70194, 70195,
-	70200, 70205, 70207, 70208, 70272, 70278, 70280, 70280, 70282, 70285, 70287, 70301, 70303, 70313, 70320, 70366,
-	70368, 70370, 70384, 70393, 70402, 70403, 70405, 70412, 70415, 70416, 70419, 70440, 70442, 70448, 70450, 70451,
-	70453, 70457, 70461, 70461, 70463, 70463, 70465, 70468, 70471, 70472, 70475, 70476, 70480, 70480, 70493, 70499,
-	70528, 70537, 70539, 70539, 70542, 70542, 70544, 70581, 70583, 70583, 70585, 70586, 70602, 70602, 70604, 70605,
-	70609, 70609, 70611, 70613, 70615, 70616, 70656, 70711, 70720, 70721, 70725, 70725, 70727, 70747, 70749, 70749,
-	70751, 70753, 70784, 70831, 70833, 70834, 70841, 70841, 70843, 70844, 70846, 70846, 70849, 70849, 70852, 70855,
-	70864, 70873, 71040, 71086, 71088, 71089, 71096, 71099, 71102, 71102, 71105, 71131, 71168, 71218, 71227, 71228,
-	71230, 71230, 71233, 71236, 71248, 71257, 71264, 71276, 71296, 71338, 71340, 71340, 71342, 71343, 71352, 71353,
-	71360, 71369, 71376, 71395, 71424, 71450, 71454, 71454, 71456, 71457, 71462, 71462, 71472, 71494, 71680, 71726,
-	71736, 71736, 71739, 71739, 71840, 71922, 71935, 71942, 71945, 71945, 71948, 71955, 71957, 71958, 71960, 71983,
-	71985, 71989, 71991, 71992, 71999, 72002, 72004, 72006, 72016, 72025, 72096, 72103, 72106, 72147, 72156, 72159,
-	72161, 72164, 72192, 72192, 72203, 72242, 72249, 72250, 72255, 72262, 72272, 72272, 72279, 72280, 72284, 72329,
-	72343, 72343, 72346, 72354, 72368, 72440, 72448, 72457, 72545, 72545, 72549, 72549, 72551, 72551, 72640, 72673,
-	72688, 72697, 72704, 72712, 72714, 72751, 72766, 72766, 72768, 72773, 72784, 72812, 72816, 72847, 72873, 72873,
-	72881, 72881, 72884, 72884, 72960, 72966, 72968, 72969, 72971, 73008, 73030, 73030, 73040, 73049, 73056, 73061,
-	73063, 73064, 73066, 73102, 73107, 73108, 73110, 73110, 73112, 73112, 73120, 73129, 73136, 73179, 73184, 73193,
-	73440, 73458, 73461, 73464, 73474, 73488, 73490, 73525, 73534, 73535, 73539, 73561, 73648, 73648, 73664, 73713,
-	73727, 74649, 74752, 74862, 74864, 74868, 74880, 75075, 77712, 77810, 77824, 78895, 78913, 78918, 78944, 82938,
-	82944, 83526, 90368, 90397, 90410, 90412, 90416, 90425, 92160, 92728, 92736, 92766, 92768, 92777, 92782, 92862,
-	92864, 92873, 92880, 92909, 92917, 92917, 92928, 92975, 92983, 92997, 93008, 93017, 93019, 93025, 93027, 93047,
-	93053, 93071, 93504, 93561, 93760, 93850, 93856, 93880, 93883, 93907, 93952, 94026, 94032, 94087, 94099, 94111,
-	94176, 94179, 94194, 94198, 94208, 101589, 101631, 101662, 101760, 101874, 110576, 110579, 110581, 110587, 110589, 110590,
-	110592, 110882, 110898, 110898, 110928, 110930, 110933, 110933, 110948, 110951, 110960, 111355, 113664, 113770, 113776, 113788,
-	113792, 113800, 113808, 113817, 113820, 113820, 113823, 113823, 117760, 118012, 118016, 118451, 118458, 118480, 118496, 118512,
-	118608, 118723, 118784, 119029, 119040, 119078, 119081, 119140, 119146, 119148, 119171, 119172, 119180, 119209, 119214, 119274,
-	119296, 119361, 119365, 119365, 119488, 119507, 119520, 119539, 119552, 119638, 119648, 119672, 119808, 119892, 119894, 119964,
-	119966, 119967, 119970, 119970, 119973, 119974, 119977, 119980, 119982, 119993, 119995, 119995, 119997, 120003, 120005, 120069,
-	120071, 120074, 120077, 120084, 120086, 120092, 120094, 120121, 120123, 120126, 120128, 120132, 120134, 120134, 120138, 120144,
-	120146, 120485, 120488, 120779, 120782, 121343, 121399, 121402, 121453, 121460, 121462, 121475, 121477, 121483, 122624, 122654,
-	122661, 122666, 122928, 122989, 123136, 123180, 123191, 123197, 123200, 123209, 123214, 123215, 123536, 123565, 123584, 123627,
-	123632, 123641, 123647, 123647, 124112, 124139, 124144, 124153, 124368, 124397, 124400, 124410, 124415, 124415, 124608, 124638,
-	124640, 124642, 124644, 124645, 124647, 124653, 124656, 124660, 124670, 124671, 124896, 124902, 124904, 124907, 124909, 124910,
-	124912, 124926, 124928, 125124, 125127, 125135, 125184, 125251, 125259, 125259, 125264, 125273, 125278, 125279, 126065, 126132,
-	126209, 126269, 126464, 126467, 126469, 126495, 126497, 126498, 126500, 126500, 126503, 126503, 126505, 126514, 126516, 126519,
-	126521, 126521, 126523, 126523, 126530, 126530, 126535, 126535, 126537, 126537, 126539, 126539, 126541, 126543, 126545, 126546,
-	126548, 126548, 126551, 126551, 126553, 126553, 126555, 126555, 126557, 126557, 126559, 126559, 126561, 126562, 126564, 126564,
-	126567, 126570, 126572, 126578, 126580, 126583, 126585, 126588, 126590, 126590, 126592, 126601, 126603, 126619, 126625, 126627,
-	126629, 126633, 126635, 126651, 126704, 126705, 126976, 127019, 127024, 127123, 127136, 127150, 127153, 127167, 127169, 127183,
-	127185, 127221, 127232, 127405, 127462, 127490, 127504, 127547, 127552, 127560, 127568, 127569, 127584, 127589, 127744, 128728,
-	128732, 128748, 128752, 128764, 128768, 128985, 128992, 129003, 129008, 129008, 129024, 129035, 129040, 129095, 129104, 129113,
-	129120, 129159, 129168, 129197, 129200, 129211, 129216, 129217, 129232, 129240, 129280, 129623, 129632, 129645, 129648, 129660,
-	129664, 129674, 129678, 129734, 129736, 129736, 129741, 129756, 129759, 129770, 129775, 129784, 129792, 129938, 129940, 130042,
-	131072, 173791, 173824, 178205, 178208, 183981, 183984, 191456, 191472, 192093, 194560, 195101, 196608, 201546, 201552, 210041,
-}
-
-// tabGraphemeExtend holds the intervals of GRAPHEME_EXTEND as first, last pairs.
-var tabGraphemeExtend = []uint32{
-	768, 879, 1155, 1161, 1425, 1469, 1471, 1471, 1473, 1474, 1476, 1477, 1479, 1479, 1552, 1562,
-	1611, 1631, 1648, 1648, 1750, 1756, 1759, 1764, 1767, 1768, 1770, 1773, 1809, 1809, 1840, 1866,
-	1958, 1968, 2027, 2035, 2045, 2045, 2070, 2073, 2075, 2083, 2085, 2087, 2089, 2093, 2137, 2139,
-	2199, 2207, 2250, 2273, 2275, 2306, 2362, 2362, 2364, 2364, 2369, 2376, 2381, 2381, 2385, 2391,
-	2402, 2403, 2433, 2433, 2492, 2492, 2494, 2494, 2497, 2500, 2509, 2509, 2519, 2519, 2530, 2531,
-	2558, 2558, 2561, 2562, 2620, 2620, 2625, 2626, 2631, 2632, 2635, 2637, 2641, 2641, 2672, 2673,
-	2677, 2677, 2689, 2690, 2748, 2748, 2753, 2757, 2759, 2760, 2765, 2765, 2786, 2787, 2810, 2815,
-	2817, 2817, 2876, 2876, 2878, 2879, 2881, 2884, 2893, 2893, 2901, 2903, 2914, 2915, 2946, 2946,
-	3006, 3006, 3008, 3008, 3021, 3021, 3031, 3031, 3072, 3072, 3076, 3076, 3132, 3132, 3134, 3136,
-	3142, 3144, 3146, 3149, 3157, 3158, 3170, 3171, 3201, 3201, 3260, 3260, 3263, 3264, 3266, 3266,
-	3270, 3272, 3274, 3277, 3285, 3286, 3298, 3299, 3328, 3329, 3387, 3388, 3390, 3390, 3393, 3396,
-	3405, 3405, 3415, 3415, 3426, 3427, 3457, 3457, 3530, 3530, 3535, 3535, 3538, 3540, 3542, 3542,
-	3551, 3551, 3633, 3633, 3636, 3642, 3655, 3662, 3761, 3761, 3764, 3772, 3784, 3790, 3864, 3865,
-	3893, 3893, 3895, 3895, 3897, 3897, 3953, 3966, 3968, 3972, 3974, 3975, 3981, 3991, 3993, 4028,
-	4038, 4038, 4141, 4144, 4146, 4151, 4153, 4154, 4157, 4158, 4184, 4185, 4190, 4192, 4209, 4212,
-	4226, 4226, 4229, 4230, 4237, 4237, 4253, 4253, 4957, 4959, 5906, 5909, 5938, 5940, 5970, 5971,
-	6002, 6003, 6068, 6069, 6071, 6077, 6086, 6086, 6089, 6099, 6109, 6109, 6155, 6157, 6159, 6159,
-	6277, 6278, 6313, 6313, 6432, 6434, 6439, 6440, 6450, 6450, 6457, 6459, 6679, 6680, 6683, 6683,
-	6742, 6742, 6744, 6750, 6752, 6752, 6754, 6754, 6757, 6764, 6771, 6780, 6783, 6783, 6832, 6877,
-	6880, 6891, 6912, 6915, 6964, 6973, 6978, 6980, 7019, 7027, 7040, 7041, 7074, 7077, 7080, 7085,
-	7142, 7142, 7144, 7145, 7149, 7149, 7151, 7155, 7212, 7219, 7222, 7223, 7376, 7378, 7380, 7392,
-	7394, 7400, 7405, 7405, 7412, 7412, 7416, 7417, 7616, 7679, 8204, 8204, 8400, 8432, 11503, 11505,
-	11647, 11647, 11744, 11775, 12330, 12335, 12441, 12442, 42607, 42610, 42612, 42621, 42654, 42655, 42736, 42737,
-	43010, 43010, 43014, 43014, 43019, 43019, 43045, 43046, 43052, 43052, 43204, 43205, 43232, 43249, 43263, 43263,
-	43302, 43309, 43335, 43345, 43347, 43347, 43392, 43394, 43443, 43443, 43446, 43449, 43452, 43453, 43456, 43456,
-	43493, 43493, 43561, 43566, 43569, 43570, 43573, 43574, 43587, 43587, 43596, 43596, 43644, 43644, 43696, 43696,
-	43698, 43700, 43703, 43704, 43710, 43711, 43713, 43713, 43756, 43757, 43766, 43766, 44005, 44005, 44008, 44008,
-	44013, 44013, 64286, 64286, 65024, 65039, 65056, 65071, 65438, 65439, 66045, 66045, 66272, 66272, 66422, 66426,
-	68097, 68099, 68101, 68102, 68108, 68111, 68152, 68154, 68159, 68159, 68325, 68326, 68900, 68903, 68969, 68973,
-	69291, 69292, 69370, 69375, 69446, 69456, 69506, 69509, 69633, 69633, 69688, 69702, 69744, 69744, 69747, 69748,
-	69759, 69761, 69811, 69814, 69817, 69818, 69826, 69826, 69888, 69890, 69927, 69931, 69933, 69940, 70003, 70003,
-	70016, 70017, 70070, 70078, 70080, 70080, 70089, 70092, 70095, 70095, 70191, 70193, 70196, 70199, 70206, 70206,
-	70209, 70209, 70367, 70367, 70371, 70378, 70400, 70401, 70459, 70460, 70462, 70462, 70464, 70464, 70477, 70477,
-	70487, 70487, 70502, 70508, 70512, 70516, 70584, 70584, 70587, 70592, 70594, 70594, 70597, 70597, 70599, 70601,
-	70606, 70608, 70610, 70610, 70625, 70626, 70712, 70719, 70722, 70724, 70726, 70726, 70750, 70750, 70832, 70832,
-	70835, 70840, 70842, 70842, 70845, 70845, 70847, 70848, 70850, 70851, 71087, 71087, 71090, 71093, 71100, 71101,
-	71103, 71104, 71132, 71133, 71219, 71226, 71229, 71229, 71231, 71232, 71339, 71339, 71341, 71341, 71344, 71351,
-	71453, 71453, 71455, 71455, 71458, 71461, 71463, 71467, 71727, 71735, 71737, 71738, 71984, 71984, 71995, 71998,
-	72003, 72003, 72148, 72151, 72154, 72155, 72160, 72160, 72193, 72202, 72243, 72248, 72251, 72254, 72263, 72263,
-	72273, 72278, 72281, 72283, 72330, 72342, 72344, 72345, 72544, 72544, 72546, 72548, 72550, 72550, 72752, 72758,
-	72760, 72765, 72767, 72767, 72850, 72871, 72874, 72880, 72882, 72883, 72885, 72886, 73009, 73014, 73018, 73018,
-	73020, 73021, 73023, 73029, 73031, 73031, 73104, 73105, 73109, 73109, 73111, 73111, 73459, 73460, 73472, 73473,
-	73526, 73530, 73536, 73538, 73562, 73562, 78912, 78912, 78919, 78933, 90398, 90409, 90413, 90415, 92912, 92916,
-	92976, 92982, 94031, 94031, 94095, 94098, 94180, 94180, 94192, 94193, 113821, 113822, 118528, 118573, 118576, 118598,
-	119141, 119145, 119149, 119154, 119163, 119170, 119173, 119179, 119210, 119213, 119362, 119364, 121344, 121398, 121403, 121452,
-	121461, 121461, 121476, 121476, 121499, 121503, 121505, 121519, 122880, 122886, 122888, 122904, 122907, 122913, 122915, 122916,
-	122918, 122922, 123023, 123023, 123184, 123190, 123566, 123566, 123628, 123631, 124140, 124143, 124398, 124399, 124643, 124643,
-	124646, 124646, 124654, 124655, 124661, 124661, 125136, 125142, 125252, 125258, 917536, 917631, 917760, 917999,
-}
-
-// tabIdContinue holds the intervals of ID_CONTINUE as first, last pairs.
-var tabIdContinue = []uint32{
-	48, 57, 65, 90, 95, 95, 97, 122, 170, 170, 181, 181, 183, 183, 186, 186,
-	192, 214, 216, 246, 248, 705, 710, 721, 736, 740, 748, 748, 750, 750, 768, 884,
-	886, 887, 890, 893, 895, 895, 902, 906, 908, 908, 910, 929, 931, 1013, 1015, 1153,
-	1155, 1159, 1162, 1327, 1329, 1366, 1369, 1369, 1376, 1416, 1425, 1469, 1471, 1471, 1473, 1474,
-	1476, 1477, 1479, 1479, 1488, 1514, 1519, 1522, 1552, 1562, 1568, 1641, 1646, 1747, 1749, 1756,
-	1759, 1768, 1770, 1788, 1791, 1791, 1808, 1866, 1869, 1969, 1984, 2037, 2042, 2042, 2045, 2045,
-	2048, 2093, 2112, 2139, 2144, 2154, 2160, 2183, 2185, 2191, 2199, 2273, 2275, 2403, 2406, 2415,
-	2417, 2435, 2437, 2444, 2447, 2448, 2451, 2472, 2474, 2480, 2482, 2482, 2486, 2489, 2492, 2500,
-	2503, 2504, 2507, 2510, 2519, 2519, 2524, 2525, 2527, 2531, 2534, 2545, 2556, 2556, 2558, 2558,
-	2561, 2563, 2565, 2570, 2575, 2576, 2579, 2600, 2602, 2608, 2610, 2611, 2613, 2614, 2616, 2617,
-	2620, 2620, 2622, 2626, 2631, 2632, 2635, 2637, 2641, 2641, 2649, 2652, 2654, 2654, 2662, 2677,
-	2689, 2691, 2693, 2701, 2703, 2705, 2707, 2728, 2730, 2736, 2738, 2739, 2741, 2745, 2748, 2757,
-	2759, 2761, 2763, 2765, 2768, 2768, 2784, 2787, 2790, 2799, 2809, 2815, 2817, 2819, 2821, 2828,
-	2831, 2832, 2835, 2856, 2858, 2864, 2866, 2867, 2869, 2873, 2876, 2884, 2887, 2888, 2891, 2893,
-	2901, 2903, 2908, 2909, 2911, 2915, 2918, 2927, 2929, 2929, 2946, 2947, 2949, 2954, 2958, 2960,
-	2962, 2965, 2969, 2970, 2972, 2972, 2974, 2975, 2979, 2980, 2984, 2986, 2990, 3001, 3006, 3010,
-	3014, 3016, 3018, 3021, 3024, 3024, 3031, 3031, 3046, 3055, 3072, 3084, 3086, 3088, 3090, 3112,
-	3114, 3129, 3132, 3140, 3142, 3144, 3146, 3149, 3157, 3158, 3160, 3162, 3164, 3165, 3168, 3171,
-	3174, 3183, 3200, 3203, 3205, 3212, 3214, 3216, 3218, 3240, 3242, 3251, 3253, 3257, 3260, 3268,
-	3270, 3272, 3274, 3277, 3285, 3286, 3292, 3294, 3296, 3299, 3302, 3311, 3313, 3315, 3328, 3340,
-	3342, 3344, 3346, 3396, 3398, 3400, 3402, 3406, 3412, 3415, 3423, 3427, 3430, 3439, 3450, 3455,
-	3457, 3459, 3461, 3478, 3482, 3505, 3507, 3515, 3517, 3517, 3520, 3526, 3530, 3530, 3535, 3540,
-	3542, 3542, 3544, 3551, 3558, 3567, 3570, 3571, 3585, 3642, 3648, 3662, 3664, 3673, 3713, 3714,
-	3716, 3716, 3718, 3722, 3724, 3747, 3749, 3749, 3751, 3773, 3776, 3780, 3782, 3782, 3784, 3790,
-	3792, 3801, 3804, 3807, 3840, 3840, 3864, 3865, 3872, 3881, 3893, 3893, 3895, 3895, 3897, 3897,
-	3902, 3911, 3913, 3948, 3953, 3972, 3974, 3991, 3993, 4028, 4038, 4038, 4096, 4169, 4176, 4253,
-	4256, 4293, 4295, 4295, 4301, 4301, 4304, 4346, 4348, 4680, 4682, 4685, 4688, 4694, 4696, 4696,
-	4698, 4701, 4704, 4744, 4746, 4749, 4752, 4784, 4786, 4789, 4792, 4798, 4800, 4800, 4802, 4805,
-	4808, 4822, 4824, 4880, 4882, 4885, 4888, 4954, 4957, 4959, 4969, 4977, 4992, 5007, 5024, 5109,
-	5112, 5117, 5121, 5740, 5743, 5759, 5761, 5786, 5792, 5866, 5870, 5880, 5888, 5909, 5919, 5940,
-	5952, 5971, 5984, 5996, 5998, 6000, 6002, 6003, 6016, 6099, 6103, 6103, 6108, 6109, 6112, 6121,
-	6155, 6157, 6159, 6169, 6176, 6264, 6272, 6314, 6320, 6389, 6400, 6430, 6432, 6443, 6448, 6459,
-	6470, 6509, 6512, 6516, 6528, 6571, 6576, 6601, 6608, 6618, 6656, 6683, 6688, 6750, 6752, 6780,
-	6783, 6793, 6800, 6809, 6823, 6823, 6832, 6845, 6847, 6877, 6880, 6891, 6912, 6988, 6992, 7001,
-	7019, 7027, 7040, 7155, 7168, 7223, 7232, 7241, 7245, 7293, 7296, 7306, 7312, 7354, 7357, 7359,
-	7376, 7378, 7380, 7418, 7424, 7957, 7960, 7965, 7968, 8005, 8008, 8013, 8016, 8023, 8025, 8025,
-	8027, 8027, 8029, 8029, 8031, 8061, 8064, 8116, 8118, 8124, 8126, 8126, 8130, 8132, 8134, 8140,
-	8144, 8147, 8150, 8155, 8160, 8172, 8178, 8180, 8182, 8188, 8204, 8205, 8255, 8256, 8276, 8276,
-	8305, 8305, 8319, 8319, 8336, 8348, 8400, 8412, 8417, 8417, 8421, 8432, 8450, 8450, 8455, 8455,
-	8458, 8467, 8469, 8469, 8472, 8477, 8484, 8484, 8486, 8486, 8488, 8488, 8490, 8505, 8508, 8511,
-	8517, 8521, 8526, 8526, 8544, 8584, 11264, 11492, 11499, 11507, 11520, 11557, 11559, 11559, 11565, 11565,
-	11568, 11623, 11631, 11631, 11647, 11670, 11680, 11686, 11688, 11694, 11696, 11702, 11704, 11710, 11712, 11718,
-	11720, 11726, 11728, 11734, 11736, 11742, 11744, 11775, 12293, 12295, 12321, 12335, 12337, 12341, 12344, 12348,
-	12353, 12438, 12441, 12447, 12449, 12543, 12549, 12591, 12593, 12686, 12704, 12735, 12784, 12799, 13312, 19903,
-	19968, 42124, 42192, 42237, 42240, 42508, 42512, 42539, 42560, 42607, 42612, 42621, 42623, 42737, 42775, 42783,
-	42786, 42888, 42891, 42972, 42993, 43047, 43052, 43052, 43072, 43123, 43136, 43205, 43216, 43225, 43232, 43255,
-	43259, 43259, 43261, 43309, 43312, 43347, 43360, 43388, 43392, 43456, 43471, 43481, 43488, 43518, 43520, 43574,
-	43584, 43597, 43600, 43609, 43616, 43638, 43642, 43714, 43739, 43741, 43744, 43759, 43762, 43766, 43777, 43782,
-	43785, 43790, 43793, 43798, 43808, 43814, 43816, 43822, 43824, 43866, 43868, 43881, 43888, 44010, 44012, 44013,
-	44016, 44025, 44032, 55203, 55216, 55238, 55243, 55291, 63744, 64109, 64112, 64217, 64256, 64262, 64275, 64279,
-	64285, 64296, 64298, 64310, 64312, 64316, 64318, 64318, 64320, 64321, 64323, 64324, 64326, 64433, 64467, 64829,
-	64848, 64911, 64914, 64967, 65008, 65019, 65024, 65039, 65056, 65071, 65075, 65076, 65101, 65103, 65136, 65140,
-	65142, 65276, 65296, 65305, 65313, 65338, 65343, 65343, 65345, 65370, 65381, 65470, 65474, 65479, 65482, 65487,
-	65490, 65495, 65498, 65500, 65536, 65547, 65549, 65574, 65576, 65594, 65596, 65597, 65599, 65613, 65616, 65629,
-	65664, 65786, 65856, 65908, 66045, 66045, 66176, 66204, 66208, 66256, 66272, 66272, 66304, 66335, 66349, 66378,
-	66384, 66426, 66432, 66461, 66464, 66499, 66504, 66511, 66513, 66517, 66560, 66717, 66720, 66729, 66736, 66771,
-	66776, 66811, 66816, 66855, 66864, 66915, 66928, 66938, 66940, 66954, 66956, 66962, 66964, 66965, 66967, 66977,
-	66979, 66993, 66995, 67001, 67003, 67004, 67008, 67059, 67072, 67382, 67392, 67413, 67424, 67431, 67456, 67461,
-	67463, 67504, 67506, 67514, 67584, 67589, 67592, 67592, 67594, 67637, 67639, 67640, 67644, 67644, 67647, 67669,
-	67680, 67702, 67712, 67742, 67808, 67826, 67828, 67829, 67840, 67861, 67872, 67897, 67904, 67929, 67968, 68023,
-	68030, 68031, 68096, 68099, 68101, 68102, 68108, 68115, 68117, 68119, 68121, 68149, 68152, 68154, 68159, 68159,
-	68192, 68220, 68224, 68252, 68288, 68295, 68297, 68326, 68352, 68405, 68416, 68437, 68448, 68466, 68480, 68497,
-	68608, 68680, 68736, 68786, 68800, 68850, 68864, 68903, 68912, 68921, 68928, 68965, 68969, 68973, 68975, 68997,
-	69248, 69289, 69291, 69292, 69296, 69297, 69314, 69319, 69370, 69404, 69415, 69415, 69424, 69456, 69488, 69509,
-	69552, 69572, 69600, 69622, 69632, 69702, 69734, 69749, 69759, 69818, 69826, 69826, 69840, 69864, 69872, 69881,
-	69888, 69940, 69942, 69951, 69956, 69959, 69968, 70003, 70006, 70006, 70016, 70084, 70089, 70092, 70094, 70106,
-	70108, 70108, 70144, 70161, 70163, 70199, 70206, 70209, 70272, 70278, 70280, 70280, 70282, 70285, 70287, 70301,
-	70303, 70312, 70320, 70378, 70384, 70393, 70400, 70403, 70405, 70412, 70415, 70416, 70419, 70440, 70442, 70448,
-	70450, 70451, 70453, 70457, 70459, 70468, 70471, 70472, 70475, 70477, 70480, 70480, 70487, 70487, 70493, 70499,
-	70502, 70508, 70512, 70516, 70528, 70537, 70539, 70539, 70542, 70542, 70544, 70581, 70583, 70592, 70594, 70594,
-	70597, 70597, 70599, 70602, 70604, 70611, 70625, 70626, 70656, 70730, 70736, 70745, 70750, 70753, 70784, 70853,
-	70855, 70855, 70864, 70873, 71040, 71093, 71096, 71104, 71128, 71133, 71168, 71232, 71236, 71236, 71248, 71257,
-	71296, 71352, 71360, 71369, 71376, 71395, 71424, 71450, 71453, 71467, 71472, 71481, 71488, 71494, 71680, 71738,
-	71840, 71913, 71935, 71942, 71945, 71945, 71948, 71955, 71957, 71958, 71960, 71989, 71991, 71992, 71995, 72003,
-	72016, 72025, 72096, 72103, 72106, 72151, 72154, 72161, 72163, 72164, 72192, 72254, 72263, 72263, 72272, 72345,
-	72349, 72349, 72368, 72440, 72544, 72551, 72640, 72672, 72688, 72697, 72704, 72712, 72714, 72758, 72760, 72768,
-	72784, 72793, 72818, 72847, 72850, 72871, 72873, 72886, 72960, 72966, 72968, 72969, 72971, 73014, 73018, 73018,
-	73020, 73021, 73023, 73031, 73040, 73049, 73056, 73061, 73063, 73064, 73066, 73102, 73104, 73105, 73107, 73112,
-	73120, 73129, 73136, 73179, 73184, 73193, 73440, 73462, 73472, 73488, 73490, 73530, 73534, 73538, 73552, 73562,
-	73648, 73648, 73728, 74649, 74752, 74862, 74880, 75075, 77712, 77808, 77824, 78895, 78912, 78933, 78944, 82938,
-	82944, 83526, 90368, 90425, 92160, 92728, 92736, 92766, 92768, 92777, 92784, 92862, 92864, 92873, 92880, 92909,
-	92912, 92916, 92928, 92982, 92992, 92995, 93008, 93017, 93027, 93047, 93053, 93071, 93504, 93548, 93552, 93561,
-	93760, 93823, 93856, 93880, 93883, 93907, 93952, 94026, 94031, 94087, 94095, 94111, 94176, 94177, 94179, 94180,
-	94192, 94198, 94208, 101589, 101631, 101662, 101760, 101874, 110576, 110579, 110581, 110587, 110589, 110590, 110592, 110882,
-	110898, 110898, 110928, 110930, 110933, 110933, 110948, 110951, 110960, 111355, 113664, 113770, 113776, 113788, 113792, 113800,
-	113808, 113817, 113821, 113822, 118000, 118009, 118528, 118573, 118576, 118598, 119141, 119145, 119149, 119154, 119163, 119170,
-	119173, 119179, 119210, 119213, 119362, 119364, 119808, 119892, 119894, 119964, 119966, 119967, 119970, 119970, 119973, 119974,
-	119977, 119980, 119982, 119993, 119995, 119995, 119997, 120003, 120005, 120069, 120071, 120074, 120077, 120084, 120086, 120092,
-	120094, 120121, 120123, 120126, 120128, 120132, 120134, 120134, 120138, 120144, 120146, 120485, 120488, 120512, 120514, 120538,
-	120540, 120570, 120572, 120596, 120598, 120628, 120630, 120654, 120656, 120686, 120688, 120712, 120714, 120744, 120746, 120770,
-	120772, 120779, 120782, 120831, 121344, 121398, 121403, 121452, 121461, 121461, 121476, 121476, 121499, 121503, 121505, 121519,
-	122624, 122654, 122661, 122666, 122880, 122886, 122888, 122904, 122907, 122913, 122915, 122916, 122918, 122922, 122928, 122989,
-	123023, 123023, 123136, 123180, 123184, 123197, 123200, 123209, 123214, 123214, 123536, 123566, 123584, 123641, 124112, 124153,
-	124368, 124410, 124608, 124638, 124640, 124661, 124670, 124671, 124896, 124902, 124904, 124907, 124909, 124910, 124912, 124926,
-	124928, 125124, 125136, 125142, 125184, 125259, 125264, 125273, 126464, 126467, 126469, 126495, 126497, 126498, 126500, 126500,
-	126503, 126503, 126505, 126514, 126516, 126519, 126521, 126521, 126523, 126523, 126530, 126530, 126535, 126535, 126537, 126537,
-	126539, 126539, 126541, 126543, 126545, 126546, 126548, 126548, 126551, 126551, 126553, 126553, 126555, 126555, 126557, 126557,
-	126559, 126559, 126561, 126562, 126564, 126564, 126567, 126570, 126572, 126578, 126580, 126583, 126585, 126588, 126590, 126590,
-	126592, 126601, 126603, 126619, 126625, 126627, 126629, 126633, 126635, 126651, 130032, 130041, 131072, 173791, 173824, 178205,
-	178208, 183981, 183984, 191456, 191472, 192093, 194560, 195101, 196608, 201546, 201552, 210041, 917760, 917999,
-}
-
-// tabIdStart holds the intervals of ID_START as first, last pairs.
-var tabIdStart = []uint32{
-	65, 90, 97, 122, 170, 170, 181, 181, 186, 186, 192, 214, 216, 246, 248, 705,
-	710, 721, 736, 740, 748, 748, 750, 750, 880, 884, 886, 887, 890, 893, 895, 895,
-	902, 902, 904, 906, 908, 908, 910, 929, 931, 1013, 1015, 1153, 1162, 1327, 1329, 1366,
-	1369, 1369, 1376, 1416, 1488, 1514, 1519, 1522, 1568, 1610, 1646, 1647, 1649, 1747, 1749, 1749,
-	1765, 1766, 1774, 1775, 1786, 1788, 1791, 1791, 1808, 1808, 1810, 1839, 1869, 1957, 1969, 1969,
-	1994, 2026, 2036, 2037, 2042, 2042, 2048, 2069, 2074, 2074, 2084, 2084, 2088, 2088, 2112, 2136,
-	2144, 2154, 2160, 2183, 2185, 2191, 2208, 2249, 2308, 2361, 2365, 2365, 2384, 2384, 2392, 2401,
-	2417, 2432, 2437, 2444, 2447, 2448, 2451, 2472, 2474, 2480, 2482, 2482, 2486, 2489, 2493, 2493,
-	2510, 2510, 2524, 2525, 2527, 2529, 2544, 2545, 2556, 2556, 2565, 2570, 2575, 2576, 2579, 2600,
-	2602, 2608, 2610, 2611, 2613, 2614, 2616, 2617, 2649, 2652, 2654, 2654, 2674, 2676, 2693, 2701,
-	2703, 2705, 2707, 2728, 2730, 2736, 2738, 2739, 2741, 2745, 2749, 2749, 2768, 2768, 2784, 2785,
-	2809, 2809, 2821, 2828, 2831, 2832, 2835, 2856, 2858, 2864, 2866, 2867, 2869, 2873, 2877, 2877,
-	2908, 2909, 2911, 2913, 2929, 2929, 2947, 2947, 2949, 2954, 2958, 2960, 2962, 2965, 2969, 2970,
-	2972, 2972, 2974, 2975, 2979, 2980, 2984, 2986, 2990, 3001, 3024, 3024, 3077, 3084, 3086, 3088,
-	3090, 3112, 3114, 3129, 3133, 3133, 3160, 3162, 3164, 3165, 3168, 3169, 3200, 3200, 3205, 3212,
-	3214, 3216, 3218, 3240, 3242, 3251, 3253, 3257, 3261, 3261, 3292, 3294, 3296, 3297, 3313, 3314,
-	3332, 3340, 3342, 3344, 3346, 3386, 3389, 3389, 3406, 3406, 3412, 3414, 3423, 3425, 3450, 3455,
-	3461, 3478, 3482, 3505, 3507, 3515, 3517, 3517, 3520, 3526, 3585, 3632, 3634, 3635, 3648, 3654,
-	3713, 3714, 3716, 3716, 3718, 3722, 3724, 3747, 3749, 3749, 3751, 3760, 3762, 3763, 3773, 3773,
-	3776, 3780, 3782, 3782, 3804, 3807, 3840, 3840, 3904, 3911, 3913, 3948, 3976, 3980, 4096, 4138,
-	4159, 4159, 4176, 4181, 4186, 4189, 4193, 4193, 4197, 4198, 4206, 4208, 4213, 4225, 4238, 4238,
-	4256, 4293, 4295, 4295, 4301, 4301, 4304, 4346, 4348, 4680, 4682, 4685, 4688, 4694, 4696, 4696,
-	4698, 4701, 4704, 4744, 4746, 4749, 4752, 4784, 4786, 4789, 4792, 4798, 4800, 4800, 4802, 4805,
-	4808, 4822, 4824, 4880, 4882, 4885, 4888, 4954, 4992, 5007, 5024, 5109, 5112, 5117, 5121, 5740,
-	5743, 5759, 5761, 5786, 5792, 5866, 5870, 5880, 5888, 5905, 5919, 5937, 5952, 5969, 5984, 5996,
-	5998, 6000, 6016, 6067, 6103, 6103, 6108, 6108, 6176, 6264, 6272, 6312, 6314, 6314, 6320, 6389,
-	6400, 6430, 6480, 6509, 6512, 6516, 6528, 6571, 6576, 6601, 6656, 6678, 6688, 6740, 6823, 6823,
-	6917, 6963, 6981, 6988, 7043, 7072, 7086, 7087, 7098, 7141, 7168, 7203, 7245, 7247, 7258, 7293,
-	7296, 7306, 7312, 7354, 7357, 7359, 7401, 7404, 7406, 7411, 7413, 7414, 7418, 7418, 7424, 7615,
-	7680, 7957, 7960, 7965, 7968, 8005, 8008, 8013, 8016, 8023, 8025, 8025, 8027, 8027, 8029, 8029,
-	8031, 8061, 8064, 8116, 8118, 8124, 8126, 8126, 8130, 8132, 8134, 8140, 8144, 8147, 8150, 8155,
-	8160, 8172, 8178, 8180, 8182, 8188, 8305, 8305, 8319, 8319, 8336, 8348, 8450, 8450, 8455, 8455,
-	8458, 8467, 8469, 8469, 8472, 8477, 8484, 8484, 8486, 8486, 8488, 8488, 8490, 8505, 8508, 8511,
-	8517, 8521, 8526, 8526, 8544, 8584, 11264, 11492, 11499, 11502, 11506, 11507, 11520, 11557, 11559, 11559,
-	11565, 11565, 11568, 11623, 11631, 11631, 11648, 11670, 11680, 11686, 11688, 11694, 11696, 11702, 11704, 11710,
-	11712, 11718, 11720, 11726, 11728, 11734, 11736, 11742, 12293, 12295, 12321, 12329, 12337, 12341, 12344, 12348,
-	12353, 12438, 12443, 12447, 12449, 12538, 12540, 12543, 12549, 12591, 12593, 12686, 12704, 12735, 12784, 12799,
-	13312, 19903, 19968, 42124, 42192, 42237, 42240, 42508, 42512, 42527, 42538, 42539, 42560, 42606, 42623, 42653,
-	42656, 42735, 42775, 42783, 42786, 42888, 42891, 42972, 42993, 43009, 43011, 43013, 43015, 43018, 43020, 43042,
-	43072, 43123, 43138, 43187, 43250, 43255, 43259, 43259, 43261, 43262, 43274, 43301, 43312, 43334, 43360, 43388,
-	43396, 43442, 43471, 43471, 43488, 43492, 43494, 43503, 43514, 43518, 43520, 43560, 43584, 43586, 43588, 43595,
-	43616, 43638, 43642, 43642, 43646, 43695, 43697, 43697, 43701, 43702, 43705, 43709, 43712, 43712, 43714, 43714,
-	43739, 43741, 43744, 43754, 43762, 43764, 43777, 43782, 43785, 43790, 43793, 43798, 43808, 43814, 43816, 43822,
-	43824, 43866, 43868, 43881, 43888, 44002, 44032, 55203, 55216, 55238, 55243, 55291, 63744, 64109, 64112, 64217,
-	64256, 64262, 64275, 64279, 64285, 64285, 64287, 64296, 64298, 64310, 64312, 64316, 64318, 64318, 64320, 64321,
-	64323, 64324, 64326, 64433, 64467, 64829, 64848, 64911, 64914, 64967, 65008, 65019, 65136, 65140, 65142, 65276,
-	65313, 65338, 65345, 65370, 65382, 65470, 65474, 65479, 65482, 65487, 65490, 65495, 65498, 65500, 65536, 65547,
-	65549, 65574, 65576, 65594, 65596, 65597, 65599, 65613, 65616, 65629, 65664, 65786, 65856, 65908, 66176, 66204,
-	66208, 66256, 66304, 66335, 66349, 66378, 66384, 66421, 66432, 66461, 66464, 66499, 66504, 66511, 66513, 66517,
-	66560, 66717, 66736, 66771, 66776, 66811, 66816, 66855, 66864, 66915, 66928, 66938, 66940, 66954, 66956, 66962,
-	66964, 66965, 66967, 66977, 66979, 66993, 66995, 67001, 67003, 67004, 67008, 67059, 67072, 67382, 67392, 67413,
-	67424, 67431, 67456, 67461, 67463, 67504, 67506, 67514, 67584, 67589, 67592, 67592, 67594, 67637, 67639, 67640,
-	67644, 67644, 67647, 67669, 67680, 67702, 67712, 67742, 67808, 67826, 67828, 67829, 67840, 67861, 67872, 67897,
-	67904, 67929, 67968, 68023, 68030, 68031, 68096, 68096, 68112, 68115, 68117, 68119, 68121, 68149, 68192, 68220,
-	68224, 68252, 68288, 68295, 68297, 68324, 68352, 68405, 68416, 68437, 68448, 68466, 68480, 68497, 68608, 68680,
-	68736, 68786, 68800, 68850, 68864, 68899, 68938, 68965, 68975, 68997, 69248, 69289, 69296, 69297, 69314, 69319,
-	69376, 69404, 69415, 69415, 69424, 69445, 69488, 69505, 69552, 69572, 69600, 69622, 69635, 69687, 69745, 69746,
-	69749, 69749, 69763, 69807, 69840, 69864, 69891, 69926, 69956, 69956, 69959, 69959, 69968, 70002, 70006, 70006,
-	70019, 70066, 70081, 70084, 70106, 70106, 70108, 70108, 70144, 70161, 70163, 70187, 70207, 70208, 70272, 70278,
-	70280, 70280, 70282, 70285, 70287, 70301, 70303, 70312, 70320, 70366, 70405, 70412, 70415, 70416, 70419, 70440,
-	70442, 70448, 70450, 70451, 70453, 70457, 70461, 70461, 70480, 70480, 70493, 70497, 70528, 70537, 70539, 70539,
-	70542, 70542, 70544, 70581, 70583, 70583, 70609, 70609, 70611, 70611, 70656, 70708, 70727, 70730, 70751, 70753,
-	70784, 70831, 70852, 70853, 70855, 70855, 71040, 71086, 71128, 71131, 71168, 71215, 71236, 71236, 71296, 71338,
-	71352, 71352, 71424, 71450, 71488, 71494, 71680, 71723, 71840, 71903, 71935, 71942, 71945, 71945, 71948, 71955,
-	71957, 71958, 71960, 71983, 71999, 71999, 72001, 72001, 72096, 72103, 72106, 72144, 72161, 72161, 72163, 72163,
-	72192, 72192, 72203, 72242, 72250, 72250, 72272, 72272, 72284, 72329, 72349, 72349, 72368, 72440, 72640, 72672,
-	72704, 72712, 72714, 72750, 72768, 72768, 72818, 72847, 72960, 72966, 72968, 72969, 72971, 73008, 73030, 73030,
-	73056, 73061, 73063, 73064, 73066, 73097, 73112, 73112, 73136, 73179, 73440, 73458, 73474, 73474, 73476, 73488,
-	73490, 73523, 73648, 73648, 73728, 74649, 74752, 74862, 74880, 75075, 77712, 77808, 77824, 78895, 78913, 78918,
-	78944, 82938, 82944, 83526, 90368, 90397, 92160, 92728, 92736, 92766, 92784, 92862, 92880, 92909, 92928, 92975,
-	92992, 92995, 93027, 93047, 93053, 93071, 93504, 93548, 93760, 93823, 93856, 93880, 93883, 93907, 93952, 94026,
-	94032, 94032, 94099, 94111, 94176, 94177, 94179, 94179, 94194, 94198, 94208, 101589, 101631, 101662, 101760, 101874,
-	110576, 110579, 110581, 110587, 110589, 110590, 110592, 110882, 110898, 110898, 110928, 110930, 110933, 110933, 110948, 110951,
-	110960, 111355, 113664, 113770, 113776, 113788, 113792, 113800, 113808, 113817, 119808, 119892, 119894, 119964, 119966, 119967,
-	119970, 119970, 119973, 119974, 119977, 119980, 119982, 119993, 119995, 119995, 119997, 120003, 120005, 120069, 120071, 120074,
-	120077, 120084, 120086, 120092, 120094, 120121, 120123, 120126, 120128, 120132, 120134, 120134, 120138, 120144, 120146, 120485,
-	120488, 120512, 120514, 120538, 120540, 120570, 120572, 120596, 120598, 120628, 120630, 120654, 120656, 120686, 120688, 120712,
-	120714, 120744, 120746, 120770, 120772, 120779, 122624, 122654, 122661, 122666, 122928, 122989, 123136, 123180, 123191, 123197,
-	123214, 123214, 123536, 123565, 123584, 123627, 124112, 124139, 124368, 124397, 124400, 124400, 124608, 124638, 124640, 124642,
-	124644, 124645, 124647, 124653, 124656, 124660, 124670, 124671, 124896, 124902, 124904, 124907, 124909, 124910, 124912, 124926,
-	124928, 125124, 125184, 125251, 125259, 125259, 126464, 126467, 126469, 126495, 126497, 126498, 126500, 126500, 126503, 126503,
-	126505, 126514, 126516, 126519, 126521, 126521, 126523, 126523, 126530, 126530, 126535, 126535, 126537, 126537, 126539, 126539,
-	126541, 126543, 126545, 126546, 126548, 126548, 126551, 126551, 126553, 126553, 126555, 126555, 126557, 126557, 126559, 126559,
-	126561, 126562, 126564, 126564, 126567, 126570, 126572, 126578, 126580, 126583, 126585, 126588, 126590, 126590, 126592, 126601,
-	126603, 126619, 126625, 126627, 126629, 126633, 126635, 126651, 131072, 173791, 173824, 178205, 178208, 183981, 183984, 191456,
-	191472, 192093, 194560, 195101, 196608, 201546, 201552, 210041,
-}
-
-// tabMath holds the intervals of MATH as first, last pairs.
-var tabMath = []uint32{
-	43, 43, 60, 62, 94, 94, 124, 124, 126, 126, 172, 172, 177, 177, 215, 215,
-	247, 247, 976, 978, 981, 981, 1008, 1009, 1012, 1014, 1542, 1544, 8214, 8214, 8242, 8244,
-	8256, 8256, 8260, 8260, 8274, 8274, 8289, 8292, 8314, 8318, 8330, 8334, 8400, 8412, 8417, 8417,
-	8421, 8422, 8427, 8431, 8450, 8450, 8455, 8455, 8458, 8467, 8469, 8469, 8472, 8477, 8484, 8484,
-	8488, 8489, 8492, 8493, 8495, 8497, 8499, 8504, 8508, 8521, 8523, 8523, 8592, 8615, 8617, 8622,
-	8624, 8625, 8630, 8631, 8636, 8667, 8669, 8669, 8676, 8677, 8692, 8959, 8968, 8971, 8992, 8993,
-	9084, 9084, 9115, 9141, 9143, 9143, 9168, 9168, 9180, 9186, 9632, 9633, 9646, 9655, 9660, 9665,
-	9670, 9671, 9674, 9675, 9679, 9683, 9698, 9698, 9700, 9700, 9703, 9708, 9720, 9727, 9733, 9734,
-	9792, 9792, 9794, 9794, 9824, 9827, 9837, 9839, 10176, 10239, 10496, 11007, 11056, 11076, 11079, 11084,
-	64297, 64297, 65121, 65126, 65128, 65128, 65291, 65291, 65308, 65310, 65340, 65340, 65342, 65342, 65372, 65372,
-	65374, 65374, 65506, 65506, 65513, 65516, 69006, 69007, 118512, 118512, 119808, 119892, 119894, 119964, 119966, 119967,
-	119970, 119970, 119973, 119974, 119977, 119980, 119982, 119993, 119995, 119995, 119997, 120003, 120005, 120069, 120071, 120074,
-	120077, 120084, 120086, 120092, 120094, 120121, 120123, 120126, 120128, 120132, 120134, 120134, 120138, 120144, 120146, 120485,
-	120488, 120779, 120782, 120831, 126464, 126467, 126469, 126495, 126497, 126498, 126500, 126500, 126503, 126503, 126505, 126514,
-	126516, 126519, 126521, 126521, 126523, 126523, 126530, 126530, 126535, 126535, 126537, 126537, 126539, 126539, 126541, 126543,
-	126545, 126546, 126548, 126548, 126551, 126551, 126553, 126553, 126555, 126555, 126557, 126557, 126559, 126559, 126561, 126562,
-	126564, 126564, 126567, 126570, 126572, 126578, 126580, 126583, 126585, 126588, 126590, 126590, 126592, 126601, 126603, 126619,
-	126625, 126627, 126629, 126633, 126635, 126651, 126704, 126705, 129232, 129240,
-}
-
 // tabXidContinue holds the intervals of XID_CONTINUE as first, last pairs.
 var tabXidContinue = []uint32{
 	48, 57, 65, 90, 95, 95, 97, 122, 170, 170, 181, 181, 183, 183, 186, 186,
@@ -2439,374 +1950,6 @@ var tabXidStart = []uint32{
 	126564, 126564, 126567, 126570, 126572, 126578, 126580, 126583, 126585, 126588, 126590, 126590, 126592, 126601, 126603, 126619,
 	126625, 126627, 126629, 126633, 126635, 126651, 131072, 173791, 173824, 178205, 178208, 183981, 183984, 191456, 191472, 192093,
 	194560, 195101, 196608, 201546, 201552, 210041,
-}
-
-// tabAsciiHexDigit holds the intervals of ASCII_HEX_DIGIT as first, last pairs.
-var tabAsciiHexDigit = []uint32{
-	48, 57, 65, 70, 97, 102,
-}
-
-// tabBidiControl holds the intervals of BIDI_CONTROL as first, last pairs.
-var tabBidiControl = []uint32{
-	1564, 1564, 8206, 8207, 8234, 8238, 8294, 8297,
-}
-
-// tabDash holds the intervals of DASH as first, last pairs.
-var tabDash = []uint32{
-	45, 45, 1418, 1418, 1470, 1470, 5120, 5120, 6150, 6150, 8208, 8213, 8275, 8275, 8315, 8315,
-	8331, 8331, 8722, 8722, 11799, 11799, 11802, 11802, 11834, 11835, 11840, 11840, 11869, 11869, 12316, 12316,
-	12336, 12336, 12448, 12448, 65073, 65074, 65112, 65112, 65123, 65123, 65293, 65293, 68974, 68974, 69293, 69293,
-}
-
-// tabDeprecated holds the intervals of DEPRECATED as first, last pairs.
-var tabDeprecated = []uint32{
-	329, 329, 1651, 1651, 3959, 3959, 3961, 3961, 6051, 6052, 8298, 8303, 9001, 9002, 917505, 917505,
-}
-
-// tabDiacritic holds the intervals of DIACRITIC as first, last pairs.
-var tabDiacritic = []uint32{
-	94, 94, 96, 96, 168, 168, 175, 175, 180, 180, 183, 184, 688, 846, 848, 855,
-	861, 866, 884, 885, 890, 890, 900, 901, 1155, 1159, 1369, 1369, 1425, 1469, 1471, 1471,
-	1473, 1474, 1476, 1477, 1479, 1479, 1611, 1618, 1623, 1624, 1759, 1760, 1765, 1766, 1770, 1772,
-	1840, 1866, 1958, 1968, 2027, 2037, 2072, 2073, 2200, 2207, 2249, 2258, 2275, 2302, 2364, 2364,
-	2381, 2381, 2385, 2388, 2417, 2417, 2492, 2492, 2509, 2509, 2620, 2620, 2637, 2637, 2748, 2748,
-	2765, 2765, 2813, 2815, 2876, 2876, 2893, 2893, 2901, 2901, 3021, 3021, 3132, 3132, 3149, 3149,
-	3260, 3260, 3277, 3277, 3387, 3388, 3405, 3405, 3530, 3530, 3642, 3642, 3655, 3660, 3662, 3662,
-	3770, 3770, 3784, 3788, 3864, 3865, 3893, 3893, 3895, 3895, 3897, 3897, 3902, 3903, 3970, 3972,
-	3974, 3975, 4038, 4038, 4151, 4151, 4153, 4154, 4195, 4196, 4201, 4205, 4231, 4237, 4239, 4239,
-	4250, 4251, 4957, 4959, 5908, 5909, 5940, 5940, 6089, 6099, 6109, 6109, 6457, 6459, 6752, 6752,
-	6773, 6780, 6783, 6783, 6832, 6846, 6849, 6859, 6863, 6877, 6880, 6891, 6964, 6964, 6980, 6980,
-	7019, 7027, 7082, 7083, 7142, 7142, 7154, 7155, 7222, 7223, 7288, 7293, 7376, 7400, 7405, 7405,
-	7412, 7412, 7415, 7417, 7468, 7530, 7579, 7614, 7620, 7631, 7669, 7679, 8125, 8125, 8127, 8129,
-	8141, 8143, 8157, 8159, 8173, 8175, 8189, 8190, 11503, 11505, 11823, 11823, 12330, 12335, 12441, 12444,
-	12540, 12540, 42607, 42607, 42620, 42621, 42623, 42623, 42652, 42653, 42736, 42737, 42752, 42785, 42888, 42890,
-	42993, 42993, 43000, 43001, 43014, 43014, 43052, 43052, 43204, 43204, 43232, 43249, 43307, 43310, 43347, 43347,
-	43443, 43443, 43456, 43456, 43493, 43493, 43643, 43645, 43711, 43714, 43766, 43766, 43867, 43871, 43881, 43883,
-	44012, 44013, 64286, 64286, 65056, 65071, 65342, 65342, 65344, 65344, 65392, 65392, 65438, 65439, 65507, 65507,
-	66272, 66272, 67456, 67461, 67463, 67504, 67506, 67514, 68152, 68154, 68159, 68159, 68325, 68326, 68898, 68903,
-	68942, 68942, 68969, 68973, 69370, 69370, 69373, 69375, 69446, 69456, 69506, 69509, 69702, 69702, 69744, 69744,
-	69817, 69818, 69939, 69940, 70003, 70003, 70080, 70080, 70090, 70092, 70197, 70198, 70377, 70378, 70459, 70460,
-	70477, 70477, 70502, 70508, 70512, 70516, 70606, 70608, 70610, 70611, 70625, 70626, 70722, 70722, 70726, 70726,
-	70850, 70851, 71103, 71104, 71231, 71231, 71350, 71351, 71467, 71467, 71737, 71738, 71997, 71998, 72003, 72003,
-	72160, 72160, 72244, 72244, 72263, 72263, 72345, 72345, 72767, 72767, 73026, 73026, 73028, 73029, 73111, 73111,
-	73177, 73177, 73537, 73538, 73562, 73562, 78919, 78933, 90415, 90415, 92912, 92916, 92976, 92982, 93547, 93548,
-	94095, 94111, 94192, 94193, 110576, 110579, 110581, 110587, 110589, 110590, 118528, 118573, 118576, 118598, 119143, 119145,
-	119149, 119154, 119163, 119170, 119173, 119179, 119210, 119213, 122928, 122989, 123184, 123190, 123566, 123566, 123628, 123631,
-	124398, 124399, 125136, 125142, 125252, 125254, 125256, 125258,
-}
-
-// tabExtender holds the intervals of EXTENDER as first, last pairs.
-var tabExtender = []uint32{
-	183, 183, 720, 721, 1600, 1600, 2042, 2042, 2673, 2673, 2811, 2811, 2901, 2901, 3654, 3654,
-	3782, 3782, 6154, 6154, 6211, 6211, 6823, 6823, 7222, 7222, 7291, 7291, 12293, 12293, 12337, 12341,
-	12445, 12446, 12540, 12542, 40981, 40981, 42508, 42508, 43471, 43471, 43494, 43494, 43632, 43632, 43741, 43741,
-	43763, 43764, 65392, 65392, 67457, 67458, 68942, 68942, 68970, 68970, 68975, 68975, 70199, 70199, 70493, 70493,
-	70610, 70611, 71110, 71112, 72344, 72344, 73177, 73177, 92994, 92995, 94176, 94177, 94179, 94179, 94194, 94195,
-	123196, 123197, 124399, 124399, 125252, 125254,
-}
-
-// tabHexDigit holds the intervals of HEX_DIGIT as first, last pairs.
-var tabHexDigit = []uint32{
-	48, 57, 65, 70, 97, 102, 65296, 65305, 65313, 65318, 65345, 65350,
-}
-
-// tabIdsBinaryOperator holds the intervals of IDS_BINARY_OPERATOR as first, last pairs.
-var tabIdsBinaryOperator = []uint32{
-	12272, 12273, 12276, 12285, 12783, 12783,
-}
-
-// tabIdsTrinaryOperator holds the intervals of IDS_TRINARY_OPERATOR as first, last pairs.
-var tabIdsTrinaryOperator = []uint32{
-	12274, 12275,
-}
-
-// tabIdeographic holds the intervals of IDEOGRAPHIC as first, last pairs.
-var tabIdeographic = []uint32{
-	12294, 12295, 12321, 12329, 12344, 12346, 13312, 19903, 19968, 40959, 63744, 64109, 64112, 64217, 94180, 94180,
-	94194, 94198, 94208, 101589, 101631, 101662, 101760, 101874, 110960, 111355, 131072, 173791, 173824, 178205, 178208, 183981,
-	183984, 191456, 191472, 192093, 194560, 195101, 196608, 201546, 201552, 210041,
-}
-
-// tabJoinControl holds the intervals of JOIN_CONTROL as first, last pairs.
-var tabJoinControl = []uint32{
-	8204, 8205,
-}
-
-// tabLogicalOrderException holds the intervals of LOGICAL_ORDER_EXCEPTION as first, last pairs.
-var tabLogicalOrderException = []uint32{
-	3648, 3652, 3776, 3780, 6581, 6583, 6586, 6586, 43701, 43702, 43705, 43705, 43707, 43708,
-}
-
-// tabLowercase holds the intervals of LOWERCASE as first, last pairs.
-var tabLowercase = []uint32{
-	97, 122, 170, 170, 181, 181, 186, 186, 223, 246, 248, 255, 257, 257, 259, 259,
-	261, 261, 263, 263, 265, 265, 267, 267, 269, 269, 271, 271, 273, 273, 275, 275,
-	277, 277, 279, 279, 281, 281, 283, 283, 285, 285, 287, 287, 289, 289, 291, 291,
-	293, 293, 295, 295, 297, 297, 299, 299, 301, 301, 303, 303, 305, 305, 307, 307,
-	309, 309, 311, 312, 314, 314, 316, 316, 318, 318, 320, 320, 322, 322, 324, 324,
-	326, 326, 328, 329, 331, 331, 333, 333, 335, 335, 337, 337, 339, 339, 341, 341,
-	343, 343, 345, 345, 347, 347, 349, 349, 351, 351, 353, 353, 355, 355, 357, 357,
-	359, 359, 361, 361, 363, 363, 365, 365, 367, 367, 369, 369, 371, 371, 373, 373,
-	375, 375, 378, 378, 380, 380, 382, 384, 387, 387, 389, 389, 392, 392, 396, 397,
-	402, 402, 405, 405, 409, 411, 414, 414, 417, 417, 419, 419, 421, 421, 424, 424,
-	426, 427, 429, 429, 432, 432, 436, 436, 438, 438, 441, 442, 445, 447, 454, 454,
-	457, 457, 460, 460, 462, 462, 464, 464, 466, 466, 468, 468, 470, 470, 472, 472,
-	474, 474, 476, 477, 479, 479, 481, 481, 483, 483, 485, 485, 487, 487, 489, 489,
-	491, 491, 493, 493, 495, 496, 499, 499, 501, 501, 505, 505, 507, 507, 509, 509,
-	511, 511, 513, 513, 515, 515, 517, 517, 519, 519, 521, 521, 523, 523, 525, 525,
-	527, 527, 529, 529, 531, 531, 533, 533, 535, 535, 537, 537, 539, 539, 541, 541,
-	543, 543, 545, 545, 547, 547, 549, 549, 551, 551, 553, 553, 555, 555, 557, 557,
-	559, 559, 561, 561, 563, 569, 572, 572, 575, 576, 578, 578, 583, 583, 585, 585,
-	587, 587, 589, 589, 591, 659, 662, 696, 704, 705, 736, 740, 837, 837, 881, 881,
-	883, 883, 887, 887, 890, 893, 912, 912, 940, 974, 976, 977, 981, 983, 985, 985,
-	987, 987, 989, 989, 991, 991, 993, 993, 995, 995, 997, 997, 999, 999, 1001, 1001,
-	1003, 1003, 1005, 1005, 1007, 1011, 1013, 1013, 1016, 1016, 1019, 1020, 1072, 1119, 1121, 1121,
-	1123, 1123, 1125, 1125, 1127, 1127, 1129, 1129, 1131, 1131, 1133, 1133, 1135, 1135, 1137, 1137,
-	1139, 1139, 1141, 1141, 1143, 1143, 1145, 1145, 1147, 1147, 1149, 1149, 1151, 1151, 1153, 1153,
-	1163, 1163, 1165, 1165, 1167, 1167, 1169, 1169, 1171, 1171, 1173, 1173, 1175, 1175, 1177, 1177,
-	1179, 1179, 1181, 1181, 1183, 1183, 1185, 1185, 1187, 1187, 1189, 1189, 1191, 1191, 1193, 1193,
-	1195, 1195, 1197, 1197, 1199, 1199, 1201, 1201, 1203, 1203, 1205, 1205, 1207, 1207, 1209, 1209,
-	1211, 1211, 1213, 1213, 1215, 1215, 1218, 1218, 1220, 1220, 1222, 1222, 1224, 1224, 1226, 1226,
-	1228, 1228, 1230, 1231, 1233, 1233, 1235, 1235, 1237, 1237, 1239, 1239, 1241, 1241, 1243, 1243,
-	1245, 1245, 1247, 1247, 1249, 1249, 1251, 1251, 1253, 1253, 1255, 1255, 1257, 1257, 1259, 1259,
-	1261, 1261, 1263, 1263, 1265, 1265, 1267, 1267, 1269, 1269, 1271, 1271, 1273, 1273, 1275, 1275,
-	1277, 1277, 1279, 1279, 1281, 1281, 1283, 1283, 1285, 1285, 1287, 1287, 1289, 1289, 1291, 1291,
-	1293, 1293, 1295, 1295, 1297, 1297, 1299, 1299, 1301, 1301, 1303, 1303, 1305, 1305, 1307, 1307,
-	1309, 1309, 1311, 1311, 1313, 1313, 1315, 1315, 1317, 1317, 1319, 1319, 1321, 1321, 1323, 1323,
-	1325, 1325, 1327, 1327, 1376, 1416, 4304, 4346, 4348, 4351, 5112, 5117, 7296, 7304, 7306, 7306,
-	7424, 7615, 7681, 7681, 7683, 7683, 7685, 7685, 7687, 7687, 7689, 7689, 7691, 7691, 7693, 7693,
-	7695, 7695, 7697, 7697, 7699, 7699, 7701, 7701, 7703, 7703, 7705, 7705, 7707, 7707, 7709, 7709,
-	7711, 7711, 7713, 7713, 7715, 7715, 7717, 7717, 7719, 7719, 7721, 7721, 7723, 7723, 7725, 7725,
-	7727, 7727, 7729, 7729, 7731, 7731, 7733, 7733, 7735, 7735, 7737, 7737, 7739, 7739, 7741, 7741,
-	7743, 7743, 7745, 7745, 7747, 7747, 7749, 7749, 7751, 7751, 7753, 7753, 7755, 7755, 7757, 7757,
-	7759, 7759, 7761, 7761, 7763, 7763, 7765, 7765, 7767, 7767, 7769, 7769, 7771, 7771, 7773, 7773,
-	7775, 7775, 7777, 7777, 7779, 7779, 7781, 7781, 7783, 7783, 7785, 7785, 7787, 7787, 7789, 7789,
-	7791, 7791, 7793, 7793, 7795, 7795, 7797, 7797, 7799, 7799, 7801, 7801, 7803, 7803, 7805, 7805,
-	7807, 7807, 7809, 7809, 7811, 7811, 7813, 7813, 7815, 7815, 7817, 7817, 7819, 7819, 7821, 7821,
-	7823, 7823, 7825, 7825, 7827, 7827, 7829, 7837, 7839, 7839, 7841, 7841, 7843, 7843, 7845, 7845,
-	7847, 7847, 7849, 7849, 7851, 7851, 7853, 7853, 7855, 7855, 7857, 7857, 7859, 7859, 7861, 7861,
-	7863, 7863, 7865, 7865, 7867, 7867, 7869, 7869, 7871, 7871, 7873, 7873, 7875, 7875, 7877, 7877,
-	7879, 7879, 7881, 7881, 7883, 7883, 7885, 7885, 7887, 7887, 7889, 7889, 7891, 7891, 7893, 7893,
-	7895, 7895, 7897, 7897, 7899, 7899, 7901, 7901, 7903, 7903, 7905, 7905, 7907, 7907, 7909, 7909,
-	7911, 7911, 7913, 7913, 7915, 7915, 7917, 7917, 7919, 7919, 7921, 7921, 7923, 7923, 7925, 7925,
-	7927, 7927, 7929, 7929, 7931, 7931, 7933, 7933, 7935, 7943, 7952, 7957, 7968, 7975, 7984, 7991,
-	8000, 8005, 8016, 8023, 8032, 8039, 8048, 8061, 8064, 8071, 8080, 8087, 8096, 8103, 8112, 8116,
-	8118, 8119, 8126, 8126, 8130, 8132, 8134, 8135, 8144, 8147, 8150, 8151, 8160, 8167, 8178, 8180,
-	8182, 8183, 8305, 8305, 8319, 8319, 8336, 8348, 8458, 8458, 8462, 8463, 8467, 8467, 8495, 8495,
-	8500, 8500, 8505, 8505, 8508, 8509, 8518, 8521, 8526, 8526, 8560, 8575, 8580, 8580, 9424, 9449,
-	11312, 11359, 11361, 11361, 11365, 11366, 11368, 11368, 11370, 11370, 11372, 11372, 11377, 11377, 11379, 11380,
-	11382, 11389, 11393, 11393, 11395, 11395, 11397, 11397, 11399, 11399, 11401, 11401, 11403, 11403, 11405, 11405,
-	11407, 11407, 11409, 11409, 11411, 11411, 11413, 11413, 11415, 11415, 11417, 11417, 11419, 11419, 11421, 11421,
-	11423, 11423, 11425, 11425, 11427, 11427, 11429, 11429, 11431, 11431, 11433, 11433, 11435, 11435, 11437, 11437,
-	11439, 11439, 11441, 11441, 11443, 11443, 11445, 11445, 11447, 11447, 11449, 11449, 11451, 11451, 11453, 11453,
-	11455, 11455, 11457, 11457, 11459, 11459, 11461, 11461, 11463, 11463, 11465, 11465, 11467, 11467, 11469, 11469,
-	11471, 11471, 11473, 11473, 11475, 11475, 11477, 11477, 11479, 11479, 11481, 11481, 11483, 11483, 11485, 11485,
-	11487, 11487, 11489, 11489, 11491, 11492, 11500, 11500, 11502, 11502, 11507, 11507, 11520, 11557, 11559, 11559,
-	11565, 11565, 42561, 42561, 42563, 42563, 42565, 42565, 42567, 42567, 42569, 42569, 42571, 42571, 42573, 42573,
-	42575, 42575, 42577, 42577, 42579, 42579, 42581, 42581, 42583, 42583, 42585, 42585, 42587, 42587, 42589, 42589,
-	42591, 42591, 42593, 42593, 42595, 42595, 42597, 42597, 42599, 42599, 42601, 42601, 42603, 42603, 42605, 42605,
-	42625, 42625, 42627, 42627, 42629, 42629, 42631, 42631, 42633, 42633, 42635, 42635, 42637, 42637, 42639, 42639,
-	42641, 42641, 42643, 42643, 42645, 42645, 42647, 42647, 42649, 42649, 42651, 42653, 42787, 42787, 42789, 42789,
-	42791, 42791, 42793, 42793, 42795, 42795, 42797, 42797, 42799, 42801, 42803, 42803, 42805, 42805, 42807, 42807,
-	42809, 42809, 42811, 42811, 42813, 42813, 42815, 42815, 42817, 42817, 42819, 42819, 42821, 42821, 42823, 42823,
-	42825, 42825, 42827, 42827, 42829, 42829, 42831, 42831, 42833, 42833, 42835, 42835, 42837, 42837, 42839, 42839,
-	42841, 42841, 42843, 42843, 42845, 42845, 42847, 42847, 42849, 42849, 42851, 42851, 42853, 42853, 42855, 42855,
-	42857, 42857, 42859, 42859, 42861, 42861, 42863, 42872, 42874, 42874, 42876, 42876, 42879, 42879, 42881, 42881,
-	42883, 42883, 42885, 42885, 42887, 42887, 42892, 42892, 42894, 42894, 42897, 42897, 42899, 42901, 42903, 42903,
-	42905, 42905, 42907, 42907, 42909, 42909, 42911, 42911, 42913, 42913, 42915, 42915, 42917, 42917, 42919, 42919,
-	42921, 42921, 42927, 42927, 42933, 42933, 42935, 42935, 42937, 42937, 42939, 42939, 42941, 42941, 42943, 42943,
-	42945, 42945, 42947, 42947, 42952, 42952, 42954, 42954, 42957, 42957, 42959, 42959, 42961, 42961, 42963, 42963,
-	42965, 42965, 42967, 42967, 42969, 42969, 42971, 42971, 42993, 42996, 42998, 42998, 43000, 43002, 43824, 43866,
-	43868, 43881, 43888, 43967, 64256, 64262, 64275, 64279, 65345, 65370, 66600, 66639, 66776, 66811, 66967, 66977,
-	66979, 66993, 66995, 67001, 67003, 67004, 67456, 67456, 67459, 67461, 67463, 67504, 67506, 67514, 68800, 68850,
-	68976, 68997, 71872, 71903, 93792, 93823, 93883, 93907, 119834, 119859, 119886, 119892, 119894, 119911, 119938, 119963,
-	119990, 119993, 119995, 119995, 119997, 120003, 120005, 120015, 120042, 120067, 120094, 120119, 120146, 120171, 120198, 120223,
-	120250, 120275, 120302, 120327, 120354, 120379, 120406, 120431, 120458, 120485, 120514, 120538, 120540, 120545, 120572, 120596,
-	120598, 120603, 120630, 120654, 120656, 120661, 120688, 120712, 120714, 120719, 120746, 120770, 120772, 120777, 120779, 120779,
-	122624, 122633, 122635, 122654, 122661, 122666, 122928, 122989, 125218, 125251,
-}
-
-// tabNoncharacterCodePoint holds the intervals of NONCHARACTER_CODE_POINT as first, last pairs.
-var tabNoncharacterCodePoint = []uint32{
-	64976, 65007, 65534, 65535, 131070, 131071, 196606, 196607, 262142, 262143, 327678, 327679, 393214, 393215, 458750, 458751,
-	524286, 524287, 589822, 589823, 655358, 655359, 720894, 720895, 786430, 786431, 851966, 851967, 917502, 917503, 983038, 983039,
-	1048574, 1048575, 1114110, 1114111,
-}
-
-// tabPatternSyntax holds the intervals of PATTERN_SYNTAX as first, last pairs.
-var tabPatternSyntax = []uint32{
-	33, 47, 58, 64, 91, 94, 96, 96, 123, 126, 161, 167, 169, 169, 171, 172,
-	174, 174, 176, 177, 182, 182, 187, 187, 191, 191, 215, 215, 247, 247, 8208, 8231,
-	8240, 8254, 8257, 8275, 8277, 8286, 8592, 9311, 9472, 10101, 10132, 11263, 11776, 11903, 12289, 12291,
-	12296, 12320, 12336, 12336, 64830, 64831, 65093, 65094,
-}
-
-// tabPatternWhiteSpace holds the intervals of PATTERN_WHITE_SPACE as first, last pairs.
-var tabPatternWhiteSpace = []uint32{
-	9, 13, 32, 32, 133, 133, 8206, 8207, 8232, 8233,
-}
-
-// tabQuotationMark holds the intervals of QUOTATION_MARK as first, last pairs.
-var tabQuotationMark = []uint32{
-	34, 34, 39, 39, 171, 171, 187, 187, 8216, 8223, 8249, 8250, 11842, 11842, 12300, 12303,
-	12317, 12319, 65089, 65092, 65282, 65282, 65287, 65287, 65378, 65379,
-}
-
-// tabRadical holds the intervals of RADICAL as first, last pairs.
-var tabRadical = []uint32{
-	11904, 11929, 11931, 12019, 12032, 12245,
-}
-
-// tabRegionalIndicator holds the intervals of REGIONAL_INDICATOR as first, last pairs.
-var tabRegionalIndicator = []uint32{
-	127462, 127487,
-}
-
-// tabSentenceTerminal holds the intervals of SENTENCE_TERMINAL as first, last pairs.
-var tabSentenceTerminal = []uint32{
-	33, 33, 46, 46, 63, 63, 1417, 1417, 1565, 1567, 1748, 1748, 1792, 1794, 2041, 2041,
-	2103, 2103, 2105, 2105, 2109, 2110, 2404, 2405, 4170, 4171, 4962, 4962, 4967, 4968, 5742, 5742,
-	5941, 5942, 6100, 6101, 6147, 6147, 6153, 6153, 6468, 6469, 6824, 6827, 6990, 6991, 7002, 7003,
-	7006, 7007, 7037, 7039, 7227, 7228, 7294, 7295, 8228, 8228, 8252, 8253, 8263, 8265, 11513, 11515,
-	11822, 11822, 11836, 11836, 11859, 11860, 12290, 12290, 42239, 42239, 42510, 42511, 42739, 42739, 42743, 42743,
-	43126, 43127, 43214, 43215, 43311, 43311, 43464, 43465, 43613, 43615, 43760, 43761, 44011, 44011, 65042, 65042,
-	65045, 65046, 65106, 65106, 65110, 65111, 65281, 65281, 65294, 65294, 65311, 65311, 65377, 65377, 68182, 68183,
-	69461, 69465, 69510, 69513, 69703, 69704, 69822, 69825, 69953, 69955, 70085, 70086, 70093, 70093, 70110, 70111,
-	70200, 70201, 70203, 70204, 70313, 70313, 70612, 70613, 70731, 70732, 71106, 71107, 71113, 71127, 71233, 71234,
-	71484, 71486, 72004, 72004, 72006, 72006, 72258, 72259, 72347, 72348, 72769, 72770, 73463, 73464, 73539, 73540,
-	92782, 92783, 92917, 92917, 92983, 92984, 92996, 92996, 93550, 93551, 93848, 93848, 113823, 113823, 121480, 121480,
-}
-
-// tabSoftDotted holds the intervals of SOFT_DOTTED as first, last pairs.
-var tabSoftDotted = []uint32{
-	105, 106, 303, 303, 585, 585, 616, 616, 669, 669, 690, 690, 1011, 1011, 1110, 1110,
-	1112, 1112, 7522, 7522, 7574, 7574, 7588, 7588, 7592, 7592, 7725, 7725, 7883, 7883, 8305, 8305,
-	8520, 8521, 11388, 11388, 119842, 119843, 119894, 119895, 119946, 119947, 119998, 119999, 120050, 120051, 120102, 120103,
-	120154, 120155, 120206, 120207, 120258, 120259, 120310, 120311, 120362, 120363, 120414, 120415, 120466, 120467, 122650, 122650,
-	122956, 122957, 122984, 122984,
-}
-
-// tabTerminalPunctuation holds the intervals of TERMINAL_PUNCTUATION as first, last pairs.
-var tabTerminalPunctuation = []uint32{
-	33, 33, 44, 44, 46, 46, 58, 59, 63, 63, 894, 894, 903, 903, 1417, 1417,
-	1475, 1475, 1548, 1548, 1563, 1563, 1565, 1567, 1748, 1748, 1792, 1802, 1804, 1804, 2040, 2041,
-	2096, 2101, 2103, 2110, 2142, 2142, 2404, 2405, 3674, 3675, 3848, 3848, 3853, 3858, 4170, 4171,
-	4961, 4968, 5742, 5742, 5867, 5869, 5941, 5942, 6100, 6102, 6106, 6106, 6146, 6149, 6152, 6153,
-	6468, 6469, 6824, 6827, 6990, 6991, 7002, 7003, 7005, 7007, 7037, 7039, 7227, 7231, 7294, 7295,
-	8228, 8228, 8252, 8253, 8263, 8265, 11513, 11515, 11822, 11822, 11836, 11836, 11841, 11841, 11852, 11852,
-	11854, 11855, 11859, 11860, 12289, 12290, 42238, 42239, 42509, 42511, 42739, 42743, 43126, 43127, 43214, 43215,
-	43311, 43311, 43463, 43465, 43613, 43615, 43743, 43743, 43760, 43761, 44011, 44011, 65042, 65042, 65045, 65046,
-	65104, 65106, 65108, 65111, 65281, 65281, 65292, 65292, 65294, 65294, 65306, 65307, 65311, 65311, 65377, 65377,
-	65380, 65380, 66463, 66463, 66512, 66512, 67671, 67671, 67871, 67871, 68182, 68183, 68336, 68341, 68410, 68415,
-	68505, 68508, 69461, 69465, 69510, 69513, 69703, 69709, 69822, 69825, 69953, 69955, 70085, 70086, 70093, 70093,
-	70110, 70111, 70200, 70204, 70313, 70313, 70612, 70613, 70731, 70733, 70746, 70747, 71106, 71109, 71113, 71127,
-	71233, 71234, 71484, 71486, 72004, 72004, 72006, 72006, 72258, 72259, 72347, 72348, 72353, 72354, 72769, 72771,
-	72817, 72817, 73463, 73464, 73539, 73540, 74864, 74868, 92782, 92783, 92917, 92917, 92983, 92985, 92996, 92996,
-	93550, 93551, 93847, 93848, 113823, 113823, 121479, 121482,
-}
-
-// tabUnifiedIdeograph holds the intervals of UNIFIED_IDEOGRAPH as first, last pairs.
-var tabUnifiedIdeograph = []uint32{
-	13312, 19903, 19968, 40959, 64014, 64015, 64017, 64017, 64019, 64020, 64031, 64031, 64033, 64033, 64035, 64036,
-	64039, 64041, 131072, 173791, 173824, 178205, 178208, 183981, 183984, 191456, 191472, 192093, 196608, 201546, 201552, 210041,
-}
-
-// tabUppercase holds the intervals of UPPERCASE as first, last pairs.
-var tabUppercase = []uint32{
-	65, 90, 192, 214, 216, 222, 256, 256, 258, 258, 260, 260, 262, 262, 264, 264,
-	266, 266, 268, 268, 270, 270, 272, 272, 274, 274, 276, 276, 278, 278, 280, 280,
-	282, 282, 284, 284, 286, 286, 288, 288, 290, 290, 292, 292, 294, 294, 296, 296,
-	298, 298, 300, 300, 302, 302, 304, 304, 306, 306, 308, 308, 310, 310, 313, 313,
-	315, 315, 317, 317, 319, 319, 321, 321, 323, 323, 325, 325, 327, 327, 330, 330,
-	332, 332, 334, 334, 336, 336, 338, 338, 340, 340, 342, 342, 344, 344, 346, 346,
-	348, 348, 350, 350, 352, 352, 354, 354, 356, 356, 358, 358, 360, 360, 362, 362,
-	364, 364, 366, 366, 368, 368, 370, 370, 372, 372, 374, 374, 376, 377, 379, 379,
-	381, 381, 385, 386, 388, 388, 390, 391, 393, 395, 398, 401, 403, 404, 406, 408,
-	412, 413, 415, 416, 418, 418, 420, 420, 422, 423, 425, 425, 428, 428, 430, 431,
-	433, 435, 437, 437, 439, 440, 444, 444, 452, 452, 455, 455, 458, 458, 461, 461,
-	463, 463, 465, 465, 467, 467, 469, 469, 471, 471, 473, 473, 475, 475, 478, 478,
-	480, 480, 482, 482, 484, 484, 486, 486, 488, 488, 490, 490, 492, 492, 494, 494,
-	497, 497, 500, 500, 502, 504, 506, 506, 508, 508, 510, 510, 512, 512, 514, 514,
-	516, 516, 518, 518, 520, 520, 522, 522, 524, 524, 526, 526, 528, 528, 530, 530,
-	532, 532, 534, 534, 536, 536, 538, 538, 540, 540, 542, 542, 544, 544, 546, 546,
-	548, 548, 550, 550, 552, 552, 554, 554, 556, 556, 558, 558, 560, 560, 562, 562,
-	570, 571, 573, 574, 577, 577, 579, 582, 584, 584, 586, 586, 588, 588, 590, 590,
-	880, 880, 882, 882, 886, 886, 895, 895, 902, 902, 904, 906, 908, 908, 910, 911,
-	913, 929, 931, 939, 975, 975, 978, 980, 984, 984, 986, 986, 988, 988, 990, 990,
-	992, 992, 994, 994, 996, 996, 998, 998, 1000, 1000, 1002, 1002, 1004, 1004, 1006, 1006,
-	1012, 1012, 1015, 1015, 1017, 1018, 1021, 1071, 1120, 1120, 1122, 1122, 1124, 1124, 1126, 1126,
-	1128, 1128, 1130, 1130, 1132, 1132, 1134, 1134, 1136, 1136, 1138, 1138, 1140, 1140, 1142, 1142,
-	1144, 1144, 1146, 1146, 1148, 1148, 1150, 1150, 1152, 1152, 1162, 1162, 1164, 1164, 1166, 1166,
-	1168, 1168, 1170, 1170, 1172, 1172, 1174, 1174, 1176, 1176, 1178, 1178, 1180, 1180, 1182, 1182,
-	1184, 1184, 1186, 1186, 1188, 1188, 1190, 1190, 1192, 1192, 1194, 1194, 1196, 1196, 1198, 1198,
-	1200, 1200, 1202, 1202, 1204, 1204, 1206, 1206, 1208, 1208, 1210, 1210, 1212, 1212, 1214, 1214,
-	1216, 1217, 1219, 1219, 1221, 1221, 1223, 1223, 1225, 1225, 1227, 1227, 1229, 1229, 1232, 1232,
-	1234, 1234, 1236, 1236, 1238, 1238, 1240, 1240, 1242, 1242, 1244, 1244, 1246, 1246, 1248, 1248,
-	1250, 1250, 1252, 1252, 1254, 1254, 1256, 1256, 1258, 1258, 1260, 1260, 1262, 1262, 1264, 1264,
-	1266, 1266, 1268, 1268, 1270, 1270, 1272, 1272, 1274, 1274, 1276, 1276, 1278, 1278, 1280, 1280,
-	1282, 1282, 1284, 1284, 1286, 1286, 1288, 1288, 1290, 1290, 1292, 1292, 1294, 1294, 1296, 1296,
-	1298, 1298, 1300, 1300, 1302, 1302, 1304, 1304, 1306, 1306, 1308, 1308, 1310, 1310, 1312, 1312,
-	1314, 1314, 1316, 1316, 1318, 1318, 1320, 1320, 1322, 1322, 1324, 1324, 1326, 1326, 1329, 1366,
-	4256, 4293, 4295, 4295, 4301, 4301, 5024, 5109, 7305, 7305, 7312, 7354, 7357, 7359, 7680, 7680,
-	7682, 7682, 7684, 7684, 7686, 7686, 7688, 7688, 7690, 7690, 7692, 7692, 7694, 7694, 7696, 7696,
-	7698, 7698, 7700, 7700, 7702, 7702, 7704, 7704, 7706, 7706, 7708, 7708, 7710, 7710, 7712, 7712,
-	7714, 7714, 7716, 7716, 7718, 7718, 7720, 7720, 7722, 7722, 7724, 7724, 7726, 7726, 7728, 7728,
-	7730, 7730, 7732, 7732, 7734, 7734, 7736, 7736, 7738, 7738, 7740, 7740, 7742, 7742, 7744, 7744,
-	7746, 7746, 7748, 7748, 7750, 7750, 7752, 7752, 7754, 7754, 7756, 7756, 7758, 7758, 7760, 7760,
-	7762, 7762, 7764, 7764, 7766, 7766, 7768, 7768, 7770, 7770, 7772, 7772, 7774, 7774, 7776, 7776,
-	7778, 7778, 7780, 7780, 7782, 7782, 7784, 7784, 7786, 7786, 7788, 7788, 7790, 7790, 7792, 7792,
-	7794, 7794, 7796, 7796, 7798, 7798, 7800, 7800, 7802, 7802, 7804, 7804, 7806, 7806, 7808, 7808,
-	7810, 7810, 7812, 7812, 7814, 7814, 7816, 7816, 7818, 7818, 7820, 7820, 7822, 7822, 7824, 7824,
-	7826, 7826, 7828, 7828, 7838, 7838, 7840, 7840, 7842, 7842, 7844, 7844, 7846, 7846, 7848, 7848,
-	7850, 7850, 7852, 7852, 7854, 7854, 7856, 7856, 7858, 7858, 7860, 7860, 7862, 7862, 7864, 7864,
-	7866, 7866, 7868, 7868, 7870, 7870, 7872, 7872, 7874, 7874, 7876, 7876, 7878, 7878, 7880, 7880,
-	7882, 7882, 7884, 7884, 7886, 7886, 7888, 7888, 7890, 7890, 7892, 7892, 7894, 7894, 7896, 7896,
-	7898, 7898, 7900, 7900, 7902, 7902, 7904, 7904, 7906, 7906, 7908, 7908, 7910, 7910, 7912, 7912,
-	7914, 7914, 7916, 7916, 7918, 7918, 7920, 7920, 7922, 7922, 7924, 7924, 7926, 7926, 7928, 7928,
-	7930, 7930, 7932, 7932, 7934, 7934, 7944, 7951, 7960, 7965, 7976, 7983, 7992, 7999, 8008, 8013,
-	8025, 8025, 8027, 8027, 8029, 8029, 8031, 8031, 8040, 8047, 8120, 8123, 8136, 8139, 8152, 8155,
-	8168, 8172, 8184, 8187, 8450, 8450, 8455, 8455, 8459, 8461, 8464, 8466, 8469, 8469, 8473, 8477,
-	8484, 8484, 8486, 8486, 8488, 8488, 8490, 8493, 8496, 8499, 8510, 8511, 8517, 8517, 8544, 8559,
-	8579, 8579, 9398, 9423, 11264, 11311, 11360, 11360, 11362, 11364, 11367, 11367, 11369, 11369, 11371, 11371,
-	11373, 11376, 11378, 11378, 11381, 11381, 11390, 11392, 11394, 11394, 11396, 11396, 11398, 11398, 11400, 11400,
-	11402, 11402, 11404, 11404, 11406, 11406, 11408, 11408, 11410, 11410, 11412, 11412, 11414, 11414, 11416, 11416,
-	11418, 11418, 11420, 11420, 11422, 11422, 11424, 11424, 11426, 11426, 11428, 11428, 11430, 11430, 11432, 11432,
-	11434, 11434, 11436, 11436, 11438, 11438, 11440, 11440, 11442, 11442, 11444, 11444, 11446, 11446, 11448, 11448,
-	11450, 11450, 11452, 11452, 11454, 11454, 11456, 11456, 11458, 11458, 11460, 11460, 11462, 11462, 11464, 11464,
-	11466, 11466, 11468, 11468, 11470, 11470, 11472, 11472, 11474, 11474, 11476, 11476, 11478, 11478, 11480, 11480,
-	11482, 11482, 11484, 11484, 11486, 11486, 11488, 11488, 11490, 11490, 11499, 11499, 11501, 11501, 11506, 11506,
-	42560, 42560, 42562, 42562, 42564, 42564, 42566, 42566, 42568, 42568, 42570, 42570, 42572, 42572, 42574, 42574,
-	42576, 42576, 42578, 42578, 42580, 42580, 42582, 42582, 42584, 42584, 42586, 42586, 42588, 42588, 42590, 42590,
-	42592, 42592, 42594, 42594, 42596, 42596, 42598, 42598, 42600, 42600, 42602, 42602, 42604, 42604, 42624, 42624,
-	42626, 42626, 42628, 42628, 42630, 42630, 42632, 42632, 42634, 42634, 42636, 42636, 42638, 42638, 42640, 42640,
-	42642, 42642, 42644, 42644, 42646, 42646, 42648, 42648, 42650, 42650, 42786, 42786, 42788, 42788, 42790, 42790,
-	42792, 42792, 42794, 42794, 42796, 42796, 42798, 42798, 42802, 42802, 42804, 42804, 42806, 42806, 42808, 42808,
-	42810, 42810, 42812, 42812, 42814, 42814, 42816, 42816, 42818, 42818, 42820, 42820, 42822, 42822, 42824, 42824,
-	42826, 42826, 42828, 42828, 42830, 42830, 42832, 42832, 42834, 42834, 42836, 42836, 42838, 42838, 42840, 42840,
-	42842, 42842, 42844, 42844, 42846, 42846, 42848, 42848, 42850, 42850, 42852, 42852, 42854, 42854, 42856, 42856,
-	42858, 42858, 42860, 42860, 42862, 42862, 42873, 42873, 42875, 42875, 42877, 42878, 42880, 42880, 42882, 42882,
-	42884, 42884, 42886, 42886, 42891, 42891, 42893, 42893, 42896, 42896, 42898, 42898, 42902, 42902, 42904, 42904,
-	42906, 42906, 42908, 42908, 42910, 42910, 42912, 42912, 42914, 42914, 42916, 42916, 42918, 42918, 42920, 42920,
-	42922, 42926, 42928, 42932, 42934, 42934, 42936, 42936, 42938, 42938, 42940, 42940, 42942, 42942, 42944, 42944,
-	42946, 42946, 42948, 42951, 42953, 42953, 42955, 42956, 42958, 42958, 42960, 42960, 42962, 42962, 42964, 42964,
-	42966, 42966, 42968, 42968, 42970, 42970, 42972, 42972, 42997, 42997, 65313, 65338, 66560, 66599, 66736, 66771,
-	66928, 66938, 66940, 66954, 66956, 66962, 66964, 66965, 68736, 68786, 68944, 68965, 71840, 71871, 93760, 93791,
-	93856, 93880, 119808, 119833, 119860, 119885, 119912, 119937, 119964, 119964, 119966, 119967, 119970, 119970, 119973, 119974,
-	119977, 119980, 119982, 119989, 120016, 120041, 120068, 120069, 120071, 120074, 120077, 120084, 120086, 120092, 120120, 120121,
-	120123, 120126, 120128, 120132, 120134, 120134, 120138, 120144, 120172, 120197, 120224, 120249, 120276, 120301, 120328, 120353,
-	120380, 120405, 120432, 120457, 120488, 120512, 120546, 120570, 120604, 120628, 120662, 120686, 120720, 120744, 120778, 120778,
-	125184, 125217, 127280, 127305, 127312, 127337, 127344, 127369,
-}
-
-// tabVariationSelector holds the intervals of VARIATION_SELECTOR as first, last pairs.
-var tabVariationSelector = []uint32{
-	6155, 6157, 6159, 6159, 65024, 65039, 917760, 917999,
-}
-
-// tabWhiteSpace holds the intervals of WHITE_SPACE as first, last pairs.
-var tabWhiteSpace = []uint32{
-	9, 13, 32, 32, 133, 133, 160, 160, 5760, 5760, 8192, 8202, 8232, 8233, 8239, 8239,
-	8287, 8287, 12288, 12288,
 }
 
 // tabEmoji holds the intervals of EMOJI as first, last pairs.
@@ -3020,1144 +2163,14 @@ var tabBidiMirrored = []uint32{
 	120713, 120713, 120771, 120771,
 }
 
-// tabAscii holds the intervals of ASCII as first, last pairs.
-var tabAscii = []uint32{
-	0, 127,
-}
-
-// tabAny holds the intervals of ANY as first, last pairs.
-var tabAny = []uint32{
-	0, 1114111,
-}
-
-// tabAssigned holds the intervals of ASSIGNED as first, last pairs.
-var tabAssigned = []uint32{
-	0, 887, 890, 895, 900, 906, 908, 908, 910, 929, 931, 1327, 1329, 1366, 1369, 1418,
-	1421, 1423, 1425, 1479, 1488, 1514, 1519, 1524, 1536, 1805, 1807, 1866, 1869, 1969, 1984, 2042,
-	2045, 2093, 2096, 2110, 2112, 2139, 2142, 2142, 2144, 2154, 2160, 2193, 2199, 2435, 2437, 2444,
-	2447, 2448, 2451, 2472, 2474, 2480, 2482, 2482, 2486, 2489, 2492, 2500, 2503, 2504, 2507, 2510,
-	2519, 2519, 2524, 2525, 2527, 2531, 2534, 2558, 2561, 2563, 2565, 2570, 2575, 2576, 2579, 2600,
-	2602, 2608, 2610, 2611, 2613, 2614, 2616, 2617, 2620, 2620, 2622, 2626, 2631, 2632, 2635, 2637,
-	2641, 2641, 2649, 2652, 2654, 2654, 2662, 2678, 2689, 2691, 2693, 2701, 2703, 2705, 2707, 2728,
-	2730, 2736, 2738, 2739, 2741, 2745, 2748, 2757, 2759, 2761, 2763, 2765, 2768, 2768, 2784, 2787,
-	2790, 2801, 2809, 2815, 2817, 2819, 2821, 2828, 2831, 2832, 2835, 2856, 2858, 2864, 2866, 2867,
-	2869, 2873, 2876, 2884, 2887, 2888, 2891, 2893, 2901, 2903, 2908, 2909, 2911, 2915, 2918, 2935,
-	2946, 2947, 2949, 2954, 2958, 2960, 2962, 2965, 2969, 2970, 2972, 2972, 2974, 2975, 2979, 2980,
-	2984, 2986, 2990, 3001, 3006, 3010, 3014, 3016, 3018, 3021, 3024, 3024, 3031, 3031, 3046, 3066,
-	3072, 3084, 3086, 3088, 3090, 3112, 3114, 3129, 3132, 3140, 3142, 3144, 3146, 3149, 3157, 3158,
-	3160, 3162, 3164, 3165, 3168, 3171, 3174, 3183, 3191, 3212, 3214, 3216, 3218, 3240, 3242, 3251,
-	3253, 3257, 3260, 3268, 3270, 3272, 3274, 3277, 3285, 3286, 3292, 3294, 3296, 3299, 3302, 3311,
-	3313, 3315, 3328, 3340, 3342, 3344, 3346, 3396, 3398, 3400, 3402, 3407, 3412, 3427, 3430, 3455,
-	3457, 3459, 3461, 3478, 3482, 3505, 3507, 3515, 3517, 3517, 3520, 3526, 3530, 3530, 3535, 3540,
-	3542, 3542, 3544, 3551, 3558, 3567, 3570, 3572, 3585, 3642, 3647, 3675, 3713, 3714, 3716, 3716,
-	3718, 3722, 3724, 3747, 3749, 3749, 3751, 3773, 3776, 3780, 3782, 3782, 3784, 3790, 3792, 3801,
-	3804, 3807, 3840, 3911, 3913, 3948, 3953, 3991, 3993, 4028, 4030, 4044, 4046, 4058, 4096, 4293,
-	4295, 4295, 4301, 4301, 4304, 4680, 4682, 4685, 4688, 4694, 4696, 4696, 4698, 4701, 4704, 4744,
-	4746, 4749, 4752, 4784, 4786, 4789, 4792, 4798, 4800, 4800, 4802, 4805, 4808, 4822, 4824, 4880,
-	4882, 4885, 4888, 4954, 4957, 4988, 4992, 5017, 5024, 5109, 5112, 5117, 5120, 5788, 5792, 5880,
-	5888, 5909, 5919, 5942, 5952, 5971, 5984, 5996, 5998, 6000, 6002, 6003, 6016, 6109, 6112, 6121,
-	6128, 6137, 6144, 6169, 6176, 6264, 6272, 6314, 6320, 6389, 6400, 6430, 6432, 6443, 6448, 6459,
-	6464, 6464, 6468, 6509, 6512, 6516, 6528, 6571, 6576, 6601, 6608, 6618, 6622, 6683, 6686, 6750,
-	6752, 6780, 6783, 6793, 6800, 6809, 6816, 6829, 6832, 6877, 6880, 6891, 6912, 6988, 6990, 7155,
-	7164, 7223, 7227, 7241, 7245, 7306, 7312, 7354, 7357, 7367, 7376, 7418, 7424, 7957, 7960, 7965,
-	7968, 8005, 8008, 8013, 8016, 8023, 8025, 8025, 8027, 8027, 8029, 8029, 8031, 8061, 8064, 8116,
-	8118, 8132, 8134, 8147, 8150, 8155, 8157, 8175, 8178, 8180, 8182, 8190, 8192, 8292, 8294, 8305,
-	8308, 8334, 8336, 8348, 8352, 8385, 8400, 8432, 8448, 8587, 8592, 9257, 9280, 9290, 9312, 11123,
-	11126, 11507, 11513, 11557, 11559, 11559, 11565, 11565, 11568, 11623, 11631, 11632, 11647, 11670, 11680, 11686,
-	11688, 11694, 11696, 11702, 11704, 11710, 11712, 11718, 11720, 11726, 11728, 11734, 11736, 11742, 11744, 11869,
-	11904, 11929, 11931, 12019, 12032, 12245, 12272, 12351, 12353, 12438, 12441, 12543, 12549, 12591, 12593, 12686,
-	12688, 12773, 12783, 12830, 12832, 42124, 42128, 42182, 42192, 42539, 42560, 42743, 42752, 42972, 42993, 43052,
-	43056, 43065, 43072, 43127, 43136, 43205, 43214, 43225, 43232, 43347, 43359, 43388, 43392, 43469, 43471, 43481,
-	43486, 43518, 43520, 43574, 43584, 43597, 43600, 43609, 43612, 43714, 43739, 43766, 43777, 43782, 43785, 43790,
-	43793, 43798, 43808, 43814, 43816, 43822, 43824, 43883, 43888, 44013, 44016, 44025, 44032, 55203, 55216, 55238,
-	55243, 55291, 55296, 64109, 64112, 64217, 64256, 64262, 64275, 64279, 64285, 64310, 64312, 64316, 64318, 64318,
-	64320, 64321, 64323, 64324, 64326, 64975, 65008, 65049, 65056, 65106, 65108, 65126, 65128, 65131, 65136, 65140,
-	65142, 65276, 65279, 65279, 65281, 65470, 65474, 65479, 65482, 65487, 65490, 65495, 65498, 65500, 65504, 65510,
-	65512, 65518, 65529, 65533, 65536, 65547, 65549, 65574, 65576, 65594, 65596, 65597, 65599, 65613, 65616, 65629,
-	65664, 65786, 65792, 65794, 65799, 65843, 65847, 65934, 65936, 65948, 65952, 65952, 66000, 66045, 66176, 66204,
-	66208, 66256, 66272, 66299, 66304, 66339, 66349, 66378, 66384, 66426, 66432, 66461, 66463, 66499, 66504, 66517,
-	66560, 66717, 66720, 66729, 66736, 66771, 66776, 66811, 66816, 66855, 66864, 66915, 66927, 66938, 66940, 66954,
-	66956, 66962, 66964, 66965, 66967, 66977, 66979, 66993, 66995, 67001, 67003, 67004, 67008, 67059, 67072, 67382,
-	67392, 67413, 67424, 67431, 67456, 67461, 67463, 67504, 67506, 67514, 67584, 67589, 67592, 67592, 67594, 67637,
-	67639, 67640, 67644, 67644, 67647, 67669, 67671, 67742, 67751, 67759, 67808, 67826, 67828, 67829, 67835, 67867,
-	67871, 67897, 67903, 67929, 67968, 68023, 68028, 68047, 68050, 68099, 68101, 68102, 68108, 68115, 68117, 68119,
-	68121, 68149, 68152, 68154, 68159, 68168, 68176, 68184, 68192, 68255, 68288, 68326, 68331, 68342, 68352, 68405,
-	68409, 68437, 68440, 68466, 68472, 68497, 68505, 68508, 68521, 68527, 68608, 68680, 68736, 68786, 68800, 68850,
-	68858, 68903, 68912, 68921, 68928, 68965, 68969, 68997, 69006, 69007, 69216, 69246, 69248, 69289, 69291, 69293,
-	69296, 69297, 69314, 69319, 69328, 69336, 69370, 69415, 69424, 69465, 69488, 69513, 69552, 69579, 69600, 69622,
-	69632, 69709, 69714, 69749, 69759, 69826, 69837, 69837, 69840, 69864, 69872, 69881, 69888, 69940, 69942, 69959,
-	69968, 70006, 70016, 70111, 70113, 70132, 70144, 70161, 70163, 70209, 70272, 70278, 70280, 70280, 70282, 70285,
-	70287, 70301, 70303, 70313, 70320, 70378, 70384, 70393, 70400, 70403, 70405, 70412, 70415, 70416, 70419, 70440,
-	70442, 70448, 70450, 70451, 70453, 70457, 70459, 70468, 70471, 70472, 70475, 70477, 70480, 70480, 70487, 70487,
-	70493, 70499, 70502, 70508, 70512, 70516, 70528, 70537, 70539, 70539, 70542, 70542, 70544, 70581, 70583, 70592,
-	70594, 70594, 70597, 70597, 70599, 70602, 70604, 70613, 70615, 70616, 70625, 70626, 70656, 70747, 70749, 70753,
-	70784, 70855, 70864, 70873, 71040, 71093, 71096, 71133, 71168, 71236, 71248, 71257, 71264, 71276, 71296, 71353,
-	71360, 71369, 71376, 71395, 71424, 71450, 71453, 71467, 71472, 71494, 71680, 71739, 71840, 71922, 71935, 71942,
-	71945, 71945, 71948, 71955, 71957, 71958, 71960, 71989, 71991, 71992, 71995, 72006, 72016, 72025, 72096, 72103,
-	72106, 72151, 72154, 72164, 72192, 72263, 72272, 72354, 72368, 72440, 72448, 72457, 72544, 72551, 72640, 72673,
-	72688, 72697, 72704, 72712, 72714, 72758, 72760, 72773, 72784, 72812, 72816, 72847, 72850, 72871, 72873, 72886,
-	72960, 72966, 72968, 72969, 72971, 73014, 73018, 73018, 73020, 73021, 73023, 73031, 73040, 73049, 73056, 73061,
-	73063, 73064, 73066, 73102, 73104, 73105, 73107, 73112, 73120, 73129, 73136, 73179, 73184, 73193, 73440, 73464,
-	73472, 73488, 73490, 73530, 73534, 73562, 73648, 73648, 73664, 73713, 73727, 74649, 74752, 74862, 74864, 74868,
-	74880, 75075, 77712, 77810, 77824, 78933, 78944, 82938, 82944, 83526, 90368, 90425, 92160, 92728, 92736, 92766,
-	92768, 92777, 92782, 92862, 92864, 92873, 92880, 92909, 92912, 92917, 92928, 92997, 93008, 93017, 93019, 93025,
-	93027, 93047, 93053, 93071, 93504, 93561, 93760, 93850, 93856, 93880, 93883, 93907, 93952, 94026, 94031, 94087,
-	94095, 94111, 94176, 94180, 94192, 94198, 94208, 101589, 101631, 101662, 101760, 101874, 110576, 110579, 110581, 110587,
-	110589, 110590, 110592, 110882, 110898, 110898, 110928, 110930, 110933, 110933, 110948, 110951, 110960, 111355, 113664, 113770,
-	113776, 113788, 113792, 113800, 113808, 113817, 113820, 113827, 117760, 118012, 118016, 118451, 118458, 118480, 118496, 118512,
-	118528, 118573, 118576, 118598, 118608, 118723, 118784, 119029, 119040, 119078, 119081, 119274, 119296, 119365, 119488, 119507,
-	119520, 119539, 119552, 119638, 119648, 119672, 119808, 119892, 119894, 119964, 119966, 119967, 119970, 119970, 119973, 119974,
-	119977, 119980, 119982, 119993, 119995, 119995, 119997, 120003, 120005, 120069, 120071, 120074, 120077, 120084, 120086, 120092,
-	120094, 120121, 120123, 120126, 120128, 120132, 120134, 120134, 120138, 120144, 120146, 120485, 120488, 120779, 120782, 121483,
-	121499, 121503, 121505, 121519, 122624, 122654, 122661, 122666, 122880, 122886, 122888, 122904, 122907, 122913, 122915, 122916,
-	122918, 122922, 122928, 122989, 123023, 123023, 123136, 123180, 123184, 123197, 123200, 123209, 123214, 123215, 123536, 123566,
-	123584, 123641, 123647, 123647, 124112, 124153, 124368, 124410, 124415, 124415, 124608, 124638, 124640, 124661, 124670, 124671,
-	124896, 124902, 124904, 124907, 124909, 124910, 124912, 124926, 124928, 125124, 125127, 125142, 125184, 125259, 125264, 125273,
-	125278, 125279, 126065, 126132, 126209, 126269, 126464, 126467, 126469, 126495, 126497, 126498, 126500, 126500, 126503, 126503,
-	126505, 126514, 126516, 126519, 126521, 126521, 126523, 126523, 126530, 126530, 126535, 126535, 126537, 126537, 126539, 126539,
-	126541, 126543, 126545, 126546, 126548, 126548, 126551, 126551, 126553, 126553, 126555, 126555, 126557, 126557, 126559, 126559,
-	126561, 126562, 126564, 126564, 126567, 126570, 126572, 126578, 126580, 126583, 126585, 126588, 126590, 126590, 126592, 126601,
-	126603, 126619, 126625, 126627, 126629, 126633, 126635, 126651, 126704, 126705, 126976, 127019, 127024, 127123, 127136, 127150,
-	127153, 127167, 127169, 127183, 127185, 127221, 127232, 127405, 127462, 127490, 127504, 127547, 127552, 127560, 127568, 127569,
-	127584, 127589, 127744, 128728, 128732, 128748, 128752, 128764, 128768, 128985, 128992, 129003, 129008, 129008, 129024, 129035,
-	129040, 129095, 129104, 129113, 129120, 129159, 129168, 129197, 129200, 129211, 129216, 129217, 129232, 129240, 129280, 129623,
-	129632, 129645, 129648, 129660, 129664, 129674, 129678, 129734, 129736, 129736, 129741, 129756, 129759, 129770, 129775, 129784,
-	129792, 129938, 129940, 130042, 131072, 173791, 173824, 178205, 178208, 183981, 183984, 191456, 191472, 192093, 194560, 195101,
-	196608, 201546, 201552, 210041, 917505, 917505, 917536, 917631, 917760, 917999, 983040, 1048573, 1048576, 1114109,
-}
-
-// tabClosePunctuation holds the intervals of CLOSE_PUNCTUATION as first, last pairs.
-var tabClosePunctuation = []uint32{
-	41, 41, 93, 93, 125, 125, 3899, 3899, 3901, 3901, 5788, 5788, 8262, 8262, 8318, 8318,
-	8334, 8334, 8969, 8969, 8971, 8971, 9002, 9002, 10089, 10089, 10091, 10091, 10093, 10093, 10095, 10095,
-	10097, 10097, 10099, 10099, 10101, 10101, 10182, 10182, 10215, 10215, 10217, 10217, 10219, 10219, 10221, 10221,
-	10223, 10223, 10628, 10628, 10630, 10630, 10632, 10632, 10634, 10634, 10636, 10636, 10638, 10638, 10640, 10640,
-	10642, 10642, 10644, 10644, 10646, 10646, 10648, 10648, 10713, 10713, 10715, 10715, 10749, 10749, 11811, 11811,
-	11813, 11813, 11815, 11815, 11817, 11817, 11862, 11862, 11864, 11864, 11866, 11866, 11868, 11868, 12297, 12297,
-	12299, 12299, 12301, 12301, 12303, 12303, 12305, 12305, 12309, 12309, 12311, 12311, 12313, 12313, 12315, 12315,
-	12318, 12319, 64830, 64830, 65048, 65048, 65078, 65078, 65080, 65080, 65082, 65082, 65084, 65084, 65086, 65086,
-	65088, 65088, 65090, 65090, 65092, 65092, 65096, 65096, 65114, 65114, 65116, 65116, 65118, 65118, 65289, 65289,
-	65341, 65341, 65373, 65373, 65376, 65376, 65379, 65379,
-}
-
-// tabConnectorPunctuation holds the intervals of CONNECTOR_PUNCTUATION as first, last pairs.
-var tabConnectorPunctuation = []uint32{
-	95, 95, 8255, 8256, 8276, 8276, 65075, 65076, 65101, 65103, 65343, 65343,
-}
-
-// tabControl holds the intervals of CONTROL as first, last pairs.
-var tabControl = []uint32{
-	0, 31, 127, 159,
-}
-
-// tabCurrencySymbol holds the intervals of CURRENCY_SYMBOL as first, last pairs.
-var tabCurrencySymbol = []uint32{
-	36, 36, 162, 165, 1423, 1423, 1547, 1547, 2046, 2047, 2546, 2547, 2555, 2555, 2801, 2801,
-	3065, 3065, 3647, 3647, 6107, 6107, 8352, 8385, 43064, 43064, 65020, 65020, 65129, 65129, 65284, 65284,
-	65504, 65505, 65509, 65510, 73693, 73696, 123647, 123647, 126128, 126128,
-}
-
-// tabDashPunctuation holds the intervals of DASH_PUNCTUATION as first, last pairs.
-var tabDashPunctuation = []uint32{
-	45, 45, 1418, 1418, 1470, 1470, 5120, 5120, 6150, 6150, 8208, 8213, 11799, 11799, 11802, 11802,
-	11834, 11835, 11840, 11840, 11869, 11869, 12316, 12316, 12336, 12336, 12448, 12448, 65073, 65074, 65112, 65112,
-	65123, 65123, 65293, 65293, 68974, 68974, 69293, 69293,
-}
-
-// tabDecimalNumber holds the intervals of DECIMAL_NUMBER as first, last pairs.
-var tabDecimalNumber = []uint32{
-	48, 57, 1632, 1641, 1776, 1785, 1984, 1993, 2406, 2415, 2534, 2543, 2662, 2671, 2790, 2799,
-	2918, 2927, 3046, 3055, 3174, 3183, 3302, 3311, 3430, 3439, 3558, 3567, 3664, 3673, 3792, 3801,
-	3872, 3881, 4160, 4169, 4240, 4249, 6112, 6121, 6160, 6169, 6470, 6479, 6608, 6617, 6784, 6793,
-	6800, 6809, 6992, 7001, 7088, 7097, 7232, 7241, 7248, 7257, 42528, 42537, 43216, 43225, 43264, 43273,
-	43472, 43481, 43504, 43513, 43600, 43609, 44016, 44025, 65296, 65305, 66720, 66729, 68912, 68921, 68928, 68937,
-	69734, 69743, 69872, 69881, 69942, 69951, 70096, 70105, 70384, 70393, 70736, 70745, 70864, 70873, 71248, 71257,
-	71360, 71369, 71376, 71395, 71472, 71481, 71904, 71913, 72016, 72025, 72688, 72697, 72784, 72793, 73040, 73049,
-	73120, 73129, 73184, 73193, 73552, 73561, 90416, 90425, 92768, 92777, 92864, 92873, 93008, 93017, 93552, 93561,
-	118000, 118009, 120782, 120831, 123200, 123209, 123632, 123641, 124144, 124153, 124401, 124410, 125264, 125273, 130032, 130041,
-}
-
-// tabEnclosingMark holds the intervals of ENCLOSING_MARK as first, last pairs.
-var tabEnclosingMark = []uint32{
-	1160, 1161, 6846, 6846, 8413, 8416, 8418, 8420, 42608, 42610,
-}
-
-// tabFinalPunctuation holds the intervals of FINAL_PUNCTUATION as first, last pairs.
-var tabFinalPunctuation = []uint32{
-	187, 187, 8217, 8217, 8221, 8221, 8250, 8250, 11779, 11779, 11781, 11781, 11786, 11786, 11789, 11789,
-	11805, 11805, 11809, 11809,
-}
-
-// tabFormat holds the intervals of FORMAT as first, last pairs.
-var tabFormat = []uint32{
-	173, 173, 1536, 1541, 1564, 1564, 1757, 1757, 1807, 1807, 2192, 2193, 2274, 2274, 6158, 6158,
-	8203, 8207, 8234, 8238, 8288, 8292, 8294, 8303, 65279, 65279, 65529, 65531, 69821, 69821, 69837, 69837,
-	78896, 78911, 113824, 113827, 119155, 119162, 917505, 917505, 917536, 917631,
-}
-
-// tabInitialPunctuation holds the intervals of INITIAL_PUNCTUATION as first, last pairs.
-var tabInitialPunctuation = []uint32{
-	171, 171, 8216, 8216, 8219, 8220, 8223, 8223, 8249, 8249, 11778, 11778, 11780, 11780, 11785, 11785,
-	11788, 11788, 11804, 11804, 11808, 11808,
-}
-
-// tabLetterNumber holds the intervals of LETTER_NUMBER as first, last pairs.
-var tabLetterNumber = []uint32{
-	5870, 5872, 8544, 8578, 8581, 8584, 12295, 12295, 12321, 12329, 12344, 12346, 42726, 42735, 65856, 65908,
-	66369, 66369, 66378, 66378, 66513, 66517, 74752, 74862, 94196, 94198,
-}
-
-// tabLineSeparator holds the intervals of LINE_SEPARATOR as first, last pairs.
-var tabLineSeparator = []uint32{
-	8232, 8232,
-}
-
-// tabLowercaseLetter holds the intervals of LOWERCASE_LETTER as first, last pairs.
-var tabLowercaseLetter = []uint32{
-	97, 122, 181, 181, 223, 246, 248, 255, 257, 257, 259, 259, 261, 261, 263, 263,
-	265, 265, 267, 267, 269, 269, 271, 271, 273, 273, 275, 275, 277, 277, 279, 279,
-	281, 281, 283, 283, 285, 285, 287, 287, 289, 289, 291, 291, 293, 293, 295, 295,
-	297, 297, 299, 299, 301, 301, 303, 303, 305, 305, 307, 307, 309, 309, 311, 312,
-	314, 314, 316, 316, 318, 318, 320, 320, 322, 322, 324, 324, 326, 326, 328, 329,
-	331, 331, 333, 333, 335, 335, 337, 337, 339, 339, 341, 341, 343, 343, 345, 345,
-	347, 347, 349, 349, 351, 351, 353, 353, 355, 355, 357, 357, 359, 359, 361, 361,
-	363, 363, 365, 365, 367, 367, 369, 369, 371, 371, 373, 373, 375, 375, 378, 378,
-	380, 380, 382, 384, 387, 387, 389, 389, 392, 392, 396, 397, 402, 402, 405, 405,
-	409, 411, 414, 414, 417, 417, 419, 419, 421, 421, 424, 424, 426, 427, 429, 429,
-	432, 432, 436, 436, 438, 438, 441, 442, 445, 447, 454, 454, 457, 457, 460, 460,
-	462, 462, 464, 464, 466, 466, 468, 468, 470, 470, 472, 472, 474, 474, 476, 477,
-	479, 479, 481, 481, 483, 483, 485, 485, 487, 487, 489, 489, 491, 491, 493, 493,
-	495, 496, 499, 499, 501, 501, 505, 505, 507, 507, 509, 509, 511, 511, 513, 513,
-	515, 515, 517, 517, 519, 519, 521, 521, 523, 523, 525, 525, 527, 527, 529, 529,
-	531, 531, 533, 533, 535, 535, 537, 537, 539, 539, 541, 541, 543, 543, 545, 545,
-	547, 547, 549, 549, 551, 551, 553, 553, 555, 555, 557, 557, 559, 559, 561, 561,
-	563, 569, 572, 572, 575, 576, 578, 578, 583, 583, 585, 585, 587, 587, 589, 589,
-	591, 659, 662, 687, 881, 881, 883, 883, 887, 887, 891, 893, 912, 912, 940, 974,
-	976, 977, 981, 983, 985, 985, 987, 987, 989, 989, 991, 991, 993, 993, 995, 995,
-	997, 997, 999, 999, 1001, 1001, 1003, 1003, 1005, 1005, 1007, 1011, 1013, 1013, 1016, 1016,
-	1019, 1020, 1072, 1119, 1121, 1121, 1123, 1123, 1125, 1125, 1127, 1127, 1129, 1129, 1131, 1131,
-	1133, 1133, 1135, 1135, 1137, 1137, 1139, 1139, 1141, 1141, 1143, 1143, 1145, 1145, 1147, 1147,
-	1149, 1149, 1151, 1151, 1153, 1153, 1163, 1163, 1165, 1165, 1167, 1167, 1169, 1169, 1171, 1171,
-	1173, 1173, 1175, 1175, 1177, 1177, 1179, 1179, 1181, 1181, 1183, 1183, 1185, 1185, 1187, 1187,
-	1189, 1189, 1191, 1191, 1193, 1193, 1195, 1195, 1197, 1197, 1199, 1199, 1201, 1201, 1203, 1203,
-	1205, 1205, 1207, 1207, 1209, 1209, 1211, 1211, 1213, 1213, 1215, 1215, 1218, 1218, 1220, 1220,
-	1222, 1222, 1224, 1224, 1226, 1226, 1228, 1228, 1230, 1231, 1233, 1233, 1235, 1235, 1237, 1237,
-	1239, 1239, 1241, 1241, 1243, 1243, 1245, 1245, 1247, 1247, 1249, 1249, 1251, 1251, 1253, 1253,
-	1255, 1255, 1257, 1257, 1259, 1259, 1261, 1261, 1263, 1263, 1265, 1265, 1267, 1267, 1269, 1269,
-	1271, 1271, 1273, 1273, 1275, 1275, 1277, 1277, 1279, 1279, 1281, 1281, 1283, 1283, 1285, 1285,
-	1287, 1287, 1289, 1289, 1291, 1291, 1293, 1293, 1295, 1295, 1297, 1297, 1299, 1299, 1301, 1301,
-	1303, 1303, 1305, 1305, 1307, 1307, 1309, 1309, 1311, 1311, 1313, 1313, 1315, 1315, 1317, 1317,
-	1319, 1319, 1321, 1321, 1323, 1323, 1325, 1325, 1327, 1327, 1376, 1416, 4304, 4346, 4349, 4351,
-	5112, 5117, 7296, 7304, 7306, 7306, 7424, 7467, 7531, 7543, 7545, 7578, 7681, 7681, 7683, 7683,
-	7685, 7685, 7687, 7687, 7689, 7689, 7691, 7691, 7693, 7693, 7695, 7695, 7697, 7697, 7699, 7699,
-	7701, 7701, 7703, 7703, 7705, 7705, 7707, 7707, 7709, 7709, 7711, 7711, 7713, 7713, 7715, 7715,
-	7717, 7717, 7719, 7719, 7721, 7721, 7723, 7723, 7725, 7725, 7727, 7727, 7729, 7729, 7731, 7731,
-	7733, 7733, 7735, 7735, 7737, 7737, 7739, 7739, 7741, 7741, 7743, 7743, 7745, 7745, 7747, 7747,
-	7749, 7749, 7751, 7751, 7753, 7753, 7755, 7755, 7757, 7757, 7759, 7759, 7761, 7761, 7763, 7763,
-	7765, 7765, 7767, 7767, 7769, 7769, 7771, 7771, 7773, 7773, 7775, 7775, 7777, 7777, 7779, 7779,
-	7781, 7781, 7783, 7783, 7785, 7785, 7787, 7787, 7789, 7789, 7791, 7791, 7793, 7793, 7795, 7795,
-	7797, 7797, 7799, 7799, 7801, 7801, 7803, 7803, 7805, 7805, 7807, 7807, 7809, 7809, 7811, 7811,
-	7813, 7813, 7815, 7815, 7817, 7817, 7819, 7819, 7821, 7821, 7823, 7823, 7825, 7825, 7827, 7827,
-	7829, 7837, 7839, 7839, 7841, 7841, 7843, 7843, 7845, 7845, 7847, 7847, 7849, 7849, 7851, 7851,
-	7853, 7853, 7855, 7855, 7857, 7857, 7859, 7859, 7861, 7861, 7863, 7863, 7865, 7865, 7867, 7867,
-	7869, 7869, 7871, 7871, 7873, 7873, 7875, 7875, 7877, 7877, 7879, 7879, 7881, 7881, 7883, 7883,
-	7885, 7885, 7887, 7887, 7889, 7889, 7891, 7891, 7893, 7893, 7895, 7895, 7897, 7897, 7899, 7899,
-	7901, 7901, 7903, 7903, 7905, 7905, 7907, 7907, 7909, 7909, 7911, 7911, 7913, 7913, 7915, 7915,
-	7917, 7917, 7919, 7919, 7921, 7921, 7923, 7923, 7925, 7925, 7927, 7927, 7929, 7929, 7931, 7931,
-	7933, 7933, 7935, 7943, 7952, 7957, 7968, 7975, 7984, 7991, 8000, 8005, 8016, 8023, 8032, 8039,
-	8048, 8061, 8064, 8071, 8080, 8087, 8096, 8103, 8112, 8116, 8118, 8119, 8126, 8126, 8130, 8132,
-	8134, 8135, 8144, 8147, 8150, 8151, 8160, 8167, 8178, 8180, 8182, 8183, 8458, 8458, 8462, 8463,
-	8467, 8467, 8495, 8495, 8500, 8500, 8505, 8505, 8508, 8509, 8518, 8521, 8526, 8526, 8580, 8580,
-	11312, 11359, 11361, 11361, 11365, 11366, 11368, 11368, 11370, 11370, 11372, 11372, 11377, 11377, 11379, 11380,
-	11382, 11387, 11393, 11393, 11395, 11395, 11397, 11397, 11399, 11399, 11401, 11401, 11403, 11403, 11405, 11405,
-	11407, 11407, 11409, 11409, 11411, 11411, 11413, 11413, 11415, 11415, 11417, 11417, 11419, 11419, 11421, 11421,
-	11423, 11423, 11425, 11425, 11427, 11427, 11429, 11429, 11431, 11431, 11433, 11433, 11435, 11435, 11437, 11437,
-	11439, 11439, 11441, 11441, 11443, 11443, 11445, 11445, 11447, 11447, 11449, 11449, 11451, 11451, 11453, 11453,
-	11455, 11455, 11457, 11457, 11459, 11459, 11461, 11461, 11463, 11463, 11465, 11465, 11467, 11467, 11469, 11469,
-	11471, 11471, 11473, 11473, 11475, 11475, 11477, 11477, 11479, 11479, 11481, 11481, 11483, 11483, 11485, 11485,
-	11487, 11487, 11489, 11489, 11491, 11492, 11500, 11500, 11502, 11502, 11507, 11507, 11520, 11557, 11559, 11559,
-	11565, 11565, 42561, 42561, 42563, 42563, 42565, 42565, 42567, 42567, 42569, 42569, 42571, 42571, 42573, 42573,
-	42575, 42575, 42577, 42577, 42579, 42579, 42581, 42581, 42583, 42583, 42585, 42585, 42587, 42587, 42589, 42589,
-	42591, 42591, 42593, 42593, 42595, 42595, 42597, 42597, 42599, 42599, 42601, 42601, 42603, 42603, 42605, 42605,
-	42625, 42625, 42627, 42627, 42629, 42629, 42631, 42631, 42633, 42633, 42635, 42635, 42637, 42637, 42639, 42639,
-	42641, 42641, 42643, 42643, 42645, 42645, 42647, 42647, 42649, 42649, 42651, 42651, 42787, 42787, 42789, 42789,
-	42791, 42791, 42793, 42793, 42795, 42795, 42797, 42797, 42799, 42801, 42803, 42803, 42805, 42805, 42807, 42807,
-	42809, 42809, 42811, 42811, 42813, 42813, 42815, 42815, 42817, 42817, 42819, 42819, 42821, 42821, 42823, 42823,
-	42825, 42825, 42827, 42827, 42829, 42829, 42831, 42831, 42833, 42833, 42835, 42835, 42837, 42837, 42839, 42839,
-	42841, 42841, 42843, 42843, 42845, 42845, 42847, 42847, 42849, 42849, 42851, 42851, 42853, 42853, 42855, 42855,
-	42857, 42857, 42859, 42859, 42861, 42861, 42863, 42863, 42865, 42872, 42874, 42874, 42876, 42876, 42879, 42879,
-	42881, 42881, 42883, 42883, 42885, 42885, 42887, 42887, 42892, 42892, 42894, 42894, 42897, 42897, 42899, 42901,
-	42903, 42903, 42905, 42905, 42907, 42907, 42909, 42909, 42911, 42911, 42913, 42913, 42915, 42915, 42917, 42917,
-	42919, 42919, 42921, 42921, 42927, 42927, 42933, 42933, 42935, 42935, 42937, 42937, 42939, 42939, 42941, 42941,
-	42943, 42943, 42945, 42945, 42947, 42947, 42952, 42952, 42954, 42954, 42957, 42957, 42959, 42959, 42961, 42961,
-	42963, 42963, 42965, 42965, 42967, 42967, 42969, 42969, 42971, 42971, 42998, 42998, 43002, 43002, 43824, 43866,
-	43872, 43880, 43888, 43967, 64256, 64262, 64275, 64279, 65345, 65370, 66600, 66639, 66776, 66811, 66967, 66977,
-	66979, 66993, 66995, 67001, 67003, 67004, 68800, 68850, 68976, 68997, 71872, 71903, 93792, 93823, 93883, 93907,
-	119834, 119859, 119886, 119892, 119894, 119911, 119938, 119963, 119990, 119993, 119995, 119995, 119997, 120003, 120005, 120015,
-	120042, 120067, 120094, 120119, 120146, 120171, 120198, 120223, 120250, 120275, 120302, 120327, 120354, 120379, 120406, 120431,
-	120458, 120485, 120514, 120538, 120540, 120545, 120572, 120596, 120598, 120603, 120630, 120654, 120656, 120661, 120688, 120712,
-	120714, 120719, 120746, 120770, 120772, 120777, 120779, 120779, 122624, 122633, 122635, 122654, 122661, 122666, 125218, 125251,
-}
-
-// tabMathSymbol holds the intervals of MATH_SYMBOL as first, last pairs.
-var tabMathSymbol = []uint32{
-	43, 43, 60, 62, 124, 124, 126, 126, 172, 172, 177, 177, 215, 215, 247, 247,
-	1014, 1014, 1542, 1544, 8260, 8260, 8274, 8274, 8314, 8316, 8330, 8332, 8472, 8472, 8512, 8516,
-	8523, 8523, 8592, 8596, 8602, 8603, 8608, 8608, 8611, 8611, 8614, 8614, 8622, 8622, 8654, 8655,
-	8658, 8658, 8660, 8660, 8692, 8959, 8992, 8993, 9084, 9084, 9115, 9139, 9180, 9185, 9655, 9655,
-	9665, 9665, 9720, 9727, 9839, 9839, 10176, 10180, 10183, 10213, 10224, 10239, 10496, 10626, 10649, 10711,
-	10716, 10747, 10750, 11007, 11056, 11076, 11079, 11084, 64297, 64297, 65122, 65122, 65124, 65126, 65291, 65291,
-	65308, 65310, 65372, 65372, 65374, 65374, 65506, 65506, 65513, 65516, 69006, 69007, 118512, 118512, 120513, 120513,
-	120539, 120539, 120571, 120571, 120597, 120597, 120629, 120629, 120655, 120655, 120687, 120687, 120713, 120713, 120745, 120745,
-	120771, 120771, 126704, 126705, 129232, 129240,
-}
-
-// tabModifierLetter holds the intervals of MODIFIER_LETTER as first, last pairs.
-var tabModifierLetter = []uint32{
-	688, 705, 710, 721, 736, 740, 748, 748, 750, 750, 884, 884, 890, 890, 1369, 1369,
-	1600, 1600, 1765, 1766, 2036, 2037, 2042, 2042, 2074, 2074, 2084, 2084, 2088, 2088, 2249, 2249,
-	2417, 2417, 3654, 3654, 3782, 3782, 4348, 4348, 6103, 6103, 6211, 6211, 6823, 6823, 7288, 7293,
-	7468, 7530, 7544, 7544, 7579, 7615, 8305, 8305, 8319, 8319, 8336, 8348, 11388, 11389, 11631, 11631,
-	11823, 11823, 12293, 12293, 12337, 12341, 12347, 12347, 12445, 12446, 12540, 12542, 40981, 40981, 42232, 42237,
-	42508, 42508, 42623, 42623, 42652, 42653, 42775, 42783, 42864, 42864, 42888, 42888, 42993, 42996, 43000, 43001,
-	43471, 43471, 43494, 43494, 43632, 43632, 43741, 43741, 43763, 43764, 43868, 43871, 43881, 43881, 65392, 65392,
-	65438, 65439, 67456, 67461, 67463, 67504, 67506, 67514, 68942, 68942, 68975, 68975, 69317, 69317, 73177, 73177,
-	92992, 92995, 93504, 93506, 93547, 93548, 94099, 94111, 94176, 94177, 94179, 94179, 94194, 94195, 110576, 110579,
-	110581, 110587, 110589, 110590, 122928, 122989, 123191, 123197, 124139, 124139, 124671, 124671, 125259, 125259,
-}
-
-// tabModifierSymbol holds the intervals of MODIFIER_SYMBOL as first, last pairs.
-var tabModifierSymbol = []uint32{
-	94, 94, 96, 96, 168, 168, 175, 175, 180, 180, 184, 184, 706, 709, 722, 735,
-	741, 747, 749, 749, 751, 767, 885, 885, 900, 901, 2184, 2184, 8125, 8125, 8127, 8129,
-	8141, 8143, 8157, 8159, 8173, 8175, 8189, 8190, 12443, 12444, 42752, 42774, 42784, 42785, 42889, 42890,
-	43867, 43867, 43882, 43883, 64434, 64450, 65342, 65342, 65344, 65344, 65507, 65507, 127995, 127999,
-}
-
-// tabNonspacingMark holds the intervals of NONSPACING_MARK as first, last pairs.
-var tabNonspacingMark = []uint32{
-	768, 879, 1155, 1159, 1425, 1469, 1471, 1471, 1473, 1474, 1476, 1477, 1479, 1479, 1552, 1562,
-	1611, 1631, 1648, 1648, 1750, 1756, 1759, 1764, 1767, 1768, 1770, 1773, 1809, 1809, 1840, 1866,
-	1958, 1968, 2027, 2035, 2045, 2045, 2070, 2073, 2075, 2083, 2085, 2087, 2089, 2093, 2137, 2139,
-	2199, 2207, 2250, 2273, 2275, 2306, 2362, 2362, 2364, 2364, 2369, 2376, 2381, 2381, 2385, 2391,
-	2402, 2403, 2433, 2433, 2492, 2492, 2497, 2500, 2509, 2509, 2530, 2531, 2558, 2558, 2561, 2562,
-	2620, 2620, 2625, 2626, 2631, 2632, 2635, 2637, 2641, 2641, 2672, 2673, 2677, 2677, 2689, 2690,
-	2748, 2748, 2753, 2757, 2759, 2760, 2765, 2765, 2786, 2787, 2810, 2815, 2817, 2817, 2876, 2876,
-	2879, 2879, 2881, 2884, 2893, 2893, 2901, 2902, 2914, 2915, 2946, 2946, 3008, 3008, 3021, 3021,
-	3072, 3072, 3076, 3076, 3132, 3132, 3134, 3136, 3142, 3144, 3146, 3149, 3157, 3158, 3170, 3171,
-	3201, 3201, 3260, 3260, 3263, 3263, 3270, 3270, 3276, 3277, 3298, 3299, 3328, 3329, 3387, 3388,
-	3393, 3396, 3405, 3405, 3426, 3427, 3457, 3457, 3530, 3530, 3538, 3540, 3542, 3542, 3633, 3633,
-	3636, 3642, 3655, 3662, 3761, 3761, 3764, 3772, 3784, 3790, 3864, 3865, 3893, 3893, 3895, 3895,
-	3897, 3897, 3953, 3966, 3968, 3972, 3974, 3975, 3981, 3991, 3993, 4028, 4038, 4038, 4141, 4144,
-	4146, 4151, 4153, 4154, 4157, 4158, 4184, 4185, 4190, 4192, 4209, 4212, 4226, 4226, 4229, 4230,
-	4237, 4237, 4253, 4253, 4957, 4959, 5906, 5908, 5938, 5939, 5970, 5971, 6002, 6003, 6068, 6069,
-	6071, 6077, 6086, 6086, 6089, 6099, 6109, 6109, 6155, 6157, 6159, 6159, 6277, 6278, 6313, 6313,
-	6432, 6434, 6439, 6440, 6450, 6450, 6457, 6459, 6679, 6680, 6683, 6683, 6742, 6742, 6744, 6750,
-	6752, 6752, 6754, 6754, 6757, 6764, 6771, 6780, 6783, 6783, 6832, 6845, 6847, 6877, 6880, 6891,
-	6912, 6915, 6964, 6964, 6966, 6970, 6972, 6972, 6978, 6978, 7019, 7027, 7040, 7041, 7074, 7077,
-	7080, 7081, 7083, 7085, 7142, 7142, 7144, 7145, 7149, 7149, 7151, 7153, 7212, 7219, 7222, 7223,
-	7376, 7378, 7380, 7392, 7394, 7400, 7405, 7405, 7412, 7412, 7416, 7417, 7616, 7679, 8400, 8412,
-	8417, 8417, 8421, 8432, 11503, 11505, 11647, 11647, 11744, 11775, 12330, 12333, 12441, 12442, 42607, 42607,
-	42612, 42621, 42654, 42655, 42736, 42737, 43010, 43010, 43014, 43014, 43019, 43019, 43045, 43046, 43052, 43052,
-	43204, 43205, 43232, 43249, 43263, 43263, 43302, 43309, 43335, 43345, 43392, 43394, 43443, 43443, 43446, 43449,
-	43452, 43453, 43493, 43493, 43561, 43566, 43569, 43570, 43573, 43574, 43587, 43587, 43596, 43596, 43644, 43644,
-	43696, 43696, 43698, 43700, 43703, 43704, 43710, 43711, 43713, 43713, 43756, 43757, 43766, 43766, 44005, 44005,
-	44008, 44008, 44013, 44013, 64286, 64286, 65024, 65039, 65056, 65071, 66045, 66045, 66272, 66272, 66422, 66426,
-	68097, 68099, 68101, 68102, 68108, 68111, 68152, 68154, 68159, 68159, 68325, 68326, 68900, 68903, 68969, 68973,
-	69291, 69292, 69370, 69375, 69446, 69456, 69506, 69509, 69633, 69633, 69688, 69702, 69744, 69744, 69747, 69748,
-	69759, 69761, 69811, 69814, 69817, 69818, 69826, 69826, 69888, 69890, 69927, 69931, 69933, 69940, 70003, 70003,
-	70016, 70017, 70070, 70078, 70089, 70092, 70095, 70095, 70191, 70193, 70196, 70196, 70198, 70199, 70206, 70206,
-	70209, 70209, 70367, 70367, 70371, 70378, 70400, 70401, 70459, 70460, 70464, 70464, 70502, 70508, 70512, 70516,
-	70587, 70592, 70606, 70606, 70608, 70608, 70610, 70610, 70625, 70626, 70712, 70719, 70722, 70724, 70726, 70726,
-	70750, 70750, 70835, 70840, 70842, 70842, 70847, 70848, 70850, 70851, 71090, 71093, 71100, 71101, 71103, 71104,
-	71132, 71133, 71219, 71226, 71229, 71229, 71231, 71232, 71339, 71339, 71341, 71341, 71344, 71349, 71351, 71351,
-	71453, 71453, 71455, 71455, 71458, 71461, 71463, 71467, 71727, 71735, 71737, 71738, 71995, 71996, 71998, 71998,
-	72003, 72003, 72148, 72151, 72154, 72155, 72160, 72160, 72193, 72202, 72243, 72248, 72251, 72254, 72263, 72263,
-	72273, 72278, 72281, 72283, 72330, 72342, 72344, 72345, 72544, 72544, 72546, 72548, 72550, 72550, 72752, 72758,
-	72760, 72765, 72767, 72767, 72850, 72871, 72874, 72880, 72882, 72883, 72885, 72886, 73009, 73014, 73018, 73018,
-	73020, 73021, 73023, 73029, 73031, 73031, 73104, 73105, 73109, 73109, 73111, 73111, 73459, 73460, 73472, 73473,
-	73526, 73530, 73536, 73536, 73538, 73538, 73562, 73562, 78912, 78912, 78919, 78933, 90398, 90409, 90413, 90415,
-	92912, 92916, 92976, 92982, 94031, 94031, 94095, 94098, 94180, 94180, 113821, 113822, 118528, 118573, 118576, 118598,
-	119143, 119145, 119163, 119170, 119173, 119179, 119210, 119213, 119362, 119364, 121344, 121398, 121403, 121452, 121461, 121461,
-	121476, 121476, 121499, 121503, 121505, 121519, 122880, 122886, 122888, 122904, 122907, 122913, 122915, 122916, 122918, 122922,
-	123023, 123023, 123184, 123190, 123566, 123566, 123628, 123631, 124140, 124143, 124398, 124399, 124643, 124643, 124646, 124646,
-	124654, 124655, 124661, 124661, 125136, 125142, 125252, 125258, 917760, 917999,
-}
-
-// tabOpenPunctuation holds the intervals of OPEN_PUNCTUATION as first, last pairs.
-var tabOpenPunctuation = []uint32{
-	40, 40, 91, 91, 123, 123, 3898, 3898, 3900, 3900, 5787, 5787, 8218, 8218, 8222, 8222,
-	8261, 8261, 8317, 8317, 8333, 8333, 8968, 8968, 8970, 8970, 9001, 9001, 10088, 10088, 10090, 10090,
-	10092, 10092, 10094, 10094, 10096, 10096, 10098, 10098, 10100, 10100, 10181, 10181, 10214, 10214, 10216, 10216,
-	10218, 10218, 10220, 10220, 10222, 10222, 10627, 10627, 10629, 10629, 10631, 10631, 10633, 10633, 10635, 10635,
-	10637, 10637, 10639, 10639, 10641, 10641, 10643, 10643, 10645, 10645, 10647, 10647, 10712, 10712, 10714, 10714,
-	10748, 10748, 11810, 11810, 11812, 11812, 11814, 11814, 11816, 11816, 11842, 11842, 11861, 11861, 11863, 11863,
-	11865, 11865, 11867, 11867, 12296, 12296, 12298, 12298, 12300, 12300, 12302, 12302, 12304, 12304, 12308, 12308,
-	12310, 12310, 12312, 12312, 12314, 12314, 12317, 12317, 64831, 64831, 65047, 65047, 65077, 65077, 65079, 65079,
-	65081, 65081, 65083, 65083, 65085, 65085, 65087, 65087, 65089, 65089, 65091, 65091, 65095, 65095, 65113, 65113,
-	65115, 65115, 65117, 65117, 65288, 65288, 65339, 65339, 65371, 65371, 65375, 65375, 65378, 65378,
-}
-
-// tabOtherLetter holds the intervals of OTHER_LETTER as first, last pairs.
-var tabOtherLetter = []uint32{
-	170, 170, 186, 186, 443, 443, 448, 451, 660, 661, 1488, 1514, 1519, 1522, 1568, 1599,
-	1601, 1610, 1646, 1647, 1649, 1747, 1749, 1749, 1774, 1775, 1786, 1788, 1791, 1791, 1808, 1808,
-	1810, 1839, 1869, 1957, 1969, 1969, 1994, 2026, 2048, 2069, 2112, 2136, 2144, 2154, 2160, 2183,
-	2185, 2191, 2208, 2248, 2308, 2361, 2365, 2365, 2384, 2384, 2392, 2401, 2418, 2432, 2437, 2444,
-	2447, 2448, 2451, 2472, 2474, 2480, 2482, 2482, 2486, 2489, 2493, 2493, 2510, 2510, 2524, 2525,
-	2527, 2529, 2544, 2545, 2556, 2556, 2565, 2570, 2575, 2576, 2579, 2600, 2602, 2608, 2610, 2611,
-	2613, 2614, 2616, 2617, 2649, 2652, 2654, 2654, 2674, 2676, 2693, 2701, 2703, 2705, 2707, 2728,
-	2730, 2736, 2738, 2739, 2741, 2745, 2749, 2749, 2768, 2768, 2784, 2785, 2809, 2809, 2821, 2828,
-	2831, 2832, 2835, 2856, 2858, 2864, 2866, 2867, 2869, 2873, 2877, 2877, 2908, 2909, 2911, 2913,
-	2929, 2929, 2947, 2947, 2949, 2954, 2958, 2960, 2962, 2965, 2969, 2970, 2972, 2972, 2974, 2975,
-	2979, 2980, 2984, 2986, 2990, 3001, 3024, 3024, 3077, 3084, 3086, 3088, 3090, 3112, 3114, 3129,
-	3133, 3133, 3160, 3162, 3164, 3165, 3168, 3169, 3200, 3200, 3205, 3212, 3214, 3216, 3218, 3240,
-	3242, 3251, 3253, 3257, 3261, 3261, 3292, 3294, 3296, 3297, 3313, 3314, 3332, 3340, 3342, 3344,
-	3346, 3386, 3389, 3389, 3406, 3406, 3412, 3414, 3423, 3425, 3450, 3455, 3461, 3478, 3482, 3505,
-	3507, 3515, 3517, 3517, 3520, 3526, 3585, 3632, 3634, 3635, 3648, 3653, 3713, 3714, 3716, 3716,
-	3718, 3722, 3724, 3747, 3749, 3749, 3751, 3760, 3762, 3763, 3773, 3773, 3776, 3780, 3804, 3807,
-	3840, 3840, 3904, 3911, 3913, 3948, 3976, 3980, 4096, 4138, 4159, 4159, 4176, 4181, 4186, 4189,
-	4193, 4193, 4197, 4198, 4206, 4208, 4213, 4225, 4238, 4238, 4352, 4680, 4682, 4685, 4688, 4694,
-	4696, 4696, 4698, 4701, 4704, 4744, 4746, 4749, 4752, 4784, 4786, 4789, 4792, 4798, 4800, 4800,
-	4802, 4805, 4808, 4822, 4824, 4880, 4882, 4885, 4888, 4954, 4992, 5007, 5121, 5740, 5743, 5759,
-	5761, 5786, 5792, 5866, 5873, 5880, 5888, 5905, 5919, 5937, 5952, 5969, 5984, 5996, 5998, 6000,
-	6016, 6067, 6108, 6108, 6176, 6210, 6212, 6264, 6272, 6276, 6279, 6312, 6314, 6314, 6320, 6389,
-	6400, 6430, 6480, 6509, 6512, 6516, 6528, 6571, 6576, 6601, 6656, 6678, 6688, 6740, 6917, 6963,
-	6981, 6988, 7043, 7072, 7086, 7087, 7098, 7141, 7168, 7203, 7245, 7247, 7258, 7287, 7401, 7404,
-	7406, 7411, 7413, 7414, 7418, 7418, 8501, 8504, 11568, 11623, 11648, 11670, 11680, 11686, 11688, 11694,
-	11696, 11702, 11704, 11710, 11712, 11718, 11720, 11726, 11728, 11734, 11736, 11742, 12294, 12294, 12348, 12348,
-	12353, 12438, 12447, 12447, 12449, 12538, 12543, 12543, 12549, 12591, 12593, 12686, 12704, 12735, 12784, 12799,
-	13312, 19903, 19968, 40980, 40982, 42124, 42192, 42231, 42240, 42507, 42512, 42527, 42538, 42539, 42606, 42606,
-	42656, 42725, 42895, 42895, 42999, 42999, 43003, 43009, 43011, 43013, 43015, 43018, 43020, 43042, 43072, 43123,
-	43138, 43187, 43250, 43255, 43259, 43259, 43261, 43262, 43274, 43301, 43312, 43334, 43360, 43388, 43396, 43442,
-	43488, 43492, 43495, 43503, 43514, 43518, 43520, 43560, 43584, 43586, 43588, 43595, 43616, 43631, 43633, 43638,
-	43642, 43642, 43646, 43695, 43697, 43697, 43701, 43702, 43705, 43709, 43712, 43712, 43714, 43714, 43739, 43740,
-	43744, 43754, 43762, 43762, 43777, 43782, 43785, 43790, 43793, 43798, 43808, 43814, 43816, 43822, 43968, 44002,
-	44032, 55203, 55216, 55238, 55243, 55291, 63744, 64109, 64112, 64217, 64285, 64285, 64287, 64296, 64298, 64310,
-	64312, 64316, 64318, 64318, 64320, 64321, 64323, 64324, 64326, 64433, 64467, 64829, 64848, 64911, 64914, 64967,
-	65008, 65019, 65136, 65140, 65142, 65276, 65382, 65391, 65393, 65437, 65440, 65470, 65474, 65479, 65482, 65487,
-	65490, 65495, 65498, 65500, 65536, 65547, 65549, 65574, 65576, 65594, 65596, 65597, 65599, 65613, 65616, 65629,
-	65664, 65786, 66176, 66204, 66208, 66256, 66304, 66335, 66349, 66368, 66370, 66377, 66384, 66421, 66432, 66461,
-	66464, 66499, 66504, 66511, 66640, 66717, 66816, 66855, 66864, 66915, 67008, 67059, 67072, 67382, 67392, 67413,
-	67424, 67431, 67584, 67589, 67592, 67592, 67594, 67637, 67639, 67640, 67644, 67644, 67647, 67669, 67680, 67702,
-	67712, 67742, 67808, 67826, 67828, 67829, 67840, 67861, 67872, 67897, 67904, 67929, 67968, 68023, 68030, 68031,
-	68096, 68096, 68112, 68115, 68117, 68119, 68121, 68149, 68192, 68220, 68224, 68252, 68288, 68295, 68297, 68324,
-	68352, 68405, 68416, 68437, 68448, 68466, 68480, 68497, 68608, 68680, 68864, 68899, 68938, 68941, 68943, 68943,
-	69248, 69289, 69296, 69297, 69314, 69316, 69318, 69319, 69376, 69404, 69415, 69415, 69424, 69445, 69488, 69505,
-	69552, 69572, 69600, 69622, 69635, 69687, 69745, 69746, 69749, 69749, 69763, 69807, 69840, 69864, 69891, 69926,
-	69956, 69956, 69959, 69959, 69968, 70002, 70006, 70006, 70019, 70066, 70081, 70084, 70106, 70106, 70108, 70108,
-	70144, 70161, 70163, 70187, 70207, 70208, 70272, 70278, 70280, 70280, 70282, 70285, 70287, 70301, 70303, 70312,
-	70320, 70366, 70405, 70412, 70415, 70416, 70419, 70440, 70442, 70448, 70450, 70451, 70453, 70457, 70461, 70461,
-	70480, 70480, 70493, 70497, 70528, 70537, 70539, 70539, 70542, 70542, 70544, 70581, 70583, 70583, 70609, 70609,
-	70611, 70611, 70656, 70708, 70727, 70730, 70751, 70753, 70784, 70831, 70852, 70853, 70855, 70855, 71040, 71086,
-	71128, 71131, 71168, 71215, 71236, 71236, 71296, 71338, 71352, 71352, 71424, 71450, 71488, 71494, 71680, 71723,
-	71935, 71942, 71945, 71945, 71948, 71955, 71957, 71958, 71960, 71983, 71999, 71999, 72001, 72001, 72096, 72103,
-	72106, 72144, 72161, 72161, 72163, 72163, 72192, 72192, 72203, 72242, 72250, 72250, 72272, 72272, 72284, 72329,
-	72349, 72349, 72368, 72440, 72640, 72672, 72704, 72712, 72714, 72750, 72768, 72768, 72818, 72847, 72960, 72966,
-	72968, 72969, 72971, 73008, 73030, 73030, 73056, 73061, 73063, 73064, 73066, 73097, 73112, 73112, 73136, 73176,
-	73178, 73179, 73440, 73458, 73474, 73474, 73476, 73488, 73490, 73523, 73648, 73648, 73728, 74649, 74880, 75075,
-	77712, 77808, 77824, 78895, 78913, 78918, 78944, 82938, 82944, 83526, 90368, 90397, 92160, 92728, 92736, 92766,
-	92784, 92862, 92880, 92909, 92928, 92975, 93027, 93047, 93053, 93071, 93507, 93546, 93952, 94026, 94032, 94032,
-	94208, 101589, 101631, 101662, 101760, 101874, 110592, 110882, 110898, 110898, 110928, 110930, 110933, 110933, 110948, 110951,
-	110960, 111355, 113664, 113770, 113776, 113788, 113792, 113800, 113808, 113817, 122634, 122634, 123136, 123180, 123214, 123214,
-	123536, 123565, 123584, 123627, 124112, 124138, 124368, 124397, 124400, 124400, 124608, 124638, 124640, 124642, 124644, 124645,
-	124647, 124653, 124656, 124660, 124670, 124670, 124896, 124902, 124904, 124907, 124909, 124910, 124912, 124926, 124928, 125124,
-	126464, 126467, 126469, 126495, 126497, 126498, 126500, 126500, 126503, 126503, 126505, 126514, 126516, 126519, 126521, 126521,
-	126523, 126523, 126530, 126530, 126535, 126535, 126537, 126537, 126539, 126539, 126541, 126543, 126545, 126546, 126548, 126548,
-	126551, 126551, 126553, 126553, 126555, 126555, 126557, 126557, 126559, 126559, 126561, 126562, 126564, 126564, 126567, 126570,
-	126572, 126578, 126580, 126583, 126585, 126588, 126590, 126590, 126592, 126601, 126603, 126619, 126625, 126627, 126629, 126633,
-	126635, 126651, 131072, 173791, 173824, 178205, 178208, 183981, 183984, 191456, 191472, 192093, 194560, 195101, 196608, 201546,
-	201552, 210041,
-}
-
-// tabOtherNumber holds the intervals of OTHER_NUMBER as first, last pairs.
-var tabOtherNumber = []uint32{
-	178, 179, 185, 185, 188, 190, 2548, 2553, 2930, 2935, 3056, 3058, 3192, 3198, 3416, 3422,
-	3440, 3448, 3882, 3891, 4969, 4988, 6128, 6137, 6618, 6618, 8304, 8304, 8308, 8313, 8320, 8329,
-	8528, 8543, 8585, 8585, 9312, 9371, 9450, 9471, 10102, 10131, 11517, 11517, 12690, 12693, 12832, 12841,
-	12872, 12879, 12881, 12895, 12928, 12937, 12977, 12991, 43056, 43061, 65799, 65843, 65909, 65912, 65930, 65931,
-	66273, 66299, 66336, 66339, 67672, 67679, 67705, 67711, 67751, 67759, 67835, 67839, 67862, 67867, 68028, 68029,
-	68032, 68047, 68050, 68095, 68160, 68168, 68221, 68222, 68253, 68255, 68331, 68335, 68440, 68447, 68472, 68479,
-	68521, 68527, 68858, 68863, 69216, 69246, 69405, 69414, 69457, 69460, 69573, 69579, 69714, 69733, 70113, 70132,
-	71482, 71483, 71914, 71922, 72794, 72812, 73664, 73684, 93019, 93025, 93824, 93846, 119488, 119507, 119520, 119539,
-	119648, 119672, 125127, 125135, 126065, 126123, 126125, 126127, 126129, 126132, 126209, 126253, 126255, 126269, 127232, 127244,
-}
-
-// tabOtherPunctuation holds the intervals of OTHER_PUNCTUATION as first, last pairs.
-var tabOtherPunctuation = []uint32{
-	33, 35, 37, 39, 42, 42, 44, 44, 46, 47, 58, 59, 63, 64, 92, 92,
-	161, 161, 167, 167, 182, 183, 191, 191, 894, 894, 903, 903, 1370, 1375, 1417, 1417,
-	1472, 1472, 1475, 1475, 1478, 1478, 1523, 1524, 1545, 1546, 1548, 1549, 1563, 1563, 1565, 1567,
-	1642, 1645, 1748, 1748, 1792, 1805, 2039, 2041, 2096, 2110, 2142, 2142, 2404, 2405, 2416, 2416,
-	2557, 2557, 2678, 2678, 2800, 2800, 3191, 3191, 3204, 3204, 3572, 3572, 3663, 3663, 3674, 3675,
-	3844, 3858, 3860, 3860, 3973, 3973, 4048, 4052, 4057, 4058, 4170, 4175, 4347, 4347, 4960, 4968,
-	5742, 5742, 5867, 5869, 5941, 5942, 6100, 6102, 6104, 6106, 6144, 6149, 6151, 6154, 6468, 6469,
-	6686, 6687, 6816, 6822, 6824, 6829, 6990, 6991, 7002, 7008, 7037, 7039, 7164, 7167, 7227, 7231,
-	7294, 7295, 7360, 7367, 7379, 7379, 8214, 8215, 8224, 8231, 8240, 8248, 8251, 8254, 8257, 8259,
-	8263, 8273, 8275, 8275, 8277, 8286, 11513, 11516, 11518, 11519, 11632, 11632, 11776, 11777, 11782, 11784,
-	11787, 11787, 11790, 11798, 11800, 11801, 11803, 11803, 11806, 11807, 11818, 11822, 11824, 11833, 11836, 11839,
-	11841, 11841, 11843, 11855, 11858, 11860, 12289, 12291, 12349, 12349, 12539, 12539, 42238, 42239, 42509, 42511,
-	42611, 42611, 42622, 42622, 42738, 42743, 43124, 43127, 43214, 43215, 43256, 43258, 43260, 43260, 43310, 43311,
-	43359, 43359, 43457, 43469, 43486, 43487, 43612, 43615, 43742, 43743, 43760, 43761, 44011, 44011, 65040, 65046,
-	65049, 65049, 65072, 65072, 65093, 65094, 65097, 65100, 65104, 65106, 65108, 65111, 65119, 65121, 65128, 65128,
-	65130, 65131, 65281, 65283, 65285, 65287, 65290, 65290, 65292, 65292, 65294, 65295, 65306, 65307, 65311, 65312,
-	65340, 65340, 65377, 65377, 65380, 65381, 65792, 65794, 66463, 66463, 66512, 66512, 66927, 66927, 67671, 67671,
-	67871, 67871, 67903, 67903, 68176, 68184, 68223, 68223, 68336, 68342, 68409, 68415, 68505, 68508, 69328, 69328,
-	69461, 69465, 69510, 69513, 69703, 69709, 69819, 69820, 69822, 69825, 69952, 69955, 70004, 70005, 70085, 70088,
-	70093, 70093, 70107, 70107, 70109, 70111, 70200, 70205, 70313, 70313, 70612, 70613, 70615, 70616, 70731, 70735,
-	70746, 70747, 70749, 70749, 70854, 70854, 71105, 71127, 71233, 71235, 71264, 71276, 71353, 71353, 71484, 71486,
-	71739, 71739, 72004, 72006, 72162, 72162, 72255, 72262, 72346, 72348, 72350, 72354, 72448, 72457, 72673, 72673,
-	72769, 72773, 72816, 72817, 73463, 73464, 73539, 73551, 73727, 73727, 74864, 74868, 77809, 77810, 92782, 92783,
-	92917, 92917, 92983, 92987, 92996, 92996, 93549, 93551, 93847, 93850, 94178, 94178, 113823, 113823, 121479, 121483,
-	124415, 124415, 125278, 125279,
-}
-
-// tabOtherSymbol holds the intervals of OTHER_SYMBOL as first, last pairs.
-var tabOtherSymbol = []uint32{
-	166, 166, 169, 169, 174, 174, 176, 176, 1154, 1154, 1421, 1422, 1550, 1551, 1758, 1758,
-	1769, 1769, 1789, 1790, 2038, 2038, 2554, 2554, 2928, 2928, 3059, 3064, 3066, 3066, 3199, 3199,
-	3407, 3407, 3449, 3449, 3841, 3843, 3859, 3859, 3861, 3863, 3866, 3871, 3892, 3892, 3894, 3894,
-	3896, 3896, 4030, 4037, 4039, 4044, 4046, 4047, 4053, 4056, 4254, 4255, 5008, 5017, 5741, 5741,
-	6464, 6464, 6622, 6655, 7009, 7018, 7028, 7036, 8448, 8449, 8451, 8454, 8456, 8457, 8468, 8468,
-	8470, 8471, 8478, 8483, 8485, 8485, 8487, 8487, 8489, 8489, 8494, 8494, 8506, 8507, 8522, 8522,
-	8524, 8525, 8527, 8527, 8586, 8587, 8597, 8601, 8604, 8607, 8609, 8610, 8612, 8613, 8615, 8621,
-	8623, 8653, 8656, 8657, 8659, 8659, 8661, 8691, 8960, 8967, 8972, 8991, 8994, 9000, 9003, 9083,
-	9085, 9114, 9140, 9179, 9186, 9257, 9280, 9290, 9372, 9449, 9472, 9654, 9656, 9664, 9666, 9719,
-	9728, 9838, 9840, 10087, 10132, 10175, 10240, 10495, 11008, 11055, 11077, 11078, 11085, 11123, 11126, 11263,
-	11493, 11498, 11856, 11857, 11904, 11929, 11931, 12019, 12032, 12245, 12272, 12287, 12292, 12292, 12306, 12307,
-	12320, 12320, 12342, 12343, 12350, 12351, 12688, 12689, 12694, 12703, 12736, 12773, 12783, 12783, 12800, 12830,
-	12842, 12871, 12880, 12880, 12896, 12927, 12938, 12976, 12992, 13311, 19904, 19967, 42128, 42182, 43048, 43051,
-	43062, 43063, 43065, 43065, 43639, 43641, 64451, 64466, 64832, 64847, 64912, 64913, 64968, 64975, 65021, 65023,
-	65508, 65508, 65512, 65512, 65517, 65518, 65532, 65533, 65847, 65855, 65913, 65929, 65932, 65934, 65936, 65948,
-	65952, 65952, 66000, 66044, 67703, 67704, 68296, 68296, 69329, 69336, 71487, 71487, 73685, 73692, 73697, 73713,
-	92988, 92991, 92997, 92997, 113820, 113820, 117760, 117999, 118010, 118012, 118016, 118451, 118458, 118480, 118496, 118511,
-	118608, 118723, 118784, 119029, 119040, 119078, 119081, 119140, 119146, 119148, 119171, 119172, 119180, 119209, 119214, 119274,
-	119296, 119361, 119365, 119365, 119552, 119638, 120832, 121343, 121399, 121402, 121453, 121460, 121462, 121475, 121477, 121478,
-	123215, 123215, 126124, 126124, 126254, 126254, 126976, 127019, 127024, 127123, 127136, 127150, 127153, 127167, 127169, 127183,
-	127185, 127221, 127245, 127405, 127462, 127490, 127504, 127547, 127552, 127560, 127568, 127569, 127584, 127589, 127744, 127994,
-	128000, 128728, 128732, 128748, 128752, 128764, 128768, 128985, 128992, 129003, 129008, 129008, 129024, 129035, 129040, 129095,
-	129104, 129113, 129120, 129159, 129168, 129197, 129200, 129211, 129216, 129217, 129280, 129623, 129632, 129645, 129648, 129660,
-	129664, 129674, 129678, 129734, 129736, 129736, 129741, 129756, 129759, 129770, 129775, 129784, 129792, 129938, 129940, 130031,
-	130042, 130042,
-}
-
-// tabParagraphSeparator holds the intervals of PARAGRAPH_SEPARATOR as first, last pairs.
-var tabParagraphSeparator = []uint32{
-	8233, 8233,
-}
-
-// tabPrivateUse holds the intervals of PRIVATE_USE as first, last pairs.
-var tabPrivateUse = []uint32{
-	57344, 63743, 983040, 1048573, 1048576, 1114109,
-}
-
-// tabSpaceSeparator holds the intervals of SPACE_SEPARATOR as first, last pairs.
-var tabSpaceSeparator = []uint32{
-	32, 32, 160, 160, 5760, 5760, 8192, 8202, 8239, 8239, 8287, 8287, 12288, 12288,
-}
-
-// tabSpacingMark holds the intervals of SPACING_MARK as first, last pairs.
-var tabSpacingMark = []uint32{
-	2307, 2307, 2363, 2363, 2366, 2368, 2377, 2380, 2382, 2383, 2434, 2435, 2494, 2496, 2503, 2504,
-	2507, 2508, 2519, 2519, 2563, 2563, 2622, 2624, 2691, 2691, 2750, 2752, 2761, 2761, 2763, 2764,
-	2818, 2819, 2878, 2878, 2880, 2880, 2887, 2888, 2891, 2892, 2903, 2903, 3006, 3007, 3009, 3010,
-	3014, 3016, 3018, 3020, 3031, 3031, 3073, 3075, 3137, 3140, 3202, 3203, 3262, 3262, 3264, 3268,
-	3271, 3272, 3274, 3275, 3285, 3286, 3315, 3315, 3330, 3331, 3390, 3392, 3398, 3400, 3402, 3404,
-	3415, 3415, 3458, 3459, 3535, 3537, 3544, 3551, 3570, 3571, 3902, 3903, 3967, 3967, 4139, 4140,
-	4145, 4145, 4152, 4152, 4155, 4156, 4182, 4183, 4194, 4196, 4199, 4205, 4227, 4228, 4231, 4236,
-	4239, 4239, 4250, 4252, 5909, 5909, 5940, 5940, 6070, 6070, 6078, 6085, 6087, 6088, 6435, 6438,
-	6441, 6443, 6448, 6449, 6451, 6456, 6681, 6682, 6741, 6741, 6743, 6743, 6753, 6753, 6755, 6756,
-	6765, 6770, 6916, 6916, 6965, 6965, 6971, 6971, 6973, 6977, 6979, 6980, 7042, 7042, 7073, 7073,
-	7078, 7079, 7082, 7082, 7143, 7143, 7146, 7148, 7150, 7150, 7154, 7155, 7204, 7211, 7220, 7221,
-	7393, 7393, 7415, 7415, 12334, 12335, 43043, 43044, 43047, 43047, 43136, 43137, 43188, 43203, 43346, 43347,
-	43395, 43395, 43444, 43445, 43450, 43451, 43454, 43456, 43567, 43568, 43571, 43572, 43597, 43597, 43643, 43643,
-	43645, 43645, 43755, 43755, 43758, 43759, 43765, 43765, 44003, 44004, 44006, 44007, 44009, 44010, 44012, 44012,
-	69632, 69632, 69634, 69634, 69762, 69762, 69808, 69810, 69815, 69816, 69932, 69932, 69957, 69958, 70018, 70018,
-	70067, 70069, 70079, 70080, 70094, 70094, 70188, 70190, 70194, 70195, 70197, 70197, 70368, 70370, 70402, 70403,
-	70462, 70463, 70465, 70468, 70471, 70472, 70475, 70477, 70487, 70487, 70498, 70499, 70584, 70586, 70594, 70594,
-	70597, 70597, 70599, 70602, 70604, 70605, 70607, 70607, 70709, 70711, 70720, 70721, 70725, 70725, 70832, 70834,
-	70841, 70841, 70843, 70846, 70849, 70849, 71087, 71089, 71096, 71099, 71102, 71102, 71216, 71218, 71227, 71228,
-	71230, 71230, 71340, 71340, 71342, 71343, 71350, 71350, 71454, 71454, 71456, 71457, 71462, 71462, 71724, 71726,
-	71736, 71736, 71984, 71989, 71991, 71992, 71997, 71997, 72000, 72000, 72002, 72002, 72145, 72147, 72156, 72159,
-	72164, 72164, 72249, 72249, 72279, 72280, 72343, 72343, 72545, 72545, 72549, 72549, 72551, 72551, 72751, 72751,
-	72766, 72766, 72873, 72873, 72881, 72881, 72884, 72884, 73098, 73102, 73107, 73108, 73110, 73110, 73461, 73462,
-	73475, 73475, 73524, 73525, 73534, 73535, 73537, 73537, 90410, 90412, 94033, 94087, 94192, 94193, 119141, 119142,
-	119149, 119154,
-}
-
-// tabSurrogate holds the intervals of SURROGATE as first, last pairs.
-var tabSurrogate = []uint32{
-	55296, 57343,
-}
-
-// tabTitlecaseLetter holds the intervals of TITLECASE_LETTER as first, last pairs.
-var tabTitlecaseLetter = []uint32{
-	453, 453, 456, 456, 459, 459, 498, 498, 8072, 8079, 8088, 8095, 8104, 8111, 8124, 8124,
-	8140, 8140, 8188, 8188,
-}
-
-// tabUnassigned holds the intervals of UNASSIGNED as first, last pairs.
-var tabUnassigned = []uint32{
-	888, 889, 896, 899, 907, 907, 909, 909, 930, 930, 1328, 1328, 1367, 1368, 1419, 1420,
-	1424, 1424, 1480, 1487, 1515, 1518, 1525, 1535, 1806, 1806, 1867, 1868, 1970, 1983, 2043, 2044,
-	2094, 2095, 2111, 2111, 2140, 2141, 2143, 2143, 2155, 2159, 2194, 2198, 2436, 2436, 2445, 2446,
-	2449, 2450, 2473, 2473, 2481, 2481, 2483, 2485, 2490, 2491, 2501, 2502, 2505, 2506, 2511, 2518,
-	2520, 2523, 2526, 2526, 2532, 2533, 2559, 2560, 2564, 2564, 2571, 2574, 2577, 2578, 2601, 2601,
-	2609, 2609, 2612, 2612, 2615, 2615, 2618, 2619, 2621, 2621, 2627, 2630, 2633, 2634, 2638, 2640,
-	2642, 2648, 2653, 2653, 2655, 2661, 2679, 2688, 2692, 2692, 2702, 2702, 2706, 2706, 2729, 2729,
-	2737, 2737, 2740, 2740, 2746, 2747, 2758, 2758, 2762, 2762, 2766, 2767, 2769, 2783, 2788, 2789,
-	2802, 2808, 2816, 2816, 2820, 2820, 2829, 2830, 2833, 2834, 2857, 2857, 2865, 2865, 2868, 2868,
-	2874, 2875, 2885, 2886, 2889, 2890, 2894, 2900, 2904, 2907, 2910, 2910, 2916, 2917, 2936, 2945,
-	2948, 2948, 2955, 2957, 2961, 2961, 2966, 2968, 2971, 2971, 2973, 2973, 2976, 2978, 2981, 2983,
-	2987, 2989, 3002, 3005, 3011, 3013, 3017, 3017, 3022, 3023, 3025, 3030, 3032, 3045, 3067, 3071,
-	3085, 3085, 3089, 3089, 3113, 3113, 3130, 3131, 3141, 3141, 3145, 3145, 3150, 3156, 3159, 3159,
-	3163, 3163, 3166, 3167, 3172, 3173, 3184, 3190, 3213, 3213, 3217, 3217, 3241, 3241, 3252, 3252,
-	3258, 3259, 3269, 3269, 3273, 3273, 3278, 3284, 3287, 3291, 3295, 3295, 3300, 3301, 3312, 3312,
-	3316, 3327, 3341, 3341, 3345, 3345, 3397, 3397, 3401, 3401, 3408, 3411, 3428, 3429, 3456, 3456,
-	3460, 3460, 3479, 3481, 3506, 3506, 3516, 3516, 3518, 3519, 3527, 3529, 3531, 3534, 3541, 3541,
-	3543, 3543, 3552, 3557, 3568, 3569, 3573, 3584, 3643, 3646, 3676, 3712, 3715, 3715, 3717, 3717,
-	3723, 3723, 3748, 3748, 3750, 3750, 3774, 3775, 3781, 3781, 3783, 3783, 3791, 3791, 3802, 3803,
-	3808, 3839, 3912, 3912, 3949, 3952, 3992, 3992, 4029, 4029, 4045, 4045, 4059, 4095, 4294, 4294,
-	4296, 4300, 4302, 4303, 4681, 4681, 4686, 4687, 4695, 4695, 4697, 4697, 4702, 4703, 4745, 4745,
-	4750, 4751, 4785, 4785, 4790, 4791, 4799, 4799, 4801, 4801, 4806, 4807, 4823, 4823, 4881, 4881,
-	4886, 4887, 4955, 4956, 4989, 4991, 5018, 5023, 5110, 5111, 5118, 5119, 5789, 5791, 5881, 5887,
-	5910, 5918, 5943, 5951, 5972, 5983, 5997, 5997, 6001, 6001, 6004, 6015, 6110, 6111, 6122, 6127,
-	6138, 6143, 6170, 6175, 6265, 6271, 6315, 6319, 6390, 6399, 6431, 6431, 6444, 6447, 6460, 6463,
-	6465, 6467, 6510, 6511, 6517, 6527, 6572, 6575, 6602, 6607, 6619, 6621, 6684, 6685, 6751, 6751,
-	6781, 6782, 6794, 6799, 6810, 6815, 6830, 6831, 6878, 6879, 6892, 6911, 6989, 6989, 7156, 7163,
-	7224, 7226, 7242, 7244, 7307, 7311, 7355, 7356, 7368, 7375, 7419, 7423, 7958, 7959, 7966, 7967,
-	8006, 8007, 8014, 8015, 8024, 8024, 8026, 8026, 8028, 8028, 8030, 8030, 8062, 8063, 8117, 8117,
-	8133, 8133, 8148, 8149, 8156, 8156, 8176, 8177, 8181, 8181, 8191, 8191, 8293, 8293, 8306, 8307,
-	8335, 8335, 8349, 8351, 8386, 8399, 8433, 8447, 8588, 8591, 9258, 9279, 9291, 9311, 11124, 11125,
-	11508, 11512, 11558, 11558, 11560, 11564, 11566, 11567, 11624, 11630, 11633, 11646, 11671, 11679, 11687, 11687,
-	11695, 11695, 11703, 11703, 11711, 11711, 11719, 11719, 11727, 11727, 11735, 11735, 11743, 11743, 11870, 11903,
-	11930, 11930, 12020, 12031, 12246, 12271, 12352, 12352, 12439, 12440, 12544, 12548, 12592, 12592, 12687, 12687,
-	12774, 12782, 12831, 12831, 42125, 42127, 42183, 42191, 42540, 42559, 42744, 42751, 42973, 42992, 43053, 43055,
-	43066, 43071, 43128, 43135, 43206, 43213, 43226, 43231, 43348, 43358, 43389, 43391, 43470, 43470, 43482, 43485,
-	43519, 43519, 43575, 43583, 43598, 43599, 43610, 43611, 43715, 43738, 43767, 43776, 43783, 43784, 43791, 43792,
-	43799, 43807, 43815, 43815, 43823, 43823, 43884, 43887, 44014, 44015, 44026, 44031, 55204, 55215, 55239, 55242,
-	55292, 55295, 64110, 64111, 64218, 64255, 64263, 64274, 64280, 64284, 64311, 64311, 64317, 64317, 64319, 64319,
-	64322, 64322, 64325, 64325, 64976, 65007, 65050, 65055, 65107, 65107, 65127, 65127, 65132, 65135, 65141, 65141,
-	65277, 65278, 65280, 65280, 65471, 65473, 65480, 65481, 65488, 65489, 65496, 65497, 65501, 65503, 65511, 65511,
-	65519, 65528, 65534, 65535, 65548, 65548, 65575, 65575, 65595, 65595, 65598, 65598, 65614, 65615, 65630, 65663,
-	65787, 65791, 65795, 65798, 65844, 65846, 65935, 65935, 65949, 65951, 65953, 65999, 66046, 66175, 66205, 66207,
-	66257, 66271, 66300, 66303, 66340, 66348, 66379, 66383, 66427, 66431, 66462, 66462, 66500, 66503, 66518, 66559,
-	66718, 66719, 66730, 66735, 66772, 66775, 66812, 66815, 66856, 66863, 66916, 66926, 66939, 66939, 66955, 66955,
-	66963, 66963, 66966, 66966, 66978, 66978, 66994, 66994, 67002, 67002, 67005, 67007, 67060, 67071, 67383, 67391,
-	67414, 67423, 67432, 67455, 67462, 67462, 67505, 67505, 67515, 67583, 67590, 67591, 67593, 67593, 67638, 67638,
-	67641, 67643, 67645, 67646, 67670, 67670, 67743, 67750, 67760, 67807, 67827, 67827, 67830, 67834, 67868, 67870,
-	67898, 67902, 67930, 67967, 68024, 68027, 68048, 68049, 68100, 68100, 68103, 68107, 68116, 68116, 68120, 68120,
-	68150, 68151, 68155, 68158, 68169, 68175, 68185, 68191, 68256, 68287, 68327, 68330, 68343, 68351, 68406, 68408,
-	68438, 68439, 68467, 68471, 68498, 68504, 68509, 68520, 68528, 68607, 68681, 68735, 68787, 68799, 68851, 68857,
-	68904, 68911, 68922, 68927, 68966, 68968, 68998, 69005, 69008, 69215, 69247, 69247, 69290, 69290, 69294, 69295,
-	69298, 69313, 69320, 69327, 69337, 69369, 69416, 69423, 69466, 69487, 69514, 69551, 69580, 69599, 69623, 69631,
-	69710, 69713, 69750, 69758, 69827, 69836, 69838, 69839, 69865, 69871, 69882, 69887, 69941, 69941, 69960, 69967,
-	70007, 70015, 70112, 70112, 70133, 70143, 70162, 70162, 70210, 70271, 70279, 70279, 70281, 70281, 70286, 70286,
-	70302, 70302, 70314, 70319, 70379, 70383, 70394, 70399, 70404, 70404, 70413, 70414, 70417, 70418, 70441, 70441,
-	70449, 70449, 70452, 70452, 70458, 70458, 70469, 70470, 70473, 70474, 70478, 70479, 70481, 70486, 70488, 70492,
-	70500, 70501, 70509, 70511, 70517, 70527, 70538, 70538, 70540, 70541, 70543, 70543, 70582, 70582, 70593, 70593,
-	70595, 70596, 70598, 70598, 70603, 70603, 70614, 70614, 70617, 70624, 70627, 70655, 70748, 70748, 70754, 70783,
-	70856, 70863, 70874, 71039, 71094, 71095, 71134, 71167, 71237, 71247, 71258, 71263, 71277, 71295, 71354, 71359,
-	71370, 71375, 71396, 71423, 71451, 71452, 71468, 71471, 71495, 71679, 71740, 71839, 71923, 71934, 71943, 71944,
-	71946, 71947, 71956, 71956, 71959, 71959, 71990, 71990, 71993, 71994, 72007, 72015, 72026, 72095, 72104, 72105,
-	72152, 72153, 72165, 72191, 72264, 72271, 72355, 72367, 72441, 72447, 72458, 72543, 72552, 72639, 72674, 72687,
-	72698, 72703, 72713, 72713, 72759, 72759, 72774, 72783, 72813, 72815, 72848, 72849, 72872, 72872, 72887, 72959,
-	72967, 72967, 72970, 72970, 73015, 73017, 73019, 73019, 73022, 73022, 73032, 73039, 73050, 73055, 73062, 73062,
-	73065, 73065, 73103, 73103, 73106, 73106, 73113, 73119, 73130, 73135, 73180, 73183, 73194, 73439, 73465, 73471,
-	73489, 73489, 73531, 73533, 73563, 73647, 73649, 73663, 73714, 73726, 74650, 74751, 74863, 74863, 74869, 74879,
-	75076, 77711, 77811, 77823, 78934, 78943, 82939, 82943, 83527, 90367, 90426, 92159, 92729, 92735, 92767, 92767,
-	92778, 92781, 92863, 92863, 92874, 92879, 92910, 92911, 92918, 92927, 92998, 93007, 93018, 93018, 93026, 93026,
-	93048, 93052, 93072, 93503, 93562, 93759, 93851, 93855, 93881, 93882, 93908, 93951, 94027, 94030, 94088, 94094,
-	94112, 94175, 94181, 94191, 94199, 94207, 101590, 101630, 101663, 101759, 101875, 110575, 110580, 110580, 110588, 110588,
-	110591, 110591, 110883, 110897, 110899, 110927, 110931, 110932, 110934, 110947, 110952, 110959, 111356, 113663, 113771, 113775,
-	113789, 113791, 113801, 113807, 113818, 113819, 113828, 117759, 118013, 118015, 118452, 118457, 118481, 118495, 118513, 118527,
-	118574, 118575, 118599, 118607, 118724, 118783, 119030, 119039, 119079, 119080, 119275, 119295, 119366, 119487, 119508, 119519,
-	119540, 119551, 119639, 119647, 119673, 119807, 119893, 119893, 119965, 119965, 119968, 119969, 119971, 119972, 119975, 119976,
-	119981, 119981, 119994, 119994, 119996, 119996, 120004, 120004, 120070, 120070, 120075, 120076, 120085, 120085, 120093, 120093,
-	120122, 120122, 120127, 120127, 120133, 120133, 120135, 120137, 120145, 120145, 120486, 120487, 120780, 120781, 121484, 121498,
-	121504, 121504, 121520, 122623, 122655, 122660, 122667, 122879, 122887, 122887, 122905, 122906, 122914, 122914, 122917, 122917,
-	122923, 122927, 122990, 123022, 123024, 123135, 123181, 123183, 123198, 123199, 123210, 123213, 123216, 123535, 123567, 123583,
-	123642, 123646, 123648, 124111, 124154, 124367, 124411, 124414, 124416, 124607, 124639, 124639, 124662, 124669, 124672, 124895,
-	124903, 124903, 124908, 124908, 124911, 124911, 124927, 124927, 125125, 125126, 125143, 125183, 125260, 125263, 125274, 125277,
-	125280, 126064, 126133, 126208, 126270, 126463, 126468, 126468, 126496, 126496, 126499, 126499, 126501, 126502, 126504, 126504,
-	126515, 126515, 126520, 126520, 126522, 126522, 126524, 126529, 126531, 126534, 126536, 126536, 126538, 126538, 126540, 126540,
-	126544, 126544, 126547, 126547, 126549, 126550, 126552, 126552, 126554, 126554, 126556, 126556, 126558, 126558, 126560, 126560,
-	126563, 126563, 126565, 126566, 126571, 126571, 126579, 126579, 126584, 126584, 126589, 126589, 126591, 126591, 126602, 126602,
-	126620, 126624, 126628, 126628, 126634, 126634, 126652, 126703, 126706, 126975, 127020, 127023, 127124, 127135, 127151, 127152,
-	127168, 127168, 127184, 127184, 127222, 127231, 127406, 127461, 127491, 127503, 127548, 127551, 127561, 127567, 127570, 127583,
-	127590, 127743, 128729, 128731, 128749, 128751, 128765, 128767, 128986, 128991, 129004, 129007, 129009, 129023, 129036, 129039,
-	129096, 129103, 129114, 129119, 129160, 129167, 129198, 129199, 129212, 129215, 129218, 129231, 129241, 129279, 129624, 129631,
-	129646, 129647, 129661, 129663, 129675, 129677, 129735, 129735, 129737, 129740, 129757, 129758, 129771, 129774, 129785, 129791,
-	129939, 129939, 130043, 131071, 173792, 173823, 178206, 178207, 183982, 183983, 191457, 191471, 192094, 194559, 195102, 196607,
-	201547, 201551, 210042, 917504, 917506, 917535, 917632, 917759, 918000, 983039, 1048574, 1048575, 1114110, 1114111,
-}
-
-// tabUppercaseLetter holds the intervals of UPPERCASE_LETTER as first, last pairs.
-var tabUppercaseLetter = []uint32{
-	65, 90, 192, 214, 216, 222, 256, 256, 258, 258, 260, 260, 262, 262, 264, 264,
-	266, 266, 268, 268, 270, 270, 272, 272, 274, 274, 276, 276, 278, 278, 280, 280,
-	282, 282, 284, 284, 286, 286, 288, 288, 290, 290, 292, 292, 294, 294, 296, 296,
-	298, 298, 300, 300, 302, 302, 304, 304, 306, 306, 308, 308, 310, 310, 313, 313,
-	315, 315, 317, 317, 319, 319, 321, 321, 323, 323, 325, 325, 327, 327, 330, 330,
-	332, 332, 334, 334, 336, 336, 338, 338, 340, 340, 342, 342, 344, 344, 346, 346,
-	348, 348, 350, 350, 352, 352, 354, 354, 356, 356, 358, 358, 360, 360, 362, 362,
-	364, 364, 366, 366, 368, 368, 370, 370, 372, 372, 374, 374, 376, 377, 379, 379,
-	381, 381, 385, 386, 388, 388, 390, 391, 393, 395, 398, 401, 403, 404, 406, 408,
-	412, 413, 415, 416, 418, 418, 420, 420, 422, 423, 425, 425, 428, 428, 430, 431,
-	433, 435, 437, 437, 439, 440, 444, 444, 452, 452, 455, 455, 458, 458, 461, 461,
-	463, 463, 465, 465, 467, 467, 469, 469, 471, 471, 473, 473, 475, 475, 478, 478,
-	480, 480, 482, 482, 484, 484, 486, 486, 488, 488, 490, 490, 492, 492, 494, 494,
-	497, 497, 500, 500, 502, 504, 506, 506, 508, 508, 510, 510, 512, 512, 514, 514,
-	516, 516, 518, 518, 520, 520, 522, 522, 524, 524, 526, 526, 528, 528, 530, 530,
-	532, 532, 534, 534, 536, 536, 538, 538, 540, 540, 542, 542, 544, 544, 546, 546,
-	548, 548, 550, 550, 552, 552, 554, 554, 556, 556, 558, 558, 560, 560, 562, 562,
-	570, 571, 573, 574, 577, 577, 579, 582, 584, 584, 586, 586, 588, 588, 590, 590,
-	880, 880, 882, 882, 886, 886, 895, 895, 902, 902, 904, 906, 908, 908, 910, 911,
-	913, 929, 931, 939, 975, 975, 978, 980, 984, 984, 986, 986, 988, 988, 990, 990,
-	992, 992, 994, 994, 996, 996, 998, 998, 1000, 1000, 1002, 1002, 1004, 1004, 1006, 1006,
-	1012, 1012, 1015, 1015, 1017, 1018, 1021, 1071, 1120, 1120, 1122, 1122, 1124, 1124, 1126, 1126,
-	1128, 1128, 1130, 1130, 1132, 1132, 1134, 1134, 1136, 1136, 1138, 1138, 1140, 1140, 1142, 1142,
-	1144, 1144, 1146, 1146, 1148, 1148, 1150, 1150, 1152, 1152, 1162, 1162, 1164, 1164, 1166, 1166,
-	1168, 1168, 1170, 1170, 1172, 1172, 1174, 1174, 1176, 1176, 1178, 1178, 1180, 1180, 1182, 1182,
-	1184, 1184, 1186, 1186, 1188, 1188, 1190, 1190, 1192, 1192, 1194, 1194, 1196, 1196, 1198, 1198,
-	1200, 1200, 1202, 1202, 1204, 1204, 1206, 1206, 1208, 1208, 1210, 1210, 1212, 1212, 1214, 1214,
-	1216, 1217, 1219, 1219, 1221, 1221, 1223, 1223, 1225, 1225, 1227, 1227, 1229, 1229, 1232, 1232,
-	1234, 1234, 1236, 1236, 1238, 1238, 1240, 1240, 1242, 1242, 1244, 1244, 1246, 1246, 1248, 1248,
-	1250, 1250, 1252, 1252, 1254, 1254, 1256, 1256, 1258, 1258, 1260, 1260, 1262, 1262, 1264, 1264,
-	1266, 1266, 1268, 1268, 1270, 1270, 1272, 1272, 1274, 1274, 1276, 1276, 1278, 1278, 1280, 1280,
-	1282, 1282, 1284, 1284, 1286, 1286, 1288, 1288, 1290, 1290, 1292, 1292, 1294, 1294, 1296, 1296,
-	1298, 1298, 1300, 1300, 1302, 1302, 1304, 1304, 1306, 1306, 1308, 1308, 1310, 1310, 1312, 1312,
-	1314, 1314, 1316, 1316, 1318, 1318, 1320, 1320, 1322, 1322, 1324, 1324, 1326, 1326, 1329, 1366,
-	4256, 4293, 4295, 4295, 4301, 4301, 5024, 5109, 7305, 7305, 7312, 7354, 7357, 7359, 7680, 7680,
-	7682, 7682, 7684, 7684, 7686, 7686, 7688, 7688, 7690, 7690, 7692, 7692, 7694, 7694, 7696, 7696,
-	7698, 7698, 7700, 7700, 7702, 7702, 7704, 7704, 7706, 7706, 7708, 7708, 7710, 7710, 7712, 7712,
-	7714, 7714, 7716, 7716, 7718, 7718, 7720, 7720, 7722, 7722, 7724, 7724, 7726, 7726, 7728, 7728,
-	7730, 7730, 7732, 7732, 7734, 7734, 7736, 7736, 7738, 7738, 7740, 7740, 7742, 7742, 7744, 7744,
-	7746, 7746, 7748, 7748, 7750, 7750, 7752, 7752, 7754, 7754, 7756, 7756, 7758, 7758, 7760, 7760,
-	7762, 7762, 7764, 7764, 7766, 7766, 7768, 7768, 7770, 7770, 7772, 7772, 7774, 7774, 7776, 7776,
-	7778, 7778, 7780, 7780, 7782, 7782, 7784, 7784, 7786, 7786, 7788, 7788, 7790, 7790, 7792, 7792,
-	7794, 7794, 7796, 7796, 7798, 7798, 7800, 7800, 7802, 7802, 7804, 7804, 7806, 7806, 7808, 7808,
-	7810, 7810, 7812, 7812, 7814, 7814, 7816, 7816, 7818, 7818, 7820, 7820, 7822, 7822, 7824, 7824,
-	7826, 7826, 7828, 7828, 7838, 7838, 7840, 7840, 7842, 7842, 7844, 7844, 7846, 7846, 7848, 7848,
-	7850, 7850, 7852, 7852, 7854, 7854, 7856, 7856, 7858, 7858, 7860, 7860, 7862, 7862, 7864, 7864,
-	7866, 7866, 7868, 7868, 7870, 7870, 7872, 7872, 7874, 7874, 7876, 7876, 7878, 7878, 7880, 7880,
-	7882, 7882, 7884, 7884, 7886, 7886, 7888, 7888, 7890, 7890, 7892, 7892, 7894, 7894, 7896, 7896,
-	7898, 7898, 7900, 7900, 7902, 7902, 7904, 7904, 7906, 7906, 7908, 7908, 7910, 7910, 7912, 7912,
-	7914, 7914, 7916, 7916, 7918, 7918, 7920, 7920, 7922, 7922, 7924, 7924, 7926, 7926, 7928, 7928,
-	7930, 7930, 7932, 7932, 7934, 7934, 7944, 7951, 7960, 7965, 7976, 7983, 7992, 7999, 8008, 8013,
-	8025, 8025, 8027, 8027, 8029, 8029, 8031, 8031, 8040, 8047, 8120, 8123, 8136, 8139, 8152, 8155,
-	8168, 8172, 8184, 8187, 8450, 8450, 8455, 8455, 8459, 8461, 8464, 8466, 8469, 8469, 8473, 8477,
-	8484, 8484, 8486, 8486, 8488, 8488, 8490, 8493, 8496, 8499, 8510, 8511, 8517, 8517, 8579, 8579,
-	11264, 11311, 11360, 11360, 11362, 11364, 11367, 11367, 11369, 11369, 11371, 11371, 11373, 11376, 11378, 11378,
-	11381, 11381, 11390, 11392, 11394, 11394, 11396, 11396, 11398, 11398, 11400, 11400, 11402, 11402, 11404, 11404,
-	11406, 11406, 11408, 11408, 11410, 11410, 11412, 11412, 11414, 11414, 11416, 11416, 11418, 11418, 11420, 11420,
-	11422, 11422, 11424, 11424, 11426, 11426, 11428, 11428, 11430, 11430, 11432, 11432, 11434, 11434, 11436, 11436,
-	11438, 11438, 11440, 11440, 11442, 11442, 11444, 11444, 11446, 11446, 11448, 11448, 11450, 11450, 11452, 11452,
-	11454, 11454, 11456, 11456, 11458, 11458, 11460, 11460, 11462, 11462, 11464, 11464, 11466, 11466, 11468, 11468,
-	11470, 11470, 11472, 11472, 11474, 11474, 11476, 11476, 11478, 11478, 11480, 11480, 11482, 11482, 11484, 11484,
-	11486, 11486, 11488, 11488, 11490, 11490, 11499, 11499, 11501, 11501, 11506, 11506, 42560, 42560, 42562, 42562,
-	42564, 42564, 42566, 42566, 42568, 42568, 42570, 42570, 42572, 42572, 42574, 42574, 42576, 42576, 42578, 42578,
-	42580, 42580, 42582, 42582, 42584, 42584, 42586, 42586, 42588, 42588, 42590, 42590, 42592, 42592, 42594, 42594,
-	42596, 42596, 42598, 42598, 42600, 42600, 42602, 42602, 42604, 42604, 42624, 42624, 42626, 42626, 42628, 42628,
-	42630, 42630, 42632, 42632, 42634, 42634, 42636, 42636, 42638, 42638, 42640, 42640, 42642, 42642, 42644, 42644,
-	42646, 42646, 42648, 42648, 42650, 42650, 42786, 42786, 42788, 42788, 42790, 42790, 42792, 42792, 42794, 42794,
-	42796, 42796, 42798, 42798, 42802, 42802, 42804, 42804, 42806, 42806, 42808, 42808, 42810, 42810, 42812, 42812,
-	42814, 42814, 42816, 42816, 42818, 42818, 42820, 42820, 42822, 42822, 42824, 42824, 42826, 42826, 42828, 42828,
-	42830, 42830, 42832, 42832, 42834, 42834, 42836, 42836, 42838, 42838, 42840, 42840, 42842, 42842, 42844, 42844,
-	42846, 42846, 42848, 42848, 42850, 42850, 42852, 42852, 42854, 42854, 42856, 42856, 42858, 42858, 42860, 42860,
-	42862, 42862, 42873, 42873, 42875, 42875, 42877, 42878, 42880, 42880, 42882, 42882, 42884, 42884, 42886, 42886,
-	42891, 42891, 42893, 42893, 42896, 42896, 42898, 42898, 42902, 42902, 42904, 42904, 42906, 42906, 42908, 42908,
-	42910, 42910, 42912, 42912, 42914, 42914, 42916, 42916, 42918, 42918, 42920, 42920, 42922, 42926, 42928, 42932,
-	42934, 42934, 42936, 42936, 42938, 42938, 42940, 42940, 42942, 42942, 42944, 42944, 42946, 42946, 42948, 42951,
-	42953, 42953, 42955, 42956, 42958, 42958, 42960, 42960, 42962, 42962, 42964, 42964, 42966, 42966, 42968, 42968,
-	42970, 42970, 42972, 42972, 42997, 42997, 65313, 65338, 66560, 66599, 66736, 66771, 66928, 66938, 66940, 66954,
-	66956, 66962, 66964, 66965, 68736, 68786, 68944, 68965, 71840, 71871, 93760, 93791, 93856, 93880, 119808, 119833,
-	119860, 119885, 119912, 119937, 119964, 119964, 119966, 119967, 119970, 119970, 119973, 119974, 119977, 119980, 119982, 119989,
-	120016, 120041, 120068, 120069, 120071, 120074, 120077, 120084, 120086, 120092, 120120, 120121, 120123, 120126, 120128, 120132,
-	120134, 120134, 120138, 120144, 120172, 120197, 120224, 120249, 120276, 120301, 120328, 120353, 120380, 120405, 120432, 120457,
-	120488, 120512, 120546, 120570, 120604, 120628, 120662, 120686, 120720, 120744, 120778, 120778, 125184, 125217,
-}
-
-// tabCasedLetter holds the intervals of CASED_LETTER as first, last pairs.
-var tabCasedLetter = []uint32{
-	65, 90, 97, 122, 181, 181, 192, 214, 216, 246, 248, 442, 444, 447, 452, 659,
-	662, 687, 880, 883, 886, 887, 891, 893, 895, 895, 902, 902, 904, 906, 908, 908,
-	910, 929, 931, 1013, 1015, 1153, 1162, 1327, 1329, 1366, 1376, 1416, 4256, 4293, 4295, 4295,
-	4301, 4301, 4304, 4346, 4349, 4351, 5024, 5109, 5112, 5117, 7296, 7306, 7312, 7354, 7357, 7359,
-	7424, 7467, 7531, 7543, 7545, 7578, 7680, 7957, 7960, 7965, 7968, 8005, 8008, 8013, 8016, 8023,
-	8025, 8025, 8027, 8027, 8029, 8029, 8031, 8061, 8064, 8116, 8118, 8124, 8126, 8126, 8130, 8132,
-	8134, 8140, 8144, 8147, 8150, 8155, 8160, 8172, 8178, 8180, 8182, 8188, 8450, 8450, 8455, 8455,
-	8458, 8467, 8469, 8469, 8473, 8477, 8484, 8484, 8486, 8486, 8488, 8488, 8490, 8493, 8495, 8500,
-	8505, 8505, 8508, 8511, 8517, 8521, 8526, 8526, 8579, 8580, 11264, 11387, 11390, 11492, 11499, 11502,
-	11506, 11507, 11520, 11557, 11559, 11559, 11565, 11565, 42560, 42605, 42624, 42651, 42786, 42863, 42865, 42887,
-	42891, 42894, 42896, 42972, 42997, 42998, 43002, 43002, 43824, 43866, 43872, 43880, 43888, 43967, 64256, 64262,
-	64275, 64279, 65313, 65338, 65345, 65370, 66560, 66639, 66736, 66771, 66776, 66811, 66928, 66938, 66940, 66954,
-	66956, 66962, 66964, 66965, 66967, 66977, 66979, 66993, 66995, 67001, 67003, 67004, 68736, 68786, 68800, 68850,
-	68944, 68965, 68976, 68997, 71840, 71903, 93760, 93823, 93856, 93880, 93883, 93907, 119808, 119892, 119894, 119964,
-	119966, 119967, 119970, 119970, 119973, 119974, 119977, 119980, 119982, 119993, 119995, 119995, 119997, 120003, 120005, 120069,
-	120071, 120074, 120077, 120084, 120086, 120092, 120094, 120121, 120123, 120126, 120128, 120132, 120134, 120134, 120138, 120144,
-	120146, 120485, 120488, 120512, 120514, 120538, 120540, 120570, 120572, 120596, 120598, 120628, 120630, 120654, 120656, 120686,
-	120688, 120712, 120714, 120744, 120746, 120770, 120772, 120779, 122624, 122633, 122635, 122654, 122661, 122666, 125184, 125251,
-}
-
-// tabOther holds the intervals of OTHER as first, last pairs.
-var tabOther = []uint32{
-	0, 31, 127, 159, 173, 173, 888, 889, 896, 899, 907, 907, 909, 909, 930, 930,
-	1328, 1328, 1367, 1368, 1419, 1420, 1424, 1424, 1480, 1487, 1515, 1518, 1525, 1541, 1564, 1564,
-	1757, 1757, 1806, 1807, 1867, 1868, 1970, 1983, 2043, 2044, 2094, 2095, 2111, 2111, 2140, 2141,
-	2143, 2143, 2155, 2159, 2192, 2198, 2274, 2274, 2436, 2436, 2445, 2446, 2449, 2450, 2473, 2473,
-	2481, 2481, 2483, 2485, 2490, 2491, 2501, 2502, 2505, 2506, 2511, 2518, 2520, 2523, 2526, 2526,
-	2532, 2533, 2559, 2560, 2564, 2564, 2571, 2574, 2577, 2578, 2601, 2601, 2609, 2609, 2612, 2612,
-	2615, 2615, 2618, 2619, 2621, 2621, 2627, 2630, 2633, 2634, 2638, 2640, 2642, 2648, 2653, 2653,
-	2655, 2661, 2679, 2688, 2692, 2692, 2702, 2702, 2706, 2706, 2729, 2729, 2737, 2737, 2740, 2740,
-	2746, 2747, 2758, 2758, 2762, 2762, 2766, 2767, 2769, 2783, 2788, 2789, 2802, 2808, 2816, 2816,
-	2820, 2820, 2829, 2830, 2833, 2834, 2857, 2857, 2865, 2865, 2868, 2868, 2874, 2875, 2885, 2886,
-	2889, 2890, 2894, 2900, 2904, 2907, 2910, 2910, 2916, 2917, 2936, 2945, 2948, 2948, 2955, 2957,
-	2961, 2961, 2966, 2968, 2971, 2971, 2973, 2973, 2976, 2978, 2981, 2983, 2987, 2989, 3002, 3005,
-	3011, 3013, 3017, 3017, 3022, 3023, 3025, 3030, 3032, 3045, 3067, 3071, 3085, 3085, 3089, 3089,
-	3113, 3113, 3130, 3131, 3141, 3141, 3145, 3145, 3150, 3156, 3159, 3159, 3163, 3163, 3166, 3167,
-	3172, 3173, 3184, 3190, 3213, 3213, 3217, 3217, 3241, 3241, 3252, 3252, 3258, 3259, 3269, 3269,
-	3273, 3273, 3278, 3284, 3287, 3291, 3295, 3295, 3300, 3301, 3312, 3312, 3316, 3327, 3341, 3341,
-	3345, 3345, 3397, 3397, 3401, 3401, 3408, 3411, 3428, 3429, 3456, 3456, 3460, 3460, 3479, 3481,
-	3506, 3506, 3516, 3516, 3518, 3519, 3527, 3529, 3531, 3534, 3541, 3541, 3543, 3543, 3552, 3557,
-	3568, 3569, 3573, 3584, 3643, 3646, 3676, 3712, 3715, 3715, 3717, 3717, 3723, 3723, 3748, 3748,
-	3750, 3750, 3774, 3775, 3781, 3781, 3783, 3783, 3791, 3791, 3802, 3803, 3808, 3839, 3912, 3912,
-	3949, 3952, 3992, 3992, 4029, 4029, 4045, 4045, 4059, 4095, 4294, 4294, 4296, 4300, 4302, 4303,
-	4681, 4681, 4686, 4687, 4695, 4695, 4697, 4697, 4702, 4703, 4745, 4745, 4750, 4751, 4785, 4785,
-	4790, 4791, 4799, 4799, 4801, 4801, 4806, 4807, 4823, 4823, 4881, 4881, 4886, 4887, 4955, 4956,
-	4989, 4991, 5018, 5023, 5110, 5111, 5118, 5119, 5789, 5791, 5881, 5887, 5910, 5918, 5943, 5951,
-	5972, 5983, 5997, 5997, 6001, 6001, 6004, 6015, 6110, 6111, 6122, 6127, 6138, 6143, 6158, 6158,
-	6170, 6175, 6265, 6271, 6315, 6319, 6390, 6399, 6431, 6431, 6444, 6447, 6460, 6463, 6465, 6467,
-	6510, 6511, 6517, 6527, 6572, 6575, 6602, 6607, 6619, 6621, 6684, 6685, 6751, 6751, 6781, 6782,
-	6794, 6799, 6810, 6815, 6830, 6831, 6878, 6879, 6892, 6911, 6989, 6989, 7156, 7163, 7224, 7226,
-	7242, 7244, 7307, 7311, 7355, 7356, 7368, 7375, 7419, 7423, 7958, 7959, 7966, 7967, 8006, 8007,
-	8014, 8015, 8024, 8024, 8026, 8026, 8028, 8028, 8030, 8030, 8062, 8063, 8117, 8117, 8133, 8133,
-	8148, 8149, 8156, 8156, 8176, 8177, 8181, 8181, 8191, 8191, 8203, 8207, 8234, 8238, 8288, 8303,
-	8306, 8307, 8335, 8335, 8349, 8351, 8386, 8399, 8433, 8447, 8588, 8591, 9258, 9279, 9291, 9311,
-	11124, 11125, 11508, 11512, 11558, 11558, 11560, 11564, 11566, 11567, 11624, 11630, 11633, 11646, 11671, 11679,
-	11687, 11687, 11695, 11695, 11703, 11703, 11711, 11711, 11719, 11719, 11727, 11727, 11735, 11735, 11743, 11743,
-	11870, 11903, 11930, 11930, 12020, 12031, 12246, 12271, 12352, 12352, 12439, 12440, 12544, 12548, 12592, 12592,
-	12687, 12687, 12774, 12782, 12831, 12831, 42125, 42127, 42183, 42191, 42540, 42559, 42744, 42751, 42973, 42992,
-	43053, 43055, 43066, 43071, 43128, 43135, 43206, 43213, 43226, 43231, 43348, 43358, 43389, 43391, 43470, 43470,
-	43482, 43485, 43519, 43519, 43575, 43583, 43598, 43599, 43610, 43611, 43715, 43738, 43767, 43776, 43783, 43784,
-	43791, 43792, 43799, 43807, 43815, 43815, 43823, 43823, 43884, 43887, 44014, 44015, 44026, 44031, 55204, 55215,
-	55239, 55242, 55292, 63743, 64110, 64111, 64218, 64255, 64263, 64274, 64280, 64284, 64311, 64311, 64317, 64317,
-	64319, 64319, 64322, 64322, 64325, 64325, 64976, 65007, 65050, 65055, 65107, 65107, 65127, 65127, 65132, 65135,
-	65141, 65141, 65277, 65280, 65471, 65473, 65480, 65481, 65488, 65489, 65496, 65497, 65501, 65503, 65511, 65511,
-	65519, 65531, 65534, 65535, 65548, 65548, 65575, 65575, 65595, 65595, 65598, 65598, 65614, 65615, 65630, 65663,
-	65787, 65791, 65795, 65798, 65844, 65846, 65935, 65935, 65949, 65951, 65953, 65999, 66046, 66175, 66205, 66207,
-	66257, 66271, 66300, 66303, 66340, 66348, 66379, 66383, 66427, 66431, 66462, 66462, 66500, 66503, 66518, 66559,
-	66718, 66719, 66730, 66735, 66772, 66775, 66812, 66815, 66856, 66863, 66916, 66926, 66939, 66939, 66955, 66955,
-	66963, 66963, 66966, 66966, 66978, 66978, 66994, 66994, 67002, 67002, 67005, 67007, 67060, 67071, 67383, 67391,
-	67414, 67423, 67432, 67455, 67462, 67462, 67505, 67505, 67515, 67583, 67590, 67591, 67593, 67593, 67638, 67638,
-	67641, 67643, 67645, 67646, 67670, 67670, 67743, 67750, 67760, 67807, 67827, 67827, 67830, 67834, 67868, 67870,
-	67898, 67902, 67930, 67967, 68024, 68027, 68048, 68049, 68100, 68100, 68103, 68107, 68116, 68116, 68120, 68120,
-	68150, 68151, 68155, 68158, 68169, 68175, 68185, 68191, 68256, 68287, 68327, 68330, 68343, 68351, 68406, 68408,
-	68438, 68439, 68467, 68471, 68498, 68504, 68509, 68520, 68528, 68607, 68681, 68735, 68787, 68799, 68851, 68857,
-	68904, 68911, 68922, 68927, 68966, 68968, 68998, 69005, 69008, 69215, 69247, 69247, 69290, 69290, 69294, 69295,
-	69298, 69313, 69320, 69327, 69337, 69369, 69416, 69423, 69466, 69487, 69514, 69551, 69580, 69599, 69623, 69631,
-	69710, 69713, 69750, 69758, 69821, 69821, 69827, 69839, 69865, 69871, 69882, 69887, 69941, 69941, 69960, 69967,
-	70007, 70015, 70112, 70112, 70133, 70143, 70162, 70162, 70210, 70271, 70279, 70279, 70281, 70281, 70286, 70286,
-	70302, 70302, 70314, 70319, 70379, 70383, 70394, 70399, 70404, 70404, 70413, 70414, 70417, 70418, 70441, 70441,
-	70449, 70449, 70452, 70452, 70458, 70458, 70469, 70470, 70473, 70474, 70478, 70479, 70481, 70486, 70488, 70492,
-	70500, 70501, 70509, 70511, 70517, 70527, 70538, 70538, 70540, 70541, 70543, 70543, 70582, 70582, 70593, 70593,
-	70595, 70596, 70598, 70598, 70603, 70603, 70614, 70614, 70617, 70624, 70627, 70655, 70748, 70748, 70754, 70783,
-	70856, 70863, 70874, 71039, 71094, 71095, 71134, 71167, 71237, 71247, 71258, 71263, 71277, 71295, 71354, 71359,
-	71370, 71375, 71396, 71423, 71451, 71452, 71468, 71471, 71495, 71679, 71740, 71839, 71923, 71934, 71943, 71944,
-	71946, 71947, 71956, 71956, 71959, 71959, 71990, 71990, 71993, 71994, 72007, 72015, 72026, 72095, 72104, 72105,
-	72152, 72153, 72165, 72191, 72264, 72271, 72355, 72367, 72441, 72447, 72458, 72543, 72552, 72639, 72674, 72687,
-	72698, 72703, 72713, 72713, 72759, 72759, 72774, 72783, 72813, 72815, 72848, 72849, 72872, 72872, 72887, 72959,
-	72967, 72967, 72970, 72970, 73015, 73017, 73019, 73019, 73022, 73022, 73032, 73039, 73050, 73055, 73062, 73062,
-	73065, 73065, 73103, 73103, 73106, 73106, 73113, 73119, 73130, 73135, 73180, 73183, 73194, 73439, 73465, 73471,
-	73489, 73489, 73531, 73533, 73563, 73647, 73649, 73663, 73714, 73726, 74650, 74751, 74863, 74863, 74869, 74879,
-	75076, 77711, 77811, 77823, 78896, 78911, 78934, 78943, 82939, 82943, 83527, 90367, 90426, 92159, 92729, 92735,
-	92767, 92767, 92778, 92781, 92863, 92863, 92874, 92879, 92910, 92911, 92918, 92927, 92998, 93007, 93018, 93018,
-	93026, 93026, 93048, 93052, 93072, 93503, 93562, 93759, 93851, 93855, 93881, 93882, 93908, 93951, 94027, 94030,
-	94088, 94094, 94112, 94175, 94181, 94191, 94199, 94207, 101590, 101630, 101663, 101759, 101875, 110575, 110580, 110580,
-	110588, 110588, 110591, 110591, 110883, 110897, 110899, 110927, 110931, 110932, 110934, 110947, 110952, 110959, 111356, 113663,
-	113771, 113775, 113789, 113791, 113801, 113807, 113818, 113819, 113824, 117759, 118013, 118015, 118452, 118457, 118481, 118495,
-	118513, 118527, 118574, 118575, 118599, 118607, 118724, 118783, 119030, 119039, 119079, 119080, 119155, 119162, 119275, 119295,
-	119366, 119487, 119508, 119519, 119540, 119551, 119639, 119647, 119673, 119807, 119893, 119893, 119965, 119965, 119968, 119969,
-	119971, 119972, 119975, 119976, 119981, 119981, 119994, 119994, 119996, 119996, 120004, 120004, 120070, 120070, 120075, 120076,
-	120085, 120085, 120093, 120093, 120122, 120122, 120127, 120127, 120133, 120133, 120135, 120137, 120145, 120145, 120486, 120487,
-	120780, 120781, 121484, 121498, 121504, 121504, 121520, 122623, 122655, 122660, 122667, 122879, 122887, 122887, 122905, 122906,
-	122914, 122914, 122917, 122917, 122923, 122927, 122990, 123022, 123024, 123135, 123181, 123183, 123198, 123199, 123210, 123213,
-	123216, 123535, 123567, 123583, 123642, 123646, 123648, 124111, 124154, 124367, 124411, 124414, 124416, 124607, 124639, 124639,
-	124662, 124669, 124672, 124895, 124903, 124903, 124908, 124908, 124911, 124911, 124927, 124927, 125125, 125126, 125143, 125183,
-	125260, 125263, 125274, 125277, 125280, 126064, 126133, 126208, 126270, 126463, 126468, 126468, 126496, 126496, 126499, 126499,
-	126501, 126502, 126504, 126504, 126515, 126515, 126520, 126520, 126522, 126522, 126524, 126529, 126531, 126534, 126536, 126536,
-	126538, 126538, 126540, 126540, 126544, 126544, 126547, 126547, 126549, 126550, 126552, 126552, 126554, 126554, 126556, 126556,
-	126558, 126558, 126560, 126560, 126563, 126563, 126565, 126566, 126571, 126571, 126579, 126579, 126584, 126584, 126589, 126589,
-	126591, 126591, 126602, 126602, 126620, 126624, 126628, 126628, 126634, 126634, 126652, 126703, 126706, 126975, 127020, 127023,
-	127124, 127135, 127151, 127152, 127168, 127168, 127184, 127184, 127222, 127231, 127406, 127461, 127491, 127503, 127548, 127551,
-	127561, 127567, 127570, 127583, 127590, 127743, 128729, 128731, 128749, 128751, 128765, 128767, 128986, 128991, 129004, 129007,
-	129009, 129023, 129036, 129039, 129096, 129103, 129114, 129119, 129160, 129167, 129198, 129199, 129212, 129215, 129218, 129231,
-	129241, 129279, 129624, 129631, 129646, 129647, 129661, 129663, 129675, 129677, 129735, 129735, 129737, 129740, 129757, 129758,
-	129771, 129774, 129785, 129791, 129939, 129939, 130043, 131071, 173792, 173823, 178206, 178207, 183982, 183983, 191457, 191471,
-	192094, 194559, 195102, 196607, 201547, 201551, 210042, 917759, 918000, 1114111,
-}
-
-// tabLetter holds the intervals of LETTER as first, last pairs.
-var tabLetter = []uint32{
-	65, 90, 97, 122, 170, 170, 181, 181, 186, 186, 192, 214, 216, 246, 248, 705,
-	710, 721, 736, 740, 748, 748, 750, 750, 880, 884, 886, 887, 890, 893, 895, 895,
-	902, 902, 904, 906, 908, 908, 910, 929, 931, 1013, 1015, 1153, 1162, 1327, 1329, 1366,
-	1369, 1369, 1376, 1416, 1488, 1514, 1519, 1522, 1568, 1610, 1646, 1647, 1649, 1747, 1749, 1749,
-	1765, 1766, 1774, 1775, 1786, 1788, 1791, 1791, 1808, 1808, 1810, 1839, 1869, 1957, 1969, 1969,
-	1994, 2026, 2036, 2037, 2042, 2042, 2048, 2069, 2074, 2074, 2084, 2084, 2088, 2088, 2112, 2136,
-	2144, 2154, 2160, 2183, 2185, 2191, 2208, 2249, 2308, 2361, 2365, 2365, 2384, 2384, 2392, 2401,
-	2417, 2432, 2437, 2444, 2447, 2448, 2451, 2472, 2474, 2480, 2482, 2482, 2486, 2489, 2493, 2493,
-	2510, 2510, 2524, 2525, 2527, 2529, 2544, 2545, 2556, 2556, 2565, 2570, 2575, 2576, 2579, 2600,
-	2602, 2608, 2610, 2611, 2613, 2614, 2616, 2617, 2649, 2652, 2654, 2654, 2674, 2676, 2693, 2701,
-	2703, 2705, 2707, 2728, 2730, 2736, 2738, 2739, 2741, 2745, 2749, 2749, 2768, 2768, 2784, 2785,
-	2809, 2809, 2821, 2828, 2831, 2832, 2835, 2856, 2858, 2864, 2866, 2867, 2869, 2873, 2877, 2877,
-	2908, 2909, 2911, 2913, 2929, 2929, 2947, 2947, 2949, 2954, 2958, 2960, 2962, 2965, 2969, 2970,
-	2972, 2972, 2974, 2975, 2979, 2980, 2984, 2986, 2990, 3001, 3024, 3024, 3077, 3084, 3086, 3088,
-	3090, 3112, 3114, 3129, 3133, 3133, 3160, 3162, 3164, 3165, 3168, 3169, 3200, 3200, 3205, 3212,
-	3214, 3216, 3218, 3240, 3242, 3251, 3253, 3257, 3261, 3261, 3292, 3294, 3296, 3297, 3313, 3314,
-	3332, 3340, 3342, 3344, 3346, 3386, 3389, 3389, 3406, 3406, 3412, 3414, 3423, 3425, 3450, 3455,
-	3461, 3478, 3482, 3505, 3507, 3515, 3517, 3517, 3520, 3526, 3585, 3632, 3634, 3635, 3648, 3654,
-	3713, 3714, 3716, 3716, 3718, 3722, 3724, 3747, 3749, 3749, 3751, 3760, 3762, 3763, 3773, 3773,
-	3776, 3780, 3782, 3782, 3804, 3807, 3840, 3840, 3904, 3911, 3913, 3948, 3976, 3980, 4096, 4138,
-	4159, 4159, 4176, 4181, 4186, 4189, 4193, 4193, 4197, 4198, 4206, 4208, 4213, 4225, 4238, 4238,
-	4256, 4293, 4295, 4295, 4301, 4301, 4304, 4346, 4348, 4680, 4682, 4685, 4688, 4694, 4696, 4696,
-	4698, 4701, 4704, 4744, 4746, 4749, 4752, 4784, 4786, 4789, 4792, 4798, 4800, 4800, 4802, 4805,
-	4808, 4822, 4824, 4880, 4882, 4885, 4888, 4954, 4992, 5007, 5024, 5109, 5112, 5117, 5121, 5740,
-	5743, 5759, 5761, 5786, 5792, 5866, 5873, 5880, 5888, 5905, 5919, 5937, 5952, 5969, 5984, 5996,
-	5998, 6000, 6016, 6067, 6103, 6103, 6108, 6108, 6176, 6264, 6272, 6276, 6279, 6312, 6314, 6314,
-	6320, 6389, 6400, 6430, 6480, 6509, 6512, 6516, 6528, 6571, 6576, 6601, 6656, 6678, 6688, 6740,
-	6823, 6823, 6917, 6963, 6981, 6988, 7043, 7072, 7086, 7087, 7098, 7141, 7168, 7203, 7245, 7247,
-	7258, 7293, 7296, 7306, 7312, 7354, 7357, 7359, 7401, 7404, 7406, 7411, 7413, 7414, 7418, 7418,
-	7424, 7615, 7680, 7957, 7960, 7965, 7968, 8005, 8008, 8013, 8016, 8023, 8025, 8025, 8027, 8027,
-	8029, 8029, 8031, 8061, 8064, 8116, 8118, 8124, 8126, 8126, 8130, 8132, 8134, 8140, 8144, 8147,
-	8150, 8155, 8160, 8172, 8178, 8180, 8182, 8188, 8305, 8305, 8319, 8319, 8336, 8348, 8450, 8450,
-	8455, 8455, 8458, 8467, 8469, 8469, 8473, 8477, 8484, 8484, 8486, 8486, 8488, 8488, 8490, 8493,
-	8495, 8505, 8508, 8511, 8517, 8521, 8526, 8526, 8579, 8580, 11264, 11492, 11499, 11502, 11506, 11507,
-	11520, 11557, 11559, 11559, 11565, 11565, 11568, 11623, 11631, 11631, 11648, 11670, 11680, 11686, 11688, 11694,
-	11696, 11702, 11704, 11710, 11712, 11718, 11720, 11726, 11728, 11734, 11736, 11742, 11823, 11823, 12293, 12294,
-	12337, 12341, 12347, 12348, 12353, 12438, 12445, 12447, 12449, 12538, 12540, 12543, 12549, 12591, 12593, 12686,
-	12704, 12735, 12784, 12799, 13312, 19903, 19968, 42124, 42192, 42237, 42240, 42508, 42512, 42527, 42538, 42539,
-	42560, 42606, 42623, 42653, 42656, 42725, 42775, 42783, 42786, 42888, 42891, 42972, 42993, 43009, 43011, 43013,
-	43015, 43018, 43020, 43042, 43072, 43123, 43138, 43187, 43250, 43255, 43259, 43259, 43261, 43262, 43274, 43301,
-	43312, 43334, 43360, 43388, 43396, 43442, 43471, 43471, 43488, 43492, 43494, 43503, 43514, 43518, 43520, 43560,
-	43584, 43586, 43588, 43595, 43616, 43638, 43642, 43642, 43646, 43695, 43697, 43697, 43701, 43702, 43705, 43709,
-	43712, 43712, 43714, 43714, 43739, 43741, 43744, 43754, 43762, 43764, 43777, 43782, 43785, 43790, 43793, 43798,
-	43808, 43814, 43816, 43822, 43824, 43866, 43868, 43881, 43888, 44002, 44032, 55203, 55216, 55238, 55243, 55291,
-	63744, 64109, 64112, 64217, 64256, 64262, 64275, 64279, 64285, 64285, 64287, 64296, 64298, 64310, 64312, 64316,
-	64318, 64318, 64320, 64321, 64323, 64324, 64326, 64433, 64467, 64829, 64848, 64911, 64914, 64967, 65008, 65019,
-	65136, 65140, 65142, 65276, 65313, 65338, 65345, 65370, 65382, 65470, 65474, 65479, 65482, 65487, 65490, 65495,
-	65498, 65500, 65536, 65547, 65549, 65574, 65576, 65594, 65596, 65597, 65599, 65613, 65616, 65629, 65664, 65786,
-	66176, 66204, 66208, 66256, 66304, 66335, 66349, 66368, 66370, 66377, 66384, 66421, 66432, 66461, 66464, 66499,
-	66504, 66511, 66560, 66717, 66736, 66771, 66776, 66811, 66816, 66855, 66864, 66915, 66928, 66938, 66940, 66954,
-	66956, 66962, 66964, 66965, 66967, 66977, 66979, 66993, 66995, 67001, 67003, 67004, 67008, 67059, 67072, 67382,
-	67392, 67413, 67424, 67431, 67456, 67461, 67463, 67504, 67506, 67514, 67584, 67589, 67592, 67592, 67594, 67637,
-	67639, 67640, 67644, 67644, 67647, 67669, 67680, 67702, 67712, 67742, 67808, 67826, 67828, 67829, 67840, 67861,
-	67872, 67897, 67904, 67929, 67968, 68023, 68030, 68031, 68096, 68096, 68112, 68115, 68117, 68119, 68121, 68149,
-	68192, 68220, 68224, 68252, 68288, 68295, 68297, 68324, 68352, 68405, 68416, 68437, 68448, 68466, 68480, 68497,
-	68608, 68680, 68736, 68786, 68800, 68850, 68864, 68899, 68938, 68965, 68975, 68997, 69248, 69289, 69296, 69297,
-	69314, 69319, 69376, 69404, 69415, 69415, 69424, 69445, 69488, 69505, 69552, 69572, 69600, 69622, 69635, 69687,
-	69745, 69746, 69749, 69749, 69763, 69807, 69840, 69864, 69891, 69926, 69956, 69956, 69959, 69959, 69968, 70002,
-	70006, 70006, 70019, 70066, 70081, 70084, 70106, 70106, 70108, 70108, 70144, 70161, 70163, 70187, 70207, 70208,
-	70272, 70278, 70280, 70280, 70282, 70285, 70287, 70301, 70303, 70312, 70320, 70366, 70405, 70412, 70415, 70416,
-	70419, 70440, 70442, 70448, 70450, 70451, 70453, 70457, 70461, 70461, 70480, 70480, 70493, 70497, 70528, 70537,
-	70539, 70539, 70542, 70542, 70544, 70581, 70583, 70583, 70609, 70609, 70611, 70611, 70656, 70708, 70727, 70730,
-	70751, 70753, 70784, 70831, 70852, 70853, 70855, 70855, 71040, 71086, 71128, 71131, 71168, 71215, 71236, 71236,
-	71296, 71338, 71352, 71352, 71424, 71450, 71488, 71494, 71680, 71723, 71840, 71903, 71935, 71942, 71945, 71945,
-	71948, 71955, 71957, 71958, 71960, 71983, 71999, 71999, 72001, 72001, 72096, 72103, 72106, 72144, 72161, 72161,
-	72163, 72163, 72192, 72192, 72203, 72242, 72250, 72250, 72272, 72272, 72284, 72329, 72349, 72349, 72368, 72440,
-	72640, 72672, 72704, 72712, 72714, 72750, 72768, 72768, 72818, 72847, 72960, 72966, 72968, 72969, 72971, 73008,
-	73030, 73030, 73056, 73061, 73063, 73064, 73066, 73097, 73112, 73112, 73136, 73179, 73440, 73458, 73474, 73474,
-	73476, 73488, 73490, 73523, 73648, 73648, 73728, 74649, 74880, 75075, 77712, 77808, 77824, 78895, 78913, 78918,
-	78944, 82938, 82944, 83526, 90368, 90397, 92160, 92728, 92736, 92766, 92784, 92862, 92880, 92909, 92928, 92975,
-	92992, 92995, 93027, 93047, 93053, 93071, 93504, 93548, 93760, 93823, 93856, 93880, 93883, 93907, 93952, 94026,
-	94032, 94032, 94099, 94111, 94176, 94177, 94179, 94179, 94194, 94195, 94208, 101589, 101631, 101662, 101760, 101874,
-	110576, 110579, 110581, 110587, 110589, 110590, 110592, 110882, 110898, 110898, 110928, 110930, 110933, 110933, 110948, 110951,
-	110960, 111355, 113664, 113770, 113776, 113788, 113792, 113800, 113808, 113817, 119808, 119892, 119894, 119964, 119966, 119967,
-	119970, 119970, 119973, 119974, 119977, 119980, 119982, 119993, 119995, 119995, 119997, 120003, 120005, 120069, 120071, 120074,
-	120077, 120084, 120086, 120092, 120094, 120121, 120123, 120126, 120128, 120132, 120134, 120134, 120138, 120144, 120146, 120485,
-	120488, 120512, 120514, 120538, 120540, 120570, 120572, 120596, 120598, 120628, 120630, 120654, 120656, 120686, 120688, 120712,
-	120714, 120744, 120746, 120770, 120772, 120779, 122624, 122654, 122661, 122666, 122928, 122989, 123136, 123180, 123191, 123197,
-	123214, 123214, 123536, 123565, 123584, 123627, 124112, 124139, 124368, 124397, 124400, 124400, 124608, 124638, 124640, 124642,
-	124644, 124645, 124647, 124653, 124656, 124660, 124670, 124671, 124896, 124902, 124904, 124907, 124909, 124910, 124912, 124926,
-	124928, 125124, 125184, 125251, 125259, 125259, 126464, 126467, 126469, 126495, 126497, 126498, 126500, 126500, 126503, 126503,
-	126505, 126514, 126516, 126519, 126521, 126521, 126523, 126523, 126530, 126530, 126535, 126535, 126537, 126537, 126539, 126539,
-	126541, 126543, 126545, 126546, 126548, 126548, 126551, 126551, 126553, 126553, 126555, 126555, 126557, 126557, 126559, 126559,
-	126561, 126562, 126564, 126564, 126567, 126570, 126572, 126578, 126580, 126583, 126585, 126588, 126590, 126590, 126592, 126601,
-	126603, 126619, 126625, 126627, 126629, 126633, 126635, 126651, 131072, 173791, 173824, 178205, 178208, 183981, 183984, 191456,
-	191472, 192093, 194560, 195101, 196608, 201546, 201552, 210041,
-}
-
-// tabMark holds the intervals of MARK as first, last pairs.
-var tabMark = []uint32{
-	768, 879, 1155, 1161, 1425, 1469, 1471, 1471, 1473, 1474, 1476, 1477, 1479, 1479, 1552, 1562,
-	1611, 1631, 1648, 1648, 1750, 1756, 1759, 1764, 1767, 1768, 1770, 1773, 1809, 1809, 1840, 1866,
-	1958, 1968, 2027, 2035, 2045, 2045, 2070, 2073, 2075, 2083, 2085, 2087, 2089, 2093, 2137, 2139,
-	2199, 2207, 2250, 2273, 2275, 2307, 2362, 2364, 2366, 2383, 2385, 2391, 2402, 2403, 2433, 2435,
-	2492, 2492, 2494, 2500, 2503, 2504, 2507, 2509, 2519, 2519, 2530, 2531, 2558, 2558, 2561, 2563,
-	2620, 2620, 2622, 2626, 2631, 2632, 2635, 2637, 2641, 2641, 2672, 2673, 2677, 2677, 2689, 2691,
-	2748, 2748, 2750, 2757, 2759, 2761, 2763, 2765, 2786, 2787, 2810, 2815, 2817, 2819, 2876, 2876,
-	2878, 2884, 2887, 2888, 2891, 2893, 2901, 2903, 2914, 2915, 2946, 2946, 3006, 3010, 3014, 3016,
-	3018, 3021, 3031, 3031, 3072, 3076, 3132, 3132, 3134, 3140, 3142, 3144, 3146, 3149, 3157, 3158,
-	3170, 3171, 3201, 3203, 3260, 3260, 3262, 3268, 3270, 3272, 3274, 3277, 3285, 3286, 3298, 3299,
-	3315, 3315, 3328, 3331, 3387, 3388, 3390, 3396, 3398, 3400, 3402, 3405, 3415, 3415, 3426, 3427,
-	3457, 3459, 3530, 3530, 3535, 3540, 3542, 3542, 3544, 3551, 3570, 3571, 3633, 3633, 3636, 3642,
-	3655, 3662, 3761, 3761, 3764, 3772, 3784, 3790, 3864, 3865, 3893, 3893, 3895, 3895, 3897, 3897,
-	3902, 3903, 3953, 3972, 3974, 3975, 3981, 3991, 3993, 4028, 4038, 4038, 4139, 4158, 4182, 4185,
-	4190, 4192, 4194, 4196, 4199, 4205, 4209, 4212, 4226, 4237, 4239, 4239, 4250, 4253, 4957, 4959,
-	5906, 5909, 5938, 5940, 5970, 5971, 6002, 6003, 6068, 6099, 6109, 6109, 6155, 6157, 6159, 6159,
-	6277, 6278, 6313, 6313, 6432, 6443, 6448, 6459, 6679, 6683, 6741, 6750, 6752, 6780, 6783, 6783,
-	6832, 6877, 6880, 6891, 6912, 6916, 6964, 6980, 7019, 7027, 7040, 7042, 7073, 7085, 7142, 7155,
-	7204, 7223, 7376, 7378, 7380, 7400, 7405, 7405, 7412, 7412, 7415, 7417, 7616, 7679, 8400, 8432,
-	11503, 11505, 11647, 11647, 11744, 11775, 12330, 12335, 12441, 12442, 42607, 42610, 42612, 42621, 42654, 42655,
-	42736, 42737, 43010, 43010, 43014, 43014, 43019, 43019, 43043, 43047, 43052, 43052, 43136, 43137, 43188, 43205,
-	43232, 43249, 43263, 43263, 43302, 43309, 43335, 43347, 43392, 43395, 43443, 43456, 43493, 43493, 43561, 43574,
-	43587, 43587, 43596, 43597, 43643, 43645, 43696, 43696, 43698, 43700, 43703, 43704, 43710, 43711, 43713, 43713,
-	43755, 43759, 43765, 43766, 44003, 44010, 44012, 44013, 64286, 64286, 65024, 65039, 65056, 65071, 66045, 66045,
-	66272, 66272, 66422, 66426, 68097, 68099, 68101, 68102, 68108, 68111, 68152, 68154, 68159, 68159, 68325, 68326,
-	68900, 68903, 68969, 68973, 69291, 69292, 69370, 69375, 69446, 69456, 69506, 69509, 69632, 69634, 69688, 69702,
-	69744, 69744, 69747, 69748, 69759, 69762, 69808, 69818, 69826, 69826, 69888, 69890, 69927, 69940, 69957, 69958,
-	70003, 70003, 70016, 70018, 70067, 70080, 70089, 70092, 70094, 70095, 70188, 70199, 70206, 70206, 70209, 70209,
-	70367, 70378, 70400, 70403, 70459, 70460, 70462, 70468, 70471, 70472, 70475, 70477, 70487, 70487, 70498, 70499,
-	70502, 70508, 70512, 70516, 70584, 70592, 70594, 70594, 70597, 70597, 70599, 70602, 70604, 70608, 70610, 70610,
-	70625, 70626, 70709, 70726, 70750, 70750, 70832, 70851, 71087, 71093, 71096, 71104, 71132, 71133, 71216, 71232,
-	71339, 71351, 71453, 71467, 71724, 71738, 71984, 71989, 71991, 71992, 71995, 71998, 72000, 72000, 72002, 72003,
-	72145, 72151, 72154, 72160, 72164, 72164, 72193, 72202, 72243, 72249, 72251, 72254, 72263, 72263, 72273, 72283,
-	72330, 72345, 72544, 72551, 72751, 72758, 72760, 72767, 72850, 72871, 72873, 72886, 73009, 73014, 73018, 73018,
-	73020, 73021, 73023, 73029, 73031, 73031, 73098, 73102, 73104, 73105, 73107, 73111, 73459, 73462, 73472, 73473,
-	73475, 73475, 73524, 73530, 73534, 73538, 73562, 73562, 78912, 78912, 78919, 78933, 90398, 90415, 92912, 92916,
-	92976, 92982, 94031, 94031, 94033, 94087, 94095, 94098, 94180, 94180, 94192, 94193, 113821, 113822, 118528, 118573,
-	118576, 118598, 119141, 119145, 119149, 119154, 119163, 119170, 119173, 119179, 119210, 119213, 119362, 119364, 121344, 121398,
-	121403, 121452, 121461, 121461, 121476, 121476, 121499, 121503, 121505, 121519, 122880, 122886, 122888, 122904, 122907, 122913,
-	122915, 122916, 122918, 122922, 123023, 123023, 123184, 123190, 123566, 123566, 123628, 123631, 124140, 124143, 124398, 124399,
-	124643, 124643, 124646, 124646, 124654, 124655, 124661, 124661, 125136, 125142, 125252, 125258, 917760, 917999,
-}
-
-// tabNumber holds the intervals of NUMBER as first, last pairs.
-var tabNumber = []uint32{
-	48, 57, 178, 179, 185, 185, 188, 190, 1632, 1641, 1776, 1785, 1984, 1993, 2406, 2415,
-	2534, 2543, 2548, 2553, 2662, 2671, 2790, 2799, 2918, 2927, 2930, 2935, 3046, 3058, 3174, 3183,
-	3192, 3198, 3302, 3311, 3416, 3422, 3430, 3448, 3558, 3567, 3664, 3673, 3792, 3801, 3872, 3891,
-	4160, 4169, 4240, 4249, 4969, 4988, 5870, 5872, 6112, 6121, 6128, 6137, 6160, 6169, 6470, 6479,
-	6608, 6618, 6784, 6793, 6800, 6809, 6992, 7001, 7088, 7097, 7232, 7241, 7248, 7257, 8304, 8304,
-	8308, 8313, 8320, 8329, 8528, 8578, 8581, 8585, 9312, 9371, 9450, 9471, 10102, 10131, 11517, 11517,
-	12295, 12295, 12321, 12329, 12344, 12346, 12690, 12693, 12832, 12841, 12872, 12879, 12881, 12895, 12928, 12937,
-	12977, 12991, 42528, 42537, 42726, 42735, 43056, 43061, 43216, 43225, 43264, 43273, 43472, 43481, 43504, 43513,
-	43600, 43609, 44016, 44025, 65296, 65305, 65799, 65843, 65856, 65912, 65930, 65931, 66273, 66299, 66336, 66339,
-	66369, 66369, 66378, 66378, 66513, 66517, 66720, 66729, 67672, 67679, 67705, 67711, 67751, 67759, 67835, 67839,
-	67862, 67867, 68028, 68029, 68032, 68047, 68050, 68095, 68160, 68168, 68221, 68222, 68253, 68255, 68331, 68335,
-	68440, 68447, 68472, 68479, 68521, 68527, 68858, 68863, 68912, 68921, 68928, 68937, 69216, 69246, 69405, 69414,
-	69457, 69460, 69573, 69579, 69714, 69743, 69872, 69881, 69942, 69951, 70096, 70105, 70113, 70132, 70384, 70393,
-	70736, 70745, 70864, 70873, 71248, 71257, 71360, 71369, 71376, 71395, 71472, 71483, 71904, 71922, 72016, 72025,
-	72688, 72697, 72784, 72812, 73040, 73049, 73120, 73129, 73184, 73193, 73552, 73561, 73664, 73684, 74752, 74862,
-	90416, 90425, 92768, 92777, 92864, 92873, 93008, 93017, 93019, 93025, 93552, 93561, 93824, 93846, 94196, 94198,
-	118000, 118009, 119488, 119507, 119520, 119539, 119648, 119672, 120782, 120831, 123200, 123209, 123632, 123641, 124144, 124153,
-	124401, 124410, 125127, 125135, 125264, 125273, 126065, 126123, 126125, 126127, 126129, 126132, 126209, 126253, 126255, 126269,
-	127232, 127244, 130032, 130041,
-}
-
-// tabPunctuation holds the intervals of PUNCTUATION as first, last pairs.
-var tabPunctuation = []uint32{
-	33, 35, 37, 42, 44, 47, 58, 59, 63, 64, 91, 93, 95, 95, 123, 123,
-	125, 125, 161, 161, 167, 167, 171, 171, 182, 183, 187, 187, 191, 191, 894, 894,
-	903, 903, 1370, 1375, 1417, 1418, 1470, 1470, 1472, 1472, 1475, 1475, 1478, 1478, 1523, 1524,
-	1545, 1546, 1548, 1549, 1563, 1563, 1565, 1567, 1642, 1645, 1748, 1748, 1792, 1805, 2039, 2041,
-	2096, 2110, 2142, 2142, 2404, 2405, 2416, 2416, 2557, 2557, 2678, 2678, 2800, 2800, 3191, 3191,
-	3204, 3204, 3572, 3572, 3663, 3663, 3674, 3675, 3844, 3858, 3860, 3860, 3898, 3901, 3973, 3973,
-	4048, 4052, 4057, 4058, 4170, 4175, 4347, 4347, 4960, 4968, 5120, 5120, 5742, 5742, 5787, 5788,
-	5867, 5869, 5941, 5942, 6100, 6102, 6104, 6106, 6144, 6154, 6468, 6469, 6686, 6687, 6816, 6822,
-	6824, 6829, 6990, 6991, 7002, 7008, 7037, 7039, 7164, 7167, 7227, 7231, 7294, 7295, 7360, 7367,
-	7379, 7379, 8208, 8231, 8240, 8259, 8261, 8273, 8275, 8286, 8317, 8318, 8333, 8334, 8968, 8971,
-	9001, 9002, 10088, 10101, 10181, 10182, 10214, 10223, 10627, 10648, 10712, 10715, 10748, 10749, 11513, 11516,
-	11518, 11519, 11632, 11632, 11776, 11822, 11824, 11855, 11858, 11869, 12289, 12291, 12296, 12305, 12308, 12319,
-	12336, 12336, 12349, 12349, 12448, 12448, 12539, 12539, 42238, 42239, 42509, 42511, 42611, 42611, 42622, 42622,
-	42738, 42743, 43124, 43127, 43214, 43215, 43256, 43258, 43260, 43260, 43310, 43311, 43359, 43359, 43457, 43469,
-	43486, 43487, 43612, 43615, 43742, 43743, 43760, 43761, 44011, 44011, 64830, 64831, 65040, 65049, 65072, 65106,
-	65108, 65121, 65123, 65123, 65128, 65128, 65130, 65131, 65281, 65283, 65285, 65290, 65292, 65295, 65306, 65307,
-	65311, 65312, 65339, 65341, 65343, 65343, 65371, 65371, 65373, 65373, 65375, 65381, 65792, 65794, 66463, 66463,
-	66512, 66512, 66927, 66927, 67671, 67671, 67871, 67871, 67903, 67903, 68176, 68184, 68223, 68223, 68336, 68342,
-	68409, 68415, 68505, 68508, 68974, 68974, 69293, 69293, 69328, 69328, 69461, 69465, 69510, 69513, 69703, 69709,
-	69819, 69820, 69822, 69825, 69952, 69955, 70004, 70005, 70085, 70088, 70093, 70093, 70107, 70107, 70109, 70111,
-	70200, 70205, 70313, 70313, 70612, 70613, 70615, 70616, 70731, 70735, 70746, 70747, 70749, 70749, 70854, 70854,
-	71105, 71127, 71233, 71235, 71264, 71276, 71353, 71353, 71484, 71486, 71739, 71739, 72004, 72006, 72162, 72162,
-	72255, 72262, 72346, 72348, 72350, 72354, 72448, 72457, 72673, 72673, 72769, 72773, 72816, 72817, 73463, 73464,
-	73539, 73551, 73727, 73727, 74864, 74868, 77809, 77810, 92782, 92783, 92917, 92917, 92983, 92987, 92996, 92996,
-	93549, 93551, 93847, 93850, 94178, 94178, 113823, 113823, 121479, 121483, 124415, 124415, 125278, 125279,
-}
-
-// tabSymbol holds the intervals of SYMBOL as first, last pairs.
-var tabSymbol = []uint32{
-	36, 36, 43, 43, 60, 62, 94, 94, 96, 96, 124, 124, 126, 126, 162, 166,
-	168, 169, 172, 172, 174, 177, 180, 180, 184, 184, 215, 215, 247, 247, 706, 709,
-	722, 735, 741, 747, 749, 749, 751, 767, 885, 885, 900, 901, 1014, 1014, 1154, 1154,
-	1421, 1423, 1542, 1544, 1547, 1547, 1550, 1551, 1758, 1758, 1769, 1769, 1789, 1790, 2038, 2038,
-	2046, 2047, 2184, 2184, 2546, 2547, 2554, 2555, 2801, 2801, 2928, 2928, 3059, 3066, 3199, 3199,
-	3407, 3407, 3449, 3449, 3647, 3647, 3841, 3843, 3859, 3859, 3861, 3863, 3866, 3871, 3892, 3892,
-	3894, 3894, 3896, 3896, 4030, 4037, 4039, 4044, 4046, 4047, 4053, 4056, 4254, 4255, 5008, 5017,
-	5741, 5741, 6107, 6107, 6464, 6464, 6622, 6655, 7009, 7018, 7028, 7036, 8125, 8125, 8127, 8129,
-	8141, 8143, 8157, 8159, 8173, 8175, 8189, 8190, 8260, 8260, 8274, 8274, 8314, 8316, 8330, 8332,
-	8352, 8385, 8448, 8449, 8451, 8454, 8456, 8457, 8468, 8468, 8470, 8472, 8478, 8483, 8485, 8485,
-	8487, 8487, 8489, 8489, 8494, 8494, 8506, 8507, 8512, 8516, 8522, 8525, 8527, 8527, 8586, 8587,
-	8592, 8967, 8972, 9000, 9003, 9257, 9280, 9290, 9372, 9449, 9472, 10087, 10132, 10180, 10183, 10213,
-	10224, 10626, 10649, 10711, 10716, 10747, 10750, 11123, 11126, 11263, 11493, 11498, 11856, 11857, 11904, 11929,
-	11931, 12019, 12032, 12245, 12272, 12287, 12292, 12292, 12306, 12307, 12320, 12320, 12342, 12343, 12350, 12351,
-	12443, 12444, 12688, 12689, 12694, 12703, 12736, 12773, 12783, 12783, 12800, 12830, 12842, 12871, 12880, 12880,
-	12896, 12927, 12938, 12976, 12992, 13311, 19904, 19967, 42128, 42182, 42752, 42774, 42784, 42785, 42889, 42890,
-	43048, 43051, 43062, 43065, 43639, 43641, 43867, 43867, 43882, 43883, 64297, 64297, 64434, 64466, 64832, 64847,
-	64912, 64913, 64968, 64975, 65020, 65023, 65122, 65122, 65124, 65126, 65129, 65129, 65284, 65284, 65291, 65291,
-	65308, 65310, 65342, 65342, 65344, 65344, 65372, 65372, 65374, 65374, 65504, 65510, 65512, 65518, 65532, 65533,
-	65847, 65855, 65913, 65929, 65932, 65934, 65936, 65948, 65952, 65952, 66000, 66044, 67703, 67704, 68296, 68296,
-	69006, 69007, 69329, 69336, 71487, 71487, 73685, 73713, 92988, 92991, 92997, 92997, 113820, 113820, 117760, 117999,
-	118010, 118012, 118016, 118451, 118458, 118480, 118496, 118512, 118608, 118723, 118784, 119029, 119040, 119078, 119081, 119140,
-	119146, 119148, 119171, 119172, 119180, 119209, 119214, 119274, 119296, 119361, 119365, 119365, 119552, 119638, 120513, 120513,
-	120539, 120539, 120571, 120571, 120597, 120597, 120629, 120629, 120655, 120655, 120687, 120687, 120713, 120713, 120745, 120745,
-	120771, 120771, 120832, 121343, 121399, 121402, 121453, 121460, 121462, 121475, 121477, 121478, 123215, 123215, 123647, 123647,
-	126124, 126124, 126128, 126128, 126254, 126254, 126704, 126705, 126976, 127019, 127024, 127123, 127136, 127150, 127153, 127167,
-	127169, 127183, 127185, 127221, 127245, 127405, 127462, 127490, 127504, 127547, 127552, 127560, 127568, 127569, 127584, 127589,
-	127744, 128728, 128732, 128748, 128752, 128764, 128768, 128985, 128992, 129003, 129008, 129008, 129024, 129035, 129040, 129095,
-	129104, 129113, 129120, 129159, 129168, 129197, 129200, 129211, 129216, 129217, 129232, 129240, 129280, 129623, 129632, 129645,
-	129648, 129660, 129664, 129674, 129678, 129734, 129736, 129736, 129741, 129756, 129759, 129770, 129775, 129784, 129792, 129938,
-	129940, 130031, 130042, 130042,
-}
-
-// tabSeparator holds the intervals of SEPARATOR as first, last pairs.
-var tabSeparator = []uint32{
-	32, 32, 160, 160, 5760, 5760, 8192, 8202, 8232, 8233, 8239, 8239, 8287, 8287, 12288, 12288,
-}
-
-// tabAdlam holds the intervals of ADLAM as first, last pairs.
-var tabAdlam = []uint32{
-	125184, 125259, 125264, 125273, 125278, 125279,
-}
-
 // tabAdlamExtensions holds the intervals of ADLAM_EXTENSIONS as first, last pairs.
 var tabAdlamExtensions = []uint32{
 	1567, 1567, 1600, 1600, 8271, 8271, 11841, 11841, 125184, 125259, 125264, 125273, 125278, 125279,
 }
 
-// tabCaucasianAlbanian holds the intervals of CAUCASIAN_ALBANIAN as first, last pairs.
-var tabCaucasianAlbanian = []uint32{
-	66864, 66915, 66927, 66927,
-}
-
 // tabCaucasianAlbanianExtensions holds the intervals of CAUCASIAN_ALBANIAN_EXTENSIONS as first, last pairs.
 var tabCaucasianAlbanianExtensions = []uint32{
 	772, 772, 817, 817, 862, 862, 66864, 66915, 66927, 66927,
-}
-
-// tabAhom holds the intervals of AHOM as first, last pairs.
-var tabAhom = []uint32{
-	71424, 71450, 71453, 71467, 71472, 71494,
-}
-
-// tabArabic holds the intervals of ARABIC as first, last pairs.
-var tabArabic = []uint32{
-	1536, 1540, 1542, 1547, 1549, 1562, 1564, 1566, 1568, 1599, 1601, 1610, 1622, 1647, 1649, 1756,
-	1758, 1791, 1872, 1919, 2160, 2193, 2199, 2273, 2275, 2303, 64336, 64829, 64832, 64975, 65008, 65023,
-	65136, 65140, 65142, 65276, 69216, 69246, 69314, 69319, 69328, 69336, 69370, 69375, 126464, 126467, 126469, 126495,
-	126497, 126498, 126500, 126500, 126503, 126503, 126505, 126514, 126516, 126519, 126521, 126521, 126523, 126523, 126530, 126530,
-	126535, 126535, 126537, 126537, 126539, 126539, 126541, 126543, 126545, 126546, 126548, 126548, 126551, 126551, 126553, 126553,
-	126555, 126555, 126557, 126557, 126559, 126559, 126561, 126562, 126564, 126564, 126567, 126570, 126572, 126578, 126580, 126583,
-	126585, 126588, 126590, 126590, 126592, 126601, 126603, 126619, 126625, 126627, 126629, 126633, 126635, 126651, 126704, 126705,
 }
 
 // tabArabicExtensions holds the intervals of ARABIC_EXTENSIONS as first, last pairs.
@@ -4171,55 +2184,14 @@ var tabArabicExtensions = []uint32{
 	126625, 126627, 126629, 126633, 126635, 126651, 126704, 126705,
 }
 
-// tabImperialAramaic holds the intervals of IMPERIAL_ARAMAIC as first, last pairs.
-var tabImperialAramaic = []uint32{
-	67648, 67669, 67671, 67679,
-}
-
-// tabArmenian holds the intervals of ARMENIAN as first, last pairs.
-var tabArmenian = []uint32{
-	1329, 1366, 1369, 1418, 1421, 1423, 64275, 64279,
-}
-
 // tabArmenianExtensions holds the intervals of ARMENIAN_EXTENSIONS as first, last pairs.
 var tabArmenianExtensions = []uint32{
 	776, 776, 1329, 1366, 1369, 1418, 1421, 1423, 64275, 64279,
 }
 
-// tabAvestan holds the intervals of AVESTAN as first, last pairs.
-var tabAvestan = []uint32{
-	68352, 68405, 68409, 68415,
-}
-
 // tabAvestanExtensions holds the intervals of AVESTAN_EXTENSIONS as first, last pairs.
 var tabAvestanExtensions = []uint32{
 	183, 183, 11824, 11825, 68352, 68405, 68409, 68415,
-}
-
-// tabBalinese holds the intervals of BALINESE as first, last pairs.
-var tabBalinese = []uint32{
-	6912, 6988, 6990, 7039,
-}
-
-// tabBamum holds the intervals of BAMUM as first, last pairs.
-var tabBamum = []uint32{
-	42656, 42743, 92160, 92728,
-}
-
-// tabBassaVah holds the intervals of BASSA_VAH as first, last pairs.
-var tabBassaVah = []uint32{
-	92880, 92909, 92912, 92917,
-}
-
-// tabBatak holds the intervals of BATAK as first, last pairs.
-var tabBatak = []uint32{
-	7104, 7155, 7164, 7167,
-}
-
-// tabBengali holds the intervals of BENGALI as first, last pairs.
-var tabBengali = []uint32{
-	2432, 2435, 2437, 2444, 2447, 2448, 2451, 2472, 2474, 2480, 2482, 2482, 2486, 2489, 2492, 2500,
-	2503, 2504, 2507, 2510, 2519, 2519, 2524, 2525, 2527, 2531, 2534, 2558,
 }
 
 // tabBengaliExtensions holds the intervals of BENGALI_EXTENSIONS as first, last pairs.
@@ -4230,40 +2202,10 @@ var tabBengaliExtensions = []uint32{
 	7410, 7410, 7413, 7415, 43249, 43249,
 }
 
-// tabBeriaErfe holds the intervals of BERIA_ERFE as first, last pairs.
-var tabBeriaErfe = []uint32{
-	93856, 93880, 93883, 93907,
-}
-
-// tabBhaiksuki holds the intervals of BHAIKSUKI as first, last pairs.
-var tabBhaiksuki = []uint32{
-	72704, 72712, 72714, 72758, 72760, 72773, 72784, 72812,
-}
-
-// tabBopomofo holds the intervals of BOPOMOFO as first, last pairs.
-var tabBopomofo = []uint32{
-	746, 747, 12549, 12591, 12704, 12735,
-}
-
 // tabBopomofoExtensions holds the intervals of BOPOMOFO_EXTENSIONS as first, last pairs.
 var tabBopomofoExtensions = []uint32{
 	711, 711, 713, 715, 729, 729, 746, 747, 12289, 12291, 12296, 12305, 12307, 12319, 12330, 12333,
 	12336, 12336, 12343, 12343, 12539, 12539, 12549, 12591, 12704, 12735, 65093, 65094, 65377, 65381,
-}
-
-// tabBrahmi holds the intervals of BRAHMI as first, last pairs.
-var tabBrahmi = []uint32{
-	69632, 69709, 69714, 69749, 69759, 69759,
-}
-
-// tabBraille holds the intervals of BRAILLE as first, last pairs.
-var tabBraille = []uint32{
-	10240, 10495,
-}
-
-// tabBuginese holds the intervals of BUGINESE as first, last pairs.
-var tabBuginese = []uint32{
-	6656, 6683, 6686, 6687,
 }
 
 // tabBugineseExtensions holds the intervals of BUGINESE_EXTENSIONS as first, last pairs.
@@ -4271,19 +2213,9 @@ var tabBugineseExtensions = []uint32{
 	6656, 6683, 6686, 6687, 43471, 43471,
 }
 
-// tabBuhid holds the intervals of BUHID as first, last pairs.
-var tabBuhid = []uint32{
-	5952, 5971,
-}
-
 // tabBuhidExtensions holds the intervals of BUHID_EXTENSIONS as first, last pairs.
 var tabBuhidExtensions = []uint32{
 	5941, 5942, 5952, 5971,
-}
-
-// tabChakma holds the intervals of CHAKMA as first, last pairs.
-var tabChakma = []uint32{
-	69888, 69940, 69942, 69959,
 }
 
 // tabChakmaExtensions holds the intervals of CHAKMA_EXTENSIONS as first, last pairs.
@@ -4291,44 +2223,14 @@ var tabChakmaExtensions = []uint32{
 	2534, 2543, 4160, 4169, 69888, 69940, 69942, 69959,
 }
 
-// tabCanadianAboriginal holds the intervals of CANADIAN_ABORIGINAL as first, last pairs.
-var tabCanadianAboriginal = []uint32{
-	5120, 5759, 6320, 6389, 72368, 72383,
-}
-
-// tabCarian holds the intervals of CARIAN as first, last pairs.
-var tabCarian = []uint32{
-	66208, 66256,
-}
-
 // tabCarianExtensions holds the intervals of CARIAN_EXTENSIONS as first, last pairs.
 var tabCarianExtensions = []uint32{
 	183, 183, 8282, 8282, 8285, 8285, 11825, 11825, 66208, 66256,
 }
 
-// tabCham holds the intervals of CHAM as first, last pairs.
-var tabCham = []uint32{
-	43520, 43574, 43584, 43597, 43600, 43609, 43612, 43615,
-}
-
-// tabCherokee holds the intervals of CHEROKEE as first, last pairs.
-var tabCherokee = []uint32{
-	5024, 5109, 5112, 5117, 43888, 43967,
-}
-
 // tabCherokeeExtensions holds the intervals of CHEROKEE_EXTENSIONS as first, last pairs.
 var tabCherokeeExtensions = []uint32{
 	768, 770, 772, 772, 779, 780, 803, 804, 816, 817, 5024, 5109, 5112, 5117, 43888, 43967,
-}
-
-// tabChorasmian holds the intervals of CHORASMIAN as first, last pairs.
-var tabChorasmian = []uint32{
-	69552, 69579,
-}
-
-// tabCoptic holds the intervals of COPTIC as first, last pairs.
-var tabCoptic = []uint32{
-	994, 1007, 11392, 11507, 11513, 11519,
 }
 
 // tabCopticExtensions holds the intervals of COPTIC_EXTENSIONS as first, last pairs.
@@ -4337,31 +2239,15 @@ var tabCopticExtensions = []uint32{
 	11799, 11799, 66272, 66299,
 }
 
-// tabCyproMinoan holds the intervals of CYPRO_MINOAN as first, last pairs.
-var tabCyproMinoan = []uint32{
-	77712, 77810,
-}
-
 // tabCyproMinoanExtensions holds the intervals of CYPRO_MINOAN_EXTENSIONS as first, last pairs.
 var tabCyproMinoanExtensions = []uint32{
 	65792, 65793, 77712, 77810,
-}
-
-// tabCypriot holds the intervals of CYPRIOT as first, last pairs.
-var tabCypriot = []uint32{
-	67584, 67589, 67592, 67592, 67594, 67637, 67639, 67640, 67644, 67644, 67647, 67647,
 }
 
 // tabCypriotExtensions holds the intervals of CYPRIOT_EXTENSIONS as first, last pairs.
 var tabCypriotExtensions = []uint32{
 	65792, 65794, 65799, 65843, 65847, 65855, 67584, 67589, 67592, 67592, 67594, 67637, 67639, 67640, 67644, 67644,
 	67647, 67647,
-}
-
-// tabCyrillic holds the intervals of CYRILLIC as first, last pairs.
-var tabCyrillic = []uint32{
-	1024, 1156, 1159, 1327, 7296, 7306, 7467, 7467, 7544, 7544, 11744, 11775, 42560, 42655, 65070, 65071,
-	122928, 122989, 123023, 123023,
 }
 
 // tabCyrillicExtensions holds the intervals of CYRILLIC_EXTENSIONS as first, last pairs.
@@ -4371,40 +2257,15 @@ var tabCyrillicExtensions = []uint32{
 	122928, 122989, 123023, 123023,
 }
 
-// tabDevanagari holds the intervals of DEVANAGARI as first, last pairs.
-var tabDevanagari = []uint32{
-	2304, 2384, 2389, 2403, 2406, 2431, 43232, 43263, 72448, 72457,
-}
-
 // tabDevanagariExtensions holds the intervals of DEVANAGARI_EXTENSIONS as first, last pairs.
 var tabDevanagariExtensions = []uint32{
 	700, 700, 2304, 2386, 2389, 2431, 7376, 7414, 7416, 7417, 8432, 8432, 43056, 43065, 43232, 43263,
 	72448, 72457,
 }
 
-// tabDivesAkuru holds the intervals of DIVES_AKURU as first, last pairs.
-var tabDivesAkuru = []uint32{
-	71936, 71942, 71945, 71945, 71948, 71955, 71957, 71958, 71960, 71989, 71991, 71992, 71995, 72006, 72016, 72025,
-}
-
-// tabDogra holds the intervals of DOGRA as first, last pairs.
-var tabDogra = []uint32{
-	71680, 71739,
-}
-
 // tabDograExtensions holds the intervals of DOGRA_EXTENSIONS as first, last pairs.
 var tabDograExtensions = []uint32{
 	2404, 2415, 43056, 43065, 71680, 71739,
-}
-
-// tabDeseret holds the intervals of DESERET as first, last pairs.
-var tabDeseret = []uint32{
-	66560, 66639,
-}
-
-// tabDuployan holds the intervals of DUPLOYAN as first, last pairs.
-var tabDuployan = []uint32{
-	113664, 113770, 113776, 113788, 113792, 113800, 113808, 113817, 113820, 113823,
 }
 
 // tabDuployanExtensions holds the intervals of DUPLOYAN_EXTENSIONS as first, last pairs.
@@ -4413,33 +2274,9 @@ var tabDuployanExtensions = []uint32{
 	113808, 113817, 113820, 113827,
 }
 
-// tabEgyptianHieroglyphs holds the intervals of EGYPTIAN_HIEROGLYPHS as first, last pairs.
-var tabEgyptianHieroglyphs = []uint32{
-	77824, 78933, 78944, 82938,
-}
-
-// tabElbasan holds the intervals of ELBASAN as first, last pairs.
-var tabElbasan = []uint32{
-	66816, 66855,
-}
-
 // tabElbasanExtensions holds the intervals of ELBASAN_EXTENSIONS as first, last pairs.
 var tabElbasanExtensions = []uint32{
 	183, 183, 773, 773, 66816, 66855,
-}
-
-// tabElymaic holds the intervals of ELYMAIC as first, last pairs.
-var tabElymaic = []uint32{
-	69600, 69622,
-}
-
-// tabEthiopic holds the intervals of ETHIOPIC as first, last pairs.
-var tabEthiopic = []uint32{
-	4608, 4680, 4682, 4685, 4688, 4694, 4696, 4696, 4698, 4701, 4704, 4744, 4746, 4749, 4752, 4784,
-	4786, 4789, 4792, 4798, 4800, 4800, 4802, 4805, 4808, 4822, 4824, 4880, 4882, 4885, 4888, 4954,
-	4957, 4988, 4992, 5017, 11648, 11670, 11680, 11686, 11688, 11694, 11696, 11702, 11704, 11710, 11712, 11718,
-	11720, 11726, 11728, 11734, 11736, 11742, 43777, 43782, 43785, 43790, 43793, 43798, 43808, 43814, 43816, 43822,
-	124896, 124902, 124904, 124907, 124909, 124910, 124912, 124926,
 }
 
 // tabEthiopicExtensions holds the intervals of ETHIOPIC_EXTENSIONS as first, last pairs.
@@ -4451,20 +2288,9 @@ var tabEthiopicExtensions = []uint32{
 	43816, 43822, 124896, 124902, 124904, 124907, 124909, 124910, 124912, 124926,
 }
 
-// tabGaray holds the intervals of GARAY as first, last pairs.
-var tabGaray = []uint32{
-	68928, 68965, 68969, 68997, 69006, 69007,
-}
-
 // tabGarayExtensions holds the intervals of GARAY_EXTENSIONS as first, last pairs.
 var tabGarayExtensions = []uint32{
 	1548, 1548, 1563, 1563, 1567, 1567, 68928, 68965, 68969, 68997, 69006, 69007,
-}
-
-// tabGeorgian holds the intervals of GEORGIAN as first, last pairs.
-var tabGeorgian = []uint32{
-	4256, 4293, 4295, 4295, 4301, 4301, 4304, 4346, 4348, 4351, 7312, 7354, 7357, 7359, 11520, 11557,
-	11559, 11559, 11565, 11565,
 }
 
 // tabGeorgianExtensions holds the intervals of GEORGIAN_EXTENSIONS as first, last pairs.
@@ -4473,20 +2299,10 @@ var tabGeorgianExtensions = []uint32{
 	8282, 8282, 11520, 11557, 11559, 11559, 11565, 11565, 11825, 11825,
 }
 
-// tabGlagolitic holds the intervals of GLAGOLITIC as first, last pairs.
-var tabGlagolitic = []uint32{
-	11264, 11359, 122880, 122886, 122888, 122904, 122907, 122913, 122915, 122916, 122918, 122922,
-}
-
 // tabGlagoliticExtensions holds the intervals of GLAGOLITIC_EXTENSIONS as first, last pairs.
 var tabGlagoliticExtensions = []uint32{
 	183, 183, 771, 771, 773, 773, 1156, 1156, 1159, 1159, 1417, 1417, 4347, 4347, 8282, 8282,
 	11264, 11359, 11843, 11843, 42607, 42607, 122880, 122886, 122888, 122904, 122907, 122913, 122915, 122916, 122918, 122922,
-}
-
-// tabGunjalaGondi holds the intervals of GUNJALA_GONDI as first, last pairs.
-var tabGunjalaGondi = []uint32{
-	73056, 73061, 73063, 73064, 73066, 73102, 73104, 73105, 73107, 73112, 73120, 73129,
 }
 
 // tabGunjalaGondiExtensions holds the intervals of GUNJALA_GONDI_EXTENSIONS as first, last pairs.
@@ -4494,30 +2310,14 @@ var tabGunjalaGondiExtensions = []uint32{
 	183, 183, 2404, 2405, 73056, 73061, 73063, 73064, 73066, 73102, 73104, 73105, 73107, 73112, 73120, 73129,
 }
 
-// tabMasaramGondi holds the intervals of MASARAM_GONDI as first, last pairs.
-var tabMasaramGondi = []uint32{
-	72960, 72966, 72968, 72969, 72971, 73014, 73018, 73018, 73020, 73021, 73023, 73031, 73040, 73049,
-}
-
 // tabMasaramGondiExtensions holds the intervals of MASARAM_GONDI_EXTENSIONS as first, last pairs.
 var tabMasaramGondiExtensions = []uint32{
 	2404, 2405, 72960, 72966, 72968, 72969, 72971, 73014, 73018, 73018, 73020, 73021, 73023, 73031, 73040, 73049,
 }
 
-// tabGothic holds the intervals of GOTHIC as first, last pairs.
-var tabGothic = []uint32{
-	66352, 66378,
-}
-
 // tabGothicExtensions holds the intervals of GOTHIC_EXTENSIONS as first, last pairs.
 var tabGothicExtensions = []uint32{
 	183, 183, 772, 773, 776, 776, 817, 817, 66352, 66378,
-}
-
-// tabGrantha holds the intervals of GRANTHA as first, last pairs.
-var tabGrantha = []uint32{
-	70400, 70403, 70405, 70412, 70415, 70416, 70419, 70440, 70442, 70448, 70450, 70451, 70453, 70457, 70460, 70468,
-	70471, 70472, 70475, 70477, 70480, 70480, 70487, 70487, 70493, 70499, 70502, 70508, 70512, 70516,
 }
 
 // tabGranthaExtensions holds the intervals of GRANTHA_EXTENSIONS as first, last pairs.
@@ -4526,15 +2326,6 @@ var tabGranthaExtensions = []uint32{
 	70400, 70403, 70405, 70412, 70415, 70416, 70419, 70440, 70442, 70448, 70450, 70451, 70453, 70457, 70459, 70468,
 	70471, 70472, 70475, 70477, 70480, 70480, 70487, 70487, 70493, 70499, 70502, 70508, 70512, 70516, 73680, 73681,
 	73683, 73683,
-}
-
-// tabGreek holds the intervals of GREEK as first, last pairs.
-var tabGreek = []uint32{
-	880, 883, 885, 887, 890, 893, 895, 895, 900, 900, 902, 902, 904, 906, 908, 908,
-	910, 929, 931, 993, 1008, 1023, 7462, 7466, 7517, 7521, 7526, 7530, 7615, 7615, 7936, 7957,
-	7960, 7965, 7968, 8005, 8008, 8013, 8016, 8023, 8025, 8025, 8027, 8027, 8029, 8029, 8031, 8061,
-	8064, 8116, 8118, 8132, 8134, 8147, 8150, 8155, 8157, 8175, 8178, 8180, 8182, 8190, 8486, 8486,
-	43877, 43877, 65856, 65934, 65952, 65952, 119296, 119365,
 }
 
 // tabGreekExtensions holds the intervals of GREEK_EXTENSIONS as first, last pairs.
@@ -4547,12 +2338,6 @@ var tabGreekExtensions = []uint32{
 	43877, 43877, 65856, 65934, 65952, 65952, 119296, 119365,
 }
 
-// tabGujarati holds the intervals of GUJARATI as first, last pairs.
-var tabGujarati = []uint32{
-	2689, 2691, 2693, 2701, 2703, 2705, 2707, 2728, 2730, 2736, 2738, 2739, 2741, 2745, 2748, 2757,
-	2759, 2761, 2763, 2765, 2768, 2768, 2784, 2787, 2790, 2801, 2809, 2815,
-}
-
 // tabGujaratiExtensions holds the intervals of GUJARATI_EXTENSIONS as first, last pairs.
 var tabGujaratiExtensions = []uint32{
 	2385, 2386, 2404, 2405, 2689, 2691, 2693, 2701, 2703, 2705, 2707, 2728, 2730, 2736, 2738, 2739,
@@ -4560,20 +2345,9 @@ var tabGujaratiExtensions = []uint32{
 	43056, 43065,
 }
 
-// tabGurungKhema holds the intervals of GURUNG_KHEMA as first, last pairs.
-var tabGurungKhema = []uint32{
-	90368, 90425,
-}
-
 // tabGurungKhemaExtensions holds the intervals of GURUNG_KHEMA_EXTENSIONS as first, last pairs.
 var tabGurungKhemaExtensions = []uint32{
 	2405, 2405, 90368, 90425,
-}
-
-// tabGurmukhi holds the intervals of GURMUKHI as first, last pairs.
-var tabGurmukhi = []uint32{
-	2561, 2563, 2565, 2570, 2575, 2576, 2579, 2600, 2602, 2608, 2610, 2611, 2613, 2614, 2616, 2617,
-	2620, 2620, 2622, 2626, 2631, 2632, 2635, 2637, 2641, 2641, 2649, 2652, 2654, 2654, 2662, 2678,
 }
 
 // tabGurmukhiExtensions holds the intervals of GURMUKHI_EXTENSIONS as first, last pairs.
@@ -4583,24 +2357,11 @@ var tabGurmukhiExtensions = []uint32{
 	2654, 2654, 2662, 2678, 43056, 43065,
 }
 
-// tabHangul holds the intervals of HANGUL as first, last pairs.
-var tabHangul = []uint32{
-	4352, 4607, 12334, 12335, 12593, 12686, 12800, 12830, 12896, 12926, 43360, 43388, 44032, 55203, 55216, 55238,
-	55243, 55291, 65440, 65470, 65474, 65479, 65482, 65487, 65490, 65495, 65498, 65500,
-}
-
 // tabHangulExtensions holds the intervals of HANGUL_EXTENSIONS as first, last pairs.
 var tabHangulExtensions = []uint32{
 	4352, 4607, 12289, 12291, 12296, 12305, 12307, 12319, 12334, 12336, 12343, 12343, 12539, 12539, 12593, 12686,
 	12800, 12830, 12896, 12926, 43360, 43388, 44032, 55203, 55216, 55238, 55243, 55291, 65093, 65094, 65377, 65381,
 	65440, 65470, 65474, 65479, 65482, 65487, 65490, 65495, 65498, 65500,
-}
-
-// tabHan holds the intervals of HAN as first, last pairs.
-var tabHan = []uint32{
-	11904, 11929, 11931, 12019, 12032, 12245, 12293, 12293, 12295, 12295, 12321, 12329, 12344, 12347, 13312, 19903,
-	19968, 40959, 63744, 64109, 64112, 64217, 94178, 94179, 94192, 94198, 131072, 173791, 173824, 178205, 178208, 183981,
-	183984, 191456, 191472, 192093, 194560, 195101, 196608, 201546, 201552, 210041,
 }
 
 // tabHanExtensions holds the intervals of HAN_EXTENSIONS as first, last pairs.
@@ -4613,36 +2374,15 @@ var tabHanExtensions = []uint32{
 	201552, 210041,
 }
 
-// tabHanunoo holds the intervals of HANUNOO as first, last pairs.
-var tabHanunoo = []uint32{
-	5920, 5940,
-}
-
 // tabHanunooExtensions holds the intervals of HANUNOO_EXTENSIONS as first, last pairs.
 var tabHanunooExtensions = []uint32{
 	5920, 5942,
-}
-
-// tabHatran holds the intervals of HATRAN as first, last pairs.
-var tabHatran = []uint32{
-	67808, 67826, 67828, 67829, 67835, 67839,
-}
-
-// tabHebrew holds the intervals of HEBREW as first, last pairs.
-var tabHebrew = []uint32{
-	1425, 1479, 1488, 1514, 1519, 1524, 64285, 64310, 64312, 64316, 64318, 64318, 64320, 64321, 64323, 64324,
-	64326, 64335,
 }
 
 // tabHebrewExtensions holds the intervals of HEBREW_EXTENSIONS as first, last pairs.
 var tabHebrewExtensions = []uint32{
 	775, 776, 1425, 1479, 1488, 1514, 1519, 1524, 64285, 64310, 64312, 64316, 64318, 64318, 64320, 64321,
 	64323, 64324, 64326, 64335,
-}
-
-// tabHiragana holds the intervals of HIRAGANA as first, last pairs.
-var tabHiragana = []uint32{
-	12353, 12438, 12445, 12447, 110593, 110879, 110898, 110898, 110928, 110930, 127488, 127488,
 }
 
 // tabHiraganaExtensions holds the intervals of HIRAGANA_EXTENSIONS as first, last pairs.
@@ -4652,39 +2392,9 @@ var tabHiraganaExtensions = []uint32{
 	127488, 127488,
 }
 
-// tabAnatolianHieroglyphs holds the intervals of ANATOLIAN_HIEROGLYPHS as first, last pairs.
-var tabAnatolianHieroglyphs = []uint32{
-	82944, 83526,
-}
-
-// tabPahawhHmong holds the intervals of PAHAWH_HMONG as first, last pairs.
-var tabPahawhHmong = []uint32{
-	92928, 92997, 93008, 93017, 93019, 93025, 93027, 93047, 93053, 93071,
-}
-
-// tabNyiakengPuachueHmong holds the intervals of NYIAKENG_PUACHUE_HMONG as first, last pairs.
-var tabNyiakengPuachueHmong = []uint32{
-	123136, 123180, 123184, 123197, 123200, 123209, 123214, 123215,
-}
-
-// tabOldHungarian holds the intervals of OLD_HUNGARIAN as first, last pairs.
-var tabOldHungarian = []uint32{
-	68736, 68786, 68800, 68850, 68858, 68863,
-}
-
 // tabOldHungarianExtensions holds the intervals of OLD_HUNGARIAN_EXTENSIONS as first, last pairs.
 var tabOldHungarianExtensions = []uint32{
 	8282, 8282, 8285, 8285, 11825, 11825, 11841, 11841, 68736, 68786, 68800, 68850, 68858, 68863,
-}
-
-// tabOldItalic holds the intervals of OLD_ITALIC as first, last pairs.
-var tabOldItalic = []uint32{
-	66304, 66339, 66349, 66351,
-}
-
-// tabJavanese holds the intervals of JAVANESE as first, last pairs.
-var tabJavanese = []uint32{
-	43392, 43469, 43472, 43481, 43486, 43487,
 }
 
 // tabJavaneseExtensions holds the intervals of JAVANESE_EXTENSIONS as first, last pairs.
@@ -4692,20 +2402,9 @@ var tabJavaneseExtensions = []uint32{
 	43392, 43469, 43471, 43481, 43486, 43487,
 }
 
-// tabKayahLi holds the intervals of KAYAH_LI as first, last pairs.
-var tabKayahLi = []uint32{
-	43264, 43309, 43311, 43311,
-}
-
 // tabKayahLiExtensions holds the intervals of KAYAH_LI_EXTENSIONS as first, last pairs.
 var tabKayahLiExtensions = []uint32{
 	43264, 43311,
-}
-
-// tabKatakana holds the intervals of KATAKANA as first, last pairs.
-var tabKatakana = []uint32{
-	12449, 12538, 12541, 12543, 12784, 12799, 13008, 13054, 13056, 13143, 65382, 65391, 65393, 65437, 110576, 110579,
-	110581, 110587, 110589, 110590, 110592, 110592, 110880, 110882, 110933, 110933, 110948, 110951,
 }
 
 // tabKatakanaExtensions holds the intervals of KATAKANA_EXTENSIONS as first, last pairs.
@@ -4715,40 +2414,9 @@ var tabKatakanaExtensions = []uint32{
 	110581, 110587, 110589, 110590, 110592, 110592, 110880, 110882, 110933, 110933, 110948, 110951,
 }
 
-// tabKawi holds the intervals of KAWI as first, last pairs.
-var tabKawi = []uint32{
-	73472, 73488, 73490, 73530, 73534, 73562,
-}
-
-// tabKharoshthi holds the intervals of KHAROSHTHI as first, last pairs.
-var tabKharoshthi = []uint32{
-	68096, 68099, 68101, 68102, 68108, 68115, 68117, 68119, 68121, 68149, 68152, 68154, 68159, 68168, 68176, 68184,
-}
-
-// tabKhmer holds the intervals of KHMER as first, last pairs.
-var tabKhmer = []uint32{
-	6016, 6109, 6112, 6121, 6128, 6137, 6624, 6655,
-}
-
-// tabKhojki holds the intervals of KHOJKI as first, last pairs.
-var tabKhojki = []uint32{
-	70144, 70161, 70163, 70209,
-}
-
 // tabKhojkiExtensions holds the intervals of KHOJKI_EXTENSIONS as first, last pairs.
 var tabKhojkiExtensions = []uint32{
 	2790, 2799, 43056, 43065, 70144, 70161, 70163, 70209,
-}
-
-// tabKhitanSmallScript holds the intervals of KHITAN_SMALL_SCRIPT as first, last pairs.
-var tabKhitanSmallScript = []uint32{
-	94180, 94180, 101120, 101589, 101631, 101631,
-}
-
-// tabKannada holds the intervals of KANNADA as first, last pairs.
-var tabKannada = []uint32{
-	3200, 3212, 3214, 3216, 3218, 3240, 3242, 3251, 3253, 3257, 3260, 3268, 3270, 3272, 3274, 3277,
-	3285, 3286, 3292, 3294, 3296, 3299, 3302, 3311, 3313, 3315,
 }
 
 // tabKannadaExtensions holds the intervals of KANNADA_EXTENSIONS as first, last pairs.
@@ -4758,39 +2426,9 @@ var tabKannadaExtensions = []uint32{
 	7378, 7379, 7386, 7386, 7410, 7410, 7412, 7412, 43056, 43061,
 }
 
-// tabKiratRai holds the intervals of KIRAT_RAI as first, last pairs.
-var tabKiratRai = []uint32{
-	93504, 93561,
-}
-
-// tabKaithi holds the intervals of KAITHI as first, last pairs.
-var tabKaithi = []uint32{
-	69760, 69826, 69837, 69837,
-}
-
 // tabKaithiExtensions holds the intervals of KAITHI_EXTENSIONS as first, last pairs.
 var tabKaithiExtensions = []uint32{
 	2406, 2415, 11825, 11825, 43056, 43065, 69760, 69826, 69837, 69837,
-}
-
-// tabTaiTham holds the intervals of TAI_THAM as first, last pairs.
-var tabTaiTham = []uint32{
-	6688, 6750, 6752, 6780, 6783, 6793, 6800, 6809, 6816, 6829,
-}
-
-// tabLao holds the intervals of LAO as first, last pairs.
-var tabLao = []uint32{
-	3713, 3714, 3716, 3716, 3718, 3722, 3724, 3747, 3749, 3749, 3751, 3773, 3776, 3780, 3782, 3782,
-	3784, 3790, 3792, 3801, 3804, 3807,
-}
-
-// tabLatin holds the intervals of LATIN as first, last pairs.
-var tabLatin = []uint32{
-	65, 90, 97, 122, 170, 170, 186, 186, 192, 214, 216, 246, 248, 696, 736, 740,
-	7424, 7461, 7468, 7516, 7522, 7525, 7531, 7543, 7545, 7614, 7680, 7935, 8305, 8305, 8319, 8319,
-	8336, 8348, 8490, 8491, 8498, 8498, 8526, 8526, 8544, 8584, 11360, 11391, 42786, 42887, 42891, 42972,
-	42993, 43007, 43824, 43866, 43868, 43876, 43878, 43881, 64256, 64262, 65313, 65338, 65345, 65370, 67456, 67461,
-	67463, 67504, 67506, 67514, 122624, 122654, 122661, 122666,
 }
 
 // tabLatinExtensions holds the intervals of LATIN_EXTENSIONS as first, last pairs.
@@ -4805,34 +2443,14 @@ var tabLatinExtensions = []uint32{
 	67456, 67461, 67463, 67504, 67506, 67514, 122624, 122654, 122661, 122666,
 }
 
-// tabLepcha holds the intervals of LEPCHA as first, last pairs.
-var tabLepcha = []uint32{
-	7168, 7223, 7227, 7241, 7245, 7247,
-}
-
-// tabLimbu holds the intervals of LIMBU as first, last pairs.
-var tabLimbu = []uint32{
-	6400, 6430, 6432, 6443, 6448, 6459, 6464, 6464, 6468, 6479,
-}
-
 // tabLimbuExtensions holds the intervals of LIMBU_EXTENSIONS as first, last pairs.
 var tabLimbuExtensions = []uint32{
 	2405, 2405, 6400, 6430, 6432, 6443, 6448, 6459, 6464, 6464, 6468, 6479,
 }
 
-// tabLinearA holds the intervals of LINEAR_A as first, last pairs.
-var tabLinearA = []uint32{
-	67072, 67382, 67392, 67413, 67424, 67431,
-}
-
 // tabLinearAExtensions holds the intervals of LINEAR_A_EXTENSIONS as first, last pairs.
 var tabLinearAExtensions = []uint32{
 	65799, 65843, 67072, 67382, 67392, 67413, 67424, 67431,
-}
-
-// tabLinearB holds the intervals of LINEAR_B as first, last pairs.
-var tabLinearB = []uint32{
-	65536, 65547, 65549, 65574, 65576, 65594, 65596, 65597, 65599, 65613, 65616, 65629, 65664, 65786,
 }
 
 // tabLinearBExtensions holds the intervals of LINEAR_B_EXTENSIONS as first, last pairs.
@@ -4841,19 +2459,9 @@ var tabLinearBExtensions = []uint32{
 	65799, 65843, 65847, 65855,
 }
 
-// tabLisu holds the intervals of LISU as first, last pairs.
-var tabLisu = []uint32{
-	42192, 42239, 73648, 73648,
-}
-
 // tabLisuExtensions holds the intervals of LISU_EXTENSIONS as first, last pairs.
 var tabLisuExtensions = []uint32{
 	700, 700, 717, 717, 12298, 12299, 42192, 42239, 73648, 73648,
-}
-
-// tabLycian holds the intervals of LYCIAN as first, last pairs.
-var tabLycian = []uint32{
-	66176, 66204,
 }
 
 // tabLycianExtensions holds the intervals of LYCIAN_EXTENSIONS as first, last pairs.
@@ -4861,19 +2469,9 @@ var tabLycianExtensions = []uint32{
 	8282, 8282, 66176, 66204,
 }
 
-// tabLydian holds the intervals of LYDIAN as first, last pairs.
-var tabLydian = []uint32{
-	67872, 67897, 67903, 67903,
-}
-
 // tabLydianExtensions holds the intervals of LYDIAN_EXTENSIONS as first, last pairs.
 var tabLydianExtensions = []uint32{
 	183, 183, 11825, 11825, 67872, 67897, 67903, 67903,
-}
-
-// tabMahajani holds the intervals of MAHAJANI as first, last pairs.
-var tabMahajani = []uint32{
-	69968, 70006,
 }
 
 // tabMahajaniExtensions holds the intervals of MAHAJANI_EXTENSIONS as first, last pairs.
@@ -4881,24 +2479,9 @@ var tabMahajaniExtensions = []uint32{
 	183, 183, 2404, 2415, 43056, 43065, 69968, 70006,
 }
 
-// tabMakasar holds the intervals of MAKASAR as first, last pairs.
-var tabMakasar = []uint32{
-	73440, 73464,
-}
-
-// tabMandaic holds the intervals of MANDAIC as first, last pairs.
-var tabMandaic = []uint32{
-	2112, 2139, 2142, 2142,
-}
-
 // tabMandaicExtensions holds the intervals of MANDAIC_EXTENSIONS as first, last pairs.
 var tabMandaicExtensions = []uint32{
 	1600, 1600, 2112, 2139, 2142, 2142,
-}
-
-// tabManichaean holds the intervals of MANICHAEAN as first, last pairs.
-var tabManichaean = []uint32{
-	68288, 68326, 68331, 68342,
 }
 
 // tabManichaeanExtensions holds the intervals of MANICHAEAN_EXTENSIONS as first, last pairs.
@@ -4906,39 +2489,9 @@ var tabManichaeanExtensions = []uint32{
 	1600, 1600, 68288, 68326, 68331, 68342,
 }
 
-// tabMarchen holds the intervals of MARCHEN as first, last pairs.
-var tabMarchen = []uint32{
-	72816, 72847, 72850, 72871, 72873, 72886,
-}
-
-// tabMedefaidrin holds the intervals of MEDEFAIDRIN as first, last pairs.
-var tabMedefaidrin = []uint32{
-	93760, 93850,
-}
-
-// tabMendeKikakui holds the intervals of MENDE_KIKAKUI as first, last pairs.
-var tabMendeKikakui = []uint32{
-	124928, 125124, 125127, 125142,
-}
-
-// tabMeroiticCursive holds the intervals of MEROITIC_CURSIVE as first, last pairs.
-var tabMeroiticCursive = []uint32{
-	68000, 68023, 68028, 68047, 68050, 68095,
-}
-
-// tabMeroiticHieroglyphs holds the intervals of MEROITIC_HIEROGLYPHS as first, last pairs.
-var tabMeroiticHieroglyphs = []uint32{
-	67968, 67999,
-}
-
 // tabMeroiticHieroglyphsExtensions holds the intervals of MEROITIC_HIEROGLYPHS_EXTENSIONS as first, last pairs.
 var tabMeroiticHieroglyphsExtensions = []uint32{
 	8285, 8285, 67968, 67999,
-}
-
-// tabMalayalam holds the intervals of MALAYALAM as first, last pairs.
-var tabMalayalam = []uint32{
-	3328, 3340, 3342, 3344, 3346, 3396, 3398, 3400, 3402, 3407, 3412, 3427, 3430, 3455,
 }
 
 // tabMalayalamExtensions holds the intervals of MALAYALAM_EXTENSIONS as first, last pairs.
@@ -4947,19 +2500,9 @@ var tabMalayalamExtensions = []uint32{
 	3430, 3455, 7386, 7386, 7410, 7410, 43056, 43058,
 }
 
-// tabModi holds the intervals of MODI as first, last pairs.
-var tabModi = []uint32{
-	71168, 71236, 71248, 71257,
-}
-
 // tabModiExtensions holds the intervals of MODI_EXTENSIONS as first, last pairs.
 var tabModiExtensions = []uint32{
 	43056, 43065, 71168, 71236, 71248, 71257,
-}
-
-// tabMongolian holds the intervals of MONGOLIAN as first, last pairs.
-var tabMongolian = []uint32{
-	6144, 6145, 6148, 6148, 6150, 6169, 6176, 6264, 6272, 6314, 71264, 71276,
 }
 
 // tabMongolianExtensions holds the intervals of MONGOLIAN_EXTENSIONS as first, last pairs.
@@ -4967,44 +2510,14 @@ var tabMongolianExtensions = []uint32{
 	6144, 6169, 6176, 6264, 6272, 6314, 8239, 8239, 12289, 12290, 12296, 12299, 71264, 71276,
 }
 
-// tabMro holds the intervals of MRO as first, last pairs.
-var tabMro = []uint32{
-	92736, 92766, 92768, 92777, 92782, 92783,
-}
-
-// tabMeeteiMayek holds the intervals of MEETEI_MAYEK as first, last pairs.
-var tabMeeteiMayek = []uint32{
-	43744, 43766, 43968, 44013, 44016, 44025,
-}
-
-// tabMultani holds the intervals of MULTANI as first, last pairs.
-var tabMultani = []uint32{
-	70272, 70278, 70280, 70280, 70282, 70285, 70287, 70301, 70303, 70313,
-}
-
 // tabMultaniExtensions holds the intervals of MULTANI_EXTENSIONS as first, last pairs.
 var tabMultaniExtensions = []uint32{
 	2662, 2671, 70272, 70278, 70280, 70280, 70282, 70285, 70287, 70301, 70303, 70313,
 }
 
-// tabMyanmar holds the intervals of MYANMAR as first, last pairs.
-var tabMyanmar = []uint32{
-	4096, 4255, 43488, 43518, 43616, 43647, 71376, 71395,
-}
-
 // tabMyanmarExtensions holds the intervals of MYANMAR_EXTENSIONS as first, last pairs.
 var tabMyanmarExtensions = []uint32{
 	4096, 4255, 43310, 43310, 43488, 43518, 43616, 43647, 71376, 71395,
-}
-
-// tabNagMundari holds the intervals of NAG_MUNDARI as first, last pairs.
-var tabNagMundari = []uint32{
-	124112, 124153,
-}
-
-// tabNandinagari holds the intervals of NANDINAGARI as first, last pairs.
-var tabNandinagari = []uint32{
-	72096, 72103, 72106, 72151, 72154, 72164,
 }
 
 // tabNandinagariExtensions holds the intervals of NANDINAGARI_EXTENSIONS as first, last pairs.
@@ -5013,30 +2526,10 @@ var tabNandinagariExtensions = []uint32{
 	72106, 72151, 72154, 72164,
 }
 
-// tabOldNorthArabian holds the intervals of OLD_NORTH_ARABIAN as first, last pairs.
-var tabOldNorthArabian = []uint32{
-	68224, 68255,
-}
-
-// tabNabataean holds the intervals of NABATAEAN as first, last pairs.
-var tabNabataean = []uint32{
-	67712, 67742, 67751, 67759,
-}
-
-// tabNewa holds the intervals of NEWA as first, last pairs.
-var tabNewa = []uint32{
-	70656, 70747, 70749, 70753,
-}
-
 // tabNewaExtensions holds the intervals of NEWA_EXTENSIONS as first, last pairs.
 var tabNewaExtensions = []uint32{
 	2385, 2386, 7381, 7381, 7383, 7384, 7394, 7394, 7401, 7401, 7403, 7403, 7405, 7405, 70656, 70747,
 	70749, 70753,
-}
-
-// tabNko holds the intervals of NKO as first, last pairs.
-var tabNko = []uint32{
-	1984, 2042, 2045, 2047,
 }
 
 // tabNkoExtensions holds the intervals of NKO_EXTENSIONS as first, last pairs.
@@ -5044,45 +2537,14 @@ var tabNkoExtensions = []uint32{
 	1548, 1548, 1563, 1563, 1567, 1567, 1984, 2042, 2045, 2047, 64830, 64831,
 }
 
-// tabNushu holds the intervals of NUSHU as first, last pairs.
-var tabNushu = []uint32{
-	94177, 94177, 110960, 111355,
-}
-
-// tabOgham holds the intervals of OGHAM as first, last pairs.
-var tabOgham = []uint32{
-	5760, 5788,
-}
-
-// tabOlChiki holds the intervals of OL_CHIKI as first, last pairs.
-var tabOlChiki = []uint32{
-	7248, 7295,
-}
-
-// tabOlOnal holds the intervals of OL_ONAL as first, last pairs.
-var tabOlOnal = []uint32{
-	124368, 124410, 124415, 124415,
-}
-
 // tabOlOnalExtensions holds the intervals of OL_ONAL_EXTENSIONS as first, last pairs.
 var tabOlOnalExtensions = []uint32{
 	2404, 2405, 124368, 124410, 124415, 124415,
 }
 
-// tabOldTurkic holds the intervals of OLD_TURKIC as first, last pairs.
-var tabOldTurkic = []uint32{
-	68608, 68680,
-}
-
 // tabOldTurkicExtensions holds the intervals of OLD_TURKIC_EXTENSIONS as first, last pairs.
 var tabOldTurkicExtensions = []uint32{
 	8282, 8282, 11824, 11824, 68608, 68680,
-}
-
-// tabOriya holds the intervals of ORIYA as first, last pairs.
-var tabOriya = []uint32{
-	2817, 2819, 2821, 2828, 2831, 2832, 2835, 2856, 2858, 2864, 2866, 2867, 2869, 2873, 2876, 2884,
-	2887, 2888, 2891, 2893, 2901, 2903, 2908, 2909, 2911, 2915, 2918, 2935,
 }
 
 // tabOriyaExtensions holds the intervals of ORIYA_EXTENSIONS as first, last pairs.
@@ -5092,24 +2554,9 @@ var tabOriyaExtensions = []uint32{
 	7386, 7386, 7410, 7410,
 }
 
-// tabOsage holds the intervals of OSAGE as first, last pairs.
-var tabOsage = []uint32{
-	66736, 66771, 66776, 66811,
-}
-
 // tabOsageExtensions holds the intervals of OSAGE_EXTENSIONS as first, last pairs.
 var tabOsageExtensions = []uint32{
 	769, 769, 772, 772, 779, 779, 856, 856, 66736, 66771, 66776, 66811,
-}
-
-// tabOsmanya holds the intervals of OSMANYA as first, last pairs.
-var tabOsmanya = []uint32{
-	66688, 66717, 66720, 66729,
-}
-
-// tabOldUyghur holds the intervals of OLD_UYGHUR as first, last pairs.
-var tabOldUyghur = []uint32{
-	69488, 69513,
 }
 
 // tabOldUyghurExtensions holds the intervals of OLD_UYGHUR_EXTENSIONS as first, last pairs.
@@ -5117,29 +2564,9 @@ var tabOldUyghurExtensions = []uint32{
 	1600, 1600, 68338, 68338, 69488, 69513,
 }
 
-// tabPalmyrene holds the intervals of PALMYRENE as first, last pairs.
-var tabPalmyrene = []uint32{
-	67680, 67711,
-}
-
-// tabPauCinHau holds the intervals of PAU_CIN_HAU as first, last pairs.
-var tabPauCinHau = []uint32{
-	72384, 72440,
-}
-
-// tabOldPermic holds the intervals of OLD_PERMIC as first, last pairs.
-var tabOldPermic = []uint32{
-	66384, 66426,
-}
-
 // tabOldPermicExtensions holds the intervals of OLD_PERMIC_EXTENSIONS as first, last pairs.
 var tabOldPermicExtensions = []uint32{
 	183, 183, 768, 768, 774, 776, 787, 787, 1155, 1155, 66384, 66426,
-}
-
-// tabPhagsPa holds the intervals of PHAGS_PA as first, last pairs.
-var tabPhagsPa = []uint32{
-	43072, 43127,
 }
 
 // tabPhagsPaExtensions holds the intervals of PHAGS_PA_EXTENSIONS as first, last pairs.
@@ -5147,44 +2574,9 @@ var tabPhagsPaExtensions = []uint32{
 	6146, 6147, 6149, 6149, 8239, 8239, 12290, 12290, 43072, 43127,
 }
 
-// tabInscriptionalPahlavi holds the intervals of INSCRIPTIONAL_PAHLAVI as first, last pairs.
-var tabInscriptionalPahlavi = []uint32{
-	68448, 68466, 68472, 68479,
-}
-
-// tabPsalterPahlavi holds the intervals of PSALTER_PAHLAVI as first, last pairs.
-var tabPsalterPahlavi = []uint32{
-	68480, 68497, 68505, 68508, 68521, 68527,
-}
-
 // tabPsalterPahlaviExtensions holds the intervals of PSALTER_PAHLAVI_EXTENSIONS as first, last pairs.
 var tabPsalterPahlaviExtensions = []uint32{
 	1600, 1600, 68480, 68497, 68505, 68508, 68521, 68527,
-}
-
-// tabPhoenician holds the intervals of PHOENICIAN as first, last pairs.
-var tabPhoenician = []uint32{
-	67840, 67867, 67871, 67871,
-}
-
-// tabMiao holds the intervals of MIAO as first, last pairs.
-var tabMiao = []uint32{
-	93952, 94026, 94031, 94087, 94095, 94111,
-}
-
-// tabInscriptionalParthian holds the intervals of INSCRIPTIONAL_PARTHIAN as first, last pairs.
-var tabInscriptionalParthian = []uint32{
-	68416, 68437, 68440, 68447,
-}
-
-// tabRejang holds the intervals of REJANG as first, last pairs.
-var tabRejang = []uint32{
-	43312, 43347, 43359, 43359,
-}
-
-// tabHanifiRohingya holds the intervals of HANIFI_ROHINGYA as first, last pairs.
-var tabHanifiRohingya = []uint32{
-	68864, 68903, 68912, 68921,
 }
 
 // tabHanifiRohingyaExtensions holds the intervals of HANIFI_ROHINGYA_EXTENSIONS as first, last pairs.
@@ -5192,19 +2584,9 @@ var tabHanifiRohingyaExtensions = []uint32{
 	1548, 1548, 1563, 1563, 1567, 1567, 1600, 1600, 1748, 1748, 68864, 68903, 68912, 68921,
 }
 
-// tabRunic holds the intervals of RUNIC as first, last pairs.
-var tabRunic = []uint32{
-	5792, 5866, 5870, 5880,
-}
-
 // tabRunicExtensions holds the intervals of RUNIC_EXTENSIONS as first, last pairs.
 var tabRunicExtensions = []uint32{
 	5792, 5880,
-}
-
-// tabSamaritan holds the intervals of SAMARITAN as first, last pairs.
-var tabSamaritan = []uint32{
-	2048, 2093, 2096, 2110,
 }
 
 // tabSamaritanExtensions holds the intervals of SAMARITAN_EXTENSIONS as first, last pairs.
@@ -5212,34 +2594,9 @@ var tabSamaritanExtensions = []uint32{
 	2048, 2093, 2096, 2110, 11825, 11825,
 }
 
-// tabOldSouthArabian holds the intervals of OLD_SOUTH_ARABIAN as first, last pairs.
-var tabOldSouthArabian = []uint32{
-	68192, 68223,
-}
-
-// tabSaurashtra holds the intervals of SAURASHTRA as first, last pairs.
-var tabSaurashtra = []uint32{
-	43136, 43205, 43214, 43225,
-}
-
-// tabSignwriting holds the intervals of SIGNWRITING as first, last pairs.
-var tabSignwriting = []uint32{
-	120832, 121483, 121499, 121503, 121505, 121519,
-}
-
-// tabShavian holds the intervals of SHAVIAN as first, last pairs.
-var tabShavian = []uint32{
-	66640, 66687,
-}
-
 // tabShavianExtensions holds the intervals of SHAVIAN_EXTENSIONS as first, last pairs.
 var tabShavianExtensions = []uint32{
 	183, 183, 66640, 66687,
-}
-
-// tabSharada holds the intervals of SHARADA as first, last pairs.
-var tabSharada = []uint32{
-	70016, 70111, 72544, 72551,
 }
 
 // tabSharadaExtensions holds the intervals of SHARADA_EXTENSIONS as first, last pairs.
@@ -5248,30 +2605,9 @@ var tabSharadaExtensions = []uint32{
 	43064, 43064, 70016, 70111, 72544, 72551,
 }
 
-// tabSiddham holds the intervals of SIDDHAM as first, last pairs.
-var tabSiddham = []uint32{
-	71040, 71093, 71096, 71133,
-}
-
-// tabSidetic holds the intervals of SIDETIC as first, last pairs.
-var tabSidetic = []uint32{
-	67904, 67929,
-}
-
-// tabKhudawadi holds the intervals of KHUDAWADI as first, last pairs.
-var tabKhudawadi = []uint32{
-	70320, 70378, 70384, 70393,
-}
-
 // tabKhudawadiExtensions holds the intervals of KHUDAWADI_EXTENSIONS as first, last pairs.
 var tabKhudawadiExtensions = []uint32{
 	2404, 2405, 43056, 43065, 70320, 70378, 70384, 70393,
-}
-
-// tabSinhala holds the intervals of SINHALA as first, last pairs.
-var tabSinhala = []uint32{
-	3457, 3459, 3461, 3478, 3482, 3505, 3507, 3515, 3517, 3517, 3520, 3526, 3530, 3530, 3535, 3540,
-	3542, 3542, 3544, 3551, 3558, 3567, 3570, 3572, 70113, 70132,
 }
 
 // tabSinhalaExtensions holds the intervals of SINHALA_EXTENSIONS as first, last pairs.
@@ -5280,39 +2616,9 @@ var tabSinhalaExtensions = []uint32{
 	3535, 3540, 3542, 3542, 3544, 3551, 3558, 3567, 3570, 3572, 7410, 7410, 70113, 70132,
 }
 
-// tabSogdian holds the intervals of SOGDIAN as first, last pairs.
-var tabSogdian = []uint32{
-	69424, 69465,
-}
-
 // tabSogdianExtensions holds the intervals of SOGDIAN_EXTENSIONS as first, last pairs.
 var tabSogdianExtensions = []uint32{
 	1600, 1600, 69424, 69465,
-}
-
-// tabOldSogdian holds the intervals of OLD_SOGDIAN as first, last pairs.
-var tabOldSogdian = []uint32{
-	69376, 69415,
-}
-
-// tabSoraSompeng holds the intervals of SORA_SOMPENG as first, last pairs.
-var tabSoraSompeng = []uint32{
-	69840, 69864, 69872, 69881,
-}
-
-// tabSoyombo holds the intervals of SOYOMBO as first, last pairs.
-var tabSoyombo = []uint32{
-	72272, 72354,
-}
-
-// tabSundanese holds the intervals of SUNDANESE as first, last pairs.
-var tabSundanese = []uint32{
-	7040, 7103, 7360, 7367,
-}
-
-// tabSunuwar holds the intervals of SUNUWAR as first, last pairs.
-var tabSunuwar = []uint32{
-	72640, 72673, 72688, 72697,
 }
 
 // tabSunuwarExtensions holds the intervals of SUNUWAR_EXTENSIONS as first, last pairs.
@@ -5320,19 +2626,9 @@ var tabSunuwarExtensions = []uint32{
 	768, 769, 771, 771, 781, 781, 784, 784, 813, 813, 817, 817, 72640, 72673, 72688, 72697,
 }
 
-// tabSylotiNagri holds the intervals of SYLOTI_NAGRI as first, last pairs.
-var tabSylotiNagri = []uint32{
-	43008, 43052,
-}
-
 // tabSylotiNagriExtensions holds the intervals of SYLOTI_NAGRI_EXTENSIONS as first, last pairs.
 var tabSylotiNagriExtensions = []uint32{
 	2404, 2405, 2534, 2543, 43008, 43052,
-}
-
-// tabSyriac holds the intervals of SYRIAC as first, last pairs.
-var tabSyriac = []uint32{
-	1792, 1805, 1807, 1866, 1869, 1871, 2144, 2154,
 }
 
 // tabSyriacExtensions holds the intervals of SYRIAC_EXTENSIONS as first, last pairs.
@@ -5342,19 +2638,9 @@ var tabSyriacExtensions = []uint32{
 	7672, 7672, 7674, 7674,
 }
 
-// tabTagbanwa holds the intervals of TAGBANWA as first, last pairs.
-var tabTagbanwa = []uint32{
-	5984, 5996, 5998, 6000, 6002, 6003,
-}
-
 // tabTagbanwaExtensions holds the intervals of TAGBANWA_EXTENSIONS as first, last pairs.
 var tabTagbanwaExtensions = []uint32{
 	5941, 5942, 5984, 5996, 5998, 6000, 6002, 6003,
-}
-
-// tabTakri holds the intervals of TAKRI as first, last pairs.
-var tabTakri = []uint32{
-	71296, 71353, 71360, 71369,
 }
 
 // tabTakriExtensions holds the intervals of TAKRI_EXTENSIONS as first, last pairs.
@@ -5362,26 +2648,9 @@ var tabTakriExtensions = []uint32{
 	2404, 2405, 43056, 43065, 71296, 71353, 71360, 71369,
 }
 
-// tabTaiLe holds the intervals of TAI_LE as first, last pairs.
-var tabTaiLe = []uint32{
-	6480, 6509, 6512, 6516,
-}
-
 // tabTaiLeExtensions holds the intervals of TAI_LE_EXTENSIONS as first, last pairs.
 var tabTaiLeExtensions = []uint32{
 	768, 769, 775, 776, 780, 780, 4160, 4169, 6480, 6509, 6512, 6516,
-}
-
-// tabNewTaiLue holds the intervals of NEW_TAI_LUE as first, last pairs.
-var tabNewTaiLue = []uint32{
-	6528, 6571, 6576, 6601, 6608, 6618, 6622, 6623,
-}
-
-// tabTamil holds the intervals of TAMIL as first, last pairs.
-var tabTamil = []uint32{
-	2946, 2947, 2949, 2954, 2958, 2960, 2962, 2965, 2969, 2970, 2972, 2972, 2974, 2975, 2979, 2980,
-	2984, 2986, 2990, 3001, 3006, 3010, 3014, 3016, 3018, 3021, 3024, 3024, 3031, 3031, 3046, 3066,
-	73664, 73713, 73727, 73727,
 }
 
 // tabTamilExtensions holds the intervals of TAMIL_EXTENSIONS as first, last pairs.
@@ -5392,30 +2661,9 @@ var tabTamilExtensions = []uint32{
 	73727, 73727,
 }
 
-// tabTangut holds the intervals of TANGUT as first, last pairs.
-var tabTangut = []uint32{
-	94176, 94176, 94208, 101119, 101632, 101662, 101760, 101874,
-}
-
 // tabTangutExtensions holds the intervals of TANGUT_EXTENSIONS as first, last pairs.
 var tabTangutExtensions = []uint32{
 	12272, 12287, 12783, 12783, 94176, 94176, 94208, 101119, 101632, 101662, 101760, 101874,
-}
-
-// tabTaiViet holds the intervals of TAI_VIET as first, last pairs.
-var tabTaiViet = []uint32{
-	43648, 43714, 43739, 43743,
-}
-
-// tabTaiYo holds the intervals of TAI_YO as first, last pairs.
-var tabTaiYo = []uint32{
-	124608, 124638, 124640, 124661, 124670, 124671,
-}
-
-// tabTelugu holds the intervals of TELUGU as first, last pairs.
-var tabTelugu = []uint32{
-	3072, 3084, 3086, 3088, 3090, 3112, 3114, 3129, 3132, 3140, 3142, 3144, 3146, 3149, 3157, 3158,
-	3160, 3162, 3164, 3165, 3168, 3171, 3174, 3183, 3191, 3199,
 }
 
 // tabTeluguExtensions holds the intervals of TELUGU_EXTENSIONS as first, last pairs.
@@ -5425,19 +2673,9 @@ var tabTeluguExtensions = []uint32{
 	7384, 7384, 7386, 7386, 7410, 7410,
 }
 
-// tabTifinagh holds the intervals of TIFINAGH as first, last pairs.
-var tabTifinagh = []uint32{
-	11568, 11623, 11631, 11632, 11647, 11647,
-}
-
 // tabTifinaghExtensions holds the intervals of TIFINAGH_EXTENSIONS as first, last pairs.
 var tabTifinaghExtensions = []uint32{
 	770, 770, 772, 772, 774, 777, 803, 803, 11568, 11623, 11631, 11632, 11647, 11647,
-}
-
-// tabTagalog holds the intervals of TAGALOG as first, last pairs.
-var tabTagalog = []uint32{
-	5888, 5909, 5919, 5919,
 }
 
 // tabTagalogExtensions holds the intervals of TAGALOG_EXTENSIONS as first, last pairs.
@@ -5445,19 +2683,9 @@ var tabTagalogExtensions = []uint32{
 	5888, 5909, 5919, 5919, 5941, 5942,
 }
 
-// tabThaana holds the intervals of THAANA as first, last pairs.
-var tabThaana = []uint32{
-	1920, 1969,
-}
-
 // tabThaanaExtensions holds the intervals of THAANA_EXTENSIONS as first, last pairs.
 var tabThaanaExtensions = []uint32{
 	1548, 1548, 1563, 1564, 1567, 1567, 1632, 1641, 1920, 1969, 65010, 65010, 65021, 65021,
-}
-
-// tabThai holds the intervals of THAI as first, last pairs.
-var tabThai = []uint32{
-	3585, 3642, 3648, 3675,
 }
 
 // tabThaiExtensions holds the intervals of THAI_EXTENSIONS as first, last pairs.
@@ -5465,19 +2693,9 @@ var tabThaiExtensions = []uint32{
 	700, 700, 727, 727, 771, 771, 817, 817, 3585, 3642, 3648, 3675,
 }
 
-// tabTibetan holds the intervals of TIBETAN as first, last pairs.
-var tabTibetan = []uint32{
-	3840, 3911, 3913, 3948, 3953, 3991, 3993, 4028, 4030, 4044, 4046, 4052, 4057, 4058,
-}
-
 // tabTibetanExtensions holds the intervals of TIBETAN_EXTENSIONS as first, last pairs.
 var tabTibetanExtensions = []uint32{
 	3840, 3911, 3913, 3948, 3953, 3991, 3993, 4028, 4030, 4044, 4046, 4052, 4057, 4058, 12296, 12299,
-}
-
-// tabTirhuta holds the intervals of TIRHUTA as first, last pairs.
-var tabTirhuta = []uint32{
-	70784, 70855, 70864, 70873,
 }
 
 // tabTirhutaExtensions holds the intervals of TIRHUTA_EXTENSIONS as first, last pairs.
@@ -5485,40 +2703,14 @@ var tabTirhutaExtensions = []uint32{
 	2385, 2386, 2404, 2405, 7381, 7381, 7394, 7394, 7410, 7410, 43056, 43065, 70784, 70855, 70864, 70873,
 }
 
-// tabTangsa holds the intervals of TANGSA as first, last pairs.
-var tabTangsa = []uint32{
-	92784, 92862, 92864, 92873,
-}
-
-// tabTodhri holds the intervals of TODHRI as first, last pairs.
-var tabTodhri = []uint32{
-	67008, 67059,
-}
-
 // tabTodhriExtensions holds the intervals of TODHRI_EXTENSIONS as first, last pairs.
 var tabTodhriExtensions = []uint32{
 	769, 769, 772, 772, 775, 775, 785, 785, 787, 787, 862, 862, 67008, 67059,
 }
 
-// tabTolongSiki holds the intervals of TOLONG_SIKI as first, last pairs.
-var tabTolongSiki = []uint32{
-	73136, 73179, 73184, 73193,
-}
-
-// tabToto holds the intervals of TOTO as first, last pairs.
-var tabToto = []uint32{
-	123536, 123566,
-}
-
 // tabTotoExtensions holds the intervals of TOTO_EXTENSIONS as first, last pairs.
 var tabTotoExtensions = []uint32{
 	700, 700, 123536, 123566,
-}
-
-// tabTuluTigalari holds the intervals of TULU_TIGALARI as first, last pairs.
-var tabTuluTigalari = []uint32{
-	70528, 70537, 70539, 70539, 70542, 70542, 70544, 70581, 70583, 70592, 70594, 70594, 70597, 70597, 70599, 70602,
-	70604, 70613, 70615, 70616, 70625, 70626,
 }
 
 // tabTuluTigalariExtensions holds the intervals of TULU_TIGALARI_EXTENSIONS as first, last pairs.
@@ -5527,72 +2719,14 @@ var tabTuluTigalariExtensions = []uint32{
 	70544, 70581, 70583, 70592, 70594, 70594, 70597, 70597, 70599, 70602, 70604, 70613, 70615, 70616, 70625, 70626,
 }
 
-// tabUgaritic holds the intervals of UGARITIC as first, last pairs.
-var tabUgaritic = []uint32{
-	66432, 66461, 66463, 66463,
-}
-
-// tabVai holds the intervals of VAI as first, last pairs.
-var tabVai = []uint32{
-	42240, 42539,
-}
-
-// tabVithkuqi holds the intervals of VITHKUQI as first, last pairs.
-var tabVithkuqi = []uint32{
-	66928, 66938, 66940, 66954, 66956, 66962, 66964, 66965, 66967, 66977, 66979, 66993, 66995, 67001, 67003, 67004,
-}
-
-// tabWarangCiti holds the intervals of WARANG_CITI as first, last pairs.
-var tabWarangCiti = []uint32{
-	71840, 71922, 71935, 71935,
-}
-
-// tabWancho holds the intervals of WANCHO as first, last pairs.
-var tabWancho = []uint32{
-	123584, 123641, 123647, 123647,
-}
-
-// tabOldPersian holds the intervals of OLD_PERSIAN as first, last pairs.
-var tabOldPersian = []uint32{
-	66464, 66499, 66504, 66517,
-}
-
-// tabCuneiform holds the intervals of CUNEIFORM as first, last pairs.
-var tabCuneiform = []uint32{
-	73728, 74649, 74752, 74862, 74864, 74868, 74880, 75075,
-}
-
-// tabYezidi holds the intervals of YEZIDI as first, last pairs.
-var tabYezidi = []uint32{
-	69248, 69289, 69291, 69293, 69296, 69297,
-}
-
 // tabYezidiExtensions holds the intervals of YEZIDI_EXTENSIONS as first, last pairs.
 var tabYezidiExtensions = []uint32{
 	1548, 1548, 1563, 1563, 1567, 1567, 1632, 1641, 69248, 69289, 69291, 69293, 69296, 69297,
 }
 
-// tabYi holds the intervals of YI as first, last pairs.
-var tabYi = []uint32{
-	40960, 42124, 42128, 42182,
-}
-
 // tabYiExtensions holds the intervals of YI_EXTENSIONS as first, last pairs.
 var tabYiExtensions = []uint32{
 	12289, 12290, 12296, 12305, 12308, 12315, 12539, 12539, 40960, 42124, 42128, 42182, 65377, 65381,
-}
-
-// tabZanabazarSquare holds the intervals of ZANABAZAR_SQUARE as first, last pairs.
-var tabZanabazarSquare = []uint32{
-	72192, 72263,
-}
-
-// tabInherited holds the intervals of INHERITED as first, last pairs.
-var tabInherited = []uint32{
-	768, 879, 1157, 1158, 1611, 1621, 1648, 1648, 2385, 2388, 6832, 6877, 6880, 6891, 7376, 7378,
-	7380, 7392, 7394, 7400, 7405, 7405, 7412, 7412, 7416, 7417, 7616, 7679, 8204, 8205, 8400, 8432,
-	12330, 12333, 12441, 12442, 65024, 65039, 65056, 65069, 66045, 66045, 66272, 66272, 70459, 70459, 118528, 118573,
-	118576, 118598, 119143, 119145, 119163, 119170, 119173, 119179, 119210, 119213, 917760, 917999,
 }
 
 // tabInheritedExtensions holds the intervals of INHERITED_EXTENSIONS as first, last pairs.
@@ -5601,32 +2735,6 @@ var tabInheritedExtensions = []uint32{
 	857, 861, 863, 866, 2387, 2388, 6832, 6877, 6880, 6891, 7618, 7671, 7673, 7673, 7675, 7679,
 	8204, 8205, 8400, 8431, 65024, 65039, 65056, 65069, 66045, 66045, 118528, 118573, 118576, 118598, 119143, 119145,
 	119163, 119170, 119173, 119179, 119210, 119213, 917760, 917999,
-}
-
-// tabCommon holds the intervals of COMMON as first, last pairs.
-var tabCommon = []uint32{
-	0, 64, 91, 96, 123, 169, 171, 185, 187, 191, 215, 215, 247, 247, 697, 735,
-	741, 745, 748, 767, 884, 884, 894, 894, 901, 901, 903, 903, 1541, 1541, 1548, 1548,
-	1563, 1563, 1567, 1567, 1600, 1600, 1757, 1757, 2274, 2274, 2404, 2405, 3647, 3647, 4053, 4056,
-	4347, 4347, 5867, 5869, 5941, 5942, 6146, 6147, 6149, 6149, 7379, 7379, 7393, 7393, 7401, 7404,
-	7406, 7411, 7413, 7415, 7418, 7418, 8192, 8203, 8206, 8292, 8294, 8304, 8308, 8318, 8320, 8334,
-	8352, 8385, 8448, 8485, 8487, 8489, 8492, 8497, 8499, 8525, 8527, 8543, 8585, 8587, 8592, 9257,
-	9280, 9290, 9312, 10239, 10496, 11123, 11126, 11263, 11776, 11869, 12272, 12292, 12294, 12294, 12296, 12320,
-	12336, 12343, 12348, 12351, 12443, 12444, 12448, 12448, 12539, 12540, 12688, 12703, 12736, 12773, 12783, 12783,
-	12832, 12895, 12927, 13007, 13055, 13055, 13144, 13311, 19904, 19967, 42752, 42785, 42888, 42890, 43056, 43065,
-	43310, 43310, 43471, 43471, 43867, 43867, 43882, 43883, 64830, 64831, 65040, 65049, 65072, 65106, 65108, 65126,
-	65128, 65131, 65279, 65279, 65281, 65312, 65339, 65344, 65371, 65381, 65392, 65392, 65438, 65439, 65504, 65510,
-	65512, 65518, 65529, 65533, 65792, 65794, 65799, 65843, 65847, 65855, 65936, 65948, 66000, 66044, 66273, 66299,
-	113824, 113827, 117760, 118012, 118016, 118451, 118458, 118480, 118496, 118512, 118608, 118723, 118784, 119029, 119040, 119078,
-	119081, 119142, 119146, 119162, 119171, 119172, 119180, 119209, 119214, 119274, 119488, 119507, 119520, 119539, 119552, 119638,
-	119648, 119672, 119808, 119892, 119894, 119964, 119966, 119967, 119970, 119970, 119973, 119974, 119977, 119980, 119982, 119993,
-	119995, 119995, 119997, 120003, 120005, 120069, 120071, 120074, 120077, 120084, 120086, 120092, 120094, 120121, 120123, 120126,
-	120128, 120132, 120134, 120134, 120138, 120144, 120146, 120485, 120488, 120779, 120782, 120831, 126065, 126132, 126209, 126269,
-	126976, 127019, 127024, 127123, 127136, 127150, 127153, 127167, 127169, 127183, 127185, 127221, 127232, 127405, 127462, 127487,
-	127489, 127490, 127504, 127547, 127552, 127560, 127568, 127569, 127584, 127589, 127744, 128728, 128732, 128748, 128752, 128764,
-	128768, 128985, 128992, 129003, 129008, 129008, 129024, 129035, 129040, 129095, 129104, 129113, 129120, 129159, 129168, 129197,
-	129200, 129211, 129216, 129217, 129232, 129240, 129280, 129623, 129632, 129645, 129648, 129660, 129664, 129674, 129678, 129734,
-	129736, 129736, 129741, 129756, 129759, 129770, 129775, 129784, 129792, 129938, 129940, 130042, 917505, 917505, 917536, 917631,
 }
 
 // tabCommonExtensions holds the intervals of COMMON_EXTENSIONS as first, last pairs.
@@ -5652,102 +2760,6 @@ var tabCommonExtensions = []uint32{
 	129168, 129197, 129200, 129211, 129216, 129217, 129232, 129240, 129280, 129623, 129632, 129645, 129648, 129660, 129664, 129674,
 	129678, 129734, 129736, 129736, 129741, 129756, 129759, 129770, 129775, 129784, 129792, 129938, 129940, 130042, 917505, 917505,
 	917536, 917631,
-}
-
-// tabUnknown holds the intervals of UNKNOWN as first, last pairs.
-var tabUnknown = []uint32{
-	888, 889, 896, 899, 907, 907, 909, 909, 930, 930, 1328, 1328, 1367, 1368, 1419, 1420,
-	1424, 1424, 1480, 1487, 1515, 1518, 1525, 1535, 1806, 1806, 1867, 1868, 1970, 1983, 2043, 2044,
-	2094, 2095, 2111, 2111, 2140, 2141, 2143, 2143, 2155, 2159, 2194, 2198, 2436, 2436, 2445, 2446,
-	2449, 2450, 2473, 2473, 2481, 2481, 2483, 2485, 2490, 2491, 2501, 2502, 2505, 2506, 2511, 2518,
-	2520, 2523, 2526, 2526, 2532, 2533, 2559, 2560, 2564, 2564, 2571, 2574, 2577, 2578, 2601, 2601,
-	2609, 2609, 2612, 2612, 2615, 2615, 2618, 2619, 2621, 2621, 2627, 2630, 2633, 2634, 2638, 2640,
-	2642, 2648, 2653, 2653, 2655, 2661, 2679, 2688, 2692, 2692, 2702, 2702, 2706, 2706, 2729, 2729,
-	2737, 2737, 2740, 2740, 2746, 2747, 2758, 2758, 2762, 2762, 2766, 2767, 2769, 2783, 2788, 2789,
-	2802, 2808, 2816, 2816, 2820, 2820, 2829, 2830, 2833, 2834, 2857, 2857, 2865, 2865, 2868, 2868,
-	2874, 2875, 2885, 2886, 2889, 2890, 2894, 2900, 2904, 2907, 2910, 2910, 2916, 2917, 2936, 2945,
-	2948, 2948, 2955, 2957, 2961, 2961, 2966, 2968, 2971, 2971, 2973, 2973, 2976, 2978, 2981, 2983,
-	2987, 2989, 3002, 3005, 3011, 3013, 3017, 3017, 3022, 3023, 3025, 3030, 3032, 3045, 3067, 3071,
-	3085, 3085, 3089, 3089, 3113, 3113, 3130, 3131, 3141, 3141, 3145, 3145, 3150, 3156, 3159, 3159,
-	3163, 3163, 3166, 3167, 3172, 3173, 3184, 3190, 3213, 3213, 3217, 3217, 3241, 3241, 3252, 3252,
-	3258, 3259, 3269, 3269, 3273, 3273, 3278, 3284, 3287, 3291, 3295, 3295, 3300, 3301, 3312, 3312,
-	3316, 3327, 3341, 3341, 3345, 3345, 3397, 3397, 3401, 3401, 3408, 3411, 3428, 3429, 3456, 3456,
-	3460, 3460, 3479, 3481, 3506, 3506, 3516, 3516, 3518, 3519, 3527, 3529, 3531, 3534, 3541, 3541,
-	3543, 3543, 3552, 3557, 3568, 3569, 3573, 3584, 3643, 3646, 3676, 3712, 3715, 3715, 3717, 3717,
-	3723, 3723, 3748, 3748, 3750, 3750, 3774, 3775, 3781, 3781, 3783, 3783, 3791, 3791, 3802, 3803,
-	3808, 3839, 3912, 3912, 3949, 3952, 3992, 3992, 4029, 4029, 4045, 4045, 4059, 4095, 4294, 4294,
-	4296, 4300, 4302, 4303, 4681, 4681, 4686, 4687, 4695, 4695, 4697, 4697, 4702, 4703, 4745, 4745,
-	4750, 4751, 4785, 4785, 4790, 4791, 4799, 4799, 4801, 4801, 4806, 4807, 4823, 4823, 4881, 4881,
-	4886, 4887, 4955, 4956, 4989, 4991, 5018, 5023, 5110, 5111, 5118, 5119, 5789, 5791, 5881, 5887,
-	5910, 5918, 5943, 5951, 5972, 5983, 5997, 5997, 6001, 6001, 6004, 6015, 6110, 6111, 6122, 6127,
-	6138, 6143, 6170, 6175, 6265, 6271, 6315, 6319, 6390, 6399, 6431, 6431, 6444, 6447, 6460, 6463,
-	6465, 6467, 6510, 6511, 6517, 6527, 6572, 6575, 6602, 6607, 6619, 6621, 6684, 6685, 6751, 6751,
-	6781, 6782, 6794, 6799, 6810, 6815, 6830, 6831, 6878, 6879, 6892, 6911, 6989, 6989, 7156, 7163,
-	7224, 7226, 7242, 7244, 7307, 7311, 7355, 7356, 7368, 7375, 7419, 7423, 7958, 7959, 7966, 7967,
-	8006, 8007, 8014, 8015, 8024, 8024, 8026, 8026, 8028, 8028, 8030, 8030, 8062, 8063, 8117, 8117,
-	8133, 8133, 8148, 8149, 8156, 8156, 8176, 8177, 8181, 8181, 8191, 8191, 8293, 8293, 8306, 8307,
-	8335, 8335, 8349, 8351, 8386, 8399, 8433, 8447, 8588, 8591, 9258, 9279, 9291, 9311, 11124, 11125,
-	11508, 11512, 11558, 11558, 11560, 11564, 11566, 11567, 11624, 11630, 11633, 11646, 11671, 11679, 11687, 11687,
-	11695, 11695, 11703, 11703, 11711, 11711, 11719, 11719, 11727, 11727, 11735, 11735, 11743, 11743, 11870, 11903,
-	11930, 11930, 12020, 12031, 12246, 12271, 12352, 12352, 12439, 12440, 12544, 12548, 12592, 12592, 12687, 12687,
-	12774, 12782, 12831, 12831, 42125, 42127, 42183, 42191, 42540, 42559, 42744, 42751, 42973, 42992, 43053, 43055,
-	43066, 43071, 43128, 43135, 43206, 43213, 43226, 43231, 43348, 43358, 43389, 43391, 43470, 43470, 43482, 43485,
-	43519, 43519, 43575, 43583, 43598, 43599, 43610, 43611, 43715, 43738, 43767, 43776, 43783, 43784, 43791, 43792,
-	43799, 43807, 43815, 43815, 43823, 43823, 43884, 43887, 44014, 44015, 44026, 44031, 55204, 55215, 55239, 55242,
-	55292, 63743, 64110, 64111, 64218, 64255, 64263, 64274, 64280, 64284, 64311, 64311, 64317, 64317, 64319, 64319,
-	64322, 64322, 64325, 64325, 64976, 65007, 65050, 65055, 65107, 65107, 65127, 65127, 65132, 65135, 65141, 65141,
-	65277, 65278, 65280, 65280, 65471, 65473, 65480, 65481, 65488, 65489, 65496, 65497, 65501, 65503, 65511, 65511,
-	65519, 65528, 65534, 65535, 65548, 65548, 65575, 65575, 65595, 65595, 65598, 65598, 65614, 65615, 65630, 65663,
-	65787, 65791, 65795, 65798, 65844, 65846, 65935, 65935, 65949, 65951, 65953, 65999, 66046, 66175, 66205, 66207,
-	66257, 66271, 66300, 66303, 66340, 66348, 66379, 66383, 66427, 66431, 66462, 66462, 66500, 66503, 66518, 66559,
-	66718, 66719, 66730, 66735, 66772, 66775, 66812, 66815, 66856, 66863, 66916, 66926, 66939, 66939, 66955, 66955,
-	66963, 66963, 66966, 66966, 66978, 66978, 66994, 66994, 67002, 67002, 67005, 67007, 67060, 67071, 67383, 67391,
-	67414, 67423, 67432, 67455, 67462, 67462, 67505, 67505, 67515, 67583, 67590, 67591, 67593, 67593, 67638, 67638,
-	67641, 67643, 67645, 67646, 67670, 67670, 67743, 67750, 67760, 67807, 67827, 67827, 67830, 67834, 67868, 67870,
-	67898, 67902, 67930, 67967, 68024, 68027, 68048, 68049, 68100, 68100, 68103, 68107, 68116, 68116, 68120, 68120,
-	68150, 68151, 68155, 68158, 68169, 68175, 68185, 68191, 68256, 68287, 68327, 68330, 68343, 68351, 68406, 68408,
-	68438, 68439, 68467, 68471, 68498, 68504, 68509, 68520, 68528, 68607, 68681, 68735, 68787, 68799, 68851, 68857,
-	68904, 68911, 68922, 68927, 68966, 68968, 68998, 69005, 69008, 69215, 69247, 69247, 69290, 69290, 69294, 69295,
-	69298, 69313, 69320, 69327, 69337, 69369, 69416, 69423, 69466, 69487, 69514, 69551, 69580, 69599, 69623, 69631,
-	69710, 69713, 69750, 69758, 69827, 69836, 69838, 69839, 69865, 69871, 69882, 69887, 69941, 69941, 69960, 69967,
-	70007, 70015, 70112, 70112, 70133, 70143, 70162, 70162, 70210, 70271, 70279, 70279, 70281, 70281, 70286, 70286,
-	70302, 70302, 70314, 70319, 70379, 70383, 70394, 70399, 70404, 70404, 70413, 70414, 70417, 70418, 70441, 70441,
-	70449, 70449, 70452, 70452, 70458, 70458, 70469, 70470, 70473, 70474, 70478, 70479, 70481, 70486, 70488, 70492,
-	70500, 70501, 70509, 70511, 70517, 70527, 70538, 70538, 70540, 70541, 70543, 70543, 70582, 70582, 70593, 70593,
-	70595, 70596, 70598, 70598, 70603, 70603, 70614, 70614, 70617, 70624, 70627, 70655, 70748, 70748, 70754, 70783,
-	70856, 70863, 70874, 71039, 71094, 71095, 71134, 71167, 71237, 71247, 71258, 71263, 71277, 71295, 71354, 71359,
-	71370, 71375, 71396, 71423, 71451, 71452, 71468, 71471, 71495, 71679, 71740, 71839, 71923, 71934, 71943, 71944,
-	71946, 71947, 71956, 71956, 71959, 71959, 71990, 71990, 71993, 71994, 72007, 72015, 72026, 72095, 72104, 72105,
-	72152, 72153, 72165, 72191, 72264, 72271, 72355, 72367, 72441, 72447, 72458, 72543, 72552, 72639, 72674, 72687,
-	72698, 72703, 72713, 72713, 72759, 72759, 72774, 72783, 72813, 72815, 72848, 72849, 72872, 72872, 72887, 72959,
-	72967, 72967, 72970, 72970, 73015, 73017, 73019, 73019, 73022, 73022, 73032, 73039, 73050, 73055, 73062, 73062,
-	73065, 73065, 73103, 73103, 73106, 73106, 73113, 73119, 73130, 73135, 73180, 73183, 73194, 73439, 73465, 73471,
-	73489, 73489, 73531, 73533, 73563, 73647, 73649, 73663, 73714, 73726, 74650, 74751, 74863, 74863, 74869, 74879,
-	75076, 77711, 77811, 77823, 78934, 78943, 82939, 82943, 83527, 90367, 90426, 92159, 92729, 92735, 92767, 92767,
-	92778, 92781, 92863, 92863, 92874, 92879, 92910, 92911, 92918, 92927, 92998, 93007, 93018, 93018, 93026, 93026,
-	93048, 93052, 93072, 93503, 93562, 93759, 93851, 93855, 93881, 93882, 93908, 93951, 94027, 94030, 94088, 94094,
-	94112, 94175, 94181, 94191, 94199, 94207, 101590, 101630, 101663, 101759, 101875, 110575, 110580, 110580, 110588, 110588,
-	110591, 110591, 110883, 110897, 110899, 110927, 110931, 110932, 110934, 110947, 110952, 110959, 111356, 113663, 113771, 113775,
-	113789, 113791, 113801, 113807, 113818, 113819, 113828, 117759, 118013, 118015, 118452, 118457, 118481, 118495, 118513, 118527,
-	118574, 118575, 118599, 118607, 118724, 118783, 119030, 119039, 119079, 119080, 119275, 119295, 119366, 119487, 119508, 119519,
-	119540, 119551, 119639, 119647, 119673, 119807, 119893, 119893, 119965, 119965, 119968, 119969, 119971, 119972, 119975, 119976,
-	119981, 119981, 119994, 119994, 119996, 119996, 120004, 120004, 120070, 120070, 120075, 120076, 120085, 120085, 120093, 120093,
-	120122, 120122, 120127, 120127, 120133, 120133, 120135, 120137, 120145, 120145, 120486, 120487, 120780, 120781, 121484, 121498,
-	121504, 121504, 121520, 122623, 122655, 122660, 122667, 122879, 122887, 122887, 122905, 122906, 122914, 122914, 122917, 122917,
-	122923, 122927, 122990, 123022, 123024, 123135, 123181, 123183, 123198, 123199, 123210, 123213, 123216, 123535, 123567, 123583,
-	123642, 123646, 123648, 124111, 124154, 124367, 124411, 124414, 124416, 124607, 124639, 124639, 124662, 124669, 124672, 124895,
-	124903, 124903, 124908, 124908, 124911, 124911, 124927, 124927, 125125, 125126, 125143, 125183, 125260, 125263, 125274, 125277,
-	125280, 126064, 126133, 126208, 126270, 126463, 126468, 126468, 126496, 126496, 126499, 126499, 126501, 126502, 126504, 126504,
-	126515, 126515, 126520, 126520, 126522, 126522, 126524, 126529, 126531, 126534, 126536, 126536, 126538, 126538, 126540, 126540,
-	126544, 126544, 126547, 126547, 126549, 126550, 126552, 126552, 126554, 126554, 126556, 126556, 126558, 126558, 126560, 126560,
-	126563, 126563, 126565, 126566, 126571, 126571, 126579, 126579, 126584, 126584, 126589, 126589, 126591, 126591, 126602, 126602,
-	126620, 126624, 126628, 126628, 126634, 126634, 126652, 126703, 126706, 126975, 127020, 127023, 127124, 127135, 127151, 127152,
-	127168, 127168, 127184, 127184, 127222, 127231, 127406, 127461, 127491, 127503, 127548, 127551, 127561, 127567, 127570, 127583,
-	127590, 127743, 128729, 128731, 128749, 128751, 128765, 128767, 128986, 128991, 129004, 129007, 129009, 129023, 129036, 129039,
-	129096, 129103, 129114, 129119, 129160, 129167, 129198, 129199, 129212, 129215, 129218, 129231, 129241, 129279, 129624, 129631,
-	129646, 129647, 129661, 129663, 129675, 129677, 129735, 129735, 129737, 129740, 129757, 129758, 129771, 129774, 129785, 129791,
-	129939, 129939, 130043, 131071, 173792, 173823, 178206, 178207, 183982, 183983, 191457, 191471, 192094, 194559, 195102, 196607,
-	201547, 201551, 210042, 917504, 917506, 917535, 917632, 917759, 918000, 1114111,
 }
 
 // tabUnknownExtensions holds the intervals of UNKNOWN_EXTENSIONS as first, last pairs.

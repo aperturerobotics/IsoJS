@@ -176,34 +176,35 @@ type propertyEscape struct {
 // empty for a lone value. A lone value is a binary property, then under v a
 // property of strings, then a General_Category value.
 func lookupProperty(value, name string, hasName, unicodeSets bool) (propertyEscape, bool) {
-	// Resolve a lone name as a binary property, General_Category value, or property of strings, else name=value.
-	pairs := func(m map[string][]uint32) (propertyEscape, bool) {
-		t, ok := m[value]
-		if !ok {
-			return propertyEscape{}, false
-		}
-		return propertyEscape{cps: cpSetFromPairs(t)}, true
-	}
+	// Resolve name=value, else a lone name as a binary property, a property
+	// of strings under v, or a General_Category value.
+	found := func(s cpSet, ok bool) (propertyEscape, bool) { return propertyEscape{cps: s}, ok }
 	if hasName {
 		switch name {
 		case "General_Category", "gc":
-			return pairs(generalCategories)
+			return found(stdCategory(value))
 		case "Script", "sc":
-			return pairs(scripts)
+			return found(stdScript(value))
 		case "Script_Extensions", "scx":
-			return pairs(scriptExtensions)
+			if t, ok := scriptExtensions[value]; ok {
+				return found(cpSetFromPairs(t), true)
+			}
+			return found(stdScript(value))
 		}
 		return propertyEscape{}, false
 	}
-	if pe, ok := pairs(binaryProperties); ok {
-		return pe, true
+	if s, ok := stdBinary(value); ok {
+		return found(s, true)
+	}
+	if t, ok := binaryProperties[value]; ok {
+		return found(cpSetFromPairs(t), true)
 	}
 	if unicodeSets {
 		if strs, ok := stringProperties[value]; ok {
 			return propertyEscape{strings: strs, isSet: true}, true
 		}
 	}
-	return pairs(generalCategories)
+	return found(stdCategory(value))
 }
 
 // propertyNameKnown reports whether name may precede '=' in a property escape.
