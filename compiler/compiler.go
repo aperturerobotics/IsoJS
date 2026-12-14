@@ -1093,7 +1093,7 @@ func (c *bytecodeCompiler) finishProto(f *fnState, shape protoShape) uint32 {
 		IsGenerator: shape.isGen,
 		IsArrow:     shape.isArrow,
 		Class:       shape.class,
-		Implicit:    shape.implicit,
+		Implicit:    shape.implicit || c.internal,
 		Home:        f.hasHome,
 		NeedsExtra:  f.needsExtra,
 	})

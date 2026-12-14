@@ -79,7 +79,7 @@ func (v *Vm) stackTraceAt(top uint32, hasTop bool) string {
 		if !ok {
 			break
 		}
-		if site, ok := posAt(f.Func, f.PC-1); ok {
+		if site, ok := posAt(f.Func, f.PC-1); ok && !f.Func.Implicit {
 			name, named := v.nameOf(f.Func, callee)
 			trace.WriteString(v.stackLine(f.Func, site, name, named, true))
 			shown++
@@ -96,8 +96,9 @@ func posAt(proto *FuncProto, at int) (uint32, bool) {
 	return proto.Pos[at], true
 }
 
-// frameSite returns the site a frame shows: none for a native frame or an
-// implicit constructor.
+// frameSite returns the site a frame shows: none for a native frame, an
+// implicit constructor or a function of an internal prelude such as
+// Array.fromAsync's, as psychoscript shows no built-in code.
 func frameSite(f *Frame) (uint32, bool) {
 	if f.Kind.Tag == FrameKindNative || f.Func == nil || f.Func.Implicit {
 		return 0, false

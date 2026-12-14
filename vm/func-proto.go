@@ -53,8 +53,8 @@ type FuncProto struct {
 	// IsEntry marks the top-level body of the program or of a module, whose
 	// stack line has no name.
 	IsEntry bool
-	// Implicit marks a synthesized prototype, such as a default class
-	// constructor, that a stack leaves out.
+	// Implicit marks a prototype a stack leaves out: a synthesized one, such
+	// as a default class constructor, or one compiled from an internal prelude.
 	Implicit bool
 }
 
