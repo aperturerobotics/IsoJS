@@ -1,0 +1,1 @@
+=> [["TypeError: Cannot read properties of null (reading 'x').","    at <program>:7:7"],["Error: k","    at f (<program>:8:25)","    at <program>:9:7"]]

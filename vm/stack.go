@@ -5,7 +5,6 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf16"
-	"unicode/utf8"
 )
 
 // An error's stack is an own data property, not enumerable, ported from
@@ -279,24 +278,22 @@ func (v *Vm) lineCol(src *string, offset uint32) (uint32, uint32) {
 }
 
 // lineStartsOf returns the byte offset of each line start in src, the first
-// 0, computed once per program text and kept for the VM's life. CR, LF,
-// CRLF, U+2028 and U+2029 end a line.
+// 0, computed once per program text and kept for the VM's life. Only LF ends
+// a line, as psychoscript's line_col counts lines for every position it
+// reports: a lone CR, U+2028 and U+2029 stay on their line and count as one
+// column each, though the language treats them as line terminators.
 func (v *Vm) lineStartsOf(src *string) []uint32 {
 	// Reuse the index of a text seen before.
 	if starts, ok := v.lineStarts[src]; ok {
 		return starts
 	}
 
-	// Record the offset after each line terminator; CRLF ends one line.
+	// Record the offset after each LF.
 	code := *src
 	starts := []uint32{0}
-	for i := 0; i < len(code); {
-		r, size := utf8.DecodeRuneInString(code[i:])
-		i += size
-		switch {
-		case r == '\r' && i < len(code) && code[i] == '\n':
-		case r == '\n' || r == '\r' || r == '\u2028' || r == '\u2029':
-			starts = append(starts, uint32(i))
+	for i := 0; i < len(code); i++ {
+		if code[i] == '\n' {
+			starts = append(starts, uint32(i+1))
 		}
 	}
 	if v.lineStarts == nil {
