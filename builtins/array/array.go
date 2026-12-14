@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -918,7 +917,6 @@ func sortItems(v *vm.VM, src []vm.Value, cmp vm.Value, method string) ([]vm.Valu
 	}
 
 	// Split the values into defined ones, undefined ones and holes.
-	var sortErr error
 	if cmp.IsUndef() {
 		var err error
 		if defined, err = sortDefault(v, defined, method); err != nil {
@@ -929,26 +927,21 @@ func sortItems(v *vm.VM, src []vm.Value, cmp vm.Value, method string) ([]vm.Valu
 		// argument buffer.
 		run := v.PrepareCallback(cmp)
 		var pair [2]vm.Value
-		sort.SliceStable(defined, func(i, j int) bool {
-			// Stop comparing once a comparator call has failed.
-			if sortErr != nil {
-				return false
-			}
-			pair[0], pair[1] = defined[i], defined[j]
+		err := mergeSortBy(defined, func(left, right vm.Value) (bool, error) {
+			// Call the comparator and read its result as a number.
+			pair[0], pair[1] = left, right
 			res, err := run.Invoke(vm.UndefVal(), pair[:])
 			if err != nil {
-				sortErr = err
-				return false
+				return false, err
 			}
 			num, err := v.ToNumber(res)
 			if err != nil {
-				sortErr = err
-				return false
+				return false, err
 			}
-			return num < 0
+			return num > 0, nil
 		})
-		if sortErr != nil {
-			return nil, sortErr
+		if err != nil {
+			return nil, err
 		}
 	}
 
@@ -962,6 +955,52 @@ func sortItems(v *vm.VM, src []vm.Value, cmp vm.Value, method string) ([]vm.Valu
 		out = append(out, vm.UninitVal())
 	}
 	return out, nil
+}
+
+// mergeSortBy sorts vals stably as psychoscript's sortWith does: a top-down
+// merge sort whose merges compare the next left value with the next right
+// one, in post-order, so a comparator sees the same pairs in the same order.
+// greater reports that left sorts after right; a false result, including a
+// NaN comparison, keeps the left value first. It makes at most n log2 n
+// comparisons and stops at the first error, leaving vals partly merged.
+func mergeSortBy(vals []vm.Value, greater func(left, right vm.Value) (bool, error)) error {
+	buf := make([]vm.Value, len(vals))
+	var sortRange func(low, high int) error
+	sortRange = func(low, high int) error {
+		// Sort each half, then merge them through buf.
+		if high-low <= 1 {
+			return nil
+		}
+		middle := low + (high-low)/2
+		if err := sortRange(low, middle); err != nil {
+			return err
+		}
+		if err := sortRange(middle, high); err != nil {
+			return err
+		}
+		left, right, at := low, middle, low
+		for left < middle && right < high {
+			after, err := greater(vals[left], vals[right])
+			if err != nil {
+				return err
+			}
+			if after {
+				buf[at] = vals[right]
+				right++
+			} else {
+				buf[at] = vals[left]
+				left++
+			}
+			at++
+		}
+
+		// Append whichever half remains and copy the merge back.
+		at += copy(buf[at:], vals[left:middle])
+		copy(buf[at:], vals[right:high])
+		copy(vals[low:high], buf[low:high])
+		return nil
+	}
+	return sortRange(0, len(vals))
 }
 
 // sortDefault orders the defined values of a sort without a comparator, as
