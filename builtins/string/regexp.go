@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/aperturerobotics/isojs/regex"
+	jsvm "github.com/aperturerobotics/isojs/vm"
 )
 
 // Regex is a compiled pattern of the regex package.
@@ -80,6 +81,19 @@ func escapeLineTerminator(c rune, escaped bool) string {
 type subject struct {
 	text  string
 	units []uint16
+	// input is text as a live string value, built on first use and shared
+	// by every match of this subject: building it scans and copies the
+	// whole text, so doing it per match made a scan quadratic.
+	input    jsvm.Value
+	hasInput bool
+}
+
+// inputVal returns the subject's text as a live string value.
+func (s *subject) inputVal(v *jsvm.Vm) jsvm.Value {
+	if !s.hasInput {
+		s.input, s.hasInput = lstr(v, s.text), true
+	}
+	return s.input
 }
 
 func newSubject(s string) *subject { return &subject{text: s, units: units(s)} }

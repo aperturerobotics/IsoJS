@@ -788,10 +788,14 @@ func lReplace(all bool) strBody {
 		tmpl := units(template)
 		var out []uint16
 		last := 0
+		var patVal, sVal jsvm.Value
+		if callable {
+			patVal, sVal = lstr(v, pat), lstr(v, s)
+		}
 		for _, pos := range positions {
 			out = append(out, subject[last:pos]...)
 			if callable {
-				r, err := v.Invoke(rep, jsvm.UndefVal(), []jsvm.Value{lstr(v, pat), jsvm.NumVal(float64(pos)), lstr(v, s)})
+				r, err := v.Invoke(rep, jsvm.UndefVal(), []jsvm.Value{patVal, jsvm.NumVal(float64(pos)), sVal})
 				if err != nil {
 					return jsvm.UndefVal(), err
 				}

@@ -398,7 +398,7 @@ func liveMatchArray(v *jsvm.Vm, sub *subject, m *Match, indices bool) jsvm.Value
 	// Define the index, input and groups properties, returning early unless the d
 	// flag asks for indices.
 	v.Define(arr.Obj, v.Atoms.Intern("index"), jsvm.NumVal(float64(m.Start())))
-	v.Define(arr.Obj, v.Atoms.Intern("input"), lstr(v, sub.text))
+	v.Define(arr.Obj, v.Atoms.Intern("input"), sub.inputVal(v))
 	v.Define(arr.Obj, v.Atoms.Intern("groups"), liveNamedGroups(v, sub, m))
 	if !indices {
 		return arr
@@ -601,7 +601,7 @@ func liveRegExpReplace(v *jsvm.Vm, s string, r reRef, rep jsvm.Value, callable, 
 			for _, g := range m.Groups {
 				cargs = append(cargs, liveGroup(v, sub, g))
 			}
-			cargs = append(cargs, jsvm.NumVal(float64(m.Start())), lstr(v, s))
+			cargs = append(cargs, jsvm.NumVal(float64(m.Start())), sub.inputVal(v))
 			if groups := liveNamedGroups(v, sub, m); !isUndef(groups) {
 				cargs = append(cargs, groups)
 			}
