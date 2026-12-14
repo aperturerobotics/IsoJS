@@ -542,3 +542,32 @@ func (v *Vm) iterResultParts(r Value, kind uint8) (val Value, done bool, errVal 
 	}
 	return vr.Value, v.truthy(d.Value), nil
 }
+
+// iterNextFast steps the iterator record at stack slot at when it is a values
+// iterator over a dense plain array, as StepExoticIter would, reporting ok
+// false without side effects otherwise. A host source, a hole, a sparse tail,
+// the end and every other iterator are left to iterStep.
+func (v *Vm) iterNextFast(at int) (Value, bool) {
+	// Only a fresh values iterator the VM runs itself qualifies.
+	it := v.Stack[at]
+	if it.Kind != KindObj || v.Stack[at+1].Kind != KindUndef {
+		return Value{}, false
+	}
+	o := v.Heap.Get(it.Obj)
+	if o.Kind != ObjExoticIter || o.Exotic == nil || o.Exotic.Kind != IterValues {
+		return Value{}, false
+	}
+
+	// Read the next dense element of a plain array and advance.
+	ed := o.Exotic
+	t := v.Heap.Get(ed.Target)
+	if t.Kind != ObjArray || t.Data != nil || ed.Pos >= len(t.Items) {
+		return Value{}, false
+	}
+	el := t.Items[ed.Pos]
+	if el.Kind == KindUninit {
+		return Value{}, false
+	}
+	ed.Pos++
+	return el, true
+}
