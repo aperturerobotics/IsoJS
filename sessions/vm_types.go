@@ -1,11 +1,12 @@
 package sessions
 
 import (
-	"fmt"
 	"math"
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/aperturerobotics/isojs/compiler"
 )
 
 // VM and object flag constants.
@@ -497,11 +498,8 @@ func DataToValue(vm *VM, d Data) Value {
 }
 
 func defaultCompileModule(source, name string, maxSourceBytes int) (*CompiledModule, *Diagnostic) {
-	if maxSourceBytes > 0 && len(source) > maxSourceBytes {
-		return nil, &Diagnostic{
-			Kind:    DiagnosticParseError,
-			Message: fmt.Sprintf("Source exceeds max_source_bytes (%d > %d)", len(source), maxSourceBytes),
-		}
+	if cerr := compiler.CheckSourceSize(source, maxSourceBytes); cerr != nil {
+		return nil, &Diagnostic{Kind: DiagnosticParseError, Message: cerr.Message}
 	}
 	trimmed := strings.TrimSpace(source)
 	if strings.HasPrefix(trimmed, "SYNTAX_ERROR:") {

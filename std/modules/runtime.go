@@ -4,8 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"fmt"
 	"strings"
+
+	"github.com/aperturerobotics/isojs/compiler"
 )
 
 // DiagnosticKind classifies a compiler or runtime diagnostic.
@@ -20,8 +21,9 @@ const (
 	DiagnosticExecutionFailure DiagnosticKind = "ExecutionFailure"
 )
 
-// DefaultMaxSourceBytes is the source size limit a runtime enforces when its limits do not set one.
-const DefaultMaxSourceBytes = 8 * 1024 * 1024
+// DefaultMaxSourceBytes is the source size limit a runtime enforces when its
+// limits do not set one: the compiler's single default.
+const DefaultMaxSourceBytes = compiler.DefaultMaxSourceBytes
 
 const precompiledMagic = "PSBC"
 
@@ -156,11 +158,8 @@ func (r *Runtime) WithCompiler(fn func(code string, name string, opts CompileOpt
 
 // CompileWith compiles an entry program with explicit CompileOptions.
 func (r *Runtime) CompileWith(code string, opts CompileOptions) (Compiled, *Diagnostic) {
-	if limit := r.limits.sourceLimit(); len(code) > limit {
-		return Compiled{}, &Diagnostic{
-			Kind:    DiagnosticCompile,
-			Message: fmt.Sprintf("source exceeds max_source_bytes (%d > %d)", len(code), limit),
-		}
+	if cerr := compiler.CheckSourceSize(code, r.limits.sourceLimit()); cerr != nil {
+		return Compiled{}, &Diagnostic{Kind: DiagnosticCompile, Message: cerr.Message}
 	}
 	if r.compiler != nil {
 		if err := r.compiler(code, "<entry>", opts); err != nil {
@@ -188,11 +187,8 @@ func (r *Runtime) CompileModule(code string, name string) (CompiledModule, *Diag
 func (r *Runtime) CompileModuleWith(code string, name string, opts CompileOptions) (CompiledModule, *Diagnostic) {
 	// Refuse source over the size limit, then give the host's compile check, if
 	// there is one, a chance to reject it.
-	if limit := r.limits.sourceLimit(); len(code) > limit {
-		return CompiledModule{}, &Diagnostic{
-			Kind:    DiagnosticCompile,
-			Message: fmt.Sprintf("module %q exceeds max_source_bytes (%d > %d)", name, len(code), limit),
-		}
+	if cerr := compiler.CheckSourceSize(code, r.limits.sourceLimit()); cerr != nil {
+		return CompiledModule{}, &Diagnostic{Kind: DiagnosticCompile, Message: cerr.Message}
 	}
 	if r.compiler != nil {
 		if err := r.compiler(code, name, opts); err != nil {

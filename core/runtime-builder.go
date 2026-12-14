@@ -55,7 +55,7 @@ func (r *RuntimeBuilder) WithExtension(ext Extension) *RuntimeBuilder {
 // Compile compiles a program source string.
 func (r *RuntimeBuilder) Compile(source string) (Compiled, *Diagnostic) {
 	// Enforce the source size cap, then compile and attach the owning engine.
-	if diag := r.limits.checkSource(source, "<program>"); diag != nil {
+	if diag := r.limits.checkSource(source); diag != nil {
 		return Compiled{}, diag
 	}
 	compiled, diag := r.engine.Compile(source)
@@ -69,7 +69,7 @@ func (r *RuntimeBuilder) Compile(source string) (Compiled, *Diagnostic) {
 // CompileModule compiles a named module source string.
 func (r *RuntimeBuilder) CompileModule(source string, name string) (CompiledModule, *Diagnostic) {
 	// Enforce the source size cap, then compile and attach the owning engine.
-	if diag := r.limits.checkSource(source, name); diag != nil {
+	if diag := r.limits.checkSource(source); diag != nil {
 		return CompiledModule{}, diag
 	}
 	mod, diag := r.engine.CompileModule(source, name)

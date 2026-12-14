@@ -3,7 +3,10 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
+
+	"github.com/aperturerobotics/isojs/compiler"
 )
 
 type testExtension struct {
@@ -146,5 +149,23 @@ func TestCompileSessionAndSnapshotResume(t *testing.T) {
 	cancel()
 	if _, err := prog.RunAsync(ctx); err != ErrInterrupted {
 		t.Fatalf("expected ErrInterrupted, got %v", err)
+	}
+}
+
+// TestCompileUnsetSourceLimitUsesDefault checks that a runtime without a
+// configured MaxSourceBytes applies the compiler's default cap and message,
+// as psychoscript's Limits::source_limit does.
+func TestCompileUnsetSourceLimitUsesDefault(t *testing.T) {
+	// Compile one byte past the default with no limits set.
+	src := "1;" + strings.Repeat(" ", compiler.DefaultMaxSourceBytes-1)
+	_, err := Make().CompileWith(src, NewCompileOptions())
+	diag, ok := err.(Diagnostic)
+	if !ok || diag.Message.ToStringLossy() != "Program is larger than 262144 bytes." {
+		t.Fatalf("CompileWith past the default = %v", err)
+	}
+
+	// Accept a source at the default.
+	if _, err := Make().CompileWith(src[:compiler.DefaultMaxSourceBytes], NewCompileOptions()); err != nil {
+		t.Fatalf("CompileWith at the default = %v", err)
 	}
 }

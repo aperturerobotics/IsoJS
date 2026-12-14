@@ -794,7 +794,7 @@ func TestLiveSessionEvalModuleFatalAndCompileError(t *testing.T) {
 	// Source limit is honored.
 	limit := 4
 	sess.vm().Limits.MaxSourceBytes = &limit
-	if out := sess.EvalModule("RETURN_NUM: 12345", "big.js"); out.Err == nil || !strings.Contains(out.Err.Message, "max_source_bytes") {
+	if out := sess.EvalModule("RETURN_NUM: 12345", "big.js"); out.Err == nil || out.Err.Message != "Program is larger than 4 bytes." {
 		t.Fatalf("expected source limit error, got %+v", out)
 	}
 	sess.vm().Limits.MaxSourceBytes = nil

@@ -3,6 +3,9 @@ package runtime
 import (
 	"errors"
 	"fmt"
+	"math"
+
+	"github.com/aperturerobotics/isojs/compiler"
 )
 
 // Limits configures per-run execution budgets.
@@ -11,7 +14,8 @@ type Limits struct {
 	TimeoutMS *uint64
 	// MaxHeapBytes is the heap size cap in bytes, or nil for none.
 	MaxHeapBytes *uint64
-	// MaxSourceBytes is the source size cap in bytes, or nil for none.
+	// MaxSourceBytes is the source size cap in bytes, or nil for the
+	// compiler's default.
 	MaxSourceBytes *uint64
 	// MaxSteps is the step budget, or nil for none.
 	MaxSteps *uint64
@@ -19,6 +23,14 @@ type Limits struct {
 	MaxValueDepth *uint32
 	// SliceMS is the time slice in milliseconds, or nil for none.
 	SliceMS *uint64
+}
+
+// sourceLimit returns the source size cap, the compiler's default when unset.
+func (l Limits) sourceLimit() int {
+	if l.MaxSourceBytes == nil {
+		return compiler.DefaultMaxSourceBytes
+	}
+	return int(min(*l.MaxSourceBytes, uint64(math.MaxInt)))
 }
 
 // Validate checks that all configured limits are within valid ranges.

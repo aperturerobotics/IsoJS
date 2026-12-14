@@ -959,7 +959,7 @@ func TestHostCtxEvalErrors(t *testing.T) {
 	}
 	limit := 3
 	vm.Limits.MaxSourceBytes = &limit
-	if _, err := ctx.EvalModule("RETURN_NUM: 3", "n.js"); err == nil || !strings.HasPrefix(tstThrownText(t, ctx, err), "SyntaxError: Source exceeds max_source_bytes") {
+	if _, err := ctx.EvalModule("RETURN_NUM: 3", "n.js"); err == nil || !strings.HasPrefix(tstThrownText(t, ctx, err), "SyntaxError: Program is larger than 3 bytes.") {
 		t.Fatal("expected source limit SyntaxError")
 	}
 	vm.Limits.MaxSourceBytes = nil

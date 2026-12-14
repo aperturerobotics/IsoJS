@@ -7,6 +7,8 @@ import (
 	"math"
 	"slices"
 	"strings"
+
+	"github.com/aperturerobotics/isojs/compiler"
 )
 
 const unmeasuredHeapBytes uint64 = math.MaxUint64
@@ -318,10 +320,10 @@ func (r Runtime) Compile(code string) (Compiled, error) {
 func (r Runtime) CompileWith(code string, options CompileOptions) (Compiled, error) {
 	// Enforce source size limit and non-empty program check.
 	cfg := r.ensured()
-	if cfg.limits.MaxSourceBytes != nil && uint64(len(code)) > *cfg.limits.MaxSourceBytes {
+	if cerr := compiler.CheckSourceSize(code, cfg.limits.sourceLimit()); cerr != nil {
 		return Compiled{}, Diagnostic{
 			Kind:    DiagnosticExecutionFailure,
-			Message: NewHostString("source exceeds max_source_bytes"),
+			Message: NewHostString(cerr.Message),
 			Line:    1 + options.lineOffset,
 		}
 	}
@@ -347,10 +349,10 @@ func (r Runtime) CompileModule(source, name string) (CompiledModule, error) {
 // CompileModuleWith validates and compiles a named module using options.
 func (r Runtime) CompileModuleWith(source, name string, options CompileOptions) (CompiledModule, error) {
 	cfg := r.ensured()
-	if cfg.limits.MaxSourceBytes != nil && uint64(len(source)) > *cfg.limits.MaxSourceBytes {
+	if cerr := compiler.CheckSourceSize(source, cfg.limits.sourceLimit()); cerr != nil {
 		return CompiledModule{}, Diagnostic{
 			Kind:    DiagnosticExecutionFailure,
-			Message: NewHostString("module source exceeds max_source_bytes"),
+			Message: NewHostString(cerr.Message),
 			Line:    1 + options.lineOffset,
 		}
 	}

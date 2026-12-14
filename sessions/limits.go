@@ -2,6 +2,8 @@ package sessions
 
 import (
 	"errors"
+
+	"github.com/aperturerobotics/isojs/compiler"
 )
 
 // Limits configures per-run and per-entry execution budgets.
@@ -14,7 +16,8 @@ type Limits struct {
 	SliceMs *uint64
 	// MaxHeapBytes is the most heap bytes a run may use, or nil for no limit.
 	MaxHeapBytes *uint64
-	// MaxSourceBytes is the longest module source accepted, or nil for no limit.
+	// MaxSourceBytes is the longest module source accepted, or nil for the
+	// compiler's default.
 	MaxSourceBytes *int
 	// MaxSteps is the most calls through Call an entry may make, or nil for no
 	// limit.
@@ -41,10 +44,11 @@ func (l Limits) Validate() error {
 	return nil
 }
 
-// SourceLimit returns the maximum allowed module source size in bytes (0 means unlimited).
+// SourceLimit returns the maximum allowed module source size in bytes, the
+// compiler's default when unset, as psychoscript's Limits::source_limit.
 func (l Limits) SourceLimit() int {
 	if l.MaxSourceBytes == nil {
-		return 0
+		return compiler.DefaultMaxSourceBytes
 	}
 	return *l.MaxSourceBytes
 }

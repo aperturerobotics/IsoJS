@@ -1,8 +1,6 @@
 package core
 
-import (
-	"fmt"
-)
+import "github.com/aperturerobotics/isojs/compiler"
 
 // Limits configures compile-time and per-run resource limits. Nil fields use defaults.
 type Limits struct {
@@ -18,16 +16,17 @@ type Limits struct {
 }
 
 // checkSource reports a DiagnosticResourceLimit when source exceeds the configured size cap.
-func (l Limits) checkSource(source, name string) *Diagnostic {
+func (l Limits) checkSource(source string) *Diagnostic {
+	// Take the configured cap, or the default when unset.
 	limit := DefaultMaxSourceBytes
 	if l.MaxSourceBytes != nil {
 		limit = *l.MaxSourceBytes
 	}
-	if len(source) <= limit {
+
+	// Refuse past the cap with the compiler's message.
+	cerr := compiler.CheckSourceSize(source, limit)
+	if cerr == nil {
 		return nil
 	}
-	return &Diagnostic{
-		Kind:    DiagnosticResourceLimit,
-		Message: fmt.Sprintf("source %q exceeds max source bytes (%d > %d)", name, len(source), limit),
-	}
+	return &Diagnostic{Kind: DiagnosticResourceLimit, Message: cerr.Message}
 }

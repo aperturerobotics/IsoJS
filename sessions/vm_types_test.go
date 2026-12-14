@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/aperturerobotics/isojs/compiler"
 )
 
 func vtPtrU64(v uint64) *uint64 { return &v }
@@ -145,7 +147,7 @@ func TestLimitsValidate(t *testing.T) {
 			}
 		})
 	}
-	if (Limits{}).SourceLimit() != 0 || (Limits{MaxSourceBytes: vtPtrInt(9)}).SourceLimit() != 9 {
+	if (Limits{}).SourceLimit() != compiler.DefaultMaxSourceBytes || (Limits{MaxSourceBytes: vtPtrInt(9)}).SourceLimit() != 9 {
 		t.Fatal("SourceLimit mismatch")
 	}
 }

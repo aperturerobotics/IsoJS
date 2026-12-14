@@ -6,10 +6,13 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/aperturerobotics/isojs/compiler"
 )
 
-// DefaultMaxSourceBytes is the default maximum source size accepted before compilation.
-const DefaultMaxSourceBytes = 8 * 1024 * 1024
+// DefaultMaxSourceBytes is the default maximum source size accepted before
+// compilation: the compiler's single default.
+const DefaultMaxSourceBytes = compiler.DefaultMaxSourceBytes
 
 // ThrownError wraps a thrown HostValue so it satisfies the Go error interface.
 type ThrownError struct {

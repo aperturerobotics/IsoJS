@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/aperturerobotics/isojs/compiler"
 )
 
 // Stack budget constants governing inline vs bounded compilation.
@@ -447,11 +449,8 @@ func compileWithBudget(
 	hook func(code string, typescript bool, atoms *Strings, syncModule bool) (*Program, *CompileError),
 ) (*Program, *CompileError) {
 	// Enforce maximum source size before scanning or parsing.
-	if len(code) > maxSourceBytes {
-		return nil, &CompileError{
-			Kind:    DiagParseError,
-			Message: fmt.Sprintf("Program is larger than %d bytes.", maxSourceBytes),
-		}
+	if cerr := compiler.CheckSourceSize(code, maxSourceBytes); cerr != nil {
+		return nil, &CompileError{Kind: DiagParseError, Message: cerr.Message}
 	}
 
 	// Check syntactic nesting depth against inline and maximum compile limits.

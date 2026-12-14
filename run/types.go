@@ -10,6 +10,8 @@ import (
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"github.com/aperturerobotics/isojs/compiler"
 )
 
 // ---------------------------------------------------------------------------
@@ -514,8 +516,9 @@ func textTooLong(text string) bool {
 // Outcome, limits, runtime configuration
 // ---------------------------------------------------------------------------
 
-// DefaultMaxSourceBytes is the source size limit when Limits sets none.
-const DefaultMaxSourceBytes = 10 << 20
+// DefaultMaxSourceBytes is the source size limit when Limits sets none: the
+// compiler's single default.
+const DefaultMaxSourceBytes = compiler.DefaultMaxSourceBytes
 
 // RunHook replaces the default driver of a started run.
 type RunHook func(r *Running) (Outcome, error)

@@ -16,6 +16,8 @@ import (
 	"sort"
 	"strings"
 	"sync/atomic"
+
+	"github.com/aperturerobotics/isojs/compiler"
 )
 
 // autoParallelModules is how many modules a wave needs before loading it on goroutines pays for them.
@@ -72,16 +74,17 @@ func ForModules(limits *Limits, compileStackBytes *int, rt *Runtime) *CompileCon
 // checkSourceLimit refuses a source over the known raw-source limit before it is parsed, as compiling would
 // after: parsing costs memory and time by a source's size, so an oversized one should not reach the parser.
 func (c *CompileConfig) checkSourceLimit(code, name string) *ModuleError {
-	if c.knownLimits == nil || len(code) <= c.sourceLimit {
+	if c.knownLimits == nil {
+		return nil
+	}
+	cerr := compiler.CheckSourceSize(code, c.sourceLimit)
+	if cerr == nil {
 		return nil
 	}
 	return &ModuleError{
 		Kind: ModuleErrorCompile,
 		Name: name,
-		Diag: &Diagnostic{
-			Kind:    DiagnosticCompile,
-			Message: fmt.Sprintf("Program is larger than %d bytes.", c.sourceLimit),
-		},
+		Diag: &Diagnostic{Kind: DiagnosticCompile, Message: cerr.Message},
 	}
 }
 

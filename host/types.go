@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/aperturerobotics/isojs/compiler"
 )
 
 // ID identifies an object in a VM heap.
@@ -478,8 +480,9 @@ const (
 	DefaultMaxHeapBytes uint64 = 256 << 20
 	// DefaultMaxValueDepth is the default depth bound for values crossing the host boundary.
 	DefaultMaxValueDepth uint64 = 1024
-	// DefaultMaxSourceBytes is the default source size bound.
-	DefaultMaxSourceBytes uint64 = 4 << 20
+	// DefaultMaxSourceBytes is the default source size bound: the
+	// compiler's single default.
+	DefaultMaxSourceBytes uint64 = compiler.DefaultMaxSourceBytes
 )
 
 // DefaultLimits returns the limits a run gets unless configured otherwise.

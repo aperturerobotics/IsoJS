@@ -1,8 +1,11 @@
 package foundation
 
+import "github.com/aperturerobotics/isojs/compiler"
+
 const (
-	// DefaultMaxSourceBytes is the default maximum source size (256 KiB).
-	DefaultMaxSourceBytes = 256 * 1024
+	// DefaultMaxSourceBytes is the default maximum source size, the
+	// compiler's single default (256 KiB, as psychoscript).
+	DefaultMaxSourceBytes = compiler.DefaultMaxSourceBytes
 
 	// DefaultMaxValueDepth is the default maximum nesting depth for values crossing the host boundary.
 	DefaultMaxValueDepth = 32
