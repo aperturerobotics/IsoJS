@@ -1,6 +1,9 @@
 package regex
 
-import "math"
+import (
+	"math"
+	"sync/atomic"
+)
 
 // emit.go ports regress's emitter (emit.rs) without its byte-level
 // optimizations: it lowers the IR tree to the instructions the backtracking
@@ -74,6 +77,11 @@ type program struct {
 	// emission order runs right to left, so as in regress a name can land on
 	// another group's index there.
 	names []string
+	// spare is a matcher a finished search left for the next one, so a
+	// search loop such as matchAll reuses its backtrack stack, loop and group
+	// arrays. A search takes it with Swap, so searches running at once never
+	// share one; the loser of a race builds its own.
+	spare atomic.Pointer[matcher]
 }
 
 // emitter builds a program.

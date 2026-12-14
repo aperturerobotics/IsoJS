@@ -1,5 +1,7 @@
 package regex
 
+import "slices"
+
 // vm.go ports regress's classical backtracking matcher
 // (classicalbacktrack.rs) and its UTF-16 and UCS-2 inputs (indexing.rs).
 // Positions are UTF-16 code unit offsets. Under u or v the input decodes
@@ -94,8 +96,10 @@ type btEntry struct {
 
 // matcher runs a program over one input.
 type matcher struct {
-	prog    *program
-	in      *input
+	prog *program
+	in   *input
+	// subject is the input of the whole search, which in points at.
+	subject input
 	unicode bool
 	bts     []btEntry
 	loops   []loopData
@@ -110,18 +114,46 @@ type matcher struct {
 // catastrophic backtracking fails instead of hanging.
 const stepLimit = 1 << 28
 
-func newMatcher(prog *program, in *input, unicode bool) *matcher {
-	// Start every loop and group unset.
-	m := &matcher{prog: prog, in: in, unicode: unicode, bts: []btEntry{{kind: btExhausted}}}
-	m.loops = make([]loopData, prog.loops)
-	for i := range m.loops {
-		m.loops[i].entry = in.left
+// takeMatcher returns a matcher over in, reusing prog's spare one when no
+// other search holds it. Pass it to putMatcher when the search ends.
+func takeMatcher(prog *program, in input, unicode bool) *matcher {
+	// Reuse the spare matcher's arrays, or start new ones.
+	m := prog.spare.Swap(nil)
+	if m == nil {
+		m = &matcher{prog: prog}
 	}
-	m.groups = make([]groupData, prog.groups)
+	m.subject = in
+	m.in = &m.subject
+	m.unicode = unicode
+	m.steps = 0
+	m.aborted = false
+	m.bts = append(m.bts[:0], btEntry{kind: btExhausted})
+
+	// Start every loop and group unset.
+	m.loops = slices.Grow(m.loops[:0], prog.loops)[:prog.loops]
+	for i := range m.loops {
+		m.loops[i] = loopData{entry: in.left}
+	}
+	m.groups = slices.Grow(m.groups[:0], prog.groups)[:prog.groups]
 	for i := range m.groups {
 		m.groups[i] = groupData{noPos, noPos}
 	}
 	return m
+}
+
+// spareBacktrackCap bounds the backtrack stack a spare matcher keeps, about
+// 1.2 MB, so one pathological search does not pin its peak for the program's
+// life.
+const spareBacktrackCap = 1 << 14
+
+// putMatcher leaves m as its program's spare, dropping its reference to the
+// subject so the spare does not keep the searched text alive.
+func putMatcher(m *matcher) {
+	m.subject = input{}
+	if cap(m.bts) > spareBacktrackCap {
+		m.bts = nil
+	}
+	m.prog.spare.Store(m)
 }
 
 // prepareToEnterLoop saves loop id's state and starts an iteration at pos.

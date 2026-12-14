@@ -39,8 +39,8 @@ func (re *Regex) FindFrom(units []uint16, start int) *Match {
 	if start < 0 || start > len(units) {
 		return nil
 	}
-	in := &input{units: units, right: len(units), full: re.fullUnicode}
-	m := newMatcher(re.prog, in, re.unicode)
+	m := takeMatcher(re.prog, input{units: units, right: len(units), full: re.fullUnicode}, re.unicode)
+	defer putMatcher(m)
 	s, e, ok := m.find(start, re.sticky)
 	if !ok {
 		return nil
