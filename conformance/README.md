@@ -14,6 +14,9 @@ objects, no private fields or `new.target`), IsoJS follows psychoscript.
 - `<name>.out`: psychoscript's recorded output for the case.
 - `psychoscript/`: the reference runner, a small Rust binary over the pinned
   `psychoscript` crate.
+- `goja/`: a second timing reference on goja, the established pure Go engine.
+  It is its own module so IsoJS never depends on goja, and its output is never
+  the oracle.
 
 A case is a program body: it may `await` and `return` at top level, and its
 return value crosses as JSON. Its output is the program's log lines, then
@@ -56,8 +59,14 @@ go run ./cmd/isojs-conformance
 # Compare benchmark timings (median of 5 fresh runs each).
 conformance/psychoscript/target/release/psychoscript-conformance --repeat 5 \
   conformance/bench/*.js > psy.jsonl
-go run ./cmd/isojs-conformance -repeat 5 -reference psy.jsonl conformance/bench
+(cd conformance/goja && go build -o ../../goja-conformance .)
+./goja-conformance -repeat 5 conformance/bench/*.js > goja.jsonl
+go run ./cmd/isojs-conformance -repeat 5 -reference psychoscript=psy.jsonl \
+  -reference goja=goja.jsonl conformance/bench
 ```
+
+Each `-reference name=path` adds a column of that engine's median and IsoJS's
+ratio to it; a bare path names psychoscript.
 
 Each IsoJS case runs in a child process, so a panic or Go stack overflow fails
 one case instead of the suite. The `Conformance` workflow re-records every case,

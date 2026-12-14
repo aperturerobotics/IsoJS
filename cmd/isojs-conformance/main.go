@@ -13,6 +13,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/aperturerobotics/isojs/conformance"
@@ -25,7 +26,8 @@ func main() {
 
 	// Parse the flags and case directories.
 	repeat := flag.Int("repeat", 0, "timed runs per case after the output run")
-	reference := flag.String("reference", "", "JSON lines of psychoscript timings from the reference runner")
+	var refs references
+	flag.Var(&refs, "reference", "[name=]path of JSON lines of reference timings, repeatable; a bare path is psychoscript")
 	summary := flag.String("summary", "", "append a markdown summary to this file (e.g. $GITHUB_STEP_SUMMARY)")
 	jobs := flag.Int("j", max(1, runtime.NumCPU()/2), "cases run in parallel; timings use 1")
 	verbose := flag.Bool("v", false, "also print the diffs of known-broken cases")
@@ -36,7 +38,7 @@ func main() {
 	if len(dirs) == 0 {
 		dirs = []string{"conformance/cases", "conformance/bench"}
 	}
-	os.Exit(run(dirs, *repeat, *reference, *summary, *jobs, *verbose))
+	os.Exit(run(dirs, *repeat, refs, *summary, *jobs, *verbose))
 }
 
 // row is one case's verdict and timings.
@@ -50,7 +52,7 @@ type row struct {
 }
 
 // run executes the suite and writes the reports, giving the exit code.
-func run(dirs []string, repeat int, reference, summary string, jobs int, verbose bool) int {
+func run(dirs []string, repeat int, refs references, summary string, jobs int, verbose bool) int {
 	// Load the cases and the reference timings.
 	var cases []*conformance.Case
 	for _, dir := range dirs {
@@ -61,7 +63,7 @@ func run(dirs []string, repeat int, reference, summary string, jobs int, verbose
 		}
 		cases = append(cases, cs...)
 	}
-	ref, err := loadReference(reference)
+	ref, err := refs.load()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
@@ -114,20 +116,66 @@ func run(dirs []string, repeat int, reference, summary string, jobs int, verbose
 	return 0
 }
 
-// loadReference reads the reference runner's JSON lines into timings by name.
-func loadReference(path string) (map[string][]float64, error) {
-	// Give no timings without a reference file.
-	ref := map[string][]float64{}
-	if path == "" {
-		return ref, nil
-	}
+// reference names one reference engine's timings file.
+type reference struct {
+	// name is the engine's column name.
+	name string
+	// path is the file of the engine runner's JSON lines.
+	path string
+}
 
+// references is the repeatable -reference flag.
+type references []reference
+
+// String gives the flag's value for flag's help output.
+func (r *references) String() string {
+	parts := make([]string, len(*r))
+	for i, ref := range *r {
+		parts[i] = ref.name + "=" + ref.path
+	}
+	return strings.Join(parts, ",")
+}
+
+// Set adds one [name=]path reference, naming a bare path psychoscript.
+func (r *references) Set(v string) error {
+	name, path, ok := strings.Cut(v, "=")
+	if !ok {
+		name, path = "psychoscript", v
+	}
+	*r = append(*r, reference{name: name, path: path})
+	return nil
+}
+
+// timings holds one reference engine's timings by case name.
+type timings struct {
+	// name is the engine's column name.
+	name string
+	// ms holds each case's timed runs.
+	ms map[string][]float64
+}
+
+// load reads every reference file into timings, in flag order.
+func (r references) load() ([]timings, error) {
+	out := make([]timings, 0, len(r))
+	for _, ref := range r {
+		ms, err := loadReference(ref.path)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, timings{name: ref.name, ms: ms})
+	}
+	return out, nil
+}
+
+// loadReference reads a reference runner's JSON lines into timings by name.
+func loadReference(path string) (map[string][]float64, error) {
 	// Decode one result per line.
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	ref := map[string][]float64{}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(nil, 1<<24)
 	for sc.Scan() {
@@ -150,25 +198,38 @@ func median(ms []float64) float64 {
 	return s[len(s)/2]
 }
 
-// writeTable writes a markdown table of median timings for timed cases.
-func writeTable(w io.Writer, rows []row, ref map[string][]float64) {
-	fmt.Fprintln(w, "\n| case | verdict | isojs ms | psychoscript ms | ratio |")
-	fmt.Fprintln(w, "|---|---|---:|---:|---:|")
+// writeTable writes a markdown table of median timings for timed cases, with
+// each reference engine's median and the IsoJS / reference ratio.
+func writeTable(w io.Writer, rows []row, refs []timings) {
+	// Write the header with two columns per reference.
+	fmt.Fprint(w, "\n| case | verdict | isojs ms |")
+	sep := "|---|---|---:|"
+	for _, ref := range refs {
+		fmt.Fprintf(w, " %s ms | isojs/%s |", ref.name, ref.name)
+		sep += "---:|---:|"
+	}
+	fmt.Fprintln(w, "\n"+sep)
+
+	// Write one row per timed case.
 	for _, r := range rows {
 		if len(r.res.MS) == 0 {
 			continue
 		}
-		iso, psy := median(r.res.MS), median(ref[r.c.Name])
-		ratio := "-"
-		if psy > 0 {
-			ratio = fmt.Sprintf("%.1fx", iso/psy)
+		iso := median(r.res.MS)
+		fmt.Fprintf(w, "| %s | %s | %.2f |", r.c.Name, r.verdict, iso)
+		for _, ref := range refs {
+			other, ratio := median(ref.ms[r.c.Name]), "-"
+			if other > 0 {
+				ratio = fmt.Sprintf("%.2fx", iso/other)
+			}
+			fmt.Fprintf(w, " %.2f | %s |", other, ratio)
 		}
-		fmt.Fprintf(w, "| %s | %s | %.2f | %.2f | %s |\n", r.c.Name, r.verdict, iso, psy, ratio)
+		fmt.Fprintln(w)
 	}
 }
 
 // writeSummary appends the verdict counts, failures, and timing table to path.
-func writeSummary(path string, rows []row, ref map[string][]float64, counts map[conformance.Verdict]int, failed int) error {
+func writeSummary(path string, rows []row, ref []timings, counts map[conformance.Verdict]int, failed int) error {
 	// Open the summary for appending.
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
