@@ -1,69 +1,12 @@
 package streaming
 
 import (
-	"bytes"
 	"fmt"
 	"strconv"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
 )
-
-// DecodeUTF8 decodes raw bytes as UTF-8 like Response.text(): each maximal
-// invalid subsequence is replaced with one U+FFFD per the WHATWG encoding
-// specification, and a leading BOM (U+FEFF) is stripped.
-func DecodeUTF8(buf []byte) string {
-	// Fast path for valid UTF-8: avoid per-rune decoding and builder overhead.
-	if utf8.Valid(buf) {
-		return string(bytes.TrimPrefix(buf, []byte{0xEF, 0xBB, 0xBF}))
-	}
-	var out strings.Builder
-	out.Grow(len(buf))
-	for i := 0; i < len(buf); {
-		r, size := utf8.DecodeRune(buf[i:])
-		if r != utf8.RuneError || size > 1 {
-			out.Write(buf[i : i+size])
-			i += size
-			continue
-		}
-		out.WriteRune(utf8.RuneError)
-		i += invalidPrefixLen(buf[i:])
-	}
-	return strings.TrimPrefix(out.String(), "\uFEFF")
-}
-
-// invalidPrefixLen returns the length of the maximal subpart of an ill-formed
-// UTF-8 sequence at the start of b (Unicode Table 3-7): a lead byte followed by
-// as many valid continuation bytes as it allows before the sequence breaks.
-func invalidPrefixLen(b []byte) int {
-	// Classify the lead byte of a UTF-8 sequence and the range its first
-	// continuation byte must fall in.
-	need, lo, hi := 0, byte(0x80), byte(0xBF)
-	switch c := b[0]; {
-	case c >= 0xC2 && c <= 0xDF:
-		need = 1
-	case c == 0xE0:
-		need, lo = 2, 0xA0
-	case c >= 0xE1 && c <= 0xEC, c == 0xEE, c == 0xEF:
-		need = 2
-	case c == 0xED:
-		need, hi = 2, 0x9F
-	case c == 0xF0:
-		need, lo = 3, 0x90
-	case c >= 0xF1 && c <= 0xF3:
-		need = 3
-	case c == 0xF4:
-		need, hi = 3, 0x8F
-	}
-	n := 1
-	for ; n <= need && n < len(b); n++ {
-		if b[n] < lo || b[n] > hi {
-			break
-		}
-		lo, hi = 0x80, 0xBF
-	}
-	return n
-}
 
 // JSONParseError returns the SyntaxError message for an invalid JSON string.
 func JSONParseError(text string) string {

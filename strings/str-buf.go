@@ -15,9 +15,3 @@ type StrBuf struct {
 	length  uint32 // byte length in the grow buffer
 	wtf     uint32 // index into Strings.wtf for a carrier, or noWTF
 }
-
-// IsWTF reports whether the text is a carrier backed by stored code units.
-func (b StrBuf) IsWTF() bool { return b.wtf != noWTF }
-
-// Grown reports whether the text is a range of a shared growable buffer.
-func (b StrBuf) Grown() bool { return b.grow != noGrow }

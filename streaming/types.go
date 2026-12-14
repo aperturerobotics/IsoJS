@@ -77,9 +77,6 @@ func NumberValue(n float64) HostValue { return HostValue{Kind: KindNumber, Numbe
 // StringValue returns a string HostValue.
 func StringValue(s string) HostValue { return HostValue{Kind: KindString, Str: s} }
 
-// BytesValue returns a byte-slice HostValue.
-func BytesValue(b []byte) HostValue { return HostValue{Kind: KindBytes, Bytes: b} }
-
 // ArrayValue returns an array HostValue.
 func ArrayValue(items []HostValue) HostValue { return HostValue{Kind: KindArray, Array: items} }
 
@@ -91,27 +88,11 @@ func ObjectValue(fields ...ObjectField) HostValue {
 // ErrorValue returns an error HostValue.
 func ErrorValue(err *HostError) HostValue { return HostValue{Kind: KindError, Err: err} }
 
-// FuncValue returns a function HostValue.
-func FuncValue(fn *HostFunction) HostValue { return HostValue{Kind: KindFunction, Func: fn} }
-
-// ResponseValue returns a streaming response HostValue.
-func ResponseValue(resp *StreamingResponse) HostValue {
-	return HostValue{Kind: KindResponse, Response: resp}
-}
-
 // OkResult wraps a fulfilled HostValue.
 func OkResult(v HostValue) HostResult { return HostResult{Value: v} }
 
 // ErrResult wraps a rejected HostValue reason.
 func ErrResult(reason HostValue) HostResult { return HostResult{Err: &reason} }
-
-func newSyncFunc(name string, arity int, held *SuspendGuard, fn func(args []HostValue) HostResult) *HostFunction {
-	return &HostFunction{Name: name, Arity: arity, Held: held, syncFn: fn}
-}
-
-func newAsyncFunc(name string, arity int, held *SuspendGuard, fn func(ctx context.Context, args []HostValue) HostResult) *HostFunction {
-	return &HostFunction{Name: name, Arity: arity, IsAsync: true, Held: held, asyncFn: fn}
-}
 
 // HttpBody supplies chunks of a streaming HTTP response body to the program.
 type HttpBody interface {

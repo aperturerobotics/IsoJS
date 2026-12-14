@@ -3,9 +3,6 @@
 package vmrt
 
 import (
-	"math"
-	stdstrings "strings"
-
 	pstr "github.com/aperturerobotics/isojs/strings"
 )
 
@@ -71,12 +68,6 @@ func StrVal(id pstr.StrID) Value {
 	return Value{Tag: ValStr, ID: uint32(id)}
 }
 
-// SymVal returns a symbol value for a.
-func SymVal(a pstr.Atom) Value { return Value{Tag: ValSym, ID: uint32(a)} }
-
-// BigVal returns a BigInt value for the BigInt slot id.
-func BigVal(id ID) Value { return Value{Tag: ValBig, ID: id} }
-
 // ObjVal returns an object reference to id.
 func ObjVal(id ID) Value { return Value{Tag: ValObj, ID: id} }
 
@@ -104,19 +95,6 @@ func (v Value) AsObj() (ID, bool) {
 // PackSlot wraps a Value into a stack Slot.
 func PackSlot(v Value) Slot { return Slot{v: v} }
 
-// HostStringFromRunText decodes internal run text (which may be a carrier)
-// into a HostString.
-func HostStringFromRunText(runText string) HostString {
-	if !pstr.HasMark(runText) {
-		return HostString{UTF8: runText}
-	}
-	units := pstr.UnitsOf(runText)
-	return HostString{
-		UTF8:  pstr.HostText(runText),
-		Units: units,
-	}
-}
-
 // DataTag discriminates host-boundary Data values.
 type DataTag uint8
 
@@ -136,42 +114,6 @@ const (
 	// DataFunctionMarker is a placeholder for a function.
 	DataFunctionMarker
 )
-
-// NullData returns the null Data value.
-func NullData() Data { return Data{Tag: DataNull} }
-
-// BoolData returns a boolean Data value.
-func BoolData(b bool) Data { return Data{Tag: DataBool, Bool: b} }
-
-// FunctionMarkerData returns a Data value that stands for a function.
-func FunctionMarkerData() Data { return Data{Tag: DataFunctionMarker} }
-
-// StrData returns a string Data value.
-func StrData(s HostString) Data {
-	return Data{Tag: DataString, Str: s}
-}
-
-// ArrayData returns an array Data value with items.
-func ArrayData(items []Data) Data {
-	return Data{Tag: DataArray, Items: items}
-}
-
-// ObjectData returns an object Data value with fields.
-func ObjectData(fields []DataField) Data {
-	return Data{Tag: DataObject, Fields: fields}
-}
-
-// NumberData converts an f64 into a DataNumber (or DataNull for non-finite values).
-func NumberData(n float64) Data {
-	// Store exact integers as int64 when within safe int64 range.
-	if math.IsNaN(n) || math.IsInf(n, 0) {
-		return NullData()
-	}
-	if math.Trunc(n) == n && math.Abs(n) < 9.2e18 {
-		return Data{Tag: DataNumber, Num: n, Int64: int64(n), IsInt: true}
-	}
-	return Data{Tag: DataNumber, Num: n}
-}
 
 // Capability contract enums shared across runtime subsystems.
 type (
@@ -295,32 +237,4 @@ func SymbolText(a pstr.Atom) string {
 	default:
 		return "Symbol()"
 	}
-}
-
-// FormatThrown formats a thrown VM value into a Go error string for diagnostics.
-func FormatThrown(vm *VM, v Value) string {
-	if v.Tag == ValStr {
-		return vm.Text(v.ID)
-	}
-	if v.Tag == ValObj {
-		var b stdstrings.Builder
-		name := vm.Peek(v.ID, vm.Names.Name)
-		msg := vm.Peek(v.ID, vm.Names.Message)
-		ns := "Error"
-		if name.Tag != ValUndef {
-			ns = vm.QuietString(name)
-		}
-		ms := ""
-		if msg.Tag != ValUndef {
-			ms = vm.QuietString(msg)
-		}
-		if ms == "" {
-			return ns
-		}
-		b.WriteString(ns)
-		b.WriteString(": ")
-		b.WriteString(ms)
-		return b.String()
-	}
-	return vm.QuietString(v)
 }

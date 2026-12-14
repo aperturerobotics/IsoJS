@@ -1,11 +1,5 @@
 package strings
 
-import (
-	"fmt"
-	"math"
-	stdstrings "strings"
-)
-
 // StrTable provides read-only string and atom lookup shared between full
 // Strings arenas and compact ModuleStrings tables.
 type StrTable interface {
@@ -15,49 +9,12 @@ type StrTable interface {
 	AtomText(a Atom) string
 }
 
-// GetStr implements StrTable for Strings.
-func (s *Strings) GetStr(id StrID) string { return s.Get(id) }
-
-// AtomText implements StrTable for Strings.
-func (s *Strings) AtomText(a Atom) string { return s.Text(a) }
-
 // ModuleStrings is a compact immutable delta string/atom table layered over
 // the shared base image.
 type ModuleStrings struct {
 	text    string
 	ends    []uint32
 	atomStr []StrID
-}
-
-// NewModuleStrings extracts the delta beyond BaseImage from a compiled Strings.
-func NewModuleStrings(s *Strings) (*ModuleStrings, error) {
-	// Compute delta ranges and concatenate only module-local strings.
-	baseBufs, baseAtoms := baseImage.Counts()
-	totalBufs, totalAtoms := s.Counts()
-	deltaBufs := max(totalBufs-baseBufs, 0)
-	deltaAtoms := max(totalAtoms-baseAtoms, 0)
-
-	// Concatenate the delta strings into one text and record where each ends.
-	var text stdstrings.Builder
-	ends := make([]uint32, 0, deltaBufs)
-	for i := baseBufs; i < totalBufs; i++ {
-		text.WriteString(s.Get(StrID(i)))
-		if text.Len() > math.MaxUint32 {
-			return nil, fmt.Errorf("module string table exceeds uint32 bytes")
-		}
-		ends = append(ends, uint32(text.Len()))
-	}
-
-	// Collect the string backing each delta atom and build the compact table.
-	atomStr := make([]StrID, 0, deltaAtoms)
-	for a := baseAtoms; a < totalAtoms; a++ {
-		atomStr = append(atomStr, s.AtomStr(Atom(a)))
-	}
-	return &ModuleStrings{
-		text:    text.String(),
-		ends:    ends,
-		atomStr: atomStr,
-	}, nil
 }
 
 // BaseImage returns the shared read-only base string table that module deltas

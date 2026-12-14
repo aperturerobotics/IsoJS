@@ -573,66 +573,6 @@ func isDecimalLiteral(s string) bool {
 	return i == n
 }
 
-// ParseFloatPrefix parses the longest decimal prefix accepted by parseFloat.
-func ParseFloatPrefix(s string) float64 {
-	// Skip whitespace and an optional sign, answering an Infinity prefix directly.
-	t := strings.TrimLeftFunc(s, IsJSWhitespace)
-	n := len(t)
-	i := 0
-	if i < n && (t[i] == '+' || t[i] == '-') {
-		i++
-	}
-	if strings.HasPrefix(t[i:], "Infinity") {
-		if n > 0 && t[0] == '-' {
-			return math.Inf(-1)
-		}
-		return math.Inf(1)
-	}
-
-	// Scan the integer and fraction digits, giving NaN when there are none.
-	start := i
-	for i < n && t[i] >= '0' && t[i] <= '9' {
-		i++
-	}
-	if i < n && t[i] == '.' {
-		i++
-		for i < n && t[i] >= '0' && t[i] <= '9' {
-			i++
-		}
-	}
-	if i == start || t[start:i] == "." {
-		return math.NaN()
-	}
-
-	// Extend the accepted prefix over a well-formed exponent.
-	mantissaEnd := i
-	if i < n && (t[i] == 'e' || t[i] == 'E') {
-		j := i + 1
-		if j < n && (t[j] == '+' || t[j] == '-') {
-			j++
-		}
-		d := j
-		for j < n && t[j] >= '0' && t[j] <= '9' {
-			j++
-		}
-		if j > d {
-			i = j
-		}
-	}
-
-	// Parse the accepted prefix, failing only on syntax errors and not on
-	// overflow.
-	end := mantissaEnd
-	if i > mantissaEnd {
-		end = i
-	}
-	v, err := strconv.ParseFloat(t[:end], 64)
-	if err != nil && !math.IsInf(v, 0) {
-		return math.NaN()
-	}
-	return v
-}
-
 // ToInt32 implements ECMAScript ToInt32.
 func ToInt32(x float64) int32 {
 	if x >= -maxSafeIntFloat && x < maxSafeIntFloat {
@@ -655,36 +595,6 @@ func toInt32Slow(x float64) int32 {
 // ToUint32 implements ECMAScript ToUint32.
 func ToUint32(x float64) uint32 {
 	return uint32(ToInt32(x))
-}
-
-// ToInteger implements ECMAScript ToIntegerOrInfinity.
-func ToInteger(x float64) float64 {
-	if math.IsNaN(x) {
-		return 0
-	}
-	return math.Trunc(x) + 0.0
-}
-
-// IndexOfKey returns the canonical array index for s ("0", "17", not "01"),
-// or (0, false) if s is not a valid canonical array index (< 2^32 - 1).
-func IndexOfKey(s string) (uint32, bool) {
-	// Reject text that cannot be a canonical array index.
-	n := len(s)
-	if n == 0 || n > 10 || (n > 1 && s[0] == '0') {
-		return 0, false
-	}
-	var v uint64
-	for i := 0; i < n; i++ {
-		c := s[i]
-		if c < '0' || c > '9' {
-			return 0, false
-		}
-		v = v*10 + uint64(c-'0')
-	}
-	if v < math.MaxUint32 {
-		return uint32(v), true
-	}
-	return 0, false
 }
 
 const (
@@ -732,16 +642,6 @@ func SlotNum(f float64) Slot {
 		return Slot(qnanBits)
 	}
 	return Slot(math.Float64bits(f))
-}
-
-// SlotFinite packs a non-NaN float64 into a Slot without a NaN check.
-func SlotFinite(f float64) Slot {
-	return Slot(math.Float64bits(f))
-}
-
-// SlotIndex packs a non-negative count or index into a Slot.
-func SlotIndex(i int) Slot {
-	return Slot(math.Float64bits(float64(i)))
 }
 
 // Pack encodes a Value into a NaN-boxed Slot.

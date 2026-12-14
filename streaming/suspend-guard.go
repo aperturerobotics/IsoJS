@@ -11,11 +11,6 @@ type SuspendGuard struct {
 	released atomic.Bool
 }
 
-// NewSuspendGuard creates an active SuspendGuard with the given diagnostic label.
-func NewSuspendGuard(label string) *SuspendGuard {
-	return &SuspendGuard{Label: label}
-}
-
 // Release marks the guard released so suspension is no longer blocked.
 func (g *SuspendGuard) Release() {
 	if g != nil {

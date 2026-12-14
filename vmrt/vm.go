@@ -40,9 +40,6 @@ const (
 // Atoms and strings
 // ---------------------------------------------------------------------------
 
-// IsSymbol reports whether a is a well-known symbol rather than a string key.
-func IsSymbol(a pstr.Atom) bool { return a <= pstr.SymToStringTag }
-
 func newNames(t *AtomTable) Names {
 	return Names{
 		Name:    t.Intern("name"),
@@ -198,25 +195,6 @@ func (vm *VM) TypeError(msg string) Value { return vm.NewError("TypeError", msg)
 // RangeError creates a RangeError value.
 func (vm *VM) RangeError(msg string) Value { return vm.NewError("RangeError", msg) }
 
-// SyntaxError creates a SyntaxError value.
-func (vm *VM) SyntaxError(msg string) Value { return vm.NewError("SyntaxError", msg) }
-
-// BigIntJSONError creates the TypeError JSON.stringify throws for BigInts.
-func (vm *VM) BigIntJSONError() Value {
-	return vm.TypeError("Do not know how to serialize a BigInt")
-}
-
-// NewBigInt allocates a BigInt from its decimal text (0 if malformed).
-func (vm *VM) NewBigInt(text string) Value {
-	// Parse base-10 text, falling back to zero, and append it to the BigInt table.
-	n, ok := new(big.Int).SetString(text, 10)
-	if !ok {
-		n = new(big.Int)
-	}
-	vm.bigs = append(vm.bigs, n)
-	return BigVal(ID(len(vm.bigs) - 1))
-}
-
 // BigText returns the decimal text of BigInt id, without the "n" suffix.
 func (vm *VM) BigText(id ID) string {
 	if int(id) >= len(vm.bigs) {
@@ -230,21 +208,6 @@ func (vm *VM) Text(id uint32) string { return vm.Atoms.Get(id) }
 
 // StringVal allocates a fresh string value holding run text s.
 func (vm *VM) StringVal(s string) Value { return StrVal(pstr.StrID(vm.Atoms.Alloc(s))) }
-
-// StringOfStr wraps already-decoded run text s as a string value.
-func (vm *VM) StringOfStr(s string) Value { return vm.StringVal(s) }
-
-// StaticStr returns an interned string value for a constant s.
-func (vm *VM) StaticStr(s string) Value { return vm.AtomVal(vm.Atoms.InternStatic(s)) }
-
-// AtomVal returns the property key a as a value: a symbol for well-known
-// symbol atoms, otherwise the interned string.
-func (vm *VM) AtomVal(a pstr.Atom) Value {
-	if IsSymbol(a) {
-		return SymVal(a)
-	}
-	return StrVal(pstr.StrID(vm.Atoms.AtomStr(a)))
-}
 
 // ---------------------------------------------------------------------------
 // Properties
@@ -351,56 +314,6 @@ func (vm *VM) GetStepping(id ID, key pstr.Atom) (Got, *Value) {
 		step := Step{Kind: StepCallUncounted, Callee: PackSlot(p.Getter), This: PackSlot(ObjVal(id))}
 		return Got{Kind: GotCall, Step: step}, nil
 	}
-}
-
-// OwnEntries returns id's own enumerable string-keyed data properties in
-// insertion order. Accessors and symbol keys are skipped.
-func (vm *VM) OwnEntries(id ID) []Entry {
-	props := vm.Heap[id].Props
-	out := make([]Entry, 0, len(props))
-	for _, p := range props {
-		if p.Flags&PropEnumerable == 0 || p.Flags&PropAccessor != 0 || IsSymbol(p.Key) {
-			continue
-		}
-		out = append(out, Entry{Key: p.Key, Value: p.Value})
-	}
-	return out
-}
-
-// ShownEntries returns id's own enumerable string-keyed properties for
-// console display, labelling accessors instead of invoking them.
-func (vm *VM) ShownEntries(id ID) []ShownEntry {
-	props := vm.Heap[id].Props
-	out := make([]ShownEntry, 0, len(props))
-	for _, p := range props {
-		if p.Flags&PropEnumerable == 0 || IsSymbol(p.Key) {
-			continue
-		}
-		if p.Flags&PropAccessor == 0 {
-			out = append(out, ShownEntry{Key: p.Key, Value: p.Value})
-			continue
-		}
-		get, set := !p.Getter.IsNullish(), !p.Setter.IsNullish()
-		label := "[Getter/Setter]"
-		switch {
-		case get && !set:
-			label = "[Getter]"
-		case set && !get:
-			label = "[Setter]"
-		}
-		out = append(out, ShownEntry{Key: p.Key, Value: Undef(), IsAccessor: true, Label: label})
-	}
-	return out
-}
-
-// StartJSONWalk begins a JSON.stringify walk and returns its unique, nonzero
-// stamp used to detect revisited objects via Obj.JSONStamp.
-func (vm *VM) StartJSONWalk() uint32 {
-	vm.jsonStamp++
-	if vm.jsonStamp == 0 {
-		vm.jsonStamp = 1
-	}
-	return vm.jsonStamp
 }
 
 // ---------------------------------------------------------------------------

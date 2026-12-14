@@ -44,9 +44,6 @@ const (
 	dtNamesDayPeriod
 )
 
-// Calendar is the calendar the formatter converts dates to.
-func (f *DateTimeFormatter) Calendar() Calendar { return f.cal }
-
 // NewDateTimeFormatter builds a formatter for tag, the preferences p and
 // the field set b, as ICU4X's DateTimeFormatter::try_new does with
 // b.build_composite().

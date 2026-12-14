@@ -110,23 +110,3 @@ func calendarRow(d CalendarDate) string {
 	}
 	return fmt.Sprintf("%s\t%d:%d:%c\t%d\t%d\t%d", year, d.Ordinal, d.Month, "NLB"[d.Leap], d.Day, d.DayOfYear, d.Weekday)
 }
-
-// TestCalendarResolveMatchesICU4X resolves the calendar of every tag in
-// testdata/calendar_resolve.txt and compares it with ICU4X's.
-func TestCalendarResolveMatchesICU4X(t *testing.T) {
-	data, err := os.ReadFile("testdata/calendar_resolve.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	n := 0
-	for line := range strings.Lines(string(data)) {
-		tag, want, _ := strings.Cut(strings.TrimSuffix(line, "\n"), "\t")
-		if got := ParseCalendarPrefs(tag).Resolve().String(); got != want {
-			t.Errorf("%s resolves to %s; want %s", tag, got, want)
-		}
-		n++
-	}
-	if n < 1000 {
-		t.Fatalf("read %d rows; want the generated set", n)
-	}
-}

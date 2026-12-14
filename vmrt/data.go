@@ -20,11 +20,3 @@ type Data struct {
 	// Fields holds the ordered fields of a DataObject value.
 	Fields []DataField
 }
-
-// AsFloat64 returns the numeric value of a DataNumber.
-func (d Data) AsFloat64() float64 {
-	if d.IsInt {
-		return float64(d.Int64)
-	}
-	return d.Num
-}

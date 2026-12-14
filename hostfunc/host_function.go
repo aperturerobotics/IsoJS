@@ -6,7 +6,6 @@ package hostfunc
 import (
 	"context"
 	"encoding/binary"
-	"encoding/json"
 	"fmt"
 	"math"
 	"slices"
@@ -249,17 +248,6 @@ type sharedBytes struct {
 	data []byte
 }
 
-// TypedArrayFromFloat32 builds a Float32Array from values in little-endian order.
-func TypedArrayFromFloat32(values []float32) *TypedArray {
-	// Encode each float32 into 4 little-endian bytes.
-	buf := make([]byte, len(values)*4)
-	for i, v := range values {
-		binary.LittleEndian.PutUint32(buf[i*4:], math.Float32bits(v))
-	}
-	ta, _ := NewTypedArray(TypedKindFloat32, buf)
-	return ta
-}
-
 // HostValueKind discriminates the variant held by a HostValue.
 type HostValueKind uint8
 
@@ -335,169 +323,14 @@ func StringValue(s string) HostValue {
 	return HostValue{Kind: HostKindString, StrVal: NewHostString(s)}
 }
 
-// HostStringValue returns a string HostValue preserving unpaired surrogates.
-func HostStringValue(s HostString) HostValue {
-	return HostValue{Kind: HostKindString, StrVal: s}
-}
-
-// ArrayValue creates a dense array HostValue from items.
-func ArrayValue(items ...HostValue) HostValue {
-	out := make([]*HostValue, len(items))
-	for i := range items {
-		v := items[i]
-		out[i] = &v
-	}
-	return HostValue{Kind: HostArray, ArrayVal: out}
-}
-
-// SparseArrayValue creates an array HostValue that may contain nil holes.
-func SparseArrayValue(items []*HostValue) HostValue {
-	return HostValue{Kind: HostArray, ArrayVal: items}
-}
-
 // ObjectValue creates an object HostValue from ordered properties.
 func ObjectValue(fields ...HostProperty) HostValue {
 	return HostValue{Kind: HostObject, ObjectVal: fields}
 }
 
-// MapValue creates a Map HostValue from key-value entries.
-func MapValue(entries ...HostEntry) HostValue {
-	return HostValue{Kind: HostMap, MapVal: entries}
-}
-
-// SetValue creates a Set HostValue from items.
-func SetValue(items ...HostValue) HostValue {
-	return HostValue{Kind: HostSet, SetVal: items}
-}
-
-// FunctionValue wraps a HostFunction in a HostValue.
-func FunctionValue(fn *HostFunction) HostValue {
-	return HostValue{Kind: HostKindFunction, FuncVal: fn}
-}
-
-// DurableValue wraps a DurableFunction in a HostValue.
-func DurableValue(fn *DurableFunction) HostValue {
-	return HostValue{Kind: HostKindDurable, DurableVal: fn}
-}
-
-// NamespaceValue wraps a Namespace in a HostValue.
-func NamespaceValue(ns *Namespace) HostValue {
-	return HostValue{Kind: HostKindNamespace, NamespaceVal: ns}
-}
-
 // ErrorValue wraps a HostError in a HostValue.
 func ErrorValue(err *HostError) HostValue {
 	return HostValue{Kind: HostKindError, ErrVal: err}
-}
-
-// FailureValue wraps a Failure in a HostValue.
-func FailureValue(f *Failure) HostValue {
-	return HostValue{Kind: HostKindFailure, FailureVal: f}
-}
-
-// DateValue returns a Date HostValue from milliseconds since the Unix epoch.
-func DateValue(ms float64) HostValue {
-	return HostValue{Kind: HostDate, NumVal: ms}
-}
-
-// RegExpValue returns a RegExp HostValue.
-func RegExpValue(source HostString, flags string) HostValue {
-	return HostValue{Kind: HostRegExp, StrVal: source, RegExpFlags: flags}
-}
-
-// URLValue returns a URL HostValue by its href.
-func URLValue(href string) HostValue {
-	return HostValue{Kind: HostURL, URLVal: href}
-}
-
-// SearchParamsValue returns a URLSearchParams HostValue.
-func SearchParamsValue(pairs []NameValue) HostValue {
-	return HostValue{Kind: HostSearchParams, PairsVal: pairs}
-}
-
-// HeadersValue returns a Headers HostValue.
-func HeadersValue(entries []NameValue) HostValue {
-	return HostValue{Kind: HostHeaders, PairsVal: entries}
-}
-
-// BytesValue returns a Uint8Array bytes HostValue.
-func BytesValue(data []byte) HostValue {
-	return HostValue{Kind: HostBytes, BytesVal: data}
-}
-
-// BufferValue returns a Node Buffer HostValue.
-func BufferValue(data []byte) HostValue {
-	return HostValue{Kind: HostBuffer, BytesVal: data}
-}
-
-// TypedArrayValue wraps a TypedArray in a HostValue.
-func TypedArrayValue(ta *TypedArray) HostValue {
-	return HostValue{Kind: HostKindTypedArray, TypedVal: ta}
-}
-
-// ResponseValue wraps a StreamingResponse in a HostValue.
-func ResponseValue(resp *StreamingResponse) HostValue {
-	return HostValue{Kind: HostResponse, ResponseVal: resp}
-}
-
-// FunctionMarkerValue returns a HostFunctionMarker sentinel value.
-func FunctionMarkerValue() HostValue { return HostValue{Kind: HostFunctionMarker} }
-
-// InterruptValue returns a HostInterrupt sentinel value.
-func InterruptValue() HostValue { return HostValue{Kind: HostInterrupt} }
-
-// HostValueFromJSON converts a decoded JSON value into a HostValue.
-func HostValueFromJSON(val any) HostValue {
-	switch x := val.(type) {
-	case nil:
-		return NullValue()
-	case bool:
-		return BoolValue(x)
-	case float64:
-		return NumberValue(x)
-	case int:
-		return NumberValue(float64(x))
-	case int64:
-		return NumberValue(float64(x))
-	case json.Number:
-		f, err := x.Float64()
-		if err != nil {
-			return NumberValue(math.NaN())
-		}
-		return NumberValue(f)
-	case string:
-		return StringValue(x)
-	case []any:
-		items := make([]*HostValue, len(x))
-		for i, elem := range x {
-			hv := HostValueFromJSON(elem)
-			items[i] = &hv
-		}
-		return SparseArrayValue(items)
-	case map[string]any:
-		// Sort keys for deterministic property ordering.
-		keys := make([]string, 0, len(x))
-		for k := range x {
-			keys = append(keys, k)
-		}
-		slices.Sort(keys)
-		fields := make([]HostProperty, len(keys))
-		for i, k := range keys {
-			fields[i] = HostProperty{Key: NewHostString(k), Value: HostValueFromJSON(x[k])}
-		}
-		return ObjectValue(fields...)
-	default:
-		return UndefinedValue()
-	}
-}
-
-// HostValueFromJSONBytes parses JSON bytes into a HostValue.
-func HostValueFromJSONBytes(data []byte) (HostValue, error) {
-	var raw any
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return UndefinedValue(), err
-	}
-	return HostValueFromJSON(raw), nil
 }
 
 // IsValidTime reports whether ms is a finite ECMAScript time value within
@@ -548,14 +381,6 @@ func NamedHostError(name, message string) *HostError {
 	}
 }
 
-// LocatedHostError creates a HostValue representing a standard error located at the call site.
-func LocatedHostError(name, message string) HostValue {
-	return HostValue{
-		Kind:   HostKindLocated,
-		ErrVal: NamedHostError(name, message),
-	}
-}
-
 // MissingFailure creates a default ExecutionFailure for a missing namespace path.
 func MissingFailure(message string) *Failure {
 	return NewFailure("ExecutionFailure", message)
@@ -597,11 +422,6 @@ func ReturnValue(v HostValue) Returned {
 // ReturnPending wraps asynchronous work that becomes a promise in the program.
 func ReturnPending(fn func(context.Context) HostResult) Returned {
 	return Returned{Kind: ReturnedPending, Future: fn}
-}
-
-// ReturnBlock wraps asynchronous work that blocks the next statement.
-func ReturnBlock(fn func(context.Context) HostResult) Returned {
-	return Returned{Kind: ReturnedBlock, Future: fn}
 }
 
 type callSite struct {
@@ -651,14 +471,6 @@ func NewAsyncHostFunction(fn AsyncHostFunc) *HostFunction {
 	return &HostFunction{
 		bodyKind: bodyAsync,
 		asyncFn:  fn,
-	}
-}
-
-// NewDirectHostFunction creates a direct synchronous HostFunction.
-func NewDirectHostFunction(fn DirectHostFunc) *HostFunction {
-	return &HostFunction{
-		bodyKind: bodyDirect,
-		directFn: fn,
 	}
 }
 

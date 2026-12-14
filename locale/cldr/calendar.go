@@ -46,11 +46,6 @@ var calendarNames = [...]string{
 	"islamic-civil", "islamic-tbla", "islamic-umalqura", "iso8601", "japanese", "persian", "roc",
 }
 
-// String returns c's BCP 47 name.
-func (c Calendar) String() string {
-	return calendarNames[c]
-}
-
 // CalendarByName returns the calendar a BCP 47 calendar name other than
 // "islamic" and "islamic-rgsa" selects, reporting whether it names one.
 func CalendarByName(name string) (Calendar, bool) {

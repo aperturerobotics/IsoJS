@@ -121,14 +121,6 @@ func MarkedFunctionValue(id uint64) HostValue {
 	return HostValue{Kind: KindMarkedFunction, MarkerID: id}
 }
 
-// FunctionMarker returns an anonymous placeholder representing a script function.
-func FunctionMarker() HostValue { return HostValue{Kind: KindMarkedFunction} }
-
-// SecretHandleValue constructs an opaque secret handle HostValue.
-func SecretHandleValue(id uint64) HostValue {
-	return HostValue{Kind: KindSecretHandle, SecretID: id}
-}
-
 // ResponseValue wraps a StreamingResponse as a HostValue.
 func ResponseValue(r *StreamingResponse) HostValue {
 	return HostValue{Kind: KindResponse, Response: r}
