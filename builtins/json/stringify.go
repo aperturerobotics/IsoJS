@@ -53,6 +53,11 @@ type walker struct {
 	general bool
 	// restart is set on the plain walk when the general walk must run instead.
 	restart bool
+	// scratch stacks the entries of the objects being written. writeFields
+	// takes a mark, entries appends above it, and writeFields truncates back
+	// once the object is written; a nested object appends above its parent's
+	// entries, so the parent's view of them stays intact.
+	scratch []entry
 	// seen and revisits count the plain walk's repeat visits.
 	seen map[jsvm.Id]struct{}
 	// revisits counts the plain walk's repeat visits of shared objects.
@@ -366,6 +371,7 @@ func (w *walker) newline(gap string) {
 // writeFields writes an object's members, leaving out those with no JSON form.
 func (w *walker) writeFields(id jsvm.Id, gap, inner string) error {
 	// Read the members first, as psychoscript does.
+	mark := len(w.scratch)
 	entries, err := w.entries(id)
 	if err != nil {
 		return err
@@ -400,6 +406,7 @@ func (w *walker) writeFields(id jsvm.Id, gap, inner string) error {
 		w.newline(gap)
 	}
 	w.out.WriteByte('}')
+	w.scratch = w.scratch[:mark]
 	return nil
 }
 
@@ -418,8 +425,9 @@ type entry struct {
 // Date, RegExp, ArrayBuffer and DataView, nothing. A
 // replacer list picks the listed keys present among those, in list order.
 func (w *walker) entries(id jsvm.Id) ([]entry, error) {
-	// Collect the members the object's kind gives.
-	var out []entry
+	// Collect the members the object's kind gives onto the scratch stack.
+	mark := len(w.scratch)
+	out := w.scratch
 	obj := w.v.Heap.Get(id)
 	switch {
 	case obj.Kind == jsvm.ObjError:
@@ -428,11 +436,10 @@ func (w *walker) entries(id jsvm.Id) ([]entry, error) {
 			return nil, err
 		}
 		out = append(out, entry{w.v.Names.Name, w.v.StrVal(name)}, entry{w.v.Names.Message, w.v.StrVal(msg)})
-		rest, err := w.ownEntries(id, true)
+		out, err = w.ownEntries(out, id, true)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, rest...)
 	case obj.Kind == jsvm.ObjBytes && obj.Bytes != nil && obj.Bytes.HasElements():
 		// A typed array writes its elements by index and nothing else, as
 		// psychoscript's bytes json_value does.
@@ -441,12 +448,14 @@ func (w *walker) entries(id jsvm.Id) ([]entry, error) {
 			out = append(out, entry{k, w.v.GetObj(id, k)})
 		}
 	case obj.Kind == jsvm.ObjOrdinary && obj.Data == nil, obj.Kind == jsvm.ObjArguments:
-		rest, err := w.ownEntries(id, false)
+		var err error
+		out, err = w.ownEntries(out, id, false)
 		if err != nil {
 			return nil, err
 		}
-		out = rest
 	}
+	w.scratch = out
+	out = out[mark:]
 
 	// A replacer list keeps the listed keys in its order.
 	if w.opts.allow == nil {
@@ -465,12 +474,11 @@ func (w *walker) entries(id jsvm.Id) ([]entry, error) {
 	return picked, nil
 }
 
-// ownEntries reads object id's own enumerable string-keyed properties in
-// key order, running getters. An error's name and message are left out, as
-// entries writes them first.
-func (w *walker) ownEntries(id jsvm.Id, isError bool) ([]entry, error) {
+// ownEntries appends object id's own enumerable string-keyed properties to
+// out in key order, running getters. An error's name and message are left
+// out, as entries writes them first.
+func (w *walker) ownEntries(out []entry, id jsvm.Id, isError bool) ([]entry, error) {
 	keys := w.v.OwnKeys(id)
-	out := make([]entry, 0, len(keys))
 	for _, k := range keys {
 		if isError && (k == w.v.Names.Name || k == w.v.Names.Message) {
 			continue

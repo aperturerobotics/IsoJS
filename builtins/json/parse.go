@@ -2,6 +2,7 @@ package json
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -33,6 +34,21 @@ type parser struct {
 	// snapshot is the snapshot of the value parsed last: [source, value] for
 	// a primitive, or [container, children by key] for an array or object.
 	snapshot jsvm.Value
+	// items and members stack the elements and members of the open arrays
+	// and objects. A container pushes above the mark it took when it opened
+	// and truncates back to it when it closes, so its children never touch
+	// its entries and each container allocates its own storage once, at its
+	// final size.
+	items   []jsvm.Value
+	members []member
+}
+
+// member is a parsed object member waiting for its object to close.
+type member struct {
+	// key is the member's name.
+	key jsvm.Atom
+	// val is the member's value.
+	val jsvm.Value
 }
 
 // parseText parses text as JSON. With snapshots it also returns the root's
@@ -144,6 +160,7 @@ func (p *parser) object() (jsvm.Value, error) {
 	}
 
 	// Each member is a string key, a colon and a value.
+	mark := len(p.members)
 	for {
 		p.ws()
 		key, err := p.member()
@@ -155,7 +172,7 @@ func (p *parser) object() (jsvm.Value, error) {
 			return jsvm.UndefValue(), err
 		}
 		a := p.v.Atoms.Intern(key)
-		p.v.Define(id, a, val)
+		p.members = append(p.members, member{a, val})
 		if has {
 			p.v.Define(children, a, p.snapshot)
 		}
@@ -167,10 +184,26 @@ func (p *parser) object() (jsvm.Value, error) {
 			continue
 		}
 		if p.i < len(p.text) && p.text[p.i] == '}' {
+			p.defineMembers(id, mark)
 			return p.finish(jsvm.ObjValue(id), children, has), nil
 		}
 		return jsvm.UndefValue(), p.error()
 	}
+}
+
+// defineMembers defines the members stacked above mark on object id in
+// order, with its property list sized for them once, and pops them. A
+// repeated key keeps its first position and takes its last value, as
+// Define does.
+func (p *parser) defineMembers(id jsvm.Id, mark int) {
+	// Define the members in order, then clear and pop them.
+	ms := p.members[mark:]
+	p.v.ReserveProps(id, len(ms))
+	for _, m := range ms {
+		p.v.Define(id, m.key, m.val)
+	}
+	clear(ms)
+	p.members = p.members[:mark]
 }
 
 // member parses an object member's key and the colon after it.
@@ -198,26 +231,27 @@ func (p *parser) array() (jsvm.Value, error) {
 	if err := p.enter(); err != nil {
 		return jsvm.UndefValue(), err
 	}
-	var items []jsvm.Value
 	children, has := p.children()
 	p.ws()
 	if p.i < len(p.text) && p.text[p.i] == ']' {
-		return p.finish(p.v.NewArray(items), children, has), nil
+		return p.finish(p.v.NewArray(nil), children, has), nil
 	}
 
 	// Each element is a value; a comma continues the array and a bracket ends it.
+	mark := len(p.items)
 	for {
 		p.ws()
 		val, err := p.value()
 		if err != nil {
 			return jsvm.UndefValue(), err
 		}
-		if len(items) >= jsvm.MaxArrayItems {
+		n := len(p.items) - mark
+		if n >= jsvm.MaxArrayItems {
 			return jsvm.UndefValue(), p.v.ThrowRangeError("Invalid array length")
 		}
-		items = append(items, val)
+		p.items = append(p.items, val)
 		if has {
-			p.v.Define(children, p.v.Atoms.Intern(strconv.Itoa(len(items)-1)), p.snapshot)
+			p.v.Define(children, p.v.Atoms.Intern(strconv.Itoa(n)), p.snapshot)
 		}
 		p.ws()
 		if p.i < len(p.text) && p.text[p.i] == ',' {
@@ -225,6 +259,10 @@ func (p *parser) array() (jsvm.Value, error) {
 			continue
 		}
 		if p.i < len(p.text) && p.text[p.i] == ']' {
+			// Copy the elements out at their final size and pop them.
+			items := slices.Clone(p.items[mark:])
+			clear(p.items[mark:])
+			p.items = p.items[:mark]
 			return p.finish(p.v.NewArray(items), children, has), nil
 		}
 		return jsvm.UndefValue(), p.error()
