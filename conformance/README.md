@@ -44,6 +44,31 @@ A known-broken case that fails is reported as `known-broken` and skipped. A
 known-broken case that passes fails the suite, so the marker is removed in the
 same change as the fix.
 
+## Completeness
+
+The suite should reach every behavior psychoscript's pinned crate defines. To
+check it, list every quoted identifier in the crate's `src/builtins`, `host.rs`,
+`streaming.rs`, `runtime.rs`, `promise.rs`, `iteration.rs`, `classes.rs` and
+`object.rs`, and print the ones no case or bench file contains:
+
+```sh
+P=~/.cargo/registry/src/index.crates.io-*/psychoscript-0.9.0/src
+rg -o --no-filename '"([A-Za-z_$][A-Za-z0-9_$]{2,})"' -r '$1' $P/builtins \
+  $P/host.rs $P/streaming.rs $P/runtime.rs $P/promise.rs $P/iteration.rs \
+  $P/classes.rs $P/object.rs | sort -u > /tmp/psy-words.txt
+cat conformance/cases/*.js conformance/bench/*.js > /tmp/all-cases.js
+while read n; do rg -q -F "$n" /tmp/all-cases.js || echo "$n"; done < /tmp/psy-words.txt
+```
+
+Most of what remains is noise: the test262 harness (`$assert`, `sameValue`),
+CLDR unit, month, zone and calendar words reached through a loop over a
+listed table, and host-only surfaces. With no host, `Response` and its body
+streams (`cancel`, `releaseLock`, `tee`, `pipeTo`) are unknown identifiers,
+which `diagnostics_unsupported` pins. A name in a fixed table that decides
+behavior entry by entry, such as the sanctioned units or the Node core
+modules, needs every entry in a case, as `number_units_all` and
+`import_core_modules` do.
+
 ## Running
 
 ```sh
