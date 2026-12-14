@@ -1611,3 +1611,23 @@ func TestStringsTextAndAtoms(t *testing.T) {
 		t.Fatalf("zero-value Strings should lazily init index")
 	}
 }
+
+// TestSourceSizeIsCallerLimit checks that Compile applies no size cap of its
+// own, so hosts with larger configured limits compile larger programs, and
+// that CheckSourceSize refuses past the limit it is given.
+func TestSourceSizeIsCallerLimit(t *testing.T) {
+	// Compile a program past psychoscript's default cap.
+	src := strings.Repeat("1;\n", DefaultMaxSourceBytes/3+10) + "return 1;\n"
+	if _, err := Compile(src, false, NewStrings()); err != nil {
+		t.Fatalf("Compile of %d bytes: %v", len(src), err.Message)
+	}
+
+	// Refuse the same program under the default cap, and accept it at size.
+	err := CheckSourceSize(src, DefaultMaxSourceBytes)
+	if err == nil || err.Message != "Program is larger than 262144 bytes." {
+		t.Fatalf("CheckSourceSize = %+v", err)
+	}
+	if err := CheckSourceSize(src, len(src)); err != nil {
+		t.Fatalf("CheckSourceSize at size = %+v", err)
+	}
+}

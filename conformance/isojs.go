@@ -28,9 +28,14 @@ func RunIsoJS(source string) string {
 	v := vm.New(vm.RunHost{}, vm.Limits{TimeoutMS: &timeout}, vm.NewStrings())
 	engine.InstallBuiltins(v, &logs)
 
-	// Compile the program and load it into the VM.
+	// Compile the program under psychoscript's default source cap and load
+	// it into the VM.
 	atoms := compiler.NewStrings()
-	prog, cerr := compiler.Compile(source, false, atoms)
+	cerr := compiler.CheckSourceSize(source, compiler.DefaultMaxSourceBytes)
+	var prog *compiler.Program
+	if cerr == nil {
+		prog, cerr = compiler.Compile(source, false, atoms)
+	}
 	if cerr != nil {
 		d := engine.CompileDiagnostic(source, cerr)
 		return format(&logs, "!! "+syntaxFailure(d.Location, d.Message))

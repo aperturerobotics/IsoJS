@@ -13,6 +13,20 @@ func Compile(source string, typescript bool, atoms *Strings) (*Program, *Compile
 	return compileAs(source, typescript, atoms, false, false)
 }
 
+// CheckSourceSize refuses source longer than maxBytes with psychoscript's
+// unplaced parse error. The cap belongs to the caller's limits, as
+// psychoscript passes max_source_bytes into its compile entry, so Compile
+// itself never applies one; DefaultMaxSourceBytes is psychoscript's default.
+func CheckSourceSize(source string, maxBytes int) *CompileError {
+	if len(source) <= maxBytes {
+		return nil
+	}
+	return &CompileError{
+		Kind:    DiagnosticParseError,
+		Message: fmt.Sprintf("Program is larger than %d bytes.", maxBytes),
+	}
+}
+
 // CompileModule compiles a synchronous named module where top-level return yields
 // the module value directly and top-level await / for-await are rejected.
 func CompileModule(source string, typescript bool, atoms *Strings) (*Program, *CompileError) {
@@ -27,15 +41,6 @@ func CompileInternal(source string, atoms *Strings) (*Program, *CompileError) {
 }
 
 func compileAs(source string, typescript bool, atoms *Strings, internal, syncModule bool) (*Program, *CompileError) {
-	// Refuse a program past DefaultMaxSourceBytes before parsing it, as
-	// psychoscript does; internal preludes are the runtime's own.
-	if !internal && len(source) > DefaultMaxSourceBytes {
-		return nil, &CompileError{
-			Kind:    DiagnosticParseError,
-			Message: fmt.Sprintf("Program is larger than %d bytes.", DefaultMaxSourceBytes),
-		}
-	}
-
 	// Reject empty or whitespace-only source.
 	if isBlankSource(source) {
 		return nil, &CompileError{
