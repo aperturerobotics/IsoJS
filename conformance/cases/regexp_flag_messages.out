@@ -1,0 +1,5 @@
+SyntaxError: new RegExp(...) received invalid flags "zz" (Invalid flags supplied to RegExp constructor.). Valid flags are d, g, i, m, s, u, v, and y.
+SyntaxError: new RegExp(...) received invalid flags "gg" (Invalid flags supplied to RegExp constructor.). Valid flags are d, g, i, m, s, u, v, and y.
+SyntaxError: RegExp flags must be a string of flag characters (e.g. "g", "gi"), not number.
+SyntaxError: RegExp flags must be a string of flag characters (e.g. "g", "gi"), not null.
+SyntaxError: RegExp flags must be a string of flag characters (e.g. "g", "gi"), not object.

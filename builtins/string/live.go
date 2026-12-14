@@ -152,6 +152,15 @@ var methodData = map[string][]dataRead{
 // data_arg: every conversion runs before any refusal. concat reads every
 // argument; a RegExp pattern and a replace callback are not data and stay.
 func dataArgs(v *jsvm.Vm, name string, args []jsvm.Value) ([]jsvm.Value, error) {
+	// includes, startsWith and endsWith refuse a RegExp before converting
+	// any argument, as psychoscript's reject_regexp.
+	if name == "includes" || name == "startsWith" || name == "endsWith" {
+		if _, re := asLiveRegExp(v, jsvm.Arg(args, 0)); re {
+			return nil, v.ThrowTypeError(fmt.Sprintf(
+				"String.%s cannot take a regular expression; use regex.test(string) or String.search instead.", name))
+		}
+	}
+
 	// List the arguments read; concat reads all of them.
 	read := methodData[name]
 	if name == "concat" {
@@ -482,19 +491,9 @@ func lLastIndexOf(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 	return jsvm.NumVal(float64(rfind16(s, needle, from))), nil
 }
 
-// lNeedle returns the search text of includes, startsWith, or endsWith,
-// refusing a RegExp.
-func lNeedle(v *jsvm.Vm, args []jsvm.Value, name string) (string, error) {
-	if _, ok := asLiveRegExp(v, jsvm.Arg(args, 0)); ok {
-		return "", v.ThrowTypeError(fmt.Sprintf(
-			"String.%s cannot take a regular expression; use regex.test(string) or String.search instead.", name))
-	}
-	return ltext(v, jsvm.Arg(args, 0))
-}
-
 func lIncludes(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 	// Convert the search text and position and report whether the text occurs.
-	needle, err := lNeedle(v, args, "includes")
+	needle, err := ltext(v, jsvm.Arg(args, 0))
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
@@ -508,7 +507,7 @@ func lIncludes(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 func lStartsWith(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 	// Convert the search text and position, then compare the prefix at the
 	// position by bytes for ASCII or by UTF-16 units.
-	needle, err := lNeedle(v, args, "startsWith")
+	needle, err := ltext(v, jsvm.Arg(args, 0))
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
@@ -527,7 +526,7 @@ func lStartsWith(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 func lEndsWith(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 	// Convert the search text and the optional end position, then compare the
 	// suffix ending there by bytes for ASCII or by UTF-16 units.
-	needle, err := lNeedle(v, args, "endsWith")
+	needle, err := ltext(v, jsvm.Arg(args, 0))
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}

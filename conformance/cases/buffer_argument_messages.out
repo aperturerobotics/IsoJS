@@ -1,0 +1,8 @@
+TypeError: The "view" argument must be an instance of TypedArray. Received a number
+TypeError: The "view" argument must be an instance of TypedArray. Received a string
+TypeError: The "otherBuffer" argument must be an instance of Buffer or Uint8Array. Received a number
+TypeError: The "target" argument must be an instance of Buffer or Uint8Array. Received a string
+TypeError: The "string" argument must be of type string. Received a number
+TypeError: The "target" argument must be an instance of Buffer or Uint8Array.
+TypeError: The "offset" argument must be of type number. Received type string ('a')
+TypeError: The "offset" argument must be of type number. Received an instance of Object

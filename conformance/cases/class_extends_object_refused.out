@@ -1,0 +1,7 @@
+TypeError: Extending the built-in Object is not supported. Only classes and Error types can be extended.
+TypeError: Extending the built-in Object is not supported. Only classes and Error types can be extended.
+TypeError: Extending the built-in Object is not supported. Only classes and Error types can be extended.
+TypeError: Object.setPrototypeOf is not a function.
+TypeError: Object.setPrototypeOf is not a function.
+TypeError: Cannot set property x, which has only a getter.
+TypeError: Object.setPrototypeOf is not a function.

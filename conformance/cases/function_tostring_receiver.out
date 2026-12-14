@@ -1,0 +1,2 @@
+TypeError: Function.prototype.toString called on incompatible receiver a data object.
+TypeError: Function.prototype.toString called on incompatible receiver a number.

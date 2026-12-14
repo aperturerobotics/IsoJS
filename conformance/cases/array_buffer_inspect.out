@@ -1,0 +1,3 @@
+ArrayBuffer { byteLength: 2 }
+[ArrayBuffer { byteLength: 0 }]
+{"b":ArrayBuffer { byteLength: 3 }}

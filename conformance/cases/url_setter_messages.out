@@ -1,0 +1,5 @@
+TypeError: URL.href received an invalid value.
+TypeError: URL.href received an invalid value.
+TypeError: Cannot set property 'searchParams' of a URL which has only a getter.
+TypeError: Cannot set property 'origin' of a URL which has only a getter.
+http://a.com/p?q=1

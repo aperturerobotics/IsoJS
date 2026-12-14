@@ -2,7 +2,6 @@ package conformance
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -64,17 +63,14 @@ func RunIsoJS(source string) string {
 			case vm.PromiseRejected:
 				return format(&logs, "!! "+thrownKind(v, pd.Value))
 			default:
-				return format(&logs, "!! pending")
+				return format(&logs, "!! "+thrownKind(v, v.NeverSettlesError()))
 			}
 		}
 	}
 
 	// Cross the result to the host as JSON, settling a thenable result first.
 	h, err := engine.CrossResult(v, val)
-	switch {
-	case errors.Is(err, engine.ErrResultPending):
-		return format(&logs, "!! pending")
-	case err != nil:
+	if err != nil {
 		return format(&logs, "!! "+thrownKind(v, v.ErrorValue(err)))
 	}
 

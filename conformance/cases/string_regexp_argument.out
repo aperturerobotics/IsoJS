@@ -1,0 +1,3 @@
+TypeError: String.startsWith cannot take a regular expression; use regex.test(string) or String.search instead.
+TypeError: String.endsWith cannot take a regular expression; use regex.test(string) or String.search instead.
+TypeError: String.includes cannot take a regular expression; use regex.test(string) or String.search instead.

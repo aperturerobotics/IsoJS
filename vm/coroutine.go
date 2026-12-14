@@ -763,14 +763,19 @@ func (v *Vm) Drive() Res {
 		}
 
 		// Nothing left to run and no outcome: report an unsettled-promise deadlock.
-		errVal := v.MakeError(
-			v.Realm.ErrorProto,
-			"The program is waiting on a promise that can never settle: nothing else is running, so nothing can resolve it.",
-		)
-		res := ErrRes(errVal)
+		res := ErrRes(v.NeverSettlesError())
 		v.Outcome = &res
 		return Ok(UndefValue())
 	}
+}
+
+// NeverSettlesError makes the Error a program fails with when it waits on a
+// promise that nothing left to run can settle.
+func (v *Vm) NeverSettlesError() Value {
+	return v.MakeError(
+		v.Realm.ErrorProto,
+		"The program is waiting on a promise that can never settle: nothing else is running, so nothing can resolve it.",
+	)
 }
 
 // runJob executes a single microtask Job from the VM job queue.

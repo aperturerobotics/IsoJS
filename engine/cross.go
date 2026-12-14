@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"errors"
 	"math"
 	"slices"
 	"strconv"
@@ -32,11 +31,9 @@ const crossFastDepth = 32
 // crossWalkDepth is the depth the walk allows: psychoscript's WALK_DEPTH.
 const crossWalkDepth = 100
 
-// ErrResultPending reports a result whose promise never settled.
-var ErrResultPending = errors.New("result promise is pending")
-
 // CrossResult crosses the program result val to the host. A failure is the
-// thrown error as a *vm.RuntimeError, or ErrResultPending. An absent result
+// thrown error as a *vm.RuntimeError, including the never-settles Error for
+// a promise nothing left to run can settle. An absent result
 // (undefined, or a value JSON leaves out) crosses as null.
 //
 // It may run program code (getters, toJSON, then) and the VM's job queue.
@@ -123,7 +120,7 @@ func crossAwait(v *vm.Vm, val vm.Value) (vm.Value, error) {
 		pd.Handled = true
 		return vm.UndefValue(), v.Throw(pd.Value)
 	}
-	return vm.UndefValue(), ErrResultPending
+	return vm.UndefValue(), v.Throw(v.NeverSettlesError())
 }
 
 // crossHasAccessor reports whether object id has an own accessor property.
