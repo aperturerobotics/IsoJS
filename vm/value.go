@@ -173,14 +173,15 @@ type Value struct {
 	Kind ValueKind
 	// Bool is the payload of a boolean.
 	Bool bool
-	// Num is the payload of a number.
-	Num float64
 	// Str is the payload of a string.
 	Str StrID
 	// Obj is the payload of an object or an interned BigInt.
 	Obj Id
 	// Sym is the payload of a symbol.
 	Sym uint32
+	// Num is the payload of a number. The four byte fields come first so the
+	// struct packs to 32 bytes; every push and local load copies it.
+	Num float64
 	// Big carries a host-created BigInt (see BigVal); nil for BigInts the VM
 	// interned on its heap, which are referenced by Obj instead.
 	Big *BigNum
