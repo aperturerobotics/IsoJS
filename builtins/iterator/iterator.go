@@ -615,6 +615,8 @@ func itForEach(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, err
 	if err := v.RequireCallback(cb, "Iterator.prototype.forEach"); err != nil {
 		return vm.UndefVal(), err
 	}
+	run := v.PrepareCallback(cb)
+	var argv callArgs
 	for counter := 0.0; ; counter++ {
 		val, done, err := stepRecord(v, iter, next, site)
 		if err != nil {
@@ -623,7 +625,7 @@ func itForEach(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, err
 		if done {
 			return vm.UndefVal(), nil
 		}
-		if _, err := v.Invoke(cb, vm.UndefVal(), []vm.Value{val, vm.NumVal(counter)}); err != nil {
+		if _, err := run.Invoke(vm.UndefVal(), argv.set(val, vm.NumVal(counter))); err != nil {
 			return vm.UndefVal(), closeOnError(v, iter, err)
 		}
 	}
@@ -640,6 +642,8 @@ func itPredicate(v *vm.VM, this vm.Value, args []vm.Value, mode string) (vm.Valu
 	if err := v.RequireCallback(cb, "Iterator.prototype."+mode); err != nil {
 		return vm.UndefVal(), err
 	}
+	run := v.PrepareCallback(cb)
+	var argv callArgs
 	for counter := 0.0; ; counter++ {
 		val, done, err := stepRecord(v, iter, next, site)
 		if err != nil {
@@ -654,7 +658,7 @@ func itPredicate(v *vm.VM, this vm.Value, args []vm.Value, mode string) (vm.Valu
 			}
 			return vm.UndefVal(), nil
 		}
-		res, err := v.Invoke(cb, vm.UndefVal(), []vm.Value{val, vm.NumVal(counter)})
+		res, err := run.Invoke(vm.UndefVal(), argv.set(val, vm.NumVal(counter)))
 		if err != nil {
 			return vm.UndefVal(), closeOnError(v, iter, err)
 		}
@@ -705,6 +709,8 @@ func itReduce(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 	if err := v.RequireCallback(cb, "Iterator.prototype.reduce"); err != nil {
 		return vm.UndefVal(), err
 	}
+	run := v.PrepareCallback(cb)
+	var argv callArgs
 
 	// Take the initial accumulator from the arguments, or else from the first
 	// element.
@@ -734,9 +740,19 @@ func itReduce(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 		if done {
 			return acc, nil
 		}
-		acc, err = v.Invoke(cb, vm.UndefVal(), []vm.Value{acc, val, vm.NumVal(counter)})
+		acc, err = run.Invoke(vm.UndefVal(), argv.set(acc, val, vm.NumVal(counter)))
 		if err != nil {
 			return vm.UndefVal(), closeOnError(v, iter, err)
 		}
 	}
+}
+
+// callArgs is an argument buffer reused across a helper's callback calls;
+// CallbackRunner.Invoke copies what it needs before the next call.
+type callArgs struct{ buf [3]vm.Value }
+
+// set fills the buffer with vals and returns them as a slice.
+func (a *callArgs) set(vals ...vm.Value) []vm.Value {
+	n := copy(a.buf[:], vals)
+	return a.buf[:n]
 }

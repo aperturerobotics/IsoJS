@@ -379,6 +379,8 @@ func mapForEach(isSet bool) vm.HostFn {
 			return vm.Undef(), m.ThrowTypeError(label + ".forEach expects a function callback.")
 		}
 		thisArg := vm.Arg(args, 1)
+		run := m.PrepareCallback(cb)
+		var argv [3]vm.Value
 
 		// Advance cursor so entries added during iteration are also visited.
 		pos := 0
@@ -390,7 +392,8 @@ func mapForEach(isSet bool) vm.HostFn {
 			if isSet {
 				v = k
 			}
-			if _, err := m.Invoke(cb, thisArg, []vm.Value{v, k, this}); err != nil {
+			argv[0], argv[1], argv[2] = v, k, this
+			if _, err := run.Invoke(thisArg, argv[:]); err != nil {
 				return vm.Undef(), err
 			}
 		}

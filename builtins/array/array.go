@@ -840,7 +840,7 @@ func aFlatMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 
 	// Walk the live items, since the callback may change the array, flattening
 	// each array result by one level.
-	thisArg := vm.Arg(args, 1)
+	fn := newIterCallback(v, cb, vm.Arg(args, 1), this)
 	n := v.ArrayLen(id)
 	order := visitOrder(v, id, n)
 	var out []vm.Value
@@ -853,7 +853,7 @@ func aFlatMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 		if !ok {
 			continue
 		}
-		res, err := v.Invoke(cb, thisArg, []vm.Value{el, vm.NumVal(float64(i)), this})
+		res, err := fn.call(el, i)
 		if err != nil {
 			return vm.UndefVal(), err
 		}
@@ -925,12 +925,17 @@ func sortItems(v *vm.VM, src []vm.Value, cmp vm.Value, method string) ([]vm.Valu
 			return nil, err
 		}
 	} else {
+		// Call the comparator through a prepared frame with one reused
+		// argument buffer.
+		run := v.PrepareCallback(cmp)
+		var pair [2]vm.Value
 		sort.SliceStable(defined, func(i, j int) bool {
 			// Stop comparing once a comparator call has failed.
 			if sortErr != nil {
 				return false
 			}
-			res, err := v.Invoke(cmp, vm.UndefVal(), []vm.Value{defined[i], defined[j]})
+			pair[0], pair[1] = defined[i], defined[j]
+			res, err := run.Invoke(vm.UndefVal(), pair[:])
 			if err != nil {
 				sortErr = err
 				return false
