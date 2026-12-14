@@ -87,16 +87,16 @@ func (p *Parser) tryParseArrow() (*ArrowFuncExpr, bool) {
 	savedCur := p.cur
 	savedPeek := p.peek
 	savedHasPeek := p.hasPeek
-	savedErr := p.err
+	savedErr, savedLexErr, savedLexErrPos := p.err, p.lex.err, p.lex.errPos
 
 	// Build a closure that rewinds the lexer and parser to the saved state.
 	restore := func() {
-		// Reinstate each saved parser field.
+		// Reinstate each saved parser field, including any speculative lexer error.
 		p.lex.SetPos(savedPos)
 		p.cur = savedCur
 		p.peek = savedPeek
 		p.hasPeek = savedHasPeek
-		p.err = savedErr
+		p.err, p.lex.err, p.lex.errPos = savedErr, savedLexErr, savedLexErrPos
 	}
 
 	// Detect an async prefix before the parameters.

@@ -1373,11 +1373,13 @@ func (p *Parser) looksLikeIndexSignature() bool {
 	savedCur := p.cur
 	savedPeek := p.peek
 	savedHasPeek := p.hasPeek
+	savedErr, savedLexErr, savedLexErrPos := p.err, p.lex.err, p.lex.errPos
 	defer func() {
 		p.lex.SetPos(savedPos)
 		p.cur = savedCur
 		p.peek = savedPeek
 		p.hasPeek = savedHasPeek
+		p.err, p.lex.err, p.lex.errPos = savedErr, savedLexErr, savedLexErrPos
 	}()
 	p.next() // skip '['
 	if p.cur.Kind == TokIdent && p.peekTok().Kind == TokColon {
@@ -1392,6 +1394,7 @@ func (p *Parser) hasParamPropertiesAhead() bool {
 	savedCur := p.cur
 	savedPeek := p.peek
 	savedHasPeek := p.hasPeek
+	savedErr, savedLexErr, savedLexErrPos := p.err, p.lex.err, p.lex.errPos
 
 	// Restore the saved lexer state on return and require an opening parenthesis.
 	defer func() {
@@ -1399,6 +1402,7 @@ func (p *Parser) hasParamPropertiesAhead() bool {
 		p.cur = savedCur
 		p.peek = savedPeek
 		p.hasPeek = savedHasPeek
+		p.err, p.lex.err, p.lex.errPos = savedErr, savedLexErr, savedLexErrPos
 	}()
 	if p.cur.Kind != TokLParen {
 		return false

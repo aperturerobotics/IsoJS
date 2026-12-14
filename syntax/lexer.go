@@ -64,10 +64,12 @@ func (l *Lexer) Next() Token {
 		}
 	}
 
-	// Dispatch on the leading byte.
+	// Dispatch on the leading byte. Only treat '\' as an identifier start when
+	// it introduces a Unicode escape (\u...); any other backslash falls through
+	// to scanPunct so Next always consumes at least one byte.
 	start := l.pos
 	ch := l.src[l.pos]
-	if isIdentStartASCII(ch) || ch == '\\' {
+	if isIdentStartASCII(ch) || (ch == '\\' && l.pos+1 < len(l.src) && l.src[l.pos+1] == 'u') {
 		return l.scanIdent(start, lineBreak)
 	}
 	if ch >= 0x80 {
@@ -239,6 +241,18 @@ func (l *Lexer) scanIdent(start int, lineBreak bool) Token {
 			}
 		}
 		break
+	}
+
+	// Guarantee forward progress even if an invalid leading escape consumed no bytes.
+	if l.pos == start {
+		l.pos++
+		return Token{
+			Kind:      TokIllegal,
+			Span:      Span{Start: uint32(start), End: uint32(l.pos)},
+			Raw:       l.src[start:l.pos],
+			Value:     l.src[start:l.pos],
+			LineBreak: lineBreak,
+		}
 	}
 
 	// Determine whether the scanned identifier is a keyword.

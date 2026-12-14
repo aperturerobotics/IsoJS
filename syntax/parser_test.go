@@ -80,3 +80,32 @@ func TestParseParenthesizedTemplateSubstitution(t *testing.T) {
 		}
 	}
 }
+
+// TestParseParenthesizedRegexEscapesNoHang verifies that backslash escapes
+// inside parenthesized regex literals (which trigger looksLikeArrowParams
+// speculative scanning) never loop infinitely in Lexer.Next and parse cleanly.
+func TestParseParenthesizedRegexEscapesNoHang(t *testing.T) {
+	validCases := []string{
+		`display((t2.match(/receipts,\n/g) || []).length)`,
+		`const n = (s.match(/\d+/g) || []).length`,
+		`const q = (s.match(/don't/g) || []).length`,
+		`(/\s+/.test(x))`,
+	}
+	for _, src := range validCases {
+		if _, err := syntax.Parse(src, syntax.ParseOptions{}); err != nil {
+			t.Fatalf("Parse(%q) unexpected error: %v", src, err)
+		}
+	}
+
+	// Stray backslashes or bad Unicode escapes inside parens must terminate
+	// with a syntax error rather than hanging.
+	invalidCases := []string{
+		`(\n)`,
+		`(\uZZ)`,
+	}
+	for _, src := range invalidCases {
+		if _, err := syntax.Parse(src, syntax.ParseOptions{}); err == nil {
+			t.Fatalf("Parse(%q) expected syntax error, got nil", src)
+		}
+	}
+}
