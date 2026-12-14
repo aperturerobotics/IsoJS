@@ -3048,8 +3048,17 @@ func (c *bytecodeCompiler) compileArrayLit(a *ArrayExpr) *CompileError {
 }
 
 func (c *bytecodeCompiler) compileObjectLit(o *ObjectExpr) *CompileError {
+	// Reserve one property slot per named entry, so the definitions that
+	// follow fill the table without regrowing it.
+	named := 0
+	for _, prop := range o.Props {
+		if prop.Kind != ObjPropSpread {
+			named++
+		}
+	}
+
 	// Emit OpNewObject followed by field, method, accessor, and spread definitions.
-	c.emit(Op{Code: OpNewObject})
+	c.emit(Op{Code: OpNewObject, A: uint32(named)})
 	for _, prop := range o.Props {
 		if prop.Kind == ObjPropSpread {
 			if err := c.compileExpr(prop.Value); err != nil {

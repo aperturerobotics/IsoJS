@@ -1776,7 +1776,12 @@ func (v *Vm) execJumpOp(f *Frame, op Op, resumable bool) (Exit, Value, execStatu
 func (v *Vm) execObjOp(f *Frame, op Op) (Exit, Value, execStatus) {
 	switch op.Code {
 	case OpNewObject:
-		v.push(ObjValue(v.NewObject()))
+		// Reserve the literal's named property slots up front.
+		id := v.NewObject()
+		if op.A > 0 {
+			v.Heap.Get(id).Props.List = make([]Prop, 0, op.A)
+		}
+		v.push(ObjValue(id))
 	case OpNewArray:
 		n := int(op.A)
 		start := len(v.Stack) - n
