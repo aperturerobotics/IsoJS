@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
+	"strings"
 )
 
 // Call invokes a callable JavaScript value (closure, native function, bound function, or namespace)
@@ -1279,6 +1281,18 @@ func (v *Vm) addValues(a, b Value) (Value, *Value) {
 		if a.Kind == KindSym || b.Kind == KindSym {
 			errVal := v.TypeError("Cannot convert a symbol to a string")
 			return UndefValue(), &errVal
+		}
+		// Text then a safe integer, as in 'k' + i, formats the integer
+		// straight after the text: one allocation instead of two.
+		if a.Kind == KindStr && b.Kind == KindNum && b.Num == math.Trunc(b.Num) && math.Abs(b.Num) <= MaxSafeInteger {
+			var buf [24]byte
+			digits := strconv.AppendInt(buf[:0], int64(b.Num), 10)
+			text := v.Atoms.Get(a.Str)
+			var out strings.Builder
+			out.Grow(len(text) + len(digits))
+			out.WriteString(text)
+			out.Write(digits)
+			return v.StrVal(out.String()), nil
 		}
 		sa, errA := v.toStringText(a)
 		if errA != nil {

@@ -6,20 +6,49 @@ type OrderedMap struct {
 	// entries is the entries in insertion order, including deleted ones.
 	// Chunked storage keeps a growing map from copying every entry.
 	entries chunkList[MapEntry]
-	// Index is the position in entries of each key.
-	Index map[MapKey]int
+	// strs is the position in entries of each string key, by its text. String
+	// keys dominate real maps, and a map keyed by string takes Go's fast
+	// string hash instead of hashing the whole MapKey struct.
+	strs map[string]int
+	// index is the position in entries of each key of any other kind.
+	index map[MapKey]int
 	// Live is the number of entries that are not deleted.
 	Live int
 }
 
 // NewOrderedMap allocates an empty OrderedMap.
 func NewOrderedMap() *OrderedMap {
-	return &OrderedMap{Index: make(map[MapKey]int)}
+	return &OrderedMap{}
+}
+
+// find returns the position in entries of key.
+func (m *OrderedMap) find(key MapKey) (int, bool) {
+	if key.Kind == KindStr {
+		idx, ok := m.strs[key.Big]
+		return idx, ok
+	}
+	idx, ok := m.index[key]
+	return idx, ok
+}
+
+// place records the position in entries of key.
+func (m *OrderedMap) place(key MapKey, idx int) {
+	if key.Kind == KindStr {
+		if m.strs == nil {
+			m.strs = make(map[string]int)
+		}
+		m.strs[key.Big] = idx
+		return
+	}
+	if m.index == nil {
+		m.index = make(map[MapKey]int)
+	}
+	m.index[key] = idx
 }
 
 // Get returns the value for key if present.
 func (m *OrderedMap) Get(key MapKey) (Value, bool) {
-	if idx, ok := m.Index[key]; ok {
+	if idx, ok := m.find(key); ok {
 		return m.entries.At(idx).Val, true
 	}
 	return UndefValue(), false
@@ -27,21 +56,18 @@ func (m *OrderedMap) Get(key MapKey) (Value, bool) {
 
 // Has reports whether key is present.
 func (m *OrderedMap) Has(key MapKey) bool {
-	_, ok := m.Index[key]
+	_, ok := m.find(key)
 	return ok
 }
 
 // Set inserts or updates key with entryKey and val.
 func (m *OrderedMap) Set(key MapKey, entryKey Value, val Value) {
 	// Update existing entry in place to preserve insertion order.
-	if idx, ok := m.Index[key]; ok {
+	if idx, ok := m.find(key); ok {
 		m.entries.At(idx).Val = val
 		return
 	}
-	if m.Index == nil {
-		m.Index = make(map[MapKey]int)
-	}
-	m.Index[key] = m.entries.Push(MapEntry{MapKey: key, Key: entryKey, Val: val})
+	m.place(key, m.entries.Push(MapEntry{MapKey: key, Key: entryKey, Val: val}))
 	m.Live++
 }
 
@@ -66,11 +92,15 @@ func (m *OrderedMap) NextEntry(pos *int) (key, val Value, ok bool) {
 // Delete removes key if present, returning whether it existed.
 func (m *OrderedMap) Delete(key MapKey) bool {
 	// Look up the slot and drop it from the index if present.
-	idx, ok := m.Index[key]
+	idx, ok := m.find(key)
 	if !ok {
 		return false
 	}
-	delete(m.Index, key)
+	if key.Kind == KindStr {
+		delete(m.strs, key.Big)
+	} else {
+		delete(m.index, key)
+	}
 
 	// Leave a tombstone so iteration cursors keep their positions.
 	e := m.entries.At(idx)
@@ -84,7 +114,8 @@ func (m *OrderedMap) Delete(key MapKey) bool {
 // Clear removes all entries.
 func (m *OrderedMap) Clear() {
 	m.entries.Reset()
-	clear(m.Index)
+	clear(m.strs)
+	clear(m.index)
 	m.Live = 0
 }
 
@@ -121,10 +152,11 @@ func (m *OrderedMap) Compact() {
 	// Rebuild dense entries and refresh the index map.
 	old := m.entries
 	m.entries.Reset()
-	clear(m.Index)
+	clear(m.strs)
+	clear(m.index)
 	for i := range n {
 		if e := old.At(i); !e.Deleted {
-			m.Index[e.MapKey] = m.entries.Push(*e)
+			m.place(e.MapKey, m.entries.Push(*e))
 		}
 	}
 }
