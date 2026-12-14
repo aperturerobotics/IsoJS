@@ -1057,9 +1057,26 @@ func unsortable(v *vm.VM, el vm.Value) bool {
 	return true
 }
 
+// sortId is denseId for a sort, as psychoscript's sort_id: a length past
+// vm.MaxArrayItems fails as its host does when it cannot copy the items.
+func sortId(v *vm.VM, this vm.Value, method string) (vm.Id, error) {
+	// Check the length before copying the items to make them dense.
+	id, err := arrId(v, this, method)
+	if err != nil {
+		return vm.InvalidId, err
+	}
+	if v.ArrayLen(id) > vm.MaxArrayItems {
+		return vm.InvalidId, v.ThrowRangeError("Out of memory")
+	}
+	if err := v.Densify(id); err != nil {
+		return vm.InvalidId, err
+	}
+	return id, nil
+}
+
 func aSort(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Stably sort the array in place and return this.
-	id, err := denseId(v, this, "sort")
+	id, err := sortId(v, this, "sort")
 	if err != nil {
 		return vm.UndefVal(), err
 	}
@@ -1077,7 +1094,7 @@ func aSort(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 
 func aToSorted(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Return a stably sorted dense copy with holes converted to undefined.
-	id, err := denseId(v, this, "toSorted")
+	id, err := sortId(v, this, "toSorted")
 	if err != nil {
 		return vm.UndefVal(), err
 	}
