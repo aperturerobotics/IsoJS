@@ -50,38 +50,12 @@ func isSpecialScheme(scheme string) bool {
 	return ok
 }
 
-func isValidScheme(scheme string) bool {
-	// Accept a scheme that starts with a letter and goes on with letters, digits,
-	// plus, minus and dot.
-	if len(scheme) == 0 {
-		return false
-	}
-	c0 := scheme[0]
-	if !((c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z')) {
-		return false
-	}
-	for i := 1; i < len(scheme); i++ {
-		c := scheme[i]
-		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-			(c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.'
-		if !ok {
-			return false
-		}
-	}
-	return true
-}
-
 // removeTabNewline drops ASCII tab and newline characters, which URL parsing ignores.
 func removeTabNewline(s string) string {
 	if strings.ContainsAny(s, "\t\n\r") {
 		s = strings.NewReplacer("\t", "", "\n", "", "\r", "").Replace(s)
 	}
 	return s
-}
-
-// stripURLControls trims leading/trailing C0 controls and spaces, and removes ASCII tab/newline inside.
-func stripURLControls(s string) string {
-	return removeTabNewline(strings.TrimFunc(s, func(r rune) bool { return r <= 0x20 }))
 }
 
 // Percent-encode sets from the WHATWG URL standard.

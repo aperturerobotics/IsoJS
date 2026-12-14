@@ -46,33 +46,6 @@ type Value struct {
 	Obj ObjID
 }
 
-// UndefValue returns an undefined Value.
-func UndefValue() Value { return Value{Kind: KindUndef} }
-
-// UninitValue returns an uninitialized receiver sentinel used for constructor calls.
-func UninitValue() Value { return Value{Kind: KindUninit} }
-
-// NullValue returns a null Value.
-func NullValue() Value { return Value{Kind: KindNull} }
-
-// BoolValue returns a boolean Value.
-func BoolValue(b bool) Value { return Value{Kind: KindBool, Bool: b} }
-
-// NumValue returns a numeric Value.
-func NumValue(n float64) Value { return Value{Kind: KindNum, Num: n} }
-
-// StrValue returns a string Value.
-func StrValue(s string) Value { return Value{Kind: KindStr, Str: s} }
-
-// BigValue returns a BigInt Value represented by its decimal text.
-func BigValue(digits string) Value { return Value{Kind: KindBig, Str: digits} }
-
-// SymValue returns a symbol Value.
-func SymValue() Value { return Value{Kind: KindSym} }
-
-// ObjValue returns an object reference Value.
-func ObjValue(id ObjID) Value { return Value{Kind: KindObj, Obj: id} }
-
 // Hint controls ToPrimitive conversion order.
 type Hint uint8
 

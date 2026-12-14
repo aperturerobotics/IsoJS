@@ -1,7 +1,6 @@
 package date
 
 import (
-	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -204,14 +203,6 @@ var numberOptionIndex = func() map[string]int {
 	}
 	return m
 }()
-
-// FallbackNumber formats input without locale data using its standard ToString form.
-func FallbackNumber(input Numeric) string {
-	if input.IsBigInt {
-		return input.BigDigits
-	}
-	return NumToString(input.Num)
-}
 
 // ResolveNumberOptions validates request options in Intl.NumberFormat order, failing with the same
 // error kinds and messages, and returns the resolved NumberOptions. Valid options this package cannot
@@ -976,104 +967,6 @@ func FormatNumber(input Numeric, tags []string, opts *NumberOptions) (string, er
 	}
 	b.WriteString(suffix)
 	return b.String(), nil
-}
-
-// NumberToLocaleString implements Number.prototype.toLocaleString and BigInt.prototype.toLocaleString once
-// the receiver is checked. Without a LocaleProvider the arguments are ignored and the number's ToString is
-// returned. Otherwise null locales or options throw a TypeError, the locale list and Intl.NumberFormat options
-// are read through ReadLocaleArgs, validated, and formatted by the provider; method names the caller for
-// error messages.
-func NumberToLocaleString(vm VM, input Numeric, args []Value, method string) (Value, error) {
-	// Use the fallback text when there is no locale provider, and reject null
-	// locales or options, then read and format.
-	provider := vm.Locale()
-	if provider == nil {
-		return vm.StringVal(FallbackNumber(input)), nil
-	}
-	locales := argAt(args, 0)
-	options := argAt(args, 1)
-	if locales.Kind == KindNull || options.Kind == KindNull {
-		return UndefValue(), vm.TypeError("Cannot convert undefined or null to object.")
-	}
-	val, err := numberLocaleRead(vm, provider, input, locales, options, method)
-	return vm.FinishConversion(val, err)
-}
-
-// numberLocaleRead reads, resolves, and formats the toLocaleString arguments through provider.
-func numberLocaleRead(
-	vm VM,
-	provider LocaleProvider,
-	input Numeric,
-	locales, options Value,
-	method string,
-) (Value, error) {
-	// Read the locale list and options, and convert each option to a primitive.
-	parsed, err := ReadLocaleArgs(vm, locales, options, NumberOptionsNames, -1, IsNumericOption)
-	if err != nil {
-		return UndefValue(), err
-	}
-	primOpts := make([]*Prim, len(NumberOptionsNames))
-	for _, entry := range parsed.Options {
-		prim, err := primOf(vm, entry.Value)
-		if err != nil {
-			return UndefValue(), err
-		}
-		primOpts[entry.Index] = prim
-	}
-
-	// Validate the tags, resolve the options, and format with the provider,
-	// mapping errors to JS errors.
-	req := NumberLocaleRequest{Method: method, Tags: parsed.Tags, Options: primOpts}
-	if _, lerr := localeOf(req.Tags); lerr != nil {
-		return UndefValue(), localeErrorToVM(vm, lerr)
-	}
-	resolved, lerr := ResolveNumberOptions(&req)
-	if lerr != nil {
-		return UndefValue(), localeErrorToVM(vm, lerr)
-	}
-	formatted, err := provider.FormatNumber(input, req.Tags, &resolved)
-	if err != nil {
-		var le *LocaleError
-		if errors.As(err, &le) {
-			return UndefValue(), localeErrorToVM(vm, le)
-		}
-		return UndefValue(), vm.RangeError(err.Error())
-	}
-	return vm.StringVal(formatted), nil
-}
-
-// primOf converts a read option value into a Prim; objects that stayed opaque are read by their string form.
-func primOf(vm VM, v Value) (*Prim, error) {
-	switch v.Kind {
-	case KindUndef, KindUninit:
-		return nil, nil
-	case KindNull:
-		return &Prim{Kind: PrimNull}, nil
-	case KindBool:
-		return &Prim{Kind: PrimBool, Bool: v.Bool}, nil
-	case KindNum:
-		return &Prim{Kind: PrimNum, Num: v.Num}, nil
-	case KindStr:
-		return &Prim{Kind: PrimStr, Str: v.Str}, nil
-	case KindBig:
-		return &Prim{Kind: PrimBig, Str: vm.BigText(v)}, nil
-	case KindSym:
-		return &Prim{Kind: PrimSym}, nil
-	default:
-		s, err := vm.StringOf(v)
-		if err != nil {
-			return nil, err
-		}
-		return &Prim{Kind: PrimObj, Str: s}, nil
-	}
-}
-
-// localeErrorToVM converts a LocaleError into the VM's TypeError or RangeError.
-func localeErrorToVM(vm VM, err *LocaleError) error {
-	if err.Kind == LocaleTypeError {
-		return vm.TypeError(err.Message)
-	}
-	return vm.RangeError(err.Message)
 }
 
 // ---------- number/string conversion ----------

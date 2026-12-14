@@ -13,8 +13,3 @@ type Bytes struct {
 	// Elem is the element kind of the view.
 	Elem Elem
 }
-
-// ByteLen returns the total byte length of the view.
-func (b Bytes) ByteLen() int {
-	return b.Len * b.Elem.Size()
-}

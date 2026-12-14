@@ -57,14 +57,3 @@ type Realm struct {
 	// TextDecoderProto is the id of TextDecoder.prototype.
 	TextDecoderProto Id
 }
-
-// TypedProto returns the prototype Id for the given Elem kind.
-func (r *Realm) TypedProto(e Elem) Id {
-	if e == ElemArrayBuffer {
-		return r.ArrayBufferProto
-	}
-	if e == ElemDataView {
-		return r.DataViewProto
-	}
-	return r.TypedProtos[e]
-}

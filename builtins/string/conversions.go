@@ -1,11 +1,5 @@
 package strbuiltin
 
-import (
-	"strconv"
-
-	"github.com/aperturerobotics/isojs/value"
-)
-
 // FastMath identifies native Math functions eligible for fast-path dispatch.
 type FastMath uint8
 
@@ -64,30 +58,4 @@ type LocaleProvider interface {
 	Compare(a, b string, tags []string) (int, error)
 	// FormatNumber formats x for the locale tags.
 	FormatNumber(x float64, tags []string) (string, error)
-}
-
-// itoa formats a non-negative array index as its canonical property key.
-func itoa(i int) string { return strconv.Itoa(i) }
-
-// NumberToString formats n as ECMAScript Number::toString with radix 10 does.
-func NumberToString(n float64) string {
-	return value.NumToString(n)
-}
-
-// StringToNumber converts s as ECMAScript StringToNumber does, returning NaN for invalid input.
-func StringToNumber(s string) float64 {
-	return value.StrToNum(s)
-}
-
-// digitValue returns the numeric value of an ASCII alphanumeric digit, or -1.
-func digitValue(c byte) int {
-	switch {
-	case c >= '0' && c <= '9':
-		return int(c - '0')
-	case c >= 'a' && c <= 'z':
-		return int(c-'a') + 10
-	case c >= 'A' && c <= 'Z':
-		return int(c-'A') + 10
-	}
-	return -1
 }

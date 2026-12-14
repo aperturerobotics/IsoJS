@@ -141,19 +141,6 @@ func (e Elem) Code() uint8 {
 	return uint8(e)
 }
 
-// FromCode decodes a numeric wire code into an Elem.
-func FromCode(c uint64) (Elem, bool) {
-	if c > uint64(ElemBigU64) {
-		return ElemU8, false
-	}
-	return Elem(c), true
-}
-
-// GroupOf returns the prototype group index for e.
-func GroupOf(e Elem) uint16 {
-	return uint16(e)
-}
-
 // Read decodes one little-endian numeric element from the start of b.
 func (e Elem) Read(b []byte) float64 {
 	switch e {
@@ -227,17 +214,6 @@ func (e Elem) Write(n float64, out []byte) {
 		}
 		binary.LittleEndian.PutUint64(out, uint64(i))
 	}
-}
-
-// Encode encodes a slice of float64 values into little-endian bytes for e.
-func (e Elem) Encode(values []float64) []byte {
-	// Allocate exact byte buffer and write each element sequentially.
-	size := e.Size()
-	out := make([]byte, len(values)*size)
-	for i, v := range values {
-		e.Write(v, out[i*size:])
-	}
-	return out
 }
 
 // F16ToF64 converts an IEEE-754 binary16 bit pattern to float64.
@@ -440,11 +416,6 @@ func Storage(m *vm.VM, store vm.ID) []byte {
 	return o.Storage
 }
 
-// StorageMut returns the mutable byte slice of storage object store.
-func StorageMut(m *vm.VM, store vm.ID) []byte {
-	return Storage(m, store)
-}
-
 // NewStorage allocates a new VM storage object holding data.
 func NewStorage(m *vm.VM, data []byte) vm.ID {
 	return m.NewStorage(data)
@@ -453,11 +424,6 @@ func NewStorage(m *vm.VM, data []byte) vm.ID {
 // ByteLen returns the byte length of the view.
 func (b Bytes) ByteLen() int {
 	return b.Len * b.Elem.Size()
-}
-
-// Whole reports whether b covers the entire underlying storage from byte 0.
-func (b Bytes) Whole(m *vm.VM) bool {
-	return b.Start == 0 && b.ByteLen() == len(Storage(m, b.Store))
 }
 
 // Data returns the immutable byte slice covered by this view.
@@ -502,18 +468,6 @@ func (b Bytes) Num(m *vm.VM, i int) float64 {
 	return v
 }
 
-// Nums returns all elements of b as a float64 slice.
-func (b Bytes) Nums(m *vm.VM) []float64 {
-	// Decode each element sequentially into a new slice.
-	out := make([]float64, b.Len)
-	d := b.Data(m)
-	size := b.Elem.Size()
-	for i := 0; i < b.Len; i++ {
-		out[i] = b.Elem.Read(d[i*size:])
-	}
-	return out
-}
-
 // Big returns the 64-bit integer element at index i.
 func (b Bytes) Big(m *vm.VM, i int) (int64, bool) {
 	// A BigUint64Array element is these bits read unsigned; see BigText.
@@ -547,21 +501,6 @@ func (b Bytes) Value(m *vm.VM, i int) (vm.Value, bool) {
 		return vm.BigVal(vm.BigSmall(n)), true
 	}
 	return vm.NumVal(b.Num(m, i)), true
-}
-
-// Put writes a numeric value n at element index i if in range.
-func (b Bytes) Put(m *vm.VM, i int, n float64) {
-	if i < 0 || i >= b.Len {
-		return
-	}
-	size := b.Elem.Size()
-	d := b.DataMut(m)
-	b.Elem.Write(n, d[i*size:])
-}
-
-// SetNum writes n at element index i.
-func (b Bytes) SetNum(m *vm.VM, i int, n float64) {
-	b.Put(m, i, n)
 }
 
 // SetValue coerces and writes v at element index i.
@@ -787,24 +726,6 @@ func Inspect(m *vm.VM, id vm.ID) string {
 	}
 	sb.WriteByte('>')
 	return sb.String()
-}
-
-// JSONValue converts a typed array into a plain object mapping index strings to element values.
-func JSONValue(m *vm.VM, id vm.ID, boundary bool) (vm.Value, error) {
-	// Reject BigInt typed arrays when serializing to JSON.
-	b := BytesRef(m, id)
-	if b.Elem.IsBig() {
-		if boundary {
-			return vm.Undef(), m.ThrowTypeError(BoundaryMessage(b.Elem))
-		}
-		return vm.Undef(), m.ThrowTypeError("Do not know how to serialize a BigInt")
-	}
-	objID := m.NewPlain()
-	for i := 0; i < b.Len; i++ {
-		v, _ := b.Value(m, i)
-		m.Define(objID, m.Atoms.Intern(strconv.Itoa(i)), v)
-	}
-	return vm.ObjVal(objID), nil
 }
 
 // RelIndex resolves a relative slice/subarray index against len, using def when v is undefined.

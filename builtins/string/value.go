@@ -21,11 +21,3 @@ type Value struct {
 	// Obj is the object a reference value points to.
 	Obj ObjID
 }
-
-// IsNullish reports whether v is undefined or null.
-func (v Value) IsNullish() bool {
-	return v.Kind == KindUndef || v.Kind == KindUninit || v.Kind == KindNull
-}
-
-// IsUndefined reports whether v is undefined.
-func (v Value) IsUndefined() bool { return v.Kind == KindUndef || v.Kind == KindUninit }

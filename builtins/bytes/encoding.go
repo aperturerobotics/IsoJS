@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/aperturerobotics/isojs/vm"
@@ -112,34 +111,6 @@ func Base64Decode(text string) ([]byte, bool) {
 		}
 	}
 	return out, true
-}
-
-// Base64DecodeNode implements lenient Node Buffer base64/base64url decoding,
-// accepting either alphabet and stopping at the first invalid character or '='.
-func Base64DecodeNode(text string) []byte {
-	// Accumulate 6-bit groups, skipping whitespace and stopping on '=' or invalid runes.
-	var out []byte
-	var acc uint32
-	bits := 0
-	for _, r := range text {
-		if r == '=' {
-			break
-		}
-		v, ok := b64Val(r, -1)
-		if !ok {
-			if unicode.IsSpace(r) {
-				continue
-			}
-			break
-		}
-		acc = (acc << 6) | v
-		bits += 6
-		if bits >= 8 {
-			bits -= 8
-			out = append(out, byte(acc>>bits))
-		}
-	}
-	return out
 }
 
 // HexEncode encodes data as a lowercase hexadecimal string.

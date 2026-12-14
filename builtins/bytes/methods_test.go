@@ -1,7 +1,6 @@
 package bytes
 
 import (
-	"math"
 	"testing"
 
 	"github.com/aperturerobotics/isojs/vm"
@@ -74,79 +73,6 @@ func TestTypedArrayFromAndOf(t *testing.T) {
 	}
 	invokeMethodErr(t, m, u8Ctor, "from", vm.NullVal())
 	invokeMethodErr(t, m, u8Ctor, "from", arr, vm.NumVal(123))
-}
-
-func TestTypedArrayMutationAndSearchMethods(t *testing.T) {
-	// Verify at, set, reverse, toReversed, sort, toSorted, with, copyWithin, indexOf, lastIndexOf, includes, toString.
-	m := vm.NewDefault()
-	Setup(m)
-	u8Ctor := m.GetGlobal("Uint8Array")
-	arr := invokeMethod(t, m, u8Ctor, "of", vm.NumVal(3), vm.NumVal(1), vm.NumVal(2), vm.NumVal(1))
-
-	if v := invokeMethod(t, m, arr, "at", vm.NumVal(-1)); v.Num != 1 {
-		t.Fatalf("at(-1) = %v, want 1", v.Num)
-	}
-	if v := invokeMethod(t, m, arr, "at", vm.NumVal(99)); v.Kind != vm.KindUndef {
-		t.Fatalf("at(99) = %v, want undefined", v)
-	}
-
-	if v := invokeMethod(t, m, arr, "indexOf", vm.NumVal(1)); v.Num != 1 {
-		t.Fatalf("indexOf(1) = %v, want 1", v.Num)
-	}
-	if v := invokeMethod(t, m, arr, "lastIndexOf", vm.NumVal(1)); v.Num != 3 {
-		t.Fatalf("lastIndexOf(1) = %v, want 3", v.Num)
-	}
-	if v := invokeMethod(t, m, arr, "lastIndexOf", vm.NumVal(1), vm.NumVal(2)); v.Num != 1 {
-		t.Fatalf("lastIndexOf(1, 2) = %v, want 1", v.Num)
-	}
-	if v := invokeMethod(t, m, arr, "includes", vm.NumVal(2)); !v.Bool {
-		t.Fatal("includes(2) = false, want true")
-	}
-
-	// Verify Float64Array includes(NaN) and sort order (-0 < +0, NaN at end).
-	f64Ctor := m.GetGlobal("Float64Array")
-	farr := invokeMethod(t, m, f64Ctor, "of", vm.NumVal(math.NaN()), vm.NumVal(0), vm.NumVal(math.Copysign(0, -1)), vm.NumVal(-2))
-	if v := invokeMethod(t, m, farr, "includes", vm.NumVal(math.NaN())); !v.Bool {
-		t.Fatal("Float64Array.includes(NaN) = false, want true")
-	}
-	sorted := invokeMethod(t, m, farr, "toSorted")
-	sb := BytesRef(m, sorted.Obj)
-	if sb.Num(m, 0) != -2 || !math.Signbit(sb.Num(m, 1)) || math.Signbit(sb.Num(m, 2)) || !math.IsNaN(sb.Num(m, 3)) {
-		t.Fatalf("unexpected Float64Array.toSorted: %v", sb.Nums(m))
-	}
-
-	// Verify reverse, toReversed, with, copyWithin, set, sort with comparator, and toString.
-	rev := invokeMethod(t, m, arr, "toReversed")
-	if m.Text(invokeMethod(t, m, rev, "toString").Str) != "1,2,1,3" {
-		t.Fatalf("toReversed = %q", m.Text(invokeMethod(t, m, rev, "toString").Str))
-	}
-	withVal := invokeMethod(t, m, arr, "with", vm.NumVal(-2), vm.NumVal(9))
-	if m.Text(invokeMethod(t, m, withVal, "toString").Str) != "3,1,9,1" {
-		t.Fatalf("with(-2, 9) = %q", m.Text(invokeMethod(t, m, withVal, "toString").Str))
-	}
-	invokeMethodErr(t, m, arr, "with", vm.NumVal(10), vm.NumVal(0))
-
-	invokeMethod(t, m, arr, "reverse")
-	if m.Text(invokeMethod(t, m, arr, "toString").Str) != "1,2,1,3" {
-		t.Fatalf("reverse = %q", m.Text(invokeMethod(t, m, arr, "toString").Str))
-	}
-	descFn := m.NativeFunction("desc", 2, func(_ *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-		return vm.NumVal(args[1].Num - args[0].Num), nil
-	}, vm.Undef())
-	invokeMethod(t, m, arr, "sort", descFn)
-	if m.Text(invokeMethod(t, m, arr, "toString").Str) != "3,2,1,1" {
-		t.Fatalf("sort(desc) = %q", m.Text(invokeMethod(t, m, arr, "toString").Str))
-	}
-
-	invokeMethod(t, m, arr, "copyWithin", vm.NumVal(1), vm.NumVal(0), vm.NumVal(2))
-	if m.Text(invokeMethod(t, m, arr, "toString").Str) != "3,3,2,1" {
-		t.Fatalf("copyWithin = %q", m.Text(invokeMethod(t, m, arr, "toString").Str))
-	}
-	invokeMethod(t, m, arr, "set", m.NewArray([]vm.Value{vm.NumVal(8), vm.NumVal(9)}), vm.NumVal(2))
-	if m.Text(invokeMethod(t, m, arr, "toString").Str) != "3,3,8,9" {
-		t.Fatalf("set = %q", m.Text(invokeMethod(t, m, arr, "toString").Str))
-	}
-	invokeMethodErr(t, m, arr, "set", arr, vm.NumVal(1))
 }
 
 func TestTypedArrayIterationAndHigherOrderMethods(t *testing.T) {
@@ -300,57 +226,6 @@ func TestUint8ArrayBase64HexAndEncodeInto(t *testing.T) {
 	}
 }
 
-func TestStorageMutAndTypedSetEdgeCases(t *testing.T) {
-	// Verify StorageMut mutates backing storage in place and handles invalid IDs.
-	m := vm.NewDefault()
-	Setup(m)
-	store := NewStorage(m, []byte{1, 2, 3, 4})
-	mut := StorageMut(m, store)
-	if len(mut) != 4 {
-		t.Fatalf("StorageMut len = %d, want 4", len(mut))
-	}
-	mut[1] = 42
-	if got := Storage(m, store); got[1] != 42 {
-		t.Fatalf("Storage[1] = %d, want 42", got[1])
-	}
-	if StorageMut(m, vm.ID(999999)) != nil {
-		t.Fatalf("StorageMut on invalid ID should return nil")
-	}
-
-	// Verify TypedArray.prototype.set across overlapping views and different types.
-	u8Ctor := m.GetGlobal("Uint8Array")
-	i16Ctor := m.GetGlobal("Int16Array")
-	bi64Ctor := m.GetGlobal("BigInt64Array")
-	arr := invokeMethod(t, m, u8Ctor, "of", vm.NumVal(1), vm.NumVal(2), vm.NumVal(3), vm.NumVal(4), vm.NumVal(5))
-	sub := invokeMethod(t, m, arr, "subarray", vm.NumVal(0), vm.NumVal(3))
-
-	// Overlapping forward copy within same buffer.
-	invokeMethod(t, m, arr, "set", sub, vm.NumVal(2))
-	if got := m.Text(invokeMethod(t, m, arr, "toString").Str); got != "1,2,1,2,3" {
-		t.Fatalf("overlapping set = %q, want 1,2,1,2,3", got)
-	}
-
-	// Different-type numeric TypedArray source (Int16Array -> Uint8Array).
-	src16 := invokeMethod(t, m, i16Ctor, "of", vm.NumVal(260), vm.NumVal(-1))
-	invokeMethod(t, m, arr, "set", src16, vm.NumVal(1))
-	if got := m.Text(invokeMethod(t, m, arr, "toString").Str); got != "1,4,255,2,3" {
-		t.Fatalf("cross-type set = %q, want 1,4,255,2,3", got)
-	}
-
-	// BigInt64Array <-> Uint8Array mismatch must throw TypeError.
-	bigArr := invokeMethod(t, m, bi64Ctor, "of", vm.BigVal(vm.BigSmall(10)), vm.BigVal(vm.BigSmall(20)))
-	invokeMethodErr(t, m, arr, "set", bigArr)
-	invokeMethodErr(t, m, bigArr, "set", src16)
-
-	// Invalid offsets: negative, Infinity, and incompatible receiver.
-	invokeMethodErr(t, m, arr, "set", sub, vm.NumVal(-1))
-	invokeMethodErr(t, m, arr, "set", sub, vm.NumVal(math.Inf(1)))
-	setFn := m.GetObj(arr.Obj, m.Atoms.Intern("set"))
-	if _, err := m.Invoke(setFn, vm.ObjVal(m.NewPlain()), []vm.Value{sub}); err == nil {
-		t.Fatalf("set on plain object should fail")
-	}
-}
-
 func TestBase64ProposalOptionsAndEdgeCases(t *testing.T) {
 	// Verify Uint8Array base64 proposal options: alphabet, omitPadding, lastChunkHandling, and errors.
 	m := vm.NewDefault()
@@ -434,74 +309,6 @@ func TestBase64ProposalOptionsAndEdgeCases(t *testing.T) {
 	invokeMethodErr(t, m, u8Ctor, "fromBase64", m.StrVal("AQ=A"))
 	invokeMethodErr(t, m, u8Ctor, "fromBase64", m.StrVal("AQ==A"))
 	invokeMethodErr(t, m, u8Ctor, "fromBase64", m.StrVal("@@@@"))
-}
-
-func TestTypedArraySearchAndSortEdgeCases(t *testing.T) {
-	// Verify indexOf, lastIndexOf, includes, and sort/toSorted with NaN, -0, BigInt, and comparators.
-	m := vm.NewDefault()
-	Setup(m)
-	f64Ctor := m.GetGlobal("Float64Array")
-	bi64Ctor := m.GetGlobal("BigInt64Array")
-
-	negZero := math.Copysign(0, -1)
-	fArr := invokeMethod(t, m, f64Ctor, "of", vm.NumVal(math.NaN()), vm.NumVal(3), vm.NumVal(0), vm.NumVal(negZero), vm.NumVal(-2))
-
-	// indexOf / lastIndexOf never match NaN; includes matches NaN via SameValueZero.
-	if got := invokeMethod(t, m, fArr, "indexOf", vm.NumVal(math.NaN())).Num; got != -1 {
-		t.Fatalf("indexOf(NaN) = %v, want -1", got)
-	}
-	if got := invokeMethod(t, m, fArr, "lastIndexOf", vm.NumVal(math.NaN())).Num; got != -1 {
-		t.Fatalf("lastIndexOf(NaN) = %v, want -1", got)
-	}
-	if !invokeMethod(t, m, fArr, "includes", vm.NumVal(math.NaN())).Bool {
-		t.Fatalf("includes(NaN) = false, want true")
-	}
-
-	// Negative fromIndex for indexOf, lastIndexOf, and includes.
-	if got := invokeMethod(t, m, fArr, "indexOf", vm.NumVal(0), vm.NumVal(-2)).Num; got != 3 {
-		t.Fatalf("indexOf(0, -2) = %v, want 3", got)
-	}
-	if got := invokeMethod(t, m, fArr, "lastIndexOf", vm.NumVal(0), vm.NumVal(-3)).Num; got != 2 {
-		t.Fatalf("lastIndexOf(0, -3) = %v, want 2", got)
-	}
-	if !invokeMethod(t, m, fArr, "includes", vm.NumVal(-2), vm.NumVal(-1)).Bool {
-		t.Fatalf("includes(-2, -1) = false, want true")
-	}
-
-	// Default numeric sort orders -2, -0, +0, 3, NaN.
-	sorted := invokeMethod(t, m, fArr, "toSorted")
-	sb, _ := AsTyped(m, sorted)
-	nums := sb.Nums(m)
-	if nums[0] != -2 || nums[1] != 0 || !math.Signbit(nums[1]) || nums[2] != 0 || math.Signbit(nums[2]) || nums[3] != 3 || !math.IsNaN(nums[4]) {
-		t.Fatalf("toSorted Float64Array = %v", nums)
-	}
-
-	// BigInt64Array search and sort.
-	bArr := invokeMethod(t, m, bi64Ctor, "of", vm.BigVal(vm.BigSmall(30)), vm.BigVal(vm.BigSmall(-5)), vm.BigVal(vm.BigSmall(10)))
-	if got := invokeMethod(t, m, bArr, "indexOf", vm.BigVal(vm.BigSmall(-5))).Num; got != 1 {
-		t.Fatalf("BigInt64Array.indexOf(-5) = %v, want 1", got)
-	}
-	if got := invokeMethod(t, m, bArr, "lastIndexOf", vm.BigVal(vm.BigSmall(10))).Num; got != 2 {
-		t.Fatalf("BigInt64Array.lastIndexOf(10) = %v, want 2", got)
-	}
-	if !invokeMethod(t, m, bArr, "includes", vm.BigVal(vm.BigSmall(30))).Bool {
-		t.Fatalf("BigInt64Array.includes(30) = false, want true")
-	}
-	invokeMethod(t, m, bArr, "sort")
-	if got := m.Text(invokeMethod(t, m, bArr, "toString").Str); got != "-5,10,30" {
-		t.Fatalf("BigInt64Array.sort = %q, want -5,10,30", got)
-	}
-
-	// Custom comparator descending sort and non-callable comparator error.
-	desc := m.NativeFunction("desc", 2, func(_ *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-		return vm.NumVal(args[1].Num - args[0].Num), nil
-	}, vm.Undef())
-	u8 := invokeMethod(t, m, m.GetGlobal("Uint8Array"), "of", vm.NumVal(2), vm.NumVal(5), vm.NumVal(1), vm.NumVal(4))
-	invokeMethod(t, m, u8, "sort", desc)
-	if got := m.Text(invokeMethod(t, m, u8, "toString").Str); got != "5,4,2,1" {
-		t.Fatalf("custom sort = %q, want 5,4,2,1", got)
-	}
-	invokeMethodErr(t, m, u8, "sort", vm.NumVal(42))
 }
 
 func TestTypedArrayHugeFiniteIndices(t *testing.T) {

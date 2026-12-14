@@ -38,26 +38,3 @@ type Object struct {
 	iterTarget ObjID
 	iterPos    int
 }
-
-// Prop returns the own property with key, if present.
-func (o *Object) Prop(key PropKey) (*Property, bool) {
-	if i, ok := o.index[key]; ok {
-		return &o.props[i], true
-	}
-	return nil, false
-}
-
-// Props returns the own properties of o in insertion order.
-func (o *Object) Props() []Property { return o.props }
-
-func (o *Object) setProp(p Property) {
-	if i, ok := o.index[p.Key]; ok {
-		o.props[i] = p
-		return
-	}
-	if o.index == nil {
-		o.index = make(map[PropKey]int)
-	}
-	o.index[p.Key] = len(o.props)
-	o.props = append(o.props, p)
-}

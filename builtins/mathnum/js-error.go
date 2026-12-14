@@ -7,8 +7,3 @@ type JSError struct {
 	// Message is the error message.
 	Message string
 }
-
-// Error implements the error interface.
-func (e *JSError) Error() string {
-	return e.Kind + ": " + e.Message
-}

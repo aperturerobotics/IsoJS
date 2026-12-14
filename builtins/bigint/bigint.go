@@ -20,8 +20,6 @@ const (
 	// TooBig is the RangeError message when a BigInt exceeds MaxBigIntBits.
 	TooBig = "Maximum BigInt size exceeded"
 
-	mixErr = "Cannot mix BigInt and other types, use explicit conversions."
-
 	// Inline marks a BigInt Value.Obj that stores a signed 31-bit integer inline without heap allocation.
 	Inline = vm.BigInline
 
@@ -30,9 +28,7 @@ const (
 )
 
 var (
-	bigZero = big.NewInt(0)
-	bigOne  = big.NewInt(1)
-	bigMin1 = big.NewInt(-1)
+	bigOne = big.NewInt(1)
 	// int128Min = -2^127, int128Max = 2^127 - 1.
 	int128Min = new(big.Int).Neg(new(big.Int).Lsh(bigOne, 127))
 	int128Max = new(big.Int).Sub(new(big.Int).Lsh(bigOne, 127), bigOne)
@@ -48,11 +44,6 @@ func Fits(n *big.Int) bool {
 		return true
 	}
 	return n.Sign() < 0 && bits == MaxBigIntBits+1 && n.TrailingZeroBits() == MaxBigIntBits
-}
-
-// OnHeap reports whether BigInt id refers to a heap object rather than an inline value.
-func OnHeap(id vm.Id) bool {
-	return id&Inline == 0
 }
 
 // BigNumKind tags whether a heap BigInt is stored as a 128-bit pair or a *big.Int.
@@ -230,12 +221,6 @@ func heapBig(v *vm.VM, bn BigNum) vm.Value {
 	return vm.BigValue(id)
 }
 
-// Big returns the arbitrary-precision *big.Int value of BigInt id, which may be
-// inline or reference a heap BigInt object.
-func Big(v *vm.VM, id vm.Id) *big.Int {
-	return v.BigOf(vm.BigValue(id)).Int()
-}
-
 // bigOf returns the *big.Int value of the BigInt val, whatever its representation.
 func bigOf(v *vm.VM, val vm.Value) *big.Int {
 	return v.BigOf(val).Int()
@@ -251,16 +236,6 @@ func BigSmall(v *vm.VM, n int64) vm.Value {
 	var hi uint64
 	if n < 0 {
 		hi = ^uint64(0)
-	}
-	return heapBig(v, NewSmallBigNum(lo, hi))
-}
-
-// BigSmall128 constructs a BigInt Value from a 128-bit signed integer (lo, hi).
-func BigSmall128(v *vm.VM, lo, hi uint64) vm.Value {
-	// Check if the 128-bit value fits in the 31-bit inline range.
-	// A negative value is inline only when hi is pure sign extension of a negative lo.
-	if (hi == 0 && lo <= uint64(inlineMax)) || (hi == ^uint64(0) && int64(lo) < 0 && int64(lo) >= inlineMin) {
-		return BigSmall(v, int64(lo))
 	}
 	return heapBig(v, NewSmallBigNum(lo, hi))
 }
@@ -283,308 +258,6 @@ func CheckedBig(v *vm.VM, n *big.Int) (vm.Value, error) {
 		return vm.UndefVal(), v.ThrowRangeError(TooBig)
 	}
 	return BigVal(v, n), nil
-}
-
-// BigText returns the base-10 string representation of BigInt id.
-func BigText(v *vm.VM, id vm.Id) string {
-	return Big(v, id).Text(10)
-}
-
-// BigToF64 converts a *big.Int to float64 with IEEE-754 round-to-nearest-even semantics.
-func BigToF64(n *big.Int) float64 {
-	// Zero converts directly; large values saturate to signed infinity.
-	if n.Sign() == 0 {
-		return 0
-	}
-	f, _ := new(big.Float).SetPrec(64).SetInt(n).Float64()
-	if math.IsInf(f, 0) {
-		if n.Sign() < 0 {
-			return math.Inf(-1)
-		}
-		return math.Inf(1)
-	}
-	return f
-}
-
-// InternRestored registers heap BigInts from index from onward; returns false on duplicate values.
-func InternRestored(v *vm.VM, from int) bool {
-	// Scan restored heap slots and reject duplicate canonical BigInt objects.
-	in := storeOf(v)
-	for id := from; id < v.Heap.Len(); id++ {
-		if bn := bigNumOf(v, vm.Id(id)); bn != nil {
-			h := hashBigNum(bn)
-			if _, dup := findBig(v, h, bn); dup {
-				return false
-			}
-			in.Add(h, vm.Id(id))
-		}
-	}
-	return true
-}
-
-// BigBinary executes a binary operator where at least one operand is a BigInt.
-func BigBinary(v *vm.VM, op vm.OpCode, a, b vm.Value) (vm.Value, error) {
-	// Require both operands to be BigInts, then compute and enforce MaxBigIntBits.
-	if a.Kind != vm.KindBig || b.Kind != vm.KindBig {
-		return vm.UndefVal(), v.ThrowTypeError(mixErr)
-	}
-	x := bigOf(v, a)
-	y := bigOf(v, b)
-	res, err := bigOp(v, op, x, y)
-	if err != nil {
-		return vm.UndefVal(), err
-	}
-	return CheckedBig(v, res)
-}
-
-// bigOp computes an arbitrary-precision binary operator on x and y.
-func bigOp(v *vm.VM, op vm.OpCode, x, y *big.Int) (*big.Int, error) {
-	// Dispatch arithmetic, exponentiation, bitwise, and shift operators.
-	switch op {
-	case vm.OpAdd:
-		return new(big.Int).Add(x, y), nil
-	case vm.OpSub:
-		return new(big.Int).Sub(x, y), nil
-	case vm.OpMul:
-		return new(big.Int).Mul(x, y), nil
-	case vm.OpDiv, vm.OpMod:
-		if y.Sign() == 0 {
-			return nil, v.ThrowRangeError("Division by zero")
-		}
-		if op == vm.OpDiv {
-			return new(big.Int).Quo(x, y), nil
-		}
-		return new(big.Int).Rem(x, y), nil
-	case vm.OpPow:
-		return bigPow(v, x, y)
-	case vm.OpBitAnd:
-		return new(big.Int).And(x, y), nil
-	case vm.OpBitOr:
-		return new(big.Int).Or(x, y), nil
-	case vm.OpBitXor:
-		return new(big.Int).Xor(x, y), nil
-	case vm.OpShl:
-		return shiftLeft(v, x, y)
-	case vm.OpShr:
-		return shiftLeft(v, x, new(big.Int).Neg(y))
-	case vm.OpUShr:
-		return nil, v.ThrowTypeError("BigInts have no unsigned right shift, use >> instead.")
-	default:
-		return nil, v.ThrowTypeError("Unsupported BigInt operator.")
-	}
-}
-
-// bigPow computes x ** y with pre-computation size bounds.
-func bigPow(v *vm.VM, x, y *big.Int) (*big.Int, error) {
-	// Reject negative exponents and short-circuit trivial bases/exponents.
-	if y.Sign() < 0 {
-		return nil, v.ThrowRangeError("Exponent must be non-negative")
-	}
-	if y.Sign() == 0 {
-		return big.NewInt(1), nil
-	}
-	if x.Sign() == 0 {
-		return big.NewInt(0), nil
-	}
-	if x.Cmp(bigOne) == 0 || y.Cmp(bigOne) == 0 {
-		return new(big.Int).Set(x), nil
-	}
-	if x.Cmp(bigMin1) == 0 {
-		if y.Bit(0) == 0 {
-			return big.NewInt(1), nil
-		}
-		return big.NewInt(-1), nil
-	}
-
-	// Estimate result bit width before computing exponentiation.
-	if !y.IsUint64() {
-		return nil, v.ThrowRangeError(TooBig)
-	}
-	exp := y.Uint64()
-	if exp >= MaxBigIntBits {
-		return nil, v.ThrowRangeError(TooBig)
-	}
-	baseBits := uint64(x.BitLen())
-	if baseBits > 1 && (baseBits-1) > MaxBigIntBits/exp {
-		return nil, v.ThrowRangeError(TooBig)
-	}
-	return new(big.Int).Exp(x, y, nil), nil
-}
-
-// shiftLeft shifts x left by by (or arithmetic right when by is negative).
-func shiftLeft(v *vm.VM, x, by *big.Int) (*big.Int, error) {
-	// Handle zero base and right-shifts with two's complement floor semantics.
-	if x.Sign() == 0 || by.Sign() <= 0 {
-		if x.Sign() == 0 || by.Sign() == 0 {
-			return new(big.Int).Set(x), nil
-		}
-		absBy := new(big.Int).Abs(by)
-		if !absBy.IsUint64() || absBy.Uint64() > uint64(x.BitLen()) {
-			if x.Sign() < 0 {
-				return big.NewInt(-1), nil
-			}
-			return big.NewInt(0), nil
-		}
-		// math/big.Int.Rsh implements two's-complement arithmetic right shift.
-		return new(big.Int).Rsh(x, uint(absBy.Uint64())), nil
-	}
-
-	// Guard left-shift count against MaxBigIntBits before allocating. A shift of
-	// exactly MaxBigIntBits can still produce -2^MaxBigIntBits (when x == -1),
-	// so the exact bound is checked by Fits.
-	if !by.IsUint64() {
-		return nil, v.ThrowRangeError(TooBig)
-	}
-	shift := by.Uint64()
-	if shift > MaxBigIntBits || uint64(x.BitLen())+shift > MaxBigIntBits+1 {
-		return nil, v.ThrowRangeError(TooBig)
-	}
-	return new(big.Int).Lsh(x, uint(shift)), nil
-}
-
-// BigUnary executes unary -, ~, ++, or -- on BigInt id.
-func BigUnary(v *vm.VM, op vm.OpCode, id vm.Id) (vm.Value, error) {
-	// Apply unary arithmetic or bitwise complement and enforce MaxBigIntBits.
-	x := Big(v, id)
-	var n *big.Int
-	switch op {
-	case vm.OpNeg:
-		n = new(big.Int).Neg(x)
-	case vm.OpBitNot:
-		n = new(big.Int).Not(x)
-	case vm.OpInc:
-		n = new(big.Int).Add(x, bigOne)
-	default:
-		n = new(big.Int).Sub(x, bigOne)
-	}
-	return CheckedBig(v, n)
-}
-
-// BigCompare orders primitives where at least one is a BigInt.
-// Returns (cmp, true, nil) when ordered, or (0, false, nil) for NaN or non-integer strings.
-func BigCompare(v *vm.VM, a, b vm.Value) (int, bool, error) {
-	// Convert both operands to numeric (BigInt or float64) and compare mathematically.
-	na, err := toNumeric(v, a)
-	if err != nil {
-		return 0, false, err
-	}
-	nb, err := toNumeric(v, b)
-	if err != nil {
-		return 0, false, err
-	}
-	if na.isBig && nb.isBig {
-		return na.big.Cmp(nb.big), true, nil
-	}
-	if na.isBig {
-		c, ok := cmpBigNum(na.big, nb.num)
-		return c, ok, nil
-	}
-	if nb.isBig {
-		c, ok := cmpBigNum(nb.big, na.num)
-		return -c, ok, nil
-	}
-
-	// Fallback when both operands reduced to floating-point numbers.
-	if math.IsNaN(na.num) || math.IsNaN(nb.num) {
-		return 0, false, nil
-	}
-	if na.num < nb.num {
-		return -1, true, nil
-	}
-	if na.num > nb.num {
-		return 1, true, nil
-	}
-	return 0, true, nil
-}
-
-// BigLessThan implements relational < when at least one operand is a BigInt.
-func BigLessThan(v *vm.VM, a, b vm.Value) (bool, bool, error) {
-	c, ok, err := BigCompare(v, a, b)
-	if err != nil || !ok {
-		return false, false, err
-	}
-	return c < 0, true, nil
-}
-
-// BigLooseEq implements abstract equality == when one operand is a BigInt.
-func BigLooseEq(v *vm.VM, a, b vm.Value) (bool, error) {
-	// BigInts are never loosely equal to null, undefined, or symbols; objects
-	// compare via their primitive value (IsLooselyEqual steps 11-12).
-	for _, x := range []vm.Value{a, b} {
-		switch x.Kind {
-		case vm.KindUndef, vm.KindNull, vm.KindUninit, vm.KindSym:
-			return false, nil
-		}
-	}
-	if a.Kind == vm.KindObj {
-		prim, err := v.ToPrimitive(a, vm.HintDefault)
-		if err != nil {
-			return false, err
-		}
-		return BigLooseEq(v, prim, b)
-	}
-	if b.Kind == vm.KindObj {
-		prim, err := v.ToPrimitive(b, vm.HintDefault)
-		if err != nil {
-			return false, err
-		}
-		return BigLooseEq(v, a, prim)
-	}
-	c, ok, err := BigCompare(v, a, b)
-	if err != nil || !ok {
-		return false, err
-	}
-	return c == 0, nil
-}
-
-type numeric struct {
-	isBig bool
-	big   *big.Int
-	num   float64
-}
-
-func toNumeric(v *vm.VM, val vm.Value) (numeric, error) {
-	// Parse strings as BigInt literals; convert other non-BigInt primitives via ToNumber.
-	switch val.Kind {
-	case vm.KindBig:
-		return numeric{isBig: true, big: bigOf(v, val)}, nil
-	case vm.KindStr:
-		return textNumeric(v.Text(val.Str)), nil
-	default:
-		n, err := v.ToNumber(val)
-		if err != nil {
-			return numeric{}, err
-		}
-		return numeric{num: n}, nil
-	}
-}
-
-func cmpBigNum(x *big.Int, n float64) (int, bool) {
-	// Handle NaN and infinities, then compare against integer truncation and fractional residue.
-	if math.IsNaN(n) {
-		return 0, false
-	}
-	if math.IsInf(n, 1) {
-		return -1, true
-	}
-	if math.IsInf(n, -1) {
-		return 1, true
-	}
-
-	// Compare the integer parts first and break ties on the fractional part of n.
-	trunc := math.Trunc(n)
-	intPart, _ := new(big.Float).SetFloat64(trunc).Int(nil)
-	if c := x.Cmp(intPart); c != 0 {
-		return c, true
-	}
-	frac := n - trunc
-	if frac > 0 {
-		return -1, true
-	}
-	if frac < 0 {
-		return 1, true
-	}
-	return 0, true
 }
 
 // bigintSyntax validates trimmed text as a JavaScript StringToBigInt literal.
@@ -662,45 +335,6 @@ func parseInteger(t string) *big.Int {
 		n.Neg(n)
 	}
 	return n
-}
-
-func textNumeric(text string) numeric {
-	// Parse text for BigInt comparison without materializing oversized integers.
-	trimmed := strings.TrimFunc(text, vm.IsJSWhitespace)
-	if !bigintSyntax(trimmed) {
-		return numeric{num: math.NaN()}
-	}
-	radix, neg, digits := radixDigits(trimmed)
-	digits = strings.TrimLeft(digits, "0")
-	if digits == "" {
-		return numeric{isBig: true, big: big.NewInt(0)}
-	}
-
-	// Saturate to infinity when the digit string cannot fit within MaxBigIntBits.
-	var bitsPerDigit float64
-	switch radix {
-	case 16:
-		bitsPerDigit = 4
-	case 8:
-		bitsPerDigit = 3
-	case 2:
-		bitsPerDigit = 1
-	default:
-		bitsPerDigit = math.Log2(10)
-	}
-	if float64(len(digits)-1)*bitsPerDigit >= float64(MaxBigIntBits) {
-		if neg {
-			return numeric{num: math.Inf(-1)}
-		}
-		return numeric{num: math.Inf(1)}
-	}
-
-	// Parse the digits into an arbitrary-precision integer and apply the sign.
-	n, _ := new(big.Int).SetString(digits, radix)
-	if neg {
-		n.Neg(n)
-	}
-	return numeric{isBig: true, big: n}
 }
 
 // BigIntOf converts a primitive value to BigInt per ECMAScript ToBigInt.

@@ -9,11 +9,3 @@ type JSError struct {
 	// ObjID is the id of the heap Error object.
 	ObjID Id
 }
-
-// Error implements the Go error interface.
-func (e *JSError) Error() string {
-	if e.Message == "" {
-		return e.Name
-	}
-	return e.Name + ": " + e.Message
-}

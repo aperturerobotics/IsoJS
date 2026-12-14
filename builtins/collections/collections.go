@@ -125,33 +125,6 @@ func requireTable(m *vm.VM, this vm.Value, isSet bool, method string) (vm.ID, *v
 	return 0, nil, m.ThrowTypeError(fmt.Sprintf("%s.prototype.%s called on incompatible receiver %s.", label, method, m.DescribeValue(this)))
 }
 
-func drainIterator(m *vm.VM, iter vm.Value) ([]vm.Value, error) {
-	// Step iterator.next() until done is truthy.
-	if iter.Kind != vm.KindObj {
-		return nil, m.ThrowTypeError("iterator must be an object")
-	}
-	nextFn := m.GetObj(iter.Obj, m.Atoms.Intern("next"))
-	if !m.IsCallable(nextFn) {
-		return nil, m.ThrowTypeError("iterator.next is not a function")
-	}
-	var out []vm.Value
-	doneKey := m.Atoms.Intern("done")
-	valKey := m.Atoms.Intern("value")
-	for {
-		res, err := m.Invoke(nextFn, iter, nil)
-		if err != nil {
-			return nil, err
-		}
-		if res.Kind != vm.KindObj {
-			return nil, m.ThrowTypeError("iterator result is not an object")
-		}
-		if m.Truthy(m.GetObj(res.Obj, doneKey)) {
-			return out, nil
-		}
-		out = append(out, m.GetObj(res.Obj, valKey))
-	}
-}
-
 func mapCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 	// Enforce 'new' invocation and allocate empty Map.
 	if this.Kind != vm.KindUninit {
