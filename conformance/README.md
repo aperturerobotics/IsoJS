@@ -60,14 +60,18 @@ cat conformance/cases/*.js conformance/bench/*.js > /tmp/all-cases.js
 while read n; do rg -q -F "$n" /tmp/all-cases.js || echo "$n"; done < /tmp/psy-words.txt
 ```
 
-Most of what remains is noise: the test262 harness (`$assert`, `sameValue`),
-CLDR unit, month, zone and calendar words reached through a loop over a
-listed table, and host-only surfaces. With no host, `Response` and its body
-streams (`cancel`, `releaseLock`, `tee`, `pipeTo`) are unknown identifiers,
-which `diagnostics_unsupported` pins. A name in a fixed table that decides
-behavior entry by entry, such as the sanctioned units or the Node core
-modules, needs every entry in a case, as `number_units_all` and
-`import_core_modules` do.
+A name in a fixed table that decides behavior entry by entry needs every
+entry spelled out in a case: `number_units_all` and `import_core_modules` hold
+the sanctioned units and Node core modules, and `builtin_name_tables` the
+Date.parse words, calendar and collation ids, Buffer codes and argument names,
+regexp escapes and flag order, tags, UTF-8 labels and rounding priorities.
+What remains are names a case cannot spell: values only output shows
+(`Null`, `Crypto`, the `ERR_*` codes, which the `.out` files hold), internal
+native and atom names (`argumentsValues`, `helper_callback`, `resolver_resolve`),
+the crate's own test fixtures and debug strings, and host-only `Response` and
+body stream members, which are unknown identifiers with no host, as
+`diagnostics_unsupported` pins. With psychoscript 0.9.0, 858 names are listed and 46
+remain, all of these kinds.
 
 ## Running
 
