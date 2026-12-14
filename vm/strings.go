@@ -4,6 +4,7 @@ import (
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
+	"unsafe"
 )
 
 // LoneSurrogateMark is the U+10FFFF sentinel prefix used to encode lone UTF-16
@@ -219,11 +220,100 @@ func (st *Strings) Get(id StrID) string {
 		return e.Text
 	}
 
-	// Walk the rope's leaves left to right with an explicit stack.
+	// Place every leaf at its offset, or, when the lengths do not add up,
+	// walk the leaves left to right.
+	text, ok := st.placeLeaves(id, e.ByteLen)
+	if !ok {
+		text = st.walkLeaves(id, e.ByteLen)
+	}
+
+	// Cache the flattened text with paired marks joined and drop the rope.
+	flat := pairMarks(text)
+	e.Text = flat
+	e.IsRope = false
+	return flat
+}
+
+// entryLen is the byte length of e's text: its text's length when flat and
+// its recorded total when a rope.
+func entryLen(e *StrEntry) int {
+	if e.IsRope {
+		return e.ByteLen
+	}
+	return len(e.Text)
+}
+
+// placeLeaves writes the leaves of rope id into one buffer of size bytes,
+// each subtree at the offset its left siblings' lengths give. A node with a
+// flat child writes that child and moves to the other without stacking, so
+// the chains that += and prefixing build, however long, walk in constant
+// space; only a node whose children are both ropes stacks one. It reports
+// false when the leaves do not fill exactly size bytes, as when a flattened
+// operand's paired surrogate marks shortened it after its parent recorded
+// its length.
+func (st *Strings) placeLeaves(id StrID, size int) (string, bool) {
+	// Write each flat piece at its offset, checking it fits.
+	buf := make([]byte, size)
+	written := 0
+	put := func(text string, off int) bool {
+		if off < 0 || off+len(text) > size {
+			return false
+		}
+		written += copy(buf[off:], text)
+		return true
+	}
+
+	// Descend from the root, stacking only nodes with two rope children.
+	type span struct {
+		id  StrID
+		off int
+	}
+	var stack []span
+	cur := span{id, 0}
+	for {
+		e := st.bufs.At(int(cur.id))
+		if !e.IsRope {
+			if !put(e.Text, cur.off) {
+				return "", false
+			}
+			if len(stack) == 0 {
+				break
+			}
+			cur = stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		l, r := st.bufs.At(int(e.Left)), st.bufs.At(int(e.Right))
+		rightOff := cur.off + entryLen(l)
+		switch {
+		case !l.IsRope:
+			if !put(l.Text, cur.off) {
+				return "", false
+			}
+			cur = span{e.Right, rightOff}
+		case !r.IsRope:
+			if !put(r.Text, rightOff) {
+				return "", false
+			}
+			cur = span{e.Left, cur.off}
+		default:
+			stack = append(stack, span{e.Right, rightOff})
+			cur = span{e.Left, cur.off}
+		}
+	}
+	if written != size {
+		return "", false
+	}
+	return unsafe.String(unsafe.SliceData(buf), size), true
+}
+
+// walkLeaves concatenates the leaves of rope id left to right with an
+// explicit stack, for a rope whose recorded lengths placeLeaves cannot use.
+func (st *Strings) walkLeaves(id StrID, size int) string {
+	// Pop a node, writing a leaf or stacking its right then left child.
 	var sb strings.Builder
-	sb.Grow(e.ByteLen)
-	stack := make([]StrID, 0, 32)
-	stack = append(stack, id)
+	sb.Grow(size)
+	stack := []StrID{id}
 	for len(stack) > 0 {
 		cur := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
@@ -234,12 +324,7 @@ func (st *Strings) Get(id StrID) string {
 		}
 		stack = append(stack, ce.Right, ce.Left)
 	}
-
-	// Cache the flattened text with paired marks joined and drop the rope.
-	flat := pairMarks(sb.String())
-	e.Text = flat
-	e.IsRope = false
-	return flat
+	return sb.String()
 }
 
 // Text returns the text of interned atom a.

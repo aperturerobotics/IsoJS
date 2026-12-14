@@ -100,6 +100,82 @@ func TestStringsPairMarks(t *testing.T) {
 	}
 }
 
+// TestStringsFlattenShapes checks that flattening a rope gives its leaves in
+// order whatever its shape, including a flattened operand whose paired marks
+// shortened it below the length its parent recorded, and that a long append
+// chain flattens without growing a walk stack.
+func TestStringsFlattenShapes(t *testing.T) {
+	// Build left deep, right deep and balanced ropes of long leaves.
+	var st Strings
+	leaf := func(i int) string { return strings.Repeat(string(rune('a'+i%26)), 40) }
+	var want strings.Builder
+	left, right := st.Alloc(leaf(0)), st.Alloc(leaf(199))
+	want.WriteString(leaf(0))
+	for i := 1; i < 200; i++ {
+		left = st.ConcatPair(left, st.Alloc(leaf(i)))
+		want.WriteString(leaf(i))
+	}
+	var rwant string
+	for i := 199; i >= 0; i-- {
+		rwant = leaf(i) + rwant
+	}
+	for i := 198; i >= 0; i-- {
+		right = st.ConcatPair(st.Alloc(leaf(i)), right)
+	}
+	var parts []StrID
+	for i := range 8 {
+		parts = append(parts, st.Alloc(leaf(i)))
+	}
+	for len(parts) > 1 {
+		var next []StrID
+		for i := 0; i < len(parts); i += 2 {
+			next = append(next, st.ConcatPair(parts[i], parts[i+1]))
+		}
+		parts = next
+	}
+	var bwant string
+	for i := range 8 {
+		bwant += leaf(i)
+	}
+
+	// A rope over an operand flattened with a pair joined falls back.
+	hi, lo := EncodeLoneSurrogate(0xD83D), EncodeLoneSurrogate(0xDE00)
+	inner := st.ConcatPair(st.Alloc(leaf(0)+hi), st.Alloc(lo))
+	_ = st.Get(inner)
+	outer := st.ConcatPair(inner, st.Alloc(leaf(1)))
+
+	cases := []struct {
+		name string
+		id   StrID
+		want string
+	}{
+		{"left", left, want.String()},
+		{"right", right, rwant},
+		{"balanced", parts[0], bwant},
+		{"paired operand", outer, leaf(0) + "😀" + leaf(1)},
+	}
+	for _, c := range cases {
+		if got := st.Get(c.id); got != c.want {
+			t.Errorf("%s: got %d bytes, want %d", c.name, len(got), len(c.want))
+		}
+	}
+
+	// A long append chain flattens with only the text buffer allocated.
+	chain := st.Alloc(leaf(0))
+	for i := 1; i < 5000; i++ {
+		chain = st.ConcatPair(chain, st.Alloc(leaf(i)))
+	}
+	size := st.ByteLen(chain)
+	allocs := testing.AllocsPerRun(1, func() {
+		if _, ok := st.placeLeaves(chain, size); !ok {
+			t.Fatal("an append chain must place its leaves")
+		}
+	})
+	if allocs > 1 {
+		t.Fatalf("flattening an append chain allocated %.0f times", allocs)
+	}
+}
+
 func TestStringsTable(t *testing.T) {
 	var st Strings // zero value: Intern must create the map lazily
 	a := st.Intern("x")
