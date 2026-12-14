@@ -1,0 +1,7 @@
+TypeError: Uint8Array.prototype.toBase64 requires that options be an object.
+TypeError: Uint8Array.prototype.toBase64 requires that options be an object.
+TypeError: Uint8Array.fromBase64 requires that options be an object.
+TypeError: Uint8Array.prototype.setFromBase64 requires that options be an object.
+AA==
+TypeError: Uint8Array.prototype.toBase64 requires that alphabet be "base64" or "base64url".
+00

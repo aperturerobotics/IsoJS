@@ -1,0 +1,2 @@
+SyntaxError: super() inside an arrow function is not supported. Call super() directly in the constructor.
+SyntaxError: super() inside an arrow function is not supported. Call super() directly in the constructor.

@@ -1,0 +1,6 @@
+TypeError: Array.prototype.push called on incompatible receiver a data object.
+TypeError: Array.prototype.sort called on incompatible receiver a data object.
+TypeError: Array.prototype.splice called on incompatible receiver a data object.
+TypeError: Array.prototype.reverse called on incompatible receiver a string.
+TypeError: Array.prototype.fill called on incompatible receiver a data object.
+TypeError: Array.prototype.copyWithin called on incompatible receiver a data object.

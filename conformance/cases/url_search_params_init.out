@@ -1,0 +1,8 @@
+5=
+TypeError: new URLSearchParams(...) expects a query string, data object, or synchronous iterable pairs.
+
+TypeError: new URLSearchParams(...) expects iterable [name, value] pairs.
+TypeError: new URLSearchParams(...) expects iterable [name, value] pairs.
+true=
+TypeError: new Headers(...) expects a record of names to values, iterable [name, value] pairs, or Headers.
+[object Headers]

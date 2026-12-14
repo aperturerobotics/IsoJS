@@ -279,7 +279,15 @@ func stepRecord(v *vm.VM, iter, next vm.Value, site string) (vm.Value, bool, err
 }
 
 func closeIter(v *vm.VM, iter vm.Value) error {
-	// Call iter.return() if present and non-nullish.
+	return closeIterAs(v, iter, "Iterator return() result must be an object.")
+}
+
+// closeIterAs calls iter.return() if present and non-nullish, failing with
+// notObject when it returns a non-object. A helper closed before its first
+// value closes its source as psychoscript's prelude closeIterator does, with
+// its own message.
+func closeIterAs(v *vm.VM, iter vm.Value, notObject string) error {
+	// Look up return(); a missing or nullish one closes nothing.
 	if iter.Kind != vm.KindObj {
 		return nil
 	}
@@ -295,7 +303,7 @@ func closeIter(v *vm.VM, iter vm.Value) error {
 		return err
 	}
 	if res.Kind != vm.KindObj {
-		return v.ThrowTypeError("Iterator return() result must be an object.")
+		return v.ThrowTypeError(notObject)
 	}
 	return nil
 }
@@ -424,13 +432,24 @@ func helperReturn(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, err
 	if err != nil {
 		return vm.UndefVal(), err
 	}
+
+	// A running helper cannot be closed; a done one closes as a no-op.
 	if h.State == HelperRunning {
 		return vm.UndefVal(), v.ThrowTypeError("Iterator helper is already running.")
 	}
 	if h.State == HelperDone {
 		return v.IterResult(vm.UndefVal(), true), nil
 	}
+
+	// A helper closed before its first value closes only its source.
+	started := h.State == HelperSuspended
 	h.State = HelperDone
+	if !started {
+		if err := closeIterAs(v, h.Iter, "Iterator return() must return an object."); err != nil {
+			return vm.UndefVal(), err
+		}
+		return v.IterResult(vm.UndefVal(), true), nil
+	}
 	if h.HasInner {
 		h.HasInner = false
 		if err := closeIter(v, h.InnerIter); err != nil {
