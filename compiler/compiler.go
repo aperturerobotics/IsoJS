@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"slices"
+	"strings"
 )
 
 // Compile parses and compiles a JavaScript or TypeScript program into bytecode.
@@ -2291,6 +2293,42 @@ func (c *bytecodeCompiler) compileOuterFinally(i int, fin *BlockStmt) *CompileEr
 	return err
 }
 
+// outerLabel reports whether a function enclosing the current one has label
+// on a control entry it is still compiling.
+func (c *bytecodeCompiler) outerLabel(label string) bool {
+	for _, f := range c.fns[:len(c.fns)-1] {
+		for _, ctrl := range f.controls {
+			if slices.Contains(ctrl.labels, label) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// labelAt returns the offset of label in the break or continue statement
+// starting at at: the first occurrence after the keyword. A comment between
+// the keyword and the label that contains the label text misplaces it.
+func (c *bytecodeCompiler) labelAt(label string, at uint32) uint32 {
+	// Skip the keyword, keeping at when the statement is out of range.
+	if int(at) > len(c.source) {
+		return at
+	}
+	rest := c.source[at:]
+	kw := len("continue")
+	if strings.HasPrefix(rest, "break") {
+		kw = len("break")
+	}
+	if kw > len(rest) {
+		return at
+	}
+	i := strings.Index(rest[kw:], label)
+	if i < 0 {
+		return at
+	}
+	return at + uint32(kw+i)
+}
+
 func (c *bytecodeCompiler) compileJumpOut(isBreak bool, label string, at uint32) *CompileError {
 	// Resolve target loop/switch/label control entry, unwind intermediate frames, and emit jump.
 	f := c.cur()
@@ -2324,8 +2362,13 @@ func (c *bytecodeCompiler) compileJumpOut(isBreak bool, label string, at uint32)
 		}
 	}
 
-	// Report a jump with no matching target.
+	// Report a jump with no matching target. A label that an enclosing
+	// function declares fails at the label as oxc does, since a jump
+	// cannot leave its function.
 	if target < 0 {
+		if label != "" && c.outerLabel(label) {
+			return parseErrorAt("Jump target cannot cross function boundary.", c.labelAt(label, at))
+		}
 		if isBreak {
 			return parseErrorAt("Unsyntactic break", at)
 		}

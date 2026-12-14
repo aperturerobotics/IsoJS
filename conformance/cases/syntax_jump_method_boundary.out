@@ -1,0 +1,1 @@
+!! syntax 1:34 SyntaxError: Jump target cannot cross function boundary. Code must be plain JavaScript written as a program body.\n    at <program>:1:34\n\n> 1 | outer: { const o = { m() { break outer; } }; }\n    |                                  ^
