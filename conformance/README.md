@@ -65,13 +65,28 @@ entry spelled out in a case: `number_units_all` and `import_core_modules` hold
 the sanctioned units and Node core modules, and `builtin_name_tables` the
 Date.parse words, calendar and collation ids, Buffer codes and argument names,
 regexp escapes and flag order, tags, UTF-8 labels and rounding priorities.
-What remains are names a case cannot spell: values only output shows
-(`Null`, `Crypto`, the `ERR_*` codes, which the `.out` files hold), internal
-native and atom names (`argumentsValues`, `helper_callback`, `resolver_resolve`),
-the crate's own test fixtures and debug strings, and host-only `Response` and
-body stream members, which are unknown identifiers with no host, as
-`diagnostics_unsupported` pins. With psychoscript 0.9.0, 858 names are listed and 46
-remain, all of these kinds.
+`internal_native_names` checks where the internal natives' names could
+leak: function names and source text, stacks and unbound identifiers.
+
+With psychoscript 0.9.0 the check lists 858 names, and these 33 remain, each
+checked against the crate's source:
+
+- Output values the `.out` files hold: `Null`, `Undefined`, `Arguments`,
+  `Crypto` and the codes `ERR_BUFFER_OUT_OF_BOUNDS`, `ERR_INVALID_ARG_TYPE`,
+  `ERR_INVALID_BUFFER_SIZE`, `ERR_OUT_OF_RANGE` and `ERR_UNKNOWN_ENCODING`.
+- `Array$fromAsync`, the prelude's internal atom: `internal_native_names`
+  shows `Array.fromAsync` named `fromAsync` and no frame of it in stacks.
+- `Response` members `arrayBuffer`, `bodyUsed`, `cancel`, `formData`, `mode`,
+  `pipeThrough`, `pipeTo`, `redirected`, `releaseLock`, `statusText` and
+  `tee`: a `Response` exists only when a host function returns
+  `HostValue::Response` (`host.rs` `response_from_host`), and the runner's
+  `Runtime::make()` registers no host functions.
+- Test fixtures inside `#[cfg(test)]` modules: `_MUTATED`, `builder_lower`,
+  `BUILDER_UPPER`, `hello_world_123` and `HELLO_WORLD_123` (`builtins/string.rs`)
+  and `world` (`builtins/array.rs`).
+- Rust only text: `compiler` and `wasm32` in `cfg` attributes, `Run` and
+  `metadata` in `Run`'s `Debug` impl, and `Derivations` and `groupKey` in doc
+  comments.
 
 ## Running
 
