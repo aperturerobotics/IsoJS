@@ -666,13 +666,8 @@ func (v *Vm) PerformThen(p Id, reaction Reaction) {
 // RunJobs runs queued microtasks, including any they enqueue, until the queue
 // is empty. It returns an error only when the run hits a fatal condition.
 func (v *Vm) RunJobs() error {
-	for len(v.Jobs) > 0 {
-		job := v.Jobs[0]
-		v.Jobs[0] = Job{}
-		v.Jobs = v.Jobs[1:]
-		if len(v.Jobs) == 0 {
-			v.Jobs = nil
-		}
+	for v.Jobs.Len() > 0 {
+		job := v.Jobs.Pop()
 		v.runJob(job)
 		if v.Fatal != nil {
 			return fmt.Errorf("%s", v.Fatal.Message)
@@ -699,13 +694,8 @@ func (v *Vm) RunJobsUntil(p Value) error {
 		return nil
 	}
 	pd := v.Heap.Get(p.Obj).Promise
-	for pd != nil && pd.Status == PromisePending && len(v.Jobs) > 0 {
-		job := v.Jobs[0]
-		v.Jobs[0] = Job{}
-		v.Jobs = v.Jobs[1:]
-		if len(v.Jobs) == 0 {
-			v.Jobs = nil
-		}
+	for pd != nil && pd.Status == PromisePending && v.Jobs.Len() > 0 {
+		job := v.Jobs.Pop()
 		v.runJob(job)
 		if v.Fatal != nil {
 			return fmt.Errorf("%s", v.Fatal.Message)

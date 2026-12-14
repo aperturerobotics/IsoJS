@@ -25,7 +25,7 @@ func (v *Vm) AddReaction(p Id, reaction Reaction) {
 	if pd.Status == PromiseRejected {
 		outcome = ErrRes(pd.Value)
 	}
-	v.Jobs = append(v.Jobs, Job{
+	v.Jobs.Push(Job{
 		Kind:     JobReaction,
 		Reaction: reaction,
 		Outcome:  outcome,
@@ -78,7 +78,7 @@ func (v *Vm) fulfillPromise(p Id, val Value) {
 
 	// Enqueue one microtask job per waiting reaction.
 	for _, r := range reactions {
-		v.Jobs = append(v.Jobs, Job{
+		v.Jobs.Push(Job{
 			Kind:     JobReaction,
 			Reaction: r,
 			Outcome:  Ok(val),
@@ -100,7 +100,7 @@ func (v *Vm) RejectPromise(p Id, reason Value) {
 
 	// Enqueue one rejection microtask job per waiting reaction.
 	for _, r := range reactions {
-		v.Jobs = append(v.Jobs, Job{
+		v.Jobs.Push(Job{
 			Kind:     JobReaction,
 			Reaction: r,
 			Outcome:  ErrRes(reason),
@@ -110,7 +110,7 @@ func (v *Vm) RejectPromise(p Id, reason Value) {
 
 // EnqueueJob appends a microtask job to the VM's job queue.
 func (v *Vm) EnqueueJob(job Job) {
-	v.Jobs = append(v.Jobs, job)
+	v.Jobs.Push(job)
 }
 
 // EnqueueInbox appends a settled host promise result to the VM's inbox queue.
@@ -153,31 +153,34 @@ func (v *Vm) settleCoroutine(c uint32, outcome Res) {
 	}
 }
 
-// saveCurrentFrame suspends the top frame and its stack/handler slice into a SavedFrame.
-func (v *Vm) saveCurrentFrame(started bool) *SavedFrame {
+// saveCurrentFrame suspends the top frame and its stack/handler slice into a
+// SavedFrame. An into that restoreFrame already emptied, such as
+// an async function's record from its previous await, is reused with its
+// stack and handler arrays; a nil into, or one still holding a frame, is not.
+func (v *Vm) saveCurrentFrame(into *SavedFrame, started bool) *SavedFrame {
 	// Copy the frame's stack segment out of the VM stack and truncate the stack.
 	f := v.recycleFrame()
-	stackSeg := make([]Slot, len(v.Stack)-f.Base)
-	copy(stackSeg, v.Stack[f.Base:])
+	saved := into
+	if saved == nil || saved.Frame != nil {
+		saved = &SavedFrame{}
+	}
+	saved.Stack = append(saved.Stack[:0], v.Stack[f.Base:]...)
 	v.Stack = v.Stack[:f.Base]
 
 	// Detach exception handlers belonging to this frame.
-	var handlerSeg []Handler
+	saved.Handlers = saved.Handlers[:0]
 	if len(v.handlers) > int(f.HBase) {
-		handlerSeg = make([]Handler, len(v.handlers)-int(f.HBase))
-		copy(handlerSeg, v.handlers[f.HBase:])
-		for i := range handlerSeg {
-			handlerSeg[i].SP -= uint32(f.Base)
+		saved.Handlers = append(saved.Handlers, v.handlers[f.HBase:]...)
+		for i := range saved.Handlers {
+			saved.Handlers[i].SP -= uint32(f.Base)
 		}
 		v.handlers = v.handlers[:f.HBase]
 	}
 
-	return &SavedFrame{
-		Frame:    f,
-		Stack:    stackSeg,
-		Handlers: handlerSeg,
-		Started:  started,
-	}
+	// Park the frame itself in the record.
+	saved.Frame = f
+	saved.Started = started
+	return saved
 }
 
 // restoreFrame restores a SavedFrame onto the active VM stack and frame stack.
@@ -198,13 +201,15 @@ func (v *Vm) restoreFrame(saved *SavedFrame) bool {
 	f.IsBase = true
 
 	// Move the saved stack segment back onto the VM stack.
+	// Clear and keep its arrays so the frame's next await reuses them.
 	v.Stack = append(v.Stack, saved.Stack...)
-	saved.Stack = nil
+	clear(saved.Stack)
+	saved.Stack = saved.Stack[:0]
 	for _, h := range saved.Handlers {
 		h.SP += uint32(base)
 		v.handlers = append(v.handlers, h)
 	}
-	saved.Handlers = nil
+	saved.Handlers = saved.Handlers[:0]
 	v.pushFrame(f)
 
 	// Push the frame onto the frame stack.
@@ -265,7 +270,7 @@ func (v *Vm) execCoroOp(f *Frame, op Op, resumable bool) execStatus {
 				proto = p.Obj
 			}
 		}
-		saved := v.saveCurrentFrame(false)
+		saved := v.saveCurrentFrame(nil, false)
 		var g Id
 		if f.Func.IsAsync {
 			obj := NewObj(proto, ObjAsyncGenerator)
@@ -341,7 +346,7 @@ func (v *Vm) execCoroOp(f *Frame, op Op, resumable bool) execStatus {
 		}
 		isBase := f.IsBase
 		result := v.coroutineResult(coIdx)
-		v.Coroutines[coIdx].Saved = v.saveCurrentFrame(true)
+		v.Coroutines[coIdx].Saved = v.saveCurrentFrame(v.Coroutines[coIdx].Saved, true)
 		v.AddReaction(p, Reaction{Kind: ReactionAwait, Coroutine: coIdx})
 
 		// A base frame exits with its promise; a nested call hands it to the caller and continues.
@@ -706,13 +711,8 @@ func (v *Vm) Drive() Res {
 		}
 
 		// Run the next queued microtask job if available.
-		if len(v.Jobs) > 0 {
-			job := v.Jobs[0]
-			v.Jobs[0] = Job{}
-			v.Jobs = v.Jobs[1:]
-			if len(v.Jobs) == 0 {
-				v.Jobs = nil
-			}
+		if v.Jobs.Len() > 0 {
+			job := v.Jobs.Pop()
 			if r := v.tick(); r.IsErr {
 				return r
 			}

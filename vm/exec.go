@@ -2489,8 +2489,13 @@ func (v *Vm) finishFrame(val Value) (Exit, bool) {
 		return Exit{}, false
 	case FrameKindAsync:
 		// Resolve the coroutine's promise, which is the call's result.
+		// Settling dropped the coroutine's last hold on the frame, so it
+		// goes back to the spare pool like a normal frame.
 		result := v.coroutineResult(f.Kind.Coroutine)
 		v.settleCoroutine(f.Kind.Coroutine, Ok(val))
+		if !f.Pinned {
+			v.spareFrames = append(v.spareFrames, f)
+		}
 		if f.IsBase {
 			return Exit{Kind: ExitReturn, Value: result}, true
 		}
@@ -2551,8 +2556,12 @@ func (v *Vm) handleThrow(e Value) (bool, Exit, Value, bool) {
 			continue
 		case FrameKindAsync:
 			// Reject the coroutine's promise and hand it to the caller instead of the exception.
+			// Settling dropped the coroutine's last hold on the frame.
 			result := v.coroutineResult(f.Kind.Coroutine)
 			v.settleCoroutine(f.Kind.Coroutine, ErrRes(e))
+			if !f.Pinned {
+				v.spareFrames = append(v.spareFrames, f)
+			}
 			if fatal {
 				if f.IsBase {
 					return false, Exit{}, e, true

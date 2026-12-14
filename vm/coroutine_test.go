@@ -128,8 +128,8 @@ func TestPromisePrimitives(t *testing.T) {
 	r2 := Reaction{Kind: ReactionResolve, Target: v.NewPromise()}
 	v.AddReaction(p, r1)
 	v.AddReaction(p, r2)
-	if len(v.Jobs) != 0 || len(pdata(t, v, p).Reactions) != 2 {
-		t.Fatalf("pending reactions must wait: jobs=%d reactions=%d", len(v.Jobs), len(pdata(t, v, p).Reactions))
+	if v.Jobs.Len() != 0 || len(pdata(t, v, p).Reactions) != 2 {
+		t.Fatalf("pending reactions must wait: jobs=%d reactions=%d", v.Jobs.Len(), len(pdata(t, v, p).Reactions))
 	}
 	if pdata(t, v, p).Handled {
 		t.Fatal("AddReaction on a pending promise does not mark it handled")
@@ -141,11 +141,11 @@ func TestPromisePrimitives(t *testing.T) {
 	if pd.Status != PromiseFulfilled || pd.Value.Num != 7 || pd.Reactions != nil {
 		t.Fatalf("resolve: status=%d value=%v reactions=%v", pd.Status, pd.Value.Num, pd.Reactions)
 	}
-	if len(v.Jobs) != 2 {
-		t.Fatalf("resolve must queue 2 jobs, got %d", len(v.Jobs))
+	if v.Jobs.Len() != 2 {
+		t.Fatalf("resolve must queue 2 jobs, got %d", v.Jobs.Len())
 	}
 	for i, want := range []Reaction{r1, r2} {
-		j := v.Jobs[i]
+		j := v.Jobs.Pending()[i]
 		if j.Kind != JobReaction || j.Reaction.Target != want.Target || j.Outcome.IsErr || j.Outcome.Value.Num != 7 {
 			t.Fatalf("job %d = %+v", i, j)
 		}
@@ -154,24 +154,24 @@ func TestPromisePrimitives(t *testing.T) {
 	// A settled promise ignores further resolution and rejection.
 	v.ResolvePromise(p, NumValue(8))
 	v.RejectPromise(p, NumValue(9))
-	if pd.Status != PromiseFulfilled || pd.Value.Num != 7 || len(v.Jobs) != 2 {
+	if pd.Status != PromiseFulfilled || pd.Value.Num != 7 || v.Jobs.Len() != 2 {
 		t.Fatal("settling twice must have no effect")
 	}
 
 	// Reacting to a fulfilled promise queues a job at once and marks it handled.
-	v.Jobs = nil
+	v.Jobs.Reset()
 	r3 := Reaction{Kind: ReactionResolve, Target: v.NewPromise()}
 	v.AddReaction(p, r3)
-	if !pd.Handled || len(v.Jobs) != 1 || v.Jobs[0].Outcome.IsErr || v.Jobs[0].Outcome.Value.Num != 7 ||
-		v.Jobs[0].Reaction.Target != r3.Target || v.Jobs[0].Kind != JobReaction {
-		t.Fatalf("reaction on a fulfilled promise: handled=%v jobs=%+v", pd.Handled, v.Jobs)
+	if !pd.Handled || v.Jobs.Len() != 1 || v.Jobs.Pending()[0].Outcome.IsErr || v.Jobs.Pending()[0].Outcome.Value.Num != 7 ||
+		v.Jobs.Pending()[0].Reaction.Target != r3.Target || v.Jobs.Pending()[0].Kind != JobReaction {
+		t.Fatalf("reaction on a fulfilled promise: handled=%v jobs=%+v", pd.Handled, v.Jobs.Pending())
 	}
 	if len(pd.Reactions) != 0 {
 		t.Fatal("a settled promise must not store reactions")
 	}
 
 	// Rejection mirrors resolution.
-	v.Jobs = nil
+	v.Jobs.Reset()
 	q := v.NewPromise()
 	v.AddReaction(q, r1)
 	reason := v.TypeError("nope")
@@ -180,27 +180,27 @@ func TestPromisePrimitives(t *testing.T) {
 	if qd.Status != PromiseRejected || !v.SameValue(qd.Value, reason) || qd.Reactions != nil {
 		t.Fatal("reject must record the reason and take the reactions")
 	}
-	if len(v.Jobs) != 1 || !v.Jobs[0].Outcome.IsErr || !v.SameValue(v.Jobs[0].Outcome.Err, reason) || v.Jobs[0].Kind != JobReaction {
-		t.Fatalf("reject must queue an error job: %+v", v.Jobs)
+	if v.Jobs.Len() != 1 || !v.Jobs.Pending()[0].Outcome.IsErr || !v.SameValue(v.Jobs.Pending()[0].Outcome.Err, reason) || v.Jobs.Pending()[0].Kind != JobReaction {
+		t.Fatalf("reject must queue an error job: %+v", v.Jobs.Pending())
 	}
 	v.RejectPromise(q, NumValue(1))
 	v.ResolvePromise(q, NumValue(2))
-	if qd.Status != PromiseRejected || !v.SameValue(qd.Value, reason) || len(v.Jobs) != 1 {
+	if qd.Status != PromiseRejected || !v.SameValue(qd.Value, reason) || v.Jobs.Len() != 1 {
 		t.Fatal("rejecting twice must have no effect")
 	}
-	v.Jobs = nil
+	v.Jobs.Reset()
 	v.AddReaction(q, r2)
-	if !qd.Handled || len(v.Jobs) != 1 || !v.Jobs[0].Outcome.IsErr || !v.SameValue(v.Jobs[0].Outcome.Err, reason) {
-		t.Fatalf("reaction on a rejected promise must queue an error job: %+v", v.Jobs)
+	if !qd.Handled || v.Jobs.Len() != 1 || !v.Jobs.Pending()[0].Outcome.IsErr || !v.SameValue(v.Jobs.Pending()[0].Outcome.Err, reason) {
+		t.Fatalf("reaction on a rejected promise must queue an error job: %+v", v.Jobs.Pending())
 	}
 
 	// Non-promise objects are ignored by every primitive.
-	v.Jobs = nil
+	v.Jobs.Reset()
 	plain := v.NewObject()
 	v.AddReaction(plain, r1)
 	v.ResolvePromise(plain, NumValue(1))
 	v.RejectPromise(plain, NumValue(1))
-	if len(v.Jobs) != 0 || v.Heap.Get(plain).Promise != nil {
+	if v.Jobs.Len() != 0 || v.Heap.Get(plain).Promise != nil {
 		t.Fatal("promise primitives must ignore non-promise objects")
 	}
 }
@@ -209,8 +209,8 @@ func TestEnqueueJobAndInbox(t *testing.T) {
 	v := NewDefault()
 	v.EnqueueJob(Job{Kind: JobThenable, Promise: 3})
 	v.EnqueueJob(Job{Kind: JobReaction, Promise: 4})
-	if len(v.Jobs) != 2 || v.Jobs[0].Promise != 3 || v.Jobs[1].Promise != 4 || v.Jobs[0].Kind != JobThenable {
-		t.Fatalf("EnqueueJob must append in order: %+v", v.Jobs)
+	if v.Jobs.Len() != 2 || v.Jobs.Pending()[0].Promise != 3 || v.Jobs.Pending()[1].Promise != 4 || v.Jobs.Pending()[0].Kind != JobThenable {
+		t.Fatalf("EnqueueJob must append in order: %+v", v.Jobs.Pending())
 	}
 	v.EnqueueInbox(5, Settlement{Value: NumValue(1)})
 	v.EnqueueInbox(6, Settlement{Err: NumValue(2), IsErr: true})
@@ -290,11 +290,11 @@ func TestReactionProgramResolveAndUnknown(t *testing.T) {
 	wantRejected(t, v, b, NumValue(2))
 
 	// Kinds runJob does not handle do nothing.
-	before := len(v.Jobs)
+	before := v.Jobs.Len()
 	if r := v.runJob(Job{Kind: JobReaction, Reaction: Reaction{Kind: ReactionComb}, Outcome: Ok(NumValue(1))}); r.IsErr || r.Value.Kind != KindUndef {
 		t.Fatal("unhandled reaction kinds must return undefined")
 	}
-	if len(v.Jobs) != before {
+	if v.Jobs.Len() != before {
 		t.Fatal("unhandled reaction kinds must not queue work")
 	}
 }
@@ -468,7 +468,7 @@ func TestDriveStopsEarly(t *testing.T) {
 	queued(v)
 	prev := Ok(NumValue(9))
 	v.Outcome = &prev
-	if r := v.Drive(); r.IsErr || len(v.Jobs) != 1 || v.Outcome.Value.Num != 9 {
+	if r := v.Drive(); r.IsErr || v.Jobs.Len() != 1 || v.Outcome.Value.Num != 9 {
 		t.Fatal("Drive must return at once when an outcome exists")
 	}
 
@@ -476,7 +476,7 @@ func TestDriveStopsEarly(t *testing.T) {
 	v = NewDefault()
 	queued(v)
 	v.Suspended = true
-	if r := v.Drive(); r.IsErr || len(v.Jobs) != 1 || v.Outcome != nil {
+	if r := v.Drive(); r.IsErr || v.Jobs.Len() != 1 || v.Outcome != nil {
 		t.Fatal("Drive must return at once when suspended")
 	}
 
@@ -484,13 +484,13 @@ func TestDriveStopsEarly(t *testing.T) {
 	v = NewDefault()
 	queued(v)
 	v.SuspendWanted = true
-	if r := v.Drive(); r.IsErr || !v.Suspended || len(v.Jobs) != 1 {
+	if r := v.Drive(); r.IsErr || !v.Suspended || v.Jobs.Len() != 1 {
 		t.Fatal("SuspendWanted must suspend the run")
 	}
 	v = NewDefault()
 	queued(v)
 	v.Host.SuspendReq = true
-	if r := v.Drive(); r.IsErr || !v.Suspended || len(v.Jobs) != 1 {
+	if r := v.Drive(); r.IsErr || !v.Suspended || v.Jobs.Len() != 1 {
 		t.Fatal("Host.SuspendReq must suspend the run")
 	}
 
@@ -498,7 +498,7 @@ func TestDriveStopsEarly(t *testing.T) {
 	v = NewDefault()
 	queued(v)
 	v.Fatal = &FatalError{Message: "dead"}
-	if r := v.Drive(); !r.IsErr || len(v.Jobs) != 1 || v.Suspended {
+	if r := v.Drive(); !r.IsErr || v.Jobs.Len() != 1 || v.Suspended {
 		t.Fatal("a fatal error must end Drive with an error")
 	}
 }
@@ -800,8 +800,8 @@ func TestAwaitSettledAndPlainValues(t *testing.T) {
 	v.ResolvePromise(p, NumValue(4))
 	result := asPromise(t, v, callFn(t, v, awaitArg(), UndefValue(), ObjValue(p)))
 	wantPending(t, v, result)
-	if len(v.Jobs) != 1 {
-		t.Fatalf("awaiting a settled promise queues one job, got %d", len(v.Jobs))
+	if v.Jobs.Len() != 1 {
+		t.Fatalf("awaiting a settled promise queues one job, got %d", v.Jobs.Len())
 	}
 	runJobs(t, v)
 	wantFulfilled(t, v, result, 5)
@@ -1798,5 +1798,41 @@ func TestDeliverAbruptAndDelegate(t *testing.T) {
 	}
 	if delegateContinue(nil, 0) != 0 {
 		t.Error("empty code stays put")
+	}
+}
+
+// TestJobQueueReusesItsArray checks the queue stays FIFO across a drain and a
+// compaction, and that enqueueing and running one job at a time allocates
+// nothing once the array exists.
+func TestJobQueueReusesItsArray(t *testing.T) {
+	// FIFO order holds while the head advances and Push compacts the prefix.
+	var q JobQueue
+	for i := range 4 {
+		q.Push(Job{Promise: Id(i)})
+	}
+	for want := range 2 {
+		if got := q.Pop().Promise; got != Id(want) {
+			t.Fatalf("pop %d: got %d", want, got)
+		}
+	}
+	for i := 4; i < 8; i++ {
+		q.Push(Job{Promise: Id(i)})
+	}
+	for want := 2; want < 8; want++ {
+		if got := q.Pop().Promise; got != Id(want) {
+			t.Fatalf("pop %d: got %d", want, got)
+		}
+	}
+	if q.Len() != 0 {
+		t.Fatalf("drained queue has %d jobs", q.Len())
+	}
+
+	// One job in, one job out reuses the first slot.
+	allocs := testing.AllocsPerRun(100, func() {
+		q.Push(Job{Promise: 1})
+		q.Pop()
+	})
+	if allocs != 0 {
+		t.Fatalf("push and pop allocate %.1f times", allocs)
 	}
 }

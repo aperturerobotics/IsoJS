@@ -188,7 +188,7 @@ type Vm struct {
 	templateObjs []Id
 
 	// Jobs is the queue of pending microtask jobs.
-	Jobs []Job
+	Jobs JobQueue
 	// Inbox is the settled host promise results waiting to be delivered.
 	Inbox []InboxEntry
 	// Coroutines is the async function coroutines, indexed by their slot.

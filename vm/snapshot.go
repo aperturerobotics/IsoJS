@@ -657,7 +657,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 	v.Stack = v.Stack[:0]
 	v.Frames = v.Frames[:0]
 	v.handlers = v.handlers[:0]
-	v.Jobs = v.Jobs[:0]
+	v.Jobs.Reset()
 
 	// Clear any fatal error and outcome and the suspension and interrupt flags,
 	// since a restored VM is idle.
