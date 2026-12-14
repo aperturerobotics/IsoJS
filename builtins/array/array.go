@@ -897,31 +897,38 @@ func aToReversed(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, erro
 }
 
 func sortItems(v *vm.VM, src []vm.Value, cmp vm.Value, method string) ([]vm.Value, error) {
-	// Partition non-undefined values, undefined values, and holes; stably sort non-undefined values.
+	// Refuse a comparator that cannot be called.
 	if !cmp.IsUndef() {
 		if err := v.RequireCallback(cmp, "Array."+method); err != nil {
 			return nil, err
 		}
 	}
-	var defined []vm.Value
+
+	// Partition the defined values into the front of one output slice sized
+	// for every element, counting the undefined values; the rest are holes.
+	out := make([]vm.Value, len(src))
 	undefCount := 0
-	holeCount := 0
+	n := 0
 	for _, el := range src {
 		if el.IsUninit() {
-			holeCount++
-		} else if el.IsUndef() {
-			undefCount++
-		} else {
-			defined = append(defined, el)
+			continue
 		}
+		if el.IsUndef() {
+			undefCount++
+			continue
+		}
+		out[n] = el
+		n++
 	}
+	defined := out[:n]
 
-	// Split the values into defined ones, undefined ones and holes.
+	// Sort the defined prefix of out in place.
 	if cmp.IsUndef() {
-		var err error
-		if defined, err = sortDefault(v, defined, method); err != nil {
+		sorted, err := sortDefault(v, defined, method)
+		if err != nil {
 			return nil, err
 		}
+		copy(defined, sorted)
 	} else {
 		// Call the comparator through a prepared frame with one reused
 		// argument buffer.
@@ -945,14 +952,12 @@ func sortItems(v *vm.VM, src []vm.Value, cmp vm.Value, method string) ([]vm.Valu
 		}
 	}
 
-	// Put the defined values first, then the undefined ones, then the holes.
-	out := make([]vm.Value, 0, len(src))
-	out = append(out, defined...)
-	for i := 0; i < undefCount; i++ {
-		out = append(out, vm.UndefVal())
+	// Follow the defined values with the undefined ones, then the holes.
+	for i := n; i < n+undefCount; i++ {
+		out[i] = vm.UndefVal()
 	}
-	for i := 0; i < holeCount; i++ {
-		out = append(out, vm.UninitVal())
+	for i := n + undefCount; i < len(out); i++ {
+		out[i] = vm.UninitVal()
 	}
 	return out, nil
 }
