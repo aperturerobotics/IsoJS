@@ -525,7 +525,9 @@ func (v *Vm) generatorDone(resume Resume, val Value) {
 
 // makeIterResult allocates an iterator result object { value, done }.
 func (v *Vm) makeIterResult(val Value, done bool) Value {
+	// Allocate the object with room for exactly its two properties.
 	id := v.NewObject()
+	v.ReserveProps(id, 2)
 	v.setObjProp(id, v.Names.Value, val)
 	v.setObjProp(id, v.Names.Done, BoolValue(done))
 	return ObjValue(id)

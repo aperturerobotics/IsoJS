@@ -396,7 +396,12 @@ func liveMatchArray(v *jsvm.Vm, sub *subject, m *Match, indices bool) jsvm.Value
 	arr := v.NewArray(items)
 
 	// Define the index, input and groups properties, returning early unless the d
-	// flag asks for indices.
+	// flag asks for indices. The list is sized for them, and indices, up front.
+	n := 3
+	if indices {
+		n++
+	}
+	v.ReserveProps(arr.Obj, n)
 	v.Define(arr.Obj, v.Atoms.Intern("index"), jsvm.NumVal(float64(m.Start())))
 	v.Define(arr.Obj, v.Atoms.Intern("input"), sub.inputVal(v))
 	v.Define(arr.Obj, v.Atoms.Intern("groups"), liveNamedGroups(v, sub, m))

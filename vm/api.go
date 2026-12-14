@@ -9,6 +9,7 @@ package vm
 import (
 	"fmt"
 	"math"
+	"slices"
 )
 
 // VM is the host-facing name of the virtual machine.
@@ -245,6 +246,13 @@ func (v *Vm) defineOwn(id Id, key Atom, val Value, flags PropFlags) {
 
 // Define creates or replaces an enumerable, writable, configurable own property.
 func (v *Vm) Define(id Id, key Atom, val Value) { v.defineOwn(id, key, val, PropDefault) }
+
+// ReserveProps grows object id's property list to hold n more properties,
+// so a built-in that defines a known set of them allocates the list once.
+func (v *Vm) ReserveProps(id Id, n int) {
+	pt := &v.Heap.Get(id).Props
+	pt.List = slices.Grow(pt.List, n)
+}
 
 // DefineHidden creates or replaces a non-enumerable own property, as built-in methods are.
 func (v *Vm) DefineHidden(id Id, key Atom, val Value) { v.defineOwn(id, key, val, PropHidden) }
