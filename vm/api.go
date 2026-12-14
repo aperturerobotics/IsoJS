@@ -684,7 +684,17 @@ func (v *Vm) RunJobs() error {
 // RunJobsUntil runs queued promise jobs, oldest first, while p is a pending
 // promise, as psychoscript's driver does: it stops at the program's outcome
 // and leaves later jobs queued. A p that is not a promise runs none.
+//
+// A fatal stop already recorded, such as a limit reached in the native call
+// that finished the program, is the run's error: a limit stop ends the run
+// even when the program finished after it.
 func (v *Vm) RunJobsUntil(p Value) error {
+	// A recorded fatal stop wins over any program outcome.
+	if v.Fatal != nil {
+		return fmt.Errorf("%s", v.Fatal.Message)
+	}
+
+	// Drain jobs until the promise settles or the queue empties.
 	if p.Kind != KindObj {
 		return nil
 	}

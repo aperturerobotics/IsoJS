@@ -49,6 +49,9 @@ func RunIsoJS(source string) string {
 		return format(&logs, "!! "+thrownKind(v, res.Err))
 	}
 	if err := v.RunJobsUntil(res.Value); err != nil {
+		if v.Fatal != nil {
+			return format(&logs, "!! "+thrownKind(v, vm.UndefValue()))
+		}
 		return format(&logs, "!! "+errorKind(err.Error()))
 	}
 
@@ -134,11 +137,19 @@ func TimeIsoJS(source string, n int) []time.Duration {
 
 // thrownKind names a thrown value: its error name, or `value` for a non-error.
 // A run the VM ended for exceeding its time limit is `timeout`, as the
-// reference runner reports TimeoutExceeded.
+// reference runner reports TimeoutExceeded, and one it ended at its live
+// object or string limit names that diagnostic kind.
 func thrownKind(v *vm.Vm, thrown vm.Value) string {
-	// Name a VM timeout first: its thrown value is not an error object.
-	if v.Fatal != nil && v.Fatal.Kind == vm.DiagnosticTimeoutExceeded {
-		return "timeout"
+	// Name a VM limit stop first: its thrown value is not an error object.
+	if v.Fatal != nil {
+		switch v.Fatal.Kind {
+		case vm.DiagnosticTimeoutExceeded:
+			return "timeout"
+		case vm.DiagnosticObjectLimitExceeded:
+			return "ObjectLimitExceeded"
+		case vm.DiagnosticStringLimitExceeded:
+			return "StringLimitExceeded"
+		}
 	}
 	if thrown.Kind != vm.KindObj {
 		return "value"

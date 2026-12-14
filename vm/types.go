@@ -39,6 +39,12 @@ const (
 	DiagnosticSliceExceeded
 	// DiagnosticStepExceeded is the kind for a run that passed Limits.MaxSteps.
 	DiagnosticStepExceeded
+	// DiagnosticObjectLimitExceeded is the kind for a run that reached
+	// MaxObjects live heap objects.
+	DiagnosticObjectLimitExceeded
+	// DiagnosticStringLimitExceeded is the kind for a run that reached
+	// MaxStrings live strings.
+	DiagnosticStringLimitExceeded
 )
 
 // Clock selects the time source used for execution timeouts.

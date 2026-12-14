@@ -261,6 +261,10 @@ func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, err
 	fn := vm.ObjValue(s.vm.Alloc(obj))
 	res := s.vm.Call(fn, vm.UndefValue(), nil)
 	if res.IsErr {
+		// A fatal stop throws no error object; report its message.
+		if f := s.vm.Fatal; f != nil {
+			return vm.UndefValue(), &JSError{Message: f.Message}
+		}
 		return vm.UndefValue(), s.extractJSError(res.Err)
 	}
 

@@ -449,10 +449,11 @@ func (v *Vm) bigVal(n *big.Int) Value {
 
 // ---------- allocation ----------
 
-// Alloc stores obj on the heap and returns its Id; past MaxObjects the run is out of memory.
+// Alloc stores obj on the heap and returns its Id; at MaxObjects the run
+// stops with DiagnosticObjectLimitExceeded.
 func (v *Vm) Alloc(obj Obj) Id {
 	if v.Heap.Len() >= MaxObjects {
-		v.OutOfMemory()
+		v.objectLimit()
 	}
 	return v.Heap.Push(obj)
 }
@@ -468,10 +469,36 @@ func (v *Vm) wantSuspend() {
 	v.SuspendWanted = true
 }
 
-// stringsFull reports out of memory when the string table is at MaxStrings live slots.
+// stringsFull stops the run with DiagnosticStringLimitExceeded when the
+// string table is at MaxStrings live slots.
 func (v *Vm) stringsFull() {
 	if v.Atoms.AtLimit(MaxStrings) {
-		v.OutOfMemory()
+		v.stringLimit()
+	}
+}
+
+// objectLimit records the live object limit's fatal error, keeping any
+// earlier one; the run ends at its next fuel check. The heap reuses no
+// slots, so every slot counts as live.
+func (v *Vm) objectLimit() {
+	if v.Fatal == nil {
+		v.Fatal = &FatalError{
+			Kind:    DiagnosticObjectLimitExceeded,
+			Message: fmt.Sprintf("Execution reached its live object limit of %d (%d live objects).", MaxObjects, v.Heap.Len()),
+		}
+		v.stopSoon()
+	}
+}
+
+// stringLimit records the live string limit's fatal error, keeping any
+// earlier one; the run ends at its next fuel check.
+func (v *Vm) stringLimit() {
+	if v.Fatal == nil {
+		v.Fatal = &FatalError{
+			Kind:    DiagnosticStringLimitExceeded,
+			Message: fmt.Sprintf("Execution reached its live string limit of %d (%d live strings).", MaxStrings, len(v.Atoms.Bufs)-v.Atoms.Freed),
+		}
+		v.stopSoon()
 	}
 }
 
