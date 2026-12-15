@@ -1054,11 +1054,6 @@ func (v *Vm) runFrames(resumable bool) bool {
 			st = v.execLoadMethod(f, op)
 		case OpGetPropThis:
 			st = v.execGetPropThis(f, op)
-		case OpSetProp:
-			val := v.pop()
-			st = v.execSetProp(f, v.pop(), val, op)
-		case OpSetPropThis:
-			st = v.execSetPropThis(f, op)
 		default:
 			st = v.execOp(f, op, resumable)
 		}
