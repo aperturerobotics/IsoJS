@@ -466,6 +466,11 @@ func (v *Vm) exoticPrimitive(val, f Value, hint Hint) (Value, error) {
 
 // ToNumber implements ECMAScript ToNumber, calling valueOf/toString on objects.
 func (v *Vm) ToNumber(val Value) (float64, error) {
+	// A number converts to itself; comparator and callback results usually are.
+	if val.Kind == KindNum {
+		return val.Num, nil
+	}
+
 	// Reduce the value to a primitive, then convert it to a number. A thrown
 	// conversion becomes a Go error.
 	prim, err := v.toPrimitive(val, HintNumber)
