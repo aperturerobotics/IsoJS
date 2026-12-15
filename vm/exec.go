@@ -1464,6 +1464,9 @@ func (v *Vm) execBinary(code OpCode, a, b Value) execStatus {
 		case OpGe:
 			v.push(BoolValue(a.Num >= b.Num))
 			return execContinue
+		case OpBitAnd, OpBitOr, OpBitXor, OpShl, OpShr, OpUShr:
+			v.push(evalNumericBinary(code, a.Num, b.Num))
+			return execContinue
 		}
 	}
 

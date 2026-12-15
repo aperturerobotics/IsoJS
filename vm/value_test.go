@@ -91,3 +91,28 @@ func TestBase64AndNumericConversions(t *testing.T) {
 		t.Fatal("ParseFloatPrefix Infinity failed")
 	}
 }
+
+func TestToInt32Wraps(t *testing.T) {
+	// ref is the spec's modulo algorithm; the int64 fast path must agree.
+	ref := func(x float64) int32 {
+		if math.IsNaN(x) || math.IsInf(x, 0) || x == 0 {
+			return 0
+		}
+		n := math.Mod(math.Trunc(x), 4294967296)
+		if n < 0 {
+			n += 4294967296
+		}
+		return int32(uint32(n))
+	}
+	ins := []float64{0, math.Copysign(0, -1), -0.5, 3.9, -3.9, 2147483647, 2147483648, -2147483649,
+		4294967295, 4294967296, -4294967297, 1e15 + 0.5, 1e18 + 1, -1e18 - 7, 9.2e18, -9.2e18,
+		9223372036854775807, -9223372036854775808, 1e19, -1e19, 1e300, math.Inf(1), math.Inf(-1), math.NaN()}
+	for i := 0; i < 2000; i++ {
+		ins = append(ins, math.Ldexp(float64(i*7919%1000)-500.25, i%70))
+	}
+	for _, in := range ins {
+		if got, want := ToInt32(in), ref(in); got != want {
+			t.Fatalf("ToInt32(%v) = %d, want %d", in, got, want)
+		}
+	}
+}

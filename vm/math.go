@@ -128,8 +128,18 @@ func FastIndex(x float64) (int, bool) {
 	return 0, false
 }
 
+// twoTo63 is 2^63, the bound of exact float64 to int64 conversion.
+const twoTo63 = 9223372036854775808.0
+
 // ToInt32 implements ECMAScript ToInt32 conversion on a float64.
 func ToInt32(x float64) int32 {
+	// Inside (-2^63, 2^63) the int64 conversion truncates toward zero and
+	// the int32 conversion keeps the low 32 bits, which is ToInt32's modulo;
+	// NaN fails both comparisons.
+	if x > -twoTo63 && x < twoTo63 {
+		return int32(int64(x))
+	}
+
 	// Zero, NaN, and infinities map to 0 per ECMAScript ToInt32.
 	if math.IsNaN(x) || math.IsInf(x, 0) || x == 0.0 {
 		return 0
