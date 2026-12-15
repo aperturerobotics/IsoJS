@@ -2056,8 +2056,18 @@ func (v *Vm) execGetProp(f *Frame, objVal Value, key Atom, icIdx int) execStatus
 		return v.execGetPrimitive(objVal, key)
 	}
 
-	// Fast array and typed-array length and monomorphic inline cache check.
+	// An ordinary object answers first from an own inline cache entry, the
+	// common record and instance read. Its own list never holds a virtual
+	// length, so the checks below cannot disagree with a hit.
 	obj := v.Heap.Get(objVal.Obj)
+	if obj.Kind == ObjOrdinary && icIdx >= 0 && icIdx < len(f.Func.ICSlots) {
+		if p := ownICHit(&f.Func.ICSlots[icIdx], obj, key); p != nil {
+			v.push(p.Value)
+			return execContinue
+		}
+	}
+
+	// Fast array and typed-array length and monomorphic inline cache check.
 	if obj.Kind == ObjArray && key == v.Names.Length {
 		v.push(NumValue(float64(v.arrayLen(obj))))
 		return execContinue
@@ -2095,6 +2105,18 @@ func (v *Vm) execGetProp(f *Frame, objVal Value, key Atom, icIdx int) execStatus
 	}
 	v.push(r.Value)
 	return execContinue
+}
+
+// ownICHit returns the property ic's own entry names on obj while obj keeps
+// the shape the entry was filled for, or nil. It is small enough to inline.
+func ownICHit(ic *ICSlot, obj *Obj, key Atom) *Prop {
+	if ic.Proto || ic.Shape == 0 || ic.Shape != obj.Props.Shape || uint(ic.Index) >= uint(len(obj.Props.List)) {
+		return nil
+	}
+	if p := &obj.Props.List[ic.Index]; p.Key == key && isCachableData(p) {
+		return p
+	}
+	return nil
 }
 
 // icHit answers a read of key on obj from ic when the slot's own shape entry
