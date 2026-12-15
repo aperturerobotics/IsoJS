@@ -480,7 +480,7 @@ func (v *Vm) defineField(id Id, key Atom, val Value) (Value, bool) {
 	// A new key on an ordinary instance follows the shared shape tree, so
 	// instances of one class share inline cache entries.
 	if !exists && v.Heap.Get(id).Kind == ObjOrdinary {
-		v.defineLiteral(id, key, val)
+		v.DefineLiteral(id, key, val)
 		return UndefValue(), true
 	}
 	v.defineOwn(id, key, val, PropDefault)

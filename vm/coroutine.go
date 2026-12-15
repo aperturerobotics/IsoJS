@@ -528,8 +528,8 @@ func (v *Vm) makeIterResult(val Value, done bool) Value {
 	// Allocate the object with room for exactly its two properties.
 	id := v.NewObject()
 	v.ReserveProps(id, 2)
-	v.defineLiteral(id, v.Names.Value, val)
-	v.defineLiteral(id, v.Names.Done, BoolValue(done))
+	v.DefineLiteral(id, v.Names.Value, val)
+	v.DefineLiteral(id, v.Names.Done, BoolValue(done))
 	return ObjValue(id)
 }
 

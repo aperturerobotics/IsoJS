@@ -193,14 +193,15 @@ func (p *parser) object() (jsvm.Value, error) {
 
 // defineMembers defines the members stacked above mark on object id in
 // order, with its property list sized for them once, and pops them. A
-// repeated key keeps its first position and takes its last value, as
-// Define does.
+// repeated key keeps its first position and takes its last value. The
+// members follow the shared shape tree, as an object literal's do, so parsed
+// records with the same keys share inline cache entries.
 func (p *parser) defineMembers(id jsvm.Id, mark int) {
 	// Define the members in order, then clear and pop them.
 	ms := p.members[mark:]
 	p.v.ReserveProps(id, len(ms))
 	for _, m := range ms {
-		p.v.Define(id, m.key, m.val)
+		p.v.DefineLiteral(id, m.key, m.val)
 	}
 	clear(ms)
 	p.members = p.members[:mark]

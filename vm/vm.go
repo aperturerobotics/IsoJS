@@ -1302,12 +1302,12 @@ func (v *Vm) accessorWrite(p *Prop, id Id, key Atom, val Value) Res {
 	return Ok(val)
 }
 
-// defineLiteral defines key on the object literal id as an enumerable,
+// DefineLiteral defines key on the object literal id as an enumerable,
 // writable, configurable data property, as CreateDataProperty does: it never
 // consults the prototype chain, so an inherited setter does not run, and a
 // repeated key replaces the earlier one. A fresh literal is ordinary and
 // extensible; any other object takes the general write.
-func (v *Vm) defineLiteral(id Id, key Atom, val Value) {
+func (v *Vm) DefineLiteral(id Id, key Atom, val Value) {
 	// Only a fresh literal's object takes the define path below.
 	obj := v.Heap.Get(id)
 	if obj.Kind != ObjOrdinary || obj.Flags&(FlagFrozen|FlagNonExtensible) != 0 {
