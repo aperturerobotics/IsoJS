@@ -442,7 +442,7 @@ func (v *Vm) putSuper(key Atom, flags uint8) (Value, bool) {
 			continue
 		}
 		if p.IsAccessor() {
-			s, ok := callableHalf(p.Setter)
+			s, ok := callableHalf(p.Setter())
 			if !ok {
 				return v.TypeError(fmt.Sprintf("Cannot set property %s, which has only a getter.", v.Atoms.Text(key))), false
 			}

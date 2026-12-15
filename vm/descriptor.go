@@ -182,8 +182,8 @@ func (v *Vm) DefineOwnProperty(id Id, key Atom, d Descriptor) error {
 	// Store the property, replacing any existing one in place.
 	p := Prop{Key: key, Value: s.Value}
 	if s.Accessor {
-		g, st := s.Get, s.Set
-		p.Value, p.Getter, p.Setter = UndefValue(), &g, &st
+		p.Value = UndefValue()
+		p.SetAccessor(&s.Get, &s.Set)
 	} else if s.Writable {
 		flags |= PropWritable
 	}

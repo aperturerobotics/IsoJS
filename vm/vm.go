@@ -1111,7 +1111,7 @@ func (v *Vm) getProp(id Id, key Atom, receiver Value) Res {
 		}
 		if p, ok := obj.Props.Get(key); ok {
 			if p.IsAccessor() {
-				if g, ok := callableHalf(p.Getter); ok {
+				if g, ok := callableHalf(p.Getter()); ok {
 					return v.Call(g, receiver, nil)
 				}
 				return Ok(UndefValue())
@@ -1281,7 +1281,7 @@ func (v *Vm) inheritedAccessorWrite(proto, id Id, key Atom, val Value) (Res, boo
 // accessorWrite calls accessor p's setter with receiver id, or refuses the
 // write when p has only a getter.
 func (v *Vm) accessorWrite(p *Prop, id Id, key Atom, val Value) Res {
-	setter, ok := callableHalf(p.Setter)
+	setter, ok := callableHalf(p.Setter())
 	if !ok {
 		// A payload slot behind the getter takes the write; this is off the
 		// path of every ordinary write, which never reaches a getter-only

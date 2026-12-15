@@ -651,17 +651,18 @@ func (v *Vm) defineAccessorHalf(id Id, key Atom, fn Value, flags uint8) {
 
 	// Start from the new property, keeping the other half of an existing accessor.
 	p := Prop{Key: key, Value: UndefValue(), Flags: attrs}
+	var get, set *Value
 	if old, ok := obj.Props.Get(key); ok && old.IsAccessor() {
-		p.Getter, p.Setter = old.Getter, old.Setter
+		get, set = old.Getter(), old.Setter()
 	}
 
 	// Store the function as the setter or the getter.
-	f := fn
 	if flags&AccessorSetter != 0 {
-		p.Setter = &f
+		set = &fn
 	} else {
-		p.Getter = &f
+		get = &fn
 	}
+	p.SetAccessor(get, set)
 
 	// Replace the existing property or append the new one, then reshape the
 	// object.

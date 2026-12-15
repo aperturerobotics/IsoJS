@@ -358,13 +358,13 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 					Value: encodeSnapVal(p.Value),
 					Flags: p.Flags,
 				}
-				if p.Getter != nil {
+				if g := p.Getter(); g != nil {
 					sp.HasGetter = true
-					sp.Getter = encodeSnapVal(*p.Getter)
+					sp.Getter = encodeSnapVal(*g)
 				}
-				if p.Setter != nil {
+				if st := p.Setter(); st != nil {
 					sp.HasSetter = true
-					sp.Setter = encodeSnapVal(*p.Setter)
+					sp.Setter = encodeSnapVal(*st)
 				}
 				so.Props[j] = sp
 			}
@@ -590,14 +590,16 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 			o.Props.Set(sp.Key, dec.val(sp.Value), sp.Flags)
 			if sp.HasGetter || sp.HasSetter {
 				if p, ok := o.Props.Get(sp.Key); ok {
+					var gv, sv *Value
 					if sp.HasGetter {
-						gv := dec.val(sp.Getter)
-						p.Getter = &gv
+						g := dec.val(sp.Getter)
+						gv = &g
 					}
 					if sp.HasSetter {
-						sv := dec.val(sp.Setter)
-						p.Setter = &sv
+						st := dec.val(sp.Setter)
+						sv = &st
 					}
+					p.SetAccessor(gv, sv)
 				}
 			}
 		}

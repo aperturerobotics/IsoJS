@@ -136,7 +136,7 @@ func (v *Vm) farElement(id Id, idx int) Value {
 		return UndefValue()
 	}
 	for cur := id; cur != NoID; cur = v.Heap.Get(cur).Proto {
-		if p, ok := v.Heap.Get(cur).Props.Get(key); ok && p.Getter == nil && p.Setter == nil {
+		if p, ok := v.Heap.Get(cur).Props.Get(key); ok && !p.IsAccessor() {
 			return p.Value
 		}
 	}
@@ -176,7 +176,7 @@ func (v *Vm) OwnFarElement(id Id, idx int) (Value, bool) {
 		return Value{}, false
 	}
 	p, ok := obj.Props.Get(key)
-	if !ok || p.Getter != nil || p.Setter != nil {
+	if !ok || p.IsAccessor() {
 		return Value{}, false
 	}
 	return p.Value, true

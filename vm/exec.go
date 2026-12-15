@@ -2381,7 +2381,7 @@ func compareStrings(code OpCode, a, b string) bool {
 
 // isDataProp reports whether p is a plain data property without accessors.
 func isDataProp(p *Prop) bool {
-	return p.Getter == nil && p.Setter == nil
+	return p.acc == nil
 }
 
 // coroutineResult returns the promise owned by coroutine c, or undefined if it has none.

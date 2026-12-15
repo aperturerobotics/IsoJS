@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unsafe"
 )
 
 func TestLiteralsAndStackOps(t *testing.T) {
@@ -802,7 +803,7 @@ func TestGetterAndSetterPropagation(t *testing.T) {
 	setterProto := v.NewObject()
 	setter := nativeFn(v, func(m *Vm, _ Value, _ []Value, _ Id) Res { return ErrRes(m.RangeError("setter")) })
 	v.Heap.Get(setterProto).Props.PushNew(k, UndefValue(), PropConfigurable)
-	v.Heap.Get(setterProto).Props.List[0].Setter = &setter
+	v.Heap.Get(setterProto).Props.List[0].SetAccessor(nil, &setter)
 	child := v.Plain(setterProto)
 	p := program([]Op{{Code: OpConst, A: 0}, {Code: OpGetProp, A: u32(int(k))}}, 0)
 	p.Consts = []Value{ObjValue(obj)}
@@ -1605,5 +1606,13 @@ func TestSharedShapeLimits(t *testing.T) {
 	v.setObjProp(arr.Obj, v.Atoms.Intern("tag"), NumValue(1))
 	if s := v.Heap.Get(arr.Obj).Props.Shape; s != 0 && s < uniqueShapes {
 		t.Fatal("only ordinary objects share shapes")
+	}
+}
+
+// TestPropSize pins Prop at 48 bytes, so a property list keeps four entries in
+// three cache lines.
+func TestPropSize(t *testing.T) {
+	if n := unsafe.Sizeof(Prop{}); n != 48 {
+		t.Fatalf("Prop is %d bytes, want 48", n)
 	}
 }

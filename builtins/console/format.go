@@ -256,7 +256,7 @@ func shownProperty(m *vm.VM, id vm.ID, key vm.Atom) (vm.Value, string) {
 // isProgramAccessor reports whether p is an accessor with a half the
 // program wrote, which display must not call.
 func isProgramAccessor(m *vm.VM, p *vm.Prop) bool {
-	return p.IsAccessor() && (programHalf(m, p.Getter) || programHalf(m, p.Setter))
+	return p.IsAccessor() && (programHalf(m, p.Getter()) || programHalf(m, p.Setter()))
 }
 
 // programHalf reports whether an accessor half is a program function.
@@ -270,8 +270,10 @@ func programHalf(m *vm.VM, h *vm.Value) bool {
 
 // accessorLabel is how display shows a program accessor, in Node's words.
 func accessorLabel(p *vm.Prop) string {
-	hasGet := p.Getter != nil && p.Getter.Kind != vm.KindUndef
-	hasSet := p.Setter != nil && p.Setter.Kind != vm.KindUndef
+	// A half holding undefined counts as absent.
+	g, s := p.Getter(), p.Setter()
+	hasGet := g != nil && g.Kind != vm.KindUndef
+	hasSet := s != nil && s.Kind != vm.KindUndef
 	switch {
 	case !hasGet:
 		return "[Setter]"

@@ -140,7 +140,7 @@ func TestVmPropertiesArraysAndAccessors(t *testing.T) {
 	}, Undef())
 	v.Heap.Get(id).Props.PushNew(kSet, UndefValue(), PropConfigurable)
 	p, _ := v.Heap.Get(id).Props.Get(kSet)
-	p.Setter = &okSetter
+	p.SetAccessor(nil, &okSetter)
 
 	// Verify setter-only read, successful setter write, and throwing setter write.
 	if got := v.getObjProp(id, kSet); !got.IsUndef() {
@@ -152,7 +152,7 @@ func TestVmPropertiesArraysAndAccessors(t *testing.T) {
 	badSetter := v.NativeFunction("set s", 1, func(m *Vm, _ Value, _ []Value, _ Id) (Value, error) {
 		return Undef(), m.ThrowTypeError("setter err")
 	}, Undef())
-	p.Setter = &badSetter
+	p.SetAccessor(nil, &badSetter)
 	if r := v.setProp(id, kSet, NumValue(1)); !r.IsErr {
 		t.Fatal("expected own setter error")
 	}
@@ -172,7 +172,7 @@ func TestVmPropertiesArraysAndAccessors(t *testing.T) {
 	kInhSet := v.Atoms.Intern("is")
 	v.Heap.Get(proto).Props.PushNew(kInhSet, UndefValue(), PropConfigurable)
 	ps, _ := v.Heap.Get(proto).Props.Get(kInhSet)
-	ps.Setter = &okSetter
+	ps.SetAccessor(nil, &okSetter)
 	if r := v.setProp(child, kInhSet, NumValue(99)); r.IsErr || lastVal != 99 {
 		t.Fatal("inherited setter failed")
 	}
