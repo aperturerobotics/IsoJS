@@ -1747,7 +1747,8 @@ func (c *bytecodeCompiler) stmtMutatesSym(st Stmt, target symID) bool {
 		if s.Handler != nil && c.stmtMutatesSym(s.Handler.Body, target) {
 			return true
 		}
-		return c.stmtMutatesSym(s.Final, target)
+		// A nil *BlockStmt would arrive as a non-nil Stmt, so test it here.
+		return s.Final != nil && c.stmtMutatesSym(s.Final, target)
 	}
 	return false
 }
