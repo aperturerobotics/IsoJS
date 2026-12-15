@@ -1378,7 +1378,9 @@ func (v *Vm) addValues(a, b Value) (Value, *Value) {
 			return UndefValue(), &errVal
 		}
 		// Text then a safe integer, as in 'k' + i, formats the integer
-		// straight after the text: one allocation instead of two.
+		// straight after the text: one allocation instead of two. Stored
+		// text is already paired and digits are ASCII, so the result skips
+		// the pairMarks scan.
 		if a.Kind == KindStr && b.Kind == KindNum && b.Num == math.Trunc(b.Num) && math.Abs(b.Num) <= MaxSafeInteger {
 			var buf [24]byte
 			digits := strconv.AppendInt(buf[:0], int64(b.Num), 10)
@@ -1387,7 +1389,7 @@ func (v *Vm) addValues(a, b Value) (Value, *Value) {
 			out.Grow(len(text) + len(digits))
 			out.WriteString(text)
 			out.Write(digits)
-			return v.StrVal(out.String()), nil
+			return v.pairedStringVal(out.String()), nil
 		}
 		sa, errA := v.toStringText(a)
 		if errA != nil {

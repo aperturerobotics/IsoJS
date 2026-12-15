@@ -599,11 +599,17 @@ func (v *Vm) StrVal(s string) Value {
 
 // StringVal allocates a string value with text s, charging the heap meter.
 func (v *Vm) StringVal(s string) Value {
+	return v.pairedStringVal(pairMarks(s))
+}
+
+// pairedStringVal is StringVal for text that needs no pairMarks pass; see
+// Strings.allocPaired.
+func (v *Vm) pairedStringVal(s string) Value {
 	if v.Atoms.Len() >= MaxStrings {
 		v.stringsFull()
 	}
 	v.chargeHeap(2 * uint64(len(s)))
-	return StrValue(v.Atoms.Alloc(s))
+	return StrValue(v.Atoms.allocPaired(s))
 }
 
 // StringOfStr allocates a string value copying borrowed text s.

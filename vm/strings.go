@@ -12,8 +12,13 @@ import (
 const LoneSurrogateMark = '\U0010FFFF'
 
 // HasMark reports whether s contains the lone-surrogate sentinel U+10FFFF.
+//
+// It looks for the mark's lead byte 0xF4 first, which only code points from
+// U+100000 up start with, so text without one takes a single IndexByte scan
+// instead of a rune search.
 func HasMark(s string) bool {
-	return strings.ContainsRune(s, LoneSurrogateMark)
+	i := strings.IndexByte(s, 0xF4)
+	return i >= 0 && strings.Contains(s[i:], string(LoneSurrogateMark))
 }
 
 // UnitsOf decodes a string that may contain U+10FFFF lone-surrogate markers
@@ -160,7 +165,13 @@ func (st *Strings) Lookup(s string) (Atom, bool) {
 
 // Alloc allocates a new string buffer for s and returns its StrID.
 func (st *Strings) Alloc(s string) StrID {
-	s = pairMarks(s)
+	return st.allocPaired(pairMarks(s))
+}
+
+// allocPaired allocates a string buffer for s, which the caller has already
+// passed through pairMarks or built so it needs none, such as stored text
+// followed by ASCII.
+func (st *Strings) allocPaired(s string) StrID {
 	return st.push(StrEntry{Text: s, ByteLen: len(s)})
 }
 
@@ -204,7 +215,7 @@ func (st *Strings) ConcatPair(a, b StrID) StrID {
 	// Join short flat strings eagerly, and otherwise record a rope node.
 	total := la + lb
 	if !ea.IsRope && !eb.IsRope && total <= 32 {
-		return st.Alloc(pairMarks(ea.Text + eb.Text))
+		return st.allocPaired(pairMarks(ea.Text + eb.Text))
 	}
 	return st.push(StrEntry{Left: a, Right: b, ByteLen: total, IsRope: true})
 }
