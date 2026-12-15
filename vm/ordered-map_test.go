@@ -1,0 +1,88 @@
+package vm
+
+import (
+	"math/rand/v2"
+	"slices"
+	"strconv"
+	"testing"
+)
+
+// TestOrderedMapModel drives OrderedMap with random sets, deletes, clears and
+// compactions over mixed key kinds and checks lookups and insertion order
+// against a slice model after every step. Keys reappear after deletion so
+// probes must pass over tombstones, and the key space is wide enough for the
+// index to grow several times.
+func TestOrderedMapModel(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	keyOf := func(n int) MapKey {
+		switch n % 3 {
+		case 0:
+			return MapKey{Kind: KindStr, Big: "k" + strconv.Itoa(n)}
+		case 1:
+			return MapKey{Kind: KindNum, Bits: uint64(n) << 52}
+		default:
+			return MapKey{Kind: KindObj, Bits: uint64(n)}
+		}
+	}
+
+	// The model holds live keys in insertion order with their values.
+	type kv struct {
+		k MapKey
+		v float64
+	}
+	var model []kv
+	var m OrderedMap
+	for step := range 20000 {
+		// Pick an operation, weighted toward sets and deletes.
+		k := keyOf(rng.IntN(600))
+		at := slices.IndexFunc(model, func(e kv) bool { return e.k == k })
+		switch op := rng.IntN(100); {
+		case op < 55:
+			v := float64(step)
+			m.Set(k, NumValue(v), NumValue(v))
+			if at >= 0 {
+				model[at].v = v
+			} else {
+				model = append(model, kv{k, v})
+			}
+		case op < 97:
+			if got := m.Delete(k); got != (at >= 0) {
+				t.Fatalf("step %d: Delete(%v) = %v, want %v", step, k, got, at >= 0)
+			}
+			if at >= 0 {
+				model = slices.Delete(model, at, at+1)
+			}
+		case op < 98:
+			m.Clear()
+			model = model[:0]
+		default:
+			m.Compact()
+		}
+
+		// Check the size, one lookup, and on some steps the full order.
+		if m.Len() != len(model) {
+			t.Fatalf("step %d: Len = %d, want %d", step, m.Len(), len(model))
+		}
+		probe := keyOf(rng.IntN(600))
+		pi := slices.IndexFunc(model, func(e kv) bool { return e.k == probe })
+		v, ok := m.Get(probe)
+		if ok != (pi >= 0) || (ok && v.Num != model[pi].v) {
+			t.Fatalf("step %d: Get(%v) = %v, %v; want present %v", step, probe, v, ok, pi >= 0)
+		}
+		if step%97 == 0 {
+			var pos int
+			for i := 0; ; i++ {
+				_, val, ok := m.NextEntry(&pos)
+				if !ok {
+					if i != len(model) {
+						t.Fatalf("step %d: iteration ended at %d of %d", step, i, len(model))
+					}
+					break
+				}
+				if val.Num != model[i].v {
+					t.Fatalf("step %d: entry %d = %v, want %v", step, i, val.Num, model[i].v)
+				}
+			}
+		}
+	}
+}

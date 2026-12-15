@@ -1,19 +1,61 @@
 package vm
 
+import (
+	"hash/maphash"
+	"math/bits"
+)
+
 // OrderedMap preserves insertion order with O(1) lookup, insertion, and deletion.
 // The zero value is an empty map ready to use.
+//
+// The index is an open addressing table with linear probing over positions in
+// entries. Each entry keeps its key's hash, so a set hashes the key once, finds
+// the key or the free slot in one probe sequence, and growing the table
+// reinserts stored hashes without rehashing any key. The table holds a slot
+// for every entry pushed since it was last built, deleted or not, and stays at
+// most half full; a deleted entry keeps its slot so later probes pass over it.
 type OrderedMap struct {
 	// entries is the entries in insertion order, including deleted ones.
 	// Chunked storage keeps a growing map from copying every entry.
 	entries chunkList[MapEntry]
-	// strs is the position in entries of each string key, by its text. String
-	// keys dominate real maps, and a map keyed by string takes Go's fast
-	// string hash instead of hashing the whole MapKey struct.
-	strs map[string]int
-	// index is the position in entries of each key of any other kind.
-	index map[MapKey]int
+	// slots is the index; its length is zero or a power of two.
+	slots []mapSlot
 	// Live is the number of entries that are not deleted.
 	Live int
+}
+
+// mapSlot is one index slot: a key's hash and its position in entries plus
+// one, where zero marks an empty slot.
+type mapSlot struct {
+	hash uint32
+	pos  uint32
+}
+
+// mapSeed seeds the string key hash for the process.
+var mapSeed = maphash.MakeSeed()
+
+// hashMapKey hashes key: string text through the runtime's string hash, and
+// the numeric payload through a 64 bit finalizer so that float bit patterns,
+// whose low bits are often zero, spread over the low bits the table indexes by.
+func hashMapKey(key MapKey) uint32 {
+	// String keys carry their text in Big; hash it directly.
+	if key.Kind == KindStr {
+		return uint32(maphash.String(mapSeed, key.Big))
+	}
+
+	// Combine the kind, the payload and any BigInt text into one word.
+	h := key.Bits ^ uint64(key.Kind)<<56
+	if key.Big != "" {
+		h ^= maphash.String(mapSeed, key.Big)
+	}
+
+	// Mix every input bit into the low bits with the murmur3 finalizer.
+	h ^= h >> 33
+	h *= 0xff51afd7ed558ccd
+	h ^= h >> 33
+	h *= 0xc4ceb9fe1a85ec53
+	h ^= h >> 33
+	return uint32(h)
 }
 
 // NewOrderedMap allocates an empty OrderedMap.
@@ -21,34 +63,57 @@ func NewOrderedMap() *OrderedMap {
 	return &OrderedMap{}
 }
 
-// find returns the position in entries of key.
-func (m *OrderedMap) find(key MapKey) (int, bool) {
-	if key.Kind == KindStr {
-		idx, ok := m.strs[key.Big]
-		return idx, ok
+// find returns the position in entries of the live entry for key, whose hash
+// is h, or else the index of the empty slot where key would go. With no table
+// yet it reports slot -1.
+func (m *OrderedMap) find(key MapKey, h uint32) (pos, slot int, ok bool) {
+	if len(m.slots) == 0 {
+		return 0, -1, false
 	}
-	idx, ok := m.index[key]
-	return idx, ok
+	mask := len(m.slots) - 1
+	for i := int(h) & mask; ; i = (i + 1) & mask {
+		s := m.slots[i]
+		if s.pos == 0 {
+			return 0, i, false
+		}
+		if s.hash == h {
+			if e := m.entries.At(int(s.pos - 1)); !e.Deleted && e.MapKey == key {
+				return int(s.pos - 1), i, true
+			}
+		}
+	}
 }
 
-// place records the position in entries of key.
-func (m *OrderedMap) place(key MapKey, idx int) {
-	if key.Kind == KindStr {
-		if m.strs == nil {
-			m.strs = make(map[string]int)
+// rebuild sizes the table for one more entry than entries holds and
+// reinserts every live entry from its stored hash.
+func (m *OrderedMap) rebuild() {
+	// Size the table to a power of two at least twice the entries.
+	n := max(8, 2*(m.entries.Len()+1))
+	size := 1 << bits.Len(uint(n-1))
+	if len(m.slots) == size {
+		clear(m.slots)
+	} else {
+		m.slots = make([]mapSlot, size)
+	}
+
+	// Reinsert live entries; deleted ones need no slot once the table is new.
+	mask := size - 1
+	for p := range m.entries.Len() {
+		e := m.entries.At(p)
+		if e.Deleted {
+			continue
 		}
-		m.strs[key.Big] = idx
-		return
+		i := int(e.hash) & mask
+		for m.slots[i].pos != 0 {
+			i = (i + 1) & mask
+		}
+		m.slots[i] = mapSlot{hash: e.hash, pos: uint32(p + 1)}
 	}
-	if m.index == nil {
-		m.index = make(map[MapKey]int)
-	}
-	m.index[key] = idx
 }
 
 // Get returns the value for key if present.
 func (m *OrderedMap) Get(key MapKey) (Value, bool) {
-	if idx, ok := m.find(key); ok {
+	if idx, _, ok := m.find(key, hashMapKey(key)); ok {
 		return m.entries.At(idx).Val, true
 	}
 	return UndefValue(), false
@@ -56,18 +121,27 @@ func (m *OrderedMap) Get(key MapKey) (Value, bool) {
 
 // Has reports whether key is present.
 func (m *OrderedMap) Has(key MapKey) bool {
-	_, ok := m.find(key)
+	_, _, ok := m.find(key, hashMapKey(key))
 	return ok
 }
 
 // Set inserts or updates key with entryKey and val.
 func (m *OrderedMap) Set(key MapKey, entryKey Value, val Value) {
 	// Update existing entry in place to preserve insertion order.
-	if idx, ok := m.find(key); ok {
+	h := hashMapKey(key)
+	idx, slot, ok := m.find(key, h)
+	if ok {
 		m.entries.At(idx).Val = val
 		return
 	}
-	m.place(key, m.entries.Push(MapEntry{MapKey: key, Key: entryKey, Val: val}))
+
+	// Grow the table first when the new entry would fill more than half.
+	if 2*(m.entries.Len()+1) > len(m.slots) {
+		m.rebuild()
+		_, slot, _ = m.find(key, h)
+	}
+	pos := m.entries.Push(MapEntry{MapKey: key, Key: entryKey, Val: val, hash: h})
+	m.slots[slot] = mapSlot{hash: h, pos: uint32(pos + 1)}
 	m.Live++
 }
 
@@ -91,18 +165,14 @@ func (m *OrderedMap) NextEntry(pos *int) (key, val Value, ok bool) {
 
 // Delete removes key if present, returning whether it existed.
 func (m *OrderedMap) Delete(key MapKey) bool {
-	// Look up the slot and drop it from the index if present.
-	idx, ok := m.find(key)
+	// Look up the entry.
+	idx, _, ok := m.find(key, hashMapKey(key))
 	if !ok {
 		return false
 	}
-	if key.Kind == KindStr {
-		delete(m.strs, key.Big)
-	} else {
-		delete(m.index, key)
-	}
 
-	// Leave a tombstone so iteration cursors keep their positions.
+	// Leave a tombstone so iteration cursors keep their positions; its slot
+	// stays so probes for other keys pass over it.
 	e := m.entries.At(idx)
 	e.Deleted = true
 	e.Key = UndefValue()
@@ -114,8 +184,7 @@ func (m *OrderedMap) Delete(key MapKey) bool {
 // Clear removes all entries.
 func (m *OrderedMap) Clear() {
 	m.entries.Reset()
-	clear(m.strs)
-	clear(m.index)
+	clear(m.slots)
 	m.Live = 0
 }
 
@@ -149,14 +218,13 @@ func (m *OrderedMap) Compact() {
 		return
 	}
 
-	// Rebuild dense entries and refresh the index map.
+	// Rebuild dense entries, then the index over them.
 	old := m.entries
 	m.entries.Reset()
-	clear(m.strs)
-	clear(m.index)
 	for i := range n {
 		if e := old.At(i); !e.Deleted {
-			m.place(e.MapKey, m.entries.Push(*e))
+			m.entries.Push(*e)
 		}
 	}
+	m.rebuild()
 }

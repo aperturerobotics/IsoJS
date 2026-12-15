@@ -10,4 +10,7 @@ type MapEntry struct {
 	Val Value
 	// Deleted marks an entry that was removed but still holds its slot.
 	Deleted bool
+	// hash is MapKey's hash, kept so the owning OrderedMap grows its index
+	// without rehashing keys.
+	hash uint32
 }
