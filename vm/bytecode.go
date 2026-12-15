@@ -235,6 +235,7 @@ const (
 	// OpGetPropLocal pushes property atom B of local A, using inline cache slot C.
 	OpGetPropLocal
 	// OpSetProp writes property atom A, using inline-cache slot B: obj v -> v.
+	// C=1 drops the value.
 	OpSetProp
 	// OpDelProp deletes property atom A.
 	OpDelProp
@@ -434,6 +435,10 @@ const (
 	// OpGetPropThis pushes property atom A of the this binding, using inline
 	// cache slot B; a derived constructor's uninitialized this throws.
 	OpGetPropThis
+	// OpSetPropThis writes the top to property atom A of the this binding
+	// through inline cache slot B, reading this after the value: v -> v.
+	// C=1 drops the value; an uninitialized this throws.
+	OpSetPropThis
 )
 
 // Op represents a single decoded bytecode instruction.

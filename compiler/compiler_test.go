@@ -995,10 +995,22 @@ func TestUnaryOperators(t *testing.T) {
 
 func TestUpdateExpressions(t *testing.T) {
 	// Prefix and postfix increments on members.
-	_, _, f := compileF(t, "function f(o, k) { o.x++; --o[k]; ++o.y; o[k]--; }")
+	_, _, f := compileF(t, "function f(o, k) { return [o.x++, --o[k], ++o.y, o[k]--]; }")
 	requireOps(t, f, "member update", OpInc, OpDec, OpToNumeric, OpSetProp, OpSetElem)
 	if countOp(f, OpToNumeric) != 2 {
 		t.Fatalf("only postfix updates emit ToNumeric, got %d", countOp(f, OpToNumeric))
+	}
+	// A discarded postfix update compiles as prefix, and a static store to
+	// this reads this after the value through OpSetPropThis, dropping it.
+	_, _, f = compileF(t, "function f(o) { o.x++; this.z--; }")
+	if countOp(f, OpToNumeric) != 0 || countOp(f, OpThis) != 0 {
+		t.Fatalf("statement updates keep no old value: %+v", f.Code)
+	}
+	requireOps(t, f, "statement update", OpInc, OpDec, OpSetProp, OpSetPropThis)
+	for _, op := range f.Code {
+		if (op.Code == OpSetProp || op.Code == OpSetPropThis) && op.C != 1 {
+			t.Fatalf("statement store keeps its value: %+v", op)
+		}
 	}
 	if _, err := Compile("function f() { 1++; }", false, NewStrings()); err == nil {
 		t.Fatalf("expected invalid update target error")

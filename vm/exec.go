@@ -1054,6 +1054,11 @@ func (v *Vm) runFrames(resumable bool) bool {
 			st = v.execLoadMethod(f, op)
 		case OpGetPropThis:
 			st = v.execGetPropThis(f, op)
+		case OpSetProp:
+			val := v.pop()
+			st = v.execSetProp(f, v.pop(), val, op)
+		case OpSetPropThis:
+			st = v.execSetPropThis(f, op)
 		default:
 			st = v.execOp(f, op, resumable)
 		}
@@ -1236,7 +1241,7 @@ func (v *Vm) execOp(f *Frame, op Op, resumable bool) execStatus {
 		return v.execJumpOp(f, op, resumable)
 
 	// Objects, arrays, properties, and strings.
-	case OpNewObject, OpNewArray, OpArrayPush, OpGetProp, OpGetPropLocal, OpLoadMethod, OpGetPropThis, OpSetProp,
+	case OpNewObject, OpNewArray, OpArrayPush, OpGetProp, OpGetPropLocal, OpLoadMethod, OpGetPropThis, OpSetProp, OpSetPropThis,
 		OpDelProp, OpGetElem, OpSetElem, OpSetElemDrop, OpDelElem, OpDefineField,
 		OpDefineElem, OpDefineMethod, OpConcat, OpTemplate:
 		return v.execObjOp(f, op)
@@ -1913,17 +1918,9 @@ func (v *Vm) execObjOp(f *Frame, op Op) execStatus {
 		return v.execGetProp(f, objVal, Atom(op.B), int(op.C))
 	case OpSetProp:
 		val := v.pop()
-		objVal := v.pop()
-		if objVal.Kind != KindObj {
-			return v.throwOp(v.primitiveWriteError(objVal, Atom(op.A)))
-		}
-		if e := v.checkAssignment(objVal.Obj, Atom(op.A), val); e != nil {
-			return v.throwOp(*e)
-		}
-		if r := v.setProp(objVal.Obj, Atom(op.A), val); r.IsErr {
-			return v.throwOp(r.Err)
-		}
-		v.push(val)
+		return v.execSetProp(f, v.pop(), val, op)
+	case OpSetPropThis:
+		return v.execSetPropThis(f, op)
 	case OpDelProp:
 		objVal := v.pop()
 		if objVal.Kind != KindObj {
@@ -2030,6 +2027,70 @@ func (v *Vm) execGetPropThis(f *Frame, op Op) execStatus {
 		return v.throwOp(v.ReferenceError(thisBeforeSuper))
 	}
 	return v.execGetProp(f, this, Atom(op.A), int(op.B))
+}
+
+// execSetPropThis runs OpSetPropThis: it writes the top to property A of the
+// this binding, as OpThis then OpSetProp would after the value.
+func (v *Vm) execSetPropThis(f *Frame, op Op) execStatus {
+	// A derived constructor's this is uninitialized until super() binds it.
+	this := v.Stack[f.Base+1]
+	if this.Kind == KindUninit {
+		return v.throwOp(v.ReferenceError(thisBeforeSuper))
+	}
+	return v.execSetProp(f, this, v.pop(), op)
+}
+
+// execSetProp runs a static member write objVal.A = val through inline cache
+// slot op.B, pushing val unless op.C is 1.
+//
+// An own cache entry that still names a writable data property of an
+// unfrozen ordinary object is the whole of setProp's work for that write:
+// no promise, typed array, array or function rule applies to an ordinary
+// object, and an own data property answers before any inherited accessor.
+// The circularity check runs as checkAssignment's would, without its
+// accessor exemption, which an own data property never takes.
+func (v *Vm) execSetProp(f *Frame, objVal, val Value, op Op) execStatus {
+	// A primitive refuses the write; an ordinary object tries its own entry.
+	key, icIdx := Atom(op.A), int(op.B)
+	if objVal.Kind != KindObj {
+		return v.throwOp(v.primitiveWriteError(objVal, key))
+	}
+	obj := v.Heap.Get(objVal.Obj)
+	if obj.Kind == ObjOrdinary && obj.Flags&FlagFrozen == 0 && icIdx < len(f.Func.ICSlots) {
+		if p := ownICHit(&f.Func.ICSlots[icIdx], obj, key); p != nil && p.Flags&PropWritable != 0 {
+			if val.Kind == KindObj {
+				if e := v.rejectCircular(objVal.Obj, val, "Object assignment result"); e != nil {
+					return v.throwOp(*e)
+				}
+				v.Heap.Get(val.Obj).Contained = true
+			}
+			p.Value = val
+			if op.C == 0 {
+				v.push(val)
+			}
+			return execContinue
+		}
+	}
+
+	// The general write, then an own entry for the next one when the write
+	// left key as a writable data property of an ordinary object.
+	if e := v.checkAssignment(objVal.Obj, key, val); e != nil {
+		return v.throwOp(*e)
+	}
+	if r := v.setProp(objVal.Obj, key, val); r.IsErr {
+		return v.throwOp(r.Err)
+	}
+	if obj = v.Heap.Get(objVal.Obj); obj.Kind == ObjOrdinary && obj.Props.Shape != 0 && icIdx < len(f.Func.ICSlots) {
+		if i := obj.Props.Find(key); i >= 0 {
+			if p := &obj.Props.List[i]; isCachableData(p) && p.Flags&PropWritable != 0 {
+				f.Func.ICSlots[icIdx] = ICSlot{Shape: obj.Props.Shape, Index: int32(i)}
+			}
+		}
+	}
+	if op.C == 0 {
+		v.push(val)
+	}
+	return execContinue
 }
 
 // execLoadMethod runs OpLoadMethod: it reads method A of the top through

@@ -392,6 +392,12 @@ func (c *bytecodeCompiler) emit(op Op) int {
 			}
 		}
 
+		// SetProp/SetPropThis + Pop -> the same store with C=1, dropping the value.
+		if op.Code == OpPop && (prev.Code == OpSetProp || prev.Code == OpSetPropThis) && prev.C == 0 {
+			f.code[lastIdx].C = 1
+			return lastIdx
+		}
+
 		// Dup + SetLocal(l) + Pop -> SetLocal(l): an assignment whose value is
 		// discarded stores the top directly. The barrier check keeps every jump
 		// target outside the rewritten pair.
@@ -732,18 +738,28 @@ func (c *bytecodeCompiler) emitGetSym(sid symID) {
 // non-arrow function is a derived constructor, its this binding, checked
 // against use before super().
 func (c *bytecodeCompiler) emitThis() {
+	if sym, ok := c.thisBinding(); ok {
+		c.emitGetSym(sym)
+		return
+	}
+	c.emit(Op{Code: OpThis})
+}
+
+// thisBinding returns the symbol holding this when the nearest non-arrow
+// function keeps it in a binding; otherwise this is the frame's own slot,
+// which OpThis, OpGetPropThis and OpSetPropThis read.
+func (c *bytecodeCompiler) thisBinding() (symID, bool) {
 	for i := len(c.fns) - 1; i >= 0; i-- {
 		f := c.fns[i]
 		if f.isArrow {
 			continue
 		}
 		if f.hasThis {
-			c.emitGetSym(f.thisSym)
-			return
+			return f.thisSym, true
 		}
 		break
 	}
-	c.emit(Op{Code: OpThis})
+	return 0, false
 }
 
 func (c *bytecodeCompiler) emitSetSym(sid symID, isInit bool) {
@@ -1398,6 +1414,11 @@ func (c *bytecodeCompiler) compileExprStmt(e Expr) *CompileError {
 				}
 			}
 		}
+		if err := c.compileUpdateAs(u, true); err != nil {
+			return err
+		}
+		c.emit(Op{Code: OpPop})
+		return nil
 	}
 	if a, ok := e.(*AssignExpr); ok && a.Op == "=" {
 		if id, ok := unwrapParens(a.Left).(*IdentExpr); ok {
@@ -2749,6 +2770,15 @@ func (c *bytecodeCompiler) assignTargetAt(target Expr) *CompileError {
 		return nil
 	case *MemberExpr:
 		c.pos = t.Sp.Start
+		// A static store to the frame's this reads this after the value,
+		// so the value needs no temporary.
+		if _, isThis := unwrapParens(t.Object).(*ThisExpr); isThis && !t.Computed {
+			if _, bound := c.thisBinding(); !bound {
+				id := t.Property.(*IdentExpr)
+				c.emitMember(Op{Code: OpSetPropThis, A: uint32(c.atom(id.Name))}, t.Object, nil)
+				return nil
+			}
+		}
 		valSlot := c.newLocal()
 		c.emit(Op{Code: OpSetLocal, A: valSlot})
 		if _, isSuper := unwrapParens(t.Object).(*SuperExpr); isSuper {
@@ -3277,7 +3307,15 @@ func (c *bytecodeCompiler) compileUnary(u *UnaryExpr) *CompileError {
 }
 
 func (c *bytecodeCompiler) compileUpdate(u *UpdateExpr) *CompileError {
-	// Emit prefix or postfix ++/-- on identifiers and member expressions.
+	return c.compileUpdateAs(u, u.Prefix)
+}
+
+// compileUpdateAs emits ++/-- on an identifier or member expression in its
+// prefix or postfix form. A statement whose value is discarded uses the
+// prefix form for either: OpInc and OpDec convert the operand exactly as
+// OpToNumeric does, and only the yielded value differs.
+func (c *bytecodeCompiler) compileUpdateAs(u *UpdateExpr, prefix bool) *CompileError {
+	// Reject an invalid target before emitting anything.
 	if err := CheckAssignmentAt(u.Arg, u.Sp.Start); err != nil {
 		return err
 	}
@@ -3292,7 +3330,7 @@ func (c *bytecodeCompiler) compileUpdate(u *UpdateExpr) *CompileError {
 	if err := c.compileExpr(u.Arg); err != nil {
 		return err
 	}
-	if u.Prefix {
+	if prefix {
 		c.emit(Op{Code: op})
 		return c.assignTarget(u.Arg)
 	}

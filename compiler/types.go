@@ -362,6 +362,7 @@ const (
 	// OpGetPropW pops a value and pushes its property named by atom A, without an inline cache slot.
 	OpGetPropW
 	// OpSetProp writes property atom A, using inline-cache slot B: obj v -> v.
+	// C=1 drops the value, as a statement-position store followed by OpPop.
 	OpSetProp
 	// OpDelProp deletes property atom A.
 	OpDelProp
@@ -667,6 +668,10 @@ const (
 	// OpGetPropThis pushes property atom A of the this binding, using inline
 	// cache slot B; it fuses OpThis and OpGetProp.
 	OpGetPropThis
+	// OpSetPropThis writes the top to property atom A of the this binding,
+	// using inline cache slot B: v -> v. It reads this after the value, as
+	// OpThis between the value and OpSetProp would. C=1 drops the value.
+	OpSetPropThis
 )
 
 // Flags of OpDefineAccessor and OpDefineAccessorElem: AccessorSetter defines
@@ -718,7 +723,7 @@ func AssignICSlots(code []Op) uint32 {
 	var next uint32
 	for i := range code {
 		switch code[i].Code {
-		case OpGetProp, OpGetPropW, OpSetProp, OpGetMethod, OpGetPropThis:
+		case OpGetProp, OpGetPropW, OpSetProp, OpGetMethod, OpGetPropThis, OpSetPropThis:
 			code[i].B = next
 			next++
 		case OpGetPropLocal:
