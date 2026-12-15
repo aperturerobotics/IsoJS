@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"math"
 	"math/rand/v2"
 	"slices"
 	"strconv"
@@ -24,6 +25,18 @@ func TestOrderedMapModel(t *testing.T) {
 			return MapKey{Kind: KindObj, Bits: uint64(n)}
 		}
 	}
+	// entryKeyOf is a key value whose MapKey is k, as Set requires; a
+	// string's id is arbitrary because entries match strings by text.
+	entryKeyOf := func(k MapKey) Value {
+		switch k.Kind {
+		case KindStr:
+			return Value{Kind: KindStr, Str: StrID(len(k.Big))}
+		case KindNum:
+			return NumValue(math.Float64frombits(k.Bits))
+		default:
+			return Value{Kind: KindObj, Obj: Id(k.Bits)}
+		}
+	}
 
 	// The model holds live keys in insertion order with their values.
 	type kv struct {
@@ -39,7 +52,7 @@ func TestOrderedMapModel(t *testing.T) {
 		switch op := rng.IntN(100); {
 		case op < 55:
 			v := float64(step)
-			m.Set(k, NumValue(v), NumValue(v))
+			m.Set(k, entryKeyOf(k), NumValue(v))
 			if at >= 0 {
 				model[at].v = v
 			} else {

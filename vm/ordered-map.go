@@ -77,7 +77,7 @@ func (m *OrderedMap) find(key MapKey, h uint32) (pos, slot int, ok bool) {
 			return 0, i, false
 		}
 		if s.hash == h {
-			if e := m.entries.At(int(s.pos - 1)); !e.Deleted && e.MapKey == key {
+			if e := m.entries.At(int(s.pos - 1)); !e.Deleted && e.matches(key) {
 				return int(s.pos - 1), i, true
 			}
 		}
@@ -125,7 +125,8 @@ func (m *OrderedMap) Has(key MapKey) bool {
 	return ok
 }
 
-// Set inserts or updates key with entryKey and val.
+// Set inserts or updates key with entryKey and val. key must be the MapKey of
+// entryKey, as Vm.MapKey derives it.
 func (m *OrderedMap) Set(key MapKey, entryKey Value, val Value) {
 	// Update existing entry in place to preserve insertion order.
 	h := hashMapKey(key)
@@ -140,7 +141,7 @@ func (m *OrderedMap) Set(key MapKey, entryKey Value, val Value) {
 		m.rebuild()
 		_, slot, _ = m.find(key, h)
 	}
-	pos := m.entries.Push(MapEntry{MapKey: key, Key: entryKey, Val: val, hash: h})
+	pos := m.entries.Push(MapEntry{Key: entryKey, Val: val, text: key.Big, hash: h})
 	m.slots[slot] = mapSlot{hash: h, pos: uint32(pos + 1)}
 	m.Live++
 }
