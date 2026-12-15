@@ -241,6 +241,8 @@ const (
 	ArithLt
 	// ArithLe is the less-than-or-equal comparison.
 	ArithLe
+	// ArithMod is the remainder.
+	ArithMod
 )
 
 // IsComparison reports whether a is a relational comparison.
@@ -263,6 +265,8 @@ func ArithOf(op OpCode) (Arith, bool) {
 		return ArithLt, true
 	case OpLe:
 		return ArithLe, true
+	case OpMod:
+		return ArithMod, true
 	default:
 		return ArithNone, false
 	}
@@ -657,6 +661,8 @@ const (
 	OpDelegateResult
 	// OpAwait awaits the top.
 	OpAwait
+	// OpTeeLocal stores the top into local A, keeping it.
+	OpTeeLocal
 )
 
 // Flags of OpDefineAccessor and OpDefineAccessorElem: AccessorSetter defines
@@ -761,6 +767,8 @@ func ArithOp(code *[]Op, kind Arith, imm *int32) int {
 		op = OpLt
 	case ArithLe:
 		op = OpLe
+	case ArithMod:
+		op = OpMod
 	default:
 		op = OpNop
 	}
@@ -812,7 +820,7 @@ func CopyProps(code *[]Op) int {
 // DataOperand returns the primary data operand of an instruction, if any.
 func DataOperand(op Op) (uint32, bool) {
 	switch op.Code {
-	case OpConst, OpGetLocal, OpGetLocalChk, OpSetLocal, OpLocalStore,
+	case OpConst, OpGetLocal, OpGetLocalChk, OpSetLocal, OpTeeLocal, OpLocalStore,
 		OpGetCell, OpGetCellChk, OpSetCell, OpGetUpval, OpGetUpvalChk, OpSetUpval,
 		OpGetGlobal, OpTypeofGlobal, OpClosure, OpGetProp, OpSetProp, OpDelProp,
 		OpCall, OpNew, OpNewArray, OpTemplate, OpRegExp:

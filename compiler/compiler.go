@@ -331,6 +331,13 @@ func (c *bytecodeCompiler) emit(op Op) int {
 			}
 		}
 
+		// SetLocal(l) + GetLocal(l) -> TeeLocal(l): store and keep the value
+		// instead of popping and reloading it.
+		if prev.Code == OpSetLocal && op.Code == OpGetLocal && prev.A == op.A {
+			f.code[lastIdx].Code = OpTeeLocal
+			return lastIdx
+		}
+
 		// GetLocal(a) + GetLocal(b) -> GetLocal2(a, b).
 		if prev.Code == OpGetLocal && op.Code == OpGetLocal {
 			f.code[lastIdx] = Op{Code: OpGetLocal2, A: prev.A, B: op.A}
@@ -378,8 +385,20 @@ func (c *bytecodeCompiler) emit(op Op) int {
 			}
 		}
 
-		// Eliminate dead Uninit + SetLocal(l) immediately overwritten by SetLocal(l).
+		// Dup + SetLocal(l) + Pop -> SetLocal(l): an assignment whose value is
+		// discarded stores the top directly. The barrier check keeps every jump
+		// target outside the rewritten pair.
 		n := len(f.code)
+		if op.Code == OpPop && n >= 2 && f.barrier+2 <= n &&
+			f.code[n-2].Code == OpDup && f.code[n-1].Code == OpSetLocal {
+			f.code[n-2] = f.code[n-1]
+			f.pos[n-2] = f.pos[n-1]
+			f.code = f.code[:n-1]
+			f.pos = f.pos[:n-1]
+			return n - 2
+		}
+
+		// Eliminate dead Uninit + SetLocal(l) immediately overwritten by SetLocal(l).
 		if op.Code == OpSetLocal && n >= 2 && f.barrier+2 <= n &&
 			f.code[n-2].Code == OpUninit && f.code[n-1].Code == OpSetLocal && f.code[n-1].A == op.A {
 			f.code = f.code[:n-2]
@@ -1552,11 +1571,21 @@ func (c *bytecodeCompiler) compileDoWhile(w *DoWhileStmt) *CompileError {
 	return nil
 }
 
+// fusedForLoop describes a classic for-loop that runs as OpForLoopLt/Le.
+// The bound is either the non-captured local boundSym or, when boundLit is
+// set, a numeric literal the loop stores once into a hidden local.
+type fusedForLoop struct {
+	idxSym   symID
+	boundSym symID
+	boundLit *NumLit
+	op       OpCode
+}
+
 // tryFuseNumericForLoop checks whether a classic for-loop can safely fuse into OpForLoopLt/Le.
-func (c *bytecodeCompiler) tryFuseNumericForLoop(s *ForStmt) (idxSym, boundSym symID, op OpCode, ok bool) {
+func (c *bytecodeCompiler) tryFuseNumericForLoop(s *ForStmt) (fusedForLoop, bool) {
 	// Require a simple numeric init (let/var i = <num> or i = <num>) without side-effecting mutations of i.
 	if s.Test == nil || s.Update == nil {
-		return 0, 0, 0, false
+		return fusedForLoop{}, false
 	}
 
 	// Find the induction variable declared in the init clause.
@@ -1564,85 +1593,92 @@ func (c *bytecodeCompiler) tryFuseNumericForLoop(s *ForStmt) (idxSym, boundSym s
 	hasInit := false
 	if s.InitDecl != nil {
 		if s.InitDecl.Kind == VarKindConst || len(s.InitDecl.Decls) != 1 {
-			return 0, 0, 0, false
+			return fusedForLoop{}, false
 		}
 		d := s.InitDecl.Decls[0]
 		ip, isIdent := d.ID.(*IdentPattern)
 		if !isIdent || d.Init == nil {
-			return 0, 0, 0, false
+			return fusedForLoop{}, false
 		}
 		if _, isNum := unwrapParens(d.Init).(*NumLit); !isNum {
-			return 0, 0, 0, false
+			return fusedForLoop{}, false
 		}
 		sid, found := c.sem.nodeSym[ip]
 		if !found {
-			return 0, 0, 0, false
+			return fusedForLoop{}, false
 		}
 		initSym = sid
 		hasInit = true
 	} else if s.InitExpr != nil {
 		as, isAssign := unwrapParens(s.InitExpr).(*AssignExpr)
 		if !isAssign || as.Op != "=" {
-			return 0, 0, 0, false
+			return fusedForLoop{}, false
 		}
 		id, isIdent := unwrapParens(as.Left).(*IdentExpr)
 		if !isIdent {
-			return 0, 0, 0, false
+			return fusedForLoop{}, false
 		}
 		if _, isNum := unwrapParens(as.Right).(*NumLit); !isNum {
-			return 0, 0, 0, false
+			return fusedForLoop{}, false
 		}
 		sid, found := c.sem.identSym[id]
 		if !found {
-			return 0, 0, 0, false
+			return fusedForLoop{}, false
 		}
 		initSym = sid
 		hasInit = true
 	}
 	if !hasInit {
-		return 0, 0, 0, false
+		return fusedForLoop{}, false
 	}
 
 	// Reject an induction variable that closures capture or that is const.
 	sym := &c.sem.symbols[initSym]
 	if sym.captured || sym.kind == VarKindConst {
-		return 0, 0, 0, false
+		return fusedForLoop{}, false
 	}
 
-	// Require test of the form: i < bound or i <= bound, where bound is a non-captured local.
+	// Require test of the form: i < bound or i <= bound, where bound is a
+	// non-captured local or a numeric literal.
 	bin, isBin := unwrapParens(s.Test).(*BinaryExpr)
 	if !isBin || (bin.Op != "<" && bin.Op != "<=") {
-		return 0, 0, 0, false
+		return fusedForLoop{}, false
 	}
 	leftID, isLeftID := unwrapParens(bin.Left).(*IdentExpr)
-	rightID, isRightID := unwrapParens(bin.Right).(*IdentExpr)
-	if !isLeftID || !isRightID {
-		return 0, 0, 0, false
+	if !isLeftID {
+		return fusedForLoop{}, false
 	}
 	if lSid, found := c.sem.identSym[leftID]; !found || lSid != initSym {
-		return 0, 0, 0, false
+		return fusedForLoop{}, false
 	}
-	rSid, found := c.sem.identSym[rightID]
-	if !found || rSid == initSym || c.sem.symbols[rSid].captured {
-		return 0, 0, 0, false
+	loop := fusedForLoop{idxSym: initSym, op: OpForLoopLt}
+	if bin.Op == "<=" {
+		loop.op = OpForLoopLe
+	}
+	switch r := unwrapParens(bin.Right).(type) {
+	case *NumLit:
+		loop.boundLit = r
+	case *IdentExpr:
+		rSid, found := c.sem.identSym[r]
+		if !found || rSid == initSym || c.sem.symbols[rSid].captured {
+			return fusedForLoop{}, false
+		}
+		loop.boundSym = rSid
+	default:
+		return fusedForLoop{}, false
 	}
 
 	// Require update of the form: i++, ++i, i += 1, or i = i + 1.
 	if !c.isSimpleAddOneUpdate(s.Update, initSym) {
-		return 0, 0, 0, false
+		return fusedForLoop{}, false
 	}
 
 	// Verify the loop body never mutates or redeclares the induction variable.
 	if c.stmtMutatesSym(s.Body, initSym) {
-		return 0, 0, 0, false
+		return fusedForLoop{}, false
 	}
 
-	// Choose the fused loop instruction for the comparison and return the fused operands.
-	loopOp := OpForLoopLt
-	if bin.Op == "<=" {
-		loopOp = OpForLoopLe
-	}
-	return initSym, rSid, loopOp, true
+	return loop, true
 }
 
 func (c *bytecodeCompiler) isSimpleAddOneUpdate(upd Expr, target symID) bool {
@@ -1876,12 +1912,23 @@ func (c *bytecodeCompiler) compileFor(s *ForStmt) *CompileError {
 	f.controls = append(f.controls, controlEntry{kind: ctrlLoop, labels: lbls})
 
 	// Emit the fused numeric loop when the loop shape allows it.
-	if idxSym, boundSym, loopOp, ok := c.tryFuseNumericForLoop(s); ok {
-		iStore := c.resolveStore(idxSym)
-		bStore := c.resolveStore(boundSym)
+	if loop, ok := c.tryFuseNumericForLoop(s); ok {
+		loopOp := loop.op
+		iStore := c.resolveStore(loop.idxSym)
+		var bound uint32
+		if loop.boundLit != nil {
+			// Store the literal bound once in a hidden local; no code writes it.
+			bound = c.newLocal()
+			if err := c.compileExpr(loop.boundLit); err != nil {
+				return err
+			}
+			c.emit(Op{Code: OpSetLocal, A: bound})
+		} else {
+			bound = c.resolveStore(loop.boundSym).index
+		}
 		// Initial guard check before entering fused body.
 		c.emit(Op{Code: OpGetLocal, A: iStore.index})
-		c.emit(Op{Code: OpGetLocal, A: bStore.index})
+		c.emit(Op{Code: OpGetLocal, A: bound})
 		if loopOp == OpForLoopLt {
 			c.emit(Op{Code: OpLt})
 		} else {
@@ -1893,7 +1940,7 @@ func (c *bytecodeCompiler) compileFor(s *ForStmt) *CompileError {
 			return err
 		}
 		contPos := c.here()
-		c.emit(Op{Code: loopOp, A: iStore.index, B: bStore.index, C: bodyTop})
+		c.emit(Op{Code: loopOp, A: iStore.index, B: bound, C: bodyTop})
 		c.patch(exitJmp)
 
 		ctrl := f.controls[len(f.controls)-1]

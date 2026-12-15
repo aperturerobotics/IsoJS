@@ -1391,14 +1391,14 @@ func TestArithOfAndArithOp(t *testing.T) {
 		op   OpCode
 		kind Arith
 	}{
-		{OpAdd, ArithAdd}, {OpSub, ArithSub}, {OpMul, ArithMul}, {OpDiv, ArithDiv}, {OpLt, ArithLt}, {OpLe, ArithLe},
+		{OpAdd, ArithAdd}, {OpSub, ArithSub}, {OpMul, ArithMul}, {OpDiv, ArithDiv}, {OpLt, ArithLt}, {OpLe, ArithLe}, {OpMod, ArithMod},
 	}
 	for _, p := range pairs {
 		if k, ok := ArithOf(p.op); !ok || k != p.kind {
 			t.Fatalf("ArithOf(%v) = %v, %v; want %v", p.op, k, ok, p.kind)
 		}
 	}
-	for _, op := range []OpCode{OpMod, OpGt, OpNop, OpPow, OpGe} {
+	for _, op := range []OpCode{OpGt, OpNop, OpPow, OpGe} {
 		if k, ok := ArithOf(op); ok || k != ArithNone {
 			t.Fatalf("ArithOf(%v) should be (ArithNone, false), got (%v, %v)", op, k, ok)
 		}
@@ -1408,7 +1408,7 @@ func TestArithOfAndArithOp(t *testing.T) {
 			t.Fatalf("%v should be comparison", k)
 		}
 	}
-	for _, k := range []Arith{ArithNone, ArithAdd, ArithSub, ArithMul, ArithDiv} {
+	for _, k := range []Arith{ArithNone, ArithAdd, ArithSub, ArithMul, ArithDiv, ArithMod} {
 		if k.IsComparison() {
 			t.Fatalf("%v should not be comparison", k)
 		}
@@ -1420,7 +1420,7 @@ func TestArithOfAndArithOp(t *testing.T) {
 		code OpCode
 	}{
 		{ArithAdd, OpAddI}, {ArithSub, OpSubI}, {ArithMul, OpMulI}, {ArithDiv, OpDivI},
-		{ArithLt, OpArithI}, {ArithLe, OpArithI}, {ArithNone, OpArithI},
+		{ArithLt, OpArithI}, {ArithLe, OpArithI}, {ArithMod, OpArithI}, {ArithNone, OpArithI},
 	}
 	for _, tc := range withImm {
 		code := []Op{{Code: OpNop}}
@@ -1437,7 +1437,7 @@ func TestArithOfAndArithOp(t *testing.T) {
 		code OpCode
 	}{
 		{ArithAdd, OpAdd}, {ArithSub, OpSub}, {ArithMul, OpMul}, {ArithDiv, OpDiv},
-		{ArithLt, OpLt}, {ArithLe, OpLe}, {ArithNone, OpNop},
+		{ArithLt, OpLt}, {ArithLe, OpLe}, {ArithMod, OpMod}, {ArithNone, OpNop},
 	}
 	for _, tc := range noImm {
 		var code []Op
@@ -1475,8 +1475,24 @@ func TestArithOfAndArithOp(t *testing.T) {
 	}
 }
 
+func TestLoopPeepholes(t *testing.T) {
+	// A literal bound fuses into ForLoopLt, x % k into ArithI, a discarded
+	// assignment drops its Dup and Pop, and a store then load of the same
+	// local becomes one TeeLocal.
+	_, _, f := compileF(t, "function f(g) { let s = 0; for (let i = 0; i < 1e6; i++) s = (s + i) % 7; const o = g(s); return o.x }")
+	requireOps(t, f, "loop", OpForLoopLt, OpArithI, OpTeeLocal)
+	if hasOp(f, OpDup) || hasOp(f, OpPop) || hasOp(f, OpJump) || hasOp(f, OpMod) {
+		t.Fatalf("loop peepholes left a Dup, Pop, Jump or Mod: %+v", f.Code)
+	}
+	for _, op := range f.Code {
+		if op.Code == OpArithI && op.Arith != ArithMod {
+			t.Fatalf("ArithI should carry ArithMod: %+v", op)
+		}
+	}
+}
+
 func TestDataOperandHelpers(t *testing.T) {
-	single := []OpCode{OpConst, OpGetLocal, OpGetLocalChk, OpSetLocal, OpLocalStore,
+	single := []OpCode{OpConst, OpGetLocal, OpGetLocalChk, OpSetLocal, OpTeeLocal, OpLocalStore,
 		OpGetCell, OpGetCellChk, OpSetCell, OpGetUpval, OpGetUpvalChk, OpSetUpval,
 		OpGetGlobal, OpTypeofGlobal, OpClosure, OpGetProp, OpSetProp, OpDelProp,
 		OpCall, OpNew, OpNewArray, OpTemplate, OpRegExp}

@@ -165,6 +165,8 @@ func mapArith(a compiler.Arith) vm.ArithOp {
 		return vm.ArithLt
 	case compiler.ArithLe:
 		return vm.ArithLe
+	case compiler.ArithMod:
+		return vm.ArithMod
 	default:
 		return vm.ArithAdd
 	}
@@ -230,6 +232,7 @@ var opCodeTable = map[compiler.OpCode]vm.OpCode{
 	compiler.OpGetLocal2:            vm.OpGetLocal2,
 	compiler.OpGetLocalChk:          vm.OpGetLocalChk,
 	compiler.OpSetLocal:             vm.OpSetLocalPop,
+	compiler.OpTeeLocal:             vm.OpSetLocal,
 	compiler.OpLocalStore:           vm.OpLocalStore,
 	compiler.OpNewCell:              vm.OpNewCell,
 	compiler.OpGetCell:              vm.OpGetCell,
