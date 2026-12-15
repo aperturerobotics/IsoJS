@@ -1080,6 +1080,12 @@ func (v *Vm) runFrames(resumable bool) bool {
 		case OpLoadMethod:
 			st = v.execLoadMethod(f, op)
 		case OpGetPropThis:
+			// this sits just below the locals; an uninitialized this is not an
+			// object, so execGetPropThis still throws for it.
+			if p := v.ownPropIC(f, &v.Stack[base-1], Atom(op.A), int(op.B)); p != nil {
+				v.Stack = append(v.Stack, p.Value)
+				continue
+			}
 			st = v.execGetPropThis(f, op)
 		default:
 			st = v.execOp(f, op, resumable)
