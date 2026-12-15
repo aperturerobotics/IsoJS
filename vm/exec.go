@@ -1077,6 +1077,21 @@ func (v *Vm) runFrames(resumable bool) bool {
 				continue
 			}
 			st = v.execGetProp(f, v.Stack[base+int(op.A)], Atom(op.B), int(op.C))
+		case OpInc, OpDec, OpNeg, OpToNumber:
+			// A number operand updates its Num in place; ToNumber of a number
+			// is the number. Anything else converts in execArithOrUnary.
+			if t := &v.Stack[len(v.Stack)-1]; t.Kind == KindNum {
+				switch op.Code {
+				case OpInc:
+					t.Num++
+				case OpDec:
+					t.Num--
+				case OpNeg:
+					t.Num = -t.Num
+				}
+				continue
+			}
+			st = v.execOp(f, op, resumable)
 		case OpGetElem:
 			// A dense array element at a number index replaces the receiver
 			// and key in place; anything else goes to execGetElem.
