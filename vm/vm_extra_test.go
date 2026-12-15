@@ -199,7 +199,7 @@ func TestVmPropertiesArraysAndAccessors(t *testing.T) {
 	}
 	v.Heap.Shape = math.MaxUint32
 	v.reshape(v.Heap.Get(child))
-	if v.Heap.Get(child).Shape == 0 {
+	if v.Heap.Get(child).Props.Shape == 0 {
 		t.Fatal("reshape must skip shape 0")
 	}
 }

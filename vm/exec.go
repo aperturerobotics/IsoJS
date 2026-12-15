@@ -2030,10 +2030,12 @@ func (v *Vm) execGetProp(f *Frame, objVal Value, key Atom, icIdx int) execStatus
 			v.push(val)
 			return execContinue
 		}
-		if obj.Kind == ObjOrdinary && obj.Shape != 0 {
+		// An own property answers first on ordinary objects and functions,
+		// before a function's virtual name and length.
+		if (obj.Kind == ObjOrdinary || obj.Kind == ObjClosure || obj.Kind == ObjNative) && obj.Props.Shape != 0 {
 			for i := range obj.Props.List {
-				if obj.Props.List[i].Key == key && isDataProp(&obj.Props.List[i]) {
-					*ic = ICSlot{Shape: obj.Shape, Index: int32(i)}
+				if obj.Props.List[i].Key == key && isCachableData(&obj.Props.List[i]) {
+					*ic = ICSlot{Shape: obj.Props.Shape, Index: int32(i)}
 					v.push(obj.Props.List[i].Value)
 					return execContinue
 				}
@@ -2056,10 +2058,23 @@ func (v *Vm) execGetProp(f *Frame, objVal Value, key Atom, icIdx int) execStatus
 // icHit answers a read of key on obj from ic when the slot's own shape entry
 // or its direct prototype entry still holds.
 func (v *Vm) icHit(ic *ICSlot, obj *Obj, key Atom) (Value, bool) {
-	if ic.Shape != 0 && ic.Shape == obj.Shape && int(ic.Index) < len(obj.Props.List) && isDataProp(&obj.Props.List[ic.Index]) {
-		return obj.Props.List[ic.Index].Value, true
+	// An own entry holds while obj keeps the shape it was filled for.
+	if !ic.Proto {
+		if ic.Shape != 0 && ic.Shape == obj.Props.Shape && int(ic.Index) < len(obj.Props.List) {
+			if p := &obj.Props.List[ic.Index]; p.Key == key && isCachableData(p) {
+				return p.Value, true
+			}
+		}
+		return Value{}, false
 	}
-	if ic.Proto && obj.Proto == ic.Holder && len(obj.Props.List) == 0 && obj.Kind != ObjClosure && obj.Kind != ObjNative {
+
+	// A prototype entry holds while obj still inherits from Holder and its
+	// shape, or its empty property list, rules out an own key.
+	if obj.Proto != ic.Holder {
+		return Value{}, false
+	}
+	byShape := ic.Shape != 0 && ic.Shape == obj.Props.Shape && obj.Kind == ObjOrdinary
+	if byShape || (ic.Shape == 0 && len(obj.Props.List) == 0 && obj.Kind != ObjClosure && obj.Kind != ObjNative) {
 		if h := v.Heap.Get(ic.Holder); int(ic.Index) < len(h.Props.List) {
 			if p := &h.Props.List[ic.Index]; p.Key == key && isCachableData(p) {
 				return p.Value, true
@@ -2074,9 +2089,20 @@ func (v *Vm) icHit(ic *ICSlot, obj *Obj, key Atom) (Value, bool) {
 // It leaves ic alone otherwise. The read may have run a getter, so id is
 // looked up again.
 func (v *Vm) fillProtoIC(ic *ICSlot, id Id, key Atom) {
-	// Only a receiver with no own answer for key reads its prototype first.
+	// Only a receiver with no own answer for key reads its prototype first:
+	// an object with no own properties that is not a function, or an
+	// ordinary object whose shape fixes a key sequence without key.
 	obj := v.Heap.Get(id)
-	if obj.Proto == NoID || len(obj.Props.List) != 0 || obj.Kind == ObjClosure || obj.Kind == ObjNative {
+	if obj.Proto == NoID {
+		return
+	}
+	var shape uint32
+	if len(obj.Props.List) != 0 {
+		if obj.Kind != ObjOrdinary || obj.Props.Shape == 0 || obj.Props.Find(key) >= 0 {
+			return
+		}
+		shape = obj.Props.Shape
+	} else if obj.Kind == ObjClosure || obj.Kind == ObjNative {
 		return
 	}
 	if key == v.Names.Length {
@@ -2091,7 +2117,7 @@ func (v *Vm) fillProtoIC(ic *ICSlot, id Id, key Atom) {
 	if idx < 0 || !isCachableData(&v.Heap.Get(obj.Proto).Props.List[idx]) {
 		return
 	}
-	*ic = ICSlot{Index: int32(idx), Holder: obj.Proto, Proto: true}
+	*ic = ICSlot{Shape: shape, Index: int32(idx), Holder: obj.Proto, Proto: true}
 }
 
 // isCachableData reports whether p is a data property whose stored Value is

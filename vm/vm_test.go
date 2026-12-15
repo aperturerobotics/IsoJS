@@ -86,11 +86,11 @@ func TestPropertyShapeInvalidation(t *testing.T) {
 	id := v.NewObject()
 	k := v.Atoms.Intern("k")
 	v.setObjProp(id, k, NumValue(1))
-	shape := v.Heap.Get(id).Shape
+	shape := v.Heap.Get(id).Props.Shape
 	if shape == 0 || v.getObjProp(id, k).Num != 1 {
 		t.Fatal("adding a property must set a shape and be readable")
 	}
-	if r := v.deleteObjProp(id, k); r.IsErr || v.Heap.Get(id).Shape == shape {
+	if r := v.deleteObjProp(id, k); r.IsErr || v.Heap.Get(id).Props.Shape == shape {
 		t.Fatal("deleting a property must change the shape")
 	}
 }

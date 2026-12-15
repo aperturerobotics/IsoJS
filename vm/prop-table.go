@@ -5,6 +5,12 @@ type PropTable struct {
 	// List is the properties in insertion order.
 	List  []Prop
 	index map[Atom]int
+	// Shape names the key sequence of List for inline caches, so two tables
+	// with the same nonzero Shape hold the same keys in the same order. Zero
+	// names nothing. PushNew, Set adding a key and Delete removing one clear
+	// it; only Heap.uniqueShape and Heap.addShape, through the Vm, name a
+	// sequence again. A changed value or flag keeps the sequence and Shape.
+	Shape uint32
 }
 
 // Get looks up a property by Atom key.
@@ -51,6 +57,7 @@ func (pt *PropTable) Set(key Atom, val Value, flags PropFlags) {
 // PushNew appends a new property without checking for duplicates.
 func (pt *PropTable) PushNew(key Atom, val Value, flags PropFlags) {
 	idx := len(pt.List)
+	pt.Shape = 0
 	pt.List = append(pt.List, Prop{Key: key, Value: val, Flags: flags})
 	if pt.index != nil {
 		pt.index[key] = idx
@@ -86,6 +93,7 @@ func (pt *PropTable) Delete(key Atom) bool {
 	if pt.List[idx].Flags&PropConfigurable == 0 {
 		return false
 	}
+	pt.Shape = 0
 	pt.List = append(pt.List[:idx], pt.List[idx+1:]...)
 	if pt.index != nil {
 		delete(pt.index, key)

@@ -7,8 +7,111 @@ package vm
 type Heap struct {
 	// objs holds the objects; object id is element id.
 	objs chunkList[Obj]
-	// Shape is the last shape number handed out, which only grows.
+	// Shape is the last unique shape number handed out. Unique shapes run
+	// from uniqueShapes up and wrap back to it.
 	Shape uint32
+	// shapes is the transition tree of shared shapes; see addShape.
+	shapes []shapeNode
+}
+
+// Shape numbers below uniqueShapes are shared: each indexes its node in
+// Heap.shapes, and node 0, shape zero, is the empty key sequence. Numbers
+// from uniqueShapes up are unique to one object.
+const uniqueShapes uint32 = 1 << 31
+
+// Shared shape limits: an object past maxSharedKeys keys, and every
+// transition once the tree holds maxShapeNodes nodes, takes a unique shape
+// instead, so dictionary-like objects cannot grow the tree without bound.
+const (
+	maxSharedKeys = 64
+	maxShapeNodes = 1 << 16
+)
+
+// shapeNode is one shared shape: its parent's key sequence plus one key.
+// Most nodes have one transition out, kept inline. Further ones go in edges,
+// scanned linearly, and past maxShapeEdges into more; node 0, where every
+// literal starts, typically has several.
+type shapeNode struct {
+	// keys is the length of the node's key sequence.
+	keys int32
+	// nextKey and next are the first transition out, next zero when none.
+	nextKey Atom
+	next    uint32
+	// edges holds the next transitions out in the order they were made.
+	edges []shapeEdge
+	// more holds transitions past maxShapeEdges by key.
+	more map[Atom]uint32
+}
+
+// shapeEdge is one transition out of a shapeNode.
+type shapeEdge struct {
+	key  Atom
+	next uint32
+}
+
+// maxShapeEdges bounds the linear scan of shapeNode.edges.
+const maxShapeEdges = 8
+
+// uniqueShape returns a shape number no other object holds.
+func (h *Heap) uniqueShape() uint32 {
+	h.Shape++
+	if h.Shape < uniqueShapes {
+		h.Shape = uniqueShapes
+	}
+	return h.Shape
+}
+
+// addShape returns the shape for a table that held n keys under shape from
+// and has just appended key. An ordinary object that grew from empty one key
+// at a time shares the shape of every other such object with the same keys
+// in the same order. Any other table gets a unique shape.
+//
+// Vm.setProp first tries the node's inline transition itself, since a call
+// here cannot inline: a unique shape fails its bounds check and a table whose
+// shape was cleared after it grew fails the key count, so neither can follow
+// a node it does not match. A node with no transition yet matches only key
+// zero and yields shape zero, which names nothing and so is always safe.
+func (h *Heap) addShape(from uint32, n int, key Atom) uint32 {
+	// Start the tree at its empty node, then require the table to match from.
+	if h.shapes == nil {
+		h.shapes = append(h.shapes, shapeNode{})
+	}
+	if int(from) >= len(h.shapes) || int(h.shapes[from].keys) != n {
+		return h.uniqueShape()
+	}
+
+	// Follow an existing transition.
+	node := &h.shapes[from]
+	if node.next != 0 && node.nextKey == key {
+		return node.next
+	}
+	for _, e := range node.edges {
+		if e.key == key {
+			return e.next
+		}
+	}
+	if next, ok := node.more[key]; ok {
+		return next
+	}
+
+	// Add a transition while the tree has room.
+	if n+1 > maxSharedKeys || len(h.shapes) >= maxShapeNodes {
+		return h.uniqueShape()
+	}
+	next := uint32(len(h.shapes))
+	switch {
+	case node.next == 0:
+		node.nextKey, node.next = key, next
+	case len(node.edges) < maxShapeEdges:
+		node.edges = append(node.edges, shapeEdge{key: key, next: next})
+	default:
+		if node.more == nil {
+			node.more = make(map[Atom]uint32)
+		}
+		node.more[key] = next
+	}
+	h.shapes = append(h.shapes, shapeNode{keys: int32(n + 1)})
+	return next
 }
 
 // Len returns the number of object slots in the heap.

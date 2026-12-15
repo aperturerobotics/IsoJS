@@ -8,8 +8,6 @@ import (
 type Obj struct {
 	// Proto is the prototype object's id, or NoID.
 	Proto Id
-	// Shape identifies the property layout for inline caches; zero means none is assigned.
-	Shape uint32
 	// Kind selects which payload the object carries.
 	Kind ObjKind
 	// Contained reports that the object was stored as an array element or data property.

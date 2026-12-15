@@ -2,6 +2,7 @@ package vm
 
 import (
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -835,14 +836,14 @@ func TestInlineCache(t *testing.T) {
 	fn := closureOf(v, proto)
 	read := func(id Id) float64 { return mustOk(t, v, v.Call(fn, UndefValue(), []Value{ObjValue(id)})).Num }
 
-	if read(a) != 1 || proto.ICSlots[0].Shape != v.Heap.Get(a).Shape || proto.ICSlots[0].Index != 1 {
+	if read(a) != 1 || proto.ICSlots[0].Shape != v.Heap.Get(a).Props.Shape || proto.ICSlots[0].Index != 1 {
 		t.Fatalf("first read must fill the cache: %+v", proto.ICSlots[0])
 	}
 	v.Heap.Get(a).Props.List[1].Value = NumValue(5)
 	if read(a) != 5 {
 		t.Fatal("cache hit must read the current value")
 	}
-	if read(b) != 2 || proto.ICSlots[0].Shape != v.Heap.Get(b).Shape {
+	if read(b) != 2 || proto.ICSlots[0].Shape != v.Heap.Get(b).Props.Shape {
 		t.Fatal("a different shape must miss and refill the cache")
 	}
 	// Deleting changes the shape, so the stale slot must not be used.
@@ -854,7 +855,7 @@ func TestInlineCache(t *testing.T) {
 	// An accessor never fills the cache.
 	c := v.NewObject()
 	v.DefineGetter(c, k, v.NativeFunction("g", 0, func(*Vm, Value, []Value, Id) (Value, error) { return NumValue(8), nil }, UndefValue()))
-	if read(c) != 8 || proto.ICSlots[0].Shape == v.Heap.Get(c).Shape {
+	if read(c) != 8 || proto.ICSlots[0].Shape == v.Heap.Get(c).Props.Shape {
 		t.Fatal("accessors must bypass the cache")
 	}
 	// Arrays read their length directly.
@@ -1522,5 +1523,87 @@ func TestCompareStringsAndHelpers(t *testing.T) {
 	v := NewDefault()
 	if v.coroutineResult(99).Kind != KindUndef {
 		t.Fatal("unknown coroutines have no result")
+	}
+}
+
+func TestSharedShapes(t *testing.T) {
+	v := NewDefault()
+	x, y, m := v.Atoms.Intern("x"), v.Atoms.Intern("y"), v.Atoms.Intern("m")
+	build := func(keys ...Atom) Id {
+		id := v.NewObject()
+		for i, k := range keys {
+			v.setObjProp(id, k, NumValue(float64(i+1)))
+		}
+		return id
+	}
+	shape := func(id Id) uint32 { return v.Heap.Get(id).Props.Shape }
+
+	// Objects built with the same keys in the same order share a shape; a
+	// different order does not.
+	a, b, c := build(x, y), build(x, y), build(y, x)
+	if shape(a) == 0 || shape(a) != shape(b) || shape(a) == shape(c) {
+		t.Fatalf("shapes a=%x b=%x c=%x", shape(a), shape(b), shape(c))
+	}
+	// Removing and re-adding a key leaves the shared tree.
+	v.deleteObjProp(b, y)
+	v.setObjProp(b, y, NumValue(2))
+	if shape(b) == shape(a) {
+		t.Fatal("a rebuilt layout must not rejoin the shared shape")
+	}
+	// A layout change that bypasses the Vm clears the shape.
+	v.Heap.Get(a).Props.PushNew(m, NumValue(0), PropDefault)
+	if shape(a) != 0 {
+		t.Fatal("PushNew must clear the shape")
+	}
+
+	// A prototype read from an instance with own fields hits by shape until
+	// the instance shadows the key or changes prototype.
+	proto := v.NewObject()
+	v.setObjProp(proto, m, NumValue(7))
+	inst := func() Id {
+		id := build(x, y)
+		v.Heap.Get(id).Proto = proto
+		return id
+	}
+	p, q := inst(), inst()
+	fp := &FuncProto{Params: 1, Locals: 1, ICSlots: make([]ICSlot, 1), Code: []Op{{Code: OpGetPropLocal, A: 0, B: u32(int(m)), C: 0}, {Code: OpReturn}}}
+	v.Load(&Program{Protos: []*FuncProto{fp}})
+	fn := closureOf(v, fp)
+	read := func(id Id) float64 { return mustOk(t, v, v.Call(fn, UndefValue(), []Value{ObjValue(id)})).Num }
+	if read(p) != 7 || !fp.ICSlots[0].Proto || fp.ICSlots[0].Shape != shape(p) {
+		t.Fatalf("prototype read must fill a shape entry: %+v", fp.ICSlots[0])
+	}
+	if read(q) != 7 {
+		t.Fatal("a same-shape instance must read the prototype")
+	}
+	v.setObjProp(q, m, NumValue(9))
+	if read(q) != 9 {
+		t.Fatal("an own key must shadow the cached prototype read")
+	}
+	other := v.NewObject()
+	v.setObjProp(other, m, NumValue(3))
+	v.Heap.Get(p).Proto = other
+	if read(p) != 3 {
+		t.Fatal("a new prototype must miss the cached holder")
+	}
+}
+
+func TestSharedShapeLimits(t *testing.T) {
+	v := NewDefault()
+	before := max(len(v.Heap.shapes), 1)
+	id := v.NewObject()
+	for i := range maxSharedKeys + 2 {
+		v.setObjProp(id, v.Atoms.Intern(strconv.Itoa(i+1000)), NumValue(0))
+	}
+	if s := v.Heap.Get(id).Props.Shape; s < uniqueShapes {
+		t.Fatalf("an object past maxSharedKeys must take a unique shape, got %x", s)
+	}
+	if grew := len(v.Heap.shapes) - before; grew > maxSharedKeys {
+		t.Fatalf("tree grew by %d nodes", grew)
+	}
+	arr := v.NewArray(nil)
+	v.setObjProp(arr.Obj, v.Atoms.Intern("tag"), NumValue(1))
+	if s := v.Heap.Get(arr.Obj).Props.Shape; s != 0 && s < uniqueShapes {
+		t.Fatal("only ordinary objects share shapes")
 	}
 }

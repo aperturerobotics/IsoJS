@@ -1059,13 +1059,9 @@ func (v *Vm) top() Value {
 
 // ---------- properties ----------
 
-// reshape gives obj a fresh nonzero shape after its property layout changed, invalidating inline caches.
+// reshape gives obj a fresh unique shape after its property layout changed, invalidating inline caches.
 func (v *Vm) reshape(obj *Obj) {
-	v.Heap.Shape++
-	if v.Heap.Shape == 0 {
-		v.Heap.Shape = 1
-	}
-	obj.Shape = v.Heap.Shape
+	obj.Props.Shape = v.Heap.uniqueShape()
 }
 
 // arrayIndex parses s as a canonical array index.
@@ -1248,10 +1244,20 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 		return ErrRes(v.notExtensibleError(key))
 	}
 
-	// Add a new own property and change the object's shape.
+	// Add a new own property. An ordinary object moves to the shared shape
+	// for its new key sequence, so objects built the same way share inline
+	// cache entries; any other object takes a unique shape.
 	obj = v.Heap.Get(id)
+	from, n := obj.Props.Shape, len(obj.Props.List)
 	obj.Props.PushNew(key, val, PropDefault)
-	v.reshape(obj)
+	switch shapes := v.Heap.shapes; {
+	case obj.Kind != ObjOrdinary:
+		v.reshape(obj)
+	case int(from) < len(shapes) && shapes[from].nextKey == key && int(shapes[from].keys) == n:
+		obj.Props.Shape = shapes[from].next
+	default:
+		obj.Props.Shape = v.Heap.addShape(from, n, key)
+	}
 	return Ok(val)
 }
 

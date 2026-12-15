@@ -1,18 +1,26 @@
 package vm
 
 // ICSlot caches a monomorphic property read at one instruction. It holds
-// either an own data property of one object, found by its shape, or a data
+// either an own data property of an ordinary object or a function, found by
+// the receiver's shape, or a data
 // property on the receiver's direct prototype, found by the prototype's id.
 //
+// Shapes name key sequences (PropTable.Shape), and ordinary objects built
+// with the same keys in the same order share one, so a slot filled from one
+// object hits for every object built the same way. An own entry still checks
+// the key and that the property is data on every hit.
+//
 // A prototype entry is validated in full on every hit rather than trusted: the
-// receiver must have Holder as its prototype, no own properties, and not be a
-// function (whose virtual properties answer before its prototype), and Holder
-// must still hold the key as a plain data property at Index. Any edit to
-// either object therefore only makes the entry miss. Its key is never an array
-// index or length, so array and typed array receivers answer nothing first.
+// receiver must have Holder as its prototype and either be an ordinary object
+// with the shape the entry was filled for, which lacked the key, or have no
+// own properties and not be a function (whose virtual properties answer
+// before its prototype). Holder must still hold the key as a plain data
+// property at Index. Any edit to either object therefore only makes the entry
+// miss. Its key is never an array index or length, so array and typed array
+// receivers answer nothing first.
 type ICSlot struct {
-	// Shape is the object shape an own entry was filled for, or zero when the
-	// slot holds no own entry.
+	// Shape is the receiver shape the entry was filled for. Zero means no own
+	// entry, or a prototype entry for receivers with no own properties.
 	Shape uint32
 	// Index is the position of the property in the property list of the
 	// object (own entry) or of Holder (prototype entry).
