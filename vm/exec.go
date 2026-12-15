@@ -1040,10 +1040,22 @@ func (v *Vm) runFrames(resumable bool) bool {
 			f.PC--
 		}
 
-		// Cold path: delegate to execOp.
+		// Cold path: property reads, the most frequent cold ops, call their
+		// handler directly; the rest go through execOp's category switch.
 		op = code[f.PC]
 		f.PC++
-		switch v.execOp(f, op, resumable) {
+		var st execStatus
+		switch op.Code {
+		case OpGetProp:
+			st = v.execGetProp(f, v.pop(), Atom(op.A), int(op.B))
+		case OpGetPropLocal:
+			st = v.execGetProp(f, v.Stack[base+int(op.A)], Atom(op.B), int(op.C))
+		case OpLoadMethod:
+			st = v.execLoadMethod(f, op)
+		default:
+			st = v.execOp(f, op, resumable)
+		}
+		switch st {
 		case execContinue:
 			if len(v.Frames) == 0 {
 				return v.exitRun(ExitReturn, UndefValue())
@@ -1888,14 +1900,7 @@ func (v *Vm) execObjOp(f *Frame, op Op) execStatus {
 	case OpGetProp:
 		return v.execGetProp(f, v.pop(), Atom(op.A), int(op.B))
 	case OpLoadMethod:
-		// execGetProp reads synchronously and pushes the method above the
-		// receiver; the swap puts the receiver on top for the call.
-		st := v.execGetProp(f, v.top(), Atom(op.A), int(op.B))
-		if st == execContinue {
-			n := len(v.Stack)
-			v.Stack[n-1], v.Stack[n-2] = v.Stack[n-2], v.Stack[n-1]
-		}
-		return st
+		return v.execLoadMethod(f, op)
 	case OpGetPropLocal:
 		objVal := v.Stack[f.Base+2+int(op.A)]
 		return v.execGetProp(f, objVal, Atom(op.B), int(op.C))
@@ -2007,6 +2012,19 @@ func (v *Vm) execObjOp(f *Frame, op Op) execStatus {
 		v.push(v.templateObject(int(op.A)))
 	}
 	return execContinue
+}
+
+// execLoadMethod runs OpLoadMethod: it reads method A of the top through
+// inline cache slot B and leaves [method, receiver].
+func (v *Vm) execLoadMethod(f *Frame, op Op) execStatus {
+	// execGetProp reads synchronously and pushes the method above the
+	// receiver; the swap puts the receiver on top for the call.
+	st := v.execGetProp(f, v.top(), Atom(op.A), int(op.B))
+	if st == execContinue {
+		n := len(v.Stack)
+		v.Stack[n-1], v.Stack[n-2] = v.Stack[n-2], v.Stack[n-1]
+	}
+	return st
 }
 
 // execGetProp reads property key from objVal, using an inline cache slot when available.
