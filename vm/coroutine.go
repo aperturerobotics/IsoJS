@@ -254,7 +254,7 @@ func (v *Vm) IsAsyncGenerator(g Id) bool {
 }
 
 // execCoroOp executes generator, async await, and suspension opcodes.
-func (v *Vm) execCoroOp(f *Frame, op Op, resumable bool) execStatus {
+func (v *Vm) execCoroOp(f *Frame, op *Op, resumable bool) execStatus {
 	switch op.Code {
 	case OpGeneratorStart:
 		// Suspend the newly created generator frame and return the generator object to the caller.
@@ -370,7 +370,7 @@ func (v *Vm) execCoroOp(f *Frame, op Op, resumable bool) execStatus {
 // for one: it continues at once with the next queued request, a next at the
 // op's target, a return on the return path after the op and a throw at a
 // yield*'s throw forwarding or here, or else suspends and leaves Run.
-func (v *Vm) asyncYield(f *Frame, op Op, val Value) execStatus {
+func (v *Vm) asyncYield(f *Frame, op *Op, val Value) execStatus {
 	// Take the oldest queued request, or suspend the generator when none is
 	// waiting.
 	at := int(f.YieldPC)

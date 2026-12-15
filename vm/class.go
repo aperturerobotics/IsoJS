@@ -292,7 +292,7 @@ func (v *Vm) initStatic() (Value, bool) {
 // arguments, or one array of them when A is MaxUint32, constructs the running
 // constructor's parent for the new target in local B, binds the instance as
 // this, defines the class's fields on it and pushes it.
-func (v *Vm) superCall(f *Frame, op Op) (Value, bool) {
+func (v *Vm) superCall(f *Frame, op *Op) (Value, bool) {
 	// Pop the arguments and find the new target and the parent.
 	var args []Value
 	if op.A == math.MaxUint32 {

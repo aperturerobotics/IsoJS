@@ -8,7 +8,7 @@ import (
 
 // execExtOp executes extended compiler opcodes (fused local ops, spread/rest,
 // iterators, destructuring, optional chaining, regex, and classes).
-func (v *Vm) execExtOp(f *Frame, op Op) execStatus {
+func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 	switch op.Code {
 	case OpLocalStore:
 		return v.execLocalStore(f, op)
@@ -443,7 +443,7 @@ func (v *Vm) execExtOp(f *Frame, op Op) execStatus {
 	return execContinue
 }
 
-func (v *Vm) execLocalStore(f *Frame, op Op) execStatus {
+func (v *Vm) execLocalStore(f *Frame, op *Op) execStatus {
 	// Decode the destination and left local slots and read the left operand.
 	dst := int(op.A & 0xFFFF)
 	lhs := int(op.A >> 16)
@@ -547,7 +547,7 @@ func (v *Vm) localElemKey(idx Value, off int32) (Value, execStatus) {
 // localOperands checks the operands of the local store op: a binary
 // operator's left a and right local B, or an immediate operator's a alone.
 // An element read takes anything.
-func (v *Vm) localOperands(f *Frame, op Op, a Value) *Value {
+func (v *Vm) localOperands(f *Frame, op *Op, a Value) *Value {
 	switch {
 	case op.Flags <= 3:
 		return v.dataOperands(a, v.Stack[f.Base+2+int(op.B)])
@@ -557,7 +557,7 @@ func (v *Vm) localOperands(f *Frame, op Op, a Value) *Value {
 	return nil
 }
 
-func (v *Vm) execFusedTriad(f *Frame, op Op) execStatus {
+func (v *Vm) execFusedTriad(f *Frame, op *Op) execStatus {
 	// Refuse an opaque operand before converting any.
 	for _, slot := range [3]uint32{op.A, op.B, op.C} {
 		if e := v.dataOperand(v.Stack[f.Base+2+int(slot)], binaryNotData); e != nil {

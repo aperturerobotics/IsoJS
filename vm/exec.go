@@ -1053,11 +1053,11 @@ func (v *Vm) runFrames(resumable bool) bool {
 		case OpGetPropLocal:
 			st = v.execGetProp(f, v.Stack[base+int(op.A)], Atom(op.B), int(op.C))
 		case OpLoadMethod:
-			st = v.execLoadMethod(f, *op)
+			st = v.execLoadMethod(f, op)
 		case OpGetPropThis:
-			st = v.execGetPropThis(f, *op)
+			st = v.execGetPropThis(f, op)
 		default:
-			st = v.execOp(f, *op, resumable)
+			st = v.execOp(f, op, resumable)
 		}
 		switch st {
 		case execContinue:
@@ -1117,7 +1117,7 @@ func (v *Vm) exitOp(exit Exit) execStatus {
 }
 
 // execOp executes a single bytecode instruction in frame f.
-func (v *Vm) execOp(f *Frame, op Op, resumable bool) execStatus {
+func (v *Vm) execOp(f *Frame, op *Op, resumable bool) execStatus {
 	switch op.Code {
 	case OpNop:
 		return execContinue
@@ -1278,7 +1278,7 @@ func (v *Vm) execOp(f *Frame, op Op, resumable bool) execStatus {
 }
 
 // execArithOrUnary evaluates standard stack-based arithmetic, bitwise, comparison, and unary ops.
-func (v *Vm) execArithOrUnary(op Op) execStatus {
+func (v *Vm) execArithOrUnary(op *Op) execStatus {
 	// BigInt operands of -, ++, -- and ~ stay BigInts.
 	switch op.Code {
 	case OpNeg, OpInc, OpDec, OpBitNot:
@@ -1605,7 +1605,7 @@ func evalNumericBinary(code OpCode, na, nb float64) Value {
 }
 
 // execFusedOp executes fused immediate, local-register, and counted-loop instructions.
-func (v *Vm) execFusedOp(f *Frame, op Op, resumable bool) execStatus {
+func (v *Vm) execFusedOp(f *Frame, op *Op, resumable bool) execStatus {
 	base := f.Base + 2
 	switch op.Code {
 	case OpAddI:
@@ -1734,7 +1734,7 @@ var arithOpCodes = [11]OpCode{
 }
 
 // execForLoop increments local A, compares against local B, and jumps back to C if the loop continues.
-func (v *Vm) execForLoop(f *Frame, op Op, resumable bool) execStatus {
+func (v *Vm) execForLoop(f *Frame, op *Op, resumable bool) execStatus {
 	// Charge fuel on the loop back-edge and honor suspend requests.
 	if r := v.tick(); r.IsErr {
 		return v.throwOp(r.Err)
@@ -1809,7 +1809,7 @@ func (v *Vm) execForLoop(f *Frame, op Op, resumable bool) execStatus {
 }
 
 // execJumpOp evaluates branch and jump instructions, metering backward edges.
-func (v *Vm) execJumpOp(f *Frame, op Op, resumable bool) execStatus {
+func (v *Vm) execJumpOp(f *Frame, op *Op, resumable bool) execStatus {
 	// Read the jump target and assume the branch is not taken.
 	target := int(op.A)
 	take := false
@@ -1880,7 +1880,7 @@ func (v *Vm) execJumpOp(f *Frame, op Op, resumable bool) execStatus {
 }
 
 // execObjOp handles object, array, property, element, concatenation, and template ops.
-func (v *Vm) execObjOp(f *Frame, op Op) execStatus {
+func (v *Vm) execObjOp(f *Frame, op *Op) execStatus {
 	switch op.Code {
 	case OpNewObject:
 		// Reserve the literal's named property slots up front.
@@ -2017,7 +2017,7 @@ func (v *Vm) execObjOp(f *Frame, op Op) execStatus {
 
 // execGetPropThis runs OpGetPropThis: it reads property A of the this binding
 // through inline cache slot B, as OpThis then OpGetProp would.
-func (v *Vm) execGetPropThis(f *Frame, op Op) execStatus {
+func (v *Vm) execGetPropThis(f *Frame, op *Op) execStatus {
 	// A derived constructor's this is uninitialized until super() binds it.
 	this := v.Stack[f.Base+1]
 	if this.Kind == KindUninit {
@@ -2028,7 +2028,7 @@ func (v *Vm) execGetPropThis(f *Frame, op Op) execStatus {
 
 // execSetPropThis runs OpSetPropThis: it writes the top to property A of the
 // this binding, as OpThis then OpSetProp would after the value.
-func (v *Vm) execSetPropThis(f *Frame, op Op) execStatus {
+func (v *Vm) execSetPropThis(f *Frame, op *Op) execStatus {
 	// A derived constructor's this is uninitialized until super() binds it.
 	this := v.Stack[f.Base+1]
 	if this.Kind == KindUninit {
@@ -2046,7 +2046,7 @@ func (v *Vm) execSetPropThis(f *Frame, op Op) execStatus {
 // object, and an own data property answers before any inherited accessor.
 // The circularity check runs as checkAssignment's would, without its
 // accessor exemption, which an own data property never takes.
-func (v *Vm) execSetProp(f *Frame, objVal, val Value, op Op) execStatus {
+func (v *Vm) execSetProp(f *Frame, objVal, val Value, op *Op) execStatus {
 	// A primitive refuses the write; an ordinary object tries its own entry.
 	key, icIdx := Atom(op.A), int(op.B)
 	if objVal.Kind != KindObj {
@@ -2092,7 +2092,7 @@ func (v *Vm) execSetProp(f *Frame, objVal, val Value, op Op) execStatus {
 
 // execLoadMethod runs OpLoadMethod: it reads method A of the top through
 // inline cache slot B and leaves [method, receiver].
-func (v *Vm) execLoadMethod(f *Frame, op Op) execStatus {
+func (v *Vm) execLoadMethod(f *Frame, op *Op) execStatus {
 	// execGetProp reads synchronously and pushes the method above the
 	// receiver; the swap puts the receiver on top for the call.
 	st := v.execGetProp(f, v.top(), Atom(op.A), int(op.B))
@@ -2616,7 +2616,7 @@ func (v *Vm) templateObject(i int) Value {
 }
 
 // execCallOp handles closure creation, calls, constructors, returns, and frame accessors.
-func (v *Vm) execCallOp(f *Frame, op Op) execStatus {
+func (v *Vm) execCallOp(f *Frame, op *Op) execStatus {
 	switch op.Code {
 	case OpClosure:
 		v.push(v.makeClosure(f, op.A))
