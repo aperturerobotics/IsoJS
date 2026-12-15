@@ -267,6 +267,26 @@ func (v *Vm) callNative(fn NativeFn, callee Id, this Value, args []Value) Res {
 	return r
 }
 
+// callHostOp runs a HostFn for a call instruction under the same depth limit
+// and fuel charge as callNative, pushing its result or throwing its error.
+func (v *Vm) callHostOp(fn HostFn, callee Id, this Value, args []Value) execStatus {
+	// Enforce native call depth and charge native fuel around the invocation.
+	if v.nativeDepth >= MaxNativeDepth {
+		return v.throwOp(v.RangeError("Maximum call stack size exceeded"))
+	}
+	v.nativeDepth++
+	v.spend(NativeFuel)
+	val, err := fn(v, this, args, callee)
+	v.nativeDepth--
+
+	// Push the result, or throw the error as the wrapper in NativeFunction does.
+	if err != nil {
+		return v.throwOp(v.ErrorValue(err))
+	}
+	v.push(val)
+	return execContinue
+}
+
 // pushFrame appends a call frame to v.Frames and records its call-stack depth.
 func (v *Vm) pushFrame(f *Frame) {
 	// Inherit call-stack depth from the caller, incrementing for non-native frames.
@@ -2453,6 +2473,9 @@ func (v *Vm) execCallInstruction(argc int) execStatus {
 	case ObjNative:
 		args := v.nativeArgs(v.Stack[fpos+2:])
 		v.Stack = v.Stack[:fpos]
+		if h := obj.Native.Host; h != nil {
+			return v.callHostOp(h, callee.Obj, thisVal, args)
+		}
 		r := v.callNative(obj.Native.Fn, callee.Obj, thisVal, args)
 		if r.IsErr {
 			return v.throwOp(r.Err)

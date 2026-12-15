@@ -318,7 +318,7 @@ func (v *Vm) NativeFunction(name string, length int, fn HostFn, data Value) Valu
 		return Ok(val)
 	}
 	obj := NewObj(v.Realm.FunctionProto, ObjNative)
-	obj.Native = &NativeData{Fn: native, Data: data, Name: name, Length: length}
+	obj.Native = &NativeData{Fn: native, Host: fn, Data: data, Name: name, Length: length}
 	return ObjValue(v.Alloc(obj))
 }
 

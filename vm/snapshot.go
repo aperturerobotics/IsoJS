@@ -461,14 +461,15 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 	}
 
 	// Capture existing built-in native functions by Id and Name before replacing Heap.
-	builtinByID := make(map[Id]NativeFn, 128)
-	builtinByName := make(map[string]NativeFn, 128)
+	builtinByID := make(map[Id]nativeImpl, 128)
+	builtinByName := make(map[string]nativeImpl, 128)
 	for i := range v.Heap.Len() {
 		if o := v.Heap.Get(Id(i)); o.Kind == ObjNative && o.Native != nil && o.Native.Fn != nil {
-			builtinByID[Id(i)] = o.Native.Fn
+			impl := nativeImpl{fn: o.Native.Fn, host: o.Native.Host}
+			builtinByID[Id(i)] = impl
 			if o.Native.Name != "" {
 				if _, exists := builtinByName[o.Native.Name]; !exists {
-					builtinByName[o.Native.Name] = o.Native.Fn
+					builtinByName[o.Native.Name] = impl
 				}
 			}
 		}
@@ -597,20 +598,21 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 			}
 		}
 		if so.Native != nil {
-			var fn NativeFn
+			var impl nativeImpl
 			if hostNatives != nil {
-				fn = hostNatives[so.Native.Name]
+				impl.fn = hostNatives[so.Native.Name]
 			}
-			if fn == nil {
-				fn = builtinByID[Id(i)]
+			if impl.fn == nil {
+				impl = builtinByID[Id(i)]
 			}
-			if fn == nil {
-				fn = builtinByName[so.Native.Name]
+			if impl.fn == nil {
+				impl = builtinByName[so.Native.Name]
 			}
 			o.Native = &NativeData{
 				Name:   so.Native.Name,
 				Length: so.Native.Length,
-				Fn:     fn,
+				Fn:     impl.fn,
+				Host:   impl.host,
 				Data:   decodeSnapVal(so.Native.Data),
 			}
 		}
@@ -667,4 +669,12 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 	v.SuspendWanted = false
 	v.interrupted.Store(false)
 	return nil
+}
+
+// nativeImpl is a native function's implementation as a restore carries it
+// over from the live heap: Fn, and the HostFn it wraps when it has one, which
+// must stay paired so a direct Host call runs the same function as Fn.
+type nativeImpl struct {
+	fn   NativeFn
+	host HostFn
 }

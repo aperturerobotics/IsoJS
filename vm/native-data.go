@@ -4,6 +4,10 @@ package vm
 type NativeData struct {
 	// Fn runs the function.
 	Fn NativeFn
+	// Host is the HostFn that Fn wraps, for functions made by NativeFunction;
+	// nil otherwise. A call instruction runs Host directly, skipping the Res
+	// that Fn builds only for the caller to take apart again.
+	Host HostFn
 	// Data is the value CalleeData returns.
 	Data Value
 	// Name is the function's virtual name property.
