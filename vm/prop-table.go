@@ -23,6 +23,22 @@ func (pt *PropTable) Get(key Atom) (*Prop, bool) {
 	return nil, false
 }
 
+// Find returns the position in List of the property for key, or -1.
+func (pt *PropTable) Find(key Atom) int {
+	if pt.index != nil {
+		if idx, ok := pt.index[key]; ok {
+			return idx
+		}
+		return -1
+	}
+	for i := range pt.List {
+		if pt.List[i].Key == key {
+			return i
+		}
+	}
+	return -1
+}
+
 // Set updates an existing property or inserts a new one with the given flags.
 func (pt *PropTable) Set(key Atom, val Value, flags PropFlags) {
 	if p, ok := pt.Get(key); ok {

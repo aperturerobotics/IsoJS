@@ -304,8 +304,11 @@ func (v *Vm) execExtOp(f *Frame, op Op) execStatus {
 				f.PC++
 			}
 		}
-	case OpGetPropW, OpGetMethod:
+	case OpGetPropW:
 		return v.execGetProp(f, v.pop(), Atom(op.A), -1)
+	case OpGetMethod:
+		// AssignICSlots stamps the method load's cache slot into B.
+		return v.execGetProp(f, v.pop(), Atom(op.A), int(op.B))
 	case OpThrowConst:
 		return v.throwOp(v.TypeError("Cannot assign to constant '" + v.Atoms.Text(Atom(op.A)) + "'."))
 	case OpToKey:
