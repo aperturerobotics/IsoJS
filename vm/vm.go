@@ -1102,7 +1102,8 @@ func (v *Vm) getProp(id Id, key Atom, receiver Value) Res {
 			if key == v.Names.Length && obj.Flags&FlagSparse == 0 {
 				return Ok(NumValue(float64(len(obj.Items))))
 			}
-			if idx, ok := arrayIndex(v.Atoms.Text(key)); ok && idx < len(obj.Items) {
+			// A hole is no own property; the read goes on to the prototype.
+			if idx, ok := arrayIndex(v.Atoms.Text(key)); ok && idx < len(obj.Items) && obj.Items[idx].Kind != KindUninit {
 				return Ok(obj.Items[idx])
 			}
 		}

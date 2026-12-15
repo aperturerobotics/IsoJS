@@ -2214,15 +2214,13 @@ func (v *Vm) execGetElem(objVal, key Value) execStatus {
 		return v.execGetPrimitive(objVal, a)
 	}
 
-	// Fast indexed access for arrays and typed arrays, falling back to string property lookup.
+	// Fast indexed access for arrays and typed arrays, falling back to string
+	// property lookup. A hole or an index past the end reads through the
+	// prototype chain, which may hold the index.
 	obj := v.Heap.Get(objVal.Obj)
 	if obj.Kind == ObjArray && key.Kind == KindNum {
-		if idx, ok := FastIndex(key.Num); ok && (idx < len(obj.Items) || obj.Flags&FlagSparse == 0) {
-			if idx < len(obj.Items) {
-				v.push(obj.Items[idx])
-			} else {
-				v.push(UndefValue())
-			}
+		if idx, ok := FastIndex(key.Num); ok && idx < len(obj.Items) && obj.Items[idx].Kind != KindUninit {
+			v.push(obj.Items[idx])
 			return execContinue
 		}
 	}
