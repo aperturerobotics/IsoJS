@@ -1265,6 +1265,17 @@ func checkCircular(v *vm.VM, id vm.Id, vals []vm.Value, label string) error {
 }
 
 func aPush(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	// A dense array with no write restriction takes primitive values with one
+	// heap lookup: they cannot close a cycle and need no containment mark.
+	if this.Kind == vm.KindObj {
+		o := v.Obj(this.Obj)
+		if o != nil && o.Kind == vm.ObjArray && o.Flags&pushSlowFlags == 0 &&
+			len(o.Items)+len(args) <= vm.MaxArrayItems && allPrimitive(args) {
+			o.Items = vm.AppendItems(o.Items, args...)
+			return vm.NumVal(float64(len(o.Items))), nil
+		}
+	}
+
 	// Append args to the end of the array and return the new length.
 	id, err := arrId(v, this, "push")
 	if err != nil {
@@ -1292,6 +1303,19 @@ func aPush(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 	items := vm.AppendItems(denseItems(v, id), args...)
 	v.Obj(id).Items = items
 	return vm.NumVal(float64(len(v.Obj(id).Items))), nil
+}
+
+// pushSlowFlags are the array flags that send push down its checked path.
+const pushSlowFlags = vm.FlagNonExtensible | vm.FlagSealed | vm.FlagFrozen | vm.FlagSparse
+
+// allPrimitive reports whether no value of vals is an object.
+func allPrimitive(vals []vm.Value) bool {
+	for _, val := range vals {
+		if val.Kind == vm.KindObj {
+			return false
+		}
+	}
+	return true
 }
 
 func aPop(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
