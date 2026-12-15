@@ -2877,10 +2877,19 @@ func (v *Vm) execCallInstruction(argc int) execStatus {
 		}
 		return execContinue
 	case ObjNative:
+		nd := obj.Native()
+		rest := v.argSlab
 		args := v.nativeArgs(v.Stack[fpos+2:])
 		v.Stack = v.Stack[:fpos]
-		if h := obj.Native().Host; h != nil {
-			return v.callHostOp(h, callee.Obj, thisVal, args)
+		if h := nd.Host; h != nil {
+			st := v.callHostOp(h, callee.Obj, thisVal, args)
+			// A borrowing callee kept nothing, so its arguments' slab values
+			// go back for the next call. When the slab had too few values
+			// left, args came from a new block or its own slice; keep that.
+			if nd.BorrowsArgs && len(rest) >= len(args) {
+				v.argSlab = rest
+			}
+			return st
 		}
 		r := v.callNative(obj.Native().Fn, callee.Obj, thisVal, args)
 		if r.IsErr {

@@ -40,7 +40,7 @@ func Setup(v *vm.VM) {
 		{Name: "toSorted", Length: 1, Fn: aToSorted},
 		{Name: "toReversed", Length: 0, Fn: aToReversed},
 		{Name: "with", Length: 2, Fn: aWith},
-		{Name: "push", Length: 1, Fn: aPush},
+		{Name: "push", Length: 1, Fn: aPush, BorrowsArgs: true},
 		{Name: "unshift", Length: 1, Fn: aUnshift},
 		{Name: "pop", Length: 0, Fn: aPop},
 		{Name: "shift", Length: 0, Fn: aShift},

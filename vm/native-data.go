@@ -14,4 +14,10 @@ type NativeData struct {
 	Name string
 	// Length is the function's virtual length property.
 	Length int
+	// BorrowsArgs marks a host function that reads its argument slice only
+	// during the call and calls no other function, JavaScript or native. A
+	// call instruction then hands the slice's block back to the argument slab
+	// when the call returns, so the next call reuses it instead of cutting new
+	// values.
+	BorrowsArgs bool
 }

@@ -330,6 +330,15 @@ func (v *Vm) NativeFunction(name string, length int, fn HostFn, data Value) Valu
 	return ObjValue(v.Alloc(obj))
 }
 
+// BorrowArgs sets NativeData.BorrowsArgs on the native function f and returns
+// f. The caller must make sure f's host function meets that field's contract.
+func (v *Vm) BorrowArgs(f Value) Value {
+	if o := v.Obj(f.Obj); f.Kind == KindObj && o != nil && o.Native() != nil {
+		o.Native().BorrowsArgs = true
+	}
+	return f
+}
+
 // CalleeData returns the data value a native function was created with.
 func (v *Vm) CalleeData(callee Id) Value {
 	if o := v.Obj(callee); o != nil && o.Native() != nil {
@@ -749,7 +758,10 @@ func InlineBig(id Id) (n int64, ok bool) {
 // Methods defines each method in specs on target as a non-enumerable property.
 func (v *Vm) Methods(target Id, specs []MethodSpec) {
 	for _, s := range specs {
-		v.Method(target, s.Name, s.Length, s.Fn)
+		f := v.Method(target, s.Name, s.Length, s.Fn)
+		if s.BorrowsArgs {
+			v.BorrowArgs(f)
+		}
 	}
 }
 

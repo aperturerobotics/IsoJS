@@ -8,4 +8,6 @@ type MethodSpec struct {
 	Length int
 	// Fn is the host function that implements the method.
 	Fn HostFn
+	// BorrowsArgs sets NativeData.BorrowsArgs on the method's function.
+	BorrowsArgs bool
 }

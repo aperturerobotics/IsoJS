@@ -24,12 +24,12 @@ func setupMap(m *vm.VM) {
 	m.DefineGetter(mp, m.Atoms.Intern("size"), m.NativeFunction("get size", 0, mapSize(false), vm.Undef()))
 
 	// Bind Map.prototype methods and Symbol.iterator alias to entries.
-	m.Method(mp, "get", 1, mapGet)
-	m.Method(mp, "has", 1, mapHas(false))
-	m.Method(mp, "set", 2, mapSet)
+	m.BorrowArgs(m.Method(mp, "get", 1, mapGet))
+	m.BorrowArgs(m.Method(mp, "has", 1, mapHas(false)))
+	m.BorrowArgs(m.Method(mp, "set", 2, mapSet))
 	m.Method(mp, "getOrInsert", 2, mapGetOrInsert)
 	m.Method(mp, "getOrInsertComputed", 2, mapGetOrInsertComputed)
-	m.Method(mp, "delete", 1, mapDelete(false))
+	m.BorrowArgs(m.Method(mp, "delete", 1, mapDelete(false)))
 	m.Method(mp, "clear", 0, mapClear(false))
 
 	// Register iteration and traversal methods on Map.prototype.
@@ -47,9 +47,9 @@ func setupSet(m *vm.VM) {
 	m.DefineGetter(sp, m.Atoms.Intern("size"), m.NativeFunction("get size", 0, mapSize(true), vm.Undef()))
 
 	// Bind Set.prototype methods; keys and Symbol.iterator alias values.
-	m.Method(sp, "has", 1, mapHas(true))
-	m.Method(sp, "add", 1, setAdd)
-	m.Method(sp, "delete", 1, mapDelete(true))
+	m.BorrowArgs(m.Method(sp, "has", 1, mapHas(true)))
+	m.BorrowArgs(m.Method(sp, "add", 1, setAdd))
+	m.BorrowArgs(m.Method(sp, "delete", 1, mapDelete(true)))
 	m.Method(sp, "clear", 0, mapClear(true))
 
 	// Register iteration and traversal methods on Set.prototype.
