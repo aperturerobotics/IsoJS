@@ -431,6 +431,9 @@ const (
 	// OpLoadMethod reads method atom A for a call, using inline-cache slot B,
 	// and keeps the receiver above it: obj -> f obj.
 	OpLoadMethod
+	// OpGetPropThis pushes property atom A of the this binding, using inline
+	// cache slot B; a derived constructor's uninitialized this throws.
+	OpGetPropThis
 )
 
 // Op represents a single decoded bytecode instruction.

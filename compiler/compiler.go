@@ -351,6 +351,13 @@ func (c *bytecodeCompiler) emit(op Op) int {
 			return lastIdx
 		}
 
+		// This + GetProp(a, _) -> GetPropThis(a).
+		if prev.Code == OpThis && op.Code == OpGetProp {
+			f.pos[lastIdx] = pos
+			f.code[lastIdx] = Op{Code: OpGetPropThis, A: op.A}
+			return lastIdx
+		}
+
 		// GetLocal2(a, b) + GetProp(k, _) -> GetLocal(a) + GetPropLocal(b, k).
 		if prev.Code == OpGetLocal2 && op.Code == OpGetProp && prev.B <= math.MaxUint16 {
 			f.code[lastIdx] = Op{Code: OpGetLocal, A: prev.A}

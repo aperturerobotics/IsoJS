@@ -1052,6 +1052,8 @@ func (v *Vm) runFrames(resumable bool) bool {
 			st = v.execGetProp(f, v.Stack[base+int(op.A)], Atom(op.B), int(op.C))
 		case OpLoadMethod:
 			st = v.execLoadMethod(f, op)
+		case OpGetPropThis:
+			st = v.execGetPropThis(f, op)
 		default:
 			st = v.execOp(f, op, resumable)
 		}
@@ -1234,7 +1236,7 @@ func (v *Vm) execOp(f *Frame, op Op, resumable bool) execStatus {
 		return v.execJumpOp(f, op, resumable)
 
 	// Objects, arrays, properties, and strings.
-	case OpNewObject, OpNewArray, OpArrayPush, OpGetProp, OpGetPropLocal, OpLoadMethod, OpSetProp,
+	case OpNewObject, OpNewArray, OpArrayPush, OpGetProp, OpGetPropLocal, OpLoadMethod, OpGetPropThis, OpSetProp,
 		OpDelProp, OpGetElem, OpSetElem, OpSetElemDrop, OpDelElem, OpDefineField,
 		OpDefineElem, OpDefineMethod, OpConcat, OpTemplate:
 		return v.execObjOp(f, op)
@@ -1901,6 +1903,8 @@ func (v *Vm) execObjOp(f *Frame, op Op) execStatus {
 		return v.execGetProp(f, v.pop(), Atom(op.A), int(op.B))
 	case OpLoadMethod:
 		return v.execLoadMethod(f, op)
+	case OpGetPropThis:
+		return v.execGetPropThis(f, op)
 	case OpGetPropLocal:
 		objVal := v.Stack[f.Base+2+int(op.A)]
 		return v.execGetProp(f, objVal, Atom(op.B), int(op.C))
@@ -2012,6 +2016,17 @@ func (v *Vm) execObjOp(f *Frame, op Op) execStatus {
 		v.push(v.templateObject(int(op.A)))
 	}
 	return execContinue
+}
+
+// execGetPropThis runs OpGetPropThis: it reads property A of the this binding
+// through inline cache slot B, as OpThis then OpGetProp would.
+func (v *Vm) execGetPropThis(f *Frame, op Op) execStatus {
+	// A derived constructor's this is uninitialized until super() binds it.
+	this := v.Stack[f.Base+1]
+	if this.Kind == KindUninit {
+		return v.throwOp(v.ReferenceError(thisBeforeSuper))
+	}
+	return v.execGetProp(f, this, Atom(op.A), int(op.B))
 }
 
 // execLoadMethod runs OpLoadMethod: it reads method A of the top through

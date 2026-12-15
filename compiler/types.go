@@ -664,6 +664,9 @@ const (
 	OpAwait
 	// OpTeeLocal stores the top into local A, keeping it.
 	OpTeeLocal
+	// OpGetPropThis pushes property atom A of the this binding, using inline
+	// cache slot B; it fuses OpThis and OpGetProp.
+	OpGetPropThis
 )
 
 // Flags of OpDefineAccessor and OpDefineAccessorElem: AccessorSetter defines
@@ -715,7 +718,7 @@ func AssignICSlots(code []Op) uint32 {
 	var next uint32
 	for i := range code {
 		switch code[i].Code {
-		case OpGetProp, OpGetPropW, OpSetProp, OpGetMethod:
+		case OpGetProp, OpGetPropW, OpSetProp, OpGetMethod, OpGetPropThis:
 			code[i].B = next
 			next++
 		case OpGetPropLocal:

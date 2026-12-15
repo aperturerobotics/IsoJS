@@ -1503,6 +1503,18 @@ func TestMethodCallShape(t *testing.T) {
 	requireOps(t, g, "computed method call", OpDup, OpGetElem, OpSwap, OpCall)
 }
 
+func TestThisPropShape(t *testing.T) {
+	// A read of a named property of this fuses into one GetPropThis; this
+	// alone and a computed read keep OpThis.
+	_, _, f := compileF(t, "function f() { return this.x + 1 }")
+	requireOps(t, f, "this read", OpGetPropThis)
+	if hasOp(f, OpThis) {
+		t.Fatalf("this.x kept an OpThis: %+v", f.Code)
+	}
+	_, _, g := compileF(t, "function f(k) { return [this, this[k]] }")
+	requireOps(t, g, "bare and computed this", OpThis)
+}
+
 func TestDataOperandHelpers(t *testing.T) {
 	single := []OpCode{OpConst, OpGetLocal, OpGetLocalChk, OpSetLocal, OpTeeLocal, OpLocalStore,
 		OpGetCell, OpGetCellChk, OpSetCell, OpGetUpval, OpGetUpvalChk, OpSetUpval,
