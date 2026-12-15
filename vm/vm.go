@@ -152,8 +152,9 @@ type Vm struct {
 	// handlers is the exception handlers of all frames, innermost last.
 	handlers []Handler
 	// pendingExit and pendingThrow carry an instruction handler's exit or
-	// thrown value to runFrames, which clears each as it reads it (see
-	// execStatus).
+	// thrown value to runFrames (see execStatus), and runFrames' own result
+	// to its caller, which takes it with takeExit or takeThrow. Each reader
+	// clears the field so a finished run retains nothing.
 	pendingExit  Exit
 	pendingThrow Value
 	// argSlab is the unused tail of the block that nativeArgs cuts native

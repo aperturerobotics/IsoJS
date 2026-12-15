@@ -120,6 +120,20 @@ func (r *CallbackRunner) CallFast(this Value, args []Value) Res {
 		return r.v.Call(r.callee, this, args)
 	}
 
+	// Return the thrown value, undefined for a suspended run, or the exit value.
+	if r.enter(this, args) {
+		return ErrRes(r.v.takeThrow())
+	}
+	exit := r.v.takeExit()
+	if exit.Kind == ExitSuspend {
+		return Ok(UndefValue())
+	}
+	return Ok(exit.Value)
+}
+
+// enter runs the prepared frame with this and args and reports whether it
+// threw, leaving the result parked as runFrames does. r must be fast.
+func (r *CallbackRunner) enter(this Value, args []Value) bool {
 	// Grow the stack to hold the callee, this and the locals window.
 	v := r.v
 	fpos := len(v.Stack)
@@ -161,18 +175,10 @@ func (r *CallbackRunner) CallFast(this Value, args []Value) Res {
 	// Run the frame under the native and run depth counters.
 	v.nativeDepth++
 	v.runDepth += 2
-	exit, thrown, hasErr := v.runFrames(false)
+	threw := v.runFrames(false)
 	v.runDepth -= 2
 	v.nativeDepth--
-
-	// Return the thrown value, undefined for a suspended run, or the exit value.
-	if hasErr {
-		return ErrRes(thrown)
-	}
-	if exit.Kind == ExitSuspend {
-		return Ok(UndefValue())
-	}
-	return Ok(exit.Value)
+	return threw
 }
 
 // Invoke calls the prepared callback with this and args and returns a thrown
@@ -180,16 +186,27 @@ func (r *CallbackRunner) CallFast(this Value, args []Value) Res {
 // returns: the prepared path copies them into its frame, and the generic path
 // passes a copy because a native callee may keep its argument slice.
 func (r *CallbackRunner) Invoke(this Value, args []Value) (Value, error) {
-	var res Res
-	if r.fast {
-		res = r.CallFast(this, args)
-	} else {
-		res = r.v.Call(r.callee, this, r.v.nativeArgs(args))
+	// Take the generic call path when the callee has no prepared frame.
+	v := r.v
+	if !r.fast {
+		res := v.Call(r.callee, this, v.nativeArgs(args))
+		if res.IsErr {
+			return UndefValue(), v.Throw(res.Err)
+		}
+		return res.Value, nil
 	}
-	if res.IsErr {
-		return UndefValue(), r.v.Throw(res.Err)
+
+	// Run the prepared frame and read its parked result in place: undefined
+	// for a suspended run, else the exit value.
+	if r.enter(this, args) {
+		return UndefValue(), v.Throw(v.takeThrow())
 	}
-	return res.Value, nil
+	val := v.pendingExit.Value
+	if v.pendingExit.Kind == ExitSuspend {
+		val = UndefValue()
+	}
+	v.pendingExit = Exit{}
+	return val, nil
 }
 
 // callClosure pushes a base closure frame and runs it to completion.
@@ -394,9 +411,33 @@ func (v *Vm) Run() (Exit, Value, bool) {
 
 	// Track nested run depth around the dispatch loop.
 	v.runDepth += depth
-	exit, thrown, hasErr := v.runFrames(resumable)
+	threw := v.runFrames(resumable)
 	v.runDepth -= depth
-	return exit, thrown, hasErr
+	if threw {
+		return Exit{}, v.takeThrow(), true
+	}
+	return v.takeExit(), UndefValue(), false
+}
+
+// exitRun parks an exit of kind with val for runFrames' caller and reports
+// that the run did not throw.
+func (v *Vm) exitRun(kind ExitKind, val Value) bool {
+	v.pendingExit = Exit{Kind: kind, Value: val}
+	return false
+}
+
+// takeExit returns and clears the exit runFrames parked.
+func (v *Vm) takeExit() Exit {
+	exit := v.pendingExit
+	v.pendingExit = Exit{}
+	return exit
+}
+
+// takeThrow returns and clears the thrown value runFrames parked.
+func (v *Vm) takeThrow() Value {
+	thrown := v.pendingThrow
+	v.pendingThrow = Value{}
+	return thrown
 }
 
 // ContinueFrames resumes frames left on the stack by an earlier suspension.
@@ -415,11 +456,16 @@ func (v *Vm) ContinueFrames() Res {
 }
 
 // runFrames is the main bytecode dispatch loop with an inlined hot path for
-// numeric, local, jump, loop, and direct closure call instructions.
-func (v *Vm) runFrames(resumable bool) (Exit, Value, bool) {
+// numeric, local, jump, loop, and direct closure call instructions. It reports
+// whether the run threw and parks its result on the Vm instead of returning it:
+// the exit in pendingExit, or the thrown value in pendingThrow. A result that
+// large returned in memory cost its callers a store forwarding stall on every
+// callback; the caller takes it with takeExit or takeThrow before running
+// anything else.
+func (v *Vm) runFrames(resumable bool) bool {
 	// Nothing to run when the frame stack is empty.
 	if len(v.Frames) == 0 {
-		return Exit{Kind: ExitReturn, Value: UndefValue()}, UndefValue(), false
+		return v.exitRun(ExitReturn, UndefValue())
 	}
 	f := v.Frames[len(v.Frames)-1]
 	code := f.Func.Code
@@ -429,10 +475,11 @@ func (v *Vm) runFrames(resumable bool) (Exit, Value, bool) {
 	for {
 		if f.PC >= len(code) {
 			if exit, done := v.finishFrame(UndefValue()); done {
-				return exit, UndefValue(), false
+				v.pendingExit = exit
+				return false
 			}
 			if len(v.Frames) == 0 {
-				return Exit{Kind: ExitReturn, Value: UndefValue()}, UndefValue(), false
+				return v.exitRun(ExitReturn, UndefValue())
 			}
 			f = v.Frames[len(v.Frames)-1]
 			code = f.Func.Code
@@ -976,7 +1023,7 @@ func (v *Vm) runFrames(resumable bool) (Exit, Value, bool) {
 					v.spareFrames = append(v.spareFrames, f)
 				}
 				if f.IsBase {
-					return Exit{Kind: ExitReturn, Value: ret}, UndefValue(), false
+					return v.exitRun(ExitReturn, ret)
 				}
 				v.Stack = append(v.Stack, ret)
 				f = v.Frames[len(v.Frames)-1]
@@ -1003,26 +1050,26 @@ func (v *Vm) runFrames(resumable bool) (Exit, Value, bool) {
 		switch v.execOp(f, op, resumable) {
 		case execContinue:
 			if len(v.Frames) == 0 {
-				return Exit{Kind: ExitReturn, Value: UndefValue()}, UndefValue(), false
+				return v.exitRun(ExitReturn, UndefValue())
 			}
 			f = v.Frames[len(v.Frames)-1]
 			code = f.Func.Code
 			base = f.Base + 2
 		case execExit:
-			exit := v.pendingExit
-			v.pendingExit = Exit{}
-			return exit, UndefValue(), false
+			return false
 		case execThrow:
 			thrown := v.pendingThrow
 			v.pendingThrow = Value{}
 			if handled, exitVal, errVal, isErr := v.handleThrow(thrown); !handled {
 				if isErr {
-					return Exit{}, errVal, true
+					v.pendingThrow = errVal
+					return true
 				}
-				return exitVal, UndefValue(), false
+				v.pendingExit = exitVal
+				return false
 			}
 			if len(v.Frames) == 0 {
-				return Exit{Kind: ExitReturn, Value: UndefValue()}, UndefValue(), false
+				return v.exitRun(ExitReturn, UndefValue())
 			}
 			f = v.Frames[len(v.Frames)-1]
 			code = f.Func.Code
