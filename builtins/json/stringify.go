@@ -69,7 +69,7 @@ func stringify(v *jsvm.Vm, val jsvm.Value, opts *options) (jsvm.Value, error) {
 	// The plain walk runs first unless a replacer needs the general one.
 	if opts.replacer.Kind == jsvm.KindUndef && opts.allow == nil {
 		w := &walker{v: v, opts: opts, seen: map[jsvm.Id]struct{}{}}
-		written, err := w.write(jsvm.NullValue(), emptyKey(v), val)
+		written, err := w.write(jsvm.NullValue(), rootKey(v), val)
 		if err != nil {
 			return jsvm.UndefValue(), err
 		}
@@ -82,15 +82,34 @@ func stringify(v *jsvm.Vm, val jsvm.Value, opts *options) (jsvm.Value, error) {
 	holder := v.NewObject()
 	v.Define(holder, v.Atoms.Intern(""), val)
 	w := &walker{v: v, opts: opts, general: true}
-	written, err := w.write(jsvm.ObjValue(holder), emptyKey(v), val)
+	written, err := w.write(jsvm.ObjValue(holder), rootKey(v), val)
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
 	return w.result(written)
 }
 
-// emptyKey is the root's key, the empty string.
-func emptyKey(v *jsvm.Vm) jsvm.Value { return v.StrVal("") }
+// memberKey names where a value sits in its holder: an object member's key
+// atom, or an array element's index when index is not negative. Only toJSON
+// and a replacer see the key, so the walk builds its string value then and
+// never for an array element the plain walk writes directly.
+type memberKey struct {
+	// atom is an object member's key.
+	atom jsvm.Atom
+	// index is an array element's index, or -1 for an object member.
+	index int
+}
+
+// rootKey is the root's key, the empty string.
+func rootKey(v *jsvm.Vm) memberKey { return memberKey{atom: v.Atoms.Intern(""), index: -1} }
+
+// value returns the key as the string value toJSON and a replacer receive.
+func (k memberKey) value(v *jsvm.Vm) jsvm.Value {
+	if k.index < 0 {
+		return v.AtomVal(k.atom)
+	}
+	return v.StrVal(strconv.Itoa(k.index))
+}
 
 // result returns the text written, or undefined when nothing was.
 func (w *walker) result(written bool) (jsvm.Value, error) {
@@ -105,7 +124,7 @@ func (w *walker) result(written bool) (jsvm.Value, error) {
 
 // write serializes val, held under key by holder, and reports whether it
 // wrote anything: undefined, functions and symbols write nothing.
-func (w *walker) write(holder, key, val jsvm.Value) (bool, error) {
+func (w *walker) write(holder jsvm.Value, key memberKey, val jsvm.Value) (bool, error) {
 	val, ok, err := w.prepare(holder, key, val)
 	if err != nil || w.restart || !ok {
 		return false, err
@@ -116,7 +135,7 @@ func (w *walker) write(holder, key, val jsvm.Value) (bool, error) {
 // prepare applies toJSON and the replacer to val, held under key by holder,
 // and reports whether the result has a JSON form, so a member without one is
 // skipped before its key is written.
-func (w *walker) prepare(holder, key, val jsvm.Value) (jsvm.Value, bool, error) {
+func (w *walker) prepare(holder jsvm.Value, key memberKey, val jsvm.Value) (jsvm.Value, bool, error) {
 	// Each walk has its own nesting bound.
 	limit := valueDepth
 	if w.general {
@@ -170,11 +189,19 @@ func (w *walker) emitOwnForm(form jsvm.Value) error {
 
 // transform applies toJSON and the replacer to val. On the plain walk it
 // sets restart instead when either would run program code.
-func (w *walker) transform(holder, key, val jsvm.Value) (jsvm.Value, error) {
-	// A value needing program code sends the plain walk to the general walk.
-	if !w.general && w.needsGeneral(val) {
-		w.restart = true
-		return val, nil
+func (w *walker) transform(holder jsvm.Value, key memberKey, val jsvm.Value) (jsvm.Value, error) {
+	// The plain walk has found val's toJSON while checking it needs no
+	// program code; a value needing program code sends it to the general walk.
+	if !w.general {
+		general, f := w.needsGeneral(val)
+		if general {
+			w.restart = true
+			return val, nil
+		}
+		if !w.v.IsCallable(f) {
+			return val, nil
+		}
+		return w.v.Invoke(f, val, []jsvm.Value{key.value(w.v)})
 	}
 
 	// toJSON replaces the value, and then the replacer does.
@@ -182,34 +209,60 @@ func (w *walker) transform(holder, key, val jsvm.Value) (jsvm.Value, error) {
 	if err != nil || w.opts.replacer.Kind == jsvm.KindUndef {
 		return val, err
 	}
-	return w.v.Invoke(w.opts.replacer, holder, []jsvm.Value{key, val})
+	return w.v.Invoke(w.opts.replacer, holder, []jsvm.Value{key.value(w.v), val})
 }
 
 // needsGeneral reports whether the plain walk cannot serialize val: it would
 // run a getter or a program's toJSON, or it revisits shared objects too often.
-func (w *walker) needsGeneral(val jsvm.Value) bool {
+// Otherwise it returns the toJSON the plain walk calls on val, a built-in one,
+// or undefined.
+func (w *walker) needsGeneral(val jsvm.Value) (bool, jsvm.Value) {
 	// A BigInt has a JSON form only through a toJSON on its prototype.
+	none := jsvm.UndefValue()
 	if val.Kind == jsvm.KindBig {
-		return bigint.HasToJSON(w.v)
+		if bigint.HasToJSON(w.v) {
+			return true, none
+		}
+		f, accessor := w.findToJSON(w.v.Realm.BigIntProto)
+		return accessor || w.v.IsCallable(f), none
 	}
 	if val.Kind != jsvm.KindObj {
-		return false
+		return false, none
 	}
 
 	// Promises, getters and a program's toJSON need the general walk.
 	id := val.Obj
 	obj := w.v.Heap.Get(id)
-	if obj.Kind == jsvm.ObjPromise || w.revisited(id) || hasOwnAccessor(obj) || w.hasGetter(id, w.v.Names.ToJSON) {
-		return true
+	if obj.Kind == jsvm.ObjPromise || w.revisited(id) || hasOwnAccessor(obj) {
+		return true, none
+	}
+	f, accessor := w.findToJSON(id)
+	if accessor {
+		return true, none
 	}
 	if obj.Kind == jsvm.ObjError && (w.hasGetter(id, w.v.Names.Name) || w.hasGetter(id, w.v.Names.Message)) {
-		return true
+		return true, none
 	}
-	if skipsToJSON(obj.Kind) {
-		return false
+	if skipsToJSON(obj.Kind) || !w.v.IsCallable(f) {
+		return false, none
 	}
-	f, err := w.v.Get(id, w.v.Names.ToJSON)
-	return err == nil && w.v.IsCallable(f) && w.v.Heap.Get(f.Obj).Kind != jsvm.ObjNative
+	return w.v.Heap.Get(f.Obj).Kind != jsvm.ObjNative, f
+}
+
+// findToJSON returns the toJSON data property on id's chain, or reports that
+// the first one found is an accessor. It reads the chain as Vm.Get does for
+// "toJSON", which no array, typed array or function answers virtually, so one
+// walk serves both the getter check and the read.
+func (w *walker) findToJSON(id jsvm.Id) (jsvm.Value, bool) {
+	for cur := id; cur != jsvm.NoID; cur = w.v.Heap.Get(cur).Proto {
+		if p, ok := w.v.Heap.Get(cur).Props.Get(w.v.Names.ToJSON); ok {
+			if p.IsAccessor() {
+				return jsvm.UndefValue(), true
+			}
+			return p.Value, false
+		}
+	}
+	return jsvm.UndefValue(), false
 }
 
 // revisited records a plain walk visit of id and reports whether shared
@@ -258,7 +311,7 @@ func skipsToJSON(kind jsvm.ObjKind) bool {
 
 // applyToJSON calls val's toJSON with key when it has one. A BigInt's
 // toJSON comes from BigInt.prototype.
-func (w *walker) applyToJSON(key, val jsvm.Value) (jsvm.Value, error) {
+func (w *walker) applyToJSON(key memberKey, val jsvm.Value) (jsvm.Value, error) {
 	// Find toJSON on the object, or on BigInt.prototype for a BigInt.
 	var f jsvm.Value
 	var err error
@@ -275,7 +328,7 @@ func (w *walker) applyToJSON(key, val jsvm.Value) (jsvm.Value, error) {
 	if err != nil || !w.v.IsCallable(f) {
 		return val, err
 	}
-	return w.v.Invoke(f, val, []jsvm.Value{key})
+	return w.v.Invoke(f, val, []jsvm.Value{key.value(w.v)})
 }
 
 // writePrimitive writes a primitive's JSON form.
@@ -337,7 +390,7 @@ func (w *walker) writeArray(id jsvm.Id, gap, inner string) error {
 			w.out.WriteByte(',')
 		}
 		w.newline(inner)
-		written, err := w.write(jsvm.ObjValue(id), w.v.StrVal(strconv.Itoa(i)), arrayItem(w.v, id, i))
+		written, err := w.write(jsvm.ObjValue(id), memberKey{index: i}, arrayItem(w.v, id, i))
 		if err != nil || w.restart {
 			return err
 		}
@@ -381,7 +434,7 @@ func (w *walker) writeFields(id jsvm.Id, gap, inner string) error {
 	w.out.WriteByte('{')
 	first := true
 	for _, e := range entries {
-		val, ok, err := w.prepare(jsvm.ObjValue(id), w.v.AtomVal(e.key), e.val)
+		val, ok, err := w.prepare(jsvm.ObjValue(id), memberKey{atom: e.key, index: -1}, e.val)
 		if err != nil || w.restart {
 			return err
 		}
@@ -448,10 +501,16 @@ func (w *walker) entries(id jsvm.Id) ([]entry, error) {
 			out = append(out, entry{k, w.v.GetObj(id, k)})
 		}
 	case obj.Kind == jsvm.ObjOrdinary && obj.Data() == nil, obj.Kind == jsvm.ObjArguments:
-		var err error
-		out, err = w.ownEntries(out, id, false)
-		if err != nil {
-			return nil, err
+		// An ordinary object of plain data members is read from its list.
+		ok := false
+		if obj.Kind == jsvm.ObjOrdinary {
+			out, ok = w.dataEntries(out, obj)
+		}
+		if !ok {
+			var err error
+			if out, err = w.ownEntries(out, id, false); err != nil {
+				return nil, err
+			}
 		}
 	}
 	w.scratch = out
@@ -491,6 +550,31 @@ func (w *walker) ownEntries(out []entry, id jsvm.Id, isError bool) ([]entry, err
 	}
 	return out, nil
 }
+
+// dataEntries appends an ordinary object's members straight from its
+// property list when they are all plain data under string keys: the list
+// holds them in insertion order, which is OwnKeys' order when no key is an
+// array index. It appends nothing and reports false when a key may be an
+// index, which OwnKeys sorts first, or a member is an accessor or a pending
+// error stack, leaving those to ownEntries.
+func (w *walker) dataEntries(out []entry, obj *jsvm.Obj) ([]entry, bool) {
+	mark := len(out)
+	for i := range obj.Props.List {
+		p := &obj.Props.List[i]
+		if p.Flags&jsvm.PropEnumerable == 0 || jsvm.IsSymbolAtom(p.Key) {
+			continue
+		}
+		if p.IsAccessor() || p.Flags&jsvm.PropPendingStack != 0 || mayBeIndex(w.v.Atoms.Text(p.Key)) {
+			return out[:mark], false
+		}
+		out = append(out, entry{p.Key, p.Value})
+	}
+	return out, true
+}
+
+// mayBeIndex reports whether key could be an array index, which starts
+// with a digit.
+func mayBeIndex(key string) bool { return key != "" && key[0]-'0' <= 9 }
 
 // errorParts returns an error's name, "Error" when undefined, and message,
 // empty when undefined.
