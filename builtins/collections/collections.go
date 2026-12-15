@@ -118,8 +118,8 @@ func requireTable(m *vm.VM, this vm.Value, isSet bool, method string) (vm.ID, *v
 		label = "Set"
 	}
 	if this.Kind == vm.KindObj {
-		if o := m.Obj(this.Obj); o != nil && o.Kind == wantKind && o.Table != nil {
-			return this.Obj, o.Table, nil
+		if o := m.Obj(this.Obj); o != nil && o.Kind == wantKind && o.Table() != nil {
+			return this.Obj, o.Table(), nil
 		}
 	}
 	return 0, nil, m.ThrowTypeError(fmt.Sprintf("%s.prototype.%s called on incompatible receiver %s.", label, method, m.DescribeValue(this)))
@@ -131,7 +131,7 @@ func mapCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 		return vm.Undef(), m.ThrowTypeError("Constructor Map requires 'new'")
 	}
 	tbl := &vm.OrderedMap{}
-	id := m.Alloc(vm.Obj{Proto: m.Realm.MapProto, Kind: vm.ObjMap, Table: tbl})
+	id := m.Alloc(vm.Obj{Proto: m.Realm.MapProto, Kind: vm.ObjMap, Payload: tbl})
 	src := vm.Arg(args, 0)
 	if src.IsNullish() {
 		return vm.ObjVal(id), nil
@@ -173,7 +173,7 @@ func setCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 		return vm.Undef(), m.ThrowTypeError("Constructor Set requires 'new'")
 	}
 	tbl := &vm.OrderedMap{}
-	id := m.Alloc(vm.Obj{Proto: m.Realm.SetProto, Kind: vm.ObjSet, Table: tbl})
+	id := m.Alloc(vm.Obj{Proto: m.Realm.SetProto, Kind: vm.ObjSet, Payload: tbl})
 	src := vm.Arg(args, 0)
 	if src.IsNullish() {
 		return vm.ObjVal(id), nil
@@ -262,7 +262,7 @@ func mapGroupBy(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 
 	// Build the Map of arrays.
 	tbl := &vm.OrderedMap{}
-	id := m.Alloc(vm.Obj{Proto: m.Realm.MapProto, Kind: vm.ObjMap, Table: tbl})
+	id := m.Alloc(vm.Obj{Proto: m.Realm.MapProto, Kind: vm.ObjMap, Payload: tbl})
 	for _, g := range groups {
 		tbl.Set(m.MapKey(g.key), g.key, m.NewArray(g.items))
 	}
@@ -408,7 +408,7 @@ func makeMapIter(m *vm.VM, this vm.Value, isSet bool, name string, kind vm.IterK
 	iterID := m.Alloc(vm.Obj{
 		Proto:   m.Realm.IterProto,
 		Kind:    vm.ObjMapIter,
-		MapIter: &vm.MapIterData{Target: id, Pos: 0, Kind: kind},
+		Payload: &vm.MapIterData{Target: id, Pos: 0, Kind: kind},
 	})
 	return vm.ObjVal(iterID), nil
 }
@@ -455,7 +455,7 @@ func genResume(m *vm.VM, this vm.Value, mode uint8, arg vm.Value) (vm.Value, err
 	if this.Kind != vm.KindObj {
 		return vm.Undef(), m.ThrowTypeError("Generator method called on incompatible receiver")
 	}
-	if o := m.Obj(this.Obj); o == nil || o.Kind != vm.ObjGenerator || o.Gen == nil {
+	if o := m.Obj(this.Obj); o == nil || o.Kind != vm.ObjGenerator || o.Gen() == nil {
 		return vm.Undef(), m.ThrowTypeError("Generator method called on incompatible receiver")
 	}
 	val, done, thrown := m.ResumeGenerator(this.Obj, mode, arg)

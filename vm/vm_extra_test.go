@@ -23,7 +23,7 @@ func TestVmCoreHelpersAndErrors(t *testing.T) {
 		t.Fatalf("AtomVal = %q", v.Text(v.AtomVal(a).Str))
 	}
 	inv := v.InvalidData("bad payload")
-	if inv.Kind != KindObj || v.Heap.Get(inv.Obj).Failure == nil || v.Heap.Get(inv.Obj).Failure.Kind != DiagnosticInvalidDataValue {
+	if inv.Kind != KindObj || v.Heap.Get(inv.Obj).Failure() == nil || v.Heap.Get(inv.Obj).Failure().Kind != DiagnosticInvalidDataValue {
 		t.Fatal("InvalidData must produce DiagnosticInvalidDataValue failure")
 	}
 
@@ -279,9 +279,9 @@ func TestVmExecEdgeCases(t *testing.T) {
 	}
 	v2.Load(&Program{Protos: []*FuncProto{asyncProto, callerProto}})
 	callerObj := NewObj(v2.Realm.FunctionProto, ObjClosure)
-	callerObj.Closure = &ClosureData{Proto: callerProto, Home: NoID}
+	callerObj.SetClosure(&ClosureData{Proto: callerProto, Home: NoID})
 	res := v2.Call(ObjValue(v2.Alloc(callerObj)), UndefValue(), nil)
-	if res.IsErr || res.Value.Kind != KindObj || v2.Heap.Get(res.Value.Obj).Promise.Value.Num != 55 {
+	if res.IsErr || res.Value.Kind != KindObj || v2.Heap.Get(res.Value.Obj).Promise().Value.Num != 55 {
 		t.Fatalf("non-base async call failed: %+v", res)
 	}
 
@@ -313,7 +313,7 @@ func TestVmExecEdgeCases(t *testing.T) {
 	}
 	v6.Load(&Program{Consts: []Value{SymValue(1)}, Protos: []*FuncProto{forProto}})
 	forObj := NewObj(v6.Realm.FunctionProto, ObjClosure)
-	forObj.Closure = &ClosureData{Proto: forProto, Home: NoID}
+	forObj.SetClosure(&ClosureData{Proto: forProto, Home: NoID})
 	if r := v6.Call(ObjValue(v6.Alloc(forObj)), UndefValue(), nil); !r.IsErr {
 		t.Fatal("OpForLoopLt with Symbol local must throw")
 	}
@@ -366,11 +366,11 @@ func TestVmAdditionalBranchCoverage(t *testing.T) {
 		},
 	}
 	calleeObj := NewObj(v.Realm.FunctionProto, ObjClosure)
-	calleeObj.Closure = &ClosureData{Proto: calleeProto, Home: NoID}
+	calleeObj.SetClosure(&ClosureData{Proto: calleeProto, Home: NoID})
 	calleeVal := ObjValue(v.Alloc(calleeObj))
 	v.Load(&Program{Consts: []Value{calleeVal}, Protos: []*FuncProto{callerProto, calleeProto}})
 	callerObj := NewObj(v.Realm.FunctionProto, ObjClosure)
-	callerObj.Closure = &ClosureData{Proto: callerProto, Home: NoID}
+	callerObj.SetClosure(&ClosureData{Proto: callerProto, Home: NoID})
 	if r := v.Call(ObjValue(v.Alloc(callerObj)), UndefValue(), nil); r.IsErr || r.Value.Kind != KindUndef {
 		t.Fatalf("implicit return from non-base callee = %+v, want undefined", r)
 	}
@@ -379,7 +379,7 @@ func TestVmAdditionalBranchCoverage(t *testing.T) {
 	vDepth := NewDefault()
 	vDepth.Frames = make([]*Frame, MaxDepth)
 	dObj := NewObj(vDepth.Realm.FunctionProto, ObjClosure)
-	dObj.Closure = &ClosureData{Proto: &FuncProto{Code: []Op{{Code: OpReturn}}}, Home: NoID}
+	dObj.SetClosure(&ClosureData{Proto: &FuncProto{Code: []Op{{Code: OpReturn}}}, Home: NoID})
 	stackBefore := len(vDepth.Stack)
 	if r := vDepth.Call(ObjValue(vDepth.Alloc(dObj)), UndefValue(), nil); !r.IsErr {
 		t.Fatal("expected RangeError at MaxDepth")
@@ -392,7 +392,7 @@ func TestVmAdditionalBranchCoverage(t *testing.T) {
 	zeroSteps := uint64(0)
 	vStep := New(RunHost{}, Limits{MaxSteps: &zeroSteps}, NewStrings())
 	noopObj := NewObj(vStep.Realm.FunctionProto, ObjClosure)
-	noopObj.Closure = &ClosureData{Proto: &FuncProto{Code: []Op{{Code: OpReturn}}}, Home: NoID}
+	noopObj.SetClosure(&ClosureData{Proto: &FuncProto{Code: []Op{{Code: OpReturn}}}, Home: NoID})
 	noopVal := ObjValue(vStep.Alloc(noopObj))
 	stepCaller := &FuncProto{
 		Code: []Op{
@@ -405,7 +405,7 @@ func TestVmAdditionalBranchCoverage(t *testing.T) {
 
 	vStep.Load(&Program{Consts: []Value{noopVal}, Protos: []*FuncProto{stepCaller}})
 	stepObj := NewObj(vStep.Realm.FunctionProto, ObjClosure)
-	stepObj.Closure = &ClosureData{Proto: stepCaller, Home: NoID}
+	stepObj.SetClosure(&ClosureData{Proto: stepCaller, Home: NoID})
 	rStep := vStep.Call(ObjValue(vStep.Alloc(stepObj)), UndefValue(), nil)
 	if !rStep.IsErr || vStep.Fatal == nil || vStep.Fatal.Kind != DiagnosticStepExceeded {
 		t.Fatalf("expected DiagnosticStepExceeded in OpCall, got res=%+v fatal=%+v", rStep, vStep.Fatal)

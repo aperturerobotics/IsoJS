@@ -22,7 +22,7 @@ func installThen(v *Vm) Value {
 // pdata returns the promise state of p.
 func pdata(t *testing.T, v *Vm, p Id) *PromiseData {
 	t.Helper()
-	pd := v.Heap.Get(p).Promise
+	pd := v.Heap.Get(p).Promise()
 	if pd == nil {
 		t.Fatalf("object %d is not a promise", p)
 	}
@@ -116,10 +116,10 @@ func TestPromisePrimitives(t *testing.T) {
 	v := NewDefault()
 	p := v.NewPromise()
 	obj := v.Heap.Get(p)
-	if obj.Kind != ObjPromise || obj.Proto != v.Realm.PromiseProto || obj.Promise == nil {
+	if obj.Kind != ObjPromise || obj.Proto != v.Realm.PromiseProto || obj.Promise() == nil {
 		t.Fatal("NewPromise must allocate a promise object on Promise.prototype")
 	}
-	if obj.Promise.Status != PromisePending || len(obj.Promise.Reactions) != 0 || obj.Promise.Handled {
+	if obj.Promise().Status != PromisePending || len(obj.Promise().Reactions) != 0 || obj.Promise().Handled {
 		t.Fatal("a new promise is pending, unhandled, and has no reactions")
 	}
 
@@ -200,7 +200,7 @@ func TestPromisePrimitives(t *testing.T) {
 	v.AddReaction(plain, r1)
 	v.ResolvePromise(plain, NumValue(1))
 	v.RejectPromise(plain, NumValue(1))
-	if v.Jobs.Len() != 0 || v.Heap.Get(plain).Promise != nil {
+	if v.Jobs.Len() != 0 || v.Heap.Get(plain).Promise() != nil {
 		t.Fatal("promise primitives must ignore non-promise objects")
 	}
 }
@@ -1146,10 +1146,10 @@ func TestGeneratorStartAndNext(t *testing.T) {
 	v := NewDefault()
 	g := gen(t, v, counterGen(), UndefValue())
 	obj := v.Heap.Get(g)
-	if obj.Proto != v.Realm.GeneratorProto || obj.Gen.Status != GenSuspended || obj.Gen.Saved == nil || obj.Gen.Saved.Started {
+	if obj.Proto != v.Realm.GeneratorProto || obj.Gen().Status != GenSuspended || obj.Gen().Saved == nil || obj.Gen().Saved.Started {
 		t.Fatal("a new generator is suspended and not started")
 	}
-	if obj.Gen.Saved.Frame.YieldPC != NoYield {
+	if obj.Gen().Saved.Frame.YieldPC != NoYield {
 		t.Fatal("a new generator has not yielded")
 	}
 	if len(v.Frames) != 0 || len(v.Stack) != 0 {
@@ -1160,8 +1160,8 @@ func TestGeneratorStartAndNext(t *testing.T) {
 	if err != nil || done || val.Num != 1 {
 		t.Fatalf("first next = %v %v %v", val, done, err)
 	}
-	if !obj.Gen.Saved.Started || obj.Gen.Status != GenSuspended || obj.Gen.Saved.Frame.YieldPC != 2 {
-		t.Fatalf("after a yield the generator is started and suspended at the yield: %+v", obj.Gen.Saved.Frame)
+	if !obj.Gen().Saved.Started || obj.Gen().Status != GenSuspended || obj.Gen().Saved.Frame.YieldPC != 2 {
+		t.Fatalf("after a yield the generator is started and suspended at the yield: %+v", obj.Gen().Saved.Frame)
 	}
 	val, done, err = v.ResumeGenerator(g, 0, NumValue(5))
 	if err != nil || done || val.Num != 15 {
@@ -1171,7 +1171,7 @@ func TestGeneratorStartAndNext(t *testing.T) {
 	if err != nil || !done || val.Num != 99 {
 		t.Fatalf("final next = %v %v %v", val, done, err)
 	}
-	if obj.Gen.Status != GenDone || obj.Gen.Saved != nil {
+	if obj.Gen().Status != GenDone || obj.Gen().Saved != nil {
 		t.Fatal("a finished generator is done")
 	}
 	if len(v.Frames) != 0 || len(v.Stack) != 0 {
@@ -1194,7 +1194,7 @@ func TestGeneratorStartAndNext(t *testing.T) {
 
 	// A generator with no saved frame counts as done.
 	g2 := gen(t, v, counterGen(), UndefValue())
-	v.Heap.Get(g2).Gen.Saved = nil
+	v.Heap.Get(g2).Gen().Saved = nil
 	if val, done, err := v.ResumeGenerator(g2, 0, UndefValue()); err != nil || !done || val.Kind != KindUndef {
 		t.Fatal("a generator without a saved frame is done")
 	}
@@ -1206,12 +1206,12 @@ func TestGeneratorReturnAndThrow(t *testing.T) {
 	// Unstarted generators close on return or throw without running.
 	g := gen(t, v, counterGen(), UndefValue())
 	val, done, err := v.ResumeGenerator(g, 1, NumValue(4))
-	if err != nil || !done || val.Num != 4 || v.Heap.Get(g).Gen.Status != GenDone || v.Heap.Get(g).Gen.Saved != nil {
+	if err != nil || !done || val.Num != 4 || v.Heap.Get(g).Gen().Status != GenDone || v.Heap.Get(g).Gen().Saved != nil {
 		t.Fatal("return on an unstarted generator closes it")
 	}
 	g = gen(t, v, counterGen(), UndefValue())
 	val, done, err = v.ResumeGenerator(g, 2, NumValue(5))
-	if err == nil || err.Num != 5 || !done || val.Kind != KindUndef || v.Heap.Get(g).Gen.Status != GenDone {
+	if err == nil || err.Num != 5 || !done || val.Kind != KindUndef || v.Heap.Get(g).Gen().Status != GenDone {
 		t.Fatal("throw on an unstarted generator closes it and throws")
 	}
 
@@ -1219,7 +1219,7 @@ func TestGeneratorReturnAndThrow(t *testing.T) {
 	g = gen(t, v, counterGen(), UndefValue())
 	v.ResumeGenerator(g, 0, UndefValue())
 	val, done, err = v.ResumeGenerator(g, 1, NumValue(6))
-	if err != nil || !done || val.Num != 6 || v.Heap.Get(g).Gen.Status != GenDone {
+	if err != nil || !done || val.Num != 6 || v.Heap.Get(g).Gen().Status != GenDone {
 		t.Fatalf("return on a started generator = %v %v %v", val, done, err)
 	}
 	if len(v.Stack) != 0 || len(v.Frames) != 0 {
@@ -1230,7 +1230,7 @@ func TestGeneratorReturnAndThrow(t *testing.T) {
 	g = gen(t, v, counterGen(), UndefValue())
 	v.ResumeGenerator(g, 0, UndefValue())
 	val, done, err = v.ResumeGenerator(g, 2, NumValue(7))
-	if err == nil || err.Num != 7 || !done || val.Kind != KindUndef || v.Heap.Get(g).Gen.Status != GenDone {
+	if err == nil || err.Num != 7 || !done || val.Kind != KindUndef || v.Heap.Get(g).Gen().Status != GenDone {
 		t.Fatal("an uncaught throw finishes the generator")
 	}
 
@@ -1257,7 +1257,7 @@ func TestGeneratorReturnAndThrow(t *testing.T) {
 	thrower := &FuncProto{IsGen: true, Code: []Op{{Code: OpGeneratorStart}, {Code: OpInt, Imm: 9}, {Code: OpThrow}}}
 	g = gen(t, v, thrower, UndefValue())
 	val, done, err = v.ResumeGenerator(g, 0, UndefValue())
-	if err == nil || err.Num != 9 || !done || val.Kind != KindUndef || v.Heap.Get(g).Gen.Status != GenDone {
+	if err == nil || err.Num != 9 || !done || val.Kind != KindUndef || v.Heap.Get(g).Gen().Status != GenDone {
 		t.Fatal("a throwing body ends the generator with the error")
 	}
 }
@@ -1397,7 +1397,7 @@ func TestGeneratorNonBaseFrames(t *testing.T) {
 	if f := v.Frames[len(v.Frames)-1]; f.IsBase || f.Kind.Tag != FrameKindGenerator || f.Kind.GenID != g || f.Base != 0 {
 		t.Fatalf("enterGenerator must push a generator frame: %+v", f)
 	}
-	if v.Heap.Get(g).Gen.Status != GenRunning {
+	if v.Heap.Get(g).Gen().Status != GenRunning {
 		t.Fatal("an entered generator is running")
 	}
 	if _, _, hasErr := v.Run(); hasErr {
@@ -1458,7 +1458,7 @@ func TestGeneratorNonBaseFrames(t *testing.T) {
 	if _, thrown, hasErr := v.Run(); !hasErr || thrown.Num != 9 {
 		t.Fatal("the throw must escape the run")
 	}
-	if v.Heap.Get(g).Gen.Status != GenDone {
+	if v.Heap.Get(g).Gen().Status != GenDone {
 		t.Fatal("the thrown generator is done")
 	}
 
@@ -1470,7 +1470,7 @@ func TestGeneratorNonBaseFrames(t *testing.T) {
 	v.leaveGenerator(plain, nil)
 	g = gen(t, v, counterGen(), UndefValue())
 	v.leaveGenerator(g, nil)
-	if v.Heap.Get(g).Gen.Status != GenSuspended {
+	if v.Heap.Get(g).Gen().Status != GenSuspended {
 		t.Fatal("leaveGenerator must ignore a generator that is not running")
 	}
 }
@@ -1488,7 +1488,7 @@ func TestCollectGenerator(t *testing.T) {
 	if got[1].Kind != KindNum || got[1].Num == got[1].Num {
 		t.Fatalf("second item = %+v", got[1])
 	}
-	if v.Heap.Get(g).Gen.Status != GenDone {
+	if v.Heap.Get(g).Gen().Status != GenDone {
 		t.Fatal("collecting runs the generator to completion")
 	}
 	if len(v.Stack) != 0 || len(v.Frames) != 0 {
@@ -1509,7 +1509,7 @@ func TestCollectGenerator(t *testing.T) {
 		t.Fatal("a done generator collects nothing")
 	}
 	g2 := gen(t, v, counterGen(), UndefValue())
-	v.Heap.Get(g2).Gen.Saved.Frame = nil
+	v.Heap.Get(g2).Gen().Saved.Frame = nil
 	if got, err := v.CollectGenerator(g2); err != nil || got != nil {
 		t.Fatal("a generator without a frame collects nothing")
 	}
@@ -1569,10 +1569,10 @@ func TestAsyncGenerators(t *testing.T) {
 
 	ag := asyncGen(v, catchingGen2(), rec)
 	obj := v.Heap.Get(ag)
-	if obj.Kind != ObjAsyncGenerator || obj.Proto != v.Realm.AsyncGeneratorProto || obj.AsyncGen == nil {
+	if obj.Kind != ObjAsyncGenerator || obj.Proto != v.Realm.AsyncGeneratorProto || obj.AsyncGen() == nil {
 		t.Fatal("an async generator function makes an async generator")
 	}
-	if obj.AsyncGen.State.Status != GenSuspended || obj.AsyncGen.State.Saved == nil || obj.AsyncGen.State.Saved.Started {
+	if obj.AsyncGen().State.Status != GenSuspended || obj.AsyncGen().State.Saved == nil || obj.AsyncGen().State.Saved.Started {
 		t.Fatal("a new async generator is suspended and unstarted")
 	}
 	if !v.IsAsyncGenerator(ag) {
@@ -1592,13 +1592,13 @@ func TestAsyncGenerators(t *testing.T) {
 	if r := v.RunAsyncGenerator(ag, ReqNext, Ok(NumValue(100)), false); r.IsErr {
 		t.Fatal("first request failed")
 	}
-	if obj.AsyncGen.State.Status != GenSuspended || !obj.AsyncGen.State.Saved.Started {
+	if obj.AsyncGen().State.Status != GenSuspended || !obj.AsyncGen().State.Saved.Started {
 		t.Fatal("the async generator must be suspended at its yield")
 	}
 	if r := v.RunAsyncGenerator(ag, ReqNext, Ok(NumValue(7)), false); r.IsErr {
 		t.Fatal("second request failed")
 	}
-	if len(got) != 0 || obj.AsyncGen.State.Status != GenDone {
+	if len(got) != 0 || obj.AsyncGen().State.Status != GenDone {
 		t.Fatalf("the sent value completes the try block: recorded %+v", got)
 	}
 	ag = asyncGen(v, recordingGen(), rec)
@@ -1607,7 +1607,7 @@ func TestAsyncGenerators(t *testing.T) {
 		t.Fatal("an unstarted generator takes no sent value")
 	}
 	v.RunAsyncGenerator(ag, ReqNext, Ok(NumValue(7)), false)
-	if len(got) != 1 || got[0].Num != 7 || v.Heap.Get(ag).AsyncGen.State.Status != GenDone {
+	if len(got) != 1 || got[0].Num != 7 || v.Heap.Get(ag).AsyncGen().State.Status != GenDone {
 		t.Fatalf("the sent value must reach the body: recorded %+v", got)
 	}
 
@@ -1618,7 +1618,7 @@ func TestAsyncGenerators(t *testing.T) {
 	if r := v.RunAsyncGenerator(ag, ReqReturn, Ok(NumValue(3)), false); r.IsErr || r.Value.Kind != KindUndef {
 		t.Fatal("return must complete without error")
 	}
-	if v.Heap.Get(ag).AsyncGen.State.Status != GenDone || len(got) != 0 {
+	if v.Heap.Get(ag).AsyncGen().State.Status != GenDone || len(got) != 0 {
 		t.Fatal("return must finish the generator without running its body")
 	}
 
@@ -1645,7 +1645,7 @@ func TestAsyncGenerators(t *testing.T) {
 		t.Fatal("an uncaught throw rejects the request, not the run")
 	}
 	requireRejected(t, v, p, 9, "an uncaught throw")
-	if v.Heap.Get(ag).AsyncGen.State.Status != GenDone {
+	if v.Heap.Get(ag).AsyncGen().State.Status != GenDone {
 		t.Fatal("an uncaught throw finishes the generator")
 	}
 
@@ -1715,7 +1715,7 @@ func TestAsyncGenerators(t *testing.T) {
 // its promise.
 func queueRequest(v *Vm, g Id, kind uint8, val Value) Id {
 	p := v.NewPromise()
-	a := v.Heap.Get(g).AsyncGen
+	a := v.Heap.Get(g).AsyncGen()
 	a.Queue = append(a.Queue, AsyncGenRequest{Kind: kind, Value: val, Promise: p})
 	return p
 }
@@ -1723,7 +1723,7 @@ func queueRequest(v *Vm, g Id, kind uint8, val Value) Id {
 // requireRejected fails unless promise p is rejected with number n.
 func requireRejected(t *testing.T, v *Vm, p Id, n float64, what string) {
 	t.Helper()
-	pd := v.Heap.Get(p).Promise
+	pd := v.Heap.Get(p).Promise()
 	if pd.Status != PromiseRejected || pd.Value.Num != n {
 		t.Fatalf("%s must reject its request with %v: %+v", what, n, pd)
 	}
@@ -1768,7 +1768,7 @@ func TestDeliverAbruptAndDelegate(t *testing.T) {
 	if _, _, hasErr := v.Run(); hasErr {
 		t.Fatal("the return path must not throw")
 	}
-	if top := v.pop(); top.Num != 6 || v.Heap.Get(g).Gen.Status != GenDone {
+	if top := v.pop(); top.Num != 6 || v.Heap.Get(g).Gen().Status != GenDone {
 		t.Fatal("the return value goes to the caller")
 	}
 	// A throw delivered into a frame with no handler unwinds it.

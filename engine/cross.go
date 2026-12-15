@@ -107,7 +107,7 @@ func crossThenable(v *vm.Vm, val vm.Value) bool {
 func crossAwait(v *vm.Vm, val vm.Value) (vm.Value, error) {
 	// Run queued jobs until the promise settles.
 	p := v.PromiseResolve(val)
-	pd := v.Heap.Get(p).Promise
+	pd := v.Heap.Get(p).Promise()
 	if pd.Status == vm.PromisePending {
 		if err := v.RunJobsUntil(vm.ObjValue(p)); err != nil {
 			return vm.UndefValue(), err
@@ -137,7 +137,7 @@ func crossHasAccessor(v *vm.Vm, id vm.Id) bool {
 // entries object (vm.JSONValued) or the text of a URL or URLSearchParams
 // (vm.Texted). ok is false for any other object.
 func crossHostForm(v *vm.Vm, id vm.Id) (vm.Value, bool) {
-	switch d := v.Heap.Get(id).Data.(type) {
+	switch d := v.Heap.Get(id).Data().(type) {
 	case vm.JSONValued:
 		return d.JSONValue(v), true
 	case vm.Texted:
@@ -175,10 +175,10 @@ func crossBigError(v *vm.Vm) error {
 // not one.
 func crossBytesError(v *vm.Vm, id vm.Id) error {
 	o := v.Heap.Get(id)
-	if o.Kind != vm.ObjBytes || o.Bytes == nil {
+	if o.Kind != vm.ObjBytes || o.Bytes() == nil {
 		return nil
 	}
-	return v.Throw(v.InvalidData(bytes.BoundaryMessage(bytes.Elem(o.Bytes.Elem))))
+	return v.Throw(v.InvalidData(bytes.BoundaryMessage(bytes.Elem(o.Bytes().Elem))))
 }
 
 // crossCircular is the failure of an object met inside itself.
@@ -216,7 +216,7 @@ func crossOwnKeys(v *vm.Vm, id vm.Id) []vm.Atom {
 
 // crossSetItems returns a Set's values in insertion order.
 func crossSetItems(v *vm.Vm, id vm.Id) []vm.Value {
-	t := v.Heap.Get(id).Table
+	t := v.Heap.Get(id).Table()
 	if t == nil {
 		return nil
 	}

@@ -46,7 +46,7 @@ func (v *Vm) setupAsyncIteration() {
 // nativeRes allocates a native function that returns a Res directly.
 func (v *Vm) nativeRes(name string, length int, fn func(*Vm, Value, []Value, Id) Res) Value {
 	obj := NewObj(v.Realm.FunctionProto, ObjNative)
-	obj.Native = &NativeData{Fn: fn, Name: name, Length: length}
+	obj.SetNative(&NativeData{Fn: fn, Name: name, Length: length})
 	return ObjValue(v.Alloc(obj))
 }
 
@@ -55,7 +55,7 @@ func (v *Vm) asyncGen(g Id) *AsyncGenState {
 	if int(g) >= v.Heap.Len() {
 		return nil
 	}
-	return v.Heap.Get(g).AsyncGen
+	return v.Heap.Get(g).AsyncGen()
 }
 
 // asyncGenRequest is AsyncGenerator.prototype.next, return and throw: it
@@ -231,7 +231,7 @@ func (v *Vm) openAsyncIter(src Value, ctx uint8) (it, next Value, errVal *Value)
 		return UndefValue(), UndefValue(), &e
 	}
 	obj := NewObj(v.Realm.AsyncFromSyncProto, ObjAsyncFromSync)
-	obj.Data = &asyncFromSync{sync: sync.Obj, next: syncNext}
+	obj.SetData(&asyncFromSync{sync: sync.Obj, next: syncNext})
 	return ObjValue(v.Alloc(obj)), UndefValue(), nil
 }
 
@@ -245,7 +245,7 @@ func (v *Vm) fromSyncOf(it Value) *asyncFromSync {
 	if o.Kind != ObjAsyncFromSync {
 		return nil
 	}
-	a, _ := o.Data.(*asyncFromSync)
+	a, _ := o.Data().(*asyncFromSync)
 	return a
 }
 

@@ -62,7 +62,7 @@ func (v *Vm) TagOf(val Value) string {
 		return "Object"
 	}
 	obj := v.Heap.Get(val.Obj)
-	if t, ok := obj.Data.(Tagged); ok {
+	if t, ok := obj.Data().(Tagged); ok {
 		return t.JSTag()
 	}
 	switch obj.Kind {
@@ -87,26 +87,26 @@ func (v *Vm) TagOf(val Value) string {
 	case ObjGenerator, ObjIterHelper:
 		return "Generator"
 	case ObjMapIter:
-		if obj.MapIter != nil && obj.MapIter.Target != NoID && v.Heap.Get(obj.MapIter.Target).Kind == ObjSet {
+		if obj.MapIter() != nil && obj.MapIter().Target != NoID && v.Heap.Get(obj.MapIter().Target).Kind == ObjSet {
 			return "Set Iterator"
 		}
 		return "Map Iterator"
 	case ObjBytes:
-		if obj.Bytes != nil && int(obj.Bytes.Elem) < NumByteKinds {
-			return byteKindNames[obj.Bytes.Elem]
+		if obj.Bytes() != nil && int(obj.Bytes().Elem) < NumByteKinds {
+			return byteKindNames[obj.Bytes().Elem]
 		}
 	case ObjExoticIter:
-		if obj.Exotic != nil && obj.Exotic.Str {
+		if obj.Exotic() != nil && obj.Exotic().Str {
 			return "String Iterator"
 		}
-		if obj.Exotic != nil {
-			if src, ok := v.Heap.Get(obj.Exotic.Target).Data.(ExoticSource); ok {
+		if obj.Exotic() != nil {
+			if src, ok := v.Heap.Get(obj.Exotic().Target).Data().(ExoticSource); ok {
 				return src.IterTag()
 			}
 		}
 		return "Array Iterator"
 	}
-	if obj.Failure != nil {
+	if obj.Failure() != nil {
 		return "Error"
 	}
 	return "Object"
@@ -138,8 +138,8 @@ func (v *Vm) ClassTag(val Value) string {
 		}
 	}
 	obj := v.Heap.Get(val.Obj)
-	if obj.Kind == ObjClosure && obj.Closure != nil && obj.Closure.Proto != nil {
-		fp := obj.Closure.Proto
+	if obj.Kind == ObjClosure && obj.Closure() != nil && obj.Closure().Proto != nil {
+		fp := obj.Closure().Proto
 		switch {
 		case fp.IsGen && fp.IsAsync:
 			return "AsyncGeneratorFunction"
@@ -161,7 +161,7 @@ func (v *Vm) ClassTag(val Value) string {
 // psychoscript's prelude, Array.fromAsync, which reads and constructs as the
 // program function it is there.
 func preludeNative(obj *Obj) bool {
-	return obj.Kind == ObjNative && obj.Native != nil && obj.Native.Name == "fromAsync"
+	return obj.Kind == ObjNative && obj.Native() != nil && obj.Native().Name == "fromAsync"
 }
 
 // DescribeValue names val the way psychoscript's diagnostics do: "a number",

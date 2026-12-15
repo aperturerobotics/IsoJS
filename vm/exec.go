@@ -23,16 +23,16 @@ func (v *Vm) Call(f Value, this Value, args []Value) Res {
 	case ObjClosure:
 		return v.callClosure(f, id, this, args)
 	case ObjNative:
-		return v.callNative(obj.Native.Fn, id, this, args)
+		return v.callNative(obj.Native().Fn, id, this, args)
 	case ObjBound:
-		bd := obj.Bound
+		bd := obj.Bound()
 		all := make([]Value, 0, len(bd.Args)+len(args))
 		all = append(all, bd.Args...)
 		all = append(all, args...)
 		return v.Call(bd.Target, bd.This, all)
 	case ObjNamespace:
-		if obj.Ns != nil && obj.Ns.Root {
-			msg := fmt.Sprintf("%s is not a function.", v.Atoms.Text(obj.Ns.Name))
+		if obj.Ns() != nil && obj.Ns().Root {
+			msg := fmt.Sprintf("%s is not a function.", v.Atoms.Text(obj.Ns().Name))
 			return ErrRes(v.atSite(v.TypeError(msg), SiteObject))
 		}
 		if v.Host.OnNamespace != nil {
@@ -68,8 +68,8 @@ type CallbackRunner struct {
 func (v *Vm) PrepareCallback(callee Value) CallbackRunner {
 	if callee.Kind == KindObj && v.nativeDepth < MaxNativeDepth && len(v.Frames) < MaxDepth {
 		obj := v.Heap.Get(callee.Obj)
-		if obj.Kind == ObjClosure && obj.Closure != nil {
-			proto := obj.Closure.Proto
+		if obj.Kind == ObjClosure && obj.Closure() != nil {
+			proto := obj.Closure().Proto
 			if proto.inlineCall() && proto.NoExtra {
 				params := int(proto.Params)
 				locals := int(proto.Locals)
@@ -90,13 +90,13 @@ func (v *Vm) PrepareCallback(callee Value) CallbackRunner {
 					v:      v,
 					callee: callee,
 					proto:  proto,
-					upvals: obj.Closure.Upvals,
+					upvals: obj.Closure().Upvals,
 					params: params,
 					locals: locals,
 					depth:  depth,
 					frame: Frame{
 						Func:    proto,
-						Upvals:  obj.Closure.Upvals,
+						Upvals:  obj.Closure().Upvals,
 						Kind:    FrameKind{Tag: FrameKindNormal},
 						Depth:   depth,
 						IsBase:  true,
@@ -105,7 +105,7 @@ func (v *Vm) PrepareCallback(callee Value) CallbackRunner {
 					},
 					fast:    true,
 					arrow:   proto.IsArrow,
-					lexThis: obj.Closure.This,
+					lexThis: obj.Closure().This,
 				}
 			}
 		}
@@ -344,7 +344,7 @@ func (v *Vm) pushClosureFrame(id Id, fpos int, argc int, isBase, construct bool)
 	if len(v.Frames) >= MaxDepth {
 		return ErrRes(v.RangeError("Maximum call stack size exceeded"))
 	}
-	cl := v.Heap.Get(id).Closure
+	cl := v.Heap.Get(id).Closure()
 	proto := cl.Proto
 	if proto.IsCtor && !construct {
 		return ErrRes(v.classCallError(id))
@@ -964,11 +964,11 @@ func (v *Vm) runFrames(resumable bool) bool {
 			callee := v.Stack[fpos]
 			if callee.Kind == KindObj && v.budget > 1 && len(v.Frames) < MaxDepth {
 				cObj := v.Heap.Get(callee.Obj)
-				if cObj.Kind == ObjClosure && cObj.Closure != nil && cObj.Closure.Proto.inlineCall() {
+				if cObj.Kind == ObjClosure && cObj.Closure() != nil && cObj.Closure().Proto.inlineCall() {
 					v.budget--
-					proto := cObj.Closure.Proto
+					proto := cObj.Closure().Proto
 					if proto.IsArrow {
-						v.Stack[fpos+1] = cObj.Closure.This
+						v.Stack[fpos+1] = cObj.Closure().This
 					}
 					params := int(proto.Params)
 					locals := int(proto.Locals)
@@ -991,7 +991,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 					nf.Func = proto
 					nf.PC = 0
 					nf.Base = fpos
-					nf.Upvals = cObj.Closure.Upvals
+					nf.Upvals = cObj.Closure().Upvals
 					nf.HBase = uint32(len(v.handlers))
 					nf.Extra = extra
 					nf.Argc = uint32(argc)
@@ -1975,7 +1975,7 @@ func (v *Vm) execObjOp(f *Frame, op Op) execStatus {
 		objVal := v.top()
 		if objVal.Kind == KindObj {
 			if val.Kind == KindObj {
-				if cl := v.Heap.Get(val.Obj).Closure; cl != nil {
+				if cl := v.Heap.Get(val.Obj).Closure(); cl != nil {
 					cl.Home = objVal.Obj
 				}
 			}
@@ -2670,14 +2670,14 @@ func (v *Vm) makeClosure(f *Frame, idx uint32) Value {
 		fp = v.Realm.AsyncFunctionProto
 	}
 	obj := NewObj(fp, ObjClosure)
-	obj.Closure = &ClosureData{Proto: proto, Upvals: upvals, Home: NoID}
+	obj.SetClosure(&ClosureData{Proto: proto, Upvals: upvals, Home: NoID})
 
 	// An arrow keeps the this and home of the frame that creates it.
 	if proto.IsArrow {
-		obj.Closure.This = v.Stack[f.Base+1]
+		obj.Closure().This = v.Stack[f.Base+1]
 		if c := v.Stack[f.Base]; c.Kind == KindObj {
-			if cl := v.Heap.Get(c.Obj).Closure; cl != nil {
-				obj.Closure.Home = cl.Home
+			if cl := v.Heap.Get(c.Obj).Closure(); cl != nil {
+				obj.Closure().Home = cl.Home
 			}
 		}
 	}
@@ -2722,10 +2722,10 @@ func (v *Vm) execCallInstruction(argc int) execStatus {
 	case ObjNative:
 		args := v.nativeArgs(v.Stack[fpos+2:])
 		v.Stack = v.Stack[:fpos]
-		if h := obj.Native.Host; h != nil {
+		if h := obj.Native().Host; h != nil {
 			return v.callHostOp(h, callee.Obj, thisVal, args)
 		}
-		r := v.callNative(obj.Native.Fn, callee.Obj, thisVal, args)
+		r := v.callNative(obj.Native().Fn, callee.Obj, thisVal, args)
 		if r.IsErr {
 			return v.throwOp(r.Err)
 		}

@@ -387,7 +387,7 @@ func TestAPIPromisesProtoCallMethodAndBytes(t *testing.T) {
 
 	pCycle := v.NewPromise()
 	v.ResolveWith(pCycle, ObjVal(pCycle))
-	if v.Heap.Get(pCycle).Promise.Status != PromiseRejected {
+	if v.Heap.Get(pCycle).Promise().Status != PromiseRejected {
 		t.Fatal("self-resolution must reject")
 	}
 
@@ -397,7 +397,7 @@ func TestAPIPromisesProtoCallMethodAndBytes(t *testing.T) {
 		return Undef(), m.ThrowTypeError("then err")
 	}, Undef()))
 	v.ResolveWith(pGetErr, ObjVal(badThen))
-	if v.Heap.Get(pGetErr).Promise.Status != PromiseRejected {
+	if v.Heap.Get(pGetErr).Promise().Status != PromiseRejected {
 		t.Fatal("throwing then getter must reject")
 	}
 
@@ -405,7 +405,7 @@ func TestAPIPromisesProtoCallMethodAndBytes(t *testing.T) {
 	nonCall := v.NewPlain()
 	v.Define(nonCall, v.Names.Then, NumVal(3))
 	v.ResolveWith(pNonCall, ObjVal(nonCall))
-	if v.Heap.Get(pNonCall).Promise.Status != PromiseFulfilled {
+	if v.Heap.Get(pNonCall).Promise().Status != PromiseFulfilled {
 		t.Fatal("non-callable then must fulfill")
 	}
 
@@ -419,7 +419,7 @@ func TestAPIPromisesProtoCallMethodAndBytes(t *testing.T) {
 	if err := v.RunJobs(); err != nil {
 		t.Fatalf("RunJobs failed: %v", err)
 	}
-	if v.Heap.Get(pAdopt).Promise.Status != PromiseFulfilled || v.Heap.Get(pAdopt).Promise.Value.Num != 1 {
+	if v.Heap.Get(pAdopt).Promise().Status != PromiseFulfilled || v.Heap.Get(pAdopt).Promise().Value.Num != 1 {
 		t.Fatal("intrinsic promise adoption failed")
 	}
 
@@ -432,7 +432,7 @@ func TestAPIPromisesProtoCallMethodAndBytes(t *testing.T) {
 	if err := v.RunJobs(); err != nil {
 		t.Fatalf("RunJobs custom thenable failed: %v", err)
 	}
-	if v.Heap.Get(pCustom).Promise.Status != PromiseFulfilled || v.Heap.Get(pCustom).Promise.Value.Num != 88 {
+	if v.Heap.Get(pCustom).Promise().Status != PromiseFulfilled || v.Heap.Get(pCustom).Promise().Value.Num != 88 {
 		t.Fatal("custom thenable resolution failed")
 	}
 
@@ -446,7 +446,7 @@ func TestAPIPromisesProtoCallMethodAndBytes(t *testing.T) {
 	if _, err := v.Invoke(rejFn, Undef(), []Value{v.StrVal("ignored")}); err != nil {
 		t.Fatalf("reject failed: %v", err)
 	}
-	if v.Heap.Get(pThen).Promise.Status != PromiseFulfilled || v.Heap.Get(pThen).Promise.Value.Num != 55 {
+	if v.Heap.Get(pThen).Promise().Status != PromiseFulfilled || v.Heap.Get(pThen).Promise().Value.Num != 55 {
 		t.Fatal("CreateResolvers resolve failed")
 	}
 
@@ -455,7 +455,7 @@ func TestAPIPromisesProtoCallMethodAndBytes(t *testing.T) {
 	if _, err := v.Invoke(rej2, Undef(), []Value{v.StrVal("no")}); err != nil {
 		t.Fatalf("reject2 failed: %v", err)
 	}
-	if v.Heap.Get(pRej).Promise.Status != PromiseRejected {
+	if v.Heap.Get(pRej).Promise().Status != PromiseRejected {
 		t.Fatal("CreateResolvers reject failed")
 	}
 
@@ -521,7 +521,7 @@ func TestAPIPromisesProtoCallMethodAndBytes(t *testing.T) {
 
 	// NewExoticIter and Bytes helpers.
 	it := v2.NewExoticIter(arr.Obj, IterValues)
-	if v2.Heap.Get(it.Obj).Kind != ObjExoticIter || v2.Heap.Get(it.Obj).Exotic.Target != arr.Obj {
+	if v2.Heap.Get(it.Obj).Kind != ObjExoticIter || v2.Heap.Get(it.Obj).Exotic().Target != arr.Obj {
 		t.Fatal("NewExoticIter failed")
 	}
 	v2.Realm.BufferProto = v2.Plain(v2.Realm.ObjectProto)
@@ -533,7 +533,7 @@ func TestAPIPromisesProtoCallMethodAndBytes(t *testing.T) {
 	if _, ok := v2.AsBytes(arr.Obj); ok {
 		t.Fatal("AsBytes on array must fail")
 	}
-	brokenView := v2.Alloc(Obj{Kind: ObjBytes, Bytes: &BytesView{Store: arr.Obj, Elem: BytesElemUint8}})
+	brokenView := v2.Alloc(Obj{Kind: ObjBytes, Payload: &BytesView{Store: arr.Obj, Elem: BytesElemUint8}})
 	if _, ok := v2.AsBytes(brokenView); ok {
 		t.Fatal("AsBytes with non-storage store must fail")
 	}

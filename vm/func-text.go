@@ -7,8 +7,8 @@ package vm
 func (v *Vm) FuncText(id Id) (string, error) {
 	// A closure whose prototype kept its program text gives that span.
 	obj := v.Heap.Get(id)
-	if obj.Kind == ObjClosure && obj.Closure != nil {
-		p := obj.Closure.Proto
+	if obj.Kind == ObjClosure && obj.Closure() != nil {
+		p := obj.Closure().Proto
 		if p.Src != nil && p.Span[0] < p.Span[1] && int(p.Span[1]) <= len(*p.Src) {
 			return (*p.Src)[p.Span[0]:p.Span[1]], nil
 		}

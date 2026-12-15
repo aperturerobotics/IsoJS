@@ -84,7 +84,7 @@ func newSetOf(m *vm.VM, vals []vm.Value) (vm.ID, *vm.OrderedMap) {
 	for _, v := range vals {
 		tbl.Set(m.MapKey(v), v, vm.Undef())
 	}
-	return m.Alloc(vm.Obj{Proto: m.Realm.SetProto, Kind: vm.ObjSet, Table: tbl}), tbl
+	return m.Alloc(vm.Obj{Proto: m.Realm.SetProto, Kind: vm.ObjSet, Payload: tbl}), tbl
 }
 
 // setMethod is Set.prototype.{union, intersection, difference,
@@ -270,7 +270,7 @@ func closeKeys(m *vm.VM, iter vm.Value) error {
 	o := m.Obj(iter.Obj)
 	switch o.Kind {
 	case vm.ObjGenerator:
-		if o.Gen == nil || o.Gen.Status != vm.GenSuspended {
+		if o.Gen() == nil || o.Gen().Status != vm.GenSuspended {
 			return nil
 		}
 		if _, _, thrown := m.ResumeGenerator(iter.Obj, 1, vm.Undef()); thrown != nil {

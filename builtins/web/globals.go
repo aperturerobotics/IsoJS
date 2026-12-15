@@ -124,7 +124,7 @@ func (c *cloner) clone(v vm.Value, depth int) (vm.Value, error) {
 
 	// Copy by kind; a payload that clones itself (a RegExp) goes first.
 	obj := m.Obj(id)
-	if cl, ok := obj.Data.(vm.Cloned); ok {
+	if cl, ok := obj.Data().(vm.Cloned); ok {
 		return c.remember(id, cl.JSClone(m)), nil
 	}
 	switch obj.Kind {
@@ -153,10 +153,10 @@ func (c *cloner) cloneTable(id vm.ID, isSet bool, depth int) (vm.Value, error) {
 		proto, kind = m.Realm.SetProto, vm.ObjSet
 	}
 	tbl := &vm.OrderedMap{}
-	copy := c.remember(id, vm.ObjVal(m.Alloc(vm.Obj{Proto: proto, Kind: kind, Table: tbl})))
+	copy := c.remember(id, vm.ObjVal(m.Alloc(vm.Obj{Proto: proto, Kind: kind, Payload: tbl})))
 
 	// Copy each entry as it is now.
-	for _, e := range m.Obj(id).Table.LiveEntries() {
+	for _, e := range m.Obj(id).Table().LiveEntries() {
 		k, err := c.clone(e.Key, depth+1)
 		if err != nil {
 			return vm.Undef(), err

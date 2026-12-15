@@ -340,7 +340,7 @@ func TestInAndInstanceOf(t *testing.T) {
 	v.Define(ctor.Obj, v.Names.Prototype, ObjValue(proto))
 	inst := ObjValue(v.Plain(proto))
 	boundObj := NewObj(v.Realm.FunctionProto, ObjBound)
-	boundObj.Bound = &BoundData{Target: ctor, This: UndefValue()}
+	boundObj.SetBound(&BoundData{Target: ctor, This: UndefValue()})
 	bound := ObjValue(v.Alloc(boundObj))
 	if !mustOk(t, v, binop(v, OpInstanceOf, inst, ctor)).Bool {
 		t.Fatal("instance must be instanceof its constructor")
@@ -963,7 +963,7 @@ func TestCallsAndFrames(t *testing.T) {
 		return Ok(NumValue(this.Num + Arg(args, 0).Num + Arg(args, 1).Num))
 	})
 	boundObj := NewObj(v.Realm.FunctionProto, ObjBound)
-	boundObj.Bound = &BoundData{Target: add, This: NumValue(100), Args: []Value{NumValue(10)}}
+	boundObj.SetBound(&BoundData{Target: add, This: NumValue(100), Args: []Value{NumValue(10)}})
 	bound := ObjValue(v.Alloc(boundObj))
 	p = program([]Op{
 		{Code: OpConst, A: 0},
@@ -989,7 +989,7 @@ func TestCallsAndFrames(t *testing.T) {
 	// Throwing native and bound callees propagate.
 	boom := nativeFn(v, func(m *Vm, _ Value, _ []Value, _ Id) Res { return ErrRes(m.RangeError("boom")) })
 	boundBoom := NewObj(v.Realm.FunctionProto, ObjBound)
-	boundBoom.Bound = &BoundData{Target: boom}
+	boundBoom.SetBound(&BoundData{Target: boom})
 	for _, f := range []Value{boom, ObjValue(v.Alloc(boundBoom))} {
 		p = program([]Op{{Code: OpConst, A: 0}, {Code: OpUndef}, {Code: OpCall, A: 0}}, 0)
 		p.Consts = []Value{f}
@@ -1157,7 +1157,7 @@ func TestExceptions(t *testing.T) {
 	}
 	for _, c := range throws {
 		e := mustThrow(t, v, exec(v, []Op{{Code: c.code, A: u32(int(msg))}}, 0), c.proto)
-		f := v.Heap.Get(e.Obj).Failure
+		f := v.Heap.Get(e.Obj).Failure()
 		if f == nil || f.Kind != c.kind || f.Message != "bad thing" {
 			t.Errorf("op %d failure = %+v", c.code, f)
 		}

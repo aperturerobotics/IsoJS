@@ -28,7 +28,7 @@ type Inspected interface {
 // NewHost allocates an ObjHost object with prototype proto holding data.
 func (v *Vm) NewHost(proto Id, data any) Id {
 	obj := NewObj(proto, ObjHost)
-	obj.Data = data
+	obj.SetData(data)
 	return v.Alloc(obj)
 }
 
@@ -41,7 +41,7 @@ func (v *Vm) HostData(val Value) (any, bool) {
 	if obj.Kind != ObjHost {
 		return nil, false
 	}
-	return obj.Data, true
+	return obj.Data(), true
 }
 
 // DefineAccessor creates or replaces a non-enumerable, configurable accessor

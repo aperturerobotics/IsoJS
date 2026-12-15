@@ -9,17 +9,17 @@ package vm
 func (v *Vm) StepMapIter(id Id) (val Value, ok bool) {
 	// Find the iterator's target table.
 	obj := v.Heap.Get(id)
-	if obj.Kind != ObjMapIter || obj.MapIter == nil || obj.MapIter.Target == NoID {
+	if obj.Kind != ObjMapIter || obj.MapIter() == nil || obj.MapIter().Target == NoID {
 		return UndefValue(), false
 	}
-	it := obj.MapIter
+	it := obj.MapIter()
 	target := v.Heap.Get(it.Target)
-	if target.Table == nil {
+	if target.Table() == nil {
 		return UndefValue(), false
 	}
 
 	// Advance the cursor to the next live entry.
-	k, e, ok := target.Table.NextEntry(&it.Pos)
+	k, e, ok := target.Table().NextEntry(&it.Pos)
 	if !ok {
 		return UndefValue(), false
 	}

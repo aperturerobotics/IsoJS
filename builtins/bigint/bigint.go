@@ -176,10 +176,10 @@ func storeOf(v *vm.VM) *Interned {
 // bigNumOf returns the value of the heap BigInt object id, or nil if id is not one.
 func bigNumOf(v *vm.VM, id vm.Id) *BigNum {
 	obj := v.Obj(id)
-	if obj == nil || obj.Kind != vm.ObjBigInt || obj.BigInt == nil {
+	if obj == nil || obj.Kind != vm.ObjBigInt || obj.BigInt() == nil {
 		return nil
 	}
-	bn := bigNumFrom(obj.BigInt)
+	bn := bigNumFrom(obj.BigInt())
 	return &bn
 }
 
@@ -215,7 +215,7 @@ func heapBig(v *vm.VM, bn BigNum) vm.Value {
 		v.ChargeHeap(uint64(len(bn.Large.Bits()) * 8))
 	}
 	obj := vm.NewObj(vm.NoID, vm.ObjBigInt)
-	obj.BigInt = bn.ToBig()
+	obj.SetBigInt(bn.ToBig())
 	id := v.Alloc(obj)
 	storeOf(v).Add(h, id)
 	return vm.BigValue(id)

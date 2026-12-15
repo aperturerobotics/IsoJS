@@ -30,10 +30,10 @@ func (b *BytesView) HasElements() bool {
 // typedView returns obj's typed array view, or nil when obj is not a typed
 // array.
 func typedView(obj *Obj) *BytesView {
-	if obj.Kind != ObjBytes || obj.Bytes == nil || obj.Bytes.Store == NoID || !obj.Bytes.HasElements() {
+	if obj.Kind != ObjBytes || obj.Bytes() == nil || obj.Bytes().Store == NoID || !obj.Bytes().HasElements() {
 		return nil
 	}
-	return obj.Bytes
+	return obj.Bytes()
 }
 
 // typedIndex reports the element index key names, if key is an array index.
@@ -51,7 +51,7 @@ func (v *Vm) typedGet(id Id, b *BytesView, idx int) Value {
 		return UndefValue()
 	}
 	if b.Elem == BytesElemUint8 {
-		buf := v.Heap.Get(b.Store).Storage
+		buf := v.Heap.Get(b.Store).Storage()
 		if pos := b.Start + idx; pos < len(buf) {
 			return NumValue(float64(buf[pos]))
 		}
@@ -69,7 +69,7 @@ func (v *Vm) typedGet(id Id, b *BytesView, idx int) Value {
 func (v *Vm) typedSet(id Id, b *BytesView, idx int, val Value) *Value {
 	// A number written to a Uint8 view wraps modulo 256 here.
 	if b.Elem == BytesElemUint8 && val.Kind == KindNum {
-		buf := v.Heap.Get(b.Store).Storage
+		buf := v.Heap.Get(b.Store).Storage()
 		if pos := b.Start + idx; idx >= 0 && idx < b.Len && pos < len(buf) {
 			buf[pos] = ToU8(val.Num)
 		}

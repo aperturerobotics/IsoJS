@@ -52,7 +52,7 @@ func installModules(v *vm.Vm) {
 	l := &moduleLoader{loaded: map[string]vm.Value{}, namespaces: map[string]vm.Value{}}
 	if _, ok := v.GlobalMap[v.Atoms.Intern("require")]; !ok {
 		req := v.NewNativeFunc("require", l.require)
-		v.Heap.Get(req.Obj).Native.Length = 1
+		v.Heap.Get(req.Obj).Native().Length = 1
 		v.Global("require", req)
 	}
 	v.Global(importGlobal, v.NewNativeFunc(importGlobal, l.importHook))

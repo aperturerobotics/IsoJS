@@ -104,8 +104,8 @@ func TestPromiseCombinatorsAndChaining(t *testing.T) {
 	if err := m.RunJobs(); err != nil {
 		t.Fatalf("RunJobs failed: %v", err)
 	}
-	if !finallyRan || m.Obj(finalP.Obj).Promise.Value.Num != 42 {
-		t.Fatalf("finalP = %v, finallyRan = %v", m.Obj(finalP.Obj).Promise.Value, finallyRan)
+	if !finallyRan || m.Obj(finalP.Obj).Promise().Value.Num != 42 {
+		t.Fatalf("finalP = %v, finallyRan = %v", m.Obj(finalP.Obj).Promise().Value, finallyRan)
 	}
 
 	// Verify Promise.all resolves with ordered array of values.
@@ -119,7 +119,7 @@ func TestPromiseCombinatorsAndChaining(t *testing.T) {
 	if err := m.RunJobs(); err != nil {
 		t.Fatalf("RunJobs failed: %v", err)
 	}
-	arr := m.Obj(m.Obj(allP.Obj).Promise.Value.Obj).Items
+	arr := m.Obj(m.Obj(allP.Obj).Promise().Value.Obj).Items
 	if len(arr) != 2 || arr[0].Num != 10 || arr[1].Num != 42 {
 		t.Fatalf("Promise.all result = %v", arr)
 	}
@@ -190,10 +190,10 @@ func settle(t *testing.T, m *vm.VM, p vm.Value) (vm.PromiseStatus, vm.Value) {
 		t.Fatalf("RunJobs: %v", err)
 	}
 	o := m.Obj(p.Obj)
-	if o == nil || o.Promise == nil {
+	if o == nil || o.Promise() == nil {
 		t.Fatalf("%v is not a promise", p)
 	}
-	return o.Promise.Status, o.Promise.Value
+	return o.Promise().Status, o.Promise().Value
 }
 
 func TestMapGetOrInsertComputed(t *testing.T) {
@@ -482,7 +482,7 @@ func TestStringKeysCompareByContent(t *testing.T) {
 		t.Fatalf("size after overwrite = %v, want 1", size.Num)
 	}
 	s := newObj(t, m, "Set", m.NewArray([]vm.Value{m.StrVal("x"), m.StrVal("x")}))
-	if !call(t, m, s, "has", m.StrVal("x")).Bool || m.Obj(s.Obj).Table.Len() != 1 {
+	if !call(t, m, s, "has", m.StrVal("x")).Bool || m.Obj(s.Obj).Table().Len() != 1 {
 		t.Fatal("Set should deduplicate equal strings")
 	}
 }

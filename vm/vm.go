@@ -333,7 +333,7 @@ func (v *Vm) setupRealm() {
 	// Function.prototype is itself a function, named "" with length 0,
 	// that returns undefined.
 	fp := NewObj(r.ObjectProto, ObjNative)
-	fp.Native = &NativeData{Fn: func(*Vm, Value, []Value, Id) Res { return Ok(UndefValue()) }}
+	fp.SetNative(&NativeData{Fn: func(*Vm, Value, []Value, Id) Res { return Ok(UndefValue()) }})
 	r.FunctionProto = v.Alloc(fp)
 
 	// Array.prototype is an array; the other prototypes are ordinary.
@@ -449,7 +449,7 @@ func (v *Vm) bigVal(n *big.Int) Value {
 		return BigValue(id)
 	}
 	obj := NewObj(NoID, ObjBigInt)
-	obj.BigInt = new(big.Int).Set(n)
+	obj.SetBigInt(new(big.Int).Set(n))
 	id := v.Alloc(obj)
 	v.bigints[key] = id
 	return BigValue(id)
@@ -551,7 +551,7 @@ func (v *Vm) NewArray(items []Value) Value {
 func (v *Vm) NsRef(path NsPath) Value {
 	obj := NewObj(v.Realm.FunctionProto, ObjNamespace)
 	p := path
-	obj.Ns = &p
+	obj.SetNs(&p)
 	return ObjValue(v.Alloc(obj))
 }
 
@@ -705,7 +705,7 @@ func (v *Vm) NewErrorObject(proto Id, msg string, hasMsg bool) Id {
 		v.Heap.Get(id).Props.PushNew(v.Names.Message, v.StrVal(msg), PropHidden)
 	}
 	v.addStack(id, v.StackTrace())
-	v.Heap.Get(id).Failure = &Failure{Kind: DiagnosticExecutionFailure, Message: msg}
+	v.Heap.Get(id).SetFailure(&Failure{Kind: DiagnosticExecutionFailure, Message: msg})
 	return id
 }
 
@@ -713,7 +713,7 @@ func (v *Vm) NewErrorObject(proto Id, msg string, hasMsg bool) Id {
 func (v *Vm) Failure(proto Id, msg string, kind DiagnosticKind) Value {
 	e := v.MakeError(proto, msg)
 	if e.Kind == KindObj {
-		v.Heap.Get(e.Obj).Failure = &Failure{Kind: kind, Message: msg}
+		v.Heap.Get(e.Obj).SetFailure(&Failure{Kind: kind, Message: msg})
 	}
 	return e
 }
@@ -1286,7 +1286,7 @@ func (v *Vm) accessorWrite(p *Prop, id Id, key Atom, val Value) Res {
 		// A payload slot behind the getter takes the write; this is off the
 		// path of every ordinary write, which never reaches a getter-only
 		// accessor.
-		if slot, isSlot := v.Heap.Get(id).Data.(SlotWritten); isSlot {
+		if slot, isSlot := v.Heap.Get(id).Data().(SlotWritten); isSlot {
 			if handled, err := slot.JSSetSlot(v, key, val); handled {
 				if err != nil {
 					return ErrRes(v.ErrorValue(err))

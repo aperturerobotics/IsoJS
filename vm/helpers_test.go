@@ -8,7 +8,7 @@ import (
 // closureOf allocates a closure object for proto with no captured cells.
 func closureOf(v *Vm, proto *FuncProto) Value {
 	obj := NewObj(v.Realm.FunctionProto, ObjClosure)
-	obj.Closure = &ClosureData{Proto: proto, Home: NoID}
+	obj.SetClosure(&ClosureData{Proto: proto, Home: NoID})
 	return ObjValue(v.Alloc(obj))
 }
 
@@ -93,7 +93,7 @@ func argValues(t *testing.T, v *Vm, val Value) []Value {
 // nativeFn wraps a Go function as a VM native function value.
 func nativeFn(v *Vm, fn NativeFn) Value {
 	obj := NewObj(v.Realm.FunctionProto, ObjNative)
-	obj.Native = &NativeData{Fn: fn}
+	obj.SetNative(&NativeData{Fn: fn})
 	return ObjValue(v.Alloc(obj))
 }
 

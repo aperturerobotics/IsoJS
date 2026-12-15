@@ -48,7 +48,7 @@ func RunIsoJS(source string) string {
 	// Run the entry function, then its promise jobs until its promise
 	// settles; jobs queued past that never run, as in psychoscript.
 	entry := vm.NewObj(v.Realm.FunctionProto, vm.ObjClosure)
-	entry.Closure = &vm.ClosureData{Proto: proto, Home: vm.NoID}
+	entry.SetClosure(&vm.ClosureData{Proto: proto, Home: vm.NoID})
 	res := v.Call(vm.ObjValue(v.Alloc(entry)), vm.UndefValue(), nil)
 	if res.IsErr {
 		return format(&logs, "!! "+thrownKind(v, res.Err))
@@ -64,7 +64,7 @@ func RunIsoJS(source string) string {
 	// program's result.
 	val := res.Value
 	if val.Kind == vm.KindObj {
-		if pd := v.Heap.Get(val.Obj).Promise; pd != nil {
+		if pd := v.Heap.Get(val.Obj).Promise(); pd != nil {
 			switch pd.Status {
 			case vm.PromiseFulfilled:
 				val = pd.Value
@@ -106,7 +106,7 @@ func syntaxFailure(loc *core.Location, msg string) string {
 func unsupportedFailure(v *vm.Vm, thrown vm.Value) string {
 	stack := v.GetObj(thrown.Obj, v.Atoms.Intern("stack"))
 	if stack.Kind != vm.KindStr {
-		return syntaxFailure(nil, v.Heap.Get(thrown.Obj).Failure.Message)
+		return syntaxFailure(nil, v.Heap.Get(thrown.Obj).Failure().Message)
 	}
 	text := v.Text(stack.Str)
 	return syntaxFailure(frameLocation(text), text)
@@ -162,7 +162,7 @@ func thrownKind(v *vm.Vm, thrown vm.Value) string {
 
 	// A failure of invalid data or unsupported syntax names its diagnostic
 	// kind, as the reference runner does.
-	if f := v.Heap.Get(thrown.Obj).Failure; f != nil {
+	if f := v.Heap.Get(thrown.Obj).Failure(); f != nil {
 		switch f.Kind {
 		case vm.DiagnosticInvalidDataValue:
 			return "InvalidDataValue"

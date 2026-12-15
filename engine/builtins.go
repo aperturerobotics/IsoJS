@@ -141,16 +141,16 @@ func formatValueDepth(v *vm.Vm, val vm.Value, depth int) string {
 		obj := v.Heap.Get(val.Obj)
 		switch obj.Kind {
 		case vm.ObjClosure:
-			if obj.Closure != nil && obj.Closure.Proto != nil {
-				name := v.Atoms.Text(obj.Closure.Proto.Name)
+			if obj.Closure() != nil && obj.Closure().Proto != nil {
+				name := v.Atoms.Text(obj.Closure().Proto.Name)
 				if name != "" {
 					return fmt.Sprintf("[Function: %s]", name)
 				}
 			}
 			return "[Function (anonymous)]"
 		case vm.ObjNative:
-			if obj.Native != nil && obj.Native.Name != "" {
-				return fmt.Sprintf("[Function: %s]", obj.Native.Name)
+			if obj.Native() != nil && obj.Native().Name != "" {
+				return fmt.Sprintf("[Function: %s]", obj.Native().Name)
 			}
 			return "[Function (native)]"
 		case vm.ObjArray:
@@ -160,10 +160,10 @@ func formatValueDepth(v *vm.Vm, val vm.Value, depth int) string {
 			}
 			return "[ " + strings.Join(parts, ", ") + " ]"
 		default:
-			if obj.Failure != nil {
-				return obj.Failure.Message
+			if obj.Failure() != nil {
+				return obj.Failure().Message
 			}
-			if in, ok := obj.Data.(vm.Inspected); ok {
+			if in, ok := obj.Data().(vm.Inspected); ok {
 				return in.JSInspect(v)
 			}
 			var parts []string

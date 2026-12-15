@@ -25,7 +25,7 @@ func liveParse(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Val
 	// A plain object or array was parsed already and is returned unchanged.
 	arg := jsvm.Arg(args, 0)
 	if arg.Kind == jsvm.KindObj {
-		if obj := v.Heap.Get(arg.Obj); obj.Kind == jsvm.ObjArray || (obj.Kind == jsvm.ObjOrdinary && obj.Data == nil) {
+		if obj := v.Heap.Get(arg.Obj); obj.Kind == jsvm.ObjArray || (obj.Kind == jsvm.ObjOrdinary && obj.Data() == nil) {
 			return arg, nil
 		}
 	}

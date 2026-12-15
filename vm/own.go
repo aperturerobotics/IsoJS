@@ -144,14 +144,14 @@ func (v *Vm) funcVirtual(obj *Obj, key Atom) (Value, bool) {
 	// The closure's prototype or the native's data holds the values.
 	isName := key == v.Names.Name
 	switch {
-	case obj.Kind == ObjClosure && obj.Closure != nil && isName:
-		return v.AtomVal(obj.Closure.Proto.Name), true
-	case obj.Kind == ObjClosure && obj.Closure != nil:
-		return NumValue(float64(obj.Closure.Proto.Length)), true
-	case obj.Kind == ObjNative && obj.Native != nil && isName:
-		return v.StaticStr(obj.Native.Name), true
-	case obj.Kind == ObjNative && obj.Native != nil:
-		return NumValue(float64(obj.Native.Length)), true
+	case obj.Kind == ObjClosure && obj.Closure() != nil && isName:
+		return v.AtomVal(obj.Closure().Proto.Name), true
+	case obj.Kind == ObjClosure && obj.Closure() != nil:
+		return NumValue(float64(obj.Closure().Proto.Length)), true
+	case obj.Kind == ObjNative && obj.Native() != nil && isName:
+		return v.StaticStr(obj.Native().Name), true
+	case obj.Kind == ObjNative && obj.Native() != nil:
+		return NumValue(float64(obj.Native().Length)), true
 	}
 	return UndefValue(), false
 }

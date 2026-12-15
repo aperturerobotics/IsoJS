@@ -84,7 +84,7 @@ func BuiltinString(v *vm.VM, val vm.Value) (string, bool, error) {
 		}
 		return JoinBytes(bb.Data(v), ","), true, nil
 	case vm.ObjHost:
-		if t, ok := v.Obj(id).Data.(vm.Texted); ok {
+		if t, ok := v.Obj(id).Data().(vm.Texted); ok {
 			return t.JSText(v), true, nil
 		}
 	case vm.ObjError:

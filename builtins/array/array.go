@@ -1096,7 +1096,7 @@ func unsortable(v *vm.VM, el vm.Value) bool {
 	}
 
 	// A host object with text of its own (URL, URLSearchParams) sorts by it.
-	if _, ok := v.Obj(el.Obj).Data.(vm.Texted); ok {
+	if _, ok := v.Obj(el.Obj).Data().(vm.Texted); ok {
 		return false
 	}
 	switch v.TagOf(el) {

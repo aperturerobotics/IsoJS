@@ -63,7 +63,7 @@ func (v *Vm) isClass(val Value) bool {
 		return false
 	}
 	o := v.Heap.Get(val.Obj)
-	return o.Kind == ObjClosure && o.Closure != nil && o.Closure.Proto != nil && o.Closure.Proto.IsCtor
+	return o.Kind == ObjClosure && o.Closure() != nil && o.Closure().Proto != nil && o.Closure().Proto.IsCtor
 }
 
 // isErrorCtor reports whether id is an Error type's constructor: a native
@@ -120,7 +120,7 @@ func (v *Vm) construct(f Value, args []Value) Res {
 // what OpCtorReturn decides.
 func (v *Vm) constructClass(ctor, nt Id, args []Value) Res {
 	// A derived class binds its own this through super().
-	if v.Heap.Get(ctor).Closure.Proto.IsDerived {
+	if v.Heap.Get(ctor).Closure().Proto.IsDerived {
 		return v.runClosure(ObjValue(ctor), ctor, ObjValue(nt), args, true)
 	}
 
@@ -144,7 +144,7 @@ func (v *Vm) constructClass(ctor, nt Id, args []Value) Res {
 
 // initFields runs class ctor's instance-field initializer on this.
 func (v *Vm) initFields(ctor Id, this Value) Res {
-	fields := v.Heap.Get(ctor).Closure.Fields
+	fields := v.Heap.Get(ctor).Closure().Fields
 	if fields.Kind != KindObj {
 		return Ok(UndefValue())
 	}
@@ -188,7 +188,7 @@ func (v *Vm) defineClass(derived bool) (Value, bool) {
 	}
 
 	// Give the constructor its home and the two its fixed links.
-	v.Heap.Get(ctor).Closure.Home = proto
+	v.Heap.Get(ctor).Closure().Home = proto
 	v.defineOwn(ctor, v.Names.Prototype, ObjValue(proto), 0)
 	v.defineOwn(proto, v.Names.Constructor, ctorVal, PropHidden)
 	v.push(ctorVal)
@@ -226,7 +226,7 @@ func (v *Vm) defineClassMethod(key Atom, flags uint8) (Value, bool) {
 	if home.Kind != KindObj || fn.Kind != KindObj {
 		return UndefValue(), true
 	}
-	if cl := v.Heap.Get(fn.Obj).Closure; cl != nil {
+	if cl := v.Heap.Get(fn.Obj).Closure(); cl != nil {
 		cl.Home = home.Obj
 	}
 	if key == v.Names.Prototype && v.isClass(home) {
@@ -261,10 +261,10 @@ func (v *Vm) setFields() {
 	if fn.Kind != KindObj || ctor.Kind != KindObj || proto.Kind != KindObj {
 		return
 	}
-	if cl := v.Heap.Get(fn.Obj).Closure; cl != nil {
+	if cl := v.Heap.Get(fn.Obj).Closure(); cl != nil {
 		cl.Home = proto.Obj
 	}
-	if cl := v.Heap.Get(ctor.Obj).Closure; cl != nil {
+	if cl := v.Heap.Get(ctor.Obj).Closure(); cl != nil {
 		cl.Fields = fn
 	}
 }
@@ -276,7 +276,7 @@ func (v *Vm) initStatic() (Value, bool) {
 	fn := v.pop()
 	ctor := v.pop()
 	if fn.Kind == KindObj && ctor.Kind == KindObj {
-		if cl := v.Heap.Get(fn.Obj).Closure; cl != nil {
+		if cl := v.Heap.Get(fn.Obj).Closure(); cl != nil {
 			cl.Home = ctor.Obj
 		}
 	}
@@ -367,7 +367,7 @@ func (v *Vm) ctorReturn(f *Frame) (Value, bool) {
 // undefined.
 func (v *Vm) homeOf(f *Frame) Value {
 	if c := v.Stack[f.Base]; c.Kind == KindObj {
-		if cl := v.Heap.Get(c.Obj).Closure; cl != nil && cl.Home != NoID {
+		if cl := v.Heap.Get(c.Obj).Closure(); cl != nil && cl.Home != NoID {
 			return ObjValue(cl.Home)
 		}
 	}

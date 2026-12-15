@@ -61,7 +61,7 @@ func newWeak(m *vm.VM, this vm.Value, args []vm.Value, proto vm.ID, pairs bool) 
 		return vm.Undef(), m.ThrowTypeError("Constructor " + name + " requires 'new'.")
 	}
 	tbl := &vm.OrderedMap{}
-	id := m.Alloc(vm.Obj{Proto: proto, Kind: kind, Table: tbl})
+	id := m.Alloc(vm.Obj{Proto: proto, Kind: kind, Payload: tbl})
 	src := vm.Arg(args, 0)
 	if src.IsNullish() {
 		return vm.ObjVal(id), nil
@@ -117,7 +117,7 @@ func weakTable(m *vm.VM, this vm.Value, method string, mapOnly, setOnly bool) (*
 			label = "WeakMap"
 		}
 		if (o.Kind == vm.ObjWeakMap && !setOnly) || (o.Kind == vm.ObjWeakSet && !mapOnly) {
-			return o.Table, nil
+			return o.Table(), nil
 		}
 	}
 	if mapOnly {

@@ -125,7 +125,7 @@ const (
 // expression whose instruction raises it, and returns e.
 func (v *Vm) atSite(e Value, site FailureSite) Value {
 	if e.Kind == KindObj && int(e.Obj) < v.Heap.Len() {
-		if f := v.Heap.Get(e.Obj).Failure; f != nil {
+		if f := v.Heap.Get(e.Obj).Failure(); f != nil {
 			f.Site = site
 		}
 	}
@@ -208,7 +208,7 @@ func (v *Vm) awaiter(p Id) (uint32, bool) {
 	if p == NoID || int(p) >= v.Heap.Len() {
 		return 0, false
 	}
-	pd := v.Heap.Get(p).Promise
+	pd := v.Heap.Get(p).Promise()
 	if pd == nil {
 		return 0, false
 	}
@@ -396,7 +396,7 @@ func (v *Vm) locateStack(e Value) {
 	}
 
 	// Compute the trace first: reading callee names cannot move the property.
-	top, hasTop := v.failureTop(obj.Failure)
+	top, hasTop := v.failureTop(obj.Failure())
 	trace := v.stackTraceAt(top, hasTop)
 	if trace == "" {
 		return

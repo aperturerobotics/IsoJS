@@ -303,8 +303,8 @@ func decoderGetter(m *vm.VM, name string, get func(d *vm.DecoderData) vm.Value) 
 // TextDecoder.prototype.method throws for any other receiver.
 func thisDecoder(m *vm.VM, this vm.Value, method string) (*vm.DecoderData, error) {
 	if this.Kind == vm.KindObj {
-		if o := m.Obj(this.Obj); o != nil && o.Kind == vm.ObjDecoder && o.Decoder != nil {
-			return o.Decoder, nil
+		if o := m.Obj(this.Obj); o != nil && o.Kind == vm.ObjDecoder && o.Decoder() != nil {
+			return o.Decoder(), nil
 		}
 	}
 	return nil, m.ThrowIncompatible("TextDecoder.prototype."+method, this)
@@ -340,7 +340,7 @@ func textDecoderCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Valu
 	id := m.Alloc(vm.Obj{
 		Proto:   m.Realm.DecoderProto,
 		Kind:    vm.ObjDecoder,
-		Decoder: &vm.DecoderData{Encoding: "utf-8", Fatal: fatal, IgnoreBOM: ignoreBOM},
+		Payload: &vm.DecoderData{Encoding: "utf-8", Fatal: fatal, IgnoreBOM: ignoreBOM},
 	})
 	return vm.ObjVal(id), nil
 }

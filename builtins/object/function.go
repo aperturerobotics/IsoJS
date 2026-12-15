@@ -188,7 +188,7 @@ func FunctionBind(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (js
 	// The bound function holds its length and name as read-only, hidden
 	// properties.
 	obj := jsvm.NewObj(v.Realm.FunctionProto, jsvm.ObjBound)
-	obj.Bound = &jsvm.BoundData{Target: this, This: liveArg(args, 0), Args: boundArgs}
+	obj.SetBound(&jsvm.BoundData{Target: this, This: liveArg(args, 0), Args: boundArgs})
 	obj.Props.PushNew(v.Names.Length, jsvm.NumValue(length), jsvm.PropConfigurable)
 	obj.Props.PushNew(v.Names.Name, v.StrVal(name), jsvm.PropConfigurable)
 	return jsvm.ObjValue(v.Alloc(obj)), nil

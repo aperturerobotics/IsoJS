@@ -64,14 +64,14 @@ func (v *Vm) newListIter(items []Value) Value {
 // String.prototype[Symbol.iterator] gives it; its tag is String Iterator.
 func (v *Vm) StringIter(s Value) Value {
 	it := v.newListIter(v.codePoints(s))
-	v.Heap.Get(it.Obj).Exotic.Str = true
+	v.Heap.Get(it.Obj).Exotic().Str = true
 	return it
 }
 
 // newMapIter returns a built-in iterator over Map or Set id's entries.
 func (v *Vm) newMapIter(id Id, kind IterKind) Value {
 	obj := NewObj(v.Realm.IterProto, ObjMapIter)
-	obj.MapIter = &MapIterData{Target: id, Kind: kind}
+	obj.SetMapIter(&MapIterData{Target: id, Kind: kind})
 	return ObjValue(v.Alloc(obj))
 }
 
@@ -264,7 +264,7 @@ func (v *Vm) iterClose(it Value) *Value {
 	obj := v.Heap.Get(it.Obj)
 	switch obj.Kind {
 	case ObjGenerator:
-		if obj.Gen != nil && obj.Gen.Status == GenSuspended && obj.Gen.Saved != nil {
+		if obj.Gen() != nil && obj.Gen().Status == GenSuspended && obj.Gen().Saved != nil {
 			_, _, thrown := v.ResumeGenerator(it.Obj, 1, UndefValue())
 			return thrown
 		}
@@ -352,17 +352,17 @@ func (v *Vm) forInKeys(src Value) []Value {
 func (v *Vm) StepExoticIter(id Id) (Value, bool) {
 	// Find the iterator's position.
 	obj := v.Heap.Get(id)
-	if obj.Kind != ObjExoticIter || obj.Exotic == nil {
+	if obj.Kind != ObjExoticIter || obj.Exotic() == nil {
 		return UndefValue(), false
 	}
-	ed := obj.Exotic
+	ed := obj.Exotic()
 	idx := ed.Pos
 	if idx == exoticExhausted {
 		return UndefValue(), false
 	}
 
 	// A host source shapes its own items.
-	if src, ok := v.Heap.Get(ed.Target).Data.(ExoticSource); ok {
+	if src, ok := v.Heap.Get(ed.Target).Data().(ExoticSource); ok {
 		el, ok := src.ExoticStep(v, idx, ed.Kind)
 		if !ok {
 			ed.Pos = exoticExhausted
@@ -554,14 +554,14 @@ func (v *Vm) iterNextFast(at int) (Value, bool) {
 		return Value{}, false
 	}
 	o := v.Heap.Get(it.Obj)
-	if o.Kind != ObjExoticIter || o.Exotic == nil || o.Exotic.Kind != IterValues {
+	if o.Kind != ObjExoticIter || o.Exotic() == nil || o.Exotic().Kind != IterValues {
 		return Value{}, false
 	}
 
 	// Read the next dense element of a plain array and advance.
-	ed := o.Exotic
+	ed := o.Exotic()
 	t := v.Heap.Get(ed.Target)
-	if t.Kind != ObjArray || t.Data != nil || ed.Pos >= len(t.Items) {
+	if t.Kind != ObjArray || t.Data() != nil || ed.Pos >= len(t.Items) {
 		return Value{}, false
 	}
 	el := t.Items[ed.Pos]

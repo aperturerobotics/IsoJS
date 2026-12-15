@@ -105,7 +105,7 @@ func (f *formatter) object(id vm.ID) {
 	// Show it by kind.
 	m := f.m
 	obj := m.Obj(id)
-	if in, ok := obj.Data.(vm.Inspected); ok {
+	if in, ok := obj.Data().(vm.Inspected); ok {
 		f.out.WriteString(in.JSInspect(m))
 		return
 	}
@@ -113,7 +113,7 @@ func (f *formatter) object(id vm.ID) {
 	case vm.ObjArray:
 		f.array(id)
 	case vm.ObjClosure:
-		if c := obj.Closure; c != nil && c.Proto != nil && c.Proto.IsCtor {
+		if c := obj.Closure(); c != nil && c.Proto != nil && c.Proto.IsCtor {
 			f.out.WriteString(classShown(m, id))
 		} else {
 			f.out.WriteString("[opaque reference]")
@@ -189,7 +189,7 @@ func (f *formatter) record(id vm.ID) {
 // table writes a Map as Map(n) [[k,v]] or a Set as Set(n) [v].
 func (f *formatter) table(id vm.ID, isSet bool) {
 	// Head with the kind and size, then list the live entries.
-	entries := f.m.Obj(id).Table.LiveEntries()
+	entries := f.m.Obj(id).Table().LiveEntries()
 	name := "Map"
 	if isSet {
 		name = "Set"
@@ -323,7 +323,7 @@ func classShown(m *vm.VM, id vm.ID) string {
 		name = "(anonymous)"
 	}
 	parent := ""
-	if p := m.Obj(id).Proto; p != vm.NoID && m.Obj(id).Closure.Proto.IsDerived && m.IsCallable(vm.ObjVal(p)) {
+	if p := m.Obj(id).Proto; p != vm.NoID && m.Obj(id).Closure().Proto.IsDerived && m.IsCallable(vm.ObjVal(p)) {
 		parent = ownName(m, p)
 	}
 	if parent == "" {
@@ -345,7 +345,7 @@ func instanceClassName(m *vm.VM, id vm.ID) string {
 		return ""
 	}
 	ctor := m.Obj(p.Value.Obj)
-	if ctor.Kind != vm.ObjClosure || ctor.Closure == nil || ctor.Closure.Proto == nil || !ctor.Closure.Proto.IsCtor {
+	if ctor.Kind != vm.ObjClosure || ctor.Closure() == nil || ctor.Closure().Proto == nil || !ctor.Closure().Proto.IsCtor {
 		return ""
 	}
 	return ownName(m, p.Value.Obj)

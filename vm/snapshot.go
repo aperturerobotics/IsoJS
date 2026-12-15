@@ -346,9 +346,9 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 			Proto:   o.Proto,
 			Kind:    o.Kind,
 			Flags:   o.Flags,
-			Failure: o.Failure,
-			Storage: o.Storage,
-			Bytes:   o.Bytes,
+			Failure: o.Failure(),
+			Storage: o.Storage(),
+			Bytes:   o.Bytes(),
 		}
 		if len(o.Props.List) > 0 {
 			so.Props = make([]snapProp, len(o.Props.List))
@@ -375,53 +375,53 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 				so.Items[j] = encodeSnapVal(it)
 			}
 		}
-		if o.Closure != nil {
+		if o.Closure() != nil {
 			idx := -1
-			if pIdx, ok := protoIndex[o.Closure.Proto]; ok {
+			if pIdx, ok := protoIndex[o.Closure().Proto]; ok {
 				idx = pIdx
 			}
 			so.Closure = &snapClosure{
 				ProtoIdx: idx,
-				Upvals:   o.Closure.Upvals,
-				Home:     o.Closure.Home,
-				This:     encodeSnapVal(o.Closure.This),
-				Fields:   encodeSnapVal(o.Closure.Fields),
+				Upvals:   o.Closure().Upvals,
+				Home:     o.Closure().Home,
+				This:     encodeSnapVal(o.Closure().This),
+				Fields:   encodeSnapVal(o.Closure().Fields),
 			}
 		}
-		if o.Native != nil {
+		if o.Native() != nil {
 			so.Native = &snapNative{
-				Name:   o.Native.Name,
-				Length: o.Native.Length,
-				Data:   encodeSnapVal(o.Native.Data),
+				Name:   o.Native().Name,
+				Length: o.Native().Length,
+				Data:   encodeSnapVal(o.Native().Data),
 			}
 		}
-		if o.Bound != nil {
-			args := make([]snapValue, len(o.Bound.Args))
-			for j, a := range o.Bound.Args {
+		if o.Bound() != nil {
+			args := make([]snapValue, len(o.Bound().Args))
+			for j, a := range o.Bound().Args {
 				args[j] = encodeSnapVal(a)
 			}
 			so.Bound = &snapBound{
-				Target: encodeSnapVal(o.Bound.Target),
-				This:   encodeSnapVal(o.Bound.This),
+				Target: encodeSnapVal(o.Bound().Target),
+				This:   encodeSnapVal(o.Bound().This),
 				Args:   args,
 			}
 		}
-		if o.Promise != nil {
+		if o.Promise() != nil {
 			so.Promise = &snapPromise{
-				Status:  o.Promise.Status,
-				Value:   encodeSnapVal(o.Promise.Value),
-				Handled: o.Promise.Handled,
+				Status:  o.Promise().Status,
+				Value:   encodeSnapVal(o.Promise().Value),
+				Handled: o.Promise().Handled,
 			}
 		}
-		if o.BigInt != nil {
-			so.BigInt = o.BigInt.String()
+		if o.BigInt() != nil {
+			so.BigInt = o.BigInt().String()
 		}
-		if d, ok := o.Data.(*DateData); ok && o.Kind == ObjDate {
+		if d, ok := o.Data().(*DateData); ok && o.Kind == ObjDate {
 			so.Date = d.Time
 		}
-		if o.Table != nil && o.Table.Live > 0 {
-			so.Table = make([]snapMapEntry, 0, o.Table.Live)
-			for _, e := range o.Table.LiveEntries() {
+		if o.Table() != nil && o.Table().Live > 0 {
+			so.Table = make([]snapMapEntry, 0, o.Table().Live)
+			for _, e := range o.Table().LiveEntries() {
 				so.Table = append(so.Table, snapMapEntry{
 					Key: encodeSnapVal(e.Key),
 					Val: encodeSnapVal(e.Val),
@@ -484,12 +484,12 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 	builtinByID := make(map[Id]nativeImpl, 128)
 	builtinByName := make(map[string]nativeImpl, 128)
 	for i := range v.Heap.Len() {
-		if o := v.Heap.Get(Id(i)); o.Kind == ObjNative && o.Native != nil && o.Native.Fn != nil {
-			impl := nativeImpl{fn: o.Native.Fn, host: o.Native.Host}
+		if o := v.Heap.Get(Id(i)); o.Kind == ObjNative && o.Native() != nil && o.Native().Fn != nil {
+			impl := nativeImpl{fn: o.Native().Fn, host: o.Native().Host}
 			builtinByID[Id(i)] = impl
-			if o.Native.Name != "" {
-				if _, exists := builtinByName[o.Native.Name]; !exists {
-					builtinByName[o.Native.Name] = impl
+			if o.Native().Name != "" {
+				if _, exists := builtinByName[o.Native().Name]; !exists {
+					builtinByName[o.Native().Name] = impl
 				}
 			}
 		}
@@ -579,13 +579,13 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 	objs := make([]Obj, len(snap.Objs))
 	for i, so := range snap.Objs {
 		o := Obj{
-			Proto:   so.Proto,
-			Kind:    so.Kind,
-			Flags:   so.Flags,
-			Failure: so.Failure,
-			Storage: so.Storage,
-			Bytes:   so.Bytes,
+			Proto: so.Proto,
+			Kind:  so.Kind,
+			Flags: so.Flags,
 		}
+		o.SetFailure(so.Failure)
+		o.SetStorage(so.Storage)
+		o.SetBytes(so.Bytes)
 		for _, sp := range so.Props {
 			o.Props.Set(sp.Key, dec.val(sp.Value), sp.Flags)
 			if sp.HasGetter || sp.HasSetter {
@@ -614,13 +614,13 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 			if so.Closure.ProtoIdx >= 0 && so.Closure.ProtoIdx < len(v.Protos) {
 				fp = v.Protos[so.Closure.ProtoIdx]
 			}
-			o.Closure = &ClosureData{
+			o.SetClosure(&ClosureData{
 				Proto:  fp,
 				Upvals: so.Closure.Upvals,
 				Home:   so.Closure.Home,
 				This:   dec.val(so.Closure.This),
 				Fields: dec.val(so.Closure.Fields),
-			}
+			})
 		}
 		if so.Native != nil {
 			var impl nativeImpl
@@ -633,39 +633,39 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 			if impl.fn == nil {
 				impl = builtinByName[so.Native.Name]
 			}
-			o.Native = &NativeData{
+			o.SetNative(&NativeData{
 				Name:   so.Native.Name,
 				Length: so.Native.Length,
 				Fn:     impl.fn,
 				Host:   impl.host,
 				Data:   dec.val(so.Native.Data),
-			}
+			})
 		}
 		if so.Bound != nil {
 			args := make([]Value, len(so.Bound.Args))
 			for j, a := range so.Bound.Args {
 				args[j] = dec.val(a)
 			}
-			o.Bound = &BoundData{
+			o.SetBound(&BoundData{
 				Target: dec.val(so.Bound.Target),
 				This:   dec.val(so.Bound.This),
 				Args:   args,
-			}
+			})
 		}
 		if so.Promise != nil {
-			o.Promise = &PromiseData{
+			o.SetPromise(&PromiseData{
 				Status:  so.Promise.Status,
 				Value:   dec.val(so.Promise.Value),
 				Handled: so.Promise.Handled,
-			}
+			})
 		}
 		if so.BigInt != "" {
 			if bi, ok := new(big.Int).SetString(so.BigInt, 10); ok {
-				o.BigInt = bi
+				o.SetBigInt(bi)
 			}
 		}
 		if so.Kind == ObjDate {
-			o.Data = &DateData{Time: so.Date}
+			o.SetData(&DateData{Time: so.Date})
 		}
 		if so.Kind == ObjMap || so.Kind == ObjSet || so.Kind == ObjWeakMap || so.Kind == ObjWeakSet {
 			tbl := NewOrderedMap()
@@ -674,13 +674,13 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 				vv := dec.val(e.Val)
 				tbl.Set(v.MapKey(kv), kv, vv)
 			}
-			o.Table = tbl
+			o.SetTable(tbl)
 		}
 		objs[i] = o
 	}
 	for _, bi := range dec.bigs {
 		o := NewObj(NoID, ObjBigInt)
-		o.BigInt = bi
+		o.SetBigInt(bi)
 		objs = append(objs, o)
 	}
 	v.Heap.Reset(objs)
@@ -689,8 +689,8 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 	// name other objects now.
 	v.bigints = make(map[string]Id)
 	for i := range objs {
-		if o := &objs[i]; o.Kind == ObjBigInt && o.BigInt != nil {
-			key := o.BigInt.String()
+		if o := &objs[i]; o.Kind == ObjBigInt && o.BigInt() != nil {
+			key := o.BigInt().String()
 			if _, seen := v.bigints[key]; !seen {
 				v.bigints[key] = Id(i)
 			}

@@ -777,12 +777,12 @@ func (v *Vm) AppendProgram(vp *Program) *FuncProto {
 // NewNativeFunc creates a callable native function object bound to Function.prototype.
 func (v *Vm) NewNativeFunc(name string, fn func(*Vm, Value, []Value) Res) Value {
 	obj := NewObj(v.Realm.FunctionProto, ObjNative)
-	obj.Native = &NativeData{
+	obj.SetNative(&NativeData{
 		Name: name,
 		Fn: func(vm *Vm, this Value, args []Value, _ Id) Res {
 			return fn(vm, this, args)
 		},
-	}
+	})
 	return ObjValue(v.Alloc(obj))
 }
 

@@ -13,7 +13,7 @@ func (*DateData) JSTag() string { return "Date" }
 // NewDate allocates a Date with time value t on Date.prototype.
 func (v *Vm) NewDate(t float64) Value {
 	o := NewObj(v.Realm.DateProto, ObjDate)
-	o.Data = &DateData{Time: t}
+	o.SetData(&DateData{Time: t})
 	return ObjValue(v.Alloc(o))
 }
 
@@ -29,7 +29,7 @@ func (v *Vm) DateOf(val Value) *DateData {
 	if obj.Kind != ObjDate {
 		return nil
 	}
-	d, _ := obj.Data.(*DateData)
+	d, _ := obj.Data().(*DateData)
 	return d
 }
 

@@ -321,7 +321,7 @@ func newHelper(v *vm.VM, h *Helper) vm.Value {
 		proto = v.Realm.IterProto
 	}
 	obj := vm.NewObj(proto, vm.ObjIterHelper)
-	obj.Data = h
+	obj.SetData(h)
 	return vm.ObjVal(v.Alloc(obj))
 }
 
@@ -418,7 +418,7 @@ func itDrop(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 func helperOf(v *vm.VM, this vm.Value, method string) (*Helper, error) {
 	if this.Kind == vm.KindObj {
 		if obj := v.Obj(this.Obj); obj != nil && obj.Kind == vm.ObjIterHelper {
-			if h, ok := obj.Data.(*Helper); ok {
+			if h, ok := obj.Data().(*Helper); ok {
 				return h, nil
 			}
 		}

@@ -413,7 +413,7 @@ func Storage(m *vm.VM, store vm.ID) []byte {
 	if o == nil || o.Kind != vm.ObjStorage {
 		return nil
 	}
-	return o.Storage
+	return o.Storage()
 }
 
 // NewStorage allocates a new VM storage object holding data.
@@ -539,7 +539,7 @@ func ViewValue(m *vm.VM, b Bytes) vm.Value {
 	id := m.Alloc(vm.Obj{
 		Proto: proto,
 		Kind:  vm.ObjBytes,
-		Bytes: &vm.BytesView{
+		Payload: &vm.BytesView{
 			Store:  b.Store,
 			Start:  b.Start,
 			Len:    b.Len,
@@ -603,10 +603,10 @@ func AsBytes(m *vm.VM, v vm.Value) (Bytes, bool) {
 		return Bytes{}, false
 	}
 	o := m.Obj(v.Obj)
-	if o == nil || o.Kind != vm.ObjBytes || o.Bytes == nil {
+	if o == nil || o.Kind != vm.ObjBytes || o.Bytes() == nil {
 		return Bytes{}, false
 	}
-	return fromView(*o.Bytes), true
+	return fromView(*o.Bytes()), true
 }
 
 // AsTyped extracts a Bytes view only if v is a typed array (has elements).
@@ -630,10 +630,10 @@ func BytesOf(m *vm.VM, v vm.Value) ([]byte, bool) {
 // BytesRef returns the Bytes view of heap object id.
 func BytesRef(m *vm.VM, id vm.ID) Bytes {
 	o := m.Obj(id)
-	if o == nil || o.Kind != vm.ObjBytes || o.Bytes == nil {
+	if o == nil || o.Kind != vm.ObjBytes || o.Bytes() == nil {
 		return Bytes{}
 	}
-	return fromView(*o.Bytes)
+	return fromView(*o.Bytes())
 }
 
 // ArrayBufferOf returns the ArrayBuffer that owns the storage of view id,
@@ -654,7 +654,7 @@ func ArrayBufferOf(m *vm.VM, id vm.ID) vm.ID {
 	ab := ViewValue(m, Bytes{
 		Store: b.Store,
 		Start: 0,
-		Len:   len(store.Storage),
+		Len:   len(store.Storage()),
 		Elem:  ElemArrayBuffer,
 	})
 	store.Proto = ab.Obj

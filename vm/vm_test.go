@@ -16,7 +16,7 @@ func run(t *testing.T, v *Vm, code []Op, locals uint32) (Exit, Value, bool) {
 	proto := &FuncProto{Code: code, Locals: locals}
 	v.Load(&Program{Protos: []*FuncProto{proto}})
 	obj := NewObj(v.Realm.FunctionProto, ObjClosure)
-	obj.Closure = &ClosureData{Proto: proto, Home: NoID}
+	obj.SetClosure(&ClosureData{Proto: proto, Home: NoID})
 	fn := ObjValue(v.Alloc(obj))
 	r := v.Call(fn, UndefValue(), nil)
 	if r.IsErr {
@@ -61,7 +61,7 @@ func TestThrownErrorIsTypedFailure(t *testing.T) {
 		t.Fatalf("expected a thrown error object, got %+v", thrown)
 	}
 	obj := v.Heap.Get(thrown.Obj)
-	if obj.Proto != v.Realm.TypeErrorProto || obj.Failure == nil {
+	if obj.Proto != v.Realm.TypeErrorProto || obj.Failure() == nil {
 		t.Fatalf("expected a TypeError failure")
 	}
 }

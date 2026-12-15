@@ -152,7 +152,7 @@ func (w *walker) emit(val jsvm.Value) error {
 	if val.Kind != jsvm.KindObj {
 		return w.writePrimitive(val)
 	}
-	if j, ok := w.v.Heap.Get(val.Obj).Data.(jsvm.JSONValued); ok {
+	if j, ok := w.v.Heap.Get(val.Obj).Data().(jsvm.JSONValued); ok {
 		return w.emitOwnForm(j.JSONValue(w.v))
 	}
 	return w.writeObj(val.Obj)
@@ -440,14 +440,14 @@ func (w *walker) entries(id jsvm.Id) ([]entry, error) {
 		if err != nil {
 			return nil, err
 		}
-	case obj.Kind == jsvm.ObjBytes && obj.Bytes != nil && obj.Bytes.HasElements():
+	case obj.Kind == jsvm.ObjBytes && obj.Bytes() != nil && obj.Bytes().HasElements():
 		// A typed array writes its elements by index and nothing else, as
 		// psychoscript's bytes json_value does.
-		for i := range obj.Bytes.Len {
+		for i := range obj.Bytes().Len {
 			k := w.v.Atoms.Intern(strconv.Itoa(i))
 			out = append(out, entry{k, w.v.GetObj(id, k)})
 		}
-	case obj.Kind == jsvm.ObjOrdinary && obj.Data == nil, obj.Kind == jsvm.ObjArguments:
+	case obj.Kind == jsvm.ObjOrdinary && obj.Data() == nil, obj.Kind == jsvm.ObjArguments:
 		var err error
 		out, err = w.ownEntries(out, id, false)
 		if err != nil {

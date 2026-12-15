@@ -144,7 +144,7 @@ func (singleExt) Modules() []ModuleAlias {
 func (singleExt) BootModules() []CompiledModule {
 	return []CompiledModule{{Name: "boot.js", Source: "export const ok = 1;"}}
 }
-func (singleExt) ScopeID() (string, bool)       { return "", false }
+func (singleExt) ScopeID() (string, bool) { return "", false }
 
 func TestRuntimeEdgeCasesAndValidation(t *testing.T) {
 	// Zero-value Runtime should lazily initialize defaults via ensured().

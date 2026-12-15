@@ -3,14 +3,14 @@ package vm
 // NewPromise allocates a new pending Promise object and returns its Id.
 func (v *Vm) NewPromise() Id {
 	obj := NewObj(v.Realm.PromiseProto, ObjPromise)
-	obj.Promise = &PromiseData{Status: PromisePending}
+	obj.SetPromise(&PromiseData{Status: PromisePending})
 	return v.Alloc(obj)
 }
 
 // AddReaction registers reaction on promise p, or immediately enqueues a microtask if p is settled.
 func (v *Vm) AddReaction(p Id, reaction Reaction) {
 	// Queue the reaction on a pending promise, or dispatch immediately if settled.
-	pd := v.Heap.Get(p).Promise
+	pd := v.Heap.Get(p).Promise()
 	if pd == nil {
 		return
 	}
@@ -35,7 +35,7 @@ func (v *Vm) AddReaction(p Id, reaction Reaction) {
 // ResolvePromise fulfills a pending promise with val and enqueues all registered reactions.
 func (v *Vm) ResolvePromise(p Id, val Value) {
 	// Transition a pending promise to fulfilled and take its waiting reactions.
-	pd := v.Heap.Get(p).Promise
+	pd := v.Heap.Get(p).Promise()
 	if pd == nil || pd.Status != PromisePending {
 		return
 	}
@@ -43,7 +43,7 @@ func (v *Vm) ResolvePromise(p Id, val Value) {
 	// ECMAScript [[Resolve]]: unwrap promise values so async functions returning
 	// another Promise settle with the inner promise's eventual outcome.
 	if val.Kind == KindObj && val.Obj != p {
-		if inner := v.Heap.Get(val.Obj).Promise; inner != nil {
+		if inner := v.Heap.Get(val.Obj).Promise(); inner != nil {
 			switch inner.Status {
 			case PromiseFulfilled:
 				v.ResolvePromise(p, inner.Value)
@@ -67,7 +67,7 @@ func (v *Vm) ResolvePromise(p Id, val Value) {
 // adopting a promise, and enqueues the registered reactions.
 func (v *Vm) fulfillPromise(p Id, val Value) {
 	// Transition the pending promise and take its waiting reactions.
-	pd := v.Heap.Get(p).Promise
+	pd := v.Heap.Get(p).Promise()
 	if pd == nil || pd.Status != PromisePending {
 		return
 	}
@@ -89,7 +89,7 @@ func (v *Vm) fulfillPromise(p Id, val Value) {
 // RejectPromise rejects a pending promise with reason and enqueues all registered reactions.
 func (v *Vm) RejectPromise(p Id, reason Value) {
 	// Transition a pending promise to rejected and take its waiting reactions.
-	pd := v.Heap.Get(p).Promise
+	pd := v.Heap.Get(p).Promise()
 	if pd == nil || pd.Status != PromisePending {
 		return
 	}
@@ -274,11 +274,11 @@ func (v *Vm) execCoroOp(f *Frame, op Op, resumable bool) execStatus {
 		var g Id
 		if f.Func.IsAsync {
 			obj := NewObj(proto, ObjAsyncGenerator)
-			obj.AsyncGen = &AsyncGenState{State: GenState{Status: GenSuspended, Saved: saved}}
+			obj.SetAsyncGen(&AsyncGenState{State: GenState{Status: GenSuspended, Saved: saved}})
 			g = v.Alloc(obj)
 		} else {
 			obj := NewObj(proto, ObjGenerator)
-			obj.Gen = &GenState{Status: GenSuspended, Saved: saved}
+			obj.SetGen(&GenState{Status: GenSuspended, Saved: saved})
 			g = v.Alloc(obj)
 		}
 		if isBase {
@@ -409,9 +409,9 @@ func (v *Vm) enterGeneratorAt(g Id, resume Resume, isBase bool, fromYield bool) 
 	var state *GenState
 	switch obj.Kind {
 	case ObjGenerator:
-		state = obj.Gen
+		state = obj.Gen()
 	case ObjAsyncGenerator:
-		state = &obj.AsyncGen.State
+		state = &obj.AsyncGen().State
 	default:
 		return false
 	}
@@ -456,9 +456,9 @@ func (v *Vm) leaveGenerator(g Id, frame *Frame) {
 	var state *GenState
 	switch obj.Kind {
 	case ObjGenerator:
-		state = obj.Gen
+		state = obj.Gen()
 	case ObjAsyncGenerator:
-		state = &obj.AsyncGen.State
+		state = &obj.AsyncGen().State
 	default:
 		return
 	}
@@ -538,15 +538,15 @@ func (v *Vm) makeIterResult(val Value, done bool) Value {
 func (v *Vm) ResumeGenerator(g Id, mode uint8, val Value) (Value, bool, *Value) {
 	// Inspect the generator's current lifecycle state.
 	obj := v.Heap.Get(g)
-	if obj.Kind != ObjGenerator || obj.Gen == nil {
+	if obj.Kind != ObjGenerator || obj.Gen() == nil {
 		errVal := v.TypeError("Object is not a generator.")
 		return UndefValue(), true, &errVal
 	}
-	if obj.Gen.Status == GenRunning {
+	if obj.Gen().Status == GenRunning {
 		errVal := v.TypeError("Generator is already running")
 		return UndefValue(), true, &errVal
 	}
-	if obj.Gen.Status == GenDone || obj.Gen.Saved == nil {
+	if obj.Gen().Status == GenDone || obj.Gen().Saved == nil {
 		if mode == 0 {
 			return UndefValue(), true, nil
 		}
@@ -557,9 +557,9 @@ func (v *Vm) ResumeGenerator(g Id, mode uint8, val Value) (Value, bool, *Value) 
 	}
 
 	// An unstarted generator receiving return or throw closes immediately without running its body.
-	if !obj.Gen.Saved.Started && mode != 0 {
-		obj.Gen.Status = GenDone
-		obj.Gen.Saved = nil
+	if !obj.Gen().Saved.Started && mode != 0 {
+		obj.Gen().Status = GenDone
+		obj.Gen().Saved = nil
 		if mode == 1 {
 			return val, true, nil
 		}
@@ -614,9 +614,9 @@ func (v *Vm) CollectGenerator(g Id) ([]Value, *Value) {
 	var state *GenState
 	switch obj := v.Heap.Get(g); obj.Kind {
 	case ObjGenerator:
-		state = obj.Gen
+		state = obj.Gen()
 	case ObjAsyncGenerator:
-		state = &obj.AsyncGen.State
+		state = &obj.AsyncGen().State
 	}
 	if state == nil {
 		errVal := v.TypeError("Object is not a generator.")

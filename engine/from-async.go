@@ -60,13 +60,13 @@ func fromAsync(v *vm.Vm, this vm.Value, args []vm.Value, callee vm.Id) (vm.Value
 			return vm.UndefValue(), v.ThrowTypeError("Array.fromAsync is not available.")
 		}
 		obj := vm.NewObj(v.Realm.FunctionProto, vm.ObjClosure)
-		obj.Closure = &vm.ClosureData{Proto: entry, Home: vm.NoID}
+		obj.SetClosure(&vm.ClosureData{Proto: entry, Home: vm.NoID})
 		r := v.Call(vm.ObjValue(v.Alloc(obj)), vm.UndefValue(), nil)
 		if r.IsErr {
 			return vm.UndefValue(), v.Throw(r.Err)
 		}
 		fn = r.Value
-		v.Heap.Get(callee).Native.Data = fn
+		v.Heap.Get(callee).Native().Data = fn
 	}
 
 	// Call it; its promise carries every failure.

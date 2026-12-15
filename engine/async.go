@@ -77,7 +77,7 @@ func (s *Session) RegisterNative(name string, fn func(*vm.Vm, vm.Value, []vm.Val
 		s.natives[name] = wrapped
 	}
 	obj := vm.NewObj(s.vm.Realm.FunctionProto, vm.ObjNative)
-	obj.Native = &vm.NativeData{Name: name, Fn: wrapped}
+	obj.SetNative(&vm.NativeData{Name: name, Fn: wrapped})
 	return vm.ObjValue(s.vm.Alloc(obj))
 }
 
@@ -146,7 +146,7 @@ func (s *Session) EvalModule(source string) (vm.Value, error) {
 
 	// Run the entry closure and convert a thrown error.
 	obj := vm.NewObj(s.vm.Realm.FunctionProto, vm.ObjClosure)
-	obj.Closure = &vm.ClosureData{Proto: entryProto, Home: vm.NoID}
+	obj.SetClosure(&vm.ClosureData{Proto: entryProto, Home: vm.NoID})
 	fn := vm.ObjValue(s.vm.Alloc(obj))
 	res := s.vm.Call(fn, vm.UndefValue(), nil)
 	if res.IsErr {
@@ -257,7 +257,7 @@ func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, err
 		return vm.UndefValue(), err
 	}
 	obj := vm.NewObj(s.vm.Realm.FunctionProto, vm.ObjClosure)
-	obj.Closure = &vm.ClosureData{Proto: entryProto, Home: vm.NoID}
+	obj.SetClosure(&vm.ClosureData{Proto: entryProto, Home: vm.NoID})
 	fn := vm.ObjValue(s.vm.Alloc(obj))
 	res := s.vm.Call(fn, vm.UndefValue(), nil)
 	if res.IsErr {
@@ -300,8 +300,8 @@ func (s *Session) drivePromise(ctx context.Context, val vm.Value) (vm.Value, err
 	if err := s.vm.RunJobsUntil(val); err != nil {
 		return vm.UndefValue(), err
 	}
-	for val.Kind == vm.KindObj && s.vm.Heap.Get(val.Obj).Promise != nil {
-		pd := s.vm.Heap.Get(val.Obj).Promise
+	for val.Kind == vm.KindObj && s.vm.Heap.Get(val.Obj).Promise() != nil {
+		pd := s.vm.Heap.Get(val.Obj).Promise()
 		switch pd.Status {
 		case vm.PromiseFulfilled:
 			val = pd.Value
@@ -352,8 +352,8 @@ func (s *Session) extractJSError(errVal vm.Value) error {
 	je := &JSError{Value: errVal}
 	if errVal.Kind == vm.KindObj {
 		obj := s.vm.Heap.Get(errVal.Obj)
-		if obj.Failure != nil {
-			je.Message = obj.Failure.Message
+		if obj.Failure() != nil {
+			je.Message = obj.Failure().Message
 		}
 		if np, ok := obj.Props.Get(s.vm.Names.Name); ok && np.Value.Kind == vm.KindStr {
 			je.Name = s.vm.Text(np.Value.Str)
@@ -411,9 +411,9 @@ func GoToVM(v *vm.Vm, raw any) vm.Value {
 	case []byte:
 		storeID := v.NewStorage(append([]byte(nil), x...))
 		id := v.Alloc(vm.Obj{
-			Proto: v.Realm.BytesProtos[0],
-			Kind:  vm.ObjBytes,
-			Bytes: &vm.BytesView{Store: storeID, Start: 0, Len: len(x), Elem: 0},
+			Proto:   v.Realm.BytesProtos[0],
+			Kind:    vm.ObjBytes,
+			Payload: &vm.BytesView{Store: storeID, Start: 0, Len: len(x), Elem: 0},
 		})
 		return vm.ObjValue(id)
 	case []string:
@@ -474,15 +474,15 @@ func vmToGoWithBytes(v *vm.Vm, val vm.Value, depth int) any {
 			return text
 		}
 		obj := v.Heap.Get(val.Obj)
-		if obj.Kind == vm.ObjBytes && obj.Bytes != nil && obj.Bytes.Store != vm.NoID {
-			buf := v.Heap.Get(obj.Bytes.Store).Storage
-			end := obj.Bytes.Start + obj.Bytes.Len
+		if obj.Kind == vm.ObjBytes && obj.Bytes() != nil && obj.Bytes().Store != vm.NoID {
+			buf := v.Heap.Get(obj.Bytes().Store).Storage()
+			end := obj.Bytes().Start + obj.Bytes().Len
 			if end > len(buf) {
 				end = len(buf)
 			}
-			if obj.Bytes.Start >= 0 && obj.Bytes.Start <= end {
-				out := make([]byte, end-obj.Bytes.Start)
-				copy(out, buf[obj.Bytes.Start:end])
+			if obj.Bytes().Start >= 0 && obj.Bytes().Start <= end {
+				out := make([]byte, end-obj.Bytes().Start)
+				copy(out, buf[obj.Bytes().Start:end])
 				return out
 			}
 		}

@@ -36,7 +36,7 @@ func (r *liveRegExp) JSClone(v *jsvm.Vm) jsvm.Value {
 	id := v.Alloc(jsvm.NewObj(v.Realm.RegExpProto, jsvm.ObjOrdinary))
 	c := *r
 	c.lastIndex = 0
-	v.Obj(id).Data = &c
+	v.Obj(id).SetData(&c)
 	return jsvm.ObjVal(id)
 }
 
@@ -82,7 +82,7 @@ func asLiveRegExp(v *jsvm.Vm, x jsvm.Value) (reRef, bool) {
 	if o == nil {
 		return reRef{}, false
 	}
-	d, ok := o.Data.(*liveRegExp)
+	d, ok := o.Data().(*liveRegExp)
 	return reRef{id: x.Obj, d: d}, ok
 }
 
@@ -124,7 +124,7 @@ func compileLiveRegExp(v *jsvm.Vm, pattern, flags, method string) (jsvm.Value, e
 		return jsvm.UndefVal(), v.Throw(v.SyntaxError(msg))
 	}
 	id := v.Alloc(jsvm.NewObj(v.Realm.RegExpProto, jsvm.ObjOrdinary))
-	v.Obj(id).Data = &liveRegExp{re: re, source: regexpSource(wp), flags: canonical}
+	v.Obj(id).SetData(&liveRegExp{re: re, source: regexpSource(wp), flags: canonical})
 	return jsvm.ObjVal(id), nil
 }
 

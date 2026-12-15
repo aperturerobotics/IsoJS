@@ -317,14 +317,14 @@ func (v *Vm) NativeFunction(name string, length int, fn HostFn, data Value) Valu
 		return Ok(val)
 	}
 	obj := NewObj(v.Realm.FunctionProto, ObjNative)
-	obj.Native = &NativeData{Fn: native, Host: fn, Data: data, Name: name, Length: length}
+	obj.SetNative(&NativeData{Fn: native, Host: fn, Data: data, Name: name, Length: length})
 	return ObjValue(v.Alloc(obj))
 }
 
 // CalleeData returns the data value a native function was created with.
 func (v *Vm) CalleeData(callee Id) Value {
-	if o := v.Obj(callee); o != nil && o.Native != nil {
-		return o.Native.Data
+	if o := v.Obj(callee); o != nil && o.Native() != nil {
+		return o.Native().Data
 	}
 	return UndefValue()
 }
@@ -511,7 +511,7 @@ func (v *Vm) BigOf(val Value) BigNum {
 		return BigSmall(n)
 	}
 	if o := v.Obj(val.Obj); o != nil {
-		return Big(o.BigInt)
+		return Big(o.BigInt())
 	}
 	return BigNum{}
 }
@@ -561,7 +561,7 @@ func (v *Vm) isPromise(val Value) bool {
 		return false
 	}
 	o := v.Obj(val.Obj)
-	return o != nil && o.Kind == ObjPromise && o.Promise != nil
+	return o != nil && o.Kind == ObjPromise && o.Promise() != nil
 }
 
 // ResolveWith resolves p with val as a promise resolve function does: a
@@ -666,8 +666,8 @@ func (v *Vm) PromiseResolve(val Value) Id {
 
 // PerformThen registers reaction on promise p and marks p as handled.
 func (v *Vm) PerformThen(p Id, reaction Reaction) {
-	if o := v.Obj(p); o != nil && o.Promise != nil {
-		o.Promise.Handled = true
+	if o := v.Obj(p); o != nil && o.Promise() != nil {
+		o.Promise().Handled = true
 	}
 	v.AddReaction(p, reaction)
 }
@@ -702,7 +702,7 @@ func (v *Vm) RunJobsUntil(p Value) error {
 	if p.Kind != KindObj {
 		return nil
 	}
-	pd := v.Heap.Get(p.Obj).Promise
+	pd := v.Heap.Get(p.Obj).Promise()
 	for pd != nil && pd.Status == PromisePending && v.Jobs.Len() > 0 {
 		job := v.Jobs.Pop()
 		v.runJob(job)
@@ -824,7 +824,7 @@ func (v *Vm) CallMethod(recv Value, name string, args ...Value) (Value, error) {
 // inherits from Iterator.prototype.
 func (v *Vm) NewExoticIter(target Id, kind IterKind) Value {
 	obj := NewObj(v.Realm.IterProto, ObjExoticIter)
-	obj.Exotic = &ExoticIterData{Target: target, Kind: kind}
+	obj.SetExotic(&ExoticIterData{Target: target, Kind: kind})
 	return ObjValue(v.Alloc(obj))
 }
 
@@ -836,15 +836,15 @@ const BytesElemUint8 uint8 = 0
 func (v *Vm) AsBytes(id Id) (*BytesData, bool) {
 	// Only a Uint8Array or Buffer view over a live storage object has bytes.
 	o := v.Obj(id)
-	if o == nil || o.Kind != ObjBytes || o.Bytes == nil || o.Bytes.Elem != BytesElemUint8 {
+	if o == nil || o.Kind != ObjBytes || o.Bytes() == nil || o.Bytes().Elem != BytesElemUint8 {
 		return nil, false
 	}
-	view := *o.Bytes
+	view := *o.Bytes()
 	store := v.Obj(view.Store)
 	if store == nil || store.Kind != ObjStorage {
 		return nil, false
 	}
-	return &BytesData{Buf: store.Storage, Offset: view.Start, Length: view.Len, IsBuffer: view.Buffer, Store: view.Store}, true
+	return &BytesData{Buf: store.Storage(), Offset: view.Start, Length: view.Len, IsBuffer: view.Buffer, Store: view.Store}, true
 }
 
 // NewStorage allocates a storage object owning data. Its Proto names the
@@ -852,7 +852,7 @@ func (v *Vm) AsBytes(id Id) (*BytesData, bool) {
 // array_buffer_of records it, so every view's buffer is the same object.
 func (v *Vm) NewStorage(data []byte) Id {
 	store := NewObj(NoID, ObjStorage)
-	store.Storage = data
+	store.SetStorage(data)
 	return v.Alloc(store)
 }
 
@@ -872,6 +872,6 @@ func (v *Vm) NewBytesView(store Id, start, length int, isBuffer bool) Value {
 		proto = v.Realm.BufferProto
 	}
 	obj := NewObj(proto, ObjBytes)
-	obj.Bytes = &BytesView{Store: store, Start: start, Len: length, Buffer: isBuffer, Elem: BytesElemUint8}
+	obj.SetBytes(&BytesView{Store: store, Start: start, Len: length, Buffer: isBuffer, Elem: BytesElemUint8})
 	return ObjValue(v.Alloc(obj))
 }
