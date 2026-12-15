@@ -815,8 +815,12 @@ func (c *bytecodeCompiler) markInit(sid symID, st symStore, isInit bool) {
 func (c *bytecodeCompiler) initLexicalSlot(sid symID) {
 	// Initialize a lexical binding slot with the Uninit TDZ marker, or
 	// undefined for a binding with no dead zone such as an import, wrapped
-	// in a cell if captured.
+	// in a cell if captured. A local no access reads before its
+	// initializing store needs neither.
 	st := c.allocSym(sid)
+	if st.kind == storeLocal && c.sem.symbols[sid].deadZoneUnread() {
+		return
+	}
 	if c.sem.symbols[sid].tdz {
 		c.emit(Op{Code: OpUninit})
 	} else {

@@ -54,6 +54,12 @@ type symbol struct {
 	// keepCheck keeps every read's TDZ check after the declaration compiles:
 	// a switch case can jump past a declaration in its scope.
 	keepCheck bool
+	// initEnd is the end of the let or const declarator that names the
+	// binding with a plain identifier and initializes it, or zero.
+	initEnd uint32
+	// earlyRef marks a reference starting before initEnd, one that may
+	// run before the binding is initialized.
+	earlyRef  bool
 	constVal  constPrim
 	safeFold  bool
 	declOrder int
@@ -69,6 +75,24 @@ type scope struct {
 	// ownsArgs marks the scope of a function that is not an arrow, which
 	// owns the arguments binding its body and nested arrows read.
 	ownsArgs bool
+}
+
+// deadZoneUnread reports whether no access to the let or const binding s
+// can run while it is uninitialized, so its slot needs no TDZ marker. Every
+// reference starts after the declarator that initializes it, in the same
+// function, outside any switch: compile order then puts each access after
+// the initializing store, which markInit drops their checks behind, and
+// within one function compile order is run order inside a block entry.
+func (s *symbol) deadZoneUnread() bool {
+	switch {
+	case !s.tdz, s.initEnd == 0:
+		// No dead zone, or no plain initializing declarator.
+		return false
+	case s.keepCheck, s.captured, s.earlyRef:
+		// A switch case, another function or an earlier reference may read it.
+		return false
+	}
+	return true
 }
 
 // semanticInfo holds the results of scope, capture, and constant-folding analysis.
@@ -120,6 +144,14 @@ func analyzeProgram(prog *ProgramAST) (*semanticInfo, *CompileError) {
 		a.visitStmt(st, rootID)
 		if a.info.err != nil {
 			return nil, a.info.err
+		}
+	}
+
+	// Flag each reference that starts before its binding's initializing
+	// declarator ends.
+	for e, sid := range a.info.identSym {
+		if sym := &a.info.symbols[sid]; e.Sp.Start < sym.initEnd {
+			sym.earlyRef = true
 		}
 	}
 
@@ -437,6 +469,13 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 			}
 			a.visitPatternDefaults(d.ID, scopeID)
 			// Record compile-time constant primitive value for simple const declarations.
+			if s.Kind != VarKindVar && d.Init != nil {
+				if ip, ok := d.ID.(*IdentPattern); ok {
+					if sid, found := a.info.nodeSym[ip]; found {
+						a.info.symbols[sid].initEnd = d.Sp.End
+					}
+				}
+			}
 			if s.Kind == VarKindConst && d.Init != nil {
 				if ip, ok := d.ID.(*IdentPattern); ok {
 					if sid, found := a.info.nodeSym[ip]; found && !a.info.symbols[sid].isImport {

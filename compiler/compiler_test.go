@@ -1683,3 +1683,23 @@ func TestSourceSizeIsCallerLimit(t *testing.T) {
 		t.Fatalf("CheckSourceSize at size = %+v", err)
 	}
 }
+
+func TestDeadZoneMarkerSkipped(t *testing.T) {
+	// A block const read only after its declarator needs no Uninit marker.
+	_, _, f := compileF(t, "function f(x, n) { let s = 0; for (let i = 0; i < n; i++) { const a = x[i], b = a + 1; s += b } return s }")
+	if countOp(f, OpUninit) != 0 {
+		t.Fatalf("late-read bindings keep a TDZ marker: %+v", f.Code)
+	}
+	// An earlier read, a self reference or a closure keeps it.
+	for _, src := range []string{
+		"function f(k) { for (;;) { if (k) k(a); const a = 1 } }",
+		"function f() { const c = c + 1; return c }",
+		"function f() { const a = 1; return () => a }",
+		"function f(v) { switch (v) { case 0: let s = 1; case 1: return s } }",
+	} {
+		_, _, f := compileF(t, src)
+		if countOp(f, OpUninit) == 0 {
+			t.Fatalf("%s: TDZ marker dropped", src)
+		}
+	}
+}
