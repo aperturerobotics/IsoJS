@@ -1075,6 +1075,14 @@ func (v *Vm) runFrames(resumable bool) bool {
 		f.PC++
 		var st execStatus
 		switch op.Code {
+		case OpNewObject:
+			// Literal construction neither throws nor changes frames, so
+			// it skips execOp's frame and the frame reload below.
+			v.pushLiteral(int(op.A))
+			continue
+		case OpDefineField:
+			v.defineLiteralField(Atom(op.A))
+			continue
 		case OpGetProp:
 			// An own inline cache hit replaces the receiver in place and skips
 			// execGetProp's large frame and the frame reload below.
@@ -1977,21 +1985,39 @@ func (v *Vm) execJumpOp(f *Frame, op *Op, resumable bool) execStatus {
 	return execContinue
 }
 
+// pushLiteral pushes a new ordinary object with room for the n named
+// properties its literal defines.
+func (v *Vm) pushLiteral(n int) {
+	// Reserve the literal's named property slots up front.
+	id, obj := v.newObject(v.Realm.ObjectProto, ObjOrdinary)
+	if n > 0 {
+		obj.Props.List = v.Heap.literalProps(n)
+	}
+
+	// Write the object Value's fields straight into the new top slot.
+	// A Value built in a temporary takes narrow stores that the copy's
+	// 16 byte loads cannot forward from, and stalls.
+	v.Stack = append(v.Stack, Value{})
+	top := &v.Stack[len(v.Stack)-1]
+	top.Kind, top.Obj = KindObj, id
+}
+
+// defineLiteralField pops the top value and defines it as data property key
+// on the object literal under it, reading both in place as pushLiteral wrote
+// them.
+func (v *Vm) defineLiteralField(key Atom) {
+	n := len(v.Stack) - 1
+	if t := &v.Stack[n-1]; t.Kind == KindObj {
+		v.DefineLiteral(t.Obj, key, v.Stack[n])
+	}
+	v.Stack = v.Stack[:n]
+}
+
 // execObjOp handles object, array, property, element, concatenation, and template ops.
 func (v *Vm) execObjOp(f *Frame, op *Op) execStatus {
 	switch op.Code {
 	case OpNewObject:
-		// Reserve the literal's named property slots up front.
-		id, obj := v.newObject(v.Realm.ObjectProto, ObjOrdinary)
-		if op.A > 0 {
-			obj.Props.List = v.Heap.literalProps(int(op.A))
-		}
-		// Write the object Value's fields straight into the new top slot.
-		// A Value built in a temporary takes narrow stores that the copy's
-		// 16 byte loads cannot forward from, and stalls.
-		v.Stack = append(v.Stack, Value{})
-		top := &v.Stack[len(v.Stack)-1]
-		top.Kind, top.Obj = KindObj, id
+		v.pushLiteral(int(op.A))
 	case OpNewArray:
 		n := int(op.A)
 		start := len(v.Stack) - n
@@ -2061,11 +2087,7 @@ func (v *Vm) execObjOp(f *Frame, op *Op) execStatus {
 		}
 		v.push(r.Value)
 	case OpDefineField:
-		// Read the literal's fields in place, as OpNewObject wrote them.
-		val := v.pop()
-		if t := &v.Stack[len(v.Stack)-1]; t.Kind == KindObj {
-			v.DefineLiteral(t.Obj, Atom(op.A), val)
-		}
+		v.defineLiteralField(Atom(op.A))
 	case OpDefineMethod:
 		if op.Flags&MethodClass != 0 {
 			if errVal, ok := v.defineClassMethod(Atom(op.A), op.Flags); !ok {
