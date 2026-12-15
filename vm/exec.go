@@ -1079,6 +1079,31 @@ func (v *Vm) runFrames(resumable bool) bool {
 			st = v.execGetProp(f, v.Stack[base+int(op.A)], Atom(op.B), int(op.C))
 		case OpLoadMethod:
 			st = v.execLoadMethod(f, op)
+		case OpGetElem:
+			// A dense array element at a number index replaces the receiver
+			// and key in place; anything else goes to execGetElem.
+			n := len(v.Stack)
+			if k := &v.Stack[n-1]; k.Kind == KindNum {
+				if p := v.arrayElem(&v.Stack[n-2], k.Num); p != nil {
+					v.Stack[n-2] = *p
+					v.Stack = v.Stack[:n-1]
+					continue
+				}
+			}
+			st = v.execOp(f, op, resumable)
+		case OpLocalStore:
+			// The hot switch above answered the arithmetic kinds it could; a
+			// fused element read x = arr[i + k] tries the dense array first.
+			if op.Flags == 9 { // LocalOpGetElem
+				if k := &v.Stack[base+int(op.B&0xFFFF)]; k.Kind == KindNum {
+					key := k.Num + float64(int16(op.B>>16))
+					if p := v.arrayElem(&v.Stack[base+int(op.A>>16)], key); p != nil {
+						v.Stack[base+int(op.A&0xFFFF)] = *p
+						continue
+					}
+				}
+			}
+			st = v.execLocalStore(f, op)
 		case OpGetPropThis:
 			// this sits just below the locals; an uninitialized this is not an
 			// object, so execGetPropThis still throws for it.
@@ -2213,6 +2238,32 @@ func (v *Vm) ownPropIC(f *Frame, objVal *Value, key Atom, icIdx int) *Prop {
 		return nil
 	}
 	return ownICHit(&f.Func.ICSlots[icIdx], obj, key)
+}
+
+// arrayElem returns the element of the array in objVal at index key, or nil
+// when objVal is not an array, key is not an in-range integer index or the
+// slot is a hole, for execGetElem to decide. It is a small leaf so runFrames
+// can try it before the full element read; it matches execGetElem's own
+// array fast path.
+func (v *Vm) arrayElem(objVal *Value, key float64) *Value {
+	// Only an array object answers.
+	if objVal.Kind != KindObj {
+		return nil
+	}
+	obj := v.Heap.Get(objVal.Obj)
+	if obj.Kind != ObjArray {
+		return nil
+	}
+
+	// Read an in-range, present element; a hole reads through the chain.
+	idx, ok := FastIndex(key)
+	if !ok || idx >= len(obj.Items) {
+		return nil
+	}
+	if p := &obj.Items[idx]; p.Kind != KindUninit {
+		return p
+	}
+	return nil
 }
 
 // ownICHit returns the property ic's own entry names on obj while obj keeps
