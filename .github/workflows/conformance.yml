@@ -31,6 +31,8 @@ jobs:
           conformance/psychoscript/target/release/psychoscript-conformance --record \
             conformance/cases/*.js conformance/bench/*.js > /dev/null
           git status --porcelain conformance
+          # Show each drifted JSON element rather than the whole one line file.
+          git diff --word-diff=plain --word-diff-regex='[^],[]+' conformance | head -c 20000
           test -z "$(git status --porcelain conformance)"
 
       - name: Time psychoscript
