@@ -3,13 +3,18 @@ package vm
 // Prop stores an object's named own property. It is 48 bytes, so a
 // property list holds four entries in three cache lines; the accessor halves
 // live behind one pointer because few properties are accessors.
+//
+// Value comes first so a whole Prop copy, which moves 16 byte chunks at
+// offsets 0, 16 and 32, writes each half of Value in one store; with Value
+// at offset 8 a later 16 byte load of it spanned two stores and could not
+// forward from them.
 type Prop struct {
+	// Value is the property's value, unused for an accessor.
+	Value Value
 	// Key is the property's atom key.
 	Key Atom
 	// Flags is the property's attribute flags.
 	Flags PropFlags
-	// Value is the property's value, unused for an accessor.
-	Value Value
 	// acc holds the accessor halves, or nil for a data property. It is never
 	// written in place: SetAccessor installs a new one, so Props copied by
 	// value do not share a later change.
