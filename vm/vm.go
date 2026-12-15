@@ -1302,9 +1302,40 @@ func (v *Vm) accessorWrite(p *Prop, id Id, key Atom, val Value) Res {
 	return Ok(val)
 }
 
-// setObjProp writes key on object id, ignoring a throwing setter's error.
-func (v *Vm) setObjProp(id Id, key Atom, val Value) {
-	v.setProp(id, key, val)
+// defineLiteral defines key on the object literal id as an enumerable,
+// writable, configurable data property, as CreateDataProperty does: it never
+// consults the prototype chain, so an inherited setter does not run, and a
+// repeated key replaces the earlier one. A fresh literal is ordinary and
+// extensible; any other object takes the general write.
+func (v *Vm) defineLiteral(id Id, key Atom, val Value) {
+	// Only a fresh literal's object takes the define path below.
+	obj := v.Heap.Get(id)
+	if obj.Kind != ObjOrdinary || obj.Flags&(FlagFrozen|FlagNonExtensible) != 0 {
+		v.setProp(id, key, val)
+		return
+	}
+	v.markContained(val)
+
+	// A repeated key overwrites in place. Replacing an accessor or other
+	// attributes changes what inline caches assumed, so the object reshapes.
+	if p, ok := obj.Props.Get(key); ok {
+		if p.IsAccessor() || p.Flags != PropDefault {
+			p.acc, p.Flags = nil, PropDefault
+			v.reshape(obj)
+		}
+		p.Value = val
+		return
+	}
+
+	// Add the key along the shared shape tree, as setProp's add path does.
+	from, n := obj.Props.Shape, len(obj.Props.List)
+	obj.Props.PushNew(key, val, PropDefault)
+	shapes := v.Heap.shapes
+	if int(from) < len(shapes) && shapes[from].nextKey == key && int(shapes[from].keys) == n {
+		obj.Props.Shape = shapes[from].next
+		return
+	}
+	obj.Props.Shape = v.Heap.addShape(from, n, key)
 }
 
 // setArrayLength truncates or extends array id to the length val.

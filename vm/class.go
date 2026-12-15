@@ -471,9 +471,17 @@ func (v *Vm) putSuper(key Atom, flags uint8) (Value, bool) {
 // a non-configurable own property of that key, or a non-extensible object
 // without one, refuses it with psychoscript's TypeError.
 func (v *Vm) defineField(id Id, key Atom, val Value) (Value, bool) {
+	// Refuse a non-configurable existing key or a new key on a sealed object.
 	cur, exists := v.OwnSlot(id, key)
 	if exists && !cur.Configurable || !exists && v.Heap.Get(id).Flags&FlagNonExtensible != 0 {
 		return v.TypeError(fmt.Sprintf("Cannot define property %s.", v.Atoms.Text(key))), false
+	}
+
+	// A new key on an ordinary instance follows the shared shape tree, so
+	// instances of one class share inline cache entries.
+	if !exists && v.Heap.Get(id).Kind == ObjOrdinary {
+		v.defineLiteral(id, key, val)
+		return UndefValue(), true
 	}
 	v.defineOwn(id, key, val, PropDefault)
 	return UndefValue(), true

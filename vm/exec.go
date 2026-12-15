@@ -1956,7 +1956,7 @@ func (v *Vm) execObjOp(f *Frame, op Op) execStatus {
 		val := v.pop()
 		objVal := v.top()
 		if objVal.Kind == KindObj {
-			v.setObjProp(objVal.Obj, Atom(op.A), val)
+			v.defineLiteral(objVal.Obj, Atom(op.A), val)
 		}
 	case OpDefineMethod:
 		if op.Flags&MethodClass != 0 {
@@ -1975,15 +1975,21 @@ func (v *Vm) execObjOp(f *Frame, op Op) execStatus {
 					cl.Home = objVal.Obj
 				}
 			}
-			v.setObjProp(objVal.Obj, Atom(op.A), val)
+			v.defineLiteral(objVal.Obj, Atom(op.A), val)
 		}
 	case OpDefineElem:
 		val := v.pop()
 		key := v.pop()
 		objVal := v.top()
-		if errVal, status := v.execSetElem(objVal, key, val); status != execContinue {
+		if objVal.Kind != KindObj {
+			errVal, _ := v.execSetElem(objVal, key, val)
 			return v.throwOp(errVal)
 		}
+		a, thrown := v.propKey(key)
+		if thrown != nil {
+			return v.throwOp(*thrown)
+		}
+		v.defineLiteral(objVal.Obj, a, val)
 	case OpConcat:
 		n := int(op.A)
 		start := len(v.Stack) - n

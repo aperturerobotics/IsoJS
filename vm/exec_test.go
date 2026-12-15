@@ -823,10 +823,10 @@ func TestInlineCache(t *testing.T) {
 	v := NewDefault()
 	k := v.Atoms.Intern("k")
 	a := v.NewObject()
-	v.setObjProp(a, v.Atoms.Intern("other"), NumValue(0))
-	v.setObjProp(a, k, NumValue(1))
+	v.setProp(a, v.Atoms.Intern("other"), NumValue(0))
+	v.setProp(a, k, NumValue(1))
 	b := v.NewObject()
-	v.setObjProp(b, k, NumValue(2))
+	v.setProp(b, k, NumValue(2))
 	proto := &FuncProto{
 		Params:  1,
 		Locals:  1,
@@ -849,7 +849,7 @@ func TestInlineCache(t *testing.T) {
 	}
 	// Deleting changes the shape, so the stale slot must not be used.
 	v.deleteObjProp(b, k)
-	v.setObjProp(b, v.Atoms.Intern("z"), NumValue(3))
+	v.setProp(b, v.Atoms.Intern("z"), NumValue(3))
 	if got := mustOk(t, v, v.Call(fn, UndefValue(), []Value{ObjValue(b)})); got.Kind != KindUndef {
 		t.Fatalf("deleted property read %+v through a stale cache", got)
 	}
@@ -1533,7 +1533,7 @@ func TestSharedShapes(t *testing.T) {
 	build := func(keys ...Atom) Id {
 		id := v.NewObject()
 		for i, k := range keys {
-			v.setObjProp(id, k, NumValue(float64(i+1)))
+			v.setProp(id, k, NumValue(float64(i+1)))
 		}
 		return id
 	}
@@ -1547,7 +1547,7 @@ func TestSharedShapes(t *testing.T) {
 	}
 	// Removing and re-adding a key leaves the shared tree.
 	v.deleteObjProp(b, y)
-	v.setObjProp(b, y, NumValue(2))
+	v.setProp(b, y, NumValue(2))
 	if shape(b) == shape(a) {
 		t.Fatal("a rebuilt layout must not rejoin the shared shape")
 	}
@@ -1560,7 +1560,7 @@ func TestSharedShapes(t *testing.T) {
 	// A prototype read from an instance with own fields hits by shape until
 	// the instance shadows the key or changes prototype.
 	proto := v.NewObject()
-	v.setObjProp(proto, m, NumValue(7))
+	v.setProp(proto, m, NumValue(7))
 	inst := func() Id {
 		id := build(x, y)
 		v.Heap.Get(id).Proto = proto
@@ -1577,12 +1577,12 @@ func TestSharedShapes(t *testing.T) {
 	if read(q) != 7 {
 		t.Fatal("a same-shape instance must read the prototype")
 	}
-	v.setObjProp(q, m, NumValue(9))
+	v.setProp(q, m, NumValue(9))
 	if read(q) != 9 {
 		t.Fatal("an own key must shadow the cached prototype read")
 	}
 	other := v.NewObject()
-	v.setObjProp(other, m, NumValue(3))
+	v.setProp(other, m, NumValue(3))
 	v.Heap.Get(p).Proto = other
 	if read(p) != 3 {
 		t.Fatal("a new prototype must miss the cached holder")
@@ -1594,7 +1594,7 @@ func TestSharedShapeLimits(t *testing.T) {
 	before := max(len(v.Heap.shapes), 1)
 	id := v.NewObject()
 	for i := range maxSharedKeys + 2 {
-		v.setObjProp(id, v.Atoms.Intern(strconv.Itoa(i+1000)), NumValue(0))
+		v.setProp(id, v.Atoms.Intern(strconv.Itoa(i+1000)), NumValue(0))
 	}
 	if s := v.Heap.Get(id).Props.Shape; s < uniqueShapes {
 		t.Fatalf("an object past maxSharedKeys must take a unique shape, got %x", s)
@@ -1603,7 +1603,7 @@ func TestSharedShapeLimits(t *testing.T) {
 		t.Fatalf("tree grew by %d nodes", grew)
 	}
 	arr := v.NewArray(nil)
-	v.setObjProp(arr.Obj, v.Atoms.Intern("tag"), NumValue(1))
+	v.setProp(arr.Obj, v.Atoms.Intern("tag"), NumValue(1))
 	if s := v.Heap.Get(arr.Obj).Props.Shape; s != 0 && s < uniqueShapes {
 		t.Fatal("only ordinary objects share shapes")
 	}
