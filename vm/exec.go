@@ -184,7 +184,7 @@ func (r *CallbackRunner) Invoke(this Value, args []Value) (Value, error) {
 	if r.fast {
 		res = r.CallFast(this, args)
 	} else {
-		res = r.v.Call(r.callee, this, slices.Clone(args))
+		res = r.v.Call(r.callee, this, r.v.nativeArgs(args))
 	}
 	if res.IsErr {
 		return UndefValue(), r.v.Throw(res.Err)
@@ -224,6 +224,34 @@ func (v *Vm) runClosure(callee Value, id Id, this Value, args []Value, construct
 		return Ok(UndefValue())
 	}
 	return Ok(exit.Value)
+}
+
+// argSlabLen is the number of values in each block nativeArgs allocates.
+// 128 values (4 KB) turn about a hundred small allocations into one while
+// bounding what one kept slice pins.
+const argSlabLen = 128
+
+// nativeArgs copies a call's arguments off the operand stack into a slice the
+// callee may keep. Slices are cut from a block that the VM never writes again
+// once a slice is handed out, so a native that stores its args (bind, promise
+// reactions, async host functions) still reads the values it was given; a kept
+// slice only keeps its block alive. Each slice is capped at its length so an
+// append by the callee copies instead of writing into the next call's args.
+func (v *Vm) nativeArgs(src []Value) []Value {
+	// Calls with more arguments than a quarter block get their own slice.
+	n := len(src)
+	if n > len(v.argSlab) {
+		if n > argSlabLen/4 {
+			return slices.Clone(src)
+		}
+		v.argSlab = make([]Value, argSlabLen)
+	}
+
+	// Cut the next n values from the block and copy the arguments in.
+	args := v.argSlab[:n:n]
+	v.argSlab = v.argSlab[n:]
+	copy(args, src)
+	return args
 }
 
 // callNative invokes a native built-in function while enforcing native depth limits.
@@ -2423,8 +2451,7 @@ func (v *Vm) execCallInstruction(argc int) execStatus {
 		}
 		return execContinue
 	case ObjNative:
-		args := make([]Value, argc)
-		copy(args, v.Stack[fpos+2:])
+		args := v.nativeArgs(v.Stack[fpos+2:])
 		v.Stack = v.Stack[:fpos]
 		r := v.callNative(obj.Native.Fn, callee.Obj, thisVal, args)
 		if r.IsErr {
@@ -2434,8 +2461,7 @@ func (v *Vm) execCallInstruction(argc int) execStatus {
 		return execContinue
 	case ObjBound, ObjNamespace:
 		// Bound functions and host namespaces dispatch through Call.
-		args := make([]Value, argc)
-		copy(args, v.Stack[fpos+2:])
+		args := v.nativeArgs(v.Stack[fpos+2:])
 		v.Stack = v.Stack[:fpos]
 		r := v.Call(callee, thisVal, args)
 		if r.IsErr {
@@ -2454,8 +2480,7 @@ func (v *Vm) execNewInstruction(argc int) execStatus {
 	// Take the constructor and its arguments off the stack and construct.
 	fpos := len(v.Stack) - argc - 1
 	callee := v.Stack[fpos]
-	args := make([]Value, argc)
-	copy(args, v.Stack[fpos+1:])
+	args := v.nativeArgs(v.Stack[fpos+1:])
 	v.Stack = v.Stack[:fpos]
 
 	// Run the construction, throwing its error or pushing the new object.
