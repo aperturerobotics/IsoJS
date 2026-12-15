@@ -180,8 +180,12 @@ type Value struct {
 	Num float64
 	// _ pads Value to 32 bytes, so no Value in a slice straddles a cache
 	// line and an index scales by a shift. At 24 bytes the benchmark cases
-	// ran 6 to 20 percent slower on thumper.
-	_ uint64
+	// ran 6 to 20 percent slower on thumper. It is an array of two so the Go
+	// register ABI passes every Value in memory: spread over seven registers,
+	// a Value parameter copied whole was spilled in narrow stores and read
+	// back in 16 byte loads, which cannot forward and stalled each callback
+	// entry (array_sort_numbers 17 percent slower).
+	_ [2]uint32
 }
 
 // Value holds no pointer: a BigInt lives inline in Obj or as a heap object
