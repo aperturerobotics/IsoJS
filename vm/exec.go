@@ -2136,8 +2136,8 @@ func (v *Vm) execGetProp(f *Frame, objVal Value, key Atom, icIdx int) execStatus
 	}
 	if icIdx >= 0 && icIdx < len(f.Func.ICSlots) {
 		ic := &f.Func.ICSlots[icIdx]
-		if val, ok := v.icHit(ic, obj, key); ok {
-			v.push(val)
+		if p := v.icHit(ic, obj, key); p != nil {
+			v.push(p.Value)
 			return execContinue
 		}
 		// An own property answers first on ordinary objects and functions,
@@ -2178,32 +2178,33 @@ func ownICHit(ic *ICSlot, obj *Obj, key Atom) *Prop {
 }
 
 // icHit answers a read of key on obj from ic when the slot's own shape entry
-// or its direct prototype entry still holds.
-func (v *Vm) icHit(ic *ICSlot, obj *Obj, key Atom) (Value, bool) {
+// or its direct prototype entry still holds, returning the property or nil.
+// A pointer comes back in a register where a Value would go through memory.
+func (v *Vm) icHit(ic *ICSlot, obj *Obj, key Atom) *Prop {
 	// An own entry holds while obj keeps the shape it was filled for.
 	if !ic.Proto {
 		if ic.Shape != 0 && ic.Shape == obj.Props.Shape && int(ic.Index) < len(obj.Props.List) {
 			if p := &obj.Props.List[ic.Index]; p.Key == key && isCachableData(p) {
-				return p.Value, true
+				return p
 			}
 		}
-		return Value{}, false
+		return nil
 	}
 
 	// A prototype entry holds while obj still inherits from Holder and its
 	// shape, or its empty property list, rules out an own key.
 	if obj.Proto != ic.Holder {
-		return Value{}, false
+		return nil
 	}
 	byShape := ic.Shape != 0 && ic.Shape == obj.Props.Shape && obj.Kind == ObjOrdinary
 	if byShape || (ic.Shape == 0 && len(obj.Props.List) == 0 && obj.Kind != ObjClosure && obj.Kind != ObjNative) {
 		if h := v.Heap.Get(ic.Holder); int(ic.Index) < len(h.Props.List) {
 			if p := &h.Props.List[ic.Index]; p.Key == key && isCachableData(p) {
-				return p.Value, true
+				return p
 			}
 		}
 	}
-	return Value{}, false
+	return nil
 }
 
 // fillProtoIC records in ic a read of key that object id answers from its
