@@ -1726,7 +1726,7 @@ func (v *Vm) execArithOp(ar ArithOp, a, b Value) execStatus {
 }
 
 // arithOpCodes maps each ArithOp to the opcode with the same semantics.
-var arithOpCodes = [11]OpCode{
+var arithOpCodes = [...]OpCode{
 	ArithAdd:      OpAdd,
 	ArithSub:      OpSub,
 	ArithMul:      OpMul,
@@ -1738,6 +1738,12 @@ var arithOpCodes = [11]OpCode{
 	ArithGe:       OpGe,
 	ArithStrictEq: OpStrictEq,
 	ArithStrictNe: OpStrictNe,
+	ArithBitAnd:   OpBitAnd,
+	ArithBitOr:    OpBitOr,
+	ArithBitXor:   OpBitXor,
+	ArithShl:      OpShl,
+	ArithShr:      OpShr,
+	ArithUShr:     OpUShr,
 }
 
 // execForLoop increments local A, compares against local B, and jumps back to C if the loop continues.

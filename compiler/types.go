@@ -243,6 +243,18 @@ const (
 	ArithLe
 	// ArithMod is the remainder.
 	ArithMod
+	// ArithBitAnd is the bitwise and.
+	ArithBitAnd
+	// ArithBitOr is the bitwise or.
+	ArithBitOr
+	// ArithBitXor is the bitwise exclusive or.
+	ArithBitXor
+	// ArithShl is the left shift.
+	ArithShl
+	// ArithShr is the sign-propagating right shift.
+	ArithShr
+	// ArithUShr is the zero-filling right shift.
+	ArithUShr
 )
 
 // IsComparison reports whether a is a relational comparison.
@@ -267,6 +279,18 @@ func ArithOf(op OpCode) (Arith, bool) {
 		return ArithLe, true
 	case OpMod:
 		return ArithMod, true
+	case OpBitAnd:
+		return ArithBitAnd, true
+	case OpBitOr:
+		return ArithBitOr, true
+	case OpBitXor:
+		return ArithBitXor, true
+	case OpShl:
+		return ArithShl, true
+	case OpShr:
+		return ArithShr, true
+	case OpUShr:
+		return ArithUShr, true
 	default:
 		return ArithNone, false
 	}
@@ -778,6 +802,18 @@ func ArithOp(code *[]Op, kind Arith, imm *int32) int {
 		op = OpLe
 	case ArithMod:
 		op = OpMod
+	case ArithBitAnd:
+		op = OpBitAnd
+	case ArithBitOr:
+		op = OpBitOr
+	case ArithBitXor:
+		op = OpBitXor
+	case ArithShl:
+		op = OpShl
+	case ArithShr:
+		op = OpShr
+	case ArithUShr:
+		op = OpUShr
 	default:
 		op = OpNop
 	}

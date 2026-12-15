@@ -26,6 +26,18 @@ const (
 	ArithStrictEq
 	// ArithStrictNe is strict inequality.
 	ArithStrictNe
+	// ArithBitAnd is the bitwise and.
+	ArithBitAnd
+	// ArithBitOr is the bitwise or.
+	ArithBitOr
+	// ArithBitXor is the bitwise exclusive or.
+	ArithBitXor
+	// ArithShl is the left shift.
+	ArithShl
+	// ArithShr is the sign-propagating right shift.
+	ArithShr
+	// ArithUShr is the zero-filling right shift.
+	ArithUShr
 )
 
 // OpCode identifies a stack-machine bytecode instruction.

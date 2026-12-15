@@ -177,6 +177,8 @@ func arithNum(op ArithOp, x, y float64) Value {
 		return BoolValue(x == y)
 	case ArithStrictNe:
 		return BoolValue(x != y)
+	case ArithBitAnd, ArithBitOr, ArithBitXor, ArithShl, ArithShr, ArithUShr:
+		return NumValue(bitNum(op, x, y))
 	default:
 		return UndefValue()
 	}
@@ -199,8 +201,30 @@ func arithSet(dst *Value, op ArithOp, x, y float64) {
 		dst.Num = x / y
 	case ArithMod:
 		dst.Num = JsRem(x, y)
+	case ArithBitAnd, ArithBitOr, ArithBitXor, ArithShl, ArithShr, ArithUShr:
+		dst.Num = bitNum(op, x, y)
 	default:
 		*dst = arithNum(op, x, y)
+	}
+}
+
+// bitNum evaluates a bitwise or shift operator on two numbers: both convert
+// with ToInt32, and a shift uses the low five bits of its count.
+func bitNum(op ArithOp, x, y float64) float64 {
+	a, b := ToInt32(x), ToInt32(y)
+	switch op {
+	case ArithBitAnd:
+		return float64(a & b)
+	case ArithBitOr:
+		return float64(a | b)
+	case ArithBitXor:
+		return float64(a ^ b)
+	case ArithShl:
+		return float64(a << (uint32(b) & 31))
+	case ArithShr:
+		return float64(a >> (uint32(b) & 31))
+	default:
+		return float64(uint32(a) >> (uint32(b) & 31))
 	}
 }
 

@@ -167,6 +167,18 @@ func mapArith(a compiler.Arith) vm.ArithOp {
 		return vm.ArithLe
 	case compiler.ArithMod:
 		return vm.ArithMod
+	case compiler.ArithBitAnd:
+		return vm.ArithBitAnd
+	case compiler.ArithBitOr:
+		return vm.ArithBitOr
+	case compiler.ArithBitXor:
+		return vm.ArithBitXor
+	case compiler.ArithShl:
+		return vm.ArithShl
+	case compiler.ArithShr:
+		return vm.ArithShr
+	case compiler.ArithUShr:
+		return vm.ArithUShr
 	default:
 		return vm.ArithAdd
 	}
