@@ -4,7 +4,7 @@ const t = (f) => { try { return f() } catch (e) { return e.name + ': ' + e.messa
 // and daylight time, zones with half and quarter hour offsets, offset zones,
 // and locales whose patterns, separators and digits differ.
 const zones = ['UTC', 'UCT', 'Zulu', 'Etc/UTC', 'Etc/Universal', 'GMT', 'Etc/GMT', 'Etc/GMT0', 'Greenwich',
-  'Etc/GMT+5', 'Etc/GMT-14', 'Europe/London', 'Europe/Dublin', 'America/New_York', 'america/los_angeles',
+  'Etc/GMT+5', 'Etc/GMT-14', 'Europe/London', 'Europe/Dublin', 'America/New_York', 'America/Los_Angeles',
   'America/Phoenix', 'America/Indiana/Knox', 'Asia/Tokyo', 'Asia/Kolkata', 'Asia/Kathmandu', 'Australia/Sydney',
   'Australia/Eucla', 'Pacific/Chatham', 'Africa/Casablanca', 'America/Sao_Paulo', '+05:30', '-08:00']
 const times = [0, Date.UTC(2020, 0, 15, 12), Date.UTC(2020, 6, 15, 12), Date.UTC(1890, 0, 1)]
