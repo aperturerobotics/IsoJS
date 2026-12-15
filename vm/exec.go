@@ -500,39 +500,47 @@ func (v *Vm) runFrames(resumable bool) bool {
 
 		switch op.Code {
 		case OpInt:
-			v.Stack = append(v.Stack, Value{Kind: KindNum, Num: float64(op.Imm)})
+			v.pushNum(float64(op.Imm))
 			continue
 		case OpConst:
-			v.Stack = append(v.Stack, v.Consts[op.A])
+			d := v.reserve()
+			*d = v.Consts[op.A]
 			continue
 		case OpUndef:
-			v.Stack = append(v.Stack, Value{Kind: KindUndef})
+			*v.reserve() = Value{Kind: KindUndef}
 			continue
 		case OpNull:
-			v.Stack = append(v.Stack, Value{Kind: KindNull})
+			*v.reserve() = Value{Kind: KindNull}
 			continue
 		case OpTrue:
-			v.Stack = append(v.Stack, Value{Kind: KindBool, Bool: true})
+			*v.reserve() = Value{Kind: KindBool, Bool: true}
 			continue
 		case OpFalse:
-			v.Stack = append(v.Stack, Value{Kind: KindBool})
+			*v.reserve() = Value{Kind: KindBool}
 			continue
 		case OpPop:
 			v.Stack = v.Stack[:len(v.Stack)-1]
 			continue
 		case OpDup:
-			v.Stack = append(v.Stack, v.Stack[len(v.Stack)-1])
+			d := v.reserve()
+			*d = v.Stack[len(v.Stack)-2]
 			continue
 		case OpGetLocal:
-			v.Stack = append(v.Stack, v.Stack[base+int(op.A)])
+			// Copy straight into the reserved slot: append copies its
+			// operand to a temporary first, since growing could move it.
+			d := v.reserve()
+			*d = v.Stack[base+int(op.A)]
 			continue
 		case OpGetLocal2:
-			v.Stack = append(v.Stack, v.Stack[base+int(op.A)], v.Stack[base+int(op.B)])
+			d := v.reserve()
+			*d = v.Stack[base+int(op.A)]
+			d = v.reserve()
+			*d = v.Stack[base+int(op.B)]
 			continue
 		case OpGetLocalChk:
-			val := v.Stack[base+int(op.A)]
-			if val.Kind != KindUninit {
-				v.Stack = append(v.Stack, val)
+			if src := &v.Stack[base+int(op.A)]; src.Kind != KindUninit {
+				val := *src
+				*v.reserve() = val
 				continue
 			}
 			f.PC--
@@ -546,7 +554,8 @@ func (v *Vm) runFrames(resumable bool) bool {
 			continue
 		case OpGetCell:
 			idx := uint32(v.Stack[base+int(op.A)].Num)
-			v.Stack = append(v.Stack, v.Cells[idx])
+			d := v.reserve()
+			*d = v.Cells[idx]
 			continue
 		case OpGetCellChk:
 			idx := uint32(v.Stack[base+int(op.A)].Num)
@@ -563,7 +572,8 @@ func (v *Vm) runFrames(resumable bool) bool {
 			v.Stack = v.Stack[:n]
 			continue
 		case OpGetUpval:
-			v.Stack = append(v.Stack, v.Cells[f.Upvals[op.A]])
+			d := v.reserve()
+			*d = v.Cells[f.Upvals[op.A]]
 			continue
 		case OpGetUpvalChk:
 			val := v.Cells[f.Upvals[op.A]]
@@ -702,8 +712,10 @@ func (v *Vm) runFrames(resumable bool) bool {
 			}
 			f.PC--
 		case OpArithLocalL:
+			// Operands are read through pointers: copying a Value whose Num was
+			// just written in place stalls store forwarding.
 			n := len(v.Stack) - 1
-			a, b := v.Stack[base+int(op.A)], v.Stack[n]
+			a, b := &v.Stack[base+int(op.A)], &v.Stack[n]
 			if a.Kind == KindNum && b.Kind == KindNum {
 				arithSet(&v.Stack[n], op.Arith, a.Num, b.Num)
 				continue
@@ -711,17 +723,18 @@ func (v *Vm) runFrames(resumable bool) bool {
 			f.PC--
 		case OpArithLocalR:
 			n := len(v.Stack) - 1
-			a, b := v.Stack[n], v.Stack[base+int(op.A)]
+			a, b := &v.Stack[n], &v.Stack[base+int(op.A)]
 			if a.Kind == KindNum && b.Kind == KindNum {
 				arithSet(&v.Stack[n], op.Arith, a.Num, b.Num)
 				continue
 			}
 			f.PC--
 		case OpArithLocals:
-			a, b := v.Stack[base+int(op.A)], v.Stack[base+int(op.B)]
+			a, b := &v.Stack[base+int(op.A)], &v.Stack[base+int(op.B)]
 			if a.Kind == KindNum && b.Kind == KindNum {
-				v.Stack = append(v.Stack, a)
-				arithSet(&v.Stack[len(v.Stack)-1], op.Arith, a.Num, b.Num)
+				x, y := a.Num, b.Num
+				v.pushNum(0)
+				arithSet(&v.Stack[len(v.Stack)-1], op.Arith, x, y)
 				continue
 			}
 			f.PC--
@@ -3025,4 +3038,22 @@ func (v *Vm) handleThrow(e Value) (bool, Exit, Value, bool) {
 		}
 	}
 	return false, Exit{}, e, true
+}
+
+// pushNum pushes the number n into a reserved slot.
+func (v *Vm) pushNum(n float64) {
+	*v.reserve() = Value{Kind: KindNum, Num: n}
+}
+
+// reserve extends the operand stack by one slot and returns it. The slot holds
+// a stale Value, so the caller must overwrite all of it. Callers copy into the
+// slot directly; append(v.Stack, x) instead copies x to a temporary first,
+// because growing the stack could move x.
+func (v *Vm) reserve() *Value {
+	if len(v.Stack) < cap(v.Stack) {
+		v.Stack = v.Stack[:len(v.Stack)+1]
+	} else {
+		v.Stack = append(v.Stack, Value{})
+	}
+	return &v.Stack[len(v.Stack)-1]
 }
