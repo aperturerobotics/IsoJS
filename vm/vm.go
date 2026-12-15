@@ -546,6 +546,12 @@ func (v *Vm) newObject(proto Id, kind ObjKind) (Id, *Obj) {
 	return v.Heap.New(proto, kind)
 }
 
+// NewArrayCopy allocates an array holding a copy of items, its storage
+// carved from a shared block when it is small.
+func (v *Vm) NewArrayCopy(items []Value) Value {
+	return v.NewArray(append(v.Heap.literalItems(len(items)), items...))
+}
+
 // NewArray allocates an array holding items.
 func (v *Vm) NewArray(items []Value) Value {
 	// Charge the elements, record them as stored, then allocate.

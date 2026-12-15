@@ -42,6 +42,10 @@ func (v Value) IsPrimitive() bool { return v.Kind != KindObj }
 // FormatNumber formats x as ECMAScript Number::toString does.
 func FormatNumber(x float64) string { return formatJSNumber(x) }
 
+// AppendNumber appends x's Number::toString(10) text to dst, as FormatNumber
+// formats it, without allocating beyond dst's growth.
+func AppendNumber(dst []byte, x float64) []byte { return appendJSNumber(dst, x) }
+
 // SameValue implements ECMAScript SameValue for values that need no string
 // table: numbers, booleans, objects, symbols, and BigInts. Strings are equal
 // only when they share a buffer; use (*Vm).SameValue to compare string text.
@@ -249,7 +253,12 @@ func (v *Vm) Define(id Id, key Atom, val Value) { v.defineOwn(id, key, val, Prop
 // ReserveProps grows object id's property list to hold n more properties,
 // so a built-in that defines a known set of them allocates the list once.
 func (v *Vm) ReserveProps(id Id, n int) {
+	// An empty list takes its room from the shared literal block.
 	pt := &v.Heap.Get(id).Props
+	if cap(pt.List) == 0 {
+		pt.List = v.Heap.literalProps(n)
+		return
+	}
 	pt.List = slices.Grow(pt.List, n)
 }
 

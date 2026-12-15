@@ -15,7 +15,8 @@ func writeNumber(sb *strings.Builder, x float64) {
 		sb.WriteString("null")
 		return
 	}
-	sb.WriteString(jsvm.FormatNumber(x))
+	var buf [32]byte
+	sb.Write(jsvm.AppendNumber(buf[:0], x))
 }
 
 // writeString appends s as a JSON string literal. A lone surrogate is

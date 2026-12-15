@@ -2,7 +2,6 @@ package json
 
 import (
 	"math"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -261,10 +260,10 @@ func (p *parser) array() (jsvm.Value, error) {
 		}
 		if p.i < len(p.text) && p.text[p.i] == ']' {
 			// Copy the elements out at their final size and pop them.
-			items := slices.Clone(p.items[mark:])
+			arr := p.v.NewArrayCopy(p.items[mark:])
 			clear(p.items[mark:])
 			p.items = p.items[:mark]
-			return p.finish(p.v.NewArray(items), children, has), nil
+			return p.finish(arr, children, has), nil
 		}
 		return jsvm.UndefValue(), p.error()
 	}

@@ -15,9 +15,13 @@ type Heap struct {
 	// propSlab is the unused rest of the block literalProps carves property
 	// lists from.
 	propSlab []Prop
+	// itemSlab is the unused rest of the block literalItems carves array
+	// element lists from.
+	itemSlab []Value
 }
 
-// propSlabLen is how many properties one literalProps block holds.
+// propSlabLen is how many entries one literalProps or literalItems block
+// holds.
 const propSlabLen = 256
 
 // New appends an object of kind inheriting from proto and returns its Id and
@@ -45,6 +49,23 @@ func (h *Heap) literalProps(n int) []Prop {
 	}
 	list := h.propSlab[:0:n]
 	h.propSlab = h.propSlab[n:]
+	return list
+}
+
+// literalItems returns an empty element list with room for n elements,
+// carved from a shared block as literalProps carves property lists, with the
+// same capacity cap and the same reasoning about pinned memory.
+func (h *Heap) literalItems(n int) []Value {
+	// A large array gets its own list; a small one opens a new block when
+	// the current one is short.
+	if n > propSlabLen/4 {
+		return make([]Value, 0, n)
+	}
+	if len(h.itemSlab) < n {
+		h.itemSlab = make([]Value, propSlabLen)
+	}
+	list := h.itemSlab[:0:n]
+	h.itemSlab = h.itemSlab[n:]
 	return list
 }
 
@@ -158,7 +179,7 @@ func (h *Heap) Get(id Id) *Obj { return h.objs.At(int(id)) }
 // Reset replaces the heap's objects with objs, keeping Shape.
 func (h *Heap) Reset(objs []Obj) {
 	h.objs.Reset()
-	h.propSlab = nil
+	h.propSlab, h.itemSlab = nil, nil
 	for i := range objs {
 		h.objs.Push(objs[i])
 	}

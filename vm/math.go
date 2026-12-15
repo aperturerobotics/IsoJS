@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"bytes"
 	"math"
 	"strconv"
 	"strings"
@@ -402,59 +403,97 @@ func (v *Vm) primitiveText(val Value) (string, *Value) {
 	}
 }
 
-// formatJSNumber formats a float64 following ECMAScript Number::toString conventions.
+// formatJSNumber formats a float64 following ECMAScript Number::toString
+// conventions. A safe integer takes strconv's string, which needs no copy for
+// the small ones; any other number allocates only its result.
 func formatJSNumber(x float64) string {
+	if x == math.Trunc(x) && math.Abs(x) <= MaxSafeInteger {
+		return strconv.FormatInt(int64(x), 10)
+	}
+	var buf [32]byte
+	return string(appendJSNumber(buf[:0], x))
+}
+
+// appendJSNumber appends x's Number::toString(10) text to dst, laying the
+// digits out in place so that the only allocation is dst's growth.
+func appendJSNumber(dst []byte, x float64) []byte {
 	// Format special IEEE-754 values explicitly before general decimal formatting.
-	if math.IsNaN(x) {
-		return "NaN"
-	}
-	if x == 0.0 {
-		return "0"
-	}
-	if math.IsInf(x, 1) {
-		return "Infinity"
-	}
-	if math.IsInf(x, -1) {
-		return "-Infinity"
+	switch {
+	case math.IsNaN(x):
+		return append(dst, "NaN"...)
+	case x == 0:
+		return append(dst, '0')
+	case math.IsInf(x, 1):
+		return append(dst, "Infinity"...)
+	case math.IsInf(x, -1):
+		return append(dst, "-Infinity"...)
 	}
 
 	// Safe integers print as their plain decimal digits, so skip the
 	// scientific round trip for the common loop counter and index case.
 	if x == math.Trunc(x) && math.Abs(x) <= MaxSafeInteger {
-		return strconv.FormatInt(int64(x), 10)
+		return strconv.AppendInt(dst, int64(x), 10)
 	}
 
-	// Split the shortest round-tripping digits from the decimal exponent.
-	sign := ""
+	// The sign goes first; the rest formats the magnitude.
 	if x < 0 {
-		sign = "-"
+		dst = append(dst, '-')
 		x = -x
 	}
-	sci := strconv.FormatFloat(x, 'e', -1, 64)
-	mant, expText, _ := strings.Cut(sci, "e")
-	digits := strings.Replace(mant, ".", "", 1)
-	exp, _ := strconv.Atoi(expText)
+
+	// Split the shortest round-tripping digits from the decimal exponent:
+	// AppendFloat's 'e' form is d[.ddd]e(+|-)xx.
+	var sciBuf, digitBuf [32]byte
+	sci := strconv.AppendFloat(sciBuf[:0], x, 'e', -1, 64)
+	e := bytes.IndexByte(sci, 'e')
+	digits := append(digitBuf[:0], sci[0])
+	if e > 2 {
+		digits = append(digits, sci[2:e]...)
+	}
+
+	// Read the exponent's digits and sign.
+	exp := 0
+	for _, c := range sci[e+2:] {
+		exp = exp*10 + int(c-'0')
+	}
+	if sci[e+1] == '-' {
+		exp = -exp
+	}
 	k := len(digits)
 	n := exp + 1
 
 	// Lay the digits out as an integer, a fraction, or scientific notation per Number::toString.
 	switch {
 	case k <= n && n <= 21:
-		return sign + digits + strings.Repeat("0", n-k)
+		dst = append(dst, digits...)
+		return appendZeros(dst, n-k)
 	case 0 < n && n <= 21:
-		return sign + digits[:n] + "." + digits[n:]
+		dst = append(dst, digits[:n]...)
+		dst = append(dst, '.')
+		return append(dst, digits[n:]...)
 	case -6 < n && n <= 0:
-		return sign + "0." + strings.Repeat("0", -n) + digits
+		dst = appendZeros(append(dst, '0', '.'), -n)
+		return append(dst, digits...)
 	}
-	expSign := "+"
+	dst = append(dst, digits[0])
+	if k > 1 {
+		dst = append(dst, '.')
+		dst = append(dst, digits[1:]...)
+	}
 	if n-1 < 0 {
-		expSign = "-"
+		dst = append(dst, 'e', '-')
+	} else {
+		dst = append(dst, 'e', '+')
 	}
-	e := strconv.Itoa(abs(n - 1))
-	if k == 1 {
-		return sign + digits + "e" + expSign + e
+	return strconv.AppendInt(dst, int64(abs(n-1)), 10)
+}
+
+// appendZeros appends n zero digits to dst.
+func appendZeros(dst []byte, n int) []byte {
+	for range n {
+		dst = append(dst, '0')
 	}
-	return sign + digits[:1] + "." + digits[1:] + "e" + expSign + e
+	return dst
 }
 
 // abs returns the magnitude of n.
