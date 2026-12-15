@@ -12,6 +12,40 @@ type Heap struct {
 	Shape uint32
 	// shapes is the transition tree of shared shapes; see addShape.
 	shapes []shapeNode
+	// propSlab is the unused rest of the block literalProps carves property
+	// lists from.
+	propSlab []Prop
+}
+
+// propSlabLen is how many properties one literalProps block holds.
+const propSlabLen = 256
+
+// New appends an object of kind inheriting from proto and returns its Id and
+// a pointer to it, filled in place.
+func (h *Heap) New(proto Id, kind ObjKind) (Id, *Obj) {
+	i, obj := h.objs.PushZero()
+	obj.Proto, obj.Kind = proto, kind
+	return Id(i), obj
+}
+
+// literalProps returns an empty property list with room for n properties,
+// carved from a shared block so an object literal costs no allocation of
+// its own. The list's capacity ends at n, so an append past it reallocates
+// rather than writing into the next list. A block stays reachable while any
+// list carved from it does; the heap frees no object before it is dropped,
+// so this pins no memory the program could get back.
+func (h *Heap) literalProps(n int) []Prop {
+	// A large literal gets its own list; a small one opens a new block when
+	// the current one is short.
+	if n > propSlabLen/4 {
+		return make([]Prop, 0, n)
+	}
+	if len(h.propSlab) < n {
+		h.propSlab = make([]Prop, propSlabLen)
+	}
+	list := h.propSlab[:0:n]
+	h.propSlab = h.propSlab[n:]
+	return list
 }
 
 // Shape numbers below uniqueShapes are shared: each indexes its node in
@@ -117,9 +151,6 @@ func (h *Heap) addShape(from uint32, n int, key Atom) uint32 {
 // Len returns the number of object slots in the heap.
 func (h *Heap) Len() int { return h.objs.Len() }
 
-// Push appends obj to the heap and returns its Id.
-func (h *Heap) Push(obj Obj) Id { return Id(h.objs.Push(obj)) }
-
 // Get returns a pointer to the object at id, which stays valid as the heap
 // grows. Like indexing a slice, it panics when id was never pushed.
 func (h *Heap) Get(id Id) *Obj { return h.objs.At(int(id)) }
@@ -127,6 +158,7 @@ func (h *Heap) Get(id Id) *Obj { return h.objs.At(int(id)) }
 // Reset replaces the heap's objects with objs, keeping Shape.
 func (h *Heap) Reset(objs []Obj) {
 	h.objs.Reset()
+	h.propSlab = nil
 	for i := range objs {
 		h.objs.Push(objs[i])
 	}

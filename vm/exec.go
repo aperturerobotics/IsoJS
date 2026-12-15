@@ -1884,9 +1884,9 @@ func (v *Vm) execObjOp(f *Frame, op *Op) execStatus {
 	switch op.Code {
 	case OpNewObject:
 		// Reserve the literal's named property slots up front.
-		id := v.NewObject()
+		id, obj := v.newObject(v.Realm.ObjectProto, ObjOrdinary)
 		if op.A > 0 {
-			v.Heap.Get(id).Props.List = make([]Prop, 0, op.A)
+			obj.Props.List = v.Heap.literalProps(int(op.A))
 		}
 		v.push(ObjValue(id))
 	case OpNewArray:

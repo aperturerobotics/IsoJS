@@ -36,6 +36,22 @@ func (c *chunkList[T]) Push(x T) int {
 	return i
 }
 
+// PushZero appends a zero element and returns its index and a pointer to
+// it, so a caller fills a large element in place instead of copying one in.
+// A chunk's spare capacity is zero: make cleared it and nothing writes past a
+// chunk's length.
+func (c *chunkList[T]) PushZero() (int, *T) {
+	// Open a new chunk when the last one is full.
+	i := c.n
+	if i&(chunkLen-1) == 0 {
+		c.chunks = append(c.chunks, make([]T, 0, chunkLen))
+	}
+	last := &c.chunks[len(c.chunks)-1]
+	*last = (*last)[:len(*last)+1]
+	c.n++
+	return i, &(*last)[len(*last)-1]
+}
+
 // At returns a pointer to element i. It panics when i was never pushed.
 func (c *chunkList[T]) At(i int) *T {
 	return &c.chunks[i>>chunkBits][i&(chunkLen-1)]

@@ -460,10 +460,9 @@ func (v *Vm) bigVal(n *big.Int) Value {
 // Alloc stores obj on the heap and returns its Id; at MaxObjects the run
 // stops with DiagnosticObjectLimitExceeded.
 func (v *Vm) Alloc(obj Obj) Id {
-	if v.Heap.Len() >= MaxObjects {
-		v.objectLimit()
-	}
-	return v.Heap.Push(obj)
+	id, slot := v.newObject(obj.Proto, obj.Kind)
+	*slot = obj
+	return id
 }
 
 // newCell allocates an uninitialized cell and returns its index.
@@ -534,7 +533,17 @@ func (v *Vm) chargeHeap(n uint64) {
 
 // NewObject allocates an ordinary object inheriting from Object.prototype.
 func (v *Vm) NewObject() Id {
-	return v.Alloc(NewObj(v.Realm.ObjectProto, ObjOrdinary))
+	id, _ := v.newObject(v.Realm.ObjectProto, ObjOrdinary)
+	return id
+}
+
+// newObject allocates an object of kind inheriting from proto, filled in
+// place, and returns its Id and a pointer to it.
+func (v *Vm) newObject(proto Id, kind ObjKind) (Id, *Obj) {
+	if v.Heap.Len() >= MaxObjects {
+		v.objectLimit()
+	}
+	return v.Heap.New(proto, kind)
 }
 
 // NewArray allocates an array holding items.
