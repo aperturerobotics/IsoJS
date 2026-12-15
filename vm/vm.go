@@ -648,9 +648,8 @@ func (v *Vm) StrictEq(a, b Value) bool {
 	case KindObj:
 		return a.Obj == b.Obj
 	case KindBig:
-		// VM BigInts are interned, so equal values share one object; host
-		// BigInts carry their value and are compared numerically.
-		if a.Big == nil && b.Big == nil && a.Obj == b.Obj {
+		// Interned BigInts of equal value share one object.
+		if a.Obj == b.Obj {
 			return true
 		}
 		// Inline, interned, and host BigInts of equal value may differ in

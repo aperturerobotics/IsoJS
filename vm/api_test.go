@@ -85,9 +85,9 @@ func TestAPISameValue(t *testing.T) {
 	o2 := v.NewPlain()
 	negZero := NumVal(math.Copysign(0, -1))
 	nan := NumVal(math.NaN())
-	b1 := BigVal(BigSmall(5))
-	b2 := BigVal(BigSmall(5))
-	b3 := BigVal(BigSmall(6))
+	b1 := v.BigVal(BigSmall(5))
+	b2 := v.BigVal(BigSmall(5))
+	b3 := v.BigVal(BigSmall(6))
 	bi1 := v.bigVal(big.NewInt(5))
 	bi2 := v.bigVal(big.NewInt(5))
 
@@ -344,7 +344,7 @@ func TestAPIConversionsAndBigInt(t *testing.T) {
 	}
 
 	// ToBigInt.
-	if b, err := v.ToBigInt(BigVal(BigSmall(11))); err != nil || b.String() != "11" {
+	if b, err := v.ToBigInt(v.BigVal(BigSmall(11))); err != nil || b.String() != "11" {
 		t.Fatalf("ToBigInt(BigInt) = %v, %v", b, err)
 	}
 	if b, err := v.ToBigInt(BoolVal(true)); err != nil || b.String() != "1" {
@@ -483,7 +483,7 @@ func TestAPIPromisesProtoCallMethodAndBytes(t *testing.T) {
 		v2.ProtoOf(NumVal(1)) != v2.Realm.NumberProto ||
 		v2.ProtoOf(BoolVal(true)) != v2.Realm.BooleanProto ||
 		v2.ProtoOf(SymValue(1)) != v2.Realm.SymbolProto ||
-		v2.ProtoOf(BigVal(BigSmall(1))) != v2.Realm.BigIntProto ||
+		v2.ProtoOf(v2.BigVal(BigSmall(1))) != v2.Realm.BigIntProto ||
 		v2.ProtoOf(Undef()) != NoID {
 		t.Fatal("ProtoOf failed")
 	}

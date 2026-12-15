@@ -25,7 +25,8 @@ type snapValue struct {
 	Obj Id
 	// Sym is the payload of a symbol.
 	Sym uint32
-	// Big is the decimal text of a host-created BigInt, or empty.
+	// Big is the decimal text of a host-created BigInt in snapshots written
+	// before Value lost its BigInt pointer, or empty; see snapDecoder.
 	Big string
 }
 
@@ -208,13 +209,23 @@ func encodeSnapVal(val Value) snapValue {
 		Obj:  val.Obj,
 		Sym:  val.Sym,
 	}
-	if val.Kind == KindBig && val.Big != nil {
-		sv.Big = val.Big.String()
-	}
 	return sv
 }
 
-func decodeSnapVal(sv snapValue) Value {
+// snapDecoder decodes the values of one snapshot restore. Snapshots written
+// before Value dropped its BigInt pointer carry a host-created BigInt as
+// decimal text in snapValue.Big. The decoder makes such a value inline when it
+// fits, and otherwise a heap BigInt whose id follows the snapshot's own
+// objects; restore appends those objects, in order, after rebuilding the rest.
+type snapDecoder struct {
+	// next is the id the next appended BigInt object takes.
+	next Id
+	// bigs holds the appended objects' values, in id order.
+	bigs []*big.Int
+}
+
+func (d *snapDecoder) val(sv snapValue) Value {
+	// Every value but a legacy host BigInt decodes field for field.
 	val := Value{
 		Kind: sv.Kind,
 		Bool: sv.Bool,
@@ -223,12 +234,21 @@ func decodeSnapVal(sv snapValue) Value {
 		Obj:  sv.Obj,
 		Sym:  sv.Sym,
 	}
-	if sv.Kind == KindBig && sv.Big != "" {
-		if bi, ok := new(big.Int).SetString(sv.Big, 10); ok {
-			bn := Big(bi)
-			val.Big = &bn
-		}
+	if sv.Kind != KindBig || sv.Big == "" {
+		return val
 	}
+
+	// A legacy BigInt fits inline or becomes the next appended object.
+	bi, ok := new(big.Int).SetString(sv.Big, 10)
+	if !ok {
+		bi = new(big.Int)
+	}
+	if bi.IsInt64() && bi.Int64() >= -(1<<30) && bi.Int64() < 1<<30 {
+		return BigValue(BigInline | Id(uint32(bi.Int64()))&^BigInline)
+	}
+	val.Obj = d.next
+	d.next++
+	d.bigs = append(d.bigs, bi)
 	return val
 }
 
@@ -526,29 +546,32 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 	v.templateObjs = nil
 	v.padTemplateObjs()
 
+	// Legacy BigInt objects take the ids after the snapshot's objects.
+	dec := snapDecoder{next: Id(len(snap.Objs))}
+
 	// Rebuild the constant pool.
 	v.Consts = make([]Value, len(snap.Consts))
 	for i, c := range snap.Consts {
-		v.Consts[i] = decodeSnapVal(c)
+		v.Consts[i] = dec.val(c)
 	}
 
 	// Rebuild the global name list and the global slots.
 	v.GlobalNames = append([]Atom(nil), snap.GlobalNames...)
 	v.Globals = make([]Value, len(snap.Globals))
 	for i, g := range snap.Globals {
-		v.Globals[i] = decodeSnapVal(g)
+		v.Globals[i] = dec.val(g)
 	}
 
 	// Rebuild the global map from its parallel key and value slices.
 	v.GlobalMap = make(map[Atom]Value, len(snap.GlobalKeys))
 	for i, k := range snap.GlobalKeys {
-		v.GlobalMap[k] = decodeSnapVal(snap.GlobalVals[i])
+		v.GlobalMap[k] = dec.val(snap.GlobalVals[i])
 	}
 
 	// Rebuild the cells and take the intrinsic prototype ids as they are.
 	v.Cells = make([]Value, len(snap.Cells))
 	for i, c := range snap.Cells {
-		v.Cells[i] = decodeSnapVal(c)
+		v.Cells[i] = dec.val(c)
 	}
 	v.Realm = snap.Realm
 
@@ -564,15 +587,15 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 			Bytes:   so.Bytes,
 		}
 		for _, sp := range so.Props {
-			o.Props.Set(sp.Key, decodeSnapVal(sp.Value), sp.Flags)
+			o.Props.Set(sp.Key, dec.val(sp.Value), sp.Flags)
 			if sp.HasGetter || sp.HasSetter {
 				if p, ok := o.Props.Get(sp.Key); ok {
 					if sp.HasGetter {
-						gv := decodeSnapVal(sp.Getter)
+						gv := dec.val(sp.Getter)
 						p.Getter = &gv
 					}
 					if sp.HasSetter {
-						sv := decodeSnapVal(sp.Setter)
+						sv := dec.val(sp.Setter)
 						p.Setter = &sv
 					}
 				}
@@ -581,7 +604,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 		if len(so.Items) > 0 {
 			o.Items = make([]Value, len(so.Items))
 			for j, it := range so.Items {
-				o.Items[j] = decodeSnapVal(it)
+				o.Items[j] = dec.val(it)
 			}
 		}
 		if so.Closure != nil {
@@ -593,8 +616,8 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 				Proto:  fp,
 				Upvals: so.Closure.Upvals,
 				Home:   so.Closure.Home,
-				This:   decodeSnapVal(so.Closure.This),
-				Fields: decodeSnapVal(so.Closure.Fields),
+				This:   dec.val(so.Closure.This),
+				Fields: dec.val(so.Closure.Fields),
 			}
 		}
 		if so.Native != nil {
@@ -613,24 +636,24 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 				Length: so.Native.Length,
 				Fn:     impl.fn,
 				Host:   impl.host,
-				Data:   decodeSnapVal(so.Native.Data),
+				Data:   dec.val(so.Native.Data),
 			}
 		}
 		if so.Bound != nil {
 			args := make([]Value, len(so.Bound.Args))
 			for j, a := range so.Bound.Args {
-				args[j] = decodeSnapVal(a)
+				args[j] = dec.val(a)
 			}
 			o.Bound = &BoundData{
-				Target: decodeSnapVal(so.Bound.Target),
-				This:   decodeSnapVal(so.Bound.This),
+				Target: dec.val(so.Bound.Target),
+				This:   dec.val(so.Bound.This),
 				Args:   args,
 			}
 		}
 		if so.Promise != nil {
 			o.Promise = &PromiseData{
 				Status:  so.Promise.Status,
-				Value:   decodeSnapVal(so.Promise.Value),
+				Value:   dec.val(so.Promise.Value),
 				Handled: so.Promise.Handled,
 			}
 		}
@@ -645,15 +668,32 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 		if so.Kind == ObjMap || so.Kind == ObjSet || so.Kind == ObjWeakMap || so.Kind == ObjWeakSet {
 			tbl := NewOrderedMap()
 			for _, e := range so.Table {
-				kv := decodeSnapVal(e.Key)
-				vv := decodeSnapVal(e.Val)
+				kv := dec.val(e.Key)
+				vv := dec.val(e.Val)
 				tbl.Set(v.MapKey(kv), kv, vv)
 			}
 			o.Table = tbl
 		}
 		objs[i] = o
 	}
+	for _, bi := range dec.bigs {
+		o := NewObj(NoID, ObjBigInt)
+		o.BigInt = bi
+		objs = append(objs, o)
+	}
 	v.Heap.Reset(objs)
+
+	// Intern the restored BigInts afresh; ids interned before the restore
+	// name other objects now.
+	v.bigints = make(map[string]Id)
+	for i := range objs {
+		if o := &objs[i]; o.Kind == ObjBigInt && o.BigInt != nil {
+			key := o.BigInt.String()
+			if _, seen := v.bigints[key]; !seen {
+				v.bigints[key] = Id(i)
+			}
+		}
+	}
 
 	// Drop the operand stack, frames, handlers, and queued jobs.
 	v.Stack = v.Stack[:0]

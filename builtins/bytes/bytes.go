@@ -496,9 +496,9 @@ func (b Bytes) Value(m *vm.VM, i int) (vm.Value, bool) {
 	if b.Elem.IsBig() {
 		n, _ := b.Big(m, i)
 		if b.Elem == ElemBigU64 {
-			return vm.BigVal(vm.BigUnsigned(uint64(n))), true
+			return m.BigVal(vm.BigUnsigned(uint64(n))), true
 		}
-		return vm.BigVal(vm.BigSmall(n)), true
+		return m.BigVal(vm.BigSmall(n)), true
 	}
 	return vm.NumVal(b.Num(m, i)), true
 }

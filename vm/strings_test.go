@@ -294,7 +294,8 @@ func TestCanonicalMapKey(t *testing.T) {
 	if CanonicalMapKey(UninitValue()).Kind != KindUninit || CanonicalMapKey(Value{Kind: ValueKind(42)}).Kind != ValueKind(42) {
 		t.Fatal("other kinds keep their kind")
 	}
-	if CanonicalMapKey(BigVal(BigSmall(5))) != CanonicalMapKey(BigVal(BigSmall(5))) {
+	host := NewDefault()
+	if CanonicalMapKey(host.BigVal(Big(new(big.Int).Lsh(big.NewInt(1), 70)))) != CanonicalMapKey(host.BigVal(Big(new(big.Int).Lsh(big.NewInt(1), 70)))) {
 		t.Fatal("equal host BigInts must share a key")
 	}
 	if CanonicalMapKey(BigValue(3)) != (MapKey{Kind: KindBig, Bits: 3}) {
@@ -311,7 +312,7 @@ func TestCanonicalMapKey(t *testing.T) {
 		t.Fatal("Vm.MapKey must key strings by content")
 	}
 	interned := v.bigVal(big.NewInt(9))
-	if v.MapKey(interned) != v.MapKey(BigVal(BigSmall(9))) {
+	if v.MapKey(interned) != v.MapKey(v.BigVal(BigSmall(9))) {
 		t.Fatal("Vm.MapKey must key BigInts by value")
 	}
 	if v.MapKey(NumValue(negZero)) != CanonicalMapKey(NumValue(0)) {

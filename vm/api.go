@@ -54,10 +54,9 @@ func SameValue(a, b Value) bool {
 		x, y := a.Num, b.Num
 		return (math.IsNaN(x) && math.IsNaN(y)) || (x == y && math.Signbit(x) == math.Signbit(y))
 	case KindBig:
-		if a.Big != nil && b.Big != nil {
-			return a.Big.Cmp(*b.Big) == 0
-		}
-		return a.Big == nil && b.Big == nil && a.Obj == b.Obj
+		// Equal values the VM interned share one object. builtins/bigint
+		// interns apart from the VM, so (*Vm).SameValue compares values.
+		return a.Obj == b.Obj
 	case KindStr:
 		return a.Str == b.Str
 	case KindObj:
@@ -503,9 +502,6 @@ func (v *Vm) BigOf(val Value) BigNum {
 	if val.Kind != KindBig {
 		return BigNum{}
 	}
-	if val.Big != nil {
-		return *val.Big
-	}
 	if n, ok := InlineBig(val.Obj); ok {
 		return BigSmall(n)
 	}
@@ -713,6 +709,15 @@ func (v *Vm) RunJobsUntil(p Value) error {
 }
 
 // ---------- host built-in helpers ----------
+
+// BigVal returns a BigInt Value for b: inline in Obj when b fits in 31 bits,
+// otherwise the VM's interned heap object for b's value.
+func (v *Vm) BigVal(b BigNum) Value {
+	if n, ok := b.Int64(); ok && n >= -(1<<30) && n < 1<<30 {
+		return BigValue(BigInline | Id(uint32(n))&^BigInline)
+	}
+	return v.bigVal(b.Int())
+}
 
 // BigInline marks a BigInt Value whose Obj field stores a signed 31-bit
 // integer inline rather than referencing a heap BigInt object.

@@ -72,7 +72,7 @@ func TestVmEqualityAllKinds(t *testing.T) {
 	o2 := ObjValue(v.NewObject())
 	bIntern1 := v.bigVal(big.NewInt(7))
 	bIntern2 := v.bigVal(big.NewInt(7))
-	bHost := BigVal(BigSmall(7))
+	bHost := v.BigVal(BigSmall(7))
 
 	// Check StrictEq across objects, BigInts, booleans, nullish, symbols, and uninitialized.
 	if !v.StrictEq(o1, o1) || v.StrictEq(o1, o2) {
@@ -210,10 +210,10 @@ func TestVmMathEdgeCases(t *testing.T) {
 	if v.truthy(UndefValue()) || v.truthy(NullValue()) || v.truthy(BoolValue(false)) || !v.truthy(BoolValue(true)) {
 		t.Fatal("truthy basic failed")
 	}
-	if v.truthy(BigVal(BigSmall(0))) || !v.truthy(BigVal(BigSmall(1))) || !v.truthy(SymValue(1)) {
+	if v.truthy(v.BigVal(BigSmall(0))) || !v.truthy(v.BigVal(BigSmall(1))) || !v.truthy(SymValue(1)) {
 		t.Fatal("truthy bigint/symbol failed")
 	}
-	if _, err := v.toNumber(BigVal(BigSmall(1))); err == nil {
+	if _, err := v.toNumber(v.BigVal(BigSmall(1))); err == nil {
 		t.Fatal("toNumber(BigInt) must throw")
 	}
 	if _, err := v.toNumber(ObjValue(v.NewObject())); err == nil {
@@ -227,7 +227,7 @@ func TestVmMathEdgeCases(t *testing.T) {
 	if s, err := v.toStringText(BoolValue(true)); err != nil || s != "true" {
 		t.Fatalf("toStringText(true) = %q, %v", s, err)
 	}
-	if s, err := v.toStringText(BigVal(BigSmall(12))); err != nil || s != "12" {
+	if s, err := v.toStringText(v.BigVal(BigSmall(12))); err != nil || s != "12" {
 		t.Fatalf("toStringText(12n) = %q, %v", s, err)
 	}
 	if s, err := v.primitiveText(ObjValue(v.NewObject())); err != nil || s != "[object Object]" {

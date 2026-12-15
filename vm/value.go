@@ -41,9 +41,6 @@ func NumVal(n float64) Value { return NumValue(n) }
 // StrVal returns a string Value.
 func StrVal(s StrId) Value { return StrValue(s) }
 
-// BigVal returns a BigInt Value carrying b directly, without a heap object.
-func BigVal(b BigNum) Value { return Value{Kind: KindBig, Big: &b} }
-
 // ObjVal returns an object Value referencing heap object id.
 func ObjVal(id Id) Value { return ObjValue(id) }
 
@@ -179,10 +176,14 @@ type Value struct {
 	Obj Id
 	// Sym is the payload of a symbol.
 	Sym uint32
-	// Num is the payload of a number. The four byte fields come first so the
-	// struct packs to 32 bytes; every push and local load copies it.
+	// Num is the payload of a number.
 	Num float64
-	// Big carries a host-created BigInt (see BigVal); nil for BigInts the VM
-	// interned on its heap, which are referenced by Obj instead.
-	Big *BigNum
+	// _ pads Value to 32 bytes, so no Value in a slice straddles a cache
+	// line and an index scales by a shift. At 24 bytes the benchmark cases
+	// ran 6 to 20 percent slower on thumper.
+	_ uint64
 }
+
+// Value holds no pointer: a BigInt lives inline in Obj or as a heap object
+// (see (*Vm).BigVal). Slices of Values are then never scanned by the Go
+// collector and stores into them need no write barrier.

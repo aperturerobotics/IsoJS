@@ -282,7 +282,7 @@ func TestBinaryOperators(t *testing.T) {
 
 	// Symbols and BigInts cannot convert to numbers; symbols cannot convert to strings.
 	sym := SymValue(1)
-	big := BigVal(BigSmall(1))
+	big := v.BigVal(BigSmall(1))
 	for _, code := range []OpCode{OpSub, OpLt, OpBitAnd} {
 		mustThrow(t, v, binop(v, code, sym, n(1)), v.Realm.TypeErrorProto)
 		mustThrow(t, v, binop(v, code, n(1), sym), v.Realm.TypeErrorProto)
@@ -300,7 +300,7 @@ func TestBinaryOperators(t *testing.T) {
 	mustThrow(t, v, binop(v, OpAdd, sym, s("a")), v.Realm.TypeErrorProto)
 	mustThrow(t, v, binop(v, OpAdd, big, n(1)), v.Realm.TypeErrorProto)
 	mustThrow(t, v, binop(v, OpAdd, n(1), big), v.Realm.TypeErrorProto)
-	if got := mustOk(t, v, binop(v, OpStrictEq, big, BigVal(BigSmall(1)))); !got.Bool {
+	if got := mustOk(t, v, binop(v, OpStrictEq, big, v.BigVal(BigSmall(1)))); !got.Bool {
 		t.Fatal("equal BigInts are strictly equal")
 	}
 }
@@ -401,7 +401,7 @@ func TestUnaryOperators(t *testing.T) {
 		{NumValue(1), "number"},
 		{v.StrVal("s"), "string"},
 		{SymValue(1), "symbol"},
-		{BigVal(BigSmall(1)), "bigint"},
+		{v.BigVal(BigSmall(1)), "bigint"},
 		{ObjValue(v.NewObject()), "object"},
 		{fn, "function"},
 		{Value{Kind: ValueKind(200)}, "undefined"},

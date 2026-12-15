@@ -29,8 +29,9 @@ func TestBigNumAndHelpers(t *testing.T) {
 	if huge.Cmp(small) <= 0 || small.Cmp(huge) >= 0 {
 		t.Fatalf("unexpected Cmp result")
 	}
-	v := BigVal(huge)
-	if v.Kind != KindBigInt || !SameValue(v, BigVal(Big(hugeInt))) {
+	m := NewDefault()
+	b := m.BigVal(huge)
+	if b.Kind != KindBigInt || !SameValue(b, m.BigVal(Big(hugeInt))) {
 		t.Fatalf("SameValue failed for equal BigInts")
 	}
 }

@@ -300,9 +300,9 @@ func readNumeric(v *vm.VM, data []byte, offset, width int, spec numericSpec) vm.
 		}
 		return vm.NumVal(math.Float64frombits(u))
 	case numBigI:
-		return vm.BigVal(vm.BigSmall(int64(u)))
+		return v.BigVal(vm.BigSmall(int64(u)))
 	case numBigU:
-		return vm.BigVal(vm.BigUnsigned(u))
+		return v.BigVal(vm.BigUnsigned(u))
 	case numI:
 		shift := uint(64 - width*8)
 		return vm.NumVal(float64(int64(u<<shift) >> shift))

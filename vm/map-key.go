@@ -33,9 +33,6 @@ func CanonicalMapKey(v Value) MapKey {
 		}
 		return MapKey{Kind: KindNum, Bits: math.Float64bits(v.Num)}
 	case KindBig:
-		if v.Big != nil {
-			return MapKey{Kind: KindBig, Big: v.Big.String()}
-		}
 		return MapKey{Kind: KindBig, Bits: uint64(v.Obj)}
 	case KindStr:
 		return MapKey{Kind: KindStr, Bits: uint64(v.Str)}

@@ -185,11 +185,11 @@ func dataViewGet(m *vm.VM, this vm.Value, args []vm.Value, callee vm.ID) (vm.Val
 	if !m.Truthy(vm.Arg(args, 1)) {
 		reverse(raw[:size])
 	}
-	return viewDecode(ty, raw), nil
+	return viewDecode(m, ty, raw), nil
 }
 
 // viewDecode decodes little-endian raw as DataView type ty.
-func viewDecode(ty int, raw [8]byte) vm.Value {
+func viewDecode(m *vm.VM, ty int, raw [8]byte) vm.Value {
 	switch ty {
 	case 0:
 		return vm.NumVal(float64(int8(raw[0])))
@@ -210,9 +210,9 @@ func viewDecode(ty int, raw [8]byte) vm.Value {
 	case 8:
 		return vm.NumVal(math.Float64frombits(binary.LittleEndian.Uint64(raw[:])))
 	case 9:
-		return vm.BigVal(vm.BigSmall(int64(binary.LittleEndian.Uint64(raw[:]))))
+		return m.BigVal(vm.BigSmall(int64(binary.LittleEndian.Uint64(raw[:]))))
 	default:
-		return vm.BigVal(vm.BigUnsigned(binary.LittleEndian.Uint64(raw[:])))
+		return m.BigVal(vm.BigUnsigned(binary.LittleEndian.Uint64(raw[:])))
 	}
 }
 
