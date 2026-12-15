@@ -1842,8 +1842,10 @@ var arithOpCodes = [...]OpCode{
 // execForLoop increments local A, compares against local B, and jumps back to C if the loop continues.
 func (v *Vm) execForLoop(f *Frame, op *Op, resumable bool) execStatus {
 	// Charge fuel on the loop back-edge and honor suspend requests.
-	if r := v.tick(); r.IsErr {
-		return v.throwOp(r.Err)
+	if v.tickDue() {
+		if errVal := v.tick(); errVal != nil {
+			return v.throwOp(*errVal)
+		}
 	}
 	if resumable && v.SuspendWanted {
 		f.PC--
@@ -1970,8 +1972,10 @@ func (v *Vm) execJumpOp(f *Frame, op *Op, resumable bool) execStatus {
 	// Meter backward jumps as loop back-edges and allow suspension if resumable.
 	if take {
 		if target < f.PC {
-			if r := v.tick(); r.IsErr {
-				return v.throwOp(r.Err)
+			if v.tickDue() {
+				if errVal := v.tick(); errVal != nil {
+					return v.throwOp(*errVal)
+				}
 			}
 			if resumable && v.SuspendWanted {
 				// The condition is already consumed: continue at the loop head.
@@ -2878,8 +2882,10 @@ func (v *Vm) makeClosure(f *Frame, idx uint32) Value {
 // execCallInstruction invokes the callee on the stack with argc arguments.
 func (v *Vm) execCallInstruction(argc int) execStatus {
 	// Charge call fuel and locate the callee and receiver on the operand stack.
-	if r := v.tick(); r.IsErr {
-		return v.throwOp(r.Err)
+	if v.tickDue() {
+		if errVal := v.tick(); errVal != nil {
+			return v.throwOp(*errVal)
+		}
 	}
 	fpos := len(v.Stack) - argc - 2
 	callee := v.Stack[fpos]

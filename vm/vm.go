@@ -781,16 +781,30 @@ func (v *Vm) IsInterrupted() bool {
 	return v.interrupted.Load()
 }
 
-// tick charges one step: a back-edge, a function call, or a job.
-func (v *Vm) tick() Res {
-	if v.interrupted.Load() {
-		return ErrRes(v.Failure(v.Realm.ErrorProto, "Execution interrupted.", DiagnosticExecutionFailure))
-	}
+// tickDue charges one step, a back-edge, a function call or a job, and
+// reports whether the caller must settle it with tick: the budget ran out or
+// an interrupt is pending. It is small enough to inline, so the common case
+// costs a decrement and two tests.
+func (v *Vm) tickDue() bool {
 	v.budget--
-	if v.budget <= 0 {
-		return v.budgetOut(true)
+	return v.budget <= 0 || v.interrupted.Load()
+}
+
+// tick settles a step that tickDue flagged. It returns the value to throw, or
+// nil to continue. An interrupt refunds the step, so it costs no fuel.
+func (v *Vm) tick() *Value {
+	if v.interrupted.Load() {
+		v.budget++
+		errVal := v.Failure(v.Realm.ErrorProto, "Execution interrupted.", DiagnosticExecutionFailure)
+		return &errVal
 	}
-	return Ok(UndefValue())
+	if v.budget <= 0 {
+		if r := v.budgetOut(true); r.IsErr {
+			errVal := r.Err
+			return &errVal
+		}
+	}
+	return nil
 }
 
 // spend charges n units of fuel where the clock is not checked.

@@ -715,8 +715,10 @@ func (v *Vm) Drive() Res {
 		// Run the next queued microtask job if available.
 		if v.Jobs.Len() > 0 {
 			job := v.Jobs.Pop()
-			if r := v.tick(); r.IsErr {
-				return r
+			if v.tickDue() {
+				if errVal := v.tick(); errVal != nil {
+					return ErrRes(*errVal)
+				}
 			}
 			v.handover()
 			if r := v.runJob(job); r.IsErr && v.Fatal != nil {
