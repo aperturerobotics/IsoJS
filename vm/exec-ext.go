@@ -16,25 +16,25 @@ func (v *Vm) execExtOp(f *Frame, op Op) execStatus {
 		return v.execFusedTriad(f, op)
 	case OpGetElemLocalOff:
 		arr := v.Stack[f.Base+2+int(op.A)]
-		key, errVal := v.localElemKey(v.Stack[f.Base+2+int(op.B)], op.Imm)
-		if errVal != nil {
-			return v.throwOp(*errVal)
+		key, st := v.localElemKey(v.Stack[f.Base+2+int(op.B)], op.Imm)
+		if st != execContinue {
+			return st
 		}
 		return v.execGetElem(arr, key)
 	case OpPrepElemLocalOff:
 		arr := v.Stack[f.Base+2+int(op.A)]
-		key, errVal := v.localElemKey(v.Stack[f.Base+2+int(op.B)], op.Imm)
-		if errVal != nil {
-			return v.throwOp(*errVal)
+		key, st := v.localElemKey(v.Stack[f.Base+2+int(op.B)], op.Imm)
+		if st != execContinue {
+			return st
 		}
 		v.push(arr)
 		v.push(key)
 	case OpSetElemLocalOff:
 		val := v.pop()
 		arr := v.Stack[f.Base+2+int(op.A)]
-		key, errVal := v.localElemKey(v.Stack[f.Base+2+int(op.B)], op.Imm)
-		if errVal != nil {
-			return v.throwOp(*errVal)
+		key, st := v.localElemKey(v.Stack[f.Base+2+int(op.B)], op.Imm)
+		if st != execContinue {
+			return st
 		}
 		if errV, st := v.execSetElem(arr, key, val); st != execContinue {
 			return v.throwOp(errV)
@@ -486,9 +486,9 @@ func (v *Vm) execLocalStore(f *Frame, op Op) execStatus {
 		out = res
 	case 9: // LocalOpGetElem
 		idxSlot := int(op.B & 0xFFFF)
-		key, errI := v.localElemKey(v.Stack[f.Base+2+idxSlot], int32(op.B>>16))
-		if errI != nil {
-			return v.throwOp(*errI)
+		key, st := v.localElemKey(v.Stack[f.Base+2+idxSlot], int32(int16(op.B>>16)))
+		if st != execContinue {
+			return st
 		}
 		if st := v.execGetElem(aVal, key); st != execContinue {
 			return st
@@ -527,18 +527,21 @@ func (v *Vm) localArith(code OpCode, a, b Value) (Value, execStatus) {
 	return v.pop(), execContinue
 }
 
-// localElemKey returns the key of a fused element access local[idx + off]:
-// idx itself without an offset, a number's sum directly, and otherwise
-// the full addition, which concatenates a string index and rejects a
-// BigInt, as the unfused idx + off would.
-func (v *Vm) localElemKey(idx Value, off int32) (Value, *Value) {
+// localElemKey returns the key of a fused element access local[idx + off],
+// where a negative off stands for idx - |off|: idx itself without an
+// offset, a number's sum directly, and otherwise the unfused operator
+// through execBinary, so a string index concatenates or converts and a
+// BigInt index refuses to mix.
+func (v *Vm) localElemKey(idx Value, off int32) (Value, execStatus) {
 	switch {
 	case off == 0:
-		return idx, nil
+		return idx, execContinue
 	case idx.Kind == KindNum:
-		return NumValue(idx.Num + float64(off)), nil
+		return NumValue(idx.Num + float64(off)), execContinue
+	case off < 0:
+		return v.localArith(OpSub, idx, NumValue(float64(-off)))
 	}
-	return v.addValues(idx, NumValue(float64(off)))
+	return v.localArith(OpAdd, idx, NumValue(float64(off)))
 }
 
 // localOperands checks the operands of the local store op: a binary

@@ -232,3 +232,26 @@ func TestControlFlowHoistingAndTSErasure(t *testing.T) {
 		t.Fatalf("loops whose induction var is mutated in body must not fuse to ForLoopLt: %+v", run.Code)
 	}
 }
+
+func TestLocalElemMinusFuses(t *testing.T) {
+	// Both local[i - k] forms fuse, carrying -k as a signed offset.
+	src := `
+		function f(arr, i) {
+			const x = arr[i - 3];
+			return x + arr[i - 255];
+		}
+	`
+	_, _, f := compileF(t, src)
+	stored, read := false, false
+	for _, op := range f.Code {
+		switch {
+		case op.Code == OpLocalStore && op.Flags == LocalOpGetElem:
+			stored = int16(op.B>>16) == -3
+		case op.Code == OpGetElemLocalOff:
+			read = op.I == -255
+		}
+	}
+	if !stored || !read {
+		t.Fatalf("local[i - k] did not fuse (store %v, read %v): %+v", stored, read, f.Code)
+	}
+}

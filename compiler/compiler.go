@@ -480,6 +480,34 @@ func (c *bytecodeCompiler) u8PosConst(expr Expr) (uint8, bool) {
 	return uint8(k), true
 }
 
+// localIndexOffset matches an element key that a fused element access
+// computes from a plain local: idx itself, idx + k or idx - k with k a
+// constant in 1..255. It returns the local and the signed offset.
+func (c *bytecodeCompiler) localIndexOffset(key Expr) (uint8, int32, bool) {
+	// A plain local index has no offset.
+	key = unwrapParens(key)
+	if i, ok := c.plainLocalReadU8(key); ok {
+		return i, 0, true
+	}
+
+	// Otherwise match a local plus or minus a small positive constant.
+	b, ok := key.(*BinaryExpr)
+	if !ok || (b.Op != "+" && b.Op != "-") {
+		return 0, 0, false
+	}
+	i, iok := c.plainLocalReadU8(b.Left)
+	k, kok := c.u8PosConst(b.Right)
+	if !iok || !kok {
+		return 0, 0, false
+	}
+
+	// A subtraction stores its constant negated.
+	if b.Op == "-" {
+		return i, -int32(k), true
+	}
+	return i, int32(k), true
+}
+
 func (c *bytecodeCompiler) tryEmitLocalStore(dst uint8, rhs Expr) bool {
 	// Emit OpLocalStore directly into dst for local-local arithmetic or local[idx + off] reads.
 	switch r := unwrapParens(rhs).(type) {
@@ -514,21 +542,12 @@ func (c *bytecodeCompiler) tryEmitLocalStore(dst uint8, rhs Expr) bool {
 			return false
 		}
 		key := unwrapParens(r.Property)
-		var idx, off uint8
-		if i, ok := c.plainLocalReadU8(key); ok {
-			idx = i
-		} else if b, ok := key.(*BinaryExpr); ok && b.Op == "+" {
-			i, iok := c.plainLocalReadU8(b.Left)
-			o, ook := c.u8PosConst(b.Right)
-			if !iok || !ook {
-				return false
-			}
-			idx, off = i, o
-		} else {
+		idx, off, ok := c.localIndexOffset(key)
+		if !ok {
 			return false
 		}
 		dstArr := uint32(dst) | (uint32(arr) << 16)
-		idxOff := uint32(idx) | (uint32(off) << 16)
+		idxOff := uint32(idx) | (uint32(uint16(int16(off))) << 16)
 		at := c.emitAt(r.Sp.Start, Op{Code: OpLocalStore, Flags: LocalOpGetElem, A: dstArr, B: idxOff})
 		objPos := unwrapParens(r.Object).Span().Start
 		keyPos := key.Span().Start
@@ -3545,18 +3564,14 @@ func (c *bytecodeCompiler) compileMember(m *MemberExpr, forOpt bool) *CompileErr
 	// Fuse plain local[idx + off] element reads into OpGetElemLocalOff.
 	if m.Computed && !m.Optional {
 		if arr, ok := c.plainLocalReadU8(m.Object); ok {
-			if b, ok := unwrapParens(m.Property).(*BinaryExpr); ok && b.Op == "+" {
-				if idx, iok := c.plainLocalReadU8(b.Left); iok {
-					if off, ook := c.u8PosConst(b.Right); ook {
-						at := c.emit(Op{Code: OpGetElemLocalOff, I: int32(off), A: uint32(arr), B: uint32(idx)})
-						objPos := unwrapParens(m.Object).Span().Start
-						keyPos := unwrapParens(m.Property).Span().Start
-						if objPos != c.pos || keyPos != c.pos {
-							c.cur().sites = append(c.cur().sites, [3]uint32{uint32(at), objPos, keyPos})
-						}
-						return nil
-					}
+			if idx, off, ok := c.localIndexOffset(m.Property); ok && off != 0 {
+				at := c.emit(Op{Code: OpGetElemLocalOff, I: off, A: uint32(arr), B: uint32(idx)})
+				objPos := unwrapParens(m.Object).Span().Start
+				keyPos := unwrapParens(m.Property).Span().Start
+				if objPos != c.pos || keyPos != c.pos {
+					c.cur().sites = append(c.cur().sites, [3]uint32{uint32(at), objPos, keyPos})
 				}
+				return nil
 			}
 		}
 	}

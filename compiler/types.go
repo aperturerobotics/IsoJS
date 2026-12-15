@@ -111,7 +111,7 @@ const (
 	LocalOpMulI uint8 = 7
 	// LocalOpDivI computes local a divided by the signed immediate B.
 	LocalOpDivI uint8 = 8
-	// LocalOpGetElem reads element local a at the index in the local in the low half of B plus the offset in its high half.
+	// LocalOpGetElem reads element local a at the index in the local in the low half of B plus the signed 16 bit offset in its high half.
 	LocalOpGetElem uint8 = 9
 
 	// maxBigIntBits caps BigInt literal magnitude during compilation, matching builtins/bigint.
@@ -368,7 +368,7 @@ const (
 	OpDelProp
 	// OpGetElem reads a computed member: obj key -> value.
 	OpGetElem
-	// OpGetElemLocalOff pushes local[A][local[B] + Byte] (Byte is 0 for no offset).
+	// OpGetElemLocalOff pushes local[A][local[B] + I], with I a nonzero signed offset.
 	OpGetElemLocalOff
 	// OpPrepElemLocalOff pushes array local A and the index local B plus the immediate I, preparing an element store.
 	OpPrepElemLocalOff

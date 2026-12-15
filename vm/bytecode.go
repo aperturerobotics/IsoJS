@@ -329,7 +329,7 @@ const (
 	OpMulSubLocals
 	// OpDot2Locals pushes local[a] * local[b] + local[c] * local[d], packed as A = a | b<<16 and B = c | d<<16.
 	OpDot2Locals
-	// OpGetElemLocalOff pushes local[A][local[B] + Byte] (Byte is 0 for no offset).
+	// OpGetElemLocalOff pushes local[A][local[B] + I], with I a nonzero signed offset.
 	OpGetElemLocalOff
 	// OpPrepElemLocalOff pushes array local A and the index local B plus the immediate Imm, preparing an element store.
 	OpPrepElemLocalOff
