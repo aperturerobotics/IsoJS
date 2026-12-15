@@ -1973,7 +1973,12 @@ func (v *Vm) execObjOp(f *Frame, op *Op) execStatus {
 		if op.A > 0 {
 			obj.Props.List = v.Heap.literalProps(int(op.A))
 		}
-		v.push(ObjValue(id))
+		// Write the object Value's fields straight into the new top slot.
+		// A Value built in a temporary takes narrow stores that the copy's
+		// 16 byte loads cannot forward from, and stalls.
+		v.Stack = append(v.Stack, Value{})
+		top := &v.Stack[len(v.Stack)-1]
+		top.Kind, top.Obj = KindObj, id
 	case OpNewArray:
 		n := int(op.A)
 		start := len(v.Stack) - n
@@ -2043,10 +2048,10 @@ func (v *Vm) execObjOp(f *Frame, op *Op) execStatus {
 		}
 		v.push(r.Value)
 	case OpDefineField:
+		// Read the literal's fields in place, as OpNewObject wrote them.
 		val := v.pop()
-		objVal := v.top()
-		if objVal.Kind == KindObj {
-			v.DefineLiteral(objVal.Obj, Atom(op.A), val)
+		if t := &v.Stack[len(v.Stack)-1]; t.Kind == KindObj {
+			v.DefineLiteral(t.Obj, Atom(op.A), val)
 		}
 	case OpDefineMethod:
 		if op.Flags&MethodClass != 0 {
