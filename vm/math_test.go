@@ -42,10 +42,41 @@ func TestJsRem(t *testing.T) {
 		{"negative fractional", -5.5, 2, -1.5},
 		{"large integers", 1e17, 7, math.Mod(1e17, 7)},
 		{"beyond int32", 4294967301, 4294967296, 5},
+		{"beyond 2^53", 2.4e18 + 4096, 2147483648, math.Mod(2.4e18+4096, 2147483648)},
+		{"negative beyond 2^53", -2.4e18, 2147483648, math.Mod(-2.4e18, 2147483648)},
+		{"beyond 2^53 exact zero", -math.Ldexp(1, 60), 1024, negZero},
+		{"min int64", -math.Ldexp(1, 63), 3, math.Mod(-math.Ldexp(1, 63), 3)},
+		{"at 2^63", math.Ldexp(1, 63), 7, math.Mod(math.Ldexp(1, 63), 7)},
+		{"large divisor", 1e18, 3e17, math.Mod(1e18, 3e17)},
 	}
 	for _, c := range cases {
 		if got := JsRem(c.x, c.y); !sameFloat(got, c.want) {
 			t.Errorf("%s: JsRem(%v, %v) = %v, want %v", c.name, c.x, c.y, got, c.want)
+		}
+	}
+}
+
+func TestJsRemMatchesMod(t *testing.T) {
+	// Integral operands across every magnitude up to 2^63 agree with math.Mod,
+	// including the sign of a zero result.
+	seed := uint64(0x9e3779b97f4a7c15)
+	next := func() float64 {
+		seed ^= seed << 13
+		seed ^= seed >> 7
+		seed ^= seed << 17
+		f := math.Trunc(math.Ldexp(float64(seed>>11), int(seed%64)-53))
+		if seed&1 != 0 {
+			f = -f
+		}
+		return f
+	}
+	for range 20000 {
+		x, y := next(), next()
+		if y == 0 {
+			continue
+		}
+		if got, want := JsRem(x, y), math.Mod(x, y); !sameFloat(got, want) {
+			t.Fatalf("JsRem(%v, %v) = %v, want %v", x, y, got, want)
 		}
 	}
 }
@@ -337,9 +368,6 @@ func TestArithAndCompareHelpers(t *testing.T) {
 	}
 	if digitValue('7') != 7 || digitValue('b') != 11 || digitValue('Z') != 35 || digitValue('!') != -1 {
 		t.Error("digitValue is wrong")
-	}
-	if absUint64(-5) != 5 || absUint64(5) != 5 {
-		t.Error("absUint64 is wrong")
 	}
 	if satAdd(math.MaxUint64-1, 5) != math.MaxUint64 || satAdd(2, 3) != 5 {
 		t.Error("satAdd is wrong")

@@ -7,8 +7,8 @@ import (
 )
 
 const (
-	// exactIntLimit is 2^53, the upper bound for exact IEEE-754 integer representation.
-	exactIntLimit uint64 = 1 << 53
+	// int64Bound is 2^63, the first magnitude an int64 cannot hold.
+	int64Bound float64 = 9_223_372_036_854_775_808.0
 	// fastIndexLimit is 2^31, the exclusive upper bound for non-negative 31-bit array indices.
 	fastIndexLimit float64 = 2_147_483_648.0
 	// smallPowMax is the upper bound for square-and-multiply integer exponents in JsPow.
@@ -38,17 +38,27 @@ func JsRem(x, y float64) float64 {
 
 // jsRemSlow handles negative, large, fractional, and special IEEE-754 inputs for JsRem.
 func jsRemSlow(x, y float64) float64 {
-	// Exact integer path for values strictly below 2^53.
-	a, b := int64(x), int64(y)
-	if float64(a) == x && float64(b) == y && b != 0 &&
-		absUint64(a) < exactIntLimit && absUint64(b) < exactIntLimit {
+	// Integer path for integral operands of magnitude below 2^63. The bound
+	// check comes first because converting an out of range float to int64 is
+	// implementation defined. The remainder of two doubles is always a double,
+	// so int64 % gives math.Mod's result exactly.
+	if x > -int64Bound && x < int64Bound && y > -int64Bound && y < int64Bound {
+		a, b := int64(x), int64(y)
+		if float64(a) != x || float64(b) != y || b == 0 {
+			return jsRemSpecial(x, y)
+		}
 		r := float64(a % b)
 		if r == 0.0 && math.Signbit(x) {
 			return math.Copysign(0.0, -1.0)
 		}
 		return r
 	}
+	return jsRemSpecial(x, y)
+}
 
+// jsRemSpecial handles a zero divisor, NaN, infinities and non integral or
+// out of range operands for JsRem.
+func jsRemSpecial(x, y float64) float64 {
 	// Special IEEE-754 cases: zero divisor, NaN, and infinities.
 	if y == 0.0 || math.IsInf(x, 0) || math.IsNaN(x) || math.IsNaN(y) {
 		return math.NaN()
@@ -57,14 +67,6 @@ func jsRemSlow(x, y float64) float64 {
 		return x
 	}
 	return math.Mod(x, y)
-}
-
-// absUint64 returns the magnitude of n as an unsigned 64-bit integer without overflow.
-func absUint64(n int64) uint64 {
-	if n < 0 {
-		return uint64(-n)
-	}
-	return uint64(n)
 }
 
 // JsPow computes ECMAScript exponentiation (x ** y / Math.pow):
