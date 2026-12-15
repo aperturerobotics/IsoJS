@@ -63,6 +63,12 @@ type CallbackRunner struct {
 	lexThis Value
 }
 
+// Reads reports whether the callee can observe argument n. A prepared callee
+// sees only its declared parameters, since enter copies no more onto its
+// stack window, so a caller may skip computing a later argument; any other
+// callee sees every argument.
+func (r *CallbackRunner) Reads(n int) bool { return !r.fast || n < r.params }
+
 // PrepareCallback prepares a fast invoker for callee when it is a plain JS
 // closure that does not use rest or arguments objects.
 func (v *Vm) PrepareCallback(callee Value) CallbackRunner {

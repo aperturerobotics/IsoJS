@@ -286,21 +286,34 @@ type iterCallback struct {
 	this vm.Value
 	arr  vm.Value
 	args [4]vm.Value
+	// callIndex and reduceIndex report whether the callee reads the index
+	// argument of call and of reduce. Building a number Value stores its
+	// kind as one byte, which the callee's wide copy cannot forward from,
+	// so an index nobody reads is left stale instead.
+	callIndex   bool
+	reduceIndex bool
 }
 
 // newIterCallback prepares cb for calls with receiver this over array arr.
 func newIterCallback(v *vm.VM, cb, this, arr vm.Value) *iterCallback {
-	return &iterCallback{run: v.PrepareCallback(cb), this: this, arr: arr}
+	run := v.PrepareCallback(cb)
+	return &iterCallback{run: run, this: this, arr: arr, callIndex: run.Reads(1), reduceIndex: run.Reads(2)}
 }
 
 // call invokes the callback with (element, index, array).
 func (c *iterCallback) call(el vm.Value, i int) (vm.Value, error) {
-	c.args[0], c.args[1], c.args[2] = el, vm.NumVal(float64(i)), c.arr
+	c.args[0], c.args[2] = el, c.arr
+	if c.callIndex {
+		c.args[1] = vm.NumVal(float64(i))
+	}
 	return c.run.Invoke(c.this, c.args[:3])
 }
 
 // reduce invokes the callback with (accumulator, element, index, array).
 func (c *iterCallback) reduce(acc, el vm.Value, i int) (vm.Value, error) {
-	c.args[0], c.args[1], c.args[2], c.args[3] = acc, el, vm.NumVal(float64(i)), c.arr
+	c.args[0], c.args[1], c.args[3] = acc, el, c.arr
+	if c.reduceIndex {
+		c.args[2] = vm.NumVal(float64(i))
+	}
 	return c.run.Invoke(c.this, c.args[:4])
 }
