@@ -379,7 +379,8 @@ const (
 	OpSetElemLocalOff
 	// OpDelElem deletes a computed member.
 	OpDelElem
-	// OpGetMethod reads method atom A for a call, using inline-cache slot B: obj -> f obj.
+	// OpGetMethod reads method atom A for a call, using inline-cache slot B,
+	// and keeps the receiver above it: obj -> f obj.
 	OpGetMethod
 	// OpDefineField defines data property atom A on the object literal under the value.
 	OpDefineField

@@ -1222,7 +1222,7 @@ func (v *Vm) execOp(f *Frame, op Op, resumable bool) execStatus {
 		return v.execJumpOp(f, op, resumable)
 
 	// Objects, arrays, properties, and strings.
-	case OpNewObject, OpNewArray, OpArrayPush, OpGetProp, OpGetPropLocal, OpSetProp,
+	case OpNewObject, OpNewArray, OpArrayPush, OpGetProp, OpGetPropLocal, OpLoadMethod, OpSetProp,
 		OpDelProp, OpGetElem, OpSetElem, OpSetElemDrop, OpDelElem, OpDefineField,
 		OpDefineElem, OpDefineMethod, OpConcat, OpTemplate:
 		return v.execObjOp(f, op)
@@ -1887,6 +1887,15 @@ func (v *Vm) execObjOp(f *Frame, op Op) execStatus {
 		}
 	case OpGetProp:
 		return v.execGetProp(f, v.pop(), Atom(op.A), int(op.B))
+	case OpLoadMethod:
+		// execGetProp reads synchronously and pushes the method above the
+		// receiver; the swap puts the receiver on top for the call.
+		st := v.execGetProp(f, v.top(), Atom(op.A), int(op.B))
+		if st == execContinue {
+			n := len(v.Stack)
+			v.Stack[n-1], v.Stack[n-2] = v.Stack[n-2], v.Stack[n-1]
+		}
+		return st
 	case OpGetPropLocal:
 		objVal := v.Stack[f.Base+2+int(op.A)]
 		return v.execGetProp(f, objVal, Atom(op.B), int(op.C))
@@ -2017,17 +2026,9 @@ func (v *Vm) execGetProp(f *Frame, objVal Value, key Atom, icIdx int) execStatus
 	}
 	if icIdx >= 0 && icIdx < len(f.Func.ICSlots) {
 		ic := &f.Func.ICSlots[icIdx]
-		if ic.Shape != 0 && ic.Shape == obj.Shape && int(ic.Index) < len(obj.Props.List) && isDataProp(&obj.Props.List[ic.Index]) {
-			v.push(obj.Props.List[ic.Index].Value)
+		if val, ok := v.icHit(ic, obj, key); ok {
+			v.push(val)
 			return execContinue
-		}
-		if ic.Proto && obj.Proto == ic.Holder && len(obj.Props.List) == 0 && obj.Kind != ObjClosure && obj.Kind != ObjNative {
-			if h := v.Heap.Get(ic.Holder); int(ic.Index) < len(h.Props.List) {
-				if p := &h.Props.List[ic.Index]; p.Key == key && isCachableData(p) {
-					v.push(p.Value)
-					return execContinue
-				}
-			}
 		}
 		if obj.Kind == ObjOrdinary && obj.Shape != 0 {
 			for i := range obj.Props.List {
@@ -2050,6 +2051,22 @@ func (v *Vm) execGetProp(f *Frame, objVal Value, key Atom, icIdx int) execStatus
 	}
 	v.push(r.Value)
 	return execContinue
+}
+
+// icHit answers a read of key on obj from ic when the slot's own shape entry
+// or its direct prototype entry still holds.
+func (v *Vm) icHit(ic *ICSlot, obj *Obj, key Atom) (Value, bool) {
+	if ic.Shape != 0 && ic.Shape == obj.Shape && int(ic.Index) < len(obj.Props.List) && isDataProp(&obj.Props.List[ic.Index]) {
+		return obj.Props.List[ic.Index].Value, true
+	}
+	if ic.Proto && obj.Proto == ic.Holder && len(obj.Props.List) == 0 && obj.Kind != ObjClosure && obj.Kind != ObjNative {
+		if h := v.Heap.Get(ic.Holder); int(ic.Index) < len(h.Props.List) {
+			if p := &h.Props.List[ic.Index]; p.Key == key && isCachableData(p) {
+				return p.Value, true
+			}
+		}
+	}
+	return Value{}, false
 }
 
 // fillProtoIC records in ic a read of key that object id answers from its

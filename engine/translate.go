@@ -331,7 +331,7 @@ var opCodeTable = map[compiler.OpCode]vm.OpCode{
 	compiler.OpDefineAccessor:       vm.OpDefineAccessor,
 	compiler.OpDefineAccessorElem:   vm.OpDefineAccessorElem,
 	compiler.OpDefineClassField:     vm.OpDefineClassField,
-	compiler.OpGetMethod:            vm.OpGetMethod,
+	compiler.OpGetMethod:            vm.OpLoadMethod,
 	compiler.OpDestructElem:         vm.OpDestructElem,
 	compiler.OpDestructProp:         vm.OpDestructProp,
 	compiler.OpObjRest:              vm.OpObjRest,

@@ -3604,17 +3604,18 @@ func (c *bytecodeCompiler) compileCall(call *CallExpr) *CompileError {
 		if m.Optional {
 			c.emitOptJump(OpOptChain)
 		}
-		c.emit(Op{Code: OpDup})
 		if m.Computed {
+			c.emit(Op{Code: OpDup})
 			if err := c.compileExpr(m.Property); err != nil {
 				return err
 			}
 			c.emitMember(Op{Code: OpGetElem}, m.Object, m.Property)
+			c.emit(Op{Code: OpSwap})
 		} else {
+			// GetMethod leaves the method under its receiver in one step.
 			id := m.Property.(*IdentExpr)
 			c.emitMember(Op{Code: OpGetMethod, A: uint32(c.atom(id.Name))}, m.Object, nil)
 		}
-		c.emit(Op{Code: OpSwap})
 		c.emitOptCall(call)
 		return c.emitCallArgs(call.Callee, call.Args, false)
 	}

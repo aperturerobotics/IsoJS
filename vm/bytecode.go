@@ -369,7 +369,8 @@ const (
 	OpOptChain
 	// OpOptCall replaces a nullish callee, below its receiver, and the receiver with undefined and jumps to A.
 	OpOptCall
-	// OpGetMethod reads method atom A for a call, using inline-cache slot B: obj -> f obj.
+	// OpGetMethod reads method atom A for a call, using inline-cache slot B: obj -> f.
+	// Compiled code uses OpLoadMethod; snapshots may still hold this op.
 	OpGetMethod
 	// OpGetPropW pops a value and pushes its property named by atom A, without an inline cache slot.
 	OpGetPropW
@@ -427,6 +428,9 @@ const (
 	OpSetCellPop
 	// OpSetUpvalPop stores the top into upvalue A and pops it.
 	OpSetUpvalPop
+	// OpLoadMethod reads method atom A for a call, using inline-cache slot B,
+	// and keeps the receiver above it: obj -> f obj.
+	OpLoadMethod
 )
 
 // Op represents a single decoded bytecode instruction.

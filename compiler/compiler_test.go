@@ -1491,6 +1491,18 @@ func TestLoopPeepholes(t *testing.T) {
 	}
 }
 
+func TestMethodCallShape(t *testing.T) {
+	// A named method call loads the method under its receiver in one
+	// GetMethod; only computed method names still Dup and Swap.
+	_, _, f := compileF(t, "function f(o) { return o.m(1) }")
+	requireOps(t, f, "method call", OpGetMethod, OpCall)
+	if hasOp(f, OpDup) || hasOp(f, OpSwap) {
+		t.Fatalf("named method call kept a Dup or Swap: %+v", f.Code)
+	}
+	_, _, g := compileF(t, "function f(o, k) { return o[k](1) }")
+	requireOps(t, g, "computed method call", OpDup, OpGetElem, OpSwap, OpCall)
+}
+
 func TestDataOperandHelpers(t *testing.T) {
 	single := []OpCode{OpConst, OpGetLocal, OpGetLocalChk, OpSetLocal, OpTeeLocal, OpLocalStore,
 		OpGetCell, OpGetCellChk, OpSetCell, OpGetUpval, OpGetUpvalChk, OpSetUpval,
