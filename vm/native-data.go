@@ -16,8 +16,8 @@ type NativeData struct {
 	Length int
 	// BorrowsArgs marks a host function that reads its argument slice only
 	// during the call and calls no other function, JavaScript or native. A
-	// call instruction then hands the slice's block back to the argument slab
-	// when the call returns, so the next call reuses it instead of cutting new
-	// values.
+	// call instruction then passes a view of the caller's operand stack as the
+	// arguments instead of copying them, so the function must not keep the
+	// slice or push onto the stack. Only a function with Host set carries it.
 	BorrowsArgs bool
 }

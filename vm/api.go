@@ -330,10 +330,10 @@ func (v *Vm) NativeFunction(name string, length int, fn HostFn, data Value) Valu
 	return ObjValue(v.Alloc(obj))
 }
 
-// BorrowArgs sets NativeData.BorrowsArgs on the native function f and returns
-// f. The caller must make sure f's host function meets that field's contract.
+// BorrowArgs sets NativeData.BorrowsArgs on the native function f, which must
+// have a host function (see NativeFunction), and returns f. The caller must make sure f's host function meets that field's contract.
 func (v *Vm) BorrowArgs(f Value) Value {
-	if o := v.Obj(f.Obj); f.Kind == KindObj && o != nil && o.Native() != nil {
+	if o := v.Obj(f.Obj); f.Kind == KindObj && o != nil && o.Native() != nil && o.Native().Host != nil {
 		o.Native().BorrowsArgs = true
 	}
 	return f

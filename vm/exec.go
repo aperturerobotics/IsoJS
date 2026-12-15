@@ -2877,21 +2877,20 @@ func (v *Vm) execCallInstruction(argc int) execStatus {
 		}
 		return execContinue
 	case ObjNative:
+		// A borrowing native reads its arguments in place on the operand
+		// stack, which nothing changes until it returns; others get a copy.
 		nd := obj.Native()
-		rest := v.argSlab
-		args := v.nativeArgs(v.Stack[fpos+2:])
+		var args []Value
+		if n := len(v.Stack); nd.BorrowsArgs {
+			args = v.Stack[fpos+2 : n : n]
+		} else {
+			args = v.nativeArgs(v.Stack[fpos+2:])
+		}
 		v.Stack = v.Stack[:fpos]
 		if h := nd.Host; h != nil {
-			st := v.callHostOp(h, callee.Obj, thisVal, args)
-			// A borrowing callee kept nothing, so its arguments' slab values
-			// go back for the next call. When the slab had too few values
-			// left, args came from a new block or its own slice; keep that.
-			if nd.BorrowsArgs && len(rest) >= len(args) {
-				v.argSlab = rest
-			}
-			return st
+			return v.callHostOp(h, callee.Obj, thisVal, args)
 		}
-		r := v.callNative(obj.Native().Fn, callee.Obj, thisVal, args)
+		r := v.callNative(nd.Fn, callee.Obj, thisVal, args)
 		if r.IsErr {
 			return v.throwOp(r.Err)
 		}

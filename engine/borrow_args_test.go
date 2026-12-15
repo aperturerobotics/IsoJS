@@ -10,9 +10,9 @@ import (
 
 // TestNativeArgsSurviveBorrowingCalls checks that a host function which keeps
 // its args slice after returning still sees its values after many calls to
-// natives that hand their args block back to the slab (Map.set, Set.add,
-// Array.prototype.push). Only borrowing natives may return their block. The
-// first m.set call fills the slab so keep's args are cut from a live block.
+// natives that read their arguments in place on the operand stack (Map.set,
+// Set.add, Array.prototype.push). Only those borrowing natives may get a view
+// of the stack; the others need a copy that outlives the call.
 func TestNativeArgsSurviveBorrowingCalls(t *testing.T) {
 	s := engine.NewSessionWithConfig(engine.SessionConfig{})
 	var kept []vm.Value
@@ -22,7 +22,6 @@ func TestNativeArgsSurviveBorrowingCalls(t *testing.T) {
 	}, vm.UndefVal()))
 	_, err := s.EvalRawContext(context.Background(), `
 		const m = new Map(), st = new Set(), a = [];
-		m.set(0, 0);
 		keep(11, 22, 33);
 		for (let i = 0; i < 50; i++) { m.set(-i, -i); st.add(-i); a.push(-i, -i, -i); }
 		return 0;`)
