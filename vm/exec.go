@@ -1047,8 +1047,8 @@ func (v *Vm) runFrames(resumable bool) bool {
 			f.PC--
 		case OpIterNext:
 			// Plain array iteration steps inline; see iterNextFast.
-			if el, ok := v.iterNextFast(base + int(op.A)); ok {
-				v.Stack = append(v.Stack, el)
+			if el := v.iterNextFast(base + int(op.A)); el != nil {
+				v.Stack = append(v.Stack, *el)
 				continue
 			}
 			f.PC--

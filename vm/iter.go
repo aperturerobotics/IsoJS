@@ -544,30 +544,34 @@ func (v *Vm) iterResultParts(r Value, kind uint8) (val Value, done bool, errVal 
 }
 
 // iterNextFast steps the iterator record at stack slot at when it is a values
-// iterator over a dense plain array, as StepExoticIter would, reporting ok
-// false without side effects otherwise. A host source, a hole, a sparse tail,
-// the end and every other iterator are left to iterStep.
-func (v *Vm) iterNextFast(at int) (Value, bool) {
+// iterator over a dense plain array, as StepExoticIter would, returning the
+// element in the array's item list, or nil without side effects otherwise. The
+// pointer is valid until the array's items next change. A host source, a hole,
+// a sparse tail, the end and every other iterator are left to iterStep.
+func (v *Vm) iterNextFast(at int) *Value {
 	// Only a fresh values iterator the VM runs itself qualifies.
-	it := v.Stack[at]
+	it := &v.Stack[at]
 	if it.Kind != KindObj || v.Stack[at+1].Kind != KindUndef {
-		return Value{}, false
+		return nil
 	}
 	o := v.Heap.Get(it.Obj)
-	if o.Kind != ObjExoticIter || o.Exotic() == nil || o.Exotic().Kind != IterValues {
-		return Value{}, false
+	if o.Kind != ObjExoticIter {
+		return nil
+	}
+	ed := o.Exotic()
+	if ed == nil || ed.Kind != IterValues {
+		return nil
 	}
 
 	// Read the next dense element of a plain array and advance.
-	ed := o.Exotic()
 	t := v.Heap.Get(ed.Target)
-	if t.Kind != ObjArray || t.Data() != nil || ed.Pos >= len(t.Items) {
-		return Value{}, false
+	if t.Kind != ObjArray || t.Data() != nil || uint(ed.Pos) >= uint(len(t.Items)) {
+		return nil
 	}
-	el := t.Items[ed.Pos]
+	el := &t.Items[ed.Pos]
 	if el.Kind == KindUninit {
-		return Value{}, false
+		return nil
 	}
 	ed.Pos++
-	return el, true
+	return el
 }
