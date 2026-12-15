@@ -182,6 +182,28 @@ func arithNum(op ArithOp, x, y float64) Value {
 	}
 }
 
+// arithSet stores op(x, y) into dst, which must hold a number. A numeric
+// result overwrites only dst.Num, leaving the kind and the zero payload in
+// place. Returning a Value from arithNum built it in memory with narrow
+// stores, and the caller's 16 byte copy of it could not forward from them:
+// a quarter of runFrames' samples in loop_arith stalled on that copy.
+func arithSet(dst *Value, op ArithOp, x, y float64) {
+	switch op {
+	case ArithAdd:
+		dst.Num = x + y
+	case ArithSub:
+		dst.Num = x - y
+	case ArithMul:
+		dst.Num = x * y
+	case ArithDiv:
+		dst.Num = x / y
+	case ArithMod:
+		dst.Num = JsRem(x, y)
+	default:
+		*dst = arithNum(op, x, y)
+	}
+}
+
 // compareNum evaluates a numeric relational or strict equality comparison.
 func compareNum(op ArithOp, x, y float64) bool {
 	switch op {

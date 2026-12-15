@@ -690,7 +690,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 		case OpArithI:
 			n := len(v.Stack) - 1
 			if v.Stack[n].Kind == KindNum {
-				v.Stack[n] = arithNum(op.Arith, v.Stack[n].Num, float64(op.Imm))
+				arithSet(&v.Stack[n], op.Arith, v.Stack[n].Num, float64(op.Imm))
 				continue
 			}
 			f.PC--
@@ -698,7 +698,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 			n := len(v.Stack) - 1
 			a, b := v.Stack[base+int(op.A)], v.Stack[n]
 			if a.Kind == KindNum && b.Kind == KindNum {
-				v.Stack[n] = arithNum(op.Arith, a.Num, b.Num)
+				arithSet(&v.Stack[n], op.Arith, a.Num, b.Num)
 				continue
 			}
 			f.PC--
@@ -706,14 +706,15 @@ func (v *Vm) runFrames(resumable bool) bool {
 			n := len(v.Stack) - 1
 			a, b := v.Stack[n], v.Stack[base+int(op.A)]
 			if a.Kind == KindNum && b.Kind == KindNum {
-				v.Stack[n] = arithNum(op.Arith, a.Num, b.Num)
+				arithSet(&v.Stack[n], op.Arith, a.Num, b.Num)
 				continue
 			}
 			f.PC--
 		case OpArithLocals:
 			a, b := v.Stack[base+int(op.A)], v.Stack[base+int(op.B)]
 			if a.Kind == KindNum && b.Kind == KindNum {
-				v.Stack = append(v.Stack, arithNum(op.Arith, a.Num, b.Num))
+				v.Stack = append(v.Stack, a)
+				arithSet(&v.Stack[len(v.Stack)-1], op.Arith, a.Num, b.Num)
 				continue
 			}
 			f.PC--
