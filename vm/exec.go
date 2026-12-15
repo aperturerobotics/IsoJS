@@ -1077,8 +1077,6 @@ func (v *Vm) runFrames(resumable bool) bool {
 				continue
 			}
 			st = v.execGetProp(f, v.Stack[base+int(op.A)], Atom(op.B), int(op.C))
-		case OpLoadMethod:
-			st = v.execLoadMethod(f, op)
 		case OpGetElem:
 			// A dense array element at a number index replaces the receiver
 			// and key in place; anything else goes to execGetElem.
@@ -1104,6 +1102,16 @@ func (v *Vm) runFrames(resumable bool) bool {
 				}
 			}
 			st = v.execLocalStore(f, op)
+		case OpLoadMethod:
+			// A cache hit puts the method under its receiver for the call, as
+			// execLoadMethod's push and swap would.
+			n := len(v.Stack) - 1
+			if p := v.methodIC(f, &v.Stack[n], Atom(op.A), int(op.B)); p != nil {
+				v.Stack = append(v.Stack, v.Stack[n])
+				v.Stack[n] = p.Value
+				continue
+			}
+			st = v.execLoadMethod(f, op)
 		case OpGetPropThis:
 			// this sits just below the locals; an uninitialized this is not an
 			// object, so execGetPropThis still throws for it.
@@ -2238,6 +2246,18 @@ func (v *Vm) ownPropIC(f *Frame, objVal *Value, key Atom, icIdx int) *Prop {
 		return nil
 	}
 	return ownICHit(&f.Func.ICSlots[icIdx], obj, key)
+}
+
+// methodIC answers a method load of key on the object in objVal from f's
+// inline cache entry icIdx, own or prototype, or returns nil for
+// execLoadMethod to decide. execGetProp answers only an array's or a typed
+// view's length before this same cache check, so every other object key
+// gets the answer execGetProp would give.
+func (v *Vm) methodIC(f *Frame, objVal *Value, key Atom, icIdx int) *Prop {
+	if objVal.Kind != KindObj || key == v.Names.Length || uint(icIdx) >= uint(len(f.Func.ICSlots)) {
+		return nil
+	}
+	return v.icHit(&f.Func.ICSlots[icIdx], v.Heap.Get(objVal.Obj), key)
 }
 
 // arrayElem returns the element of the array in objVal at index key, or nil
