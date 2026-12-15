@@ -42,8 +42,17 @@ func (v *Vm) dataOperand(val Value, msg string) *Value {
 }
 
 // dataOperands returns the failure for a binary operator when a or b is
-// opaque, else nil.
+// opaque, else nil. Only an object can be opaque, so it stays small enough to
+// inline and two primitive operands skip the heap lookups.
 func (v *Vm) dataOperands(a, b Value) *Value {
+	if a.Kind != KindObj && b.Kind != KindObj {
+		return nil
+	}
+	return v.objDataOperands(a, b)
+}
+
+// objDataOperands is dataOperands for a pair with at least one object.
+func (v *Vm) objDataOperands(a, b Value) *Value {
 	if e := v.dataOperand(a, binaryNotData); e != nil {
 		return e
 	}
