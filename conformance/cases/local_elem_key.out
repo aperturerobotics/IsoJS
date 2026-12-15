@@ -1,0 +1,1 @@
+=> ["n",7,"x",1,"concat","concat","{\"01\":\"set\"}","{\"1\":\"b\",\"01\":\"au\"}",7,6,"[0,\"set\"]","E:TypeError: Cannot mix BigInt and other types, use explicit conversions.","E:TypeError: Cannot mix BigInt and other types, use explicit conversions.","vo",6]

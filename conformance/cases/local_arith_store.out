@@ -1,0 +1,1 @@
+=> ["a1","a1",null,"E:TypeError: Cannot mix BigInt and other types, use ","a1",4,10,"E:TypeError: Cannot mix BigInt and other types, use ","a11",4,"11",null,"6","5","3",6,"E:TypeError: Cannot mix BigInt and other types, use ",[2,1],"E:TypeError: Symbol is not callable; only Symbol.asy"]

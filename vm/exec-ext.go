@@ -16,27 +16,27 @@ func (v *Vm) execExtOp(f *Frame, op Op) execStatus {
 		return v.execFusedTriad(f, op)
 	case OpGetElemLocalOff:
 		arr := v.Stack[f.Base+2+int(op.A)]
-		n, errVal := v.toNumber(v.Stack[f.Base+2+int(op.B)])
+		key, errVal := v.localElemKey(v.Stack[f.Base+2+int(op.B)], op.Imm)
 		if errVal != nil {
 			return v.throwOp(*errVal)
 		}
-		return v.execGetElem(arr, NumValue(n+float64(op.Imm)))
+		return v.execGetElem(arr, key)
 	case OpPrepElemLocalOff:
 		arr := v.Stack[f.Base+2+int(op.A)]
-		n, errVal := v.toNumber(v.Stack[f.Base+2+int(op.B)])
+		key, errVal := v.localElemKey(v.Stack[f.Base+2+int(op.B)], op.Imm)
 		if errVal != nil {
 			return v.throwOp(*errVal)
 		}
 		v.push(arr)
-		v.push(NumValue(n + float64(op.Imm)))
+		v.push(key)
 	case OpSetElemLocalOff:
 		val := v.pop()
 		arr := v.Stack[f.Base+2+int(op.A)]
-		n, errVal := v.toNumber(v.Stack[f.Base+2+int(op.B)])
+		key, errVal := v.localElemKey(v.Stack[f.Base+2+int(op.B)], op.Imm)
 		if errVal != nil {
 			return v.throwOp(*errVal)
 		}
-		if errV, st := v.execSetElem(arr, NumValue(n+float64(op.Imm)), val); st != execContinue {
+		if errV, st := v.execSetElem(arr, key, val); st != execContinue {
 			return v.throwOp(errV)
 		}
 		v.push(val)
@@ -466,74 +466,31 @@ func (v *Vm) execLocalStore(f *Frame, op Op) execStatus {
 			}
 			out = sum
 		}
-	case 1: // LocalOpSub
-		na, errA := v.operandNumber(aVal)
-		if errA != nil {
-			return v.throwOp(*errA)
+	case 1, 2, 3: // LocalOpSub, LocalOpMul, LocalOpDiv
+		res, st := v.localArith(localArithOps[op.Flags], aVal, v.Stack[f.Base+2+int(op.B)])
+		if st != execContinue {
+			return st
 		}
-		nb, errB := v.operandNumber(v.Stack[f.Base+2+int(op.B)])
-		if errB != nil {
-			return v.throwOp(*errB)
+		out = res
+	case 4, 5, 7, 8: // LocalOpAddI, LocalOpSubI, LocalOpMulI, LocalOpDivI
+		res, st := v.localArith(localArithOps[op.Flags], aVal, NumValue(float64(int32(op.B))))
+		if st != execContinue {
+			return st
 		}
-		out = NumValue(na - nb)
-	case 2: // LocalOpMul
-		na, errA := v.operandNumber(aVal)
-		if errA != nil {
-			return v.throwOp(*errA)
-		}
-		nb, errB := v.operandNumber(v.Stack[f.Base+2+int(op.B)])
-		if errB != nil {
-			return v.throwOp(*errB)
-		}
-		out = NumValue(na * nb)
-	case 3: // LocalOpDiv
-		na, errA := v.operandNumber(aVal)
-		if errA != nil {
-			return v.throwOp(*errA)
-		}
-		nb, errB := v.operandNumber(v.Stack[f.Base+2+int(op.B)])
-		if errB != nil {
-			return v.throwOp(*errB)
-		}
-		out = NumValue(na / nb)
-	case 4: // LocalOpAddI
-		na, errA := v.operandNumber(aVal)
-		if errA != nil {
-			return v.throwOp(*errA)
-		}
-		out = NumValue(na + float64(int32(op.B)))
-	case 5: // LocalOpSubI
-		na, errA := v.operandNumber(aVal)
-		if errA != nil {
-			return v.throwOp(*errA)
-		}
-		out = NumValue(na - float64(int32(op.B)))
+		out = res
 	case 6: // LocalOpSubImm
-		na, errA := v.operandNumber(aVal)
-		if errA != nil {
-			return v.throwOp(*errA)
+		res, st := v.localArith(OpSub, NumValue(float64(int32(op.B))), aVal)
+		if st != execContinue {
+			return st
 		}
-		out = NumValue(float64(int32(op.B)) - na)
-	case 7: // LocalOpMulI
-		na, errA := v.operandNumber(aVal)
-		if errA != nil {
-			return v.throwOp(*errA)
-		}
-		out = NumValue(na * float64(int32(op.B)))
-	case 8: // LocalOpDivI
-		na, errA := v.operandNumber(aVal)
-		if errA != nil {
-			return v.throwOp(*errA)
-		}
-		out = NumValue(na / float64(int32(op.B)))
+		out = res
 	case 9: // LocalOpGetElem
 		idxSlot := int(op.B & 0xFFFF)
-		off := int(op.B >> 16)
-		ni, errI := v.toNumber(v.Stack[f.Base+2+idxSlot])
+		key, errI := v.localElemKey(v.Stack[f.Base+2+idxSlot], int32(op.B>>16))
 		if errI != nil {
 			return v.throwOp(*errI)
 		}
-		if st := v.execGetElem(aVal, NumValue(ni+float64(off))); st != execContinue {
+		if st := v.execGetElem(aVal, key); st != execContinue {
 			return st
 		}
 		out = v.pop()
@@ -542,6 +499,46 @@ func (v *Vm) execLocalStore(f *Frame, op Op) execStatus {
 	}
 	v.Stack[f.Base+2+dst] = out
 	return execContinue
+}
+
+// localArithOps maps a local store's arithmetic kind to the binary operator
+// it fuses; LocalOpSubImm reuses OpSub with its operands swapped.
+var localArithOps = [9]OpCode{1: OpSub, 2: OpMul, 3: OpDiv, 4: OpAdd, 5: OpSub, 7: OpMul, 8: OpDiv}
+
+// localArith computes a fused local a code b: two numbers directly, and
+// anything else through execBinary, so a string concatenates, a BigInt
+// mixes or computes, and an object converts once, as the unfused operator
+// would.
+func (v *Vm) localArith(code OpCode, a, b Value) (Value, execStatus) {
+	if a.Kind == KindNum && b.Kind == KindNum {
+		switch code {
+		case OpAdd:
+			return NumValue(a.Num + b.Num), execContinue
+		case OpSub:
+			return NumValue(a.Num - b.Num), execContinue
+		case OpMul:
+			return NumValue(a.Num * b.Num), execContinue
+		}
+		return NumValue(a.Num / b.Num), execContinue
+	}
+	if st := v.execBinary(code, a, b); st != execContinue {
+		return UndefValue(), st
+	}
+	return v.pop(), execContinue
+}
+
+// localElemKey returns the key of a fused element access local[idx + off]:
+// idx itself without an offset, a number's sum directly, and otherwise
+// the full addition, which concatenates a string index and rejects a
+// BigInt, as the unfused idx + off would.
+func (v *Vm) localElemKey(idx Value, off int32) (Value, *Value) {
+	switch {
+	case off == 0:
+		return idx, nil
+	case idx.Kind == KindNum:
+		return NumValue(idx.Num + float64(off)), nil
+	}
+	return v.addValues(idx, NumValue(float64(off)))
 }
 
 // localOperands checks the operands of the local store op: a binary
