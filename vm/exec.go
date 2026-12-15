@@ -487,7 +487,9 @@ func (v *Vm) runFrames(resumable bool) bool {
 			continue
 		}
 
-		op := code[f.PC]
+		// Read the instruction in place: a copy put 24 bytes on the stack for
+		// every dispatch. Code is never rewritten while it runs.
+		op := &code[f.PC]
 		f.PC++
 
 		switch op.Code {
@@ -1042,7 +1044,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 
 		// Cold path: property reads, the most frequent cold ops, call their
 		// handler directly; the rest go through execOp's category switch.
-		op = code[f.PC]
+		op = &code[f.PC]
 		f.PC++
 		var st execStatus
 		switch op.Code {
@@ -1051,11 +1053,11 @@ func (v *Vm) runFrames(resumable bool) bool {
 		case OpGetPropLocal:
 			st = v.execGetProp(f, v.Stack[base+int(op.A)], Atom(op.B), int(op.C))
 		case OpLoadMethod:
-			st = v.execLoadMethod(f, op)
+			st = v.execLoadMethod(f, *op)
 		case OpGetPropThis:
-			st = v.execGetPropThis(f, op)
+			st = v.execGetPropThis(f, *op)
 		default:
-			st = v.execOp(f, op, resumable)
+			st = v.execOp(f, *op, resumable)
 		}
 		switch st {
 		case execContinue:
