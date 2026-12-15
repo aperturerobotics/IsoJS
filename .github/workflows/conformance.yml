@@ -26,6 +26,14 @@ jobs:
         working-directory: conformance/psychoscript
         run: cargo build --release --locked
 
+      # psychoscript reads zones from the host's /usr/share/zoneinfo. Ubuntu
+      # ships backward link zones such as UCT, Zulu and Greenwich only in
+      # tzdata-legacy; the recordings, made on a full tzdb, expect them.
+      - name: Install legacy time zone links
+        run: |
+          sudo apt-get install -y --no-install-recommends tzdata-legacy ||
+            { sudo apt-get update && sudo apt-get install -y --no-install-recommends tzdata-legacy; }
+
       - name: Check recordings match psychoscript
         run: |
           conformance/psychoscript/target/release/psychoscript-conformance --record \
