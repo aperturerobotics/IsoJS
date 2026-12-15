@@ -621,12 +621,8 @@ func (v *Vm) runFrames(resumable bool) bool {
 			n := len(v.Stack)
 			a, b := v.Stack[n-2], v.Stack[n-1]
 			if a.Kind == KindNum && b.Kind == KindNum {
-				ai, bi := int64(a.Num), int64(b.Num)
-				if bi != 0 && float64(ai) == a.Num && float64(bi) == b.Num {
-					v.Stack[n-2] = Value{Kind: KindNum, Num: float64(ai % bi)}
-				} else {
-					v.Stack[n-2] = Value{Kind: KindNum, Num: JsRem(a.Num, b.Num)}
-				}
+				// JsRem keeps the sign of a zero result (-4 % 2 is -0).
+				v.Stack[n-2] = Value{Kind: KindNum, Num: JsRem(a.Num, b.Num)}
 				v.Stack = v.Stack[:n-1]
 				continue
 			}
