@@ -1203,7 +1203,12 @@ func (a *analyzer) finalizeConstFolding() {
 				break
 			}
 		}
-		if !earlyCall && sym.kind == VarKindConst && sym.constVal.kind != constPrimNone && !sym.mutated {
+		// A read placed before the declarator ends, such as a default in an
+		// earlier pattern or an arrow called early, must see the dead zone,
+		// so such a binding keeps its checked load.
+		switch {
+		case earlyCall, sym.earlyRef, sym.mutated:
+		case sym.kind == VarKindConst && sym.constVal.kind != constPrimNone:
 			sym.safeFold = true
 		}
 	}
