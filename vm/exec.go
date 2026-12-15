@@ -585,52 +585,57 @@ func (v *Vm) runFrames(resumable bool) bool {
 			}
 			f.PC--
 		case OpAdd:
+			// A number result overwrites only the left operand's Num: its kind and
+			// zero payload already say number. Building a whole Value here wrote
+			// it in narrow stores that the next copy's 16 byte loads could not
+			// forward from, and copying the operands out spilled 64 bytes.
 			n := len(v.Stack)
-			a, b := v.Stack[n-2], v.Stack[n-1]
+			a, b := &v.Stack[n-2], &v.Stack[n-1]
 			if a.Kind == KindNum && b.Kind == KindNum {
-				v.Stack[n-2] = Value{Kind: KindNum, Num: a.Num + b.Num}
+				a.Num = a.Num + b.Num
 				v.Stack = v.Stack[:n-1]
 				continue
 			}
 			if a.Kind == KindStr && b.Kind == KindStr {
-				v.Stack[n-2] = Value{Kind: KindStr, Str: v.Atoms.ConcatPair(a.Str, b.Str)}
+				str := v.Atoms.ConcatPair(a.Str, b.Str)
+				v.Stack[n-2] = Value{Kind: KindStr, Str: str}
 				v.Stack = v.Stack[:n-1]
 				continue
 			}
 			f.PC--
 		case OpSub:
 			n := len(v.Stack)
-			a, b := v.Stack[n-2], v.Stack[n-1]
+			a, b := &v.Stack[n-2], &v.Stack[n-1]
 			if a.Kind == KindNum && b.Kind == KindNum {
-				v.Stack[n-2] = Value{Kind: KindNum, Num: a.Num - b.Num}
+				a.Num = a.Num - b.Num
 				v.Stack = v.Stack[:n-1]
 				continue
 			}
 			f.PC--
 		case OpMul:
 			n := len(v.Stack)
-			a, b := v.Stack[n-2], v.Stack[n-1]
+			a, b := &v.Stack[n-2], &v.Stack[n-1]
 			if a.Kind == KindNum && b.Kind == KindNum {
-				v.Stack[n-2] = Value{Kind: KindNum, Num: a.Num * b.Num}
+				a.Num = a.Num * b.Num
 				v.Stack = v.Stack[:n-1]
 				continue
 			}
 			f.PC--
 		case OpDiv:
 			n := len(v.Stack)
-			a, b := v.Stack[n-2], v.Stack[n-1]
+			a, b := &v.Stack[n-2], &v.Stack[n-1]
 			if a.Kind == KindNum && b.Kind == KindNum {
-				v.Stack[n-2] = Value{Kind: KindNum, Num: a.Num / b.Num}
+				a.Num = a.Num / b.Num
 				v.Stack = v.Stack[:n-1]
 				continue
 			}
 			f.PC--
 		case OpMod:
 			n := len(v.Stack)
-			a, b := v.Stack[n-2], v.Stack[n-1]
+			a, b := &v.Stack[n-2], &v.Stack[n-1]
 			if a.Kind == KindNum && b.Kind == KindNum {
 				// JsRem keeps the sign of a zero result (-4 % 2 is -0).
-				v.Stack[n-2] = Value{Kind: KindNum, Num: JsRem(a.Num, b.Num)}
+				a.Num = JsRem(a.Num, b.Num)
 				v.Stack = v.Stack[:n-1]
 				continue
 			}
@@ -664,14 +669,16 @@ func (v *Vm) runFrames(resumable bool) bool {
 			}
 			f.PC--
 		case OpAddLocal:
+			// As in OpAdd, a number result overwrites only the top's Num.
 			n := len(v.Stack) - 1
-			a, b := v.Stack[base+int(op.A)], v.Stack[n]
+			a, b := &v.Stack[base+int(op.A)], &v.Stack[n]
 			if a.Kind == KindNum && b.Kind == KindNum {
-				v.Stack[n] = Value{Kind: KindNum, Num: a.Num + b.Num}
+				b.Num = a.Num + b.Num
 				continue
 			}
 			if a.Kind == KindStr && b.Kind == KindStr {
-				v.Stack[n] = Value{Kind: KindStr, Str: v.Atoms.ConcatPair(a.Str, b.Str)}
+				str := v.Atoms.ConcatPair(a.Str, b.Str)
+				v.Stack[n] = Value{Kind: KindStr, Str: str}
 				continue
 			}
 			f.PC--
