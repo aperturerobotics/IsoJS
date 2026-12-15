@@ -1063,8 +1063,19 @@ func (v *Vm) runFrames(resumable bool) bool {
 		var st execStatus
 		switch op.Code {
 		case OpGetProp:
+			// An own inline cache hit replaces the receiver in place and skips
+			// execGetProp's large frame and the frame reload below.
+			n := len(v.Stack) - 1
+			if p := v.ownPropIC(f, &v.Stack[n], Atom(op.A), int(op.B)); p != nil {
+				v.Stack[n] = p.Value
+				continue
+			}
 			st = v.execGetProp(f, v.pop(), Atom(op.A), int(op.B))
 		case OpGetPropLocal:
+			if p := v.ownPropIC(f, &v.Stack[base+int(op.A)], Atom(op.B), int(op.C)); p != nil {
+				v.Stack = append(v.Stack, p.Value)
+				continue
+			}
 			st = v.execGetProp(f, v.Stack[base+int(op.A)], Atom(op.B), int(op.C))
 		case OpLoadMethod:
 			st = v.execLoadMethod(f, op)
@@ -2182,6 +2193,20 @@ func (v *Vm) execGetProp(f *Frame, objVal Value, key Atom, icIdx int) execStatus
 	}
 	v.push(r.Value)
 	return execContinue
+}
+
+// ownPropIC answers a read of key on the ordinary object in objVal from
+// f's own inline cache entry icIdx, or returns nil for execGetProp to decide.
+// It is a small leaf so runFrames can try it before execGetProp.
+func (v *Vm) ownPropIC(f *Frame, objVal *Value, key Atom, icIdx int) *Prop {
+	if objVal.Kind != KindObj || uint(icIdx) >= uint(len(f.Func.ICSlots)) {
+		return nil
+	}
+	obj := v.Heap.Get(objVal.Obj)
+	if obj.Kind != ObjOrdinary {
+		return nil
+	}
+	return ownICHit(&f.Func.ICSlots[icIdx], obj, key)
 }
 
 // ownICHit returns the property ic's own entry names on obj while obj keeps
