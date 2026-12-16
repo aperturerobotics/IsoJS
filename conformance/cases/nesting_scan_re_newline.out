@@ -1,0 +1,1 @@
+!! syntax 11:9 SyntaxError: Unterminated regular expression. Code must be plain JavaScript written as a program body.\n    at <program>:11:9\n\n  10 | let a = 1;\n> 11 | let r = /abc\n     |         ^

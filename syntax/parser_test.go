@@ -109,3 +109,14 @@ func TestParseParenthesizedRegexEscapesNoHang(t *testing.T) {
 		}
 	}
 }
+
+func TestRegexLineTerminatorUnterminated(t *testing.T) {
+	// A line terminator ends a regex literal unterminated, U+2028 and U+2029
+	// and one after a backslash included.
+	for _, src := range []string{"x = /a\n/", "x = /a\u2028/", "x = /a\u2029/", "x = /a\\\n/", "x = /a\\\u2028/"} {
+		_, err := syntax.Parse(src, syntax.ParseOptions{})
+		if err == nil || err.Message != "Unterminated regular expression" {
+			t.Fatalf("Parse(%q) = %v, want Unterminated regular expression", src, err)
+		}
+	}
+}

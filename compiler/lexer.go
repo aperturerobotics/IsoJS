@@ -268,6 +268,13 @@ func isLineTerm(r rune) bool {
 	return r == '\n' || r == '\r' || r == '\u2028' || r == '\u2029'
 }
 
+// lineTermAt reports whether a line terminator starts at byte i of src:
+// \n, \r, or U+2028 or U+2029, which a regex literal may not contain.
+func lineTermAt(src string, i int) bool {
+	r, _ := utf8.DecodeRuneInString(src[i:])
+	return isLineTerm(r)
+}
+
 func isIdentStart(r rune) bool {
 	return r == '$' || r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= 0x80 && unicode.IsLetter(r))
 }
@@ -1052,12 +1059,12 @@ func (l *lexer) scanRegExp(startPos int) (pattern, flags string, end uint32, ok 
 	// Scan pattern body until unescaped '/' outside character classes.
 	for l.pos < len(l.src) {
 		ch := l.src[l.pos]
-		if ch == '\n' || ch == '\r' {
+		if lineTermAt(l.src, l.pos) {
 			l.failRecovered("Unterminated regular expression", startPos)
 			return "", "", 0, false
 		}
 		if ch == '\\' {
-			if l.pos+1 >= len(l.src) || l.src[l.pos+1] == '\n' || l.src[l.pos+1] == '\r' {
+			if l.pos+1 >= len(l.src) || lineTermAt(l.src, l.pos+1) {
 				l.failRecovered("Unterminated regular expression", startPos)
 				return "", "", 0, false
 			}

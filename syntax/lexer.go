@@ -108,8 +108,9 @@ func (l *Lexer) RescanRegex(start int, lineBreak bool) Token {
 	l.pos = start + 1
 	inClass := false
 	for l.pos < len(l.src) {
+		// A line terminator ends the literal unterminated, after a backslash too.
 		ch := l.src[l.pos]
-		if ch == '\n' || ch == '\r' {
+		if regexLineTermAt(l.src, l.pos) || (ch == '\\' && (l.pos+1 >= len(l.src) || regexLineTermAt(l.src, l.pos+1))) {
 			l.setErr("Unterminated regular expression", start)
 			return Token{Kind: TokIllegal, Span: Span{Start: uint32(start), End: uint32(l.pos)}, LineBreak: lineBreak}
 		}
@@ -786,3 +787,10 @@ func isHexDigit(ch byte) bool {
 }
 func isOctDigit(ch byte) bool { return ch >= '0' && ch <= '7' }
 func isBinDigit(ch byte) bool { return ch == '0' || ch == '1' }
+
+// regexLineTermAt reports whether a line terminator starts at byte i of src:
+// \n, \r, or U+2028 or U+2029, which a regex literal may not contain.
+func regexLineTermAt(src string, i int) bool {
+	r, _ := utf8.DecodeRuneInString(src[i:])
+	return r == '\n' || r == '\r' || r == '\u2028' || r == '\u2029'
+}

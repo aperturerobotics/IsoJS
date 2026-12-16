@@ -40,3 +40,45 @@ builtins/string.rs fn:nfc_order option-locale-provider called from FallbackLocal
 object.rs fn:restore host-snapshot OrderedMap and OrderedSet restore, called only at snapshot.rs 3021 and 3051
 strings.rs fn:restore host-snapshot called only at snapshot.rs 3725
 strings.rs 720-782 setup-only into_base's base, grown and WTF arms; callers builtins/mod.rs 74 on a fresh Strings::new with no base, whose setup interns only literal names, and extension.rs 185, a host Extension
+
+# A host-items object comes only from the host Session API's host_items and
+# host_items_with_delete (session.rs 790) or a snapshot's restore (snapshot.rs
+# 3296). Neither runner calls host_items or restores a snapshot, so no program
+# reaches the HostItems arms that call its hooks.
+ops.rs fn:host_item_get host-session called only from the HostItems arms at ops.rs 59 and 71
+ops.rs fn:host_item_set host-session called only from the HostItems arm at ops.rs 1062
+ops.rs fn:host_item_delete host-session called only from the HostItems arm at ops.rs 1447
+ops.rs 58-59,70-71,1061-1064,890,1443-1451 host-session the HostItems arms, Kind::HostItems made only at session.rs 790 and snapshot.rs 3296
+
+# crypto's random bytes come from a host provider only when the host sets one
+# (vm.host.random(), web.rs 1118); the runner sets none. The generator fallback
+# runs only when /dev/urandom cannot be read, which the runner's hosts can.
+builtins/web.rs 1118-1121 option-random-provider no runner calls Runtime::random (runtime.rs 713)
+builtins/web.rs 1129-1138 host-env reached only when opening or reading /dev/urandom fails
+
+# Lines no program can call: the runner and the crate never call them, or
+# coverage drops the counter of a call the runner makes.
+streaming.rs fn:with_redirected measure-inlined the fixture calls it (host_fixture.rs 192) after with_type, which ran; the leaf is inlined into the runner crate, whose copy has no counter here
+streaming.rs fn:has_body api-unused public; no caller in the crate or the runner
+streaming.rs fn:fmt api-unused Debug for StreamingResponse; nothing formats one with {:?}
+diagnostic.rs fn:suggestions_lossy api-unused public; no caller in the crate or the runner
+bytecode.rs fn:size_hint test-only PosTableIter is collected only in module_bytes.rs 1922 under cfg(test); the other loops (module_bytes.rs 888, bytecode.rs 769) never ask its size
+vm.rs fn:call_offset api-unused allow(dead_code); no caller in the crate
+
+# A stream's queue is empty between calls: enqueue's only caller is op_call
+# (streaming.rs 679), which starts every queued call through its own ticket
+# under the same lock (680). So observe never finds a queued call, start_through
+# never loops past the ticket it was given, and a Call is never queued when it
+# is polled.
+streaming.rs 268,270-271 invariant observe's loop body, the queue is empty when enqueue calls it
+streaming.rs 283 invariant start_through's loop back, the queue holds only the ticket op_call passed
+streaming.rs 635,637-641 invariant Call::poll's queued branch, op_call started the ticket before returning the Call
+# reading holds only Reads of the current reader: a Read is queued when
+# self.reader is its reader (streaming.rs 316-320) or for an unfinished
+# iterator, which keeps its reader (337-342); a Consume runs while the reader
+# is CONSUMER, and release is called only with reader and iterator ids.
+streaming.rs 407 invariant release's retain finds only Reads of the reader it releases
+# surface sees an ended stream only for a response that crosses after its body
+# ended. The fixture makes a fresh StreamingResponse per call
+# (host_fixture.rs 166-195) and clone makes a fresh Stream (streaming.rs 755).
+streaming.rs 705 host-reuse a host handing over a response whose body already ended

@@ -1,0 +1,1 @@
+!! syntax 11:3 SyntaxError: Unexpected token '>'. Code must be plain JavaScript written as a program body.\n    at <program>:11:3\n\n  10 | let a = [1];\n> 11 | --> an html close comment\n     |   ^
