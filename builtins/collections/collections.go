@@ -137,11 +137,15 @@ func mapCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 		return vm.ObjVal(id), nil
 	}
 
-	// Add each [key, value] entry object as the iterable yields it.
+	// Add each [key, value] entry object as the iterable yields it, spending
+	// what psychoscript's fillCollection does: the method's entry, then per
+	// entry its $IsObject check, its add, and the loop's back-edge.
 	k0 := m.Atoms.Intern("0")
 	k1 := m.Atoms.Intern("1")
+	m.Fuel(vm.FnFuel)
 	err := m.EachIterable(src, func(entry vm.Value) error {
 		// Require an entry object, then read its key and value.
+		m.Fuel(vm.NativeFuel)
 		if entry.Kind != vm.KindObj {
 			return m.ThrowTypeError("new Map(...) expects [key, value] pairs as entry objects.")
 		}
@@ -158,7 +162,11 @@ func mapCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 			k = m.GetObj(entry.Obj, k0)
 			v = m.GetObj(entry.Obj, k1)
 		}
+
+		// Add the entry, then pay for the add and the back-edge.
 		tbl.Set(m.MapKey(k), k, v)
+		m.Fuel(vm.NativeFuel)
+		m.FuelStep()
 		return nil
 	})
 	if err != nil {
@@ -179,13 +187,18 @@ func setCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 		return vm.ObjVal(id), nil
 	}
 
-	// Populate values from iterable.
-	items, err := m.CollectIterable(src)
+	// Add each value as the iterable yields it, spending what psychoscript's
+	// fillCollection does: the method's entry, then per value its add and
+	// the loop's back-edge.
+	m.Fuel(vm.FnFuel)
+	err := m.EachIterable(src, func(item vm.Value) error {
+		tbl.Set(m.MapKey(item), item, vm.Undef())
+		m.Fuel(vm.NativeFuel)
+		m.FuelStep()
+		return nil
+	})
 	if err != nil {
 		return vm.Undef(), err
-	}
-	for _, item := range items {
-		tbl.Set(m.MapKey(item), item, vm.Undef())
 	}
 	return vm.ObjVal(id), nil
 }

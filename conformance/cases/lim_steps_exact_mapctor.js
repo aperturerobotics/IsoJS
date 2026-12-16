@@ -1,0 +1,2 @@
+// limits: steps=204
+new Map([{0:1,1:2},[3,4]]).size
