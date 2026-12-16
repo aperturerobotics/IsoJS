@@ -104,14 +104,54 @@ cases also record the behavior of every entry.
 Line coverage is the stronger check: build the reference runner with
 `RUSTFLAGS='-C instrument-coverage'`, run it over every case and bench, merge
 the profiles with `llvm-profdata merge`, and list the crate's lines that
-`llvm-cov export` reports as never run. `option_name_paths`,
-`name_tables_by_entry` and `captured_pattern_params` came from that list. The
-`date_clock_*` cases cover the clock and zone paths, including the zone names
-psychoscript gives UTC and GMT. The `modules_fs_*` cases cover the
+`llvm-cov export` reports as never run. A probe program is kept as a case only
+when it runs lines no case ran before, and only after IsoJS matches it.
+`option_name_paths`, `name_tables_by_entry`, `captured_pattern_params`,
+`conversion_paths`, `member_target_order`, `const_fold_paths`,
+`await_top_level_names`, `iterator_method_getters`, `conversion_getters` and
+the `syntax_regex_*` and `syntax_await_binding_*` cases came from that list.
+The `date_clock_*` cases cover the clock and zone paths, including the zone
+names psychoscript gives UTC and GMT. The `modules_fs_*` cases cover the
 `fs/promises` alias.
 
-Programs can't reach these lines, so the suite leaves them out:
+With psychoscript 0.9.0 the cases leave 18560 of the crate's 60898 lines
+unrun, down from 21619 when the line check was first run. 12272 of those are
+in files that serve the host API rather than programs, and a program cannot
+run them:
 
-- `snapshot.rs`, the snapshot builder's native and shape tables. A host uses
-  them to suspend and restore a run, and no program can observe them.
-- The `InvalidData` arm of `helper_throw`. No caller reaches it.
+- `snapshot.rs`, `session.rs`, `live_session.rs`, `module_bytes.rs` and
+  `program.rs`: suspending, restoring and serializing a run.
+- `collector.rs`, `heap.rs`, `reach.rs`, `mem_stats.rs` and `cross.rs`:
+  garbage collection, compaction and memory accounting. A program cannot
+  observe when they run.
+- `host.rs`, `host_function.rs`, `run.rs`, `runtime.rs`, `extension.rs`,
+  `providers.rs`, `offload.rs` and `data.rs`: host calls, host data values
+  and the embedding API, which the runner reaches only through `console` and
+  its module resolver.
+
+The other 6288 lines are in files programs do run (86% of those 44134 lines
+ran). Lines in these groups are unreachable from a program:
+
+- TypeScript erasure in `compiler.rs` (`visit_ts_*`, `is_erased_*`,
+  `unwrap_ts_expr` and the TypeScript arms of `eval_const_expr_rec`). The
+  runner compiles JavaScript only.
+- Parenthesized expression arms. psychoscript parses with parentheses dropped.
+- Internal names: `$Call` and `$ArraySet` in the compiler's `call`, which
+  only psychoscript's own builtin sources use.
+- The export arms of `compiler.rs`'s `stmt`. A program is a script body, so
+  an export fails earlier with "Exports aren't available", which
+  `syntax_export_*` cases cover.
+- Fuel, budget and suspension paths, which only a host that limits or
+  suspends a run reaches.
+- Defensive arms: `unreachable!`, `Value::Token`, the `InvalidData` arm of
+  `helper_throw`, and checks behind invariants the compiler already enforces.
+- `convert.rs`'s `to_data` and `from_data`, which convert values across the
+  host boundary.
+
+The rest are fast paths and stepping variants. Their results match the slow
+paths the cases already run. For example, the fused counting loop
+`FOR_LOOP_INC` runs only when the compiler proves the index and limit are
+numbers. The suite reaches each such behavior through some path, but it does
+not run every one of these lines, and they have not been shown unreachable.
+Rerun the check after a psychoscript upgrade, and when IsoJS adds a fast
+path.
