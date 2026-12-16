@@ -15,6 +15,16 @@ type Job struct {
 	Thrown *Thrown
 }
 
+// runningJob is the part of a running Job the collector marks: its
+// reaction and outcome. Unlike Job it is free of Go pointers, so runJob
+// pushes one with a plain copy.
+type runningJob struct {
+	// Reaction is the running job's reaction.
+	Reaction Reaction
+	// Outcome is the outcome the job runs with.
+	Outcome Res
+}
+
 // ThenableJob resolves promise p by calling then on thenable, as the
 // spec's NewPromiseResolveThenableJob does.
 func ThenableJob(p Id, thenable, then Value) Job {
