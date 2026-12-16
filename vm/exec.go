@@ -473,17 +473,6 @@ func (v *Vm) recycleFrame() *Frame {
 	return f
 }
 
-// allocFrame obtains a Frame from the spare pool or allocates a new one.
-func (v *Vm) allocFrame() *Frame {
-	if n := len(v.spareFrames); n > 0 {
-		f := v.spareFrames[n-1]
-		v.spareFrames = v.spareFrames[:n-1]
-		*f = Frame{}
-		return f
-	}
-	return &Frame{}
-}
-
 // takeFrame obtains a frame from the spare pool, or a new one, without
 // clearing it: the caller sets every field but Pinned, which is false on
 // every spare frame. It leaves a pointer field alone when it already holds
@@ -495,6 +484,19 @@ func (v *Vm) takeFrame() *Frame {
 		return f
 	}
 	return &Frame{}
+}
+
+// bind sets f's function, captured variables and extra arguments, storing
+// each pointer only when it changes. runFrames' inline call does the same
+// itself, since a call there measured slower.
+func (f *Frame) bind(proto *FuncProto, upvals []uint32, extra []Value) {
+	if f.Func != proto {
+		f.Func = proto
+	}
+	setUpvals(&f.Upvals, upvals)
+	if f.Extra != nil || extra != nil {
+		f.Extra = extra
+	}
 }
 
 // pushFrameSlot appends f to the frame list *s. A pop only shortens the
@@ -564,16 +566,13 @@ func (v *Vm) pushClosureFrame(id Id, fpos int, argc int, isBase, construct bool)
 		v.push(UndefValue())
 	}
 
-	// Allocate the activation frame at the closure's code and stack window.
-	f := v.allocFrame()
-	f.Func = proto
+	// Take a frame at the closure's code and stack window, binding its
+	// captured variables, handler base and extra arguments.
+	f := v.takeFrame()
+	f.bind(proto, cl.Upvals, extra)
 	f.PC = 0
 	f.Base = fpos
-
-	// Bind the captured variables, handler base and extra arguments.
-	f.Upvals = cl.Upvals
 	f.HBase = uint32(len(v.handlers))
-	f.Extra = extra
 	f.Argc = uint32(argc)
 
 	// Mark the frame kind, giving an async function its own coroutine.

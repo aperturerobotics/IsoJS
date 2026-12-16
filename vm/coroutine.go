@@ -190,13 +190,19 @@ func (v *Vm) detachCoroutine(c uint32) Id {
 // an async function's record from its previous await, is reused with its
 // stack and handler arrays; a nil into, or one still holding a frame, is not.
 func (v *Vm) saveCurrentFrame(into *SavedFrame, started bool) *SavedFrame {
-	// Copy the frame's stack segment out of the VM stack and truncate the stack.
+	// Pop the frame and pick the record to park it in.
 	f := v.recycleFrame()
 	saved := into
 	if saved == nil || saved.Frame != nil {
 		saved = &SavedFrame{}
 	}
-	saved.Stack = append(saved.Stack[:0], v.Stack[f.Base:]...)
+
+	// Copy the frame's stack segment out of the VM stack and truncate the
+	// stack. Appending to the field over itself, rather than to a reslice
+	// of it, updates only its length while the array has room, so a reused
+	// record stores no pointer and pays no garbage collector write barrier.
+	saved.Stack = saved.Stack[:0]
+	saved.Stack = append(saved.Stack, v.Stack[f.Base:]...)
 	v.Stack = v.Stack[:f.Base]
 
 	// Detach exception handlers belonging to this frame.
@@ -382,7 +388,11 @@ func (v *Vm) execCoroOp(f *Frame, op *Op, resumable bool) execStatus {
 		}
 		isBase := f.IsBase
 		result := v.coroutineResult(coIdx)
-		v.Coroutines[coIdx].Saved = v.saveCurrentFrame(v.Coroutines[coIdx].Saved, true)
+		// The record is usually the one passed in; storing it again would
+		// pay a write barrier for nothing.
+		if saved := v.saveCurrentFrame(v.Coroutines[coIdx].Saved, true); saved != v.Coroutines[coIdx].Saved {
+			v.Coroutines[coIdx].Saved = saved
+		}
 		if r := v.reactionSlot(p); r != nil {
 			r.Kind, r.Coroutine = ReactionAwait, coIdx
 		}

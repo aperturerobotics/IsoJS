@@ -1387,11 +1387,15 @@ func (v *Vm) defineLiteral(id Id, key Atom, val *Value) {
 		// Write the property straight into a reserved slot, as pushLiteral
 		// leaves one per named field, while the list is short enough to need
 		// no index; otherwise append through PushNew.
+		// Reslicing the field over itself and clearing acc only when set
+		// store no pointer, so the write pays no garbage collector barrier.
 		if l := obj.Props.List; n < cap(l) && n < propIndexMin && obj.Props.index == nil {
-			l = l[:n+1]
-			p := &l[n]
-			p.Value, p.Key, p.Flags, p.acc = *val, key, PropDefault, nil
-			obj.Props.List = l
+			obj.Props.List = obj.Props.List[:n+1]
+			p := &obj.Props.List[n]
+			p.Value, p.Key, p.Flags = *val, key, PropDefault
+			if p.acc != nil {
+				p.acc = nil
+			}
 		} else {
 			obj.Props.PushNew(key, *val, PropDefault)
 		}

@@ -12,15 +12,35 @@ type Heap struct {
 	Shape uint32
 	// shapes is the transition tree of shared shapes; see addShape.
 	shapes []shapeNode
-	// propSlab is the unused rest of the block literalProps carves property
-	// lists from.
-	propSlab []Prop
-	// itemSlab is the unused rest of the block literalItems carves array
-	// element lists from.
-	itemSlab []Value
-	// nativeSlab is the unused rest of the block newNative carves native
-	// function payloads from.
-	nativeSlab []NativeData
+	// propSlab is the block literalProps carves property lists from.
+	propSlab slab[Prop]
+	// itemSlab is the block literalItems carves array element lists from.
+	itemSlab slab[Value]
+	// nativeSlab is the block newNative carves native function payloads from.
+	nativeSlab slab[NativeData]
+}
+
+// slab is a block that short lists are carved from in order, and the
+// position of its unused rest. Keeping the position as an integer, rather
+// than reslicing the block past each carve, means carving stores no pointer
+// into the heap until a new block is needed, and so pays no garbage
+// collector write barrier.
+type slab[T any] struct {
+	block []T
+	next  int
+}
+
+// carve returns an empty list with room for n entries from the block,
+// opening a new block of propSlabLen entries when the rest is short. n must
+// be at most propSlabLen. The list's capacity ends at n, so an append past it
+// reallocates rather than writing into the next list.
+func (s *slab[T]) carve(n int) []T {
+	if len(s.block)-s.next < n {
+		s.block, s.next = make([]T, propSlabLen), 0
+	}
+	at := s.next
+	s.next += n
+	return s.block[at : at : at+n]
 }
 
 // propSlabLen is how many entries one literalProps or literalItems block
@@ -47,12 +67,7 @@ func (h *Heap) literalProps(n int) []Prop {
 	if n > propSlabLen/4 {
 		return make([]Prop, 0, n)
 	}
-	if len(h.propSlab) < n {
-		h.propSlab = make([]Prop, propSlabLen)
-	}
-	list := h.propSlab[:0:n]
-	h.propSlab = h.propSlab[n:]
-	return list
+	return h.propSlab.carve(n)
 }
 
 // literalItems returns an empty element list with room for n elements,
@@ -64,12 +79,7 @@ func (h *Heap) literalItems(n int) []Value {
 	if n > propSlabLen/4 {
 		return make([]Value, 0, n)
 	}
-	if len(h.itemSlab) < n {
-		h.itemSlab = make([]Value, propSlabLen)
-	}
-	list := h.itemSlab[:0:n]
-	h.itemSlab = h.itemSlab[n:]
-	return list
+	return h.itemSlab.carve(n)
 }
 
 // newNative returns a zeroed NativeData carved from a shared block, so the
@@ -77,12 +87,7 @@ func (h *Heap) literalItems(n int) []Value {
 // The pinned memory reasoning of literalProps applies: a block lives while
 // any function carved from it does.
 func (h *Heap) newNative() *NativeData {
-	if len(h.nativeSlab) == 0 {
-		h.nativeSlab = make([]NativeData, propSlabLen)
-	}
-	nd := &h.nativeSlab[0]
-	h.nativeSlab = h.nativeSlab[1:]
-	return nd
+	return &h.nativeSlab.carve(1)[:1][0]
 }
 
 // Shape numbers below uniqueShapes are shared: each indexes its node in
@@ -195,7 +200,7 @@ func (h *Heap) Get(id Id) *Obj { return h.objs.At(int(id)) }
 // Reset replaces the heap's objects with objs, keeping Shape.
 func (h *Heap) Reset(objs []Obj) {
 	h.objs.Reset()
-	h.propSlab, h.itemSlab = nil, nil
+	h.propSlab, h.itemSlab = slab[Prop]{}, slab[Value]{}
 	for i := range objs {
 		h.objs.Push(objs[i])
 	}
