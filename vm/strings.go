@@ -297,7 +297,7 @@ func (st *Strings) push(e StrEntry) StrID {
 		slot.Text = e.Text
 	}
 	slot.Left, slot.Right, slot.ByteLen = e.Left, e.Right, e.ByteLen
-	slot.IsRope, slot.Builder = e.IsRope, e.Builder
+	slot.IsRope, slot.Builder, slot.ascii, slot.units = e.IsRope, e.Builder, e.ascii, e.units
 	return StrID(i)
 }
 
@@ -313,17 +313,15 @@ func (st *Strings) unitInfo(id StrID) (n int, ascii bool) {
 	if int(id) >= st.bufs.Len() {
 		return 0, true
 	}
-	e := st.bufs.At(int(id))
-	if e.units != 0 {
-		return int(e.units - 1), e.ascii
-	}
 
 	// Every non-ASCII unit takes at least two bytes, so equal counts mean
-	// ASCII.
-	s := st.Get(id)
-	n = UnitLen(s)
-	e.units, e.ascii = uint32(n)+1, n == len(s)
-	return n, e.ascii
+	// ASCII; a rope flattens first.
+	e := st.bufs.At(int(id))
+	if e.units == 0 && e.IsRope {
+		st.Get(id)
+	}
+	u, _ := measured(e)
+	return int(u), e.ascii
 }
 
 // UnitCount returns the UTF-16 length of id's text, measured once.
@@ -398,7 +396,32 @@ func (st *Strings) ConcatPair(a, b StrID) StrID {
 	if !ea.IsRope && !eb.IsRope && total <= 32 {
 		return st.allocPaired(pairMarks(ea.Text + eb.Text))
 	}
-	return st.push(StrEntry{Left: a, Right: b, ByteLen: total, IsRope: true})
+	e := StrEntry{Left: a, Right: b, ByteLen: total, IsRope: true}
+
+	// Carry the operands' form to the rope, so reading its length does not
+	// flatten it: UTF-16 lengths add, even where pairMarks joins a lone high
+	// and low surrogate into a pair. A flat operand is measured here, once
+	// per entry; an unmeasured rope operand leaves the rope unmeasured
+	// rather than flatten it.
+	if ua, oka := measured(ea); oka {
+		if ub, okb := measured(eb); okb {
+			e.units, e.ascii = ua+ub+1, ea.ascii && eb.ascii
+		}
+	}
+	return st.push(e)
+}
+
+// measured returns e's UTF-16 length, measuring a flat entry's text on
+// first use; a rope reports false until something has measured it.
+func measured(e *StrEntry) (uint32, bool) {
+	if e.units == 0 {
+		if e.IsRope {
+			return 0, false
+		}
+		n := UnitLen(e.Text)
+		e.units, e.ascii = uint32(n)+1, n == len(e.Text)
+	}
+	return e.units - 1, true
 }
 
 // Get returns the text of string buffer id, lazily flattening ropes once.

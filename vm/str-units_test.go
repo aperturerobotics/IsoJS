@@ -48,3 +48,60 @@ func TestStringUnitInfoMatchesDecode(t *testing.T) {
 		t.Fatalf("StrEntry is %d bytes, want 40", size)
 	}
 }
+
+// TestRopeCarriesUnitInfo builds random concatenation trees over pieces of
+// ASCII, other BMP text, pairs and lone surrogates, some measured first and
+// some not, so lone halves meet at joins, and checks that a rope carrying a
+// length reports the length and ASCII form a fresh decode of its flattened
+// text gives, and that carrying one never flattens an operand rope.
+func TestRopeCarriesUnitInfo(t *testing.T) {
+	v := NewDefault()
+	rng := rand.New(rand.NewPCG(15, 16))
+	pick := [][]uint16{{'a'}, {'Z', 'q'}, {0xE9}, {0x4E2D}, {0xD83D, 0xDE00}, {0xD83D}, {0xDE00}}
+	carriedRopes := 0
+	gen := func() StrID {
+		var us []uint16
+		for range 1 + rng.IntN(30) {
+			us = append(us, pick[rng.IntN(len(pick))]...)
+		}
+		return v.StringVal(StringFromUnits(us)).Str
+	}
+	for range 300 {
+		ids := []StrID{gen(), gen()}
+		for range 30 {
+			a, b := ids[rng.IntN(len(ids))], gen()
+			if rng.IntN(3) == 0 {
+				b = ids[rng.IntN(len(ids))]
+			}
+			if rng.IntN(2) == 0 {
+				a, b = b, a
+			}
+			if rng.IntN(4) == 0 {
+				v.Atoms.UnitCount(b)
+			}
+			ropeA := v.Atoms.bufs.At(int(a)).IsRope
+			id := v.Atoms.ConcatPair(a, b)
+			if ropeA && !v.Atoms.bufs.At(int(a)).IsRope {
+				t.Fatalf("concatenation flattened its left operand")
+			}
+			ids = append(ids, id)
+		}
+		for _, id := range ids {
+			e := v.Atoms.bufs.At(int(id))
+			carried, ascii, rope := e.units, e.ascii, e.IsRope
+			s := v.Atoms.Get(id)
+			want := len(UnitsOf(s))
+			if carried != 0 && (int(carried-1) != want || ascii != (want == len(s))) {
+				t.Fatalf("%q: carried length %d ascii %v, want %d", s, carried-1, ascii, want)
+			}
+			if carried != 0 && rope {
+				carriedRopes++
+			}
+		}
+	}
+
+	// Most joins are ropes over measured operands, so many carry a length.
+	if carriedRopes < 1000 {
+		t.Fatalf("%d ropes carried a length, want at least 1000", carriedRopes)
+	}
+}
