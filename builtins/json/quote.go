@@ -3,14 +3,62 @@ package json
 import (
 	"fmt"
 	"math"
-	"strings"
+	"slices"
+	"unsafe"
 
 	jsvm "github.com/aperturerobotics/isojs/vm"
 )
 
+// textBuf collects serialized text. A write that fits extends the slice by
+// reslicing it in place, which stores only its length: strings.Builder
+// assigns its buffer pointer on every write, a write barrier whenever the
+// collector is marking, and the VM heap keeps it marking for much of a
+// large serialization. Only growth stores the pointer. The zero textBuf is
+// empty; String shares the bytes, so nothing writes after it.
+type textBuf struct {
+	b []byte
+}
+
+// grow makes room for n more bytes.
+func (t *textBuf) grow(n int) { t.b = slices.Grow(t.b, n) }
+
+// WriteString appends s.
+func (t *textBuf) WriteString(s string) {
+	n := len(t.b)
+	if cap(t.b)-n < len(s) {
+		t.grow(len(s))
+	}
+	t.b = t.b[:n+len(s)]
+	copy(t.b[n:], s)
+}
+
+// Write appends p; it never fails, and satisfies io.Writer for fmt.
+func (t *textBuf) Write(p []byte) (int, error) {
+	t.WriteString(unsafe.String(unsafe.SliceData(p), len(p)))
+	return len(p), nil
+}
+
+// WriteByte appends c; it never fails.
+func (t *textBuf) WriteByte(c byte) error {
+	// Grow only when full, so a fitting write stores just the length.
+	n := len(t.b)
+	if n == cap(t.b) {
+		t.grow(1)
+	}
+	t.b = t.b[:n+1]
+	t.b[n] = c
+	return nil
+}
+
+// Len returns the number of bytes written.
+func (t *textBuf) Len() int { return len(t.b) }
+
+// String returns the text written, sharing its bytes.
+func (t *textBuf) String() string { return unsafe.String(unsafe.SliceData(t.b), len(t.b)) }
+
 // writeNumber writes a number's JSON form: null when not finite, otherwise
 // the JavaScript number text.
-func writeNumber(sb *strings.Builder, x float64) {
+func writeNumber(sb *textBuf, x float64) {
 	if math.IsNaN(x) || math.IsInf(x, 0) {
 		sb.WriteString("null")
 		return
@@ -22,7 +70,7 @@ func writeNumber(sb *strings.Builder, x float64) {
 // writeString appends s as a JSON string literal. A lone surrogate is
 // written as a lowercase \uXXXX escape, as JSON.stringify requires; the rest
 // of the text stays in VM encoding.
-func writeString(sb *strings.Builder, s string) {
+func writeString(sb *textBuf, s string) {
 	// Text without surrogate marks needs only the ordinary escapes.
 	sb.WriteByte('"')
 	if !jsvm.HasMark(s) {
@@ -56,7 +104,7 @@ var shortEscapes = map[byte]string{'"': `\"`, '\\': `\\`, '\b': `\b`, '\f': `\f`
 
 // writeText appends s with JSON escapes for quotes, backslashes and control
 // characters, without the surrounding quotes.
-func writeText(sb *strings.Builder, s string) {
+func writeText(sb *textBuf, s string) {
 	start := 0
 	for i := 0; i < len(s); i++ {
 		c := s[i]

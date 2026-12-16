@@ -46,7 +46,7 @@ type walker struct {
 	// opts are the call's options.
 	opts *options
 	// out collects the text.
-	out strings.Builder
+	out textBuf
 	// stack holds the arrays and objects being serialized, to find cycles.
 	stack []jsvm.Id
 	// general marks the general walk, which runs program code.
