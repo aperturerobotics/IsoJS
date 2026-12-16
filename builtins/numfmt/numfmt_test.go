@@ -2,6 +2,8 @@ package numfmt
 
 import (
 	"math"
+	"math/rand/v2"
+	"strings"
 	"testing"
 )
 
@@ -54,5 +56,36 @@ func TestToRadix(t *testing.T) {
 	}
 	if got := ToRadix(math.Ldexp(1, 60), 16); got != "1000000000000000" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+// TestToRadixIntegersMatchDigits formats integers below 2^53 in every radix,
+// signed and with a fraction, and checks the strconv integer part against
+// integerDigits spelled with digitChar.
+func TestToRadixIntegersMatchDigits(t *testing.T) {
+	rng := rand.New(rand.NewPCG(7, 8))
+	for i := range 4000 {
+		n := float64(rng.Uint64N(1 << 53))
+		if i%4 == 0 {
+			n = float64(i)
+		}
+		for radix := uint32(2); radix <= 36; radix++ {
+			var want []byte
+			for _, d := range integerDigits(n, radix) {
+				want = append(want, digitChar(d))
+			}
+			if got := ToRadix(n, radix); got != string(want) {
+				t.Fatalf("%v radix %d: got %q, want %q", n, radix, got, want)
+			}
+			if got := ToRadix(-n, radix); n != 0 && got != "-"+string(want) {
+				t.Fatalf("-%v radix %d: got %q", n, radix, got)
+			}
+			if n < 1<<40 {
+				got := ToRadix(n+0.5, radix)
+				if !strings.HasPrefix(got, string(want)+".") {
+					t.Fatalf("%v.5 radix %d: got %q", n, radix, got)
+				}
+			}
+		}
 	}
 }

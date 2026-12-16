@@ -401,17 +401,24 @@ func ToRadix(x float64, radix uint32) string {
 		}
 	}
 
-	// Assemble sign, integer digits, and optional fractional digits.
-	var b strings.Builder
+	// Assemble sign, integer digits, and optional fractional digits in a
+	// stack buffer, so the result string is the one allocation. An exact
+	// uint64 integer uses strconv, whose digits match digitChar.
+	var buf [80]byte
+	out := buf[:0]
 	if negative {
-		b.WriteByte('-')
+		out = append(out, '-')
 	}
-	for _, d := range integerDigits(integer, radix) {
-		b.WriteByte(digitChar(d))
+	if integer < maxSafeIntFloat {
+		out = strconv.AppendUint(out, uint64(integer), int(radix))
+	} else {
+		for _, d := range integerDigits(integer, radix) {
+			out = append(out, digitChar(d))
+		}
 	}
 	if len(frac) > 0 {
-		b.WriteByte('.')
-		b.Write(frac)
+		out = append(out, '.')
+		out = append(out, frac...)
 	}
-	return b.String()
+	return string(out)
 }
