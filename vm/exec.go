@@ -613,10 +613,7 @@ func (v *Vm) runTop() bool {
 }
 
 // enterRun adds a run's depth to the nested run counter and returns it with
-// whether the run may suspend; the caller subtracts it after runFrames. Run
-// and runTop share it rather than one calling the other, since Run is on
-// hot callback paths and a second call level cost closure_calls 10 percent
-// of its cycles.
+// whether the run may suspend; the caller subtracts it after runFrames.
 func (v *Vm) enterRun() (resumable bool, depth uint32) {
 	// Only a top-level resumable run can suspend at a loop back-edge.
 	resumable = v.ResumableRun && v.runDepth == 0
