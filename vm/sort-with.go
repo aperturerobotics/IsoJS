@@ -24,15 +24,16 @@ func (v *Vm) SortWith(vals []Value, cmp Value) error {
 		case 1:
 			w[0] = *left
 		}
-		res, err := run.Call(UndefVal())
-		if err != nil {
+		if err := run.Run(UndefVal()); err != nil {
 			return false, err
 		}
 
-		// Order by the result's sign, converting a non-number.
-		num := res.Num
-		if res.Kind != KindNum {
-			if num, err = v.ToNumber(res); err != nil {
+		// Order by the result's sign, read in the runner, converting a
+		// non-number.
+		num := run.Result.Num
+		if run.Result.Kind != KindNum {
+			var err error
+			if num, err = v.ToNumber(run.Result); err != nil {
 				return false, err
 			}
 		}
