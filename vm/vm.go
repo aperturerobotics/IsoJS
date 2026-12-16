@@ -565,7 +565,7 @@ func (v *Vm) stringLimit() {
 	if v.Fatal == nil {
 		v.Fatal = &FatalError{
 			Kind:    DiagnosticStringLimitExceeded,
-			Message: fmt.Sprintf("Execution reached its live string limit of %d (%d live strings).", MaxStrings, v.Atoms.Len()-v.Atoms.Freed),
+			Message: fmt.Sprintf("Execution reached its live string limit of %d (%d live strings).", MaxStrings, v.Atoms.Live()),
 		}
 		v.stopSoon()
 	}

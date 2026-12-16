@@ -155,7 +155,7 @@ func (v *Vm) deferToBackEdge() {
 // restartClocks starts the collection trigger afresh from the arenas'
 // current allocation clocks, for a restore that rebuilt the arenas.
 func (v *Vm) restartClocks() {
-	v.gc.objs, v.gc.strs = v.Heap.allocs, v.Atoms.allocs
+	v.gc.objs, v.gc.strs = v.Heap.clock(), v.Atoms.clock()
 	v.gc.nextObjs, v.gc.nextStrs = 0, 0
 }
 
@@ -179,10 +179,10 @@ func (v *Vm) CollectStats() (runs int, err error) {
 func (v *Vm) collectDue() {
 	// Start both clocks' gaps at the first check, then compare.
 	if v.gc.nextObjs == 0 {
-		v.gc.nextObjs = v.Heap.allocs + gcMinGap
-		v.gc.nextStrs = v.Atoms.allocs + gcMinGap
+		v.gc.nextObjs = v.Heap.clock() + gcMinGap
+		v.gc.nextStrs = v.Atoms.clock() + gcMinGap
 	}
-	if !v.gc.wanted && (v.Heap.allocs >= v.gc.nextObjs || v.Atoms.allocs >= v.gc.nextStrs) {
+	if !v.gc.wanted && (v.Heap.clock() >= v.gc.nextObjs || v.Atoms.clock() >= v.gc.nextStrs) {
 		v.requestCollect()
 	}
 }
@@ -214,7 +214,7 @@ func (v *Vm) safePoint() {
 	if v.nativeDepth+1 != v.gc.safe {
 		return
 	}
-	if v.gc.stress && v.Heap.allocs-v.gc.objs < v.gc.stressObjs && v.Atoms.allocs-v.gc.strs < v.gc.stressStrs && !v.heapOver() {
+	if v.gc.stress && v.Heap.clock()-v.gc.objs < v.gc.stressObjs && v.Atoms.clock()-v.gc.strs < v.gc.stressStrs && !v.heapOver() {
 		return
 	}
 	v.collect()
@@ -234,7 +234,7 @@ func (v *Vm) collect() {
 		return
 	}
 	v.gc.runs++
-	v.gc.objs, v.gc.strs = v.Heap.allocs, v.Atoms.allocs
+	v.gc.objs, v.gc.strs = v.Heap.clock(), v.Atoms.clock()
 	v.measureHeap(live.bytes)
 	if v.gc.ruin {
 		objs, strs := v.ruin(&live)
@@ -247,8 +247,8 @@ func (v *Vm) collect() {
 	objs, strs := v.sweep(&live)
 	v.gc.scratch.objBits, v.gc.scratch.strBits = live.objs, live.strs
 	v.gc.stressObjs, v.gc.stressStrs = stressGap(objs), stressGap(strs)
-	v.gc.nextObjs = v.Heap.allocs + collectGap(objs, MaxObjects)
-	v.gc.nextStrs = v.Atoms.allocs + collectGap(strs, MaxStrings)
+	v.gc.nextObjs = v.Heap.clock() + collectGap(objs, MaxObjects)
+	v.gc.nextStrs = v.Atoms.clock() + collectGap(strs, MaxStrings)
 }
 
 // measureHeap resets the heap meter's debt to the live bytes a mark
@@ -300,7 +300,8 @@ func stressGap(live int) uint64 {
 }
 
 // sweep clears every object and string slot live does not hold, rebuilds
-// both free lists from them, drops the string caches keyed by a cleared
+// both free lists from them, moves each arena's clock base by its list's
+// growth so the allocation clocks run on, drops the string caches keyed by a cleared
 // slot, and returns how many slots of each arena stay in use. A slot that
 // was already free is unreached too, so it is cleared again and relisted,
 // which keeps the lists free of duplicates without a mark of their own.
@@ -310,21 +311,24 @@ func (v *Vm) sweep(live *liveSet) (objs, strs int) {
 	// Objects, highest id first so the lowest is popped first.
 	h := &v.Heap
 	n := h.Len()
+	was := len(h.free)
 	h.free = slices.Grow(h.free[:0], n-liveCount(live.objs))
 	forDead(live.objs, n, func(i int) {
 		clearObj(h.objs.At(i))
 		h.free = append(h.free, Id(i))
 	})
+	h.clockBase += uint64(len(h.free) - was)
 
 	// Strings the same way.
 	st := &v.Atoms
 	ns := st.bufs.Len()
+	was = len(st.free)
 	st.free = slices.Grow(st.free[:0], ns-liveCount(live.strs))
 	forDead(live.strs, ns, func(i int) {
 		clearStr(st.bufs.At(i))
 		st.free = append(st.free, StrID(i))
 	})
-	st.Freed = len(st.free)
+	st.clockBase += uint64(len(st.free) - was)
 	v.dropStringCaches(live)
 	return n - len(h.free), ns - len(st.free)
 }

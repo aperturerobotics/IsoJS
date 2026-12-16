@@ -148,9 +148,6 @@ type Strings struct {
 	AtomStrs []StrID
 	// Interned maps interned text to its atom, leaving out the symbol atoms.
 	Interned map[string]Atom
-	// Freed is the number of buffers the last sweep released and push has
-	// not reused, which AtLimit subtracts from the buffer count.
-	Freed int
 	// textBlock is the byte block short concatenations carve their text
 	// from; see shortText.
 	textBlock []byte
@@ -171,12 +168,20 @@ type Strings struct {
 	extID  StrID
 	hasExt bool
 	// free holds the string slots the last sweep found unreached, cleared,
-	// lowest id last; Freed is its length.
+	// lowest id last.
 	free []StrID
-	// allocs counts the buffers push has handed out, the collector's
-	// allocation clock for strings.
-	allocs uint64
+	// clockBase is the sweeps' total growth of free, so clock counts every
+	// buffer push has handed out.
+	clockBase uint64
 }
+
+// Live returns how many string slots are in use: every slot but the free
+// ones.
+func (st *Strings) Live() int { return st.bufs.Len() - len(st.free) }
+
+// clock returns the buffers push has handed out, the collector's
+// allocation clock for strings, derived as Heap.clock is.
+func (st *Strings) clock() uint64 { return st.clockBase + uint64(st.Live()) }
 
 const (
 	// shortTextMax is the longest text shortText carves from a block.
@@ -309,14 +314,12 @@ func (st *Strings) push(e StrEntry) StrID {
 	// when e has text. Copying the whole entry in would send it through the
 	// runtime's bulk write barrier while the collector marks; this way a
 	// rope stores no pointer and a leaf stores one.
-	st.allocs++
 	var i int
 	var slot *StrEntry
 	if n := len(st.free); n > 0 {
 		// A swept slot is zero, like a pushed one.
 		i, slot = int(st.free[n-1]), st.bufs.At(int(st.free[n-1]))
 		st.free = st.free[:n-1]
-		st.Freed--
 	} else {
 		i, slot = st.bufs.PushZero()
 	}
@@ -619,7 +622,7 @@ func (st *Strings) ByteLen(id StrID) int {
 
 // AtLimit reports whether live string slots have reached limit.
 func (st *Strings) AtLimit(limit int) bool {
-	return st.bufs.Len()-st.Freed >= limit
+	return st.Live() >= limit
 }
 
 // ConcatTexts stores the concatenation of texts, which are stored strings'

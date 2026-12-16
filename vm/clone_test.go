@@ -67,7 +67,7 @@ func TestCloneSharesShapes(t *testing.T) {
 
 // TestCloneKeepsFreeLists checks that a clone of a template that has
 // collected gets the template's free slots: the heap's live count and the
-// string table's Freed both describe the clone's own free list, and the
+// string table's live count both describe the clone's own free list, and the
 // clone's next allocations reuse those slots.
 func TestCloneKeepsFreeLists(t *testing.T) {
 	// Drop objects and strings in a template, then collect them.
@@ -77,15 +77,15 @@ func TestCloneKeepsFreeLists(t *testing.T) {
 		tmpl.Atoms.Alloc(string(rune('a'+i%26)) + "garbage")
 	}
 	tmpl.collect()
-	if len(tmpl.Heap.free) == 0 || tmpl.Atoms.Freed == 0 {
-		t.Fatalf("template freed %d objects and %d strings, want both", len(tmpl.Heap.free), tmpl.Atoms.Freed)
+	if len(tmpl.Heap.free) == 0 || len(tmpl.Atoms.free) == 0 {
+		t.Fatalf("template freed %d objects and %d strings, want both", len(tmpl.Heap.free), len(tmpl.Atoms.free))
 	}
 
 	// The clone counts the same free slots and reuses one.
 	v := tmpl.Clone(RunHost{}, Limits{Collect: true})
-	if v.Heap.Live() != tmpl.Heap.Live() || v.Atoms.Freed != len(v.Atoms.free) {
-		t.Fatalf("clone: %d live objects against %d, Freed %d against %d free strings",
-			v.Heap.Live(), tmpl.Heap.Live(), v.Atoms.Freed, len(v.Atoms.free))
+	if v.Heap.Live() != tmpl.Heap.Live() || v.Atoms.Live() != tmpl.Atoms.Live() || v.Heap.clock() != tmpl.Heap.clock() {
+		t.Fatalf("clone: %d live objects against %d, %d live strings against %d, clock %d against %d",
+			v.Heap.Live(), tmpl.Heap.Live(), v.Atoms.Live(), tmpl.Atoms.Live(), v.Heap.clock(), tmpl.Heap.clock())
 	}
 	if id := v.NewObject(); int(id) >= tmpl.Heap.Len() {
 		t.Fatalf("clone's new object took slot %d past the template's %d", id, tmpl.Heap.Len())

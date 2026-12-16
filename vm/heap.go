@@ -27,10 +27,16 @@ type Heap struct {
 	// cleared, lowest id last so New reuses low slots first. Only a sweep
 	// adds to it, and each sweep rebuilds it whole.
 	free []Id
-	// allocs counts the objects New has handed out, the collector's
-	// allocation clock.
-	allocs uint64
+	// clockBase is the sweeps' total growth of free, so clock counts every
+	// object New has handed out.
+	clockBase uint64
 }
+
+// clock returns the objects New has handed out, the collector's
+// allocation clock. Between sweeps each New either pushes a slot or pops
+// a free one, raising Live by one, and the sweep moves clockBase by as
+// much as it grows free, so New pays no counter of its own.
+func (h *Heap) clock() uint64 { return h.clockBase + uint64(h.Live()) }
 
 // slab is a block that short lists are carved from in order, and the
 // position of its unused rest. Keeping the position as an integer, rather
@@ -67,7 +73,6 @@ const propSlabLen = 256
 func (h *Heap) New(proto Id, kind ObjKind) (Id, *Obj) {
 	// Reuse a swept slot, which the sweep left zero but for its prototype
 	// and the capacity of a small property list, or append a zero one.
-	h.allocs++
 	if n := len(h.free); n > 0 {
 		id := h.free[n-1]
 		h.free = h.free[:n-1]

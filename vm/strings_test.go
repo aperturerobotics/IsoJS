@@ -207,7 +207,7 @@ func TestStringsTable(t *testing.T) {
 	if st.AtLimit(st.Len()+1) || !st.AtLimit(st.Len()) {
 		t.Fatal("AtLimit must compare live slots with the limit")
 	}
-	st.Freed = 1
+	st.free = append(st.free, 0)
 	if st.AtLimit(st.Len()) {
 		t.Fatal("freed slots do not count toward the limit")
 	}

@@ -156,7 +156,7 @@ func TestCollectFreesAndReuses(t *testing.T) {
 	goneStr := v.Atoms.Alloc("gone")
 	v.Atoms.Alloc("gone too")
 	v.Globals = append(v.Globals, ObjValue(kept), StrValue(keptStr))
-	objs, strs := v.Heap.Live(), v.Atoms.Len()-v.Atoms.Freed
+	objs, strs := v.Heap.Live(), v.Atoms.Live()
 
 	// Collect, then check the counts and that the kept slots are intact.
 	v.collect()
@@ -166,7 +166,7 @@ func TestCollectFreesAndReuses(t *testing.T) {
 	if got := v.Heap.Live(); got != objs-2 {
 		t.Errorf("live objects after collect = %d, want %d", got, objs-2)
 	}
-	if got := v.Atoms.Len() - v.Atoms.Freed; got != strs-2 {
+	if got := v.Atoms.Live(); got != strs-2 {
 		t.Errorf("live strings after collect = %d, want %d", got, strs-2)
 	}
 	if got := v.Atoms.Get(keptStr); got != "kept" {
@@ -292,5 +292,39 @@ func TestRestoreRestartsCollectClocks(t *testing.T) {
 	v.collectDue()
 	if !v.gc.wanted {
 		t.Fatalf("no collection wanted after %d string allocations past the restore", gcMinGap)
+	}
+}
+
+// TestAllocClocksCountReuse checks that the derived allocation clocks
+// advance by one for each object and string handed out, whether pushed
+// or reused from a free list, and that a sweep leaves them where they
+// were.
+func TestAllocClocksCountReuse(t *testing.T) {
+	// Allocate garbage, then read the clocks across a collection.
+	v := New(RunHost{}, Limits{Collect: true}, NewStrings())
+	for i := range 50 {
+		v.NewObject()
+		v.Atoms.Alloc(string(rune('a'+i%26)) + "junk")
+	}
+	objs, strs := v.Heap.clock(), v.Atoms.clock()
+	v.collect()
+	if v.Heap.clock() != objs || v.Atoms.clock() != strs {
+		t.Fatalf("sweep moved the clocks from %d, %d to %d, %d", objs, strs, v.Heap.clock(), v.Atoms.clock())
+	}
+
+	// Reuse freed slots, then push past them; each counts once.
+	free := len(v.Heap.free)
+	if free == 0 || len(v.Atoms.free) == 0 {
+		t.Fatal("the collection freed nothing to reuse")
+	}
+	for i := range free + 3 {
+		v.NewObject()
+		v.Atoms.Alloc(string(rune('a'+i%26)) + "next")
+	}
+	if got := v.Heap.clock() - objs; got != uint64(free+3) {
+		t.Errorf("object clock advanced %d, want %d", got, free+3)
+	}
+	if got := v.Atoms.clock() - strs; got != uint64(free+3) {
+		t.Errorf("string clock advanced %d, want %d", got, free+3)
 	}
 }
