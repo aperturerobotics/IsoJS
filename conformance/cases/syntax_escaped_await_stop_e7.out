@@ -1,0 +1,1 @@
+!! syntax 1:20 SyntaxError: Label 'label' is already declared. Code must be plain JavaScript written as a program body.\n    at <program>:1:20\n\n> 1 | \u0061wait; label: label: ;\n    |                    ^

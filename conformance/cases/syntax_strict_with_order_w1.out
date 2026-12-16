@@ -1,0 +1,1 @@
+!! syntax 1:27 SyntaxError: Assigning to rvalue. Code must be plain JavaScript written as a program body.\n    at <program>:1:27\n\n> 1 | "use strict"; with (a) {} 1 = 2\n    |                           ^

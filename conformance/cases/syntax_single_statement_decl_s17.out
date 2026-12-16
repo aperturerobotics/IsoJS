@@ -1,0 +1,1 @@
+!! syntax 1:22 SyntaxError: Unterminated comment. Code must be plain JavaScript written as a program body.\n    at <program>:1:22\n\n> 1 | if (1) const x = 1 + /* open\n    |                      ^

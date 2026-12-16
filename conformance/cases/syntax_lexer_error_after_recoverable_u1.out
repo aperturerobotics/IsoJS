@@ -1,0 +1,1 @@
+!! syntax 1:1 SyntaxError: Invalid left-hand side in assignment. Code must be plain JavaScript written as a program body.\n    at <program>:1:1\n\n> 1 | [a] += /* open\n    | ^

@@ -1,0 +1,1 @@
+!! syntax 1:31 SyntaxError: Label 'label' is already declared. Code must be plain JavaScript written as a program body.\n    at <program>:1:31\n\n> 1 | "use strict"; with (a) label: label: ;\n    |                               ^

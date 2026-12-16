@@ -1,0 +1,2 @@
+// @flow
+new.target;

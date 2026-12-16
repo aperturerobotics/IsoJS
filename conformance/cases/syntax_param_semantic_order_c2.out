@@ -1,0 +1,1 @@
+!! syntax 1:35 SyntaxError: Unterminated comment. Code must be plain JavaScript written as a program body.\n    at <program>:1:35\n\n> 1 | function f(a, a) { "use strict" } /* open\n    |                                   ^

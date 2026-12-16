@@ -1,0 +1,1 @@
+!! syntax 1:18 SyntaxError: Shorthand property assignments are valid only in destructuring patterns. Code must be plain JavaScript written as a program body.\n    at <program>:1:18\n\n> 1 | let let = 1; ({a = 1});\n    |                  ^

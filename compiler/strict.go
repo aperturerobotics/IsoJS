@@ -54,8 +54,10 @@ func (p *parser) checkBinding(name string, at uint32, strict bool) {
 		p.fail(reservedWord(name), at)
 		return
 	}
+
+	// oxc's semantic pass refuses eval and arguments as it leaves the name.
 	if name == "eval" || name == "arguments" {
-		p.fail("Binding "+name+" in strict mode", at)
+		p.failSemanticLeave("Binding "+name+" in strict mode", at, at+uint32(len(name)))
 	}
 }
 
@@ -133,12 +135,14 @@ func simpleParams(params []FuncParam) bool {
 // mode is known. A "use strict" directive needs simple parameters. A name
 // may repeat only in a sloppy function's simple list, never an arrow's or a
 // method's (unique). Strict code binds no reserved word, eval or arguments.
-func (p *parser) checkParams(params []FuncParam, strict, useStrict, unique bool, at uint32) {
+// oxc's semantic pass reports the directive, which ends at strictEnd or is
+// absent at 0, as it leaves it and the repeat as it binds it, so a later
+// parse error comes first.
+func (p *parser) checkParams(params []FuncParam, strict bool, strictEnd uint32, unique bool, at uint32) {
 	// The directive needs a simple list.
 	simple := simpleParams(params)
-	if useStrict && !simple {
-		p.fail("Illegal 'use strict' directive in function with non-simple parameter list", at)
-		return
+	if strictEnd != 0 && !simple {
+		p.failSemanticLeave("Illegal 'use strict' directive in function with non-simple parameter list", at, strictEnd)
 	}
 
 	// Check each bound name and its repeats.
@@ -150,7 +154,7 @@ func (p *parser) checkParams(params []FuncParam, strict, useStrict, unique bool,
 	for _, id := range names {
 		p.checkBinding(id.Name, id.Sp.Start, strict)
 		if seen[id.Name] && (strict || unique || !simple) {
-			p.fail("Argument name clash", id.Sp.Start)
+			p.failSemantic("Argument name clash", id.Sp.Start)
 		}
 		if p.err != nil {
 			return
@@ -162,17 +166,21 @@ func (p *parser) checkParams(params []FuncParam, strict, useStrict, unique bool,
 // parseStmtList parses statements up to end. With prologue set, its
 // leading string literal statements are a directive prologue, and a
 // "use strict" directive among them makes the code strict from there on;
-// useStrict reports one. A legacy octal string before it is an error.
-func (p *parser) parseStmtList(end tokenKind, prologue bool) (body []Stmt, useStrict bool) {
+// strictEnd is the end of such a directive, or 0. A legacy octal string
+// before it is an error.
+func (p *parser) parseStmtList(end tokenKind, prologue bool) (body []Stmt, strictEnd uint32) {
 	p.legacySeen = false
 	for p.cur.kind != end && p.cur.kind != tokEOF && p.err == nil {
 		// Parse the statement, noting whether it may be a directive.
 		directive := prologue && p.cur.kind == tokString
-		p.usingBare = end == tokEOF
+		p.using = usingFree
+		if end == tokEOF {
+			p.using = usingScriptTop
+		}
 		p.topLevel = end == tokEOF
 		st := p.parseStmt()
 		if p.err != nil {
-			return nil, false
+			return nil, 0
 		}
 		if st != nil {
 			body = append(body, st)
@@ -197,13 +205,15 @@ func (p *parser) parseStmtList(end tokenKind, prologue bool) (body []Stmt, useSt
 		if raw != "'use strict'" && raw != `"use strict"` {
 			continue
 		}
-		useStrict = true
+		if strictEnd == 0 {
+			strictEnd = lit.Sp.End
+		}
 		p.strict = true
 		if p.legacySeen {
 			p.failLegacy(p.legacyTok)
 		}
 	}
-	return body, useStrict
+	return body, strictEnd
 }
 
 // funcCtx describes the function whose body parseFuncBody reads.
@@ -249,7 +259,7 @@ func (p *parser) parseFuncBody(fn funcCtx) *BlockStmt {
 		p.fail("Expected function body", fn.start)
 	}
 	open := p.expect(tokLBrace)
-	stmts, useStrict := p.parseStmtList(tokRBrace, true)
+	stmts, strictEnd := p.parseStmtList(tokRBrace, true)
 	closeTok := p.expect(tokRBrace)
 
 	// Leave the function's context, keeping the mode its body chose.
@@ -264,7 +274,7 @@ func (p *parser) parseFuncBody(fn funcCtx) *BlockStmt {
 	}
 
 	// Check what preceded the body against the function's mode.
-	p.checkParams(fn.params, strict, useStrict, fn.unique, fn.start)
+	p.checkParams(fn.params, strict, strictEnd, fn.unique, fn.start)
 	if fn.name != "" {
 		p.checkBinding(fn.name, fn.nameAt, strict)
 	}
@@ -280,12 +290,13 @@ func (p *parser) parseFuncBody(fn funcCtx) *BlockStmt {
 // body (allowFunc) in sloppy code only; a label inside an if or loop body
 // may not label one (labelFunc false).
 func (p *parser) parseSubStmt(allowFunc, labelFunc bool) Stmt {
-	// Reject a declaration that needs a block.
+	// Name the error for a declaration that needs a block. oxc parses the
+	// declaration and refuses it after, so an error inside it comes first.
 	at := p.cur.start
+	var refused *CompileError
 	switch {
 	case p.cur.kind == tokClass, p.cur.kind == tokConst:
-		p.fail("Unexpected token", at)
-		return nil
+		refused = parseErrorAt(unexpectedToken(p.lex.src, at), at)
 	case p.isContextual("let") && p.looksLikeLetDecl():
 		// Here let names a variable unless a binding follows on its line,
 		// and it never starts a statement before [.
@@ -319,12 +330,9 @@ func (p *parser) parseSubStmt(allowFunc, labelFunc bool) Stmt {
 		star := p.cur.start
 		p.restore(st)
 		if gen {
-			p.fail("Unexpected token", star)
-			return nil
-		}
-		if !allowFunc || p.strict {
-			p.fail("Unexpected token", at)
-			return nil
+			refused = parseErrorAt(unexpectedToken(p.lex.src, star), star)
+		} else if !allowFunc || p.strict {
+			refused = parseErrorAt(unexpectedToken(p.lex.src, at), at)
 		}
 	case p.isContextual("async"):
 		st := p.save()
@@ -332,13 +340,25 @@ func (p *parser) parseSubStmt(allowFunc, labelFunc bool) Stmt {
 		fn := p.cur.kind == tokFunction && !p.cur.lineBefore
 		p.restore(st)
 		if fn {
-			p.fail("Async functions can only be declared at the top level or inside a block", at)
-			return nil
+			refused = parseErrorAt("Async functions can only be declared at the top level or inside a block", at)
 		}
 	}
 
-	// A label's body inherits whether a function may stand there.
+	// Parse the statement; a label's body inherits whether a function may
+	// stand there.
 	p.labelFunc = labelFunc
-	p.usingBare = true
-	return p.parseStmt()
+	p.using = usingNested
+	st := p.parseStmt()
+	if refused != nil {
+		p.refuseAfter(refused)
+	}
+	return st
+}
+
+// refuseAfter records err, which oxc's parser records after the construct
+// it refuses, unless the parse already stopped inside it.
+func (p *parser) refuseAfter(err *CompileError) {
+	if p.err == nil || (p.err == p.lexErr && p.lexFate == lexUnfailed) {
+		p.recoverAt(err)
+	}
 }

@@ -1,0 +1,1 @@
+!! syntax 2:28 SyntaxError: Duplicate constructor in the same class. Code must be plain JavaScript written as a program body.\n    at <program>:2:28\n\n  1 | // @flow\n> 2 | class A { constructor() {} constructor() {} }\n    |                            ^

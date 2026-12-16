@@ -1,0 +1,1 @@
+!! syntax 1:18 SyntaxError: Unterminated comment. Code must be plain JavaScript written as a program body.\n    at <program>:1:18\n\n> 1 | for (async of [] /* open\n    |                  ^

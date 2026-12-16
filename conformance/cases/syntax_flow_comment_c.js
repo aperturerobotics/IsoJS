@@ -1,0 +1,3 @@
+// note
+// @flow
+let x = ;

@@ -1,0 +1,1 @@
+!! syntax 1:22 SyntaxError: Assigning to rvalue. Code must be plain JavaScript written as a program body.\n    at <program>:1:22\n\n> 1 | async function f() { ([a]) = await /* open\n    |                      ^

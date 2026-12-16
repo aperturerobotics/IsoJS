@@ -1,0 +1,1 @@
+!! syntax 1:17 SyntaxError: Illegal 'use strict' directive in function with non-simple parameter list. Code must be plain JavaScript written as a program body.\n    at <program>:1:17\n\n> 1 | function g() {} function f(a = 1) { "use strict" }\n    |                 ^

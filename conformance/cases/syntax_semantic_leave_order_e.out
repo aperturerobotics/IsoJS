@@ -1,0 +1,1 @@
+!! syntax 1:1 SyntaxError: Unsyntactic break. Code must be plain JavaScript written as a program body.\n    at <program>:1:1\n\n> 1 | break; let let = 1;\n    | ^

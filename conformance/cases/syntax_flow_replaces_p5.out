@@ -1,0 +1,1 @@
+!! syntax 2:1 SyntaxError: Exports aren't available. Return the result instead.\n    at <program>:2:1\n\n  1 | // @flow\n> 2 | export {};\n    | ^

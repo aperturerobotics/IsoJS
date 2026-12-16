@@ -1,0 +1,1 @@
+!! syntax 1:15 SyntaxError: Argument name clash. Code must be plain JavaScript written as a program body.\n    at <program>:1:15\n\n> 1 | function f(a, a) { "use strict"; with (a) {} }\n    |               ^

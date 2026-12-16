@@ -66,15 +66,20 @@ func compileAs(source string, typescript bool, atoms *Strings, internal, syncMod
 	p := newParser(source, typescript, syncModule)
 	ast, err := p.parseProgram()
 	if err != nil {
-		return nil, p.awaitBindingFirst(err)
+		return nil, p.flowError(p.awaitBindingFirst(err))
 	}
 	if p.escAwait.seen {
 		if err := p.escapedAwaitOps(source, typescript); err != nil {
-			return nil, err
+			return nil, p.flowError(err)
 		}
 	}
 	if err := p.escapedAwaitLimit(); err != nil {
-		return nil, err
+		return nil, p.flowError(err)
+	}
+	if p.moduleCode {
+		if err := p.flowError(nil); err != nil {
+			return nil, err
+		}
 	}
 
 	// Refuse exports, then decorators, which psychoscript reads but does
@@ -99,20 +104,40 @@ func compileAs(source string, typescript bool, atoms *Strings, internal, syncMod
 	}
 
 	// Apply the early errors that depend on where a construct stands.
-	if err := checkEarly(ast, source, syncModule); err != nil {
-		return nil, err
+	// oxc's parser reports some of these, which come before its semantic
+	// errors. The parser found some semantic errors too; the earliest of
+	// them comes first.
+	parseErr, semErr := checkEarly(ast, source, syncModule)
+	if parseErr != nil {
+		return nil, p.flowError(p.awaitBindingFirst(parseErr))
+	}
+	if semErr != nil {
+		return nil, p.semanticFirst(semErr)
 	}
 
 	// Run semantic scope, capture, and constant-folding analysis.
+	// A repeated private name comes after the parser's semantic errors too.
 	sem, err := analyzeProgram(ast)
+	if err != nil && err == ast.PrivateDup && p.semanticErr != nil {
+		return nil, p.semanticErr
+	}
 	if err != nil {
-		return nil, err
+		return nil, p.semanticFirst(err)
 	}
 
 	// Emit bytecode for the program and all nested prototypes.
 	c := newBytecodeCompiler(source, sem, atoms, typescript, internal, syncModule)
+
+	// The compiler finds the jumps with no target, which oxc's semantic
+	// pass reports in source order with the parser's semantic errors.
 	if err := c.compileProgram(ast); err != nil {
-		return nil, err
+		if err.Kind != DiagnosticParseError && p.semanticErr != nil {
+			return nil, p.semanticErr
+		}
+		return nil, p.semanticFirst(err)
+	}
+	if p.semanticErr != nil {
+		return nil, p.semanticErr
 	}
 	return &Program{
 		Source:           source,
@@ -1265,8 +1290,11 @@ func (c *bytecodeCompiler) compileStmt(st Stmt) *CompileError {
 		c.emitAt(s.Sp.Start, Op{Code: OpThrowUnsupported, A: uint32(c.atom(syntaxUnsupported(s.Kind)))})
 		return nil
 	case *WithStmt:
+		// The statement throws when it runs. Its body, which never runs, is
+		// compiled for the jumps with no target that oxc's semantic pass
+		// reports there.
 		c.emitAt(s.Sp.Start, Op{Code: OpThrowUnsupported, A: uint32(c.atom(syntaxUnsupported("WithStatement")))})
-		return nil
+		return c.compileStmt(s.Body)
 	case *BlockStmt:
 		return c.compileBlock(s)
 	case *ExprStmt:

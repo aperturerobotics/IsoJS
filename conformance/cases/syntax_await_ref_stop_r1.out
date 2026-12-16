@@ -1,0 +1,1 @@
+!! syntax 1:31 SyntaxError: Unexpected token ';'. Code must be plain JavaScript written as a program body.\n    at <program>:1:31\n\n> 1 | async function f() { x = await; } /* open\n    |                               ^

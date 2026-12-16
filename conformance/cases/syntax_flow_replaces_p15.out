@@ -1,0 +1,1 @@
+!! syntax 2:23 SyntaxError: Invalid number. Code must be plain JavaScript written as a program body.\n    at <program>:2:23\n\n  1 | // @flow\n> 2 | "use strict"; let a = 07;\n    |                       ^

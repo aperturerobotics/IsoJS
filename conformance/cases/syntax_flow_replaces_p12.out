@@ -1,0 +1,1 @@
+!! syntax 1:29 SyntaxError: Unexpected token ';'. Code must be plain JavaScript written as a program body.\n    at <program>:1:29\n\n> 1 | let x = "// @flow"; let y = ;\n    |                             ^

@@ -1,0 +1,1 @@
+!! syntax 1:11 SyntaxError: Expected number in radix 2. Code must be plain JavaScript written as a program body.\n    at <program>:1:11\n\n> 1 | let x = 0b2; /* @flow */ let y = ;\n    |           ^

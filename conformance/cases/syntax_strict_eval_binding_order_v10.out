@@ -1,0 +1,1 @@
+!! syntax 1:17 SyntaxError: Assigning to eval in strict mode. Code must be plain JavaScript written as a program body.\n    at <program>:1:17\n\n> 1 | "use strict"; ({eval} = 1); let x; let x;\n    |                 ^

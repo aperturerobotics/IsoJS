@@ -1,0 +1,1 @@
+new RegExp(...) received "[\\d-a]", which is not a valid regular expression pattern (invalid range in character class for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.

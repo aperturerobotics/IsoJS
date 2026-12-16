@@ -1,0 +1,1 @@
+!! syntax 1:25 SyntaxError: 'super' keyword outside a method. Code must be plain JavaScript written as a program body.\n    at <program>:1:25\n\n> 1 | ({ m() { (function () { super(); }); } })\n    |                         ^

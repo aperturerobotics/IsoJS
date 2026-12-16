@@ -1,0 +1,1 @@
+!! syntax 1:24 SyntaxError: Binding eval in strict mode. Code must be plain JavaScript written as a program body.\n    at <program>:1:24\n\n> 1 | "use strict"; function eval() {}\n    |                        ^

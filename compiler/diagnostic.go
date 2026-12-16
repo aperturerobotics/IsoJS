@@ -44,7 +44,7 @@ func nextTokenStart(src string, at uint32) uint32 {
 		case strings.HasPrefix(src[i:], "/*"):
 			end := strings.Index(src[i+2:], "*/")
 			if end < 0 {
-				return uint32(len(src))
+				return uint32(i)
 			}
 			i += end + 4
 		default:

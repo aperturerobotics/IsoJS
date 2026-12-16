@@ -204,6 +204,10 @@ type lexer struct {
 	// line.
 	started bool
 	first   bool
+	// comment is the span of the earliest complete comment scanned, which
+	// commented reports; oxc names it for a Flow program.
+	comment   Span
+	commented bool
 }
 
 func newLexer(src string) *lexer {
@@ -301,6 +305,14 @@ func hexVal(b byte) int {
 	}
 }
 
+// noteComment records the comment from start to end when it is the
+// earliest scanned yet; a parser that backtracks scans a comment again.
+func (l *lexer) noteComment(start, end int) {
+	if !l.commented || uint32(start) < l.comment.Start {
+		l.comment, l.commented = Span{Start: uint32(start), End: uint32(end)}, true
+	}
+}
+
 // skipSpaceAndComments advances past whitespace and JS comments, returning whether a line terminator was crossed.
 func (l *lexer) skipSpaceAndComments() bool {
 	sawLine := false
@@ -320,6 +332,7 @@ func (l *lexer) skipSpaceAndComments() bool {
 		if ch == '/' && l.pos+1 < len(l.src) {
 			next := l.src[l.pos+1]
 			if next == '/' {
+				start := l.pos
 				l.pos += 2
 				for l.pos < len(l.src) {
 					r, sz := utf8.DecodeRuneInString(l.src[l.pos:])
@@ -328,6 +341,7 @@ func (l *lexer) skipSpaceAndComments() bool {
 					}
 					l.pos += sz
 				}
+				l.noteComment(start, l.pos)
 				continue
 			}
 			if next == '*' {
@@ -350,6 +364,7 @@ func (l *lexer) skipSpaceAndComments() bool {
 					l.fail("Unterminated comment", start)
 					return sawLine
 				}
+				l.noteComment(start, l.pos)
 				continue
 			}
 		}
@@ -1313,6 +1328,16 @@ func (l *lexer) scanPunct(start int, lineBefore bool) token {
 		// oxc refuses an HTML open comment only where it starts a line;
 		// elsewhere `<!--` reads as `<`, `!` and `--`.
 		if strings.HasPrefix(l.src[start:], "<!--") && (lineBefore || l.first) {
+			// oxc reads the rest of the line as a comment after the error.
+			end := start
+			for end < len(l.src) {
+				r, sz := utf8.DecodeRuneInString(l.src[end:])
+				if isLineTerm(r) {
+					break
+				}
+				end += sz
+			}
+			l.noteComment(start, end)
 			return l.fail("HTML comments are not allowed in modules", start)
 		}
 		if next == '=' {

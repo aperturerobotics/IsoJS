@@ -52,7 +52,17 @@ type earlyCtx struct {
 
 // earlyChecker walks a program for its early errors.
 type earlyChecker struct {
+	// err is the first error oxc reports in its semantic pass.
 	err *CompileError
+	// cover is the first shorthand property with a default outside a
+	// pattern, which oxc's parser records and reports after the parse.
+	cover *CompileError
+	// fatal is the first error about await that psychoscript's parse
+	// reports, ahead of every cover and semantic error: await read as the
+	// operator where it cannot be one, which stops oxc's parser, or await
+	// bound where it is the operator, which psychoscript reports at the
+	// binding when no parse succeeds. The walk stops there.
+	fatal *CompileError
 	// topAwait is one past the offset of the first await the top level
 	// binds where await is the operator, or 0. psychoscript parses such a
 	// program again with the binding renamed, and when that parse fails it
@@ -63,9 +73,10 @@ type earlyChecker struct {
 	src string
 }
 
-// checkEarly returns the first early error in prog, or nil. The top level
+// checkEarly returns the first early error in prog that oxc's parser
+// reports and the first its semantic pass reports, or nil. The top level
 // of a program, unless it is a synchronous module, is async.
-func checkEarly(prog *ProgramAST, src string, syncModule bool) *CompileError {
+func checkEarly(prog *ProgramAST, src string, syncModule bool) (parseErr, semErr *CompileError) {
 	// Walk the body from the top level's await context.
 	c := &earlyChecker{src: src}
 	top := earlyCtx{await: awaitTop}
@@ -73,7 +84,10 @@ func checkEarly(prog *ProgramAST, src string, syncModule bool) *CompileError {
 		top.await = awaitName
 	}
 	c.stmts(prog.Body, top)
-	return c.err
+	if c.fatal != nil {
+		return c.fatal, nil
+	}
+	return c.cover, c.err
 }
 
 // fail records the first error.
@@ -89,28 +103,45 @@ func (c *earlyChecker) failAwait(msg string, at uint32) {
 	if c.topAwait != 0 && c.topAwait-1 < at {
 		msg, at = awaitBindingMessage, c.topAwait-1
 	}
-	c.fail(msg, at)
+	if c.fatal == nil {
+		c.fatal = parseErrorAt(msg, at)
+	}
 }
 
-// awaitBindingFirst returns err, or the await binding error when the top
-// level bound await, where it is the operator, before err's offset:
-// psychoscript renames such bindings and parses again, and when that fails it
-// reports the first module error, which is the binding.
+// awaitBindingFirst returns err, or the error where oxc's module parse stops
+// for await before err's offset: a binding of await where it is the
+// operator, an await read as a name there, or an escaped await read as an
+// operand. psychoscript renames such bindings and parses again, and when
+// that fails it reports the first module error.
 func (p *parser) awaitBindingFirst(err *CompileError) *CompileError {
-	// A lexical error oxc recovers from comes before every parser error,
-	// even where the lookahead met it past the parser's failure.
-	if p.lex.recovered != nil {
-		return p.lex.recovered
+	// Find the first fatal stop, an await or escaped await read as a name.
+	stop, first := uint32(0), (*CompileError)(nil)
+	if at := p.escAwait.refAt; at != 0 {
+		stop, first = at, parseErrorAt(escapedKeywordMessage, at-1)
+	}
+	if at := p.awaitRef; at != 0 && (stop == 0 || at < stop) {
+		stop, first = at, parseErrorAt(unexpectedToken(p.lex.src, at-1), at-1)
 	}
 
-	// An escaped await read in an operand position is a module error too.
-	if at := p.escAwait.refAt; at != 0 && (err.Offset == nil || *err.Offset > at-1) && (p.topAwait == 0 || at < p.topAwait) {
-		return parseErrorAt(escapedKeywordMessage, at-1)
+	// A binding is a recoverable error at or before the stop, which a lexer
+	// error oxc met before the stop and did not take as the fatal one
+	// precedes.
+	fatal := stop
+	lexFirst := err == p.lexErr && p.lexFate != lexPopped && (stop == 0 || (err.Offset != nil && *err.Offset < stop-1))
+	if at := p.topAwait; at != 0 && !lexFirst && (stop == 0 || at <= stop) {
+		stop, first = at, parseErrorAt(awaitBindingMessage, at-1)
 	}
-	if p.topAwait == 0 || err.Offset == nil || *err.Offset <= p.topAwait-1 {
+
+	// A lexical error oxc recovers from comes before every parser error,
+	// even where the lookahead met it past the parser's failure, when the
+	// lexer reached it before the fatal stop.
+	if r := p.lex.recovered; r != nil && (fatal == 0 || r.Offset == nil || *r.Offset <= fatal-1) {
+		return r
+	}
+	if stop == 0 || (err.Offset != nil && *err.Offset <= stop-1) {
 		return err
 	}
-	return parseErrorAt(awaitBindingMessage, p.topAwait-1)
+	return first
 }
 
 // plainWord reports whether src spells word at at without escapes. The top
@@ -181,7 +212,7 @@ func (c *earlyChecker) stmts(list []Stmt, ctx earlyCtx) {
 
 // stmt checks one statement and the statements and expressions inside it.
 func (c *earlyChecker) stmt(st Stmt, ctx earlyCtx) {
-	if st == nil || c.err != nil {
+	if st == nil || c.fatal != nil {
 		return
 	}
 	switch s := st.(type) {
@@ -419,7 +450,9 @@ func (c *earlyChecker) object(o *ObjectExpr, ctx earlyCtx) {
 			c.awaitRef(id, ctx)
 		}
 		if a, ok := pr.Value.(*AssignExpr); ok && pr.Shorthand {
-			c.fail("Shorthand property assignments are valid only in destructuring patterns", c.after(a.Left.Span().End, '='))
+			if c.cover == nil {
+				c.cover = parseErrorAt("Shorthand property assignments are valid only in destructuring patterns", c.after(a.Left.Span().End, '='))
+			}
 			return
 		}
 		fn, isFn := pr.Value.(*FuncExpr)
@@ -445,7 +478,7 @@ func (c *earlyChecker) exprs(list []Expr, ctx earlyCtx) {
 
 // expr checks one expression and the expressions inside it.
 func (c *earlyChecker) expr(expr Expr, ctx earlyCtx) {
-	if expr == nil || c.err != nil {
+	if expr == nil || c.fatal != nil {
 		return
 	}
 	switch e := expr.(type) {

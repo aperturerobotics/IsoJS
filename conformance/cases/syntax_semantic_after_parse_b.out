@@ -1,0 +1,1 @@
+!! syntax 1:38 SyntaxError: Unexpected token ';'. Code must be plain JavaScript written as a program body.\n    at <program>:1:38\n\n> 1 | "use strict"; let a = "\07"; let b = ;\n    |                                      ^

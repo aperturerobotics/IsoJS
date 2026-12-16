@@ -20,12 +20,15 @@ type parser struct {
 	// binds where await is the operator, or 0. A parse error after it is
 	// reported there, as psychoscript reports its first module error.
 	topAwait uint32
+	// awaitRef is one past the offset of the token after the first await
+	// read as a name where await is the operator, or 0: oxc's parse fails
+	// at that token, so no later error is reached.
+	awaitRef uint32
 	// escAwait tracks the top level's escaped awaits; see escaped-await.go.
 	escAwait escAwaitState
-	// usingBare marks a statement position where a using declaration may
-	// not stand: the program's top level, a bare case clause or a single
-	// statement body. Each caller of parseStmt sets it.
-	usingBare bool
+	// using is where the next statement stands, which decides how a using
+	// declaration there is refused. Each caller of parseStmt sets it.
+	using usingPlace
 	// staticBlock marks a class static block's body, outside any function
 	// in it, where return is refused.
 	staticBlock bool
@@ -79,6 +82,23 @@ type parser struct {
 	// current directive prologue began, and legacyTok the first one.
 	legacySeen bool
 	legacyTok  token
+	// semanticErr is the first error the parser finds that oxc reports in
+	// its semantic pass: a strict mode legacy literal, a lexical binding
+	// named let or a using declaration at the script's top level. Every
+	// parse error comes first. semanticKey orders it against the semantic
+	// errors later passes find: oxc checks a node when it leaves it, so an
+	// error on a node is keyed by the node's end and comes after the
+	// errors inside it.
+	semanticErr *CompileError
+	semanticKey uint32
+	// lexErr is the lexer error p.err took, if it took one, and lexFate
+	// how oxc's parser fails after it.
+	lexErr  *CompileError
+	lexFate lexFate
+	// moduleCode records an import or export declaration outside the
+	// program body in JavaScript, which oxc reports as an error the
+	// reference accepts; it still makes a Flow program fail.
+	moduleCode bool
 	// labelFunc reports that a function declaration may be the body of a
 	// label the next statement starts; parseStmt resets it.
 	labelFunc bool
@@ -94,6 +114,9 @@ type parserState struct {
 	// recoverable is the parser's recoverable error, which a rewound
 	// parse drops.
 	recoverable *CompileError
+	lexFate     lexFate
+	topAwait    uint32
+	awaitRef    uint32
 	newTarget   bool
 	yield       bool
 }
@@ -111,7 +134,10 @@ func newParser(src string, typescript, syncModule bool) *parser {
 }
 
 func (p *parser) save() parserState {
-	return parserState{pos: p.lex.pos, cur: p.cur, err: p.err, recovered: p.lex.recovered, recoverable: p.recoverable, newTarget: p.newTarget, yield: p.yield}
+	return parserState{
+		pos: p.lex.pos, cur: p.cur, err: p.err, recovered: p.lex.recovered, recoverable: p.recoverable, lexFate: p.lexFate,
+		topAwait: p.topAwait, awaitRef: p.awaitRef, newTarget: p.newTarget, yield: p.yield,
+	}
 }
 
 func (p *parser) restore(st parserState) {
@@ -119,8 +145,12 @@ func (p *parser) restore(st parserState) {
 	p.lex.pos = st.pos
 	p.lex.err, p.lex.recovered = nil, st.recovered
 	p.cur = st.cur
+
+	// Drop the errors and notes the rewound tokens made.
 	p.err = st.err
 	p.recoverable = st.recoverable
+	p.lexFate = st.lexFate
+	p.topAwait, p.awaitRef = st.topAwait, st.awaitRef
 	p.newTarget = st.newTarget
 	p.yield = st.yield
 	p.definite = false
@@ -142,7 +172,7 @@ func (p *parser) advance() token {
 	p.prevEnd = prev.end
 	p.cur = p.lex.nextToken()
 	if p.lex.err != nil && p.err == nil {
-		p.err = p.lex.err
+		p.err, p.lexErr = p.lex.err, p.lex.err
 	}
 
 	// Strict code has no legacy octal literal.
@@ -159,22 +189,61 @@ func (p *parser) advance() token {
 }
 
 // failLegacy records the strict mode error for legacy token tok as acorn
-// words it: a legacy number is invalid; a string with \8 or \9 first has a
-// bad escape, placed as oxc labels it two past the quote; any other legacy
-// string is an octal literal at its first backslash.
+// words it, after any parse error: a legacy number is invalid, or a
+// decimal with a leading zero when it is not octal; a string
+// with \8 or \9 first has a bad escape, placed as oxc labels it two past
+// the quote; any other legacy string is an octal literal at its first
+// backslash.
 func (p *parser) failLegacy(tok token) {
 	switch {
+	case tok.kind != tokString && strings.ContainsAny(p.lex.src[tok.start:tok.end], "89.eE"):
+		p.failSemantic("Decimals with leading zeros are not allowed in strict mode", tok.start)
 	case tok.kind != tokString:
-		p.fail("Invalid number", tok.start)
+		p.failSemantic("Invalid number", tok.start)
 	case tok.legacyDigit:
-		p.fail("Bad character escape sequence", tok.start+2)
+		p.failSemantic("Bad character escape sequence", tok.start+2)
 	default:
 		at := tok.start
 		if i := strings.IndexByte(p.lex.src[tok.start:tok.end], '\\'); i >= 0 {
 			at += uint32(i)
 		}
-		p.fail("Octal literal in strict mode", at)
+		p.failSemantic("Octal literal in strict mode", at)
 	}
+}
+
+// letBindingMessage is the error for a let binding in a lexical
+// declaration that keyword starts: acorn's wording for let, oxc's for the
+// others.
+func letBindingMessage(keyword string) string {
+	if keyword == "let" {
+		return "let is disallowed as a lexically bound name"
+	}
+	return "`let` cannot be declared as a variable name inside of a `" + keyword + "` declaration"
+}
+
+// failSemantic records the first error oxc reports in its semantic pass,
+// at offset at; the parse goes on.
+func (p *parser) failSemantic(msg string, at uint32) {
+	p.failSemanticLeave(msg, at, at)
+}
+
+// failSemanticLeave records a semantic error, at offset at, on a node that
+// ends at end, which keys its order; the smallest key is kept, the first
+// of equal keys.
+func (p *parser) failSemanticLeave(msg string, at, end uint32) {
+	if p.semanticErr == nil || end < p.semanticKey {
+		p.semanticErr = parseErrorAt(msg, at)
+		p.semanticKey = end
+	}
+}
+
+// semanticFirst returns whichever of err, a semantic error a later pass
+// found, and the parser's semantic error oxc reports first.
+func (p *parser) semanticFirst(err *CompileError) *CompileError {
+	if p.semanticErr != nil && (err.Offset == nil || p.semanticKey < *err.Offset) {
+		return p.semanticErr
+	}
+	return err
 }
 
 // fail records the first parse error at byte offset at, naming the token a generic "Unexpected token" means.
@@ -184,6 +253,9 @@ func (p *parser) fail(msg string, at uint32) {
 			msg = unexpectedToken(p.lex.src, at)
 		}
 		p.err = parseErrorAt(msg, at)
+	}
+	if p.err == p.lexErr && p.lexFate == lexUnfailed {
+		p.lexFate = lexFailed
 	}
 }
 
@@ -387,7 +459,7 @@ func (p *parser) parseProgram() (*ProgramAST, *CompileError) {
 	// Parse top-level statements until EOF or first error.
 	start := p.cur.start
 	body, _ := p.parseStmtList(tokEOF, true)
-	if p.recoverable != nil && (p.err == nil || p.err != p.lex.err) {
+	if p.recoverable != nil && (p.err == nil || p.err != p.lexErr || p.lexFate == lexPopped) {
 		return nil, p.recoverable
 	}
 	if p.err != nil {
@@ -473,7 +545,7 @@ func (p *parser) parseStmt() Stmt {
 	case tokWith:
 		return p.parseWith()
 	case tokImport:
-		return p.parseImportStmt()
+		return p.parseImportStmt(top)
 	case tokExport:
 		return p.parseExportStmt(top)
 	}
@@ -485,9 +557,21 @@ func (p *parser) parseStmt() Stmt {
 
 	// Handle a using or await using declaration where one may stand.
 	if p.looksLikeUsingDecl(false) {
-		if p.usingBare {
-			p.fail("Using declaration cannot appear in the top level when source type is `script` or in the bare case statement", p.cur.start)
-			return nil
+		switch p.using {
+		case usingScriptTop:
+			// oxc's semantic pass refuses it as it leaves the declaration.
+			at := p.cur.start
+			d := p.parseVarDecl(false)
+			if d != nil {
+				p.failSemanticLeave(usingRefused, at, d.Span().End)
+			}
+			return d
+		case usingNested:
+			// oxc's parser refuses it after the declaration.
+			at := p.cur.start
+			d := p.parseVarDecl(false)
+			p.refuseAfter(parseErrorAt(usingRefused, at))
+			return d
 		}
 		return p.parseVarDecl(false)
 	}
@@ -590,7 +674,7 @@ func (p *parser) parseBlock() *BlockStmt {
 	open := p.expect(tokLBrace)
 	var body []Stmt
 	for p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
-		p.usingBare = false
+		p.using = usingFree
 		st := p.parseStmt()
 		if st != nil {
 			body = append(body, st)
@@ -600,7 +684,7 @@ func (p *parser) parseBlock() *BlockStmt {
 	return &BlockStmt{Sp: Span{Start: open.start, End: closeTok.end}, Body: body}
 }
 
-func (p *parser) parseImportStmt() Stmt {
+func (p *parser) parseImportStmt(top bool) Stmt {
 	// Handle import() expression vs unsupported import declarations.
 	start := p.cur.start
 	st := p.save()
@@ -614,6 +698,7 @@ func (p *parser) parseImportStmt() Stmt {
 		p.consumeSemi()
 		return &ExprStmt{Sp: expr.Span(), Expr: expr}
 	}
+	p.noteModuleCode(top)
 	if p.typescript && p.isContextual("type") {
 		p.skipToStmtEnd()
 		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
@@ -773,6 +858,7 @@ func (p *parser) importSpec(kind ImportSpecKind, imported string, at uint32) Imp
 func (p *parser) parseExportStmt(top bool) Stmt {
 	// Handle TypeScript 'export =' and type-only exports, otherwise reject runtime export.
 	start := p.cur.start
+	p.noteModuleCode(top)
 	p.next()
 	if p.typescript && p.cur.kind == tokAssign {
 		if p.inAmbient == 0 {
@@ -1582,6 +1668,7 @@ func (p *parser) parseVarDecl(inForHead bool) *VarDecl {
 	default:
 		kind = VarKindLet
 	}
+	keyword := p.lex.src[start:p.cur.end]
 	p.next()
 
 	// Parse the comma separated declarators, each with an optional type annotation and initializer.
@@ -1596,8 +1683,7 @@ func (p *parser) parseVarDecl(inForHead bool) *VarDecl {
 		if kind != VarKindVar {
 			for _, id := range patternBindings(pat, nil) {
 				if id.Name == "let" {
-					p.fail("let is disallowed as a lexically bound name", id.Sp.Start)
-					return nil
+					p.failSemantic(letBindingMessage(keyword), id.Sp.Start)
 				}
 			}
 		}
@@ -2193,6 +2279,12 @@ func (p *parser) parseClassMember() *ClassMember {
 			return nil
 		}
 		p.tsMembers = append(p.tsMembers, tm)
+
+		// The method's text starts after static and the TypeScript modifiers.
+		textAt := start
+		if isStatic || p.typescript {
+			textAt = methodTextStart(p.lex.src, start, keyAt)
+		}
 		return &ClassMember{
 			Sp:       Span{Start: start, End: body.Sp.End},
 			Kind:     kind,
@@ -2202,7 +2294,7 @@ func (p *parser) parseClassMember() *ClassMember {
 			Key:      keyExpr,
 			KeyName:  keyName,
 			Method: &FuncExpr{
-				Sp:        Span{Start: start, End: body.Sp.End},
+				Sp:        Span{Start: textAt, End: body.Sp.End},
 				Name:      keyName,
 				Params:    params,
 				Body:      body,
@@ -2565,16 +2657,11 @@ func (p *parser) parseReturn() *ReturnStmt {
 	return &ReturnStmt{Sp: Span{Start: tok.start, End: end}, Arg: arg}
 }
 
-// parseWith parses with (object) body, which strict code may not contain.
+// parseWith parses with (object) body, which strict code may not contain:
+// oxc's semantic pass reports that as it leaves the statement.
 func (p *parser) parseWith() Stmt {
-	// Strict code may not contain with at all.
-	tok := p.expect(tokWith)
-	if p.strict {
-		p.fail("'with' in strict mode", tok.start)
-		return nil
-	}
-
 	// Read the object and the body; the compiler refuses it at run time.
+	tok := p.expect(tokWith)
 	p.expect(tokLParen)
 	obj := p.parseExpr(true)
 	p.expect(tokRParen)
@@ -2584,6 +2671,11 @@ func (p *parser) parseWith() Stmt {
 	body := p.parseSubStmt(false, false)
 	if p.err != nil {
 		return nil
+	}
+
+	// Strict code refuses the statement once it is read.
+	if p.strict {
+		p.failSemanticLeave("'with' in strict mode", tok.start, body.Span().End)
 	}
 	return &WithStmt{Sp: Span{Start: tok.start, End: body.Span().End}, Object: obj, Body: body}
 }
@@ -2671,7 +2763,7 @@ func (p *parser) parseSwitch() *SwitchStmt {
 		}
 		var cons []Stmt
 		for p.cur.kind != tokCase && p.cur.kind != tokDefault && p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
-			p.usingBare = true
+			p.using = usingNested
 			st := p.parseStmt()
 			if st != nil {
 				cons = append(cons, st)
@@ -3110,7 +3202,7 @@ func (p *parser) tryParseArrow(allowIn bool) *ArrowExpr {
 		}
 		p.inFunc--
 		if p.err == nil {
-			p.checkParams(params, p.strict, false, true, start)
+			p.checkParams(params, p.strict, 0, true, start)
 		}
 	}
 	if p.err != nil {
@@ -3367,6 +3459,13 @@ func (p *parser) parseUnaryExpr() Expr {
 			return &AwaitExpr{Sp: Span{Start: start, End: arg.Span().End}, Arg: arg}
 		}
 	}
+	if p.isContextual("await") && !p.looksLikeAwaitExpr() && p.allowAwaitOp() && p.awaitRef == 0 {
+		st := p.save()
+		p.next()
+		at := p.cur.start
+		p.restore(st)
+		p.awaitRef = at + 1
+	}
 	if p.isContextual("await") && p.looksLikeAwaitExpr() {
 		if p.inFunc == 0 && p.syncModule {
 			off := start
@@ -3446,9 +3545,15 @@ func (p *parser) looksLikeAwaitExpr() bool {
 	st := p.save()
 	p.next()
 	k := p.cur.kind
+	lexEnd := k == tokEOF && p.lex.err != nil
 	p.restore(st)
 
 	// Classify it: a token that cannot begin an operand makes await a name.
+	// An end a lexer error makes is where oxc's module parse fails on the
+	// operand, taking the lexer's error as set_unexpected does.
+	if lexEnd {
+		return p.allowAwaitOp()
+	}
 	switch k {
 	case tokPlus, tokMinus, tokSlash, tokDivAssign:
 		return p.allowAwaitOp()
@@ -3774,10 +3879,17 @@ func (p *parser) parseCallArgs() ([]Expr, uint32) {
 // oxc's parser fails on that token itself and reports the lexer's error after
 // the parser errors before it, such as an await binding. After an operand or
 // inside a parenthesis or class body, oxc fails elsewhere or rewinds, and the
-// error stays first.
+// error stays first. A lexer error that ended the input, such as an
+// unterminated comment, is taken the same way.
 func (p *parser) takeUndetermined() {
-	if p.cur.kind == tokEOF && p.lex.recovered != nil && p.lex.recovered == p.lex.undetermined {
+	if p.cur.kind != tokEOF {
+		return
+	}
+	if p.lex.recovered != nil && p.lex.recovered == p.lex.undetermined {
 		p.lex.recovered = nil
+	}
+	if p.err != nil && p.err == p.lexErr && p.lexFate == lexUnfailed {
+		p.lexFate = lexPopped
 	}
 }
 
@@ -3935,7 +4047,7 @@ func (p *parser) parseRegExpLiteral() *RegExpLit {
 	start := p.cur.start
 	pat, flags, end, ok := p.lex.scanRegExp(int(start))
 	if !ok {
-		p.err = p.lex.err
+		p.err, p.lexErr = p.lex.err, p.lex.err
 		return nil
 	}
 
@@ -4036,7 +4148,7 @@ func (p *parser) parseTemplateLiteral() *TemplateExpr {
 		p.lex.pos = braceStart
 		cont := p.lex.scanTemplate(braceStart, false, false)
 		if p.lex.err != nil {
-			p.err = p.lex.err
+			p.err, p.lexErr = p.lex.err, p.lex.err
 			return nil
 		}
 		quasis = append(quasis, cont.text)

@@ -1,0 +1,1 @@
+!! syntax 1:22 SyntaxError: Using declaration cannot appear in the top level when source type is `script` or in the bare case statement. Code must be plain JavaScript written as a program body.\n    at <program>:1:22\n\n> 1 | switch (1) { case 1: using x = null; }\n    |                      ^

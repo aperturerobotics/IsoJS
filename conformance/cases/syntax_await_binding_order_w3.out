@@ -1,0 +1,1 @@
+!! syntax 1:26 SyntaxError: Cannot use 'await' as identifier inside an async function. Code must be plain JavaScript written as a program body.\n    at <program>:1:26\n\n> 1 | async function f() { let await; } break;\n    |                          ^

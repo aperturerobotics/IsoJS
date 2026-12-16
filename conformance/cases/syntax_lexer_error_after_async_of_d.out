@@ -1,0 +1,1 @@
+!! syntax 1:15 SyntaxError: Unexpected identifier 'of'. Code must be plain JavaScript written as a program body.\n    at <program>:1:15\n\n> 1 | for (let a, b of /* open\n    |               ^

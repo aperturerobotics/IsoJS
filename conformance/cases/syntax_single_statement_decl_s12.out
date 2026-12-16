@@ -1,0 +1,1 @@
+!! syntax 1:23 SyntaxError: Unterminated comment. Code must be plain JavaScript written as a program body.\n    at <program>:1:23\n\n> 1 | while (0) const x = 1 /* open\n    |                       ^

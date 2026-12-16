@@ -1,0 +1,1 @@
+!! syntax 1:15 SyntaxError: Decimals with leading zeros are not allowed in strict mode. Code must be plain JavaScript written as a program body.\n    at <program>:1:15\n\n> 1 | "use strict"; 09.5;\n    |               ^

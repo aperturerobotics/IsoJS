@@ -1,0 +1,1 @@
+!! syntax 1:4 SyntaxError: Using declaration cannot appear in the top level when source type is `script` or in the bare case statement. Code must be plain JavaScript written as a program body.\n    at <program>:1:4\n\n> 1 | l: using let = null;\n    |    ^

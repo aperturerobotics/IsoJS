@@ -1,0 +1,1 @@
+!! syntax 1:23 SyntaxError: Invalid number. Code must be plain JavaScript written as a program body.\n    at <program>:1:23\n\n> 1 | "use strict"; let a = 07; let a = 1;\n    |                       ^

@@ -367,3 +367,42 @@ compiler.rs 6285,6371-6372,6385,6394,6406,6436,6481,6517,6533 invariant super ou
 # escapes included, at least five bytes like the alias $awNN, and starts
 # with a or a backslash, never with the alias's $.
 compiler.rs 376 invariant rename_await_names' refusal of a span that is no await spelling
+# skip_method_modifiers' leading whitespace skip (compiler.rs 58-60) runs
+# only on its first round: every later round starts where the trailing
+# skip (85-87) stopped, on no whitespace. The first round starts at a
+# MethodDefinition's span start (compiler.rs 6150), which oxc sets at the
+# element's first token, a decorator, modifier or key, never whitespace.
+compiler.rs 59 invariant skip_method_modifiers' leading whitespace, a class element's span starts at a token
+# compile_as' bare fatal error (compiler.rs 204-209) runs only when every
+# diagnostic is one the reference accepts (690-694). oxc sets fatal_error
+# (oxc_parser lib.rs 716-737) only with a diagnostic of its own: the fatal
+# error, or, when that is dropped at the end of the input, the lexer's
+# errors; an overlong error; or the Flow error that replaces them. The
+# accepted import and export diagnostics are recoverable (oxc_parser
+# js/module.rs 456), so none of these is accepted and 199-203 returns first.
+compiler.rs 205-209 invariant compile_as' fatal error with no diagnostic, a fatal parse always leaves a refused diagnostic
+# unexpected_token's fallback (compiler.rs 655-657) runs when its offset
+# is no character boundary. Its only caller, parse_error (619), passes the
+# offset acorn_error chose: an oxc label start, a token or character
+# boundary, or one moved past whole characters by next_token (ASCII bytes,
+# U+00A0, a comment through its */), word_end (whole characters), a
+# label's end or the ASCII ( of an import call. An offset at or past the
+# end returns at 652 first.
+compiler.rs 656 invariant unexpected_token's offset is a character boundary
+# The first of digits branch of the separator remap (compiler.rs 831-834)
+# needs an oxc separator error whose offset follows no ASCII letter or
+# digit. oxc raises that error at one place per digit loop (oxc_parser
+# lexer/numeric.rs 63-80 and 161-185), on the _ the loop consumed after a
+# digit of the radix, so the byte before it is always a digit; a second _
+# takes the branch at 826.
+compiler.rs 831-834 invariant the separator error always follows a digit
+# after_dot's fallback (compiler.rs 1155) needs no . after at. Its callers
+# (925, 930) pass the label of oxc's error for a meta property other than
+# import.meta or new.target, which starts at the import or new of a member
+# access whose . follows, so the rest of the source always holds a dot.
+compiler.rs 1155 invariant after_dot's source always holds the meta property's dot
+# regex_start's fallback (compiler.rs 1183) needs no unescaped / before the
+# last / ahead of a regular expression's flag. The literal's opening / is
+# one, unless a backslash directly precedes it; the opening / follows a
+# token, whitespace or a comment, and none of those ends with a backslash.
+compiler.rs 1183 invariant a regular expression's opening slash never follows a backslash
