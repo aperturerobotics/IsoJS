@@ -1,0 +1,1 @@
+!! syntax 2:3 SyntaxError: Expected number in radix 16. Code must be plain JavaScript written as a program body.\n    at <program>:2:3\n\n  1 | // A hex prefix that ends the file.\n> 2 | 0x\n    |   ^
