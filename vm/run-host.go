@@ -27,6 +27,9 @@ type RunHost struct {
 	Tasks HostTasks
 	// OnNamespace is called when a namespace object is called as a function.
 	OnNamespace func(v *Vm, id Id, args []Value, callee Value) Res
+	// NamespaceKeys lists the keys under namespace reference id's path, for
+	// Object.keys, for-in and getOwnPropertyNames.
+	NamespaceKeys func(v *Vm, id Id) ([]string, error)
 }
 
 // HasReady reports whether any settled host tasks are ready to be polled.

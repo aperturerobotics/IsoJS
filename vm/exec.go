@@ -2111,9 +2111,13 @@ func (v *Vm) execObjOp(f *Frame, op *Op) execStatus {
 			v.push(val)
 		}
 	case OpDelElem:
-		// The key converts first, whatever the base.
+		// The key converts first, whatever the base; a namespace path takes
+		// only string names.
 		key := v.pop()
 		objVal := v.pop()
+		if key.Kind != KindStr && v.IsNamespace(objVal) {
+			return v.throwOp(v.namespaceKeyError(objVal.Obj))
+		}
 		a, errVal := v.propKey(key)
 		if errVal != nil {
 			return v.throwOp(*errVal)
@@ -2565,6 +2569,9 @@ func (v *Vm) propKey(val Value) (Atom, *Value) {
 // execGetElem reads an indexed element or computed property from objVal.
 func (v *Vm) execGetElem(objVal, key Value) execStatus {
 	// Nullish receivers throw; strings index by UTF-16 code unit.
+	if key.Kind != KindStr && v.IsNamespace(objVal) {
+		return v.throwOp(v.namespaceKeyError(objVal.Obj))
+	}
 	if objVal.Kind == KindUndef || objVal.Kind == KindNull {
 		return v.throwOp(v.nullishRead(objVal, v.keyMessage(key)))
 	}
@@ -2628,7 +2635,11 @@ func (v *Vm) execGetElem(objVal, key Value) execStatus {
 
 // execSetElem writes an indexed element or computed property on objVal.
 func (v *Vm) execSetElem(objVal, key, val Value) (Value, execStatus) {
-	// A primitive receiver cannot hold the write.
+	// A primitive receiver cannot hold the write; a namespace path takes
+	// only string names, as when it is read.
+	if key.Kind != KindStr && v.IsNamespace(objVal) {
+		return v.namespaceKeyError(objVal.Obj), execThrow
+	}
 	if objVal.Kind != KindObj {
 		a, thrown := v.propKey(key)
 		if thrown != nil {

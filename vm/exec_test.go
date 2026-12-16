@@ -1032,8 +1032,17 @@ func TestNamespaceCalls(t *testing.T) {
 	if got := mustOk(t, v, runProgram(v, p)); got.Num != 77 || len(gotArgs) != 2 || gotArgs[1].Num != 5 {
 		t.Fatalf("bytecode namespace call = %v, args %+v", got.Num, gotArgs)
 	}
-	if v.typeofStr(leaf) != "object" {
-		t.Fatal("namespaces are not functions to typeof")
+	// As in psychoscript, the root is an object and a path a function, and
+	// reading a path makes a new reference one level down.
+	if v.typeofStr(root) != "object" || v.typeofStr(leaf) != "function" {
+		t.Fatal("typeof namespace: root must be object, path function")
+	}
+	r := v.getProp(leaf.Obj, v.Atoms.Intern("deep"), leaf)
+	if r.IsErr || !v.IsNamespace(r.Value) || r.Value == v.getProp(leaf.Obj, v.Atoms.Intern("deep"), leaf).Value {
+		t.Fatal("reading a namespace path must make a new reference")
+	}
+	if name, keys := v.NsPathOf(r.Value.Obj); v.Atoms.Text(name) != "tools" || len(keys) != 2 {
+		t.Fatalf("path of tools.run.deep = %d keys", len(keys))
 	}
 }
 

@@ -78,6 +78,8 @@ func enumerableSource(v *jsvm.Vm, label string, val jsvm.Value) error {
 		return v.ThrowTypeError(label + " cannot convert undefined to an object.")
 	case isPromise(v, val):
 		return v.Throw(v.InvalidData(label + " received an un-awaited Promise; await it before inspecting the result."))
+	case v.IsNamespace(val):
+		return v.Throw(v.NamespaceNotData(label, val.Obj))
 	}
 	return nil
 }
@@ -121,6 +123,9 @@ func ownEntries(v *jsvm.Vm, val jsvm.Value) ([]jsvm.Atom, []jsvm.Value, error) {
 func liveKeys(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 	// An object lists its keys without reading any value.
 	x := jsvm.Arg(args, 0)
+	if v.IsNamespace(x) {
+		return namespaceNames(v, x.Obj)
+	}
 	if x.Kind == jsvm.KindObj && !isPromise(v, x) {
 		keys := v.OwnKeys(x.Obj)
 		out := make([]jsvm.Value, len(keys))
@@ -340,7 +345,7 @@ func liveIsExtensible(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (j
 // kind's prototype.
 func liveGetPrototypeOf(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 	x := jsvm.Arg(args, 0)
-	if x.Kind == jsvm.KindObj {
+	if x.Kind == jsvm.KindObj && !v.IsNamespace(x) {
 		return protoValue(v.Heap.Get(x.Obj).Proto), nil
 	}
 	if p := v.ProtoOf(x); p != jsvm.NoID {
@@ -568,6 +573,9 @@ func liveGetOwnPropertyNames(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm
 	if err := requireCoercible(v, x, "getOwnPropertyNames"); err != nil {
 		return jsvm.UndefValue(), err
 	}
+	if v.IsNamespace(x) {
+		return namespaceNames(v, x.Obj)
+	}
 	var out []jsvm.Value
 	for _, k := range ownPropertyKeys(v, x) {
 		if !v.IsSymbolKey(k) {
@@ -771,4 +779,14 @@ func liveProtoValueOf(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (j
 		return jsvm.UndefValue(), v.ThrowTypeError("Object.prototype.valueOf called on null or undefined.")
 	}
 	return this, nil
+}
+
+// namespaceNames is the names under namespace reference id, as Object.keys
+// and getOwnPropertyNames list them, or what listing them threw.
+func namespaceNames(v *jsvm.Vm, id jsvm.Id) (jsvm.Value, error) {
+	names, thrown := v.NamespaceNames(id)
+	if thrown != nil {
+		return jsvm.UndefValue(), v.Throw(*thrown)
+	}
+	return v.NewArray(names), nil
 }

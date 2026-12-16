@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use std::task::{Context, Poll};
 
 use psychoscript::{
-    Failure, HostError, HostFunction, HostString, HostValue, HttpBody, Namespace, Returned, StreamingResponse,
+    Failure, HostError, HostFunction, HostString, HostValue, HttpBody, Namespace, Resolved, Returned, StreamingResponse,
     TypedArray, TypedKind,
 };
 
@@ -90,7 +90,37 @@ pub fn global() -> HostValue {
                 async move { Ok(r) }
             })),
         ),
+        ("ns", HostValue::Namespace(namespace())),
     ])
+}
+
+/// namespace is `host.ns`: a lazy namespace whose `tools` lists and resolves functions, whose `bad` fails to list,
+/// and under which any other path lists nothing and resolves to a missing failure.
+fn namespace() -> Namespace {
+    let joined = |path: &[HostString]| path.iter().map(|k| k.to_string_lossy()).collect::<Vec<_>>().join(".");
+    Namespace::new(
+        move |path| match joined(path).as_str() {
+            "" => Ok(vec!["tools".into(), "bad".into(), "then".into()]),
+            "tools" => Ok(vec!["echo".into(), "later".into(), "thenable".into(), "gone".into()]),
+            "bad" => Err(HostValue::Failure(Failure::new("Denied", "no listing").suggestions(["tools"]))),
+            "then" => Err(HostValue::from("thrown text")),
+            _ => Ok(Vec::new()),
+        },
+        move |path| match joined(path).as_str() {
+            "tools.echo" => echo_fn().into(),
+            "then" => echo_fn().named("then").into(),
+            "tools.later" => HostFunction::new_async(|args: Vec<HostValue>, _| async move {
+                Ok(HostValue::Array(args.into_iter().map(Some).collect()))
+            })
+            .into(),
+            "tools.thenable" => {
+                HostFunction::new(|args: Vec<HostValue>, _: &_| args.into_iter().next().unwrap_or_default())
+                    .thenable()
+                    .into()
+            }
+            p => Resolved::Missing(Failure::missing(format!("no function at {p}")).suggestions(["tools.echo"])),
+        },
+    )
 }
 
 /// tagged is what a tag gets: its raw strings (null for none), then its arguments.

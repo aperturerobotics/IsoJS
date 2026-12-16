@@ -75,6 +75,9 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		if v.isPromise(src) {
 			return v.throwOp(v.notInspectable("Object spread"))
 		}
+		if v.IsNamespace(src) {
+			return v.throwOp(v.NamespaceNotData("Object spread", src.Obj))
+		}
 		if dst.Kind == KindObj {
 			if errVal, isErr := v.copyEnumerable(dst.Obj, src, nil); isErr {
 				return v.throwOp(errVal)
@@ -116,6 +119,15 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		src := v.pop()
 		if v.isPromise(src) {
 			return v.throwOp(v.notInspectable("for...in"))
+		}
+		if v.IsNamespace(src) {
+			names, errVal := v.NamespaceNames(src.Obj)
+			if errVal != nil {
+				return v.throwOp(*errVal)
+			}
+			v.Stack[at] = v.newListIter(names)
+			v.Stack[at+1] = UndefValue()
+			break
 		}
 		v.Stack[at] = v.newListIter(v.forInKeys(src))
 		v.Stack[at+1] = UndefValue()
@@ -273,6 +285,9 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		src := v.pop()
 		if v.isPromise(src) {
 			return v.throwOp(v.notInspectable("Object destructuring"))
+		}
+		if v.IsNamespace(src) {
+			return v.throwOp(v.NamespaceNotData("Object destructuring", src.Obj))
 		}
 		out := v.NewObject()
 		if errVal, isErr := v.copyEnumerable(out, src, excl); isErr {

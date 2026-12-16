@@ -827,7 +827,7 @@ func leafFromHost(b *HostBoundary, h *hostfunc.HostValue, label string, depth in
 	case hostfunc.HostFunctionMarker:
 		return vm.UndefValue(), &thrown{v.TypeError(label + " produced a function marker, which the program cannot hold.")}
 	case hostfunc.HostKindNamespace:
-		return vm.UndefValue(), &thrown{v.TypeError(label + " produced a namespace, which the program cannot hold.")}
+		return namespaceFromHost(b, h.NamespaceVal, label)
 	case hostfunc.HostKindFailure:
 		return failureValue(v, h.FailureVal), nil
 	case hostfunc.HostDate:

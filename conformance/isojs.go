@@ -1,8 +1,8 @@
 package conformance
 
 import (
-	"context"
 	"bytes"
+	"context"
 	"fmt"
 	"strings"
 	"time"

@@ -572,6 +572,9 @@ func (v *Vm) typeofStr(val Value) string {
 		if k == ObjClosure || k == ObjNative || k == ObjBound {
 			return "function"
 		}
+		if k == ObjNamespace && !v.Heap.Get(val.Obj).Ns().Root {
+			return "function"
+		}
 		return "object"
 	default:
 		return "undefined"

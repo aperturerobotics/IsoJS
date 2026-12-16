@@ -35,6 +35,8 @@ type HostBoundary struct {
 	installing bool
 	// promiseLike is the prototype of sync-thenable results, or NoID.
 	promiseLike vm.Id
+	// namespaces is each installed namespace, by its root reference's name.
+	namespaces map[vm.Atom]*hostfunc.Namespace
 
 	mu sync.Mutex
 	// woken is the launched calls that woke, in waking order; a call may be
@@ -125,6 +127,7 @@ type hostCall struct {
 // NewHostBoundary makes v's host boundary, launching calls with launch under
 // ctx, and takes over v's launch hook and host tasks.
 func NewHostBoundary(ctx context.Context, v *vm.Vm, launch Launcher) *HostBoundary {
+	// Make the boundary, then hook the VM's launches, tasks and namespaces.
 	b := &HostBoundary{
 		v:           v,
 		launch:      launch,
@@ -132,10 +135,17 @@ func NewHostBoundary(ctx context.Context, v *vm.Vm, launch Launcher) *HostBounda
 		queued:      map[vm.Id]*hostCall{},
 		hosted:      map[vm.Id]*hostfunc.HostFunction{},
 		promiseLike: vm.NoID,
+		namespaces:  map[vm.Atom]*hostfunc.Namespace{},
 		signal:      make(chan struct{}, 1),
 	}
 	v.Host.OnLaunch = func(*vm.Vm) { b.launchQueued() }
 	v.Host.Tasks = b
+	v.Host.OnNamespace = func(_ *vm.Vm, id vm.Id, args []vm.Value, _ vm.Value) vm.Res {
+		return callNamespace(b, id, args)
+	}
+	v.Host.NamespaceKeys = func(_ *vm.Vm, id vm.Id) ([]string, error) {
+		return namespaceKeys(b, id)
+	}
 	return b
 }
 

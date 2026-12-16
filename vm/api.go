@@ -370,6 +370,9 @@ func (v *Vm) IsCallable(val Value) bool {
 		return false
 	}
 	o := v.Obj(val.Obj)
+	if o != nil && o.Kind == ObjNamespace {
+		return !o.Ns().Root
+	}
 	return o != nil && (o.Kind == ObjClosure || o.Kind == ObjNative || o.Kind == ObjBound)
 }
 
@@ -583,7 +586,8 @@ func (v *Vm) isPromise(val Value) bool {
 func (v *Vm) ResolveWith(p Id, val Value) {
 	// A non-object fulfills the promise. An object cannot resolve to itself, and a
 	// failing then lookup rejects the promise.
-	if val.Kind != KindObj {
+	// A namespace reference is never a thenable: its then is a path.
+	if val.Kind != KindObj || v.IsNamespace(val) {
 		v.ResolvePromise(p, val)
 		return
 	}

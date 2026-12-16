@@ -570,9 +570,10 @@ func (v *Vm) NewArray(items []Value) Value {
 	return ObjValue(v.Alloc(obj))
 }
 
-// NsRef makes a new namespace reference value for path.
+// NsRef makes a new namespace reference value for path. It has no
+// prototype: every string key it is read at is a path under it.
 func (v *Vm) NsRef(path NsPath) Value {
-	obj := NewObj(v.Realm.FunctionProto, ObjNamespace)
+	obj := NewObj(NoID, ObjNamespace)
 	p := path
 	obj.SetNs(&p)
 	return ObjValue(v.Alloc(obj))
@@ -1130,6 +1131,9 @@ func arrayIndex(s string) (int, bool) {
 func (v *Vm) getProp(id Id, key Atom, receiver Value) Res {
 	for cur := id; cur != NoID && int(cur) < v.Heap.Len(); {
 		obj := v.Heap.Get(cur)
+		if obj.Kind == ObjNamespace {
+			return Ok(v.nsMember(cur, key))
+		}
 		if obj.Kind == ObjArray {
 			// A sparse array's length and far elements are own properties.
 			if key == v.Names.Length && obj.Flags&FlagSparse == 0 {
@@ -1190,6 +1194,9 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 	obj := v.Heap.Get(id)
 	if obj.Kind == ObjPromise && !v.hasProperty(id, key) {
 		return ErrRes(v.unawaited())
+	}
+	if obj.Kind == ObjNamespace {
+		return ErrRes(v.TypeError("Only data fields may be assigned."))
 	}
 	v.markContained(val)
 	flags := obj.Flags
@@ -1437,6 +1444,9 @@ func (v *Vm) setArrayLength(id Id, val Value) Res {
 func (v *Vm) deleteObjProp(id Id, key Atom) Res {
 	// A sealed or frozen object keeps all its properties.
 	obj := v.Heap.Get(id)
+	if obj.Kind == ObjNamespace {
+		return ErrRes(v.InvalidData("Only data fields may be deleted."))
+	}
 	fixed := obj.Flags&(FlagFrozen|FlagSealed) != 0
 
 	// An element of a typed array view, and an array's length, cannot be deleted. An array element

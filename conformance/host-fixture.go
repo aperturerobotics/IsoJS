@@ -108,7 +108,71 @@ func hostFixture() hostfunc.HostValue {
 		prop("laterTag", funcValue(hostfunc.NewAsyncHostFunction(func(_ context.Context, args []hostfunc.HostValue, call *hostfunc.Call) hostfunc.HostResult {
 			return hostfunc.OkResult(tagged(args, call))
 		}))),
+		prop("ns", hostfunc.HostValue{Kind: hostfunc.HostKindNamespace, NamespaceVal: fixtureNamespace()}),
 	)
+}
+
+// fixtureNamespace is host.ns: a lazy namespace whose tools lists and
+// resolves functions, whose bad fails to list, and under which any other
+// path lists nothing and resolves to a missing failure.
+func fixtureNamespace() *hostfunc.Namespace {
+	// Paths join with dots; names are host strings.
+	joined := func(path []hostfunc.HostString) string {
+		parts := make([]string, len(path))
+		for i, k := range path {
+			parts[i] = k.ToStringLossy()
+		}
+		return strings.Join(parts, ".")
+	}
+	names := func(names ...string) []hostfunc.HostString {
+		out := make([]hostfunc.HostString, len(names))
+		for i, n := range names {
+			out[i] = hostfunc.NewHostString(n)
+		}
+		return out
+	}
+
+	// List and resolve by the joined path.
+	keys := func(path []hostfunc.HostString) ([]hostfunc.HostString, *hostfunc.HostValue) {
+		switch joined(path) {
+		case "":
+			return names("tools", "bad", "then"), nil
+		case "tools":
+			return names("echo", "later", "thenable", "gone"), nil
+		case "bad":
+			e := hostfunc.HostValue{Kind: hostfunc.HostKindFailure, FailureVal: hostfunc.NewFailure("Denied", "no listing").WithSuggestions("tools")}
+			return nil, &e
+		case "then":
+			e := hostfunc.StringValue("thrown text")
+			return nil, &e
+		}
+		return nil, nil
+	}
+	resolve := func(path []hostfunc.HostString) hostfunc.Resolved {
+		fn := func(f *hostfunc.HostFunction) hostfunc.Resolved {
+			return hostfunc.Resolved{Kind: hostfunc.ResolvedFunction, Function: f}
+		}
+		switch p := joined(path); p {
+		case "tools.echo":
+			return fn(echoFn())
+		case "then":
+			return fn(echoFn().Named("then"))
+		case "tools.later":
+			return fn(hostfunc.NewAsyncHostFunction(func(_ context.Context, args []hostfunc.HostValue, _ *hostfunc.Call) hostfunc.HostResult {
+				return hostfunc.OkResult(arrayOf(args))
+			}))
+		case "tools.thenable":
+			return fn(hostfunc.NewHostFunction(func(args []hostfunc.HostValue, _ *hostfunc.Call) hostfunc.Returned {
+				if len(args) == 0 {
+					return hostfunc.ReturnValue(hostfunc.UndefinedValue())
+				}
+				return hostfunc.ReturnValue(args[0])
+			}).Thenable())
+		default:
+			return hostfunc.Resolved{Kind: hostfunc.ResolvedMissing, Missing: hostfunc.MissingFailure("no function at " + p).WithSuggestions("tools.echo")}
+		}
+	}
+	return hostfunc.NewNamespace(keys, resolve)
 }
 
 // funcValue is host function f as a value.

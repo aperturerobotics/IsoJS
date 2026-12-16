@@ -1,0 +1,311 @@
+[
+ [
+  "typeof",
+  [
+   "object",
+   "function",
+   "function",
+   "function"
+  ]
+ ],
+ [
+  "call",
+  [
+   1,
+   "a"
+  ]
+ ],
+ [
+  "call computed",
+  [
+   2
+  ]
+ ],
+ [
+  "call root",
+  "threw",
+  "TypeError",
+  "host.ns is not a function."
+ ],
+ [
+  "call missing",
+  "threw",
+  "Error",
+  "no function at tools.nope"
+ ],
+ [
+  "call deep",
+  "threw",
+  "Error",
+  "no function at x.y.z"
+ ],
+ [
+  "keys root",
+  [
+   "tools",
+   "bad",
+   "then"
+  ]
+ ],
+ [
+  "keys tools",
+  [
+   "echo",
+   "later",
+   "thenable",
+   "gone"
+  ]
+ ],
+ [
+  "keys leaf",
+  []
+ ],
+ [
+  "keys bad",
+  "threw",
+  "Error",
+  "no listing"
+ ],
+ [
+  "keys then",
+  "threw",
+  "String",
+  null
+ ],
+ [
+  "for in",
+  [
+   "echo",
+   "later",
+   "thenable",
+   "gone"
+  ]
+ ],
+ [
+  "for in bad",
+  "threw",
+  "Error",
+  "no listing"
+ ],
+ [
+  "then call",
+  [
+   5
+  ]
+ ],
+ [
+  "identity",
+  [
+   false,
+   false,
+   true
+  ]
+ ],
+ [
+  "number key",
+  "threw",
+  "TypeError",
+  "host.ns paths must use string property names."
+ ],
+ [
+  "symbol key",
+  "threw",
+  "TypeError",
+  "host.ns paths must use string property names."
+ ],
+ [
+  "assign",
+  "threw",
+  "TypeError",
+  "Only data fields may be assigned."
+ ],
+ [
+  "assign number",
+  "threw",
+  "TypeError",
+  "host.ns paths must use string property names."
+ ],
+ [
+  "assign elem",
+  "threw",
+  "TypeError",
+  "Only data fields may be assigned."
+ ],
+ [
+  "delete",
+  "threw",
+  "TypeError",
+  "Only data fields may be deleted."
+ ],
+ [
+  "in",
+  "threw",
+  "TypeError",
+  "Binary operators require data values."
+ ],
+ [
+  "instanceof",
+  "threw",
+  "TypeError",
+  "The right-hand side of 'instanceof' is not callable."
+ ],
+ [
+  "instanceof left",
+  false
+ ],
+ [
+  "instanceof fn",
+  false
+ ],
+ [
+  "String",
+  "[object Object]"
+ ],
+ [
+  "concat",
+  "threw",
+  "TypeError",
+  "Binary operators require data values."
+ ],
+ [
+  "template",
+  "[object Object]"
+ ],
+ [
+  "JSON",
+  "{}"
+ ],
+ [
+  "JSON nested",
+  "{}"
+ ],
+ [
+  "entries",
+  "threw",
+  "TypeError",
+  "Object.entries(...) cannot read host.ns: it is a namespace of host functions, not plain data. Use Object.keys(host.ns) for its names."
+ ],
+ [
+  "values",
+  "threw",
+  "TypeError",
+  "Object.values(...) cannot read host.ns: it is a namespace of host functions, not plain data. Use Object.keys(host.ns) for its names."
+ ],
+ [
+  "assign from",
+  "threw",
+  "TypeError",
+  "Object.assign(...) cannot read host.ns: it is a namespace of host functions, not plain data. Use Object.keys(host.ns) for its names."
+ ],
+ [
+  "spread",
+  "threw",
+  "TypeError",
+  "Object spread cannot read host.ns: it is a namespace of host functions, not plain data. Use Object.keys(host.ns) for its names."
+ ],
+ [
+  "array spread",
+  "threw",
+  "TypeError",
+  "Spread requires a synchronous iterable."
+ ],
+ [
+  "equal",
+  "threw",
+  "TypeError",
+  "Binary operators require data values."
+ ],
+ [
+  "number",
+  "threw",
+  "TypeError",
+  "Unary operators require data values."
+ ],
+ [
+  "call method",
+  "threw",
+  "Error",
+  "no function at tools.echo.call"
+ ],
+ [
+  "apply",
+  "threw",
+  "Error",
+  "no function at tools.echo.apply"
+ ],
+ [
+  "bind",
+  "threw",
+  "Error",
+  "no function at tools.echo.bind"
+ ],
+ [
+  "name",
+  [
+   null,
+   null
+  ]
+ ],
+ [
+  "proto",
+  "threw",
+  "TypeError",
+  "Object.getPrototypeOf cannot convert a namespace reference to an object."
+ ],
+ [
+  "to host",
+  "threw",
+  "TypeError",
+  "Argument 1 to host.show contains a namespace reference, which cannot be passed to the host."
+ ],
+ [
+  "to host takes",
+  "threw",
+  "TypeError",
+  "Argument 1 to host.takes contains a namespace reference, which cannot be passed to the host."
+ ],
+ [
+  "new",
+  "threw",
+  "TypeError",
+  "ns.tools.echo is not a constructor."
+ ],
+ [
+  "thenable",
+  "function"
+ ],
+ [
+  "optional",
+  [
+   7
+  ]
+ ],
+ [
+  "Array.isArray",
+  false
+ ],
+ [
+  "hasOwn",
+  "threw",
+  "TypeError",
+  "Object.hasOwn(...) cannot read host.ns: it is a namespace of host functions, not plain data. Use Object.keys(host.ns) for its names."
+ ],
+ [
+  "getOwnPropertyNames",
+  [
+   "tools",
+   "bad",
+   "then"
+  ]
+ ],
+ [
+  "keys len",
+  3
+ ]
+]
+[opaque reference] [opaque reference] [[opaque reference]]
+[1,2]
+{"b":2}
+Symbol is not callable; only Symbol.asyncIterator, Symbol.iterator, Symbol.toPrimitive and Symbol.toStringTag are available.
+object
+object true
