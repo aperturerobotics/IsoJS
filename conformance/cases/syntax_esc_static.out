@@ -1,0 +1,1 @@
+!! syntax 1:23 SyntaxError: Unexpected identifier 'x'. Code must be plain JavaScript written as a program body.\n    at <program>:1:23\n\n> 1 | class A { \u0073tatic x = 1 }\n    |                       ^

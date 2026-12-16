@@ -36,6 +36,15 @@ type parser struct {
 	// decoratorAt is the first decorator's offset in JavaScript, which
 	// psychoscript refuses only once the whole program parses.
 	decoratorAt *uint32
+	// exportAt is the first export's offset in the program body, which
+	// psychoscript refuses only once the whole program parses.
+	exportAt *uint32
+	// exportNames maps each name the program exports to its first offset;
+	// exportErr is the first repeated one, refused after the parse.
+	exportNames map[string]uint32
+	exportErr   *CompileError
+	// topLevel marks the next statement as one in the program body.
+	topLevel bool
 	// decoratorLHS marks the next left-hand side read as a decorator's,
 	// which takes no computed member.
 	decoratorLHS bool
@@ -86,7 +95,17 @@ func (p *parser) restore(st parserState) {
 	p.definite = false
 }
 
+// next consumes the current token as what it is. A keyword spelled with a
+// Unicode escape is refused, as oxc refuses it wherever it reads the keyword;
+// a position that reads any word as a name uses advance.
 func (p *parser) next() token {
+	if p.escapedKeyword() {
+		p.failEscapedKeyword()
+	}
+	return p.advance()
+}
+
+func (p *parser) advance() token {
 	// Advance to the next token and propagate any lexer error.
 	prev := p.cur
 	p.prevEnd = prev.end
@@ -222,6 +241,54 @@ func (p *parser) expect(k tokenKind) token {
 	return p.next()
 }
 
+// escapedKeyword reports whether the current token is a keyword spelled with
+// a Unicode escape. It may name a property; next refuses it anywhere else.
+func (p *parser) escapedKeyword() bool {
+	return p.cur.escaped && p.cur.kind >= tokBreak
+}
+
+// escapedWord reports whether the current token is word spelled with an escape.
+func (p *parser) escapedWord(word string) bool {
+	return p.cur.kind == tokIdent && p.cur.escaped && p.cur.text == word
+}
+
+// failEscapedKeyword refuses a keyword spelled with an escape where oxc
+// reads it as that keyword.
+func (p *parser) failEscapedKeyword() {
+	p.fail("Keywords cannot contain escape characters", p.cur.start)
+}
+
+// escapedKeywordKey refuses a shorthand property whose key is a keyword
+// spelled with an escape: it names a property but cannot stand alone, and
+// oxc names the token after it.
+func (p *parser) escapedKeywordKey(name string, key Span) bool {
+	if _, kw := keywords[name]; !kw || !strings.Contains(p.lex.src[key.Start:key.End], "\\") {
+		return false
+	}
+	p.fail(unexpectedToken(p.lex.src, p.cur.start), p.cur.start)
+	return true
+}
+
+// peekKind returns the kind of the token after the current one.
+func (p *parser) peekKind() tokenKind {
+	// Lex one token ahead without the keyword check, then rewind.
+	st := p.save()
+	p.advance()
+	k := p.cur.kind
+	p.restore(st)
+	return k
+}
+
+// contextualKeyword reports word where it can only be the keyword, refusing
+// it when spelled with an escape.
+func (p *parser) contextualKeyword(word string) bool {
+	if p.escapedWord(word) {
+		p.failEscapedKeyword()
+		return true
+	}
+	return p.isContextual(word)
+}
+
 func (p *parser) isContextual(word string) bool {
 	return p.cur.kind == tokIdent && !p.cur.escaped && p.cur.text == word
 }
@@ -268,6 +335,8 @@ func (p *parser) parseStmt() Stmt {
 	defer p.leave()
 	labelFunc := p.labelFunc
 	p.labelFunc = true
+	top := p.topLevel
+	p.topLevel = false
 
 	// Read decorators before a class or export in JS mode, refused once the
 	// program parses; TS mode reports them as unsupported syntax at once.
@@ -331,7 +400,7 @@ func (p *parser) parseStmt() Stmt {
 	case tokImport:
 		return p.parseImportStmt()
 	case tokExport:
-		return p.parseExportStmt()
+		return p.parseExportStmt(top)
 	}
 
 	// Handle contextual 'let' declaration.
@@ -399,9 +468,18 @@ func (p *parser) looksLikeLetDecl() bool {
 	// is inserted where the declaration continues.
 	st := p.save()
 	p.next()
-	k := p.cur.kind
+	next := p.cur
 	p.restore(st)
-	return k == tokIdent || k == tokLBrace || k == tokLBracket
+	switch {
+	case next.kind == tokIdent || next.kind == tokLBrace || next.kind == tokLBracket:
+		return true
+	case next.kind == tokIn || next.kind == tokInstanceOf:
+		return false
+	default:
+		// oxc reads let then a keyword on the same line as a declaration
+		// and refuses the keyword as its name.
+		return next.kind >= tokBreak && !next.lineBefore
+	}
 }
 
 // looksLikeUsingDecl reports whether a using declaration starts here:
@@ -484,13 +562,13 @@ func (p *parser) parseImportDecl(start uint32) Stmt {
 			decl.Specs = append(decl.Specs, p.importSpec(ImportSpecDefault, "", p.cur.start))
 			if p.cur.kind == tokComma {
 				p.next()
-			} else if !p.isContextual("from") {
+			} else if !p.contextualKeyword("from") {
 				p.fail("Unexpected token", p.cur.start)
 			}
 		}
 		if p.err == nil && p.cur.kind == tokStar {
 			at := p.next().start
-			if !p.isContextual("as") {
+			if !p.contextualKeyword("as") {
 				p.fail("Unexpected token", p.cur.start)
 				return nil
 			}
@@ -502,7 +580,7 @@ func (p *parser) parseImportDecl(start uint32) Stmt {
 		if p.err != nil {
 			return nil
 		}
-		if !p.isContextual("from") {
+		if !p.contextualKeyword("from") {
 			p.fail("Unexpected token", p.cur.start)
 			return nil
 		}
@@ -543,12 +621,12 @@ func (p *parser) parseNamedImports(specs []ImportSpec) []ImportSpec {
 		case name.kind == tokString:
 			p.next()
 		case name.kind == tokIdent || name.kind >= tokBreak:
-			p.next()
+			p.advance()
 		default:
 			p.fail("Unexpected token", at)
 			return nil
 		}
-		if p.isContextual("as") {
+		if p.contextualKeyword("as") {
 			p.next()
 			specs = append(specs, p.importSpec(ImportSpecNamed, name.text, at))
 		} else if name.kind == tokIdent {
@@ -573,7 +651,7 @@ func (p *parser) importSpec(kind ImportSpecKind, imported string, at uint32) Imp
 		Local: &IdentPattern{Sp: Span{Start: tok.start, End: tok.end}, Name: tok.text}}
 }
 
-func (p *parser) parseExportStmt() Stmt {
+func (p *parser) parseExportStmt(top bool) Stmt {
 	// Handle TypeScript 'export =' and type-only exports, otherwise reject runtime export.
 	start := p.cur.start
 	p.next()
@@ -592,13 +670,209 @@ func (p *parser) parseExportStmt() Stmt {
 	if p.inAmbient > 0 {
 		return p.parseStmt()
 	}
-	off := start
-	p.err = &CompileError{
-		Kind:    DiagnosticParseError,
-		Message: "SyntaxError: Exports aren't available. Return the result instead.",
-		Offset:  &off,
+
+	// psychoscript parses the whole program before it refuses an export
+	// in the program body, so read the export through and refuse it once
+	// the program parses. One nested deeper parses and fails when it runs.
+	kind := p.parseExportBody(top)
+	if p.err != nil {
+		return nil
 	}
-	return nil
+	if !top {
+		return &UnsupportedStmt{Sp: Span{Start: start, End: p.prevEnd}, Kind: kind}
+	}
+	if p.exportAt == nil {
+		at := start
+		p.exportAt = &at
+	}
+	return &EmptyStmt{Sp: Span{Start: start, End: p.prevEnd}, Erased: true}
+}
+
+// parseExportBody reads what follows export: a default export, a star or
+// named re-export, a local name list, or a declaration. It returns the
+// statement's ESTree kind. In the program body it keeps the exported names,
+// which may not repeat.
+func (p *parser) parseExportBody(top bool) string {
+	switch {
+	case p.cur.kind == tokDefault:
+		if top {
+			p.exported("default", p.cur.start)
+		}
+		p.next()
+		p.parseExportDefault()
+		return "ExportDefaultDeclaration"
+	case p.cur.kind == tokStar:
+		p.next()
+		if p.contextualKeyword("as") {
+			p.next()
+			p.exportName(top)
+		}
+		p.exportFrom(true)
+		return "ExportAllDeclaration"
+	case p.cur.kind == tokLBrace:
+		p.exportList(top)
+	case p.cur.kind == tokVar, p.cur.kind == tokConst, p.isContextual("let"):
+		decl := p.parseVarDecl(false)
+		if top && decl != nil {
+			for i := range decl.Decls {
+				p.exportPattern(decl.Decls[i].ID)
+			}
+		}
+	case p.cur.kind == tokFunction, p.isContextual("async") && p.peekKind() == tokFunction:
+		p.exportNamed(top, p.parseStmt())
+	case p.cur.kind == tokClass && (p.peekKind() == tokLBrace || p.peekKind() == tokExtends):
+		// oxc reads a class with no name here and leaves it to be refused.
+		p.parseClassExpr()
+	case p.cur.kind == tokClass:
+		p.exportNamed(top, p.parseStmt())
+	case p.isContextual("using"):
+		p.fail("Using declarations cannot be exported directly", p.cur.start)
+	default:
+		p.fail("Unexpected token", p.cur.start)
+	}
+	return "ExportNamedDeclaration"
+}
+
+// exportList reads a braced export list and its from clause. Without from,
+// each local name must be a binding: not a string or reserved word.
+func (p *parser) exportList(top bool) {
+	// Read each local name and its optional exported name, keeping the
+	// first that could only be re-exported.
+	p.next()
+	var bad *token
+	for p.err == nil && p.cur.kind != tokRBrace {
+		local := p.cur
+		if bad == nil && (local.kind == tokString || local.kind >= tokBreak) {
+			bad = &local
+		}
+		p.exportName(false)
+		if p.contextualKeyword("as") {
+			p.next()
+			p.exportName(top)
+		} else if top {
+			p.exported(local.text, local.start)
+		}
+		if p.cur.kind != tokComma {
+			break
+		}
+		p.next()
+	}
+	p.expect(tokRBrace)
+	if p.err == nil && bad != nil && !p.isContextual("from") && !p.escapedWord("from") {
+		what := "A reserved word"
+		if bad.kind == tokString {
+			what = "A string literal"
+		}
+		p.fail(what+" cannot be used as an exported binding without `from`", bad.start)
+		return
+	}
+	p.exportFrom(false)
+}
+
+// parseExportDefault reads a default export: a function or class, which
+// needs no name and ends without a semicolon, or an expression.
+func (p *parser) parseExportDefault() {
+	switch {
+	case p.cur.kind == tokFunction:
+		p.parseFuncExpr(false)
+	case p.isContextual("async") && p.peekKind() == tokFunction:
+		p.next()
+		p.parseFuncExpr(true)
+	case p.cur.kind == tokClass:
+		p.parseClassExpr()
+	default:
+		p.parseAssignExpr(true)
+		p.consumeSemi()
+	}
+}
+
+// exportName reads a name in an export list: a word or a string. With
+// record set it is an exported name of the program.
+func (p *parser) exportName(record bool) {
+	if p.cur.kind == tokString || p.cur.kind == tokIdent || p.cur.kind >= tokBreak {
+		tok := p.advance()
+		if record {
+			p.exported(tok.text, tok.start)
+		}
+		return
+	}
+	p.fail("Unexpected token", p.cur.start)
+}
+
+// exportNamed records the name an exported function or class declares.
+func (p *parser) exportNamed(top bool, st Stmt) {
+	// A failed parse may return a typed nil.
+	if !top || p.err != nil {
+		return
+	}
+	switch d := st.(type) {
+	case *FuncDecl:
+		p.exported(d.Name, d.NameSpan.Start)
+	case *ClassDecl:
+		p.exported(d.Name, d.NameSpan.Start)
+	}
+}
+
+// exportPattern records each name an exported declaration binds.
+func (p *parser) exportPattern(pat Pattern) {
+	switch x := pat.(type) {
+	case *IdentPattern:
+		p.exported(x.Name, x.Sp.Start)
+	case *ArrayPattern:
+		for i := range x.Elems {
+			p.exportPattern(x.Elems[i].Pattern)
+		}
+	case *ObjectPattern:
+		for i := range x.Props {
+			p.exportPattern(x.Props[i].Value)
+		}
+	}
+}
+
+// exported records an exported name of the program at at. oxc refuses a
+// repeated name once the program parses, at its first export.
+func (p *parser) exported(name string, at uint32) {
+	// Keep the first offset of each name; a repeat sets the deferred error.
+	if p.exportNames == nil {
+		p.exportNames = map[string]uint32{}
+	}
+	first, dup := p.exportNames[name]
+	if !dup {
+		p.exportNames[name] = at
+		return
+	}
+	if p.exportErr != nil {
+		return
+	}
+	msg := "Duplicated export '" + name + "'"
+	if name == "default" {
+		msg = "A module cannot have multiple default exports"
+	}
+	p.exportErr = parseErrorAt(msg, first)
+}
+
+// exportFrom reads a re-export's from clause, required after a star, and
+// the statement's end.
+func (p *parser) exportFrom(required bool) {
+	if p.err != nil {
+		return
+	}
+	if p.contextualKeyword("from") {
+		p.next()
+		if p.cur.kind != tokString {
+			p.fail("Unexpected token", p.cur.start)
+			return
+		}
+		p.next()
+		if p.cur.kind == tokWith && !p.cur.lineBefore {
+			p.next()
+			p.parseObjectLiteral()
+		}
+	} else if required {
+		p.fail("Unexpected token", p.cur.start)
+		return
+	}
+	p.consumeSemi()
 }
 
 // tryParseTSStmt handles TypeScript declarations that are erased or rejected.
@@ -1319,6 +1593,10 @@ func (p *parser) parseClassMember() *ClassMember {
 
 	// Consume leading TS/JS member modifiers.
 	for {
+		if p.escapedWord("static") && p.peekKind() == tokLBrace {
+			p.failEscapedKeyword()
+			return nil
+		}
 		if p.isContextual("static") {
 			st := p.save()
 			p.next()
@@ -1600,6 +1878,10 @@ func (p *parser) parseFor() Stmt {
 	start := p.cur.start
 	p.expect(tokFor)
 	isAwait := false
+	if p.escapedWord("await") {
+		p.failEscapedKeyword()
+		return nil
+	}
 	if p.isContextual("await") {
 		if !p.allowAwaitOp() {
 			if p.inFunc == 0 && p.syncModule {
@@ -1632,6 +1914,10 @@ func (p *parser) parseFor() Stmt {
 			return nil
 		}
 		// Detect for-in / for-of / for-await-of.
+		if p.escapedWord("of") {
+			p.failEscapedKeyword()
+			return nil
+		}
 		if p.cur.kind == tokIn || p.isContextual("of") {
 			isOf := p.isContextual("of")
 			p.checkForHead(initDecl, initExpr, isOf, isAwait)
@@ -1898,6 +2184,10 @@ func (p *parser) parsePattern() Pattern {
 	case tokLBrace:
 		return p.parseObjectPattern()
 	default:
+		if p.escapedKeyword() {
+			p.fail("Unexpected keyword '"+p.cur.text+"'", p.cur.start)
+			return nil
+		}
 		tok := p.expectIdentName()
 		p.checkBinding(tok.text, tok.start, p.strict)
 		return &IdentPattern{Sp: Span{Start: tok.start, End: tok.end}, Name: tok.text}
@@ -2001,6 +2291,9 @@ func (p *parser) parseObjectPattern() *ObjectPattern {
 				p.fail("Expected ':' in object pattern", p.cur.start)
 				return nil
 			}
+			if p.escapedKeywordKey(keyName, keyExpr.Span()) {
+				return nil
+			}
 			p.checkBinding(keyName, keyExpr.Span().Start, p.strict)
 			val = &IdentPattern{Sp: keyExpr.Span(), Name: keyName}
 			if p.cur.kind == tokAssign {
@@ -2078,7 +2371,7 @@ func (p *parser) parseAssignExpr(allowIn bool) Expr {
 	defer p.leave()
 
 	// Handle yield / yield* inside generators.
-	if p.inGen > 0 && p.isContextual("yield") {
+	if p.inGen > 0 && p.contextualKeyword("yield") {
 		return p.parseYieldExpr(allowIn)
 	}
 
@@ -2162,7 +2455,8 @@ func (p *parser) tryParseArrow(allowIn bool) *ArrowExpr {
 	st := p.save()
 	start := p.cur.start
 	isAsync := false
-	if p.isContextual("async") {
+	escAsync := p.escapedWord("async")
+	if p.isContextual("async") || escAsync {
 		p.next()
 		if p.cur.lineBefore {
 			p.restore(st)
@@ -2213,7 +2507,11 @@ func (p *parser) tryParseArrow(allowIn bool) *ArrowExpr {
 		return nil
 	}
 
-	// Commit to arrow function after seeing '=>'.
+	// Commit to arrow function after seeing '=>'; its async may not be escaped.
+	if escAsync {
+		p.fail("Keywords cannot contain escape characters", start)
+		return nil
+	}
 	p.expect(tokArrow)
 
 	// Parse the block or expression body; an expression body has no
@@ -2453,6 +2751,10 @@ func (p *parser) parseUnaryExpr() Expr {
 	}
 
 	// Parse await expression when allowed in current context, or reject top-level await in sync modules.
+	if p.escapedWord("await") && p.allowAwaitOp() {
+		p.failEscapedKeyword()
+		return nil
+	}
 	if p.isContextual("await") && p.looksLikeAwaitExpr() {
 		if p.inFunc == 0 && p.syncModule {
 			off := start
@@ -2709,6 +3011,10 @@ func (p *parser) parseNewExpr() Expr {
 			p.fail("The only valid meta property for new is 'new.target'", p.cur.start)
 			return nil
 		}
+		if p.escapedWord("target") {
+			p.failEscapedKeyword()
+			return nil
+		}
 		prop := p.expectPropName()
 		if prop.text != "target" {
 			p.fail("The only valid meta property for new is 'new.target'", prop.start)
@@ -2799,8 +3105,23 @@ func (p *parser) parseCallArgs() ([]Expr, uint32) {
 
 func (p *parser) parsePrimaryExpr() Expr {
 	// Parse literal, identifier, grouping, array, object, function, class, template, or regex.
+	// oxc names an escaped in or instanceof where a reference belongs.
+	if p.escapedKeyword() && (p.cur.kind == tokIn || p.cur.kind == tokInstanceOf) {
+		p.failEscapedKeyword()
+		return nil
+	}
 	switch p.cur.kind {
 	case tokIdent:
+		if p.escapedWord("async") {
+			st := p.save()
+			p.next()
+			isFunc := p.cur.kind == tokFunction && !p.cur.lineBefore
+			p.restore(st)
+			if isFunc {
+				p.failEscapedKeyword()
+				return nil
+			}
+		}
 		if p.isContextual("async") {
 			st := p.save()
 			p.next()
@@ -3186,8 +3507,12 @@ func (p *parser) parseObjectLiteral() *ObjectExpr {
 				p.fail("Expected ':' in object literal", p.cur.start)
 				return nil
 			}
-			p.checkIdentRef(keyName, keyExpr.Span().Start)
-			var val Expr = &IdentExpr{Sp: keyExpr.Span(), Name: keyName}
+			ks := keyExpr.Span()
+			if p.escapedKeywordKey(keyName, ks) {
+				return nil
+			}
+			p.checkIdentRef(keyName, ks.Start)
+			var val Expr = &IdentExpr{Sp: ks, Name: keyName}
 			if p.cur.kind == tokAssign {
 				p.next()
 				def := p.parseAssignExpr(true)
@@ -3327,7 +3652,7 @@ func (p *parser) failIdentExpected(at uint32) {
 func (p *parser) expectPropName() token {
 	// Consume an identifier or reserved keyword allowed as a property name.
 	if p.cur.kind == tokIdent || p.cur.kind >= tokBreak {
-		tok := p.next()
+		tok := p.advance()
 		if tok.text == "" {
 			tok.text = p.lex.src[tok.start:tok.end]
 		}

@@ -1,0 +1,1 @@
+!! syntax 1:26 SyntaxError: Keywords cannot contain escape characters. Code must be plain JavaScript written as a program body.\n    at <program>:1:26\n\n> 1 | async function f() { for \u0061wait (const x of []) {} }\n    |                          ^

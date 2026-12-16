@@ -1,0 +1,1 @@
+!! syntax 1:10 SyntaxError: Keywords cannot contain escape characters. Code must be plain JavaScript written as a program body.\n    at <program>:1:10\n\n> 1 | import * \u0061s x from "y"\n    |          ^

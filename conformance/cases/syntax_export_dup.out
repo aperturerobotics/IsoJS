@@ -1,0 +1,1 @@
+!! syntax 2:10 SyntaxError: Duplicated export 'a'. Code must be plain JavaScript written as a program body.\n    at <program>:2:10\n\n  1 | let a\n> 2 | export { a }\n    |          ^

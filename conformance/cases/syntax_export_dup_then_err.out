@@ -1,0 +1,1 @@
+!! syntax 3:9 SyntaxError: Unexpected token ')'. Code must be plain JavaScript written as a program body.\n    at <program>:3:9\n\n  2 | export { a, a }\n> 3 | let x = )\n    |         ^

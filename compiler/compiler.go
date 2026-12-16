@@ -59,7 +59,18 @@ func compileAs(source string, typescript bool, atoms *Strings, internal, syncMod
 		return nil, p.awaitBindingFirst(err)
 	}
 
-	// Refuse decorators, which psychoscript reads but does not run.
+	// Refuse exports, then decorators, which psychoscript reads but does
+	// not run.
+	if p.exportErr != nil {
+		return nil, p.exportErr
+	}
+	if p.exportAt != nil {
+		return nil, &CompileError{
+			Kind:    DiagnosticParseError,
+			Message: "SyntaxError: Exports aren't available. Return the result instead.",
+			Offset:  p.exportAt,
+		}
+	}
 	if p.decoratorAt != nil {
 		return nil, parseErrorAt("Unexpected character '@'", *p.decoratorAt)
 	}
@@ -1206,6 +1217,9 @@ func (c *bytecodeCompiler) compileStmt(st Stmt) *CompileError {
 		return nil
 	case *DebuggerStmt:
 		c.emitAt(s.Sp.Start, Op{Code: OpThrowUnsupported, A: uint32(c.atom(syntaxUnsupported("DebuggerStatement")))})
+		return nil
+	case *UnsupportedStmt:
+		c.emitAt(s.Sp.Start, Op{Code: OpThrowUnsupported, A: uint32(c.atom(syntaxUnsupported(s.Kind)))})
 		return nil
 	case *WithStmt:
 		c.emitAt(s.Sp.Start, Op{Code: OpThrowUnsupported, A: uint32(c.atom(syntaxUnsupported("WithStatement")))})

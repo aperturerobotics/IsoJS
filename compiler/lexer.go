@@ -528,11 +528,12 @@ func (l *lexer) scanIdent(start int, lineBefore bool) token {
 		l.pos += sz
 	}
 	text := b.String()
+
+	// An escaped keyword keeps its keyword kind and the escaped mark: it may
+	// still name a property, and the parser refuses it as a keyword.
 	kind := tokIdent
-	if !escaped {
-		if kw, ok := keywords[text]; ok {
-			kind = kw
-		}
+	if kw, ok := keywords[text]; ok {
+		kind = kw
 	}
 	return token{
 		kind:       kind,

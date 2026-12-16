@@ -1,0 +1,1 @@
+!! syntax 1:27 SyntaxError: Keywords cannot contain escape characters. Code must be plain JavaScript written as a program body.\n    at <program>:1:27\n\n> 1 | function f() { return new.t\u0061rget }\n    |                           ^

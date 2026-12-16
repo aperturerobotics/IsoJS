@@ -166,6 +166,7 @@ func (p *parser) parseStmtList(end tokenKind, prologue bool) (body []Stmt, useSt
 		// Parse the statement, noting whether it may be a directive.
 		directive := prologue && p.cur.kind == tokString
 		p.usingBare = end == tokEOF
+		p.topLevel = end == tokEOF
 		st := p.parseStmt()
 		if p.err != nil {
 			return nil, false

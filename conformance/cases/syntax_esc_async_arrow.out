@@ -1,0 +1,1 @@
+!! syntax 1:9 SyntaxError: Keywords cannot contain escape characters. Code must be plain JavaScript written as a program body.\n    at <program>:1:9\n\n> 1 | let f = \u0061sync () => 1\n    |         ^

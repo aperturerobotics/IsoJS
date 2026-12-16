@@ -1,0 +1,1 @@
+!! syntax 1:19 SyntaxError: Duplicated export 'b'. Code must be plain JavaScript written as a program body.\n    at <program>:1:19\n\n> 1 | export const [a, {b}] = [1, {}]\n    |                   ^

@@ -444,7 +444,7 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 	}
 	// Dispatch semantic analysis across statement kinds.
 	switch s := st.(type) {
-	case *EmptyStmt, *DebuggerStmt, *BreakStmt, *ContinueStmt, *ImportDecl:
+	case *EmptyStmt, *DebuggerStmt, *UnsupportedStmt, *BreakStmt, *ContinueStmt, *ImportDecl:
 		return
 	case *BlockStmt:
 		bScope := a.pushScope(scopeID, false)

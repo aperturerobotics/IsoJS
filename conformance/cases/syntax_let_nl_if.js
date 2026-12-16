@@ -1,0 +1,2 @@
+let
+if (1) console.log(2)

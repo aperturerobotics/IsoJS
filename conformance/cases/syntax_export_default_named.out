@@ -1,0 +1,1 @@
+!! syntax 2:15 SyntaxError: A module cannot have multiple default exports. Code must be plain JavaScript written as a program body.\n    at <program>:2:15\n\n  1 | let a\n> 2 | export { a as default }\n    |               ^

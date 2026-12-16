@@ -1,0 +1,1 @@
+!! syntax 1:1 SyntaxError: Exports aren't available. Return the result instead.\n    at <program>:1:1\n\n> 1 | export * from "x" with { type: "json" }\n    | ^

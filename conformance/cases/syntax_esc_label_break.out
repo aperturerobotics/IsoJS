@@ -1,0 +1,1 @@
+!! syntax 1:6 SyntaxError: Keywords cannot contain escape characters. Code must be plain JavaScript written as a program body.\n    at <program>:1:6\n\n> 1 | a: { br\u0065ak a }\n    |      ^

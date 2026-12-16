@@ -1,0 +1,1 @@
+!! syntax 2:1 SyntaxError: Exports aren't available. Return the result instead.\n    at <program>:2:1\n\n  1 | let a = 1\n> 2 | export { a as b, a as "c", a as default }\n    | ^
