@@ -1,0 +1,1 @@
+!! syntax 1:34 SyntaxError: The only valid meta property for new is 'new.target'. Code must be plain JavaScript written as a program body.\n    at <program>:1:34\n\n> 1 | function f() { return new./* c */foo }\n    |                                  ^

@@ -1,0 +1,1 @@
+!! syntax 2:12 SyntaxError: Bad character escape sequence. Code must be plain JavaScript written as a program body.\n    at <program>:2:12\n\n  1 | let await = 1\n> 2 | let x = "\x1"\n    |            ^

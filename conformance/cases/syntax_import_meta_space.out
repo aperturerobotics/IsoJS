@@ -1,0 +1,1 @@
+!! syntax 1:26 SyntaxError: The only valid meta property for import is 'import.meta'. Code must be plain JavaScript written as a program body.\n    at <program>:1:26\n\n> 1 | let a = import . /* x */ bar\n    |                          ^

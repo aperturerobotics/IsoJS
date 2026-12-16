@@ -1,0 +1,1 @@
+!! syntax 2:24 SyntaxError: Unterminated regular expression. Code must be plain JavaScript written as a program body.\n    at <program>:2:24\n\n  1 | let \u0061wait = 4\n> 2 | console.log(\u0061wait / 2)\n    |                        ^

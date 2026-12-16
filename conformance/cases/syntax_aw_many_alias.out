@@ -1,0 +1,1 @@
+!! syntax 101:10 SyntaxError: Cannot use 'await' as identifier inside an async function. Code must be plain JavaScript written as a program body.\n    at <program>:101:10\n\n  100 | let $aw99 = 99\n> 101 | function await() { return 1 }\n      |          ^

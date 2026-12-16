@@ -1,0 +1,1 @@
+!! syntax 2:26 SyntaxError: Unexpected token '}'. Code must be plain JavaScript written as a program body.\n    at <program>:2:26\n\n  1 | globalThis.await = 3\n> 2 | console.log({ \u0061wait }.await)\n    |                          ^

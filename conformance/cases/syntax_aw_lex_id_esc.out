@@ -1,0 +1,1 @@
+!! syntax 2:14 SyntaxError: Invalid Unicode escape sequence. Code must be plain JavaScript written as a program body.\n    at <program>:2:14\n\n  1 | let await = 1\n> 2 | let x = let \u00 = 1\n    |              ^

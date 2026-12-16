@@ -58,6 +58,11 @@ func compileAs(source string, typescript bool, atoms *Strings, internal, syncMod
 	if err != nil {
 		return nil, p.awaitBindingFirst(err)
 	}
+	if p.escAwait.seen {
+		if err := p.escapedAwaitOps(source, typescript); err != nil {
+			return nil, err
+		}
+	}
 
 	// Refuse exports, then decorators, which psychoscript reads but does
 	// not run.

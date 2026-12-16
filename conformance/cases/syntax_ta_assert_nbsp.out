@@ -1,0 +1,1 @@
+!! syntax 2:9 SyntaxError: Unexpected token '<'. Code must be plain JavaScript written as a program body.\n    at <program>:2:9\n\n  1 | let b = 1\n> 2 | let a = <T> b\n    |         ^

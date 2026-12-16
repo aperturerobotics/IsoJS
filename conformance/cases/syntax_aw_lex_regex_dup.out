@@ -1,0 +1,1 @@
+!! syntax 2:10 SyntaxError: Duplicate regular expression flag. Code must be plain JavaScript written as a program body.\n    at <program>:2:10\n\n  1 | let await = 1\n> 2 | let x = /a/gg\n    |          ^

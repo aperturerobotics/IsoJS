@@ -1,0 +1,1 @@
+!! syntax 1:23 SyntaxError: new.target is not supported.\n    at f (<program>:1:23)\n    at <program>:2:13

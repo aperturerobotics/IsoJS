@@ -18,6 +18,8 @@ type parser struct {
 	// binds where await is the operator, or 0. A parse error after it is
 	// reported there, as psychoscript reports its first module error.
 	topAwait uint32
+	// escAwait tracks the top level's escaped awaits; see escaped-await.go.
+	escAwait escAwaitState
 	// usingBare marks a statement position where a using declaration may
 	// not stand: the program's top level, a bare case clause or a single
 	// statement body. Each caller of parseStmt sets it.
@@ -65,9 +67,10 @@ type parser struct {
 }
 
 type parserState struct {
-	pos int
-	cur token
-	err *CompileError
+	pos       int
+	cur       token
+	err       *CompileError
+	recovered *CompileError
 }
 
 func newParser(src string, typescript, syncModule bool) *parser {
@@ -83,13 +86,13 @@ func newParser(src string, typescript, syncModule bool) *parser {
 }
 
 func (p *parser) save() parserState {
-	return parserState{pos: p.lex.pos, cur: p.cur, err: p.err}
+	return parserState{pos: p.lex.pos, cur: p.cur, err: p.err, recovered: p.lex.recovered}
 }
 
 func (p *parser) restore(st parserState) {
 	// Rewind lexer position and lookahead token to saved checkpoint.
 	p.lex.pos = st.pos
-	p.lex.err = nil
+	p.lex.err, p.lex.recovered = nil, st.recovered
 	p.cur = st.cur
 	p.err = st.err
 	p.definite = false
@@ -255,7 +258,7 @@ func (p *parser) escapedWord(word string) bool {
 // failEscapedKeyword refuses a keyword spelled with an escape where oxc
 // reads it as that keyword.
 func (p *parser) failEscapedKeyword() {
-	p.fail("Keywords cannot contain escape characters", p.cur.start)
+	p.fail(escapedKeywordMessage, p.cur.start)
 }
 
 // escapedKeywordKey refuses a shorthand property whose key is a keyword
@@ -439,6 +442,10 @@ func (p *parser) parseStmt() Stmt {
 		lbl := p.next()
 		if p.cur.kind == tokColon {
 			p.checkIdentRef(lbl.text, lbl.start)
+			if lbl.escaped && lbl.text == "await" && p.inFunc > 0 && p.allowAwaitOp() {
+				p.fail(escapedKeywordMessage, lbl.start)
+				return nil
+			}
 			p.next()
 			body := p.parseSubStmt(labelFunc, labelFunc)
 			if p.err != nil {
@@ -2751,9 +2758,21 @@ func (p *parser) parseUnaryExpr() Expr {
 	}
 
 	// Parse await expression when allowed in current context, or reject top-level await in sync modules.
+	// An escaped await is refused inside an async function. At the top
+	// level it is a name, unless escapedAwaitOp reads it as the operator.
 	if p.escapedWord("await") && p.allowAwaitOp() {
-		p.failEscapedKeyword()
-		return nil
+		if p.inFunc > 0 {
+			p.failEscapedKeyword()
+			return nil
+		}
+		if p.escapedAwaitOp(start) {
+			p.next()
+			arg := p.parseUnaryExpr()
+			if p.err != nil {
+				return nil
+			}
+			return &AwaitExpr{Sp: Span{Start: start, End: arg.Span().End}, Arg: arg}
+		}
 	}
 	if p.isContextual("await") && p.looksLikeAwaitExpr() {
 		if p.inFunc == 0 && p.syncModule {

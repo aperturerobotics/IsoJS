@@ -1,0 +1,1 @@
+!! syntax 1:24 SyntaxError: Cannot use 'await' as identifier inside an async function. Code must be plain JavaScript written as a program body.\n    at <program>:1:24\n\n> 1 | try { throw 1 } catch (await) { console.log(await) }\n    |                        ^

@@ -47,6 +47,9 @@ type earlyCtx struct {
 	method bool
 	// labels are the enclosing labels within the current function.
 	labels []string
+	// topParams marks the parameters of a non-async arrow at the top
+	// level, where psychoscript renames an escaped await to a name.
+	topParams bool
 }
 
 // earlyChecker walks a program for its early errors.
@@ -96,10 +99,27 @@ func (c *earlyChecker) failAwait(msg string, at uint32) {
 // psychoscript renames such bindings and parses again, and when that fails it
 // reports the first module error, which is the binding.
 func (p *parser) awaitBindingFirst(err *CompileError) *CompileError {
+	// A lexical error oxc recovers from comes before every parser error,
+	// even where the lookahead met it past the parser's failure.
+	if p.lex.recovered != nil {
+		return p.lex.recovered
+	}
+
+	// An escaped await read in an operand position is a module error too.
+	if at := p.escAwait.refAt; at != 0 && (err.Offset == nil || *err.Offset > at-1) && (p.topAwait == 0 || at < p.topAwait) {
+		return parseErrorAt(escapedKeywordMessage, at-1)
+	}
 	if p.topAwait == 0 || err.Offset == nil || *err.Offset <= p.topAwait-1 {
 		return err
 	}
 	return parseErrorAt(awaitBindingMessage, p.topAwait-1)
+}
+
+// plainWord reports whether src spells word at at without escapes. The top
+// level reads an escaped await as a name: psychoscript renames it, with
+// the plain ones that bind, before its module parse.
+func plainWord(src string, at uint32, word string) bool {
+	return strings.HasPrefix(src[min(int(at), len(src)):], word)
 }
 
 // awaitBindingMessage is the error for binding await where it is the operator.
@@ -122,6 +142,16 @@ func (c *earlyChecker) after(at uint32, b byte) uint32 {
 	return at
 }
 
+// awaitRef fails at a reference to await where await is the operator, as
+// acorn reads it and fails at the token it cannot take as an operand. An
+// escaped await is a name there, except as a shorthand property.
+func (c *earlyChecker) awaitRef(e *IdentExpr, ctx earlyCtx) {
+	if e.Name == "await" && ctx.await != awaitName {
+		at := nextTokenStart(c.src, e.Sp.End)
+		c.failAwait(unexpectedToken(c.src, at), at)
+	}
+}
+
 // fnCtx is the context inside a non-arrow function: new.target and
 // arguments are allowed, super only as a method allows it, await and yield
 // as its kind makes them, and no label crosses in.
@@ -136,7 +166,7 @@ func fnCtx(superProp, superCall, async, gen bool) earlyCtx {
 // binding fails when name may not be bound in ctx: await in an async
 // function, yield in a generator.
 func (c *earlyChecker) binding(name string, at uint32, ctx earlyCtx) {
-	if name == "await" && ctx.await == awaitAsync {
+	if name == "await" && ctx.await == awaitAsync && (!ctx.topParams || plainWord(c.src, at, name)) {
 		c.failAwait(awaitBindingMessage, at)
 	}
 	if name == "await" && ctx.await == awaitTop && c.topAwait == 0 {
@@ -229,7 +259,7 @@ func (c *earlyChecker) stmt(st Stmt, ctx earlyCtx) {
 func (c *earlyChecker) labeled(s *LabeledStmt, ctx earlyCtx) {
 	// Refuse an await or yield label where it is an operator, at the colon
 	// the operator cannot take, and a repeated label.
-	if s.Label == "await" && ctx.await != awaitName {
+	if s.Label == "await" && ctx.await != awaitName && plainWord(c.src, s.Sp.Start, "await") {
 		at := nextTokenStart(c.src, s.Sp.Start+5)
 		c.failAwait(unexpectedToken(c.src, at), at)
 	}
@@ -452,6 +482,9 @@ func (c *earlyChecker) object(o *ObjectExpr, ctx earlyCtx) {
 		if pr.Computed {
 			c.expr(pr.Key, ctx)
 		}
+		if id, ok := pr.Value.(*IdentExpr); ok && pr.Shorthand {
+			c.awaitRef(id, ctx)
+		}
 		if a, ok := pr.Value.(*AssignExpr); ok && pr.Shorthand {
 			c.fail("Shorthand property assignments are valid only in destructuring patterns", c.after(a.Left.Span().End, '='))
 			return
@@ -487,9 +520,8 @@ func (c *earlyChecker) expr(expr Expr, ctx earlyCtx) {
 	case *IdentExpr:
 		// Where await is the operator, acorn reads it as one and fails at
 		// the token it cannot take as an operand.
-		if e.Name == "await" && ctx.await != awaitName {
-			at := nextTokenStart(c.src, e.Sp.End)
-			c.failAwait(unexpectedToken(c.src, at), at)
+		if plainWord(c.src, e.Sp.Start, "await") {
+			c.awaitRef(e, ctx)
 		}
 		if e.Name == "yield" && ctx.gen && ctx.params {
 			c.fail("yield expression not allowed in formal parameter", e.Sp.Start)
@@ -607,6 +639,7 @@ func (c *earlyChecker) arrow(e *ArrowExpr, ctx earlyCtx) {
 	if e.Async || ctx.await != awaitName {
 		pctx.await = awaitAsync
 	}
+	pctx.topParams = !e.Async && (ctx.await == awaitTop || ctx.topParams)
 	for _, prm := range e.Params {
 		c.pattern(prm.Pattern, pctx)
 		c.expr(prm.Default, pctx)
@@ -614,7 +647,7 @@ func (c *earlyChecker) arrow(e *ArrowExpr, ctx earlyCtx) {
 
 	// Walk the body, async if the arrow is.
 	inner := ctx
-	inner.labels, inner.params = nil, false
+	inner.labels, inner.params, inner.topParams = nil, false, false
 	if e.Async {
 		inner.await = awaitAsync
 	}
