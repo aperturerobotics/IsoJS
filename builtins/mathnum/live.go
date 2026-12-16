@@ -34,9 +34,34 @@ func lnums(v *jsvm.Vm, args []jsvm.Value) ([]float64, error) {
 	return xs, nil
 }
 
+// numberHint is the hint of a list of number conversions.
+var numberHint = []jsvm.Hint{jsvm.HintNumber}
+
+// withNumbers is psychoscript's math: the values a Math method reads are one
+// list of conversions with the number hint (see jsvm.Conversions), then f
+// runs on their numbers.
+func withNumbers(v *jsvm.Vm, values []jsvm.Value, f func([]float64) float64) (jsvm.Value, error) {
+	// Convert the list, read its numbers, and end the call's fuel.
+	var c jsvm.Conversions
+	vals, err := c.Converted(v, numberHint, values, false)
+	var xs []float64
+	if err == nil {
+		xs, err = lnums(v, vals)
+	}
+	c.Finish(v, err)
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	return jsvm.NumValue(f(xs)), nil
+}
+
 // lunary wraps f as a one-argument Math method; a missing argument is NaN.
+// An object argument converts as a list of one.
 func lunary(f func(float64) float64) jsvm.HostFn {
 	return func(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+		if len(args) > 0 && args[0].Kind == jsvm.KindObj {
+			return withNumbers(v, args[:1], func(xs []float64) float64 { return f(xs[0]) })
+		}
 		x, err := v.ToNumber(jsvm.Arg(args, 0))
 		if err != nil {
 			return jsvm.UndefVal(), err
@@ -45,25 +70,20 @@ func lunary(f func(float64) float64) jsvm.HostFn {
 	}
 }
 
-// lbinary wraps f as a two-argument Math method, converting both first.
+// lbinary wraps f as a two-argument Math method, converting both first as
+// one list.
 func lbinary(f func(float64, float64) float64) jsvm.HostFn {
 	return func(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-		xs, err := lnums(v, []jsvm.Value{jsvm.Arg(args, 0), jsvm.Arg(args, 1)})
-		if err != nil {
-			return jsvm.UndefVal(), err
-		}
-		return jsvm.NumValue(f(xs[0], xs[1])), nil
+		two := []jsvm.Value{jsvm.Arg(args, 0), jsvm.Arg(args, 1)}
+		return withNumbers(v, two, func(xs []float64) float64 { return f(xs[0], xs[1]) })
 	}
 }
 
-// lmany wraps f as a variadic Math method over all converted arguments.
+// lmany wraps f as a variadic Math method over all converted arguments, one
+// list of conversions.
 func lmany(f func([]float64) float64) jsvm.HostFn {
 	return func(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-		xs, err := lnums(v, args)
-		if err != nil {
-			return jsvm.UndefVal(), err
-		}
-		return jsvm.NumValue(f(xs)), nil
+		return withNumbers(v, args, f)
 	}
 }
 
@@ -253,11 +273,14 @@ func numPred(p func(float64) bool) jsvm.HostFn {
 	}
 }
 
-// coercedPred wraps a global isX predicate, which converts with ToNumber.
+// coercedPred wraps a global isX predicate, which converts its argument as a
+// list of one conversion with the number hint.
 func coercedPred(p func(float64) bool) jsvm.HostFn {
 	return func(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-		n, err := v.ToNumber(jsvm.Arg(args, 0))
-		return jsvm.BoolValue(p(n)), err
+		return v.WithPrimitives(numberHint, []jsvm.Value{jsvm.Arg(args, 0)}, false, func(conv []jsvm.Value) (jsvm.Value, error) {
+			n, err := v.ToNumber(conv[0])
+			return jsvm.BoolValue(p(n)), err
+		})
 	}
 }
 
@@ -272,41 +295,51 @@ func lNumberCtor(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsv
 	if len(args) == 0 {
 		return jsvm.NumValue(0), nil
 	}
-	prim, err := v.ToPrimitive(args[0], jsvm.HintNumber)
-	if err != nil {
-		return jsvm.UndefVal(), err
-	}
-	if prim.Kind == jsvm.KindBig {
-		return jsvm.NumValue(BigToFloat64(v.BigOf(prim).Int())), nil
-	}
-	n, err := v.ToNumber(prim)
-	return jsvm.NumValue(n), err
+	return v.WithPrimitives(numberHint, args[:1], false, func(conv []jsvm.Value) (jsvm.Value, error) {
+		prim := conv[0]
+		if prim.Kind == jsvm.KindBig {
+			return jsvm.NumValue(BigToFloat64(v.BigOf(prim).Int())), nil
+		}
+		n, err := v.ToNumber(prim)
+		return jsvm.NumValue(n), err
+	})
 }
 
+// lParseInt is parseInt: the text and the radix are one list of
+// conversions, with the string and number hints.
 func lParseInt(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	// Convert the argument to text, and parse with the detected radix when none is
-	// given, otherwise with the radix converted to an int32.
-	s, err := v.ToString(jsvm.Arg(args, 0))
-	if err != nil {
-		return jsvm.UndefVal(), err
-	}
-	radix := jsvm.Arg(args, 1)
-	if radix.Kind == jsvm.KindUndef {
-		return jsvm.NumValue(ParseInt(s, 0, false)), nil
-	}
-	rn, err := v.ToNumber(radix)
-	if err != nil {
-		return jsvm.UndefVal(), err
-	}
-	return jsvm.NumValue(ParseInt(s, int(int32(ToUint32(rn))), true)), nil
+	listed := []jsvm.Value{jsvm.Arg(args, 0), jsvm.Arg(args, 1)}
+	return v.WithPrimitives(parseIntHints, listed, false, func(conv []jsvm.Value) (jsvm.Value, error) {
+		// Convert the text, and parse with the detected radix when none is
+		// given, otherwise with the radix converted to an int32.
+		s, err := v.ToString(conv[0])
+		if err != nil {
+			return jsvm.UndefVal(), err
+		}
+		radix := conv[1]
+		if radix.Kind == jsvm.KindUndef {
+			return jsvm.NumValue(ParseInt(s, 0, false)), nil
+		}
+		rn, err := v.ToNumber(radix)
+		if err != nil {
+			return jsvm.UndefVal(), err
+		}
+		return jsvm.NumValue(ParseInt(s, int(int32(ToUint32(rn))), true)), nil
+	})
 }
 
+// parseIntHints are parseInt's conversion hints: the text, then the radix.
+var parseIntHints = []jsvm.Hint{jsvm.HintString, jsvm.HintNumber}
+
+// lParseFloat is parseFloat: its text is a list of one conversion.
 func lParseFloat(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	s, err := v.ToString(jsvm.Arg(args, 0))
-	if err != nil {
-		return jsvm.UndefVal(), err
-	}
-	return jsvm.NumValue(ParseFloat(s)), nil
+	return v.WithPrimitives(stringHint, []jsvm.Value{jsvm.Arg(args, 0)}, false, func(conv []jsvm.Value) (jsvm.Value, error) {
+		s, err := v.ToString(conv[0])
+		if err != nil {
+			return jsvm.UndefVal(), err
+		}
+		return jsvm.NumValue(ParseFloat(s)), nil
+	})
 }
 
 // lthisNum returns the receiver of a Number.prototype method, which must be
@@ -334,7 +367,30 @@ func numFormat(name string, body func(v *jsvm.Vm, x float64, args []jsvm.Value) 
 	}
 }
 
-var lToFixed = numFormat("toFixed", func(v *jsvm.Vm, x float64, args []jsvm.Value) (string, error) {
+// stringHint is the hint of a list of string conversions.
+var stringHint = []jsvm.Hint{jsvm.HintString}
+
+// numFormatting is psychoscript's formatting: a numFormat whose one argument,
+// after the receiver's check, is a list of conversions with the number hint.
+func numFormatting(name string, body func(v *jsvm.Vm, x float64, args []jsvm.Value) (string, error)) jsvm.HostFn {
+	return func(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+		// Require a Number receiver, then format it with body on the
+		// converted argument.
+		x, err := lthisNum(v, this, name)
+		if err != nil {
+			return jsvm.UndefVal(), err
+		}
+		return v.WithPrimitives(numberHint, []jsvm.Value{jsvm.Arg(args, 0)}, false, func(conv []jsvm.Value) (jsvm.Value, error) {
+			s, err := body(v, x, conv)
+			if err != nil {
+				return jsvm.UndefVal(), err
+			}
+			return v.StrVal(s), nil
+		})
+	}
+}
+
+var lToFixed = numFormatting("toFixed", func(v *jsvm.Vm, x float64, args []jsvm.Value) (string, error) {
 	// Check the digit bounds, then format, keeping the sign of a value that
 	// rounds to zero: (-0.0001).toFixed(2) is "-0.00".
 	n, err := v.ToNumber(jsvm.Arg(args, 0))
@@ -355,7 +411,7 @@ var lToFixed = numFormat("toFixed", func(v *jsvm.Vm, x float64, args []jsvm.Valu
 	return sign + NumToFixed(math.Abs(x), int(d)), nil
 })
 
-var lNumToString = numFormat("toString", func(v *jsvm.Vm, x float64, args []jsvm.Value) (string, error) {
+var lNumToString = numFormatting("toString", func(v *jsvm.Vm, x float64, args []jsvm.Value) (string, error) {
 	// Default the radix to 10 and check it lies in [2, 36].
 	radix := float64(DefaultRadix)
 	if a := jsvm.Arg(args, 0); a.Kind != jsvm.KindUndef {
@@ -374,7 +430,7 @@ var lNumToString = numFormat("toString", func(v *jsvm.Vm, x float64, args []jsvm
 	return ToRadix(x, int(radix)), nil
 })
 
-var lToExponential = numFormat("toExponential", func(v *jsvm.Vm, x float64, args []jsvm.Value) (string, error) {
+var lToExponential = numFormatting("toExponential", func(v *jsvm.Vm, x float64, args []jsvm.Value) (string, error) {
 	// Read the optional digit count before checking for non-finite values.
 	hasDigits := false
 	digits := 0.0
@@ -395,7 +451,7 @@ var lToExponential = numFormat("toExponential", func(v *jsvm.Vm, x float64, args
 	return ToExponential(x, int(digits), hasDigits), nil
 })
 
-var lToPrecision = numFormat("toPrecision", func(v *jsvm.Vm, x float64, args []jsvm.Value) (string, error) {
+var lToPrecision = numFormatting("toPrecision", func(v *jsvm.Vm, x float64, args []jsvm.Value) (string, error) {
 	// An undefined precision formats like toString.
 	a := jsvm.Arg(args, 0)
 	if a.Kind == jsvm.KindUndef {

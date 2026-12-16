@@ -496,7 +496,7 @@ func aJoin(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 // aToString is psychoscript's a_to_string: it calls the receiver's join,
 // as the generic toString does for any non-nullish value, and reports the
 // receiver's Object.prototype.toString tag when join is not a function.
-func aToString(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
+func aToString(v *vm.VM, this vm.Value, _ []vm.Value, callee vm.Id) (vm.Value, error) {
 	// Read join from the receiver, or a primitive's prototype.
 	if this.IsNullish() {
 		return vm.UndefVal(), v.ThrowTypeError("Array.prototype.toString called on null or undefined.")
@@ -513,11 +513,21 @@ func aToString(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error)
 		}
 	}
 
-	// Call it, or fall back to the class tag.
+	// Fall back to the class tag when join is not a function.
 	if v.TypeOf(join) != "function" {
 		return v.StrVal("[object " + v.ClassTag(this) + "]"), nil
 	}
-	return v.Invoke(join, this, nil)
+
+	// The built-in join runs here, costing a native call when this one is
+	// counted; any other join costs a native call and then its own call from
+	// bytecode, as psychoscript's invoke spends.
+	if v.IsHost(join, aJoin) {
+		if v.Counted() {
+			v.Fuel(vm.NativeFuel)
+		}
+		return aJoin(v, this, nil, callee)
+	}
+	return v.InvokeAsBuiltin(join, this, nil)
 }
 
 func aToLocaleString(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {

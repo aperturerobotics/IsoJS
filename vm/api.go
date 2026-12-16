@@ -404,6 +404,29 @@ func (v *Vm) Invoke(f Value, this Value, args []Value) (Value, error) {
 	return r.Value, nil
 }
 
+// InvokeCounted calls f as Invoke does, but as a call from bytecode: a native
+// spends NativeFuel once it returns (see CallCounted).
+func (v *Vm) InvokeCounted(f Value, this Value, args []Value) (Value, error) {
+	r := v.CallCounted(f, this, args)
+	if r.IsErr {
+		return UndefValue(), v.Throw(r.Err)
+	}
+	return r.Value, nil
+}
+
+// InvokeAsBuiltin is how a built-in hands its work on to f, as psychoscript's
+// invoke does for call, apply and toString's join: the built-in costs a
+// native call whether or not it was counted, then f costs a call from
+// bytecode, and the built-in's own NativeFuel is not spent again.
+func (v *Vm) InvokeAsBuiltin(f Value, this Value, args []Value) (Value, error) {
+	v.spend(NativeFuel)
+	r, err := v.InvokeCounted(f, this, args)
+	if err == nil {
+		v.BytecodeBuiltin()
+	}
+	return r, err
+}
+
 // Construct calls f as a constructor with args, as the new operator does.
 func (v *Vm) Construct(f Value, args []Value) (Value, error) {
 	r := v.construct(f, args)
@@ -420,8 +443,16 @@ func (v *Vm) Construct(f Value, args []Value) (Value, error) {
 // value stays as it is, as psychoscript's primitive_of keeps it, so that what
 // reads it refuses it or converts it without its methods.
 func (v *Vm) toPrimitive(val Value, hint Hint) (Value, error) {
-	// Primitives are already converted; opaque host objects never run code.
-	if val.Kind != KindObj || v.OpaqueOperand(val) {
+	// Primitives are already converted, and a namespace stays as it is for
+	// nothing, as psychoscript's primitive_of keeps it.
+	if val.Kind != KindObj || v.IsNamespace(val) {
+		return val, nil
+	}
+
+	// Any other object costs one unit before it converts; an opaque host
+	// object then stays as it is and never runs code.
+	v.spend(1)
+	if v.OpaqueOperand(val) {
 		return val, nil
 	}
 	o := v.Obj(val.Obj)
@@ -456,12 +487,12 @@ func (v *Vm) toPrimitive(val Value, hint Hint) (Value, error) {
 		if !v.IsCallable(fn) {
 			continue
 		}
-		res, err := v.Invoke(fn, val, nil)
-		if err != nil {
-			return UndefValue(), err
+		r := v.CallCounted(fn, val, nil)
+		if r.IsErr {
+			return UndefValue(), v.Throw(r.Err)
 		}
-		if res.IsPrimitive() {
-			return res, nil
+		if r.Value.IsPrimitive() {
+			return r.Value, nil
 		}
 	}
 	return UndefValue(), v.ThrowTypeError(errNoPrimitive)
@@ -479,10 +510,11 @@ func (v *Vm) exoticPrimitive(val, f Value, hint Hint) (Value, error) {
 		return UndefValue(), v.ThrowTypeError("Symbol.toPrimitive must be a function.")
 	}
 	names := [...]string{HintDefault: "default", HintNumber: "number", HintString: "string"}
-	res, err := v.Invoke(f, val, []Value{v.StaticStr(names[hint])})
-	if err != nil {
-		return UndefValue(), err
+	r := v.CallCounted(f, val, []Value{v.StaticStr(names[hint])})
+	if r.IsErr {
+		return UndefValue(), v.Throw(r.Err)
 	}
+	res := r.Value
 	if !res.IsPrimitive() {
 		return UndefValue(), v.ThrowTypeError(errNoPrimitive)
 	}

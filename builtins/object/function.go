@@ -70,7 +70,8 @@ func liveFunctionToString(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id
 	return v.StrVal(text), nil
 }
 
-// liveFunctionCall is Function.prototype.call.
+// liveFunctionCall is Function.prototype.call. It and apply hand the call on
+// through InvokeAsBuiltin, as psychoscript's invoke does.
 func liveFunctionCall(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 	if err := functionReceiver(v, this, "call"); err != nil {
 		return jsvm.UndefValue(), err
@@ -79,7 +80,7 @@ func liveFunctionCall(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id)
 	if len(args) > 1 {
 		rest = args[1:]
 	}
-	return v.Invoke(this, liveArg(args, 0), rest)
+	return v.InvokeAsBuiltin(this, liveArg(args, 0), rest)
 }
 
 // liveFunctionApply is Function.prototype.apply: undefined or null passes no
@@ -100,7 +101,7 @@ func liveFunctionApply(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id
 	default:
 		return jsvm.UndefValue(), v.ThrowTypeError("Function.prototype.apply expects an array-like argument list.")
 	}
-	return v.Invoke(this, liveArg(args, 0), list)
+	return v.InvokeAsBuiltin(this, liveArg(args, 0), list)
 }
 
 // applyList reads object id as apply's argument list: an array's items with

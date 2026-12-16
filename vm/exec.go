@@ -8,8 +8,30 @@ import (
 	"strings"
 )
 
-// Call invokes a callable JavaScript value (closure, native function, bound function, or namespace)
-// with the given receiver and argument slice.
+// CallCounted is Call as bytecode makes it, as psychoscript's call_counted
+// is: a native spends NativeFuel once it returns. Conversions, iterator
+// methods and set-like has calls make their calls this way.
+func (v *Vm) CallCounted(f Value, this Value, args []Value) Res {
+	// A native or a bound native is counted; anything else calls as Call does.
+	if f.Kind == KindObj {
+		switch obj := v.Heap.Get(f.Obj); obj.Kind {
+		case ObjNative:
+			return v.callNativeData(obj.Native(), f.Obj, this, args)
+		case ObjBound:
+			bd := obj.Bound()
+			all := make([]Value, 0, len(bd.Args)+len(args))
+			all = append(all, bd.Args...)
+			all = append(all, args...)
+			return v.CallCounted(bd.Target, bd.This, all)
+		}
+	}
+	return v.Call(f, this, args)
+}
+
+// Call invokes a callable JavaScript value (closure, native function, bound
+// function, or namespace) with the given receiver and argument slice. A
+// native runs as one native calls another in psychoscript: uncounted, so it
+// spends no NativeFuel.
 func (v *Vm) Call(f Value, this Value, args []Value) Res {
 	// Reject non-object callees immediately.
 	if f.Kind != KindObj {
@@ -23,7 +45,7 @@ func (v *Vm) Call(f Value, this Value, args []Value) Res {
 	case ObjClosure:
 		return v.callClosure(f, id, this, args)
 	case ObjNative:
-		return v.callNativeData(obj.Native(), id, this, args)
+		return v.callNativeUncounted(obj.Native(), id, this, args)
 	case ObjBound:
 		bd := obj.Bound()
 		all := make([]Value, 0, len(bd.Args)+len(args))
@@ -290,16 +312,62 @@ func (v *Vm) nativeArgs(src []Value) []Value {
 	return args
 }
 
-// callNative invokes a native built-in function while enforcing native depth limits.
+// callNative invokes a native built-in function under the native depth limit
+// as a counted call: one from bytecode or a callback, which spends NativeFuel
+// once it returns, as psychoscript's native_spent does. A thrown call spends
+// nothing.
 func (v *Vm) callNative(fn NativeFn, callee Id, this Value, args []Value) Res {
-	// Enforce native call depth and charge native fuel around the invocation.
+	// Enforce native call depth around the invocation.
 	if v.nativeDepth >= MaxNativeDepth {
 		return ErrRes(v.RangeError("Maximum call stack size exceeded"))
 	}
 	v.nativeDepth++
-	v.spend(NativeFuel)
+	v.Host.Meter.Counted = true
 	r := fn(v, this, args, callee)
 	v.nativeDepth--
+
+	// Spend the call's fuel once it returned.
+	if !r.IsErr {
+		v.nativeSpent()
+	}
+	return r
+}
+
+// nativeSpent spends a counted native call's NativeFuel after it returned,
+// unless the built-in is one psychoscript writes in its bytecode prelude and
+// it called BytecodeBuiltin, having spent that bytecode's fuel itself.
+func (v *Vm) nativeSpent() {
+	if v.Host.Meter.Bytecode {
+		v.Host.Meter.Bytecode = false
+		return
+	}
+	v.spend(NativeFuel)
+}
+
+// callNativeUncounted runs a native as psychoscript's native code calls one,
+// for Call and for new on a native constructor: it spends no NativeFuel, and
+// what the built-in marked with BytecodeBuiltin is dropped.
+func (v *Vm) callNativeUncounted(nd *NativeData, callee Id, this Value, args []Value) Res {
+	// Enforce native call depth around the invocation.
+	if v.nativeDepth >= MaxNativeDepth {
+		return ErrRes(v.RangeError("Maximum call stack size exceeded"))
+	}
+	v.nativeDepth++
+	v.Host.Meter.Counted = false
+	var r Res
+	if h := nd.Host; h != nil {
+		val, err := h(v, this, args, callee)
+		r = Ok(val)
+		if err != nil {
+			r = ErrRes(v.ErrorValue(err))
+		}
+	} else {
+		r = nd.Fn(v, this, args, callee)
+	}
+	v.nativeDepth--
+
+	// Drop the bytecode mark; an uncounted call spends nothing to refund.
+	v.Host.Meter.Bytecode = false
 	return r
 }
 
@@ -313,19 +381,21 @@ func (v *Vm) callNativeData(nd *NativeData, callee Id, this Value, args []Value)
 		return v.callNative(nd.Fn, callee, this, args)
 	}
 
-	// Run Host under the depth limit and fuel charge.
+	// Run Host under the depth limit as a counted call.
 	if v.nativeDepth >= MaxNativeDepth {
 		return ErrRes(v.RangeError("Maximum call stack size exceeded"))
 	}
 	v.nativeDepth++
-	v.spend(NativeFuel)
+	v.Host.Meter.Counted = true
 	val, err := h(v, this, args, callee)
 	v.nativeDepth--
 
-	// Return the value, or the thrown value ErrorValue makes of the error.
+	// Return the value after spending its fuel, or the thrown value ErrorValue
+	// makes of the error.
 	if err != nil {
 		return ErrRes(v.ErrorValue(err))
 	}
+	v.nativeSpent()
 	return Ok(val)
 }
 
@@ -337,14 +407,16 @@ func (v *Vm) callHostOp(fn HostFn, callee Id, this Value, args []Value) execStat
 		return v.throwOp(v.RangeError("Maximum call stack size exceeded"))
 	}
 	v.nativeDepth++
-	v.spend(NativeFuel)
+	v.Host.Meter.Counted = true
 	val, err := fn(v, this, args, callee)
 	v.nativeDepth--
 
-	// Push the result, or throw the error as callNativeData does.
+	// Push the result after spending its fuel, or throw the error as
+	// callNativeData does.
 	if err != nil {
 		return v.throwOp(v.ErrorValue(err))
 	}
+	v.nativeSpent()
 	v.push(val)
 	return execContinue
 }
@@ -1528,6 +1600,19 @@ func (v *Vm) execArithOrUnary(op *Op) execStatus {
 	return v.execBinary(op.Code, a, b)
 }
 
+// opPrimitive converts one operand of a binary operator that converts its
+// operands. Once the other operand is an object, psychoscript's operator runs
+// ToPrimitive on both, so a primitive operand costs its unit too.
+func (v *Vm) opPrimitive(val, other Value, hint Hint) (Value, *Value) {
+	if val.Kind != KindObj {
+		if other.Kind == KindObj {
+			v.spend(1)
+		}
+		return val, nil
+	}
+	return v.primitiveOf(val, hint)
+}
+
 // addValues is the + operator: objects become primitives with no hint, then
 // a string on either side concatenates, a BigInt pair adds as BigInts, and
 // anything else adds as numbers.
@@ -1536,16 +1621,13 @@ func (v *Vm) addValues(a, b Value) (Value, *Value) {
 	if e := v.dataOperands(a, b); e != nil {
 		return UndefValue(), e
 	}
+	a0, b0 := a, b
 	var thrown *Value
-	if a.Kind == KindObj {
-		if a, thrown = v.primitiveOf(a, HintDefault); thrown != nil {
-			return UndefValue(), thrown
-		}
+	if a, thrown = v.opPrimitive(a0, b0, HintDefault); thrown != nil {
+		return UndefValue(), thrown
 	}
-	if b.Kind == KindObj {
-		if b, thrown = v.primitiveOf(b, HintDefault); thrown != nil {
-			return UndefValue(), thrown
-		}
+	if b, thrown = v.opPrimitive(b0, a0, HintDefault); thrown != nil {
+		return UndefValue(), thrown
 	}
 
 	// A string on either side concatenates, but + refuses a symbol's text.
@@ -1653,16 +1735,13 @@ func (v *Vm) execBinary(code OpCode, a, b Value) execStatus {
 		return execContinue
 	case OpStrictEq, OpStrictNe, OpEq, OpNe, OpIn, OpInstanceOf:
 	default:
+		a0, b0 := a, b
 		var thrown *Value
-		if a.Kind == KindObj {
-			if a, thrown = v.primitiveOf(a, HintNumber); thrown != nil {
-				return v.throwOp(*thrown)
-			}
+		if a, thrown = v.opPrimitive(a0, b0, HintNumber); thrown != nil {
+			return v.throwOp(*thrown)
 		}
-		if b.Kind == KindObj {
-			if b, thrown = v.primitiveOf(b, HintNumber); thrown != nil {
-				return v.throwOp(*thrown)
-			}
+		if b, thrown = v.opPrimitive(b0, a0, HintNumber); thrown != nil {
+			return v.throwOp(*thrown)
 		}
 	}
 
@@ -2996,10 +3075,11 @@ func (v *Vm) execCallInstruction(argc int) execStatus {
 		v.push(r.Value)
 		return execContinue
 	case ObjBound, ObjNamespace:
-		// Bound functions and host namespaces dispatch through Call.
+		// Bound functions and host namespaces dispatch through CallCounted:
+		// a bound native target costs what a call of it from bytecode costs.
 		args := v.nativeArgs(v.Stack[fpos+2:])
 		v.Stack = v.Stack[:fpos]
-		r := v.Call(callee, thisVal, args)
+		r := v.CallCounted(callee, thisVal, args)
 		if r.IsErr {
 			return v.throwOp(r.Err)
 		}

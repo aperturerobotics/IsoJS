@@ -601,13 +601,18 @@ func (v *Vm) looseEqual(a, b Value) (bool, *Value) {
 		b = NumValue(boolNum(b.Bool))
 	}
 
-	// One object against a primitive other than null or undefined converts.
+	// One object against a primitive other than null or undefined converts,
+	// and the comparison costs one unit more: after the conversion when the
+	// object is on the left, before it when on the right, as psychoscript's
+	// loose_eq spends it.
 	var thrown *Value
 	if a.Kind == KindObj && comparesWithObject(b) {
 		if a, thrown = v.primitiveOf(a, HintDefault); thrown != nil {
 			return false, thrown
 		}
+		v.spend(1)
 	} else if b.Kind == KindObj && comparesWithObject(a) {
+		v.spend(1)
 		if b, thrown = v.primitiveOf(b, HintDefault); thrown != nil {
 			return false, thrown
 		}

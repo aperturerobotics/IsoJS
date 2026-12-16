@@ -1508,11 +1508,19 @@ func TestNativeFuelIsSpent(t *testing.T) {
 	steps := uint64(120)
 	v := New(RunHost{}, Limits{MaxSteps: &steps}, NewStrings())
 	f := nativeFn(v, func(*Vm, Value, []Value, Id) Res { return Ok(UndefValue()) })
+
+	// A native's call of a native spends nothing, as psychoscript's call.
 	v.Call(f, UndefValue(), nil)
-	v.Call(f, UndefValue(), nil)
-	v.Call(f, UndefValue(), nil)
+	if used := v.stepsUsed(); used != 0 {
+		t.Fatalf("an uncounted native call must spend nothing, used %d", used)
+	}
+
+	// A counted call spends NativeFuel each time.
+	v.CallCounted(f, UndefValue(), nil)
+	v.CallCounted(f, UndefValue(), nil)
+	v.CallCounted(f, UndefValue(), nil)
 	if v.stepsUsed() < 150 {
-		t.Fatalf("native calls must spend fuel, used %d", v.stepsUsed())
+		t.Fatalf("counted native calls must spend fuel, used %d", v.stepsUsed())
 	}
 }
 

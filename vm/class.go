@@ -110,6 +110,9 @@ func (v *Vm) construct(f Value, args []Value) Res {
 	if v.isClass(f) {
 		return v.constructClass(f.Obj, f.Obj, args)
 	}
+	if o := v.Heap.Get(f.Obj); o.Kind == ObjNative {
+		return v.callNativeUncounted(o.Native(), f.Obj, UninitValue(), args)
+	}
 	return v.Call(f, UninitValue(), args)
 }
 
