@@ -51,21 +51,45 @@ type marker struct {
 
 // markLive marks every object and string slot the roots reach, or returns
 // an error naming a payload type it cannot trace. It reads each reached
-// slot once and writes one bit per reached slot; it allocates the two bit
-// sets and the work lists, so a mark costs the live set and not the heap.
+// slot once and writes one bit per reached slot, after clearing one bit
+// per slot of each arena. It takes its bit sets and work lists from the
+// last mark's scratch and allocates only when the heap outgrew them.
 func (v *Vm) markLive() (liveSet, error) {
-	// Size the bit sets to the arenas, then mark from the roots until both
-	// work lists are empty.
-	m := marker{v: v, live: liveSet{
-		objs: make([]uint64, (v.Heap.Len()+63)/64),
-		strs: make([]uint64, (v.Atoms.bufs.Len()+63)/64),
+	// Size the bit sets to the arenas from the last mark's scratch, then
+	// mark from the roots until both work lists are empty.
+	sc := &v.gc.scratch
+	m := marker{v: v, objs: sc.objs[:0], strs: sc.strs[:0], live: liveSet{
+		objs: zeroBits(sc.objBits, (v.Heap.Len()+63)/64),
+		strs: zeroBits(sc.strBits, (v.Atoms.bufs.Len()+63)/64),
 	}}
+	sc.objBits, sc.strBits = nil, nil
 	m.roots()
 	m.drain()
+	sc.objs, sc.strs = m.objs[:0], m.strs[:0]
 	if m.unknown != "" {
 		return liveSet{}, fmt.Errorf("vm: payload %s has no tracer", m.unknown)
 	}
 	return m.live, nil
+}
+
+// liveScratch is the storage one mark leaves for the next: the bit sets,
+// which the collection that used them hands back, and the work lists,
+// empty.
+type liveScratch struct {
+	objBits, strBits []uint64
+	objs             []Id
+	strs             []StrID
+}
+
+// zeroBits returns n zero words, reusing b when it has the room.
+func zeroBits(b []uint64, n int) []uint64 {
+	// Clear the reused words; a short b is replaced.
+	if cap(b) < n {
+		return make([]uint64, n)
+	}
+	b = b[:n]
+	clear(b)
+	return b
 }
 
 // drain scans marked slots until none are left unscanned.
@@ -80,12 +104,9 @@ func (m *marker) drain() {
 		for len(m.strs) > 0 {
 			id := m.strs[len(m.strs)-1]
 			m.strs = m.strs[:len(m.strs)-1]
-			if e := m.v.Atoms.bufs.At(int(id)); e.IsRope {
-				m.str(e.Left)
-				m.str(e.Right)
-			} else {
-				m.live.bytes += 2 * uint64(e.ByteLen)
-			}
+			e := m.v.Atoms.bufs.At(int(id))
+			m.str(e.Left)
+			m.str(e.Right)
 		}
 	}
 }
@@ -124,12 +145,18 @@ func (m *marker) obj(id Id) {
 	}
 }
 
-// str marks string id and queues it so a rope's halves are marked.
+// str marks string id. It counts a flat string's text at once and queues
+// a rope, so the work list holds only ropes whose halves are unmarked.
 func (m *marker) str(id StrID) {
 	w, b := id>>6, uint64(1)<<(id&63)
-	if m.live.strs[w]&b == 0 {
-		m.live.strs[w] |= b
+	if m.live.strs[w]&b != 0 {
+		return
+	}
+	m.live.strs[w] |= b
+	if e := m.v.Atoms.bufs.At(int(id)); e.IsRope {
 		m.strs = append(m.strs, id)
+	} else {
+		m.live.bytes += 2 * uint64(e.ByteLen)
 	}
 }
 

@@ -49,6 +49,10 @@ type gcState struct {
 	// nextObjs and nextStrs are the allocation clocks at which collectDue
 	// requests the next collection; zero until the first check sets them.
 	nextObjs, nextStrs uint64
+	// scratch keeps the last mark's bit sets and emptied work lists, so a
+	// collection allocates only when the heap outgrows the previous one.
+	// Vm.Clone builds a new gcState, so no two VMs share it.
+	scratch liveScratch
 }
 
 // gcRecheck is the step budget while a collection is wanted: a back-edge
@@ -57,8 +61,13 @@ type gcState struct {
 const gcRecheck = 64
 
 // gcMinGap is the fewest allocations of one arena between collections, so
-// a small heap does not collect at every budget check.
-const gcMinGap = 1 << 16
+// a small heap does not collect at every budget check. Each collection marks
+// the realm's few thousand slots whatever the program keeps, and every
+// allocation past the live set before the first collection takes a fresh
+// slot. At 1<<15 on forge, object_alloc took 39% fewer bytes and 6% fewer
+// cycles than at 1<<16 with the other benches flat; at 1<<14 string_build
+// took 6% more cycles from the extra marks.
+const gcMinGap = 1 << 15
 
 // freedSlot is the payload of an object slot a collection ruined.
 type freedSlot struct{}
@@ -188,6 +197,7 @@ func (v *Vm) collect() {
 	// Free what the mark missed, then allow each arena as many allocations
 	// as it keeps live, capped at half its headroom below its limit.
 	objs, strs := v.sweep(&live)
+	v.gc.scratch.objBits, v.gc.scratch.strBits = live.objs, live.strs
 	v.gc.stressObjs, v.gc.stressStrs = stressGap(objs), stressGap(strs)
 	v.gc.nextObjs = v.Heap.allocs + collectGap(objs, MaxObjects)
 	v.gc.nextStrs = v.Atoms.allocs + collectGap(strs, MaxStrings)
