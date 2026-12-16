@@ -1,0 +1,17 @@
+[
+  {
+    "name": "a collection runs while a native holds references in Go locals",
+    "replace": [["GateOnNative == TRUE", "GateOnNative == FALSE"]],
+    "expect": "Sound"
+  },
+  {
+    "name": "the root scan leaves out the engine and builtin holders",
+    "replace": [["RootEngine == TRUE", "RootEngine == FALSE"]],
+    "expect": "Sound"
+  },
+  {
+    "name": "a slot allocated while sweeping stays unmarked",
+    "replace": [["AllocBlack == TRUE", "AllocBlack == FALSE"]],
+    "expect": "Sound"
+  }
+]
