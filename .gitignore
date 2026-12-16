@@ -32,3 +32,6 @@ go.work.sum
 !conformance/cases/*.out
 !conformance/bench/*.out
 conformance/psychoscript/target/
+
+# Coverage and scratch output (conformance/coverage/coverage.sh).
+.tmp/
