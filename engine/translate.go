@@ -139,6 +139,7 @@ func TranslateProgram(v *vm.Vm, prog *compiler.Program, atoms *compiler.Strings)
 			}
 			vp.Code[j] = vop
 		}
+		vm.MarkHotLoops(vp.Code)
 		protos[i] = vp
 	}
 
