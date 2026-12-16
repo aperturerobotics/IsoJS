@@ -1,0 +1,2 @@
+0
+!! syntax 1:40 SyntaxError: Syntax 'ExportNamedDeclaration' is not supported. This is a restricted JavaScript-like language. Supported: plain and async functions, data literals, destructuring, standard control flow, await and Promise, and built-ins such as Array, Object, Math, JSON, Date, RegExp, Map, Set, and URL. Unsupported: private class members and custom Symbols.\n    at <program>:1:40
