@@ -81,6 +81,10 @@ const (
 	btSetLoopData
 	btSetCaptureGroup
 	btEnterNonGreedyLoop
+	// btSimpleLoop gives back one element of an opSimpleLoop: pos is the
+	// position after the elements still taken, origPos the unit step back
+	// (-1 forward, +1 backward), and id how many may still be given back.
+	btSimpleLoop
 )
 
 // btEntry is a backtrack stack entry; the fields a kind does not name stay
@@ -242,6 +246,13 @@ func (m *matcher) tryBacktrack(ip, pos *int) bool {
 		case btSetCaptureGroup:
 			m.groups[bt.id] = bt.group
 			m.bts = m.bts[:top]
+		case btSimpleLoop:
+			bt.pos += bt.origPos
+			*ip, *pos = bt.ip, bt.pos
+			if bt.id--; bt.id == 0 {
+				m.bts = m.bts[:top]
+			}
+			return true
 		case btEnterNonGreedyLoop:
 			loopIP, orig, data := bt.ip, bt.origPos, bt.loop
 			*ip = loopIP + 1
@@ -309,14 +320,64 @@ func (m *matcher) backref(g groupData, pos *int, forward, icase bool) bool {
 	}
 }
 
-// matchOne consumes one element at pos that accepts takes.
-func (m *matcher) matchOne(pos *int, forward bool, accepts func(uint32) bool) bool {
+// matchElem consumes the one element at pos that in, an opChar, opCharSet,
+// opBracket, opMatchAny or opMatchAnyExceptLT, accepts.
+func (m *matcher) matchElem(in *insn, pos *int, forward bool) bool {
+	// Read the element, then test it against the instruction's set.
 	c, np, ok := m.in.next(*pos, forward)
-	if !ok || !accepts(c) {
+	if !ok {
 		return false
 	}
-	*pos = np
-	return true
+	switch in.op {
+	case opChar:
+		ok = c == in.c
+	case opCharSet:
+		ok = slices.Contains(in.chars, c)
+	case opBracket:
+		if c < 128 {
+			ok = in.ascii[c>>6]&(1<<(c&63)) != 0
+		} else {
+			ok = in.cps.contains(c) != in.invert
+		}
+	case opMatchAnyExceptLT:
+		ok = !isLineTerminator(c)
+	}
+
+	// Step past an accepted element.
+	if ok {
+		*pos = np
+	}
+	return ok
+}
+
+// simpleLoop runs the greedy one element loop at ip from pos, taking as
+// many elements as max allows, and returns the position after them or false
+// when fewer than min match. Each element spans one code unit (emit checks
+// that), so giving one back is one unit step, kept in a single backtrack
+// entry rather than two per iteration.
+func (m *matcher) simpleLoop(ip, pos int, forward bool) (int, bool) {
+	// Take elements while the element at ip+2, after the general loop's
+	// opEnterLoop, matches; each counts as a step of the budget.
+	f := &m.prog.insns[ip]
+	elem := &m.prog.insns[ip+2]
+	n := 0
+	for n < f.max && m.matchElem(elem, &pos, forward) {
+		n++
+	}
+	m.steps += n
+	if n < f.min {
+		return 0, false
+	}
+
+	// Record how many elements past min may be given back.
+	if n > f.min {
+		back := -1
+		if !forward {
+			back = 1
+		}
+		m.bts = append(m.bts, btEntry{kind: btSimpleLoop, ip: f.target, pos: pos, origPos: back, id: n - f.min})
+	}
+	return pos, true
 }
 
 // tryAtPos runs the program from ip at pos, returning the end position.
@@ -331,23 +392,8 @@ func (m *matcher) tryAtPos(ip, pos int, forward bool) (int, bool) {
 		if ok {
 			in := &insns[ip]
 			switch in.op {
-			case opChar:
-				ok = m.matchOne(&pos, forward, func(c uint32) bool { return c == in.c })
-			case opCharSet:
-				ok = m.matchOne(&pos, forward, func(c uint32) bool {
-					for _, x := range in.chars {
-						if x == c {
-							return true
-						}
-					}
-					return false
-				})
-			case opBracket:
-				ok = m.matchOne(&pos, forward, func(c uint32) bool { return in.cps.contains(c) != in.invert })
-			case opMatchAny:
-				ok = m.matchOne(&pos, forward, func(uint32) bool { return true })
-			case opMatchAnyExceptLT:
-				ok = m.matchOne(&pos, forward, func(c uint32) bool { return !isLineTerminator(c) })
+			case opChar, opCharSet, opBracket, opMatchAny, opMatchAnyExceptLT:
+				ok = m.matchElem(in, &pos, forward)
 			case opWordBoundary:
 				word := func(c uint32, present bool) bool {
 					return present && (isWordChar(c) || in.unicodeIcase && nonasciiFoldsToASCIIWordChar(c))
@@ -403,6 +449,15 @@ func (m *matcher) tryAtPos(ip, pos int, forward bool) (int, bool) {
 					continue
 				}
 				ok = false
+			case opSimpleLoop:
+				// Under u or v a wide element can pair surrogates, so it
+				// runs as the general loop that follows.
+				if !m.in.full || in.narrow {
+					if pos, ok = m.simpleLoop(ip, pos, forward); ok {
+						ip = in.target
+						continue
+					}
+				}
 			case opLoopAgain:
 				next, taken := m.runLoop(in.target, pos)
 				if taken {

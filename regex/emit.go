@@ -35,6 +35,7 @@ const (
 	opLookbehind
 	opEnterLoop
 	opLoopAgain
+	opSimpleLoop
 )
 
 // insn is one instruction; the fields an opcode does not name stay zero.
@@ -44,8 +45,11 @@ type insn struct {
 	c uint32
 	// chars is opCharSet's code points.
 	chars []uint32
-	// cps and invert are opBracket's set.
-	cps cpSet
+	// cps and invert are opBracket's set, and ascii is its membership of
+	// each code point below 128 with invert applied, so most tests skip the
+	// interval search.
+	cps   cpSet
+	ascii [2]uint64
 	// invert also inverts opWordBoundary.
 	invert bool
 	// unicodeIcase widens opWordBoundary's word characters under u and i.
@@ -63,10 +67,14 @@ type insn struct {
 	// negate, startGroup and endGroup describe a lookaround.
 	negate               bool
 	startGroup, endGroup int
-	// loop, min, max and greedy describe opEnterLoop.
+	// loop, min, max and greedy describe opEnterLoop; min and max also
+	// describe opSimpleLoop.
 	loop     int
 	min, max int
 	greedy   bool
+	// narrow marks an opSimpleLoop whose element matches no code point past
+	// U+FFFF, so it spans one code unit even where surrogates pair.
+	narrow bool
 }
 
 // program is an emitted pattern.
@@ -194,7 +202,7 @@ func (e *emitter) emit(n *node) {
 	case nBackRef:
 		e.add(insn{op: opBackRef, group: n.group - 1, icase: n.icase})
 	case nBracket:
-		e.add(insn{op: opBracket, cps: n.cps, invert: n.invert})
+		e.add(insn{op: opBracket, cps: n.cps, invert: n.invert, ascii: asciiMembers(n.cps, n.invert)})
 	case nStringSet:
 		e.emitStringSet(n)
 	case nLookaround:
@@ -211,6 +219,15 @@ func (e *emitter) emit(n *node) {
 		if max < 0 {
 			max = math.MaxInt
 		}
+		// A greedy loop over one element that sets no capture starts with
+		// opSimpleLoop, regress's Loop1CharBody: it runs the element in a
+		// tight loop and falls through to the general loop only when the
+		// element can span a surrogate pair. Its element sits after the
+		// opEnterLoop it falls through to, and both exit past the loop.
+		simple := -1
+		if n.greedy && n.startGroup == n.endGroup && oneElement(n.kids[0]) {
+			simple = e.add(insn{op: opSimpleLoop, min: n.min, max: max, narrow: narrowElement(n.kids[0])})
+		}
 		enter := e.add(insn{op: opEnterLoop, loop: e.prog.loops, min: n.min, max: max, greedy: n.greedy})
 		e.prog.loops++
 		for g := n.startGroup; g < n.endGroup; g++ {
@@ -219,7 +236,48 @@ func (e *emitter) emit(n *node) {
 		e.emit(n.kids[0])
 		e.add(insn{op: opLoopAgain, target: enter})
 		e.prog.insns[enter].target = e.next()
+		if simple >= 0 {
+			e.prog.insns[simple].target = e.next()
+		}
 	}
+}
+
+// oneElement reports whether n emits one instruction that consumes exactly
+// one element: a character, a character set, a bracket or a dot.
+func oneElement(n *node) bool {
+	switch n.kind {
+	case nChar, nBracket, nMatchAny, nMatchAnyExceptLT:
+		return true
+	case nCharSet:
+		return len(n.chars) > 0
+	}
+	return false
+}
+
+// narrowElement reports whether the one element n matches lies below
+// U+10000, so under u or v it never consumes a surrogate pair.
+func narrowElement(n *node) bool {
+	switch n.kind {
+	case nChar:
+		return n.c < 0x10000
+	case nCharSet:
+		return slices.Max(n.chars) < 0x10000
+	case nBracket:
+		ivs := n.cps.ivs
+		return !n.invert && (len(ivs) == 0 || ivs[len(ivs)-1].last < 0x10000)
+	}
+	return false
+}
+
+// asciiMembers returns which code points below 128 a bracket over cps
+// matches, one bit each.
+func asciiMembers(cps cpSet, invert bool) (bits [2]uint64) {
+	for c := uint32(0); c < 128; c++ {
+		if cps.contains(c) != invert {
+			bits[c>>6] |= 1 << (c & 63)
+		}
+	}
+	return bits
 }
 
 // emitStringSet emits alternatives trying each string in order.
