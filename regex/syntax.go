@@ -1,6 +1,9 @@
 package regex
 
-import "unicode"
+import (
+	"sync"
+	"unicode"
+)
 
 // syntax.go ports psychoscript's regexp_syntax.rs: the early error check
 // that runs on every pattern before regress compiles it, and alone on a
@@ -849,10 +852,14 @@ func (p *synParser) identifierChar() uint32 {
 }
 
 // Identifier sets as psychoscript asks regress for them: \p{L} to start,
-// and [\p{L}\p{Mn}\p{Mc}\p{Nd}\p{Pc}] to continue.
+// and [\p{L}\p{Mn}\p{Mc}\p{Nd}\p{Pc}] to continue. They are built on the
+// first non-ASCII identifier rather than at package init, which every
+// program importing the engine would pay for.
 var (
-	synIDStart    = setOf(unicode.L)
-	synIDContinue = setOf(unicode.L, unicode.Mn, unicode.Mc, unicode.Nd, unicode.Pc)
+	synIDStart    = sync.OnceValue(func() cpSet { return setOf(unicode.L) })
+	synIDContinue = sync.OnceValue(func() cpSet {
+		return setOf(unicode.L, unicode.Mn, unicode.Mc, unicode.Nd, unicode.Pc)
+	})
 )
 
 func isSynIdentifier(ch uint32, start bool) bool {
@@ -870,9 +877,9 @@ func isSynIdentifier(ch uint32, start bool) bool {
 		return false
 	}
 	if start {
-		return synIDStart.contains(ch)
+		return synIDStart().contains(ch)
 	}
-	return synIDContinue.contains(ch)
+	return synIDContinue().contains(ch)
 }
 
 // groupName reads a name through its '>', restoring the input and
