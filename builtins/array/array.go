@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf16"
 
+	jsbytes "github.com/aperturerobotics/isojs/builtins/bytes"
 	"github.com/aperturerobotics/isojs/vm"
 )
 
@@ -28,25 +29,25 @@ func Setup(v *vm.VM) {
 	v.Methods(ap, []vm.MethodSpec{
 		{Name: "join", Length: 1, Fn: aJoin},
 		{Name: "toString", Length: 0, Fn: aToString},
-		{Name: "includes", Length: 1, Fn: aIncludes},
-		{Name: "indexOf", Length: 1, Fn: aIndexOf},
-		{Name: "lastIndexOf", Length: 1, Fn: aLastIndexOf},
-		{Name: "at", Length: 1, Fn: aAt},
-		{Name: "slice", Length: 2, Fn: aSlice},
+		{Name: "includes", Length: 1, Fn: integers(aIncludes, 1)},
+		{Name: "indexOf", Length: 1, Fn: integers(aIndexOf, 1)},
+		{Name: "lastIndexOf", Length: 1, Fn: integers(aLastIndexOf, 1)},
+		{Name: "at", Length: 1, Fn: integers(aAt, 0)},
+		{Name: "slice", Length: 2, Fn: integers(aSlice, 0, 1)},
 		{Name: "concat", Length: 1, Fn: aConcat},
-		{Name: "flat", Length: 0, Fn: aFlat},
+		{Name: "flat", Length: 0, Fn: integers(aFlat, 0)},
 		{Name: "reverse", Length: 0, Fn: aReverse},
 		{Name: "sort", Length: 1, Fn: aSort},
 		{Name: "toSorted", Length: 1, Fn: aToSorted},
 		{Name: "toReversed", Length: 0, Fn: aToReversed},
-		{Name: "with", Length: 2, Fn: aWith},
+		{Name: "with", Length: 2, Fn: integers(aWith, 0)},
 		{Name: "push", Length: 1, Fn: aPush, BorrowsArgs: true},
 		{Name: "unshift", Length: 1, Fn: aUnshift},
 		{Name: "pop", Length: 0, Fn: aPop},
 		{Name: "shift", Length: 0, Fn: aShift},
-		{Name: "splice", Length: 2, Fn: aSplice},
-		{Name: "toSpliced", Length: 2, Fn: aToSpliced},
-		{Name: "fill", Length: 1, Fn: aFill},
+		{Name: "splice", Length: 2, Fn: integers(aSplice, 0, 1)},
+		{Name: "toSpliced", Length: 2, Fn: integers(aToSpliced, 0, 1)},
+		{Name: "fill", Length: 1, Fn: integers(aFill, 1, 2)},
 		{Name: "copyWithin", Length: 2, Fn: aCopyWithin},
 		{Name: "keys", Length: 0, Fn: aKeys},
 		{Name: "values", Length: 0, Fn: aValues},
@@ -314,12 +315,14 @@ func collectArrayLike(v *vm.VM, src vm.Value, each func(int, vm.Value) (vm.Value
 	}
 
 	// An iterable follows the iterator protocol, which walks an array whose
-	// Symbol.iterator is still the built-in one.
+	// Symbol.iterator is still the built-in one. Any method that is not
+	// nullish makes src iterable, as psychoscript's is_iterable, so one that
+	// is not a function throws when the walk opens it.
 	iter, err := v.Get(src.Obj, vm.SymIterator)
 	if err != nil {
 		return nil, err
 	}
-	if v.IsCallable(iter) {
+	if !iter.IsNullish() {
 		// psychoscript pushes each value onto the result, which fails
 		// once it passes the largest array.
 		if v.IsArray(src) && v.ArrayLen(src.Obj) > vm.MaxArrayItems {
@@ -586,6 +589,31 @@ func aIncludes(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, err
 		}
 	}
 	return vm.BoolVal(target.IsUndef() && held < n-from), nil
+}
+
+// integers wraps fn so the arguments at positions read as psychoscript's
+// optNumber reads them: an object converts without consulting its own
+// methods (builtin_number), so it is no number unless it is an array or a
+// Date.
+func integers(fn vm.HostFn, positions ...int) vm.HostFn {
+	return func(v *vm.VM, this vm.Value, args []vm.Value, callee vm.Id) (vm.Value, error) {
+		// Copy the arguments on the first object, converting each object.
+		conv := args
+		for _, p := range positions {
+			if p >= len(args) || args[p].Kind != vm.KindObj {
+				continue
+			}
+			n, err := jsbytes.BuiltinNumber(v, args[p])
+			if err != nil {
+				return vm.UndefVal(), err
+			}
+			if &conv[0] == &args[0] {
+				conv = slices.Clone(args)
+			}
+			conv[p] = vm.NumVal(n)
+		}
+		return fn(v, this, conv, callee)
+	}
 }
 
 func aIndexOf(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
