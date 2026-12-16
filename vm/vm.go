@@ -744,8 +744,11 @@ func (v *Vm) MakeError(proto Id, msg string) Value {
 // object over proto with a hidden message only when one was given, a stack,
 // and the failure record uncaught errors report.
 func (v *Vm) NewErrorObject(proto Id, msg string, hasMsg bool) Id {
-	// Allocate the error and give it a message only when one was passed.
-	id := v.Alloc(NewObj(proto, ObjError))
+	// Allocate the error with room for its message and stack, and give it a
+	// message only when one was passed.
+	obj := NewObj(proto, ObjError)
+	obj.Props.List = make([]Prop, 0, 2)
+	id := v.Alloc(obj)
 	if hasMsg {
 		v.Heap.Get(id).Props.PushNew(v.Names.Message, v.StrVal(msg), PropHidden)
 	}

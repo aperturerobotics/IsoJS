@@ -41,11 +41,17 @@ func (v *Vm) StackTrace() string {
 	return v.stackTraceAt(0, false)
 }
 
+// stackTraceRoom is the size of the trace's stack buffer, room for several
+// lines such as "    at f (<program>:12:34)".
+const stackTraceRoom = 256
+
 // stackTraceAt is StackTrace with the innermost line at offset top when
 // hasTop is set: the part of its instruction a failure points at.
 func (v *Vm) stackTraceAt(top uint32, hasTop bool) string {
-	// List the synchronous frames, innermost first.
-	var trace strings.Builder
+	// List the synchronous frames, innermost first, in a stack buffer that
+	// holds a few lines; the result is one copy of exactly the trace.
+	var room [stackTraceRoom]byte
+	trace := room[:0]
 	shown := 0
 	for i := len(v.Frames) - 1; i >= 0 && shown < stackLimit; i-- {
 		f := v.Frames[i]
@@ -57,22 +63,21 @@ func (v *Vm) stackTraceAt(top uint32, hasTop bool) string {
 			site = top
 		}
 		name, named := v.nameOf(f.Func, v.frameCallee(f))
-		v.writeStackLine(&trace, f.Func, site, name, named, false)
+		trace = v.appendStackLine(trace, f.Func, site, name, named, false)
 		shown++
 	}
 
 	// Follow the coroutines awaiting the outermost frame's, each at its await.
-	if len(v.Frames) == 0 || v.Frames[0].Kind.Tag != FrameKindAsync {
-		return trace.String()
+	if len(v.Frames) != 0 && v.Frames[0].Kind.Tag == FrameKindAsync {
+		trace = v.awaitChain(trace, shown, v.Frames[0].Kind.Coroutine)
 	}
-	v.awaitChain(&trace, shown, v.Frames[0].Kind.Coroutine)
-	return trace.String()
+	return string(trace)
 }
 
 // awaitChain appends to trace, which shows shown lines, an "at async" line
 // for each coroutine awaiting coroutine root's promise in turn, each at its
 // await.
-func (v *Vm) awaitChain(trace *strings.Builder, shown int, root uint32) {
+func (v *Vm) awaitChain(trace []byte, shown int, root uint32) []byte {
 	for hops := 0; shown < stackLimit && hops < maxAwaitHops; hops++ {
 		if int(root) >= len(v.Coroutines) || v.Coroutines[root].Promise == NoID {
 			break
@@ -88,10 +93,11 @@ func (v *Vm) awaitChain(trace *strings.Builder, shown int, root uint32) {
 		}
 		if site, ok := posAt(f.Func, f.PC-1); ok && !f.Func.Implicit {
 			name, named := v.nameOf(f.Func, callee)
-			v.writeStackLine(trace, f.Func, site, name, named, true)
+			trace = v.appendStackLine(trace, f.Func, site, name, named, true)
 			shown++
 		}
 	}
+	return trace
 }
 
 // posAt returns the source offset of instruction at of proto, if it has one.
@@ -244,36 +250,36 @@ func (v *Vm) parkedFrame(c uint32) (*Frame, Value, bool) {
 	return saved.Frame, callee, true
 }
 
-// writeStackLine appends one stack line for offset in proto's source to
+// appendStackLine appends one stack line for offset in proto's source to
 // trace: "at name (<program>:line:col)", or "at <program>:line:col" unnamed,
 // with "async " after "at" for a frame awaiting the one above it. A name is
 // cut to one line of at most 200 UTF-16 units, so it cannot make lines of its
-// own. It writes the parts in place rather than joining strings.
-func (v *Vm) writeStackLine(trace *strings.Builder, proto *FuncProto, offset uint32, name string, named, awaiting bool) {
+// own. It appends the parts in place rather than joining strings.
+func (v *Vm) appendStackLine(trace []byte, proto *FuncProto, offset uint32, name string, named, awaiting bool) []byte {
 	// Locate the line and column, then write the line.
 	line, col := uint32(1), uint32(1)
 	if proto.Src != nil {
 		line, col = v.lineCol(proto.Src, offset)
 	}
-	trace.WriteString("\n    at ")
+	trace = append(trace, "\n    at "...)
 	if awaiting {
-		trace.WriteString("async ")
+		trace = append(trace, "async "...)
 	}
 	if named {
-		trace.WriteString(frameLabel(name))
-		trace.WriteString(" (")
+		trace = append(trace, frameLabel(name)...)
+		trace = append(trace, " ("...)
 	}
 
-	// Write the place, closing the parenthesis a name opened.
-	var num [20]byte
-	trace.WriteString(programFile)
-	trace.WriteByte(':')
-	trace.Write(strconv.AppendUint(num[:0], uint64(line), 10))
-	trace.WriteByte(':')
-	trace.Write(strconv.AppendUint(num[:0], uint64(col), 10))
+	// Append the place, closing the parenthesis a name opened.
+	trace = append(trace, programFile...)
+	trace = append(trace, ':')
+	trace = strconv.AppendUint(trace, uint64(line), 10)
+	trace = append(trace, ':')
+	trace = strconv.AppendUint(trace, uint64(col), 10)
 	if named {
-		trace.WriteByte(')')
+		trace = append(trace, ')')
 	}
+	return trace
 }
 
 // lineCol returns the 1-based line and UTF-16 column of byte offset in the
@@ -484,25 +490,25 @@ func (v *Vm) LocateSettled(e Value, site CallSite, settled Id) {
 	}
 
 	// Name the line by the awaiting function parked at the call.
-	var trace strings.Builder
+	var trace []byte
 	if c, ok := v.awaiter(settled); ok {
 		if fr, callee, ok := v.parkedFrame(c); ok && fr.Func == site.Func {
 			if pos, ok := posAt(fr.Func, fr.PC-2); ok && pos == site.Offset {
 				name, named := v.nameOf(fr.Func, callee)
-				v.writeStackLine(&trace, fr.Func, site.Offset, name, named, false)
-				v.awaitChain(&trace, 1, c)
+				trace = v.appendStackLine(trace, fr.Func, site.Offset, name, named, false)
+				trace = v.awaitChain(trace, 1, c)
 			}
 		}
 	}
-	if trace.Len() == 0 {
-		v.writeStackLine(&trace, site.Func, site.Offset, "", false, false)
+	if len(trace) == 0 {
+		trace = v.appendStackLine(trace, site.Func, site.Offset, "", false, false)
 	}
 
 	// Record the site and the lines.
 	off := site.Offset
 	f.Offset = &off
 	if p, ok := v.Heap.Get(e.Obj).Props.Get(v.Names.Stack); ok {
-		p.Value = v.StrVal(trace.String())
+		p.Value = v.StrVal(string(trace))
 	}
 }
 
