@@ -199,13 +199,16 @@ func inheritsIterator(v *vm.VM, val vm.Value) bool {
 
 // getFlattenable opens an iterator record from an iterable, a string when
 // allowStrings, or an iterator object, as psychoscript's flattenable does. A
-// non-callable @@iterator is a failed call named site.
-func getFlattenable(v *vm.VM, val vm.Value, allowStrings bool, name, site string) (vm.Value, vm.Value, error) {
+// non-callable @@iterator is a failed call named site. read reports that
+// err is what a program getter for @@iterator or next threw, which leaves a
+// flatMap without closing its source, as psychoscript calls such a getter
+// from the helper's frame.
+func getFlattenable(v *vm.VM, val vm.Value, allowStrings bool, name, site string) (iter, next vm.Value, read bool, err error) {
 	// Only an object other than a namespace, or an allowed string, flattens.
 	ok := (val.Kind == vm.KindStr && allowStrings) ||
 		(val.Kind == vm.KindObj && v.Obj(val.Obj).Kind != vm.ObjNamespace)
 	if !ok {
-		return vm.UndefVal(), vm.UndefVal(), v.ThrowTypeError(fmt.Sprintf("%s expects an iterable or iterator, received %s.", name, v.DescribeValue(val)))
+		return vm.UndefVal(), vm.UndefVal(), false, v.ThrowTypeError(fmt.Sprintf("%s expects an iterable or iterator, received %s.", name, v.DescribeValue(val)))
 	}
 	if val.Kind == vm.KindStr {
 		// Strings iterate by code point.
@@ -215,37 +218,44 @@ func getFlattenable(v *vm.VM, val vm.Value, allowStrings bool, name, site string
 		}
 		iter := ExoticIter(v, v.NewArray(chars).Obj, vm.IterValues)
 		next, err := v.Get(iter.Obj, v.Names.Next)
-		return iter, next, err
+		return iter, next, false, err
 	}
 
 	// Prefer explicit @@iterator method if defined on the object or prototype chain.
 	symMethod, err := v.Get(val.Obj, symIter(v))
 	if err != nil {
-		return vm.UndefVal(), vm.UndefVal(), err
+		return vm.UndefVal(), vm.UndefVal(), true, err
 	}
 	if !symMethod.IsNullish() {
 		if !v.IsCallable(symMethod) {
-			return vm.UndefVal(), vm.UndefVal(), v.ThrowTypeError(site + " is not a function.")
+			return vm.UndefVal(), vm.UndefVal(), false, v.ThrowTypeError(site + " is not a function.")
 		}
 		iter, err := v.Invoke(symMethod, val, nil)
 		if err != nil {
-			return vm.UndefVal(), vm.UndefVal(), err
+			return vm.UndefVal(), vm.UndefVal(), false, err
 		}
-		return getDirect(v, iter)
+		return directRead(v, iter)
 	}
 
 	// Built-in arrays and byte views iterate natively even if @@iterator is not explicitly wired.
 	if v.IsArray(val) {
 		iter := ExoticIter(v, val.Obj, vm.IterValues)
 		next, err := v.Get(iter.Obj, v.Names.Next)
-		return iter, next, err
+		return iter, next, false, err
 	}
 	if _, ok := v.AsBytes(val.Obj); ok {
 		iter := ExoticIter(v, val.Obj, vm.IterValues)
 		next, err := v.Get(iter.Obj, v.Names.Next)
-		return iter, next, err
+		return iter, next, false, err
 	}
-	return getDirect(v, val)
+	return directRead(v, val)
+}
+
+// directRead is getDirect, reporting read when what failed was a program
+// getter for next.
+func directRead(v *vm.VM, val vm.Value) (iter, next vm.Value, read bool, err error) {
+	iter, next, err = getDirect(v, val)
+	return iter, next, err != nil && val.Kind == vm.KindObj, err
 }
 
 // stepRecord calls next on iter and reads { done, value }. A next that is
@@ -287,25 +297,37 @@ func closeIter(v *vm.VM, iter vm.Value) error {
 // value closes its source as psychoscript's prelude closeIterator does, with
 // its own message.
 func closeIterAs(v *vm.VM, iter vm.Value, notObject string) error {
+	_, err := closeIterRead(v, iter, notObject)
+	return err
+}
+
+// closeIterRead is closeIterAs, reporting read when what failed was a
+// program getter for return.
+func closeIterRead(v *vm.VM, iter vm.Value, notObject string) (read bool, err error) {
 	// Look up return(); a missing or nullish one closes nothing.
 	if iter.Kind != vm.KindObj {
-		return nil
+		return false, nil
 	}
 	retFn, err := v.Get(iter.Obj, v.Names.Return)
-	if err != nil || retFn.IsNullish() {
-		return err
+	if err != nil {
+		return true, err
 	}
+	if retFn.IsNullish() {
+		return false, nil
+	}
+
+	// Call it and check its result.
 	if !v.IsCallable(retFn) {
-		return v.ThrowTypeError("Iterator return must be a function.")
+		return false, v.ThrowTypeError("Iterator return must be a function.")
 	}
 	res, err := v.Invoke(retFn, iter, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if res.Kind != vm.KindObj {
-		return v.ThrowTypeError(notObject)
+		return false, v.ThrowTypeError(notObject)
 	}
-	return nil
+	return false, nil
 }
 
 func closeOnError(v *vm.VM, iter vm.Value, origErr error) error {
@@ -333,7 +355,7 @@ func iteratorFrom(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, err
 		return arg, nil
 	}
 	site := v.CalleeName()
-	iter, next, err := getFlattenable(v, vm.Arg(args, 0), true, "Iterator.from", site)
+	iter, next, _, err := getFlattenable(v, vm.Arg(args, 0), true, "Iterator.from", site)
 	if err != nil {
 		return vm.UndefVal(), err
 	}
@@ -452,8 +474,10 @@ func helperReturn(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, err
 	}
 	if h.HasInner {
 		h.HasInner = false
-		if err := closeIter(v, h.InnerIter); err != nil {
-			_ = closeIter(v, h.Iter)
+		if read, err := closeIterRead(v, h.InnerIter, "Iterator return() result must be an object."); err != nil {
+			if !read {
+				_ = closeIter(v, h.Iter)
+			}
 			return vm.UndefVal(), err
 		}
 	}
@@ -550,7 +574,7 @@ func stepHelper(v *vm.VM, h *Helper) (vm.Value, bool, error) {
 	case HelperFlatMap:
 		for {
 			if h.HasInner {
-				val, done, err := stepRecord(v, h.InnerIter, h.InnerNext, h.siteName())
+				val, done, err := stepRecord(v, h.InnerIter, h.InnerNext, "The called value")
 				if err != nil {
 					h.HasInner = false
 					return vm.UndefVal(), true, closeOnError(v, h.Iter, err)
@@ -570,7 +594,10 @@ func stepHelper(v *vm.VM, h *Helper) (vm.Value, bool, error) {
 			if err != nil {
 				return vm.UndefVal(), true, closeOnError(v, h.Iter, err)
 			}
-			inIter, inNext, err := getFlattenable(v, mapped, false, "Iterator.prototype.flatMap", h.siteName())
+			inIter, inNext, read, err := getFlattenable(v, mapped, false, "Iterator.prototype.flatMap", h.siteName())
+			if read {
+				return vm.UndefVal(), true, err
+			}
 			if err != nil {
 				return vm.UndefVal(), true, closeOnError(v, h.Iter, err)
 			}
