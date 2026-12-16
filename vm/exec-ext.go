@@ -109,9 +109,14 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		} else {
 			callee = v.pop()
 		}
+		// The arguments array is the compiler's own, built on the operand
+		// stack just before this op and unreachable by the program, so the
+		// call takes its items rather than copying them, and the array, which
+		// the heap never frees, stops pinning them.
 		var args []Value
 		if argsVal.Kind == KindObj {
-			args = append(args, v.Heap.Get(argsVal.Obj).Items...)
+			a := v.Heap.Get(argsVal.Obj)
+			args, a.Items = a.Items, nil
 		}
 		if op.Code == OpNewSpread {
 			val, err := v.Construct(callee, args)
