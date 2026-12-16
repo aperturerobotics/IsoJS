@@ -31,9 +31,9 @@ var collationTypes = []string{
 // sorted by key.
 var (
 	caseFirstValues = []table.Entry[string, CaseFirst]{
-		{"false", CaseFirstFalse}, {"lower", CaseFirstLower}, {"upper", CaseFirstUpper},
+		{Key: "false", Val: CaseFirstFalse}, {Key: "lower", Val: CaseFirstLower}, {Key: "upper", Val: CaseFirstUpper},
 	}
-	numericValues = []table.Entry[string, Numeric]{{"false", NumericFalse}, {"true", NumericTrue}}
+	numericValues = []table.Entry[string, Numeric]{{Key: "false", Val: NumericFalse}, {Key: "true", Val: NumericTrue}}
 )
 
 // ParseCollatorPrefs reads the collator preferences of a well-formed BCP 47

@@ -227,7 +227,7 @@ fn fallback_go() -> String {
     }
     out.push_str("// likelyScript maps a language to its likely script.\nvar likelyScript = []table.Entry[string, string]{\n");
     for (k, v) in &language {
-        writeln!(out, "\t{{{}, {}}},", quote(k), quote(v)).unwrap_or(());
+        writeln!(out, "\t{{Key: {}, Val: {}}},", quote(k), quote(v)).unwrap_or(());
     }
     out.push_str("}\n\n");
 
@@ -244,7 +244,7 @@ fn fallback_go() -> String {
         "// likelyRegionScript maps a language and region, joined by a hyphen, to their likely script where it isn't\n// the language's own.\nvar likelyRegionScript = []table.Entry[string, string]{\n",
     );
     for (k, v) in &region {
-        writeln!(out, "\t{{{}, {}}},", quote(k), quote(v)).unwrap_or(());
+        writeln!(out, "\t{{Key: {}, Val: {}}},", quote(k), quote(v)).unwrap_or(());
     }
     out.push_str("}\n\n");
 
@@ -254,7 +254,7 @@ fn fallback_go() -> String {
         let (l, s, r): (Language, Option<Script>, Option<Region>) = un(parent);
         writeln!(
             out,
-            "\t{{{}, Locale{{Language: {}, Script: {}, Region: {}}}}},",
+            "\t{{Key: {}, Val: Locale{{Language: {}, Script: {}, Region: {}}}}},",
             quote(&String::from_utf8_lossy(child.as_bytes())),
             quote(l.as_str()),
             quote(s.as_ref().map_or("", |s| s.as_str())),
@@ -309,7 +309,7 @@ fn decimal_go(
         "// decimalSymbolsIndex maps a numbering system (empty for the locale's own) and a data locale, joined by a slash,\n// to their entry in decimalSymbols.\nvar decimalSymbolsIndex = []table.Entry[string, uint8]{\n",
     );
     for (k, v) in &keys {
-        writeln!(out, "\t{{{}, {v}}},", quote(k)).unwrap_or(());
+        writeln!(out, "\t{{Key: {}, Val: {v}}},", quote(k)).unwrap_or(());
     }
     out.push_str("}\n\n");
 
@@ -318,7 +318,7 @@ fn decimal_go(
         let req = DataRequest { id: id.as_borrowed(), ..Default::default() };
         let digits = DataProvider::<DecimalDigitsV1>::load(&Decimals, req).expect("digits").payload;
         let list: Vec<String> = digits.get().iter().map(|c| format!("'{}'", escape(*c))).collect();
-        writeln!(out, "\t{{{}, [10]rune{{{}}}}},", quote(id.marker_attributes.as_str()), list.join(", ")).unwrap_or(());
+        writeln!(out, "\t{{Key: {}, Val: [10]rune{{{}}}}},", quote(id.marker_attributes.as_str()), list.join(", ")).unwrap_or(());
     }
     out.push_str("}\n");
     out
@@ -964,7 +964,7 @@ fn calendar_go() -> String {
     .unwrap_or(());
     out.push_str("// regionCalendars maps a region to its preferred calendar and Hijri calendar.\nvar regionCalendars = []table.Entry[string, [2]string]{\n");
     for (region, (cal, hijri)) in &regions {
-        writeln!(out, "\t{{{}, [2]string{{{}, {}}}}},", quote(region), quote(cal), quote(hijri)).unwrap_or(());
+        writeln!(out, "\t{{Key: {}, Val: [2]string{{{}, {}}}}},", quote(region), quote(cal), quote(hijri)).unwrap_or(());
     }
     out.push_str("}\n\n");
 
@@ -995,7 +995,7 @@ fn calendar_go() -> String {
         "// likelyCalendarRegions maps a language, or a language and script joined by a hyphen, to its likely region,\n// where either has a calendar preference; the language and script entry wins.\nvar likelyCalendarRegions = []table.Entry[string, string]{\n",
     );
     for (k, v) in &keyed {
-        writeln!(out, "\t{{{}, {}}},", quote(k), quote(v)).unwrap_or(());
+        writeln!(out, "\t{{Key: {}, Val: {}}},", quote(k), quote(v)).unwrap_or(());
     }
     out.push_str("}\n");
     out

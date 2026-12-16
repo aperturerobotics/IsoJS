@@ -296,7 +296,7 @@ func write(t *tables, out *os.File, digestPath string) error {
 	// Write the header, then each table.
 	w := bufio.NewWriter(out)
 	defer w.Flush()
-	fmt.Fprintln(w, generatedHeader)
+	fmt.Fprint(w, generatedHeader+"\n")
 	fmt.Fprintln(w, `import "github.com/aperturerobotics/isojs/internal/table"`)
 	fmt.Fprintln(w)
 
@@ -329,7 +329,7 @@ func write(t *tables, out *os.File, digestPath string) error {
 		for _, k := range sortedKeys(m.aliases) {
 			c := m.aliases[k]
 			used[c] = true
-			fmt.Fprintf(w, "\t{%q, %s},\n", k, goName(c))
+			fmt.Fprintf(w, "\t{Key: %q, Val: %s},\n", k, goName(c))
 		}
 		fmt.Fprintln(w, "}")
 		fmt.Fprintln(w)
@@ -487,7 +487,7 @@ func scriptAliases(sc map[string]string) (map[string]string, error) {
 func writeDigests(path string, digests map[string]uint64) error {
 	// Write one digest per kind:name, sorted.
 	var b bytes.Buffer
-	fmt.Fprintln(&b, generatedHeader)
+	fmt.Fprint(&b, generatedHeader+"\n")
 	fmt.Fprintln(&b, "// stdDigests holds the FNV-64a digest of regress's intervals for each")
 	fmt.Fprintln(&b, "// property name regex/stdprops.go answers, keyed kind:name.")
 	fmt.Fprintln(&b, "var stdDigests = map[string]uint64{")
@@ -508,7 +508,7 @@ func writeDigests(path string, digests map[string]uint64) error {
 func writeStringTable(w *bufio.Writer, name, doc string, m map[string]string) {
 	fmt.Fprintf(w, "// %s %s\nvar %s = []table.Entry[string, string]{\n", name, doc, name)
 	for _, k := range sortedKeys(m) {
-		fmt.Fprintf(w, "\t{%q, %q},\n", k, m[k])
+		fmt.Fprintf(w, "\t{Key: %q, Val: %q},\n", k, m[k])
 	}
 	fmt.Fprintln(w, "}")
 	fmt.Fprintln(w)

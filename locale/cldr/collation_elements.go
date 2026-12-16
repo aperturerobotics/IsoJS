@@ -288,13 +288,13 @@ func trieInfo(c rune, tv uint32) charInfo {
 // trie marks special: each maps to one or two non-starters. Sorted by code
 // point.
 var specialNonStarters = []table.Entry[rune, []charClass]{
-	{0x0340, []charClass{{0x0300, 230}}},
-	{0x0341, []charClass{{0x0301, 230}}},
-	{0x0343, []charClass{{0x0313, 230}}},
-	{0x0344, []charClass{{0x0308, 230}, {0x0301, 230}}},
-	{0x0F73, []charClass{{0x0F71, 129}, {0x0F72, 130}}},
-	{0x0F75, []charClass{{0x0F71, 129}, {0x0F74, 132}}},
-	{0x0F81, []charClass{{0x0F71, 129}, {0x0F80, 130}}},
+	{Key: 0x0340, Val: []charClass{{0x0300, 230}}},
+	{Key: 0x0341, Val: []charClass{{0x0301, 230}}},
+	{Key: 0x0343, Val: []charClass{{0x0313, 230}}},
+	{Key: 0x0344, Val: []charClass{{0x0308, 230}, {0x0301, 230}}},
+	{Key: 0x0F73, Val: []charClass{{0x0F71, 129}, {0x0F72, 130}}},
+	{Key: 0x0F75, Val: []charClass{{0x0F71, 129}, {0x0F74, 132}}},
+	{Key: 0x0F81, Val: []charClass{{0x0F71, 129}, {0x0F80, 130}}},
 }
 
 // sortByCCC stably sorts characters by canonical combining class.

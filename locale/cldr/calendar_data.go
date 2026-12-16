@@ -736,22 +736,22 @@ const (
 
 // regionCalendars maps a region to its preferred calendar and Hijri calendar.
 var regionCalendars = []table.Entry[string, [2]string]{
-	{"AE", [2]string{"gregory", "islamic-umalqura"}},
-	{"AF", [2]string{"persian", "islamic-civil"}},
-	{"BH", [2]string{"gregory", "islamic-umalqura"}},
-	{"IR", [2]string{"persian", "islamic-civil"}},
-	{"KW", [2]string{"gregory", "islamic-umalqura"}},
-	{"QA", [2]string{"gregory", "islamic-umalqura"}},
-	{"SA", [2]string{"gregory", "islamic-umalqura"}},
-	{"TH", [2]string{"buddhist", "islamic-civil"}},
+	{Key: "AE", Val: [2]string{"gregory", "islamic-umalqura"}},
+	{Key: "AF", Val: [2]string{"persian", "islamic-civil"}},
+	{Key: "BH", Val: [2]string{"gregory", "islamic-umalqura"}},
+	{Key: "IR", Val: [2]string{"persian", "islamic-civil"}},
+	{Key: "KW", Val: [2]string{"gregory", "islamic-umalqura"}},
+	{Key: "QA", Val: [2]string{"gregory", "islamic-umalqura"}},
+	{Key: "SA", Val: [2]string{"gregory", "islamic-umalqura"}},
+	{Key: "TH", Val: [2]string{"buddhist", "islamic-civil"}},
 }
 
 // likelyCalendarRegions maps a language, or a language and script joined by a hyphen, to its likely region,
 // where either has a calendar preference; the language and script entry wins.
 var likelyCalendarRegions = []table.Entry[string, string]{
-	{"az-Arab", "IR"},
-	{"fa", "IR"},
-	{"ps", "AF"},
-	{"th", "TH"},
-	{"uz-Arab", "AF"},
+	{Key: "az-Arab", Val: "IR"},
+	{Key: "fa", Val: "IR"},
+	{Key: "ps", Val: "AF"},
+	{Key: "th", Val: "TH"},
+	{Key: "uz-Arab", Val: "AF"},
 }
