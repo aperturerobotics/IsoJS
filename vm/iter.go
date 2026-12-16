@@ -294,6 +294,13 @@ func (v *Vm) codePoints(s Value) []Value {
 // iterStep advances the record (it, next): the next value, or ok false once
 // the iterator is done.
 func (v *Vm) iterStep(it, next Value) (val Value, ok bool, errVal *Value) {
+	return v.iterStepAs(it, next, false)
+}
+
+// iterStepAs is iterStep, collecting for a spread or rest: psychoscript runs
+// a generator those collect on in its frame, so a resume at a yield* spends
+// no back-edge.
+func (v *Vm) iterStepAs(it, next Value, collect bool) (val Value, ok bool, errVal *Value) {
 	// A cleared record is done.
 	if it.Kind != KindObj {
 		return UndefValue(), false, nil
@@ -309,7 +316,7 @@ func (v *Vm) iterStep(it, next Value) (val Value, ok bool, errVal *Value) {
 			val, ok = v.StepMapIter(it.Obj)
 			return val, ok, nil
 		case ObjGenerator:
-			val, done, thrown := v.ResumeGenerator(it.Obj, 0, UndefValue())
+			val, done, thrown := v.resumeGenerator(it.Obj, 0, UndefValue(), !collect)
 			if thrown != nil {
 				return UndefValue(), false, thrown
 			}
@@ -413,18 +420,31 @@ func iterSlots(f *Frame, slot uint32) int {
 	return f.Base + 2 + int(slot)
 }
 
-// iterRest steps the record in slot to its end, collecting the values.
+// iterRest steps the record in slot to its end, collecting the values. A
+// generator suspended when the rest starts stays in the slot, finished, as
+// psychoscript's collecting run leaves it, so the pattern's close still
+// spends a generator close's fuel.
 func (v *Vm) iterRest(f *Frame, slot uint32) ([]Value, *Value) {
+	// Note whether the record holds a suspended generator.
 	at := iterSlots(f, slot)
+	it := v.Stack[at]
+	keep := it.Kind == KindObj && v.Heap.Get(it.Obj).Kind == ObjGenerator &&
+		v.Heap.Get(it.Obj).Gen() != nil && v.Heap.Get(it.Obj).Gen().Status == GenSuspended
+	end := UndefValue()
+	if keep {
+		end = it
+	}
+
+	// Collect to the end.
 	var items []Value
 	for {
-		val, ok, errVal := v.iterStep(v.Stack[at], v.Stack[at+1])
+		val, ok, errVal := v.iterStepAs(v.Stack[at], v.Stack[at+1], true)
 		if errVal != nil {
-			v.Stack[at] = UndefValue()
+			v.Stack[at] = end
 			return nil, errVal
 		}
 		if !ok {
-			v.Stack[at] = UndefValue()
+			v.Stack[at] = end
 			return items, nil
 		}
 		items = append(items, val)

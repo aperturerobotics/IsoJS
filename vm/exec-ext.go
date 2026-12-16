@@ -55,7 +55,7 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		}
 		var items []Value
 		for {
-			val, ok, errVal := v.iterStep(it, next)
+			val, ok, errVal := v.iterStepAs(it, next, true)
 			if errVal != nil {
 				return v.throwOp(*errVal)
 			}
@@ -224,7 +224,7 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 				if done {
 					f.PC = int(f.Func.Code[f.PC].A)
 				} else {
-					f.PC++
+					f.PC = delegateContinue(f.Func.Code, f.PC+1)
 				}
 			}
 			return execContinue
@@ -256,6 +256,8 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		v.push(val)
 		if done {
 			f.PC = int(op.A)
+		} else {
+			f.PC = delegateContinue(f.Func.Code, f.PC)
 		}
 
 	// Destructuring.

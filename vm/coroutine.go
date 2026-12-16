@@ -308,12 +308,14 @@ func (v *Vm) execCoroOp(f *Frame, op *Op, resumable bool) execStatus {
 		}
 		f = v.recycleFrame()
 		v.leaveGenerator(g, f)
+		// A collecting generator goes on at once, as psychoscript's runs on in
+		// its frame, so its re-entry spends no yield* back-edge.
 		if isBase {
 			if resume.Tag == ResumeCollect {
 				v.markContained(val)
 				arrObj := v.Heap.Get(resume.CollectID)
 				arrObj.Items = AppendItems(arrObj.Items, val)
-				if v.enterGenerator(g, resume, true) {
+				if v.enterGeneratorAt(g, resume, true, false) {
 					v.push(UndefValue())
 				}
 				return execContinue
@@ -324,7 +326,7 @@ func (v *Vm) execCoroOp(f *Frame, op *Op, resumable bool) execStatus {
 			v.markContained(val)
 			arrObj := v.Heap.Get(resume.CollectID)
 			arrObj.Items = AppendItems(arrObj.Items, val)
-			if v.enterGenerator(g, resume, false) {
+			if v.enterGeneratorAt(g, resume, false, false) {
 				v.push(UndefValue())
 			}
 			return execContinue
@@ -546,6 +548,13 @@ func (v *Vm) makeIterResult(val Value, done bool) Value {
 // ResumeGenerator advances synchronous generator g with mode (0=next, 1=return, 2=throw) and value v.
 // Returns (resultValue, done, thrownErr).
 func (v *Vm) ResumeGenerator(g Id, mode uint8, val Value) (Value, bool, *Value) {
+	return v.resumeGenerator(g, mode, val, true)
+}
+
+// resumeGenerator is ResumeGenerator, spending a yield*'s back-edge on the
+// resume only fromYield; a spread or rest collecting it runs on as
+// psychoscript's collecting frame does, without one.
+func (v *Vm) resumeGenerator(g Id, mode uint8, val Value, fromYield bool) (Value, bool, *Value) {
 	// Inspect the generator's current lifecycle state.
 	obj := v.Heap.Get(g)
 	if obj.Kind != ObjGenerator || obj.Gen() == nil {
@@ -577,7 +586,7 @@ func (v *Vm) ResumeGenerator(g Id, mode uint8, val Value) (Value, bool, *Value) 
 	}
 
 	// Enter the generator frame and deliver the requested resumption mode.
-	wants := v.enterGenerator(g, Resume{Tag: ResumeIter}, true)
+	wants := v.enterGeneratorAt(g, Resume{Tag: ResumeIter}, true, fromYield)
 	var exit Exit
 	var thrown Value
 	var hasErr bool
@@ -887,7 +896,9 @@ func (v *Vm) runJob(job *Job) Res {
 	return Ok(UndefValue())
 }
 
-// delegateContinue resolves the target PC after a yield* delegation answers a throw or return.
+// delegateContinue is where a yield* goes on from once a step answers with
+// a value: straight to its OpYieldStar when at is the jump there, which
+// psychoscript takes without spending the jump's step.
 func delegateContinue(code []Op, at int) int {
 	if at >= 0 && at < len(code) && code[at].Code == OpJump {
 		t := int(code[at].A)
