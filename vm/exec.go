@@ -2414,6 +2414,14 @@ func (v *Vm) execSetProp(f *Frame, objVal, val Value, op *Op) execStatus {
 		}
 	}
 
+	// A prototype entry naming an inherited closure setter runs it in the
+	// loop; own entries never reach this check.
+	if obj.Kind == ObjOrdinary && icIdx < len(f.Func.ICSlots) && f.Func.ICSlots[icIdx].Proto {
+		if s, ok := v.icSetter(&f.Func.ICSlots[icIdx], obj, key); ok {
+			return v.pushSetterFrame(s, objVal, val, op.C == 0)
+		}
+	}
+
 	// The general write, then an own entry for the next one when the write
 	// left key as a writable data property of an ordinary object.
 	if e := v.checkAssignment(objVal.Obj, key, val); e != nil {
@@ -2427,7 +2435,13 @@ func (v *Vm) execSetProp(f *Frame, objVal, val Value, op *Op) execStatus {
 			if p := &obj.Props.List[i]; isCachableData(p) && p.Flags&PropWritable != 0 {
 				f.Func.ICSlots[icIdx] = ICSlot{Shape: obj.Props.Shape, Index: int32(i)}
 			}
+		} else {
+			// The write went to the chain, an inherited setter when the
+			// direct prototype holds one; icSetter takes only such entries.
+			v.fillProtoIC(&f.Func.ICSlots[icIdx], objVal.Obj, key)
 		}
+	} else if obj.Kind == ObjOrdinary && len(obj.Props.List) == 0 && icIdx < len(f.Func.ICSlots) {
+		v.fillProtoIC(&f.Func.ICSlots[icIdx], objVal.Obj, key)
 	}
 	if op.C == 0 {
 		v.push(val)
@@ -2639,8 +2653,7 @@ func (v *Vm) protoICProp(ic *ICSlot, obj *Obj, key Atom) *Prop {
 }
 
 // icGetter returns the getter of the inherited accessor ic names for obj,
-// when it is a closure a plain frame runs: not async, a generator or a class
-// constructor.
+// when it is a closure a plain frame runs.
 func (v *Vm) icGetter(ic *ICSlot, obj *Obj, key Atom) (Id, bool) {
 	// The entry must still name an accessor with a callable closure getter.
 	p := v.protoICProp(ic, obj, key)
@@ -2648,17 +2661,66 @@ func (v *Vm) icGetter(ic *ICSlot, obj *Obj, key Atom) (Id, bool) {
 		return NoID, false
 	}
 	g, ok := callableHalf(p.Getter())
-	if !ok || g.Kind != KindObj {
+	if !ok {
 		return NoID, false
 	}
-	gobj := v.Heap.Get(g.Obj)
-	if gobj.Kind != ObjClosure {
+	return v.plainClosure(g.Obj)
+}
+
+// icSetter returns the setter of the inherited accessor ic names for the
+// ordinary object obj, when it is a closure a plain frame runs. setProp would
+// reach the same accessor: obj has no own key, so neither its frozen flag nor
+// its extensibility applies, and an accessor on the chain exempts the write
+// from the circular check.
+func (v *Vm) icSetter(ic *ICSlot, obj *Obj, key Atom) (Id, bool) {
+	// The entry must still name an accessor with a callable closure setter.
+	p := v.protoICProp(ic, obj, key)
+	if p == nil || !p.IsAccessor() {
 		return NoID, false
 	}
-	if proto := gobj.Closure().Proto; proto.IsAsync || proto.IsGen || proto.IsCtor {
+	s, ok := callableHalf(p.Setter())
+	if !ok {
 		return NoID, false
 	}
-	return g.Obj, true
+	return v.plainClosure(s.Obj)
+}
+
+// plainClosure returns id when it is a closure a plain frame runs: not async,
+// a generator or a class constructor.
+func (v *Vm) plainClosure(id Id) (Id, bool) {
+	obj := v.Heap.Get(id)
+	if obj.Kind != ObjClosure {
+		return NoID, false
+	}
+	if proto := obj.Closure().Proto; proto.IsAsync || proto.IsGen || proto.IsCtor {
+		return NoID, false
+	}
+	return id, true
+}
+
+// pushSetterFrame runs setter s on receiver with val as a frame of the
+// running loop, as accessorWrite's Call would run it to completion. When the
+// assignment's value is kept, val goes below the frame, and the frame's
+// FrameKindSetter tag drops the setter's return, leaving val as the result.
+func (v *Vm) pushSetterFrame(s Id, receiver, val Value, keep bool) execStatus {
+	// Record val as held and keep it below the frame if asked.
+	v.markContained(val)
+	base := len(v.Stack)
+	if keep {
+		v.push(val)
+	}
+
+	// Lay out [setter, receiver, val]; a refused frame throws at the write.
+	fpos := len(v.Stack)
+	v.push(ObjValue(s))
+	v.push(receiver)
+	v.push(val)
+	if thrown, failed := v.pushClosureFrame(s, fpos, 1, false, false); failed {
+		v.Stack = v.Stack[:base]
+		return v.throwOp(thrown)
+	}
+	v.Frames[len(v.Frames)-1].Kind.Tag = FrameKindSetter
+	return execContinue
 }
 
 // pushGetterFrame calls getter g on receiver as a frame of the running loop,
@@ -3264,8 +3326,14 @@ func (v *Vm) finishFrame(val Value) (Exit, bool) {
 	v.handlers = v.handlers[:f.HBase]
 	v.Stack = v.Stack[:f.Base]
 
-	// Handle generator and async coroutine frame completion.
+	// Handle setter, generator and async coroutine frame completion.
 	switch f.Kind.Tag {
+	case FrameKindSetter:
+		// The assignment's value, when kept, is already below the frame.
+		if !f.Pinned {
+			pushFrameSlot(&v.spareFrames, f)
+		}
+		return Exit{}, false
 	case FrameKindGenerator:
 		v.leaveGenerator(f.Kind.GenID, nil)
 		if v.IsAsyncGenerator(f.Kind.GenID) {

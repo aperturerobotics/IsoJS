@@ -64,6 +64,9 @@ const (
 	FrameKindGenerator
 	// FrameKindNative is a built-in that calls back into the program.
 	FrameKindNative
+	// FrameKindSetter is a setter an assignment runs in the loop: its return
+	// is dropped, since the assignment's value, if kept, lies below it.
+	FrameKindSetter
 )
 
 // ResumeKind discriminates how a resumed generator reports back to its resumer.
