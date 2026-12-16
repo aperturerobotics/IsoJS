@@ -1,0 +1,1 @@
+!! syntax 2:9 SyntaxError: Type satisfaction expressions can only be used in TypeScript files. Code must be plain JavaScript written as a program body.\n    at <program>:2:9\n\n  1 | let a = 1, b = 2;\n> 2 | let y = a + b satisfies number;\n    |         ^

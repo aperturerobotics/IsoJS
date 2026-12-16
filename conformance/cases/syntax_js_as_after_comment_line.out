@@ -1,0 +1,1 @@
+!! syntax 3:5 SyntaxError: Unexpected identifier 'number'. Code must be plain JavaScript written as a program body.\n    at <program>:3:5\n\n  2 | let y = x // c\n> 3 |  as number;\n    |     ^

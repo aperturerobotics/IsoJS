@@ -1,0 +1,1 @@
+!! syntax 2:11 SyntaxError: Unexpected identifier 'as'. Code must be plain JavaScript written as a program body.\n    at <program>:2:11\n\n  1 | let x = 1;\n> 2 | let y = x as number;\n    |           ^

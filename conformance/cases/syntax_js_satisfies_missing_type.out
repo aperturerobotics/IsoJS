@@ -1,0 +1,1 @@
+!! syntax 2:20 SyntaxError: Unexpected token ';'. Code must be plain JavaScript written as a program body.\n    at <program>:2:20\n\n  1 | let a = 1;\n> 2 | let y = a satisfies;\n    |                    ^

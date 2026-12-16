@@ -3,6 +3,8 @@ package compiler
 import (
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/aperturerobotics/isojs/regex"
 )
@@ -39,7 +41,11 @@ type parser struct {
 	// privateDup is the first repeated private name, which the reference
 	// reports only after every other parse and semantic error.
 	privateDup *CompileError
-	inAmbient  int
+	// recoverable is the first error oxc's parser records and parses past,
+	// such as as or satisfies in JavaScript. Every parser error after it
+	// reports it instead; a lexical error still comes first.
+	recoverable *CompileError
+	inAmbient   int
 	depth      uint32
 	// decoratorAt is the first decorator's offset in JavaScript, which
 	// psychoscript refuses only once the whole program parses.
@@ -163,6 +169,36 @@ func (p *parser) fail(msg string, at uint32) {
 		}
 		p.err = parseErrorAt(msg, at)
 	}
+}
+
+// recoverAt records err as the first recoverable error unless one is set.
+func (p *parser) recoverAt(err *CompileError) {
+	if p.recoverable == nil {
+		p.recoverable = err
+	}
+}
+
+// jsTSAssertionError is the reference's error for an as or satisfies
+// expression in JavaScript whose operand starts at at: satisfies is named,
+// and as, when satisfies is false, is an unexpected token after the
+// operand's first word.
+func jsTSAssertionError(src string, satisfies bool, at uint32) *CompileError {
+	// satisfies is named at the operand.
+	if satisfies {
+		return parseErrorAt("Type satisfaction expressions can only be used in TypeScript files", at)
+	}
+
+	// as stands at the token after the operand's first word.
+	end := int(at)
+	for end < len(src) {
+		r, size := utf8.DecodeRuneInString(src[end:])
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '$' {
+			break
+		}
+		end += size
+	}
+	next := nextTokenStart(src, uint32(end))
+	return parseErrorAt(unexpectedToken(src, next), next)
 }
 
 // failDefinite records an error no other reading of the source avoids, so a
@@ -326,6 +362,9 @@ func (p *parser) parseProgram() (*ProgramAST, *CompileError) {
 	// Parse top-level statements until EOF or first error.
 	start := p.cur.start
 	body, _ := p.parseStmtList(tokEOF, true)
+	if p.recoverable != nil && (p.err == nil || p.err != p.lex.err) {
+		return nil, p.recoverable
+	}
 	if p.err != nil {
 		return nil, p.err
 	}
@@ -3139,6 +3178,20 @@ func (p *parser) parseBinaryExpr(allowIn bool, minPrec int) Expr {
 		if p.typescript && !p.cur.lineBefore && (p.isContextual("as") || p.isContextual("satisfies")) {
 			p.next()
 			p.skipTSType()
+			continue
+		}
+		// JavaScript refuses them, as a recoverable error at the operand of
+		// relational precedence they apply to, once oxc parses the type.
+		if !p.typescript && !p.cur.lineBefore && (p.isContextual("as") || p.isContextual("satisfies")) {
+			if relPrec, _, _ := binaryPrec(tokLT, true); relPrec < minPrec {
+				break
+			}
+			satisfies := p.isContextual("satisfies")
+			p.next()
+			p.skipTSType()
+			if p.err == nil {
+				p.recoverAt(jsTSAssertionError(p.lex.src, satisfies, left.Span().Start))
+			}
 			continue
 		}
 		prec, op, rightAssoc := binaryPrec(p.cur.kind, allowIn)
