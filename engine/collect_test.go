@@ -154,3 +154,86 @@ func TestHeapLimitCheckedAtCharge(t *testing.T) {
 		t.Fatalf("100 typed arrays of 64 KiB under a 2 MB limit = %v, want the memory limit", err)
 	}
 }
+
+// TestSnapshotRoundTripAfterCollect saves a session that has freed and
+// reused slots, restores it into a fresh collecting session, and checks
+// that what the program kept survives both the restore and the
+// collections that follow, in ruin mode so a restored reference to a
+// freed slot fails instead of reading reused memory.
+func TestSnapshotRoundTripAfterCollect(t *testing.T) {
+	// A collecting, ruin-stressed session with an object to hang state on.
+	makeSession := func() *engine.Session {
+		s := engine.NewSessionWithConfig(engine.SessionConfig{Limits: vm.Limits{Collect: true}})
+		s.SetGlobal("__env", vm.ObjValue(s.VM().NewObject()))
+		s.VM().StressCollect(true)
+		return s
+	}
+	check := func(s *engine.Session, src, want string) {
+		t.Helper()
+		val, err := s.EvalRawContext(context.Background(), src)
+		if err != nil {
+			t.Fatalf("%s: %v", src, err)
+		}
+		if got := s.Format(val); got != want {
+			t.Fatalf("%s = %s, want %s", src, got, want)
+		}
+	}
+
+	// Interleave kept state with garbage so kept slots sit among freed and
+	// reused ones, then collect it all away.
+	s1 := makeSession()
+	check(s1, `
+		const count = (n) => () => ++n;
+		__env.keep = [];
+		for (let i = 0; i < 3000; i++) {
+			const junk = {i, s: "j" + i, a: [i, i]};
+			if (i % 100 === 0) __env.keep.push({i, s: "k" + i});
+		}
+		__env.map = new Map([["k" + 1, {v: 1}]]);
+		__env.next = count(40);
+		return __env.keep.length;
+	`, "30")
+	if runs, err := s1.VM().CollectStats(); err != nil || runs == 0 {
+		t.Fatalf("before save: %d collections, %v", runs, err)
+	}
+	blob, err := s1.SaveSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Restore over a session with free slots of its own, churn again, and
+	// read everything back.
+	read := `return [__env.keep.map(o => o.s).join("").length, __env.keep[29].i, __env.map.get("k1").v, __env.next()].join()`
+	s2 := makeSession()
+	s2.VM().StressCollect(false)
+	check(s2, `let t = []; for (let i = 0; i < 3000; i++) t.push({i}); t = null; for (let i = 0; i < 500; i++) ({i}); return 0`, "0")
+	if free := s2.VM().Heap.Len() - s2.VM().Heap.Live(); free < 1000 {
+		t.Fatalf("%d free slots before the restore, want the dropped array's", free)
+	}
+	if err := s2.RestoreSnapshot(blob); err != nil {
+		t.Fatal(err)
+	}
+	s2.VM().StressCollect(true)
+	check(s2, read, `"138,2900,1,41"`)
+	before, _ := s2.VM().CollectStats()
+	check(s2, `for (let i = 0; i < 3000; i++) ({i, s: "r" + i}); return 0`, "0")
+	if after, err := s2.VM().CollectStats(); err != nil || after == before {
+		t.Fatalf("after restore: %d collections, %v", after-before, err)
+	}
+	check(s2, read, `"138,2900,1,42"`)
+
+	// A second round trip from the restored session.
+	blob, err = s2.SaveSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s3 := makeSession()
+	if err := s3.RestoreSnapshot(blob); err != nil {
+		t.Fatal(err)
+	}
+	check(s3, `for (let i = 0; i < 3000; i++) ({i}); return 0`, "0")
+	check(s3, read, `"138,2900,1,43"`)
+	if _, err := s3.VM().CollectStats(); err != nil {
+		t.Fatalf("after restore: %v", err)
+	}
+}
