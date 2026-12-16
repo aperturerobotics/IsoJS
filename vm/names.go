@@ -46,4 +46,12 @@ type Names struct {
 	ByteOffset Atom
 	// Buffer is the atom for "buffer".
 	Buffer Atom
+	// Index is the atom for "index".
+	Index Atom
+	// Input is the atom for "input".
+	Input Atom
+	// Groups is the atom for "groups".
+	Groups Atom
+	// Indices is the atom for "indices".
+	Indices Atom
 }

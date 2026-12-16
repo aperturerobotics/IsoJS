@@ -284,6 +284,10 @@ func New(host RunHost, limits Limits, atoms Strings) *Vm {
 		ByteLength:  atoms.Intern("byteLength"),
 		ByteOffset:  atoms.Intern("byteOffset"),
 		Buffer:      atoms.Intern("buffer"),
+		Index:       atoms.Intern("index"),
+		Input:       atoms.Intern("input"),
+		Groups:      atoms.Intern("groups"),
+		Indices:     atoms.Intern("indices"),
 	}
 
 	// One-character strings for the ASCII range, shared by every character read.

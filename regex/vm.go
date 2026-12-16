@@ -423,8 +423,16 @@ func (m *matcher) tryAtPos(ip, pos int, forward bool) (int, bool) {
 // find returns the first match starting at or after start, or only at
 // start when anchored, with every group's bounds.
 func (m *matcher) find(start int, anchored bool) (int, int, bool) {
+	// Unless anchored or the pattern can match empty, try only positions
+	// whose unit can begin a match.
 	pos := start
+	skip := !anchored && !m.prog.start.any
 	for {
+		if skip {
+			if pos = m.prog.start.next(m.in, pos); pos < 0 {
+				return 0, 0, false
+			}
+		}
 		if end, ok := m.tryAtPos(0, pos, true); ok {
 			return pos, end, true
 		}

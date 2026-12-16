@@ -81,6 +81,9 @@ func escapeLineTerminator(c rune, escaped bool) string {
 type subject struct {
 	text  string
 	units []uint16
+	// ascii is set when text is all ASCII, so a code unit offset is also a
+	// byte offset into it.
+	ascii bool
 	// input is text as a live string value, built on first use and shared
 	// by every match of this subject: building it scans and copies the
 	// whole text, so doing it per match made a scan quadratic.
@@ -96,19 +99,35 @@ func (s *subject) inputVal(v *jsvm.Vm) jsvm.Value {
 	return s.input
 }
 
-func newSubject(s string) *subject { return &subject{text: s, units: units(s)} }
+func newSubject(s string) *subject {
+	// Every code point past ASCII takes more bytes than code units, so
+	// equal counts mean all ASCII.
+	us := units(s)
+	return &subject{text: s, units: us, ascii: len(us) == len(s)}
+}
 
 // len returns the length of the subject in code units.
 func (s *subject) len() int { return len(s.units) }
 
 // slice returns the code units [a, b) of the subject, clamped to its length.
 func (s *subject) slice(a, b int) string {
+	// Clamp the bounds; an empty or whole span needs no copy.
 	a, b = min(a, s.len()), min(b, s.len())
 	if a >= b {
 		return ""
 	}
 	if a == 0 && b == s.len() {
 		return s.text
+	}
+
+	// ASCII text slices by the same offsets. A single unit takes the shared
+	// one-character string; a longer span is copied, so a short match does
+	// not hold the whole subject's text alive.
+	switch {
+	case s.ascii && b-a == 1:
+		return unitString(s.units[a])
+	case s.ascii:
+		return strings.Clone(s.text[a:b])
 	}
 	return fromUnits(s.units[a:b])
 }

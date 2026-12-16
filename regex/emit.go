@@ -79,6 +79,8 @@ type program struct {
 	// emission order runs right to left, so as in regress a name can land on
 	// another group's index there.
 	names []string
+	// start is the set of code units a match can begin with; see startSet.
+	start startSet
 	// spare is a matcher a finished search left for the next one, so a
 	// search loop such as matchAll reuses its backtrack stack, loop and group
 	// arrays. A search takes it with Swap, so searches running at once never
@@ -105,6 +107,7 @@ const insnScratchMax = 1024
 func emitProgram(root *node, flags parseFlags) *program {
 	// Emit the tree into a reused scratch slice.
 	e := &emitter{flags: flags}
+	e.prog.start = newStartSet(root)
 	scratch := insnScratch.Get().(*[]insn)
 	e.prog.insns = (*scratch)[:0]
 	e.emit(root)

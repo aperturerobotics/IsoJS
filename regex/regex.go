@@ -46,13 +46,40 @@ func (re *Regex) FindFrom(units []uint16, start int) *Match {
 		return nil
 	}
 
-	// Report the whole match and each group that took part.
-	groups := make([]Range, len(m.groups)+1)
+	// Report the whole match and each group that took part, in one
+	// allocation with the Match when the groups fit inline.
+	var groups []Range
+	var match *Match
+	switch n := len(m.groups) + 1; {
+	case n <= len(matchAlloc2{}.inline):
+		a := &matchAlloc2{}
+		groups, match = a.inline[:n:n], &a.match
+	case n <= len(matchAlloc4{}.inline):
+		a := &matchAlloc4{}
+		groups, match = a.inline[:n:n], &a.match
+	default:
+		groups, match = make([]Range, n), &Match{}
+	}
 	groups[0] = Range{Start: s, End: e, Valid: true}
 	for i, g := range m.groups {
 		if g.start != noPos && g.end != noPos {
 			groups[i+1] = Range{Start: g.start, End: g.end, Valid: true}
 		}
 	}
-	return &Match{Groups: groups, NamedOrder: re.namedOrder, NamedMap: re.namedMap}
+	*match = Match{Groups: groups, NamedOrder: re.namedOrder, NamedMap: re.namedMap}
+	return match
+}
+
+// matchAlloc2 and matchAlloc4 are a Match with room for the ranges of a
+// pattern of up to one or three capture groups, so FindFrom allocates both
+// at once. Two sizes keep the common short pattern from paying for room it
+// does not use.
+type matchAlloc2 struct {
+	match  Match
+	inline [2]Range
+}
+
+type matchAlloc4 struct {
+	match  Match
+	inline [4]Range
 }

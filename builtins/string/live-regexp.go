@@ -419,9 +419,9 @@ func liveMatchArray(v *jsvm.Vm, sub *subject, m *Match, indices bool) jsvm.Value
 		n++
 	}
 	v.ReserveProps(arr.Obj, n)
-	v.Define(arr.Obj, v.Atoms.Intern("index"), jsvm.NumVal(float64(m.Start())))
-	v.Define(arr.Obj, v.Atoms.Intern("input"), sub.inputVal(v))
-	v.Define(arr.Obj, v.Atoms.Intern("groups"), liveNamedGroups(v, sub, m))
+	v.Define(arr.Obj, v.Names.Index, jsvm.NumVal(float64(m.Start())))
+	v.Define(arr.Obj, v.Names.Input, sub.inputVal(v))
+	v.Define(arr.Obj, v.Names.Groups, liveNamedGroups(v, sub, m))
 	if !indices {
 		return arr
 	}
@@ -448,8 +448,8 @@ func liveMatchArray(v *jsvm.Vm, sub *subject, m *Match, indices bool) jsvm.Value
 		}
 		groups = jsvm.ObjVal(id)
 	}
-	v.Define(ind.Obj, v.Atoms.Intern("groups"), groups)
-	v.Define(arr.Obj, v.Atoms.Intern("indices"), ind)
+	v.Define(ind.Obj, v.Names.Groups, groups)
+	v.Define(arr.Obj, v.Names.Indices, ind)
 	return arr
 }
 
