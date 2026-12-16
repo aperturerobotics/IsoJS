@@ -746,6 +746,21 @@ func (v *Vm) pairedStringVal(s string) Value {
 	return StrValue(v.Atoms.allocPaired(s))
 }
 
+// ASCIIStringVal is StringVal for text s that the caller knows is all
+// ASCII, such as a slice of ASCII text: it skips the mark pass and records
+// the unit count, so a later length or unit read does not measure s.
+func (v *Vm) ASCIIStringVal(s string) Value {
+	// One character is the shared string; other text takes a new slot.
+	if len(s) == 1 && int(s[0]) < len(v.CharVals) {
+		return v.CharVals[s[0]]
+	}
+	if v.Atoms.Len() >= MaxStrings {
+		v.stringsFull()
+	}
+	v.chargeHeap(2 * uint64(len(s)))
+	return StrValue(v.Atoms.allocASCII(s))
+}
+
 // StringOfStr allocates a string value copying borrowed text s.
 func (v *Vm) StringOfStr(s string) Value {
 	return v.StringVal(s)

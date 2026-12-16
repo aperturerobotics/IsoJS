@@ -308,6 +308,12 @@ func (st *Strings) allocPaired(s string) StrID {
 	return st.push(StrEntry{Text: s, ByteLen: len(s)})
 }
 
+// allocASCII appends text s, which must be all ASCII, measured already: its
+// unit count is its byte length.
+func (st *Strings) allocASCII(s string) StrID {
+	return st.push(StrEntry{Text: s, ByteLen: len(s), ascii: true, units: uint32(len(s)) + 1})
+}
+
 // push appends e to the buffer table and returns its StrID.
 func (st *Strings) push(e StrEntry) StrID {
 	// Fill the zero slot PushZero returns field by field, storing Text only

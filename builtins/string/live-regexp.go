@@ -383,10 +383,15 @@ func (r reRef) exec(sub *subject) *Match {
 
 // liveGroup returns the text of a capture group, or undefined when it did not participate.
 func liveGroup(v *jsvm.Vm, sub *subject, g Range) jsvm.Value {
+	// A slice of ASCII text is ASCII, so it needs no WTF-8 or mark scan.
 	if !g.Valid {
 		return jsvm.UndefVal()
 	}
-	return lstr(v, sub.slice(g.Start, g.End))
+	s := sub.slice(g.Start, g.End)
+	if sub.ascii {
+		return v.ASCIIStringVal(s)
+	}
+	return lstr(v, s)
 }
 
 // liveNamedGroups returns the groups object of a match, or undefined when the
