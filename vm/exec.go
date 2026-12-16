@@ -1906,45 +1906,36 @@ func (v *Vm) execForLoop(f *Frame, op *Op, resumable bool) execStatus {
 		return execContinue
 	}
 
-	// A BigInt counter increments and compares as a BigInt.
+	// Increment any other counter as ++ does: a BigInt stays a BigInt, other
+	// data converts to a number, and opaque values fail.
+	var next Value
 	if idxVal.Kind == KindBig {
-		next, errVal := v.execBigUnary(OpInc, idxVal)
+		big, errVal := v.execBigUnary(OpInc, idxVal)
 		if errVal != nil {
 			return v.throwOp(*errVal)
 		}
-		v.Stack[base+int(op.A)] = next
-		ord, ok, errCmp := v.bigCompare(next, limVal)
-		if errCmp != nil {
-			return v.throwOp(*errCmp)
+		next = big
+	} else {
+		if e := v.dataOperand(idxVal, incNotData); e != nil {
+			return v.throwOp(*e)
 		}
-		if ok && (ord < 0 || (ord == 0 && op.Code == OpForLoopLe)) {
-			f.PC = int(op.C)
+		n, errVal := v.toNumber(idxVal)
+		if errVal != nil {
+			return v.throwOp(*errVal)
 		}
-		return execContinue
+		next = NumValue(n + 1)
 	}
+	v.Stack[base+int(op.A)] = next
 
-	// Any other counter converts both operands to numbers; opaque ones fail.
-	if e := v.dataOperand(idxVal, incNotData); e != nil {
-		return v.throwOp(*e)
-	}
-	if e := v.dataOperand(limVal, binaryNotData); e != nil {
-		return v.throwOp(*e)
-	}
-	na, errA := v.toNumber(idxVal)
-	if errA != nil {
-		return v.throwOp(*errA)
-	}
-	nb, errB := v.toNumber(limVal)
-	if errB != nil {
-		return v.throwOp(*errB)
-	}
-	next := na + 1
-	v.Stack[base+int(op.A)] = NumValue(next)
-
-	// Increment the counter, store it and loop back while it is within the bound.
-	cond := next < nb
+	// Compare the new counter with the bound as < or <= does, so a number
+	// counter against a BigInt bound compares by value.
+	ar := ArithLt
 	if op.Code == OpForLoopLe {
-		cond = next <= nb
+		ar = ArithLe
+	}
+	cond, errCmp := v.compareArith(ar, next, limVal)
+	if errCmp != nil {
+		return v.throwOp(*errCmp)
 	}
 	if cond {
 		f.PC = int(op.C)

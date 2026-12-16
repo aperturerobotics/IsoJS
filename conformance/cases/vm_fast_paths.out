@@ -1,0 +1,33 @@
+10n 14n -10n 2n 26n TypeError: Cannot mix BigInt and other types, use explicit conversions. TypeError: Cannot mix BigInt and other types, use explicit conversions. TypeError: Cannot mix BigInt and other types, use explicit conversions. 5n -1n 6n 2n TypeError: Cannot mix BigInt and other types, use explicit conversions. -2n -3n
+121 62 4 11 15 3 18 5 62 4 12 0 36 -6 -7
+10 14 -10 2 26 1 6 1 5 -1 6 2 4 -2 -3 v2v3v4v3v4v2v3v4v2v2v3v4v2v3v4v5v2v2v2v2v3v2v3v3v2v2v3v2v2v2
+TypeError: Cannot mix BigInt and other types, use explicit conversions. TypeError: Cannot mix BigInt and other types, use explicit conversions. TypeError: Cannot mix BigInt and other types, use explicit conversions. TypeError: Cannot mix BigInt and other types, use explicit conversions. TypeError: Cannot mix BigInt and other types, use explicit conversions. TypeError: Cannot mix BigInt and other types, use explicit conversions. TypeError: Cannot mix BigInt and other types, use explicit conversions. TypeError: Cannot mix BigInt and other types, use explicit conversions. TypeError: Cannot mix BigInt and other types, use explicit conversions. TypeError: Cannot mix BigInt and other types, use explicit conversions. TypeError: Cannot mix BigInt and other types, use explicit conversions. TypeError: Cannot mix BigInt and other types, use explicit conversions. TypeError: Cannot mix BigInt and other types, use explicit conversions. -2n -3n TypeError: Cannot convert a symbol to a number TypeError: Cannot convert a symbol to a number TypeError: Cannot convert a symbol to a number TypeError: Cannot convert a symbol to a number TypeError: Cannot convert a symbol to a number TypeError: Cannot convert a symbol to a number TypeError: Cannot convert a symbol to a number TypeError: Cannot convert a symbol to a number TypeError: Cannot convert a symbol to a number TypeError: Cannot convert a symbol to a number TypeError: Cannot convert a symbol to a number TypeError: Cannot convert a symbol to a number TypeError: Cannot convert a symbol to a number TypeError: Cannot convert a symbol to a number. TypeError: Cannot convert a symbol to a number.
+5n,7n,-5n,-1n NaN,a6,NaN,NaN NaN,NaN,NaN,NaN TypeError: Cannot mix BigInt and other types, use explicit conversions.
+TypeError: Cannot mix BigInt and other types, use explicit conversions. 8,6,8,6,75,2 1,-1,1,-1,5,-5 NaN,NaN,NaN,NaN,NaN,NaN 2,0,2,0,6,-4 TypeError: Cannot convert a symbol to a number. TypeError: Cannot convert object to primitive value. v1v1v1v1v1v1
+1n,2n,2n,1n,3,5 NaN,NaN,NaN,NaN,0,2 TypeError: Cannot convert a symbol to a number.
+0120123321 0101221 010122n1n 01012obj1 0   v2v2v2v2v2v2v2v2v2
+1:4:11:7 TypeError: Cannot mix BigInt and other types, use explicit conversions. 0:0:a:2 0:4:b:a1111 TypeError: Cannot mix BigInt and other types, use explicit conversions. 2:1:2:3 0:0:1:z 3:1:4.5:5 v0v0
+legeeqne legeeqne ltlene gtgene ltlene ne legeeqne ne ltlene v5v5v5v5v5
+TypeError: Accessor properties are not supported on array elements; store the value or use a plain object.
+1,undefined,w,w2 1,g1,w,g1 TypeError: Only data fields may be assigned. 0,0,0,0 o,undefined,w,w2 undefined,undefined,w,w2 undefined,1,w,w2 undefined,undefined,w,w2 get1 set1=w2 get1
+TypeError: Cannot read properties of null (reading '0'). TypeError: Cannot read properties of undefined (reading '0'). 1,undefined,w,w2 undefined,undefined,w,w2 TypeError: Cannot assign to read only property '0'.
+6|[2,4,6] 123|[2,4,6] NaN|[2,null,6] 0123|[2,4,6] TypeError: Cannot mix BigInt and other types, use explicit conversions. 4|[3,5] 0wg13|{"0":null,"2":6,"length":3} get1 get1 set1=NaN
+[4,1] [null,null] [4,1] [null,null] TypeError: Cannot mix BigInt and other types, use explicit conversions. {"0":null,"2":6,"length":3} get1 set1=NaN
+2 [object T] sx5 sx6 gx gx
+c+pv:7 pv:7 s+spv pset2
+d d2 {"dyn":"d","dyn2":"d2"} dset3
+1-null-[object Object]1null3 1,2-[object Object]-undefined1,2[object Object]undefined TypeError: Cannot convert a symbol to a string v3
+-13,12,0,13,24,6,6,-12,12 -7,6,0,7,12,3,3,-6,6 -1,0,0,1,0,0,0,0,0 -2,1,1,0,2,0,0,-1,1 TypeError: Cannot mix BigInt and other types, use explicit conversions. TypeError: Cannot convert a symbol to a number. v6v6v6v6v6v6v6v6v6
+a,b,1,2,3,undefined,4 1 TypeError: Spread requires a synchronous iterable. TypeError: Spread requires a synchronous iterable. g
+A {"b":2} 1 def 4,5 x y,z ga TypeError: Array destructuring requires a supported iterable value. TypeError: Cannot destructure null as it is null.
+{"value":"R","done":true} {"done":true} inner fin
+Error: thrown inner fin
+{"value":"override","done":true} [1]
+{"done":true} {"done":true} nundefined nb tE restv
+{"value":"rv","done":true} nundefined rQ
+TypeError: The delegated iterator does not provide a throw() method. closed
+true 3 false TypeError: Cannot delete property 'length'. TypeError: Cannot delete property 'a'. TypeError: The 'in' operator requires a data object on the right-hand side. TypeError: The right-hand side of 'instanceof' is not callable. TypeError: The right-hand side of 'instanceof' is not callable. true TypeError: The right-hand side of 'instanceof' is not callable.
+["h","i",1,null,2] {"0":9,"1":"b","a":"A","b":2} ga
+0/Infinity 0/Infinity Infinity/0 Infinity/0 2/0.5 NaN/NaN NaN/NaN
+10,14,-10,2,26,true,false,true,true,false 64,212,-10,2,26,true,false,true,true,false 5,7,-5,-1,14,true,false,true,true,false TypeError: Cannot mix BigInt and other types, use explicit conversions. 5n,7n,-5n,-1n,14n,true,false,true,true,false NaNc,bNaN,NaN,NaN,NaN,false,true,true,false,true v1v2v3v2v3v1v2v3v1v1v2v3v1v2v3v4v1v2v1v2v1v2v1v2
+-2,2,0.25,1,b -1,4,0.5,2,c -1,4,0.5,2,undefined TypeError: Cannot mix BigInt and other types, use explicit conversions. v2v2v2v2
