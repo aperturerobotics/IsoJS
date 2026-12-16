@@ -210,6 +210,11 @@ func (v *Vm) openAsyncIter(src Value, ctx uint8) (it, next Value, errVal *Value)
 			if r.IsErr {
 				return UndefValue(), UndefValue(), &r.Err
 			}
+			// A method that is no closure costs what psychoscript's
+			// open_async_native spends for the reference's call of it.
+			if v.Heap.Get(m.Obj).Kind != ObjClosure {
+				v.spend(NativeFuel)
+			}
 			if r.Value.Kind != KindObj {
 				e := v.TypeError("Iterator method result must be an object.")
 				return UndefValue(), UndefValue(), &e
@@ -344,7 +349,9 @@ func (v *Vm) asyncClose(it Value) (r Value, skip bool, errVal *Value) {
 		e := v.TypeError("Iterator return must be a function.")
 		return UndefValue(), false, &e
 	}
-	res := v.Call(m, it, nil)
+
+	// The reference calls it as bytecode calls it, a native counted.
+	res := v.CallCounted(m, it, nil)
 	if res.IsErr {
 		return UndefValue(), false, &res.Err
 	}
