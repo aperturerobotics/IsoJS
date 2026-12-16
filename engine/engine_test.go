@@ -63,6 +63,36 @@ func TestSessionEndToEndJS(t *testing.T) {
 	}
 }
 
+// TestSessionTrailingStatement checks that a REPL turn captures a value only
+// from a trailing expression statement, as the parser bounds it.
+func TestSessionTrailingStatement(t *testing.T) {
+	cases := []struct {
+		name string
+		code string
+		want string
+	}{
+		{"trailing block after statement", "let x = 1; { let a = 1; x += a }", "undefined"},
+		{"block after try on new line", "try {} catch (e) {}\n{ 2 }", "undefined"},
+		{"declaration after assignments", "let a = 1\na = 2; a = 3\nconst re = 3", "undefined"},
+		{"expression after declaration", "let a = 1\nconst re = a + 2\nre", "3"},
+		{"regex holding separators", "const r = /;}/; r.source // trailing", `";}"`},
+		{"template holding brace", "let s = `${\"}\"}`; s.length", "1"},
+		{"expression across lines", "let q = 1\nq +\n  41", "42"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sess := engine.NewSession(&bytes.Buffer{})
+			val, err := sess.Eval(tc.code)
+			if err != nil {
+				t.Fatalf("Eval(%q) failed: %v", tc.code, err)
+			}
+			if got := sess.Format(val); got != tc.want {
+				t.Fatalf("Eval(%q) = %s, want %s", tc.code, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestCoreRuntimeDefaultEngine(t *testing.T) {
 	rt := core.NewRuntime()
 	compiled, diag := rt.Compile("21 * 2")

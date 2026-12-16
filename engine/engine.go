@@ -146,7 +146,7 @@ func wrapREPLStatements(trimmed string, declared []string) string {
 	// If the final top-level semicolon-separated segment is an expression,
 	// capture its value into __repl_result so multi-statement REPL lines print it.
 	if head, tail, ok := splitTrailingExpr(trimmed); ok {
-		body = head + "\nconst __repl_result = (" + tail + ");"
+		body = head + "\nconst __repl_result = (" + tail + "\n);"
 		hasResult = true
 	}
 	if len(declared) == 0 {
@@ -175,78 +175,24 @@ func wrapREPLStatements(trimmed string, declared []string) string {
 	return b.String()
 }
 
-// splitTrailingExpr splits src into (prefix, lastExpr, true) when src ends with
-// a trailing expression statement after a top-level ';' or '}'.
+// splitTrailingExpr splits src into (prefix, lastExpr, true) when the last
+// top-level statement of src parses as an expression statement. The parser
+// decides the statement boundary, so a trailing block, declaration or
+// statement after a regex, comment or template is never taken as an
+// expression.
 func splitTrailingExpr(src string) (string, string, bool) {
-	// Strip trailing semicolons and whitespace and give up on empty source.
-	s := strings.TrimSpace(src)
-	s = strings.TrimSuffix(s, ";")
-	s = strings.TrimSpace(s)
-	if s == "" {
+	// Find the last statement and reject anything but an expression.
+	sp, ok := compiler.TrailingExprSpan(src)
+	if !ok {
 		return "", "", false
 	}
 
-	// Find the last top-level ';' or '}' outside strings/nesting.
-	depth := 0
-	var quote byte
-	escaped := false
-	splitAt := -1
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if quote != 0 {
-			if escaped {
-				escaped = false
-				continue
-			}
-			if c == '\\' {
-				escaped = true
-				continue
-			}
-			if c == quote {
-				quote = 0
-			}
-			continue
-		}
-		switch c {
-		case '\'', '"', '`':
-			quote = c
-		case '(', '[', '{':
-			depth++
-		case ')', ']':
-			if depth > 0 {
-				depth--
-			}
-		case '}':
-			if depth > 0 {
-				depth--
-				if depth == 0 && i < len(s)-1 {
-					splitAt = i + 1
-				}
-			}
-		case ';':
-			if depth == 0 && i < len(s)-1 {
-				splitAt = i + 1
-			}
-		}
-	}
-
-	// Split the source at that point and reject an empty tail.
-	if splitAt <= 0 {
-		return "", "", false
-	}
-	head := strings.TrimSpace(s[:splitAt])
-	tail := strings.TrimSpace(s[splitAt:])
+	// Split at the statement and drop its terminating semicolon.
+	head := strings.TrimSpace(src[:sp.Start])
+	tail := strings.TrimSpace(src[sp.Start:sp.End])
+	tail = strings.TrimSpace(strings.TrimSuffix(tail, ";"))
 	if tail == "" {
 		return "", "", false
-	}
-	for _, kw := range []string{
-		"const ", "let ", "var ", "function ", "async function ", "class ",
-		"if ", "if(", "for ", "for(", "while ", "while(",
-		"try ", "try{", "throw ", "return ", "switch ",
-	} {
-		if strings.HasPrefix(tail, kw) {
-			return "", "", false
-		}
 	}
 	return head, tail, true
 }
