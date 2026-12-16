@@ -38,8 +38,8 @@ func Install(v *jsvm.Vm) {
 		{"toISOString", 0, liveToISOString},
 		{"toJSON", 1, liveToJSON},
 		{"toString", 0, liveFormat("toString", ISOString)},
-		{"toDateString", 0, liveFormat("toDateString", func(t float64) string { return dateString(t, nil) })},
-		{"toTimeString", 0, liveFormat("toTimeString", func(t float64) string { return timeString(t, nil) })},
+		{"toDateString", 0, liveClockFormat("toDateString", dateString)},
+		{"toTimeString", 0, liveClockFormat("toTimeString", timeString)},
 		{"toUTCString", 0, liveFormat("toUTCString", utcString)},
 		{"toGMTString", 0, liveFormat("toUTCString", utcString)},
 		{"toLocaleString", 0, liveLocale("toLocaleString", datelocale.KindDateTime)},
@@ -87,7 +87,11 @@ func liveNumbers(v *jsvm.Vm, args []jsvm.Value) ([]float64, error) {
 func liveDateCtor(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 	// Without new the result is the current time's text.
 	if this.Kind != jsvm.KindUninit {
-		return v.StrVal(Display(TimeClip(SystemNowMS()))), nil
+		now, err := liveNow(v)
+		if err != nil {
+			return jsvm.UndefValue(), err
+		}
+		return v.StrVal(Display(TimeClip(now))), nil
 	}
 
 	// No arguments is now, one is a Date, text or a number, and more are
@@ -95,7 +99,11 @@ func liveDateCtor(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (js
 	var t float64
 	switch len(args) {
 	case 0:
-		t = TimeClip(SystemNowMS())
+		now, err := liveNow(v)
+		if err != nil {
+			return jsvm.UndefValue(), err
+		}
+		t = TimeClip(now)
 	case 1:
 		if d := v.DateOf(args[0]); d != nil {
 			t = d.Time
@@ -106,7 +114,7 @@ func liveDateCtor(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (js
 			return jsvm.UndefValue(), err
 		}
 		if prim.Kind == jsvm.KindStr {
-			t = Parse(v.Text(prim.Str), nil)
+			t = Parse(v.Text(prim.Str), liveClock(v))
 			break
 		}
 		n, err := v.ToNumber(prim)
@@ -119,14 +127,49 @@ func liveDateCtor(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (js
 		if err != nil {
 			return jsvm.UndefValue(), err
 		}
-		t = TimeClip(utc(FromComponents(nums), nil))
+		t = TimeClip(utc(FromComponents(nums), liveClock(v)))
 	}
 	return v.NewDate(t), nil
 }
 
 // liveDateNow is Date.now.
-func liveDateNow(*jsvm.Vm, jsvm.Value, []jsvm.Value, jsvm.Id) (jsvm.Value, error) {
-	return jsvm.NumValue(TimeClip(SystemNowMS())), nil
+func liveDateNow(v *jsvm.Vm, _ jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	now, err := liveNow(v)
+	if err != nil {
+		return jsvm.UndefValue(), err
+	}
+	return jsvm.NumValue(TimeClip(now)), nil
+}
+
+// liveNow is the run clock's current time, or the host's without one. A
+// clock's error throws as an Error with its text, as psychoscript's does.
+func liveNow(v *jsvm.Vm) (float64, error) {
+	if v.DateClock == nil {
+		return SystemNowMS(), nil
+	}
+	ms, err := v.DateClock.NowMS()
+	if err != nil {
+		return 0, v.Throw(v.MakeError(v.Realm.ErrorProto, err.Error()))
+	}
+	return ms, nil
+}
+
+// liveClock is the run's clock, or nil for the host's clock and zone.
+func liveClock(v *jsvm.Vm) ClockProvider {
+	if v.DateClock == nil {
+		return nil
+	}
+	return v.DateClock
+}
+
+// liveZoneClock gives the run clock's sanitized offset to the locale
+// formatter, which formats in it when no timeZone option names a zone.
+type liveZoneClock struct{ clock ClockProvider }
+
+// UTCOffsetMs is the clock's offset at epochMs, clamped as Date clamps it.
+func (c liveZoneClock) UTCOffsetMs(epochMs float64) float64 {
+	offset, _ := ClockUTCOffsetMS(epochMs, c.clock)
+	return offset
 }
 
 // liveDateParse is Date.parse(text).
@@ -135,7 +178,7 @@ func liveDateParse(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
-	return jsvm.NumValue(Parse(s, nil)), nil
+	return jsvm.NumValue(Parse(s, liveClock(v))), nil
 }
 
 // liveDateUTC is Date.UTC(year, month, ...), the time value of UTC components.
@@ -195,6 +238,20 @@ func liveFormat(name string, format func(float64) string) jsvm.HostFn {
 	}
 }
 
+// liveClockFormat is liveFormat for a format that reads the run's clock.
+func liveClockFormat(name string, format func(float64, ClockProvider) string) jsvm.HostFn {
+	return func(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+		d, err := liveThisDate(v, this, name)
+		if err != nil {
+			return jsvm.UndefValue(), err
+		}
+		if !isFinite(d.Time) {
+			return v.StrVal("Invalid Date"), nil
+		}
+		return v.StrVal(format(d.Time, liveClock(v))), nil
+	}
+}
+
 // liveLocale returns the toLocale method named name for kind. It reads the
 // locales and options as psychoscript does with its built-in ICU provider:
 // null for either throws, the tags and options convert to primitives before
@@ -231,7 +288,14 @@ func liveLocale(name string, kind datelocale.DateKind) jsvm.HostFn {
 		if resolved == nil {
 			return v.StrVal("Invalid Date"), nil
 		}
-		text, err := datelocale.Format(d.Time, request.Tags, resolved)
+
+		// With a run clock and no timeZone, the built-in formatter formats in
+		// the clock's zone rather than the host's.
+		var zone datelocale.ClockProvider
+		if clock := liveClock(v); clock != nil && resolved.TimeZone == nil {
+			zone = liveZoneClock{clock}
+		}
+		text, err := datelocale.FormatWithClock(d.Time, request.Tags, resolved, zone)
 		if err != nil {
 			return jsvm.UndefValue(), v.ThrowRangeError(err.Error())
 		}
@@ -364,7 +428,7 @@ func liveTimezoneOffset(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) 
 	if !isFinite(d.Time) {
 		return jsvm.NumValue(math.NaN()), nil
 	}
-	return jsvm.NumValue((d.Time-localTime(d.Time, nil))/msPerMinute + 0.0), nil
+	return jsvm.NumValue((d.Time-localTime(d.Time, liveClock(v)))/msPerMinute + 0.0), nil
 }
 
 // liveGetter is the sixteen calendar field getters; callee data indexes
@@ -383,7 +447,7 @@ func liveGetter(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, callee jsvm.Id) (js
 	// The first eight getters read local time.
 	t := d.Time
 	if which < 8 {
-		t = localTime(t, nil)
+		t = localTime(t, liveClock(v))
 	}
 	f := fields(t)
 	return jsvm.NumValue(float64([8]int64{f.year, f.month, f.date, f.weekday, f.hours, f.minutes, f.seconds, f.ms}[which%8])), nil
@@ -430,7 +494,7 @@ func liveSetter(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, callee jsvm.Id) 
 	case math.IsNaN(timeVal):
 		t = 0
 	case local:
-		t = localTime(timeVal, nil)
+		t = localTime(timeVal, liveClock(v))
 	}
 
 	// Split the base time into the components the setter replaces.
@@ -459,7 +523,7 @@ func liveSetter(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, callee jsvm.Id) 
 
 	// Local results convert back to UTC before clipping.
 	if local {
-		dateVal = utc(dateVal, nil)
+		dateVal = utc(dateVal, liveClock(v))
 	}
 	d.Time = TimeClip(dateVal)
 	return jsvm.NumValue(d.Time), nil

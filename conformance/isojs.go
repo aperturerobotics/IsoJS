@@ -13,7 +13,8 @@ import (
 )
 
 // runTimeoutMS bounds one IsoJS run inside the VM, matching the reference
-// runner's limit.
+// runner's limit. Both count the run's thread CPU time, so a loaded machine
+// does not time a case out.
 const runTimeoutMS = 5000
 
 // RunIsoJS compiles and runs source as a program body on a fresh IsoJS VM and
@@ -25,8 +26,11 @@ func RunIsoJS(source string) string {
 	// Build a fresh VM whose console writes to the capture buffer.
 	var logs bytes.Buffer
 	timeout := uint64(runTimeoutMS)
-	v := vm.New(vm.RunHost{}, vm.Limits{TimeoutMS: &timeout}, vm.NewStrings())
+	v := vm.New(vm.RunHost{}, vm.Limits{TimeoutMS: &timeout, Clock: vm.ClockThreadCPU}, vm.NewStrings())
 	engine.InstallBuiltins(v, &logs)
+	if c := parseFixtureClock(source); c != nil {
+		v.DateClock = c
+	}
 
 	// Compile the program under psychoscript's default source cap and load
 	// it into the VM.
@@ -49,15 +53,22 @@ func RunIsoJS(source string) string {
 	// settles; jobs queued past that never run, as in psychoscript.
 	entry := vm.NewObj(v.Realm.FunctionProto, vm.ObjClosure)
 	entry.SetClosure(&vm.ClosureData{Proto: proto, Home: vm.NoID})
-	res := v.Call(vm.ObjValue(v.Alloc(entry)), vm.UndefValue(), nil)
+	var res vm.Res
+	var jobsErr error
+	v.Pinned(func() {
+		res = v.Call(vm.ObjValue(v.Alloc(entry)), vm.UndefValue(), nil)
+		if !res.IsErr {
+			jobsErr = v.RunJobsUntil(res.Value)
+		}
+	})
 	if res.IsErr {
 		return format(&logs, "!! "+thrownKind(v, res.Err))
 	}
-	if err := v.RunJobsUntil(res.Value); err != nil {
+	if jobsErr != nil {
 		if v.Fatal != nil {
 			return format(&logs, "!! "+thrownKind(v, vm.UndefValue()))
 		}
-		return format(&logs, "!! "+errorKind(err.Error()))
+		return format(&logs, "!! "+errorKind(jobsErr.Error()))
 	}
 
 	// Settle the entry's promise, which every program returns, to the

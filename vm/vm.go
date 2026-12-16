@@ -211,6 +211,13 @@ type Vm struct {
 	budget      int32
 	budgetStart int32
 
+	// DateClock is the run's clock for Date, or nil for the host's clock and
+	// zone. Set it before the program runs.
+	DateClock DateClock
+
+	// cpu counts the run's thread CPU time under Limits.Clock ClockThreadCPU.
+	cpu cpuClock
+
 	// Fatal is the error that, once set, ends the run at its next check.
 	Fatal *FatalError
 	// Outcome is the program's result once it has settled.
@@ -1009,7 +1016,7 @@ func (v *Vm) CheckTime() Res {
 	if v.Fatal != nil {
 		return ErrRes(UndefValue())
 	}
-	if ms := v.Limits.TimeoutMS; ms != nil && uint64(time.Since(v.Start).Milliseconds()) >= *ms {
+	if ms := v.Limits.TimeoutMS; ms != nil && uint64(v.elapsed().Milliseconds()) >= *ms {
 		v.Fatal = &FatalError{
 			Kind:    DiagnosticTimeoutExceeded,
 			Message: fmt.Sprintf("Execution timed out after %dms.", *ms),

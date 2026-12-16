@@ -9,9 +9,9 @@
 
 use std::{fs, path::Path, process::ExitCode, time::Instant};
 
-use psychoscript::{Diagnostic, DiagnosticKind, Limits, Outcome, Runtime};
+use psychoscript::{Clock, ClockProvider, Diagnostic, DiagnosticKind, Limits, Outcome, Runtime};
 
-/// TIMEOUT_MS bounds one run of a case.
+/// TIMEOUT_MS bounds one run of a case, in thread CPU time, so a loaded machine does not time a case out.
 const TIMEOUT_MS: u64 = 5_000;
 
 fn main() -> ExitCode {
@@ -33,7 +33,7 @@ fn main() -> ExitCode {
     }
 
     // Run each case once for its output, then time it `repeat` times on fresh runs.
-    let runtime = Runtime::make().limits(Limits { timeout_ms: Some(TIMEOUT_MS), ..Default::default() });
+    let runtime = Runtime::make().limits(Limits { timeout_ms: Some(TIMEOUT_MS), clock: Clock::ThreadCpu, ..Default::default() });
     for file in &files {
         let source = match fs::read_to_string(file) {
             Ok(s) => s,
@@ -41,6 +41,11 @@ fn main() -> ExitCode {
                 eprintln!("{file}: {err}");
                 return ExitCode::FAILURE;
             }
+        };
+        // A case may ask for a fixture clock on its first line.
+        let runtime = match FixtureClock::parse(&source) {
+            Some(clock) => runtime.clone().clock(clock),
+            None => runtime.clone(),
         };
         let output = normalize(&runtime.execute(source.as_str()));
         let mut ms = Vec::with_capacity(repeat);
@@ -60,6 +65,60 @@ fn main() -> ExitCode {
         println!("{}", serde_json::json!({ "name": name, "output": output, "ms": ms }));
     }
     ExitCode::SUCCESS
+}
+
+/// DAY_MS is one day in milliseconds.
+const DAY_MS: f64 = 86_400_000.0;
+
+/// ZONES_FROM_MS is 2000-01-01T00:00:00Z, the first day a fixture clock's zones cover.
+const ZONES_FROM_MS: f64 = 946_684_800_000.0;
+
+/// FixtureClock is the clock a case asks for on its first line, `// clock: now=<ms|error> zones=<name>:<minutes>,...`.
+/// `now` is the time `Date` reads, or `error` for a clock that fails with the text `clock unavailable`. Zone `i` is the
+/// local zone's designation and offset in minutes east of UTC on UTC day `i` from 2000-01-01; any other instant has the
+/// first zone. The IsoJS runner reads the same line (`conformance/clock.go`).
+struct FixtureClock {
+    now: Option<f64>,
+    zones: Vec<(String, f64)>,
+}
+
+impl FixtureClock {
+    /// parse reads the clock line, or gives `None` when the case has none or it is malformed.
+    fn parse(source: &str) -> Option<Self> {
+        let rest = source.lines().next()?.strip_prefix("// clock:")?;
+        let mut clock = FixtureClock { now: None, zones: Vec::new() };
+        for field in rest.split_whitespace() {
+            let (key, value) = field.split_once('=')?;
+            match key {
+                "now" if value == "error" => clock.now = None,
+                "now" => clock.now = Some(value.parse().ok()?),
+                "zones" => {
+                    for zone in value.split(',') {
+                        let (name, minutes) = zone.rsplit_once(':')?;
+                        clock.zones.push((name.to_string(), minutes.parse::<f64>().ok()? * 60_000.0));
+                    }
+                }
+                _ => return None,
+            }
+        }
+        if clock.zones.is_empty() {
+            return None;
+        }
+        Some(clock)
+    }
+}
+
+impl ClockProvider for FixtureClock {
+    fn now_ms(&self) -> Result<f64, String> {
+        self.now.ok_or_else(|| "clock unavailable".to_string())
+    }
+
+    fn utc_offset_ms(&self, utc_ms: f64) -> (f64, String) {
+        let day = ((utc_ms - ZONES_FROM_MS) / DAY_MS).floor();
+        let i = if day >= 0.0 && day < self.zones.len() as f64 { day as usize } else { 0 };
+        let (name, offset) = &self.zones[i];
+        (*offset, name.clone())
+    }
 }
 
 /// normalize renders an outcome in the conformance output format.
