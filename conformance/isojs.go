@@ -38,13 +38,15 @@ func RunIsoJS(source string) string { return runIsoJS(source, engine.LaunchInlin
 
 // runIsoJS is RunIsoJS starting asynchronous host calls with launch.
 func runIsoJS(source string, launch engine.Launcher) string {
-	// Build a fresh VM whose console writes to the capture buffer.
-	var logs bytes.Buffer
+	// Read the case's limits and whether it needs the collector.
 	timeout := uint64(runTimeoutMS)
 	limits := vm.Limits{TimeoutMS: &timeout, Clock: vm.ClockThreadCPU}
 	applyFixtureLimits(source, &limits)
 	gcCase := leadingDirective(source, "// gc: on")
 	limits.Collect = gcMode != "" || gcCase
+
+	// Build a fresh VM whose console writes to the capture buffer.
+	var logs bytes.Buffer
 	v := engine.NewBuiltinsVM(limits, &logs, nil)
 	if c := parseFixtureClock(source); c != nil {
 		v.DateClock = c
