@@ -1,0 +1,1 @@
+!! syntax 2:11 SyntaxError: 'super' can only be used with function calls or in property accesses. Code must be plain JavaScript written as a program body.\n    at <program>:2:11\n\n  1 | let a; let a;\n> 2 | const x = super;\n    |           ^

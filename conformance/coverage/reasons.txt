@@ -292,3 +292,31 @@ compiler.rs 5275 invariant delete of a private field is an early error
 # refused method or field always has a private key and the other arms
 # never run.
 compiler.rs 5808-5817,5823-5826 invariant a refused method or field always has a private key
+# Each arm's if let reads the member the arm matched, so its None side
+# never runs: super_get's member (compiler.rs 4853-4861, 5026-5029).
+compiler.rs 4856,4861,5029 invariant a matched member expression is always a member
+# array_lit and args take their simple path only when every element is an
+# expression, and the spread path's last arm follows the Elision and
+# SpreadElement arms, so as_expression never gives None there.
+compiler.rs 5082,5104,5199,5215 invariant an element past spread and hole arms is an expression
+# A ChainElement is a call, a member or TSNonNullExpression, which oxc
+# builds only in TypeScript; o?.a! in JavaScript is a parse error (case
+# syntax_js_chain_non_null).
+compiler.rs 4898 invariant a JavaScript chain holds no non-null assertion
+# oxc's lexer refuses unknown and repeated flags (oxc_parser
+# lexer/regex.rs 36-55, flags dgimsuyv in oxc_ast literal.rs 188-202) and
+# u with v (diagnostics.rs 1247); regexp.rs compile refuses exactly those
+# (175-189), so validate_literal never gives its flags message.
+compiler.rs 4931 invariant regular expression flag errors are parse errors
+# oxc's parse_super refuses super not followed by ., [ or ( (oxc_parser
+# js/expression.rs 922-938), so expr never sees a bare Super.
+compiler.rs 4946 invariant a bare super is a parse error
+# The catch-all meets only JSX, which the script and TypeScript source
+# types do not parse; TSTypeAssertion, which the TypeScript prepass
+# refuses (compiler.rs 6608-6616); V8 intrinsics, off by default
+# (oxc_parser lib.rs 280); and TypeScript wrappers, built only in
+# TypeScript, where the arms above take them.
+compiler.rs 4977 invariant every parsed expression kind has its own arm
+# expr_inner folds a UnaryExpression through eval_const_expr first, and a
+# minus before a numeric literal always folds (2264-2267, depth 1 of 64).
+compiler.rs 5417-5418 invariant a negated numeric literal is folded before unary

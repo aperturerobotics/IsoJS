@@ -1,0 +1,1 @@
+!! syntax 1:12 SyntaxError: Invalid regular expression flag. Code must be plain JavaScript written as a program body.\n    at <program>:1:12\n\n> 1 | const r = /a/x;\n    |            ^

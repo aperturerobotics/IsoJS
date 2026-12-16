@@ -1,0 +1,1 @@
+!! syntax 1:24 SyntaxError: 'super' can only be used with function calls or in property accesses. Code must be plain JavaScript written as a program body.\n    at <program>:1:24\n\n> 1 | class A { m() { return super; } }\n    |                        ^

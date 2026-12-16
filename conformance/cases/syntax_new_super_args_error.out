@@ -1,0 +1,1 @@
+!! syntax 1:58 SyntaxError: Unexpected token '}'. Code must be plain JavaScript written as a program body.\n    at <program>:1:58\n\n> 1 | class A extends Object { constructor() { new super(a, b, }); } }\n    |                                                          ^

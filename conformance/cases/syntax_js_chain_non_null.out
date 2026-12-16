@@ -1,0 +1,1 @@
+!! syntax 2:17 SyntaxError: Unexpected token '!'. Code must be plain JavaScript written as a program body.\n    at <program>:2:17\n\n  1 | const o = {a: 1};\n> 2 | console.log(o?.a!);\n    |                 ^

@@ -3589,6 +3589,13 @@ func (p *parser) parseNewExpr() Expr {
 	if p.cur.kind == tokLParen {
 		args, end = p.parseCallArgs()
 	}
+
+	// No code constructs super itself; the reference refuses it once the
+	// arguments parse.
+	if _, isSuper := callee.(*SuperExpr); isSuper && p.err == nil {
+		p.fail("'new super()' is not allowed", callee.Span().Start)
+		return nil
+	}
 	return &NewExpr{Sp: Span{Start: tok.start, End: end}, Callee: callee, Args: args}
 }
 
@@ -3674,7 +3681,13 @@ func (p *parser) parsePrimaryExpr() Expr {
 		tok := p.next()
 		return &ThisExpr{Sp: Span{Start: tok.start, End: tok.end}}
 	case tokSuper:
+		// super stands only before a property access or arguments; the
+		// reference's parser refuses it at once, before any later error.
 		tok := p.next()
+		if p.cur.kind != tokDot && p.cur.kind != tokLBracket && p.cur.kind != tokLParen {
+			p.fail("'super' can only be used with function calls or in property accesses", tok.start)
+			return nil
+		}
 		return &SuperExpr{Sp: Span{Start: tok.start, End: tok.end}}
 	case tokNull:
 		tok := p.next()
