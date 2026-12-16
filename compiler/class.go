@@ -338,9 +338,11 @@ func (c *bytecodeCompiler) emitSuperBase(m *MemberExpr) (uint32, uint8, *Compile
 	c.emit(Op{Code: OpHome})
 	c.emitThis()
 	if m.Computed {
+		// The key converts once, here, as psychoscript's super_ref converts it.
 		if err := c.compileExpr(m.Property); err != nil {
 			return 0, 0, err
 		}
+		c.emitAt(unwrapParens(m.Property).Span().Start, Op{Code: OpToKey})
 		return 0, SuperComputed, nil
 	}
 	return uint32(c.atom(m.Property.(*IdentExpr).Name)), 0, nil

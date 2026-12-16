@@ -661,3 +661,14 @@ func (v *Vm) abstractEq(a, b Value) bool {
 	}
 	return false
 }
+
+// toNumeric converts an object operand to its primitive with the number hint,
+// as ToNumeric does before an update or unary operator, so a BigInt result
+// keeps BigInt semantics. Other values return unchanged; the caller converts
+// a non-BigInt result to a number.
+func (v *VM) toNumeric(val Value) (Value, *Value) {
+	if val.Kind != KindObj || v.OpaqueOperand(val) {
+		return val, nil
+	}
+	return v.primitiveOf(val, HintNumber)
+}

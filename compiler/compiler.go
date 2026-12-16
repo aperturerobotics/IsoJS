@@ -2808,12 +2808,10 @@ func (c *bytecodeCompiler) assignTargetAt(target Expr) *CompileError {
 		c.pos = t.Sp.Start
 		// A static store to the frame's this reads this after the value,
 		// so the value needs no temporary.
-		if _, isThis := unwrapParens(t.Object).(*ThisExpr); isThis && !t.Computed {
-			if _, bound := c.thisBinding(); !bound {
-				id := t.Property.(*IdentExpr)
-				c.emitMember(Op{Code: OpSetPropThis, A: uint32(c.atom(id.Name))}, t.Object, nil)
-				return nil
-			}
+		if c.thisStoreTarget(t) {
+			id := t.Property.(*IdentExpr)
+			c.emitMember(Op{Code: OpSetPropThis, A: uint32(c.atom(id.Name))}, t.Object, nil)
+			return nil
 		}
 		valSlot := c.newLocal()
 		c.emit(Op{Code: OpSetLocal, A: valSlot})
@@ -3403,6 +3401,18 @@ func (c *bytecodeCompiler) compileUpdateAs(u *UpdateExpr, prefix bool) *CompileE
 		op = OpDec
 	}
 
+	// A member is read and written through one evaluation of its base.
+	dec := uint32(0)
+	if u.Op == "--" {
+		dec = 1
+	}
+	if m, ok := superMemberTarget(u.Arg); ok {
+		return c.compileSuperUpdate(m, op, dec, prefix)
+	}
+	if m, ok := plainMemberTarget(u.Arg); ok && !c.thisStoreTarget(m) {
+		return c.compileMemberUpdate(m, op, dec, prefix)
+	}
+
 	// Evaluate the operand; a prefix update stores the new value and finishes.
 	if err := c.compileExpr(u.Arg); err != nil {
 		return err
@@ -3413,10 +3423,6 @@ func (c *bytecodeCompiler) compileUpdateAs(u *UpdateExpr, prefix bool) *CompileE
 	}
 
 	// A postfix update keeps the old numeric value, stores the new one and yields the old.
-	dec := uint32(0)
-	if u.Op == "--" {
-		dec = 1
-	}
 	c.emit(Op{Code: OpToNumeric, A: dec})
 	oldSlot := c.newLocal()
 	c.emit(Op{Code: OpDup})
@@ -3564,6 +3570,12 @@ func (c *bytecodeCompiler) compileAssign(a *AssignExpr) *CompileError {
 	// Emit plain, compound, or logical assignment.
 	if err := CheckAssignmentAt(a.Left, a.Sp.Start); err != nil {
 		return err
+	}
+	if m, ok := superMemberTarget(a.Left); ok {
+		return c.compileSuperAssign(a, m)
+	}
+	if m, ok := plainMemberTarget(a.Left); ok && !c.thisStoreTarget(m) {
+		return c.compileMemberAssign(a, m)
 	}
 	if a.Op == "=" {
 		if err := c.compileNamed(a.Right, targetName(a.Left)); err != nil {

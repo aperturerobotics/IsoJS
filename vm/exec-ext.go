@@ -341,6 +341,10 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		if e := v.dataOperand(val, updateNotData(op.A == 1)); e != nil {
 			return v.throwOp(*e)
 		}
+		val, thrown := v.toNumeric(val)
+		if thrown != nil {
+			return v.throwOp(*thrown)
+		}
 		if val.Kind != KindBigInt {
 			n, errVal := v.toNumber(val)
 			if errVal != nil {
@@ -418,16 +422,11 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 			}
 		}
 	case OpWriteKey:
-		val := v.pop()
-		key := v.pop()
-		obj := v.top()
-		if obj.Kind == KindObj {
-			a, errVal := v.propKey(key)
-			if errVal != nil {
-				return v.throwOp(*errVal)
-			}
-			v.defineOwn(obj.Obj, a, val, PropDefault)
+		key, errVal := v.writeKey(v.Stack[len(v.Stack)-2], v.top())
+		if errVal != nil {
+			return v.throwOp(*errVal)
 		}
+		v.Stack[len(v.Stack)-1] = key
 	case OpNameByKey:
 		v.nameByKey(op.A)
 	case OpSetFields:

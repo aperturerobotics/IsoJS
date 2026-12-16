@@ -1415,9 +1415,17 @@ func (v *Vm) execOp(f *Frame, op *Op, resumable bool) execStatus {
 
 // execArithOrUnary evaluates standard stack-based arithmetic, bitwise, comparison, and unary ops.
 func (v *Vm) execArithOrUnary(op *Op) execStatus {
-	// BigInt operands of -, ++, -- and ~ stay BigInts.
+	// The operand of -, ++, -- and ~ converts as ToNumeric does: an object
+	// becomes its primitive first, and a BigInt stays a BigInt.
 	switch op.Code {
 	case OpNeg, OpInc, OpDec, OpBitNot:
+		if top := v.top(); top.Kind == KindObj && !v.OpaqueOperand(top) {
+			prim, thrown := v.toNumeric(v.pop())
+			if thrown != nil {
+				return v.throwOp(*thrown)
+			}
+			v.push(prim)
+		}
 		if v.top().Kind == KindBig {
 			res, errVal := v.execBigUnary(op.Code, v.pop())
 			if errVal != nil {
@@ -1782,6 +1790,10 @@ func (v *Vm) execFusedOp(f *Frame, op *Op, resumable bool) execStatus {
 		if e := v.dataOperand(lv, updateNotData(false)); e != nil {
 			return v.throwOp(*e)
 		}
+		lv, thrown := v.toNumeric(lv)
+		if thrown != nil {
+			return v.throwOp(*thrown)
+		}
 		if lv.Kind == KindBig {
 			res, errVal := v.execBigUnary(OpInc, lv)
 			if errVal != nil {
@@ -1799,6 +1811,10 @@ func (v *Vm) execFusedOp(f *Frame, op *Op, resumable bool) execStatus {
 		lv := v.Stack[base+int(op.A)]
 		if e := v.dataOperand(lv, updateNotData(true)); e != nil {
 			return v.throwOp(*e)
+		}
+		lv, thrown := v.toNumeric(lv)
+		if thrown != nil {
+			return v.throwOp(*thrown)
 		}
 		if lv.Kind == KindBig {
 			res, errVal := v.execBigUnary(OpDec, lv)

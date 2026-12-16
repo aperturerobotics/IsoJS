@@ -1,0 +1,24 @@
+TypeError: Unary operators require data values. | TypeError: Unary operators require data values. | TypeError: Unary operators require data values. | false | function | TypeError: '++' requires a data value. | TypeError: '--' requires a data value. | TypeError: '++' requires a data value. | TypeError: '++' requires a data value. | TypeError: '--' requires a data value. | TypeError: Binary operators require data values. | TypeError: Binary operators require data values. | TypeError: Binary operators require data values. | TypeError: Binary operators require data values. | TypeError: Binary operators require data values. | TypeError: Binary operators require data values. | TypeError: Binary operators require data values. | TypeError: Binary operators require data values. | TypeError: Binary operators require data values.
+TypeError: Cannot convert a symbol to a number. | TypeError: Cannot convert a symbol to a number. | TypeError: Cannot convert a symbol to a number. | false | symbol | TypeError: Cannot convert a symbol to a number. | TypeError: Cannot convert a symbol to a number. | TypeError: Cannot convert a symbol to a number. | TypeError: Cannot convert a symbol to a number. | TypeError: Cannot convert a symbol to a number. | TypeError: Cannot convert a symbol to a number | TypeError: Cannot convert a symbol to a number | TypeError: Cannot convert a symbol to a number | TypeError: Cannot convert a symbol to a number | TypeError: Cannot convert a symbol to a number | TypeError: Cannot convert a symbol to a number | TypeError: Cannot convert a symbol to a number | TypeError: Cannot convert a symbol to a number | TypeError: Cannot convert a symbol to a number
+-3 | 3 | -4 | false | object | 4 | 2 | 4 | 4 | 2 | 2 | 6 | 1.5 | 1 | 9 | 1 | 6 | false | true
+-4n | TypeError: Cannot convert a BigInt value to a number. | -5n | false | bigint | 5n | 3n | 5n | 5n | 3n | TypeError: Cannot mix BigInt and other types, use explicit conversions. | TypeError: Cannot mix BigInt and other types, use explicit conversions. | TypeError: Cannot mix BigInt and other types, use explicit conversions. | TypeError: Cannot mix BigInt and other types, use explicit conversions. | TypeError: Cannot mix BigInt and other types, use explicit conversions. | TypeError: Cannot mix BigInt and other types, use explicit conversions. | TypeError: Cannot mix BigInt and other types, use explicit conversions. | false | true
+-5 | 5 | -6 | false | string | 6 | 4 | 6 | 6 | 4 | 4 | 10 | 2.5 | 1 | 25 | 1 | 10 | false | true
+0 | 0 | -1 | true | object | 1 | -1 | 1 | 1 | -1 | -1 | 0 | 0 | 0 | 0 | 0 | 0 | true | false
+NaN | NaN | -1 | true | undefined | NaN | NaN | NaN | NaN | NaN | NaN | NaN | NaN | NaN | NaN | 0 | 0 | false | false
+-6 | 6 | -7 | false | object | 7 | 5 | 7 | 7 | 5 | 5 | 12 | 3 | 0 | 36 | 0 | 12 | false | true
+-7n | TypeError: Cannot convert a BigInt value to a number. | -8n | false | object | 8n | 6n | 8n | 8n | 6n | TypeError: Cannot mix BigInt and other types, use explicit conversions. | TypeError: Cannot mix BigInt and other types, use explicit conversions. | TypeError: Cannot mix BigInt and other types, use explicit conversions. | TypeError: Cannot mix BigInt and other types, use explicit conversions. | TypeError: Cannot mix BigInt and other types, use explicit conversions. | TypeError: Cannot mix BigInt and other types, use explicit conversions. | TypeError: Cannot mix BigInt and other types, use explicit conversions. | false | true
+v3v3v3v3v3v3v3v3v3v3v3v3v3v3v3v3v3
+1 2 2 true undefined ksksksks
+TypeError: Cannot read properties of null (reading '[object Object]'). TypeError: Cannot read properties of undefined (reading '[object Object]'). TypeError: Cannot read properties of null (reading '0'). TypeError: Cannot read properties of undefined (reading 'k'). undefined ks
+[10,21,31] v1v1
+[0,1] get@@it get next
+get@@it get next get return ret
+0 get@@it get next get return ret
+[0,1] 2 get@@it get@@it get next get@@it get next
+Error: getter threw TypeError: Iterator method must be a function. TypeError: Iterator method result must be an object. Error: next getter
+Error: ret getter TypeError: Iterator return must be a function.
+[1,2] [] ["a","\ud800","b"] [1] 2 get@@it get next
+x0y x0y x1y x-1y x0.1y x1e+21y x1e-7y x123456789012y x-1.5e-10y xNaNy xInfinityy x-Infinityy x9007199254740992y x5e-324y x0.000001y x100y x255.5y 0 0 1 -1 0.1 1e+21 1e-7 123456789012 -1.5e-10 NaN Infinity -Infinity 9007199254740992 5e-324 0.000001 100 255.5 0 0 1 -1 0.1 1e+21 1e-7 123456789012 -1.5e-10 NaN Infinity -Infinity 9007199254740992 5e-324 0.000001 100 255.5
+43210001-10.11e+211e-7123456789012-1.5e-10NaNInfinity-Infinity90071992547409925e-3240.000001100255.5
+2 true ["a\ud83d","\ude00b","\ud83d1","1\ude00","\ud83d\ud83d","\ude00\ude00","😀","xxx\ud83d"] 2,2,2,2,2,2,2,4 %F0%9F%98%80 URIError: encodeURIComponent received malformed URI data: String contained an illegal UTF-16 sequence. 128512 2
+40 21 false 40 "\ude00😀"

@@ -1,0 +1,6 @@
+f g ts f g ts f g ts f obj rhs set obj2 5
+Cannot read properties of null (reading '[object Object]'). #  # Cannot read properties of null (reading '[object Object]'). #  # Cannot read properties of null (reading '[object Object]'). #  # Cannot read properties of null (reading '[object Object]'). #  # Cannot read properties of null (reading '[object Object]'). #  # Cannot read properties of null (reading 'k'). # ks
+Cannot read properties of null (reading '[object Object]'). obj key
+Cannot read properties of null (reading '[object Object]'). obj key
+obj key ks get obj key ks get rhs set3 obj key ks get obj get set0 obj key ks get set0
+key ts get set2 key ts get set2 key ts get rhs set2 key ts get key ts get rhs set3 key ts rhs set4 get set0

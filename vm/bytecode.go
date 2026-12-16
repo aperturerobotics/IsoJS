@@ -217,11 +217,11 @@ const (
 	OpJumpIfFalse
 	// OpJumpIfTrue pops the top and jumps to A when it is truthy.
 	OpJumpIfTrue
-	// OpJumpIfFalseKeep jumps to A keeping the top when it is falsy, else pops it.
+	// OpJumpIfFalseKeep jumps to A when the top is falsy, and keeps the top either way.
 	OpJumpIfFalseKeep
-	// OpJumpIfTrueKeep jumps to A keeping the top when it is truthy, else pops it.
+	// OpJumpIfTrueKeep jumps to A when the top is truthy, and keeps the top either way.
 	OpJumpIfTrueKeep
-	// OpJumpIfNotNullishKeep jumps to A keeping the top when it is not nullish, else pops it.
+	// OpJumpIfNotNullishKeep jumps to A when the top is not nullish, and keeps the top either way.
 	OpJumpIfNotNullishKeep
 	// OpJumpIfNotUndef jumps to A when the top is not undefined.
 	OpJumpIfNotUndef
