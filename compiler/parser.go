@@ -2185,6 +2185,7 @@ func (p *parser) parseTry() *TryStmt {
 
 func (p *parser) parsePattern() Pattern {
 	// Parse identifier, array destructuring, or object destructuring binding pattern.
+	p.takeUndetermined()
 	switch p.cur.kind {
 	case tokLBracket:
 		return p.parseArrayPattern()
@@ -2358,6 +2359,11 @@ func (p *parser) parseParenInner() Expr {
 	exprs := []Expr{first}
 	for p.cur.kind == tokComma && p.err == nil {
 		comma := p.next()
+		if p.err != nil {
+			// As after the open paren, oxc's rewound arrow attempt leaves
+			// an undetermined # first.
+			return nil
+		}
 		if p.cur.kind == tokRParen {
 			p.fail("Parenthesized expressions may not have a trailing comma", comma.start)
 			return nil
@@ -2371,6 +2377,9 @@ func (p *parser) parseParenInner() Expr {
 }
 
 func (p *parser) parseAssignExpr(allowIn bool) Expr {
+	// An operand begins here.
+	p.takeUndetermined()
+
 	// Bound the nesting depth of expression parsing.
 	if !p.enter() {
 		return nil
@@ -2749,6 +2758,7 @@ func mixesNullish(op string, e Expr) bool {
 
 func (p *parser) parseUnaryExpr() Expr {
 	// Parse prefix unary operators, await, prefix ++/--, and reject TS <Type>expr assertions.
+	p.takeUndetermined()
 	start := p.cur.start
 
 	// Reject TypeScript angle-bracket type assertion '<Type>expr'.
@@ -3122,6 +3132,18 @@ func (p *parser) parseCallArgs() ([]Expr, uint32) {
 	return args, closeTok.end
 }
 
+// takeUndetermined takes an undetermined # out of lexer order when it stands
+// where an operand, binding, property name or template substitution begins:
+// oxc's parser fails on that token itself and reports the lexer's error after
+// the parser errors before it, such as an await binding. After an operand or
+// inside a parenthesis or class body, oxc fails elsewhere or rewinds, and the
+// error stays first.
+func (p *parser) takeUndetermined() {
+	if p.cur.kind == tokEOF && p.lex.recovered != nil && p.lex.recovered == p.lex.undetermined {
+		p.lex.recovered = nil
+	}
+}
+
 func (p *parser) parsePrimaryExpr() Expr {
 	// Parse literal, identifier, grouping, array, object, function, class, template, or regex.
 	// oxc names an escaped in or instanceof where a reference belongs.
@@ -3129,6 +3151,7 @@ func (p *parser) parsePrimaryExpr() Expr {
 		p.failEscapedKeyword()
 		return nil
 	}
+	p.takeUndetermined()
 	switch p.cur.kind {
 	case tokIdent:
 		if p.escapedWord("async") {
@@ -3193,6 +3216,11 @@ func (p *parser) parsePrimaryExpr() Expr {
 		return p.parseRegExpLiteral()
 	case tokLParen:
 		open := p.next()
+		// oxc rewinds its arrow attempt past an undetermined # here and
+		// leaves the lexer's error first.
+		if p.err != nil {
+			return nil
+		}
 		inner := p.parseParenInner()
 		closeTok := p.expect(tokRParen)
 		return &ParenExpr{Sp: Span{Start: open.start, End: closeTok.end}, Expr: inner}
@@ -3340,8 +3368,11 @@ func (p *parser) parseTemplateLiteral() *TemplateExpr {
 		}
 	}
 
-	// Collect the string parts and substituted expressions.
+	// A substitution begins after the head.
 	head := p.next()
+	p.takeUndetermined()
+
+	// Collect the string parts and substituted expressions.
 	quasis := []string{head.text}
 	valid := []bool{head.validCook}
 	raws := []string{head.raw}
@@ -3670,6 +3701,7 @@ func (p *parser) failIdentExpected(at uint32) {
 
 func (p *parser) expectPropName() token {
 	// Consume an identifier or reserved keyword allowed as a property name.
+	p.takeUndetermined()
 	if p.cur.kind == tokIdent || p.cur.kind >= tokBreak {
 		tok := p.advance()
 		if tok.text == "" {

@@ -1,0 +1,1 @@
+!! syntax 2:12 SyntaxError: Unexpected character ' '. Code must be plain JavaScript written as a program body.\n    at <program>:2:12\n\n  1 | let await = 1\n> 2 | let x\u0020y = 1\n    |            ^

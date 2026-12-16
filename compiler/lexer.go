@@ -191,6 +191,10 @@ type lexer struct {
 	err *CompileError
 	// recovered is the first error failRecovered recorded, or nil.
 	recovered *CompileError
+	// undetermined is the error of a # that starts no private name: oxc
+	// keeps it as an undetermined token, and a parser that fails on that
+	// token in an operand position takes the error into parser order.
+	undetermined *CompileError
 	// legacyEscape records that the string being scanned has a legacy
 	// octal escape, and legacyDigit that the first one is \8 or \9.
 	legacyEscape bool
@@ -409,6 +413,11 @@ func (l *lexer) nextToken() token {
 func (l *lexer) scanPrivateIdent(start int, lineBefore bool) token {
 	// Scan identifier body after '#' and attach '#' prefix.
 	l.pos++ // skip '#'
+	if l.pos >= len(l.src) {
+		t := l.failRecovered("Unexpected end of input", l.pos)
+		l.undetermined = l.recovered
+		return t
+	}
 	tok := l.scanIdent(start+1, lineBefore)
 	if l.err != nil {
 		return tok
@@ -520,7 +529,7 @@ func (l *lexer) scanIdent(start int, lineBefore bool) token {
 				return l.failRecovered("Invalid Unicode escape sequence", escAt+1)
 			}
 			if (first && !isIdentStart(r)) || (!first && !isIdentPart(r)) {
-				return l.fail(fmt.Sprintf("Unexpected character '%c'", r), l.pos)
+				return l.failRecovered(fmt.Sprintf("Unexpected character '%c'", r), l.pos)
 			}
 			b.WriteRune(r)
 			escaped = true
@@ -530,7 +539,11 @@ func (l *lexer) scanIdent(start int, lineBefore bool) token {
 		r, sz := utf8.DecodeRuneInString(l.src[l.pos:])
 		if first {
 			if !isIdentStart(r) {
-				return l.fail(fmt.Sprintf("Unexpected character '%c'", r), l.pos)
+				// Only a private name reaches here: oxc keeps the # token
+				// and lists the error before every parser error.
+				t := l.failRecovered(fmt.Sprintf("Unexpected character '%c'", r), l.pos)
+				l.undetermined = l.recovered
+				return t
 			}
 			first = false
 		} else if !isIdentPart(r) {

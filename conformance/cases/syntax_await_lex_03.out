@@ -1,0 +1,1 @@
+!! syntax 2:15 SyntaxError: Unexpected character '0'. Code must be plain JavaScript written as a program body.\n    at <program>:2:15\n\n  1 | let await = 1\n> 2 | let x = \u0030a\n    |               ^
