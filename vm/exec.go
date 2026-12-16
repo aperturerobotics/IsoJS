@@ -177,8 +177,17 @@ func (r *CallbackRunner) Call(this Value) (Value, error) {
 		return res.Value, nil
 	}
 
-	// Place the callee and this, with an arrow function taking its lexical this.
+	// Charge the frame's step as pushClosureFrame does; a spent budget drops
+	// the prepared window and throws.
 	fpos := r.fpos
+	if v.tickDue() {
+		if errVal := v.tick(); errVal != nil {
+			v.Stack = v.Stack[:fpos]
+			return UndefValue(), v.Throw(*errVal)
+		}
+	}
+
+	// Place the callee and this, with an arrow function taking its lexical this.
 	v.Stack[fpos] = r.callee
 	if r.arrow {
 		this = r.lexThis
@@ -386,6 +395,14 @@ func (v *Vm) pushClosureFrame(id Id, fpos int, argc int, isBase, construct bool)
 	proto := cl.Proto
 	if proto.IsCtor && !construct {
 		return v.classCallError(id), true
+	}
+
+	// Charge the frame's one step, as psychoscript's push_closure_frame does:
+	// a closure call costs one and a native call only its NativeFuel.
+	if v.tickDue() {
+		if errVal := v.tick(); errVal != nil {
+			return *errVal, true
+		}
 	}
 	params := int(proto.Params)
 	locals := int(proto.Locals)
@@ -984,17 +1001,17 @@ func (v *Vm) runFrames(resumable bool) bool {
 			if v.Stack[iSlot].Kind == KindNum && v.Stack[base+int(op.B)].Kind == KindNum {
 				next := v.Stack[iSlot].Num + 1
 				v.Stack[iSlot].Num = next
-				if next < v.Stack[base+int(op.B)].Num {
-					if v.budget > 1 && (!resumable || !v.SuspendWanted) {
-						v.budget--
+				// The exit test is a back-edge too, as the reference's loop
+				// jumps back to its test once more: n iterations cost n.
+				if v.budget > 1 && (!resumable || !v.SuspendWanted) {
+					v.budget--
+					if next < v.Stack[base+int(op.B)].Num {
 						f.PC = int(op.C)
-						continue
 					}
-					v.Stack[iSlot].Num = next - 1
-					f.PC--
-				} else {
 					continue
 				}
+				v.Stack[iSlot].Num = next - 1
+				f.PC--
 			} else {
 				f.PC--
 			}
@@ -1003,17 +1020,17 @@ func (v *Vm) runFrames(resumable bool) bool {
 			if v.Stack[iSlot].Kind == KindNum && v.Stack[base+int(op.B)].Kind == KindNum {
 				next := v.Stack[iSlot].Num + 1
 				v.Stack[iSlot].Num = next
-				if next <= v.Stack[base+int(op.B)].Num {
-					if v.budget > 1 && (!resumable || !v.SuspendWanted) {
-						v.budget--
+				// The exit test is a back-edge too, as the reference's loop
+				// jumps back to its test once more: n iterations cost n.
+				if v.budget > 1 && (!resumable || !v.SuspendWanted) {
+					v.budget--
+					if next <= v.Stack[base+int(op.B)].Num {
 						f.PC = int(op.C)
-						continue
 					}
-					v.Stack[iSlot].Num = next - 1
-					f.PC--
-				} else {
 					continue
 				}
+				v.Stack[iSlot].Num = next - 1
+				f.PC--
 			} else {
 				f.PC--
 			}
@@ -2939,12 +2956,8 @@ func (v *Vm) makeClosure(f *Frame, idx uint32) Value {
 
 // execCallInstruction invokes the callee on the stack with argc arguments.
 func (v *Vm) execCallInstruction(argc int) execStatus {
-	// Charge call fuel and locate the callee and receiver on the operand stack.
-	if v.tickDue() {
-		if errVal := v.tick(); errVal != nil {
-			return v.throwOp(*errVal)
-		}
-	}
+	// Locate the callee and receiver on the operand stack. A closure's frame
+	// push charges its step and a native call its NativeFuel.
 	fpos := len(v.Stack) - argc - 2
 	callee := v.Stack[fpos]
 	thisVal := v.Stack[fpos+1]
