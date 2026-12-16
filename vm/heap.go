@@ -36,9 +36,12 @@ type slab[T any] struct {
 // opening a new block of propSlabLen entries when the rest is short. n must
 // be at most propSlabLen. The list's capacity ends at n, so an append past it
 // reallocates rather than writing into the next list.
-func (s *slab[T]) carve(n int) []T {
+func (s *slab[T]) carve(n int) []T { return s.carveFrom(n, propSlabLen) }
+
+// carveFrom is carve with blocks of size entries; n must be at most size.
+func (s *slab[T]) carveFrom(n, size int) []T {
 	if len(s.block)-s.next < n {
-		s.block, s.next = make([]T, propSlabLen), 0
+		s.block, s.next = make([]T, size), 0
 	}
 	at := s.next
 	s.next += n

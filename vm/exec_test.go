@@ -1633,3 +1633,33 @@ func TestPropSize(t *testing.T) {
 		t.Fatalf("Prop is %d bytes, want 48", n)
 	}
 }
+
+// TestNativeArgsAreIndependent cuts argument slices across several blocks
+// and checks each keeps its values, has capacity equal to its length so an
+// append copies, and that a long list gets its own slice.
+func TestNativeArgsAreIndependent(t *testing.T) {
+	v := NewDefault()
+	var kept [][]Value
+	for i := range 3 * argSlabLen {
+		src := make([]Value, i%5)
+		for j := range src {
+			src[j] = NumValue(float64(i*10 + j))
+		}
+		args := v.nativeArgs(src)
+		if len(args) != len(src) || cap(args) != len(src) {
+			t.Fatalf("call %d: len %d cap %d, want %d", i, len(args), cap(args), len(src))
+		}
+		kept = append(kept, args)
+	}
+	for i, args := range kept {
+		for j, a := range args {
+			if a.Num != float64(i*10+j) {
+				t.Fatalf("call %d arg %d reads %v after later calls", i, j, a.Num)
+			}
+		}
+	}
+	long := make([]Value, argSlabLen/4+1)
+	if args := v.nativeArgs(long); &args[0] == &long[0] || len(args) != len(long) {
+		t.Fatal("a long argument list must get its own copy")
+	}
+}

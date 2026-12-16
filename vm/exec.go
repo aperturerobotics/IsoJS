@@ -327,16 +327,13 @@ const argSlabLen = 128
 func (v *Vm) nativeArgs(src []Value) []Value {
 	// Calls with more arguments than a quarter block get their own slice.
 	n := len(src)
-	if n > len(v.argSlab) {
-		if n > argSlabLen/4 {
-			return slices.Clone(src)
-		}
-		v.argSlab = make([]Value, argSlabLen)
+	if n > argSlabLen/4 {
+		return slices.Clone(src)
 	}
 
-	// Cut the next n values from the block and copy the arguments in.
-	args := v.argSlab[:n:n]
-	v.argSlab = v.argSlab[n:]
+	// Cut the next n values from the block, which advances an integer
+	// rather than storing a pointer, and copy the arguments in.
+	args := v.argSlab.carveFrom(n, argSlabLen)[:n]
 	copy(args, src)
 	return args
 }

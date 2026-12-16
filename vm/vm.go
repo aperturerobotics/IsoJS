@@ -157,9 +157,9 @@ type Vm struct {
 	// clears the field so a finished run retains nothing.
 	pendingExit  Exit
 	pendingThrow Value
-	// argSlab is the unused tail of the block that nativeArgs cuts native
-	// call argument slices from (see nativeArgs).
-	argSlab []Value
+	// argSlab is the block that nativeArgs cuts native call argument
+	// slices from (see nativeArgs).
+	argSlab slab[Value]
 
 	// Realm is the intrinsic prototype ids.
 	Realm Realm
