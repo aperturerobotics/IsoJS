@@ -1,0 +1,1 @@
+!! syntax 1:47 SyntaxError: Private fields cannot be accessed on super. Code must be plain JavaScript written as a program body.\n    at <program>:1:47\n\n> 1 | class A extends Object { #x; m() { return new super.#x(); } }\n    |                                               ^

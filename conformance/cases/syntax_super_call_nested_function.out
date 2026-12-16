@@ -1,0 +1,1 @@
+!! syntax 1:57 SyntaxError: 'super' keyword outside a method. Code must be plain JavaScript written as a program body.\n    at <program>:1:57\n\n> 1 | class A extends Object { constructor() { function f() { super(); } } }\n    |                                                         ^

@@ -1,0 +1,1 @@
+!! syntax 1:25 SyntaxError: Destructuring into super.x is not supported.\n    at m (<program>:1:25)\n    at <program>:2:1

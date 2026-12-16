@@ -3493,6 +3493,9 @@ func (p *parser) parseLeftHandSideExpr() Expr {
 		}
 	}
 done:
+	if p.err != nil {
+		return nil
+	}
 	if hasOpt {
 		return &ChainExpr{Sp: expr.Span(), Expr: expr}
 	}
@@ -3576,6 +3579,9 @@ func (p *parser) parseNewExpr() Expr {
 		} else {
 			break
 		}
+	}
+	if p.err != nil {
+		return nil
 	}
 
 	// Parse the optional argument list and build the node; an optional
@@ -4297,6 +4303,12 @@ func (p *parser) privateName() *PrivateNameExpr {
 // privateMember parses the private key after '.' or '?.' on obj as a computed
 // member whose key is the private name.
 func (p *parser) privateMember(obj Expr, optional bool) Expr {
+	// No private name is read through super; the reference's parser
+	// refuses it at the keyword.
+	if _, isSuper := obj.(*SuperExpr); isSuper {
+		p.fail("Private fields cannot be accessed on super", obj.Span().Start)
+		return nil
+	}
 	name := p.privateName()
 	name.Use = obj.Span().Start
 	return &MemberExpr{Sp: Span{Start: obj.Span().Start, End: name.Sp.End},

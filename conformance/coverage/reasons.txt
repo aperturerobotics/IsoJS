@@ -320,3 +320,42 @@ compiler.rs 4977 invariant every parsed expression kind has its own arm
 # expr_inner folds a UnaryExpression through eval_const_expr first, and a
 # minus before a numeric literal always folds (2264-2267, depth 1 of 64).
 compiler.rs 5417-5418 invariant a negated numeric literal is folded before unary
+# compile_program pushes the program's own FnState with is_arrow false
+# (compiler.rs 3156), so a search for the nearest non-arrow function
+# always finds one.
+compiler.rs 5904-5905,6367-6368 invariant the program is a non-arrow function
+# this_store is only ever set to a cell, for a derived constructor
+# (compiler.rs 3338-3348; FnState::new sets None at 5670), so its Local
+# arms never run, and super_call_with runs only in a derived constructor
+# (3451-3455, 6278-6288), which has that cell.
+compiler.rs 5915,5958,6298 invariant a derived constructor keeps this in a cell
+# A class declaration has a name except under export default, which the
+# reference refuses before compiling (compiler.rs 240-250, case
+# syntax_export_default_class); oxc's semantic pass gives each class name
+# a symbol.
+compiler.rs 5977,6005 invariant a compiled class declaration is named and bound
+# A method without a body is a TypeScript overload, which
+# is_erased_member skips (compiler.rs 6752-6762) before the constructor
+# search and the member loop; in JavaScript, and in any object literal, a
+# bodiless method is a parse error.
+compiler.rs 6073,6222,6319 invariant a compiled method has a body
+# A computed key is always an expression (oxc_parser js/object.rs
+# 157-159); the field_keys loop (compiler.rs 6012-6022) gives a binding
+# to every computed field the member loop later visits, with the same
+# erased member filter.
+compiler.rs 6118,6124,6131 invariant a computed class key is an expression with a key binding
+# compile_class sets class_inner for its own name and restores it on the
+# way out; the same class node is never compiled inside itself, so the
+# saved value is always absent.
+compiler.rs 6211 invariant a class's name is bound once per compile
+# Accessors and method shorthands always hold a FunctionExpression in oxc
+# (oxc_parser js/object.rs parse_method_getter_setter), so object_method
+# never takes its other arm.
+compiler.rs 6340 invariant an object method value is a function expression
+# oxc's check_super refuses super() outside a derived constructor and its
+# arrows, super.x outside a method, field value or accessor
+# (oxc_semantic checker/javascript.rs 943-1040), including as a
+# destructuring target; its parser refuses super.#x (oxc_parser
+# js/expression.rs 1085-1089). So super_base never fails and its callers'
+# early returns never run.
+compiler.rs 6285,6371-6372,6385,6394,6406,6436,6481,6517,6533 invariant super outside a method or derived constructor is an early error

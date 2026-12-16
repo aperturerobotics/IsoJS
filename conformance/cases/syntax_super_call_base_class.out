@@ -1,0 +1,1 @@
+!! syntax 1:27 SyntaxError: super() call outside constructor of a subclass. Code must be plain JavaScript written as a program body.\n    at <program>:1:27\n\n> 1 | class A { constructor() { super(); } }\n    |                           ^
