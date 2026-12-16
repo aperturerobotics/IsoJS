@@ -252,6 +252,11 @@ func (c *bytecodeCompiler) compileFieldsFn(fields []*ClassMember, name string, s
 			if err := c.compileNamed(m.Value, hint); err != nil {
 				return 0, err
 			}
+			// A computed key names an anonymous function value when the
+			// field is defined, as psychoscript's class_field does.
+			if m.Computed && isAnonymousFn(m.Value) {
+				c.emitAt(unwrapParens(m.Value).Span().Start, Op{Code: OpNameByKey, A: nameByKeyPlain})
+			}
 		} else {
 			c.emit(Op{Code: OpUndef})
 		}
