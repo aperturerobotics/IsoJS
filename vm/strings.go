@@ -308,7 +308,7 @@ func (st *Strings) push(e StrEntry) StrID {
 		slot.Text = e.Text
 	}
 	slot.Left, slot.Right, slot.ByteLen = e.Left, e.Right, e.ByteLen
-	slot.IsRope, slot.Builder, slot.ascii, slot.units = e.IsRope, e.Builder, e.ascii, e.units
+	slot.IsRope, slot.ascii, slot.units = e.IsRope, e.ascii, e.units
 	return StrID(i)
 }
 
@@ -601,39 +601,30 @@ func (st *Strings) ByteLen(id StrID) int {
 	return len(st.Get(id))
 }
 
-// AppendsInPlace reports whether buffer id can be extended in place.
-func (st *Strings) AppendsInPlace(id StrID) bool {
-	return int(id) < st.bufs.Len() && st.bufs.At(int(id)).Builder
-}
-
 // AtLimit reports whether live string slots have reached limit.
 func (st *Strings) AtLimit(limit int) bool {
 	return st.bufs.Len()-st.Freed >= limit
 }
 
-// Concat concatenates the given string parts into a new string buffer.
-func (st *Strings) Concat(parts []StrID) StrID {
-	// Handle trivial empty and single-part concatenations without building.
-	if len(parts) == 0 {
-		return st.Alloc("")
-	}
-	if len(parts) == 1 {
-		return parts[0]
-	}
-
-	// Pre-size the builder to avoid intermediate reallocations.
-	var b strings.Builder
+// ConcatTexts stores the concatenation of texts, which are stored strings'
+// text and so already pair their own surrogate marks, as one new string. The
+// join is written once into a buffer of its exact size, carved from the
+// shared block when short, and only the joins are left to pair.
+func (st *Strings) ConcatTexts(texts []string) StrID {
+	// Size the join, then copy each text into place.
 	total := 0
-	for _, p := range parts {
-		total += len(st.Get(p))
+	for _, t := range texts {
+		total += len(t)
 	}
-	b.Grow(total)
-
-	// Append all string fragments and store the result as a builder entry.
-	for _, p := range parts {
-		b.WriteString(st.Get(p))
+	if total == 0 {
+		return st.allocPaired("")
 	}
-	return st.push(StrEntry{Text: pairMarks(b.String()), Builder: true})
+	buf := st.shortText(total)
+	at := 0
+	for _, t := range texts {
+		at += copy(buf[at:], t)
+	}
+	return st.allocPaired(pairMarks(unsafe.String(unsafe.SliceData(buf), total)))
 }
 
 // StringFromUnits encodes UTF-16 code units as VM text. Valid surrogate pairs

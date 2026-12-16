@@ -609,31 +609,22 @@ func (v *Vm) CharStr(c uint16) Value {
 	return v.StringVal(StringFromUnits([]uint16{c}))
 }
 
-// ConcatStrs returns the concatenation of parts.
-func (v *Vm) ConcatStrs(parts []StrID) Value {
+// concatTexts returns the concatenation of texts, the text of stored
+// strings, as one new string within the live string limit, charging the
+// heap meter for the bytes it copies.
+func (v *Vm) concatTexts(texts []string) Value {
+	// Check the limit and charge the copy, then join.
 	if v.Atoms.Len() >= MaxStrings {
 		v.stringsFull()
 	}
 	if v.HeapMeter != nil {
-		v.chargeConcat(parts)
+		total := 0
+		for _, t := range texts {
+			total += len(t)
+		}
+		v.chargeHeap(2 * uint64(total))
 	}
-	return StrValue(v.Atoms.Concat(parts))
-}
-
-// chargeConcat charges the heap meter with the bytes a concatenation copies.
-func (v *Vm) chargeConcat(parts []StrID) {
-	// Total the bytes of every part, minus the first part's bytes when the
-	// concatenation appends to its buffer in place, and charge double for the
-	// copy.
-	total := 0
-	for _, p := range parts {
-		total += v.Atoms.ByteLen(p)
-	}
-	kept := 0
-	if len(parts) > 0 && v.Atoms.AppendsInPlace(parts[0]) {
-		kept = v.Atoms.ByteLen(parts[0])
-	}
-	v.chargeHeap(2 * uint64(total-kept))
+	return StrValue(v.Atoms.ConcatTexts(texts))
 }
 
 // StrVal allocates a string value with text s.

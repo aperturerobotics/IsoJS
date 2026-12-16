@@ -2339,18 +2339,21 @@ func (v *Vm) execObjOp(f *Frame, op *Op) execStatus {
 		}
 		v.DefineLiteral(objVal.Obj, a, val)
 	case OpConcat:
+		// Join the parts' texts into one new string; a template's parts are
+		// already strings, so no part takes a table slot of its own.
 		n := int(op.A)
 		start := len(v.Stack) - n
-		parts := make([]StrID, n)
-		for i := 0; i < n; i++ {
+		var inline [8]string
+		texts := inline[:0]
+		for i := range n {
 			s, errVal := v.toStringText(v.Stack[start+i])
 			if errVal != nil {
 				return v.throwOp(*errVal)
 			}
-			parts[i] = v.Atoms.Alloc(s)
+			texts = append(texts, s)
 		}
 		v.Stack = v.Stack[:start]
-		v.push(v.ConcatStrs(parts))
+		v.push(v.concatTexts(texts))
 	case OpTemplate:
 		v.push(v.templateObject(int(op.A)))
 	}

@@ -1299,15 +1299,10 @@ func TestHeapLimit(t *testing.T) {
 	}
 	v.ChargeHeap(5)
 	v2 := New(RunHost{}, Limits{MaxHeapBytes: &limit}, NewStrings())
-	v2.ConcatStrs([]StrID{v2.StrVal("abc").Str, v2.StrVal("de").Str})
-	if v2.HeapMeter.Debt == 0 {
-		t.Fatal("concatenation must charge the heap meter")
-	}
 	before := v2.HeapMeter.Debt
-	joined := v2.ConcatStrs([]StrID{v2.StrVal("abc").Str, v2.StrVal("de").Str})
-	v2.ConcatStrs([]StrID{joined.Str, v2.StrVal("f").Str})
-	if v2.HeapMeter.Debt <= before {
-		t.Fatal("appending to a builder still charges the new bytes")
+	v2.concatTexts([]string{"abc", "de"})
+	if v2.HeapMeter.Debt != before+10 {
+		t.Fatalf("concatenation charged %d, want twice its 5 bytes", v2.HeapMeter.Debt-before)
 	}
 	v2.heapPoint(0)
 	if v2.Fatal != nil {

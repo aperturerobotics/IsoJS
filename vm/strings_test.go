@@ -84,7 +84,7 @@ func TestStringsPairMarks(t *testing.T) {
 		"alloc":  st.Alloc(hi + lo),
 		"pair":   st.ConcatPair(st.Alloc(hi), st.Alloc(lo)),
 		"rope":   st.ConcatPair(st.Alloc(long+hi), st.Alloc(lo)),
-		"concat": st.Concat([]StrID{st.Alloc(hi), st.Alloc(lo)}),
+		"concat": st.ConcatTexts([]string{hi, lo}),
 		"intern": st.AtomStr(st.Intern(hi + lo)),
 	}
 	for name, id := range cases {
@@ -191,21 +191,18 @@ func TestStringsTable(t *testing.T) {
 		t.Fatal("out of range lookups must be empty")
 	}
 	id := st.Alloc("hello")
-	if st.Get(id) != "hello" || st.ByteLen(id) != 5 || st.AppendsInPlace(id) {
-		t.Fatal("Alloc must store text that is not a builder")
+	if st.Get(id) != "hello" || st.ByteLen(id) != 5 {
+		t.Fatal("Alloc must store its text")
 	}
-	if st.Get(st.Concat(nil)) != "" {
+	if st.Get(st.ConcatTexts(nil)) != "" {
 		t.Fatal("concatenating nothing gives the empty string")
 	}
-	if st.Concat([]StrID{id}) != id {
-		t.Fatal("a single part is returned as is")
+	if joined := st.ConcatTexts([]string{"hello", ", ", "world"}); st.Get(joined) != "hello, world" {
+		t.Fatal("ConcatTexts must join its texts")
 	}
-	joined := st.Concat([]StrID{id, st.Alloc(", "), st.Alloc("world")})
-	if st.Get(joined) != "hello, world" || !st.AppendsInPlace(joined) {
-		t.Fatal("Concat must join parts into a builder entry")
-	}
-	if st.AppendsInPlace(StrID(1 << 20)) {
-		t.Fatal("unknown ids cannot append in place")
+	long := strings.Repeat("x", 100)
+	if joined := st.ConcatTexts([]string{long, long}); st.Get(joined) != long+long {
+		t.Fatal("ConcatTexts must join text past the short block")
 	}
 	if st.AtLimit(st.Len()+1) || !st.AtLimit(st.Len()) {
 		t.Fatal("AtLimit must compare live slots with the limit")
