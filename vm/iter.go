@@ -91,6 +91,82 @@ func (v *Vm) arrayWalked(id Id) bool {
 	return r.Value.Kind == KindObj && r.Value.Obj == v.Realm.ArrayValues
 }
 
+// walks reports whether the VM iterates src itself, as psychoscript's walks:
+// a string, a walked array, a byte view, a Map, a Set or a built-in iterator.
+func (v *Vm) walks(src Value) bool {
+	// Strings walk; of objects, only the kinds the VM steps itself.
+	if src.Kind == KindStr {
+		return true
+	}
+	if src.Kind != KindObj {
+		return false
+	}
+	switch v.Heap.Get(src.Obj).Kind {
+	case ObjArray:
+		return v.arrayWalked(src.Obj)
+	case ObjBytes, ObjArguments:
+		return v.arrayValuesKept()
+	case ObjMap, ObjSet, ObjMapIter, ObjExoticIter:
+		return true
+	}
+	return false
+}
+
+// arrayValuesKept reports whether Array.prototype[Symbol.iterator] is still
+// Array.prototype.values, psychoscript's array-iteration protector.
+func (v *Vm) arrayValuesKept() bool {
+	if v.Realm.ArrayValues == NoID {
+		return true
+	}
+	m := v.peek(v.Realm.ArrayProto, SymIterator)
+	return m.Kind == KindObj && m.Obj == v.Realm.ArrayValues
+}
+
+// accessorOn reports whether key resolves to an accessor on id's chain.
+func (v *Vm) accessorOn(id Id, key Atom) bool {
+	for cur := id; cur != NoID && int(cur) < v.Heap.Len(); cur = v.Heap.Get(cur).Proto {
+		if p, ok := v.Heap.Get(cur).Props.Get(key); ok {
+			return p.IsAccessor()
+		}
+	}
+	return false
+}
+
+// openFuel is psychoscript's open_fuel: what opening src in context ctx
+// costs once its iterator is got. A value the VM walks costs nothing, but
+// under yield*; a Symbol.iterator method the program wrote costs its own
+// frame, and a native one fifty.
+func (v *Vm) openFuel(src Value, ctx uint8) int32 {
+	// Walked values and program methods add nothing.
+	if src.Kind != KindObj || v.walks(src) && ctx != iterDelegate {
+		return 0
+	}
+	m := v.peek(src.Obj, SymIterator)
+	if v.accessorOn(src.Obj, SymIterator) || m.Kind == KindObj && v.Heap.Get(m.Obj).Kind == ObjClosure {
+		return 0
+	}
+	return NativeFuel
+}
+
+// closeFuel is psychoscript's close_fuel: what closing it early costs, the
+// call of a generator's, an iterator helper's or a native return method.
+func (v *Vm) closeFuel(it Value) int32 {
+	// Only those whose return is native cost its call.
+	if it.Kind != KindObj {
+		return 0
+	}
+	switch obj := v.Heap.Get(it.Obj); obj.Kind {
+	case ObjGenerator, ObjIterHelper:
+		return NativeFuel
+	case ObjOrdinary:
+		m := v.peek(it.Obj, v.Names.Return)
+		if m.Kind == KindObj && v.Heap.Get(m.Obj).Kind == ObjNative {
+			return NativeFuel
+		}
+	}
+	return 0
+}
+
 // builtinIter reports whether id is an iterator the VM steps itself.
 func (v *Vm) builtinIter(id Id) bool {
 	switch v.Heap.Get(id).Kind {
@@ -104,6 +180,17 @@ func (v *Vm) builtinIter(id Id) bool {
 // and the next method to call, undefined when the VM steps the iterator
 // itself.
 func (v *Vm) openIter(src Value, ctx uint8) (it, next Value, errVal *Value) {
+	// Open the iterator, then spend what psychoscript's open costs.
+	cost := v.openFuel(src, ctx)
+	it, next, errVal = v.openRecord(src, ctx)
+	if errVal == nil {
+		v.spend(cost)
+	}
+	return it, next, errVal
+}
+
+// openRecord is openIter before its fuel.
+func (v *Vm) openRecord(src Value, ctx uint8) (it, next Value, errVal *Value) {
 	// Open the values the VM walks itself.
 	switch src.Kind {
 	case KindStr:
@@ -121,6 +208,15 @@ func (v *Vm) openIter(src Value, ctx uint8) (it, next Value, errVal *Value) {
 			return v.newMapIter(src.Obj, IterValues), UndefValue(), nil
 		case ObjExoticIter, ObjMapIter, ObjGenerator:
 			return src, UndefValue(), nil
+		case ObjArguments:
+			// Walked, as psychoscript walks it, through its values iterator.
+			if v.arrayValuesKept() {
+				r := argumentsValues(v, src, nil, NoID)
+				if r.IsErr {
+					return UndefValue(), UndefValue(), &r.Err
+				}
+				return r.Value, UndefValue(), nil
+			}
 		case ObjBytes:
 			if _, ok := v.AsBytes(src.Obj); ok {
 				return v.NewExoticIter(src.Obj, IterValues), UndefValue(), nil
@@ -226,8 +322,14 @@ func (v *Vm) iterStep(it, next Value) (val Value, ok bool, errVal *Value) {
 		next = nr.Value
 	}
 
-	// Call next and read the result's done and value.
-	res := v.Call(next, it, nil)
+	// Call next as bytecode calls it, counted, but an iterator helper's, then
+	// read the result's done and value.
+	var res Res
+	if v.Heap.Get(it.Obj).Kind == ObjIterHelper {
+		res = v.Call(next, it, nil)
+	} else {
+		res = v.CallCounted(next, it, nil)
+	}
 	if res.IsErr {
 		return UndefValue(), false, &res.Err
 	}
@@ -255,6 +357,15 @@ func (v *Vm) iterStep(it, next Value) (val Value, ok bool, errVal *Value) {
 // done: a suspended generator returns, a built-in iterator needs nothing,
 // and any other iterator's return method is called.
 func (v *Vm) iterClose(it Value) *Value {
+	// Close it, then spend what psychoscript's close costs, thrown or not.
+	cost := v.closeFuel(it)
+	errVal := v.closeRecord(it)
+	v.spend(cost)
+	return errVal
+}
+
+// closeRecord is iterClose before its fuel.
+func (v *Vm) closeRecord(it Value) *Value {
 	// A cleared record has nothing to close.
 	if it.Kind != KindObj {
 		return nil
@@ -474,7 +585,16 @@ func (v *Vm) delegateDirect(it Value, kind uint8, received Value) (val Value, do
 		case ReqThrow:
 			mode = 2
 		}
+		// Its native throw or return costs fifty, before the body it resumes
+		// runs; next was charged by the caller.
+		suspended := v.Heap.Get(it.Obj).Gen() != nil && v.Heap.Get(it.Obj).Gen().Status == GenSuspended
+		if kind != ReqNext && suspended {
+			v.spend(NativeFuel)
+		}
 		val, done, thrown := v.ResumeGenerator(it.Obj, mode, received)
+		if kind != ReqNext && !suspended {
+			v.spend(NativeFuel)
+		}
 		return val, done, false, thrown
 	}
 
@@ -511,7 +631,10 @@ func (v *Vm) delegateCall(it, next Value, kind uint8, received Value, noArg bool
 		return UndefValue(), false, &e
 	}
 
-	// Call it.
+	// Call it, a native throw or return for fifty.
+	if kind != ReqNext && !v.callsClosure(m) {
+		v.spend(NativeFuel)
+	}
 	var args []Value
 	if !noArg {
 		args = []Value{received}
@@ -521,6 +644,22 @@ func (v *Vm) delegateCall(it, next Value, kind uint8, received Value, noArg bool
 		return UndefValue(), false, &res.Err
 	}
 	return res.Value, false, nil
+}
+
+// callsClosure reports whether calling f runs a closure, through any bound
+// functions, which costs one unit rather than a native's fifty.
+func (v *Vm) callsClosure(f Value) bool {
+	for f.Kind == KindObj {
+		switch obj := v.Heap.Get(f.Obj); obj.Kind {
+		case ObjClosure:
+			return true
+		case ObjBound:
+			f = obj.Bound().Target
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 // iterResultParts reads the value and done flag of result r of request

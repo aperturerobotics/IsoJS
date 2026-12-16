@@ -203,6 +203,12 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		at := iterSlots(f, op.A)
 		it, next := v.Stack[at], v.Stack[at+1]
 		kind := op.Flags & 3
+
+		// The record's next costs a native's fifty each step, as psychoscript
+		// calls it.
+		if kind == ReqNext && !v.callsClosure(next) {
+			v.spend(NativeFuel)
+		}
 		if op.Flags&delegateAsync == 0 && next.Kind == KindUndef && it.Kind == KindObj {
 			val, done, missing, errVal := v.delegateDirect(it, kind, received)
 			if errVal != nil {
@@ -224,6 +230,9 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 			return execContinue
 		}
 		if a := v.fromSyncOf(it); a != nil {
+			if kind != ReqNext {
+				v.spend(NativeFuel)
+			}
 			v.push(v.asyncFromSyncCall(a, kind, received, op.Flags&delegateNoArg != 0))
 			return execContinue
 		}
