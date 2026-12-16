@@ -85,14 +85,7 @@ func requiresArgs(m *vm.VM, args []vm.Value, what, name string, n int) error {
 // builtinString converts v to text without program code, as psychoscript's
 // builtin_string does: an object with no text of its own is "[object Tag]".
 func builtinString(m *vm.VM, v vm.Value) (string, error) {
-	s, ok, err := jsbytes.BuiltinString(m, v)
-	if err != nil {
-		return "", err
-	}
-	if !ok {
-		s = "[object " + m.TagOf(v) + "]"
-	}
-	return s, nil
+	return jsbytes.BuiltinString(m, v)
 }
 
 // strArg is argument i converted by builtinString, as Headers take names and

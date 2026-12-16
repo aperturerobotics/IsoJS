@@ -14,7 +14,7 @@ import (
 var cloneDecided = []string{
 	"Heap", "Cells", "Atoms", "Stack", "Frames", "spareFrames", "lineStarts",
 	"handlers", "pendingExit", "pendingThrow", "argSlab", "Realm",
-	"RegExpFactory", "TypedGet", "TypedSet", "Names", "Globals",
+	"RegExpFactory", "TypedGet", "TypedSet", "BuiltinText", "Names", "Globals",
 	"GlobalNames", "GlobalMap", "Consts", "Protos", "templates",
 	"templateObjs", "Jobs", "Inbox", "Coroutines", "freeCoroutines", "Logs",
 	"Host", "Limits", "Start", "budget", "budgetStart", "DateClock", "cpu",

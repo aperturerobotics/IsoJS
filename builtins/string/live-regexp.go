@@ -205,7 +205,7 @@ func lRegExpCtor(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, callee jsvm.Id)
 			pattern = ""
 		}
 	} else if !isUndef(patArg) {
-		s, err := bytes.BuiltinText(v, patArg)
+		s, err := bytes.BuiltinString(v, patArg)
 		if err != nil {
 			return jsvm.UndefVal(), err
 		}

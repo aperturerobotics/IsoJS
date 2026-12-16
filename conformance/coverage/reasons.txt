@@ -3,3 +3,18 @@
 # Each line reads `<file> <ranges|fn:name> <tag> <evidence>`; ledger.py gives
 # the missed lines the class reason:<tag>. Evidence names the source lines
 # that prove the claim. Recheck every entry after a psychoscript upgrade.
+
+# A host call's wait parks frames only under TranslatePromises::Await
+# (runtime.rs 176-182, default Error): host.rs 2145 queues the pending promise,
+# cross.rs 1329 makes the park native, and its call sets vm.park (cross.rs 638,
+# the only writer). splits and above fill only in park_split and park_frames
+# (vm.rs 4258, 4360) or a snapshot's restore. Neither runner sets the option,
+# and IsoJS ignores it (logbook issue 20261216-isojs-translate-promises-await-ignored).
+cross.rs fn:park option-promises-await set only by the wait native cross.rs 1329
+vm.rs fn:parked option-promises-await reached only when vm.park is set, cross.rs 638
+vm.rs fn:park_frames option-promises-await called only by parked, vm.rs 4379
+vm.rs fn:park_split option-promises-await called only by park_frames, vm.rs 4238
+vm.rs fn:restore_split option-promises-await splits only from park_split, vm.rs 4361
+vm.rs fn:running_saved option-promises-await called only by restore_split and park_split, vm.rs 4145 4321
+vm.rs fn:restore_above option-promises-await above only from park_frames and park_split, vm.rs 4258 4360
+vm.rs 3792,3794,4111,4124,7372,7374,7402,7404 option-promises-await vm.park or a parked frame's splits and above

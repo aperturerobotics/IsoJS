@@ -44,11 +44,7 @@ func builtinInteger(m *vm.VM, v vm.Value) (float64, error) {
 // object already converted without program code.
 func valueText(m *vm.VM, v vm.Value) (string, error) {
 	if v.Kind == vm.KindObj {
-		s, ok, err := BuiltinString(m, v)
-		if !ok && err == nil {
-			s = "[object " + m.TagOf(v) + "]"
-		}
-		return s, err
+		return BuiltinString(m, v)
 	}
 	return m.ToString(v)
 }

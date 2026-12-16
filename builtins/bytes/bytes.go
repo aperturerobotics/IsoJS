@@ -370,12 +370,9 @@ func ElementBytes(m *vm.VM, elem Elem, v vm.Value) ([8]byte, error) {
 	var raw [8]byte
 	if elem.IsBig() {
 		if v.Kind == vm.KindObj {
-			s, ok, err := BuiltinString(m, v)
+			s, err := BuiltinString(m, v)
 			if err != nil {
 				return raw, err
-			}
-			if !ok {
-				s = "[object " + m.TagOf(v) + "]"
 			}
 			v = m.StrVal(s)
 		}
@@ -764,6 +761,7 @@ func Setup(m *vm.VM) {
 	m.TypedSet = func(m *vm.VM, id vm.ID, idx int, val vm.Value) error {
 		return BytesRef(m, id).SetValue(m, idx, val)
 	}
+	m.BuiltinText = BuiltinString
 
 	// Register ArrayBuffer, DataView, and all 12 TypedArray constructors.
 	setupArrayBuffer(m)

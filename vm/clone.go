@@ -42,6 +42,7 @@ func (t *Vm) Clone(host RunHost, limits Limits) *Vm {
 	v.GlobalNames = append([]Atom(nil), t.GlobalNames...)
 	v.Globals = append([]Value(nil), t.Globals...)
 	v.RegExpFactory, v.TypedGet, v.TypedSet = t.RegExpFactory, t.TypedGet, t.TypedSet
+	v.BuiltinText = t.BuiltinText
 
 	// Charge the clone what installing the built-ins charged the template.
 	if v.HeapMeter != nil && t.HeapMeter != nil {

@@ -1,0 +1,36 @@
+const out = [];
+const log = (s) => out.push(s);
+const n = (v, tag) => ({ valueOf() { log(tag || 'v' + v); return v; } });
+const bad = (tag) => ({ valueOf() { throw new Error(tag); } });
+const t = (f) => { try { return f(); } catch (e) { return e.constructor.name + ':' + e.message + ':' + String(e.stack).split('\n')[1]; } };
+out.push(n(6) / n(4));
+out.push(String(n(5n) - n(2n)), String(n(5n) - 2n));
+out.push(n(1) <= n(2), n(3) <= 2, n(1) >= n(1), n(1) > n(0), n(1) < n(0));
+let fn = function () {};
+out.push(t(() => { fn++; }), t(() => { fn--; }), t(() => { ++fn; }), t(() => { --fn; }), t(() => -fn), t(() => +fn), t(() => ~fn));
+const seen = [];
+for (let i = n(0, 'start'); i < 3; i++) seen.push(i);
+for (let i = n(1n, 'bstart'); i < 3n; i++) seen.push(String(i));
+out.push(seen);
+out.push(t(() => { for (let i = fn; i < 3; i++) {} }));
+out.push(t(() => { for (let i = 0; i < bad('cmp'); i++) {} }));
+out.push(t(() => { for (let i = bad('init'); i < 3; i++) {} }));
+const key = { toString() { log('key'); return 'k'; } };
+out.push(t(() => { null[key] = 1; }), t(() => { undefined[key] = 1; }));
+const o = {};
+o[key] = 1;
+out.push(o.k);
+const arr = [10, 20, 30];
+let ik = n(1, 'ik');
+out.push(arr[ik], arr[ik + 1]);
+arr[ik] += 5;
+arr[ik + 1] += 7;
+out.push(arr.join());
+for (let j = 0; j < 2; j++) { const idx = n(j, 'idx' + j); arr[idx] += 1; arr[idx + 1] -= 1; out.push(arr[idx + 0], arr[idx]); }
+out.push(arr.join());
+const d = { [key]: 1, [n(7, 'dk')]: 2 };
+out.push(Object.keys(d));
+let a = 1, b = n(2), c = bad('mul');
+out.push(t(() => a + b * c), t(() => b * c + a), t(() => a - b * c), t(() => b * c - a), t(() => b * c + b * c));
+out.push(a + b * n(3), b * n(3) + a, a - b * n(3), b * n(3) - a, b * n(3) + n(4) * b);
+out

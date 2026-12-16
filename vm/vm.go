@@ -175,6 +175,10 @@ type Vm struct {
 	// element idx, writing nothing out of range. The bytes built-in sets it
 	// at install.
 	TypedSet func(v *Vm, id Id, idx int, val Value) error
+	// BuiltinText converts val to text without calling program code, as
+	// psychoscript's builtin_string. The bytes built-in owns the conversion
+	// and sets it at install; a VM without it gives objects "[object Tag]".
+	BuiltinText func(v *Vm, val Value) (string, error)
 	// Names is the atoms of the property names the VM reads directly.
 	Names Names
 	// Globals is the global variable slots.

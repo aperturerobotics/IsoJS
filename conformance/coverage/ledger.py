@@ -112,10 +112,15 @@ def enclosing(f, line):
 
 
 fn_index = {(f, st): (fn_name(f, st), hit) for f in fns for st, hit in fns[f].items()}
-by_name = collections.defaultdict(list)
+# A function is its name within its file: same-named fns of one file (methods
+# of different impls) merge, which errs toward open.
+by_def = collections.defaultdict(list)
 for (f, st), (n, hit) in fn_index.items():
     if n:
-        by_name[n].append(hit)
+        by_def[(f, n)].append(hit)
+by_name = collections.defaultdict(list)
+for f, n in by_def:
+    by_name[n].append(f)
 
 
 def named_owner(f, line):
@@ -172,6 +177,39 @@ for f, ls in src.items():
         if t.startswith('#[cfg(test)]') and i < len(ls) and re.match(r'(pub(\(crate\))? )?mod ', ls[i]):
             test_from[f] = i
             break
+# Each mention resolves to the files whose definition it can name. A path
+# through a module (`string::name`, `crate::builtins::name`) names that
+# module's file. A bare mention in a file with a top-level fn of that name
+# names it: a module's own item shadows any glob import, and a local closure
+# of the name only adds a caller, erring toward open. Methods, `Self::` and
+# type paths name every definition.
+def stem(f):
+    parts = f[:-3].split('/')
+    return parts[-2] if parts[-1] == 'mod' and len(parts) > 1 else parts[-1]
+
+
+files_of_stem = collections.defaultdict(set)
+for f in src:
+    files_of_stem[stem(f)].add(f)
+TOP = {}
+for f, ls in src.items():
+    TOP[f] = {m.group(1) for t in ls[:test_from[f] - 1]
+              for m in [re.match(r'(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:unsafe\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)', t)] if m}
+MODPATH = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)\s*::\s*$')
+
+
+def targets(f, before, n):
+    # The files whose fn n a mention in f, after the text before, can name.
+    defined = set(by_name[n])
+    m = MODPATH.search(before)
+    if m:
+        named = files_of_stem.get(m.group(1), set()) & defined
+        return named or defined
+    if not before.rstrip().endswith('.') and n in TOP[f] and f in defined:
+        return {f}
+    return defined
+
+
 callers = collections.defaultdict(set)
 for f, ls in src.items():
     for i, t in enumerate(ls, 1):
@@ -182,8 +220,10 @@ for f, ls in src.items():
             s = FNRE.sub('', s)
         for rx in (CALL, PATH):
             for m in rx.finditer(s):
-                if m.group(1) in by_name:
-                    callers[m.group(1)].add((f, i))
+                n = m.group(1)
+                if n in by_name:
+                    for g in targets(f, s[:m.start(1)], n):
+                        callers[(g, n)].add((f, i))
 
 ARMS = [
     ('unreachable', re.compile(r'unreachable!|debug_assert|checked by|checked above|cannot be Grow')),
@@ -213,7 +253,7 @@ def arm_class(f, line):
 
 def base_class(f, line):
     # The class of a missed line, with an unentered function's class left as
-    # ('dead', name) for the fixpoint below.
+    # ('dead', (file, name)) for the fixpoint below.
     if (f, line) in reason:
         return 'reason:' + reason[(f, line)]
     o = named_owner(f, line)
@@ -226,12 +266,12 @@ def base_class(f, line):
         # A closure inside an entered fn: entered or not, its fn ran.
         inner = fn_index[(f, enclosing(f, line))][1]
         return 'branch:' + arm_class(f, line) if inner else 'branch-closure'
-    return ('dead', n)
+    return ('dead', (f, n))
 
 
 base = {(f, n): base_class(f, n) for f in lines for n, c in lines[f].items() if c == 0}
 PROVEN = re.compile(r'^(reason:|dead:proven-callers$|branch:unreachable$|branch:host-token$)')
-dead = {n for n, hits in by_name.items() if not any(hits)}
+dead = {k for k, hits in by_def.items() if not any(hits)}
 
 
 def may_run(f, ln):
@@ -251,7 +291,7 @@ def may_run(f, ln):
             return True
         if o[2]:
             return True
-        return o[1] in reachable
+        return (f, o[1]) in reachable
     if isinstance(c, tuple):
         return c[1] in reachable
     return not PROVEN.match(c)

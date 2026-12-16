@@ -379,7 +379,7 @@ func installLiveString(v *jsvm.Vm) {
 		if this.Kind != jsvm.KindObj {
 			return text(v, this, args, callee)
 		}
-		s, err := bytes.BuiltinText(v, this)
+		s, err := bytes.BuiltinString(v, this)
 		if err != nil {
 			return jsvm.UndefVal(), err
 		}

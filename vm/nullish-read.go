@@ -1,7 +1,5 @@
 package vm
 
-import "strings"
-
 // nullish-read.go words the TypeError for reading a property of null or
 // undefined, ported from psychoscript's ops.rs (nullish_read, key_text,
 // key_message). The message names the key without running program code.
@@ -31,9 +29,10 @@ func (v *Vm) atomText(key Atom) string {
 }
 
 // keyMessage is a computed key's text for a message, made without calling
-// the program: an array joins its elements, an error is "Name: message", and
-// any other object is "[object Object]".
+// the program: an object's is its BuiltinText, empty when that fails, as
+// psychoscript's key_message.
 func (v *Vm) keyMessage(k Value) string {
+	// A symbol and a primitive have their own text.
 	switch k.Kind {
 	case KindSym:
 		return v.SymbolText(k)
@@ -42,18 +41,14 @@ func (v *Vm) keyMessage(k Value) string {
 		s, _ := v.primitiveText(k)
 		return s
 	}
-	obj := v.Heap.Get(k.Obj)
-	switch obj.Kind {
-	case ObjArray:
-		parts := make([]string, len(obj.Items))
-		for i, it := range obj.Items {
-			if it.Kind != KindUndef && it.Kind != KindNull && it.Kind != KindUninit {
-				parts[i] = v.keyMessage(it)
-			}
-		}
-		return strings.Join(parts, ",")
-	case ObjError:
-		return v.describeThrown(k)
+
+	// An object converts through the bytes built-in when it is installed.
+	if v.BuiltinText == nil {
+		return "[object " + v.TagOf(k) + "]"
 	}
-	return "[object Object]"
+	s, err := v.BuiltinText(v, k)
+	if err != nil {
+		return ""
+	}
+	return s
 }

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/aperturerobotics/isojs/builtins/date"
 	psstrings "github.com/aperturerobotics/isojs/strings"
 	"github.com/aperturerobotics/isojs/vm"
 )
@@ -27,96 +28,126 @@ func BuiltinNumber(v *vm.VM, val vm.Value) (float64, error) {
 	case vm.ObjNamespace:
 		return math.NaN(), nil
 	}
-	s, ok, err := BuiltinString(v, val)
-	if err != nil || !ok {
+	s, err := BuiltinString(v, val)
+	if err != nil {
 		return math.NaN(), err
 	}
 	return v.ToNumber(v.StrVal(s))
 }
 
-// BuiltinText converts val to text without program code, as psychoscript's
-// builtin_string does: an object with no text of its own is "[object Tag]".
-func BuiltinText(m *vm.VM, val vm.Value) (string, error) {
-	s, ok, err := BuiltinString(m, val)
+// BuiltinString converts val to text without calling program code, as
+// psychoscript's builtin_string: an array joins its elements' texts, a Date
+// is its ISO form or "Invalid Date", a RegExp is /source/flags, a typed array
+// joins its numbers, a Buffer is its UTF-8, an error is "name: message", a
+// URL or URLSearchParams is its own text, and any other object is
+// "[object Tag]", a namespace "[object Object]".
+func BuiltinString(v *vm.VM, val vm.Value) (string, error) {
+	// A primitive converts as usual; each kind of object has a fixed form.
+	if val.Kind != vm.KindObj {
+		return v.ToString(val)
+	}
+	id := val.Obj
+	obj := v.Obj(id)
+	switch obj.Kind {
+	case vm.ObjArray:
+		return arrayText(v, id)
+	case vm.ObjDate:
+		if t := v.DateOf(val).Time; !math.IsNaN(t) {
+			return date.ISOString(t), nil
+		}
+		return "Invalid Date", nil
+	case vm.ObjBytes:
+		if s, ok := bytesText(v, val); ok {
+			return s, nil
+		}
+	case vm.ObjError:
+		return errorText(v, id), nil
+	case vm.ObjNamespace:
+		return "[object Object]", nil
+	}
+
+	// A RegExp, URL or URLSearchParams payload carries its own text.
+	switch d := obj.Data().(type) {
+	case regExpParts:
+		src, flags := d.RegExpParts()
+		return "/" + src + "/" + flags, nil
+	case vm.Texted:
+		return d.JSText(v), nil
+	}
+	return "[object " + v.TagOf(val) + "]", nil
+}
+
+// regExpParts is the RegExp payload's source as VM text and its flags; the
+// RegExp built-in implements it.
+type regExpParts interface {
+	// RegExpParts returns the source as VM text and the canonical flags.
+	RegExpParts() (source, flags string)
+}
+
+// arrayText joins array id's elements' BuiltinString texts with commas, an
+// undefined or null element empty, failing past the string limit.
+func arrayText(v *vm.VM, id vm.Id) (string, error) {
+	// Read the elements, holes through the prototype chain, then join them.
+	items, err := ArrayItems(v, id)
 	if err != nil {
 		return "", err
 	}
-	if !ok {
-		s = "[object " + m.TagOf(val) + "]"
+	var b strings.Builder
+	for i, it := range items {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		if it.IsNullish() {
+			continue
+		}
+		s, err := BuiltinString(v, it)
+		if err != nil {
+			return "", err
+		}
+		b.WriteString(s)
+		if b.Len() > vm.MaxStringLen {
+			return "", v.ThrowRangeError("Invalid string length")
+		}
 	}
-	return s, nil
+	return b.String(), nil
 }
 
-// BuiltinString is the text of an object without calling program code,
-// for the kinds whose text can be a number: an array joins its elements'
-// texts, a typed array its numbers, a Buffer its UTF-8, and an error is
-// "name: message". It reports false for the kinds whose text is never a
-// number.
-func BuiltinString(v *vm.VM, val vm.Value) (string, bool, error) {
-	if val.Kind != vm.KindObj {
-		s, err := v.ToString(val)
-		return s, true, err
+// bytesText is the text of a typed array, Buffer or Uint8 array; ok is false
+// for an ArrayBuffer or DataView, which have no elements.
+func bytesText(v *vm.VM, val vm.Value) (string, bool) {
+	// Pick the form by element type: numbers, a Buffer's UTF-8, or bytes.
+	bb, _ := AsBytes(v, val)
+	switch {
+	case !bb.Elem.HasElements():
+		return "", false
+	case bb.Elem != ElemU8:
+		return JoinNums(v, bb, ","), true
+	case bb.Buffer:
+		return ExternalText(psstrings.LossyUTF8(bb.Data(v))), true
 	}
-	id := val.Obj
-	switch v.Obj(id).Kind {
-	case vm.ObjArray:
-		items, err := ArrayItems(v, id)
-		if err != nil {
-			return "", false, err
-		}
-		var b strings.Builder
-		for i, it := range items {
-			if i > 0 {
-				b.WriteByte(',')
-			}
-			if it.IsNullish() {
-				continue
-			}
-			s, ok, err := BuiltinString(v, it)
-			if err != nil {
-				return "", false, err
-			}
-			if !ok {
-				s = "[object]"
-			}
-			b.WriteString(s)
-			if b.Len() > vm.MaxStringLen {
-				return "", false, v.ThrowRangeError("Invalid string length")
-			}
-		}
-		return b.String(), true, nil
-	case vm.ObjBytes:
-		bb, _ := AsBytes(v, val)
-		switch {
-		case !bb.Elem.HasElements():
-			return "", false, nil
-		case bb.Elem != ElemU8:
-			return JoinNums(v, bb, ","), true, nil
-		case bb.Buffer:
-			return ExternalText(psstrings.LossyUTF8(bb.Data(v))), true, nil
-		}
-		return JoinBytes(bb.Data(v), ","), true, nil
-	case vm.ObjHost:
-		if t, ok := v.Obj(id).Data().(vm.Texted); ok {
-			return t.JSText(v), true, nil
-		}
-	case vm.ObjError:
-		name, msg := "Error", ""
-		if n := v.GetObj(id, v.Names.Name); n.Kind == vm.KindStr {
-			name = v.Text(n.Str)
-		}
-		if m := v.GetObj(id, v.Names.Message); m.Kind == vm.KindStr {
-			msg = v.Text(m.Str)
-		}
-		switch {
-		case msg == "":
-			return name, true, nil
-		case name == "":
-			return msg, true, nil
-		}
-		return name + ": " + msg, true, nil
+	return JoinBytes(bb.Data(v), ","), true
+}
+
+// errorText is error id's "name: message", either part alone when the other
+// is empty, from own or inherited string name and message.
+func errorText(v *vm.VM, id vm.Id) string {
+	// A missing or non-string name is "Error" and a message is "".
+	name, msg := "Error", ""
+	if n := v.GetObj(id, v.Names.Name); n.Kind == vm.KindStr {
+		name = v.Text(n.Str)
 	}
-	return "", false, nil
+	if m := v.GetObj(id, v.Names.Message); m.Kind == vm.KindStr {
+		msg = v.Text(m.Str)
+	}
+
+	// Join the parts, dropping an empty one.
+	switch {
+	case msg == "":
+		return name
+	case name == "":
+		return msg
+	}
+	return name + ": " + msg
 }
 
 // ExternalText is host text as VM text: a literal U+10FFFF is doubled.

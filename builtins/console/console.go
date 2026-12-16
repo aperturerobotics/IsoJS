@@ -193,7 +193,7 @@ func label(m *vm.VM, args []vm.Value) (string, error) {
 	if v.Kind == vm.KindUndef {
 		return "default", nil
 	}
-	return jsbytes.BuiltinText(m, v)
+	return jsbytes.BuiltinString(m, v)
 }
 
 // assert is console.assert: an error line when the first argument is falsy.
@@ -514,7 +514,7 @@ func tableColumns(m *vm.VM, v vm.Value) ([]string, bool, error) {
 		if it.Kind == vm.KindUninit {
 			it = vm.Undef()
 		}
-		s, err := jsbytes.BuiltinText(m, it)
+		s, err := jsbytes.BuiltinString(m, it)
 		if err != nil {
 			return nil, false, err
 		}
