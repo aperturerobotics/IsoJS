@@ -250,6 +250,16 @@ func (v *Vm) defineOwn(id Id, key Atom, val Value, flags PropFlags) {
 // Define creates or replaces an enumerable, writable, configurable own property.
 func (v *Vm) Define(id Id, key Atom, val Value) { v.defineOwn(id, key, val, PropDefault) }
 
+// DefineNew appends an enumerable, writable, configurable own property that
+// object id does not have yet, such as one the caller just allocated. It
+// skips Define's key lookup; a key already present would be listed twice.
+func (v *Vm) DefineNew(id Id, key Atom, val Value) {
+	v.markContained(val)
+	obj := v.Heap.Get(id)
+	obj.Props.PushNew(key, val, PropDefault)
+	v.reshape(obj)
+}
+
 // ReserveProps grows object id's property list to hold n more properties,
 // so a built-in that defines a known set of them allocates the list once.
 func (v *Vm) ReserveProps(id Id, n int) {

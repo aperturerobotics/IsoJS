@@ -405,23 +405,26 @@ func liveNamedGroups(v *jsvm.Vm, sub *subject, m *Match) jsvm.Value {
 // liveMatchArray builds the result array of a successful exec: the match and
 // its captures, with index, input, groups, and (for the d flag) indices.
 func liveMatchArray(v *jsvm.Vm, sub *subject, m *Match, indices bool) jsvm.Value {
-	// Build the array of the match and its capture groups.
-	items := make([]jsvm.Value, len(m.Groups))
-	for i, g := range m.Groups {
-		items[i] = liveGroup(v, sub, g)
+	// Build the array of the match and its capture groups, in a stack buffer
+	// for up to four that NewArrayCopy copies into a shared element block.
+	var buf [4]jsvm.Value
+	items := buf[:0]
+	for _, g := range m.Groups {
+		items = append(items, liveGroup(v, sub, g))
 	}
-	arr := v.NewArray(items)
+	arr := v.NewArrayCopy(items)
 
 	// Define the index, input and groups properties, returning early unless the d
-	// flag asks for indices. The list is sized for them, and indices, up front.
+	// flag asks for indices. The list is sized for them, and indices, up front;
+	// the array is new, so none of the keys is there yet.
 	n := 3
 	if indices {
 		n++
 	}
 	v.ReserveProps(arr.Obj(), n)
-	v.Define(arr.Obj(), v.Names.Index, jsvm.NumVal(float64(m.Start())))
-	v.Define(arr.Obj(), v.Names.Input, sub.inputVal(v))
-	v.Define(arr.Obj(), v.Names.Groups, liveNamedGroups(v, sub, m))
+	v.DefineNew(arr.Obj(), v.Names.Index, jsvm.NumVal(float64(m.Start())))
+	v.DefineNew(arr.Obj(), v.Names.Input, sub.inputVal(v))
+	v.DefineNew(arr.Obj(), v.Names.Groups, liveNamedGroups(v, sub, m))
 	if !indices {
 		return arr
 	}
