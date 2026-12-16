@@ -1498,11 +1498,14 @@ func (v *Vm) defineLiteral(id Id, key Atom, val *Value) {
 	obj.Props.Shape = v.Heap.addShape(from, n, key)
 }
 
-// setArrayLength truncates or extends array id to the length val.
+// setArrayLength truncates or extends array id to the length val. As
+// psychoscript's set_obj_computed does, an object length converts without
+// calling program code, and growth past the heap limit ends the run before
+// any slot is added.
 func (v *Vm) setArrayLength(id Id, val Value) Res {
 	// Convert the length to a number and reject anything that is not an integer
 	// below 2^32 or that exceeds MaxArrayItems.
-	n, errVal := v.toNumber(val)
+	n, errVal := v.builtinNumber(val)
 	if errVal != nil {
 		return ErrRes(*errVal)
 	}
@@ -1523,12 +1526,48 @@ func (v *Vm) setArrayLength(id Id, val Value) Res {
 	}
 	if length <= len(obj.Items) {
 		obj.Items = obj.Items[:length]
-	} else {
-		for len(obj.Items) < length {
-			obj.Items = AppendItems(obj.Items, Value{Kind: KindUninit})
-		}
+		return Ok(val)
+	}
+
+	// Admit the new holes against the heap limit, then charge and add them.
+	grown := uint64(length-len(obj.Items)) * elementBytes
+	if m := v.HeapMeter; m != nil && m.Limit > 0 && satAdd(m.Debt, grown) > m.Limit {
+		v.OutOfMemory()
+		return ErrRes(UndefValue())
+	}
+	v.chargeHeap(grown)
+	for len(obj.Items) < length {
+		obj.Items = AppendItems(obj.Items, Value{Kind: KindUninit})
 	}
 	return Ok(val)
+}
+
+// builtinNumber is ToNumber without calling program code, as psychoscript's
+// builtin_number: a Date gives its time value, a namespace NaN, and any
+// other object the number of its BuiltinText.
+func (v *Vm) builtinNumber(val Value) (float64, *Value) {
+	// A primitive converts as usual; a Date and a namespace have fixed numbers.
+	if val.Kind != KindObj {
+		return v.toNumber(val)
+	}
+	switch v.Heap.Get(val.Obj()).Kind {
+	case ObjDate:
+		return v.DateOf(val).Time, nil
+	case ObjNamespace:
+		return math.NaN(), nil
+	}
+
+	// Any other object converts its fixed text, "[object Tag]" without the
+	// bytes built-in.
+	if v.BuiltinText == nil {
+		return math.NaN(), nil
+	}
+	s, err := v.BuiltinText(v, val)
+	if err != nil {
+		e := v.ErrorValue(err)
+		return math.NaN(), &e
+	}
+	return v.toNumber(v.StrVal(s))
 }
 
 // deleteObjProp deletes own property key of object id, as psychoscript's

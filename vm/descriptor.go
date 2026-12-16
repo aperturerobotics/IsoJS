@@ -349,8 +349,9 @@ func (v *Vm) defineArrayLength(id Id, key Atom, d *Descriptor) error {
 		return nil
 	}
 
-	// A new value resizes the array unless it is frozen.
-	n, errVal := v.toNumber(d.Value)
+	// A new value resizes the array unless it is frozen. It converts without
+	// calling program code, as psychoscript's define_array_length does.
+	n, errVal := v.builtinNumber(d.Value)
 	if errVal != nil {
 		return v.Throw(*errVal)
 	}

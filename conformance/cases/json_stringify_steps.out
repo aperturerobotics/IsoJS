@@ -1,0 +1,1 @@
+=> ["RangeError: Value exceeds the maximum depth of 32.","RangeError: Value exceeds the maximum depth of 32.","RangeError: Value exceeds the maximum depth of 32.","{\"a\":1,\"b\":\"got\",\"c\":2}","RangeError: getter","[{\"toJSON\":5},\"1!\"]","{}","{\"a\":\"1n\",\"b\":[\"2n\"]}","[\"g\",{\"c\":\"g\"}]","TypeError: bg",null,null,"{\n  \"a\": [\n    1,\n    2\n  ]\n}"]
