@@ -396,8 +396,12 @@ func TestReactionFinally(t *testing.T) {
 	q := v.NewPromise()
 	d = finally(Ok(NumValue(2)), counting(Ok(ObjValue(q))))
 	wantPending(t, v, d)
-	if len(pdata(t, v, q).Reactions) != 1 || pdata(t, v, q).Reactions[0].Kind != ReactionRestore {
-		t.Fatal("finally must wait on the cleanup's promise with a restore reaction")
+	rs := pdata(t, v, q).Reactions
+	if len(rs) != 1 || rs[0].Kind != ReactionResolve {
+		t.Fatal("finally must pass the cleanup's outcome on through a resolve reaction")
+	}
+	if cr := pdata(t, v, rs[0].Target).Reactions; len(cr) != 1 || cr[0].Kind != ReactionRestore {
+		t.Fatal("finally must restore the outcome once the cleaned promise settles")
 	}
 	v.ResolvePromise(q, NumValue(50))
 	runJobs(t, v)

@@ -148,7 +148,35 @@ func (s *Session) EvalModule(source string) (vm.Value, error) {
 	if res.IsErr {
 		return vm.UndefValue(), s.extractJSError(res.Err)
 	}
-	return res.Value, nil
+	return s.adoptEntry(res.Value), nil
+}
+
+// adoptEntry returns a promise that adopts what the module's entry promise
+// settles to. The entry fulfills raw with the module's completion value, as
+// psychoscript's does, so a completion that is a promise would reach a program
+// awaiting the entry as the promise itself.
+func (s *Session) adoptEntry(val vm.Value) vm.Value {
+	// Anything but the entry's promise passes through, as does a rejection.
+	v := s.vm
+	if val.Kind != vm.KindObj || v.Heap.Get(val.Obj).Promise() == nil {
+		return val
+	}
+	pd := v.Heap.Get(val.Obj).Promise()
+	if pd.Status == vm.PromiseRejected {
+		return val
+	}
+
+	// Resolve a new promise with the completion, now or once it is known.
+	d := v.NewPromise()
+	if pd.Status == vm.PromiseFulfilled {
+		v.ResolveWith(d, pd.Value)
+		return vm.ObjValue(d)
+	}
+	same := v.NativeFunction("", 1, func(_ *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+		return vm.Arg(args, 0), nil
+	}, vm.UndefValue())
+	v.PerformThen(val.Obj, vm.Reaction{Kind: vm.ReactionThen, OnFul: same, Derived: d})
+	return vm.ObjValue(d)
 }
 
 // EvalRawContext compiles and executes source verbatim (without REPL wrapping),
