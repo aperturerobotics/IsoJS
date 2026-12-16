@@ -47,19 +47,15 @@ same change as the fix.
 ## Completeness
 
 The suite should reach every behavior psychoscript's pinned crate defines. To
-check it, list every quoted identifier in the code of the crate's
-`src/builtins`, `host.rs`, `streaming.rs`, `runtime.rs`, `promise.rs`,
-`iteration.rs`, `classes.rs` and `object.rs`, and print the ones no case or
-bench file contains. The check skips comment and attribute lines and the
-`debug_struct` and `field` calls of `Debug` impls, where no program can observe
-a name: the only one is `Run`'s, which prints the host's run handle.
+check it, list every quoted identifier in the crate's `src/builtins`, `host.rs`,
+`streaming.rs`, `runtime.rs`, `promise.rs`, `iteration.rs`, `classes.rs` and
+`object.rs`, and print the ones no case or bench file contains:
 
 ```sh
 P=$(echo ~/.cargo/registry/src/index.crates.io-*/psychoscript-0.9.0/src)
-rg --no-filename --no-line-number -v '^\s*(//|#!?\[)|debug_struct\(|\.field\(' \
-  $P/builtins $P/host.rs $P/streaming.rs $P/runtime.rs $P/promise.rs \
-  $P/iteration.rs $P/classes.rs $P/object.rs |
-  rg -o '"([A-Za-z_$][A-Za-z0-9_$]{2,})"' -r '$1' | sort -u > /tmp/psy-words.txt
+rg -o --no-filename '"([A-Za-z_$][A-Za-z0-9_$]{2,})"' -r '$1' $P/builtins \
+  $P/host.rs $P/streaming.rs $P/runtime.rs $P/promise.rs $P/iteration.rs \
+  $P/classes.rs $P/object.rs | sort -u > /tmp/psy-words.txt
 cat conformance/cases/*.js conformance/bench/*.js > /tmp/all-cases.js
 while read n; do rg -q -F "$n" /tmp/all-cases.js || echo "$n"; done < /tmp/psy-words.txt
 ```
@@ -75,5 +71,10 @@ error code and tag the output only shows, and each `Response` member, which a
 case without a host reaches only as an unknown identifier: a `Response` exists
 only when a host function returns `HostValue::Response`. `string_builder_aliases`
 runs the JS programs from the crate's own string and array tests.
+`rust_only_names` probes the names the crate quotes only in Rust (`cfg`
+attributes, `Run`'s `Debug` impl, doc comments) as identifiers, as properties
+of each builtin, in error text and stacks, and as `groupBy` keys.
 
-With psychoscript 0.9.0 the check lists 846 names and prints none.
+With psychoscript 0.9.0 the check lists 858 names and prints none. The check
+only shows each name appears in some case; for the tables above, the named
+cases also record the behavior of every entry.
