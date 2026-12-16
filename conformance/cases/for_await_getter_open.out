@@ -1,0 +1,1 @@
+=> [[1,2,3],[4,5],[6,7],[[8,9]],[10,11],["s"],"TypeError: Iterator method result must be an object.","TypeError: for await...of requires an iterable value, received a data object.","TypeError: Iterator method must be a function.","TypeError: Object.defineProperty called on non-object"]

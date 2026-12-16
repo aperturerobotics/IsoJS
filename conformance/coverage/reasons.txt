@@ -190,3 +190,24 @@ ops.rs 1730-1731 host-alloc try_reserve failure in unsparse
 # is the program's and call_site_code never takes its module arm.
 vm.rs fn:module_source_code_arc host-session reached only for a module call site, made by load_module or a snapshot restore
 bytecode.rs fn:expanded_len invariant callers are iter (bytecode.rs 846, itself never run), module_bytes.rs 882 (a debug assertion in module encoding, a host step) and a cfg(test) parity check at bytecode.rs 1097
+
+# bytecode.rs leftovers. CallSite::new runs from call_location_with_program
+# (vm.rs 3459, only when vm.program is Some) and snapshot.rs 2695, 2698.
+# Ic::clone runs only when a FuncProto value is cloned; the VM holds protos
+# as Arc<FuncProto>, and the one unwrap (builtins/array.rs 803) unwraps an
+# Arc that build_from_async made a moment before, so it never clones.
+# Every compiler emit pushes code and pos together (compiler.rs 1650, 1666)
+# and every function ends in Return, so from_dense never sees an empty pos.
+# PosTable::get's pc conversion fails only for pc near usize::MAX: readers
+# pass pc minus one or two, and every reader's frame has already run its
+# call or await instruction past the first, so the subtraction never wraps.
+# The PosTable iterator, its Debug form and len serve module encoding
+# (module_bytes.rs 888) and mem_stats (mem_stats.rs 579), both host steps.
+bytecode.rs fn:new option-program-lines CallSite::new, called from call_location_with_program and snapshot restore
+bytecode.rs 729-731 invariant Ic::clone, reached only by cloning a FuncProto value, which no run path does
+bytecode.rs 751 invariant from_dense's empty arm, every compiled function has code and so a position
+bytecode.rs 818 invariant get's pc conversion failure, readers pass a pc already past the frame's first instruction
+bytecode.rs fn:len host-stats PosTable::len, read only by mem_stats.rs 579
+bytecode.rs fn:iter host-snapshot read only by module encoding (module_bytes.rs 888) and PosTable's Debug form
+bytecode.rs 870-883,885-886 host-snapshot PosTableIter::next, reached only through iter
+bytecode.rs 902-904 test-only PosTable's Debug form, never formatted by the runner
