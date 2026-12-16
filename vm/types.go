@@ -48,6 +48,9 @@ const (
 	// DiagnosticHost is the kind of a failure a host function threw with a
 	// kind of its own, which Failure.Name holds.
 	DiagnosticHost
+	// DiagnosticMemoryLimitExceeded is the kind for a run whose heap passed
+	// Limits.MaxHeapBytes.
+	DiagnosticMemoryLimitExceeded
 )
 
 // Clock selects the time source used for execution timeouts.

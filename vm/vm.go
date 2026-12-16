@@ -531,7 +531,7 @@ func (v *Vm) stringLimit() {
 // OutOfMemory records a fatal memory failure; the run ends at its next fuel check.
 func (v *Vm) OutOfMemory() {
 	if v.Fatal == nil {
-		v.Fatal = &FatalError{Kind: DiagnosticExecutionFailure, Message: "Execution exceeded its memory limit."}
+		v.Fatal = &FatalError{Kind: DiagnosticMemoryLimitExceeded, Message: "Execution exceeded its memory limit."}
 		v.stopSoon()
 	}
 }

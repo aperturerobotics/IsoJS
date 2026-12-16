@@ -239,8 +239,8 @@ func failureValue(v *vm.Vm, f *hostfunc.Failure) vm.Value {
 
 // diagnosticNamed is psychoscript's DiagnosticKind::named: the kind a
 // failure's kind name gives, or DiagnosticHost with the name. The reference's
-// ParseError, MemoryLimitExceeded, ResultLimitExceeded and Truncated have no
-// IsoJS kind and are host kinds here.
+// ParseError, ResultLimitExceeded and Truncated have no IsoJS kind and are
+// host kinds here.
 func diagnosticNamed(name string) (vm.DiagnosticKind, string) {
 	switch name {
 	case "ExecutionFailure":
@@ -259,6 +259,8 @@ func diagnosticNamed(name string) (vm.DiagnosticKind, string) {
 		return vm.DiagnosticObjectLimitExceeded, ""
 	case "StringLimitExceeded":
 		return vm.DiagnosticStringLimitExceeded, ""
+	case "MemoryLimitExceeded":
+		return vm.DiagnosticMemoryLimitExceeded, ""
 	}
 	return vm.DiagnosticHost, name
 }

@@ -49,6 +49,9 @@ fn main() -> ExitCode {
             Some(clock) => runtime.clone().clock(clock),
             None => runtime.clone(),
         };
+        if let Some(limits) = fixture_limits(&source) {
+            runtime = runtime.limits(limits);
+        }
         let mut globals = fixture_globals(&source);
         if host_fixture::enabled(&source) {
             globals.push(("host".to_string(), host_fixture::global()));
@@ -76,6 +79,25 @@ fn main() -> ExitCode {
         println!("{}", serde_json::json!({ "name": name, "output": output, "ms": ms }));
     }
     ExitCode::SUCCESS
+}
+
+/// fixture_limits gives the run limits a case asks for on one of its leading comment lines,
+/// `// limits: steps=<n> slice=<ms> heap=<bytes>`, over the runner's timeout and clock, or `None` when the case has no
+/// such line or it is malformed. The IsoJS runner reads the same line (`conformance/limits.go`).
+fn fixture_limits(source: &str) -> Option<Limits> {
+    let line = source.lines().take_while(|line| line.starts_with("//")).find(|line| line.starts_with("// limits:"))?;
+    let mut limits = Limits { timeout_ms: Some(TIMEOUT_MS), clock: Clock::ThreadCpu, ..Default::default() };
+    for field in line["// limits:".len()..].split_whitespace() {
+        let (key, value) = field.split_once('=')?;
+        let n: u64 = value.parse().ok().filter(|&n| n > 0)?;
+        match key {
+            "steps" => limits.max_steps = Some(n),
+            "slice" => limits.slice_ms = Some(n),
+            "heap" => limits.max_heap_bytes = Some(n),
+            _ => return None,
+        }
+    }
+    Some(limits)
 }
 
 /// typescript reports whether a case asks for erasable TypeScript mode on one of its leading comment lines.

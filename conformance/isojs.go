@@ -30,7 +30,9 @@ func runIsoJS(source string, launch engine.Launcher) string {
 	// Build a fresh VM whose console writes to the capture buffer.
 	var logs bytes.Buffer
 	timeout := uint64(runTimeoutMS)
-	v := engine.NewBuiltinsVM(vm.Limits{TimeoutMS: &timeout, Clock: vm.ClockThreadCPU}, &logs, nil)
+	limits := vm.Limits{TimeoutMS: &timeout, Clock: vm.ClockThreadCPU}
+	applyFixtureLimits(source, &limits)
+	v := engine.NewBuiltinsVM(limits, &logs, nil)
 	if c := parseFixtureClock(source); c != nil {
 		v.DateClock = c
 	}
@@ -188,6 +190,12 @@ func thrownKind(v *vm.Vm, thrown vm.Value) string {
 			return "ObjectLimitExceeded"
 		case vm.DiagnosticStringLimitExceeded:
 			return "StringLimitExceeded"
+		case vm.DiagnosticSliceExceeded:
+			return "SliceExceeded"
+		case vm.DiagnosticStepExceeded:
+			return "StepExceeded"
+		case vm.DiagnosticMemoryLimitExceeded:
+			return "MemoryLimitExceeded"
 		}
 	}
 	if thrown.Kind != vm.KindObj {
