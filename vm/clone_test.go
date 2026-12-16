@@ -64,3 +64,30 @@ func TestCloneSharesShapes(t *testing.T) {
 		t.Fatalf("clone shapes for one key: %d and %d, want one shared tree shape", a, b)
 	}
 }
+
+// TestCloneKeepsFreeLists checks that a clone of a template that has
+// collected gets the template's free slots: the heap's live count and the
+// string table's Freed both describe the clone's own free list, and the
+// clone's next allocations reuse those slots.
+func TestCloneKeepsFreeLists(t *testing.T) {
+	// Drop objects and strings in a template, then collect them.
+	tmpl := New(RunHost{}, Limits{Collect: true}, NewStrings())
+	for i := range 100 {
+		tmpl.NewObject()
+		tmpl.Atoms.Alloc(string(rune('a'+i%26)) + "garbage")
+	}
+	tmpl.collect()
+	if len(tmpl.Heap.free) == 0 || tmpl.Atoms.Freed == 0 {
+		t.Fatalf("template freed %d objects and %d strings, want both", len(tmpl.Heap.free), tmpl.Atoms.Freed)
+	}
+
+	// The clone counts the same free slots and reuses one.
+	v := tmpl.Clone(RunHost{}, Limits{Collect: true})
+	if v.Heap.Live() != tmpl.Heap.Live() || v.Atoms.Freed != len(v.Atoms.free) {
+		t.Fatalf("clone: %d live objects against %d, Freed %d against %d free strings",
+			v.Heap.Live(), tmpl.Heap.Live(), v.Atoms.Freed, len(v.Atoms.free))
+	}
+	if id := v.NewObject(); int(id) >= tmpl.Heap.Len() {
+		t.Fatalf("clone's new object took slot %d past the template's %d", id, tmpl.Heap.Len())
+	}
+}

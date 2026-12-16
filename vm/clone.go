@@ -125,7 +125,8 @@ func (h *Heap) clone() Heap {
 
 	// The accessor table is shared with its capacity cut, so the clone's
 	// first SetAccessor copies it rather than writing past the template's.
-	return Heap{objs: objs, Shape: h.Shape, shapes: shapes, accs: h.accs[:len(h.accs):len(h.accs)]}
+	// The free list is copied, since New pops from it in place.
+	return Heap{objs: objs, Shape: h.Shape, shapes: shapes, accs: h.accs[:len(h.accs):len(h.accs)], free: append([]Id(nil), h.free...)}
 }
 
 // carve appends src to *block, which has room for it, and returns the copy
@@ -143,11 +144,13 @@ func carve[T any](block *[]T, src []T) []T {
 // no extensible string, so only the source appends to the buffer, past every
 // text the two share.
 func (s *Strings) clone() Strings {
-	// Copy the entry chunks, the atom list and the intern map.
+	// Copy the entry chunks, the atom list, the intern map and the free
+	// list, which Freed counts.
 	return Strings{
 		bufs:     s.bufs.clone(),
 		AtomStrs: append([]StrID(nil), s.AtomStrs...),
 		Interned: maps.Clone(s.Interned),
 		Freed:    s.Freed,
+		free:     append([]StrID(nil), s.free...),
 	}
 }
