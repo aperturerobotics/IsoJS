@@ -244,13 +244,20 @@ func (w *walker) needsGeneral(val jsvm.Value) (bool, jsvm.Value) {
 		return false, none
 	}
 
-	// Promises, getters and a program's toJSON need the general walk.
+	// Promises and objects revisited too often need the general walk.
 	id := val.Obj()
 	obj := w.v.Heap.Get(id)
-	if obj.Kind == jsvm.ObjPromise || w.revisited(id) || hasOwnAccessor(obj) {
+	if obj.Kind == jsvm.ObjPromise || w.revisited(id) {
 		return true, none
 	}
-	f, accessor := w.findToJSON(id)
+
+	// So do getters and a program's toJSON, found in one pass over the
+	// object's own properties and then its chain.
+	own, accessor := ownToJSON(obj, w.v.Names.ToJSON)
+	if accessor {
+		return true, none
+	}
+	f, accessor := w.chainToJSON(obj, own)
 	if accessor {
 		return true, none
 	}
@@ -268,13 +275,20 @@ func (w *walker) needsGeneral(val jsvm.Value) (bool, jsvm.Value) {
 // "toJSON", which no array, typed array or function answers virtually, so one
 // walk serves both the getter check and the read.
 func (w *walker) findToJSON(id jsvm.Id) (jsvm.Value, bool) {
-	// The object's own toJSON comes first.
 	obj := w.v.Heap.Get(id)
-	if p, ok := obj.Props.Get(w.v.Names.ToJSON); ok {
-		if p.IsAccessor() {
+	p, _ := obj.Props.Get(w.v.Names.ToJSON)
+	return w.chainToJSON(obj, p)
+}
+
+// chainToJSON finishes findToJSON for obj given own, obj's own toJSON
+// property or nil.
+func (w *walker) chainToJSON(obj *jsvm.Obj, own *jsvm.Prop) (jsvm.Value, bool) {
+	// The object's own toJSON comes first.
+	if own != nil {
+		if own.IsAccessor() {
 			return jsvm.UndefValue(), true
 		}
-		return p.Value, false
+		return own.Value, false
 	}
 
 	// Its prototype chain is usually the one the previous object had.
@@ -311,14 +325,23 @@ func (w *walker) revisited(id jsvm.Id) bool {
 	return w.revisits >= maxRevisits
 }
 
-// hasOwnAccessor reports whether obj has an accessor property.
-func hasOwnAccessor(obj *jsvm.Obj) bool {
-	for i := range obj.Props.List {
-		if obj.Props.List[i].IsAccessor() {
-			return true
+// ownToJSON reports whether obj has an accessor property and otherwise
+// returns its own key property or nil, reading the property list once
+// where the plain walk read it for each question.
+func ownToJSON(obj *jsvm.Obj, key jsvm.Atom) (*jsvm.Prop, bool) {
+	// Every entry is read for the accessor check anyway, so the key
+	// comparison rides along instead of probing the index.
+	var own *jsvm.Prop
+	list := obj.Props.List
+	for i := range list {
+		if list[i].IsAccessor() {
+			return nil, true
+		}
+		if list[i].Key == key {
+			own = &list[i]
 		}
 	}
-	return false
+	return own, false
 }
 
 // hasGetter reports whether key resolves to an accessor on id's chain.
