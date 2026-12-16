@@ -121,10 +121,11 @@ func typedArrayCtor(elem Elem) vm.HostFn {
 			return fromBuffer(m, elem, ab, vm.Arg(args, 1), vm.Arg(args, 2))
 		}
 		if source.Kind == vm.KindObj {
-			items, err := collectSource(m, source, "new "+name+"(...)", elem, false)
+			items, prelude, err := collectSource(m, source, "new "+name+"(...)", elem, false, false)
 			if err != nil {
 				return vm.Undef(), err
 			}
+			endCollect(m, prelude)
 			return newFromValues(m, elem, items)
 		}
 
@@ -225,34 +226,67 @@ func newFromValues(m *vm.VM, elem Elem, items []vm.Value) (vm.Value, error) {
 // collectSource is the values source describes for a typed array of elem,
 // as psychoscript's collect reads them: a typed array's elements, an
 // iterable's values, or an array-like's indices up to its length. Without a
-// mapper, a typed array source must agree with elem on being BigInt.
-func collectSource(m *vm.VM, source vm.Value, name string, elem Elem, mapped bool) ([]vm.Value, error) {
+// mapper, a typed array source must agree with elem on being BigInt and is
+// read directly; every other source goes through the reference's prelude
+// collectBytes, reported by prelude, whose end the caller spends with
+// endCollect.
+//
+// collectBytes spends a unit to enter, or a native call and a unit when a
+// native hands on to it (native), then fifty. An array-like's values are
+// read first, then cost fifty for its length and a back-edge each; an
+// iterable costs its open and a back-edge per value.
+func collectSource(m *vm.VM, source vm.Value, name string, elem Elem, mapped, native bool) (items []vm.Value, prelude bool, err error) {
 	// A typed array gives its elements.
-	if tb, ok := AsTyped(m, source); ok {
-		if !mapped && tb.Elem.IsBig() != elem.IsBig() {
-			return nil, m.ThrowTypeError("Cannot mix BigInt and other types, use explicit conversions")
+	if tb, ok := AsTyped(m, source); ok && !mapped {
+		if tb.Elem.IsBig() != elem.IsBig() {
+			return nil, false, m.ThrowTypeError("Cannot mix BigInt and other types, use explicit conversions")
 		}
 		items := make([]vm.Value, tb.Len)
 		for i := range items {
 			items[i], _ = tb.Value(m, i)
 		}
-		return items, nil
+		return items, false, nil
 	}
 
-	// Nullish is refused; an iterable is drained.
-	if source.IsNullish() || source.Kind == vm.KindUninit {
-		return nil, m.ThrowTypeError(name + " expects a Uint8Array, an array, an iterable, or an array-like of numbers, received " + m.DescribeValue(source) + ".")
-	}
-	if m.IsIterable(source) {
-		return m.CollectIterable(source)
+	// An array-like's values are read before collectBytes starts.
+	nullish := source.IsNullish() || source.Kind == vm.KindUninit
+	like := !nullish && !m.IsIterable(source)
+	if like {
+		if items, err = arrayLikeValues(m, source); err != nil {
+			return nil, false, err
+		}
 	}
 
-	// Any other primitive has no length.
+	// Enter collectBytes; nullish is refused.
+	if native {
+		m.Fuel(vm.NativeFuel)
+	}
+	m.Fuel(vm.FnFuel + vm.NativeFuel)
+	if nullish {
+		return nil, false, m.ThrowTypeError(name + " expects a Uint8Array, an array, an iterable, or an array-like of numbers, received " + m.DescribeValue(source) + ".")
+	}
+	if like {
+		m.Fuel(vm.NativeFuel)
+		m.FuelSteps(len(items))
+		return items, true, nil
+	}
+
+	// An iterable is drained, a back-edge after each value.
+	err = m.EachIterable(source, func(x vm.Value) error {
+		items = append(items, x)
+		m.FuelStep()
+		return nil
+	})
+	return items, true, err
+}
+
+// arrayLikeValues is an array-like's length, then each index in order; a
+// primitive that is not iterable has none.
+func arrayLikeValues(m *vm.VM, source vm.Value) ([]vm.Value, error) {
+	// Read the length, without program code, capped like arrays.
 	if source.Kind != vm.KindObj {
 		return nil, nil
 	}
-
-	// An object is array-like: its length, then each index.
 	lenVal, err := m.Get(source.Obj, m.Names.Length)
 	if err != nil {
 		return nil, err
@@ -266,7 +300,7 @@ func collectSource(m *vm.VM, source vm.Value, name string, elem Elem, mapped boo
 		return nil, m.ThrowRangeError("Invalid array length")
 	}
 
-	// Read each index in order; a getter may throw.
+	// Read each index; a getter may throw.
 	items := make([]vm.Value, int(n))
 	for i := range items {
 		if items[i], err = m.Get(source.Obj, m.Atoms.Intern(strconv.Itoa(i))); err != nil {
@@ -274,4 +308,28 @@ func collectSource(m *vm.VM, source vm.Value, name string, elem Elem, mapped boo
 		}
 	}
 	return items, nil
+}
+
+// mapCollected calls collectBytes's mapper on each collected value and its
+// index as bytecode calls it, with a back-edge after each, replacing the
+// values in place.
+func mapCollected(m *vm.VM, items []vm.Value, mapFn, thisArg vm.Value) error {
+	for i, item := range items {
+		v, err := m.InvokeCounted(mapFn, thisArg, []vm.Value{item, vm.NumVal(float64(i))})
+		if err != nil {
+			return err
+		}
+		items[i] = v
+		m.FuelStep()
+	}
+	return nil
+}
+
+// endCollect is the end of collectBytes, before its values convert: fifty,
+// and the built-in ends as bytecode.
+func endCollect(m *vm.VM, prelude bool) {
+	if prelude {
+		m.Fuel(vm.NativeFuel)
+		m.BytecodeBuiltin()
+	}
 }

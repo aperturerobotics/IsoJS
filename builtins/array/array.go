@@ -1061,44 +1061,10 @@ func sortItems(v *vm.VM, src []vm.Value, cmp vm.Value, method string) ([]vm.Valu
 		}
 		copy(defined, sorted)
 	} else {
-		// Call the comparator through a prepared frame, writing the pair
-		// straight into its argument slots, and read a number result
-		// without converting it. The fuel is psychoscript's sortWith: the
-		// handoff, a back-edge after each comparison, fifty-one after each
-		// merge, fifty at the end, and no native fee for the call.
-		v.Fuel(vm.NativeFuel + vm.FnFuel)
-		run := v.PrepareCallback(cmp)
-		merged := func() { v.Fuel(vm.NativeFuel + vm.FnFuel) }
-		err := mergeSortBy(defined, merged, func(left, right *vm.Value) (bool, error) {
-			// Fill the slots the comparator declares, then call it.
-			w := run.Args(2)
-			switch len(w) {
-			case 2:
-				w[1] = *right
-				fallthrough
-			case 1:
-				w[0] = *left
-			}
-			res, err := run.Call(vm.UndefVal())
-			if err != nil {
-				return false, err
-			}
-
-			// Order by the result's sign, converting a non-number.
-			num := res.Num
-			if res.Kind != vm.KindNum {
-				if num, err = v.ToNumber(res); err != nil {
-					return false, err
-				}
-			}
-			v.FuelStep()
-			return num > 0, nil
-		})
-		if err != nil {
+		// The comparator sort is the vm's, shared with typed arrays.
+		if err := v.SortWith(defined, cmp); err != nil {
 			return nil, err
 		}
-		v.Fuel(vm.NativeFuel)
-		v.BytecodeBuiltin()
 	}
 
 	// Follow the defined values with the undefined ones, then the holes.
@@ -1109,54 +1075,6 @@ func sortItems(v *vm.VM, src []vm.Value, cmp vm.Value, method string) ([]vm.Valu
 		out[i] = vm.UninitVal()
 	}
 	return out, nil
-}
-
-// mergeSortBy sorts vals stably as psychoscript's sortWith does: a top-down
-// merge sort whose merges compare the next left value with the next right
-// one, in post-order, so a comparator sees the same pairs in the same order.
-// greater reports that left sorts after right; a false result, including a
-// NaN comparison, keeps the left value first. merged runs after each merge.
-// It makes at most n log2 n comparisons and stops at the first error,
-// leaving vals partly merged.
-func mergeSortBy(vals []vm.Value, merged func(), greater func(left, right *vm.Value) (bool, error)) error {
-	buf := make([]vm.Value, len(vals))
-	var sortRange func(low, high int) error
-	sortRange = func(low, high int) error {
-		// Sort each half, then merge them through buf.
-		if high-low <= 1 {
-			return nil
-		}
-		middle := low + (high-low)/2
-		if err := sortRange(low, middle); err != nil {
-			return err
-		}
-		if err := sortRange(middle, high); err != nil {
-			return err
-		}
-		left, right, at := low, middle, low
-		for left < middle && right < high {
-			after, err := greater(&vals[left], &vals[right])
-			if err != nil {
-				return err
-			}
-			if after {
-				buf[at] = vals[right]
-				right++
-			} else {
-				buf[at] = vals[left]
-				left++
-			}
-			at++
-		}
-
-		// Append whichever half remains and copy the merge back.
-		at += copy(buf[at:], vals[left:middle])
-		copy(buf[at:], vals[right:high])
-		copy(vals[low:high], buf[low:high])
-		merged()
-		return nil
-	}
-	return sortRange(0, len(vals))
 }
 
 // sortDefault orders the defined values of a sort without a comparator, as

@@ -44,6 +44,9 @@ type Realm struct {
 	// ArrayValues is Array.prototype.values; an array whose Symbol.iterator
 	// is still this function is iterated by the VM directly.
 	ArrayValues Id
+	// IterNext is the built-in iterators' next on IterProto; while it and
+	// ArrayValues stay in place, the VM steps arrays' iterators itself.
+	IterNext Id
 	// AsyncGeneratorProto is the async generator object prototype.
 	AsyncGeneratorProto Id
 	// GeneratorFunctionProto is GeneratorFunction.prototype.

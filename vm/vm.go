@@ -378,6 +378,7 @@ func (v *Vm) setupRealm() {
 	r.PromiseThen = NoID
 	r.ArgumentsValues = NoID
 	r.ArrayValues = NoID
+	r.IterNext = NoID
 
 	// Error prototypes carry their name and an empty message.
 	errProto := func(parent Id, name string) Id {

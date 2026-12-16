@@ -75,10 +75,15 @@ func (v *Vm) newMapIter(id Id, kind IterKind) Value {
 	return ObjValue(v.Alloc(obj))
 }
 
-// arrayWalked reports whether the VM may step array id itself: its
-// Symbol.iterator is still Array.prototype.values, or, in a realm without
+// arrayWalked reports whether the VM may step array id itself: the
+// protector holds (see arraysWalked) and its Symbol.iterator is still
+// Array.prototype.values, or, in a realm without
 // the array builtins, absent.
 func (v *Vm) arrayWalked(id Id) bool {
+	// Read the array's iterator method once the protector holds.
+	if !v.arraysWalked() {
+		return false
+	}
 	r := v.getProp(id, SymIterator, ObjValue(id))
 	if r.IsErr {
 		return false
@@ -104,22 +109,38 @@ func (v *Vm) walks(src Value) bool {
 	switch v.Heap.Get(src.Obj).Kind {
 	case ObjArray:
 		return v.arrayWalked(src.Obj)
-	case ObjBytes, ObjArguments:
-		return v.arrayValuesKept()
-	case ObjMap, ObjSet, ObjMapIter, ObjExoticIter:
+	case ObjBytes, ObjArguments, ObjExoticIter:
+		return v.arraysWalked()
+	case ObjMap, ObjSet, ObjMapIter:
 		return true
 	}
 	return false
 }
 
-// arrayValuesKept reports whether Array.prototype[Symbol.iterator] is still
-// Array.prototype.values, psychoscript's array-iteration protector.
-func (v *Vm) arrayValuesKept() bool {
-	if v.Realm.ArrayValues == NoID {
-		return true
+// arraysWalked is psychoscript's array-iteration protector: whether
+// Array.prototype[Symbol.iterator] is still Array.prototype.values and the
+// built-in iterators' next still the VM's own, so the VM steps arrays, byte
+// views, arguments objects and their iterators itself.
+//
+// The reference clears a one-way flag on any write of either slot; this
+// reads the slots, so a program that replaces one and puts the original
+// back before iterating is walked again here, where the reference calls the
+// same methods through the protocol. Only fuel tells the two apart.
+func (v *Vm) arraysWalked() bool {
+	// Each slot must hold its original, where the realm installed one.
+	if r := v.Realm; r.ArrayValues != NoID {
+		m := v.peek(r.ArrayProto, SymIterator)
+		if m.Kind != KindObj || m.Obj != r.ArrayValues {
+			return false
+		}
 	}
-	m := v.peek(v.Realm.ArrayProto, SymIterator)
-	return m.Kind == KindObj && m.Obj == v.Realm.ArrayValues
+	if r := v.Realm; r.IterNext != NoID {
+		m := v.peek(r.IterProto, v.Names.Next)
+		if m.Kind != KindObj || m.Obj != r.IterNext {
+			return false
+		}
+	}
+	return true
 }
 
 // accessorOn reports whether key resolves to an accessor on id's chain.
@@ -212,20 +233,23 @@ func (v *Vm) openRecord(src Value, ctx uint8) (it, next Value, errVal *Value) {
 			return v.newMapIter(src.Obj, IterEntries), UndefValue(), nil
 		case ObjSet:
 			return v.newMapIter(src.Obj, IterValues), UndefValue(), nil
-		case ObjExoticIter, ObjMapIter, ObjGenerator:
+		case ObjMapIter, ObjGenerator:
 			return src, UndefValue(), nil
+		case ObjExoticIter:
+			// Stepped by the VM only while the protector holds; after, its
+			// next is read once and called each step.
+			if v.arraysWalked() {
+				return src, UndefValue(), nil
+			}
+			return v.keepNext(src)
 		case ObjArguments:
 			// Walked, as psychoscript walks it, through its values iterator.
-			if v.arrayValuesKept() {
+			if v.arraysWalked() {
 				r := argumentsValues(v, src, nil, NoID)
 				if r.IsErr {
 					return UndefValue(), UndefValue(), &r.Err
 				}
 				return r.Value, UndefValue(), nil
-			}
-		case ObjBytes:
-			if _, ok := v.AsBytes(src.Obj); ok {
-				return v.NewExoticIter(src.Obj, IterValues), UndefValue(), nil
 			}
 		}
 	default:
@@ -256,10 +280,23 @@ func (v *Vm) openRecord(src Value, ctx uint8) (it, next Value, errVal *Value) {
 		return UndefValue(), UndefValue(), &e
 	}
 
-	// A generator steps itself; any other iterator keeps its next method.
-	if v.Heap.Get(it.Obj).Kind == ObjGenerator {
+	// A generator steps itself, and so does a built-in iterator the method
+	// returned for a value the VM walks, such as a byte view's; any other
+	// iterator keeps its next method.
+	switch v.Heap.Get(it.Obj).Kind {
+	case ObjGenerator:
 		return it, UndefValue(), nil
+	case ObjExoticIter, ObjMapIter:
+		if v.walks(src) {
+			return it, UndefValue(), nil
+		}
 	}
+	return v.keepNext(it)
+}
+
+// keepNext is the iterator record over it that reads its next method once
+// and calls it each step.
+func (v *Vm) keepNext(it Value) (Value, Value, *Value) {
 	nr := v.getProp(it.Obj, v.Names.Next, it)
 	if nr.IsErr {
 		return UndefValue(), UndefValue(), &nr.Err

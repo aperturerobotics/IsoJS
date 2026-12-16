@@ -79,6 +79,9 @@ func Setup(v *vm.VM) {
 	// Register next and self-returning @@iterator on Iterator.prototype.
 	ip := v.Realm.IterProto
 	v.Method(ip, "next", 0, iterNext)
+	if next := v.GetObj(ip, v.Names.Next); next.Kind == vm.KindObj {
+		v.Realm.IterNext = next.Obj
+	}
 	v.DefineHidden(ip, symIter(v), v.NativeFunction("[Symbol.iterator]", 0, iterSelf, vm.UndefVal()))
 }
 

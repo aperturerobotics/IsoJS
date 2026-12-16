@@ -20,27 +20,19 @@ func typedFrom(elem Elem) vm.HostFn {
 			}
 		}
 
-		// Collect the source items, then store each one into a new typed array,
-		// mapped first when a map function is given.
-		items, err := collectSource(m, src, elem.Name()+".from", elem, hasMap)
+		// Collect the source items and map them, then convert each into a
+		// new typed array.
+		items, prelude, err := collectSource(m, src, elem.Name()+".from", elem, hasMap, true)
 		if err != nil {
 			return vm.Undef(), err
 		}
-		out := NewTyped(m, make([]byte, len(items)*elem.Size()), elem)
-		b := BytesRef(m, out.Obj)
-		for i, item := range items {
-			val := item
-			if hasMap {
-				val, err = m.Invoke(mapFn, thisArg, []vm.Value{item, vm.NumVal(float64(i))})
-				if err != nil {
-					return vm.Undef(), err
-				}
-			}
-			if err := b.SetValue(m, i, val); err != nil {
+		if hasMap {
+			if err := mapCollected(m, items, mapFn, thisArg); err != nil {
 				return vm.Undef(), err
 			}
 		}
-		return out, nil
+		endCollect(m, prelude)
+		return newFromValues(m, elem, items)
 	}
 }
 
@@ -89,12 +81,18 @@ func typedSet(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error
 		return vm.Undef(), err
 	}
 
-	// Collect and convert the source's values, as psychoscript's collect
-	// does, before reading the offset.
-	items, err := collectSource(m, vm.Arg(args, 0), b.Elem.Name()+".set", b.Elem, false)
+	// Check the offset converts, then collect and convert the source's
+	// values, as psychoscript's t_set does, before reading the offset.
+	if o := vm.Arg(args, 1); o.Kind != vm.KindUndef {
+		if _, err := BuiltinNumber(m, o); err != nil {
+			return vm.Undef(), err
+		}
+	}
+	items, prelude, err := collectSource(m, vm.Arg(args, 0), b.Elem.Name()+".set", b.Elem, false, true)
 	if err != nil {
 		return vm.Undef(), err
 	}
+	endCollect(m, prelude)
 	raws := make([][8]byte, len(items))
 	for i, item := range items {
 		if raws[i], err = ElementBytes(m, b.Elem, item); err != nil {
@@ -194,47 +192,27 @@ func sortInPlace(m *vm.VM, b Bytes, compareFn vm.Value, name string) error {
 			return err
 		}
 	}
-	if b.Len <= 1 {
-		return nil
-	}
 
-	// Sort a copy of the elements, then write them back.
+	// Read the elements; a comparator sorts them as the reference's
+	// sort_with does, writing back only when every call returned.
 	vals := make([]vm.Value, b.Len)
 	for i := 0; i < b.Len; i++ {
 		vals[i], _ = b.Value(m, i)
 	}
-	var sortErr error
-	slices.SortStableFunc(vals, func(a, c vm.Value) int {
-		if sortErr != nil {
-			return 0
+	if compareFn.Kind != vm.KindUndef {
+		if err := m.SortWith(vals, compareFn); err != nil {
+			return err
 		}
-		if compareFn.Kind != vm.KindUndef {
-			res, err := m.Invoke(compareFn, vm.Undef(), []vm.Value{a, c})
-			if err != nil {
-				sortErr = err
-				return 0
+	} else {
+		slices.SortStableFunc(vals, func(a, c vm.Value) int {
+			if b.Elem.IsBig() {
+				return m.BigOf(a).Int().Cmp(m.BigOf(c).Int())
 			}
-			n, err := m.ToNumber(res)
-			if err != nil {
-				sortErr = err
-				return 0
-			}
-			if math.IsNaN(n) || n == 0 {
-				return 0
-			}
-			if n < 0 {
-				return -1
-			}
-			return 1
-		}
-		if b.Elem.IsBig() {
-			return m.BigOf(a).Int().Cmp(m.BigOf(c).Int())
-		}
-		return compareNumeric(a.Num, c.Num)
-	})
-	if sortErr != nil {
-		return sortErr
+			return compareNumeric(a.Num, c.Num)
+		})
 	}
+
+	// Write the sorted values back.
 	for i, v := range vals {
 		if err := b.SetValue(m, i, v); err != nil {
 			return err
@@ -467,225 +445,6 @@ func typedIter(e Elem, name string, kind vm.IterKind) vm.HostFn {
 			return vm.Undef(), err
 		}
 		return m.NewExoticIter(this.Obj, kind), nil
-	}
-}
-
-func typedMap(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
-	// Require a typed array receiver and a callable callback.
-	b, label, err := receiver(m, e, this, "map", elementView)
-	if err != nil {
-		return vm.Undef(), err
-	}
-	fn := vm.Arg(args, 0)
-	if err := m.RequireCallback(fn, label+".map"); err != nil {
-		return vm.Undef(), err
-	}
-
-	// Allocate the result and store the callback result for each element in it.
-	thisArg := vm.Arg(args, 1)
-	out := NewLike(m, make([]byte, b.ByteLen()), b)
-	ob := BytesRef(m, out.Obj)
-	for i := 0; i < b.Len; i++ {
-		v, _ := b.Value(m, i)
-		res, err := m.Invoke(fn, thisArg, []vm.Value{v, vm.NumVal(float64(i)), this})
-		if err != nil {
-			return vm.Undef(), err
-		}
-		if err := ob.SetValue(m, i, res); err != nil {
-			return vm.Undef(), err
-		}
-	}
-	return out, nil
-}
-
-func typedFilter(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
-	// Require a typed array receiver and a callable callback.
-	b, label, err := receiver(m, e, this, "filter", elementView)
-	if err != nil {
-		return vm.Undef(), err
-	}
-	fn := vm.Arg(args, 0)
-	if err := m.RequireCallback(fn, label+".filter"); err != nil {
-		return vm.Undef(), err
-	}
-
-	// Keep the elements the callback accepts.
-	thisArg := vm.Arg(args, 1)
-	var kept []vm.Value
-	for i := 0; i < b.Len; i++ {
-		v, _ := b.Value(m, i)
-		res, err := m.Invoke(fn, thisArg, []vm.Value{v, vm.NumVal(float64(i)), this})
-		if err != nil {
-			return vm.Undef(), err
-		}
-		if m.Truthy(res) {
-			kept = append(kept, v)
-		}
-	}
-
-	// Copy the kept elements into a new typed array.
-	out := NewLike(m, make([]byte, len(kept)*b.Elem.Size()), b)
-	ob := BytesRef(m, out.Obj)
-	for i, v := range kept {
-		if err := ob.SetValue(m, i, v); err != nil {
-			return vm.Undef(), err
-		}
-	}
-	return out, nil
-}
-
-func typedForEach(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
-	// Require a typed array receiver and a callable callback, then call it on each
-	// element.
-	b, label, err := receiver(m, e, this, "forEach", elementView)
-	if err != nil {
-		return vm.Undef(), err
-	}
-	fn := vm.Arg(args, 0)
-	if err := m.RequireCallback(fn, label+".forEach"); err != nil {
-		return vm.Undef(), err
-	}
-	thisArg := vm.Arg(args, 1)
-	for i := 0; i < b.Len; i++ {
-		v, _ := b.Value(m, i)
-		if _, err := m.Invoke(fn, thisArg, []vm.Value{v, vm.NumVal(float64(i)), this}); err != nil {
-			return vm.Undef(), err
-		}
-	}
-	return vm.Undef(), nil
-}
-
-func typedSome(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
-	// Require a typed array receiver and a callable callback, then return true at
-	// the first element it accepts.
-	b, label, err := receiver(m, e, this, "some", elementView)
-	if err != nil {
-		return vm.Undef(), err
-	}
-	fn := vm.Arg(args, 0)
-	if err := m.RequireCallback(fn, label+".some"); err != nil {
-		return vm.Undef(), err
-	}
-	thisArg := vm.Arg(args, 1)
-	for i := 0; i < b.Len; i++ {
-		v, _ := b.Value(m, i)
-		res, err := m.Invoke(fn, thisArg, []vm.Value{v, vm.NumVal(float64(i)), this})
-		if err != nil {
-			return vm.Undef(), err
-		}
-		if m.Truthy(res) {
-			return vm.BoolVal(true), nil
-		}
-	}
-	return vm.BoolVal(false), nil
-}
-
-func typedEvery(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
-	// Require a typed array receiver and a callable callback, then return false at
-	// the first element it rejects.
-	b, label, err := receiver(m, e, this, "every", elementView)
-	if err != nil {
-		return vm.Undef(), err
-	}
-	fn := vm.Arg(args, 0)
-	if err := m.RequireCallback(fn, label+".every"); err != nil {
-		return vm.Undef(), err
-	}
-	thisArg := vm.Arg(args, 1)
-	for i := 0; i < b.Len; i++ {
-		v, _ := b.Value(m, i)
-		res, err := m.Invoke(fn, thisArg, []vm.Value{v, vm.NumVal(float64(i)), this})
-		if err != nil {
-			return vm.Undef(), err
-		}
-		if !m.Truthy(res) {
-			return vm.BoolVal(false), nil
-		}
-	}
-	return vm.BoolVal(true), nil
-}
-
-func typedFind(e Elem, name string, reverse bool, returnIndex bool) vm.HostFn {
-	return func(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-		// Check the receiver, then the callback.
-		b, label, err := receiver(m, e, this, name, elementView)
-		if err != nil {
-			return vm.Undef(), err
-		}
-		fn := vm.Arg(args, 0)
-		if err := m.RequireCallback(fn, label+"."+name); err != nil {
-			return vm.Undef(), err
-		}
-
-		// Call fn on each element in the chosen direction.
-		thisArg := vm.Arg(args, 1)
-		start, end, step := 0, b.Len, 1
-		if reverse {
-			start, end, step = b.Len-1, -1, -1
-		}
-		for i := start; i != end; i += step {
-			v, _ := b.Value(m, i)
-			res, err := m.Invoke(fn, thisArg, []vm.Value{v, vm.NumVal(float64(i)), this})
-			if err != nil {
-				return vm.Undef(), err
-			}
-			if m.Truthy(res) {
-				if returnIndex {
-					return vm.NumVal(float64(i)), nil
-				}
-				return v, nil
-			}
-		}
-		if returnIndex {
-			return vm.NumVal(-1), nil
-		}
-		return vm.Undef(), nil
-	}
-}
-
-func typedReduce(e Elem, right bool) vm.HostFn {
-	name := "reduce"
-	if right {
-		name = "reduceRight"
-	}
-	return func(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-		// Check the receiver and callback; an empty array needs a seed.
-		b, label, err := receiver(m, e, this, name, elementView)
-		if err != nil {
-			return vm.Undef(), err
-		}
-		fn := vm.Arg(args, 0)
-		if err := m.RequireCallback(fn, label+"."+name); err != nil {
-			return vm.Undef(), err
-		}
-		hasInit := len(args) > 1
-		if b.Len == 0 && !hasInit {
-			return vm.Undef(), m.ThrowTypeError(label + "." + name + " of an empty array with no initial value.")
-		}
-
-		// Fold the elements in the chosen direction from the seed.
-		start, end, step := 0, b.Len, 1
-		if right {
-			start, end, step = b.Len-1, -1, -1
-		}
-		var acc vm.Value
-		if hasInit {
-			acc = args[1]
-		} else {
-			acc, _ = b.Value(m, start)
-			start += step
-		}
-
-		// Fold each remaining element into the accumulator.
-		for i := start; i != end; i += step {
-			v, _ := b.Value(m, i)
-			var err error
-			acc, err = m.Invoke(fn, vm.Undef(), []vm.Value{acc, v, vm.NumVal(float64(i)), this})
-			if err != nil {
-				return vm.Undef(), err
-			}
-		}
-		return acc, nil
 	}
 }
 
