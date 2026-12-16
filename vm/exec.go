@@ -1010,6 +1010,9 @@ func (v *Vm) runFrames(resumable bool) bool {
 			if v.budget > 1 && (!resumable || !v.SuspendWanted) {
 				v.budget--
 				f.PC = target
+				if op.Flags&LoopHot != 0 {
+					v.runHot(f, code, base, resumable)
+				}
 				continue
 			}
 			f.PC--
@@ -1195,6 +1198,9 @@ func (v *Vm) runFrames(resumable bool) bool {
 					v.budget--
 					if next <= v.Stack[base+int(op.B)].Num {
 						f.PC = int(op.C)
+						if op.Flags&LoopHot != 0 {
+							v.runHot(f, code, base, resumable)
+						}
 					}
 					continue
 				}
