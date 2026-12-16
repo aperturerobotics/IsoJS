@@ -184,6 +184,15 @@ func wantErr(t *testing.T, err error, substr string) {
 	}
 }
 
+// wantNoCall asserts that a position argument given an object converted
+// without calling its valueOf or toString, as psychoscript's integers do.
+func wantNoCall(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("position object converted through its methods: %v", err)
+	}
+}
+
 // dump renders an array, showing holes as "_" and undefined as "u".
 func dump(t *testing.T, v *vm.VM, arr vm.Value) string {
 	t.Helper()
@@ -498,10 +507,10 @@ func TestArraySearchEdgeCases(t *testing.T) {
 	bad := throwingObj(v)
 	for _, name := range []string{"includes", "indexOf", "lastIndexOf"} {
 		_, err := v.CallMethod(a, name, vm.NumVal(1), bad)
-		wantErr(t, err, "boom")
+		wantNoCall(t, err)
 	}
 	_, err := v.CallMethod(a, "at", bad)
-	wantErr(t, err, "boom")
+	wantNoCall(t, err)
 }
 
 // ---------- copies ----------
@@ -530,9 +539,9 @@ func TestArraySliceConcatWith(t *testing.T) {
 		}
 	}
 	_, err := v.CallMethod(a, "slice", throwingObj(v))
-	wantErr(t, err, "boom")
+	wantNoCall(t, err)
 	_, err = v.CallMethod(a, "slice", vm.NumVal(0), throwingObj(v))
-	wantErr(t, err, "boom")
+	wantNoCall(t, err)
 
 	c := call(t, v, numArray(v, 1), "concat", numArray(v, 2, 3), vm.NumVal(4), vm.ObjVal(v.NewPlain()), holey(v, vm.UninitVal()))
 	if got := dump(t, v, c); !strings.HasPrefix(got, "1,2,3,4,") || !strings.HasSuffix(got, ",_") {
@@ -551,7 +560,7 @@ func TestArraySliceConcatWith(t *testing.T) {
 		wantErr(t, err, "Array.with index is out of range.")
 	}
 	_, err = v.CallMethod(a, "with", throwingObj(v), vm.NumVal(0))
-	wantErr(t, err, "boom")
+	wantNoCall(t, err)
 }
 
 func TestArrayFlatAndFlatMap(t *testing.T) {
@@ -581,7 +590,7 @@ func TestArrayFlatAndFlatMap(t *testing.T) {
 		t.Fatalf("flat(-1) length = %d", n)
 	}
 	_, err := v.CallMethod(deep, "flat", throwingObj(v))
-	wantErr(t, err, "boom")
+	wantNoCall(t, err)
 
 	// flatMap flattens one level, skips holes in both source and results, passes thisArg.
 	thisArg := vm.ObjVal(v.NewPlain())
@@ -751,9 +760,9 @@ func TestArraySpliceAndToSpliced(t *testing.T) {
 	// Conversion errors.
 	for _, name := range []string{"splice", "toSpliced"} {
 		_, err := v.CallMethod(mk(), name, throwingObj(v))
-		wantErr(t, err, "boom")
+		wantNoCall(t, err)
 		_, err = v.CallMethod(mk(), name, vm.NumVal(0), throwingObj(v))
-		wantErr(t, err, "boom")
+		wantNoCall(t, err)
 	}
 
 	// Sealed arrays allow same-size replacement but not resizing; non-extensible arrays cannot grow.
@@ -857,9 +866,9 @@ func TestArrayFillAndCopyWithin(t *testing.T) {
 		}
 	}
 	_, err := v.CallMethod(numArray(v, 1), "fill", vm.NumVal(0), throwingObj(v))
-	wantErr(t, err, "boom")
+	wantNoCall(t, err)
 	_, err = v.CallMethod(numArray(v, 1), "fill", vm.NumVal(0), vm.NumVal(0), throwingObj(v))
-	wantErr(t, err, "boom")
+	wantNoCall(t, err)
 
 	cw := []struct {
 		args []vm.Value
