@@ -449,12 +449,12 @@ func lStringCtor(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsv
 
 func lFromCharCode(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 	// One unit reuses the VM's shared one-character strings without
-	// allocating. An ASCII unit reads the table here, so the result is built
-	// in this frame rather than copied out of CharStr's.
+	// allocating. An ASCII unit copies its prebuilt Value from the table
+	// here, one 16 byte store the caller's load of the result forwards from.
 	if len(args) == 1 && args[0].Kind == jsvm.KindNum {
 		c := uint16(toUint32(args[0].Num) & codeUnitMask)
-		if t := v.CharStrs; int(c) < len(t) {
-			return jsvm.StrValue(t[c]), nil
+		if t := v.CharVals; int(c) < len(t) {
+			return t[c], nil
 		}
 		return v.CharStr(c), nil
 	}

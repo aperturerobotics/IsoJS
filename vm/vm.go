@@ -248,6 +248,11 @@ type Vm struct {
 	runDepth    uint32
 	// CharStrs is the shared one character strings for the ASCII range.
 	CharStrs []StrID
+	// CharVals holds CharStrs as string Values, for a function returning one
+	// to copy whole. A Value built from a StrID is written as a kind byte and
+	// a 4 byte id, which a caller's 16 byte load of the result cannot forward
+	// from, while a copy out of this table is one 16 byte store.
+	CharVals []Value
 	// Rng is the state of the random number generator.
 	Rng uint64
 	// SuspendWanted asks the run to stop at its next safe point.
@@ -338,6 +343,10 @@ func New(host RunHost, limits Limits, atoms Strings) *Vm {
 	v := assemble(host, limits, atoms)
 	v.Names = names
 	v.CharStrs = charStrs
+	v.CharVals = make([]Value, len(charStrs))
+	for c, id := range charStrs {
+		v.CharVals[c] = StrValue(id)
+	}
 	v.GlobalMap = make(map[Atom]Value)
 	v.setupRealm()
 	return v
@@ -647,8 +656,8 @@ func (v *Vm) NsRef(path NsPath) Value {
 
 // CharStr returns the one-code-unit string for c, shared for ASCII.
 func (v *Vm) CharStr(c uint16) Value {
-	if int(c) < len(v.CharStrs) {
-		return StrValue(v.CharStrs[c])
+	if int(c) < len(v.CharVals) {
+		return v.CharVals[c]
 	}
 	return v.StringVal(StringFromUnits([]uint16{c}))
 }
@@ -725,8 +734,8 @@ func (v *Vm) StringVal(s string) Value {
 func (v *Vm) pairedStringVal(s string) Value {
 	// One ASCII character is the shared string CharStr returns, so loops
 	// that read characters take no table slots.
-	if len(s) == 1 && int(s[0]) < len(v.CharStrs) {
-		return StrValue(v.CharStrs[s[0]])
+	if len(s) == 1 && int(s[0]) < len(v.CharVals) {
+		return v.CharVals[s[0]]
 	}
 
 	// Other text takes a new slot, within the live string limit.

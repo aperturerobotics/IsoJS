@@ -34,10 +34,13 @@ func (t *Vm) Clone(host RunHost, limits Limits) *Vm {
 	v := assemble(host, limits, t.Atoms.clone())
 	v.Heap = t.Heap.clone()
 
-	// Copy the realm, names and globals, and keep the installer's hooks.
+	// Share the realm, names and one character strings, which never change.
 	v.Realm = t.Realm
 	v.Names = t.Names
 	v.CharStrs = t.CharStrs
+	v.CharVals = t.CharVals
+
+	// Copy the globals, and keep the installer's hooks.
 	v.GlobalMap = maps.Clone(t.GlobalMap)
 	v.GlobalNames = append([]Atom(nil), t.GlobalNames...)
 	v.Globals = append([]Value(nil), t.Globals...)
