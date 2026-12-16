@@ -33,6 +33,12 @@ type parser struct {
 	privates    []privateScope
 	inAmbient   int
 	depth       uint32
+	// decoratorAt is the first decorator's offset in JavaScript, which
+	// psychoscript refuses only once the whole program parses.
+	decoratorAt *uint32
+	// decoratorLHS marks the next left-hand side read as a decorator's,
+	// which takes no computed member.
+	decoratorLHS bool
 	// prevEnd is the end of the last token consumed.
 	prevEnd uint32
 	err     *CompileError
@@ -263,14 +269,17 @@ func (p *parser) parseStmt() Stmt {
 	labelFunc := p.labelFunc
 	p.labelFunc = true
 
-	// Reject decorators immediately: JS mode reports unexpected '@', TS mode reports unsupported syntax.
+	// Read decorators before a class or export in JS mode, refused once the
+	// program parses; TS mode reports them as unsupported syntax at once.
 	if p.cur.kind == tokAt {
-		if !p.typescript {
-			p.fail("Unexpected character '@'", p.cur.start)
-		} else {
+		if p.typescript {
 			p.failUnsupported("SyntaxError: Decorators are not supported.", p.cur.start)
+			return nil
 		}
-		return nil
+		if !p.parseDecorators() || (p.cur.kind != tokClass && p.cur.kind != tokExport) {
+			p.fail("Unexpected token", p.cur.start)
+			return nil
+		}
 	}
 
 	// Handle TypeScript-specific statement forms when enabled.
@@ -1125,11 +1134,16 @@ func (p *parser) parseParamList(isCtor bool) []FuncParam {
 	p.expect(tokLParen)
 	var params []FuncParam
 	for p.cur.kind != tokRParen && p.cur.kind != tokEOF && p.err == nil {
-		pStart := p.cur.start
+		// oxc refuses a parameter decorator in JavaScript as it reads it.
 		if p.cur.kind == tokAt {
-			p.failUnsupported("SyntaxError: Decorators are not supported.", p.cur.start)
+			if p.typescript {
+				p.failUnsupported("SyntaxError: Decorators are not supported.", p.cur.start)
+			} else {
+				p.fail("Decorators are not valid here", p.cur.start)
+			}
 			return nil
 		}
+		pStart := p.cur.start
 		// Reject TypeScript parameter properties unless inside an ambient declaration.
 		if p.typescript && p.isParamModifier() {
 			if p.inAmbient == 0 {
@@ -1277,7 +1291,7 @@ func (p *parser) parseClassBody() ([]ClassMember, uint32) {
 			p.next()
 			continue
 		}
-		if p.cur.kind == tokAt {
+		if p.cur.kind == tokAt && (p.typescript || !p.parseDecorators()) {
 			p.failUnsupported("SyntaxError: Decorators are not supported.", p.cur.start)
 			return nil, 0
 		}
@@ -2565,8 +2579,33 @@ func (p *parser) parseUpdateExpr() Expr {
 	return expr
 }
 
+// parseDecorators reads JavaScript decorators as oxc does, each `@` and a
+// left-hand side without a computed member, and records the first offset
+// for compileAs to refuse after the parse. It reports whether the parse
+// may go on.
+func (p *parser) parseDecorators() bool {
+	for p.cur.kind == tokAt && p.err == nil {
+		if p.decoratorAt == nil {
+			at := p.cur.start
+			p.decoratorAt = &at
+		}
+		p.next()
+		p.decoratorLHS = true
+		e := p.parseLeftHandSideExpr()
+		p.decoratorLHS = false
+		if _, chain := e.(*ChainExpr); chain {
+			p.fail("Expression must be enclosed in parentheses to be used as a decorator", e.Span().Start)
+		}
+	}
+	return p.err == nil
+}
+
 func (p *parser) parseLeftHandSideExpr() Expr {
 	// Parse new expressions, primary expressions, member accesses, calls, optional chains, and tagged templates.
+	noIndex := p.decoratorLHS
+	p.decoratorLHS = false
+
+	// Read the head, then its member, call and template continuations.
 	var expr Expr
 	if p.cur.kind == tokNew {
 		expr = p.parseNewExpr()
@@ -2578,6 +2617,9 @@ func (p *parser) parseLeftHandSideExpr() Expr {
 	}
 	hasOpt := false
 	for p.err == nil {
+		if noIndex && p.cur.kind == tokLBracket {
+			break
+		}
 		switch p.cur.kind {
 		case tokDot:
 			p.next()
@@ -2821,6 +2863,13 @@ func (p *parser) parsePrimaryExpr() Expr {
 	case tokFunction:
 		return p.parseFuncExpr(false)
 	case tokClass:
+		return p.parseClassExpr()
+	case tokAt:
+		// Only a class expression may follow decorators.
+		if p.typescript || !p.parseDecorators() || p.cur.kind != tokClass {
+			p.fail("Unexpected token", p.cur.start)
+			return nil
+		}
 		return p.parseClassExpr()
 	case tokImport:
 		return p.parseImportCall()

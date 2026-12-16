@@ -59,6 +59,11 @@ func compileAs(source string, typescript bool, atoms *Strings, internal, syncMod
 		return nil, p.awaitBindingFirst(err)
 	}
 
+	// Refuse decorators, which psychoscript reads but does not run.
+	if p.decoratorAt != nil {
+		return nil, parseErrorAt("Unexpected character '@'", *p.decoratorAt)
+	}
+
 	// Refuse a program nested past psychoscript's limit before any later check.
 	if err := checkDepth(ast); err != nil {
 		return nil, err

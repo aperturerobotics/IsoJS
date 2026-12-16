@@ -1,0 +1,1 @@
+!! syntax 2:9 SyntaxError: Unexpected token ')'. Code must be plain JavaScript written as a program body.\n    at <program>:2:9\n\n  1 | class A { @d m() {} }\n> 2 | let b = )\n    |         ^

@@ -1,0 +1,1 @@
+!! syntax 1:2 SyntaxError: Expression must be enclosed in parentheses to be used as a decorator. Code must be plain JavaScript written as a program body.\n    at <program>:1:2\n\n> 1 | @a?.b class A {}\n    |  ^

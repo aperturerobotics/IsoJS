@@ -1,0 +1,1 @@
+!! syntax 1:10 SyntaxError: Decorators are not supported.\n    at <program>:1:10\n\n> 1 | let a = (@d class {})\n    |          ^

@@ -1,0 +1,1 @@
+!! syntax 1:16 SyntaxError: Decorators are not supported.\n    at <program>:1:16\n\n> 1 | function f() { @d class A {} }\n    |                ^

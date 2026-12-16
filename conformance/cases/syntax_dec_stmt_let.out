@@ -1,0 +1,1 @@
+!! syntax 1:4 SyntaxError: Unexpected identifier 'let'. Code must be plain JavaScript written as a program body.\n    at <program>:1:4\n\n> 1 | @d let a = 1\n    |    ^
