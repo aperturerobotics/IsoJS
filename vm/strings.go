@@ -154,6 +154,11 @@ type Strings struct {
 	// textBlock is the byte block short concatenations carve their text
 	// from; see shortText.
 	textBlock []byte
+	// lastUnits holds the decoded units of string lastUnitsID, the last
+	// text that is not ASCII unitAt read, so a loop over one such string
+	// decodes it once. The units are never written after decoding.
+	lastUnits   []uint16
+	lastUnitsID StrID
 }
 
 const (
@@ -298,6 +303,46 @@ func (st *Strings) push(e StrEntry) StrID {
 
 // Len returns the number of string buffers, including released ones.
 func (st *Strings) Len() int { return st.bufs.Len() }
+
+// unitInfo returns id's UTF-16 length and whether its text is all ASCII,
+// in which case unit i is byte i. The first call measures the text, one
+// pass, and caches the answer in the entry, so a loop reading a string's
+// length or units pays that pass once instead of per read.
+func (st *Strings) unitInfo(id StrID) (n int, ascii bool) {
+	// Out-of-range ids read as empty, like Get.
+	if int(id) >= st.bufs.Len() {
+		return 0, true
+	}
+	e := st.bufs.At(int(id))
+	if e.units != 0 {
+		return int(e.units - 1), e.ascii
+	}
+
+	// Every non-ASCII unit takes at least two bytes, so equal counts mean
+	// ASCII.
+	s := st.Get(id)
+	n = UnitLen(s)
+	e.units, e.ascii = uint32(n)+1, n == len(s)
+	return n, e.ascii
+}
+
+// unitAt returns unit i of id's text. ASCII text reads the byte; other
+// text decodes once into lastUnits, which the next read of it reuses.
+func (st *Strings) unitAt(id StrID, i int) (uint16, bool) {
+	n, ascii := st.unitInfo(id)
+	switch {
+	case i < 0 || i >= n:
+		return 0, false
+	case ascii:
+		return uint16(st.Get(id)[i]), true
+	}
+
+	// Decode other text once while reads stay on it.
+	if st.lastUnits == nil || st.lastUnitsID != id {
+		st.lastUnits, st.lastUnitsID = UnitsOf(st.Get(id)), id
+	}
+	return st.lastUnits[i], true
+}
 
 // ConcatPair concatenates two StrIDs in O(1) time using an immutable cons-string rope
 // for strings larger than 32 bytes, flattening lazily on first Get.

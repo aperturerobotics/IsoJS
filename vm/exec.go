@@ -2683,6 +2683,7 @@ func (v *Vm) primitiveWriteError(val Value, key Atom) Value {
 // isStringData reports whether key names string val's length or one of its
 // code units.
 func (v *Vm) isStringData(val Value, key Atom) bool {
+	// Only a string's length and index keys below its unit count are data.
 	if val.Kind != KindStr || IsSymbolAtom(key) {
 		return false
 	}
@@ -2690,7 +2691,8 @@ func (v *Vm) isStringData(val Value, key Atom) bool {
 		return true
 	}
 	idx, ok := arrayIndex(v.Atoms.Text(key))
-	return ok && idx < UnitLen(v.Atoms.Get(val.Str))
+	n, _ := v.Atoms.unitInfo(val.Str)
+	return ok && idx < n
 }
 
 // execGetPrimitive pushes property key of primitive val: a string's length,
@@ -2698,7 +2700,8 @@ func (v *Vm) isStringData(val Value, key Atom) bool {
 func (v *Vm) execGetPrimitive(val Value, key Atom) execStatus {
 	// A string's length is its UTF-16 unit count.
 	if val.Kind == KindStr && key == v.Names.Length {
-		v.push(NumValue(float64(UnitLen(v.Atoms.Get(val.Str)))))
+		n, _ := v.Atoms.unitInfo(val.Str)
+		v.push(NumValue(float64(n)))
 		return execContinue
 	}
 	proto := v.ProtoOf(val)
@@ -2751,7 +2754,6 @@ func (v *Vm) execGetElem(objVal, key Value) execStatus {
 	}
 	if objVal.Kind == KindStr {
 		// A string reads its length or a code unit by numeric or canonical index key.
-		units := UnitsOf(v.Atoms.Get(objVal.Str))
 		idx, ok := FastIndex(key.Num)
 		if !ok || key.Kind != KindNum {
 			a, thrown := v.propKey(key)
@@ -2762,8 +2764,8 @@ func (v *Vm) execGetElem(objVal, key Value) execStatus {
 				return v.execGetPrimitive(objVal, a)
 			}
 		}
-		if idx < len(units) {
-			v.push(v.CharStr(units[idx]))
+		if u, ok := v.Atoms.unitAt(objVal.Str, idx); ok {
+			v.push(v.CharStr(u))
 		} else {
 			v.push(UndefValue())
 		}
