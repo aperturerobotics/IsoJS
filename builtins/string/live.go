@@ -908,6 +908,18 @@ func lReplace(all bool) strBody {
 				return jsvm.UndefVal(), err
 			}
 		}
+
+		// An ASCII subject and template splice as bytes.
+		if !callable && isASCII(s) && isASCII(template) {
+			switch out, res := replaceText(s, pat, template, all, DefaultMaxStringLength); res {
+			case replaceNone:
+				return lstr(v, s), nil
+			case replaceTooLong:
+				return jsvm.UndefVal(), v.ThrowRangeError(fmt.Sprintf("String.%s result is too long.", name))
+			default:
+				return v.StrVal(out), nil
+			}
+		}
 		subject, needle := units(s), units(pat)
 		positions := matchPositions(subject, needle, all)
 		if callable {

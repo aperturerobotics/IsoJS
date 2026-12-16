@@ -3,6 +3,7 @@ package strbuiltin
 import (
 	"math"
 	"slices"
+	"strings"
 )
 
 // ---------- shared plumbing ----------
@@ -108,6 +109,82 @@ func expandReplacement(out, template, matched []uint16, pos int, subject []uint1
 			out = append(out, subject[:pos]...)
 		case '\'':
 			out = append(out, subject[pos+len(matched):]...)
+		default:
+			out = append(out, c)
+			continue
+		}
+		i++
+	}
+	return out
+}
+
+// replaceResult is how replaceText ended.
+type replaceResult uint8
+
+const (
+	// replaceDone means the result holds the spliced text.
+	replaceDone replaceResult = iota
+	// replaceNone means pat did not match, so s is the result.
+	replaceNone
+	// replaceTooLong means the result passed limit while it was built.
+	replaceTooLong
+)
+
+// replaceText splices template into the ASCII subject s at pat's first
+// match, or every match when all is set. With s and template ASCII, a code
+// unit offset is a byte offset and no surrogate pairs across a join, so the
+// texts splice as bytes; a pattern with any non-ASCII text never matches. An
+// empty pattern matches at the start, or (for all) at every offset
+// including the end. Building stops once the result passes limit units
+// after a template.
+func replaceText(s, pat, template string, all bool, limit int) (string, replaceResult) {
+	// Find the first match; with none, s is the result.
+	pos := strings.Index(s, pat)
+	if pos < 0 {
+		return "", replaceNone
+	}
+
+	// Copy each gap and expanded template, resuming after each match; an
+	// empty pattern resumes one byte on.
+	out := make([]byte, 0, len(s)+len(template))
+	last := 0
+	for pos >= 0 {
+		out = append(out, s[last:pos]...)
+		if out = expandText(out, template, s, pos, len(pat)); len(out) > limit {
+			return "", replaceTooLong
+		}
+		last = pos + len(pat)
+		next := last + max(0, 1-len(pat))
+		if !all || next > len(s) {
+			break
+		}
+		if pos = strings.Index(s[next:], pat); pos >= 0 {
+			pos += next
+		}
+	}
+
+	// As the unit path, the cap applies after each template, not the tail.
+	return string(append(out, s[last:]...)), replaceDone
+}
+
+// expandText is expandReplacement over ASCII text: template appended to out
+// with $$, $& (the n bytes at pos), $` and $' replaced.
+func expandText(out []byte, template, subject string, pos, n int) []byte {
+	for i := 0; i < len(template); i++ {
+		c := template[i]
+		if c != '$' || i+1 >= len(template) {
+			out = append(out, c)
+			continue
+		}
+		switch template[i+1] {
+		case '$':
+			out = append(out, '$')
+		case '&':
+			out = append(out, subject[pos:pos+n]...)
+		case '`':
+			out = append(out, subject[:pos]...)
+		case '\'':
+			out = append(out, subject[pos+n:]...)
 		default:
 			out = append(out, c)
 			continue
