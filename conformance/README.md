@@ -101,20 +101,24 @@ With psychoscript 0.9.0 the check lists 858 names and prints none. The check
 only shows each name appears in some case; for the tables above, the named
 cases also record the behavior of every entry.
 
-Line coverage is the stronger check: build the reference runner with
-`RUSTFLAGS='-C instrument-coverage'`, run it over every case and bench, merge
-the profiles with `llvm-profdata merge`, and list the crate's lines that
-`llvm-cov export` reports as never run. A probe program is kept as a case only
-when it runs lines no case ran before, and only after IsoJS matches it.
-`option_name_paths`, `name_tables_by_entry`, `captured_pattern_params`,
-`conversion_paths`, `member_target_order`, `const_fold_paths`,
-`await_top_level_names`, `iterator_method_getters`, `conversion_getters` and
-the `syntax_regex_*` and `syntax_await_binding_*` cases came from that list.
-The `date_clock_*` cases cover the clock and zone paths, including the zone
-names psychoscript gives UTC and GMT. The `modules_fs_*` cases cover the
-`fs/promises` alias.
+Line coverage is the stronger check. `conformance/coverage/coverage.sh`
+builds the reference runner with LLVM coverage instrumentation, runs it over
+every case and bench, merges the profiles and exports `.tmp/psy.lcov`. Then
+`conformance/coverage/ledger.py` writes `conformance/coverage/ledger.txt`,
+which lists every crate line no case runs under one class. A probe program
+is kept as a case only when it runs lines no case ran before, and only after
+IsoJS matches it. `option_name_paths`, `name_tables_by_entry`,
+`captured_pattern_params`, `conversion_paths`, `member_target_order`,
+`const_fold_paths`, `await_top_level_names`, `iterator_method_getters`,
+`conversion_getters`, the `cov_*`, `iter_proto_*`, `json_parse_*`,
+`syntax_regex_*`, `syntax_await_binding_*`, `syntax_await_lex_*` and
+`syntax_await_hash_*` cases came from that list. Two of those probes found
+divergences that are now fixed: the 16 MiB string limit and the U+FFFD
+encoding of lone surrogates in `TextEncoder`. The `date_clock_*` cases cover
+the clock and zone paths, including the zone names psychoscript gives UTC
+and GMT. The `modules_fs_*` cases cover the `fs/promises` alias.
 
-With psychoscript 0.9.0 the cases leave 18560 of the crate's 60898 lines
+With psychoscript 0.9.0 the cases leave 17978 of the crate's 60898 lines
 unrun, down from 21619 when the line check was first run. 12272 of those are
 in files that serve the host API rather than programs, and a program cannot
 run them:
@@ -129,29 +133,47 @@ run them:
   and the embedding API, which the runner reaches only through `console` and
   its module resolver.
 
-The other 6288 lines are in files programs do run (86% of those 44134 lines
-ran). Lines in these groups are unreachable from a program:
+The other 5706 lines are in files programs do run (87% of those 44134 lines
+ran). The ledger shows these classes unreachable from a program:
+
+- `dead:host-only` (876 lines): functions whose every caller is in a host
+  file or is itself host-only, such as `vm.rs`'s `load_module`,
+  `append_rebased_module`, `park_split`, `park_frames` and `restore_split`,
+  `object.rs`'s `clone_boot_with`, `restore`, `freeze_boot`, `heap_bytes` and
+  `sweep_weak`, `shape.rs`'s `sweep_dead` and `strings.rs`'s `restore`.
+- `dead:no-caller` (138): functions nothing in the crate calls, such as
+  trait impls and entry points only a host calls.
+- `branch:unreachable` (52): `unreachable!`, `debug_assert` and arms behind
+  a receiver check the caller already made.
+- `branch:host-token` (35): arms for `Value::Token` and namespaces, which
+  only host values create.
+
+The remaining 4605 lines have not been shown unreachable. They fall into
+these groups:
 
 - TypeScript erasure in `compiler.rs` (`visit_ts_*`, `is_erased_*`,
   `unwrap_ts_expr` and the TypeScript arms of `eval_const_expr_rec`). The
   runner compiles JavaScript only.
-- Parenthesized expression arms. psychoscript parses with parentheses dropped.
+- Parenthesized expression arms. psychoscript parses with parentheses
+  dropped.
 - Internal names: `$Call` and `$ArraySet` in the compiler's `call`, which
   only psychoscript's own builtin sources use.
 - The export arms of `compiler.rs`'s `stmt`. A program is a script body, so
   an export fails earlier with "Exports aren't available", which
   `syntax_export_*` cases cover.
-- Fuel, budget and suspension paths, which only a host that limits or
-  suspends a run reaches.
-- Defensive arms: `unreachable!`, `Value::Token`, the `InvalidData` arm of
-  `helper_throw`, and checks behind invariants the compiler already enforces.
+- Fuel, budget and suspension paths (`branch:limit`, 85, and
+  `branch:resume`, 65), which only a host that limits or suspends a run
+  reaches. The `InvalidData` arm of `helper_throw` belongs here too.
 - `convert.rs`'s `to_data` and `from_data`, which convert values across the
-  host boundary.
+  host boundary, and `ops.rs`'s `host_item_*`.
+- Fast paths and stepping variants (most of `branch:other`, 2284,
+  `branch:default-arm`, 159, `branch-closure`, 316, `dead:run-caller`, 553,
+  `dead:dead-callers`, 803, and `dead:unnamed`, 340). Their results match
+  the slow paths the cases already run. For example, the fused counting loop
+  `FOR_LOOP_INC` runs only when the compiler proves the index and limit are
+  numbers.
 
-The rest are fast paths and stepping variants. Their results match the slow
-paths the cases already run. For example, the fused counting loop
-`FOR_LOOP_INC` runs only when the compiler proves the index and limit are
-numbers. The suite reaches each such behavior through some path, but it does
-not run every one of these lines, and they have not been shown unreachable.
-Rerun the check after a psychoscript upgrade, and when IsoJS adds a fast
-path.
+The ledger finds callers by name, not by type, so a dead function counts as
+reachable when any function of the same name is called. Its classes
+therefore err toward the residual. Rerun `coverage.sh` after a psychoscript
+upgrade, and when IsoJS adds a fast path, and review the ledger's diff.
