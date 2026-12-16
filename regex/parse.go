@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // parse.go ports regress 0.12.0's parser (parse.rs) line for line, so a
@@ -1434,7 +1435,7 @@ func (p *parser) tryConsumeGroupName() (string, bool) {
 	// Read an identifier start, then identifier parts up to the '>'.
 	var name strings.Builder
 	c, ok := read()
-	if !ok || !(idStart.contains(c) || c == '$' || c == '_') {
+	if !ok || !(idStart().contains(c) || c == '$' || c == '_') {
 		return fail()
 	}
 	name.WriteRune(rune(c))
@@ -1446,17 +1447,22 @@ func (p *parser) tryConsumeGroupName() (string, bool) {
 		if c == '>' {
 			return name.String(), true
 		}
-		if !(idContinue.contains(c) || c == '$' || c == '_' || c == 0x200C || c == 0x200D) {
+		if !(idContinue().contains(c) || c == '$' || c == '_' || c == 0x200C || c == 0x200D) {
 			return fail()
 		}
 		name.WriteRune(rune(c))
 	}
 }
 
-// Identifier code point sets for group names.
+// Identifier code point sets for group names, built on the first group name
+// rather than at package init, which every program importing the engine
+// would pay for (0.3 ms and 150 kB) whether or not it names a group.
 var (
-	idStart       = stdIDStart()
-	idContinue, _ = stdBinary("ID_Continue")
+	idStart    = sync.OnceValue(stdIDStart)
+	idContinue = sync.OnceValue(func() cpSet {
+		s, _ := stdBinary("ID_Continue")
+		return s
+	})
 )
 
 // parseCaptureGroups prescans the pattern for its capture count and named
