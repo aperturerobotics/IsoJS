@@ -448,6 +448,8 @@ func fixtureValue(name string) hostfunc.HostValue {
 			prop("g", fnValue(echoFn().Named("custom").Length(2).Properties(prop("k", n(1)), prop("inner", arr(s("x")))))),
 			prop("", fnValue(echoFn())),
 		)
+	case "durable":
+		return hostfunc.HostValue{Kind: hostfunc.HostKindDurable, DurableVal: fixtureDurable()}
 	case "marker":
 		return hostfunc.HostValue{Kind: hostfunc.HostFunctionMarker}
 	case "nested-marker":

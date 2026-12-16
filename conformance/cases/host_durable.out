@@ -7,3 +7,7 @@ TypeError Argument 1 to host.durable contains a symbol, which cannot be passed t
 ["waited","1 args",{"x":[1,2]}]
 function ["echo","later","thenable","gone","durable"]
 durable,later
+function value durable
+TypeError Argument 1 to host.takes contains a function, which cannot be passed to the host.
+Function("")
+["waited","1 args","x"]

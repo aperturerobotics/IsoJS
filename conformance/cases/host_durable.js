@@ -23,4 +23,13 @@ console.log(p instanceof Promise);
   const b = host.later('second').then(() => order.push('later'));
   await Promise.all([a, b]);
   console.log(order.join(','));
+  const made = host.value('durable');
+  console.log(typeof made, made.name, made.kind);
+  try {
+    console.log(host.takes(made));
+  } catch (e) {
+    console.log(e.constructor.name, e.message);
+  }
+  console.log(host.takes(host.value('functions').f));
+  console.log(JSON.stringify(await made('x')));
 })();

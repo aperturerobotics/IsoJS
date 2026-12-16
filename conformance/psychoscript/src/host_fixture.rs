@@ -278,6 +278,7 @@ fn value(name: &str) -> HostValue {
                 HostValue::Function(echo_fn()),
             ),
         ]),
+        "durable" => HostValue::Durable(durable()),
         "marker" => HostValue::FunctionMarker,
         "nested-marker" => HostValue::object([("a", HostValue::array([n(1.0), HostValue::FunctionMarker]))]),
         "namespace" => HostValue::Namespace(Namespace::new(|_| Ok(Vec::new()), |_| Failure::missing("none"))),

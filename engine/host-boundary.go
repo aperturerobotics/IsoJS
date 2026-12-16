@@ -828,7 +828,13 @@ func leafFromHost(b *HostBoundary, h *hostfunc.HostValue, label string, depth in
 		if h.DurableVal == nil {
 			return vm.UndefValue(), nil
 		}
-		return functionFromHost(b, h.DurableVal.AsAsync(), label, depth, l)
+		// As in psychoscript, only a plain host function passes back to a
+		// function that takes functions; a durable is refused there.
+		fn, err := functionFromHost(b, h.DurableVal.AsAsync(), label, depth, l)
+		if err == nil {
+			delete(b.hosted, fn.Obj)
+		}
+		return fn, err
 	case hostfunc.HostFunctionMarker:
 		return vm.UndefValue(), &thrown{v.TypeError(label + " produced a function marker, which the program cannot hold.")}
 	case hostfunc.HostKindNamespace:
