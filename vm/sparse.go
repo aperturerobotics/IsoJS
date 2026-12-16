@@ -131,7 +131,7 @@ func (v *Vm) Densify(id Id) error {
 // property, or the prototypes' data element, or undefined.
 func (v *Vm) farElement(id Id, idx int) Value {
 	// An index no string names is no property's key.
-	key, ok := v.Atoms.Lookup(strconv.Itoa(idx))
+	key, ok := v.Atoms.LookupIndex(idx)
 	if !ok {
 		return UndefValue()
 	}
@@ -171,7 +171,7 @@ func (v *Vm) OwnFarElement(id Id, idx int) (Value, bool) {
 	if obj.Flags&FlagSparse == 0 || idx < len(obj.Items) {
 		return Value{}, false
 	}
-	key, ok := v.Atoms.Lookup(strconv.Itoa(idx))
+	key, ok := v.Atoms.LookupIndex(idx)
 	if !ok {
 		return Value{}, false
 	}

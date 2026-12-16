@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"strconv"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -160,6 +161,16 @@ func (st *Strings) Intern(s string) Atom {
 // nothing.
 func (st *Strings) Lookup(s string) (Atom, bool) {
 	a, ok := st.Interned[pairMarks(s)]
+	return a, ok
+}
+
+// LookupIndex returns the Atom for the decimal text of idx, which must not
+// be negative, when it is already interned. It formats into a stack buffer
+// and indexes the map with the bytes, which allocates nothing; decimal
+// digits never need pairMarks.
+func (st *Strings) LookupIndex(idx int) (Atom, bool) {
+	var buf [20]byte
+	a, ok := st.Interned[string(strconv.AppendUint(buf[:0], uint64(idx), 10))]
 	return a, ok
 }
 
