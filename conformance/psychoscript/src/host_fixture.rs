@@ -2,15 +2,16 @@
 //! They cover the host boundary, which a program reaches only through host functions: values crossing to the host
 //! (`echo`, `show`, `bump`), values crossing back (`echo`, `value`), what a host function throws (`fail`), and
 //! asynchronous calls (`later`, `laterFail`, `pending`), streaming responses (`respond`), sync-thenable results
-//! (`thenable`), host functions passed back (`takes`) and tagged template raw strings (`tag`, `laterTag`). The IsoJS
-//! runner implements the same functions (`conformance/host-fixture.go`); each must give exactly what this one does.
+//! (`thenable`), host functions passed back (`takes`), tagged template raw strings (`tag`, `laterTag`), a namespace
+//! (`ns`) and a durable function (`durable`). The IsoJS runner implements the same functions
+//! (`conformance/host-fixture.go`); each must give exactly what this one does.
 
 use std::collections::VecDeque;
 use std::task::{Context, Poll};
 
 use psychoscript::{
-    Failure, HostError, HostFunction, HostString, HostValue, HttpBody, Namespace, Resolved, Returned, StreamingResponse,
-    TypedArray, TypedKind,
+    Data, DurableCall, DurableFunction, Failure, HostError, HostFunction, HostString, HostValue, HttpBody, Namespace,
+    Resolved, Returned, StreamingResponse, TypedArray, TypedKind,
 };
 
 /// enabled reports whether a case asks for the fixture on one of its leading comment lines.
@@ -91,7 +92,36 @@ pub fn global() -> HostValue {
             })),
         ),
         ("ns", HostValue::Namespace(namespace())),
+        ("durable", HostValue::Durable(durable())),
     ])
+}
+
+/// durable is `host.durable`: its start fails when the first argument is "fail" and otherwise keeps how many
+/// arguments it had; its wait gives "waited", that count and the arguments. It has a `kind` property.
+fn durable() -> DurableFunction {
+    DurableFunction::new(
+        |args: Vec<HostValue>, _| {
+            let fail = matches!(args.first(), Some(HostValue::String(s)) if s.to_string_lossy() == "fail");
+            let n = args.len();
+            async move {
+                if fail {
+                    return Err(HostValue::from("start failed"));
+                }
+                Ok(Data::String(format!("{n} args").into()))
+            }
+        },
+        |data: Data, call: DurableCall| {
+            let kept = match data {
+                Data::String(s) => HostValue::String(s),
+                _ => HostValue::Null,
+            };
+            let mut out = vec![Some(HostValue::from("waited")), Some(kept)];
+            out.extend(call.args.iter().cloned().map(Some));
+            async move { Ok(HostValue::Array(out)) }
+        },
+        |_, _| async {},
+    )
+    .properties([("kind", HostValue::from("durable"))])
 }
 
 /// namespace is `host.ns`: a lazy namespace whose `tools` lists and resolves functions, whose `bad` fails to list,
@@ -101,7 +131,7 @@ fn namespace() -> Namespace {
     Namespace::new(
         move |path| match joined(path).as_str() {
             "" => Ok(vec!["tools".into(), "bad".into(), "then".into()]),
-            "tools" => Ok(vec!["echo".into(), "later".into(), "thenable".into(), "gone".into()]),
+            "tools" => Ok(vec!["echo".into(), "later".into(), "thenable".into(), "gone".into(), "durable".into()]),
             "bad" => Err(HostValue::Failure(Failure::new("Denied", "no listing").suggestions(["tools"]))),
             "then" => Err(HostValue::from("thrown text")),
             _ => Ok(Vec::new()),
@@ -113,6 +143,7 @@ fn namespace() -> Namespace {
                 Ok(HostValue::Array(args.into_iter().map(Some).collect()))
             })
             .into(),
+            "tools.durable" => durable().into(),
             "tools.thenable" => {
                 HostFunction::new(|args: Vec<HostValue>, _: &_| args.into_iter().next().unwrap_or_default())
                     .thenable()

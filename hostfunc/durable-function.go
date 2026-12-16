@@ -1,5 +1,7 @@
 package hostfunc
 
+import "context"
+
 // DurableFunction represents a host function whose work persists across suspend and resume.
 type DurableFunction struct {
 	// Start starts the durable work.
@@ -39,4 +41,25 @@ func (d *DurableFunction) GetProperties() []HostProperty {
 // String implements fmt.Stringer.
 func (d *DurableFunction) String() string {
 	return "[DurableFunction]"
+}
+
+// AsAsync is d as an asynchronous host function, for a run that is not
+// suspended across the call, as psychoscript 0.9.0 runs a durable call: start
+// the work, then wait for it, and a start that fails rejects the call. When
+// ctx ends while the work is started, d cancels it. The function has d's
+// properties, is named by where it is, and has length 0.
+func (d *DurableFunction) AsAsync() *HostFunction {
+	return NewAsyncHostFunction(func(ctx context.Context, args []HostValue, call *Call) HostResult {
+		// Start the work, then wait for it; cancel it if the run ended.
+		data, failed := d.Start(ctx, args, call)
+		if failed != nil {
+			return ErrResult(*failed)
+		}
+		dc := DurableCall{Call: call, Args: args}
+		r := d.Wait(ctx, data, dc)
+		if ctx.Err() != nil && d.Cancel != nil {
+			d.Cancel(context.WithoutCancel(ctx), data, dc)
+		}
+		return r
+	}).Properties(d.properties...)
 }

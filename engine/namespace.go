@@ -68,24 +68,25 @@ func asciiIdent(s string) bool {
 // callNamespace calls the function at reference id's path with args: a
 // path the host has nothing at throws its failure at the call.
 func callNamespace(b *HostBoundary, id vm.Id, args []vm.Value) vm.Res {
-	// Resolve the path, then call what it names.
+	// Resolve the path: a durable function runs as an async one.
 	v := b.v
 	ns, path, label := nsPath(b, id)
 	if ns == nil {
 		return vm.ErrRes(v.TypeError(label + " is not a function."))
 	}
 	r := ns.Resolve(path)
-	switch r.Kind {
-	case hostfunc.ResolvedFunction:
-		if r.Function != nil {
-			out, err := callHost(b, r.Function, label, args)
-			if err != nil {
-				return vm.ErrRes(v.ErrorValue(err))
-			}
-			return vm.Ok(out)
+	f := r.Function
+	if r.Kind == hostfunc.ResolvedDurable && r.Durable != nil {
+		f = r.Durable.AsAsync()
+	}
+
+	// Call what the path names, or throw the host's failure at the call.
+	if r.Kind != hostfunc.ResolvedMissing && f != nil {
+		out, err := callHost(b, f, label, args)
+		if err != nil {
+			return vm.ErrRes(v.ErrorValue(err))
 		}
-	case hostfunc.ResolvedDurable:
-		return vm.ErrRes(v.TypeError(label + " is a durable function, which IsoJS does not run yet."))
+		return vm.Ok(out)
 	}
 	e := failureValue(v, r.Missing)
 	v.LocateAt(e)

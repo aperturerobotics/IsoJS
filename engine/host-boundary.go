@@ -824,6 +824,11 @@ func leafFromHost(b *HostBoundary, h *hostfunc.HostValue, label string, depth in
 		return v.StrVal(runText(h.StrVal)), nil
 	case hostfunc.HostKindFunction:
 		return functionFromHost(b, h.FuncVal, label, depth, l)
+	case hostfunc.HostKindDurable:
+		if h.DurableVal == nil {
+			return vm.UndefValue(), nil
+		}
+		return functionFromHost(b, h.DurableVal.AsAsync(), label, depth, l)
 	case hostfunc.HostFunctionMarker:
 		return vm.UndefValue(), &thrown{v.TypeError(label + " produced a function marker, which the program cannot hold.")}
 	case hostfunc.HostKindNamespace:

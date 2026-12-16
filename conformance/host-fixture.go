@@ -109,7 +109,28 @@ func hostFixture() hostfunc.HostValue {
 			return hostfunc.OkResult(tagged(args, call))
 		}))),
 		prop("ns", hostfunc.HostValue{Kind: hostfunc.HostKindNamespace, NamespaceVal: fixtureNamespace()}),
+		prop("durable", hostfunc.HostValue{Kind: hostfunc.HostKindDurable, DurableVal: fixtureDurable()}),
 	)
+}
+
+// fixtureDurable is host.durable: its start fails when the first argument
+// is "fail" and otherwise keeps how many arguments it had; its wait gives
+// "waited", that count and the arguments. It has a kind property.
+func fixtureDurable() *hostfunc.DurableFunction {
+	start := func(_ context.Context, args []hostfunc.HostValue, _ *hostfunc.Call) (any, *hostfunc.HostValue) {
+		if len(args) != 0 && args[0].Kind == hostfunc.HostKindString && args[0].StrVal.ToStringLossy() == "fail" {
+			e := hostfunc.StringValue("start failed")
+			return nil, &e
+		}
+		return strconv.Itoa(len(args)) + " args", nil
+	}
+	wait := func(_ context.Context, data any, call hostfunc.DurableCall) hostfunc.HostResult {
+		kept, _ := data.(string)
+		out := append([]hostfunc.HostValue{hostfunc.StringValue("waited"), hostfunc.StringValue(kept)}, call.Args...)
+		return hostfunc.OkResult(arrayOf(out))
+	}
+	cancel := func(context.Context, any, hostfunc.DurableCall) {}
+	return hostfunc.NewDurableFunction(start, wait, cancel).Properties(prop("kind", hostfunc.StringValue("durable")))
 }
 
 // fixtureNamespace is host.ns: a lazy namespace whose tools lists and
@@ -138,7 +159,7 @@ func fixtureNamespace() *hostfunc.Namespace {
 		case "":
 			return names("tools", "bad", "then"), nil
 		case "tools":
-			return names("echo", "later", "thenable", "gone"), nil
+			return names("echo", "later", "thenable", "gone", "durable"), nil
 		case "bad":
 			e := hostfunc.HostValue{Kind: hostfunc.HostKindFailure, FailureVal: hostfunc.NewFailure("Denied", "no listing").WithSuggestions("tools")}
 			return nil, &e
@@ -157,6 +178,8 @@ func fixtureNamespace() *hostfunc.Namespace {
 			return fn(echoFn())
 		case "then":
 			return fn(echoFn().Named("then"))
+		case "tools.durable":
+			return hostfunc.Resolved{Kind: hostfunc.ResolvedDurable, Durable: fixtureDurable()}
 		case "tools.later":
 			return fn(hostfunc.NewAsyncHostFunction(func(_ context.Context, args []hostfunc.HostValue, _ *hostfunc.Call) hostfunc.HostResult {
 				return hostfunc.OkResult(arrayOf(args))

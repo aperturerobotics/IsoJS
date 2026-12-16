@@ -42,11 +42,12 @@ A case may set up its run with leading comment lines, read by both runners:
   keys must be sorted, since IsoJS defines them in sorted order.
 - `// host: fixture` defines the `host` global: the host fixture's functions
   (`echo`, `show`, `value`, `fail`, `bump`, `later`, `laterFail`, `pending`,
-  `respond`, `thenable`, `takes`, `tag`, `laterTag`) and the `ns`
-  namespace, which cover values crossing to the host and back, what a host
-  function throws, the bytes a call lends, asynchronous calls, a streaming
-  `Response` whose body arrives in chunks, sync-thenable results, functions
-  passed back to the host, a tag's raw strings, and namespace paths.
+  `respond`, `thenable`, `takes`, `tag`, `laterTag`, `durable`) and the
+  `ns` namespace, which cover values crossing to the host and back, what a
+  host function throws, the bytes a call lends, asynchronous calls, a
+  streaming `Response` whose body arrives in chunks, sync-thenable results,
+  functions passed back to the host, a tag's raw strings, namespace paths,
+  and durable functions run without a suspend.
   `psychoscript/src/host_fixture.rs` and `host-fixture.go` must give the same
   values. The `host_*` cases use it.
 
