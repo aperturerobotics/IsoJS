@@ -28,7 +28,7 @@ func Install(v *jsvm.Vm) {
 	v.Method(ctor.Obj, "UTC", maxDateCtorArgs, liveDateUTC)
 
 	// Conversions and formatting, in psychoscript's definition order.
-	for _, m := range []struct {
+	conversions := []struct {
 		name   string
 		length int
 		fn     jsvm.HostFn
@@ -45,7 +45,12 @@ func Install(v *jsvm.Vm) {
 		{"toLocaleString", 0, liveLocale("toLocaleString", datelocale.KindDateTime)},
 		{"toLocaleDateString", 0, liveLocale("toLocaleDateString", datelocale.KindDate)},
 		{"toLocaleTimeString", 0, liveLocale("toLocaleTimeString", datelocale.KindTime)},
-	} {
+	}
+
+	// Size the prototype's list for every method below, then define the
+	// conversions.
+	v.ReserveProps(proto, len(conversions)+len(dateGetters)+1+len(dateSetters))
+	for _, m := range conversions {
 		v.Method(proto, m.name, m.length, m.fn)
 	}
 

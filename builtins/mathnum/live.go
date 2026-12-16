@@ -112,6 +112,7 @@ func installLiveMath(v *jsvm.Vm) {
 		{"SQRT2", math.Sqrt2},
 		{"SQRT1_2", 1.0 / math.Sqrt2},
 	}
+	v.ReserveProps(m, len(constants))
 	for _, c := range constants {
 		v.DefineConst(m, v.Atoms.Intern(c.name), jsvm.NumValue(c.val))
 	}

@@ -373,9 +373,12 @@ func (v *Vm) setupRealm() {
 
 	// Error prototypes carry their name and an empty message.
 	errProto := func(parent Id, name string) Id {
-		// Allocate the prototype and give it hidden name and message properties.
+		// Allocate the prototype and give it hidden name and message
+		// properties, with room for the constructor Ctor links and Error's
+		// toString.
 		id := v.Alloc(NewObj(parent, ObjOrdinary))
 		props := &v.Heap.Get(id).Props
+		props.List = v.Heap.literalProps(4)
 		props.PushNew(v.Names.Name, v.StaticStr(name), PropHidden)
 		props.PushNew(v.Names.Message, v.StaticStr(""), PropHidden)
 		return id

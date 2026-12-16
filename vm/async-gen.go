@@ -29,6 +29,7 @@ func (v *Vm) setupAsyncIteration() {
 
 	// The generator prototype and its function prototype name each other.
 	agp, agfp := r.AsyncGeneratorProto, r.AsyncGeneratorFunctionProto
+	v.ReserveProps(agp, 4)
 	v.Heap.Get(agp).Props.PushNew(v.Names.Constructor, ObjValue(agfp), 0)
 	v.Heap.Get(agfp).Props.PushNew(v.Names.Prototype, ObjValue(agp), 0)
 	for _, m := range []struct {

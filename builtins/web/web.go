@@ -48,6 +48,7 @@ type methodSpec struct {
 
 // defineMethods defines each spec on target in order.
 func defineMethods(m *vm.VM, target vm.ID, specs []methodSpec) {
+	m.ReserveProps(target, len(specs))
 	for _, s := range specs {
 		m.Method(target, s.name, s.length, s.fn)
 	}

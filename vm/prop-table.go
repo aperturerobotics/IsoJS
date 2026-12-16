@@ -7,7 +7,7 @@ type PropTable struct {
 	// index is nil while List has at most propIndexMin entries, which Get
 	// scans. Past that it is an open addressing hash of List: a power of two
 	// number of slots, at least twice len(List), each holding a position in
-		// List plus one, or zero for an empty slot. A key's probe sequence starts
+	// List plus one, or zero for an empty slot. A key's probe sequence starts
 	// at indexSlot and steps by one; Delete keeps every run unbroken (see
 	// indexRemove).
 	index []int32

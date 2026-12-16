@@ -350,6 +350,10 @@ func (v *Vm) Method(target Id, name string, length int, fn HostFn) Value {
 	return f
 }
 
+// ctorProps is the property room Ctor reserves on a constructor: prototype
+// plus up to three statics before the list first grows.
+const ctorProps = 4
+
 // Ctor creates the constructor name over prototype proto, links
 // proto.constructor back to it, and defines it as a global. fn receives the
 // uninitialized value as this when called with new.
@@ -358,6 +362,10 @@ func (v *Vm) Ctor(name string, length int, fn HostFn, proto Id, data Value) Valu
 	// prototype in both directions, and define it as a global.
 	ctor := v.NativeFunction(name, length, fn, data)
 	v.Heap.Get(ctor.Obj).Flags |= FlagConstructor
+
+	// Room for prototype and a few statics, carved from the literal block,
+	// so a constructor's first defines do not reallocate its list.
+	v.ReserveProps(ctor.Obj, ctorProps)
 	v.defineOwn(ctor.Obj, v.Names.Prototype, ObjValue(proto), 0)
 	v.DefineHidden(proto, v.Names.Constructor, ctor)
 	v.Global(name, ctor)

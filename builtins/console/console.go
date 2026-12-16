@@ -61,6 +61,7 @@ func Setup(m *vm.VM, sink Sink) {
 		{"timeEnd", (*state).timeEnd},
 	}
 	obj := m.NewObject()
+	m.ReserveProps(obj, len(methods))
 	for _, d := range methods {
 		fn := d.fn
 		host := func(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
