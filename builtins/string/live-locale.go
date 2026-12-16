@@ -13,7 +13,7 @@ import (
 // lLocaleCompare collates with ICU4X as psychoscript's localeCompare does
 // with its built-in locale data: the root collation without locales and
 // options, else the first tag's collator with the resolved options.
-func lLocaleCompare(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+func lLocaleCompare(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
 	// Read the other string, then the locales and options.
 	other, err := ltext(v, jsvm.Arg(args, 0))
 	if err != nil {

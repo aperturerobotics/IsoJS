@@ -1,0 +1,1 @@
+const out=[]; const o={valueOf(){out.push("v");return 66}}; out.push(String.fromCharCode(65,o), String.fromCharCode(o), String.fromCharCode("66",true,new Date(65))); for (const c of [65,o,0xd800,0xdfff,0x10ffff,0x110000,-0,1.5,"66",NaN]) { try{out.push(String.fromCodePoint(c))}catch(e){out.push(e.message)} } out

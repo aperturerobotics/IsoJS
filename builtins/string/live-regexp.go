@@ -478,7 +478,7 @@ func patternRegExp(v *jsvm.Vm, pat jsvm.Value, method, flags string) (reRef, err
 }
 
 // lMatch implements String.prototype.match.
-func lMatch(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+func lMatch(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
 	// Compile the pattern and, without the g flag, return the first match array or
 	// null.
 	r, err := patternRegExp(v, jsvm.Arg(args, 0), "match", "")
@@ -520,7 +520,7 @@ func lMatch(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 // lMatchAll implements String.prototype.matchAll: an iterator over every
 // match of a global pattern. It runs on a copy, leaving the pattern's
 // lastIndex alone.
-func lMatchAll(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+func lMatchAll(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
 	// Require a global pattern and read its starting lastIndex.
 	r, err := patternRegExp(v, jsvm.Arg(args, 0), "matchAll", "g")
 	if err != nil {
@@ -556,7 +556,7 @@ func lMatchAll(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 
 // lSearch implements String.prototype.search: the index of the first match,
 // or -1. lastIndex is left alone.
-func lSearch(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
+func lSearch(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
 	// Compile the pattern and return the index of the first match, or -1.
 	r, err := patternRegExp(v, jsvm.Arg(args, 0), "search", "")
 	if err != nil {
@@ -571,7 +571,7 @@ func lSearch(v *jsvm.Vm, s string, args []jsvm.Value) (jsvm.Value, error) {
 
 // liveRegExpReplace implements replace and replaceAll with a RegExp pattern.
 // Every match is found before the first callback runs.
-func liveRegExpReplace(v *jsvm.Vm, s string, r reRef, rep jsvm.Value, callable, all bool) (jsvm.Value, error) {
+func liveRegExpReplace(v *jsvm.Vm, c *jsvm.Conversions, s string, r reRef, rep jsvm.Value, callable, all bool) (jsvm.Value, error) {
 	// Reject replaceAll with a non-global pattern, and read the template text for
 	// a string replacement.
 	if all && !r.d.global() {
@@ -609,6 +609,15 @@ func liveRegExpReplace(v *jsvm.Vm, s string, r reRef, rep jsvm.Value, callable, 
 		}
 	}
 
+	// A callback hands the matches to the reference's prelude replaceWith,
+	// which returns the string unchanged when none match.
+	if callable {
+		c.Handoff(v)
+		if len(matches) == 0 {
+			v.BytecodeBuiltin()
+		}
+	}
+
 	// Build the result from the unmatched gaps and the replacements, enforcing the
 	// maximum string length.
 	var out wtf8Builder
@@ -627,7 +636,7 @@ func liveRegExpReplace(v *jsvm.Vm, s string, r reRef, rep jsvm.Value, callable, 
 			if groups := liveNamedGroups(v, sub, m); !isUndef(groups) {
 				cargs = append(cargs, groups)
 			}
-			res, err := v.Invoke(rep, jsvm.UndefVal(), cargs)
+			res, err := v.InvokeCounted(rep, jsvm.UndefVal(), cargs)
 			if err != nil {
 				return jsvm.UndefVal(), err
 			}
@@ -635,6 +644,8 @@ func liveRegExpReplace(v *jsvm.Vm, s string, r reRef, rep jsvm.Value, callable, 
 			if err != nil {
 				return jsvm.UndefVal(), err
 			}
+			v.Fuel(jsvm.NativeFuel)
+			v.FuelStep()
 			out.WriteString(text)
 		} else {
 			out.WriteString(substitute(template, sub, m))
@@ -645,6 +656,9 @@ func liveRegExpReplace(v *jsvm.Vm, s string, r reRef, rep jsvm.Value, callable, 
 		pos = m.End()
 	}
 	out.WriteString(sub.slice(pos, sub.len()))
+	if callable && len(matches) > 0 {
+		v.BytecodeBuiltin()
+	}
 	return lnewStr(v, out.String())
 }
 
