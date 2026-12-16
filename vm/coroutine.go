@@ -701,11 +701,25 @@ func (v *Vm) RunAsyncGenerator(g Id, kind uint8, outcome Res, awaited bool) Res 
 
 // Drive runs queued microtask jobs and delivers host inbox settlements until the VM
 // reaches an Outcome, suspends, waits on pending host work, or hits a fatal error.
-func (v *Vm) Drive() Res {
+func (v *Vm) Drive() Res { return v.drive(NoID) }
+
+// DriveUntil is Drive for a run whose outcome is promise p: it also stops
+// once p settles, leaving the jobs queued past that unrun, as psychoscript's
+// driver does once the program has its outcome. With nothing left to run
+// while p is pending and no host work in flight, it returns with p pending.
+func (v *Vm) DriveUntil(p Id) Res { return v.drive(p) }
+
+// drive is Drive, stopping also once promise until, when not NoID, settles.
+func (v *Vm) drive(until Id) Res {
 	for {
 		// Stop once the program has completed, suspended, or hit a fatal error.
 		if v.Outcome != nil || v.Suspended {
 			return Ok(UndefValue())
+		}
+		if until != NoID {
+			if pd := v.Heap.Get(until).Promise(); pd == nil || pd.Status != PromisePending {
+				return Ok(UndefValue())
+			}
 		}
 		if v.SuspendWanted || v.Host.SuspendReq {
 			v.Suspended = true
@@ -776,7 +790,11 @@ func (v *Vm) Drive() Res {
 			return Ok(UndefValue())
 		}
 
-		// Nothing left to run and no outcome: report an unsettled-promise deadlock.
+		// Nothing left to run and no outcome: report an unsettled-promise
+		// deadlock, or leave it to the caller waiting on until.
+		if until != NoID {
+			return Ok(UndefValue())
+		}
 		res := ErrRes(v.NeverSettlesError())
 		v.Outcome = &res
 		return Ok(UndefValue())

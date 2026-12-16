@@ -107,10 +107,8 @@ psychoscript gives UTC and GMT. The `modules_fs_*` cases cover the
 
 Programs can't reach these lines, so the suite leaves them out:
 
-- Asynchronous host calls (`later`, `laterFail` and `pending` in the
-  fixture), `Response` and the streams, and namespaces. IsoJS's live VM
-  runs only synchronous host calls and has no `Response`, streams or
-  namespace globals yet.
+- `Response` and the streams, and namespaces. IsoJS's live VM has no
+  `Response`, streams or namespace globals yet.
 - `snapshot.rs`, the snapshot builder's native and shape tables. A host uses
   them to suspend and restore a run, and no program can observe them.
 - The `InvalidData` arm of `helper_throw`. No caller reaches it.

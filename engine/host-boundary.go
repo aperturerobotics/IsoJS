@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"math"
 	"strconv"
 	"strings"
@@ -29,24 +30,16 @@ import (
 // returns, so a write the host makes is the program's through every view.
 // After the call the handle is empty, so a view the host keeps has no bytes.
 //
-// Not yet ported: asynchronous calls (an async body or Returned.Pending),
-// a function from a result crossing back to a host function that takes
-// functions, namespaces, streaming responses and snapshot hooks.
+// An asynchronous call (an async body, or a sync body that returns
+// Returned.Pending) gets copies of those bytes instead, since the program
+// runs on while it works; host-calls.go starts it and settles its promise.
+//
+// Not yet ported: a function from a result crossing back to a host function
+// that takes functions, namespaces, streaming responses and snapshot hooks.
 
 // hostValueDepth is psychoscript's DEFAULT_VALUE_DEPTH: a value deeper than
 // this does not cross either way.
 const hostValueDepth = 32
-
-// InstallHostGlobal defines the global name as the host value hv crossed into
-// the program, its functions labeled by their path from name.
-func InstallHostGlobal(v *vm.Vm, name string, hv hostfunc.HostValue) error {
-	val, err := fromHost(v, &hv, name, 0, nil)
-	if err != nil {
-		return v.Throw(err.val)
-	}
-	v.Global(name, val)
-	return nil
-}
 
 // thrown is a program value a conversion throws.
 type thrown struct{ val vm.Value }
@@ -90,14 +83,15 @@ func (l *lends) storeOf(h *hostfunc.SharedBytes) (vm.Id, bool) {
 
 // wrapHost makes host function f a native function at label. A function the
 // host made with no name is named by the last part of its label.
-func wrapHost(v *vm.Vm, f *hostfunc.HostFunction, label string) vm.Value {
+func wrapHost(b *HostBoundary, f *hostfunc.HostFunction, label string) vm.Value {
 	// Name the function, then mark it a constructor when the host's is.
+	v := b.v
 	name := f.Name()
 	if name == "" {
 		name = label[strings.LastIndexByte(label, '.')+1:]
 	}
 	fn := v.NativeFunction(name, int(f.Arity()), func(m *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
-		return callHost(m, f, label, args)
+		return callHost(b, f, label, args)
 	}, vm.UndefValue())
 	if f.IsConstructible() {
 		v.Heap.Get(fn.Obj).Flags |= vm.FlagConstructor
@@ -106,21 +100,35 @@ func wrapHost(v *vm.Vm, f *hostfunc.HostFunction, label string) vm.Value {
 }
 
 // callHost calls host function f, labeled label, with the program's args.
-// A conversion error and what the host throws are thrown at the call.
-func callHost(v *vm.Vm, f *hostfunc.HostFunction, label string, args []vm.Value) (vm.Value, error) {
-	// Copy the arguments out: what cannot cross fails before the call.
-	if f.IsAsync() {
-		return vm.UndefValue(), v.ThrowTypeError(label + " is asynchronous, which IsoJS does not run yet.")
-	}
+// A sync call's conversion errors and what the host throws are thrown at the
+// call; an async call's reject the promise it returns.
+func callHost(b *HostBoundary, f *hostfunc.HostFunction, label string, args []vm.Value) (vm.Value, error) {
+	// Copy the arguments out, reading their getters now: what cannot cross
+	// fails the call before it starts.
+	v := b.v
+	async := f.IsAsync()
 	l := &lends{}
 	hargs := make([]hostfunc.HostValue, len(args))
 	for i, a := range args {
-		cx := toHostCx{v: v, callee: label, arg: i, lends: l}
+		cx := toHostCx{v: v, callee: label, arg: i, lends: l, copy: async}
 		h, err := cx.toHost(a, 0)
 		if err != nil {
-			return vm.UndefValue(), err
+			if !async || v.Fatal != nil {
+				return vm.UndefValue(), err
+			}
+			e := v.ErrorValue(err)
+			v.LocateAt(e)
+			p := v.NewPromise()
+			v.RejectPromise(p, e)
+			return vm.ObjValue(p), nil
 		}
 		hargs[i] = h
+	}
+	site, _ := v.CallSite()
+	if async {
+		return b.queue(label, site, func(ctx context.Context) hostfunc.HostResult {
+			return f.CallAsync(ctx, hargs, hostfunc.NewCall("", 0, nil))
+		}), nil
 	}
 
 	// Lend the buffers' bytes for the call, then take them back.
@@ -132,14 +140,21 @@ func callHost(v *vm.Vm, f *hostfunc.HostFunction, label string, args []vm.Value)
 		e.handle.Take()
 	}
 
-	// Copy what the host returned or threw back in.
-	if ret.Kind != hostfunc.ReturnedNow {
-		return vm.UndefValue(), v.ThrowTypeError(label + " returned a pending result, which IsoJS does not run yet.")
+	// Copy what the host returned or threw back in; a pending result is a
+	// promise its work settles.
+	switch ret.Kind {
+	case hostfunc.ReturnedPending:
+		if ret.Future == nil {
+			return vm.UndefValue(), v.ThrowTypeError(label + " returned a pending result with no work.")
+		}
+		return b.queue(label, site, ret.Future), nil
+	case hostfunc.ReturnedBlock:
+		return vm.UndefValue(), v.ThrowTypeError(label + " returned a blocking result, which IsoJS does not run yet.")
 	}
 	if ret.Now.Thrown != nil {
-		return vm.UndefValue(), v.Throw(thrownValue(v, ret.Now.Thrown, label))
+		return vm.UndefValue(), v.Throw(thrownValue(b, ret.Now.Thrown, label))
 	}
-	out, terr := fromHost(v, &ret.Now.Value, label, 0, l)
+	out, terr := fromHost(b, &ret.Now.Value, label, 0, l)
 	if terr != nil {
 		return vm.UndefValue(), v.Throw(terr.val)
 	}
@@ -150,7 +165,9 @@ func callHost(v *vm.Vm, f *hostfunc.HostFunction, label string, args []vm.Value)
 // located error is an error of its class at the call, with its fields; a
 // failure keeps its kind and suggestions; anything else crosses as a value,
 // or as the error its crossing makes.
-func thrownValue(v *vm.Vm, h *hostfunc.HostValue, label string) vm.Value {
+func thrownValue(b *HostBoundary, h *hostfunc.HostValue, label string) vm.Value {
+	// Make the program value of each kind of thrown host value.
+	v := b.v
 	switch h.Kind {
 	case hostfunc.HostKindLocated:
 		e := h.ErrVal
@@ -159,12 +176,12 @@ func thrownValue(v *vm.Vm, h *hostfunc.HostValue, label string) vm.Value {
 		}
 		name, _ := e.Name.AsStr()
 		val := v.Failure(web.ErrorProto(v, name), runText(e.Message), vm.DiagnosticExecutionFailure)
-		errorFields(v, val.Obj, e, label, 0)
+		errorFields(b, val.Obj, e, label, 0)
 		return val
 	case hostfunc.HostKindFailure:
 		return failureValue(v, h.FailureVal)
 	}
-	val, err := fromHost(v, h, label, 0, nil)
+	val, err := fromHost(b, h, label, 0, nil)
 	if err != nil {
 		return err.val
 	}
@@ -235,6 +252,9 @@ type toHostCx struct {
 	// seen holds the objects the copy is inside, for the circular check.
 	seen  []vm.Id
 	lends *lends
+	// copy passes typed arrays as copies of their bytes, for a call the
+	// program runs on past.
+	copy bool
 }
 
 // refuse is the TypeError for a value that cannot cross: "Argument N to f"
@@ -549,6 +569,10 @@ func (cx *toHostCx) bytes(id vm.Id) hostfunc.HostValue {
 	// Lend any view but a Uint8Array, and copy the bytes of one.
 	v := cx.v
 	b := bytes.BytesRef(v, id)
+	if b.Elem != bytes.ElemU8 && cx.copy {
+		t, _ := hostfunc.NewTypedArray(typedKind(b.Elem), append([]byte{}, b.Data(v)...))
+		return hostfunc.HostValue{Kind: hostfunc.HostKindTypedArray, TypedVal: t}
+	}
 	if b.Elem != bytes.ElemU8 {
 		t := hostfunc.NewTypedArrayView(typedKind(b.Elem), cx.lends.handle(b.Store), b.Start, b.Len)
 		return hostfunc.HostValue{Kind: hostfunc.HostKindTypedArray, TypedVal: t}
@@ -631,18 +655,19 @@ func runText(s hostfunc.HostString) string {
 
 // fromHost copies host value h at label into the program. l is the call's
 // lends, whose storage a typed array over one of its handles shares.
-func fromHost(v *vm.Vm, h *hostfunc.HostValue, label string, depth int, l *lends) (vm.Value, *thrown) {
+func fromHost(b *HostBoundary, h *hostfunc.HostValue, label string, depth int, l *lends) (vm.Value, *thrown) {
+	v := b.v
 	if depth > hostValueDepth {
 		return vm.UndefValue(), &thrown{v.TypeError(label + " exceeds the maximum value depth of " + strconv.Itoa(hostValueDepth) + ".")}
 	}
 	switch h.Kind {
 	case hostfunc.HostArray:
-		return arrayFromHost(v, h.ArrayVal, label, depth, l)
+		return arrayFromHost(b, h.ArrayVal, label, depth, l)
 	case hostfunc.HostObject:
 		id := v.NewObject()
 		for i := range h.ObjectVal {
 			p := &h.ObjectVal[i]
-			val, err := fromHost(v, &p.Value, label+"."+p.Key.ToStringLossy(), depth+1, l)
+			val, err := fromHost(b, &p.Value, label+"."+p.Key.ToStringLossy(), depth+1, l)
 			if err != nil {
 				return vm.UndefValue(), err
 			}
@@ -650,15 +675,17 @@ func fromHost(v *vm.Vm, h *hostfunc.HostValue, label string, depth int, l *lends
 		}
 		return vm.ObjValue(id), nil
 	case hostfunc.HostMap, hostfunc.HostSet:
-		return collectionFromHost(v, h, label, depth, l)
+		return collectionFromHost(b, h, label, depth, l)
 	case hostfunc.HostKindError, hostfunc.HostKindLocated:
-		return errorFromHost(v, h.ErrVal, label, depth), nil
+		return errorFromHost(b, h.ErrVal, label, depth), nil
 	}
-	return leafFromHost(v, h, label, depth, l)
+	return leafFromHost(b, h, label, depth, l)
 }
 
 // arrayFromHost copies an array: a nil item is a hole.
-func arrayFromHost(v *vm.Vm, items []*hostfunc.HostValue, label string, depth int, l *lends) (vm.Value, *thrown) {
+func arrayFromHost(b *HostBoundary, items []*hostfunc.HostValue, label string, depth int, l *lends) (vm.Value, *thrown) {
+	// Refuse an array longer than the program can hold.
+	v := b.v
 	if len(items) > vm.MaxArrayItems {
 		msg := label + " produced an array of " + strconv.Itoa(len(items)) + " items; at most " + strconv.Itoa(vm.MaxArrayItems) + " can cross."
 		return vm.UndefValue(), &thrown{v.RangeError(msg)}
@@ -669,7 +696,7 @@ func arrayFromHost(v *vm.Vm, items []*hostfunc.HostValue, label string, depth in
 			out[i] = vm.UninitValue()
 			continue
 		}
-		val, err := fromHost(v, item, label+"["+strconv.Itoa(i)+"]", depth+1, l)
+		val, err := fromHost(b, item, label+"["+strconv.Itoa(i)+"]", depth+1, l)
 		if err != nil {
 			return vm.UndefValue(), err
 		}
@@ -680,8 +707,9 @@ func arrayFromHost(v *vm.Vm, items []*hostfunc.HostValue, label string, depth in
 
 // collectionFromHost copies a Map's entries or a Set's values; a child keeps
 // the collection's label.
-func collectionFromHost(v *vm.Vm, h *hostfunc.HostValue, label string, depth int, l *lends) (vm.Value, *thrown) {
+func collectionFromHost(b *HostBoundary, h *hostfunc.HostValue, label string, depth int, l *lends) (vm.Value, *thrown) {
 	// Make the collection, then fill it in the host's order.
+	v := b.v
 	proto, kind := v.Realm.MapProto, vm.ObjMap
 	if h.Kind == hostfunc.HostSet {
 		proto, kind = v.Realm.SetProto, vm.ObjSet
@@ -691,11 +719,11 @@ func collectionFromHost(v *vm.Vm, h *hostfunc.HostValue, label string, depth int
 	if h.Kind == hostfunc.HostMap {
 		for i := range h.MapVal {
 			e := &h.MapVal[i]
-			k, err := fromHost(v, &e.Key, label, depth+1, l)
+			k, err := fromHost(b, &e.Key, label, depth+1, l)
 			if err != nil {
 				return vm.UndefValue(), err
 			}
-			val, err := fromHost(v, &e.Value, label, depth+1, l)
+			val, err := fromHost(b, &e.Value, label, depth+1, l)
 			if err != nil {
 				return vm.UndefValue(), err
 			}
@@ -704,7 +732,7 @@ func collectionFromHost(v *vm.Vm, h *hostfunc.HostValue, label string, depth int
 		return vm.ObjValue(id), nil
 	}
 	for i := range h.SetVal {
-		k, err := fromHost(v, &h.SetVal[i], label, depth+1, l)
+		k, err := fromHost(b, &h.SetVal[i], label, depth+1, l)
 		if err != nil {
 			return vm.UndefValue(), err
 		}
@@ -715,25 +743,27 @@ func collectionFromHost(v *vm.Vm, h *hostfunc.HostValue, label string, depth int
 
 // errorFromHost makes a host error a program error of its class, with a
 // hidden cause when it crosses and the fields that cross.
-func errorFromHost(v *vm.Vm, e *hostfunc.HostError, label string, depth int) vm.Value {
+func errorFromHost(b *HostBoundary, e *hostfunc.HostError, label string, depth int) vm.Value {
 	// Make the error of its class, then give it the cause and fields.
+	v := b.v
 	if e == nil {
 		e = hostfunc.NewHostError("")
 	}
 	name, _ := e.Name.AsStr()
 	val := v.MakeError(web.ErrorProto(v, name), runText(e.Message))
 	if e.Cause != nil {
-		if c, err := fromHost(v, e.Cause, label+".cause", depth+1, nil); err == nil {
+		if c, err := fromHost(b, e.Cause, label+".cause", depth+1, nil); err == nil {
 			v.DefineHidden(val.Obj, v.Names.Cause, c)
 		}
 	}
-	errorFields(v, val.Obj, e, label, depth)
+	errorFields(b, val.Obj, e, label, depth)
 	return val
 }
 
 // errorFields gives error id the host error's fields that cross, but those
 // the program's error keeps for itself and functions.
-func errorFields(v *vm.Vm, id vm.Id, e *hostfunc.HostError, label string, depth int) {
+func errorFields(b *HostBoundary, id vm.Id, e *hostfunc.HostError, label string, depth int) {
+	v := b.v
 	for i := range e.Fields {
 		f := &e.Fields[i]
 		if key, ok := f.Key.AsStr(); ok && uncrossed(key) {
@@ -743,14 +773,15 @@ func errorFields(v *vm.Vm, id vm.Id, e *hostfunc.HostError, label string, depth 
 		case hostfunc.HostKindFunction, hostfunc.HostKindDurable, hostfunc.HostKindNamespace:
 			continue
 		}
-		if val, err := fromHost(v, &f.Value, label+"."+f.Key.ToStringLossy(), depth+1, nil); err == nil {
+		if val, err := fromHost(b, &f.Value, label+"."+f.Key.ToStringLossy(), depth+1, nil); err == nil {
 			v.Define(id, v.Atoms.Intern(runText(f.Key)), val)
 		}
 	}
 }
 
 // leafFromHost copies a value that holds no others.
-func leafFromHost(v *vm.Vm, h *hostfunc.HostValue, label string, depth int, l *lends) (vm.Value, *thrown) {
+func leafFromHost(b *HostBoundary, h *hostfunc.HostValue, label string, depth int, l *lends) (vm.Value, *thrown) {
+	v := b.v
 	switch h.Kind {
 	case hostfunc.HostUndefined, hostfunc.HostInterrupt:
 		return vm.UndefValue(), nil
@@ -763,7 +794,7 @@ func leafFromHost(v *vm.Vm, h *hostfunc.HostValue, label string, depth int, l *l
 	case hostfunc.HostKindString:
 		return v.StrVal(runText(h.StrVal)), nil
 	case hostfunc.HostKindFunction:
-		return functionFromHost(v, h.FuncVal, label, depth, l)
+		return functionFromHost(b, h.FuncVal, label, depth, l)
 	case hostfunc.HostFunctionMarker:
 		return vm.UndefValue(), &thrown{v.TypeError(label + " produced a function marker, which the program cannot hold.")}
 	case hostfunc.HostKindNamespace:
@@ -810,13 +841,15 @@ func timeClip(t float64) float64 {
 }
 
 // functionFromHost wraps host function f at label with its own properties.
-func functionFromHost(v *vm.Vm, f *hostfunc.HostFunction, label string, depth int, l *lends) (vm.Value, *thrown) {
+func functionFromHost(b *HostBoundary, f *hostfunc.HostFunction, label string, depth int, l *lends) (vm.Value, *thrown) {
+	// Wrap the function, then define its own properties on the wrapper.
+	v := b.v
 	if f == nil {
 		return vm.UndefValue(), nil
 	}
-	fn := wrapHost(v, f, label)
+	fn := wrapHost(b, f, label)
 	for _, p := range f.GetProperties() {
-		val, err := fromHost(v, &p.Value, label+"."+p.Key.ToStringLossy(), depth+1, l)
+		val, err := fromHost(b, &p.Value, label+"."+p.Key.ToStringLossy(), depth+1, l)
 		if err != nil {
 			return vm.UndefValue(), err
 		}

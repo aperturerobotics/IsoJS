@@ -65,7 +65,14 @@ func (v *Vm) stackTraceAt(top uint32, hasTop bool) string {
 	if len(v.Frames) == 0 || v.Frames[0].Kind.Tag != FrameKindAsync {
 		return trace.String()
 	}
-	root := v.Frames[0].Kind.Coroutine
+	v.awaitChain(&trace, shown, v.Frames[0].Kind.Coroutine)
+	return trace.String()
+}
+
+// awaitChain appends to trace, which shows shown lines, an "at async" line
+// for each coroutine awaiting coroutine root's promise in turn, each at its
+// await.
+func (v *Vm) awaitChain(trace *strings.Builder, shown int, root uint32) {
 	for hops := 0; shown < stackLimit && hops < maxAwaitHops; hops++ {
 		if int(root) >= len(v.Coroutines) || v.Coroutines[root].Promise == NoID {
 			break
@@ -85,7 +92,6 @@ func (v *Vm) stackTraceAt(top uint32, hasTop bool) string {
 			shown++
 		}
 	}
-	return trace.String()
 }
 
 // posAt returns the source offset of instruction at of proto, if it has one.
@@ -403,6 +409,74 @@ func (v *Vm) locateStack(e Value) {
 	}
 	if p, ok := v.Heap.Get(e.Obj).Props.Get(v.Names.Stack); ok && p.Flags&PropPendingStack != 0 {
 		p.Value = v.StrVal(trace)
+	}
+}
+
+// CallSite is where the program called a host function: the innermost
+// program frame's function and the source offset of its call.
+type CallSite struct {
+	// Func is the function whose source holds the call.
+	Func *FuncProto
+	// Offset is the call's source offset in Func's source.
+	Offset uint32
+}
+
+// CallSite returns where the innermost program frame is, which during a
+// native call is the call, or false when no program frame has a site.
+func (v *Vm) CallSite() (CallSite, bool) {
+	for i := len(v.Frames) - 1; i >= 0; i-- {
+		if pos, ok := frameSite(v.Frames[i]); ok {
+			return CallSite{Func: v.Frames[i].Func, Offset: pos}, true
+		}
+	}
+	return CallSite{}, false
+}
+
+// LocateAt gives error e, made but not yet thrown and with no stack lines,
+// the program's frames where it is, as a throw there would.
+func (v *Vm) LocateAt(e Value) { v.locateStack(e) }
+
+// LocateSettled gives failure e, made with no stack lines when a host call
+// made at site settles promise settled, the lines psychoscript's
+// stack_trace_at gives a settled call: the call's line, named by the
+// function awaiting the promise when that function is parked at the call,
+// then the coroutines awaiting it; else the call's line alone. A plain
+// error with no failure record keeps no lines, as the reference's does.
+func (v *Vm) LocateSettled(e Value, site CallSite, settled Id) {
+	// Only a failure's own pending stack without lines is located.
+	if e.Kind != KindObj || int(e.Obj) >= v.Heap.Len() || site.Func == nil {
+		return
+	}
+	obj := v.Heap.Get(e.Obj)
+	f := obj.Failure()
+	if obj.Kind != ObjError || f == nil || f.Offset != nil {
+		return
+	}
+	p, ok := obj.Props.Get(v.Names.Stack)
+	if !ok || p.Flags&PropPendingStack == 0 || p.Value.Kind != KindStr || v.Text(p.Value.Str) != "" {
+		return
+	}
+
+	// Name the line by the awaiting function parked at the call.
+	var trace strings.Builder
+	if c, ok := v.awaiter(settled); ok {
+		if fr, callee, ok := v.parkedFrame(c); ok && fr.Func == site.Func {
+			if pos, ok := posAt(fr.Func, fr.PC-2); ok && pos == site.Offset {
+				name, named := v.nameOf(fr.Func, callee)
+				trace.WriteString(v.stackLine(fr.Func, site.Offset, name, named, false))
+				v.awaitChain(&trace, 1, c)
+			}
+		}
+	}
+	if trace.Len() == 0 {
+		trace.WriteString(v.stackLine(site.Func, site.Offset, "", false, false))
+	}
+
+	// Record the site and the lines.
+	off := site.Offset
+	f.Offset = &off
+	if p, ok := v.Heap.Get(e.Obj).Props.Get(v.Names.Stack); ok {
+		p.Value = v.StrVal(trace.String())
 	}
 }
 

@@ -1,6 +1,7 @@
 package conformance
 
 import (
+	"context"
 	"bytes"
 	"fmt"
 	"strings"
@@ -22,7 +23,10 @@ const runTimeoutMS = 5000
 //
 // It drives the compiler and VM directly rather than engine.Execute, which
 // rewrites the source through the REPL wrapper.
-func RunIsoJS(source string) string {
+func RunIsoJS(source string) string { return runIsoJS(source, engine.LaunchInline) }
+
+// runIsoJS is RunIsoJS starting asynchronous host calls with launch.
+func runIsoJS(source string, launch engine.Launcher) string {
 	// Build a fresh VM whose console writes to the capture buffer.
 	var logs bytes.Buffer
 	timeout := uint64(runTimeoutMS)
@@ -32,8 +36,13 @@ func RunIsoJS(source string) string {
 		v.DateClock = c
 	}
 	installFixtureGlobals(v, parseFixtureGlobals(source))
+
+	// Give the program the host fixture when it asks for it. RunIsoJS runs
+	// async calls at launch so their settling order is deterministic.
+	ctx := context.Background()
+	b := engine.NewHostBoundary(ctx, v, launch)
 	if hostFixtureEnabled(source) {
-		if err := engine.InstallHostGlobal(v, "host", hostFixture()); err != nil {
+		if err := b.Install("host", hostFixture()); err != nil {
 			panic(err)
 		}
 	}
@@ -55,26 +64,35 @@ func RunIsoJS(source string) string {
 		return format(&logs, "!! syntax")
 	}
 
-	// Run the entry function, then its promise jobs until its promise
-	// settles; jobs queued past that never run, as in psychoscript.
+	// Run the entry function, then its promise jobs and host settlements
+	// until its promise settles; jobs queued past that never run, as in
+	// psychoscript.
 	entry := vm.NewObj(v.Realm.FunctionProto, vm.ObjClosure)
 	entry.SetClosure(&vm.ClosureData{Proto: proto, Home: vm.NoID})
-	var res vm.Res
-	var jobsErr error
+	var res, drove vm.Res
 	v.Pinned(func() {
 		res = v.Call(vm.ObjValue(v.Alloc(entry)), vm.UndefValue(), nil)
-		if !res.IsErr {
-			jobsErr = v.RunJobsUntil(res.Value)
+		if res.IsErr || res.Value.Kind != vm.KindObj {
+			return
+		}
+		for {
+			drove = v.DriveUntil(res.Value.Obj)
+			if drove.IsErr || !v.Host.Waiting() {
+				return
+			}
+			if err := b.Wait(ctx); err != nil {
+				panic(err)
+			}
 		}
 	})
 	if res.IsErr {
 		return format(&logs, "!! "+thrownKind(v, res.Err))
 	}
-	if jobsErr != nil {
+	if drove.IsErr || v.Fatal != nil {
 		if v.Fatal != nil {
 			return format(&logs, "!! "+thrownKind(v, vm.UndefValue()))
 		}
-		return format(&logs, "!! "+errorKind(jobsErr.Error()))
+		return format(&logs, "!! "+thrownKind(v, drove.Err))
 	}
 
 	// Settle the entry's promise, which every program returns, to the
@@ -204,14 +222,6 @@ func thrownKind(v *vm.Vm, thrown vm.Value) string {
 		return "timeout"
 	}
 	return s
-}
-
-// errorKind names a host-side run failure from its message.
-func errorKind(msg string) string {
-	if strings.Contains(msg, "timed out") {
-		return "timeout"
-	}
-	return "Error"
 }
 
 // format joins the captured log lines and a trailing result line.
