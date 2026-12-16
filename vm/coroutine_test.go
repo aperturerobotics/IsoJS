@@ -972,18 +972,25 @@ func TestAwaitNestedAndTopLevel(t *testing.T) {
 }
 
 func TestResumeCoroutineDirect(t *testing.T) {
+	// resume wraps the pointer-in, thrown-out form back into a Res.
 	v := NewDefault()
+	resume := func(c uint32, outcome Res) Res {
+		if thrown, threw := v.resumeCoroutine(c, &outcome); threw {
+			return ErrRes(thrown)
+		}
+		return Ok(UndefValue())
+	}
 
 	// Out-of-range and empty slots do nothing.
-	if r := v.ResumeCoroutine(99, Ok(NumValue(1))); r.IsErr || r.Value.Kind != KindUndef {
+	if r := resume(99, Ok(NumValue(1))); r.IsErr || r.Value.Kind != KindUndef {
 		t.Fatal("an unknown coroutine resumes as a no-op")
 	}
 	c := v.allocCoroutine(v.NewPromise())
-	if r := v.ResumeCoroutine(c, Ok(NumValue(1))); r.IsErr || len(v.Frames) != 0 {
+	if r := resume(c, Ok(NumValue(1))); r.IsErr || len(v.Frames) != 0 {
 		t.Fatal("a coroutine without a saved frame resumes as a no-op")
 	}
 	v.Coroutines[c].Saved = &SavedFrame{}
-	if r := v.ResumeCoroutine(c, Ok(NumValue(1))); r.IsErr || len(v.Frames) != 0 {
+	if r := resume(c, Ok(NumValue(1))); r.IsErr || len(v.Frames) != 0 {
 		t.Fatal("a saved record without a frame resumes as a no-op")
 	}
 	if v.restoreFrame(nil) {
@@ -998,18 +1005,18 @@ func TestResumeCoroutineDirect(t *testing.T) {
 	if co.Promise != result {
 		t.Fatal("expected the new coroutine in the last slot")
 	}
-	if r := v.ResumeCoroutine(idx, Ok(NumValue(2))); r.IsErr || r.Value.Kind != KindUndef {
+	if r := resume(idx, Ok(NumValue(2))); r.IsErr || r.Value.Kind != KindUndef {
 		t.Fatal("a resumed coroutine reports undefined")
 	}
 	wantFulfilled(t, v, result, 3)
-	if v.ResumeCoroutine(idx, Ok(NumValue(2))); pdata(t, v, result).Value.Num != 3 {
+	if resume(idx, Ok(NumValue(2))); pdata(t, v, result).Value.Num != 3 {
 		t.Fatal("resuming a finished coroutine must not run it again")
 	}
 
 	p = v.NewPromise()
 	result = asPromise(t, v, callFn(t, v, awaitArg(), UndefValue(), ObjValue(p)))
 	idx = v.freeOrLast(result)
-	if r := v.ResumeCoroutine(idx, ErrRes(NumValue(4))); r.IsErr {
+	if r := resume(idx, ErrRes(NumValue(4))); r.IsErr {
 		t.Fatal("an uncaught rejection settles the promise, not the resume")
 	}
 	wantRejected(t, v, result, NumValue(4))
@@ -1019,7 +1026,7 @@ func TestResumeCoroutineDirect(t *testing.T) {
 	result = asPromise(t, v, callFn(t, v, awaitArg(), UndefValue(), ObjValue(p)))
 	idx = v.freeOrLast(result)
 	v.Fatal = &FatalError{Message: "fatal"}
-	if r := v.ResumeCoroutine(idx, ErrRes(NumValue(5))); !r.IsErr || r.Err.Num != 5 {
+	if r := resume(idx, ErrRes(NumValue(5))); !r.IsErr || r.Err.Num != 5 {
 		t.Fatal("a fatal rejection must be reported")
 	}
 	wantRejected(t, v, result, NumValue(5))
@@ -1041,7 +1048,7 @@ func TestResumeCoroutineDirect(t *testing.T) {
 	p = v.NewPromise()
 	result = asPromise(t, v, callFn(t, v, fn, UndefValue(), ObjValue(p), oom))
 	idx = v.freeOrLast(result)
-	if r := v.ResumeCoroutine(idx, Ok(NumValue(0))); !r.IsErr || r.Err.Num != 6 {
+	if r := resume(idx, Ok(NumValue(0))); !r.IsErr || r.Err.Num != 6 {
 		t.Fatal("a fatal throw after resuming must be reported")
 	}
 	v.Fatal = nil

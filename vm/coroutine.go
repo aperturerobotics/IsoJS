@@ -255,25 +255,27 @@ func (v *Vm) restoreFrame(saved *SavedFrame) bool {
 	return true
 }
 
-// ResumeCoroutine restores suspended coroutine c with outcome and runs it until its next pause or completion.
-func (v *Vm) ResumeCoroutine(c uint32, outcome Res) Res {
+// resumeCoroutine restores suspended coroutine c with outcome and runs it
+// until its next pause or completion, reporting whether it threw and what.
+// It takes the outcome by pointer and returns the thrown value bare, since
+// a Res is 40 bytes and each copy of one moves it in overlapping 16 byte
+// halves that the next copy's loads cannot forward from: copying the
+// outcome in and the Res out of every await resumption stalled runJob.
+func (v *Vm) resumeCoroutine(c uint32, outcome *Res) (thrown Value, threw bool) {
 	// Look up the suspended frame and restore it onto the VM stack.
 	if int(c) >= len(v.Coroutines) || v.Coroutines[c].Saved == nil {
-		return Ok(UndefValue())
+		return Value{}, false
 	}
 	saved := v.Coroutines[c].Saved
 	if !v.restoreFrame(saved) {
-		return Ok(UndefValue())
+		return Value{}, false
 	}
 
 	// Deliver either the fulfilled value or throw the rejection reason into the restored frame.
 	if outcome.IsErr {
 		handled, _, errVal, isErr := v.handleThrow(outcome.Err)
 		if !handled {
-			if isErr {
-				return ErrRes(errVal)
-			}
-			return Ok(UndefValue())
+			return errVal, isErr
 		}
 	} else {
 		v.push(outcome.Value)
@@ -281,9 +283,9 @@ func (v *Vm) ResumeCoroutine(c uint32, outcome Res) Res {
 
 	// Resume execution of the restored coroutine frame; its exit is unused.
 	if v.runTop() {
-		return ErrRes(v.takeThrow())
+		return v.takeThrow(), true
 	}
-	return Ok(UndefValue())
+	return Value{}, false
 }
 
 // IsAsyncGenerator reports whether heap object g is an async generator.
@@ -911,7 +913,9 @@ func (v *Vm) runJob(job *Job) Res {
 		out := job.Outcome
 		v.Outcome = &out
 	case ReactionAwait:
-		return v.ResumeCoroutine(react.Coroutine, job.Outcome)
+		if thrown, threw := v.resumeCoroutine(react.Coroutine, &job.Outcome); threw {
+			return ErrRes(thrown)
+		}
 	case ReactionResolve:
 		// Settle the target with the outcome as it is.
 		v.settleRaw(react.Target, job.Outcome)
