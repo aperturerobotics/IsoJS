@@ -2,6 +2,8 @@ package regex
 
 import (
 	"math"
+	"slices"
+	"sync"
 	"sync/atomic"
 )
 
@@ -90,11 +92,33 @@ type emitter struct {
 	flags parseFlags
 }
 
+// insnScratch holds the growing instruction slices emitProgram builds into,
+// so a compile allocates its program's instructions once at their final
+// length instead of at each doubling of an append.
+// A scratch slice that grew past insnScratchMax instructions is dropped
+// rather than kept for the next compile.
+var insnScratch = sync.Pool{New: func() any { return new([]insn) }}
+
+const insnScratchMax = 1024
+
 // emitProgram lowers root, the tree parsePattern returned.
 func emitProgram(root *node, flags parseFlags) *program {
-	// Emit the tree, dropping the names when no group has one.
+	// Emit the tree into a reused scratch slice.
 	e := &emitter{flags: flags}
+	scratch := insnScratch.Get().(*[]insn)
+	e.prog.insns = (*scratch)[:0]
 	e.emit(root)
+
+	// Copy the instructions out at their exact length and return the scratch
+	// slice cleared, so it pins no character sets.
+	*scratch = e.prog.insns
+	e.prog.insns = slices.Clone(e.prog.insns)
+	if cap(*scratch) <= insnScratchMax {
+		clear(*scratch)
+		insnScratch.Put(scratch)
+	}
+
+	// Drop the names when no group has one.
 	named := false
 	for _, n := range e.prog.names {
 		named = named || n != ""

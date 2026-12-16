@@ -29,8 +29,22 @@ var ErrInvalidFlags = errors.New("Invalid flags supplied to RegExp constructor."
 
 // Compile validates flags, returning them in canonical order, and compiles
 // pattern, a WTF-8 string. It fails with ErrInvalidFlags or the pattern's
-// syntax error.
+// syntax error. A Regex is immutable, so Compile returns the same Regex for a
+// pattern and flags it compiled recently; see compileCache.
 func Compile(pattern, flags string) (*Regex, string, error) {
+	// Serve a recent compile from the cache, else compile and remember it.
+	if re, canonical, ok := compiled.get(pattern, flags); ok {
+		return re, canonical, nil
+	}
+	re, canonical, err := compileUncached(pattern, flags)
+	if err == nil {
+		compiled.put(pattern, flags, re, canonical)
+	}
+	return re, canonical, err
+}
+
+// compileUncached is Compile without the cache.
+func compileUncached(pattern, flags string) (*Regex, string, error) {
 	// Reject unknown and repeated flags, and the combination of u with v.
 	var seen [len(flagOrder)]bool
 	for i := 0; i < len(flags); i++ {
