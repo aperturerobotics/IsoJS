@@ -1,0 +1,6 @@
+undef [1,2,3,1,2,3,4,5,6,10,11,12,13,14,15,16] undef [1,2,3,4,5,6,10,5,6,10,11,12,13,14,15,16] RangeError: Uint8Array.set: the source does not fit at that offset. RangeError: Uint8Array.set: the source does not fit at that offset. undef
+undef ["1n","-2n","1n","-2n"] undef ["1n","5n","-1n","-2n"] RangeError: BigInt64Array.set: the source does not fit at that offset. TypeError: Cannot mix BigInt and other types, use explicit conversions TypeError: Cannot mix BigInt and other types, use explicit conversions
+undef ["18446744073709551615n","7n"] RangeError: BigUint64Array.set: the source does not fit at that offset. undef ["18446744073709551615n","9n"]
+undef [1,-2,300,-32768] undef [1,1,-1,-7168] RangeError: Float32Array.set: the source does not fit at that offset. undef [1,-2,300,3]
+[10,21,32] [1,2,0] Error: map threw ["3n","6n"] TypeError: Cannot convert a number to a BigInt. [0,0]  RangeError: Invalid array length
+[6,7] [255,0,2,2] [1,2,3] TypeError: Uint8Array.from expects a Uint8Array, an array, an iterable, or an array-like of numbers, received null. 

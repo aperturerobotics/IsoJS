@@ -777,10 +777,22 @@ func decodeBase64Chunk(chunk []uint32, strict bool, out *[]byte) bool {
 	}
 }
 
-// decodeBase64Proposal decodes base64 per the TC39 Uint8Array base64 proposal.
-// When maxBytes >= 0, stops before exceeding maxBytes and reports UTF-16 code units read.
-func decodeBase64Proposal(text string, url bool, lastMode int, maxBytes int) ([]byte, int, bool) {
+// decodeBase64Proposal decodes base64 per the TC39 Uint8Array base64 proposal,
+// as psychoscript's base64_into does. lastMode is 0 loose, 1 strict or 2
+// stop-before-partial. When maxBytes >= 0 it stops, valid, as soon as the next
+// value would need a byte past maxBytes or the output reaches maxBytes, and
+// reports the code units read up to the last whole chunk; any text after that
+// point is not checked. On invalid text it returns the bytes decoded before
+// the failure with ok false, which setFromBase64 still writes.
+func decodeBase64Proposal(text string, url bool, lastMode int, maxBytes int) (out []byte, read int, ok bool) {
+	// A target with no room reads nothing.
+	if maxBytes == 0 {
+		return nil, 0, true
+	}
+
 	// Collect the code points and define a helper that skips ASCII whitespace.
+	// Every code point a valid read passes is ASCII, so a rune index is also a
+	// UTF-16 index wherever read is reported.
 	runes := []rune(text)
 	skipWS := func(i int) int {
 		for i < len(runes) && isASCIIWS(runes[i]) {
@@ -788,82 +800,72 @@ func decodeBase64Proposal(text string, url bool, lastMode int, maxBytes int) ([]
 		}
 		return i
 	}
-
-	// Select the alphabet, and set up the state of the decoder: the output, the
-	// pending group of up to four values, and the position read.
 	urlMode := 0
 	if url {
 		urlMode = 1
 	}
-	var out []byte
 	var chunk [4]uint32
 	chunkLen := 0
-	read := 0
 	i := 0
 	for {
+		// At the end, a partial chunk decodes only in loose mode.
 		i = skipWS(i)
 		if i == len(runes) {
-			if chunkLen > 0 {
-				if lastMode == 2 {
-					return out, read, true
-				}
-				if lastMode == 0 && chunkLen > 1 {
-					if maxBytes >= 0 && len(out)+(chunkLen-1) > maxBytes {
-						return out, read, true
-					}
-					if !decodeBase64Chunk(chunk[:chunkLen], false, &out) {
-						return nil, 0, false
-					}
-					return out, len(runes), true
-				}
-				return nil, 0, false
+			if chunkLen == 0 {
+				return out, len(runes), true
 			}
-			return out, len(runes), true
+			if lastMode == 2 {
+				return out, read, true
+			}
+			if lastMode == 0 && chunkLen > 1 && decodeBase64Chunk(chunk[:chunkLen], false, &out) {
+				return out, len(runes), true
+			}
+			return out, read, false
 		}
 		c := runes[i]
 		i++
+
+		// Padding ends the text: one or two '=' after two or three values.
 		if c == '=' {
 			if chunkLen < 2 {
-				return nil, 0, false
+				return out, read, false
 			}
 			i = skipWS(i)
 			if chunkLen == 2 {
 				if i == len(runes) {
-					if lastMode == 2 {
-						return out, read, true
-					}
-					return nil, 0, false
+					return out, read, lastMode == 2
 				}
-				if runes[i] != '=' {
-					return nil, 0, false
+				if runes[i] == '=' {
+					i = skipWS(i + 1)
 				}
-				i++
-				i = skipWS(i)
 			}
-			if i != len(runes) {
-				return nil, 0, false
-			}
-			if maxBytes >= 0 && len(out)+(chunkLen-1) > maxBytes {
-				return out, read, true
-			}
-			if !decodeBase64Chunk(chunk[:chunkLen], lastMode == 1, &out) {
-				return nil, 0, false
+			if i != len(runes) || !decodeBase64Chunk(chunk[:chunkLen], lastMode == 1, &out) {
+				return out, read, false
 			}
 			return out, len(runes), true
 		}
-		v, ok := b64Val(c, urlMode)
-		if !ok {
-			return nil, 0, false
+
+		// A value stops the read when its chunk could not fit; a full chunk
+		// decodes and stops the read once the output is full.
+		v, valid := b64Val(c, urlMode)
+		if !valid {
+			return out, read, false
+		}
+		if maxBytes > 0 {
+			room := maxBytes - len(out)
+			if (room == 1 && chunkLen == 2) || (room == 2 && chunkLen == 3) {
+				return out, read, true
+			}
 		}
 		chunk[chunkLen] = v
 		chunkLen++
 		if chunkLen == 4 {
-			if maxBytes >= 0 && len(out)+3 > maxBytes {
-				return out, read, true
-			}
 			decodeBase64Chunk(chunk[:4], false, &out)
 			chunkLen = 0
 			read = i
+			if len(out) == maxBytes {
+				return out, read, true
+			}
 		}
 	}
 }
@@ -966,10 +968,10 @@ func uint8SetFromBase64(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.V
 		return vm.Undef(), err
 	}
 	data, read, ok := decodeBase64Proposal(m.Text(first.Str), url, lastMode, b.Len)
+	copy(b.DataMut(m), data)
 	if !ok {
 		return vm.Undef(), m.NewError(m.Realm.SyntaxErrorProto, "SyntaxError", "Uint8Array.prototype.setFromBase64: the string is not valid base64.")
 	}
-	copy(b.DataMut(m), data)
 	return makeReadWritten(m, read, len(data)), nil
 }
 
