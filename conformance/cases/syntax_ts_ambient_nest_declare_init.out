@@ -1,0 +1,1 @@
+!! syntax 2:37 SyntaxError: A 'declare' modifier cannot be used in an already ambient context. Code must be plain JavaScript written as a program body.\n    at <program>:2:37\n\n  1 | // lang: typescript\n> 2 | declare namespace N { namespace Q { declare const a = 1 } }\n    |                                     ^

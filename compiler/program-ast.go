@@ -6,6 +6,9 @@ type ProgramAST struct {
 	Sp Span
 	// Body lists the top-level statements in source order.
 	Body []Stmt
+	// TypeScript reports that the source parsed as TypeScript, whose
+	// redeclaration rules differ.
+	TypeScript bool
 }
 
 // Span returns the source span of the program.

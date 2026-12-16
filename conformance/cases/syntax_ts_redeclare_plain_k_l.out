@@ -1,0 +1,1 @@
+!! syntax 3:5 SyntaxError: Identifier 'x' has already been declared. Code must be plain JavaScript written as a program body.\n    at <program>:3:5\n\n  2 | class x {}\n> 3 | let x = 1\n    |     ^

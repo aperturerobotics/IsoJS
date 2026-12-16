@@ -324,8 +324,9 @@ func (p *parser) parseProgram() (*ProgramAST, *CompileError) {
 		return nil, p.err
 	}
 	return &ProgramAST{
-		Sp:   Span{Start: start, End: p.cur.end},
-		Body: body,
+		Sp:         Span{Start: start, End: p.cur.end},
+		Body:       body,
+		TypeScript: p.typescript,
 	}, nil
 }
 
@@ -373,7 +374,7 @@ func (p *parser) parseStmt() Stmt {
 	case tokFunction:
 		return p.parseFuncDecl(false, false)
 	case tokClass:
-		return p.parseClassDecl(false, false)
+		return p.parseClassDecl(p.inAmbient > 0, false)
 	case tokIf:
 		return p.parseIf()
 	case tokWhile:
@@ -1013,10 +1014,20 @@ func (p *parser) tryParseTSStmt() (Stmt, bool) {
 			p.isContextual("namespace") || p.isContextual("module") || p.isContextual("global") ||
 			p.isContextual("type") || p.isContextual("interface") || p.isContextual("abstract") ||
 			p.isContextual("async")) {
+			if p.inAmbient > 0 {
+				p.fail("A 'declare' modifier cannot be used in an already ambient context.", start)
+				return nil, true
+			}
 			p.inAmbient++
-			_ = p.parseAmbientDecl(start)
+			d := p.parseAmbientDecl(start)
 			p.inAmbient--
-			return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}, true
+			if d == nil {
+				return nil, true
+			}
+			if e, ok := d.(*EmptyStmt); ok {
+				e.Sp.Start = start
+			}
+			return d, true
 		}
 		p.restore(st)
 	}
@@ -1072,12 +1083,16 @@ func (p *parser) tryParseTSStmt() (Stmt, bool) {
 	return nil, false
 }
 
+// parseAmbientDecl parses the declaration after declare. A variable,
+// function or class declaration parses in full, so its types meet the
+// reference's checks, and its erased statement carries it for the
+// analyzer's redeclaration checks; it compiles to nothing.
 func (p *parser) parseAmbientDecl(start uint32) Stmt {
-	// Skip ambient TS declaration body without emitting runtime bytecode.
+	// A global block's body is a scope of its own.
 	if p.isContextual("global") {
 		p.next()
 		if p.cur.kind == tokLBrace {
-			p.skipNamespaceBody(false)
+			return p.ambientStmt(start, p.parseAmbientBody(false), true)
 		}
 		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
 	}
@@ -1089,8 +1104,21 @@ func (p *parser) parseAmbientDecl(start uint32) Stmt {
 		}
 		p.restore(st)
 	}
+	if p.cur.kind == tokVar || p.cur.kind == tokConst || p.cur.kind == tokFunction ||
+		p.cur.kind == tokClass || p.isContextual("let") || p.isContextual("abstract") {
+		return p.ambientStmt(start, []Stmt{p.parseStmt()}, false)
+	}
 	p.skipToBlockOrSemi()
 	return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
+}
+
+// ambientStmt is the erased statement standing for ambient declarations
+// decls, which form a scope of their own when ns is set.
+func (p *parser) ambientStmt(start uint32, decls []Stmt, ns bool) Stmt {
+	if p.err != nil {
+		return nil
+	}
+	return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true, Ambient: decls, AmbientScope: ns}
 }
 
 func (p *parser) parseTSNamespace(start uint32) Stmt {
@@ -1110,8 +1138,7 @@ func (p *parser) parseTSNamespace(start uint32) Stmt {
 		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
 	}
 	if p.inAmbient > 0 {
-		p.skipNamespaceBody(!isStringMod)
-		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
+		return p.ambientStmt(start, p.parseAmbientBody(!isStringMod), true)
 	}
 	if isStringMod {
 		p.failUnsupported("SyntaxError: TypeScript namespaces with runtime values are not supported.", start)
@@ -1132,6 +1159,10 @@ func (p *parser) parseTSNamespace(start uint32) Stmt {
 				p.fail(exportAssignInNamespace, at)
 				return nil
 			}
+			if p.cur.kind == tokDefault {
+				p.fail(defaultExportInNamespace, at)
+				return nil
+			}
 		}
 		if p.isContextual("type") || p.isContextual("interface") || p.isContextual("declare") {
 			_, _ = p.tryParseTSStmt()
@@ -1148,48 +1179,91 @@ func (p *parser) parseTSNamespace(start uint32) Stmt {
 	return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
 }
 
-// exportAssignInNamespace is the parse error for `export =` in a namespace
-// body, which TypeScript allows only in a quoted module or the global scope.
-const exportAssignInNamespace = "An export assignment cannot be used in a namespace."
+// Parse errors for exports a namespace body may not hold: TypeScript allows
+// export = and export default only in a quoted module or the global scope.
+const (
+	exportAssignInNamespace  = "An export assignment cannot be used in a namespace."
+	defaultExportInNamespace = "A default export can only be used in an ECMAScript-style module."
+	exportAssignWithOthers   = "An export assignment cannot be used in a module with other exported elements."
+)
 
-// skipNamespaceBody skips the braced body of an ambient namespace (ns true)
-// or of a quoted module or global block (ns false), checking only the export
-// assignments the reference refuses: one at namespace level, including in a
-// namespace nested anywhere inside.
-func (p *parser) skipNamespaceBody(ns bool) {
+// parseAmbientBody parses the braced body of an ambient namespace (ns set)
+// or of a quoted module or global block, and returns the variable, function
+// and class declarations it holds, a nested namespace as an erased
+// statement carrying its own. A body holds declarations only; an export
+// assignment shares a quoted module with no other export.
+func (p *parser) parseAmbientBody(ns bool) []Stmt {
+	// Track the export assignment and other exports a quoted module may
+	// not hold together.
 	p.next() // '{'
+	var decls []Stmt
+	assignAt, exported := uint32(0), false
+	assigned := false
 	for p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
-		switch {
-		case p.cur.kind == tokLBrace:
-			p.skipNamespaceBody(ns)
-			continue
-		case p.cur.kind == tokExport:
-			at := p.cur.start
+		at := p.cur.start
+		if p.cur.kind == tokExport {
 			p.next()
-			if ns && p.cur.kind == tokAssign {
-				p.fail(exportAssignInNamespace, at)
-				return
-			}
-			continue
-		case p.isContextual("namespace") || p.isContextual("module"):
-			p.next()
-			if p.cur.kind == tokIdent && !p.cur.lineBefore {
-				for p.next(); p.cur.kind == tokDot; {
-					p.next()
-					p.next()
+			switch {
+			case p.cur.kind == tokAssign:
+				if ns {
+					p.fail(exportAssignInNamespace, at)
+					return nil
 				}
-				if p.cur.kind == tokLBrace {
-					p.skipNamespaceBody(true)
+				assignAt, assigned = at, true
+				p.skipToStmtEnd()
+				continue
+			case p.cur.kind == tokDefault:
+				if ns {
+					p.fail(defaultExportInNamespace, at)
+					return nil
 				}
+				exported = true
+				p.skipToStmtEnd()
+				continue
 			}
-			continue
+			exported = true
 		}
-		p.next()
+		start := p.cur.start
+		switch {
+		case p.cur.kind == tokVar || p.cur.kind == tokConst || p.cur.kind == tokFunction ||
+			p.cur.kind == tokClass || p.isContextual("let") || p.isContextual("abstract"):
+			decls = append(decls, p.parseStmt())
+		case p.cur.kind == tokImport:
+			p.skipToStmtEnd()
+		case p.isContextual("namespace") || p.isContextual("module"):
+			st := p.save()
+			p.next()
+			if !p.cur.lineBefore && (p.cur.kind == tokIdent || p.cur.kind == tokString) {
+				decls = append(decls, p.parseTSNamespace(start))
+				continue
+			}
+			p.restore(st)
+			p.fail(ambientStatement, start)
+		default:
+			if d, ok := p.tryParseTSStmt(); ok {
+				decls = append(decls, d)
+				continue
+			}
+			p.fail(ambientStatement, start)
+		}
+	}
+	if assigned && exported && p.err == nil {
+		p.fail(exportAssignWithOthers, assignAt)
 	}
 	if p.cur.kind == tokRBrace {
 		p.next()
 	}
+	return decls
 }
+
+// Parse errors for code in an ambient context: a statement rather than a
+// declaration in a namespace or module body, an initializer, and a function
+// or method body.
+const (
+	ambientStatement      = "Statements are not allowed in ambient contexts."
+	ambientInitializer    = "Initializers are not allowed in ambient contexts."
+	ambientImplementation = "An implementation cannot be declared in ambient contexts."
+)
 
 func (p *parser) skipToStmtEnd() {
 	// Skip tokens until semicolon, newline, or closing brace.
@@ -1456,13 +1530,20 @@ func (p *parser) parseVarDecl(inForHead bool) *VarDecl {
 		if p.typescript && p.cur.kind == tokBang {
 			p.next()
 		}
-		if p.typescript && p.cur.kind == tokColon {
+		typed := p.typescript && p.cur.kind == tokColon
+		if typed {
 			p.next()
 			p.skipTSType()
 		}
 		var init Expr
 		if p.cur.kind == tokAssign {
 			p.next()
+			// An ambient const without a type may hold its value, as
+			// TypeScript's literal constants do.
+			if p.inAmbient > 0 && (kind != VarKindConst || typed) {
+				p.fail(ambientInitializer, p.cur.start)
+				return nil
+			}
 			init = p.parseAssignExpr(!inForHead)
 			if p.err != nil {
 				return nil
@@ -1535,7 +1616,12 @@ func (p *parser) parseFuncDecl(isAsync, isDeclare bool) *FuncDecl {
 	// Handle TypeScript overload signature (no body).
 	if p.typescript && p.cur.kind != tokLBrace {
 		p.consumeSemi()
-		return &FuncDecl{Sp: Span{Start: start, End: p.cur.start}, Name: nameTok.text, Declare: true}
+		return &FuncDecl{Sp: Span{Start: start, End: p.cur.start}, Name: nameTok.text,
+			NameSpan: Span{Start: nameTok.start, End: nameTok.end}, Declare: true}
+	}
+	if p.inAmbient > 0 {
+		p.fail(ambientImplementation, p.cur.start)
+		return nil
 	}
 
 	// Parse the body inside the function context.
@@ -1948,6 +2034,10 @@ func (p *parser) parseClassMember() *ClassMember {
 			p.consumeSemi()
 			return nil
 		}
+		if p.inAmbient > 0 {
+			p.fail(ambientImplementation, p.cur.start)
+			return nil
+		}
 		body := p.parseFuncBody(funcCtx{params: params, isAsync: isAsync, isGen: isGen, unique: true, start: paramsAt, bodyless: true})
 		if p.err != nil {
 			return nil
@@ -1982,6 +2072,10 @@ func (p *parser) parseClassMember() *ClassMember {
 	var val Expr
 	if p.cur.kind == tokAssign {
 		p.next()
+		if p.inAmbient > 0 {
+			p.fail(ambientInitializer, p.cur.start)
+			return nil
+		}
 		val = p.parseAssignExpr(true)
 	}
 	p.consumeSemi()
@@ -2967,7 +3061,18 @@ func (p *parser) parseUnaryExpr() Expr {
 	p.takeUndetermined()
 	start := p.cur.start
 
-	// Reject TypeScript angle-bracket type assertion '<Type>expr'.
+	// Reject TypeScript angle-bracket type assertion '<Type>expr', except
+	// in an ambient const's value, which is never lowered or run.
+	if p.typescript && p.cur.kind == tokLT && p.inAmbient > 0 {
+		p.next()
+		p.skipTSType()
+		if p.cur.kind != tokGT {
+			p.fail(unexpectedToken(p.lex.src, p.cur.start), p.cur.start)
+			return nil
+		}
+		p.next()
+		return p.parseUnaryExpr()
+	}
 	if p.typescript && p.cur.kind == tokLT {
 		p.failUnsupported("SyntaxError: Angle-bracket type assertions are not supported. Use 'as' instead.", start)
 		return nil

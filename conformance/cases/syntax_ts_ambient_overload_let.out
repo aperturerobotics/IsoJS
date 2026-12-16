@@ -1,0 +1,1 @@
+!! syntax 3:5 SyntaxError: Identifier 'f' has already been declared. Code must be plain JavaScript written as a program body.\n    at <program>:3:5\n\n  2 | function f(): void\n> 3 | let f = 1\n    |     ^

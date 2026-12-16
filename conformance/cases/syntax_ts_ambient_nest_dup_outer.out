@@ -1,0 +1,1 @@
+!! syntax 2:60 SyntaxError: Initializers are not allowed in ambient contexts. Code must be plain JavaScript written as a program body.\n    at <program>:2:60\n\n  1 | // lang: typescript\n> 2 | declare namespace N { let a: number; namespace Q { let a = 1 } }\n    |                                                            ^

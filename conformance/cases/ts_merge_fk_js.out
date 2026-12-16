@@ -1,0 +1,1 @@
+!! syntax 2:7 SyntaxError: Identifier 'x' has already been declared. Code must be plain JavaScript written as a program body.\n    at <program>:2:7\n\n  1 | function x() { return 1 }\n> 2 | class x {}\n    |       ^

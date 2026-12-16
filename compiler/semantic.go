@@ -75,6 +75,43 @@ type scope struct {
 	// ownsArgs marks the scope of a function that is not an arrow, which
 	// owns the arguments binding its body and nested arrows read.
 	ownsArgs bool
+	// ghosts holds the names ambient declarations and overload signatures
+	// declare in the scope, which bind nothing but which every other
+	// declaration of the name must agree with.
+	ghosts map[string]ghost
+}
+
+// ghost describes one declaration of a name for the redeclaration rules:
+// its binding kind, the form of declaration, and where its name starts.
+type ghost struct {
+	kind VarKind
+	form declForm
+	pos  uint32
+}
+
+// declForm is the form of a declaration, which TypeScript's redeclaration
+// rules distinguish.
+type declForm uint8
+
+const (
+	// formBinding is a variable, parameter or import binding.
+	formBinding declForm = iota
+	// formFunc is a function declaration.
+	formFunc
+	// formClass is a class declaration.
+	formClass
+)
+
+// formOf is the form of a declaration that is a function (isFunc), a class
+// (isClass) or neither.
+func formOf(isFunc, isClass bool) declForm {
+	switch {
+	case isFunc:
+		return formFunc
+	case isClass:
+		return formClass
+	}
+	return formBinding
 }
 
 // deadZoneUnread reports whether no access to the let or const binding s
@@ -130,6 +167,7 @@ func analyzeProgram(prog *ProgramAST) (*semanticInfo, *CompileError) {
 		},
 		fnCallBefore: make(map[symID]uint32),
 		annexSym:     make(map[*FuncDecl]symID),
+		ts:           prog.TypeScript,
 	}
 
 	// Create the root scope and hoist the program's declarations.
@@ -170,6 +208,127 @@ type analyzer struct {
 	// annexSym holds the function scope binding hoistAnnexB chose for a
 	// function declared in a block or as an if branch or label body.
 	annexSym map[*FuncDecl]symID
+	// ts selects TypeScript's redeclaration rules (see redeclares).
+	ts bool
+}
+
+// redeclares reports whether declaring n in the scope where p is already
+// declared fails. Two vars, or two functions, share a binding; anything
+// lexical conflicts. TypeScript, as the reference binds it, also merges a
+// function with a class, and refuses a function declared after a var or
+// parameter of its name in the same function scope.
+func (a *analyzer) redeclares(p, n ghost) bool {
+	switch {
+	case a.ts && p.form != n.form && p.form != formBinding && n.form != formBinding:
+		return false
+	case p.kind == VarKindVar && n.kind == VarKindVar:
+		if a.ts && p.form != n.form {
+			v, f := p, n
+			if p.form == formFunc {
+				v, f = n, p
+			}
+			return v.pos < f.pos
+		}
+		return false
+	}
+	return p.form != formFunc || n.form != formFunc
+}
+
+// ghostOf describes symbol s for redeclares.
+func ghostOf(s *symbol) ghost {
+	return ghost{kind: s.kind, form: formOf(s.isFuncDecl, s.isClass), pos: s.declPos}
+}
+
+// redeclared records the redeclaration error for name between declarations
+// at p and n, reporting the later one as acorn does.
+func (a *analyzer) redeclared(name string, p, n uint32) {
+	if a.info.err == nil {
+		a.info.err = parseErrorAt("Identifier '"+name+"' has already been declared", max(p, n))
+	}
+}
+
+// declareGhost declares name with description n as an ambient declaration
+// or overload signature in scopeID: it checks n against the scope's binding
+// and ghost of the name and records the ghost, binding nothing.
+func (a *analyzer) declareGhost(scopeID int, name string, n ghost) {
+	// A var declares in its function's scope.
+	if n.kind == VarKindVar {
+		scopeID = a.info.scopes[scopeID].fnScope
+	}
+	sc := &a.info.scopes[scopeID]
+	if id, ok := sc.bindings[name]; ok {
+		if prev := &a.info.symbols[id]; !prev.isImport && a.redeclares(ghostOf(prev), n) {
+			a.redeclared(name, prev.declPos, n.pos)
+		}
+	}
+	if sc.ghosts == nil {
+		sc.ghosts = make(map[string]ghost)
+	}
+	a.addGhost(sc.ghosts, name, n)
+}
+
+// addGhost checks n against ghosts' entry for name and records it there
+// when the name has none.
+func (a *analyzer) addGhost(ghosts map[string]ghost, name string, n ghost) {
+	g, ok := ghosts[name]
+	if !ok {
+		ghosts[name] = n
+		return
+	}
+	if a.redeclares(g, n) {
+		a.redeclared(name, g.pos, n.pos)
+	}
+}
+
+// ambientGhosts calls add for each name ambient declaration st declares; a
+// function declared in a function scope (inFunc) binds as a var.
+func ambientGhosts(st Stmt, inFunc bool, add func(string, ghost)) {
+	switch s := st.(type) {
+	case *VarDecl:
+		for _, d := range s.Decls {
+			if ip, ok := d.ID.(*IdentPattern); ok {
+				add(ip.Name, ghost{kind: s.Kind, pos: ip.Sp.Start})
+			}
+		}
+	case *FuncDecl:
+		kind := VarKindLet
+		if inFunc {
+			kind = VarKindVar
+		}
+		if s.Name != "" {
+			add(s.Name, ghost{kind: kind, form: formFunc, pos: s.NameSpan.Start})
+		}
+	case *ClassDecl:
+		if s.Name != "" {
+			add(s.Name, ghost{kind: VarKindLet, form: formClass, pos: s.NameSpan.Start})
+		}
+	}
+}
+
+// hoistAmbient declares the ghosts of erased statement e in scopeID; a
+// namespace or module body checks its declarations in a scope of its own.
+func (a *analyzer) hoistAmbient(e *EmptyStmt, scopeID int) {
+	if e.AmbientScope {
+		a.checkAmbientScope(e.Ambient)
+		return
+	}
+	inFunc := a.info.scopes[scopeID].isFunc
+	for _, st := range e.Ambient {
+		ambientGhosts(st, inFunc, func(name string, g ghost) { a.declareGhost(scopeID, name, g) })
+	}
+}
+
+// checkAmbientScope checks the redeclarations among the declarations of a
+// namespace or module body, nested bodies each in their own scope.
+func (a *analyzer) checkAmbientScope(decls []Stmt) {
+	ghosts := make(map[string]ghost)
+	for _, st := range decls {
+		if e, ok := st.(*EmptyStmt); ok && e.AmbientScope {
+			a.checkAmbientScope(e.Ambient)
+			continue
+		}
+		ambientGhosts(st, true, func(name string, g ghost) { a.addGhost(ghosts, name, g) })
+	}
 }
 
 func (a *analyzer) pushScope(parent int, isFunc bool) int {
@@ -205,17 +364,16 @@ func (a *analyzer) declare(scopeID int, name string, kind VarKind, pos uint32, i
 			}
 			return existing
 		}
-		if kind != VarKindVar || prev.kind != VarKindVar {
-			if !isFuncDecl || !prev.isFuncDecl {
-				if a.info.err == nil {
-					// Hoisting declares out of source order; acorn reports the
-					// later declaration.
-					a.info.err = parseErrorAt("Identifier '"+name+"' has already been declared", max(pos, prev.declPos))
-				}
-			}
+		n := ghost{kind: kind, form: formOf(isFuncDecl, isClass), pos: pos}
+		if a.redeclares(ghostOf(prev), n) {
+			// Hoisting declares out of source order; acorn reports the
+			// later declaration.
+			a.redeclared(name, prev.declPos, pos)
 		}
+		a.checkGhost(sc, name, n)
 		return existing
 	}
+	a.checkGhost(sc, name, ghost{kind: kind, form: formOf(isFuncDecl, isClass), pos: pos})
 
 	// Allocate the next symbol id and record the symbol in its scope.
 	a.orderCounter++
@@ -235,6 +393,14 @@ func (a *analyzer) declare(scopeID int, name string, kind VarKind, pos uint32, i
 	})
 	sc.bindings[name] = id
 	return id
+}
+
+// checkGhost checks a declaration n of name in sc against the ghost of the
+// name there.
+func (a *analyzer) checkGhost(sc *scope, name string, n ghost) {
+	if g, ok := sc.ghosts[name]; ok && a.redeclares(g, n) {
+		a.redeclared(name, g.pos, n.pos)
+	}
 }
 
 func (a *analyzer) resolve(scopeID int, name string) (symID, bool) {
@@ -627,6 +793,13 @@ func (a *analyzer) hoistLexical(stmts []Stmt, scopeID int, keepCheck bool) {
 				a.declareImport(scopeID, spec.Local)
 			}
 			a.info.hoisted[s] = true
+		case *EmptyStmt:
+			a.hoistAmbient(s, scopeID)
+		case *FuncDecl:
+			if s.Declare {
+				// An overload signature declares its name as a function.
+				ambientGhosts(s, a.info.scopes[scopeID].isFunc, func(name string, g ghost) { a.declareGhost(scopeID, name, g) })
+			}
 		}
 	}
 	for i := first; i < len(a.info.symbols); i++ {

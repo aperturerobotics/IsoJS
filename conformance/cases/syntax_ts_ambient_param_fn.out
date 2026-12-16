@@ -1,0 +1,1 @@
+!! syntax 2:34 SyntaxError: Identifier 'x' has already been declared. Code must be plain JavaScript written as a program body.\n    at <program>:2:34\n\n  1 | // lang: typescript\n> 2 | function g(x: number) { function x() { return 2 } return typeof x }\n    |                                  ^

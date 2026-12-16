@@ -1,0 +1,1 @@
+!! syntax 2:37 SyntaxError: Identifier 'g' has already been declared. Code must be plain JavaScript written as a program body.\n    at <program>:2:37\n\n  1 | // lang: typescript\n> 2 | declare global { var g: number; let g: string }\n    |                                     ^

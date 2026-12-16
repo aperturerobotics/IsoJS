@@ -1,0 +1,1 @@
+!! syntax 3:7 SyntaxError: Identifier 'x' has already been declared. Code must be plain JavaScript written as a program body.\n    at <program>:3:7\n\n  2 | const x = 1\n> 3 | const x = 1\n    |       ^

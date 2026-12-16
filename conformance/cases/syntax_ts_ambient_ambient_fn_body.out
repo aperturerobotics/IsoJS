@@ -1,0 +1,1 @@
+!! syntax 2:22 SyntaxError: An implementation cannot be declared in ambient contexts. Code must be plain JavaScript written as a program body.\n    at <program>:2:22\n\n  1 | // lang: typescript\n> 2 | declare function f() { return 1 }\n    |                      ^

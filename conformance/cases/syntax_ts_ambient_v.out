@@ -1,0 +1,1 @@
+!! syntax 2:67 SyntaxError: An export assignment cannot be used in a module with other exported elements. Code must be plain JavaScript written as a program body.\n    at <program>:2:67\n\n  1 | // lang: typescript\n> 2 | declare module "m" { export function f(): void; export default f; export = f }\n    |                                                                   ^

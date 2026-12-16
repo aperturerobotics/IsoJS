@@ -1,0 +1,1 @@
+!! syntax 2:23 SyntaxError: Initializers are not allowed in ambient contexts. Code must be plain JavaScript written as a program body.\n    at <program>:2:23\n\n  1 | // lang: typescript\n> 2 | declare class C { x = 1 }\n    |                       ^

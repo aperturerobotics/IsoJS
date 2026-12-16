@@ -1,0 +1,1 @@
+!! syntax 2:38 SyntaxError: Identifier 'x' has already been declared. Code must be plain JavaScript written as a program body.\n    at <program>:2:38\n\n  1 | // lang: typescript\n> 2 | try { throw 1 } catch (x) { function x() {} }\n    |                                      ^

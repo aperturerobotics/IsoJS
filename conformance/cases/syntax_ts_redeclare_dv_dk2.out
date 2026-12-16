@@ -1,0 +1,1 @@
+!! syntax 3:15 SyntaxError: Identifier 'x' has already been declared. Code must be plain JavaScript written as a program body.\n    at <program>:3:15\n\n  2 | declare var x: number\n> 3 | declare class x {}\n    |               ^
