@@ -279,10 +279,9 @@ func (v *Vm) ResumeCoroutine(c uint32, outcome Res) Res {
 		v.push(outcome.Value)
 	}
 
-	// Resume execution of the restored coroutine frame.
-	_, thrown, hasErr := v.Run()
-	if hasErr {
-		return ErrRes(thrown)
+	// Resume execution of the restored coroutine frame; its exit is unused.
+	if v.runTop() {
+		return ErrRes(v.takeThrow())
 	}
 	return Ok(UndefValue())
 }
@@ -702,8 +701,8 @@ func (v *Vm) CollectGenerator(g Id) ([]Value, *Value) {
 	if v.enterGenerator(g, Resume{Tag: ResumeCollect, CollectID: arrID}, true) {
 		v.push(UndefValue())
 	}
-	_, thrown, hasErr := v.Run()
-	if hasErr {
+	if v.runTop() {
+		thrown := v.takeThrow()
 		return nil, &thrown
 	}
 	items := v.Heap.Get(arrID).Items
@@ -749,9 +748,8 @@ func (v *Vm) RunAsyncGenerator(g Id, kind uint8, outcome Res, awaited bool) Res 
 	}
 
 	// Execute the async generator body until it yields, awaits, or completes.
-	_, thrown, hasErr := v.Run()
-	if hasErr {
-		return ErrRes(thrown)
+	if v.runTop() {
+		return ErrRes(v.takeThrow())
 	}
 	return Ok(UndefValue())
 }

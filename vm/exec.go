@@ -588,22 +588,45 @@ func (v *Vm) pushClosureFrame(id Id, fpos int, argc int, isBase, construct bool)
 // Run executes the active frames on the VM stack until the base frame returns, yields,
 // suspends, or throws an uncaught exception.
 func (v *Vm) Run() (Exit, Value, bool) {
-	// Only a top-level resumable run can suspend at a loop back-edge.
-	resumable := v.ResumableRun && v.runDepth == 0
-	v.ResumableRun = false
-	depth := uint32(2)
-	if resumable {
-		depth = 1
-	}
-
-	// Track nested run depth around the dispatch loop.
-	v.runDepth += depth
+	// Run the frames under the nested run depth, then take the parked result.
+	resumable, depth := v.enterRun()
 	threw := v.runFrames(resumable)
 	v.runDepth -= depth
 	if threw {
 		return Exit{}, v.takeThrow(), true
 	}
 	return v.takeExit(), UndefValue(), false
+}
+
+// runTop is Run without taking the result: it reports whether the run threw,
+// leaving the thrown value for takeThrow, or else the exit in pendingExit.
+// A caller with no use for the exit leaves it there. Every run that does not
+// throw parks a new exit before returning, and an Exit holds no Go pointer,
+// so a stale one is never read and keeps nothing alive. Skipping the take
+// saves an async resume a 48 byte load that missed store forwarding.
+func (v *Vm) runTop() bool {
+	// Run the frames under the nested run depth.
+	resumable, depth := v.enterRun()
+	threw := v.runFrames(resumable)
+	v.runDepth -= depth
+	return threw
+}
+
+// enterRun adds a run's depth to the nested run counter and returns it with
+// whether the run may suspend; the caller subtracts it after runFrames. Run
+// and runTop share it rather than one calling the other, since Run is on
+// hot callback paths and a second call level cost closure_calls 10 percent
+// of its cycles.
+func (v *Vm) enterRun() (resumable bool, depth uint32) {
+	// Only a top-level resumable run can suspend at a loop back-edge.
+	resumable = v.ResumableRun && v.runDepth == 0
+	v.ResumableRun = false
+	depth = 2
+	if resumable {
+		depth = 1
+	}
+	v.runDepth += depth
+	return resumable, depth
 }
 
 // exitRun parks an exit of kind with val for runFrames' caller and reports
@@ -634,10 +657,10 @@ func (v *Vm) ContinueFrames() Res {
 		return Ok(UndefValue())
 	}
 	v.ResumableRun = true
-	_, thrown, hasErr := v.Run()
+	threw := v.runTop()
 	v.ResumableRun = false
-	if hasErr {
-		return ErrRes(thrown)
+	if threw {
+		return ErrRes(v.takeThrow())
 	}
 	return Ok(UndefValue())
 }
