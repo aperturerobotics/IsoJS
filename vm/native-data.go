@@ -2,11 +2,12 @@ package vm
 
 // NativeData holds a native function pointer and optional bound data value.
 type NativeData struct {
-	// Fn runs the function.
+	// Fn runs a function that has no Host. Exactly one of Fn and Host is
+	// set; callers run a native through Vm.callNativeData, which picks it.
 	Fn NativeFn
-	// Host is the HostFn that Fn wraps, for functions made by NativeFunction;
-	// nil otherwise. A call instruction runs Host directly, skipping the Res
-	// that Fn builds only for the caller to take apart again.
+	// Host runs a function made by NativeFunction. It returns a value and an
+	// error rather than a Res, so a call instruction pushes or throws its
+	// result directly, and the function needs no wrapper closure.
 	Host HostFn
 	// Data is the value CalleeData returns.
 	Data Value

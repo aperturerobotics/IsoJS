@@ -318,15 +318,11 @@ type HostFn func(m *Vm, this Value, args []Value, callee Id) (Value, error)
 // NativeFunction allocates a function object that runs fn, with the given
 // name and length properties and data available through CalleeData.
 func (v *Vm) NativeFunction(name string, length int, fn HostFn, data Value) Value {
-	native := func(m *Vm, this Value, args []Value, callee Id) Res {
-		val, err := fn(m, this, args, callee)
-		if err != nil {
-			return ErrRes(m.ErrorValue(err))
-		}
-		return Ok(val)
-	}
+	// Fill a payload carved from the heap's native block and attach it.
+	nd := v.Heap.newNative()
+	nd.Host, nd.Data, nd.Name, nd.Length = fn, data, name, length
 	obj := NewObj(v.Realm.FunctionProto, ObjNative)
-	obj.SetNative(&NativeData{Fn: native, Host: fn, Data: data, Name: name, Length: length})
+	obj.SetNative(nd)
 	return ObjValue(v.Alloc(obj))
 }
 
@@ -757,6 +753,7 @@ func InlineBig(id Id) (n int64, ok bool) {
 
 // Methods defines each method in specs on target as a non-enumerable property.
 func (v *Vm) Methods(target Id, specs []MethodSpec) {
+	v.ReserveProps(target, len(specs))
 	for _, s := range specs {
 		f := v.Method(target, s.Name, s.Length, s.Fn)
 		if s.BorrowsArgs {

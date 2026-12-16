@@ -66,7 +66,9 @@ func (pt *PropTable) PushNew(key Atom, val Value, flags PropFlags) {
 	if pt.index != nil {
 		pt.index[key] = idx
 	} else if len(pt.List) > propIndexMin {
-		pt.index = make(map[Atom]int, len(pt.List))
+		// Size the index for the list's capacity, which ReserveProps sets
+		// for a built-in's known properties, so filling it never rehashes.
+		pt.index = make(map[Atom]int, cap(pt.List))
 		for i, p := range pt.List {
 			pt.index[p.Key] = i
 		}

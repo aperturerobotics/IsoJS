@@ -14,6 +14,12 @@ type benchCase struct {
 
 var representativeBenchCases = []benchCase{
 	{
+		// NewSession measures what every session pays before running code:
+		// realm and builtin installation, then one trivial evaluation.
+		name: "NewSession",
+		code: `return 0`,
+	},
+	{
 		name: "NumericLoop",
 		code: `let sum = 0
 for (let i = 0; i < 300000; i++) sum = (sum + i * 3) % 1000003

@@ -23,7 +23,7 @@ func (v *Vm) Call(f Value, this Value, args []Value) Res {
 	case ObjClosure:
 		return v.callClosure(f, id, this, args)
 	case ObjNative:
-		return v.callNative(obj.Native().Fn, id, this, args)
+		return v.callNativeData(obj.Native(), id, this, args)
 	case ObjBound:
 		bd := obj.Bound()
 		all := make([]Value, 0, len(bd.Args)+len(args))
@@ -290,6 +290,32 @@ func (v *Vm) callNative(fn NativeFn, callee Id, this Value, args []Value) Res {
 	return r
 }
 
+// callNativeData runs the native function nd, its Host or its Fn, under the
+// depth limit and fuel charge of callNative. A Host error becomes the thrown
+// value ErrorValue makes of it.
+func (v *Vm) callNativeData(nd *NativeData, callee Id, this Value, args []Value) Res {
+	// A function without Host runs its Fn through callNative.
+	h := nd.Host
+	if h == nil {
+		return v.callNative(nd.Fn, callee, this, args)
+	}
+
+	// Run Host under the depth limit and fuel charge.
+	if v.nativeDepth >= MaxNativeDepth {
+		return ErrRes(v.RangeError("Maximum call stack size exceeded"))
+	}
+	v.nativeDepth++
+	v.spend(NativeFuel)
+	val, err := h(v, this, args, callee)
+	v.nativeDepth--
+
+	// Return the value, or the thrown value ErrorValue makes of the error.
+	if err != nil {
+		return ErrRes(v.ErrorValue(err))
+	}
+	return Ok(val)
+}
+
 // callHostOp runs a HostFn for a call instruction under the same depth limit
 // and fuel charge as callNative, pushing its result or throwing its error.
 func (v *Vm) callHostOp(fn HostFn, callee Id, this Value, args []Value) execStatus {
@@ -302,7 +328,7 @@ func (v *Vm) callHostOp(fn HostFn, callee Id, this Value, args []Value) execStat
 	val, err := fn(v, this, args, callee)
 	v.nativeDepth--
 
-	// Push the result, or throw the error as the wrapper in NativeFunction does.
+	// Push the result, or throw the error as callNativeData does.
 	if err != nil {
 		return v.throwOp(v.ErrorValue(err))
 	}

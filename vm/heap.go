@@ -18,6 +18,9 @@ type Heap struct {
 	// itemSlab is the unused rest of the block literalItems carves array
 	// element lists from.
 	itemSlab []Value
+	// nativeSlab is the unused rest of the block newNative carves native
+	// function payloads from.
+	nativeSlab []NativeData
 }
 
 // propSlabLen is how many entries one literalProps or literalItems block
@@ -67,6 +70,19 @@ func (h *Heap) literalItems(n int) []Value {
 	list := h.itemSlab[:0:n]
 	h.itemSlab = h.itemSlab[n:]
 	return list
+}
+
+// newNative returns a zeroed NativeData carved from a shared block, so the
+// thousand built-in functions a session installs share a few allocations.
+// The pinned memory reasoning of literalProps applies: a block lives while
+// any function carved from it does.
+func (h *Heap) newNative() *NativeData {
+	if len(h.nativeSlab) == 0 {
+		h.nativeSlab = make([]NativeData, propSlabLen)
+	}
+	nd := &h.nativeSlab[0]
+	h.nativeSlab = h.nativeSlab[1:]
+	return nd
 }
 
 // Shape numbers below uniqueShapes are shared: each indexes its node in

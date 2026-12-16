@@ -121,9 +121,13 @@ var symbolNames = [...]string{
 	"Symbol.toStringTag",
 }
 
+// internedHint sizes a new table's Interned map: installing the engine's
+// built-ins interns about 490 names, so the map never rehashes on the way.
+const internedHint = 512
+
 // NewStrings initializes a string table holding only the symbol atoms.
 func NewStrings() Strings {
-	st := Strings{Interned: make(map[string]Atom)}
+	st := Strings{Interned: make(map[string]Atom, internedHint)}
 	st.reserveSymbols()
 	return st
 }
