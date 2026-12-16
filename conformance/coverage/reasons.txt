@@ -238,3 +238,42 @@ builtins/collections.rs 253,282 invariant the plain native's key comes from a ho
 builtins/collections.rs 346,569 invariant the frame makes no catching call and resumes no generator
 builtins/collections.rs 352,561,590 invariant the frame's slot holds the Map, Set or array its entry made
 builtins/collections.rs 659 invariant make_error returns an object
+
+# compile_as (compiler.rs 117-142) borrows the thread's arena for
+# compile_in, which parses, checks and lowers without running code, so no
+# compile starts inside another and the borrow never fails.
+compiler.rs 134-141 invariant compile_in calls no compile, so the thread arena is never already borrowed
+# SemanticBuilder (compiler.rs 283-286) binds every declared identifier
+# and enters every scoped node of the program compile_program then walks
+# unchanged (compiler.rs 290-299; oxc_semantic builder.rs 930-935, 1025).
+# A function or class statement always has a name: only export default
+# omits it, and that compiles to a throw (compiler.rs 3604-3605).
+compiler.rs 2006,2058,2097,2173,2191,4446,5976 invariant SemanticBuilder bound every declared identifier the compiler reads
+compiler.rs 3161,3521,4024,4161,4196,4263,4329,4391,4395 invariant SemanticBuilder set the scope_id of every scoped node the compiler reads
+# compute_captured (compiler.rs 298) gives a Cell store to every binding,
+# arguments object and this that an inner function captures, before
+# compile_program resolves any capture.
+compiler.rs 2364-2368,2574-2578,5935-5939 invariant compute_captured gave every captured binding, arguments and this a cell
+# The semantic check (compiler.rs 283-288) rejects a break or continue
+# with no enclosing target before compile.
+compiler.rs 3933-3937 invariant the semantic check already refused a break or continue without a target
+# Each loop and switch pushes its own control before compiling its body,
+# and every nested control pops itself, so the pop finds it.
+compiler.rs 3982,4360 invariant the loop or switch pushed the control its pop finds
+# A for-in or for-of head declares exactly one binding, and every other
+# ForStatementLeft variant is an assignment target.
+compiler.rs 4135,4141 invariant a for-in or for-of head is one declarator or an assignment target
+# The parser runs with preserve_parens false (compiler.rs 312-315), and
+# oxc builds a ParenthesizedExpression only when it is set (oxc_parser
+# js/expression.rs 412).
+compiler.rs 2257,4835,6769 invariant no ParenthesizedExpression exists without preserve_parens
+# const_vals gains an entry only for a const outside a switch (compiler.rs
+# 2064-2068), and a symbol's info never changes after it is declared.
+compiler.rs 2206 invariant const_vals holds only consts outside a switch
+# Semantic resolution binds a reference only to a declaration of its own
+# or an enclosing function, so the binding's depth is never deeper.
+compiler.rs 2215 invariant a referenced binding's function encloses the reference
+# sync_module is true only through compile_module (compiler.rs 38-41),
+# reached from run.rs 566 for a host's named module (runtime.rs 845,
+# session.rs 81 and 1245); a program's own compile passes false.
+compiler.rs 4149-4155,4908-4914 host-api synchronous named modules refuse top-level await, compiled only for a host's module
