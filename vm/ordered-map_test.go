@@ -99,3 +99,47 @@ func TestOrderedMapModel(t *testing.T) {
 		}
 	}
 }
+
+// TestOrderedMapStorage checks that a small map holds a small first chunk
+// rather than a whole one, and that a map grown past one chunk, then
+// compacted, keeps every entry in insertion order.
+func TestOrderedMapStorage(t *testing.T) {
+	// numKey is the MapKey of the number i, matching its entry key value.
+	numKey := func(i int) MapKey { return MapKey{Kind: KindNum, Bits: math.Float64bits(float64(i))} }
+
+	// One entry keeps the first chunk at its minimum capacity.
+	var small OrderedMap
+	small.Set(numKey(1), NumValue(1), NumValue(1))
+	if c := cap(small.entries.chunks[0]); c != firstChunkMin {
+		t.Fatalf("one entry map holds a chunk of %d, want %d", c, firstChunkMin)
+	}
+
+	// Fill three chunks' worth, delete every even key, and compact.
+	n := 3*chunkLen + 5
+	var m OrderedMap
+	for i := range n {
+		m.Set(numKey(i), NumValue(float64(i)), NumValue(float64(i)))
+	}
+	if c := cap(m.entries.chunks[0]); c != chunkLen {
+		t.Fatalf("first chunk grew to %d, want %d", c, chunkLen)
+	}
+	for i := 0; i < n; i += 2 {
+		m.Delete(numKey(i))
+	}
+	m.Compact()
+
+	// The odd keys remain, in order, each found by lookup.
+	keys := m.LiveKeys()
+	if len(keys) != n/2 {
+		t.Fatalf("%d live keys, want %d", len(keys), n/2)
+	}
+	for j, k := range keys {
+		want := float64(2*j + 1)
+		if k.Num != want {
+			t.Fatalf("key %d is %v, want %v", j, k.Num, want)
+		}
+		if v, ok := m.Get(numKey(2*j + 1)); !ok || v.Num != want {
+			t.Fatalf("Get(%v) = %v, %v", want, v.Num, ok)
+		}
+	}
+}

@@ -15,6 +15,8 @@ const chunkLen = 1 << chunkBits
 // growth. Element i lives at chunks[i>>chunkBits][i&(chunkLen-1)]; every chunk
 // has capacity chunkLen and length equal to its filled slots, so indexing past
 // the end panics like a slice index and appending never reallocates a chunk.
+// A list filled through AppendZero instead starts its first chunk small and
+// grows it to chunkLen, so a short list stays short; see AppendZero.
 type chunkList[T any] struct {
 	chunks [][]T
 	n      int
@@ -27,13 +29,54 @@ func (c *chunkList[T]) Len() int { return c.n }
 func (c *chunkList[T]) Push(x T) int {
 	// Open a new chunk when the last one is full.
 	i := c.n
-	if i&(chunkLen-1) == 0 {
+	if len(c.chunks) == i>>chunkBits {
 		c.chunks = append(c.chunks, make([]T, 0, chunkLen))
 	}
 	last := &c.chunks[len(c.chunks)-1]
 	*last = append(*last, x)
 	c.n++
 	return i
+}
+
+// firstChunkMin is the capacity AppendZero gives a new first chunk.
+const firstChunkMin = 4
+
+// AppendZero appends a zero element and returns its index and a pointer to
+// it, as PushZero does, except that the first chunk starts at firstChunkMin
+// elements and doubles up to chunkLen rather than being allocated whole. A
+// list that stays short, such as a small Map's entries, then holds a few
+// elements instead of a full chunk. Growing the first chunk moves its
+// elements, so a caller must hold no pointer from At or AppendZero across an
+// AppendZero, and must not mix it with Push or PushZero on one list.
+// Indexing is unchanged: the first chunk still holds elements 0 through
+// chunkLen-1, and later chunks are whole. Spare capacity is zero, as in
+// PushZero: make and the copy in makeRoom leave it cleared.
+func (c *chunkList[T]) AppendZero() (int, *T) {
+	// Make room when the last chunk is full, then extend it by one slot.
+	if len(c.chunks) == 0 || len(c.chunks[len(c.chunks)-1]) == cap(c.chunks[len(c.chunks)-1]) {
+		c.makeRoom()
+	}
+	last := &c.chunks[len(c.chunks)-1]
+	*last = (*last)[:len(*last)+1]
+	c.n++
+	return c.n - 1, &(*last)[len(*last)-1]
+}
+
+// makeRoom gives AppendZero a slot: it opens the first chunk at firstChunkMin
+// elements, doubles a full first chunk up to chunkLen, and past the first
+// chunk opens a whole one.
+func (c *chunkList[T]) makeRoom() {
+	switch {
+	case len(c.chunks) == 0:
+		c.chunks = append(c.chunks, make([]T, 0, firstChunkMin))
+	case c.n < chunkLen:
+		first := c.chunks[0]
+		grown := make([]T, len(first), min(2*cap(first), chunkLen))
+		copy(grown, first)
+		c.chunks[0] = grown
+	default:
+		c.chunks = append(c.chunks, make([]T, 0, chunkLen))
+	}
 }
 
 // PushZero appends a zero element and returns its index and a pointer to

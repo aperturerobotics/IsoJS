@@ -16,7 +16,8 @@ import (
 // most half full; a deleted entry keeps its slot so later probes pass over it.
 type OrderedMap struct {
 	// entries is the entries in insertion order, including deleted ones.
-	// Chunked storage keeps a growing map from copying every entry.
+	// Chunked storage keeps a large map from copying every entry, and
+	// filling it through AppendZero keeps a small map's storage small.
 	entries chunkList[MapEntry]
 	// slots is the index; its length is zero or a power of two.
 	slots []mapSlot
@@ -141,7 +142,8 @@ func (m *OrderedMap) Set(key MapKey, entryKey Value, val Value) {
 		m.rebuild()
 		_, slot, _ = m.find(key, h)
 	}
-	pos := m.entries.Push(MapEntry{Key: entryKey, Val: val, text: key.Big, hash: h})
+	pos, e := m.entries.AppendZero()
+	e.Key, e.Val, e.text, e.hash = entryKey, val, key.Big, h
 	m.slots[slot] = mapSlot{hash: h, pos: uint32(pos + 1)}
 	m.Live++
 }
@@ -224,7 +226,8 @@ func (m *OrderedMap) Compact() {
 	m.entries.Reset()
 	for i := range n {
 		if e := old.At(i); !e.Deleted {
-			m.entries.Push(*e)
+			_, ne := m.entries.AppendZero()
+			*ne = *e
 		}
 	}
 	m.rebuild()
