@@ -268,7 +268,7 @@ func arrayFrom(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 	var each func(int, vm.Value) (vm.Value, error)
 	if !mapFn.IsUndef() {
 		each = func(i int, x vm.Value) (vm.Value, error) {
-			return v.Invoke(mapFn, thisArg, []vm.Value{x, vm.NumVal(float64(i))})
+			return v.InvokeCounted(mapFn, thisArg, []vm.Value{x, vm.NumVal(float64(i))})
 		}
 	}
 	out, err := collectArrayLike(v, src, each)
@@ -283,28 +283,44 @@ func arrayFrom(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 // each keeps the elements as they are. An
 // iterable is stepped one value at a time, so each sees the iterator's
 // effects in order, and the iterator is closed when each fails.
+//
+// It spends what psychoscript's Array.from does: an iterable, or an
+// array-like with each, hands its work on to a prelude loop, which costs a
+// back-edge per value and ends with BytecodeBuiltin; an array-like without
+// each is read by the native alone.
 func collectArrayLike(v *vm.VM, src vm.Value, each func(int, vm.Value) (vm.Value, error)) ([]vm.Value, error) {
 	// Support strings, arrays, byte views, and generic array-like objects with length.
 	var out []vm.Value
+	looped := false
+	handoff := func() {
+		looped = true
+		v.Fuel(vm.NativeFuel + vm.FnFuel)
+	}
 	add := func(x vm.Value) error {
 		// Keep x as it is, or what each makes of it.
-		if each == nil {
-			out = append(out, x)
-			return nil
+		if each != nil {
+			y, err := each(len(out), x)
+			if err != nil {
+				return err
+			}
+			x = y
 		}
-		y, err := each(len(out), x)
-		if err != nil {
-			return err
+		out = append(out, x)
+		if looped {
+			v.FuelStep()
 		}
-		out = append(out, y)
 		return nil
 	}
+
+	// A string is iterated by code point.
 	if src.Kind == vm.KindStr {
+		handoff()
 		for _, r := range v.Text(src.Str) {
 			if err := add(v.StrVal(string(r))); err != nil {
 				return nil, err
 			}
 		}
+		v.BytecodeBuiltin()
 		return out, nil
 	}
 	if src.Kind != vm.KindObj || v.Obj(src.Obj).Kind == vm.ObjPromise {
@@ -325,6 +341,7 @@ func collectArrayLike(v *vm.VM, src vm.Value, each func(int, vm.Value) (vm.Value
 	if !iter.IsNullish() {
 		// psychoscript pushes each value onto the result, which fails
 		// once it passes the largest array.
+		handoff()
 		if v.IsArray(src) && v.ArrayLen(src.Obj) > vm.MaxArrayItems {
 			return nil, v.ThrowRangeError("Invalid array length.")
 		}
@@ -340,12 +357,16 @@ func collectArrayLike(v *vm.VM, src vm.Value, each func(int, vm.Value) (vm.Value
 		if out == nil {
 			out = []vm.Value{}
 		}
+		v.BytecodeBuiltin()
 		return out, nil
 	}
 
 	// An array with no iterator method, in a realm without the builtins,
-	// reads its elements.
+	// reads its elements, looping as an array-like does.
 	if v.IsArray(src) {
+		if each != nil {
+			handoff()
+		}
 		if err := v.Densify(src.Obj); err != nil {
 			return nil, err
 		}
@@ -354,15 +375,18 @@ func collectArrayLike(v *vm.VM, src vm.Value, each func(int, vm.Value) (vm.Value
 				return nil, err
 			}
 		}
-		return out, nil
+		return endLoop(v, out, looped), nil
 	}
 	if bd, ok := v.AsBytes(src.Obj); ok {
+		if each != nil {
+			handoff()
+		}
 		for _, b := range slices.Clone(bd.Slice()) {
 			if err := add(vm.NumVal(float64(b))); err != nil {
 				return nil, err
 			}
 		}
-		return out, nil
+		return endLoop(v, out, looped), nil
 	}
 
 	// Any other object is array-like: read its length as a number. As in
@@ -386,6 +410,9 @@ func collectArrayLike(v *vm.VM, src vm.Value, each func(int, vm.Value) (vm.Value
 	if length > vm.MaxArrayItems {
 		return nil, v.ThrowRangeError("Invalid array length.")
 	}
+	if each != nil {
+		handoff()
+	}
 
 	// Read each element when it is read: psychoscript reads none, giving
 	// undefined, when the object has no own index property, and fails on a
@@ -408,7 +435,16 @@ func collectArrayLike(v *vm.VM, src vm.Value, each func(int, vm.Value) (vm.Value
 			return nil, err
 		}
 	}
-	return out, nil
+	return endLoop(v, out, looped), nil
+}
+
+// endLoop ends a collection that handed its work on to a prelude loop with
+// BytecodeBuiltin, and returns out.
+func endLoop(v *vm.VM, out []vm.Value, looped bool) []vm.Value {
+	if looped {
+		v.BytecodeBuiltin()
+	}
+	return out
 }
 
 // Join formats the elements of array id separated by sep, returning "" on cycles.
