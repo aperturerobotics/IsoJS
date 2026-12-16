@@ -313,9 +313,12 @@ func installLiveString(v *jsvm.Vm) {
 	// prototype methods and install them with the receiver check.
 	sp := v.Realm.StringProto
 	ctor := v.Ctor("String", 1, lStringCtor, sp, jsvm.UndefVal())
+
+	// fromCharCode and fromCodePoint convert without program code and keep
+	// no argument, so they read their arguments on the operand stack.
 	v.Methods(ctor.Obj, []jsvm.MethodSpec{
-		{Name: "fromCharCode", Length: 1, Fn: lFromCharCode},
-		{Name: "fromCodePoint", Length: 1, Fn: lFromCodePoint},
+		{Name: "fromCharCode", Length: 1, Fn: lFromCharCode, BorrowsArgs: true},
+		{Name: "fromCodePoint", Length: 1, Fn: lFromCodePoint, BorrowsArgs: true},
 		{Name: "raw", Length: 1, Fn: lRaw},
 	})
 	methods := []struct {
