@@ -1,0 +1,5 @@
+The called value is not a function.
+o.f is not a function.
+The called value is not a constructor: only classes can be constructed with new. Use a class, or call it as a function that returns an object.
+The called value is not a function.
+Cannot read properties of undefined (reading 'y').

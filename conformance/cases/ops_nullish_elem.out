@@ -1,0 +1,3 @@
+Cannot read properties of null (reading '0').
+Cannot read properties of undefined (reading 'k').
+Cannot read properties of undefined (reading 'Symbol(Symbol.iterator)').

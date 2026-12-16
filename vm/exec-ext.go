@@ -439,6 +439,16 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		v.Stack[f.Base+1] = v.pop()
 	case OpHome:
 		v.push(v.homeOf(f))
+	case OpSetHome:
+		// The literal's accessor or computed method reads super through
+		// the object it is defined on.
+		n := len(v.Stack)
+		fn, home := v.Stack[n-1], v.Stack[n-1-int(op.A)]
+		if fn.Kind == KindObj && home.Kind == KindObj {
+			if cl := v.Heap.Get(fn.Obj).Closure(); cl != nil {
+				cl.Home = home.Obj
+			}
+		}
 	case OpSuperCall:
 		if errVal, ok := v.superCall(f, op); !ok {
 			return v.throwOp(errVal)

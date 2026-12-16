@@ -1,0 +1,1 @@
+for (const f of [() => new Array(-1), () => new Array(2 ** 32), () => { const a = []; a.length = 1.5 }, () => Array(4294967296), () => [].concat.call(1)]) { try { console.log(f()) } catch (e) { console.log(e.name, e.message) } }

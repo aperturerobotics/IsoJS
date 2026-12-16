@@ -1,0 +1,6 @@
+fin
+{"value":1,"done":false} {"value":9,"done":true} {"value":undefined,"done":true}
+fin
+x
+{"value":5,"done":true} {"value":undefined,"done":true}
+7

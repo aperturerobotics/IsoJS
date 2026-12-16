@@ -1,0 +1,3 @@
+Cannot create property 'x' on string 'abc'.
+Only data fields may be assigned.
+Cannot create property 'y' on number '1'.

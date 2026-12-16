@@ -209,6 +209,10 @@ type bytecodeCompiler struct {
 	defaultCtor Node
 	fns         []*fnState
 	err         *CompileError
+	// lastHome reports whether the function finishProto registered last
+	// reads its home object, so an object literal's accessor or computed
+	// method that uses super gets one with OpSetHome.
+	lastHome bool
 }
 
 func newBytecodeCompiler(source string, sem *semanticInfo, atoms *Strings, typescript, internal, syncModule bool) *bytecodeCompiler {
@@ -228,6 +232,26 @@ func newBytecodeCompiler(source string, sem *semanticInfo, atoms *Strings, types
 
 func (c *bytecodeCompiler) cur() *fnState {
 	return c.fns[len(c.fns)-1]
+}
+
+// markHome marks the functions that read the home object for super: the
+// running one and, through any arrows, the method enclosing them.
+func (c *bytecodeCompiler) markHome() {
+	for i := len(c.fns) - 1; i >= 0; i-- {
+		c.fns[i].hasHome = true
+		if !c.fns[i].isArrow {
+			return
+		}
+	}
+}
+
+// setHome gives the method just compiled the object depth slots below it as
+// its home when it reads super, as psychoscript's SetHome does.
+func (c *bytecodeCompiler) setHome(depth uint32) {
+	if c.lastHome {
+		c.lastHome = false
+		c.emit(Op{Code: OpSetHome, A: depth})
+	}
 }
 
 func (c *bytecodeCompiler) atom(s string) Atom {
@@ -1177,6 +1201,7 @@ func (c *bytecodeCompiler) finishProto(f *fnState, shape protoShape) uint32 {
 	// Size the inline caches and append the prototype with its metadata.
 	icLen := AssignICSlots(f.code)
 	textSpan := shape.text
+	c.lastHome = f.hasHome
 	protoIdx := uint32(len(c.protos))
 	c.protos = append(c.protos, &FuncProto{
 		IC:   NewIc(int(icLen)),
@@ -3025,7 +3050,7 @@ func (c *bytecodeCompiler) compileExprAt(expr Expr) *CompileError {
 	case *ThisExpr:
 		c.emitThis()
 	case *SuperExpr:
-		c.cur().hasHome = true
+		c.markHome()
 		c.emit(Op{Code: OpHome})
 	case *PrivateNameExpr:
 		// Private names parse but are unsupported, as in psychoscript; the
@@ -3255,11 +3280,15 @@ func (c *bytecodeCompiler) compileObjectLit(o *ObjectExpr) *CompileError {
 				return err
 			}
 			c.emitAt(unwrapParens(prop.Key).Span().Start, Op{Code: OpToKey})
+			c.lastHome = false
 			if err := c.compileExpr(prop.Value); err != nil {
 				return err
 			}
 			if isAnonymousFn(prop.Value) {
 				c.emit(Op{Code: OpNameByKey, A: nameByKeyMode(prop.Kind)})
+			}
+			if prop.Kind != ObjPropInit {
+				c.setHome(2)
 			}
 			switch prop.Kind {
 			case ObjPropGet:
@@ -3272,8 +3301,12 @@ func (c *bytecodeCompiler) compileObjectLit(o *ObjectExpr) *CompileError {
 			continue
 		}
 		keyAtom := c.atom(prop.KeyName)
+		c.lastHome = false
 		if err := c.compilePropValue(prop); err != nil {
 			return err
+		}
+		if prop.Kind == ObjPropGet || prop.Kind == ObjPropSet {
+			c.setHome(1)
 		}
 		switch prop.Kind {
 		case ObjPropGet:

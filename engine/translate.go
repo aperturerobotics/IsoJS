@@ -367,6 +367,7 @@ var opCodeTable = map[compiler.OpCode]vm.OpCode{
 	compiler.OpInitStatic:           vm.OpInitStatic,
 	compiler.OpSetFields:            vm.OpSetFields,
 	compiler.OpHome:                 vm.OpHome,
+	compiler.OpSetHome:              vm.OpSetHome,
 	compiler.OpSuperBind:            vm.OpSuperBind,
 	compiler.OpSuperCall:            vm.OpSuperCall,
 	compiler.OpGetSuper:             vm.OpGetSuper,

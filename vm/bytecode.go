@@ -451,6 +451,9 @@ const (
 	// through inline cache slot B, reading this after the value: v -> v.
 	// C=1 drops the value; an uninitialized this throws.
 	OpSetPropThis
+	// OpSetHome gives the method on top the object A slots below it as its
+	// home: [o, .., fn].
+	OpSetHome
 )
 
 // Op represents a single decoded bytecode instruction.

@@ -700,6 +700,10 @@ const (
 	// using inline cache slot B: v -> v. It reads this after the value, as
 	// OpThis between the value and OpSetProp would. C=1 drops the value.
 	OpSetPropThis
+	// OpSetHome gives the method on top the object A slots below it as its
+	// home: [o, .., fn]. It follows an object literal's accessor or
+	// computed-key method whose body reads super.
+	OpSetHome
 )
 
 // Flags of OpDefineAccessor and OpDefineAccessorElem: AccessorSetter defines

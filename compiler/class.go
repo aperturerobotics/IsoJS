@@ -334,7 +334,7 @@ func (c *bytecodeCompiler) bindSuperThis(f *fnState) {
 // OpPutSuper takes.
 func (c *bytecodeCompiler) emitSuperBase(m *MemberExpr) (uint32, uint8, *CompileError) {
 	// Mark the function as reading its home and push [home, this, (key)].
-	c.cur().hasHome = true
+	c.markHome()
 	c.emit(Op{Code: OpHome})
 	c.emitThis()
 	if m.Computed {
