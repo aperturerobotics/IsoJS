@@ -35,7 +35,7 @@ func TestStringUnitInfoMatchesDecode(t *testing.T) {
 				t.Fatalf("%q: length %d ascii %v, want %d", s, n, ascii, len(want))
 			}
 			for i := -1; i <= n; i++ {
-				u, ok := v.Atoms.unitAt(id, i)
+				u, ok := v.Atoms.UnitAt(id, i)
 				if inRange := i >= 0 && i < n; ok != inRange || ok && u != want[i] {
 					t.Fatalf("%q unit %d: %x %v", s, i, u, ok)
 				}

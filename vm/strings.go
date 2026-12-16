@@ -326,9 +326,15 @@ func (st *Strings) unitInfo(id StrID) (n int, ascii bool) {
 	return n, e.ascii
 }
 
-// unitAt returns unit i of id's text. ASCII text reads the byte; other
+// UnitCount returns the UTF-16 length of id's text, measured once.
+func (st *Strings) UnitCount(id StrID) int {
+	n, _ := st.unitInfo(id)
+	return n
+}
+
+// UnitAt returns unit i of id's text. ASCII text reads the byte; other
 // text decodes once into lastUnits, which the next read of it reuses.
-func (st *Strings) unitAt(id StrID, i int) (uint16, bool) {
+func (st *Strings) UnitAt(id StrID, i int) (uint16, bool) {
 	n, ascii := st.unitInfo(id)
 	switch {
 	case i < 0 || i >= n:

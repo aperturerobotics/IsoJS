@@ -2764,7 +2764,7 @@ func (v *Vm) execGetElem(objVal, key Value) execStatus {
 				return v.execGetPrimitive(objVal, a)
 			}
 		}
-		if u, ok := v.Atoms.unitAt(objVal.Str, idx); ok {
+		if u, ok := v.Atoms.UnitAt(objVal.Str, idx); ok {
 			v.push(v.CharStr(u))
 		} else {
 			v.push(UndefValue())

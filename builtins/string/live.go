@@ -351,21 +351,25 @@ func installLiveString(v *jsvm.Vm) {
 		{"repeat", 1, lRepeat},
 		{"padStart", 2, lPad(true)},
 		{"padEnd", 2, lPad(false)},
-		{"charAt", 1, lCharAt},
-		{"at", 1, lAt},
+		{"charAt", 1, nil},
+		{"at", 1, nil},
 		{"substring", 2, lSubstring},
 		{"substr", 2, lSubstr},
 		{"isWellFormed", 0, func(_ *jsvm.Vm, _ *jsvm.Conversions, s string, _ []jsvm.Value) (jsvm.Value, error) {
 			return jsvm.BoolVal(!containsSurrogate(s)), nil
 		}},
 		{"toWellFormed", 0, mapBody(toWellFormed)},
-		{"charCodeAt", 1, lCharCodeAt},
-		{"codePointAt", 1, lCodePointAt},
+		{"charCodeAt", 1, nil},
+		{"codePointAt", 1, nil},
 		{"concat", 1, lConcat},
 	}
 	specs := make([]jsvm.MethodSpec, len(methods))
 	for i, m := range methods {
-		specs[i] = jsvm.MethodSpec{Name: m.name, Length: m.length, Fn: strMethod(m.name, m.body)}
+		fn := strMethod(m.name, m.body)
+		if m.body == nil {
+			fn = unitMethod(m.name, unitBodies[m.name])
+		}
+		specs[i] = jsvm.MethodSpec{Name: m.name, Length: m.length, Fn: fn}
 	}
 	v.Methods(sp, specs)
 
@@ -522,48 +526,48 @@ func lRaw(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, e
 
 // ---------- character access ----------
 
-func lCharAt(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
+func lCharAt(v *jsvm.Vm, u unitView, args []jsvm.Value) (jsvm.Value, error) {
 	i, err := lpos(v, args, 0)
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
-	if u, ok := unitAt(s, i); ok {
+	if u, ok := u.at(i); ok {
 		return lstr(v, unitString(u)), nil
 	}
 	return v.StrVal(""), nil
 }
 
-func lCharCodeAt(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
+func lCharCodeAt(v *jsvm.Vm, u unitView, args []jsvm.Value) (jsvm.Value, error) {
 	i, err := lpos(v, args, 0)
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
-	if u, ok := unitAt(s, i); ok {
+	if u, ok := u.at(i); ok {
 		return jsvm.NumVal(float64(u)), nil
 	}
 	return jsvm.NumVal(math.NaN()), nil
 }
 
-func lCodePointAt(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
+func lCodePointAt(v *jsvm.Vm, u unitView, args []jsvm.Value) (jsvm.Value, error) {
 	// Read the unit at the index, combining a high surrogate with a following low
 	// surrogate.
 	i, err := lpos(v, args, 0)
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
-	hi, ok := unitAt(s, i)
+	hi, ok := u.at(i)
 	if !ok {
 		return jsvm.UndefVal(), nil
 	}
 	if isHighSurrogate(hi) {
-		if lo, ok := unitAt(s, i+1); ok && isLowSurrogate(lo) {
+		if lo, ok := u.at(i + 1); ok && isLowSurrogate(lo) {
 			return jsvm.NumVal(float64(combineSurrogates(hi, lo))), nil
 		}
 	}
 	return jsvm.NumVal(float64(hi)), nil
 }
 
-func lAt(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
+func lAt(v *jsvm.Vm, u unitView, args []jsvm.Value) (jsvm.Value, error) {
 	// Count a negative index from the end and return the one-unit string there, or
 	// undefined.
 	i, err := lpos(v, args, 0)
@@ -571,9 +575,9 @@ func lAt(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Val
 		return jsvm.UndefVal(), err
 	}
 	if i < 0 {
-		i += float64(len16(s))
+		i += float64(u.len())
 	}
-	if u, ok := unitAt(s, i); ok {
+	if u, ok := u.at(i); ok {
 		return lstr(v, unitString(u)), nil
 	}
 	return jsvm.UndefVal(), nil
