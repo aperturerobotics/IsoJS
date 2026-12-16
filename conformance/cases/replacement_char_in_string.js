@@ -1,0 +1,2 @@
+"�".length
+console.log("�".length)

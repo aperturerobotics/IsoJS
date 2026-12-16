@@ -359,3 +359,11 @@ compiler.rs 6340 invariant an object method value is a function expression
 # js/expression.rs 1085-1089). So super_base never fails and its callers'
 # early returns never run.
 compiler.rs 6285,6371-6372,6385,6394,6406,6436,6481,6517,6533 invariant super outside a method or derived constructor is an early error
+# rename_await_names gives up on a span that is short, not ASCII or already
+# renamed (compiler.rs 375-376). Every span is an await spelling: the
+# visitor notes only names that decode to await (compiler.rs 405-411) and
+# the fatal path takes only a diagnostic whose label decodes to await
+# (names_await 466-479 or escaped_await 346-351). Such a word is ASCII,
+# escapes included, at least five bytes like the alias $awNN, and starts
+# with a or a backslash, never with the alias's $.
+compiler.rs 376 invariant rename_await_names' refusal of a span that is no await spelling

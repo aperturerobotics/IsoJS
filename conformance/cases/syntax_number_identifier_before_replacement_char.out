@@ -1,0 +1,1 @@
+!! syntax 1:7 SyntaxError: Identifier directly after number. Code must be plain JavaScript written as a program body.\n    at <program>:1:7\n\n> 1 | x = 08n; �\n    |       ^

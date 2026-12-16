@@ -1385,9 +1385,29 @@ func (l *lexer) scanPunct(start int, lineBefore bool) token {
 		}
 		return makeTok(tokCaret)
 	default:
-		r, _ := utf8.DecodeRuneInString(l.src[start:])
+		r, size := utf8.DecodeRuneInString(l.src[start:])
+		if r == utf8.RuneError && size == 3 {
+			return l.failBinary()
+		}
 		return l.fail(fmt.Sprintf("Unexpected character '%c'", r), start)
 	}
+}
+
+// failBinary records oxc's error for U+FFFD where a token starts, which
+// it takes for a binary file (oxc_parser lexer/unicode.rs): an error with
+// no position that skips the rest of the source, so no later error is
+// lexed and the parse ends there.
+func (l *lexer) failBinary() token {
+	// Record the error first among the lexical errors, then skip to the end.
+	err := &CompileError{Kind: DiagnosticParseError, Message: parseMessage("File appears to be binary")}
+	if l.err == nil {
+		l.err = err
+	}
+	if l.recovered == nil {
+		l.recovered = err
+	}
+	l.pos = len(l.src)
+	return token{kind: tokEOF, start: uint32(l.pos), end: uint32(l.pos)}
 }
 
 // writeTextRune appends r to string literal text in the VM's encoding. A lone
