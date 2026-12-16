@@ -144,8 +144,20 @@ func len16(s string) int {
 
 // units returns the UTF-16 code units of s.
 func units(s string) []uint16 {
-	out := make([]uint16, 0, len(s))
-	for i := 0; i < len(s); {
+	// Widen the leading ASCII run byte by byte, which is the whole of most
+	// text, then decode the rest.
+	out := make([]uint16, len(s))
+	i := 0
+	for ; i < len(s) && s[i] < utf8.RuneSelf; i++ {
+		out[i] = uint16(s[i])
+	}
+	out = out[:i]
+	for i < len(s) {
+		if c := s[i]; c < utf8.RuneSelf {
+			out = append(out, uint16(c))
+			i++
+			continue
+		}
 		cp, size := decodeWTF8(s[i:])
 		i += size
 		if cp >= supplementaryMin {
