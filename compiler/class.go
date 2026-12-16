@@ -70,10 +70,13 @@ func classErased(m *ClassMember) bool {
 // compileClass emits class name and leaves its constructor on the stack. bind
 // stores a copy of the constructor, on top, into the class's name binding.
 func (c *bytecodeCompiler) compileClass(name string, super Expr, members []ClassMember, sp Span, bind func()) *CompileError {
-	// psychoscript refuses static blocks and private members when the class
-	// is defined.
+	// psychoscript refuses static blocks, private members and auto-accessor
+	// fields when the class is defined, naming the first one it meets.
 	for i := range members {
 		switch {
+		case members[i].AutoAccessor:
+			c.emitAt(members[i].Sp.Start, Op{Code: OpThrowUnsupported, A: uint32(c.atom(syntaxUnsupported("ClassHeritage")))})
+			return nil
 		case members[i].Kind == ClassStaticBlock:
 			c.emitAt(members[i].Sp.Start, Op{Code: OpThrowUnsupported, A: uint32(c.atom(staticBlockUnsupported))})
 			return nil

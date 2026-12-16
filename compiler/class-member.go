@@ -26,6 +26,9 @@ type ClassMember struct {
 	Declare bool
 	// Abstract reports whether this is a TypeScript abstract declaration.
 	Abstract bool
+	// AutoAccessor reports a field declared with the accessor keyword,
+	// which psychoscript refuses when the class is defined.
+	AutoAccessor bool
 }
 
 // Span returns the source span of the member.

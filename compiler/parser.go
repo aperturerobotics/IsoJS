@@ -1341,8 +1341,21 @@ func (p *parser) parseClassMember() *ClassMember {
 		break
 	}
 
+	// Recognize the accessor keyword of an auto-accessor field: it must be
+	// followed by a key on the same line.
+	autoAccessor := false
+	if p.isContextual("accessor") {
+		st := p.save()
+		p.next()
+		if !p.cur.lineBefore && p.cur.kind != tokLParen && p.cur.kind != tokAssign && p.cur.kind != tokSemi && p.cur.kind != tokColon && p.cur.kind != tokRBrace {
+			autoAccessor = true
+		} else {
+			p.restore(st)
+		}
+	}
+
 	// Recognize the async and generator markers of a member.
-	if p.isContextual("async") {
+	if !autoAccessor && p.isContextual("async") {
 		st := p.save()
 		p.next()
 		if !p.cur.lineBefore && p.cur.kind != tokLParen && p.cur.kind != tokAssign && p.cur.kind != tokSemi && p.cur.kind != tokColon {
@@ -1471,14 +1484,15 @@ func (p *parser) parseClassMember() *ClassMember {
 		end = val.Span().End
 	}
 	return &ClassMember{
-		Sp:       Span{Start: start, End: end},
-		Kind:     ClassField,
-		Static:   isStatic,
-		Computed: computed,
-		Private:  private,
-		Key:      keyExpr,
-		KeyName:  keyName,
-		Value:    val,
+		Sp:           Span{Start: start, End: end},
+		Kind:         ClassField,
+		Static:       isStatic,
+		Computed:     computed,
+		Private:      private,
+		Key:          keyExpr,
+		KeyName:      keyName,
+		Value:        val,
+		AutoAccessor: autoAccessor,
 	}
 }
 

@@ -3119,10 +3119,9 @@ func (c *bytecodeCompiler) compileTaggedTemplate(t *TaggedTemplateExpr) *Compile
 		CookedValid: t.Quasi.QuasisValid,
 		Raw:         t.Quasi.RawQuasis,
 	})
-	if err := c.compileExpr(t.Tag); err != nil {
+	if err := c.emitTagCallee(t.Tag); err != nil {
 		return err
 	}
-	c.emit(Op{Code: OpUndef})
 	c.emit(Op{Code: OpTemplate, A: siteIdx})
 	for _, expr := range t.Quasi.Exprs {
 		if err := c.compileExpr(expr); err != nil {
@@ -3130,6 +3129,40 @@ func (c *bytecodeCompiler) compileTaggedTemplate(t *TaggedTemplateExpr) *Compile
 		}
 	}
 	c.emit(Op{Code: OpCall, A: uint32(1 + len(t.Quasi.Exprs))})
+	return nil
+}
+
+// emitTagCallee pushes a template tag and its receiver the way a call reads
+// its callee: a member tag leaves the method under its object, a super
+// member runs on this, and any other tag gets an undefined receiver.
+func (c *bytecodeCompiler) emitTagCallee(tag Expr) *CompileError {
+	// Read a member tag as a method of its object.
+	if m, ok := unwrapParens(tag).(*MemberExpr); ok && !m.Optional {
+		if _, isSuper := unwrapParens(m.Object).(*SuperExpr); isSuper {
+			return c.emitSuperRead(m, SuperKeep)
+		}
+		if err := c.compileExpr(m.Object); err != nil {
+			return err
+		}
+		if m.Computed {
+			c.emit(Op{Code: OpDup})
+			if err := c.compileExpr(m.Property); err != nil {
+				return err
+			}
+			c.emitMember(Op{Code: OpGetElem}, m.Object, m.Property)
+			c.emit(Op{Code: OpSwap})
+			return nil
+		}
+		id := m.Property.(*IdentExpr)
+		c.emitMember(Op{Code: OpGetMethod, A: uint32(c.atom(id.Name))}, m.Object, nil)
+		return nil
+	}
+
+	// Any other tag is called with an undefined receiver.
+	if err := c.compileExpr(tag); err != nil {
+		return err
+	}
+	c.emit(Op{Code: OpUndef})
 	return nil
 }
 
@@ -3278,8 +3311,16 @@ func (c *bytecodeCompiler) compileUnary(u *UnaryExpr) *CompileError {
 			}
 		}
 		if m, ok := unwrapParens(u.Arg).(*MemberExpr); ok {
+			// Deleting through super evaluates a computed key, then fails with
+			// psychoscript's ReferenceError.
 			if _, isSuper := unwrapParens(m.Object).(*SuperExpr); isSuper {
-				c.emit(Op{Code: OpThrowReference})
+				if m.Computed {
+					if err := c.compileExpr(m.Property); err != nil {
+						return err
+					}
+				}
+				c.pos = m.Sp.Start
+				c.emit(Op{Code: OpThrowReference, A: uint32(c.atom("Unsupported reference to 'super'."))})
 				return nil
 			}
 			if err := c.compileExpr(m.Object); err != nil {
