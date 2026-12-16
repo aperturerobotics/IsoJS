@@ -1650,6 +1650,11 @@ func (v *Vm) execArithOrUnary(op *Op) execStatus {
 		v.push(NumValue(n))
 		return execContinue
 	case OpToStr:
+		// A string is already converted, and a template part's primitive
+		// converts without program code, so OpConcat formats it in place.
+		if top := v.top(); top.Kind == KindStr || op.A == 1 && top.Kind != KindObj {
+			return execContinue
+		}
 		s, errVal := v.toStringText(v.pop())
 		if errVal != nil {
 			return v.throwOp(*errVal)
@@ -2341,19 +2346,13 @@ func (v *Vm) execObjOp(f *Frame, op *Op) execStatus {
 	case OpConcat:
 		// Join the parts' texts into one new string; a template's parts are
 		// already strings, so no part takes a table slot of its own.
-		n := int(op.A)
-		start := len(v.Stack) - n
-		var inline [8]string
-		texts := inline[:0]
-		for i := range n {
-			s, errVal := v.toStringText(v.Stack[start+i])
-			if errVal != nil {
-				return v.throwOp(*errVal)
-			}
-			texts = append(texts, s)
+		start := len(v.Stack) - int(op.A)
+		joined, errVal := v.concatParts(v.Stack[start:])
+		if errVal != nil {
+			return v.throwOp(*errVal)
 		}
 		v.Stack = v.Stack[:start]
-		v.push(v.concatTexts(texts))
+		v.push(joined)
 	case OpTemplate:
 		v.push(v.templateObject(int(op.A)))
 	}

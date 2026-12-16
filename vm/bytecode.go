@@ -150,7 +150,8 @@ const (
 	OpTypeofGlobal
 	// OpToNumber evaluates unary +.
 	OpToNumber
-	// OpToStr converts the top to a string.
+	// OpToStr converts the top to a string. When A is 1 an OpConcat follows,
+	// so it converts only an object and leaves a primitive for OpConcat.
 	OpToStr
 
 	// Comparisons.

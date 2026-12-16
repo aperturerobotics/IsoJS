@@ -548,7 +548,8 @@ const (
 	// OpToNumeric converts the top to a number or BigInt for a postfix
 	// update, -- when A is 1, else ++.
 	OpToNumeric
-	// OpToStr converts the top to a string.
+	// OpToStr converts the top to a string. When A is 1 an OpConcat follows,
+	// so it converts only an object and leaves a primitive for OpConcat.
 	OpToStr
 	// OpConcat concatenates the top A values as strings.
 	OpConcat

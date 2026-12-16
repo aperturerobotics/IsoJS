@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"sync/atomic"
 	"time"
+	"unsafe"
 )
 
 // NativeFn is the signature of a built-in function: it receives the VM, the receiver,
@@ -631,6 +632,45 @@ func (v *Vm) concatTexts(texts []string) Value {
 		v.chargeHeap(2 * uint64(total))
 	}
 	return StrValue(v.Atoms.ConcatTexts(texts))
+}
+
+// concatParts joins the texts of parts into one new string. Up to eight
+// parts, a number's text is laid out in a buffer on the Go stack that the
+// join copies from, so a template's number parts allocate nothing of their
+// own; the texts are stored by index so that buffer never escapes.
+func (v *Vm) concatParts(parts []Value) (Value, *Value) {
+	// More parts than the inline array holds take the plain path.
+	var inline [8]string
+	if len(parts) > len(inline) {
+		texts := make([]string, len(parts))
+		for i, part := range parts {
+			s, errVal := v.toStringText(part)
+			if errVal != nil {
+				return Value{}, errVal
+			}
+			texts[i] = s
+		}
+		return v.concatTexts(texts), nil
+	}
+
+	// A grown digit buffer leaves the earlier texts in the old one, which
+	// stays live while they reference it.
+	var digits [96]byte
+	num := digits[:0]
+	for i := range parts {
+		if part := &parts[i]; part.Kind == KindNum {
+			at := len(num)
+			num = appendJSNumber(num, part.Num)
+			inline[i] = unsafe.String(&num[at], len(num)-at)
+			continue
+		}
+		s, errVal := v.toStringText(parts[i])
+		if errVal != nil {
+			return Value{}, errVal
+		}
+		inline[i] = s
+	}
+	return v.concatTexts(inline[:len(parts)]), nil
 }
 
 // StrVal allocates a string value with text s.

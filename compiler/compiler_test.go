@@ -1280,13 +1280,16 @@ func TestStringTemplateAndEscapeLiterals(t *testing.T) {
 	}
 	// Single-expression template emits ToStr without Concat.
 	_, _, g := compileF(t, "function f(x) { return `${x}`; }")
-	if !hasOp(g, OpToStr) || hasOp(g, OpConcat) {
+	if ts, _ := findOp(g, OpToStr); ts.A != 0 || hasOp(g, OpConcat) {
 		t.Fatalf("single-expr template: %+v", g.Code)
 	}
 	// Leading-empty template: expression first, then trailing text.
 	_, _, g = compileF(t, "function f(x) { return `${x}!`; }")
 	if c, _ := findOp(g, OpConcat); c.A != 2 {
 		t.Fatalf("expected 2-part concat, got %+v", g.Code)
+	}
+	if ts, _ := findOp(g, OpToStr); ts.A != 1 {
+		t.Fatalf("a part an OpConcat joins converts only objects: %+v", g.Code)
 	}
 
 	// Identifier with unicode escape.

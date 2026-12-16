@@ -3145,11 +3145,18 @@ func (c *bytecodeCompiler) compileTemplate(t *TemplateExpr) *CompileError {
 		c.emit(Op{Code: OpConst, A: c.addStrConst(t.Quasis[0])})
 		parts++
 	}
+
+	// When an OpConcat joins the parts, each OpToStr only converts an object
+	// in order (A is 1); OpConcat formats a primitive without interning it.
+	toStr := Op{Code: OpToStr}
+	if len(t.Exprs) > 1 || t.Quasis[0] != "" || t.Quasis[len(t.Quasis)-1] != "" {
+		toStr.A = 1
+	}
 	for i, expr := range t.Exprs {
 		if err := c.compileExpr(expr); err != nil {
 			return err
 		}
-		c.emit(Op{Code: OpToStr})
+		c.emit(toStr)
 		parts++
 		if i+1 < len(t.Quasis) && t.Quasis[i+1] != "" {
 			c.emit(Op{Code: OpConst, A: c.addStrConst(t.Quasis[i+1])})
