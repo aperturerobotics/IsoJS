@@ -1,0 +1,7 @@
+SyntaxError: JSON.parse received invalid JSON: JSON Parse error: Unterminated string
+SyntaxError: JSON.parse received invalid JSON: JSON Parse error: Unterminated string
+SyntaxError: JSON.parse received invalid JSON: JSON Parse error: Unterminated string
+RangeError: Maximum call stack size exceeded
+{"a":2}
+null
+"\ud800"

@@ -55,7 +55,9 @@ func typedAt(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error)
 	if err != nil {
 		return vm.Undef(), err
 	}
-	n, err := m.ToNumber(vm.Arg(args, 0))
+
+	// The index converts without calling program code, as builtin_integer.
+	n, err := BuiltinNumber(m, vm.Arg(args, 0))
 	if err != nil {
 		return vm.Undef(), err
 	}
@@ -248,12 +250,14 @@ func typedToSorted(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, 
 }
 
 func typedWith(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
-	// Require a typed array receiver, and convert the index and the new value.
+	// Require a typed array receiver.
 	b, _, err := receiver(m, e, this, "with", elementView)
 	if err != nil {
 		return vm.Undef(), err
 	}
-	n, err := m.ToNumber(vm.Arg(args, 0))
+
+	// Read the index, then convert the new value.
+	rel, err := withIndex(m, e, vm.Arg(args, 0))
 	if err != nil {
 		return vm.Undef(), err
 	}
@@ -274,7 +278,6 @@ func typedWith(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, erro
 
 	// Resolve the index, rejecting one out of range. The range check runs in
 	// float64 so an infinite or huge index is never converted to int.
-	rel := vm.ToInteger(n)
 	if rel < 0 {
 		rel += float64(b.Len)
 	}
@@ -290,9 +293,33 @@ func typedWith(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, erro
 	// Copy the bytes and replace the element.
 	cp := make([]byte, b.ByteLen())
 	copy(cp, b.Data(m))
-	idx, size := int(rel), b.Elem.Size()
+	idx, size := int(vm.ToInteger(rel)), b.Elem.Size()
 	copy(cp[idx*size:idx*size+size], raw[:size])
 	return NewTyped(m, cp, b.Elem), nil
+}
+
+// withIndex is with's index before the length is added for a negative one.
+// Uint8Array's own with, psychoscript's bytes.rs u_with, reads it without
+// calling program code (an object is its builtin text) and truncates only
+// after adding the length, so -0.5 names the last element. The other kinds,
+// typed.rs t_with, call the program's valueOf and truncate first, so -0.5
+// names the first. An undefined or NaN index is 0.
+func withIndex(m *vm.VM, e Elem, v vm.Value) (float64, error) {
+	// An absent index is 0.
+	if v.Kind == vm.KindUndef {
+		return 0, nil
+	}
+
+	// Convert by the kind's rule.
+	if e != ElemU8 {
+		n, err := m.ToNumber(v)
+		return vm.ToInteger(n), err
+	}
+	n, err := BuiltinNumber(m, v)
+	if n != n {
+		n = 0
+	}
+	return n, err
 }
 
 func typedCopyWithin(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
@@ -302,15 +329,34 @@ func typedCopyWithin(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value
 	if err != nil {
 		return vm.Undef(), err
 	}
-	to, err := RelIndex(m, vm.Arg(args, 0), b.Len, 0)
+
+	// The kinds other than Uint8Array convert the three arguments through
+	// the program once one is an object, as psychoscript's typed.rs
+	// t_copy_within does with a conversion list; an undefined one stays
+	// undefined, its default. Uint8Array's u_copy_within converts none.
+	list := []vm.Value{vm.Arg(args, 0), vm.Arg(args, 1), vm.Arg(args, 2)}
+	var c vm.Conversions
+	if e != ElemU8 {
+		if err := c.Convert(m, []vm.Hint{vm.HintNumber}, list, true); err != nil {
+			return vm.Undef(), err
+		}
+		for i := range list {
+			if vm.Arg(args, i).Kind == vm.KindUndef {
+				list[i] = vm.Undef()
+			}
+		}
+	}
+
+	// Resolve the indexes without calling program code.
+	to, err := RelIndex(m, list[0], b.Len, 0)
 	if err != nil {
 		return vm.Undef(), err
 	}
-	from, err := RelIndex(m, vm.Arg(args, 1), b.Len, 0)
+	from, err := RelIndex(m, list[1], b.Len, 0)
 	if err != nil {
 		return vm.Undef(), err
 	}
-	final, err := RelIndex(m, vm.Arg(args, 2), b.Len, b.Len)
+	final, err := RelIndex(m, list[2], b.Len, b.Len)
 	if err != nil {
 		return vm.Undef(), err
 	}
@@ -322,6 +368,7 @@ func typedCopyWithin(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value
 		d := b.DataMut(m)
 		copy(d[to*size:(to+count)*size], d[from*size:(from+count)*size])
 	}
+	c.Finish(m, nil)
 	return this, nil
 }
 
@@ -382,7 +429,8 @@ func typedLastIndexOf(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Valu
 	}
 	from := b.Len - 1
 	if len(args) > 1 {
-		n, err := m.ToNumber(args[1])
+		// The start converts without calling program code, as builtin_integer.
+		n, err := BuiltinNumber(m, args[1])
 		if err != nil {
 			return vm.Undef(), err
 		}

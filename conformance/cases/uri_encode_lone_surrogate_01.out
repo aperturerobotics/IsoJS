@@ -1,0 +1,6 @@
+URIError: encodeURIComponent received malformed URI data: String contained an illegal UTF-16 sequence. URIError: encodeURI received malformed URI data: String contained an illegal UTF-16 sequence.
+URIError: encodeURIComponent received malformed URI data: String contained an illegal UTF-16 sequence. URIError: encodeURI received malformed URI data: String contained an illegal UTF-16 sequence.
+%F4%8F%BF%BF %F4%8F%BF%BF
+x%F4%8F%BF%BFy%F0%9F%98%80 x%F4%8F%BF%BFy%F0%9F%98%80
+URIError: encodeURIComponent received malformed URI data: String contained an illegal UTF-16 sequence. URIError: encodeURI received malformed URI data: String contained an illegal UTF-16 sequence.
+true 2

@@ -1,0 +1,65 @@
+"" JSON Parse error: Unexpected EOF
+" " JSON Parse error: Unexpected EOF
+"-" JSON Parse error: Invalid number
+"-0" ok
+"01" JSON Parse error: Unable to parse JSON string
+"-01" JSON Parse error: Unable to parse JSON string
+"1." JSON Parse error: Invalid digits after decimal point
+"1e" JSON Parse error: Unable to parse JSON string
+"1e+" JSON Parse error: Unable to parse JSON string
+".5" JSON Parse error: Unexpected token '.'
+"+1" JSON Parse error: Unrecognized token '+'
+"tru" JSON Parse error: Unexpected identifier "tru"
+"nul" JSON Parse error: Unexpected identifier "nul"
+"fals" JSON Parse error: Unexpected identifier "fals"
+"[1,]" JSON Parse error: Unexpected comma at the end of array expression
+"{\"a\":1,}" JSON Parse error: Property name must be a string literal
+"\"\\x\"" JSON Parse error: Invalid escape character x
+"\"\\u12\"" JSON Parse error: \u must be followed by 4 hex digits
+"\"\\u12G4\"" JSON Parse error: \u must be followed by 4 hex digits
+"\"\t\"" JSON Parse error: Unterminated string
+"﻿1" JSON Parse error: Unrecognized token '﻿'
+"NaN" JSON Parse error: Unexpected identifier "NaN"
+"Infinity" JSON Parse error: Unexpected identifier "Infinity"
+"-Infinity" JSON Parse error: Invalid number
+"[" JSON Parse error: Unexpected EOF
+"{" JSON Parse error: Expected '}'
+"{\"a\"" JSON Parse error: Expected ':' before value in object property definition
+"1 2" JSON Parse error: Unable to parse JSON string
+"\"a\" \"b\"" JSON Parse error: Unable to parse JSON string
+"[1 2]" JSON Parse error: Expected ']'
+"{\"a\" 1}" JSON Parse error: Expected ':' before value in object property definition
+"0x10" JSON Parse error: Unable to parse JSON string
+"1_0" JSON Parse error: Unable to parse JSON string
+"'a'" JSON Parse error: Single quotes (') are not allowed in JSON
+"[,1]" JSON Parse error: Unexpected token ','
+"{,}" JSON Parse error: Expected '}'
+"{\"a\":}" JSON Parse error: Unexpected token '}'
+"[1,,2]" JSON Parse error: Unexpected token ','
+"-a" JSON Parse error: Invalid number
+"1.e5" JSON Parse error: Invalid digits after decimal point
+"1e5.5" JSON Parse error: Unable to parse JSON string
+"\u000b1" JSON Parse error: Unrecognized token ''
+"\f1" JSON Parse error: Unrecognized token ''
+"trueX" JSON Parse error: Unable to parse JSON string
+"nullnull" JSON Parse error: Unable to parse JSON string
+"[true false]" JSON Parse error: Expected ']'
+"{\"a\":1 \"b\":2}" JSON Parse error: Expected '}'
+"{\"a\":1}}" JSON Parse error: Unable to parse JSON string
+"[]]" JSON Parse error: Unable to parse JSON string
+"1/" JSON Parse error: Unable to parse JSON string
+"/*c*/1" JSON Parse error: Unrecognized token '/'
+"\"\\u0000\"" ok
+"\"a\nb\"" JSON Parse error: Unterminated string
+"\"\"" ok
+"[-]" JSON Parse error: Invalid number
+"[01]" JSON Parse error: Expected ']'
+"{\"a\":01}" JSON Parse error: Expected '}'
+"[1e]" JSON Parse error: Expected ']'
+"[1.]" JSON Parse error: Invalid digits after decimal point
+"[\"\\q\"]" JSON Parse error: Invalid escape character q
+"{\"\\q\":1}" JSON Parse error: Invalid escape character q
+"{1:2}" JSON Parse error: Expected '}'
+"{'a':1}" JSON Parse error: Single quotes (') are not allowed in JSON
+" 1" JSON Parse error: Unrecognized token ' '
+"1 " JSON Parse error: Unable to parse JSON string

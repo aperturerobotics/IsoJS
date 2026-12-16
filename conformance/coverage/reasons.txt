@@ -566,3 +566,43 @@ compiler.rs 6582-6585 invariant oxc refuses a quoted module that is not declared
 # outside an ambient context (6608-6615), and ambient declarations compile
 # nothing.
 compiler.rs 6773,6804-6805 invariant check_unsupported_ts refuses every compiled type assertion
+# big_ref's fallback (builtins/bigint.rs 176) needs a BigInt id naming a
+# heap object of another kind: every Value::Big id comes from big_small's
+# inline form or heap_big's BigInt object (231-236, 214-227).
+builtins/bigint.rs 176 invariant a heap BigInt id names a BigInt object
+# big_compare's callers pass a BigInt operand: ops.rs 2835 and 2864 check
+# for one, and the default sort (builtins/array.rs 2389-2394) compares two
+# numbers itself, so both operands are never numbers (bigint.rs 340).
+builtins/bigint.rs 340 invariant big_compare has a BigInt operand
+# native_fn makes a native function object (builtins/mod.rs 385-400), so
+# setup's else (bigint.rs 626) never runs.
+builtins/bigint.rs 626 invariant native_fn returns an object
+# bigint_of gives Ok only with a BigInt: the Big arm, big_small, or
+# string_to_big through checked_big and big_val (bigint.rs 367-399, 239-251).
+builtins/bigint.rs 677 invariant ToBigInt yields a BigInt
+
+# typed_length caps an element count at max_array_len, 10,000,000
+# (builtins/bytes.rs 1468-1470), and typed_of's count is an argument list,
+# so neither times an element size of at most 8 (bytes.rs 58-65)
+# overflows usize.
+builtins/typed.rs 447 invariant a capped length times at most 8 fits usize
+builtins/typed.rs 474 invariant an argument count times at most 8 fits usize
+# t_fill's end is at most the view's length (rel_index), and data_mut is
+# the view's whole range (bytes.rs 397-402), so the slice is short only
+# when the storage is: psychoscript has no resize or transfer, and only a
+# buffer lent to a host function (vm.lends, typed.rs 933-944, host.rs
+# 1144-1394) leaves a view over storage that changed under it.
+builtins/typed.rs 562 host-api a view over storage lent to a host function
+# Element sizes are 1, 2, 4 and 8 (bytes.rs 58-65); size 1 fills directly
+# and 2, 4, 8 have their own arms (typed.rs 565-586).
+builtins/typed.rs 587-588 invariant no element size other than 1, 2, 4 or 8
+# same_kind returns new_typed, which always returns Value::Obj (bytes.rs
+# 609-620).
+builtins/typed.rs 785 invariant new_typed returns an object
+# from_host builds a typed array from a host function's return value; its
+# bytes are gone only when a host returns one lent during an earlier call.
+builtins/typed.rs 953-956 host-api a host function's stale lent typed array
+# Every BigInt object is interned when it is made (bigint.rs 224-225) or
+# restored (intern_restored, 255-262), so forget finds a freed one in
+# by_hash or in collided and never falls through (bigint.rs 157).
+builtins/bigint.rs 157 invariant every BigInt object is interned

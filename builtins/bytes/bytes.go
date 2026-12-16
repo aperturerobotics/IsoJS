@@ -732,7 +732,10 @@ func RelIndex(m *vm.VM, v vm.Value, length int, def int) (int, error) {
 	if v.Kind == vm.KindUndef {
 		return def, nil
 	}
-	n, err := m.ToNumber(v)
+
+	// Convert without calling program code, as psychoscript's rel_index
+	// does through builtin_integer: an object reads as its builtin text.
+	n, err := BuiltinNumber(m, v)
 	if err != nil {
 		return 0, err
 	}
@@ -1001,5 +1004,12 @@ func typedJoin(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, erro
 		}
 		sep = s
 	}
-	return m.StrVal(JoinNums(m, b, sep)), nil
+
+	// A text past the string limit is a RangeError, as in psychoscript's
+	// t_join and u_join, which measure it in UTF-8 bytes.
+	out := JoinNums(m, b, sep)
+	if len(out) > vm.MaxStringLen {
+		return vm.Undef(), m.ThrowRangeError("Invalid string length")
+	}
+	return m.StrVal(out), nil
 }

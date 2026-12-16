@@ -1,0 +1,15 @@
+abc%20def "abc def" "abc def"
+a%3Bb%2F "a;b/" "a%3Bb%2F"
+%C3%A9x "éx" "éx"
+%E2%82%AC "€" "€"
+%F0%9F%98%80 "😀" "😀"
+%F4%8F%BF%BFz "􏿿z" "􏿿z"
+%C3a URIError: decodeURIComponent received malformed URI data: URI error URIError: decodeURI received malformed URI data: URI error
+%C3%41 URIError: decodeURIComponent received malformed URI data: URI error URIError: decodeURI received malformed URI data: URI error
+%FF URIError: decodeURIComponent received malformed URI data: URI error URIError: decodeURI received malformed URI data: URI error
+%80 URIError: decodeURIComponent received malformed URI data: URI error URIError: decodeURI received malformed URI data: URI error
+% URIError: decodeURIComponent received malformed URI data: URI error URIError: decodeURI received malformed URI data: URI error
+%G1 URIError: decodeURIComponent received malformed URI data: URI error URIError: decodeURI received malformed URI data: URI error
+%E2%82 URIError: decodeURIComponent received malformed URI data: URI error URIError: decodeURI received malformed URI data: URI error
+plain "plain" "plain"
+%25 "%" "%"
