@@ -1,0 +1,1 @@
+!! syntax 1:8 SyntaxError: Only a single default import is allowed in a source phase import. Code must be plain JavaScript written as a program body.\n    at <program>:1:8\n\n> 1 | import source * as ns from "x"\n    |        ^

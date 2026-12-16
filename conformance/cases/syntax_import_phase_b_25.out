@@ -1,0 +1,1 @@
+!! syntax 5:1 SyntaxError: Unexpected end of input. Code must be plain JavaScript written as a program body.\n    at <program>:5:1\n\n  4 | console.log(1)\n> 5 | \n    | ^

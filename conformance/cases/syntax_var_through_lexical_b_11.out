@@ -1,0 +1,1 @@
+!! syntax 1:29 SyntaxError: Code point out of bounds. Code must be plain JavaScript written as a program body.\n    at <program>:1:29\n\n> 1 | import.d\u0065fer("x"); "\u{110000}"\n    |                             ^

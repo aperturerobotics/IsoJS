@@ -1,0 +1,1 @@
+!! syntax 1:52 SyntaxError: Identifier 'x' has already been declared. Code must be plain JavaScript written as a program body.\n    at <program>:1:52\n\n> 1 | import source s from "x"; for (const x of y) { var x }\n    |                                                    ^

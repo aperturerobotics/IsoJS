@@ -1,0 +1,1 @@
+!! syntax 1:20 SyntaxError: Unexpected token '*'. Code must be plain JavaScript written as a program body.\n    at <program>:1:20\n\n> 1 | import source from * as ns from "x"\n    |                    ^

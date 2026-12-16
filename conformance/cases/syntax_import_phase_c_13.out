@@ -1,0 +1,1 @@
+!! syntax 1:54 SyntaxError: Private fields can not be deleted. Code must be plain JavaScript written as a program body.\n    at <program>:1:54\n\n> 1 | import source s from "x"; class A { #a; m() { return delete this.#a } }\n    |                                                      ^

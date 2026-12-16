@@ -1,0 +1,1 @@
+!! syntax 1:47 SyntaxError: Identifier 'a' has already been declared. Code must be plain JavaScript written as a program body.\n    at <program>:1:47\n\n> 1 | import defer * as ns from "x"; let a = 1; let a = 2\n    |                                               ^

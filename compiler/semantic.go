@@ -48,6 +48,9 @@ type symbol struct {
 	// isImport marks an import binding, which a later let, const, var or
 	// class declaration of the name shares, as in psychoscript.
 	isImport bool
+	// simpleCatch marks a catch parameter that is a plain name, which a var
+	// in the catch body may share.
+	simpleCatch bool
 	captured bool
 	mutated  bool
 	tdz      bool
@@ -79,6 +82,23 @@ type scope struct {
 	// declare in the scope, which bind nothing but which every other
 	// declaration of the name must agree with.
 	ghosts map[string]ghost
+	// blockFuncs holds where the names of the functions a block declares
+	// start, for each name that the block maps to its Annex B binding in
+	// the function scope: the function is lexical in the block, so a var
+	// hoisting through it fails.
+	blockFuncs map[string]uint32
+	// varDecls holds, in a function scope, each var and function
+	// declaration of a name the scope binds as a var: oxc keeps them as the
+	// symbol's redeclarations, which a var in a nested scope is checked
+	// against.
+	varDecls map[string][]varDecl
+}
+
+// varDecl is one var or function declaration of a name in a function
+// scope: where the name starts and whether it is a function.
+type varDecl struct {
+	pos    uint32
+	isFunc bool
 }
 
 // ghost describes one declaration of a name for the redeclaration rules:
@@ -358,6 +378,12 @@ func (a *analyzer) declare(scopeID int, name string, kind VarKind, pos uint32, i
 		targetScope = a.info.scopes[scopeID].fnScope
 	}
 	sc := &a.info.scopes[targetScope]
+	if kind == VarKindVar && pos != 0 {
+		if sc.varDecls == nil {
+			sc.varDecls = make(map[string][]varDecl)
+		}
+		sc.varDecls[name] = append(sc.varDecls[name], varDecl{pos: pos, isFunc: isFuncDecl})
+	}
 	if existing, ok := sc.bindings[name]; ok {
 		prev := &a.info.symbols[existing]
 		if prev.isImport && !isFuncDecl {
@@ -581,6 +607,71 @@ func (a *analyzer) declarePattern(pat Pattern, scopeID int, kind VarKind, isPara
 	}
 }
 
+// checkVarThrough checks each name pat binds as a var declared in scopeID
+// against the scopes it hoists through to its function scope, as oxc's
+// binder does (oxc_semantic binder.rs 40-140): a lexical binding of the name
+// in one of them is a redeclaration, except a plain catch parameter, and so
+// is a function the block declares under Annex B. Each
+// block's lexical bindings are declared when it is entered, so one later in
+// the source is found too, and the later declaration is reported. start is
+// where the declarator starts, where checkVarAfterFunc reports.
+func (a *analyzer) checkVarThrough(pat Pattern, start uint32, scopeID int) {
+	switch p := pat.(type) {
+	case *IdentPattern:
+		fn := a.info.scopes[scopeID].fnScope
+		a.checkVarAfterFunc(p, start, scopeID)
+		for cur := scopeID; cur != fn && cur >= 0; cur = a.info.scopes[cur].parent {
+			if at, ok := a.info.scopes[cur].blockFuncs[p.Name]; ok {
+				a.redeclared(p.Name, at, p.Sp.Start)
+				continue
+			}
+			id, ok := a.info.scopes[cur].bindings[p.Name]
+			if !ok || a.info.symbols[id].simpleCatch {
+				continue
+			}
+			prev := &a.info.symbols[id]
+			if a.redeclares(ghostOf(prev), ghost{kind: VarKindVar, pos: p.Sp.Start}) {
+				a.redeclared(p.Name, prev.declPos, p.Sp.Start)
+			}
+		}
+	case *ArrayPattern:
+		for _, el := range p.Elems {
+			if el.Pattern != nil {
+				a.checkVarThrough(el.Pattern, start, scopeID)
+			}
+		}
+	case *ObjectPattern:
+		for _, prop := range p.Props {
+			a.checkVarThrough(prop.Value, start, scopeID)
+		}
+	}
+}
+
+// checkVarAfterFunc checks name p of a var declarator starting at start in
+// scopeID, a scope nested in its function scope, as oxc's checker does
+// (oxc_semantic checker/javascript.rs 582-610): when the declaration of the
+// name before it in the function scope is a function, the var redeclares
+// it. A var in the function's own list may follow a function in sloppy
+// code; one in a block, loop, switch, catch or with may not.
+func (a *analyzer) checkVarAfterFunc(p *IdentPattern, start uint32, scopeID int) {
+	// Skip a var in the function's own list.
+	fn := a.info.scopes[scopeID].fnScope
+	if scopeID == fn {
+		return
+	}
+
+	// Find the declaration of the name just before the var.
+	var last varDecl
+	for _, d := range a.info.scopes[fn].varDecls[p.Name] {
+		if d.pos < p.Sp.Start && d.pos >= last.pos {
+			last = d
+		}
+	}
+	if last.isFunc {
+		a.redeclared(p.Name, last.pos, start)
+	}
+}
+
 func (a *analyzer) visitPatternDefaults(pat Pattern, scopeID int) {
 	// Visit default-value expressions and computed property keys inside a pattern.
 	if pat == nil {
@@ -634,6 +725,9 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 		for _, d := range s.Decls {
 			if s.Kind != VarKindVar && !a.info.hoisted[s] {
 				a.declarePattern(d.ID, scopeID, s.Kind, false)
+			}
+			if s.Kind == VarKindVar {
+				a.checkVarThrough(d.ID, d.Sp.Start, scopeID)
 			}
 			if d.Init != nil {
 				a.visitExpr(d.Init, scopeID)
@@ -697,8 +791,9 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 		a.visitExpr(s.Test, scopeID)
 		a.visitStmt(s.Body, scopeID)
 	case *WithStmt:
+		// oxc gives the body a scope, which a var in it hoists through.
 		a.visitExpr(s.Object, scopeID)
-		a.visitStmt(s.Body, scopeID)
+		a.visitStmt(s.Body, a.pushScope(scopeID, false))
 	case *DoWhileStmt:
 		a.visitStmt(s.Body, scopeID)
 		a.visitExpr(s.Test, scopeID)
@@ -761,6 +856,9 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 			if s.Handler.Param != nil {
 				a.declarePattern(s.Handler.Param, cScope, VarKindLet, false)
 				a.visitPatternDefaults(s.Handler.Param, cScope)
+			}
+			if ip, ok := s.Handler.Param.(*IdentPattern); ok {
+				a.info.symbols[a.info.nodeSym[ip]].simpleCatch = true
 			}
 			a.hoistBlockFuncs(s.Handler.Body.Body, cScope)
 			a.hoistLexical(s.Handler.Body.Body, cScope, false)
@@ -861,6 +959,11 @@ func (a *analyzer) declareBlockFunc(fd *FuncDecl, scopeID int, listed bool) symI
 		switch {
 		case !bound:
 			sc.bindings[fd.Name] = id
+			if sc.blockFuncs == nil {
+				sc.blockFuncs = make(map[string]uint32)
+				a.info.scopes[scopeID].blockFuncs = sc.blockFuncs
+			}
+			sc.blockFuncs[fd.Name] = fd.NameSpan.Start
 		case prev != id && listed && a.info.err == nil:
 			a.info.err = parseErrorAt("Identifier '"+fd.Name+"' has already been declared", fd.NameSpan.Start)
 		}

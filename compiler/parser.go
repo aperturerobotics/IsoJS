@@ -722,12 +722,19 @@ func (p *parser) parseImportStmt(top bool) Stmt {
 // list of named bindings, then from and the specifier. A with clause after
 // the specifier is read and ignored.
 func (p *parser) parseImportDecl(start uint32) Stmt {
-	// Read the bindings.
+	// Read a phase.
 	decl := &ImportDecl{}
+	form := p.parseImportPhase()
+	decl.Phase = form == importPhased || form == importSourceDefault
+
+	// Read the bindings. A source phase's default binding is its only one.
 	if p.cur.kind != tokString {
 		if p.cur.kind == tokIdent {
 			decl.Specs = append(decl.Specs, p.importSpec(ImportSpecDefault, "", p.cur.start))
-			if p.cur.kind == tokComma {
+			if form == importDropFrom {
+				p.next()
+			}
+			if p.cur.kind == tokComma && form != importSourceDefault {
 				p.next()
 			} else if !p.contextualKeyword("from") {
 				p.fail("Unexpected token", p.cur.start)
@@ -782,6 +789,71 @@ func (p *parser) parseImportDecl(start uint32) Stmt {
 	}
 	decl.Sp = Span{Start: start, End: end}
 	return decl
+}
+
+// importForm is what parseImportPhase finds before an import declaration's
+// bindings.
+type importForm uint8
+
+const (
+	// importPlain is a declaration without a phase.
+	importPlain importForm = iota
+	// importPhased is an import defer or import source declaration.
+	importPhased
+	// importSourceDefault is an import source declaration whose single
+	// default binding and from come next.
+	importSourceDefault
+	// importDropFrom is import source from followed by neither from nor the
+	// specifier: oxc takes source as the default binding and drops the from.
+	importDropFrom
+)
+
+// parseImportPhase reads the defer or source word that starts an import
+// declaration's bindings as oxc does (oxc_parser js/module.rs 149-222):
+// defer before a namespace binding, source before a single default binding.
+// defer before a brace list or a default binding and source before any other
+// binding are recoverable errors at the word, as is a phase word spelled with
+// an escape. Otherwise the word is the default binding.
+func (p *parser) parseImportPhase() importForm {
+	// Look at the word and the two tokens after it.
+	word := p.cur
+	if word.kind != tokIdent || word.text != "defer" && word.text != "source" {
+		return importPlain
+	}
+	st := p.save()
+	p.advance()
+	next := p.cur
+	p.advance()
+	third := p.cur
+	p.restore(st)
+
+	// Classify the word by what follows it.
+	nextFrom := next.kind == tokIdent && next.text == "from"
+	form := importPhased
+	switch {
+	case word.text == "defer" && next.kind == tokStar:
+	case word.text == "defer" && next.kind == tokLBrace:
+		p.recoverAt(parseErrorAt("Named imports are not allowed in a deferred import", word.start))
+	case word.text == "defer" && next.kind == tokIdent && !nextFrom && next.text != "as":
+		p.recoverAt(parseErrorAt("Default imports are not allowed in a deferred import", word.start))
+	case word.text == "source" && nextFrom && third.kind == tokIdent && third.text == "from":
+		form = importSourceDefault
+	case word.text == "source" && nextFrom && third.kind != tokString:
+		return importDropFrom
+	case word.text == "source" && next.kind == tokIdent && !nextFrom:
+		form = importSourceDefault
+	case word.text == "source" && (next.kind == tokStar || next.kind == tokLBrace):
+		p.recoverAt(parseErrorAt("Only a single default import is allowed in a source phase import", word.start))
+	default:
+		return importPlain
+	}
+
+	// Refuse a phase word spelled with an escape, and step past it.
+	if word.escaped {
+		p.recoverAt(parseErrorAt(escapedKeywordMessage, word.start))
+	}
+	p.next()
+	return form
 }
 
 // parseNamedImports parses a brace list of named imports, each an export
@@ -4003,19 +4075,31 @@ func (p *parser) parsePrimaryExpr() Expr {
 }
 
 // parseImportCall parses a dynamic import(specifier[, options][,])
-// expression; import.meta fails, since a program is not a module.
+// expression; import.meta fails, since a program is not a module. A phased
+// import.defer(...) or import.source(...) call is read as oxc reads it, an
+// escaped word being a recoverable error, and psychoscript compiles it as an
+// import call.
 func (p *parser) parseImportCall() Expr {
-	// Reject import.meta, a spread and an empty argument list.
+	// Read a meta property or a phase.
 	tok := p.next()
 	if p.cur.kind == tokDot {
 		p.next()
-		if p.cur.kind != tokIdent || p.cur.text != "meta" {
+		switch {
+		case p.cur.kind == tokIdent && (p.cur.text == "defer" || p.cur.text == "source"):
+			if p.cur.escaped {
+				p.recoverAt(parseErrorAt(escapedKeywordMessage, p.cur.start))
+			}
+			p.next()
+		case p.cur.kind != tokIdent || p.cur.text != "meta":
 			p.fail("The only valid meta property for import is 'import.meta'", p.cur.start)
 			return nil
+		default:
+			prop := p.next()
+			return &MetaPropExpr{Sp: Span{Start: tok.start, End: prop.end}, Meta: "import", Prop: "meta"}
 		}
-		prop := p.next()
-		return &MetaPropExpr{Sp: Span{Start: tok.start, End: prop.end}, Meta: "import", Prop: "meta"}
 	}
+
+	// Reject a spread and an empty argument list.
 	p.expect(tokLParen)
 	if p.cur.kind == tokSpread || p.cur.kind == tokRParen {
 		p.fail("Unexpected token", p.cur.start)

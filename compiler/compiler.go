@@ -953,7 +953,9 @@ func (c *bytecodeCompiler) compileProgram(prog *ProgramAST) *CompileError {
 	// Start the top-level bindings, load the imports into theirs, then
 	// compile the top-level statements.
 	c.initHoistedLexicals(prog.Body)
-	c.emitImports(prog.Body)
+	if err := c.emitImports(prog.Body); err != nil {
+		return err
+	}
 	if err := c.compileProgramBody(prog.Body); err != nil {
 		return err
 	}
@@ -1452,12 +1454,17 @@ func (c *bytecodeCompiler) initHoistedLexicals(stmts []Stmt) {
 
 // emitImports loads each top-level import declaration's bindings in source
 // order through the host's %import(specifier, kind, name) hook: kind 0 a
-// default import, 1 a namespace, 2 a named export, 3 a bare import.
-func (c *bytecodeCompiler) emitImports(stmts []Stmt) {
+// default import, 1 a namespace, 2 a named export, 3 a bare import. A
+// phased declaration is refused at its start when it is reached, as
+// psychoscript does (compiler.rs 1948-1950).
+func (c *bytecodeCompiler) emitImports(stmts []Stmt) *CompileError {
 	for _, st := range stmts {
 		d, ok := st.(*ImportDecl)
 		if !ok {
 			continue
+		}
+		if d.Phase {
+			return unsupportedAt("This form of `import`", d.Sp.Start)
 		}
 		if len(d.Specs) == 0 {
 			c.emitImportCall(d.Sp.Start, d.Source, importBare, "")
@@ -1473,6 +1480,7 @@ func (c *bytecodeCompiler) emitImports(stmts []Stmt) {
 			}
 		}
 	}
+	return nil
 }
 
 // importGlobal names the host's import hook, host.ImportGlobal.

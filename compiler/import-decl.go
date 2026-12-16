@@ -12,6 +12,9 @@ type ImportDecl struct {
 	// Specs lists the imported bindings in source order; none for a bare
 	// import or an empty brace list.
 	Specs []ImportSpec
+	// Phase marks an import defer or import source declaration, which
+	// psychoscript parses and refuses to compile.
+	Phase bool
 }
 
 // Span returns the source span of the node.

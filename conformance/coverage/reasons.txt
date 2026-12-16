@@ -406,3 +406,34 @@ compiler.rs 1155 invariant after_dot's source always holds the meta property's d
 # one, unless a backslash directly precedes it; the opening / follows a
 # token, whitespace or a comment, and none of those ends with a backslash.
 compiler.rs 1183 invariant a regular expression's opening slash never follows a backslash
+# fn_scope_of and compute_captured fall back when a scope has no parent
+# (compiler.rs 1499, 1525) before they meet one flagged Top. oxc adds only
+# the Program's scope with no parent, flagged Top (oxc_semantic builder.rs
+# 1016-1024); every other scope has its parent (934). Both loops stop at Top
+# first.
+compiler.rs 1499,1525 invariant the only parentless scope is the Top program scope
+# emit's position fallbacks (compiler.rs 1601, 1615) need an empty pos
+# beside a non empty code, which the guard at 1593 requires. Both start
+# empty (5652-5653) and every push and truncate is paired (1585-1586,
+# 1650-1651, 1662-1663, 1666-1667); nothing else changes either length.
+compiler.rs 1601,1615 invariant a function's code and pos vectors keep one length
+# patch rewrites the jump at an index it is handed (compiler.rs 1697). Its
+# 55 callers pass only indices emit returned for Jump, JumpIfFalse,
+# JumpIfTrue, the Keep jumps, JumpIfNotUndef, PushCatch, PushFinally,
+# IterNext, Yield, YieldDrop, DelegateCall, DelegateResult, AsyncClose,
+# OptChain and OptCall (3410-6457, the chains at 4983 and 5359, breaks at
+# 3950). JumpIfFalse alone fuses, into JumpUnless, JumpUnlessI or the
+# JumpIfFalse Lt or Le local forms (1570-1639), all matched. YieldStar is
+# emitted with its final target (3777) and its index is never patched.
+compiler.rs 1719,1723 invariant patch is handed only the jumps it matches
+# push_bigint's size cap (compiler.rs 1819-1821) needs a BigInt literal
+# past the cap at code generation. The parse step visits every BigInt
+# literal in the program with the same fits test and fails the compile
+# first (211-232); push_bigint is called only for a literal (4944).
+compiler.rs 1819-1821 invariant the parse step refuses an oversized BigInt literal first
+# init_scope's missing symbol skip (compiler.rs 1911) needs a symbol with
+# no SymInfo. Every caller (3163, 3370, 3523, 4026, 4131 through its callers
+# 4171, 4209 and 4274, 4163, 4198, 4265, 4331, 4396) passes the list
+# declare_scope returns, which inserts each symbol it returns that is not
+# yet present (1853-1865), and no code removes an entry from syms.
+compiler.rs 1911 invariant init_scope sees only symbols declare_scope recorded

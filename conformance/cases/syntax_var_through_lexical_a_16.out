@@ -1,0 +1,1 @@
+!! syntax 1:39 SyntaxError: Identifier 'x' has already been declared. Code must be plain JavaScript written as a program body.\n    at <program>:1:39\n\n> 1 | for (const {a: x} of []) { if (1) var x }\n    |                                       ^

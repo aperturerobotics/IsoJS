@@ -1,0 +1,1 @@
+!! syntax 1:24 SyntaxError: Unexpected token ','. Code must be plain JavaScript written as a program body.\n    at <program>:1:24\n\n> 1 | import source from from, { a } from "x"\n    |                        ^
