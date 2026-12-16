@@ -897,8 +897,11 @@ func (v *Vm) AsBytes(id Id) (*BytesData, bool) {
 
 // NewStorage allocates a storage object owning data. Its Proto names the
 // ArrayBuffer that owns the storage once one exists, as psychoscript's
-// array_buffer_of records it, so every view's buffer is the same object.
+// array_buffer_of records it, so every view's buffer is the same object. The
+// heap meter is charged one unit per byte here, once per store, as heap.rs
+// counts a storage once for every view and ArrayBuffer that shares it.
 func (v *Vm) NewStorage(data []byte) Id {
+	v.chargeHeap(uint64(len(data)))
 	store := NewObj(NoID, ObjStorage)
 	store.SetStorage(data)
 	return v.Alloc(store)
@@ -906,7 +909,6 @@ func (v *Vm) NewStorage(data []byte) Id {
 
 // NewBytes allocates a Uint8Array, or a Buffer when isBuffer is set, owning data.
 func (v *Vm) NewBytes(data []byte, isBuffer bool) Value {
-	v.chargeHeap(uint64(len(data)))
 	return v.NewBytesView(v.NewStorage(data), 0, len(data), isBuffer)
 }
 
