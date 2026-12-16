@@ -196,6 +196,18 @@ func (v *Vm) UnreachableAccessor(key Atom) error {
 	return v.ThrowTypeError(fmt.Sprintf("A built-in cannot call the getter or setter '%s' here; read the property into a variable first.", v.Atoms.Text(key)))
 }
 
+// BuiltinRead reads key from object id as a psychoscript built-in reads
+// outside with_reads (get_obj, then checked_native): a program getter is not
+// called and the call fails with the unreachable accessor TypeError. That
+// fault replaces whatever the built-in would return, so failing at the read
+// is the same when no program code runs after it.
+func (v *Vm) BuiltinRead(id Id, key Atom) (Value, error) {
+	if v.ProgramGetter(id, key) {
+		return UndefValue(), v.UnreachableAccessor(key)
+	}
+	return v.getObjProp(id, key), nil
+}
+
 // HasOwnIndex reports whether id has an own property keyed by an array
 // index.
 func (v *Vm) HasOwnIndex(id Id) bool {

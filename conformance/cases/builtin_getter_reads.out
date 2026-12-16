@@ -1,0 +1,13 @@
+[["k","v"]] [["k","v"]] 0,1
+TypeError: Accessor properties are not supported on array elements; store the value or use a plain object. 
+TypeError: A built-in cannot call the getter or setter 'data' here; read the property into a variable first. TypeError: A built-in cannot call the getter or setter 'type' here; read the property into a variable first. 
+[4] 
+TypeError: A built-in cannot call the getter or setter 'message' here; read the property into a variable first. 
+TypeError: A built-in cannot call the getter or setter 'cause' here; read the property into a variable first. 
+TypeError: A built-in cannot call the getter or setter 'name' here; read the property into a variable first. 
+AQI= /w SyntaxError: Uint8Array.fromBase64: the string is not valid base64. alphabet,omitPadding,lastChunkHandling
+{} TypeError: A built-in cannot call the getter or setter 'a' here; read the property into a variable first. 
+N cn
+01 false constructor
+TypeError: A built-in cannot call the getter or setter 'length' here; read the property into a variable first. TypeError: A built-in cannot call the getter or setter '0' here; read the property into a variable first. 
+TypeError: A built-in cannot call the getter or setter 'message' here; read the property into a variable first. TypeError: A built-in cannot call the getter or setter 'name' here; read the property into a variable first.

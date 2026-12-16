@@ -380,8 +380,14 @@ func bytesFrom(v *vm.VM, val, second vm.Value) ([]byte, error) {
 			}
 			return u8sOf(v, items)
 		}
-		t := v.GetObj(id, v.Atoms.Intern("type"))
-		d := v.GetObj(id, v.Atoms.Intern("data"))
+		t, err := v.BuiltinRead(id, v.Atoms.Intern("type"))
+		if err != nil {
+			return nil, err
+		}
+		d, err := v.BuiltinRead(id, v.Atoms.Intern("data"))
+		if err != nil {
+			return nil, err
+		}
 		if t.Kind == vm.KindStr && v.Text(t.Str) == "Buffer" && d.Kind == vm.KindObj && v.Obj(d.Obj).Kind == vm.ObjArray {
 			items, err := jsbytes.ArrayItems(v, d.Obj)
 			if err != nil {
@@ -389,14 +395,18 @@ func bytesFrom(v *vm.VM, val, second vm.Value) ([]byte, error) {
 			}
 			return u8sOf(v, items)
 		}
-		if l := v.GetObj(id, v.Names.Length); l.Kind == vm.KindNum {
+		l, err := v.BuiltinRead(id, v.Names.Length)
+		if err != nil {
+			return nil, err
+		}
+		if l.Kind == vm.KindNum {
 			n := math.Max(vm.ToInteger(l.Num), 0)
 			if n > vm.MaxArrayItems {
 				return nil, v.ThrowRangeError("Invalid array length")
 			}
 			out := make([]byte, int(n))
 			for i := range out {
-				x, err := v.Get(id, v.Atoms.Intern(strconv.Itoa(i)))
+				x, err := v.BuiltinRead(id, v.Atoms.Intern(strconv.Itoa(i)))
 				if err != nil {
 					return nil, err
 				}

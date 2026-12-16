@@ -197,11 +197,19 @@ func (c *cloner) cloneBytes(id vm.ID, depth int) (vm.Value, error) {
 func (c *cloner) cloneErrorObj(id vm.ID, depth int) (vm.Value, error) {
 	// Pick the prototype by name, then allocate the copy.
 	m := c.m
-	copy := m.Alloc(vm.NewObj(c.errorProto(id), vm.ObjError))
+	proto, err := c.errorProto(id)
+	if err != nil {
+		return vm.Undef(), err
+	}
+	copy := m.Alloc(vm.NewObj(proto, vm.ObjError))
 	c.remember(id, vm.ObjVal(copy))
 
 	// Copy the message as text and the cause as a clone.
-	if msg := m.GetObj(id, m.Names.Message); msg.Kind != vm.KindUndef {
+	msg, err := m.BuiltinRead(id, m.Names.Message)
+	if err != nil {
+		return vm.Undef(), err
+	}
+	if msg.Kind != vm.KindUndef {
 		text, err := builtinString(m, msg)
 		if err != nil {
 			return vm.Undef(), err
@@ -209,7 +217,11 @@ func (c *cloner) cloneErrorObj(id vm.ID, depth int) (vm.Value, error) {
 		m.DefineHidden(copy, m.Names.Message, m.StrVal(text))
 	}
 	if m.HasOwn(id, m.Names.Cause) {
-		cause, err := c.clone(m.GetObj(id, m.Names.Cause), depth+1)
+		raw, err := m.BuiltinRead(id, m.Names.Cause)
+		if err != nil {
+			return vm.Undef(), err
+		}
+		cause, err := c.clone(raw, depth+1)
 		if err != nil {
 			return vm.Undef(), err
 		}
@@ -220,14 +232,14 @@ func (c *cloner) cloneErrorObj(id vm.ID, depth int) (vm.Value, error) {
 
 // errorProto is the prototype for a copy of error id, chosen by its name as
 // psychoscript chooses it; any other name gives Error.prototype.
-func (c *cloner) errorProto(id vm.ID) vm.ID {
+func (c *cloner) errorProto(id vm.ID) (vm.ID, error) {
 	// Only a string name picks a narrower prototype.
 	m := c.m
-	name := m.GetObj(id, m.Names.Name)
-	if name.Kind != vm.KindStr {
-		return m.Realm.ErrorProto
+	name, err := m.BuiltinRead(id, m.Names.Name)
+	if err != nil || name.Kind != vm.KindStr {
+		return m.Realm.ErrorProto, err
 	}
-	return ErrorProto(m, m.Text(name.Str))
+	return ErrorProto(m, m.Text(name.Str)), nil
 }
 
 // ErrorProto is the prototype of the standard error class name, as
