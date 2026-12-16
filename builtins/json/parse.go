@@ -40,6 +40,22 @@ type parser struct {
 	// final size.
 	items   []jsvm.Value
 	members []member
+	// keys remembers, for the first keyCacheLen member positions, the key
+	// text last seen at that position and its atom. Records of one shape
+	// repeat their keys position by position, so a hit compares a few bytes
+	// instead of hashing the key into the atom table.
+	keys [keyCacheLen]cachedKey
+}
+
+// keyCacheLen is the number of member positions parser.keys covers.
+const keyCacheLen = 16
+
+// cachedKey is a key text and the atom it interned to. A zero entry, whose
+// set is false, matches nothing, not even the empty key.
+type cachedKey struct {
+	text string
+	atom jsvm.Atom
+	set  bool
 }
 
 // member is a parsed object member waiting for its object to close.
@@ -170,7 +186,7 @@ func (p *parser) object() (jsvm.Value, error) {
 		if err != nil {
 			return jsvm.UndefValue(), err
 		}
-		a := p.v.Atoms.Intern(key)
+		a := p.intern(key, len(p.members)-mark)
 		p.members = append(p.members, member{a, val})
 		if has {
 			p.v.Define(children, a, p.snapshot)
@@ -204,6 +220,32 @@ func (p *parser) defineMembers(id jsvm.Id, mark int) {
 	}
 	clear(ms)
 	p.members = p.members[:mark]
+}
+
+// intern returns the atom for key, the member at position pos of its object,
+// from p.keys when the same text was last seen at that position.
+func (p *parser) intern(key string, pos int) jsvm.Atom {
+	// Positions past the cache go to the table.
+	if pos >= keyCacheLen {
+		return p.atom(key)
+	}
+	e := &p.keys[pos]
+	if e.set && e.text == key {
+		return e.atom
+	}
+	a := p.atom(key)
+	*e = cachedKey{text: key, atom: a, set: true}
+	return a
+}
+
+// atom interns key. An unescaped key is a slice of the input text, and the
+// atom table keeps what it interns for the VM's life, so a new key is copied
+// first rather than pinning the whole input.
+func (p *parser) atom(key string) jsvm.Atom {
+	if a, ok := p.v.Atoms.Lookup(key); ok {
+		return a
+	}
+	return p.v.Atoms.Intern(strings.Clone(key))
 }
 
 // member parses an object member's key and the colon after it.
