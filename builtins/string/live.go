@@ -36,17 +36,23 @@ func wtfText(s string) string {
 
 // vmText converts WTF-8 to live VM text. Text with neither a surrogate's
 // lead byte 0xED nor the mark's lead byte 0xF4 is live text already, which
-// one byte scan finds; other text takes the exact checks.
+// two vectorized byte searches find; text from the first such byte on
+// takes the exact checks.
 func vmText(s string) string {
-	for i := 0; i < len(s); i++ {
-		if c := s[i]; c == wtf8SurrogateLead || c == 0xF4 {
-			if !containsSurrogate(s[i:]) && !strings.ContainsRune(s[i:], jsvm.LoneSurrogateMark) {
-				return s
-			}
-			return jsvm.StringFromUnits(units(s))
-		}
+	// Find the first lead byte of either kind; -1 compares above any index.
+	i := strings.IndexByte(s, wtf8SurrogateLead)
+	if j := strings.IndexByte(s, 0xF4); uint(j) < uint(i) {
+		i = j
 	}
-	return s
+	if i < 0 {
+		return s
+	}
+
+	// A lead byte that starts neither a surrogate nor the mark leaves s as is.
+	if !containsSurrogate(s[i:]) && !strings.ContainsRune(s[i:], jsvm.LoneSurrogateMark) {
+		return s
+	}
+	return jsvm.StringFromUnits(units(s))
 }
 
 // lstr returns the WTF-8 text s as a live string value.
