@@ -276,11 +276,24 @@ func liveHasOwn(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Va
 	if err := enumerableSource(v, "Object.hasOwn(...)", o); err != nil {
 		return jsvm.UndefValue(), err
 	}
-	k, err := v.KeyOf(jsvm.Arg(args, 1))
-	if err != nil {
-		return jsvm.UndefValue(), err
-	}
-	return jsvm.BoolValue(liveHasOwnKey(v, o, k)), nil
+	return ownCheck(v, jsvm.Arg(args, 1), func(k jsvm.Atom) (bool, error) {
+		return liveHasOwnKey(v, o, k), nil
+	})
+}
+
+// ownCheck converts key to a property key as psychoscript's own_check: the
+// key is its one list of conversions, with the string hint, then check
+// answers for the key.
+func ownCheck(v *jsvm.Vm, key jsvm.Value, check func(jsvm.Atom) (bool, error)) (jsvm.Value, error) {
+	return v.WithPrimitives([]jsvm.Hint{jsvm.HintString}, []jsvm.Value{key}, false, func(p []jsvm.Value) (jsvm.Value, error) {
+		// Convert the key, then answer.
+		k, err := v.KeyOf(p[0])
+		if err != nil {
+			return jsvm.UndefValue(), err
+		}
+		ok, err := check(k)
+		return jsvm.BoolValue(ok), err
+	})
 }
 
 // liveHasOwnKey reports whether val has own property k, a string as the array
@@ -617,7 +630,8 @@ func liveGetOwnPropertySymbols(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ js
 // liveGroupBy is Object.groupBy: a null-prototype object of arrays, keyed by
 // the callback's result for each item in iteration order.
 func liveGroupBy(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	// Check the arguments.
+	// Check the arguments after the reference's two method fees.
+	v.Fuel(2 * jsvm.FnFuel)
 	items, f := jsvm.Arg(args, 0), jsvm.Arg(args, 1)
 	if items.Kind == jsvm.KindNull || items.Kind == jsvm.KindUndef {
 		return jsvm.UndefValue(), v.ThrowTypeError("Object.groupBy expects an iterable collection.")
@@ -625,32 +639,40 @@ func liveGroupBy(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.V
 	if err := v.RequireCallback(f, "Object.groupBy"); err != nil {
 		return jsvm.UndefValue(), err
 	}
+	v.Fuel(2 * jsvm.NativeFuel)
 
 	// Key each item as the iterator yields it, keeping the groups in
-	// first-seen order.
+	// first-seen order. The fuel is psychoscript's GroupBy: a counted call,
+	// an object key's two fifties, the group's fifty and a back edge.
 	var order []jsvm.Atom
 	groups := make(map[jsvm.Atom][]jsvm.Value)
 	i := 0
 	err := v.EachIterable(items, func(x jsvm.Value) error {
-		// Call the callback, convert its key and append the item to its group.
-		kv, err := v.Invoke(f, jsvm.UndefValue(), []jsvm.Value{x, jsvm.NumValue(float64(i))})
+		// Call the callback and convert its key, an object key with two fifties.
+		kv, err := v.InvokeCounted(f, jsvm.UndefValue(), []jsvm.Value{x, jsvm.NumValue(float64(i))})
 		if err != nil {
 			return err
 		}
 		i++
+		v.Fuel(2 * jsvm.NativeFuel)
 		k, err := v.KeyOf(kv)
 		if err != nil {
 			return err
 		}
+
+		// Append the item, opening its group on first sight.
 		if _, ok := groups[k]; !ok {
 			order = append(order, k)
 		}
 		groups[k] = append(groups[k], x)
+		v.Fuel(jsvm.NativeFuel)
+		v.FuelStep()
 		return nil
 	})
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
+	v.BytecodeBuiltin()
 
 	// Build the result object.
 	out := v.Plain(jsvm.NoID)
@@ -663,12 +685,17 @@ func liveGroupBy(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.V
 // liveFromEntries is Object.fromEntries: each entry's key is read and
 // converted, then its value read and defined.
 func liveFromEntries(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	// Define each entry's key on a fresh object as the iterable yields it.
+	// Define each entry's key on a fresh object as the iterable yields it,
+	// with psychoscript's fuel: the method fee, then fifty and a back edge
+	// per entry, and a bytecode built-in at the end.
+	v.Fuel(jsvm.FnFuel)
 	out := v.NewObject()
 	zero, one := v.Atoms.Intern("0"), v.Atoms.Intern("1")
 	err := v.EachIterable(jsvm.Arg(args, 0), func(e jsvm.Value) error {
-		// Require an entry object and convert its key.
-		if e.Kind != jsvm.KindObj {
+		// Require an entry object, a namespace being none, and convert its
+		// key.
+		v.Fuel(jsvm.NativeFuel)
+		if e.Kind != jsvm.KindObj || v.IsNamespace(e) {
 			return v.ThrowTypeError("Object.fromEntries expects [key, value] entry objects.")
 		}
 		kv, err := v.Get(e.Obj, zero)
@@ -685,12 +712,15 @@ func liveFromEntries(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (js
 		if err != nil {
 			return err
 		}
+		v.Fuel(2 * jsvm.NativeFuel)
 		v.Define(out, k, x)
+		v.FuelStep()
 		return nil
 	})
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
+	v.BytecodeBuiltin()
 	return jsvm.ObjValue(out), nil
 }
 
@@ -703,14 +733,12 @@ func incompatible(v *jsvm.Vm, method string, this jsvm.Value) error {
 // liveHasOwnProperty is Object.prototype.hasOwnProperty: the key converts
 // before the receiver is checked.
 func liveHasOwnProperty(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	k, err := v.KeyOf(jsvm.Arg(args, 0))
-	if err != nil {
-		return jsvm.UndefValue(), err
-	}
-	if err := requireCoercible(v, this, "prototype.hasOwnProperty"); err != nil {
-		return jsvm.UndefValue(), err
-	}
-	return jsvm.BoolValue(liveHasOwnKey(v, this, k)), nil
+	return ownCheck(v, jsvm.Arg(args, 0), func(k jsvm.Atom) (bool, error) {
+		if err := requireCoercible(v, this, "prototype.hasOwnProperty"); err != nil {
+			return false, err
+		}
+		return liveHasOwnKey(v, this, k), nil
+	})
 }
 
 // liveIsPrototypeOf is Object.prototype.isPrototypeOf.
@@ -734,15 +762,13 @@ func liveIsPrototypeOf(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id
 // livePropertyIsEnumerable is Object.prototype.propertyIsEnumerable.
 func livePropertyIsEnumerable(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 	// Convert the key, then report whether the own property is enumerable.
-	k, err := v.KeyOf(jsvm.Arg(args, 0))
-	if err != nil {
-		return jsvm.UndefValue(), err
-	}
-	if err := requireCoercible(v, this, "prototype.propertyIsEnumerable"); err != nil {
-		return jsvm.UndefValue(), err
-	}
-	s, ok := ownSlotOf(v, this, k)
-	return jsvm.BoolValue(ok && s.Enumerable), nil
+	return ownCheck(v, jsvm.Arg(args, 0), func(k jsvm.Atom) (bool, error) {
+		if err := requireCoercible(v, this, "prototype.propertyIsEnumerable"); err != nil {
+			return false, err
+		}
+		s, ok := ownSlotOf(v, this, k)
+		return ok && s.Enumerable, nil
+	})
 }
 
 // liveProtoToString is Object.prototype.toString: a string

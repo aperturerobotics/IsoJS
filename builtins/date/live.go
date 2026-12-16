@@ -73,9 +73,19 @@ func liveThisDate(v *jsvm.Vm, this jsvm.Value, name string) (*jsvm.DateData, err
 	return nil, v.ThrowIncompatible("Date.prototype."+name, this)
 }
 
-// liveNumbers converts at most seven components with ToNumber, in order.
-func liveNumbers(v *jsvm.Vm, args []jsvm.Value) ([]float64, error) {
-	args = args[:min(len(args), maxDateCtorArgs)]
+// liveNumbers converts at most seven components as one list of conversions,
+// each made a number in turn.
+func liveNumbers(v *jsvm.Vm, c *jsvm.Conversions, args []jsvm.Value) ([]float64, error) {
+	// The list holds numbers once converted; ToNumber reads the primitives.
+	args, err := c.Converted(v, []jsvm.Hint{jsvm.HintNumber}, args[:min(len(args), maxDateCtorArgs)], true)
+	if err != nil {
+		return nil, err
+	}
+	return toNumbers(v, args)
+}
+
+// toNumbers is ToNumber on each value, in order.
+func toNumbers(v *jsvm.Vm, args []jsvm.Value) ([]float64, error) {
 	out := make([]float64, len(args))
 	for i, a := range args {
 		n, err := v.ToNumber(a)
@@ -100,41 +110,46 @@ func liveDateCtor(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (js
 	}
 
 	// No arguments is now, one is a Date, text or a number, and more are
-	// local calendar components.
-	var t float64
+	// local calendar components, in one list of conversions.
+	var c jsvm.Conversions
+	t, err := ctorTime(v, &c, args)
+	c.Finish(v, err)
+	if err != nil {
+		return jsvm.UndefValue(), err
+	}
+	return v.NewDate(t), nil
+}
+
+// ctorTime is the time value new Date(...args) holds.
+func ctorTime(v *jsvm.Vm, c *jsvm.Conversions, args []jsvm.Value) (float64, error) {
+	// Now, or calendar components past one argument.
 	switch len(args) {
 	case 0:
 		now, err := liveNow(v)
-		if err != nil {
-			return jsvm.UndefValue(), err
-		}
-		t = TimeClip(now)
+		return TimeClip(now), err
 	case 1:
-		if d := v.DateOf(args[0]); d != nil {
-			t = d.Time
-			break
-		}
-		prim, err := v.ToPrimitive(args[0], jsvm.HintDefault)
-		if err != nil {
-			return jsvm.UndefValue(), err
-		}
-		if prim.Kind == jsvm.KindStr {
-			t = Parse(v.Text(prim.Str), liveClock(v))
-			break
-		}
-		n, err := v.ToNumber(prim)
-		if err != nil {
-			return jsvm.UndefValue(), err
-		}
-		t = TimeClip(n)
 	default:
-		nums, err := liveNumbers(v, args)
+		nums, err := liveNumbers(v, c, args)
 		if err != nil {
-			return jsvm.UndefValue(), err
+			return 0, err
 		}
-		t = TimeClip(utc(FromComponents(nums), liveClock(v)))
+		return TimeClip(utc(FromComponents(nums), liveClock(v))), nil
 	}
-	return v.NewDate(t), nil
+
+	// One Date is copied; anything else converts with the default hint, and
+	// text parses.
+	if d := v.DateOf(args[0]); d != nil {
+		return d.Time, nil
+	}
+	p := []jsvm.Value{args[0]}
+	if err := c.Convert(v, []jsvm.Hint{jsvm.HintDefault}, p, false); err != nil {
+		return 0, err
+	}
+	if p[0].Kind == jsvm.KindStr {
+		return Parse(v.Text(p[0].Str), liveClock(v)), nil
+	}
+	n, err := v.ToNumber(p[0])
+	return TimeClip(n), err
 }
 
 // liveDateNow is Date.now.
@@ -188,7 +203,10 @@ func liveDateParse(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm
 
 // liveDateUTC is Date.UTC(year, month, ...), the time value of UTC components.
 func liveDateUTC(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	nums, err := liveNumbers(v, args)
+	// The components are one list of conversions.
+	var c jsvm.Conversions
+	nums, err := liveNumbers(v, &c, args)
+	c.Finish(v, err)
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
@@ -462,6 +480,16 @@ func liveGetter(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, callee jsvm.Id) (js
 // converts the arguments it reads, rebuilds the time value from the changed
 // fields and stores and returns it.
 func liveSetter(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, callee jsvm.Id) (jsvm.Value, error) {
+	// The setter's conversions end with its call.
+	var c jsvm.Conversions
+	r, err := set(v, &c, this, args, callee)
+	c.Finish(v, err)
+	return r, err
+}
+
+// set is a setter after its receiver's check: the time, then the arguments it
+// reads, are one list of conversions, each made a number in turn.
+func set(v *jsvm.Vm, c *jsvm.Conversions, this jsvm.Value, args []jsvm.Value, callee jsvm.Id) (jsvm.Value, error) {
 	// Arguments past the setter's length are not converted.
 	which := int(v.CalleeData(callee).Num)
 	spec := dateSetters[which]
@@ -469,11 +497,19 @@ func liveSetter(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, callee jsvm.Id) 
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
-	vals, err := liveNumbers(v, args[:min(len(args), spec.length)])
+	listed := append([]jsvm.Value{jsvm.NumValue(d.Time)}, args[:min(len(args), spec.length)]...)
+	if err := c.Convert(v, []jsvm.Hint{jsvm.HintNumber}, listed, true); err != nil {
+		return jsvm.UndefValue(), err
+	}
+
+	// The time is the one read before the conversions, which may change it.
+	timeVal := listed[0].Num
+	vals, err := toNumbers(v, listed[1:])
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
 	arg := func(i int, def float64) float64 {
+		// A missing argument keeps the field's value.
 		if i < len(vals) {
 			return vals[i]
 		}
@@ -482,7 +518,6 @@ func liveSetter(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, callee jsvm.Id) 
 
 	// setTime replaces the value; the others leave an invalid date invalid,
 	// except the full year setters, which start from +0.
-	timeVal := d.Time
 	fullYear := which >= 13
 	if which == 0 {
 		d.Time = TimeClip(arg(0, math.NaN()))

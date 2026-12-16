@@ -411,35 +411,37 @@ func Setup(v *vm.VM) {
 	})
 }
 
+// bigintCall is BigInt(value): its argument is psychoscript's one list of
+// conversions, with the number hint.
 func bigintCall(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
-	// Coerce objects to primitives, convert exact integer numbers, or delegate to BigIntOf.
-	raw := vm.Arg(args, 0)
-	prim, err := v.ToPrimitive(raw, vm.HintNumber)
-	if err != nil {
-		return vm.UndefVal(), err
-	}
-	if prim.Kind != vm.KindNum {
-		return BigIntOf(v, prim)
-	}
-	n := prim.Num
-	if !math.IsNaN(n) && !math.IsInf(n, 0) && math.Trunc(n) == n {
-		if math.Abs(n) < 9223372036854775808.0 {
-			return BigSmall(v, int64(n)), nil
+	return v.WithPrimitives([]vm.Hint{vm.HintNumber}, []vm.Value{vm.Arg(args, 0)}, false, func(p []vm.Value) (vm.Value, error) {
+		// Convert exact integer numbers, or delegate to BigIntOf.
+		prim := p[0]
+		if prim.Kind != vm.KindNum {
+			return BigIntOf(v, prim)
 		}
-		bi, _ := new(big.Float).SetFloat64(n).Int(nil)
-		return BigVal(v, bi), nil
-	}
-	return vm.UndefVal(), v.ThrowRangeError(fmt.Sprintf("The number %s cannot be converted to a BigInt because it is not an integer.", vm.NumToString(n)))
+		n := prim.Num
+		if !math.IsNaN(n) && !math.IsInf(n, 0) && math.Trunc(n) == n {
+			if math.Abs(n) < 9223372036854775808.0 {
+				return BigSmall(v, int64(n)), nil
+			}
+			bi, _ := new(big.Float).SetFloat64(n).Int(nil)
+			return BigVal(v, bi), nil
+		}
+		return vm.UndefVal(), v.ThrowRangeError(fmt.Sprintf("The number %s cannot be converted to a BigInt because it is not an integer.", vm.NumToString(n)))
+	})
 }
 
+// wrapBits is asIntN and asUintN: both arguments are psychoscript's one
+// list of conversions, with the number hint, before the width is checked.
 func wrapBits(v *vm.VM, args []vm.Value, signed bool) (vm.Value, error) {
-	// Validate bit width as a safe non-negative integer and coerce value to BigInt.
-	// Per spec, ToIndex(bits) (including its RangeError) runs before ToBigInt(bigint).
-	bitsPrim, err := v.ToPrimitive(vm.Arg(args, 0), vm.HintNumber)
-	if err != nil {
-		return vm.UndefVal(), err
-	}
+	return v.WithPrimitives([]vm.Hint{vm.HintNumber}, []vm.Value{vm.Arg(args, 0), vm.Arg(args, 1)}, false, func(p []vm.Value) (vm.Value, error) {
+		return wrapPrims(v, p[0], p[1], signed)
+	})
+}
 
+// wrapPrims wraps the primitive valPrim to bitsPrim bits.
+func wrapPrims(v *vm.VM, bitsPrim, valPrim vm.Value, signed bool) (vm.Value, error) {
 	// Read the optional bit width and require it to be a safe integer.
 	var width float64
 	if !bitsPrim.IsUndef() {
@@ -454,10 +456,6 @@ func wrapBits(v *vm.VM, args []vm.Value, signed bool) (vm.Value, error) {
 	}
 
 	// Convert the value operand to a BigInt before wrapping it to the width.
-	valPrim, err := v.ToPrimitive(vm.Arg(args, 1), vm.HintNumber)
-	if err != nil {
-		return vm.UndefVal(), err
-	}
 	bigVal, err := BigIntOf(v, valPrim)
 	if err != nil {
 		return vm.UndefVal(), err

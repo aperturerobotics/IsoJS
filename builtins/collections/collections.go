@@ -229,7 +229,8 @@ func mapGet(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error)
 // mapGroupBy is Map.groupBy: a Map from each callback result, with -0 as
 // 0, to the array of items that gave it, in first-seen order.
 func mapGroupBy(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-	// Check the arguments.
+	// Check the arguments after the reference's two method fees.
+	m.Fuel(2 * vm.FnFuel)
 	items, f := vm.Arg(args, 0), vm.Arg(args, 1)
 	if items.IsNullish() {
 		return vm.Undef(), m.ThrowTypeError("Map.groupBy expects an iterable collection.")
@@ -237,9 +238,11 @@ func mapGroupBy(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 	if err := m.RequireCallback(f, "Map.groupBy"); err != nil {
 		return vm.Undef(), err
 	}
+	m.Fuel(2 * vm.NativeFuel)
 
 	// Key each item as the iterator yields it, keeping each group's key and
-	// items in first-seen order.
+	// items in first-seen order: a counted call, the group's fifty and a
+	// back edge each, as psychoscript's GroupBy.
 	type group struct {
 		key   vm.Value
 		items []vm.Value
@@ -249,7 +252,7 @@ func mapGroupBy(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 	i := 0
 	err := m.EachIterable(items, func(x vm.Value) error {
 		// Call the callback, keying -0 as 0.
-		k, err := m.Invoke(f, vm.Undef(), []vm.Value{x, vm.NumValue(float64(i))})
+		k, err := m.InvokeCounted(f, vm.Undef(), []vm.Value{x, vm.NumValue(float64(i))})
 		if err != nil {
 			return err
 		}
@@ -267,11 +270,14 @@ func mapGroupBy(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 			groups = append(groups, g)
 		}
 		g.items = append(g.items, x)
+		m.Fuel(vm.NativeFuel)
+		m.FuelStep()
 		return nil
 	})
 	if err != nil {
 		return vm.Undef(), err
 	}
+	m.BytecodeBuiltin()
 
 	// Build the Map of arrays.
 	tbl := &vm.OrderedMap{}
