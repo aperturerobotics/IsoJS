@@ -851,7 +851,10 @@ func (v *Vm) Methods(target Id, specs []MethodSpec) {
 }
 
 // Plain allocates an empty ordinary object inheriting from proto.
-func (v *Vm) Plain(proto Id) Id { return v.Alloc(NewObj(proto, ObjOrdinary)) }
+func (v *Vm) Plain(proto Id) Id {
+	id, _ := v.newObject(proto, ObjOrdinary)
+	return id
+}
 
 // ChargeHeap adds n bytes of host allocation to the heap meter, if metering.
 func (v *Vm) ChargeHeap(n uint64) { v.chargeHeap(n) }
@@ -947,9 +950,9 @@ func (v *Vm) NotAFunction() error {
 // NewExoticIter allocates a live iterator over the elements of target that
 // inherits from Iterator.prototype.
 func (v *Vm) NewExoticIter(target Id, kind IterKind) Value {
-	obj := NewObj(v.Realm.IterProto, ObjExoticIter)
+	id, obj := v.newObject(v.Realm.IterProto, ObjExoticIter)
 	obj.SetExotic(&ExoticIterData{Target: target, Kind: kind})
-	return ObjValue(v.Alloc(obj))
+	return ObjValue(id)
 }
 
 // BytesElemUint8 is the element code of Uint8Array views, which Node Buffers share.

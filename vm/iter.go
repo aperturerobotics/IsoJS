@@ -71,9 +71,9 @@ func (v *Vm) StringIter(s Value) Value {
 
 // newMapIter returns a built-in iterator over Map or Set id's entries.
 func (v *Vm) newMapIter(id Id, kind IterKind) Value {
-	obj := NewObj(v.Realm.IterProto, ObjMapIter)
+	it, obj := v.newObject(v.Realm.IterProto, ObjMapIter)
 	obj.SetMapIter(&MapIterData{Target: id, Kind: kind})
-	return ObjValue(v.Alloc(obj))
+	return ObjValue(it)
 }
 
 // arrayWalked reports whether the VM may step array id itself: the

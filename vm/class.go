@@ -132,7 +132,8 @@ func (v *Vm) constructClass(ctor, nt Id, args []Value) Res {
 	if p := v.getObjProp(nt, v.Names.Prototype); p.Kind == KindObj {
 		protoID = p.Obj
 	}
-	inst := ObjValue(v.Alloc(NewObj(protoID, ObjOrdinary)))
+	instID, _ := v.newObject(protoID, ObjOrdinary)
+	inst := ObjValue(instID)
 	if r := v.initFields(ctor, inst); r.IsErr {
 		return r
 	}

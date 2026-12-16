@@ -597,9 +597,9 @@ func (v *Vm) NewArray(items []Value) Value {
 	// Charge the elements, record them as stored, then allocate.
 	v.chargeHeap(elementBytes * uint64(len(items)))
 	v.markContainedAll(items)
-	obj := NewObj(v.Realm.ArrayProto, ObjArray)
+	id, obj := v.newObject(v.Realm.ArrayProto, ObjArray)
 	obj.Items = items
-	return ObjValue(v.Alloc(obj))
+	return ObjValue(id)
 }
 
 // NsRef makes a new namespace reference value for path. It has no

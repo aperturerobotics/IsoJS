@@ -3236,19 +3236,21 @@ func (v *Vm) makeClosure(f *Frame, idx uint32) Value {
 	case proto.IsAsync:
 		fp = v.Realm.AsyncFunctionProto
 	}
-	obj := NewObj(fp, ObjClosure)
-	obj.SetClosure(&ClosureData{Proto: proto, Upvals: upvals, Home: NoID})
+	cd := &ClosureData{Proto: proto, Upvals: upvals, Home: NoID}
 
 	// An arrow keeps the this and home of the frame that creates it.
 	if proto.IsArrow {
-		obj.Closure().This = v.Stack[f.Base+1]
+		cd.This = v.Stack[f.Base+1]
 		if c := v.Stack[f.Base]; c.Kind == KindObj {
 			if cl := v.Heap.Get(c.Obj).Closure(); cl != nil {
-				obj.Closure().Home = cl.Home
+				cd.Home = cl.Home
 			}
 		}
 	}
-	id := v.Alloc(obj)
+
+	// Build the closure object in its heap slot rather than copying it in.
+	id, obj := v.newObject(fp, ObjClosure)
+	obj.SetClosure(cd)
 
 	// A generator function has its own prototype, which its generators
 	// inherit from; like psychoscript's, it is writable and configurable.
@@ -3257,7 +3259,7 @@ func (v *Vm) makeClosure(f *Frame, idx uint32) Value {
 		if proto.IsAsync {
 			parent = v.Realm.AsyncGeneratorProto
 		}
-		p := v.Alloc(NewObj(parent, ObjOrdinary))
+		p, _ := v.newObject(parent, ObjOrdinary)
 		v.defineOwn(id, v.Names.Prototype, ObjValue(p), PropHidden)
 	}
 	return ObjValue(id)
