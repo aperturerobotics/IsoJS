@@ -363,6 +363,22 @@ func (w *walker) applyToJSON(key memberKey, val jsvm.Value) (jsvm.Value, error) 
 	return w.v.InvokeCounted(f, val, []jsvm.Value{key.value(w.v)})
 }
 
+// plainPrimitive reports whether the plain walk writes val as it is: a
+// primitive other than undefined, which has no JSON form, and a BigInt,
+// whose toJSON lives on its prototype. prepare would pass such a value
+// through unchanged, since only objects run toJSON or reach the promise
+// check, so the caller writes it with writePrimitive, which cannot fail for
+// it, and skips prepare. The depth check prepare makes still applies: the
+// stack is one deeper than the members' holder, so past the bound prepare
+// runs and throws.
+func (w *walker) plainPrimitive(val jsvm.Value) bool {
+	switch val.Kind {
+	case jsvm.KindObj, jsvm.KindBig, jsvm.KindUndef:
+		return false
+	}
+	return !w.general && len(w.stack) <= valueDepth
+}
+
 // writePrimitive writes a primitive's JSON form.
 func (w *walker) writePrimitive(val jsvm.Value) error {
 	switch val.Kind {
@@ -423,7 +439,12 @@ func (w *walker) writeArray(id jsvm.Id, gap, inner string) error {
 		}
 		w.newline(inner)
 		w.childFuel(false)
-		written, err := w.write(jsvm.ObjValue(id), memberKey{index: i}, arrayItem(w.v, id, i))
+		item := arrayItem(w.v, id, i)
+		if w.plainPrimitive(item) {
+			_ = w.writePrimitive(item)
+			continue
+		}
+		written, err := w.write(jsvm.ObjValue(id), memberKey{index: i}, item)
 		if err != nil || w.restart {
 			return err
 		}
@@ -476,6 +497,20 @@ func (w *walker) writeFields(id jsvm.Id, gap, inner string) error {
 				return err
 			}
 			e.val = v
+		}
+		if w.plainPrimitive(e.val) {
+			if !first {
+				w.out.WriteByte(',')
+			}
+			w.newline(inner)
+			writeString(&w.out, w.v.Atoms.Text(e.key))
+			w.out.WriteByte(':')
+			if w.opts.indent != "" {
+				w.out.WriteByte(' ')
+			}
+			_ = w.writePrimitive(e.val)
+			first = false
+			continue
 		}
 		val, ok, err := w.prepare(jsvm.ObjValue(id), memberKey{atom: e.key, index: -1}, e.val)
 		if err != nil || w.restart {
