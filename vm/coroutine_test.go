@@ -138,7 +138,6 @@ func TestPromiseStatesAreIndependent(t *testing.T) {
 	}
 }
 
-
 func TestPromisePrimitives(t *testing.T) {
 	v := NewDefault()
 	p := v.NewPromise()
