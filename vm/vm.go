@@ -152,6 +152,9 @@ type Vm struct {
 	// lineStarts caches the line start offsets of each program text a stack
 	// line has located an offset in (see lineStartsOf).
 	lineStarts map[*string][]uint32
+	// lastLineCol is the last offset lineCol located, as a loop that throws
+	// from one site locates it each time.
+	lastLineCol lineColEntry
 	// handlers is the exception handlers of all frames, innermost last.
 	handlers []Handler
 	// pendingExit and pendingThrow carry an instruction handler's exit or

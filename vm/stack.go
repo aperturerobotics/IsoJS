@@ -286,6 +286,12 @@ func (v *Vm) appendStackLine(trace []byte, proto *FuncProto, offset uint32, name
 // program text src: a binary search of its line starts, then a count of the
 // UTF-16 units before offset on that line.
 func (v *Vm) lineCol(src *string, offset uint32) (uint32, uint32) {
+	// Answer the offset located last from the entry; program text is fixed,
+	// so its position cannot change.
+	if e := &v.lastLineCol; e.src == src && e.offset == offset {
+		return e.line, e.col
+	}
+
 	// Find the last line starting at or before offset.
 	code := *src
 	end := min(int(offset), len(code))
@@ -298,7 +304,15 @@ func (v *Vm) lineCol(src *string, offset uint32) (uint32, uint32) {
 			col++
 		}
 	}
+	v.lastLineCol = lineColEntry{src: src, offset: offset, line: uint32(i + 1), col: col}
 	return uint32(i + 1), col
+}
+
+// lineColEntry is a located offset: its program text, the offset, and its
+// 1-based line and UTF-16 column.
+type lineColEntry struct {
+	src               *string
+	offset, line, col uint32
 }
 
 // lineStartsOf returns the byte offset of each line start in src, the first
