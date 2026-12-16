@@ -803,7 +803,7 @@ func TestGetterAndSetterPropagation(t *testing.T) {
 	setterProto := v.NewObject()
 	setter := nativeFn(v, func(m *Vm, _ Value, _ []Value, _ Id) Res { return ErrRes(m.RangeError("setter")) })
 	v.Heap.Get(setterProto).Props.PushNew(k, UndefValue(), PropConfigurable)
-	v.Heap.Get(setterProto).Props.List[0].SetAccessor(nil, &setter)
+	v.Heap.SetAccessor(&v.Heap.Get(setterProto).Props.List[0], nil, &setter)
 	child := v.Plain(setterProto)
 	p := program([]Op{{Code: OpConst, A: 0}, {Code: OpGetProp, A: u32(int(k))}}, 0)
 	p.Consts = []Value{ObjValue(obj)}

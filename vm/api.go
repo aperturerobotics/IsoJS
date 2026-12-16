@@ -275,7 +275,7 @@ func (v *Vm) DefineGetter(id Id, key Atom, fn Value) {
 	// or append a new one, and reshape the object.
 	obj := v.Heap.Get(id)
 	prop := Prop{Key: key, Value: UndefValue(), Flags: PropConfigurable}
-	prop.SetAccessor(&fn, nil)
+	v.Heap.SetAccessor(&prop, &fn, nil)
 	if p, ok := obj.Props.Get(key); ok {
 		*p = prop
 	} else {

@@ -358,11 +358,11 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 					Value: encodeSnapVal(p.Value),
 					Flags: p.Flags,
 				}
-				if g := p.Getter(); g != nil {
+				if g := v.Heap.Getter(&p); g != nil {
 					sp.HasGetter = true
 					sp.Getter = encodeSnapVal(*g)
 				}
-				if st := p.Setter(); st != nil {
+				if st := v.Heap.Setter(&p); st != nil {
 					sp.HasSetter = true
 					sp.Setter = encodeSnapVal(*st)
 				}
@@ -599,7 +599,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 						st := dec.val(sp.Setter)
 						sv = &st
 					}
-					p.SetAccessor(gv, sv)
+					v.Heap.SetAccessor(p, gv, sv)
 				}
 			}
 		}

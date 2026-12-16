@@ -183,7 +183,7 @@ func (v *Vm) DefineOwnProperty(id Id, key Atom, d Descriptor) error {
 	p := Prop{Key: key, Value: s.Value}
 	if s.Accessor {
 		p.Value = UndefValue()
-		p.SetAccessor(&s.Get, &s.Set)
+		v.Heap.SetAccessor(&p, &s.Get, &s.Set)
 	} else if s.Writable {
 		flags |= PropWritable
 	}

@@ -43,13 +43,14 @@ func TestPushNewClearsStaleAccessor(t *testing.T) {
 	pt.PushNew(1, NumValue(1), PropConfigurable)
 	pt.PushNew(2, UndefValue(), PropConfigurable)
 	get := NumValue(9)
-	pt.List[1].SetAccessor(&get, nil)
+	var h Heap
+	h.SetAccessor(&pt.List[1], &get, nil)
 	if !pt.Delete(2) {
 		t.Fatal("delete refused")
 	}
 	pt.PushNew(3, NumValue(3), PropConfigurable)
 	p, ok := pt.Get(3)
-	if !ok || p.acc != nil || p.Value.Num != 3 || p.Key != 3 {
+	if !ok || p.acc != 0 || p.Value.Num != 3 || p.Key != 3 {
 		t.Fatalf("pushed property %+v, want data property 3", p)
 	}
 }

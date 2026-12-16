@@ -553,7 +553,7 @@ func setterOnly(v *vm.Vm, id vm.Id, key vm.Atom) bool {
 	for i := range o.Props.List {
 		p := &o.Props.List[i]
 		if p.Key == key {
-			g := p.Getter()
+			g := v.Heap.Getter(p)
 			return p.IsAccessor() && (g == nil || g.Kind == vm.KindUndef)
 		}
 	}

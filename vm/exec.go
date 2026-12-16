@@ -2659,7 +2659,7 @@ func (v *Vm) icGetter(ic *ICSlot, obj *Obj, key Atom) (Id, bool) {
 	if p == nil || !p.IsAccessor() {
 		return NoID, false
 	}
-	g, ok := callableHalf(p.Getter())
+	g, ok := callableHalf(v.Heap.Getter(p))
 	if !ok {
 		return NoID, false
 	}
@@ -2677,7 +2677,7 @@ func (v *Vm) icSetter(ic *ICSlot, obj *Obj, key Atom) (Id, bool) {
 	if p == nil || !p.IsAccessor() {
 		return NoID, false
 	}
-	s, ok := callableHalf(p.Setter())
+	s, ok := callableHalf(v.Heap.Setter(p))
 	if !ok {
 		return NoID, false
 	}
@@ -3048,7 +3048,7 @@ func compareStrings(code OpCode, a, b string) bool {
 
 // isDataProp reports whether p is a plain data property without accessors.
 func isDataProp(p *Prop) bool {
-	return p.acc == nil
+	return p.acc == 0
 }
 
 // coroutineResult returns the promise owned by coroutine c, or undefined if it has none.

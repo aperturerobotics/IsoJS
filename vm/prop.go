@@ -2,7 +2,9 @@ package vm
 
 // Prop stores an object's named own property. It is 48 bytes, so a
 // property list holds four entries in three cache lines; the accessor halves
-// live behind one pointer because few properties are accessors.
+// live in the heap's accessor table because few properties are accessors.
+// Prop holds no Go pointer, so the collector never scans a property list
+// and a clone copies one with a plain memmove.
 //
 // Value comes first so a whole Prop copy, which moves 16 byte chunks at
 // offsets 0, 16 and 32, writes each half of Value in one store; with Value
@@ -15,10 +17,11 @@ type Prop struct {
 	Key Atom
 	// Flags is the property's attribute flags.
 	Flags PropFlags
-	// acc holds the accessor halves, or nil for a data property. It is never
-	// written in place: SetAccessor installs a new one, so Props copied by
-	// value do not share a later change.
-	acc *accessor
+	// acc is one more than the index of the accessor halves in the heap's
+	// table, or 0 for a data property. A table entry is never written:
+	// Heap.SetAccessor appends a new one, so Props copied by value do not
+	// share a later change.
+	acc uint32
 }
 
 // accessor holds the two halves of an accessor property.
@@ -29,41 +32,51 @@ type accessor struct {
 	hasGet, hasSet bool
 }
 
-// Getter returns the accessor's getter, or nil when it has none. The caller
-// must not write through the pointer.
-func (p *Prop) Getter() *Value {
-	if p.acc == nil || !p.acc.hasGet {
+// Getter returns the getter of p, a property of an object in h, or nil when
+// it has none. The caller must not write through the pointer.
+func (h *Heap) Getter(p *Prop) *Value {
+	if p.acc == 0 {
 		return nil
 	}
-	return &p.acc.get
-}
-
-// Setter returns the accessor's setter, or nil when it has none. The caller
-// must not write through the pointer.
-func (p *Prop) Setter() *Value {
-	if p.acc == nil || !p.acc.hasSet {
+	a := &h.accs[p.acc-1]
+	if !a.hasGet {
 		return nil
 	}
-	return &p.acc.set
+	return &a.get
 }
 
-// SetAccessor makes p an accessor with the given halves, where nil means the
-// half is absent, or a data property when both are nil. It allocates one
-// accessor per call.
-func (p *Prop) SetAccessor(get, set *Value) {
+// Setter returns the setter of p, a property of an object in h, or nil when
+// it has none. The caller must not write through the pointer.
+func (h *Heap) Setter(p *Prop) *Value {
+	if p.acc == 0 {
+		return nil
+	}
+	a := &h.accs[p.acc-1]
+	if !a.hasSet {
+		return nil
+	}
+	return &a.set
+}
+
+// SetAccessor makes p, a property of an object in h, an accessor with the
+// given halves, where nil means the half is absent, or a data property when
+// both are nil. It appends one entry to the accessor table per call; the
+// halves are read before the append, so they may point into the table.
+func (h *Heap) SetAccessor(p *Prop, get, set *Value) {
 	// Two absent halves make a data property.
 	if get == nil && set == nil {
-		p.acc = nil
+		p.acc = 0
 		return
 	}
 
-	// Build a fresh pair so copies of the old Prop keep their halves.
-	a := &accessor{}
+	// Append a fresh pair so copies of the old Prop keep their halves.
+	var a accessor
 	if get != nil {
 		a.get, a.hasGet = *get, true
 	}
 	if set != nil {
 		a.set, a.hasSet = *set, true
 	}
-	p.acc = a
+	h.accs = append(h.accs, a)
+	p.acc = uint32(len(h.accs))
 }

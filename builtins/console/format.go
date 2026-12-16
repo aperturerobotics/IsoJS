@@ -228,7 +228,7 @@ func shownEntries(m *vm.VM, id vm.ID) []entry {
 	out := make([]entry, 0, len(keys))
 	for _, k := range keys {
 		if p, ok := m.Obj(id).Props.Get(k); ok && isProgramAccessor(m, p) {
-			out = append(out, entry{key: k, label: accessorLabel(p)})
+			out = append(out, entry{key: k, label: accessorLabel(m, p)})
 			continue
 		}
 		out = append(out, entry{key: k, val: peek(m, id, k)})
@@ -242,7 +242,7 @@ func shownProperty(m *vm.VM, id vm.ID, key vm.Atom) (vm.Value, string) {
 	for cur := id; cur != vm.NoID; cur = m.Obj(cur).Proto {
 		if p, ok := m.Obj(cur).Props.Get(key); ok {
 			if isProgramAccessor(m, p) {
-				return vm.Undef(), accessorLabel(p)
+				return vm.Undef(), accessorLabel(m, p)
 			}
 			break
 		}
@@ -256,7 +256,7 @@ func shownProperty(m *vm.VM, id vm.ID, key vm.Atom) (vm.Value, string) {
 // isProgramAccessor reports whether p is an accessor with a half the
 // program wrote, which display must not call.
 func isProgramAccessor(m *vm.VM, p *vm.Prop) bool {
-	return p.IsAccessor() && (programHalf(m, p.Getter()) || programHalf(m, p.Setter()))
+	return p.IsAccessor() && (programHalf(m, m.Heap.Getter(p)) || programHalf(m, m.Heap.Setter(p)))
 }
 
 // programHalf reports whether an accessor half is a program function.
@@ -269,9 +269,9 @@ func programHalf(m *vm.VM, h *vm.Value) bool {
 }
 
 // accessorLabel is how display shows a program accessor, in Node's words.
-func accessorLabel(p *vm.Prop) string {
+func accessorLabel(m *vm.VM, p *vm.Prop) string {
 	// A half holding undefined counts as absent.
-	g, s := p.Getter(), p.Setter()
+	g, s := m.Heap.Getter(p), m.Heap.Setter(p)
 	hasGet := g != nil && g.Kind != vm.KindUndef
 	hasSet := s != nil && s.Kind != vm.KindUndef
 	switch {

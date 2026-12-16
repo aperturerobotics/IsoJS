@@ -122,7 +122,10 @@ func (h *Heap) clone() Heap {
 		n.more = maps.Clone(n.more)
 		shapes[i] = n
 	}
-	return Heap{objs: objs, Shape: h.Shape, shapes: shapes}
+
+	// The accessor table is shared with its capacity cut, so the clone's
+	// first SetAccessor copies it rather than writing past the template's.
+	return Heap{objs: objs, Shape: h.Shape, shapes: shapes, accs: h.accs[:len(h.accs):len(h.accs)]}
 }
 
 // carve appends src to *block, which has room for it, and returns the copy

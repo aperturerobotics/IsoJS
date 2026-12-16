@@ -30,7 +30,7 @@ func describeVM(v *vm.Vm) string {
 		fmt.Fprintf(&b, "obj %d kind=%d proto=%d flags=%d contained=%v items=%v\n", i, o.Kind, o.Proto, o.Flags, o.Contained, o.Items)
 		for j := range o.Props.List {
 			p := &o.Props.List[j]
-			fmt.Fprintf(&b, "  prop %d flags=%d value=%+v get=%v set=%v\n", p.Key, p.Flags, p.Value, p.Getter(), p.Setter())
+			fmt.Fprintf(&b, "  prop %d flags=%d value=%+v get=%v set=%v\n", p.Key, p.Flags, p.Value, v.Heap.Getter(p), v.Heap.Setter(p))
 		}
 		if nd := o.Native(); nd != nil {
 			fmt.Fprintf(&b, "  native %q len=%d data=%+v borrows=%v host=%s fn=%s\n", nd.Name, nd.Length, nd.Data, nd.BorrowsArgs, funcName(nd.Host), funcName(nd.Fn))
@@ -102,6 +102,8 @@ func TestCloneIsolation(t *testing.T) {
 		delete Array.prototype.map
 		delete String.prototype.slice
 		Math.max = () => 99
+		Object.defineProperty(Map.prototype, "size", { get() { return -1 } })
+		Object.defineProperty(Array.prototype, "ga", { get() { return 7 }, configurable: true })
 		console.count("a"); console.count("a"); console.group("g")
 		Array.fromAsync([1])
 		class C extends Error {}
@@ -117,11 +119,11 @@ func TestCloneIsolation(t *testing.T) {
 	// A later session sees the pristine built-ins and a fresh console.
 	var out2 bytes.Buffer
 	s2 := NewSessionWithConfig(SessionConfig{Stdout: &out2})
-	val, err := s2.Eval(`console.count("a"); [typeof Array.prototype.extra, typeof Object.prototype.p3, typeof Math.m39, typeof [].map, typeof "".slice, Math.max(1, 2)].join()`)
+	val, err := s2.Eval(`console.count("a"); [typeof Array.prototype.extra, typeof Object.prototype.p3, typeof Math.m39, typeof [].map, typeof "".slice, Math.max(1, 2), new Map([[1, 2]]).size, typeof [].ga].join()`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := s2.Format(val), "undefined,undefined,undefined,function,function,2"; !strings.Contains(got, want) {
+	if got, want := s2.Format(val), "undefined,undefined,undefined,function,function,2,1,undefined"; !strings.Contains(got, want) {
 		t.Fatalf("second session saw %s, want %s", got, want)
 	}
 	if got := out2.String(); got != "a: 1\n" {
@@ -139,7 +141,7 @@ func TestCloneIsolation(t *testing.T) {
 			defer wg.Done()
 			var out bytes.Buffer
 			s := NewSessionWithConfig(SessionConfig{Stdout: &out})
-			if _, err := s.Eval(fmt.Sprintf(`Array.prototype.k = %d; for (let j = 0; j < 20; j++) Object.prototype["q" + j] = j; console.log([].k)`, i)); err != nil {
+			if _, err := s.Eval(fmt.Sprintf(`Array.prototype.k = %d; for (let j = 0; j < 20; j++) Object.prototype["q" + j] = j; Object.defineProperty(Array.prototype, "g", { get() { return this.k } }); console.log([].g)`, i)); err != nil {
 				t.Error(err)
 			}
 			if got := out.String(); got != fmt.Sprintf("%d\n", i) {

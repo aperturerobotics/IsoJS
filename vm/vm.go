@@ -1232,7 +1232,7 @@ func (v *Vm) getProp(id Id, key Atom, receiver Value) Res {
 		}
 		if p, ok := obj.Props.Get(key); ok {
 			if p.IsAccessor() {
-				if g, ok := callableHalf(p.Getter()); ok {
+				if g, ok := callableHalf(v.Heap.Getter(p)); ok {
 					return v.Call(g, receiver, nil)
 				}
 				return Ok(UndefValue())
@@ -1405,7 +1405,7 @@ func (v *Vm) inheritedAccessorWrite(proto, id Id, key Atom, val Value) (Res, boo
 // accessorWrite calls accessor p's setter with receiver id, or refuses the
 // write when p has only a getter.
 func (v *Vm) accessorWrite(p *Prop, id Id, key Atom, val Value) Res {
-	setter, ok := callableHalf(p.Setter())
+	setter, ok := callableHalf(v.Heap.Setter(p))
 	if !ok {
 		// A payload slot behind the getter takes the write; this is off the
 		// path of every ordinary write, which never reaches a getter-only
@@ -1456,15 +1456,12 @@ func (v *Vm) defineLiteral(id Id, key Atom, val *Value) {
 		// Write the property straight into a reserved slot, as pushLiteral
 		// leaves one per named field, while the list is short enough to need
 		// no index; otherwise append through PushNew.
-		// Reslicing the field over itself and clearing acc only when set
-		// store no pointer, so the write pays no garbage collector barrier.
+		// Reslicing the field over itself stores no pointer, so the write
+		// pays no garbage collector barrier.
 		if l := obj.Props.List; n < cap(l) && n < propIndexMin && obj.Props.index == nil {
 			obj.Props.List = obj.Props.List[:n+1]
 			p := &obj.Props.List[n]
-			p.Value, p.Key, p.Flags = *val, key, PropDefault
-			if p.acc != nil {
-				p.acc = nil
-			}
+			p.Value, p.Key, p.Flags, p.acc = *val, key, PropDefault, 0
 		} else {
 			obj.Props.PushNew(key, *val, PropDefault)
 		}
@@ -1476,7 +1473,7 @@ func (v *Vm) defineLiteral(id Id, key Atom, val *Value) {
 	// attributes changes what inline caches assumed, so the object reshapes.
 	if p, ok := obj.Props.Get(key); ok {
 		if p.IsAccessor() || p.Flags != PropDefault {
-			p.acc, p.Flags = nil, PropDefault
+			p.acc, p.Flags = 0, PropDefault
 			v.reshape(obj)
 		}
 		p.Value = *val

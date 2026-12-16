@@ -21,7 +21,7 @@ import (
 
 // IsAccessor reports whether p is an accessor property. An accessor stores both
 // halves; a missing half is nil or holds undefined.
-func (p *Prop) IsAccessor() bool { return p.acc != nil }
+func (p *Prop) IsAccessor() bool { return p.acc != 0 }
 
 // callableHalf returns the function stored in an accessor half, if any.
 func callableHalf(h *Value) (Value, bool) {
@@ -106,7 +106,7 @@ func (v *Vm) OwnSlot(id Id, key Atom) (OwnSlot, bool) {
 	s := OwnSlot{Enumerable: p.Flags&PropEnumerable != 0, Configurable: p.Flags&PropConfigurable != 0 && !fixed}
 	if p.IsAccessor() {
 		s.Accessor = true
-		s.Get, s.Set = halfValue(p.Getter()), halfValue(p.Setter())
+		s.Get, s.Set = halfValue(v.Heap.Getter(p)), halfValue(v.Heap.Setter(p))
 		return s, true
 	}
 	s.Value = p.Value

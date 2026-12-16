@@ -54,7 +54,7 @@ func (v *Vm) DefineAccessor(id Id, key Atom, get, set Value) {
 		return
 	}
 	p, _ := v.Heap.Get(id).Props.Get(key)
-	p.SetAccessor(p.Getter(), &set)
+	v.Heap.SetAccessor(p, v.Heap.Getter(p), &set)
 }
 
 // OnlyGetterError is the TypeError for a write of key to receiver when the

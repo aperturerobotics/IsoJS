@@ -611,7 +611,7 @@ func (v *Vm) IsIterable(src Value) bool {
 	// Any other object needs a Symbol.iterator along its chain.
 	for cur := src.Obj; cur != NoID; cur = v.Heap.Get(cur).Proto {
 		if p, ok := v.Heap.Get(cur).Props.Get(SymIterator); ok {
-			if p.Getter() != nil {
+			if v.Heap.Getter(p) != nil {
 				return true
 			}
 			return p.Value.Kind != KindUndef && p.Value.Kind != KindNull

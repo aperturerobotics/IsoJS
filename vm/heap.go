@@ -20,6 +20,9 @@ type Heap struct {
 	nativeSlab slab[NativeData]
 	// promiseSlab is the block newPromiseData carves promise states from.
 	promiseSlab slab[PromiseData]
+	// accs holds the accessor halves properties refer to by index. It only
+	// grows and its entries are never written, so a clone shares them.
+	accs []accessor
 }
 
 // slab is a block that short lists are carved from in order, and the

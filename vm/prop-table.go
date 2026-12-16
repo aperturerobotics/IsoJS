@@ -89,10 +89,7 @@ func (pt *PropTable) PushNew(key Atom, val Value, flags PropFlags) {
 
 	// Fill the new slot, clearing a stale accessor.
 	p := &pt.List[n]
-	p.Value, p.Key, p.Flags = val, key, flags
-	if p.acc != nil {
-		p.acc = nil
-	}
+	p.Value, p.Key, p.Flags, p.acc = val, key, flags, 0
 
 	// Index the key once the list is long enough to need it.
 	n++

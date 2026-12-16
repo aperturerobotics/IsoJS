@@ -710,7 +710,7 @@ func (v *Vm) defineAccessorHalf(id Id, key Atom, fn Value, flags uint8) {
 	p := Prop{Key: key, Value: UndefValue(), Flags: attrs}
 	var get, set *Value
 	if old, ok := obj.Props.Get(key); ok && old.IsAccessor() {
-		get, set = old.Getter(), old.Setter()
+		get, set = v.Heap.Getter(old), v.Heap.Setter(old)
 	}
 
 	// Store the function as the setter or the getter.
@@ -719,7 +719,7 @@ func (v *Vm) defineAccessorHalf(id Id, key Atom, fn Value, flags uint8) {
 	} else {
 		get = &fn
 	}
-	p.SetAccessor(get, set)
+	v.Heap.SetAccessor(&p, get, set)
 
 	// Replace the existing property or append the new one, then reshape the
 	// object.
