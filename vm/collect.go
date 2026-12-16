@@ -111,6 +111,20 @@ func (v *Vm) enterSafe(inner int) int {
 	return prev
 }
 
+// deferToBackEdge runs after a call's step charge settled the budget. A
+// call is not a safe point, and with one call per loop iteration the
+// refilled budget would always run out at the call and never at the
+// back-edge, so the loop would run to the object limit without
+// collecting. While a collection is wanted at a depth where one can run,
+// it lowers the budget to one step so the next back-edge settles it.
+// Under a native no safe point can run, so it leaves the budget alone
+// there rather than settle it at every step.
+func (v *Vm) deferToBackEdge() {
+	if v.gc.wanted && v.nativeDepth+1 == v.gc.safe {
+		v.budgetSoon()
+	}
+}
+
 // StressCollect makes the safe points from now on collect as often as
 // stressGap allows, for tests that prove the roots complete.
 // With ruin set, a collection ruins what it missed instead of freeing it.

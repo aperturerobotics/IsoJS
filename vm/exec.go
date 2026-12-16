@@ -550,6 +550,7 @@ func (v *Vm) pushClosureFrame(id Id, fpos int, argc int, isBase, construct bool)
 		if errVal := v.tick(); errVal != nil {
 			return *errVal, true
 		}
+		v.deferToBackEdge()
 	}
 	params := int(proto.Params)
 	locals := int(proto.Locals)

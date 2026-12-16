@@ -237,3 +237,29 @@ func TestSnapshotRoundTripAfterCollect(t *testing.T) {
 		t.Fatalf("after restore: %v", err)
 	}
 }
+
+// TestCollectInClosureCallLoop checks that loops whose every iteration
+// calls a closure reach their back-edge safe point while a collection is
+// wanted: the call's step charge refills the budget, and with one call
+// per iteration it would always run out at the call, never at the
+// back-edge, so the loop ran into the object limit without collecting.
+func TestCollectInClosureCallLoop(t *testing.T) {
+	for name, src := range map[string]string{
+		"while": `function mk(i) { return {i, a: [i]} } let n = 0; let i = 0; while (i < 3000000) { n += mk(i).i & 1; i++ } n`,
+		"for":   `function mk(i) { return {i, a: [i]} } let n = 0; for (let i = 0; i < 3000000; i++) n += mk(i).i & 1; n`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := engine.NewSessionWithConfig(engine.SessionConfig{Limits: vm.Limits{Collect: true}})
+			val, err := s.ExecuteProgram(context.Background(), src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := s.Format(val); got != "1500000" {
+				t.Fatalf("loop = %s, want 1500000", got)
+			}
+			if runs, err := s.VM().CollectStats(); err != nil || runs == 0 {
+				t.Fatalf("%d collections, %v", runs, err)
+			}
+		})
+	}
+}
