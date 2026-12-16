@@ -414,7 +414,23 @@ func lStringCtor(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsv
 		return v.StrVal(""), nil
 	}
 
-	// Convert as psychoscript's string_ctor does: one conversion list.
+	// A string is its own result, without a new table slot. Any other
+	// primitive converts directly: WithPrimitives would leave it unchanged
+	// and spend nothing, so skip its list and closure.
+	switch a := args[0]; a.Kind {
+	case jsvm.KindStr:
+		return a, nil
+	case jsvm.KindObj:
+	default:
+		s, err := v.ToString(a)
+		if err != nil {
+			return jsvm.UndefVal(), err
+		}
+		return v.StrVal(s), nil
+	}
+
+	// Convert an object as psychoscript's string_ctor does: one conversion
+	// list.
 	return v.WithPrimitives([]jsvm.Hint{jsvm.HintString}, args[:1], false, func(p []jsvm.Value) (jsvm.Value, error) {
 		s, err := v.ToString(p[0])
 		return v.StrVal(s), err
