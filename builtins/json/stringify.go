@@ -78,7 +78,11 @@ func stringify(v *jsvm.Vm, val jsvm.Value, opts *options) (jsvm.Value, error) {
 		}
 	}
 
-	// The general walk starts from a holder object {"": val}.
+	// The general walk is psychoscript's internal walk, entered after the
+	// call for its $vmJsonVisitor, the root visit generator and its first
+	// next; it starts from a holder object {"": val} and ends as a bytecode
+	// built-in.
+	v.Fuel(jsvm.NativeFuel + 2*jsvm.FnFuel + jsvm.NativeFuel)
 	holder := v.NewObject()
 	v.Define(holder, v.Atoms.Intern(""), val)
 	w := &walker{v: v, opts: opts, general: true}
@@ -86,6 +90,7 @@ func stringify(v *jsvm.Vm, val jsvm.Value, opts *options) (jsvm.Value, error) {
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
+	v.BytecodeBuiltin()
 	return w.result(written)
 }
 
@@ -204,12 +209,13 @@ func (w *walker) transform(holder jsvm.Value, key memberKey, val jsvm.Value) (js
 		return w.v.Invoke(f, val, []jsvm.Value{key.value(w.v)})
 	}
 
-	// toJSON replaces the value, and then the replacer does.
+	// toJSON replaces the value, and then the replacer does, each called as
+	// the reference's bytecode calls it.
 	val, err := w.applyToJSON(key, val)
 	if err != nil || w.opts.replacer.Kind == jsvm.KindUndef {
 		return val, err
 	}
-	return w.v.Invoke(w.opts.replacer, holder, []jsvm.Value{key.value(w.v), val})
+	return w.v.InvokeCounted(w.opts.replacer, holder, []jsvm.Value{key.value(w.v), val})
 }
 
 // needsGeneral reports whether the plain walk cannot serialize val: it would
@@ -324,11 +330,11 @@ func (w *walker) applyToJSON(key memberKey, val jsvm.Value) (jsvm.Value, error) 
 		return val, nil
 	}
 
-	// Call it when it is a function.
+	// Call it when it is a function, counted.
 	if err != nil || !w.v.IsCallable(f) {
 		return val, err
 	}
-	return w.v.Invoke(f, val, []jsvm.Value{key.value(w.v)})
+	return w.v.InvokeCounted(f, val, []jsvm.Value{key.value(w.v)})
 }
 
 // writePrimitive writes a primitive's JSON form.
@@ -390,6 +396,7 @@ func (w *walker) writeArray(id jsvm.Id, gap, inner string) error {
 			w.out.WriteByte(',')
 		}
 		w.newline(inner)
+		w.childFuel(false)
 		written, err := w.write(jsvm.ObjValue(id), memberKey{index: i}, arrayItem(w.v, id, i))
 		if err != nil || w.restart {
 			return err
@@ -397,6 +404,7 @@ func (w *walker) writeArray(id jsvm.Id, gap, inner string) error {
 		if !written {
 			w.out.WriteString("null")
 		}
+		w.afterFuel(false, written)
 	}
 	w.newline(gap)
 	w.out.WriteByte(']')
@@ -434,11 +442,21 @@ func (w *walker) writeFields(id jsvm.Id, gap, inner string) error {
 	w.out.WriteByte('{')
 	first := true
 	for _, e := range entries {
+		// The general walk reads each member as it reaches it.
+		w.childFuel(true)
+		if e.live {
+			v, err := w.v.Get(id, e.key)
+			if err != nil {
+				return err
+			}
+			e.val = v
+		}
 		val, ok, err := w.prepare(jsvm.ObjValue(id), memberKey{atom: e.key, index: -1}, e.val)
 		if err != nil || w.restart {
 			return err
 		}
 		if !ok {
+			w.afterFuel(true, false)
 			continue
 		}
 		if !first {
@@ -454,6 +472,7 @@ func (w *walker) writeFields(id jsvm.Id, gap, inner string) error {
 			return err
 		}
 		first = false
+		w.afterFuel(true, true)
 	}
 	if !first {
 		w.newline(gap)
@@ -467,8 +486,39 @@ func (w *walker) writeFields(id jsvm.Id, gap, inner string) error {
 type entry struct {
 	// key is the member's name.
 	key jsvm.Atom
-	// val is the member's value.
+	// val is the member's value, unless live.
 	val jsvm.Value
+	// live marks a member of the general walk, whose value is read when the
+	// walk reaches it, after the members before it ran toJSON and the
+	// replacer.
+	live bool
+}
+
+// childFuel spends what psychoscript's internal walk spends to open the next
+// child of a container: an array element's String(i), its visit generator,
+// the yield* opening it and its next; an object member's loop step and the
+// same generator's open and next. The plain walk spends nothing.
+func (w *walker) childFuel(object bool) {
+	if !w.general {
+		return
+	}
+	if object {
+		w.v.Fuel(jsvm.FnFuel + 2*jsvm.NativeFuel)
+		return
+	}
+	w.v.Fuel(jsvm.NativeFuel + jsvm.FnFuel + 2*jsvm.NativeFuel)
+}
+
+// afterFuel spends what the internal walk spends once a child was visited:
+// the $Define of a written object member, then the loop's back-edge.
+func (w *walker) afterFuel(object, written bool) {
+	if !w.general {
+		return
+	}
+	if object && written {
+		w.v.Fuel(jsvm.NativeFuel)
+	}
+	w.v.FuelStep()
 }
 
 // entries lists the members of object id JSON.stringify writes. An error
@@ -483,12 +533,24 @@ func (w *walker) entries(id jsvm.Id) ([]entry, error) {
 	out := w.scratch
 	obj := w.v.Heap.Get(id)
 	switch {
+	case w.general && (obj.Kind == jsvm.ObjError || obj.Kind == jsvm.ObjArguments || (obj.Kind == jsvm.ObjOrdinary && obj.Data() == nil)):
+		// The general walk lists the keys, an error's name and message
+		// first, and reads each value when it reaches it.
+		if obj.Kind == jsvm.ObjError {
+			out = append(out, entry{key: w.v.Names.Name, live: true}, entry{key: w.v.Names.Message, live: true})
+		}
+		for _, k := range w.v.OwnKeys(id) {
+			if obj.Kind == jsvm.ObjError && (k == w.v.Names.Name || k == w.v.Names.Message) {
+				continue
+			}
+			out = append(out, entry{key: k, live: true})
+		}
 	case obj.Kind == jsvm.ObjError:
 		name, msg, err := errorParts(w.v, id)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, entry{w.v.Names.Name, w.v.StrVal(name)}, entry{w.v.Names.Message, w.v.StrVal(msg)})
+		out = append(out, entry{key: w.v.Names.Name, val: w.v.StrVal(name)}, entry{key: w.v.Names.Message, val: w.v.StrVal(msg)})
 		out, err = w.ownEntries(out, id, true)
 		if err != nil {
 			return nil, err
@@ -498,7 +560,7 @@ func (w *walker) entries(id jsvm.Id) ([]entry, error) {
 		// psychoscript's bytes json_value does.
 		for i := range obj.Bytes().Len {
 			k := w.v.Atoms.Intern(strconv.Itoa(i))
-			out = append(out, entry{k, w.v.GetObj(id, k)})
+			out = append(out, entry{key: k, val: w.v.GetObj(id, k)})
 		}
 	case obj.Kind == jsvm.ObjOrdinary && obj.Data() == nil, obj.Kind == jsvm.ObjArguments:
 		// An ordinary object of plain data members is read from its list.
@@ -520,14 +582,14 @@ func (w *walker) entries(id jsvm.Id) ([]entry, error) {
 	if w.opts.allow == nil {
 		return out, nil
 	}
-	byKey := make(map[jsvm.Atom]jsvm.Value, len(out))
+	byKey := make(map[jsvm.Atom]entry, len(out))
 	for _, e := range out {
-		byKey[e.key] = e.val
+		byKey[e.key] = e
 	}
 	picked := make([]entry, 0, len(w.opts.allow))
 	for _, a := range w.opts.allow {
-		if val, ok := byKey[a]; ok {
-			picked = append(picked, entry{a, val})
+		if e, ok := byKey[a]; ok {
+			picked = append(picked, e)
 		}
 	}
 	return picked, nil
@@ -546,7 +608,7 @@ func (w *walker) ownEntries(out []entry, id jsvm.Id, isError bool) ([]entry, err
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, entry{k, val})
+		out = append(out, entry{key: k, val: val})
 	}
 	return out, nil
 }
@@ -567,7 +629,7 @@ func (w *walker) dataEntries(out []entry, obj *jsvm.Obj) ([]entry, bool) {
 		if p.IsAccessor() || p.Flags&jsvm.PropPendingStack != 0 || mayBeIndex(w.v.Atoms.Text(p.Key)) {
 			return out[:mark], false
 		}
-		out = append(out, entry{p.Key, p.Value})
+		out = append(out, entry{key: p.Key, val: p.Value})
 	}
 	return out, true
 }

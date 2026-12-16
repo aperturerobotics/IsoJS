@@ -29,30 +29,52 @@ func liveParse(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Val
 			return arg, nil
 		}
 	}
-	text, err := v.ToString(arg)
+	var c jsvm.Conversions
+	val, err := parse(v, &c, arg, jsvm.Arg(args, 1))
+	c.Finish(v, err)
+	return val, err
+}
+
+// parse is JSON.parse after the plain values, its text one list of
+// conversions of its own.
+func parse(v *jsvm.Vm, c *jsvm.Conversions, arg, f jsvm.Value) (jsvm.Value, error) {
+	// Convert the text to a string.
+	text := []jsvm.Value{arg}
+	if err := c.Convert(v, []jsvm.Hint{jsvm.HintString}, text, false); err != nil {
+		return jsvm.UndefValue(), err
+	}
+	s, err := v.ToString(text[0])
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
 
 	// Without a reviver the parse is the result.
-	f := jsvm.Arg(args, 1)
 	if !v.IsCallable(f) {
-		val, _, err := parseText(v, text, false)
+		val, _, err := parseText(v, s, false)
 		return val, err
 	}
 
-	// A reviver walks the result from a holder {"": value}.
-	val, snap, err := parseText(v, text, true)
+	// Parse with the source snapshot a reviver's context reads.
+	val, snap, err := parseText(v, s, true)
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
 	if err := v.RequireCallback(f, "JSON.parse"); err != nil {
 		return jsvm.UndefValue(), err
 	}
+
+	// A reviver walks the result from a holder {"": value}, in the
+	// reference's prelude after JSON.parse's own call; the walk ends as a
+	// bytecode built-in.
 	holder := v.NewObject()
 	v.Define(holder, v.Atoms.Intern(""), val)
+	c.Call(v)
 	r := &reviver{v: v, f: f, source: v.Atoms.Intern("source")}
-	return r.revive(jsvm.ObjValue(holder), v.StrVal(""), snap, 0)
+	out, err := r.revive(jsvm.ObjValue(holder), v.StrVal(""), snap, 0)
+	if err == nil {
+		v.BytecodeBuiltin()
+	}
+	return out, err
 }
 
 // liveStringify is JSON.stringify(value, replacer, space).

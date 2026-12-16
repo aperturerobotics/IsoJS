@@ -9,6 +9,11 @@ import (
 // read when the walk reached the object; the reviver then gets the holder as
 // this, the key, the value and a context. The context holds the source text
 // of a primitive the revivers left as parsed.
+//
+// The walk spends what the reference's prelude revive does: a unit to enter
+// it per value and fifty for the value's read; an object fifty more for its
+// keys and a back-edge after each child; a primitive with a snapshot fifty for
+// the check of it; and the reviver called as bytecode calls it.
 
 // maxReviveDepth bounds the walk, which a reviver can deepen by replacing
 // values not yet visited.
@@ -27,10 +32,11 @@ type reviver struct {
 // revive revives key of holder, whose parse snapshot is snap, and returns the
 // reviver's result for it.
 func (r *reviver) revive(holder jsvm.Value, key jsvm.Value, snap jsvm.Value, depth int) (jsvm.Value, error) {
-	// Read the value through any getter.
+	// Enter revive and read the value through any getter.
 	if depth > maxReviveDepth {
 		return jsvm.UndefValue(), r.v.ThrowRangeError("Maximum call stack size exceeded")
 	}
+	r.v.Fuel(jsvm.FnFuel)
 	k, err := r.v.KeyOf(key)
 	if err != nil {
 		return jsvm.UndefValue(), err
@@ -39,6 +45,7 @@ func (r *reviver) revive(holder jsvm.Value, key jsvm.Value, snap jsvm.Value, dep
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
+	r.v.Fuel(jsvm.NativeFuel)
 
 	// An object's children come first; a child revived to undefined is deleted.
 	if val.Kind == jsvm.KindObj {
@@ -49,12 +56,13 @@ func (r *reviver) revive(holder jsvm.Value, key jsvm.Value, snap jsvm.Value, dep
 
 	// The context carries a primitive's source while it is the value parsed.
 	context := r.v.NewObject()
-	if val.Kind != jsvm.KindObj {
+	if val.Kind != jsvm.KindObj && snap.Kind != jsvm.KindUndef {
+		r.v.Fuel(jsvm.NativeFuel)
 		if src, parsed, ok := r.pair(snap); ok && src.Kind != jsvm.KindObj && r.v.SameValue(val, parsed) {
 			r.v.Define(context, r.source, src)
 		}
 	}
-	return r.v.Invoke(r.f, holder, []jsvm.Value{key, val, jsvm.ObjValue(context)})
+	return r.v.InvokeCounted(r.f, holder, []jsvm.Value{key, val, jsvm.ObjValue(context)})
 }
 
 // children revives each own enumerable key of object id, matching the
@@ -66,8 +74,11 @@ func (r *reviver) children(id jsvm.Id, snap jsvm.Value, depth int) error {
 		kids = c.Obj
 	}
 
-	// The keys are read once, before any child is revived.
-	for _, a := range r.v.OwnKeys(id) {
+	// The keys are read once, before any child is revived; each child
+	// ends at a back-edge.
+	keys := r.v.OwnKeys(id)
+	r.v.Fuel(jsvm.NativeFuel)
+	for _, a := range keys {
 		child := jsvm.UndefValue()
 		if kids != jsvm.NoID {
 			if p, ok := r.v.Heap.Get(kids).Props.Get(a); ok {
@@ -86,6 +97,7 @@ func (r *reviver) children(id jsvm.Id, snap jsvm.Value, depth int) error {
 		if err != nil {
 			return err
 		}
+		r.v.FuelStep()
 	}
 	return nil
 }
