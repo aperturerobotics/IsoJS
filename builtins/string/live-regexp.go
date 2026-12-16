@@ -590,10 +590,16 @@ func liveRegExpReplace(v *jsvm.Vm, c *jsvm.Conversions, s string, r reRef, rep j
 		template = t
 	}
 
+	// A template with a global pattern runs no code between matches, so each
+	// is substituted as the scan finds it.
+	sub := newSubject(s)
+	if !callable && r.d.global() {
+		return substituteAll(v, sub, r, template)
+	}
+
 	// Find every match before running any callback. A global pattern starts
 	// at 0 and ends with lastIndex 0, as the exec that finds no more matches
 	// leaves it; nothing can read lastIndex in between.
-	sub := newSubject(s)
 	var matches matchList
 	if r.d.global() {
 		matches = scanMatches(sub, r.d.re, r.d.sticky(), r.d.fullUnicode())
@@ -656,6 +662,35 @@ func liveRegExpReplace(v *jsvm.Vm, c *jsvm.Conversions, s string, r reRef, rep j
 	return lnewStr(v, out.String())
 }
 
+// substituteAll is liveRegExpReplace for a template and a global pattern:
+// the gaps and expanded templates go to the output as the scan finds each
+// match, and lastIndex ends at 0, as the exec that finds no more matches
+// leaves it. The output starts with room for the subject.
+func substituteAll(v *jsvm.Vm, sub *subject, r reRef, template string) (jsvm.Value, error) {
+	// Write each gap and replacement, stopping once the result is too long.
+	out := wtf8Builder{buf: make([]byte, 0, len(sub.text))}
+	pos, tooLong := 0, false
+	scanEach(sub, r.d.re, r.d.sticky(), r.d.fullUnicode(), func(m *Match) bool {
+		// The gap before m, then its replacement.
+		sub.writeSpan(&out, pos, m.Start())
+		substitute(&out, template, sub, m)
+		if out.Len() > DefaultMaxStringLength && len16(out.String()) > DefaultMaxStringLength {
+			tooLong = true
+			return false
+		}
+		pos = m.End()
+		return true
+	})
+
+	// Reset lastIndex, then refuse an overlong result or add the tail.
+	r.setLastIndex(0)
+	if tooLong {
+		return jsvm.UndefVal(), v.ThrowRangeError("Invalid string length")
+	}
+	sub.writeSpan(&out, pos, sub.len())
+	return lnewStr(v, out.String())
+}
+
 // matchList holds the matches of one search, n group ranges apiece, packed
 // in one slice. proto carries the pattern's group names for at.
 type matchList struct {
@@ -688,17 +723,28 @@ func (l *matchList) at(i int) *Match {
 func scanMatches(sub *subject, re *Regex, sticky, fullUnicode bool) matchList {
 	// Scan from 0, keeping each match's ranges.
 	var l matchList
-	sc := re.Scan(sub.units)
-	defer sc.Close()
-	for start := 0; ; {
-		m := sc.Find(start)
-		if m == nil || sticky && m.Start() != start {
-			return l
-		}
+	scanEach(sub, re, sticky, fullUnicode, func(m *Match) bool {
 		if l.n == 0 {
 			l.n, l.proto = len(m.Groups), *m
 		}
 		l.groups = append(l.groups, m.Groups...)
+		return true
+	})
+	return l
+}
+
+// scanEach runs the search scanMatches describes, handing each match to
+// visit until visit returns false. The match and its ranges are the
+// scanner's, valid only during the call.
+func scanEach(sub *subject, re *Regex, sticky, fullUnicode bool, visit func(*Match) bool) {
+	// One scanner serves every search from 0.
+	sc := re.Scan(sub.units)
+	defer sc.Close()
+	for start := 0; ; {
+		m := sc.Find(start)
+		if m == nil || sticky && m.Start() != start || !visit(m) {
+			return
+		}
 		start = m.End()
 		if m.Start() == m.End() {
 			start = sub.advance(start, fullUnicode)
