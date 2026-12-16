@@ -2137,20 +2137,25 @@ func (v *Vm) execForLoop(f *Frame, op *Op, resumable bool) execStatus {
 		return execContinue
 	}
 
-	// Increment any other counter as ++ does: a BigInt stays a BigInt, other
-	// data converts to a number, and opaque values fail.
+	// Increment any other counter as ++ does: opaque values fail, and the
+	// counter converts by ToNumeric, so an object whose valueOf returns a
+	// BigInt steps as a BigInt.
+	if e := v.dataOperand(idxVal, incNotData); e != nil {
+		return v.throwOp(*e)
+	}
+	num, thrown := v.toNumeric(idxVal)
+	if thrown != nil {
+		return v.throwOp(*thrown)
+	}
 	var next Value
-	if idxVal.Kind == KindBig {
-		big, errVal := v.execBigUnary(OpInc, idxVal)
+	if num.Kind == KindBig {
+		big, errVal := v.execBigUnary(OpInc, num)
 		if errVal != nil {
 			return v.throwOp(*errVal)
 		}
 		next = big
 	} else {
-		if e := v.dataOperand(idxVal, incNotData); e != nil {
-			return v.throwOp(*e)
-		}
-		n, errVal := v.toNumber(idxVal)
+		n, errVal := v.toNumber(num)
 		if errVal != nil {
 			return v.throwOp(*errVal)
 		}

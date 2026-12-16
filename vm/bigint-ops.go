@@ -275,13 +275,25 @@ func (v *Vm) execBigUnary(code OpCode, a Value) (Value, *Value) {
 	return v.bigVal(x), nil
 }
 
-// relational evaluates <, <=, > or >= on primitives a and b: two strings
-// compare by UTF-16 code units, a BigInt against anything compares exactly,
-// and everything else compares as numbers. An undefined order (NaN) is false.
+// relational evaluates <, <=, > or >= on a and b. Objects first become
+// primitives with the number hint, left then right, so a fused compare of
+// locals converts as the plain operator does. Then two strings compare by
+// UTF-16 code units, a BigInt against anything compares exactly, and
+// everything else compares as numbers. An undefined order (NaN) is false.
 func (v *Vm) relational(code OpCode, a, b Value) (bool, *Value) {
 	// Refuse an opaque operand before converting either.
 	if e := v.dataOperands(a, b); e != nil {
 		return false, e
+	}
+	if a.Kind == KindObj || b.Kind == KindObj {
+		a0, b0 := a, b
+		var thrown *Value
+		if a, thrown = v.opPrimitive(a0, b0, HintNumber); thrown != nil {
+			return false, thrown
+		}
+		if b, thrown = v.opPrimitive(b0, a0, HintNumber); thrown != nil {
+			return false, thrown
+		}
 	}
 
 	// Two strings compare as text and a BigInt operand compares exactly.
