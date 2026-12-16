@@ -90,7 +90,7 @@ func (e *Engine) Execute(compiled core.Compiled, cfg core.ExecuteConfig) core.Ou
 	var result core.HostValue
 	if err == nil {
 		// Cross the result as JSON; a crossing failure is the run's.
-		result, err = CrossResult(sess.vm, val)
+		result, err = CrossResult(sess.vm, val, sess.settle)
 		if re, ok := err.(*vm.RuntimeError); ok {
 			err = sess.extractJSError(re.Val)
 		}

@@ -677,12 +677,8 @@ func (v *Vm) ResolveWith(p Id, val Value) {
 		return
 	}
 
-	// Built-in promises with the intrinsic then settle p directly; other
-	// thenables are called from a microtask.
-	if v.isPromise(val) && (v.Realm.PromiseThen == NoID || then.Obj == v.Realm.PromiseThen) {
-		v.PerformThen(val.Obj, Reaction{Kind: ReactionResolve, Target: p})
-		return
-	}
+	// Any thenable, a built-in promise too, is adopted from a microtask that
+	// calls its then, as psychoscript's resolve_promise does.
 	v.EnqueueJob(Job{Kind: JobThenable, Promise: p, Thenable: val, Then: then})
 }
 
@@ -692,9 +688,16 @@ func (v *Vm) ResolveWith(p Id, val Value) {
 // program getter for it first: a throw rejects p, and a then that is not
 // callable fulfills p with the thenable itself.
 func (v *Vm) runThenableJob(job *Job) {
+	// A built-in promise with the intrinsic then settles the promise from
+	// its own reaction, with no call.
+	then := job.Then
+	if then.Kind == KindObj && then.Obj == v.Realm.PromiseThen && v.isPromise(job.Thenable) {
+		v.PerformThen(job.Thenable.Obj, Reaction{Kind: ReactionResolve, Target: job.Promise})
+		return
+	}
+
 	// Make the resolvers, and read the then getter when the job has none.
 	resolve, reject := v.CreateResolvers(job.Promise)
-	then := job.Then
 	if then.Kind == KindUndef {
 		r := v.getProp(job.Thenable.Obj, v.Names.Then, job.Thenable)
 		if r.IsErr {
@@ -708,8 +711,8 @@ func (v *Vm) runThenableJob(job *Job) {
 		then = r.Value
 	}
 
-	// Call then with the resolvers.
-	if r := v.Call(then, job.Thenable, []Value{resolve, reject}); r.IsErr {
+	// Call then with the resolvers, as a settling call.
+	if r := v.CallSettling(then, job.Thenable, []Value{resolve, reject}); r.IsErr {
 		v.Call(reject, UndefValue(), []Value{r.Err})
 	}
 }
@@ -771,8 +774,8 @@ func (v *Vm) RunJobs() error {
 }
 
 // RunJobsUntil runs queued promise jobs, oldest first, while p is a pending
-// promise, as psychoscript's driver does: it stops at the program's outcome
-// and leaves later jobs queued. A p that is not a promise runs none.
+// promise, as psychoscript's driver does: each job costs a unit, and it stops
+// at the program's outcome and leaves later jobs queued. A p that is not a promise runs none.
 //
 // A fatal stop already recorded, such as a limit reached in the native call
 // that finished the program, is the run's error: a limit stop ends the run
@@ -789,7 +792,16 @@ func (v *Vm) RunJobsUntil(p Value) error {
 	}
 	pd := v.Heap.Get(p.Obj).Promise()
 	for pd != nil && pd.Status == PromisePending && v.Jobs.Len() > 0 {
+		// Each job costs the driver's unit, as in drive.
 		job := v.Jobs.Pop()
+		if v.tickDue() {
+			if errVal := v.tick(); errVal != nil {
+				if v.Fatal != nil {
+					return fmt.Errorf("%s", v.Fatal.Message)
+				}
+				return v.Throw(*errVal)
+			}
+		}
 		v.runJob(&job)
 		if v.Fatal != nil {
 			return fmt.Errorf("%s", v.Fatal.Message)

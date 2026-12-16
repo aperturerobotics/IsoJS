@@ -75,6 +75,16 @@ func (v *Vm) ResolvePromise(p Id, val Value) {
 	v.fulfillPromise(p, val)
 }
 
+// settleRaw settles pending promise p with outcome as it is, adopting no
+// promise: psychoscript's settle.
+func (v *Vm) settleRaw(p Id, outcome Res) {
+	if outcome.IsErr {
+		v.RejectPromise(p, outcome.Err)
+		return
+	}
+	v.fulfillPromise(p, outcome.Value)
+}
+
 // fulfillPromise fulfills pending promise p with val as it is, without
 // adopting a promise, and enqueues the registered reactions.
 func (v *Vm) fulfillPromise(p Id, val Value) {
@@ -139,24 +149,40 @@ func (v *Vm) allocCoroutine(p Id) uint32 {
 
 // settleCoroutine resolves or rejects the promise of coroutine c and recycles its slot.
 func (v *Vm) settleCoroutine(c uint32, outcome Res) {
+	// Settle the coroutine's promise if one is attached.
+	p := v.detachCoroutine(c)
+	if p != NoID {
+		if outcome.IsErr {
+			v.RejectPromise(p, outcome.Err)
+		} else {
+			v.ResolveWith(p, outcome.Value)
+		}
+	}
+}
+
+// settleEntry fulfills the program entry's coroutine promise with the
+// completion value val as it is, a thenable too: psychoscript hands the
+// program's result to its crossing (program_result), which awaits a
+// thenable itself and spends that walk's fuel.
+func (v *Vm) settleEntry(c uint32, val Value) {
+	if p := v.detachCoroutine(c); p != NoID {
+		v.fulfillPromise(p, val)
+	}
+}
+
+// detachCoroutine frees coroutine c's slot and returns its promise, NoID
+// for an unknown coroutine or one with none attached.
+func (v *Vm) detachCoroutine(c uint32) Id {
 	// Ignore an unknown coroutine, then detach its promise and free the slot.
 	if int(c) >= len(v.Coroutines) {
-		return
+		return NoID
 	}
 	co := &v.Coroutines[c]
 	p := co.Promise
 	co.Saved = nil
 	co.Promise = NoID
 	v.freeCoroutines = append(v.freeCoroutines, c)
-
-	// Settle the coroutine's promise if one is attached.
-	if p != NoID {
-		if outcome.IsErr {
-			v.RejectPromise(p, outcome.Err)
-		} else {
-			v.ResolvePromise(p, outcome.Value)
-		}
-	}
+	return p
 }
 
 // saveCurrentFrame suspends the top frame and its stack/handler slice into a
@@ -839,11 +865,8 @@ func (v *Vm) runJob(job *Job) Res {
 	case ReactionAwait:
 		return v.ResumeCoroutine(react.Coroutine, job.Outcome)
 	case ReactionResolve:
-		if job.Outcome.IsErr {
-			v.RejectPromise(react.Target, job.Outcome.Err)
-		} else {
-			v.ResolvePromise(react.Target, job.Outcome.Value)
-		}
+		// Settle the target with the outcome as it is.
+		v.settleRaw(react.Target, job.Outcome)
 	case ReactionThen:
 		handler := react.OnFul
 		arg := job.Outcome.Value
@@ -852,14 +875,10 @@ func (v *Vm) runJob(job *Job) Res {
 			arg = job.Outcome.Err
 		}
 		if handler.Kind == KindUndef || handler.Kind == KindNull {
-			if job.Outcome.IsErr {
-				v.RejectPromise(react.Derived, job.Outcome.Err)
-			} else {
-				v.ResolvePromise(react.Derived, job.Outcome.Value)
-			}
+			v.settleRaw(react.Derived, job.Outcome)
 			return Ok(UndefValue())
 		}
-		r := v.Call(handler, UndefValue(), []Value{arg})
+		r := v.CallSettling(handler, UndefValue(), []Value{arg})
 		if r.IsErr {
 			v.RejectPromise(react.Derived, r.Err)
 		} else {
@@ -870,21 +889,23 @@ func (v *Vm) runJob(job *Job) Res {
 	case ReactionFinally:
 		// Run the cleanup; a returned promise or thenable is awaited before the
 		// original outcome is restored onto the derived promise.
-		r := v.Call(react.Cleanup, UndefValue(), nil)
+		r := v.CallSettling(react.Cleanup, UndefValue(), nil)
 		if r.IsErr {
 			v.RejectPromise(react.Derived, r.Err)
 			return Ok(UndefValue())
 		}
+		// As the spec chains then(valueThunk) onto the cleanup's promise,
+		// the outcome passes through one more promise, a job later.
 		p := v.PromiseResolve(r.Value)
-		v.AddReaction(p, Reaction{Kind: ReactionRestore, Derived: react.Derived, Outcome: job.Outcome})
+		cleaned := v.NewPromise()
+		v.PerformThen(p, Reaction{Kind: ReactionResolve, Target: cleaned})
+		v.PerformThen(cleaned, Reaction{Kind: ReactionRestore, Derived: react.Derived, Outcome: job.Outcome})
 	case ReactionRestore:
 		// A rejected cleanup overrides the original outcome; otherwise restore it.
 		if job.Outcome.IsErr {
 			v.RejectPromise(react.Derived, job.Outcome.Err)
-		} else if react.Outcome.IsErr {
-			v.RejectPromise(react.Derived, react.Outcome.Err)
 		} else {
-			v.ResolvePromise(react.Derived, react.Outcome.Value)
+			v.settleRaw(react.Derived, react.Outcome)
 		}
 	case ReactionAwaitGen:
 		return v.RunAsyncGenerator(react.GenID, ReqNext, job.Outcome, true)

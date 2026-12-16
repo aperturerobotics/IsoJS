@@ -332,6 +332,13 @@ func (s *Session) drivePromise(ctx context.Context, val vm.Value) (vm.Value, err
 	return val, nil
 }
 
+// settle is the Settle of a crossing in the session: it runs jobs and host
+// settlements while promise p is pending.
+func (s *Session) settle(p vm.Id) error {
+	_, err := s.drivePromise(context.Background(), vm.ObjValue(p))
+	return err
+}
+
 func (s *Session) applySettlement(item asyncSettlement) {
 	s.pendingAsync--
 	val, errVal, isErr := item.settle(s.vm)

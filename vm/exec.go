@@ -3161,8 +3161,13 @@ func (v *Vm) finishFrame(val Value) (Exit, bool) {
 		// Resolve the coroutine's promise, which is the call's result.
 		// Settling dropped the coroutine's last hold on the frame, so it
 		// goes back to the spare pool like a normal frame.
+		// The program's entry hands its completion value on as it is.
 		result := v.coroutineResult(f.Kind.Coroutine)
-		v.settleCoroutine(f.Kind.Coroutine, Ok(val))
+		if f.Func.IsEntry {
+			v.settleEntry(f.Kind.Coroutine, val)
+		} else {
+			v.settleCoroutine(f.Kind.Coroutine, Ok(val))
+		}
 		if !f.Pinned {
 			v.spareFrames = append(v.spareFrames, f)
 		}

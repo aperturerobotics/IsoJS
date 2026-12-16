@@ -113,7 +113,26 @@ func runIsoJS(source string, launch engine.Launcher) string {
 	}
 
 	// Cross the result to the host as JSON, settling a thenable result first.
-	h, err := engine.CrossResult(v, val)
+	h, err := engine.CrossResult(v, val, func(p vm.Id) error {
+		// Drive the jobs, waiting on the host while the program does.
+		var err error
+		v.Pinned(func() {
+			for {
+				drove := v.DriveUntil(p)
+				if drove.IsErr {
+					err = v.Throw(drove.Err)
+					return
+				}
+				if v.Fatal != nil || !v.Host.Waiting() {
+					return
+				}
+				if err = b.Wait(ctx); err != nil {
+					return
+				}
+			}
+		})
+		return err
+	})
 	if err != nil {
 		return format(&logs, "!! "+thrownKind(v, v.ErrorValue(err)))
 	}

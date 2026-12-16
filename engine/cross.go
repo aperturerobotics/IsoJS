@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"math"
 	"slices"
 	"strconv"
@@ -37,11 +38,14 @@ const crossWalkDepth = 100
 // (undefined, or a value JSON leaves out) crosses as null.
 //
 // It may run program code (getters, toJSON, then) and the VM's job queue.
-func CrossResult(v *vm.Vm, val vm.Value) (core.HostValue, error) {
+func CrossResult(v *vm.Vm, val vm.Value, settle Settle) (core.HostValue, error) {
 	// Await a thenable result before crossing what it settles to.
+	if settle == nil {
+		settle = func(p vm.Id) error { return v.RunJobsUntil(vm.ObjValue(p)) }
+	}
 	awaited := false
 	if crossThenable(v, val) {
-		r, err := crossAwait(v, val)
+		r, err := crossAwait(v, val, settle)
 		if err != nil {
 			return core.Null(), err
 		}
@@ -60,12 +64,25 @@ func CrossResult(v *vm.Vm, val vm.Value) (core.HostValue, error) {
 		}
 	}
 
-	// Walk the result from a holder {"": val}, as JSON.stringify does.
+	// Walk the result from a holder {"": val}, as JSON.stringify does: the
+	// root's visit generator and its first next cost 52, the end of $vmCross's
+	// loop a back-edge, and a next that resumed the walk its back-edge owed.
+	w := crossWalk{v: v, settle: settle}
+	if err := w.fuel(2*vm.FnFuel + vm.NativeFuel); err != nil {
+		return core.Null(), err
+	}
 	holder := v.NewObject()
 	empty := v.Atoms.Intern("")
 	v.Define(holder, empty, val)
-	w := crossWalk{v: v}
 	h, present, err := w.visit(vm.ObjValue(holder), v.StrVal(""), empty, 0)
+
+	// End the walk with what it owes and $vmCross's back-edge.
+	if err == nil {
+		err = w.payOwed()
+	}
+	if err == nil {
+		err = w.fuel(1)
+	}
 	if err != nil {
 		return core.Null(), err
 	}
@@ -103,14 +120,29 @@ func crossThenable(v *vm.Vm, val vm.Value) bool {
 	return v.IsCallable(v.GetObj(val.Obj, v.Names.Then))
 }
 
-// crossAwait settles val as await does, running queued jobs until it settles.
-func crossAwait(v *vm.Vm, val vm.Value) (vm.Value, error) {
+// Settle runs a crossing's await: it runs queued jobs, and waits on the host
+// when the program waits on it, until promise p settles or nothing more can
+// settle it, as psychoscript's driver does under the crossing.
+type Settle func(p vm.Id) error
+
+// crossAwait settles val as await does, through settle, and spends the unit
+// of the job that resumes the walk.
+func crossAwait(v *vm.Vm, val vm.Value, settle Settle) (vm.Value, error) {
 	// Run queued jobs until the promise settles.
 	p := v.PromiseResolve(val)
 	pd := v.Heap.Get(p).Promise()
 	if pd.Status == vm.PromisePending {
-		if err := v.RunJobsUntil(vm.ObjValue(p)); err != nil {
+		if err := settle(p); err != nil {
 			return vm.UndefValue(), err
+		}
+	}
+
+	// The job that resumes the walk costs a unit, as the reference's
+	// Reaction::Cross job does, however the promise settled.
+	if pd.Status != vm.PromisePending {
+		v.Fuel(1)
+		if v.Fatal != nil {
+			return vm.UndefValue(), fmt.Errorf("%s", v.Fatal.Message)
 		}
 	}
 	switch pd.Status {
@@ -378,11 +410,43 @@ func (f *crossFast) fields(id vm.Id, isError bool, depth int) (core.HostValue, b
 }
 
 // crossWalk is the walk, which reads through getters, awaits promises and
-// calls toJSON in the order JSON.stringify would.
+// calls toJSON in the order JSON.stringify would. It spends the fuel
+// psychoscript's walk spends for the reference's visit generators, in the
+// same order (cross.rs).
 type crossWalk struct {
 	v *vm.Vm
+	// settle runs each await of the walk.
+	settle Settle
 	// ancestors holds the containers the walk is inside, for the circular check.
 	ancestors []vm.Id
+	// owed marks a resumed next that owes $vmCross's loop its back-edge,
+	// paid at the next await or at the walk's end.
+	owed bool
+}
+
+// fuel spends n, ending the walk once a limit stops the run.
+func (w *crossWalk) fuel(n int32) error {
+	w.v.Fuel(n)
+	if w.v.Fatal != nil {
+		return fmt.Errorf("%s", w.v.Fatal.Message)
+	}
+	return nil
+}
+
+// payOwed spends the back-edge a resumed next owes, if one does.
+func (w *crossWalk) payOwed() error {
+	if !w.owed {
+		return nil
+	}
+	w.owed = false
+	return w.fuel(1)
+}
+
+// awaited is the walk resuming from an awaited promise at depth: the
+// innermost next, then each enclosing yield* loop's back-edge and inner next.
+func (w *crossWalk) awaited(depth int) error {
+	w.owed = true
+	return w.fuel(vm.NativeFuel + int32(depth)*(1+vm.NativeFuel))
 }
 
 // visit crosses holder[key], where keyVal is the key as the string toJSON
@@ -400,7 +464,13 @@ func (w *crossWalk) visit(holder, keyVal vm.Value, key vm.Atom, depth int) (core
 		return core.HostValue{}, false, err
 	}
 	if val.Kind == vm.KindObj && v.Heap.Get(val.Obj).Kind == vm.ObjPromise {
-		if val, err = crossAwait(v, val); err != nil {
+		if err := w.payOwed(); err != nil {
+			return core.HostValue{}, false, err
+		}
+		if val, err = crossAwait(v, val, w.settle); err != nil {
+			return core.HostValue{}, false, err
+		}
+		if err := w.awaited(depth); err != nil {
 			return core.HostValue{}, false, err
 		}
 	}
@@ -493,8 +563,16 @@ func (w *crossWalk) items(target vm.Value, depth int) (core.HostValue, bool, err
 	}
 	out := make([]core.HostValue, 0, n)
 	for i := range n {
+		// String(i), then the child's visit generator, its yield* and first
+		// next; the loop's back-edge once it returns.
+		if err := w.fuel(vm.NativeFuel + 1 + 2*vm.NativeFuel); err != nil {
+			return core.HostValue{}, false, err
+		}
 		text := strconv.Itoa(i)
 		h, present, err := w.visit(target, v.StrVal(text), v.Atoms.Intern(text), depth+1)
+		if err == nil {
+			err = w.fuel(1)
+		}
 		if err != nil {
 			return core.HostValue{}, false, err
 		}
@@ -523,7 +601,18 @@ func (w *crossWalk) fields(target vm.Value, isError bool, depth int) (core.HostV
 	}
 	var out []core.ObjectField
 	for _, k := range names {
+		// The child's visit generator, its yield* and first next; a $Define
+		// of a present value, and the loop's back-edge.
+		if err := w.fuel(1 + 2*vm.NativeFuel); err != nil {
+			return core.HostValue{}, false, err
+		}
 		h, present, err := w.visit(target, v.AtomVal(k), k, depth+1)
+		if err == nil && present {
+			err = w.fuel(vm.NativeFuel)
+		}
+		if err == nil {
+			err = w.fuel(1)
+		}
 		if err != nil {
 			return core.HostValue{}, false, err
 		}
