@@ -3,6 +3,7 @@ package vm
 import (
 	"bytes"
 	"math"
+	"math/bits"
 	"strconv"
 	"strings"
 )
@@ -35,6 +36,23 @@ func JsRem(x, y float64) float64 {
 		return float64(au % bu)
 	}
 	return jsRemSlow(x, y)
+}
+
+// RemReciprocal returns ceil(2^64 / d), the multiplier remFast uses for the
+// divisor d, which must be 2 or more.
+func RemReciprocal(d uint32) uint64 {
+	return ^uint64(0)/uint64(d) + 1
+}
+
+// remFast returns n % d for any 32 bit n and a divisor d of 2 or more given
+// m = RemReciprocal(d): the low 64 bits of m*n are the fraction n/d scaled by
+// 2^64, and multiplying that fraction by d leaves the remainder in the high
+// word (Lemire, Kaser and Kurz, "Faster Remainder by Direct Computation",
+// 2019). It replaces a 32 bit divide (about 26 cycles of latency on Haswell)
+// with two multiplies.
+func remFast(n, d uint32, m uint64) uint32 {
+	hi, _ := bits.Mul64(m*uint64(n), uint64(d))
+	return uint32(hi)
 }
 
 // jsRemSlow handles negative, large, fractional, and special IEEE-754 inputs for JsRem.

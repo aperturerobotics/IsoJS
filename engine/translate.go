@@ -220,6 +220,10 @@ func translateOp(op compiler.Op, mapAtom func(compiler.Atom) vm.Atom) (vm.Op, er
 		return vm.Op{}, fmt.Errorf("engine: unmapped compiler opcode %d", op.Code)
 	}
 	out.Code = code
+	if code == vm.OpArithI && out.Arith == vm.ArithMod && out.Imm >= 2 {
+		m := vm.RemReciprocal(uint32(out.Imm))
+		out.Code, out.A, out.B = vm.OpRemI, uint32(m), uint32(m>>32)
+	}
 	return out, nil
 }
 

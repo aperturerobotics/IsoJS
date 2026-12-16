@@ -912,6 +912,20 @@ func (v *Vm) runFrames(resumable bool) bool {
 				continue
 			}
 			f.PC--
+		case OpRemI:
+			// A positive int32 dividend takes the reciprocal path; zero keeps
+			// JsRem so -0 % d stays -0.
+			s := &v.Stack[len(v.Stack)-1]
+			if s.Kind == KindNum {
+				x := s.Num
+				if i := int32(x); i > 0 && float64(i) == x {
+					s.Num = float64(remFast(uint32(i), uint32(op.Imm), uint64(op.A)|uint64(op.B)<<32))
+				} else {
+					s.Num = JsRem(x, float64(op.Imm))
+				}
+				continue
+			}
+			f.PC--
 		case OpArithLocalL:
 			// Operands are read through pointers: copying a Value whose Num was
 			// just written in place stalls store forwarding.
@@ -1293,7 +1307,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 			// goes straight to the call instruction, not through execOp.
 			st = v.execCallInstruction(int(op.A))
 		case OpAddI, OpSubI, OpMulI, OpDivI, OpAddLocal, OpAddLocalI, OpSubLocalI,
-			OpIncLocal, OpDecLocal, OpArithI, OpArithLocalL, OpArithLocalR, OpArithLocals,
+			OpIncLocal, OpDecLocal, OpArithI, OpRemI, OpArithLocalL, OpArithLocalR, OpArithLocals,
 			OpForLoopLt, OpForLoopLe:
 			st = v.execFusedOp(f, op, resumable)
 		case OpGetProp:
@@ -1540,7 +1554,7 @@ func (v *Vm) execOp(f *Frame, op *Op, resumable bool) execStatus {
 
 	// Fused local and loop ops.
 	case OpAddI, OpSubI, OpMulI, OpDivI, OpAddLocal, OpAddLocalI, OpSubLocalI,
-		OpIncLocal, OpDecLocal, OpArithI, OpArithLocalL, OpArithLocalR, OpArithLocals,
+		OpIncLocal, OpDecLocal, OpArithI, OpRemI, OpArithLocalL, OpArithLocalR, OpArithLocals,
 		OpForLoopLt, OpForLoopLe:
 		return v.execFusedOp(f, op, resumable)
 
@@ -2021,7 +2035,7 @@ func (v *Vm) execFusedOp(f *Frame, op *Op, resumable bool) execStatus {
 			return v.throwOp(*errVal)
 		}
 		v.Stack[base+int(op.A)] = NumValue(na - 1)
-	case OpArithI:
+	case OpArithI, OpRemI:
 		a := v.pop()
 		if a.Kind != KindNum {
 			return v.execArithOp(op.Arith, a, NumValue(float64(op.Imm)))

@@ -406,3 +406,33 @@ func TestEvalNumericBinary(t *testing.T) {
 		t.Errorf("unknown opcode must give NaN, got %+v", got)
 	}
 }
+
+// TestRemFast checks the reciprocal remainder against the divide for edge
+// dividends and divisors and a pseudo random sample of both.
+func TestRemFast(t *testing.T) {
+	ds := []uint32{2, 3, 7, 10, 1000003, 1<<16 + 1, 1<<31 - 1, 1 << 31, ^uint32(0)}
+	ns := []uint32{0, 1, 2, 3, 1<<16 - 1, 1 << 16, 1<<31 - 1, 1 << 31, ^uint32(0) - 1, ^uint32(0)}
+	x := uint64(0x9e3779b97f4a7c15)
+	for range 4096 {
+		x ^= x << 13
+		x ^= x >> 7
+		x ^= x << 17
+		ns = append(ns, uint32(x))
+		if d := uint32(x >> 32); d >= 2 {
+			ds = append(ds, d, d>>16|2)
+		}
+	}
+	for _, d := range ds {
+		m := RemReciprocal(d)
+		for _, n := range ns {
+			if got, want := remFast(n, d, m), n%d; got != want {
+				t.Fatalf("remFast(%d, %d) = %d, want %d", n, d, got, want)
+			}
+			for _, k := range []uint32{d - 1, d, d + 1, 2*d - 1} {
+				if got, want := remFast(k, d, m), k%d; got != want {
+					t.Fatalf("remFast(%d, %d) = %d, want %d", k, d, got, want)
+				}
+			}
+		}
+	}
+}

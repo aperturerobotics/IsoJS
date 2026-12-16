@@ -455,6 +455,12 @@ const (
 	// OpSetHome gives the method on top the object A slots below it as its
 	// home: [o, .., fn].
 	OpSetHome
+	// OpRemI is OpArithI for x % Imm with a divisor Imm of 2 or more: A and
+	// B hold the low and high words of RemReciprocal(Imm), so a positive
+	// int32 dividend takes its remainder by two multiplies, not a divide.
+	// Engine translation emits it; the compiler and bytecode formats keep
+	// OpArithI.
+	OpRemI
 )
 
 // Op represents a single decoded bytecode instruction.
