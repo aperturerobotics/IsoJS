@@ -1,6 +1,9 @@
 package json
 
 import (
+	"math"
+	"math/rand/v2"
+	"strconv"
 	"testing"
 	"unsafe"
 
@@ -35,5 +38,52 @@ func TestParserInternKeys(t *testing.T) {
 		if got, want := p.intern(s.key, s.pos), v.Atoms.Intern(s.key); got != want {
 			t.Fatalf("intern(%q, %d) = %d, want %d", s.key, s.pos, got, want)
 		}
+	}
+}
+
+// TestShortDecimal checks that shortDecimal returns ParseFloat's exact bits
+// for every number it accepts, across integer and fraction splits of up to
+// 15 digits with the largest values, and that it refuses 16 digits.
+func TestShortDecimal(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	check := func(whole, frac string) {
+		got, ok := shortDecimal(whole, frac)
+		if !ok {
+			t.Fatalf("%s%s refused", whole, frac)
+		}
+		want, err := strconv.ParseFloat(whole+frac, 64)
+		if err != nil || math.Float64bits(got) != math.Float64bits(want) {
+			t.Fatalf("%s%s: got %v, want %v", whole, frac, got, want)
+		}
+	}
+	digits := func(n int, lead bool) string {
+		b := make([]byte, n)
+		for i := range b {
+			b[i] = byte('0' + r.IntN(10))
+		}
+		if lead && n > 1 && b[0] == '0' {
+			b[0] = '1'
+		}
+		return string(b)
+	}
+	for total := 1; total <= 15; total++ {
+		for k := 0; k < total; k++ {
+			check("9"+digits(total-k-1, false), "")
+			check(digits(total-k, true), "."+digits(k, false))
+			check(digits(total-k, true), "."+"999999999999999"[:k])
+			for range 2000 {
+				frac := ""
+				if k > 0 {
+					frac = "." + digits(k, false)
+				}
+				check(digits(total-k, true), frac)
+			}
+		}
+	}
+	if _, ok := shortDecimal("1234567890123456", ""); ok {
+		t.Fatal("16 digits accepted")
+	}
+	if _, ok := shortDecimal("1", ".234567890123456"); ok {
+		t.Fatal("16 digits with a fraction accepted")
 	}
 }

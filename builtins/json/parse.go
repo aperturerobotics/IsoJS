@@ -359,10 +359,19 @@ func (p *parser) number() (jsvm.Value, error) {
 	}
 
 	// An optional fraction and exponent, each needing a digit.
+	fracStart := p.i
 	if p.i < len(p.text) && p.text[p.i] == '.' {
 		p.i++
 		if p.digits() == 0 {
 			return jsvm.UndefValue(), p.error()
+		}
+	}
+	if p.i == len(p.text) || (p.text[p.i] != 'e' && p.text[p.i] != 'E') {
+		if n, ok := shortDecimal(p.text[intStart:fracStart], p.text[fracStart:p.i]); ok {
+			if intStart != start {
+				n = -n
+			}
+			return jsvm.NumValue(n), nil
 		}
 	}
 	if p.i < len(p.text) && (p.text[p.i] == 'e' || p.text[p.i] == 'E') {
@@ -383,6 +392,36 @@ func (p *parser) number() (jsvm.Value, error) {
 		}
 	}
 	return jsvm.NumValue(n), nil
+}
+
+// exactPow10 holds the powers of ten a float64 represents exactly that
+// shortDecimal divides by.
+var exactPow10 = [...]float64{1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15}
+
+// shortDecimal converts a number without an exponent and with at most 15
+// digits: whole is the validated integer digits, frac empty or a point and
+// its digits. Below 10^15 the digits form an exact float64, as does the
+// power of ten, so their quotient rounds once, as ParseFloat rounds. It
+// reports false for longer numbers.
+func shortDecimal(whole, frac string) (float64, bool) {
+	// k counts the fraction digits after the point.
+	k := 0
+	if frac != "" {
+		k = len(frac) - 1
+	}
+	if len(whole)+k > 15 {
+		return 0, false
+	}
+
+	// The digits on both sides of the point form one integer.
+	var m uint64
+	for i := 0; i < len(whole); i++ {
+		m = m*10 + uint64(whole[i]-'0')
+	}
+	for i := 1; i < len(frac); i++ {
+		m = m*10 + uint64(frac[i]-'0')
+	}
+	return float64(m) / exactPow10[k], true
 }
 
 // str parses a string literal at i, decoding its escapes.
