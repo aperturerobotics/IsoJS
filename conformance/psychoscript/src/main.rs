@@ -9,7 +9,7 @@
 
 use std::{fs, path::Path, process::ExitCode, time::Instant};
 
-use psychoscript::{Clock, ClockProvider, Diagnostic, DiagnosticKind, Limits, Outcome, Runtime};
+use psychoscript::{Clock, ClockProvider, Diagnostic, DiagnosticKind, HostValue, Limits, Outcome, Runtime};
 
 /// TIMEOUT_MS bounds one run of a case, in thread CPU time, so a loaded machine does not time a case out.
 const TIMEOUT_MS: u64 = 5_000;
@@ -43,10 +43,14 @@ fn main() -> ExitCode {
             }
         };
         // A case may ask for a fixture clock on its first line.
-        let runtime = match FixtureClock::parse(&source) {
+        let mut runtime = match FixtureClock::parse(&source) {
             Some(clock) => runtime.clone().clock(clock),
             None => runtime.clone(),
         };
+        let globals = fixture_globals(&source);
+        if !globals.is_empty() {
+            runtime = runtime.globals(move |_| globals.clone());
+        }
         let output = normalize(&runtime.execute(source.as_str()));
         let mut ms = Vec::with_capacity(repeat);
         for _ in 0..repeat {
@@ -118,6 +122,35 @@ impl ClockProvider for FixtureClock {
         let i = if day >= 0.0 && day < self.zones.len() as f64 { day as usize } else { 0 };
         let (name, offset) = &self.zones[i];
         (*offset, name.clone())
+    }
+}
+
+/// fixture_globals reads the case's leading `// global <name> = <json>` lines: host globals holding plain data, such as
+/// an `fs` object for the `fs/promises` alias. Object keys must be sorted, as the IsoJS side defines them in sorted
+/// order. The IsoJS runner reads the same lines (`conformance/globals.go`). A malformed line is skipped.
+fn fixture_globals(source: &str) -> Vec<(String, HostValue)> {
+    source
+        .lines()
+        .take_while(|line| line.starts_with("//"))
+        .filter_map(|line| {
+            let (name, text) = line.strip_prefix("// global ")?.split_once(" = ")?;
+            let value: serde_json::Value = serde_json::from_str(text).ok()?;
+            Some((name.trim().to_string(), host_value(&value)))
+        })
+        .collect()
+}
+
+/// host_value copies JSON into a host value.
+fn host_value(value: &serde_json::Value) -> HostValue {
+    match value {
+        serde_json::Value::Null => HostValue::Null,
+        serde_json::Value::Bool(b) => HostValue::Bool(*b),
+        serde_json::Value::Number(n) => HostValue::Number(n.as_f64().unwrap_or(f64::NAN)),
+        serde_json::Value::String(s) => HostValue::from(s.as_str()),
+        serde_json::Value::Array(items) => HostValue::Array(items.iter().map(|v| Some(host_value(v))).collect()),
+        serde_json::Value::Object(map) => {
+            HostValue::Object(map.iter().map(|(k, v)| (k.as_str().into(), host_value(v))).collect())
+        }
     }
 }
 

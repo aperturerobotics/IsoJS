@@ -31,6 +31,7 @@ func RunIsoJS(source string) string {
 	if c := parseFixtureClock(source); c != nil {
 		v.DateClock = c
 	}
+	installFixtureGlobals(v, parseFixtureGlobals(source))
 
 	// Compile the program under psychoscript's default source cap and load
 	// it into the VM.
