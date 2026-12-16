@@ -57,7 +57,7 @@ func (v *Vm) stackTraceAt(top uint32, hasTop bool) string {
 			site = top
 		}
 		name, named := v.nameOf(f.Func, v.frameCallee(f))
-		trace.WriteString(v.stackLine(f.Func, site, name, named, false))
+		v.writeStackLine(&trace, f.Func, site, name, named, false)
 		shown++
 	}
 
@@ -88,7 +88,7 @@ func (v *Vm) awaitChain(trace *strings.Builder, shown int, root uint32) {
 		}
 		if site, ok := posAt(f.Func, f.PC-1); ok && !f.Func.Implicit {
 			name, named := v.nameOf(f.Func, callee)
-			trace.WriteString(v.stackLine(f.Func, site, name, named, true))
+			v.writeStackLine(trace, f.Func, site, name, named, true)
 			shown++
 		}
 	}
@@ -244,25 +244,36 @@ func (v *Vm) parkedFrame(c uint32) (*Frame, Value, bool) {
 	return saved.Frame, callee, true
 }
 
-// stackLine returns one stack line for offset in proto's source:
-// "at name (<program>:line:col)", or "at <program>:line:col" unnamed, with
-// "async " after "at" for a frame awaiting the one above it. A name is cut to
-// one line of at most 200 UTF-16 units, so it cannot make lines of its own.
-func (v *Vm) stackLine(proto *FuncProto, offset uint32, name string, named, awaiting bool) string {
-	// Locate the line and column, then build the location text.
+// writeStackLine appends one stack line for offset in proto's source to
+// trace: "at name (<program>:line:col)", or "at <program>:line:col" unnamed,
+// with "async " after "at" for a frame awaiting the one above it. A name is
+// cut to one line of at most 200 UTF-16 units, so it cannot make lines of its
+// own. It writes the parts in place rather than joining strings.
+func (v *Vm) writeStackLine(trace *strings.Builder, proto *FuncProto, offset uint32, name string, named, awaiting bool) {
+	// Locate the line and column, then write the line.
 	line, col := uint32(1), uint32(1)
 	if proto.Src != nil {
 		line, col = v.lineCol(proto.Src, offset)
 	}
-	at := ""
+	trace.WriteString("\n    at ")
 	if awaiting {
-		at = "async "
+		trace.WriteString("async ")
 	}
-	place := programFile + ":" + strconv.FormatUint(uint64(line), 10) + ":" + strconv.FormatUint(uint64(col), 10)
-	if !named {
-		return "\n    at " + at + place
+	if named {
+		trace.WriteString(frameLabel(name))
+		trace.WriteString(" (")
 	}
-	return "\n    at " + at + frameLabel(name) + " (" + place + ")"
+
+	// Write the place, closing the parenthesis a name opened.
+	var num [20]byte
+	trace.WriteString(programFile)
+	trace.WriteByte(':')
+	trace.Write(strconv.AppendUint(num[:0], uint64(line), 10))
+	trace.WriteByte(':')
+	trace.Write(strconv.AppendUint(num[:0], uint64(col), 10))
+	if named {
+		trace.WriteByte(')')
+	}
 }
 
 // lineCol returns the 1-based line and UTF-16 column of byte offset in the
@@ -313,6 +324,11 @@ func (v *Vm) lineStartsOf(src *string) []uint32 {
 // frameLabel cuts name to 200 UTF-16 units and turns line terminators into
 // spaces.
 func frameLabel(name string) string {
+	// An ASCII name within the limit and without a line break is its own
+	// label: its bytes are its UTF-16 units.
+	if len(name) <= maxFrameNameUnits && plainLabel(name) {
+		return name
+	}
 	units := utf16.Encode([]rune(name))
 	if len(units) > maxFrameNameUnits {
 		units = units[:maxFrameNameUnits]
@@ -324,6 +340,16 @@ func frameLabel(name string) string {
 		}
 		return r
 	}, string(utf16.Decode(units)))
+}
+
+// plainLabel reports whether name is ASCII without CR or LF.
+func plainLabel(name string) bool {
+	for i := 0; i < len(name); i++ {
+		if c := name[i]; c >= 0x80 || c == '\r' || c == '\n' {
+			return false
+		}
+	}
+	return true
 }
 
 // peek reads key on id's prototype chain without running program code: a
@@ -463,13 +489,13 @@ func (v *Vm) LocateSettled(e Value, site CallSite, settled Id) {
 		if fr, callee, ok := v.parkedFrame(c); ok && fr.Func == site.Func {
 			if pos, ok := posAt(fr.Func, fr.PC-2); ok && pos == site.Offset {
 				name, named := v.nameOf(fr.Func, callee)
-				trace.WriteString(v.stackLine(fr.Func, site.Offset, name, named, false))
+				v.writeStackLine(&trace, fr.Func, site.Offset, name, named, false)
 				v.awaitChain(&trace, 1, c)
 			}
 		}
 	}
 	if trace.Len() == 0 {
-		trace.WriteString(v.stackLine(site.Func, site.Offset, "", false, false))
+		v.writeStackLine(&trace, site.Func, site.Offset, "", false, false)
 	}
 
 	// Record the site and the lines.
