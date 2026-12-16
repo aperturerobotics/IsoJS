@@ -1,6 +1,8 @@
 package vm
 
 import (
+	"cmp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -46,6 +48,60 @@ func UnitsOf(s string) []uint16 {
 		out = utf16.AppendRune(out, r)
 	}
 	return out
+}
+
+// CompareUnits orders VM texts a and b by their UTF-16 code units, as
+// slices.Compare(UnitsOf(a), UnitsOf(b)) does, without decoding either.
+// Equal bytes decode to equal units, so the first differing byte decides:
+// ASCII in both, or text without a lone surrogate mark, settles the order
+// from the characters there; only marked text takes the full decode. It
+// reads each string once and allocates only on that fallback.
+func CompareUnits(a, b string) int {
+	// Find the first differing byte. An ASCII byte there starts a unit in
+	// both, after an identical run of units.
+	n := min(len(a), len(b))
+	d := 0
+	for d < n && a[d] == b[d] {
+		d++
+	}
+	switch {
+	case d == len(a) && d == len(b):
+		return 0
+	case d < n && a[d] < utf8.RuneSelf && b[d] < utf8.RuneSelf:
+		return cmp.Compare(a[d], b[d])
+	case HasMark(a) || HasMark(b):
+		return slices.Compare(UnitsOf(a), UnitsOf(b))
+	}
+
+	// Without marks a shorter prefix sorts first; otherwise compare the
+	// characters holding byte d by their unit pairs.
+	switch {
+	case d == len(a):
+		return -1
+	case d == len(b):
+		return 1
+	}
+	start := d
+	for start > 0 && !utf8.RuneStart(a[start]) {
+		start--
+	}
+	ra, na := utf8.DecodeRuneInString(a[start:])
+	rb, nb := utf8.DecodeRuneInString(b[start:])
+	if ra == utf8.RuneError || rb == utf8.RuneError || start+na <= d || start+nb <= d {
+		// Invalid bytes decode one replacement unit each; walk them all.
+		return slices.Compare(UnitsOf(a), UnitsOf(b))
+	}
+	return cmp.Compare(unitKey(ra), unitKey(rb))
+}
+
+// unitKey returns r's UTF-16 units as one number that orders as the units
+// do: the first unit high, the second (zero for one unit) low.
+func unitKey(r rune) uint32 {
+	if r < 0x10000 {
+		return uint32(r) << 16
+	}
+	r -= 0x10000
+	return uint32(0xD800+r>>10)<<16 | uint32(0xDC00+r&0x3FF)
 }
 
 // EncodeLoneSurrogate encodes a lone UTF-16 surrogate code unit (0xD800..0xDFFF)

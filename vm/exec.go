@@ -2890,7 +2890,7 @@ func nullishName(val Value) string {
 
 // compareStrings applies relational opcode code to two strings ordered by UTF-16 code units.
 func compareStrings(code OpCode, a, b string) bool {
-	c := slices.Compare(UnitsOf(a), UnitsOf(b))
+	c := CompareUnits(a, b)
 	switch code {
 	case OpLt:
 		return c < 0

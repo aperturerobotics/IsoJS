@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf16"
 
 	jsbytes "github.com/aperturerobotics/isojs/builtins/bytes"
 	"github.com/aperturerobotics/isojs/vm"
@@ -1120,7 +1119,7 @@ func sortDefault(v *vm.VM, defined []vm.Value, method string) ([]vm.Value, error
 	type pair struct {
 		val  vm.Value
 		prim vm.Value
-		key  []uint16
+		key  string
 	}
 	pairs := make([]pair, len(defined))
 	for i := range defined {
@@ -1156,10 +1155,10 @@ func sortDefault(v *vm.VM, defined []vm.Value, method string) ([]vm.Value, error
 		if err != nil {
 			return nil, err
 		}
-		pairs[i].key = utf16.Encode([]rune(s))
+		pairs[i].key = s
 	}
 	sortDefaultFuel(v, &c, len(pairs))
-	slices.SortStableFunc(pairs, func(a, b pair) int { return slices.Compare(a.key, b.key) })
+	slices.SortStableFunc(pairs, func(a, b pair) int { return vm.CompareUnits(a.key, b.key) })
 	return values(), nil
 }
 
