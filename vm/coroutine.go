@@ -633,7 +633,14 @@ func (v *Vm) resumeGenerator(g Id, mode uint8, val Value, fromYield bool) (Value
 	}
 
 	// Enter the generator frame and deliver the requested resumption mode.
+	// The nested run keeps the native depth, but its caller, an opcode
+	// handler or a native, may hold values in Go locals across it, as a
+	// spread does the values it has collected, so no collection runs until
+	// the resume returns.
 	wants := v.enterGeneratorAt(g, Resume{Tag: ResumeIter}, true, fromYield)
+	prevSafe := v.gc.safe
+	v.gc.safe = 0
+	defer func() { v.gc.safe = prevSafe }()
 	var exit Exit
 	var thrown Value
 	var hasErr bool

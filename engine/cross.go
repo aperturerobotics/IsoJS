@@ -38,7 +38,15 @@ const crossWalkDepth = 100
 // (undefined, or a value JSON leaves out) crosses as null.
 //
 // It may run program code (getters, toJSON, then) and the VM's job queue.
-func CrossResult(v *vm.Vm, val vm.Value, settle Settle) (core.HostValue, error) {
+// The walk keeps the values it is crossing in Go locals, so it runs inside
+// HostUnsafe and no collection runs until it returns.
+func CrossResult(v *vm.Vm, val vm.Value, settle Settle) (h core.HostValue, err error) {
+	v.HostUnsafe(func() { h, err = crossResult(v, val, settle) })
+	return h, err
+}
+
+// crossResult is CrossResult with collection suspended.
+func crossResult(v *vm.Vm, val vm.Value, settle Settle) (core.HostValue, error) {
 	// Await a thenable result before crossing what it settles to.
 	if settle == nil {
 		settle = func(p vm.Id) error { return v.RunJobsUntil(vm.ObjValue(p)) }

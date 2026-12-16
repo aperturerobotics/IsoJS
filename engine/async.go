@@ -253,12 +253,20 @@ func (s *Session) ExecuteProgram(ctx context.Context, source string) (vm.Value, 
 		s.vm.ClearInterrupt()
 	}()
 
-	// Evaluate the module and drive its result promise to completion.
-	val, err := s.EvalModule(source)
+	// Evaluate the module and drive its result promise to completion. Each
+	// value kept across a call into the VM is a promise RunJobsUntil roots,
+	// so the run may collect.
+	var val vm.Value
+	var err error
+	s.vm.HostSafe(func() {
+		if val, err = s.EvalModule(source); err == nil {
+			val, err = s.drivePromise(ctx, val)
+		}
+	})
 	if err != nil {
 		return vm.UndefValue(), err
 	}
-	return s.drivePromise(ctx, val)
+	return val, nil
 }
 
 // EvalContext is the context-aware equivalent of Eval for persistent REPL turns.
@@ -317,25 +325,16 @@ func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, err
 		s.vm.ClearInterrupt()
 	}()
 
-	// Append and call the compiled program, converting a thrown error.
+	// Append and call the compiled program, converting a thrown error, then
+	// drive its result promise to completion. The entry's result is the only
+	// value kept across a call into the VM, and RunJobsUntil roots it, so
+	// the run may collect.
 	entryProto, err := AppendProgram(s.vm, cprog, atoms)
 	if err != nil {
 		return vm.UndefValue(), err
 	}
-	obj := vm.NewObj(s.vm.Realm.FunctionProto, vm.ObjClosure)
-	obj.SetClosure(&vm.ClosureData{Proto: entryProto, Home: vm.NoID})
-	fn := vm.ObjValue(s.vm.Alloc(obj))
-	res := s.vm.Call(fn, vm.UndefValue(), nil)
-	if res.IsErr {
-		// A fatal stop throws no error object; report its message.
-		if f := s.vm.Fatal; f != nil {
-			return vm.UndefValue(), &JSError{Message: f.Message}
-		}
-		return vm.UndefValue(), s.extractJSError(res.Err)
-	}
-
-	// Drive the result promise to completion.
-	val, err := s.drivePromise(ctx, res.Value)
+	var val vm.Value
+	s.vm.HostSafe(func() { val, err = s.runEntry(ctx, entryProto) })
 	if err != nil {
 		return vm.UndefValue(), err
 	}
@@ -357,6 +356,22 @@ func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, err
 		}
 	}
 	return val, nil
+}
+
+// runEntry calls the compiled REPL entry and drives its result promise.
+// A fatal stop throws no error object, so its message is reported instead.
+func (s *Session) runEntry(ctx context.Context, entryProto *vm.FuncProto) (vm.Value, error) {
+	// Call the entry closure, converting a thrown error.
+	obj := vm.NewObj(s.vm.Realm.FunctionProto, vm.ObjClosure)
+	obj.SetClosure(&vm.ClosureData{Proto: entryProto, Home: vm.NoID})
+	res := s.vm.Call(vm.ObjValue(s.vm.Alloc(obj)), vm.UndefValue(), nil)
+	if res.IsErr {
+		if f := s.vm.Fatal; f != nil {
+			return vm.UndefValue(), &JSError{Message: f.Message}
+		}
+		return vm.UndefValue(), s.extractJSError(res.Err)
+	}
+	return s.drivePromise(ctx, res.Value)
 }
 
 // drivePromise settles val, running queued jobs and host settlements only
@@ -409,9 +424,15 @@ func (s *Session) settle(p vm.Id) error {
 	return err
 }
 
+// applySettlement settles a host call's promise with what its settle closure
+// gives. The closure is the embedder's and may call into the VM while it
+// keeps values in Go locals, so it runs inside HostUnsafe.
 func (s *Session) applySettlement(item asyncSettlement) {
+	// Take the promise off the pending set and run the embedder's closure.
 	delete(s.pendingAsync, item.promiseID)
-	val, errVal, isErr := item.settle(s.vm)
+	var val, errVal vm.Value
+	var isErr bool
+	s.vm.HostUnsafe(func() { val, errVal, isErr = item.settle(s.vm) })
 	if isErr {
 		s.vm.RejectPromise(item.promiseID, errVal)
 	} else {

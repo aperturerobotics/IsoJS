@@ -22,8 +22,8 @@ type gcState struct {
 	// wanted is set while a collection is requested; the next safe point
 	// runs it.
 	wanted bool
-	// stress requests a new collection as each one ends, so every safe
-	// point that allocated since the last collection collects.
+	// stress requests a new collection as each one ends, so the next safe
+	// point past the stress gap collects.
 	stress bool
 	// ruin makes a collection ruin what it missed instead of freeing it.
 	ruin bool
@@ -34,10 +34,13 @@ type gcState struct {
 	// collection runs after it.
 	err error
 	// objs and strs are the arena allocation clocks at the last
-	// collection; under stress a safe point that allocated nothing since
-	// then skips its collection, which could find only what mutation
-	// dropped.
-	objs, strs uint64
+	// collection, and stressObjs and stressStrs the allocations either
+	// arena must make since then before a stressed safe point collects
+	// again: one, or a 32nd of what that collection kept, so stress marks
+	// at most about 32 slots per allocation and a growing heap does not
+	// make it quadratic.
+	objs, strs             uint64
+	stressObjs, stressStrs uint64
 	// nextObjs and nextStrs are the allocation clocks at which collectDue
 	// requests the next collection; zero until the first check sets them.
 	nextObjs, nextStrs uint64
@@ -71,6 +74,17 @@ func (v *Vm) HostSafe(f func()) {
 	f()
 }
 
+// HostUnsafe runs f with the promise HostSafe made suspended: a call into
+// the VM inside f declares no safe depth, so no collection runs until f
+// returns. A host that keeps Values in Go locals across calls into the VM
+// runs that stretch in HostUnsafe instead of rooting each one.
+func (v *Vm) HostUnsafe(f func()) {
+	prev := v.gc.host
+	v.gc.host = false
+	defer func() { v.gc.host = prev }()
+	f()
+}
+
 // enterSafe declares that code the caller runs at native depth inner is at
 // a safe point, when the host called it inside HostSafe with no native on
 // the Go stack, and returns the declaration to restore once the entry
@@ -83,8 +97,8 @@ func (v *Vm) enterSafe(inner int) int {
 	return prev
 }
 
-// StressCollect makes every safe point from now on that allocated since
-// the last collection run one, for tests that prove the roots complete.
+// StressCollect makes the safe points from now on collect as often as
+// stressGap allows, for tests that prove the roots complete.
 // With ruin set, a collection ruins what it missed instead of freeing it.
 func (v *Vm) StressCollect(ruin bool) {
 	v.gc.stress, v.gc.ruin = true, ruin
@@ -132,7 +146,7 @@ func (v *Vm) safePoint() {
 	if v.nativeDepth+1 != v.gc.safe {
 		return
 	}
-	if v.gc.stress && v.Heap.allocs == v.gc.objs && v.Atoms.allocs == v.gc.strs {
+	if v.gc.stress && v.Heap.allocs-v.gc.objs < v.gc.stressObjs && v.Atoms.allocs-v.gc.strs < v.gc.stressStrs {
 		return
 	}
 	v.collect()
@@ -154,13 +168,15 @@ func (v *Vm) collect() {
 	v.gc.runs++
 	v.gc.objs, v.gc.strs = v.Heap.allocs, v.Atoms.allocs
 	if v.gc.ruin {
-		v.ruin(&live)
+		objs, strs := v.ruin(&live)
+		v.gc.stressObjs, v.gc.stressStrs = stressGap(objs), stressGap(strs)
 		return
 	}
 
 	// Free what the mark missed, then allow each arena as many allocations
 	// as it keeps live, capped at half its headroom below its limit.
 	objs, strs := v.sweep(&live)
+	v.gc.stressObjs, v.gc.stressStrs = stressGap(objs), stressGap(strs)
 	v.gc.nextObjs = v.Heap.allocs + collectGap(objs, MaxObjects)
 	v.gc.nextStrs = v.Atoms.allocs + collectGap(strs, MaxStrings)
 }
@@ -172,6 +188,12 @@ func (v *Vm) collect() {
 // it reaches the limit.
 func collectGap(live, limit int) uint64 {
 	return uint64(max(min(max(live, gcMinGap), (limit-live)/2), 1))
+}
+
+// stressGap is the allocations a stressed arena with live slots in use
+// makes before the next stressed collection.
+func stressGap(live int) uint64 {
+	return uint64(max(live>>5, 1))
 }
 
 // sweep clears every object and string slot live does not hold, rebuilds
@@ -210,13 +232,16 @@ func (v *Vm) sweep(live *liveSet) (objs, strs int) {
 	return objs, strs
 }
 
-// ruin overwrites every object and string slot live does not hold, and
-// drops the string caches keyed by a dead slot.
-func (v *Vm) ruin(live *liveSet) {
+// ruin overwrites every object and string slot live does not hold, drops
+// the string caches keyed by a dead slot, and returns how many slots of
+// each arena the mark reached.
+func (v *Vm) ruin(live *liveSet) (objs, strs int) {
 	// Objects keep their kind, so code that reads a payload by kind panics
 	// on the ruined payload, and lose their prototype, so a lookup panics.
 	for i := range v.Heap.Len() {
-		if id := Id(i); !live.hasObj(id) {
+		if id := Id(i); live.hasObj(id) {
+			objs++
+		} else {
 			o := v.Heap.objs.At(i)
 			*o = Obj{Proto: NoID, Kind: o.Kind, Payload: &freedSlot{}}
 		}
@@ -225,11 +250,14 @@ func (v *Vm) ruin(live *liveSet) {
 	// Strings read as freedText, which no conformance case expects.
 	st := &v.Atoms
 	for i := range st.bufs.Len() {
-		if !live.hasStr(StrID(i)) {
+		if live.hasStr(StrID(i)) {
+			strs++
+		} else {
 			*st.bufs.At(i) = StrEntry{Text: freedText, ByteLen: len(freedText)}
 		}
 	}
 	v.dropStringCaches(live)
+	return objs, strs
 }
 
 // dropStringCaches forgets the extensible buffer and the decoded units

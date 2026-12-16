@@ -916,12 +916,19 @@ func (v *Vm) tick() *Value {
 	return nil
 }
 
-// spend charges n units of fuel where the clock is not checked.
+// spend charges n units of fuel where the clock is not checked. When a
+// collection is wanted, the refilled budget is lowered again to one step:
+// spend is not a safe point, and a loop whose iterations each call a native
+// would otherwise refill the budget here every time and never let its
+// back-edge reach the safe point.
 func (v *Vm) spend(n int32) {
 	v.budget -= n
 	v.Host.Meter.Fuel += n
 	if v.budget <= 0 {
 		v.budgetOut(false)
+		if v.gc.wanted {
+			v.requestCollect()
+		}
 	}
 }
 
