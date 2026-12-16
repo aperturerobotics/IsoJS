@@ -9,25 +9,39 @@ func (v *Vm) NewPromise() Id {
 
 // AddReaction registers reaction on promise p, or immediately enqueues a microtask if p is settled.
 func (v *Vm) AddReaction(p Id, reaction Reaction) {
-	// Queue the reaction on a pending promise, or dispatch immediately if settled.
+	if r := v.reactionSlot(p); r != nil {
+		*r = reaction
+	}
+}
+
+// reactionSlot registers a zero reaction on promise p and returns it for the
+// caller to fill in place, which saves building a Reaction, over two hundred
+// bytes, and copying it in. On a pending promise the slot is the last entry
+// of its reaction list; on a settled one it is the reaction of a job queued
+// with the promise's outcome. It returns nil when p is not a promise. The
+// pointer is valid only until the next reaction or job is added, so the
+// caller computes every field value first.
+func (v *Vm) reactionSlot(p Id) *Reaction {
+	// Queue the reaction on a pending promise.
 	pd := v.Heap.Get(p).Promise()
 	if pd == nil {
-		return
+		return nil
 	}
 	if pd.Status == PromisePending {
-		pd.Reactions = append(pd.Reactions, reaction)
-		return
+		pd.Reactions = append(pd.Reactions, Reaction{})
+		return &pd.Reactions[len(pd.Reactions)-1]
 	}
 
 	// Already settled: schedule the reaction on the microtask queue immediately.
 	pd.Handled = true
 	j := v.Jobs.Add()
-	j.Kind, j.Reaction = JobReaction, reaction
+	j.Kind = JobReaction
 	if pd.Status == PromiseRejected {
 		j.Outcome = ErrRes(pd.Value)
 	} else {
 		j.Outcome.Value = pd.Value
 	}
+	return &j.Reaction
 }
 
 // ResolvePromise fulfills a pending promise with val and enqueues all registered reactions.
@@ -324,7 +338,9 @@ func (v *Vm) execCoroOp(f *Frame, op *Op, resumable bool) execStatus {
 			g := f.Kind.GenID
 			p := v.PromiseResolve(v.pop())
 			v.leaveGenerator(g, v.recycleFrame())
-			v.AddReaction(p, Reaction{Kind: ReactionAwaitGen, GenID: g})
+			if r := v.reactionSlot(p); r != nil {
+				r.Kind, r.GenID = ReactionAwaitGen, g
+			}
 			return v.exitOp(Exit{Kind: ExitReturn, Value: UndefValue()})
 		}
 
@@ -339,7 +355,9 @@ func (v *Vm) execCoroOp(f *Frame, op *Op, resumable bool) execStatus {
 		isBase := f.IsBase
 		result := v.coroutineResult(coIdx)
 		v.Coroutines[coIdx].Saved = v.saveCurrentFrame(v.Coroutines[coIdx].Saved, true)
-		v.AddReaction(p, Reaction{Kind: ReactionAwait, Coroutine: coIdx})
+		if r := v.reactionSlot(p); r != nil {
+			r.Kind, r.Coroutine = ReactionAwait, coIdx
+		}
 
 		// A base frame exits with its promise; a nested call hands it to the caller and continues.
 		if isBase {
