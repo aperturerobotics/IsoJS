@@ -437,3 +437,132 @@ compiler.rs 1819-1821 invariant the parse step refuses an oversized BigInt liter
 # declare_scope returns, which inserts each symbol it returns that is not
 # yet present (1853-1865), and no code removes an entry from syms.
 compiler.rs 1911 invariant init_scope sees only symbols declare_scope recorded
+# init_scope's other-depth skip (compiler.rs 1914) needs a symbol recorded
+# at one function depth and declared again at another. The depth changes
+# only where compile_function pushes and pops a function (3319, 3473) and
+# the program's state (3156); each scope oxc builds lies in one function,
+# oxc keeps a symbol in one scope's bindings (binder.rs 105-111, 225), and
+# the code compiled twice, a finally body (4410-4420, 3901), is compiled
+# twice in the function that holds it.
+compiler.rs 1914 invariant a scope's symbols are recorded at the depth that declares the scope
+# scan_const_decls' skips (compiler.rs 2062, 2065) need a const declared
+# directly in a compiled list (the program 3165, a function body 3433, a
+# block 3524) without a record, or with a record that is not const, is
+# switch scoped or is at another depth. declare_scope recorded every bound
+# symbol of the list's scope just before (1853-1865); a symbol is unbound
+# only in a with body or an erased TypeScript statement (2459-2512),
+# neither of which compiles as a list; a const records is_const (1888);
+# switch_scoped marks only switch scopes, whose case lists are not scanned;
+# and the depth argument is the one recorded for 1914.
+compiler.rs 2062,2065 invariant a scanned const is recorded as a const at the current depth
+# compute_hoist_call_pos' missing scope return (compiler.rs 2083) needs a
+# program, function body or block whose scope id is unset; oxc's semantic
+# pass sets every one before the compiler runs.
+compiler.rs 2083 invariant the semantic pass sets every scope id
+# The unnamed function arm (compiler.rs 2098) needs a function declaration
+# statement without a name. Only export default function () {} has one,
+# which is an ExportDefaultDeclaration, not a FunctionDeclaration statement,
+# and psychoscript refuses exports.
+compiler.rs 2098 invariant a function declaration statement has a name
+# The reference position arms (compiler.rs 2114, 2116) need a reference
+# that resolves to a function declared directly in the hoisting list's
+# scope and lies before or after that list's span. Every reference to a
+# block's or program's own declaration lies inside it; for a function
+# body, oxc resolves the parameter list's references before the body's
+# declarations are visited and resumes them in the parent scope
+# (oxc_semantic builder.rs 828-875), so a parameter default never resolves
+# to a body function (case syntax_param_default_body_function_01 throws a
+# ReferenceError).
+compiler.rs 2114,2116 invariant only references inside a list resolve to its function declarations
+# resolve_upval's no cell error (compiler.rs 2383-2389) needs a symbol of
+# the enclosing function stored in a local but read from a nested one.
+# compute_captured (1505-1557) marks every symbol with a resolved reference
+# in another function, counting each class field value as its own function
+# (in_other_field, find_field_values runs first at 298), and declare_symbol
+# gives each captured symbol a cell (1868-1872). A nested function reads an
+# outer symbol only through such a reference; arguments has its own store
+# (3386) and a class's inner name is a pseudo binding, always a cell (5997).
+compiler.rs 2383-2389 invariant a symbol read from a nested function has a cell
+# The fallback slot (compiler.rs 2540) sits in the arm whose guard has
+# just matched args_store as Some and the Cell arm above it, so the store
+# is a Local.
+compiler.rs 2540 invariant the arm runs only for a local arguments store
+# plain_local_init's other-depth return (compiler.rs 2670) needs a
+# declared name recorded at another function depth: the 1914 argument, as
+# a declaration compiles in the function holding its scope.
+compiler.rs 2670 invariant a declaration's symbol is recorded at the current depth
+# The early returns after import_call (compiler.rs 1962, 1975, 2002) take
+# its error, which comes only from the specifier closure (2025): every
+# caller passes a closure that pushes a string and returns Ok (1956-1959,
+# 1969-1972, 1996-1999).
+compiler.rs 1962,1975,2002 invariant an import's specifier closure never fails
+# A proto's code is built by Arc::from (compiler.rs 3198, 3481) and no
+# compiler path clones it before the shift at 3231, so Arc::get_mut always
+# gives the code and the copy path never runs.
+compiler.rs 3235-3237 invariant a proto's code is not yet shared when closures shift
+# closure_for_function_at is reached from 2168 and 2186, guarded by
+# body.is_none() (2156, 2183), and from closure_for_function (3244), whose
+# callers compile a FunctionExpression (4727, 4760): oxc parses a body for
+# every function expression and object method, and a class method without
+# one is an erased member (6759).
+compiler.rs 3254 invariant a compiled function has a body
+# ArrowFunctionBody inherits Expression (oxc_ast js.rs 1996-2001), so every
+# variant but FunctionBody converts and as_expression is always Some.
+compiler.rs 3293 invariant an arrow body is a block or an expression
+# stmt's fallback (compiler.rs 3614) takes a TypeScript statement no arm
+# compiles. Erased ones are skipped (is_erased_stmt 6716); an enum, a
+# runtime namespace, import = and export = are refused by
+# check_unsupported_ts (6558-6606) before compiling, and oxc refuses a
+# quoted module that is not declared (case ts_unsupported_statement_07).
+compiler.rs 3614 invariant check_unsupported_ts refuses every TypeScript statement stmt does not compile
+# yield_expr's drop is true only from 3718, which requires !y.delegate, so
+# the delegate branch's Pop (3737) never runs.
+compiler.rs 3737 invariant drop is set only for a yield that does not delegate
+# jump_out's target (compiler.rs 3918-3931) is hit only on a Loop, Switch
+# or Label control, so the match at 3951 never takes its fallback (3962).
+compiler.rs 3962 invariant a break or continue targets a loop, switch or label
+# A loop's continues are pushed only at 3958, each the Jump emitted at
+# 3950, so the check at 3985 never fails (3987).
+compiler.rs 3987 invariant every continue site is a Jump
+# ForStatementInit inherits Expression beside VariableDeclaration (oxc_ast),
+# so as_expression on the other arm is always Some (4030-4033).
+compiler.rs 4033 invariant a for init that is not a declaration is an expression
+# The fused loop records a site when the test and update positions differ
+# (4084); the test precedes the update in the source, so they always do.
+compiler.rs 4086 invariant a for loop's test and update start at different offsets
+# loop_head_expr's syms are a for-in or for-of scope's bindings
+# (4159-4164, 4199, 4266): only the head's let or const names, which
+# declare_symbol marks tdz (1874), and declare_scope marks switch_scoped only
+# for a switch's own scope (1856). A var head binds in the function scope.
+# Every forced symbol is still in syms when it is reset (4253).
+compiler.rs 4249,4255 invariant a loop head's bindings are tdz, not switch scoped, and present
+# labeled pushes a Label control per label (4301-4306) and stmt leaves the
+# control stack balanced, so each pop is a Label (4309-4313).
+compiler.rs 4313 invariant the control popped after a labeled statement is its Label
+# oxc's semantic pass gives every binding identifier of a compiled
+# declaration a symbol (binder.rs), so bind_pattern's None arm never runs.
+compiler.rs 4447 invariant a binding identifier has a symbol
+# AssignmentTarget inherits SimpleAssignmentTarget beside the two patterns,
+# which assign_target matches first, and AssignmentTargetMaybeDefault
+# inherits AssignmentTarget beside the default form (oxc_ast), so the
+# conversions at 4652 and 4674 always succeed.
+compiler.rs 4660,4676 invariant an assignment target converts
+# oxc sets optional on a member or call only inside a ChainExpression,
+# which pushes a chain before compiling its element (4890, 5254), so
+# opt_chain always finds one (4984).
+compiler.rs 4986 invariant an optional member compiles inside a chain
+# template compiles an untagged literal (4754), whose quasis oxc cooks: a
+# bad escape in one is a syntax error, so cooked is always Some (4998).
+compiler.rs 5000-5001 invariant an untagged template quasi is cooked
+# compound_op's callers return earlier for = and the logical operators
+# (5434, 5454, 5479-5495, 6439, 6449-6468), so every operator it sees has an
+# arm and the fallback (5775) never runs.
+compiler.rs 5775 invariant compound_op sees only arithmetic and bitwise operators
+# check_unsupported_ts never sees a quoted module that is not declared:
+# oxc refuses it while parsing (case ts_unsupported_statement_07), and the
+# visitor does not enter a declared namespace or module (6569, 6579).
+compiler.rs 6582-6585 invariant oxc refuses a quoted module that is not declared
+# Type assertions never reach compiling: check_unsupported_ts refuses each
+# outside an ambient context (6608-6615), and ambient declarations compile
+# nothing.
+compiler.rs 6773,6804-6805 invariant check_unsupported_ts refuses every compiled type assertion

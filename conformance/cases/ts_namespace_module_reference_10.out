@@ -1,0 +1,1 @@
+!! syntax 2:23 SyntaxError: Global module exports may only appear at top level. Code must be plain JavaScript written as a program body.\n    at <program>:2:23\n\n  1 | // lang: typescript\n> 2 | declare namespace N { export as namespace Q }\n    |                       ^

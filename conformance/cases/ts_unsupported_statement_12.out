@@ -1,0 +1,1 @@
+!! syntax 3:13 SyntaxError: Angle-bracket type assertions are not supported. Use 'as' instead.\n    at <program>:3:13

@@ -1,0 +1,1 @@
+!! syntax 2:1 SyntaxError: TypeScript enums are not supported. Use a plain object instead.\n    at <program>:2:1

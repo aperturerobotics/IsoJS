@@ -941,6 +941,13 @@ func (p *parser) parseExportStmt(top bool) Stmt {
 		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
 	}
 
+	// An exported import alias outside an ambient context is an import =
+	// declaration, which psychoscript refuses at its import keyword.
+	if p.typescript && p.inAmbient == 0 && p.cur.kind == tokImport && p.importEqualsNext() {
+		p.failUnsupported("SyntaxError: TypeScript 'import =' declarations are not supported.", p.cur.start)
+		return nil
+	}
+
 	// export type ... and a UMD global's export as namespace declare types
 	// only.
 	if p.typescript && (p.isContextual("type") || p.isContextual("as") && p.peekKind() == tokIdent) {
@@ -1384,6 +1391,7 @@ func (p *parser) parseTSNamespace(start uint32) Stmt {
 			p.next()
 			continue
 		}
+		p.checkNamespaceStmt()
 		if p.cur.kind == tokExport {
 			at := p.cur.start
 			p.next()
@@ -1411,12 +1419,126 @@ func (p *parser) parseTSNamespace(start uint32) Stmt {
 	return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
 }
 
+// checkNamespaceStmt ports oxc's check_namespace_body_statement for the
+// statement at the cursor in an internal namespace's body, which may not
+// import from or export from a module: an import declaration, an import
+// alias of a required module, a re-export and a UMD global export are
+// recoverable errors at the statement's start. It reads ahead and rewinds.
+func (p *parser) checkNamespaceStmt() {
+	// Read the statement's head.
+	at := p.cur.start
+	st := p.save()
+	msg := ""
+	export := p.cur.kind == tokExport
+	if export {
+		p.next()
+	}
+	switch {
+	case p.cur.kind == tokImport:
+		msg = p.namespaceImportError(export)
+	case export && p.cur.kind == tokStar:
+		msg = exportInNamespace
+	case export && p.cur.kind == tokLBrace:
+		for p.cur.kind != tokRBrace && p.cur.kind != tokEOF {
+			p.next()
+		}
+		p.next()
+		if p.isContextual("from") {
+			msg = exportInNamespace
+		}
+	case export && p.isContextual("as"):
+		msg = "Global module exports may only appear at top level."
+	}
+
+	// Rewind, then record the error.
+	p.restore(st)
+	if msg != "" {
+		p.recoverAt(parseErrorAt(msg, at))
+	}
+}
+
+// namespaceImportError reads the import at the cursor in a namespace body,
+// exported when export is set, and returns its error: none for an import
+// expression or an alias of a namespace, one for an alias of a required
+// module or an import declaration.
+func (p *parser) namespaceImportError(export bool) string {
+	// Pass an import expression.
+	p.next()
+	if !export && (p.cur.kind == tokLParen || p.cur.kind == tokDot) {
+		return ""
+	}
+
+	// An alias names a module when it requires one. oxc checks the body
+	// statement after parsing it, so a malformed reference's parse error
+	// comes first and the check records nothing.
+	if !p.importAliasNext() {
+		return importInNamespace
+	}
+	p.next()
+	p.next()
+	if !p.isContextual("require") {
+		return ""
+	}
+	if p.skipRequire(); p.err != nil {
+		return ""
+	}
+	return importInNamespace
+}
+
+// importAliasNext reports whether an import alias, optionally type-only,
+// and its equals sign start at the cursor, which it leaves on the alias.
+func (p *parser) importAliasNext() bool {
+	if p.isContextual("type") && p.peekKind() == tokIdent {
+		p.next()
+	}
+	return p.cur.kind == tokIdent && p.peekKind() == tokAssign
+}
+
+// skipRequire reads the external module reference require("m") at the
+// cursor, which oxc parses in full: its parenthesized string is expected.
+func (p *parser) skipRequire() {
+	// Read require and the parenthesized string.
+	p.next()
+	p.expect(tokLParen)
+	if p.err == nil && p.cur.kind != tokString {
+		p.fail("Unexpected token", p.cur.start)
+		return
+	}
+	p.next()
+	p.expect(tokRParen)
+}
+
+// skipAmbientImport passes an import in an ambient body. An alias of a
+// required module reads its reference, whose parse errors oxc reports.
+func (p *parser) skipAmbientImport() {
+	p.next()
+	if p.importAliasNext() {
+		p.next()
+		p.next()
+		if p.isContextual("require") {
+			p.skipRequire()
+		}
+	}
+	p.skipToStmtEnd()
+}
+
+// importEqualsNext reports whether an import = declaration's alias and
+// equals sign follow the import keyword at the cursor.
+func (p *parser) importEqualsNext() bool {
+	st := p.save()
+	defer p.restore(st)
+	p.next()
+	return p.importAliasNext()
+}
+
 // Parse errors for exports a namespace body may not hold: TypeScript allows
 // export = and export default only in a quoted module or the global scope.
 const (
 	exportAssignInNamespace  = "An export assignment cannot be used in a namespace."
 	defaultExportInNamespace = "A default export can only be used in an ECMAScript-style module."
 	exportAssignWithOthers   = "An export assignment cannot be used in a module with other exported elements."
+	exportInNamespace        = "Export declarations are not permitted in a namespace."
+	importInNamespace        = "Import declarations in a namespace cannot reference a module."
 )
 
 // parseAmbientBody parses the braced body of an ambient namespace (ns set)
@@ -1433,6 +1555,9 @@ func (p *parser) parseAmbientBody(ns bool) []Stmt {
 	assigned := false
 	for p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
 		at := p.cur.start
+		if ns {
+			p.checkNamespaceStmt()
+		}
 		if p.cur.kind == tokExport {
 			p.next()
 			switch {
@@ -1452,6 +1577,11 @@ func (p *parser) parseAmbientBody(ns bool) []Stmt {
 				exported = true
 				p.skipToStmtEnd()
 				continue
+			case p.cur.kind == tokLBrace || p.cur.kind == tokStar:
+				// A name list or re-export declares nothing.
+				exported = true
+				p.skipToStmtEnd()
+				continue
 			}
 			exported = true
 		}
@@ -1461,7 +1591,7 @@ func (p *parser) parseAmbientBody(ns bool) []Stmt {
 			p.cur.kind == tokClass || p.isContextual("let") || p.isContextual("abstract"):
 			decls = append(decls, p.parseStmt())
 		case p.cur.kind == tokImport:
-			p.skipToStmtEnd()
+			p.skipAmbientImport()
 		case p.isContextual("namespace") || p.isContextual("module"):
 			st := p.save()
 			p.next()

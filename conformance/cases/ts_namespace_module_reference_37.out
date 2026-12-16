@@ -1,0 +1,1 @@
+!! syntax 2:46 SyntaxError: Unexpected token '}'. Code must be plain JavaScript written as a program body.\n    at <program>:2:46\n\n  1 | // lang: typescript\n> 2 | declare namespace N { import x = require("y" }\n    |                                              ^

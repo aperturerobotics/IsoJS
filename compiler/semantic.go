@@ -51,9 +51,9 @@ type symbol struct {
 	// simpleCatch marks a catch parameter that is a plain name, which a var
 	// in the catch body may share.
 	simpleCatch bool
-	captured bool
-	mutated  bool
-	tdz      bool
+	captured    bool
+	mutated     bool
+	tdz         bool
 	// keepCheck keeps every read's TDZ check after the declaration compiles:
 	// a switch case can jump past a declaration in its scope.
 	keepCheck bool
