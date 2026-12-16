@@ -170,3 +170,23 @@ vm.rs 2343-2344,2346-2349,2352 host-snapshot slice_start for a resumed run waiti
 # inside the poll, so the meter is active when slice_over reads it.
 vm.rs 2275-2276 invariant slice_over's inactive meter arm, the poll keeps the stretch entered
 cpu.rs fn:enter_at invariant called only from that arm, vm.rs 2275
+
+# out_of_memory runs only when Vec::try_reserve fails. Every request it
+# guards is bounded: array lengths and slot counts stop at max_array_len
+# (10,000,000, the length setter and unsparse check it first), typed_length
+# (builtins/bytes.rs 1468) and Buffer's size (builtins/buffer.rs 450) cap
+# element counts at the same bound, and ArrayBuffer at 8 times it
+# (builtins/typed.rs 129). A refusal of an 80 MB request is a host
+# allocator failure no case can arrange deterministically.
+vm.rs fn:out_of_memory host-alloc reached only when the system allocator refuses a bounded request
+ops.rs 1138-1139 host-alloc try_reserve failure in the length setter
+ops.rs 1730-1731 host-alloc try_reserve failure in unsparse
+
+# A call site names a module source only when its function's source_tag is
+# not PROGRAM_SOURCE_TAG. The only other tag is set in load_module (vm.rs
+# 1212), which runs from a session (session.rs 228, 1230) or an extension's
+# boot modules (extension.rs 134); a restored snapshot (snapshot.rs 2698)
+# is the third producer. The runner uses none of them, so every call site
+# is the program's and call_site_code never takes its module arm.
+vm.rs fn:module_source_code_arc host-session reached only for a module call site, made by load_module or a snapshot restore
+bytecode.rs fn:expanded_len invariant callers are iter (bytecode.rs 846, itself never run), module_bytes.rs 882 (a debug assertion in module encoding, a host step) and a cfg(test) parity check at bytecode.rs 1097
