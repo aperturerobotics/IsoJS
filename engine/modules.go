@@ -47,15 +47,32 @@ type moduleLoader struct {
 }
 
 // installModules defines require, unless a global of that name exists, and
-// the compiler's import hook.
+// the compiler's import hook, both bound to a new loader.
 func installModules(v *vm.Vm) {
-	l := &moduleLoader{loaded: map[string]vm.Value{}, namespaces: map[string]vm.Value{}}
 	if _, ok := v.GlobalMap[v.Atoms.Intern("require")]; !ok {
-		req := v.NewNativeFunc("require", l.require)
+		req := v.NewNativeFunc("require", nil)
 		v.Heap.Get(req.Obj()).Native().Length = 1
 		v.Global("require", req)
 	}
-	v.Global(importGlobal, v.NewNativeFunc(importGlobal, l.importHook))
+	v.Global(importGlobal, v.NewNativeFunc(importGlobal, nil))
+	rebindModules(v)
+}
+
+// rebindModules gives v a loader of its own and points require and the
+// import hook at it. A VM cloned from the builtins template shares the
+// template's natives, so without this every clone would share one cache,
+// and one VM's require would hand another an id from its own heap.
+func rebindModules(v *vm.Vm) {
+	// Make the loader, then bind the natives installModules defined.
+	l := &moduleLoader{loaded: map[string]vm.Value{}, namespaces: map[string]vm.Value{}}
+	bind := func(name string, fn func(*vm.Vm, vm.Value, []vm.Value) vm.Res) {
+		nd := v.Heap.Get(v.GlobalMap[v.Atoms.Intern(name)].Obj()).Native()
+		nd.Fn = func(m *vm.Vm, this vm.Value, args []vm.Value, _ vm.Id) vm.Res { return fn(m, this, args) }
+	}
+	if req := v.GetGlobal("require"); req.Kind == vm.KindObj && v.Heap.Get(req.Obj()).Native() != nil && v.Heap.Get(req.Obj()).Native().Name == "require" {
+		bind("require", l.require)
+	}
+	bind(importGlobal, l.importHook)
 }
 
 // moduleName is a specifier without its "node:" prefix.

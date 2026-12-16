@@ -154,3 +154,26 @@ func TestCloneIsolation(t *testing.T) {
 		t.Fatalf("concurrent sessions changed the template: %s", d)
 	}
 }
+
+// TestCloneModulesOwnCache checks that each VM made from the builtins
+// template caches its own modules: an object one VM's require built must
+// never come back from another VM's require, where its id names some other
+// object.
+func TestCloneModulesOwnCache(t *testing.T) {
+	// Require url in a VM that allocated past the template first, then in
+	// a second VM, and check the second sees its own URL constructor.
+	a := NewBuiltinsVM(vm.Limits{}, io.Discard, nil)
+	for range 100 {
+		a.Alloc(vm.NewObj(vm.NoID, vm.ObjOrdinary))
+	}
+	b := NewBuiltinsVM(vm.Limits{}, io.Discard, nil)
+	for _, v := range []*vm.Vm{a, b} {
+		r := v.Call(v.GetGlobal("require"), vm.UndefValue(), []vm.Value{v.StrVal("url")})
+		if r.IsErr || r.Value.Kind != vm.KindObj || int(r.Value.Obj()) >= v.Heap.Len() {
+			t.Fatalf("require(url) = %+v with %d objects", r, v.Heap.Len())
+		}
+		if got := v.GetObj(r.Value.Obj(), v.Atoms.Intern("URL")); got != v.GetGlobal("URL") {
+			t.Fatalf("require(url).URL = %+v, want the global URL %+v", got, v.GetGlobal("URL"))
+		}
+	}
+}

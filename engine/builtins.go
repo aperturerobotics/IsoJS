@@ -81,6 +81,7 @@ func NewBuiltinsVM(limits vm.Limits, stdout, stderr io.Writer) *vm.Vm {
 	}
 	v := builtinsTemplate().Clone(vm.RunHost{}, limits)
 	console.Rebind(v, consoleSink(stdout, stderr))
+	rebindModules(v)
 	return v
 }
 
