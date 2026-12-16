@@ -93,6 +93,34 @@ func TestSessionTrailingStatement(t *testing.T) {
 	}
 }
 
+func TestConstantLeftArithmetic(t *testing.T) {
+	// A constant left of + or * over a numeric operator compiles to an
+	// immediate on the right; results and errors stay those of the source
+	// order, signed zeros and NaN included.
+	cases := []struct{ code, want string }{
+		{"let i = 30; 97 + i % 26", "101"},
+		{"let x = 3; 2 * -x", "-6"},
+		{"let x = 5; 1 + ~x", "-5"},
+		{"let x = 4; 2 + x ** 2", "18"},
+		{"let x = 0; Object.is(0 + -x * 1, 0)", "true"},
+		{"let x = 0; Object.is(1 * (-x * 1), -0)", "true"},
+		{"let x = NaN; 1 + (x - 1)", "NaN"},
+		{"let s = '4'; 1 + s * 2", "9"},
+		{"let b = 2n, r; try { 1 + b * 3n } catch (e) { r = e.constructor.name }; r", `"TypeError"`},
+		{"let b = 2n, r; try { 2 * (b - 1n) } catch (e) { r = e.constructor.name }; r", `"TypeError"`},
+	}
+	for _, tc := range cases {
+		sess := engine.NewSession(&bytes.Buffer{})
+		val, err := sess.Eval(tc.code)
+		if err != nil {
+			t.Fatalf("Eval(%q) failed: %v", tc.code, err)
+		}
+		if got := sess.Format(val); got != tc.want {
+			t.Fatalf("Eval(%q) = %s, want %s", tc.code, got, tc.want)
+		}
+	}
+}
+
 func TestCoreRuntimeDefaultEngine(t *testing.T) {
 	rt := core.NewRuntime()
 	compiled, diag := rt.Compile("21 * 2")

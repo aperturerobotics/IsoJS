@@ -3591,6 +3591,20 @@ func (c *bytecodeCompiler) compileBinary(b *BinaryExpr) *CompileError {
 		}
 	}
 
+	// An integer constant added to or multiplied by a numeric result commutes:
+	// the result is a Number or BigInt primitive, so neither side converts
+	// with side effects, and Number addition and multiplication commute while
+	// a BigInt throws the same error on either side. Emitting the constant
+	// last lets the peephole fuse it into AddI or MulI.
+	if k, ok := c.i32Const(b.Left); ok && (b.Op == "+" || b.Op == "*") && numericExpr(b.Right) {
+		if err := c.compileExpr(b.Right); err != nil {
+			return err
+		}
+		c.emit(Op{Code: OpInt, I: k})
+		c.emit(Op{Code: opCode})
+		return nil
+	}
+
 	// Emit operands and corresponding binary opcode.
 	if err := c.compileExpr(b.Left); err != nil {
 		return err
@@ -3600,6 +3614,24 @@ func (c *bytecodeCompiler) compileBinary(b *BinaryExpr) *CompileError {
 	}
 	c.emit(Op{Code: opCode})
 	return nil
+}
+
+// numericExpr reports whether e always yields a Number or BigInt: every
+// arithmetic and bitwise operator but + applies ToNumeric to its result, as
+// do unary minus and bitwise not. Parentheses change nothing.
+func numericExpr(e Expr) bool {
+	switch e := e.(type) {
+	case *ParenExpr:
+		return numericExpr(e.Expr)
+	case *BinaryExpr:
+		switch e.Op {
+		case "-", "*", "/", "%", "**", "&", "|", "^", "<<", ">>", ">>>":
+			return true
+		}
+	case *UnaryExpr:
+		return e.Op == "-" || e.Op == "~"
+	}
+	return false
 }
 
 func binaryOpCode(op string) OpCode {

@@ -298,6 +298,38 @@ func TestPeepholeFusions(t *testing.T) {
 	}
 }
 
+func TestConstantLeftOperandFusesWithNumericRight(t *testing.T) {
+	// An integer constant left of + or * over a numeric operator commutes into
+	// AddI or MulI; one over an operand that may be a string keeps its order.
+	src := `
+		function f(i, s) {
+			return (97 + i % 26) + (3 * (i - 1)) + (1 + s);
+		}
+	`
+	atoms := NewStrings()
+	prog, err := Compile(src, false, atoms)
+	if err != nil {
+		t.Fatalf("Compile failed: %v", err)
+	}
+	f := findProto(t, prog, atoms, "f")
+	for _, want := range []OpCode{OpAddI, OpMulI} {
+		if !hasOp(f, want) {
+			t.Fatalf("expected %v in f: %+v", want, f.Code)
+		}
+	}
+
+	// Only 1 + s still pushes its constant first.
+	ints := 0
+	for _, op := range f.Code {
+		if op.Code == OpInt {
+			ints++
+		}
+	}
+	if ints != 1 {
+		t.Fatalf("got %d OpInt, want 1 for 1 + s: %+v", ints, f.Code)
+	}
+}
+
 func TestClosuresAndNestedCaptures(t *testing.T) {
 	// Verify cell creation in outer, CaptureCell in middle, and CaptureUpval in inner.
 	src := `
