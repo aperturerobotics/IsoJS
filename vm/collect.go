@@ -6,10 +6,13 @@ package vm
 // no native is between the host and the interpreter, so every reference the
 // program can still use is in a root and none sits only in a Go local.
 //
-// This is stage one of the collector the never frees issue plans: a
-// collection ruins what the mark did not reach instead of freeing it, so a
-// missed root shows as a wrong result, a panic or a later mark reaching a
-// ruined slot, never as a reused slot. Only tests request collections.
+// A collection then sweeps: every object and string slot the mark missed is
+// cleared and put on its arena's free list, which the allocators take from
+// before they grow. The sweep is eager, one pass over both arenas per
+// collection; the allocation trigger keeps that pass proportional to the
+// allocation since the last one. In ruin mode, for tests, a collection
+// instead overwrites what it missed so a missed root shows as a wrong
+// result or a failed mark rather than as one object turning into another.
 type gcState struct {
 	// host is set while HostSafe runs.
 	host bool
@@ -20,24 +23,34 @@ type gcState struct {
 	// runs it.
 	wanted bool
 	// stress requests a new collection as each one ends, so every safe
-	// point collects.
+	// point that allocated since the last collection collects.
 	stress bool
+	// ruin makes a collection ruin what it missed instead of freeing it.
+	ruin bool
 	// runs counts the collections that completed.
 	runs int
-	// objs and strs are the arena lengths at the last collection; under
-	// stress a safe point that allocated nothing since then skips its
-	// collection, which could find only what mutation dropped.
-	objs, strs int
 	// err is the first failed mark: a payload with no tracer, or a root
-	// that reached a ruined slot. A failed mark ruins nothing, and no
+	// that reached a ruined slot. A failed mark frees nothing, and no
 	// collection runs after it.
 	err error
+	// objs and strs are the arena allocation clocks at the last
+	// collection; under stress a safe point that allocated nothing since
+	// then skips its collection, which could find only what mutation
+	// dropped.
+	objs, strs uint64
+	// nextObjs and nextStrs are the allocation clocks at which collectDue
+	// requests the next collection; zero until the first check sets them.
+	nextObjs, nextStrs uint64
 }
 
 // gcRecheck is the step budget while a collection is wanted: a back-edge
 // at the safe depth reaches the safe point within this many steps, and a
 // stretch at a deeper depth pays one budget check per this many steps.
 const gcRecheck = 64
+
+// gcMinGap is the fewest allocations of one arena between collections, so
+// a small heap does not collect at every budget check.
+const gcMinGap = 1 << 16
 
 // freedSlot is the payload of an object slot a collection ruined.
 type freedSlot struct{}
@@ -70,10 +83,11 @@ func (v *Vm) enterSafe(inner int) int {
 	return prev
 }
 
-// StressCollect makes every safe point from now on run a collection, for
-// tests that prove the roots complete.
-func (v *Vm) StressCollect() {
-	v.gc.stress = true
+// StressCollect makes every safe point from now on that allocated since
+// the last collection run one, for tests that prove the roots complete.
+// With ruin set, a collection ruins what it missed instead of freeing it.
+func (v *Vm) StressCollect(ruin bool) {
+	v.gc.stress, v.gc.ruin = true, ruin
 	v.requestCollect()
 }
 
@@ -81,6 +95,20 @@ func (v *Vm) StressCollect() {
 // failed mark, if any.
 func (v *Vm) CollectStats() (runs int, err error) {
 	return v.gc.runs, v.gc.err
+}
+
+// collectDue requests a collection once either arena has allocated its gap
+// since the last one. budgetOut calls it when Limits.Collect is set, so
+// an allocation pays only its clock increment.
+func (v *Vm) collectDue() {
+	// Start both clocks' gaps at the first check, then compare.
+	if v.gc.nextObjs == 0 {
+		v.gc.nextObjs = v.Heap.allocs + gcMinGap
+		v.gc.nextStrs = v.Atoms.allocs + gcMinGap
+	}
+	if !v.gc.wanted && (v.Heap.allocs >= v.gc.nextObjs || v.Atoms.allocs >= v.gc.nextStrs) {
+		v.requestCollect()
+	}
 }
 
 // requestCollect asks the next safe point to collect. It lowers the step
@@ -104,16 +132,17 @@ func (v *Vm) safePoint() {
 	if v.nativeDepth+1 != v.gc.safe {
 		return
 	}
-	if v.gc.stress && v.Heap.Len() == v.gc.objs && v.Atoms.bufs.Len() == v.gc.strs {
+	if v.gc.stress && v.Heap.allocs == v.gc.objs && v.Atoms.allocs == v.gc.strs {
 		return
 	}
 	v.collect()
 }
 
-// collect marks from the roots and ruins every slot the mark missed. It
-// reads each live slot once and writes each dead slot once.
+// collect marks from the roots, then frees or ruins every slot the mark
+// missed and sets the next trigger. It reads each live slot once and
+// writes each dead slot once.
 func (v *Vm) collect() {
-	// Take the request, then mark; a failed mark ruins nothing and stops
+	// Take the request, then mark; a failed mark frees nothing and stops
 	// the collector.
 	v.gc.wanted = v.gc.stress
 	live, err := v.markLive()
@@ -123,8 +152,62 @@ func (v *Vm) collect() {
 		return
 	}
 	v.gc.runs++
-	v.ruin(&live)
-	v.gc.objs, v.gc.strs = v.Heap.Len(), v.Atoms.bufs.Len()
+	v.gc.objs, v.gc.strs = v.Heap.allocs, v.Atoms.allocs
+	if v.gc.ruin {
+		v.ruin(&live)
+		return
+	}
+
+	// Free what the mark missed, then allow each arena as many allocations
+	// as it keeps live, capped at half its headroom below its limit.
+	objs, strs := v.sweep(&live)
+	v.gc.nextObjs = v.Heap.allocs + collectGap(objs, MaxObjects)
+	v.gc.nextStrs = v.Atoms.allocs + collectGap(strs, MaxStrings)
+}
+
+// collectGap is how many allocations an arena with live slots in use may
+// make before the next collection: at least gcMinGap and at least live,
+// so a mark's cost is at most one slot visit per allocation, but at most
+// half of what is left below limit, so a heap of garbage collects before
+// it reaches the limit.
+func collectGap(live, limit int) uint64 {
+	return uint64(max(min(max(live, gcMinGap), (limit-live)/2), 1))
+}
+
+// sweep clears every object and string slot live does not hold, rebuilds
+// both free lists from them, drops the string caches keyed by a cleared
+// slot, and returns how many slots of each arena stay in use. A slot that
+// was already free is unreached too, so it is cleared again and relisted,
+// which keeps the lists free of duplicates without a mark of their own.
+func (v *Vm) sweep(live *liveSet) (objs, strs int) {
+	// Objects, highest id first so the lowest is popped first. A cleared
+	// object keeps NoID as its prototype, so a walk of the arena that
+	// meets it ends there.
+	h := &v.Heap
+	h.free = h.free[:0]
+	for i := h.Len() - 1; i >= 0; i-- {
+		if live.hasObj(Id(i)) {
+			objs++
+			continue
+		}
+		*h.objs.At(i) = Obj{Proto: NoID}
+		h.free = append(h.free, Id(i))
+	}
+
+	// Strings the same way; a cleared entry is the empty flat string.
+	st := &v.Atoms
+	st.free = st.free[:0]
+	for i := st.bufs.Len() - 1; i >= 0; i-- {
+		if live.hasStr(StrID(i)) {
+			strs++
+			continue
+		}
+		*st.bufs.At(i) = StrEntry{}
+		st.free = append(st.free, StrID(i))
+	}
+	st.Freed = len(st.free)
+	v.dropStringCaches(live)
+	return objs, strs
 }
 
 // ruin overwrites every object and string slot live does not hold, and
@@ -146,6 +229,13 @@ func (v *Vm) ruin(live *liveSet) {
 			*st.bufs.At(i) = StrEntry{Text: freedText, ByteLen: len(freedText)}
 		}
 	}
+	v.dropStringCaches(live)
+}
+
+// dropStringCaches forgets the extensible buffer and the decoded units
+// when the string they belong to was not reached.
+func (v *Vm) dropStringCaches(live *liveSet) {
+	st := &v.Atoms
 	if st.hasExt && !live.hasStr(st.extID) {
 		st.ext, st.hasExt = nil, false
 	}

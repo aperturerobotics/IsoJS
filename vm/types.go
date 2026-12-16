@@ -80,6 +80,9 @@ type Limits struct {
 	Clock Clock
 	// Seed is a seed value carried with the limits. The VM itself seeds its random source from the clock.
 	Seed uint64
+	// Collect lets the VM reclaim unreachable objects and strings at safe
+	// points (see collect.go). It takes effect only inside HostSafe.
+	Collect bool
 }
 
 // Default limit values for DefaultLimits.

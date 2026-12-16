@@ -123,14 +123,15 @@ func TestMarkRealm(t *testing.T) {
 	}
 }
 
-// TestCollectRuinsOnlyUnreached checks one collection end to end: an object
-// a global names survives, and one nothing names is ruined.
+// TestCollectRuinsOnlyUnreached checks one ruin mode collection end to
+// end: an object a global names survives, and one nothing names is ruined.
 func TestCollectRuinsOnlyUnreached(t *testing.T) {
 	// Keep one object in a global, drop another, and collect.
 	v := New(RunHost{}, Limits{}, NewStrings())
 	kept := v.Alloc(NewObj(NoID, ObjPlain))
 	dropped := v.Alloc(NewObj(NoID, ObjPlain))
 	v.Globals = append(v.Globals, ObjValue(kept))
+	v.gc.ruin = true
 	v.collect()
 	if _, err := v.CollectStats(); err != nil {
 		t.Fatal(err)
@@ -140,5 +141,64 @@ func TestCollectRuinsOnlyUnreached(t *testing.T) {
 	}
 	if _, ok := v.Heap.Get(dropped).Payload.(*freedSlot); !ok {
 		t.Error("the object nothing names survived")
+	}
+}
+
+// TestCollectFreesAndReuses checks that a collection frees exactly the
+// unreached object and string slots, that the allocators reuse them lowest
+// first, and that the live counts the limits read drop by what was freed.
+func TestCollectFreesAndReuses(t *testing.T) {
+	// Keep one object and one string in globals, drop two of each.
+	v := New(RunHost{}, Limits{}, NewStrings())
+	kept := v.Alloc(NewObj(NoID, ObjPlain))
+	gone1 := v.Alloc(NewObj(NoID, ObjPlain))
+	gone2 := v.Alloc(NewObj(NoID, ObjPlain))
+	keptStr := v.Atoms.Alloc("kept")
+	goneStr := v.Atoms.Alloc("gone")
+	v.Atoms.Alloc("gone too")
+	v.Globals = append(v.Globals, ObjValue(kept), StrValue(keptStr))
+	objs, strs := v.Heap.Live(), v.Atoms.Len()-v.Atoms.Freed
+
+	// Collect, then check the counts and that the kept slots are intact.
+	v.collect()
+	if _, err := v.CollectStats(); err != nil {
+		t.Fatal(err)
+	}
+	if got := v.Heap.Live(); got != objs-2 {
+		t.Errorf("live objects after collect = %d, want %d", got, objs-2)
+	}
+	if got := v.Atoms.Len() - v.Atoms.Freed; got != strs-2 {
+		t.Errorf("live strings after collect = %d, want %d", got, strs-2)
+	}
+	if got := v.Atoms.Get(keptStr); got != "kept" {
+		t.Errorf("kept string reads %q", got)
+	}
+
+	// The next allocations take the freed slots, lowest first, clean.
+	if id := v.Alloc(NewObj(v.Realm.ObjectProto, ObjArray)); id != gone1 {
+		t.Errorf("first reused object = %d, want %d", id, gone1)
+	} else if o := v.Heap.Get(id); o.Kind != ObjArray || o.Proto != v.Realm.ObjectProto || len(o.Props.List) != 0 || o.Payload != nil {
+		t.Errorf("reused object = %+v, want a clean array", o)
+	}
+	if id := v.Alloc(NewObj(NoID, ObjPlain)); id != gone2 {
+		t.Errorf("second reused object = %d, want %d", id, gone2)
+	}
+	if id := v.Atoms.Alloc("new"); id != goneStr || v.Atoms.Get(id) != "new" {
+		t.Errorf("reused string = %d %q, want %d \"new\"", id, v.Atoms.Get(id), goneStr)
+	}
+}
+
+// TestCollectGap checks the trigger's spacing: at least gcMinGap, at least
+// the live count, and at most half the headroom below the limit.
+func TestCollectGap(t *testing.T) {
+	for _, c := range []struct{ live, limit, want int }{
+		{10, MaxObjects, gcMinGap},
+		{300_000, MaxObjects, 300_000},
+		{1_500_000, 2_000_000, 250_000},
+		{2_000_000, 2_000_000, 1},
+	} {
+		if got := collectGap(c.live, c.limit); got != uint64(c.want) {
+			t.Errorf("collectGap(%d, %d) = %d, want %d", c.live, c.limit, got, c.want)
+		}
 	}
 }

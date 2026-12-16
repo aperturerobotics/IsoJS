@@ -550,13 +550,13 @@ func (v *Vm) stringsFull() {
 }
 
 // objectLimit records the live object limit's fatal error, keeping any
-// earlier one; the run ends at its next fuel check. The heap reuses no
-// slots, so every slot counts as live.
+// earlier one; the run ends at its next fuel check. Slots the collector
+// freed and nothing reused yet do not count.
 func (v *Vm) objectLimit() {
 	if v.Fatal == nil {
 		v.Fatal = &FatalError{
 			Kind:    DiagnosticObjectLimitExceeded,
-			Message: fmt.Sprintf("Execution reached its live object limit of %d (%d live objects).", MaxObjects, v.Heap.Len()),
+			Message: fmt.Sprintf("Execution reached its live object limit of %d (%d live objects).", MaxObjects, v.Heap.Live()),
 		}
 		v.stopSoon()
 	}
@@ -607,7 +607,7 @@ func (v *Vm) NewObject() Id {
 // objectBytes, so a run that keeps small objects reaches its heap limit
 // where psychoscript's does, before the live object limit.
 func (v *Vm) newObject(proto Id, kind ObjKind) (Id, *Obj) {
-	if v.Heap.Len() >= MaxObjects {
+	if v.Heap.Live() >= MaxObjects {
 		v.objectLimit()
 	}
 	v.chargeHeap(objectBytes)
@@ -948,6 +948,9 @@ func (v *Vm) budgetOut(check bool) Res {
 	}
 	if v.HeapMeter != nil {
 		v.heapPoint(uint64(max(spent, 0)))
+	}
+	if v.Limits.Collect {
+		v.collectDue()
 	}
 
 	// When fuel ran out, restart it, run the checkpoint, and check the clock, then

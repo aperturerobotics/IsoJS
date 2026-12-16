@@ -148,8 +148,8 @@ type Strings struct {
 	AtomStrs []StrID
 	// Interned maps interned text to its atom, leaving out the symbol atoms.
 	Interned map[string]Atom
-	// Freed is the number of buffers counted as released, which AtLimit subtracts
-	// from the buffer count.
+	// Freed is the number of buffers the last sweep released and push has
+	// not reused, which AtLimit subtracts from the buffer count.
 	Freed int
 	// textBlock is the byte block short concatenations carve their text
 	// from; see shortText.
@@ -170,6 +170,12 @@ type Strings struct {
 	ext    []byte
 	extID  StrID
 	hasExt bool
+	// free holds the string slots the last sweep found unreached, cleared,
+	// lowest id last; Freed is its length.
+	free []StrID
+	// allocs counts the buffers push has handed out, the collector's
+	// allocation clock for strings.
+	allocs uint64
 }
 
 const (
@@ -303,7 +309,17 @@ func (st *Strings) push(e StrEntry) StrID {
 	// when e has text. Copying the whole entry in would send it through the
 	// runtime's bulk write barrier while the collector marks; this way a
 	// rope stores no pointer and a leaf stores one.
-	i, slot := st.bufs.PushZero()
+	st.allocs++
+	var i int
+	var slot *StrEntry
+	if n := len(st.free); n > 0 {
+		// A swept slot is zero, like a pushed one.
+		i, slot = int(st.free[n-1]), st.bufs.At(int(st.free[n-1]))
+		st.free = st.free[:n-1]
+		st.Freed--
+	} else {
+		i, slot = st.bufs.PushZero()
+	}
 	if e.Text != "" {
 		slot.Text = e.Text
 	}

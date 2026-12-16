@@ -19,9 +19,12 @@ import (
 // does not time a case out.
 const runTimeoutMS = 5000
 
-// gcStress, set by ISOJS_GC_STRESS, runs a collection at every safe point
-// of each run, so a root the collector misses shows as a failed case.
-var gcStress = os.Getenv("ISOJS_GC_STRESS") != ""
+// gcMode, from ISOJS_GC, turns on the VM collector for every run: "on"
+// collects as Limits.Collect paces it, "free" collects at every safe point
+// that allocated since the last, and "ruin" does the same but ruins what a
+// collection misses instead of freeing it, so a root the collector misses
+// shows as a failed case rather than as one object turning into another.
+var gcMode = os.Getenv("ISOJS_GC")
 
 // RunIsoJS compiles and runs source as a program body on a fresh IsoJS VM and
 // gives its output in the conformance format.
@@ -37,6 +40,7 @@ func runIsoJS(source string, launch engine.Launcher) string {
 	timeout := uint64(runTimeoutMS)
 	limits := vm.Limits{TimeoutMS: &timeout, Clock: vm.ClockThreadCPU}
 	applyFixtureLimits(source, &limits)
+	limits.Collect = gcMode != ""
 	v := engine.NewBuiltinsVM(limits, &logs, nil)
 	if c := parseFixtureClock(source); c != nil {
 		v.DateClock = c
@@ -76,8 +80,8 @@ func runIsoJS(source string, launch engine.Launcher) string {
 	entry := vm.NewObj(v.Realm.FunctionProto, vm.ObjClosure)
 	entry.SetClosure(&vm.ClosureData{Proto: proto, Home: vm.NoID})
 	var res, drove vm.Res
-	if gcStress {
-		v.StressCollect()
+	if gcMode == "free" || gcMode == "ruin" {
+		v.StressCollect(gcMode == "ruin")
 	}
 	v.Pinned(func() {
 		v.HostSafe(func() {

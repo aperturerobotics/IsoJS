@@ -23,6 +23,13 @@ type Heap struct {
 	// accs holds the accessor halves properties refer to by index. It only
 	// grows and its entries are never written, so a clone shares them.
 	accs []accessor
+	// free holds the slots the last collection's sweep found unreached,
+	// cleared, lowest id last so New reuses low slots first. Only a sweep
+	// adds to it, and each sweep rebuilds it whole.
+	free []Id
+	// allocs counts the objects New has handed out, the collector's
+	// allocation clock.
+	allocs uint64
 }
 
 // slab is a block that short lists are carved from in order, and the
@@ -58,10 +65,24 @@ const propSlabLen = 256
 // New appends an object of kind inheriting from proto and returns its Id and
 // a pointer to it, filled in place.
 func (h *Heap) New(proto Id, kind ObjKind) (Id, *Obj) {
+	// Reuse a swept slot, which the sweep left zero but for its prototype,
+	// or append a zero one.
+	h.allocs++
+	if n := len(h.free); n > 0 {
+		id := h.free[n-1]
+		h.free = h.free[:n-1]
+		obj := h.objs.At(int(id))
+		obj.Proto, obj.Kind = proto, kind
+		return id, obj
+	}
 	i, obj := h.objs.PushZero()
 	obj.Proto, obj.Kind = proto, kind
 	return Id(i), obj
 }
+
+// Live returns how many object slots are in use: every slot but the free
+// ones.
+func (h *Heap) Live() int { return h.objs.Len() - len(h.free) }
 
 // literalProps returns an empty property list with room for n properties,
 // carved from a shared block so an object literal costs no allocation of
@@ -217,6 +238,7 @@ func (h *Heap) Get(id Id) *Obj { return h.objs.At(int(id)) }
 // Reset replaces the heap's objects with objs, keeping Shape.
 func (h *Heap) Reset(objs []Obj) {
 	h.objs.Reset()
+	h.free = nil
 	h.propSlab, h.itemSlab = slab[Prop]{}, slab[Value]{}
 	for i := range objs {
 		h.objs.Push(objs[i])
