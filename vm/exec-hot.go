@@ -1,5 +1,7 @@
 package vm
 
+import "unsafe"
+
 // runHot runs frame f's numeric, local and loop instructions from f.PC with
 // the program counter, operand stack length and step budget in locals. Go
 // keeps them in registers here, where the large runFrames switch stores the
@@ -23,13 +25,13 @@ hot:
 			if sp == len(stk) {
 				break hot
 			}
-			stk[sp] = stk[base+int(op.A)]
+			copyWords(&stk[sp], &stk[base+int(op.A)])
 			sp++
 		case OpSetLocalPop:
 			sp--
-			stk[base+int(op.A)] = stk[sp]
+			copyWords(&stk[base+int(op.A)], &stk[sp])
 		case OpSetLocal:
-			stk[base+int(op.A)] = stk[sp-1]
+			copyWords(&stk[base+int(op.A)], &stk[sp-1])
 		case OpInt:
 			if sp == len(stk) {
 				break hot
@@ -82,7 +84,9 @@ hot:
 			if s.Kind != KindNum {
 				break hot
 			}
-			arithSet(s, op.Arith, s.Num, float64(op.Imm))
+			if !arithHot(s, op.Arith, s.Num, float64(op.Imm)) {
+				arithSet(s, op.Arith, s.Num, float64(op.Imm))
+			}
 		case OpRemI:
 			s := &stk[sp-1]
 			if s.Kind != KindNum {
@@ -99,13 +103,17 @@ hot:
 			if a.Kind != KindNum || b.Kind != KindNum {
 				break hot
 			}
-			arithSet(b, op.Arith, a.Num, b.Num)
+			if !arithHot(b, op.Arith, a.Num, b.Num) {
+				arithSet(b, op.Arith, a.Num, b.Num)
+			}
 		case OpArithLocalR:
 			a, b := &stk[sp-1], &stk[base+int(op.A)]
 			if a.Kind != KindNum || b.Kind != KindNum {
 				break hot
 			}
-			arithSet(a, op.Arith, a.Num, b.Num)
+			if !arithHot(a, op.Arith, a.Num, b.Num) {
+				arithSet(a, op.Arith, a.Num, b.Num)
+			}
 		case OpAddLocalI:
 			s := &stk[base+int(op.A)]
 			if s.Kind != KindNum {
@@ -174,4 +182,32 @@ func hotOp(c OpCode) bool {
 		return true
 	}
 	return false
+}
+
+// copyWords copies src to dst as two 8 byte words. A 16 byte copy cannot
+// forward from the narrow Kind or Num store that last wrote src, and stalls
+// until that store retires; each word forwards from its own store. Value
+// holds no pointers, so the copy needs no write barrier.
+func copyWords(dst, src *Value) {
+	d, s := (*[2]uint64)(unsafe.Pointer(dst)), (*[2]uint64)(unsafe.Pointer(src))
+	d[0] = s[0]
+	d[1] = s[1]
+}
+
+// arithHot evaluates addition, subtraction and multiplication into dst and
+// reports whether op was one of them; the caller sends any other operator to
+// arithSet. Inline, the common operators skip that call and the register
+// spills around it.
+func arithHot(dst *Value, op ArithOp, x, y float64) bool {
+	switch op {
+	case ArithAdd:
+		dst.Num = x + y
+	case ArithSub:
+		dst.Num = x - y
+	case ArithMul:
+		dst.Num = x * y
+	default:
+		return false
+	}
+	return true
 }
