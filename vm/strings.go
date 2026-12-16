@@ -159,6 +159,17 @@ type Strings struct {
 	// decodes it once. The units are never written after decoding.
 	lastUnits   []uint16
 	lastUnitsID StrID
+	// ext is the buffer of the one extensible string, extID, whose text is
+	// all of ext when hasExt is set: the last rope flattened, or the last
+	// string extended. ConcatPair appends to it in place, writing only past
+	// the text's length, which no other string's text covers, so every
+	// string made from the buffer keeps its bytes. A += loop that reads its
+	// string as it grows then copies each byte a constant number of times
+	// and keeps one buffer, where flattening a new rope each round copied
+	// and kept the whole text every time.
+	ext    []byte
+	extID  StrID
+	hasExt bool
 }
 
 const (
@@ -396,6 +407,9 @@ func (st *Strings) ConcatPair(a, b StrID) StrID {
 	if !ea.IsRope && !eb.IsRope && total <= 32 {
 		return st.allocPaired(pairMarks(ea.Text + eb.Text))
 	}
+	if st.hasExt && a == st.extID && !eb.IsRope && !HasMark(eb.Text) {
+		return st.extend(ea, eb)
+	}
 	e := StrEntry{Left: a, Right: b, ByteLen: total, IsRope: true}
 
 	// Carry the operands' form to the rope, so reading its length does not
@@ -409,6 +423,24 @@ func (st *Strings) ConcatPair(a, b StrID) StrID {
 		}
 	}
 	return st.push(e)
+}
+
+// extend returns a new string of extensible string ea followed by flat eb,
+// whose text has no surrogate mark to pair across the join, appending eb's
+// text to the extensible buffer and making the result the extensible
+// string. Its form is carried from the operands' as ConcatPair carries a
+// rope's.
+func (st *Strings) extend(ea, eb *StrEntry) StrID {
+	// Append in place, or into a grown copy that the old strings no longer
+	// share.
+	st.ext = append(st.ext, eb.Text...)
+	text := unsafe.String(unsafe.SliceData(st.ext), len(st.ext))
+	e := StrEntry{Text: text, ByteLen: len(text)}
+	ua, _ := measured(ea)
+	ub, _ := measured(eb)
+	e.units, e.ascii = ua+ub+1, ea.ascii && eb.ascii
+	st.extID = st.push(e)
+	return st.extID
 }
 
 // measured returns e's UTF-16 length, measuring a flat entry's text on
@@ -437,15 +469,21 @@ func (st *Strings) Get(id StrID) string {
 
 	// Place every leaf at its offset, or, when the lengths do not add up,
 	// walk the leaves left to right.
-	text, ok := st.placeLeaves(id, e.ByteLen)
+	buf, ok := st.placeLeaves(id, e.ByteLen)
+	text := unsafe.String(unsafe.SliceData(buf), len(buf))
 	if !ok {
 		text = st.walkLeaves(id, e.ByteLen)
 	}
 
 	// Cache the flattened text with paired marks joined and drop the rope.
+	// Placed text that pairing left alone is still the buffer's, which
+	// becomes the extensible one.
 	flat := pairMarks(text)
 	e.Text = flat
 	e.IsRope = false
+	if ok && len(flat) == len(buf) {
+		st.ext, st.extID, st.hasExt = buf, id, true
+	}
 	return flat
 }
 
@@ -466,7 +504,7 @@ func entryLen(e *StrEntry) int {
 // false when the leaves do not fill exactly size bytes, as when a flattened
 // operand's paired surrogate marks shortened it after its parent recorded
 // its length.
-func (st *Strings) placeLeaves(id StrID, size int) (string, bool) {
+func (st *Strings) placeLeaves(id StrID, size int) ([]byte, bool) {
 	// Write each flat piece at its offset, checking it fits.
 	buf := make([]byte, size)
 	written := 0
@@ -489,7 +527,7 @@ func (st *Strings) placeLeaves(id StrID, size int) (string, bool) {
 		e := st.bufs.At(int(cur.id))
 		if !e.IsRope {
 			if !put(e.Text, cur.off) {
-				return "", false
+				return nil, false
 			}
 			if len(stack) == 0 {
 				break
@@ -503,12 +541,12 @@ func (st *Strings) placeLeaves(id StrID, size int) (string, bool) {
 		switch {
 		case !l.IsRope:
 			if !put(l.Text, cur.off) {
-				return "", false
+				return nil, false
 			}
 			cur = span{e.Right, rightOff}
 		case !r.IsRope:
 			if !put(r.Text, rightOff) {
-				return "", false
+				return nil, false
 			}
 			cur = span{e.Left, cur.off}
 		default:
@@ -517,9 +555,9 @@ func (st *Strings) placeLeaves(id StrID, size int) (string, bool) {
 		}
 	}
 	if written != size {
-		return "", false
+		return nil, false
 	}
-	return unsafe.String(unsafe.SliceData(buf), size), true
+	return buf, true
 }
 
 // walkLeaves concatenates the leaves of rope id left to right with an

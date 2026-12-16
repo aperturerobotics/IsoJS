@@ -136,7 +136,9 @@ func carve[T any](block *[]T, src []T) []T {
 }
 
 // clone copies the string table for Vm.Clone: entries and the atom list are
-// copied, text is shared since it is never written.
+// copied, text is shared since it is never written. The clone starts with
+// no extensible string, so only the source appends to the buffer, past every
+// text the two share.
 func (s *Strings) clone() Strings {
 	// Copy the entry chunks, the atom list and the intern map.
 	return Strings{
