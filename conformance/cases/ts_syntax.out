@@ -1,0 +1,1 @@
+!! syntax 2:8 SyntaxError: Unexpected token '='. Code must be plain JavaScript written as a program body.\n    at <program>:2:8\n\n  1 | // lang: typescript\n> 2 | let x: = 1;\n    |        ^

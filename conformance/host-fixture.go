@@ -22,11 +22,18 @@ import (
 // hostFixtureEnabled reports whether a case asks for the fixture on one of
 // its leading comment lines.
 func hostFixtureEnabled(source string) bool {
+	return leadingDirective(source, "// host: fixture")
+}
+
+// leadingDirective reports whether one of the case's leading comment lines
+// is directive. "// lang: typescript" compiles the case in erasable
+// TypeScript mode, as the reference runner's typescript does.
+func leadingDirective(source, directive string) bool {
 	for _, line := range strings.Split(source, "\n") {
 		if !strings.HasPrefix(line, "//") {
 			return false
 		}
-		if strings.TrimRight(line, " \t\r") == "// host: fixture" {
+		if strings.TrimRight(line, " \t\r") == directive {
 			return true
 		}
 	}

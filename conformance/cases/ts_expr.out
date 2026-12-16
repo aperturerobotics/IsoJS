@@ -1,0 +1,6 @@
+6 8 5
+1 tag t2
+{}
+9
+[7,8] 9
+!! syntax 23:3 SyntaxError: Class static blocks are not supported. Assign static fields instead.\n    at <program>:23:3

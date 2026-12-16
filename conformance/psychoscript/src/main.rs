@@ -11,7 +11,7 @@ mod host_fixture;
 
 use std::{fs, path::Path, process::ExitCode, time::Instant};
 
-use psychoscript::{Clock, ClockProvider, Diagnostic, DiagnosticKind, HostValue, Limits, Outcome, Runtime};
+use psychoscript::{Clock, ClockProvider, Diagnostic, DiagnosticKind, HostValue, Limits, Outcome, ProgramOptions, Runtime};
 
 /// TIMEOUT_MS bounds one run of a case, in thread CPU time, so a loaded machine does not time a case out.
 const TIMEOUT_MS: u64 = 5_000;
@@ -56,11 +56,13 @@ fn main() -> ExitCode {
         if !globals.is_empty() {
             runtime = runtime.globals(move |_| globals.clone());
         }
-        let output = normalize(&runtime.execute(source.as_str()));
+        // A case leading with `// lang: typescript` compiles in erasable TypeScript mode.
+        let options = ProgramOptions::new().typescript(typescript(&source));
+        let output = normalize(&runtime.execute_with(source.as_str(), &options));
         let mut ms = Vec::with_capacity(repeat);
         for _ in 0..repeat {
             let start = Instant::now();
-            let _ = runtime.execute(source.as_str());
+            let _ = runtime.execute_with(source.as_str(), &options);
             ms.push(start.elapsed().as_secs_f64() * 1e3);
         }
         if record {
@@ -74,6 +76,11 @@ fn main() -> ExitCode {
         println!("{}", serde_json::json!({ "name": name, "output": output, "ms": ms }));
     }
     ExitCode::SUCCESS
+}
+
+/// typescript reports whether a case asks for erasable TypeScript mode on one of its leading comment lines.
+fn typescript(source: &str) -> bool {
+    source.lines().take_while(|line| line.starts_with("//")).any(|line| line.trim_end() == "// lang: typescript")
 }
 
 /// DAY_MS is one day in milliseconds.

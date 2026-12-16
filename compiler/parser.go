@@ -582,7 +582,15 @@ func (p *parser) parseImportDecl(start uint32) Stmt {
 			p.next()
 			decl.Specs = append(decl.Specs, p.importSpec(ImportSpecNamespace, "", at))
 		} else if p.err == nil && p.cur.kind == tokLBrace {
-			decl.Specs = p.parseNamedImports(decl.Specs)
+			// In TypeScript a list of only type-only names imports
+			// nothing, so its declaration is erased.
+			before := len(decl.Specs)
+			var typeOnly int
+			decl.Specs, typeOnly = p.parseNamedImports(decl.Specs)
+			if p.err == nil && before == 0 && typeOnly > 0 && len(decl.Specs) == 0 {
+				p.skipToStmtEnd()
+				return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
+			}
 		}
 		if p.err != nil {
 			return nil
@@ -618,10 +626,18 @@ func (p *parser) parseImportDecl(start uint32) Stmt {
 
 // parseNamedImports parses a brace list of named imports, each an export
 // name, which may be a string or a reserved word when an as binding
-// follows, appending them to specs.
-func (p *parser) parseNamedImports(specs []ImportSpec) []ImportSpec {
+// follows, appending them to specs. In TypeScript a name after a type
+// modifier imports only a type: it is read, left out of specs and counted
+// in typeOnly.
+func (p *parser) parseNamedImports(specs []ImportSpec) (_ []ImportSpec, typeOnly int) {
 	p.expect(tokLBrace)
 	for p.err == nil && p.cur.kind != tokRBrace {
+		erased := p.typeModifier()
+		if erased {
+			p.next()
+			typeOnly++
+		}
+		kept := len(specs)
 		at := p.cur.start
 		name := p.cur
 		switch {
@@ -631,7 +647,7 @@ func (p *parser) parseNamedImports(specs []ImportSpec) []ImportSpec {
 			p.advance()
 		default:
 			p.fail("Unexpected token", at)
-			return nil
+			return nil, 0
 		}
 		if p.contextualKeyword("as") {
 			p.next()
@@ -641,14 +657,35 @@ func (p *parser) parseNamedImports(specs []ImportSpec) []ImportSpec {
 				Imported: name.text, Local: &IdentPattern{Sp: Span{Start: name.start, End: name.end}, Name: name.text}})
 		} else {
 			p.fail("Unexpected token", p.cur.start)
-			return nil
+			return nil, 0
+		}
+		if erased {
+			specs = specs[:kept]
 		}
 		if p.cur.kind != tokRBrace {
 			p.expect(tokComma)
 		}
 	}
 	p.expect(tokRBrace)
-	return specs
+	return specs, typeOnly
+}
+
+// typeModifier reports whether the current word is TypeScript's type
+// modifier on an import or export list entry: type followed by the name it
+// marks, not by the end of the entry or an as rename of a name type.
+func (p *parser) typeModifier() bool {
+	// Only TypeScript marks list entries as types.
+	if !p.typescript || !p.isContextual("type") {
+		return false
+	}
+
+	// Peek at the next token and rewind.
+	st := p.save()
+	p.advance()
+	k := p.cur.kind
+	ok := k != tokComma && k != tokRBrace && k != tokEOF && !p.isContextual("as")
+	p.restore(st)
+	return ok
 }
 
 // importSpec reads the binding name of a specifier of kind starting at at.
@@ -670,12 +707,31 @@ func (p *parser) parseExportStmt(top bool) Stmt {
 		p.skipToStmtEnd()
 		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
 	}
-	if p.typescript && p.isContextual("type") {
+
+	// export type ... and a UMD global's export as namespace declare types
+	// only.
+	if p.typescript && (p.isContextual("type") || p.isContextual("as") && p.peekKind() == tokIdent) {
 		p.skipToStmtEnd()
 		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
 	}
 	if p.inAmbient > 0 {
 		return p.parseStmt()
+	}
+
+	// An exported TypeScript declaration with no runtime value, such as an
+	// interface or a declare, exports nothing and is erased.
+	if p.typescript {
+		st := p.save()
+		if d, ok := p.tryParseTSStmt(); ok {
+			if p.err != nil {
+				return nil
+			}
+			if e, erased := d.(*EmptyStmt); erased && e.Erased {
+				e.Sp.Start = start
+				return e
+			}
+		}
+		p.restore(st)
 	}
 
 	// psychoscript parses the whole program before it refuses an export
@@ -684,6 +740,10 @@ func (p *parser) parseExportStmt(top bool) Stmt {
 	kind := p.parseExportBody(top)
 	if p.err != nil {
 		return nil
+	}
+	if kind == "" {
+		// A TypeScript list of only type-only names exports nothing.
+		return &EmptyStmt{Sp: Span{Start: start, End: p.prevEnd}, Erased: true}
 	}
 	if !top {
 		return &UnsupportedStmt{Sp: Span{Start: start, End: p.prevEnd}, Kind: kind}
@@ -717,7 +777,9 @@ func (p *parser) parseExportBody(top bool) string {
 		p.exportFrom(true)
 		return "ExportAllDeclaration"
 	case p.cur.kind == tokLBrace:
-		p.exportList(top)
+		if p.exportList(top) {
+			return ""
+		}
 	case p.cur.kind == tokVar, p.cur.kind == tokConst, p.isContextual("let"):
 		decl := p.parseVarDecl(false)
 		if top && decl != nil {
@@ -732,6 +794,8 @@ func (p *parser) parseExportBody(top bool) string {
 		p.parseClassExpr()
 	case p.cur.kind == tokClass:
 		p.exportNamed(top, p.parseStmt())
+	case p.typescript && p.isContextual("abstract") && p.peekKind() == tokClass:
+		p.exportNamed(top, p.parseStmt())
 	case p.isContextual("using"):
 		p.fail("Using declarations cannot be exported directly", p.cur.start)
 	default:
@@ -741,13 +805,23 @@ func (p *parser) parseExportBody(top bool) string {
 }
 
 // exportList reads a braced export list and its from clause. Without from,
-// each local name must be a binding: not a string or reserved word.
-func (p *parser) exportList(top bool) {
+// each local name must be a binding: not a string or reserved word. It
+// reports whether the list is TypeScript type-only names only, which
+// export nothing.
+func (p *parser) exportList(top bool) (typeOnly bool) {
 	// Read each local name and its optional exported name, keeping the
 	// first that could only be re-exported.
 	p.next()
 	var bad *token
+	entries, types := 0, 0
 	for p.err == nil && p.cur.kind != tokRBrace {
+		entries++
+		record := top
+		if p.typeModifier() {
+			p.next()
+			types++
+			record = false
+		}
 		local := p.cur
 		if bad == nil && (local.kind == tokString || local.kind >= tokBreak) {
 			bad = &local
@@ -755,8 +829,8 @@ func (p *parser) exportList(top bool) {
 		p.exportName(false)
 		if p.contextualKeyword("as") {
 			p.next()
-			p.exportName(top)
-		} else if top {
+			p.exportName(record)
+		} else if record {
 			p.exported(local.text, local.start)
 		}
 		if p.cur.kind != tokComma {
@@ -771,9 +845,10 @@ func (p *parser) exportList(top bool) {
 			what = "A string literal"
 		}
 		p.fail(what+" cannot be used as an exported binding without `from`", bad.start)
-		return
+		return false
 	}
 	p.exportFrom(false)
+	return entries > 0 && entries == types
 }
 
 // parseExportDefault reads a default export: a function or class, which
@@ -1013,6 +1088,10 @@ func (p *parser) parseAmbientDecl(start uint32) Stmt {
 func (p *parser) parseTSNamespace(start uint32) Stmt {
 	// Parse namespace header and check whether body contains only type declarations.
 	isStringMod := p.cur.kind == tokString
+	if isStringMod && p.inAmbient == 0 {
+		p.fail("Only ambient modules can use quoted names.", p.cur.start)
+		return nil
+	}
 	p.next()
 	for p.cur.kind == tokDot {
 		p.next()
@@ -1231,10 +1310,12 @@ func (p *parser) skipTSTypePrimary() {
 		p.next()
 		p.next()
 		return
-	case tokString, tokNumber, tokBigInt, tokTrue, tokFalse, tokNull, tokVoid, tokThis, tokNoSubTemplate:
+	case tokString, tokNumber, tokBigInt, tokTrue, tokFalse, tokNull, tokVoid, tokThis, tokNoSubTemplate, tokConst:
+		// const is the type of an `as const` assertion.
 		p.next()
 		return
 	}
+
 	// Handle contextual type prefix keywords like keyof, readonly, unique, infer.
 	if p.isContextual("keyof") || p.isContextual("readonly") || p.isContextual("unique") || p.isContextual("infer") {
 		p.next()
@@ -1258,6 +1339,20 @@ func (p *parser) skipTSTypePrimary() {
 		}
 		return
 	}
+
+	// An import type: import("m").Name.
+	if p.cur.kind == tokImport {
+		p.next()
+		p.skipBalanced(tokLParen, tokRParen)
+		for p.cur.kind == tokDot {
+			p.next()
+			p.advance()
+		}
+		return
+	}
+
+	// No other token starts a type.
+	p.fail("Unexpected token", p.cur.start)
 }
 
 func (p *parser) parseVarDecl(inForHead bool) *VarDecl {
@@ -1576,6 +1671,9 @@ func (p *parser) parseClassBody() ([]ClassMember, uint32) {
 			p.failUnsupported("SyntaxError: Decorators are not supported.", p.cur.start)
 			return nil, 0
 		}
+		if p.skipIndexSignature() {
+			continue
+		}
 		m := p.parseClassMember()
 		if p.err != nil {
 			return nil, 0
@@ -1586,6 +1684,53 @@ func (p *parser) parseClassBody() ([]ClassMember, uint32) {
 	}
 	closeTok := p.expect(tokRBrace)
 	return members, closeTok.end
+}
+
+// skipIndexSignature skips a TypeScript index signature class member,
+// [key: Type]: Type, after optional static and readonly modifiers, and
+// reports whether there was one. It has no runtime effect.
+func (p *parser) skipIndexSignature() bool {
+	// Only TypeScript has index signatures.
+	if !p.typescript {
+		return false
+	}
+
+	// Look past the modifiers for [name: so a computed member name stays.
+	st := p.save()
+	for p.isContextual("static") || p.isContextual("readonly") {
+		p.next()
+	}
+	open := p.save()
+	if p.cur.kind == tokLBracket {
+		p.next()
+		if p.cur.kind == tokIdent {
+			p.next()
+			if p.cur.kind == tokColon {
+				p.restore(open)
+				p.skipBalanced(tokLBracket, tokRBracket)
+				p.expect(tokColon)
+				p.skipTSType()
+				p.consumeSemi()
+				return true
+			}
+		}
+	}
+	p.restore(st)
+	return false
+}
+
+// endsMemberName reports whether the token after a modifier word makes the
+// word the member's name instead: a method's parameters, a field's
+// initializer or end, a type annotation, or TypeScript's optional ? and
+// definite ! marks and type parameters.
+func (p *parser) endsMemberName() bool {
+	switch p.cur.kind {
+	case tokLParen, tokAssign, tokSemi, tokColon, tokRBrace:
+		return true
+	case tokQuestion, tokBang, tokLT:
+		return p.typescript
+	}
+	return false
 }
 
 func (p *parser) parseClassMember() *ClassMember {
@@ -1617,7 +1762,7 @@ func (p *parser) parseClassMember() *ClassMember {
 				}
 				return &ClassMember{Sp: Span{Start: start, End: body.Sp.End}, Kind: ClassStaticBlock, Static: true, StaticBody: body}
 			}
-			if p.cur.kind != tokLParen && p.cur.kind != tokAssign && p.cur.kind != tokSemi && p.cur.kind != tokColon && p.cur.kind != tokRBrace {
+			if !p.endsMemberName() {
 				isStatic = true
 				continue
 			}
@@ -1629,7 +1774,7 @@ func (p *parser) parseClassMember() *ClassMember {
 			st := p.save()
 			w := p.cur.text
 			p.next()
-			if p.cur.kind != tokLParen && p.cur.kind != tokAssign && p.cur.kind != tokSemi && p.cur.kind != tokColon && p.cur.kind != tokRBrace {
+			if !p.endsMemberName() {
 				if w == "declare" {
 					isDeclare = true
 				}
@@ -3014,7 +3159,7 @@ func (p *parser) parseLeftHandSideExpr() Expr {
 			// Handle TypeScript generic call type arguments: fn<T>(x).
 			if p.typescript {
 				st := p.save()
-				if p.skipTypeArgsOrParams() && (p.cur.kind == tokLParen || p.cur.kind == tokNoSubTemplate || p.cur.kind == tokTemplateHead) {
+				if p.skipTypeArgsOrParams() && p.typeArgsEndExpr() {
 					continue
 				}
 				p.restore(st)
@@ -3029,6 +3174,28 @@ done:
 		return &ChainExpr{Sp: expr.Span(), Expr: expr}
 	}
 	return expr
+}
+
+// typeArgsEndExpr reports whether the token after a type argument list
+// keeps it one, as TypeScript's canFollowTypeArgumentsInExpression decides:
+// a call's parenthesis or template makes fn<T>(x), < > + - read the < as an
+// operator, and otherwise a line break, a binary operator or a token that
+// cannot start an expression makes an instantiation expression fn<T>, whose
+// type arguments are erased.
+func (p *parser) typeArgsEndExpr() bool {
+	switch p.cur.kind {
+	case tokLParen, tokNoSubTemplate, tokTemplateHead:
+		return true
+	case tokLT, tokGT, tokPlus, tokMinus:
+		return false
+	case tokSemi, tokRParen, tokRBracket, tokRBrace, tokComma, tokColon, tokAssign, tokQuestion, tokEOF:
+		return true
+	}
+	if p.cur.lineBefore {
+		return true
+	}
+	prec, _, _ := binaryPrec(p.cur.kind, true)
+	return prec > 0
 }
 
 func (p *parser) parseNewExpr() Expr {

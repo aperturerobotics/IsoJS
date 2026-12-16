@@ -50,6 +50,9 @@ A case may set up its run with leading comment lines, read by both runners:
   and durable functions run without a suspend.
   `psychoscript/src/host_fixture.rs` and `host-fixture.go` must give the same
   values. The `host_*` cases use it.
+- `// lang: typescript` compiles the case as TypeScript, which erases type
+  syntax. The `ts_*` cases use it; `ts_js` checks that plain JavaScript
+  rejects a type annotation.
 
 Both runners count each run's timeout in thread CPU time, so a loaded machine
 does not time a case out.

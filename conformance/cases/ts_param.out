@@ -1,0 +1,1 @@
+!! syntax 2:23 SyntaxError: TypeScript parameter properties are not supported. Declare and assign the field in the constructor instead.\n    at <program>:2:23

@@ -52,7 +52,7 @@ func runIsoJS(source string, launch engine.Launcher) string {
 	cerr := compiler.CheckSourceSize(source, compiler.DefaultMaxSourceBytes)
 	var prog *compiler.Program
 	if cerr == nil {
-		prog, cerr = compiler.Compile(source, false, atoms)
+		prog, cerr = compiler.Compile(source, leadingDirective(source, "// lang: typescript"), atoms)
 	}
 	if cerr != nil {
 		d := engine.CompileDiagnostic(source, cerr)
