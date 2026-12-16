@@ -106,17 +106,16 @@ func (v *Vm) reachesContainer(container, start Id) bool {
 
 	// Pop objects until the container is met or none are left.
 	pending := []Id{start}
-	seen := make(map[Id]struct{})
+	var seen IdSet
 	for len(pending) > 0 {
 		id := pending[len(pending)-1]
 		pending = pending[:len(pending)-1]
 		if id == container {
 			return true
 		}
-		if _, ok := seen[id]; ok {
+		if !seen.Add(id) {
 			continue
 		}
-		seen[id] = struct{}{}
 
 		// Opaque objects match the container but are not looked into.
 		o := v.Heap.Get(id)

@@ -59,7 +59,7 @@ type walker struct {
 	// entries, so the parent's view of them stays intact.
 	scratch []entry
 	// seen and revisits count the plain walk's repeat visits.
-	seen map[jsvm.Id]struct{}
+	seen jsvm.IdSet
 	// revisits counts the plain walk's repeat visits of shared objects.
 	revisits int
 }
@@ -68,7 +68,7 @@ type walker struct {
 func stringify(v *jsvm.Vm, val jsvm.Value, opts *options) (jsvm.Value, error) {
 	// The plain walk runs first unless a replacer needs the general one.
 	if opts.replacer.Kind == jsvm.KindUndef && opts.allow == nil {
-		w := &walker{v: v, opts: opts, seen: map[jsvm.Id]struct{}{}}
+		w := &walker{v: v, opts: opts}
 		written, err := w.write(jsvm.NullValue(), rootKey(v), val)
 		if err != nil {
 			return jsvm.UndefValue(), err
@@ -274,8 +274,7 @@ func (w *walker) findToJSON(id jsvm.Id) (jsvm.Value, bool) {
 // revisited records a plain walk visit of id and reports whether shared
 // objects were visited again too many times. Functions are never counted.
 func (w *walker) revisited(id jsvm.Id) bool {
-	if _, ok := w.seen[id]; !ok {
-		w.seen[id] = struct{}{}
+	if w.seen.Add(id) {
 		return false
 	}
 	if w.v.IsCallable(jsvm.ObjValue(id)) {

@@ -1,0 +1,52 @@
+package vm
+
+// IdSet is a set of object ids for one walk over the heap, such as a JSON
+// serialization counting repeat visits. It is an open addressing table of
+// id+1 values, zero marking an empty slot, probed linearly from a
+// multiplicative hash and doubled when half full: an add hashes one word and
+// usually touches one slot, where a Go map hashes through the runtime. The
+// zero IdSet is empty and ready to use. It never shrinks or removes ids, and
+// holds only heap object ids: NoID's key would wrap to the empty marker.
+type IdSet struct {
+	slots []uint32
+	// shift turns the 32 bit hash into a slot index.
+	shift uint8
+	n     int
+}
+
+// Add inserts id and reports whether it was absent.
+func (s *IdSet) Add(id Id) bool {
+	// Keep the table at most half full so probes stay short.
+	if 2*(s.n+1) > len(s.slots) {
+		s.grow()
+	}
+
+	// Probe from the hashed slot to id or the first empty slot.
+	key, mask := uint32(id)+1, len(s.slots)-1
+	for i := int((uint32(id) * 0x9E3779B1) >> s.shift); ; i = (i + 1) & mask {
+		switch s.slots[i] {
+		case key:
+			return false
+		case 0:
+			s.slots[i] = key
+			s.n++
+			return true
+		}
+	}
+}
+
+// grow doubles the table, starting at 64 slots, and reinserts every id.
+func (s *IdSet) grow() {
+	// Size the new table, then move every held id into it.
+	old := s.slots
+	size, shift := 64, uint8(32-6)
+	if len(old) != 0 {
+		size, shift = 2*len(old), s.shift-1
+	}
+	s.slots, s.shift, s.n = make([]uint32, size), shift, 0
+	for _, key := range old {
+		if key != 0 {
+			s.Add(Id(key - 1))
+		}
+	}
+}
