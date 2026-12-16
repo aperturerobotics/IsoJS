@@ -82,20 +82,15 @@ func TestTypedArrayIterationAndHigherOrderMethods(t *testing.T) {
 	u8Ctor := m.GetGlobal("Uint8Array")
 	arr := invokeMethod(t, m, u8Ctor, "of", vm.NumVal(1), vm.NumVal(2), vm.NumVal(3), vm.NumVal(4))
 
-	// Drain values() iterator and verify [Symbol.iterator]() returns itself.
+	// Drain the values() iterator, the VM's live iterator over the view.
 	it := invokeMethod(t, m, arr, "values")
-	symIt := m.GetObj(it.Obj, vm.SymIterator)
-	self, err := m.Invoke(symIt, it, nil)
-	if err != nil || self.Obj != it.Obj {
-		t.Fatalf("iterator [Symbol.iterator] mismatch: %v, err=%v", self, err)
-	}
 	var vals []float64
 	for {
-		step := invokeMethod(t, m, it, "next")
-		if m.GetObj(step.Obj, m.Atoms.Intern("done")).Bool {
+		v, ok := m.StepExoticIter(it.Obj)
+		if !ok {
 			break
 		}
-		vals = append(vals, m.GetObj(step.Obj, m.Atoms.Intern("value")).Num)
+		vals = append(vals, v.Num)
 	}
 	if len(vals) != 4 || vals[0] != 1 || vals[3] != 4 {
 		t.Fatalf("values iterator yielded %v", vals)

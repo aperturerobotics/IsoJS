@@ -121,29 +121,36 @@ func TestTypedArrayConstructorErrors(t *testing.T) {
 	}
 }
 
-func TestIterStep(t *testing.T) {
+// TestTypedIterators steps a Float64Array's keys, values and entries, which
+// are the VM's live iterators over the view, as psychoscript's ExoticIter.
+func TestTypedIterators(t *testing.T) {
 	m := setupVM(t)
-	arr := construct(t, m, "Uint8Array", m.NewArray([]vm.Value{vm.NumVal(10), vm.NumVal(20)}))
-
-	if v, ok := IterStep(m, arr.Obj, 1, vm.IterKeys); !ok || v.Num != 1 {
-		t.Errorf("keys[1] = %v, %v", v, ok)
-	}
-	if v, ok := IterStep(m, arr.Obj, 1, vm.IterValues); !ok || v.Num != 20 {
-		t.Errorf("values[1] = %v, %v", v, ok)
-	}
-	v, ok := IterStep(m, arr.Obj, 0, vm.IterEntries)
-	if !ok || !m.IsArray(v) {
-		t.Fatalf("entries[0] = %v, %v", v, ok)
-	}
-	if items := m.Obj(v.Obj).Items; len(items) != 2 || items[0].Num != 0 || items[1].Num != 10 {
-		t.Errorf("entries[0] = %v", items)
-	}
-	for _, pos := range []int{-1, 2} {
-		for _, kind := range []vm.IterKind{vm.IterKeys, vm.IterValues, vm.IterEntries} {
-			if v, ok := IterStep(m, arr.Obj, pos, kind); ok || v.Kind != vm.KindUndef {
-				t.Errorf("IterStep(pos=%d, kind=%v) = %v, %v", pos, kind, v, ok)
-			}
+	arr := construct(t, m, "Float64Array", m.NewArray([]vm.Value{vm.NumVal(1.5), vm.NumVal(2.5)}))
+	step := func(name string) []vm.Value {
+		it, err := m.CallMethod(arr, name)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
 		}
+		if tag := m.TagOf(it); tag != "Array Iterator" {
+			t.Fatalf("%s tag = %q", name, tag)
+		}
+		var out []vm.Value
+		for {
+			v, ok := m.StepExoticIter(it.Obj)
+			if !ok {
+				return out
+			}
+			out = append(out, v)
+		}
+	}
+	if k := step("keys"); len(k) != 2 || k[1].Num != 1 {
+		t.Errorf("keys = %v", k)
+	}
+	if v := step("values"); len(v) != 2 || v[1].Num != 2.5 {
+		t.Errorf("values = %v", v)
+	}
+	if e := step("entries"); len(e) != 2 || !m.IsArray(e[0]) {
+		t.Errorf("entries = %v", e)
 	}
 }
 

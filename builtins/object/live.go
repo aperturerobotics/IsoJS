@@ -237,6 +237,9 @@ func assignFrom(v *jsvm.Vm, t jsvm.Id, src jsvm.Value, calling bool) error {
 	}
 
 	// An object copies string keys, then symbols, each checked as reached.
+	// Without accessors a promise target takes the fields as they are,
+	// defined rather than set, as psychoscript's assign_sources does.
+	define := !calling && v.Heap.Get(t).Kind == jsvm.ObjPromise
 	for _, k := range v.OwnPropertyKeys(src.Obj) {
 		s, ok := v.OwnSlot(src.Obj, k)
 		if !ok || !s.Enumerable {
@@ -254,6 +257,10 @@ func assignFrom(v *jsvm.Vm, t jsvm.Id, src jsvm.Value, calling bool) error {
 		}
 		if check != nil {
 			return check
+		}
+		if define {
+			v.Define(t, k, x)
+			continue
 		}
 		if err := v.SetProp(t, k, x); err != nil {
 			return err
@@ -401,7 +408,11 @@ func defineProperties(v *jsvm.Vm, id jsvm.Id, props jsvm.Value) error {
 	var descs []jsvm.Descriptor
 	switch props.Kind {
 	case jsvm.KindUndef, jsvm.KindUninit, jsvm.KindNull:
-		return v.ThrowTypeError("Cannot convert " + v.TypeOf(props) + " to object")
+		name := "undefined"
+		if props.Kind == jsvm.KindNull {
+			name = "null"
+		}
+		return v.ThrowTypeError("Cannot convert " + name + " to object")
 	case jsvm.KindObj:
 		for _, k := range v.OwnPropertyKeys(props.Obj) {
 			if s, ok := v.OwnSlot(props.Obj, k); !ok || !s.Enumerable {
@@ -765,11 +776,20 @@ func liveProtoToString(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (
 // liveProtoToLocaleString is Object.prototype.toLocaleString, which calls
 // the receiver's toString.
 func liveProtoToLocaleString(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// Refuse a nullish receiver, then call its toString, a non-callable one
+	// named by the program's call as psychoscript's invoke names it.
 	switch this.Kind {
 	case jsvm.KindUndef, jsvm.KindUninit, jsvm.KindNull:
 		return jsvm.UndefValue(), v.ThrowTypeError("Object.prototype.toLocaleString called on null or undefined.")
 	}
-	return v.CallMethod(this, "toString")
+	fn, err := v.MethodOf(this, "toString")
+	if err != nil {
+		return jsvm.UndefValue(), err
+	}
+	if !v.IsCallable(fn) {
+		return jsvm.UndefValue(), v.NotAFunction()
+	}
+	return v.Invoke(fn, this, nil)
 }
 
 // liveProtoValueOf is Object.prototype.valueOf, which returns the receiver.

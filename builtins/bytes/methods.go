@@ -448,29 +448,15 @@ func typedToString(m *vm.VM, e Elem, this vm.Value, _ []vm.Value) (vm.Value, err
 	return m.StrVal(JoinNums(m, b, ",")), nil
 }
 
+// typedIter is a typed array's keys, values or entries: the VM's live
+// iterator over the view, as psychoscript's ExoticIter.
 func typedIter(e Elem, name string, kind vm.IterKind) vm.HostFn {
 	return func(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
-		// Check the receiver, then build an iterator object whose next method
-		// steps over the view from the current position.
+		// Check the receiver, then iterate it.
 		if _, _, err := receiver(m, e, this, name, anyView); err != nil {
 			return vm.Undef(), err
 		}
-		target := this.Obj
-		pos := 0
-		id := m.Alloc(vm.Obj{Proto: m.Realm.IterProto, Kind: vm.ObjPlain})
-		m.Method(id, "next", 0, func(m *vm.VM, _ vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
-			// Advance the typed-array iterator cursor one element at a time.
-			val, ok := IterStep(m, target, pos, kind)
-			if !ok {
-				return m.IterResult(vm.Undef(), true), nil
-			}
-			pos++
-			return m.IterResult(val, false), nil
-		})
-		m.DefineHidden(id, vm.SymIterator, m.NativeFunction("[Symbol.iterator]", 0, func(_ *vm.VM, self vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
-			return self, nil
-		}, vm.Undef()))
-		return vm.ObjVal(id), nil
+		return m.NewExoticIter(this.Obj, kind), nil
 	}
 }
 

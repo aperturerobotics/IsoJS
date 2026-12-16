@@ -1,0 +1,23 @@
+{} {} {} TypeError: Object(number) wrapper objects are not supported; use the primitive value directly. TypeError: Object(string) wrapper objects are not supported; use the primitive value directly. TypeError: Object(boolean) wrapper objects are not supported; use the primitive value directly. TypeError: Object(bigint) wrapper objects are not supported; use the primitive value directly. TypeError: Object(symbol) wrapper objects are not supported; use the primitive value directly.
+["0","1"] ["a","b"] [["0","a"],["1","\ud83d"],["2","\ude00"]] [] [] [] ["a","b","c"] [1,2,3] [["a",1],["b",2],["c",3]]
+TypeError: Object.keys(...) cannot convert null to an object. TypeError: Object.values(...) cannot convert undefined to an object. TypeError: Object.entries(...) cannot convert null to an object.
+x {"0":"x","1":"y","a":1} 2
+{"1":2,"K":"V","p":"q","T":1} TypeError: Object.fromEntries expects [key, value] entry objects. TypeError: for...of requires an iterable value, received null.
+true true false false TypeError: Object.hasOwn(...) cannot convert null to an object.
+1 s true false true true false
+TypeError: Cannot convert null to object TypeError: Cannot convert undefined to object TypeError: Property description must be an object: a string {"a":1} {} TypeError: Object.defineProperties called on non-object TypeError: Object.defineProperty called on non-object
+{"a":1} TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute.
+TypeError: Object.getOwnPropertyDescriptor cannot convert null to an object. TypeError: Object.getOwnPropertyDescriptor cannot convert undefined to an object. {"value":"a","writable":false,"enumerable":true,"configurable":false} {"value":2,"writable":false,"enumerable":false,"configurable":false} undefined undefined
+{"0":{"value":"a","writable":false,"enumerable":true,"configurable":false},"1":{"value":"b","writable":false,"enumerable":true,"configurable":false},"length":{"value":2,"writable":false,"enumerable":false,"configurable":false}} {} ["0","1","length"] [] 0 0 TypeError: Object.getOwnPropertyNames cannot convert null to an object.
+true true true true true TypeError: Object.getPrototypeOf cannot convert null to an object.
+true true false false true false TypeError: Object.prototype.isPrototypeOf called on incompatible receiver a symbol. TypeError: Object.prototype.isPrototypeOf called on incompatible receiver a number. false true
+TypeError: Object.prototype.toLocaleString called on null or undefined. 1 own TypeError: op.toLocaleString.call is not a function.
+[object Number] [object String] [object Boolean] [object Symbol] [object BigInt] [object Null] [object Undefined] [object Error] [object Error] [object Array Iterator] [object Map Iterator] [object Set Iterator] [object Map Iterator] [object String Iterator]
+[object Array Iterator] [object URLSearchParams Iterator] [object Headers Iterator] [object RegExp] [object Date] [object WeakMap] [object WeakSet] [object URL] [object URLSearchParams] [object Headers] [object Arguments] [object Generator] [object GeneratorFunction] [object AsyncFunction] [object AsyncGeneratorFunction] [object Math] [object JSON] [object TextEncoder] [object TextDecoder] [object Math] [object Promise] [object Map] [object Set] [object Generator] [object Generator] [object Float64Array] [object Function] [object Function] [object Mine] [object Object] [object Crypto]
+TypeError: Function.prototype.toString called on incompatible receiver a data object. TypeError: Function.prototype.bind called on incompatible receiver a data object.
+Infinity "bound " 0 bound gn Infinity
+a||c TypeError: Function.prototype.apply expects an array-like argument list.  1||3  TypeError: Function.prototype.apply expects an array-like argument list. TypeError: Function.prototype.apply expects an array-like argument list.
+c false true false obj undefined
+true TypeError [object Error]
+true TypeError: Symbol.prototype.[Symbol.toPrimitive] requires that 'this' be a Symbol. -31 31 31 0 NaN NaN -12 7 35 NaN NaN 11
+[[0,1.5],[1,2.5]] [0,1] true [] true [object Array Iterator] [object Array Iterator] {"value":1.5,"done":false} {"value":9,"done":false} {"done":true} [] [-1,2] true

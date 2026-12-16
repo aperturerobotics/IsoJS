@@ -372,16 +372,17 @@ func (v *Vm) StepExoticIter(id Id) (Value, bool) {
 		return el, true
 	}
 
-	// Read the element at the position from a byte buffer or an array.
+	// Read the element at the position from a typed array, reading its
+	// length at each step, or from an array.
 	var el Value
-	if bd, ok := v.AsBytes(ed.Target); ok {
-		data := bd.Slice()
-		if idx >= len(data) {
+	t := v.Heap.Get(ed.Target)
+	if b := typedView(t); b != nil {
+		if idx >= b.Len {
 			ed.Pos = exoticExhausted
 			return UndefValue(), false
 		}
-		el = NumValue(float64(data[idx]))
-	} else if t := v.Heap.Get(ed.Target); t.Kind == ObjArray {
+		el = v.typedGet(ed.Target, b, idx)
+	} else if t.Kind == ObjArray {
 		switch {
 		case idx < len(t.Items):
 			el = t.Items[idx]

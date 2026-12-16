@@ -813,6 +813,20 @@ func (v *Vm) ProtoOf(val Value) Id {
 // CallMethod looks up method name on recv, which may be a primitive, and
 // calls it with recv as the receiver.
 func (v *Vm) CallMethod(recv Value, name string, args ...Value) (Value, error) {
+	fn, err := v.MethodOf(recv, name)
+	if err != nil {
+		return UndefValue(), err
+	}
+	if !v.IsCallable(fn) {
+		return UndefValue(), v.ThrowTypeError(fmt.Sprintf("%s is not a function.", name))
+	}
+	return v.Invoke(fn, recv, args)
+}
+
+// MethodOf reads member name of recv, which may be a primitive, as a method
+// call does: from the object itself or a primitive's prototype, refusing
+// null and undefined.
+func (v *Vm) MethodOf(recv Value, name string) (Value, error) {
 	// Look the method up on the object itself or, for a primitive, on its
 	// prototype, rejecting null and undefined receivers.
 	key := v.Atoms.Intern(name)
@@ -836,10 +850,14 @@ func (v *Vm) CallMethod(recv Value, name string, args ...Value) (Value, error) {
 			fn = r.Value
 		}
 	}
-	if !v.IsCallable(fn) {
-		return UndefValue(), v.ThrowTypeError(fmt.Sprintf("%s is not a function.", name))
-	}
-	return v.Invoke(fn, recv, args)
+	return fn, nil
+}
+
+// NotAFunction throws the TypeError for a native calling a value that is not
+// callable, named by the program call that entered the native, as
+// psychoscript's call_op names a call a native frame makes.
+func (v *Vm) NotAFunction() error {
+	return v.Throw(v.notAFunction())
 }
 
 // NewExoticIter allocates a live iterator over the elements of target that

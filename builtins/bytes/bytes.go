@@ -752,25 +752,6 @@ func RelIndex(m *vm.VM, v vm.Value, length int, def int) (int, error) {
 	return int(min(idx, float64(length))), nil
 }
 
-// IterStep returns the next yielded value for a typed-array iterator at position pos.
-func IterStep(m *vm.VM, target vm.ID, pos int, kind vm.IterKind) (vm.Value, bool) {
-	// Bounds-check pos and format value according to iterator kind.
-	b := BytesRef(m, target)
-	if pos < 0 || pos >= b.Len {
-		return vm.Undef(), false
-	}
-	switch kind {
-	case vm.IterKeys:
-		return vm.NumVal(float64(pos)), true
-	case vm.IterValues:
-		v, _ := b.Value(m, pos)
-		return v, true
-	default:
-		v, _ := b.Value(m, pos)
-		return m.NewArray([]vm.Value{vm.NumVal(float64(pos)), v}), true
-	}
-}
-
 // Setup registers ArrayBuffer, DataView, all 12 TypedArrays, Buffer, TextEncoder,
 // TextDecoder, atob, and btoa on m.
 func Setup(m *vm.VM) {
