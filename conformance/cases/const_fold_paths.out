@@ -1,0 +1,17 @@
+5 -1 -4 6 -2147483648 -1 -1 4294967295 2147483647 0
+true true false true true true false true
+0 -0 -4 true false true true true -2 NaN -0 -Infinity -2147483648
+255,4080,4088,true,7307.333333333333
+10 4 3
+2 -2 300 200
+a1 8 3 2 true true
+42
+ReferenceError
+8
+3
+10
+true false 2 1 NaN
+6
+ReferenceError 25
+10
+0234
