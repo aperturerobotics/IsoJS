@@ -760,7 +760,10 @@ func lReplace(all bool) strBody {
 		// Hand a RegExp pattern to liveRegExpReplace, otherwise convert the
 		// pattern to text.
 		patArg, rep := jsvm.Arg(args, 0), jsvm.Arg(args, 1)
-		callable := v.IsCallable(rep)
+		callable := v.SupportedCallback(rep)
+		if !callable && v.TypeOf(rep) == "function" {
+			return jsvm.UndefVal(), refuseReplacer(v, name, patArg, rep)
+		}
 		if re, ok := asLiveRegExp(v, patArg); ok {
 			return liveRegExpReplace(v, s, re, rep, callable, all)
 		}
@@ -815,6 +818,24 @@ func lReplace(all bool) strBody {
 		out = append(out, subject[last:]...)
 		return v.StrVal(jsvm.StringFromUnits(out)), nil
 	}
+}
+
+// refuseReplacer throws psychoscript's error for a replacer that is a function
+// callback sites refuse, such as Symbol or a Promise static. As psychoscript
+// does, it first converts the pattern, unless it is a RegExp, and then the
+// refused function to text, so their toString side effects still run.
+func refuseReplacer(v *jsvm.Vm, name string, patArg, rep jsvm.Value) error {
+	// Run the conversions psychoscript lists before refusing.
+	if _, ok := asLiveRegExp(v, patArg); !ok {
+		if _, err := ltext(v, patArg); err != nil {
+			return err
+		}
+	}
+	if _, err := ltext(v, rep); err != nil {
+		return err
+	}
+	return v.ThrowTypeError(fmt.Sprintf(
+		"String.%s cannot use this callable as a replacer; wrap it in an arrow function, e.g. (match) => fn(match).", name))
 }
 
 // ---------- locale and Unicode ----------
