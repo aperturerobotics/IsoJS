@@ -2,12 +2,12 @@ package vm
 
 // Exit reports how Run left its base frame.
 //
-// Value comes first and the struct is padded to 48 bytes so a whole Exit
-// copies as three aligned 16 byte chunks, each lying within one half of
-// Value or the Kind word. At 40 bytes with Value at offset 8, the copy wrote
-// chunks at offsets 0, 16 and 24, and every 16 byte load of Value spanned
-// two of those stores, which cannot forward: 38 percent of
-// CallbackRunner.Invoke's samples stalled reading a callback's result.
+// Value comes first and the struct is padded to 32 bytes so a whole Exit
+// copies as two aligned 16 byte chunks, one holding Value and one the Kind
+// word. A layout whose copy chunks straddle Value, as when Value sat at
+// offset 8, makes every 16 byte load of Value span two stores, which cannot
+// forward: 38 percent of CallbackRunner.Invoke's samples stalled reading a
+// callback's result before 1e42520.
 type Exit struct {
 	// Value is the returned or yielded value.
 	Value Value
