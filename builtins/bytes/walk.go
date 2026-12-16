@@ -51,7 +51,7 @@ func walk(e Elem, mode walkMode, name string) vm.HostFn {
 			if mode >= walkFindLast {
 				i = n - 1 - k
 			}
-			v, _ := BytesRef(m, this.Obj).Value(m, i)
+			v, _ := BytesRef(m, this.Obj()).Value(m, i)
 			idx := vm.NumVal(float64(i))
 			res, err := m.InvokeCounted(fn, thisArg, []vm.Value{v, idx, this})
 			if err != nil {
@@ -166,7 +166,7 @@ func reduce(e Elem, right bool) vm.HostFn {
 		// Fold each remaining element into the accumulator.
 		for ; k < n; k++ {
 			i := reduceAt(right, n, k)
-			v, _ := BytesRef(m, this.Obj).Value(m, i)
+			v, _ := BytesRef(m, this.Obj()).Value(m, i)
 			acc, err = m.InvokeCounted(fn, vm.Undef(), []vm.Value{acc, v, vm.NumVal(float64(i)), this})
 			if err != nil {
 				return vm.Undef(), err

@@ -170,7 +170,7 @@ func unitMethod(name string, body unitBody) jsvm.HostFn {
 			return general(v, this, v.OwnArgs(args), self)
 		}
 		var c jsvm.Conversions
-		r, err := body(v, unitView{v: v, id: this.Str, live: true}, args)
+		r, err := body(v, unitView{v: v, id: this.Str(), live: true}, args)
 		c.Finish(v, err)
 		return r, err
 	}

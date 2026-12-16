@@ -349,7 +349,7 @@ func BigIntOf(v *vm.VM, val vm.Value) (vm.Value, error) {
 		}
 		return BigSmall(v, 0), nil
 	case vm.KindStr:
-		return stringToBig(v, v.Text(val.Str))
+		return stringToBig(v, v.Text(val.Str()))
 	default:
 		return vm.UndefVal(), v.ThrowTypeError(fmt.Sprintf("Cannot convert %s to a BigInt.", v.DescribeValue(val)))
 	}
@@ -396,7 +396,7 @@ func Setup(v *vm.VM) {
 	proto := v.Plain(v.Realm.ObjectProto)
 	v.Realm.BigIntProto = proto
 	ctorVal := v.Ctor("BigInt", 1, bigintCall, proto, vm.UndefVal())
-	ctorId := ctorVal.Obj
+	ctorId := ctorVal.Obj()
 	v.Heap.Get(ctorId).Flags &^= vm.FlagConstructor
 
 	// Register static helpers and prototype methods.

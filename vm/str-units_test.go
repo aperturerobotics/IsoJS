@@ -23,9 +23,9 @@ func TestStringUnitInfoMatchesDecode(t *testing.T) {
 		return StringFromUnits(us)
 	}
 	for trial := range 2000 {
-		id := v.StringVal(gen()).Str
+		id := v.StringVal(gen()).Str()
 		if trial%2 == 1 {
-			id = v.Atoms.ConcatPair(id, v.StringVal(gen()+gen()).Str)
+			id = v.Atoms.ConcatPair(id, v.StringVal(gen()+gen()).Str())
 		}
 		for range 2 {
 			n, ascii := v.Atoms.unitInfo(id)
@@ -64,7 +64,7 @@ func TestRopeCarriesUnitInfo(t *testing.T) {
 		for range 1 + rng.IntN(30) {
 			us = append(us, pick[rng.IntN(len(pick))]...)
 		}
-		return v.StringVal(StringFromUnits(us)).Str
+		return v.StringVal(StringFromUnits(us)).Str()
 	}
 	for range 300 {
 		ids := []StrID{gen(), gen()}

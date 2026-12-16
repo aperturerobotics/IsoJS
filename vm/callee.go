@@ -39,7 +39,7 @@ func (v *Vm) canConstruct(f Value) bool {
 	if f.Kind != KindObj {
 		return false
 	}
-	obj := v.Heap.Get(f.Obj)
+	obj := v.Heap.Get(f.Obj())
 	switch obj.Kind {
 	case ObjClosure:
 		return obj.Closure() != nil && obj.Closure().Proto.IsCtor
@@ -55,7 +55,7 @@ func (v *Vm) canConstruct(f Value) bool {
 func (v *Vm) notAConstructor(f Value) Value {
 	name := v.calleeName()
 	if f.Kind == KindObj {
-		obj := v.Heap.Get(f.Obj)
+		obj := v.Heap.Get(f.Obj())
 		switch {
 		case obj.Kind == ObjNative && !preludeNative(obj):
 			return v.TypeError("new " + name + "(...) is not supported; call " + name + "(...) without new instead.")

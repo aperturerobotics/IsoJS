@@ -25,17 +25,17 @@ func TestMapLifecycleAndForEach(t *testing.T) {
 	}
 
 	// Verify get/has for +0 and NaN, plus getOrInsert and getOrInsertComputed.
-	getFn := m.GetObj(mp.Obj, m.Atoms.Intern("get"))
+	getFn := m.GetObj(mp.Obj(), m.Atoms.Intern("get"))
 	gotZero, err := m.Invoke(getFn, mp, []vm.Value{vm.NumVal(0)})
-	if err != nil || m.Text(gotZero.Str) != "zero" {
+	if err != nil || m.Text(gotZero.Str()) != "zero" {
 		t.Fatalf("get(+0) = %v, %v", gotZero, err)
 	}
 	gotNaN, err := m.Invoke(getFn, mp, []vm.Value{vm.NumVal(math.NaN())})
-	if err != nil || m.Text(gotNaN.Str) != "nan" {
+	if err != nil || m.Text(gotNaN.Str()) != "nan" {
 		t.Fatalf("get(NaN) = %v, %v", gotNaN, err)
 	}
 
-	goiFn := m.GetObj(mp.Obj, m.Atoms.Intern("getOrInsert"))
+	goiFn := m.GetObj(mp.Obj(), m.Atoms.Intern("getOrInsert"))
 	v, err := m.Invoke(goiFn, mp, []vm.Value{m.StrVal("b"), vm.NumVal(2)})
 	if err != nil || v.Num != 2 {
 		t.Fatalf("getOrInsert = %v, %v", v, err)
@@ -43,8 +43,8 @@ func TestMapLifecycleAndForEach(t *testing.T) {
 
 	// Verify forEach visits entries appended during iteration.
 	var visited []string
-	setFn := m.GetObj(mp.Obj, m.Atoms.Intern("set"))
-	forEachFn := m.GetObj(mp.Obj, m.Atoms.Intern("forEach"))
+	setFn := m.GetObj(mp.Obj(), m.Atoms.Intern("set"))
+	forEachFn := m.GetObj(mp.Obj(), m.Atoms.Intern("forEach"))
 	cb := m.NativeFunction("cb", 3, func(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 		// Record visited key and append a late entry on the first visit.
 		k, _ := m.ToString(args[1])
@@ -67,17 +67,17 @@ func TestPromiseCombinatorsAndChaining(t *testing.T) {
 	m := newVM(t)
 
 	pCtor := m.GetGlobal("Promise")
-	withRes := m.GetObj(pCtor.Obj, m.Atoms.Intern("withResolvers"))
+	withRes := m.GetObj(pCtor.Obj(), m.Atoms.Intern("withResolvers"))
 	bag, err := m.Invoke(withRes, pCtor, nil)
 	if err != nil {
 		t.Fatalf("withResolvers failed: %v", err)
 	}
-	p := m.GetObj(bag.Obj, m.Atoms.Intern("promise"))
-	resolve := m.GetObj(bag.Obj, m.Atoms.Intern("resolve"))
+	p := m.GetObj(bag.Obj(), m.Atoms.Intern("promise"))
+	resolve := m.GetObj(bag.Obj(), m.Atoms.Intern("resolve"))
 
 	// Chain then + finally and resolve the promise.
 	finallyRan := false
-	thenFn := m.GetObj(p.Obj, m.Atoms.Intern("then"))
+	thenFn := m.GetObj(p.Obj(), m.Atoms.Intern("then"))
 	derived, err := m.Invoke(thenFn, p, []vm.Value{
 		m.NativeFunction("", 1, func(_ *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 			return vm.NumVal(args[0].Num * 2), nil
@@ -88,7 +88,7 @@ func TestPromiseCombinatorsAndChaining(t *testing.T) {
 	}
 
 	// Attach finally handler and resolve the root promise.
-	finFn := m.GetObj(derived.Obj, m.Atoms.Intern("finally"))
+	finFn := m.GetObj(derived.Obj(), m.Atoms.Intern("finally"))
 	finalP, err := m.Invoke(finFn, derived, []vm.Value{
 		m.NativeFunction("", 0, func(_ *vm.VM, _ vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
 			finallyRan = true
@@ -104,12 +104,12 @@ func TestPromiseCombinatorsAndChaining(t *testing.T) {
 	if err := m.RunJobs(); err != nil {
 		t.Fatalf("RunJobs failed: %v", err)
 	}
-	if !finallyRan || m.Obj(finalP.Obj).Promise().Value.Num != 42 {
-		t.Fatalf("finalP = %v, finallyRan = %v", m.Obj(finalP.Obj).Promise().Value, finallyRan)
+	if !finallyRan || m.Obj(finalP.Obj()).Promise().Value.Num != 42 {
+		t.Fatalf("finalP = %v, finallyRan = %v", m.Obj(finalP.Obj()).Promise().Value, finallyRan)
 	}
 
 	// Verify Promise.all resolves with ordered array of values.
-	allFn := m.GetObj(pCtor.Obj, m.Atoms.Intern("all"))
+	allFn := m.GetObj(pCtor.Obj(), m.Atoms.Intern("all"))
 	allP, err := m.Invoke(allFn, pCtor, []vm.Value{
 		m.NewArray([]vm.Value{vm.NumVal(10), finalP}),
 	})
@@ -119,13 +119,13 @@ func TestPromiseCombinatorsAndChaining(t *testing.T) {
 	if err := m.RunJobs(); err != nil {
 		t.Fatalf("RunJobs failed: %v", err)
 	}
-	arr := m.Obj(m.Obj(allP.Obj).Promise().Value.Obj).Items
+	arr := m.Obj(m.Obj(allP.Obj()).Promise().Value.Obj()).Items
 	if len(arr) != 2 || arr[0].Num != 10 || arr[1].Num != 42 {
 		t.Fatalf("Promise.all result = %v", arr)
 	}
 
 	// Verify Promise.resolve is rejected as a callback handler (FlagNotCallback).
-	resolveStatic := m.GetObj(pCtor.Obj, m.Atoms.Intern("resolve"))
+	resolveStatic := m.GetObj(pCtor.Obj(), m.Atoms.Intern("resolve"))
 	if _, err := m.Invoke(thenFn, p, []vm.Value{resolveStatic}); err == nil {
 		t.Fatal("expected TypeError when passing Promise.resolve directly as then handler")
 	}
@@ -147,7 +147,7 @@ func call(t *testing.T, m *vm.VM, recv vm.Value, name string, args ...vm.Value) 
 // callKey invokes the method under key on recv, failing the test on a throw.
 func callKey(t *testing.T, m *vm.VM, recv vm.Value, key vm.Atom, args ...vm.Value) vm.Value {
 	t.Helper()
-	v, err := m.Invoke(m.GetObj(recv.Obj, key), recv, args)
+	v, err := m.Invoke(m.GetObj(recv.Obj(), key), recv, args)
 	if err != nil {
 		t.Fatalf("%s: %v", m.Atoms.Text(key), err)
 	}
@@ -173,14 +173,14 @@ func errName(m *vm.VM, v vm.Value) string {
 	if v.Kind != vm.KindObj {
 		return ""
 	}
-	return m.Text(m.GetObj(v.Obj, m.Atoms.Intern("name")).Str)
+	return m.Text(m.GetObj(v.Obj(), m.Atoms.Intern("name")).Str())
 }
 
 func errMessage(m *vm.VM, v vm.Value) string {
 	if v.Kind != vm.KindObj {
 		return ""
 	}
-	return m.Text(m.GetObj(v.Obj, m.Atoms.Intern("message")).Str)
+	return m.Text(m.GetObj(v.Obj(), m.Atoms.Intern("message")).Str())
 }
 
 // settle drains the job queue and returns the promise's status and value.
@@ -189,7 +189,7 @@ func settle(t *testing.T, m *vm.VM, p vm.Value) (vm.PromiseStatus, vm.Value) {
 	if err := m.RunJobs(); err != nil {
 		t.Fatalf("RunJobs: %v", err)
 	}
-	o := m.Obj(p.Obj)
+	o := m.Obj(p.Obj())
 	if o == nil || o.Promise() == nil {
 		t.Fatalf("%v is not a promise", p)
 	}
@@ -205,13 +205,13 @@ func TestMapGetOrInsertComputed(t *testing.T) {
 		s, _ := m.ToString(args[0])
 		return m.StrVal(s + "!"), nil
 	})
-	if v := call(t, m, mp, "getOrInsertComputed", m.StrVal("k"), cb); m.Text(v.Str) != "k!" || calls != 1 {
+	if v := call(t, m, mp, "getOrInsertComputed", m.StrVal("k"), cb); m.Text(v.Str()) != "k!" || calls != 1 {
 		t.Fatalf("first getOrInsertComputed = %v, calls=%d", v, calls)
 	}
-	if v := call(t, m, mp, "getOrInsertComputed", m.StrVal("k"), cb); m.Text(v.Str) != "k!" || calls != 1 {
+	if v := call(t, m, mp, "getOrInsertComputed", m.StrVal("k"), cb); m.Text(v.Str()) != "k!" || calls != 1 {
 		t.Fatalf("second getOrInsertComputed = %v, calls=%d", v, calls)
 	}
-	if v := call(t, m, mp, "getOrInsert", m.StrVal("k"), vm.NumVal(1)); m.Text(v.Str) != "k!" {
+	if v := call(t, m, mp, "getOrInsert", m.StrVal("k"), vm.NumVal(1)); m.Text(v.Str()) != "k!" {
 		t.Fatalf("getOrInsert existing = %v", v)
 	}
 	if _, err := m.CallMethod(mp, "getOrInsertComputed", m.StrVal("x"), vm.NumVal(1)); err == nil {
@@ -241,7 +241,7 @@ func TestPromiseConstructor(t *testing.T) {
 		_, err := m.Invoke(args[1], vm.Undef(), []vm.Value{m.StrVal("no")})
 		return vm.Undef(), err
 	}))
-	if st, v := settle(t, m, rejected); st != vm.PromiseRejected || m.Text(v.Str) != "no" {
+	if st, v := settle(t, m, rejected); st != vm.PromiseRejected || m.Text(v.Str()) != "no" {
 		t.Fatalf("rejected executor = %v, %v", st, v)
 	}
 
@@ -257,7 +257,7 @@ func TestPromiseConstructor(t *testing.T) {
 		t.Fatalf("non-function executor = %v", err)
 	}
 	// Built-ins flagged as unsupported callbacks get a specific message.
-	resolveStatic := m.GetObj(m.GetGlobal("Promise").Obj, m.Atoms.Intern("resolve"))
+	resolveStatic := m.GetObj(m.GetGlobal("Promise").Obj(), m.Atoms.Intern("resolve"))
 	_, err = m.Construct(m.GetGlobal("Promise"), []vm.Value{resolveStatic})
 	if err == nil || !strings.Contains(err.Error(), "cannot use this callable") {
 		t.Fatalf("unsupported executor = %v", err)
@@ -272,11 +272,11 @@ func TestPromiseStatics(t *testing.T) {
 	if st, v := settle(t, m, res); st != vm.PromiseFulfilled || v.Num != 3 {
 		t.Fatalf("Promise.resolve(3) = %v, %v", st, v)
 	}
-	if again := call(t, m, ctor, "resolve", res); again.Obj != res.Obj {
+	if again := call(t, m, ctor, "resolve", res); again.Obj() != res.Obj() {
 		t.Fatal("Promise.resolve(promise) should return the same promise")
 	}
 	rej := call(t, m, ctor, "reject", m.StrVal("why"))
-	if st, v := settle(t, m, rej); st != vm.PromiseRejected || m.Text(v.Str) != "why" {
+	if st, v := settle(t, m, rej); st != vm.PromiseRejected || m.Text(v.Str()) != "why" {
 		t.Fatalf("Promise.reject = %v, %v", st, v)
 	}
 
@@ -335,7 +335,7 @@ func TestPromiseCatch(t *testing.T) {
 
 	// A non-callable handler forwards the rejection.
 	fwd := call(t, m, call(t, m, ctor, "reject", m.StrVal("r")), "catch", vm.NumVal(0))
-	if st, v := settle(t, m, fwd); st != vm.PromiseRejected || m.Text(v.Str) != "r" {
+	if st, v := settle(t, m, fwd); st != vm.PromiseRejected || m.Text(v.Str()) != "r" {
 		t.Fatalf("catch(non-callable) = %v, %v", st, v)
 	}
 
@@ -347,12 +347,12 @@ func TestPromiseCatch(t *testing.T) {
 		t.Fatalf("throwing catch = %v, %v", st, v)
 	}
 
-	unsupported := m.GetObj(ctor.Obj, m.Atoms.Intern("reject"))
+	unsupported := m.GetObj(ctor.Obj(), m.Atoms.Intern("reject"))
 	if _, err := m.CallMethod(rej, "catch", unsupported); err == nil {
 		t.Fatal("catch with unsupported callable should throw")
 	}
 	for _, name := range []string{"then", "catch", "finally"} {
-		f := m.GetObj(rej.Obj, m.Atoms.Intern(name))
+		f := m.GetObj(rej.Obj(), m.Atoms.Intern(name))
 		if _, err := m.Invoke(f, vm.ObjVal(m.NewPlain()), nil); err == nil {
 			t.Errorf("%s on non-promise should throw", name)
 		}
@@ -379,7 +379,7 @@ func TestPromiseCombinators(t *testing.T) {
 	}
 	nums := func(v vm.Value) []float64 {
 		var out []float64
-		for _, it := range m.Obj(v.Obj).Items {
+		for _, it := range m.Obj(v.Obj()).Items {
 			out = append(out, it.Num)
 		}
 		return out
@@ -389,10 +389,10 @@ func TestPromiseCombinators(t *testing.T) {
 		if st, v := comb("all", list(resolved(1), vm.NumVal(2), resolved(3))); st != vm.PromiseFulfilled || !slices.Equal(nums(v), []float64{1, 2, 3}) {
 			t.Fatalf("all = %v, %v", st, v)
 		}
-		if st, v := comb("all", list(resolved(1), rejected("bad"), pending())); st != vm.PromiseRejected || m.Text(v.Str) != "bad" {
+		if st, v := comb("all", list(resolved(1), rejected("bad"), pending())); st != vm.PromiseRejected || m.Text(v.Str()) != "bad" {
 			t.Fatalf("all with rejection = %v, %v", st, v)
 		}
-		if st, v := comb("all", list()); st != vm.PromiseFulfilled || len(m.Obj(v.Obj).Items) != 0 {
+		if st, v := comb("all", list()); st != vm.PromiseFulfilled || len(m.Obj(v.Obj()).Items) != 0 {
 			t.Fatalf("all([]) = %v, %v", st, v)
 		}
 		if st, _ := comb("all", list(resolved(1), pending())); st != vm.PromisePending {
@@ -404,7 +404,7 @@ func TestPromiseCombinators(t *testing.T) {
 		if st, v := comb("race", list(pending(), resolved(7), resolved(8))); st != vm.PromiseFulfilled || v.Num != 7 {
 			t.Fatalf("race = %v, %v", st, v)
 		}
-		if st, v := comb("race", list(pending(), rejected("first"), resolved(1))); st != vm.PromiseRejected || m.Text(v.Str) != "first" {
+		if st, v := comb("race", list(pending(), rejected("first"), resolved(1))); st != vm.PromiseRejected || m.Text(v.Str()) != "first" {
 			t.Fatalf("race rejection = %v, %v", st, v)
 		}
 		if st, v := comb("race", list()); st != vm.PromiseRejected || !strings.Contains(errMessage(m, v), "would never settle") {
@@ -417,14 +417,14 @@ func TestPromiseCombinators(t *testing.T) {
 		if st != vm.PromiseFulfilled {
 			t.Fatalf("allSettled status = %v", st)
 		}
-		items := m.Obj(v.Obj).Items
-		get := func(o vm.Value, k string) vm.Value { return m.GetObj(o.Obj, m.Atoms.Intern(k)) }
+		items := m.Obj(v.Obj()).Items
+		get := func(o vm.Value, k string) vm.Value { return m.GetObj(o.Obj(), m.Atoms.Intern(k)) }
 		if len(items) != 2 ||
-			m.Text(get(items[0], "status").Str) != "fulfilled" || get(items[0], "value").Num != 1 ||
-			m.Text(get(items[1], "status").Str) != "rejected" || m.Text(get(items[1], "reason").Str) != "no" {
+			m.Text(get(items[0], "status").Str()) != "fulfilled" || get(items[0], "value").Num != 1 ||
+			m.Text(get(items[1], "status").Str()) != "rejected" || m.Text(get(items[1], "reason").Str()) != "no" {
 			t.Fatalf("allSettled = %v", items)
 		}
-		if st, v := comb("allSettled", list()); st != vm.PromiseFulfilled || len(m.Obj(v.Obj).Items) != 0 {
+		if st, v := comb("allSettled", list()); st != vm.PromiseFulfilled || len(m.Obj(v.Obj()).Items) != 0 {
 			t.Fatalf("allSettled([]) = %v, %v", st, v)
 		}
 	})
@@ -437,8 +437,8 @@ func TestPromiseCombinators(t *testing.T) {
 		if st != vm.PromiseRejected || errName(m, v) != "AggregateError" {
 			t.Fatalf("any all rejected = %v, %v", st, v)
 		}
-		errs := m.Obj(m.GetObj(v.Obj, m.Atoms.Intern("errors")).Obj).Items
-		if len(errs) != 2 || m.Text(errs[0].Str) != "a" || m.Text(errs[1].Str) != "b" {
+		errs := m.Obj(m.GetObj(v.Obj(), m.Atoms.Intern("errors")).Obj()).Items
+		if len(errs) != 2 || m.Text(errs[0].Str()) != "a" || m.Text(errs[1].Str()) != "b" {
 			t.Fatalf("AggregateError.errors = %v", errs)
 		}
 		if st, v := comb("any", list()); st != vm.PromiseRejected || errName(m, v) != "AggregateError" {
@@ -448,7 +448,7 @@ func TestPromiseCombinators(t *testing.T) {
 
 	t.Run("iterables", func(t *testing.T) {
 		// Strings, Sets, and Maps are accepted as iterables.
-		if st, v := comb("all", m.StrVal("ab")); st != vm.PromiseFulfilled || len(m.Obj(v.Obj).Items) != 2 {
+		if st, v := comb("all", m.StrVal("ab")); st != vm.PromiseFulfilled || len(m.Obj(v.Obj()).Items) != 2 {
 			t.Fatalf("all(string) = %v, %v", st, v)
 		}
 		set := newObj(t, m, "Set", list(vm.NumVal(1), vm.NumVal(2)))
@@ -478,11 +478,11 @@ func TestStringKeysCompareByContent(t *testing.T) {
 		t.Fatalf("get with equal string = %v", v)
 	}
 	call(t, m, mp, "set", m.StrVal("key"), vm.NumVal(2))
-	if size, _ := m.Get(mp.Obj, m.Atoms.Intern("size")); size.Num != 1 {
+	if size, _ := m.Get(mp.Obj(), m.Atoms.Intern("size")); size.Num != 1 {
 		t.Fatalf("size after overwrite = %v, want 1", size.Num)
 	}
 	s := newObj(t, m, "Set", m.NewArray([]vm.Value{m.StrVal("x"), m.StrVal("x")}))
-	if !call(t, m, s, "has", m.StrVal("x")).Bool || m.Obj(s.Obj).Table().Len() != 1 {
+	if !call(t, m, s, "has", m.StrVal("x")).Bool || m.Obj(s.Obj()).Table().Len() != 1 {
 		t.Fatal("Set should deduplicate equal strings")
 	}
 }

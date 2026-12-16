@@ -14,9 +14,9 @@ import (
 func (v *Vm) CallCounted(f Value, this Value, args []Value) Res {
 	// A native or a bound native is counted; anything else calls as Call does.
 	if f.Kind == KindObj {
-		switch obj := v.Heap.Get(f.Obj); obj.Kind {
+		switch obj := v.Heap.Get(f.Obj()); obj.Kind {
 		case ObjNative:
-			return v.callNativeData(obj.Native(), f.Obj, this, args)
+			return v.callNativeData(obj.Native(), f.Obj(), this, args)
 		case ObjBound:
 			bd := obj.Bound()
 			all := make([]Value, 0, len(bd.Args)+len(args))
@@ -36,14 +36,14 @@ func (v *Vm) CallCounted(f Value, this Value, args []Value) Res {
 func (v *Vm) CallSettling(f Value, this Value, args []Value) Res {
 	// Dispatch on the callee's kind; anything else calls as CallCounted does.
 	if f.Kind == KindObj {
-		switch obj := v.Heap.Get(f.Obj); obj.Kind {
+		switch obj := v.Heap.Get(f.Obj()); obj.Kind {
 		case ObjClosure:
 			if p := obj.Closure().Proto; !p.IsAsync && !p.IsGen {
 				v.budget++
 			}
 		case ObjNative:
 			if nd := obj.Native(); nd.Resolver {
-				return v.callNativeUncounted(nd, f.Obj, this, args)
+				return v.callNativeUncounted(nd, f.Obj(), this, args)
 			}
 		case ObjBound:
 			bd := obj.Bound()
@@ -65,7 +65,7 @@ func (v *Vm) Call(f Value, this Value, args []Value) Res {
 	if f.Kind != KindObj {
 		return ErrRes(v.TypeError("The called value is not a function."))
 	}
-	id := f.Obj
+	id := f.Obj()
 	obj := v.Heap.Get(id)
 
 	// Dispatch according to the callee object's kind.
@@ -128,7 +128,7 @@ type CallbackRunner struct {
 // closure that does not use rest or arguments objects.
 func (v *Vm) PrepareCallback(callee Value) CallbackRunner {
 	if callee.Kind == KindObj && v.nativeDepth < MaxNativeDepth && len(v.Frames) < MaxDepth {
-		obj := v.Heap.Get(callee.Obj)
+		obj := v.Heap.Get(callee.Obj())
 		if obj.Kind == ObjClosure && obj.Closure() != nil {
 			proto := obj.Closure().Proto
 			if proto.inlineCall() && proto.NoExtra {
@@ -808,8 +808,8 @@ func (v *Vm) runFrames(resumable bool) bool {
 				continue
 			}
 			if a.Kind == KindStr && b.Kind == KindStr {
-				str := v.Atoms.ConcatPair(a.Str, b.Str)
-				v.Stack[n-2] = Value{Kind: KindStr, Str: str}
+				str := v.Atoms.ConcatPair(a.Str(), b.Str())
+				v.Stack[n-2] = StrValue(str)
 				v.Stack = v.Stack[:n-1]
 				continue
 			}
@@ -888,8 +888,8 @@ func (v *Vm) runFrames(resumable bool) bool {
 				continue
 			}
 			if a.Kind == KindStr && b.Kind == KindStr {
-				str := v.Atoms.ConcatPair(a.Str, b.Str)
-				v.Stack[n] = Value{Kind: KindStr, Str: str}
+				str := v.Atoms.ConcatPair(a.Str(), b.Str())
+				v.Stack[n] = StrValue(str)
 				continue
 			}
 			f.PC--
@@ -1034,7 +1034,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 					continue
 				}
 				if aVal.Kind == KindStr && bVal.Kind == KindStr {
-					v.Stack[dst] = Value{Kind: KindStr, Str: v.Atoms.ConcatPair(aVal.Str, bVal.Str)}
+					v.Stack[dst] = StrValue(v.Atoms.ConcatPair(aVal.Str(), bVal.Str()))
 					continue
 				}
 			case 1: // LocalOpSub
@@ -1193,7 +1193,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 			fpos := len(v.Stack) - argc - 2
 			callee := v.Stack[fpos]
 			if callee.Kind == KindObj && v.budget > 1 && len(v.Frames) < MaxDepth {
-				cObj := v.Heap.Get(callee.Obj)
+				cObj := v.Heap.Get(callee.Obj())
 				if cObj.Kind == ObjClosure && cObj.Closure() != nil && cObj.Closure().Proto.inlineCall() {
 					v.budget--
 					proto := cObj.Closure().Proto
@@ -1732,7 +1732,7 @@ func (v *Vm) addValues(a, b Value) (Value, *Value) {
 		if a.Kind == KindStr && b.Kind == KindNum && b.Num == math.Trunc(b.Num) && math.Abs(b.Num) <= MaxSafeInteger {
 			var buf [24]byte
 			digits := strconv.AppendInt(buf[:0], int64(b.Num), 10)
-			text := v.Atoms.Get(a.Str)
+			text := v.Atoms.Get(a.Str())
 			out := v.Atoms.shortText(len(text) + len(digits))
 			copy(out[copy(out, text):], digits)
 			return v.pairedStringVal(unsafe.String(&out[0], len(out))), nil
@@ -1875,7 +1875,7 @@ func (v *Vm) execBinary(code OpCode, a, b Value) execStatus {
 		if err != nil {
 			return v.throwOp(v.ErrorValue(err))
 		}
-		v.push(BoolValue(v.hasProperty(b.Obj, key)))
+		v.push(BoolValue(v.hasProperty(b.Obj(), key)))
 	case OpLt, OpLe, OpGt, OpGe:
 		ok, errVal := v.relational(code, a, b)
 		if errVal != nil {
@@ -2238,7 +2238,7 @@ func (v *Vm) pushLiteral(n int) {
 	// 16 byte loads cannot forward from, and stalls.
 	v.Stack = append(v.Stack, Value{})
 	top := &v.Stack[len(v.Stack)-1]
-	top.Kind, top.Obj = KindObj, id
+	top.Kind, top.ref = KindObj, uint32(id)
 }
 
 // defineLiteralField pops the top value and defines it as data property key
@@ -2247,7 +2247,7 @@ func (v *Vm) pushLiteral(n int) {
 func (v *Vm) defineLiteralField(key Atom) {
 	n := len(v.Stack) - 1
 	if t := &v.Stack[n-1]; t.Kind == KindObj {
-		v.defineLiteral(t.Obj, key, &v.Stack[n])
+		v.defineLiteral(t.Obj(), key, &v.Stack[n])
 	}
 	v.Stack = v.Stack[:n]
 }
@@ -2266,9 +2266,9 @@ func (v *Vm) execObjOp(f *Frame, op *Op) execStatus {
 	case OpArrayPush:
 		val := v.pop()
 		arr := v.top()
-		if arr.Kind == KindObj && v.Heap.Get(arr.Obj).Kind == ObjArray {
+		if arr.Kind == KindObj && v.Heap.Get(arr.Obj()).Kind == ObjArray {
 			v.markContained(val)
-			obj := v.Heap.Get(arr.Obj)
+			obj := v.Heap.Get(arr.Obj())
 			obj.Items = AppendItems(obj.Items, val)
 		}
 	case OpGetProp:
@@ -2290,7 +2290,7 @@ func (v *Vm) execObjOp(f *Frame, op *Op) execStatus {
 		if objVal.Kind != KindObj {
 			return v.throwOp(v.deletePrimitive(objVal, Atom(op.A)))
 		}
-		r := v.deleteObjProp(objVal.Obj, Atom(op.A))
+		r := v.deleteObjProp(objVal.Obj(), Atom(op.A))
 		if r.IsErr {
 			return v.throwOp(r.Err)
 		}
@@ -2315,7 +2315,7 @@ func (v *Vm) execObjOp(f *Frame, op *Op) execStatus {
 		key := v.pop()
 		objVal := v.pop()
 		if key.Kind != KindStr && v.IsNamespace(objVal) {
-			return v.throwOp(v.namespaceKeyError(objVal.Obj))
+			return v.throwOp(v.namespaceKeyError(objVal.Obj()))
 		}
 		a, errVal := v.propKey(key)
 		if errVal != nil {
@@ -2324,7 +2324,7 @@ func (v *Vm) execObjOp(f *Frame, op *Op) execStatus {
 		if objVal.Kind != KindObj {
 			return v.throwOp(v.deletePrimitive(objVal, a))
 		}
-		r := v.deleteObjProp(objVal.Obj, a)
+		r := v.deleteObjProp(objVal.Obj(), a)
 		if r.IsErr {
 			return v.throwOp(r.Err)
 		}
@@ -2344,11 +2344,11 @@ func (v *Vm) execObjOp(f *Frame, op *Op) execStatus {
 		objVal := v.top()
 		if objVal.Kind == KindObj {
 			if val.Kind == KindObj {
-				if cl := v.Heap.Get(val.Obj).Closure(); cl != nil {
-					cl.Home = objVal.Obj
+				if cl := v.Heap.Get(val.Obj()).Closure(); cl != nil {
+					cl.Home = objVal.Obj()
 				}
 			}
-			v.DefineLiteral(objVal.Obj, Atom(op.A), val)
+			v.DefineLiteral(objVal.Obj(), Atom(op.A), val)
 		}
 	case OpDefineElem:
 		val := v.pop()
@@ -2362,7 +2362,7 @@ func (v *Vm) execObjOp(f *Frame, op *Op) execStatus {
 		if thrown != nil {
 			return v.throwOp(*thrown)
 		}
-		v.DefineLiteral(objVal.Obj, a, val)
+		v.DefineLiteral(objVal.Obj(), a, val)
 	case OpConcat:
 		// Join the parts' texts into one new string; a template's parts are
 		// already strings, so no part takes a table slot of its own.
@@ -2416,14 +2416,14 @@ func (v *Vm) execSetProp(f *Frame, objVal, val Value, op *Op) execStatus {
 	if objVal.Kind != KindObj {
 		return v.throwOp(v.primitiveWriteError(objVal, key))
 	}
-	obj := v.Heap.Get(objVal.Obj)
+	obj := v.Heap.Get(objVal.Obj())
 	if obj.Kind == ObjOrdinary && obj.Flags&FlagFrozen == 0 && icIdx < len(f.Func.ICSlots) {
 		if p := ownICHit(&f.Func.ICSlots[icIdx], obj, key); p != nil && p.Flags&PropWritable != 0 {
 			if val.Kind == KindObj {
-				if e := v.rejectCircular(objVal.Obj, val, "Object assignment result"); e != nil {
+				if e := v.rejectCircular(objVal.Obj(), val, "Object assignment result"); e != nil {
 					return v.throwOp(*e)
 				}
-				v.Heap.Get(val.Obj).Contained = true
+				v.Heap.Get(val.Obj()).Contained = true
 			}
 			p.Value = val
 			if op.C == 0 {
@@ -2443,13 +2443,13 @@ func (v *Vm) execSetProp(f *Frame, objVal, val Value, op *Op) execStatus {
 
 	// The general write, then an own entry for the next one when the write
 	// left key as a writable data property of an ordinary object.
-	if e := v.checkAssignment(objVal.Obj, key, val); e != nil {
+	if e := v.checkAssignment(objVal.Obj(), key, val); e != nil {
 		return v.throwOp(*e)
 	}
-	if r := v.setProp(objVal.Obj, key, val); r.IsErr {
+	if r := v.setProp(objVal.Obj(), key, val); r.IsErr {
 		return v.throwOp(r.Err)
 	}
-	if obj = v.Heap.Get(objVal.Obj); obj.Kind == ObjOrdinary && obj.Props.Shape != 0 && icIdx < len(f.Func.ICSlots) {
+	if obj = v.Heap.Get(objVal.Obj()); obj.Kind == ObjOrdinary && obj.Props.Shape != 0 && icIdx < len(f.Func.ICSlots) {
 		if i := obj.Props.Find(key); i >= 0 {
 			if p := &obj.Props.List[i]; isCachableData(p) && p.Flags&PropWritable != 0 {
 				f.Func.ICSlots[icIdx] = ICSlot{Shape: obj.Props.Shape, Index: int32(i)}
@@ -2457,10 +2457,10 @@ func (v *Vm) execSetProp(f *Frame, objVal, val Value, op *Op) execStatus {
 		} else {
 			// The write went to the chain, an inherited setter when the
 			// direct prototype holds one; icSetter takes only such entries.
-			v.fillProtoIC(&f.Func.ICSlots[icIdx], objVal.Obj, key)
+			v.fillProtoIC(&f.Func.ICSlots[icIdx], objVal.Obj(), key)
 		}
 	} else if obj.Kind == ObjOrdinary && len(obj.Props.List) == 0 && icIdx < len(f.Func.ICSlots) {
-		v.fillProtoIC(&f.Func.ICSlots[icIdx], objVal.Obj, key)
+		v.fillProtoIC(&f.Func.ICSlots[icIdx], objVal.Obj(), key)
 	}
 	if op.C == 0 {
 		v.push(val)
@@ -2503,7 +2503,7 @@ func (v *Vm) readProp(f *Frame, objVal Value, key Atom, icIdx int, frames bool) 
 	// An ordinary object answers first from an own inline cache entry, the
 	// common record and instance read. Its own list never holds a virtual
 	// length, so the checks below cannot disagree with a hit.
-	obj := v.Heap.Get(objVal.Obj)
+	obj := v.Heap.Get(objVal.Obj())
 	if obj.Kind == ObjOrdinary && icIdx >= 0 && icIdx < len(f.Func.ICSlots) {
 		if p := ownICHit(&f.Func.ICSlots[icIdx], obj, key); p != nil {
 			v.push(p.Value)
@@ -2545,12 +2545,12 @@ func (v *Vm) readProp(f *Frame, objVal Value, key Atom, icIdx int, frames bool) 
 	}
 
 	// Read through the prototype chain, then cache a direct prototype hit.
-	r := v.memberRead(objVal.Obj, key)
+	r := v.memberRead(objVal.Obj(), key)
 	if r.IsErr {
 		return v.throwOp(r.Err)
 	}
 	if icIdx >= 0 && icIdx < len(f.Func.ICSlots) {
-		v.fillProtoIC(&f.Func.ICSlots[icIdx], objVal.Obj, key)
+		v.fillProtoIC(&f.Func.ICSlots[icIdx], objVal.Obj(), key)
 	}
 	v.push(r.Value)
 	return execContinue
@@ -2563,7 +2563,7 @@ func (v *Vm) ownPropIC(f *Frame, objVal *Value, key Atom, icIdx int) *Prop {
 	if objVal.Kind != KindObj || uint(icIdx) >= uint(len(f.Func.ICSlots)) {
 		return nil
 	}
-	obj := v.Heap.Get(objVal.Obj)
+	obj := v.Heap.Get(objVal.Obj())
 	if obj.Kind != ObjOrdinary {
 		return nil
 	}
@@ -2579,7 +2579,7 @@ func (v *Vm) methodIC(f *Frame, objVal *Value, key Atom, icIdx int) *Prop {
 	if objVal.Kind != KindObj || key == v.Names.Length || uint(icIdx) >= uint(len(f.Func.ICSlots)) {
 		return nil
 	}
-	return v.icHit(&f.Func.ICSlots[icIdx], v.Heap.Get(objVal.Obj), key)
+	return v.icHit(&f.Func.ICSlots[icIdx], v.Heap.Get(objVal.Obj()), key)
 }
 
 // arrayElem returns the element of the array in objVal at index key, or nil
@@ -2592,7 +2592,7 @@ func (v *Vm) arrayElem(objVal *Value, key float64) *Value {
 	if objVal.Kind != KindObj {
 		return nil
 	}
-	obj := v.Heap.Get(objVal.Obj)
+	obj := v.Heap.Get(objVal.Obj())
 	if obj.Kind != ObjArray {
 		return nil
 	}
@@ -2683,7 +2683,7 @@ func (v *Vm) icGetter(ic *ICSlot, obj *Obj, key Atom) (Id, bool) {
 	if !ok {
 		return NoID, false
 	}
-	return v.plainClosure(g.Obj)
+	return v.plainClosure(g.Obj())
 }
 
 // icSetter returns the setter of the inherited accessor ic names for the
@@ -2701,7 +2701,7 @@ func (v *Vm) icSetter(ic *ICSlot, obj *Obj, key Atom) (Id, bool) {
 	if !ok {
 		return NoID, false
 	}
-	return v.plainClosure(s.Obj)
+	return v.plainClosure(s.Obj())
 }
 
 // plainClosure returns id when it is a closure a plain frame runs: not async,
@@ -2852,7 +2852,7 @@ func (v *Vm) isStringData(val Value, key Atom) bool {
 		return true
 	}
 	idx, ok := arrayIndex(v.Atoms.Text(key))
-	n, _ := v.Atoms.unitInfo(val.Str)
+	n, _ := v.Atoms.unitInfo(val.Str())
 	return ok && idx < n
 }
 
@@ -2861,7 +2861,7 @@ func (v *Vm) isStringData(val Value, key Atom) bool {
 func (v *Vm) execGetPrimitive(val Value, key Atom) execStatus {
 	// A string's length is its UTF-16 unit count.
 	if val.Kind == KindStr && key == v.Names.Length {
-		n, _ := v.Atoms.unitInfo(val.Str)
+		n, _ := v.Atoms.unitInfo(val.Str())
 		v.push(NumValue(float64(n)))
 		return execContinue
 	}
@@ -2893,7 +2893,7 @@ func (v *Vm) propKey(val Value) (Atom, *Value) {
 		val = prim
 	}
 	if val.Kind == KindSym {
-		return Atom(val.Sym), nil
+		return Atom(val.Sym()), nil
 	}
 
 	// An opaque key stayed an object and keys by its text.
@@ -2908,7 +2908,7 @@ func (v *Vm) propKey(val Value) (Atom, *Value) {
 func (v *Vm) execGetElem(objVal, key Value) execStatus {
 	// Nullish receivers throw; strings index by UTF-16 code unit.
 	if key.Kind != KindStr && v.IsNamespace(objVal) {
-		return v.throwOp(v.namespaceKeyError(objVal.Obj))
+		return v.throwOp(v.namespaceKeyError(objVal.Obj()))
 	}
 	if objVal.Kind == KindUndef || objVal.Kind == KindNull {
 		return v.throwOp(v.nullishRead(objVal, v.keyMessage(key)))
@@ -2925,7 +2925,7 @@ func (v *Vm) execGetElem(objVal, key Value) execStatus {
 				return v.execGetPrimitive(objVal, a)
 			}
 		}
-		if u, ok := v.Atoms.UnitAt(objVal.Str, idx); ok {
+		if u, ok := v.Atoms.UnitAt(objVal.Str(), idx); ok {
 			v.push(v.CharStr(u))
 		} else {
 			v.push(UndefValue())
@@ -2943,7 +2943,7 @@ func (v *Vm) execGetElem(objVal, key Value) execStatus {
 	// Fast indexed access for arrays and typed arrays, falling back to string
 	// property lookup. A hole or an index past the end reads through the
 	// prototype chain, which may hold the index.
-	obj := v.Heap.Get(objVal.Obj)
+	obj := v.Heap.Get(objVal.Obj())
 	if obj.Kind == ObjArray && key.Kind == KindNum {
 		if idx, ok := FastIndex(key.Num); ok && idx < len(obj.Items) && obj.Items[idx].Kind != KindUninit {
 			v.push(obj.Items[idx])
@@ -2952,7 +2952,7 @@ func (v *Vm) execGetElem(objVal, key Value) execStatus {
 	}
 	if b := typedView(obj); b != nil && key.Kind == KindNum {
 		if idx, ok := FastIndex(key.Num); ok {
-			v.push(v.typedGet(objVal.Obj, b, idx))
+			v.push(v.typedGet(objVal.Obj(), b, idx))
 			return execContinue
 		}
 	}
@@ -2962,7 +2962,7 @@ func (v *Vm) execGetElem(objVal, key Value) execStatus {
 	if errVal != nil {
 		return v.throwOp(*errVal)
 	}
-	r := v.memberRead(objVal.Obj, a)
+	r := v.memberRead(objVal.Obj(), a)
 	if r.IsErr {
 		return v.throwOp(r.Err)
 	}
@@ -2975,7 +2975,7 @@ func (v *Vm) execSetElem(objVal, key, val Value) (Value, execStatus) {
 	// A primitive receiver cannot hold the write; a namespace path takes
 	// only string names, as when it is read.
 	if key.Kind != KindStr && v.IsNamespace(objVal) {
-		return v.namespaceKeyError(objVal.Obj), execThrow
+		return v.namespaceKeyError(objVal.Obj()), execThrow
 	}
 	if objVal.Kind != KindObj {
 		a, thrown := v.propKey(key)
@@ -2998,15 +2998,15 @@ func (v *Vm) execSetElem(objVal, key, val Value) (Value, execStatus) {
 
 	// An object value is checked for a cycle before any write.
 	if keyed {
-		if e := v.checkAssignment(objVal.Obj, a, val); e != nil {
+		if e := v.checkAssignment(objVal.Obj(), a, val); e != nil {
 			return *e, execThrow
 		}
 		v.markContained(val)
 	}
-	obj := v.Heap.Get(objVal.Obj)
+	obj := v.Heap.Get(objVal.Obj())
 	if b := typedView(obj); b != nil && key.Kind == KindNum {
 		if idx, ok := FastIndex(key.Num); ok {
-			if errVal := v.typedSet(objVal.Obj, b, idx, val); errVal != nil {
+			if errVal := v.typedSet(objVal.Obj(), b, idx, val); errVal != nil {
 				return *errVal, execThrow
 			}
 			return UndefValue(), execContinue
@@ -3037,7 +3037,7 @@ func (v *Vm) execSetElem(objVal, key, val Value) (Value, execStatus) {
 		}
 		a = k
 	}
-	if r := v.setProp(objVal.Obj, a, val); r.IsErr {
+	if r := v.setProp(objVal.Obj(), a, val); r.IsErr {
 		return r.Err, execThrow
 	}
 	return UndefValue(), execContinue
@@ -3122,7 +3122,7 @@ func (v *Vm) instanceOf(a, b Value) (bool, *Value) {
 		err := v.TypeError("The right-hand side of 'instanceof' is not callable.")
 		return false, &err
 	}
-	r := v.getProp(b.Obj, v.Names.Prototype, b)
+	r := v.getProp(b.Obj(), v.Names.Prototype, b)
 	if r.IsErr {
 		err := r.Err
 		return false, &err
@@ -3136,8 +3136,8 @@ func (v *Vm) instanceOf(a, b Value) (bool, *Value) {
 	if a.Kind != KindObj {
 		return false, nil
 	}
-	for cur := v.Heap.Get(a.Obj).Proto; cur != NoID; cur = v.Heap.Get(cur).Proto {
-		if cur == r.Value.Obj {
+	for cur := v.Heap.Get(a.Obj()).Proto; cur != NoID; cur = v.Heap.Get(cur).Proto {
+		if cur == r.Value.Obj() {
 			return true, nil
 		}
 	}
@@ -3172,9 +3172,9 @@ func (v *Vm) templateObject(i int) Value {
 	rawArr := v.NewArray(raw)
 	arr := v.NewArray(cooked)
 	if arr.Kind == KindObj {
-		v.Heap.Get(arr.Obj).Props.PushNew(v.Atoms.Intern("raw"), rawArr, 0)
+		v.Heap.Get(arr.Obj()).Props.PushNew(v.Atoms.Intern("raw"), rawArr, 0)
 		if i < len(v.templateObjs) {
-			v.templateObjs[i] = arr.Obj
+			v.templateObjs[i] = arr.Obj()
 		}
 	}
 	return arr
@@ -3242,7 +3242,7 @@ func (v *Vm) makeClosure(f *Frame, idx uint32) Value {
 	if proto.IsArrow {
 		cd.This = v.Stack[f.Base+1]
 		if c := v.Stack[f.Base]; c.Kind == KindObj {
-			if cl := v.Heap.Get(c.Obj).Closure(); cl != nil {
+			if cl := v.Heap.Get(c.Obj()).Closure(); cl != nil {
 				cd.Home = cl.Home
 			}
 		}
@@ -3278,10 +3278,10 @@ func (v *Vm) execCallInstruction(argc int) execStatus {
 	}
 
 	// Push a closure frame directly, or invoke native/bound/namespace callees.
-	obj := v.Heap.Get(callee.Obj)
+	obj := v.Heap.Get(callee.Obj())
 	switch obj.Kind {
 	case ObjClosure:
-		if thrown, failed := v.pushClosureFrame(callee.Obj, fpos, argc, false, false); failed {
+		if thrown, failed := v.pushClosureFrame(callee.Obj(), fpos, argc, false, false); failed {
 			v.Stack = v.Stack[:fpos]
 			return v.throwOp(thrown)
 		}
@@ -3298,9 +3298,9 @@ func (v *Vm) execCallInstruction(argc int) execStatus {
 		}
 		v.Stack = v.Stack[:fpos]
 		if h := nd.Host; h != nil {
-			return v.callHostOp(h, callee.Obj, thisVal, args)
+			return v.callHostOp(h, callee.Obj(), thisVal, args)
 		}
-		r := v.callNative(nd.Fn, callee.Obj, thisVal, args)
+		r := v.callNative(nd.Fn, callee.Obj(), thisVal, args)
 		if r.IsErr {
 			return v.throwOp(r.Err)
 		}

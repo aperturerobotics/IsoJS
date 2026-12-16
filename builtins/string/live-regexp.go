@@ -82,12 +82,12 @@ func asLiveRegExp(v *jsvm.Vm, x jsvm.Value) (reRef, bool) {
 	if x.Kind != jsvm.KindObj {
 		return reRef{}, false
 	}
-	o := v.Obj(x.Obj)
+	o := v.Obj(x.Obj())
 	if o == nil {
 		return reRef{}, false
 	}
 	d, ok := o.Data().(*liveRegExp)
-	return reRef{id: x.Obj, d: d}, ok
+	return reRef{id: x.Obj(), d: d}, ok
 }
 
 // newLiveRegExp is the VM's RegExpFactory: it compiles pattern with flags and
@@ -140,7 +140,7 @@ func installLiveRegExp(v *jsvm.Vm) {
 	v.RegExpFactory = newLiveRegExp
 	rp := v.Realm.RegExpProto
 	ctor := v.Ctor("RegExp", 2, lRegExpCtor, rp, jsvm.UndefVal())
-	v.Methods(ctor.Obj, []jsvm.MethodSpec{{Name: "escape", Length: 1, Fn: lRegExpEscape}})
+	v.Methods(ctor.Obj(), []jsvm.MethodSpec{{Name: "escape", Length: 1, Fn: lRegExpEscape}})
 
 	// Each accessor is a getter only. Read from RegExp.prototype itself, it
 	// gives the empty pattern's value, protoVal, when it has one; any other
@@ -149,7 +149,7 @@ func installLiveRegExp(v *jsvm.Vm) {
 		fn := v.NativeFunction("get "+name, 0, func(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 			r, ok := asLiveRegExp(v, this)
 			if !ok {
-				if protoVal != nil && this.Kind == jsvm.KindObj && this.Obj == rp {
+				if protoVal != nil && this.Kind == jsvm.KindObj && this.Obj() == rp {
 					return protoVal(v), nil
 				}
 				return jsvm.UndefVal(), v.ThrowIncompatible("RegExp.prototype."+name, this)
@@ -186,11 +186,11 @@ func lRegExpCtor(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, callee jsvm.Id)
 	// its constructor is RegExp.
 	patArg, flagArg := jsvm.Arg(args, 0), jsvm.Arg(args, 1)
 	if _, ok := asLiveRegExp(v, patArg); ok && this.Kind != jsvm.KindUninit && isUndef(flagArg) {
-		ctor, err := v.Get(patArg.Obj, v.Names.Constructor)
+		ctor, err := v.Get(patArg.Obj(), v.Names.Constructor)
 		if err != nil {
 			return jsvm.UndefVal(), err
 		}
-		if ctor.Kind == jsvm.KindObj && ctor.Obj == callee {
+		if ctor.Kind == jsvm.KindObj && ctor.Obj() == callee {
 			return patArg, nil
 		}
 	}
@@ -335,7 +335,7 @@ func lReTest(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Va
 
 func lReToString(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 	// RegExp.prototype itself shows as the empty pattern.
-	if this.Kind == jsvm.KindObj && this.Obj == v.Realm.RegExpProto {
+	if this.Kind == jsvm.KindObj && this.Obj() == v.Realm.RegExpProto {
 		return v.StrVal("/" + emptyRegExpSource + "/"), nil
 	}
 	r, err := thisRegExp(v, this, "toString")
@@ -418,10 +418,10 @@ func liveMatchArray(v *jsvm.Vm, sub *subject, m *Match, indices bool) jsvm.Value
 	if indices {
 		n++
 	}
-	v.ReserveProps(arr.Obj, n)
-	v.Define(arr.Obj, v.Names.Index, jsvm.NumVal(float64(m.Start())))
-	v.Define(arr.Obj, v.Names.Input, sub.inputVal(v))
-	v.Define(arr.Obj, v.Names.Groups, liveNamedGroups(v, sub, m))
+	v.ReserveProps(arr.Obj(), n)
+	v.Define(arr.Obj(), v.Names.Index, jsvm.NumVal(float64(m.Start())))
+	v.Define(arr.Obj(), v.Names.Input, sub.inputVal(v))
+	v.Define(arr.Obj(), v.Names.Groups, liveNamedGroups(v, sub, m))
 	if !indices {
 		return arr
 	}
@@ -448,8 +448,8 @@ func liveMatchArray(v *jsvm.Vm, sub *subject, m *Match, indices bool) jsvm.Value
 		}
 		groups = jsvm.ObjVal(id)
 	}
-	v.Define(ind.Obj, v.Names.Groups, groups)
-	v.Define(arr.Obj, v.Names.Indices, ind)
+	v.Define(ind.Obj(), v.Names.Groups, groups)
+	v.Define(arr.Obj(), v.Names.Indices, ind)
 	return arr
 }
 

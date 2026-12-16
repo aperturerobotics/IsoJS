@@ -22,7 +22,7 @@ func BuiltinNumber(v *vm.VM, val vm.Value) (float64, error) {
 	if val.Kind != vm.KindObj {
 		return v.ToNumber(val)
 	}
-	switch v.Obj(val.Obj).Kind {
+	switch v.Obj(val.Obj()).Kind {
 	case vm.ObjDate:
 		return v.DateOf(val).Time, nil
 	case vm.ObjNamespace:
@@ -46,7 +46,7 @@ func BuiltinString(v *vm.VM, val vm.Value) (string, error) {
 	if val.Kind != vm.KindObj {
 		return v.ToString(val)
 	}
-	id := val.Obj
+	id := val.Obj()
 	obj := v.Obj(id)
 	switch obj.Kind {
 	case vm.ObjArray:
@@ -134,10 +134,10 @@ func errorText(v *vm.VM, id vm.Id) string {
 	// A missing or non-string name is "Error" and a message is "".
 	name, msg := "Error", ""
 	if n := v.GetObj(id, v.Names.Name); n.Kind == vm.KindStr {
-		name = v.Text(n.Str)
+		name = v.Text(n.Str())
 	}
 	if m := v.GetObj(id, v.Names.Message); m.Kind == vm.KindStr {
-		msg = v.Text(m.Str)
+		msg = v.Text(m.Str())
 	}
 
 	// Join the parts, dropping an empty one.

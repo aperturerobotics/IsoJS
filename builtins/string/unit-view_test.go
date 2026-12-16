@@ -44,8 +44,8 @@ func TestUnitViewMatchesText(t *testing.T) {
 		var texts [2]string
 		var ids [2]jsvm.StrID
 		for k := range texts {
-			ids[k] = str(rng.IntN(2) == 0, 12).Str
-			texts[k], _ = ltext(v, jsvm.Value{Kind: jsvm.KindStr, Str: ids[k]})
+			ids[k] = str(rng.IntN(2) == 0, 12).Str()
+			texts[k], _ = ltext(v, jsvm.StrValue(ids[k]))
 		}
 		pos := func() jsvm.Value {
 			switch rng.IntN(8) {

@@ -323,7 +323,7 @@ func installLiveString(v *jsvm.Vm) {
 
 	// fromCharCode and fromCodePoint convert without program code and keep
 	// no argument, so they read their arguments on the operand stack.
-	v.Methods(ctor.Obj, []jsvm.MethodSpec{
+	v.Methods(ctor.Obj(), []jsvm.MethodSpec{
 		{Name: "fromCharCode", Length: 1, Fn: lFromCharCode, BorrowsArgs: true},
 		{Name: "fromCodePoint", Length: 1, Fn: lFromCodePoint, BorrowsArgs: true},
 		{Name: "raw", Length: 1, Fn: lRaw},
@@ -499,7 +499,7 @@ func lRaw(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, e
 	if template.Kind != jsvm.KindObj || v.IsNamespace(template) {
 		return jsvm.UndefVal(), v.ThrowTypeError("String.raw expects a template object with a raw array.")
 	}
-	raw, err := v.Get(template.Obj, v.Atoms.Intern("raw"))
+	raw, err := v.Get(template.Obj(), v.Atoms.Intern("raw"))
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
@@ -517,7 +517,7 @@ func lRaw(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, e
 	}
 
 	// Read the length of the raw array, capped at the maximum array length.
-	lenVal, err := v.Get(raw.Obj, v.Names.Length)
+	lenVal, err := v.Get(raw.Obj(), v.Names.Length)
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
@@ -534,7 +534,7 @@ func lRaw(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, e
 	// string length.
 	var b wtf8Builder
 	for i := 0; i < int(count); i++ {
-		p, err := v.Get(raw.Obj, v.Atoms.Intern(strconv.Itoa(i)))
+		p, err := v.Get(raw.Obj(), v.Atoms.Intern(strconv.Itoa(i)))
 		if err != nil {
 			return jsvm.UndefVal(), err
 		}

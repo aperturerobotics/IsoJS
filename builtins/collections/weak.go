@@ -30,7 +30,7 @@ func setupWeak(m *vm.VM) {
 // holdable reports whether v can key a weak table: any object except a
 // module namespace.
 func holdable(m *vm.VM, v vm.Value) bool {
-	return v.Kind == vm.KindObj && m.Obj(v.Obj).Kind != vm.ObjNamespace
+	return v.Kind == vm.KindObj && m.Obj(v.Obj()).Kind != vm.ObjNamespace
 }
 
 // weakKey is nil when v can key a weak table, and otherwise the TypeError
@@ -46,7 +46,7 @@ func weakKey(m *vm.VM, v vm.Value, label string) error {
 // WeakSet(iterable) otherwise; the callee's data is the prototype.
 func weakCtor(pairs bool) vm.HostFn {
 	return func(m *vm.VM, this vm.Value, args []vm.Value, callee vm.ID) (vm.Value, error) {
-		return newWeak(m, this, args, m.CalleeData(callee).Obj, pairs)
+		return newWeak(m, this, args, m.CalleeData(callee).Obj(), pairs)
 	}
 }
 
@@ -84,11 +84,11 @@ func newWeak(m *vm.VM, this vm.Value, args []vm.Value, proto vm.ID, pairs bool) 
 		if item.Kind != vm.KindObj {
 			return m.ThrowTypeError("new WeakMap(...) expects [key, value] pairs as entry objects.")
 		}
-		k, err := m.Get(item.Obj, k0)
+		k, err := m.Get(item.Obj(), k0)
 		if err != nil {
 			return err
 		}
-		v, err := m.Get(item.Obj, k1)
+		v, err := m.Get(item.Obj(), k1)
 		if err != nil {
 			return err
 		}
@@ -112,7 +112,7 @@ func weakTable(m *vm.VM, this vm.Value, method string, mapOnly, setOnly bool) (*
 	// Name the receiver's own type in the message when it is a WeakMap.
 	label := "WeakSet"
 	if this.Kind == vm.KindObj {
-		o := m.Obj(this.Obj)
+		o := m.Obj(this.Obj())
 		if o.Kind == vm.ObjWeakMap {
 			label = "WeakMap"
 		}

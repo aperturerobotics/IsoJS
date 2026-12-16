@@ -15,21 +15,21 @@ func TestVmCoreHelpersAndErrors(t *testing.T) {
 
 	// Verify string, atom, error, and namespace helper methods.
 	s := v.StringOfStr("hello")
-	if v.Text(s.Str) != "hello" {
-		t.Fatalf("StringOfStr = %q", v.Text(s.Str))
+	if v.Text(s.Str()) != "hello" {
+		t.Fatalf("StringOfStr = %q", v.Text(s.Str()))
 	}
 	a := v.Atoms.Intern("world")
-	if v.Text(v.AtomVal(a).Str) != "world" {
-		t.Fatalf("AtomVal = %q", v.Text(v.AtomVal(a).Str))
+	if v.Text(v.AtomVal(a).Str()) != "world" {
+		t.Fatalf("AtomVal = %q", v.Text(v.AtomVal(a).Str()))
 	}
 	inv := v.InvalidData("bad payload")
-	if inv.Kind != KindObj || v.Heap.Get(inv.Obj).Failure() == nil || v.Heap.Get(inv.Obj).Failure().Kind != DiagnosticInvalidDataValue {
+	if inv.Kind != KindObj || v.Heap.Get(inv.Obj()).Failure() == nil || v.Heap.Get(inv.Obj()).Failure().Kind != DiagnosticInvalidDataValue {
 		t.Fatal("InvalidData must produce DiagnosticInvalidDataValue failure")
 	}
 
 	// Verify namespace references, exception handler accessors, and template cache accessors.
 	ns := v.NsRef(NsPath{Name: a, Root: true})
-	if ns.Kind != KindObj || v.Heap.Get(ns.Obj).Kind != ObjNamespace {
+	if ns.Kind != KindObj || v.Heap.Get(ns.Obj()).Kind != ObjNamespace {
 		t.Fatal("NsRef failed")
 	}
 	*v.HandlersMut() = append(*v.HandlersMut(), Handler{PC: 3, SP: 1})
@@ -57,7 +57,7 @@ func TestVmLoadBigints(t *testing.T) {
 	v.Load(prog)
 
 	// Verify BigInt interning.
-	if v.Consts[0].Kind != KindBig || v.Consts[0].Obj != v.Consts[1].Obj {
+	if v.Consts[0].Kind != KindBig || v.Consts[0].Obj() != v.Consts[1].Obj() {
 		t.Fatalf("expected interned BigInt zero: %+v vs %+v", v.Consts[0], v.Consts[1])
 	}
 	if v.BigOf(v.Consts[2]).String() != "123456" {
@@ -103,7 +103,7 @@ func TestVmPropertiesArraysAndAccessors(t *testing.T) {
 
 	// Exercise array out-of-bounds reads, index growth, overwrite, and length updates.
 	arrVal := v.NewArray([]Value{NumValue(10)})
-	arr := arrVal.Obj
+	arr := arrVal.Obj()
 	if got := v.getObjProp(arr, v.Atoms.Intern("5")); !got.IsUndef() {
 		t.Fatalf("out-of-bounds array read = %+v", got)
 	}
@@ -281,7 +281,7 @@ func TestVmExecEdgeCases(t *testing.T) {
 	callerObj := NewObj(v2.Realm.FunctionProto, ObjClosure)
 	callerObj.SetClosure(&ClosureData{Proto: callerProto, Home: NoID})
 	res := v2.Call(ObjValue(v2.Alloc(callerObj)), UndefValue(), nil)
-	if res.IsErr || res.Value.Kind != KindObj || v2.Heap.Get(res.Value.Obj).Promise().Value.Num != 55 {
+	if res.IsErr || res.Value.Kind != KindObj || v2.Heap.Get(res.Value.Obj()).Promise().Value.Num != 55 {
 		t.Fatalf("non-base async call failed: %+v", res)
 	}
 
@@ -338,7 +338,7 @@ func TestVmAdditionalBranchCoverage(t *testing.T) {
 	// getProp reads array length directly and arrayIndex rejects non-canonical keys.
 	v := NewDefault()
 	arr := v.NewArray([]Value{NumValue(1), NumValue(2)})
-	if r := v.getProp(arr.Obj, v.Names.Length, arr); r.IsErr || r.Value.Num != 2 {
+	if r := v.getProp(arr.Obj(), v.Names.Length, arr); r.IsErr || r.Value.Num != 2 {
 		t.Fatalf("array length getProp = %+v, want 2", r)
 	}
 	for _, bad := range []string{"", "01", "12345678901"} {

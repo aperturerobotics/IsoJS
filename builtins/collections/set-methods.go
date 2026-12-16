@@ -41,13 +41,13 @@ type setLike struct {
 // getters, and checks them as psychoscript's set_method does.
 func readSetLike(m *vm.VM, name string, other vm.Value) (*setLike, error) {
 	// The argument must be an object other than a namespace.
-	if other.Kind != vm.KindObj || m.Obj(other.Obj).Kind == vm.ObjNamespace {
+	if other.Kind != vm.KindObj || m.Obj(other.Obj()).Kind == vm.ObjNamespace {
 		return nil, m.ThrowTypeError(fmt.Sprintf("Set.%s expects a Set-like object.", name))
 	}
 
 	// The size must be a number other than NaN whose integer part is not
 	// negative.
-	raw, err := m.Get(other.Obj, m.Atoms.Intern("size"))
+	raw, err := m.Get(other.Obj(), m.Atoms.Intern("size"))
 	if err != nil {
 		return nil, err
 	}
@@ -64,11 +64,11 @@ func readSetLike(m *vm.VM, name string, other vm.Value) (*setLike, error) {
 	}
 
 	// Both has and keys are read before either is checked.
-	has, err := m.Get(other.Obj, m.Atoms.Intern("has"))
+	has, err := m.Get(other.Obj(), m.Atoms.Intern("has"))
 	if err != nil {
 		return nil, err
 	}
-	keys, err := m.Get(other.Obj, m.Atoms.Intern("keys"))
+	keys, err := m.Get(other.Obj(), m.Atoms.Intern("keys"))
 	if err != nil {
 		return nil, err
 	}
@@ -187,11 +187,11 @@ func walkKeys(m *vm.VM, name string, self, res *vm.OrderedMap, rec *setLike, res
 
 	// next is read once, before the first step.
 	var next vm.Value
-	isArray := m.Obj(iter.Obj).Kind == vm.ObjArray
+	isArray := m.Obj(iter.Obj()).Kind == vm.ObjArray
 	if isArray {
-		iter = m.NewExoticIter(iter.Obj, vm.IterValues)
+		iter = m.NewExoticIter(iter.Obj(), vm.IterValues)
 	} else {
-		next, err = m.Get(iter.Obj, m.Atoms.Intern("next"))
+		next, err = m.Get(iter.Obj(), m.Atoms.Intern("next"))
 		if err != nil {
 			return vm.Undef(), err
 		}
@@ -242,7 +242,7 @@ func walkKeys(m *vm.VM, name string, self, res *vm.OrderedMap, rec *setLike, res
 func stepKeys(m *vm.VM, iter, next vm.Value, isArray bool) (vm.Value, bool, error) {
 	// An array's values iterator steps without program code.
 	if isArray {
-		item, ok := m.StepExoticIter(iter.Obj)
+		item, ok := m.StepExoticIter(iter.Obj())
 		return item, ok, nil
 	}
 	r, err := m.Invoke(next, iter, nil)
@@ -252,11 +252,11 @@ func stepKeys(m *vm.VM, iter, next vm.Value, isArray bool) (vm.Value, bool, erro
 	if r.Kind != vm.KindObj {
 		return vm.Undef(), false, m.ThrowTypeError("Iterator next() result must be an object.")
 	}
-	done, err := m.Get(r.Obj, m.Atoms.Intern("done"))
+	done, err := m.Get(r.Obj(), m.Atoms.Intern("done"))
 	if err != nil || m.Truthy(done) {
 		return vm.Undef(), false, err
 	}
-	item, err := m.Get(r.Obj, m.Atoms.Intern("value"))
+	item, err := m.Get(r.Obj(), m.Atoms.Intern("value"))
 	return item, err == nil, err
 }
 
@@ -267,13 +267,13 @@ func stepKeys(m *vm.VM, iter, next vm.Value, isArray bool) (vm.Value, bool, erro
 // object.
 func closeKeys(m *vm.VM, iter vm.Value) error {
 	// The kinds without program code to run need no return call.
-	o := m.Obj(iter.Obj)
+	o := m.Obj(iter.Obj())
 	switch o.Kind {
 	case vm.ObjGenerator:
 		if o.Gen() == nil || o.Gen().Status != vm.GenSuspended {
 			return nil
 		}
-		if _, _, thrown := m.ResumeGenerator(iter.Obj, 1, vm.Undef()); thrown != nil {
+		if _, _, thrown := m.ResumeGenerator(iter.Obj(), 1, vm.Undef()); thrown != nil {
 			return m.Throw(*thrown)
 		}
 		return nil
@@ -282,7 +282,7 @@ func closeKeys(m *vm.VM, iter vm.Value) error {
 	}
 
 	// Any other iterator closes through its own return.
-	f, err := m.Get(iter.Obj, m.Atoms.Intern("return"))
+	f, err := m.Get(iter.Obj(), m.Atoms.Intern("return"))
 	if err != nil || f.IsNullish() {
 		return err
 	}

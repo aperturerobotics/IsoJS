@@ -103,7 +103,7 @@ func paramsCtor(m *vm.VM, p *protos, this vm.Value, args []vm.Value) (vm.Value, 
 	switch init.Kind {
 	case vm.KindUndef:
 	case vm.KindStr:
-		list = parseQuery(vm.HostText(m.Text(init.Str)))
+		list = parseQuery(vm.HostText(m.Text(init.Str())))
 	case vm.KindNull, vm.KindNum, vm.KindBool:
 		s, err := builtinString(m, init)
 		if err != nil {
@@ -294,6 +294,6 @@ func paramsIter(name string, kind vm.IterKind) vm.HostFn {
 		if _, err := thisParams(m, this, name); err != nil {
 			return vm.Undef(), err
 		}
-		return m.NewExoticIter(this.Obj, kind), nil
+		return m.NewExoticIter(this.Obj(), kind), nil
 	}
 }

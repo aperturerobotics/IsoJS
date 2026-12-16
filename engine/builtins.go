@@ -169,11 +169,11 @@ func formatValueDepth(v *vm.Vm, val vm.Value, depth int) string {
 	case vm.KindNum:
 		return vm.NumToString(val.Num)
 	case vm.KindStr:
-		return strconv.Quote(v.Text(val.Str))
+		return strconv.Quote(v.Text(val.Str()))
 	case vm.KindBigInt:
 		return v.BigOf(val).String() + "n"
 	case vm.KindObj:
-		obj := v.Heap.Get(val.Obj)
+		obj := v.Heap.Get(val.Obj())
 		switch obj.Kind {
 		case vm.ObjClosure:
 			if obj.Closure() != nil && obj.Closure().Proto != nil {
@@ -247,7 +247,7 @@ func vmToGo(v *vm.Vm, val vm.Value, depth int) any {
 		}
 		return val.Num
 	case vm.KindStr:
-		return v.Text(val.Str)
+		return v.Text(val.Str())
 	case vm.KindObj:
 		if text, valid, ok := dateHostText(v, val); ok {
 			if !valid {
@@ -255,7 +255,7 @@ func vmToGo(v *vm.Vm, val vm.Value, depth int) any {
 			}
 			return text
 		}
-		obj := v.Heap.Get(val.Obj)
+		obj := v.Heap.Get(val.Obj())
 		if obj.Kind == vm.ObjArray {
 			out := make([]any, len(obj.Items))
 			for i, el := range obj.Items {

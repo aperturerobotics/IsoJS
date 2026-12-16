@@ -53,10 +53,10 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		// A dense array the VM walks itself spreads its items as they are,
 		// holes as undefined: the steps its exotic iterator would take, which
 		// open for no fuel and call nothing.
-		if src.Kind == KindObj && arr.Kind == KindObj && v.spreadsDirect(src.Obj) {
-			items := v.Heap.Get(src.Obj).Items
+		if src.Kind == KindObj && arr.Kind == KindObj && v.spreadsDirect(src.Obj()) {
+			items := v.Heap.Get(src.Obj()).Items
 			v.markContainedAll(items)
-			aObj := v.Heap.Get(arr.Obj)
+			aObj := v.Heap.Get(arr.Obj())
 			at := len(aObj.Items)
 			aObj.Items = AppendItems(aObj.Items, items...)
 			for i := at; i < len(aObj.Items); i++ {
@@ -83,7 +83,7 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		}
 		if arr.Kind == KindObj {
 			v.markContainedAll(items)
-			aObj := v.Heap.Get(arr.Obj)
+			aObj := v.Heap.Get(arr.Obj())
 			aObj.Items = AppendItems(aObj.Items, items...)
 		}
 	case OpObjectSpread:
@@ -93,10 +93,10 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 			return v.throwOp(v.notInspectable("Object spread"))
 		}
 		if v.IsNamespace(src) {
-			return v.throwOp(v.NamespaceNotData("Object spread", src.Obj))
+			return v.throwOp(v.NamespaceNotData("Object spread", src.Obj()))
 		}
 		if dst.Kind == KindObj {
-			if errVal, isErr := v.copyEnumerable(dst.Obj, src, nil); isErr {
+			if errVal, isErr := v.copyEnumerable(dst.Obj(), src, nil); isErr {
 				return v.throwOp(errVal)
 			}
 		}
@@ -115,7 +115,7 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		// the heap never frees, stops pinning them.
 		var args []Value
 		if argsVal.Kind == KindObj {
-			a := v.Heap.Get(argsVal.Obj)
+			a := v.Heap.Get(argsVal.Obj())
 			args, a.Items = a.Items, nil
 		}
 		if op.Code == OpNewSpread {
@@ -143,7 +143,7 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 			return v.throwOp(v.notInspectable("for...in"))
 		}
 		if v.IsNamespace(src) {
-			names, errVal := v.NamespaceNames(src.Obj)
+			names, errVal := v.NamespaceNames(src.Obj())
 			if errVal != nil {
 				return v.throwOp(*errVal)
 			}
@@ -293,13 +293,13 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 			if errVal != nil {
 				return v.throwOp(*errVal)
 			}
-			return v.pushRes(v.getProp(base.Obj, a, base))
+			return v.pushRes(v.getProp(base.Obj(), a, base))
 		}
 		return v.execGetElem(base, key)
 	case OpDestructProp:
 		base := v.pop()
 		if v.isPromise(base) {
-			return v.pushRes(v.getProp(base.Obj, Atom(op.A), base))
+			return v.pushRes(v.getProp(base.Obj(), Atom(op.A), base))
 		}
 		return v.execGetProp(f, base, Atom(op.A), -1)
 	case OpObjRest:
@@ -320,7 +320,7 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 			return v.throwOp(v.notInspectable("Object destructuring"))
 		}
 		if v.IsNamespace(src) {
-			return v.throwOp(v.NamespaceNotData("Object destructuring", src.Obj))
+			return v.throwOp(v.NamespaceNotData("Object destructuring", src.Obj()))
 		}
 		out := v.NewObject()
 		if errVal, isErr := v.copyEnumerable(out, src, excl); isErr {
@@ -428,7 +428,7 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		fn := v.pop()
 		obj := v.top()
 		if obj.Kind == KindObj {
-			v.defineAccessorHalf(obj.Obj, Atom(op.A), fn, op.Flags)
+			v.defineAccessorHalf(obj.Obj(), Atom(op.A), fn, op.Flags)
 		}
 	case OpDefineAccessorElem:
 		fn := v.pop()
@@ -439,7 +439,7 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 			if errVal != nil {
 				return v.throwOp(*errVal)
 			}
-			v.defineAccessorHalf(obj.Obj, a, fn, op.Flags)
+			v.defineAccessorHalf(obj.Obj(), a, fn, op.Flags)
 		}
 	case OpDefineClassField:
 		val := v.pop()
@@ -450,7 +450,7 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 			if errVal != nil {
 				return v.throwOp(*errVal)
 			}
-			if errVal, ok := v.defineField(obj.Obj, a, val); !ok {
+			if errVal, ok := v.defineField(obj.Obj(), a, val); !ok {
 				return v.throwOp(errVal)
 			}
 		}
@@ -478,8 +478,8 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		n := len(v.Stack)
 		fn, home := v.Stack[n-1], v.Stack[n-1-int(op.A)]
 		if fn.Kind == KindObj && home.Kind == KindObj {
-			if cl := v.Heap.Get(fn.Obj).Closure(); cl != nil {
-				cl.Home = home.Obj
+			if cl := v.Heap.Get(fn.Obj()).Closure(); cl != nil {
+				cl.Home = home.Obj()
 			}
 		}
 	case OpSuperCall:
@@ -515,7 +515,7 @@ func (v *Vm) execLocalStore(f *Frame, op *Op) execStatus {
 		if aVal.Kind == KindNum && bVal.Kind == KindNum {
 			out = NumValue(aVal.Num + bVal.Num)
 		} else if aVal.Kind == KindStr && bVal.Kind == KindStr {
-			out = Value{Kind: KindStr, Str: v.Atoms.ConcatPair(aVal.Str, bVal.Str)}
+			out = StrValue(v.Atoms.ConcatPair(aVal.Str(), bVal.Str()))
 		} else {
 			sum, thrown := v.addValues(aVal, bVal)
 			if thrown != nil {
@@ -851,21 +851,21 @@ func (v *Vm) copyEnumerable(dst Id, src Value, excl map[Atom]bool) (Value, bool)
 	switch src.Kind {
 	case KindObj:
 		// String keys then symbols, each enumerable when reached.
-		for _, k := range v.OwnPropertyKeys(src.Obj) {
+		for _, k := range v.OwnPropertyKeys(src.Obj()) {
 			if excl[k] {
 				continue
 			}
-			if s, ok := v.OwnSlot(src.Obj, k); !ok || !s.Enumerable {
+			if s, ok := v.OwnSlot(src.Obj(), k); !ok || !s.Enumerable {
 				continue
 			}
-			r := v.getProp(src.Obj, k, src)
+			r := v.getProp(src.Obj(), k, src)
 			if r.IsErr {
 				return r.Err, true
 			}
 			v.defineOwn(dst, k, r.Value, PropDefault)
 		}
 	case KindStr:
-		for i, u := range UnitsOf(v.Atoms.Get(src.Str)) {
+		for i, u := range UnitsOf(v.Atoms.Get(src.Str())) {
 			key := v.Atoms.Intern(strconv.Itoa(i))
 			if !excl[key] {
 				v.defineOwn(dst, key, v.CharStr(u), PropDefault)
@@ -886,7 +886,7 @@ func (v *Vm) nameByKey(mode uint32) {
 	if fn.Kind != KindObj {
 		return
 	}
-	obj := v.Heap.Get(fn.Obj)
+	obj := v.Heap.Get(fn.Obj())
 	if obj.Kind != ObjClosure {
 		return
 	}
@@ -898,9 +898,9 @@ func (v *Vm) nameByKey(mode uint32) {
 	key := v.Stack[n-2]
 	var shown string
 	if key.Kind == KindSym {
-		shown = "[" + v.Atoms.Text(Atom(key.Sym)) + "]"
+		shown = "[" + v.Atoms.Text(Atom(key.Sym())) + "]"
 	} else {
-		shown = v.Text(key.Str)
+		shown = v.Text(key.Str())
 	}
 	switch mode {
 	case 1:
@@ -908,7 +908,7 @@ func (v *Vm) nameByKey(mode uint32) {
 	case 2:
 		shown = "set " + shown
 	}
-	v.defineOwn(fn.Obj, v.Names.Name, v.StrVal(shown), PropConfigurable)
+	v.defineOwn(fn.Obj(), v.Names.Name, v.StrVal(shown), PropConfigurable)
 }
 
 // ForOf iterates src as for-of does, calling each with every value in turn.

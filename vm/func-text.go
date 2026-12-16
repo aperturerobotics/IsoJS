@@ -21,7 +21,7 @@ func (v *Vm) FuncText(id Id) (string, error) {
 	}
 	name := ""
 	if nv.Kind == KindStr {
-		name = v.Text(nv.Str)
+		name = v.Text(nv.Str())
 	}
 	return "function " + name + "() { [native code] }", nil
 }

@@ -195,7 +195,7 @@ func (v *Vm) CompareNumeric(a, b Value) int {
 func (v *Vm) bigCompareOther(x *big.Int, o Value) (int, bool, *Value) {
 	// A string compares as the integer it parses to, never as a float.
 	if o.Kind == KindStr {
-		y, ok := ParseBig(v.Atoms.Get(o.Str))
+		y, ok := ParseBig(v.Atoms.Get(o.Str()))
 		if !ok {
 			return 0, false, nil
 		}
@@ -245,7 +245,7 @@ func (v *Vm) bigLooseEq(x BigNum, o Value) bool {
 		ord, ok := cmpBigNum(x.Int(), o.Num)
 		return ok && ord == 0
 	case KindStr:
-		y, ok := ParseBig(v.Atoms.Get(o.Str))
+		y, ok := ParseBig(v.Atoms.Get(o.Str()))
 		return ok && x.Cmp(y) == 0
 	default:
 		return false
@@ -286,7 +286,7 @@ func (v *Vm) relational(code OpCode, a, b Value) (bool, *Value) {
 
 	// Two strings compare as text and a BigInt operand compares exactly.
 	if a.Kind == KindStr && b.Kind == KindStr {
-		return compareStrings(code, v.Atoms.Get(a.Str), v.Atoms.Get(b.Str)), nil
+		return compareStrings(code, v.Atoms.Get(a.Str()), v.Atoms.Get(b.Str())), nil
 	}
 	if a.Kind == KindBig || b.Kind == KindBig {
 		ord, ok, errVal := v.bigCompare(a, b)

@@ -107,17 +107,17 @@ func crossThenable(v *vm.Vm, val vm.Value) bool {
 	if val.Kind != vm.KindObj {
 		return false
 	}
-	o := v.Heap.Get(val.Obj)
+	o := v.Heap.Get(val.Obj())
 	switch o.Kind {
 	case vm.ObjPromise:
 		return true
 	case vm.ObjNamespace:
 		return false
 	}
-	if v.ProgramGetter(val.Obj, v.Names.Then) {
+	if v.ProgramGetter(val.Obj(), v.Names.Then) {
 		return true
 	}
-	return v.IsCallable(v.GetObj(val.Obj, v.Names.Then))
+	return v.IsCallable(v.GetObj(val.Obj(), v.Names.Then))
 }
 
 // Settle runs a crossing's await: it runs queued jobs, and waits on the host
@@ -191,7 +191,7 @@ func crossScalar(v *vm.Vm, val vm.Value) (core.HostValue, bool) {
 	case vm.KindNum:
 		return core.NumberValue(val.Num), true
 	case vm.KindStr:
-		return core.StringValue(vm.HostText(v.Text(val.Str))), true
+		return core.StringValue(vm.HostText(v.Text(val.Str()))), true
 	case vm.KindSym:
 		return core.ObjectValue(), true
 	}
@@ -302,7 +302,7 @@ func (f *crossFast) visit(val vm.Value, depth int) (core.HostValue, bool, error)
 	if val.Kind != vm.KindObj {
 		return core.Undefined(), false, nil
 	}
-	id := val.Obj
+	id := val.Obj()
 	o := v.Heap.Get(id)
 	if v.IsCallable(val) {
 		return core.Undefined(), false, nil
@@ -459,11 +459,11 @@ func (w *crossWalk) visit(holder, keyVal vm.Value, key vm.Atom, depth int) (core
 	}
 
 	// Read the value through its getters, and await a promise.
-	val, err := v.Get(holder.Obj, key)
+	val, err := v.Get(holder.Obj(), key)
 	if err != nil {
 		return core.HostValue{}, false, err
 	}
-	if val.Kind == vm.KindObj && v.Heap.Get(val.Obj).Kind == vm.ObjPromise {
+	if val.Kind == vm.KindObj && v.Heap.Get(val.Obj()).Kind == vm.ObjPromise {
 		if err := w.payOwed(); err != nil {
 			return core.HostValue{}, false, err
 		}
@@ -501,7 +501,7 @@ func (w *crossWalk) toJSON(val vm.Value) (vm.Value, error) {
 		}
 		return v.Get(v.Realm.BigIntProto, v.Names.ToJSON)
 	}
-	return v.Get(val.Obj, v.Names.ToJSON)
+	return v.Get(val.Obj(), v.Names.ToJSON)
 }
 
 // classify crosses a value after its toJSON: psychoscript's $JsonClassify.
@@ -522,7 +522,7 @@ func (w *crossWalk) classify(val vm.Value, depth int) (core.HostValue, bool, err
 	}
 
 	// Expand a host form, then reject byte buffers and circular references.
-	id := val.Obj
+	id := val.Obj()
 	if form, ok := crossHostForm(v, id); ok {
 		return w.classify(form, depth)
 	}
@@ -540,7 +540,7 @@ func (w *crossWalk) classify(val vm.Value, depth int) (core.HostValue, bool, err
 	if o.Kind == vm.ObjSet {
 		target = v.NewArray(crossSetItems(v, id))
 	}
-	w.ancestors = append(w.ancestors, target.Obj)
+	w.ancestors = append(w.ancestors, target.Obj())
 	defer func() { w.ancestors = w.ancestors[:len(w.ancestors)-1] }()
 	if v.IsArray(target) {
 		return w.items(target, depth)
@@ -553,7 +553,7 @@ func (w *crossWalk) classify(val vm.Value, depth int) (core.HostValue, bool, err
 func (w *crossWalk) items(target vm.Value, depth int) (core.HostValue, bool, error) {
 	// Read the length through its getter, as the reference does.
 	v := w.v
-	lv, err := v.Get(target.Obj, v.Names.Length)
+	lv, err := v.Get(target.Obj(), v.Names.Length)
 	if err != nil {
 		return core.HostValue{}, false, err
 	}
@@ -593,7 +593,7 @@ func (w *crossWalk) fields(target vm.Value, isError bool, depth int) (core.HostV
 	if isError {
 		names = append(names, v.Names.Name, v.Names.Message)
 	}
-	for _, k := range v.OwnKeys(target.Obj) {
+	for _, k := range v.OwnKeys(target.Obj()) {
 		if (isError && (k == v.Names.Name || k == v.Names.Message)) || v.Atoms.Text(k) == "__proto__" {
 			continue
 		}

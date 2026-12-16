@@ -43,7 +43,7 @@ func TestArrayStaticsAndJoin(t *testing.T) {
 	}
 
 	joined, err := v.CallMethod(arr, "join", v.StrVal("-"))
-	if err != nil || v.Text(joined.Str) != "1-2-3" {
+	if err != nil || v.Text(joined.Str()) != "1-2-3" {
 		t.Fatalf("join('-') = %v, %v", joined, err)
 	}
 
@@ -53,23 +53,23 @@ func TestArrayStaticsAndJoin(t *testing.T) {
 	}
 
 	// Join still guards a self-referential array that host code built.
-	v.Obj(arr.Obj).Items = append(v.Obj(arr.Obj).Items, arr)
+	v.Obj(arr.Obj()).Items = append(v.Obj(arr.Obj()).Items, arr)
 	var seen []vm.Id
-	s, err := array.Join(v, arr.Obj, ",", &seen)
+	s, err := array.Join(v, arr.Obj(), ",", &seen)
 	if err != nil || s != "1,2,3," {
 		t.Fatalf("cyclic Join = %q, %v; want '1,2,3,'", s, err)
 	}
 
 	// Array.from on string with mapping callback.
 	upperFn := v.NativeFunction("m", 2, func(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
-		return v.StrVal(v.Text(args[0].Str) + "!"), nil
+		return v.StrVal(v.Text(args[0].Str()) + "!"), nil
 	}, vm.UndefVal())
 	fromRes, err := v.CallMethod(ctor, "from", v.StrVal("ab"), upperFn)
 	if err != nil {
 		t.Fatalf("Array.from failed: %v", err)
 	}
 	fromJoin, err := v.CallMethod(fromRes, "join", v.StrVal(""))
-	if err != nil || v.Text(fromJoin.Str) != "a!b!" {
+	if err != nil || v.Text(fromJoin.Str()) != "a!b!" {
 		t.Fatalf("Array.from mapped join = %v, %v", fromJoin, err)
 	}
 }
@@ -107,12 +107,12 @@ func TestArraySearchSliceMutateAndImmutable(t *testing.T) {
 	}
 	sJoin, _ := v.CallMethod(sorted, "join", v.StrVal(","))
 	origJoin, _ := v.CallMethod(b, "join", v.StrVal(","))
-	if v.Text(sJoin.Str) != "2,10,30" || v.Text(origJoin.Str) != "10,2,30" {
-		t.Fatalf("toSorted=%q orig=%q", v.Text(sJoin.Str), v.Text(origJoin.Str))
+	if v.Text(sJoin.Str()) != "2,10,30" || v.Text(origJoin.Str()) != "10,2,30" {
+		t.Fatalf("toSorted=%q orig=%q", v.Text(sJoin.Str()), v.Text(origJoin.Str()))
 	}
 
 	// Frozen arrays reject mutation.
-	v.Obj(b.Obj).Flags |= vm.FlagFrozen | vm.FlagSealed | vm.FlagNonExtensible
+	v.Obj(b.Obj()).Flags |= vm.FlagFrozen | vm.FlagSealed | vm.FlagNonExtensible
 	if _, err := v.CallMethod(b, "push", vm.NumVal(99)); err == nil {
 		t.Fatalf("expected error pushing to frozen array")
 	}
@@ -131,8 +131,8 @@ func TestArrayHigherOrderAndFlat(t *testing.T) {
 		t.Fatalf("map failed: %v", err)
 	}
 	mJoin, _ := v.CallMethod(mapped, "join", v.StrVal(","))
-	if v.Text(mJoin.Str) != "2,4,6,8" {
-		t.Fatalf("map join = %q, want 2,4,6,8", v.Text(mJoin.Str))
+	if v.Text(mJoin.Str()) != "2,4,6,8" {
+		t.Fatalf("map join = %q, want 2,4,6,8", v.Text(mJoin.Str()))
 	}
 
 	sumFn := v.NativeFunction("sum", 2, func(_ *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
@@ -149,8 +149,8 @@ func TestArrayHigherOrderAndFlat(t *testing.T) {
 		t.Fatalf("flat(2) failed: %v", err)
 	}
 	fJoin, _ := v.CallMethod(flat2, "join", v.StrVal(","))
-	if v.Text(fJoin.Str) != "1,2,3" {
-		t.Fatalf("flat(2) join = %q, want 1,2,3", v.Text(fJoin.Str))
+	if v.Text(fJoin.Str()) != "1,2,3" {
+		t.Fatalf("flat(2) join = %q, want 1,2,3", v.Text(fJoin.Str()))
 	}
 }
 
@@ -200,7 +200,7 @@ func dump(t *testing.T, v *vm.VM, arr vm.Value) string {
 		t.Fatalf("dump: not an array: %v", arr)
 	}
 	parts := make([]string, 0)
-	for _, el := range v.Obj(arr.Obj).Items {
+	for _, el := range v.Obj(arr.Obj()).Items {
 		switch {
 		case el.IsUninit():
 			parts = append(parts, "_")
@@ -311,8 +311,8 @@ func TestArrayFrom(t *testing.T) {
 	wantErr(t, err, "Array.from expects an iterable or array-like value, received a number.")
 	// String iterates by code point.
 	r = call(t, v, ctor, "from", v.StrVal("a\U0001F600"))
-	if len(v.Obj(r.Obj).Items) != 2 {
-		t.Fatalf("from(astral string) length = %d", len(v.Obj(r.Obj).Items))
+	if len(v.Obj(r.Obj()).Items) != 2 {
+		t.Fatalf("from(astral string) length = %d", len(v.Obj(r.Obj()).Items))
 	}
 
 	// Generic array-like.
@@ -343,7 +343,7 @@ func TestArrayFrom(t *testing.T) {
 	thisArg := vm.ObjVal(v.NewPlain())
 	var sawThis bool
 	mapper := fn(v, func(this vm.Value, args []vm.Value) (vm.Value, error) {
-		sawThis = this.Kind == vm.KindObj && this.Obj == thisArg.Obj
+		sawThis = this.Kind == vm.KindObj && this.Obj() == thisArg.Obj()
 		return vm.NumVal(args[0].Num*10 + args[1].Num), nil
 	})
 	r = call(t, v, ctor, "from", numArray(v, 1, 2), mapper, thisArg)
@@ -398,17 +398,17 @@ func TestArrayJoinVariants(t *testing.T) {
 		vm.NullVal(), vm.UndefVal(), vm.UninitVal(), vm.BoolVal(true), v.StrVal("s"),
 		vm.NumVal(1.5), numArray(v, 1, 2), vm.ObjVal(custom),
 	)
-	if s := call(t, v, a, "join"); v.Text(s.Str) != ",,,true,s,1.5,1,2,C" {
-		t.Fatalf("join() = %q", v.Text(s.Str))
+	if s := call(t, v, a, "join"); v.Text(s.Str()) != ",,,true,s,1.5,1,2,C" {
+		t.Fatalf("join() = %q", v.Text(s.Str()))
 	}
-	if s := call(t, v, a, "join", vm.UndefVal()); v.Text(s.Str) != ",,,true,s,1.5,1,2,C" {
-		t.Fatalf("join(undefined) = %q", v.Text(s.Str))
+	if s := call(t, v, a, "join", vm.UndefVal()); v.Text(s.Str()) != ",,,true,s,1.5,1,2,C" {
+		t.Fatalf("join(undefined) = %q", v.Text(s.Str()))
 	}
-	if s := call(t, v, a, "toString"); v.Text(s.Str) != ",,,true,s,1.5,1,2,C" {
-		t.Fatalf("toString() = %q", v.Text(s.Str))
+	if s := call(t, v, a, "toString"); v.Text(s.Str()) != ",,,true,s,1.5,1,2,C" {
+		t.Fatalf("toString() = %q", v.Text(s.Str()))
 	}
-	if s := call(t, v, numArray(v, 1, 2), "join", vm.NumVal(0)); v.Text(s.Str) != "102" {
-		t.Fatalf("join(0) = %q", v.Text(s.Str))
+	if s := call(t, v, numArray(v, 1, 2), "join", vm.NumVal(0)); v.Text(s.Str()) != "102" {
+		t.Fatalf("join(0) = %q", v.Text(s.Str()))
 	}
 
 	// Separator conversion error.
@@ -423,7 +423,7 @@ func TestArrayJoinVariants(t *testing.T) {
 
 	// A symbol joins as its text, as String(sym) does.
 	r, err := v.CallMethod(holey(v, vm.SymValue(uint32(vm.SymIterator))), "join")
-	if err != nil || v.Text(r.Str) != "Symbol(Symbol.iterator)" {
+	if err != nil || v.Text(r.Str()) != "Symbol(Symbol.iterator)" {
 		t.Fatalf("join of Symbol.iterator = (%v, %v), want Symbol(Symbol.iterator)", r, err)
 	}
 }
@@ -574,11 +574,11 @@ func TestArrayFlatAndFlatMap(t *testing.T) {
 		}
 	}
 	one := call(t, v, deep, "flat")
-	if n := len(v.Obj(one.Obj).Items); n != 3 {
+	if n := len(v.Obj(one.Obj()).Items); n != 3 {
 		t.Fatalf("flat() length = %d, want 3 (holes skipped)", n)
 	}
 	zero := call(t, v, deep, "flat", vm.NumVal(0))
-	if n := len(v.Obj(zero.Obj).Items); n != 2 {
+	if n := len(v.Obj(zero.Obj()).Items); n != 2 {
 		t.Fatalf("flat(0) length = %d, want 2", n)
 	}
 	inf := call(t, v, deep, "flat", vm.NumVal(math.Inf(1)))
@@ -586,7 +586,7 @@ func TestArrayFlatAndFlatMap(t *testing.T) {
 		t.Fatalf("flat(Infinity) = %q", got)
 	}
 	neg := call(t, v, deep, "flat", vm.NumVal(-1))
-	if n := len(v.Obj(neg.Obj).Items); n != 2 {
+	if n := len(v.Obj(neg.Obj()).Items); n != 2 {
 		t.Fatalf("flat(-1) length = %d", n)
 	}
 	_, err := v.CallMethod(deep, "flat", throwingObj(v))
@@ -596,7 +596,7 @@ func TestArrayFlatAndFlatMap(t *testing.T) {
 	thisArg := vm.ObjVal(v.NewPlain())
 	var badThis bool
 	fm := fn(v, func(this vm.Value, args []vm.Value) (vm.Value, error) {
-		if this.Obj != thisArg.Obj {
+		if this.Obj() != thisArg.Obj() {
 			badThis = true
 		}
 		if args[0].Num == 2 {
@@ -623,13 +623,13 @@ func TestArrayReverseAndToReversed(t *testing.T) {
 		t.Fatalf("toReversed = %q", got)
 	}
 	r = call(t, v, a, "reverse")
-	if r.Obj != a.Obj || dump(t, v, a) != "4,3,_,1" {
+	if r.Obj() != a.Obj() || dump(t, v, a) != "4,3,_,1" {
 		t.Fatalf("reverse = %q", dump(t, v, a))
 	}
 	if got := dump(t, v, call(t, v, holey(v), "reverse")); got != "" {
 		t.Fatalf("[].reverse() = %q", got)
 	}
-	v.Obj(a.Obj).Flags |= vm.FlagFrozen | vm.FlagSealed | vm.FlagNonExtensible
+	v.Obj(a.Obj()).Flags |= vm.FlagFrozen | vm.FlagSealed | vm.FlagNonExtensible
 	_, err := v.CallMethod(a, "reverse")
 	wantErr(t, err, "Cannot assign to read only property '0'.")
 }
@@ -648,23 +648,23 @@ func TestArraySortComparators(t *testing.T) {
 	// before U+FF61 even though its UTF-8 encoding is larger.
 	u := holey(v, v.StrVal("｡"), v.StrVal("\U0001F600"), v.StrVal("a"))
 	call(t, v, u, "sort")
-	items := v.Obj(u.Obj).Items
-	if v.Text(items[0].Str) != "a" || v.Text(items[1].Str) != "\U0001F600" || v.Text(items[2].Str) != "｡" {
-		t.Fatalf("UTF-16 sort order = %q,%q,%q", v.Text(items[0].Str), v.Text(items[1].Str), v.Text(items[2].Str))
+	items := v.Obj(u.Obj()).Items
+	if v.Text(items[0].Str()) != "a" || v.Text(items[1].Str()) != "\U0001F600" || v.Text(items[2].Str()) != "｡" {
+		t.Fatalf("UTF-16 sort order = %q,%q,%q", v.Text(items[0].Str()), v.Text(items[1].Str()), v.Text(items[2].Str()))
 	}
 
 	// Comparator sort is stable: sort pairs by key only.
 	pair := func(k, tag float64) vm.Value { return numArray(v, k, tag) }
 	p := holey(v, pair(2, 0), pair(1, 1), pair(2, 2), pair(1, 3))
 	byKey := fn(v, func(_ vm.Value, args []vm.Value) (vm.Value, error) {
-		x := v.Obj(args[0].Obj).Items[0].Num
-		y := v.Obj(args[1].Obj).Items[0].Num
+		x := v.Obj(args[0].Obj()).Items[0].Num
+		y := v.Obj(args[1].Obj()).Items[0].Num
 		return vm.NumVal(x - y), nil
 	})
 	call(t, v, p, "sort", byKey)
 	var tags []string
-	for _, el := range v.Obj(p.Obj).Items {
-		tags = append(tags, vm.NumToString(v.Obj(el.Obj).Items[1].Num))
+	for _, el := range v.Obj(p.Obj()).Items {
+		tags = append(tags, vm.NumToString(v.Obj(el.Obj()).Items[1].Num))
 	}
 	if strings.Join(tags, "") != "1302" {
 		t.Fatalf("stable comparator sort tags = %v", tags)
@@ -708,7 +708,7 @@ func TestArraySortComparators(t *testing.T) {
 		t.Fatalf("toSorted mutated original: %q", got)
 	}
 
-	v.Obj(orig.Obj).Flags |= vm.FlagFrozen | vm.FlagSealed | vm.FlagNonExtensible
+	v.Obj(orig.Obj()).Flags |= vm.FlagFrozen | vm.FlagSealed | vm.FlagNonExtensible
 	_, err = v.CallMethod(orig, "sort")
 	wantErr(t, err, "Cannot assign to read only property '0'.")
 }
@@ -767,7 +767,7 @@ func TestArraySpliceAndToSpliced(t *testing.T) {
 
 	// Sealed arrays allow same-size replacement but not resizing; non-extensible arrays cannot grow.
 	sealed := mk()
-	v.Obj(sealed.Obj).Flags |= vm.FlagSealed | vm.FlagNonExtensible
+	v.Obj(sealed.Obj()).Flags |= vm.FlagSealed | vm.FlagNonExtensible
 	call(t, v, sealed, "splice", vm.NumVal(0), vm.NumVal(1), v.StrVal("s"))
 	if got := dump(t, v, sealed); got != "s,1,2,3,4" {
 		t.Fatalf("sealed replace = %q", got)
@@ -775,7 +775,7 @@ func TestArraySpliceAndToSpliced(t *testing.T) {
 	_, err := v.CallMethod(sealed, "splice", vm.NumVal(0), vm.NumVal(1))
 	wantErr(t, err, "Cannot delete property '4'.")
 	ne := mk()
-	v.Obj(ne.Obj).Flags |= vm.FlagNonExtensible
+	v.Obj(ne.Obj()).Flags |= vm.FlagNonExtensible
 	_, err = v.CallMethod(ne, "splice", vm.NumVal(0), vm.NumVal(0), vm.NumVal(9))
 	wantErr(t, err, "object is not extensible")
 	call(t, v, ne, "splice", vm.NumVal(0), vm.NumVal(1))
@@ -816,7 +816,7 @@ func TestArrayPushPopShiftUnshift(t *testing.T) {
 	}
 
 	frozenEmpty := holey(v)
-	v.Obj(frozenEmpty.Obj).Flags |= vm.FlagFrozen | vm.FlagSealed | vm.FlagNonExtensible
+	v.Obj(frozenEmpty.Obj()).Flags |= vm.FlagFrozen | vm.FlagSealed | vm.FlagNonExtensible
 	// Psychoscript's messages: removing from a frozen array writes length,
 	// adding to it adds an element.
 	frozenWant := map[string]string{
@@ -828,7 +828,7 @@ func TestArrayPushPopShiftUnshift(t *testing.T) {
 		wantErr(t, err, want)
 	}
 	sealed := numArray(v, 1, 2)
-	v.Obj(sealed.Obj).Flags |= vm.FlagSealed | vm.FlagNonExtensible
+	v.Obj(sealed.Obj()).Flags |= vm.FlagSealed | vm.FlagNonExtensible
 	sealedWant := map[string]string{
 		"pop": "Cannot delete property '1'.", "shift": "Cannot delete property '1'.",
 		"push": "object is not extensible", "unshift": "object is not extensible",
@@ -838,7 +838,7 @@ func TestArrayPushPopShiftUnshift(t *testing.T) {
 		wantErr(t, err, want)
 	}
 	ne := numArray(v, 1, 2)
-	v.Obj(ne.Obj).Flags |= vm.FlagNonExtensible
+	v.Obj(ne.Obj()).Flags |= vm.FlagNonExtensible
 	_, err := v.CallMethod(ne, "push", vm.NumVal(3))
 	wantErr(t, err, "object is not extensible")
 	if r := call(t, v, ne, "pop"); r.Num != 2 {
@@ -861,7 +861,7 @@ func TestArrayFillAndCopyWithin(t *testing.T) {
 	for _, c := range fills {
 		a := numArray(v, 0, 1, 2, 3, 4)
 		r := call(t, v, a, "fill", c.args...)
-		if r.Obj != a.Obj || dump(t, v, a) != c.want {
+		if r.Obj() != a.Obj() || dump(t, v, a) != c.want {
 			t.Fatalf("fill(%v) = %q, want %q", c.args, dump(t, v, a), c.want)
 		}
 	}
@@ -896,7 +896,7 @@ func TestArrayFillAndCopyWithin(t *testing.T) {
 	}
 
 	frozen := numArray(v, 1)
-	v.Obj(frozen.Obj).Flags |= vm.FlagFrozen | vm.FlagSealed | vm.FlagNonExtensible
+	v.Obj(frozen.Obj()).Flags |= vm.FlagFrozen | vm.FlagSealed | vm.FlagNonExtensible
 	_, err = v.CallMethod(frozen, "fill", vm.NumVal(0))
 	wantErr(t, err, "Cannot assign to read only property '0'.")
 	_, err = v.CallMethod(frozen, "copyWithin", vm.NumVal(0))
@@ -910,11 +910,11 @@ func drain(t *testing.T, v *vm.VM, it vm.Value) string {
 	var parts []string
 	for i := 0; i < 100; i++ {
 		res := call(t, v, it, "next")
-		done, _ := v.Get(res.Obj, v.Names.Done)
+		done, _ := v.Get(res.Obj(), v.Names.Done)
 		if done.Bool {
 			return strings.Join(parts, "|")
 		}
-		val, _ := v.Get(res.Obj, v.Names.Value)
+		val, _ := v.Get(res.Obj(), v.Names.Value)
 		if v.IsArray(val) {
 			parts = append(parts, dump(t, v, val))
 		} else if val.IsUndef() {
@@ -960,7 +960,7 @@ func TestArrayHigherOrderSemantics(t *testing.T) {
 
 	var visited []string
 	record := fn(v, func(this vm.Value, args []vm.Value) (vm.Value, error) {
-		if this.Kind != vm.KindObj || this.Obj != thisArg.Obj {
+		if this.Kind != vm.KindObj || this.Obj() != thisArg.Obj() {
 			return vm.UndefVal(), v.ThrowTypeError("wrong this")
 		}
 		if len(args) != 3 || !v.IsArray(args[2]) {
@@ -1065,17 +1065,17 @@ func TestArrayReduceAndReduceRight(t *testing.T) {
 	})
 	a := holey(v, v.StrVal("a"), vm.UninitVal(), v.StrVal("b"), v.StrVal("c"))
 
-	if r := call(t, v, a, "reduce", cat); v.Text(r.Str) != "abc" {
-		t.Fatalf("reduce = %q", v.Text(r.Str))
+	if r := call(t, v, a, "reduce", cat); v.Text(r.Str()) != "abc" {
+		t.Fatalf("reduce = %q", v.Text(r.Str()))
 	}
-	if r := call(t, v, a, "reduceRight", cat); v.Text(r.Str) != "cba" {
-		t.Fatalf("reduceRight = %q", v.Text(r.Str))
+	if r := call(t, v, a, "reduceRight", cat); v.Text(r.Str()) != "cba" {
+		t.Fatalf("reduceRight = %q", v.Text(r.Str()))
 	}
-	if r := call(t, v, a, "reduce", cat, v.StrVal(">")); v.Text(r.Str) != ">abc" {
-		t.Fatalf("reduce(init) = %q", v.Text(r.Str))
+	if r := call(t, v, a, "reduce", cat, v.StrVal(">")); v.Text(r.Str()) != ">abc" {
+		t.Fatalf("reduce(init) = %q", v.Text(r.Str()))
 	}
-	if r := call(t, v, a, "reduceRight", cat, v.StrVal("<")); v.Text(r.Str) != "<cba" {
-		t.Fatalf("reduceRight(init) = %q", v.Text(r.Str))
+	if r := call(t, v, a, "reduceRight", cat, v.StrVal("<")); v.Text(r.Str()) != "<cba" {
+		t.Fatalf("reduceRight(init) = %q", v.Text(r.Str()))
 	}
 	if r := call(t, v, holey(v), "reduce", cat, vm.NumVal(5)); r.Num != 5 {
 		t.Fatalf("[].reduce(init) = %v", r)
@@ -1088,7 +1088,7 @@ func TestArrayReduceAndReduceRight(t *testing.T) {
 	wantErr(t, err, "Array.reduce of an empty array with no initial value.")
 	_, err = v.CallMethod(holey(v, vm.UninitVal(), vm.UninitVal()), "reduceRight", cat)
 	wantErr(t, err, "Array.reduceRight of an empty array with no initial value.")
-	if r := call(t, v, holey(v, vm.UninitVal(), v.StrVal("x")), "reduce", cat); v.Text(r.Str) != "x" {
+	if r := call(t, v, holey(v, vm.UninitVal(), v.StrVal("x")), "reduce", cat); v.Text(r.Str()) != "x" {
 		t.Fatalf("single-element reduce = %v", r)
 	}
 }
@@ -1147,11 +1147,11 @@ func TestArrayToLocaleStringAndSymbolIterator(t *testing.T) {
 	}
 
 	// Empty array and nullish/hole elements.
-	if r := call(t, v, holey(v), "toLocaleString"); v.Text(r.Str) != "" {
-		t.Fatalf("[].toLocaleString() = %q", v.Text(r.Str))
+	if r := call(t, v, holey(v), "toLocaleString"); v.Text(r.Str()) != "" {
+		t.Fatalf("[].toLocaleString() = %q", v.Text(r.Str()))
 	}
-	if r := call(t, v, holey(v, vm.NullVal(), vm.UndefVal(), vm.UninitVal()), "toLocaleString"); v.Text(r.Str) != ",," {
-		t.Fatalf("nullish toLocaleString = %q, want %q", v.Text(r.Str), ",,")
+	if r := call(t, v, holey(v, vm.NullVal(), vm.UndefVal(), vm.UninitVal()), "toLocaleString"); v.Text(r.Str()) != ",," {
+		t.Fatalf("nullish toLocaleString = %q, want %q", v.Text(r.Str()), ",,")
 	}
 
 	// Custom toLocaleString receives locales and options.
@@ -1167,7 +1167,7 @@ func TestArrayToLocaleStringAndSymbolIterator(t *testing.T) {
 	nested := v.NewArray([]vm.Value{mkElem("b"), vm.NullVal()})
 	arr := v.NewArray([]vm.Value{mkElem("a"), vm.UndefVal(), nested})
 	r := call(t, v, arr, "toLocaleString", v.StrVal("en-US"), v.StrVal("opt"))
-	if got := v.Text(r.Str); got != "a:en-US:opt,,b:en-US:opt," {
+	if got := v.Text(r.Str()); got != "a:en-US:opt,,b:en-US:opt," {
 		t.Fatalf("toLocaleString = %q, want %q", got, "a:en-US:opt,,b:en-US:opt,")
 	}
 

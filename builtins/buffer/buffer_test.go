@@ -37,15 +37,15 @@ func TestBufferEncodingsAndStatics(t *testing.T) {
 	}
 
 	hexVal, err := v.CallMethod(buf, "toString", v.StrVal("hex"))
-	if err != nil || v.Text(hexVal.Str) != "68656c6c6f20776f726c64" {
+	if err != nil || v.Text(hexVal.Str()) != "68656c6c6f20776f726c64" {
 		t.Fatalf("toString('hex') = %v, %v", hexVal, err)
 	}
 	b64Val, err := v.CallMethod(buf, "toString", v.StrVal("base64"))
-	if err != nil || v.Text(b64Val.Str) != "aGVsbG8gd29ybGQ=" {
+	if err != nil || v.Text(b64Val.Str()) != "aGVsbG8gd29ybGQ=" {
 		t.Fatalf("toString('base64') = %v, %v", b64Val, err)
 	}
 	b64URLVal, err := v.CallMethod(buf, "toString", v.StrVal("base64url"))
-	if err != nil || v.Text(b64URLVal.Str) != "aGVsbG8gd29ybGQ" {
+	if err != nil || v.Text(b64URLVal.Str()) != "aGVsbG8gd29ybGQ" {
 		t.Fatalf("toString('base64url') = %v, %v", b64URLVal, err)
 	}
 
@@ -73,8 +73,8 @@ func TestBufferAllocConcatSliceWriteSearchSwap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Buffer.alloc failed: %v", err)
 	}
-	if s, _ := v.CallMethod(a, "toString"); v.Text(s.Str) != "abab" {
-		t.Fatalf("alloc fill = %q, want abab", v.Text(s.Str))
+	if s, _ := v.CallMethod(a, "toString"); v.Text(s.Str()) != "abab" {
+		t.Fatalf("alloc fill = %q, want abab", v.Text(s.Str()))
 	}
 
 	b, _ := v.CallMethod(ctor, "from", v.StrVal("cd"))
@@ -82,8 +82,8 @@ func TestBufferAllocConcatSliceWriteSearchSwap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Buffer.concat failed: %v", err)
 	}
-	if s, _ := v.CallMethod(joined, "toString"); v.Text(s.Str) != "ababcd" {
-		t.Fatalf("concat = %q, want ababcd", v.Text(s.Str))
+	if s, _ := v.CallMethod(joined, "toString"); v.Text(s.Str()) != "ababcd" {
+		t.Fatalf("concat = %q, want ababcd", v.Text(s.Str()))
 	}
 
 	// Shared slice mutation reflects in parent.
@@ -91,8 +91,8 @@ func TestBufferAllocConcatSliceWriteSearchSwap(t *testing.T) {
 	if _, err := v.CallMethod(sub, "write", v.StrVal("XY")); err != nil {
 		t.Fatalf("sub.write failed: %v", err)
 	}
-	if s, _ := v.CallMethod(joined, "toString"); v.Text(s.Str) != "abXYcd" {
-		t.Fatalf("after subarray write = %q, want abXYcd", v.Text(s.Str))
+	if s, _ := v.CallMethod(joined, "toString"); v.Text(s.Str()) != "abXYcd" {
+		t.Fatalf("after subarray write = %q, want abXYcd", v.Text(s.Str()))
 	}
 
 	// indexOf and swap16.
@@ -103,8 +103,8 @@ func TestBufferAllocConcatSliceWriteSearchSwap(t *testing.T) {
 	if _, err := v.CallMethod(joined, "swap16"); err != nil {
 		t.Fatalf("swap16 failed: %v", err)
 	}
-	if s, _ := v.CallMethod(joined, "toString"); v.Text(s.Str) != "baYXdc" {
-		t.Fatalf("after swap16 = %q, want baYXdc", v.Text(s.Str))
+	if s, _ := v.CallMethod(joined, "toString"); v.Text(s.Str()) != "baYXdc" {
+		t.Fatalf("after swap16 = %q, want baYXdc", v.Text(s.Str()))
 	}
 }
 
@@ -172,8 +172,8 @@ func TestBufferAllEncodingsAndConstructors(t *testing.T) {
 			t.Fatalf("Buffer.from(%q, %q) failed: %v", src, enc, err)
 		}
 		out, err := v.CallMethod(b, "toString", v.StrVal(enc))
-		if err != nil || v.Text(out.Str) != src {
-			t.Fatalf("round-trip %s: got %q, %v; want %q", enc, v.Text(out.Str), err, src)
+		if err != nil || v.Text(out.Str()) != src {
+			t.Fatalf("round-trip %s: got %q, %v; want %q", enc, v.Text(out.Str()), err, src)
 		}
 	}
 
@@ -190,23 +190,23 @@ func TestBufferAllEncodingsAndConstructors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Buffer.of failed: %v", err)
 	}
-	if s, _ := v.CallMethod(fromOf, "toString"); v.Text(s.Str) != "ABC" {
-		t.Fatalf("Buffer.of = %q, want ABC", v.Text(s.Str))
+	if s, _ := v.CallMethod(fromOf, "toString"); v.Text(s.Str()) != "ABC" {
+		t.Fatalf("Buffer.of = %q, want ABC", v.Text(s.Str()))
 	}
 	fromArr, err := v.CallMethod(ctor, "from", v.NewArray([]vm.Value{vm.NumVal(120), vm.NumVal(121)}))
 	if err != nil {
 		t.Fatalf("Buffer.from(array) failed: %v", err)
 	}
-	if s, _ := v.CallMethod(fromArr, "toString"); v.Text(s.Str) != "xy" {
-		t.Fatalf("Buffer.from(array) = %q, want xy", v.Text(s.Str))
+	if s, _ := v.CallMethod(fromArr, "toString"); v.Text(s.Str()) != "xy" {
+		t.Fatalf("Buffer.from(array) = %q, want xy", v.Text(s.Str()))
 	}
 
 	copied, err := v.CallMethod(ctor, "copyBytesFrom", fromOf, vm.NumVal(1), vm.NumVal(2))
 	if err != nil {
 		t.Fatalf("Buffer.copyBytesFrom failed: %v", err)
 	}
-	if s, _ := v.CallMethod(copied, "toString"); v.Text(s.Str) != "BC" {
-		t.Fatalf("copyBytesFrom = %q, want BC", v.Text(s.Str))
+	if s, _ := v.CallMethod(copied, "toString"); v.Text(s.Str()) != "BC" {
+		t.Fatalf("copyBytesFrom = %q, want BC", v.Text(s.Str()))
 	}
 	if _, err := v.CallMethod(ctor, "from", vm.NumVal(42)); err == nil {
 		t.Fatalf("expected Buffer.from(number) to fail")
@@ -228,8 +228,8 @@ func TestBufferAllEncodingsAndConstructors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("concat with totalLength failed: %v", err)
 	}
-	if s, _ := v.CallMethod(joined, "toString"); v.Text(s.Str) != "ABCx" {
-		t.Fatalf("concat(4) = %q, want ABCx", v.Text(s.Str))
+	if s, _ := v.CallMethod(joined, "toString"); v.Text(s.Str()) != "ABCx" {
+		t.Fatalf("concat(4) = %q, want ABCx", v.Text(s.Str()))
 	}
 	_ = unsafeBuf
 }
@@ -254,7 +254,7 @@ func TestBufferPrototypeMethods(t *testing.T) {
 	if err != nil || jsonObj.Kind != vm.KindObj {
 		t.Fatalf("toJSON failed: %v, %v", jsonObj, err)
 	}
-	if typ, err := v.Get(jsonObj.Obj, v.Atoms.Intern("type")); err != nil || v.Text(typ.Str) != "Buffer" {
+	if typ, err := v.Get(jsonObj.Obj(), v.Atoms.Intern("type")); err != nil || v.Text(typ.Str()) != "Buffer" {
 		t.Fatalf("toJSON.type = %v, %v", typ, err)
 	}
 
@@ -263,8 +263,8 @@ func TestBufferPrototypeMethods(t *testing.T) {
 	if err != nil {
 		t.Fatalf("slice(-3) failed: %v", err)
 	}
-	if s, _ := v.CallMethod(sl, "toString", v.StrVal("utf8"), vm.NumVal(1), vm.NumVal(3)); v.Text(s.Str) != "bc" {
-		t.Fatalf("slice(-3).toString(1,3) = %q, want bc", v.Text(s.Str))
+	if s, _ := v.CallMethod(sl, "toString", v.StrVal("utf8"), vm.NumVal(1), vm.NumVal(3)); v.Text(s.Str()) != "bc" {
+		t.Fatalf("slice(-3).toString(1,3) = %q, want bc", v.Text(s.Str()))
 	}
 
 	// lastIndexOf and includes with string, number, and Buffer needles.
@@ -289,8 +289,8 @@ func TestBufferPrototypeMethods(t *testing.T) {
 	if n, err := v.CallMethod(a, "copy", dst, vm.NumVal(2), vm.NumVal(0), vm.NumVal(3)); err != nil || n.Num != 3 {
 		t.Fatalf("copy = %v, %v; want 3", n, err)
 	}
-	if s, _ := v.CallMethod(dst, "toString", v.StrVal("utf8"), vm.NumVal(1), vm.NumVal(5)); v.Text(s.Str) != "zabc" {
-		t.Fatalf("after fill+copy = %q, want zabc", v.Text(s.Str))
+	if s, _ := v.CallMethod(dst, "toString", v.StrVal("utf8"), vm.NumVal(1), vm.NumVal(5)); v.Text(s.Str()) != "zabc" {
+		t.Fatalf("after fill+copy = %q, want zabc", v.Text(s.Str()))
 	}
 
 	// swap32 and swap64 plus invalid length errors.
@@ -298,15 +298,15 @@ func TestBufferPrototypeMethods(t *testing.T) {
 	if _, err := v.CallMethod(s32, "swap32"); err != nil {
 		t.Fatalf("swap32 failed: %v", err)
 	}
-	if s, _ := v.CallMethod(s32, "toString"); v.Text(s.Str) != "4321" {
-		t.Fatalf("after swap32 = %q, want 4321", v.Text(s.Str))
+	if s, _ := v.CallMethod(s32, "toString"); v.Text(s.Str()) != "4321" {
+		t.Fatalf("after swap32 = %q, want 4321", v.Text(s.Str()))
 	}
 	s64, _ := v.CallMethod(ctor, "from", v.StrVal("12345678"))
 	if _, err := v.CallMethod(s64, "swap64"); err != nil {
 		t.Fatalf("swap64 failed: %v", err)
 	}
-	if s, _ := v.CallMethod(s64, "toString"); v.Text(s.Str) != "87654321" {
-		t.Fatalf("after swap64 = %q, want 87654321", v.Text(s.Str))
+	if s, _ := v.CallMethod(s64, "toString"); v.Text(s.Str()) != "87654321" {
+		t.Fatalf("after swap64 = %q, want 87654321", v.Text(s.Str()))
 	}
 	odd, _ := v.CallMethod(ctor, "alloc", vm.NumVal(3))
 	if _, err := v.CallMethod(odd, "swap16"); err == nil {
@@ -420,7 +420,7 @@ func wantErr(t *testing.T, err error, substr string) {
 // hexOf returns the hex encoding of a Buffer's bytes.
 func hexOf(t *testing.T, v *vm.VM, buf vm.Value) string {
 	t.Helper()
-	return v.Text(mustCall(t, v, buf, "toString", v.StrVal("hex")).Str)
+	return v.Text(mustCall(t, v, buf, "toString", v.StrVal("hex")).Str())
 }
 
 // bufFrom builds a Buffer from a string in the given encoding.
@@ -503,14 +503,14 @@ func TestBufferToStringDecodings(t *testing.T) {
 		{"base64url", "Qen_QgA"},
 		{"utf16le", "䋿"},
 	} {
-		if got := v.Text(mustCall(t, v, raw, "toString", v.StrVal(tc.enc)).Str); got != tc.want {
+		if got := v.Text(mustCall(t, v, raw, "toString", v.StrVal(tc.enc)).Str()); got != tc.want {
 			t.Fatalf("toString(%q) = %q, want %q", tc.enc, got, tc.want)
 		}
 	}
 
 	// A valid sequence after invalid bytes still decodes.
 	mixed := v.NewBytes([]byte{0xff, 0xe2, 0x82, 0xac}, true)
-	if got := v.Text(mustCall(t, v, mixed, "toString").Str); got != "�€" {
+	if got := v.Text(mustCall(t, v, mixed, "toString").Str()); got != "�€" {
 		t.Fatalf("utf8 recovery = %q", got)
 	}
 
@@ -527,8 +527,8 @@ func TestBufferToStringDecodings(t *testing.T) {
 		{vm.NumVal(math.NaN()), vm.NumVal(1), "41"},
 	} {
 		got := mustCall(t, v, raw, "toString", v.StrVal("hex"), tc.start, tc.end)
-		if v.Text(got.Str) != tc.want {
-			t.Fatalf("toString(hex, %v, %v) = %q, want %q", tc.start, tc.end, v.Text(got.Str), tc.want)
+		if v.Text(got.Str()) != tc.want {
+			t.Fatalf("toString(hex, %v, %v) = %q, want %q", tc.start, tc.end, v.Text(got.Str()), tc.want)
 		}
 	}
 
@@ -969,11 +969,11 @@ func TestBufferSliceAndToJSON(t *testing.T) {
 	wantErr(t, err, "boom")
 
 	j := mustCall(t, v, mustCall(t, v, buf, "slice", vm.NumVal(3)), "toJSON")
-	data, err := v.Get(j.Obj, v.Atoms.Intern("data"))
+	data, err := v.Get(j.Obj(), v.Atoms.Intern("data"))
 	if err != nil || !v.IsArray(data) {
 		t.Fatalf("toJSON.data = %v, %v", data, err)
 	}
-	items := v.Obj(data.Obj).Items
+	items := v.Obj(data.Obj()).Items
 	if len(items) != 2 || items[0].Num != 0x33 || items[1].Num != 0x44 {
 		t.Fatalf("toJSON.data = %v", items)
 	}
@@ -994,7 +994,7 @@ func TestBufferMethodsRejectForeignReceiver(t *testing.T) {
 	// Plain Uint8Arrays are accepted as receivers.
 	u8 := v.NewBytes([]byte("hi"), false)
 	got, err := v.Invoke(protoFn(t, v, "toString"), u8, nil)
-	if err != nil || v.Text(got.Str) != "hi" {
+	if err != nil || v.Text(got.Str()) != "hi" {
 		t.Fatalf("toString on Uint8Array = %v, %v", got, err)
 	}
 }
@@ -1171,7 +1171,7 @@ func TestBufferFill(t *testing.T) {
 	} {
 		buf := mustCall(t, v, ctor, "alloc", vm.NumVal(5))
 		ret := mustCall(t, v, buf, "fill", tc.args...)
-		if ret.Obj != buf.Obj {
+		if ret.Obj() != buf.Obj() {
 			t.Fatalf("fill %s should return this", tc.name)
 		}
 		if got := hexOf(t, v, buf); got != tc.want {
@@ -1221,8 +1221,8 @@ func TestBufferCopy(t *testing.T) {
 		}
 		n := mustCall(t, v, src, "copy", args...)
 		got, _ := v.Invoke(protoFn(t, v, "toString"), dst, []vm.Value{v.StrVal("hex")})
-		if n.Num != tc.copied || v.Text(got.Str) != tc.want {
-			t.Fatalf("copy %s: %v -> %s, want %v -> %s", tc.name, n.Num, v.Text(got.Str), tc.copied, tc.want)
+		if n.Num != tc.copied || v.Text(got.Str()) != tc.want {
+			t.Fatalf("copy %s: %v -> %s, want %v -> %s", tc.name, n.Num, v.Text(got.Str()), tc.copied, tc.want)
 		}
 	}
 
@@ -1265,7 +1265,7 @@ func TestBufferSwap(t *testing.T) {
 		{"swap64", "0102030405060708", "0807060504030201"},
 	} {
 		buf := bufFrom(t, v, tc.in, "hex")
-		if ret := mustCall(t, v, buf, tc.method); ret.Obj != buf.Obj {
+		if ret := mustCall(t, v, buf, tc.method); ret.Obj() != buf.Obj() {
 			t.Fatalf("%s should return this", tc.method)
 		}
 		if got := hexOf(t, v, buf); got != tc.want {
@@ -1424,8 +1424,8 @@ func TestBufferFillSelfOverlapAndLarge(t *testing.T) {
 		t.Fatalf("fill(sub): %v", err)
 	}
 	sVal, err := v.CallMethod(buf, "toString")
-	if err != nil || v.Text(sVal.Str) != "bcbcbc" {
-		t.Fatalf("self-overlapping fill = %q (%v), want %q", v.Text(sVal.Str), err, "bcbcbc")
+	if err != nil || v.Text(sVal.Str()) != "bcbcbc" {
+		t.Fatalf("self-overlapping fill = %q (%v), want %q", v.Text(sVal.Str()), err, "bcbcbc")
 	}
 
 	// Exponential doubling fill across a multi-kilobyte buffer.
@@ -1437,7 +1437,7 @@ func TestBufferFillSelfOverlapAndLarge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("toString: %v", err)
 	}
-	got := v.Text(bigStr.Str)
+	got := v.Text(bigStr.Str())
 	if len(got) != 4099 || got[:4] != "abab" || got[4096:] != "aba" {
 		t.Fatalf("large fill len=%d prefix=%q suffix=%q", len(got), got[:4], got[4096:])
 	}

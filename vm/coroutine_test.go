@@ -12,7 +12,7 @@ import (
 func installThen(v *Vm) Value {
 	then := v.NativeFunction("then", 2, func(m *Vm, this Value, args []Value, _ Id) (Value, error) {
 		d := m.NewPromise()
-		m.PerformThen(this.Obj, Reaction{Kind: ReactionThen, OnFul: Arg(args, 0), OnRej: Arg(args, 1), Derived: d})
+		m.PerformThen(this.Obj(), Reaction{Kind: ReactionThen, OnFul: Arg(args, 0), OnRej: Arg(args, 1), Derived: d})
 		return ObjValue(d), nil
 	}, UndefValue())
 	v.DefineHidden(v.Realm.PromiseProto, v.Names.Then, then)
@@ -91,10 +91,10 @@ func callFn(t *testing.T, v *Vm, proto *FuncProto, this Value, args ...Value) Va
 // asPromise returns the promise id of val, failing if val is not a promise.
 func asPromise(t *testing.T, v *Vm, val Value) Id {
 	t.Helper()
-	if val.Kind != KindObj || v.Heap.Get(val.Obj).Kind != ObjPromise {
+	if val.Kind != KindObj || v.Heap.Get(val.Obj()).Kind != ObjPromise {
 		t.Fatalf("expected a promise, got %+v", val)
 	}
-	return val.Obj
+	return val.Obj()
 }
 
 // iterParts reads value and done from an iterator result object.
@@ -103,11 +103,11 @@ func iterParts(t *testing.T, v *Vm, val Value) (Value, bool) {
 	if val.Kind != KindObj {
 		t.Fatalf("expected an iterator result object, got %+v", val)
 	}
-	done := v.getObjProp(val.Obj, v.Names.Done)
+	done := v.getObjProp(val.Obj(), v.Names.Done)
 	if done.Kind != KindBool {
 		t.Fatalf("iterator result has no boolean done: %+v", done)
 	}
-	return v.getObjProp(val.Obj, v.Names.Value), done.Bool
+	return v.getObjProp(val.Obj(), v.Names.Value), done.Bool
 }
 
 // ---------- promise primitives ----------
@@ -263,7 +263,7 @@ func TestJobThenable(t *testing.T) {
 	v.EnqueueJob(ThenableJob(p, thenable, fulfil))
 	runJobs(t, v)
 	wantFulfilled(t, v, p, 5)
-	if gotThis.Obj != thenable.Obj || gotThis.Kind != KindObj || gotArgc != 2 {
+	if gotThis.Obj() != thenable.Obj() || gotThis.Kind != KindObj || gotArgc != 2 {
 		t.Fatal("then must be called on the thenable with resolve and reject")
 	}
 
@@ -377,7 +377,7 @@ func TestReactionThen(t *testing.T) {
 	d = v.NewPromise()
 	v.EnqueueJob(Job{Kind: JobReaction, Reaction: Reaction{Kind: ReactionThen, OnFul: returning(v, ObjValue(d)), Derived: d}, Outcome: Ok(NumValue(1))})
 	runJobs(t, v)
-	if pd := pdata(t, v, d); pd.Status != PromiseRejected || v.Heap.Get(pd.Value.Obj).Proto != v.Realm.TypeErrorProto {
+	if pd := pdata(t, v, d); pd.Status != PromiseRejected || v.Heap.Get(pd.Value.Obj()).Proto != v.Realm.TypeErrorProto {
 		t.Fatal("self-resolution must reject with a TypeError")
 	}
 }
@@ -631,7 +631,7 @@ func TestDriveHostLaunchAndWaiting(t *testing.T) {
 	if v.Outcome == nil || !v.Outcome.IsErr || !strings.Contains(v.describeThrown(v.Outcome.Err), "can never settle") {
 		t.Fatalf("expected a deadlock outcome, got %+v", v.Outcome)
 	}
-	if v.Heap.Get(v.Outcome.Err.Obj).Proto != v.Realm.ErrorProto {
+	if v.Heap.Get(v.Outcome.Err.Obj()).Proto != v.Realm.ErrorProto {
 		t.Fatal("the deadlock is an Error")
 	}
 
@@ -847,7 +847,7 @@ func TestAwaitSettledAndPlainValues(t *testing.T) {
 	fn := &FuncProto{IsAsync: true, Params: 1, Locals: 1, Code: []Op{{Code: OpGetLocal, A: 0}, {Code: OpAwait}, {Code: OpReturn}}}
 	result = asPromise(t, v, callFn(t, v, fn, UndefValue(), ObjValue(plain)))
 	runJobs(t, v)
-	if pd := pdata(t, v, result); pd.Status != PromiseFulfilled || pd.Value.Obj != plain || pd.Value.Kind != KindObj {
+	if pd := pdata(t, v, result); pd.Status != PromiseFulfilled || pd.Value.Obj() != plain || pd.Value.Kind != KindObj {
 		t.Fatal("awaiting an object must resume with the object")
 	}
 
@@ -1087,10 +1087,10 @@ func gen(t *testing.T, v *Vm, proto *FuncProto, this Value, args ...Value) Id {
 	t.Helper()
 	withReturnPaths(proto)
 	g := callFn(t, v, proto, this, args...)
-	if g.Kind != KindObj || v.Heap.Get(g.Obj).Kind != ObjGenerator {
+	if g.Kind != KindObj || v.Heap.Get(g.Obj()).Kind != ObjGenerator {
 		t.Fatalf("expected a generator, got %+v", g)
 	}
-	return g.Obj
+	return g.Obj()
 }
 
 // codeTargets lists the ops whose A is a bytecode offset.
@@ -1342,7 +1342,7 @@ func TestGeneratorErrors(t *testing.T) {
 	// Non-generators are rejected.
 	plain := v.NewObject()
 	_, done, err := v.ResumeGenerator(plain, 0, UndefValue())
-	if err == nil || !done || v.Heap.Get(err.Obj).Proto != v.Realm.TypeErrorProto ||
+	if err == nil || !done || v.Heap.Get(err.Obj()).Proto != v.Realm.TypeErrorProto ||
 		!strings.Contains(v.describeThrown(*err), "not a generator") {
 		t.Fatal("ResumeGenerator must reject non-generators")
 	}
@@ -1376,7 +1376,7 @@ func TestGeneratorErrors(t *testing.T) {
 		t.Fatalf("outer next = %v %v %v", val, done, err)
 	}
 	for _, e := range []*Value{resumeErr, collectErr} {
-		if e == nil || v.Heap.Get(e.Obj).Proto != v.Realm.TypeErrorProto || !strings.Contains(v.describeThrown(*e), "already running") {
+		if e == nil || v.Heap.Get(e.Obj()).Proto != v.Realm.TypeErrorProto || !strings.Contains(v.describeThrown(*e), "already running") {
 			t.Fatal("re-entering a running generator must throw a TypeError")
 		}
 	}
@@ -1393,10 +1393,10 @@ func TestGeneratorNestedCallAndSuspend(t *testing.T) {
 		{Code: OpReturn},
 	}, 0, counterGen())
 	g := mustOk(t, v, runProgram(v, prog))
-	if g.Kind != KindObj || v.Heap.Get(g.Obj).Kind != ObjGenerator {
+	if g.Kind != KindObj || v.Heap.Get(g.Obj()).Kind != ObjGenerator {
 		t.Fatal("expected a generator from the nested call")
 	}
-	if val, done, err := v.ResumeGenerator(g.Obj, 0, UndefValue()); err != nil || done || val.Num != 1 {
+	if val, done, err := v.ResumeGenerator(g.Obj(), 0, UndefValue()); err != nil || done || val.Num != 1 {
 		t.Fatal("the nested generator must run")
 	}
 
@@ -1472,12 +1472,12 @@ func TestGeneratorNonBaseFrames(t *testing.T) {
 	// ResumeCollect keeps running and finally pushes the array.
 	g = gen(t, v, counterGen(), UndefValue())
 	arr := v.NewArray(nil)
-	v.enterGenerator(g, Resume{Tag: ResumeCollect, CollectID: arr.Obj}, false)
+	v.enterGenerator(g, Resume{Tag: ResumeCollect, CollectID: arr.Obj()}, false)
 	v.Run()
-	if top := v.pop(); top.Kind != KindObj || top.Obj != arr.Obj {
+	if top := v.pop(); top.Kind != KindObj || top.Obj() != arr.Obj() {
 		t.Fatalf("ResumeCollect completion = %+v", top)
 	}
-	if got := v.Heap.Get(arr.Obj).Items; len(got) != 2 || got[0].Num != 1 || got[1].Kind != KindNum || !(got[1].Num != got[1].Num) {
+	if got := v.Heap.Get(arr.Obj()).Items; len(got) != 2 || got[0].Num != 1 || got[1].Kind != KindNum || !(got[1].Num != got[1].Num) {
 		t.Fatalf("collected = %+v", got)
 	}
 
@@ -1547,7 +1547,7 @@ func TestCollectGenerator(t *testing.T) {
 	// Non-generators are errors.
 	for _, id := range []Id{v.NewObject(), Id(v.Heap.Len() + 10)} {
 		got, err := v.CollectGenerator(id)
-		if err == nil || got != nil || v.Heap.Get(err.Obj).Proto != v.Realm.TypeErrorProto {
+		if err == nil || got != nil || v.Heap.Get(err.Obj()).Proto != v.Realm.TypeErrorProto {
 			t.Fatalf("CollectGenerator(%d) must throw a TypeError", id)
 		}
 	}
@@ -1589,7 +1589,7 @@ func asyncGen(v *Vm, proto *FuncProto, args ...Value) Id {
 	if r.IsErr || r.Value.Kind != KindObj {
 		panic("asyncGen: call failed")
 	}
-	return r.Value.Obj
+	return r.Value.Obj()
 }
 
 func TestAsyncGenerators(t *testing.T) {

@@ -62,7 +62,7 @@ func (v *Vm) isClass(val Value) bool {
 	if val.Kind != KindObj {
 		return false
 	}
-	o := v.Heap.Get(val.Obj)
+	o := v.Heap.Get(val.Obj())
 	return o.Kind == ObjClosure && o.Closure() != nil && o.Closure().Proto != nil && o.Closure().Proto.IsCtor
 }
 
@@ -78,7 +78,7 @@ func (v *Vm) isErrorCtor(id Id) bool {
 	if !ok || p.IsAccessor() || p.Value.Kind != KindObj {
 		return false
 	}
-	for cur := p.Value.Obj; cur != NoID; cur = v.Heap.Get(cur).Proto {
+	for cur := p.Value.Obj(); cur != NoID; cur = v.Heap.Get(cur).Proto {
 		if cur == v.Realm.ErrorProto {
 			return true
 		}
@@ -90,7 +90,7 @@ func (v *Vm) isErrorCtor(id Id) bool {
 // not a string.
 func (v *Vm) funcName(id Id) string {
 	if n := v.getObjProp(id, v.Names.Name); n.Kind == KindStr {
-		return v.Text(n.Str)
+		return v.Text(n.Str())
 	}
 	return ""
 }
@@ -108,10 +108,10 @@ func (v *Vm) construct(f Value, args []Value) Res {
 		return ErrRes(v.notAConstructor(f))
 	}
 	if v.isClass(f) {
-		return v.constructClass(f.Obj, f.Obj, args)
+		return v.constructClass(f.Obj(), f.Obj(), args)
 	}
-	if o := v.Heap.Get(f.Obj); o.Kind == ObjNative {
-		return v.callNativeUncounted(o.Native(), f.Obj, UninitValue(), args)
+	if o := v.Heap.Get(f.Obj()); o.Kind == ObjNative {
+		return v.callNativeUncounted(o.Native(), f.Obj(), UninitValue(), args)
 	}
 	return v.Call(f, UninitValue(), args)
 }
@@ -130,7 +130,7 @@ func (v *Vm) constructClass(ctor, nt Id, args []Value) Res {
 	// Allocate the instance and define the class's fields on it.
 	protoID := v.Realm.ObjectProto
 	if p := v.getObjProp(nt, v.Names.Prototype); p.Kind == KindObj {
-		protoID = p.Obj
+		protoID = p.Obj()
 	}
 	instID, _ := v.newObject(protoID, ObjOrdinary)
 	inst := ObjValue(instID)
@@ -168,10 +168,10 @@ func (v *Vm) defineClass(derived bool) (Value, bool) {
 		switch {
 		case pv.Kind == KindNull:
 			return v.TypeError("Classes extending null are not supported."), false
-		case pv.Kind == KindObj && (v.isClass(pv) || v.isErrorCtor(pv.Obj)):
-			parent = pv.Obj
-		case pv.Kind == KindObj && v.Heap.Get(pv.Obj).Kind == ObjNative && v.Heap.Get(pv.Obj).Flags&FlagConstructor != 0:
-			return v.TypeError(fmt.Sprintf("Extending the built-in %s is not supported. Only classes and Error types can be extended.", v.funcName(pv.Obj))), false
+		case pv.Kind == KindObj && (v.isClass(pv) || v.isErrorCtor(pv.Obj())):
+			parent = pv.Obj()
+		case pv.Kind == KindObj && v.Heap.Get(pv.Obj()).Kind == ObjNative && v.Heap.Get(pv.Obj()).Flags&FlagConstructor != 0:
+			return v.TypeError(fmt.Sprintf("Extending the built-in %s is not supported. Only classes and Error types can be extended.", v.funcName(pv.Obj()))), false
 		default:
 			return v.TypeError(fmt.Sprintf("Class extends value %s is not a constructor or null.", v.DescribeValue(pv))), false
 		}
@@ -182,11 +182,11 @@ func (v *Vm) defineClass(derived bool) (Value, bool) {
 	protoOfProto := v.Realm.ObjectProto
 	if parent != NoID {
 		if p := v.getObjProp(parent, v.Names.Prototype); p.Kind == KindObj {
-			protoOfProto = p.Obj
+			protoOfProto = p.Obj()
 		}
 	}
 	proto := v.Alloc(NewObj(protoOfProto, ObjOrdinary))
-	ctor := ctorVal.Obj
+	ctor := ctorVal.Obj()
 	if parent != NoID {
 		v.Heap.Get(ctor).Proto = parent
 	}
@@ -230,8 +230,8 @@ func (v *Vm) defineClassMethod(key Atom, flags uint8) (Value, bool) {
 	if home.Kind != KindObj || fn.Kind != KindObj {
 		return UndefValue(), true
 	}
-	if cl := v.Heap.Get(fn.Obj).Closure(); cl != nil {
-		cl.Home = home.Obj
+	if cl := v.Heap.Get(fn.Obj()).Closure(); cl != nil {
+		cl.Home = home.Obj()
 	}
 	if key == v.Names.Prototype && v.isClass(home) {
 		return v.TypeError("Classes may not have a static property named 'prototype'."), false
@@ -240,8 +240,8 @@ func (v *Vm) defineClassMethod(key Atom, flags uint8) (Value, bool) {
 	// Name the method and define it, or the accessor half it is.
 	shown := v.keyShown(key)
 	if flags&(MethodGetter|MethodSetter) == 0 {
-		v.defineOwn(fn.Obj, v.Names.Name, v.StrVal(shown), PropConfigurable)
-		v.defineOwn(home.Obj, key, fn, PropHidden)
+		v.defineOwn(fn.Obj(), v.Names.Name, v.StrVal(shown), PropConfigurable)
+		v.defineOwn(home.Obj(), key, fn, PropHidden)
 		return UndefValue(), true
 	}
 	half := AccessorClass
@@ -250,8 +250,8 @@ func (v *Vm) defineClassMethod(key Atom, flags uint8) (Value, bool) {
 		half |= AccessorSetter
 		prefix = "set "
 	}
-	v.defineOwn(fn.Obj, v.Names.Name, v.StrVal(prefix+shown), PropConfigurable)
-	v.defineAccessorHalf(home.Obj, key, fn, half)
+	v.defineOwn(fn.Obj(), v.Names.Name, v.StrVal(prefix+shown), PropConfigurable)
+	v.defineAccessorHalf(home.Obj(), key, fn, half)
 	return UndefValue(), true
 }
 
@@ -265,10 +265,10 @@ func (v *Vm) setFields() {
 	if fn.Kind != KindObj || ctor.Kind != KindObj || proto.Kind != KindObj {
 		return
 	}
-	if cl := v.Heap.Get(fn.Obj).Closure(); cl != nil {
-		cl.Home = proto.Obj
+	if cl := v.Heap.Get(fn.Obj()).Closure(); cl != nil {
+		cl.Home = proto.Obj()
 	}
-	if cl := v.Heap.Get(ctor.Obj).Closure(); cl != nil {
+	if cl := v.Heap.Get(ctor.Obj()).Closure(); cl != nil {
 		cl.Fields = fn
 	}
 }
@@ -280,8 +280,8 @@ func (v *Vm) initStatic() (Value, bool) {
 	fn := v.pop()
 	ctor := v.pop()
 	if fn.Kind == KindObj && ctor.Kind == KindObj {
-		if cl := v.Heap.Get(fn.Obj).Closure(); cl != nil {
-			cl.Home = ctor.Obj
+		if cl := v.Heap.Get(fn.Obj()).Closure(); cl != nil {
+			cl.Home = ctor.Obj()
 		}
 	}
 	r := v.Call(fn, ctor, nil)
@@ -301,7 +301,7 @@ func (v *Vm) superCall(f *Frame, op *Op) (Value, bool) {
 	var args []Value
 	if op.A == math.MaxUint32 {
 		if a := v.pop(); a.Kind == KindObj {
-			args = append(args, v.Heap.Get(a.Obj).Items...)
+			args = append(args, v.Heap.Get(a.Obj()).Items...)
 		}
 	} else {
 		n := len(v.Stack) - int(op.A)
@@ -310,19 +310,19 @@ func (v *Vm) superCall(f *Frame, op *Op) (Value, bool) {
 	}
 	nt := v.Stack[f.Base+2+int(op.B)]
 	callee := v.Stack[f.Base]
-	parent := v.Heap.Get(callee.Obj).Proto
+	parent := v.Heap.Get(callee.Obj()).Proto
 
 	// A class parent runs for the new target; an Error type builds its error
 	// and the error takes the new target's prototype.
 	var r Res
 	switch {
 	case parent != NoID && nt.Kind == KindObj && v.isClass(ObjValue(parent)):
-		r = v.constructClass(parent, nt.Obj, args)
+		r = v.constructClass(parent, nt.Obj(), args)
 	case parent != NoID && nt.Kind == KindObj && v.isErrorCtor(parent):
 		r = v.Call(ObjValue(parent), UninitValue(), args)
 		if !r.IsErr && r.Value.Kind == KindObj {
-			if p := v.getObjProp(nt.Obj, v.Names.Prototype); p.Kind == KindObj {
-				v.Heap.Get(r.Value.Obj).Proto = p.Obj
+			if p := v.getObjProp(nt.Obj(), v.Names.Prototype); p.Kind == KindObj {
+				v.Heap.Get(r.Value.Obj()).Proto = p.Obj()
 			}
 		}
 	default:
@@ -341,7 +341,7 @@ func (v *Vm) superCall(f *Frame, op *Op) (Value, bool) {
 		return v.ReferenceError("Super constructor may only be called once"), false
 	}
 	v.Stack[f.Base+1] = r.Value
-	if fr := v.initFields(callee.Obj, r.Value); fr.IsErr {
+	if fr := v.initFields(callee.Obj(), r.Value); fr.IsErr {
 		return fr.Err, false
 	}
 	v.push(r.Value)
@@ -371,7 +371,7 @@ func (v *Vm) ctorReturn(f *Frame) (Value, bool) {
 // undefined.
 func (v *Vm) homeOf(f *Frame) Value {
 	if c := v.Stack[f.Base]; c.Kind == KindObj {
-		if cl := v.Heap.Get(c.Obj).Closure(); cl != nil && cl.Home != NoID {
+		if cl := v.Heap.Get(c.Obj()).Closure(); cl != nil && cl.Home != NoID {
 			return ObjValue(cl.Home)
 		}
 	}
@@ -381,7 +381,7 @@ func (v *Vm) homeOf(f *Frame) Value {
 // superBase is the object super.x reads from: the home object's prototype.
 func (v *Vm) superBase(home Value) (Id, *Value) {
 	if home.Kind == KindObj {
-		if p := v.Heap.Get(home.Obj).Proto; p != NoID {
+		if p := v.Heap.Get(home.Obj()).Proto; p != NoID {
 			return p, nil
 		}
 	}
@@ -463,7 +463,7 @@ func (v *Vm) putSuper(key Atom, flags uint8) (Value, bool) {
 	if this.Kind != KindObj {
 		return v.TypeError(fmt.Sprintf("Cannot set property %s of %s.", v.Atoms.Text(key), v.DescribeValue(this))), false
 	}
-	if r := v.setProp(this.Obj, key, val); r.IsErr {
+	if r := v.setProp(this.Obj(), key, val); r.IsErr {
 		return r.Err, false
 	}
 	v.push(val)

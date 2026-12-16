@@ -43,7 +43,7 @@ func (v *Vm) NsPathOf(id Id) (root Atom, keys []Atom) {
 
 // IsNamespace reports whether val is a namespace reference.
 func (v *Vm) IsNamespace(val Value) bool {
-	return val.Kind == KindObj && v.Heap.Get(val.Obj).Kind == ObjNamespace
+	return val.Kind == KindObj && v.Heap.Get(val.Obj()).Kind == ObjNamespace
 }
 
 // NamespaceRoot is the global namespace reference id is under, which names

@@ -39,7 +39,7 @@ func typedFrom(elem Elem) vm.HostFn {
 func typedOf(elem Elem) vm.HostFn {
 	return func(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 		out := NewTyped(m, make([]byte, len(args)*elem.Size()), elem)
-		b := BytesRef(m, out.Obj)
+		b := BytesRef(m, out.Obj())
 		for i, item := range args {
 			if err := b.SetValue(m, i, item); err != nil {
 				return vm.Undef(), err
@@ -147,7 +147,7 @@ func typedToReversed(m *vm.VM, e Elem, this vm.Value, _ []vm.Value) (vm.Value, e
 	cp := make([]byte, b.ByteLen())
 	copy(cp, b.Data(m))
 	out := NewTyped(m, cp, b.Elem)
-	reverseInPlace(m, BytesRef(m, out.Obj))
+	reverseInPlace(m, BytesRef(m, out.Obj()))
 	return out, nil
 }
 
@@ -241,7 +241,7 @@ func typedToSorted(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, 
 	cp := make([]byte, b.ByteLen())
 	copy(cp, b.Data(m))
 	out := NewTyped(m, cp, b.Elem)
-	if err := sortInPlace(m, BytesRef(m, out.Obj), vm.Arg(args, 0), label+".toSorted"); err != nil {
+	if err := sortInPlace(m, BytesRef(m, out.Obj()), vm.Arg(args, 0), label+".toSorted"); err != nil {
 		return vm.Undef(), err
 	}
 	return out, nil
@@ -444,7 +444,7 @@ func typedIter(e Elem, name string, kind vm.IterKind) vm.HostFn {
 		if _, _, err := receiver(m, e, this, name, anyView); err != nil {
 			return vm.Undef(), err
 		}
-		return m.NewExoticIter(this.Obj, kind), nil
+		return m.NewExoticIter(this.Obj(), kind), nil
 	}
 }
 
@@ -464,12 +464,12 @@ func readBase64Options(m *vm.VM, v vm.Value, name string, withPad bool) (url boo
 	if v.Kind != vm.KindObj {
 		return false, false, 0, m.ThrowTypeError(name + " requires that options be an object.")
 	}
-	alphaVal := m.GetObj(v.Obj, m.Atoms.Intern("alphabet"))
+	alphaVal := m.GetObj(v.Obj(), m.Atoms.Intern("alphabet"))
 	if alphaVal.Kind != vm.KindUndef {
 		if alphaVal.Kind != vm.KindStr {
 			return false, false, 0, m.ThrowTypeError(name + " requires that alphabet be \"base64\" or \"base64url\".")
 		}
-		switch m.Text(alphaVal.Str) {
+		switch m.Text(alphaVal.Str()) {
 		case "base64":
 			url = false
 		case "base64url":
@@ -479,7 +479,7 @@ func readBase64Options(m *vm.VM, v vm.Value, name string, withPad bool) (url boo
 		}
 	}
 	if withPad {
-		omitVal := m.GetObj(v.Obj, m.Atoms.Intern("omitPadding"))
+		omitVal := m.GetObj(v.Obj(), m.Atoms.Intern("omitPadding"))
 		if omitVal.Kind != vm.KindUndef {
 			pad = !m.Truthy(omitVal)
 		}
@@ -487,12 +487,12 @@ func readBase64Options(m *vm.VM, v vm.Value, name string, withPad bool) (url boo
 	}
 
 	// Parse lastChunkHandling option for decoding methods.
-	lastVal := m.GetObj(v.Obj, m.Atoms.Intern("lastChunkHandling"))
+	lastVal := m.GetObj(v.Obj(), m.Atoms.Intern("lastChunkHandling"))
 	if lastVal.Kind != vm.KindUndef {
 		if lastVal.Kind != vm.KindStr {
 			return false, false, 0, m.ThrowTypeError(name + " requires that lastChunkHandling be \"loose\" or \"strict\" or \"stop-before-partial\".")
 		}
-		switch m.Text(lastVal.Str) {
+		switch m.Text(lastVal.Str()) {
 		case "loose":
 			lastMode = 0
 		case "strict":
@@ -652,7 +652,7 @@ func uint8FromBase64(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, 
 	if err != nil {
 		return vm.Undef(), err
 	}
-	data, _, ok := decodeBase64Proposal(m.Text(first.Str), url, lastMode, -1)
+	data, _, ok := decodeBase64Proposal(m.Text(first.Str()), url, lastMode, -1)
 	if !ok {
 		return vm.Undef(), m.NewError(m.Realm.SyntaxErrorProto, "SyntaxError", "Uint8Array.fromBase64: the string is not valid base64.")
 	}
@@ -665,7 +665,7 @@ func uint8FromHex(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, err
 	if first.Kind != vm.KindStr {
 		return vm.Undef(), m.ThrowTypeError("Uint8Array.fromHex expects a string.")
 	}
-	s := m.Text(first.Str)
+	s := m.Text(first.Str())
 	if len(s)%2 != 0 {
 		return vm.Undef(), m.NewError(m.Realm.SyntaxErrorProto, "SyntaxError", "Uint8Array.fromHex: the string is not valid hex.")
 	}
@@ -726,7 +726,7 @@ func uint8SetFromBase64(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.V
 	if err != nil {
 		return vm.Undef(), err
 	}
-	data, read, ok := decodeBase64Proposal(m.Text(first.Str), url, lastMode, b.Len)
+	data, read, ok := decodeBase64Proposal(m.Text(first.Str()), url, lastMode, b.Len)
 	copy(b.DataMut(m), data)
 	if !ok {
 		return vm.Undef(), m.NewError(m.Realm.SyntaxErrorProto, "SyntaxError", "Uint8Array.prototype.setFromBase64: the string is not valid base64.")
@@ -744,7 +744,7 @@ func uint8SetFromHex(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Valu
 	if first.Kind != vm.KindStr {
 		return vm.Undef(), m.ThrowTypeError("Uint8Array.prototype.setFromHex expects a string.")
 	}
-	s := m.Text(first.Str)
+	s := m.Text(first.Str())
 	if len(s)%2 != 0 {
 		return vm.Undef(), m.NewError(m.Realm.SyntaxErrorProto, "SyntaxError", "Uint8Array.prototype.setFromHex: the string is not valid hex.")
 	}

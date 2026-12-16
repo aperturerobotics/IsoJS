@@ -21,10 +21,10 @@ const (
 // OpaqueOperand reports whether val is opaque to operators: a callable, or
 // an object kind that crosses to a host only as a handle (cross.rs opaque).
 func (v *Vm) OpaqueOperand(val Value) bool {
-	if val.Kind != KindObj || int(val.Obj) >= v.Heap.Len() {
+	if val.Kind != KindObj || int(val.Obj()) >= v.Heap.Len() {
 		return false
 	}
-	switch v.Heap.Get(val.Obj).Kind {
+	switch v.Heap.Get(val.Obj()).Kind {
 	case ObjClosure, ObjNative, ObjBound, ObjNamespace, ObjPromise, ObjGenerator,
 		ObjAsyncGenerator, ObjMapIter, ObjExoticIter, ObjIterHelper, ObjAsyncFromSync:
 		return true
@@ -72,7 +72,7 @@ func (v *Vm) binaryOperands(code OpCode, a, b Value) *Value {
 			return nil
 		}
 	case OpIn:
-		if !v.OpaqueOperand(a) && !(b.Kind == KindObj && v.Heap.Get(b.Obj).Kind == ObjNamespace) {
+		if !v.OpaqueOperand(a) && !(b.Kind == KindObj && v.Heap.Get(b.Obj()).Kind == ObjNamespace) {
 			return nil
 		}
 	}
@@ -83,9 +83,9 @@ func (v *Vm) binaryOperands(code OpCode, a, b Value) *Value {
 // methods, as psychoscript's string_of: a function to its source text, any
 // other kind to "[object <tag>]" by opaque_text's tags.
 func (v *Vm) opaqueString(val Value) (string, *Value) {
-	switch v.Heap.Get(val.Obj).Kind {
+	switch v.Heap.Get(val.Obj()).Kind {
 	case ObjClosure, ObjNative, ObjBound:
-		s, err := v.FuncText(val.Obj)
+		s, err := v.FuncText(val.Obj())
 		if err != nil {
 			e := v.ErrorValue(err)
 			return "", &e

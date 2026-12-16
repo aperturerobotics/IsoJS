@@ -35,12 +35,12 @@ func TestExtendKeepsEveryText(t *testing.T) {
 	var all []made
 	extended := 0
 	for range 20 {
-		cur := v.StringVal(strings.Repeat("x", 40)).Str
+		cur := v.StringVal(strings.Repeat("x", 40)).Str()
 		want := UnitsOf(v.Atoms.Get(cur))
 		for round := range 200 {
-			piece := v.StringVal(gen()).Str
+			piece := v.StringVal(gen()).Str()
 			if rng.IntN(10) == 0 {
-				piece = v.Atoms.ConcatPair(piece, v.StringVal(strings.Repeat("r", 40)).Str)
+				piece = v.Atoms.ConcatPair(piece, v.StringVal(strings.Repeat("r", 40)).Str())
 			}
 			pieceUnits := UnitsOf(v.Atoms.Get(piece))
 			before := v.Atoms.Len()
@@ -75,11 +75,11 @@ func TestExtendKeepsEveryText(t *testing.T) {
 
 	// A clone and its source each grow their copy of a string extended once,
 	// so its buffer has spare room both could write.
-	base := v.Atoms.ConcatPair(v.StringVal(strings.Repeat("x", 40)).Str, v.StringVal(strings.Repeat("y", 40)).Str)
+	base := v.Atoms.ConcatPair(v.StringVal(strings.Repeat("x", 40)).Str(), v.StringVal(strings.Repeat("y", 40)).Str())
 	v.Atoms.Get(base)
-	grown := v.Atoms.ConcatPair(base, v.StringVal("z").Str)
+	grown := v.Atoms.ConcatPair(base, v.StringVal("z").Str())
 	clone := v.Atoms.clone()
-	a := v.Atoms.ConcatPair(grown, v.StringVal("A").Str)
+	a := v.Atoms.ConcatPair(grown, v.StringVal("A").Str())
 	b := clone.ConcatPair(grown, clone.Alloc("B"))
 	if want := strings.Repeat("x", 40) + strings.Repeat("y", 40) + "z"; v.Atoms.Get(a) != want+"A" || clone.Get(b) != want+"B" {
 		t.Fatalf("clone and source share an extensible buffer: %q %q", v.Atoms.Get(a), clone.Get(b))

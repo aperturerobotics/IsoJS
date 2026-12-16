@@ -222,7 +222,7 @@ func installLiveNumber(v *jsvm.Vm) {
 		{"NEGATIVE_INFINITY", math.Inf(-1)},
 	}
 	for _, c := range constants {
-		v.DefineConst(ctor.Obj, v.Atoms.Intern(c.name), jsvm.NumValue(c.val))
+		v.DefineConst(ctor.Obj(), v.Atoms.Intern(c.name), jsvm.NumValue(c.val))
 	}
 
 	// Create parseInt and parseFloat, define the static predicates on the
@@ -231,7 +231,7 @@ func installLiveNumber(v *jsvm.Vm) {
 	// before a conversion can call JavaScript.
 	parseInt := v.BorrowArgs(v.NativeFunction("parseInt", 2, lParseInt, jsvm.UndefVal()))
 	parseFloat := v.BorrowArgs(v.NativeFunction("parseFloat", 1, lParseFloat, jsvm.UndefVal()))
-	v.Methods(ctor.Obj, []jsvm.MethodSpec{
+	v.Methods(ctor.Obj(), []jsvm.MethodSpec{
 		{Name: "isInteger", Length: 1, Fn: numPred(func(n float64) bool { return isFiniteNum(n) && math.Trunc(n) == n })},
 		{Name: "isFinite", Length: 1, Fn: numPred(isFiniteNum)},
 		{Name: "isNaN", Length: 1, Fn: numPred(math.IsNaN)},
@@ -239,8 +239,8 @@ func installLiveNumber(v *jsvm.Vm) {
 			return isFiniteNum(n) && math.Trunc(n) == n && math.Abs(n) <= MaxSafeInteger
 		})},
 	})
-	v.DefineHidden(ctor.Obj, v.Atoms.Intern("parseInt"), parseInt)
-	v.DefineHidden(ctor.Obj, v.Atoms.Intern("parseFloat"), parseFloat)
+	v.DefineHidden(ctor.Obj(), v.Atoms.Intern("parseInt"), parseInt)
+	v.DefineHidden(ctor.Obj(), v.Atoms.Intern("parseFloat"), parseFloat)
 
 	// Number.parseInt and parseFloat are the same objects as the globals.
 	v.Global("parseInt", parseInt)

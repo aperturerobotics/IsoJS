@@ -165,10 +165,10 @@ func (s *Session) EvalModule(source string) (vm.Value, error) {
 func (s *Session) adoptEntry(val vm.Value) vm.Value {
 	// Anything but the entry's promise passes through, as does a rejection.
 	v := s.vm
-	if val.Kind != vm.KindObj || v.Heap.Get(val.Obj).Promise() == nil {
+	if val.Kind != vm.KindObj || v.Heap.Get(val.Obj()).Promise() == nil {
 		return val
 	}
-	pd := v.Heap.Get(val.Obj).Promise()
+	pd := v.Heap.Get(val.Obj()).Promise()
 	if pd.Status == vm.PromiseRejected {
 		return val
 	}
@@ -182,7 +182,7 @@ func (s *Session) adoptEntry(val vm.Value) vm.Value {
 	same := v.NativeFunction("", 1, func(_ *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 		return vm.Arg(args, 0), nil
 	}, vm.UndefValue())
-	v.PerformThen(val.Obj, vm.Reaction{Kind: vm.ReactionThen, OnFul: same, Derived: d})
+	v.PerformThen(val.Obj(), vm.Reaction{Kind: vm.ReactionThen, OnFul: same, Derived: d})
 	return vm.ObjValue(d)
 }
 
@@ -325,7 +325,7 @@ func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, err
 	// Copy declared names out of the captured scope into globals and return the
 	// captured result.
 	if len(declared) > 0 && val.Kind == vm.KindObj {
-		captureObj := s.vm.Heap.Get(val.Obj)
+		captureObj := s.vm.Heap.Get(val.Obj())
 		if captureObj.Kind == vm.ObjOrdinary {
 			for _, name := range declared {
 				if p, ok := captureObj.Props.Get(s.vm.Atoms.Intern(name)); ok {
@@ -348,8 +348,8 @@ func (s *Session) drivePromise(ctx context.Context, val vm.Value) (vm.Value, err
 	if err := s.vm.RunJobsUntil(val); err != nil {
 		return vm.UndefValue(), err
 	}
-	for val.Kind == vm.KindObj && s.vm.Heap.Get(val.Obj).Promise() != nil {
-		pd := s.vm.Heap.Get(val.Obj).Promise()
+	for val.Kind == vm.KindObj && s.vm.Heap.Get(val.Obj()).Promise() != nil {
+		pd := s.vm.Heap.Get(val.Obj()).Promise()
 		switch pd.Status {
 		case vm.PromiseFulfilled:
 			val = pd.Value
@@ -406,18 +406,18 @@ func (s *Session) extractJSError(errVal vm.Value) error {
 	// and stack properties.
 	je := &JSError{Value: errVal}
 	if errVal.Kind == vm.KindObj {
-		obj := s.vm.Heap.Get(errVal.Obj)
+		obj := s.vm.Heap.Get(errVal.Obj())
 		if obj.Failure() != nil {
 			je.Message = obj.Failure().Message
 		}
 		if np, ok := obj.Props.Get(s.vm.Names.Name); ok && np.Value.Kind == vm.KindStr {
-			je.Name = s.vm.Text(np.Value.Str)
+			je.Name = s.vm.Text(np.Value.Str())
 		}
 		if mp, ok := obj.Props.Get(s.vm.Names.Message); ok && mp.Value.Kind == vm.KindStr {
-			je.Message = s.vm.Text(mp.Value.Str)
+			je.Message = s.vm.Text(mp.Value.Str())
 		}
-		if sv, ok := s.vm.FixedStack(errVal.Obj); ok && sv.Kind == vm.KindStr {
-			je.Stack = s.vm.Text(sv.Str)
+		if sv, ok := s.vm.FixedStack(errVal.Obj()); ok && sv.Kind == vm.KindStr {
+			je.Stack = s.vm.Text(sv.Str())
 		}
 		if je.Name == "" && je.Message != "" {
 			je.Name = "Error"
@@ -428,7 +428,7 @@ func (s *Session) extractJSError(errVal vm.Value) error {
 		return je
 	}
 	if errVal.Kind == vm.KindStr {
-		je.Message = s.vm.Text(errVal.Str)
+		je.Message = s.vm.Text(errVal.Str())
 		return je
 	}
 	je.Message = FormatValue(s.vm, errVal)
@@ -520,7 +520,7 @@ func vmToGoWithBytes(v *vm.Vm, val vm.Value, depth int) any {
 		}
 		return val.Num
 	case vm.KindStr:
-		return v.Text(val.Str)
+		return v.Text(val.Str())
 	case vm.KindObj:
 		if text, valid, ok := dateHostText(v, val); ok {
 			if !valid {
@@ -528,7 +528,7 @@ func vmToGoWithBytes(v *vm.Vm, val vm.Value, depth int) any {
 			}
 			return text
 		}
-		obj := v.Heap.Get(val.Obj)
+		obj := v.Heap.Get(val.Obj())
 		if obj.Kind == vm.ObjBytes && obj.Bytes() != nil && obj.Bytes().Store != vm.NoID {
 			buf := v.Heap.Get(obj.Bytes().Store).Storage()
 			end := obj.Bytes().Start + obj.Bytes().Len

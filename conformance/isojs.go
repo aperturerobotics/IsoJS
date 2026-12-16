@@ -77,7 +77,7 @@ func runIsoJS(source string, launch engine.Launcher) string {
 			return
 		}
 		for {
-			drove = v.DriveUntil(res.Value.Obj)
+			drove = v.DriveUntil(res.Value.Obj())
 			if drove.IsErr || !v.Host.Waiting() {
 				return
 			}
@@ -100,7 +100,7 @@ func runIsoJS(source string, launch engine.Launcher) string {
 	// program's result.
 	val := res.Value
 	if val.Kind == vm.KindObj {
-		if pd := v.Heap.Get(val.Obj).Promise(); pd != nil {
+		if pd := v.Heap.Get(val.Obj()).Promise(); pd != nil {
 			switch pd.Status {
 			case vm.PromiseFulfilled:
 				val = pd.Value
@@ -159,11 +159,11 @@ func syntaxFailure(loc *core.Location, msg string) string {
 // unsupportedFailure gives a thrown unsupported syntax failure as the
 // reference runner records it: the stack, located at its innermost frame.
 func unsupportedFailure(v *vm.Vm, thrown vm.Value) string {
-	stack := v.GetObj(thrown.Obj, v.Atoms.Intern("stack"))
+	stack := v.GetObj(thrown.Obj(), v.Atoms.Intern("stack"))
 	if stack.Kind != vm.KindStr {
-		return syntaxFailure(nil, v.Heap.Get(thrown.Obj).Failure().Message)
+		return syntaxFailure(nil, v.Heap.Get(thrown.Obj()).Failure().Message)
 	}
-	text := v.Text(stack.Str)
+	text := v.Text(stack.Str())
 	return syntaxFailure(frameLocation(text), text)
 }
 
@@ -223,7 +223,7 @@ func thrownKind(v *vm.Vm, thrown vm.Value) string {
 
 	// A failure of invalid data or unsupported syntax names its diagnostic
 	// kind, as the reference runner does.
-	if f := v.Heap.Get(thrown.Obj).Failure(); f != nil {
+	if f := v.Heap.Get(thrown.Obj()).Failure(); f != nil {
 		switch f.Kind {
 		case vm.DiagnosticHost:
 			return "Host(\"" + f.Name + "\")"
@@ -233,18 +233,18 @@ func thrownKind(v *vm.Vm, thrown vm.Value) string {
 			return unsupportedFailure(v, thrown)
 		}
 	}
-	name := v.GetObj(thrown.Obj, v.Atoms.Intern("name"))
+	name := v.GetObj(thrown.Obj(), v.Atoms.Intern("name"))
 	if name.Kind != vm.KindStr {
 		return "value"
 	}
-	s := v.Text(name.Str)
+	s := v.Text(name.Str())
 	if !strings.HasSuffix(s, "Error") {
 		return "value"
 	}
 
 	// Report a VM timeout as its own kind.
-	msg := v.GetObj(thrown.Obj, v.Atoms.Intern("message"))
-	if msg.Kind == vm.KindStr && strings.Contains(v.Text(msg.Str), "timed out") {
+	msg := v.GetObj(thrown.Obj(), v.Atoms.Intern("message"))
+	if msg.Kind == vm.KindStr && strings.Contains(v.Text(msg.Str()), "timed out") {
 		return "timeout"
 	}
 	return s

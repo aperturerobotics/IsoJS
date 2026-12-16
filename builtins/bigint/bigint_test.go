@@ -98,7 +98,7 @@ func TestPrototypeMethodReceivers(t *testing.T) {
 	}
 
 	negBig := bigint.BigVal(v, new(big.Int).Neg(new(big.Int).Lsh(big.NewInt(1), 80)))
-	if s, err := v.CallMethod(negBig, "toLocaleString"); err != nil || v.Text(s.Str) != "-1,208,925,819,614,629,174,706,176" {
+	if s, err := v.CallMethod(negBig, "toLocaleString"); err != nil || v.Text(s.Str()) != "-1,208,925,819,614,629,174,706,176" {
 		t.Fatalf("toLocaleString(-2^80) = %v, %v", s, err)
 	}
 	for _, tc := range []struct {
@@ -112,7 +112,7 @@ func TestPrototypeMethodReceivers(t *testing.T) {
 		{v.StrVal("8"), "12"},
 	} {
 		s, err := v.CallMethod(ten, "toString", tc.radix)
-		if err != nil || v.Text(s.Str) != tc.want {
+		if err != nil || v.Text(s.Str()) != tc.want {
 			t.Fatalf("toString(%v) = %v, %v; want %s", tc.radix, s, err, tc.want)
 		}
 	}

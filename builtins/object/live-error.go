@@ -46,11 +46,11 @@ func InstallErrors(v *jsvm.Vm) {
 		}
 		c := v.Ctor(t.name, 1, fn, t.proto, jsvm.ObjValue(t.proto))
 		if t.name == "Error" {
-			errorCtor = c.Obj
-			v.Method(c.Obj, "isError", 1, liveIsError)
+			errorCtor = c.Obj()
+			v.Method(c.Obj(), "isError", 1, liveIsError)
 			continue
 		}
-		v.Heap.Get(c.Obj).Proto = errorCtor
+		v.Heap.Get(c.Obj()).Proto = errorCtor
 	}
 	v.Method(r.ErrorProto, "toString", 0, liveErrorToString)
 }
@@ -59,7 +59,7 @@ func InstallErrors(v *jsvm.Vm) {
 // constructor was created with.
 func errorProto(v *jsvm.Vm, callee jsvm.Id, fallback jsvm.Id) jsvm.Id {
 	if d := v.CalleeData(callee); d.Kind == jsvm.KindObj {
-		return d.Obj
+		return d.Obj()
 	}
 	return fallback
 }
@@ -79,8 +79,8 @@ func makeError(v *jsvm.Vm, proto jsvm.Id, message, options jsvm.Value) (jsvm.Val
 	id := v.NewErrorObject(proto, msg, hasMsg)
 
 	// The cause is copied only when the options object has it, even inherited.
-	if options.Kind == jsvm.KindObj && v.HasProperty(options.Obj, v.Names.Cause) {
-		c, err := v.Get(options.Obj, v.Names.Cause)
+	if options.Kind == jsvm.KindObj && v.HasProperty(options.Obj(), v.Names.Cause) {
+		c, err := v.Get(options.Obj(), v.Names.Cause)
 		if err != nil {
 			return jsvm.UndefValue(), err
 		}
@@ -108,14 +108,14 @@ func liveAggregateErrorCtor(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, callee 
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
-	v.DefineHidden(e.Obj, v.Names.Errors, v.NewArray(list))
+	v.DefineHidden(e.Obj(), v.Names.Errors, v.NewArray(list))
 	return e, nil
 }
 
 // liveIsError is Error.isError(value): whether value is an error object.
 func liveIsError(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 	x := jsvm.Arg(args, 0)
-	return jsvm.BoolValue(x.Kind == jsvm.KindObj && v.Heap.Get(x.Obj).Kind == jsvm.ObjError), nil
+	return jsvm.BoolValue(x.Kind == jsvm.KindObj && v.Heap.Get(x.Obj()).Kind == jsvm.ObjError), nil
 }
 
 // liveErrorToString is Error.prototype.toString: "name: message", leaving
@@ -125,11 +125,11 @@ func liveErrorToString(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (
 	if this.Kind != jsvm.KindObj {
 		return jsvm.UndefValue(), v.ThrowTypeError("Error.prototype.toString called on a non-object")
 	}
-	name, err := errorPart(v, this.Obj, v.Names.Name, "Error")
+	name, err := errorPart(v, this.Obj(), v.Names.Name, "Error")
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
-	msg, err := errorPart(v, this.Obj, v.Names.Message, "")
+	msg, err := errorPart(v, this.Obj(), v.Names.Message, "")
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}

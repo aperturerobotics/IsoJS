@@ -23,9 +23,9 @@ func Install(v *jsvm.Vm) {
 	proto := v.NewObject()
 	v.Realm.DateProto = proto
 	ctor := v.Ctor("Date", maxDateCtorArgs, liveDateCtor, proto, jsvm.UndefValue())
-	v.Method(ctor.Obj, "now", 0, liveDateNow)
-	v.Method(ctor.Obj, "parse", 1, liveDateParse)
-	v.Method(ctor.Obj, "UTC", maxDateCtorArgs, liveDateUTC)
+	v.Method(ctor.Obj(), "now", 0, liveDateNow)
+	v.Method(ctor.Obj(), "parse", 1, liveDateParse)
+	v.Method(ctor.Obj(), "UTC", maxDateCtorArgs, liveDateUTC)
 
 	// Conversions and formatting, in psychoscript's definition order.
 	conversions := []struct {
@@ -146,7 +146,7 @@ func ctorTime(v *jsvm.Vm, c *jsvm.Conversions, args []jsvm.Value) (float64, erro
 		return 0, err
 	}
 	if p[0].Kind == jsvm.KindStr {
-		return Parse(v.Text(p[0].Str), liveClock(v)), nil
+		return Parse(v.Text(p[0].Str()), liveClock(v)), nil
 	}
 	n, err := v.ToNumber(p[0])
 	return TimeClip(n), err

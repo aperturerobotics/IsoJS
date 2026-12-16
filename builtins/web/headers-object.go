@@ -293,6 +293,6 @@ func headersIter(name string, kind vm.IterKind) vm.HostFn {
 		if _, err := thisHeaders(m, this, name); err != nil {
 			return vm.Undef(), err
 		}
-		return m.NewExoticIter(this.Obj, kind), nil
+		return m.NewExoticIter(this.Obj(), kind), nil
 	}
 }

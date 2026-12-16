@@ -151,15 +151,15 @@ func (v *Vm) densifyWalked(src Value) *Value {
 	if src.Kind != KindObj {
 		return nil
 	}
-	obj := v.Heap.Get(src.Obj)
-	if obj.Kind != ObjArray || obj.Flags&FlagSparse == 0 || !v.arrayWalked(src.Obj) {
+	obj := v.Heap.Get(src.Obj())
+	if obj.Kind != ObjArray || obj.Flags&FlagSparse == 0 || !v.arrayWalked(src.Obj()) {
 		return nil
 	}
 	if v.arrayLen(obj) > MaxArrayItems {
 		e := v.RangeError("Invalid array length")
 		return &e
 	}
-	v.unsparse(src.Obj, v.arrayLen(obj))
+	v.unsparse(src.Obj(), v.arrayLen(obj))
 	return nil
 }
 

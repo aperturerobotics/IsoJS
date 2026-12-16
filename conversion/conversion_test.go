@@ -30,7 +30,7 @@ func TestToPrimitiveHintOrder(t *testing.T) {
 		t.Fatalf("HintNumber = %v, %v", stepNum, err)
 	}
 	stepStr, err := Convert(m, fr, obj, vm.HintString)
-	if err != nil || m.Text(stepStr.Result.Str) != "seven" {
+	if err != nil || m.Text(stepStr.Result.Str()) != "seven" {
 		t.Fatalf("HintString = %v, %v", stepStr, err)
 	}
 }
@@ -47,7 +47,7 @@ func TestToPrimitiveFallbackAndFailure(t *testing.T) {
 	}, vm.Undef()))
 
 	got, err := ToPrimitive(m, vm.ObjVal(id), vm.HintNumber)
-	if err != nil || m.Text(got.Str) != "fallback" {
+	if err != nil || m.Text(got.Str()) != "fallback" {
 		t.Fatalf("fallback = %v, %v", got, err)
 	}
 
@@ -118,7 +118,7 @@ func TestConvertsByCallEdgeCases(t *testing.T) {
 	}
 	withItems := func(items ...vm.Value) vm.Value {
 		v := bareArray()
-		m.Obj(v.Obj).Items = items
+		m.Obj(v.Obj()).Items = items
 		return v
 	}
 	callable := func() vm.Value {
@@ -182,7 +182,7 @@ func TestToPrimitiveOpaquePrimitiveAndErrorPaths(t *testing.T) {
 	opaqueID := m.NewPlain()
 	m.Obj(opaqueID).Flags |= vm.FlagOpaque
 	opaqueRes, err := ToPrimitive(m, vm.ObjVal(opaqueID), vm.HintString)
-	if err != nil || m.Text(opaqueRes.Str) != "[object Object]" {
+	if err != nil || m.Text(opaqueRes.Str()) != "[object Object]" {
 		t.Fatalf("opaque ToPrimitive = (%v, %v), want [object Object]", opaqueRes, err)
 	}
 

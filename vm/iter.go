@@ -58,14 +58,14 @@ func (v *Vm) notIterable(src Value, ctx uint8) Value {
 // holds: an exotic iterator over a private array.
 func (v *Vm) newListIter(items []Value) Value {
 	arr := v.NewArray(items)
-	return v.NewExoticIter(arr.Obj, IterValues)
+	return v.NewExoticIter(arr.Obj(), IterValues)
 }
 
 // StringIter returns an iterator over string s's code points, as
 // String.prototype[Symbol.iterator] gives it; its tag is String Iterator.
 func (v *Vm) StringIter(s Value) Value {
 	it := v.newListIter(v.codePoints(s))
-	v.Heap.Get(it.Obj).Exotic().Str = true
+	v.Heap.Get(it.Obj()).Exotic().Str = true
 	return it
 }
 
@@ -94,7 +94,7 @@ func (v *Vm) arrayWalked(id Id) bool {
 		// compare with; an array with no iterator method of its own is walked.
 		return r.Value.Kind == KindUndef
 	}
-	return r.Value.Kind == KindObj && r.Value.Obj == v.Realm.ArrayValues
+	return r.Value.Kind == KindObj && r.Value.Obj() == v.Realm.ArrayValues
 }
 
 // walks reports whether the VM iterates src itself, as psychoscript's walks:
@@ -107,9 +107,9 @@ func (v *Vm) walks(src Value) bool {
 	if src.Kind != KindObj {
 		return false
 	}
-	switch v.Heap.Get(src.Obj).Kind {
+	switch v.Heap.Get(src.Obj()).Kind {
 	case ObjArray:
-		return v.arrayWalked(src.Obj)
+		return v.arrayWalked(src.Obj())
 	case ObjBytes, ObjArguments, ObjExoticIter:
 		return v.arraysWalked()
 	case ObjMap, ObjSet, ObjMapIter:
@@ -131,13 +131,13 @@ func (v *Vm) arraysWalked() bool {
 	// Each slot must hold its original, where the realm installed one.
 	if r := v.Realm; r.ArrayValues != NoID {
 		m := v.peek(r.ArrayProto, SymIterator)
-		if m.Kind != KindObj || m.Obj != r.ArrayValues {
+		if m.Kind != KindObj || m.Obj() != r.ArrayValues {
 			return false
 		}
 	}
 	if r := v.Realm; r.IterNext != NoID {
 		m := v.peek(r.IterProto, v.Names.Next)
-		if m.Kind != KindObj || m.Obj != r.IterNext {
+		if m.Kind != KindObj || m.Obj() != r.IterNext {
 			return false
 		}
 	}
@@ -163,8 +163,8 @@ func (v *Vm) openFuel(src Value, ctx uint8) int32 {
 	if src.Kind != KindObj || v.walks(src) && ctx != iterDelegate {
 		return 0
 	}
-	m := v.peek(src.Obj, SymIterator)
-	if v.accessorOn(src.Obj, SymIterator) || m.Kind == KindObj && v.Heap.Get(m.Obj).Kind == ObjClosure {
+	m := v.peek(src.Obj(), SymIterator)
+	if v.accessorOn(src.Obj(), SymIterator) || m.Kind == KindObj && v.Heap.Get(m.Obj()).Kind == ObjClosure {
 		return 0
 	}
 	return NativeFuel
@@ -177,12 +177,12 @@ func (v *Vm) closeFuel(it Value) int32 {
 	if it.Kind != KindObj {
 		return 0
 	}
-	switch obj := v.Heap.Get(it.Obj); obj.Kind {
+	switch obj := v.Heap.Get(it.Obj()); obj.Kind {
 	case ObjGenerator, ObjIterHelper:
 		return NativeFuel
 	case ObjOrdinary:
-		m := v.peek(it.Obj, v.Names.Return)
-		if m.Kind == KindObj && v.Heap.Get(m.Obj).Kind == ObjNative {
+		m := v.peek(it.Obj(), v.Names.Return)
+		if m.Kind == KindObj && v.Heap.Get(m.Obj()).Kind == ObjNative {
 			return NativeFuel
 		}
 	}
@@ -224,16 +224,16 @@ func (v *Vm) openRecord(src Value, ctx uint8) (it, next Value, errVal *Value) {
 	case KindStr:
 		return v.newListIter(v.codePoints(src)), UndefValue(), nil
 	case KindObj:
-		obj := v.Heap.Get(src.Obj)
+		obj := v.Heap.Get(src.Obj())
 		switch obj.Kind {
 		case ObjArray:
-			if v.arrayWalked(src.Obj) {
-				return v.NewExoticIter(src.Obj, IterValues), UndefValue(), nil
+			if v.arrayWalked(src.Obj()) {
+				return v.NewExoticIter(src.Obj(), IterValues), UndefValue(), nil
 			}
 		case ObjMap:
-			return v.newMapIter(src.Obj, IterEntries), UndefValue(), nil
+			return v.newMapIter(src.Obj(), IterEntries), UndefValue(), nil
 		case ObjSet:
-			return v.newMapIter(src.Obj, IterValues), UndefValue(), nil
+			return v.newMapIter(src.Obj(), IterValues), UndefValue(), nil
 		case ObjMapIter, ObjGenerator:
 			return src, UndefValue(), nil
 		case ObjExoticIter:
@@ -259,7 +259,7 @@ func (v *Vm) openRecord(src Value, ctx uint8) (it, next Value, errVal *Value) {
 	}
 
 	// Call any other object's Symbol.iterator method.
-	r := v.getProp(src.Obj, SymIterator, src)
+	r := v.getProp(src.Obj(), SymIterator, src)
 	if r.IsErr {
 		return UndefValue(), UndefValue(), &r.Err
 	}
@@ -284,7 +284,7 @@ func (v *Vm) openRecord(src Value, ctx uint8) (it, next Value, errVal *Value) {
 	// A generator steps itself, and so does a built-in iterator the method
 	// returned for a value the VM walks, such as a byte view's; any other
 	// iterator keeps its next method.
-	switch v.Heap.Get(it.Obj).Kind {
+	switch v.Heap.Get(it.Obj()).Kind {
 	case ObjGenerator:
 		return it, UndefValue(), nil
 	case ObjExoticIter, ObjMapIter:
@@ -298,7 +298,7 @@ func (v *Vm) openRecord(src Value, ctx uint8) (it, next Value, errVal *Value) {
 // keepNext is the iterator record over it that reads its next method once
 // and calls it each step.
 func (v *Vm) keepNext(it Value) (Value, Value, *Value) {
-	nr := v.getProp(it.Obj, v.Names.Next, it)
+	nr := v.getProp(it.Obj(), v.Names.Next, it)
 	if nr.IsErr {
 		return UndefValue(), UndefValue(), &nr.Err
 	}
@@ -313,8 +313,8 @@ func (v *Vm) keepNext(it Value) (Value, Value, *Value) {
 // own step.
 func (v *Vm) codePoints(s Value) []Value {
 	// Split a string with no unpaired surrogates by rune.
-	text := v.Text(s.Str)
-	out := make([]Value, 0, v.Atoms.UnitCount(s.Str))
+	text := v.Text(s.Str())
+	out := make([]Value, 0, v.Atoms.UnitCount(s.Str()))
 	if !HasMark(text) {
 		for _, r := range text {
 			if r < utf8.RuneSelf {
@@ -356,21 +356,21 @@ func (v *Vm) iterStepAs(it, next Value, collect bool) (val Value, ok bool, errVa
 
 	// Step the iterators the VM runs itself.
 	if next.Kind == KindUndef {
-		switch v.Heap.Get(it.Obj).Kind {
+		switch v.Heap.Get(it.Obj()).Kind {
 		case ObjExoticIter:
-			val, ok = v.StepExoticIter(it.Obj)
+			val, ok = v.StepExoticIter(it.Obj())
 			return val, ok, nil
 		case ObjMapIter:
-			val, ok = v.StepMapIter(it.Obj)
+			val, ok = v.StepMapIter(it.Obj())
 			return val, ok, nil
 		case ObjGenerator:
-			val, done, thrown := v.resumeGenerator(it.Obj, 0, UndefValue(), !collect)
+			val, done, thrown := v.resumeGenerator(it.Obj(), 0, UndefValue(), !collect)
 			if thrown != nil {
 				return UndefValue(), false, thrown
 			}
 			return val, !done, nil
 		}
-		nr := v.getProp(it.Obj, v.Names.Next, it)
+		nr := v.getProp(it.Obj(), v.Names.Next, it)
 		if nr.IsErr {
 			return UndefValue(), false, &nr.Err
 		}
@@ -380,7 +380,7 @@ func (v *Vm) iterStepAs(it, next Value, collect bool) (val Value, ok bool, errVa
 	// Call next as bytecode calls it, counted, but an iterator helper's, then
 	// read the result's done and value.
 	var res Res
-	if v.Heap.Get(it.Obj).Kind == ObjIterHelper {
+	if v.Heap.Get(it.Obj()).Kind == ObjIterHelper {
 		res = v.Call(next, it, nil)
 	} else {
 		res = v.CallCounted(next, it, nil)
@@ -394,14 +394,14 @@ func (v *Vm) iterStepAs(it, next Value, collect bool) (val Value, ok bool, errVa
 	}
 
 	// Read done, then value, through any getters.
-	d := v.getProp(res.Value.Obj, v.Names.Done, res.Value)
+	d := v.getProp(res.Value.Obj(), v.Names.Done, res.Value)
 	if d.IsErr {
 		return UndefValue(), false, &d.Err
 	}
 	if v.truthy(d.Value) {
 		return UndefValue(), false, nil
 	}
-	r := v.getProp(res.Value.Obj, v.Names.Value, res.Value)
+	r := v.getProp(res.Value.Obj(), v.Names.Value, res.Value)
 	if r.IsErr {
 		return UndefValue(), false, &r.Err
 	}
@@ -427,11 +427,11 @@ func (v *Vm) closeRecord(it Value) *Value {
 	}
 
 	// Return a suspended generator; built-in iterators need nothing.
-	obj := v.Heap.Get(it.Obj)
+	obj := v.Heap.Get(it.Obj())
 	switch obj.Kind {
 	case ObjGenerator:
 		if obj.Gen() != nil && obj.Gen().Status == GenSuspended && obj.Gen().Saved != nil {
-			_, _, thrown := v.ResumeGenerator(it.Obj, 1, UndefValue())
+			_, _, thrown := v.ResumeGenerator(it.Obj(), 1, UndefValue())
 			return thrown
 		}
 		return nil
@@ -440,7 +440,7 @@ func (v *Vm) closeRecord(it Value) *Value {
 	}
 
 	// Call any other iterator's return method and check its result.
-	r := v.getProp(it.Obj, v.Names.Return, it)
+	r := v.getProp(it.Obj(), v.Names.Return, it)
 	if r.IsErr {
 		return &r.Err
 	}
@@ -476,8 +476,8 @@ func (v *Vm) iterRest(f *Frame, slot uint32) ([]Value, *Value) {
 	// Note whether the record holds a suspended generator.
 	at := iterSlots(f, slot)
 	it := v.Stack[at]
-	keep := it.Kind == KindObj && v.Heap.Get(it.Obj).Kind == ObjGenerator &&
-		v.Heap.Get(it.Obj).Gen() != nil && v.Heap.Get(it.Obj).Gen().Status == GenSuspended
+	keep := it.Kind == KindObj && v.Heap.Get(it.Obj()).Kind == ObjGenerator &&
+		v.Heap.Get(it.Obj()).Gen() != nil && v.Heap.Get(it.Obj()).Gen().Status == GenSuspended
 	end := UndefValue()
 	if keep {
 		end = it
@@ -507,7 +507,7 @@ func (v *Vm) forInKeys(src Value) []Value {
 	switch src.Kind {
 	case KindObj:
 		visited := make(map[Atom]bool)
-		for cur := src.Obj; cur != NoID; cur = v.Heap.Get(cur).Proto {
+		for cur := src.Obj(); cur != NoID; cur = v.Heap.Get(cur).Proto {
 			for _, k := range v.OwnPropertyKeys(cur) {
 				if visited[k] || v.IsSymbolKey(k) {
 					continue
@@ -519,7 +519,7 @@ func (v *Vm) forInKeys(src Value) []Value {
 			}
 		}
 	case KindStr:
-		for i := range UnitLen(v.Atoms.Get(src.Str)) {
+		for i := range UnitLen(v.Atoms.Get(src.Str())) {
 			keys = append(keys, v.StrVal(strconv.Itoa(i)))
 		}
 	}
@@ -603,13 +603,13 @@ func (v *Vm) IsIterable(src Value) bool {
 	if src.Kind != KindObj {
 		return false
 	}
-	switch v.Heap.Get(src.Obj).Kind {
+	switch v.Heap.Get(src.Obj()).Kind {
 	case ObjArray, ObjMap, ObjSet, ObjGenerator, ObjExoticIter, ObjMapIter:
 		return true
 	}
 
 	// Any other object needs a Symbol.iterator along its chain.
-	for cur := src.Obj; cur != NoID; cur = v.Heap.Get(cur).Proto {
+	for cur := src.Obj(); cur != NoID; cur = v.Heap.Get(cur).Proto {
 		if p, ok := v.Heap.Get(cur).Props.Get(SymIterator); ok {
 			if v.Heap.Getter(p) != nil {
 				return true
@@ -645,7 +645,7 @@ func requestName(kind uint8) string {
 // method is absent.
 func (v *Vm) delegateDirect(it Value, kind uint8, received Value) (val Value, done, missing bool, errVal *Value) {
 	// A generator takes every request.
-	if v.Heap.Get(it.Obj).Kind == ObjGenerator {
+	if v.Heap.Get(it.Obj()).Kind == ObjGenerator {
 		mode := uint8(0)
 		switch kind {
 		case ReqReturn:
@@ -655,11 +655,11 @@ func (v *Vm) delegateDirect(it Value, kind uint8, received Value) (val Value, do
 		}
 		// Its native throw or return costs fifty, before the body it resumes
 		// runs; next was charged by the caller.
-		suspended := v.Heap.Get(it.Obj).Gen() != nil && v.Heap.Get(it.Obj).Gen().Status == GenSuspended
+		suspended := v.Heap.Get(it.Obj()).Gen() != nil && v.Heap.Get(it.Obj()).Gen().Status == GenSuspended
 		if kind != ReqNext && suspended {
 			v.spend(NativeFuel)
 		}
-		val, done, thrown := v.ResumeGenerator(it.Obj, mode, received)
+		val, done, thrown := v.ResumeGenerator(it.Obj(), mode, received)
 		if kind != ReqNext && !suspended {
 			v.spend(NativeFuel)
 		}
@@ -685,7 +685,7 @@ func (v *Vm) delegateCall(it, next Value, kind uint8, received Value, noArg bool
 			e := v.TypeError("Iterator " + requestName(kind) + " must be a function.")
 			return UndefValue(), false, &e
 		}
-		mr := v.getProp(it.Obj, v.Atoms.Intern(requestName(kind)), it)
+		mr := v.getProp(it.Obj(), v.Atoms.Intern(requestName(kind)), it)
 		if mr.IsErr {
 			return UndefValue(), false, &mr.Err
 		}
@@ -718,7 +718,7 @@ func (v *Vm) delegateCall(it, next Value, kind uint8, received Value, noArg bool
 // functions, which costs one unit rather than a native's fifty.
 func (v *Vm) callsClosure(f Value) bool {
 	for f.Kind == KindObj {
-		switch obj := v.Heap.Get(f.Obj); obj.Kind {
+		switch obj := v.Heap.Get(f.Obj()); obj.Kind {
 		case ObjClosure:
 			return true
 		case ObjBound:
@@ -740,11 +740,11 @@ func (v *Vm) iterResultParts(r Value, kind uint8) (val Value, done bool, errVal 
 	}
 
 	// Read done, then value.
-	d := v.getProp(r.Obj, v.Names.Done, r)
+	d := v.getProp(r.Obj(), v.Names.Done, r)
 	if d.IsErr {
 		return UndefValue(), false, &d.Err
 	}
-	vr := v.getProp(r.Obj, v.Names.Value, r)
+	vr := v.getProp(r.Obj(), v.Names.Value, r)
 	if vr.IsErr {
 		return UndefValue(), false, &vr.Err
 	}
@@ -762,7 +762,7 @@ func (v *Vm) iterNextFast(at int) *Value {
 	if it.Kind != KindObj || v.Stack[at+1].Kind != KindUndef {
 		return nil
 	}
-	o := v.Heap.Get(it.Obj)
+	o := v.Heap.Get(it.Obj())
 	if o.Kind != ObjExoticIter {
 		return nil
 	}

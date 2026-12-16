@@ -63,7 +63,7 @@ func liveFunctionToString(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id
 	if err := functionReceiver(v, this, "toString"); err != nil {
 		return jsvm.UndefValue(), err
 	}
-	text, err := v.FuncText(this.Obj)
+	text, err := v.FuncText(this.Obj())
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
@@ -95,7 +95,7 @@ func liveFunctionApply(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id
 	case jsvm.KindUndef, jsvm.KindNull:
 	case jsvm.KindObj:
 		var err error
-		if list, err = applyList(v, a.Obj); err != nil {
+		if list, err = applyList(v, a.Obj()); err != nil {
 			return jsvm.UndefValue(), err
 		}
 	default:
@@ -157,11 +157,11 @@ func FunctionBind(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (js
 	if err := functionReceiver(v, this, "bind"); err != nil {
 		return jsvm.UndefValue(), err
 	}
-	lv, err := v.Get(this.Obj, v.Names.Length)
+	lv, err := v.Get(this.Obj(), v.Names.Length)
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
-	nv, err := v.Get(this.Obj, v.Names.Name)
+	nv, err := v.Get(this.Obj(), v.Names.Name)
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
@@ -183,7 +183,7 @@ func FunctionBind(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (js
 	}
 	name := "bound "
 	if nv.Kind == jsvm.KindStr {
-		name += v.Text(nv.Str)
+		name += v.Text(nv.Str())
 	}
 
 	// The bound function holds its length and name as read-only, hidden

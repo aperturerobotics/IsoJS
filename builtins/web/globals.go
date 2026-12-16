@@ -98,7 +98,7 @@ func (c *cloner) cloneError(v vm.Value) error {
 
 // remember records copy as the copy of id and returns it as a value.
 func (c *cloner) remember(id vm.ID, copy vm.Value) vm.Value {
-	c.memo[id] = copy.Obj
+	c.memo[id] = copy.Obj()
 	return copy
 }
 
@@ -114,7 +114,7 @@ func (c *cloner) clone(v vm.Value, depth int) (vm.Value, error) {
 	default:
 		return v, nil
 	}
-	id := v.Obj
+	id := v.Obj()
 	if copy, ok := c.memo[id]; ok {
 		return vm.ObjVal(copy), nil
 	}
@@ -188,7 +188,7 @@ func (c *cloner) cloneBytes(id vm.ID, depth int) (vm.Value, error) {
 	}
 
 	// Place the same view over the copied buffer.
-	b.Store = jsbytes.BytesRef(m, buffer.Obj).Store
+	b.Store = jsbytes.BytesRef(m, buffer.Obj()).Store
 	return c.remember(id, jsbytes.ViewValue(m, b)), nil
 }
 
@@ -239,7 +239,7 @@ func (c *cloner) errorProto(id vm.ID) (vm.ID, error) {
 	if err != nil || name.Kind != vm.KindStr {
 		return m.Realm.ErrorProto, err
 	}
-	return ErrorProto(m, m.Text(name.Str)), nil
+	return ErrorProto(m, m.Text(name.Str())), nil
 }
 
 // ErrorProto is the prototype of the standard error class name, as
@@ -262,8 +262,8 @@ func ErrorProto(m *vm.VM, name string) vm.ID {
 		return r.AggregateErrorProto
 	case "EvalError":
 		if ctor := m.GetGlobal("EvalError"); ctor.Kind == vm.KindObj {
-			if p := m.GetObj(ctor.Obj, m.Names.Prototype); p.Kind == vm.KindObj {
-				return p.Obj
+			if p := m.GetObj(ctor.Obj(), m.Names.Prototype); p.Kind == vm.KindObj {
+				return p.Obj()
 			}
 		}
 	}
@@ -310,7 +310,7 @@ func (c *cloner) cloneFields(id vm.ID, copy vm.Value, depth int) (vm.Value, erro
 			Value: val, HasValue: true, Writable: true, HasWritable: true,
 			Enumerable: true, HasEnumerable: true, Configurable: true, HasConfigurable: true,
 		}
-		if err := m.DefineOwnProperty(copy.Obj, k, d); err != nil {
+		if err := m.DefineOwnProperty(copy.Obj(), k, d); err != nil {
 			return vm.Undef(), err
 		}
 	}

@@ -307,7 +307,7 @@ func decoderGetter(m *vm.VM, name string, get func(d *vm.DecoderData) vm.Value) 
 // TextDecoder.prototype.method throws for any other receiver.
 func thisDecoder(m *vm.VM, this vm.Value, method string) (*vm.DecoderData, error) {
 	if this.Kind == vm.KindObj {
-		if o := m.Obj(this.Obj); o != nil && o.Kind == vm.ObjDecoder && o.Decoder() != nil {
+		if o := m.Obj(this.Obj()); o != nil && o.Kind == vm.ObjDecoder && o.Decoder() != nil {
 			return o.Decoder(), nil
 		}
 	}
@@ -339,8 +339,8 @@ func textDecoderCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Valu
 	var r optionReads
 	fatal, ignoreBOM := false, false
 	if opts := vm.Arg(args, 1); opts.Kind == vm.KindObj {
-		fatal = r.flag(m, opts.Obj, "fatal")
-		ignoreBOM = r.flag(m, opts.Obj, "ignoreBOM")
+		fatal = r.flag(m, opts.Obj(), "fatal")
+		ignoreBOM = r.flag(m, opts.Obj(), "ignoreBOM")
 	}
 	id := m.Alloc(vm.Obj{
 		Proto:   m.Realm.DecoderProto,
@@ -400,7 +400,7 @@ func textDecoderDecode(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Va
 	switch opts := vm.Arg(args, 1); opts.Kind {
 	case vm.KindUndef, vm.KindNull:
 	case vm.KindObj:
-		stream = r.flag(m, opts.Obj, "stream")
+		stream = r.flag(m, opts.Obj(), "stream")
 	default:
 		return vm.Undef(), m.ThrowTypeError("TextDecoder.decode expects an options object.")
 	}

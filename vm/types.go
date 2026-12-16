@@ -145,16 +145,16 @@ func BoolValue(b bool) Value { return Value{Kind: KindBool, Bool: b} }
 func NumValue(n float64) Value { return Value{Kind: KindNum, Num: n} }
 
 // StrValue constructs a string Value referencing a StrID.
-func StrValue(s StrID) Value { return Value{Kind: KindStr, Str: s} }
+func StrValue(s StrID) Value { return Value{Kind: KindStr, ref: uint32(s)} }
 
 // ObjValue constructs an object Value referencing a heap Id.
-func ObjValue(id Id) Value { return Value{Kind: KindObj, Obj: id} }
+func ObjValue(id Id) Value { return Value{Kind: KindObj, ref: uint32(id)} }
 
 // BigValue constructs a BigInt Value referencing an interned BigInt heap Id.
-func BigValue(id Id) Value { return Value{Kind: KindBig, Obj: id} }
+func BigValue(id Id) Value { return Value{Kind: KindBig, ref: uint32(id)} }
 
 // SymValue constructs a Symbol Value.
-func SymValue(s uint32) Value { return Value{Kind: KindSym, Sym: s} }
+func SymValue(s uint32) Value { return Value{Kind: KindSym, ref: s} }
 
 // Slot is a stack/cell storage slot holding a Value.
 type Slot = Value

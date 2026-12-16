@@ -17,7 +17,7 @@ func Setup(v *vm.VM) {
 	// Wire the Array constructor and static methods.
 	ap := v.Realm.ArrayProto
 	ctor := v.Ctor("Array", 1, arrayCtor, ap, vm.UndefVal())
-	v.Methods(ctor.Obj, []vm.MethodSpec{
+	v.Methods(ctor.Obj(), []vm.MethodSpec{
 		{Name: "isArray", Length: 1, Fn: arrayIsArray},
 		{Name: "of", Length: 0, Fn: arrayOf},
 		{Name: "from", Length: 1, Fn: arrayFrom},
@@ -70,7 +70,7 @@ func Setup(v *vm.VM) {
 	if valuesFn, err := v.Get(ap, v.Atoms.Intern("values")); err == nil {
 		v.DefineHidden(ap, vm.SymIterator, valuesFn)
 		if valuesFn.Kind == vm.KindObj {
-			v.Realm.ArrayValues = valuesFn.Obj
+			v.Realm.ArrayValues = valuesFn.Obj()
 		}
 	}
 }
@@ -79,7 +79,7 @@ func arrId(v *vm.VM, this vm.Value, method string) (vm.Id, error) {
 	// Verify that the receiver is an Array object.
 	if this.Kind == vm.KindObj {
 		if v.IsArray(this) {
-			return this.Obj, nil
+			return this.Obj(), nil
 		}
 	}
 	return vm.InvalidId, v.ThrowTypeError(fmt.Sprintf("Array.prototype.%s called on incompatible receiver %s.", method, v.DescribeValue(this)))
@@ -314,7 +314,7 @@ func collectArrayLike(v *vm.VM, src vm.Value, each func(int, vm.Value) (vm.Value
 	// A string is iterated by code point.
 	if src.Kind == vm.KindStr {
 		handoff()
-		for _, r := range v.Text(src.Str) {
+		for _, r := range v.Text(src.Str()) {
 			if err := add(v.StrVal(string(r))); err != nil {
 				return nil, err
 			}
@@ -322,7 +322,7 @@ func collectArrayLike(v *vm.VM, src vm.Value, each func(int, vm.Value) (vm.Value
 		v.BytecodeBuiltin()
 		return out, nil
 	}
-	if src.Kind != vm.KindObj || v.Obj(src.Obj).Kind == vm.ObjPromise {
+	if src.Kind != vm.KindObj || v.Obj(src.Obj()).Kind == vm.ObjPromise {
 		// A promise iterates nothing, so neither it nor a primitive is a source.
 		if src.Kind != vm.KindObj || !v.IsIterable(src) {
 			return nil, v.Throw(v.InvalidData(fmt.Sprintf("Array.from expects an iterable or array-like value, received %s.", v.DescribeValue(src))))
@@ -333,7 +333,7 @@ func collectArrayLike(v *vm.VM, src vm.Value, each func(int, vm.Value) (vm.Value
 	// Symbol.iterator is still the built-in one. Any method that is not
 	// nullish makes src iterable, as psychoscript's is_iterable, so one that
 	// is not a function throws when the walk opens it.
-	iter, err := v.Get(src.Obj, vm.SymIterator)
+	iter, err := v.Get(src.Obj(), vm.SymIterator)
 	if err != nil {
 		return nil, err
 	}
@@ -341,7 +341,7 @@ func collectArrayLike(v *vm.VM, src vm.Value, each func(int, vm.Value) (vm.Value
 		// psychoscript pushes each value onto the result, which fails
 		// once it passes the largest array.
 		handoff()
-		if v.IsArray(src) && v.ArrayLen(src.Obj) > vm.MaxArrayItems {
+		if v.IsArray(src) && v.ArrayLen(src.Obj()) > vm.MaxArrayItems {
 			return nil, v.ThrowRangeError("Invalid array length.")
 		}
 		err := v.EachIterable(src, func(x vm.Value) error {
@@ -366,17 +366,17 @@ func collectArrayLike(v *vm.VM, src vm.Value, each func(int, vm.Value) (vm.Value
 		if each != nil {
 			handoff()
 		}
-		if err := v.Densify(src.Obj); err != nil {
+		if err := v.Densify(src.Obj()); err != nil {
 			return nil, err
 		}
-		for _, item := range slices.Clone(denseItems(v, src.Obj)) {
+		for _, item := range slices.Clone(denseItems(v, src.Obj())) {
 			if err := add(undefHole(item)); err != nil {
 				return nil, err
 			}
 		}
 		return endLoop(v, out, looped), nil
 	}
-	if bd, ok := v.AsBytes(src.Obj); ok {
+	if bd, ok := v.AsBytes(src.Obj()); ok {
 		if each != nil {
 			handoff()
 		}
@@ -392,11 +392,11 @@ func collectArrayLike(v *vm.VM, src vm.Value, each func(int, vm.Value) (vm.Value
 	// psychoscript, a program getter for it is not called: it fails, or with
 	// a mapping function, reads as undefined.
 	lenVal := vm.UndefVal()
-	if v.ProgramGetter(src.Obj, v.Names.Length) {
+	if v.ProgramGetter(src.Obj(), v.Names.Length) {
 		if each == nil {
 			return nil, v.UnreachableAccessor(v.Names.Length)
 		}
-	} else if lenVal, err = v.Get(src.Obj, v.Names.Length); err != nil {
+	} else if lenVal, err = v.Get(src.Obj(), v.Names.Length); err != nil {
 		return nil, err
 	}
 	num, err := v.ToNumber(lenVal)
@@ -417,16 +417,16 @@ func collectArrayLike(v *vm.VM, src vm.Value, each func(int, vm.Value) (vm.Value
 	// undefined, when the object has no own index property, and fails on a
 	// program getter.
 	n := int(length)
-	indexed := v.HasOwnIndex(src.Obj)
+	indexed := v.HasOwnIndex(src.Obj())
 	out = make([]vm.Value, 0, n)
 	for i := 0; i < n; i++ {
 		el := vm.UndefVal()
 		if indexed {
 			key := v.Atoms.Intern(strconv.Itoa(i))
-			if v.ProgramGetter(src.Obj, key) {
+			if v.ProgramGetter(src.Obj(), key) {
 				return nil, v.UnreachableAccessor(key)
 			}
-			if el, err = v.Get(src.Obj, key); err != nil {
+			if el, err = v.Get(src.Obj(), key); err != nil {
 				return nil, err
 			}
 		}
@@ -476,12 +476,12 @@ func Join(v *vm.VM, id vm.Id, sep string, seen *[]vm.Id) (string, error) {
 		case el.IsNullish():
 			// null, undefined, and holes produce empty strings.
 		case el.Kind == vm.KindStr:
-			b.WriteString(v.Text(el.Str))
+			b.WriteString(v.Text(el.Str()))
 		case el.Kind == vm.KindNum:
 			b.WriteString(vm.NumToString(el.Num))
 		case el.Kind == vm.KindObj:
 			if v.IsArray(el) {
-				nested, err := Join(v, el.Obj, ",", seen)
+				nested, err := Join(v, el.Obj(), ",", seen)
 				if err != nil {
 					return "", err
 				}
@@ -595,7 +595,7 @@ func aToString(v *vm.VM, this vm.Value, _ []vm.Value, callee vm.Id) (vm.Value, e
 	}
 	holder := v.ProtoOf(this)
 	if this.Kind == vm.KindObj {
-		holder = this.Obj
+		holder = this.Obj()
 	}
 	join := vm.UndefVal()
 	if holder != vm.NoID {
@@ -909,10 +909,10 @@ func aConcat(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error
 	copy(out, items)
 	for _, arg := range args {
 		if arg.Kind == vm.KindObj && v.IsArray(arg) {
-			if err := v.Densify(arg.Obj); err != nil {
+			if err := v.Densify(arg.Obj()); err != nil {
 				return vm.UndefVal(), err
 			}
-			out = append(out, denseItems(v, arg.Obj)...)
+			out = append(out, denseItems(v, arg.Obj())...)
 		} else {
 			out = append(out, arg)
 		}
@@ -949,7 +949,7 @@ func flattenInto(v *vm.VM, id vm.Id, depth float64, out *[]vm.Value) {
 			continue
 		}
 		if depth > 0 && el.Kind == vm.KindObj && v.IsArray(el) {
-			flattenInto(v, el.Obj, depth-1, out)
+			flattenInto(v, el.Obj(), depth-1, out)
 			continue
 		}
 		*out = append(*out, el)
@@ -987,7 +987,7 @@ func aFlatMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 			return vm.UndefVal(), err
 		}
 		if res.Kind == vm.KindObj && v.IsArray(res) {
-			flattenInto(v, res.Obj, 0, &out)
+			flattenInto(v, res.Obj(), 0, &out)
 			continue
 		}
 		out = append(out, res)
@@ -1200,15 +1200,15 @@ func sortDefaultFuel(v *vm.VM, c *vm.Conversions, n int) {
 // objects are not convertible and so are never refused.
 func unsortable(v *vm.VM, el vm.Value) bool {
 	// Primitives and namespaces always have an order.
-	if el.Kind != vm.KindObj || v.Obj(el.Obj).Kind == vm.ObjNamespace {
+	if el.Kind != vm.KindObj || v.Obj(el.Obj()).Kind == vm.ObjNamespace {
 		return false
 	}
-	if _, ok := v.AsBytes(el.Obj); ok {
+	if _, ok := v.AsBytes(el.Obj()); ok {
 		return false
 	}
 
 	// A host object with text of its own (URL, URLSearchParams) sorts by it.
-	if _, ok := v.Obj(el.Obj).Data().(vm.Texted); ok {
+	if _, ok := v.Obj(el.Obj()).Data().(vm.Texted); ok {
 		return false
 	}
 	switch v.TagOf(el) {
@@ -1380,7 +1380,7 @@ func aPush(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 	// A dense array with no write restriction takes primitive values with one
 	// heap lookup: they cannot close a cycle and need no containment mark.
 	if this.Kind == vm.KindObj {
-		o := v.Obj(this.Obj)
+		o := v.Obj(this.Obj())
 		if o != nil && o.Kind == vm.ObjArray && o.Flags&pushSlowFlags == 0 &&
 			len(o.Items)+len(args) <= vm.MaxArrayItems && allPrimitive(args) {
 			// Extend the list in place when it has room: reslicing the

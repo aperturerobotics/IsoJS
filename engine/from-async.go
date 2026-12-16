@@ -39,7 +39,7 @@ const fromAsyncSource = `return async function fromAsync(items, mapper = undefin
 // installFromAsync defines Array.fromAsync on the Array global.
 func installFromAsync(v *vm.Vm) {
 	if arr, ok := globalValue(v, "Array"); ok && arr.Kind == vm.KindObj {
-		v.Method(arr.Obj, "fromAsync", 1, fromAsync)
+		v.Method(arr.Obj(), "fromAsync", 1, fromAsync)
 	}
 }
 

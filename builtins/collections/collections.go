@@ -20,7 +20,7 @@ func setupMap(m *vm.VM) {
 	// Register Map constructor, size getter, and prototype methods.
 	mp := m.Realm.MapProto
 	ctor := m.Ctor("Map", 0, mapCtor, mp, vm.Undef())
-	m.Method(ctor.Obj, "groupBy", 2, mapGroupBy)
+	m.Method(ctor.Obj(), "groupBy", 2, mapGroupBy)
 	m.DefineGetter(mp, m.Atoms.Intern("size"), m.NativeFunction("get size", 0, mapSize(false), vm.Undef()))
 
 	// Bind Map.prototype methods and Symbol.iterator alias to entries.
@@ -83,13 +83,13 @@ func setupPromise(m *vm.VM) {
 	// Mark static Promise methods as FlagNotCallback so direct callback use is rejected.
 	for _, s := range staticNames {
 		v := m.NativeFunction(s.name, s.argc, s.fn, vm.Undef())
-		m.Obj(v.Obj).Flags |= vm.FlagNotCallback
-		m.DefineHidden(promise.Obj, m.Atoms.Intern(s.name), v)
+		m.Obj(v.Obj()).Flags |= vm.FlagNotCallback
+		m.DefineHidden(promise.Obj(), m.Atoms.Intern(s.name), v)
 	}
 
 	// Register Promise.prototype.then, catch, and finally.
 	thenFn := m.Method(pp, "then", 2, promiseThen)
-	m.Realm.PromiseThen = thenFn.Obj
+	m.Realm.PromiseThen = thenFn.Obj()
 	m.Method(pp, "catch", 1, promiseCatch)
 	m.Method(pp, "finally", 1, promiseFinally)
 }
@@ -118,8 +118,8 @@ func requireTable(m *vm.VM, this vm.Value, isSet bool, method string) (vm.ID, *v
 		label = "Set"
 	}
 	if this.Kind == vm.KindObj {
-		if o := m.Obj(this.Obj); o != nil && o.Kind == wantKind && o.Table() != nil {
-			return this.Obj, o.Table(), nil
+		if o := m.Obj(this.Obj()); o != nil && o.Kind == wantKind && o.Table() != nil {
+			return this.Obj(), o.Table(), nil
 		}
 	}
 	return 0, nil, m.ThrowTypeError(fmt.Sprintf("%s.prototype.%s called on incompatible receiver %s.", label, method, m.DescribeValue(this)))
@@ -150,7 +150,7 @@ func mapCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 			return m.ThrowTypeError("new Map(...) expects [key, value] pairs as entry objects.")
 		}
 		var k, v vm.Value
-		eo := m.Obj(entry.Obj)
+		eo := m.Obj(entry.Obj())
 		if eo.Kind == vm.ObjArray {
 			if len(eo.Items) > 0 {
 				k = eo.Items[0]
@@ -159,8 +159,8 @@ func mapCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 				v = eo.Items[1]
 			}
 		} else {
-			k = m.GetObj(entry.Obj, k0)
-			v = m.GetObj(entry.Obj, k1)
+			k = m.GetObj(entry.Obj(), k0)
+			v = m.GetObj(entry.Obj(), k1)
 		}
 
 		// Add the entry, then pay for the add and the back-edge.
@@ -474,10 +474,10 @@ func genResume(m *vm.VM, this vm.Value, mode uint8, arg vm.Value) (vm.Value, err
 	if this.Kind != vm.KindObj {
 		return vm.Undef(), m.ThrowTypeError("Generator method called on incompatible receiver")
 	}
-	if o := m.Obj(this.Obj); o == nil || o.Kind != vm.ObjGenerator || o.Gen() == nil {
+	if o := m.Obj(this.Obj()); o == nil || o.Kind != vm.ObjGenerator || o.Gen() == nil {
 		return vm.Undef(), m.ThrowTypeError("Generator method called on incompatible receiver")
 	}
-	val, done, thrown := m.ResumeGenerator(this.Obj, mode, arg)
+	val, done, thrown := m.ResumeGenerator(this.Obj(), mode, arg)
 	if thrown != nil {
 		return vm.Undef(), m.Throw(*thrown)
 	}
@@ -661,14 +661,14 @@ func combinePromises(m *vm.VM, kind vm.CombKind, items []vm.Value) vm.Value {
 // as a hidden errors array.
 func anyRejection(m *vm.VM, reasons []vm.Value) vm.Value {
 	e := m.ErrorValue(m.NewError(m.Realm.AggregateErrorProto, "AggregateError", "All promises were rejected"))
-	m.DefineHidden(e.Obj, m.Atoms.Intern("errors"), m.NewArray(reasons))
+	m.DefineHidden(e.Obj(), m.Atoms.Intern("errors"), m.NewArray(reasons))
 	return e
 }
 
 func requirePromise(m *vm.VM, this vm.Value, method string) (vm.ID, error) {
 	if this.Kind == vm.KindObj {
-		if o := m.Obj(this.Obj); o != nil && o.Kind == vm.ObjPromise {
-			return this.Obj, nil
+		if o := m.Obj(this.Obj()); o != nil && o.Kind == vm.ObjPromise {
+			return this.Obj(), nil
 		}
 	}
 	return 0, m.ThrowTypeError(fmt.Sprintf("Promise.prototype.%s called on incompatible receiver %s.", method, m.DescribeValue(this)))

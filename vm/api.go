@@ -60,15 +60,15 @@ func SameValue(a, b Value) bool {
 	case KindBig:
 		// Equal values the VM interned share one object. builtins/bigint
 		// interns apart from the VM, so (*Vm).SameValue compares values.
-		return a.Obj == b.Obj
+		return a.Obj() == b.Obj()
 	case KindStr:
-		return a.Str == b.Str
+		return a.Str() == b.Str()
 	case KindObj:
-		return a.Obj == b.Obj
+		return a.Obj() == b.Obj()
 	case KindBool:
 		return a.Bool == b.Bool
 	case KindSym:
-		return a.Sym == b.Sym
+		return a.Sym() == b.Sym()
 	default:
 		return true
 	}
@@ -156,8 +156,8 @@ func (v *Vm) Throw(val Value) error {
 // its string conversion otherwise.
 func (v *Vm) describeThrown(val Value) string {
 	if val.Kind == KindObj {
-		name, _ := v.primitiveText(v.getObjProp(val.Obj, v.Names.Name))
-		msg, _ := v.primitiveText(v.getObjProp(val.Obj, v.Names.Message))
+		name, _ := v.primitiveText(v.getObjProp(val.Obj(), v.Names.Name))
+		msg, _ := v.primitiveText(v.getObjProp(val.Obj(), v.Names.Message))
 		switch {
 		case name == "undefined" || name == "":
 			return msg
@@ -187,7 +187,7 @@ func (v *Vm) ThrowURIError(msg string) error { return v.Throw(v.URIError(msg)) }
 // name, for error kinds without a prototype of their own (such as DOMException names).
 func (v *Vm) NewError(proto Id, name, msg string) error {
 	errVal := v.MakeError(proto, msg)
-	v.DefineHidden(errVal.Obj, v.Names.Name, v.StrVal(name))
+	v.DefineHidden(errVal.Obj(), v.Names.Name, v.StrVal(name))
 	return v.Throw(errVal)
 }
 
@@ -329,7 +329,7 @@ func (v *Vm) NativeFunction(name string, length int, fn HostFn, data Value) Valu
 // BorrowArgs sets NativeData.BorrowsArgs on the native function f, which must
 // have a host function (see NativeFunction), and returns f. The caller must make sure f's host function meets that field's contract.
 func (v *Vm) BorrowArgs(f Value) Value {
-	if o := v.Obj(f.Obj); f.Kind == KindObj && o != nil && o.Native() != nil && o.Native().Host != nil {
+	if o := v.Obj(f.Obj()); f.Kind == KindObj && o != nil && o.Native() != nil && o.Native().Host != nil {
 		o.Native().BorrowsArgs = true
 	}
 	return f
@@ -366,12 +366,12 @@ func (v *Vm) Ctor(name string, length int, fn HostFn, proto Id, data Value) Valu
 	// Create the native function, mark it as a constructor, link it with its
 	// prototype in both directions, and define it as a global.
 	ctor := v.NativeFunction(name, length, fn, data)
-	v.Heap.Get(ctor.Obj).Flags |= FlagConstructor
+	v.Heap.Get(ctor.Obj()).Flags |= FlagConstructor
 
 	// Room for prototype and a few statics, carved from the literal block,
 	// so a constructor's first defines do not reallocate its list.
-	v.ReserveProps(ctor.Obj, ctorProps)
-	v.defineOwn(ctor.Obj, v.Names.Prototype, ObjValue(proto), 0)
+	v.ReserveProps(ctor.Obj(), ctorProps)
+	v.defineOwn(ctor.Obj(), v.Names.Prototype, ObjValue(proto), 0)
 	v.DefineHidden(proto, v.Names.Constructor, ctor)
 	v.Global(name, ctor)
 	return ctor
@@ -382,7 +382,7 @@ func (v *Vm) IsCallable(val Value) bool {
 	if val.Kind != KindObj {
 		return false
 	}
-	o := v.Obj(val.Obj)
+	o := v.Obj(val.Obj())
 	if o != nil && o.Kind == ObjNamespace {
 		return !o.Ns().Root
 	}
@@ -391,7 +391,7 @@ func (v *Vm) IsCallable(val Value) bool {
 
 // SupportedCallback reports whether val may be passed to a built-in as a callback.
 func (v *Vm) SupportedCallback(val Value) bool {
-	return v.IsCallable(val) && v.Heap.Get(val.Obj).Flags&FlagNotCallback == 0
+	return v.IsCallable(val) && v.Heap.Get(val.Obj()).Flags&FlagNotCallback == 0
 }
 
 // TypeOf returns the typeof string of val.
@@ -470,13 +470,13 @@ func (v *Vm) toPrimitive(val Value, hint Hint) (Value, error) {
 	if v.OpaqueOperand(val) {
 		return val, nil
 	}
-	o := v.Obj(val.Obj)
+	o := v.Obj(val.Obj())
 	if o != nil && o.Flags&FlagOpaque != 0 {
 		return v.StaticStr("[object Object]"), nil
 	}
 
 	// A Symbol.toPrimitive method decides, given the hint's name.
-	exotic, err := v.Get(val.Obj, SymToPrimitive)
+	exotic, err := v.Get(val.Obj(), SymToPrimitive)
 	if err != nil {
 		return UndefValue(), err
 	}
@@ -495,7 +495,7 @@ func (v *Vm) toPrimitive(val Value, hint Hint) (Value, error) {
 		order = [2]Atom{v.Names.ToString, v.Names.ValueOf}
 	}
 	for _, key := range order {
-		fn, err := v.Get(val.Obj, key)
+		fn, err := v.Get(val.Obj(), key)
 		if err != nil {
 			return UndefValue(), err
 		}
@@ -593,10 +593,10 @@ func (v *Vm) BigOf(val Value) BigNum {
 	if val.Kind != KindBig {
 		return BigNum{}
 	}
-	if n, ok := InlineBig(val.Obj); ok {
+	if n, ok := InlineBig(val.Obj()); ok {
 		return BigSmall(n)
 	}
-	if o := v.Obj(val.Obj); o != nil {
+	if o := v.Obj(val.Obj()); o != nil {
 		return Big(o.BigInt())
 	}
 	return BigNum{}
@@ -617,7 +617,7 @@ func (v *Vm) ToBigInt(val Value) (BigNum, error) {
 		}
 		return BigSmall(0), nil
 	case KindStr:
-		text := v.Atoms.Get(prim.Str)
+		text := v.Atoms.Get(prim.Str())
 		if b, ok := ParseBig(text); ok {
 			return b, nil
 		}
@@ -646,7 +646,7 @@ func (v *Vm) isPromise(val Value) bool {
 	if val.Kind != KindObj {
 		return false
 	}
-	o := v.Obj(val.Obj)
+	o := v.Obj(val.Obj())
 	return o != nil && o.Kind == ObjPromise && o.Promise() != nil
 }
 
@@ -660,18 +660,18 @@ func (v *Vm) ResolveWith(p Id, val Value) {
 		v.ResolvePromise(p, val)
 		return
 	}
-	if val.Obj == p {
+	if val.Obj() == p {
 		v.RejectPromise(p, v.TypeError("Chaining cycle detected for promise #<Promise>"))
 		return
 	}
 
 	// As in psychoscript, a then the program defines as a getter is read
 	// in the job, not now; the job's Then is left undefined.
-	if v.ProgramGetter(val.Obj, v.Names.Then) {
+	if v.ProgramGetter(val.Obj(), v.Names.Then) {
 		v.EnqueueJob(ThenableJob(p, val, UndefValue()))
 		return
 	}
-	r := v.getProp(val.Obj, v.Names.Then, val)
+	r := v.getProp(val.Obj(), v.Names.Then, val)
 	if r.IsErr {
 		v.RejectPromise(p, r.Err)
 		return
@@ -696,15 +696,15 @@ func (v *Vm) runThenableJob(job *Job) {
 	// A built-in promise with the intrinsic then settles the promise from
 	// its own reaction, with no call.
 	p, thenable, then := job.Thenable()
-	if then.Kind == KindObj && then.Obj == v.Realm.PromiseThen && v.isPromise(thenable) {
-		v.PerformThen(thenable.Obj, Reaction{Kind: ReactionResolve, Target: p})
+	if then.Kind == KindObj && then.Obj() == v.Realm.PromiseThen && v.isPromise(thenable) {
+		v.PerformThen(thenable.Obj(), Reaction{Kind: ReactionResolve, Target: p})
 		return
 	}
 
 	// Make the resolvers, and read the then getter when the job has none.
 	resolve, reject := v.CreateResolvers(p)
 	if then.Kind == KindUndef {
-		r := v.getProp(thenable.Obj, v.Names.Then, thenable)
+		r := v.getProp(thenable.Obj(), v.Names.Then, thenable)
 		if r.IsErr {
 			v.Call(reject, UndefValue(), []Value{r.Err})
 			return
@@ -741,8 +741,8 @@ func (v *Vm) CreateResolvers(p Id) (resolve, reject Value) {
 		}
 		return UndefValue(), nil
 	}, UndefValue())
-	v.Heap.Get(resolve.Obj).Native().Resolver = true
-	v.Heap.Get(reject.Obj).Native().Resolver = true
+	v.Heap.Get(resolve.Obj()).Native().Resolver = true
+	v.Heap.Get(reject.Obj()).Native().Resolver = true
 	return resolve, reject
 }
 
@@ -750,7 +750,7 @@ func (v *Vm) CreateResolvers(p Id) (resolve, reject Value) {
 // any other value is wrapped in a promise resolved with it.
 func (v *Vm) PromiseResolve(val Value) Id {
 	if v.isPromise(val) {
-		return val.Obj
+		return val.Obj()
 	}
 	p := v.NewPromise()
 	v.ResolveWith(p, val)
@@ -795,7 +795,7 @@ func (v *Vm) RunJobsUntil(p Value) error {
 	if p.Kind != KindObj {
 		return nil
 	}
-	pd := v.Heap.Get(p.Obj).Promise()
+	pd := v.Heap.Get(p.Obj()).Promise()
 	for pd != nil && pd.Status == PromisePending && v.Jobs.Len() > 0 {
 		// Each job costs the driver's unit, as in drive.
 		job := v.Jobs.Pop()
@@ -864,7 +864,7 @@ func (v *Vm) IsArray(val Value) bool {
 	if val.Kind != KindObj {
 		return false
 	}
-	o := v.Obj(val.Obj)
+	o := v.Obj(val.Obj())
 	return o != nil && o.Kind == ObjArray
 }
 
@@ -878,7 +878,7 @@ func (v *Vm) ToPrimitive(val Value, hint Hint) (Value, error) { return v.toPrimi
 func (v *Vm) ProtoOf(val Value) Id {
 	switch val.Kind {
 	case KindObj:
-		if o := v.Obj(val.Obj); o != nil {
+		if o := v.Obj(val.Obj()); o != nil {
 			return o.Proto
 		}
 		return NoID
@@ -919,7 +919,7 @@ func (v *Vm) MethodOf(recv Value, name string) (Value, error) {
 	key := v.Atoms.Intern(name)
 	var fn Value
 	if recv.Kind == KindObj {
-		f, err := v.Get(recv.Obj, key)
+		f, err := v.Get(recv.Obj(), key)
 		if err != nil {
 			return UndefValue(), err
 		}

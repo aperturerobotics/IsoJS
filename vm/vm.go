@@ -439,7 +439,7 @@ func (v *Vm) setupRealm() {
 
 	// Install the async iteration prototypes and the shared arguments values function.
 	v.setupAsyncIteration()
-	r.ArgumentsValues = v.nativeRes("argumentsValues", 0, argumentsValues).Obj
+	r.ArgumentsValues = v.nativeRes("argumentsValues", 0, argumentsValues).Obj()
 }
 
 // ---------- loading ----------
@@ -737,12 +737,12 @@ func (v *Vm) StrictEq(a, b Value) bool {
 	case KindNum:
 		return a.Num == b.Num
 	case KindStr:
-		return a.Str == b.Str || v.Atoms.Get(a.Str) == v.Atoms.Get(b.Str)
+		return a.Str() == b.Str() || v.Atoms.Get(a.Str()) == v.Atoms.Get(b.Str())
 	case KindObj:
-		return a.Obj == b.Obj
+		return a.Obj() == b.Obj()
 	case KindBig:
 		// Interned BigInts of equal value share one object.
-		if a.Obj == b.Obj {
+		if a.Obj() == b.Obj() {
 			return true
 		}
 		// Inline, interned, and host BigInts of equal value may differ in
@@ -753,7 +753,7 @@ func (v *Vm) StrictEq(a, b Value) bool {
 	case KindUndef, KindNull:
 		return true
 	case KindSym:
-		return a.Sym == b.Sym
+		return a.Sym() == b.Sym()
 	default:
 		return false
 	}
@@ -809,7 +809,7 @@ func (v *Vm) NewErrorObject(proto Id, msg string, hasMsg bool) Id {
 func (v *Vm) Failure(proto Id, msg string, kind DiagnosticKind) Value {
 	e := v.MakeError(proto, msg)
 	if e.Kind == KindObj {
-		v.Heap.Get(e.Obj).SetFailure(&Failure{Kind: kind, Message: msg})
+		v.Heap.Get(e.Obj()).SetFailure(&Failure{Kind: kind, Message: msg})
 	}
 	return e
 }

@@ -88,7 +88,7 @@ func errorName(m *vm.VM, err error) string {
 	if ev.Kind != vm.KindObj {
 		return ""
 	}
-	return m.Text(m.GetObj(ev.Obj, m.Atoms.Intern("name")).Str)
+	return m.Text(m.GetObj(ev.Obj(), m.Atoms.Intern("name")).Str())
 }
 
 func TestTypedArrayConstructorErrors(t *testing.T) {
@@ -136,7 +136,7 @@ func TestTypedIterators(t *testing.T) {
 		}
 		var out []vm.Value
 		for {
-			v, ok := m.StepExoticIter(it.Obj)
+			v, ok := m.StepExoticIter(it.Obj())
 			if !ok {
 				return out
 			}
@@ -207,7 +207,7 @@ func TestAtobBtoa(t *testing.T) {
 		if err != nil {
 			return "", err
 		}
-		return m.Text(v.Str), nil
+		return m.Text(v.Str()), nil
 	}
 
 	okCases := []struct{ fn, in, want string }{

@@ -37,7 +37,7 @@ func (v *Vm) HostData(val Value) (any, bool) {
 	if val.Kind != KindObj {
 		return nil, false
 	}
-	obj := v.Heap.Get(val.Obj)
+	obj := v.Heap.Get(val.Obj())
 	if obj.Kind != ObjHost {
 		return nil, false
 	}

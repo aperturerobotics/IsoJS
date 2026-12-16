@@ -33,15 +33,15 @@ func (v *Vm) writeKey(o, k Value) (Value, *Value) {
 		return key, nil
 	}
 	if key.Kind != KindStr && v.IsNamespace(o) {
-		e := v.namespaceKeyError(o.Obj)
+		e := v.namespaceKeyError(o.Obj())
 		return Value{}, &e
 	}
-	if v.Heap.Get(o.Obj).Kind == ObjPromise {
+	if v.Heap.Get(o.Obj()).Kind == ObjPromise {
 		a, thrown := v.propKey(key)
 		if thrown != nil {
 			return Value{}, thrown
 		}
-		if !v.hasProperty(o.Obj, a) {
+		if !v.hasProperty(o.Obj(), a) {
 			e := v.unawaited()
 			return Value{}, &e
 		}

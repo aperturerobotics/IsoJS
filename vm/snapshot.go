@@ -201,13 +201,16 @@ type vmSnapshot struct {
 }
 
 func encodeSnapVal(val Value) snapValue {
-	sv := snapValue{
-		Kind: val.Kind,
-		Bool: val.Bool,
-		Num:  val.Num,
-		Str:  val.Str,
-		Obj:  val.Obj,
-		Sym:  val.Sym,
+	// Only the payload field Kind names is written, as before Value shared
+	// one payload field, so the stored format is unchanged.
+	sv := snapValue{Kind: val.Kind, Bool: val.Bool, Num: val.Num}
+	switch val.Kind {
+	case KindStr:
+		sv.Str = val.Str()
+	case KindObj, KindBig:
+		sv.Obj = val.Obj()
+	case KindSym:
+		sv.Sym = val.Sym()
 	}
 	return sv
 }
@@ -226,13 +229,14 @@ type snapDecoder struct {
 
 func (d *snapDecoder) val(sv snapValue) Value {
 	// Every value but a legacy host BigInt decodes field for field.
-	val := Value{
-		Kind: sv.Kind,
-		Bool: sv.Bool,
-		Num:  sv.Num,
-		Str:  sv.Str,
-		Obj:  sv.Obj,
-		Sym:  sv.Sym,
+	val := Value{Kind: sv.Kind, Bool: sv.Bool, Num: sv.Num}
+	switch sv.Kind {
+	case KindStr:
+		val.ref = uint32(sv.Str)
+	case KindObj, KindBig:
+		val.ref = uint32(sv.Obj)
+	case KindSym:
+		val.ref = sv.Sym
 	}
 	if sv.Kind != KindBig || sv.Big == "" {
 		return val
@@ -246,7 +250,7 @@ func (d *snapDecoder) val(sv snapValue) Value {
 	if bi.IsInt64() && bi.Int64() >= -(1<<30) && bi.Int64() < 1<<30 {
 		return BigValue(BigInline | Id(uint32(bi.Int64()))&^BigInline)
 	}
-	val.Obj = d.next
+	val.ref = uint32(d.next)
 	d.next++
 	d.bigs = append(d.bigs, bi)
 	return val

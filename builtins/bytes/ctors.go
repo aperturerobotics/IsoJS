@@ -210,7 +210,7 @@ func fromBuffer(m *vm.VM, elem Elem, ab Bytes, offset, length vm.Value) (vm.Valu
 // newFromValues is a new elem typed array holding items converted.
 func newFromValues(m *vm.VM, elem Elem, items []vm.Value) (vm.Value, error) {
 	out := NewTyped(m, make([]byte, len(items)*elem.Size()), elem)
-	b := BytesRef(m, out.Obj)
+	b := BytesRef(m, out.Obj())
 	for i, item := range items {
 		if err := b.SetValue(m, i, item); err != nil {
 			return vm.Undef(), err
@@ -283,7 +283,7 @@ func arrayLikeValues(m *vm.VM, source vm.Value) ([]vm.Value, error) {
 	if source.Kind != vm.KindObj {
 		return nil, nil
 	}
-	lenVal, err := m.Get(source.Obj, m.Names.Length)
+	lenVal, err := m.Get(source.Obj(), m.Names.Length)
 	if err != nil {
 		return nil, err
 	}
@@ -299,7 +299,7 @@ func arrayLikeValues(m *vm.VM, source vm.Value) ([]vm.Value, error) {
 	// Read each index; a getter may throw.
 	items := make([]vm.Value, int(n))
 	for i := range items {
-		if items[i], err = m.Get(source.Obj, m.Atoms.Intern(strconv.Itoa(i))); err != nil {
+		if items[i], err = m.Get(source.Obj(), m.Atoms.Intern(strconv.Itoa(i))); err != nil {
 			return nil, err
 		}
 	}

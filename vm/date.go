@@ -25,7 +25,7 @@ func (v *Vm) DateOf(val Value) *DateData {
 	}
 
 	// Only an ObjDate carries a DateData payload.
-	obj := v.Heap.Get(val.Obj)
+	obj := v.Heap.Get(val.Obj())
 	if obj.Kind != ObjDate {
 		return nil
 	}

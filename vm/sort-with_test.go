@@ -59,14 +59,14 @@ func TestMergeSortByMatchesCopyBack(t *testing.T) {
 		for trial := range 4 {
 			vals := make([]Value, n)
 			for i := range vals {
-				vals[i] = Value{Kind: KindNum, Num: float64(rng.IntN(1 + n/3)), Str: StrID(i)}
+				vals[i] = Value{Kind: KindNum, Num: float64(rng.IntN(1 + n/3)), ref: uint32(i)}
 			}
 			flip := trial == 3
 			cmp := func(seen *[]pair) func(l, r *Value) (bool, error) {
 				return func(l, r *Value) (bool, error) {
-					*seen = append(*seen, pair{l.Str, r.Str})
+					*seen = append(*seen, pair{l.Str(), r.Str()})
 					if flip {
-						return (l.Str+r.Str)%3 == 0, nil
+						return (l.Str()+r.Str())%3 == 0, nil
 					}
 					return l.Num > r.Num, nil
 				}

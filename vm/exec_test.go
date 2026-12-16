@@ -337,7 +337,7 @@ func TestInAndInstanceOf(t *testing.T) {
 	// function has no prototype property, so it throws, as in psychoscript.
 	proto := v.NewObject()
 	ctor := v.NativeFunction("C", 0, func(*Vm, Value, []Value, Id) (Value, error) { return UndefValue(), nil }, UndefValue())
-	v.Define(ctor.Obj, v.Names.Prototype, ObjValue(proto))
+	v.Define(ctor.Obj(), v.Names.Prototype, ObjValue(proto))
 	inst := ObjValue(v.Plain(proto))
 	boundObj := NewObj(v.Realm.FunctionProto, ObjBound)
 	boundObj.SetBound(&BoundData{Target: ctor, This: UndefValue()})
@@ -353,7 +353,7 @@ func TestInAndInstanceOf(t *testing.T) {
 	noProto := v.NativeFunction("D", 0, func(*Vm, Value, []Value, Id) (Value, error) { return UndefValue(), nil }, UndefValue())
 	mustThrow(t, v, binop(v, OpInstanceOf, inst, noProto), v.Realm.TypeErrorProto)
 	getterCtor := v.NativeFunction("E", 0, func(*Vm, Value, []Value, Id) (Value, error) { return UndefValue(), nil }, UndefValue())
-	v.DefineGetter(getterCtor.Obj, v.Names.Prototype, v.NativeFunction("get", 0, func(m *Vm, _ Value, _ []Value, _ Id) (Value, error) {
+	v.DefineGetter(getterCtor.Obj(), v.Names.Prototype, v.NativeFunction("get", 0, func(m *Vm, _ Value, _ []Value, _ Id) (Value, error) {
 		return UndefValue(), m.ThrowRangeError("no prototype")
 	}, UndefValue()))
 	mustThrow(t, v, binop(v, OpInstanceOf, inst, getterCtor), v.Realm.RangeErrorProto)
@@ -714,7 +714,7 @@ func TestArrayOpsDetailed(t *testing.T) {
 	if len(elems) != 4 || elems[0].Num != 8 || elems[1].Kind != KindUninit || elems[3].Kind != KindUninit {
 		t.Fatalf("array contents = %+v", elems)
 	}
-	if v.getObjProp(arr.Obj, v.Atoms.Intern("x")).Kind != KindUndef {
+	if v.getObjProp(arr.Obj(), v.Atoms.Intern("x")).Kind != KindUndef {
 		t.Fatal("OpDelElem must remove a named array property")
 	}
 
@@ -902,11 +902,11 @@ func TestConcatAndTemplates(t *testing.T) {
 	if text(t, v, cooked[1]) != "\n" {
 		t.Fatal("cooked strings wrong")
 	}
-	raw := v.getObjProp(got[0].Obj, v.Atoms.Intern("raw"))
+	raw := v.getObjProp(got[0].Obj(), v.Atoms.Intern("raw"))
 	if text(t, v, items(t, v, raw)[1]) != "\\n" {
 		t.Fatal("raw strings wrong")
 	}
-	if objs := v.TemplateObjsRef(); len(objs) != 1 || objs[0] != got[0].Obj {
+	if objs := v.TemplateObjsRef(); len(objs) != 1 || objs[0] != got[0].Obj() {
 		t.Fatal("TemplateObjsRef must expose the cache")
 	}
 	*v.TemplateObjsMut() = []Id{NoID}
@@ -1008,7 +1008,7 @@ func TestCallsAndFrames(t *testing.T) {
 func TestNamespaceCalls(t *testing.T) {
 	v := NewDefault()
 	root := v.NsRef(NsPath{Name: v.Atoms.Intern("tools"), Parent: NoID, Root: true})
-	leaf := v.NsRef(NsPath{Name: v.Atoms.Intern("run"), Parent: root.Obj})
+	leaf := v.NsRef(NsPath{Name: v.Atoms.Intern("run"), Parent: root.Obj()})
 	e := mustThrow(t, v, v.Call(root, UndefValue(), nil), v.Realm.TypeErrorProto)
 	if !strings.Contains(v.describeThrown(e), "tools is not a function") {
 		t.Fatalf("message = %q", v.describeThrown(e))
@@ -1017,7 +1017,7 @@ func TestNamespaceCalls(t *testing.T) {
 
 	var gotArgs []Value
 	v.Host.OnNamespace = func(m *Vm, id Id, args []Value, callee Value) Res {
-		if id != leaf.Obj || callee != leaf {
+		if id != leaf.Obj() || callee != leaf {
 			t.Errorf("OnNamespace got id %d", id)
 		}
 		gotArgs = args
@@ -1037,11 +1037,11 @@ func TestNamespaceCalls(t *testing.T) {
 	if v.typeofStr(root) != "object" || v.typeofStr(leaf) != "function" {
 		t.Fatal("typeof namespace: root must be object, path function")
 	}
-	r := v.getProp(leaf.Obj, v.Atoms.Intern("deep"), leaf)
-	if r.IsErr || !v.IsNamespace(r.Value) || r.Value == v.getProp(leaf.Obj, v.Atoms.Intern("deep"), leaf).Value {
+	r := v.getProp(leaf.Obj(), v.Atoms.Intern("deep"), leaf)
+	if r.IsErr || !v.IsNamespace(r.Value) || r.Value == v.getProp(leaf.Obj(), v.Atoms.Intern("deep"), leaf).Value {
 		t.Fatal("reading a namespace path must make a new reference")
 	}
-	if name, keys := v.NsPathOf(r.Value.Obj); v.Atoms.Text(name) != "tools" || len(keys) != 2 {
+	if name, keys := v.NsPathOf(r.Value.Obj()); v.Atoms.Text(name) != "tools" || len(keys) != 2 {
 		t.Fatalf("path of tools.run.deep = %d keys", len(keys))
 	}
 }
@@ -1068,12 +1068,12 @@ func TestNewInstruction(t *testing.T) {
 	v.Load(&Program{Protos: []*FuncProto{ctor, other}})
 	ctorFn := closureOf(v, ctor)
 	proto := v.NewObject()
-	v.Define(ctorFn.Obj, v.Names.Prototype, ObjValue(proto))
+	v.Define(ctorFn.Obj(), v.Names.Prototype, ObjValue(proto))
 
 	p := program([]Op{{Code: OpConst, A: 0}, {Code: OpInt, Imm: 5}, {Code: OpNew, A: 1}, {Code: OpReturn}}, 0)
 	p.Consts = []Value{ctorFn}
 	inst := mustOk(t, v, runProgram(v, p))
-	if v.Heap.Get(inst.Obj).Proto != proto || v.getObjProp(inst.Obj, x).Num != 5 {
+	if v.Heap.Get(inst.Obj()).Proto != proto || v.getObjProp(inst.Obj(), x).Num != 5 {
 		t.Fatal("new must create an instance of ctor.prototype")
 	}
 
@@ -1081,7 +1081,7 @@ func TestNewInstruction(t *testing.T) {
 	p = program([]Op{{Code: OpConst, A: 0}, {Code: OpNew, A: 0}, {Code: OpReturn}}, 0)
 	p.Consts = []Value{closureOf(v, other)}
 	got := mustOk(t, v, runProgram(v, p))
-	if got.Kind != KindObj || v.Heap.Get(got.Obj).Proto != v.Realm.ObjectProto {
+	if got.Kind != KindObj || v.Heap.Get(got.Obj()).Proto != v.Realm.ObjectProto {
 		t.Fatal("returned object must replace the instance")
 	}
 
@@ -1095,7 +1095,7 @@ func TestNewInstruction(t *testing.T) {
 	p = program([]Op{{Code: OpConst, A: 0}, {Code: OpNew, A: 0}, {Code: OpReturn}}, 0)
 	p.Consts = []Value{hostCtor}
 	got = mustOk(t, v, runProgram(v, p))
-	if !sawThis.IsUninit() || v.Heap.Get(got.Obj).Proto != hostProto {
+	if !sawThis.IsUninit() || v.Heap.Get(got.Obj()).Proto != hostProto {
 		t.Fatal("host constructors must see an uninitialized receiver")
 	}
 
@@ -1166,7 +1166,7 @@ func TestExceptions(t *testing.T) {
 	}
 	for _, c := range throws {
 		e := mustThrow(t, v, exec(v, []Op{{Code: c.code, A: u32(int(msg))}}, 0), c.proto)
-		f := v.Heap.Get(e.Obj).Failure()
+		f := v.Heap.Get(e.Obj()).Failure()
 		if f == nil || f.Kind != c.kind || f.Message != "bad thing" {
 			t.Errorf("op %d failure = %+v", c.code, f)
 		}
@@ -1330,7 +1330,7 @@ func TestSuspendAndContinueFrames(t *testing.T) {
 	fpos := len(v.Stack)
 	v.push(closureOf(v, proto))
 	v.push(UndefValue())
-	if thrown, failed := v.pushClosureFrame(v.Stack[fpos].Obj, fpos, 0, true, false); failed {
+	if thrown, failed := v.pushClosureFrame(v.Stack[fpos].Obj(), fpos, 0, true, false); failed {
 		t.Fatal(thrown)
 	}
 	v.Stack[fpos+2] = NumValue(0)
@@ -1361,7 +1361,7 @@ func TestSuspendAndContinueFrames(t *testing.T) {
 	fpos = len(v.Stack)
 	v.push(closureOf(v, jumpy))
 	v.push(UndefValue())
-	v.pushClosureFrame(v.Stack[fpos].Obj, fpos, 0, true, false)
+	v.pushClosureFrame(v.Stack[fpos].Obj(), fpos, 0, true, false)
 	v.Stack[fpos+2] = NumValue(0)
 	v.SuspendWanted = true
 	v.ResumableRun = true
@@ -1420,7 +1420,7 @@ func TestRoundtripCheckpoints(t *testing.T) {
 	fpos := len(v.Stack)
 	v.push(closureOf(v, proto))
 	v.push(UndefValue())
-	v.pushClosureFrame(v.Stack[fpos].Obj, fpos, 0, true, false)
+	v.pushClosureFrame(v.Stack[fpos].Obj(), fpos, 0, true, false)
 	v.Stack[fpos+2] = NumValue(0)
 	suspensions := 0
 	for {
@@ -1474,7 +1474,7 @@ func TestHandoverLaunchesQueuedCalls(t *testing.T) {
 	fpos := len(v.Stack)
 	v.push(closureOf(v, proto))
 	v.push(UndefValue())
-	v.pushClosureFrame(v.Stack[fpos].Obj, fpos, 0, true, false)
+	v.pushClosureFrame(v.Stack[fpos].Obj(), fpos, 0, true, false)
 	v.Stack[fpos+2] = NumValue(0)
 	v.Run()
 	if launched != 1 {
@@ -1615,17 +1615,20 @@ func TestSharedShapeLimits(t *testing.T) {
 		t.Fatalf("tree grew by %d nodes", grew)
 	}
 	arr := v.NewArray(nil)
-	v.setProp(arr.Obj, v.Atoms.Intern("tag"), NumValue(1))
-	if s := v.Heap.Get(arr.Obj).Props.Shape; s != 0 && s < uniqueShapes {
+	v.setProp(arr.Obj(), v.Atoms.Intern("tag"), NumValue(1))
+	if s := v.Heap.Get(arr.Obj()).Props.Shape; s != 0 && s < uniqueShapes {
 		t.Fatal("only ordinary objects share shapes")
 	}
 }
 
-// TestPropSize pins Prop at 48 bytes, so a property list keeps four entries in
-// three cache lines.
+// TestPropSize pins Value at 16 bytes and Prop at 32, so a property list
+// keeps two entries in each cache line and no entry straddles one.
 func TestPropSize(t *testing.T) {
-	if n := unsafe.Sizeof(Prop{}); n != 48 {
-		t.Fatalf("Prop is %d bytes, want 48", n)
+	if n := unsafe.Sizeof(Value{}); n != 16 {
+		t.Fatalf("Value is %d bytes, want 16", n)
+	}
+	if n := unsafe.Sizeof(Prop{}); n != 32 {
+		t.Fatalf("Prop is %d bytes, want 32", n)
 	}
 }
 

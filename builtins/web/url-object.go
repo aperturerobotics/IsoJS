@@ -37,7 +37,7 @@ func setupURL(m *vm.VM, p *protos) {
 		defineURLAccessor(m, p.url, name)
 	}
 	defineURLAccessor(m, p.url, "searchParams")
-	defineMethods(m, ctor.Obj, []methodSpec{
+	defineMethods(m, ctor.Obj(), []methodSpec{
 		{"canParse", 1, urlCanParse},
 		{"parse", 1, func(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 			return urlParse(m, p, args)

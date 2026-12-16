@@ -43,7 +43,7 @@ var viewGetters = sync.OnceValue(func() map[[2]string]viewGetter {
 	add := func(ctorName string, keys ...string) {
 		for _, key := range keys {
 			get := func(m *vm.VM, this vm.Value, _ []vm.Value, callee vm.ID) (vm.Value, error) {
-				return viewAccessor(m, m.CalleeData(callee).Obj, ctorName, key, this)
+				return viewAccessor(m, m.CalleeData(callee).Obj(), ctorName, key, this)
 			}
 			out[[2]string{ctorName, key}] = viewGetter{"get " + key, get}
 		}
@@ -61,7 +61,7 @@ var viewGetters = sync.OnceValue(func() map[[2]string]viewGetter {
 func viewAccessor(m *vm.VM, owner vm.ID, ctorName, key string, this vm.Value) (vm.Value, error) {
 	// The receiver must be a view inheriting owner whose kind has key.
 	b, ok := AsBytes(m, this)
-	if !ok || !inherits(m, this.Obj, owner) {
+	if !ok || !inherits(m, this.Obj(), owner) {
 		return vm.Undef(), m.ThrowIncompatible(ctorName+".prototype."+key, this)
 	}
 
@@ -80,7 +80,7 @@ func viewAccessor(m *vm.VM, owner vm.ID, ctorName, key string, this vm.Value) (v
 	case "byteOffset":
 		return vm.NumVal(float64(b.Start)), nil
 	default:
-		return vm.ObjVal(ArrayBufferOf(m, this.Obj)), nil
+		return vm.ObjVal(ArrayBufferOf(m, this.Obj())), nil
 	}
 }
 
@@ -100,7 +100,7 @@ func setupArrayBuffer(m *vm.VM) {
 	// Install the constructor, then its static and prototype members.
 	proto := m.Realm.BytesProtos[ElemArrayBuffer.Code()]
 	ctor := m.Ctor("ArrayBuffer", 1, arrayBufferCtor, proto, vm.Undef())
-	m.Method(ctor.Obj, "isView", 1, arrayBufferIsView)
+	m.Method(ctor.Obj(), "isView", 1, arrayBufferIsView)
 	setupAccessors(m, proto, "ArrayBuffer", "byteLength")
 	m.Method(proto, "slice", 2, arrayBufferSlice)
 }

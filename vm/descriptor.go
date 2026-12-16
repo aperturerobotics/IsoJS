@@ -58,7 +58,7 @@ func (v *Vm) ToDescriptor(val Value) (Descriptor, error) {
 	}
 
 	// Read each field the object or its prototypes name, running getters.
-	id := val.Obj
+	id := val.Obj()
 	read := func(name string) (Value, bool, error) {
 		key := v.Atoms.Intern(name)
 		if !v.hasProperty(id, key) {

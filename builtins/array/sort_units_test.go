@@ -23,8 +23,8 @@ func TestSortDefaultOrdersLoneSurrogates(t *testing.T) {
 	call(t, v, arr, "sort")
 
 	var got []string
-	for _, el := range v.Obj(arr.Obj).Items {
-		got = append(got, v.Text(el.Str))
+	for _, el := range v.Obj(arr.Obj()).Items {
+		got = append(got, v.Text(el.Str()))
 	}
 	if want := []string{"a", lone, "\U00010000", ""}; !slices.Equal(got, want) {
 		t.Fatalf("sorted %q, want %q", got, want)

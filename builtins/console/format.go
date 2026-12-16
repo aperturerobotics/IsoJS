@@ -43,7 +43,7 @@ func Format(m *vm.VM, v vm.Value) string {
 	case vm.KindUndef, vm.KindUninit:
 		return "undefined"
 	case vm.KindStr:
-		return m.Text(v.Str)
+		return m.Text(v.Str())
 	}
 	f := formatter{m: m}
 	f.value(v)
@@ -71,7 +71,7 @@ func (f *formatter) value(v vm.Value) {
 	case vm.KindUninit, vm.KindNull:
 		f.out.WriteString("null")
 	case vm.KindStr:
-		f.out.WriteString(vm.QuoteString(m.Text(v.Str)))
+		f.out.WriteString(vm.QuoteString(m.Text(v.Str())))
 	case vm.KindNum:
 		f.out.WriteString(vm.NumToString(v.Num))
 	case vm.KindBool:
@@ -82,7 +82,7 @@ func (f *formatter) value(v vm.Value) {
 		f.out.WriteString(m.BigOf(v).String())
 		f.out.WriteByte('n')
 	case vm.KindObj:
-		f.object(v.Obj)
+		f.object(v.Obj())
 	}
 }
 
@@ -264,7 +264,7 @@ func programHalf(m *vm.VM, h *vm.Value) bool {
 	if h == nil || h.Kind != vm.KindObj {
 		return false
 	}
-	k := m.Obj(h.Obj).Kind
+	k := m.Obj(h.Obj()).Kind
 	return k == vm.ObjClosure || k == vm.ObjBound
 }
 
@@ -309,7 +309,7 @@ func ownName(m *vm.VM, id vm.ID) string {
 		return ""
 	}
 	if n := m.GetObj(id, m.Names.Name); n.Kind == vm.KindStr {
-		return m.Text(n.Str)
+		return m.Text(n.Str())
 	}
 	return ""
 }
@@ -344,11 +344,11 @@ func instanceClassName(m *vm.VM, id vm.ID) string {
 	if !ok || p.IsAccessor() || p.Value.Kind != vm.KindObj {
 		return ""
 	}
-	ctor := m.Obj(p.Value.Obj)
+	ctor := m.Obj(p.Value.Obj())
 	if ctor.Kind != vm.ObjClosure || ctor.Closure() == nil || ctor.Closure().Proto == nil || !ctor.Closure().Proto.IsCtor {
 		return ""
 	}
-	return ownName(m, p.Value.Obj)
+	return ownName(m, p.Value.Obj())
 }
 
 // errorText is an error as Error.prototype.toString makes it, from its name

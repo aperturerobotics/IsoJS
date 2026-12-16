@@ -18,7 +18,7 @@ func promiseLike(b *HostBoundary, val vm.Value) vm.Value {
 	if val.Kind != vm.KindObj {
 		return val
 	}
-	o := v.Obj(val.Obj)
+	o := v.Obj(val.Obj())
 	if o.Kind != vm.ObjOrdinary || o.Proto != v.Realm.ObjectProto {
 		return val
 	}
@@ -56,8 +56,8 @@ func promiseLikeMethod(name string) vm.HostFn {
 			return vm.UndefValue(), m.ThrowTypeError("Method called on a non-object")
 		}
 		cp := m.NewObject()
-		for _, k := range m.OwnKeys(this.Obj) {
-			val, err := m.Get(this.Obj, k)
+		for _, k := range m.OwnKeys(this.Obj()) {
+			val, err := m.Get(this.Obj(), k)
 			if err != nil {
 				return vm.UndefValue(), err
 			}

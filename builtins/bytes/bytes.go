@@ -559,7 +559,7 @@ func NewTyped(m *vm.VM, data []byte, elem Elem) vm.Value {
 		Elem:  elem,
 	})
 	if elem == ElemArrayBuffer {
-		m.Obj(store).Proto = v.Obj
+		m.Obj(store).Proto = v.Obj()
 	}
 	return v
 }
@@ -600,7 +600,7 @@ func AsBytes(m *vm.VM, v vm.Value) (Bytes, bool) {
 	if v.Kind != vm.KindObj {
 		return Bytes{}, false
 	}
-	o := m.Obj(v.Obj)
+	o := m.Obj(v.Obj())
 	if o == nil || o.Kind != vm.ObjBytes || o.Bytes() == nil {
 		return Bytes{}, false
 	}
@@ -655,8 +655,8 @@ func ArrayBufferOf(m *vm.VM, id vm.ID) vm.ID {
 		Len:   len(store.Storage()),
 		Elem:  ElemArrayBuffer,
 	})
-	store.Proto = ab.Obj
-	return ab.Obj
+	store.Proto = ab.Obj()
+	return ab.Obj()
 }
 
 // JoinBytes joins raw byte values as decimal strings separated by sep.
@@ -892,13 +892,13 @@ func setupTyped(m *vm.VM, e Elem, fns *typedKind) {
 
 	// The constructor carries from, of and BYTES_PER_ELEMENT.
 	ctorID := m.Ctor(e.Name(), 3, fns.ctor, proto, vm.Undef())
-	m.Method(ctorID.Obj, "from", 1, fns.from)
-	m.Method(ctorID.Obj, "of", 0, fns.of)
+	m.Method(ctorID.Obj(), "from", 1, fns.from)
+	m.Method(ctorID.Obj(), "of", 0, fns.of)
 	if e == ElemU8 {
-		m.Method(ctorID.Obj, "fromBase64", 1, uint8FromBase64)
-		m.Method(ctorID.Obj, "fromHex", 1, uint8FromHex)
+		m.Method(ctorID.Obj(), "fromBase64", 1, uint8FromBase64)
+		m.Method(ctorID.Obj(), "fromHex", 1, uint8FromHex)
 	}
-	m.DefineConst(ctorID.Obj, m.Atoms.Intern("BYTES_PER_ELEMENT"), vm.NumVal(float64(e.Size())))
+	m.DefineConst(ctorID.Obj(), m.Atoms.Intern("BYTES_PER_ELEMENT"), vm.NumVal(float64(e.Size())))
 	m.DefineConst(proto, m.Atoms.Intern("BYTES_PER_ELEMENT"), vm.NumVal(float64(e.Size())))
 	setupAccessors(m, proto, e.Name(), "length", "byteLength", "byteOffset", "buffer")
 	for _, f := range fns.methods {

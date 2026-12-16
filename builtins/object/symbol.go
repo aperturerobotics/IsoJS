@@ -28,10 +28,10 @@ func InstallSymbol(v *jsvm.Vm) {
 	// Symbol may not be passed as a callback, and its constants are fixed.
 	sp := v.Realm.SymbolProto
 	ctor := v.Ctor("Symbol", 0, liveSymbolCtor, sp, jsvm.UndefValue())
-	v.Heap.Get(ctor.Obj).Flags &^= jsvm.FlagConstructor
-	v.Heap.Get(ctor.Obj).Flags |= jsvm.FlagNotCallback
+	v.Heap.Get(ctor.Obj()).Flags &^= jsvm.FlagConstructor
+	v.Heap.Get(ctor.Obj()).Flags |= jsvm.FlagNotCallback
 	for _, w := range wellKnown {
-		v.DefineConst(ctor.Obj, v.Atoms.Intern(w.name), jsvm.SymValue(uint32(w.key)))
+		v.DefineConst(ctor.Obj(), v.Atoms.Intern(w.name), jsvm.SymValue(uint32(w.key)))
 	}
 
 	// The prototype converts a symbol to its text or itself and is tagged
@@ -97,5 +97,5 @@ func liveSymbolDescription(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.I
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
-	return v.StrVal(v.Atoms.Text(jsvm.Atom(s.Sym))), nil
+	return v.StrVal(v.Atoms.Text(jsvm.Atom(s.Sym()))), nil
 }

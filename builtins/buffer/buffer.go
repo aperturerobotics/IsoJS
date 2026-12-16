@@ -79,7 +79,7 @@ func nodeError(v *vm.VM, kind, msg, code string) error {
 		proto = v.Realm.TypeErrorProto
 	}
 	e := v.MakeError(proto, msg)
-	v.Define(e.Obj, v.Atoms.Intern("code"), v.StrVal(code))
+	v.Define(e.Obj(), v.Atoms.Intern("code"), v.StrVal(code))
 	return v.Throw(e)
 }
 
@@ -92,11 +92,11 @@ func received(v *vm.VM, val vm.Value) string {
 		return "null"
 	case vm.KindStr:
 		// The host cuts a value past 28 code units to its first 25.
-		units := vm.UnitsOf(v.Text(val.Str))
+		units := vm.UnitsOf(v.Text(val.Str()))
 		if len(units) > 28 {
 			return "type string ('" + vm.StringFromUnits(units[:25]) + "...')"
 		}
-		return "type string ('" + v.Text(val.Str) + "')"
+		return "type string ('" + v.Text(val.Str()) + "')"
 	case vm.KindNum:
 		return "type number (" + vm.NumToString(val.Num) + ")"
 	case vm.KindBool:
@@ -110,9 +110,9 @@ func received(v *vm.VM, val vm.Value) string {
 			return "function "
 		}
 		name := ""
-		if c := v.GetObj(val.Obj, v.Names.Constructor); c.Kind == vm.KindObj {
-			if n := v.GetObj(c.Obj, v.Names.Name); n.Kind == vm.KindStr {
-				name = v.Text(n.Str)
+		if c := v.GetObj(val.Obj(), v.Names.Constructor); c.Kind == vm.KindObj {
+			if n := v.GetObj(c.Obj(), v.Names.Name); n.Kind == vm.KindStr {
+				name = v.Text(n.Str())
 			}
 		}
 		if name == "" {
@@ -131,7 +131,7 @@ func parseEncoding(v *vm.VM, val vm.Value) (encoding, bool, error) {
 	case vm.KindUndef:
 		return encUTF8, false, nil
 	case vm.KindStr:
-		text = v.Text(val.Str)
+		text = v.Text(val.Str())
 		if enc, ok := encodingOf(text); ok {
 			return enc, true, nil
 		}
@@ -265,9 +265,9 @@ func Setup(v *vm.VM) {
 	v.Realm.BufferProto = proto
 	ctor := v.Ctor("Buffer", 2, bufferCall, proto, vm.UndefVal())
 	if u8 := v.GetObj(up, v.Names.Constructor); u8.Kind == vm.KindObj {
-		v.Obj(ctor.Obj).Proto = u8.Obj
+		v.Obj(ctor.Obj()).Proto = u8.Obj()
 	}
-	v.Methods(ctor.Obj, []vm.MethodSpec{
+	v.Methods(ctor.Obj(), []vm.MethodSpec{
 		{Name: "of", Length: 0, Fn: bufferOf},
 		{Name: "copyBytesFrom", Length: 3, Fn: bufferCopyBytesFrom},
 		{Name: "from", Length: 3, Fn: bufferCall},
@@ -280,7 +280,7 @@ func Setup(v *vm.VM) {
 		{Name: "isEncoding", Length: 1, Fn: bufferIsEncoding},
 		{Name: "compare", Length: 2, Fn: bufferCompare},
 	})
-	v.DefineHidden(ctor.Obj, v.Atoms.Intern("poolSize"), vm.NumVal(8192))
+	v.DefineHidden(ctor.Obj(), v.Atoms.Intern("poolSize"), vm.NumVal(8192))
 
 	// The prototype methods, then the numeric accessors, then the swaps.
 	v.Methods(proto, []vm.MethodSpec{
@@ -359,7 +359,7 @@ func bytesFrom(v *vm.VM, val, second vm.Value) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		s := v.Text(val.Str)
+		s := v.Text(val.Str())
 		if byteLength(s, enc) > vm.MaxArrayItems {
 			return nil, v.ThrowRangeError("Invalid array length")
 		}
@@ -372,7 +372,7 @@ func bytesFrom(v *vm.VM, val, second vm.Value) ([]byte, error) {
 		return data, nil
 	}
 	if val.Kind == vm.KindObj {
-		id := val.Obj
+		id := val.Obj()
 		if v.Obj(id).Kind == vm.ObjArray {
 			items, err := jsbytes.ArrayItems(v, id)
 			if err != nil {
@@ -388,8 +388,8 @@ func bytesFrom(v *vm.VM, val, second vm.Value) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if t.Kind == vm.KindStr && v.Text(t.Str) == "Buffer" && d.Kind == vm.KindObj && v.Obj(d.Obj).Kind == vm.ObjArray {
-			items, err := jsbytes.ArrayItems(v, d.Obj)
+		if t.Kind == vm.KindStr && v.Text(t.Str()) == "Buffer" && d.Kind == vm.KindObj && v.Obj(d.Obj()).Kind == vm.ObjArray {
+			items, err := jsbytes.ArrayItems(v, d.Obj())
 			if err != nil {
 				return nil, err
 			}
@@ -570,7 +570,7 @@ func fillWith(v *vm.VM, data []byte, val vm.Value, enc encoding) error {
 	var pat []byte
 	switch val.Kind {
 	case vm.KindStr:
-		pat = encode(v.Text(val.Str), enc)
+		pat = encode(v.Text(val.Str()), enc)
 		if len(pat) == 0 && len(data) != 0 {
 			pat = []byte{0}
 		}
@@ -648,7 +648,7 @@ func bufferByteLength(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value,
 	}
 	enc := encUTF8
 	if e := vm.Arg(args, 1); e.Kind == vm.KindStr {
-		enc, _ = encodingOf(v.Text(e.Str))
+		enc, _ = encodingOf(v.Text(e.Str()))
 	}
 	return vm.NumVal(float64(byteLength(s, enc))), nil
 }
@@ -658,10 +658,10 @@ func bufferByteLength(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value,
 func bufferConcat(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	// The list must be an array.
 	list := vm.Arg(args, 0)
-	if list.Kind != vm.KindObj || v.Obj(list.Obj).Kind != vm.ObjArray {
+	if list.Kind != vm.KindObj || v.Obj(list.Obj()).Kind != vm.ObjArray {
 		return vm.UndefVal(), v.ThrowTypeError("Buffer.concat expects an array of Buffers, received " + v.DescribeValue(list) + ".")
 	}
-	items, err := jsbytes.ArrayItems(v, list.Obj)
+	items, err := jsbytes.ArrayItems(v, list.Obj())
 	if err != nil {
 		return vm.UndefVal(), err
 	}
@@ -710,7 +710,7 @@ func bufferIsEncoding(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value,
 	if val.Kind != vm.KindStr {
 		return vm.BoolVal(false), nil
 	}
-	_, ok := encodingOf(v.Text(val.Str))
+	_, ok := encodingOf(v.Text(val.Str()))
 	return vm.BoolVal(ok), nil
 }
 
@@ -935,7 +935,7 @@ func needle(v *vm.VM, val, enc vm.Value) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		return encode(v.Text(val.Str), e), nil
+		return encode(v.Text(val.Str()), e), nil
 	case vm.KindNum:
 		return []byte{vm.ToU8(val.Num)}, nil
 	}
@@ -1085,7 +1085,7 @@ func bWrite(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 	}
 
 	// Cut the bytes to the room, then put them.
-	data := encode(v.Text(str.Str), enc)
+	data := encode(v.Text(str.Str()), enc)
 	if room := min(length, n-offset); len(data) > room {
 		data = data[:room]
 		if enc == encUTF8 {

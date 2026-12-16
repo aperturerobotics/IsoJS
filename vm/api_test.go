@@ -28,10 +28,10 @@ func TestAPIValueConstructorsAndPredicates(t *testing.T) {
 	if NumVal(3.5).Kind != KindNum || NumVal(3.5).Num != 3.5 {
 		t.Fatal("NumVal failed")
 	}
-	if StrVal(sID).Kind != KindStr || StrVal(sID).Str != sID {
+	if StrVal(sID).Kind != KindStr || StrVal(sID).Str() != sID {
 		t.Fatal("StrVal failed")
 	}
-	if ObjVal(objID).Kind != KindObj || ObjVal(objID).Obj != objID {
+	if ObjVal(objID).Kind != KindObj || ObjVal(objID).Obj() != objID {
 		t.Fatal("ObjVal failed")
 	}
 	if !NumVal(1).IsPrimitive() || ObjVal(objID).IsPrimitive() {
@@ -153,11 +153,11 @@ func TestAPIErrorsAndDescribeThrown(t *testing.T) {
 	}
 
 	// ErrorValue extracts RuntimeError.Val or wraps a generic Go error.
-	if ev := v.ErrorValue(te); ev.Kind != KindObj || ev.Obj != te.(*RuntimeError).Val.Obj {
+	if ev := v.ErrorValue(te); ev.Kind != KindObj || ev.Obj() != te.(*RuntimeError).Val.Obj() {
 		t.Fatal("ErrorValue must unwrap RuntimeError")
 	}
 	gen := v.ErrorValue(errors.New("plain go err"))
-	if gen.Kind != KindObj || v.Text(v.GetObj(gen.Obj, v.Names.Message).Str) != "plain go err" {
+	if gen.Kind != KindObj || v.Text(v.GetObj(gen.Obj(), v.Names.Message).Str()) != "plain go err" {
 		t.Fatal("ErrorValue must wrap generic error")
 	}
 }
@@ -199,7 +199,7 @@ func TestAPIObjectsPropertiesMethodsAndConstruct(t *testing.T) {
 
 	// IterResult helper.
 	ir := v.IterResult(NumVal(5), true)
-	if v.GetObj(ir.Obj, v.Names.Value).Num != 5 || !v.GetObj(ir.Obj, v.Names.Done).Bool {
+	if v.GetObj(ir.Obj(), v.Names.Value).Num != 5 || !v.GetObj(ir.Obj(), v.Names.Done).Bool {
 		t.Fatal("IterResult failed")
 	}
 
@@ -219,7 +219,7 @@ func TestAPIObjectsPropertiesMethodsAndConstruct(t *testing.T) {
 	if !v.SupportedCallback(nf) {
 		t.Fatal("nf should be a supported callback")
 	}
-	v.Heap.Get(nf.Obj).Flags |= FlagNotCallback
+	v.Heap.Get(nf.Obj()).Flags |= FlagNotCallback
 	if v.SupportedCallback(nf) {
 		t.Fatal("FlagNotCallback function must not be supported callback")
 	}
@@ -249,7 +249,7 @@ func TestAPIObjectsPropertiesMethodsAndConstruct(t *testing.T) {
 		return ObjVal(o), nil
 	}, proto, Undef())
 	inst, err := v.Construct(ctor, []Value{NumVal(9)})
-	if err != nil || v.GetObj(inst.Obj, v.Atoms.Intern("v")).Num != 9 {
+	if err != nil || v.GetObj(inst.Obj(), v.Atoms.Intern("v")).Num != 9 {
 		t.Fatalf("Construct FlagConstructor failed: %+v, %v", inst, err)
 	}
 	// Only class constructors and natives flagged as constructors construct,
@@ -271,7 +271,7 @@ func TestAPIConversionsAndBigInt(t *testing.T) {
 	}
 	opaque := v.NewPlain()
 	v.Heap.Get(opaque).Flags |= FlagOpaque
-	if p, err := v.ToPrimitive(ObjVal(opaque), HintString); err != nil || v.Text(p.Str) != "[object Object]" {
+	if p, err := v.ToPrimitive(ObjVal(opaque), HintString); err != nil || v.Text(p.Str()) != "[object Object]" {
 		t.Fatalf("ToPrimitive opaque = %+v, %v", p, err)
 	}
 	plainNoMethods := v.NewPlain()
@@ -336,10 +336,10 @@ func TestAPIConversionsAndBigInt(t *testing.T) {
 	if v.BigOf(NumVal(1)).Sign() != 0 {
 		t.Fatal("BigOf non-big must be 0")
 	}
-	if v.BigOf(Value{Kind: KindBig, Obj: BigInline | 9}).String() != "9" {
+	if v.BigOf(BigValue(BigInline|9)).String() != "9" {
 		t.Fatal("BigOf inline failed")
 	}
-	if v.BigOf(Value{Kind: KindBig, Obj: Id(999999)}).Sign() != 0 {
+	if v.BigOf(BigValue(Id(999999))).Sign() != 0 {
 		t.Fatal("BigOf invalid id must be 0")
 	}
 
@@ -413,7 +413,7 @@ func TestAPIPromisesProtoCallMethodAndBytes(t *testing.T) {
 	thenFn := v.Method(v.Realm.PromiseProto, "then", 2, func(m *Vm, _ Value, _ []Value, _ Id) (Value, error) {
 		return Undef(), nil
 	})
-	v.Realm.PromiseThen = thenFn.Obj
+	v.Realm.PromiseThen = thenFn.Obj()
 	pAdopt := v.NewPromise()
 	v.ResolveWith(pAdopt, ObjVal(p1))
 	if err := v.RunJobs(); err != nil {
@@ -520,20 +520,20 @@ func TestAPIPromisesProtoCallMethodAndBytes(t *testing.T) {
 	}
 
 	// NewExoticIter and Bytes helpers.
-	it := v2.NewExoticIter(arr.Obj, IterValues)
-	if v2.Heap.Get(it.Obj).Kind != ObjExoticIter || v2.Heap.Get(it.Obj).Exotic().Target != arr.Obj {
+	it := v2.NewExoticIter(arr.Obj(), IterValues)
+	if v2.Heap.Get(it.Obj()).Kind != ObjExoticIter || v2.Heap.Get(it.Obj()).Exotic().Target != arr.Obj() {
 		t.Fatal("NewExoticIter failed")
 	}
 	v2.Realm.BufferProto = v2.Plain(v2.Realm.ObjectProto)
 	buf := v2.NewBytes([]byte{1, 2, 3}, true)
-	bd, ok := v2.AsBytes(buf.Obj)
+	bd, ok := v2.AsBytes(buf.Obj())
 	if !ok || !bd.IsBuffer || len(bd.Slice()) != 3 || bd.Slice()[2] != 3 {
 		t.Fatalf("AsBytes buffer failed: %+v, %v", bd, ok)
 	}
-	if _, ok := v2.AsBytes(arr.Obj); ok {
+	if _, ok := v2.AsBytes(arr.Obj()); ok {
 		t.Fatal("AsBytes on array must fail")
 	}
-	brokenView := v2.Alloc(Obj{Kind: ObjBytes, Payload: &BytesView{Store: arr.Obj, Elem: BytesElemUint8}})
+	brokenView := v2.Alloc(Obj{Kind: ObjBytes, Payload: &BytesView{Store: arr.Obj(), Elem: BytesElemUint8}})
 	if _, ok := v2.AsBytes(brokenView); ok {
 		t.Fatal("AsBytes with non-storage store must fail")
 	}

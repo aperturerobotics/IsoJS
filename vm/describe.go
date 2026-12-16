@@ -61,7 +61,7 @@ func (v *Vm) TagOf(val Value) string {
 	default:
 		return "Object"
 	}
-	obj := v.Heap.Get(val.Obj)
+	obj := v.Heap.Get(val.Obj())
 	if t, ok := obj.Data().(Tagged); ok {
 		return t.JSTag()
 	}
@@ -130,14 +130,14 @@ func (v *Vm) ClassTag(val Value) string {
 		{r.MathObj, "Math"}, {r.JSONObj, "JSON"}, {r.CryptoObj, "Crypto"},
 		{r.EncoderProto, "TextEncoder"}, {r.DecoderProto, "TextDecoder"},
 	}
-	for cur := val.Obj; cur != NoID; cur = v.Heap.Get(cur).Proto {
+	for cur := val.Obj(); cur != NoID; cur = v.Heap.Get(cur).Proto {
 		for _, t := range tagged {
 			if t.id != NoID && t.id == cur {
 				return t.tag
 			}
 		}
 	}
-	obj := v.Heap.Get(val.Obj)
+	obj := v.Heap.Get(val.Obj())
 	if obj.Kind == ObjClosure && obj.Closure() != nil && obj.Closure().Proto != nil {
 		fp := obj.Closure().Proto
 		switch {
@@ -173,7 +173,7 @@ func (v *Vm) DescribeValue(val Value) string {
 	case KindNull:
 		return "null"
 	case KindObj:
-		obj := v.Heap.Get(val.Obj)
+		obj := v.Heap.Get(val.Obj())
 		switch obj.Kind {
 		case ObjArray:
 			return "an array"

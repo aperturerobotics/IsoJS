@@ -19,8 +19,8 @@ func TestEncodeAndDecodeURI(t *testing.T) {
 		t.Fatalf("encodeURI failed: %v", err)
 	}
 	want := "https://example.com/a%20b?c=1&d=%C3%A9#frag"
-	if m.Text(got.Str) != want {
-		t.Fatalf("encodeURI = %q, want %q", m.Text(got.Str), want)
+	if m.Text(got.Str()) != want {
+		t.Fatalf("encodeURI = %q, want %q", m.Text(got.Str()), want)
 	}
 
 	// Verify decodeURI leaves percent-encoded reserved characters intact.
@@ -31,8 +31,8 @@ func TestEncodeAndDecodeURI(t *testing.T) {
 		t.Fatalf("decodeURI failed: %v", err)
 	}
 	wantDec := "https://example.com/a%2Fb c%23dé"
-	if m.Text(dec.Str) != wantDec {
-		t.Fatalf("decodeURI = %q, want %q", m.Text(dec.Str), wantDec)
+	if m.Text(dec.Str()) != wantDec {
+		t.Fatalf("decodeURI = %q, want %q", m.Text(dec.Str()), wantDec)
 	}
 }
 
@@ -46,15 +46,15 @@ func TestEncodeAndDecodeURIComponent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encodeURIComponent failed: %v", err)
 	}
-	if strings.ContainsAny(m.Text(enc.Str), "/?&=+#") {
-		t.Fatalf("encodeURIComponent did not escape reserved chars: %q", m.Text(enc.Str))
+	if strings.ContainsAny(m.Text(enc.Str()), "/?&=+#") {
+		t.Fatalf("encodeURIComponent did not escape reserved chars: %q", m.Text(enc.Str()))
 	}
 	dec, err := m.Invoke(m.GetGlobal("decodeURIComponent"), vm.Undef(), []vm.Value{enc})
 	if err != nil {
 		t.Fatalf("decodeURIComponent failed: %v", err)
 	}
-	if m.Text(dec.Str) != raw {
-		t.Fatalf("round-trip = %q, want %q", m.Text(dec.Str), raw)
+	if m.Text(dec.Str()) != raw {
+		t.Fatalf("round-trip = %q, want %q", m.Text(dec.Str()), raw)
 	}
 }
 
@@ -123,7 +123,7 @@ func TestEncodeMarkedValidAndRunURIErrorPropagation(t *testing.T) {
 	m := vm.NewDefault()
 	Setup(m)
 	r, err := m.Invoke(m.GetGlobal("encodeURI"), vm.Undef(), []vm.Value{vm.SymValue(uint32(vm.SymIterator))})
-	if err != nil || m.Text(r.Str) != "Symbol(Symbol.iterator)" {
+	if err != nil || m.Text(r.Str()) != "Symbol(Symbol.iterator)" {
 		t.Fatalf("encodeURI(Symbol.iterator) = (%v, %v), want Symbol(Symbol.iterator)", r, err)
 	}
 

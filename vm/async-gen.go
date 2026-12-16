@@ -67,14 +67,14 @@ func (v *Vm) asyncGenRequest(this Value, kind uint8, val Value) Res {
 	// Reject a receiver that is not an async generator.
 	p := v.NewPromise()
 	var a *AsyncGenState
-	if this.Kind == KindObj && v.IsAsyncGenerator(this.Obj) {
-		a = v.asyncGen(this.Obj)
+	if this.Kind == KindObj && v.IsAsyncGenerator(this.Obj()) {
+		a = v.asyncGen(this.Obj())
 	}
 	if a == nil {
 		v.RejectPromise(p, v.TypeError("AsyncGenerator.prototype."+requestName(kind)+" called on incompatible receiver."))
 		return Ok(ObjValue(p))
 	}
-	g := this.Obj
+	g := this.Obj()
 
 	// A finished generator answers next at once, and an unstarted or
 	// finished one rejects a throw and finishes.
@@ -197,7 +197,7 @@ func (v *Vm) awaitReturn(g Id) {
 func (v *Vm) openAsyncIter(src Value, ctx uint8) (it, next Value, errVal *Value) {
 	// Call [Symbol.asyncIterator] when the value has one.
 	if src.Kind == KindObj {
-		mr := v.getProp(src.Obj, SymAsyncIterator, src)
+		mr := v.getProp(src.Obj(), SymAsyncIterator, src)
 		if mr.IsErr {
 			return UndefValue(), UndefValue(), &mr.Err
 		}
@@ -212,14 +212,14 @@ func (v *Vm) openAsyncIter(src Value, ctx uint8) (it, next Value, errVal *Value)
 			}
 			// A method that is no closure costs what psychoscript's
 			// open_async_native spends for the reference's call of it.
-			if v.Heap.Get(m.Obj).Kind != ObjClosure {
+			if v.Heap.Get(m.Obj()).Kind != ObjClosure {
 				v.spend(NativeFuel)
 			}
 			if r.Value.Kind != KindObj {
 				e := v.TypeError("Iterator method result must be an object.")
 				return UndefValue(), UndefValue(), &e
 			}
-			nr := v.getProp(r.Value.Obj, v.Names.Next, r.Value)
+			nr := v.getProp(r.Value.Obj(), v.Names.Next, r.Value)
 			if nr.IsErr {
 				return UndefValue(), UndefValue(), &nr.Err
 			}
@@ -237,7 +237,7 @@ func (v *Vm) openAsyncIter(src Value, ctx uint8) (it, next Value, errVal *Value)
 		return UndefValue(), UndefValue(), &e
 	}
 	obj := NewObj(v.Realm.AsyncFromSyncProto, ObjAsyncFromSync)
-	obj.SetData(&asyncFromSync{sync: sync.Obj, next: syncNext})
+	obj.SetData(&asyncFromSync{sync: sync.Obj(), next: syncNext})
 	return ObjValue(v.Alloc(obj)), UndefValue(), nil
 }
 
@@ -247,7 +247,7 @@ func (v *Vm) fromSyncOf(it Value) *asyncFromSync {
 	if it.Kind != KindObj {
 		return nil
 	}
-	o := v.Heap.Get(it.Obj)
+	o := v.Heap.Get(it.Obj())
 	if o.Kind != ObjAsyncFromSync {
 		return nil
 	}
@@ -337,7 +337,7 @@ func (v *Vm) asyncClose(it Value) (r Value, skip bool, errVal *Value) {
 	}
 
 	// Call the iterator's return method.
-	mr := v.getProp(it.Obj, v.Names.Return, it)
+	mr := v.getProp(it.Obj(), v.Names.Return, it)
 	if mr.IsErr {
 		return UndefValue(), false, &mr.Err
 	}

@@ -41,7 +41,7 @@ func (r *reviver) revive(holder jsvm.Value, key jsvm.Value, snap jsvm.Value, dep
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
-	val, err := r.v.Get(holder.Obj, k)
+	val, err := r.v.Get(holder.Obj(), k)
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
@@ -49,7 +49,7 @@ func (r *reviver) revive(holder jsvm.Value, key jsvm.Value, snap jsvm.Value, dep
 
 	// An object's children come first; a child revived to undefined is deleted.
 	if val.Kind == jsvm.KindObj {
-		if err := r.children(val.Obj, snap, depth); err != nil {
+		if err := r.children(val.Obj(), snap, depth); err != nil {
 			return jsvm.UndefValue(), err
 		}
 	}
@@ -70,8 +70,8 @@ func (r *reviver) revive(holder jsvm.Value, key jsvm.Value, snap jsvm.Value, dep
 func (r *reviver) children(id jsvm.Id, snap jsvm.Value, depth int) error {
 	// Snapshots apply only while the value is the one parsed.
 	kids := jsvm.NoID
-	if parsed, c, ok := r.pair(snap); ok && parsed.Kind == jsvm.KindObj && parsed.Obj == id && c.Kind == jsvm.KindObj {
-		kids = c.Obj
+	if parsed, c, ok := r.pair(snap); ok && parsed.Kind == jsvm.KindObj && parsed.Obj() == id && c.Kind == jsvm.KindObj {
+		kids = c.Obj()
 	}
 
 	// The keys are read once, before any child is revived; each child
@@ -107,7 +107,7 @@ func (r *reviver) pair(snap jsvm.Value) (jsvm.Value, jsvm.Value, bool) {
 	if snap.Kind != jsvm.KindObj {
 		return jsvm.UndefValue(), jsvm.UndefValue(), false
 	}
-	items := r.v.Heap.Get(snap.Obj).Items
+	items := r.v.Heap.Get(snap.Obj()).Items
 	if len(items) != 2 {
 		return jsvm.UndefValue(), jsvm.UndefValue(), false
 	}

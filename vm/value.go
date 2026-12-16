@@ -172,23 +172,30 @@ type Value struct {
 	Kind ValueKind
 	// Bool is the payload of a boolean.
 	Bool bool
-	// Str is the payload of a string.
-	Str StrID
-	// Obj is the payload of an object or an interned BigInt.
-	Obj Id
-	// Sym is the payload of a symbol.
-	Sym uint32
+	// _ is an array of two so the Go register ABI passes every Value in
+	// memory: spread over registers, a Value parameter copied whole was
+	// spilled in narrow stores and read back in 16 byte loads, which cannot
+	// forward and stalled each callback entry (array_sort_numbers 17 percent
+	// slower).
+	_ [2]byte
+	// ref is the payload of a string, object, BigInt or symbol, read through
+	// Str, Obj and Sym; Kind says which. Sharing one field keeps Value at 16
+	// bytes, a power of two, so no Value in a slice straddles a cache line
+	// and an index scales by a shift. At 24 bytes the benchmark cases ran 6
+	// to 20 percent slower on thumper.
+	ref uint32
 	// Num is the payload of a number.
 	Num float64
-	// _ pads Value to 32 bytes, so no Value in a slice straddles a cache
-	// line and an index scales by a shift. At 24 bytes the benchmark cases
-	// ran 6 to 20 percent slower on thumper. It is an array of two so the Go
-	// register ABI passes every Value in memory: spread over seven registers,
-	// a Value parameter copied whole was spilled in narrow stores and read
-	// back in 16 byte loads, which cannot forward and stalled each callback
-	// entry (array_sort_numbers 17 percent slower).
-	_ [2]uint32
 }
+
+// Str returns a string's id; Kind must be KindStr.
+func (v Value) Str() StrID { return StrID(v.ref) }
+
+// Obj returns an object's or BigInt's id; Kind must be KindObj or KindBig.
+func (v Value) Obj() Id { return Id(v.ref) }
+
+// Sym returns a symbol's id; Kind must be KindSym.
+func (v Value) Sym() uint32 { return v.ref }
 
 // Value holds no pointer: a BigInt lives inline in Obj or as a heap object
 // (see (*Vm).BigVal). Slices of Values are then never scanned by the Go

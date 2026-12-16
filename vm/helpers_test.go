@@ -45,7 +45,7 @@ func mustThrow(t *testing.T, v *Vm, r Res, proto Id) Value {
 		t.Fatalf("expected a throw, got %+v", r.Value)
 	}
 	if proto != NoID {
-		if r.Err.Kind != KindObj || v.Heap.Get(r.Err.Obj).Proto != proto {
+		if r.Err.Kind != KindObj || v.Heap.Get(r.Err.Obj()).Proto != proto {
 			t.Fatalf("thrown value %q has the wrong prototype", v.describeThrown(r.Err))
 		}
 	}
@@ -58,7 +58,7 @@ func text(t *testing.T, v *Vm, val Value) string {
 	if val.Kind != KindStr {
 		t.Fatalf("expected a string, got kind %d", val.Kind)
 	}
-	return v.Text(val.Str)
+	return v.Text(val.Str())
 }
 
 // items returns the elements of array val.
@@ -67,23 +67,23 @@ func items(t *testing.T, v *Vm, val Value) []Value {
 	if !v.IsArray(val) {
 		t.Fatalf("expected an array, got %+v", val)
 	}
-	return v.Heap.Get(val.Obj).Items
+	return v.Heap.Get(val.Obj()).Items
 }
 
 // argValues reads an arguments object's values by its length and index
 // keys, failing t when val is not one.
 func argValues(t *testing.T, v *Vm, val Value) []Value {
 	t.Helper()
-	if val.Kind != KindObj || v.Heap.Get(val.Obj).Kind != ObjArguments {
+	if val.Kind != KindObj || v.Heap.Get(val.Obj()).Kind != ObjArguments {
 		t.Fatalf("expected an arguments object, got %+v", val)
 	}
-	n, err := v.Get(val.Obj, v.Names.Length)
+	n, err := v.Get(val.Obj(), v.Names.Length)
 	if err != nil {
 		t.Fatal(err)
 	}
 	out := make([]Value, int(n.Num))
 	for i := range out {
-		if out[i], err = v.Get(val.Obj, v.Atoms.Intern(strconv.Itoa(i))); err != nil {
+		if out[i], err = v.Get(val.Obj(), v.Atoms.Intern(strconv.Itoa(i))); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -79,10 +79,10 @@ func Setup(m *vm.VM, sink Sink) {
 func Rebind(m *vm.VM, sink Sink) {
 	// Point each method's host function at the new state.
 	s := &state{sink: sink}
-	obj := m.GetGlobal("console").Obj
+	obj := m.GetGlobal("console").Obj()
 	for _, d := range methods {
 		f := m.GetObj(obj, m.Atoms.Intern(d.name))
-		m.Heap.Get(f.Obj).Native().Host = hostFor(s, d.fn)
+		m.Heap.Get(f.Obj()).Native().Host = hostFor(s, d.fn)
 	}
 }
 
@@ -387,7 +387,7 @@ func isOpaque(m *vm.VM, v vm.Value) bool {
 	if v.Kind != vm.KindObj {
 		return false
 	}
-	switch m.Obj(v.Obj).Kind {
+	switch m.Obj(v.Obj()).Kind {
 	case vm.ObjOrdinary, vm.ObjHost, vm.ObjError, vm.ObjArguments, vm.ObjArray, vm.ObjMap, vm.ObjSet,
 		vm.ObjWeakMap, vm.ObjWeakSet, vm.ObjDate, vm.ObjBytes, vm.ObjDecoder:
 		return false
@@ -410,13 +410,13 @@ type row struct {
 // tableValues is a row's cells: an object's own entries, or the chosen
 // columns, or for anything else the value itself under Value.
 func tableValues(m *vm.VM, v vm.Value, columns []string, hasColumns bool) []cell {
-	if v.Kind != vm.KindObj || m.Obj(v.Obj).Kind == vm.ObjArray {
+	if v.Kind != vm.KindObj || m.Obj(v.Obj()).Kind == vm.ObjArray {
 		return []cell{{"Value", v}}
 	}
 	if hasColumns {
 		out := make([]cell, len(columns))
 		for i, c := range columns {
-			val, lbl := shownProperty(m, v.Obj, m.Atoms.Intern(c))
+			val, lbl := shownProperty(m, v.Obj(), m.Atoms.Intern(c))
 			if lbl != "" {
 				val = m.StrVal(lbl)
 			}
@@ -424,7 +424,7 @@ func tableValues(m *vm.VM, v vm.Value, columns []string, hasColumns bool) []cell
 		}
 		return out
 	}
-	return entryCells(m, v.Obj)
+	return entryCells(m, v.Obj())
 }
 
 // entryCells is id's shown entries as cells, a program accessor as its
@@ -505,10 +505,10 @@ func tableSize(m *vm.VM, rows int, columns []string, hasColumns bool) error {
 // second argument as text, or false when there is none.
 func tableColumns(m *vm.VM, v vm.Value) ([]string, bool, error) {
 	// Only an array chooses columns; a hole is undefined.
-	if v.Kind != vm.KindObj || m.Obj(v.Obj).Kind != vm.ObjArray {
+	if v.Kind != vm.KindObj || m.Obj(v.Obj()).Kind != vm.ObjArray {
 		return nil, false, nil
 	}
-	items := append([]vm.Value(nil), m.Obj(v.Obj).Items...)
+	items := append([]vm.Value(nil), m.Obj(v.Obj()).Items...)
 	cols := make([]string, len(items))
 	for i, it := range items {
 		if it.Kind == vm.KindUninit {
@@ -534,15 +534,15 @@ func tableRows(m *vm.VM, data vm.Value, columns []string, hasColumns bool) ([]ro
 		return []row{{"0", []cell{{"Value", data}}}}, nil
 	}
 	var items []cell
-	if m.Obj(data.Obj).Kind == vm.ObjArray {
-		for i, it := range m.Obj(data.Obj).Items {
+	if m.Obj(data.Obj()).Kind == vm.ObjArray {
+		for i, it := range m.Obj(data.Obj()).Items {
 			if it.Kind == vm.KindUninit {
 				it = vm.Undef()
 			}
 			items = append(items, cell{strconv.Itoa(i), it})
 		}
 	} else {
-		items = entryCells(m, data.Obj)
+		items = entryCells(m, data.Obj())
 	}
 	if err := tableSize(m, len(items), columns, hasColumns); err != nil {
 		return nil, err
@@ -645,7 +645,7 @@ func cellText(m *vm.VM, cells []cell, key string) (string, error) {
 		case vm.KindUndef:
 			return "", nil
 		case vm.KindStr:
-			return m.Text(c.val.Str), nil
+			return m.Text(c.val.Str()), nil
 		}
 		return FormatBounded(m, c.val)
 	}

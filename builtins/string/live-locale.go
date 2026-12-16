@@ -56,7 +56,7 @@ func liveCollatorArgs(v *jsvm.Vm, args []jsvm.Value) ([]string, *locale.Collator
 	tagCount := len(values)
 	if options.Kind == jsvm.KindObj {
 		for i, key := range collatorOptionKeys {
-			val, err := v.Get(options.Obj, v.Atoms.Intern(key))
+			val, err := v.Get(options.Obj(), v.Atoms.Intern(key))
 			if err != nil {
 				return nil, nil, err
 			}
@@ -91,7 +91,7 @@ func liveCollatorArgs(v *jsvm.Vm, args []jsvm.Value) ([]string, *locale.Collator
 // length, which must be within psychoscript's array limit.
 func liveLocaleList(v *jsvm.Vm, list jsvm.Value) ([]jsvm.Value, error) {
 	// Read the length: a positive number truncated, else zero.
-	n, err := v.Get(list.Obj, v.Atoms.Intern("length"))
+	n, err := v.Get(list.Obj(), v.Atoms.Intern("length"))
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +106,7 @@ func liveLocaleList(v *jsvm.Vm, list jsvm.Value) ([]jsvm.Value, error) {
 	// Read each index, present or not.
 	values := make([]jsvm.Value, 0, int(length))
 	for i := 0; i < int(length); i++ {
-		item, err := v.Get(list.Obj, v.Atoms.Intern(strconv.Itoa(i)))
+		item, err := v.Get(list.Obj(), v.Atoms.Intern(strconv.Itoa(i)))
 		if err != nil {
 			return nil, err
 		}

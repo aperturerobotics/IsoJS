@@ -80,7 +80,7 @@ func Setup(v *vm.VM) {
 	ip := v.Realm.IterProto
 	v.Method(ip, "next", 0, iterNext)
 	if next := v.GetObj(ip, v.Names.Next); next.Kind == vm.KindObj {
-		v.Realm.IterNext = next.Obj
+		v.Realm.IterNext = next.Obj()
 	}
 	v.DefineHidden(ip, symIter(v), v.NativeFunction("[Symbol.iterator]", 0, iterSelf, vm.UndefVal()))
 }
@@ -104,7 +104,7 @@ func iterNext(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) 
 	if this.Kind != vm.KindObj {
 		return vm.UndefVal(), nextIncompatible(v, this)
 	}
-	obj := v.Obj(this.Obj)
+	obj := v.Obj(this.Obj())
 	if obj == nil {
 		return vm.UndefVal(), nextIncompatible(v, this)
 	}
@@ -112,9 +112,9 @@ func iterNext(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) 
 	var ok bool
 	switch obj.Kind {
 	case vm.ObjExoticIter:
-		val, ok = v.StepExoticIter(this.Obj)
+		val, ok = v.StepExoticIter(this.Obj())
 	case vm.ObjMapIter:
-		val, ok = v.StepMapIter(this.Obj)
+		val, ok = v.StepMapIter(this.Obj())
 	default:
 		return vm.UndefVal(), nextIncompatible(v, this)
 	}
@@ -136,7 +136,7 @@ func SetupHelpers(v *vm.VM) {
 	// Register abstract Iterator constructor and static Iterator.from.
 	ip := v.Realm.IterProto
 	ctor := v.Ctor("Iterator", 0, iteratorCtor, ip, vm.UndefVal())
-	v.Method(ctor.Obj, "from", 1, iteratorFrom)
+	v.Method(ctor.Obj(), "from", 1, iteratorFrom)
 
 	// Register lazy and eager helper methods on Iterator.prototype.
 	v.Methods(ip, []vm.MethodSpec{
@@ -174,7 +174,7 @@ func getDirect(v *vm.VM, val vm.Value) (vm.Value, vm.Value, error) {
 	if val.Kind != vm.KindObj {
 		return vm.UndefVal(), vm.UndefVal(), v.ThrowTypeError("An iterator must be an object.")
 	}
-	next, err := v.Get(val.Obj, v.Names.Next)
+	next, err := v.Get(val.Obj(), v.Names.Next)
 	if err != nil {
 		return vm.UndefVal(), vm.UndefVal(), err
 	}
@@ -187,7 +187,7 @@ func inheritsIterator(v *vm.VM, val vm.Value) bool {
 	if val.Kind != vm.KindObj {
 		return false
 	}
-	cur := val.Obj
+	cur := val.Obj()
 	for steps := 0; cur != vm.InvalidId && steps < 64; steps++ {
 		obj := v.Obj(cur)
 		if obj == nil {
@@ -216,7 +216,7 @@ func getFlattenable(v *vm.VM, val vm.Value, allowStrings bool, name, site string
 		v.Fuel(vm.NativeFuel)
 	}
 	ok := (val.Kind == vm.KindStr && allowStrings) ||
-		(val.Kind == vm.KindObj && v.Obj(val.Obj).Kind != vm.ObjNamespace)
+		(val.Kind == vm.KindObj && v.Obj(val.Obj()).Kind != vm.ObjNamespace)
 	if !ok {
 		v.Fuel(vm.NativeFuel)
 		return vm.UndefVal(), vm.UndefVal(), false, v.ThrowTypeError(fmt.Sprintf("%s expects an iterable or iterator, received %s.", name, v.DescribeValue(val)))
@@ -226,16 +226,16 @@ func getFlattenable(v *vm.VM, val vm.Value, allowStrings bool, name, site string
 		// iterator method and the read of its next.
 		v.Fuel(2 * vm.NativeFuel)
 		var chars []vm.Value
-		for _, r := range v.Text(val.Str) {
+		for _, r := range v.Text(val.Str()) {
 			chars = append(chars, v.StrVal(string(r)))
 		}
-		iter := ExoticIter(v, v.NewArray(chars).Obj, vm.IterValues)
-		next, err := v.Get(iter.Obj, v.Names.Next)
+		iter := ExoticIter(v, v.NewArray(chars).Obj(), vm.IterValues)
+		next, err := v.Get(iter.Obj(), v.Names.Next)
 		return iter, next, false, err
 	}
 
 	// Prefer explicit @@iterator method if defined on the object or prototype chain.
-	symMethod, err := v.Get(val.Obj, symIter(v))
+	symMethod, err := v.Get(val.Obj(), symIter(v))
 	if err != nil {
 		return vm.UndefVal(), vm.UndefVal(), true, err
 	}
@@ -252,13 +252,13 @@ func getFlattenable(v *vm.VM, val vm.Value, allowStrings bool, name, site string
 
 	// Built-in arrays and byte views iterate natively even if @@iterator is not explicitly wired.
 	if v.IsArray(val) {
-		iter := ExoticIter(v, val.Obj, vm.IterValues)
-		next, err := v.Get(iter.Obj, v.Names.Next)
+		iter := ExoticIter(v, val.Obj(), vm.IterValues)
+		next, err := v.Get(iter.Obj(), v.Names.Next)
 		return iter, next, false, err
 	}
-	if _, ok := v.AsBytes(val.Obj); ok {
-		iter := ExoticIter(v, val.Obj, vm.IterValues)
-		next, err := v.Get(iter.Obj, v.Names.Next)
+	if _, ok := v.AsBytes(val.Obj()); ok {
+		iter := ExoticIter(v, val.Obj(), vm.IterValues)
+		next, err := v.Get(iter.Obj(), v.Names.Next)
 		return iter, next, false, err
 	}
 	return directRead(v, val)
@@ -277,7 +277,7 @@ func steppedDirectly(v *vm.VM, iter vm.Value) bool {
 	if iter.Kind != vm.KindObj {
 		return false
 	}
-	switch v.Obj(iter.Obj).Kind {
+	switch v.Obj(iter.Obj()).Kind {
 	case vm.ObjExoticIter, vm.ObjMapIter, vm.ObjGenerator, vm.ObjIterHelper:
 		return true
 	}
@@ -305,14 +305,14 @@ func stepRecord(v *vm.VM, iter, next vm.Value, site string) (vm.Value, bool, err
 	}
 
 	// Read done flag and yield value when not finished.
-	doneVal, err := v.Get(res.Obj, v.Names.Done)
+	doneVal, err := v.Get(res.Obj(), v.Names.Done)
 	if err != nil {
 		return vm.UndefVal(), true, err
 	}
 	if v.Truthy(doneVal) {
 		return vm.UndefVal(), true, nil
 	}
-	val, err := v.Get(res.Obj, v.Names.Value)
+	val, err := v.Get(res.Obj(), v.Names.Value)
 	if err != nil {
 		return vm.UndefVal(), true, err
 	}
@@ -346,7 +346,7 @@ func callReturn(v *vm.VM, iter vm.Value, notObject string) (retFn vm.Value, read
 	if iter.Kind != vm.KindObj {
 		return vm.UndefVal(), false, nil
 	}
-	retFn, err = v.Get(iter.Obj, v.Names.Return)
+	retFn, err = v.Get(iter.Obj(), v.Names.Return)
 	if err != nil {
 		return vm.UndefVal(), true, err
 	}
@@ -389,7 +389,7 @@ func closeSource(v *vm.VM, iter vm.Value) error {
 	if err != nil || retFn.IsUndef() {
 		return err
 	}
-	if v.Obj(retFn.Obj).Kind != vm.ObjClosure {
+	if v.Obj(retFn.Obj()).Kind != vm.ObjClosure {
 		v.Fuel(vm.NativeFuel)
 	}
 	v.Fuel(vm.NativeFuel)
@@ -529,7 +529,7 @@ func itDrop(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 
 func helperOf(v *vm.VM, this vm.Value, method string) (*Helper, error) {
 	if this.Kind == vm.KindObj {
-		if obj := v.Obj(this.Obj); obj != nil && obj.Kind == vm.ObjIterHelper {
+		if obj := v.Obj(this.Obj()); obj != nil && obj.Kind == vm.ObjIterHelper {
 			if h, ok := obj.Data().(*Helper); ok {
 				return h, nil
 			}

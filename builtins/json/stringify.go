@@ -159,7 +159,7 @@ func (w *walker) prepare(holder jsvm.Value, key memberKey, val jsvm.Value) (jsvm
 
 	// A promise is a missing await, refused before toJSON and the replacer
 	// see it; then they may replace the value.
-	if val.Kind == jsvm.KindObj && w.v.Heap.Get(val.Obj).Kind == jsvm.ObjPromise {
+	if val.Kind == jsvm.KindObj && w.v.Heap.Get(val.Obj()).Kind == jsvm.ObjPromise {
 		return val, false, w.v.Throw(w.v.InvalidData("JSON.stringify received an un-awaited Promise; await it first - e.g. `const result = await load(...)`."))
 	}
 	val, err := w.transform(holder, key, val)
@@ -183,10 +183,10 @@ func (w *walker) emit(val jsvm.Value) error {
 	if val.Kind != jsvm.KindObj {
 		return w.writePrimitive(val)
 	}
-	if j, ok := w.v.Heap.Get(val.Obj).Data().(jsvm.JSONValued); ok {
+	if j, ok := w.v.Heap.Get(val.Obj()).Data().(jsvm.JSONValued); ok {
 		return w.emitOwnForm(j.JSONValue(w.v))
 	}
-	return w.writeObj(val.Obj)
+	return w.writeObj(val.Obj())
 }
 
 // emitOwnForm writes form, the JSON form a host object such as Headers
@@ -245,7 +245,7 @@ func (w *walker) needsGeneral(val jsvm.Value) (bool, jsvm.Value) {
 	}
 
 	// Promises, getters and a program's toJSON need the general walk.
-	id := val.Obj
+	id := val.Obj()
 	obj := w.v.Heap.Get(id)
 	if obj.Kind == jsvm.ObjPromise || w.revisited(id) || hasOwnAccessor(obj) {
 		return true, none
@@ -260,7 +260,7 @@ func (w *walker) needsGeneral(val jsvm.Value) (bool, jsvm.Value) {
 	if skipsToJSON(obj.Kind) || !w.v.IsCallable(f) {
 		return false, none
 	}
-	return w.v.Heap.Get(f.Obj).Kind != jsvm.ObjNative, f
+	return w.v.Heap.Get(f.Obj()).Kind != jsvm.ObjNative, f
 }
 
 // findToJSON returns the toJSON data property on id's chain, or reports that
@@ -348,8 +348,8 @@ func (w *walker) applyToJSON(key memberKey, val jsvm.Value) (jsvm.Value, error) 
 	var f jsvm.Value
 	var err error
 	switch {
-	case val.Kind == jsvm.KindObj && !skipsToJSON(w.v.Heap.Get(val.Obj).Kind):
-		f, err = w.v.Get(val.Obj, w.v.Names.ToJSON)
+	case val.Kind == jsvm.KindObj && !skipsToJSON(w.v.Heap.Get(val.Obj()).Kind):
+		f, err = w.v.Get(val.Obj(), w.v.Names.ToJSON)
 	case val.Kind == jsvm.KindBig && w.v.Realm.BigIntProto != jsvm.NoID:
 		f, err = w.v.Get(w.v.Realm.BigIntProto, w.v.Names.ToJSON)
 	default:
@@ -389,7 +389,7 @@ func (w *walker) writePrimitive(val jsvm.Value) error {
 	case jsvm.KindNum:
 		writeNumber(&w.out, val.Num)
 	case jsvm.KindStr:
-		writeString(&w.out, w.v.Text(val.Str))
+		writeString(&w.out, w.v.Text(val.Str()))
 	case jsvm.KindBig:
 		return bigint.JSONError(w.v, false)
 	case jsvm.KindSym:

@@ -136,8 +136,8 @@ const (
 // atSite marks the failure e as pointing at the part site of the member
 // expression whose instruction raises it, and returns e.
 func (v *Vm) atSite(e Value, site FailureSite) Value {
-	if e.Kind == KindObj && int(e.Obj) < v.Heap.Len() {
-		if f := v.Heap.Get(e.Obj).Failure(); f != nil {
+	if e.Kind == KindObj && int(e.Obj()) < v.Heap.Len() {
+		if f := v.Heap.Get(e.Obj()).Failure(); f != nil {
 			f.Site = site
 		}
 	}
@@ -201,8 +201,8 @@ func (v *Vm) nameOf(proto *FuncProto, callee Value) (string, bool) {
 	}
 	var name string
 	if callee.Kind == KindObj && v.IsCallable(callee) {
-		if n := v.peek(callee.Obj, v.Names.Name); n.Kind == KindStr {
-			name = v.Text(n.Str)
+		if n := v.peek(callee.Obj(), v.Names.Name); n.Kind == KindStr {
+			name = v.Text(n.Str())
 		}
 	} else {
 		name = v.Atoms.Text(proto.Name)
@@ -435,15 +435,15 @@ func (v *Vm) addStack(id Id, trace string) {
 // a failure at the instruction that raised it.
 func (v *Vm) locateStack(e Value) {
 	// Only an error object's own pending stack without lines is located.
-	if e.Kind != KindObj || int(e.Obj) >= v.Heap.Len() {
+	if e.Kind != KindObj || int(e.Obj()) >= v.Heap.Len() {
 		return
 	}
-	obj := v.Heap.Get(e.Obj)
+	obj := v.Heap.Get(e.Obj())
 	if obj.Kind != ObjError {
 		return
 	}
 	p, ok := obj.Props.Get(v.Names.Stack)
-	if !ok || p.Flags&PropPendingStack == 0 || p.Value.Kind != KindStr || v.Text(p.Value.Str) != "" {
+	if !ok || p.Flags&PropPendingStack == 0 || p.Value.Kind != KindStr || v.Text(p.Value.Str()) != "" {
 		return
 	}
 
@@ -453,7 +453,7 @@ func (v *Vm) locateStack(e Value) {
 	if trace == "" {
 		return
 	}
-	if p, ok := v.Heap.Get(e.Obj).Props.Get(v.Names.Stack); ok && p.Flags&PropPendingStack != 0 {
+	if p, ok := v.Heap.Get(e.Obj()).Props.Get(v.Names.Stack); ok && p.Flags&PropPendingStack != 0 {
 		p.Value = v.StrVal(trace)
 	}
 }
@@ -490,16 +490,16 @@ func (v *Vm) LocateAt(e Value) { v.locateStack(e) }
 // error with no failure record keeps no lines, as the reference's does.
 func (v *Vm) LocateSettled(e Value, site CallSite, settled Id) {
 	// Only a failure's own pending stack without lines is located.
-	if e.Kind != KindObj || int(e.Obj) >= v.Heap.Len() || site.Func == nil {
+	if e.Kind != KindObj || int(e.Obj()) >= v.Heap.Len() || site.Func == nil {
 		return
 	}
-	obj := v.Heap.Get(e.Obj)
+	obj := v.Heap.Get(e.Obj())
 	f := obj.Failure()
 	if obj.Kind != ObjError || f == nil || f.Offset != nil {
 		return
 	}
 	p, ok := obj.Props.Get(v.Names.Stack)
-	if !ok || p.Flags&PropPendingStack == 0 || p.Value.Kind != KindStr || v.Text(p.Value.Str) != "" {
+	if !ok || p.Flags&PropPendingStack == 0 || p.Value.Kind != KindStr || v.Text(p.Value.Str()) != "" {
 		return
 	}
 
@@ -521,7 +521,7 @@ func (v *Vm) LocateSettled(e Value, site CallSite, settled Id) {
 	// Record the site and the lines.
 	off := site.Offset
 	f.Offset = &off
-	if p, ok := v.Heap.Get(e.Obj).Props.Get(v.Names.Stack); ok {
+	if p, ok := v.Heap.Get(e.Obj()).Props.Get(v.Names.Stack); ok {
 		p.Value = v.StrVal(string(trace))
 	}
 }
@@ -533,7 +533,7 @@ func (v *Vm) fixStack(id Id, p *Prop) Value {
 	// properties, which neither run code nor move the table.
 	lines := ""
 	if p.Value.Kind == KindStr {
-		lines = v.Text(p.Value.Str)
+		lines = v.Text(p.Value.Str())
 	}
 	text := v.StrVal(v.errorHeader(id) + lines)
 	if q, ok := v.Heap.Get(id).Props.Get(v.Names.Stack); ok {

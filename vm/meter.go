@@ -83,7 +83,7 @@ func (v *Vm) IsHost(f Value, fn HostFn) bool {
 	if f.Kind != KindObj {
 		return false
 	}
-	o := v.Heap.Get(f.Obj)
+	o := v.Heap.Get(f.Obj())
 	if o.Kind != ObjNative || o.Native().Host == nil {
 		return false
 	}

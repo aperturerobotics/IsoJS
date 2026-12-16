@@ -54,8 +54,8 @@ func (v *Vm) ResolvePromise(p Id, val Value) {
 
 	// ECMAScript [[Resolve]]: unwrap promise values so async functions returning
 	// another Promise settle with the inner promise's eventual outcome.
-	if val.Kind == KindObj && val.Obj != p {
-		if inner := v.Heap.Get(val.Obj).Promise(); inner != nil {
+	if val.Kind == KindObj && val.Obj() != p {
+		if inner := v.Heap.Get(val.Obj()).Promise(); inner != nil {
 			switch inner.Status {
 			case PromiseFulfilled:
 				v.ResolvePromise(p, inner.Value)
@@ -304,8 +304,8 @@ func (v *Vm) execCoroOp(f *Frame, op *Op, resumable bool) execStatus {
 			proto = v.Realm.AsyncGeneratorProto
 		}
 		if callee := v.Stack[f.Base]; callee.Kind == KindObj {
-			if p := v.getObjProp(callee.Obj, v.Names.Prototype); p.Kind == KindObj {
-				proto = p.Obj
+			if p := v.getObjProp(callee.Obj(), v.Names.Prototype); p.Kind == KindObj {
+				proto = p.Obj()
 			}
 		}
 		saved := v.saveCurrentFrame(nil, false)
@@ -697,7 +697,7 @@ func (v *Vm) CollectGenerator(g Id) ([]Value, *Value) {
 	}
 
 	// Collect yielded values into a temporary array until the generator finishes.
-	arrID := v.NewArray(nil).Obj
+	arrID := v.NewArray(nil).Obj()
 	if v.enterGenerator(g, Resume{Tag: ResumeCollect, CollectID: arrID}, true) {
 		v.push(UndefValue())
 	}

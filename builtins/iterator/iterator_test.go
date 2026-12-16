@@ -62,8 +62,8 @@ func TestIteratorHelpersPipeline(t *testing.T) {
 		t.Fatalf("toArray failed: %v", err)
 	}
 	joined, _ := v.CallMethod(res, "join", v.StrVal(","))
-	if v.Text(joined.Str) != "20,40" {
-		t.Fatalf("pipeline result = %q, want 20,40", v.Text(joined.Str))
+	if v.Text(joined.Str()) != "20,40" {
+		t.Fatalf("pipeline result = %q, want 20,40", v.Text(joined.Str()))
 	}
 }
 
@@ -115,10 +115,10 @@ func TestIteratorFlatMapReduceAndEarlyClose(t *testing.T) {
 		t.Fatalf("flatMap failed: %v", err)
 	}
 	concatFn := v.NativeFunction("cat", 2, func(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
-		return v.StrVal(v.Text(args[0].Str) + v.Text(args[1].Str)), nil
+		return v.StrVal(v.Text(args[0].Str()) + v.Text(args[1].Str())), nil
 	}, vm.UndefVal())
 	reduced, err := v.CallMethod(fm, "reduce", concatFn, v.StrVal(""))
-	if err != nil || v.Text(reduced.Str) != "aabb" {
+	if err != nil || v.Text(reduced.Str()) != "aabb" {
 		t.Fatalf("flatMap+reduce = %v, %v; want aabb", reduced, err)
 	}
 }
@@ -127,14 +127,14 @@ func TestExoticIterBytes(t *testing.T) {
 	// Verify ExoticIter iterates over a Bytes object for keys, values, and entries.
 	v := setupVM()
 	b := v.NewBytes([]byte{10, 20, 30}, false)
-	it := iterator.ExoticIter(v, b.Obj, vm.IterEntries)
+	it := iterator.ExoticIter(v, b.Obj(), vm.IterEntries)
 	arr, err := v.CallMethod(it, "toArray")
 	if err != nil {
 		t.Fatalf("ExoticIter toArray failed: %v", err)
 	}
 	joined, _ := v.CallMethod(arr, "join", v.StrVal("|"))
-	if v.Text(joined.Str) != "0,10|1,20|2,30" {
-		t.Fatalf("ExoticIter entries = %q, want 0,10|1,20|2,30", v.Text(joined.Str))
+	if v.Text(joined.Str()) != "0,10|1,20|2,30" {
+		t.Fatalf("ExoticIter entries = %q, want 0,10|1,20|2,30", v.Text(joined.Str()))
 	}
 }
 
@@ -215,14 +215,14 @@ func collect(t *testing.T, v *vm.VM, it vm.Value) string {
 	t.Helper()
 	arr := mustCall(t, v, it, "toArray")
 	j := mustCall(t, v, arr, "join", v.StrVal(","))
-	return v.Text(j.Str)
+	return v.Text(j.Str())
 }
 
 func step(t *testing.T, v *vm.VM, it vm.Value) (vm.Value, bool) {
 	t.Helper()
 	res := mustCall(t, v, it, "next")
-	done, _ := v.Get(res.Obj, v.Names.Done)
-	val, _ := v.Get(res.Obj, v.Names.Value)
+	done, _ := v.Get(res.Obj(), v.Names.Done)
+	val, _ := v.Get(res.Obj(), v.Names.Value)
 	return val, done.Bool
 }
 
@@ -248,19 +248,19 @@ func throwingNum(v *vm.VM) vm.Value {
 func TestExoticIterArraysAndSticky(t *testing.T) {
 	v := setupVM()
 	arr := v.NewArray([]vm.Value{v.StrVal("a"), vm.UninitVal(), v.StrVal("c")})
-	if got := collect(t, v, iterator.ExoticIter(v, arr.Obj, vm.IterKeys)); got != "0,1,2" {
+	if got := collect(t, v, iterator.ExoticIter(v, arr.Obj(), vm.IterKeys)); got != "0,1,2" {
 		t.Fatalf("keys = %q", got)
 	}
-	vals := mustCall(t, v, iterator.ExoticIter(v, arr.Obj, vm.IterValues), "toArray")
-	if items := v.Obj(vals.Obj).Items; len(items) != 3 || !items[1].IsUndef() {
+	vals := mustCall(t, v, iterator.ExoticIter(v, arr.Obj(), vm.IterValues), "toArray")
+	if items := v.Obj(vals.Obj()).Items; len(items) != 3 || !items[1].IsUndef() {
 		t.Fatalf("values should map holes to undefined: %v", items)
 	}
-	if got := collect(t, v, iterator.ExoticIter(v, arr.Obj, vm.IterEntries)); got != "0,a,1,,2,c" {
+	if got := collect(t, v, iterator.ExoticIter(v, arr.Obj(), vm.IterEntries)); got != "0,a,1,,2,c" {
 		t.Fatalf("entries = %q", got)
 	}
 
 	// Once exhausted, an array iterator stays done even if the array grows.
-	it := iterator.ExoticIter(v, arr.Obj, vm.IterValues)
+	it := iterator.ExoticIter(v, arr.Obj(), vm.IterValues)
 	for i := 0; i < 3; i++ {
 		step(t, v, it)
 	}
@@ -275,7 +275,7 @@ func TestExoticIterArraysAndSticky(t *testing.T) {
 	// Same for a byte view whose backing data grows.
 	data := []byte{1}
 	b := v.NewBytes(data, false)
-	bit := iterator.ExoticIter(v, b.Obj, vm.IterValues)
+	bit := iterator.ExoticIter(v, b.Obj(), vm.IterValues)
 	if val, done := step(t, v, bit); done || val.Num != 1 {
 		t.Fatalf("bytes first step = %v %v", val, done)
 	}
@@ -303,7 +303,7 @@ func TestExoticIterArraysAndSticky(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := v.Invoke(self, it, nil)
-	if err != nil || r.Obj != it.Obj {
+	if err != nil || r.Obj() != it.Obj() {
 		t.Fatalf("@@iterator should return this")
 	}
 }
@@ -339,28 +339,28 @@ func TestIteratorCtorAndFrom(t *testing.T) {
 
 	// Already-inheriting iterators are returned as-is.
 	m := newMock(v, nums(1)...)
-	if r := mustCall(t, v, ctor, "from", m.obj); r.Obj != m.obj.Obj {
+	if r := mustCall(t, v, ctor, "from", m.obj); r.Obj() != m.obj.Obj() {
 		t.Fatalf("from(iterator) should return the same object")
 	}
 
 	// Custom @@iterator returning a plain (non-inheriting) iterator gets wrapped.
 	src := newMock(v, nums(5, 6)...)
 	plainIter := v.Plain(v.Realm.ObjectProto)
-	v.Define(plainIter, v.Names.Next, mustGet(t, v, src.obj.Obj, "next"))
-	v.Define(plainIter, v.Names.Return, mustGet(t, v, src.obj.Obj, "return"))
+	v.Define(plainIter, v.Names.Next, mustGet(t, v, src.obj.Obj(), "next"))
+	v.Define(plainIter, v.Names.Return, mustGet(t, v, src.obj.Obj(), "return"))
 	iterable := v.Plain(v.Realm.ObjectProto)
 	symMethod(v, iterable, func(_ *vm.VM, _ vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
 		return vm.ObjVal(plainIter), nil
 	})
 	w := mustCall(t, v, ctor, "from", vm.ObjVal(iterable))
-	if w.Obj == plainIter {
+	if w.Obj() == plainIter {
 		t.Fatalf("expected a wrapper")
 	}
 	if val, done := step(t, v, w); done || val.Num != 5 {
 		t.Fatalf("wrapper first step = %v %v", val, done)
 	}
 	ret := mustCall(t, v, w, "return")
-	if d, _ := v.Get(ret.Obj, v.Names.Done); !d.Bool || src.closed != 1 {
+	if d, _ := v.Get(ret.Obj(), v.Names.Done); !d.Bool || src.closed != 1 {
 		t.Fatalf("wrapper return: done=%v closed=%d", d.Bool, src.closed)
 	}
 	if _, done := step(t, v, w); !done {
@@ -373,7 +373,7 @@ func TestIteratorCtorAndFrom(t *testing.T) {
 
 	// Raw iterator object without @@iterator is wrapped directly.
 	raw := v.Plain(v.Realm.ObjectProto)
-	v.Define(raw, v.Names.Next, mustGet(t, v, newMock(v, nums(7)...).obj.Obj, "next"))
+	v.Define(raw, v.Names.Next, mustGet(t, v, newMock(v, nums(7)...).obj.Obj(), "next"))
 	if got := collect(t, v, mustCall(t, v, ctor, "from", vm.ObjVal(raw))); got != "7" {
 		t.Fatalf("from(raw) = %q", got)
 	}
@@ -433,7 +433,7 @@ func TestIteratorHelperReceiverErrors(t *testing.T) {
 	// Helper next/return on non-helpers.
 	m := newMock(v, nums(1)...)
 	h := mustCall(t, v, m.obj, "map", cb)
-	hp := v.Obj(h.Obj).Proto
+	hp := v.Obj(h.Obj()).Proto
 	for _, name := range []string{"next", "return"} {
 		f := mustGet(t, v, hp, name)
 		for _, recv := range []vm.Value{vm.NumVal(1), m.obj} {
@@ -694,19 +694,19 @@ func TestIteratorProtocolErrors(t *testing.T) {
 	expectErr(t, err, "Iterator return() result must be an object.")
 
 	noRet := v.Plain(v.Realm.IterProto)
-	v.Define(noRet, v.Names.Next, mustGet(t, v, newMock(v, nums(4)...).obj.Obj, "next"))
+	v.Define(noRet, v.Names.Next, mustGet(t, v, newMock(v, nums(4)...).obj.Obj(), "next"))
 	if r := mustCall(t, v, vm.ObjVal(noRet), "find", pred); r.Num != 4 {
 		t.Fatalf("find without return = %v", r)
 	}
 
 	nonCallRet := v.Plain(v.Realm.IterProto)
-	v.Define(nonCallRet, v.Names.Next, mustGet(t, v, newMock(v, nums(4)...).obj.Obj, "next"))
+	v.Define(nonCallRet, v.Names.Next, mustGet(t, v, newMock(v, nums(4)...).obj.Obj(), "next"))
 	v.Define(nonCallRet, v.Names.Return, vm.NumVal(1))
 	_, err = v.CallMethod(vm.ObjVal(nonCallRet), "find", pred)
 	expectErr(t, err, "Iterator return must be a function.")
 
 	retGetter := v.Plain(v.Realm.IterProto)
-	v.Define(retGetter, v.Names.Next, mustGet(t, v, newMock(v, nums(4)...).obj.Obj, "next"))
+	v.Define(retGetter, v.Names.Next, mustGet(t, v, newMock(v, nums(4)...).obj.Obj(), "next"))
 	v.DefineGetter(retGetter, v.Names.Return, v.NativeFunction("g", 0, func(v *vm.VM, _ vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
 		return vm.UndefVal(), v.ThrowTypeError("ret getter boom")
 	}, vm.UndefVal()))

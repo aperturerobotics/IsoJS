@@ -18,7 +18,7 @@ import "fmt"
 // markContained records that val was stored in a container.
 func (v *Vm) markContained(val Value) {
 	if val.Kind == KindObj {
-		v.Heap.Get(val.Obj).Contained = true
+		v.Heap.Get(val.Obj()).Contained = true
 	}
 }
 
@@ -26,7 +26,7 @@ func (v *Vm) markContained(val Value) {
 func (v *Vm) markContainedAll(vals []Value) {
 	for _, val := range vals {
 		if val.Kind == KindObj {
-			v.Heap.Get(val.Obj).Contained = true
+			v.Heap.Get(val.Obj()).Contained = true
 		}
 	}
 }
@@ -50,7 +50,7 @@ func (v *Vm) rejectCircular(container Id, val Value, label string) *Value {
 	if val.Kind != KindObj {
 		return nil
 	}
-	if val.Obj == container || (v.Heap.Get(container).Contained && v.reachesContainer(container, val.Obj)) {
+	if val.Obj() == container || (v.Heap.Get(container).Contained && v.reachesContainer(container, val.Obj())) {
 		e := v.Failure(v.Realm.TypeErrorProto, label+" contains a circular value.", DiagnosticInvalidDataValue)
 		return &e
 	}
@@ -124,13 +124,13 @@ func (v *Vm) reachesContainer(container, start Id) bool {
 		}
 		for _, it := range o.Items {
 			if it.Kind == KindObj {
-				pending = append(pending, it.Obj)
+				pending = append(pending, it.Obj())
 			}
 		}
 		for i := range o.Props.List {
 			p := &o.Props.List[i]
 			if !p.IsAccessor() && p.Value.Kind == KindObj {
-				pending = append(pending, p.Value.Obj)
+				pending = append(pending, p.Value.Obj())
 			}
 		}
 	}
@@ -184,7 +184,7 @@ func (v *Vm) ProgramGetter(id Id, key Atom) bool {
 		if !slot.Accessor || slot.Get.Kind != KindObj {
 			return false
 		}
-		return v.Heap.Get(slot.Get.Obj).Kind != ObjNative
+		return v.Heap.Get(slot.Get.Obj()).Kind != ObjNative
 	}
 	return false
 }

@@ -174,14 +174,14 @@ func convertsByCallAt(m *vm.VM, v vm.Value, hint vm.Hint, depth int) bool {
 	if v.Kind != vm.KindObj || depth >= maxConvertDepth {
 		return false
 	}
-	o := m.Obj(v.Obj)
+	o := m.Obj(v.Obj())
 	if o == nil || o.Flags&vm.FlagOpaque != 0 {
 		return false
 	}
 
 	// Check callable toString / valueOf methods on the object or prototype chain.
-	toStr := m.GetObj(v.Obj, m.Atoms.Intern("toString"))
-	valOf := m.GetObj(v.Obj, m.Atoms.Intern("valueOf"))
+	toStr := m.GetObj(v.Obj(), m.Atoms.Intern("toString"))
+	valOf := m.GetObj(v.Obj(), m.Atoms.Intern("valueOf"))
 	if m.IsCallable(toStr) || m.IsCallable(valOf) {
 		return true
 	}
@@ -203,7 +203,7 @@ func ToPrimitive(m *vm.VM, v vm.Value, hint vm.Hint) (vm.Value, error) {
 	if v.IsPrimitive() {
 		return v, nil
 	}
-	o := m.Obj(v.Obj)
+	o := m.Obj(v.Obj())
 	if o != nil && o.Flags&vm.FlagOpaque != 0 {
 		return m.StaticStr("[object Object]"), nil
 	}
@@ -214,7 +214,7 @@ func ToPrimitive(m *vm.VM, v vm.Value, hint vm.Hint) (vm.Value, error) {
 		methods = [2]string{"toString", "valueOf"}
 	}
 	for _, name := range methods {
-		fn := m.GetObj(v.Obj, m.Atoms.Intern(name))
+		fn := m.GetObj(v.Obj(), m.Atoms.Intern(name))
 		if !m.IsCallable(fn) {
 			continue
 		}

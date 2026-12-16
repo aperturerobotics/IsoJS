@@ -126,7 +126,7 @@ func isRuntimeReference(m *vm.VM, v vm.Value) bool {
 	if v.Kind != vm.KindObj {
 		return false
 	}
-	switch m.Obj(v.Obj).Kind {
+	switch m.Obj(v.Obj()).Kind {
 	case vm.ObjOrdinary, vm.ObjArray, vm.ObjError:
 		return false
 	}
@@ -190,14 +190,14 @@ func readPairs(m *vm.VM, init vm.Value, headers bool) ([]Pair, error) {
 	}
 
 	// A record gives its own enumerable entries.
-	keys := m.OwnKeys(init.Obj)
+	keys := m.OwnKeys(init.Obj())
 	out := make([]Pair, 0, len(keys))
 	for _, k := range keys {
 		// A built-in cannot call a program getter, as psychoscript refuses.
-		if m.ProgramGetter(init.Obj, k) {
+		if m.ProgramGetter(init.Obj(), k) {
 			return nil, m.UnreachableAccessor(k)
 		}
-		value, err := builtinString(m, m.GetObj(init.Obj, k))
+		value, err := builtinString(m, m.GetObj(init.Obj(), k))
 		if err != nil {
 			return nil, err
 		}

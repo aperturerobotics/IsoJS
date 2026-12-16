@@ -258,7 +258,7 @@ func (v *Vm) truthy(val Value) bool {
 	case KindNum:
 		return val.Num != 0.0 && !math.IsNaN(val.Num)
 	case KindStr:
-		return len(v.Atoms.Get(val.Str)) > 0
+		return len(v.Atoms.Get(val.Str())) > 0
 	case KindBig:
 		return v.BigOf(val).Sign() != 0
 	default:
@@ -281,7 +281,7 @@ func (v *Vm) toNumber(val Value) (float64, *Value) {
 		}
 		return 0.0, nil
 	case KindStr:
-		return parseJSNumber(v.Atoms.Get(val.Str)), nil
+		return parseJSNumber(v.Atoms.Get(val.Str())), nil
 	case KindSym:
 		errVal := v.TypeError("Cannot convert a symbol to a number.")
 		return 0.0, &errVal
@@ -316,7 +316,7 @@ func (v *Vm) operandNumber(val Value) (float64, *Value) {
 // SymbolText is a symbol's text, "Symbol(Symbol.iterator)" for
 // Symbol.iterator, which String and templates give but + refuses.
 func (v *Vm) SymbolText(sym Value) string {
-	return "Symbol(" + v.Atoms.Text(Atom(sym.Sym)) + ")"
+	return "Symbol(" + v.Atoms.Text(Atom(sym.Sym())) + ")"
 }
 
 // primitiveOf is ToPrimitive for the interpreter: it returns a thrown value
@@ -451,7 +451,7 @@ func (v *Vm) toStringText(val Value) (string, *Value) {
 func (v *Vm) primitiveText(val Value) (string, *Value) {
 	switch val.Kind {
 	case KindStr:
-		return v.Atoms.Get(val.Str), nil
+		return v.Atoms.Get(val.Str()), nil
 	case KindUndef:
 		return "undefined", nil
 	case KindNull:
@@ -591,11 +591,11 @@ func (v *Vm) typeofStr(val Value) string {
 	case KindBig:
 		return "bigint"
 	case KindObj:
-		k := v.Heap.Get(val.Obj).Kind
+		k := v.Heap.Get(val.Obj()).Kind
 		if k == ObjClosure || k == ObjNative || k == ObjBound {
 			return "function"
 		}
-		if k == ObjNamespace && !v.Heap.Get(val.Obj).Ns().Root {
+		if k == ObjNamespace && !v.Heap.Get(val.Obj()).Ns().Root {
 			return "function"
 		}
 		return "object"
@@ -682,10 +682,10 @@ func (v *Vm) abstractEq(a, b Value) bool {
 
 	// Coerce strings and numbers to numeric comparison.
 	if a.Kind == KindNum && b.Kind == KindStr {
-		return a.Num == parseJSNumber(v.Atoms.Get(b.Str))
+		return a.Num == parseJSNumber(v.Atoms.Get(b.Str()))
 	}
 	if a.Kind == KindStr && b.Kind == KindNum {
-		return parseJSNumber(v.Atoms.Get(a.Str)) == b.Num
+		return parseJSNumber(v.Atoms.Get(a.Str())) == b.Num
 	}
 	return false
 }

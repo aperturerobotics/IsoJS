@@ -68,8 +68,8 @@ func responseFromHost(b *HostBoundary, r *hostfunc.StreamingResponse, label stri
 func getReader(b *HostBoundary, attach func() (hostfunc.HostValue, *hostfunc.HostFunction, bool), label string) vm.Value {
 	return b.v.NativeFunction("getReader", 0, func(m *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 		// Refuse a reader other than the default one, then attach it.
-		if len(args) != 0 && args[0].Kind == vm.KindObj && m.Obj(args[0].Obj).Kind != vm.ObjNamespace {
-			mode, err := m.Get(args[0].Obj, m.Atoms.Intern("mode"))
+		if len(args) != 0 && args[0].Kind == vm.KindObj && m.Obj(args[0].Obj()).Kind != vm.ObjNamespace {
+			mode, err := m.Get(args[0].Obj(), m.Atoms.Intern("mode"))
 			if err != nil {
 				return vm.UndefValue(), err
 			}
@@ -90,9 +90,9 @@ func getReader(b *HostBoundary, attach func() (hostfunc.HostValue, *hostfunc.Hos
 		if made.Kind == vm.KindObj {
 			cache := m.NewObject()
 			get := m.NativeFunction("get closed", 0, func(m *vm.Vm, _ vm.Value, _ []vm.Value, callee vm.Id) (vm.Value, error) {
-				return readerClosed(b, closed, label+".closed", m.CalleeData(callee).Obj)
+				return readerClosed(b, closed, label+".closed", m.CalleeData(callee).Obj())
 			}, vm.ObjValue(cache))
-			m.DefineGetter(made.Obj, m.Atoms.Intern("closed"), get)
+			m.DefineGetter(made.Obj(), m.Atoms.Intern("closed"), get)
 		}
 		return made, nil
 	}, vm.UndefValue())
@@ -111,7 +111,7 @@ func readerClosed(b *HostBoundary, closed *hostfunc.HostFunction, label string, 
 	if err != nil {
 		return vm.UndefValue(), err
 	}
-	if got.Kind == vm.KindObj && v.Heap.Get(got.Obj).Promise() != nil {
+	if got.Kind == vm.KindObj && v.Heap.Get(got.Obj()).Promise() != nil {
 		v.Define(cache, key, got)
 	}
 	return got, nil

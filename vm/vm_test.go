@@ -36,7 +36,7 @@ func TestNewSetsUpRealmAndNames(t *testing.T) {
 	if v.Heap.Get(v.Realm.TypeErrorProto).Proto != v.Realm.ErrorProto {
 		t.Fatalf("TypeError.prototype must inherit from Error.prototype")
 	}
-	if got := v.Text(v.CharStr('a').Str); got != "a" {
+	if got := v.Text(v.CharStr('a').Str()); got != "a" {
 		t.Fatalf("CharStr('a') = %q", got)
 	}
 }
@@ -60,7 +60,7 @@ func TestThrownErrorIsTypedFailure(t *testing.T) {
 	if !isErr || thrown.Kind != KindObj {
 		t.Fatalf("expected a thrown error object, got %+v", thrown)
 	}
-	obj := v.Heap.Get(thrown.Obj)
+	obj := v.Heap.Get(thrown.Obj())
 	if obj.Proto != v.Realm.TypeErrorProto || obj.Failure() == nil {
 		t.Fatalf("expected a TypeError failure")
 	}

@@ -52,7 +52,7 @@ func installModules(v *vm.Vm) {
 	l := &moduleLoader{loaded: map[string]vm.Value{}, namespaces: map[string]vm.Value{}}
 	if _, ok := v.GlobalMap[v.Atoms.Intern("require")]; !ok {
 		req := v.NewNativeFunc("require", l.require)
-		v.Heap.Get(req.Obj).Native().Length = 1
+		v.Heap.Get(req.Obj()).Native().Length = 1
 		v.Global("require", req)
 	}
 	v.Global(importGlobal, v.NewNativeFunc(importGlobal, l.importHook))
@@ -129,7 +129,7 @@ func alias(v *vm.Vm, name string) vm.Res {
 		if !ok || fs.Kind != vm.KindObj {
 			return vm.Ok(vm.UndefValue())
 		}
-		val, err := v.Get(fs.Obj, v.Atoms.Intern("promises"))
+		val, err := v.Get(fs.Obj(), v.Atoms.Intern("promises"))
 		if err != nil {
 			return vm.ErrRes(v.ErrorValue(err))
 		}
@@ -181,8 +181,8 @@ func (l *moduleLoader) namespace(v *vm.Vm, specifier string) vm.Res {
 	// Copy the module's enumerable own properties, reading accessors.
 	id := v.Alloc(vm.NewObj(vm.NoID, vm.ObjOrdinary))
 	if m.Kind == vm.KindObj {
-		for _, k := range v.OwnKeys(m.Obj) {
-			val, err := v.Get(m.Obj, k)
+		for _, k := range v.OwnKeys(m.Obj()) {
+			val, err := v.Get(m.Obj(), k)
 			if err != nil {
 				return vm.ErrRes(v.ErrorValue(err))
 			}
@@ -200,7 +200,7 @@ func (l *moduleLoader) require(v *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
 	if len(args) == 0 || args[0].Kind != vm.KindStr {
 		return vm.ErrRes(v.TypeError("require expects a module name string."))
 	}
-	return l.module(v, v.Text(args[0].Str))
+	return l.module(v, v.Text(args[0].Str()))
 }
 
 // importHook is %import(specifier, kind, name).
@@ -233,12 +233,12 @@ func (l *moduleLoader) importHook(v *vm.Vm, _ vm.Value, args []vm.Value) vm.Res 
 			}
 			return vm.Ok(vm.UndefValue())
 		}
-		name := v.Text(args[2].Str)
+		name := v.Text(args[2].Str())
 		key := v.Atoms.Intern(name)
-		if !v.HasOwn(r.Value.Obj, key) {
+		if !v.HasOwn(r.Value.Obj(), key) {
 			return vm.ErrRes(v.SyntaxError(fmt.Sprintf("\"%s\" has no export named \"%s\".", specifier, name)))
 		}
-		return vm.Ok(v.GetObj(r.Value.Obj, key))
+		return vm.Ok(v.GetObj(r.Value.Obj(), key))
 	case importBare:
 		if r := l.module(v, specifier); r.IsErr {
 			return r

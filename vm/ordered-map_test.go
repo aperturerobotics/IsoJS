@@ -30,11 +30,11 @@ func TestOrderedMapModel(t *testing.T) {
 	entryKeyOf := func(k MapKey) Value {
 		switch k.Kind {
 		case KindStr:
-			return Value{Kind: KindStr, Str: StrID(len(k.Big))}
+			return StrValue(StrID(len(k.Big)))
 		case KindNum:
 			return NumValue(math.Float64frombits(k.Bits))
 		default:
-			return Value{Kind: KindObj, Obj: Id(k.Bits)}
+			return ObjValue(Id(k.Bits))
 		}
 	}
 

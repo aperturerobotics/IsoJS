@@ -110,7 +110,7 @@ func liveLocaleArgs(
 	var present []int
 	if options.Kind == jsvm.KindObj {
 		for i, name := range names {
-			val, err := v.Get(options.Obj, v.Atoms.Intern(name))
+			val, err := v.Get(options.Obj(), v.Atoms.Intern(name))
 			if err != nil {
 				return nil, nil, err
 			}
@@ -163,7 +163,7 @@ func liveRawTags(v *jsvm.Vm, locales jsvm.Value) ([]jsvm.Value, error) {
 	}
 
 	// Read the array-like length, bounded as psychoscript's largest array.
-	n, err := v.Get(locales.Obj, v.Atoms.Intern("length"))
+	n, err := v.Get(locales.Obj(), v.Atoms.Intern("length"))
 	if err != nil {
 		return nil, err
 	}
@@ -180,10 +180,10 @@ func liveRawTags(v *jsvm.Vm, locales jsvm.Value) ([]jsvm.Value, error) {
 	var raw []jsvm.Value
 	for i := 0; i < int(length); i++ {
 		key := v.Atoms.Intern(strconv.Itoa(i))
-		if !array && !v.HasProperty(locales.Obj, key) {
+		if !array && !v.HasProperty(locales.Obj(), key) {
 			continue
 		}
-		item, err := v.Get(locales.Obj, key)
+		item, err := v.Get(locales.Obj(), key)
 		if err != nil {
 			return nil, err
 		}

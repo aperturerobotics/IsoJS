@@ -98,10 +98,10 @@ func wrapHost(b *HostBoundary, f *hostfunc.HostFunction, label string) vm.Value 
 		return callHost(b, f, label, args)
 	}, vm.UndefValue())
 	if f.IsConstructible() {
-		v.Heap.Get(fn.Obj).Flags |= vm.FlagConstructor
+		v.Heap.Get(fn.Obj()).Flags |= vm.FlagConstructor
 	}
 	if !b.installing {
-		b.hosted[fn.Obj] = f
+		b.hosted[fn.Obj()] = f
 	}
 	return fn
 }
@@ -198,7 +198,7 @@ func thrownValue(b *HostBoundary, h *hostfunc.HostValue, label string) vm.Value 
 		}
 		name, _ := e.Name.AsStr()
 		val := v.Failure(web.ErrorProto(v, name), runText(e.Message), vm.DiagnosticExecutionFailure)
-		errorFields(b, val.Obj, e, label, 0)
+		errorFields(b, val.Obj(), e, label, 0)
 		return val
 	case hostfunc.HostKindFailure:
 		return failureValue(v, h.FailureVal)
@@ -219,7 +219,7 @@ func failureValue(v *vm.Vm, f *hostfunc.Failure) vm.Value {
 	}
 	kind, name := diagnosticNamed(f.Kind)
 	val := v.Failure(v.Realm.ErrorProto, runText(f.Message), kind)
-	if rec := v.Heap.Get(val.Obj).Failure(); rec != nil {
+	if rec := v.Heap.Get(val.Obj()).Failure(); rec != nil {
 		rec.Host, rec.Name = true, name
 	}
 
@@ -232,7 +232,7 @@ func failureValue(v *vm.Vm, f *hostfunc.Failure) vm.Value {
 		for i, s := range f.Suggestions {
 			out[i] = s.ToStringLossy()
 		}
-		v.Host.Suggestions[val.Obj] = out
+		v.Host.Suggestions[val.Obj()] = out
 	}
 	return val
 }
@@ -308,7 +308,7 @@ func (cx *toHostCx) toHost(val vm.Value, depth int) (hostfunc.HostValue, error) 
 	case vm.KindNum:
 		return hostfunc.NumberValue(val.Num), nil
 	case vm.KindStr:
-		return hostfunc.HostValue{Kind: hostfunc.HostKindString, StrVal: hostString(v.Text(val.Str))}, nil
+		return hostfunc.HostValue{Kind: hostfunc.HostKindString, StrVal: hostString(v.Text(val.Str()))}, nil
 	case vm.KindSym:
 		return hostfunc.HostValue{}, cx.refuse("contains a symbol, which cannot be passed to the host.")
 	case vm.KindBig:
@@ -320,7 +320,7 @@ func (cx *toHostCx) toHost(val vm.Value, depth int) (hostfunc.HostValue, error) 
 
 	// Refuse a cycle and the interpreter's machinery, then copy the object
 	// by its kind.
-	id := val.Obj
+	id := val.Obj()
 	for _, s := range cx.seen {
 		if s == id {
 			return hostfunc.HostValue{}, cx.refuse("contains a circular value.")
@@ -784,10 +784,10 @@ func errorFromHost(b *HostBoundary, e *hostfunc.HostError, label string, depth i
 	val := v.MakeError(web.ErrorProto(v, name), runText(e.Message))
 	if e.Cause != nil {
 		if c, err := fromHost(b, e.Cause, label+".cause", depth+1, nil); err == nil {
-			v.DefineHidden(val.Obj, v.Names.Cause, c)
+			v.DefineHidden(val.Obj(), v.Names.Cause, c)
 		}
 	}
-	errorFields(b, val.Obj, e, label, depth)
+	errorFields(b, val.Obj(), e, label, depth)
 	return val
 }
 
@@ -834,7 +834,7 @@ func leafFromHost(b *HostBoundary, h *hostfunc.HostValue, label string, depth in
 		// function that takes functions; a durable is refused there.
 		fn, err := functionFromHost(b, h.DurableVal.AsAsync(), label, depth, l)
 		if err == nil {
-			delete(b.hosted, fn.Obj)
+			delete(b.hosted, fn.Obj())
 		}
 		return fn, err
 	case hostfunc.HostFunctionMarker:
@@ -903,7 +903,7 @@ func functionFromHost(b *HostBoundary, f *hostfunc.HostFunction, label string, d
 		if err != nil {
 			return vm.UndefValue(), err
 		}
-		v.Define(fn.Obj, v.Atoms.Intern(runText(p.Key)), val)
+		v.Define(fn.Obj(), v.Atoms.Intern(runText(p.Key)), val)
 	}
 	return fn, nil
 }
@@ -938,7 +938,7 @@ func typedFromHost(v *vm.Vm, t *hostfunc.TypedArray, label string, l *lends) (vm
 	// View the storage; a new ArrayBuffer's storage belongs to its view.
 	val := bytes.ViewValue(v, bytes.Bytes{Store: store, Start: t.Start(), Len: t.Len(), Elem: elem})
 	if elem == bytes.ElemArrayBuffer && v.Obj(store).Proto == vm.NoID {
-		v.Obj(store).Proto = val.Obj
+		v.Obj(store).Proto = val.Obj()
 	}
 	return val, nil
 }
@@ -961,23 +961,23 @@ func templateRaw(v *vm.Vm, args []vm.Value) []hostfunc.HostString {
 	if len(args) == 0 || args[0].Kind != vm.KindObj {
 		return nil
 	}
-	id := args[0].Obj
+	id := args[0].Obj()
 	if v.Obj(id).Kind != vm.ObjArray || !slices.Contains(v.TemplateObjsRef(), id) {
 		return nil
 	}
 	raw, err := v.Get(id, v.Atoms.Intern("raw"))
-	if err != nil || raw.Kind != vm.KindObj || v.Obj(raw.Obj).Kind != vm.ObjArray {
+	if err != nil || raw.Kind != vm.KindObj || v.Obj(raw.Obj()).Kind != vm.ObjArray {
 		return nil
 	}
 
 	// Copy each string out.
-	items := v.Obj(raw.Obj).Items
+	items := v.Obj(raw.Obj()).Items
 	out := make([]hostfunc.HostString, len(items))
 	for i, s := range items {
 		if s.Kind != vm.KindStr {
 			return nil
 		}
-		out[i] = hostString(v.Text(s.Str))
+		out[i] = hostString(v.Text(s.Str()))
 	}
 	return out
 }

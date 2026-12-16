@@ -31,7 +31,7 @@ func argumentsValues(v *Vm, this Value, _ []Value, _ Id) Res {
 	if this.Kind != KindObj {
 		return ErrRes(v.TypeError("argumentsValues called on a non-object."))
 	}
-	lr := v.getProp(this.Obj, v.Names.Length, this)
+	lr := v.getProp(this.Obj(), v.Names.Length, this)
 	if lr.IsErr {
 		return lr
 	}
@@ -44,7 +44,7 @@ func argumentsValues(v *Vm, this Value, _ []Value, _ Id) Res {
 	count := int(max(ToInteger(n), 0))
 	items := make([]Value, 0, min(count, 1<<16))
 	for i := range count {
-		r := v.getProp(this.Obj, v.Atoms.Intern(strconv.Itoa(i)), this)
+		r := v.getProp(this.Obj(), v.Atoms.Intern(strconv.Itoa(i)), this)
 		if r.IsErr {
 			return r
 		}

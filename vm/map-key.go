@@ -33,13 +33,13 @@ func CanonicalMapKey(v Value) MapKey {
 		}
 		return MapKey{Kind: KindNum, Bits: math.Float64bits(v.Num)}
 	case KindBig:
-		return MapKey{Kind: KindBig, Bits: uint64(v.Obj)}
+		return MapKey{Kind: KindBig, Bits: uint64(v.Obj())}
 	case KindStr:
-		return MapKey{Kind: KindStr, Bits: uint64(v.Str)}
+		return MapKey{Kind: KindStr, Bits: uint64(v.Str())}
 	case KindSym:
-		return MapKey{Kind: KindSym, Bits: uint64(v.Sym)}
+		return MapKey{Kind: KindSym, Bits: uint64(v.Sym())}
 	case KindObj:
-		return MapKey{Kind: KindObj, Bits: uint64(v.Obj)}
+		return MapKey{Kind: KindObj, Bits: uint64(v.Obj())}
 	default:
 		return MapKey{Kind: v.Kind}
 	}
@@ -50,7 +50,7 @@ func CanonicalMapKey(v Value) MapKey {
 func (v *Vm) MapKey(val Value) MapKey {
 	switch val.Kind {
 	case KindStr:
-		return MapKey{Kind: KindStr, Big: v.Atoms.Get(val.Str)}
+		return MapKey{Kind: KindStr, Big: v.Atoms.Get(val.Str())}
 	case KindBig:
 		return MapKey{Kind: KindBig, Big: v.BigOf(val).String()}
 	default:

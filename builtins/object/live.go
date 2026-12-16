@@ -16,7 +16,7 @@ import (
 func Install(v *jsvm.Vm) {
 	op := v.Realm.ObjectProto
 	ctor := v.Ctor("Object", 1, liveObjectCtor, op, jsvm.UndefValue())
-	v.Methods(ctor.Obj, []jsvm.MethodSpec{
+	v.Methods(ctor.Obj(), []jsvm.MethodSpec{
 		{Name: "keys", Length: 1, Fn: liveKeys},
 		{Name: "values", Length: 1, Fn: liveValues},
 		{Name: "entries", Length: 1, Fn: liveEntries},
@@ -65,7 +65,7 @@ func liveObjectCtor(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsv
 
 // isPromise reports whether val is a promise object.
 func isPromise(v *jsvm.Vm, val jsvm.Value) bool {
-	return val.Kind == jsvm.KindObj && v.Heap.Get(val.Obj).Kind == jsvm.ObjPromise
+	return val.Kind == jsvm.KindObj && v.Heap.Get(val.Obj()).Kind == jsvm.ObjPromise
 }
 
 // enumerableSource rejects the values the enumerating statics cannot read:
@@ -79,7 +79,7 @@ func enumerableSource(v *jsvm.Vm, label string, val jsvm.Value) error {
 	case isPromise(v, val):
 		return v.Throw(v.InvalidData(label + " received an un-awaited Promise; await it before inspecting the result."))
 	case v.IsNamespace(val):
-		return v.Throw(v.NamespaceNotData(label, val.Obj))
+		return v.Throw(v.NamespaceNotData(label, val.Obj()))
 	}
 	return nil
 }
@@ -91,7 +91,7 @@ func enumerableSource(v *jsvm.Vm, label string, val jsvm.Value) error {
 func ownEntries(v *jsvm.Vm, val jsvm.Value) ([]jsvm.Atom, []jsvm.Value, error) {
 	// A string reads as the array of its units.
 	if val.Kind == jsvm.KindStr {
-		units := jsvm.UnitsOf(v.Text(val.Str))
+		units := jsvm.UnitsOf(v.Text(val.Str()))
 		keys := make([]jsvm.Atom, len(units))
 		vals := make([]jsvm.Value, len(units))
 		for i, u := range units {
@@ -106,11 +106,11 @@ func ownEntries(v *jsvm.Vm, val jsvm.Value) ([]jsvm.Atom, []jsvm.Value, error) {
 	// An object's keys are listed once, then each is checked as it is reached.
 	var keys []jsvm.Atom
 	var vals []jsvm.Value
-	for _, k := range v.OwnKeys(val.Obj) {
-		if s, ok := v.OwnSlot(val.Obj, k); !ok || !s.Enumerable {
+	for _, k := range v.OwnKeys(val.Obj()) {
+		if s, ok := v.OwnSlot(val.Obj(), k); !ok || !s.Enumerable {
 			continue
 		}
-		x, err := v.Get(val.Obj, k)
+		x, err := v.Get(val.Obj(), k)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -124,10 +124,10 @@ func liveKeys(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Valu
 	// An object lists its keys without reading any value.
 	x := jsvm.Arg(args, 0)
 	if v.IsNamespace(x) {
-		return namespaceNames(v, x.Obj)
+		return namespaceNames(v, x.Obj())
 	}
 	if x.Kind == jsvm.KindObj && !isPromise(v, x) {
-		keys := v.OwnKeys(x.Obj)
+		keys := v.OwnKeys(x.Obj())
 		out := make([]jsvm.Value, len(keys))
 		for i, k := range keys {
 			out[i] = v.AtomVal(k)
@@ -207,12 +207,12 @@ func liveAssign(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Va
 	// Copy each source in turn. With a program getter on a source or a
 	// setter on the target's chain the copy is a member write per key,
 	// checked as one; otherwise each value is checked as Object.assign's.
-	calling := v.AccessorsOnChain(target.Obj)
+	calling := v.AccessorsOnChain(target.Obj())
 	for _, src := range sources {
-		calling = calling || (src.Kind == jsvm.KindObj && v.HasOwnAccessor(src.Obj))
+		calling = calling || (src.Kind == jsvm.KindObj && v.HasOwnAccessor(src.Obj()))
 	}
 	for _, src := range sources {
-		if err := assignFrom(v, target.Obj, src, calling); err != nil {
+		if err := assignFrom(v, target.Obj(), src, calling); err != nil {
 			return jsvm.UndefValue(), err
 		}
 	}
@@ -240,12 +240,12 @@ func assignFrom(v *jsvm.Vm, t jsvm.Id, src jsvm.Value, calling bool) error {
 	// Without accessors a promise target takes the fields as they are,
 	// defined rather than set, as psychoscript's assign_sources does.
 	define := !calling && v.Heap.Get(t).Kind == jsvm.ObjPromise
-	for _, k := range v.OwnPropertyKeys(src.Obj) {
-		s, ok := v.OwnSlot(src.Obj, k)
+	for _, k := range v.OwnPropertyKeys(src.Obj()) {
+		s, ok := v.OwnSlot(src.Obj(), k)
 		if !ok || !s.Enumerable {
 			continue
 		}
-		x, err := v.Get(src.Obj, k)
+		x, err := v.Get(src.Obj(), k)
 		if err != nil {
 			return err
 		}
@@ -300,7 +300,7 @@ func ownCheck(v *jsvm.Vm, key jsvm.Value, check func(jsvm.Atom) (bool, error)) (
 // of its units.
 func liveHasOwnKey(v *jsvm.Vm, val jsvm.Value, k jsvm.Atom) bool {
 	if val.Kind == jsvm.KindObj {
-		return v.HasOwn(val.Obj, k)
+		return v.HasOwn(val.Obj(), k)
 	}
 	_, ok := primitiveSlot(v, val, k)
 	return ok
@@ -317,7 +317,7 @@ func setFlags(flags jsvm.ObjFlags) jsvm.HostFn {
 	return func(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 		x := jsvm.Arg(args, 0)
 		if x.Kind == jsvm.KindObj {
-			v.Heap.Get(x.Obj).Flags |= flags
+			v.Heap.Get(x.Obj()).Flags |= flags
 		}
 		return x, nil
 	}
@@ -333,7 +333,7 @@ func hasFlags(flag jsvm.ObjFlags) jsvm.HostFn {
 		if x.Kind != jsvm.KindObj {
 			return jsvm.BoolValue(true), nil
 		}
-		f := v.Heap.Get(x.Obj).Flags
+		f := v.Heap.Get(x.Obj()).Flags
 		if f&flag != 0 {
 			return jsvm.BoolValue(true), nil
 		}
@@ -342,8 +342,8 @@ func hasFlags(flag jsvm.ObjFlags) jsvm.HostFn {
 		}
 
 		// Otherwise every own property must already be fixed.
-		for _, k := range v.OwnPropertyKeys(x.Obj) {
-			s, ok := v.OwnSlot(x.Obj, k)
+		for _, k := range v.OwnPropertyKeys(x.Obj()) {
+			s, ok := v.OwnSlot(x.Obj(), k)
 			if !ok {
 				continue
 			}
@@ -358,7 +358,7 @@ func hasFlags(flag jsvm.ObjFlags) jsvm.HostFn {
 // liveIsExtensible is Object.isExtensible; a primitive is not extensible.
 func liveIsExtensible(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 	x := jsvm.Arg(args, 0)
-	return jsvm.BoolValue(x.Kind == jsvm.KindObj && v.Heap.Get(x.Obj).Flags&jsvm.FlagNonExtensible == 0), nil
+	return jsvm.BoolValue(x.Kind == jsvm.KindObj && v.Heap.Get(x.Obj()).Flags&jsvm.FlagNonExtensible == 0), nil
 }
 
 // liveGetPrototypeOf is Object.getPrototypeOf; a primitive reports its
@@ -366,7 +366,7 @@ func liveIsExtensible(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (j
 func liveGetPrototypeOf(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 	x := jsvm.Arg(args, 0)
 	if x.Kind == jsvm.KindObj && !v.IsNamespace(x) {
-		return protoValue(v.Heap.Get(x.Obj).Proto), nil
+		return protoValue(v.Heap.Get(x.Obj()).Proto), nil
 	}
 	if p := v.ProtoOf(x); p != jsvm.NoID {
 		return jsvm.ObjValue(p), nil
@@ -388,7 +388,7 @@ func liveCreate(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Va
 	proto := jsvm.NoID
 	switch p := jsvm.Arg(args, 0); p.Kind {
 	case jsvm.KindObj:
-		proto = p.Obj
+		proto = p.Obj()
 	case jsvm.KindNull:
 	default:
 		return jsvm.UndefValue(), v.ThrowTypeError("Object prototype may only be an Object or null.")
@@ -410,7 +410,7 @@ func requireTarget(v *jsvm.Vm, x jsvm.Value, name string) (jsvm.Id, error) {
 	if x.Kind != jsvm.KindObj {
 		return jsvm.NoID, v.ThrowTypeError("Object." + name + " called on non-object")
 	}
-	return x.Obj, nil
+	return x.Obj(), nil
 }
 
 // defineProperties is ObjectDefineProperties: every descriptor is read, with
@@ -427,11 +427,11 @@ func defineProperties(v *jsvm.Vm, id jsvm.Id, props jsvm.Value) error {
 		}
 		return v.ThrowTypeError("Cannot convert " + name + " to object")
 	case jsvm.KindObj:
-		for _, k := range v.OwnPropertyKeys(props.Obj) {
-			if s, ok := v.OwnSlot(props.Obj, k); !ok || !s.Enumerable {
+		for _, k := range v.OwnPropertyKeys(props.Obj()) {
+			if s, ok := v.OwnSlot(props.Obj(), k); !ok || !s.Enumerable {
 				continue
 			}
-			dv, err := v.Get(props.Obj, k)
+			dv, err := v.Get(props.Obj(), k)
 			if err != nil {
 				return err
 			}
@@ -515,7 +515,7 @@ func primitiveSlot(v *jsvm.Vm, x jsvm.Value, k jsvm.Atom) (jsvm.OwnSlot, bool) {
 	if x.Kind != jsvm.KindStr {
 		return jsvm.OwnSlot{}, false
 	}
-	units := jsvm.UnitsOf(v.Text(x.Str))
+	units := jsvm.UnitsOf(v.Text(x.Str()))
 	if k == v.Names.Length {
 		return jsvm.OwnSlot{Value: jsvm.NumValue(float64(len(units)))}, true
 	}
@@ -532,14 +532,14 @@ func primitiveSlot(v *jsvm.Vm, x jsvm.Value, k jsvm.Atom) (jsvm.OwnSlot, bool) {
 func ownPropertyKeys(v *jsvm.Vm, x jsvm.Value) []jsvm.Atom {
 	// An object lists its own keys.
 	if x.Kind == jsvm.KindObj {
-		return v.OwnPropertyKeys(x.Obj)
+		return v.OwnPropertyKeys(x.Obj())
 	}
 	if x.Kind != jsvm.KindStr {
 		return nil
 	}
 
 	// A string has its indexes, then length.
-	n := len(jsvm.UnitsOf(v.Text(x.Str)))
+	n := len(jsvm.UnitsOf(v.Text(x.Str())))
 	keys := make([]jsvm.Atom, 0, n+1)
 	for i := range n {
 		keys = append(keys, v.Atoms.Intern(strconv.Itoa(i)))
@@ -550,7 +550,7 @@ func ownPropertyKeys(v *jsvm.Vm, x jsvm.Value) []jsvm.Atom {
 // ownSlotOf returns own property k of x, object or primitive.
 func ownSlotOf(v *jsvm.Vm, x jsvm.Value, k jsvm.Atom) (jsvm.OwnSlot, bool) {
 	if x.Kind == jsvm.KindObj {
-		return v.OwnSlot(x.Obj, k)
+		return v.OwnSlot(x.Obj(), k)
 	}
 	return primitiveSlot(v, x, k)
 }
@@ -598,7 +598,7 @@ func liveGetOwnPropertyNames(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm
 		return jsvm.UndefValue(), err
 	}
 	if v.IsNamespace(x) {
-		return namespaceNames(v, x.Obj)
+		return namespaceNames(v, x.Obj())
 	}
 	var out []jsvm.Value
 	for _, k := range ownPropertyKeys(v, x) {
@@ -618,7 +618,7 @@ func liveGetOwnPropertySymbols(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ js
 	}
 	var out []jsvm.Value
 	if x.Kind == jsvm.KindObj {
-		for _, k := range v.OwnPropertyKeys(x.Obj) {
+		for _, k := range v.OwnPropertyKeys(x.Obj()) {
 			if v.IsSymbolKey(k) {
 				out = append(out, v.KeyValue(k))
 			}
@@ -698,7 +698,7 @@ func liveFromEntries(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (js
 		if e.Kind != jsvm.KindObj || v.IsNamespace(e) {
 			return v.ThrowTypeError("Object.fromEntries expects [key, value] entry objects.")
 		}
-		kv, err := v.Get(e.Obj, zero)
+		kv, err := v.Get(e.Obj(), zero)
 		if err != nil {
 			return err
 		}
@@ -708,7 +708,7 @@ func liveFromEntries(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (js
 		}
 
 		// Read its value and define the key.
-		x, err := v.Get(e.Obj, one)
+		x, err := v.Get(e.Obj(), one)
 		if err != nil {
 			return err
 		}
@@ -751,8 +751,8 @@ func liveIsPrototypeOf(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id
 	if x.Kind != jsvm.KindObj {
 		return jsvm.BoolValue(false), nil
 	}
-	for cur := v.Heap.Get(x.Obj).Proto; cur != jsvm.NoID; cur = v.Heap.Get(cur).Proto {
-		if cur == this.Obj {
+	for cur := v.Heap.Get(x.Obj()).Proto; cur != jsvm.NoID; cur = v.Heap.Get(cur).Proto {
+		if cur == this.Obj() {
 			return jsvm.BoolValue(true), nil
 		}
 	}
@@ -781,7 +781,7 @@ func liveProtoToString(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (
 	var err error
 	switch this.Kind {
 	case jsvm.KindObj:
-		tag, err = v.Get(this.Obj, key)
+		tag, err = v.Get(this.Obj(), key)
 	case jsvm.KindUndef, jsvm.KindUninit, jsvm.KindNull:
 	default:
 		if p := v.ProtoOf(this); p != jsvm.NoID {
@@ -794,7 +794,7 @@ func liveProtoToString(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (
 
 	// A string tag wins over the class tag.
 	if tag.Kind == jsvm.KindStr {
-		return v.StrVal("[object " + v.Text(tag.Str) + "]"), nil
+		return v.StrVal("[object " + v.Text(tag.Str()) + "]"), nil
 	}
 	return v.StrVal("[object " + v.ClassTag(this) + "]"), nil
 }
