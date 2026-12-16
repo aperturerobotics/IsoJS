@@ -1326,8 +1326,8 @@ func TestSuspendAndContinueFrames(t *testing.T) {
 	fpos := len(v.Stack)
 	v.push(closureOf(v, proto))
 	v.push(UndefValue())
-	if r := v.pushClosureFrame(v.Stack[fpos].Obj, fpos, 0, true, false); r.IsErr {
-		t.Fatal(r)
+	if thrown, failed := v.pushClosureFrame(v.Stack[fpos].Obj, fpos, 0, true, false); failed {
+		t.Fatal(thrown)
 	}
 	v.Stack[fpos+2] = NumValue(0)
 	v.SuspendWanted = true

@@ -233,9 +233,9 @@ func (v *Vm) runClosure(callee Value, id Id, this Value, args []Value, construct
 	v.Stack = append(v.Stack, args...)
 
 	// Push the closure frame and execute until it exits.
-	if r := v.pushClosureFrame(id, fpos, len(args), true, construct); r.IsErr {
+	if thrown, failed := v.pushClosureFrame(id, fpos, len(args), true, construct); failed {
 		v.Stack = v.Stack[:fpos]
-		return r
+		return ErrRes(thrown)
 	}
 	v.nativeDepth++
 	exit, thrown, hasErr := v.Run()
@@ -344,16 +344,18 @@ func (v *Vm) allocFrame() *Frame {
 }
 
 // pushClosureFrame prepares the stack slots and pushes a call frame for closure
-// id. A class constructor runs only for a construct call.
-func (v *Vm) pushClosureFrame(id Id, fpos int, argc int, isBase, construct bool) Res {
+// id. A class constructor runs only for a construct call. It reports a thrown
+// error as failed with the error value rather than a Res, which would cost
+// every successful call a 72 byte result.
+func (v *Vm) pushClosureFrame(id Id, fpos int, argc int, isBase, construct bool) (thrown Value, failed bool) {
 	// Enforce the maximum JavaScript call-stack depth.
 	if len(v.Frames) >= MaxDepth {
-		return ErrRes(v.RangeError("Maximum call stack size exceeded"))
+		return v.RangeError("Maximum call stack size exceeded"), true
 	}
 	cl := v.Heap.Get(id).Closure()
 	proto := cl.Proto
 	if proto.IsCtor && !construct {
-		return ErrRes(v.classCallError(id))
+		return v.classCallError(id), true
 	}
 	params := int(proto.Params)
 	locals := int(proto.Locals)
@@ -401,7 +403,7 @@ func (v *Vm) pushClosureFrame(id Id, fpos int, argc int, isBase, construct bool)
 
 	// Push the frame.
 	v.pushFrame(f)
-	return Ok(UndefValue())
+	return Value{}, false
 }
 
 // Run executes the active frames on the VM stack until the base frame returns, yields,
@@ -2907,9 +2909,9 @@ func (v *Vm) execCallInstruction(argc int) execStatus {
 	obj := v.Heap.Get(callee.Obj)
 	switch obj.Kind {
 	case ObjClosure:
-		if r := v.pushClosureFrame(callee.Obj, fpos, argc, false, false); r.IsErr {
+		if thrown, failed := v.pushClosureFrame(callee.Obj, fpos, argc, false, false); failed {
 			v.Stack = v.Stack[:fpos]
-			return v.throwOp(r.Err)
+			return v.throwOp(thrown)
 		}
 		return execContinue
 	case ObjNative:
