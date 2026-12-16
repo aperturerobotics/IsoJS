@@ -1,5 +1,10 @@
 package vm
 
+import (
+	mbits "math/bits"
+	"slices"
+)
+
 // gcState is the collector's state on a VM. A collection marks what the
 // roots reach (mark.go) at a safe point: a loop back-edge or the top of the
 // drive loop, at the native depth a host entry declared safe. At that depth
@@ -241,35 +246,84 @@ func stressGap(live int) uint64 {
 // slot, and returns how many slots of each arena stay in use. A slot that
 // was already free is unreached too, so it is cleared again and relisted,
 // which keeps the lists free of duplicates without a mark of their own.
+// It visits the dead slots by scanning the live bits a word at a time and
+// sizes each list once from their count.
 func (v *Vm) sweep(live *liveSet) (objs, strs int) {
-	// Objects, highest id first so the lowest is popped first. A cleared
-	// object keeps NoID as its prototype, so a walk of the arena that
-	// meets it ends there.
+	// Objects, highest id first so the lowest is popped first.
 	h := &v.Heap
-	h.free = h.free[:0]
-	for i := h.Len() - 1; i >= 0; i-- {
-		if live.hasObj(Id(i)) {
-			objs++
-			continue
-		}
-		*h.objs.At(i) = Obj{Proto: NoID}
+	n := h.Len()
+	h.free = slices.Grow(h.free[:0], n-liveCount(live.objs))
+	forDead(live.objs, n, func(i int) {
+		clearObj(h.objs.At(i))
 		h.free = append(h.free, Id(i))
-	}
+	})
 
-	// Strings the same way; a cleared entry is the empty flat string.
+	// Strings the same way.
 	st := &v.Atoms
-	st.free = st.free[:0]
-	for i := st.bufs.Len() - 1; i >= 0; i-- {
-		if live.hasStr(StrID(i)) {
-			strs++
-			continue
-		}
-		*st.bufs.At(i) = StrEntry{}
+	ns := st.bufs.Len()
+	st.free = slices.Grow(st.free[:0], ns-liveCount(live.strs))
+	forDead(live.strs, ns, func(i int) {
+		clearStr(st.bufs.At(i))
 		st.free = append(st.free, StrID(i))
-	}
+	})
 	st.Freed = len(st.free)
 	v.dropStringCaches(live)
-	return objs, strs
+	return n - len(h.free), ns - len(st.free)
+}
+
+// liveCount is how many bits of bits are set; the mark sets none past
+// the arena.
+func liveCount(bits []uint64) int {
+	c := 0
+	for _, w := range bits {
+		c += mbits.OnesCount64(w)
+	}
+	return c
+}
+
+// forDead calls f with each of the first n slot indices whose bit in live
+// is clear, highest first. A word with every bit set costs one compare.
+func forDead(live []uint64, n int, f func(i int)) {
+	for w := len(live) - 1; w >= 0; w-- {
+		dead := ^live[w]
+		if rest := n - w*64; rest < 64 {
+			dead &= 1<<rest - 1
+		}
+		for dead != 0 {
+			b := 63 - mbits.LeadingZeros64(dead)
+			dead &^= 1 << b
+			f(w*64 + b)
+		}
+	}
+}
+
+// clearObj resets a dead object slot to the zero object with a NoID
+// prototype, so a walk of the arena that meets it ends there. It writes
+// each pointer field only when it is set: a slot that was already free
+// costs no pointer write, and the rest skip the bulk write barrier a
+// whole struct store pays while Go's collector marks.
+func clearObj(o *Obj) {
+	o.Proto, o.Kind, o.Contained, o.Flags = NoID, 0, false, 0
+	if o.Props.List != nil || o.Props.index != nil {
+		o.Props = PropTable{}
+	} else {
+		o.Props.Shape = 0
+	}
+	if o.Items != nil {
+		o.Items = nil
+	}
+	if o.Payload != nil {
+		o.Payload = nil
+	}
+}
+
+// clearStr resets a dead string slot to the empty flat string, writing
+// its text only when it has one.
+func clearStr(e *StrEntry) {
+	if e.Text != "" {
+		e.Text = ""
+	}
+	e.Left, e.Right, e.ByteLen, e.IsRope, e.ascii, e.units = 0, 0, 0, false, false, 0
 }
 
 // ruin overwrites every object and string slot live does not hold, drops
