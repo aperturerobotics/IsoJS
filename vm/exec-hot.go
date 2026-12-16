@@ -10,7 +10,10 @@ import "unsafe"
 // operands need the generic path included, with f.PC at that instruction and
 // v.Stack and v.budget written back; runFrames dispatches it next. No
 // instruction here calls out, so nothing reads the state in locals before
-// the write back.
+// the write back. The few cases that call out, the rarer arithmetic
+// operators, store the state before the call and load it after: Go keeps
+// no copy alive across a call, so it need not spill the three to the stack
+// ahead of every dispatch.
 func (v *Vm) runHot(f *Frame, code []Op, base int, resumable bool) {
 	// Load the frame state into locals; the exit below writes it back.
 	pc := f.PC
@@ -92,7 +95,9 @@ hot:
 				break hot
 			}
 			if !arithHot(s, op.Arith, s.Num, float64(op.Imm)) {
+				f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
 				arithSet(s, op.Arith, s.Num, float64(op.Imm))
+				pc, budget, sp = f.PC, v.budget, len(v.Stack)
 			}
 		case OpArithLocalL:
 			a, b := &stk[base+int(op.A)], &stk[sp-1]
@@ -100,7 +105,9 @@ hot:
 				break hot
 			}
 			if !arithHot(b, op.Arith, a.Num, b.Num) {
+				f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
 				arithSet(b, op.Arith, a.Num, b.Num)
+				pc, budget, sp = f.PC, v.budget, len(v.Stack)
 			}
 		case OpArithLocalR:
 			a, b := &stk[sp-1], &stk[base+int(op.A)]
@@ -108,7 +115,9 @@ hot:
 				break hot
 			}
 			if !arithHot(a, op.Arith, a.Num, b.Num) {
+				f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
 				arithSet(a, op.Arith, a.Num, b.Num)
+				pc, budget, sp = f.PC, v.budget, len(v.Stack)
 			}
 		case OpAddLocalI:
 			s := &stk[base+int(op.A)]
@@ -176,7 +185,9 @@ hot:
 			*d = Value{Kind: KindNum}
 			sp++
 			if !arithHot(d, op.Arith, x, y) {
+				f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
 				arithSet(d, op.Arith, x, y)
+				pc, budget, sp = f.PC, v.budget, len(v.Stack)
 			}
 		case OpLt, OpLe, OpGt, OpGe, OpStrictEq, OpStrictNe:
 			a, b := &stk[sp-2], &stk[sp-1]
@@ -196,9 +207,35 @@ hot:
 			pc = target
 			continue
 		case OpJumpIfFalse, OpJumpUnlessI, OpJumpUnless:
-			taken, pops, ok := condJump(stk[:sp], op)
-			if !ok {
-				break hot
+			// OpJumpIfFalse tests the truth of the top; the others compare
+			// numbers. An operand runFrames resolves leaves the stack as it was.
+			var taken bool
+			pops := 1
+			switch op.Code {
+			case OpJumpIfFalse:
+				c := &stk[sp-1]
+				switch c.Kind {
+				case KindBool:
+					taken = !c.Bool
+				case KindNum:
+					taken = c.Num == 0 || c.Num != c.Num
+				case KindNull, KindUndef:
+					taken = true
+				default:
+					break hot
+				}
+			case OpJumpUnlessI:
+				a := &stk[sp-1]
+				if a.Kind != KindNum {
+					break hot
+				}
+				taken = !compareNum(op.Arith, a.Num, float64(op.Imm))
+			default:
+				a, b := &stk[sp-2], &stk[sp-1]
+				if a.Kind != KindNum || b.Kind != KindNum {
+					break hot
+				}
+				taken, pops = !compareNum(op.Arith, a.Num, b.Num), 2
 			}
 			target := int(op.A)
 			if taken && target <= pc {
@@ -259,14 +296,39 @@ hot:
 				if i := int32(x); i > 0 && float64(i) == x {
 					s.Num = float64(remFast(uint32(i), uint32(op.Imm), uint64(op.A)|uint64(op.B)<<32))
 				} else {
+					f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
 					s.Num = JsRem(x, float64(op.Imm))
+					pc, budget, sp = f.PC, v.budget, len(v.Stack)
 				}
 			case OpLocalStore:
-				x, ok := localStore(stk, base, op)
-				if !ok {
+				// Flags 0 to 3 pair the local in the high half of A with the
+				// local B, and 4 to 8 with the immediate B.
+				a := &stk[base+int(op.A>>16)]
+				if a.Kind != KindNum || op.Flags > 8 {
 					break hot
 				}
-				stk[base+int(op.A&0xFFFF)] = Value{Kind: KindNum, Num: x}
+				x, y := a.Num, float64(int32(op.B))
+				if op.Flags <= 3 {
+					b := &stk[base+int(op.B)]
+					if b.Kind != KindNum {
+						break hot
+					}
+					y = b.Num
+				}
+				var r float64
+				switch op.Flags {
+				case 0, 4:
+					r = x + y
+				case 1, 5:
+					r = x - y
+				case 6:
+					r = y - x
+				case 2, 7:
+					r = x * y
+				default:
+					r = x / y
+				}
+				stk[base+int(op.A&0xFFFF)] = Value{Kind: KindNum, Num: r}
 			default:
 				break hot
 			}
@@ -386,76 +448,4 @@ func compareOp(c OpCode, x, y float64) bool {
 		return x == y
 	}
 	return x != y
-}
-
-// localStore evaluates an OpLocalStore whose operands are numbers, as
-// runFrames does, and reports false for any other operand, which runFrames
-// then runs.
-func localStore(stk []Value, base int, op *Op) (float64, bool) {
-	// Flags 4 to 8 pair the local in the high half of A with the immediate B.
-	a := &stk[base+int(op.A>>16)]
-	if a.Kind != KindNum || op.Flags > 8 {
-		return 0, false
-	}
-	imm := float64(int32(op.B))
-	switch op.Flags {
-	case 4:
-		return a.Num + imm, true
-	case 5:
-		return a.Num - imm, true
-	case 6:
-		return imm - a.Num, true
-	case 7:
-		return a.Num * imm, true
-	case 8:
-		return a.Num / imm, true
-	}
-
-	// Flags 0 to 3 pair it with the local B.
-	b := &stk[base+int(op.B)]
-	if b.Kind != KindNum {
-		return 0, false
-	}
-	switch op.Flags {
-	case 0:
-		return a.Num + b.Num, true
-	case 1:
-		return a.Num - b.Num, true
-	case 2:
-		return a.Num * b.Num, true
-	}
-	return a.Num / b.Num, true
-}
-
-// condJump decides a conditional jump on the operand stack stk as runFrames
-// does: whether it is taken and how many operands it pops. It reports false
-// for an operand whose truth or comparison runFrames resolves, leaving the
-// stack as it was.
-func condJump(stk []Value, op *Op) (taken bool, pops int, ok bool) {
-	// OpJumpIfFalse tests the truth of the top; the others compare numbers.
-	n := len(stk)
-	switch op.Code {
-	case OpJumpIfFalse:
-		c := &stk[n-1]
-		switch c.Kind {
-		case KindBool:
-			return !c.Bool, 1, true
-		case KindNum:
-			return c.Num == 0 || c.Num != c.Num, 1, true
-		case KindNull, KindUndef:
-			return true, 1, true
-		}
-		return false, 0, false
-	case OpJumpUnlessI:
-		a := &stk[n-1]
-		if a.Kind != KindNum {
-			return false, 0, false
-		}
-		return !compareNum(op.Arith, a.Num, float64(op.Imm)), 1, true
-	}
-	a, b := &stk[n-2], &stk[n-1]
-	if a.Kind != KindNum || b.Kind != KindNum {
-		return false, 0, false
-	}
-	return !compareNum(op.Arith, a.Num, b.Num), 2, true
 }
