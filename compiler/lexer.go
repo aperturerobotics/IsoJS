@@ -193,6 +193,11 @@ type lexer struct {
 	// octal escape, and legacyDigit that the first one is \8 or \9.
 	legacyEscape bool
 	legacyDigit  bool
+	// started records that a token was scanned, and first that the token
+	// being scanned is the program's first, which oxc reads as starting a
+	// line.
+	started bool
+	first   bool
 }
 
 func newLexer(src string) *lexer {
@@ -343,6 +348,19 @@ func (l *lexer) skipSpaceAndComments() bool {
 	return sawLine
 }
 
+// identAfterNumber reports an identifier character or a decimal digit right
+// after a numeric literal, as `0b12` or `1n2`, which oxc refuses there.
+func (l *lexer) identAfterNumber() bool {
+	if l.pos >= len(l.src) {
+		return false
+	}
+	if c := l.src[l.pos]; c >= '0' && c <= '9' {
+		return true
+	}
+	r, _ := utf8.DecodeRuneInString(l.src[l.pos:])
+	return isIdentStart(r)
+}
+
 // nextToken scans and returns the next lexical token.
 func (l *lexer) nextToken() token {
 	// Skip whitespace/comments, then dispatch by leading character.
@@ -352,6 +370,7 @@ func (l *lexer) nextToken() token {
 	}
 	start := l.pos
 	ch := l.src[l.pos]
+	l.first, l.started = !l.started, true
 
 	// Dispatch identifiers, private identifiers, numbers, strings, and templates.
 	if ch == '#' {
@@ -637,6 +656,9 @@ func (l *lexer) scanNumber(start int, lineBefore bool) token {
 		}
 		rawDigits := strings.ReplaceAll(l.src[digitStart:l.pos], "_", "")
 		l.pos++
+		if l.identAfterNumber() {
+			return l.fail("Identifier directly after number", l.pos)
+		}
 		bi, ok := new(big.Int).SetString(rawDigits, radix)
 		if !ok {
 			return l.fail("Invalid BigInt literal", start)
@@ -654,12 +676,9 @@ func (l *lexer) scanNumber(start int, lineBefore bool) token {
 		}
 	}
 
-	// Reject identifier immediately following a number literal.
-	if l.pos < len(l.src) {
-		r, _ := utf8.DecodeRuneInString(l.src[l.pos:])
-		if isIdentStart(r) {
-			return l.fail("Identifier directly after number", l.pos)
-		}
+	// Reject an identifier or digit immediately following a number literal.
+	if l.identAfterNumber() {
+		return l.fail("Identifier directly after number", l.pos)
 	}
 
 	// Convert the literal text to a number, parsing prefixed radixes as integers.
@@ -1240,7 +1259,9 @@ func (l *lexer) scanPunct(start int, lineBefore bool) token {
 		}
 		return makeTok(tokAssign)
 	case '<':
-		if strings.HasPrefix(l.src[start:], "<!--") {
+		// oxc refuses an HTML open comment only where it starts a line;
+		// elsewhere `<!--` reads as `<`, `!` and `--`.
+		if strings.HasPrefix(l.src[start:], "<!--") && (lineBefore || l.first) {
 			return l.fail("HTML comments are not allowed in modules", start)
 		}
 		if next == '=' {

@@ -1,0 +1,1 @@
+!! syntax 1:20 SyntaxError: Unexpected identifier 'a'. Code must be plain JavaScript written as a program body.\n    at <program>:1:20\n\n> 1 | let o = { \u0067et a() { return 1 } }\n    |                    ^

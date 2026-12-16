@@ -1,0 +1,1 @@
+!! syntax 1:9 SyntaxError: A unary expression with the '-' operator cannot be used as the left operand of an exponentiation expression. Code must be plain JavaScript written as a program body.\n    at <program>:1:9\n\n> 1 | let a = -2 ** 2\n    |         ^

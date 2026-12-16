@@ -1,0 +1,1 @@
+!! syntax 1:10 SyntaxError: Invalid regular expression: /\u{110000}/: invalid Unicode code point \u{} escape. Code must be plain JavaScript written as a program body.\n    at <program>:1:10\n\n> 1 | let r = /\u{110000}/u\n    |          ^

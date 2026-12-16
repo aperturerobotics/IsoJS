@@ -1,0 +1,1 @@
+!! syntax 2:1 SyntaxError: Unexpected end of input. Code must be plain JavaScript written as a program body.\n    at <program>:2:1\n\n  1 | let a = b.\n> 2 | \n    | ^

@@ -1,7 +1,6 @@
 package compiler
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 
@@ -34,7 +33,9 @@ type parser struct {
 	privates    []privateScope
 	inAmbient   int
 	depth       uint32
-	err         *CompileError
+	// prevEnd is the end of the last token consumed.
+	prevEnd uint32
+	err     *CompileError
 	// strict reports that the code being read is strict mode code.
 	strict bool
 	// legacySeen records that a legacy octal literal was read since the
@@ -82,6 +83,7 @@ func (p *parser) restore(st parserState) {
 func (p *parser) next() token {
 	// Advance to the next token and propagate any lexer error.
 	prev := p.cur
+	p.prevEnd = prev.end
 	p.cur = p.lex.nextToken()
 	if p.lex.err != nil && p.err == nil {
 		p.err = p.lex.err
@@ -1020,16 +1022,13 @@ func (p *parser) parseVarDecl(inForHead bool) *VarDecl {
 				return nil
 			}
 		} else if using && !inForHead {
-			p.fail("Missing initializer in using declaration", nextTokenStart(p.lex.src, pat.Span().End))
+			p.fail("Missing initializer in using declaration", p.prevEnd)
 			return nil
-		} else if _, plain := pat.(*IdentPattern); !plain && !inForHead && p.inAmbient == 0 {
-			p.fail("Complex binding patterns require an initialization value", nextTokenStart(p.lex.src, pat.Span().End))
-			return nil
-		} else if kind == VarKindConst && !inForHead && p.inAmbient == 0 {
-			// acorn reads a const without = as wanting one next.
-			at := nextTokenStart(p.lex.src, pat.Span().End)
-			p.fail(unexpectedToken(p.lex.src, at), at)
-			return nil
+		} else if !inForHead && p.inAmbient == 0 {
+			// psychoscript places a missing initializer at the declarator's end.
+			if p.missingInit(kind, pat, p.prevEnd) {
+				return nil
+			}
 		}
 		end := pat.Span().End
 		if init != nil {
@@ -1567,6 +1566,21 @@ func (p *parser) parseDoWhile() *DoWhileStmt {
 	return &DoWhileStmt{Sp: Span{Start: start, End: closeTok.end}, Body: body, Test: test}
 }
 
+// missingInit refuses a declarator without an initializer that needs one:
+// a destructuring pattern, or a const binding, which acorn reads as wanting
+// one at the declarator's end. It reports whether it failed.
+func (p *parser) missingInit(kind VarKind, pat Pattern, end uint32) bool {
+	if _, plain := pat.(*IdentPattern); !plain {
+		p.fail("Complex binding patterns require an initialization value", end)
+		return true
+	}
+	if kind == VarKindConst {
+		p.fail(unexpectedToken(p.lex.src, end), end)
+		return true
+	}
+	return false
+}
+
 func (p *parser) parseFor() Stmt {
 	// Parse for [await] (init; test; update) or for [await] (left in/of right).
 	start := p.cur.start
@@ -1632,6 +1646,15 @@ func (p *parser) parseFor() Stmt {
 				LeftExpr: initExpr,
 				Right:    right,
 				Body:     body,
+			}
+		}
+	}
+
+	// A declaration heading a plain for loop needs its initializers too.
+	if initDecl != nil && !initDecl.Using {
+		for _, d := range initDecl.Decls {
+			if d.Init == nil && p.missingInit(initDecl.Kind, d.ID, d.Sp.End) {
+				return nil
 			}
 		}
 	}
@@ -2567,7 +2590,7 @@ func (p *parser) parseLeftHandSideExpr() Expr {
 				Object: expr, Property: &IdentExpr{Sp: Span{Start: prop.start, End: prop.end}, Name: prop.text}}
 		case tokOptChain:
 			hasOpt = true
-			p.next()
+			opt := p.next()
 			if p.cur.kind == tokLBracket {
 				p.next()
 				idx := p.parseExpr(true)
@@ -2580,6 +2603,10 @@ func (p *parser) parseLeftHandSideExpr() Expr {
 				expr = p.privateMember(expr, true)
 			} else if p.cur.kind == tokNoSubTemplate || p.cur.kind == tokTemplateHead {
 				p.fail("Optional chaining cannot appear in the tag of tagged template expressions", p.cur.start)
+				return nil
+			} else if p.cur.kind != tokIdent && p.cur.kind < tokBreak {
+				// oxc reads nothing it can use after `?.` and names the `?.`.
+				p.fail("Identifier expected after '?.'", opt.start)
 				return nil
 			} else {
 				prop := p.expectPropName()
@@ -2636,7 +2663,11 @@ func (p *parser) parseNewExpr() Expr {
 	tok := p.expect(tokNew)
 	if p.cur.kind == tokDot {
 		p.next()
-		prop := p.expectIdentName()
+		if p.cur.kind != tokIdent && p.cur.kind < tokBreak {
+			p.fail("The only valid meta property for new is 'new.target'", p.cur.start)
+			return nil
+		}
+		prop := p.expectPropName()
 		if prop.text != "target" {
 			p.fail("The only valid meta property for new is 'new.target'", prop.start)
 		}
@@ -3253,7 +3284,7 @@ func (p *parser) expectPropName() token {
 		}
 		return tok
 	}
-	p.fail(fmt.Sprintf("Expected property name at %d", p.cur.start), p.cur.start)
+	p.fail(unexpectedToken(p.lex.src, p.cur.start), p.cur.start)
 	return p.cur
 }
 

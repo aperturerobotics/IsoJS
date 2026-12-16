@@ -1,0 +1,1 @@
+!! syntax 1:6 SyntaxError: for-of loop variable declaration may not have an initializer. Code must be plain JavaScript written as a program body.\n    at <program>:1:6\n\n> 1 | for (let a = 1 of []) {}\n    |      ^

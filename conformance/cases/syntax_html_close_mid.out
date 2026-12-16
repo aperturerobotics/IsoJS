@@ -1,0 +1,1 @@
+!! syntax 3:3 SyntaxError: Unexpected token '>'. Code must be plain JavaScript written as a program body.\n    at <program>:3:3\n\n  2 | let b = a\n> 3 | --> c\n    |   ^

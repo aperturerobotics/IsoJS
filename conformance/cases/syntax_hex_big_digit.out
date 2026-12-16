@@ -1,0 +1,1 @@
+!! syntax 1:13 SyntaxError: Identifier directly after number. Code must be plain JavaScript written as a program body.\n    at <program>:1:13\n\n> 1 | let a = 0x1n2\n    |             ^

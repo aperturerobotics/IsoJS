@@ -1,0 +1,1 @@
+!! syntax 2:2 SyntaxError: Unexpected character '!'. Code must be plain JavaScript written as a program body.\n    at <program>:2:2\n\n  1 | let a = 1\n> 2 | #!/x\n    |  ^

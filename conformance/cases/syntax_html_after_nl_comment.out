@@ -1,0 +1,1 @@
+!! syntax 2:11 SyntaxError: HTML comments are not allowed in modules. Code must be plain JavaScript written as a program body.\n    at <program>:2:11\n\n  1 | \n> 2 |   /* x */ <!-- c\n    |           ^

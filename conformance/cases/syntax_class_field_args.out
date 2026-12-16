@@ -1,0 +1,1 @@
+!! syntax 1:15 SyntaxError: 'arguments' is not allowed in class field initializer. Code must be plain JavaScript written as a program body.\n    at <program>:1:15\n\n> 1 | class A { x = arguments }\n    |               ^
