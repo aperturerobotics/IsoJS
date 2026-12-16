@@ -2,6 +2,7 @@ package strbuiltin
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/aperturerobotics/isojs/regex"
 	jsvm "github.com/aperturerobotics/isojs/vm"
@@ -97,6 +98,45 @@ func (s *subject) inputVal(v *jsvm.Vm) jsvm.Value {
 		s.input, s.hasInput = lstr(v, s.text), true
 	}
 	return s.input
+}
+
+// textVal returns the subject's text in code units [a, b) as a string
+// value. A slice of ASCII text is ASCII, so it needs no WTF-8 or mark scan.
+func (s *subject) textVal(v *jsvm.Vm, a, b int) jsvm.Value {
+	t := s.slice(a, b)
+	if s.ascii {
+		return v.ASCIIStringVal(t)
+	}
+	return lstr(v, t)
+}
+
+// valueLists holds the growing lists match and matchAll collect results in,
+// so a scan of many matches allocates its array once at the final length
+// instead of at each growth step of an append. A Value holds no Go pointer,
+// so a pooled list pins nothing; one grown past valueListMax is dropped.
+var valueLists = sync.Pool{New: func() any { return new([]jsvm.Value) }}
+
+const valueListMax = 1 << 14
+
+// takeValueList returns an empty pooled list.
+func takeValueList() *[]jsvm.Value {
+	l := valueLists.Get().(*[]jsvm.Value)
+	*l = (*l)[:0]
+	return l
+}
+
+// putValueList returns l to the pool unless it grew too large.
+func putValueList(l *[]jsvm.Value) {
+	if cap(*l) <= valueListMax {
+		valueLists.Put(l)
+	}
+}
+
+// arrayOfValueList copies l into a new array and returns l to the pool.
+func arrayOfValueList(v *jsvm.Vm, l *[]jsvm.Value) jsvm.Value {
+	arr := v.NewArrayCopy(*l)
+	putValueList(l)
+	return arr
 }
 
 func newSubject(s string) *subject {

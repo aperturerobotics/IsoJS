@@ -383,15 +383,10 @@ func (r reRef) exec(sub *subject) *Match {
 
 // liveGroup returns the text of a capture group, or undefined when it did not participate.
 func liveGroup(v *jsvm.Vm, sub *subject, g Range) jsvm.Value {
-	// A slice of ASCII text is ASCII, so it needs no WTF-8 or mark scan.
 	if !g.Valid {
 		return jsvm.UndefVal()
 	}
-	s := sub.slice(g.Start, g.End)
-	if sub.ascii {
-		return v.ASCIIStringVal(s)
-	}
-	return lstr(v, s)
+	return sub.textVal(v, g.Start, g.End)
 }
 
 // liveNamedGroups returns the groups object of a match, or undefined when the
@@ -505,24 +500,25 @@ func lMatch(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.
 	// With the g flag, reset lastIndex and collect the text of every match,
 	// stepping past empty matches.
 	r.setLastIndex(0)
-	var out []jsvm.Value
+	out := takeValueList()
 	for {
 		m := r.exec(sub)
 		if m == nil {
 			break
 		}
-		if len(out) >= jsvm.MaxArrayItems {
+		if len(*out) >= jsvm.MaxArrayItems {
 			return jsvm.UndefVal(), v.ThrowRangeError("Invalid array length")
 		}
-		out = append(out, lstr(v, sub.slice(m.Start(), m.End())))
+		*out = append(*out, sub.textVal(v, m.Start(), m.End()))
 		if m.Start() == m.End() {
 			r.setLastIndex(sub.advance(m.End(), r.d.fullUnicode()))
 		}
 	}
-	if len(out) == 0 {
+	if len(*out) == 0 {
+		putValueList(out)
 		return jsvm.NullVal(), nil
 	}
-	return v.NewArray(out), nil
+	return arrayOfValueList(v, out), nil
 }
 
 // lMatchAll implements String.prototype.matchAll: an iterator over every
@@ -546,22 +542,22 @@ func lMatchAll(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (js
 	sub := newSubject(s)
 	sc := r.d.re.Scan(sub.units)
 	defer sc.Close()
-	var out []jsvm.Value
+	out := takeValueList()
 	for pos := int(max(start, 0)); pos <= sub.len(); {
 		m := sc.Find(pos)
 		if m == nil || (r.d.sticky() && m.Start() != pos) {
 			break
 		}
-		if len(out) >= jsvm.MaxArrayItems {
+		if len(*out) >= jsvm.MaxArrayItems {
 			return jsvm.UndefVal(), v.ThrowRangeError("Invalid array length")
 		}
-		out = append(out, liveMatchArray(v, sub, m, r.d.has('d')))
+		*out = append(*out, liveMatchArray(v, sub, m, r.d.has('d')))
 		pos = m.End()
 		if m.Start() == m.End() {
 			pos = sub.advance(pos, r.d.fullUnicode())
 		}
 	}
-	return v.CallMethod(v.NewArray(out), "values")
+	return v.CallMethod(arrayOfValueList(v, out), "values")
 }
 
 // lSearch implements String.prototype.search: the index of the first match,
