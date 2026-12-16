@@ -360,7 +360,16 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 	case OpThrowConst:
 		return v.throwOp(v.TypeError("Cannot assign to constant '" + v.Atoms.Text(Atom(op.A)) + "'."))
 	case OpToKey:
+		// An object converts with the string hint first, and a symbol it
+		// gives stays the key (ToPropertyKey); any other value keys by text.
 		val := v.pop()
+		if val.Kind == KindObj && !v.OpaqueOperand(val) {
+			prim, thrown := v.primitiveOf(val, HintString)
+			if thrown != nil {
+				return v.throwOp(*thrown)
+			}
+			val = prim
+		}
 		if val.Kind != KindSym {
 			s, errVal := v.toStringText(val)
 			if errVal != nil {

@@ -87,3 +87,20 @@ streaming.rs 705 host-reuse a host handing over a response whose body already en
 # (vm.rs 2483-2486). call_slow returns on a spent stack (2516-2517) and on
 # that depth (2525-2526) before the rest of its closure arm.
 vm.rs 2528-2539 invariant call_slow's closure call, call_packed already ran every closure that passes these checks
+# Compiler.internal is set only from compile_as's internal argument
+# (compiler.rs 293), which is true only through compile_internal, a
+# #[cfg(test)] function (compiler.rs 47-50). A built crate never compiles
+# with it, so the prelude helpers $Call and $ArraySet never lower.
+compiler.rs 5294-5321 test-only call's internal $Call and $ArraySet lowering, internal is false outside tests
+# call's closing braces: the super arm is taken only when super_member found
+# a member expression (compiler.rs 5330, 6399), so as_member_expression is
+# Some; an optional call sits inside a ChainExpression, whose compile pushes
+# a chain before it (compiler.rs 4889-4890, 5237-5254).
+compiler.rs 5333,5362 invariant call's fall-through when the callee is no member or no chain is open
+# copy_props never sees a source with ACCESSORS: spread_props and rest_props
+# hand such a source to copy_by_frame first (ops.rs 2071, 2106, through
+# copies_by_frame 2096), and its other callers pass only non-object sources
+# (builtins/object.rs 364, accessors.rs 529). copy_props is the only caller
+# of copy_data_calling (ops.rs 2270).
+ops.rs 2270-2271 invariant copy_props's accessor source arm, callers send those sources to copy_by_frame
+ops.rs fn:copy_data_calling invariant called only from that arm, ops.rs 2270
