@@ -1,6 +1,10 @@
 package cldr
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/aperturerobotics/isojs/internal/table"
+)
 
 // Fallback calls yield with each locale ICU4X's language-priority
 // LocaleFallbacker steps through from l, ending with "und", until yield
@@ -96,7 +100,7 @@ func (f *fallbacker) stepScript(l *Locale) {
 	case l.Language != undLanguage:
 		// Drop a script the language implies and bring the region back, or
 		// else move to "und" in the locale's script.
-		if l.Script != "" && likelyScript[l.Language] == l.Script {
+		if l.Script != "" && table.Get(likelyScript, l.Language) == l.Script {
 			l.Script = ""
 			if f.backupRegion != "" {
 				l.Region, f.backupRegion = f.backupRegion, ""
@@ -117,7 +121,7 @@ func (f *fallbacker) stepScript(l *Locale) {
 // explicitParent moves l to its listed parent locale, restoring the variant,
 // and reports whether it had one.
 func (f *fallbacker) explicitParent(l *Locale) bool {
-	p, ok := parents[l.String()]
+	p, ok := table.Find(parents, l.String())
 	if ok {
 		l.Language, l.Script, l.Region = p.Language, p.Script, p.Region
 		l.Variant, f.backupVariant = f.backupVariant, ""
@@ -129,7 +133,7 @@ func (f *fallbacker) explicitParent(l *Locale) bool {
 // language alone implies another, and restores the variant.
 func (f *fallbacker) dropRegion(l *Locale) {
 	l.Script = ""
-	if likelyScript[l.Language] != f.maxScript {
+	if table.Get(likelyScript, l.Language) != f.maxScript {
 		l.Script = f.maxScript
 	}
 	l.Region = ""
@@ -141,9 +145,9 @@ func (f *fallbacker) dropRegion(l *Locale) {
 // likely subtags.
 func impliedScript(language, region string) string {
 	if region != "" {
-		if s, ok := likelyRegionScript[language+"-"+region]; ok {
+		if s, ok := table.Find(likelyRegionScript, language+"-"+region); ok {
 			return s
 		}
 	}
-	return likelyScript[language]
+	return table.Get(likelyScript, language)
 }

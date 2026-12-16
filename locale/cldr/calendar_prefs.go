@@ -1,6 +1,10 @@
 package cldr
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/aperturerobotics/isojs/internal/table"
+)
 
 // CalendarPrefs are the parts of a language tag that select its calendar:
 // the requested algorithm and the region whose preference applies.
@@ -25,10 +29,10 @@ func ParseCalendarPrefs(tag string) CalendarPrefs {
 		p.Region = rg
 	}
 	if p.Region == "" {
-		if r, ok := likelyCalendarRegions[l.Language+"-"+l.Script]; ok && l.Script != "" {
+		if r, ok := table.Find(likelyCalendarRegions, l.Language+"-"+l.Script); ok && l.Script != "" {
 			p.Region = r
 		} else {
-			p.Region = likelyCalendarRegions[l.Language]
+			p.Region = table.Get(likelyCalendarRegions, l.Language)
 		}
 	}
 	return p
@@ -41,7 +45,7 @@ func ParseCalendarPrefs(tag string) CalendarPrefs {
 func (p CalendarPrefs) Resolve() Calendar {
 	// The region's preference, else the root's.
 	pref := [2]string{rootCalendar, rootHijriCalendar}
-	if r, ok := regionCalendars[p.Region]; ok {
+	if r, ok := table.Find(regionCalendars, p.Region); ok {
 		pref = r
 	}
 	byName := func(name string) Calendar {

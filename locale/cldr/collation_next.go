@@ -1,6 +1,10 @@
 package cldr
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/aperturerobotics/isojs/internal/table"
+)
 
 // next returns the next collation element, noCE at the end. It ports
 // CollationElements::next: fast paths for characters whose CE needs no
@@ -501,7 +505,7 @@ func (e *elements) pushNumeric(digits []uint8) {
 func (e *elements) collectCombining(combining []charClass) []charClass {
 	for !e.nextStartsWithStarter() {
 		ch, _ := e.nextInternal()
-		if d, ok := specialNonStarters[ch.c]; ok {
+		if d, ok := table.Find(specialNonStarters, ch.c); ok {
 			combining = append(combining, d...)
 		} else {
 			combining = append(combining, ch.charClass)

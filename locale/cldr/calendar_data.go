@@ -2,6 +2,8 @@
 
 package cldr
 
+import "github.com/aperturerobotics/isojs/internal/table"
+
 // chinaYears are the Chinese calendar's years from 1900 to 2102.
 var chinaYears = [...]lunarYear{
 	{693626, 0x16d2, 9},
@@ -733,23 +735,23 @@ const (
 )
 
 // regionCalendars maps a region to its preferred calendar and Hijri calendar.
-var regionCalendars = map[string][2]string{
-	"AE": {"gregory", "islamic-umalqura"},
-	"AF": {"persian", "islamic-civil"},
-	"BH": {"gregory", "islamic-umalqura"},
-	"IR": {"persian", "islamic-civil"},
-	"KW": {"gregory", "islamic-umalqura"},
-	"QA": {"gregory", "islamic-umalqura"},
-	"SA": {"gregory", "islamic-umalqura"},
-	"TH": {"buddhist", "islamic-civil"},
+var regionCalendars = []table.Entry[string, [2]string]{
+	{"AE", [2]string{"gregory", "islamic-umalqura"}},
+	{"AF", [2]string{"persian", "islamic-civil"}},
+	{"BH", [2]string{"gregory", "islamic-umalqura"}},
+	{"IR", [2]string{"persian", "islamic-civil"}},
+	{"KW", [2]string{"gregory", "islamic-umalqura"}},
+	{"QA", [2]string{"gregory", "islamic-umalqura"}},
+	{"SA", [2]string{"gregory", "islamic-umalqura"}},
+	{"TH", [2]string{"buddhist", "islamic-civil"}},
 }
 
 // likelyCalendarRegions maps a language, or a language and script joined by a hyphen, to its likely region,
 // where either has a calendar preference; the language and script entry wins.
-var likelyCalendarRegions = map[string]string{
-	"az-Arab": "IR",
-	"fa":      "IR",
-	"ps":      "AF",
-	"th":      "TH",
-	"uz-Arab": "AF",
+var likelyCalendarRegions = []table.Entry[string, string]{
+	{"az-Arab", "IR"},
+	{"fa", "IR"},
+	{"ps", "AF"},
+	{"th", "TH"},
+	{"uz-Arab", "AF"},
 }

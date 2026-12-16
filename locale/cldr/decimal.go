@@ -1,5 +1,7 @@
 package cldr
 
+import "github.com/aperturerobotics/isojs/internal/table"
+
 // DecimalSymbols are a locale's decimal formatting symbols in one numbering
 // system, ICU4X's DecimalSymbols: the strings around a signed number, the
 // separators, the numbering system the entry is for, and the grouping sizes.
@@ -46,9 +48,9 @@ func Decimal(l Locale, nu string) (DecimalSymbols, [10]rune) {
 	sym := decimalSymbols[idx]
 
 	// Take nu's digits when it has them, else the symbols' system's.
-	digits, ok := decimalDigits[nu]
+	digits, ok := table.Find(decimalDigits, nu)
 	if !ok {
-		digits = decimalDigits[sym.System]
+		digits = table.Get(decimalDigits, sym.System)
 	}
 	return sym, digits
 }
@@ -59,7 +61,7 @@ func Decimal(l Locale, nu string) (DecimalSymbols, [10]rune) {
 func decimalLookup(l Locale, attr string) (uint8, bool) {
 	idx, found := uint8(0), false
 	Fallback(l, func(c Locale) bool {
-		idx, found = decimalSymbolsIndex[attr+"/"+c.String()]
+		idx, found = table.Find(decimalSymbolsIndex, attr+"/"+c.String())
 		return !found
 	})
 	return idx, found

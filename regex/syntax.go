@@ -908,11 +908,16 @@ func (p *synParser) groupName() (string, bool) {
 	return "", false
 }
 
-// stringProperties lists the properties of strings that v mode allows.
-var synStringProperties = map[string]bool{
-	"Basic_Emoji": true, "Emoji_Keycap_Sequence": true, "RGI_Emoji_Modifier_Sequence": true,
-	"RGI_Emoji_Flag_Sequence": true, "RGI_Emoji_Tag_Sequence": true, "RGI_Emoji_ZWJ_Sequence": true,
-	"RGI_Emoji": true,
+// isStringProperty reports whether name is a property of strings, which v
+// mode allows.
+func isStringProperty(name string) bool {
+	switch name {
+	case "Basic_Emoji", "Emoji_Keycap_Sequence", "RGI_Emoji_Modifier_Sequence",
+		"RGI_Emoji_Flag_Sequence", "RGI_Emoji_Tag_Sequence", "RGI_Emoji_ZWJ_Sequence",
+		"RGI_Emoji":
+		return true
+	}
+	return false
 }
 
 // lookupSynProperty resolves expression as psychoscript does, by compiling
@@ -925,7 +930,7 @@ func lookupSynProperty(expression string, mode syntaxMode) propertyResult {
 	if _, err := parsePattern(cps, parseFlags{unicode: mode == modeUnicode, unicodeSets: mode == modeUnicodeSets}); err != nil {
 		return propertyResult{}
 	}
-	return propertyResult{known: true, strings: mode == modeUnicodeSets && synStringProperties[expression]}
+	return propertyResult{known: true, strings: mode == modeUnicodeSets && isStringProperty(expression)}
 }
 
 // propertyExpression reads a property expression after "{", reporting

@@ -118,9 +118,9 @@ func (c *collatorCache) get(k collatorKey, build func() *cldr.Collator) *cldr.Co
 
 // namedCollations are the collation option values that select a
 // collation type; "standard" and "search" come only from usage.
-var namedCollations = map[string]bool{
-	"compat": true, "dict": true, "emoji": true, "eor": true, "phonebk": true, "phonetic": true, "pinyin": true,
-	"searchjl": true, "stroke": true, "trad": true, "unihan": true, "zhuyin": true,
+var namedCollations = []string{
+	"compat", "dict", "emoji", "eor", "phonebk", "phonetic", "pinyin", "searchjl", "stroke", "trad", "unihan",
+	"zhuyin",
 }
 
 // newCollator builds the collator psychoscript's collate makes for tag and
@@ -139,7 +139,7 @@ func newCollator(tag string, o CollatorOptions) *cldr.Collator {
 			CaseFirstUpper: cldr.CaseFirstUpper, CaseFirstLower: cldr.CaseFirstLower, CaseFirstFalse: cldr.CaseFirstFalse,
 		}[*o.CaseFirst]
 	}
-	if o.Collation != nil && namedCollations[*o.Collation] {
+	if o.Collation != nil && slices.Contains(namedCollations, *o.Collation) {
 		p.Collation = *o.Collation
 	}
 	if o.Usage == UsageSearch {

@@ -3,6 +3,8 @@ package cldr
 import (
 	"errors"
 	"slices"
+
+	"github.com/aperturerobotics/isojs/internal/table"
 )
 
 // Collator compares strings as ICU4X 2.4's Collator does with the
@@ -795,7 +797,7 @@ func (c *Collator) nfd(s []uint16) []int32 {
 				emit(rune(hangulTBase + tt))
 			}
 		case nfdSpecialNonStarter(v):
-			run = append(run, specialNonStarters[ch]...)
+			run = append(run, table.Get(specialNonStarters, ch)...)
 		case v&^(backwardCombiningMarker|nonRoundTripMarker) == 0 || nfdHasCCC(v):
 			emit(ch)
 		case v&highZerosMask != 0 && v&lowZerosMask != 0:

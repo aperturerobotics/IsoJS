@@ -69,14 +69,14 @@ func TestStdPropsAcceptOnlyRegressNames(t *testing.T) {
 	for name := range unicode.Scripts {
 		sc = append(sc, name)
 	}
-	for name := range scriptAliases {
-		sc = append(sc, name)
+	for _, e := range scriptAliases {
+		sc = append(sc, e.Key)
 	}
 	for name := range unicode.Properties {
 		bin = append(bin, name)
 	}
-	for name := range binaryAliases {
-		bin = append(bin, name)
+	for _, e := range binaryAliases {
+		bin = append(bin, e.Key)
 	}
 	check("gc", gc, stdCategory)
 	check("sc", append(sc, "Unknown"), stdScript)

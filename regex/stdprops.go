@@ -1,6 +1,10 @@
 package regex
 
-import "unicode"
+import (
+	"unicode"
+
+	"github.com/aperturerobotics/isojs/internal/table"
+)
 
 // stdprops.go answers the property escapes the Go unicode package covers:
 // every General_Category value, every Script value, and the binary properties
@@ -58,7 +62,7 @@ func stdCategory(name string) (cpSet, bool) {
 // every code point no script claims.
 func stdScript(name string) (cpSet, bool) {
 	// Resolve the alias, then Unknown, then the named script.
-	if long, ok := scriptAliases[name]; ok {
+	if long, ok := table.Find(scriptAliases, name); ok {
 		name = long
 	}
 	if name == "Unknown" {
@@ -75,44 +79,45 @@ func stdScript(name string) (cpSet, bool) {
 	return setOf(t), true
 }
 
-// binaryAliases maps a binary property's short alias to its long name.
-var binaryAliases = map[string]string{
-	"AHex":    "ASCII_Hex_Digit",
-	"Alpha":   "Alphabetic",
-	"Bidi_C":  "Bidi_Control",
-	"DI":      "Default_Ignorable_Code_Point",
-	"Dep":     "Deprecated",
-	"Dia":     "Diacritic",
-	"Ext":     "Extender",
-	"Gr_Base": "Grapheme_Base",
-	"Gr_Ext":  "Grapheme_Extend",
-	"Hex":     "Hex_Digit",
-	"IDC":     "ID_Continue",
-	"IDS":     "ID_Start",
-	"IDSB":    "IDS_Binary_Operator",
-	"IDST":    "IDS_Trinary_Operator",
-	"Ideo":    "Ideographic",
-	"Join_C":  "Join_Control",
-	"LOE":     "Logical_Order_Exception",
-	"Lower":   "Lowercase",
-	"NChar":   "Noncharacter_Code_Point",
-	"Pat_Syn": "Pattern_Syntax",
-	"Pat_WS":  "Pattern_White_Space",
-	"QMark":   "Quotation_Mark",
-	"RI":      "Regional_Indicator",
-	"SD":      "Soft_Dotted",
-	"Term":    "Terminal_Punctuation",
-	"UIdeo":   "Unified_Ideograph",
-	"Upper":   "Uppercase",
-	"VS":      "Variation_Selector",
-	"space":   "White_Space",
+// binaryAliases maps a binary property's short alias to its long name,
+// sorted by alias.
+var binaryAliases = []table.Entry[string, string]{
+	{"AHex", "ASCII_Hex_Digit"},
+	{"Alpha", "Alphabetic"},
+	{"Bidi_C", "Bidi_Control"},
+	{"DI", "Default_Ignorable_Code_Point"},
+	{"Dep", "Deprecated"},
+	{"Dia", "Diacritic"},
+	{"Ext", "Extender"},
+	{"Gr_Base", "Grapheme_Base"},
+	{"Gr_Ext", "Grapheme_Extend"},
+	{"Hex", "Hex_Digit"},
+	{"IDC", "ID_Continue"},
+	{"IDS", "ID_Start"},
+	{"IDSB", "IDS_Binary_Operator"},
+	{"IDST", "IDS_Trinary_Operator"},
+	{"Ideo", "Ideographic"},
+	{"Join_C", "Join_Control"},
+	{"LOE", "Logical_Order_Exception"},
+	{"Lower", "Lowercase"},
+	{"NChar", "Noncharacter_Code_Point"},
+	{"Pat_Syn", "Pattern_Syntax"},
+	{"Pat_WS", "Pattern_White_Space"},
+	{"QMark", "Quotation_Mark"},
+	{"RI", "Regional_Indicator"},
+	{"SD", "Soft_Dotted"},
+	{"Term", "Terminal_Punctuation"},
+	{"UIdeo", "Unified_Ideograph"},
+	{"Upper", "Uppercase"},
+	{"VS", "Variation_Selector"},
+	{"space", "White_Space"},
 }
 
 // stdBinary resolves a binary property or alias that the unicode package
 // lists or that UCD derives from properties it lists.
 func stdBinary(name string) (cpSet, bool) {
 	// Resolve the alias, then a derived property, then a PropList one.
-	if long, ok := binaryAliases[name]; ok {
+	if long, ok := table.Find(binaryAliases, name); ok {
 		name = long
 	}
 	p := unicode.Properties

@@ -3,6 +3,8 @@ package cldr
 import (
 	"slices"
 	"unicode/utf16"
+
+	"github.com/aperturerobotics/isojs/internal/table"
 )
 
 // Collation element constants, from ICU4X 2.4's icu_collator elements.rs.
@@ -283,15 +285,16 @@ func trieInfo(c rune, tv uint32) charInfo {
 }
 
 // specialNonStarters are the decompositions of the non-starters the NFD
-// trie marks special: each maps to one or two non-starters.
-var specialNonStarters = map[rune][]charClass{
-	0x0340: {{0x0300, 230}},
-	0x0341: {{0x0301, 230}},
-	0x0343: {{0x0313, 230}},
-	0x0344: {{0x0308, 230}, {0x0301, 230}},
-	0x0F73: {{0x0F71, 129}, {0x0F72, 130}},
-	0x0F75: {{0x0F71, 129}, {0x0F74, 132}},
-	0x0F81: {{0x0F71, 129}, {0x0F80, 130}},
+// trie marks special: each maps to one or two non-starters. Sorted by code
+// point.
+var specialNonStarters = []table.Entry[rune, []charClass]{
+	{0x0340, []charClass{{0x0300, 230}}},
+	{0x0341, []charClass{{0x0301, 230}}},
+	{0x0343, []charClass{{0x0313, 230}}},
+	{0x0344, []charClass{{0x0308, 230}, {0x0301, 230}}},
+	{0x0F73, []charClass{{0x0F71, 129}, {0x0F72, 130}}},
+	{0x0F75, []charClass{{0x0F71, 129}, {0x0F74, 132}}},
+	{0x0F81, []charClass{{0x0F71, 129}, {0x0F80, 130}}},
 }
 
 // sortByCCC stably sorts characters by canonical combining class.
@@ -490,7 +493,7 @@ func (e *elements) pushDecomposedCombining(c charInfo) {
 		e.upcoming = append(e.upcoming, c)
 		return
 	}
-	for _, d := range specialNonStarters[c.c] {
+	for _, d := range table.Get(specialNonStarters, c.c) {
 		e.upcoming = append(e.upcoming, nonZeroCCCInfo(d.c, d.ccc))
 	}
 }

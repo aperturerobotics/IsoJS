@@ -1,6 +1,11 @@
 package cldr
 
-import "strings"
+import (
+	"slices"
+	"strings"
+
+	"github.com/aperturerobotics/isojs/internal/table"
+)
 
 // CollatorPrefs are ICU4X's CollatorPreferences: the data locale and the
 // collation keywords of a language tag.
@@ -16,17 +21,19 @@ type CollatorPrefs struct {
 	Numeric Numeric
 }
 
-// collationTypes are the values CollationType parses.
-var collationTypes = map[string]bool{
-	"compat": true, "dict": true, "ducet": true, "emoji": true, "eor": true, "phonebk": true, "phonetic": true,
-	"pinyin": true, "search": true, "searchjl": true, "standard": true, "stroke": true, "trad": true,
-	"unihan": true, "zhuyin": true,
+// collationTypes are the values CollationType parses, sorted.
+var collationTypes = []string{
+	"compat", "dict", "ducet", "emoji", "eor", "phonebk", "phonetic", "pinyin", "search", "searchjl",
+	"standard", "stroke", "trad", "unihan", "zhuyin",
 }
 
-// caseFirstValues and numericValues are the values "kf" and "kn" parse.
+// caseFirstValues and numericValues are the values "kf" and "kn" parse,
+// sorted by key.
 var (
-	caseFirstValues = map[string]CaseFirst{"upper": CaseFirstUpper, "lower": CaseFirstLower, "false": CaseFirstFalse}
-	numericValues   = map[string]Numeric{"true": NumericTrue, "false": NumericFalse}
+	caseFirstValues = []table.Entry[string, CaseFirst]{
+		{"false", CaseFirstFalse}, {"lower", CaseFirstLower}, {"upper", CaseFirstUpper},
+	}
+	numericValues = []table.Entry[string, Numeric]{{"false", NumericFalse}, {"true", NumericTrue}}
 )
 
 // ParseCollatorPrefs reads the collator preferences of a well-formed BCP 47
@@ -39,13 +46,13 @@ func ParseCollatorPrefs(tag string) CollatorPrefs {
 	for key, value := range unicodeKeywords(tag) {
 		switch key {
 		case "co":
-			if collationTypes[value] {
+			if _, ok := slices.BinarySearch(collationTypes, value); ok {
 				p.Collation = value
 			}
 		case "kf":
-			p.CaseFirst = caseFirstValues[value]
+			p.CaseFirst = table.Get(caseFirstValues, value)
 		case "kn":
-			p.Numeric = numericValues[value]
+			p.Numeric = table.Get(numericValues, value)
 		}
 	}
 	return p

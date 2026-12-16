@@ -1,6 +1,10 @@
 package regex
 
-import "sort"
+import (
+	"sort"
+
+	"github.com/aperturerobotics/isojs/internal/table"
+)
 
 // unicode.go ports regress's case folding (unicode.rs). Under the u flag a
 // pattern folds by simple case folding (folds); otherwise by simple
@@ -186,7 +190,7 @@ func lookupProperty(value, name string, hasName, unicodeSets bool) (propertyEsca
 		case "Script", "sc":
 			return found(stdScript(value))
 		case "Script_Extensions", "scx":
-			if t, ok := scriptExtensions[value]; ok {
+			if t, ok := table.Find(scriptExtensions, value); ok {
 				return found(cpSetFromPairs(t), true)
 			}
 			return found(stdScript(value))
@@ -196,11 +200,11 @@ func lookupProperty(value, name string, hasName, unicodeSets bool) (propertyEsca
 	if s, ok := stdBinary(value); ok {
 		return found(s, true)
 	}
-	if t, ok := binaryProperties[value]; ok {
+	if t, ok := table.Find(binaryProperties, value); ok {
 		return found(cpSetFromPairs(t), true)
 	}
 	if unicodeSets {
-		if strs, ok := stringProperties[value]; ok {
+		if strs, ok := table.Find(stringProperties, value); ok {
 			return propertyEscape{strings: strs, isSet: true}, true
 		}
 	}
