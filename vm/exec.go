@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unsafe"
 )
 
 // CallCounted is Call as bytecode makes it, as psychoscript's call_counted
@@ -250,7 +251,7 @@ func (r *CallbackRunner) Call(this Value) (Value, error) {
 	r.frame.Base = fpos
 	r.frame.HBase = uint32(len(v.handlers))
 	r.frame.Argc = uint32(r.argc)
-	v.Frames = append(v.Frames, &r.frame)
+	pushFrameSlot(&v.Frames, &r.frame)
 
 	// Run it under the native and run depth counters.
 	v.nativeDepth++
@@ -461,7 +462,7 @@ func (v *Vm) pushFrame(f *Frame) {
 		depth++
 	}
 	f.Depth = depth
-	v.Frames = append(v.Frames, f)
+	pushFrameSlot(&v.Frames, f)
 }
 
 // recycleFrame pops the top frame and keeps it in the spare pool for reuse.
@@ -481,6 +482,41 @@ func (v *Vm) allocFrame() *Frame {
 		return f
 	}
 	return &Frame{}
+}
+
+// takeFrame obtains a frame from the spare pool, or a new one, without
+// clearing it: the caller sets every field but Pinned, which is false on
+// every spare frame. It leaves a pointer field alone when it already holds
+// the value, so a frame reused for the same function writes no pointer.
+func (v *Vm) takeFrame() *Frame {
+	if n := len(v.spareFrames); n > 0 {
+		f := v.spareFrames[n-1]
+		v.spareFrames = v.spareFrames[:n-1]
+		return f
+	}
+	return &Frame{}
+}
+
+// pushFrameSlot appends f to the frame list *s. A pop only shortens the
+// list, and frames are reused last in first out, so the slot past the end
+// usually still holds f; extending the list over it then skips the pointer
+// store and the garbage collector's write barrier on it, which a call pays
+// on every push while a collection is marking.
+func pushFrameSlot(s *[]*Frame, f *Frame) {
+	n := len(*s)
+	if n < cap(*s) && (*s)[:n+1][n] == f {
+		*s = (*s)[:n+1]
+		return
+	}
+	*s = append(*s, f)
+}
+
+// setUpvals stores up in *dst unless *dst already names the same cells, so
+// a frame reused for the same closure writes no pointer.
+func setUpvals(dst *[]uint32, up []uint32) {
+	if unsafe.SliceData(*dst) != unsafe.SliceData(up) || len(*dst) != len(up) || cap(*dst) != cap(up) {
+		*dst = up
+	}
 }
 
 // pushClosureFrame prepares the stack slots and pushes a call frame for closure
@@ -1166,19 +1202,23 @@ func (v *Vm) runFrames(resumable bool) bool {
 					for len(v.Stack) < need {
 						v.Stack = append(v.Stack, Value{Kind: KindUndef})
 					}
-					nf := v.allocFrame()
-					nf.Func = proto
+					nf := v.takeFrame()
+					if nf.Func != proto {
+						nf.Func = proto
+					}
 					nf.PC = 0
 					nf.Base = fpos
-					nf.Upvals = cObj.Closure().Upvals
+					setUpvals(&nf.Upvals, cObj.Closure().Upvals)
 					nf.HBase = uint32(len(v.handlers))
-					nf.Extra = extra
+					if nf.Extra != nil || extra != nil {
+						nf.Extra = extra
+					}
 					nf.Argc = uint32(argc)
 					nf.Kind = FrameKind{Tag: FrameKindNormal}
 					nf.Depth = f.Depth + 1
 					nf.IsBase = false
 					nf.YieldPC = NoYield
-					v.Frames = append(v.Frames, nf)
+					pushFrameSlot(&v.Frames, nf)
 					f = nf
 					code = proto.Code
 					base = fpos + 2
@@ -1195,7 +1235,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 				v.Stack = v.Stack[:f.Base]
 				v.Frames = v.Frames[:len(v.Frames)-1]
 				if !f.Pinned {
-					v.spareFrames = append(v.spareFrames, f)
+					pushFrameSlot(&v.spareFrames, f)
 				}
 				if f.IsBase {
 					return v.exitRun(ExitReturn, ret)
@@ -3169,7 +3209,7 @@ func (v *Vm) finishFrame(val Value) (Exit, bool) {
 			v.settleCoroutine(f.Kind.Coroutine, Ok(val))
 		}
 		if !f.Pinned {
-			v.spareFrames = append(v.spareFrames, f)
+			pushFrameSlot(&v.spareFrames, f)
 		}
 		if f.IsBase {
 			return Exit{Kind: ExitReturn, Value: result}, true
@@ -3181,12 +3221,12 @@ func (v *Vm) finishFrame(val Value) (Exit, bool) {
 	// Normal frame completion: return to caller or exit Run if base frame.
 	if f.IsBase {
 		if !f.Pinned {
-			v.spareFrames = append(v.spareFrames, f)
+			pushFrameSlot(&v.spareFrames, f)
 		}
 		return Exit{Kind: ExitReturn, Value: val}, true
 	}
 	if !f.Pinned {
-		v.spareFrames = append(v.spareFrames, f)
+		pushFrameSlot(&v.spareFrames, f)
 	}
 	v.push(val)
 	return Exit{}, false
@@ -3235,7 +3275,7 @@ func (v *Vm) handleThrow(e Value) (bool, Exit, Value, bool) {
 			result := v.coroutineResult(f.Kind.Coroutine)
 			v.settleCoroutine(f.Kind.Coroutine, ErrRes(e))
 			if !f.Pinned {
-				v.spareFrames = append(v.spareFrames, f)
+				pushFrameSlot(&v.spareFrames, f)
 			}
 			if fatal {
 				if f.IsBase {
@@ -3251,7 +3291,7 @@ func (v *Vm) handleThrow(e Value) (bool, Exit, Value, bool) {
 		default:
 			isBase := f.IsBase
 			if !f.Pinned {
-				v.spareFrames = append(v.spareFrames, f)
+				pushFrameSlot(&v.spareFrames, f)
 			}
 			if isBase {
 				return false, Exit{}, e, true

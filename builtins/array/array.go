@@ -1466,7 +1466,15 @@ func aPush(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 		o := v.Obj(this.Obj)
 		if o != nil && o.Kind == vm.ObjArray && o.Flags&pushSlowFlags == 0 &&
 			len(o.Items)+len(args) <= vm.MaxArrayItems && allPrimitive(args) {
-			o.Items = vm.AppendItems(o.Items, args...)
+			// Extend the list in place when it has room: reslicing the
+			// field over itself stores no pointer, so it skips the
+			// garbage collector's write barrier a new slice header pays.
+			if n := len(o.Items); n+len(args) <= cap(o.Items) {
+				o.Items = o.Items[:n+len(args)]
+				copy(o.Items[n:], args)
+			} else {
+				o.Items = vm.AppendItems(o.Items, args...)
+			}
 			return vm.NumVal(float64(len(o.Items))), nil
 		}
 	}
