@@ -1083,6 +1083,14 @@ func (v *Vm) runFrames(resumable bool) bool {
 		case OpDefineField:
 			v.defineLiteralField(Atom(op.A))
 			continue
+		case OpCall:
+			// The hot switch ran closure calls inline; any other callee
+			// goes straight to the call instruction, not through execOp.
+			st = v.execCallInstruction(int(op.A))
+		case OpAddI, OpSubI, OpMulI, OpDivI, OpAddLocal, OpAddLocalI, OpSubLocalI,
+			OpIncLocal, OpDecLocal, OpArithI, OpArithLocalL, OpArithLocalR, OpArithLocals,
+			OpForLoopLt, OpForLoopLe:
+			st = v.execFusedOp(f, op, resumable)
 		case OpGetProp:
 			// An own inline cache hit replaces the receiver in place and skips
 			// execGetProp's large frame and the frame reload below.
