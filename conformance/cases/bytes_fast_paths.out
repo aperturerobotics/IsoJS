@@ -1,0 +1,21 @@
+[5,1,44,255,3] [1,2,3] [10,21] [7,0] TypeError: Uint8Array.from expects a function callback. [1,0,254] []
+[1,44] [255,3] [5,1,44,255,3] [] [0,7,7,0] [2,2,2] [0,0,1]
+[3,2,1] [2,3,10] [10,3,2] [1,2,3] [3,2,1] [1,9] [4,2] RangeError: Uint8Array.with index is out of range.
+[4,5,3,4,5] [1,2,1,2,3] [1,4,3,4,5] [1,2,1]
+1 3 -1 -1 -1 3 1 4 -1 true false false 4
+[0,1,2,3,4] [0:1,1:2,2:3,3:2,4:1] 1 1 3 -1 true false true false undefined
+9 20 12321 12321 TypeError: Uint8Array.reduce of an empty array with no initial value. z 1,2,3,2,1 12321 1|2|3|2|1
+[2,3,2] [100,200,44,200,100] 1 undefined [2,3] 1,2,3,2,1 1,2,3,2,1
+[4294967295,4294967295,5] [-2147483648,-1] [2,2,0,255,0] [-9223372036854775808,-1] [18446744073709551615,5] [1.100000023841858,Infinity]
+[1,65504,Infinity,0,5.960464477539063e-8,0,NaN,Infinity,0.333251953125,0.00006103515625,5.960464477539063e-8,Infinity] true
+4294967295 -1 -3n 18446744073709551615n NaN 4294967295
+[1,0,0] [0,-1]
+[1,2,3] [1,2] [1] [1] SyntaxError: Uint8Array.fromBase64: the string is not valid base64. [] [] SyntaxError: Uint8Array.fromBase64: the string is not valid base64. SyntaxError: Uint8Array.fromBase64: the string is not valid base64. [251,255] SyntaxError: Uint8Array.fromBase64: the string is not valid base64. SyntaxError: Uint8Array.fromBase64: the string is not valid base64. [1,2,3] [1] SyntaxError: Uint8Array.fromBase64: the string is not valid base64. SyntaxError: Uint8Array.fromBase64: the string is not valid base64. SyntaxError: Uint8Array.fromBase64: the string is not valid base64.
+{"read":8,"written":4} [1,2,3,4] {"read":0,"written":0} SyntaxError: Uint8Array.prototype.setFromBase64: the string is not valid base64. TypeError: Uint8Array.prototype.setFromBase64 expects a string. TypeError: Uint8Array.prototype.setFromHex expects a string. {"read":2,"written":1} SyntaxError: Uint8Array.prototype.setFromHex: the string is not valid hex. SyntaxError: Uint8Array.fromHex: the string is not valid hex.
++/8= -_8= AQ ab
+[] [195,169]   
+a€😀𐀀é true
+fffd.fffd fffd.fffd.fffd fffd.fffd fffd.fffd fffd fffd
+TypeError: TextDecoder.decode: the input is not valid utf-8. | TypeError: TextDecoder.decode: the input is not valid utf-8. | TypeError: TextDecoder.decode: the input is not valid utf-8. | TypeError: TextDecoder.decode: the input is not valid utf-8. | TypeError: TextDecoder.decode: the input is not valid utf-8. | TypeError: TextDecoder.decode: the input is not valid utf-8.
+"" TypeError: TextDecoder.decode: the input is not valid utf-8.
+A 2 TypeError: TextDecoder.prototype.decode called on incompatible receiver a data object. TypeError: TextDecoder.decode expects an ArrayBuffer or a Uint8Array, received a number.

@@ -181,10 +181,23 @@ func installLiveRegExp(v *jsvm.Vm) {
 	})
 }
 
-func lRegExpCtor(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	// Take the pattern and flags from an existing RegExp, or convert the arguments
-	// to strings, then compile.
+func lRegExpCtor(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, callee jsvm.Id) (jsvm.Value, error) {
+	// RegExp(r) without new returns r itself when no flags are given and
+	// its constructor is RegExp.
 	patArg, flagArg := jsvm.Arg(args, 0), jsvm.Arg(args, 1)
+	if _, ok := asLiveRegExp(v, patArg); ok && this.Kind != jsvm.KindUninit && isUndef(flagArg) {
+		ctor, err := v.Get(patArg.Obj, v.Names.Constructor)
+		if err != nil {
+			return jsvm.UndefVal(), err
+		}
+		if ctor.Kind == jsvm.KindObj && ctor.Obj == callee {
+			return patArg, nil
+		}
+	}
+
+	// Take the pattern and flags from an existing RegExp, or convert the
+	// pattern without consulting its own methods, as builtin_string, then
+	// compile.
 	pattern, flags := "", ""
 	if r, ok := asLiveRegExp(v, patArg); ok {
 		pattern, flags = vmText(r.d.source), r.d.flags
@@ -192,11 +205,11 @@ func lRegExpCtor(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.V
 			pattern = ""
 		}
 	} else if !isUndef(patArg) {
-		s, err := v.ToString(patArg)
+		s, err := bytes.BuiltinText(v, patArg)
 		if err != nil {
 			return jsvm.UndefVal(), err
 		}
-		pattern = s
+		pattern = wtfText(s)
 	}
 	switch {
 	case flagArg.Kind == jsvm.KindStr:

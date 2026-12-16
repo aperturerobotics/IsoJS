@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	jsbytes "github.com/aperturerobotics/isojs/builtins/bytes"
+	"github.com/aperturerobotics/isojs/builtins/bytes"
 	jsvm "github.com/aperturerobotics/isojs/vm"
 )
 
@@ -293,7 +293,7 @@ func installLiveString(v *jsvm.Vm) {
 		if this.Kind != jsvm.KindObj {
 			return text(v, this, args, callee)
 		}
-		s, err := jsbytes.BuiltinText(v, this)
+		s, err := bytes.BuiltinText(v, this)
 		if err != nil {
 			return jsvm.UndefVal(), err
 		}
