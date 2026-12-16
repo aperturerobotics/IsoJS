@@ -1,0 +1,1 @@
+=> [1,"[object Object]","[object Object]","[object Object]","[object Object]!","[object Object]?","[object Object]","[object Object]",5,"TypeError: Cannot set property 'n' of a data object which has only a getter.",1,[1,"[object Object]","[object Object]"],"TypeError: Accessor properties are not supported on array elements; store the value or use a plain object.",[1,2],[1,2],1]

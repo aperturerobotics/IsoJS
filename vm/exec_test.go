@@ -1298,7 +1298,10 @@ func TestHeapLimit(t *testing.T) {
 		t.Fatalf("expected out of memory, got %+v", v.Fatal)
 	}
 	v.ChargeHeap(5)
-	v2 := New(RunHost{}, Limits{MaxHeapBytes: &limit}, NewStrings())
+	// A fresh VM's own objects already cost about 3KiB, as psychoscript's
+	// boot objects count toward its measured heap.
+	roomy := uint64(1 << 20)
+	v2 := New(RunHost{}, Limits{MaxHeapBytes: &roomy}, NewStrings())
 	before := v2.HeapMeter.Debt
 	v2.concatTexts([]string{"abc", "de"})
 	if v2.HeapMeter.Debt != before+10 {

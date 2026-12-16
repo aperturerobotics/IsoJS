@@ -53,6 +53,11 @@ const MaxArrayItems = 10_000_000
 // elementBytes approximates the heap cost of one array element for the heap meter.
 const elementBytes uint64 = 16
 
+// objectBytes is what one object the run makes counts toward the heap
+// meter before its properties and elements, psychoscript's OBJECT_BYTES
+// (heap.rs), which its meter adds for each new object (heap.rs 365).
+const objectBytes uint64 = 64
+
 // FrameKindTag discriminates the variants of FrameKind.
 type FrameKindTag uint8
 
@@ -578,11 +583,14 @@ func (v *Vm) NewObject() Id {
 }
 
 // newObject allocates an object of kind inheriting from proto, filled in
-// place, and returns its Id and a pointer to it.
+// place, and returns its Id and a pointer to it. It charges the heap meter
+// objectBytes, so a run that keeps small objects reaches its heap limit
+// where psychoscript's does, before the live object limit.
 func (v *Vm) newObject(proto Id, kind ObjKind) (Id, *Obj) {
 	if v.Heap.Len() >= MaxObjects {
 		v.objectLimit()
 	}
+	v.chargeHeap(objectBytes)
 	return v.Heap.New(proto, kind)
 }
 
