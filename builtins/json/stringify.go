@@ -62,6 +62,13 @@ type walker struct {
 	seen jsvm.IdSet
 	// revisits counts the plain walk's repeat visits of shared objects.
 	revisits int
+	// protoID, protoF and protoAccessor cache the last prototype chain
+	// findToJSON read: the plain walk runs no program code, so the chain
+	// stays as read until a built-in toJSON runs, which clears protoOK.
+	protoID       jsvm.Id
+	protoF        jsvm.Value
+	protoAccessor bool
+	protoOK       bool
 }
 
 // stringify serializes val, returning undefined when it has no JSON form.
@@ -206,6 +213,7 @@ func (w *walker) transform(holder jsvm.Value, key memberKey, val jsvm.Value) (js
 		if !w.v.IsCallable(f) {
 			return val, nil
 		}
+		w.protoOK = false
 		return w.v.Invoke(f, val, []jsvm.Value{key.value(w.v)})
 	}
 
@@ -260,15 +268,34 @@ func (w *walker) needsGeneral(val jsvm.Value) (bool, jsvm.Value) {
 // "toJSON", which no array, typed array or function answers virtually, so one
 // walk serves both the getter check and the read.
 func (w *walker) findToJSON(id jsvm.Id) (jsvm.Value, bool) {
-	for cur := id; cur != jsvm.NoID; cur = w.v.Heap.Get(cur).Proto {
-		if p, ok := w.v.Heap.Get(cur).Props.Get(w.v.Names.ToJSON); ok {
-			if p.IsAccessor() {
-				return jsvm.UndefValue(), true
-			}
-			return p.Value, false
+	// The object's own toJSON comes first.
+	obj := w.v.Heap.Get(id)
+	if p, ok := obj.Props.Get(w.v.Names.ToJSON); ok {
+		if p.IsAccessor() {
+			return jsvm.UndefValue(), true
 		}
+		return p.Value, false
 	}
-	return jsvm.UndefValue(), false
+
+	// Its prototype chain is usually the one the previous object had.
+	if !w.protoOK || w.protoID != obj.Proto {
+		w.protoF, w.protoAccessor = jsvm.UndefValue(), false
+		for cur := obj.Proto; cur != jsvm.NoID; cur = w.v.Heap.Get(cur).Proto {
+			if p, ok := w.v.Heap.Get(cur).Props.Get(w.v.Names.ToJSON); ok {
+				if p.IsAccessor() {
+					w.protoAccessor = true
+				} else {
+					w.protoF = p.Value
+				}
+				break
+			}
+		}
+		w.protoID, w.protoOK = obj.Proto, true
+	}
+	if w.protoAccessor {
+		return jsvm.UndefValue(), true
+	}
+	return w.protoF, false
 }
 
 // revisited records a plain walk visit of id and reports whether shared

@@ -50,6 +50,19 @@ func (t *textBuf) WriteByte(c byte) error {
 	return nil
 }
 
+// writeQuoted appends s between double quotes with one capacity check.
+func (t *textBuf) writeQuoted(s string) {
+	// Grow once for the text and both quotes, then fill them in place.
+	n := len(t.b)
+	if cap(t.b)-n < len(s)+2 {
+		t.grow(len(s) + 2)
+	}
+	t.b = t.b[:n+len(s)+2]
+	t.b[n] = '"'
+	copy(t.b[n+1:], s)
+	t.b[n+1+len(s)] = '"'
+}
+
 // Len returns the number of bytes written.
 func (t *textBuf) Len() int { return len(t.b) }
 
@@ -71,15 +84,33 @@ func writeNumber(sb *textBuf, x float64) {
 // written as a lowercase \uXXXX escape, as JSON.stringify requires; the rest
 // of the text stays in VM encoding.
 func writeString(sb *textBuf, s string) {
-	// Text without surrogate marks needs only the ordinary escapes.
-	sb.WriteByte('"')
-	if !jsvm.HasMark(s) {
-		writeText(sb, s)
+	// One pass finds the prefix that needs no escape and holds no mark lead
+	// byte 0xF4; text that is all prefix, as keys and most values are, is
+	// copied between its quotes at once.
+	i := 0
+	for i < len(s) {
+		if c := s[i]; c < 0x20 || c == '"' || c == '\\' || c == 0xF4 {
+			break
+		}
+		i++
+	}
+	if i == len(s) {
+		sb.writeQuoted(s)
+		return
+	}
+
+	// Text without surrogate marks needs only the ordinary escapes, from
+	// the first byte that may need one.
+	if !jsvm.HasMark(s[i:]) {
+		sb.WriteByte('"')
+		sb.WriteString(s[:i])
+		writeText(sb, s[i:])
 		sb.WriteByte('"')
 		return
 	}
 
 	// Paired surrogates pass through; a lone one is escaped.
+	sb.WriteByte('"')
 	units := jsvm.UnitsOf(s)
 	start := 0
 	for i := 0; i < len(units); i++ {
