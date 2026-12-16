@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/aperturerobotics/isojs/builtins/bigint"
 
@@ -767,8 +768,9 @@ func Setup(m *vm.VM) {
 	// Register ArrayBuffer, DataView, and all 12 TypedArray constructors.
 	setupArrayBuffer(m)
 	setupDataView(m)
-	for _, elem := range TypedElems {
-		setupTyped(m, elem)
+	kinds := typedKinds()
+	for i, elem := range TypedElems {
+		setupTyped(m, elem, &kinds[i])
 	}
 
 	// Register Node Buffer, TextEncoder, TextDecoder, atob, and btoa.
@@ -785,19 +787,115 @@ func typedProtoProps(e Elem) int {
 	return 37
 }
 
+// typedMethod is one prototype method setupTyped defines.
+type typedMethod struct {
+	// name is the method's property key and function name.
+	name string
+	// length is the function's length property.
+	length int
+	// fn is the host function.
+	fn vm.HostFn
+}
+
+// typedKind is the host functions of one typed array kind: its constructor
+// and statics, and its prototype methods in definition order.
+type typedKind struct {
+	ctor, from, of vm.HostFn
+	methods        []typedMethod
+}
+
+// typedKinds holds each kind of TypedElems' host functions, built once per
+// process in TypedElems order. They capture only their kind, never a VM's
+// state, so every VM installs the same functions.
+var typedKinds = sync.OnceValue(func() []typedKind {
+	kinds := make([]typedKind, len(TypedElems))
+	for i, e := range TypedElems {
+		kinds[i] = newTypedKind(e)
+	}
+	return kinds
+})
+
+// newTypedKind builds kind e's host functions, in psychoscript's typed.rs
+// and bytes.rs order: Uint8Array has the Base64 and hex methods after
+// toString.
+func newTypedKind(e Elem) typedKind {
+	// b binds a method of the shared elemFn signature to e.
+	b := func(name string, length int, f elemFn) typedMethod {
+		return typedMethod{name, length, bindElem(e, f)}
+	}
+	methods := []typedMethod{
+		// Element access and copying methods.
+		b("at", 1, typedAt),
+		b("slice", 2, typedSlice),
+		b("subarray", 2, typedSubarray),
+		b("set", 1, typedSet),
+
+		// Fill, reorder, and copy with a change.
+		b("fill", 1, typedFill),
+		b("reverse", 0, typedReverse),
+		b("sort", 1, typedSort),
+		b("toSorted", 1, typedToSorted),
+		b("toReversed", 0, typedToReversed),
+		b("with", 2, typedWith),
+		b("copyWithin", 2, typedCopyWithin),
+
+		// Search methods.
+		b("indexOf", 1, typedIndexOf),
+		b("lastIndexOf", 1, typedLastIndexOf),
+		b("includes", 1, typedIncludes),
+
+		// Join and string conversion methods.
+		b("join", 1, typedJoin),
+		b("toString", 0, typedToString),
+	}
+	if e == ElemU8 {
+		methods = append(methods,
+			typedMethod{"toBase64", 0, uint8ToBase64},
+			typedMethod{"toHex", 0, uint8ToHex},
+			typedMethod{"setFromBase64", 1, uint8SetFromBase64},
+			typedMethod{"setFromHex", 1, uint8SetFromHex},
+		)
+	}
+	methods = append(methods,
+		// Methods that produce an iterator, and callback methods that visit
+		// each element.
+		typedMethod{"keys", 0, typedIter(e, "keys", vm.IterKeys)},
+		typedMethod{"values", 0, typedIter(e, "values", vm.IterValues)},
+		typedMethod{"entries", 0, typedIter(e, "entries", vm.IterEntries)},
+		b("map", 1, typedMap),
+		b("filter", 1, typedFilter),
+		b("forEach", 1, typedForEach),
+		b("some", 1, typedSome),
+		b("every", 1, typedEvery),
+
+		// Find and reduce methods.
+		typedMethod{"find", 1, typedFind(e, "find", false, false)},
+		typedMethod{"findIndex", 1, typedFind(e, "findIndex", false, true)},
+		typedMethod{"findLast", 1, typedFind(e, "findLast", true, false)},
+		typedMethod{"findLastIndex", 1, typedFind(e, "findLastIndex", true, true)},
+		typedMethod{"reduce", 1, typedReduce(e, false)},
+		typedMethod{"reduceRight", 1, typedReduce(e, true)},
+	)
+	return typedKind{
+		ctor:    typedArrayCtor(e),
+		from:    typedFrom(e),
+		of:      typedOf(e),
+		methods: methods,
+	}
+}
+
 // setupTyped registers the typed array constructor of elem and its
-// prototype, in psychoscript's typed.rs and bytes.rs order: Uint8Array has
-// the Base64 and hex methods after toString.
-func setupTyped(m *vm.VM, e Elem) {
+// prototype from fns, elem's entry in typedKinds.
+func setupTyped(m *vm.VM, e Elem, fns *typedKind) {
 	// Size the prototype's property list for everything defined below, so
 	// it and its key index are built once instead of doubling.
 	proto := m.Realm.BytesProtos[e.Code()]
 	m.ReserveProps(proto, typedProtoProps(e))
 
 	// The constructor carries from, of and BYTES_PER_ELEMENT.
-	ctorID := m.Ctor(e.Name(), 3, typedArrayCtor(e), proto, vm.Undef())
-	m.Method(ctorID.Obj, "from", 1, typedFrom(e))
-	m.Method(ctorID.Obj, "of", 0, typedOf(e))
+	ctorID := m.Ctor(e.Name(), 3, fns.ctor, proto, vm.Undef())
+	m.Method(ctorID.Obj, "from", 1, fns.from)
+	m.Method(ctorID.Obj, "of", 0, fns.of)
 	if e == ElemU8 {
 		m.Method(ctorID.Obj, "fromBase64", 1, uint8FromBase64)
 		m.Method(ctorID.Obj, "fromHex", 1, uint8FromHex)
@@ -805,55 +903,9 @@ func setupTyped(m *vm.VM, e Elem) {
 	m.DefineConst(ctorID.Obj, m.Atoms.Intern("BYTES_PER_ELEMENT"), vm.NumVal(float64(e.Size())))
 	m.DefineConst(proto, m.Atoms.Intern("BYTES_PER_ELEMENT"), vm.NumVal(float64(e.Size())))
 	setupAccessors(m, proto, e.Name(), "length", "byteLength", "byteOffset", "buffer")
-
-	// Element access and copying methods.
-	m.Method(proto, "at", 1, bindElem(e, typedAt))
-	m.Method(proto, "slice", 2, bindElem(e, typedSlice))
-	m.Method(proto, "subarray", 2, bindElem(e, typedSubarray))
-	m.Method(proto, "set", 1, bindElem(e, typedSet))
-
-	// Fill, reorder, and copy with a change.
-	m.Method(proto, "fill", 1, bindElem(e, typedFill))
-	m.Method(proto, "reverse", 0, bindElem(e, typedReverse))
-	m.Method(proto, "sort", 1, bindElem(e, typedSort))
-	m.Method(proto, "toSorted", 1, bindElem(e, typedToSorted))
-	m.Method(proto, "toReversed", 0, bindElem(e, typedToReversed))
-	m.Method(proto, "with", 2, bindElem(e, typedWith))
-	m.Method(proto, "copyWithin", 2, bindElem(e, typedCopyWithin))
-
-	// Search methods.
-	m.Method(proto, "indexOf", 1, bindElem(e, typedIndexOf))
-	m.Method(proto, "lastIndexOf", 1, bindElem(e, typedLastIndexOf))
-	m.Method(proto, "includes", 1, bindElem(e, typedIncludes))
-
-	// Join and string conversion methods, and the Base64 and hex methods that only
-	// Uint8Array has.
-	m.Method(proto, "join", 1, bindElem(e, typedJoin))
-	m.Method(proto, "toString", 0, bindElem(e, typedToString))
-	if e == ElemU8 {
-		m.Method(proto, "toBase64", 0, uint8ToBase64)
-		m.Method(proto, "toHex", 0, uint8ToHex)
-		m.Method(proto, "setFromBase64", 1, uint8SetFromBase64)
-		m.Method(proto, "setFromHex", 1, uint8SetFromHex)
+	for _, f := range fns.methods {
+		m.Method(proto, f.name, f.length, f.fn)
 	}
-
-	// Methods that produce an iterator, and callback methods that visit each element.
-	m.Method(proto, "keys", 0, typedIter(e, "keys", vm.IterKeys))
-	m.Method(proto, "values", 0, typedIter(e, "values", vm.IterValues))
-	m.Method(proto, "entries", 0, typedIter(e, "entries", vm.IterEntries))
-	m.Method(proto, "map", 1, bindElem(e, typedMap))
-	m.Method(proto, "filter", 1, bindElem(e, typedFilter))
-	m.Method(proto, "forEach", 1, bindElem(e, typedForEach))
-	m.Method(proto, "some", 1, bindElem(e, typedSome))
-	m.Method(proto, "every", 1, bindElem(e, typedEvery))
-
-	// Find and reduce methods.
-	m.Method(proto, "find", 1, typedFind(e, "find", false, false))
-	m.Method(proto, "findIndex", 1, typedFind(e, "findIndex", false, true))
-	m.Method(proto, "findLast", 1, typedFind(e, "findLast", true, false))
-	m.Method(proto, "findLastIndex", 1, typedFind(e, "findLastIndex", true, true))
-	m.Method(proto, "reduce", 1, typedReduce(e, false))
-	m.Method(proto, "reduceRight", 1, typedReduce(e, true))
 
 	// Make Symbol.iterator the same function as values.
 	m.DefineHidden(proto, vm.SymIterator, m.GetObj(proto, m.Atoms.Intern("values")))

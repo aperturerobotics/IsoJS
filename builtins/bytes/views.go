@@ -3,6 +3,7 @@ package bytes
 import (
 	"encoding/binary"
 	"math"
+	"sync"
 
 	"github.com/aperturerobotics/isojs/builtins/bigint"
 	"github.com/aperturerobotics/isojs/vm"
@@ -15,16 +16,45 @@ import (
 // that inherits the prototype.
 
 // setupAccessors defines the getters keys on view prototype owner, whose
-// constructor is named ctorName.
+// constructor is named ctorName. Each getter reads owner from its callee
+// data, so its host function, from viewGetters, is shared by every VM.
 func setupAccessors(m *vm.VM, owner vm.ID, ctorName string, keys ...string) {
+	getters := viewGetters()
 	for _, key := range keys {
-		k := key
-		get := func(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
-			return viewAccessor(m, owner, ctorName, k, this)
+		g, ok := getters[[2]string{ctorName, key}]
+		if !ok {
+			panic("bytes: no view getter " + ctorName + "." + key)
 		}
-		m.DefineGetter(owner, m.Atoms.Intern(k), m.NativeFunction("get "+k, 0, get, vm.Undef()))
+		m.DefineGetter(owner, m.Atoms.Intern(key), m.NativeFunction(g.name, 0, g.fn, vm.ObjVal(owner)))
 	}
 }
+
+// viewGetter is the function name and host function of one view accessor.
+type viewGetter struct {
+	name string
+	fn   vm.HostFn
+}
+
+// viewGetters maps each constructor name and key setupAccessors defines to
+// its getter, built once per process.
+var viewGetters = sync.OnceValue(func() map[[2]string]viewGetter {
+	// add builds the getters of one constructor's keys.
+	out := make(map[[2]string]viewGetter)
+	add := func(ctorName string, keys ...string) {
+		for _, key := range keys {
+			get := func(m *vm.VM, this vm.Value, _ []vm.Value, callee vm.ID) (vm.Value, error) {
+				return viewAccessor(m, m.CalleeData(callee).Obj, ctorName, key, this)
+			}
+			out[[2]string{ctorName, key}] = viewGetter{"get " + key, get}
+		}
+	}
+	add("ArrayBuffer", "byteLength")
+	add("DataView", "buffer", "byteLength", "byteOffset")
+	for _, e := range TypedElems {
+		add(e.Name(), "length", "byteLength", "byteOffset", "buffer")
+	}
+	return out
+})
 
 // viewAccessor reads key of this for the getter on owner, or throws the
 // incompatible receiver error psychoscript's companion_get gives.
