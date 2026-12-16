@@ -112,6 +112,33 @@ func iterParts(t *testing.T, v *Vm, val Value) (Value, bool) {
 
 // ---------- promise primitives ----------
 
+// TestPromiseStatesAreIndependent makes more promises than one shared
+// block holds, settles every other one, and checks each keeps its own state.
+func TestPromiseStatesAreIndependent(t *testing.T) {
+	v := NewDefault()
+	ids := make([]Id, 3*propSlabLen/2)
+	seen := map[*PromiseData]bool{}
+	for i := range ids {
+		ids[i] = v.NewPromise()
+		pd := v.Heap.Get(ids[i]).Promise()
+		if seen[pd] || pd.Status != PromisePending || pd.Value.Kind != KindUndef {
+			t.Fatalf("promise %d: shared or not fresh: %+v", i, pd)
+		}
+		seen[pd] = true
+	}
+	for i := 0; i < len(ids); i += 2 {
+		v.ResolvePromise(ids[i], NumValue(float64(i)))
+	}
+	for i, id := range ids {
+		pd := v.Heap.Get(id).Promise()
+		settled := pd.Status == PromiseFulfilled && pd.Value.Num == float64(i)
+		if settled != (i%2 == 0) || i%2 == 1 && pd.Status != PromisePending {
+			t.Fatalf("promise %d: %+v", i, pd)
+		}
+	}
+}
+
+
 func TestPromisePrimitives(t *testing.T) {
 	v := NewDefault()
 	p := v.NewPromise()

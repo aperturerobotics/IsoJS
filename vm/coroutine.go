@@ -2,9 +2,9 @@ package vm
 
 // NewPromise allocates a new pending Promise object and returns its Id.
 func (v *Vm) NewPromise() Id {
-	obj := NewObj(v.Realm.PromiseProto, ObjPromise)
-	obj.SetPromise(&PromiseData{Status: PromisePending})
-	return v.Alloc(obj)
+	id, obj := v.newObject(v.Realm.PromiseProto, ObjPromise)
+	obj.SetPromise(v.Heap.newPromiseData())
+	return id
 }
 
 // AddReaction registers reaction on promise p, or immediately enqueues a microtask if p is settled.

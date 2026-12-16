@@ -18,6 +18,8 @@ type Heap struct {
 	itemSlab slab[Value]
 	// nativeSlab is the block newNative carves native function payloads from.
 	nativeSlab slab[NativeData]
+	// promiseSlab is the block newPromiseData carves promise states from.
+	promiseSlab slab[PromiseData]
 }
 
 // slab is a block that short lists are carved from in order, and the
@@ -88,6 +90,15 @@ func (h *Heap) literalItems(n int) []Value {
 // any function carved from it does.
 func (h *Heap) newNative() *NativeData {
 	return &h.nativeSlab.carve(1)[:1][0]
+}
+
+// newPromiseData returns a pending PromiseData carved from a shared block,
+// so a loop of awaits shares one allocation per block instead of making one
+// per promise. The pinned memory reasoning of literalProps applies.
+func (h *Heap) newPromiseData() *PromiseData {
+	pd := &h.promiseSlab.carve(1)[:1][0]
+	pd.Status = PromisePending
+	return pd
 }
 
 // Shape numbers below uniqueShapes are shared: each indexes its node in
