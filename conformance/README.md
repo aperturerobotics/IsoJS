@@ -47,15 +47,19 @@ same change as the fix.
 ## Completeness
 
 The suite should reach every behavior psychoscript's pinned crate defines. To
-check it, list every quoted identifier in the crate's `src/builtins`, `host.rs`,
-`streaming.rs`, `runtime.rs`, `promise.rs`, `iteration.rs`, `classes.rs` and
-`object.rs`, and print the ones no case or bench file contains:
+check it, list every quoted identifier in the code of the crate's
+`src/builtins`, `host.rs`, `streaming.rs`, `runtime.rs`, `promise.rs`,
+`iteration.rs`, `classes.rs` and `object.rs`, and print the ones no case or
+bench file contains. The check skips comment and attribute lines and the
+`debug_struct` and `field` calls of `Debug` impls, where no program can observe
+a name: the only one is `Run`'s, which prints the host's run handle.
 
 ```sh
-P=~/.cargo/registry/src/index.crates.io-*/psychoscript-0.9.0/src
-rg -o --no-filename '"([A-Za-z_$][A-Za-z0-9_$]{2,})"' -r '$1' $P/builtins \
-  $P/host.rs $P/streaming.rs $P/runtime.rs $P/promise.rs $P/iteration.rs \
-  $P/classes.rs $P/object.rs | sort -u > /tmp/psy-words.txt
+P=$(echo ~/.cargo/registry/src/index.crates.io-*/psychoscript-0.9.0/src)
+rg --no-filename --no-line-number -v '^\s*(//|#!?\[)|debug_struct\(|\.field\(' \
+  $P/builtins $P/host.rs $P/streaming.rs $P/runtime.rs $P/promise.rs \
+  $P/iteration.rs $P/classes.rs $P/object.rs |
+  rg -o '"([A-Za-z_$][A-Za-z0-9_$]{2,})"' -r '$1' | sort -u > /tmp/psy-words.txt
 cat conformance/cases/*.js conformance/bench/*.js > /tmp/all-cases.js
 while read n; do rg -q -F "$n" /tmp/all-cases.js || echo "$n"; done < /tmp/psy-words.txt
 ```
@@ -72,35 +76,4 @@ case without a host reaches only as an unknown identifier: a `Response` exists
 only when a host function returns `HostValue::Response`. `string_builder_aliases`
 runs the JS programs from the crate's own string and array tests.
 
-With psychoscript 0.9.0 the check lists 858 names, and six remain, none of them
-JS behavior: `compiler` and `wasm32` in `cfg` attributes, `Run` and `metadata`
-in `Run`'s `Debug` impl, and `Derivations` and `groupKey` in doc comments.
-
-## Running
-
-```sh
-# Record psychoscript's output after adding or editing a case.
-cd conformance/psychoscript && cargo build --release && cd ../..
-conformance/psychoscript/target/release/psychoscript-conformance --record \
-  conformance/cases/*.js conformance/bench/*.js > /dev/null
-
-# Check IsoJS against the recordings.
-go test -run TestConformance ./conformance
-go run ./cmd/isojs-conformance
-
-# Compare benchmark timings (median of 5 fresh runs each).
-conformance/psychoscript/target/release/psychoscript-conformance --repeat 5 \
-  conformance/bench/*.js > psy.jsonl
-(cd conformance/goja && go build -o ../../goja-conformance .)
-./goja-conformance -repeat 5 conformance/bench/*.js > goja.jsonl
-go run ./cmd/isojs-conformance -repeat 5 -reference psychoscript=psy.jsonl \
-  -reference goja=goja.jsonl conformance/bench
-```
-
-Each `-reference name=path` adds a column of that engine's median and IsoJS's
-ratio to it; a bare path names psychoscript.
-
-Each IsoJS case runs in a child process, so a panic or Go stack overflow fails
-one case instead of the suite. The `Conformance` workflow re-records every case,
-fails if a recording changed, runs the suite, and writes the verdicts and the
-timing table to the job summary.
+With psychoscript 0.9.0 the check lists 846 names and prints none.
