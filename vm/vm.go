@@ -1042,11 +1042,17 @@ func satAdd(a, b uint64) uint64 {
 	return a + b
 }
 
-// heapPoint checks the heap meter's debt against its limit.
+// heapPoint checks the heap meter's debt: past the ceiling the run ends,
+// and past the limit below it a collection is requested to measure.
 func (v *Vm) heapPoint(_ uint64) {
 	m := v.HeapMeter
-	if m != nil && m.Limit > 0 && m.Debt > m.Limit {
+	if m == nil || m.Limit == 0 || m.Debt <= m.Limit {
+		return
+	}
+	if m.Debt > v.heapCeiling(m) {
 		v.OutOfMemory()
+	} else if !v.gc.wanted {
+		v.requestCollect()
 	}
 }
 
@@ -1566,7 +1572,7 @@ func (v *Vm) setArrayLength(id Id, val Value) Res {
 
 	// Admit the new holes against the heap limit, then charge and add them.
 	grown := uint64(length-len(obj.Items)) * elementBytes
-	if m := v.HeapMeter; m != nil && m.Limit > 0 && satAdd(m.Debt, grown) > m.Limit {
+	if m := v.HeapMeter; m != nil && m.Limit > 0 && satAdd(m.Debt, grown) > v.heapCeiling(m) {
 		v.OutOfMemory()
 		return ErrRes(UndefValue())
 	}

@@ -16,10 +16,15 @@ type RefTracer interface {
 }
 
 // liveSet is the result of one mark: a bit per object slot and per string
-// slot that a root reaches.
+// slot that a root reaches, and the heap meter's measure of what it reached.
 type liveSet struct {
 	objs []uint64
 	strs []uint64
+	// bytes sums the reached slots under the size model the heap meter
+	// charges by: objectBytes per object, elementBytes per element, one per
+	// storage byte, eight per BigInt word and two per byte of flat text. A
+	// rope's halves are counted as strings of their own.
+	bytes uint64
 }
 
 // hasObj reports whether the mark reached object id.
@@ -78,6 +83,8 @@ func (m *marker) drain() {
 			if e := m.v.Atoms.bufs.At(int(id)); e.IsRope {
 				m.str(e.Left)
 				m.str(e.Right)
+			} else {
+				m.live.bytes += 2 * uint64(e.ByteLen)
 			}
 		}
 	}
@@ -305,6 +312,7 @@ func (m *marker) scanObj(o *Obj) {
 	}
 
 	// The elements, then the kind's payload.
+	m.live.bytes += objectBytes + elementBytes*uint64(len(o.Items))
 	m.vals(o.Items)
 	if o.Payload != nil {
 		m.payload(o.Payload)
@@ -357,7 +365,11 @@ func (m *marker) payload(p any) {
 	case *asyncFromSync:
 		m.obj(d.sync)
 		m.val(d.next)
-	case *Failure, *big.Int, *DecoderData, *storageBox, *DateData:
+	case *storageBox:
+		m.live.bytes += uint64(len(d.b))
+	case *big.Int:
+		m.live.bytes += 8 * uint64(len(d.Bits()))
+	case *Failure, *DecoderData, *DateData:
 		// These hold no references.
 	case *freedSlot:
 		// A root reached a slot an earlier collection freed: that

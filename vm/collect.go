@@ -167,6 +167,7 @@ func (v *Vm) collect() {
 	}
 	v.gc.runs++
 	v.gc.objs, v.gc.strs = v.Heap.allocs, v.Atoms.allocs
+	v.measureHeap(live.bytes)
 	if v.gc.ruin {
 		objs, strs := v.ruin(&live)
 		v.gc.stressObjs, v.gc.stressStrs = stressGap(objs), stressGap(strs)
@@ -179,6 +180,32 @@ func (v *Vm) collect() {
 	v.gc.stressObjs, v.gc.stressStrs = stressGap(objs), stressGap(strs)
 	v.gc.nextObjs = v.Heap.allocs + collectGap(objs, MaxObjects)
 	v.gc.nextStrs = v.Atoms.allocs + collectGap(strs, MaxStrings)
+}
+
+// measureHeap resets the heap meter's debt to the live bytes a mark
+// measured, and ends the run when even those exceed the limit. A run
+// that keeps its live bytes near the limit collects once per the
+// headroom left allocated, which is the price of failing only on what
+// is still reachable.
+func (v *Vm) measureHeap(live uint64) {
+	if m := v.HeapMeter; m != nil {
+		m.Debt = live
+		if m.Limit > 0 && live > m.Limit {
+			v.OutOfMemory()
+		}
+	}
+}
+
+// heapCeiling is the debt at which the heap meter ends the run. While a
+// collection can run, that is twice the limit: debt past the limit
+// requests one, whose measure decides, and the ceiling bounds what a
+// stretch with no safe point, such as a native's callbacks, allocates
+// before it.
+func (v *Vm) heapCeiling(m *HeapMeter) uint64 {
+	if v.Limits.Collect && v.gc.safe != 0 && v.gc.err == nil {
+		return satAdd(m.Limit, m.Limit)
+	}
+	return m.Limit
 }
 
 // collectGap is how many allocations an arena with live slots in use may

@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/aperturerobotics/isojs/core"
@@ -116,5 +117,28 @@ func TestCollectInNativeCallLoop(t *testing.T) {
 	}
 	if runs-before < 50 {
 		t.Errorf("the loop collected %d times, want one per few iterations", runs-before)
+	}
+}
+
+// TestSessionHeapLimitMeasuresLive checks that with the collector on the
+// heap limit applies to what is still reachable: a loop that drops what it
+// allocates runs far past the limit, and one that keeps it still fails.
+func TestSessionHeapLimitMeasuresLive(t *testing.T) {
+	// Churn ten times the limit in garbage, then keep past it.
+	limit := uint64(2_000_000)
+	s := engine.NewSessionWithConfig(engine.SessionConfig{Limits: vm.Limits{Collect: true, MaxHeapBytes: &limit}})
+	val, err := s.Eval(`let n = 0; for (let i = 0; i < 300000; i++) { const o = {i, a: [i, i]}; n += o.a[1] & 1; } n`)
+	if err != nil {
+		t.Fatalf("churn: %v", err)
+	}
+	if got := s.Format(val); got != "150000" {
+		t.Fatalf("churn = %s, want 150000", got)
+	}
+	if debt := s.VM().HeapMeter.Debt; debt > limit {
+		t.Errorf("debt after churn = %d, above the limit", debt)
+	}
+	_, err = s.Eval(`const keep = []; while (true) keep.push({a: [keep.length]});`)
+	if err == nil || !strings.Contains(err.Error(), "memory limit") {
+		t.Fatalf("a heap kept past the limit = %v, want the memory limit", err)
 	}
 }
