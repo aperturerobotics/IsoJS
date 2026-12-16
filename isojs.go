@@ -12,11 +12,12 @@ import (
 	"slices"
 	"time"
 
+	"io"
+
 	"github.com/aperturerobotics/isojs/bytecode"
 	"github.com/aperturerobotics/isojs/collector"
 	"github.com/aperturerobotics/isojs/compiler"
 	"github.com/aperturerobotics/isojs/convert"
-	"io"
 
 	"github.com/aperturerobotics/isojs/engine"
 	"github.com/aperturerobotics/isojs/exec"
@@ -30,7 +31,6 @@ import (
 	psruntime "github.com/aperturerobotics/isojs/runtime"
 	"github.com/aperturerobotics/isojs/sessions"
 	"github.com/aperturerobotics/isojs/snapshot"
-	"github.com/aperturerobotics/isojs/streaming"
 	"github.com/aperturerobotics/isojs/test262"
 	"github.com/aperturerobotics/isojs/threadclock"
 )
@@ -460,20 +460,20 @@ func NewRun(id string, metadata psruntime.Data) *Run {
 	return psruntime.NewRun(id, metadata)
 }
 
-// Streaming HTTP response types re-exported from isojs/streaming.
+// Streaming HTTP response types re-exported from isojs/hostfunc.
 type (
 	// HttpBody supplies chunks of a streaming HTTP response body to the
 	// program.
-	HttpBody = streaming.HttpBody
+	HttpBody = hostfunc.HttpBody
 	// StreamingResponse is a live HTTP response whose body the host streams
 	// for as long as the program holds it.
-	StreamingResponse = streaming.StreamingResponse
+	StreamingResponse = hostfunc.StreamingResponse
 )
 
 // NewStreamingResponse constructs a StreamingResponse with the given HTTP
 // status and optional body. A nil body represents a bodyless response.
 func NewStreamingResponse(status uint16, body HttpBody) *StreamingResponse {
-	return streaming.New(status, body)
+	return hostfunc.NewStreamingResponse(status, body)
 }
 
 // DecodeError describes why serialized module bytes could not be decoded.

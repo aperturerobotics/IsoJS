@@ -41,8 +41,9 @@ A case may set up its run with leading comment lines, read by both runners:
 - `// global <name> = <json>` defines a host global holding plain data. Object
   keys must be sorted, since IsoJS defines them in sorted order.
 - `// host: fixture` defines the `host` global: the host fixture's functions
-  (`echo`, `show`, `value`, `fail`, `bump`), which cover values crossing to
-  the host and back, what a host function throws, and the bytes a call lends.
+  (`echo`, `show`, `value`, `fail`, `bump`, `respond`), which cover values
+  crossing to the host and back, what a host function throws, the bytes a
+  call lends, and a streaming `Response` whose body arrives in chunks.
   `psychoscript/src/host_fixture.rs` and `host-fixture.go` must give the same
   values. The `host_*` cases use it.
 
@@ -107,8 +108,8 @@ psychoscript gives UTC and GMT. The `modules_fs_*` cases cover the
 
 Programs can't reach these lines, so the suite leaves them out:
 
-- `Response` and the streams, and namespaces. IsoJS's live VM has no
-  `Response`, streams or namespace globals yet.
+- Namespaces. IsoJS's live VM has no namespace globals yet. The
+  `host_response_*` cases cover `Response` and its body stream.
 - `snapshot.rs`, the snapshot builder's native and shape tables. A host uses
   them to suspend and restore a run, and no program can observe them.
 - The `InvalidData` arm of `helper_throw`. No caller reaches it.

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 
 	"github.com/aperturerobotics/isojs/hostfunc"
 	"github.com/aperturerobotics/isojs/vm"
@@ -11,12 +12,14 @@ import (
 // HostBoundary is one VM's side of the host boundary: it crosses host values
 // into the program and owns the asynchronous host calls the program starts.
 //
-// An asynchronous call is queued when the program makes it and launched at
-// the VM's next handover. What its work produces waits in a ready list until
-// the VM thread settles it: Settle converts each result, locates a rejected
-// error at the call, and puts the settlement in the VM's inbox, which the
-// driver delivers one entry at a time between job drains. Everything but the
-// ready list belongs to the VM thread.
+// An asynchronous call is a hostfunc.Task, as psychoscript's driver holds a
+// future. It is queued when the program makes it and polled once at the
+// VM's next handover; what is done then goes straight to the VM's inbox.
+// One that is not done is polled again each time it wakes: the driver polls
+// the woken calls at the top of each step, in the order they woke, and puts
+// each that finished in the inbox, which it delivers one entry at a time
+// between job drains. Everything but the woken list belongs to the VM
+// thread.
 type HostBoundary struct {
 	v      *vm.Vm
 	launch Launcher
@@ -25,40 +28,93 @@ type HostBoundary struct {
 	queued map[vm.Id]*hostCall
 
 	mu sync.Mutex
-	// ready is the launched calls whose work finished, in finishing order.
-	ready []*hostCall
-	// signal has a value while ready is not empty.
+	// woken is the launched calls that woke, in waking order; a call may be
+	// in it more than once.
+	woken []*hostCall
+	// anyWoken is set while woken is not empty, read without mu each step.
+	anyWoken atomic.Bool
+	// signal has a value once a call wakes.
 	signal chan struct{}
 }
 
-// Launcher starts the work of a launched host call; done must be called once
-// with its result, from any goroutine.
-type Launcher func(ctx context.Context, work func(context.Context) hostfunc.HostResult, done func(hostfunc.HostResult))
+// Launcher makes the task that runs the work of an asynchronous host call
+// whose body is not a task of its own. The task's first poll is the call's
+// launch.
+type Launcher func(ctx context.Context, work func(context.Context) hostfunc.HostResult) hostfunc.Task
 
-// LaunchGo runs each call's work on its own goroutine.
-func LaunchGo(ctx context.Context, work func(context.Context) hostfunc.HostResult, done func(hostfunc.HostResult)) {
-	go func() { done(work(ctx)) }()
+// LaunchGo runs each call's work on its own goroutine, started at launch.
+func LaunchGo(ctx context.Context, work func(context.Context) hostfunc.HostResult) hostfunc.Task {
+	return &goTask{ctx: ctx, work: work}
 }
 
 // LaunchInline runs each call's work at launch, on the VM thread. A call
 // whose work finishes at once settles in launch order, as psychoscript's
 // driver settles a future that is ready the first time it polls it.
-func LaunchInline(ctx context.Context, work func(context.Context) hostfunc.HostResult, done func(hostfunc.HostResult)) {
-	done(work(ctx))
+func LaunchInline(ctx context.Context, work func(context.Context) hostfunc.HostResult) hostfunc.Task {
+	return inlineTask(func() hostfunc.HostResult { return work(ctx) })
+}
+
+// inlineTask runs its work when first polled.
+type inlineTask func() hostfunc.HostResult
+
+// Poll runs the work.
+func (t inlineTask) Poll(func()) (hostfunc.HostResult, bool) { return t(), true }
+
+// goTask runs its work on a goroutine its first poll starts, waking the
+// poller when it is done.
+type goTask struct {
+	ctx  context.Context
+	work func(context.Context) hostfunc.HostResult
+
+	mu      sync.Mutex
+	started bool
+	done    bool
+	result  hostfunc.HostResult
+	wake    func()
+}
+
+// Poll starts the work, or returns its result once it is done.
+func (t *goTask) Poll(wake func()) (hostfunc.HostResult, bool) {
+	// Answer the result, or keep wake and start the work once.
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.done {
+		return t.result, true
+	}
+	t.wake = wake
+	if !t.started {
+		t.started = true
+		go t.run()
+	}
+	return hostfunc.HostResult{}, false
+}
+
+// run does the work and wakes the poller.
+func (t *goTask) run() {
+	// Do the work, store its result, then wake the poller.
+	r := t.work(t.ctx)
+	t.mu.Lock()
+	t.done, t.result = true, r
+	wake := t.wake
+	t.mu.Unlock()
+	wake()
 }
 
 // hostCall is one asynchronous host call: the promise it returned, where
-// the program made it, and its work and result.
+// the program made it, and its task.
 type hostCall struct {
 	promise vm.Id
 	label   string
 	site    vm.CallSite
-	work    func(context.Context) hostfunc.HostResult
-	result  hostfunc.HostResult
+	task    hostfunc.Task
+	// wake puts the call on the woken list.
+	wake func()
+	// done is set once the call settled; a stale wake of it is ignored.
+	done bool
 }
 
 // NewHostBoundary makes v's host boundary, launching calls with launch under
-// ctx, and takes over v's launch hook.
+// ctx, and takes over v's launch hook and host tasks.
 func NewHostBoundary(ctx context.Context, v *vm.Vm, launch Launcher) *HostBoundary {
 	b := &HostBoundary{
 		v:      v,
@@ -68,6 +124,7 @@ func NewHostBoundary(ctx context.Context, v *vm.Vm, launch Launcher) *HostBounda
 		signal: make(chan struct{}, 1),
 	}
 	v.Host.OnLaunch = func(*vm.Vm) { b.launchQueued() }
+	v.Host.Tasks = b
 	return b
 }
 
@@ -82,18 +139,31 @@ func (b *HostBoundary) Install(name string, hv hostfunc.HostValue) error {
 	return nil
 }
 
-// queue records a call whose work runs later and returns its promise.
-func (b *HostBoundary) queue(label string, site vm.CallSite, work func(context.Context) hostfunc.HostResult) vm.Value {
+// queue records a call whose task is polled from launch on and returns its
+// promise.
+func (b *HostBoundary) queue(label string, site vm.CallSite, task hostfunc.Task) vm.Value {
+	// Make the call and its wake, then queue it for launch.
 	p := b.v.NewPromise()
-	b.queued[p] = &hostCall{promise: p, label: label, site: site, work: work}
+	c := &hostCall{promise: p, label: label, site: site, task: task}
+	c.wake = func() {
+		// List the call as woken, then signal a waiting driver.
+		b.mu.Lock()
+		b.woken = append(b.woken, c)
+		b.anyWoken.Store(true)
+		b.mu.Unlock()
+		select {
+		case b.signal <- struct{}{}:
+		default:
+		}
+	}
+	b.queued[p] = c
 	b.v.Host.Queued = append(b.v.Host.Queued, p)
 	return vm.ObjValue(p)
 }
 
-// launchQueued starts the queued calls in the order the program made them,
-// then settles what finished.
+// launchQueued polls each queued call once, in the order the program made
+// them, counting it as in flight until it settles.
 func (b *HostBoundary) launchQueued() {
-	// Take the queue, then launch each call, counting it as in flight.
 	v := b.v
 	ids := v.Host.Queued
 	v.Host.Queued = nil
@@ -104,58 +174,64 @@ func (b *HostBoundary) launchQueued() {
 		}
 		delete(b.queued, p)
 		v.Host.WaitingCnt++
-		b.launch(b.ctx, c.work, func(r hostfunc.HostResult) {
-			// Hand the result to the VM thread and wake a waiter.
-			c.result = r
-			b.mu.Lock()
-			b.ready = append(b.ready, c)
-			b.mu.Unlock()
-			select {
-			case b.signal <- struct{}{}:
-			default:
-			}
-		})
+		b.poll(c)
 	}
-	b.Settle()
 }
 
-// Wait blocks until a launched call finishes or ctx ends, then settles what
-// finished.
+// poll polls call c, settling it through the inbox once its task is done.
+func (b *HostBoundary) poll(c *hostCall) {
+	// Poll; once done, settle the call through the inbox.
+	r, done := c.task.Poll(c.wake)
+	if !done {
+		return
+	}
+	c.done = true
+	b.v.EnqueueInbox(c.promise, b.settlement(c, r))
+	b.v.Host.WaitingCnt--
+}
+
+// Woken reports whether a launched call woke since the last PollWoken.
+func (b *HostBoundary) Woken() bool { return b.anyWoken.Load() }
+
+// PollWoken polls the calls that woke, in the order they woke.
+func (b *HostBoundary) PollWoken() {
+	// Take the woken calls, then poll each still in flight.
+	b.mu.Lock()
+	woken := b.woken
+	b.woken = nil
+	b.anyWoken.Store(false)
+	b.mu.Unlock()
+	for _, c := range woken {
+		if !c.done {
+			b.poll(c)
+		}
+	}
+}
+
+// Wait blocks until a launched call wakes or ctx ends. The driver polls
+// what woke on its next step.
 func (b *HostBoundary) Wait(ctx context.Context) error {
+	if b.Woken() {
+		return nil
+	}
 	select {
 	case <-b.signal:
+		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	b.Settle()
-	return nil
 }
 
-// Settle moves the finished calls' results into the VM's inbox, in the
-// order they finished. It runs on the VM thread.
-func (b *HostBoundary) Settle() {
-	// Take the finished calls, then settle each through the inbox.
-	b.mu.Lock()
-	done := b.ready
-	b.ready = nil
-	b.mu.Unlock()
-	v := b.v
-	for _, c := range done {
-		v.EnqueueInbox(c.promise, b.settlement(c))
-		v.Host.WaitingCnt--
-	}
-}
-
-// settlement converts call c's result: a value the program cannot take, or
-// what the host threw, rejects its promise, located at the call.
-func (b *HostBoundary) settlement(c *hostCall) vm.Settlement {
+// settlement converts call c's result r: a value the program cannot take,
+// or what the host threw, rejects its promise, located at the call.
+func (b *HostBoundary) settlement(c *hostCall, r hostfunc.HostResult) vm.Settlement {
 	// Cross the value or the thrown value, then locate a rejection.
 	v := b.v
 	var e vm.Value
-	if c.result.Thrown != nil {
-		e = thrownValue(b, c.result.Thrown, c.label)
+	if r.Thrown != nil {
+		e = thrownValue(b, r.Thrown, c.label)
 	} else {
-		out, terr := fromHost(b, &c.result.Value, c.label, 0, &lends{})
+		out, terr := fromHost(b, &r.Value, c.label, 0, &lends{})
 		if terr == nil {
 			return vm.Settlement{Value: out}
 		}

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	psstrings "github.com/aperturerobotics/isojs/strings"
 	"github.com/aperturerobotics/isojs/vm"
 )
 
@@ -87,7 +88,7 @@ func DecodeChunk(d *vm.DecoderData, chunk []byte, stream bool) (string, error) {
 	if d.Fatal && !utf8.Valid(part) {
 		return "", errInvalidUTF8
 	}
-	text := LossyUTF8(part)
+	text := psstrings.LossyUTF8(part)
 	if stream && text != "" {
 		d.Seen = true
 	}

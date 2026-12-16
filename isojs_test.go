@@ -21,7 +21,6 @@ import (
 	psruntime "github.com/aperturerobotics/isojs/runtime"
 	"github.com/aperturerobotics/isojs/sessions"
 	"github.com/aperturerobotics/isojs/snapshot"
-	"github.com/aperturerobotics/isojs/streaming"
 )
 
 // expectedGlobals is the exact built-in global binding order.
@@ -944,11 +943,11 @@ func TestSnapshotFromBytesInvalid(t *testing.T) {
 // fakeBody is an HttpBody that yields no chunks.
 type fakeBody struct{ cancelled bool }
 
-func (*fakeBody) NextChunk(context.Context) ([]byte, bool, *streaming.HostValue) {
+func (*fakeBody) NextChunk(context.Context) ([]byte, bool, *ps.HostValue) {
 	return nil, false, nil
 }
 
-func (b *fakeBody) Cancel(streaming.HostValue) { b.cancelled = true }
+func (b *fakeBody) Cancel(ps.HostValue) { b.cancelled = true }
 
 func TestStreamingAliases(t *testing.T) {
 	// NewStreamingResponse with a body attaches a stream.
@@ -966,14 +965,10 @@ func TestStreamingAliases(t *testing.T) {
 		t.Errorf("Clone() = %s body=%v", clone, clone.HasBody())
 	}
 
-	// A nil body yields a bodyless response, matching streaming.New.
+	// A nil body yields a bodyless response.
 	empty := ps.NewStreamingResponse(204, nil)
 	if empty.HasBody() || !empty.Ok() {
 		t.Errorf("NewStreamingResponse(204, nil) body=%v ok=%v", empty.HasBody(), empty.Ok())
-	}
-	direct := streaming.New(204, nil)
-	if direct.Status != empty.Status || direct.ResponseType != empty.ResponseType || direct.HasBody() != empty.HasBody() {
-		t.Errorf("NewStreamingResponse differs from streaming.New: %+v vs %+v", empty, direct)
 	}
 	if ps.NewStreamingResponse(404, nil).Ok() {
 		t.Error("404 response reported Ok")

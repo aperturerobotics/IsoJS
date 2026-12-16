@@ -15,7 +15,8 @@ import (
 // reference runner's conformance/psychoscript/src/host_fixture.rs, and each
 // function must give exactly what that one does: echo, show and bump cover
 // values crossing to the host, echo and value values crossing back, fail what
-// a host function throws, and later, laterFail and pending asynchronous calls.
+// a host function throws, later, laterFail and pending asynchronous calls, and
+// respond streaming responses.
 
 // hostFixtureEnabled reports whether a case asks for the fixture on one of
 // its leading comment lines.
@@ -84,7 +85,97 @@ func hostFixture() hostfunc.HostValue {
 				return hostfunc.OkResult(arrayOf(args))
 			})
 		})),
+		prop("respond", fn(func(args []hostfunc.HostValue) hostfunc.Returned {
+			return hostfunc.ReturnValue(hostfunc.HostValue{Kind: hostfunc.HostResponse, ResponseVal: respond(firstName(args))})
+		})),
 	)
+}
+
+// respond is the canned streaming response name, which the program gets from
+// host.respond(name).
+func respond(name string) *hostfunc.StreamingResponse {
+	body := func(fail string, slow bool, chunks ...string) hostfunc.HttpBody {
+		b := &chunkBody{slow: slow}
+		for _, c := range chunks {
+			b.chunks = append(b.chunks, []byte(c))
+		}
+		if fail != "" {
+			e := hostfunc.ErrorValue(hostfunc.NamedHostError("TypeError", fail))
+			b.fail = &e
+		}
+		return b
+	}
+	switch name {
+	case "text":
+		return hostfunc.NewStreamingResponse(200, body("", false, "hel", "lo")).
+			WithURL("https://example.com/a").
+			WithStatusText("OK").
+			WithHeader("content-type", "text/plain").
+			WithHeader("x-a", "1, 2")
+	case "json":
+		return hostfunc.NewStreamingResponse(200, body("", false, `{"a":[1,`, `2],"b":"\u00e9","a":3}`))
+	case "bad-json":
+		return hostfunc.NewStreamingResponse(200, body("", false, `{"a":}`))
+	case "bom":
+		return hostfunc.NewStreamingResponse(200, body("", false, "\xef\xbb\xbfh", "i\xff"))
+	case "empty":
+		return hostfunc.NewStreamingResponse(204, nil).WithStatusText("No Content")
+	case "fail":
+		return hostfunc.NewStreamingResponse(200, body("broken body", false, "ab"))
+	case "slow":
+		return hostfunc.NewStreamingResponse(200, body("", true, "a", "b", "c"))
+	case "redirected":
+		return hostfunc.NewStreamingResponse(404, body("", false)).
+			WithType("basic").
+			WithURL("https://example.com/b").
+			WithStatusText("Not Found").
+			WithRedirected(true)
+	}
+	return hostfunc.NewStreamingResponse(500, nil)
+}
+
+// chunkBody is a response body of fixed chunks, failing with fail after them
+// when set. A slow one is not ready the first time each chunk is asked for,
+// waking its reader at once.
+type chunkBody struct {
+	chunks [][]byte
+	fail   *hostfunc.HostValue
+	slow   bool
+	waited bool
+}
+
+// PollChunk answers the next chunk, the failure, or the end.
+func (b *chunkBody) PollChunk(wake func()) ([]byte, bool, *hostfunc.HostValue, bool) {
+	// A slow body pends once before each answer.
+	if b.slow && !b.waited {
+		b.waited = true
+		wake()
+		return nil, false, nil, false
+	}
+	b.waited = false
+	if len(b.chunks) != 0 {
+		c := b.chunks[0]
+		b.chunks = b.chunks[1:]
+		return c, true, nil, true
+	}
+	fail := b.fail
+	b.fail = nil
+	return nil, false, fail, true
+}
+
+// NextChunk is PollChunk for a reader that blocks; the fixture never pends
+// for long, so it polls until an answer.
+func (b *chunkBody) NextChunk(context.Context) ([]byte, bool, *hostfunc.HostValue) {
+	for {
+		if c, ok, fail, ready := b.PollChunk(func() {}); ready {
+			return c, ok, fail
+		}
+	}
+}
+
+// Cancel drops the rest of the body.
+func (b *chunkBody) Cancel(hostfunc.HostValue) {
+	b.chunks, b.fail = nil, nil
 }
 
 // firstName is a call's first argument as text, or empty.

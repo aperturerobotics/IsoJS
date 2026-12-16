@@ -729,7 +729,11 @@ func (v *Vm) drive(until Id) Res {
 			return ErrRes(UndefValue())
 		}
 
-		// Drain any settled host tasks into the inbox.
+		// Poll the woken host tasks, then drain any settled ones into the
+		// inbox.
+		if t := v.Host.Tasks; t != nil && t.Woken() {
+			t.PollWoken()
+		}
 		if v.Host.HasReady() {
 			for _, task := range v.Host.PollReady() {
 				v.Inbox = append(v.Inbox, InboxEntry{Promise: task.Promise, Settlement: task.Settlement})

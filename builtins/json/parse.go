@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/aperturerobotics/isojs/streaming"
+	"github.com/aperturerobotics/isojs/hostfunc"
 	jsvm "github.com/aperturerobotics/isojs/vm"
 )
 
@@ -98,7 +98,7 @@ func (p *parser) ws() {
 // error throws psychoscript's SyntaxError, which carries the message the
 // reference's host runtime gives for the whole text.
 func (p *parser) error() error {
-	why := streaming.JSONParseError(p.text)
+	why := hostfunc.JSONParseError(p.text)
 	return p.v.Throw(p.v.SyntaxError("JSON.parse received invalid JSON: " + why))
 }
 

@@ -34,8 +34,10 @@ import (
 // Returned.Pending) gets copies of those bytes instead, since the program
 // runs on while it works; host-calls.go starts it and settles its promise.
 //
+// A streaming response crosses as response.go makes it.
+//
 // Not yet ported: a function from a result crossing back to a host function
-// that takes functions, namespaces, streaming responses and snapshot hooks.
+// that takes functions, namespaces and snapshot hooks.
 
 // hostValueDepth is psychoscript's DEFAULT_VALUE_DEPTH: a value deeper than
 // this does not cross either way.
@@ -82,12 +84,13 @@ func (l *lends) storeOf(h *hostfunc.SharedBytes) (vm.Id, bool) {
 // ---------- functions ----------
 
 // wrapHost makes host function f a native function at label. A function the
-// host made with no name is named by the last part of its label.
+// host gave no name, not even the empty one, is named by the last part of
+// its label.
 func wrapHost(b *HostBoundary, f *hostfunc.HostFunction, label string) vm.Value {
 	// Name the function, then mark it a constructor when the host's is.
 	v := b.v
 	name := f.Name()
-	if name == "" {
+	if name == "" && !f.HasOwnName() {
 		name = label[strings.LastIndexByte(label, '.')+1:]
 	}
 	fn := v.NativeFunction(name, int(f.Arity()), func(m *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
@@ -126,9 +129,13 @@ func callHost(b *HostBoundary, f *hostfunc.HostFunction, label string, args []vm
 	}
 	site, _ := v.CallSite()
 	if async {
-		return b.queue(label, site, func(ctx context.Context) hostfunc.HostResult {
+		// A task function's work starts now; any other's at launch.
+		if t, ok := f.StartTask(hargs); ok {
+			return b.queue(label, site, t), nil
+		}
+		return b.queue(label, site, b.launch(b.ctx, func(ctx context.Context) hostfunc.HostResult {
 			return f.CallAsync(ctx, hargs, hostfunc.NewCall("", 0, nil))
-		}), nil
+		})), nil
 	}
 
 	// Lend the buffers' bytes for the call, then take them back.
@@ -147,7 +154,7 @@ func callHost(b *HostBoundary, f *hostfunc.HostFunction, label string, args []vm
 		if ret.Future == nil {
 			return vm.UndefValue(), v.ThrowTypeError(label + " returned a pending result with no work.")
 		}
-		return b.queue(label, site, ret.Future), nil
+		return b.queue(label, site, b.launch(b.ctx, ret.Future)), nil
 	case hostfunc.ReturnedBlock:
 		return vm.UndefValue(), v.ThrowTypeError(label + " returned a blocking result, which IsoJS does not run yet.")
 	}
@@ -821,6 +828,12 @@ func leafFromHost(b *HostBoundary, h *hostfunc.HostValue, label string, depth in
 			list[i] = web.Pair{Name: p.Name, Value: p.Value}
 		}
 		if h.Kind == hostfunc.HostHeaders {
+			// As new Headers(...) leaves them: lowercase names, and values
+			// without surrounding HTTP whitespace.
+			for i := range list {
+				list[i].Name = asciiLower(list[i].Name)
+				list[i].Value = strings.Trim(list[i].Value, "\t\n\r ")
+			}
 			return web.NewHeaders(v, list), nil
 		}
 		return web.NewParams(v, list), nil
@@ -828,6 +841,8 @@ func leafFromHost(b *HostBoundary, h *hostfunc.HostValue, label string, depth in
 		return bytes.NewBytes(v, append([]byte{}, h.BytesVal...), h.Kind == hostfunc.HostBuffer), nil
 	case hostfunc.HostKindTypedArray:
 		return typedFromHost(v, h.TypedVal, label, l)
+	case hostfunc.HostResponse:
+		return responseFromHost(b, h.ResponseVal, label, depth)
 	}
 	return vm.UndefValue(), &thrown{v.TypeError(label + " produced a value IsoJS cannot hold yet.")}
 }
@@ -891,4 +906,14 @@ func typedFromHost(v *vm.Vm, t *hostfunc.TypedArray, label string, l *lends) (vm
 		v.Obj(store).Proto = val.Obj
 	}
 	return val, nil
+}
+
+// asciiLower lowercases the ASCII letters of s, as Rust's to_ascii_lowercase.
+func asciiLower(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, s)
 }

@@ -1,11 +1,15 @@
 //! The host fixture: host functions a case reaches through the `host` global when it leads with `// host: fixture`.
 //! They cover the host boundary, which a program reaches only through host functions: values crossing to the host
 //! (`echo`, `show`, `bump`), values crossing back (`echo`, `value`), what a host function throws (`fail`), and
-//! asynchronous calls (`later`, `laterFail`, `pending`). The IsoJS runner implements the same functions
-//! (`conformance/host-fixture.go`); each must give exactly what this one does.
+//! asynchronous calls (`later`, `laterFail`, `pending`) and streaming responses (`respond`). The IsoJS runner
+//! implements the same functions (`conformance/host-fixture.go`); each must give exactly what this one does.
+
+use std::collections::VecDeque;
+use std::task::{Context, Poll};
 
 use psychoscript::{
-    Failure, HostError, HostFunction, HostString, HostValue, Namespace, Returned, TypedArray, TypedKind,
+    Failure, HostError, HostFunction, HostString, HostValue, HttpBody, Namespace, Returned, StreamingResponse,
+    TypedArray, TypedKind,
 };
 
 /// enabled reports whether a case asks for the fixture on one of its leading comment lines.
@@ -61,7 +65,64 @@ pub fn global() -> HostValue {
                 Returned::Pending(Box::pin(async move { Ok(HostValue::Array(args.into_iter().map(Some).collect())) }))
             })),
         ),
+        ("respond", HostValue::Function(HostFunction::new(|args: Vec<HostValue>, _: &_| respond(&name(&args))))),
     ])
+}
+
+/// respond is the canned streaming response `name`, which the program gets from `host.respond(name)`.
+fn respond(name: &str) -> HostValue {
+    let body = |chunks: &[&[u8]], fail: Option<&str>, slow: bool| -> Option<Box<dyn HttpBody>> {
+        Some(Box::new(Chunks {
+            chunks: chunks.iter().map(|c| c.to_vec()).collect(),
+            fail: fail.map(|m| HostValue::Error(Box::new(HostError::named("TypeError", m)))),
+            slow,
+            waited: false,
+        }))
+    };
+    let r = match name {
+        "text" => StreamingResponse::new(200, body(&[b"hel", b"lo"], None, false))
+            .with_url("https://example.com/a")
+            .with_status_text("OK")
+            .with_header("content-type", "text/plain")
+            .with_header("x-a", "1, 2"),
+        "json" => StreamingResponse::new(200, body(&[b"{\"a\":[1,", b"2],\"b\":\"\\u00e9\",\"a\":3}"], None, false)),
+        "bad-json" => StreamingResponse::new(200, body(&[b"{\"a\":}"], None, false)),
+        "bom" => StreamingResponse::new(200, body(&[b"\xef\xbb\xbfh", b"i\xff"], None, false)),
+        "empty" => StreamingResponse::new(204, None).with_status_text("No Content"),
+        "fail" => StreamingResponse::new(200, body(&[b"ab"], Some("broken body"), false)),
+        "slow" => StreamingResponse::new(200, body(&[b"a", b"b", b"c"], None, true)),
+        "redirected" => StreamingResponse::new(404, body(&[], None, false))
+            .with_type("basic")
+            .with_url("https://example.com/b")
+            .with_status_text("Not Found")
+            .with_redirected(true),
+        _ => StreamingResponse::new(500, None),
+    };
+    HostValue::Response(r)
+}
+
+/// Chunks is a response body of fixed chunks, failing with `fail` after them when set. A slow one is not ready the
+/// first time each chunk is asked for, waking its reader at once.
+struct Chunks {
+    chunks: VecDeque<Vec<u8>>,
+    fail: Option<HostValue>,
+    slow: bool,
+    waited: bool,
+}
+
+impl HttpBody for Chunks {
+    fn poll_chunk(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Vec<u8>, HostValue>>> {
+        if self.slow && !self.waited {
+            self.waited = true;
+            cx.waker().wake_by_ref();
+            return Poll::Pending;
+        }
+        self.waited = false;
+        if let Some(c) = self.chunks.pop_front() {
+            return Poll::Ready(Some(Ok(c)));
+        }
+        Poll::Ready(self.fail.take().map(Err))
+    }
 }
 
 /// name is a call's first argument as text, or empty.

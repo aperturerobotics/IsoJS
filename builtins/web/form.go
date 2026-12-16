@@ -1,10 +1,11 @@
 package web
 
 import (
-	jsbytes "github.com/aperturerobotics/isojs/builtins/bytes"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	psstrings "github.com/aperturerobotics/isojs/strings"
 )
 
 const hexDigits = "0123456789ABCDEF"
@@ -50,9 +51,9 @@ func fromHex(c byte) (byte, bool) {
 // space, valid %XX escapes are decoded, malformed '%' is kept, and invalid UTF-8 is replaced lossily.
 func decodeFormComponent(s string) string {
 	if !strings.ContainsAny(s, "+%") {
-		return jsbytes.LossyUTF8([]byte(s))
+		return psstrings.LossyUTF8([]byte(s))
 	}
-	return jsbytes.LossyUTF8(percentDecode(s, true))
+	return psstrings.LossyUTF8(percentDecode(s, true))
 }
 
 // Serialize encodes a list of pairs using application/x-www-form-urlencoded format.

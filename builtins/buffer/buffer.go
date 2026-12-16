@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	jsbytes "github.com/aperturerobotics/isojs/builtins/bytes"
+	psstrings "github.com/aperturerobotics/isojs/strings"
 	"github.com/aperturerobotics/isojs/vm"
 )
 
@@ -226,7 +227,7 @@ func byteLength(s string, enc encoding) int {
 func decode(data []byte, enc encoding) string {
 	switch enc {
 	case encUTF8:
-		return jsbytes.ExternalText(jsbytes.LossyUTF8(data))
+		return jsbytes.ExternalText(psstrings.LossyUTF8(data))
 	case encHex:
 		return vm.HexEncode(data)
 	case encBase64:

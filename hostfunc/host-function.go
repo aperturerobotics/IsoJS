@@ -12,6 +12,7 @@ type HostFunction struct {
 	bodyKind       hostBodyKind
 	syncFn         SyncHostFunc
 	asyncFn        AsyncHostFunc
+	taskFn         TaskHostFunc
 	directFn       DirectHostFunc
 	lostMessage    string
 	thenable       bool
@@ -56,7 +57,7 @@ func (f *HostFunction) Length(length uint8) *HostFunction {
 // Thenable marks a synchronous function as sync-thenable. It panics on async functions.
 func (f *HostFunction) Thenable() *HostFunction {
 	// Reject async functions because sync-thenable only applies to synchronous calls.
-	if f.bodyKind == bodyAsync {
+	if f.IsAsync() {
 		panic("A sync-thenable function is synchronous.")
 	}
 	cp := f.clone()
@@ -67,7 +68,7 @@ func (f *HostFunction) Thenable() *HostFunction {
 // Idempotent marks an async function as safe to re-run after resume. It panics on sync functions.
 func (f *HostFunction) Idempotent() *HostFunction {
 	// Reject non-async functions because idempotent only applies to async calls.
-	if f.bodyKind != bodyAsync {
+	if !f.IsAsync() {
 		panic("idempotent applies only to async functions.")
 	}
 	cp := f.clone()
@@ -117,7 +118,7 @@ func (f *HostFunction) Name() string { return f.name }
 
 // CallType returns how calls to this function reach the program.
 func (f *HostFunction) CallType() CallType {
-	if f.bodyKind == bodyAsync {
+	if f.IsAsync() {
 		return CallTypeAsync
 	}
 	if f.thenable {
@@ -130,7 +131,7 @@ func (f *HostFunction) CallType() CallType {
 func (f *HostFunction) Arity() uint8 { return f.length }
 
 // IsAsync reports whether the function is asynchronous.
-func (f *HostFunction) IsAsync() bool { return f.bodyKind == bodyAsync }
+func (f *HostFunction) IsAsync() bool { return f.bodyKind == bodyAsync || f.bodyKind == bodyTask }
 
 // IsIdempotent reports whether the function is marked idempotent.
 func (f *HostFunction) IsIdempotent() bool { return f.idempotent }
@@ -163,6 +164,9 @@ func (f *HostFunction) CallSync(args []HostValue, call *Call) Returned {
 		return ReturnNow(f.directFn(args, call))
 	case bodyLost:
 		return ReturnNow(ErrResult(ErrorValue(NewHostError(f.lostMessage))))
+	case bodyTask:
+		t := f.taskFn(args)
+		return ReturnPending(func(ctx context.Context) HostResult { return awaitTask(ctx, t) })
 	default:
 		return ReturnPending(func(ctx context.Context) HostResult {
 			return f.asyncFn(ctx, args, call)
@@ -173,8 +177,11 @@ func (f *HostFunction) CallSync(args []HostValue, call *Call) Returned {
 // CallAsync invokes an asynchronous host function.
 func (f *HostFunction) CallAsync(ctx context.Context, args []HostValue, call *Call) HostResult {
 	// Run async bodies directly; adapt sync bodies by awaiting any pending future.
-	if f.bodyKind == bodyAsync {
+	switch f.bodyKind {
+	case bodyAsync:
 		return f.asyncFn(ctx, args, call)
+	case bodyTask:
+		return awaitTask(ctx, f.taskFn(args))
 	}
 	ret := f.CallSync(args, call)
 	if ret.Kind == ReturnedNow {

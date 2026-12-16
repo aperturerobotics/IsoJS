@@ -1,4 +1,4 @@
-package streaming
+package hostfunc
 
 import (
 	"math"
@@ -11,9 +11,9 @@ func TestParseJSONAndDiagnostics(t *testing.T) {
 	if res.IsErr() {
 		t.Fatalf("ParseJSON failed: %+v", res)
 	}
-	aVal, _ := res.Value.Field("a")
-	bVal, _ := res.Value.Field("b")
-	if aVal.Number != 2 || bVal.Str != "😀" || len(res.Value.Object) != 3 {
+	aVal, _ := res.Value.Get("a")
+	bVal, _ := res.Value.Get("b")
+	if aVal.NumVal != 2 || bVal.StrVal.ToStringLossy() != "😀" || len(res.Value.ObjectVal) != 3 {
 		t.Fatalf("unexpected parsed object: %+v", res.Value)
 	}
 
@@ -63,19 +63,19 @@ func TestParseJSONEscapesAndValues(t *testing.T) {
 	for _, tc := range ok {
 		res := ParseJSON(tc.in)
 		if res.IsErr() {
-			t.Errorf("ParseJSON(%q) failed: %+v", tc.in, res.Err)
+			t.Errorf("ParseJSON(%q) failed: %+v", tc.in, res.Thrown)
 			continue
 		}
-		if res.Value.Kind != tc.want.Kind || res.Value.Str != tc.want.Str || res.Value.Number != tc.want.Number || res.Value.Bool != tc.want.Bool {
+		if res.Value.Kind != tc.want.Kind || res.Value.StrVal.ToStringLossy() != tc.want.StrVal.ToStringLossy() || res.Value.NumVal != tc.want.NumVal || res.Value.BoolVal != tc.want.BoolVal {
 			t.Errorf("ParseJSON(%q) = %+v, want %+v", tc.in, res.Value, tc.want)
 		}
 	}
 
 	// Overflowing numbers become ±Inf.
-	if r := ParseJSON("1e400"); r.IsErr() || !math.IsInf(r.Value.Number, 1) {
+	if r := ParseJSON("1e400"); r.IsErr() || !math.IsInf(r.Value.NumVal, 1) {
 		t.Errorf("1e400 = %+v, want +Inf", r)
 	}
-	if r := ParseJSON("-1e400"); r.IsErr() || !math.IsInf(r.Value.Number, -1) {
+	if r := ParseJSON("-1e400"); r.IsErr() || !math.IsInf(r.Value.NumVal, -1) {
 		t.Errorf("-1e400 = %+v, want -Inf", r)
 	}
 	// Exponent marker without digits is left for the trailing-token check.
@@ -86,13 +86,13 @@ func TestParseJSONEscapesAndValues(t *testing.T) {
 	// Nested arrays and objects.
 	r := ParseJSON("{\"a\":[[],{},[1,{\"b\":null}]],\"c\":{}}")
 	if r.IsErr() {
-		t.Fatalf("nested parse failed: %+v", r.Err)
+		t.Fatalf("nested parse failed: %+v", r.Thrown)
 	}
-	a, _ := r.Value.Field("a")
-	if len(a.Array) != 3 || a.Array[0].Kind != KindArray || a.Array[1].Kind != KindObject || len(a.Array[2].Array) != 2 {
+	a, _ := r.Value.Get("a")
+	if len(a.ArrayVal) != 3 || a.ArrayVal[0].Kind != HostArray || a.ArrayVal[1].Kind != HostObject || len(a.ArrayVal[2].ArrayVal) != 2 {
 		t.Errorf("nested a = %+v", a)
 	}
-	if b, ok := a.Array[2].Array[1].Field("b"); !ok || b.Kind != KindNull {
+	if b, ok := a.ArrayVal[2].ArrayVal[1].Get("b"); !ok || b.Kind != HostNull {
 		t.Errorf("nested b = %+v", b)
 	}
 }
@@ -144,7 +144,7 @@ func TestParseJSONErrors(t *testing.T) {
 		if got := JSONParseError(tc.input); got != want {
 			t.Errorf("JSONParseError(%q) = %q, want %q", tc.input, got, want)
 		}
-		if res := ParseJSON(tc.input); !res.IsErr() || res.Err.Err.Name != "SyntaxError" {
+		if res := ParseJSON(tc.input); !res.IsErr() || res.Thrown.ErrVal.Name.ToStringLossy() != "SyntaxError" {
 			t.Errorf("ParseJSON(%q) should be SyntaxError, got %+v", tc.input, res)
 		}
 	}
@@ -161,7 +161,7 @@ func TestParseJSONUnicodeEscapesAndUnderflow(t *testing.T) {
 		"\"\\u00E9\"":        "é",
 		"\"\\uD83D\\uDE00\"": "😀",
 	} {
-		if r := ParseJSON(in); r.IsErr() || r.Value.Str != want {
+		if r := ParseJSON(in); r.IsErr() || r.Value.StrVal.ToStringLossy() != want {
 			t.Errorf("ParseJSON(%q) = %+v, want %q", in, r, want)
 		}
 	}
@@ -170,7 +170,19 @@ func TestParseJSONUnicodeEscapesAndUnderflow(t *testing.T) {
 			t.Errorf("JSONParseError(%q) = %q", in, got)
 		}
 	}
-	if r := ParseJSON("1e-400"); r.IsErr() || r.Value.Number != 0 {
+	if r := ParseJSON("1e-400"); r.IsErr() || r.Value.NumVal != 0 {
 		t.Errorf("1e-400 = %+v, want 0", r)
+	}
+}
+
+func TestParseJSONKeepsLoneSurrogates(t *testing.T) {
+	// A lone surrogate from an escape survives, as in the reference, and keys
+	// differing only in one stay apart.
+	r := ParseJSON("{\"\\uD800\":1,\"\\uDC00\":2}")
+	if r.IsErr() || len(r.Value.ObjectVal) != 2 {
+		t.Fatalf("ParseJSON lone surrogate keys = %+v", r)
+	}
+	if _, ok := r.Value.ObjectVal[0].Key.AsStr(); ok {
+		t.Errorf("key %+v lost its lone surrogate", r.Value.ObjectVal[0].Key)
 	}
 }

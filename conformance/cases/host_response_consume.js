@@ -1,0 +1,27 @@
+// host: fixture
+// The reading methods take the whole body, once.
+const out = []
+const r = host.respond('text')
+const p = r.text()
+out.push([r.bodyUsed, r.body.locked])
+out.push(await p)
+out.push([r.bodyUsed, r.body.locked])
+out.push(await r.text().catch((e) => [e.name, e.message]))
+out.push(await r.json().catch((e) => [e.name, e.message]))
+out.push(await host.respond('json').json())
+out.push(await host.respond('bad-json').json().catch((e) => [e.name, e.message]))
+const bom = host.respond('bom')
+out.push(JSON.stringify(await bom.clone().text()))
+const bytes = await bom.bytes()
+out.push([bytes.constructor.name, [...bytes]])
+const ab = await host.respond('text').arrayBuffer()
+out.push([ab.constructor.name, ab.byteLength])
+const e = host.respond('empty')
+out.push([await e.text(), [...(await e.bytes())], e.bodyUsed])
+out.push(await e.json().catch((x) => [x.name, x.message]))
+out.push(await host.respond('fail').text().catch((x) => [x.name, x.message]))
+out.push(await host.respond('text').blob().catch((x) => [x.name, x.message]))
+out.push(await host.respond('text').formData().catch((x) => [x.name, x.message]))
+const s = host.respond('slow')
+out.push(await s.text())
+return out

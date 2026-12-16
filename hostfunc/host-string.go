@@ -464,6 +464,7 @@ const (
 	bodyAsync
 	bodyDirect
 	bodyLost
+	bodyTask
 )
 
 // NewAsyncHostFunction creates an asynchronous HostFunction.

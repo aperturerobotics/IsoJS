@@ -1,4 +1,4 @@
-package streaming
+package hostfunc
 
 import (
 	"fmt"
@@ -11,8 +11,8 @@ import (
 // JSONParseError returns the SyntaxError message for an invalid JSON string.
 func JSONParseError(text string) string {
 	res := ParseJSON(text)
-	if res.IsErr() && res.Err.Kind == KindError && res.Err.Err != nil {
-		return res.Err.Err.Message
+	if res.IsErr() && res.Thrown.Kind == HostKindError && res.Thrown.ErrVal != nil {
+		return res.Thrown.ErrVal.Message.ToStringLossy()
 	}
 	return "JSON Parse error: Unable to parse JSON string"
 }
@@ -23,7 +23,7 @@ func ParseJSON(text string) HostResult {
 	// Lex the root token, parse one JSON value, and require EOF afterward.
 	p := jsonParser{text: text}
 	fail := func(msg string) HostResult {
-		return ErrResult(ErrorValue(NamedError("SyntaxError", "JSON Parse error: "+msg)))
+		return ErrResult(ErrorValue(NamedHostError("SyntaxError", "JSON Parse error: "+msg)))
 	}
 	tok, errMsg := p.lex()
 	if errMsg != "" {
@@ -57,6 +57,7 @@ type jsonTok struct {
 	kind  tokKind
 	punct byte
 	str   string
+	units []uint16
 	num   float64
 	lit   HostValue
 }
@@ -87,11 +88,11 @@ func (p *jsonParser) lex() (jsonTok, string) {
 		p.i++
 		return jsonTok{kind: tokPunct, punct: c}, ""
 	case c == '"':
-		s, errMsg := p.parseString()
+		units, errMsg := p.parseString()
 		if errMsg != "" {
 			return jsonTok{}, errMsg
 		}
-		return jsonTok{kind: tokStr, str: s}, ""
+		return jsonTok{kind: tokStr, units: units}, ""
 	case c == '\'':
 		return jsonTok{}, "Single quotes (') are not allowed in JSON"
 	case c == '-' || (c >= '0' && c <= '9'):
@@ -132,27 +133,27 @@ func (p *jsonParser) parseWord() jsonTok {
 	return jsonTok{kind: tokIdent, str: rest[:end]}
 }
 
-func (p *jsonParser) parseString() (string, string) {
-	// Advance past opening quote and accumulate UTF-16 code units so surrogate
-	// pairs from \uXXXX escapes decode identically to JS strings.
+func (p *jsonParser) parseString() ([]uint16, string) {
+	// Advance past opening quote and accumulate UTF-16 code units, keeping a
+	// lone surrogate from a \uXXXX escape as the reference does.
 	p.i++
 	var units []uint16
 	for {
 		if p.i >= len(p.text) {
-			return "", "Unterminated string"
+			return nil, "Unterminated string"
 		}
 		c := p.text[p.i]
 		if c == '"' {
 			p.i++
-			return string(utf16.Decode(units)), ""
+			return units, ""
 		}
 		if c <= 0x1f {
-			return "", "Unterminated string"
+			return nil, "Unterminated string"
 		}
 		if c == '\\' {
 			u, errMsg := p.parseEscape()
 			if errMsg != "" {
-				return "", errMsg
+				return nil, errMsg
 			}
 			units = append(units, u)
 			continue
@@ -273,7 +274,7 @@ func (p *jsonParser) value(tok jsonTok) (HostValue, string) {
 	case tokEOF:
 		return UndefinedValue(), "Unexpected EOF"
 	case tokStr:
-		return StringValue(tok.str), ""
+		return HostValue{Kind: HostKindString, StrVal: HostStringFromUTF16(tok.units)}, ""
 	case tokNum:
 		return NumberValue(tok.num), ""
 	case tokLit:
@@ -299,23 +300,23 @@ func (p *jsonParser) parseArray() (HostValue, string) {
 		return UndefinedValue(), errMsg
 	}
 	if tok.kind == tokPunct && tok.punct == ']' {
-		return ArrayValue(nil), ""
+		return HostValue{Kind: HostArray, ArrayVal: []*HostValue{}}, ""
 	}
 
 	// Parse comma-separated elements until closing bracket.
-	var items []HostValue
+	items := []*HostValue{}
 	for {
 		val, errMsg := p.value(tok)
 		if errMsg != "" {
 			return UndefinedValue(), errMsg
 		}
-		items = append(items, val)
+		items = append(items, &val)
 		sep, errMsg := p.lex()
 		if errMsg != "" {
 			return UndefinedValue(), errMsg
 		}
 		if sep.kind == tokPunct && sep.punct == ']' {
-			return ArrayValue(items), ""
+			return HostValue{Kind: HostArray, ArrayVal: items}, ""
 		}
 		if sep.kind != tokPunct || sep.punct != ',' {
 			return UndefinedValue(), "Expected ']'"
@@ -344,9 +345,9 @@ func (p *jsonParser) parseObject() (HostValue, string) {
 	}
 
 	// Parse key:value pairs using an index map so duplicate keys overwrite in O(1).
-	var fields []ObjectField
+	var fields []HostProperty
 	keyIndex := make(map[string]int)
-	key := tok.str
+	key := tok.units
 	for {
 		colon, errMsg := p.lex()
 		if errMsg != "" {
@@ -363,11 +364,11 @@ func (p *jsonParser) parseObject() (HostValue, string) {
 		if errMsg != "" {
 			return UndefinedValue(), errMsg
 		}
-		if idx, exists := keyIndex[key]; exists {
+		if idx, exists := keyIndex[unitsKey(key)]; exists {
 			fields[idx].Value = val
 		} else {
-			keyIndex[key] = len(fields)
-			fields = append(fields, ObjectField{Key: key, Value: val})
+			keyIndex[unitsKey(key)] = len(fields)
+			fields = append(fields, HostProperty{Key: HostStringFromUTF16(key), Value: val})
 		}
 
 		// Advance to next comma-separated property or closing brace.
@@ -388,7 +389,7 @@ func (p *jsonParser) parseObject() (HostValue, string) {
 		if nextKey.kind != tokStr {
 			return UndefinedValue(), "Property name must be a string literal"
 		}
-		key = nextKey.str
+		key = nextKey.units
 	}
 }
 
@@ -418,4 +419,14 @@ func hexDigit(c byte) (byte, bool) {
 		return c - 'A' + 10, true
 	}
 	return 0, false
+}
+
+// unitsKey is a map key for a string's UTF-16 code units, telling apart keys
+// that differ only in a lone surrogate.
+func unitsKey(units []uint16) string {
+	b := make([]byte, 2*len(units))
+	for i, u := range units {
+		b[2*i], b[2*i+1] = byte(u>>8), byte(u)
+	}
+	return string(b)
 }
