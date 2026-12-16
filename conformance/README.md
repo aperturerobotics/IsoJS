@@ -125,10 +125,10 @@ encoding of lone surrogates in `TextEncoder`. The `date_clock_*` cases cover
 the clock and zone paths, including the zone names psychoscript gives UTC
 and GMT. The `modules_fs_*` cases cover the `fs/promises` alias.
 
-With psychoscript 0.9.0 the cases leave 17978 of the crate's 60898 lines
-unrun, down from 21619 when the line check was first run. 12272 of those are
-in files that serve the host API rather than programs, and a program cannot
-run them:
+At isojs `fb0436b` the cases leave 16530 of psychoscript 0.9.0's 60895
+lines unrun, down from 21619 when the line check was first run. 11576 of
+those are in files that serve the host API rather than programs, and a
+program cannot run them:
 
 - `snapshot.rs`, `session.rs`, `live_session.rs`, `module_bytes.rs` and
   `program.rs`: suspending, restoring and serializing a run.
@@ -140,47 +140,38 @@ run them:
   and the embedding API, which the runner reaches only through `console` and
   its module resolver.
 
-The other 5706 lines are in files programs do run (87% of those 44134 lines
-ran). The ledger shows these classes unreachable from a program:
+The other 4954 lines are in files programs do run (89% of those 44134 lines
+ran). The ledger proves 2055 of them unreachable from a program:
 
-- `dead:host-only` (876 lines): functions whose every caller is in a host
-  file or is itself host-only, such as `vm.rs`'s `load_module`,
-  `append_rebased_module`, `park_split`, `park_frames` and `restore_split`,
-  `object.rs`'s `clone_boot_with`, `restore`, `freeze_boot`, `heap_bytes` and
-  `sweep_weak`, `shape.rs`'s `sweep_dead` and `strings.rs`'s `restore`.
-- `dead:no-caller` (138): functions nothing in the crate calls, such as
-  trait impls and entry points only a host calls.
+- `dead:proven-callers` (1480 lines): functions whose every caller is in a
+  host file or is itself proven unreachable.
 - `branch:unreachable` (52): `unreachable!`, `debug_assert` and arms behind
   a receiver check the caller already made.
 - `branch:host-token` (35): arms for `Value::Token` and namespaces, which
   only host values create.
+- `reason:<tag>` (488): lines `conformance/coverage/reasons.txt` explains,
+  each with the source lines that prove it. The largest are the
+  `promises_await` and locale provider options the runner leaves off, and
+  the session and snapshot entry points a host calls.
 
-The remaining 4605 lines have not been shown unreachable. They fall into
-these groups:
+The ledger prints the remaining count as `unexplained`: 2899 lines. Most
+are one arm of a branch whose other arm the cases run (`branch:other`,
+1888, `branch:default-arm`, 155, and `branch-closure`, 220): a limit or
+allocation failure at a site other than the one a limit case trips, or a
+conversion arm that the VM's own operand checks reach first. Fuel and
+suspension arms (`branch:limit`, 81, and `branch:resume`, 65) need a host
+that limits or suspends a run at that exact step. The rest are functions
+whose callers the cases do run but whose bodies they skip
+(`dead:run-caller`, 269) and functions with unproven callers
+(`dead:open-callers`, 221).
 
-- TypeScript erasure in `compiler.rs` (`visit_ts_*`, `is_erased_*`,
-  `unwrap_ts_expr` and the TypeScript arms of `eval_const_expr_rec`). The
-  runner compiles JavaScript only.
-- Parenthesized expression arms. psychoscript parses with parentheses
-  dropped.
-- Internal names: `$Call` and `$ArraySet` in the compiler's `call`, which
-  only psychoscript's own builtin sources use.
-- The export arms of `compiler.rs`'s `stmt`. A program is a script body, so
-  an export fails earlier with "Exports aren't available", which
-  `syntax_export_*` cases cover.
-- Fuel, budget and suspension paths (`branch:limit`, 85, and
-  `branch:resume`, 65), which only a host that limits or suspends a run
-  reaches. The `InvalidData` arm of `helper_throw` belongs here too.
-- `convert.rs`'s `to_data` and `from_data`, which convert values across the
-  host boundary, and `ops.rs`'s `host_item_*`.
-- Fast paths and stepping variants (most of `branch:other`, 2284,
-  `branch:default-arm`, 159, `branch-closure`, 316, `dead:run-caller`, 553,
-  `dead:dead-callers`, 803, and `dead:unnamed`, 340). Their results match
-  the slow paths the cases already run. For example, the fused counting loop
-  `FOR_LOOP_INC` runs only when the compiler proves the index and limit are
-  numbers.
+A fast path is not assumed to match its slow path. The fused counting loop
+`FOR_LOOP_INC` also runs when its counter or limit is an object, and the
+probe that reached it (`for_loop_fused_convert`) found that IsoJS's fused
+compares failed on an object whose `valueOf` returns a BigInt.
 
 The ledger finds callers by name, not by type, so a dead function counts as
 reachable when any function of the same name is called. Its classes
 therefore err toward the residual. Rerun `coverage.sh` after a psychoscript
-upgrade, and when IsoJS adds a fast path, and review the ledger's diff.
+upgrade, and when IsoJS adds a fast path, and review the ledger's diff and
+every `reasons.txt` entry against the new source.
