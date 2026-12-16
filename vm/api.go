@@ -335,6 +335,11 @@ func (v *Vm) BorrowArgs(f Value) Value {
 	return f
 }
 
+// OwnArgs returns a copy of args that stays valid after a call into another
+// function. A borrowing host function (see NativeData.BorrowsArgs) passes its
+// arguments through OwnArgs before it calls JavaScript or another native.
+func (v *Vm) OwnArgs(args []Value) []Value { return v.nativeArgs(args) }
+
 // CalleeData returns the data value a native function was created with.
 func (v *Vm) CalleeData(callee Id) Value {
 	if o := v.Obj(callee); o != nil && o.Native() != nil {

@@ -79,6 +79,8 @@ func (c *Conversions) Convert(v *Vm, hints []Hint, values []Value, coerce bool) 
 }
 
 // Converted is Convert on a copy of values, made only when one converts.
+// It copies before any conversion runs and never reads values afterwards, so
+// a borrowing native (NativeData.BorrowsArgs) may pass its arguments.
 func (c *Conversions) Converted(v *Vm, hints []Hint, values []Value, coerce bool) ([]Value, error) {
 	for _, x := range values {
 		if v.convertible(x) {

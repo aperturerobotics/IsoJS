@@ -16,8 +16,10 @@ type NativeData struct {
 	// Length is the function's virtual length property.
 	Length int
 	// BorrowsArgs marks a host function that reads its argument slice only
-	// during the call and calls no other function, JavaScript or native. A
-	// call instruction then passes a view of the caller's operand stack as the
+	// during the call and never after it calls another function, JavaScript
+	// or native, whose frames reuse that stack; to read past such a call it
+	// takes a copy first (Vm.OwnArgs, or Conversions.Converted). A call
+	// instruction then passes a view of the caller's operand stack as the
 	// arguments instead of copying them, so the function must not keep the
 	// slice or push onto the stack. Only a function with Host set carries it.
 	BorrowsArgs bool

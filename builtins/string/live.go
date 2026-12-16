@@ -312,7 +312,7 @@ func installLiveString(v *jsvm.Vm) {
 	// Create the String constructor with its static methods, then list the
 	// prototype methods and install them with the receiver check.
 	sp := v.Realm.StringProto
-	ctor := v.Ctor("String", 1, lStringCtor, sp, jsvm.UndefVal())
+	ctor := v.BorrowArgs(v.Ctor("String", 1, lStringCtor, sp, jsvm.UndefVal()))
 
 	// fromCharCode and fromCodePoint convert without program code and keep
 	// no argument, so they read their arguments on the operand stack.
@@ -368,11 +368,10 @@ func installLiveString(v *jsvm.Vm) {
 	}
 	specs := make([]jsvm.MethodSpec, len(methods))
 	for i, m := range methods {
-		fn := strMethod(m.name, m.body)
+		specs[i] = jsvm.MethodSpec{Name: m.name, Length: m.length, Fn: strMethod(m.name, m.body)}
 		if m.body == nil {
-			fn = unitMethod(m.name, unitBodies[m.name])
+			specs[i].Fn, specs[i].BorrowsArgs = unitMethod(m.name, unitBodies[m.name]), true
 		}
-		specs[i] = jsvm.MethodSpec{Name: m.name, Length: m.length, Fn: fn}
 	}
 	v.Methods(sp, specs)
 
@@ -433,7 +432,8 @@ func lStringCtor(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsv
 	}
 
 	// Convert an object as psychoscript's string_ctor does: one conversion
-	// list.
+	// list. WithPrimitives copies it before converting, so the constructor
+	// can borrow args.
 	return v.WithPrimitives([]jsvm.Hint{jsvm.HintString}, args[:1], false, func(p []jsvm.Value) (jsvm.Value, error) {
 		s, err := v.ToString(p[0])
 		return v.StrVal(s), err

@@ -205,7 +205,7 @@ func lSumPrecise(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.V
 func installLiveNumber(v *jsvm.Vm) {
 	// Install the Number constructor, its constants and static methods.
 	np := v.Realm.NumberProto
-	ctor := v.Ctor("Number", 1, lNumberCtor, np, jsvm.UndefVal())
+	ctor := v.BorrowArgs(v.Ctor("Number", 1, lNumberCtor, np, jsvm.UndefVal()))
 
 	// List the Number constants, and define each on the constructor.
 	constants := []struct {
@@ -226,9 +226,11 @@ func installLiveNumber(v *jsvm.Vm) {
 	}
 
 	// Create parseInt and parseFloat, define the static predicates on the
-	// constructor, and add the two functions to it.
-	parseInt := v.NativeFunction("parseInt", 2, lParseInt, jsvm.UndefVal())
-	parseFloat := v.NativeFunction("parseFloat", 1, lParseFloat, jsvm.UndefVal())
+	// constructor, and add the two functions to it. Both parse functions and
+	// the constructor borrow their arguments: WithPrimitives copies its list
+	// before a conversion can call JavaScript.
+	parseInt := v.BorrowArgs(v.NativeFunction("parseInt", 2, lParseInt, jsvm.UndefVal()))
+	parseFloat := v.BorrowArgs(v.NativeFunction("parseFloat", 1, lParseFloat, jsvm.UndefVal()))
 	v.Methods(ctor.Obj, []jsvm.MethodSpec{
 		{Name: "isInteger", Length: 1, Fn: numPred(func(n float64) bool { return isFiniteNum(n) && math.Trunc(n) == n })},
 		{Name: "isFinite", Length: 1, Fn: numPred(isFiniteNum)},
@@ -246,15 +248,16 @@ func installLiveNumber(v *jsvm.Vm) {
 	v.Global("isNaN", v.NativeFunction("isNaN", 1, coercedPred(math.IsNaN), jsvm.UndefVal()))
 	v.Global("isFinite", v.NativeFunction("isFinite", 1, coercedPred(isFiniteNum), jsvm.UndefVal()))
 
-	// Install Number.prototype.
+	// Install Number.prototype. The numFormatting methods borrow their
+	// arguments, as numFormatting documents.
 	v.Methods(np, []jsvm.MethodSpec{
-		{Name: "toFixed", Length: 1, Fn: lToFixed},
+		{Name: "toFixed", Length: 1, Fn: lToFixed, BorrowsArgs: true},
 		{Name: "toLocaleString", Length: 0, Fn: numFormat("toLocaleString", func(v *jsvm.Vm, x float64, args []jsvm.Value) (string, error) {
 			return date.LiveNumberToLocaleString(v, date.NumericNumber(x), args, "Number.prototype.toLocaleString")
 		})},
-		{Name: "toExponential", Length: 1, Fn: lToExponential},
-		{Name: "toPrecision", Length: 1, Fn: lToPrecision},
-		{Name: "toString", Length: 1, Fn: lNumToString},
+		{Name: "toExponential", Length: 1, Fn: lToExponential, BorrowsArgs: true},
+		{Name: "toPrecision", Length: 1, Fn: lToPrecision, BorrowsArgs: true},
+		{Name: "toString", Length: 1, Fn: lNumToString, BorrowsArgs: true},
 		{Name: "valueOf", Length: 0, Fn: func(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 			x, err := lthisNum(v, this, "valueOf")
 			return jsvm.NumValue(x), err
@@ -372,6 +375,8 @@ var stringHint = []jsvm.Hint{jsvm.HintString}
 
 // numFormatting is psychoscript's formatting: a numFormat whose one argument,
 // after the receiver's check, is a list of conversions with the number hint.
+// body reads only that argument, and WithPrimitives copies an object one
+// before converting it, so the returned function may borrow its arguments.
 func numFormatting(name string, body func(v *jsvm.Vm, x float64, args []jsvm.Value) (string, error)) jsvm.HostFn {
 	return func(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 		// Require a Number receiver, then format it with body on the

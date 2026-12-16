@@ -154,7 +154,9 @@ func (u unitView) rfind(needle string, from int) int {
 // unitMethod adapts body to a host method. A string receiver with only
 // primitive arguments converts nothing and charges no fuel on the general
 // path, so it reads the receiver live without copying its text; any other
-// call takes strMethod's conversions and reads the converted text.
+// call takes strMethod's conversions and reads the converted text. The
+// returned function borrows its arguments: only the general path can call
+// another function, so it owns a copy of them first.
 func unitMethod(name string, body unitBody) jsvm.HostFn {
 	general := strMethod(name, func(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
 		return body(v, unitView{s: s}, args)
@@ -165,7 +167,7 @@ func unitMethod(name string, body unitBody) jsvm.HostFn {
 	return func(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, self jsvm.Id) (jsvm.Value, error) {
 		// Read a primitive receiver live when no argument can convert.
 		if this.Kind != jsvm.KindStr || slices.ContainsFunc(args, func(a jsvm.Value) bool { return a.Kind == jsvm.KindObj }) {
-			return general(v, this, args, self)
+			return general(v, this, v.OwnArgs(args), self)
 		}
 		var c jsvm.Conversions
 		r, err := body(v, unitView{v: v, id: this.Str, live: true}, args)
