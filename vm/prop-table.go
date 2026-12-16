@@ -54,6 +54,10 @@ func (pt *PropTable) Set(key Atom, val Value, flags PropFlags) {
 	pt.PushNew(key, val, flags)
 }
 
+// propIndexMin is the longest list that has no key index: PushNew builds one
+// when the list grows past it.
+const propIndexMin = 8
+
 // PushNew appends a new property without checking for duplicates.
 func (pt *PropTable) PushNew(key Atom, val Value, flags PropFlags) {
 	idx := len(pt.List)
@@ -61,7 +65,7 @@ func (pt *PropTable) PushNew(key Atom, val Value, flags PropFlags) {
 	pt.List = append(pt.List, Prop{Key: key, Value: val, Flags: flags})
 	if pt.index != nil {
 		pt.index[key] = idx
-	} else if len(pt.List) > 8 {
+	} else if len(pt.List) > propIndexMin {
 		pt.index = make(map[Atom]int, len(pt.List))
 		for i, p := range pt.List {
 			pt.index[p.Key] = i

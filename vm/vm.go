@@ -1337,13 +1337,20 @@ func (v *Vm) accessorWrite(p *Prop, id Id, key Atom, val Value) Res {
 // repeated key replaces the earlier one. A fresh literal is ordinary and
 // extensible; any other object takes the general write.
 func (v *Vm) DefineLiteral(id Id, key Atom, val Value) {
+	v.defineLiteral(id, key, &val)
+}
+
+// defineLiteral is DefineLiteral reading the value through val, which may
+// point into the operand stack: it is read before anything can change the
+// stack.
+func (v *Vm) defineLiteral(id Id, key Atom, val *Value) {
 	// Only a fresh literal's object takes the define path below.
 	obj := v.Heap.Get(id)
 	if obj.Kind != ObjOrdinary || obj.Flags&(FlagFrozen|FlagNonExtensible) != 0 {
-		v.setProp(id, key, val)
+		v.setProp(id, key, *val)
 		return
 	}
-	v.markContained(val)
+	v.markContained(*val)
 
 	// A cached transition from the object's shared shape on key proves key
 	// absent: only an add of a missing key creates one, and the shape's key
@@ -1351,7 +1358,17 @@ func (v *Vm) DefineLiteral(id Id, key Atom, val Value) {
 	from, n := obj.Props.Shape, len(obj.Props.List)
 	shapes := v.Heap.shapes
 	if int(from) < len(shapes) && shapes[from].nextKey == key && int(shapes[from].keys) == n {
-		obj.Props.PushNew(key, val, PropDefault)
+		// Write the property straight into a reserved slot, as pushLiteral
+		// leaves one per named field, while the list is short enough to need
+		// no index; otherwise append through PushNew.
+		if l := obj.Props.List; n < cap(l) && n < propIndexMin && obj.Props.index == nil {
+			l = l[:n+1]
+			p := &l[n]
+			p.Value, p.Key, p.Flags, p.acc = *val, key, PropDefault, nil
+			obj.Props.List = l
+		} else {
+			obj.Props.PushNew(key, *val, PropDefault)
+		}
 		obj.Props.Shape = shapes[from].next
 		return
 	}
@@ -1363,12 +1380,12 @@ func (v *Vm) DefineLiteral(id Id, key Atom, val Value) {
 			p.acc, p.Flags = nil, PropDefault
 			v.reshape(obj)
 		}
-		p.Value = val
+		p.Value = *val
 		return
 	}
 
 	// Add the key along the shared shape tree, as setProp's add path does.
-	obj.Props.PushNew(key, val, PropDefault)
+	obj.Props.PushNew(key, *val, PropDefault)
 	obj.Props.Shape = v.Heap.addShape(from, n, key)
 }
 

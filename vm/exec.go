@@ -2022,7 +2022,7 @@ func (v *Vm) pushLiteral(n int) {
 func (v *Vm) defineLiteralField(key Atom) {
 	n := len(v.Stack) - 1
 	if t := &v.Stack[n-1]; t.Kind == KindObj {
-		v.DefineLiteral(t.Obj, key, v.Stack[n])
+		v.defineLiteral(t.Obj, key, &v.Stack[n])
 	}
 	v.Stack = v.Stack[:n]
 }
