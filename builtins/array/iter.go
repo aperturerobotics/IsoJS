@@ -278,42 +278,52 @@ func aReduceRight(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, 
 	return reduceScan(v, this, args, "reduceRight", true)
 }
 
-// iterCallback calls an array method's callback with one reused argument
-// buffer through the VM's prepared callback frame, so a plain closure
-// callback costs no allocation per element.
+// iterCallback calls an array method's callback through the VM's prepared
+// callback frame, writing each argument straight into the callee's slots, so
+// a plain closure callback costs no allocation per element. An argument past
+// the callee's declared parameters has no slot and is never built.
 type iterCallback struct {
 	run  vm.CallbackRunner
 	this vm.Value
 	arr  vm.Value
-	args [4]vm.Value
-	// callIndex and reduceIndex report whether the callee reads the index
-	// argument of call and of reduce. Building a number Value stores its
-	// kind as one byte, which the callee's wide copy cannot forward from,
-	// so an index nobody reads is left stale instead.
-	callIndex   bool
-	reduceIndex bool
 }
 
 // newIterCallback prepares cb for calls with receiver this over array arr.
 func newIterCallback(v *vm.VM, cb, this, arr vm.Value) *iterCallback {
-	run := v.PrepareCallback(cb)
-	return &iterCallback{run: run, this: this, arr: arr, callIndex: run.Reads(1), reduceIndex: run.Reads(2)}
+	return &iterCallback{run: v.PrepareCallback(cb), this: this, arr: arr}
 }
 
 // call invokes the callback with (element, index, array).
 func (c *iterCallback) call(el vm.Value, i int) (vm.Value, error) {
-	c.args[0], c.args[2] = el, c.arr
-	if c.callIndex {
-		c.args[1] = vm.NumVal(float64(i))
+	w := c.run.Args(3)
+	switch len(w) {
+	case 3:
+		w[2] = c.arr
+		fallthrough
+	case 2:
+		w[1] = vm.NumVal(float64(i))
+		fallthrough
+	case 1:
+		w[0] = el
 	}
-	return c.run.Invoke(c.this, c.args[:3])
+	return c.run.Call(c.this)
 }
 
 // reduce invokes the callback with (accumulator, element, index, array).
 func (c *iterCallback) reduce(acc, el vm.Value, i int) (vm.Value, error) {
-	c.args[0], c.args[1], c.args[3] = acc, el, c.arr
-	if c.reduceIndex {
-		c.args[2] = vm.NumVal(float64(i))
+	w := c.run.Args(4)
+	switch len(w) {
+	case 4:
+		w[3] = c.arr
+		fallthrough
+	case 3:
+		w[2] = vm.NumVal(float64(i))
+		fallthrough
+	case 2:
+		w[1] = el
+		fallthrough
+	case 1:
+		w[0] = acc
 	}
-	return c.run.Invoke(c.this, c.args[:4])
+	return c.run.Call(c.this)
 }

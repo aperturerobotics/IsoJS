@@ -47,6 +47,11 @@ func (v *Vm) Call(f Value, this Value, args []Value) Res {
 // CallbackRunner invokes a non-async, non-generator JS closure repeatedly from
 // a native builtin without per-call heap lookup, frame zeroing, slice copying,
 // or resumable run setup.
+//
+// A call has two steps: Args returns the slots for the arguments, which the
+// caller fills, and Call runs the callee on them. A prepared callee's slots
+// are its own stack window, so each argument is written once, straight where
+// the callee reads it. Invoke does both steps for an argument slice.
 type CallbackRunner struct {
 	v      *Vm
 	callee Value
@@ -61,13 +66,13 @@ type CallbackRunner struct {
 	// than the receiver it is given.
 	arrow   bool
 	lexThis Value
+	// fpos and argc are the stack position and argument count Args set up
+	// for the next Call.
+	fpos int
+	argc int
+	// buf holds the arguments of a callee that is not prepared.
+	buf []Value
 }
-
-// Reads reports whether the callee can observe argument n. A prepared callee
-// sees only its declared parameters, since enter copies no more onto its
-// stack window, so a caller may skip computing a later argument; any other
-// callee sees every argument.
-func (r *CallbackRunner) Reads(n int) bool { return !r.fast || n < r.params }
 
 // PrepareCallback prepares a fast invoker for callee when it is a plain JS
 // closure that does not use rest or arguments objects.
@@ -119,29 +124,24 @@ func (v *Vm) PrepareCallback(callee Value) CallbackRunner {
 	return CallbackRunner{v: v, callee: callee}
 }
 
-// CallFast invokes the prepared callback with this and args.
-func (r *CallbackRunner) CallFast(this Value, args []Value) Res {
-	// Fall back to the generic call path when the callee has no prepared frame.
-	if !r.fast {
-		return r.v.Call(r.callee, this, args)
-	}
-
-	// Return the thrown value, undefined for a suspended run, or the exit value.
-	if r.enter(this, args) {
-		return ErrRes(r.v.takeThrow())
-	}
-	exit := r.v.takeExit()
-	if exit.Kind == ExitSuspend {
-		return Ok(UndefValue())
-	}
-	return Ok(exit.Value)
-}
-
-// enter runs the prepared frame with this and args and reports whether it
-// threw, leaving the result parked as runFrames does. r must be fast.
-func (r *CallbackRunner) enter(this Value, args []Value) bool {
-	// Grow the stack to hold the callee, this and the locals window.
+// Args returns the slots for the next call's first n arguments, for the
+// caller to fill before Call. A prepared callee's slots are its stack window,
+// cut to the parameters it declares, so an argument it cannot see has no slot
+// and need not be computed; its remaining locals are already undefined. Any
+// other callee gets a buffer of n slots the runner owns. Between Args and Call
+// nothing may run on the VM; every Args must be followed by its Call.
+func (r *CallbackRunner) Args(n int) []Value {
+	// Collect a generic callee's arguments in the runner's own buffer.
 	v := r.v
+	r.argc = n
+	if !r.fast {
+		if cap(r.buf) < n {
+			r.buf = make([]Value, n)
+		}
+		return r.buf[:n]
+	}
+
+	// Grow the stack to hold the callee, this and the locals window.
 	fpos := len(v.Stack)
 	need := fpos + 2 + r.locals
 	if cap(v.Stack) >= need {
@@ -151,60 +151,57 @@ func (r *CallbackRunner) enter(this Value, args []Value) bool {
 			v.Stack = append(v.Stack, Value{Kind: KindUndef})
 		}
 	}
+	r.fpos = fpos
 
-	// Place the callee and this, with an arrow function taking its lexical this.
-	v.Stack[fpos] = r.callee
-	v.Stack[fpos+1] = this
-	if r.arrow {
-		v.Stack[fpos+1] = r.lexThis
+	// Clear the locals past the arguments and hand back the argument slots.
+	win := v.Stack[fpos+2 : need]
+	n = min(n, r.params)
+	for i := n; i < len(win); i++ {
+		win[i] = Value{Kind: KindUndef}
 	}
-
-	// Copy up to the declared number of arguments and clear the remaining locals.
-	nCopy := len(args)
-	if nCopy > r.params {
-		nCopy = r.params
-	}
-	for i := 0; i < nCopy; i++ {
-		v.Stack[fpos+2+i] = args[i]
-	}
-	for i := nCopy; i < r.locals; i++ {
-		v.Stack[fpos+2+i] = Value{Kind: KindUndef}
-	}
-
-	// Point the prepared frame at the new stack window and push it.
-	r.frame.PC = 0
-	r.frame.Base = fpos
-	r.frame.HBase = uint32(len(v.handlers))
-	r.frame.Argc = uint32(len(args))
-	v.Frames = append(v.Frames, &r.frame)
-
-	// Run the frame under the native and run depth counters.
-	v.nativeDepth++
-	v.runDepth += 2
-	threw := v.runFrames(false)
-	v.runDepth -= 2
-	v.nativeDepth--
-	return threw
+	return win[:n:n]
 }
 
-// Invoke calls the prepared callback with this and args and returns a thrown
-// value as an error, as Vm.Invoke does. The caller may reuse args once Invoke
-// returns: the prepared path copies them into its frame, and the generic path
-// passes a copy because a native callee may keep its argument slice.
-func (r *CallbackRunner) Invoke(this Value, args []Value) (Value, error) {
-	// Take the generic call path when the callee has no prepared frame.
+// Call runs the callee on the arguments filled in since Args, with receiver
+// this, and returns its result or a thrown value as an error, as Vm.Invoke
+// does: a suspended run returns undefined.
+func (r *CallbackRunner) Call(this Value) (Value, error) {
+	// Take the generic call path when the callee has no prepared frame. A
+	// native callee may keep its argument slice, so it gets a copy.
 	v := r.v
 	if !r.fast {
-		res := v.Call(r.callee, this, v.nativeArgs(args))
+		res := v.Call(r.callee, this, v.nativeArgs(r.buf[:r.argc]))
 		if res.IsErr {
 			return UndefValue(), v.Throw(res.Err)
 		}
 		return res.Value, nil
 	}
 
-	// Run the prepared frame and read its parked result in place: undefined
-	// for a suspended run, else the exit value.
-	if r.enter(this, args) {
+	// Place the callee and this, with an arrow function taking its lexical this.
+	fpos := r.fpos
+	v.Stack[fpos] = r.callee
+	if r.arrow {
+		this = r.lexThis
+	}
+	v.Stack[fpos+1] = this
+
+	// Point the prepared frame at the stack window and push it.
+	r.frame.PC = 0
+	r.frame.Base = fpos
+	r.frame.HBase = uint32(len(v.handlers))
+	r.frame.Argc = uint32(r.argc)
+	v.Frames = append(v.Frames, &r.frame)
+
+	// Run it under the native and run depth counters.
+	v.nativeDepth++
+	v.runDepth += 2
+	threw := v.runFrames(false)
+	v.runDepth -= 2
+	v.nativeDepth--
+
+	// Read the parked result in place: undefined for a suspended run, else
+	// the exit value.
+	if threw {
 		return UndefValue(), v.Throw(v.takeThrow())
 	}
 	val := v.pendingExit.Value
@@ -213,6 +210,13 @@ func (r *CallbackRunner) Invoke(this Value, args []Value) (Value, error) {
 	}
 	v.pendingExit = Exit{}
 	return val, nil
+}
+
+// Invoke calls the callback with this and args. The caller may reuse args
+// once Invoke returns, since they are copied into the call.
+func (r *CallbackRunner) Invoke(this Value, args []Value) (Value, error) {
+	copy(r.Args(len(args)), args)
+	return r.Call(this)
 }
 
 // callClosure pushes a base closure frame and runs it to completion.

@@ -958,16 +958,28 @@ func sortItems(v *vm.VM, src []vm.Value, cmp vm.Value, method string) ([]vm.Valu
 		}
 		copy(defined, sorted)
 	} else {
-		// Call the comparator through a prepared frame with one reused
-		// argument buffer.
+		// Call the comparator through a prepared frame, writing the pair
+		// straight into its argument slots, and read a number result
+		// without converting it.
 		run := v.PrepareCallback(cmp)
-		var pair [2]vm.Value
-		err := mergeSortBy(defined, func(left, right vm.Value) (bool, error) {
-			// Call the comparator and read its result as a number.
-			pair[0], pair[1] = left, right
-			res, err := run.Invoke(vm.UndefVal(), pair[:])
+		err := mergeSortBy(defined, func(left, right *vm.Value) (bool, error) {
+			// Fill the slots the comparator declares, then call it.
+			w := run.Args(2)
+			switch len(w) {
+			case 2:
+				w[1] = *right
+				fallthrough
+			case 1:
+				w[0] = *left
+			}
+			res, err := run.Call(vm.UndefVal())
 			if err != nil {
 				return false, err
+			}
+
+			// Order by the result's sign, converting a non-number.
+			if res.Kind == vm.KindNum {
+				return res.Num > 0, nil
 			}
 			num, err := v.ToNumber(res)
 			if err != nil {
@@ -996,7 +1008,7 @@ func sortItems(v *vm.VM, src []vm.Value, cmp vm.Value, method string) ([]vm.Valu
 // greater reports that left sorts after right; a false result, including a
 // NaN comparison, keeps the left value first. It makes at most n log2 n
 // comparisons and stops at the first error, leaving vals partly merged.
-func mergeSortBy(vals []vm.Value, greater func(left, right vm.Value) (bool, error)) error {
+func mergeSortBy(vals []vm.Value, greater func(left, right *vm.Value) (bool, error)) error {
 	buf := make([]vm.Value, len(vals))
 	var sortRange func(low, high int) error
 	sortRange = func(low, high int) error {
@@ -1013,7 +1025,7 @@ func mergeSortBy(vals []vm.Value, greater func(left, right vm.Value) (bool, erro
 		}
 		left, right, at := low, middle, low
 		for left < middle && right < high {
-			after, err := greater(vals[left], vals[right])
+			after, err := greater(&vals[left], &vals[right])
 			if err != nil {
 				return err
 			}
