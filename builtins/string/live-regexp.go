@@ -590,32 +590,23 @@ func liveRegExpReplace(v *jsvm.Vm, c *jsvm.Conversions, s string, r reRef, rep j
 		template = t
 	}
 
-	// Reset lastIndex for a global pattern and find every match before running any
-	// callback.
+	// Find every match before running any callback. A global pattern starts
+	// at 0 and ends with lastIndex 0, as the exec that finds no more matches
+	// leaves it; nothing can read lastIndex in between.
 	sub := newSubject(s)
+	var matches matchList
 	if r.d.global() {
+		matches = scanMatches(sub, r.d.re, r.d.sticky(), r.d.fullUnicode())
 		r.setLastIndex(0)
-	}
-	var matches []*Match
-	for {
-		m := r.exec(sub)
-		if m == nil {
-			break
-		}
-		matches = append(matches, m)
-		if !r.d.global() {
-			break
-		}
-		if m.Start() == m.End() {
-			r.setLastIndex(sub.advance(m.End(), r.d.fullUnicode()))
-		}
+	} else if m := r.exec(sub); m != nil {
+		matches = matchList{groups: m.Groups, n: len(m.Groups), proto: *m}
 	}
 
 	// A callback hands the matches to the reference's prelude replaceWith,
 	// which returns the string unchanged when none match.
 	if callable {
 		c.Handoff(v)
-		if len(matches) == 0 {
+		if matches.len() == 0 {
 			v.BytecodeBuiltin()
 		}
 	}
@@ -624,11 +615,12 @@ func liveRegExpReplace(v *jsvm.Vm, c *jsvm.Conversions, s string, r reRef, rep j
 	// maximum string length.
 	var out wtf8Builder
 	pos := 0
-	for _, m := range matches {
+	for i := range matches.len() {
+		m := matches.at(i)
 		if m.Start() < pos {
 			continue
 		}
-		out.WriteString(sub.slice(pos, m.Start()))
+		sub.writeSpan(&out, pos, m.Start())
 		if callable {
 			cargs := make([]jsvm.Value, 0, len(m.Groups)+3)
 			for _, g := range m.Groups {
@@ -650,18 +642,68 @@ func liveRegExpReplace(v *jsvm.Vm, c *jsvm.Conversions, s string, r reRef, rep j
 			v.FuelStep()
 			out.WriteString(text)
 		} else {
-			out.WriteString(substitute(template, sub, m))
+			substitute(&out, template, sub, m)
 		}
 		if out.Len() > DefaultMaxStringLength && len16(out.String()) > DefaultMaxStringLength {
 			return jsvm.UndefVal(), v.ThrowRangeError("Invalid string length")
 		}
 		pos = m.End()
 	}
-	out.WriteString(sub.slice(pos, sub.len()))
-	if callable && len(matches) > 0 {
+	sub.writeSpan(&out, pos, sub.len())
+	if callable && matches.len() > 0 {
 		v.BytecodeBuiltin()
 	}
 	return lnewStr(v, out.String())
+}
+
+// matchList holds the matches of one search, n group ranges apiece, packed
+// in one slice. proto carries the pattern's group names for at.
+type matchList struct {
+	groups []Range
+	n      int
+	proto  Match
+}
+
+// len returns the number of matches.
+func (l *matchList) len() int {
+	if l.n == 0 {
+		return 0
+	}
+	return len(l.groups) / l.n
+}
+
+// at returns match i, a view of its ranges in the list.
+func (l *matchList) at(i int) *Match {
+	m := l.proto
+	m.Groups = l.groups[i*l.n : (i+1)*l.n : (i+1)*l.n]
+	return &m
+}
+
+// scanMatches finds every match of a global pattern over sub from 0, as
+// repeated exec calls would: each search starts where the last match ended,
+// one unit (or code point under fullUnicode) further after an empty match,
+// and a sticky pattern stops at the first match that does not start there.
+// One scanner serves the whole search, so it takes the matcher once and
+// allocates nothing per match but the ranges' room.
+func scanMatches(sub *subject, re *Regex, sticky, fullUnicode bool) matchList {
+	// Scan from 0, keeping each match's ranges.
+	var l matchList
+	sc := re.Scan(sub.units)
+	defer sc.Close()
+	for start := 0; ; {
+		m := sc.Find(start)
+		if m == nil || sticky && m.Start() != start {
+			return l
+		}
+		if l.n == 0 {
+			l.n, l.proto = len(m.Groups), *m
+		}
+		l.groups = append(l.groups, m.Groups...)
+		start = m.End()
+		if m.Start() == m.End() {
+			start = sub.advance(start, fullUnicode)
+		}
+	}
 }
 
 // liveRegExpSplit implements String.prototype.split with a RegExp separator.

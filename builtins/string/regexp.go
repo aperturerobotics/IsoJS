@@ -132,6 +132,20 @@ func (s *subject) slice(a, b int) string {
 	return fromUnits(s.units[a:b])
 }
 
+// writeSpan writes the code units [a, b) of the subject to out, clamped as
+// slice clamps them. ASCII text is written straight from the subject's own
+// bytes, with no copy of the span.
+func (s *subject) writeSpan(out *wtf8Builder, a, b int) {
+	if s.ascii {
+		a, b = min(a, s.len()), min(b, s.len())
+		if a < b {
+			out.WriteString(s.text[a:b])
+		}
+		return
+	}
+	out.WriteString(s.slice(a, b))
+}
+
 // advance implements AdvanceStringIndex: past a surrogate pair in Unicode mode, else one code unit.
 func (s *subject) advance(i int, fullUnicode bool) int {
 	if fullUnicode && i+1 < len(s.units) && isHighSurrogate(s.units[i]) && isLowSurrogate(s.units[i+1]) {
@@ -150,14 +164,14 @@ func (s *subject) find(re *Regex, start int) *Match {
 
 // ---------- String methods taking a pattern ----------
 
-// substitute implements GetSubstitution for a RegExp match: $$, $&, $`, $', $n, $nn, and $<name>.
-func substitute(template string, sub *subject, m *Match) string {
+// substitute implements GetSubstitution for a RegExp match: $$, $&, $`, $', $n, $nn, and $<name>,
+// writing the replacement to out.
+func substitute(out *wtf8Builder, template string, sub *subject, m *Match) {
 	// Copy the template, replacing each dollar sequence with the match, its
 	// context, a capture, or a named group, and keeping a dollar that names
 	// nothing.
 	captures := m.Groups[1:]
-	var out wtf8Builder
-	t := []byte(template)
+	t := template
 	for i := 0; i < len(t); {
 		if t[i] != '$' || i+1 >= len(t) {
 			j := i + 1
@@ -173,13 +187,13 @@ func substitute(template string, sub *subject, m *Match) string {
 			out.WriteString("$")
 			i += 2
 		case n == '&':
-			out.WriteString(sub.slice(m.Start(), m.End()))
+			sub.writeSpan(out, m.Start(), m.End())
 			i += 2
 		case n == '`':
-			out.WriteString(sub.slice(0, m.Start()))
+			sub.writeSpan(out, 0, m.Start())
 			i += 2
 		case n == '\'':
-			out.WriteString(sub.slice(m.End(), sub.len()))
+			sub.writeSpan(out, m.End(), sub.len())
 			i += 2
 		case n >= '0' && n <= '9':
 			idx, width := captureIndex(t[i+1:], len(captures))
@@ -189,7 +203,7 @@ func substitute(template string, sub *subject, m *Match) string {
 				continue
 			}
 			if g := captures[idx-1]; g.Valid {
-				out.WriteString(sub.slice(g.Start, g.End))
+				sub.writeSpan(out, g.Start, g.End)
 			}
 			i += 1 + width
 		case n == '<' && len(m.NamedOrder) > 0:
@@ -201,7 +215,7 @@ func substitute(template string, sub *subject, m *Match) string {
 			}
 			name := template[i+2 : i+2+end]
 			if g := m.NamedGroup(name); g.Valid {
-				out.WriteString(sub.slice(g.Start, g.End))
+				sub.writeSpan(out, g.Start, g.End)
 			}
 			i += end + 3
 		default:
@@ -209,12 +223,11 @@ func substitute(template string, sub *subject, m *Match) string {
 			i++
 		}
 	}
-	return out.String()
 }
 
 // captureIndex reads the one- or two-digit capture reference at the start of digits, preferring two digits when
 // they name a capture. It returns the 1-based capture and the digits consumed, or 0 when neither names a capture.
-func captureIndex(digits []byte, count int) (int, int) {
+func captureIndex(digits string, count int) (int, int) {
 	// Prefer a two-digit reference when it names a capture, then a one-digit
 	// reference.
 	isDigit := func(c byte) bool { return c >= '0' && c <= '9' }
