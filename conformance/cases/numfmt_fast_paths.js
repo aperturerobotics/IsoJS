@@ -1,0 +1,12 @@
+const t = (f) => { try { return f() } catch (e) { return e.name + ': ' + e.message } }
+// toString with a radix: specials, rounding that carries into the integer, and long fractions.
+console.log([NaN, Infinity, -Infinity, 0.5, -0.5, 0.999999999999999, 1 - 2 ** -52, 255.99999999999997, 1e21, 1e-7, 2 ** -1074, 0.1, 3.75, -1234.5678, 1e300].map((x) => [2, 3, 7, 16, 36].map((r) => x.toString(r)).join(' ')).join('\n'))
+console.log((0.3).toString(3), (1 / 3).toString(3), (2 / 3).toString(3), (0.5 - 2 ** -54).toString(2), (35.99999999999999).toString(36), (15.999999999999998).toString(16), (7.999999999999999).toString(8))
+// toPrecision and toFixed with rounding and zero padding.
+console.log((0).toPrecision(5), (123.456).toPrecision(10), (1e21).toPrecision(3), (9.5).toPrecision(1), (0.000123).toPrecision(2), (99.99).toPrecision(3), (-0).toPrecision(2), (1.45).toFixed(1), (1e-10).toPrecision(21), (5e-324).toPrecision(3), (1.7976931348623157e308).toPrecision(21))
+// Math.f16round over subnormals, rounding to even, overflow and specials.
+console.log([0, -0, 1, 1.0009765625, 1.00048828125, 1.000732421875, 65504, 65519.99, 65520, -65520, 1e10, 6.1e-5, 5.960464477539063e-8, 2.9802322387695312e-8, 2.98023223876953125e-8 * 1.5, 1e-9, -1e-9, 0.1, 3.14159, NaN, Infinity, -Infinity, 2 ** -24 * 3, 2 ** -15 * 1.5, 1023.75, 2047.5, 2048.5].map((x) => Object.is(Math.f16round(x), -0) ? '-0' : Math.f16round(x)).join(' '))
+// Math.sumPrecise: cancellation, infinities, NaN, -0, huge magnitudes and many terms that carry.
+const many = Array.from({ length: 5000 }, (_, i) => (i % 2 ? 1e308 : -1e308) + i * 1e-300)
+console.log([[], [-0], [-0, -0], [0, -0], [1e308, 1e308, -1e308], [1, 1e100, 1, -1e100], [Infinity, 1], [-Infinity, -1], [Infinity, -Infinity], [NaN, 1], [0.1, 0.2, 0.3, -0.6], [1e-320, 1e-320, -1e-320], [2 ** 1023, 2 ** 1023, -(2 ** 1023)], [5e-324, -5e-324, 5e-324], [1, 2 ** -60, 2 ** -60, -1], [Number.MAX_VALUE, Number.MAX_VALUE], [-Number.MAX_VALUE, -Number.MAX_VALUE], many, Array(3000).fill(1e308).concat(Array(3000).fill(-1e308)), Array(5000).fill(0.1), [1, 2 ** -53, 2 ** -106], [1, -(2 ** -53), -(2 ** -106)], [2 ** 53, 1, 2 ** -2], [1, 2 ** -53 + 2 ** -105], [-1, -(2 ** -53) - 2 ** -105]].map((a) => { const r = Math.sumPrecise(a); return Object.is(r, -0) ? '-0' : r }).join(' '))
+console.log(t(() => Math.sumPrecise([1, '2'])), t(() => Math.sumPrecise(5)), t(() => Math.sumPrecise([1n])), Math.sumPrecise(new Set([1, 2])), Math.sumPrecise(new Float64Array([0.5, 0.25])))

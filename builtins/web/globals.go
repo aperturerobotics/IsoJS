@@ -269,14 +269,18 @@ func (c *cloner) cloneArray(id vm.ID, depth int) (vm.Value, error) {
 	return c.cloneFields(id, c.remember(id, m.NewArray(items)), depth)
 }
 
-// cloneFields reads every own enumerable string-keyed entry of id through
-// its getters, then defines a clone of each on copy.
+// cloneFields reads every own enumerable string-keyed entry of id, refusing
+// program getters, then defines a clone of each on copy.
 func (c *cloner) cloneFields(id vm.ID, copy vm.Value, depth int) (vm.Value, error) {
 	// Read all the entries before copying any.
 	m := c.m
 	keys := m.OwnKeys(id)
 	vals := make([]vm.Value, len(keys))
 	for i, k := range keys {
+		// A built-in cannot call a program getter, as psychoscript refuses.
+		if m.ProgramGetter(id, k) {
+			return vm.Undef(), m.UnreachableAccessor(k)
+		}
 		val, err := m.Get(id, k)
 		if err != nil {
 			return vm.Undef(), err

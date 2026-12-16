@@ -199,6 +199,10 @@ func readPairs(m *vm.VM, init vm.Value, headers bool) ([]Pair, error) {
 	keys := m.OwnKeys(init.Obj)
 	out := make([]Pair, 0, len(keys))
 	for _, k := range keys {
+		// A built-in cannot call a program getter, as psychoscript refuses.
+		if m.ProgramGetter(init.Obj, k) {
+			return nil, m.UnreachableAccessor(k)
+		}
 		value, err := builtinString(m, m.GetObj(init.Obj, k))
 		if err != nil {
 			return nil, err
