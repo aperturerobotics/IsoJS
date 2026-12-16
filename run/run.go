@@ -27,7 +27,7 @@ const (
 	ThreadStackBase = 256 << 10
 	// MaxCompileLevels is the maximum nesting level a program may have and still
 	// compile.
-	MaxCompileLevels  = 1 << 16
+	MaxCompileLevels  = compiler.MaxCompileLevels
 	compileNestedBase = 64 << 10
 )
 
@@ -464,7 +464,7 @@ func compileWithBudget(
 	}
 
 	// Compare in levels rather than bytes so large sources cannot overflow the products.
-	if len(code) > inlineBudget/CompileStackPerLevel && NestingBound(code, typescript) > MaxCompileLevels {
+	if len(code) > inlineBudget/CompileStackPerLevel && compiler.NestingBound(code, typescript) > MaxCompileLevels {
 		return nil, &CompileError{
 			Kind:    DiagParseError,
 			Message: "SyntaxError: Program is nested too deeply to compile.",

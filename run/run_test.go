@@ -482,15 +482,15 @@ func TestCompileWithBudgetLimits(t *testing.T) {
 		t.Fatalf("expected size error, got %+v", cerr)
 	}
 
-	// Nesting deeper than MaxCompileLevels is rejected.
-	deep := strings.Repeat("(", MaxCompileLevels) + strings.Repeat(")", MaxCompileLevels)
+	// Nesting past MaxCompileLevels by compiler.NestingBound is rejected. The
+	// bound counts each parenthesis as a token and a group, so psychoscript
+	// 0.9.0 refuses 32769 nested parentheses and compiles 32767.
+	deep := strings.Repeat("(", 32769) + "1" + strings.Repeat(")", 32769)
 	if _, cerr := compileWithBudget(deep, false, FreshStrings(), len(deep), RunStackBudget, false, nil); cerr == nil ||
 		!strings.Contains(cerr.Message, "nested too deeply") {
 		t.Fatalf("expected nesting error, got %+v", cerr)
 	}
-
-	// Exactly MaxCompileLevels levels (MaxCompileLevels-1 brackets) still compiles.
-	ok := strings.Repeat("(", MaxCompileLevels-1) + strings.Repeat(")", MaxCompileLevels-1)
+	ok := strings.Repeat("(", 32767) + "1" + strings.Repeat(")", 32767)
 	if _, cerr := compileWithBudget(ok, false, FreshStrings(), len(ok), RunStackBudget, false, nil); cerr != nil {
 		t.Fatalf("expected boundary nesting to compile, got %+v", cerr)
 	}

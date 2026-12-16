@@ -1,4 +1,4 @@
-package foundation
+package compiler
 
 import (
 	"fmt"
@@ -7,7 +7,7 @@ import (
 )
 
 func jsBound(code string) int {
-	return Bound(code, false)
+	return NestingBound(code, false)
 }
 
 func TestNestingBracketsInStringsCommentsTemplatesAndRegexesDoNotCount(t *testing.T) {
@@ -133,7 +133,7 @@ func TestNestingTypeScriptHidesNoNesting(t *testing.T) {
 	}
 
 	for _, c := range cases {
-		if b := Bound(c, true); b < n {
+		if b := NestingBound(c, true); b < n {
 			preview := c
 			if len(preview) > 70 {
 				preview = preview[:70]
@@ -144,7 +144,7 @@ func TestNestingTypeScriptHidesNoNesting(t *testing.T) {
 
 	// Ordinary TypeScript comparisons stay bounded without inflating across lines.
 	lines := "const narrow = width < 80\nconst wide = width > 120\nif (narrow) { f<A, B>(a, b) }\n"
-	if b := Bound(strings.Repeat(lines, 200), true); b >= 40 {
+	if b := NestingBound(strings.Repeat(lines, 200), true); b >= 40 {
 		t.Fatalf("ordinary TS lines bound = %d, want < 40", b)
 	}
 }
@@ -200,7 +200,7 @@ func TestNestingAdditionalBranches(t *testing.T) {
 	}
 
 	// TypeScript raw scan with '<', plus prefix/value/keyword classifications.
-	if b := Bound("const x = a++ / T<A<B<C>>>", true); b < 5 {
+	if b := NestingBound("const x = a++ / T<A<B<C>>>", true); b < 5 {
 		t.Fatalf("TS raw angle scan bound = %d", b)
 	}
 	if b := jsBound("const o = { get x() { return this && null || true && false }, static: 1 }; void 0; o.if"); b < 1 {

@@ -259,17 +259,6 @@ func delimiterCompile(code string, _ bool, _ *Strings, module bool) (*Program, *
 	return &Program{Protos: []*FuncProto{entry}, Source: code}, nil
 }
 
-// NestingBound bounds the syntactic nesting depth of code by its deepest delimiter nesting.
-func NestingBound(code string, _ bool) int {
-	deepest := 0
-	scanDelimiters(code, func(depth int) {
-		if depth > deepest {
-			deepest = depth
-		}
-	})
-	return deepest + 1
-}
-
 // scanDelimiters walks code tracking bracket depth, skipping strings and comments. It returns the
 // byte offset and message of the first structural error.
 func scanDelimiters(code string, onDepth func(int)) (int, string, bool) {

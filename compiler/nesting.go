@@ -1,13 +1,13 @@
-package foundation
+package compiler
 
 import "strings"
 
 // backtickByte is the ASCII code for a template literal backtick delimiter.
 const backtickByte byte = 0x60
 
-// Bound returns a conservative upper bound on how deeply code's syntax nests,
+// NestingBound returns a conservative upper bound on how deeply code's syntax nests,
 // scanning bytes directly without parsing. Set typescript to true for TypeScript source.
-func Bound(code string, typescript bool) int {
+func NestingBound(code string, typescript bool) int {
 	// Initialize the scanner with a root frame for the program body.
 	s := scanner{
 		src:    code,

@@ -41,6 +41,16 @@ func CompileInternal(source string, atoms *Strings) (*Program, *CompileError) {
 }
 
 func compileAs(source string, typescript bool, atoms *Strings, internal, syncModule bool) (*Program, *CompileError) {
+	// Refuse source nested past MaxCompileLevels unparsed, as psychoscript's
+	// compile entry does (run.rs 503-515). A bound never exceeds the byte
+	// length, so only longer sources are scanned.
+	if len(source) > MaxCompileLevels && NestingBound(source, typescript) > MaxCompileLevels {
+		return nil, &CompileError{
+			Kind:    DiagnosticParseError,
+			Message: "SyntaxError: Program is nested too deeply to compile.",
+		}
+	}
+
 	// Reject empty or whitespace-only source.
 	if isBlankSource(source) {
 		return nil, &CompileError{

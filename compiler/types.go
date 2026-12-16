@@ -58,9 +58,12 @@ const (
 	// MaxNesting is psychoscript's limit on statements, expressions and
 	// patterns nested in one another, checked over the parsed tree.
 	MaxNesting = 2000
-	// maxParseRecursion bounds the parser's recursion, matching the run
-	// layer's MaxCompileLevels.
-	maxParseRecursion = 1 << 16
+	// MaxCompileLevels is the most levels, by NestingBound, a program is
+	// parsed with; Compile refuses a deeper one unparsed, as psychoscript's
+	// MAX_COMPILE_LEVELS does.
+	MaxCompileLevels = 1 << 16
+	// maxParseRecursion bounds the parser's recursion at the same depth.
+	maxParseRecursion = MaxCompileLevels
 
 	// SupportedSyntax summarizes the supported language subset for error diagnostics.
 	SupportedSyntax = "This is a restricted JavaScript-like language. " +
