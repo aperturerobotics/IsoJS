@@ -171,7 +171,7 @@ func TestPromisePrimitives(t *testing.T) {
 		t.Fatalf("resolve must queue 2 jobs, got %d", v.Jobs.Len())
 	}
 	for i, want := range []Reaction{r1, r2} {
-		j := v.Jobs.Pending()[i]
+		j := *v.Jobs.At(i)
 		if j.Kind != JobReaction || j.Reaction.Target != want.Target || j.Outcome.IsErr || j.Outcome.Value.Num != 7 {
 			t.Fatalf("job %d = %+v", i, j)
 		}
@@ -188,9 +188,9 @@ func TestPromisePrimitives(t *testing.T) {
 	v.Jobs.Reset()
 	r3 := Reaction{Kind: ReactionResolve, Target: v.NewPromise()}
 	v.AddReaction(p, r3)
-	if !pd.Handled || v.Jobs.Len() != 1 || v.Jobs.Pending()[0].Outcome.IsErr || v.Jobs.Pending()[0].Outcome.Value.Num != 7 ||
-		v.Jobs.Pending()[0].Reaction.Target != r3.Target || v.Jobs.Pending()[0].Kind != JobReaction {
-		t.Fatalf("reaction on a fulfilled promise: handled=%v jobs=%+v", pd.Handled, v.Jobs.Pending())
+	if !pd.Handled || v.Jobs.Len() != 1 || v.Jobs.At(0).Outcome.IsErr || v.Jobs.At(0).Outcome.Value.Num != 7 ||
+		v.Jobs.At(0).Reaction.Target != r3.Target || v.Jobs.At(0).Kind != JobReaction {
+		t.Fatalf("reaction on a fulfilled promise: handled=%v jobs=%d", pd.Handled, v.Jobs.Len())
 	}
 	if len(pd.Reactions) != 0 {
 		t.Fatal("a settled promise must not store reactions")
@@ -206,8 +206,8 @@ func TestPromisePrimitives(t *testing.T) {
 	if qd.Status != PromiseRejected || !v.SameValue(qd.Value, reason) || qd.Reactions != nil {
 		t.Fatal("reject must record the reason and take the reactions")
 	}
-	if v.Jobs.Len() != 1 || !v.Jobs.Pending()[0].Outcome.IsErr || !v.SameValue(v.Jobs.Pending()[0].Outcome.Err, reason) || v.Jobs.Pending()[0].Kind != JobReaction {
-		t.Fatalf("reject must queue an error job: %+v", v.Jobs.Pending())
+	if v.Jobs.Len() != 1 || !v.Jobs.At(0).Outcome.IsErr || !v.SameValue(v.Jobs.At(0).Outcome.Err, reason) || v.Jobs.At(0).Kind != JobReaction {
+		t.Fatalf("reject must queue an error job, got %d jobs", v.Jobs.Len())
 	}
 	v.RejectPromise(q, NumValue(1))
 	v.ResolvePromise(q, NumValue(2))
@@ -216,8 +216,8 @@ func TestPromisePrimitives(t *testing.T) {
 	}
 	v.Jobs.Reset()
 	v.AddReaction(q, r2)
-	if !qd.Handled || v.Jobs.Len() != 1 || !v.Jobs.Pending()[0].Outcome.IsErr || !v.SameValue(v.Jobs.Pending()[0].Outcome.Err, reason) {
-		t.Fatalf("reaction on a rejected promise must queue an error job: %+v", v.Jobs.Pending())
+	if !qd.Handled || v.Jobs.Len() != 1 || !v.Jobs.At(0).Outcome.IsErr || !v.SameValue(v.Jobs.At(0).Outcome.Err, reason) {
+		t.Fatalf("reaction on a rejected promise must queue an error job, got %d jobs", v.Jobs.Len())
 	}
 
 	// Non-promise objects are ignored by every primitive.
@@ -235,8 +235,8 @@ func TestEnqueueJobAndInbox(t *testing.T) {
 	v := NewDefault()
 	v.EnqueueJob(ThenableJob(3, UndefValue(), UndefValue()))
 	v.EnqueueJob(Job{Kind: JobReaction, Reaction: Reaction{Target: 4}})
-	if v.Jobs.Len() != 2 || v.Jobs.Pending()[0].Reaction.Target != 3 || v.Jobs.Pending()[1].Reaction.Target != 4 || v.Jobs.Pending()[0].Kind != JobThenable {
-		t.Fatalf("EnqueueJob must append in order: %+v", v.Jobs.Pending())
+	if v.Jobs.Len() != 2 || v.Jobs.At(0).Reaction.Target != 3 || v.Jobs.At(1).Reaction.Target != 4 || v.Jobs.At(0).Kind != JobThenable {
+		t.Fatalf("EnqueueJob must append in order: %+v", v.Jobs.Len())
 	}
 	v.EnqueueInbox(5, Settlement{Value: NumValue(1)})
 	v.EnqueueInbox(6, Settlement{Err: NumValue(2), IsErr: true})
@@ -1831,38 +1831,97 @@ func TestDeliverAbruptAndDelegate(t *testing.T) {
 	}
 }
 
-// TestJobQueueReusesItsArray checks the queue stays FIFO across a drain and a
-// compaction, and that enqueueing and running one job at a time allocates
-// nothing once the array exists.
+// TestJobQueueReusesItsArray checks the queue stays FIFO across wraps and
+// growth, that a running job keeps its slot while the jobs it enqueues and
+// runs nested grow the ring, and that a chain of jobs each enqueueing the
+// next reuses the same slots without allocating.
 func TestJobQueueReusesItsArray(t *testing.T) {
-	// FIFO order holds while the head advances and Push compacts the prefix.
+	// take runs the oldest job with f nested inside it and returns its target.
 	var q JobQueue
+	take := func(f func()) Id {
+		job := q.Take()
+		got := job.Reaction.Target
+		if f != nil {
+			f()
+		}
+		if job.Reaction.Target != got {
+			t.Fatalf("running job changed from %d to %d", got, job.Reaction.Target)
+		}
+		q.Release()
+		return got
+	}
+
+	// FIFO order holds while the head wraps around the ring.
 	for i := range 4 {
 		q.Push(Job{Reaction: Reaction{Target: Id(i)}})
 	}
 	for want := range 2 {
-		if got := q.Pop().Reaction.Target; got != Id(want) {
-			t.Fatalf("pop %d: got %d", want, got)
+		if got := take(nil); got != Id(want) {
+			t.Fatalf("take %d: got %d", want, got)
 		}
 	}
 	for i := 4; i < 8; i++ {
 		q.Push(Job{Reaction: Reaction{Target: Id(i)}})
 	}
 	for want := 2; want < 8; want++ {
-		if got := q.Pop().Reaction.Target; got != Id(want) {
-			t.Fatalf("pop %d: got %d", want, got)
+		if got := take(nil); got != Id(want) {
+			t.Fatalf("take %d: got %d", want, got)
 		}
 	}
-	if q.Len() != 0 {
-		t.Fatalf("drained queue has %d jobs", q.Len())
+	if q.Len() != 0 || len(q.buf) != 8 {
+		t.Fatalf("drained queue: %d jobs in %d slots", q.Len(), len(q.buf))
 	}
 
-	// One job in, one job out reuses the first slot.
-	allocs := testing.AllocsPerRun(100, func() {
-		q.Push(Job{Reaction: Reaction{Target: 1}})
-		q.Pop()
+	// A running job keeps its slot while the jobs it enqueues grow the
+	// array and nested runs drain and compact it, and the mark sees it.
+	// model is the FIFO order the queue must follow.
+	var model []Id
+	push := func(id Id) {
+		q.Push(Job{Reaction: Reaction{Target: id}})
+		model = append(model, id)
+	}
+	push(100)
+	model = model[1:]
+	outer := take(func() {
+		for i := range 40 {
+			push(Id(200 + i))
+			if i%3 == 0 {
+				want := model[0]
+				model = model[1:]
+				if got := take(func() { push(Id(300 + i)) }); got != want {
+					t.Fatalf("nested take: got %d, want %d", got, want)
+				}
+			}
+			if len(q.pins) != 1 || q.buf[q.pins[0]].Reaction.Target != 100 {
+				t.Fatalf("pins %v lost the running job", q.pins)
+			}
+		}
 	})
-	if allocs != 0 {
-		t.Fatalf("push and pop allocate %.1f times", allocs)
+	if outer != 100 || len(q.pins) != 0 {
+		t.Fatalf("outer = %d, pins %v", outer, q.pins)
+	}
+	for q.Len() > 0 {
+		if got := take(nil); got != model[0] {
+			t.Fatalf("drain: got %d, want %d", got, model[0])
+		}
+		model = model[1:]
+	}
+	for i, job := range q.buf[:cap(q.buf)] {
+		if job != (Job{}) {
+			t.Fatalf("slot %d kept job %d after the drain", i, job.Reaction.Target)
+		}
+	}
+
+	// A job that enqueues the next one, as an await does, keeps reusing
+	// the same slots and never allocates.
+	size := len(q.buf)
+	q.Push(Job{Reaction: Reaction{Target: 1}})
+	allocs := testing.AllocsPerRun(1000, func() {
+		q.Take()
+		q.Push(Job{Reaction: Reaction{Target: 1}})
+		q.Release()
+	})
+	if allocs != 0 || len(q.buf) != size {
+		t.Fatalf("a chain of jobs allocates %.1f times and grows the ring to %d", allocs, len(q.buf))
 	}
 }

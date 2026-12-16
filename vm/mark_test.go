@@ -62,7 +62,6 @@ var markDecided = map[string]string{
 	"BigIntStore":    "root through RefTracer",
 	"HeapMeter":      "byte counts",
 	"Slice":          "times",
-	"runningJobs":    "root",
 	"driveUntil":     "root",
 	"gc":             "collector state",
 	"extraRoots":     "root: the embedding's holders",

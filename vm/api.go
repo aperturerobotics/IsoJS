@@ -779,8 +779,8 @@ func (v *Vm) RunJobs() error {
 		if v.gc.wanted {
 			v.safePoint()
 		}
-		job := v.Jobs.Pop()
-		v.runJob(&job)
+		v.runJob(v.Jobs.Take())
+		v.Jobs.Release()
 		if v.Fatal != nil {
 			return fmt.Errorf("%s", v.Fatal.Message)
 		}
@@ -821,16 +821,18 @@ func (v *Vm) RunJobsUntil(p Value) error {
 			v.safePoint()
 		}
 		// Each job costs the driver's unit, as in drive.
-		job := v.Jobs.Pop()
+		job := v.Jobs.Take()
 		if v.tickDue() {
 			if errVal := v.tick(); errVal != nil {
+				v.Jobs.Release()
 				if v.Fatal != nil {
 					return fmt.Errorf("%s", v.Fatal.Message)
 				}
 				return v.Throw(*errVal)
 			}
 		}
-		v.runJob(&job)
+		v.runJob(job)
+		v.Jobs.Release()
 		if v.Fatal != nil {
 			return fmt.Errorf("%s", v.Fatal.Message)
 		}

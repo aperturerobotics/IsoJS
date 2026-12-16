@@ -1,25 +1,40 @@
 package vm
 
-// JobQueue is the VM's FIFO microtask queue. It owns one backing array: Pop
-// advances a head index and clears the slot it leaves, and the head rewinds to
-// the start once the queue drains, so a run that enqueues and runs one job at
-// a time, as every await does, reuses the same slot and never allocates. Push
-// moves the pending jobs down to the start before it would grow the array, so
-// the array stays within twice the largest number of jobs pending at once.
+// JobQueue is the VM's FIFO microtask queue, a ring over one backing array
+// whose length is a power of two. A job runs in place: Take moves the head
+// past the job and pins its slot, and Release clears the slot once the job
+// returns, so the collector marks a running job where it sits and no job
+// is copied out of the queue. A run that enqueues the next job from the
+// one running, as every await does, alternates between two slots and never
+// allocates.
+//
+// The ring is full when the pending jobs reach back to the oldest pinned
+// slot. Add then moves the pinned jobs, without the released slots between
+// them, and the pending jobs into a new array of at least twice their
+// number. The running jobs keep reading the old array, whose contents stay
+// as they were; the new copies are what the mark reads and Release clears.
+// Jobs run nested, as a native that drains the queue does, so pins form a
+// stack and Release pops the innermost.
 type JobQueue struct {
-	buf  []Job
+	// buf is the ring; its length is zero or a power of two.
+	buf []Job
+	// head is the slot of the oldest pending job.
 	head int
+	// n is the number of pending jobs.
+	n int
+	// pins holds the slot of each running job, innermost last.
+	pins []int32
 }
 
 // Len returns the number of pending jobs.
 func (q *JobQueue) Len() int {
-	return len(q.buf) - q.head
+	return q.n
 }
 
-// Pending returns the pending jobs, oldest first. The slice aliases the queue
-// and is valid until the next Push, Pop or Reset.
-func (q *JobQueue) Pending() []Job {
-	return q.buf[q.head:]
+// At returns the i'th pending job, oldest first. The pointer is valid
+// until the next Push, Add, Take or Reset.
+func (q *JobQueue) At(i int) *Job {
+	return &q.buf[(q.head+i)&(len(q.buf)-1)]
 }
 
 // Push appends job to the end of the queue.
@@ -28,45 +43,69 @@ func (q *JobQueue) Push(job Job) {
 }
 
 // Add appends a zero job to the end of the queue and returns it for the
-// caller to fill in place, which saves building a Job, several hundred
-// bytes, in a temporary and copying it in. The pointer is valid until the
-// next Push, Add, Pop or Reset. Every slot past len(buf) is zero, since Pop,
-// Reset and the reclaim below clear each slot they leave, so a slot within
-// capacity needs no clearing.
+// caller to fill in place, which saves building a Job in a temporary and
+// copying it in. The pointer is valid until the next Push, Add, Take or
+// Reset. Every free slot is zero, since Release, Reset and the move to a
+// new array leave none set, so a free slot needs no clearing.
 func (q *JobQueue) Add() *Job {
-	// Reclaim the popped prefix before append would reallocate.
-	if len(q.buf) == cap(q.buf) && q.head > 0 {
-		n := copy(q.buf, q.buf[q.head:])
-		clear(q.buf[n:])
-		q.buf = q.buf[:n]
-		q.head = 0
+	// Grow when the next slot is the oldest pinned one or the ring is full.
+	tail := (q.head + q.n) & (len(q.buf) - 1)
+	if q.n == len(q.buf) || len(q.pins) > 0 && tail == int(q.pins[0]) {
+		q.grow()
+		tail = q.head + q.n
 	}
-	if len(q.buf) < cap(q.buf) {
-		q.buf = q.buf[:len(q.buf)+1]
-	} else {
-		q.buf = append(q.buf, Job{})
-	}
-	return &q.buf[len(q.buf)-1]
+	q.n++
+	return &q.buf[tail]
 }
 
-// Pop removes and returns the oldest job. The queue must not be empty.
-func (q *JobQueue) Pop() Job {
-	// Take the head job and clear its slot so the queue holds no stale references.
-	job := q.buf[q.head]
-	q.buf[q.head] = Job{}
-	q.head++
-
-	// Rewind to the start of the array once the queue drains.
-	if q.head == len(q.buf) {
-		q.buf = q.buf[:0]
-		q.head = 0
+// grow moves the pinned and pending jobs to the start of a new array with
+// room for at least as many again.
+func (q *JobQueue) grow() {
+	// Size the new array for the jobs it keeps.
+	keep := len(q.pins) + q.n
+	size := 8
+	for size < 2*keep {
+		size *= 2
 	}
-	return job
+	buf := make([]Job, size)
+
+	// Pinned jobs first, innermost last, then the pending jobs in order.
+	for i, p := range q.pins {
+		buf[i] = q.buf[p]
+		q.pins[i] = int32(i)
+	}
+	for i := range q.n {
+		buf[len(q.pins)+i] = *q.At(i)
+	}
+	q.buf = buf
+	q.head = len(q.pins)
 }
 
-// Reset drops every pending job and keeps the array.
+// Take removes the oldest job from the pending jobs and returns it,
+// pinned in place until the matching Release. The queue must not be
+// empty.
+func (q *JobQueue) Take() *Job {
+	// Advance past the job and pin its slot.
+	p := q.head
+	q.head = (p + 1) & (len(q.buf) - 1)
+	q.n--
+	q.pins = append(q.pins, int32(p))
+	return &q.buf[p]
+}
+
+// Release ends the innermost job Take returned and clears its slot so the
+// queue keeps no stale references.
+func (q *JobQueue) Release() {
+	n := len(q.pins) - 1
+	q.buf[q.pins[n]] = Job{}
+	q.pins = q.pins[:n]
+}
+
+// Reset drops every pending and running job and keeps the array.
 func (q *JobQueue) Reset() {
+	// Clear every slot, then empty the queue and its pins.
 	clear(q.buf)
-	q.buf = q.buf[:0]
 	q.head = 0
+	q.n = 0
+	q.pins = q.pins[:0]
 }

@@ -199,14 +199,11 @@ func (m *marker) roots() {
 
 	// Queued jobs, the jobs running now, settled host results, and the
 	// promise a drive waits on.
-	for i := range v.Jobs.Pending() {
-		m.job(&v.Jobs.Pending()[i])
+	for i := range v.Jobs.Len() {
+		m.job(v.Jobs.At(i))
 	}
-	for i := range v.runningJobs {
-		r := &v.runningJobs[i]
-		m.reaction(&r.Reaction)
-		m.val(r.Outcome.Value)
-		m.val(r.Outcome.Err)
+	for _, p := range v.Jobs.pins {
+		m.job(&v.Jobs.buf[p])
 	}
 	for i := range v.Inbox {
 		m.obj(v.Inbox[i].Promise)

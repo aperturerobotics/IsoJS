@@ -820,14 +820,17 @@ func (v *Vm) driveLoop(until Id) Res {
 
 		// Run the next queued microtask job if available.
 		if v.Jobs.Len() > 0 {
-			job := v.Jobs.Pop()
+			job := v.Jobs.Take()
 			if v.tickDue() {
 				if errVal := v.tick(); errVal != nil {
+					v.Jobs.Release()
 					return ErrRes(*errVal)
 				}
 			}
 			v.handover()
-			if r := v.runJob(&job); r.IsErr && v.Fatal != nil {
+			r := v.runJob(job)
+			v.Jobs.Release()
+			if r.IsErr && v.Fatal != nil {
 				return r
 			}
 			continue
@@ -892,26 +895,10 @@ func (v *Vm) NeverSettlesError() Value {
 	)
 }
 
-// runJob executes a single microtask Job from the VM job queue. It keeps
-// the job's reaction and outcome on runningJobs while it runs, so a
-// collection inside the job keeps what the job names; the body never
-// writes to the job, so the copy names the same values. Copying rather
-// than keeping the pointer keeps the caller's job off the Go heap, and as
-// a runningJob is free of Go pointers the copy is a plain move with no
-// write barrier, into storage reused from job to job.
+// runJob executes a single microtask Job. The job sits pinned in the
+// queue while it runs, where the collector marks what it names; the body
+// never writes to the job.
 func (v *Vm) runJob(job *Job) Res {
-	// Push the copy and run the body. The pop leaves the slot as it is,
-	// since the mark reads only up to the length and the slot keeps no Go
-	// memory alive.
-	n := len(v.runningJobs)
-	v.runningJobs = append(v.runningJobs, runningJob{Reaction: job.Reaction, Outcome: job.Outcome})
-	r := v.runJobBody(job)
-	v.runningJobs = v.runningJobs[:n]
-	return r
-}
-
-// runJobBody is the body of runJob.
-func (v *Vm) runJobBody(job *Job) Res {
 	if job.Kind == JobThenable {
 		v.runThenableJob(job)
 		return Ok(UndefValue())
