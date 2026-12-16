@@ -333,17 +333,48 @@ func textDecoderCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Valu
 	}
 
 	// Read the fatal and ignoreBOM flags from an options object.
+	var r optionReads
 	fatal, ignoreBOM := false, false
 	if opts := vm.Arg(args, 1); opts.Kind == vm.KindObj {
-		fatal = m.Truthy(m.GetObj(opts.Obj, m.Atoms.Intern("fatal")))
-		ignoreBOM = m.Truthy(m.GetObj(opts.Obj, m.Atoms.Intern("ignoreBOM")))
+		fatal = r.flag(m, opts.Obj, "fatal")
+		ignoreBOM = r.flag(m, opts.Obj, "ignoreBOM")
 	}
 	id := m.Alloc(vm.Obj{
 		Proto:   m.Realm.DecoderProto,
 		Kind:    vm.ObjDecoder,
 		Payload: &vm.DecoderData{Encoding: "utf-8", Fatal: fatal, IgnoreBOM: ignoreBOM},
 	})
-	return vm.ObjVal(id), nil
+	return r.result(m, vm.ObjVal(id))
+}
+
+// optionReads reads options as psychoscript's get_obj does in a built-in
+// outside with_reads: a program getter is not called, reads as undefined and
+// records the first such key, and once the built-in has finished its work
+// with that value, the call fails with the unreachable accessor TypeError
+// instead of returning, as checked_native does.
+type optionReads struct {
+	fault   vm.Atom
+	faulted bool
+}
+
+// flag reads option name of object id as a boolean.
+func (r *optionReads) flag(m *vm.VM, id vm.ID, name string) bool {
+	key := m.Atoms.Intern(name)
+	if m.ProgramGetter(id, key) {
+		if !r.faulted {
+			r.fault, r.faulted = key, true
+		}
+		return false
+	}
+	return m.Truthy(m.GetObj(id, key))
+}
+
+// result is the built-in's result v, or the fault a read recorded.
+func (r *optionReads) result(m *vm.VM, v vm.Value) (vm.Value, error) {
+	if r.faulted {
+		return vm.Undef(), m.UnreachableAccessor(r.fault)
+	}
+	return v, nil
 }
 
 func textDecoderDecode(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
@@ -361,11 +392,12 @@ func textDecoderDecode(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Va
 
 	// Read the stream option: undefined and null are off, an object's
 	// stream is read as a boolean, and anything else is refused.
+	var r optionReads
 	stream := false
 	switch opts := vm.Arg(args, 1); opts.Kind {
 	case vm.KindUndef, vm.KindNull:
 	case vm.KindObj:
-		stream = m.Truthy(m.GetObj(opts.Obj, m.Atoms.Intern("stream")))
+		stream = r.flag(m, opts.Obj, "stream")
 	default:
 		return vm.Undef(), m.ThrowTypeError("TextDecoder.decode expects an options object.")
 	}
@@ -375,5 +407,5 @@ func textDecoderDecode(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Va
 	if err != nil {
 		return vm.Undef(), m.ThrowTypeError(err.Error())
 	}
-	return m.StrVal(ExternalText(out)), nil
+	return r.result(m, m.StrVal(ExternalText(out)))
 }
