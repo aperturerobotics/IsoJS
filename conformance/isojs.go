@@ -24,6 +24,9 @@ const runTimeoutMS = 5000
 // that allocated since the last, and "ruin" does the same but ruins what a
 // collection misses instead of freeing it, so a root the collector misses
 // shows as a failed case rather than as one object turning into another.
+// A case with a leading `// gc: on` line collects in every mode, since it
+// passes only when slots are reused; ruin mode runs it in free mode.
+// psychoscript, which always collects, ignores the line.
 var gcMode = os.Getenv("ISOJS_GC")
 
 // RunIsoJS compiles and runs source as a program body on a fresh IsoJS VM and
@@ -40,7 +43,8 @@ func runIsoJS(source string, launch engine.Launcher) string {
 	timeout := uint64(runTimeoutMS)
 	limits := vm.Limits{TimeoutMS: &timeout, Clock: vm.ClockThreadCPU}
 	applyFixtureLimits(source, &limits)
-	limits.Collect = gcMode != ""
+	gcCase := leadingDirective(source, "// gc: on")
+	limits.Collect = gcMode != "" || gcCase
 	v := engine.NewBuiltinsVM(limits, &logs, nil)
 	if c := parseFixtureClock(source); c != nil {
 		v.DateClock = c
@@ -81,7 +85,7 @@ func runIsoJS(source string, launch engine.Launcher) string {
 	entry.SetClosure(&vm.ClosureData{Proto: proto, Home: vm.NoID})
 	var res, drove vm.Res
 	if gcMode == "free" || gcMode == "ruin" {
-		v.StressCollect(gcMode == "ruin")
+		v.StressCollect(gcMode == "ruin" && !gcCase)
 	}
 	v.Pinned(func() {
 		v.HostSafe(func() {
