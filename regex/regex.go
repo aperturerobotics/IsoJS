@@ -60,14 +60,22 @@ func (re *Regex) FindFrom(units []uint16, start int) *Match {
 	default:
 		groups, match = make([]Range, n), &Match{}
 	}
-	groups[0] = Range{Start: s, End: e, Valid: true}
-	for i, g := range m.groups {
-		if g.start != noPos && g.end != noPos {
-			groups[i+1] = Range{Start: g.start, End: g.end, Valid: true}
-		}
-	}
+	m.report(groups, s, e)
 	*match = Match{Groups: groups, NamedOrder: re.namedOrder, NamedMap: re.namedMap}
 	return match
+}
+
+// report fills groups, one longer than m's capture groups, with the match
+// from s to e and each group that took part, clearing the rest.
+func (m *matcher) report(groups []Range, s, e int) {
+	groups[0] = Range{Start: s, End: e, Valid: true}
+	for i, g := range m.groups {
+		r := Range{}
+		if g.start != noPos && g.end != noPos {
+			r = Range{Start: g.start, End: g.end, Valid: true}
+		}
+		groups[i+1] = r
+	}
 }
 
 // matchAlloc2 and matchAlloc4 are a Match with room for the ranges of a

@@ -125,20 +125,27 @@ func takeMatcher(prog *program, in input, unicode bool) *matcher {
 	m.subject = in
 	m.in = &m.subject
 	m.unicode = unicode
+	m.reset()
+	return m
+}
+
+// reset readies m for a new search of its subject: the step count, the
+// backtrack stack, and every loop and group unset.
+func (m *matcher) reset() {
+	// Clear the step budget and the backtrack stack.
 	m.steps = 0
 	m.aborted = false
 	m.bts = append(m.bts[:0], btEntry{kind: btExhausted})
 
 	// Start every loop and group unset.
-	m.loops = slices.Grow(m.loops[:0], prog.loops)[:prog.loops]
+	m.loops = slices.Grow(m.loops[:0], m.prog.loops)[:m.prog.loops]
 	for i := range m.loops {
-		m.loops[i] = loopData{entry: in.left}
+		m.loops[i] = loopData{entry: m.subject.left}
 	}
-	m.groups = slices.Grow(m.groups[:0], prog.groups)[:prog.groups]
+	m.groups = slices.Grow(m.groups[:0], m.prog.groups)[:m.prog.groups]
 	for i := range m.groups {
 		m.groups[i] = groupData{noPos, noPos}
 	}
-	return m
 }
 
 // spareBacktrackCap bounds the backtrack stack a spare matcher keeps, about

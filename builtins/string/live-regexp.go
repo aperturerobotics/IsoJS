@@ -536,9 +536,11 @@ func lMatchAll(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (js
 	// Collect every match from that position, leaving lastIndex alone, and return
 	// the values iterator.
 	sub := newSubject(s)
+	sc := r.d.re.Scan(sub.units)
+	defer sc.Close()
 	var out []jsvm.Value
 	for pos := int(max(start, 0)); pos <= sub.len(); {
-		m := sub.find(r.d.re, pos)
+		m := sc.Find(pos)
 		if m == nil || (r.d.sticky() && m.Start() != pos) {
 			break
 		}
@@ -693,9 +695,11 @@ func liveRegExpSplit(v *jsvm.Vm, s string, r reRef, lim uint32) (jsvm.Value, err
 		out = append(out, x)
 		return uint32(len(out)) >= lim, nil
 	}
+	sc := re.Scan(sub.units)
+	defer sc.Close()
 	p, q := 0, 0
 	for q < sub.len() {
-		m := sub.find(re, q)
+		m := sc.Find(q)
 		if m == nil || m.Start() >= sub.len() {
 			break
 		}
