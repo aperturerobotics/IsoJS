@@ -2440,7 +2440,7 @@ func (v *Vm) execSetProp(f *Frame, objVal, val Value, op *Op) execStatus {
 func (v *Vm) execLoadMethod(f *Frame, op *Op) execStatus {
 	// execGetProp reads synchronously and pushes the method above the
 	// receiver; the swap puts the receiver on top for the call.
-	st := v.execGetProp(f, v.top(), Atom(op.A), int(op.B))
+	st := v.readProp(f, v.top(), Atom(op.A), int(op.B), false)
 	if st == execContinue {
 		n := len(v.Stack)
 		v.Stack[n-1], v.Stack[n-2] = v.Stack[n-2], v.Stack[n-1]
@@ -2448,8 +2448,16 @@ func (v *Vm) execLoadMethod(f *Frame, op *Op) execStatus {
 	return st
 }
 
-// execGetProp reads property key from objVal, using an inline cache slot when available.
+// execGetProp reads property key from objVal, using an inline cache slot when
+// available. An inherited getter the cache names may run as a frame of the
+// running loop, which pushes its result when it returns.
 func (v *Vm) execGetProp(f *Frame, objVal Value, key Atom, icIdx int) execStatus {
+	return v.readProp(f, objVal, key, icIdx, true)
+}
+
+// readProp is execGetProp; without frames it runs every getter to completion
+// before returning, for a caller that uses the result itself.
+func (v *Vm) readProp(f *Frame, objVal Value, key Atom, icIdx int, frames bool) execStatus {
 	// Nullish receivers throw; other primitives read string length or their
 	// realm prototype with the primitive as the getter's receiver.
 	if objVal.Kind == KindUndef || objVal.Kind == KindNull {
@@ -2484,6 +2492,11 @@ func (v *Vm) execGetProp(f *Frame, objVal Value, key Atom, icIdx int) execStatus
 		if p := v.icHit(ic, obj, key); p != nil {
 			v.push(p.Value)
 			return execContinue
+		}
+		if frames {
+			if g, ok := v.icGetter(ic, obj, key); ok {
+				return v.pushGetterFrame(g, objVal)
+			}
 		}
 		// An own property answers first on ordinary objects and functions,
 		// before a function's virtual name and length.
@@ -2589,7 +2602,9 @@ func (v *Vm) icHit(ic *ICSlot, obj *Obj, key Atom) *Prop {
 	}
 
 	// A prototype entry holds while obj still inherits from Holder and its
-	// shape, or its empty property list, rules out an own key.
+	// shape, or its empty property list, rules out an own key. protoICProp
+	// states the same check for accessors; this copy keeps the method load
+	// hit free of a call.
 	if obj.Proto != ic.Holder {
 		return nil
 	}
@@ -2602,6 +2617,64 @@ func (v *Vm) icHit(ic *ICSlot, obj *Obj, key Atom) *Prop {
 		}
 	}
 	return nil
+}
+
+// protoICProp returns the holder's property for key that ic's prototype
+// entry names, data or accessor, while the entry holds for obj: obj still
+// inherits from Holder and its shape, or its empty property list, rules out
+// an own key.
+func (v *Vm) protoICProp(ic *ICSlot, obj *Obj, key Atom) *Prop {
+	if !ic.Proto || obj.Proto != ic.Holder {
+		return nil
+	}
+	byShape := ic.Shape != 0 && ic.Shape == obj.Props.Shape && obj.Kind == ObjOrdinary
+	if byShape || (ic.Shape == 0 && len(obj.Props.List) == 0 && obj.Kind != ObjClosure && obj.Kind != ObjNative) {
+		if h := v.Heap.Get(ic.Holder); int(ic.Index) < len(h.Props.List) {
+			if p := &h.Props.List[ic.Index]; p.Key == key {
+				return p
+			}
+		}
+	}
+	return nil
+}
+
+// icGetter returns the getter of the inherited accessor ic names for obj,
+// when it is a closure a plain frame runs: not async, a generator or a class
+// constructor.
+func (v *Vm) icGetter(ic *ICSlot, obj *Obj, key Atom) (Id, bool) {
+	// The entry must still name an accessor with a callable closure getter.
+	p := v.protoICProp(ic, obj, key)
+	if p == nil || !p.IsAccessor() {
+		return NoID, false
+	}
+	g, ok := callableHalf(p.Getter())
+	if !ok || g.Kind != KindObj {
+		return NoID, false
+	}
+	gobj := v.Heap.Get(g.Obj)
+	if gobj.Kind != ObjClosure {
+		return NoID, false
+	}
+	if proto := gobj.Closure().Proto; proto.IsAsync || proto.IsGen || proto.IsCtor {
+		return NoID, false
+	}
+	return g.Obj, true
+}
+
+// pushGetterFrame calls getter g on receiver as a frame of the running loop,
+// as getProp's Call would run it to completion: the same frame, step and
+// depth limit, and the getter's result lands where the read's would.
+func (v *Vm) pushGetterFrame(g Id, receiver Value) execStatus {
+	// Lay out the call as [getter, receiver] with no arguments, then push
+	// its frame; a refused frame throws at the read.
+	fpos := len(v.Stack)
+	v.push(ObjValue(g))
+	v.push(receiver)
+	if thrown, failed := v.pushClosureFrame(g, fpos, 0, false, false); failed {
+		v.Stack = v.Stack[:fpos]
+		return v.throwOp(thrown)
+	}
+	return execContinue
 }
 
 // fillProtoIC records in ic a read of key that object id answers from its
@@ -2632,9 +2705,13 @@ func (v *Vm) fillProtoIC(ic *ICSlot, id Id, key Atom) {
 		return
 	}
 
-	// Cache the prototype's plain data property for key, if it has one.
+	// Cache the prototype's plain data or accessor property for key, if it has
+	// one; a read takes an accessor entry only through icGetter.
 	idx := v.Heap.Get(obj.Proto).Props.Find(key)
-	if idx < 0 || !isCachableData(&v.Heap.Get(obj.Proto).Props.List[idx]) {
+	if idx < 0 {
+		return
+	}
+	if p := &v.Heap.Get(obj.Proto).Props.List[idx]; !isCachableData(p) && !p.IsAccessor() {
 		return
 	}
 	*ic = ICSlot{Shape: shape, Index: int32(idx), Holder: obj.Proto, Proto: true}
