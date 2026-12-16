@@ -1,0 +1,1 @@
+!! syntax 2:23 SyntaxError: An export assignment cannot be used in a namespace. Code must be plain JavaScript written as a program body.\n    at <program>:2:23\n\n  1 | // lang: typescript\n> 2 | declare namespace N { export = y }\n    |                       ^

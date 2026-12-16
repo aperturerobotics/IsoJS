@@ -1,0 +1,1 @@
+!! syntax 1:15 SyntaxError: Numeric separator must be exactly one underscore. Code must be plain JavaScript written as a program body.\n    at <program>:1:15\n\n> 1 | const x = 1e5__6\n    |               ^

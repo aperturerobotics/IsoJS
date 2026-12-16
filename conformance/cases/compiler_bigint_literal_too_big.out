@@ -1,0 +1,1 @@
+!! syntax 1:1 RangeError: Maximum BigInt size exceeded\n    at <program>:1:1\n\n> 1 | 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff…\n    | ^

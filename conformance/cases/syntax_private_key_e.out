@@ -1,0 +1,1 @@
+!! syntax 1:33 SyntaxError: Private identifier '#x' is not allowed in property names. Code must be plain JavaScript written as a program body.\n    at <program>:1:33\n\n> 1 | class A { #x = 1; m() { const { #x: a } = this } }\n    |                                 ^

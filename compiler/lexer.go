@@ -676,6 +676,11 @@ func (l *lexer) scanNumber(start int, lineBefore bool) token {
 			if l.pos < len(l.src) && (l.src[l.pos] == '+' || l.src[l.pos] == '-') {
 				l.pos++
 			}
+			// The exponent's first character must be a digit: a separator
+			// there is an unexpected character, as acorn reports it.
+			if l.pos < len(l.src) && l.src[l.pos] == '_' {
+				return l.failExponent(start)
+			}
 			if scanDigits(10) == 0 {
 				return l.failExponent(start)
 			}

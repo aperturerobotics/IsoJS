@@ -1077,9 +1077,17 @@ func (p *parser) parseAmbientDecl(start uint32) Stmt {
 	if p.isContextual("global") {
 		p.next()
 		if p.cur.kind == tokLBrace {
-			p.skipBalanced(tokLBrace, tokRBrace)
+			p.skipNamespaceBody(false)
 		}
 		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
+	}
+	if p.isContextual("namespace") || p.isContextual("module") {
+		st := p.save()
+		p.next()
+		if !p.cur.lineBefore && (p.cur.kind == tokIdent || p.cur.kind == tokString) {
+			return p.parseTSNamespace(start)
+		}
+		p.restore(st)
 	}
 	p.skipToBlockOrSemi()
 	return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
@@ -1102,7 +1110,7 @@ func (p *parser) parseTSNamespace(start uint32) Stmt {
 		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
 	}
 	if p.inAmbient > 0 {
-		p.skipBalanced(tokLBrace, tokRBrace)
+		p.skipNamespaceBody(!isStringMod)
 		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
 	}
 	if isStringMod {
@@ -1118,7 +1126,12 @@ func (p *parser) parseTSNamespace(start uint32) Stmt {
 			continue
 		}
 		if p.cur.kind == tokExport {
+			at := p.cur.start
 			p.next()
+			if p.cur.kind == tokAssign {
+				p.fail(exportAssignInNamespace, at)
+				return nil
+			}
 		}
 		if p.isContextual("type") || p.isContextual("interface") || p.isContextual("declare") {
 			_, _ = p.tryParseTSStmt()
@@ -1133,6 +1146,49 @@ func (p *parser) parseTSNamespace(start uint32) Stmt {
 	}
 	p.expect(tokRBrace)
 	return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
+}
+
+// exportAssignInNamespace is the parse error for `export =` in a namespace
+// body, which TypeScript allows only in a quoted module or the global scope.
+const exportAssignInNamespace = "An export assignment cannot be used in a namespace."
+
+// skipNamespaceBody skips the braced body of an ambient namespace (ns true)
+// or of a quoted module or global block (ns false), checking only the export
+// assignments the reference refuses: one at namespace level, including in a
+// namespace nested anywhere inside.
+func (p *parser) skipNamespaceBody(ns bool) {
+	p.next() // '{'
+	for p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
+		switch {
+		case p.cur.kind == tokLBrace:
+			p.skipNamespaceBody(ns)
+			continue
+		case p.cur.kind == tokExport:
+			at := p.cur.start
+			p.next()
+			if ns && p.cur.kind == tokAssign {
+				p.fail(exportAssignInNamespace, at)
+				return
+			}
+			continue
+		case p.isContextual("namespace") || p.isContextual("module"):
+			p.next()
+			if p.cur.kind == tokIdent && !p.cur.lineBefore {
+				for p.next(); p.cur.kind == tokDot; {
+					p.next()
+					p.next()
+				}
+				if p.cur.kind == tokLBrace {
+					p.skipNamespaceBody(true)
+				}
+			}
+			continue
+		}
+		p.next()
+	}
+	if p.cur.kind == tokRBrace {
+		p.next()
+	}
 }
 
 func (p *parser) skipToStmtEnd() {
@@ -1299,7 +1355,12 @@ func (p *parser) skipTSTypePrimary() {
 		}
 		return
 	case tokTypeof:
+		// A type query names a value: an entity name, this, or import(...).
 		p.next()
+		if p.cur.kind != tokIdent && p.cur.kind != tokThis && p.cur.kind != tokImport {
+			p.fail(unexpectedToken(p.lex.src, p.cur.start), p.cur.start)
+			return
+		}
 		p.skipTSTypePrimary()
 		return
 	case tokNew:
@@ -3835,6 +3896,12 @@ func (p *parser) parsePropertyKey() (Expr, string) {
 	case tokBigInt:
 		p.next()
 		return &BigIntLit{Sp: Span{Start: tok.start, End: tok.end}, Val: tok.bigInt, Raw: tok.raw}, tok.bigInt.String()
+	case tokPrivateIdent:
+		// Class members take their private names before calling here, so a
+		// private name is an object literal's or pattern's key.
+		p.fail("Private identifier '"+tok.text+"' is not allowed in property names", tok.start)
+		p.next()
+		return &IdentExpr{Sp: Span{Start: tok.start, End: tok.end}, Name: tok.text}, tok.text
 	default:
 		prop := p.expectPropName()
 		return &IdentExpr{Sp: Span{Start: prop.start, End: prop.end}, Name: prop.text}, prop.text

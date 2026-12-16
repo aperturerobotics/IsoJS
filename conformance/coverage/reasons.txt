@@ -221,3 +221,20 @@ thread_clock.rs 41-43,47-49 host-api ThreadClock::current and now, called by no 
 thread_clock.rs fn:task host-api the task port, used only by Handle's clone and drop
 thread_clock.rs 131-142,146-151,154-157,186-188 host-api the cross-thread Handle, made only by ThreadClock::current
 thread_clock.rs 174 invariant thread_info on the calling thread's own live port does not fail
+
+# builtins/collections.rs arms. Every Promise static is a native object when
+# setup marks it, so the miss arm of that if let never runs. map_get and
+# map_has run as plain natives only from conversion and protocol hooks
+# (every program call goes through call_fast_native's MapGet and MapHas),
+# and those hooks pass interned keys: a property atom, a hint name, or an
+# index key the native JSON walk only hands to Date's and URL's own toJSON
+# (convert.rs 290 to 300). A native frame gets Input::Threw only after a
+# catching call and Input::Finished only after a generator resume; the
+# forEach frame makes plain calls and the combine frame resumes nothing.
+# The forEach frame's receiver passed map_of, the collect frame's own slot
+# holds the array collect_items made, and make_error returns an object.
+builtins/collections.rs 96 invariant every Promise static is an object at setup
+builtins/collections.rs 253,282 invariant the plain native's key comes from a hook, which passes an interned string
+builtins/collections.rs 346,569 invariant the frame makes no catching call and resumes no generator
+builtins/collections.rs 352,561,590 invariant the frame's slot holds the Map, Set or array its entry made
+builtins/collections.rs 659 invariant make_error returns an object
