@@ -211,3 +211,13 @@ bytecode.rs fn:len host-stats PosTable::len, read only by mem_stats.rs 579
 bytecode.rs fn:iter host-snapshot read only by module encoding (module_bytes.rs 888) and PosTable's Debug form
 bytecode.rs 870-883,885-886 host-snapshot PosTableIter::next, reached only through iter
 bytecode.rs 902-904 test-only PosTable's Debug form, never formatted by the runner
+
+# thread_clock.rs: the crate reads CPU time only through
+# ThreadClock::current_now (cpu.rs 141, 159, 195), which reads the calling
+# thread's own port. ThreadClock::current and now, and the Mach Handle they
+# hold (its clone, drop and the task port they use), are public API for a
+# host that reads another thread's clock; nothing in the crate calls them.
+thread_clock.rs 41-43,47-49 host-api ThreadClock::current and now, called by no crate code
+thread_clock.rs fn:task host-api the task port, used only by Handle's clone and drop
+thread_clock.rs 131-142,146-151,154-157,186-188 host-api the cross-thread Handle, made only by ThreadClock::current
+thread_clock.rs 174 invariant thread_info on the calling thread's own live port does not fail

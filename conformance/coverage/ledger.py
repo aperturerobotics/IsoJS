@@ -25,6 +25,11 @@ execute. Each missed line takes one class:
   dead:open-callers   in an unentered function whose call sites are missed
                       lines of classes not yet proven
   dead:unnamed        in an unentered closure or macro body with no named fn
+  gap:after-diverge   a line holding only a closing brace right after a
+                      statement that never falls through (throw!, return,
+                      continue, break, unreachable!, panic!): the brace has
+                      no code, and the coverage region it ends after the
+                      diverging statement can never count
   branch:<arm>        in a function the cases entered; <arm> names what the
                       missed run's line or its opening arm shows:
                         unreachable  unreachable!, debug_assert or an arm
@@ -37,8 +42,8 @@ execute. Each missed line takes one class:
                         other        none of the above
   branch-closure      in a closure inside an entered function
 
-Proven classes are every host-file line, reason:*, dead:proven-callers,
-branch:unreachable and branch:host-token. The other classes are open: a case
+Proven classes are every host-file line, reason:*, gap:after-diverge,
+dead:proven-callers, branch:unreachable and branch:host-token. The other classes are open: a case
 should run them or reasons.txt should say why none can. The call graph is a
 name search, not a type-resolved one, so a function counts as called when any
 same-named call site exists; classes err toward open.
@@ -260,11 +265,32 @@ def arm_class(f, line):
         k -= 1
 
 
+DIVERGE = re.compile(r'^\s*(throw!\(|return\b|continue\b|break\b|unreachable!|panic!)')
+
+
+def after_diverge(f, line):
+    # Whether the line is a lone closing brace whose block's last statement,
+    # on the lines just before it, never falls through.
+    if src[f][line - 1].strip() not in ('}', '};', '},'):
+        return False
+    k = line - 2
+    while k >= 0 and src[f][k].strip() == '':
+        k -= 1
+    if k < 0 or not src[f][k].strip().endswith(';'):
+        return False
+    j = k
+    while j > 0 and not re.search(r'[;{}]\s*$', src[f][j - 1].strip()):
+        j -= 1
+    return bool(DIVERGE.match(' '.join(t.strip() for t in src[f][j:k + 1])))
+
+
 def base_class(f, line):
     # The class of a missed line, with an unentered function's class left as
     # ('dead', (file, name)) for the fixpoint below.
     if (f, line) in reason:
         return 'reason:' + reason[(f, line)]
+    if after_diverge(f, line):
+        return 'gap:after-diverge'
     o = named_owner(f, line)
     if o is None:
         return 'dead:unnamed'
@@ -279,7 +305,7 @@ def base_class(f, line):
 
 
 base = {(f, n): base_class(f, n) for f in lines for n, c in lines[f].items() if c == 0}
-PROVEN = re.compile(r'^(reason:|dead:proven-callers$|branch:unreachable$|branch:host-token$)')
+PROVEN = re.compile(r'^(reason:|gap:after-diverge$|dead:proven-callers$|branch:unreachable$|branch:host-token$)')
 dead = {k for k, hits in by_def.items() if not any(hits)}
 
 
