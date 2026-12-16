@@ -970,9 +970,13 @@ func sortItems(v *vm.VM, src []vm.Value, cmp vm.Value, method string) ([]vm.Valu
 	} else {
 		// Call the comparator through a prepared frame, writing the pair
 		// straight into its argument slots, and read a number result
-		// without converting it.
+		// without converting it. The fuel is psychoscript's sortWith: the
+		// handoff, a back-edge after each comparison, fifty-one after each
+		// merge, fifty at the end, and no native fee for the call.
+		v.Fuel(vm.NativeFuel + vm.FnFuel)
 		run := v.PrepareCallback(cmp)
-		err := mergeSortBy(defined, func(left, right *vm.Value) (bool, error) {
+		merged := func() { v.Fuel(vm.NativeFuel + vm.FnFuel) }
+		err := mergeSortBy(defined, merged, func(left, right *vm.Value) (bool, error) {
 			// Fill the slots the comparator declares, then call it.
 			w := run.Args(2)
 			switch len(w) {
@@ -988,18 +992,20 @@ func sortItems(v *vm.VM, src []vm.Value, cmp vm.Value, method string) ([]vm.Valu
 			}
 
 			// Order by the result's sign, converting a non-number.
-			if res.Kind == vm.KindNum {
-				return res.Num > 0, nil
+			num := res.Num
+			if res.Kind != vm.KindNum {
+				if num, err = v.ToNumber(res); err != nil {
+					return false, err
+				}
 			}
-			num, err := v.ToNumber(res)
-			if err != nil {
-				return false, err
-			}
+			v.FuelStep()
 			return num > 0, nil
 		})
 		if err != nil {
 			return nil, err
 		}
+		v.Fuel(vm.NativeFuel)
+		v.BytecodeBuiltin()
 	}
 
 	// Follow the defined values with the undefined ones, then the holes.
@@ -1016,9 +1022,10 @@ func sortItems(v *vm.VM, src []vm.Value, cmp vm.Value, method string) ([]vm.Valu
 // merge sort whose merges compare the next left value with the next right
 // one, in post-order, so a comparator sees the same pairs in the same order.
 // greater reports that left sorts after right; a false result, including a
-// NaN comparison, keeps the left value first. It makes at most n log2 n
-// comparisons and stops at the first error, leaving vals partly merged.
-func mergeSortBy(vals []vm.Value, greater func(left, right *vm.Value) (bool, error)) error {
+// NaN comparison, keeps the left value first. merged runs after each merge.
+// It makes at most n log2 n comparisons and stops at the first error,
+// leaving vals partly merged.
+func mergeSortBy(vals []vm.Value, merged func(), greater func(left, right *vm.Value) (bool, error)) error {
 	buf := make([]vm.Value, len(vals))
 	var sortRange func(low, high int) error
 	sortRange = func(low, high int) error {
@@ -1053,6 +1060,7 @@ func mergeSortBy(vals []vm.Value, greater func(left, right *vm.Value) (bool, err
 		at += copy(buf[at:], vals[left:middle])
 		copy(buf[at:], vals[right:high])
 		copy(vals[low:high], buf[low:high])
+		merged()
 		return nil
 	}
 	return sortRange(0, len(vals))
@@ -1071,16 +1079,26 @@ func sortDefault(v *vm.VM, defined []vm.Value, method string) ([]vm.Value, error
 			"pass a comparator for objects, e.g. (a, b) => a.age - b.age")
 	}
 
-	// Convert objects as String would, then classify the primitives.
+	// Convert the objects to strings as String would, in one conversion
+	// list, as psychoscript's sort_default does.
+	var objects []vm.Value
+	for _, el := range defined {
+		if el.Kind == vm.KindObj {
+			objects = append(objects, el)
+		}
+	}
+	var c vm.Conversions
+	if err := c.Convert(v, sortHints, objects, true); err != nil {
+		return nil, err
+	}
+
+	// Classify the primitives.
 	prims := make([]vm.Value, len(defined))
 	allNum, allNumeric := len(defined) > 0, len(defined) > 0
 	for i, el := range defined {
 		p := el
 		if el.Kind == vm.KindObj {
-			var err error
-			if p, err = v.ToPrimitive(el, vm.HintString); err != nil {
-				return nil, err
-			}
+			p, objects = objects[0], objects[1:]
 		}
 		prims[i] = p
 		allNum = allNum && p.Kind == vm.KindNum
@@ -1104,6 +1122,7 @@ func sortDefault(v *vm.VM, defined []vm.Value, method string) ([]vm.Value, error
 		return defined
 	}
 	if allNum || allNumeric {
+		sortDefaultFuel(v, &c, len(pairs))
 		isNaN := func(p vm.Value) bool { return p.Kind == vm.KindNum && math.IsNaN(p.Num) }
 		slices.SortStableFunc(pairs, func(a, b pair) int {
 			switch an, bn := isNaN(a.prim), isNaN(b.prim); {
@@ -1128,8 +1147,41 @@ func sortDefault(v *vm.VM, defined []vm.Value, method string) ([]vm.Value, error
 		}
 		pairs[i].key = utf16.Encode([]rune(s))
 	}
+	sortDefaultFuel(v, &c, len(pairs))
 	slices.SortStableFunc(pairs, func(a, b pair) int { return slices.Compare(a.key, b.key) })
 	return values(), nil
+}
+
+// sortHints converts a default sort's objects as String does.
+var sortHints = []vm.Hint{vm.HintString}
+
+// The most values psychoscript's default sort sorts in one native call, and
+// how many values a merge step of its bounded sort past that merges.
+const (
+	sortRun   = 4096
+	mergeStep = 65536
+)
+
+// sortDefaultFuel spends the fuel of psychoscript's default sort of n values
+// once its conversions c are done: past sortRun values, the handoff to its
+// prelude, a native step per run and per mergeStep values of each merge
+// pass with a back-edge between steps, and its result's two calls; then the
+// conversions' end.
+func sortDefaultFuel(v *vm.VM, c *vm.Conversions, n int) {
+	// Count the bounded sort's steps, then spend them.
+	if n > sortRun {
+		c.Handoff(v)
+		v.Fuel(vm.NativeFuel)
+		steps := (n + sortRun - 1) / sortRun
+		for width := sortRun; width < n; width *= 2 {
+			steps += (n + mergeStep - 1) / mergeStep
+		}
+		v.Fuel(int32(steps) * vm.NativeFuel)
+		v.FuelSteps(steps - 1)
+		v.Fuel(2 * vm.NativeFuel)
+		v.BytecodeBuiltin()
+	}
+	c.Finish(v, nil)
 }
 
 // unsortable reports an object a default sort has no order for, as
