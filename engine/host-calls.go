@@ -24,11 +24,13 @@ type HostBoundary struct {
 	v      *vm.Vm
 	launch Launcher
 	ctx    context.Context
-	// queued is the calls waiting for launch, by their promise.
-	queued map[vm.Id]*hostCall
+	// calls is each call that has not settled, queued or launched, by its
+	// promise; it keeps each promise a root until the call settles.
+	calls map[vm.Id]*hostCall
 	// hosted is each host function that crossed in a result, by the program
 	// function wrapping it, which a function that takes functions gets back
-	// as itself. Heap ids are never reused, so an entry stays right.
+	// as itself. Each key is a root, so its id is never reused while the
+	// entry stands.
 	hosted map[vm.Id]*hostfunc.HostFunction
 	// installing is set while Install crosses a global, whose functions do
 	// not pass back.
@@ -120,8 +122,22 @@ type hostCall struct {
 	task    hostfunc.Task
 	// wake puts the call on the woken list.
 	wake func()
+	// launched is set once launchQueued polled the call the first time.
+	launched bool
 	// done is set once the call settled; a stale wake of it is ignored.
 	done bool
+}
+
+// roots passes the collector each unsettled call's promise, each program
+// function wrapping a host function, and the promise-like prototype.
+func (b *HostBoundary) roots(visit func(vm.Value)) {
+	for p := range b.calls {
+		visit(vm.ObjValue(p))
+	}
+	for id := range b.hosted {
+		visit(vm.ObjValue(id))
+	}
+	visit(vm.ObjValue(b.promiseLike))
 }
 
 // NewHostBoundary makes v's host boundary, launching calls with launch under
@@ -132,13 +148,14 @@ func NewHostBoundary(ctx context.Context, v *vm.Vm, launch Launcher) *HostBounda
 		v:           v,
 		launch:      launch,
 		ctx:         ctx,
-		queued:      map[vm.Id]*hostCall{},
+		calls:       map[vm.Id]*hostCall{},
 		hosted:      map[vm.Id]*hostfunc.HostFunction{},
 		promiseLike: vm.NoID,
 		namespaces:  map[vm.Atom]*hostfunc.Namespace{},
 		signal:      make(chan struct{}, 1),
 	}
 	v.Host.OnLaunch = func(*vm.Vm) { b.launchQueued() }
+	v.AddRoots(b.roots)
 	v.Host.Tasks = b
 	v.Host.OnNamespace = func(_ *vm.Vm, id vm.Id, args []vm.Value, _ vm.Value) vm.Res {
 		return callNamespace(b, id, args)
@@ -180,7 +197,7 @@ func (b *HostBoundary) queue(label string, site vm.CallSite, task hostfunc.Task)
 		default:
 		}
 	}
-	b.queued[p] = c
+	b.calls[p] = c
 	b.v.Host.Queued = append(b.v.Host.Queued, p)
 	return vm.ObjValue(p)
 }
@@ -192,11 +209,11 @@ func (b *HostBoundary) launchQueued() {
 	ids := v.Host.Queued
 	v.Host.Queued = nil
 	for _, p := range ids {
-		c := b.queued[p]
-		if c == nil {
+		c := b.calls[p]
+		if c == nil || c.launched {
 			continue
 		}
-		delete(b.queued, p)
+		c.launched = true
 		v.Host.WaitingCnt++
 		b.poll(c)
 	}
@@ -210,6 +227,7 @@ func (b *HostBoundary) poll(c *hostCall) {
 		return
 	}
 	c.done = true
+	delete(b.calls, c.promise)
 	b.v.EnqueueInbox(c.promise, b.settlement(c, r))
 	b.v.Host.WaitingCnt--
 }

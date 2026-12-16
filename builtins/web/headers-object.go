@@ -296,3 +296,6 @@ func headersIter(name string, kind vm.IterKind) vm.HostFn {
 		return m.NewExoticIter(this.Obj(), kind), nil
 	}
 }
+
+// TraceRefs is empty: a Headers object holds Go strings only.
+func (*headersData) TraceRefs(func(vm.Value)) {}

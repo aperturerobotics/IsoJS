@@ -1,0 +1,144 @@
+package vm
+
+import (
+	"reflect"
+	"testing"
+)
+
+// markDecided classifies every Vm field for the collector's root scan in
+// mark.go. A field is a root the scan marks, or the reason it is not one. A
+// field added since fails TestMarkFieldsDecided until it is classified here
+// and, when it can hold a reference, marked by roots.
+var markDecided = map[string]string{
+	"Heap":           "the heap itself; roots name its slots",
+	"Cells":          "root",
+	"Atoms":          "string arena; AtomStrs is a root, the rest is reached",
+	"Stack":          "root",
+	"Frames":         "root: Extra, GenID and Resume.CollectID",
+	"spareFrames":    "spare frames; takeFrame's caller sets every field before use",
+	"lineStarts":     "source offsets",
+	"lastLineCol":    "source position cache",
+	"handlers":       "pc and sp pairs",
+	"pendingExit":    "root",
+	"pendingThrow":   "root",
+	"argSlab":        "carved argument blocks; a frame's Extra or a native above the safe depth holds each",
+	"Realm":          "root: every Id field and BytesProtos",
+	"RegExpFactory":  "Go function",
+	"TypedGet":       "Go function",
+	"TypedSet":       "Go function",
+	"BuiltinText":    "Go function",
+	"Names":          "atom table; atoms are permanent",
+	"Globals":        "root",
+	"GlobalNames":    "atoms",
+	"GlobalMap":      "root",
+	"Consts":         "root",
+	"Protos":         "bytecode; operands index Consts, Cells and atoms",
+	"templates":      "Go strings",
+	"templateObjs":   "root",
+	"Jobs":           "root: the pending queue",
+	"Inbox":          "root",
+	"Coroutines":     "root: promise and saved frames",
+	"freeCoroutines": "indices",
+	"Logs":           "Go strings",
+	"Host":           "root: Queued, ReadyTasks and Suggestions",
+	"Limits":         "numbers",
+	"Start":          "time",
+	"budget":         "number",
+	"budgetStart":    "number",
+	"DateClock":      "clock",
+	"cpu":            "clock",
+	"Fatal":          "kind and Go string",
+	"Outcome":        "root",
+	"nativeDepth":    "number",
+	"runDepth":       "number",
+	"CharStrs":       "root",
+	"Rng":            "number",
+	"SuspendWanted":  "flag",
+	"Suspended":      "flag",
+	"interrupted":    "flag",
+	"RoundtripEvery": "number",
+	"ResumableRun":   "flag",
+	"bigints":        "root, kept for now",
+	"BigIntStore":    "root through RefTracer",
+	"HeapMeter":      "byte counts",
+	"Slice":          "times",
+	"runningJobs":    "root",
+	"driveUntil":     "root",
+	"gc":             "collector state",
+	"extraRoots":     "root: the embedding's holders",
+}
+
+// TestMarkFieldsDecided fails when Vm gains a field the root scan was not
+// written for, or when markDecided names a field Vm no longer has.
+func TestMarkFieldsDecided(t *testing.T) {
+	// Every field must be classified, and every classification a field.
+	vt := reflect.TypeFor[Vm]()
+	seen := map[string]bool{}
+	for i := range vt.NumField() {
+		name := vt.Field(i).Name
+		seen[name] = true
+		if _, ok := markDecided[name]; !ok {
+			t.Errorf("Vm.%s is new: mark it in roots (mark.go) if it can hold an Id, Value or StrID, then classify it in markDecided", name)
+		}
+	}
+	for name := range markDecided {
+		if !seen[name] {
+			t.Errorf("markDecided names Vm.%s, which no longer exists", name)
+		}
+	}
+}
+
+// TestMarkRealm checks that the mark reaches every object the realm names,
+// so an intrinsic added to Realm cannot be ruined by a collection.
+func TestMarkRealm(t *testing.T) {
+	// Point each Id in the realm at a new object, then mark.
+	v := New(RunHost{}, Limits{}, NewStrings())
+	rv := reflect.ValueOf(&v.Realm).Elem()
+	idType := reflect.TypeFor[Id]()
+	var want []Id
+	fresh := func(f reflect.Value) {
+		id := v.Alloc(NewObj(NoID, ObjPlain))
+		f.Set(reflect.ValueOf(id))
+		want = append(want, id)
+	}
+	for i := range rv.NumField() {
+		f := rv.Field(i)
+		switch {
+		case f.Type() == idType:
+			fresh(f)
+		case f.Kind() == reflect.Array && f.Type().Elem() == idType:
+			for j := range f.Len() {
+				fresh(f.Index(j))
+			}
+		}
+	}
+	live, err := v.markLive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range want {
+		if !live.hasObj(id) {
+			t.Errorf("realm object %d is not marked: add its Realm field to marker.realm", id)
+		}
+	}
+}
+
+// TestCollectRuinsOnlyUnreached checks one collection end to end: an object
+// a global names survives, and one nothing names is ruined.
+func TestCollectRuinsOnlyUnreached(t *testing.T) {
+	// Keep one object in a global, drop another, and collect.
+	v := New(RunHost{}, Limits{}, NewStrings())
+	kept := v.Alloc(NewObj(NoID, ObjPlain))
+	dropped := v.Alloc(NewObj(NoID, ObjPlain))
+	v.Globals = append(v.Globals, ObjValue(kept))
+	v.collect()
+	if _, err := v.CollectStats(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := v.Heap.Get(kept).Payload.(*freedSlot); ok {
+		t.Error("the object a global names was ruined")
+	}
+	if _, ok := v.Heap.Get(dropped).Payload.(*freedSlot); !ok {
+		t.Error("the object nothing names survived")
+	}
+}

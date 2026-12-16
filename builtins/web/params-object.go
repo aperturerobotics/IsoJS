@@ -297,3 +297,10 @@ func paramsIter(name string, kind vm.IterKind) vm.HostFn {
 		return m.NewExoticIter(this.Obj(), kind), nil
 	}
 }
+
+// TraceRefs passes the collector the URL the params belong to, if any.
+func (d *paramsData) TraceRefs(visit func(vm.Value)) {
+	if d.url != vm.NoID {
+		visit(vm.ObjVal(d.url))
+	}
+}

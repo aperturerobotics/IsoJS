@@ -48,13 +48,27 @@ func NewSessionWithConfig(cfg SessionConfig) *Session {
 		cfg.Stderr = cfg.Stdout
 	}
 	v := NewBuiltinsVM(cfg.Limits, cfg.Stdout, cfg.Stderr)
-	return &Session{
-		vm:       v,
-		stdout:   cfg.Stdout,
-		stderr:   cfg.Stderr,
-		vars:     make(map[string]vm.Value),
-		settleCh: make(chan asyncSettlement, 64),
-		natives:  make(map[string]vm.NativeFn),
+	s := &Session{
+		vm:           v,
+		stdout:       cfg.Stdout,
+		stderr:       cfg.Stderr,
+		vars:         make(map[string]vm.Value),
+		settleCh:     make(chan asyncSettlement, 64),
+		pendingAsync: make(map[vm.Id]struct{}),
+		natives:      make(map[string]vm.NativeFn),
+	}
+	v.AddRoots(s.roots)
+	return s
+}
+
+// roots passes the collector the session's top-level variables and each
+// promise an async native has not settled yet.
+func (s *Session) roots(visit func(vm.Value)) {
+	for _, val := range s.vars {
+		visit(val)
+	}
+	for p := range s.pendingAsync {
+		visit(vm.ObjValue(p))
 	}
 }
 
@@ -97,7 +111,7 @@ func (s *Session) NewAsyncRawFunc(
 		}
 		work := start(ctx, vmInst, this, args)
 		pid := vmInst.NewPromise()
-		s.pendingAsync++
+		s.pendingAsync[pid] = struct{}{}
 		go func() {
 			settle := work()
 			s.settleCh <- asyncSettlement{promiseID: pid, settle: settle}
@@ -214,6 +228,8 @@ func (s *Session) ExecuteProgram(ctx context.Context, source string) (vm.Value, 
 	s.vm.StartRun()
 	prevCtx := s.activeCtx
 	s.activeCtx = ctx
+
+	// Interrupt the VM when ctx ends before the run does.
 	var done chan struct{}
 	var watcherDone chan struct{}
 	if ctx.Done() != nil {
@@ -276,6 +292,8 @@ func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, err
 	s.vm.StartRun()
 	prevCtx := s.activeCtx
 	s.activeCtx = ctx
+
+	// Interrupt the VM when ctx ends before the run does.
 	var done chan struct{}
 	var watcherDone chan struct{}
 	if ctx.Done() != nil {
@@ -357,7 +375,7 @@ func (s *Session) drivePromise(ctx context.Context, val vm.Value) (vm.Value, err
 		case vm.PromiseRejected:
 			return vm.UndefValue(), s.extractJSError(pd.Value)
 		case vm.PromisePending:
-			if s.pendingAsync <= 0 {
+			if len(s.pendingAsync) == 0 {
 				return val, nil
 			}
 			select {
@@ -392,7 +410,7 @@ func (s *Session) settle(p vm.Id) error {
 }
 
 func (s *Session) applySettlement(item asyncSettlement) {
-	s.pendingAsync--
+	delete(s.pendingAsync, item.promiseID)
 	val, errVal, isErr := item.settle(s.vm)
 	if isErr {
 		s.vm.RejectPromise(item.promiseID, errVal)

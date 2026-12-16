@@ -812,3 +812,7 @@ func liveRegExpSplit(v *jsvm.Vm, s string, r reRef, lim uint32) (jsvm.Value, err
 	}
 	return v.NewArray(out), nil
 }
+
+// TraceRefs is empty: a live RegExp holds Go strings and its compiled
+// pattern only.
+func (*liveRegExp) TraceRefs(func(jsvm.Value)) {}

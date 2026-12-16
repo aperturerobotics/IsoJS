@@ -954,3 +954,13 @@ func (a *callArgs) set(vals ...vm.Value) []vm.Value {
 	n := copy(a.buf[:], vals)
 	return a.buf[:n]
 }
+
+// TraceRefs passes the collector the iterators and callback h holds.
+func (h *Helper) TraceRefs(visit func(vm.Value)) {
+	// The source iterator and its next, the callback, then the inner ones.
+	visit(h.Iter)
+	visit(h.Next)
+	visit(h.Fn)
+	visit(h.InnerIter)
+	visit(h.InnerNext)
+}

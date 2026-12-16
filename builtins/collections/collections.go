@@ -583,6 +583,23 @@ func promiseCombinator(kind vm.CombKind) vm.HostFn {
 	}
 }
 
+// combState is a combinator's progress: the promise it settles, the
+// results gathered so far and how many inputs are still pending.
+type combState struct {
+	out       vm.ID
+	results   []vm.Value
+	remaining int
+}
+
+// TraceRefs passes the result promise and the gathered results.
+func (s *combState) TraceRefs(visit func(vm.Value)) {
+	visit(vm.ObjVal(s.out))
+	for _, x := range s.results {
+		visit(x)
+	}
+}
+
+// combinePromises returns a promise that kind settles from items.
 func combinePromises(m *vm.VM, kind vm.CombKind, items []vm.Value) vm.Value {
 	// Handle empty input lists according to each combinator's specification.
 	out := m.NewPromise()
@@ -599,9 +616,12 @@ func combinePromises(m *vm.VM, kind vm.CombKind, items []vm.Value) vm.Value {
 		return vm.ObjVal(out)
 	}
 
-	// Attach settlement reactions to each resolved input promise.
-	results := make([]vm.Value, len(items))
-	remaining := len(items)
+	// Attach settlement reactions to each resolved input promise. The
+	// reactions share st through their closures, and name it in their data
+	// as a host object so the collector reaches out and the results.
+	st := &combState{out: out, results: make([]vm.Value, len(items)), remaining: len(items)}
+	holder := vm.ObjVal(m.NewHost(vm.NoID, st))
+	results := st.results
 	for idx, raw := range items {
 		i := idx
 		p := m.PromiseResolve(raw)
@@ -610,8 +630,8 @@ func combinePromises(m *vm.VM, kind vm.CombKind, items []vm.Value) vm.Value {
 			switch kind {
 			case vm.CombAll:
 				results[i] = val
-				remaining--
-				if remaining == 0 {
+				st.remaining--
+				if st.remaining == 0 {
 					m.Fulfill(out, m.NewArray(results))
 				}
 			case vm.CombAllSettled:
@@ -619,15 +639,15 @@ func combinePromises(m *vm.VM, kind vm.CombKind, items []vm.Value) vm.Value {
 				m.Define(o, m.Atoms.Intern("status"), m.StaticStr("fulfilled"))
 				m.Define(o, m.Atoms.Intern("value"), val)
 				results[i] = vm.ObjVal(o)
-				remaining--
-				if remaining == 0 {
+				st.remaining--
+				if st.remaining == 0 {
 					m.Fulfill(out, m.NewArray(results))
 				}
 			case vm.CombAny, vm.CombRace:
 				m.Fulfill(out, val)
 			}
 			return vm.Undef(), nil
-		}, vm.Undef())
+		}, holder)
 		onRej := m.NativeFunction("", 1, func(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 			reason := vm.Arg(args, 0)
 			switch kind {
@@ -638,19 +658,19 @@ func combinePromises(m *vm.VM, kind vm.CombKind, items []vm.Value) vm.Value {
 				m.Define(o, m.Atoms.Intern("status"), m.StaticStr("rejected"))
 				m.Define(o, m.Atoms.Intern("reason"), reason)
 				results[i] = vm.ObjVal(o)
-				remaining--
-				if remaining == 0 {
+				st.remaining--
+				if st.remaining == 0 {
 					m.Fulfill(out, m.NewArray(results))
 				}
 			case vm.CombAny:
 				results[i] = reason
-				remaining--
-				if remaining == 0 {
+				st.remaining--
+				if st.remaining == 0 {
 					m.Reject(out, anyRejection(m, results))
 				}
 			}
 			return vm.Undef(), nil
-		}, vm.Undef())
+		}, holder)
 		m.PerformThen(p, vm.Reaction{OnFul: onFul, OnRej: onRej, Derived: m.NewPromise()})
 	}
 	return vm.ObjVal(out)

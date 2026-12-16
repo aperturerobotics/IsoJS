@@ -316,7 +316,10 @@ func (v *Vm) IterResult(val Value, done bool) Value { return v.makeIterResult(va
 type HostFn func(m *Vm, this Value, args []Value, callee Id) (Value, error)
 
 // NativeFunction allocates a function object that runs fn, with the given
-// name and length properties and data available through CalleeData.
+// name and length properties and data available through CalleeData. A
+// closure fn must not capture an Id or a Value the program can drop: the
+// collector cannot see into a Go closure, so such a reference goes in data,
+// or in a host object data names whose payload implements RefTracer.
 func (v *Vm) NativeFunction(name string, length int, fn HostFn, data Value) Value {
 	// Fill a payload carved from the heap's native block and attach it.
 	nd := v.Heap.newNative()
@@ -725,22 +728,23 @@ func (v *Vm) runThenableJob(job *Job) {
 // CreateResolvers returns resolve and reject functions for p. Only the first
 // call to either has an effect.
 func (v *Vm) CreateResolvers(p Id) (resolve, reject Value) {
-	// Make the pair sharing one settled flag, each marked a resolver.
+	// Make the pair sharing one settled flag, each marked a resolver. Each
+	// keeps p in its data, where the collector sees it, not in the closure.
 	settled := false
-	resolve = v.NativeFunction("", 1, func(m *Vm, _ Value, args []Value, _ Id) (Value, error) {
+	resolve = v.NativeFunction("", 1, func(m *Vm, _ Value, args []Value, callee Id) (Value, error) {
 		if !settled {
 			settled = true
-			m.ResolveWith(p, Arg(args, 0))
+			m.ResolveWith(m.CalleeData(callee).Obj(), Arg(args, 0))
 		}
 		return UndefValue(), nil
-	}, UndefValue())
-	reject = v.NativeFunction("", 1, func(m *Vm, _ Value, args []Value, _ Id) (Value, error) {
+	}, ObjValue(p))
+	reject = v.NativeFunction("", 1, func(m *Vm, _ Value, args []Value, callee Id) (Value, error) {
 		if !settled {
 			settled = true
-			m.RejectPromise(p, Arg(args, 0))
+			m.RejectPromise(m.CalleeData(callee).Obj(), Arg(args, 0))
 		}
 		return UndefValue(), nil
-	}, UndefValue())
+	}, ObjValue(p))
 	v.Heap.Get(resolve.Obj()).Native().Resolver = true
 	v.Heap.Get(reject.Obj()).Native().Resolver = true
 	return resolve, reject
@@ -768,7 +772,13 @@ func (v *Vm) PerformThen(p Id, reaction Reaction) {
 // RunJobs runs queued microtasks, including any they enqueue, until the queue
 // is empty. It returns an error only when the run hits a fatal condition.
 func (v *Vm) RunJobs() error {
+	// Called by the host, the loop's top is a safe point.
+	prev := v.enterSafe(0)
+	defer func() { v.gc.safe = prev }()
 	for v.Jobs.Len() > 0 {
+		if v.gc.wanted {
+			v.safePoint()
+		}
 		job := v.Jobs.Pop()
 		v.runJob(&job)
 		if v.Fatal != nil {
@@ -796,7 +806,20 @@ func (v *Vm) RunJobsUntil(p Value) error {
 		return nil
 	}
 	pd := v.Heap.Get(p.Obj()).Promise()
-	for pd != nil && pd.Status == PromisePending && v.Jobs.Len() > 0 {
+	if pd == nil {
+		return nil
+	}
+	prev := v.enterSafe(0)
+	v.driveUntil = append(v.driveUntil, p.Obj())
+	defer func() {
+		v.driveUntil = v.driveUntil[:len(v.driveUntil)-1]
+		v.gc.safe = prev
+	}()
+	for pd.Status == PromisePending && v.Jobs.Len() > 0 {
+		// Between jobs the loop holds only p, which driveUntil roots.
+		if v.gc.wanted {
+			v.safePoint()
+		}
 		// Each job costs the driver's unit, as in drive.
 		job := v.Jobs.Pop()
 		if v.tickDue() {

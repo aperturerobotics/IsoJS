@@ -46,6 +46,16 @@ type moduleLoader struct {
 	namespaces map[string]vm.Value
 }
 
+// roots passes the collector every module and namespace l caches.
+func (l *moduleLoader) roots(visit func(vm.Value)) {
+	for _, val := range l.loaded {
+		visit(val)
+	}
+	for _, val := range l.namespaces {
+		visit(val)
+	}
+}
+
 // installModules defines require, unless a global of that name exists, and
 // the compiler's import hook, both bound to a new loader.
 func installModules(v *vm.Vm) {
@@ -63,8 +73,10 @@ func installModules(v *vm.Vm) {
 // template's natives, so without this every clone would share one cache,
 // and one VM's require would hand another an id from its own heap.
 func rebindModules(v *vm.Vm) {
-	// Make the loader, then bind the natives installModules defined.
+	// Make the loader and register its caches as roots, then bind the
+	// natives installModules defined.
 	l := &moduleLoader{loaded: map[string]vm.Value{}, namespaces: map[string]vm.Value{}}
+	v.AddRoots(l.roots)
 	bind := func(name string, fn func(*vm.Vm, vm.Value, []vm.Value) vm.Res) {
 		nd := v.Heap.Get(v.GlobalMap[v.Atoms.Intern(name)].Obj()).Native()
 		nd.Fn = func(m *vm.Vm, this vm.Value, args []vm.Value, _ vm.Id) vm.Res { return fn(m, this, args) }

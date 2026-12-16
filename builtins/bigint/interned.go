@@ -60,3 +60,14 @@ func (in *Interned) Forget(id vm.Id, bn *BigNum) {
 		}
 	}
 }
+
+// TraceRefs passes the collector every interned BigInt, which the
+// interner keeps until Forget.
+func (in *Interned) TraceRefs(visit func(vm.Value)) {
+	for _, id := range in.byHash {
+		visit(vm.BigValue(id))
+	}
+	for _, e := range in.collided {
+		visit(vm.BigValue(e.id))
+	}
+}

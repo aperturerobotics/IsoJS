@@ -61,6 +61,18 @@ func (v *Vm) CallSettling(f Value, this Value, args []Value) Res {
 // native runs as one native calls another in psychoscript: uncounted, so it
 // spends no NativeFuel.
 func (v *Vm) Call(f Value, this Value, args []Value) Res {
+	// A host's call inside HostSafe runs its callee at a safe depth.
+	if v.gc.host && v.nativeDepth == 0 {
+		prev := v.enterSafe(1)
+		r := v.call(f, this, args)
+		v.gc.safe = prev
+		return r
+	}
+	return v.call(f, this, args)
+}
+
+// call is Call without the safe depth declaration.
+func (v *Vm) call(f Value, this Value, args []Value) Res {
 	// Reject non-object callees immediately.
 	if f.Kind != KindObj {
 		return ErrRes(v.TypeError("The called value is not a function."))
@@ -79,7 +91,7 @@ func (v *Vm) Call(f Value, this Value, args []Value) Res {
 		all := make([]Value, 0, len(bd.Args)+len(args))
 		all = append(all, bd.Args...)
 		all = append(all, args...)
-		return v.Call(bd.Target, bd.This, all)
+		return v.call(bd.Target, bd.This, all)
 	case ObjNamespace:
 		if obj.Ns() != nil && obj.Ns().Root {
 			msg := fmt.Sprintf("%s is not a function.", v.Atoms.Text(obj.Ns().Name))
@@ -2113,6 +2125,9 @@ func (v *Vm) execForLoop(f *Frame, op *Op, resumable bool) execStatus {
 		if errVal := v.tick(); errVal != nil {
 			return v.throwOp(*errVal)
 		}
+		if v.gc.wanted {
+			v.safePoint()
+		}
 	}
 	if resumable && v.SuspendWanted {
 		f.PC--
@@ -2238,6 +2253,9 @@ func (v *Vm) execJumpOp(f *Frame, op *Op, resumable bool) execStatus {
 			if v.tickDue() {
 				if errVal := v.tick(); errVal != nil {
 					return v.throwOp(*errVal)
+				}
+				if v.gc.wanted {
+					v.safePoint()
 				}
 			}
 			if resumable && v.SuspendWanted {

@@ -14,10 +14,12 @@ type Session struct {
 	stdout io.Writer
 	stderr io.Writer
 	// vars tracks top-level REPL variable names that persist across Eval calls.
-	vars         map[string]vm.Value
-	activeCtx    context.Context
-	settleCh     chan asyncSettlement
-	pendingAsync int
+	vars      map[string]vm.Value
+	activeCtx context.Context
+	settleCh  chan asyncSettlement
+	// pendingAsync is each promise an async native returned that its
+	// goroutine has not settled yet; the set keeps each a root.
+	pendingAsync map[vm.Id]struct{}
 	natives      map[string]vm.NativeFn
 }
 

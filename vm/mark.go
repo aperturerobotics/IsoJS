@@ -1,0 +1,375 @@
+package vm
+
+import (
+	"fmt"
+	"math/big"
+)
+
+// RefTracer is implemented by an object payload that a package outside vm
+// stores with SetData or NewHost. TraceRefs passes every Value the payload
+// holds to visit, wrapping a bare Id with ObjValue; a payload with none
+// implements it as an empty method, so that a payload nobody has classified
+// stops the collector instead of letting it free what the payload holds.
+type RefTracer interface {
+	// TraceRefs calls visit once for each Value the payload holds.
+	TraceRefs(visit func(Value))
+}
+
+// liveSet is the result of one mark: a bit per object slot and per string
+// slot that a root reaches.
+type liveSet struct {
+	objs []uint64
+	strs []uint64
+}
+
+// hasObj reports whether the mark reached object id.
+func (s *liveSet) hasObj(id Id) bool {
+	return s.objs[id>>6]&(1<<(id&63)) != 0
+}
+
+// hasStr reports whether the mark reached string id.
+func (s *liveSet) hasStr(id StrID) bool {
+	return s.strs[id>>6]&(1<<(id&63)) != 0
+}
+
+// marker walks the heap from the VM's roots. Its work lists hold slots that
+// are marked but not yet scanned, so each slot is scanned once.
+type marker struct {
+	v    *Vm
+	live liveSet
+	objs []Id
+	strs []StrID
+	// unknown names the first payload type with no tracer, which makes the
+	// mark incomplete.
+	unknown string
+}
+
+// markLive marks every object and string slot the roots reach, or returns
+// an error naming a payload type it cannot trace. It reads each reached
+// slot once and writes one bit per reached slot; it allocates the two bit
+// sets and the work lists, so a mark costs the live set and not the heap.
+func (v *Vm) markLive() (liveSet, error) {
+	// Size the bit sets to the arenas, then mark from the roots until both
+	// work lists are empty.
+	m := marker{v: v, live: liveSet{
+		objs: make([]uint64, (v.Heap.Len()+63)/64),
+		strs: make([]uint64, (v.Atoms.bufs.Len()+63)/64),
+	}}
+	m.roots()
+	m.drain()
+	if m.unknown != "" {
+		return liveSet{}, fmt.Errorf("vm: payload %s has no tracer", m.unknown)
+	}
+	return m.live, nil
+}
+
+// drain scans marked slots until none are left unscanned.
+func (m *marker) drain() {
+	// Strings hold no objects, so draining them last is enough per round.
+	for len(m.objs) > 0 || len(m.strs) > 0 {
+		for len(m.objs) > 0 {
+			id := m.objs[len(m.objs)-1]
+			m.objs = m.objs[:len(m.objs)-1]
+			m.scanObj(m.v.Heap.Get(id))
+		}
+		for len(m.strs) > 0 {
+			id := m.strs[len(m.strs)-1]
+			m.strs = m.strs[:len(m.strs)-1]
+			if e := m.v.Atoms.bufs.At(int(id)); e.IsRope {
+				m.str(e.Left)
+				m.str(e.Right)
+			}
+		}
+	}
+}
+
+// val marks the slot a value names, if any. A symbol is an atom, which is
+// kept, and a BigInt that fits in 31 bits lives in the value itself.
+func (m *marker) val(x Value) {
+	switch x.Kind {
+	case KindObj:
+		m.obj(x.Obj())
+	case KindBig:
+		if x.Obj()&BigInline == 0 {
+			m.obj(x.Obj())
+		}
+	case KindStr:
+		m.str(x.Str())
+	}
+}
+
+// vals marks the slots each value in xs names.
+func (m *marker) vals(xs []Value) {
+	for i := range xs {
+		m.val(xs[i])
+	}
+}
+
+// obj marks object id and queues it for scanning, ignoring NoID.
+func (m *marker) obj(id Id) {
+	if id == NoID {
+		return
+	}
+	w, b := id>>6, uint64(1)<<(id&63)
+	if m.live.objs[w]&b == 0 {
+		m.live.objs[w] |= b
+		m.objs = append(m.objs, id)
+	}
+}
+
+// str marks string id and queues it so a rope's halves are marked.
+func (m *marker) str(id StrID) {
+	w, b := id>>6, uint64(1)<<(id&63)
+	if m.live.strs[w]&b == 0 {
+		m.live.strs[w] |= b
+		m.strs = append(m.strs, id)
+	}
+}
+
+// roots marks every slot the VM names outside its heap objects. Its
+// completeness is what the collector's soundness rests on; the field list
+// in mark_test.go fails when Vm gains a field nobody has classified here.
+func (m *marker) roots() {
+	// The operand stack, the frames, the saved frames of suspended
+	// coroutines, and the closure cells, which are all kept for now.
+	v := m.v
+	m.vals(v.Stack)
+	for _, f := range v.Frames {
+		m.frame(f)
+	}
+	for i := range v.Coroutines {
+		m.obj(v.Coroutines[i].Promise)
+		m.saved(v.Coroutines[i].Saved)
+	}
+	m.vals(v.Cells)
+
+	// Globals, the program's constants and template objects, and the
+	// realm's intrinsics.
+	m.vals(v.Globals)
+	for _, x := range v.GlobalMap {
+		m.val(x)
+	}
+	m.vals(v.Consts)
+	for _, id := range v.templateObjs {
+		m.obj(id)
+	}
+	m.realm()
+
+	// Strings every atom names, and the shared one character strings.
+	for _, id := range v.Atoms.AtomStrs {
+		m.str(id)
+	}
+	for _, id := range v.CharStrs {
+		m.str(id)
+	}
+
+	// Queued jobs, the jobs running now, settled host results, and the
+	// promise a drive waits on.
+	for i := range v.Jobs.Pending() {
+		m.job(&v.Jobs.Pending()[i])
+	}
+	for _, j := range v.runningJobs {
+		m.job(j)
+	}
+	for i := range v.Inbox {
+		m.obj(v.Inbox[i].Promise)
+		m.settlement(&v.Inbox[i].Settlement)
+	}
+	for _, id := range v.driveUntil {
+		m.obj(id)
+	}
+
+	// A pending throw or exit, the outcome, and the host's state.
+	m.val(v.pendingThrow)
+	m.val(v.pendingExit.Value)
+	if v.Outcome != nil {
+		m.val(v.Outcome.Value)
+		m.val(v.Outcome.Err)
+	}
+	m.host()
+
+	// The interned BigInts are kept for now, and so are the values the
+	// embedding holds outside the VM.
+	for _, id := range v.bigints {
+		m.obj(id)
+	}
+	if t, ok := v.BigIntStore.(RefTracer); ok {
+		t.TraceRefs(m.val)
+	} else if v.BigIntStore != nil {
+		m.unknown = fmt.Sprintf("%T", v.BigIntStore)
+	}
+	for _, roots := range v.extraRoots {
+		roots(m.val)
+	}
+}
+
+// realm marks the intrinsic objects the VM names by id.
+func (m *marker) realm() {
+	r := &m.v.Realm
+	for _, id := range [...]Id{
+		r.ObjectProto, r.FunctionProto, r.ArrayProto, r.StringProto,
+		r.NumberProto, r.BooleanProto, r.SymbolProto, r.ErrorProto,
+		r.TypeErrorProto, r.RangeErrorProto, r.SyntaxErrorProto,
+		r.ReferenceErrorProto, r.AggregateErrorProto, r.PromiseProto,
+		r.PromiseThen, r.MapProto, r.SetProto, r.GeneratorProto,
+		r.ArgumentsValues, r.ArrayValues, r.IterNext, r.AsyncGeneratorProto,
+		r.GeneratorFunctionProto, r.AsyncFunctionProto,
+		r.AsyncGeneratorFunctionProto, r.AsyncFromSyncProto, r.AsyncIterProto,
+		r.IterProto, r.URIErrorProto, r.DecoderProto, r.RegExpProto,
+		r.BigIntProto, r.URLProto, r.SearchParamsProto, r.HeadersProto,
+		r.BufferProto, r.IterHelperProto, r.DateProto, r.MathObj, r.JSONObj,
+		r.CryptoObj, r.EncoderProto,
+	} {
+		m.obj(id)
+	}
+	for _, id := range r.BytesProtos {
+		m.obj(id)
+	}
+}
+
+// host marks what the host side of the VM holds: queued and settled host
+// calls and the objects it keeps suggestions for.
+func (m *marker) host() {
+	h := &m.v.Host
+	for _, id := range h.Queued {
+		m.obj(id)
+	}
+	for i := range h.ReadyTasks {
+		m.obj(h.ReadyTasks[i].Promise)
+		m.settlement(&h.ReadyTasks[i].Settlement)
+	}
+	for id := range h.Suggestions {
+		m.obj(id)
+	}
+}
+
+// frame marks what an active or saved frame holds beyond its stack window.
+func (m *marker) frame(f *Frame) {
+	if f == nil {
+		return
+	}
+	m.vals(f.Extra)
+	m.obj(f.Kind.GenID)
+	m.obj(f.Kind.Resume.CollectID)
+}
+
+// saved marks a suspended frame, its stack and the frames above it.
+func (m *marker) saved(s *SavedFrame) {
+	if s == nil {
+		return
+	}
+	m.frame(s.Frame)
+	m.vals(s.Stack)
+	for _, f := range s.Above {
+		m.frame(f)
+	}
+}
+
+// job marks a queued or running job.
+func (m *marker) job(j *Job) {
+	m.reaction(&j.Reaction)
+	m.val(j.Outcome.Value)
+	m.val(j.Outcome.Err)
+}
+
+// reaction marks a promise reaction's handlers and the objects it settles.
+func (m *marker) reaction(r *Reaction) {
+	m.val(r.OnFul)
+	m.val(r.OnRej)
+	for _, id := range [...]Id{r.Derived, r.Target, r.Comb, r.GenID, r.Made, r.Close} {
+		m.obj(id)
+	}
+}
+
+// settlement marks a host settlement's value or error.
+func (m *marker) settlement(s *Settlement) {
+	m.val(s.Value)
+	m.val(s.Err)
+}
+
+// scanObj marks what one object holds: its prototype, property values and
+// accessor halves, elements and payload. Property keys are atoms, which
+// are kept.
+func (m *marker) scanObj(o *Obj) {
+	// The prototype, then each property and its accessor halves.
+	m.obj(o.Proto)
+	h := &m.v.Heap
+	for i := range o.Props.List {
+		p := &o.Props.List[i]
+		m.val(p.Value)
+		if p.acc != 0 {
+			a := &h.accs[p.acc-1]
+			m.val(a.get)
+			m.val(a.set)
+		}
+	}
+
+	// The elements, then the kind's payload.
+	m.vals(o.Items)
+	if o.Payload != nil {
+		m.payload(o.Payload)
+	}
+}
+
+// payload marks what a payload holds. Each payload type of package vm is
+// listed; a payload of another package must implement RefTracer.
+func (m *marker) payload(p any) {
+	switch d := p.(type) {
+	case *ClosureData:
+		m.obj(d.Home)
+		m.val(d.This)
+		m.val(d.Fields)
+	case *NativeData:
+		m.val(d.Data)
+	case *BoundData:
+		m.val(d.Target)
+		m.val(d.This)
+		m.vals(d.Args)
+	case *GenState:
+		m.saved(d.Saved)
+	case *AsyncGenState:
+		m.saved(d.State.Saved)
+		for i := range d.Queue {
+			m.val(d.Queue[i].Value)
+			m.obj(d.Queue[i].Promise)
+		}
+	case *PromiseData:
+		m.val(d.Value)
+		for i := range d.Reactions {
+			m.reaction(&d.Reactions[i])
+		}
+	case *NsPath:
+		m.obj(d.Parent)
+	case *OrderedMap:
+		// Deleted entries are marked too: they are cheap to keep, and an
+		// iterator that has not passed one may still step over it.
+		for i := range d.entries.Len() {
+			e := d.entries.At(i)
+			m.val(e.Key)
+			m.val(e.Val)
+		}
+	case *MapIterData:
+		m.obj(d.Target)
+	case *BytesView:
+		m.obj(d.Store)
+	case *ExoticIterData:
+		m.obj(d.Target)
+	case *asyncFromSync:
+		m.obj(d.sync)
+		m.val(d.next)
+	case *Failure, *big.Int, *DecoderData, *storageBox, *DateData:
+		// These hold no references.
+	case *freedSlot:
+		// A root reached a slot an earlier collection freed: that
+		// collection missed a root.
+		if m.unknown == "" {
+			m.unknown = "freedSlot (an earlier collection missed a root)"
+		}
+	case RefTracer:
+		d.TraceRefs(m.val)
+	default:
+		if m.unknown == "" {
+			m.unknown = fmt.Sprintf("%T", p)
+		}
+	}
+}

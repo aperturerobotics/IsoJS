@@ -765,8 +765,26 @@ func (v *Vm) Drive() Res { return v.drive(NoID) }
 func (v *Vm) DriveUntil(p Id) Res { return v.drive(p) }
 
 // drive is Drive, stopping also once promise until, when not NoID, settles.
+// It keeps until on driveUntil while it runs, so a collection keeps it.
 func (v *Vm) drive(until Id) Res {
+	// Called by the host, the loop's top and the coroutines it resumes at
+	// depth zero are safe points.
+	prev := v.enterSafe(0)
+	v.driveUntil = append(v.driveUntil, until)
+	r := v.driveLoop(until)
+	v.driveUntil = v.driveUntil[:len(v.driveUntil)-1]
+	v.gc.safe = prev
+	return r
+}
+
+// driveLoop is the body of drive.
+func (v *Vm) driveLoop(until Id) Res {
 	for {
+		// Between jobs the loop holds only until, which driveUntil roots.
+		if v.gc.wanted {
+			v.safePoint()
+		}
+
 		// Stop once the program has completed, suspended, or hit a fatal error.
 		if v.Outcome != nil || v.Suspended {
 			return Ok(UndefValue())
@@ -869,8 +887,18 @@ func (v *Vm) NeverSettlesError() Value {
 	)
 }
 
-// runJob executes a single microtask Job from the VM job queue.
+// runJob executes a single microtask Job from the VM job queue. It keeps
+// job on runningJobs while it runs, so a collection inside the job keeps
+// what the job names.
 func (v *Vm) runJob(job *Job) Res {
+	v.runningJobs = append(v.runningJobs, job)
+	r := v.runJobBody(job)
+	v.runningJobs = v.runningJobs[:len(v.runningJobs)-1]
+	return r
+}
+
+// runJobBody is the body of runJob.
+func (v *Vm) runJobBody(job *Job) Res {
 	if job.Kind == JobThenable {
 		v.runThenableJob(job)
 		return Ok(UndefValue())

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -17,6 +18,10 @@ import (
 // runner's limit. Both count the run's thread CPU time, so a loaded machine
 // does not time a case out.
 const runTimeoutMS = 5000
+
+// gcStress, set by ISOJS_GC_STRESS, runs a collection at every safe point
+// of each run, so a root the collector misses shows as a failed case.
+var gcStress = os.Getenv("ISOJS_GC_STRESS") != ""
 
 // RunIsoJS compiles and runs source as a program body on a fresh IsoJS VM and
 // gives its output in the conformance format.
@@ -71,21 +76,29 @@ func runIsoJS(source string, launch engine.Launcher) string {
 	entry := vm.NewObj(v.Realm.FunctionProto, vm.ObjClosure)
 	entry.SetClosure(&vm.ClosureData{Proto: proto, Home: vm.NoID})
 	var res, drove vm.Res
+	if gcStress {
+		v.StressCollect()
+	}
 	v.Pinned(func() {
-		res = v.Call(vm.ObjValue(v.Alloc(entry)), vm.UndefValue(), nil)
-		if res.IsErr || res.Value.Kind != vm.KindObj {
-			return
-		}
-		for {
-			drove = v.DriveUntil(res.Value.Obj())
-			if drove.IsErr || !v.Host.Waiting() {
+		v.HostSafe(func() {
+			res = v.Call(vm.ObjValue(v.Alloc(entry)), vm.UndefValue(), nil)
+			if res.IsErr || res.Value.Kind != vm.KindObj {
 				return
 			}
-			if err := b.Wait(ctx); err != nil {
-				panic(err)
+			for {
+				drove = v.DriveUntil(res.Value.Obj())
+				if drove.IsErr || !v.Host.Waiting() {
+					return
+				}
+				if err := b.Wait(ctx); err != nil {
+					panic(err)
+				}
 			}
-		}
+		})
 	})
+	if _, err := v.CollectStats(); err != nil {
+		return format(&logs, "!! collector: "+err.Error())
+	}
 	if res.IsErr {
 		return format(&logs, "!! "+thrownKind(v, res.Err))
 	}

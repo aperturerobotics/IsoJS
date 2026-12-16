@@ -270,6 +270,26 @@ type Vm struct {
 	HeapMeter *HeapMeter
 	// Slice tracks the stretch in progress under Limits.SliceMS, if set.
 	Slice *SliceState
+
+	// runningJobs holds each job runJob is running, innermost last, so a
+	// collection inside an await resumption keeps what the job names while
+	// the job itself lives in a Go local of the drive loop.
+	runningJobs []*Job
+	// driveUntil holds the promise each drive or RunJobsUntil in progress
+	// waits on, innermost last, for the same reason.
+	driveUntil []Id
+	// gc is the collector's request, safe depth and record.
+	gc gcState
+	// extraRoots is each root source AddRoots registered.
+	extraRoots []func(visit func(Value))
+}
+
+// AddRoots registers a root source: roots passes to visit every Value the
+// embedding holds outside the VM, such as module namespaces and host calls
+// in flight. The collector treats each as a root; a value the embedding
+// keeps and does not pass to visit may be freed and its slot reused.
+func (v *Vm) AddRoots(roots func(visit func(Value))) {
+	v.extraRoots = append(v.extraRoots, roots)
 }
 
 // New creates a VM with the given host, limits, and string table, interning its
@@ -957,6 +977,8 @@ func (v *Vm) settleBudget() {
 
 // rebudget sets the budget to the nearer of the handover and fuel checks, capped by remaining steps.
 func (v *Vm) rebudget() {
+	// Take the nearer check, then cap it by the steps left and, while a
+	// collection is wanted, by gcRecheck so a safe point comes soon.
 	b := max(min(v.Host.Meter.Handover, v.Host.Meter.Fuel), 1)
 	if cap := v.Limits.MaxSteps; cap != nil {
 		left := uint64(0)
@@ -968,6 +990,9 @@ func (v *Vm) rebudget() {
 			lim = int32(left)
 		}
 		b = min(b, max(lim, 1))
+	}
+	if v.gc.wanted {
+		b = min(b, gcRecheck)
 	}
 	v.budget = b
 	v.budgetStart = b

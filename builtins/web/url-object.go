@@ -268,3 +268,10 @@ func urlSet(m *vm.VM, d *urlData, name string, val vm.Value) error {
 	}
 	return nil
 }
+
+// TraceRefs passes the collector the URL's search params object.
+func (d *urlData) TraceRefs(visit func(vm.Value)) {
+	if d.params != vm.NoID {
+		visit(vm.ObjVal(d.params))
+	}
+}
