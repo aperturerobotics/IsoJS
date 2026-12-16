@@ -321,11 +321,12 @@ func lStringCtor(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsv
 	if len(args) == 0 {
 		return v.StrVal(""), nil
 	}
-	s, err := v.ToString(args[0])
-	if err != nil {
-		return jsvm.UndefVal(), err
-	}
-	return v.StrVal(s), nil
+
+	// Convert as psychoscript's string_ctor does: one conversion list.
+	return v.WithPrimitives([]jsvm.Hint{jsvm.HintString}, args[:1], false, func(p []jsvm.Value) (jsvm.Value, error) {
+		s, err := v.ToString(p[0])
+		return v.StrVal(s), err
+	})
 }
 
 func lFromCharCode(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {

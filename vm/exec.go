@@ -28,6 +28,34 @@ func (v *Vm) CallCounted(f Value, this Value, args []Value) Res {
 	return v.Call(f, this, args)
 }
 
+// CallSettling is the call psychoscript's call_op_settling makes, as the
+// Promise executor and Promise.try enter their function: a plain closure's
+// frame unit is credited back, a promise's resolve or reject function runs
+// uncounted, an async or generator closure costs its unit and any other
+// native is counted. A bound function settles as its target does.
+func (v *Vm) CallSettling(f Value, this Value, args []Value) Res {
+	// Dispatch on the callee's kind; anything else calls as CallCounted does.
+	if f.Kind == KindObj {
+		switch obj := v.Heap.Get(f.Obj); obj.Kind {
+		case ObjClosure:
+			if p := obj.Closure().Proto; !p.IsAsync && !p.IsGen {
+				v.budget++
+			}
+		case ObjNative:
+			if nd := obj.Native(); nd.Resolver {
+				return v.callNativeUncounted(nd, f.Obj, this, args)
+			}
+		case ObjBound:
+			bd := obj.Bound()
+			all := make([]Value, 0, len(bd.Args)+len(args))
+			all = append(all, bd.Args...)
+			all = append(all, args...)
+			return v.CallSettling(bd.Target, bd.This, all)
+		}
+	}
+	return v.CallCounted(f, this, args)
+}
+
 // Call invokes a callable JavaScript value (closure, native function, bound
 // function, or namespace) with the given receiver and argument slice. A
 // native runs as one native calls another in psychoscript: uncounted, so it

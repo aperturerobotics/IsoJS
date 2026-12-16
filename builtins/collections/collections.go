@@ -495,7 +495,7 @@ func promiseCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, e
 	// Create promise and bound resolvers, rejecting if executor throws synchronously.
 	p := m.NewPromise()
 	res, rej := m.CreateResolvers(p)
-	if _, err := m.Invoke(executor, vm.Undef(), []vm.Value{res, rej}); err != nil {
+	if _, err := m.InvokeSettling(executor, vm.Undef(), []vm.Value{res, rej}); err != nil {
 		m.Reject(p, m.ErrorValue(err))
 	}
 	return vm.ObjVal(p), nil
@@ -537,7 +537,7 @@ func promiseTry(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 	if len(args) > 1 {
 		rest = args[1:]
 	}
-	val, err := m.Invoke(f, vm.Undef(), rest)
+	val, err := m.InvokeSettling(f, vm.Undef(), rest)
 	if err != nil {
 		m.Reject(p, m.ErrorValue(err))
 	} else {
@@ -550,19 +550,29 @@ var combinatorNames = [4]string{"all", "allSettled", "any", "race"}
 
 func promiseCombinator(kind vm.CombKind) vm.HostFn {
 	return func(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-		// Collect the items. A failure rejects the promise: with psychoscript's
-		// message for a value that is not iterable, else with the error thrown.
+		// A value that is not iterable rejects with psychoscript's message.
 		src := vm.Arg(args, 0)
-		items, err := m.CollectIterable(src)
+		p := m.NewPromise()
+		if !m.IsIterable(src) {
+			m.Reject(p, m.TypeError(fmt.Sprintf("Promise.%s expects a synchronous iterable, received %s.", combinatorNames[kind], m.DescribeValue(src))))
+			return vm.ObjVal(p), nil
+		}
+
+		// Collect the items as the reference's $vmCombine does after its own
+		// call, a back-edge each; it ends as a bytecode built-in. A failure
+		// rejects the promise with the error thrown.
+		m.Fuel(vm.NativeFuel)
+		var items []vm.Value
+		err := m.EachIterable(src, func(x vm.Value) error {
+			items = append(items, x)
+			m.FuelStep()
+			return nil
+		})
 		if err == nil {
+			m.BytecodeBuiltin()
 			return combinePromises(m, kind, items), nil
 		}
-		p := m.NewPromise()
-		reason := m.ErrorValue(err)
-		if !m.IsIterable(src) {
-			reason = m.TypeError(fmt.Sprintf("Promise.%s expects a synchronous iterable, received %s.", combinatorNames[kind], m.DescribeValue(src)))
-		}
-		m.Reject(p, reason)
+		m.Reject(p, m.ErrorValue(err))
 		return vm.ObjVal(p), nil
 	}
 }

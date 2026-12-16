@@ -21,4 +21,7 @@ type NativeData struct {
 	// arguments instead of copying them, so the function must not keep the
 	// slice or push onto the stack. Only a function with Host set carries it.
 	BorrowsArgs bool
+	// Resolver marks a promise's resolve or reject function, which a
+	// settling call (CallSettling) runs uncounted.
+	Resolver bool
 }

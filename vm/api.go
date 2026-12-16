@@ -414,6 +414,16 @@ func (v *Vm) InvokeCounted(f Value, this Value, args []Value) (Value, error) {
 	return r.Value, nil
 }
 
+// InvokeSettling calls f as Invoke does, but as a settling call (see
+// CallSettling).
+func (v *Vm) InvokeSettling(f Value, this Value, args []Value) (Value, error) {
+	r := v.CallSettling(f, this, args)
+	if r.IsErr {
+		return UndefValue(), v.Throw(r.Err)
+	}
+	return r.Value, nil
+}
+
 // InvokeAsBuiltin is how a built-in hands its work on to f, as psychoscript's
 // invoke does for call, apply and toString's join: the built-in costs a
 // native call whether or not it was counted, then f costs a call from
@@ -528,6 +538,12 @@ func (v *Vm) ToNumber(val Value) (float64, error) {
 		return val.Num, nil
 	}
 
+	// An opaque value converts without a call or a unit, as psychoscript's
+	// number_of has it: never a number.
+	if v.OpaqueOperand(val) {
+		return math.NaN(), nil
+	}
+
 	// Reduce the value to a primitive, then convert it to a number. A thrown
 	// conversion becomes a Go error.
 	prim, err := v.toPrimitive(val, HintNumber)
@@ -543,12 +559,20 @@ func (v *Vm) ToNumber(val Value) (float64, error) {
 
 // ToString implements ECMAScript ToString, calling toString/valueOf on objects.
 func (v *Vm) ToString(val Value) (string, error) {
-	// Reduce the value to a primitive, then convert it to text. A thrown
-	// conversion becomes a Go error.
-	prim, err := v.toPrimitive(val, HintString)
-	if err != nil {
-		return "", err
+	// An opaque value converts to its text without a call or a unit, as
+	// psychoscript's string_of has it.
+	prim := val
+	if !v.OpaqueOperand(val) {
+		// Reduce the value to a primitive first. A thrown conversion becomes
+		// a Go error.
+		var err error
+		prim, err = v.toPrimitive(val, HintString)
+		if err != nil {
+			return "", err
+		}
 	}
+
+	// Convert the primitive, or the opaque value, to text.
 	s, thrown := v.toStringText(prim)
 	if thrown != nil {
 		return "", v.Throw(*thrown)
@@ -693,6 +717,7 @@ func (v *Vm) runThenableJob(job *Job) {
 // CreateResolvers returns resolve and reject functions for p. Only the first
 // call to either has an effect.
 func (v *Vm) CreateResolvers(p Id) (resolve, reject Value) {
+	// Make the pair sharing one settled flag, each marked a resolver.
 	settled := false
 	resolve = v.NativeFunction("", 1, func(m *Vm, _ Value, args []Value, _ Id) (Value, error) {
 		if !settled {
@@ -708,6 +733,8 @@ func (v *Vm) CreateResolvers(p Id) (resolve, reject Value) {
 		}
 		return UndefValue(), nil
 	}, UndefValue())
+	v.Heap.Get(resolve.Obj).Native().Resolver = true
+	v.Heap.Get(reject.Obj).Native().Resolver = true
 	return resolve, reject
 }
 

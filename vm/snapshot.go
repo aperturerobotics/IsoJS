@@ -485,7 +485,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 	builtinByName := make(map[string]nativeImpl, 128)
 	for i := range v.Heap.Len() {
 		if o := v.Heap.Get(Id(i)); o.Kind == ObjNative && o.Native() != nil && (o.Native().Fn != nil || o.Native().Host != nil) {
-			impl := nativeImpl{fn: o.Native().Fn, host: o.Native().Host, borrows: o.Native().BorrowsArgs}
+			impl := nativeImpl{fn: o.Native().Fn, host: o.Native().Host, borrows: o.Native().BorrowsArgs, resolver: o.Native().Resolver}
 			builtinByID[Id(i)] = impl
 			if o.Native().Name != "" {
 				if _, exists := builtinByName[o.Native().Name]; !exists {
@@ -641,6 +641,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 				Data:   dec.val(so.Native.Data),
 
 				BorrowsArgs: impl.borrows,
+				Resolver:    impl.resolver,
 			})
 		}
 		if so.Bound != nil {
@@ -723,4 +724,6 @@ type nativeImpl struct {
 	host HostFn
 	// borrows is the function's NativeData.BorrowsArgs.
 	borrows bool
+	// resolver is the function's NativeData.Resolver.
+	resolver bool
 }
