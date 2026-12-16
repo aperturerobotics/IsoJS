@@ -2275,7 +2275,7 @@ func (v *Vm) execJumpOp(f *Frame, op *Op, resumable bool) execStatus {
 func (v *Vm) pushLiteral(n int) {
 	// Reserve the literal's named property slots up front.
 	id, obj := v.newObject(v.Realm.ObjectProto, ObjOrdinary)
-	if n > 0 {
+	if n > cap(obj.Props.List) {
 		obj.Props.List = v.Heap.literalProps(n)
 	}
 

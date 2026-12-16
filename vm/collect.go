@@ -297,18 +297,36 @@ func forDead(live []uint64, n int, f func(i int)) {
 	}
 }
 
+// keptPropsCap is the largest property list capacity a dead slot keeps for
+// the object that reuses it; a larger list is dropped so a free slot never
+// pins more than a small literal's worth of memory.
+const keptPropsCap = propSlabLen / 4
+
 // clearObj resets a dead object slot to the zero object with a NoID
-// prototype, so a walk of the arena that meets it ends there. It writes
-// each pointer field only when it is set: a slot that was already free
-// costs no pointer write, and the rest skip the bulk write barrier a
-// whole struct store pays while Go's collector marks.
+// prototype, so a walk of the arena that meets it ends there. It keeps the
+// capacity of a small property list, emptied, so the object that reuses the
+// slot fills it instead of carving a new one; this is sound because a
+// property list belongs to one object (Vm.Clone copies lists, and nothing
+// else keeps the slice), and Prop holds no Go pointer, so the kept list
+// retains no garbage. It writes each pointer field only when it changes: a
+// slot that was already free costs no pointer write, and the rest skip the
+// bulk write barrier a whole struct store pays while Go's collector marks.
 func clearObj(o *Obj) {
+	// Reset the header, which holds no pointer.
 	o.Proto, o.Kind, o.Contained, o.Flags = NoID, 0, false, 0
-	if o.Props.List != nil || o.Props.index != nil {
-		o.Props = PropTable{}
-	} else {
-		o.Props.Shape = 0
+
+	// Drop the hash index and any large list, empty a small one in place.
+	if o.Props.index != nil {
+		o.Props.index = nil
 	}
+	if cap(o.Props.List) > keptPropsCap {
+		o.Props.List = nil
+	} else if len(o.Props.List) != 0 {
+		o.Props.List = o.Props.List[:0]
+	}
+	o.Props.Shape = 0
+
+	// Drop the elements and the payload, which other values may share.
 	if o.Items != nil {
 		o.Items = nil
 	}

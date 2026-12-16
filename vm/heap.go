@@ -65,8 +65,8 @@ const propSlabLen = 256
 // New appends an object of kind inheriting from proto and returns its Id and
 // a pointer to it, filled in place.
 func (h *Heap) New(proto Id, kind ObjKind) (Id, *Obj) {
-	// Reuse a swept slot, which the sweep left zero but for its prototype,
-	// or append a zero one.
+	// Reuse a swept slot, which the sweep left zero but for its prototype
+	// and the capacity of a small property list, or append a zero one.
 	h.allocs++
 	if n := len(h.free); n > 0 {
 		id := h.free[n-1]
