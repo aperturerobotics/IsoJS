@@ -380,8 +380,15 @@ func (v *Vm) execCoroOp(f *Frame, op *Op, resumable bool) execStatus {
 		}
 
 		// Suspend the current async frame waiting on the awaited value's
-		// promise, which adopts a thenable as Promise.resolve does.
-		p := v.PromiseResolve(v.pop())
+		// promise, which adopts a thenable as Promise.resolve does. A
+		// primitive takes no promise: one made for it would be fulfilled at
+		// once and reachable from nothing, so its reaction job is queued
+		// below directly, the job reactionSlot would queue on it.
+		val := v.pop()
+		p := NoID
+		if val.Kind == KindObj {
+			p = v.PromiseResolve(val)
+		}
 		coIdx := f.Kind.Coroutine
 		if f.Kind.Tag != FrameKindAsync {
 			coIdx = v.allocCoroutine(v.NewPromise())
@@ -394,7 +401,11 @@ func (v *Vm) execCoroOp(f *Frame, op *Op, resumable bool) execStatus {
 		if saved := v.saveCurrentFrame(v.Coroutines[coIdx].Saved, true); saved != v.Coroutines[coIdx].Saved {
 			v.Coroutines[coIdx].Saved = saved
 		}
-		if r := v.reactionSlot(p); r != nil {
+		if p == NoID {
+			j := v.Jobs.Add()
+			j.Kind, j.Outcome.Value = JobReaction, val
+			j.Reaction.Kind, j.Reaction.Coroutine = ReactionAwait, coIdx
+		} else if r := v.reactionSlot(p); r != nil {
 			r.Kind, r.Coroutine = ReactionAwait, coIdx
 		}
 

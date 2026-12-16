@@ -3318,6 +3318,17 @@ func (v *Vm) execNewInstruction(argc int) execStatus {
 	return execContinue
 }
 
+// awaitsNext reports whether the top frame's next instruction is OpAwait,
+// so the value about to be pushed is awaited before anything can read it.
+func (v *Vm) awaitsNext() bool {
+	n := len(v.Frames)
+	if n == 0 {
+		return false
+	}
+	f := v.Frames[n-1]
+	return f.Func != nil && f.PC < len(f.Func.Code) && f.Func.Code[f.PC].Code == OpAwait
+}
+
 // finishFrame pops the current frame and delivers its return value to the caller or generator.
 func (v *Vm) finishFrame(val Value) (Exit, bool) {
 	// Pop the frame and drop its handlers and stack window.
@@ -3364,6 +3375,17 @@ func (v *Vm) finishFrame(val Value) (Exit, bool) {
 		v.push(result)
 		return Exit{}, false
 	case FrameKindAsyncFresh:
+		// A primitive result the caller awaits at once goes to its OpAwait
+		// as it is. Awaiting a primitive queues the job that awaiting the
+		// fulfilled promise would, and the promise could reach nothing else.
+		if val.Kind != KindObj && !f.IsBase && v.awaitsNext() {
+			if !f.Pinned {
+				pushFrameSlot(&v.spareFrames, f)
+			}
+			v.push(val)
+			return Exit{}, false
+		}
+
 		// An async function that returns before awaiting settles a new
 		// promise, as its coroutine would have.
 		p := v.NewPromise()
