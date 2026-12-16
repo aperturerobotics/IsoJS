@@ -30,23 +30,31 @@ type parser struct {
 	// in it, where return is refused.
 	staticBlock bool
 	inAsync     int
-	inGen       int
-	inLoop      int
-	inSwitch    int
-	inClass     int
-	privates    []privateScope
+	// yield marks oxc's Yield context, where yield is the operator: a
+	// generator's parameters and body, and an arrow's parameters inside
+	// one. An arrow body, a class field initializer and a static block
+	// leave it.
+	yield    bool
+	inLoop   int
+	inSwitch int
+	inClass  int
+	privates []privateScope
 	// tsMembers collects the innermost TypeScript class body's elements
 	// for classTSError.
 	tsMembers []tsMember
 	// privateDup is the first repeated private name, which the reference
 	// reports only after every other parse and semantic error.
 	privateDup *CompileError
+	// newTarget allows new.target: in a non-arrow function's parameters and
+	// body, a class field initializer or a static block, and in an arrow
+	// inside one, as oxc's NewTarget context does.
+	newTarget bool
 	// recoverable is the first error oxc's parser records and parses past,
 	// such as as or satisfies in JavaScript. Every parser error after it
 	// reports it instead; a lexical error still comes first.
 	recoverable *CompileError
 	inAmbient   int
-	depth      uint32
+	depth       uint32
 	// decoratorAt is the first decorator's offset in JavaScript, which
 	// psychoscript refuses only once the whole program parses.
 	decoratorAt *uint32
@@ -83,6 +91,11 @@ type parserState struct {
 	cur       token
 	err       *CompileError
 	recovered *CompileError
+	// recoverable is the parser's recoverable error, which a rewound
+	// parse drops.
+	recoverable *CompileError
+	newTarget   bool
+	yield       bool
 }
 
 func newParser(src string, typescript, syncModule bool) *parser {
@@ -98,7 +111,7 @@ func newParser(src string, typescript, syncModule bool) *parser {
 }
 
 func (p *parser) save() parserState {
-	return parserState{pos: p.lex.pos, cur: p.cur, err: p.err, recovered: p.lex.recovered}
+	return parserState{pos: p.lex.pos, cur: p.cur, err: p.err, recovered: p.lex.recovered, recoverable: p.recoverable, newTarget: p.newTarget, yield: p.yield}
 }
 
 func (p *parser) restore(st parserState) {
@@ -107,6 +120,9 @@ func (p *parser) restore(st parserState) {
 	p.lex.err, p.lex.recovered = nil, st.recovered
 	p.cur = st.cur
 	p.err = st.err
+	p.recoverable = st.recoverable
+	p.newTarget = st.newTarget
+	p.yield = st.yield
 	p.definite = false
 }
 
@@ -169,6 +185,15 @@ func (p *parser) fail(msg string, at uint32) {
 		}
 		p.err = parseErrorAt(msg, at)
 	}
+}
+
+// enterFunction enters a non-arrow function's parameters and body, where
+// new.target is allowed and yield is the operator if the function is a
+// generator, and returns what restores the outer context.
+func (p *parser) enterFunction(isGen bool) func() {
+	outerNewTarget, outerYield := p.newTarget, p.yield
+	p.newTarget, p.yield = true, isGen
+	return func() { p.newTarget, p.yield = outerNewTarget, outerYield }
 }
 
 // recoverAt records err as the first recoverable error unless one is set.
@@ -492,6 +517,9 @@ func (p *parser) parseStmt() Stmt {
 			if lbl.escaped && lbl.text == "await" && p.inFunc > 0 && p.allowAwaitOp() {
 				p.fail(escapedKeywordMessage, lbl.start)
 				return nil
+			}
+			if lbl.escaped && lbl.text == "await" {
+				p.noteEscapedAwait(lbl.start)
 			}
 			p.next()
 			body := p.parseSubStmt(labelFunc, labelFunc)
@@ -1638,18 +1666,20 @@ func (p *parser) asyncStart(async bool, fn uint32) uint32 {
 }
 
 func (p *parser) parseFuncDecl(isAsync, isDeclare bool) *FuncDecl {
-	// Parse function [*] name (params) { body }.
+	// Parse function [*] name (params) { body }, where new.target is allowed.
 	start := p.cur.start
 	fnStart := p.asyncStart(isAsync, start)
 	p.expect(tokFunction)
 
-	// Read the generator star and the name.
+	// Read the generator star and the name, which binds in the outer
+	// context; the rest is in the function's.
 	isGen := false
 	if p.cur.kind == tokStar {
 		isGen = true
 		p.next()
 	}
 	nameTok := p.expectIdentName()
+	defer p.enterFunction(isGen)()
 	if p.typescript && p.cur.kind == tokLT {
 		p.skipTypeArgsOrParams()
 	}
@@ -1940,8 +1970,16 @@ func (p *parser) endsMemberName() bool {
 }
 
 func (p *parser) parseClassMember() *ClassMember {
-	// Parse modifiers, static block, method, accessor, or field inside a class body.
+	// Parse modifiers, static block, method, accessor, or field inside a
+	// class body.
 	start := p.cur.start
+
+	// Restore the new.target and yield contexts the member's parts set:
+	// new.target is allowed past the key, and yield is a function's own.
+	outerNewTarget, outerYield := p.newTarget, p.yield
+	defer func() { p.newTarget, p.yield = outerNewTarget, outerYield }()
+
+	// Read the modifiers into these.
 	isStatic := false
 	isDeclare := false
 	isAbstract := false
@@ -1966,6 +2004,7 @@ func (p *parser) parseClassMember() *ClassMember {
 			if p.cur.kind == tokLBrace {
 				outerStatic := p.staticBlock
 				p.staticBlock = true
+				p.newTarget, p.yield = true, false
 				body := p.parseBlock()
 				p.staticBlock = outerStatic
 				if p.err != nil {
@@ -2118,6 +2157,7 @@ func (p *parser) parseClassMember() *ClassMember {
 			}
 		}
 		paramsAt := p.cur.start
+		p.newTarget, p.yield = true, isGen
 		params := p.parseParamList(keyName == "constructor")
 		if p.typescript && p.cur.kind == tokColon {
 			p.next()
@@ -2142,6 +2182,10 @@ func (p *parser) parseClassMember() *ClassMember {
 		if p.err != nil {
 			return nil
 		}
+		p.checkClassMemberName(kind, isStatic, computed, private, keyExpr, keyName, keyAt, isAsync, isGen)
+		if accessor {
+			p.checkAccessor(kind == ClassGetter, params, paramsAt)
+		}
 		if private && !p.declarePrivate(keyName, kind) {
 			p.repeatPrivate(keyName, keyAt)
 		}
@@ -2165,16 +2209,23 @@ func (p *parser) parseClassMember() *ClassMember {
 				Async:     isAsync,
 				Generator: isGen,
 				Method:    true,
+				ParamsAt:  paramsAt,
 			},
 			Declare:  isDeclare,
 			Abstract: isAbstract,
 		}
 	}
 
-	// Class field declaration.
+	// Class field declaration: refuse the identifier constructor, then
+	// declare a private name.
+	if p.constructorField(isStatic, computed, private, keyExpr, keyName) {
+		return nil
+	}
 	if private && !p.declarePrivate(keyName, kind) {
 		p.repeatPrivate(keyName, keyAt)
 	}
+
+	// Read the type and the initializer, which has no yield context.
 	typed := false
 	if p.typescript && p.cur.kind == tokColon {
 		typed = true
@@ -2184,12 +2235,14 @@ func (p *parser) parseClassMember() *ClassMember {
 	var val Expr
 	if p.cur.kind == tokAssign {
 		p.next()
+		p.newTarget, p.yield = true, false
 		val = p.parseAssignExpr(true)
 	}
 	p.consumeSemi()
 	if p.err != nil {
 		return nil
 	}
+	p.checkClassMemberName(ClassField, isStatic, computed, private, keyExpr, keyName, keyAt, false, false)
 
 	// Check the field as oxc's parse_property_declaration does: async is a
 	// method modifier, an abstract field has no private name and no
@@ -2558,6 +2611,9 @@ func (p *parser) parseBreak() *BreakStmt {
 	if p.cur.kind == tokIdent && !p.cur.lineBefore {
 		label = p.cur.text
 		end = p.cur.end
+		if p.escapedWord("await") {
+			p.noteEscapedAwait(p.cur.start)
+		}
 		p.next()
 	}
 	p.consumeSemi()
@@ -2572,6 +2628,9 @@ func (p *parser) parseContinue() *ContinueStmt {
 	if p.cur.kind == tokIdent && !p.cur.lineBefore {
 		label = p.cur.text
 		end = p.cur.end
+		if p.escapedWord("await") {
+			p.noteEscapedAwait(p.cur.start)
+		}
 		p.next()
 	}
 	p.consumeSemi()
@@ -2879,7 +2938,7 @@ func (p *parser) parseAssignExpr(allowIn bool) Expr {
 	defer p.leave()
 
 	// Handle yield / yield* inside generators.
-	if p.inGen > 0 && p.contextualKeyword("yield") {
+	if p.yield && p.contextualKeyword("yield") {
 		return p.parseYieldExpr(allowIn)
 	}
 
@@ -2899,9 +2958,9 @@ func (p *parser) parseAssignExpr(allowIn bool) Expr {
 
 	// Parse right-associative assignment operators.
 	if op, ok := assignOpText(p.cur.kind); ok {
+		p.coverAssign(left, op)
 		p.checkAssignTarget(left)
-		if op != "=" && isLiteralPattern(left) {
-			p.fail("Invalid left-hand side in assignment", left.Span().Start)
+		if p.err != nil {
 			return nil
 		}
 		p.next()
@@ -3021,6 +3080,11 @@ func (p *parser) tryParseArrow(allowIn bool) *ArrowExpr {
 		return nil
 	}
 	p.expect(tokArrow)
+
+	// The body has no yield context, which the parameters inherit.
+	outerYield := p.yield
+	p.yield = false
+	defer func() { p.yield = outerYield }()
 
 	// Parse the block or expression body; an expression body has no
 	// directives, so its parameters are checked in the enclosing mode.
@@ -3292,12 +3356,14 @@ func (p *parser) parseUnaryExpr() Expr {
 			p.failEscapedKeyword()
 			return nil
 		}
+		p.noteEscapedAwait(start)
 		if p.escapedAwaitOp(start) {
 			p.next()
 			arg := p.parseUnaryExpr()
 			if p.err != nil {
 				return nil
 			}
+			p.escAwait.awaitExpr = true
 			return &AwaitExpr{Sp: Span{Start: start, End: arg.Span().End}, Arg: arg}
 		}
 	}
@@ -3316,6 +3382,9 @@ func (p *parser) parseUnaryExpr() Expr {
 			arg := p.parseUnaryExpr()
 			if p.err != nil {
 				return nil
+			}
+			if p.inFunc == 0 {
+				p.escAwait.awaitExpr = true
 			}
 			return &AwaitExpr{Sp: Span{Start: start, End: arg.Span().End}, Arg: arg}
 		}
@@ -3357,7 +3426,11 @@ func (p *parser) parseUnaryExpr() Expr {
 		if p.err != nil {
 			return nil
 		}
+		p.coverTarget(arg, true)
 		p.checkAssignTarget(arg)
+		if p.err != nil {
+			return nil
+		}
 		return &UpdateExpr{Sp: Span{Start: start, End: arg.Span().End}, Op: op, Prefix: true, Arg: arg}
 	}
 
@@ -3424,7 +3497,11 @@ func (p *parser) parseUpdateExpr() Expr {
 		if p.cur.kind == tokMinusMinus {
 			op = "--"
 		}
+		p.coverTarget(expr, true)
 		p.checkAssignTarget(expr)
+		if p.err != nil {
+			return nil
+		}
 		tok := p.next()
 		return &UpdateExpr{Sp: Span{Start: expr.Span().Start, End: tok.end}, Op: op, Prefix: false, Arg: expr}
 	}
@@ -3593,6 +3670,10 @@ func (p *parser) parseNewExpr() Expr {
 		prop := p.expectPropName()
 		if prop.text != "target" {
 			p.fail("The only valid meta property for new is 'new.target'", prop.start)
+			return nil
+		}
+		if !p.newTarget {
+			p.recoverAt(parseErrorAt("'new.target' can only be used in functions and class static block", tok.start))
 		}
 		return &MetaPropExpr{Sp: Span{Start: tok.start, End: prop.end}, Meta: "new", Prop: prop.text}
 	}
@@ -4094,16 +4175,22 @@ func (p *parser) parseObjectLiteral() *ObjectExpr {
 				propKind = ObjPropMethod
 			}
 			paramsAt := p.cur.start
+			restoreFunction := p.enterFunction(isGen)
 			params := p.parseParamList(false)
 			if p.typescript && p.cur.kind == tokColon {
 				p.next()
 				p.skipTSType()
 			}
 			body := p.parseFuncBody(funcCtx{params: params, isAsync: isAsync, isGen: isGen, unique: true, start: paramsAt, bodyless: true})
+			restoreFunction()
 			if p.err != nil {
 				return nil
 			}
-			fn := &FuncExpr{Sp: Span{Start: pStart, End: body.Sp.End}, Name: keyName, Params: params, Body: body, Async: isAsync, Generator: isGen, Method: true}
+			if propKind == ObjPropGet || propKind == ObjPropSet {
+				p.checkAccessor(propKind == ObjPropGet, params, paramsAt)
+			}
+			fn := &FuncExpr{Sp: Span{Start: pStart, End: body.Sp.End}, Name: keyName, Params: params, Body: body,
+				Async: isAsync, Generator: isGen, Method: true, ParamsAt: paramsAt}
 			props = append(props, ObjProp{Sp: Span{Start: pStart, End: body.Sp.End}, Kind: propKind, Computed: computed, Key: keyExpr, KeyName: keyName, Value: fn})
 		} else if p.cur.kind == tokColon {
 			p.next()
@@ -4143,7 +4230,7 @@ func (p *parser) parseObjectLiteral() *ObjectExpr {
 }
 
 func (p *parser) parseFuncExpr(isAsync bool) *FuncExpr {
-	// Parse function [*] [name] (params) { body }.
+	// Parse function [*] [name] (params) { body }, where new.target is allowed.
 	start := p.cur.start
 	fnStart := p.asyncStart(isAsync, start)
 	p.expect(tokFunction)
@@ -4152,6 +4239,7 @@ func (p *parser) parseFuncExpr(isAsync bool) *FuncExpr {
 		isGen = true
 		p.next()
 	}
+	defer p.enterFunction(isGen)()
 
 	// Parse the optional name, type parameters and parameters.
 	name := ""
@@ -4428,17 +4516,21 @@ func (p *parser) checkForHead(decl *VarDecl, left Expr, isOf, isAwait bool) {
 		return
 	}
 
-	// A for-of left side may not begin with the name let.
-	if left != nil && isOf && strings.HasPrefix(p.lex.src[left.Span().Start:], "let") {
-		p.fail("The left-hand side of a for-of loop may not start with 'let'", left.Span().Start)
+	// A left side that failed to parse has nothing to check.
+	if left == nil {
 		return
 	}
 
 	// acorn reads async of as an arrow head and fails at the token after
-	// of.
+	// of; oxc parses past it, as past a for-of left side that begins with
+	// the name let.
 	if id, ok := left.(*IdentExpr); ok && isOf && !isAwait && id.Name == "async" {
 		of := nextTokenStart(p.lex.src, id.Sp.End)
 		at := nextTokenStart(p.lex.src, of+2)
-		p.fail(unexpectedToken(p.lex.src, at), at)
+		p.recoverAt(parseErrorAt(unexpectedToken(p.lex.src, at), at))
 	}
+	if isOf && strings.HasPrefix(p.lex.src[left.Span().Start:], "let") {
+		p.recoverAt(parseErrorAt("The left-hand side of a for-of loop may not start with 'let'", left.Span().Start))
+	}
+	p.coverTarget(left, false)
 }

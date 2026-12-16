@@ -73,6 +73,9 @@ func compileAs(source string, typescript bool, atoms *Strings, internal, syncMod
 			return nil, err
 		}
 	}
+	if err := p.escapedAwaitLimit(); err != nil {
+		return nil, err
+	}
 
 	// Refuse exports, then decorators, which psychoscript reads but does
 	// not run.

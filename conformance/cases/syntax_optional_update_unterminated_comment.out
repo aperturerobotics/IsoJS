@@ -1,0 +1,1 @@
+!! syntax 1:1 SyntaxError: Optional chaining cannot appear in left-hand side. Code must be plain JavaScript written as a program body.\n    at <program>:1:1\n\n> 1 | a?.b++;\n    | ^

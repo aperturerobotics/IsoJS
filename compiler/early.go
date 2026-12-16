@@ -36,8 +36,6 @@ type earlyCtx struct {
 	superCall bool
 	// superProp allows super.x: a method, field or static block.
 	superProp bool
-	// newTarget allows new.target: any non-arrow function or class element.
-	newTarget bool
 	// noArguments names where arguments is forbidden: "class field
 	// initializer" or "static initialization block"; empty allows it.
 	noArguments string
@@ -156,7 +154,7 @@ func (c *earlyChecker) awaitRef(e *IdentExpr, ctx earlyCtx) {
 // arguments are allowed, super only as a method allows it, await and yield
 // as its kind makes them, and no label crosses in.
 func fnCtx(superProp, superCall, async, gen bool) earlyCtx {
-	ctx := earlyCtx{newTarget: true, superProp: superProp, superCall: superCall, gen: gen, method: superProp}
+	ctx := earlyCtx{superProp: superProp, superCall: superCall, gen: gen, method: superProp}
 	if async {
 		ctx.await = awaitAsync
 	}
@@ -171,9 +169,6 @@ func (c *earlyChecker) binding(name string, at uint32, ctx earlyCtx) {
 	}
 	if name == "await" && ctx.await == awaitTop && c.topAwait == 0 {
 		c.topAwait = at + 1
-	}
-	if name == "yield" && ctx.gen {
-		c.fail("Cannot use 'yield' as identifier inside a generator", at)
 	}
 }
 
@@ -321,35 +316,6 @@ func (c *earlyChecker) function(params []FuncParam, body *BlockStmt, ctx earlyCt
 	}
 }
 
-// accessor fails when a getter takes a parameter or a setter does not take
-// exactly one plain one. A count error stands at the parameter list, the
-// first ( after the key ending at keyEnd.
-func (c *earlyChecker) accessor(getter bool, fn *FuncExpr, keyEnd uint32) {
-	if fn == nil {
-		return
-	}
-	if getter && len(fn.Params) != 0 {
-		c.fail("getter should have no params", c.after(keyEnd, '('))
-	}
-	if !getter && len(fn.Params) != 1 {
-		c.fail("setter should have exactly one param", c.after(keyEnd, '('))
-	}
-	if !getter && len(fn.Params) == 1 && fn.Params[0].Rest {
-		c.fail("Setter cannot use rest params", fn.Params[0].Sp.Start)
-	}
-}
-
-// keyEnd returns where a member's key ends: past the ] of a computed key.
-func (c *earlyChecker) keyEnd(key Expr, computed bool, start uint32) uint32 {
-	if key == nil {
-		return start
-	}
-	if computed {
-		return c.after(key.Span().End, ']')
-	}
-	return key.Span().End
-}
-
 // class walks a class: its heritage and computed keys in the outer context,
 // its members in theirs, failing on members a class may not have.
 func (c *earlyChecker) class(super Expr, members []ClassMember, ctx earlyCtx) {
@@ -361,21 +327,23 @@ func (c *earlyChecker) class(super Expr, members []ClassMember, ctx earlyCtx) {
 	ctorSeen := false
 	for i := range members {
 		m := &members[i]
-		c.classMemberName(m, &ctorSeen)
+		if isClassCtor(m) {
+			if ctorSeen {
+				c.fail("Duplicate constructor in the same class", m.Sp.Start)
+			}
+			ctorSeen = true
+		}
 		if m.Computed {
 			c.expr(m.Key, ctx)
 		}
 		switch {
 		case m.Method != nil:
-			if m.Kind != ClassMethod {
-				c.accessor(m.Kind == ClassGetter, m.Method, c.keyEnd(m.Key, m.Computed, m.Sp.Start))
-			}
 			isCtor := isClassCtor(m)
 			c.function(m.Method.Params, m.Method.Body, fnCtx(true, isCtor && derived, m.Method.Async, m.Method.Generator))
 		case m.StaticBody != nil:
-			c.stmts(m.StaticBody.Body, earlyCtx{newTarget: true, superProp: true, noArguments: "static initialization block", method: ctx.method})
+			c.stmts(m.StaticBody.Body, earlyCtx{superProp: true, noArguments: "static initialization block", method: ctx.method})
 		case m.Kind == ClassField:
-			c.expr(m.Value, earlyCtx{newTarget: true, superProp: true, noArguments: "class field initializer", method: ctx.method})
+			c.expr(m.Value, earlyCtx{superProp: true, noArguments: "class field initializer", method: ctx.method})
 		}
 	}
 }
@@ -383,41 +351,6 @@ func (c *earlyChecker) class(super Expr, members []ClassMember, ctx earlyCtx) {
 // isClassCtor reports whether m is the class constructor.
 func isClassCtor(m *ClassMember) bool {
 	return m.Kind == ClassMethod && !m.Static && !m.Computed && !m.Private && m.KeyName == "constructor"
-}
-
-// classMemberName fails on a second constructor, a special constructor, a
-// static prototype or a field named constructor.
-func (c *earlyChecker) classMemberName(m *ClassMember, ctorSeen *bool) {
-	if m.Computed || m.Private || m.Kind == ClassStaticBlock {
-		return
-	}
-	// Most errors stand at the key; acorn reads an identifier constructor
-	// as a method and fails at the token after it.
-	key := m.Sp.Start
-	if m.Key != nil {
-		key = m.Key.Span().Start
-	}
-	switch {
-	case isClassCtor(m) && m.Method != nil && m.Method.Async:
-		c.fail("Constructor can't be an async method", key)
-	case isClassCtor(m) && m.Method != nil && m.Method.Generator:
-		c.fail("Constructor can't be a generator", key)
-	case isClassCtor(m):
-		if *ctorSeen {
-			c.fail("Duplicate constructor in the same class", m.Sp.Start)
-		}
-		*ctorSeen = true
-	case m.KeyName == "constructor" && m.Kind == ClassField:
-		if _, ident := m.Key.(*IdentExpr); ident && !m.Static {
-			c.failUnexpected(m.Key.Span().End)
-			return
-		}
-		c.fail("Classes can't have a field named 'constructor'", key)
-	case m.KeyName == "constructor" && !m.Static:
-		c.fail("Constructor can't have get/set modifier", key)
-	case m.KeyName == "prototype" && m.Static:
-		c.fail("Classes can't have a static field named 'prototype'", key)
-	}
 }
 
 // target walks an assignment target, where an object literal is a pattern
@@ -492,7 +425,6 @@ func (c *earlyChecker) object(o *ObjectExpr, ctx earlyCtx) {
 		fn, isFn := pr.Value.(*FuncExpr)
 		switch {
 		case pr.Kind == ObjPropGet || pr.Kind == ObjPropSet:
-			c.accessor(pr.Kind == ObjPropGet, fn, c.keyEnd(pr.Key, pr.Computed, pr.Sp.Start))
 			if isFn {
 				c.function(fn.Params, fn.Body, fnCtx(true, false, false, false))
 			}
@@ -535,9 +467,7 @@ func (c *earlyChecker) expr(expr Expr, ctx earlyCtx) {
 	case *SuperExpr:
 		c.fail("'super' keyword outside a method", e.Sp.Start)
 	case *MetaPropExpr:
-		if e.Meta == "new" && !ctx.newTarget {
-			c.fail("'new.target' can only be used in functions and class static block", e.Sp.Start)
-		}
+		// The parser refuses new.target outside a function.
 	case *MemberExpr:
 		if _, ok := e.Object.(*SuperExpr); ok {
 			if !ctx.superProp {

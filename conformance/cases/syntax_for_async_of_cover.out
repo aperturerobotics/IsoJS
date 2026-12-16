@@ -1,0 +1,1 @@
+!! syntax 2:1 SyntaxError: Unterminated comment. Code must be plain JavaScript written as a program body.\n    at <program>:2:1\n\n  1 | for (async of []) ;\n> 2 | /* open\n    | ^

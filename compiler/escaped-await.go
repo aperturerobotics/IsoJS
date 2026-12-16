@@ -25,6 +25,13 @@ type escAwaitState struct {
 	// opAt is one past the offset of the first await operator mode read as
 	// the operator, or 0.
 	opAt uint32
+	// stops counts the escaped awaits psychoscript's module parse stops
+	// on, renaming one per parse; stopAt is one past the first's offset.
+	stops  int
+	stopAt uint32
+	// awaitExpr marks an await expression at the top level, which makes
+	// psychoscript rename the awaits it reads as names.
+	awaitExpr bool
 }
 
 // escapedAwaitOp notes the escaped await at the current top-level operand
@@ -48,6 +55,49 @@ func (p *parser) escapedAwaitOp(at uint32) bool {
 		e.opAt = at + 1
 	}
 	return true
+}
+
+// escapedAwaitPasses is how many parses psychoscript's await rename
+// (compiler.rs rename_await_names) runs before it gives up.
+const escapedAwaitPasses = 256
+
+// noteEscapedAwait counts the escaped await at at that psychoscript's
+// module parse stops on, at the top level where await is the operator: a
+// reference, a label or a break or continue target. Each costs its rename
+// one parse.
+func (p *parser) noteEscapedAwait(at uint32) {
+	e := &p.escAwait
+	if e.ops || p.inFunc > 0 || !p.allowAwaitOp() {
+		return
+	}
+	if e.stops == 0 {
+		e.stopAt = at + 1
+	}
+	e.stops++
+}
+
+// escapedAwaitLimit returns psychoscript's error for a program whose await
+// rename gives up: one that uses an await expression at the top level and
+// needs a parse for each escaped await its module parse stops on, one
+// that renames every await binding at once, and one more that succeeds.
+// The error is the module parse's first, an await binding or the first
+// such escaped await.
+func (p *parser) escapedAwaitLimit() *CompileError {
+	// Count the parses: one per stop, one for the bindings, one that ends.
+	e := &p.escAwait
+	passes := e.stops + 1
+	if p.topAwait != 0 {
+		passes++
+	}
+	if !e.awaitExpr || passes <= escapedAwaitPasses {
+		return nil
+	}
+
+	// Report the module parse's first error.
+	if p.topAwait != 0 && p.topAwait < e.stopAt {
+		return parseErrorAt(awaitBindingMessage, p.topAwait-1)
+	}
+	return parseErrorAt(escapedKeywordMessage, e.stopAt-1)
 }
 
 // escapedAwaitOps returns psychoscript's error for a program that parsed

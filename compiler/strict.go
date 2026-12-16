@@ -39,7 +39,10 @@ func (p *parser) checkBinding(name string, at uint32, strict bool) {
 		p.topAwait = at + 1
 	}
 
-	// Refuse the reserved words.
+	// Refuse yield where it is the operator, and the reserved words.
+	if name == "yield" && p.yield {
+		p.recoverAt(parseErrorAt("Cannot use 'yield' as identifier inside a generator", at))
+	}
 	if name == "enum" {
 		p.fail(reservedWord(name), at)
 		return
@@ -242,9 +245,6 @@ func (p *parser) parseFuncBody(fn funcCtx) *BlockStmt {
 	if fn.isAsync {
 		p.inAsync++
 	}
-	if fn.isGen {
-		p.inGen++
-	}
 	if fn.bodyless && p.cur.kind != tokLBrace {
 		p.fail("Expected function body", fn.start)
 	}
@@ -255,9 +255,6 @@ func (p *parser) parseFuncBody(fn funcCtx) *BlockStmt {
 	// Leave the function's context, keeping the mode its body chose.
 	strict := p.strict
 	p.strict = outer
-	if fn.isGen {
-		p.inGen--
-	}
 	if fn.isAsync {
 		p.inAsync--
 	}

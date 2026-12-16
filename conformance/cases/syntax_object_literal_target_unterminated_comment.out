@@ -1,0 +1,1 @@
+!! syntax 1:6 SyntaxError: Assigning to rvalue. Code must be plain JavaScript written as a program body.\n    at <program>:1:6\n\n> 1 | ({a: 1} = {});\n    |      ^

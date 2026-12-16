@@ -1,0 +1,1 @@
+!! syntax 2:5 SyntaxError: Cannot use 'await' as identifier inside an async function. Code must be plain JavaScript written as a program body.\n    at <program>:2:5\n\n  1 | await 0;\n> 2 | var \u0061wait = 1;\n    |     ^

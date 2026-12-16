@@ -17,6 +17,9 @@ type FuncExpr struct {
 	// Method reports whether the function is an object or class method,
 	// whose Name is its key and binds nothing inside it.
 	Method bool
+	// ParamsAt is where a method's parameter list opens, where oxc's
+	// function for the method starts.
+	ParamsAt uint32
 }
 
 // Span returns the source span of the node.

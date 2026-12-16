@@ -1,0 +1,1 @@
+!! syntax 2:1 SyntaxError: Assigning to rvalue. Code must be plain JavaScript written as a program body.\n    at <program>:2:1\n\n  1 | function f() { super(); }\n> 2 | 1 = 2;\n    | ^
