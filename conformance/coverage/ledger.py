@@ -181,8 +181,9 @@ for f, ls in src.items():
 # through a module (`string::name`, `crate::builtins::name`) names that
 # module's file. A bare mention in a file with a top-level fn of that name
 # names it: a module's own item shadows any glob import, and a local closure
-# of the name only adds a caller, erring toward open. Methods, `Self::` and
-# type paths name every definition.
+# of the name only adds a caller, erring toward open. A method call names
+# the files with an indented definition; `Self::` and type paths name every
+# definition.
 def stem(f):
     parts = f[:-3].split('/')
     return parts[-2] if parts[-1] == 'mod' and len(parts) > 1 else parts[-1]
@@ -195,6 +196,12 @@ TOP = {}
 for f, ls in src.items():
     TOP[f] = {m.group(1) for t in ls[:test_from[f] - 1]
               for m in [re.match(r'(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:unsafe\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)', t)] if m}
+# Indented fn items: methods of impl and trait blocks, and fns nested in a
+# body. A method call `.name(` can only name these, never a top-level fn.
+INNER = {}
+for f, ls in src.items():
+    INNER[f] = {m.group(1) for t in ls[:test_from[f] - 1]
+                for m in [re.match(r'\s+(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:unsafe\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)', t)] if m}
 MODPATH = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)\s*::\s*$')
 
 
@@ -205,7 +212,9 @@ def targets(f, before, n):
     if m:
         named = files_of_stem.get(m.group(1), set()) & defined
         return named or defined
-    if not before.rstrip().endswith('.') and n in TOP[f] and f in defined:
+    if before.rstrip().endswith('.'):
+        return {g for g in defined if n in INNER[g]}
+    if n in TOP[f] and f in defined:
         return {f}
     return defined
 

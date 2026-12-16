@@ -18,3 +18,25 @@ vm.rs fn:restore_split option-promises-await splits only from park_split, vm.rs 
 vm.rs fn:running_saved option-promises-await called only by restore_split and park_split, vm.rs 4145 4321
 vm.rs fn:restore_above option-promises-await above only from park_frames and park_split, vm.rs 4258 4360
 vm.rs 3792,3794,4111,4124,7372,7374,7402,7404 option-promises-await vm.park or a parked frame's splits and above
+
+# A host's own locale provider (Runtime::locale, runtime.rs 694) is the only
+# way vm.locale is Some (run.rs 725, 761, 838, 874 copy setup.locale). Without
+# one, locale::provider gives IcuLocale under the default locale feature
+# (locale.rs 350-356), which the runner builds with, so FallbackLocale and the
+# provider path of localeCompare never run. IsoJS has no host locale provider
+# (logbook issue 20261216-isojs-host-locale-provider-missing).
+locale.rs 261-293 option-locale-provider FallbackLocale, only a host's provider
+locale.rs 322-345 option-locale-provider IcuLocale::compare, called only at string.rs 1466 under vm.locale Some
+builtins/string.rs 1463-1468 option-locale-provider localeCompare's host provider path, string.rs 1453
+builtins/date.rs fn:locale_fallback option-locale-provider called from FallbackLocale (locale.rs 270) and date.rs 916
+builtins/date.rs 916 cfg-locale-feature provider() is Some under the locale feature, locale.rs 353-355
+builtins/number_locale.rs fn:fallback option-locale-provider called from FallbackLocale (locale.rs 279) and number_locale.rs 677
+builtins/number_locale.rs 677 cfg-locale-feature provider() is Some under the locale feature, locale.rs 353-355
+builtins/string.rs fn:nfc_order option-locale-provider called from FallbackLocale (locale.rs 289) and string.rs 1460 under not(locale)
+
+# Snapshot restore and the built-in image are host work no program starts.
+# The runner restores no snapshot, and builds the built-ins' image once per
+# process before any case (builtins/mod.rs 60-74) with no Extension.
+object.rs fn:restore host-snapshot OrderedMap and OrderedSet restore, called only at snapshot.rs 3021 and 3051
+strings.rs fn:restore host-snapshot called only at snapshot.rs 3725
+strings.rs 720-782 setup-only into_base's base, grown and WTF arms; callers builtins/mod.rs 74 on a fresh Strings::new with no base, whose setup interns only literal names, and extension.rs 185, a host Extension
