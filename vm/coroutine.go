@@ -21,15 +21,13 @@ func (v *Vm) AddReaction(p Id, reaction Reaction) {
 
 	// Already settled: schedule the reaction on the microtask queue immediately.
 	pd.Handled = true
-	outcome := Ok(pd.Value)
+	j := v.Jobs.Add()
+	j.Kind, j.Reaction = JobReaction, reaction
 	if pd.Status == PromiseRejected {
-		outcome = ErrRes(pd.Value)
+		j.Outcome = ErrRes(pd.Value)
+	} else {
+		j.Outcome.Value = pd.Value
 	}
-	v.Jobs.Push(Job{
-		Kind:     JobReaction,
-		Reaction: reaction,
-		Outcome:  outcome,
-	})
 }
 
 // ResolvePromise fulfills a pending promise with val and enqueues all registered reactions.
@@ -77,12 +75,9 @@ func (v *Vm) fulfillPromise(p Id, val Value) {
 	pd.Reactions = nil
 
 	// Enqueue one microtask job per waiting reaction.
-	for _, r := range reactions {
-		v.Jobs.Push(Job{
-			Kind:     JobReaction,
-			Reaction: r,
-			Outcome:  Ok(val),
-		})
+	for i := range reactions {
+		j := v.Jobs.Add()
+		j.Kind, j.Reaction, j.Outcome.Value = JobReaction, reactions[i], val
 	}
 }
 
@@ -99,12 +94,9 @@ func (v *Vm) RejectPromise(p Id, reason Value) {
 	pd.Reactions = nil
 
 	// Enqueue one rejection microtask job per waiting reaction.
-	for _, r := range reactions {
-		v.Jobs.Push(Job{
-			Kind:     JobReaction,
-			Reaction: r,
-			Outcome:  ErrRes(reason),
-		})
+	for i := range reactions {
+		j := v.Jobs.Add()
+		j.Kind, j.Reaction, j.Outcome = JobReaction, reactions[i], ErrRes(reason)
 	}
 }
 

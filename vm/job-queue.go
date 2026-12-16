@@ -24,6 +24,16 @@ func (q *JobQueue) Pending() []Job {
 
 // Push appends job to the end of the queue.
 func (q *JobQueue) Push(job Job) {
+	*q.Add() = job
+}
+
+// Add appends a zero job to the end of the queue and returns it for the
+// caller to fill in place, which saves building a Job, several hundred
+// bytes, in a temporary and copying it in. The pointer is valid until the
+// next Push, Add, Pop or Reset. Every slot past len(buf) is zero, since Pop,
+// Reset and the reclaim below clear each slot they leave, so a slot within
+// capacity needs no clearing.
+func (q *JobQueue) Add() *Job {
 	// Reclaim the popped prefix before append would reallocate.
 	if len(q.buf) == cap(q.buf) && q.head > 0 {
 		n := copy(q.buf, q.buf[q.head:])
@@ -31,7 +41,12 @@ func (q *JobQueue) Push(job Job) {
 		q.buf = q.buf[:n]
 		q.head = 0
 	}
-	q.buf = append(q.buf, job)
+	if len(q.buf) < cap(q.buf) {
+		q.buf = q.buf[:len(q.buf)+1]
+	} else {
+		q.buf = append(q.buf, Job{})
+	}
+	return &q.buf[len(q.buf)-1]
 }
 
 // Pop removes and returns the oldest job. The queue must not be empty.
