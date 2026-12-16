@@ -54,6 +54,9 @@ func CrossResult(v *vm.Vm, val vm.Value, settle Settle) (core.HostValue, error) 
 
 	// Copy plain data directly unless the root needs the walk.
 	if !awaited {
+		if h, ok := crossFlat(v, val); ok {
+			return crossPresent(h), nil
+		}
 		f := crossFast{v: v}
 		h, walk, err := f.visit(val, 0)
 		if err != nil {
@@ -226,10 +229,54 @@ func crossDeep(v *vm.Vm, limit int) error {
 // crossKey is a property name as host text.
 func crossKey(v *vm.Vm, key vm.Atom) string { return vm.HostText(v.Atoms.Text(key)) }
 
+// crossFlat copies a root that is a plain object of at most four own
+// properties, all primitive data, in insertion order even when a key is an
+// array index (psychoscript's flat, cross.rs 112, which fast tries before its
+// walk). ok is false for any other value, which the fast copy takes.
+func crossFlat(v *vm.Vm, val vm.Value) (core.HostValue, bool) {
+	// Take only a plain object with few data properties and no toJSON.
+	if val.Kind != vm.KindObj {
+		return core.HostValue{}, false
+	}
+	id := val.Obj()
+	o := v.Heap.Get(id)
+	if o.Kind != vm.ObjOrdinary || o.Proto != v.Realm.ObjectProto || len(o.Props.List) > 4 ||
+		v.HasOwn(id, v.Names.ToJSON) || crossHasAccessor(v, id) {
+		return core.HostValue{}, false
+	}
+
+	// Copy each enumerable string key's primitive value; any other value
+	// leaves the object to the fast copy.
+	var out []core.ObjectField
+	for i := range o.Props.List {
+		p := &o.Props.List[i]
+		if p.Flags&vm.PropEnumerable == 0 || v.IsSymbolKey(p.Key) {
+			continue
+		}
+		name := crossKey(v, p.Key)
+		if name == "__proto__" {
+			continue
+		}
+		pv := p.Value
+		switch pv.Kind {
+		case vm.KindUndef, vm.KindUninit:
+			continue
+		case vm.KindNull, vm.KindBool, vm.KindNum, vm.KindStr:
+			h, _ := crossScalar(v, pv)
+			out = append(out, core.ObjectField{Key: name, Value: h})
+		default:
+			return core.HostValue{}, false
+		}
+	}
+	return core.ObjectValue(out...), true
+}
+
 // crossOwnKeys returns object id's own enumerable string keys as the fast
-// copy reads them (psychoscript's own_entries): an ordinary object's or
-// error's in insertion order, unlike Object.keys and the walk, and any other
-// object's in JavaScript order.
+// copy reads them (psychoscript's own_entries, ops.rs 1900): an ordinary
+// object's or error's in insertion order when none is an array index, unlike
+// Object.keys and the walk, and otherwise in JavaScript order. psychoscript's
+// shaped and dictionary paths both give up on an index key (ops.rs 1891 and
+// 1946) and read own_keys, which puts the index keys first.
 func crossOwnKeys(v *vm.Vm, id vm.Id) []vm.Atom {
 	// Read other kinds through OwnKeys; read ordinary props in insertion order.
 	o := v.Heap.Get(id)
@@ -239,9 +286,15 @@ func crossOwnKeys(v *vm.Vm, id vm.Id) []vm.Atom {
 	var out []vm.Atom
 	for i := range o.Props.List {
 		p := &o.Props.List[i]
-		if p.Flags&vm.PropEnumerable != 0 && !v.IsSymbolKey(p.Key) {
-			out = append(out, p.Key)
+		if p.Flags&vm.PropEnumerable == 0 || v.IsSymbolKey(p.Key) {
+			continue
 		}
+
+		// An index key puts the keys in JavaScript order.
+		if v.IsIndexKey(p.Key) {
+			return v.OwnKeys(id)
+		}
+		out = append(out, p.Key)
 	}
 	return out
 }

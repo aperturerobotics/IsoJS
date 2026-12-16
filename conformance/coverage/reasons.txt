@@ -82,3 +82,8 @@ streaming.rs 407 invariant release's retain finds only Reads of the reader it re
 # ended. The fixture makes a fresh StreamingResponse per call
 # (host_fixture.rs 166-195) and clone makes a fresh Stream (streaming.rs 755).
 streaming.rs 705 host-reuse a host handing over a response whose body already ended
+# call_slow's only caller is call_packed (vm.rs 2503), which runs a closure
+# itself unless native_depth >= MAX_NATIVE_DEPTH or the stack is spent
+# (vm.rs 2483-2486). call_slow returns on a spent stack (2516-2517) and on
+# that depth (2525-2526) before the rest of its closure arm.
+vm.rs 2528-2539 invariant call_slow's closure call, call_packed already ran every closure that passes these checks

@@ -260,6 +260,16 @@ func (v *Vm) leadFunctionKeys(obj *Obj, out, strs []Atom, all bool) ([]Atom, []A
 	return out, rest
 }
 
+// IsIndexKey reports whether key is an array index, which JavaScript order
+// puts before the other string keys.
+func (v *Vm) IsIndexKey(key Atom) bool {
+	if v.IsSymbolKey(key) {
+		return false
+	}
+	_, ok := arrayIndex(v.Atoms.Text(key))
+	return ok
+}
+
 // OwnKeys returns object id's own enumerable string keys in JavaScript order:
 // integer keys ascending, then the others in insertion order.
 func (v *Vm) OwnKeys(id Id) []Atom { return v.ownKeys(id, false) }

@@ -1,0 +1,1 @@
+=> [[0,1,2],[0,1],"TypeError: Iterator next must be a function.","TypeError: Iterator next must be a function.",[7,8,9],[[1,2]],[10,20],"RangeError: done",["v1","v2"],"RangeError: getter","TypeError: Iterator method must be a function.","TypeError: Iterator method result must be an object.","TypeError: Iterator method must be a function.",9]
