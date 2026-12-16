@@ -104,3 +104,16 @@ compiler.rs 5333,5362 invariant call's fall-through when the callee is no member
 # of copy_data_calling (ops.rs 2270).
 ops.rs 2270-2271 invariant copy_props's accessor source arm, callers send those sources to copy_by_frame
 ops.rs fn:copy_data_calling invariant called only from that arm, ops.rs 2270
+# vm.program is Some only under the host's Runtime::program_lines (run.rs
+# 724, 760 copy setup.program_lines), which neither runner sets; in_program
+# is true for every offset without it (vm.rs 3463-3466). IsoJS's vm package
+# has no program lines at all; only its run package keeps a ProgramRange
+# (run/run.go 672-675).
+vm.rs 3447-3448,3647-3664,3706-3709 option-program-lines arms taken only when vm.program is Some
+vm.rs fn:call_location_with_program option-program-lines called only when vm.program is Some, vm.rs 3442-3448
+vm.rs fn:program_site option-program-lines called only after in_program is false, vm.rs 3454 3651 3706
+vm.rs 3465 option-program-lines in_program's range test, only when vm.program is Some
+# locate's block holds heap[id] as Error(Some) from its guard (vm.rs
+# 3666-3667) and only writes f.offset and f.source after, so the let else
+# never fails.
+vm.rs 3712 invariant locate's let else after its own Error(Some) guard
