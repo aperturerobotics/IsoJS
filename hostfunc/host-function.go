@@ -126,6 +126,9 @@ func (f *HostFunction) CallType() CallType {
 	return CallTypeSync
 }
 
+// Arity returns the length the program sees on the function, as Length set it.
+func (f *HostFunction) Arity() uint8 { return f.length }
+
 // IsAsync reports whether the function is asynchronous.
 func (f *HostFunction) IsAsync() bool { return f.bodyKind == bodyAsync }
 

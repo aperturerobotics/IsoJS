@@ -32,6 +32,11 @@ func RunIsoJS(source string) string {
 		v.DateClock = c
 	}
 	installFixtureGlobals(v, parseFixtureGlobals(source))
+	if hostFixtureEnabled(source) {
+		if err := engine.InstallHostGlobal(v, "host", hostFixture()); err != nil {
+			panic(err)
+		}
+	}
 
 	// Compile the program under psychoscript's default source cap and load
 	// it into the VM.
@@ -176,6 +181,8 @@ func thrownKind(v *vm.Vm, thrown vm.Value) string {
 	// kind, as the reference runner does.
 	if f := v.Heap.Get(thrown.Obj).Failure(); f != nil {
 		switch f.Kind {
+		case vm.DiagnosticHost:
+			return "Host(\"" + f.Name + "\")"
 		case vm.DiagnosticInvalidDataValue:
 			return "InvalidDataValue"
 		case vm.DiagnosticUnsupportedSyntax:

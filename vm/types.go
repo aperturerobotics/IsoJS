@@ -45,6 +45,9 @@ const (
 	// DiagnosticStringLimitExceeded is the kind for a run that reached
 	// MaxStrings live strings.
 	DiagnosticStringLimitExceeded
+	// DiagnosticHost is the kind of a failure a host function threw with a
+	// kind of its own, which Failure.Name holds.
+	DiagnosticHost
 )
 
 // Clock selects the time source used for execution timeouts.

@@ -395,6 +395,7 @@ func (v *Vm) setupRealm() {
 	r.DecoderProto = plain()
 	r.BigIntProto = NoID
 	r.BufferProto = NoID
+	r.URLProto, r.SearchParamsProto, r.HeadersProto = NoID, NoID, NoID
 	r.IterHelperProto = NoID
 
 	// The objects Object.prototype.toString tags by identity are installed

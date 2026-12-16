@@ -32,6 +32,7 @@ func Setup(m *vm.VM) {
 		params:  m.Plain(m.Realm.ObjectProto),
 		headers: m.Plain(m.Realm.ObjectProto),
 	}
+	m.Realm.URLProto, m.Realm.SearchParamsProto, m.Realm.HeadersProto = p.url, p.params, p.headers
 	setupURL(m, p)
 	setupParams(m, p)
 	setupHeaders(m, p)

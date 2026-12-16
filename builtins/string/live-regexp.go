@@ -25,6 +25,10 @@ type liveRegExp struct {
 // JSTag returns "RegExp" for Object.prototype.toString.
 func (*liveRegExp) JSTag() string { return "RegExp" }
 
+// RegExpParts is the source as VM text, as the source getter gives it, and the
+// canonical flags, which a RegExp crossing to the host carries.
+func (r *liveRegExp) RegExpParts() (source, flags string) { return vmText(r.source), r.flags }
+
 // JSInspect is the console form /source/flags, as psychoscript's
 // regexp::inspect.
 func (r *liveRegExp) JSInspect(*jsvm.Vm) string { return "/" + r.source + "/" + r.flags }

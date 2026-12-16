@@ -4,6 +4,8 @@ package vm
 type Failure struct {
 	// Kind is the diagnostic kind.
 	Kind DiagnosticKind
+	// Name is the host's kind name when Kind is DiagnosticHost.
+	Name string
 	// Message is the failure text.
 	Message string
 	// Offset is the source offset the failure points at, or nil when unknown.

@@ -223,12 +223,19 @@ func (c *cloner) cloneErrorObj(id vm.ID, depth int) (vm.Value, error) {
 func (c *cloner) errorProto(id vm.ID) vm.ID {
 	// Only a string name picks a narrower prototype.
 	m := c.m
-	r := &m.Realm
 	name := m.GetObj(id, m.Names.Name)
 	if name.Kind != vm.KindStr {
-		return r.ErrorProto
+		return m.Realm.ErrorProto
 	}
-	switch m.Text(name.Str) {
+	return ErrorProto(m, m.Text(name.Str))
+}
+
+// ErrorProto is the prototype of the standard error class name, as
+// psychoscript's error_proto chooses it for a copy or a host error; any other
+// name gives Error.prototype.
+func ErrorProto(m *vm.VM, name string) vm.ID {
+	r := &m.Realm
+	switch name {
 	case "TypeError":
 		return r.TypeErrorProto
 	case "RangeError":

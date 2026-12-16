@@ -352,7 +352,7 @@ func TestTypedArrayViewsAndBounds(t *testing.T) {
 			t.Errorf("nil buffer WithBytes got %v", b)
 		}
 	})
-	overrun := &TypedArray{kind: TypedKindUint16, buf: &sharedBytes{data: []byte{1, 2, 3}}, start: 0, len: 2}
+	overrun := &TypedArray{kind: TypedKindUint16, buf: &SharedBytes{data: []byte{1, 2, 3}}, start: 0, len: 2}
 	overrun.WithBytes(func(b []byte) {
 		if b != nil {
 			t.Errorf("overrun WithBytes got %v", b)
@@ -361,7 +361,7 @@ func TestTypedArrayViewsAndBounds(t *testing.T) {
 	if overrun.ToVec() != nil && len(overrun.ToVec()) != 0 {
 		t.Fatalf("overrun ToVec = %v", overrun.ToVec())
 	}
-	negStart := &TypedArray{kind: TypedKindUint8, buf: &sharedBytes{data: []byte{1, 2}}, start: -1, len: 1}
+	negStart := &TypedArray{kind: TypedKindUint8, buf: &SharedBytes{data: []byte{1, 2}}, start: -1, len: 1}
 	negStart.WithBytes(func(b []byte) {
 		if b != nil {
 			t.Errorf("negative start WithBytes got %v", b)
@@ -369,7 +369,7 @@ func TestTypedArrayViewsAndBounds(t *testing.T) {
 	})
 
 	// An offset view exposes exactly its window, including at the buffer end.
-	view := &TypedArray{kind: TypedKindUint8, buf: &sharedBytes{data: []byte{1, 2, 3, 4}}, start: 2, len: 2}
+	view := &TypedArray{kind: TypedKindUint8, buf: &SharedBytes{data: []byte{1, 2, 3, 4}}, start: 2, len: 2}
 	if got := view.ToVec(); !slices.Equal(got, []byte{3, 4}) {
 		t.Fatalf("offset view ToVec = %v", got)
 	}

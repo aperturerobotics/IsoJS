@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"sync"
 	"time"
 	"unicode/utf16"
 )
@@ -163,6 +162,8 @@ const (
 	TypedKindBigInt64
 	// TypedKindBigUint64 is the kind of a BigUint64Array.
 	TypedKindBigUint64
+	// TypedKindFloat16 is the kind of a Float16Array.
+	TypedKindFloat16
 )
 
 // Size returns the byte width of one element for this TypedKind.
@@ -170,7 +171,7 @@ func (k TypedKind) Size() int {
 	switch k {
 	case TypedKindArrayBuffer, TypedKindDataView, TypedKindInt8, TypedKindUint8, TypedKindUint8Clamped:
 		return 1
-	case TypedKindInt16, TypedKindUint16:
+	case TypedKindInt16, TypedKindUint16, TypedKindFloat16:
 		return 2
 	case TypedKindInt32, TypedKindUint32, TypedKindFloat32:
 		return 4
@@ -210,6 +211,8 @@ func (k TypedKind) Name() string {
 		return "BigInt64Array"
 	case TypedKindBigUint64:
 		return "BigUint64Array"
+	case TypedKindFloat16:
+		return "Float16Array"
 	default:
 		return "TypedArray"
 	}
@@ -238,14 +241,11 @@ func (k TypedKind) Read(b []byte) float64 {
 		return float64(int64(binary.LittleEndian.Uint64(b)))
 	case TypedKindBigUint64:
 		return float64(binary.LittleEndian.Uint64(b))
+	case TypedKindFloat16:
+		return float16(binary.LittleEndian.Uint16(b))
 	default:
 		return 0
 	}
-}
-
-type sharedBytes struct {
-	mu   sync.Mutex
-	data []byte
 }
 
 // HostValueKind discriminates the variant held by a HostValue.
@@ -515,3 +515,24 @@ type NamespaceKeysFunc func(path []HostString) ([]HostString, *HostValue)
 
 // NamespaceResolveFunc resolves a namespace path to a function or missing failure.
 type NamespaceResolveFunc func(path []HostString) Resolved
+
+// float16 decodes an IEEE 754 binary16 value.
+func float16(h uint16) float64 {
+	// Split the sign, exponent and fraction, then scale by the exponent.
+	sign := 1.0
+	if h&0x8000 != 0 {
+		sign = -1
+	}
+	exp := int(h>>10) & 0x1f
+	frac := float64(h & 0x3ff)
+	switch exp {
+	case 0:
+		return sign * math.Ldexp(frac, -24)
+	case 0x1f:
+		if frac != 0 {
+			return math.NaN()
+		}
+		return math.Inf(int(sign))
+	}
+	return sign * math.Ldexp(1+frac/1024, exp-15)
+}

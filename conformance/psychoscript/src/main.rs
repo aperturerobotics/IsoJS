@@ -7,6 +7,8 @@
 //! the run fails. `ms` holds `N` timings of compiling and running the case in a fresh run. With `--record` the output
 //! is also written beside the case as `<case>.out`, the file the IsoJS side compares against.
 
+mod host_fixture;
+
 use std::{fs, path::Path, process::ExitCode, time::Instant};
 
 use psychoscript::{Clock, ClockProvider, Diagnostic, DiagnosticKind, HostValue, Limits, Outcome, Runtime};
@@ -47,7 +49,10 @@ fn main() -> ExitCode {
             Some(clock) => runtime.clone().clock(clock),
             None => runtime.clone(),
         };
-        let globals = fixture_globals(&source);
+        let mut globals = fixture_globals(&source);
+        if host_fixture::enabled(&source) {
+            globals.push(("host".to_string(), host_fixture::global()));
+        }
         if !globals.is_empty() {
             runtime = runtime.globals(move |_| globals.clone());
         }

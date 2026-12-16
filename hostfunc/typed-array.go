@@ -7,7 +7,7 @@ import (
 // TypedArray represents an ArrayBuffer, DataView, or typed array view on the host side.
 type TypedArray struct {
 	kind  TypedKind
-	buf   *sharedBytes
+	buf   *SharedBytes
 	start int
 	len   int
 }
@@ -21,11 +21,23 @@ func NewTypedArray(kind TypedKind, bytes []byte) (*TypedArray, bool) {
 	}
 	return &TypedArray{
 		kind:  kind,
-		buf:   &sharedBytes{data: bytes},
+		buf:   &SharedBytes{data: bytes},
 		start: 0,
 		len:   len(bytes) / size,
 	}, true
 }
+
+// NewTypedArrayView returns a view of kind over buf: n elements from byte
+// offset start. Views over the same buf share its bytes.
+func NewTypedArrayView(kind TypedKind, buf *SharedBytes, start, n int) *TypedArray {
+	return &TypedArray{kind: kind, buf: buf, start: start, len: n}
+}
+
+// Shared returns the buffer the view reads.
+func (t *TypedArray) Shared() *SharedBytes { return t.buf }
+
+// Start returns the view's byte offset within its buffer.
+func (t *TypedArray) Start() int { return t.start }
 
 // Kind returns the element kind of the TypedArray.
 func (t *TypedArray) Kind() TypedKind { return t.kind }

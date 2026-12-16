@@ -71,6 +71,13 @@ type Realm struct {
 	RegExpProto Id
 	// BigIntProto is BigInt.prototype, or NoID until builtins/bigint is set up.
 	BigIntProto Id
+	// URLProto is URL.prototype, or NoID until builtins/web is set up.
+	URLProto Id
+	// SearchParamsProto is URLSearchParams.prototype, or NoID until
+	// builtins/web is set up.
+	SearchParamsProto Id
+	// HeadersProto is Headers.prototype, or NoID until builtins/web is set up.
+	HeadersProto Id
 	// BufferProto is the Node Buffer prototype, or NoID until builtins/buffer is set up.
 	BufferProto Id
 	// IterHelperProto is %IteratorHelperPrototype%, or NoID until the iterator
