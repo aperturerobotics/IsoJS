@@ -1,38 +1,52 @@
 """ledger.py: classify the psychoscript lines no conformance case runs.
 
-Usage: python3 conformance/coverage/ledger.py <psy.lcov>
+Usage: python3 conformance/coverage/ledger.py <psy.lcov> [reasons.txt]
 
 Reads the llvm-cov lcov export that coverage.sh writes and prints a ledger:
-totals per class, then per crate file the missed line ranges of each class.
+totals per class, the count of run-file lines no class accounts for, then per
+crate file the missed line ranges of each class.
 
 A file is either a host file, which serves the embedding API (snapshots,
 sessions, garbage collection, host calls), or a run file, which programs
 execute. Each missed line takes one class:
 
-  dead:no-caller     in a function no case entered that has no call site in
-                     the crate: trait impls, host API entry points, tables
-  dead:host-only     in an unentered function whose every caller is in a
-                     host file or is itself host-only (computed to fixpoint)
-  dead:run-caller    in an unentered function called from a function the
-                     cases entered, behind a branch they did not take
-  dead:dead-callers  in an unentered function whose callers are unentered
-                     functions of the other classes
-  dead:unnamed       in an unentered closure or macro body with no named fn
-  branch:<arm>       in a function the cases entered; <arm> names what the
-                     missed run's line or its opening arm shows:
-                       unreachable  unreachable!, debug_assert or an arm
-                                    behind a receiver check
-                       host-token   Value::Token or a namespace, which only
-                                    host values create
-                       limit        a resource limit error or budget check
-                       resume       a resumed step's thrown or finished input
-                       default-arm  a catch-all `_ =>` arm
-                       other        none of the above
-  branch-closure     in a closure inside an entered function
+  reason:<tag>        listed in reasons.txt, which states for each range why
+                      no program reaches it
+  dead:no-caller      in a function no case entered that the crate never
+                      names outside its definition: trait impls, which
+                      dispatch reaches, and unused code
+  dead:proven-callers in an unentered function no call site can enter: each
+                      is in a host file, on a missed line of a proven class,
+                      or inside an unentered function that is itself proven
+                      (least fixpoint of reachability, so closed cycles of
+                      unentered functions are proven)
+  dead:run-caller     in an unentered function with a call site on a line the
+                      cases ran, behind a condition they did not meet
+  dead:open-callers   in an unentered function whose call sites are missed
+                      lines of classes not yet proven
+  dead:unnamed        in an unentered closure or macro body with no named fn
+  branch:<arm>        in a function the cases entered; <arm> names what the
+                      missed run's line or its opening arm shows:
+                        unreachable  unreachable!, debug_assert or an arm
+                                     behind a receiver check
+                        host-token   Value::Token or a namespace, which only
+                                     host values create
+                        limit        a resource limit error or budget check
+                        resume       a resumed step's thrown or finished input
+                        default-arm  a catch-all `_ =>` arm
+                        other        none of the above
+  branch-closure      in a closure inside an entered function
 
-The call graph is a name search, not a type-resolved one, so a dead
-function counts as called when any same-named call site exists; classes
-err toward run-caller rather than host-only.
+Proven classes are every host-file line, reason:*, dead:proven-callers,
+branch:unreachable and branch:host-token. The other classes are open: a case
+should run them or reasons.txt should say why none can. The call graph is a
+name search, not a type-resolved one, so a function counts as called when any
+same-named call site exists; classes err toward open.
+
+reasons.txt lines read `<file> <ranges> <tag> <evidence>`, where ranges are
+comma separated `a-b` or `n` line numbers, or `fn:<name>` for every line of
+the named functions in that file. A reason may cover hit lines; only missed
+lines take its class.
 """
 import collections
 import re
@@ -103,9 +117,52 @@ for (f, st), (n, hit) in fn_index.items():
     if n:
         by_name[n].append(hit)
 
-# Call sites: `name(`, `name::<..>(` and path references such as Self::name.
+
+def named_owner(f, line):
+    # The nearest enclosing named function of line: (start, name, hit), or
+    # None. A closure has no name, so its owner is the fn around it.
+    st = enclosing(f, line)
+    first = st
+    while st is not None:
+        n, hit = fn_index[(f, st)]
+        if n is not None:
+            return st, n, hit, st == first
+        if st <= 1:
+            return None
+        st = enclosing(f, st - 1)
+    return None
+
+
+# Reasons: per (file, line) the tag a reviewed argument gives it.
+reason = {}
+if len(sys.argv) > 2:
+    for raw in open(sys.argv[2]):
+        t = raw.split('#')[0].strip()
+        if not t:
+            continue
+        f, spec, tag = t.split()[:3]
+        if f not in lines:
+            sys.exit('reasons.txt: no such file %s' % f)
+        if spec.startswith('fn:'):
+            want = spec[3:]
+            sts = [st for st in sorted_starts[f] if fn_index[(f, st)][0] == want]
+            if not sts:
+                sys.exit('reasons.txt: no fn %s in %s' % (want, f))
+            for ln in lines[f]:
+                o = named_owner(f, ln)
+                if o and o[1] == want:
+                    reason[(f, ln)] = tag
+            continue
+        for part in spec.split(','):
+            a, _, b = part.partition('-')
+            for ln in range(int(a), int(b or a) + 1):
+                reason[(f, ln)] = tag
+
+# Call sites: `name(`, `.name(`, and any other mention of the name, which
+# covers path references such as Self::name and fn pointers in builtin
+# tables. A field or local of the same name counts too, erring toward open.
 CALL = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)\s*(?:::<[^>]*>)?\s*\(')
-PATH = re.compile(r'(?:Self|self|vm|crate::[a-z_:]+)::([A-Za-z_][A-Za-z0-9_]*)\b')
+PATH = re.compile(r'(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\b')
 # Call sites inside a #[cfg(test)] module are not compiled into the runner,
 # so they call nothing; tests sit at the end of a file.
 test_from = {}
@@ -126,34 +183,7 @@ for f, ls in src.items():
         for rx in (CALL, PATH):
             for m in rx.finditer(s):
                 if m.group(1) in by_name:
-                    callers[m.group(1)].add((f, enclosing(f, i)))
-
-dead = {n for n, hits in by_name.items() if not any(hits)}
-cls = {}
-for n in dead:
-    cs = callers.get(n, set())
-    if not cs:
-        cls[n] = 'no-caller'
-    elif any(st is not None and fns[f].get(st, False) for f, st in cs):
-        cls[n] = 'run-caller'
-changed = True
-while changed:
-    changed = False
-    for n in dead - cls.keys():
-        ok = True
-        for f, st in callers[n]:
-            if f in HOST:
-                continue
-            cn = fn_index.get((f, st), (None, False))[0]
-            if cls.get(cn) in ('no-caller', 'host-only'):
-                continue
-            ok = False
-            break
-        if ok:
-            cls[n] = 'host-only'
-            changed = True
-for n in dead:
-    cls.setdefault(n, 'dead-callers')
+                    callers[m.group(1)].add((f, i))
 
 ARMS = [
     ('unreachable', re.compile(r'unreachable!|debug_assert|checked by|checked above|cannot be Grow')),
@@ -181,22 +211,79 @@ def arm_class(f, line):
         k -= 1
 
 
-def classify(f, line):
-    st = enclosing(f, line)
-    if st is None:
+def base_class(f, line):
+    # The class of a missed line, with an unentered function's class left as
+    # ('dead', name) for the fixpoint below.
+    if (f, line) in reason:
+        return 'reason:' + reason[(f, line)]
+    o = named_owner(f, line)
+    if o is None:
         return 'dead:unnamed'
-    n, hit = fn_index[(f, st)]
-    if hit:
+    st, n, hit, direct = o
+    if hit and direct:
         return 'branch:' + arm_class(f, line)
-    outer = st
-    while n is None and outer is not None and outer > 1:
-        outer = enclosing(f, outer - 1)
-        if outer is None:
-            break
-        n, ohit = fn_index[(f, outer)]
-        if n is not None and ohit:
-            return 'branch-closure'
-    return 'dead:' + cls.get(n, 'unnamed')
+    if hit:
+        # A closure inside an entered fn: entered or not, its fn ran.
+        inner = fn_index[(f, enclosing(f, line))][1]
+        return 'branch:' + arm_class(f, line) if inner else 'branch-closure'
+    return ('dead', n)
+
+
+base = {(f, n): base_class(f, n) for f in lines for n, c in lines[f].items() if c == 0}
+PROVEN = re.compile(r'^(reason:|dead:proven-callers$|branch:unreachable$|branch:host-token$)')
+dead = {n for n, hits in by_name.items() if not any(hits)}
+
+
+def may_run(f, ln):
+    # Whether call site (f, ln) can run: it ran, or it is a missed line whose
+    # class is open. A host-file line counts as not run by a program. A line
+    # inside an unentered function can run only if that function can.
+    if f in HOST:
+        return False
+    if lines[f].get(ln, 0) > 0:
+        return True
+    c = base.get((f, ln))
+    if c is None:
+        # Not an instrumented line: a declaration or a table entry. It runs
+        # when its enclosing function does; at top level it is static data.
+        o = named_owner(f, ln)
+        if o is None:
+            return True
+        if o[2]:
+            return True
+        return o[1] in reachable
+    if isinstance(c, tuple):
+        return c[1] in reachable
+    return not PROVEN.match(c)
+
+
+# The unentered functions some program could still enter: least fixpoint of
+# "has a call site that can run", so a cycle of unentered functions with no
+# runnable call site into it stays proven.
+reachable = set()
+changed = True
+while changed:
+    changed = False
+    for n in dead - reachable:
+        if any(may_run(f, ln) for f, ln in callers.get(n, ())):
+            reachable.add(n)
+            changed = True
+proven_fn = {n for n in dead - reachable if callers.get(n)}
+
+
+def final(f, ln):
+    c = base[(f, ln)]
+    if not isinstance(c, tuple):
+        return c
+    n = c[1]
+    cs = callers.get(n)
+    if not cs:
+        return 'dead:no-caller'
+    if n in proven_fn:
+        return 'dead:proven-callers'
+    if any(lines[g].get(k, 0) > 0 for g, k in cs):
+        return 'dead:run-caller'
+    return 'dead:open-callers'
 
 
 def ranges(ls):
@@ -217,23 +304,24 @@ for f in sorted(lines):
     seen[kind] += len(lines[f])
     groups = collections.defaultdict(list)
     for n in sorted(l for l, c in lines[f].items() if c == 0):
-        groups[classify(f, n)].append(n)
+        groups[final(f, n)].append(n)
     per[f] = groups
     for k, v in groups.items():
         total[(kind, k)] += len(v)
 
 missed = sum(total.values())
+open_run = sum(v for (kind, k), v in total.items() if kind == 'run' and not PROVEN.match(k))
 print('# psychoscript lines no case runs, by class (ledger.py)')
-print('lines %d missed %d host-files %d/%d run-files %d/%d' % (
+print('lines %d missed %d host-files %d/%d run-files %d/%d unexplained %d' % (
     seen['host'] + seen['run'], missed,
     sum(v for (k, _), v in total.items() if k == 'host'), seen['host'],
-    sum(v for (k, _), v in total.items() if k == 'run'), seen['run']))
+    sum(v for (k, _), v in total.items() if k == 'run'), seen['run'], open_run))
 for (kind, k), v in sorted(total.items()):
-    print('%-4s %-20s %6d' % (kind, k, v))
+    print('%-4s %-24s %6d' % (kind, k, v))
 print()
 for f, groups in sorted(per.items()):
     if not groups:
         continue
     print('%s %s' % ('H' if f in HOST else 'R', f))
     for k, v in sorted(groups.items()):
-        print('  %-20s %5d  %s' % (k, len(v), ranges(v)))
+        print('  %-24s %5d  %s' % (k, len(v), ranges(v)))

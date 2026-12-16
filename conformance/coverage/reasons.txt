@@ -1,0 +1,5 @@
+# reasons.txt: why no program reaches these psychoscript 0.9.0 lines.
+#
+# Each line reads `<file> <ranges|fn:name> <tag> <evidence>`; ledger.py gives
+# the missed lines the class reason:<tag>. Evidence names the source lines
+# that prove the claim. Recheck every entry after a psychoscript upgrade.
