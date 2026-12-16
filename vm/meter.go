@@ -34,6 +34,35 @@ func (v *Vm) FuelStep() {
 	}
 }
 
+// FuelSteps spends n back-edges at once, as n FuelStep calls would where no
+// program code runs between them, as psychoscript's fuel_steps does: a walk
+// over a sparse array's holes costs its steps without visiting each one.
+func (v *Vm) FuelSteps(n int) {
+	// Settle the budget, then count the steps against the cap.
+	if n <= 0 {
+		return
+	}
+	v.settleBudget()
+	if c := v.Limits.MaxSteps; c != nil {
+		v.Host.Meter.Steps = satAdd(v.Host.Meter.Steps, uint64(n))
+		if v.Host.Meter.Steps > *c {
+			v.stepExceeded(*c)
+			v.Host.Meter.Fuel = 1
+		}
+	}
+
+	// Count them toward the handover, handing over once when it comes due.
+	left := int64(v.Host.Meter.Handover)
+	if int64(n) < left {
+		v.Host.Meter.Handover -= int32(n)
+	} else {
+		past := (int64(n) - left) % int64(HandoverFuel)
+		v.Host.Meter.Handover = HandoverFuel - int32(past)
+		v.handover()
+	}
+	v.rebudget()
+}
+
 // BytecodeBuiltin marks the running built-in as one psychoscript writes in its
 // bytecode prelude, which spent its own fuel: the counted call that ran it
 // spends no NativeFuel.

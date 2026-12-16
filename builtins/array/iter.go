@@ -4,51 +4,108 @@ import (
 	"github.com/aperturerobotics/isojs/vm"
 )
 
+// The callback methods spend what psychoscript's prelude functions for them
+// spend (builtins/fuel.rs): one unit to enter the method, its $Receiver check,
+// fifty-one to enter the shared item loop, its $Callback check, fifty for that
+// check's call, then one back-edge per index walked, a hole or a sparse
+// array's skipped index included. A visit that ends the walk (some, every, a
+// find) spends no back-edge. The method ends with BytecodeBuiltin, so its own
+// call costs no NativeFuel.
+
+// eachReceiver enters a callback method and checks its receiver.
+func eachReceiver(v *vm.VM, this vm.Value, method string) (vm.Id, error) {
+	v.Fuel(vm.FnFuel)
+	return arrId(v, this, method)
+}
+
+// eachCallback enters the item loop and checks the callback.
+func eachCallback(v *vm.VM, args []vm.Value, method string) (vm.Value, error) {
+	// Enter the loop, check the callback, and pay for the check's call.
+	v.Fuel(vm.NativeFuel + vm.FnFuel)
+	cb := vm.Arg(args, 0)
+	if err := v.RequireCallback(cb, "Array."+method); err != nil {
+		return vm.UndefVal(), err
+	}
+	v.Fuel(vm.NativeFuel)
+	return cb, nil
+}
+
 func prepareCallback(v *vm.VM, this vm.Value, args []vm.Value, method string) (vm.Id, vm.Value, vm.Value, error) {
 	// Verify receiver is an Array and first argument is callable.
-	id, err := arrId(v, this, method)
+	id, err := eachReceiver(v, this, method)
 	if err != nil {
 		return vm.InvalidId, vm.UndefVal(), vm.UndefVal(), err
 	}
-	cb := vm.Arg(args, 0)
-	if err := v.RequireCallback(cb, "Array."+method); err != nil {
+	cb, err := eachCallback(v, args, method)
+	if err != nil {
 		return vm.InvalidId, vm.UndefVal(), vm.UndefVal(), err
 	}
 	return id, cb, vm.Arg(args, 1), nil
 }
 
+// eachWalk visits each index of array id below n the methods that skip holes
+// visit, in order, calling visit on each element present. visit returns true
+// to end the walk. Every index walked costs a back-edge, except the one whose
+// visit ends it.
+func eachWalk(v *vm.VM, id vm.Id, n int, visit func(el vm.Value, i int) (bool, error)) error {
+	// Walk the indexes, or a sparse array's visit order, charging the holes
+	// the order skips.
+	order := visitOrder(v, id, n)
+	walked := 0
+	for k := 0; ; k++ {
+		i, ok := visitAt(order, n, k)
+		if !ok {
+			break
+		}
+		v.FuelSteps(i - walked)
+		walked = i + 1
+		if el, ok := present(v, id, i); ok {
+			stop, err := visit(el, i)
+			if err != nil {
+				return err
+			}
+			if stop {
+				v.BytecodeBuiltin()
+				return nil
+			}
+		}
+		v.FuelStep()
+	}
+
+	// Charge the holes past the last index visited.
+	v.FuelSteps(n - walked)
+	v.BytecodeBuiltin()
+	return nil
+}
+
 func aMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
-	// Map each element the array holds into a new array of the same length, keeping holes.
-	id, cb, thisArg, err := prepareCallback(v, this, args, "map")
+	// Map each element the array holds into a new array of the same length,
+	// keeping holes; the length is checked before the callback.
+	id, err := eachReceiver(v, this, "map")
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	fn := newIterCallback(v, cb, thisArg, this)
 	if v.ArrayLen(id) > vm.MaxArrayItems {
 		return vm.UndefVal(), v.ThrowRangeError("Invalid array length.")
 	}
+	cb, err := eachCallback(v, args, "map")
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	fn := newIterCallback(v, cb, vm.Arg(args, 1), this)
 	out := make([]vm.Value, v.ArrayLen(id))
 	for i := range out {
 		out[i] = vm.UninitVal()
 	}
 
 	// Visit each element the array holds, reading it live.
-	n := v.ArrayLen(id)
-	order := visitOrder(v, id, n)
-	for k := 0; ; k++ {
-		i, ok := visitAt(order, n, k)
-		if !ok {
-			break
-		}
-		el, ok := present(v, id, i)
-		if !ok {
-			continue
-		}
+	err = eachWalk(v, id, v.ArrayLen(id), func(el vm.Value, i int) (bool, error) {
 		res, err := fn.call(el, i)
-		if err != nil {
-			return vm.UndefVal(), err
-		}
 		out[i] = res
+		return false, err
+	})
+	if err != nil {
+		return vm.UndefVal(), err
 	}
 	return v.NewArray(out), nil
 }
@@ -63,24 +120,15 @@ func aFilter(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error
 	var out []vm.Value
 
 	// Visit each element the array holds, reading it live.
-	n := v.ArrayLen(id)
-	order := visitOrder(v, id, n)
-	for k := 0; ; k++ {
-		i, ok := visitAt(order, n, k)
-		if !ok {
-			break
-		}
-		el, ok := present(v, id, i)
-		if !ok {
-			continue
-		}
+	err = eachWalk(v, id, v.ArrayLen(id), func(el vm.Value, i int) (bool, error) {
 		res, err := fn.call(el, i)
-		if err != nil {
-			return vm.UndefVal(), err
-		}
-		if v.Truthy(res) {
+		if err == nil && v.Truthy(res) {
 			out = vm.AppendItems(out, el)
 		}
+		return false, err
+	})
+	if err != nil {
+		return vm.UndefVal(), err
 	}
 	return v.NewArray(out), nil
 }
@@ -94,88 +142,46 @@ func aForEach(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 	fn := newIterCallback(v, cb, thisArg, this)
 
 	// Visit each element the array holds, reading it live.
-	n := v.ArrayLen(id)
-	order := visitOrder(v, id, n)
-	for k := 0; ; k++ {
-		i, ok := visitAt(order, n, k)
-		if !ok {
-			break
-		}
-		el, ok := present(v, id, i)
-		if !ok {
-			continue
-		}
-		if _, err := fn.call(el, i); err != nil {
-			return vm.UndefVal(), err
-		}
+	err = eachWalk(v, id, v.ArrayLen(id), func(el vm.Value, i int) (bool, error) {
+		_, err := fn.call(el, i)
+		return false, err
+	})
+	return vm.UndefVal(), err
+}
+
+// someEvery is some (want true) and every (want false): the walk ends at the
+// first callback result whose truthiness is want, and the method returns want
+// then, or !want after the whole walk.
+func someEvery(v *vm.VM, this vm.Value, args []vm.Value, method string, want bool) (vm.Value, error) {
+	// Prepare the callback, then walk until a result decides.
+	id, cb, thisArg, err := prepareCallback(v, this, args, method)
+	if err != nil {
+		return vm.UndefVal(), err
 	}
-	return vm.UndefVal(), nil
+	fn := newIterCallback(v, cb, thisArg, this)
+	found := false
+	err = eachWalk(v, id, v.ArrayLen(id), func(el vm.Value, i int) (bool, error) {
+		res, err := fn.call(el, i)
+		found = err == nil && v.Truthy(res) == want
+		return found, err
+	})
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	return vm.BoolVal(found == want), nil
 }
 
 func aSome(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
-	// Return true as soon as callback returns truthy for any element.
-	id, cb, thisArg, err := prepareCallback(v, this, args, "some")
-	if err != nil {
-		return vm.UndefVal(), err
-	}
-	fn := newIterCallback(v, cb, thisArg, this)
-
-	// Visit each element the array holds, reading it live.
-	n := v.ArrayLen(id)
-	order := visitOrder(v, id, n)
-	for k := 0; ; k++ {
-		i, ok := visitAt(order, n, k)
-		if !ok {
-			break
-		}
-		el, ok := present(v, id, i)
-		if !ok {
-			continue
-		}
-		res, err := fn.call(el, i)
-		if err != nil {
-			return vm.UndefVal(), err
-		}
-		if v.Truthy(res) {
-			return vm.BoolVal(true), nil
-		}
-	}
-	return vm.BoolVal(false), nil
+	return someEvery(v, this, args, "some", true)
 }
 
 func aEvery(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
-	// Return false as soon as callback returns falsy for any element.
-	id, cb, thisArg, err := prepareCallback(v, this, args, "every")
-	if err != nil {
-		return vm.UndefVal(), err
-	}
-	fn := newIterCallback(v, cb, thisArg, this)
-
-	// Visit each element the array holds, reading it live.
-	n := v.ArrayLen(id)
-	order := visitOrder(v, id, n)
-	for k := 0; ; k++ {
-		i, ok := visitAt(order, n, k)
-		if !ok {
-			break
-		}
-		el, ok := present(v, id, i)
-		if !ok {
-			continue
-		}
-		res, err := fn.call(el, i)
-		if err != nil {
-			return vm.UndefVal(), err
-		}
-		if !v.Truthy(res) {
-			return vm.BoolVal(false), nil
-		}
-	}
-	return vm.BoolVal(true), nil
+	return someEvery(v, this, args, "every", false)
 }
 
 func findScan(v *vm.VM, this vm.Value, args []vm.Value, method string, reverse, returnIndex bool) (vm.Value, error) {
-	// Scan all indices (visiting holes as undefined) in forward or reverse order.
+	// Scan all indices (visiting holes as undefined) in forward or reverse
+	// order, a back-edge after each callback that does not end the scan.
 	id, cb, thisArg, err := prepareCallback(v, this, args, method)
 	if err != nil {
 		return vm.UndefVal(), err
@@ -195,12 +201,15 @@ func findScan(v *vm.VM, this vm.Value, args []vm.Value, method string, reverse, 
 			return vm.UndefVal(), err
 		}
 		if v.Truthy(res) {
+			v.BytecodeBuiltin()
 			if returnIndex {
 				return vm.NumVal(float64(i)), nil
 			}
 			return el, nil
 		}
+		v.FuelStep()
 	}
+	v.BytecodeBuiltin()
 	if returnIndex {
 		return vm.NumVal(-1), nil
 	}
@@ -238,20 +247,35 @@ func reduceScan(v *vm.VM, this vm.Value, args []vm.Value, method string, reverse
 		acc = args[1]
 	}
 
-	// Walk the indexes, or a sparse array's visit order, from either end.
+	// Walk the indexes, or a sparse array's visit order, from either end. A
+	// sparse walk charges the holes its order skips, counted from the end it
+	// starts at. Each index costs a back-edge but the one that seeds the
+	// accumulator.
 	n := v.ArrayLen(id)
 	order := visitOrder(v, id, n)
 	steps := n
 	if order != nil {
 		steps = len(order)
 	}
+
+	// Fold, charging each index.
+	walked := 0
 	for k := range steps {
 		if reverse {
 			k = steps - 1 - k
 		}
 		i, _ := visitAt(order, n, k)
+		if order != nil {
+			at := i
+			if reverse {
+				at = n - 1 - i
+			}
+			v.FuelSteps(at - walked)
+			walked = at + 1
+		}
 		el, ok := present(v, id, i)
 		if !ok {
+			v.FuelStep()
 			continue
 		}
 		if !hasAcc {
@@ -263,10 +287,15 @@ func reduceScan(v *vm.VM, this vm.Value, args []vm.Value, method string, reverse
 		if err != nil {
 			return vm.UndefVal(), err
 		}
+		v.FuelStep()
+	}
+	if order != nil {
+		v.FuelSteps(n - walked)
 	}
 	if !hasAcc {
 		return vm.UndefVal(), v.ThrowTypeError("Array." + method + " of an empty array with no initial value.")
 	}
+	v.BytecodeBuiltin()
 	return acc, nil
 }
 

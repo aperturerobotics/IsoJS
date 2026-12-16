@@ -190,9 +190,10 @@ func (r *CallbackRunner) Args(n int) []Value {
 func (r *CallbackRunner) Call(this Value) (Value, error) {
 	// Take the generic call path when the callee has no prepared frame. A
 	// native callee may keep its argument slice, so it gets a copy.
+	// It is counted, as psychoscript's built-ins call their callbacks.
 	v := r.v
 	if !r.fast {
-		res := v.Call(r.callee, this, v.nativeArgs(r.buf[:r.argc]))
+		res := v.CallCounted(r.callee, this, v.nativeArgs(r.buf[:r.argc]))
 		if res.IsErr {
 			return UndefValue(), v.Throw(res.Err)
 		}
