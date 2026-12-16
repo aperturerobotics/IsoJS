@@ -95,6 +95,41 @@ type Strings struct {
 	// Freed is the number of buffers counted as released, which AtLimit subtracts
 	// from the buffer count.
 	Freed int
+	// textBlock is the byte block short concatenations carve their text
+	// from; see shortText.
+	textBlock []byte
+}
+
+const (
+	// shortTextMax is the longest text shortText carves from a block.
+	shortTextMax = 64
+	// textBlockSize is the size of each block shortText carves from.
+	textBlockSize = 4096
+)
+
+// shortText returns n writable bytes for the text of a new string, n > 0.
+// Text up to shortTextMax bytes is carved from a shared block, one bump
+// instead of one allocation, as psychoscript keeps short strings in shared
+// buffers. The block lives while any string carved from it does, so the
+// heap never reclaims it piecemeal; a collector that frees strings must
+// copy a block's survivors out, as the reference's sweep does with
+// retired buffers. Reslicing textBlock over itself stores no pointer, so a
+// carve pays no write barrier until a new block is made. The caller fills
+// the bytes before making a string of them and never writes them again.
+func (st *Strings) shortText(n int) []byte {
+	// Longer text gets its own allocation.
+	if n > shortTextMax {
+		return make([]byte, n)
+	}
+
+	// Carve from the block's unused rest, opening a new block when it
+	// lacks room.
+	start := len(st.textBlock)
+	if start+n > cap(st.textBlock) {
+		st.textBlock, start = make([]byte, 0, textBlockSize), 0
+	}
+	st.textBlock = st.textBlock[:start+n]
+	return st.textBlock[start : start+n : start+n]
 }
 
 // The well-known symbols are the only symbols, as in psychoscript's

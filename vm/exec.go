@@ -5,7 +5,6 @@ import (
 	"math"
 	"slices"
 	"strconv"
-	"strings"
 	"unsafe"
 )
 
@@ -1712,11 +1711,9 @@ func (v *Vm) addValues(a, b Value) (Value, *Value) {
 			var buf [24]byte
 			digits := strconv.AppendInt(buf[:0], int64(b.Num), 10)
 			text := v.Atoms.Get(a.Str)
-			var out strings.Builder
-			out.Grow(len(text) + len(digits))
-			out.WriteString(text)
-			out.Write(digits)
-			return v.pairedStringVal(out.String()), nil
+			out := v.Atoms.shortText(len(text) + len(digits))
+			copy(out[copy(out, text):], digits)
+			return v.pairedStringVal(unsafe.String(&out[0], len(out))), nil
 		}
 		sa, errA := v.toStringText(a)
 		if errA != nil {
@@ -1725,6 +1722,11 @@ func (v *Vm) addValues(a, b Value) (Value, *Value) {
 		sb, errB := v.toStringText(b)
 		if errB != nil {
 			return UndefValue(), errB
+		}
+		if n := len(sa) + len(sb); n > 0 && n <= shortTextMax {
+			out := v.Atoms.shortText(n)
+			copy(out[copy(out, sa):], sb)
+			return v.StrVal(unsafe.String(&out[0], n)), nil
 		}
 		return v.StrVal(sa + sb), nil
 	}

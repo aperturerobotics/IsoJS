@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unsafe"
 )
 
 func TestLoneSurrogateEncoding(t *testing.T) {
@@ -556,5 +557,30 @@ func TestBigNumExtras(t *testing.T) {
 	}
 	if !math.IsNaN(Float16ToFloat64(0x7E00)) {
 		t.Fatal("Float16ToFloat64 NaN")
+	}
+}
+
+// TestShortTextKeepsEarlierText carves texts of every length up to past
+// shortTextMax across several blocks and checks that each string made from
+// one keeps its bytes as later carves fill the block and open new ones.
+func TestShortTextKeepsEarlierText(t *testing.T) {
+	var st Strings
+	var made, want []string
+	for i := range 3000 {
+		n := 1 + i%(shortTextMax+8)
+		b := st.shortText(n)
+		if len(b) != n || cap(b) != n {
+			t.Fatalf("carve %d: len %d cap %d, want %d", i, len(b), cap(b), n)
+		}
+		for j := range b {
+			b[j] = byte('a' + (i+j)%26)
+		}
+		made = append(made, unsafe.String(&b[0], n))
+		want = append(want, string(b))
+	}
+	for i := range made {
+		if made[i] != want[i] {
+			t.Fatalf("text %d changed to %q, want %q", i, made[i], want[i])
+		}
 	}
 }
