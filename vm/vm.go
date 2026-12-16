@@ -1072,6 +1072,19 @@ func (v *Vm) checkpoint() {
 	}
 }
 
+// StartRun starts a new run on a VM that outlives one: it restarts the timeout
+// clock and the step count, so Limits.TimeoutMS and Limits.MaxSteps bound each
+// run rather than the VM's whole life. It does not clear a fatal error already
+// recorded, nor the heap meter's debt.
+func (v *Vm) StartRun() {
+	v.Start = time.Now()
+	if !v.cpu.on {
+		v.cpu.used = 0
+	}
+	v.startStepBudget()
+	v.sliceRestart()
+}
+
 // StartRoundtrip starts counting steps for the round-trip test mode, suspending every every steps.
 func (v *Vm) StartRoundtrip(every uint32) {
 	v.RoundtripEvery = every

@@ -82,6 +82,29 @@ type Limits struct {
 	Seed uint64
 }
 
+// Default limit values for DefaultLimits.
+const (
+	// DefaultTimeoutMS is the default execution timeout in milliseconds.
+	DefaultTimeoutMS uint64 = 10_000
+	// DefaultMaxHeapBytes is the default heap size cap in bytes.
+	DefaultMaxHeapBytes uint64 = 256 << 20
+)
+
+// DefaultLimits returns bounds for running untrusted or unattended code: the
+// same timeout and heap cap host.DefaultLimits applies. The step cap and the
+// slice bound stay unset, since the timeout already bounds a runaway loop, and
+// MaxOutputBytes is left unset because the VM itself does not enforce it. The
+// zero Limits remains "no limits"; callers opt in to these.
+func DefaultLimits() Limits {
+	timeout := DefaultTimeoutMS
+	heap := DefaultMaxHeapBytes
+	return Limits{
+		TimeoutMS:    &timeout,
+		MaxHeapBytes: &heap,
+		Clock:        ClockWall,
+	}
+}
+
 // ValueKind discriminates the runtime type of a Value.
 type ValueKind uint8
 

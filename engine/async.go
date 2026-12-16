@@ -19,7 +19,10 @@ type SessionConfig struct {
 	Stdout io.Writer
 	// Stderr receives console.warn and console.error; nil means Stdout.
 	Stderr io.Writer
-	// Limits bounds the session VM's heap and run time.
+	// Limits bounds the session VM's heap and run time. The zero value sets no
+	// limits; vm.DefaultLimits gives bounds for untrusted code. Each Eval,
+	// EvalProgram and ExecuteProgram call is a run: the timeout and step cap
+	// restart for it, while the heap cap covers the session's whole life.
 	Limits vm.Limits
 	// OmitGlobalThis is ignored: isojs never defines globalThis, as
 	// psychoscript does not. It is kept so existing callers still compile.
@@ -140,12 +143,16 @@ func (s *Session) EvalModule(source string) (vm.Value, error) {
 		return vm.UndefValue(), err
 	}
 
-	// Run the entry closure and convert a thrown error.
+	// Run the entry closure and convert a thrown error. A fatal stop (timeout,
+	// heap or step cap) throws no error object; report its message.
 	obj := vm.NewObj(s.vm.Realm.FunctionProto, vm.ObjClosure)
 	obj.SetClosure(&vm.ClosureData{Proto: entryProto, Home: vm.NoID})
 	fn := vm.ObjValue(s.vm.Alloc(obj))
 	res := s.vm.Call(fn, vm.UndefValue(), nil)
 	if res.IsErr {
+		if f := s.vm.Fatal; f != nil {
+			return vm.UndefValue(), &JSError{Message: f.Message}
+		}
 		return vm.UndefValue(), s.extractJSError(res.Err)
 	}
 	return s.adoptEntry(res.Value), nil
@@ -179,16 +186,32 @@ func (s *Session) adoptEntry(val vm.Value) vm.Value {
 	return vm.ObjValue(d)
 }
 
-// EvalRawContext compiles and executes source verbatim (without REPL wrapping),
-// drives microtasks and concurrent async host promises until settlement, and
-// honors ctx cancellation (interrupting both in-flight host calls and pure-JS
-// CPU loops).
+// EvalProgram compiles and runs source as a standard JavaScript program, not
+// as a REPL line: it is not wrapped, so top-level declarations stay local to
+// the program, a trailing expression is not rewritten into the result, and
+// source that is not a valid program is a SyntaxError. It returns the
+// program's completion value once microtasks and async host promises settle.
+func (s *Session) EvalProgram(source string) (vm.Value, error) {
+	return s.ExecuteProgram(context.Background(), source)
+}
+
+// EvalRawContext is ExecuteProgram.
+//
+// Deprecated: use ExecuteProgram.
 func (s *Session) EvalRawContext(ctx context.Context, source string) (vm.Value, error) {
+	return s.ExecuteProgram(ctx, source)
+}
+
+// ExecuteProgram is EvalProgram under ctx: it drives microtasks and
+// concurrent async host promises until settlement and honors ctx cancellation,
+// interrupting both in-flight host calls and pure-JS CPU loops.
+func (s *Session) ExecuteProgram(ctx context.Context, source string) (vm.Value, error) {
 	// Install the context's interrupt watcher while the module runs.
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	s.vm.ClearInterrupt()
+	s.vm.StartRun()
 	prevCtx := s.activeCtx
 	s.activeCtx = ctx
 	var done chan struct{}
@@ -250,6 +273,7 @@ func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, err
 
 	// Install the context's interrupt watcher while the program runs.
 	s.vm.ClearInterrupt()
+	s.vm.StartRun()
 	prevCtx := s.activeCtx
 	s.activeCtx = ctx
 	var done chan struct{}
