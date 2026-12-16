@@ -330,8 +330,31 @@ func (v *Vm) primitiveOf(val Value, hint Hint) (Value, *Value) {
 	return prim, nil
 }
 
+// shortDigits returns the value of s when it is 1 to 15 ASCII decimal
+// digits, and reports whether it is.
+func shortDigits(s string) (float64, bool) {
+	if len(s) == 0 || len(s) > 15 {
+		return 0, false
+	}
+	var n uint64
+	for i := 0; i < len(s); i++ {
+		d := s[i] - '0'
+		if d > 9 {
+			return 0, false
+		}
+		n = n*10 + uint64(d)
+	}
+	return float64(n), true
+}
+
 // parseJSNumber parses a trimmed JavaScript numeric string into float64.
 func parseJSNumber(s string) float64 {
+	// Up to 15 decimal digits are an integer below 2^53, which a float64
+	// holds exactly, so they need neither trimming nor ParseFloat.
+	if n, ok := shortDigits(s); ok {
+		return n
+	}
+
 	// Empty strings and explicit Infinity tokens are handled before ParseFloat.
 	trimmed := strings.TrimFunc(s, IsJSWhitespace)
 	if trimmed == "" {

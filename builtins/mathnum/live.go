@@ -298,6 +298,16 @@ func lNumberCtor(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsv
 	if len(args) == 0 {
 		return jsvm.NumValue(0), nil
 	}
+
+	// A primitive other than a BigInt converts directly: WithPrimitives
+	// would leave it unchanged and spend nothing, so skip its list and
+	// closure.
+	if a := args[0]; a.Kind != jsvm.KindObj && a.Kind != jsvm.KindBig {
+		n, err := v.ToNumber(a)
+		return jsvm.NumValue(n), err
+	}
+
+	// Convert an object or a BigInt through one conversion list.
 	return v.WithPrimitives(numberHint, args[:1], false, func(conv []jsvm.Value) (jsvm.Value, error) {
 		prim := conv[0]
 		if prim.Kind == jsvm.KindBig {

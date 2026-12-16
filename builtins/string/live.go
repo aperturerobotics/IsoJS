@@ -34,12 +34,19 @@ func wtfText(s string) string {
 	return fromUnits(jsvm.UnitsOf(s))
 }
 
-// vmText converts WTF-8 to live VM text.
+// vmText converts WTF-8 to live VM text. Text with neither a surrogate's
+// lead byte 0xED nor the mark's lead byte 0xF4 is live text already, which
+// one byte scan finds; other text takes the exact checks.
 func vmText(s string) string {
-	if !containsSurrogate(s) && !strings.ContainsRune(s, jsvm.LoneSurrogateMark) {
-		return s
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c == wtf8SurrogateLead || c == 0xF4 {
+			if !containsSurrogate(s[i:]) && !strings.ContainsRune(s[i:], jsvm.LoneSurrogateMark) {
+				return s
+			}
+			return jsvm.StringFromUnits(units(s))
+		}
 	}
-	return jsvm.StringFromUnits(units(s))
+	return s
 }
 
 // lstr returns the WTF-8 text s as a live string value.
