@@ -1,0 +1,1 @@
+!! syntax 1:14 SyntaxError: Invalid regular expression: /\k<z>(?<a>.)/: Invalid named capture referenced. Code must be plain JavaScript written as a program body.\n    at <program>:1:14\n\n> 1 | console.log(/\k<z>(?<a>.)/u)\n    |              ^

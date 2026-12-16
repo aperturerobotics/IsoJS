@@ -1,0 +1,1 @@
+!! syntax 1:14 SyntaxError: Invalid regular expression: /[a&&&b]/: Invalid character in character class. Code must be plain JavaScript written as a program body.\n    at <program>:1:14\n\n> 1 | console.log(/[a&&&b]/v)\n    |              ^

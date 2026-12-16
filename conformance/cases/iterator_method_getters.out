@@ -1,0 +1,9 @@
+[{"value":0,"done":false},{"value":1,"done":false},{"value":"rR","done":true},{"done":true}] get next, next undefined, next y, get return, return R
+{"value":"caught","done":true} get next, next undefined, get throw, throw E, got caught
+TypeError: The delegated iterator does not provide a throw() method. get next, next undefined, get throw, get return, return undefined
+{"value":"RR","done":true} get next, next undefined, get return
+TypeError: Iterator return must be a function. get next, next undefined, get return
+TypeError: Iterator throw must be a function. get next, next undefined, get throw
+TypeError: Iterator throw() result must be an object. get next, next undefined, get throw
+[{"value":0,"done":false},{"value":1,"done":false},{"value":"rR","done":true},{"value":"caught","done":true},"TypeError"] get next, next undefined, next y, get return, return R, get next, next undefined, get throw, throw E, agot caught, get next, next undefined, get return
+[0,1,1,1,1,"TypeError: Iterator return must be a function.",1,"D TypeError: Iterator return() result must be an object."] get @@asyncIterator, get next, next undefined, next undefined, next undefined, get close, closed, get close, get close, get close
