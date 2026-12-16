@@ -36,19 +36,15 @@ type asyncSettlement struct {
 // NewSessionWithConfig creates a fresh persistent JS execution session with
 // explicit limits, separate stdout/stderr writers, and confinement options.
 func NewSessionWithConfig(cfg SessionConfig) *Session {
-	// Default the output writers, create the VM and install builtins, then build
-	// the session.
+	// Default the output writers, clone a VM with the builtins installed, then
+	// build the session.
 	if cfg.Stdout == nil {
 		cfg.Stdout = os.Stdout
 	}
 	if cfg.Stderr == nil {
 		cfg.Stderr = cfg.Stdout
 	}
-	v := vm.New(vm.RunHost{}, cfg.Limits, vm.NewStrings())
-	InstallBuiltinsWithConfig(v, BuiltinsConfig{
-		Stdout: cfg.Stdout,
-		Stderr: cfg.Stderr,
-	})
+	v := NewBuiltinsVM(cfg.Limits, cfg.Stdout, cfg.Stderr)
 	return &Session{
 		vm:       v,
 		stdout:   cfg.Stdout,

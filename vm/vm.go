@@ -292,24 +292,33 @@ func New(host RunHost, limits Limits, atoms Strings) *Vm {
 		charStrs[c] = atoms.Alloc(string(rune(c)))
 	}
 
-	// Seed the random source and assemble the VM with empty tables.
+	// Assemble the VM with empty tables, then create the intrinsics.
+	v := assemble(host, limits, atoms)
+	v.Names = names
+	v.CharStrs = charStrs
+	v.GlobalMap = make(map[Atom]Value)
+	v.setupRealm()
+	return v
+}
+
+// assemble returns a VM for host and limits over atoms with an empty heap
+// and no realm: the run state, random seed, meters and fuel budget every new
+// VM starts with, shared by New and Clone.
+func assemble(host RunHost, limits Limits, atoms Strings) *Vm {
+	// Seed the random source and allocate the run stacks.
 	seed := uint64(time.Now().UnixNano())
 	if seed == 0 {
 		seed = 0x9e3779b97f4a7c15
 	}
 	v := &Vm{
-		Heap:      Heap{},
-		Atoms:     atoms,
-		Stack:     make([]Slot, 0, 128),
-		Frames:    make([]*Frame, 0, 64),
-		Names:     names,
-		GlobalMap: make(map[Atom]Value),
-		Host:      host,
-		Limits:    limits,
-		Start:     time.Now(),
-		CharStrs:  charStrs,
-		Rng:       seed | 1,
-		bigints:   make(map[string]Id),
+		Atoms:   atoms,
+		Stack:   make([]Slot, 0, 128),
+		Frames:  make([]*Frame, 0, 64),
+		Host:    host,
+		Limits:  limits,
+		Start:   time.Now(),
+		Rng:     seed | 1,
+		bigints: make(map[string]Id),
 	}
 
 	// Configure optional meters and the fuel budget.
@@ -326,7 +335,6 @@ func New(host RunHost, limits Limits, atoms Strings) *Vm {
 		v.Host.Meter.Handover = HandoverFuel
 	}
 	v.rebudget()
-	v.setupRealm()
 	return v
 }
 

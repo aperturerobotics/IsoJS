@@ -1,0 +1,147 @@
+package vm
+
+import (
+	"fmt"
+	"maps"
+)
+
+// Clone returns a new VM for host and limits whose heap, strings, realm and
+// globals are a copy of t's, so a host installs its built-ins once into a
+// template and clones it for each session instead of installing them again.
+//
+// t must be a template: built-ins installed and nothing run, so it has no
+// frames, cells, compiled programs, jobs, coroutines or BigInts, and every
+// object is ordinary or a native function. Clone panics otherwise. Clone only
+// reads t, so many goroutines may clone one template at once, as long as
+// nothing writes to t meanwhile.
+//
+// The copy shares nothing that either VM writes. Every object, property list,
+// key index, element list, native function payload and shape node is copied.
+// What stays shared is immutable: string text, accessor halves (SetAccessor
+// replaces them, never writes them), and Go functions. A host function that
+// captured Go state of its own when it was installed still holds that same
+// state in every clone; the host must give each clone its own (see
+// console.Rebind).
+//
+// The clone gets its own run state, random seed, clocks and meters from host
+// and limits, as New gives them. When limits meter the heap and t was built
+// with a heap meter, the clone starts with t's debt, which is what installing
+// the built-ins charged; a template built without one gives a metered clone
+// no debt for its built-ins.
+func (t *Vm) Clone(host RunHost, limits Limits) *Vm {
+	// Refuse a VM that has run, then copy its strings and heap into a new VM.
+	t.checkTemplate()
+	v := assemble(host, limits, t.Atoms.clone())
+	v.Heap = t.Heap.clone()
+
+	// Copy the realm, names and globals, and keep the installer's hooks.
+	v.Realm = t.Realm
+	v.Names = t.Names
+	v.CharStrs = t.CharStrs
+	v.GlobalMap = maps.Clone(t.GlobalMap)
+	v.GlobalNames = append([]Atom(nil), t.GlobalNames...)
+	v.Globals = append([]Value(nil), t.Globals...)
+	v.RegExpFactory, v.TypedGet, v.TypedSet = t.RegExpFactory, t.TypedGet, t.TypedSet
+
+	// Charge the clone what installing the built-ins charged the template.
+	if v.HeapMeter != nil && t.HeapMeter != nil {
+		v.HeapMeter.Debt = t.HeapMeter.Debt
+	}
+	return v
+}
+
+// checkTemplate panics unless v is in the state Clone can copy.
+func (v *Vm) checkTemplate() {
+	// Anything a run creates must be absent.
+	switch {
+	case len(v.Frames) != 0 || len(v.Stack) != 0 || len(v.handlers) != 0:
+		panic("vm: Clone of a running VM")
+	case len(v.Cells) != 0 || len(v.Consts) != 0 || len(v.Protos) != 0 || len(v.templates) != 0 || len(v.lineStarts) != 0:
+		panic("vm: Clone of a VM with a loaded program")
+	case v.Jobs.Len() != 0 || len(v.Inbox) != 0 || len(v.Coroutines) != 0:
+		panic("vm: Clone of a VM with pending work")
+	case len(v.bigints) != 0 || v.BigIntStore != nil:
+		panic("vm: Clone of a VM holding BigInts")
+	}
+
+	// Only payloads Heap.clone copies may appear.
+	for i := range v.Heap.Len() {
+		switch p := v.Heap.Get(Id(i)).Payload.(type) {
+		case nil, *NativeData:
+		default:
+			panic(fmt.Sprintf("vm: Clone of a VM holding a %T payload", p))
+		}
+	}
+}
+
+// clone copies the heap for Vm.Clone, whose contract it follows: the copy
+// writes into nothing h holds. Property lists, key indexes and element lists
+// are carved from one block each, every list's capacity cut to its length so
+// an append moves it out of the block instead of overwriting its neighbor.
+func (h *Heap) clone() Heap {
+	// Size one block for each kind of list, and one for native payloads.
+	objs := h.objs.clone()
+	props, index, items, natives := 0, 0, 0, 0
+	for i := range objs.Len() {
+		o := objs.At(i)
+		props += len(o.Props.List)
+		index += len(o.Props.index)
+		items += len(o.Items)
+		if o.Payload != nil {
+			natives++
+		}
+	}
+	propBlock := make([]Prop, 0, props)
+	indexBlock := make([]int32, 0, index)
+	itemBlock := make([]Value, 0, items)
+	nativeBlock := make([]NativeData, natives)
+
+	// Point each object's lists and payload at its copy.
+	for i := range objs.Len() {
+		o := objs.At(i)
+		o.Props.List = carve(&propBlock, o.Props.List)
+		if o.Props.index != nil {
+			o.Props.index = carve(&indexBlock, o.Props.index)
+		}
+		if o.Items != nil {
+			o.Items = carve(&itemBlock, o.Items)
+		}
+		if nd, ok := o.Payload.(*NativeData); ok {
+			nativeBlock[0] = *nd
+			o.Payload = &nativeBlock[0]
+			nativeBlock = nativeBlock[1:]
+		}
+	}
+
+	// Copy the shape tree; its transition lists and maps are written as
+	// shapes are added.
+	shapes := make([]shapeNode, len(h.shapes))
+	for i, n := range h.shapes {
+		n.edges = append([]shapeEdge(nil), n.edges...)
+		n.more = maps.Clone(n.more)
+		shapes[i] = n
+	}
+	return Heap{objs: objs, Shape: h.Shape, shapes: shapes}
+}
+
+// carve appends src to *block, which has room for it, and returns the copy
+// with its capacity cut to its length. An empty src gives an empty list with
+// no capacity.
+func carve[T any](block *[]T, src []T) []T {
+	// Append into the block's spare room, then slice the copy back off.
+	start := len(*block)
+	*block = append(*block, src...)
+	return (*block)[start:len(*block):len(*block)]
+}
+
+// clone copies the string table for Vm.Clone: entries and the atom list are
+// copied, text is shared since it is never written.
+func (s *Strings) clone() Strings {
+	// Copy the entry chunks, the atom list and the intern map.
+	return Strings{
+		bufs:     s.bufs.clone(),
+		AtomStrs: append([]StrID(nil), s.AtomStrs...),
+		Interned: maps.Clone(s.Interned),
+		Freed:    s.Freed,
+	}
+}

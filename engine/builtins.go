@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/aperturerobotics/isojs/builtins/array"
 	"github.com/aperturerobotics/isojs/builtins/bigint"
@@ -41,6 +42,46 @@ type BuiltinsConfig struct {
 // InstallBuiltins populates the standard JavaScript globals and prototypes on v.
 func InstallBuiltins(v *vm.Vm, stdout io.Writer) {
 	InstallBuiltinsWithConfig(v, BuiltinsConfig{Stdout: stdout})
+}
+
+// consoleSink writes each console line whole with its level prefix kept,
+// warn and error lines to stderr and the rest to stdout.
+func consoleSink(stdout, stderr io.Writer) console.Sink {
+	return func(prefix, line string) {
+		dst := stdout
+		if prefix == "[warn] " || prefix == "[error] " {
+			dst = stderr
+		}
+		fmt.Fprintln(dst, line)
+	}
+}
+
+// builtinsTemplate is a VM with the standard built-ins installed and nothing
+// run, built once per process; NewSessionWithConfig clones it rather than
+// installing the built-ins into each session. It meters its heap with no
+// effective limit so that a metered clone starts with the debt installing
+// charged, as a session that installed its own built-ins does. Its console
+// writes nowhere; each clone rebinds its own.
+var builtinsTemplate = sync.OnceValue(func() *vm.Vm {
+	// Install into a fresh VM whose only session state is the console sink.
+	noLimit := uint64(math.MaxUint64)
+	v := vm.New(vm.RunHost{}, vm.Limits{MaxHeapBytes: &noLimit}, vm.NewStrings())
+	InstallBuiltinsWithConfig(v, BuiltinsConfig{Stdout: io.Discard})
+	return v
+})
+
+// NewBuiltinsVM returns a VM for limits with the standard built-ins
+// installed and its console writing to stdout and stderr (stderr nil means
+// stdout): the state vm.New and InstallBuiltinsWithConfig give, built by
+// copying one process-wide template instead of installing again.
+func NewBuiltinsVM(limits vm.Limits, stdout, stderr io.Writer) *vm.Vm {
+	// Copy the template, then give the copy its own console state.
+	if stderr == nil {
+		stderr = stdout
+	}
+	v := builtinsTemplate().Clone(vm.RunHost{}, limits)
+	console.Rebind(v, consoleSink(stdout, stderr))
+	return v
 }
 
 // InstallBuiltinsWithConfig populates standard JS globals and prototypes on v
@@ -83,13 +124,7 @@ func InstallBuiltinsWithConfig(v *vm.Vm, cfg BuiltinsConfig) {
 
 	// console writes each line whole, its level prefix kept; warn and error
 	// lines go to stderr.
-	console.Setup(v, func(prefix, line string) {
-		dst := stdout
-		if prefix == "[warn] " || prefix == "[error] " {
-			dst = stderr
-		}
-		fmt.Fprintln(dst, line)
-	})
+	console.Setup(v, consoleSink(stdout, stderr))
 
 	// Math, Number, Number.prototype, parseInt, parseFloat, isNaN, isFinite
 	mathnum.Install(v)

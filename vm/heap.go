@@ -144,7 +144,7 @@ func (h *Heap) uniqueShape() uint32 {
 // zero and yields shape zero, which names nothing and so is always safe.
 func (h *Heap) addShape(from uint32, n int, key Atom) uint32 {
 	// Start the tree at its empty node, then require the table to match from.
-	if h.shapes == nil {
+	if len(h.shapes) == 0 {
 		h.shapes = append(h.shapes, shapeNode{})
 	}
 	if int(from) >= len(h.shapes) || int(h.shapes[from].keys) != n {

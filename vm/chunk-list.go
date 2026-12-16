@@ -100,5 +100,16 @@ func (c *chunkList[T]) At(i int) *T {
 	return &c.chunks[i>>chunkBits][i&(chunkLen-1)]
 }
 
+// clone returns a list holding a copy of every element in chunks of the
+// same capacities, so later appends to either list never touch the other.
+func (c *chunkList[T]) clone() chunkList[T] {
+	// Copy each chunk into one of the same length and capacity.
+	out := chunkList[T]{chunks: make([][]T, len(c.chunks)), n: c.n}
+	for i, ch := range c.chunks {
+		out.chunks[i] = append(make([]T, 0, cap(ch)), ch...)
+	}
+	return out
+}
+
 // Reset drops every element.
 func (c *chunkList[T]) Reset() { c.chunks, c.n = nil, 0 }

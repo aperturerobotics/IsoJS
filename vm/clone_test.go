@@ -1,0 +1,65 @@
+package vm
+
+import (
+	"reflect"
+	"slices"
+	"testing"
+)
+
+// cloneDecided lists every Vm field as of Clone's writing. Clone copies the
+// template's heap, strings, realm, names, globals and installer hooks, and
+// gives every other field the value assemble gives a new VM. A field added
+// since then fails TestCloneFieldsDecided until Clone handles it and it is
+// added here.
+var cloneDecided = []string{
+	"Heap", "Cells", "Atoms", "Stack", "Frames", "spareFrames", "lineStarts",
+	"handlers", "pendingExit", "pendingThrow", "argSlab", "Realm",
+	"RegExpFactory", "TypedGet", "TypedSet", "Names", "Globals",
+	"GlobalNames", "GlobalMap", "Consts", "Protos", "templates",
+	"templateObjs", "Jobs", "Inbox", "Coroutines", "freeCoroutines", "Logs",
+	"Host", "Limits", "Start", "budget", "budgetStart", "DateClock", "cpu",
+	"Fatal", "Outcome", "nativeDepth", "runDepth", "CharStrs", "Rng",
+	"SuspendWanted", "Suspended", "interrupted", "RoundtripEvery",
+	"ResumableRun", "bigints", "BigIntStore", "HeapMeter", "Slice",
+}
+
+// TestCloneFieldsDecided fails when Vm gains a field Clone was not written
+// for, so a new piece of VM state cannot be shared between clones unnoticed.
+func TestCloneFieldsDecided(t *testing.T) {
+	// Compare Vm's fields with the decided list.
+	vt := reflect.TypeFor[Vm]()
+	for i := range vt.NumField() {
+		if name := vt.Field(i).Name; !slices.Contains(cloneDecided, name) {
+			t.Errorf("Vm.%s is new: decide in Clone whether a clone copies, shares or resets it, then add it to cloneDecided", name)
+		}
+	}
+}
+
+// TestCloneRefusesRunVM checks that Clone panics on a VM that holds state a
+// run creates, which it would otherwise share or drop.
+func TestCloneRefusesRunVM(t *testing.T) {
+	// A VM with a cell has run code.
+	v := New(RunHost{}, Limits{}, NewStrings())
+	v.newCell()
+	defer func() {
+		if recover() == nil {
+			t.Fatal("Clone of a VM with a cell did not panic")
+		}
+	}()
+	v.Clone(RunHost{}, Limits{})
+}
+
+// TestCloneSharesShapes checks that a clone of a template whose shape tree is
+// still empty gives objects that grow the same keys one shared shape, so
+// inline caches in the clone hit as they do in a new VM.
+func TestCloneSharesShapes(t *testing.T) {
+	// Grow two objects by the same key in a clone of an empty-tree template.
+	tmpl := New(RunHost{}, Limits{}, NewStrings())
+	tmpl.Heap.shapes = nil
+	v := tmpl.Clone(RunHost{}, Limits{})
+	key := v.Atoms.Intern("x")
+	a, b := v.Heap.addShape(0, 0, key), v.Heap.addShape(0, 0, key)
+	if a == 0 || a != b || a >= uniqueShapes {
+		t.Fatalf("clone shapes for one key: %d and %d, want one shared tree shape", a, b)
+	}
+}

@@ -33,43 +33,64 @@ type labelNum struct {
 	n     float64
 }
 
+// methods lists the console's methods in psychoscript's order, each a call
+// on the console's state.
+var methods = []struct {
+	name string
+	fn   func(*state, *vm.VM, []vm.Value) error
+}{
+	{"log", (*state).log},
+	{"info", (*state).log},
+	{"debug", (*state).debug},
+	{"warn", (*state).warn},
+	{"error", (*state).error},
+	{"dir", (*state).dir},
+	{"table", (*state).table},
+	{"assert", (*state).assert},
+	{"count", (*state).count},
+	{"countReset", (*state).countReset},
+	{"group", (*state).group},
+	{"groupCollapsed", (*state).group},
+	{"groupEnd", (*state).groupEnd},
+	{"trace", (*state).trace},
+	{"time", (*state).time},
+	{"timeLog", (*state).timeLog},
+	{"timeEnd", (*state).timeEnd},
+}
+
 // Setup installs the global console, writing its lines to sink. Every
 // method is hidden with length 0, as psychoscript defines them.
 func Setup(m *vm.VM, sink Sink) {
-	// List the methods, each a call on the shared state.
+	// Define each method on a new object over one fresh state.
 	s := &state{sink: sink}
-	methods := []struct {
-		name string
-		fn   func(*state, *vm.VM, []vm.Value) error
-	}{
-		{"log", (*state).log},
-		{"info", (*state).log},
-		{"debug", (*state).debug},
-		{"warn", (*state).warn},
-		{"error", (*state).error},
-		{"dir", (*state).dir},
-		{"table", (*state).table},
-		{"assert", (*state).assert},
-		{"count", (*state).count},
-		{"countReset", (*state).countReset},
-		{"group", (*state).group},
-		{"groupCollapsed", (*state).group},
-		{"groupEnd", (*state).groupEnd},
-		{"trace", (*state).trace},
-		{"time", (*state).time},
-		{"timeLog", (*state).timeLog},
-		{"timeEnd", (*state).timeEnd},
-	}
 	obj := m.NewObject()
 	m.ReserveProps(obj, len(methods))
 	for _, d := range methods {
-		fn := d.fn
-		host := func(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-			return vm.Undef(), fn(s, m, args)
-		}
-		m.DefineHidden(obj, m.Atoms.Intern(d.name), m.NativeFunction(d.name, 0, host, vm.Undef()))
+		m.DefineHidden(obj, m.Atoms.Intern(d.name), m.NativeFunction(d.name, 0, hostFor(s, d.fn), vm.Undef()))
 	}
 	m.Global("console", vm.ObjVal(obj))
+}
+
+// Rebind gives the console Setup installed in m a fresh state writing to
+// sink, as a new Setup would, for a VM cloned from one where Setup ran: the
+// clone's console functions otherwise share the template's state. It finds
+// each function on the global console object, so it must run before any
+// script can replace one.
+func Rebind(m *vm.VM, sink Sink) {
+	// Point each method's host function at the new state.
+	s := &state{sink: sink}
+	obj := m.GetGlobal("console").Obj
+	for _, d := range methods {
+		f := m.GetObj(obj, m.Atoms.Intern(d.name))
+		m.Heap.Get(f.Obj).Native().Host = hostFor(s, d.fn)
+	}
+}
+
+// hostFor returns the host function that runs console method fn on s.
+func hostFor(s *state, fn func(*state, *vm.VM, []vm.Value) error) vm.HostFn {
+	return func(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+		return vm.Undef(), fn(s, m, args)
+	}
 }
 
 // push writes prefix and message as one line, each of the message's lines

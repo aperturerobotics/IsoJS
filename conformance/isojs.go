@@ -30,8 +30,7 @@ func runIsoJS(source string, launch engine.Launcher) string {
 	// Build a fresh VM whose console writes to the capture buffer.
 	var logs bytes.Buffer
 	timeout := uint64(runTimeoutMS)
-	v := vm.New(vm.RunHost{}, vm.Limits{TimeoutMS: &timeout, Clock: vm.ClockThreadCPU}, vm.NewStrings())
-	engine.InstallBuiltins(v, &logs)
+	v := engine.NewBuiltinsVM(vm.Limits{TimeoutMS: &timeout, Clock: vm.ClockThreadCPU}, &logs, nil)
 	if c := parseFixtureClock(source); c != nil {
 		v.DateClock = c
 	}
