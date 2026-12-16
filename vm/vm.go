@@ -589,10 +589,17 @@ func (v *Vm) stopSoon() {
 	v.rebudget()
 }
 
-// chargeHeap adds n bytes to the heap meter's allocation debt, if metering.
+// chargeHeap adds n bytes to the heap meter's allocation debt, if
+// metering. Debt past the limit lowers the step budget, so the next
+// back-edge or native call checks it rather than the end of the budget,
+// before which a stretch of large allocations could overshoot the limit
+// many times over.
 func (v *Vm) chargeHeap(n uint64) {
-	if v.HeapMeter != nil {
-		v.HeapMeter.Debt += n
+	if m := v.HeapMeter; m != nil {
+		m.Debt += n
+		if m.Limit > 0 && m.Debt > m.Limit {
+			v.budgetSoon()
+		}
 	}
 }
 
@@ -1051,7 +1058,7 @@ func (v *Vm) heapPoint(_ uint64) {
 	}
 	if m.Debt > v.heapCeiling(m) {
 		v.OutOfMemory()
-	} else if !v.gc.wanted {
+	} else {
 		v.requestCollect()
 	}
 }

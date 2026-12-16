@@ -142,3 +142,15 @@ func TestSessionHeapLimitMeasuresLive(t *testing.T) {
 		t.Fatalf("a heap kept past the limit = %v, want the memory limit", err)
 	}
 }
+
+// TestHeapLimitCheckedAtCharge checks that debt past the heap limit ends
+// the run at the next budget check rather than at the end of the step
+// budget, which a short loop of large allocations never reaches.
+func TestHeapLimitCheckedAtCharge(t *testing.T) {
+	limit := uint64(2_000_000)
+	s := engine.NewSessionWithConfig(engine.SessionConfig{Limits: vm.Limits{MaxHeapBytes: &limit}})
+	_, err := s.Eval(`let n = 0; for (let i = 0; i < 100; i++) n += new Uint8Array(65536).length; n`)
+	if err == nil || !strings.Contains(err.Error(), "memory limit") {
+		t.Fatalf("100 typed arrays of 64 KiB under a 2 MB limit = %v, want the memory limit", err)
+	}
+}

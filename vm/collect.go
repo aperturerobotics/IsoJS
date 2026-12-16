@@ -126,13 +126,19 @@ func (v *Vm) collectDue() {
 }
 
 // requestCollect asks the next safe point to collect. It lowers the step
-// budget so the next back-edge settles it, moving budgetStart with it so
-// the steps spent so far are charged unchanged.
+// budget so the next back-edge settles it.
 func (v *Vm) requestCollect() {
 	if v.gc.err != nil {
 		return
 	}
 	v.gc.wanted = true
+	v.budgetSoon()
+}
+
+// budgetSoon lowers the step budget to one step, so the next budget
+// check runs budgetOut, moving budgetStart with it so the steps spent so
+// far are charged unchanged.
+func (v *Vm) budgetSoon() {
 	if d := v.budget - 1; d > 0 {
 		v.budget -= d
 		v.budgetStart -= d
@@ -146,7 +152,7 @@ func (v *Vm) safePoint() {
 	if v.nativeDepth+1 != v.gc.safe {
 		return
 	}
-	if v.gc.stress && v.Heap.allocs-v.gc.objs < v.gc.stressObjs && v.Atoms.allocs-v.gc.strs < v.gc.stressStrs {
+	if v.gc.stress && v.Heap.allocs-v.gc.objs < v.gc.stressObjs && v.Atoms.allocs-v.gc.strs < v.gc.stressStrs && !v.heapOver() {
 		return
 	}
 	v.collect()
@@ -194,6 +200,13 @@ func (v *Vm) measureHeap(live uint64) {
 			v.OutOfMemory()
 		}
 	}
+}
+
+// heapOver reports whether the heap meter's debt is past its limit, so a
+// collection must measure before stress pacing may defer one.
+func (v *Vm) heapOver() bool {
+	m := v.HeapMeter
+	return m != nil && m.Limit > 0 && m.Debt > m.Limit
 }
 
 // heapCeiling is the debt at which the heap meter ends the run. While a
