@@ -3,7 +3,6 @@ package strbuiltin
 import (
 	"math"
 	"slices"
-	"strings"
 )
 
 // ---------- shared plumbing ----------
@@ -30,49 +29,9 @@ func unitAt(s string, i float64) (uint16, bool) {
 
 // ---------- searching ----------
 
-// find16 returns the first code unit index at or after from where needle occurs in hay, or -1.
-func find16(hay, needle string, from int) int {
-	if isASCII(hay) && isASCII(needle) {
-		if from > len(hay) {
-			return -1
-		}
-		if i := strings.Index(hay[from:], needle); i >= 0 {
-			return from + i
-		}
-		return -1
-	}
-	return indexUnits(units(hay), units(needle), from)
-}
-
 // indexUnits returns the first index at or after from where n occurs in h, or -1.
 func indexUnits(h, n []uint16, from int) int {
 	for i := from; i+len(n) <= len(h); i++ {
-		if slices.Equal(h[i:i+len(n)], n) {
-			return i
-		}
-	}
-	return -1
-}
-
-// rfind16 returns the last code unit index at or before from where needle occurs in hay, or -1.
-func rfind16(hay, needle string, from int) int {
-	// A negative start finds nothing; ASCII text searches bytes, and other text
-	// compares code units backward from the start.
-	if from < 0 {
-		return -1
-	}
-	if isASCII(hay) && isASCII(needle) {
-		if len(needle) > len(hay) {
-			return -1
-		}
-		limit := min(from, len(hay)-len(needle)) + len(needle)
-		return strings.LastIndex(hay[:limit], needle)
-	}
-	h, n := units(hay), units(needle)
-	if len(n) > len(h) {
-		return -1
-	}
-	for i := min(from, len(h)-len(n)); i >= 0; i-- {
 		if slices.Equal(h[i:i+len(n)], n) {
 			return i
 		}

@@ -3,26 +3,37 @@ package strbuiltin
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	jsvm "github.com/aperturerobotics/isojs/vm"
 )
 
-// unitBody is a character access method's body, reading its receiver's
-// code units through a unitView.
+// unitBody is the body of a method that reads its receiver by code unit
+// position, reading it through a unitView.
 type unitBody func(v *jsvm.Vm, u unitView, args []jsvm.Value) (jsvm.Value, error)
 
-// unitBodies are the methods that read single code units by index.
+// unitBodies are the methods that read their receiver by code unit
+// position.
 var unitBodies = map[string]unitBody{
 	"charAt":      lCharAt,
 	"at":          lAt,
 	"charCodeAt":  lCharCodeAt,
 	"codePointAt": lCodePointAt,
+	"slice":       lSlice,
+	"substring":   lSubstring,
+	"substr":      lSubstr,
+	"indexOf":     lIndexOf,
+	"lastIndexOf": lLastIndexOf,
+	"includes":    lIncludes,
+	"startsWith":  lStartsWith,
+	"endsWith":    lEndsWith,
 }
 
 // unitView reads the code units of a String method's receiver. A live view
-// reads a VM string by id through the table's measured length and unit
-// cache, so a loop over the units costs O(1) a read; otherwise it reads the
-// converted text s, which costs O(i) a read.
+// reads a VM string by id through the table's measured length, ASCII flag
+// and unit cache, so a call costs what it reads or returns rather than the
+// receiver's length; otherwise it measures the converted text s on each
+// call.
 type unitView struct {
 	v    *jsvm.Vm
 	id   jsvm.StrID
@@ -47,6 +58,97 @@ func (u unitView) len() int {
 		return len16(u.s)
 	}
 	return u.v.Atoms.UnitCount(u.id)
+}
+
+// ascii reports whether the receiver is all ASCII, so a unit position is
+// a byte offset into text.
+func (u unitView) ascii() bool {
+	if !u.live {
+		return isASCII(u.s)
+	}
+	return u.v.Atoms.ASCII(u.id)
+}
+
+// text returns the receiver as WTF-8.
+func (u unitView) text() string {
+	if !u.live {
+		return u.s
+	}
+	s := u.v.Atoms.Get(u.id)
+	if u.ascii() {
+		return s
+	}
+	return wtfText(s)
+}
+
+// units returns the receiver's code units, which the caller must not
+// modify.
+func (u unitView) units() []uint16 {
+	if !u.live {
+		return units(u.s)
+	}
+	return u.v.Atoms.Units(u.id)
+}
+
+// slice returns units [start, end) as WTF-8, splitting a surrogate pair at
+// either bound into lone surrogates.
+func (u unitView) slice(start, end int) string {
+	switch {
+	case start >= end:
+		return ""
+	case !u.live:
+		return slice16(u.s, start, end)
+	case u.ascii():
+		return u.text()[start:end]
+	}
+	return fromUnits(u.units()[start:end])
+}
+
+// find returns the first unit position at or after from where needle
+// occurs, or -1. ASCII text searches bytes; other text compares units.
+func (u unitView) find(needle string, from int) int {
+	// Search units unless both sides are ASCII, then search bytes past from.
+	if !u.ascii() || !isASCII(needle) {
+		return indexUnits(u.units(), units(needle), from)
+	}
+	hay := u.text()
+	if from > len(hay) {
+		return -1
+	}
+	if i := strings.Index(hay[from:], needle); i >= 0 {
+		return from + i
+	}
+	return -1
+}
+
+// rfind returns the last unit position at or before from where needle
+// occurs, or -1. ASCII text searches bytes; other text compares units
+// backward from the start.
+func (u unitView) rfind(needle string, from int) int {
+	// A negative start finds nothing.
+	if from < 0 {
+		return -1
+	}
+	if u.ascii() && isASCII(needle) {
+		hay := u.text()
+		if len(needle) > len(hay) {
+			return -1
+		}
+		limit := min(from, len(hay)-len(needle)) + len(needle)
+		return strings.LastIndex(hay[:limit], needle)
+	}
+
+	// Compare units backward from the last start that fits.
+	h, n := u.units(), units(needle)
+	if len(n) > len(h) {
+		return -1
+	}
+	for i := min(from, len(h)-len(n)); i >= 0; i-- {
+		if slices.Equal(h[i:i+len(n)], n) {
+			return i
+		}
+	}
+	return -1
 }
 
 // unitMethod adapts body to a host method. A string receiver with only

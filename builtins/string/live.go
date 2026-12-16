@@ -337,12 +337,12 @@ func installLiveString(v *jsvm.Vm) {
 		{"localeCompare", 1, lLocaleCompare},
 		{"normalize", 0, lNormalize},
 		{"split", 2, lSplit},
-		{"slice", 2, lSlice},
-		{"includes", 1, lIncludes},
-		{"startsWith", 1, lStartsWith},
-		{"endsWith", 1, lEndsWith},
-		{"indexOf", 1, lIndexOf},
-		{"lastIndexOf", 1, lLastIndexOf},
+		{"slice", 2, nil},
+		{"includes", 1, nil},
+		{"startsWith", 1, nil},
+		{"endsWith", 1, nil},
+		{"indexOf", 1, nil},
+		{"lastIndexOf", 1, nil},
 		{"replace", 2, lReplace(false)},
 		{"replaceAll", 2, lReplace(true)},
 		{"match", 1, lMatch},
@@ -353,8 +353,8 @@ func installLiveString(v *jsvm.Vm) {
 		{"padEnd", 2, lPad(false)},
 		{"charAt", 1, nil},
 		{"at", 1, nil},
-		{"substring", 2, lSubstring},
-		{"substr", 2, lSubstr},
+		{"substring", 2, nil},
+		{"substr", 2, nil},
 		{"isWellFormed", 0, func(_ *jsvm.Vm, _ *jsvm.Conversions, s string, _ []jsvm.Value) (jsvm.Value, error) {
 			return jsvm.BoolVal(!containsSurrogate(s)), nil
 		}},
@@ -585,7 +585,7 @@ func lAt(v *jsvm.Vm, u unitView, args []jsvm.Value) (jsvm.Value, error) {
 
 // ---------- searching ----------
 
-func lIndexOf(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
+func lIndexOf(v *jsvm.Vm, u unitView, args []jsvm.Value) (jsvm.Value, error) {
 	// Convert the search text and position, then search from the clamped position.
 	needle, err := ltext(v, jsvm.Arg(args, 0))
 	if err != nil {
@@ -595,10 +595,10 @@ func lIndexOf(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsv
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
-	return jsvm.NumVal(float64(find16(s, needle, clampIndex(pos, len16(s))))), nil
+	return jsvm.NumVal(float64(u.find(needle, clampIndex(pos, u.len())))), nil
 }
 
-func lLastIndexOf(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
+func lLastIndexOf(v *jsvm.Vm, u unitView, args []jsvm.Value) (jsvm.Value, error) {
 	// Convert the search text and position, default the start to the end when the
 	// position is NaN, and search backwards.
 	needle, err := ltext(v, jsvm.Arg(args, 0))
@@ -613,10 +613,10 @@ func lLastIndexOf(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) 
 	if !math.IsNaN(pos) {
 		from = clampIndex(jsvm.ToInteger(pos), math.MaxInt32)
 	}
-	return jsvm.NumVal(float64(rfind16(s, needle, from))), nil
+	return jsvm.NumVal(float64(u.rfind(needle, from))), nil
 }
 
-func lIncludes(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
+func lIncludes(v *jsvm.Vm, u unitView, args []jsvm.Value) (jsvm.Value, error) {
 	// Convert the search text and position and report whether the text occurs.
 	needle, err := ltext(v, jsvm.Arg(args, 0))
 	if err != nil {
@@ -626,10 +626,10 @@ func lIncludes(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (js
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
-	return jsvm.BoolVal(find16(s, needle, clampIndex(pos, len16(s))) >= 0), nil
+	return jsvm.BoolVal(u.find(needle, clampIndex(pos, u.len())) >= 0), nil
 }
 
-func lStartsWith(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
+func lStartsWith(v *jsvm.Vm, u unitView, args []jsvm.Value) (jsvm.Value, error) {
 	// Convert the search text and position, then compare the prefix at the
 	// position by bytes for ASCII or by UTF-16 units.
 	needle, err := ltext(v, jsvm.Arg(args, 0))
@@ -640,22 +640,22 @@ func lStartsWith(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
-	from := clampIndex(pos, len16(s))
-	if isASCII(s) && isASCII(needle) {
-		return jsvm.BoolVal(strings.HasPrefix(s[from:], needle)), nil
+	from := clampIndex(pos, u.len())
+	if u.ascii() && isASCII(needle) {
+		return jsvm.BoolVal(strings.HasPrefix(u.text()[from:], needle)), nil
 	}
-	h, n := units(s), units(needle)
+	h, n := u.units(), units(needle)
 	return jsvm.BoolVal(len(h) >= from+len(n) && slices.Equal(h[from:from+len(n)], n)), nil
 }
 
-func lEndsWith(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
+func lEndsWith(v *jsvm.Vm, u unitView, args []jsvm.Value) (jsvm.Value, error) {
 	// Convert the search text and the optional end position, then compare the
 	// suffix ending there by bytes for ASCII or by UTF-16 units.
 	needle, err := ltext(v, jsvm.Arg(args, 0))
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
-	end := len16(s)
+	end := u.len()
 	if x := jsvm.Arg(args, 1); !isUndef(x) {
 		n, err := v.ToNumber(x)
 		if err != nil {
@@ -663,18 +663,18 @@ func lEndsWith(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (js
 		}
 		end = clampIndex(jsvm.ToInteger(n), end)
 	}
-	if isASCII(s) && isASCII(needle) {
-		return jsvm.BoolVal(strings.HasSuffix(s[:end], needle)), nil
+	if u.ascii() && isASCII(needle) {
+		return jsvm.BoolVal(strings.HasSuffix(u.text()[:end], needle)), nil
 	}
-	h, n := units(s), units(needle)
+	h, n := u.units(), units(needle)
 	return jsvm.BoolVal(end >= len(n) && slices.Equal(h[end-len(n):end], n)), nil
 }
 
 // ---------- extraction ----------
 
-func lSlice(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
+func lSlice(v *jsvm.Vm, u unitView, args []jsvm.Value) (jsvm.Value, error) {
 	// Resolve the start and end bounds and slice between them.
-	n := len16(s)
+	n := u.len()
 	start, err := lrelIndex(v, jsvm.Arg(args, 0), n, 0)
 	if err != nil {
 		return jsvm.UndefVal(), err
@@ -683,13 +683,13 @@ func lSlice(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
-	return lstr(v, slice16(s, start, end)), nil
+	return lstr(v, u.slice(start, end)), nil
 }
 
-func lSubstring(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
+func lSubstring(v *jsvm.Vm, u unitView, args []jsvm.Value) (jsvm.Value, error) {
 	// Clamp the start and the optional end, then slice between the lower and the
 	// higher of them.
-	n := len16(s)
+	n := u.len()
 	a, err := lpos(v, args, 0)
 	if err != nil {
 		return jsvm.UndefVal(), err
@@ -702,12 +702,12 @@ func lSubstring(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (j
 		}
 		end = clampIndex(jsvm.ToInteger(b), n)
 	}
-	return lstr(v, slice16(s, min(start, end), max(start, end))), nil
+	return lstr(v, u.slice(min(start, end), max(start, end))), nil
 }
 
-func lSubstr(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
+func lSubstr(v *jsvm.Vm, u unitView, args []jsvm.Value) (jsvm.Value, error) {
 	// Resolve the start, clamp the optional count, and slice that many units.
-	n := len16(s)
+	n := u.len()
 	start, err := lrelIndex(v, jsvm.Arg(args, 0), n, 0)
 	if err != nil {
 		return jsvm.UndefVal(), err
@@ -720,7 +720,7 @@ func lSubstr(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm
 		}
 		count = clampIndex(jsvm.ToInteger(c), n)
 	}
-	return lstr(v, slice16(s, start, min(start+count, n))), nil
+	return lstr(v, u.slice(start, min(start+count, n))), nil
 }
 
 func lConcat(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {

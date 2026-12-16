@@ -332,8 +332,25 @@ func (st *Strings) UnitCount(id StrID) int {
 	return n
 }
 
+// ASCII reports whether id's text is all ASCII, measured once.
+func (st *Strings) ASCII(id StrID) bool {
+	_, ascii := st.unitInfo(id)
+	return ascii
+}
+
+// Units returns id's text as UTF-16 code units, decoded once into
+// lastUnits, which the next call for id reuses while no other text is
+// decoded. The slice is shared and is never written after it is returned,
+// so it stays valid; callers must not modify it.
+func (st *Strings) Units(id StrID) []uint16 {
+	if st.lastUnits == nil || st.lastUnitsID != id {
+		st.lastUnits, st.lastUnitsID = UnitsOf(st.Get(id)), id
+	}
+	return st.lastUnits
+}
+
 // UnitAt returns unit i of id's text. ASCII text reads the byte; other
-// text decodes once into lastUnits, which the next read of it reuses.
+// text reads the units Units decodes.
 func (st *Strings) UnitAt(id StrID, i int) (uint16, bool) {
 	n, ascii := st.unitInfo(id)
 	switch {
@@ -342,12 +359,7 @@ func (st *Strings) UnitAt(id StrID, i int) (uint16, bool) {
 	case ascii:
 		return uint16(st.Get(id)[i]), true
 	}
-
-	// Decode other text once while reads stay on it.
-	if st.lastUnits == nil || st.lastUnitsID != id {
-		st.lastUnits, st.lastUnitsID = UnitsOf(st.Get(id)), id
-	}
-	return st.lastUnits[i], true
+	return st.Units(id)[i], true
 }
 
 // ConcatPair concatenates two StrIDs in O(1) time using an immutable cons-string rope
