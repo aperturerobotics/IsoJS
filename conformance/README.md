@@ -32,6 +32,18 @@ private members), the first frame of the thrown error's stack and its stack.
 The `syntax_*` cases pin psychoscript's wording and positions for each parse
 error, so a message that drifts from oxc's fails the suite.
 
+A case may set up its run with leading comment lines, read by both runners:
+
+- `// clock: now=<ms|error> zones=<name>:<minutes>,...` pins the run's clock.
+  `Date.now()` returns `now`, or throws "clock unavailable" for `error`. Zone
+  `i` (a name and its UTC offset in minutes) applies on the `i`th UTC day from
+  2000-01-01, and zone 0 applies on every other day.
+- `// global <name> = <json>` defines a host global holding plain data. Object
+  keys must be sorted, since IsoJS defines them in sorted order.
+
+Both runners count each run's timeout in thread CPU time, so a loaded machine
+does not time a case out.
+
 ## Known-broken cases
 
 A case IsoJS fails carries a header line:
@@ -78,3 +90,21 @@ of each builtin, in error text and stacks, and as `groupBy` keys.
 With psychoscript 0.9.0 the check lists 858 names and prints none. The check
 only shows each name appears in some case; for the tables above, the named
 cases also record the behavior of every entry.
+
+Line coverage is the stronger check: build the reference runner with
+`RUSTFLAGS='-C instrument-coverage'`, run it over every case and bench, merge
+the profiles with `llvm-profdata merge`, and list the crate's lines that
+`llvm-cov export` reports as never run. `option_name_paths`,
+`name_tables_by_entry` and `captured_pattern_params` came from that list. The
+`date_clock_*` cases cover the clock and zone paths, including the zone names
+psychoscript gives UTC and GMT. The `modules_fs_*` cases cover the
+`fs/promises` alias.
+
+Programs can't reach these lines, so the suite leaves them out:
+
+- `Response`, the streams, and host error causes and fields. These exist only
+  where a host function returns them. The runners register no host
+  functions, and IsoJS's live VM has no `Response` or streams yet.
+- `snapshot.rs`, the snapshot builder's native and shape tables. A host uses
+  them to suspend and restore a run, and no program can observe them.
+- The `InvalidData` arm of `helper_throw`. No caller reaches it.
