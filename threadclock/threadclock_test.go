@@ -8,6 +8,14 @@ import (
 
 var spinSink uint64
 
+func init() {
+	// Keep the main goroutine on the main thread. The runtime parks rather
+	// than exits the main thread when a goroutine locked to it returns, so a
+	// worker that ran there would keep its clock past the exit the tests
+	// wait for.
+	runtime.LockOSThread()
+}
+
 func spin(d time.Duration) {
 	// Burn CPU cycles for the requested wall-clock duration.
 	start := time.Now()
