@@ -1,0 +1,10 @@
+a undefined undefined n undefined false true false true 2
+true false false true 1 TypeError: Map.prototype.get called on incompatible receiver a Set. TypeError: Set.prototype.has called on incompatible receiver a Map. TypeError: Set.prototype.clear called on incompatible receiver a Map.
+0 ,0
+["1:1:truetrue","3:3:truetrue","4:4:truetrue","aatrue","bbtrue","cctrue"] TypeError: Map.forEach expects a function callback. Error: fe1 TypeError: Map.prototype.forEach called on incompatible receiver a data object.
+190 20
+1 2 2 undefined true TypeError: Map.prototype.getOrInsert called on incompatible receiver a Set. TypeError: Map.prototype.getOrInsert called on incompatible receiver a WeakMap.
+d! d! TypeError: Map.getOrInsertComputed expects a function callback. Error: gic false outer outer
+1 1 3 TypeError: Invalid value used as weak map key: a number cannot be held weakly. TypeError: Invalid value used as weak map key: a string cannot be held weakly. undefined undefined 1 false false false
+TypeError: Promise constructor cannot be invoked without 'new' TypeError: new Promise(...) expects an executor function (e.g. new Promise((resolve, reject) => { ... })). TypeError: new Promise(...) expects an executor function (e.g. new Promise((resolve, reject) => { ... })). [Promise (await it to get its value)] TypeError: Promise.prototype.finally called on incompatible receiver a data object. TypeError: Promise.prototype.then called on incompatible receiver a number.
+!! ReferenceError

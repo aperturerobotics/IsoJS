@@ -279,7 +279,17 @@ func typedWith(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, erro
 	if err != nil {
 		return vm.Undef(), err
 	}
-	raw, err := ElementBytes(m, b.Elem, vm.Arg(args, 1))
+	value := vm.Arg(args, 1)
+	if e != ElemU8 && value.Kind == vm.KindObj {
+		// The other kinds convert an object value through the program's
+		// valueOf first, as psychoscript's typed.rs t_with does; Uint8Array's
+		// own with, from bytes.rs, converts it without its methods.
+		value, err = m.ToPrimitive(value, vm.HintNumber)
+		if err != nil {
+			return vm.Undef(), err
+		}
+	}
+	raw, err := ElementBytes(m, b.Elem, value)
 	if err != nil {
 		return vm.Undef(), err
 	}

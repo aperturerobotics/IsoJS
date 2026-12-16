@@ -1,0 +1,18 @@
+Int8Array [-1,2,0] [0,5] [] true [0,7,7,0,0] [-2,-2,-2] [0,0,1,1] [5,0,2,-1,3] 5 undefined undefined 3--1-2-0-5 3,-1,2,0,5 3,-1,2,0,5
+Uint8ClampedArray [0,2,0] [0,5] [] true [0,7,7,0,0] [0,0,0] [0,0,2,2] [5,0,2,0,3] 5 undefined undefined 3-0-2-0-5 3,0,2,0,5 3,0,2,0,5
+Int16Array [-1,2,0] [0,5] [] true [0,7,7,0,0] [-2,-2,-2] [0,0,1,1] [5,0,2,-1,3] 5 undefined undefined 3--1-2-0-5 3,-1,2,0,5 3,-1,2,0,5
+Uint16Array [65535,2,0] [0,5] [] true [0,7,7,0,0] [65534,65534,65534] [0,0,1,1] [5,0,2,65535,3] 5 undefined undefined 3-65535-2-0-5 3,65535,2,0,5 3,65535,2,0,5
+Int32Array [-1,2,0] [0,5] [] true [0,7,7,0,0] [-2,-2,-2] [0,0,1,1] [5,0,2,-1,3] 5 undefined undefined 3--1-2-0-5 3,-1,2,0,5 3,-1,2,0,5
+Uint32Array [4294967295,2,0] [0,5] [] true [0,7,7,0,0] [4294967294,4294967294,4294967294] [0,0,1,1] [5,0,2,4294967295,3] 5 undefined undefined 3-4294967295-2-0-5 3,4294967295,2,0,5 3,4294967295,2,0,5
+Float32Array [-1,2,0] [0,5] [] true [0,7,7,0,0] [-2,-2,-2] [0,0,1.5,1.5] [5,0,2,-1,3] 5 undefined undefined 3--1-2-0-5 3,-1,2,0,5 3,-1,2,0,5
+Float64Array [-1,2,0] [0,5] [] true [0,7,7,0,0] [-2,-2,-2] [0,0,1.5,1.5] [5,0,2,-1,3] 5 undefined undefined 3--1-2-0-5 3,-1,2,0,5 3,-1,2,0,5
+["-1n","2n"] ["0n","-5n","-5n"] ["9n","9n"] ["2n","-1n","3n"] 3|-1|2 TypeError: Cannot convert a number to a BigInt. TypeError: Cannot convert a BigInt value to a number.
+0 4 4 -1 2 -1 -1 4 0 0 -1 -1 3 true true false true false false
+1 2 false -1 2 -1 0 true false 0 -1 -1
+[null,-2,"-0",0,1,3,null] [-128,-1,2,3] [2,300,65535] [5,0,-5] ["-5n","0n","3n"] ["1n","3n"] [-1.5,2.5]
+[1,2,3] [3,1,2] [3,2,1] ["1n","2n"] TypeError: TypedArray.sort expects a function callback. TypeError: TypedArray.toSorted expects a function callback. [3,2,1]
+RangeError: Invalid typed array length: -1 RangeError: Invalid array length Int16Array(1) [1] [1,2] RangeError: start offset of Int16Array should be a multiple of 2 RangeError: Start offset 8 is outside the bounds of the buffer RangeError: Start offset -1 is outside the bounds of the buffer TypeError: Cannot convert a symbol to a number. Int16Array(2) [0,0] RangeError: byte length of Int32Array should be a multiple of 4 [0] RangeError: Invalid typed array length: 3
+TypeError: Float64Array.prototype.slice called on incompatible receiver an array. TypeError: Float64Array.prototype.fill called on incompatible receiver a data object. TypeError: Int16Array.prototype.reverse called on incompatible receiver null. TypeError: Int16Array.prototype.indexOf called on incompatible receiver a number. TypeError: Int16Array.prototype.includes called on incompatible receiver a string. TypeError: Int16Array.prototype.join called on incompatible receiver a data object. TypeError: %TypedArray%.prototype.sort called on incompatible receiver an array. 4
+[1,2,3,4] [1,2,3,4] [1,null,null] [null,null] [] [4,3,2,1] ["2n","1n"] [1,2,3,7] [5,2,3,4] [1,8,3,4] RangeError: Invalid typed array index RangeError: Invalid typed array index TypeError: Cannot convert a number to a BigInt.
+[4,5,3,4,5] [1,1,2,4,5] [1,2,3,2,5] [1,1,2] [2,2] [1,2]
+[1,3] ["1:0:true","2:1:true","3:2:true","4:3:true"] true false 3 undefined 2 -1 2 1 -1 true [1.5,3,4.5,6] 10 4321 TypeError: TypedArray.filter expects a function callback. TypeError: TypedArray.every expects a function callback. ["2n"]

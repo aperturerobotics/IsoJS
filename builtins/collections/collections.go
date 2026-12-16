@@ -642,7 +642,7 @@ func requirePromise(m *vm.VM, this vm.Value, method string) (vm.ID, error) {
 			return this.Obj, nil
 		}
 	}
-	return 0, m.ThrowTypeError(fmt.Sprintf("Promise.prototype.%s called on incompatible receiver", method))
+	return 0, m.ThrowTypeError(fmt.Sprintf("Promise.prototype.%s called on incompatible receiver %s.", method, m.DescribeValue(this)))
 }
 
 func reactionHandler(m *vm.VM, f vm.Value, method string) (vm.Value, error) {
