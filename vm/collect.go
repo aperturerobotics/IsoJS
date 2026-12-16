@@ -24,6 +24,11 @@ type gcState struct {
 	// safe is one more than the native depth at which a collection may
 	// run, or zero when no host entry in progress declared one.
 	safe int
+	// held counts the Go frames in progress that keep Values in locals
+	// across a nested run at their own native depth: HostUnsafe bodies and
+	// generator resumes. While it is nonzero no host entry declares a safe
+	// depth, so a hook the run calls cannot declare one beneath them.
+	held int
 	// wanted is set while a collection is requested; the next safe point
 	// runs it.
 	wanted bool
@@ -92,11 +97,33 @@ func (v *Vm) HostSafe(f func()) {
 // the VM inside f declares no safe depth, so no collection runs until f
 // returns. A host that keeps Values in Go locals across calls into the VM
 // runs that stretch in HostUnsafe instead of rooting each one.
+//
+// It also withdraws the safe depth an entry in progress declared: the VM
+// calls the host's OnLaunch and OnSettle hooks at native depth zero, where
+// that depth still matches, so a call into the VM from a hook would
+// otherwise reach safe points while the hook's Go locals hold Values. A
+// HostSafe nested inside f declares nothing either.
 func (v *Vm) HostUnsafe(f func()) {
-	prev := v.gc.host
-	v.gc.host = false
-	defer func() { v.gc.host = prev }()
+	prev := v.holdLocals()
+	defer v.releaseLocals(prev)
 	f()
+}
+
+// holdLocals starts a stretch in which the Go caller keeps Values in locals
+// across nested runs at its own native depth: it withdraws the declared
+// safe depth and keeps any host entry from declaring one, and returns the
+// depth to restore. releaseLocals ends the stretch.
+func (v *Vm) holdLocals() int {
+	prev := v.gc.safe
+	v.gc.safe = 0
+	v.gc.held++
+	return prev
+}
+
+// releaseLocals ends the stretch holdLocals started, restoring prev.
+func (v *Vm) releaseLocals(prev int) {
+	v.gc.held--
+	v.gc.safe = prev
 }
 
 // enterSafe declares that code the caller runs at native depth inner is at
@@ -105,7 +132,7 @@ func (v *Vm) HostUnsafe(f func()) {
 // returns.
 func (v *Vm) enterSafe(inner int) int {
 	prev := v.gc.safe
-	if v.gc.host && v.nativeDepth == 0 {
+	if v.gc.host && v.nativeDepth == 0 && v.gc.held == 0 {
 		v.gc.safe = inner + 1
 	}
 	return prev

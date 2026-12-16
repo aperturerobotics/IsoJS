@@ -203,6 +203,70 @@ func TestCollectGap(t *testing.T) {
 	}
 }
 
+// TestHostUnsafeInDriveHook checks that HostUnsafe withdraws the safe
+// depth a drive in progress declared. The drive loop calls OnLaunch at
+// native depth zero, where that depth still matches, so a drive the hook
+// started inside HostUnsafe reached its safe point while an object the
+// hook kept only in a Go local was unrooted, and ruin mode ruined it.
+func TestHostUnsafeInDriveHook(t *testing.T) {
+	// A ruin-stressed VM with one queued host call, so the drive launches.
+	v := New(RunHost{}, Limits{Collect: true}, NewStrings())
+	v.StressCollect(true)
+	v.Host.Queued = []Id{v.NewPromise()}
+
+	// The hook holds an object in a Go local, allocates past the stress
+	// gap, and drives again inside HostUnsafe.
+	hooked := false
+	v.Host.OnLaunch = func(v *Vm) {
+		v.Host.Queued = nil
+		v.HostUnsafe(func() {
+			held := v.Alloc(NewObj(NoID, ObjPlain))
+			for range 2000 {
+				v.Alloc(NewObj(NoID, ObjPlain))
+			}
+			before, _ := v.CollectStats()
+			v.Drive()
+			after, _ := v.CollectStats()
+			hooked = true
+			if _, ok := v.Heap.Get(held).Payload.(*freedSlot); ok || after != before {
+				t.Error("a collection ran inside HostUnsafe in the launch hook")
+			}
+		})
+	}
+	v.HostSafe(func() { v.Drive() })
+	if !hooked {
+		t.Fatal("the launch hook did not run")
+	}
+}
+
+// TestHeldLocalsBlockHostEntry checks that while a Go frame holds Values in
+// locals across a nested run, as a generator resume does, a host entry
+// inside HostSafe declares no safe depth. A budget check inside the resumed
+// run can call OnLaunch at native depth zero, and a drive from that hook
+// would otherwise collect while the resume's locals are unrooted.
+func TestHeldLocalsBlockHostEntry(t *testing.T) {
+	// A ruin-stressed VM inside HostSafe, holding as a resume does.
+	v := New(RunHost{}, Limits{Collect: true}, NewStrings())
+	v.StressCollect(true)
+	v.HostSafe(func() {
+		prev := v.holdLocals()
+		defer v.releaseLocals(prev)
+
+		// Keep an object only in a local, allocate past the stress gap,
+		// and drive as a hook would.
+		held := v.Alloc(NewObj(NoID, ObjPlain))
+		for range 2000 {
+			v.Alloc(NewObj(NoID, ObjPlain))
+		}
+		before, _ := v.CollectStats()
+		v.Drive()
+		after, _ := v.CollectStats()
+		if _, ok := v.Heap.Get(held).Payload.(*freedSlot); ok || after != before {
+			t.Error("a host entry collected while a Go frame held its locals")
+		}
+	})
+}
+
 // TestRestoreRestartsCollectClocks checks that a restore restarts the
 // collection trigger. The restored string table's allocation clock starts
 // at its buffer count, so a trigger kept from a long session before the

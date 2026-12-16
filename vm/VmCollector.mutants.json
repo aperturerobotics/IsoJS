@@ -1,17 +1,52 @@
 [
   {
-    "name": "a collection runs while a native holds references in Go locals",
-    "replace": [["GateOnNative == TRUE", "GateOnNative == FALSE"]],
+    "name": "a collection runs at a depth no host entry declared safe",
+    "replace": [
+      [
+        "GateOnSafe == TRUE",
+        "GateOnSafe == FALSE"
+      ]
+    ],
     "expect": "Sound"
   },
   {
-    "name": "the root scan leaves out the engine and builtin holders",
-    "replace": [["RootEngine == TRUE", "RootEngine == FALSE"]],
+    "name": "the root scan leaves out the engine holders",
+    "replace": [
+      [
+        "RootEngine == TRUE",
+        "RootEngine == FALSE"
+      ]
+    ],
     "expect": "Sound"
   },
   {
-    "name": "a slot allocated while sweeping stays unmarked",
-    "replace": [["AllocBlack == TRUE", "AllocBlack == FALSE"]],
+    "name": "a native's callback into the VM declares its depth safe",
+    "replace": [
+      [
+        "SafeOnlyFromHost == TRUE",
+        "SafeOnlyFromHost == FALSE"
+      ]
+    ],
+    "expect": "Sound"
+  },
+  {
+    "name": "HostUnsafe and a generator resume keep the safe depth an entry in progress declared",
+    "replace": [
+      [
+        "HoldClearsSafe == TRUE",
+        "HoldClearsSafe == FALSE"
+      ]
+    ],
+    "expect": "Sound"
+  },
+  {
+    "name": "a host hook under a generator resume declares a safe depth",
+    "replace": [
+      [
+        "HeldBlocksEntry == TRUE",
+        "HeldBlocksEntry == FALSE"
+      ]
+    ],
     "expect": "Sound"
   }
 ]
