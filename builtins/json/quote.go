@@ -19,8 +19,21 @@ type textBuf struct {
 	b []byte
 }
 
+// doubleLimit is the capacity below which grow doubles the buffer. append
+// grows a byte slice past 256 bytes by about a quarter, which copies a
+// 100 KB text some twenty times over; doubling copies it about once. The
+// result keeps its buffer, so below the limit up to half of it, at most
+// 2 MB, may sit unused; past the limit the quarter steps return and bound
+// the unused part to about a fifth.
+const doubleLimit = 4 << 20
+
 // grow makes room for n more bytes.
-func (t *textBuf) grow(n int) { t.b = slices.Grow(t.b, n) }
+func (t *textBuf) grow(n int) {
+	if c := cap(t.b); c < doubleLimit {
+		n = max(n, c)
+	}
+	t.b = slices.Grow(t.b, n)
+}
 
 // WriteString appends s.
 func (t *textBuf) WriteString(s string) {
