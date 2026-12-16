@@ -100,8 +100,8 @@ func aMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 
 	// Visit each element the array holds, reading it live.
 	err = eachWalk(v, id, v.ArrayLen(id), func(el vm.Value, i int) (bool, error) {
-		res, err := fn.call(el, i)
-		out[i] = res
+		err := fn.call(el, i)
+		out[i] = fn.run.Result
 		return false, err
 	})
 	if err != nil {
@@ -121,8 +121,8 @@ func aFilter(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error
 
 	// Visit each element the array holds, reading it live.
 	err = eachWalk(v, id, v.ArrayLen(id), func(el vm.Value, i int) (bool, error) {
-		res, err := fn.call(el, i)
-		if err == nil && v.Truthy(res) {
+		err := fn.call(el, i)
+		if err == nil && v.Truthy(fn.run.Result) {
 			out = vm.AppendItems(out, el)
 		}
 		return false, err
@@ -143,8 +143,7 @@ func aForEach(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 
 	// Visit each element the array holds, reading it live.
 	err = eachWalk(v, id, v.ArrayLen(id), func(el vm.Value, i int) (bool, error) {
-		_, err := fn.call(el, i)
-		return false, err
+		return false, fn.call(el, i)
 	})
 	return vm.UndefVal(), err
 }
@@ -161,8 +160,8 @@ func someEvery(v *vm.VM, this vm.Value, args []vm.Value, method string, want boo
 	fn := newIterCallback(v, cb, thisArg, this)
 	found := false
 	err = eachWalk(v, id, v.ArrayLen(id), func(el vm.Value, i int) (bool, error) {
-		res, err := fn.call(el, i)
-		found = err == nil && v.Truthy(res) == want
+		err := fn.call(el, i)
+		found = err == nil && v.Truthy(fn.run.Result) == want
 		return found, err
 	})
 	if err != nil {
@@ -196,11 +195,10 @@ func findScan(v *vm.VM, this vm.Value, args []vm.Value, method string, reverse, 
 	}
 	for i := start; i != end; i += step {
 		el := item(v, id, i)
-		res, err := fn.call(el, i)
-		if err != nil {
+		if err := fn.call(el, i); err != nil {
 			return vm.UndefVal(), err
 		}
-		if v.Truthy(res) {
+		if v.Truthy(fn.run.Result) {
 			v.BytecodeBuiltin()
 			if returnIndex {
 				return vm.NumVal(float64(i)), nil
@@ -283,10 +281,10 @@ func reduceScan(v *vm.VM, this vm.Value, args []vm.Value, method string, reverse
 			hasAcc = true
 			continue
 		}
-		acc, err = fn.reduce(acc, el, i)
-		if err != nil {
+		if err := fn.reduce(acc, el, i); err != nil {
 			return vm.UndefVal(), err
 		}
+		acc = fn.run.Result
 		v.FuelStep()
 	}
 	if order != nil {
@@ -322,8 +320,9 @@ func newIterCallback(v *vm.VM, cb, this, arr vm.Value) *iterCallback {
 	return &iterCallback{run: v.PrepareCallback(cb), this: this, arr: arr}
 }
 
-// call invokes the callback with (element, index, array).
-func (c *iterCallback) call(el vm.Value, i int) (vm.Value, error) {
+// call invokes the callback with (element, index, array), leaving its result
+// in c.run.Result.
+func (c *iterCallback) call(el vm.Value, i int) error {
 	w := c.run.Args(3)
 	switch len(w) {
 	case 3:
@@ -335,11 +334,12 @@ func (c *iterCallback) call(el vm.Value, i int) (vm.Value, error) {
 	case 1:
 		w[0] = el
 	}
-	return c.run.Call(c.this)
+	return c.run.Run(c.this)
 }
 
-// reduce invokes the callback with (accumulator, element, index, array).
-func (c *iterCallback) reduce(acc, el vm.Value, i int) (vm.Value, error) {
+// reduce invokes the callback with (accumulator, element, index, array),
+// leaving its result in c.run.Result.
+func (c *iterCallback) reduce(acc, el vm.Value, i int) error {
 	w := c.run.Args(4)
 	switch len(w) {
 	case 4:
@@ -354,5 +354,5 @@ func (c *iterCallback) reduce(acc, el vm.Value, i int) (vm.Value, error) {
 	case 1:
 		w[0] = acc
 	}
-	return c.run.Call(c.this)
+	return c.run.Run(c.this)
 }

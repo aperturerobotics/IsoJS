@@ -982,10 +982,10 @@ func aFlatMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 		if !ok {
 			continue
 		}
-		res, err := fn.call(el, i)
-		if err != nil {
+		if err := fn.call(el, i); err != nil {
 			return vm.UndefVal(), err
 		}
+		res := fn.run.Result
 		if res.Kind == vm.KindObj && v.IsArray(res) {
 			flattenInto(v, res.Obj(), 0, &out)
 			continue

@@ -134,6 +134,8 @@ type CallbackRunner struct {
 	argc int
 	// buf holds the arguments of a callee that is not prepared.
 	buf []Value
+	// Result is the last Run's result, undefined after a throw.
+	Result Value
 }
 
 // PrepareCallback prepares a fast invoker for callee when it is a plain JS
@@ -228,6 +230,15 @@ func (r *CallbackRunner) Args(n int) []Value {
 // this, and returns its result or a thrown value as an error, as Vm.Invoke
 // does: a suspended run returns undefined.
 func (r *CallbackRunner) Call(this Value) (Value, error) {
+	err := r.Run(this)
+	return r.Result, err
+}
+
+// Run is Call leaving the result in r.Result, undefined on a throw, for a
+// caller to read in place. A Value is passed in memory, so each function it
+// is returned through stores and reloads it, and a callback method reading
+// the result straight from the runner skips those copies on every element.
+func (r *CallbackRunner) Run(this Value) error {
 	// Take the generic call path when the callee has no prepared frame. A
 	// native callee may keep its argument slice, so it gets a copy.
 	// It is counted, as psychoscript's built-ins call their callbacks.
@@ -235,9 +246,11 @@ func (r *CallbackRunner) Call(this Value) (Value, error) {
 	if !r.fast {
 		res := v.CallCounted(r.callee, this, v.nativeArgs(r.buf[:r.argc]))
 		if res.IsErr {
-			return UndefValue(), v.Throw(res.Err)
+			r.Result = UndefValue()
+			return v.Throw(res.Err)
 		}
-		return res.Value, nil
+		r.Result = res.Value
+		return nil
 	}
 
 	// Charge the frame's step as pushClosureFrame does; a spent budget drops
@@ -246,7 +259,8 @@ func (r *CallbackRunner) Call(this Value) (Value, error) {
 	if v.tickDue() {
 		if errVal := v.tick(); errVal != nil {
 			v.Stack = v.Stack[:fpos]
-			return UndefValue(), v.Throw(*errVal)
+			r.Result = UndefValue()
+			return v.Throw(*errVal)
 		}
 	}
 
@@ -271,17 +285,18 @@ func (r *CallbackRunner) Call(this Value) (Value, error) {
 	v.runDepth -= 2
 	v.nativeDepth--
 
-	// Read the parked result in place: undefined for a suspended run, else
-	// the exit value.
+	// Move the parked result into the runner: undefined for a suspended run
+	// or a throw, else the exit value.
 	if threw {
-		return UndefValue(), v.Throw(v.takeThrow())
+		r.Result = UndefValue()
+		return v.Throw(v.takeThrow())
 	}
-	val := v.pendingExit.Value
+	r.Result = v.pendingExit.Value
 	if v.pendingExit.Kind == ExitSuspend {
-		val = UndefValue()
+		r.Result = UndefValue()
 	}
 	v.pendingExit = Exit{}
-	return val, nil
+	return nil
 }
 
 // Invoke calls the callback with this and args. The caller may reuse args
