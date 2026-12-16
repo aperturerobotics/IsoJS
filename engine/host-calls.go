@@ -26,6 +26,15 @@ type HostBoundary struct {
 	ctx    context.Context
 	// queued is the calls waiting for launch, by their promise.
 	queued map[vm.Id]*hostCall
+	// hosted is each host function that crossed in a result, by the program
+	// function wrapping it, which a function that takes functions gets back
+	// as itself. Heap ids are never reused, so an entry stays right.
+	hosted map[vm.Id]*hostfunc.HostFunction
+	// installing is set while Install crosses a global, whose functions do
+	// not pass back.
+	installing bool
+	// promiseLike is the prototype of sync-thenable results, or NoID.
+	promiseLike vm.Id
 
 	mu sync.Mutex
 	// woken is the launched calls that woke, in waking order; a call may be
@@ -117,11 +126,13 @@ type hostCall struct {
 // ctx, and takes over v's launch hook and host tasks.
 func NewHostBoundary(ctx context.Context, v *vm.Vm, launch Launcher) *HostBoundary {
 	b := &HostBoundary{
-		v:      v,
-		launch: launch,
-		ctx:    ctx,
-		queued: map[vm.Id]*hostCall{},
-		signal: make(chan struct{}, 1),
+		v:           v,
+		launch:      launch,
+		ctx:         ctx,
+		queued:      map[vm.Id]*hostCall{},
+		hosted:      map[vm.Id]*hostfunc.HostFunction{},
+		promiseLike: vm.NoID,
+		signal:      make(chan struct{}, 1),
 	}
 	v.Host.OnLaunch = func(*vm.Vm) { b.launchQueued() }
 	v.Host.Tasks = b
@@ -131,7 +142,10 @@ func NewHostBoundary(ctx context.Context, v *vm.Vm, launch Launcher) *HostBounda
 // Install defines the global name as the host value hv crossed into the
 // program, its functions labeled by their path from name.
 func (b *HostBoundary) Install(name string, hv hostfunc.HostValue) error {
+	// Cross the value as a global, then define it.
+	b.installing = true
 	val, err := fromHost(b, &hv, name, 0, nil)
+	b.installing = false
 	if err != nil {
 		return b.v.Throw(err.val)
 	}

@@ -1,0 +1,14 @@
+Function("") Function("custom") {"a": Function(""), "b": [Function("custom"), 1]} Function(""), Function("custom")
+function
+TypeError Argument 1 to host.takes contains a function, which cannot be passed to the host.
+Function("")
+TypeError Argument 1 to host.takes contains a function, which cannot be passed to the host.
+TypeError Argument 1 to host.takes contains a function, which cannot be passed to the host.
+TypeError Argument 1 to host.takes contains a function, which cannot be passed to the host.
+TypeError Argument 1 to host.takes contains a function, which cannot be passed to the host.
+TypeError Argument 1 to host.takes contains a function, which cannot be passed to the host.
+{"f": Function(""), "g": Function("custom"), "": Function("")}
+TypeError Argument 1 to host.show contains a function, which cannot be passed to the host.
+TypeError Argument 1 to host.echo contains a function, which cannot be passed to the host.
+{"x": Function("")}
+Function("") false

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -99,6 +100,9 @@ func wrapHost(b *HostBoundary, f *hostfunc.HostFunction, label string) vm.Value 
 	if f.IsConstructible() {
 		v.Heap.Get(fn.Obj).Flags |= vm.FlagConstructor
 	}
+	if !b.installing {
+		b.hosted[fn.Obj] = f
+	}
 	return fn
 }
 
@@ -106,14 +110,22 @@ func wrapHost(b *HostBoundary, f *hostfunc.HostFunction, label string) vm.Value 
 // A sync call's conversion errors and what the host throws are thrown at the
 // call; an async call's reject the promise it returns.
 func callHost(b *HostBoundary, f *hostfunc.HostFunction, label string, args []vm.Value) (vm.Value, error) {
-	// Copy the arguments out, reading their getters now: what cannot cross
-	// fails the call before it starts.
+	// Make the call: a tag's raw strings, and the functions that pass back
+	// as themselves when f takes functions.
 	v := b.v
 	async := f.IsAsync()
+	call := hostfunc.NewCall("", 0, nil).WithRawStrings(templateRaw(v, args))
+	var hosted map[vm.Id]*hostfunc.HostFunction
+	if f.AcceptsFunctions() {
+		hosted = b.hosted
+	}
+
+	// Copy the arguments out, reading their getters now: what cannot cross
+	// fails the call before it starts.
 	l := &lends{}
 	hargs := make([]hostfunc.HostValue, len(args))
 	for i, a := range args {
-		cx := toHostCx{v: v, callee: label, arg: i, lends: l, copy: async}
+		cx := toHostCx{v: v, callee: label, arg: i, lends: l, copy: async, hosted: hosted}
 		h, err := cx.toHost(a, 0)
 		if err != nil {
 			if !async || v.Fatal != nil {
@@ -134,7 +146,7 @@ func callHost(b *HostBoundary, f *hostfunc.HostFunction, label string, args []vm
 			return b.queue(label, site, t), nil
 		}
 		return b.queue(label, site, b.launch(b.ctx, func(ctx context.Context) hostfunc.HostResult {
-			return f.CallAsync(ctx, hargs, hostfunc.NewCall("", 0, nil))
+			return f.CallAsync(ctx, hargs, call)
 		})), nil
 	}
 
@@ -142,7 +154,7 @@ func callHost(b *HostBoundary, f *hostfunc.HostFunction, label string, args []vm
 	for _, e := range l.list {
 		e.handle.Lend(bytes.Storage(v, e.store))
 	}
-	ret := f.CallSync(hargs, hostfunc.NewCall("", 0, nil))
+	ret := f.CallSync(hargs, call)
 	for _, e := range l.list {
 		e.handle.Take()
 	}
@@ -164,6 +176,9 @@ func callHost(b *HostBoundary, f *hostfunc.HostFunction, label string, args []vm
 	out, terr := fromHost(b, &ret.Now.Value, label, 0, l)
 	if terr != nil {
 		return vm.UndefValue(), v.Throw(terr.val)
+	}
+	if f.CallType() == hostfunc.CallTypeSyncThenable {
+		out = promiseLike(b, out)
 	}
 	return out, nil
 }
@@ -262,6 +277,10 @@ type toHostCx struct {
 	// copy passes typed arrays as copies of their bytes, for a call the
 	// program runs on past.
 	copy bool
+	// hosted is the host functions that crossed in results, by their
+	// program function, for a callee that takes functions back; nil refuses
+	// every function.
+	hosted map[vm.Id]*hostfunc.HostFunction
 }
 
 // refuse is the TypeError for a value that cannot cross: "Argument N to f"
@@ -304,6 +323,9 @@ func (cx *toHostCx) toHost(val vm.Value, depth int) (hostfunc.HostValue, error) 
 		if s == id {
 			return hostfunc.HostValue{}, cx.refuse("contains a circular value.")
 		}
+	}
+	if f := cx.hosted[id]; f != nil {
+		return hostfunc.HostValue{Kind: hostfunc.HostKindFunction, FuncVal: f}, nil
 	}
 	if what := describeOpaque(v, id); what != "" {
 		return hostfunc.HostValue{}, cx.refuse("contains " + what + ", which cannot be passed to the host.")
@@ -916,4 +938,33 @@ func asciiLower(s string) string {
 		}
 		return r
 	}, s)
+}
+
+// templateRaw is the raw strings of a tagged template's strings array in
+// args[0]: one of the template objects the program made, whose fixed raw
+// holds them. A plain array with a raw is not one, and gives nil.
+func templateRaw(v *vm.Vm, args []vm.Value) []hostfunc.HostString {
+	// Find the template object, then its raw array.
+	if len(args) == 0 || args[0].Kind != vm.KindObj {
+		return nil
+	}
+	id := args[0].Obj
+	if v.Obj(id).Kind != vm.ObjArray || !slices.Contains(v.TemplateObjsRef(), id) {
+		return nil
+	}
+	raw, err := v.Get(id, v.Atoms.Intern("raw"))
+	if err != nil || raw.Kind != vm.KindObj || v.Obj(raw.Obj).Kind != vm.ObjArray {
+		return nil
+	}
+
+	// Copy each string out.
+	items := v.Obj(raw.Obj).Items
+	out := make([]hostfunc.HostString, len(items))
+	for i, s := range items {
+		if s.Kind != vm.KindStr {
+			return nil
+		}
+		out[i] = hostString(v.Text(s.Str))
+	}
+	return out
 }

@@ -41,9 +41,12 @@ A case may set up its run with leading comment lines, read by both runners:
 - `// global <name> = <json>` defines a host global holding plain data. Object
   keys must be sorted, since IsoJS defines them in sorted order.
 - `// host: fixture` defines the `host` global: the host fixture's functions
-  (`echo`, `show`, `value`, `fail`, `bump`, `respond`), which cover values
+  (`echo`, `show`, `value`, `fail`, `bump`, `later`, `laterFail`, `pending`,
+  `respond`, `thenable`, `takes`, `tag`, `laterTag`), which cover values
   crossing to the host and back, what a host function throws, the bytes a
-  call lends, and a streaming `Response` whose body arrives in chunks.
+  call lends, asynchronous calls, a streaming `Response` whose body arrives
+  in chunks, sync-thenable results, functions passed back to the host, and a
+  tag's raw strings.
   `psychoscript/src/host_fixture.rs` and `host-fixture.go` must give the same
   values. The `host_*` cases use it.
 

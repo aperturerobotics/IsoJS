@@ -1,0 +1,6 @@
+["a","b"] 1 function ["then","catch","finally"]
+true false
+then 2 1 1
+5 undefined null
+true
+[["await",false,true,{"x":1}],["then",true,{"a":1,"b":[2]}],["then result",2],["catch",{"a":1,"b":[2]}],"cleanup",["finally",{"a":1,"b":[2]}],["finally no fn",{"a":1,"b":[2]}],["then no fn",{"a":1,"b":[2]}],["patched","object"],["two",true],["copy",{"a":1,"b":[2],"extra":9}],["bad this","TypeError","Method called on a non-object"]]

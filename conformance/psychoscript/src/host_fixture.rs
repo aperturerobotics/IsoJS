@@ -1,8 +1,9 @@
 //! The host fixture: host functions a case reaches through the `host` global when it leads with `// host: fixture`.
 //! They cover the host boundary, which a program reaches only through host functions: values crossing to the host
 //! (`echo`, `show`, `bump`), values crossing back (`echo`, `value`), what a host function throws (`fail`), and
-//! asynchronous calls (`later`, `laterFail`, `pending`) and streaming responses (`respond`). The IsoJS runner
-//! implements the same functions (`conformance/host-fixture.go`); each must give exactly what this one does.
+//! asynchronous calls (`later`, `laterFail`, `pending`), streaming responses (`respond`), sync-thenable results
+//! (`thenable`), host functions passed back (`takes`) and tagged template raw strings (`tag`, `laterTag`). The IsoJS
+//! runner implements the same functions (`conformance/host-fixture.go`); each must give exactly what this one does.
 
 use std::collections::VecDeque;
 use std::task::{Context, Poll};
@@ -66,7 +67,39 @@ pub fn global() -> HostValue {
             })),
         ),
         ("respond", HostValue::Function(HostFunction::new(|args: Vec<HostValue>, _: &_| respond(&name(&args))))),
+        (
+            "thenable",
+            HostValue::Function(
+                HostFunction::new(|args: Vec<HostValue>, _: &_| args.into_iter().next().unwrap_or_default()).thenable(),
+            ),
+        ),
+        (
+            "takes",
+            HostValue::Function(
+                HostFunction::new(|args: Vec<HostValue>, _: &_| {
+                    HostValue::from(args.iter().map(show).collect::<Vec<_>>().join(", ").as_str())
+                })
+                .takes_functions(),
+            ),
+        ),
+        ("tag", HostValue::Function(HostFunction::new(|args: Vec<HostValue>, call: &_| tagged(args, call.raw_strings())))),
+        (
+            "laterTag",
+            HostValue::Function(HostFunction::new_async(|args: Vec<HostValue>, call| {
+                let r = tagged(args, call.raw_strings());
+                async move { Ok(r) }
+            })),
+        ),
     ])
+}
+
+/// tagged is what a tag gets: its raw strings (null for none), then its arguments.
+fn tagged(args: Vec<HostValue>, raw: Option<Vec<HostString>>) -> HostValue {
+    let raw = match raw {
+        Some(raw) => HostValue::Array(raw.into_iter().map(|s| Some(HostValue::String(s))).collect()),
+        None => HostValue::Null,
+    };
+    HostValue::Array(std::iter::once(Some(raw)).chain(args.into_iter().map(Some)).collect())
 }
 
 /// respond is the canned streaming response `name`, which the program gets from `host.respond(name)`.

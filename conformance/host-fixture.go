@@ -15,8 +15,9 @@ import (
 // reference runner's conformance/psychoscript/src/host_fixture.rs, and each
 // function must give exactly what that one does: echo, show and bump cover
 // values crossing to the host, echo and value values crossing back, fail what
-// a host function throws, later, laterFail and pending asynchronous calls, and
-// respond streaming responses.
+// a host function throws, later, laterFail and pending asynchronous calls,
+// respond streaming responses, thenable sync-thenable results, takes host
+// functions passed back, and tag and laterTag tagged template raw strings.
 
 // hostFixtureEnabled reports whether a case asks for the fixture on one of
 // its leading comment lines.
@@ -88,7 +89,45 @@ func hostFixture() hostfunc.HostValue {
 		prop("respond", fn(func(args []hostfunc.HostValue) hostfunc.Returned {
 			return hostfunc.ReturnValue(hostfunc.HostValue{Kind: hostfunc.HostResponse, ResponseVal: respond(firstName(args))})
 		})),
+		prop("thenable", funcValue(hostfunc.NewHostFunction(func(args []hostfunc.HostValue, _ *hostfunc.Call) hostfunc.Returned {
+			if len(args) == 0 {
+				return hostfunc.ReturnValue(hostfunc.UndefinedValue())
+			}
+			return hostfunc.ReturnValue(args[0])
+		}).Thenable())),
+		prop("takes", funcValue(hostfunc.NewHostFunction(func(args []hostfunc.HostValue, _ *hostfunc.Call) hostfunc.Returned {
+			parts := make([]string, len(args))
+			for i := range args {
+				parts[i] = show(&args[i])
+			}
+			return hostfunc.ReturnValue(hostfunc.StringValue(strings.Join(parts, ", ")))
+		}).TakesFunctions())),
+		prop("tag", funcValue(hostfunc.NewHostFunction(func(args []hostfunc.HostValue, call *hostfunc.Call) hostfunc.Returned {
+			return hostfunc.ReturnValue(tagged(args, call))
+		}))),
+		prop("laterTag", funcValue(hostfunc.NewAsyncHostFunction(func(_ context.Context, args []hostfunc.HostValue, call *hostfunc.Call) hostfunc.HostResult {
+			return hostfunc.OkResult(tagged(args, call))
+		}))),
 	)
+}
+
+// funcValue is host function f as a value.
+func funcValue(f *hostfunc.HostFunction) hostfunc.HostValue {
+	return hostfunc.HostValue{Kind: hostfunc.HostKindFunction, FuncVal: f}
+}
+
+// tagged is what a tag gets: its raw strings (null for none), then its
+// arguments.
+func tagged(args []hostfunc.HostValue, call *hostfunc.Call) hostfunc.HostValue {
+	raw := hostfunc.NullValue()
+	if strs, ok := call.RawStrings(); ok {
+		items := make([]hostfunc.HostValue, len(strs))
+		for i, s := range strs {
+			items[i] = hostfunc.HostValue{Kind: hostfunc.HostKindString, StrVal: s}
+		}
+		raw = arrayOf(items)
+	}
+	return arrayOf(append([]hostfunc.HostValue{raw}, args...))
 }
 
 // respond is the canned streaming response name, which the program gets from
