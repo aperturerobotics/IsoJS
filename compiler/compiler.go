@@ -56,7 +56,7 @@ func compileAs(source string, typescript bool, atoms *Strings, internal, syncMod
 	p := newParser(source, typescript, syncModule)
 	ast, err := p.parseProgram()
 	if err != nil {
-		return nil, err
+		return nil, p.awaitBindingFirst(err)
 	}
 
 	// Apply the early errors that depend on where a construct stands.

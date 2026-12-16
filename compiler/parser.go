@@ -15,6 +15,10 @@ type parser struct {
 	typescript bool
 	syncModule bool
 	inFunc     int
+	// topAwait is one past the offset of the first await the top level
+	// binds where await is the operator, or 0. A parse error after it is
+	// reported there, as psychoscript reports its first module error.
+	topAwait uint32
 	// usingBare marks a statement position where a using declaration may
 	// not stand: the program's top level, a bare case clause or a single
 	// statement body. Each caller of parseStmt sets it.
@@ -2470,16 +2474,24 @@ func (p *parser) parseUnaryExpr() Expr {
 	return p.parseUpdateExpr()
 }
 
+// looksLikeAwaitExpr reports whether the await at the current token starts an
+// await expression rather than naming a binding. Where await is the operator,
+// as oxc's module parser reads it for psychoscript, a following + - / or /=
+// begins the operand: a unary operator or a regular expression.
 func (p *parser) looksLikeAwaitExpr() bool {
-	// Distinguish 'await expr' from 'await' used as a plain identifier.
+	// Peek at the token after await.
 	st := p.save()
 	p.next()
 	k := p.cur.kind
 	p.restore(st)
+
+	// Classify it: a token that cannot begin an operand makes await a name.
 	switch k {
+	case tokPlus, tokMinus, tokSlash, tokDivAssign:
+		return p.allowAwaitOp()
 	case tokEOF, tokSemi, tokComma, tokRParen, tokRBracket, tokRBrace, tokColon,
-		tokAssign, tokAddAssign, tokSubAssign, tokMulAssign, tokDivAssign,
-		tokPlus, tokMinus, tokStar, tokSlash, tokPercent, tokEq, tokNe, tokStrictEq, tokStrictNe,
+		tokAssign, tokAddAssign, tokSubAssign, tokMulAssign,
+		tokStar, tokPercent, tokEq, tokNe, tokStrictEq, tokStrictNe,
 		tokLT, tokLE, tokGT, tokGE, tokAmpAmp, tokPipePipe, tokNullish, tokQuestion, tokDot, tokOptChain:
 		return false
 	default:

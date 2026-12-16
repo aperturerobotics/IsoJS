@@ -52,6 +52,11 @@ type earlyCtx struct {
 // earlyChecker walks a program for its early errors.
 type earlyChecker struct {
 	err *CompileError
+	// topAwait is one past the offset of the first await the top level
+	// binds where await is the operator, or 0. psychoscript parses such a
+	// program again with the binding renamed, and when that parse fails it
+	// reports the first module error, which is this binding.
+	topAwait uint32
 	// src is the program's source, which places errors at tokens the AST
 	// does not keep.
 	src string
@@ -76,6 +81,29 @@ func (c *earlyChecker) fail(msg string, at uint32) {
 		c.err = parseErrorAt(msg, at)
 	}
 }
+
+// failAwait records an error about await read where it is the operator, which
+// is reported at an earlier top-level await binding when there is one.
+func (c *earlyChecker) failAwait(msg string, at uint32) {
+	if c.topAwait != 0 && c.topAwait-1 < at {
+		msg, at = awaitBindingMessage, c.topAwait-1
+	}
+	c.fail(msg, at)
+}
+
+// awaitBindingFirst returns err, or the await binding error when the top
+// level bound await, where it is the operator, before err's offset:
+// psychoscript renames such bindings and parses again, and when that fails it
+// reports the first module error, which is the binding.
+func (p *parser) awaitBindingFirst(err *CompileError) *CompileError {
+	if p.topAwait == 0 || err.Offset == nil || *err.Offset <= p.topAwait-1 {
+		return err
+	}
+	return parseErrorAt(awaitBindingMessage, p.topAwait-1)
+}
+
+// awaitBindingMessage is the error for binding await where it is the operator.
+const awaitBindingMessage = "Cannot use 'await' as identifier inside an async function"
 
 // failUnexpected records an unexpected token at the first token at or after
 // at, named as unexpectedToken names it.
@@ -109,7 +137,10 @@ func fnCtx(superProp, superCall, async, gen bool) earlyCtx {
 // function, yield in a generator.
 func (c *earlyChecker) binding(name string, at uint32, ctx earlyCtx) {
 	if name == "await" && ctx.await == awaitAsync {
-		c.fail("Cannot use 'await' as identifier inside an async function", at)
+		c.failAwait(awaitBindingMessage, at)
+	}
+	if name == "await" && ctx.await == awaitTop && c.topAwait == 0 {
+		c.topAwait = at + 1
 	}
 	if name == "yield" && ctx.gen {
 		c.fail("Cannot use 'yield' as identifier inside a generator", at)
@@ -198,7 +229,11 @@ func (c *earlyChecker) stmt(st Stmt, ctx earlyCtx) {
 func (c *earlyChecker) labeled(s *LabeledStmt, ctx earlyCtx) {
 	// Refuse an await or yield label where it is an operator, at the colon
 	// the operator cannot take, and a repeated label.
-	if (s.Label == "await" && ctx.await != awaitName) || (s.Label == "yield" && ctx.gen) {
+	if s.Label == "await" && ctx.await != awaitName {
+		at := nextTokenStart(c.src, s.Sp.Start+5)
+		c.failAwait(unexpectedToken(c.src, at), at)
+	}
+	if s.Label == "yield" && ctx.gen {
 		c.failUnexpected(s.Sp.Start + uint32(len(s.Label)))
 	}
 	for _, l := range ctx.labels {
@@ -453,7 +488,8 @@ func (c *earlyChecker) expr(expr Expr, ctx earlyCtx) {
 		// Where await is the operator, acorn reads it as one and fails at
 		// the token it cannot take as an operand.
 		if e.Name == "await" && ctx.await != awaitName {
-			c.failUnexpected(e.Sp.End)
+			at := nextTokenStart(c.src, e.Sp.End)
+			c.failAwait(unexpectedToken(c.src, at), at)
 		}
 		if e.Name == "yield" && ctx.gen && ctx.params {
 			c.fail("yield expression not allowed in formal parameter", e.Sp.Start)

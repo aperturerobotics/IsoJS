@@ -34,6 +34,12 @@ func (p *parser) checkIdentRef(name string, at uint32) {
 // checkBinding fails when name may not be bound in code of the given
 // strictness: strict code binds no reserved word, eval or arguments.
 func (p *parser) checkBinding(name string, at uint32, strict bool) {
+	// Note the first await the top level binds where await is the operator.
+	if name == "await" && p.inFunc == 0 && !p.syncModule && p.topAwait == 0 {
+		p.topAwait = at + 1
+	}
+
+	// Refuse the reserved words.
 	if name == "enum" {
 		p.fail(reservedWord(name), at)
 		return
