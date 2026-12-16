@@ -202,3 +202,32 @@ func TestCollectGap(t *testing.T) {
 		}
 	}
 }
+
+// TestRestoreRestartsCollectClocks checks that a restore restarts the
+// collection trigger. The restored string table's allocation clock starts
+// at its buffer count, so a trigger kept from a long session before the
+// restore would let a program that allocates only strings reach the string
+// limit without collecting.
+func TestRestoreRestartsCollectClocks(t *testing.T) {
+	// A long session's trigger, far past the strings it now holds.
+	v := New(RunHost{}, Limits{Collect: true}, NewStrings())
+	blob, err := v.SaveSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.gc.nextObjs, v.gc.nextStrs = 1<<40, 1<<40
+	v.gc.objs, v.gc.strs = 1<<40, 1<<40
+	if err := v.RestoreSnapshot(blob, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// The minimum gap of string allocations requests a collection.
+	v.collectDue()
+	for range gcMinGap {
+		v.Atoms.Alloc("s")
+	}
+	v.collectDue()
+	if !v.gc.wanted {
+		t.Fatalf("no collection wanted after %d string allocations past the restore", gcMinGap)
+	}
+}

@@ -125,6 +125,13 @@ func (v *Vm) deferToBackEdge() {
 	}
 }
 
+// restartClocks starts the collection trigger afresh from the arenas'
+// current allocation clocks, for a restore that rebuilt the arenas.
+func (v *Vm) restartClocks() {
+	v.gc.objs, v.gc.strs = v.Heap.allocs, v.Atoms.allocs
+	v.gc.nextObjs, v.gc.nextStrs = 0, 0
+}
+
 // StressCollect makes the safe points from now on collect as often as
 // stressGap allows, for tests that prove the roots complete.
 // With ruin set, a collection ruins what it missed instead of freeing it.

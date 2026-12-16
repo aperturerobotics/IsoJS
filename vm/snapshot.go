@@ -692,6 +692,11 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 	}
 	v.Heap.Reset(objs)
 
+	// Restart the collection trigger from the rebuilt arenas: the string
+	// clock restarted with the table, so a trigger kept from before the
+	// restore would wait for allocations the old clock had counted.
+	v.restartClocks()
+
 	// Intern the restored BigInts afresh; ids interned before the restore
 	// name other objects now.
 	v.bigints = make(map[string]Id)
