@@ -783,3 +783,21 @@ func (v *Vm) iterNextFast(at int) *Value {
 	ed.Pos++
 	return el
 }
+
+// spreadsDirect reports whether array id spreads by copying its items: a
+// dense array, not a host source, that the VM walks itself (see
+// arrayWalked), so its exotic iterator would yield exactly its items.
+func (v *Vm) spreadsDirect(id Id) bool {
+	// Read the iterator method first: a getter there may reshape the array.
+	if v.Heap.Get(id).Kind != ObjArray || !v.arrayWalked(id) {
+		return false
+	}
+
+	// Only a plain dense array qualifies.
+	obj := v.Heap.Get(id)
+	if obj.Flags&FlagSparse != 0 {
+		return false
+	}
+	_, host := obj.Data().(ExoticSource)
+	return !host
+}

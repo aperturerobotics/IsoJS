@@ -49,6 +49,23 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		if errVal := v.densifyWalked(src); errVal != nil {
 			return v.throwOp(*errVal)
 		}
+
+		// A dense array the VM walks itself spreads its items as they are,
+		// holes as undefined: the steps its exotic iterator would take, which
+		// open for no fuel and call nothing.
+		if src.Kind == KindObj && arr.Kind == KindObj && v.spreadsDirect(src.Obj) {
+			items := v.Heap.Get(src.Obj).Items
+			v.markContainedAll(items)
+			aObj := v.Heap.Get(arr.Obj)
+			at := len(aObj.Items)
+			aObj.Items = AppendItems(aObj.Items, items...)
+			for i := at; i < len(aObj.Items); i++ {
+				if aObj.Items[i].Kind == KindUninit {
+					aObj.Items[i] = UndefValue()
+				}
+			}
+			break
+		}
 		it, next, errVal := v.openIter(src, iterSpread)
 		if errVal != nil {
 			return v.throwOp(*errVal)
