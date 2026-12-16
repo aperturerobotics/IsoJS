@@ -1,5 +1,7 @@
 package vm
 
+import "slices"
+
 // PropTable stores own properties on an object with an optional index for fast lookup.
 type PropTable struct {
 	// List is the properties in insertion order.
@@ -70,11 +72,30 @@ func (pt *PropTable) Set(key Atom, val Value, flags PropFlags) {
 // when the list grows past it.
 const propIndexMin = 8
 
-// PushNew appends a new property without checking for duplicates.
+// PushNew appends a new property without checking for duplicates. It
+// writes the property's fields in place in the list's spare room: appending
+// a whole Prop copies it through a bulk write barrier, since acc is a
+// pointer, and assigns the list's pointer, while reslicing in place stores
+// only the length and the other fields hold no pointers. acc is cleared only
+// when a slot past the length still holds one from a removed property.
 func (pt *PropTable) PushNew(key Atom, val Value, flags PropFlags) {
+	// Extend the list in place, growing it only when full.
 	pt.Shape = 0
-	pt.List = append(pt.List, Prop{Key: key, Value: val, Flags: flags})
 	n := len(pt.List)
+	if n == cap(pt.List) {
+		pt.List = slices.Grow(pt.List, 1)
+	}
+	pt.List = pt.List[:n+1]
+
+	// Fill the new slot, clearing a stale accessor.
+	p := &pt.List[n]
+	p.Value, p.Key, p.Flags = val, key, flags
+	if p.acc != nil {
+		p.acc = nil
+	}
+
+	// Index the key once the list is long enough to need it.
+	n++
 	switch {
 	case pt.index != nil && 2*n <= len(pt.index):
 		pt.indexInsert(key, int32(n))

@@ -34,3 +34,22 @@ func TestPropTableIndexMatchesScan(t *testing.T) {
 		}
 	}
 }
+
+// TestPushNewClearsStaleAccessor deletes an accessor, leaving its slot past
+// the list's length, and checks a property pushed into that slot is a data
+// property holding its own value.
+func TestPushNewClearsStaleAccessor(t *testing.T) {
+	var pt PropTable
+	pt.PushNew(1, NumValue(1), PropConfigurable)
+	pt.PushNew(2, UndefValue(), PropConfigurable)
+	get := NumValue(9)
+	pt.List[1].SetAccessor(&get, nil)
+	if !pt.Delete(2) {
+		t.Fatal("delete refused")
+	}
+	pt.PushNew(3, NumValue(3), PropConfigurable)
+	p, ok := pt.Get(3)
+	if !ok || p.acc != nil || p.Value.Num != 3 || p.Key != 3 {
+		t.Fatalf("pushed property %+v, want data property 3", p)
+	}
+}
