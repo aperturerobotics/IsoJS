@@ -117,3 +117,56 @@ vm.rs 3465 option-program-lines in_program's range test, only when vm.program is
 # 3666-3667) and only writes f.offset and f.source after, so the let else
 # never fails.
 vm.rs 3712 invariant locate's let else after its own Error(Some) guard
+# iterate_to_vec's callers never pass a suspended generator: ArraySpread
+# takes one off the stack through suspended_generator first (vm.rs
+# 6581-6590), the operand is the same value at 6613, and spread_labeled
+# (label_vm.rs 2237) is built only with the labels feature, which the runner
+# leaves off. ops.rs 2916 recurses with an array. collect_generator has no
+# other caller.
+ops.rs 2922 invariant iterate_to_vec's generator arm, ArraySpread collects suspended generators first
+vm.rs fn:collect_generator invariant called only from that arm, ops.rs 2922
+# Under the runner suspend_wanted is only ever the collector's: gc_request
+# sets it with owns_suspend (collector.rs 2576-2581), and every reset clears
+# both (3727, 3764, 3868, 4084). want_suspend, which disowns it (vm.rs 1320),
+# is called only from checkpoint for the round trip test mode (the
+# PSYCHOSCRIPT_ROUNDTRIP variable, program.rs 1105-1115), offload (host
+# .offload is made only when Program::offload is set, program.rs 587-588,
+# which only run_resumable_async sets, 512; the runner calls execute_with,
+# a synchronous run, run.rs 455-456) and a Suspender's request (program.rs
+# 209-220). program.rs 766 is round trip only. So gc_point is always true and
+# owns_suspend always holds when suspend_wanted does, and the stops below
+# need a host that suspends. An EntryPause frame with sub 0 comes only from
+# push_entry_pause (vm.rs 2986); the one with sub 1 or 2 (host.rs 1306)
+# needs a host function returning Returned::Block, which the runner's host
+# fixture never does, so Value::Uninit is never thrown (vm.rs 3808, host.rs
+# 1353) and handle_throw's 3989 never runs.
+vm.rs 1320-1322,2180-2181,2185,2187-2189,2192,2966 host-suspend suspend requests a host or round trip makes
+vm.rs fn:push_entry_pause host-suspend called only at vm.rs 2966 when the collector does not own suspend_wanted
+vm.rs 3800-3801,3804-3808,3989 host-suspend Step::Pause comes only from an EntryPause frame push_entry_pause or a blocking host call pushes
+vm.rs 7081-7084,7109-7112,7139-7141,7248-7250,8582,8585-8586 host-suspend stops taken when gc_point is false or suspended is set
+# Exit::Suspend comes only from the stops above (vm.rs 3989, 7084, 7112,
+# 7141, 7250) and the labeled instruction stop (8015), so the arms that
+# receive it are host-suspend too.
+vm.rs 2499,2770,4688 host-suspend arms for Exit::Suspend, which only a host suspend produces
+# The runner's limits always use Clock::ThreadCpu (conformance/psychoscript
+# src/main.rs 38 and 89); a case's fixture clock line sets only the Date
+# provider (Runtime::clock, runtime.rs 704-706). So every run has a CPU
+# meter, and the wall clock arms never run.
+vm.rs 2220,2229,2265 option-clock-wall arms for a run without Clock::ThreadCpu
+# A run's VM is new (cpu: None, vm.rs 687) when run.rs 630, 739 and 859
+# start its meter; only drive_session restarts one (program.rs 369).
+vm.rs 2217 host-session start_cpu_meter on a VM whose meter a session call already made
+# self.slice is made only when slice_ms is set (vm.rs 2311-2318, 2336-2350)
+# and check_time calls slice_over only when it is Some (2239), so these
+# let elses hold; slice_restart always leaves a slice for slice_start.
+vm.rs 2255,2259,2357 invariant slice_over and slice_start after slice_ms and the slice are known present
+# A resumed run is one restored from saved state (snapshot.rs), which the
+# runner never does.
+vm.rs 2343-2344,2346-2349,2352 host-snapshot slice_start for a resumed run waiting on the host
+# A run's CPU stretch is entered at the start of every poll (program.rs
+# 517-521, and 596-598 when it starts) and left only at its end (527) or
+# when the run moves to the offload worker (638, offload.rs 221), which a
+# synchronous run never does (see the host-suspend note). check_time runs
+# inside the poll, so the meter is active when slice_over reads it.
+vm.rs 2275-2276 invariant slice_over's inactive meter arm, the poll keeps the stretch entered
+cpu.rs fn:enter_at invariant called only from that arm, vm.rs 2275
