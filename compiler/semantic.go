@@ -790,9 +790,22 @@ func (a *analyzer) visitFuncBody(node Node, name string, params []FuncParam, bod
 		a.info.nodeSym[node] = a.declare(nScope, name, VarKindConst, node.Span().Start, false, false, false)
 	}
 
-	// Bind the parameters, hoist the body's declarations and walk it.
+	// Declare every parameter before any default runs, so a default sees the
+	// later parameters. Past the plain prefix of the list, a parameter binds
+	// in order after defaults may run, so it starts in its dead zone.
+	prefix := true
 	for _, param := range params {
+		_, ident := param.Pattern.(*IdentPattern)
+		prefix = prefix && ident && param.Default == nil && !param.Rest
+		first := symID(len(a.info.symbols))
 		a.declarePattern(param.Pattern, fScope, VarKindVar, true)
+		for id := first; !prefix && int(id) < len(a.info.symbols); id++ {
+			a.info.symbols[id].tdz = true
+		}
+	}
+
+	// Walk the defaults, hoist the body's declarations and walk it.
+	for _, param := range params {
 		if param.Default != nil {
 			a.visitExpr(param.Default, fScope)
 		}

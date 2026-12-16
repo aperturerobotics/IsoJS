@@ -963,8 +963,9 @@ func (c *bytecodeCompiler) compileFunction(
 	}
 
 	// Reserve the parameter slots first: the frame passes parameter i in
-	// local i. A plain parameter is its own binding; any other parameter
-	// gets a slot that its pattern is bound from below. A sloppy function
+	// local i. A plain parameter before any default, pattern or rest is
+	// its own binding; any other parameter gets a slot that its pattern is
+	// bound from below, after the defaults before it ran. A sloppy function
 	// may repeat a plain name, whose last parameter is the binding: an
 	// earlier one keeps a slot nothing binds from (shadowed).
 	last := make(map[symID]int, nparams)
@@ -978,8 +979,11 @@ func (c *bytecodeCompiler) compileFunction(
 	slots := make([]symStore, nparams)
 	plain := make([]bool, nparams)
 	shadowed := make([]bool, nparams)
+	prefix := true
 	for i := range slots {
-		if ip, ok := params[i].Pattern.(*IdentPattern); ok && params[i].Default == nil {
+		ip, ok := params[i].Pattern.(*IdentPattern)
+		prefix = prefix && ok && params[i].Default == nil
+		if prefix {
 			if sid, found := c.sem.nodeSym[ip]; found {
 				if last[sid] == i {
 					slots[i], plain[i] = c.allocSym(sid), true
@@ -1001,6 +1005,15 @@ func (c *bytecodeCompiler) compileFunction(
 			c.emit(Op{Code: OpNewCell})
 		}
 		c.emit(Op{Code: OpSetLocal, A: st.index})
+	}
+
+	// Give each name a pattern, default or rest parameter binds its slot
+	// first, a cell if it is captured, so the stores below find the cell
+	// and a default's closure can capture a parameter bound after it.
+	for i, param := range params {
+		if param.Rest || !plain[i] && !shadowed[i] {
+			c.initPatternSlots(param.Pattern)
+		}
 	}
 
 	// Bind the parameters in order: box captured plain ones into cells,

@@ -1,0 +1,1 @@
+=> [1,5,3,9,6,["ReferenceError","Cannot access 'b' before initialization."],[7,8],9,[10,11],["ReferenceError","Cannot access 'a' before initialization."],["ReferenceError","Cannot access 'a' before initialization."],[1,2],[1,3,2]]
