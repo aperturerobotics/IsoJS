@@ -649,6 +649,13 @@ func (v *Vm) StringVal(s string) Value {
 // pairedStringVal is StringVal for text that needs no pairMarks pass; see
 // Strings.allocPaired.
 func (v *Vm) pairedStringVal(s string) Value {
+	// One ASCII character is the shared string CharStr returns, so loops
+	// that read characters take no table slots.
+	if len(s) == 1 && int(s[0]) < len(v.CharStrs) {
+		return StrValue(v.CharStrs[s[0]])
+	}
+
+	// Other text takes a new slot, within the live string limit.
 	if v.Atoms.Len() >= MaxStrings {
 		v.stringsFull()
 	}

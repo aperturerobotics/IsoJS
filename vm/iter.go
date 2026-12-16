@@ -4,6 +4,7 @@ import (
 	"math"
 	"strconv"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // iter.go is the VM's iterator record, ported from psychoscript's open_record,
@@ -313,9 +314,13 @@ func (v *Vm) keepNext(it Value) (Value, Value, *Value) {
 func (v *Vm) codePoints(s Value) []Value {
 	// Split a string with no unpaired surrogates by rune.
 	text := v.Text(s.Str)
-	var out []Value
+	out := make([]Value, 0, v.Atoms.UnitCount(s.Str))
 	if !HasMark(text) {
 		for _, r := range text {
+			if r < utf8.RuneSelf {
+				out = append(out, v.CharStr(uint16(r)))
+				continue
+			}
 			out = append(out, v.StrVal(string(r)))
 		}
 		return out
