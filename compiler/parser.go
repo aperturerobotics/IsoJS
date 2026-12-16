@@ -33,8 +33,14 @@ type parser struct {
 	inSwitch    int
 	inClass     int
 	privates    []privateScope
-	inAmbient   int
-	depth       uint32
+	// tsMembers collects the innermost TypeScript class body's elements
+	// for classTSError.
+	tsMembers []tsMember
+	// privateDup is the first repeated private name, which the reference
+	// reports only after every other parse and semantic error.
+	privateDup *CompileError
+	inAmbient  int
+	depth      uint32
 	// decoratorAt is the first decorator's offset in JavaScript, which
 	// psychoscript refuses only once the whole program parses.
 	decoratorAt *uint32
@@ -327,6 +333,7 @@ func (p *parser) parseProgram() (*ProgramAST, *CompileError) {
 		Sp:         Span{Start: start, End: p.cur.end},
 		Body:       body,
 		TypeScript: p.typescript,
+		PrivateDup: p.privateDup,
 	}, nil
 }
 
@@ -1782,11 +1789,12 @@ func (p *parser) parseClassDecl(isDeclare, isAbstract bool) *ClassDecl {
 	}
 
 	// Parse the class body and build the declaration node.
-	members, end := p.parseClassBody()
+	members, end, tsErr := p.parseClassBody(isAbstract)
 	if p.err != nil {
 		return nil
 	}
 	return &ClassDecl{
+		TSErr:    tsErr,
 		Sp:       Span{Start: start, End: end},
 		Name:     nameTok.text,
 		NameSpan: Span{Start: nameTok.start, End: nameTok.end},
@@ -1797,11 +1805,19 @@ func (p *parser) parseClassDecl(isDeclare, isAbstract bool) *ClassDecl {
 	}
 }
 
-func (p *parser) parseClassBody() ([]ClassMember, uint32) {
+// parseClassBody parses a class body and returns its members, where it
+// ends and, in TypeScript, the class check error classTSError finds.
+// abstract reports an abstract class.
+func (p *parser) parseClassBody(abstract bool) ([]ClassMember, uint32, *CompileError) {
 	// Parse '{' classMember* '}'.
 	p.expect(tokLBrace)
 	p.inClass++
 	defer func() { p.inClass-- }()
+
+	// Collect this body's elements for the TypeScript class checks.
+	outerTS := p.tsMembers
+	p.tsMembers = nil
+	defer func() { p.tsMembers = outerTS }()
 
 	// Open the body's private name scope; closing it resolves its uses.
 	p.privates = append(p.privates, privateScope{declared: map[string]bool{}, accessors: map[string]uint8{}})
@@ -1816,21 +1832,25 @@ func (p *parser) parseClassBody() ([]ClassMember, uint32) {
 		}
 		if p.cur.kind == tokAt && (p.typescript || !p.parseDecorators()) {
 			p.failUnsupported("SyntaxError: Decorators are not supported.", p.cur.start)
-			return nil, 0
+			return nil, 0, nil
 		}
 		if p.skipIndexSignature() {
+			p.tsMembers = append(p.tsMembers, tsMember{kind: tsOther})
 			continue
 		}
 		m := p.parseClassMember()
 		if p.err != nil {
-			return nil, 0
+			return nil, 0, nil
 		}
 		if m != nil {
 			members = append(members, *m)
 		}
 	}
 	closeTok := p.expect(tokRBrace)
-	return members, closeTok.end
+	if !p.typescript {
+		return members, closeTok.end, nil
+	}
+	return members, closeTok.end, classTSError(p.tsMembers, abstract, p.inAmbient > 0)
 }
 
 // skipIndexSignature skips a TypeScript index signature class member,
@@ -1890,6 +1910,11 @@ func (p *parser) parseClassMember() *ClassMember {
 	isGen := false
 	kind := ClassMethod
 
+	// Where the declare, abstract, readonly and async modifiers start, for
+	// the errors that name them; zero when absent, as a member never starts
+	// a program.
+	var declareAt, abstractAt, readonlyAt, asyncAt uint32
+
 	// Consume leading TS/JS member modifiers.
 	for {
 		if p.escapedWord("static") && p.peekKind() == tokLBrace {
@@ -1907,6 +1932,7 @@ func (p *parser) parseClassMember() *ClassMember {
 				if p.err != nil {
 					return nil
 				}
+				p.tsMembers = append(p.tsMembers, tsMember{kind: tsOther})
 				return &ClassMember{Sp: Span{Start: start, End: body.Sp.End}, Kind: ClassStaticBlock, Static: true, StaticBody: body}
 			}
 			if !p.endsMemberName() {
@@ -1919,14 +1945,16 @@ func (p *parser) parseClassMember() *ClassMember {
 		if p.typescript && (p.isContextual("public") || p.isContextual("private") || p.isContextual("protected") ||
 			p.isContextual("readonly") || p.isContextual("override") || p.isContextual("declare") || p.isContextual("abstract")) {
 			st := p.save()
-			w := p.cur.text
+			w, at := p.cur.text, p.cur.start
 			p.next()
 			if !p.endsMemberName() {
-				if w == "declare" {
-					isDeclare = true
-				}
-				if w == "abstract" {
-					isAbstract = true
+				switch w {
+				case "declare":
+					isDeclare, declareAt = true, at
+				case "abstract":
+					isAbstract, abstractAt = true, at
+				case "readonly":
+					readonlyAt = at
 				}
 				continue
 			}
@@ -1952,9 +1980,10 @@ func (p *parser) parseClassMember() *ClassMember {
 	// Recognize the async and generator markers of a member.
 	if !autoAccessor && p.isContextual("async") {
 		st := p.save()
+		at := p.cur.start
 		p.next()
 		if !p.cur.lineBefore && p.cur.kind != tokLParen && p.cur.kind != tokAssign && p.cur.kind != tokSemi && p.cur.kind != tokColon {
-			isAsync = true
+			isAsync, asyncAt = true, at
 		} else {
 			p.restore(st)
 		}
@@ -1978,16 +2007,15 @@ func (p *parser) parseClassMember() *ClassMember {
 		}
 	}
 
-	// Parse property key (private, computed or static).
+	// Parse property key (private, computed or static). A private name is
+	// declared once the member is known not to be an overload signature,
+	// which declares nothing.
 	computed, private := false, false
 	var keyExpr Expr
 	var keyName string
+	keyAt := p.cur.start
 	if p.cur.kind == tokPrivateIdent {
 		private, keyName = true, p.cur.text
-		if !p.declarePrivate(keyName, kind) {
-			p.fail("Identifier '"+keyName+"' has already been declared", p.cur.start)
-			return nil
-		}
 		p.next()
 	} else if p.cur.kind == tokLBracket {
 		computed = true
@@ -2004,18 +2032,37 @@ func (p *parser) parseClassMember() *ClassMember {
 					p.skipTSType()
 				}
 				p.consumeSemi()
+				p.tsMembers = append(p.tsMembers, tsMember{kind: tsOther})
 				return nil
 			}
 			p.restore(st)
 		}
 		keyExpr = p.parseAssignExpr(true)
 		p.expect(tokRBracket)
+		if keyExpr != nil {
+			keyAt = unwrapParens(keyExpr).Span().Start
+		}
 	} else {
 		keyExpr, keyName = p.parsePropertyKey()
 	}
+	if p.err != nil {
+		return nil
+	}
+
+	// Name the member for the TypeScript class checks.
+	tm := tsMember{abstract: isAbstract, keyAt: keyAt}
+	switch {
+	case computed:
+		tm.name, tm.named = staticKeyName(keyExpr)
+	case !private:
+		tm.name, tm.named = keyName, true
+	}
+	ctor := !isStatic && !computed && !private && keyName == "constructor"
 
 	// Optional '?' or '!' on TS class field/method.
+	optional := false
 	if p.typescript && (p.cur.kind == tokQuestion || p.cur.kind == tokBang) {
+		optional = p.cur.kind == tokQuestion
 		p.next()
 	}
 	if p.typescript && p.cur.kind == tokLT {
@@ -2024,14 +2071,28 @@ func (p *parser) parseClassMember() *ClassMember {
 
 	// Distinguish method vs field.
 	if p.cur.kind == tokLParen {
+		accessor := kind == ClassGetter || kind == ClassSetter
+		if p.typescript && !accessor {
+			// A method or constructor refuses the property modifiers.
+			if !p.methodModifiers(ctor, declareAt, readonlyAt) {
+				return nil
+			}
+		}
 		paramsAt := p.cur.start
 		params := p.parseParamList(keyName == "constructor")
 		if p.typescript && p.cur.kind == tokColon {
 			p.next()
 			p.skipTSType()
 		}
-		if p.typescript && p.cur.kind != tokLBrace {
+		bodyless := p.typescript && p.cur.kind != tokLBrace
+		tm.kind, tm.ctor = tsMethod, ctor
+		tm.sig = methodSig(bodyless, accessor, isAbstract, optional)
+		if bodyless {
 			p.consumeSemi()
+			if p.err == nil {
+				p.checkMethodDef(isAbstract, private, ctor, false, accessor, keyName, keyAt, declareAt)
+			}
+			p.tsMembers = append(p.tsMembers, tm)
 			return nil
 		}
 		if p.inAmbient > 0 {
@@ -2042,6 +2103,13 @@ func (p *parser) parseClassMember() *ClassMember {
 		if p.err != nil {
 			return nil
 		}
+		if private && !p.declarePrivate(keyName, kind) {
+			p.repeatPrivate(keyName, keyAt)
+		}
+		if p.typescript && !p.checkMethodDef(isAbstract, private, ctor, true, accessor, p.keyText(keyName, keyExpr), keyAt, declareAt) {
+			return nil
+		}
+		p.tsMembers = append(p.tsMembers, tm)
 		return &ClassMember{
 			Sp:       Span{Start: start, End: body.Sp.End},
 			Kind:     kind,
@@ -2065,20 +2133,44 @@ func (p *parser) parseClassMember() *ClassMember {
 	}
 
 	// Class field declaration.
+	if private && !p.declarePrivate(keyName, kind) {
+		p.repeatPrivate(keyName, keyAt)
+	}
+	typed := false
 	if p.typescript && p.cur.kind == tokColon {
+		typed = true
 		p.next()
 		p.skipTSType()
 	}
 	var val Expr
 	if p.cur.kind == tokAssign {
 		p.next()
-		if p.inAmbient > 0 {
-			p.fail(ambientInitializer, p.cur.start)
-			return nil
-		}
 		val = p.parseAssignExpr(true)
 	}
 	p.consumeSemi()
+	if p.err != nil {
+		return nil
+	}
+
+	// Check the field as oxc's parse_property_declaration does: async is a
+	// method modifier, an abstract field has no private name and no
+	// initializer, and an ambient one has an initializer only when it is
+	// readonly with no type.
+	switch {
+	case asyncAt != 0:
+		p.fail("'async' modifier cannot be used here.", asyncAt)
+	case isAbstract && private:
+		p.fail("'abstract' modifier cannot be used with a private identifier.", abstractAt)
+	case isAbstract && val != nil:
+		p.fail("Property '"+p.keyText(keyName, keyExpr)+"' cannot have an initializer because it is marked abstract.", keyAt)
+	case val != nil && (p.inAmbient > 0 || isDeclare) && (readonlyAt == 0 || typed):
+		p.fail(ambientInitializer, val.Span().Start)
+	}
+	if p.err != nil {
+		return nil
+	}
+	tm.kind = tsProperty
+	p.tsMembers = append(p.tsMembers, tm)
 	if isDeclare || isAbstract {
 		return nil
 	}
@@ -2097,6 +2189,67 @@ func (p *parser) parseClassMember() *ClassMember {
 		Value:        val,
 		AutoAccessor: autoAccessor,
 	}
+}
+
+// methodModifiers fails on the modifiers a TypeScript method or
+// constructor refuses, declare and readonly, naming the first in the
+// source, as oxc's verify_modifiers does before parsing the method. It
+// reports whether the member may go on.
+func (p *parser) methodModifiers(ctor bool, declareAt, readonlyAt uint32) bool {
+	if declareAt != 0 && (readonlyAt == 0 || declareAt < readonlyAt) {
+		if ctor {
+			p.fail("'declare' modifier cannot appear on a constructor declaration.", declareAt)
+		} else {
+			p.fail("'declare' modifier cannot appear on class elements of this kind.", declareAt)
+		}
+		return false
+	}
+	if readonlyAt != 0 {
+		p.fail("'readonly' modifier can only appear on a property declaration or index signature.", readonlyAt)
+		return false
+	}
+	return true
+}
+
+// checkMethodDef runs oxc's checks on a TypeScript method once its body,
+// if any, is parsed: an abstract method has no private name and no body,
+// a constructor is not abstract, and an accessor takes no declare
+// modifier. name is how an error names the key. It reports whether the
+// method passed.
+func (p *parser) checkMethodDef(abstract, private, ctor, hasBody, accessor bool, name string, keyAt, declareAt uint32) bool {
+	switch {
+	case abstract && private:
+		p.fail("'abstract' modifier cannot be used with a private identifier.", keyAt)
+	case abstract && ctor:
+		p.fail("'abstract' modifier can only appear on a class, method, or property declaration.", keyAt)
+	case abstract && hasBody && accessor:
+		p.fail("Accessor '"+name+"' cannot have an implementation because it is marked abstract.", keyAt)
+	case abstract && hasBody:
+		p.fail("Method '"+name+"' cannot have an implementation because it is marked abstract.", keyAt)
+	case accessor && declareAt != 0:
+		p.fail("'declare' modifier cannot be used here.", declareAt)
+	}
+	return p.err == nil
+}
+
+// keyText is how oxc names a class member key in an error (prop_name): an
+// identifier's name or a string's value, computed or not, and otherwise
+// the key's source text. keyExpr is nil for a private name.
+func (p *parser) keyText(keyName string, keyExpr Expr) string {
+	switch k := keyExpr.(type) {
+	case nil:
+		return keyName
+	case *IdentExpr:
+		return k.Name
+	case *StrLit:
+		return k.Val
+	case *ParenExpr:
+		if s, ok := k.Expr.(*StrLit); ok {
+			return s.Val
+		}
+	}
+	sp := unwrapParens(keyExpr).Span()
+	return p.lex.src[sp.Start:sp.End]
 }
 
 func (p *parser) parseIf() *IfStmt {
@@ -3124,8 +3277,12 @@ func (p *parser) parseUnaryExpr() Expr {
 		if p.err != nil {
 			return nil
 		}
-		// No code deletes a private member.
-		if m, ok := unwrapParens(arg).(*MemberExpr); ok && op == "delete" {
+		// No code deletes a private member, in an optional chain or not.
+		target := unwrapParens(arg)
+		if ch, ok := target.(*ChainExpr); ok {
+			target = unwrapParens(ch.Expr)
+		}
+		if m, ok := target.(*MemberExpr); ok && op == "delete" {
 			if _, priv := m.Property.(*PrivateNameExpr); priv {
 				p.fail("Private fields can not be deleted", start)
 				return nil
@@ -3981,11 +4138,11 @@ func (p *parser) parseClassExpr() *ClassExpr {
 		p.next()
 		sup = p.parseLeftHandSideExpr()
 	}
-	members, end := p.parseClassBody()
+	members, end, tsErr := p.parseClassBody(false)
 	if p.err != nil {
 		return nil
 	}
-	return &ClassExpr{Sp: Span{Start: start, End: end}, Name: name, Super: sup, Members: members}
+	return &ClassExpr{Sp: Span{Start: start, End: end}, Name: name, Super: sup, Members: members, TSErr: tsErr}
 }
 
 func (p *parser) parsePropertyKey() (Expr, string) {
@@ -4074,6 +4231,13 @@ const (
 	privFull       = privGet | privSet
 )
 
+// repeatPrivate records private name repeated at at, keeping the first.
+func (p *parser) repeatPrivate(name string, at uint32) {
+	if p.privateDup == nil {
+		p.privateDup = parseErrorAt("Identifier '"+name+"' has already been declared", at)
+	}
+}
+
 // declarePrivate declares private name in the innermost class body for a
 // member of kind, reporting false for a repeat other than the second half of
 // a getter and setter pair.
@@ -4114,13 +4278,14 @@ func (p *parser) privateName() *PrivateNameExpr {
 		top := &p.privates[len(p.privates)-1]
 		top.used = append(top.used, privateUse{name: tok.text, at: tok.start})
 	}
-	return &PrivateNameExpr{Sp: Span{Start: tok.start, End: tok.end}, Name: tok.text}
+	return &PrivateNameExpr{Sp: Span{Start: tok.start, End: tok.end}, Name: tok.text, Use: tok.start}
 }
 
 // privateMember parses the private key after '.' or '?.' on obj as a computed
 // member whose key is the private name.
 func (p *parser) privateMember(obj Expr, optional bool) Expr {
 	name := p.privateName()
+	name.Use = obj.Span().Start
 	return &MemberExpr{Sp: Span{Start: obj.Span().Start, End: name.Sp.End},
 		Object: obj, Property: name, Computed: true, Optional: optional}
 }

@@ -198,6 +198,9 @@ func analyzeProgram(prog *ProgramAST) (*semanticInfo, *CompileError) {
 	if a.info.err != nil {
 		return nil, a.info.err
 	}
+	if prog.PrivateDup != nil {
+		return nil, prog.PrivateDup
+	}
 	return a.info, nil
 }
 
@@ -610,7 +613,9 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 	}
 	// Dispatch semantic analysis across statement kinds.
 	switch s := st.(type) {
-	case *EmptyStmt, *DebuggerStmt, *UnsupportedStmt, *BreakStmt, *ContinueStmt, *ImportDecl:
+	case *EmptyStmt:
+		a.ambientClassErr(s.Ambient)
+	case *DebuggerStmt, *UnsupportedStmt, *BreakStmt, *ContinueStmt, *ImportDecl:
 		return
 	case *BlockStmt:
 		bScope := a.pushScope(scopeID, false)
@@ -668,6 +673,7 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 		a.visitFuncBody(s, "", s.Params, s.Body, scopeID)
 	case *ClassDecl:
 		if s.Declare {
+			a.classErr(s.TSErr)
 			return
 		}
 		if s.Name != "" && !a.info.hoisted[s] {
@@ -678,6 +684,9 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 			a.visitExpr(s.Super, scopeID)
 		}
 		a.visitClassMembers(s.Members, scopeID, s.Super != nil)
+		// The class checks run once its members are visited, so errors in
+		// member bodies come first.
+		a.classErr(s.TSErr)
 	case *IfStmt:
 		a.visitExpr(s.Test, scopeID)
 		a.visitStmt(s.Cons, scopeID)
@@ -1002,6 +1011,28 @@ func (a *analyzer) visitFuncBody(node Node, name string, params []FuncParam, bod
 // in nodeSym under its member. A derived class's constructor keeps this in a
 // captured binding named "this", recorded in thisSym, which keeps its checks
 // because super() may run conditionally.
+// classErr reports a class's TypeScript check error, unless an error came
+// first.
+func (a *analyzer) classErr(err *CompileError) {
+	if err != nil && a.info.err == nil {
+		a.info.err = err
+	}
+}
+
+// ambientClassErr reports the TypeScript check error of the first class
+// among ambient declarations decls, which the analyzer does not otherwise
+// visit, looking into ambient namespace bodies.
+func (a *analyzer) ambientClassErr(decls []Stmt) {
+	for _, d := range decls {
+		switch d := d.(type) {
+		case *ClassDecl:
+			a.classErr(d.TSErr)
+		case *EmptyStmt:
+			a.ambientClassErr(d.Ambient)
+		}
+	}
+}
+
 func (a *analyzer) visitClassMembers(members []ClassMember, scopeID int, derived bool) {
 	instScope, staticScope := -1, -1
 	for i := range members {
@@ -1168,6 +1199,7 @@ func (a *analyzer) visitExpr(expr Expr, scopeID int) {
 			a.visitExpr(e.Super, cScope)
 		}
 		a.visitClassMembers(e.Members, cScope, e.Super != nil)
+		a.classErr(e.TSErr)
 	}
 }
 

@@ -277,3 +277,18 @@ compiler.rs 2215 invariant a referenced binding's function encloses the referenc
 # reached from run.rs 566 for a host's named module (runtime.rs 845,
 # session.rs 81 and 1245); a program's own compile passes false.
 compiler.rs 4149-4155,4908-4914 host-api synchronous named modules refuse top-level await, compiled only for a host's module
+# oxc's parse_property_name reports a private key in an object literal or
+# pattern (oxc_parser js/object.rs 161-167, used by binding.rs 162 and by
+# object literals later read as assignment targets), so such a program
+# never compiles (cases class_private_key_*).
+compiler.rs 4531,5140,5167 invariant a private key in an object literal or pattern is a parse error
+# oxc's semantic check_unary_expression refuses delete of a private
+# field, through parentheses, TypeScript wrappers and optional chains
+# (oxc_semantic checker/javascript.rs 1246-1259).
+compiler.rs 5275 invariant delete of a private field is an early error
+# class_syntax_name runs only for a member supported_member refuses
+# (compiler.rs 5986-5992). supported_member accepts every computed method
+# or field and every plain key but a private one (5782-5799), so a
+# refused method or field always has a private key and the other arms
+# never run.
+compiler.rs 5808-5817,5823-5826 invariant a refused method or field always has a private key

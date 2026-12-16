@@ -1,0 +1,1 @@
+!! syntax 2:33 SyntaxError: Accessor 'x' cannot have an implementation because it is marked abstract. Code must be plain JavaScript written as a program body.\n    at <program>:2:33\n\n  1 | // lang: typescript\n> 2 | abstract class A { abstract get x() { return 1 } }\n    |                                 ^

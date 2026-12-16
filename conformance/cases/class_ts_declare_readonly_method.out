@@ -1,0 +1,1 @@
+!! syntax 2:11 SyntaxError: 'readonly' modifier can only appear on a property declaration or index signature. Code must be plain JavaScript written as a program body.\n    at <program>:2:11\n\n  1 | // lang: typescript\n> 2 | class A { readonly declare m() {} }\n    |           ^

@@ -1,0 +1,1 @@
+!! syntax 2:12 SyntaxError: Identifier 'q' has already been declared. Code must be plain JavaScript written as a program body.\n    at <program>:2:12\n\n  1 | class A { #x; #x; }\n> 2 | let q; let q;\n    |            ^

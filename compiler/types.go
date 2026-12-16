@@ -921,6 +921,29 @@ func DelegateCall(code *[]Op, slot uint32, flags uint8) int {
 	return len(*code) - 1
 }
 
+// unsupportedAt is psychoscript's compile error for syntax it parses but
+// does not compile, what naming the syntax.
+func unsupportedAt(what string, offset uint32) *CompileError {
+	off := offset
+	return &CompileError{
+		Kind:    DiagnosticUnsupportedSyntax,
+		Message: what + " is not supported. This is a restricted JavaScript-like language: use plain functions and data objects instead.",
+		Offset:  &off,
+	}
+}
+
+// privateTarget refuses an assignment or update target that is a private
+// member, which psychoscript's compiler names what.
+func privateTarget(target Expr, what string) *CompileError {
+	t := unwrapParens(target)
+	if m, ok := t.(*MemberExpr); ok {
+		if _, priv := m.Property.(*PrivateNameExpr); priv {
+			return unsupportedAt(what, t.Span().Start)
+		}
+	}
+	return nil
+}
+
 func parseErrorAt(reason string, offset uint32) *CompileError {
 	off := offset
 	return &CompileError{

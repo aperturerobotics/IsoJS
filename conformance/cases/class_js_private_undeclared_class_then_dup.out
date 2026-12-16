@@ -1,0 +1,1 @@
+!! syntax 1:22 SyntaxError: Private class members (#name) are not supported. Use a regular property instead.\n    at <program>:1:22\n\n> 1 | class A { m() { this.#y; } }\n    |                      ^

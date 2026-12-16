@@ -2837,6 +2837,9 @@ func (c *bytecodeCompiler) assignTarget(target Expr) *CompileError {
 // A super member there compiles to a throw, as psychoscript's super_target
 // does; a plain assignment to one is supported.
 func (c *bytecodeCompiler) assignPatternTarget(target Expr) *CompileError {
+	if err := privateTarget(target, "This assignment target"); err != nil {
+		return err
+	}
 	if m, ok := unwrapParens(target).(*MemberExpr); ok {
 		if sup, isSuper := unwrapParens(m.Object).(*SuperExpr); isSuper {
 			saved := c.pos
@@ -3063,9 +3066,9 @@ func (c *bytecodeCompiler) compileExprAt(expr Expr) *CompileError {
 		c.markHome()
 		c.emit(Op{Code: OpHome})
 	case *PrivateNameExpr:
-		// Private names parse but are unsupported, as in psychoscript; the
-		// class that declares one throws before this code can run.
-		c.emit(Op{Code: OpThrowUnsupported, A: uint32(c.atom(privateUnsupported))})
+		// Only a TypeScript declare field's name gets here (see
+		// PrivateNameExpr); psychoscript refuses the member it keys.
+		return unsupportedAt("Private fields", e.Use)
 	case *MetaPropExpr:
 		// new.target parses but is unsupported, as in psychoscript: it
 		// throws a SyntaxError only when it runs.
@@ -3207,6 +3210,9 @@ func (c *bytecodeCompiler) compileTaggedTemplate(t *TaggedTemplateExpr) *Compile
 func (c *bytecodeCompiler) emitTagCallee(tag Expr) *CompileError {
 	// Read a member tag as a method of its object.
 	if m, ok := unwrapParens(tag).(*MemberExpr); ok && !m.Optional {
+		if err := privateTarget(m, "Private fields"); err != nil {
+			return err
+		}
 		if _, isSuper := unwrapParens(m.Object).(*SuperExpr); isSuper {
 			return c.emitSuperRead(m, SuperKeep)
 		}
@@ -3473,6 +3479,9 @@ func (c *bytecodeCompiler) compileUpdateAs(u *UpdateExpr, prefix bool) *CompileE
 	if err := CheckAssignmentAt(u.Arg, u.Sp.Start); err != nil {
 		return err
 	}
+	if err := privateTarget(u.Arg, "This update target"); err != nil {
+		return err
+	}
 
 	// Pick the increment or decrement instruction.
 	op := OpInc
@@ -3650,6 +3659,9 @@ func (c *bytecodeCompiler) compileAssign(a *AssignExpr) *CompileError {
 	if err := CheckAssignmentAt(a.Left, a.Sp.Start); err != nil {
 		return err
 	}
+	if err := privateTarget(a.Left, "This assignment target"); err != nil {
+		return err
+	}
 	if m, ok := superMemberTarget(a.Left); ok {
 		return c.compileSuperAssign(a, m)
 	}
@@ -3702,6 +3714,10 @@ func (c *bytecodeCompiler) compileAssign(a *AssignExpr) *CompileError {
 
 func (c *bytecodeCompiler) compileMember(m *MemberExpr, forOpt bool) *CompileError {
 	// Emit property or element read, recording site metadata and supporting super.
+	// A private member is refused at its start, before its object.
+	if err := privateTarget(m, "Private fields"); err != nil {
+		return err
+	}
 	if _, isSuper := unwrapParens(m.Object).(*SuperExpr); isSuper {
 		return c.emitSuperRead(m, 0)
 	}
@@ -3807,6 +3823,9 @@ func (c *bytecodeCompiler) compileCall(call *CallExpr) *CompileError {
 	// Method call: obj.method(...args), or obj?.method(...args), which
 	// short-circuits on a nullish obj.
 	if m, ok := unwrapParens(call.Callee).(*MemberExpr); ok {
+		if err := privateTarget(m, "Private fields"); err != nil {
+			return err
+		}
 		if err := c.compileExpr(m.Object); err != nil {
 			return err
 		}

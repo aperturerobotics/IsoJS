@@ -1,0 +1,1 @@
+!! syntax 2:29 SyntaxError: Property 'x' cannot have an initializer because it is marked abstract. Code must be plain JavaScript written as a program body.\n    at <program>:2:29\n\n  1 | // lang: typescript\n> 2 | abstract class A { abstract x = 1 }\n    |                             ^

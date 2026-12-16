@@ -1,0 +1,1 @@
+!! syntax 2:28 SyntaxError: Abstract methods can only appear within an abstract class. Code must be plain JavaScript written as a program body.\n    at <program>:2:28\n\n  1 | // lang: typescript\n> 2 | class A { #x; #x; abstract m(): void; }\n    |                            ^

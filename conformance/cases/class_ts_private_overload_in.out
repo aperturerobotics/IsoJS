@@ -1,0 +1,1 @@
+!! syntax 2:44 SyntaxError: Private class members (#name) are not supported. Use a regular property instead.\n    at <program>:2:44\n\n  1 | // lang: typescript\n> 2 | class A { #m(): void; static n(o) { return #m in o } }\n    |                                            ^

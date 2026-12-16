@@ -16,6 +16,9 @@ type ClassDecl struct {
 	Declare bool
 	// Abstract reports whether this is a TypeScript abstract declaration.
 	Abstract bool
+	// TSErr is the first error oxc's semantic pass reports for the class
+	// in TypeScript (classTSError), which the analyzer reports in turn.
+	TSErr *CompileError
 }
 
 // Span returns the source span of the node.

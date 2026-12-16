@@ -1,0 +1,1 @@
+!! syntax 4:25 SyntaxError: Private class members (#name) are not supported. Use a regular property instead.\n    at <program>:4:25\n\n  3 | class A { declare #x: number; m() { return this.#x } }\n> 4 | function f() { return z.#q }\n    |                         ^

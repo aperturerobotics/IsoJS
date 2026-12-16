@@ -1,0 +1,1 @@
+!! syntax 2:31 SyntaxError: Class static blocks are not supported. Assign static fields instead.\n    at <program>:2:31

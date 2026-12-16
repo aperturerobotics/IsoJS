@@ -1,0 +1,1 @@
+!! syntax 2:37 SyntaxError: Private fields can not be deleted. Code must be plain JavaScript written as a program body.\n    at <program>:2:37\n\n  1 | // lang: typescript\n> 2 | class A { declare #x: number; m() { delete this.#x } }\n    |                                     ^

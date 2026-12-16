@@ -9,6 +9,10 @@ type ProgramAST struct {
 	// TypeScript reports that the source parsed as TypeScript, whose
 	// redeclaration rules differ.
 	TypeScript bool
+	// PrivateDup is the first repeated private name in a class body. It is
+	// reported after every other parse and semantic error, as the
+	// reference's class table reports it once the program is checked.
+	PrivateDup *CompileError
 }
 
 // Span returns the source span of the program.

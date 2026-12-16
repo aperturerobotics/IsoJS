@@ -1,0 +1,1 @@
+!! syntax 1:44 SyntaxError: Identifier 'a' has already been declared. Code must be plain JavaScript written as a program body.\n    at <program>:1:44\n\n> 1 | class A { #m() {} #m() {} n() { let a; let a; } }\n    |                                            ^

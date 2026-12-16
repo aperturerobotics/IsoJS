@@ -1,0 +1,1 @@
+!! syntax 2:47 SyntaxError: Identifier 'a' has already been declared. Code must be plain JavaScript written as a program body.\n    at <program>:2:47\n\n  1 | // lang: typescript\n> 2 | const C = class { m(): void; n() { let a; let a; } };\n    |                                               ^

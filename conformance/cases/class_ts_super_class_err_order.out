@@ -1,0 +1,1 @@
+!! syntax 2:26 SyntaxError: Function implementation is missing or not immediately following the declaration. Code must be plain JavaScript written as a program body.\n    at <program>:2:26\n\n  1 | // lang: typescript\n> 2 | class A extends (class { m(): void; }) { n() { let b; let b; } }\n    |                          ^

@@ -1,0 +1,1 @@
+!! syntax 2:11 SyntaxError: 'declare' modifier cannot appear on class elements of this kind. Code must be plain JavaScript written as a program body.\n    at <program>:2:11\n\n  1 | // lang: typescript\n> 2 | class A { declare #m(): void; n() { return this.#m } }\n    |           ^

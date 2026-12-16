@@ -1,0 +1,1 @@
+!! syntax 2:20 SyntaxError: 'abstract' modifier cannot be used with a private identifier. Code must be plain JavaScript written as a program body.\n    at <program>:2:20\n\n  1 | // lang: typescript\n> 2 | abstract class A { abstract #x: number; m() { return this.#x } }\n    |                    ^
