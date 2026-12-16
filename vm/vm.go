@@ -271,10 +271,10 @@ type Vm struct {
 	// Slice tracks the stretch in progress under Limits.SliceMS, if set.
 	Slice *SliceState
 
-	// runningJobs holds each job runJob is running, innermost last, so a
-	// collection inside an await resumption keeps what the job names while
-	// the job itself lives in a Go local of the drive loop.
-	runningJobs []*Job
+	// runningJobs holds a copy of each job runJob is running, innermost
+	// last, so a collection inside an await resumption keeps what the job
+	// names while the job itself lives in a Go local of the drive loop.
+	runningJobs []Job
 	// driveUntil holds the promise each drive or RunJobsUntil in progress
 	// waits on, innermost last, for the same reason.
 	driveUntil []Id

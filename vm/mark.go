@@ -202,8 +202,8 @@ func (m *marker) roots() {
 	for i := range v.Jobs.Pending() {
 		m.job(&v.Jobs.Pending()[i])
 	}
-	for _, j := range v.runningJobs {
-		m.job(j)
+	for i := range v.runningJobs {
+		m.job(&v.runningJobs[i])
 	}
 	for i := range v.Inbox {
 		m.obj(v.Inbox[i].Promise)

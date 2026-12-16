@@ -894,13 +894,18 @@ func (v *Vm) NeverSettlesError() Value {
 	)
 }
 
-// runJob executes a single microtask Job from the VM job queue. It keeps
-// job on runningJobs while it runs, so a collection inside the job keeps
-// what the job names.
+// runJob executes a single microtask Job from the VM job queue. It keeps a
+// copy of job on runningJobs while it runs, so a collection inside the job
+// keeps what the job names; the body never writes to the job, so the copy
+// names the same values. A copy rather than the pointer keeps the caller's
+// job off the Go heap, and the stack's storage is reused from job to job.
 func (v *Vm) runJob(job *Job) Res {
-	v.runningJobs = append(v.runningJobs, job)
+	// Push the copy, run the body, then pop it and drop its references.
+	n := len(v.runningJobs)
+	v.runningJobs = append(v.runningJobs, *job)
 	r := v.runJobBody(job)
-	v.runningJobs = v.runningJobs[:len(v.runningJobs)-1]
+	v.runningJobs[n] = Job{}
+	v.runningJobs = v.runningJobs[:n]
 	return r
 }
 
