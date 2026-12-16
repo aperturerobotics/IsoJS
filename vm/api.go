@@ -668,7 +668,7 @@ func (v *Vm) ResolveWith(p Id, val Value) {
 	// As in psychoscript, a then the program defines as a getter is read
 	// in the job, not now; the job's Then is left undefined.
 	if v.ProgramGetter(val.Obj, v.Names.Then) {
-		v.EnqueueJob(Job{Kind: JobThenable, Promise: p, Thenable: val, Then: UndefValue()})
+		v.EnqueueJob(ThenableJob(p, val, UndefValue()))
 		return
 	}
 	r := v.getProp(val.Obj, v.Names.Then, val)
@@ -684,7 +684,7 @@ func (v *Vm) ResolveWith(p Id, val Value) {
 
 	// Any thenable, a built-in promise too, is adopted from a microtask that
 	// calls its then, as psychoscript's resolve_promise does.
-	v.EnqueueJob(Job{Kind: JobThenable, Promise: p, Thenable: val, Then: then})
+	v.EnqueueJob(ThenableJob(p, val, then))
 }
 
 // runThenableJob runs NewPromiseResolveThenableJob: it calls
@@ -695,29 +695,29 @@ func (v *Vm) ResolveWith(p Id, val Value) {
 func (v *Vm) runThenableJob(job *Job) {
 	// A built-in promise with the intrinsic then settles the promise from
 	// its own reaction, with no call.
-	then := job.Then
-	if then.Kind == KindObj && then.Obj == v.Realm.PromiseThen && v.isPromise(job.Thenable) {
-		v.PerformThen(job.Thenable.Obj, Reaction{Kind: ReactionResolve, Target: job.Promise})
+	p, thenable, then := job.Thenable()
+	if then.Kind == KindObj && then.Obj == v.Realm.PromiseThen && v.isPromise(thenable) {
+		v.PerformThen(thenable.Obj, Reaction{Kind: ReactionResolve, Target: p})
 		return
 	}
 
 	// Make the resolvers, and read the then getter when the job has none.
-	resolve, reject := v.CreateResolvers(job.Promise)
+	resolve, reject := v.CreateResolvers(p)
 	if then.Kind == KindUndef {
-		r := v.getProp(job.Thenable.Obj, v.Names.Then, job.Thenable)
+		r := v.getProp(thenable.Obj, v.Names.Then, thenable)
 		if r.IsErr {
 			v.Call(reject, UndefValue(), []Value{r.Err})
 			return
 		}
 		if !v.IsCallable(r.Value) {
-			v.fulfillPromise(job.Promise, job.Thenable)
+			v.fulfillPromise(p, thenable)
 			return
 		}
 		then = r.Value
 	}
 
 	// Call then with the resolvers, as a settling call.
-	if r := v.CallSettling(then, job.Thenable, []Value{resolve, reject}); r.IsErr {
+	if r := v.CallSettling(then, thenable, []Value{resolve, reject}); r.IsErr {
 		v.Call(reject, UndefValue(), []Value{r.Err})
 	}
 }

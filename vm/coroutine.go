@@ -238,10 +238,11 @@ func (v *Vm) restoreFrame(saved *SavedFrame) bool {
 	f.HBase = hbase
 	f.IsBase = true
 
-	// Move the saved stack segment back onto the VM stack.
-	// Clear and keep its arrays so the frame's next await reuses them.
+	// Move the saved stack segment back onto the VM stack. Keep its arrays
+	// so the frame's next await reuses them; the stale slots past the new
+	// length need no clearing, since a Slot holds no Go pointer and the next
+	// save overwrites them from the start.
 	v.Stack = append(v.Stack, saved.Stack...)
-	clear(saved.Stack)
 	saved.Stack = saved.Stack[:0]
 	for _, h := range saved.Handlers {
 		h.SP += uint32(base)
@@ -899,7 +900,7 @@ func (v *Vm) runJob(job *Job) Res {
 	case ReactionFinally:
 		// Run the cleanup; a returned promise or thenable is awaited before the
 		// original outcome is restored onto the derived promise.
-		r := v.CallSettling(react.Cleanup, UndefValue(), nil)
+		r := v.CallSettling(react.Cleanup(), UndefValue(), nil)
 		if r.IsErr {
 			v.RejectPromise(react.Derived, r.Err)
 			return Ok(UndefValue())
@@ -909,13 +910,13 @@ func (v *Vm) runJob(job *Job) Res {
 		p := v.PromiseResolve(r.Value)
 		cleaned := v.NewPromise()
 		v.PerformThen(p, Reaction{Kind: ReactionResolve, Target: cleaned})
-		v.PerformThen(cleaned, Reaction{Kind: ReactionRestore, Derived: react.Derived, Outcome: job.Outcome})
+		v.PerformThen(cleaned, RestoreReaction(react.Derived, job.Outcome))
 	case ReactionRestore:
 		// A rejected cleanup overrides the original outcome; otherwise restore it.
 		if job.Outcome.IsErr {
 			v.RejectPromise(react.Derived, job.Outcome.Err)
 		} else {
-			v.settleRaw(react.Derived, react.Outcome)
+			v.settleRaw(react.Derived, react.Stored())
 		}
 	case ReactionAwaitGen:
 		return v.RunAsyncGenerator(react.GenID, ReqNext, job.Outcome, true)

@@ -233,9 +233,9 @@ func TestPromisePrimitives(t *testing.T) {
 
 func TestEnqueueJobAndInbox(t *testing.T) {
 	v := NewDefault()
-	v.EnqueueJob(Job{Kind: JobThenable, Promise: 3})
-	v.EnqueueJob(Job{Kind: JobReaction, Promise: 4})
-	if v.Jobs.Len() != 2 || v.Jobs.Pending()[0].Promise != 3 || v.Jobs.Pending()[1].Promise != 4 || v.Jobs.Pending()[0].Kind != JobThenable {
+	v.EnqueueJob(ThenableJob(3, UndefValue(), UndefValue()))
+	v.EnqueueJob(Job{Kind: JobReaction, Reaction: Reaction{Target: 4}})
+	if v.Jobs.Len() != 2 || v.Jobs.Pending()[0].Reaction.Target != 3 || v.Jobs.Pending()[1].Reaction.Target != 4 || v.Jobs.Pending()[0].Kind != JobThenable {
 		t.Fatalf("EnqueueJob must append in order: %+v", v.Jobs.Pending())
 	}
 	v.EnqueueInbox(5, Settlement{Value: NumValue(1)})
@@ -260,7 +260,7 @@ func TestJobThenable(t *testing.T) {
 		gotThis, gotArgc = this, len(args)
 		return m.Call(args[0], UndefValue(), []Value{NumValue(5)})
 	})
-	v.EnqueueJob(Job{Kind: JobThenable, Promise: p, Thenable: thenable, Then: fulfil})
+	v.EnqueueJob(ThenableJob(p, thenable, fulfil))
 	runJobs(t, v)
 	wantFulfilled(t, v, p, 5)
 	if gotThis.Obj != thenable.Obj || gotThis.Kind != KindObj || gotArgc != 2 {
@@ -272,14 +272,14 @@ func TestJobThenable(t *testing.T) {
 	reject := nativeFn(v, func(m *Vm, _ Value, args []Value, _ Id) Res {
 		return m.Call(args[1], UndefValue(), []Value{NumValue(6)})
 	})
-	v.EnqueueJob(Job{Kind: JobThenable, Promise: p, Thenable: thenable, Then: reject})
+	v.EnqueueJob(ThenableJob(p, thenable, reject))
 	runJobs(t, v)
 	wantRejected(t, v, p, NumValue(6))
 
 	// A synchronous throw rejects the promise.
 	p = v.NewPromise()
 	boom := v.Error("boom")
-	v.EnqueueJob(Job{Kind: JobThenable, Promise: p, Thenable: thenable, Then: thrower(v, boom)})
+	v.EnqueueJob(ThenableJob(p, thenable, thrower(v, boom)))
 	runJobs(t, v)
 	wantRejected(t, v, p, boom)
 
@@ -289,7 +289,7 @@ func TestJobThenable(t *testing.T) {
 		m.Call(args[0], UndefValue(), []Value{NumValue(1)})
 		return ErrRes(NumValue(2))
 	})
-	v.EnqueueJob(Job{Kind: JobThenable, Promise: p, Thenable: thenable, Then: late})
+	v.EnqueueJob(ThenableJob(p, thenable, late))
 	runJobs(t, v)
 	wantFulfilled(t, v, p, 1)
 }
@@ -396,7 +396,7 @@ func TestReactionFinally(t *testing.T) {
 	}
 	finally := func(src Res, cleanup Value) Id {
 		d := v.NewPromise()
-		v.EnqueueJob(Job{Kind: JobReaction, Reaction: Reaction{Kind: ReactionFinally, Cleanup: cleanup, Derived: d}, Outcome: src})
+		v.EnqueueJob(Job{Kind: JobReaction, Reaction: FinallyReaction(cleanup, d), Outcome: src})
 		runJobs(t, v)
 		return d
 	}
@@ -477,7 +477,7 @@ func TestReactionRestore(t *testing.T) {
 	v := NewDefault()
 	restore := func(stored, cleanup Res) Id {
 		d := v.NewPromise()
-		v.runJob(&Job{Kind: JobReaction, Reaction: Reaction{Kind: ReactionRestore, Derived: d, Outcome: stored}, Outcome: cleanup})
+		v.runJob(&Job{Kind: JobReaction, Reaction: RestoreReaction(d, stored), Outcome: cleanup})
 		return d
 	}
 	wantFulfilled(t, v, restore(Ok(NumValue(1)), Ok(NumValue(2))), 1)
@@ -1838,18 +1838,18 @@ func TestJobQueueReusesItsArray(t *testing.T) {
 	// FIFO order holds while the head advances and Push compacts the prefix.
 	var q JobQueue
 	for i := range 4 {
-		q.Push(Job{Promise: Id(i)})
+		q.Push(Job{Reaction: Reaction{Target: Id(i)}})
 	}
 	for want := range 2 {
-		if got := q.Pop().Promise; got != Id(want) {
+		if got := q.Pop().Reaction.Target; got != Id(want) {
 			t.Fatalf("pop %d: got %d", want, got)
 		}
 	}
 	for i := 4; i < 8; i++ {
-		q.Push(Job{Promise: Id(i)})
+		q.Push(Job{Reaction: Reaction{Target: Id(i)}})
 	}
 	for want := 2; want < 8; want++ {
-		if got := q.Pop().Promise; got != Id(want) {
+		if got := q.Pop().Reaction.Target; got != Id(want) {
 			t.Fatalf("pop %d: got %d", want, got)
 		}
 	}
@@ -1859,7 +1859,7 @@ func TestJobQueueReusesItsArray(t *testing.T) {
 
 	// One job in, one job out reuses the first slot.
 	allocs := testing.AllocsPerRun(100, func() {
-		q.Push(Job{Promise: 1})
+		q.Push(Job{Reaction: Reaction{Target: 1}})
 		q.Pop()
 	})
 	if allocs != 0 {

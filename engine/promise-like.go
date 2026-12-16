@@ -74,7 +74,7 @@ func promiseLikeMethod(name string) vm.HostFn {
 		case name == "catch":
 			r.OnFul, r.OnRej = vm.UndefValue(), first
 		case name == "finally" && m.IsCallable(first):
-			r = vm.Reaction{Kind: vm.ReactionFinally, Cleanup: first, Derived: derived}
+			r = vm.FinallyReaction(first, derived)
 		case name == "finally":
 			r = vm.Reaction{Kind: vm.ReactionResolve, Target: derived}
 		}

@@ -735,7 +735,7 @@ func promiseFinally(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value
 	}
 	derived := m.NewPromise()
 	if m.IsCallable(cleanup) {
-		m.PerformThen(p, vm.Reaction{Kind: vm.ReactionFinally, Cleanup: cleanup, Derived: derived})
+		m.PerformThen(p, vm.FinallyReaction(cleanup, derived))
 	} else {
 		m.PerformThen(p, vm.Reaction{Kind: vm.ReactionResolve, Target: derived})
 	}
