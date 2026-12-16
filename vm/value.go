@@ -17,8 +17,10 @@ const InvalidId Id = NoID
 // MaxArrayLen is the maximum JavaScript array length (2^32 - 1).
 const MaxArrayLen = (1 << 32) - 1
 
-// MaxStringLen is the upper bound on string length in bytes.
-const MaxStringLen = 1 << 28
+// MaxStringLen is the upper bound, in UTF-8 bytes, on a string a built-in
+// builds incrementally (join, JSON.stringify, byte decoding). It matches
+// psychoscript's MAX_STRING_LEN, which also measures the UTF-8 length.
+const MaxStringLen = 1 << 24
 
 // MaxSafeInteger is 2^53 - 1.
 const MaxSafeInteger = 9007199254740991.0

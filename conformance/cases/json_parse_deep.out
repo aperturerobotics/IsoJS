@@ -1,0 +1,8 @@
+500 [ ok
+500 {"a": ok
+1000 [ RangeError Maximum call stack size exceeded
+1000 {"a": RangeError Maximum call stack size exceeded
+5000 [ RangeError Maximum call stack size exceeded
+5000 {"a": RangeError Maximum call stack size exceeded
+20000 [ RangeError Maximum call stack size exceeded
+20000 {"a": RangeError Maximum call stack size exceeded

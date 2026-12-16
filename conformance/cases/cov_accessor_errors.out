@@ -1,0 +1,19 @@
+Error ga
+Error gr
+Error gs
+Error oa
+Error sa
+TypeError Symbol.prototype.description requires that 'this' be a Symbol.
+TypeError Symbol is not callable; only Symbol.asyncIterator, Symbol.iterator, Symbol.toPrimitive and Symbol.toStringTag are available.
+TypeError Symbol.prototype.description requires that 'this' be a Symbol.
+TypeError Map.prototype.size called on incompatible receiver a data object.
+TypeError Set.prototype.size called on incompatible receiver a Map.
+TypeError RegExp.prototype.flags called on incompatible receiver a number.
+TypeError RegExp.prototype.source called on incompatible receiver a data object.
+undefined
+TypeError ArrayBuffer.prototype.byteLength called on incompatible receiver a data object.
+undefined
+ReferenceError Unknown identifier 'Reflect'.
+ReferenceError Unknown identifier 'Reflect'.
+undefined {"enumerable":true,"configurable":false} {"x":undefined}
+1 2 []

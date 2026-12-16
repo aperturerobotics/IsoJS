@@ -1,0 +1,18 @@
+7
+TypeError Cannot convert object to primitive value.
+1 t
+TypeError Symbol.toPrimitive must be a function.
+TypeError Cannot convert object to primitive value.
+1default string 6
+TypeError Symbol is not callable; only Symbol.asyncIterator, Symbol.iterator, Symbol.toPrimitive and Symbol.toStringTag are available.
+TypeError Symbol is not callable; only Symbol.asyncIterator, Symbol.iterator, Symbol.toPrimitive and Symbol.toStringTag are available.
+TypeError Cannot mix BigInt and other types, use explicit conversions.
+TypeError Cannot convert a BigInt value to a number.
+1 31 3 7 1000 NaN Infinity -Infinity 0.5 NaN NaN 0 0 5 NaN
+31n 12n 1n 0n
+SyntaxError Cannot convert "1.5" to a BigInt.
+RangeError The number 1.5 cannot be converted to a BigInt because it is not an integer.
+TypeError Symbol is not callable; only Symbol.asyncIterator, Symbol.iterator, Symbol.toPrimitive and Symbol.toStringTag are available.
+TypeError Symbol is not callable; only Symbol.asyncIterator, Symbol.iterator, Symbol.toPrimitive and Symbol.toStringTag are available.
+NaN NaN 35 0 1 -0.0005 Infinity
+true false true true true true true true false false

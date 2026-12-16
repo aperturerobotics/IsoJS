@@ -1,0 +1,6 @@
+[{"a":1,"b":2},{"a":3,"c":4},{"x":5},{"a":6,"b":7,"c":8},{"b":1,"a":2},{}]
+SyntaxError JSON.parse received invalid JSON: JSON Parse error: Expected '}'
+SyntaxError JSON.parse received invalid JSON: JSON Parse error: Expected ':' before value in object property definition
+SyntaxError JSON.parse received invalid JSON: JSON Parse error: Unexpected token '}'
+SyntaxError JSON.parse received invalid JSON: JSON Parse error: Property name must be a string literal
+SyntaxError JSON.parse received invalid JSON: JSON Parse error: Property name must be a string literal

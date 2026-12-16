@@ -1,0 +1,50 @@
+iterNotFn forOf threw TypeError Iterator method must be a function. 
+iterNotFn spread threw TypeError Iterator method must be a function. 
+iterNotFn destr threw TypeError Iterator method must be a function. 
+iterNotFn destrRest threw TypeError Iterator method must be a function. 
+iterNotFn from threw TypeError Iterator method must be a function. 
+iterNotFn args threw TypeError Iterator method must be a function. 
+iterNotFn ystar threw TypeError Iterator method must be a function. 
+iterNotFn ystarEarly threw TypeError Iterator method must be a function. 
+iterNotFn ystarThrow threw TypeError Iterator method must be a function. 
+iterNotFn set threw TypeError Iterator method must be a function. 
+iterNull forOf threw TypeError for...of requires an iterable value, received a data object. 
+iterNull spread threw TypeError Spread requires a synchronous iterable. 
+iterNull destr threw TypeError Array destructuring requires a supported iterable value. 
+iterNull destrRest threw TypeError Array destructuring requires a supported iterable value. 
+iterNull from [] 
+iterNull args threw TypeError Spread requires a synchronous iterable. 
+iterNull ystar threw TypeError yield* requires a compatible iterable value. 
+iterNull ystarEarly threw TypeError yield* requires a compatible iterable value. 
+iterNull ystarThrow threw TypeError yield* requires a compatible iterable value. 
+iterNull set threw TypeError for...of requires an iterable value, received a data object. 
+iterRetPrim forOf threw TypeError Iterator method result must be an object. 
+iterRetPrim spread threw TypeError Iterator method result must be an object. 
+iterRetPrim destr threw TypeError Iterator method result must be an object. 
+iterRetPrim destrRest threw TypeError Iterator method result must be an object. 
+iterRetPrim from threw TypeError Iterator method result must be an object. 
+iterRetPrim args threw TypeError Iterator method result must be an object. 
+iterRetPrim ystar threw TypeError Iterator method result must be an object. 
+iterRetPrim ystarEarly threw TypeError Iterator method result must be an object. 
+iterRetPrim ystarThrow threw TypeError Iterator method result must be an object. 
+iterRetPrim set threw TypeError Iterator method result must be an object. 
+retNotFn forOf threw TypeError Iterator return must be a function. 
+retNotFn spread [1,2,3] 
+retNotFn destr threw TypeError Iterator return must be a function. 
+retNotFn destrRest [1,[2,3]] 
+retNotFn from [1,2,3] 
+retNotFn args 3 
+retNotFn ystar [1,2,3] 
+retNotFn ystarEarly threw TypeError Iterator return must be a function. 
+retNotFn ystarThrow threw TypeError Iterator return must be a function. 
+retNotFn set [1,2,3] 
+retNull forOf [1,2] 
+retNull spread [1,2,3] 
+retNull destr [1,2] 
+retNull destrRest [1,[2,3]] 
+retNull from [1,2,3] 
+retNull args 3 
+retNull ystar [1,2,3] 
+retNull ystarEarly {"value":9,"done":true} 
+retNull ystarThrow threw TypeError The delegated iterator does not provide a throw() method. 
+retNull set [1,2,3] 

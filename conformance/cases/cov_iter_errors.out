@@ -1,0 +1,21 @@
+TypeError Iterator method must be a function.
+TypeError Iterator method result must be an object.
+TypeError Iterator next must be a function.
+TypeError Iterator next() result must be an object.
+Error gn
+Error gd
+Error gv
+Error gi
+TypeError Iterator method must be a function.
+TypeError Iterator next() result must be an object.
+TypeError Iterator next must be a function.
+[1,2,3]
+6
+TypeError Iterator return() result must be an object.
+Error gr
+["a",undefined]
+{"value":2,"done":false} {"value":undefined,"done":true}
+TypeError The delegated iterator does not provide a throw() method.
+TypeError Iterator return must be a function.
+TypeError Iterator return() result must be an object.
+{"value":9,"done":true}

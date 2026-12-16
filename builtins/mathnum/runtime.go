@@ -6,9 +6,6 @@ import (
 
 // Engine limits and well-known symbol keys.
 const (
-	// DefaultMaxStringLen is the default upper bound on string length in UTF-16
-	// code units.
-	DefaultMaxStringLen = 1 << 28
 	// DefaultMaxArrayLen is the default upper bound on array length.
 	DefaultMaxArrayLen = 1 << 24
 	// DefaultRNGSeed is the default seed of the random number generator.

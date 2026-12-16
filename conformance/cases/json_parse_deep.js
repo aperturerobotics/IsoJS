@@ -1,0 +1,1 @@
+for (const n of [500, 1000, 5000, 20000]) { for (const [o, c] of [["[", "]"], ['{"a":', "}"]]) { const s = o.repeat(n) + "1" + c.repeat(n); try { JSON.parse(s); console.log(n, o, "ok") } catch (e) { console.log(n, o, e.name, e.message) } } }

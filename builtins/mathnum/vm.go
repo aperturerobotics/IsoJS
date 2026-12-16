@@ -16,8 +16,6 @@ type VM struct {
 	Host HostHooks
 	// Locale is the locale provider, or nil when there is none.
 	Locale LocaleProvider
-	// MaxStringLen is the upper bound on string length in UTF-16 code units.
-	MaxStringLen int
 	// MaxArrayLen is the upper bound on array length.
 	MaxArrayLen int
 	// Stack is the value stack.

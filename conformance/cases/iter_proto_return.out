@@ -1,0 +1,50 @@
+retGetter forOf [1,2] get return,return called
+retGetter spread [1,2,3] 
+retGetter destr [1,2] get return,return called
+retGetter destrRest [1,[2,3]] 
+retGetter from [1,2,3] 
+retGetter args 3 
+retGetter ystar [1,2,3] 
+retGetter ystarEarly {"done":false} get return,return called
+retGetter ystarThrow threw TypeError The delegated iterator does not provide a throw() method. get return,return called
+retGetter set [1,2,3] 
+retPrim forOf threw TypeError Iterator return() result must be an object. 
+retPrim spread [1,2,3] 
+retPrim destr threw TypeError Iterator return() result must be an object. 
+retPrim destrRest [1,[2,3]] 
+retPrim from [1,2,3] 
+retPrim args 3 
+retPrim ystar [1,2,3] 
+retPrim ystarEarly threw TypeError Iterator return() result must be an object. 
+retPrim ystarThrow threw TypeError Iterator return() result must be an object. 
+retPrim set [1,2,3] 
+retThrows forOf threw Error ret threw 
+retThrows spread [1,2,3] 
+retThrows destr threw Error ret threw 
+retThrows destrRest [1,[2,3]] 
+retThrows from [1,2,3] 
+retThrows args 3 
+retThrows ystar [1,2,3] 
+retThrows ystarEarly threw Error ret threw 
+retThrows ystarThrow threw Error ret threw 
+retThrows set [1,2,3] 
+thrFn forOf [1,2] 
+thrFn spread [1,2,3] 
+thrFn destr [1,2] 
+thrFn destrRest [1,[2,3]] 
+thrFn from [1,2,3] 
+thrFn args 3 
+thrFn ystar [1,2,3] 
+thrFn ystarEarly {"value":9,"done":true} 
+thrFn ystarThrow {"done":true} throw in
+thrFn set [1,2,3] 
+thrNotFn forOf [1,2] ret
+thrNotFn spread [1,2,3] 
+thrNotFn destr [1,2] ret
+thrNotFn destrRest [1,[2,3]] 
+thrNotFn from [1,2,3] 
+thrNotFn args 3 
+thrNotFn ystar [1,2,3] 
+thrNotFn ystarEarly {"done":false} ret
+thrNotFn ystarThrow threw TypeError Iterator throw must be a function. 
+thrNotFn set [1,2,3] 

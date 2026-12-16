@@ -1,0 +1,30 @@
+nextGetterThrows forOf threw Error get next threw get next
+nextGetterThrows spread threw Error get next threw get next
+nextGetterThrows destr threw Error get next threw get next
+nextGetterThrows destrRest threw Error get next threw get next
+nextGetterThrows from threw Error get next threw get next
+nextGetterThrows args threw Error get next threw get next
+nextGetterThrows ystar threw Error get next threw get next
+nextGetterThrows ystarEarly threw Error get next threw get next
+nextGetterThrows ystarThrow threw Error get next threw get next
+nextGetterThrows set threw Error get next threw get next
+iterGetterThrows forOf threw Error get iter threw get iter
+iterGetterThrows spread threw Error get iter threw get iter
+iterGetterThrows destr threw Error get iter threw get iter
+iterGetterThrows destrRest threw Error get iter threw get iter
+iterGetterThrows from threw Error get iter threw get iter
+iterGetterThrows args threw Error get iter threw get iter
+iterGetterThrows ystar threw Error get iter threw get iter
+iterGetterThrows ystarEarly threw Error get iter threw get iter
+iterGetterThrows ystarThrow threw Error get iter threw get iter
+iterGetterThrows set threw Error get iter threw get iter
+nextThrows forOf threw Error next threw 
+nextThrows spread threw Error next threw 
+nextThrows destr threw Error next threw 
+nextThrows destrRest threw Error next threw 
+nextThrows from threw Error next threw 
+nextThrows args threw Error next threw 
+nextThrows ystar threw Error next threw 
+nextThrows ystarEarly {"value":9,"done":true} 
+nextThrows ystarThrow threw TypeError The delegated iterator does not provide a throw() method. 
+nextThrows set threw Error next threw 

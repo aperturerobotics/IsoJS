@@ -1,0 +1,30 @@
+resGetters forOf [1,2] done,value,done,value
+resGetters spread [1,2,3] done,value,done,value,done,value,done
+resGetters destr [1,2] done,value,done,value
+resGetters destrRest [1,[2,3]] done,value,done,value,done,value,done
+resGetters from [1,2,3] done,value,done,value,done,value,done
+resGetters args 3 done,value,done,value,done,value,done
+resGetters ystar [1,2,3] done,value,done,value,done,value,done,value
+resGetters ystarEarly {"value":9,"done":true} done,value
+resGetters ystarThrow threw TypeError The delegated iterator does not provide a throw() method. done,value
+resGetters set [1,2,3] done,value,done,value,done,value,done
+nextGetter forOf [1,2] get next
+nextGetter spread [1,2,3] get next
+nextGetter destr [1,2] get next
+nextGetter destrRest [1,[2,3]] get next
+nextGetter from [1,2,3] get next
+nextGetter args 3 get next
+nextGetter ystar [1,2,3] get next
+nextGetter ystarEarly {"value":9,"done":true} get next
+nextGetter ystarThrow threw TypeError The delegated iterator does not provide a throw() method. get next
+nextGetter set [1,2,3] get next
+iterGetter forOf [1,2] get iter
+iterGetter spread [1,2,3] get iter
+iterGetter destr [1,2] get iter
+iterGetter destrRest [1,[2,3]] get iter
+iterGetter from [1,2,3] get iter,get iter
+iterGetter args 3 get iter
+iterGetter ystar [1,2,3] get iter
+iterGetter ystarEarly {"value":9,"done":true} get iter
+iterGetter ystarThrow threw TypeError The delegated iterator does not provide a throw() method. get iter
+iterGetter set [1,2,3] get iter

@@ -1,0 +1,1 @@
+console.log((1.005).toFixed(20), (123.456).toFixed(60), (1e20).toFixed(2), (0.1).toFixed(30), (-2.5e-7).toFixed(25), (5e-324).toFixed(100), (9.995).toFixed(2), (999.9999).toFixed(3), (0.5).toFixed(0), (1.45).toFixed(1), (2 ** 60 + 0.5).toFixed(3))

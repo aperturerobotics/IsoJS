@@ -1,0 +1,2 @@
+const base = '{"a":1,"b":2,"c":3}'
+for (const s of ["[" + base + ',{"a":1,"b":2,"c"}]', "[" + base + ',{"a":1,"b" 2}]', "[" + base + ',{"a":1,"b":2,"c":3,}]', "[" + base + ',{"a":1 "b":2}]', "[" + base + ',{"a":1,"bb":2}]', "[" + base + ',{"a":1,"b":2,"c":3,"d":4}]', "[" + base + ',{"a":1,"b":2}]', "[" + base + ',{"\\u0061":1}]', "[" + base + ',{"a":1,"b":"\\ud800"}]']) { try { console.log(JSON.stringify(JSON.parse(s))) } catch (e) { console.log(e.name, e.message) } }
