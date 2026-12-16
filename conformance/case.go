@@ -76,7 +76,11 @@ func loadCase(path string) (*Case, error) {
 	}
 	defer f.Close()
 	c := &Case{Name: strings.TrimSuffix(filepath.Base(path), ".js"), Path: path}
+
+	// A case may be one long line of source, so a line may be as large as
+	// the file.
 	sc := bufio.NewScanner(f)
+	sc.Buffer(nil, 1<<26)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if !strings.HasPrefix(line, "//") {

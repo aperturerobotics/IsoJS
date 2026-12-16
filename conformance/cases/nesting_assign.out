@@ -1,0 +1,1 @@
+!! syntax 2:7993 SyntaxError: Program is nested more than 2000 levels deep.\n    at <program>:2:7993\n\n> 2 | … = a = a = a = a = a = a = a = a = a = a = a = a = a = a = a = a = a = a = a = a = a = a = a = a = a = a = a = a = a = 1\n    |                                                                                                                     ^

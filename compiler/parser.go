@@ -182,15 +182,16 @@ func (p *parser) failUnsupported(msg string, at uint32) {
 }
 
 func (p *parser) enter() bool {
-	// Enforce MaxNesting to bound recursion depth during parsing.
+	// Bound the parser's own recursion. psychoscript's nesting limit is a
+	// count over the finished tree (checkDepth), where parentheses do not
+	// count, so this backstop sits far above it and only stops a program
+	// too deep to compile at all, with the run layer's unplaced error.
 	p.depth++
-	if p.depth > MaxNesting {
+	if p.depth > maxParseRecursion {
 		if p.err == nil {
-			off := p.cur.start
 			p.err = &CompileError{
 				Kind:    DiagnosticParseError,
-				Message: fmt.Sprintf("SyntaxError: Program is nested more than %d levels deep.", MaxNesting),
-				Offset:  &off,
+				Message: "SyntaxError: Program is nested too deeply to compile.",
 			}
 		}
 		return false

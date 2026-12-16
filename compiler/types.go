@@ -55,8 +55,12 @@ const (
 	// DefaultMaxSourceBytes is the default maximum source size (256 KiB).
 	DefaultMaxSourceBytes = 256 * 1024
 
-	// MaxNesting bounds the recursion depth of parsing, analysis, and compilation.
+	// MaxNesting is psychoscript's limit on statements, expressions and
+	// patterns nested in one another, checked over the parsed tree.
 	MaxNesting = 2000
+	// maxParseRecursion bounds the parser's recursion, matching the run
+	// layer's MaxCompileLevels.
+	maxParseRecursion = 1 << 16
 
 	// SupportedSyntax summarizes the supported language subset for error diagnostics.
 	SupportedSyntax = "This is a restricted JavaScript-like language. " +

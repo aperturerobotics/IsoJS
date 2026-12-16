@@ -1,0 +1,1 @@
+!! syntax 1:22002 SyntaxError: Program is nested more than 2000 levels deep.\n    at <program>:1:22002\n\n> 1 | … (function () { return (function () { return (function () { return 1 }) }) }) }) }) }) }) }) }) }) }) }) }) }) }) }) }) …\n    |                                                              ^

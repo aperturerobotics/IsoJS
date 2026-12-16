@@ -1,0 +1,1 @@
+!! syntax 3:9 SyntaxError: Program is nested more than 2000 levels deep.\n    at <program>:3:9\n\n  2 | o.a = o\n> 3 | let a = o.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.…\n    |         ^

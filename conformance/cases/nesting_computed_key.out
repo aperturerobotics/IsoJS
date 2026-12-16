@@ -1,0 +1,1 @@
+!! syntax 1:13997 SyntaxError: Program is nested more than 2000 levels deep.\n    at <program>:1:13997\n\n> 1 | …]:{["k"]:{["k"]:{["k"]:{["k"]:{["k"]:{["k"]:{["k"]:{["k"]:{["k"]:1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}…\n    |                                                              ^

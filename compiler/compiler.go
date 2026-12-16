@@ -59,6 +59,11 @@ func compileAs(source string, typescript bool, atoms *Strings, internal, syncMod
 		return nil, p.awaitBindingFirst(err)
 	}
 
+	// Refuse a program nested past psychoscript's limit before any later check.
+	if err := checkDepth(ast); err != nil {
+		return nil, err
+	}
+
 	// Apply the early errors that depend on where a construct stands.
 	if err := checkEarly(ast, source, syncModule); err != nil {
 		return nil, err

@@ -1,0 +1,1 @@
+!! syntax 1:28001 SyntaxError: Program is nested more than 2000 levels deep.\n    at <program>:1:28001\n\n> 1 | …() {function f() {function f() {function f() {function f() {function f() {}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}…\n    |                                                              ^

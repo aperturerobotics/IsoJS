@@ -1,0 +1,1 @@
+!! syntax 1:6002 SyntaxError: Program is nested more than 2000 levels deep.\n    at <program>:1:6002\n\n> 1 | …{a:{a:{a:{a:{a:{a:{a:{a:{a:{a:{a:{a:{a:{a:{a:{a:{a:{a:{a:{a:x}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}…\n    |                                                              ^
