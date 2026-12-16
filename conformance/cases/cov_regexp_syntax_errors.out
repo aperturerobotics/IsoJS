@@ -1,0 +1,189 @@
+ SyntaxError new RegExp(...) received "(?<a>x)\\k<b>", which is not a valid regular expression pattern (invalid \k<> named backreference). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+u SyntaxError new RegExp(...) received "(?<a>x)\\k<b>", which is not a valid regular expression pattern (invalid \k<> named backreference). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "(?<a>x)\\k<b>", which is not a valid regular expression pattern (invalid \k<> named backreference). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ \k<a> false null
+u SyntaxError new RegExp(...) received "\\k<a>", which is not a valid regular expression pattern (invalid \k<> named backreference). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "\\k<a>", which is not a valid regular expression pattern (invalid \k<> named backreference). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ SyntaxError new RegExp(...) received "(?<a>.)\\k", which is not a valid regular expression pattern (invalid \k<> named backreference). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+u SyntaxError new RegExp(...) received "(?<a>.)\\k", which is not a valid regular expression pattern (invalid escaped character for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "(?<a>.)\\k", which is not a valid regular expression pattern (invalid escaped character for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ \1(a) true ["a","a"]
+u \1(a) true ["a","a"]
+v \1(a) true ["a","a"]
+ [\1] false null
+u SyntaxError new RegExp(...) received "[\\1]", which is not a valid regular expression pattern (invalid octal escape for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "[\\1]", which is not a valid regular expression pattern (invalid octal escape for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ \01 false null
+u SyntaxError new RegExp(...) received "\\01", which is not a valid regular expression pattern (invalid octal escape for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "\\01", which is not a valid regular expression pattern (invalid octal escape for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ SyntaxError new RegExp(...) received "(?i-i:a)", which is not a valid regular expression pattern (invalid regular expression modifier). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+u SyntaxError new RegExp(...) received "(?i-i:a)", which is not a valid regular expression pattern (invalid regular expression modifier). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "(?i-i:a)", which is not a valid regular expression pattern (invalid regular expression modifier). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ SyntaxError new RegExp(...) received "(?ii:a)", which is not a valid regular expression pattern (invalid regular expression modifier). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+u SyntaxError new RegExp(...) received "(?ii:a)", which is not a valid regular expression pattern (invalid regular expression modifier). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "(?ii:a)", which is not a valid regular expression pattern (invalid regular expression modifier). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ SyntaxError new RegExp(...) received "(?-:a)", which is not a valid regular expression pattern (invalid regular expression modifier). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+u SyntaxError new RegExp(...) received "(?-:a)", which is not a valid regular expression pattern (invalid regular expression modifier). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "(?-:a)", which is not a valid regular expression pattern (invalid regular expression modifier). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ SyntaxError new RegExp(...) received "(?z:a)", which is not a valid regular expression pattern (unrecognized character after (?). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+u SyntaxError new RegExp(...) received "(?z:a)", which is not a valid regular expression pattern (unrecognized character after (?). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "(?z:a)", which is not a valid regular expression pattern (unrecognized character after (?). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ (?i:a) true ["a"]
+u (?i:a) true ["a"]
+v (?i:a) true ["a"]
+ \u{110000} false null
+u SyntaxError new RegExp(...) received "\\u{110000}", which is not a valid regular expression pattern (invalid Unicode code point \u{} escape). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "\\u{110000}", which is not a valid regular expression pattern (invalid Unicode code point \u{} escape). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ \u{ false null
+u SyntaxError new RegExp(...) received "\\u{", which is not a valid regular expression pattern (invalid Unicode code point \u{} escape). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "\\u{", which is not a valid regular expression pattern (invalid Unicode code point \u{} escape). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ \u{12 false null
+u SyntaxError new RegExp(...) received "\\u{12", which is not a valid regular expression pattern (invalid Unicode code point \u{} escape). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "\\u{12", which is not a valid regular expression pattern (invalid Unicode code point \u{} escape). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ \p{Foo} false null
+u SyntaxError new RegExp(...) received "\\p{Foo}", which is not a valid regular expression pattern (invalid property expression). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "\\p{Foo}", which is not a valid regular expression pattern (invalid property expression). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ \p{Script=Foo} false null
+u SyntaxError new RegExp(...) received "\\p{Script=Foo}", which is not a valid regular expression pattern (invalid property expression). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "\\p{Script=Foo}", which is not a valid regular expression pattern (invalid property expression). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ \p{L false null
+u SyntaxError new RegExp(...) received "\\p{L", which is not a valid regular expression pattern (invalid property expression). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "\\p{L", which is not a valid regular expression pattern (invalid property expression). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ \P{RGI_Emoji} false null
+u SyntaxError new RegExp(...) received "\\P{RGI_Emoji}", which is not a valid regular expression pattern (invalid property expression). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "\\P{RGI_Emoji}", which is not a valid regular expression pattern (negated class set may contain strings). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ \p{RGI_Emoji} false null
+u SyntaxError new RegExp(...) received "\\p{RGI_Emoji}", which is not a valid regular expression pattern (invalid property expression). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v \p{RGI_Emoji} false null
+ \p{Lu} false null
+u \p{Lu} false null
+v \p{Lu} false null
+ \p{General_Category=Lu} false null
+u \p{General_Category=Lu} false null
+v \p{General_Category=Lu} false null
+ \p{sc=Grek} false null
+u \p{sc=Grek} false null
+v \p{sc=Grek} false null
+ \p{scx=Grek} false null
+u \p{scx=Grek} false null
+v \p{scx=Grek} false null
+ [a&&b] true ["a"]
+u [a&&b] true ["a"]
+v [a&&b] false null
+ SyntaxError new RegExp(...) received "[a--]", which is not a valid regular expression pattern (range out of order in character class). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+u SyntaxError new RegExp(...) received "[a--]", which is not a valid regular expression pattern (range out of order in character class). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "[a--]", which is not a valid regular expression pattern (invalid class set character). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ [[a]--[b]] false null
+u SyntaxError new RegExp(...) received "[[a]--[b]]", which is not a valid regular expression pattern (unmatched ] or } bracket for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v [[a]--[b]] true ["a"]
+ [\q{ab|c}] true ["a"]
+u SyntaxError new RegExp(...) received "[\\q{ab|c}]", which is not a valid regular expression pattern (invalid escaped character for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v [\q{ab|c}] true ["ab"]
+ [\q{ab] true ["a"]
+u SyntaxError new RegExp(...) received "[\\q{ab]", which is not a valid regular expression pattern (invalid escaped character for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "[\\q{ab]", which is not a valid regular expression pattern (invalid class set character). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ SyntaxError new RegExp(...) received "[\\q{a|b}--\\q{a}]", which is not a valid regular expression pattern (range out of order in character class). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+u SyntaxError new RegExp(...) received "[\\q{a|b}--\\q{a}]", which is not a valid regular expression pattern (invalid escaped character for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v [\q{a|b}--\q{a}] true ["b"]
+ [a&&&b] true ["a"]
+u [a&&&b] true ["a"]
+v SyntaxError new RegExp(...) received "[a&&&b]", which is not a valid regular expression pattern (invalid class set character). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ [(] false null
+u [(] false null
+v SyntaxError new RegExp(...) received "[(]", which is not a valid regular expression pattern (invalid class set character). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ [a-z&&[aeiou]] false null
+u SyntaxError new RegExp(...) received "[a-z&&[aeiou]]", which is not a valid regular expression pattern (unmatched ] or } bracket for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "[a-z&&[aeiou]]", which is not a valid regular expression pattern (invalid operation in class set). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ [^\q{ab}] true ["1"]
+u SyntaxError new RegExp(...) received "[^\\q{ab}]", which is not a valid regular expression pattern (invalid escaped character for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "[^\\q{ab}]", which is not a valid regular expression pattern (negated class set may contain strings). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ [[a] true ["a"]
+u [[a] true ["a"]
+v SyntaxError new RegExp(...) received "[[a]", which is not a valid regular expression pattern (missing terminating ] for character class). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ [a]] false null
+u SyntaxError new RegExp(...) received "[a]]", which is not a valid regular expression pattern (unmatched ] or } bracket for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "[a]]", which is not a valid regular expression pattern (unmatched ] or } bracket for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ [\d--\q{1}] true ["1"]
+u SyntaxError new RegExp(...) received "[\\d--\\q{1}]", which is not a valid regular expression pattern (invalid range in character class for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v [\d--\q{1}] false null
+ \c false null
+u SyntaxError new RegExp(...) received "\\c", which is not a valid regular expression pattern (invalid escaped character for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "\\c", which is not a valid regular expression pattern (invalid escaped character for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ \c1 false null
+u SyntaxError new RegExp(...) received "\\c1", which is not a valid regular expression pattern (invalid \c escape for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "\\c1", which is not a valid regular expression pattern (invalid \c escape for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ \cJ false null
+u \cJ false null
+v \cJ false null
+ \x1 false null
+u SyntaxError new RegExp(...) received "\\x1", which is not a valid regular expression pattern (invalid escaped character for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "\\x1", which is not a valid regular expression pattern (invalid escaped character for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ \xg false null
+u SyntaxError new RegExp(...) received "\\xg", which is not a valid regular expression pattern (invalid escaped character for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "\\xg", which is not a valid regular expression pattern (invalid escaped character for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ \u12 false null
+u SyntaxError new RegExp(...) received "\\u12", which is not a valid regular expression pattern (invalid Unicode \u escape). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "\\u12", which is not a valid regular expression pattern (invalid Unicode \u escape). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ \a true ["a"]
+u SyntaxError new RegExp(...) received "\\a", which is not a valid regular expression pattern (invalid escaped character for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "\\a", which is not a valid regular expression pattern (invalid escaped character for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ \- false null
+u SyntaxError new RegExp(...) received "\\-", which is not a valid regular expression pattern (invalid escaped character for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "\\-", which is not a valid regular expression pattern (invalid escaped character for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ \/ false null
+u \/ false null
+v \/ false null
+ SyntaxError new RegExp(...) received "(?<a>x)(?<a>y)", which is not a valid regular expression pattern (duplicate group specifier name). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+u SyntaxError new RegExp(...) received "(?<a>x)(?<a>y)", which is not a valid regular expression pattern (duplicate group specifier name). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "(?<a>x)(?<a>y)", which is not a valid regular expression pattern (duplicate group specifier name). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ (?<a>x)|(?<a>y) false null
+u (?<a>x)|(?<a>y) false null
+v (?<a>x)|(?<a>y) false null
+ SyntaxError new RegExp(...) received "(?<1>x)", which is not a valid regular expression pattern (invalid group specifier name). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+u SyntaxError new RegExp(...) received "(?<1>x)", which is not a valid regular expression pattern (invalid group specifier name). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "(?<1>x)", which is not a valid regular expression pattern (invalid group specifier name). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ SyntaxError new RegExp(...) received "(?<a", which is not a valid regular expression pattern (invalid group specifier name). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+u SyntaxError new RegExp(...) received "(?<a", which is not a valid regular expression pattern (invalid group specifier name). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "(?<a", which is not a valid regular expression pattern (invalid group specifier name). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ SyntaxError new RegExp(...) received "a{2,1}", which is not a valid regular expression pattern (numbers out of order in {} quantifier). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+u SyntaxError new RegExp(...) received "a{2,1}", which is not a valid regular expression pattern (numbers out of order in {} quantifier). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "a{2,1}", which is not a valid regular expression pattern (numbers out of order in {} quantifier). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ a{ false null
+u SyntaxError new RegExp(...) received "a{", which is not a valid regular expression pattern (incomplete {} quantifier for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "a{", which is not a valid regular expression pattern (incomplete {} quantifier for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ a{1 false null
+u SyntaxError new RegExp(...) received "a{1", which is not a valid regular expression pattern (incomplete {} quantifier for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "a{1", which is not a valid regular expression pattern (incomplete {} quantifier for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ } false null
+u SyntaxError new RegExp(...) received "}", which is not a valid regular expression pattern (unmatched ] or } bracket for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "}", which is not a valid regular expression pattern (unmatched ] or } bracket for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ ] false null
+u SyntaxError new RegExp(...) received "]", which is not a valid regular expression pattern (unmatched ] or } bracket for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "]", which is not a valid regular expression pattern (unmatched ] or } bracket for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ (?=a)* true [""]
+u SyntaxError new RegExp(...) received "(?=a)*", which is not a valid regular expression pattern (nothing to repeat). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "(?=a)*", which is not a valid regular expression pattern (nothing to repeat). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ SyntaxError new RegExp(...) received "(?<=a)+", which is not a valid regular expression pattern (invalid quantifier). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+u SyntaxError new RegExp(...) received "(?<=a)+", which is not a valid regular expression pattern (invalid quantifier). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "(?<=a)+", which is not a valid regular expression pattern (invalid quantifier). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ SyntaxError new RegExp(...) received "x**", which is not a valid regular expression pattern (nothing to repeat). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+u SyntaxError new RegExp(...) received "x**", which is not a valid regular expression pattern (nothing to repeat). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "x**", which is not a valid regular expression pattern (nothing to repeat). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ SyntaxError new RegExp(...) received "\\b+", which is not a valid regular expression pattern (nothing to repeat). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+u SyntaxError new RegExp(...) received "\\b+", which is not a valid regular expression pattern (nothing to repeat). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "\\b+", which is not a valid regular expression pattern (nothing to repeat). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ SyntaxError new RegExp(...) received "^*", which is not a valid regular expression pattern (nothing to repeat). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+u SyntaxError new RegExp(...) received "^*", which is not a valid regular expression pattern (nothing to repeat). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "^*", which is not a valid regular expression pattern (nothing to repeat). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ SyntaxError new RegExp(...) received "(", which is not a valid regular expression pattern (missing )). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+u SyntaxError new RegExp(...) received "(", which is not a valid regular expression pattern (missing )). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "(", which is not a valid regular expression pattern (missing )). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ SyntaxError new RegExp(...) received ")", which is not a valid regular expression pattern (unmatched parentheses). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+u SyntaxError new RegExp(...) received ")", which is not a valid regular expression pattern (unmatched parentheses). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received ")", which is not a valid regular expression pattern (unmatched parentheses). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ SyntaxError new RegExp(...) received "[b-a]", which is not a valid regular expression pattern (range out of order in character class). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+u SyntaxError new RegExp(...) received "[b-a]", which is not a valid regular expression pattern (range out of order in character class). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "[b-a]", which is not a valid regular expression pattern (range out of order in character class). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+ [\d-z] true ["1"]
+u SyntaxError new RegExp(...) received "[\\d-z]", which is not a valid regular expression pattern (invalid range in character class for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+v SyntaxError new RegExp(...) received "[\\d-z]", which is not a valid regular expression pattern (invalid range in character class for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.

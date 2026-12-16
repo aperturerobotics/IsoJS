@@ -1,0 +1,28 @@
+-5n 18446744073709551615n -1n BigInt64Array(2) [-288230376151711745n,-1n] BigUint64Array(2) [18158513697557839871n,18446744073709551615n]
+[44,255,17,112,254,255,0,0,0,5,255,255,63,140,204,205] 1.100000023841858 28689
+Infinity 127
+1.5
+RangeError Offset is outside the bounds of the DataView
+TypeError Cannot convert a number to a BigInt.
+ok
+BigInt64Array(2) [5n,-1n] 5|-1 5,-1 [[0,5n],[1,-1n]]
+TypeError Cannot convert a number to a BigInt.
+1,-2,3 1-23 1.5-NaN 
+Uint8Array(6) [0,0,0,0,0,0] 3 Int32Array(5) [1,-1,0,0,3] Uint8ClampedArray(5) [255,0,2,2,0]
+RangeError byte length of Int32Array should be a multiple of 4
+RangeError start offset of Int32Array should be a multiple of 4
+RangeError Invalid typed array length: -1
+TypeError Accessor properties are not supported on array elements; store the value or use a plain object.
+1 undefined undefined undefined ["0","1","2","3","foo"]
+Uint8Array(3) [1,2,3] Uint8Array(2) [7,0] Uint8Array(2) [1,2] Uint8Array(2) [3,6] Uint8Array(1) [9]
+Uint8Array(2) [104,105] Uint8Array(2) [255,0]
+Uint8Array(2) [104,105] Uint8Array(2) [104,105] Uint8Array(2) [255,239]
+SyntaxError Uint8Array.fromBase64: the string is not valid base64.
+SyntaxError Uint8Array.fromBase64: the string is not valid base64.
+Uint8Array(0) []
+aGn/ -w 01ab
+SyntaxError Uint8Array.fromHex: the string is not valid hex.
+SyntaxError Uint8Array.prototype.setFromHex: the string is not valid hex.
+€��� ﻿A 
+TypeError TextDecoder.decode: the input is not valid utf-8.
+Uint8Array(7) [97,239,191,189,226,130,172] {"read":2,"written":3}

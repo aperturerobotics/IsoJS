@@ -1,0 +1,3 @@
+TypeError new Promise(...) expects an executor function (e.g. new Promise((resolve, reject) => { ... })).
+TypeError Promise constructor cannot be invoked without 'new'
+TypeError Promise.prototype.then called on incompatible receiver a data object.

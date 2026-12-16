@@ -1,0 +1,26 @@
+TypeError Symbol is not callable; only Symbol.asyncIterator, Symbol.iterator, Symbol.toPrimitive and Symbol.toStringTag are available.
+{"a":1,"b":[Getter]}
+Error dp
+TypeError Property description must be an object: a number
+TypeError Object.defineProperties called on non-object
+{"own":2}
+true 2
+TypeError Getter must be a function: a number
+TypeError Invalid property descriptor. Cannot both specify accessors and a value or writable attribute.
+TypeError Cannot define property a, object is not extensible
+TypeError Symbol is not callable; only Symbol.asyncIterator, Symbol.iterator, Symbol.toPrimitive and Symbol.toStringTag are available.
+TypeError Object.getPrototypeOf cannot convert null to an object.
+false false true
+class A { m() {} } function max() { [native code] } function bound () { [native code] } async function* q() {}
+TypeError Function.prototype.toString called on incompatible receiver a data object.
+TypeError Symbol is not callable; only Symbol.asyncIterator, Symbol.iterator, Symbol.toPrimitive and Symbol.toStringTag are available.
+TypeError Object.entries(...) cannot convert null to an object.
+TypeError Object(number) wrapper objects are not supported; use the primitive value directly.
+{"a":1,"b":2} {}
+TypeError Object.fromEntries expects [key, value] entry objects.
+Error fe
+{"odd":[1,3],"even":[2]} [1,3]
+Error gb
+m N Error AggregateError: agg 5
+TypeError Error.prototype.toString called on a non-object
+ReferenceError Unknown identifier 'Reflect'.

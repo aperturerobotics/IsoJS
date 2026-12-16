@@ -248,7 +248,8 @@ func textEncoderEncode(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value
 			return vm.Undef(), err
 		}
 	}
-	return NewBytes(m, []byte(s), false), nil
+	// Encode well-formed UTF-8: each lone surrogate becomes U+FFFD.
+	return NewBytes(m, []byte(vm.HostText(s)), false), nil
 }
 
 func textEncoderEncodeInto(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
@@ -267,6 +268,8 @@ func textEncoderEncodeInto(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.V
 	}
 
 	// Write as many whole UTF-8 runes as fit, counting UTF-16 code units read.
+	// A lone surrogate is one unit read and writes U+FFFD.
+	s = vm.HostText(s)
 	buf := dest.DataMut(m)
 	read := 0
 	written := 0

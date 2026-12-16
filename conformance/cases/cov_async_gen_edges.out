@@ -1,0 +1,16 @@
+got b
+throw before start before
+n1 {"value":1,"done":false}
+k1 {"value":1,"done":false}
+k2 k
+k3 {"value":undefined,"done":true}
+ret rej rr
+fa 1
+n2 {"value":2,"done":false}
+cleanup
+m {"value":"thenable ret","done":true}
+fa 2
+r {"value":9,"done":true}
+n3 {"value":undefined,"done":true}
+t late
+TypeError Iterator next() result must be an object.
