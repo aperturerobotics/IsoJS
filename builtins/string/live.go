@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	jsbytes "github.com/aperturerobotics/isojs/builtins/bytes"
 	jsvm "github.com/aperturerobotics/isojs/vm"
 )
 
@@ -184,6 +185,11 @@ func dataArgs(v *jsvm.Vm, name string, args []jsvm.Value) ([]jsvm.Value, error) 
 		if err != nil {
 			return nil, err
 		}
+		// Whether split has a limit is the argument's question: a limit
+		// that converts to undefined is NaN, so zero.
+		if name == "split" && d.at == 1 && p.Kind == jsvm.KindUndef {
+			p = jsvm.NumVal(math.NaN())
+		}
 		if out == nil {
 			out = append([]jsvm.Value(nil), args...)
 		}
@@ -278,9 +284,21 @@ func installLiveString(v *jsvm.Vm) {
 	v.Methods(sp, specs)
 
 	// String.prototype[Symbol.iterator] steps the receiver's code points.
-	iter := strMethod("[Symbol.iterator]", func(v *jsvm.Vm, s string, _ []jsvm.Value) (jsvm.Value, error) {
+	// An object receiver converts without consulting its own methods, as
+	// psychoscript's s_iterator.
+	text := strMethod("[Symbol.iterator]", func(v *jsvm.Vm, s string, _ []jsvm.Value) (jsvm.Value, error) {
 		return v.StringIter(lstr(v, s)), nil
 	})
+	iter := func(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, callee jsvm.Id) (jsvm.Value, error) {
+		if this.Kind != jsvm.KindObj {
+			return text(v, this, args, callee)
+		}
+		s, err := jsbytes.BuiltinText(v, this)
+		if err != nil {
+			return jsvm.UndefVal(), err
+		}
+		return v.StringIter(lstr(v, wtfText(s))), nil
+	}
 	v.DefineHidden(sp, jsvm.SymIterator, v.NativeFunction("[Symbol.iterator]", 0, iter, jsvm.UndefVal()))
 }
 
@@ -346,14 +364,24 @@ func lFromCodePoint(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsv
 // lRaw implements String.raw: the template's raw literals, each but the last
 // followed by its substitution.
 func lRaw(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	// Read the template's raw property, which must be an object.
+	// Read the template's raw property; a namespace has none, and a string
+	// raw reads its code units, as other array-likes.
 	template := jsvm.Arg(args, 0)
-	if template.Kind != jsvm.KindObj {
+	if template.Kind != jsvm.KindObj || v.IsNamespace(template) {
 		return jsvm.UndefVal(), v.ThrowTypeError("String.raw expects a template object with a raw array.")
 	}
 	raw, err := v.Get(template.Obj, v.Atoms.Intern("raw"))
 	if err != nil {
 		return jsvm.UndefVal(), err
+	}
+	if raw.Kind == jsvm.KindStr {
+		text, _ := ltext(v, raw)
+		us := units(text)
+		items := make([]jsvm.Value, len(us))
+		for i, u := range us {
+			items[i] = lstr(v, unitString(u))
+		}
+		raw = v.NewArray(items)
 	}
 	if raw.Kind != jsvm.KindObj {
 		return jsvm.UndefVal(), v.ThrowTypeError("String.raw expects a template object with a raw array.")

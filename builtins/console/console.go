@@ -171,20 +171,7 @@ func label(m *vm.VM, args []vm.Value) (string, error) {
 	if v.Kind == vm.KindUndef {
 		return "default", nil
 	}
-	return builtinString(m, v)
-}
-
-// builtinString converts v to text without program code, as psychoscript's
-// builtin_string does: an object with no text of its own is "[object Tag]".
-func builtinString(m *vm.VM, v vm.Value) (string, error) {
-	s, ok, err := jsbytes.BuiltinString(m, v)
-	if err != nil {
-		return "", err
-	}
-	if !ok {
-		s = "[object " + m.TagOf(v) + "]"
-	}
-	return s, nil
+	return jsbytes.BuiltinText(m, v)
 }
 
 // assert is console.assert: an error line when the first argument is falsy.
@@ -505,7 +492,7 @@ func tableColumns(m *vm.VM, v vm.Value) ([]string, bool, error) {
 		if it.Kind == vm.KindUninit {
 			it = vm.Undef()
 		}
-		s, err := builtinString(m, it)
+		s, err := jsbytes.BuiltinText(m, it)
 		if err != nil {
 			return nil, false, err
 		}

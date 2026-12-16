@@ -34,6 +34,19 @@ func BuiltinNumber(v *vm.VM, val vm.Value) (float64, error) {
 	return v.ToNumber(v.StrVal(s))
 }
 
+// BuiltinText converts val to text without program code, as psychoscript's
+// builtin_string does: an object with no text of its own is "[object Tag]".
+func BuiltinText(m *vm.VM, val vm.Value) (string, error) {
+	s, ok, err := BuiltinString(m, val)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		s = "[object " + m.TagOf(val) + "]"
+	}
+	return s, nil
+}
+
 // BuiltinString is the text of an object without calling program code,
 // for the kinds whose text can be a number: an array joins its elements'
 // texts, a typed array its numbers, a Buffer its UTF-8, and an error is
