@@ -191,7 +191,19 @@ func (st *Strings) allocPaired(s string) StrID {
 }
 
 // push appends e to the buffer table and returns its StrID.
-func (st *Strings) push(e StrEntry) StrID { return StrID(st.bufs.Push(e)) }
+func (st *Strings) push(e StrEntry) StrID {
+	// Fill the zero slot PushZero returns field by field, storing Text only
+	// when e has text. Copying the whole entry in would send it through the
+	// runtime's bulk write barrier while the collector marks; this way a
+	// rope stores no pointer and a leaf stores one.
+	i, slot := st.bufs.PushZero()
+	if e.Text != "" {
+		slot.Text = e.Text
+	}
+	slot.Left, slot.Right, slot.ByteLen = e.Left, e.Right, e.ByteLen
+	slot.IsRope, slot.Builder = e.IsRope, e.Builder
+	return StrID(i)
+}
 
 // Len returns the number of string buffers, including released ones.
 func (st *Strings) Len() int { return st.bufs.Len() }
