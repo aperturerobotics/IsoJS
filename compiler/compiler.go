@@ -496,6 +496,9 @@ func (c *bytecodeCompiler) emit(op Op) int {
 			f.pos[n-2] = f.pos[n-1]
 			f.code = f.code[:n-1]
 			f.pos = f.pos[:n-1]
+			if n >= 3 && f.barrier+3 <= n && fuseArithStore(f, n-3) {
+				return n - 3
+			}
 			return n - 2
 		}
 
@@ -520,6 +523,52 @@ func (c *bytecodeCompiler) emitAt(pos uint32, op Op) int {
 	at := c.emit(op)
 	c.pos = saved
 	return at
+}
+
+// fuseArithStore folds f.code[i], a local operand arithmetic instruction,
+// and f.code[i+1], the SetLocal that ends the code, into one instruction
+// that writes the result straight into the local, as a compound assignment
+// statement such as t += o.x or t += u needs. ArithLocalL(t) then
+// SetLocal(t) becomes ArithSetLocal(t): the compiler emits ArithLocalL only
+// when the right side cannot write t, so reading t after it ran is the read
+// the unfused code made. ArithLocals(a, b) then SetLocal(d) of + - * or /
+// becomes the LocalStore form tryEmitLocalStore emits for d = a op b, when
+// all three slots fit in 8 bits as that form requires. The caller checks
+// that no jump lands on f.code[i+1]. It reports whether it fused.
+func fuseArithStore(f *fnState, i int) bool {
+	// Only a SetLocal ending the code can fold into the instruction before it.
+	ar, set := f.code[i], f.code[i+1]
+	if set.Code != OpSetLocal {
+		return false
+	}
+
+	// Rewrite the arithmetic instruction to store into the local.
+	switch ar.Code {
+	case OpArithLocalL:
+		if ar.A != set.A {
+			return false
+		}
+		f.code[i] = Op{Code: OpArithSetLocal, Arith: ar.Arith, A: ar.A}
+	case OpArithLocals:
+		kind, ok := localStoreKinds[ar.Arith]
+		if !ok || ar.A > math.MaxUint8 || ar.B > math.MaxUint8 || set.A > math.MaxUint8 {
+			return false
+		}
+		f.code[i] = Op{Code: OpLocalStore, Flags: kind, A: set.A | ar.A<<16, B: ar.B}
+	default:
+		return false
+	}
+
+	// Drop the SetLocal; the rewritten instruction keeps its own position.
+	f.code = f.code[:i+1]
+	f.pos = f.pos[:i+1]
+	return true
+}
+
+// localStoreKinds maps the arithmetic kinds LocalStore computes from two
+// locals to its operation flags.
+var localStoreKinds = map[Arith]uint8{
+	ArithAdd: LocalOpAdd, ArithSub: LocalOpSub, ArithMul: LocalOpMul, ArithDiv: LocalOpDiv,
 }
 
 func (c *bytecodeCompiler) plainLocalExpr(expr Expr) (symID, uint32, bool) {
@@ -3771,15 +3820,13 @@ func (c *bytecodeCompiler) compileAssign(a *AssignExpr) *CompileError {
 		return nil
 	}
 
-	// Compound assignments (+=, -=, etc.).
-	if err := c.compileExpr(a.Left); err != nil {
+	// Compound assignments (+=, -=, etc.) compute the binary expression they
+	// abbreviate, so a plain local target takes compileBinary's local operand
+	// forms when the right side cannot change it before the read.
+	bin := &BinaryExpr{Sp: a.Sp, Op: a.Op[:len(a.Op)-1], Left: a.Left, Right: a.Right}
+	if err := c.compileBinary(bin); err != nil {
 		return err
 	}
-	if err := c.compileExpr(a.Right); err != nil {
-		return err
-	}
-	binOp := a.Op[:len(a.Op)-1]
-	c.emit(Op{Code: binaryOpCode(binOp)})
 	return c.assignTarget(a.Left)
 }
 

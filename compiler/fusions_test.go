@@ -255,3 +255,28 @@ func TestLocalElemMinusFuses(t *testing.T) {
 		t.Fatalf("local[i - k] did not fuse (store %v, read %v): %+v", stored, read, f.Code)
 	}
 }
+
+// TestCompoundStatementStoresIntoLocal checks that a compound assignment
+// statement to a local writes its result straight into the local: one
+// ArithSetLocal when the right side is not a local, and the LocalStore of
+// two locals when it is. A compound assignment used as a value keeps its
+// SetLocal, and so does an assignment to another local.
+func TestCompoundStatementStoresIntoLocal(t *testing.T) {
+	cases := []struct {
+		src  string
+		want OpCode
+		gone OpCode
+	}{
+		{"function f(o, t) { t += o.x; return t; }", OpArithSetLocal, OpArithLocalL},
+		{"function f(o, t) { t = t - o.x; return t; }", OpArithSetLocal, OpArithLocalL},
+		{"function f(u, t) { t *= u; return t; }", OpLocalStore, OpArithLocals},
+		{"function f(o, t) { return t += o.x; }", OpArithLocalL, OpArithSetLocal},
+		{"function f(o, t, u) { t = u + o.x; return t; }", OpArithLocalL, OpArithSetLocal},
+	}
+	for _, tc := range cases {
+		_, _, f := compileF(t, tc.src)
+		if !hasOp(f, tc.want) || hasOp(f, tc.gone) {
+			t.Fatalf("%q: want %v and no %v in %+v", tc.src, tc.want, tc.gone, f.Code)
+		}
+	}
+}

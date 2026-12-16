@@ -85,3 +85,23 @@ func TestExtendKeepsEveryText(t *testing.T) {
 		t.Fatalf("clone and source share an extensible buffer: %q %q", v.Atoms.Get(a), clone.Get(b))
 	}
 }
+
+// TestAddValuesJoinsStringsWithoutFlattening checks that + on two long
+// strings, taken by the generic path a fused local operand form falls back
+// to, joins them as ConcatPair does instead of copying both texts. A loop
+// that appends through this path then stays linear in its total length.
+func TestAddValuesJoinsStringsWithoutFlattening(t *testing.T) {
+	v := NewDefault()
+	a := v.StringVal(strings.Repeat("a", 4*shortTextMax))
+	b := v.StringVal(strings.Repeat("b", 4*shortTextMax))
+	sum, thrown := v.addValues(a, b)
+	if thrown != nil {
+		t.Fatalf("addValues threw %v", *thrown)
+	}
+	if !v.Atoms.bufs.At(int(sum.Str())).IsRope {
+		t.Fatal("addValues flattened two long strings instead of joining them")
+	}
+	if got, want := v.Atoms.Get(sum.Str()), strings.Repeat("a", 4*shortTextMax)+strings.Repeat("b", 4*shortTextMax); got != want {
+		t.Fatalf("joined text has length %d, want %d", len(got), len(want))
+	}
+}

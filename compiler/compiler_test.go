@@ -1136,6 +1136,26 @@ func TestBinaryOperators(t *testing.T) {
 	requirePatchedJumps(t, f)
 }
 
+// hasLocalArith reports whether f computes op over a local in one fused
+// instruction, as a compound assignment to a local does: ArithLocals,
+// ArithSetLocal, or the LocalStore that stores the result of two locals.
+func hasLocalArith(f *FuncProto, op OpCode) bool {
+	arith, ok := ArithOf(op)
+	if !ok {
+		return false
+	}
+	kind, storable := localStoreKinds[arith]
+	for _, o := range f.Code {
+		switch {
+		case (o.Code == OpArithLocals || o.Code == OpArithSetLocal) && o.Arith == arith:
+			return true
+		case o.Code == OpLocalStore && storable && o.Flags == kind:
+			return true
+		}
+	}
+	return false
+}
+
 func TestCompoundAndLogicalAssignment(t *testing.T) {
 	compound := map[string]OpCode{
 		"+=": OpAdd, "-=": OpSub, "*=": OpMul, "/=": OpDiv, "%=": OpMod, "**=": OpPow,
@@ -1148,7 +1168,7 @@ func TestCompoundAndLogicalAssignment(t *testing.T) {
 			"function f(o, k, b) { o[k] " + sym + " b; }",
 		} {
 			_, _, f := compileF(t, src)
-			if !hasOp(f, want) {
+			if !hasOp(f, want) && !hasLocalArith(f, want) {
 				t.Fatalf("%q: expected %v in %+v", src, want, f.Code)
 			}
 		}

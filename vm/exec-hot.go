@@ -189,6 +189,17 @@ hot:
 				arithSet(d, op.Arith, x, y)
 				pc, budget, sp = f.PC, v.budget, len(v.Stack)
 			}
+		case OpArithSetLocal:
+			a, b := &stk[base+int(op.A)], &stk[sp-1]
+			if a.Kind != KindNum || b.Kind != KindNum {
+				break hot
+			}
+			sp--
+			if !arithHot(a, op.Arith, a.Num, b.Num) {
+				f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+				arithSet(a, op.Arith, a.Num, b.Num)
+				pc, budget, sp = f.PC, v.budget, len(v.Stack)
+			}
 		case OpLt, OpLe, OpGt, OpGe, OpStrictEq, OpStrictNe:
 			a, b := &stk[sp-2], &stk[sp-1]
 			if a.Kind != KindNum || b.Kind != KindNum {
@@ -382,7 +393,7 @@ func hotOp(c OpCode) bool {
 	case OpGetLocal, OpSetLocalPop, OpSetLocal, OpInt, OpPop, OpAdd, OpSub, OpMul,
 		OpAddI, OpSubI, OpMulI, OpArithI, OpRemI, OpArithLocalL, OpArithLocalR,
 		OpAddLocalI, OpIncLocal, OpForLoopLt, OpUndef, OpNull, OpTrue, OpFalse,
-		OpDup, OpGetLocal2, OpDiv, OpDivI, OpSubLocalI, OpDecLocal, OpArithLocals,
+		OpDup, OpGetLocal2, OpDiv, OpDivI, OpSubLocalI, OpDecLocal, OpArithLocals, OpArithSetLocal,
 		OpLt, OpLe, OpGt, OpGe, OpStrictEq, OpStrictNe, OpLocalStore, OpJump, OpJumpIfFalse,
 		OpJumpUnlessI, OpJumpUnless, OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal,
 		OpForLoopLe:

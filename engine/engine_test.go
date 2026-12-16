@@ -121,6 +121,63 @@ func TestConstantLeftArithmetic(t *testing.T) {
 	}
 }
 
+func TestCompoundAssignReadsTargetFirst(t *testing.T) {
+	// A compound assignment reads its target before its right side runs,
+	// even when the right side assigns the target itself or through a
+	// closure; a local target the right side leaves alone may be read late.
+	cases := []struct{ code, want string }{
+		{"let s = 'a'; s += (s = 'b', 'c'); s", `"ac"`},
+		{"let s = 1; const f = () => { s = 10; return 1 }; s += f(); s", "2"},
+		{"let s = 2; s **= (s = 3); s", "8"},
+		{"let s = ''; for (let i = 0; i < 3; i++) s += String.fromCharCode(97 + i); s", `"abc"`},
+		{"let n = 5; let m = 3; n -= m; n *= m; n", "6"},
+		{"let x = 1n; x += 2n; x", "3n"},
+	}
+	for _, tc := range cases {
+		sess := engine.NewSession(&bytes.Buffer{})
+		val, err := sess.Eval(tc.code)
+		if err != nil {
+			t.Fatalf("Eval(%q) failed: %v", tc.code, err)
+		}
+		if got := sess.Format(val); got != tc.want {
+			t.Fatalf("Eval(%q) = %s, want %s", tc.code, got, tc.want)
+		}
+	}
+}
+
+func TestCompoundAssignStatementOnLocal(t *testing.T) {
+	// A compound assignment statement to a function local stores the result
+	// straight into the local. Each operator, string joins, an object's
+	// valueOf, BigInts and a throw that leaves the local unchanged give the
+	// results the unfused operator gives, through the fast and generic paths.
+	cases := []struct{ body, want string }{
+		{"let t = 7; const o = {x: 3}; t += o.x; t -= o.x * 2; t *= o.x; t /= o.x; return t", "4"},
+		{"let t = 7; const o = {x: 3}; t %= o.x; t **= o.x + 1; return t", "1"},
+		{"let t = 6; const o = {x: 3}; t &= o.x + 0; t |= o.x * 4; t ^= o.x - 1; return t", "12"},
+		{"let t = -16; const o = {x: 2}; t <<= o.x - 0; t >>= o.x + 1; t >>>= o.x - 1; return t", "2147483644"},
+		{"let s = 'a'; const o = {x: 'b'}; for (let i = 0; i < 3; i++) s += o.x; return s", `"abbb"`},
+		{"let s = 'n'; const o = {x: 1}; s += o.x; s -= o.x; return s", "NaN"},
+		{"let t = 1; const o = {valueOf() { return 41 }}; t += [o][0]; return t", "42"},
+		{"let t = 2n; const o = {x: 3n}; t *= o.x; t -= o.x; return t", "3n"},
+		{"let t = 2n; const o = {x: 1}; try { t += o.x } catch (e) { return t + ' ' + e.name } return 0", `"2 TypeError"`},
+		{"let t = 1, u = 2; t += u; t *= u; t -= u; t /= u; return t", "2"},
+		{"let s = 'x', u = 'y'; s += u; s += u; return s", `"xyy"`},
+		{"let t = 1, u = 5; const o = {x: 1}; t = u + o.x; return t", "6"},
+		{"let t = 1, u = 5, w = 2; t = u * w; return t", "10"},
+	}
+	for _, tc := range cases {
+		code := "(function () { " + tc.body + " })()"
+		sess := engine.NewSession(&bytes.Buffer{})
+		val, err := sess.Eval(code)
+		if err != nil {
+			t.Fatalf("Eval(%q) failed: %v", code, err)
+		}
+		if got := sess.Format(val); got != tc.want {
+			t.Fatalf("Eval(%q) = %s, want %s", code, got, tc.want)
+		}
+	}
+}
+
 func TestCoreRuntimeDefaultEngine(t *testing.T) {
 	rt := core.NewRuntime()
 	compiled, diag := rt.Compile("21 * 2")

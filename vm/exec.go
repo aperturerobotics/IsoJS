@@ -963,6 +963,11 @@ func (v *Vm) runFrames(resumable bool) bool {
 				arithSet(&v.Stack[n], op.Arith, a.Num, b.Num)
 				continue
 			}
+			// s += piece on a string local joins inline, as OpAdd does.
+			if op.Arith == ArithAdd && a.Kind == KindStr && b.Kind == KindStr {
+				v.Stack[n] = StrValue(v.Atoms.ConcatPair(a.Str(), b.Str()))
+				continue
+			}
 			f.PC--
 		case OpArithLocalR:
 			n := len(v.Stack) - 1
@@ -978,6 +983,26 @@ func (v *Vm) runFrames(resumable bool) bool {
 				x, y := a.Num, b.Num
 				v.pushNum(0)
 				arithSet(&v.Stack[len(v.Stack)-1], op.Arith, x, y)
+				continue
+			}
+			if op.Arith == ArithAdd && a.Kind == KindStr && b.Kind == KindStr {
+				str := StrValue(v.Atoms.ConcatPair(a.Str(), b.Str()))
+				*v.reserve() = str
+				continue
+			}
+			f.PC--
+		case OpArithSetLocal:
+			// t op= x in statement position updates the local in place.
+			n := len(v.Stack) - 1
+			a, b := &v.Stack[base+int(op.A)], &v.Stack[n]
+			if a.Kind == KindNum && b.Kind == KindNum {
+				arithSet(a, op.Arith, a.Num, b.Num)
+				v.Stack = v.Stack[:n]
+				continue
+			}
+			if op.Arith == ArithAdd && a.Kind == KindStr && b.Kind == KindStr {
+				*a = StrValue(v.Atoms.ConcatPair(a.Str(), b.Str()))
+				v.Stack = v.Stack[:n]
 				continue
 			}
 			f.PC--
@@ -1344,7 +1369,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 			// goes straight to the call instruction, not through execOp.
 			st = v.execCallInstruction(int(op.A))
 		case OpAddI, OpSubI, OpMulI, OpDivI, OpAddLocal, OpAddLocalI, OpSubLocalI,
-			OpIncLocal, OpDecLocal, OpArithI, OpRemI, OpArithLocalL, OpArithLocalR, OpArithLocals,
+			OpIncLocal, OpDecLocal, OpArithI, OpRemI, OpArithLocalL, OpArithLocalR, OpArithLocals, OpArithSetLocal,
 			OpForLoopLt, OpForLoopLe:
 			st = v.execFusedOp(f, op, resumable)
 		case OpGetProp:
@@ -1591,7 +1616,7 @@ func (v *Vm) execOp(f *Frame, op *Op, resumable bool) execStatus {
 
 	// Fused local and loop ops.
 	case OpAddI, OpSubI, OpMulI, OpDivI, OpAddLocal, OpAddLocalI, OpSubLocalI,
-		OpIncLocal, OpDecLocal, OpArithI, OpRemI, OpArithLocalL, OpArithLocalR, OpArithLocals,
+		OpIncLocal, OpDecLocal, OpArithI, OpRemI, OpArithLocalL, OpArithLocalR, OpArithLocals, OpArithSetLocal,
 		OpForLoopLt, OpForLoopLe:
 		return v.execFusedOp(f, op, resumable)
 
@@ -1775,6 +1800,13 @@ func (v *Vm) addValues(a, b Value) (Value, *Value) {
 		if a.Kind == KindSym || b.Kind == KindSym {
 			errVal := v.TypeError("Cannot convert a symbol to a string")
 			return UndefValue(), &errVal
+		}
+		// Two strings join through ConcatPair, as in the inline OpAdd case,
+		// so a loop appending to a string grows a rope in amortized constant
+		// time on every path to +; flattening both texts here made such a
+		// loop quadratic once a fused local operand form fell back to it.
+		if a.Kind == KindStr && b.Kind == KindStr {
+			return StrValue(v.Atoms.ConcatPair(a.Str(), b.Str())), nil
 		}
 		// Text then a safe integer, as in 'k' + i, formats the integer
 		// straight after the text: one allocation instead of two. Stored
@@ -2102,6 +2134,12 @@ func (v *Vm) execFusedOp(f *Frame, op *Op, resumable bool) execStatus {
 			return execContinue
 		}
 		return v.execArithOp(op.Arith, a, b)
+	case OpArithSetLocal:
+		b := v.pop()
+		if st := v.execArithOp(op.Arith, v.Stack[base+int(op.A)], b); st != execContinue {
+			return st
+		}
+		v.Stack[base+int(op.A)] = v.pop()
 	case OpForLoopLt, OpForLoopLe:
 		return v.execForLoop(f, op, resumable)
 	}

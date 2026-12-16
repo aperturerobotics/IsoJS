@@ -205,6 +205,8 @@ const (
 	OpArithLocalR
 	// OpArithLocals pushes local[A] Arith local[B].
 	OpArithLocals
+	// OpArithSetLocal pops the top and stores local[A] Arith top into local A.
+	OpArithSetLocal
 	// OpForLoopLt increments counter local A and jumps to C while it stays below local B.
 	OpForLoopLt
 	// OpForLoopLe increments counter local A and jumps to C while it stays at most local B.

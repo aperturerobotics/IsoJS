@@ -504,6 +504,10 @@ const (
 	OpArithLocalR
 	// OpArithLocals pushes local[A] Arith local[B].
 	OpArithLocals
+	// OpArithSetLocal pops the top and stores local[A] Arith top into local A,
+	// when the right-hand side does not write local[A]: ArithLocalL then
+	// SetLocal of the same local, as a compound assignment statement emits.
+	OpArithSetLocal
 	// OpDot2Locals pushes local[a] * local[b] + local[c] * local[d], packed as A = a | b<<16 and B = c | d<<16.
 	OpDot2Locals
 	// OpBitAnd evaluates &.
@@ -891,7 +895,7 @@ func DataOperand(op Op) (uint32, bool) {
 func DataOperands(op Op) []uint32 {
 	switch op.Code {
 	case OpGetLocal2, OpGetPropLocal, OpArithLocals, OpForLoopLt, OpForLoopLe,
-		OpAddLocal, OpAddLocalI, OpSubLocalI, OpArithLocalL, OpArithLocalR:
+		OpAddLocal, OpAddLocalI, OpSubLocalI, OpArithLocalL, OpArithLocalR, OpArithSetLocal:
 		return []uint32{op.A, op.B}
 	case OpAddMulLocals, OpSubMulLocals, OpMulAddLocals, OpMulSubLocals, OpDot2Locals:
 		return []uint32{op.A, op.B, op.C}
