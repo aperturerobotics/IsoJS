@@ -794,12 +794,26 @@ func Setup(m *vm.VM) {
 	setupEncoding(m)
 }
 
+// typedProtoProps is how many properties setupTyped defines on the
+// prototype of kind e: constructor, BYTES_PER_ELEMENT, four accessors, 30
+// methods and Symbol.iterator, and Uint8Array's four Base64 and hex methods.
+func typedProtoProps(e Elem) int {
+	if e == ElemU8 {
+		return 41
+	}
+	return 37
+}
+
 // setupTyped registers the typed array constructor of elem and its
 // prototype, in psychoscript's typed.rs and bytes.rs order: Uint8Array has
 // the Base64 and hex methods after toString.
 func setupTyped(m *vm.VM, e Elem) {
-	// The constructor carries from, of and BYTES_PER_ELEMENT.
+	// Size the prototype's property list for everything defined below, so
+	// it and its key index are built once instead of doubling.
 	proto := m.Realm.BytesProtos[e.Code()]
+	m.ReserveProps(proto, typedProtoProps(e))
+
+	// The constructor carries from, of and BYTES_PER_ELEMENT.
 	ctorID := m.Ctor(e.Name(), 3, typedArrayCtor(e), proto, vm.Undef())
 	m.Method(ctorID.Obj, "from", 1, typedFrom(e))
 	m.Method(ctorID.Obj, "of", 0, typedOf(e))

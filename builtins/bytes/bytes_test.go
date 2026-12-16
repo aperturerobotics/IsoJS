@@ -266,3 +266,15 @@ func TestBase64DecodeForgiving(t *testing.T) {
 		}
 	}
 }
+
+// TestTypedProtoProps holds typedProtoProps to the properties setupTyped
+// defines, so the reserved list is exactly as long as each prototype.
+func TestTypedProtoProps(t *testing.T) {
+	m := setupVM(t)
+	for _, e := range TypedElems {
+		props := m.Heap.Get(m.Realm.BytesProtos[e.Code()]).Props.List
+		if len(props) != typedProtoProps(e) {
+			t.Errorf("%s.prototype has %d properties, typedProtoProps says %d", e.Name(), len(props), typedProtoProps(e))
+		}
+	}
+}
