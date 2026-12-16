@@ -514,19 +514,76 @@ func aJoin(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	sep := ","
-	if a := vm.Arg(args, 0); !a.IsUndef() {
-		sep, err = v.ToString(a)
+	sep := vm.Arg(args, 0)
+	if sep.IsUndef() {
+		sep = v.StrVal(",")
+	}
+	return joined(v, id, sep)
+}
+
+// joined is psychoscript's joined: with no object among the separator and
+// the elements, they join directly; otherwise they are one list of string
+// conversions (vm.Conversions), holes and nullish elements as "", and an
+// element that is an array converts through its own toString.
+func joined(v *vm.VM, id vm.Id, sep vm.Value) (vm.Value, error) {
+	// Join primitives directly.
+	if err := v.Densify(id); err != nil {
+		return vm.UndefVal(), err
+	}
+	items := denseItems(v, id)
+	if sep.Kind != vm.KindObj && !slices.ContainsFunc(items, func(x vm.Value) bool { return x.Kind == vm.KindObj }) {
+		text, err := v.ToString(sep)
 		if err != nil {
 			return vm.UndefVal(), err
 		}
+		var seen []vm.Id
+		s, err := Join(v, id, text, &seen)
+		return v.StrVal(s), err
 	}
-	var seen []vm.Id
-	s, err := Join(v, id, sep, &seen)
+
+	// List the separator and the elements, nullish ones as "".
+	list := make([]vm.Value, 0, len(items)+1)
+	list = append(list, sep)
+	for _, x := range items {
+		if x.IsNullish() || x.Kind == vm.KindUninit {
+			x = v.StrVal("")
+		}
+		list = append(list, x)
+	}
+
+	// Convert the list, then join the primitives.
+	var c vm.Conversions
+	err := c.Convert(v, []vm.Hint{vm.HintString}, list, false)
+	var out vm.Value
+	if err == nil {
+		out, err = joinList(v, list)
+	}
+	c.Finish(v, err)
+	return out, err
+}
+
+// joinList joins list[1:] by the text of list[0], all primitives or opaque.
+func joinList(v *vm.VM, list []vm.Value) (vm.Value, error) {
+	// Read the separator, then append each element's text.
+	sep, err := v.ToString(list[0])
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	return v.StrVal(s), nil
+	var b strings.Builder
+	for i, x := range list[1:] {
+		if i > 0 {
+			b.WriteString(sep)
+		}
+		t, err := v.ToString(x)
+		if err != nil {
+			return vm.UndefVal(), err
+		}
+		b.WriteString(t)
+		if b.Len() > vm.MaxStringLen {
+			return vm.UndefVal(), v.ThrowRangeError("Invalid string length")
+		}
+	}
+	return v.StrVal(b.String()), nil
 }
 
 // aToString is psychoscript's a_to_string: it calls the receiver's join,
