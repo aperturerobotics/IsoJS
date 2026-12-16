@@ -68,6 +68,11 @@ const (
 	// FrameKindSetter is a setter an assignment runs in the loop: its return
 	// is dropped, since the assignment's value, if kept, lies below it.
 	FrameKindSetter
+	// FrameKindAsyncFresh is an async function activation that has not
+	// awaited yet. It holds no coroutine and no promise: its first await
+	// takes both and turns the frame into FrameKindAsync, and a return or
+	// throw before that settles a new promise as the call's result.
+	FrameKindAsyncFresh
 )
 
 // ResumeKind discriminates how a resumed generator reports back to its resumer.

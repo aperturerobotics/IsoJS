@@ -571,11 +571,11 @@ func (v *Vm) pushClosureFrame(id Id, fpos int, argc int, isBase, construct bool)
 	f.HBase = uint32(len(v.handlers))
 	f.Argc = uint32(argc)
 
-	// Mark the frame kind, giving an async function its own coroutine.
+	// Mark the frame kind. An async function takes its coroutine and
+	// promise at its first await, so one that never awaits takes neither.
 	f.Kind = FrameKind{Tag: FrameKindNormal}
 	if proto.IsAsync && !proto.IsGen {
-		// An async function settles its own promise through a coroutine.
-		f.Kind = FrameKind{Tag: FrameKindAsync, Coroutine: v.allocCoroutine(v.NewPromise())}
+		f.Kind = FrameKind{Tag: FrameKindAsyncFresh}
 	}
 	f.IsBase = isBase
 	f.YieldPC = NoYield
@@ -3363,6 +3363,23 @@ func (v *Vm) finishFrame(val Value) (Exit, bool) {
 		}
 		v.push(result)
 		return Exit{}, false
+	case FrameKindAsyncFresh:
+		// An async function that returns before awaiting settles a new
+		// promise, as its coroutine would have.
+		p := v.NewPromise()
+		if f.Func.IsEntry {
+			v.fulfillPromise(p, val)
+		} else {
+			v.ResolveWith(p, val)
+		}
+		if !f.Pinned {
+			pushFrameSlot(&v.spareFrames, f)
+		}
+		if f.IsBase {
+			return Exit{Kind: ExitReturn, Value: ObjValue(p)}, true
+		}
+		v.push(ObjValue(p))
+		return Exit{}, false
 	}
 
 	// Normal frame completion: return to caller or exit Run if base frame.
@@ -3416,11 +3433,20 @@ func (v *Vm) handleThrow(e Value) (bool, Exit, Value, bool) {
 				return false, Exit{}, e, true
 			}
 			continue
-		case FrameKindAsync:
-			// Reject the coroutine's promise and hand it to the caller instead of the exception.
-			// Settling dropped the coroutine's last hold on the frame.
-			result := v.coroutineResult(f.Kind.Coroutine)
-			v.settleCoroutine(f.Kind.Coroutine, ErrRes(e))
+		case FrameKindAsync, FrameKindAsyncFresh:
+			// Reject the coroutine's promise, or a new one for a frame that
+			// has not awaited, and hand it to the caller instead of the
+			// exception. Settling dropped the coroutine's last hold on the
+			// frame.
+			var result Value
+			if f.Kind.Tag == FrameKindAsync {
+				result = v.coroutineResult(f.Kind.Coroutine)
+				v.settleCoroutine(f.Kind.Coroutine, ErrRes(e))
+			} else if !fatal {
+				p := v.NewPromise()
+				v.RejectPromise(p, e)
+				result = ObjValue(p)
+			}
 			if !f.Pinned {
 				pushFrameSlot(&v.spareFrames, f)
 			}
