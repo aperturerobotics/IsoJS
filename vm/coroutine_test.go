@@ -270,28 +270,28 @@ func TestJobThenable(t *testing.T) {
 
 func TestReactionProgramResolveAndUnknown(t *testing.T) {
 	v := NewDefault()
-	if r := v.runJob(Job{Kind: JobReaction, Reaction: Reaction{Kind: ReactionProgram}, Outcome: Ok(NumValue(3))}); r.IsErr {
+	if r := v.runJob(&Job{Kind: JobReaction, Reaction: Reaction{Kind: ReactionProgram}, Outcome: Ok(NumValue(3))}); r.IsErr {
 		t.Fatal("ReactionProgram must not fail")
 	}
 	if v.Outcome == nil || v.Outcome.IsErr || v.Outcome.Value.Num != 3 {
 		t.Fatalf("ReactionProgram must record the outcome, got %+v", v.Outcome)
 	}
 	v.Outcome = nil
-	v.runJob(Job{Kind: JobReaction, Reaction: Reaction{Kind: ReactionProgram}, Outcome: ErrRes(NumValue(4))})
+	v.runJob(&Job{Kind: JobReaction, Reaction: Reaction{Kind: ReactionProgram}, Outcome: ErrRes(NumValue(4))})
 	if v.Outcome == nil || !v.Outcome.IsErr || v.Outcome.Err.Num != 4 {
 		t.Fatalf("ReactionProgram must record a failed outcome, got %+v", v.Outcome)
 	}
 
 	// ReactionResolve settles the target the same way.
 	a, b := v.NewPromise(), v.NewPromise()
-	v.runJob(Job{Kind: JobReaction, Reaction: Reaction{Kind: ReactionResolve, Target: a}, Outcome: Ok(NumValue(1))})
-	v.runJob(Job{Kind: JobReaction, Reaction: Reaction{Kind: ReactionResolve, Target: b}, Outcome: ErrRes(NumValue(2))})
+	v.runJob(&Job{Kind: JobReaction, Reaction: Reaction{Kind: ReactionResolve, Target: a}, Outcome: Ok(NumValue(1))})
+	v.runJob(&Job{Kind: JobReaction, Reaction: Reaction{Kind: ReactionResolve, Target: b}, Outcome: ErrRes(NumValue(2))})
 	wantFulfilled(t, v, a, 1)
 	wantRejected(t, v, b, NumValue(2))
 
 	// Kinds runJob does not handle do nothing.
 	before := v.Jobs.Len()
-	if r := v.runJob(Job{Kind: JobReaction, Reaction: Reaction{Kind: ReactionComb}, Outcome: Ok(NumValue(1))}); r.IsErr || r.Value.Kind != KindUndef {
+	if r := v.runJob(&Job{Kind: JobReaction, Reaction: Reaction{Kind: ReactionComb}, Outcome: Ok(NumValue(1))}); r.IsErr || r.Value.Kind != KindUndef {
 		t.Fatal("unhandled reaction kinds must return undefined")
 	}
 	if v.Jobs.Len() != before {
@@ -447,7 +447,7 @@ func TestReactionRestore(t *testing.T) {
 	v := NewDefault()
 	restore := func(stored, cleanup Res) Id {
 		d := v.NewPromise()
-		v.runJob(Job{Kind: JobReaction, Reaction: Reaction{Kind: ReactionRestore, Derived: d, Outcome: stored}, Outcome: cleanup})
+		v.runJob(&Job{Kind: JobReaction, Reaction: Reaction{Kind: ReactionRestore, Derived: d, Outcome: stored}, Outcome: cleanup})
 		return d
 	}
 	wantFulfilled(t, v, restore(Ok(NumValue(1)), Ok(NumValue(2))), 1)

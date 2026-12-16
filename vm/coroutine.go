@@ -713,7 +713,7 @@ func (v *Vm) Drive() Res {
 				}
 			}
 			v.handover()
-			if r := v.runJob(job); r.IsErr && v.Fatal != nil {
+			if r := v.runJob(&job); r.IsErr && v.Fatal != nil {
 				return r
 			}
 			continue
@@ -775,14 +775,14 @@ func (v *Vm) NeverSettlesError() Value {
 }
 
 // runJob executes a single microtask Job from the VM job queue.
-func (v *Vm) runJob(job Job) Res {
+func (v *Vm) runJob(job *Job) Res {
 	if job.Kind == JobThenable {
 		v.runThenableJob(job)
 		return Ok(UndefValue())
 	}
 
 	// Dispatch promise settlement reactions.
-	react := job.Reaction
+	react := &job.Reaction
 	switch react.Kind {
 	case ReactionProgram:
 		out := job.Outcome
@@ -842,7 +842,7 @@ func (v *Vm) runJob(job Job) Res {
 	case ReactionGenReturn:
 		v.asyncGeneratorFinish(react.GenID, job.Outcome)
 	case ReactionFromSync:
-		return v.fromSyncSettled(react, job.Outcome)
+		return v.fromSyncSettled(*react, job.Outcome)
 	}
 	return Ok(UndefValue())
 }

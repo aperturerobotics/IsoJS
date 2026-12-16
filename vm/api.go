@@ -627,7 +627,7 @@ func (v *Vm) ResolveWith(p Id, val Value) {
 // unless a resolver already ran. A job with no Then reads the thenable's
 // program getter for it first: a throw rejects p, and a then that is not
 // callable fulfills p with the thenable itself.
-func (v *Vm) runThenableJob(job Job) {
+func (v *Vm) runThenableJob(job *Job) {
 	// Make the resolvers, and read the then getter when the job has none.
 	resolve, reject := v.CreateResolvers(job.Promise)
 	then := job.Then
@@ -695,7 +695,7 @@ func (v *Vm) PerformThen(p Id, reaction Reaction) {
 func (v *Vm) RunJobs() error {
 	for v.Jobs.Len() > 0 {
 		job := v.Jobs.Pop()
-		v.runJob(job)
+		v.runJob(&job)
 		if v.Fatal != nil {
 			return fmt.Errorf("%s", v.Fatal.Message)
 		}
@@ -723,7 +723,7 @@ func (v *Vm) RunJobsUntil(p Value) error {
 	pd := v.Heap.Get(p.Obj).Promise()
 	for pd != nil && pd.Status == PromisePending && v.Jobs.Len() > 0 {
 		job := v.Jobs.Pop()
-		v.runJob(job)
+		v.runJob(&job)
 		if v.Fatal != nil {
 			return fmt.Errorf("%s", v.Fatal.Message)
 		}
