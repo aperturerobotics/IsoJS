@@ -175,6 +175,7 @@ func getDirect(v *vm.VM, val vm.Value) (vm.Value, vm.Value, error) {
 	if err != nil {
 		return vm.UndefVal(), vm.UndefVal(), err
 	}
+	v.Fuel(vm.NativeFuel)
 	return val, next, nil
 }
 
@@ -205,13 +206,22 @@ func inheritsIterator(v *vm.VM, val vm.Value) bool {
 // from the helper's frame.
 func getFlattenable(v *vm.VM, val vm.Value, allowStrings bool, name, site string) (iter, next vm.Value, read bool, err error) {
 	// Only an object other than a namespace, or an allowed string, flattens.
+	// The check enters flattenable, calls $IsObject on anything but a string,
+	// and $Describe when it fails.
+	v.Fuel(vm.FnFuel)
+	if val.Kind != vm.KindStr {
+		v.Fuel(vm.NativeFuel)
+	}
 	ok := (val.Kind == vm.KindStr && allowStrings) ||
 		(val.Kind == vm.KindObj && v.Obj(val.Obj).Kind != vm.ObjNamespace)
 	if !ok {
+		v.Fuel(vm.NativeFuel)
 		return vm.UndefVal(), vm.UndefVal(), false, v.ThrowTypeError(fmt.Sprintf("%s expects an iterable or iterator, received %s.", name, v.DescribeValue(val)))
 	}
 	if val.Kind == vm.KindStr {
-		// Strings iterate by code point.
+		// Strings iterate by code point, costing the counted call of their
+		// iterator method and the read of its next.
+		v.Fuel(2 * vm.NativeFuel)
 		var chars []vm.Value
 		for _, r := range v.Text(val.Str) {
 			chars = append(chars, v.StrVal(string(r)))
@@ -230,7 +240,7 @@ func getFlattenable(v *vm.VM, val vm.Value, allowStrings bool, name, site string
 		if !v.IsCallable(symMethod) {
 			return vm.UndefVal(), vm.UndefVal(), false, v.ThrowTypeError(site + " is not a function.")
 		}
-		iter, err := v.Invoke(symMethod, val, nil)
+		iter, err := v.InvokeCounted(symMethod, val, nil)
 		if err != nil {
 			return vm.UndefVal(), vm.UndefVal(), false, err
 		}
@@ -258,14 +268,32 @@ func directRead(v *vm.VM, val vm.Value) (iter, next vm.Value, read bool, err err
 	return iter, next, err != nil && val.Kind == vm.KindObj, err
 }
 
+// steppedDirectly reports whether psychoscript steps iter without counting
+// a call of its next: a built-in iterator, a generator or a helper.
+func steppedDirectly(v *vm.VM, iter vm.Value) bool {
+	if iter.Kind != vm.KindObj {
+		return false
+	}
+	switch v.Obj(iter.Obj).Kind {
+	case vm.ObjExoticIter, vm.ObjMapIter, vm.ObjGenerator, vm.ObjIterHelper:
+		return true
+	}
+	return false
+}
+
 // stepRecord calls next on iter and reads { done, value }. A next that is
-// not callable is a failed call named site.
+// not callable is a failed call named site. The call is counted unless the
+// reference steps iter directly.
 func stepRecord(v *vm.VM, iter, next vm.Value, site string) (vm.Value, bool, error) {
 	// Invoke next.call(iter) and inspect { done, value }.
 	if !v.IsCallable(next) {
 		return vm.UndefVal(), true, v.ThrowTypeError(site + " is not a function.")
 	}
-	res, err := v.Invoke(next, iter, nil)
+	call := v.InvokeCounted
+	if steppedDirectly(v, iter) {
+		call = v.Invoke
+	}
+	res, err := call(next, iter, nil)
 	if err != nil {
 		return vm.UndefVal(), true, err
 	}
@@ -304,36 +332,84 @@ func closeIterAs(v *vm.VM, iter vm.Value, notObject string) error {
 // closeIterRead is closeIterAs, reporting read when what failed was a
 // program getter for return.
 func closeIterRead(v *vm.VM, iter vm.Value, notObject string) (read bool, err error) {
+	_, read, err = callReturn(v, iter, notObject)
+	return read, err
+}
+
+// callReturn is closeIterRead, also giving the return method it called, or
+// undefined when it called none.
+func callReturn(v *vm.VM, iter vm.Value, notObject string) (retFn vm.Value, read bool, err error) {
 	// Look up return(); a missing or nullish one closes nothing.
 	if iter.Kind != vm.KindObj {
-		return false, nil
+		return vm.UndefVal(), false, nil
 	}
-	retFn, err := v.Get(iter.Obj, v.Names.Return)
+	retFn, err = v.Get(iter.Obj, v.Names.Return)
 	if err != nil {
-		return true, err
+		return vm.UndefVal(), true, err
 	}
 	if retFn.IsNullish() {
-		return false, nil
+		return vm.UndefVal(), false, nil
 	}
 
 	// Call it and check its result.
 	if !v.IsCallable(retFn) {
-		return false, v.ThrowTypeError("Iterator return must be a function.")
+		return vm.UndefVal(), false, v.ThrowTypeError("Iterator return must be a function.")
 	}
 	res, err := v.Invoke(retFn, iter, nil)
 	if err != nil {
-		return false, err
+		return vm.UndefVal(), false, err
 	}
 	if res.Kind != vm.KindObj {
-		return false, v.ThrowTypeError(notObject)
+		return vm.UndefVal(), false, v.ThrowTypeError(notObject)
 	}
-	return false, nil
+	return retFn, false, nil
+}
+
+// closeRecord closes iter as a prelude loop left early does, spending the
+// close's fuel once it succeeds.
+func closeRecord(v *vm.VM, iter vm.Value) error {
+	cost := v.CloseFuel(iter)
+	if err := closeIter(v, iter); err != nil {
+		return err
+	}
+	v.Fuel(cost)
+	return nil
+}
+
+// closeSource is the prelude's closeIterator, which closes a helper before
+// its first value: its entry, then once a return method succeeded the
+// $IsObject check of its result, and the method's own call when native.
+func closeSource(v *vm.VM, iter vm.Value) error {
+	// Enter, close, then pay for the check.
+	v.Fuel(vm.FnFuel)
+	retFn, _, err := callReturn(v, iter, "Iterator return() must return an object.")
+	if err != nil || retFn.IsUndef() {
+		return err
+	}
+	if v.Obj(retFn.Obj).Kind != vm.ObjClosure {
+		v.Fuel(vm.NativeFuel)
+	}
+	v.Fuel(vm.NativeFuel)
+	return nil
 }
 
 func closeOnError(v *vm.VM, iter vm.Value, origErr error) error {
-	// Close iter ignoring any secondary error so origErr is preserved.
+	// Close iter ignoring any secondary error so origErr is preserved; the
+	// close's fuel is spent however it went.
+	cost := v.CloseFuel(iter)
 	_ = closeIter(v, iter)
+	v.Fuel(cost)
 	return origErr
+}
+
+// primed makes a helper as psychoscript does: its prelude generator called,
+// prime entered, and its first next run to the first yield. The maker ends
+// as a bytecode built-in.
+func primed(v *vm.VM, h *Helper) vm.Value {
+	v.Fuel(2*vm.FnFuel + vm.NativeFuel)
+	r := newHelper(v, h)
+	v.BytecodeBuiltin()
+	return r
 }
 
 func newHelper(v *vm.VM, h *Helper) vm.Value {
@@ -350,16 +426,23 @@ func newHelper(v *vm.VM, h *Helper) vm.Value {
 func iteratorFrom(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Return the argument itself when it already inherits Iterator.prototype,
 	// without reading its Symbol.iterator, as psychoscript's iterator_from.
-	// Any other iterable's iterator is wrapped, even one that inherits.
-	if arg := vm.Arg(args, 0); inheritsIterator(v, arg) {
+	// Any other iterable's iterator is wrapped, even one that inherits. The
+	// prelude's Iterator$from calls $IsObject, and $Inherits on an object.
+	arg := vm.Arg(args, 0)
+	v.Fuel(vm.FnFuel + vm.NativeFuel)
+	if arg.Kind == vm.KindObj {
+		v.Fuel(vm.NativeFuel)
+	}
+	if inheritsIterator(v, arg) {
+		v.BytecodeBuiltin()
 		return arg, nil
 	}
 	site := v.CalleeName()
-	iter, next, _, err := getFlattenable(v, vm.Arg(args, 0), true, "Iterator.from", site)
+	iter, next, _, err := getFlattenable(v, arg, true, "Iterator.from", site)
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	return newHelper(v, &Helper{
+	return primed(v, &Helper{
 		Iter:  iter,
 		Next:  next,
 		Op:    HelperWrap,
@@ -370,6 +453,7 @@ func iteratorFrom(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, err
 
 func callbackHelper(v *vm.VM, this vm.Value, args []vm.Value, op HelperOp, name string) (vm.Value, error) {
 	// Read next before checking the callback; neither failure closes.
+	v.Fuel(vm.FnFuel)
 	iter, next, err := getDirect(v, this)
 	if err != nil {
 		return vm.UndefVal(), err
@@ -378,7 +462,8 @@ func callbackHelper(v *vm.VM, this vm.Value, args []vm.Value, op HelperOp, name 
 	if err := v.RequireCallback(cb, "Iterator.prototype."+name); err != nil {
 		return vm.UndefVal(), err
 	}
-	return newHelper(v, &Helper{
+	v.Fuel(vm.NativeFuel)
+	return primed(v, &Helper{
 		Iter:  iter,
 		Next:  next,
 		Op:    op,
@@ -390,10 +475,12 @@ func callbackHelper(v *vm.VM, this vm.Value, args []vm.Value, op HelperOp, name 
 
 func countHelper(v *vm.VM, this vm.Value, args []vm.Value, op HelperOp, name string) (vm.Value, error) {
 	// Read next before converting the count; neither failure closes.
+	v.Fuel(vm.FnFuel)
 	iter, next, err := getDirect(v, this)
 	if err != nil {
 		return vm.UndefVal(), err
 	}
+	v.Fuel(vm.FnFuel)
 	num, err := v.ToNumber(vm.Arg(args, 0))
 	if err != nil {
 		return vm.UndefVal(), err
@@ -407,7 +494,7 @@ func countHelper(v *vm.VM, this vm.Value, args []vm.Value, op HelperOp, name str
 	if math.IsNaN(num) || limit < 0 {
 		return vm.UndefVal(), v.ThrowRangeError(fmt.Sprintf("Iterator.prototype.%s expects a non-negative count, received %s.", name, vm.NumToString(num)))
 	}
-	return newHelper(v, &Helper{
+	return primed(v, &Helper{
 		Iter:  iter,
 		Next:  next,
 		Op:    op,
@@ -467,21 +554,27 @@ func helperReturn(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, err
 	started := h.State == HelperSuspended
 	h.State = HelperDone
 	if !started {
-		if err := closeIterAs(v, h.Iter, "Iterator return() must return an object."); err != nil {
+		if err := closeSource(v, h.Iter); err != nil {
 			return vm.UndefVal(), err
 		}
 		return v.IterResult(vm.UndefVal(), true), nil
 	}
+
+	// Close flatMap's inner record first, then the source; each close that
+	// succeeds spends its fuel.
 	if h.HasInner {
 		h.HasInner = false
-		if read, err := closeIterRead(v, h.InnerIter, "Iterator return() result must be an object."); err != nil {
+		cost := v.CloseFuel(h.InnerIter)
+		read, err := closeIterRead(v, h.InnerIter, "Iterator return() result must be an object.")
+		if err != nil {
 			if !read {
-				_ = closeIter(v, h.Iter)
+				_ = closeRecord(v, h.Iter)
 			}
 			return vm.UndefVal(), err
 		}
+		v.Fuel(cost)
 	}
-	if err := closeIter(v, h.Iter); err != nil {
+	if err := closeRecord(v, h.Iter); err != nil {
 		return vm.UndefVal(), err
 	}
 	return v.IterResult(vm.UndefVal(), true), nil
@@ -499,10 +592,13 @@ func helperNext(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error
 	if h.State == HelperDone {
 		return v.IterResult(vm.UndefVal(), true), nil
 	}
+
+	// A helper resumed at its yield owes its loop's back-edge.
+	l := helperLoop{back: h.State == HelperSuspended}
 	h.State = HelperRunning
 
 	// Step the helper and mark it done when the underlying iterator throws.
-	val, done, err := stepHelper(v, h)
+	val, done, err := l.step(v, h)
 	if err != nil {
 		h.State = HelperDone
 		return vm.UndefVal(), err
@@ -515,20 +611,47 @@ func helperNext(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error
 	return v.IterResult(val, false), nil
 }
 
-func stepHelper(v *vm.VM, h *Helper) (vm.Value, bool, error) {
-	// Execute the helper's operation until it yields one value or completes.
+// helperLoop is one next() of a helper as psychoscript's prelude generator
+// runs it: back is the back-edge its loop owes, spent once before it steps
+// again. A resume at the yield owes one, as do a value filter rejected and
+// one drop skipped.
+type helperLoop struct {
+	back bool
+}
+
+// edge spends the back-edge the loop owes, once.
+func (l *helperLoop) edge(v *vm.VM) {
+	if l.back {
+		l.back = false
+		v.FuelStep()
+	}
+}
+
+// next spends the owed back-edge, then steps h's source.
+func (l *helperLoop) next(v *vm.VM, h *Helper) (vm.Value, bool, error) {
+	l.edge(v)
+	return stepRecord(v, h.Iter, h.Next, h.siteName())
+}
+
+// call calls h's callback with a value and its index, counted.
+func (l *helperLoop) call(v *vm.VM, h *Helper, val vm.Value) (vm.Value, error) {
+	idx := h.Counter
+	h.Counter++
+	return v.InvokeCounted(h.Fn, vm.UndefVal(), []vm.Value{val, vm.NumVal(idx)})
+}
+
+// step runs the helper's operation until it yields one value or completes.
+func (l *helperLoop) step(v *vm.VM, h *Helper) (vm.Value, bool, error) {
 	switch h.Op {
 	case HelperWrap:
-		return stepRecord(v, h.Iter, h.Next, h.siteName())
+		return l.next(v, h)
 
 	case HelperMap:
-		val, done, err := stepRecord(v, h.Iter, h.Next, h.siteName())
+		val, done, err := l.next(v, h)
 		if err != nil || done {
 			return vm.UndefVal(), true, err
 		}
-		idx := h.Counter
-		h.Counter++
-		mapped, err := v.Invoke(h.Fn, vm.UndefVal(), []vm.Value{val, vm.NumVal(idx)})
+		mapped, err := l.call(v, h, val)
 		if err != nil {
 			return vm.UndefVal(), true, closeOnError(v, h.Iter, err)
 		}
@@ -536,13 +659,12 @@ func stepHelper(v *vm.VM, h *Helper) (vm.Value, bool, error) {
 
 	case HelperFilter:
 		for {
-			val, done, err := stepRecord(v, h.Iter, h.Next, h.siteName())
+			val, done, err := l.next(v, h)
 			if err != nil || done {
 				return vm.UndefVal(), true, err
 			}
-			idx := h.Counter
-			h.Counter++
-			keep, err := v.Invoke(h.Fn, vm.UndefVal(), []vm.Value{val, vm.NumVal(idx)})
+			l.back = true
+			keep, err := l.call(v, h, val)
 			if err != nil {
 				return vm.UndefVal(), true, closeOnError(v, h.Iter, err)
 			}
@@ -552,68 +674,98 @@ func stepHelper(v *vm.VM, h *Helper) (vm.Value, bool, error) {
 		}
 
 	case HelperTake:
-		if h.Limit <= 0 {
-			if err := closeIter(v, h.Iter); err != nil {
-				return vm.UndefVal(), true, err
-			}
-			return vm.UndefVal(), true, nil
-		}
-		h.Limit--
-		return stepRecord(v, h.Iter, h.Next, h.siteName())
+		return l.take(v, h)
 
 	case HelperDrop:
 		for h.Limit > 0 {
-			h.Limit--
-			_, done, err := stepRecord(v, h.Iter, h.Next, h.siteName())
+			_, done, err := l.next(v, h)
 			if err != nil || done {
 				return vm.UndefVal(), true, err
 			}
+			h.Limit--
+			l.back = true
 		}
-		return stepRecord(v, h.Iter, h.Next, h.siteName())
+		return l.next(v, h)
 
 	case HelperFlatMap:
-		for {
-			if h.HasInner {
-				val, done, err := stepRecord(v, h.InnerIter, h.InnerNext, "The called value")
-				if err != nil {
-					h.HasInner = false
-					return vm.UndefVal(), true, closeOnError(v, h.Iter, err)
-				}
-				if !done {
-					return val, false, nil
-				}
-				h.HasInner = false
-			}
-			outerVal, done, err := stepRecord(v, h.Iter, h.Next, h.siteName())
-			if err != nil || done {
-				return vm.UndefVal(), true, err
-			}
-			idx := h.Counter
-			h.Counter++
-			mapped, err := v.Invoke(h.Fn, vm.UndefVal(), []vm.Value{outerVal, vm.NumVal(idx)})
-			if err != nil {
-				return vm.UndefVal(), true, closeOnError(v, h.Iter, err)
-			}
-			inIter, inNext, read, err := getFlattenable(v, mapped, false, "Iterator.prototype.flatMap", h.siteName())
-			if read {
-				return vm.UndefVal(), true, err
-			}
-			if err != nil {
-				return vm.UndefVal(), true, closeOnError(v, h.Iter, err)
-			}
-			h.InnerIter = inIter
-			h.InnerNext = inNext
-			h.HasInner = true
-		}
+		return l.flatMap(v, h)
 
 	default:
 		return vm.UndefVal(), true, nil
 	}
 }
 
+// take yields the next value while the count lasts. Once it is spent the
+// source closes: as a loop left early once the helper yielded, else with
+// closeIterator.
+func (l *helperLoop) take(v *vm.VM, h *Helper) (vm.Value, bool, error) {
+	// Close the source once the count is spent.
+	if h.Limit <= 0 {
+		var err error
+		if l.back {
+			err = closeRecord(v, h.Iter)
+		} else {
+			err = closeSource(v, h.Iter)
+		}
+		return vm.UndefVal(), true, err
+	}
+
+	// Step the source, counting the value.
+	h.Limit--
+	return l.next(v, h)
+}
+
+// flatMap yields the inner record's next value, opening the next inner record
+// from the source when one is done. A finished inner record costs its loop's
+// back-edge; opening one costs flattenable's check and its $Direct.
+func (l *helperLoop) flatMap(v *vm.VM, h *Helper) (vm.Value, bool, error) {
+	for {
+		// Step the inner record while there is one.
+		if h.HasInner {
+			l.edge(v)
+			val, done, err := stepRecord(v, h.InnerIter, h.InnerNext, "The called value")
+			if err != nil {
+				h.HasInner = false
+				return vm.UndefVal(), true, closeOnError(v, h.Iter, err)
+			}
+			if !done {
+				return val, false, nil
+			}
+			h.HasInner = false
+			v.FuelStep()
+		}
+
+		// Map the source's next value and open what the callback returned.
+		outerVal, done, err := l.next(v, h)
+		if err != nil || done {
+			return vm.UndefVal(), true, err
+		}
+		mapped, err := l.call(v, h, outerVal)
+		if err != nil {
+			return vm.UndefVal(), true, closeOnError(v, h.Iter, err)
+		}
+		inIter, inNext, read, err := getFlattenable(v, mapped, false, "Iterator.prototype.flatMap", h.siteName())
+		if read {
+			return vm.UndefVal(), true, err
+		}
+		if err != nil {
+			return vm.UndefVal(), true, closeOnError(v, h.Iter, err)
+		}
+		h.InnerIter = inIter
+		h.InnerNext = inNext
+		h.HasInner = true
+	}
+}
+
+// The consumers run as psychoscript's prelude loops over the iterator do: a
+// prologue, then one back-edge per value the loop goes on from. A consumer
+// that stops early closes the iterator and spends the close's fuel; one that
+// finishes, or stops, ends as a bytecode built-in.
+
 func itToArray(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Drain the iterator into a new Array.
 	site := v.CalleeName()
+	v.Fuel(vm.FnFuel)
 	iter, next, err := getDirect(v, this)
 	if err != nil {
 		return vm.UndefVal(), err
@@ -625,21 +777,36 @@ func itToArray(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error)
 			return vm.UndefVal(), err
 		}
 		if done {
+			v.BytecodeBuiltin()
 			return v.NewArray(out), nil
 		}
 		out = append(out, val)
+		v.FuelStep()
 	}
+}
+
+// testPrologue is iteratorTest's prologue for forEach, some, every and find:
+// the method and iteratorTest entered, the record read, the callback checked.
+func testPrologue(v *vm.VM, this vm.Value, args []vm.Value, name string) (iter, next, cb vm.Value, err error) {
+	// Enter both, read next, then check the callback.
+	v.Fuel(2 * vm.FnFuel)
+	iter, next, err = getDirect(v, this)
+	if err != nil {
+		return iter, next, cb, err
+	}
+	cb = vm.Arg(args, 0)
+	if err := v.RequireCallback(cb, "Iterator.prototype."+name); err != nil {
+		return iter, next, cb, err
+	}
+	v.Fuel(vm.NativeFuel)
+	return iter, next, cb, nil
 }
 
 func itForEach(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Invoke callback(value, counter) for every element of the iterator.
 	site := v.CalleeName()
-	iter, next, err := getDirect(v, this)
+	iter, next, cb, err := testPrologue(v, this, args, "forEach")
 	if err != nil {
-		return vm.UndefVal(), err
-	}
-	cb := vm.Arg(args, 0)
-	if err := v.RequireCallback(cb, "Iterator.prototype.forEach"); err != nil {
 		return vm.UndefVal(), err
 	}
 	run := v.PrepareCallback(cb)
@@ -650,33 +817,33 @@ func itForEach(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, err
 			return vm.UndefVal(), err
 		}
 		if done {
+			v.BytecodeBuiltin()
 			return vm.UndefVal(), nil
 		}
 		if _, err := run.Invoke(vm.UndefVal(), argv.set(val, vm.NumVal(counter))); err != nil {
 			return vm.UndefVal(), closeOnError(v, iter, err)
 		}
+		v.FuelStep()
 	}
 }
 
 func itPredicate(v *vm.VM, this vm.Value, args []vm.Value, mode string) (vm.Value, error) {
 	// Shared loop for some, every, and find with early iterator closing.
 	site := v.CalleeName()
-	iter, next, err := getDirect(v, this)
+	iter, next, cb, err := testPrologue(v, this, args, mode)
 	if err != nil {
-		return vm.UndefVal(), err
-	}
-	cb := vm.Arg(args, 0)
-	if err := v.RequireCallback(cb, "Iterator.prototype."+mode); err != nil {
 		return vm.UndefVal(), err
 	}
 	run := v.PrepareCallback(cb)
 	var argv callArgs
 	for counter := 0.0; ; counter++ {
+		// Step, ending with the method's answer once the iterator is done.
 		val, done, err := stepRecord(v, iter, next, site)
 		if err != nil {
 			return vm.UndefVal(), err
 		}
 		if done {
+			v.BytecodeBuiltin()
 			if mode == "every" {
 				return vm.BoolVal(true), nil
 			}
@@ -685,29 +852,25 @@ func itPredicate(v *vm.VM, this vm.Value, args []vm.Value, mode string) (vm.Valu
 			}
 			return vm.UndefVal(), nil
 		}
+
+		// Decide on the value; a decision closes the iterator.
 		res, err := run.Invoke(vm.UndefVal(), argv.set(val, vm.NumVal(counter)))
 		if err != nil {
 			return vm.UndefVal(), closeOnError(v, iter, err)
 		}
 		truthy := v.Truthy(res)
-		if mode == "some" && truthy {
-			if err := closeIter(v, iter); err != nil {
-				return vm.UndefVal(), err
-			}
-			return vm.BoolVal(true), nil
+		if stop := mode == "every" && !truthy || mode != "every" && truthy; !stop {
+			v.FuelStep()
+			continue
 		}
-		if mode == "every" && !truthy {
-			if err := closeIter(v, iter); err != nil {
-				return vm.UndefVal(), err
-			}
-			return vm.BoolVal(false), nil
+		if err := closeRecord(v, iter); err != nil {
+			return vm.UndefVal(), err
 		}
-		if mode == "find" && truthy {
-			if err := closeIter(v, iter); err != nil {
-				return vm.UndefVal(), err
-			}
+		v.BytecodeBuiltin()
+		if mode == "find" {
 			return val, nil
 		}
+		return vm.BoolVal(mode == "some"), nil
 	}
 }
 
@@ -726,6 +889,7 @@ func itFind(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 func itReduce(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Fold iterator elements left-to-right with optional initial accumulator.
 	site := v.CalleeName()
+	v.Fuel(vm.FnFuel)
 	iter, next, err := getDirect(v, this)
 	if err != nil {
 		return vm.UndefVal(), err
@@ -736,11 +900,12 @@ func itReduce(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 	if err := v.RequireCallback(cb, "Iterator.prototype.reduce"); err != nil {
 		return vm.UndefVal(), err
 	}
+	v.Fuel(vm.NativeFuel)
 	run := v.PrepareCallback(cb)
 	var argv callArgs
 
 	// Take the initial accumulator from the arguments, or else from the first
-	// element.
+	// element, which costs the loop's back-edge.
 	hasAcc := len(args) >= 2
 	var acc vm.Value
 	counter := 0.0
@@ -756,6 +921,7 @@ func itReduce(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 		}
 		acc = first
 		counter = 1.0
+		v.FuelStep()
 	}
 
 	// Fold each remaining element into the accumulator.
@@ -765,12 +931,14 @@ func itReduce(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 			return vm.UndefVal(), err
 		}
 		if done {
+			v.BytecodeBuiltin()
 			return acc, nil
 		}
 		acc, err = run.Invoke(vm.UndefVal(), argv.set(acc, val, vm.NumVal(counter)))
 		if err != nil {
 			return vm.UndefVal(), closeOnError(v, iter, err)
 		}
+		v.FuelStep()
 	}
 }
 

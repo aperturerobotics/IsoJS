@@ -167,6 +167,12 @@ func (v *Vm) closeFuel(it Value) int32 {
 	return 0
 }
 
+// CloseFuel is closeFuel for a built-in that closes an iterator as a
+// psychoscript prelude loop does, spending it once the close succeeds.
+func (v *Vm) CloseFuel(it Value) int32 {
+	return v.closeFuel(it)
+}
+
 // builtinIter reports whether id is an iterator the VM steps itself.
 func (v *Vm) builtinIter(id Id) bool {
 	switch v.Heap.Get(id).Kind {
