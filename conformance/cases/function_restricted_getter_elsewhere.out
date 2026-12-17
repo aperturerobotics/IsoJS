@@ -1,0 +1,11 @@
+dp-size!TypeError:.prototype.x called on incompatible receiver a data object.
+dp-caller!TypeError:'caller' and 'arguments' are restricted function properties and cannot be accessed in this context.
+dp-set!TypeError:'caller' and 'arguments' are restricted function properties and cannot be accessed in this context.
+dp-desc!TypeError:.prototype.x called on incompatible receiver a data object.
+read!TypeError:'caller' and 'arguments' are restricted function properties and cannot be accessed in this context.
+tmpl!TypeError:'caller' and 'arguments' are restricted function properties and cannot be accessed in this context.
+write!TypeError:'caller' and 'arguments' are restricted function properties and cannot be accessed in this context.
+read-arg!TypeError:'caller' and 'arguments' are restricted function properties and cannot be accessed in this context.
+call!TypeError:'caller' and 'arguments' are restricted function properties and cannot be accessed in this context.
+fn-caller!TypeError:'caller' and 'arguments' are restricted function properties and cannot be accessed in this context.
+proto-caller!TypeError:'caller' and 'arguments' are restricted function properties and cannot be accessed in this context.

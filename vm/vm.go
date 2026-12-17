@@ -1626,13 +1626,18 @@ func (v *Vm) getProp(id Id, key Atom, receiver Value) Res {
 // other than its own answers as psychoscript's companion_value does: with the
 // built-in getter of that key on receiver's chain, or the accessor error.
 func (v *Vm) readGetter(g Id, key Atom, receiver Value) Res {
-	// A companion under another key defers to the getter that key names.
+	// A super read names its base in the error.
 	shown := receiver
 	if v.superRead {
 		shown, v.superRead = ObjValue(v.superReadBase), false
 	}
+
+	// A companion under another key defers to the getter that key names. A
+	// restricted half (Function.prototype's caller and arguments) throws its
+	// own error under any key, as accessor_read checks is_restricted before
+	// is_companion (accessors.rs 140-146).
 	obj := v.Heap.Get(g)
-	if obj.Flags&FlagCompanion != 0 {
+	if obj.Flags&(FlagCompanion|FlagRestricted) == FlagCompanion {
 		if nd := obj.Native(); nd != nil && nd.Name != "get "+v.Atoms.Text(key) {
 			own := v.builtinGetter(receiver, key)
 			if own == NoID {
