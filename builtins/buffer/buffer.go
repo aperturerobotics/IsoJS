@@ -609,6 +609,9 @@ func bufferAlloc(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 	if err != nil {
 		return vm.UndefVal(), err
 	}
+	if err := v.AdmitHeap(n, false); err != nil {
+		return vm.UndefVal(), err
+	}
 	data := make([]byte, n)
 	if fill := vm.Arg(args, 1); !fill.IsUndef() {
 		enc := encUTF8
@@ -628,6 +631,9 @@ func bufferAlloc(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 func bufferAllocUnsafe(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	n, err := size(v, vm.Arg(args, 0))
 	if err != nil {
+		return vm.UndefVal(), err
+	}
+	if err := v.AdmitHeap(n, false); err != nil {
 		return vm.UndefVal(), err
 	}
 	return wrap(v, make([]byte, n)), nil

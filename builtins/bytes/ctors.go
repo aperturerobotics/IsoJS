@@ -62,6 +62,9 @@ func arrayBufferCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Valu
 	if !ok || n > float64(vm.MaxArrayItems)*8 {
 		return vm.Undef(), m.ThrowRangeError("Invalid array buffer length")
 	}
+	if err := m.AdmitHeap(int(n), false); err != nil {
+		return vm.Undef(), err
+	}
 	return NewTyped(m, make([]byte, int(n)), ElemArrayBuffer), nil
 }
 
@@ -132,6 +135,9 @@ func typedArrayCtor(elem Elem) vm.HostFn {
 		}
 		if n > math.MaxInt/elem.Size() {
 			return vm.Undef(), m.ThrowRangeError("Invalid typed array length")
+		}
+		if err := m.AdmitHeap(n*elem.Size(), false); err != nil {
+			return vm.Undef(), err
 		}
 		return NewTyped(m, make([]byte, n*elem.Size()), elem), nil
 	}

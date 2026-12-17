@@ -615,6 +615,39 @@ func (v *Vm) chargeHeap(n uint64) {
 	}
 }
 
+// admitHeap admits n bytes about to be allocated, as psychoscript's
+// heap_admit does before a large backing: when the debt would pass the
+// ceiling it records the memory limit's fatal error and returns false,
+// and the caller allocates nothing. It charges nothing; the allocation
+// charges as usual. A run that already failed admits nothing.
+func (v *Vm) admitHeap(n uint64) bool {
+	// Without a limit everything is admitted; within the ceiling, as long
+	// as the run has not failed, so are n bytes.
+	m := v.HeapMeter
+	if m == nil || m.Limit == 0 {
+		return true
+	}
+	if v.Fatal == nil && satAdd(m.Debt, n) <= v.heapCeiling(m) {
+		return true
+	}
+	v.OutOfMemory()
+	return false
+}
+
+// AdmitHeap is admitHeap for a built-in about to allocate n bytes of
+// storage, or n array elements when items is set: it returns the fatal
+// error's throw, which no handler catches, when the limit refuses them.
+func (v *Vm) AdmitHeap(n int, items bool) error {
+	bytes := uint64(n)
+	if items {
+		bytes *= elementBytes
+	}
+	if v.admitHeap(bytes) {
+		return nil
+	}
+	return v.Throw(UndefValue())
+}
+
 // NewObject allocates an ordinary object inheriting from Object.prototype.
 func (v *Vm) NewObject() Id {
 	id, _ := v.newObject(v.Realm.ObjectProto, ObjOrdinary)
@@ -1642,7 +1675,9 @@ func (v *Vm) setArrayLength(id Id, val Value) Res {
 	// slots.
 	obj := v.Heap.Get(id)
 	if obj.Flags&FlagSparse != 0 {
-		v.unsparse(id, length)
+		if !v.unsparse(id, length) {
+			return ErrRes(UndefValue())
+		}
 		return Ok(val)
 	}
 	if length <= len(obj.Items) {
@@ -1652,8 +1687,7 @@ func (v *Vm) setArrayLength(id Id, val Value) Res {
 
 	// Admit the new holes against the heap limit, then charge and add them.
 	grown := uint64(length-len(obj.Items)) * elementBytes
-	if m := v.HeapMeter; m != nil && m.Limit > 0 && satAdd(m.Debt, grown) > v.heapCeiling(m) {
-		v.OutOfMemory()
+	if !v.admitHeap(grown) {
 		return ErrRes(UndefValue())
 	}
 	v.chargeHeap(grown)

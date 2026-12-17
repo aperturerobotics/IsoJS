@@ -83,11 +83,18 @@ func (v *Vm) SparseTail(id Id) []IndexValue {
 
 // unsparse makes sparse array id dense at length n, which is at most
 // MaxArrayItems: far elements below n move into Items, and the rest, the
-// index properties and the stored length are dropped.
-func (v *Vm) unsparse(id Id, n int) {
-	// Collect the far elements, then drop their properties and the length.
-	tail := v.SparseTail(id)
+// index properties and the stored length are dropped. The new holes are
+// admitted against the heap limit first, as psychoscript's unsparse does;
+// when the limit refuses them it returns false with the array unchanged
+// and the run's fatal error recorded.
+func (v *Vm) unsparse(id Id, n int) bool {
+	// Admit the growth, then collect the far elements and drop their
+	// properties and the length.
 	obj := v.Heap.Get(id)
+	if n > len(obj.Items) && !v.admitHeap(uint64(n-len(obj.Items))*elementBytes) {
+		return false
+	}
+	tail := v.SparseTail(id)
 	for _, e := range tail {
 		obj.Props.Delete(v.Atoms.Intern(strconv.Itoa(e.Index)))
 	}
@@ -109,10 +116,12 @@ func (v *Vm) unsparse(id Id, n int) {
 			obj.Items[e.Index] = e.Value
 		}
 	}
+	return true
 }
 
 // Densify makes array id dense for code that walks its items. A sparse
-// array longer than MaxArrayItems fails with a RangeError.
+// array longer than MaxArrayItems fails with a RangeError, and one whose
+// holes the heap limit refuses ends the run.
 func (v *Vm) Densify(id Id) error {
 	// A dense array needs nothing; a sparse one fits within the bound.
 	obj := v.Heap.Get(id)
@@ -123,7 +132,9 @@ func (v *Vm) Densify(id Id) error {
 	if n > MaxArrayItems {
 		return v.ThrowRangeError("Invalid array length.")
 	}
-	v.unsparse(id, n)
+	if !v.unsparse(id, n) {
+		return v.Throw(UndefValue())
+	}
 	return nil
 }
 
@@ -145,7 +156,8 @@ func (v *Vm) farElement(id Id, idx int) Value {
 
 // densifyWalked makes src dense when it is a sparse array the VM walks
 // itself, as psychoscript's iterate_to_vec does before spreading or
-// collecting it. A length past MaxArrayItems is a RangeError.
+// collecting it. A length past MaxArrayItems is a RangeError, and holes
+// the heap limit refuses end the run.
 func (v *Vm) densifyWalked(src Value) *Value {
 	// Only a sparse array iterated by the built-in values method qualifies.
 	if src.Kind != KindObj {
@@ -159,7 +171,10 @@ func (v *Vm) densifyWalked(src Value) *Value {
 		e := v.RangeError("Invalid array length")
 		return &e
 	}
-	v.unsparse(src.Obj(), v.arrayLen(obj))
+	if !v.unsparse(src.Obj(), v.arrayLen(obj)) {
+		e := UndefValue()
+		return &e
+	}
 	return nil
 }
 

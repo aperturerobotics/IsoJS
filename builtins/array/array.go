@@ -223,7 +223,11 @@ func arrayCtor(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 		if math.IsNaN(n) || math.IsInf(n, 0) || n < 0 || n > float64(vm.MaxArrayItems) || math.Trunc(n) != n {
 			return vm.UndefVal(), v.ThrowRangeError("Invalid array length.")
 		}
-		// Every element starts as a hole.
+		// Every element starts as a hole, admitted against the heap limit
+		// before the backing is made.
+		if err := v.AdmitHeap(int(n), true); err != nil {
+			return vm.UndefVal(), err
+		}
 		holes := make([]vm.Value, int(n))
 		for i := range holes {
 			holes[i] = vm.Value{Kind: vm.KindUninit}
@@ -879,7 +883,13 @@ func aSlice(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 	}
 
 	// Copy the items in range, then a sparse array's far elements, with
-	// holes between them.
+	// holes between them; a sparse array's range is admitted against the
+	// heap limit first, as psychoscript's slice_sparse does.
+	if v.IsSparse(id) {
+		if err := v.AdmitHeap(end-start, true); err != nil {
+			return vm.UndefVal(), err
+		}
+	}
 	out := make([]vm.Value, end-start)
 	items := denseItems(v, id)
 	for i := range out {
