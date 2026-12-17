@@ -327,20 +327,21 @@ hot:
 				pc, budget, sp = f.PC, v.budget, len(v.Stack)
 			}
 		case OpLt, OpLe, OpGt, OpGe, OpStrictEq, OpStrictNe:
-			// Numbers compare here; a strict equality of any other pair asks
-			// strictLeaf, and a relational leaves to runFrames.
+			// Numbers compare here; any other pair asks cmpLeaf, which
+			// leaves what it cannot answer to runFrames.
 			a, b := &stk[sp-2], &stk[sp-1]
 			var r bool
-			switch {
-			case a.Kind == KindNum && b.Kind == KindNum:
+			if a.Kind == KindNum && b.Kind == KindNum {
 				r = compareOp(op.Code, a.Num, b.Num)
-			case op.Code == OpStrictEq || op.Code == OpStrictNe:
+			} else {
 				f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
-				r = v.strictLeaf(op.Code == OpStrictNe)
+				var ok bool
+				r, ok = v.cmpLeaf(op.Code, a, b)
 				pc, budget, sp = f.PC, v.budget, len(v.Stack)
+				if !ok {
+					break hot
+				}
 				a = &stk[sp-2]
-			default:
-				break hot
 			}
 			*a = Value{Kind: KindBool, Bool: r}
 			sp--
@@ -370,6 +371,10 @@ hot:
 					taken = c.Num == 0 || c.Num != c.Num
 				case KindNull, KindUndef:
 					taken = true
+				case KindObj:
+					// Every object is truthy.
+				case KindStr:
+					taken = v.Atoms.empty(c.Str())
 				default:
 					break hot
 				}
@@ -385,16 +390,17 @@ hot:
 				taken = !compareNum(op.Arith, a.Num, float64(op.Imm))
 			default:
 				a, b := &stk[sp-2], &stk[sp-1]
-				switch {
-				case a.Kind == KindNum && b.Kind == KindNum:
+				if a.Kind == KindNum && b.Kind == KindNum {
 					taken = !compareNum(op.Arith, a.Num, b.Num)
-				case op.Arith == ArithStrictEq || op.Arith == ArithStrictNe:
+				} else {
 					f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
-					taken = !v.strictLeaf(op.Arith == ArithStrictNe)
+					r, ok := v.cmpLeaf(arithOpCodes[op.Arith], a, b)
 					pc, budget, sp = f.PC, v.budget, len(v.Stack)
+					if !ok {
+						break hot
+					}
+					taken = !r
 					op = &code[pc]
-				default:
-					break hot
 				}
 				pops = 2
 			}
@@ -415,13 +421,27 @@ hot:
 			// steps over the jump, and a false one jumps to B. Its own case
 			// keeps the shared jump case above as compiled before the fusion.
 			a, b := &stk[base+int(op.A)], &stk[sp-1]
-			if a.Kind != KindNum || b.Kind != KindNum {
-				break hot
-			}
-			if compareNum(op.Arith, a.Num, b.Num) {
-				sp--
-				pc += 2
-				continue
+			if a.Kind == KindNum && b.Kind == KindNum {
+				if compareNum(op.Arith, a.Num, b.Num) {
+					sp--
+					pc += 2
+					continue
+				}
+			} else {
+				// Any other pair asks cmpLeaf, branching on its answer here so
+				// the number test above stays as compiled before.
+				f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+				r, ok := v.cmpLeaf(arithOpCodes[op.Arith], a, b)
+				pc, budget, sp = f.PC, v.budget, len(v.Stack)
+				if !ok {
+					break hot
+				}
+				if r {
+					sp--
+					pc += 2
+					continue
+				}
+				op = &code[pc]
 			}
 			target := int(op.B)
 			if target <= pc {
@@ -435,12 +455,25 @@ hot:
 			continue
 		case OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal:
 			a, b := &stk[base+int(op.A)], &stk[base+int(op.B)]
-			if a.Kind != KindNum || b.Kind != KindNum {
-				break hot
-			}
-			lt := a.Num < b.Num
-			if op.Code == OpJumpIfFalseLeLocal {
-				lt = a.Num <= b.Num
+			var lt bool
+			if a.Kind == KindNum && b.Kind == KindNum {
+				lt = a.Num < b.Num
+				if op.Code == OpJumpIfFalseLeLocal {
+					lt = a.Num <= b.Num
+				}
+			} else {
+				c := OpLt
+				if op.Code == OpJumpIfFalseLeLocal {
+					c = OpLe
+				}
+				f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+				var ok bool
+				lt, ok = v.cmpLeaf(c, a, b)
+				pc, budget, sp = f.PC, v.budget, len(v.Stack)
+				if !ok {
+					break hot
+				}
+				op = &code[pc]
 			}
 			if !lt {
 				pc = int(op.C)
@@ -737,13 +770,38 @@ func constValue(c OpCode) Value {
 	return Value{Kind: KindUndef}
 }
 
-// strictLeaf reports whether the top two values of v.Stack are strictly
-// equal, or unequal when ne, for runHot, which stores its state before the
-// call so nothing of its own stays live across it. It neither throws nor
-// changes the VM's stack, budget or frames.
-func (v *Vm) strictLeaf(ne bool) bool {
-	n := len(v.Stack)
-	return v.StrictEq(v.Stack[n-2], v.Stack[n-1]) != ne
+// cmpLeaf evaluates comparison opcode c on a and b, two values of v.Stack,
+// for runHot, which stores its state before the call so nothing of its own
+// stays live across it, and passes the opcode its op names. It answers a
+// strict equality of any pair itself and asks relLeaf for a relational; ok
+// is false for a pair neither answers, which runFrames decides. It neither
+// throws nor changes the VM's stack, budget or frames.
+func (v *Vm) cmpLeaf(c OpCode, a, b *Value) (r, ok bool) {
+	switch c {
+	case OpStrictEq:
+		return v.StrictEq(*a, *b), true
+	case OpStrictNe:
+		return !v.StrictEq(*a, *b), true
+	case OpLt, OpLe, OpGt, OpGe:
+		return v.relLeaf(c, a, b)
+	}
+	return false, false
+}
+
+// relLeaf evaluates relational c on a and b for cmpLeaf when both are flat
+// strings, comparing their text in UTF-16 order without flattening or
+// converting anything; ok is false for any other pair.
+func (v *Vm) relLeaf(c OpCode, a, b *Value) (r, ok bool) {
+	// Only two flat strings compare here.
+	if a.Kind != KindStr || b.Kind != KindStr {
+		return false, false
+	}
+	ta, oka := v.Atoms.flatText(a.Str())
+	tb, okb := v.Atoms.flatText(b.Str())
+	if !oka || !okb {
+		return false, false
+	}
+	return compareStrings(c, ta, tb), true
 }
 
 // compareOp evaluates OpLt, OpLe, OpGt, OpGe, OpStrictEq or OpStrictNe on two
