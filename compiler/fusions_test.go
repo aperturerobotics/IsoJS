@@ -377,3 +377,31 @@ func TestForOfTestsAtBottom(t *testing.T) {
 		t.Fatalf("continue should jump to the back edge at %d: %+v", steps[1], f.Code)
 	}
 }
+
+func TestPlainCallLoadsUndefinedThis(t *testing.T) {
+	// A callee read from a local carries the undefined receiver, and the
+	// argument read after it stays a separate GetLocal.
+	_, _, f := compileF(t, "function f(g, x) { return g(x); }")
+	want := []OpCode{OpGetLocal, OpGetLocal, OpCall}
+	for i, code := range want {
+		if f.Code[i].Code != code {
+			t.Fatalf("want %v at %d in %+v", code, i, f.Code)
+		}
+	}
+	if f.Code[0].Flags != LoadThisUndef || f.Code[1].Flags != 0 {
+		t.Fatalf("only the callee load should carry LoadThisUndef: %+v", f.Code)
+	}
+
+	// A callee stored and kept by TeeLocal carries it too.
+	_, _, f = compileF(t, "function f(xs) { for (const g of xs) g(1); }")
+	if !slices.ContainsFunc(f.Code, func(op Op) bool { return op.Code == OpTeeLocal && op.Flags == LoadThisUndef }) {
+		t.Fatalf("want a TeeLocal with LoadThisUndef in %+v", f.Code)
+	}
+
+	// A callee whose value a jump joins keeps its own Undef.
+	_, _, f = compileF(t, "function f(c, g, h) { return (c ? g : h)(1); }")
+	call := slices.IndexFunc(f.Code, func(op Op) bool { return op.Code == OpCall })
+	if call < 0 || !slices.ContainsFunc(f.Code[:call], func(op Op) bool { return op.Code == OpUndef }) {
+		t.Fatalf("joined callee should keep Undef in %+v", f.Code)
+	}
+}

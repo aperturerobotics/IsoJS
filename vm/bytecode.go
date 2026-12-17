@@ -81,9 +81,10 @@ const (
 
 	// Locals, globals, cells, and upvalues.
 
-	// OpGetLocal pushes local A.
+	// OpGetLocal pushes local A, then undefined with LoadThisUndef in Flags.
 	OpGetLocal
-	// OpSetLocal stores the top into local A, keeping it.
+	// OpSetLocal stores the top into local A, keeping it, then pushes
+	// undefined with LoadThisUndef in Flags.
 	OpSetLocal
 	// OpGetLocal2 pushes local A, then local B.
 	OpGetLocal2
@@ -93,7 +94,8 @@ const (
 	OpGetGlobal
 	// OpSetGlobal stores the top into global slot A, keeping it, and mirrors it into the global name map.
 	OpSetGlobal
-	// OpGetUpval pushes upvalue A.
+	// OpGetUpval pushes upvalue A, then undefined with LoadThisUndef in
+	// Flags.
 	OpGetUpval
 	// OpSetUpval stores the top into upvalue A.
 	OpSetUpval

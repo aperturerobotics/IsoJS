@@ -836,6 +836,9 @@ func (v *Vm) runFrames(resumable bool) bool {
 			// operand to a temporary first, since growing could move it.
 			d := v.reserve()
 			*d = v.Stack[base+int(op.A)]
+			if op.Flags != 0 {
+				v.Stack = append(v.Stack, Value{})
+			}
 			continue
 		case OpGetLocal2:
 			d := v.reserve()
@@ -852,6 +855,9 @@ func (v *Vm) runFrames(resumable bool) bool {
 			f.PC--
 		case OpSetLocal:
 			v.Stack[base+int(op.A)] = v.Stack[len(v.Stack)-1]
+			if op.Flags != 0 {
+				v.Stack = append(v.Stack, Value{})
+			}
 			continue
 		case OpSetLocalPop:
 			n := len(v.Stack) - 1
@@ -880,6 +886,9 @@ func (v *Vm) runFrames(resumable bool) bool {
 		case OpGetUpval:
 			d := v.reserve()
 			*d = v.Cells[f.Upvals[op.A]]
+			if op.Flags != 0 {
+				v.Stack = append(v.Stack, Value{})
+			}
 			continue
 		case OpGetUpvalChk:
 			val := v.Cells[f.Upvals[op.A]]
@@ -1683,8 +1692,14 @@ func (v *Vm) execOp(f *Frame, op *Op, resumable bool) execStatus {
 	// Locals, globals, upvalues, and cells.
 	case OpGetLocal:
 		v.push(v.Stack[f.Base+2+int(op.A)])
+		if op.Flags != 0 {
+			v.push(Value{})
+		}
 	case OpSetLocal:
 		v.Stack[f.Base+2+int(op.A)] = v.top()
+		if op.Flags != 0 {
+			v.push(Value{})
+		}
 	case OpGetLocal2:
 		v.push(v.Stack[f.Base+2+int(op.A)])
 		v.push(v.Stack[f.Base+2+int(op.B)])
@@ -1708,6 +1723,9 @@ func (v *Vm) execOp(f *Frame, op *Op, resumable bool) execStatus {
 		}
 	case OpGetUpval:
 		v.push(v.Cells[f.Upvals[op.A]])
+		if op.Flags != 0 {
+			v.push(Value{})
+		}
 	case OpSetUpval:
 		v.Cells[f.Upvals[op.A]] = v.top()
 	case OpGetUpvalChk:

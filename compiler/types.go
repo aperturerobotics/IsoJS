@@ -95,6 +95,11 @@ const (
 	// the iterator is done.
 	IterNextLoop uint8 = 1
 
+	// LoadThisUndef in OpGetLocal's, OpTeeLocal's or OpGetUpval's Flags pushes an
+	// undefined receiver after the value: a plain call's callee and this in
+	// one dispatch.
+	LoadThisUndef uint8 = 1
+
 	// ProgramSourceTag identifies top-level program prototypes.
 	ProgramSourceTag uint32 = 0
 
@@ -360,7 +365,7 @@ const (
 
 	// Locals, cells, upvalues, globals
 
-	// OpGetLocal pushes local A.
+	// OpGetLocal pushes local A, then undefined with LoadThisUndef in Flags.
 	OpGetLocal
 	// OpGetLocal2 pushes local A, then local B.
 	OpGetLocal2
@@ -378,7 +383,8 @@ const (
 	OpGetCellChk
 	// OpSetCell pops the top into the cell in local slot A.
 	OpSetCell
-	// OpGetUpval pushes upvalue A.
+	// OpGetUpval pushes upvalue A, then undefined with LoadThisUndef in
+	// Flags.
 	OpGetUpval
 	// OpGetUpvalChk pushes upvalue A, checking initialization against atom B.
 	OpGetUpvalChk
@@ -710,7 +716,8 @@ const (
 	OpDelegateResult
 	// OpAwait awaits the top.
 	OpAwait
-	// OpTeeLocal stores the top into local A, keeping it.
+	// OpTeeLocal stores the top into local A, keeping it, then pushes
+	// undefined with LoadThisUndef in Flags.
 	OpTeeLocal
 	// OpGetPropThis pushes property atom A of the this binding, using inline
 	// cache slot B; it fuses OpThis and OpGetProp.

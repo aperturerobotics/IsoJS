@@ -35,12 +35,16 @@ hot:
 		}
 		switch op.Code {
 		case OpGetLocal:
-			if sp == len(stk) {
+			// A call's callee read with its receiver leaves to runFrames.
+			if sp == len(stk) || op.Flags != 0 {
 				break hot
 			}
 			copyWords(&stk[sp], &stk[base+int(op.A)])
 			sp++
 		case OpSetLocal:
+			if op.Flags != 0 {
+				break hot
+			}
 			copyWords(&stk[base+int(op.A)], &stk[sp-1])
 		case OpInt:
 			if sp == len(stk) {

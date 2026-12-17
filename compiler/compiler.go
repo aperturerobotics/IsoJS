@@ -430,13 +430,13 @@ func (c *bytecodeCompiler) emit(op Op) int {
 		}
 
 		// GetLocal(a) + GetLocal(b) -> GetLocal2(a, b).
-		if prev.Code == OpGetLocal && op.Code == OpGetLocal {
+		if prev.Code == OpGetLocal && prev.Flags == 0 && op.Code == OpGetLocal {
 			f.code[lastIdx] = Op{Code: OpGetLocal2, A: prev.A, B: op.A}
 			return lastIdx
 		}
 
 		// GetLocal(i) + GetProp(a, _) -> GetPropLocal(i, a).
-		if prev.Code == OpGetLocal && op.Code == OpGetProp && op.Flags == 0 && prev.A <= math.MaxUint16 {
+		if prev.Code == OpGetLocal && prev.Flags == 0 && op.Code == OpGetProp && op.Flags == 0 && prev.A <= math.MaxUint16 {
 			f.pos[lastIdx] = pos
 			f.code[lastIdx] = Op{Code: OpGetPropLocal, A: prev.A, B: op.A}
 			return lastIdx
@@ -599,6 +599,9 @@ func fuseLocalImm(f *fnState, i int, arith Arith, k int32) (int, bool) {
 		return 0, false
 	}
 	get := f.code[i-1]
+	if get.Flags != 0 {
+		return 0, false
+	}
 	switch get.Code {
 	case OpGetLocal:
 		f.code[i-1] = Op{Code: OpArithLocalI, Arith: arith, A: get.A, I: k}
@@ -623,7 +626,7 @@ func fuseLocalImm(f *fnState, i int, arith Arith, k int32) (int, bool) {
 func fuseImmStore(f *fnState, i int) bool {
 	// Match a load, an immediate add or subtract, and a store to one local.
 	get, ar, set := f.code[i], f.code[i+1], f.code[i+2]
-	if get.Code != OpGetLocal || set.Code != OpSetLocal || get.A != set.A {
+	if get.Code != OpGetLocal || get.Flags != 0 || set.Code != OpSetLocal || get.A != set.A {
 		return false
 	}
 	var code OpCode
@@ -4154,9 +4157,24 @@ func (c *bytecodeCompiler) compileCall(call *CallExpr) *CompileError {
 	if err := c.compileExpr(call.Callee); err != nil {
 		return err
 	}
-	c.emit(Op{Code: OpUndef})
+	c.emitThisUndef()
 	c.emitOptCall(call)
 	return c.emitCallArgs(call.Callee, call.Args, false)
+}
+
+// emitThisUndef pushes a plain call's undefined receiver: a callee read
+// from a local or upvalue, or stored to a local and kept, in the same
+// basic block takes LoadThisUndef, so
+// the pair costs one dispatch, and any other callee gets an OpUndef.
+func (c *bytecodeCompiler) emitThisUndef() {
+	f := c.cur()
+	if n := len(f.code); n > 0 && f.barrier != n {
+		if last := &f.code[n-1]; (last.Code == OpGetLocal || last.Code == OpTeeLocal || last.Code == OpGetUpval) && last.Flags == 0 {
+			last.Flags = LoadThisUndef
+			return
+		}
+	}
+	c.emit(Op{Code: OpUndef})
 }
 
 // emitOptCall emits, for an optional call f?.(...) with [callee, receiver]

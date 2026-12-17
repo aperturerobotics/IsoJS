@@ -38,6 +38,11 @@ const (
 // done.
 const IterNextLoop uint8 = 1
 
+// LoadThisUndef in OpGetLocal's, OpSetLocal's or OpGetUpval's Flags, matching
+// compiler.LoadThisUndef, pushes an undefined receiver after the value: a
+// plain call's callee and this in one dispatch.
+const LoadThisUndef uint8 = 1
+
 // exoticExhausted marks an exotic iterator that has reported done; it stays
 // done even if its target later grows, as %ArrayIteratorPrototype%.next
 // requires.
