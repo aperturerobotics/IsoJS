@@ -335,9 +335,10 @@ func collectArrayLike(v *vm.VM, src vm.Value, each func(int, vm.Value) (vm.Value
 		v.BytecodeBuiltin()
 		return out, nil
 	}
-	if src.Kind != vm.KindObj || v.Obj(src.Obj()).Kind == vm.ObjPromise {
-		// A promise iterates nothing, so neither it nor a primitive is a source.
-		if src.Kind != vm.KindObj || !v.IsIterable(src) {
+	if src.Kind != vm.KindObj || v.Obj(src.Obj()).Kind == vm.ObjPromise || v.IsNamespace(src) {
+		// A promise iterates nothing and a namespace is not data, so neither
+		// they nor a primitive is a source.
+		if src.Kind != vm.KindObj || v.IsNamespace(src) || !v.IsIterable(src) {
 			return nil, v.Throw(v.InvalidData(fmt.Sprintf("Array.from expects an iterable or array-like value, received %s.", v.DescribeValue(src))))
 		}
 	}

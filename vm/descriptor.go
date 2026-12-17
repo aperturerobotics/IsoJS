@@ -51,9 +51,10 @@ func (d *Descriptor) makesEnumerable() bool { return d.HasEnumerable && d.Enumer
 // ToDescriptor reads a property descriptor from val (ToPropertyDescriptor),
 // running getters, in the order the specification gives.
 func (v *Vm) ToDescriptor(val Value) (Descriptor, error) {
-	// Only an object describes a property.
+	// Only an object describes a property, and a namespace of host
+	// functions is not one, as psychoscript's property_descriptor refuses.
 	var d Descriptor
-	if val.Kind != KindObj {
+	if val.Kind != KindObj || v.IsNamespace(val) {
 		return d, v.ThrowTypeError("Property description must be an object: " + v.DescribeValue(val))
 	}
 

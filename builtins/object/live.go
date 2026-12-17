@@ -204,7 +204,7 @@ func liveAssign(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Va
 	// getters run as psychoscript's copy_by_frame runs them.
 	v.ProgramReads()
 	target := jsvm.Arg(args, 0)
-	if target.Kind != jsvm.KindObj {
+	if target.Kind != jsvm.KindObj || v.IsNamespace(target) {
 		return jsvm.UndefValue(), v.ThrowTypeError("Object.assign expects a data object or array target, received " + v.DescribeValue(target) + ".")
 	}
 	var sources []jsvm.Value
@@ -400,12 +400,12 @@ func protoValue(p jsvm.Id) jsvm.Value {
 
 // liveCreate is Object.create.
 func liveCreate(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	// The prototype is an object or null.
+	// The prototype is an object, but not a namespace, or null.
 	proto := jsvm.NoID
-	switch p := jsvm.Arg(args, 0); p.Kind {
-	case jsvm.KindObj:
+	switch p := jsvm.Arg(args, 0); {
+	case p.Kind == jsvm.KindObj && !v.IsNamespace(p):
 		proto = p.Obj()
-	case jsvm.KindNull:
+	case p.Kind == jsvm.KindNull:
 	default:
 		return jsvm.UndefValue(), v.ThrowTypeError("Object prototype may only be an Object or null.")
 	}
@@ -423,7 +423,7 @@ func liveCreate(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Va
 // requireTarget returns the object Object.defineProperty or defineProperties
 // defines on.
 func requireTarget(v *jsvm.Vm, x jsvm.Value, name string) (jsvm.Id, error) {
-	if x.Kind != jsvm.KindObj {
+	if x.Kind != jsvm.KindObj || v.IsNamespace(x) {
 		return jsvm.NoID, v.ThrowTypeError("Object." + name + " called on non-object")
 	}
 	return x.Obj(), nil
@@ -513,13 +513,17 @@ func liveDefineProperties(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id
 	return jsvm.ObjValue(id), nil
 }
 
-// requireCoercible is RequireObjectCoercible for the descriptor readers.
+// requireCoercible is RequireObjectCoercible for the descriptor readers,
+// which also refuse a namespace of host functions as psychoscript's
+// require_coercible does.
 func requireCoercible(v *jsvm.Vm, x jsvm.Value, name string) error {
-	switch x.Kind {
-	case jsvm.KindNull:
+	switch {
+	case x.Kind == jsvm.KindNull:
 		return v.ThrowTypeError("Object." + name + " cannot convert null to an object.")
-	case jsvm.KindUndef, jsvm.KindUninit:
+	case x.Kind == jsvm.KindUndef, x.Kind == jsvm.KindUninit:
 		return v.ThrowTypeError("Object." + name + " cannot convert undefined to an object.")
+	case v.IsNamespace(x):
+		return v.ThrowTypeError("Object." + name + " cannot read " + v.NamespaceRoot(x.Obj()) + ": it is a namespace of host functions, not an object.")
 	}
 	return nil
 }
@@ -608,13 +612,14 @@ func liveGetOwnPropertyDescriptors(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, 
 // liveGetOwnPropertyNames is Object.getOwnPropertyNames: the own string keys,
 // enumerable or not.
 func liveGetOwnPropertyNames(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	// Reject null and undefined, then list the string keys.
+	// A namespace lists its names; otherwise reject null and undefined,
+	// then list the string keys.
 	x := jsvm.Arg(args, 0)
-	if err := requireCoercible(v, x, "getOwnPropertyNames"); err != nil {
-		return jsvm.UndefValue(), err
-	}
 	if v.IsNamespace(x) {
 		return namespaceNames(v, x.Obj())
+	}
+	if err := requireCoercible(v, x, "getOwnPropertyNames"); err != nil {
+		return jsvm.UndefValue(), err
 	}
 	var out []jsvm.Value
 	for _, k := range ownPropertyKeys(v, x) {
@@ -759,15 +764,22 @@ func liveHasOwnProperty(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.I
 
 // liveIsPrototypeOf is Object.prototype.isPrototypeOf.
 func liveIsPrototypeOf(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	// A primitive receiver is incompatible; otherwise walk the argument's chain.
-	if this.Kind != jsvm.KindObj {
+	// A primitive or namespace receiver is incompatible; otherwise walk the
+	// argument's chain.
+	if this.Kind != jsvm.KindObj || v.IsNamespace(this) {
 		return jsvm.UndefValue(), incompatible(v, "Object.prototype.isPrototypeOf", this)
 	}
 	x := jsvm.Arg(args, 0)
 	if x.Kind != jsvm.KindObj {
 		return jsvm.BoolValue(false), nil
 	}
-	for cur := v.Heap.Get(x.Obj()).Proto; cur != jsvm.NoID; cur = v.Heap.Get(cur).Proto {
+	start := v.Heap.Get(x.Obj()).Proto
+	if v.IsNamespace(x) {
+		// psychoscript's ns_ref gives a namespace Function.prototype, which
+		// only this walk sees; IsoJS keeps it unset so no read walks it.
+		start = v.Realm.FunctionProto
+	}
+	for cur := start; cur != jsvm.NoID; cur = v.Heap.Get(cur).Proto {
 		if cur == this.Obj() {
 			return jsvm.BoolValue(true), nil
 		}
@@ -823,10 +835,11 @@ func liveProtoToString(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (
 // liveProtoToLocaleString is Object.prototype.toLocaleString, which calls
 // the receiver's toString.
 func liveProtoToLocaleString(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	// Refuse a nullish receiver, then call its toString, a non-callable one
-	// named by the program's call as psychoscript's invoke names it.
-	switch this.Kind {
-	case jsvm.KindUndef, jsvm.KindUninit, jsvm.KindNull:
+	// Refuse a nullish or namespace receiver, with the same message as
+	// psychoscript, then call its toString, a non-callable one named by the
+	// program's call as psychoscript's invoke names it.
+	switch {
+	case this.Kind == jsvm.KindUndef, this.Kind == jsvm.KindUninit, this.Kind == jsvm.KindNull, v.IsNamespace(this):
 		return jsvm.UndefValue(), v.ThrowTypeError("Object.prototype.toLocaleString called on null or undefined.")
 	}
 	fn, err := v.MethodOf(this, "toString")

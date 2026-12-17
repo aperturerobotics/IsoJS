@@ -1,0 +1,44 @@
+keys ["tools","bad","then"]
+values threw TypeError Object.values(...) cannot read host.ns: it is a namespace of host functions, not plain data. Use Object.keys(host.ns) for its names.
+entries threw TypeError Object.entries(...) cannot read host.ns: it is a namespace of host functions, not plain data. Use Object.keys(host.ns) for its names.
+gopn ["tools","bad","then"]
+gops threw TypeError Object.getOwnPropertySymbols cannot read host.ns: it is a namespace of host functions, not an object.
+gopd threw TypeError Object.getOwnPropertyDescriptor cannot read host.ns: it is a namespace of host functions, not an object.
+gopds threw TypeError Object.getOwnPropertyDescriptors cannot read host.ns: it is a namespace of host functions, not an object.
+dp threw TypeError Object.defineProperty called on non-object
+dps threw TypeError Object.defineProperties called on non-object
+gpo threw TypeError Object.getPrototypeOf cannot convert a namespace reference to an object.
+spo undefined
+create threw TypeError Object prototype may only be an Object or null.
+assign to threw TypeError Object.assign expects a data object or array target, received a namespace reference.
+assign from threw TypeError Object.assign(...) cannot read host.ns: it is a namespace of host functions, not plain data. Use Object.keys(host.ns) for its names.
+freeze {}
+isFrozen true
+seal {}
+isSealed true
+pe {}
+isExt false
+is true
+fromEntries threw TypeError for...of requires an iterable value, received a namespace reference.
+groupBy threw TypeError for...of requires an iterable value, received a namespace reference.
+hasOwn threw TypeError Object.hasOwn(...) cannot read host.ns: it is a namespace of host functions, not plain data. Use Object.keys(host.ns) for its names.
+hop threw TypeError Object.prototype.hasOwnProperty cannot read host.ns: it is a namespace of host functions, not an object.
+pie threw TypeError Object.prototype.propertyIsEnumerable cannot read host.ns: it is a namespace of host functions, not an object.
+ipo threw TypeError Object.prototype.isPrototypeOf called on incompatible receiver a namespace reference.
+ipo2 true
+ts [object Object]
+tls threw TypeError Object.prototype.toLocaleString called on null or undefined.
+vo {}
+in threw TypeError Binary operators require data values.
+instanceof false
+delete threw TypeError Only data fields may be deleted.
+set threw TypeError Only data fields may be assigned.
+spread threw TypeError Object spread cannot read host.ns: it is a namespace of host functions, not plain data. Use Object.keys(host.ns) for its names.
+forin ["tools","bad","then"]
+json {}
+sc threw TypeError DataCloneError: a namespace reference could not be cloned.
+str [object Object]
+tmpl [object Object]
+arrfrom threw TypeError Array.from expects an iterable or array-like value, received a namespace reference.
+eq threw TypeError Binary operators require data values.
+plus threw TypeError Binary operators require data values.
