@@ -27,8 +27,14 @@ func HasMark(s string) bool {
 
 // UnitsOf decodes a string that may contain U+10FFFF lone-surrogate markers
 // into its UTF-16 code unit sequence. A rune takes at least as many bytes
-// as units, so the result is allocated once at len(s) units.
+// as units, so the result is allocated once at len(s) units. The empty
+// string has no units and gives nil.
 func UnitsOf(s string) []uint16 {
+	// The empty string allocates nothing.
+	if s == "" {
+		return nil
+	}
+
 	// Widen the leading ASCII run byte by byte, which is the whole of most
 	// text.
 	out := make([]uint16, len(s))
