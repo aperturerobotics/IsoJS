@@ -33,41 +33,34 @@ func (in *Interned) Add(h uint64, id vm.Id) {
 	in.byHash[h] = id
 }
 
-// Forget removes freed BigInt id of value bn from the interner.
-func (in *Interned) Forget(id vm.Id, bn *BigNum) {
-	// Remove from byHash (promoting any matching collision) or from collided.
-	if in.byHash == nil {
-		return
-	}
-	h := hashBigNum(bn)
-	if cur, ok := in.byHash[h]; ok && cur == id {
-		delete(in.byHash, h)
-		for i, c := range in.collided {
-			if c.hash == h {
-				in.byHash[h] = c.id
-				in.collided[i] = in.collided[len(in.collided)-1]
-				in.collided = in.collided[:len(in.collided)-1]
-				return
-			}
-		}
-		return
-	}
-	for i, c := range in.collided {
-		if c.id == id {
-			in.collided[i] = in.collided[len(in.collided)-1]
-			in.collided = in.collided[:len(in.collided)-1]
-			return
+// PruneDead drops every interned BigInt the collector's mark did not
+// reach, then promotes a surviving collision into each hash left empty,
+// so the table holds its entries weakly (vm.WeakInterner).
+func (in *Interned) PruneDead(live func(vm.Id) bool) {
+	// Drop dead primary entries and dead collisions.
+	for h, id := range in.byHash {
+		if !live(id) {
+			delete(in.byHash, h)
 		}
 	}
-}
+	kept := in.collided[:0]
+	for _, c := range in.collided {
+		if live(c.id) {
+			kept = append(kept, c)
+		}
+	}
+	clear(in.collided[len(kept):])
+	in.collided = kept
 
-// TraceRefs passes the collector every interned BigInt, which the
-// interner keeps until Forget.
-func (in *Interned) TraceRefs(visit func(vm.Value)) {
-	for _, id := range in.byHash {
-		visit(vm.BigValue(id))
+	// Move a collision into each primary slot that is now free.
+	kept = in.collided[:0]
+	for _, c := range in.collided {
+		if _, ok := in.byHash[c.hash]; !ok {
+			in.byHash[c.hash] = c.id
+			continue
+		}
+		kept = append(kept, c)
 	}
-	for _, e := range in.collided {
-		visit(vm.BigValue(e.id))
-	}
+	clear(in.collided[len(kept):])
+	in.collided = kept
 }

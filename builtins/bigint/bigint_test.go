@@ -63,24 +63,6 @@ func throwingObj(v *vm.VM) vm.Value {
 	return vm.ObjVal(o)
 }
 
-func TestInternedAddAndForgetWithoutVM(t *testing.T) {
-	// A zero-value interner tolerates Forget and lazily allocates on Add.
-	var in bigint.Interned
-	bn := bigint.NewSmallBigNum(7, 0)
-	in.Forget(vm.Id(1), &bn)
-	in.Add(99, vm.Id(1))
-	if in.HeapBytes() == 0 {
-		t.Fatalf("expected Add to populate a zero-value interner")
-	}
-
-	// Forgetting an id that was never added leaves the table untouched.
-	before := in.HeapBytes()
-	in.Forget(vm.Id(42), &bn)
-	if in.HeapBytes() != before {
-		t.Fatalf("Forget of a missing key changed HeapBytes: %d -> %d", before, in.HeapBytes())
-	}
-}
-
 func TestPrototypeMethodReceivers(t *testing.T) {
 	v := setupVM()
 	ten := bigint.BigSmall(v, 10)

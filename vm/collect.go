@@ -41,6 +41,11 @@ type gcState struct {
 	stress bool
 	// ruin makes a collection ruin what it missed instead of freeing it.
 	ruin bool
+	// ruinedObjs and ruinedStrs have a bit set for each slot a ruin
+	// collection already ruined. Ruin mode reuses no slot, so a ruined
+	// slot stays dead, and the next ruin skips it instead of walking every
+	// slot the run ever allocated.
+	ruinedObjs, ruinedStrs []uint64
 	// runs counts the collections that completed.
 	runs int
 	// err is the first failed mark: a payload with no tracer, or a root
@@ -166,6 +171,7 @@ func (v *Vm) deferToBackEdge() {
 func (v *Vm) restartClocks() {
 	v.gc.objs, v.gc.strs = v.Heap.clock(), v.Atoms.clock()
 	v.gc.nextObjs, v.gc.nextStrs = 0, 0
+	v.gc.ruinedObjs, v.gc.ruinedStrs = nil, nil
 }
 
 // StressCollect makes the safe points from now on collect as often as
@@ -245,6 +251,7 @@ func (v *Vm) collect() {
 	}
 	v.gc.runs++
 	v.gc.objs, v.gc.strs = v.Heap.clock(), v.Atoms.clock()
+	v.dropDeadInterns(&live)
 
 	// The meter takes the measure only when its debt asked for one, as
 	// psychoscript's heap_point measures only when due (heap.rs 374): a
@@ -480,26 +487,68 @@ func clearStr(e *StrEntry) {
 func (v *Vm) ruin(live *liveSet) (objs, strs int) {
 	// Objects keep their kind, so code that reads a payload by kind panics
 	// on the ruined payload, and lose their prototype, so a lookup panics.
-	for i := range v.Heap.Len() {
-		if id := Id(i); live.hasObj(id) {
-			objs++
-		} else {
-			o := v.Heap.objs.At(i)
-			*o = Obj{Proto: NoID, Kind: o.Kind, Payload: &freedSlot{}}
-		}
-	}
+	n := v.Heap.Len()
+	v.gc.ruinedObjs = forNewlyDead(live.objs, v.gc.ruinedObjs, n, func(i int) {
+		o := v.Heap.objs.At(i)
+		*o = Obj{Proto: NoID, Kind: o.Kind, Payload: &freedSlot{}}
+	})
 
 	// Strings read as freedText, which no conformance case expects.
 	st := &v.Atoms
-	for i := range st.bufs.Len() {
-		if live.hasStr(StrID(i)) {
-			strs++
-		} else {
-			*st.bufs.At(i) = StrEntry{Text: freedText, ByteLen: len(freedText)}
+	ns := st.bufs.Len()
+	v.gc.ruinedStrs = forNewlyDead(live.strs, v.gc.ruinedStrs, ns, func(i int) {
+		*st.bufs.At(i) = StrEntry{Text: freedText, ByteLen: len(freedText)}
+	})
+	v.dropStringCaches(live)
+	return liveCount(live.objs), liveCount(live.strs)
+}
+
+// forNewlyDead calls f with each of the first n slots whose bit is clear
+// in live and in done, sets their bits in done, and returns done grown to
+// cover n slots. A word whose slots are all live or already done costs
+// one compare.
+func forNewlyDead(live, done []uint64, n int, f func(i int)) []uint64 {
+	// Grow done to the arena, then visit each word's new dead bits.
+	words := (n + 63) / 64
+	for len(done) < words {
+		done = append(done, 0)
+	}
+	for w := range words {
+		var lw uint64
+		if w < len(live) {
+			lw = live[w]
+		}
+		dead := ^lw &^ done[w]
+		if rest := n - w*64; rest < 64 {
+			dead &= 1<<rest - 1
+		}
+		done[w] |= dead
+		for dead != 0 {
+			b := mbits.TrailingZeros64(dead)
+			dead &= dead - 1
+			f(w*64 + b)
 		}
 	}
-	v.dropStringCaches(live)
-	return objs, strs
+	return done
+}
+
+// dropDeadInterns drops from the BigInt intern tables every object the
+// mark did not reach, so a later BigInt of the same value allocates anew
+// rather than reusing a slot the sweep frees. The tables hold entries
+// weakly because a program making many distinct BigInts would otherwise
+// keep every one alive and re-mark them all at each collection. It costs
+// one pass over each table, which holds at most the BigInts live at the
+// last mark plus those made since.
+func (v *Vm) dropDeadInterns(live *liveSet) {
+	// Prune the VM's table, then the builtins' store.
+	for k, id := range v.bigints {
+		if !live.hasObj(id) {
+			delete(v.bigints, k)
+		}
+	}
+	if w, ok := v.BigIntStore.(WeakInterner); ok {
+		w.PruneDead(live.hasObj)
+	}
 }
 
 // dropStringCaches forgets the extensible buffer and the decoded units

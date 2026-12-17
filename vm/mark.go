@@ -15,6 +15,16 @@ type RefTracer interface {
 	TraceRefs(visit func(Value))
 }
 
+// WeakInterner is a table of heap objects interned by value that holds
+// its entries weakly, as Vm.BigIntStore is: the mark does not reach
+// through it, and after each mark the collector calls PruneDead, before
+// the sweep frees or ruins anything, so the table drops every entry live
+// reports unreached and never hands out a freed id.
+type WeakInterner interface {
+	// PruneDead drops each entry whose object live reports unreached.
+	PruneDead(live func(Id) bool)
+}
+
 // liveSet is the result of one mark: a bit per object slot and per string
 // slot that a root reaches, and the heap meter's measure of what it reached.
 type liveSet struct {
@@ -249,14 +259,11 @@ func (m *marker) roots() {
 	}
 	m.host()
 
-	// The interned BigInts are kept for now, and so are the values the
-	// embedding holds outside the VM.
-	for _, id := range v.bigints {
-		m.obj(id)
-	}
-	if t, ok := v.BigIntStore.(RefTracer); ok {
-		t.TraceRefs(m.val)
-	} else if v.BigIntStore != nil {
+	// The BigInt intern tables hold their entries weakly, so the mark
+	// skips them and dropDeadInterns prunes them after it; a store that
+	// cannot prune would hand out freed ids, so it fails the mark. The
+	// values the embedding holds outside the VM are roots.
+	if _, ok := v.BigIntStore.(WeakInterner); !ok && v.BigIntStore != nil {
 		m.unknown = fmt.Sprintf("%T", v.BigIntStore)
 	}
 	for _, roots := range v.extraRoots {
