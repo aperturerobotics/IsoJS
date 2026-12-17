@@ -1,5 +1,5 @@
 # psychoscript lines no case runs, by class (ledger.py)
-lines 60895 missed 14871 host-files 11036/16761 run-files 3835/44134 unexplained 887
+lines 60895 missed 14863 host-files 11036/16761 run-files 3827/44134 unexplained 867
 host branch-closure              336
 host branch:default-arm           25
 host branch:host-token             5
@@ -13,11 +13,11 @@ host dead:proven-callers        5427
 host dead:run-caller            3585
 host gap:after-diverge           278
 host reason:option-promises-await      9
-run  branch-closure               22
+run  branch-closure               21
 run  branch:default-arm           94
 run  branch:host-token            34
 run  branch:limit                 30
-run  branch:other                661
+run  branch:other                642
 run  branch:resume                25
 run  branch:unreachable           50
 run  dead:open-callers             6
@@ -27,7 +27,7 @@ run  gap:after-diverge            85
 run  reason:api-unused            20
 run  reason:cfg-labels             3
 run  reason:cfg-locale-feature      2
-run  reason:gc-pacing              2
+run  reason:gc-pacing              3
 run  reason:host-alloc            13
 run  reason:host-api              68
 run  reason:host-env              18
@@ -39,7 +39,7 @@ run  reason:host-stats             6
 run  reason:host-suspend          59
 run  reason:host-timer             1
 run  reason:host-token            20
-run  reason:invariant            557
+run  reason:invariant            568
 run  reason:limit                  3
 run  reason:limit-edge             1
 run  reason:measure-inlined        4
@@ -416,11 +416,11 @@ R value.rs
   reason:host-env              2  266 307
   reason:invariant             7  45 95 113 260 291-292 823
 R vm.rs
-  branch-closure               4  1701 2411 2550 5267
+  branch-closure               3  2411 2550 5267
   branch:default-arm          14  1994 2095 2847 3620 4474 4509 4579 4607 7385 7396 7421 7432 7516 8688
   branch:host-token            2  1597 6362
   branch:limit                 5  1971 2517 2526 2664 2685
-  branch:other               161  1348 1613 1617 1677 1699-1700 1751 1758 1918-1923 1930 1989-1992 1996-1997 2038-2039 2262 2304 2313 2361-2363 2368-2372 2432 2444-2446 2448 2525 2724 2757 2767 2821 2892 3022 3217 3341 3389-3390 3395-3399 3568 3718 3872 3893-3897 3935 3974 4012 4114 4415 4422 4427 4477 4480 4512 4549 4558 4562 4567 4576-4577 4606 4643-4644 4667-4668 4674 4682 4726 4738 4794 4875 4890 4944 4983 5021 5035 5066 5068 5070-5074 5135 5149-5150 5211 5311-5314 5447 5704 5712 5741 6124 6143 6183 6197 6265 6415 6442 6445 6506 6527 6544 6549 6578 6589 6625-6626 6647 6690 6736 6902 6927 7102 7130 7465 7482 7570 7590 7600 7624-7625 7627-7628 7653 7681 7735 7744 7755 7761 7892 7904 7933 7946 8113 8160 8181 8406 8616
+  branch:other               142  1613 1923 2038-2039 2262 2304 2313 2361-2363 2368-2372 2432 2444-2446 2448 2525 2724 2757 2767 2821 2892 3022 3217 3341 3389-3390 3395-3399 3568 3718 3872 3893-3897 3935 3974 4012 4114 4415 4422 4427 4477 4480 4512 4549 4558 4562 4567 4576-4577 4606 4643-4644 4667-4668 4674 4682 4726 4738 4794 4875 4890 4944 4983 5021 5035 5066 5068 5070-5074 5135 5149-5150 5211 5311-5314 5447 5704 5712 5741 6124 6143 6183 6197 6265 6415 6442 6445 6506 6527 6544 6549 6578 6589 6625-6626 6647 6690 6736 6902 6927 7102 7130 7465 7482 7570 7590 7600 7624-7625 7627-7628 7653 7681 7735 7744 7755 7761 7892 7904 7933 7946 8113 8160 8181 8406 8616
   branch:resume                1  4690
   branch:unreachable           7  2810 3179 3201 3221 3318 5048 5353
   dead:open-callers            6  2325-2330
@@ -428,13 +428,13 @@ R vm.rs
   dead:run-caller              3  733-735
   gap:after-diverge           36  714 722 805 843 906 921 988 1000 1033 1043 1069 1116 1119 1231 1346 1851 2527 3209 4943 5310 5912 6089 6456 6462 7438 7626 8295 8318 8321 8337 8341 8344 8348 8354 8360 8365
   reason:api-unused            3  3429-3431
-  reason:gc-pacing             2  1332 1347
+  reason:gc-pacing             3  1332 1347-1348
   reason:host-alloc            9  1353-1361
   reason:host-api             13  2568-2571 2573-2575 2578-2582 2584
   reason:host-session         17  844-847 849-850 870 877-881 883-884 886 892 2217
   reason:host-snapshot         7  2343-2344 2346-2349 2352
   reason:host-suspend         56  1320-1322 2180-2181 2185 2187-2189 2192 2499 2770 2966 2975-2991 3800-3801 3804-3808 3989 4688 7081-7084 7109-7112 7139-7141 7248-7250 8582 8585-8586
-  reason:invariant            38  499 763 2255 2259 2275-2276 2357 2528-2539 3712 4695-4698 4700-4706 4708 5795-5796 5820-5822 5824
+  reason:invariant            49  499 763 1617 1677 1751 1758 1930 1989-1992 1996-1997 2255 2259 2275-2276 2357 2528-2539 3712 4695-4698 4700-4706 4708 5795-5796 5820-5822 5824
   reason:option-clock-wall     3  2220 2229 2265
   reason:option-program-lines    37  3447-3448 3453-3455 3457 3459-3460 3465 3469-3476 3647-3651 3653-3664 3706-3707 3709
   reason:option-promises-await   187  3792 3794 4111 4124 4134-4136 4138-4141 4143-4145 4147-4158 4160-4167 4169-4172 4174-4176 4178-4179 4181-4182 4187-4191 4193 4223-4236 4238-4264 4266-4271 4273-4274 4277-4282 4284 4286 4294-4297 4299-4305 4307-4312 4314-4317 4320-4321 4323-4324 4326 4328 4330-4339 4341 4343-4367 4369-4370 4376-4385 7372 7374 7402 7404

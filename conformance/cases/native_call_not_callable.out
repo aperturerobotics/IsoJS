@@ -1,0 +1,10 @@
+try 5 TypeError: Promise.try expects a function, received a number.
+try null TypeError: Promise.try expects a function, received null.
+try str TypeError: Promise.try expects a function, received a string.
+groupBy TypeError: Map.groupBy expects a function callback.
+from next TypeError: Iterator.from is not a function.
+iter method TypeError: Iterator method must be a function.
+iter method str TypeError: Iterator method must be a function.
+flatMap TypeError: The called value is not a function.
+asyncFrom TypeError: Iterator method must be a function.
+end

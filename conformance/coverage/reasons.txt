@@ -1116,3 +1116,93 @@ vm.rs 1930 invariant the only caller passes n > 0
 # and in Number, String, Math.max, join, padStart, Date and at, never
 # reached it.
 vm.rs 1989-1992,1996-1997 invariant every call_counted caller sends bound functions through frames
+# start_json_walk's stamp wraps only after u32::MAX JSON.stringify walks in
+# one run, past any step or time limit a case can set.
+vm.rs 2038-2039 invariant the walk stamp wraps after 2^32 stringify calls
+# slice_restart and slice_restart_at without slice_ms: every caller checks
+# slice_ms (2354 after slice_start's check, live_session.rs 863) or that
+# the slice exists (8349, 8600), which only slice_ms makes (2316-2317).
+vm.rs 2304,2313 invariant callers check slice_ms or the slice it makes
+# slice_over with no stretch in progress: only slice_pause (8616) clears
+# the wall, when the run returns to wait on host work; the runner's fixture
+# host settles its calls before the run waits (probe: two awaited
+# host.later calls under slice=1000 never reached 8616).
+vm.rs 2262 host-suspend a run paused on pending host work rechecks its time
+# The runner meters every case on Clock::ThreadCpu with a timeout
+# (conformance/psychoscript/src/main.rs 38, 89), so the cpu meter exists and
+# the arms for a run without it do not run.
+vm.rs 2361-2363,2444-2446,2448 option-clock-wall arms for a run without Clock::ThreadCpu
+# slice_start's resumed arm: a run restored from a snapshot and resumed.
+vm.rs 2368-2372 host-snapshot slice_start for a resumed run
+# A spare frame's extra arguments are always empty: retire_frame (vm.rs
+# 2700-2707), the only producer of spare_frames, clears them as it retires.
+vm.rs 2724,2821 invariant retire_frame clears extra before a frame is spared
+# The `if let Some(f) = self.frames.last_mut()` arms after a native
+# entered: the entered flag is set only by push_native_frame (2710), so a
+# frame is on top; and take_entered runs only after it.
+vm.rs 2757,2767,3022 invariant an entered native has pushed its frame
+# push_closure_frame_slow rereads the closure it matched as Kind::Closure
+# after new_promise and new_coroutine, which allocate new ids and never
+# change an existing object's kind.
+vm.rs 2892 invariant allocation does not change the closure's kind
+# call_bound's non-object target: function_bind checks its receiver is
+# callable (builtins/object.rs 1191) and snapshot restore keeps it, so a
+# bound target is always an object.
+vm.rs 3341 invariant a bound function's target is a callable object
+# call_op's Namespace arm calls a host namespace (host.rs call_namespace);
+# namespace objects exist only for host namespaces (see 2573-2584).
+vm.rs 3389-3390,3395-3399 host-api namespace calls exist only for host namespaces
+# call_op_uncounted and call_op_settling with a callee that is not an
+# object: every native producer of CallUncounted or CallSettling checks
+# callability first (builtins/sets.rs 731, iteration.rs 1131,
+# promise.rs callers), and probes with non-callable next, keys().next and
+# Promise.try callees throw there before the step (pcov: 3872 0, 3935 0).
+vm.rs 3872,3935 invariant producers check the callee is callable before the step
+# call_op_uncounted's convert_req arm: natives called uncounted (Iterator
+# map callbacks, iterator next, Promise.try) convert through an entered
+# convert frame (3901, 56 hits over 15 converting natives) rather than a
+# restart request; 3893 stayed 0 across those probes.
+vm.rs 3893-3897 invariant uncounted natives convert in an entered frame
+# restore_frame and resume_coroutine with no saved frame, and
+# free_coroutine with a nonempty saved record: a coroutine suspends once per
+# await and registers one Await reaction (promise.rs 505) that fires once,
+# restoring the frame it saved; free_coroutine runs only from that frame's
+# own return or throw (vm.rs 4044, 7468), after the restore emptied it.
+vm.rs 4114,4415,4422,4427 invariant each suspension saves one frame and one reaction restores it
+# locate with an Error whose offset stays None: bytecode with positions
+# sets it from func.site (vm.rs 3678), and built-in bytecode without
+# positions (array::from_async_code) takes its closure's call site
+# (3686-3699), so only a diagnostic made with no frame reaches 3718.
+vm.rs 3718 invariant a located error always gets an offset
+# locate_native with no bytecode frame below, and handle_throw with no
+# frames: a native frame always runs above the program's base frame, and
+# handle_throw stops at the base frame (is_base, vm.rs 4053, 4064, 4069)
+# before the frame list can empty.
+vm.rs 3974,4012 invariant the base bytecode frame is below every native frame
+# enter_generator_at and leave_generator on an object that is not a
+# suspended (or running) generator with a saved frame: every caller checks
+# GenState::Suspended first (native_resume 4596, resume_generator 4652,
+# iteration.rs 281, ops.rs 3106) and leave_generator runs only for the
+# frame enter_generator_at pushed, whose state it set to Running (4487).
+vm.rs 4474,4477,4480,4509,4512 invariant generators are entered only while suspended
+# generator_done with no frame below, or a Delegate resume not parked at
+# DelegateResult: Resume::Native, Delegate and Iter frames are entered
+# with is_base false over the native or bytecode frame that resumed them
+# (enter_generator callers), which return before generator_done when
+# is_base (exec finishFrame), and a Delegate resume is made only by the
+# DelegateResult op itself.
+vm.rs 4549,4558,4562,4567 invariant a non-base generator frame always has its resumer below
+# native_resume's abrupt arms that end the run: the generator is entered
+# with is_base false over a native frame that pushed a handler (contract
+# at 4588-4592), so a throw unwinds into that handler and a return runs
+# the generator's own return path; neither ends the run (probes with
+# helpers closing finished, unstarted and throwing generators: 0 hits).
+vm.rs 4643-4644 invariant a native resumer's handler catches the generator's throw
+# resume_generator past the started check: its callers are ops.rs 3113,
+# only for a generator not Suspended (which returns at 4657-4663), ops.rs
+# 3594 with mode 0 on a generator stepped from Rust, and iter_close 3646,
+# which Op::IterClose reaches only after close_by_call declined (it takes
+# every Suspended generator, iteration.rs 281). Probes closing unstarted,
+# throwing and finally throwing generators through destructuring, for of,
+# for await and helpers left these at 0.
+vm.rs 4667-4668,4674,4682,4690 invariant suspended generators close by frame, not resume_generator
