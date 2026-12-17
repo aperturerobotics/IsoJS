@@ -405,6 +405,17 @@ func (st *Strings) unitInfo(id StrID) (n int, ascii bool) {
 	return int(u), e.ascii
 }
 
+// knownUnits returns id's UTF-16 length when something has already measured
+// it; otherwise ok is false and nothing changes. Like asciiByte it never
+// measures or flattens, so a string's first length read takes the full path.
+func (st *Strings) knownUnits(id StrID) (n int, ok bool) {
+	if int(id) >= st.bufs.Len() {
+		return 0, false
+	}
+	u := st.bufs.At(int(id)).units
+	return int(u) - 1, u != 0
+}
+
 // asciiByte returns the code unit at index key of id's text when the text
 // is flat and already measured as all ASCII and key is an in-range integer
 // index; otherwise ok is false and nothing changes, for UnitAt to decide. It

@@ -3151,14 +3151,21 @@ func (v *Vm) arrayLength(objVal *Value, key Atom) (float64, bool) {
 }
 
 // propLeaf answers a read of key on objVal from f's own inline cache entry
-// icIdx or a dense array's length, as runFrames' two leaves would, or
-// returns an Uninit value for runFrames to decide. Neither answer calls out.
+// icIdx, a dense array's length or a string's already measured length, or
+// returns an Uninit value for runFrames to decide. No answer calls out. A
+// string's own length is not configurable, so nothing on String.prototype
+// shadows it; the array checks go first, as the commoner read.
 func (v *Vm) propLeaf(f *Frame, objVal *Value, key Atom, icIdx int) Value {
 	if p := v.ownPropIC(f, objVal, key, icIdx); p != nil {
 		return p.Value
 	}
 	if n, ok := v.arrayLength(objVal, key); ok {
 		return Value{Kind: KindNum, Num: n}
+	}
+	if objVal.Kind == KindStr && key == v.Names.Length {
+		if n, ok := v.Atoms.knownUnits(objVal.Str()); ok {
+			return Value{Kind: KindNum, Num: float64(n)}
+		}
 	}
 	return Value{Kind: KindUninit}
 }
