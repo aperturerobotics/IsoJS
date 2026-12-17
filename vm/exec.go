@@ -3250,9 +3250,11 @@ func (v *Vm) execSetElem(objVal, key, val Value) (Value, execStatus) {
 	}
 
 	// The element fast path serves unrestricted arrays; setProp applies the
-	// frozen and non-extensible rules to the rest.
+	// frozen and non-extensible rules to the rest. As psychoscript's
+	// ops.rs set_elem, an append at exactly the length stays dense even past
+	// the array cap; only a write that leaves holes past the cap goes sparse.
 	if obj.Kind == ObjArray && key.Kind == KindNum && obj.Flags&(FlagFrozen|FlagNonExtensible|FlagSparse) == 0 {
-		if idx, ok := FastIndex(key.Num); ok && idx < v.caps.arrayLen {
+		if idx, ok := FastIndex(key.Num); ok && (idx <= len(obj.Items) || idx < v.caps.arrayLen) {
 			if idx < len(obj.Items) {
 				obj.Items[idx] = val
 				return UndefValue(), execContinue

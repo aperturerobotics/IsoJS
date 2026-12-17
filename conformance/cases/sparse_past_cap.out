@@ -1,0 +1,26 @@
+6 5
+0,1,2,3,4,5
+0,1,2,3,4,5
+[0,1,2,3,4,5]
+5
+true
+RangeError Invalid array length.
+4,5
+15
+4
+RangeError Invalid array length
+RangeError Invalid array length.
+6
+6
+15
+5
+5
+true
+5
+5
+RangeError Invalid array length.
+RangeError Out of memory
+6
+RangeError Invalid array length.
+RangeError Invalid array length
+0,0
