@@ -927,3 +927,14 @@ object.rs 445,462,486,564,581,981-983,1134-1137,1190 host-ext Props::Boot arms, 
 # freeze_for_image (object.rs 1145-1163) leaves each image object Empty,
 # Inline1 or Dict, so shared() never meets a Shared image object.
 object.rs 1189 invariant shared() on a Shared image object; freeze_for_image leaves none
+# define_field_slot (object.rs 680-703) turns Empty into Inline1 itself before
+# calling define_field_slot_slow (its only caller, 703), so the slow path's
+# Empty arm never runs.
+object.rs 734-739 invariant define_field_slot_slow on Empty; define_field_slot handles Empty at 694
+# Every index entry names a live entry: delete (1713) and sweep_weak (1760)
+# remove the index entry when they leave a tombstone.
+object.rs 1693 invariant OrderedMap::set finding a tombstone through the index
+object.rs 1539 host-token MapKey::Token hash; a Token value comes only from a host (ops.rs 2541)
+# builtins::image (builtins/mod.rs 59-72) runs setup and no program, and Error
+# and Date objects are made only by running code (vm.rs 1654, date.rs 750).
+object.rs 2616-2617 invariant clone_base of an Error or Date image object; setup makes none

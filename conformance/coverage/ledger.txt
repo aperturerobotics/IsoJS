@@ -1,5 +1,5 @@
 # psychoscript lines no case runs, by class (ledger.py)
-lines 60895 missed 15426 host-files 11209/16761 run-files 4217/44134 unexplained 1483
+lines 60895 missed 15426 host-files 11209/16761 run-files 4217/44134 unexplained 1473
 host branch-closure              391
 host branch:default-arm           25
 host branch:host-token             5
@@ -17,7 +17,7 @@ run  branch-closure               98
 run  branch:default-arm          103
 run  branch:host-token            34
 run  branch:limit                 59
-run  branch:other               1008
+run  branch:other                998
 run  branch:resume                59
 run  branch:unreachable           50
 run  dead:open-callers            18
@@ -37,7 +37,8 @@ run  reason:host-snapshot        107
 run  reason:host-stats             3
 run  reason:host-suspend          59
 run  reason:host-timer             1
-run  reason:invariant            428
+run  reason:host-token             1
+run  reason:invariant            437
 run  reason:limit                  3
 run  reason:limit-edge             1
 run  reason:measure-inlined        4
@@ -307,14 +308,15 @@ R object.rs
   branch-closure               2  608 1727
   branch:default-arm           1  390
   branch:host-token            1  2615
-  branch:other                62  126 151 444 471 576 635 637-639 650-655 724-727 734-739 747-749 939-940 1003 1065-1066 1098 1113 1123 1129 1375-1377 1459 1483 1539 1693 1742 1760-1762 1777 1788-1789 1816-1817 1855-1856 2059 2094-2095 2133-2134 2616-2617
+  branch:other                52  126 151 444 471 576 635 637-639 650-655 724-727 747-749 939-940 1003 1065-1066 1098 1113 1123 1129 1375-1377 1459 1483 1742 1760-1762 1777 1788-1789 1816-1817 1855-1856 2059 2094-2095 2133-2134
   branch:unreachable          11  493 588 615 663 670 765 999 1031 1069 1198 2618
   dead:proven-callers        277  173-179 181-185 188 190-193 197 199-200 312-317 320 322-323 499-511 513 515-516 518-520 523-526 530-533 537-540 548 550 1206-1208 1210-1229 1236 1238 1240-1246 1248-1253 1255 1257 1286-1294 1296-1302 1304 1307-1311 1313 1489-1494 1496 1613-1619 1868-1869 1871-1873 1875-1878 1933-1939 2146-2147 2149-2151 2153-2156 2582-2591 2633-2638 2643-2645 2647-2652 2660-2669 2673-2676 2678 2681-2685 2687-2692 2694 2697-2724 2726-2736 2738 2740-2744 2746 2748-2753 2764-2772
   dead:run-caller             36  203-205 207-208 1920-1922 2024-2027 2029-2030 2035-2040 2042-2045 2047-2051 2065-2068 2070-2072
   gap:after-diverge            7  206 514 723 938 1209 1787 2069
   reason:host-ext             13  445 462 486 564 581 981-983 1134-1137 1190
   reason:host-snapshot        37  1575-1577 1579-1586 1588-1596 1900-1902 1904-1917
-  reason:invariant             1  1189
+  reason:host-token            1  1539
+  reason:invariant            10  734-739 1189 1693 2616-2617
 H offload.rs
   dead:proven-callers         30  72-82 84-90 92-95 182 184 186-190 193
   dead:run-caller             84  61-68 109-126 128-129 132-140 143-144 146-148 151-152 154-157 159-165 167 169 172-174 178 197-202 206 208-223
