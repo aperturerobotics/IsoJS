@@ -43,6 +43,14 @@ const (
 	SuperComputed uint8 = 1 << 1
 )
 
+// Flags of OpGetProp.
+const (
+	// GetPropUpdate marks the read of a member an assignment or update then
+	// writes: a primitive base is checked as written before it is read, as
+	// psychoscript's GetPropW checks it.
+	GetPropUpdate uint8 = 1 << 0
+)
+
 // tdzError is the ReferenceError of reading binding name in its temporal dead
 // zone; a derived constructor's this binding names thisBeforeSuper instead.
 // An op the compiler did not name carries a symbol atom, which no binding

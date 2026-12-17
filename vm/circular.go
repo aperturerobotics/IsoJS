@@ -192,7 +192,12 @@ func (v *Vm) ProgramGetter(id Id, key Atom) bool {
 // UnreachableAccessor throws psychoscript's TypeError for a built-in that
 // reached a program getter it cannot call.
 func (v *Vm) UnreachableAccessor(key Atom) error {
-	return v.ThrowTypeError(fmt.Sprintf("A built-in cannot call the getter or setter '%s' here; read the property into a variable first.", v.Atoms.Text(key)))
+	return v.Throw(v.unreachableAccessor(key))
+}
+
+// unreachableAccessor is UnreachableAccessor's TypeError value.
+func (v *Vm) unreachableAccessor(key Atom) Value {
+	return v.TypeError(fmt.Sprintf("A built-in cannot call the getter or setter '%s' here; read the property into a variable first.", v.Atoms.Text(key)))
 }
 
 // BuiltinRead reads key from object id as a psychoscript built-in reads

@@ -297,6 +297,9 @@ type Vm struct {
 
 	nativeDepth int
 	runDepth    uint32
+	// closureRuns counts closures run to completion from native code, so a
+	// caller can tell whether a conversion called the program.
+	closureRuns uint64
 	// CharStrs is the shared one character strings for the ASCII range.
 	CharStrs []StrID
 	// CharVals holds CharStrs as string Values, for a function returning one
@@ -1678,7 +1681,7 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 	// An own property: call its setter or overwrite a writable value.
 	if p, ok := obj.Props.Get(key); ok {
 		if p.IsAccessor() {
-			return v.accessorWrite(p, id, key, val)
+			return v.accessorWrite(p, ObjValue(id), key, val)
 		}
 		if flags&FlagFrozen != 0 || p.Flags&PropWritable == 0 {
 			return ErrRes(v.readOnlyError(key))
@@ -1717,41 +1720,109 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 // property named key on the chain from proto, when that property is an
 // accessor. It reports false when the chain holds no such accessor.
 func (v *Vm) inheritedAccessorWrite(proto, id Id, key Atom, val Value) (Res, bool) {
+	p := v.chainAccessor(proto, key)
+	if p == nil {
+		return Res{}, false
+	}
+	return v.accessorWrite(p, ObjValue(id), key, val), true
+}
+
+// chainAccessor is the first property named key on the chain from proto when
+// that property is an accessor, or nil, as psychoscript's inherited_accessor
+// and primitive_accessor find it.
+func (v *Vm) chainAccessor(proto Id, key Atom) *Prop {
 	for cur := proto; cur != NoID && int(cur) < v.Heap.Len(); cur = v.Heap.Get(cur).Proto {
 		p, ok := v.Heap.Get(cur).Props.Get(key)
 		if !ok {
 			continue
 		}
 		if !p.IsAccessor() {
-			return Res{}, false
+			return nil
 		}
-		return v.accessorWrite(p, id, key, val), true
+		return p
 	}
-	return Res{}, false
+	return nil
 }
 
-// accessorWrite calls accessor p's setter with receiver id, or refuses the
+// accessorWrite calls accessor p's setter with receiver recv, or refuses the
 // write when p has only a getter.
-func (v *Vm) accessorWrite(p *Prop, id Id, key Atom, val Value) Res {
+func (v *Vm) accessorWrite(p *Prop, recv Value, key Atom, val Value) Res {
 	setter, ok := callableHalf(v.Heap.Setter(p))
 	if !ok {
 		// A payload slot behind the getter takes the write; this is off the
 		// path of every ordinary write, which never reaches a getter-only
 		// accessor.
-		if slot, isSlot := v.Heap.Get(id).Data().(SlotWritten); isSlot {
-			if handled, err := slot.JSSetSlot(v, key, val); handled {
-				if err != nil {
-					return ErrRes(v.ErrorValue(err))
+		if recv.Kind == KindObj {
+			if slot, isSlot := v.Heap.Get(recv.Obj()).Data().(SlotWritten); isSlot {
+				if handled, err := slot.JSSetSlot(v, key, val); handled {
+					if err != nil {
+						return ErrRes(v.ErrorValue(err))
+					}
+					return Ok(val)
 				}
-				return Ok(val)
 			}
 		}
-		return ErrRes(v.onlyGetterError(ObjValue(id), key))
+		return ErrRes(v.onlyGetterError(recv, key))
 	}
-	if r := v.Call(setter, ObjValue(id), []Value{val}); r.IsErr {
+	if r := v.Call(setter, recv, []Value{val}); r.IsErr {
 		return r
 	}
 	return Ok(val)
+}
+
+// primitiveWrite writes key on primitive recv as psychoscript's set_computed
+// does: only an accessor its prototype chain has first takes the write, with
+// recv as this; any other write fails as primitiveWriteError reports.
+func (v *Vm) primitiveWrite(recv Value, key Atom, val Value) Res {
+	if p := v.primitiveAccessor(recv, key); p != nil {
+		return v.accessorWrite(p, recv, key, val)
+	}
+	return ErrRes(v.primitiveWriteError(recv, key))
+}
+
+// primitiveWritable checks primitive recv as the target of an update of key
+// before the update reads it, as psychoscript's check_writable does: a setter
+// on its chain accepts; a getter without one, or no accessor, fails as the
+// write would, so the getter never runs.
+func (v *Vm) primitiveWritable(recv Value, key Atom) *Value {
+	p := v.primitiveAccessor(recv, key)
+	if p == nil {
+		e := v.primitiveWriteError(recv, key)
+		return &e
+	}
+	if _, ok := callableHalf(v.Heap.Setter(p)); !ok {
+		e := v.onlyGetterError(recv, key)
+		return &e
+	}
+	return nil
+}
+
+// primitiveAccessor is the program accessor named key that primitive recv's
+// prototype chain has first, or nil for a nullish recv or a string's own
+// length or index, which are data. A built-in accessor, such as
+// Symbol.prototype.description, is nil too: psychoscript keeps those as
+// placeholder properties, not accessors (builtins/mod.rs accessors), so a
+// primitive's write never reaches them.
+func (v *Vm) primitiveAccessor(recv Value, key Atom) *Prop {
+	// Find the first property named key on the chain of recv's prototype.
+	if recv.IsNullish() || recv.Kind == KindUninit || v.isStringData(recv, key) {
+		return nil
+	}
+	proto := v.ProtoOf(recv)
+	if proto == NoID {
+		return nil
+	}
+	p := v.chainAccessor(proto, key)
+	if p == nil || !v.programHalf(v.Heap.Getter(p)) && !v.programHalf(v.Heap.Setter(p)) {
+		return nil
+	}
+	return p
+}
+
+// programHalf reports whether accessor half h is a function the program
+// made rather than a native.
+func (v *Vm) programHalf(h *Value) bool {
+	return h != nil && h.Kind == KindObj && v.Heap.Get(h.Obj()).Kind != ObjNative
 }
 
 // DefineLiteral defines key on the object literal id as an enumerable,

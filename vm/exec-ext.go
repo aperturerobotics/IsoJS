@@ -358,7 +358,11 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 			}
 		}
 	case OpGetPropW:
-		return v.execGetProp(f, v.pop(), Atom(op.A), -1)
+		o := v.pop()
+		if e := v.updateBase(o, Atom(op.A)); e != nil {
+			return v.throwOp(*e)
+		}
+		return v.execGetProp(f, o, Atom(op.A), -1)
 	case OpGetMethod:
 		// AssignICSlots stamps the method load's cache slot into B.
 		return v.execGetProp(f, v.pop(), Atom(op.A), int(op.B))

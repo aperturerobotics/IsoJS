@@ -1,0 +1,25 @@
+plain [["set","number",5,3],["set","number",6,4]]
+compound [["get","number"],["set","number",7,11]]
+ccomp [["get","number"],["set","number",7,20]]
+incr [["get","number"],["set","number",8,11],["get","number"],["set","number",8,11]]
+logical [["get","number"],["get","number"],["set","number",9,3],["get","number"]]
+destr [["set","number",1,5],["set","number",1,6]]
+forof [["set","number",2,1],["set","number",2,2]]
+getonly throws TypeError Cannot set property 'go' of a string which has only a getter.
+getonlyk throws TypeError Cannot set property 'go' of a string which has only a getter.
+getonlyc throws TypeError Cannot set property 'go' of a string which has only a getter.
+strlen throws TypeError Only data fields may be assigned.
+stridx throws TypeError Only data fields may be assigned.
+oset [["oset","boolean",1],["oset","bigint",2],["oset","symbol",3],["oset","string",4]]
+ret [42,[["set","number",5,42]]]
+strict [["set","number",5,1]]
+throwset throws RangeError no 5
+getgo [10,"Gq",[["get","number"]]]
+getonlylog ["Cannot set property 'lg' of a number which has only a getter."]
+getonlylogk ["key","Cannot set property 'lg' of a number which has only a getter."]
+keyorder throws TypeError A built-in cannot call the getter or setter 'zz' here; read the property into a variable first.
+dataproto [1,["key","Cannot create property 'dd' on number '5'.","Cannot create property 'dd' on number '5'."]]
+missingc throws TypeError Cannot create property 'nope' on number '5'.
+missingk throws TypeError Cannot create property 'nope' on number '5'.
+symthis [["oset","symbol",7]]
+setret [5,6]

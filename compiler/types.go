@@ -753,6 +753,13 @@ const (
 	SuperComputed uint8 = 1 << 1
 )
 
+// Flags of OpGetProp, matching the VM's.
+const (
+	// GetPropUpdate marks the read of a member an assignment or update then
+	// writes.
+	GetPropUpdate uint8 = 1 << 0
+)
+
 // NewIc allocates an inline-cache table of size n.
 func NewIc(n int) Ic {
 	if n <= 0 {

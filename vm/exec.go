@@ -318,6 +318,7 @@ func (v *Vm) runClosure(callee Value, id Id, this Value, args []Value, construct
 	if v.nativeDepth >= MaxNativeDepth {
 		return ErrRes(v.RangeError("Maximum call stack size exceeded"))
 	}
+	v.closureRuns++
 	fpos := len(v.Stack)
 	v.push(callee)
 	v.push(this)
@@ -1385,7 +1386,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 				v.Stack[n] = p.Value
 				continue
 			}
-			st = v.execGetProp(f, v.pop(), Atom(op.A), int(op.B))
+			st = v.execGetPropOp(f, op)
 		case OpGetPropLocal:
 			if p := v.ownPropIC(f, &v.Stack[base+int(op.A)], Atom(op.B), int(op.C)); p != nil {
 				v.Stack = append(v.Stack, p.Value)
@@ -2448,7 +2449,7 @@ func (v *Vm) execObjOp(f *Frame, op *Op) execStatus {
 			}
 		}
 	case OpGetProp:
-		return v.execGetProp(f, v.pop(), Atom(op.A), int(op.B))
+		return v.execGetPropOp(f, op)
 	case OpLoadMethod:
 		return v.execLoadMethod(f, op)
 	case OpGetPropThis:
@@ -2587,10 +2588,17 @@ func (v *Vm) execSetPropThis(f *Frame, op *Op) execStatus {
 // The circularity check runs as checkAssignment's would, without its
 // accessor exemption, which an own data property never takes.
 func (v *Vm) execSetProp(f *Frame, objVal, val Value, op *Op) execStatus {
-	// A primitive refuses the write; an ordinary object tries its own entry.
+	// A primitive writes only through an inherited setter; an ordinary object
+	// tries its own entry.
 	key, icIdx := Atom(op.A), int(op.B)
 	if objVal.Kind != KindObj {
-		return v.throwOp(v.primitiveWriteError(objVal, key))
+		if r := v.primitiveWrite(objVal, key, val); r.IsErr {
+			return v.throwOp(r.Err)
+		}
+		if op.C == 0 {
+			v.push(val)
+		}
+		return execContinue
 	}
 	obj := v.Heap.Get(objVal.Obj())
 	if obj.Kind == ObjOrdinary && obj.Flags&FlagFrozen == 0 && icIdx < len(f.Func.ICSlots) {
@@ -2655,6 +2663,29 @@ func (v *Vm) execLoadMethod(f *Frame, op *Op) execStatus {
 		v.Stack[n-1], v.Stack[n-2] = v.Stack[n-2], v.Stack[n-1]
 	}
 	return st
+}
+
+// execGetPropOp runs OpGetProp after its own inline cache missed: an update's
+// read (GetPropUpdate) checks a primitive base as written first.
+func (v *Vm) execGetPropOp(f *Frame, op *Op) execStatus {
+	o := v.pop()
+	if op.Flags&GetPropUpdate != 0 {
+		if e := v.updateBase(o, Atom(op.A)); e != nil {
+			return v.throwOp(*e)
+		}
+	}
+	return v.execGetProp(f, o, Atom(op.A), int(op.B))
+}
+
+// updateBase checks base o of a member key an assignment or update reads and
+// then writes, before the read: a primitive fails unless a setter on its
+// chain takes key. An object, and a nullish base, which the read refuses, are
+// left to the read.
+func (v *Vm) updateBase(o Value, key Atom) *Value {
+	if o.Kind == KindObj || o.IsNullish() || o.Kind == KindUninit {
+		return nil
+	}
+	return v.primitiveWritable(o, key)
 }
 
 // execGetProp reads property key from objVal, using an inline cache slot when
@@ -3158,7 +3189,10 @@ func (v *Vm) execSetElem(objVal, key, val Value) (Value, execStatus) {
 		if thrown != nil {
 			return *thrown, execThrow
 		}
-		return v.primitiveWriteError(objVal, a), execThrow
+		if r := v.primitiveWrite(objVal, a, val); r.IsErr {
+			return r.Err, execThrow
+		}
+		return UndefValue(), execContinue
 	}
 
 	// An object value's key is converted once, here, and reused below.

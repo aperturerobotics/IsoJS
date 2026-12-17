@@ -45,7 +45,7 @@ func (c *bytecodeCompiler) emitMemberRead(m *MemberExpr) {
 		return
 	}
 	c.emit(Op{Code: OpDup})
-	c.emitMember(Op{Code: OpGetProp, A: uint32(c.atom(m.Property.(*IdentExpr).Name))}, m.Object, nil)
+	c.emitMember(Op{Code: OpGetProp, A: uint32(c.atom(m.Property.(*IdentExpr).Name)), Flags: GetPropUpdate}, m.Object, nil)
 }
 
 // emitMemberWrite stores the top into the member through the base below it,

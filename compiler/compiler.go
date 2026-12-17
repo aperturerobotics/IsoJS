@@ -433,21 +433,21 @@ func (c *bytecodeCompiler) emit(op Op) int {
 		}
 
 		// GetLocal(i) + GetProp(a, _) -> GetPropLocal(i, a).
-		if prev.Code == OpGetLocal && op.Code == OpGetProp && prev.A <= math.MaxUint16 {
+		if prev.Code == OpGetLocal && op.Code == OpGetProp && op.Flags == 0 && prev.A <= math.MaxUint16 {
 			f.pos[lastIdx] = pos
 			f.code[lastIdx] = Op{Code: OpGetPropLocal, A: prev.A, B: op.A}
 			return lastIdx
 		}
 
 		// This + GetProp(a, _) -> GetPropThis(a).
-		if prev.Code == OpThis && op.Code == OpGetProp {
+		if prev.Code == OpThis && op.Code == OpGetProp && op.Flags == 0 {
 			f.pos[lastIdx] = pos
 			f.code[lastIdx] = Op{Code: OpGetPropThis, A: op.A}
 			return lastIdx
 		}
 
 		// GetLocal2(a, b) + GetProp(k, _) -> GetLocal(a) + GetPropLocal(b, k).
-		if prev.Code == OpGetLocal2 && op.Code == OpGetProp && prev.B <= math.MaxUint16 {
+		if prev.Code == OpGetLocal2 && op.Code == OpGetProp && op.Flags == 0 && prev.B <= math.MaxUint16 {
 			f.code[lastIdx] = Op{Code: OpGetLocal, A: prev.A}
 			f.code = append(f.code, Op{Code: OpGetPropLocal, A: prev.B, B: op.A})
 			f.pos = append(f.pos, pos)
