@@ -14,7 +14,24 @@ func (v *Vm) SortWith(vals []Value, cmp Value) error {
 	// straight into its argument slots.
 	v.Fuel(NativeFuel + FnFuel)
 	run := v.PrepareCallback(cmp)
+	sign := run.subtractSign()
 	greater := func(left, right *Value) (bool, error) {
+		// Subtract a numeric pair in place for a comparator that only
+		// subtracts its parameters, charging the step its frame would.
+		if sign != 0 && left.Kind == KindNum && right.Kind == KindNum {
+			if v.tickDue() {
+				if errVal := v.tick(); errVal != nil {
+					return false, v.Throw(*errVal)
+				}
+			}
+			diff := left.Num - right.Num
+			if sign < 0 {
+				diff = right.Num - left.Num
+			}
+			v.FuelStep()
+			return diff > 0, nil
+		}
+
 		// Fill the slots the comparator declares, then call it.
 		w := run.Args(2)
 		switch len(w) {
@@ -99,4 +116,27 @@ func mergeSortBy(vals []Value, merged func(), greater func(left, right *Value) (
 		return nil
 	}
 	return split(append([]Value(nil), vals...), vals, 0, len(vals))
+}
+
+// subtractSign reports a prepared comparator whose whole body returns the
+// difference of its two parameters: 1 for (a, b) => a - b, -1 for
+// (a, b) => b - a, else 0. Such a call has no effect but its frame's step
+// and returns a number when both arguments are numbers, so SortWith can
+// subtract them itself; any other pair still takes the call.
+func (r *CallbackRunner) subtractSign() int {
+	// Match ArithLocals(Sub) on the two parameter slots, then Return.
+	if !r.fast || r.params != 2 || len(r.proto.Code) < 2 {
+		return 0
+	}
+	sub, ret := r.proto.Code[0], r.proto.Code[1]
+	if sub.Code != OpArithLocals || sub.Arith != ArithSub || sub.Flags != 0 || ret.Code != OpReturn {
+		return 0
+	}
+	switch {
+	case sub.A == 0 && sub.B == 1:
+		return 1
+	case sub.A == 1 && sub.B == 0:
+		return -1
+	}
+	return 0
 }
