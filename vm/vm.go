@@ -702,14 +702,19 @@ func (v *Vm) stopSoon() {
 }
 
 // chargeHeap adds n bytes to the heap meter's allocation debt, if
-// metering. Debt past the limit lowers the step budget, so the next
-// back-edge or native call checks it rather than the end of the budget,
-// before which a stretch of large allocations could overshoot the limit
-// many times over.
+// metering. Where a collection can run, debt past the limit lowers the
+// step budget, so the next back-edge or native call requests the
+// collection rather than the end of the budget, before which a stretch
+// of large allocations could overshoot the limit many times over. Where
+// none can, the debt waits for the budget's end, where heapPoint
+// measures what is reachable, as psychoscript's charge_heap leaves it
+// to its next heap_point (heap.rs 256): checked sooner, a native's
+// result that is garbage by the next step would count against the limit
+// when psychoscript's measure never sees it.
 func (v *Vm) chargeHeap(n uint64) {
 	if m := v.HeapMeter; m != nil {
 		m.Debt += n
-		if m.Limit > 0 && m.Debt > m.Limit {
+		if m.Limit > 0 && m.Debt > m.Limit && v.heapCeiling(m) > m.Limit {
 			v.budgetSoon()
 		}
 	}
@@ -779,8 +784,7 @@ func (v *Vm) ChargeElements(n int) {
 
 // admitHeap admits n bytes about to be allocated, as psychoscript's
 // heap_admit does before a large backing (heap.rs 305): what would take
-// the debt past the limit is measured first where a collection can run,
-// and refused when the live heap plus n still passes the limit. A refusal
+// the debt past the limit is measured first, and refused when the live heap plus n still passes the limit. A refusal
 // records the memory limit's fatal error and returns false, and the
 // caller allocates nothing. It charges nothing; the allocation charges as
 // usual. A run that already failed admits nothing. The ceiling above the
@@ -800,7 +804,7 @@ func (v *Vm) admitHeap(n uint64) bool {
 
 	// The debt counts garbage the last measure did not see: measure what
 	// is reachable, then admit what fits beside it.
-	if v.Fatal == nil && v.heapCeiling(m) > m.Limit {
+	if v.Fatal == nil && v.gc.err == nil {
 		v.measureInPlace()
 		if v.Fatal == nil && satAdd(m.Debt, n) <= m.Limit {
 			return true
@@ -1324,18 +1328,49 @@ func satAdd(a, b uint64) uint64 {
 	return a + b
 }
 
-// heapPoint checks the heap meter's debt: past the ceiling the run ends,
-// and past the limit below it a collection is requested to measure.
+// heapPoint checks the heap meter's debt. Past the limit but below the
+// ceiling a collection is requested to measure. Past the ceiling, which
+// is the limit itself where no collection can run, the live heap is
+// measured in place, as psychoscript's heap_point does (heap.rs 374), so
+// the run ends only when what is reachable exceeds the limit; garbage
+// alone never ends it. Like psychoscript's due, a measure waits until a
+// sixteenth of the limit was allocated since the last, so a run that
+// keeps its live bytes near the limit marks at most once per limit/16
+// bytes it allocates.
+//
+// Where a collection can run, chargeHeap brings the check forward to
+// the step after the charge, which psychoscript does not, and that step
+// can hold a native's result the next one drops. The first check past
+// the ceiling therefore requests a collection, and only the next check
+// still past it measures in place, so the stretch with no safe point
+// overshoots the ceiling by at most one step's allocations.
 func (v *Vm) heapPoint(_ uint64) {
+	// Within the limit nothing is due; below the ceiling a collection
+	// decides.
 	m := v.HeapMeter
 	if m == nil || m.Limit == 0 || m.Debt <= m.Limit {
 		return
 	}
-	if m.Debt > v.heapCeiling(m) {
-		v.OutOfMemory()
-	} else {
+	ceiling := v.heapCeiling(m)
+	if m.Debt <= ceiling || (ceiling > m.Limit && !v.gc.overCeiling) {
+		v.gc.overCeiling = m.Debt > ceiling
 		v.requestCollect()
+		return
 	}
+
+	// Measure what is reachable once enough was allocated since the
+	// last measure; a collector that already failed cannot, so the debt
+	// decides.
+	if v.gc.err == nil {
+		if !m.measureDue() {
+			return
+		}
+		v.measureInPlace()
+		if v.gc.err == nil {
+			return
+		}
+	}
+	v.OutOfMemory()
 }
 
 // handover starts any host calls the program has queued.

@@ -498,13 +498,15 @@ func (v *Vm) callHostOp(fn HostFn, callee Id, this Value, args []Value) execStat
 	v.closeReads(outer)
 	v.nativeDepth--
 
-	// Push the result after spending its fuel, or throw the error as
-	// callNativeData does.
+	// Push the result, then spend its fuel with it rooted, as
+	// psychoscript's bytecode call does (vm.rs 3025), so a heap measure
+	// the spending runs counts it; or throw the error as callNativeData
+	// does.
 	if err != nil {
 		return v.throwOp(v.ErrorValue(err))
 	}
-	v.nativeSpent()
 	v.push(val)
+	v.nativeSpent()
 	return execContinue
 }
 

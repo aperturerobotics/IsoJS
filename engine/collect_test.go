@@ -143,13 +143,14 @@ func TestSessionHeapLimitMeasuresLive(t *testing.T) {
 	}
 }
 
-// TestHeapLimitCheckedAtCharge checks that debt past the heap limit ends
-// the run at the next budget check rather than at the end of the step
-// budget, which a short loop of large allocations never reaches.
+// TestHeapLimitCheckedAtCharge checks that a short loop which keeps
+// large allocations past the heap limit ends the run with the memory
+// limit, though it never reaches the end of a step budget. Dropped ones
+// are garbage the measure does not count, as in psychoscript.
 func TestHeapLimitCheckedAtCharge(t *testing.T) {
 	limit := uint64(2_000_000)
 	s := engine.NewSessionWithConfig(engine.SessionConfig{Limits: vm.Limits{MaxHeapBytes: &limit}})
-	_, err := s.Eval(`let n = 0; for (let i = 0; i < 100; i++) n += new Uint8Array(65536).length; n`)
+	_, err := s.Eval(`const kept = []; for (let i = 0; i < 100; i++) kept.push(new Uint8Array(65536)); kept.length`)
 	if err == nil || !strings.Contains(err.Error(), "memory limit") {
 		t.Fatalf("100 typed arrays of 64 KiB under a 2 MB limit = %v, want the memory limit", err)
 	}

@@ -876,8 +876,16 @@ func (v *Vm) driveLoop(until Id) Res {
 			continue
 		}
 
-		// Launch queued host calls or pause if host tasks are in flight.
+		// Launch queued host calls, once the heap meter's point passes,
+		// as psychoscript's driver measures before it launches (vm.rs
+		// 8355); or pause if host tasks are in flight.
 		if len(v.Host.Queued) > 0 {
+			if v.HeapMeter != nil {
+				v.heapPoint(0)
+				if v.Fatal != nil {
+					return ErrRes(UndefValue())
+				}
+			}
 			if v.Host.OnLaunch != nil {
 				v.Host.OnLaunch(v)
 			} else {

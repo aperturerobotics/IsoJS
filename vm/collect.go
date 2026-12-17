@@ -32,6 +32,10 @@ type gcState struct {
 	// wanted is set while a collection is requested; the next safe point
 	// runs it.
 	wanted bool
+	// overCeiling is set when a heap check found the debt past the
+	// ceiling and requested a collection in place of a measure; the next
+	// check still past it measures in place. A measure clears it.
+	overCeiling bool
 	// stress requests a new collection as each one ends, so the next safe
 	// point past the stress gap collects.
 	stress bool
@@ -273,6 +277,7 @@ func (v *Vm) collect() {
 // headroom left allocated, which is the price of failing only on what
 // is still reachable.
 func (v *Vm) measureHeap(live uint64) {
+	v.gc.overCeiling = false
 	if m := v.HeapMeter; m != nil {
 		m.Debt, m.Measured = live, live
 		if m.Limit > 0 && live > m.Limit {
@@ -305,12 +310,14 @@ func (v *Vm) measureInPlace() {
 // in place can leave out values it then hands to the program, so the
 // debt alone does not show the heap is within the limit here, and nor
 // does it for source literals, which charge nothing when loaded but count
-// once a binding holds them. It runs where a collection can, and costs a
-// mark of the live heap per program, module or REPL body.
+// once a binding holds them. It runs under any heap limit, as
+// psychoscript's does, and costs a mark of the live heap per program,
+// module or REPL body.
 func (v *Vm) heapBodyEnd(val Value) {
-	// Measure only where a collection could, then with val rooted.
+	// Measure only under a limit and a working collector, with val
+	// rooted.
 	m := v.HeapMeter
-	if v.Fatal != nil || m.Limit == 0 || v.heapCeiling(m) == m.Limit {
+	if v.Fatal != nil || m == nil || m.Limit == 0 || v.gc.err != nil {
 		return
 	}
 	v.push(val)
