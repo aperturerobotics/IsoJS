@@ -1,0 +1,13 @@
+Cannot delete property '1'.
+sealed partial [2,2,null,4]
+ne hole [1,3,3]
+ne hole2 [1,null,3,4]
+inherited [1,null,"p"]
+back overlap holes [1,1,null,3,5]
+shrink [null,null]
+shrink2 [[1,2,null,1,2],5]
+frozen throw order Error v
+frozen empty []
+frozen one rev [1]
+frozen two rev TypeError Cannot assign to read only property '0'.
+sealed hole rev [2,null,1]

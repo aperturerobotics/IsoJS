@@ -1,0 +1,19 @@
+flat sparse inner [0,1,2,3]
+flat sparse inner deep [1,2,3]
+flat sparse inner over RangeError Invalid array length
+flatMap sparse [1,1,2,2,3,3]
+flatMap over each RangeError Invalid array length
+flatMap over scalar RangeError Invalid array length
+flatMap over scalar2 1000
+flatMap holes [1,2,3]
+fill empty obj []
+fill sealed obj [{"a":1},{"a":1}]
+fill sealed range [1,[0],3]
+fill frozen TypeError Cannot assign to read only property '0'.
+copyWithin hole overlap [1,null,1,null,3]
+copyWithin sealed hole TypeError Cannot delete property '2'.
+copyWithin sealed hole2 TypeError Cannot delete property '0'.
+sort frozen TypeError Cannot assign to read only property '0'.
+sort sealed [1,2,null]
+sort sealed cmp [1,2,null]
+u8 sort cmp [3,2,1]

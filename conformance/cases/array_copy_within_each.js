@@ -1,0 +1,13 @@
+const t = (name, f) => { try { console.log(name, JSON.stringify(f())) } catch (e) { console.log(name, e.name, e.message) } };
+t("sealed partial", () => { const a = Object.seal([1, 2, , 4]); try { a.copyWithin(0, 1) } catch (e) { console.log(e.message) } return a });
+t("ne hole", () => { const a = Object.preventExtensions([1, , 3]); try { a.copyWithin(1, 2) } catch (e) { console.log(e.message) } return a });
+t("ne hole2", () => { const a = Object.preventExtensions([1, , 3, 4]); try { a.copyWithin(1, 1, 3) } catch (e) { console.log(e.message) } return a });
+t("inherited", () => { Array.prototype[1] = "p"; const a = [1, , 3]; a.copyWithin(2, 1); delete Array.prototype[1]; return a });
+t("back overlap holes", () => [1, , 3, 4, 5].copyWithin(1, 0, 3));
+t("shrink", () => { const a = [1, 2, 3, 4, 5]; return a.copyWithin(0, { valueOf() { a.length = 2; return 3 } }) });
+t("shrink2", () => { const a = [1, 2, 3, 4, 5]; return [a.copyWithin(3, { valueOf() { a.length = 2; return 0 } }), a.length] });
+t("frozen throw order", () => Object.freeze([1, 2]).copyWithin({ valueOf() { throw new Error("v") } }));
+t("frozen empty", () => Object.freeze([]).copyWithin(0, 1));
+t("frozen one rev", () => Object.freeze([1]).reverse());
+t("frozen two rev", () => Object.freeze([1, 2]).reverse());
+t("sealed hole rev", () => Object.seal([1, , 2]).reverse());

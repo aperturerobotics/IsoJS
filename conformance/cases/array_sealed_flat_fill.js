@@ -1,0 +1,22 @@
+// limits: array=1000
+const t = (name, f) => { try { console.log(name, JSON.stringify(f())) } catch (e) { console.log(name, e.name, e.message) } };
+const sp = () => { const a = [1, 2]; a[5000] = 3; return a };
+t("flat sparse inner", () => [0, sp()].flat());
+t("flat sparse inner deep", () => [[sp()]].flat(2));
+t("flat sparse inner over", () => { const a = new Array(600).fill(0); a[5000] = new Array(500).fill(1); return [a].flat(2).length });
+t("flatMap sparse", () => sp().flatMap((x) => [x, x]));
+t("flatMap over each", () => new Array(600).fill(0).flatMap((x) => [x, x]).length);
+t("flatMap over scalar", () => new Array(1000).fill([1]).flatMap((x, i) => i === 999 ? [1, 2] : x).length);
+t("flatMap over scalar2", () => { let n = 0; return new Array(999).fill(0).flatMap((x, i) => i === 0 ? [1, 2] : x).length });
+t("flatMap holes", () => [[1, , 2], 3].flatMap((x) => x));
+t("fill empty obj", () => [].fill({}));
+t("fill sealed obj", () => Object.seal([1, 2]).fill({ a: 1 }));
+t("fill sealed range", () => Object.seal([1, 2, 3]).fill([0], 1, 2));
+t("fill frozen", () => Object.freeze([1]).fill(0));
+t("copyWithin hole overlap", () => [1, , 3, 4, 5].copyWithin(2, 0, 3));
+t("copyWithin sealed hole", () => Object.seal([1, , 3]).copyWithin(2, 1));
+t("copyWithin sealed hole2", () => Object.seal([1, , 3, 4]).copyWithin(0, 1, 3));
+t("sort frozen", () => Object.freeze([2, 1]).sort());
+t("sort sealed", () => Object.seal([2, , 1]).sort());
+t("sort sealed cmp", () => Object.seal([2, , 1]).sort((a, b) => a - b));
+t("u8 sort cmp", () => [...new Uint8Array([3, 1, 2]).sort((a, b) => b - a)]);

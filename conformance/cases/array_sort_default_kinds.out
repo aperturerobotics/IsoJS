@@ -1,0 +1,6 @@
+big nan "1,2,3,NaN,NaN"
+num stepped [0,1,4999]
+big stepped "0,1,4999"
+str stepped ["s0","s999"]
+rev1 frozen [1]
+rev0 sealed []

@@ -957,25 +957,40 @@ func aFlat(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 	return v.NewArray(out), nil
 }
 
-// flattenInto appends the non-hole elements of id to out, descending into
-// nested arrays while depth > 0. It reports false, leaving out partial, as soon
-// as out would hold more than maxLen elements.
+// flattenInto appends the non-hole elements of id to out, its items and then
+// a sparse array's far elements, descending into nested arrays while
+// depth > 0. It reports false, leaving out partial, as soon as out would hold
+// more than maxLen elements.
 func flattenInto(v *vm.VM, id vm.Id, depth float64, maxLen int, out *[]vm.Value) bool {
 	for _, el := range denseItems(v, id) {
-		if el.IsUninit() {
-			continue
-		}
-		if depth > 0 && el.Kind == vm.KindObj && v.IsArray(el) {
-			if !flattenInto(v, el.Obj(), depth-1, maxLen, out) {
-				return false
-			}
-			continue
-		}
-		if len(*out) >= maxLen {
+		if !flattenElem(v, el, depth, maxLen, out) {
 			return false
 		}
-		*out = append(*out, el)
 	}
+	if !v.IsSparse(id) {
+		return true
+	}
+	for _, e := range v.SparseTail(id) {
+		if !flattenElem(v, e.Value, depth, maxLen, out) {
+			return false
+		}
+	}
+	return true
+}
+
+// flattenElem appends one element as flattenInto does.
+func flattenElem(v *vm.VM, el vm.Value, depth float64, maxLen int, out *[]vm.Value) bool {
+	// A hole adds nothing, and a nested array within depth adds its own.
+	if el.IsUninit() {
+		return true
+	}
+	if depth > 0 && el.Kind == vm.KindObj && v.IsArray(el) {
+		return flattenInto(v, el.Obj(), depth-1, maxLen, out)
+	}
+	if len(*out) >= maxLen {
+		return false
+	}
+	*out = append(*out, el)
 	return true
 }
 
@@ -1029,10 +1044,16 @@ func aReverse(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) 
 	if err != nil {
 		return vm.UndefVal(), err
 	}
+
+	// Fewer than two items means no writes, so a frozen one item array
+	// reverses fine.
+	items := denseItems(v, id)
+	if len(items) < 2 {
+		return this, nil
+	}
 	if err := checkMutable(v, id, 0, false); err != nil {
 		return vm.UndefVal(), err
 	}
-	items := denseItems(v, id)
 	for l, r := 0, len(items)-1; l < r; l, r = l+1, r-1 {
 		items[l], items[r] = items[r], items[l]
 	}
@@ -1587,13 +1608,10 @@ func aCopyWithin(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, e
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	if err := checkMutable(v, id, 0, false); err != nil {
-		return vm.UndefVal(), err
-	}
 
-	// Read the items and clamp the target index.
-	items := denseItems(v, id)
-	n := len(items)
+	// Read the length once, before a conversion can shrink the array, and
+	// clamp the target index.
+	n := len(denseItems(v, id))
 	to, err := clampRelIndex(v, vm.Arg(args, 0), n, 0)
 	if err != nil {
 		return vm.UndefVal(), err
@@ -1609,15 +1627,51 @@ func aCopyWithin(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, e
 		return vm.UndefVal(), err
 	}
 
-	// Copy as many items as fit between the source and the target.
-	count := final - from
-	if n-to < count {
-		count = n - to
+	// Refuse a write to a frozen or sealed array after the conversions.
+	if err := checkMutable(v, id, 0, false); err != nil {
+		return vm.UndefVal(), err
 	}
-	if count > 0 {
+
+	// Copy as many items as fit between the source and the target: in one
+	// slice when the length held and the source range has no holes.
+	count := min(final-from, n-to)
+	if count <= 0 {
+		return this, nil
+	}
+	items := denseItems(v, id)
+	if !v.IsSparse(id) && len(items) == n && !slices.ContainsFunc(items[from:from+count], vm.Value.IsUninit) {
 		copy(items[to:to+count], items[from:from+count])
+		return this, nil
 	}
-	return this, nil
+	return this, copyWithinEach(v, id, from, to, count)
+}
+
+// copyWithinEach is copyWithin's per index walk, as psychoscript's: each
+// source index present on the array or its prototypes is written to its
+// target, and each absent one deletes its target, which a sealed array
+// refuses. An overlapping move toward the end walks backward.
+func copyWithinEach(v *vm.VM, id vm.Id, from, to, count int) error {
+	dir := 1
+	if from < to && to < from+count {
+		from, to, dir = from+count-1, to+count-1, -1
+	}
+	for range count {
+		src, dst := v.Atoms.Intern(strconv.Itoa(from)), v.Atoms.Intern(strconv.Itoa(to))
+		if v.HasProperty(id, src) {
+			val, err := v.Get(id, src)
+			if err != nil {
+				return err
+			}
+			if err := v.SetProp(id, dst, val); err != nil {
+				return err
+			}
+		} else if err := v.DeleteProp(id, dst); err != nil {
+			return err
+		}
+		from += dir
+		to += dir
+	}
+	return nil
 }
 
 func makeArrayIter(v *vm.VM, this vm.Value, kind vm.IterKind, method string) (vm.Value, error) {

@@ -1,0 +1,5 @@
+flat inner sparse [0,1,2,5,[3,[4]]]
+flat inner sparse 2 [0,1,2,5,3,[4]]
+flat inner sparse inf [1,2,5,3,4]
+flatMap inner sparse [1,2,5,[3,[4]],2]
+flatMap inner sparse cap RangeError Invalid array length
