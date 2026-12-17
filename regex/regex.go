@@ -32,37 +32,41 @@ func newRegex(prog *program, unicode, fullUnicode, sticky bool) *Regex {
 	return re
 }
 
-// FindFrom returns the leftmost match starting at or after UTF-16 offset
-// start, or only at start for a sticky regex.
+// FindFrom is FindIn into a new Match, for a caller that keeps the match.
 func (re *Regex) FindFrom(units []uint16, start int) *Match {
+	m, ok := re.FindIn(units, start, nil)
+	if !ok {
+		return nil
+	}
+	return &m
+}
+
+// FindIn returns the leftmost match at or after the code unit start, or
+// only at start for a sticky regex, and false when there is none. The match's ranges, the whole match then each
+// capture group, go into groups when its capacity holds them and into a new
+// slice otherwise, so a caller that keeps groups and the Match on its stack
+// finds a match without allocating. The Match shares groups' array, so it
+// is valid until the caller reuses groups.
+func (re *Regex) FindIn(units []uint16, start int, groups []Range) (Match, bool) {
 	// Run the matcher from start.
 	if start < 0 || start > len(units) {
-		return nil
+		return Match{}, false
 	}
 	m := takeMatcher(re.prog, input{units: units, right: len(units), full: re.fullUnicode}, re.unicode)
 	defer putMatcher(m)
 	s, e, ok := m.find(start, re.sticky)
 	if !ok {
-		return nil
+		return Match{}, false
 	}
 
-	// Report the whole match and each group that took part, in one
-	// allocation with the Match when the groups fit inline.
-	var groups []Range
-	var match *Match
-	switch n := len(m.groups) + 1; {
-	case n <= len(matchAlloc2{}.inline):
-		a := &matchAlloc2{}
-		groups, match = a.inline[:n:n], &a.match
-	case n <= len(matchAlloc4{}.inline):
-		a := &matchAlloc4{}
-		groups, match = a.inline[:n:n], &a.match
-	default:
-		groups, match = make([]Range, n), &Match{}
+	// Report the whole match and each group that took part.
+	n := len(m.groups) + 1
+	if cap(groups) < n {
+		groups = make([]Range, n)
 	}
+	groups = groups[:n]
 	m.report(groups, s, e)
-	*match = Match{Groups: groups, NamedOrder: re.namedOrder, NamedMap: re.namedMap}
-	return match
+	return Match{Groups: groups, NamedOrder: re.namedOrder, NamedMap: re.namedMap}, true
 }
 
 // report fills groups, one longer than m's capture groups, with the match
@@ -76,18 +80,4 @@ func (m *matcher) report(groups []Range, s, e int) {
 		}
 		groups[i+1] = r
 	}
-}
-
-// matchAlloc2 and matchAlloc4 are a Match with room for the ranges of a
-// pattern of up to one or three capture groups, so FindFrom allocates both
-// at once. Two sizes keep the common short pattern from paying for room it
-// does not use.
-type matchAlloc2 struct {
-	match  Match
-	inline [2]Range
-}
-
-type matchAlloc4 struct {
-	match  Match
-	inline [4]Range
 }

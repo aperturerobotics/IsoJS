@@ -312,12 +312,15 @@ func lReExec(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Va
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
+
+	// Match into ranges on the stack and build the array from them.
 	sub := liveSubject(v, jsvm.Arg(args, 0), s)
-	m := r.exec(sub)
-	if m == nil {
+	var groups [4]Range
+	m, ok := r.exec(sub, groups[:0])
+	if !ok {
 		return jsvm.NullVal(), nil
 	}
-	return liveMatchArray(v, sub, m, r.d.has('d')), nil
+	return liveMatchArray(v, sub, &m, r.d.has('d')), nil
 }
 
 func lReTest(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
@@ -330,7 +333,9 @@ func lReTest(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Va
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
-	return jsvm.BoolVal(r.exec(liveSubject(v, jsvm.Arg(args, 0), s)) != nil), nil
+	var groups [4]Range
+	_, ok := r.exec(liveSubject(v, jsvm.Arg(args, 0), s), groups[:0])
+	return jsvm.BoolVal(ok), nil
 }
 
 func lReToString(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
@@ -354,8 +359,9 @@ func (r reRef) lastIndex() float64 { return jsvm.ToInteger(r.d.lastIndex) }
 func (r reRef) setLastIndex(n int) { r.d.lastIndex = float64(n) }
 
 // exec runs RegExpBuiltinExec over sub, honoring and updating lastIndex for
-// global and sticky patterns, as psychoscript's exec_raw.
-func (r reRef) exec(sub *subject) *Match {
+// global and sticky patterns, as psychoscript's exec_raw. The match's
+// ranges go into groups when they fit, as Regex.FindIn does.
+func (r reRef) exec(sub *subject, groups []Range) (Match, bool) {
 	// Start at lastIndex for global and sticky patterns, find the match, and
 	// update lastIndex.
 	tracked := r.d.global() || r.d.sticky()
@@ -364,21 +370,21 @@ func (r reRef) exec(sub *subject) *Match {
 		li := max(r.lastIndex(), 0)
 		if li > float64(sub.len()) {
 			r.setLastIndex(0)
-			return nil
+			return Match{}, false
 		}
 		start = int(li)
 	}
-	m := sub.find(r.d.re, start)
-	if m == nil || (r.d.sticky() && m.Start() != start) {
+	m, ok := sub.find(r.d.re, start, groups)
+	if !ok || (r.d.sticky() && m.Start() != start) {
 		if tracked {
 			r.setLastIndex(0)
 		}
-		return nil
+		return Match{}, false
 	}
 	if tracked {
 		r.setLastIndex(m.End())
 	}
-	return m
+	return m, true
 }
 
 // liveGroup returns the text of a capture group, or undefined when it did not participate.
@@ -489,12 +495,13 @@ func lMatch(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args []js
 		return jsvm.UndefVal(), err
 	}
 	sub := liveSubject(v, recv, s)
+	var groups [4]Range
 	if !r.d.global() {
-		m := r.exec(sub)
-		if m == nil {
+		m, ok := r.exec(sub, groups[:0])
+		if !ok {
 			return jsvm.NullVal(), nil
 		}
-		return liveMatchArray(v, sub, m, r.d.has('d')), nil
+		return liveMatchArray(v, sub, &m, r.d.has('d')), nil
 	}
 
 	// With the g flag, reset lastIndex and collect the text of every match,
@@ -502,8 +509,8 @@ func lMatch(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args []js
 	r.setLastIndex(0)
 	out := takeValueList()
 	for iter := 0; ; iter++ {
-		m := r.exec(sub)
-		if m == nil {
+		m, ok := r.exec(sub, groups[:0])
+		if !ok {
 			break
 		}
 		if err := v.BudgetPoint(iter, 255); err != nil {
@@ -574,8 +581,9 @@ func lSearch(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args []j
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
-	m := liveSubject(v, recv, s).find(r.d.re, 0)
-	if m != nil && (!r.d.sticky() || m.Start() == 0) {
+	var groups [4]Range
+	m, ok := liveSubject(v, recv, s).find(r.d.re, 0, groups[:0])
+	if ok && (!r.d.sticky() || m.Start() == 0) {
 		return jsvm.NumVal(float64(m.Start())), nil
 	}
 	return jsvm.NumVal(-1), nil
@@ -613,6 +621,7 @@ func liveRegExpReplace(v *jsvm.Vm, c jsvm.Conversions, recv jsvm.Value, s string
 	// Find every match before running any callback. A global pattern starts
 	// at 0 and ends with lastIndex 0, as the exec that finds no more matches
 	// leaves it; nothing can read lastIndex in between.
+	var groups [4]Range
 	var matches matchList
 	if r.d.global() {
 		var err error
@@ -621,8 +630,8 @@ func liveRegExpReplace(v *jsvm.Vm, c jsvm.Conversions, recv jsvm.Value, s string
 		if err != nil {
 			return jsvm.UndefVal(), err
 		}
-	} else if m := r.exec(sub); m != nil {
-		matches = matchList{groups: m.Groups, n: len(m.Groups), proto: *m}
+	} else if m, ok := r.exec(sub, groups[:0]); ok {
+		matches = matchList{groups: m.Groups, n: len(m.Groups), proto: m}
 	}
 
 	// A callback hands the matches to the reference's prelude replaceWith,
@@ -653,7 +662,7 @@ func liveRegExpReplace(v *jsvm.Vm, c jsvm.Conversions, recv jsvm.Value, s string
 				cargs = append(cargs, liveGroup(v, sub, g))
 			}
 			cargs = append(cargs, jsvm.NumVal(float64(m.Start())), sub.inputVal(v))
-			if groups := liveNamedGroups(v, sub, m); !isUndef(groups) {
+			if groups := liveNamedGroups(v, sub, &m); !isUndef(groups) {
 				cargs = append(cargs, groups)
 			}
 			res, err := v.InvokeCounted(rep, jsvm.UndefVal(), cargs)
@@ -668,7 +677,7 @@ func liveRegExpReplace(v *jsvm.Vm, c jsvm.Conversions, recv jsvm.Value, s string
 			v.FuelStep()
 			out.WriteString(text)
 		} else {
-			substitute(&out, template, sub, m)
+			substitute(&out, template, sub, &m)
 		}
 		if out.Len() > DefaultMaxStringLength && len16(out.String()) > DefaultMaxStringLength {
 			return jsvm.UndefVal(), v.ThrowRangeError("Invalid string length")
@@ -743,10 +752,10 @@ func (l *matchList) len() int {
 }
 
 // at returns match i, a view of its ranges in the list.
-func (l *matchList) at(i int) *Match {
+func (l *matchList) at(i int) Match {
 	m := l.proto
 	m.Groups = l.groups[i*l.n : (i+1)*l.n : (i+1)*l.n]
-	return &m
+	return m
 }
 
 // scanMatches finds every match of a global pattern over sub from 0, as
@@ -808,7 +817,8 @@ func liveRegExpSplit(v *jsvm.Vm, recv jsvm.Value, s string, r reRef, lim uint32)
 	// Split an empty subject into nothing when the separator matches it, otherwise
 	// into itself.
 	if sub.len() == 0 {
-		if sub.find(re, 0) != nil {
+		var groups [4]Range
+		if _, ok := sub.find(re, 0, groups[:0]); ok {
 			return v.NewArray(nil), nil
 		}
 		return v.NewArray([]jsvm.Value{lstr(v, s)}), nil

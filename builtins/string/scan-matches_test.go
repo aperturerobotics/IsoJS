@@ -9,7 +9,7 @@ import (
 )
 
 // TestScanMatchesMatchesFindLoop checks that scanMatches finds the same
-// matches as the loop of exec calls it replaced: FindFrom from each match's
+// matches as the loop of exec calls it replaced: FindIn from each match's
 // end, one unit or code point on after an empty match, stopping at the first
 // miss or at a sticky match that does not start where the search did.
 func TestScanMatchesMatchesFindLoop(t *testing.T) {
@@ -30,8 +30,8 @@ func TestScanMatchesMatchesFindLoop(t *testing.T) {
 			var want [][]Range
 			var names []string
 			for start := 0; start <= sub.len(); {
-				m := re.FindFrom(sub.units, start)
-				if m == nil || sticky && m.Start() != start {
+				m, ok := re.FindIn(sub.units, start, nil)
+				if !ok || sticky && m.Start() != start {
 					break
 				}
 				want, names = append(want, slices.Clone(m.Groups)), m.NamedOrder

@@ -239,12 +239,10 @@ func (s *subject) advance(i int, fullUnicode bool) int {
 	return i + 1
 }
 
-// find returns the leftmost match of re at or after the code unit start.
-func (s *subject) find(re *Regex, start int) *Match {
-	if start < 0 || start > s.len() {
-		return nil
-	}
-	return re.FindFrom(s.units, start)
+// find returns the leftmost match of re at or after the code unit start,
+// with its ranges in groups when they fit, as Regex.FindIn does.
+func (s *subject) find(re *Regex, start int, groups []Range) (Match, bool) {
+	return re.FindIn(s.units, start, groups)
 }
 
 // ---------- String methods taking a pattern ----------
