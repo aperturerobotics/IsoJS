@@ -1,0 +1,41 @@
+foroffalse [[10,20],["d1","d2","d3"]]
+spreadfalse [[10,20],["d1","d2","d3"]]
+destrfalse [10,[20,30],["d1","d2","d3","d4"]]
+ystarfalse [[10,20],["d1","d2","d3"]]
+fromfalse [[10,20],["d1","d2","d3"]]
+itfromfalse [[10,20],["d1","d2","d3"]]
+foroftrue [[10,20],["d1","d2","d3"]]
+spreadtrue [[10,20],["d1","d2","d3"]]
+destrtrue [10,[20,30],["d1","d2","d3","d4"]]
+ystartrue [[10,20],["d1","d2","d3"]]
+fromtrue [[10,20],["d1","d2","d3"]]
+itfromtrue [[10,20],["d1","d2","d3"]]
+ystarval {"value":5,"done":true}
+hd undef throws TypeError Iterator next must be a function.
+hd null throws TypeError Iterator next must be a function.
+hd gundef ["Iterator next must be a function.",1]
+hd gnull1 ["Iterator next must be a function.",1]
+hd forundef throws TypeError Iterator next must be a function.
+hd destrundef throws TypeError Iterator next must be a function.
+hd fromundef throws TypeError Iterator next must be a function.
+sp undef throws TypeError Iterator next must be a function.
+sp null throws TypeError Iterator next must be a function.
+sp gundef ["Iterator next must be a function.",1]
+sp gnull1 ["Iterator next must be a function.",1]
+sp forundef throws TypeError Iterator next must be a function.
+sp destrundef throws TypeError Iterator next must be a function.
+sp fromundef throws TypeError Iterator next must be a function.
+ta undef throws TypeError Iterator next must be a function.
+ta null throws TypeError Iterator next must be a function.
+ta gundef ["Iterator next must be a function.",1]
+ta gnull1 ["Iterator next must be a function.",1]
+ta forundef throws TypeError Iterator next must be a function.
+ta destrundef throws TypeError Iterator next must be a function.
+ta fromundef throws TypeError Iterator next must be a function.
+hl undef throws TypeError Iterator next must be a function.
+hl null throws TypeError Iterator next must be a function.
+hl gundef ["Iterator next must be a function.",1]
+hl gnull1 ["Iterator next must be a function.",1]
+hl forundef throws TypeError Iterator next must be a function.
+hl destrundef throws TypeError Iterator next must be a function.
+hl fromundef throws TypeError Iterator next must be a function.

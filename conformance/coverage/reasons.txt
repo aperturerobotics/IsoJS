@@ -1018,3 +1018,43 @@ strings.rs 492-494 host-snapshot BaseStrings::counts is read only by ModuleStrin
 strings.rs 795-797 host-stats Strings::base is read only by tests (strings.rs 2056-2061)
 strings.rs 1766-1819 host-snapshot ModuleStrings counts, get, atom_str and text serve module byte encoding and loading (module_bytes.rs 1019, snapshot.rs 497)
 strings.rs 577 invariant LazyWtf::truncate's empty arm; its only caller (collector.rs 3333) truncates when t.lo < t.hi == a.wtf.len(), so the table holds entries and is allocated
+
+# iteration.rs. A native frame gets Input::Threw only after it pushed a
+# catching handler (vm.rs 3749) and Input::Finished only after it resumed a
+# generator (generator_done with Resume::Native, vm.rs 4546-4548). The OPEN,
+# METHOD, RESULT, NEXT's Finished, SPREAD, CALL and ASYNC_OPEN frames do
+# neither: read_result and read_parts push their handler for the catching
+# caller, not the RESULT frame, and call_next_with's handler is NEXT's.
+iteration.rs 503-504,659-660,798-799,854,978-979,1189,1331-1332,1359-1360 invariant the frame pushes no catching handler and resumes no generator
+# open_by_call: iterator_getter implies has_program_getter, which makes
+# is_iterable true (ops.rs 2993-2995); program_iterator_method then returns
+# Some(Ok) only for a non-nullish method, again iterable (iteration.rs 198-210).
+iteration.rs 141,162,165 invariant iterator_getter implies is_iterable, and the non-getter method read is a plain Ok of a non-nullish value
+# A frame that reads its method through get_stepping_value is entered only
+# when the key has a program getter (iterator_getter, method_by_call 724,
+# open_async_by_getter's caller ops.rs 3248), so the read is always a Call.
+iteration.rs 466,653,901,1327 invariant the frame is entered only for a program getter, so get_stepping_value gives Got::Call
+iteration.rs 649 invariant method_by_call's keys are next, return and throw names (iteration.rs 713-740 callers), never symbols
+iteration.rs 443 invariant step's subs are the iteration frame constants every entry passes
+iteration.rs 458 invariant the caller's record slots exist below the frame that writes them
+iteration.rs 782 invariant a FOR_PARTS RESULT frame always answers a two element array (result_done 831)
+iteration.rs 869,974,993,1061,1066 invariant the frame's OUT slot and the target below it hold the arrays the spread and rest entries made
+# Spread frames: spread_by_call returns None for every walked source, and
+# walks holds for every ExoticIter (vm.rs 2066-2074); natives that make an
+# ExoticIter check their receiver's kind (typed.rs 710, web.rs 804 1045,
+# bytes.rs 2133), so an Ordinary source's native method never yields one
+# (probe: Iterator.prototype[Symbol.iterator], a missing or getter next,
+# String and Array iterator natives on ordinary objects; no __proto__
+# accessor exists). An IterHelper or Ordinary record keeps its next
+# (record_next ops.rs 3496-3498), and a missing one fails open first.
+iteration.rs 960-962,1000-1002,1004-1005,1029 invariant a spread frame never steps an ExoticIter, nor a record without its next
+iteration.rs 989 string-cap the frame's fast loop over argumentsValues interns one key per index, so DEFAULT_MAX_STRINGS (4,000,000) stops it before the 10,000,000 array cap (probe: StringLimitExceeded)
+iteration.rs 1078 invariant close_by_call enters CLOSE only for an object iterator
+iteration.rs 1089 invariant CLOSE resumes only a suspended generator with a return, which deliver_abrupt always takes (vm.rs 4531-4539)
+# RESUME and ADAPT BY_RESUME frames: native_resume answers at once only for
+# a generator not suspended or never started with a return or throw; the
+# BY_RESUME frame is made for a suspended generator (ops.rs 3408-3412) and
+# resumes it with next, which always enters it (vm.rs 4632-4637), and RESUME's
+# return or throw goes to a generator a yield* already started with next.
+iteration.rs 1202,1231-1232 invariant the resumed generator is suspended and started or asked for next, so native_resume pushes its frame
+iteration.rs 1265 invariant read_parts' RESULT frame goes at the depth the sync method's call just returned from, so entering it cannot overflow

@@ -1,0 +1,14 @@
+emptyNew {"done":true}
+emptyFin {"done":true}
+fin
+emptyStarted {"done":true}
+emptyDone {"done":true}
+selfClose {"value":1,"done":false}
+selfCloseFor throws TypeError Generator is already running
+selfCloseYield {"done":true}
+getRet7 throws TypeError Iterator return must be a function.
+getRet7for throws TypeError Iterator return must be a function.
+getRet7quiet body
+ystarDoneRet [{"value":1,"done":false},{"value":5,"done":true},{"done":true}]
+ystarDoneThrow [{"value":1,"done":false},{"value":"caught x","done":true},{"done":true}]
+ystarRunRet [{"value":3,"done":true},{"done":true}]

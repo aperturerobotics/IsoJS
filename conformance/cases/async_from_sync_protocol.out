@@ -1,0 +1,25 @@
+get ai
+get next
+gn
+ret
+asyncGetterNull ["rej","TypeError","for await...of requires an iterable value, received a data object."]
+asyncGetterNon ["rej","TypeError","Iterator method must be a function."]
+asyncGetterThrow ["rej","URIError","ga"]
+asyncNextNon ["rej","TypeError","Iterator next must be a function."]
+asyncNextGetter ["rej","TypeError","Iterator next must be a function."]
+agArr ["ok",{"value":1,"done":false}]
+doneGen ["ok",[]]
+runGen ["ok",["rej","TypeError","Generator is already running"]]
+asyncNextGetterOk ["ok",[1,2]]
+asyncGenSrc ["ok",[1]]
+asyncSyncSrc ["ok",[4,5]]
+asyncFromSyncGen ["ok",[1,2]]
+asyncGetter ["ok",[8]]
+closeNoThrowObj ["ok",["rej","TypeError","The delegated iterator does not provide a throw() method."]]
+closeNoThrowPrim ["ok",["rej","TypeError","Iterator return() result must be an object."]]
+closeNoThrowRetThrows ["ok",["rej","RangeError","r"]]
+closeNoThrowNoRet ["ok",["rej","TypeError","The delegated iterator does not provide a throw() method."]]
+retGetters ["ok",[{"value":7,"done":false},{"value":"rz","done":true}]]
+retGetterThrows ["ok",["rej","EvalError","gd"]]
+throwPresent ["ok",["ok",{"value":"tx","done":true}]]
+=> [null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]
