@@ -238,6 +238,29 @@ hot:
 			}
 			stk[sp] = p
 			sp++
+		case OpSetLocalGetProp:
+			// Store the receiver in local A, then read as OpGetProp; on a
+			// miss runFrames repeats the store, which is harmless.
+			copyWords(&stk[base+int(op.A)], &stk[sp-1])
+			f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+			p := v.propLeaf(f, &stk[sp-1], Atom(op.B), int(op.C))
+			pc, budget, sp = f.PC, v.budget, len(v.Stack)
+			if p.Kind == KindUninit {
+				break hot
+			}
+			stk[sp-1] = p
+		case OpOptChain:
+			// A nullish base ends the chain as undefined: a jump to A, or
+			// past the one op after this when A is zero. Both go forward.
+			if k := stk[sp-1].Kind; k == KindNull || k == KindUndef {
+				stk[sp-1] = UndefValue()
+				if op.A > 0 {
+					pc = int(op.A)
+				} else {
+					pc += 2
+				}
+				continue
+			}
 		case OpGetProp:
 			// The same read on the receiver the stack holds, which the
 			// value replaces.
@@ -376,7 +399,7 @@ hot:
 			}
 			pc = target
 			continue
-		case OpJumpIfFalse, OpJumpIfTrue, OpJumpNullish, OpJumpUnlessI, OpJumpUnless:
+		case OpJumpIfFalse, OpJumpIfTrue, OpJumpNullish, OpJumpIfNotNullishKeep, OpJumpUnlessI, OpJumpUnless:
 			// OpJumpIfFalse and OpJumpIfTrue test the truth of the top and
 			// OpJumpNullish its kind; the others compare numbers. An operand
 			// runFrames resolves leaves the stack as it was.
@@ -403,6 +426,11 @@ hot:
 			case OpJumpNullish:
 				k := stk[sp-1].Kind
 				taken = (k == KindNull || k == KindUndef) != (op.B != 0)
+			case OpJumpIfNotNullishKeep:
+				// A ?? default keeps a present value as its result.
+				k := stk[sp-1].Kind
+				taken = k != KindNull && k != KindUndef
+				pops = 0
 			case OpJumpUnlessI:
 				a := &stk[sp-1]
 				if a.Kind != KindNum {
@@ -744,7 +772,7 @@ func hotOp(c OpCode) bool {
 		OpLt, OpLe, OpGt, OpGe, OpStrictEq, OpStrictNe, OpLocalStore, OpJump, OpJumpIfFalse, OpJumpIfTrue,
 		OpJumpNullish, OpJumpUnlessI, OpJumpUnless, OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal,
 		OpForLoopLe, OpArithLocalI, OpGetElem, OpGetPropLocal, OpArithLocalLJump,
-		OpGetProp, OpSetProp, OpWriteKey, OpSetElem, OpSetElemDrop, OpDup2, OpConst, OpIterNext:
+		OpGetProp, OpSetLocalGetProp, OpOptChain, OpJumpIfNotNullishKeep, OpSetProp, OpWriteKey, OpSetElem, OpSetElemDrop, OpDup2, OpConst, OpIterNext:
 		return true
 	}
 	return false
