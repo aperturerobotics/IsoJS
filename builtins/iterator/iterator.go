@@ -449,7 +449,16 @@ func closeSource(v *vm.VM, iter vm.Value, site string) error {
 	return nil
 }
 
+// closeOnError closes iter after a failure of the helper's loop and returns
+// origErr, as psychoscript's close_throw does. A run already stopped by a
+// limit runs no more program code, so it skips the close (iterator.rs
+// 1055-1056).
 func closeOnError(v *vm.VM, iter vm.Value, origErr error) error {
+	// A limit already stopped the run.
+	if v.Fatal != nil {
+		return origErr
+	}
+
 	// Close iter ignoring any secondary error so origErr is preserved; the
 	// close's fuel is spent however it went.
 	cost := v.CloseFuel(iter)
