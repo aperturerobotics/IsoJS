@@ -2805,7 +2805,14 @@ func (v *Vm) methodIC(f *Frame, objVal *Value, key Atom, icIdx int) *Prop {
 	if objVal.Kind != KindObj || key == v.Names.Length || uint(icIdx) >= uint(len(f.Func.ICSlots)) {
 		return nil
 	}
-	return v.icHit(&f.Func.ICSlots[icIdx], v.Heap.Get(objVal.Obj()), key)
+
+	// An own entry, such as String.fromCharCode on its constructor, answers
+	// through the inlined ownICHit; only a prototype entry calls icHit.
+	ic, obj := &f.Func.ICSlots[icIdx], v.Heap.Get(objVal.Obj())
+	if !ic.Proto {
+		return ownICHit(ic, obj, key)
+	}
+	return v.icHit(ic, obj, key)
 }
 
 // arrayElem returns the element of the array in objVal at index key, or nil
@@ -3499,9 +3506,28 @@ func (v *Vm) makeClosure(f *Frame, idx uint32) Value {
 
 // execCallInstruction invokes the callee on the stack with argc arguments.
 func (v *Vm) execCallInstruction(argc int) execStatus {
+	// A host function that borrows its arguments, such as
+	// String.fromCharCode, runs on the operand stack from this small frame;
+	// every other callee goes to execCall.
+	fpos := len(v.Stack) - argc - 2
+	if c := v.Stack[fpos]; c.Kind == KindObj {
+		if o := v.Heap.Get(c.Obj()); o.Kind == ObjNative {
+			if nd := o.Native(); nd.Host != nil && nd.BorrowsArgs {
+				n := len(v.Stack)
+				this, args := v.Stack[fpos+1], v.Stack[fpos+2:n:n]
+				v.Stack = v.Stack[:fpos]
+				return v.callHostOp(nd.Host, c.Obj(), this, args)
+			}
+		}
+	}
+	return v.execCall(fpos, argc)
+}
+
+// execCall runs the call instruction for the callee at fpos with argc
+// arguments above its receiver.
+func (v *Vm) execCall(fpos, argc int) execStatus {
 	// Locate the callee and receiver on the operand stack. A closure's frame
 	// push charges its step and a native call its NativeFuel.
-	fpos := len(v.Stack) - argc - 2
 	callee := v.Stack[fpos]
 	thisVal := v.Stack[fpos+1]
 	if callee.Kind != KindObj {

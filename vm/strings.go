@@ -491,16 +491,25 @@ func (st *Strings) extend(ea, eb *StrEntry) StrID {
 }
 
 // measured returns e's UTF-16 length, measuring a flat entry's text on
-// first use; a rope reports false until something has measured it.
+// first use; a rope reports false until something has measured it. An
+// entry already measured returns without a call, so ConcatPair and extend
+// inline this check and call measure only for new text.
 func measured(e *StrEntry) (uint32, bool) {
-	if e.units == 0 {
-		if e.IsRope {
-			return 0, false
-		}
-		n := UnitLen(e.Text)
-		e.units, e.ascii = uint32(n)+1, n == len(e.Text)
+	if e.units == 0 && !measure(e) {
+		return 0, false
 	}
 	return e.units - 1, true
+}
+
+// measure records a flat entry's UTF-16 length and whether it is ASCII,
+// scanning its text once, and reports false for an unmeasured rope.
+func measure(e *StrEntry) bool {
+	if e.IsRope {
+		return false
+	}
+	n := UnitLen(e.Text)
+	e.units, e.ascii = uint32(n)+1, n == len(e.Text)
+	return true
 }
 
 // Get returns the text of string buffer id, lazily flattening ropes once.
