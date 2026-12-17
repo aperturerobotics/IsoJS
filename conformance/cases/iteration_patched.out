@@ -1,0 +1,17 @@
+argsPatched [[1,2],["p"]]
+argsGetter ["g"]
+arrIterNextGet [1,2,3]
+arrIterNextOwn [[1,2,3],4]
+protoNext [[1,2],[3,4],5,6,8]
+protoNextGet [[1,2],[3,4],2]
+mapNext [[[1,2]],[3],4]
+strNext [["a","b"],0]
+genNextGet [1,2]
+resultGetDone [[1,2],1,2,null,[1,2]]
+resultThrowDone throws Error d
+resultThrowVal throws Error v
+helper [2,4,6]
+helperDstr [2,3]
+helperNextGet [1,2]
+iterFrom [1,2]
+iterFromGet [1,2]

@@ -300,6 +300,11 @@ type Vm struct {
 	// closureRuns counts closures run to completion from native code, so a
 	// caller can tell whether a conversion called the program.
 	closureRuns uint64
+	// arraysUnwalked is psychoscript's cleared array-iteration protector:
+	// set for the rest of the run once a program writes
+	// Array.prototype[Symbol.iterator] or the built-in iterators' next
+	// (guard), so a restored original does not walk arrays again.
+	arraysUnwalked bool
 	// CharStrs is the shared one character strings for the ASCII range.
 	CharStrs []StrID
 	// CharVals holds CharStrs as string Values, for a function returning one
@@ -1600,6 +1605,9 @@ func (v *Vm) getObjProp(id Id, key Atom) Value {
 // refuses a new property, and a promise refuses a member it does not have.
 // Each refusal is a TypeError.
 func (v *Vm) setProp(id Id, key Atom, val Value) Res {
+	// Writing a protector slot clears the array-iteration protector.
+	v.guard(id, key)
+
 	// A promise takes no member it does not have: a missing await. Whatever
 	// takes the write, val may now be held by id.
 	obj := v.Heap.Get(id)
@@ -1962,6 +1970,9 @@ func (v *Vm) builtinNumber(val Value) (float64, *Value) {
 // deleted (non-configurable, on a sealed or frozen object, or an array's
 // length) throws a TypeError.
 func (v *Vm) deleteObjProp(id Id, key Atom) Res {
+	// Deleting a protector slot clears the array-iteration protector.
+	v.guard(id, key)
+
 	// A sealed or frozen object keeps all its properties.
 	obj := v.Heap.Get(id)
 	if obj.Kind == ObjNamespace {

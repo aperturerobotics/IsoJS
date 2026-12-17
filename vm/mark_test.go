@@ -53,6 +53,7 @@ var markDecided = map[string]string{
 	"nativeDepth":    "number",
 	"runDepth":       "number",
 	"closureRuns":    "number",
+	"arraysUnwalked": "flag",
 	"CharStrs":       "root",
 	"CharVals":       "the CharStrs strings",
 	"Rng":            "number",

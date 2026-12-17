@@ -123,25 +123,42 @@ func (v *Vm) walks(src Value) bool {
 // built-in iterators' next still the VM's own, so the VM steps arrays, byte
 // views, arguments objects and their iterators itself.
 //
-// The reference clears a one-way flag on any write of either slot; this
-// reads the slots, so a program that replaces one and puts the original
-// back before iterating is walked again here, where the reference calls the
-// same methods through the protocol. Only fuel tells the two apart.
+// The reference clears a one-way flag on any write of either slot (guard).
+// This clears it there on the slow write paths and also whenever it finds a
+// slot changed, which covers a write an inline cache made; a program that
+// writes the original back through a cache before any iteration still walks.
 func (v *Vm) arraysWalked() bool {
+	// Once cleared, the protector stays cleared.
+	if v.arraysUnwalked {
+		return false
+	}
+
 	// Each slot must hold its original, where the realm installed one.
 	if r := v.Realm; r.ArrayValues != NoID {
 		m := v.peek(r.ArrayProto, SymIterator)
 		if m.Kind != KindObj || m.Obj() != r.ArrayValues {
+			v.arraysUnwalked = true
 			return false
 		}
 	}
 	if r := v.Realm; r.IterNext != NoID {
 		m := v.peek(r.IterProto, v.Names.Next)
 		if m.Kind != KindObj || m.Obj() != r.IterNext {
+			v.arraysUnwalked = true
 			return false
 		}
 	}
 	return true
+}
+
+// guard is psychoscript's guard: a write of key on id that is one of the
+// protector's slots clears it for the rest of the run.
+func (v *Vm) guard(id Id, key Atom) {
+	// Only the two slots arraysWalked reads count.
+	r := v.Realm
+	if key == SymIterator && id == r.ArrayProto || key == v.Names.Next && id == r.IterProto {
+		v.arraysUnwalked = true
+	}
 }
 
 // accessorOn reports whether key resolves to an accessor on id's chain.
@@ -208,17 +225,34 @@ func (v *Vm) builtinIter(id Id) bool {
 // and the next method to call, undefined when the VM steps the iterator
 // itself.
 func (v *Vm) openIter(src Value, ctx uint8) (it, next Value, errVal *Value) {
+	return v.openIterAs(src, ctx, true)
+}
+
+// openIterAs is openIter, where getterMethod is whether a getter's nullish
+// Symbol.iterator fails as no method (psychoscript's open frame) rather
+// than as no iterable (the async-from-sync fallback's check).
+func (v *Vm) openIterAs(src Value, ctx uint8, getterMethod bool) (it, next Value, errVal *Value) {
 	// Open the iterator, then spend what psychoscript's open costs.
 	cost := v.openFuel(src, ctx)
-	it, next, errVal = v.openRecord(src, ctx)
+	it, next, errVal = v.openRecord(src, ctx, getterMethod)
 	if errVal == nil {
 		v.spend(cost)
 	}
 	return it, next, errVal
 }
 
+// iterNoCheck is the ctx openRecord uses once a getter's result is
+// checked only as a method.
+const iterNoCheck uint8 = 0xff
+
+// callsProgram is psychoscript's calls_program: whether f is a callable
+// the program wrote, not a native function.
+func (v *Vm) callsProgram(f Value) bool {
+	return v.IsCallable(f) && v.Heap.Get(f.Obj()).Kind != ObjNative
+}
+
 // openRecord is openIter before its fuel.
-func (v *Vm) openRecord(src Value, ctx uint8) (it, next Value, errVal *Value) {
+func (v *Vm) openRecord(src Value, ctx uint8, getterMethod bool) (it, next Value, errVal *Value) {
 	// Open the values the VM walks itself.
 	switch src.Kind {
 	case KindStr:
@@ -258,12 +292,27 @@ func (v *Vm) openRecord(src Value, ctx uint8) (it, next Value, errVal *Value) {
 		return UndefValue(), UndefValue(), &e
 	}
 
-	// Call any other object's Symbol.iterator method.
+	// Call any other object's Symbol.iterator method. A getter's result
+	// is checked only as a method, as psychoscript's open frame checks it.
+	byGetter := v.accessorOn(src.Obj(), SymIterator)
 	r := v.getProp(src.Obj(), SymIterator, src)
 	if r.IsErr {
 		return UndefValue(), UndefValue(), &r.Err
 	}
-	if r.Value.Kind == KindUndef || r.Value.Kind == KindNull {
+	if byGetter && getterMethod {
+		ctx = iterNoCheck
+	}
+
+	// The async-from-sync fallback takes a getter's program method as it
+	// is; anything else it reads again, as psychoscript's get_iterator
+	// does, which fails a nullish method as a for...of.
+	if byGetter && !getterMethod && !v.callsProgram(r.Value) {
+		if r = v.getProp(src.Obj(), SymIterator, src); r.IsErr {
+			return UndefValue(), UndefValue(), &r.Err
+		}
+		ctx = iterForOf
+	}
+	if ctx != iterNoCheck && (r.Value.Kind == KindUndef || r.Value.Kind == KindNull) {
 		e := v.notIterable(src, ctx)
 		return UndefValue(), UndefValue(), &e
 	}

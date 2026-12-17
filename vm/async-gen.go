@@ -228,7 +228,7 @@ func (v *Vm) openAsyncIter(src Value, ctx uint8) (it, next Value, errVal *Value)
 	}
 
 	// Adapt the sync iterator.
-	sync, syncNext, errVal := v.openIter(src, ctx)
+	sync, syncNext, errVal := v.openIterAs(src, ctx, false)
 	if errVal != nil {
 		return UndefValue(), UndefValue(), errVal
 	}

@@ -1,0 +1,53 @@
+spread0 [10,20,30]
+forof0 [10,20,30]
+dstr0 [10,[30,40]]
+from0 [10,20]
+call0 30
+set0 [10,20]
+yield0 [10,20]
+spread1 [10,20,30]
+forof1 [10,20,30]
+dstr1 [10,[30,40]]
+from1 [10,20]
+call1 30
+set1 [10,20]
+yield1 [10,20]
+spread2 [10,20,30]
+forof2 [10,20,30]
+dstr2 [10,[30,40]]
+from2 [10,20]
+call2 30
+set2 [10,20]
+yield2 [10,20]
+spread3 [10,20,30]
+forof3 [10,20,30]
+dstr3 [10,[30,40]]
+from3 [10,20]
+call3 30
+set3 [10,20]
+yield3 [10,20]
+spread4 [10,20,30]
+forof4 [10,20,30]
+dstr4 [10,[30,40]]
+from4 [10,20]
+call4 30
+set4 [10,20]
+yield4 [10,20]
+spread5 [10,20,30]
+forof5 [10,20]
+dstr5 [10,[30,40]]
+from5 [10,20]
+call5 30
+set5 [10,20]
+yield5 [10,20]
+args [1,2,3]
+args2 [[4,5],4,5]
+badget throws TypeError Iterator method must be a function.
+badget2 throws TypeError Iterator method must be a function.
+badget3 throws TypeError Iterator method must be a function.
+throwget throws Error g
+throwget2 throws Error g2
+nextthrow throws Error n
+undefget throws TypeError Iterator method must be a function.
+arrget [9]
+strobj throws TypeError new String(...) is not supported; call String(...) without new instead.

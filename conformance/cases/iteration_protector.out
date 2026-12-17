@@ -1,0 +1,10 @@
+awaitUndefGet throws TypeError for await...of requires an iterable value, received a data object.
+awaitSyncUndefGet throws TypeError for...of requires an iterable value, received a data object.
+awaitNullGet throws TypeError for...of requires an iterable value, received a data object.
+yieldStarUndefGet throws TypeError yield* requires a compatible iterable value.
+syncNullGet throws TypeError Iterator method must be a function.
+genStarUndefGet throws TypeError Iterator method must be a function.
+arrFromUndefGet [5]
+argsBefore [1]
+restoreNoIter ["h"]
+argsAfter ["g"]

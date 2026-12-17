@@ -130,6 +130,9 @@ func (v *Vm) DescriptorObject(s OwnSlot) Value {
 // (DefinePropertyOrThrow), throwing psychoscript's TypeErrors when the object
 // refuses the change or its model cannot hold it.
 func (v *Vm) DefineOwnProperty(id Id, key Atom, d Descriptor) error {
+	// Defining a protector slot clears the array-iteration protector.
+	v.guard(id, key)
+
 	// A data value must not make id reachable from itself.
 	if d.HasValue {
 		label := "Object assignment result"

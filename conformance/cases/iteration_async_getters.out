@@ -1,0 +1,6 @@
+plain throws TypeError for await...of requires an iterable value, received a data object.
+num throws TypeError for await...of requires an iterable value, received a number.
+cnt [2,"for...of requires an iterable value, received a data object."]
+cnt2 [1,[1]]
+cnt3 [2,"Iterator method must be a function."]
+ys [2,"for...of requires an iterable value, received a data object."]
