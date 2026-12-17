@@ -781,14 +781,40 @@ func pairMarks(s string) string {
 // UnitLen returns the UTF-16 length of VM text s, counting a marked lone
 // surrogate as one unit.
 func UnitLen(s string) int {
-	if HasMark(s) {
+	// An ASCII prefix is one unit per byte; most text is all prefix.
+	n := asciiPrefix(s)
+	if n == len(s) {
+		return n
+	}
+
+	// A mark is past ASCII, so only the rest can hold one; otherwise decode
+	// the rest by rune.
+	if HasMark(s[n:]) {
 		return len(UnitsOf(s))
 	}
-	n := 0
-	for _, r := range s {
+	for _, r := range s[n:] {
 		n += utf16.RuneLen(r)
 	}
 	return n
+}
+
+// asciiPrefix returns the length of the longest prefix of s that is all
+// ASCII, testing eight bytes per step where a rune loop decodes one.
+func asciiPrefix(s string) int {
+	// Test whole words for a high bit, then finish byte by byte from the
+	// first word that has one.
+	i := 0
+	for ; i+8 <= len(s); i += 8 {
+		w := uint64(s[i]) | uint64(s[i+1])<<8 | uint64(s[i+2])<<16 | uint64(s[i+3])<<24 |
+			uint64(s[i+4])<<32 | uint64(s[i+5])<<40 | uint64(s[i+6])<<48 | uint64(s[i+7])<<56
+		if w&0x8080808080808080 != 0 {
+			break
+		}
+	}
+	for i < len(s) && s[i] < utf8.RuneSelf {
+		i++
+	}
+	return i
 }
 
 // HostText converts VM text to the well-formed UTF-8 the host receives, as

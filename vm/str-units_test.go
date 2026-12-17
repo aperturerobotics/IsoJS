@@ -105,3 +105,23 @@ func TestRopeCarriesUnitInfo(t *testing.T) {
 		t.Fatalf("%d ropes carried a length, want at least 1000", carriedRopes)
 	}
 }
+
+// TestUnitLenAfterASCIIPrefix checks UnitLen against a full decode for
+// every ASCII prefix length up to past two words followed by other BMP
+// text, a pair, a lone surrogate or nothing, so the word scan stops at the
+// right byte whatever its alignment.
+func TestUnitLenAfterASCIIPrefix(t *testing.T) {
+	tails := [][]uint16{nil, {0xE9}, {0x4E2D, 'x'}, {0xD83D, 0xDE00}, {0xD800, 'y'}}
+	for n := range 20 {
+		for _, tail := range tails {
+			us := make([]uint16, n, n+len(tail))
+			for i := range us {
+				us[i] = 'a' + uint16(i%26)
+			}
+			s := StringFromUnits(append(us, tail...))
+			if got, want := UnitLen(s), len(UnitsOf(s)); got != want {
+				t.Fatalf("%q: UnitLen %d, want %d", s, got, want)
+			}
+		}
+	}
+}
