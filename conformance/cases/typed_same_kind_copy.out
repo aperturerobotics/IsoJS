@@ -1,0 +1,7 @@
+i16-set-i16 0,1,-2
+i16-from-i16 3,4
+big-set-big 5,0
+big-from-big 18446744073709551615
+u8-set-u8 0,0,9
+u8-from-u8 7,8
+new-i16-i16 5

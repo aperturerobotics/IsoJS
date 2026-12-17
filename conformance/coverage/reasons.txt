@@ -1533,3 +1533,42 @@ classes.rs 339-340 invariant a home object's prototype is never null: object lit
 classes.rs 343 invariant super compiles only inside methods, which always have a home, compiler.rs 937 943
 classes.rs 400,437-440 invariant super's chain holds only class objects, Error types, Object.prototype and Function.prototype, none of which has a built-in accessor's Uninit slot (builtins/mod.rs 784-790 callers)
 classes.rs 525 invariant the fields function's this is the constructed instance, classes.rs 63 and SuperBind
+
+# builtins/bytes.rs. Every number read of an element checks is_big first
+# (searched, typed.rs 618; element_order, typed.rs 731; join_nums 804;
+# collect's mix check 1131), and every set_num or write caller excludes a
+# BigInt kind (session.rs 1069, vm.rs 6107, 6168, 6248, ops.rs 1302,
+# element_bytes 222, collected after collect's check); put_sorted gets a
+# BigInt kind's own BigInt elements.
+builtins/bytes.rs 127,130,167-168 invariant no number read or write meets a BigInt kind
+# Every store is made by new_storage (367); views copy an existing store
+# (580, typed.rs 233, 407, 945, web.rs 1266).
+builtins/bytes.rs 348,358 invariant a view's store is always a Storage
+# A view is made inside its store and only host.rs lend (1242) empties a
+# store, for a synchronous host call, until take_back (1273). The cases
+# make no host call, so an in-range index always has its bytes.
+builtins/bytes.rs 418,481,488,495,502,510,518,528,562,1162,1339,1673,1732 host-lend a store lent to a host call
+# is_iterable (ops.rs 2980) is true only for a string or an object, and
+# steps_natively is reached only for an iterable (1172-1173, 1214).
+builtins/bytes.rs 1255 invariant the only iterable primitive is a string
+# Collect's values slot is the array collect made (1204, 1219), and walk's
+# out slot the array walk made for map and filter (2234-2236).
+builtins/bytes.rs 1369,1408,1431,2342 invariant the frame's slot holds the array its entry made
+# The three frames call through call_slots (1425, 2294, 2501), which
+# installs no handler; Collect::after runs only after the loop ends
+# (native.rs 612), for the mapper's calls.
+builtins/bytes.rs 1412,2279,2483 invariant the frame makes no catching call and resumes no generator
+# decode_chunk fails only when strict (1631); these calls pass false.
+builtins/bytes.rs 2038,2097 invariant a non-strict chunk always decodes
+# walk and reduce enter with the receiver callback_receiver checked as a
+# view (2230, 2460), and a live object's kind never changes.
+builtins/bytes.rs 2283,2352,2487 invariant the frame's this is the checked view
+# values.len() is at most the source length, whose bytes are at most
+# 8 * max_array_len (typed.rs 129).
+builtins/bytes.rs 2357 invariant the byte length cannot overflow
+# decoder_prop's only caller matched Kind::TextDecoder (exotic.rs 31), and
+# decode checked its receiver at entry; a live object's kind never changes.
+builtins/bytes.rs 2617,2720 invariant the receiver is a TextDecoder
+# family_step is entered only with COLLECT (1208, 1223), WALK (2241) and
+# REDUCE (2462).
+builtins/bytes.rs 2800 invariant the sub-op is one the family enters

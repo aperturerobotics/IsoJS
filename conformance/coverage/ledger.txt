@@ -1,5 +1,5 @@
 # psychoscript lines no case runs, by class (ledger.py)
-lines 60895 missed 14762 host-files 11031/16761 run-files 3731/44134 unexplained 452
+lines 60895 missed 14762 host-files 11031/16761 run-files 3731/44134 unexplained 416
 host branch-closure              336
 host branch:default-arm           25
 host branch:host-token             5
@@ -14,11 +14,11 @@ host dead:run-caller            3585
 host gap:after-diverge           278
 host reason:option-promises-await      9
 run  branch-closure               12
-run  branch:default-arm           41
+run  branch:default-arm           37
 run  branch:host-token            34
 run  branch:limit                 19
-run  branch:other                315
-run  branch:resume                19
+run  branch:other                286
+run  branch:resume                16
 run  branch:unreachable           50
 run  dead:proven-callers        1322
 run  dead:run-caller              46
@@ -31,6 +31,7 @@ run  reason:host-alloc            13
 run  reason:host-api              83
 run  reason:host-env              18
 run  reason:host-ext              13
+run  reason:host-lend             13
 run  reason:host-reuse             1
 run  reason:host-session         108
 run  reason:host-snapshot        161
@@ -38,7 +39,7 @@ run  reason:host-stats             6
 run  reason:host-suspend          65
 run  reason:host-timer             1
 run  reason:host-token            20
-run  reason:invariant            827
+run  reason:invariant            850
 run  reason:limit                  3
 run  reason:limit-edge            13
 run  reason:measure-inlined        4
@@ -82,12 +83,12 @@ R builtins/buffer.rs
   branch:other                37  48 57-58 63 68-69 84 89 178 260 375 385 387-389 391 405-406 420 429-434 436 482 514 761 797 812 828 877 879 894 905 1070
   gap:after-diverge            1  317
 R builtins/bytes.rs
-  branch:default-arm           4  348 1255 1431 2800
   branch:limit                 1  2360
-  branch:other                41  127 130 167-168 358 418 481 488 495 502 510 518 528 562 773 800 821-822 975 1142 1162 1166 1339 1369 1379-1382 1408 1460 1673 1732 2038 2097 2283 2342 2352 2357 2487 2617 2720
-  branch:resume                3  1412 2279 2483
+  branch:other                12  773 800 821-822 975 1142 1166 1379-1382 1460
   branch:unreachable           1  687
   gap:after-diverge            1  974
+  reason:host-lend            13  418 481 488 495 502 510 518 528 562 1162 1339 1673 1732
+  reason:invariant            23  127 130 167-168 348 358 1255 1369 1408 1412 1431 2038 2097 2279 2283 2342 2352 2357 2483 2487 2617 2720 2800
 R builtins/collections.rs
   branch:unreachable           4  144 152 160 168
   gap:after-diverge            1  406
