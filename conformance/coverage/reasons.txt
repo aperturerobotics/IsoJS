@@ -1058,3 +1058,61 @@ iteration.rs 1089 invariant CLOSE resumes only a suspended generator with a retu
 # return or throw goes to a generator a yield* already started with next.
 iteration.rs 1202,1231-1232 invariant the resumed generator is suspended and started or asked for next, so native_resume pushes its frame
 iteration.rs 1265 invariant read_parts' RESULT frame goes at the depth the sync method's call just returned from, so entering it cannot overflow
+# Vm::new's scratch setup (vm.rs 499) needs atoms the built-ins image does
+# not seed. Every run compiles into Strings::fresh (run.rs 670, 779), whose
+# base is the image's own table (strings.rs 900), so image.seeds holds.
+vm.rs 499 invariant runs compile into Strings::fresh, which the image seeds
+# The generator prototype always has its next method from built-in setup,
+# so the if let that caches it (vm.rs 761-763) never falls through.
+vm.rs 763 invariant the generator prototype's next is set by built-in setup
+# A source index other than 0 and the module arms of call_site_code and
+# module_sources need loaded_code, which only load_module or a snapshot
+# restore fills; a runner's single program body has neither.
+vm.rs 844-850,870,892 host-session module sources come only from load_module or a snapshot restore
+# Throw ops no program emits: the compiler has no emitter of ThrowRef (only
+# module_bytes.rs 1579 validates it), and its one ThrowRange (compiler.rs
+# 1820) follows the parse step's BigInt size check (211-232).
+vm.rs 5794-5796 invariant no compiler path emits Op::ThrowRef
+vm.rs 5820-5824 invariant ThrowRange comes only from push_bigint's cap, refused at parse first
+# call_slow's Bound and Namespace arms run only for a function the native
+# Vm::call is handed directly. Program calls unwrap bound functions before
+# it (call_counted 1988, call_op 3372 and 3908, call_op_settling 3938);
+# probes of getters, setters, iterator open, next and return, reviver,
+# comparator, toPrimitive and settler callbacks never reached it. A
+# Namespace object exists only for a host namespace (host.rs call_namespace,
+# snapshot.rs 3298); the runners' host global is a plain object.
+vm.rs 2568-2571 host-api a bound function handed to Vm::call by a host session (session.rs 1210)
+vm.rs 2573-2584 host-api namespace objects exist only for host namespaces
+# strings_full's at-limit miss (vm.rs 1332, 1347) needs the arena at
+# max_strings while freed slots are not yet reused (strings.rs 1450), which
+# only psychoscript's incremental collector pacing produces (collector.rs
+# 3803-3808); IsoJS's collector paces differently, so no case can hold both
+# runtimes to it (logbook issue 20261216-isojs-limit-base-counts).
+vm.rs 1332,1347-1348 gc-pacing the arena at the cap with freed slots unreused
+# array_append_slot's `if let Kind::Array` (vm.rs 1615) has no else: its
+# one caller (6129) matched Kind::Array on the same object just before.
+vm.rs 1617 invariant the caller matched Kind::Array on the same id
+# failure and unsupported_syntax end with an `if let Value::Obj` over
+# make_error's result, which always allocates an Error object (vm.rs 1653-1661).
+vm.rs 1677,1758 invariant make_error always returns Value::Obj
+# unsupported_syntax's "Super" kind: every compiler emitter (compiler.rs
+# 4946, 6285, 6367, 6371, 6533) follows a `super` the parser already
+# refuses as an early error ("'super' keyword outside a method", "super()
+# call outside constructor of a subclass"); probes of field initializers,
+# static fields, accessors, arrows and constructors all compile as methods.
+vm.rs 1751 invariant the parser refuses every super the compiler marks unsupported
+# fuel_steps(0): its one caller, array.rs holes (1835), calls it only when
+# to > walked.
+vm.rs 1930 invariant the only caller passes n > 0
+# call_counted_other's Bound arm: each call_counted caller routes a bound
+# function elsewhere. Iterator methods (ops.rs 3375, 3439, 3471, 3613,
+# iteration.rs 703) go through frames when calls_program (iteration.rs
+# 317) holds, which it does for every non-native callable; sets.rs 641
+# runs only for a native has (builtin_has, sets.rs 611); primitive_of
+# (ops.rs 2654, 2673) restarts the conversion by frame for a non-native
+# hook (conversion.rs 224-235) whenever a native runs (convert_ok, vm.rs
+# 3011, 3519, 3891). Probes of bound natives as valueOf, toString,
+# Symbol.toPrimitive, set-like has, iterator next and return, in operators
+# and in Number, String, Math.max, join, padStart, Date and at, never
+# reached it.
+vm.rs 1989-1992,1996-1997 invariant every call_counted caller sends bound functions through frames
