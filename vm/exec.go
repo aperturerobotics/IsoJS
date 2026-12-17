@@ -3103,14 +3103,24 @@ func (v *Vm) isStringData(val Value, key Atom) bool {
 	return ok && idx < n
 }
 
-// execGetPrimitive pushes property key of primitive val: a string's length,
-// or the property its realm prototype gives with val as the receiver.
+// execGetPrimitive pushes property key of primitive val: a string's length
+// or code unit at an index key, or the property its realm prototype gives
+// with val as the receiver.
 func (v *Vm) execGetPrimitive(val Value, key Atom) execStatus {
-	// A string's length is its UTF-16 unit count.
-	if val.Kind == KindStr && key == v.Names.Length {
-		n, _ := v.Atoms.unitInfo(val.Str())
-		v.push(NumValue(float64(n)))
-		return execContinue
+	// A string's length is its UTF-16 unit count, and an index key below it
+	// names a code unit, as a named read like {0: c} = s reaches it.
+	if val.Kind == KindStr && !IsSymbolAtom(key) {
+		if key == v.Names.Length {
+			n, _ := v.Atoms.unitInfo(val.Str())
+			v.push(NumValue(float64(n)))
+			return execContinue
+		}
+		if idx, ok := arrayIndex(v.Atoms.Text(key)); ok {
+			if u, ok := v.Atoms.UnitAt(val.Str(), idx); ok {
+				v.push(v.CharStr(u))
+				return execContinue
+			}
+		}
 	}
 	proto := v.ProtoOf(val)
 	if proto == NoID {

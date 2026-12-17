@@ -1,0 +1,8 @@
+{} {"t":1}
+a {"1":"b","2":"c"}
+b,s,a
+z,b,s,a
+n 1
+fin
+r 9 true
+t x
