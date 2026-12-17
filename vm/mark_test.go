@@ -71,6 +71,8 @@ var markDecided = map[string]string{
 	"gc":             "collector state",
 	"extraRoots":     "root: the embedding's holders",
 	"getterRead":     "the getter a read runs, held by the read's property while it runs",
+	"superRead":      "a flag, set and cleared within one super read",
+	"superReadBase":  "the home object's prototype, which the running method holds",
 }
 
 // TestMarkFieldsDecided fails when Vm gains a field the root scan was not
