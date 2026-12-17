@@ -537,20 +537,8 @@ func (v *Vm) closeRecord(it Value) *Value {
 	}
 
 	// Return a suspended generator; built-in iterators need nothing.
-	obj := v.Heap.Get(it.Obj())
-	switch obj.Kind {
-	case ObjGenerator:
-		if obj.Gen() != nil && obj.Gen().Status == GenSuspended && obj.Gen().Saved != nil {
-			_, _, thrown := v.ResumeGenerator(it.Obj(), 1, UndefValue())
-			return thrown
-		}
-		return nil
-	case ObjExoticIter:
-		if !v.hostIter(it.Obj()) {
-			return nil
-		}
-	case ObjMapIter:
-		return nil
+	if own, errVal := v.closeOwn(it.Obj()); own {
+		return errVal
 	}
 
 	// Call any other iterator's return method and check its result.
@@ -574,6 +562,41 @@ func (v *Vm) closeRecord(it Value) *Value {
 		return &e
 	}
 	return nil
+}
+
+// closeOwn closes the iterator id as psychoscript's close does for the
+// iterators the VM steps itself, without reading its return: a suspended
+// generator returns, and a finished or running generator or a built-in
+// iterator needs nothing. own is false for any other iterator, whose
+// return method the caller reads and calls.
+func (v *Vm) closeOwn(id Id) (own bool, errVal *Value) {
+	obj := v.Heap.Get(id)
+	switch obj.Kind {
+	case ObjGenerator:
+		if obj.Gen() != nil && obj.Gen().Status == GenSuspended && obj.Gen().Saved != nil {
+			_, _, thrown := v.ResumeGenerator(id, 1, UndefValue())
+			return true, thrown
+		}
+		return true, nil
+	case ObjExoticIter:
+		return !v.hostIter(id), nil
+	case ObjMapIter:
+		return true, nil
+	}
+	return false, nil
+}
+
+// CloseOwn is closeOwn for a built-in that closes an iterator record, with
+// what the generator's return threw as an error.
+func (v *Vm) CloseOwn(it Value) (own bool, err error) {
+	if it.Kind != KindObj {
+		return false, nil
+	}
+	own, errVal := v.closeOwn(it.Obj())
+	if errVal != nil {
+		return true, v.Throw(*errVal)
+	}
+	return own, nil
 }
 
 // iterSlots returns the stack index of the iterator record in local slot of

@@ -357,9 +357,14 @@ func closeIterRead(v *vm.VM, iter vm.Value, notObject string) (read bool, err er
 // callReturn is closeIterRead, also giving the return method it called, or
 // undefined when it called none.
 func callReturn(v *vm.VM, iter vm.Value, notObject string) (retFn vm.Value, read bool, err error) {
-	// Look up return(); a missing or nullish one closes nothing.
+	// The VM closes its own iterators without a return method: a suspended
+	// generator returns, any other generator or built-in iterator needs
+	// nothing. Look up any other's return(); a nullish one closes nothing.
 	if iter.Kind != vm.KindObj {
 		return vm.UndefVal(), false, nil
+	}
+	if own, err := v.CloseOwn(iter); own {
+		return vm.UndefVal(), false, err
 	}
 	retFn, err = v.Get(iter.Obj(), v.Names.Return)
 	if err != nil {
@@ -395,16 +400,49 @@ func closeRecord(v *vm.VM, iter vm.Value) error {
 }
 
 // closeSource is the prelude's closeIterator, which closes a helper before
-// its first value: its entry, then once a return method succeeded the
-// $IsObject check of its result, and the method's own call when native.
-func closeSource(v *vm.VM, iter vm.Value) error {
-	// Enter, close, then pay for the check.
+// its first value, as psychoscript's close_source does: its entry, then the
+// source's return read, where a nullish one closes nothing. The close then
+// runs as any close does, so the VM's own iterators close without a call and
+// any other has return read again and called, failing as a call made at the
+// helper's site when it is not a function. Once closed it pays for the
+// $IsObject check of the result, and for the first read's call when native.
+func closeSource(v *vm.VM, iter vm.Value, site string) error {
+	// Enter, then read return.
 	v.Fuel(vm.FnFuel)
-	retFn, _, err := callReturn(v, iter, "Iterator return() must return an object.")
-	if err != nil || retFn.IsUndef() {
+	if iter.Kind != vm.KindObj {
+		return nil
+	}
+	first, err := v.Get(iter.Obj(), v.Names.Return)
+	if err != nil || first.IsNullish() {
 		return err
 	}
-	if v.Obj(retFn.Obj()).Kind != vm.ObjClosure {
+
+	// Close, reading return again unless the VM closes the iterator itself.
+	own, err := v.CloseOwn(iter)
+	if err != nil {
+		return err
+	}
+	if !own {
+		retFn, err := v.Get(iter.Obj(), v.Names.Return)
+		if err != nil {
+			return err
+		}
+		if !retFn.IsNullish() {
+			if !v.IsCallable(retFn) {
+				return v.ThrowTypeError(site + " is not a function.")
+			}
+			res, err := v.Invoke(retFn, iter, nil)
+			if err != nil {
+				return err
+			}
+			if res.Kind != vm.KindObj {
+				return v.ThrowTypeError("Iterator return() must return an object.")
+			}
+		}
+	}
+
+	// Pay for the check, and for a native method's call.
+	if first.Kind != vm.KindObj || v.Obj(first.Obj()).Kind != vm.ObjClosure {
 		v.Fuel(vm.NativeFuel)
 	}
 	v.Fuel(vm.NativeFuel)
@@ -572,7 +610,7 @@ func helperReturn(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, err
 	started := h.State == HelperSuspended
 	h.State = HelperDone
 	if !started {
-		if err := closeSource(v, h.Iter); err != nil {
+		if err := closeSource(v, h.Iter, h.siteName()); err != nil {
 			return vm.UndefVal(), err
 		}
 		return v.IterResult(vm.UndefVal(), true), nil
@@ -723,7 +761,7 @@ func (l *helperLoop) take(v *vm.VM, h *Helper) (vm.Value, bool, error) {
 		if l.back {
 			err = closeRecord(v, h.Iter)
 		} else {
-			err = closeSource(v, h.Iter)
+			err = closeSource(v, h.Iter, h.siteName())
 		}
 		return vm.UndefVal(), true, err
 	}
@@ -797,6 +835,11 @@ func itToArray(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error)
 		if done {
 			v.BytecodeBuiltin()
 			return v.NewArray(out), nil
+		}
+		// Past the array limit the loop throws, closing the iterator first
+		// (iterator.rs 1216).
+		if len(out) >= v.MaxArrayLength() {
+			return vm.UndefVal(), closeOnError(v, iter, v.ThrowRangeError("Invalid array length"))
 		}
 		out = append(out, val)
 		v.FuelStep()

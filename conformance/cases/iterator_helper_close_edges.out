@@ -1,0 +1,58 @@
+from-nosite:1,2
+from-nosite-getter:7
+from-nosite-bad!TypeError:The called value is not a function.
+from-getter-throws!Error:g
+map-native-throws!SyntaxError:JSON.parse received invalid JSON: JSON Parse error: Expected '}'
+flat-proxy!ReferenceError:Unknown identifier 'Proxy'.
+flat-bad!TypeError:The called value is not a function.
+flat-native!SyntaxError:JSON.parse received invalid JSON: JSON Parse error: Unexpected identifier "undefined"
+get
+ret
+ret-getter:{"done":true}
+ret-bad!TypeError:Iterator return must be a function.
+rthrow
+ret-throws!Error:r
+get
+ret
+cb-throw-getter!Error:cb
+rthrow
+cb-throw-throws!Error:cb
+cb-throw-bad!Error:cb
+gen-done:0
+gen-drop:2
+native-next!TypeError:Iterator next() result must be an object.
+arr-own-next!TypeError:Iterator next() result must be an object.
+arr-native-next!TypeError:Iterator next() result must be an object.
+flat-gen:1,2
+get
+ret
+flat-close:{"done":true}
+rthrow
+flat-close2!Error:r
+rthrow
+rthrow
+flat-close3!Error:r
+ret-gen!TypeError:Iterator helper is already running.
+ret-gen2!TypeError:Iterator helper is already running.
+map-class!TypeError:Class constructor A cannot be invoked without 'new'
+flat-class!TypeError:Class constructor B cannot be invoked without 'new'
+flat-native-getter!SyntaxError:JSON.parse received invalid JSON: JSON Parse error: Unexpected identifier "undefined"
+get
+get
+ret
+ret-getter0:{"done":true}
+ret-bad0!TypeError:src(...).map is not a function.
+rthrow
+ret-throws0!Error:r
+native-random!TypeError:Iterator next() result must be an object.
+native-valueof:0
+gen-running:{"value":"{\"done\":true}","done":true}
+toarray-call:0
+toarray-reflect!ReferenceError:Unknown identifier 'Reflect'.
+from-map:0
+toarray-getnext:0
+toarray-native-getnext:0
+deep:RangeError
+from-native-getter:0
+from-native-getter-next:3
+deep-chain:ok
