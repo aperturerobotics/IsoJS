@@ -702,6 +702,7 @@ shape.rs 468 invariant callers stop at 64 keys before transitioning
 cpu.rs 105-107 host-session reset, from start_cpu_meter on a VM a session call already metered (vm.rs 2217)
 cpu.rs 117-119,123-125 invariant used and total, read only by slice_over's inactive arm (vm.rs 2276)
 cpu.rs 155 host-suspend a stretch entered after a poll left pending on host work
+cpu.rs 176 host-suspend leave(true), only when a poll ends pending on host work (program.rs 527)
 cpu.rs 219-221 host-suspend waited, called only after a blocking host call (host.rs 1538)
 cpu.rs 233 host-suspend waits past the backstop, counted only by the two arms above
 cpu.rs 166,196 invariant the calling thread's clock read does not fail
@@ -1539,6 +1540,14 @@ builtins/buffer.rs 90 host-token received() on a Token argument; a Token comes o
 builtins/buffer.rs 178 invariant Uint8Array.prototype.constructor is the native ctor made at setup
 builtins/buffer.rs 317 invariant the data object matched Kind::Array at buffer.rs 304 and densify keeps it an array
 builtins/buffer.rs 1172 invariant b_numeric's native data is Value::Num(i), buffer.rs 215
+
+# Array leftovers. A dense array's length is its items' length (ops.rs
+# 1670-1678), so item reads past the items only on a sparse array.
+# toLocaleString's slot 0 starts as "" (array.rs 1407 1414) and is only set to
+# concat_strs results (1447, 1461).
+builtins/array.rs 110 invariant item reads past the items only when len exceeds them, which needs SPARSE, ops.rs 1670-1678
+builtins/array.rs 1265 invariant reading turns a pending read into a prefetch error, so it never returns Ok with reads pending (accessors.rs 1261-1263)
+builtins/array.rs 1441 invariant toLocaleString's slot 0 always holds a string, array.rs 1407 1447 1461
 
 # Classes. A class object is the closure the compiler emits right before
 # Op::Class (compiler.rs 6108-6110), its prototype property is FIXED
