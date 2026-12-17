@@ -255,6 +255,9 @@ const (
 	OpGetProp
 	// OpGetPropLocal pushes property atom B of local A, using inline cache slot C.
 	OpGetPropLocal
+	// OpSetLocalGetProp stores the top into local A and replaces it with its
+	// property atom B, using inline cache slot C: v -> v.B.
+	OpSetLocalGetProp
 	// OpSetProp writes property atom A, using inline-cache slot B: obj v -> v.
 	// C=1 drops the value.
 	OpSetProp
@@ -455,6 +458,9 @@ const (
 	// OpLoadMethod reads method atom A for a call, using inline-cache slot B,
 	// and keeps the receiver above it: obj -> f obj.
 	OpLoadMethod
+	// OpLoadMethodLocal is OpLoadMethod on local C: it reads method atom A of
+	// the local through inline-cache slot B and pushes [method, receiver].
+	OpLoadMethodLocal
 	// OpGetPropThis pushes property atom A of the this binding, using inline
 	// cache slot B; a derived constructor's uninitialized this throws.
 	OpGetPropThis
