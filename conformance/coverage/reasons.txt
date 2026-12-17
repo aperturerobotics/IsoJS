@@ -1549,6 +1549,37 @@ builtins/array.rs 110 invariant item reads past the items only when len exceeds 
 builtins/array.rs 1265 invariant reading turns a pending read into a prefetch error, so it never returns Ok with reads pending (accessors.rs 1261-1263)
 builtins/array.rs 1441 invariant toLocaleString's slot 0 always holds a string, array.rs 1407 1447 1461
 
+# String leftovers. this_str gets the callee of the string native that
+# called it, a Native (string.rs 172). Index reads stay below len16, which
+# the callers check (string.rs 297, 409) or clamp to (479, 536). An ASCII
+# text's case change is ASCII, so from_utf8 never fails (727, 758, 622).
+# The replace frame's callee is the callable rep, its gaps, tail and
+# results are strings (1230-1240, 1278) and its call lists are arrays it
+# made (1239); replace16 enters that frame whenever template is None
+# (1352, 1373), so the loop at 1377 always has a template. The replace
+# frame makes plain calls, so it never gets Input::Threw. string_val gives
+# a Str (1651). fast_math_of sees gen_next and charCodeAt only from
+# builtins/mod.rs 133 on snapshot restore (snapshot.rs 3188); setup passes
+# it Math's functions (string.rs 162). Math.sumPrecise's slot is the
+# array it made (1974). Collator::try_new with compiled data succeeds for
+# any preferences.
+builtins/string.rs 174 invariant this_str's callee is the calling string native
+builtins/string.rs 300,414,430 invariant the index is below len16, string.rs 297 409 479 536
+builtins/string.rs 624,728,759 invariant ASCII bytes and their case changes are valid UTF-8
+builtins/string.rs 1245,1267,1309 invariant the replace frame's callee is callable and its slots are strings and arrays it made, string.rs 1230-1240 1278
+builtins/string.rs 1291 invariant the replace frame makes no catching call
+builtins/string.rs 1381 invariant replace16 returns through enter_replace_with whenever template is None, string.rs 1352 1373
+builtins/string.rs 1653 invariant string_val returns a Str
+builtins/string.rs 1931,1933 host-snapshot fast_math_of gets gen_next and charCodeAt only on snapshot restore, builtins/mod.rs 133 and snapshot.rs 3188
+builtins/string.rs 1999,2015 invariant the sumPrecise slot holds the array m_sum_precise made, string.rs 1974
+builtins/string.rs 2129-2132 option-random-provider no runner calls Runtime::random (runtime.rs 713)
+builtins/string.rs 2367,2429 invariant Collator::try_new with compiled data succeeds for any preferences
+# The async-from-sync ADAPT frame gets Input::Finished never (only
+# GEN_RESUME frames resume a generator natively, see promise.rs 131), and
+# both of BY_CLOSE's Returned arms are errors (iteration.rs 1253-1257), so
+# its step under BY_CLOSE is always Err.
+iteration.rs 1275 invariant BY_CLOSE's step is always an error
+
 # Classes. A class object is the closure the compiler emits right before
 # Op::Class (compiler.rs 6108-6110), its prototype property is FIXED
 # (classes.rs 99), and an Error type's prototype cannot be redefined

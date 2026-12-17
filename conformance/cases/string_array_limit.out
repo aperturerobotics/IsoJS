@@ -1,0 +1,15 @@
+splitChar RangeError Invalid array length
+splitStr RangeError Invalid array length
+splitChar3 ["a","b","c"]
+splitLimit ["a","b"]
+splitEmpty RangeError Invalid array length
+sumPrecise RangeError Invalid array length
+sumPreciseIt RangeError Invalid array length
+sumPrecise3 6
+lc RangeError Invalid array length
+split16 RangeError Invalid array length
+split16Str RangeError Invalid array length
+split16Three ["é","b","c"]
+splitWtf RangeError Invalid array length
+splitWtfSep RangeError Invalid array length
+

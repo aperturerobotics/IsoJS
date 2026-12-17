@@ -110,6 +110,3 @@ func hypotSlice(xs []float64) float64 {
 		return math.Sqrt(sum) * maxVal
 	}
 }
-
-// SumPreciseForOf implements ForOfHandler for Math.sumPrecise.
-type SumPreciseForOf struct{}

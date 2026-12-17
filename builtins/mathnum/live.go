@@ -235,7 +235,9 @@ func installLiveMath(v *jsvm.Vm) {
 }
 
 // lSumPrecise is Math.sumPrecise: it sums an iterable of numbers exactly and
-// throws a TypeError for any other element.
+// throws a TypeError for any other element. The numbers read so far are an
+// array in psychoscript (string.rs SumPrecise), so the next one past the
+// array limit throws a RangeError.
 func lSumPrecise(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 	// Require each item to be a number as the iterable yields it, then sum
 	// them exactly.
@@ -243,6 +245,9 @@ func lSumPrecise(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.V
 	err := v.EachIterable(jsvm.Arg(args, 0), func(it jsvm.Value) error {
 		if it.Kind != jsvm.KindNum {
 			return v.ThrowTypeError("Math.sumPrecise expects an iterable of numbers.")
+		}
+		if len(xs) >= v.MaxArrayLength() {
+			return v.ThrowRangeError("Invalid array length")
 		}
 		xs = append(xs, it.Num)
 		return nil

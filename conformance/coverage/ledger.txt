@@ -1,5 +1,5 @@
 # psychoscript lines no case runs, by class (ledger.py)
-lines 60895 missed 14762 host-files 11031/16761 run-files 3731/44134 unexplained 416
+lines 60895 missed 14666 host-files 11031/16761 run-files 3635/44134 unexplained 278
 host branch-closure              336
 host branch:default-arm           25
 host branch:host-token             5
@@ -13,33 +13,33 @@ host dead:proven-callers        5435
 host dead:run-caller            3585
 host gap:after-diverge           278
 host reason:option-promises-await      9
-run  branch-closure               12
-run  branch:default-arm           37
-run  branch:host-token            34
-run  branch:limit                 19
-run  branch:other                286
+run  branch-closure                4
+run  branch:default-arm           30
+run  branch:host-token            33
+run  branch:limit                 11
+run  branch:other                196
 run  branch:resume                16
 run  branch:unreachable           50
 run  dead:proven-callers        1322
-run  dead:run-caller              46
-run  gap:after-diverge            82
+run  dead:run-caller              21
+run  gap:after-diverge            79
 run  reason:api-unused            20
 run  reason:cfg-labels             4
 run  reason:cfg-locale-feature      2
 run  reason:gc-pacing              3
 run  reason:host-alloc            13
-run  reason:host-api              83
+run  reason:host-api              82
+run  reason:host-config           36
 run  reason:host-env              18
 run  reason:host-ext              13
-run  reason:host-lend             13
 run  reason:host-reuse             1
-run  reason:host-session         108
+run  reason:host-session         111
 run  reason:host-snapshot        161
 run  reason:host-stats             6
-run  reason:host-suspend          65
+run  reason:host-suspend          66
 run  reason:host-timer             1
-run  reason:host-token            20
-run  reason:invariant            850
+run  reason:host-token            21
+run  reason:invariant            871
 run  reason:limit                  3
 run  reason:limit-edge            13
 run  reason:measure-inlined        4
@@ -51,7 +51,6 @@ run  reason:option-promises-await    187
 run  reason:option-random-provider      4
 run  reason:setup-only            55
 run  reason:shape-cap              3
-run  reason:string-cap             2
 run  reason:test-only             30
 
 R accessors.rs
@@ -64,31 +63,23 @@ R accessors.rs
   reason:invariant             7  444-445 456-457 468-469 512
 R builtins/array.rs
   branch:host-token            2  1563 1629
-  branch:limit                 4  983 1347 1375 1444
-  branch:other                 8  110 980-981 1265 1434-1435 1441 1677
+  branch:limit                 1  1444
   branch:unreachable           2  238 517
   dead:proven-callers         25  867-872 953-964 966-969 971-973
   gap:after-diverge            3  925 965 970
   reason:cfg-labels            2  1516 1595
   reason:host-session          1  469
-  reason:invariant            46  85 93 234 290 307 429 433 794 808 823-825 832 860-861 884 889 1175 1198 1213-1215 1310 1332 1451 1507 1585 1589 1944-1945 1949 2018 2038 2231-2232 2236 2433 2592-2593 2651 2663 2751 2920 2923 2927 3046
+  reason:invariant            49  85 93 110 234 290 307 429 433 794 808 823-825 832 860-861 884 889 1175 1198 1213-1215 1265 1310 1332 1441 1451 1507 1585 1589 1944-1945 1949 2018 2038 2231-2232 2236 2433 2592-2593 2651 2663 2751 2920 2923 2927 3046
 R builtins/bigint.rs
   dead:proven-callers         25  59-62 92-96 98 111-114 116 255-260 262-263 265-266
   gap:after-diverge            1  261
   reason:invariant             5  157 176 340 626 677
 R builtins/buffer.rs
-  branch:default-arm           5  41 78 81 595 1172
-  branch:host-token            1  90
-  branch:limit                 4  272 323 395 571
-  branch:other                37  48 57-58 63 68-69 84 89 178 260 375 385 387-389 391 405-406 420 429-434 436 482 514 761 797 812 828 877 879 894 905 1070
-  gap:after-diverge            1  317
+  reason:host-token            1  90
+  reason:invariant             5  41 48 178 317 1172
 R builtins/bytes.rs
-  branch:limit                 1  2360
-  branch:other                12  773 800 821-822 975 1142 1166 1379-1382 1460
   branch:unreachable           1  687
-  gap:after-diverge            1  974
-  reason:host-lend            13  418 481 488 495 502 510 518 528 562 1162 1339 1673 1732
-  reason:invariant            23  127 130 167-168 348 358 1255 1369 1408 1412 1431 2038 2097 2279 2283 2342 2352 2357 2483 2487 2617 2720 2800
+  reason:invariant            36  127 130 167-168 348 358 418 481 488 495 502 510 518 528 562 1162 1255 1339 1369 1408 1412 1431 1673 1732 2038 2097 2279 2283 2342 2352 2357 2483 2487 2617 2720 2800
 R builtins/collections.rs
   branch:unreachable           4  144 152 160 168
   gap:after-diverge            1  406
@@ -114,7 +105,6 @@ R builtins/mod.rs
   dead:proven-callers         24  132-135 137-138 140-141 143-144 146-148 150-151 153-154 156-158 309-312
   gap:after-diverge            8  49 136 139 142 145 149 152 155
   reason:cfg-labels            1  305
-  reason:host-api              1  198
   reason:invariant            13  50-55 88 94 102 111 115 122 490
   reason:shape-cap             3  508-510
 R builtins/number_locale.rs
@@ -137,7 +127,6 @@ R builtins/regexp.rs
   dead:proven-callers         20  146-156 158-159 508-514
   reason:host-snapshot         1  482
   reason:invariant            11  394 548-549 562 739 758 864 893 1030 1355 1363
-  reason:string-cap            1  1094
 R builtins/regexp_syntax.rs
   branch:limit                 2  53 102
   branch:other                38  195-196 204 219 222 511 554 689-690 903 974 977 991 996 1071 1096-1097 1117-1118 1157-1158 1188 1195-1197 1210 1353 1386-1387 1407-1408 1421-1423 1425 1433-1435
@@ -169,9 +158,6 @@ R bytecode.rs
   reason:option-program-lines     6  407-412
   reason:test-only             9  889-891 893 895-896 902-904
 R classes.rs
-  branch:default-arm           2  28 560
-  branch:other                16  37 122 201 374 411 450-453 458-460 464 478 481 503
-  gap:after-diverge            1  477
   reason:invariant            33  61 86 97 165 198 207-208 237 242 252 254 257-258 273 286 288 314-319 339-340 343 400 437-440 525 546 548
 H collector.rs
   branch-closure              84  998-1001 1008 1780-1782 1784 1808-1810 1815-1816 1820 1823 1999-2001 2007-2010 2487 2493-2496 2707 2757 2761 2903 3218-3222 3224-3234 3236-3237 3280-3284 3286-3295 3298 3300-3306 3308-3309 3311-3319
@@ -200,10 +186,9 @@ R convert.rs
   reason:cfg-labels            1  504
   reason:invariant            28  272-276 278 595 641 644 725-726 730 745 748 775 895-896 1008 1089 1124 1323-1324 1495 1533 1582 1642 1690 1782
 R cpu.rs
-  branch:other                 1  176
   dead:proven-callers          4  213-216
   reason:host-session          3  105-107
-  reason:host-suspend          3  219-221
+  reason:host-suspend          4  176 219-221
   reason:invariant            26  117-119 123-125 135-150 166 187 196 241
 H cross.rs
   branch-closure               8  1065-1068 1075-1076 1079-1080
@@ -225,10 +210,9 @@ H data.rs
   dead:run-caller             62  85-90 92-97 99 102-112 114 117 141-146 148 152-155 180 182 186-188 193-195 205-208 210 364-366 390-392 396-398 402-404
   gap:after-diverge            3  124 268 278
 R diagnostic.rs
-  branch-closure               8  114 116-119 122 125 128
-  branch:other                16  107 110 136-139 211-212 214-220 222
-  dead:run-caller             25  36-38 190-204 206 229-231 266-268
   reason:api-unused            5  253-256 258
+  reason:host-config          36  36-38 107 110 114 116-119 122 125 128 136-139 190-204 206 229-231
+  reason:host-session          3  266-268
 R exec.rs
   reason:api-unused            3  256-258
   reason:host-env              1  301
@@ -267,7 +251,6 @@ H host_function.rs
 R iteration.rs
   branch:other                 1  1275
   reason:invariant            45  141 162 165 443 458 466 503-504 649 653 659-660 782 798-799 854 869 901 960-962 974 978-979 993 1000-1002 1004-1005 1029 1061 1066 1078 1089 1189 1202 1231-1232 1265 1327 1331-1332 1359-1360
-  reason:string-cap            1  989
 R lib.rs
   dead:proven-callers          4  142 144-146
   reason:api-unused            3  149-151
