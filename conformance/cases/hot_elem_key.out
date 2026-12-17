@@ -1,0 +1,10 @@
+9300 missing:undefined neverInterned1:undefined toString:function
+1800
+800 fn3
+1000 abcd
+5050
+1182
+1,2,z,y string true
+x,y | 0,b | own,0,1 | 0,2,extra | tag
+x,y,leak | 0,b | q,leak | leak
+x,y | q

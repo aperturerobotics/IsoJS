@@ -750,6 +750,14 @@ func (v *Vm) forInKeys(src Value) []Value {
 	var keys []Value
 	switch src.Kind {
 	case KindObj:
+		// A chain of prototypes that lists nothing leaves only the source's
+		// own keys, which are unique, so nothing needs a visited set.
+		if v.chainUnlisted(v.Heap.Get(src.Obj()).Proto) {
+			return v.ownEnumKeys(src.Obj())
+		}
+
+		// Otherwise a key a nearer object holds, listed or not, hides the
+		// same key further along the chain.
 		visited := make(map[Atom]bool)
 		for cur := src.Obj(); cur != NoID; cur = v.Heap.Get(cur).Proto {
 			for _, k := range v.OwnPropertyKeys(cur) {
@@ -758,13 +766,60 @@ func (v *Vm) forInKeys(src Value) []Value {
 				}
 				visited[k] = true
 				if s, ok := v.OwnSlot(cur, k); ok && s.Enumerable {
-					keys = append(keys, v.StrVal(v.Atoms.Text(k)))
+					keys = append(keys, v.AtomVal(k))
 				}
 			}
 		}
 	case KindStr:
 		for i := range UnitLen(v.Atoms.Get(src.Str())) {
 			keys = append(keys, v.StrVal(strconv.Itoa(i)))
+		}
+	}
+	return keys
+}
+
+// chainUnlisted reports whether no object on the prototype chain from id
+// holds a key for-in lists: each is ordinary, so its property table is its
+// whole key set, and none of its properties is enumerable, as on
+// Object.prototype and class prototypes. It reads each object's flags once.
+func (v *Vm) chainUnlisted(id Id) bool {
+	for cur := id; cur != NoID; {
+		obj := v.Heap.Get(cur)
+		if obj.Kind != ObjOrdinary {
+			return false
+		}
+		for i := range obj.Props.List {
+			if obj.Props.List[i].Flags&PropEnumerable != 0 {
+				return false
+			}
+		}
+		cur = obj.Proto
+	}
+	return true
+}
+
+// ownEnumKeys returns object id's own enumerable string keys as values, in
+// property key order. An ordinary object's flags answer without a slot
+// lookup per key; any other kind asks OwnSlot.
+func (v *Vm) ownEnumKeys(id Id) []Value {
+	// An ordinary object's enumerable keys come straight from its table.
+	if v.Heap.Get(id).Kind == ObjOrdinary {
+		atoms := v.ownKeys(id, false)
+		keys := make([]Value, len(atoms))
+		for i, k := range atoms {
+			keys[i] = v.AtomVal(k)
+		}
+		return keys
+	}
+
+	// Any other kind reports each key's enumerability through its slot.
+	var keys []Value
+	for _, k := range v.OwnPropertyKeys(id) {
+		if v.IsSymbolKey(k) {
+			continue
+		}
+		if s, ok := v.OwnSlot(id, k); ok && s.Enumerable {
+			keys = append(keys, v.AtomVal(k))
 		}
 	}
 	return keys
