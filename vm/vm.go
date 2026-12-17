@@ -1638,12 +1638,16 @@ func (v *Vm) readGetter(g Id, key Atom, receiver Value) Res {
 	// is_companion (accessors.rs 140-146).
 	obj := v.Heap.Get(g)
 	if obj.Flags&(FlagCompanion|FlagRestricted) == FlagCompanion {
-		if nd := obj.Native(); nd != nil && nd.Name != "get "+v.Atoms.Text(key) {
+		nd := obj.Native()
+		switch {
+		case nd != nil && nd.Name != "get "+v.Atoms.Text(key):
 			own := v.builtinGetter(receiver, key)
 			if own == NoID {
-				return ErrRes(v.TypeError(".prototype." + v.Atoms.Text(key) + " called on incompatible receiver " + v.DescribeValue(shown) + "."))
+				return v.companionIncompatible(key, shown)
 			}
 			g = own
+		case v.copiedDescription(receiver, key):
+			return v.companionIncompatible(key, shown)
 		}
 	}
 
@@ -1653,6 +1657,31 @@ func (v *Vm) readGetter(g Id, key Atom, receiver Value) Res {
 	r := v.Call(ObjValue(g), receiver, nil)
 	v.getterRead = prev
 	return r
+}
+
+// companionIncompatible is psychoscript's accessor_error for a companion
+// read that finds no built-in getter for its receiver.
+func (v *Vm) companionIncompatible(key Atom, shown Value) Res {
+	return ErrRes(v.TypeError(".prototype." + v.Atoms.Text(key) + " called on incompatible receiver " + v.DescribeValue(shown) + "."))
+}
+
+// copiedDescription reports whether an object receiver finds key
+// "description" on an object before Symbol.prototype: a copy of the symbol
+// getter, which psychoscript's symbol_accessor refuses so the read fails
+// with accessor_error (accessors.rs 184-203, builtins/mod.rs 803-806).
+func (v *Vm) copiedDescription(receiver Value, key Atom) bool {
+	if receiver.Kind != KindObj || v.Atoms.Text(key) != "description" {
+		return false
+	}
+	for cur := receiver.Obj(); cur != NoID; cur = v.Heap.Get(cur).Proto {
+		if cur == v.Realm.SymbolProto {
+			return false
+		}
+		if _, ok := v.Heap.Get(cur).Props.Get(key); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // builtinGetter finds the native getter named for key that an accessor on

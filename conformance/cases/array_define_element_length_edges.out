@@ -1,0 +1,11 @@
+[1]
+Cannot redefine property: length
+Cannot redefine property: length
+Cannot redefine property: length
+Cannot redefine property: length
+Unknown identifier 'Reflect'.
+Unknown identifier 'Reflect'.
+Uint8Array(2) [0,0]
+Uint8Array(2) [3,0]
+Cannot redefine property: 5
+{"1":9}

@@ -1,0 +1,2 @@
+.prototype.value called on incompatible receiver a data object.
+'caller' and 'arguments' are restricted function properties and cannot be accessed in this context.
