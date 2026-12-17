@@ -1,0 +1,27 @@
+foroffalse [[1,2],["get next","done1","value1","done2","value2","done3"]]
+spreadfalse [[1,2],["get next","done1","value1","done2","value2","done3"]]
+destrfalse [1,2,[3],["get next","done1","value1","done2","value2","done3","value3","done4"]]
+fromfalse [[1,2],["get next","done1","value1","done2","value2","done3"]]
+ystarfalse [[1,2],["get next","done1","value1","done2","value2","done3","value3"]]
+callfalse [2,["get next","done1","value1","done2","value2","done3"]]
+setfalse [[1,2],["get next","done1","value1","done2","value2","done3"]]
+mapfalse [{"a":1},[[1,2]],[]]
+foroftrue [[1,2],["get iter","get next","done1","value1","done2","value2","done3"]]
+spreadtrue [[1,2],["get iter","get next","done1","value1","done2","value2","done3"]]
+destrtrue [1,2,[3],["get iter","get next","done1","value1","done2","value2","done3","value3","done4"]]
+fromtrue [[1,2],["get iter","get iter","get next","done1","value1","done2","value2","done3"]]
+ystartrue [[1,2],["get iter","get next","done1","value1","done2","value2","done3","value3"]]
+calltrue [2,["get iter","get next","done1","value1","done2","value2","done3"]]
+settrue [[1,2],["get iter","get next","done1","value1","done2","value2","done3"]]
+maptrue [{"a":1},[[1,2]],[]]
+notiter1 throws TypeError Iterator method must be a function.
+notiter2 throws TypeError Iterator method must be a function.
+notiter3 throws RangeError ig
+notiter4 throws TypeError Iterator method must be a function.
+nextthrow throws TypeError gn
+valthrow throws SyntaxError gv
+donethrow throws EvalError gd
+nextnull throws TypeError Iterator next must be a function.
+nextlate [[1,2],1]
+asyncfrom started
+asyncfor started

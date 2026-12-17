@@ -110,12 +110,24 @@ func (v *Vm) walks(src Value) bool {
 	switch v.Heap.Get(src.Obj()).Kind {
 	case ObjArray:
 		return v.arrayWalked(src.Obj())
-	case ObjBytes, ObjArguments, ObjExoticIter:
+	case ObjExoticIter:
+		return v.hostIter(src.Obj()) || v.arraysWalked()
+	case ObjBytes, ObjArguments:
 		return v.arraysWalked()
 	case ObjMap, ObjSet, ObjMapIter:
 		return true
 	}
 	return false
+}
+
+// hostIter reports whether id is an exotic iterator over a byte view or a
+// host source such as URLSearchParams or Headers: psychoscript's ExoticIter,
+// as against its ArrayIter, StrIter and ListIter, which are exotic iterators
+// over an array here. psychoscript always walks one as a source, yet steps
+// it by reading its next each step and closes it through its return.
+func (v *Vm) hostIter(id Id) bool {
+	ed := v.Heap.Get(id).Exotic()
+	return ed != nil && !ed.Str && v.Heap.Get(ed.Target).Kind != ObjArray
 }
 
 // arraysWalked is psychoscript's array-iteration protector: whether
@@ -271,8 +283,12 @@ func (v *Vm) openRecord(src Value, ctx uint8, getterMethod bool) (it, next Value
 		case ObjMapIter, ObjGenerator:
 			return src, UndefValue(), nil
 		case ObjExoticIter:
-			// Stepped by the VM only while the protector holds; after, its
-			// next is read once and called each step.
+			// An array's is stepped by the VM only while the protector
+			// holds; after, its next is read once and called each step. A
+			// host one opens through its Symbol.iterator below.
+			if v.hostIter(src.Obj()) {
+				break
+			}
 			if v.arraysWalked() {
 				return src, UndefValue(), nil
 			}
@@ -327,9 +343,14 @@ func (v *Vm) openRecord(src Value, ctx uint8, getterMethod bool) (it, next Value
 		return UndefValue(), UndefValue(), &e
 	}
 
-	// A generator steps itself, and so does a built-in iterator the method
-	// returned for a value the VM walks, such as a byte view's; any other
-	// iterator keeps its next method.
+	// Read and check next, as psychoscript's open_with does for any
+	// method it calls. Then a generator steps itself, and so does a
+	// built-in iterator the method returned for a value the VM walks, such
+	// as a byte view's; any other iterator keeps the next it read.
+	it, next, errVal = v.keepNext(it)
+	if errVal != nil {
+		return it, next, errVal
+	}
 	switch v.Heap.Get(it.Obj()).Kind {
 	case ObjGenerator:
 		return it, UndefValue(), nil
@@ -338,7 +359,7 @@ func (v *Vm) openRecord(src Value, ctx uint8, getterMethod bool) (it, next Value
 			return it, UndefValue(), nil
 		}
 	}
-	return v.keepNext(it)
+	return it, next, nil
 }
 
 // keepNext is the iterator record over it that reads its next method once
@@ -404,8 +425,11 @@ func (v *Vm) iterStepAs(it, next Value, collect bool) (val Value, ok bool, errVa
 	if next.Kind == KindUndef {
 		switch v.Heap.Get(it.Obj()).Kind {
 		case ObjExoticIter:
-			val, ok = v.StepExoticIter(it.Obj())
-			return val, ok, nil
+			if !v.hostIter(it.Obj()) {
+				val, ok = v.StepExoticIter(it.Obj())
+				return val, ok, nil
+			}
+			return v.stepHostIter(it)
 		case ObjMapIter:
 			val, ok = v.StepMapIter(it.Obj())
 			return val, ok, nil
@@ -434,24 +458,58 @@ func (v *Vm) iterStepAs(it, next Value, collect bool) (val Value, ok bool, errVa
 	if res.IsErr {
 		return UndefValue(), false, &res.Err
 	}
-	if res.Value.Kind != KindObj {
+	return v.resultParts(res.Value)
+}
+
+// resultParts reads iterator result r: its value, or ok false when it is
+// done, reading done and then value through any getters.
+func (v *Vm) resultParts(r Value) (Value, bool, *Value) {
+	// A result must be an object; read done, then value, through any
+	// getters.
+	if r.Kind != KindObj {
 		e := v.TypeError("Iterator next() result must be an object.")
 		return UndefValue(), false, &e
 	}
-
-	// Read done, then value, through any getters.
-	d := v.getProp(res.Value.Obj(), v.Names.Done, res.Value)
+	d := v.getProp(r.Obj(), v.Names.Done, r)
 	if d.IsErr {
 		return UndefValue(), false, &d.Err
 	}
 	if v.truthy(d.Value) {
 		return UndefValue(), false, nil
 	}
-	r := v.getProp(res.Value.Obj(), v.Names.Value, res.Value)
-	if r.IsErr {
-		return UndefValue(), false, &r.Err
+	val := v.getProp(r.Obj(), v.Names.Value, r)
+	if val.IsErr {
+		return UndefValue(), false, &val.Err
 	}
-	return r.Value, true, nil
+	return val.Value, true, nil
+}
+
+// stepHostIter steps host iterator it, whose record keeps no next, as
+// psychoscript's call_next steps its ExoticIter: next is read again each
+// step and called uncounted. While next is still the VM's own, the step is
+// the VM's, which is what calling it would do.
+func (v *Vm) stepHostIter(it Value) (Value, bool, *Value) {
+	// Read next again, stepping directly while it is the VM's own, and
+	// otherwise call it as a native frame does, uncounted.
+	nr := v.getProp(it.Obj(), v.Names.Next, it)
+	if nr.IsErr {
+		return UndefValue(), false, &nr.Err
+	}
+	if nr.Value.Kind == KindObj && nr.Value.Obj() == v.Realm.IterNext {
+		val, ok := v.StepExoticIter(it.Obj())
+		return val, ok, nil
+	}
+	res := v.Call(nr.Value, it, nil)
+	if res.IsErr {
+		return UndefValue(), false, &res.Err
+	}
+	return v.resultParts(res.Value)
+}
+
+// IterStep is iterStep for a built-in that consumes an iterator record as
+// a psychoscript prelude loop does: the next value, or ok false once done.
+func (v *Vm) IterStep(it, next Value) (Value, bool, *Value) {
+	return v.iterStep(it, next)
 }
 
 // iterClose closes iterator it, which a loop or pattern left before it was
@@ -481,7 +539,11 @@ func (v *Vm) closeRecord(it Value) *Value {
 			return thrown
 		}
 		return nil
-	case ObjExoticIter, ObjMapIter:
+	case ObjExoticIter:
+		if !v.hostIter(it.Obj()) {
+			return nil
+		}
+	case ObjMapIter:
 		return nil
 	}
 

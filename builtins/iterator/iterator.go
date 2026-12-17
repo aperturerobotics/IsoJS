@@ -319,6 +319,21 @@ func stepRecord(v *vm.VM, iter, next vm.Value, site string) (vm.Value, bool, err
 	return val, false, nil
 }
 
+// consumeStep steps the record of toArray, reduce, forEach, some, every or
+// find as psychoscript's consume does: an iterator it steps directly keeps
+// no next, so the VM steps it (a byte view's or host source's iterator
+// reading its next again each step), and any other has its next called.
+func consumeStep(v *vm.VM, iter, next vm.Value, site string) (vm.Value, bool, error) {
+	if !steppedDirectly(v, iter) {
+		return stepRecord(v, iter, next, site)
+	}
+	val, ok, thrown := v.IterStep(iter, vm.UndefVal())
+	if thrown != nil {
+		return vm.UndefVal(), true, v.Throw(*thrown)
+	}
+	return val, !ok, nil
+}
+
 func closeIter(v *vm.VM, iter vm.Value) error {
 	return closeIterAs(v, iter, "Iterator return() result must be an object.")
 }
@@ -775,7 +790,7 @@ func itToArray(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error)
 	}
 	var out []vm.Value
 	for {
-		val, done, err := stepRecord(v, iter, next, site)
+		val, done, err := consumeStep(v, iter, next, site)
 		if err != nil {
 			return vm.UndefVal(), err
 		}
@@ -815,7 +830,7 @@ func itForEach(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, err
 	run := v.PrepareCallback(cb)
 	var argv callArgs
 	for counter := 0.0; ; counter++ {
-		val, done, err := stepRecord(v, iter, next, site)
+		val, done, err := consumeStep(v, iter, next, site)
 		if err != nil {
 			return vm.UndefVal(), err
 		}
@@ -841,7 +856,7 @@ func itPredicate(v *vm.VM, this vm.Value, args []vm.Value, mode string) (vm.Valu
 	var argv callArgs
 	for counter := 0.0; ; counter++ {
 		// Step, ending with the method's answer once the iterator is done.
-		val, done, err := stepRecord(v, iter, next, site)
+		val, done, err := consumeStep(v, iter, next, site)
 		if err != nil {
 			return vm.UndefVal(), err
 		}
@@ -915,7 +930,7 @@ func itReduce(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 	if hasAcc {
 		acc = args[1]
 	} else {
-		first, done, err := stepRecord(v, iter, next, site)
+		first, done, err := consumeStep(v, iter, next, site)
 		if err != nil {
 			return vm.UndefVal(), err
 		}
@@ -929,7 +944,7 @@ func itReduce(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 
 	// Fold each remaining element into the accumulator.
 	for ; ; counter++ {
-		val, done, err := stepRecord(v, iter, next, site)
+		val, done, err := consumeStep(v, iter, next, site)
 		if err != nil {
 			return vm.UndefVal(), err
 		}

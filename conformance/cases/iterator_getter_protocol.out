@@ -1,0 +1,25 @@
+proto [[1,2],["proto get"]]
+protoof [[1,2],["proto get"]]
+protodestr [1,[2],["proto get"]]
+proxy1 throws ReferenceError Unknown identifier 'Proxy'.
+proxy2 throws ReferenceError Unknown identifier 'Proxy'.
+proxy3 throws ReferenceError Unknown identifier 'Proxy'.
+proxy4 throws ReferenceError Unknown identifier 'Proxy'.
+sp [[["a","1"],["b","2"]],["a","b"],["1","2"]]
+sp2 []
+sp3 [[],["gn","gn"]]
+hd [["a","1"],["b","2"],["a","b"]]
+hd2 ["a","1"]
+ai1 [1,2,3]
+ai2 [[1,2,3],[]]
+mi [[1,2],[]]
+si []
+close1 ["get ret","ret","get ret","ret"]
+close2 throws RangeError rg
+close3 throws TypeError Iterator return() result must be an object.
+close4 throws TypeError Iterator return must be a function.
+close5 body
+close6 ["fin","fin"]
+ys1 ["yt","yr","The delegated iterator does not provide a throw() method."]
+ys2 throws TypeError Iterator return() result must be an object.
+ys3 [[],{"value":8,"done":true},["ysn","d","v","ysn","d","v"]]

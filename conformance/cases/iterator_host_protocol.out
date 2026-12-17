@@ -1,0 +1,13 @@
+protos [true,true,true,true,true,["next","constructor","map","filter","take","drop","flatMap","toArray","reduce","forEach","some","every","find"],false,"[object URLSearchParams Iterator]"]
+nonc throws TypeError Iterator next must be a function.
+nonc2 throws TypeError Iterator next must be a function.
+nonc3 throws TypeError Iterator next must be a function.
+symov [9]
+ret [1,["ret","ret"]]
+ret2 ["a",["ret"]]
+srcu8 [[1,2],[1,2],2]
+u8ownsym [7]
+pnext [[1,2],["a"],[1,2],[1,2],[1],16]
+pnext2 [[1,2],["a","1"],["b","2"],8]
+mixed [2,3]
+helper [[2,4,6],[],5]
