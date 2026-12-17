@@ -1,0 +1,23 @@
+b same
+b TypeError
+s same
+s TypeError
+n same
+u same
+boolean true
+finally
+boolean
+symbol true
+finally
+symbol
+object true
+finally
+object
+undefined true
+finally
+undefined
+bigint true
+finally
+bigint
+Error: boom|    at inner (...)|    at async <anonymous> (...)|    at async main (...)
+Error: boom|    at inner (...)|    at async a b c (...)|    at async main (...)

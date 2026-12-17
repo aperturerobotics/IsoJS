@@ -606,3 +606,117 @@ builtins/typed.rs 953-956 host-api a host function's stale lent typed array
 # restored (intern_restored, 255-262), so forget finds a freed one in
 # by_hash or in collided and never falls through (bigint.rs 157).
 builtins/bigint.rs 157 invariant every BigInt object is interned
+# The host zone comes from the process environment: TZ when it is set
+# and not empty, else the system zone (date.rs 128-138). The runner sets
+# no TZ, so the filter's closure never runs, and a missing system zone
+# or a zone without a local time type for an instant are host failures.
+builtins/date.rs 133-134 host-env TZ set in the process environment
+builtins/date.rs 143 host-env no system time zone
+builtins/date.rs 151 host-env the system zone has no local time type for the instant
+# Every local_time caller checks the time is finite first: date_string
+# through format_with and format_with_clock (869-891), getTimezoneOffset
+# (1160), the getters (1193) and the setters, which take 0 for NaN
+# (1266-1270).
+builtins/date.rs 199 invariant local_time gets a finite time
+# The arm above matched a Kind::Array, so the inner if let always binds.
+builtins/date.rs 1009 invariant the array arm's kind is an array
+# read_locale_args turns option 3, hour12, into a Bool (date.rs 1039-1043,
+# called with Some(3) at 1091).
+builtins/date.rs 1105 invariant hour12 reads as a Bool
+# The default providers reject an unknown time zone in resolve
+# (date_locale.rs 99-104) by the same from_posix_tz check zone_at makes,
+# so only a host locale provider's format_date returns an error.
+builtins/date.rs 1149 host-api a host locale provider's formatting error
+# Each getter and setter is made with its index as native data
+# (date.rs 734-744).
+builtins/date.rs 1190 invariant a getter's native data is its index
+builtins/date.rs 1243 invariant a setter's native data is its index
+# Ended stands in for a body tee split (streaming.rs 234); tee runs only
+# for Response.clone on a host fetch response, as programs have no
+# Response global, and the original stream is not read after the split.
+streaming.rs 502-504 host-api the stand in body of a cloned host response
+# The program's JSON parser (convert.rs 2038-2403) and parse_json
+# (streaming.rs 912-1084) accept the same grammar: the same whitespace,
+# literals, string escapes and number syntax, so a text the first rejects
+# the second rejects too. json_parse_malformed_01 sweeps 64 malformed
+# texts without reaching the default arm.
+streaming.rs 907 invariant parse_json rejects what the program parser rejects
+# global_names is public API for embedders; nothing in the crate or the
+# runner calls it (session.rs 1386 reads vm.global_names directly).
+lib.rs 149-151 api-unused public; no caller in the crate or the runner
+# ShapeSlot::new refuses a key at or past 2^29 or a flag outside
+# ENUMERABLE|WRITABLE|FIXED. Its callers pass only shapeable flags: insert
+# masks out ACCESSOR and PENDING_STACK (object.rs 825), leaving bits under 8,
+# and iter_result_shape passes DEFAULT_FLAGS (shape.rs 601). Key atoms are
+# interned names, metered toward the heap limit (heap.rs 110-130), so a run
+# cannot intern 536 million of them.
+shape.rs 81 invariant shapeable flags fit the slot mask; atoms stay under 2^29
+# Shape reclamation runs only on LiveSession exit (live_session.rs 914,
+# 1200, 1215), which the runner never enters; its walk stops at the empty
+# id before calling parent_of (vm.rs 720-724).
+shape.rs 262-264 host-api shape reclamation runs on LiveSession exit only
+shape.rs 294 invariant reclaim walks stop at the empty id before parent_of
+# An empty shaped Props comes only from reserve_exact (object.rs 326-366),
+# called at ops.rs 2311 with at least two keys still to define, and the
+# following defines run no program code or collection before each insert
+# moves it off the empty id. slot is called with i below len_of (object.rs
+# 572, 1063, 1248) or after find succeeds (597), both 0 on the empty id.
+shape.rs 314 invariant an empty shaped object is filled before it is traced
+shape.rs 334 invariant slot is asked only for an index the shape holds
+# Shaped64 checks cur_len < 64 before transition (object.rs 963-965), the
+# smaller shaped arms hold under 64 keys, and iter_result_shape builds one
+# key, so no parent at MAX_SHAPE_LEN reaches transition.
+shape.rs 468 invariant callers stop at 64 keys before transitioning
+
+# cpu.rs leftovers. The meter's only wait sources are leave(true) at
+# program.rs 527, when a poll ends pending on host work, and block (host.rs
+# 1538), when a host function returns Returned::Block; the runner's fixture
+# settles every host call inside the poll and never blocks (see the
+# host-suspend note), so no wait is ever counted and the backstop never
+# fires. ThreadClock::current_now reads the calling thread's own port, which
+# does not fail (thread_clock.rs 174), so a stretch always has a mark, and
+# every reader (check_time, budget_used, slice_over) runs inside the poll
+# that entered it.
+cpu.rs 105-107 host-session reset, from start_cpu_meter on a VM a session call already metered (vm.rs 2217)
+cpu.rs 117-119,123-125 invariant used and total, read only by slice_over's inactive arm (vm.rs 2276)
+cpu.rs 155 host-suspend a stretch entered after a poll left pending on host work
+cpu.rs 219-221 host-suspend waited, called only after a blocking host call (host.rs 1538)
+cpu.rs 233 host-suspend waits past the backstop, counted only by the two arms above
+cpu.rs 166,196 invariant the calling thread's clock read does not fail
+cpu.rs 187,241 invariant readers run inside a poll's stretch, so the mark is set
+
+# value.rs number formatting. shortest_digits works on Rust's shortest
+# digits, which break an exact tie upward: number_shortest_tie_01 prints
+# 2^50 + i + 0.25 and + 0.75, and the odd upper digit of the first is moved
+# down (93) while the second comes out even, so the above arm never runs.
+# The neighbours tried are at most 18 digits (digits.len() <= 17 past 85),
+# which always parse as u128.
+value.rs 95 invariant Rust's shortest digits break a tie upward, so no tie lies above
+value.rs 113 invariant an 18 digit neighbour always fits u128
+# fixed_fast: p is below 2^52, so n + 0.5 is a double and a p off it is at
+# least ulp(p) away, while the fused multiply add's lost part is at most
+# half an ulp. So whenever past is nonzero it outweighs lost.
+value.rs 260 invariant a nonzero past always outweighs the product's rounding
+# toFixed passes x.abs() (builtins/string.rs 1735) and console.timeEnd
+# passes the provider's now less the start (builtins/object.rs 1933), which
+# the fixture clock holds fixed and the system clock only steps back under a
+# host clock change.
+value.rs 266,307 host-env a negative value, only from a wall clock stepping back
+# fixed_exact carries past the first digit only when the integer part is
+# all nines and the first `digits` fraction digits are too. It runs for
+# digits past 15, where a value of 1 or more has an ulp of at least 2^-52
+# so its 16th fraction digit is not a carried nine, and a value below 1 has
+# integer part 0; for a product at 2^52 or more, a fraction within half a
+# unit of the next digit needs ulp(x) at most 0.5 * 10^-digits, which puts
+# the product under 2^52; and for magnitudes under 1e-250 every digit kept
+# is 0.
+value.rs 291-292 invariant the exact path never carries into a new leading digit
+value.rs 823 invariant the debug_assert! condition at 822, compiled out of the release build
+# as_num's other arm: its callers read slots they wrote as numbers (hint
+# codes at conversion.rs 1172, index keys at 1420, for-of slot values at
+# builtins/string.rs 2014, element codes at typed.rs 100 and 252, and date
+# times converted with Hint::Number at builtins/date.rs 1250-1253).
+value.rs 45 invariant callers read slots they wrote as numbers
+# Value::Uninit is never thrown (see the host-suspend note above), so a
+# thrown value compared by same_value is never Uninit.
+stack.rs 24 invariant a thrown value is never Value::Uninit

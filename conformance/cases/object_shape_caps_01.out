@@ -1,0 +1,6 @@
+roots 600
+long 80 0 79 p70
+children 780
+chains 6000
+flagged 3000
+late {"z":1,"y":2}
