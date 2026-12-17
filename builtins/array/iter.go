@@ -98,16 +98,24 @@ func aMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 		out[i] = vm.UninitVal()
 	}
 
+	// Allocate the result before the walk and hold it while the callbacks
+	// run, as psychoscript's a_map keeps its out array in a frame slot, so a
+	// heap measure inside a callback counts the results mapped so far. The
+	// array aliases out, so each write below lands in it.
+	arr := v.NewArray(out)
+	defer v.Release(v.Hold(arr))
+
 	// Visit each element the array holds, reading it live.
 	err = eachWalk(v, id, v.ArrayLen(id), func(el vm.Value, i int) (bool, error) {
 		err := fn.call(el, i)
 		fn.run.ResultTo(&out[i])
+		v.MarkContained(out[i])
 		return false, err
 	})
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	return v.NewArray(out), nil
+	return arr, nil
 }
 
 func aFilter(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
@@ -117,20 +125,28 @@ func aFilter(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error
 		return vm.UndefVal(), err
 	}
 	fn := newIterCallback(v, cb, thisArg, this)
-	var out []vm.Value
+
+	// Allocate the result before the walk and hold it while the callbacks
+	// run, as psychoscript's a_filter keeps its out array in a frame slot
+	// and pushes to it uncharged, so a heap measure inside a callback
+	// counts the elements kept so far.
+	arr := v.NewArray(nil)
+	defer v.Release(v.Hold(arr))
 
 	// Visit each element the array holds, reading it live.
 	err = eachWalk(v, id, v.ArrayLen(id), func(el vm.Value, i int) (bool, error) {
 		err := fn.call(el, i)
 		if err == nil && fn.run.Truthy() {
-			out = vm.AppendItems(out, el)
+			obj := v.Heap.Get(arr.Obj())
+			obj.Items = vm.AppendItems(obj.Items, el)
+			v.MarkContained(el)
 		}
 		return false, err
 	})
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	return v.NewArray(out), nil
+	return arr, nil
 }
 
 func aForEach(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
@@ -245,6 +261,12 @@ func reduceScan(v *vm.VM, this vm.Value, args []vm.Value, method string, reverse
 		acc = args[1]
 	}
 
+	// Hold the accumulator while the walk calls the program, as
+	// psychoscript keeps it in a frame slot, so a measure in a getter the
+	// walk reads counts it.
+	accMark := v.Hold(acc)
+	defer v.Release(accMark)
+
 	// Walk the indexes, or a sparse array's visit order, from either end. A
 	// sparse walk charges the holes its order skips, counted from the end it
 	// starts at. Each index costs a back-edge but the one that seeds the
@@ -278,6 +300,7 @@ func reduceScan(v *vm.VM, this vm.Value, args []vm.Value, method string, reverse
 		}
 		if !hasAcc {
 			acc = el
+			v.SetHeld(accMark, acc)
 			hasAcc = true
 			continue
 		}
@@ -285,6 +308,7 @@ func reduceScan(v *vm.VM, this vm.Value, args []vm.Value, method string, reverse
 			return vm.UndefVal(), err
 		}
 		fn.run.ResultTo(&acc)
+		v.SetHeld(accMark, acc)
 		v.FuelStep()
 	}
 	if order != nil {

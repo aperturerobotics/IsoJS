@@ -70,6 +70,7 @@ var markDecided = map[string]string{
 	"HeapMeter":      "byte counts",
 	"Slice":          "times",
 	"driveUntil":     "root",
+	"held":           "root",
 	"gc":             "collector state",
 	"extraRoots":     "root: the embedding's holders",
 	"getterRead":     "the getter a read runs, held by the read's property while it runs",

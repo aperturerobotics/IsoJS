@@ -238,6 +238,7 @@ func (m *marker) roots() {
 	for _, id := range v.driveUntil {
 		m.obj(id)
 	}
+	m.vals(v.held)
 
 	// A pending throw or exit, the outcome, and the host's state.
 	m.val(v.pendingThrow)

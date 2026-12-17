@@ -304,6 +304,12 @@ func collectArrayLike(v *vm.VM, src vm.Value, each func(int, vm.Value) (vm.Value
 	// Support strings, arrays, byte views, and generic array-like objects with length.
 	var out []vm.Value
 	looped := false
+
+	// Hold each kept value while the reads call the program, as
+	// psychoscript pushes each onto its result array, so a measure in a
+	// later read or mapping call counts it. The mark holds nothing.
+	mark := v.Hold(vm.UndefVal())
+	defer v.Release(mark)
 	handoff := func() {
 		looped = true
 		v.Fuel(vm.NativeFuel + vm.FnFuel)
@@ -318,6 +324,7 @@ func collectArrayLike(v *vm.VM, src vm.Value, each func(int, vm.Value) (vm.Value
 			x = y
 		}
 		out = append(out, x)
+		v.Hold(x)
 		if looped {
 			v.FuelStep()
 		}
@@ -1043,6 +1050,12 @@ func aFlatMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 	n := v.ArrayLen(id)
 	order := visitOrder(v, id, n)
 	var out []vm.Value
+
+	// Hold each callback result while later callbacks run, as psychoscript
+	// keeps its result array in a frame slot, so a measure in one counts
+	// what earlier ones returned. The mark holds nothing.
+	mark := v.Hold(vm.UndefVal())
+	defer v.Release(mark)
 	for k := 0; ; k++ {
 		i, ok := visitAt(order, n, k)
 		if !ok {
@@ -1057,6 +1070,7 @@ func aFlatMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 		}
 		var res vm.Value
 		fn.run.ResultTo(&res)
+		v.Hold(res)
 		if res.Kind == vm.KindObj && v.IsArray(res) {
 			if !flattenInto(v, res.Obj(), 0, v.MaxArrayLength(), &out) {
 				return vm.UndefVal(), v.ThrowRangeError("Invalid array length")

@@ -834,7 +834,13 @@ func itToArray(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error)
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	var out []vm.Value
+
+	// Allocate the result before the loop and hold it while the steps run,
+	// as psychoscript's Consume keeps its out array in a frame slot and
+	// pushes to it uncharged, so a heap measure inside a step counts the
+	// values collected so far.
+	arr := v.NewArray(nil)
+	defer v.Release(v.Hold(arr))
 	for {
 		val, done, err := consumeStep(v, iter, next, site)
 		if err != nil {
@@ -842,14 +848,16 @@ func itToArray(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error)
 		}
 		if done {
 			v.BytecodeBuiltin()
-			return v.NewArray(out), nil
+			return arr, nil
 		}
 		// Past the array limit the loop throws, closing the iterator first
 		// (iterator.rs 1216).
-		if len(out) >= v.MaxArrayLength() {
+		obj := v.Heap.Get(arr.Obj())
+		if len(obj.Items) >= v.MaxArrayLength() {
 			return vm.UndefVal(), closeOnError(v, iter, v.ThrowRangeError("Invalid array length"))
 		}
-		out = append(out, val)
+		obj.Items = append(obj.Items, val)
+		v.MarkContained(val)
 		v.FuelStep()
 	}
 }
@@ -993,6 +1001,12 @@ func itReduce(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 		v.FuelStep()
 	}
 
+	// Hold the accumulator while the steps call the program, as
+	// psychoscript's Consume keeps it in a frame slot, so a measure in a
+	// next() call counts it.
+	accMark := v.Hold(acc)
+	defer v.Release(accMark)
+
 	// Fold each remaining element into the accumulator.
 	for ; ; counter++ {
 		val, done, err := consumeStep(v, iter, next, site)
@@ -1007,6 +1021,7 @@ func itReduce(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 		if err != nil {
 			return vm.UndefVal(), closeOnError(v, iter, err)
 		}
+		v.SetHeld(accMark, acc)
 		v.FuelStep()
 	}
 }

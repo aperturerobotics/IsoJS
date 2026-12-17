@@ -369,6 +369,10 @@ type Vm struct {
 	// waits on, innermost last, so a collection keeps it while the loop
 	// holds it only in a Go local.
 	driveUntil []Id
+	// held is the values native code keeps in Go locals while it calls the
+	// program, such as the array a map callback fills, so the measure counts
+	// them as psychoscript counts a native frame's slots; see Hold.
+	held []Value
 	// gc is the collector's request, safe depth and record.
 	gc gcState
 	// extraRoots is each root source AddRoots registered.
@@ -381,6 +385,27 @@ type Vm struct {
 // keeps and does not pass to visit may be freed and its slot reused.
 func (v *Vm) AddRoots(roots func(visit func(Value))) {
 	v.extraRoots = append(v.extraRoots, roots)
+}
+
+// Hold roots val until Release is called with the returned mark, so a
+// heap measure or collection during a callback the native makes counts and
+// keeps it. Calls nest: Release(mark) drops val and everything held after.
+func (v *Vm) Hold(val Value) int {
+	// Append to the held stack and return the depth before.
+	n := len(v.held)
+	v.held = append(v.held, val)
+	return n
+}
+
+// SetHeld replaces the value Hold returned mark for, as a native's
+// accumulator changes between the program calls it makes.
+func (v *Vm) SetHeld(mark int, val Value) { v.held[mark] = val }
+
+// Release drops every value held since Hold returned mark.
+func (v *Vm) Release(mark int) {
+	// Clear the dropped entries so the backing array names nothing stale.
+	clear(v.held[mark:])
+	v.held = v.held[:mark]
 }
 
 // New creates a VM with the given host, limits, and string table, interning its
