@@ -1592,8 +1592,10 @@ func (v *Vm) getProp(id Id, key Atom, receiver Value) Res {
 		if idx, ok := v.argItem(obj, key); ok && obj.Items[idx].Kind != KindUninit {
 			return Ok(obj.Items[idx])
 		}
-		// A typed array answers every index itself, in range or not.
-		if b := typedView(obj); b != nil {
+		// A typed array answers every index itself, in range or not. As
+		// a prototype it answers none: psychoscript reads only the read's
+		// own object's elements and goes on up the chain past them.
+		if b := typedView(obj); b != nil && cur == id {
 			if idx, ok := v.typedIndex(key); ok {
 				return Ok(v.typedGet(cur, b, idx))
 			}
