@@ -3616,6 +3616,14 @@ func (v *Vm) execCallInstruction(argc int) execStatus {
 			if nd := o.Native(); nd.Host != nil && nd.BorrowsArgs {
 				n := len(v.Stack)
 				this, args := v.Stack[fpos+1], v.Stack[fpos+2:n:n]
+
+				// A fast path writes its result over the callee's slot,
+				// below the arguments it reads, and spends the call's fuel.
+				if f := nd.Fast; f != nil && f(v, this, args, &v.Stack[fpos]) {
+					v.Stack = v.Stack[:fpos+1]
+					v.nativeSpent()
+					return execContinue
+				}
 				v.Stack = v.Stack[:fpos]
 				return v.callHostOp(nd.Host, c.Obj(), this, args)
 			}

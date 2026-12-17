@@ -79,6 +79,57 @@ func lbinary(f func(float64, float64) float64) jsvm.HostFn {
 	}
 }
 
+// lunaryFast runs a unary Math method on a number, or on no argument as
+// NaN, as lunary does when nothing converts; it calls nothing, as a
+// jsvm.FastFn must, and declines every other argument.
+func lunaryFast(f func(float64) float64) jsvm.FastFn {
+	return func(_ *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+		// Read the number, or NaN for a missing argument.
+		x := math.NaN()
+		if len(args) > 0 {
+			if args[0].Kind != jsvm.KindNum {
+				return false
+			}
+			x = args[0].Num
+		}
+		*out = jsvm.NumValue(f(x))
+		return true
+	}
+}
+
+// lbinaryFast runs a binary Math method on two numbers, as lbinary does
+// when nothing converts, and declines any other arguments.
+func lbinaryFast(f func(float64, float64) float64) jsvm.FastFn {
+	return func(_ *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+		// Both arguments must be present numbers.
+		if len(args) < 2 || args[0].Kind != jsvm.KindNum || args[1].Kind != jsvm.KindNum {
+			return false
+		}
+		*out = jsvm.NumValue(f(args[0].Num, args[1].Num))
+		return true
+	}
+}
+
+// lfoldFast runs Math.max or Math.min over number arguments by folding f
+// from init, as maxSlice and minSlice do, without lnums' slice; it declines
+// when any argument is not a number.
+func lfoldFast(f func(float64, float64) float64, init float64) jsvm.FastFn {
+	return func(_ *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+		// Check every argument before folding, so a decline changes nothing.
+		for _, a := range args {
+			if a.Kind != jsvm.KindNum {
+				return false
+			}
+		}
+		r := init
+		for _, a := range args {
+			r = f(r, a.Num)
+		}
+		*out = jsvm.NumValue(r)
+		return true
+	}
+}
+
 // lmany wraps f as a variadic Math method over all converted arguments, one
 // list of conversions.
 func lmany(f func([]float64) float64) jsvm.HostFn {
@@ -142,41 +193,41 @@ func installLiveMath(v *jsvm.Vm) {
 		{Name: "random", Length: 0, Fn: func(*jsvm.Vm, jsvm.Value, []jsvm.Value, jsvm.Id) (jsvm.Value, error) {
 			return jsvm.NumValue(rand.Float64()), nil
 		}},
-		{Name: "max", Length: 2, Fn: lmany(maxSlice)},
-		{Name: "min", Length: 2, Fn: lmany(minSlice)},
-		{Name: "hypot", Length: 2, Fn: lmany(hypotSlice)},
-		{Name: "abs", Length: 1, Fn: lunary(math.Abs)},
-		{Name: "acos", Length: 1, Fn: lunary(math.Acos)},
-		{Name: "acosh", Length: 1, Fn: lunary(math.Acosh)},
-		{Name: "asin", Length: 1, Fn: lunary(math.Asin)},
-		{Name: "asinh", Length: 1, Fn: lunary(math.Asinh)},
-		{Name: "atan", Length: 1, Fn: lunary(math.Atan)},
-		{Name: "atan2", Length: 2, Fn: lbinary(math.Atan2)},
-		{Name: "atanh", Length: 1, Fn: lunary(math.Atanh)},
-		{Name: "floor", Length: 1, Fn: lunary(math.Floor)},
-		{Name: "ceil", Length: 1, Fn: lunary(math.Ceil)},
-		{Name: "round", Length: 1, Fn: lunary(MathRound)},
-		{Name: "trunc", Length: 1, Fn: lunary(math.Trunc)},
-		{Name: "sign", Length: 1, Fn: lunary(signOf)},
-		{Name: "sqrt", Length: 1, Fn: lunary(math.Sqrt)},
-		{Name: "cbrt", Length: 1, Fn: lunary(math.Cbrt)},
-		{Name: "pow", Length: 2, Fn: lbinary(JSPow)},
-		{Name: "cos", Length: 1, Fn: lunary(math.Cos)},
-		{Name: "cosh", Length: 1, Fn: lunary(math.Cosh)},
-		{Name: "sin", Length: 1, Fn: lunary(math.Sin)},
-		{Name: "sinh", Length: 1, Fn: lunary(math.Sinh)},
-		{Name: "tan", Length: 1, Fn: lunary(math.Tan)},
-		{Name: "tanh", Length: 1, Fn: lunary(math.Tanh)},
-		{Name: "log", Length: 1, Fn: lunary(math.Log)},
-		{Name: "log2", Length: 1, Fn: lunary(math.Log2)},
-		{Name: "log10", Length: 1, Fn: lunary(math.Log10)},
-		{Name: "log1p", Length: 1, Fn: lunary(math.Log1p)},
-		{Name: "exp", Length: 1, Fn: lunary(math.Exp)},
-		{Name: "expm1", Length: 1, Fn: lunary(math.Expm1)},
-		{Name: "f16round", Length: 1, Fn: lunary(F16Round)},
+		{Name: "max", Length: 2, Fn: lmany(maxSlice), BorrowsArgs: true, Fast: lfoldFast(MathMax2, math.Inf(-1))},
+		{Name: "min", Length: 2, Fn: lmany(minSlice), BorrowsArgs: true, Fast: lfoldFast(MathMin2, math.Inf(1))},
+		{Name: "hypot", Length: 2, Fn: lmany(hypotSlice), BorrowsArgs: true},
+		{Name: "abs", Length: 1, Fn: lunary(math.Abs), BorrowsArgs: true, Fast: lunaryFast(math.Abs)},
+		{Name: "acos", Length: 1, Fn: lunary(math.Acos), BorrowsArgs: true, Fast: lunaryFast(math.Acos)},
+		{Name: "acosh", Length: 1, Fn: lunary(math.Acosh), BorrowsArgs: true, Fast: lunaryFast(math.Acosh)},
+		{Name: "asin", Length: 1, Fn: lunary(math.Asin), BorrowsArgs: true, Fast: lunaryFast(math.Asin)},
+		{Name: "asinh", Length: 1, Fn: lunary(math.Asinh), BorrowsArgs: true, Fast: lunaryFast(math.Asinh)},
+		{Name: "atan", Length: 1, Fn: lunary(math.Atan), BorrowsArgs: true, Fast: lunaryFast(math.Atan)},
+		{Name: "atan2", Length: 2, Fn: lbinary(math.Atan2), BorrowsArgs: true, Fast: lbinaryFast(math.Atan2)},
+		{Name: "atanh", Length: 1, Fn: lunary(math.Atanh), BorrowsArgs: true, Fast: lunaryFast(math.Atanh)},
+		{Name: "floor", Length: 1, Fn: lunary(math.Floor), BorrowsArgs: true, Fast: lunaryFast(math.Floor)},
+		{Name: "ceil", Length: 1, Fn: lunary(math.Ceil), BorrowsArgs: true, Fast: lunaryFast(math.Ceil)},
+		{Name: "round", Length: 1, Fn: lunary(MathRound), BorrowsArgs: true, Fast: lunaryFast(MathRound)},
+		{Name: "trunc", Length: 1, Fn: lunary(math.Trunc), BorrowsArgs: true, Fast: lunaryFast(math.Trunc)},
+		{Name: "sign", Length: 1, Fn: lunary(signOf), BorrowsArgs: true, Fast: lunaryFast(signOf)},
+		{Name: "sqrt", Length: 1, Fn: lunary(math.Sqrt), BorrowsArgs: true, Fast: lunaryFast(math.Sqrt)},
+		{Name: "cbrt", Length: 1, Fn: lunary(math.Cbrt), BorrowsArgs: true, Fast: lunaryFast(math.Cbrt)},
+		{Name: "pow", Length: 2, Fn: lbinary(JSPow), BorrowsArgs: true, Fast: lbinaryFast(JSPow)},
+		{Name: "cos", Length: 1, Fn: lunary(math.Cos), BorrowsArgs: true, Fast: lunaryFast(math.Cos)},
+		{Name: "cosh", Length: 1, Fn: lunary(math.Cosh), BorrowsArgs: true, Fast: lunaryFast(math.Cosh)},
+		{Name: "sin", Length: 1, Fn: lunary(math.Sin), BorrowsArgs: true, Fast: lunaryFast(math.Sin)},
+		{Name: "sinh", Length: 1, Fn: lunary(math.Sinh), BorrowsArgs: true, Fast: lunaryFast(math.Sinh)},
+		{Name: "tan", Length: 1, Fn: lunary(math.Tan), BorrowsArgs: true, Fast: lunaryFast(math.Tan)},
+		{Name: "tanh", Length: 1, Fn: lunary(math.Tanh), BorrowsArgs: true, Fast: lunaryFast(math.Tanh)},
+		{Name: "log", Length: 1, Fn: lunary(math.Log), BorrowsArgs: true, Fast: lunaryFast(math.Log)},
+		{Name: "log2", Length: 1, Fn: lunary(math.Log2), BorrowsArgs: true, Fast: lunaryFast(math.Log2)},
+		{Name: "log10", Length: 1, Fn: lunary(math.Log10), BorrowsArgs: true, Fast: lunaryFast(math.Log10)},
+		{Name: "log1p", Length: 1, Fn: lunary(math.Log1p), BorrowsArgs: true, Fast: lunaryFast(math.Log1p)},
+		{Name: "exp", Length: 1, Fn: lunary(math.Exp), BorrowsArgs: true, Fast: lunaryFast(math.Exp)},
+		{Name: "expm1", Length: 1, Fn: lunary(math.Expm1), BorrowsArgs: true, Fast: lunaryFast(math.Expm1)},
+		{Name: "f16round", Length: 1, Fn: lunary(F16Round), BorrowsArgs: true, Fast: lunaryFast(F16Round)},
 		{Name: "fround", Length: 1, Fn: lunary(func(x float64) float64 { return float64(float32(x)) })},
 		{Name: "clz32", Length: 1, Fn: lunary(func(x float64) float64 { return float64(bits.LeadingZeros32(ToUint32(x))) })},
-		{Name: "imul", Length: 2, Fn: lbinary(Imul)},
+		{Name: "imul", Length: 2, Fn: lbinary(Imul), BorrowsArgs: true, Fast: lbinaryFast(Imul)},
 		{Name: "sumPrecise", Length: 1, Fn: lSumPrecise},
 	})
 	v.Realm.MathObj = m

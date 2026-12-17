@@ -10,4 +10,6 @@ type MethodSpec struct {
 	Fn HostFn
 	// BorrowsArgs sets NativeData.BorrowsArgs on the method's function.
 	BorrowsArgs bool
+	// Fast sets NativeData.Fast on a borrowing method's function.
+	Fast FastFn
 }

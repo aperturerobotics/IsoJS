@@ -23,6 +23,9 @@ type NativeData struct {
 	// arguments instead of copying them, so the function must not keep the
 	// slice or push onto the stack. Only a function with Host set carries it.
 	BorrowsArgs bool
+	// Fast runs a borrowing host function's common case, when set, from a
+	// call instruction (see FastFn); Host runs every case Fast declines.
+	Fast FastFn
 	// Resolver marks a promise's resolve or reject function, which a
 	// settling call (CallSettling) runs uncounted.
 	Resolver bool

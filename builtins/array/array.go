@@ -40,7 +40,7 @@ func Setup(v *vm.VM) {
 		{Name: "toSorted", Length: 1, Fn: aToSorted},
 		{Name: "toReversed", Length: 0, Fn: aToReversed},
 		{Name: "with", Length: 2, Fn: integers(aWith, 0)},
-		{Name: "push", Length: 1, Fn: aPush, BorrowsArgs: true},
+		{Name: "push", Length: 1, Fn: aPush, BorrowsArgs: true, Fast: aPushFast},
 		{Name: "unshift", Length: 1, Fn: aUnshift},
 		{Name: "pop", Length: 0, Fn: aPop},
 		{Name: "shift", Length: 0, Fn: aShift},
@@ -1432,25 +1432,40 @@ func checkCircular(v *vm.VM, id vm.Id, vals []vm.Value, label string) error {
 	return nil
 }
 
+// aPushFast appends primitive values to a dense array with no write
+// restriction in one heap lookup: they cannot close a cycle and need no
+// containment mark. It calls nothing, as a vm.FastFn must.
+func aPushFast(v *vm.VM, this vm.Value, args []vm.Value, out *vm.Value) bool {
+	// Decline anything but a dense, unrestricted array of primitives.
+	if this.Kind != vm.KindObj {
+		return false
+	}
+	o := v.Obj(this.Obj())
+	if o == nil || o.Kind != vm.ObjArray || o.Flags&pushSlowFlags != 0 ||
+		len(o.Items)+len(args) > v.MaxArrayLength() || !allPrimitive(args) {
+		return false
+	}
+
+	// Extend the list in place when it has room: reslicing the field over
+	// itself stores no pointer, so it skips the garbage collector's write
+	// barrier a new slice header pays.
+	if n := len(o.Items); n+len(args) <= cap(o.Items) {
+		o.Items = o.Items[:n+len(args)]
+		copy(o.Items[n:], args)
+	} else {
+		o.Items = vm.AppendItems(o.Items, args...)
+	}
+	v.ChargeElements(len(args))
+	*out = vm.NumVal(float64(len(o.Items)))
+	return true
+}
+
 func aPush(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
-	// A dense array with no write restriction takes primitive values with one
-	// heap lookup: they cannot close a cycle and need no containment mark.
-	if this.Kind == vm.KindObj {
-		o := v.Obj(this.Obj())
-		if o != nil && o.Kind == vm.ObjArray && o.Flags&pushSlowFlags == 0 &&
-			len(o.Items)+len(args) <= v.MaxArrayLength() && allPrimitive(args) {
-			// Extend the list in place when it has room: reslicing the
-			// field over itself stores no pointer, so it skips the
-			// garbage collector's write barrier a new slice header pays.
-			if n := len(o.Items); n+len(args) <= cap(o.Items) {
-				o.Items = o.Items[:n+len(args)]
-				copy(o.Items[n:], args)
-			} else {
-				o.Items = vm.AppendItems(o.Items, args...)
-			}
-			v.ChargeElements(len(args))
-			return vm.NumVal(float64(len(o.Items))), nil
-		}
+	// A call that skipped aPushFast, such as through Function.prototype.call,
+	// takes its fast case here.
+	var out vm.Value
+	if aPushFast(v, this, args, &out) {
+		return out, nil
 	}
 
 	// Append args to the end of the array and return the new length.

@@ -334,6 +334,15 @@ func (v *Vm) IterResult(val Value, done bool) Value { return v.makeIterResult(va
 // value when a constructor is called with new; callee is the function object.
 type HostFn func(m *Vm, this Value, args []Value, callee Id) (Value, error)
 
+// FastFn runs the common case of a borrowing host function (see
+// NativeData.BorrowsArgs) with no call into any other function, so the
+// operand stack it reads args from and out points into stays in place. It
+// writes the result to out and reports true, or reports false having changed
+// nothing, and the call runs Host. The result never returns through Go's
+// result slots: a 16 byte Value written there in narrow stores and read back
+// whole cannot forward, which stalled each host call's result copy.
+type FastFn func(m *Vm, this Value, args []Value, out *Value) bool
+
 // NativeFunction allocates a function object that runs fn, with the given
 // name and length properties and data available through CalleeData. A
 // closure fn must not capture an Id or a Value the program can drop: the
@@ -890,6 +899,7 @@ func (v *Vm) Methods(target Id, specs []MethodSpec) {
 		f := v.Method(target, s.Name, s.Length, s.Fn)
 		if s.BorrowsArgs {
 			v.BorrowArgs(f)
+			v.Heap.OwnNative(f.Obj()).Fast = s.Fast
 		}
 	}
 }
