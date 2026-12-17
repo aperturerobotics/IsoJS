@@ -93,12 +93,17 @@ func walkVisit(m *vm.VM, mode walkMode, out *[]vm.Value, res, v, idx vm.Value) (
 }
 
 // walkEnd is the result of a walk that visited every index. map and filter
-// convert their values in order into a new array of the receiver's kind.
+// convert their values in order into a new array of the receiver's kind,
+// whose bytes, not just its elements, must be within the array limit.
 func walkEnd(m *vm.VM, mode walkMode, b Bytes, out []vm.Value) (vm.Value, error) {
-	// Convert the kept values into the new array's bytes.
+	// Check the new array's byte length, then convert the kept values into
+	// its bytes.
 	var made vm.Value
 	if mode == walkMap || mode == walkFilter {
 		size := b.Elem.Size()
+		if len(out)*size > m.MaxArrayLength() {
+			return vm.Undef(), m.ThrowRangeError("Invalid array length")
+		}
 		data := make([]byte, 0, len(out)*size)
 		for _, v := range out {
 			raw, err := ElementBytes(m, b.Elem, v)
