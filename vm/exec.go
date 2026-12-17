@@ -1364,6 +1364,11 @@ func (v *Vm) runFrames(resumable bool) bool {
 		case OpDefineField:
 			v.defineLiteralField(Atom(op.A))
 			continue
+		case OpNewLiteral:
+			n := int(op.A)
+			v.newLiteral(code[f.PC : f.PC+n])
+			f.PC += n
+			continue
 		case OpCall:
 			// The hot switch ran closure calls inline; any other callee
 			// goes straight to the call instruction, not through execOp.
@@ -1627,7 +1632,7 @@ func (v *Vm) execOp(f *Frame, op *Op, resumable bool) execStatus {
 		return v.execJumpOp(f, op, resumable)
 
 	// Objects, arrays, properties, and strings.
-	case OpNewObject, OpNewArray, OpArrayPush, OpGetProp, OpGetPropLocal, OpLoadMethod, OpGetPropThis, OpSetProp, OpSetPropThis,
+	case OpNewObject, OpNewLiteral, OpNewArray, OpArrayPush, OpGetProp, OpGetPropLocal, OpLoadMethod, OpGetPropThis, OpSetProp, OpSetPropThis,
 		OpDelProp, OpGetElem, OpSetElem, OpSetElemDrop, OpDelElem, OpDefineField,
 		OpDefineElem, OpDefineMethod, OpConcat, OpTemplate:
 		return v.execObjOp(f, op)
@@ -2340,6 +2345,32 @@ func (v *Vm) pushLiteral(n int) {
 	top.Kind, top.ref = KindObj, uint32(id)
 }
 
+// newLiteral replaces the len(keys) values on top of the stack with a new
+// ordinary object that defines them in order, each under the atom in A of
+// its OpDefineField in keys, as the same literal built by OpNewObject and
+// one OpDefineField per field would. The object exists only after its
+// values, which no program can observe: nothing references it until it is
+// pushed.
+func (v *Vm) newLiteral(keys []Op) {
+	// Reserve the literal's property slots, as pushLiteral does.
+	n := len(keys)
+	base := len(v.Stack) - n
+	id, obj := v.newObject(v.Realm.ObjectProto, ObjOrdinary)
+	if n > cap(obj.Props.List) {
+		obj.Props.List = v.Heap.literalProps(n)
+	}
+
+	// Define each field from its stack slot, then put the object in the
+	// first slot, writing its fields in place as pushLiteral does.
+	for i := range keys {
+		v.defineLiteral(id, Atom(keys[i].A), &v.Stack[base+i])
+	}
+	v.Stack = v.Stack[:base+1]
+	top := &v.Stack[base]
+	*top = Value{}
+	top.Kind, top.ref = KindObj, uint32(id)
+}
+
 // defineLiteralField pops the top value and defines it as data property key
 // on the object literal under it, reading both in place as pushLiteral wrote
 // them.
@@ -2356,6 +2387,10 @@ func (v *Vm) execObjOp(f *Frame, op *Op) execStatus {
 	switch op.Code {
 	case OpNewObject:
 		v.pushLiteral(int(op.A))
+	case OpNewLiteral:
+		n := int(op.A)
+		v.newLiteral(f.Func.Code[f.PC : f.PC+n])
+		f.PC += n
 	case OpNewArray:
 		n := int(op.A)
 		start := len(v.Stack) - n

@@ -3407,6 +3407,12 @@ func (c *bytecodeCompiler) compileObjectLit(o *ObjectExpr) *CompileError {
 		}
 	}
 
+	// A literal of plain fields only evaluates its values, then builds the
+	// object in one instruction.
+	if named == len(o.Props) && named > 0 && named <= maxLiteralFields && plainFields(o) {
+		return c.compileFieldLit(o)
+	}
+
 	// Emit OpNewObject followed by field, method, accessor, and spread definitions.
 	c.emit(Op{Code: OpNewObject, A: uint32(named)})
 	for _, prop := range o.Props {
@@ -3462,6 +3468,47 @@ func (c *bytecodeCompiler) compileObjectLit(o *ObjectExpr) *CompileError {
 		default:
 			c.emit(Op{Code: OpDefineField, A: uint32(keyAtom)})
 		}
+	}
+	return nil
+}
+
+// maxLiteralFields bounds the values a fused object literal holds on the
+// operand stack at once.
+const maxLiteralFields = 64
+
+// plainFields reports whether every property of o is a field with a static
+// key, key: value or shorthand, so that no value needs the object itself as
+// a method's home.
+func plainFields(o *ObjectExpr) bool {
+	for _, prop := range o.Props {
+		if prop.Kind != ObjPropInit || prop.Computed {
+			return false
+		}
+	}
+	return true
+}
+
+// compileFieldLit compiles object literal o of plain fields as its values in
+// order, then OpNewLiteral followed by one OpDefineField per field naming
+// its key. The key instructions are appended past the peephole rules, which
+// match only other opcodes, and OpNewLiteral skips them when it runs.
+func (c *bytecodeCompiler) compileFieldLit(o *ObjectExpr) *CompileError {
+	// Push each value in source order, naming anonymous functions by key.
+	keys := make([]Atom, len(o.Props))
+	for i, prop := range o.Props {
+		keys[i] = c.atom(prop.KeyName)
+		c.lastHome = false
+		if err := c.compilePropValue(prop); err != nil {
+			return err
+		}
+	}
+
+	// Build the object, with its keys as the data that follows.
+	c.emit(Op{Code: OpNewLiteral, A: uint32(len(keys))})
+	f := c.cur()
+	for _, k := range keys {
+		f.code = append(f.code, Op{Code: OpDefineField, A: uint32(k)})
+		f.pos = append(f.pos, c.pos)
 	}
 	return nil
 }

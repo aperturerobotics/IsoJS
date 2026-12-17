@@ -241,6 +241,10 @@ const (
 
 	// OpNewObject pushes a new object with room for the A properties its literal names.
 	OpNewObject
+	// OpNewLiteral replaces the A values on top of the stack with a new
+	// object defining them in order, under the keys of the A OpDefineField
+	// instructions that follow it, which it skips: they are data, not code.
+	OpNewLiteral
 	// OpNewArray pushes a new array with room for A elements.
 	OpNewArray
 	// OpArrayPush appends the top to the array under it.

@@ -283,3 +283,41 @@ func TestCompoundStatementStoresIntoLocal(t *testing.T) {
 		}
 	}
 }
+
+func TestFieldLiteralBuildsInOneInstruction(t *testing.T) {
+	// A literal of plain fields evaluates its values, then OpNewLiteral
+	// names each key in the OpDefineField that follows it. Methods,
+	// accessors, computed keys and spreads keep OpNewObject.
+	cases := []struct {
+		src  string
+		want OpCode
+		gone OpCode
+	}{
+		{"function f(x) { return {a: x, b: {c: x}}; }", OpNewLiteral, OpNewObject},
+		{"function f(x) { return {x}; }", OpNewLiteral, OpNewObject},
+		{"function f(x) { return {a: x, m() {}}; }", OpNewObject, OpNewLiteral},
+		{"function f(x) { return {a: x, get g() { return 1 }}; }", OpNewObject, OpNewLiteral},
+		{"function f(x) { return {[x]: 1}; }", OpNewObject, OpNewLiteral},
+		{"function f(x) { return {...x}; }", OpNewObject, OpNewLiteral},
+		{"function f(x) { return {}; }", OpNewObject, OpNewLiteral},
+	}
+	for _, tc := range cases {
+		_, _, f := compileF(t, tc.src)
+		if !hasOp(f, tc.want) || hasOp(f, tc.gone) {
+			t.Fatalf("%q: want %v and no %v in %+v", tc.src, tc.want, tc.gone, f.Code)
+		}
+	}
+
+	// The keys follow OpNewLiteral in source order.
+	_, _, f := compileF(t, "function f(x, y) { return {b: x, a: y}; }")
+	for i, op := range f.Code {
+		if op.Code != OpNewLiteral {
+			continue
+		}
+		if op.A != 2 || f.Code[i+1].Code != OpDefineField || f.Code[i+2].Code != OpDefineField {
+			t.Fatalf("literal keys = %+v", f.Code[i:])
+		}
+		return
+	}
+	t.Fatalf("no OpNewLiteral in %+v", f.Code)
+}

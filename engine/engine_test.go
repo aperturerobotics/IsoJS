@@ -184,6 +184,32 @@ func TestCompoundAssignStatementOnLocal(t *testing.T) {
 	}
 }
 
+func TestFieldLiteral(t *testing.T) {
+	// An object literal of plain fields, built after its values, keeps
+	// source key order, lets a repeated key replace the earlier value,
+	// names an arrow by its key, leaves nothing behind when a value throws,
+	// ignores an inherited setter, resumes across yields and nests.
+	cases := []struct{ body, want string }{
+		{"return JSON.stringify({b: 1, a: 2, b: 3, 1: 4})", `"{\"1\":4,\"b\":3,\"a\":2}"`},
+		{"return ({f: () => 1}).f.name", `"f"`},
+		{"let o = 0; try { o = {a: 1, b: (() => { throw 7 })()} } catch (e) { return o + ' ' + e } return 1", `"0 7"`},
+		{"Object.defineProperty(Object.prototype, 'zz', {set() { throw 1 }, configurable: true}); const v = ({zz: 2}).zz; delete Object.prototype.zz; return v", "2"},
+		{"function* g() { return {a: yield 1, b: yield 2} }; const it = g(); it.next(); it.next('x'); return JSON.stringify(it.next('y').value)", `"{\"a\":\"x\",\"b\":\"y\"}"`},
+		{"let n = 0; for (let i = 0; i < 100; i++) { const x = i; const o = {a: i, b: {c: x}}; n += o.b.c + o.a } return n", "9900"},
+	}
+	for _, tc := range cases {
+		code := "(function () { " + tc.body + " })()"
+		sess := engine.NewSession(&bytes.Buffer{})
+		val, err := sess.Eval(code)
+		if err != nil {
+			t.Fatalf("Eval(%q) failed: %v", code, err)
+		}
+		if got := sess.Format(val); got != tc.want {
+			t.Fatalf("Eval(%q) = %s, want %s", code, got, tc.want)
+		}
+	}
+}
+
 func TestCoreRuntimeDefaultEngine(t *testing.T) {
 	rt := core.NewRuntime()
 	compiled, diag := rt.Compile("21 * 2")
