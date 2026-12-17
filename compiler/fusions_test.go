@@ -483,3 +483,33 @@ func TestComparisonFuses(t *testing.T) {
 		}
 	}
 }
+
+func TestBranchTestsCompileToJumps(t *testing.T) {
+	// A test read only for truthiness compiles &&, || and ! into jumps, so
+	// each operand's comparison fuses into its own branch and no Keep jump,
+	// Pop or Not runs. A strict equality before JumpIfTrue fuses negated,
+	// as a switch case test does. As a value, && and || keep their value.
+	cases := []struct {
+		src  string
+		want OpCode
+		gone OpCode
+	}{
+		{"function f(x, y) { while (x > 0 && y < 3) x--; return x; }", OpJumpUnlessI, OpJumpIfFalseKeep},
+		{"function f(x, y) { if (x === 0 || y) return 1; return 2; }", OpJumpUnlessI, OpJumpIfTrueKeep},
+		{"function f(x, y) { if (x === 0 || y) return 1; return 2; }", OpJumpUnlessI, OpPop},
+		{"function f(x) { if (!x) return 1; return 2; }", OpJumpIfTrue, OpNot},
+		{"function f(x, y) { return !(x > y) ? 1 : 2; }", OpJumpIfTrue, OpNot},
+		{"function f(x) { do x++; while (x !== 9); return x; }", OpJumpUnlessI, OpJumpIfTrue},
+		{"function f(x) { switch (x) { case 'a': return 1; } return 2; }", OpJumpUnless, OpStrictEq},
+		{"function f(x) { do x++; while (x < 9); return x; }", OpJumpIfTrue, OpJumpUnlessI},
+		{"function f(x, y) { return x && y; }", OpJumpIfFalseKeep, OpJumpIfFalse},
+		{"function f(x) { return !x; }", OpNot, OpJumpIfTrue},
+	}
+	for _, tc := range cases {
+		_, _, f := compileF(t, tc.src)
+		requirePatchedJumps(t, f)
+		if !hasOp(f, tc.want) || hasOp(f, tc.gone) {
+			t.Fatalf("%q: want %v and no %v in %+v", tc.src, tc.want, tc.gone, f.Code)
+		}
+	}
+}
