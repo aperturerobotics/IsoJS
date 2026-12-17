@@ -1461,3 +1461,53 @@ ops.rs 3524,3537,3550,3554,3581 invariant the iterator kinds have fixed targets
 # for of, new Set and Iterator.from over helpers and custom iterators with
 # bad next and return results reported from other paths.
 ops.rs 3607,3616,3665 invariant native steps run through other paths
+
+# A built-in returns at its first conversion request: no caller swallows a
+# restartable conversion's Err (no .ok(), unwrap_or or is_err on a to_*
+# conversion), so convert_req is never already set when a second is made.
+conversion.rs 297,332 invariant a built-in stops at its first conversion request
+# A replayed list answer is the LIST_OUT array (1060, answered at 1168).
+conversion.rs 323 invariant a list's replayed answer is always an array
+# Every convert_native caller checks convert_req.is_some() first (vm.rs
+# 3012, 3388, 3520, 3892; label_vm.rs 3273).
+conversion.rs 428 invariant convert_native runs only with a pending request
+# TO_NUMBER reaches op_slow only through conv_op after operand_calls
+# (vm.rs 6842-6848), and an opaque value never converts by calling
+# (converts_by_call_at returns false at 211).
+conversion.rs 575-580 invariant an opaque operand never reaches the TO_NUMBER rerun
+# Every SetElem comes after a WriteKey (compiler.rs 4700, 5318, 5473, 5532,
+# 5543, 5598, 5605; builtins/array.rs 602), which converts an object key
+# or throws on a nullish base (ops.rs 1009), so SetElem never meets a key
+# that converts by calling (vm.rs 6142).
+conversion.rs 640-642,664-670 invariant SetElem's key is converted by the WriteKey before it
+# GET_ELEM_OFF converts only with a nonzero offset (vm.rs 8044-8048).
+conversion.rs 674 invariant GET_ELEM_OFF's convert frame always has an offset
+# DefineElem's one producer emits ToKey before it (compiler.rs 5170, 5184),
+# so its key never converts by calling (vm.rs 6543).
+conversion.rs 718-719,1420-1421,1425-1428 invariant a computed literal key is converted by ToKey first
+# Every code constant 0..=47 has its own op_slow arm, and chain stages stop
+# at 2 (1278, 1283, 1285).
+conversion.rs 764,1264 invariant op_slow and run_chain_op see only known codes and stages
+# A convert frame runs above its caller (the frame that pushed it), whose
+# locals and the destination slot are on the stack.
+conversion.rs 859,1348,1357,1367,1416,1482 invariant a convert frame always has a caller with its locals
+# Convert frames push no catching handler and resume no generator (no
+# catching or Resume in conversion.rs; convert_catching pushes its handler
+# on the caller), so they never get Input::Threw or Input::Finished.
+conversion.rs 907-908 invariant convert frames catch nothing and resume no generator
+# VALUE is set only from Request::One, made for an object (286), from a
+# convertible list object (1178), or by Frame::convert, whose callers all
+# check converts_by_call first (builtins/mod.rs 605 via object.rs 446,
+# sets.rs 241, web.rs 598; string.rs 1274; array.rs 1433, 2571).
+conversion.rs 931,963 invariant a convert frame's value is always an object
+# ANSWERS, READ_PAIRS, READS, LIST, HINTS and LIST_OUT are arrays made by the
+# frame (1004, 1047, 1105, 1053-1060); READS holds receiver, key, value
+# triples with Sym or Str keys (1101, 1111); read_one runs on the pair
+# next_read just found (1119-1126).
+conversion.rs 1011,1087,1099,1112,1149,1151,1164,1173,1202 invariant the frame's lists are its own arrays
+# Every convert_next call checks convert_req.is_some() (1267, 1309, 1473)
+# or follows convert_native's check (428, then 845).
+conversion.rs 1032 invariant convert_next runs only with a pending request
+# convert_native pushes a native callee (442; vm.rs call sites pass a
+# Kind::Native id); a namespace callee is a host call.
+conversion.rs 1448,1454 invariant the rerun callee is a native function

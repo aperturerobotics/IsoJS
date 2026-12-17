@@ -1,0 +1,10 @@
+E TypeError: Cannot mix BigInt and other types, use explicit conversions.
+E TypeError: Cannot mix BigInt and other types, use explicit conversions.
+E TypeError: Cannot mix BigInt and other types, use explicit conversions.
+E TypeError: Cannot mix BigInt and other types, use explicit conversions.
+E TypeError: Cannot mix BigInt and other types, use explicit conversions.
+E TypeError: Cannot mix BigInt and other types, use explicit conversions.
+E TypeError: Symbol is not callable; only Symbol.asyncIterator, Symbol.iterator, Symbol.toPrimitive and Symbol.toStringTag are available.
+10
+E TypeError: Cannot mix BigInt and other types, use explicit conversions.
+7

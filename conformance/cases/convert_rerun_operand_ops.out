@@ -1,0 +1,30 @@
+v
+E TypeError: Cannot mix BigInt and other types, use explicit conversions.
+v
+E TypeError: Cannot mix BigInt and other types, use explicit conversions.
+n
+2
+n
+2
+n
+2
+v
+4
+n
+3
+E TypeError: Cannot read properties of null (reading '[object Object]').
+E TypeError: Cannot read properties of undefined (reading '[object Object]').
+k
+{"a":1}
+k
+E TypeError: Cannot add property a, object is not extensible.
+k
+E TypeError: Cannot add property a, object is not extensible.
+n
+2
+n
+1
+k
+undefined
+n
+1,9,3

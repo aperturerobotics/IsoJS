@@ -1,0 +1,7 @@
+enumerable
+{"value":1,"writable":false,"enumerable":true,"configurable":true}
+e
+{"value":2,"writable":false,"enumerable":false,"configurable":false}
+va
+vb
+{"a":{"value":1,"writable":false,"enumerable":false,"configurable":false},"b":{"value":2,"writable":false,"enumerable":true,"configurable":false}}

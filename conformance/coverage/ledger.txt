@@ -1,5 +1,5 @@
 # psychoscript lines no case runs, by class (ledger.py)
-lines 60895 missed 14791 host-files 11034/16761 run-files 3757/44134 unexplained 559
+lines 60895 missed 14791 host-files 11034/16761 run-files 3757/44134 unexplained 507
 host branch-closure              336
 host branch:default-arm           25
 host branch:host-token             5
@@ -14,11 +14,11 @@ host dead:run-caller            3585
 host gap:after-diverge           278
 host reason:option-promises-await      9
 run  branch-closure               14
-run  branch:default-arm           60
+run  branch:default-arm           50
 run  branch:host-token            34
 run  branch:limit                 21
-run  branch:other                397
-run  branch:resume                21
+run  branch:other                357
+run  branch:resume                19
 run  branch:unreachable           50
 run  dead:proven-callers        1322
 run  dead:run-caller              46
@@ -38,7 +38,7 @@ run  reason:host-stats             6
 run  reason:host-suspend          65
 run  reason:host-timer             1
 run  reason:host-token            20
-run  reason:invariant            743
+run  reason:invariant            795
 run  reason:limit                  3
 run  reason:limit-edge            14
 run  reason:measure-inlined        4
@@ -188,12 +188,11 @@ R compiler.rs
   reason:test-only            21  5294-5296 5298-5301 5303 5305-5308 5310-5311 5314-5319 5321
 R conversion.rs
   branch-closure               2  740 758
-  branch:default-arm          10  323 578 764 1087 1149 1151 1164 1173 1264 1454
   branch:host-token            1  1453
-  branch:other                51  297 332 428 450 536 575-577 580 601 640-642 664-670 674 718-719 859 863 875 931 952 963 1011 1032 1099 1112 1128 1202 1322-1324 1348 1357 1367 1401 1416 1420-1421 1425-1428 1448 1482
-  branch:resume                2  907-908
+  branch:other                11  450 536 601 863 875 952 1128 1322-1324 1401
   dead:proven-callers          8  1435-1442
   gap:after-diverge            2  874 1127
+  reason:invariant            52  297 323 332 428 575-578 580 640-642 664-670 674 718-719 764 859 907-908 931 963 1011 1032 1087 1099 1112 1149 1151 1164 1173 1202 1264 1348 1357 1367 1416 1420-1421 1425-1428 1448 1454 1482
 R convert.rs
   branch:host-token            2  729 2492
   branch:limit                 2  568 757

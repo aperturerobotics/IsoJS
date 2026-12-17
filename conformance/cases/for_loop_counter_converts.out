@@ -1,0 +1,24 @@
+n10
+2
+n10
+21
+n10
+3
+n3
+n3
+n3
+n3
+3
+n3
+n1
+n3
+n3
+2
+n2
+n5
+n2
+1
+n10
+2
+2
+E TypeError: Symbol is not callable; only Symbol.asyncIterator, Symbol.iterator, Symbol.toPrimitive and Symbol.toStringTag are available.

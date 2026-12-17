@@ -1,0 +1,18 @@
+n
+set 5
+done
+E TypeError: Accessor properties are not supported on array elements; store the value or use a plain object.
+n
+get
+3
+g
+-6
+g
+NaN
+tp
+E TypeError: Symbol.toPrimitive must be a function.
+tp
+E TypeError: Symbol.toPrimitive must be a function.
+-3
+E Error: boom
+E Error: getter boom
