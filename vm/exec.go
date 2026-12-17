@@ -774,6 +774,12 @@ func (v *Vm) runProgram(resumable bool) bool {
 // large returned in memory cost its callers a store forwarding stall on every
 // callback; the caller takes it with takeExit or takeThrow before running
 // anything else.
+//
+// Its body sits just under the Go compiler's big function size of 5000
+// nodes. Past it only the smallest helpers inline into it, so reserve,
+// copyWords and arithHot become calls on every dispatch and call heavy code
+// slows by a third; a new case pays for its nodes by moving cold work, as
+// unwindThrow does, into a helper.
 func (v *Vm) runFrames(resumable bool) bool {
 	// Nothing to run when the frame stack is empty.
 	if len(v.Frames) == 0 {
@@ -1494,6 +1500,9 @@ func (v *Vm) runFrames(resumable bool) bool {
 				if back {
 					v.budget--
 					f.PC = int(op.B)
+					if op.Flags&IterLoopHot != 0 {
+						v.runHot(f, code, base, resumable)
+					}
 				}
 				continue
 			}
@@ -1666,15 +1675,8 @@ func (v *Vm) runFrames(resumable bool) bool {
 		case execExit:
 			return false
 		case execThrow:
-			thrown := v.pendingThrow
-			v.pendingThrow = Value{}
-			if handled, exitVal, errVal, isErr := v.handleThrow(thrown); !handled {
-				if isErr {
-					v.pendingThrow = errVal
-					return true
-				}
-				v.pendingExit = exitVal
-				return false
+			if done, r := v.unwindThrow(); done {
+				return r
 			}
 			if len(v.Frames) == 0 {
 				return v.exitRun(ExitReturn, UndefValue())
@@ -1684,6 +1686,31 @@ func (v *Vm) runFrames(resumable bool) bool {
 			base = f.Base + 2
 		}
 	}
+}
+
+// unwindThrow hands runFrames' pending throw to handleThrow. done reports
+// that no handler caught it, so runFrames returns r, with the error parked
+// in Vm.pendingThrow (r true) or the exit in Vm.pendingExit (r false);
+// otherwise a handler's frame is current. It stays out of runFrames, which
+// must stay under the compiler's big function size: past it, helpers such
+// as reserve and copyWords stop inlining into every dispatch.
+func (v *Vm) unwindThrow() (done, r bool) {
+	// Take the throw so a handler's frame starts with none pending.
+	thrown := v.pendingThrow
+	v.pendingThrow = Value{}
+
+	// A caught throw resumes in the handler's frame; an uncaught one parks
+	// its error or exit for runFrames' caller.
+	handled, exitVal, errVal, isErr := v.handleThrow(thrown)
+	switch {
+	case handled:
+		return false, false
+	case isErr:
+		v.pendingThrow = errVal
+		return true, true
+	}
+	v.pendingExit = exitVal
+	return true, false
 }
 
 // execStatus is how an instruction handler left the dispatch loop. A handler
