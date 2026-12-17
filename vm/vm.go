@@ -1762,6 +1762,13 @@ type getterReads struct {
 	table []readEntry
 	// base is the start of the innermost native call's frame.
 	base int
+	// readsFlags holds the two flags program code clears on entry and
+	// restores on exit, together so one two byte copy saves them.
+	readsFlags
+}
+
+// readsFlags is the part of the reads memo state program code switches off.
+type readsFlags struct {
 	// on is set while a native call, not program code, runs.
 	on bool
 	// share marks the next native entry as a conversion's, which keeps

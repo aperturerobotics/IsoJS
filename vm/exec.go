@@ -298,10 +298,15 @@ func (r *CallbackRunner) Run(this Value) error {
 	r.frame.Argc = uint32(r.argc)
 	pushFrameSlot(&v.Frames, &r.frame)
 
-	// Run it under the native and run depth counters.
+	// Run it as program code, as runProgram does, under the native and run
+	// depth counters. The flags are saved here, not through runProgram,
+	// which is past the inlining budget and cost every callback a call.
 	v.nativeDepth++
 	v.runDepth += 2
-	threw := v.runProgram(false)
+	flags := v.reads.readsFlags
+	v.reads.readsFlags = readsFlags{}
+	threw := v.runFrames(false)
+	v.reads.readsFlags = flags
 	v.runDepth -= 2
 	v.nativeDepth--
 
@@ -753,11 +758,12 @@ func (v *Vm) ContinueFrames() Res {
 // off, and reports whether the run threw, as runFrames does.
 func (v *Vm) runProgram(resumable bool) bool {
 	// Program code reads with the getter memo off, and a conversion's
-	// sharing mark stays with the native that set it.
-	reads := v.reads
-	v.reads.on, v.reads.share = false, false
+	// sharing mark stays with the native that set it. CallbackRunner.Run
+	// repeats these steps inline.
+	flags := v.reads.readsFlags
+	v.reads.readsFlags = readsFlags{}
 	threw := v.runFrames(resumable)
-	v.reads.on, v.reads.share = reads.on, reads.share
+	v.reads.readsFlags = flags
 	return threw
 }
 
