@@ -94,10 +94,21 @@ func (q *JobQueue) Take() *Job {
 }
 
 // Release ends the innermost job Take returned and clears its slot so the
-// queue keeps no stale references.
+// queue keeps no stale references and Add finds it zero. Only Thrown is a Go
+// pointer, so it is cleared on its own and only when set: zeroing the whole
+// Job is a typed clear that pays a write barrier scan of the slot whenever
+// the garbage collector is marking, while the other fields clear as plain
+// memory.
 func (q *JobQueue) Release() {
+	// Clear the slot field by field, then unpin it.
 	n := len(q.pins) - 1
-	q.buf[q.pins[n]] = Job{}
+	j := &q.buf[q.pins[n]]
+	j.Kind = 0
+	j.Reaction = Reaction{}
+	j.Outcome = Res{}
+	if j.Thrown != nil {
+		j.Thrown = nil
+	}
 	q.pins = q.pins[:n]
 }
 

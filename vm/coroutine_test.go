@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -775,7 +776,7 @@ func TestAwaitPendingPromise(t *testing.T) {
 	if len(v.Coroutines) != 1 || v.Coroutines[0].Saved == nil || v.Coroutines[0].Promise != result {
 		t.Fatalf("the coroutine must be saved: %+v", v.Coroutines)
 	}
-	if !v.Coroutines[0].Saved.Started || v.Coroutines[0].Saved.Frame == nil {
+	if !v.Coroutines[0].Saved.Started || !v.Coroutines[0].Saved.Parked {
 		t.Fatal("an awaiting frame is saved as started")
 	}
 	if len(v.Frames) != 0 || len(v.Stack) != 0 {
@@ -1546,7 +1547,7 @@ func TestCollectGenerator(t *testing.T) {
 		t.Fatal("a done generator collects nothing")
 	}
 	g2 := gen(t, v, counterGen(), UndefValue())
-	v.Heap.Get(g2).Gen().Saved.Frame = nil
+	v.Heap.Get(g2).Gen().Saved.Parked = false
 	if got, err := v.CollectGenerator(g2); err != nil || got != nil {
 		t.Fatal("a generator without a frame collects nothing")
 	}
@@ -1835,6 +1836,46 @@ func TestDeliverAbruptAndDelegate(t *testing.T) {
 	}
 	if delegateContinue(nil, 0) != 0 {
 		t.Error("empty code stays put")
+	}
+}
+
+// TestJobQueueReleaseClearsSlot checks that Release leaves a slot with every
+// field set fully zero, as Add requires, so a field added to Job that Release
+// does not clear fails here.
+func TestJobQueueReleaseClearsSlot(t *testing.T) {
+	// Fill every field of a job, in nested structs too, through reflection.
+	var q JobQueue
+	j := q.Add()
+	var fill func(reflect.Value)
+	fill = func(f reflect.Value) {
+		switch f.Kind() {
+		case reflect.Struct:
+			for i := range f.NumField() {
+				if f.Field(i).CanSet() {
+					fill(f.Field(i))
+				}
+			}
+		case reflect.Bool:
+			f.SetBool(true)
+		case reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+			f.SetUint(1)
+		case reflect.Int, reflect.Int32, reflect.Int64:
+			f.SetInt(1)
+		case reflect.Float64:
+			f.SetFloat(1)
+		case reflect.Pointer:
+			f.Set(reflect.New(f.Type().Elem()))
+		default:
+			t.Fatalf("job field of kind %v: teach this test and Release to clear it", f.Kind())
+		}
+	}
+	fill(reflect.ValueOf(j).Elem())
+
+	// Run it and check its slot is zero again.
+	got := q.Take()
+	q.Release()
+	if !reflect.ValueOf(*got).IsZero() {
+		t.Fatalf("released slot not zero: %+v", *got)
 	}
 }
 

@@ -197,16 +197,15 @@ func (v *Vm) saveCurrentFrame(into *SavedFrame, started bool) *SavedFrame {
 	// Pop the frame and pick the record to park it in.
 	f := v.recycleFrame()
 	saved := into
-	if saved == nil || saved.Frame != nil {
+	if saved == nil || saved.Parked {
 		saved = &SavedFrame{}
 	}
 
 	// Copy the frame's stack segment out of the VM stack and truncate the
-	// stack. Appending to the field over itself, rather than to a reslice
-	// of it, updates only its length while the array has room, so a reused
-	// record stores no pointer and pays no garbage collector write barrier.
+	// stack. appendSlots stores the slice pointer only when the array
+	// grows, so a reused record pays no garbage collector write barrier.
 	saved.Stack = saved.Stack[:0]
-	saved.Stack = append(saved.Stack, v.Stack[f.Base:]...)
+	appendSlots(&saved.Stack, v.Stack[f.Base:])
 	v.Stack = v.Stack[:f.Base]
 
 	// Detach exception handlers belonging to this frame.
@@ -219,8 +218,12 @@ func (v *Vm) saveCurrentFrame(into *SavedFrame, started bool) *SavedFrame {
 		v.handlers = v.handlers[:f.HBase]
 	}
 
-	// Park the frame itself in the record.
-	saved.Frame = f
+	// Park the frame itself in the record, storing the pointer only when the
+	// record last held another frame.
+	if saved.Frame != f {
+		saved.Frame = f
+	}
+	saved.Parked = true
 	saved.Started = started
 	return saved
 }
@@ -229,11 +232,11 @@ func (v *Vm) saveCurrentFrame(into *SavedFrame, started bool) *SavedFrame {
 func (v *Vm) restoreFrame(saved *SavedFrame) bool {
 	// Take the frame out of the saved record and note the current stack and
 	// handler tops.
-	if saved == nil || saved.Frame == nil {
+	if saved == nil || !saved.Parked {
 		return false
 	}
 	f := saved.Frame
-	saved.Frame = nil
+	saved.Parked = false
 	base := len(v.Stack)
 	hbase := uint32(len(v.handlers))
 
@@ -246,7 +249,7 @@ func (v *Vm) restoreFrame(saved *SavedFrame) bool {
 	// so the frame's next await reuses them; the stale slots past the new
 	// length need no clearing, since a Slot holds no Go pointer and the next
 	// save overwrites them from the start.
-	v.Stack = append(v.Stack, saved.Stack...)
+	appendSlots(&v.Stack, saved.Stack)
 	saved.Stack = saved.Stack[:0]
 	for _, h := range saved.Handlers {
 		h.SP += uint32(base)
@@ -483,14 +486,14 @@ func (v *Vm) enterGeneratorAt(g Id, resume Resume, isBase bool, fromYield bool) 
 	default:
 		return false
 	}
-	if state == nil || state.Status != GenSuspended || state.Saved == nil || state.Saved.Frame == nil {
+	if state == nil || state.Status != GenSuspended || state.Saved == nil || !state.Saved.Parked {
 		return false
 	}
 
 	// Swap operand stacks and attach the generator's saved exception handlers.
 	saved := state.Saved
 	frame := saved.Frame
-	saved.Frame = nil
+	saved.Parked = false
 	saved.Started = true
 	v.Stack, saved.Stack = saved.Stack, v.Stack
 	hbase := uint32(len(v.handlers))
@@ -542,7 +545,10 @@ func (v *Vm) leaveGenerator(g Id, frame *Frame) {
 			saved.Handlers = append(saved.Handlers[:0], v.handlers[frame.HBase:]...)
 			v.handlers = v.handlers[:frame.HBase]
 		}
-		saved.Frame = frame
+		if saved.Frame != frame {
+			saved.Frame = frame
+		}
+		saved.Parked = true
 		state.Status = GenSuspended
 	} else {
 		state.Status = GenDone
@@ -706,7 +712,7 @@ func (v *Vm) CollectGenerator(g Id) ([]Value, *Value) {
 		errVal := v.TypeError("Generator is already running")
 		return nil, &errVal
 	}
-	if state.Status == GenDone || state.Saved == nil || state.Saved.Frame == nil {
+	if state.Status == GenDone || state.Saved == nil || !state.Saved.Parked {
 		return nil, nil
 	}
 

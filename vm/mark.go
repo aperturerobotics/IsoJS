@@ -330,7 +330,9 @@ func (m *marker) saved(s *SavedFrame) {
 	if s == nil {
 		return
 	}
-	m.frame(s.Frame)
+	if s.Parked {
+		m.frame(s.Frame)
+	}
 	m.vals(s.Stack)
 	for _, f := range s.Above {
 		m.frame(f)

@@ -240,7 +240,7 @@ func (v *Vm) parkedFrame(c uint32) (*Frame, Value, bool) {
 		return nil, Value{}, false
 	}
 	saved := v.Coroutines[c].Saved
-	if saved == nil || saved.Frame == nil || saved.Frame.Func == nil {
+	if saved == nil || !saved.Parked || saved.Frame.Func == nil {
 		return nil, Value{}, false
 	}
 	callee := UndefValue()

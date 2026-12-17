@@ -322,7 +322,7 @@ func (v *Vm) runClosure(callee Value, id Id, this Value, args []Value, construct
 	fpos := len(v.Stack)
 	v.push(callee)
 	v.push(this)
-	v.Stack = append(v.Stack, args...)
+	appendSlots(&v.Stack, args)
 
 	// Push the closure frame and execute until it exits.
 	if thrown, failed := v.pushClosureFrame(id, fpos, len(args), true, construct); failed {
@@ -535,6 +535,20 @@ func pushFrameSlot(s *[]*Frame, f *Frame) {
 		return
 	}
 	*s = append(*s, f)
+}
+
+// appendSlots appends src to *dst. Unlike append to a field, which stores the
+// slice pointer back every time and so pays a garbage collector write
+// barrier while the collector marks, it stores the pointer only when the
+// array grows.
+func appendSlots(dst *[]Value, src []Value) {
+	n := len(*dst)
+	if cap(*dst)-n < len(src) {
+		*dst = append(*dst, src...)
+		return
+	}
+	*dst = (*dst)[:n+len(src)]
+	copy((*dst)[n:], src)
 }
 
 // setUpvals stores up in *dst unless *dst already names the same cells, so
