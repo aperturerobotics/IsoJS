@@ -2440,6 +2440,9 @@ func (v *Vm) execObjOp(f *Frame, op *Op) execStatus {
 			v.markContained(val)
 			obj := v.Heap.Get(arr.Obj())
 			obj.Items = AppendItems(obj.Items, val)
+			if v.HeapMeter != nil {
+				v.chargeHeap(elementBytes)
+			}
 		}
 	case OpGetProp:
 		return v.execGetProp(f, v.pop(), Atom(op.A), int(op.B))
@@ -3523,6 +3526,11 @@ func (v *Vm) awaitsNext() bool {
 
 // finishFrame pops the current frame and delivers its return value to the caller or generator.
 func (v *Vm) finishFrame(val Value) (Exit, bool) {
+	// A program or module body that ends has its bindings measured first.
+	if v.HeapMeter != nil && v.Frames[len(v.Frames)-1].Func.IsEntry {
+		v.heapBodyEnd(val)
+	}
+
 	// Pop the frame and drop its handlers and stack window.
 	f := v.recycleFrame()
 	v.handlers = v.handlers[:f.HBase]

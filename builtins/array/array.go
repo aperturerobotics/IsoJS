@@ -1405,6 +1405,7 @@ func aPush(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 			} else {
 				o.Items = vm.AppendItems(o.Items, args...)
 			}
+			v.ChargeElements(len(args))
 			return vm.NumVal(float64(len(o.Items))), nil
 		}
 	}
@@ -1435,6 +1436,7 @@ func aPush(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 	}
 	items := vm.AppendItems(denseItems(v, id), args...)
 	v.Obj(id).Items = items
+	v.ChargeElements(len(args))
 	return vm.NumVal(float64(len(v.Obj(id).Items))), nil
 }
 

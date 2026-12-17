@@ -146,6 +146,10 @@ func InstallBuiltinsWithConfig(v *vm.Vm, cfg BuiltinsConfig) {
 	object.InstallErrors(v)
 	installModules(v)
 	installFromAsync(v)
+
+	// What is installed so far is the built-ins, which count nothing toward
+	// the heap.
+	v.SealBuiltins()
 }
 
 // FormatValue renders a VM value in a concise, human-friendly REPL format.

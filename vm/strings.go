@@ -279,6 +279,14 @@ func (st *Strings) Intern(s string) Atom {
 	return a
 }
 
+// InternCode is Intern for a name in a program's source, whose text the
+// heap measure counts nothing for.
+func (st *Strings) InternCode(s string) Atom {
+	a := st.Intern(s)
+	st.bufs.At(int(st.AtomStrs[a])).code = true
+	return a
+}
+
 // Lookup returns the Atom for s when s is already interned, allocating
 // nothing.
 func (st *Strings) Lookup(s string) (Atom, bool) {

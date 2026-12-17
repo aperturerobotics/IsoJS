@@ -54,6 +54,11 @@ type gcState struct {
 	// nextObjs and nextStrs are the allocation clocks at which collectDue
 	// requests the next collection; zero until the first check sets them.
 	nextObjs, nextStrs uint64
+	// baseObjs and baseStrs are the slots the template made, the built-ins
+	// of a cloned VM, which the measure counts nothing for; zero for a VM
+	// that was not cloned.
+	baseObjs Id
+	baseStrs StrID
 	// scratch keeps the last mark's bit sets and emptied work lists, so a
 	// collection allocates only when the heap outgrows the previous one.
 	// Vm.Clone builds a new gcState, so no two VMs share it.
@@ -258,11 +263,48 @@ func (v *Vm) collect() {
 // is still reachable.
 func (v *Vm) measureHeap(live uint64) {
 	if m := v.HeapMeter; m != nil {
-		m.Debt = live
+		m.Debt, m.Measured = live, live
 		if m.Limit > 0 && live > m.Limit {
 			v.OutOfMemory()
 		}
 	}
+}
+
+// measureInPlace measures the live heap from inside a built-in, as
+// psychoscript's heap_point does at a budget point: a mark that frees
+// nothing, so the Values a native holds in Go locals, which no root
+// names, are safe; they go unmeasured, as psychoscript's Rust locals do,
+// until a root holds them. A failed mark stops the collector, as in
+// collect.
+func (v *Vm) measureInPlace() {
+	// Mark, hand the bit sets back for the next mark, then measure.
+	live, err := v.markLive()
+	if err != nil {
+		v.gc.err = err
+		v.gc.wanted, v.gc.stress = false, false
+		return
+	}
+	v.gc.scratch.objBits, v.gc.scratch.strBits = live.objs, live.strs
+	v.measureHeap(live.bytes)
+}
+
+// heapBodyEnd measures the heap once more as a body returns val, as
+// psychoscript's heap_body_end does (heap.rs 384): with the body's
+// bindings still on the stack and val among them. A built-in's measure
+// in place can leave out values it then hands to the program, so the
+// debt alone does not show the heap is within the limit here, and nor
+// does it for source literals, which charge nothing when loaded but count
+// once a binding holds them. It runs where a collection can, and costs a
+// mark of the live heap per program, module or REPL body.
+func (v *Vm) heapBodyEnd(val Value) {
+	// Measure only where a collection could, then with val rooted.
+	m := v.HeapMeter
+	if v.Fatal != nil || m.Limit == 0 || v.heapCeiling(m) == m.Limit {
+		return
+	}
+	v.push(val)
+	v.measureInPlace()
+	v.Stack = v.Stack[:len(v.Stack)-1]
 }
 
 // heapOver reports whether the heap meter's debt is past its limit, so a
@@ -305,6 +347,8 @@ func stressGap(live int) uint64 {
 // slot, and returns how many slots of each arena stay in use. A slot that
 // was already free is unreached too, so it is cleared again and relisted,
 // which keeps the lists free of duplicates without a mark of their own.
+// A built-in below the base marks stays even when unreached, since the
+// measure counts its slot nothing and a program must not reuse it.
 // It visits the dead slots by scanning the live bits a word at a time and
 // sizes each list once from their count.
 func (v *Vm) sweep(live *liveSet) (objs, strs int) {
@@ -314,6 +358,9 @@ func (v *Vm) sweep(live *liveSet) (objs, strs int) {
 	was := len(h.free)
 	h.free = slices.Grow(h.free[:0], n-liveCount(live.objs))
 	forDead(live.objs, n, func(i int) {
+		if Id(i) < v.gc.baseObjs {
+			return
+		}
 		clearObj(h.objs.At(i))
 		h.free = append(h.free, Id(i))
 	})
@@ -325,6 +372,9 @@ func (v *Vm) sweep(live *liveSet) (objs, strs int) {
 	was = len(st.free)
 	st.free = slices.Grow(st.free[:0], ns-liveCount(live.strs))
 	forDead(live.strs, ns, func(i int) {
+		if StrID(i) < v.gc.baseStrs {
+			return
+		}
 		clearStr(st.bufs.At(i))
 		st.free = append(st.free, StrID(i))
 	})
@@ -403,7 +453,7 @@ func clearStr(e *StrEntry) {
 	if e.Text != "" {
 		e.Text = ""
 	}
-	e.Left, e.Right, e.ByteLen, e.IsRope, e.ascii, e.units = 0, 0, 0, false, false, 0
+	e.Left, e.Right, e.ByteLen, e.IsRope, e.ascii, e.units, e.code = 0, 0, 0, false, false, 0, false
 }
 
 // ruin overwrites every object and string slot live does not hold, drops

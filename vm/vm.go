@@ -57,6 +57,14 @@ const elementBytes uint64 = 16
 // meter before its text, psychoscript's STRING_BYTES (heap.rs 52).
 const stringBytes uint64 = 16
 
+// propertyBytes and entryBytes are what one own property and one Map or
+// Set entry count in the heap meter's measure, psychoscript's
+// PROPERTY_BYTES and ENTRY_BYTES (heap.rs 45).
+const (
+	propertyBytes uint64 = 32
+	entryBytes    uint64 = 32
+)
+
 // objectBytes is what one object the run makes counts toward the heap
 // meter before its properties and elements, psychoscript's OBJECT_BYTES
 // (heap.rs), which its meter adds for each new object (heap.rs 365).
@@ -539,9 +547,20 @@ func (v *Vm) bigVal(n *big.Int) Value {
 // ---------- allocation ----------
 
 // Alloc stores obj on the heap and returns its Id; at MaxObjects the run
-// stops with DiagnosticObjectLimitExceeded.
+// stops with DiagnosticObjectLimitExceeded. A program or module body's
+// function object charges nothing, as the measure counts it nothing.
 func (v *Vm) Alloc(obj Obj) Id {
-	id, slot := v.newObject(obj.Proto, obj.Kind)
+	// Take a slot, charged unless it is a body's function object.
+	var id Id
+	var slot *Obj
+	if c := obj.Closure(); c != nil && c.Proto.IsEntry {
+		if v.Heap.Live() >= MaxObjects {
+			v.objectLimit()
+		}
+		id, slot = v.Heap.New(obj.Proto, obj.Kind)
+	} else {
+		id, slot = v.newObject(obj.Proto, obj.Kind)
+	}
 	*slot = obj
 	return id
 }
@@ -660,6 +679,14 @@ func (v *Vm) chargeConcat(a, b StrID) {
 		copied = lb
 	}
 	v.chargeHeap(stringBytes + 2*uint64(copied))
+}
+
+// ChargeElements charges the heap meter for n elements a built-in adds
+// to an array, as psychoscript's charge_elements does.
+func (v *Vm) ChargeElements(n int) {
+	if v.HeapMeter != nil {
+		v.chargeHeap(uint64(n) * elementBytes)
+	}
 }
 
 // admitHeap admits n bytes about to be allocated, as psychoscript's
@@ -808,6 +835,24 @@ func (v *Vm) concatParts(parts []Value) (Value, *Value) {
 // StrVal allocates a string value with text s.
 func (v *Vm) StrVal(s string) Value {
 	return v.StringVal(s)
+}
+
+// CodeStrVal allocates the string value of a literal in a program's
+// source, which charges the heap meter nothing and the measure counts
+// nothing for, as psychoscript's compiled constants.
+func (v *Vm) CodeStrVal(s string) Value {
+	// A literal of one character is the shared string; other text takes a
+	// slot within the live string limit, marked as source text.
+	s = pairMarks(s)
+	if len(s) == 1 && int(s[0]) < len(v.CharVals) {
+		return v.CharVals[s[0]]
+	}
+	if v.Atoms.Len() >= MaxStrings {
+		v.stringsFull()
+	}
+	id := v.Atoms.allocPaired(s)
+	v.Atoms.bufs.At(int(id)).code = true
+	return StrValue(id)
 }
 
 // StringVal allocates a string value with text s, charging the heap meter.
@@ -1277,7 +1322,12 @@ func (v *Vm) BudgetPoint(iter, mask int) error {
 // budgetPointSlow is BudgetPoint's check, out of line.
 func (v *Vm) budgetPointSlow() error {
 	// The heap goes first so an exhausted heap, not the clock, names the
-	// failure; CheckTime then reports any fatal error.
+	// failure; CheckTime then reports any fatal error. While a collection
+	// can run, the live heap is measured here when due rather than at the
+	// next safe point, which a native's loop does not reach.
+	if m := v.HeapMeter; m != nil && v.Fatal == nil && v.heapCeiling(m) > m.Limit && m.measureDue() {
+		v.measureInPlace()
+	}
 	v.heapPoint(0)
 	if r := v.CheckTime(); r.IsErr {
 		return v.Throw(UndefValue())

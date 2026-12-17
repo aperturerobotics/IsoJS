@@ -18,5 +18,10 @@ type StrEntry struct {
 	// They sit in the entry's padding, and stay valid because an entry's
 	// text never changes, only its rope or flat representation.
 	ascii bool
+	// code marks text from a program's source, its names and literals,
+	// which counts nothing in the heap measure: the source bounds it, and
+	// psychoscript counts its compiled names and constants nothing too.
+	// It sits in the padding with ascii.
+	code  bool
 	units uint32
 }

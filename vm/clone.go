@@ -24,10 +24,9 @@ import (
 // console.Rebind).
 //
 // The clone gets its own run state, random seed, clocks and meters from host
-// and limits, as New gives them. When limits meter the heap and t was built
-// with a heap meter, the clone starts with t's debt, which is what installing
-// the built-ins charged; a template built without one gives a metered clone
-// no debt for its built-ins.
+// and limits, as New gives them. Everything t holds is the clone's
+// built-ins, which count nothing toward its heap, as SealBuiltins makes
+// them for an installed VM.
 func (t *Vm) Clone(host RunHost, limits Limits) *Vm {
 	// Refuse a VM that has run, then copy its strings and heap into a new VM.
 	t.checkTemplate()
@@ -47,11 +46,20 @@ func (t *Vm) Clone(host RunHost, limits Limits) *Vm {
 	v.RegExpFactory, v.TypedGet, v.TypedSet = t.RegExpFactory, t.TypedGet, t.TypedSet
 	v.BuiltinText = t.BuiltinText
 
-	// Charge the clone what installing the built-ins charged the template.
-	if v.HeapMeter != nil && t.HeapMeter != nil {
-		v.HeapMeter.Debt = t.HeapMeter.Debt
-	}
+	// What the template made is the clone's built-ins.
+	v.SealBuiltins()
 	return v
+}
+
+// SealBuiltins marks everything v holds now as its built-ins, which count
+// nothing toward its heap, as psychoscript's fresh runtime's do (heap.rs
+// 11): the meter's debt goes back to zero and the measure skips the slots.
+// Call it once the built-ins are installed and before any script runs.
+func (v *Vm) SealBuiltins() {
+	v.gc.baseObjs, v.gc.baseStrs = Id(v.Heap.Len()), StrID(v.Atoms.bufs.Len())
+	if v.HeapMeter != nil {
+		v.HeapMeter.Debt, v.HeapMeter.Measured = 0, 0
+	}
 }
 
 // checkTemplate panics unless v is in the state Clone can copy.

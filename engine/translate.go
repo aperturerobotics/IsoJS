@@ -36,7 +36,7 @@ func TranslateProgram(v *vm.Vm, prog *compiler.Program, atoms *compiler.Strings)
 		if atoms == nil {
 			return vm.Atom(a)
 		}
-		return v.Atoms.Intern(atoms.Text(a))
+		return v.Atoms.InternCode(atoms.Text(a))
 	}
 
 	// Convert compile-time constants into VM values.
@@ -52,7 +52,7 @@ func TranslateProgram(v *vm.Vm, prog *compiler.Program, atoms *compiler.Strings)
 		case compiler.ValueNum:
 			consts[i] = vm.NumValue(c.Num)
 		case compiler.ValueStr:
-			consts[i] = v.StrVal(c.Str)
+			consts[i] = v.CodeStrVal(c.Str)
 		default:
 			consts[i] = vm.UndefValue()
 		}

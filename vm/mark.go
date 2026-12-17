@@ -21,10 +21,11 @@ type liveSet struct {
 	objs []uint64
 	strs []uint64
 	// bytes sums the reached slots under the size model the heap meter
-	// charges by: objectBytes per object, elementBytes per element, one per
-	// storage byte, eight per BigInt word, and stringBytes per string slot
-	// plus two per byte of flat text. A rope's halves are counted as
-	// strings of their own.
+	// charges by, psychoscript's (heap.rs 5): objBytes per object,
+	// entryBytes per Map or Set entry, one per storage byte, eight per
+	// BigInt word, and stringBytes per string slot plus two per byte of
+	// flat text. A rope's halves are counted as strings of their own; the
+	// built-ins (below the base marks) and source text count nothing.
 	bytes uint64
 }
 
@@ -45,10 +46,26 @@ type marker struct {
 	live liveSet
 	objs []Id
 	strs []StrID
+	// quiet is how str counts what it marks: quietNone counts everything
+	// the program made, quietSource leaves out text from its source, and
+	// quietAll counts nothing.
+	quiet quietMode
 	// unknown names the first payload type with no tracer, which makes the
 	// mark incomplete.
 	unknown string
 }
+
+// quietMode is how much of what it marks the marker's str counts.
+type quietMode uint8
+
+const (
+	// quietNone counts every string the program made.
+	quietNone quietMode = iota
+	// quietSource leaves out text from the program's source.
+	quietSource
+	// quietAll counts nothing.
+	quietAll
+)
 
 // markLive marks every object and string slot the roots reach, or returns
 // an error naming a payload type it cannot trace. It reads each reached
@@ -56,16 +73,24 @@ type marker struct {
 // per slot of each arena. It takes its bit sets and work lists from the
 // last mark's scratch and allocates only when the heap outgrew them.
 func (v *Vm) markLive() (liveSet, error) {
-	// Size the bit sets to the arenas from the last mark's scratch, then
-	// mark from the roots until both work lists are empty.
+	// Size the bit sets to the arenas from the last mark's scratch.
 	sc := &v.gc.scratch
 	m := marker{v: v, objs: sc.objs[:0], strs: sc.strs[:0], live: liveSet{
 		objs: zeroBits(sc.objBits, (v.Heap.Len()+63)/64),
 		strs: zeroBits(sc.strBits, (v.Atoms.bufs.Len()+63)/64),
 	}}
 	sc.objBits, sc.strBits = nil, nil
+
+	// Mark from the roots, then from the source roots, which count only
+	// what no other root reached first.
 	m.roots()
 	m.drain()
+	m.quiet = quietSource
+	m.sourceRoots()
+	m.drain()
+
+	// Hand the work lists back, and fail a mark that met an untraced
+	// payload.
 	sc.objs, sc.strs = m.objs[:0], m.strs[:0]
 	if m.unknown != "" {
 		return liveSet{}, fmt.Errorf("vm: payload %s has no tracer", m.unknown)
@@ -100,7 +125,7 @@ func (m *marker) drain() {
 		for len(m.objs) > 0 {
 			id := m.objs[len(m.objs)-1]
 			m.objs = m.objs[:len(m.objs)-1]
-			m.scanObj(m.v.Heap.Get(id))
+			m.scanObj(id)
 		}
 		for len(m.strs) > 0 {
 			id := m.strs[len(m.strs)-1]
@@ -155,13 +180,14 @@ func (m *marker) str(id StrID) {
 		return
 	}
 	m.live.strs[w] |= b
-	m.live.bytes += stringBytes
 
-	// Count flat text now; queue a rope for its halves.
+	// Queue a rope for its halves; count a flat string the program made
+	// unless quiet leaves it out.
 	if e := m.v.Atoms.bufs.At(int(id)); e.IsRope {
+		m.live.bytes += stringBytes
 		m.strs = append(m.strs, id)
-	} else {
-		m.live.bytes += 2 * uint64(e.ByteLen)
+	} else if id >= m.v.gc.baseStrs && m.quiet != quietAll && !(e.code && m.quiet == quietSource) {
+		m.live.bytes += stringBytes + 2*uint64(e.ByteLen)
 	}
 }
 
@@ -182,25 +208,16 @@ func (m *marker) roots() {
 	}
 	m.vals(v.Cells)
 
-	// Globals, the program's constants and template objects, and the
-	// realm's intrinsics.
+	// Globals, the program's template objects, and the realm's
+	// intrinsics. The constants and atoms are sourceRoots.
 	m.vals(v.Globals)
 	for _, x := range v.GlobalMap {
 		m.val(x)
 	}
-	m.vals(v.Consts)
 	for _, id := range v.templateObjs {
 		m.obj(id)
 	}
 	m.realm()
-
-	// Strings every atom names, and the shared one character strings.
-	for _, id := range v.Atoms.AtomStrs {
-		m.str(id)
-	}
-	for _, id := range v.CharStrs {
-		m.str(id)
-	}
 
 	// Queued jobs, the jobs running now, settled host results, and the
 	// promise a drive waits on.
@@ -239,6 +256,22 @@ func (m *marker) roots() {
 	}
 	for _, roots := range v.extraRoots {
 		roots(m.val)
+	}
+}
+
+// sourceRoots marks the program's constants, the strings every atom
+// names, and the shared one character strings. The mark runs them after
+// the other roots have drained, so a literal or name a binding or object
+// holds was counted there, as psychoscript counts a constant a value
+// reaches, and one only the code holds counts nothing.
+func (m *marker) sourceRoots() {
+	v := m.v
+	m.vals(v.Consts)
+	for _, id := range v.Atoms.AtomStrs {
+		m.str(id)
+	}
+	for _, id := range v.CharStrs {
+		m.str(id)
 	}
 }
 
@@ -329,13 +362,23 @@ func (m *marker) settlement(s *Settlement) {
 // scanObj marks what one object holds: its prototype, property values and
 // accessor halves, elements and payload. Property keys are atoms, which
 // are kept.
-func (m *marker) scanObj(o *Obj) {
+func (m *marker) scanObj(id Id) {
 	// The prototype, then each property and its accessor halves.
+	o := m.v.Heap.Get(id)
 	m.obj(o.Proto)
 	h := &m.v.Heap
+	fn := o.Kind == ObjClosure || o.Kind == ObjNative || o.Kind == ObjBound
 	for i := range o.Props.List {
 		p := &o.Props.List[i]
-		m.val(p.Value)
+		if fn && (p.Key == m.v.Names.Name || p.Key == m.v.Names.Length) {
+			// A function's name and length are part of it.
+			was := m.quiet
+			m.quiet = quietAll
+			m.val(p.Value)
+			m.quiet = was
+		} else {
+			m.val(p.Value)
+		}
 		if p.acc != 0 {
 			a := &h.accs[p.acc-1]
 			m.val(a.get)
@@ -343,12 +386,39 @@ func (m *marker) scanObj(o *Obj) {
 		}
 	}
 
-	// The elements, then the kind's payload.
-	m.live.bytes += objectBytes + elementBytes*uint64(len(o.Items))
+	// Count an object the program made, then mark the elements and the
+	// kind's payload.
+	if id >= m.v.gc.baseObjs {
+		m.live.bytes += m.objBytes(o)
+	}
 	m.vals(o.Items)
 	if o.Payload != nil {
 		m.payload(o.Payload)
 	}
+}
+
+// objBytes is what object o counts in psychoscript's size model
+// (heap.rs object_bytes): objectBytes, propertyBytes per own property but
+// a function's name and length, and elementBytes per element, or nothing
+// for a body's function object. A Map's or Set's entries count with its
+// payload.
+func (m *marker) objBytes(o *Obj) uint64 {
+	// The function object of a program or module body is one psychoscript
+	// has none of.
+	if c := o.Closure(); c != nil && c.Proto.IsEntry {
+		return 0
+	}
+
+	// A function's name and length are part of it.
+	props := uint64(len(o.Props.List))
+	if o.Kind == ObjClosure || o.Kind == ObjNative || o.Kind == ObjBound {
+		for i := range o.Props.List {
+			if k := o.Props.List[i].Key; k == m.v.Names.Name || k == m.v.Names.Length {
+				props--
+			}
+		}
+	}
+	return objectBytes + propertyBytes*props + elementBytes*uint64(len(o.Items))
 }
 
 // payload marks what a payload holds. Each payload type of package vm is
@@ -382,7 +452,9 @@ func (m *marker) payload(p any) {
 		m.obj(d.Parent)
 	case *OrderedMap:
 		// Deleted entries are marked too: they are cheap to keep, and an
-		// iterator that has not passed one may still step over it.
+		// iterator that has not passed one may still step over it. Only
+		// the live ones count.
+		m.live.bytes += entryBytes * uint64(d.Live)
 		for i := range d.entries.Len() {
 			e := d.entries.At(i)
 			m.val(e.Key)
