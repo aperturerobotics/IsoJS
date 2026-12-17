@@ -522,10 +522,12 @@ func (c *bytecodeCompiler) emit(op Op) int {
 		// Int(k) + cmp + JumpIfFalse(t) -> JumpUnlessI(cmp, k, t), and
 		// cmp + JumpIfFalse(t) -> JumpUnless(cmp, t), for any relational or
 		// strict equality cmp. Int + < or <= already fused into ArithI above;
-		// the other comparisons reach here unfused. No jump may land on the
-		// comparison when the Int folds into it.
-		if op.Code == OpJumpIfFalse {
-			if arith, ok := ComparisonOf(prev.Code); ok {
+		// the other comparisons reach here unfused. A strict equality before
+		// JumpIfTrue fuses as its negation, which is exact for === and !==
+		// (not for a relational, which NaN makes false both ways). No jump
+		// may land on the comparison when the Int folds into it.
+		if op.Code == OpJumpIfFalse || op.Code == OpJumpIfTrue {
+			if arith, ok := branchComparison(prev.Code, op.Code); ok {
 				if lastIdx >= 1 && f.code[lastIdx-1].Code == OpInt && f.barrier <= lastIdx-1 {
 					k := f.code[lastIdx-1].I
 					f.code[lastIdx-1] = Op{Code: OpJumpUnlessI, A: op.A, Arith: arith, I: k}
@@ -1904,24 +1906,126 @@ func (c *bytecodeCompiler) initPatternSlots(pat Pattern) {
 	}
 }
 
+// branchComparison maps a comparison followed by a conditional jump to the
+// kind JumpUnless tests: JumpIfFalse takes any comparison as it is, and
+// JumpIfTrue takes a strict equality negated.
+func branchComparison(cmp, jump OpCode) (Arith, bool) {
+	arith, ok := ComparisonOf(cmp)
+	if !ok || jump == OpJumpIfFalse {
+		return arith, ok
+	}
+	switch arith {
+	case ArithStrictEq:
+		return ArithStrictNe, true
+	case ArithStrictNe:
+		return ArithStrictEq, true
+	}
+	return 0, false
+}
+
+// jumpIfFalse compiles test where only its truthiness is read, as an if,
+// a loop or a conditional tests it, and returns the jumps the caller
+// patches to where control goes when test is falsy; control falls through
+// when it is truthy. &&, || and ! become jumps instead of values, so each
+// operand ends in its own conditional jump, where emit fuses a comparison
+// into it, and no Keep jump, Pop or Not runs. Operands still evaluate once,
+// left to right, as far as the short circuit reaches.
+func (c *bytecodeCompiler) jumpIfFalse(test Expr) ([]int, *CompileError) {
+	// Split a short circuit or a negation into jumps.
+	switch e := unwrapParens(test).(type) {
+	case *LogicalExpr:
+		switch e.Op {
+		case "&&":
+			left, err := c.jumpIfFalse(e.Left)
+			if err != nil {
+				return nil, err
+			}
+			right, err := c.jumpIfFalse(e.Right)
+			return append(left, right...), err
+		case "||":
+			left, err := c.jumpIfTrue(e.Left)
+			if err != nil {
+				return nil, err
+			}
+			right, err := c.jumpIfFalse(e.Right)
+			c.patchAll(left)
+			return right, err
+		}
+	case *UnaryExpr:
+		if e.Op == "!" {
+			return c.jumpIfTrue(e.Arg)
+		}
+	}
+
+	// Any other test is a value the jump pops.
+	if err := c.compileExpr(test); err != nil {
+		return nil, err
+	}
+	return []int{c.emit(Op{Code: OpJumpIfFalse})}, nil
+}
+
+// jumpIfTrue is jumpIfFalse with the sense reversed: the returned jumps go
+// where control goes when test is truthy, and control falls through when it
+// is falsy.
+func (c *bytecodeCompiler) jumpIfTrue(test Expr) ([]int, *CompileError) {
+	// Split a short circuit or a negation into jumps.
+	switch e := unwrapParens(test).(type) {
+	case *LogicalExpr:
+		switch e.Op {
+		case "||":
+			left, err := c.jumpIfTrue(e.Left)
+			if err != nil {
+				return nil, err
+			}
+			right, err := c.jumpIfTrue(e.Right)
+			return append(left, right...), err
+		case "&&":
+			left, err := c.jumpIfFalse(e.Left)
+			if err != nil {
+				return nil, err
+			}
+			right, err := c.jumpIfTrue(e.Right)
+			c.patchAll(left)
+			return right, err
+		}
+	case *UnaryExpr:
+		if e.Op == "!" {
+			return c.jumpIfFalse(e.Arg)
+		}
+	}
+
+	// Any other test is a value the jump pops.
+	if err := c.compileExpr(test); err != nil {
+		return nil, err
+	}
+	return []int{c.emit(Op{Code: OpJumpIfTrue})}, nil
+}
+
+// patchAll points each jump in jumps at the current offset.
+func (c *bytecodeCompiler) patchAll(jumps []int) {
+	for _, at := range jumps {
+		c.patch(at)
+	}
+}
+
 func (c *bytecodeCompiler) compileIf(s *IfStmt) *CompileError {
 	// Emit conditional branch around consequent and optional alternate.
-	if err := c.compileExpr(s.Test); err != nil {
+	jmpElse, err := c.jumpIfFalse(s.Test)
+	if err != nil {
 		return err
 	}
-	jmpElse := c.emit(Op{Code: OpJumpIfFalse})
 	if err := c.compileStmt(s.Cons); err != nil {
 		return err
 	}
 	if s.Alt != nil {
 		jmpEnd := c.emit(Op{Code: OpJump})
-		c.patch(jmpElse)
+		c.patchAll(jmpElse)
 		if err := c.compileStmt(s.Alt); err != nil {
 			return err
 		}
 		c.patch(jmpEnd)
 	} else {
-		c.patch(jmpElse)
+		c.patchAll(jmpElse)
 	}
 	return nil
 }
@@ -1941,15 +2045,15 @@ func (c *bytecodeCompiler) compileWhile(w *WhileStmt) *CompileError {
 
 	// Compile the loop test, body and back-edge jump.
 	loopTop := c.here()
-	if err := c.compileExpr(w.Test); err != nil {
+	exitJmps, err := c.jumpIfFalse(w.Test)
+	if err != nil {
 		return err
 	}
-	exitJmp := c.emit(Op{Code: OpJumpIfFalse})
 	if err := c.compileStmt(w.Body); err != nil {
 		return err
 	}
 	c.emit(Op{Code: OpJump, A: loopTop})
-	c.patch(exitJmp)
+	c.patchAll(exitJmps)
 
 	// Pop the loop control entry and patch continues to the loop top and breaks to the end.
 	ctrl := f.controls[len(f.controls)-1]
@@ -1976,10 +2080,13 @@ func (c *bytecodeCompiler) compileDoWhile(w *DoWhileStmt) *CompileError {
 		return err
 	}
 	contPos := c.here()
-	if err := c.compileExpr(w.Test); err != nil {
+	backJmps, err := c.jumpIfTrue(w.Test)
+	if err != nil {
 		return err
 	}
-	c.emit(Op{Code: OpJumpIfTrue, A: bodyTop})
+	for _, at := range backJmps {
+		c.patchTo(at, bodyTop)
+	}
 
 	// Pop the loop control entry and patch continues to the test and breaks to the end.
 	ctrl := f.controls[len(f.controls)-1]
@@ -2384,12 +2491,12 @@ func (c *bytecodeCompiler) compileFor(s *ForStmt) *CompileError {
 
 	// Compile the test and body of the general loop.
 	loopTop := c.here()
-	exitJmp := -1
+	var exitJmps []int
 	if s.Test != nil {
-		if err := c.compileExpr(s.Test); err != nil {
+		var err *CompileError
+		if exitJmps, err = c.jumpIfFalse(s.Test); err != nil {
 			return err
 		}
-		exitJmp = c.emit(Op{Code: OpJumpIfFalse})
 	}
 	if err := c.compileStmt(s.Body); err != nil {
 		return err
@@ -2404,9 +2511,7 @@ func (c *bytecodeCompiler) compileFor(s *ForStmt) *CompileError {
 		}
 	}
 	c.emit(Op{Code: OpJump, A: loopTop})
-	if exitJmp >= 0 {
-		c.patch(exitJmp)
-	}
+	c.patchAll(exitJmps)
 
 	// Pop the control entry and patch continues to the update and breaks to the end.
 	ctrl := f.controls[len(f.controls)-1]
@@ -4019,15 +4124,15 @@ func (c *bytecodeCompiler) compileLogical(l *LogicalExpr) *CompileError {
 
 func (c *bytecodeCompiler) compileCond(cond *CondExpr) *CompileError {
 	// Emit ternary conditional expression.
-	if err := c.compileExpr(cond.Test); err != nil {
+	jmpAlt, err := c.jumpIfFalse(cond.Test)
+	if err != nil {
 		return err
 	}
-	jmpAlt := c.emit(Op{Code: OpJumpIfFalse})
 	if err := c.compileExpr(cond.Cons); err != nil {
 		return err
 	}
 	jmpEnd := c.emit(Op{Code: OpJump})
-	c.patch(jmpAlt)
+	c.patchAll(jmpAlt)
 	if err := c.compileExpr(cond.Alt); err != nil {
 		return err
 	}

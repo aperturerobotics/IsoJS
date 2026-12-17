@@ -809,7 +809,8 @@ func TestLabeledBreakAndContinue(t *testing.T) {
 }
 
 func TestSwitchDefaultAndFallthrough(t *testing.T) {
-	// Case tests use StrictEq + JumpIfTrue; default is reached via the fallback Jump.
+	// Each case test fuses into JumpUnlessI(!==), which jumps to its body
+	// when the values are equal; default is reached via the fallback Jump.
 	src := `
 		function f(x, g) {
 			switch (x) {
@@ -828,11 +829,14 @@ func TestSwitchDefaultAndFallthrough(t *testing.T) {
 	`
 	_, _, f := compileF(t, src)
 	requirePatchedJumps(t, f)
-	if n := countOp(f, OpStrictEq); n != 3 {
-		t.Fatalf("expected 3 StrictEq case tests, got %d: %+v", n, f.Code)
+	tests := 0
+	for _, op := range f.Code {
+		if op.Code == OpJumpUnlessI && op.Arith == ArithStrictNe {
+			tests++
+		}
 	}
-	if n := countOp(f, OpJumpIfTrue); n != 3 {
-		t.Fatalf("expected 3 JumpIfTrue case dispatches, got %d", n)
+	if tests != 3 || countOp(f, OpStrictEq) != 0 || countOp(f, OpJumpIfTrue) != 0 {
+		t.Fatalf("expected 3 fused !== case tests, got %d: %+v", tests, f.Code)
 	}
 	calls := []int{}
 	for i, op := range f.Code {
