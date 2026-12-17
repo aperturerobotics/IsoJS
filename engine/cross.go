@@ -136,26 +136,25 @@ func crossThenable(v *vm.Vm, val vm.Value) bool {
 // settle it, as psychoscript's driver does under the crossing.
 type Settle func(p vm.Id) error
 
-// crossAwait settles val as await does, through settle, and spends the unit
-// of the job that resumes the walk.
+// crossAwait settles val as await does, through settle. As psychoscript's
+// Reaction::Cross does, the walk resumes from a reaction job queued on the
+// promise: jobs queued before that job run first, even when the promise has
+// already settled, and the job costs the driver's unit. The job settles a
+// private promise, and settle drives until it settles.
 func crossAwait(v *vm.Vm, val vm.Value, settle Settle) (vm.Value, error) {
-	// Run queued jobs until the promise settles.
+	// Queue the resuming reaction and run jobs until it has run.
 	p := v.PromiseResolve(val)
-	pd := v.Heap.Get(p).Promise()
-	if pd.Status == vm.PromisePending {
-		if err := settle(p); err != nil {
-			return vm.UndefValue(), err
-		}
+	resumed := v.NewPromise()
+	v.AddReaction(p, vm.Reaction{Kind: vm.ReactionResolve, Target: resumed})
+	if err := settle(resumed); err != nil {
+		return vm.UndefValue(), err
+	}
+	if v.Fatal != nil {
+		return vm.UndefValue(), fmt.Errorf("%s", v.Fatal.Message)
 	}
 
-	// The job that resumes the walk costs a unit, as the reference's
-	// Reaction::Cross job does, however the promise settled.
-	if pd.Status != vm.PromisePending {
-		v.Fuel(1)
-		if v.Fatal != nil {
-			return vm.UndefValue(), fmt.Errorf("%s", v.Fatal.Message)
-		}
-	}
+	// Read how the reaction settled, which is how p settled.
+	pd := v.Heap.Get(resumed).Promise()
 	switch pd.Status {
 	case vm.PromiseFulfilled:
 		return pd.Value, nil
