@@ -147,6 +147,15 @@ hot:
 			}
 			copyWords(&stk[sp], &stk[sp-1])
 			sp++
+		case OpDup2:
+			// A compound element update's receiver and key, read once and
+			// written once.
+			if sp+1 >= len(stk) {
+				break hot
+			}
+			copyWords(&stk[sp], &stk[sp-2])
+			copyWords(&stk[sp+1], &stk[sp-1])
+			sp += 2
 		case OpGetLocal2:
 			if sp+1 >= len(stk) {
 				break hot
@@ -185,6 +194,65 @@ hot:
 			}
 			stk[sp] = p
 			sp++
+		case OpGetProp:
+			// The same read on the receiver the stack holds, which the
+			// value replaces.
+			f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+			p := v.propLeaf(f, &stk[sp-1], Atom(op.A), int(op.B))
+			pc, budget, sp = f.PC, v.budget, len(v.Stack)
+			if p.Kind == KindUninit {
+				break hot
+			}
+			stk[sp-1] = p
+		case OpSetProp:
+			// A cached own write of a non-object value, as runFrames' fast
+			// path makes it: the value replaces the object under it unless
+			// op.C drops both.
+			if stk[sp-1].Kind == KindObj {
+				break hot
+			}
+			f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+			p := v.ownWriteIC(f, &stk[sp-2], Atom(op.A), int(op.B))
+			pc, budget, sp = f.PC, v.budget, len(v.Stack)
+			if p == nil {
+				break hot
+			}
+			copyWords(&p.Value, &stk[sp-1])
+			if op.C == 0 {
+				copyWords(&stk[sp-2], &stk[sp-1])
+				sp--
+			} else {
+				sp -= 2
+			}
+		case OpWriteKey:
+			// A number or string key of an object that is neither a
+			// namespace nor a promise is already the property key.
+			f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+			kept := v.keyKept(&stk[sp-2], &stk[sp-1])
+			pc, budget, sp = f.PC, v.budget, len(v.Stack)
+			if !kept {
+				break hot
+			}
+		case OpSetElem, OpSetElemDrop:
+			// A non-object value written over an in range element of an
+			// unrestricted dense array; OpSetElem leaves the value in place
+			// of the receiver and key, OpSetElemDrop drops all three.
+			k := &stk[sp-2]
+			if k.Kind != KindNum {
+				break hot
+			}
+			f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+			ok := v.elemWriteLeaf(&stk[sp-3], k.Num, &stk[sp-1])
+			pc, budget, sp = f.PC, v.budget, len(v.Stack)
+			if !ok {
+				break hot
+			}
+			if op.Code == OpSetElem {
+				copyWords(&stk[sp-3], &stk[sp-1])
+				sp -= 2
+			} else {
+				sp -= 3
+			}
 		case OpDiv:
 			a, b := &stk[sp-2], &stk[sp-1]
 			if a.Kind != KindNum || b.Kind != KindNum {
@@ -505,7 +573,8 @@ func hotOp(c OpCode) bool {
 		OpDup, OpGetLocal2, OpDiv, OpDivI, OpSubLocalI, OpDecLocal, OpArithLocals, OpArithSetLocal,
 		OpLt, OpLe, OpGt, OpGe, OpStrictEq, OpStrictNe, OpLocalStore, OpJump, OpJumpIfFalse, OpJumpIfTrue,
 		OpJumpNullish, OpJumpUnlessI, OpJumpUnless, OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal,
-		OpForLoopLe, OpArithLocalI, OpGetElem, OpGetPropLocal, OpArithLocalLJump:
+		OpForLoopLe, OpArithLocalI, OpGetElem, OpGetPropLocal, OpArithLocalLJump,
+		OpGetProp, OpSetProp, OpWriteKey, OpSetElem, OpSetElemDrop, OpDup2:
 		return true
 	}
 	return false

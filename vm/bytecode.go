@@ -284,6 +284,9 @@ const (
 	OpSetElem
 	// OpSetElemDrop is SetElem in statement position, discarding the assigned value.
 	OpSetElemDrop
+	// OpWriteKey validates a computed member key as a write target: obj key -> obj key.
+	// It sits beside the element writes, inside runHot's dense case range.
+	OpWriteKey
 	// OpDelElem deletes a computed member.
 	OpDelElem
 	// OpDefineField defines data property atom A on the object literal under the value.
@@ -455,8 +458,6 @@ const (
 	OpPutSuper
 	// OpNameByKey is a class metadata hook that names a function by its computed key; the VM treats it as advisory.
 	OpNameByKey
-	// OpWriteKey validates a computed member key as a write target: obj key -> obj key.
-	OpWriteKey
 	// OpAsyncClose takes the async iterator out of record A and pushes its return() result to await, or jumps to B when it has none.
 	OpAsyncClose
 	// OpDelegateCall forwards a yield* request (kind in the low bits of Flags) with the popped value to the iterator in slot A, jumping to B with

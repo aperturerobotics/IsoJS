@@ -1,0 +1,25 @@
+2,4,6 2,4,6
+2,4,6 2,4
+TypeError 7,8,9
+2,4,6
+TypeError 2,4
+2,4
+6:0,3,6 undefined:
+0,1,2
+{"a":2,"b":1} [0,1]
+{"k":0,"true":1,"null":2}
+3 8
+103 NaN
+NaN
+7
+10 x012 TypeError 1
+2 9
+13
+0,1,2,3
+2
+true
+ok
+TypeError 0|1|2|9 0|1|2|3 0|1|2|3
+TypeError 0|1|2| 0|1|2|3 0|1|2|3
+{"a":4,"true":1} 1
+TypeError: This value is an un-awaited Promise; await it first - e.g. `const result = await load(...)`. ok
