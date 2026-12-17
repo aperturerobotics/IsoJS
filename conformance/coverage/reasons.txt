@@ -1206,3 +1206,103 @@ vm.rs 4643-4644 invariant a native resumer's handler catches the generator's thr
 # throwing and finally throwing generators through destructuring, for of,
 # for await and helpers left these at 0.
 vm.rs 4667-4668,4674,4682,4690 invariant suspended generators close by frame, not resume_generator
+# Inline cache reads and writes on a Shaped property list whose shape is
+# empty: an object with no properties keeps Props::Empty, and the props
+# transitions (object.rs) leave Shaped only with at least one key.
+vm.rs 4794,5021 invariant a Shaped property list has a nonempty shape
+# Inline cache reads and writes of Props::Boot: only objects frozen from a
+# finished boot VM into a BootImage carry it (object.rs 2631, extension.rs
+# 382), and the runner starts each case from a fresh VM, not a boot image.
+# Probes writing and reading Math, JSON and Object.prototype members in
+# loops left these at 0.
+vm.rs 4875,5066,5068,5070 host-snapshot boot image properties
+# ic_read of a symbol key on a host namespace object (see 2573-2584).
+vm.rs 4890 host-api namespace objects exist only for host namespaces
+# define_slot on an object that is not ordinary: Op::DefineField is
+# emitted only for object literal fields (compiler.rs 5163), whose target
+# is the literal's own new ordinary object.
+vm.rs 4944 invariant DefineField targets an object literal
+# ic_write with an uninitialized value: the TDZ sentinel never leaves its
+# binding slot, since every read of a binding checks it first.
+vm.rs 4983 invariant the TDZ sentinel is never stored to a property
+# ic_write on a Shaped slot that is not writable: defining a property
+# non-writable moves the object off the shared shapes it was written
+# through, so the write misses the cache before reaching the flag check
+# (probe: defineProperty writable false, then assign in a loop: 0 hits).
+vm.rs 5035 invariant non-writable properties leave the IC write path earlier
+# template_object for a site index the compiler never registered: each
+# Op::Template carries the index of the site it pushed to templates.
+vm.rs 5135 invariant every template op names a registered site
+# Template strings array or generator prototype allocation failing: the
+# allocation fails only on the object or heap limit, which sets the fatal
+# error the run returns before any of these values are read.
+vm.rs 5149,5211 limit-edge allocation fails only at a limit that ends the run
+# continue_frames: called only by offload.rs 215 and program.rs 644, both
+# continuing a run a host suspend left on the job stack.
+vm.rs 5311-5314 host-suspend continuing suspended frames
+# Op::Nop: the compiler never emits it; it fills only native frames' code
+# (native.rs 185), which the bytecode loop never runs, and module images
+# (module_bytes.rs 1733).
+vm.rs 5447 invariant the compiler emits no Nop
+# SetLocal with an empty stack and SetCell with an out of range cell: the
+# compiler pushes the value before every SetLocal and NewCell makes each
+# cell a frame refers to.
+vm.rs 5704,5741 invariant local and cell writes have their value and cell
+# SetElem's and DefineElem's conversion of an object key: the compiler
+# converts every computed member key with Op::ToKey before the value is
+# evaluated (spec order), so these ops only ever see a primitive key.
+# Probes over plain, compound, logical, update, destructuring, for of and
+# for in assignments, literals and class fields with keys whose toString
+# logs left 6143, 6197 and 6544 at 0.
+vm.rs 6143,6197,6544 invariant computed keys are converted by ToKey first
+# Literal, accessor, method home and spread ops whose target is not an
+# object, and a re-match of the kind just matched: the compiler emits these
+# ops only with the literal it created on top of the stack, and the second
+# if let rereads the object the guard just matched without a write between.
+vm.rs 6124,6183,6415,6442,6445,6506,6527,6549,6626,6647 invariant literal ops always have their object
+# ToKey producing a symbol from an object that converts without calling
+# the program: Object(symbol) wrappers are refused (vm.rs, TypeError
+# "Object(symbol) wrapper objects are not supported"), and no built-in
+# converter returns a symbol.
+vm.rs 6690 invariant no object converts to a symbol
+# Add with two numbers after the fast path: the fast path above (6728)
+# takes every pair of number slots, and pop never changes the kind.
+vm.rs 6736 invariant the fast path takes number pairs
+# Op::RegExp with operands that are not strings: the compiler pushes the
+# literal's pattern and flags as string constants right before it.
+vm.rs 6902 invariant regexp literals push string operands
+# Inc and Dec converting an object operand: the compiler emits ToNumeric
+# before the update (x++, --x), so Inc and Dec only see primitives on the
+# fresh value path; probes with valueOf objects (x--, --y with a BigInt
+# valueOf) left 6927 at 0 while printing the conversion.
+vm.rs 6927 invariant updates convert through ToNumeric first
+# The <= counted loop's slow path throwing: the compiler emits ForLoopLe
+# only for a limit it can fold to a number constant, so only a counter
+# changed in the body reaches it, and assigning a symbol counter throws at
+# the body's String() or the < loop (case for_counter_not_number covers
+# 7102; 7130 stayed 0 with symbol and BigInt counters).
+vm.rs 7130 invariant the folded <= limit is a number
+# Return through a Normal or Native frame at this arm, and a missing frame
+# below a crossing native frame: this arm handles only the program's base
+# Async frame (7456), and the native crossing frame always has the run's
+# frames below it.
+vm.rs 7465,7482 invariant the program body returns through its async frame
+# await and yield outside async functions and generators: the parser
+# rejects both before compiling (SyntaxError at parse).
+vm.rs 7570,7590 invariant the parser rejects await and yield outside their functions
+# Collect into an object that is not an array, a Delegate resume with no
+# frame, PopTry with no handler, and re-matching an ArrayIter just
+# matched: Resume::Collect is made with the array new_array returned,
+# Delegate frames run above their resumer, PopTry pairs with the
+# PushTry the compiler emitted before it, and nothing writes between the
+# two matches.
+vm.rs 7600,7653,7681,7735,7744 invariant paired ops and fresh collect arrays
+# PrepElemLocalOff and SetElemDrop converting an object key: the compiler
+# emits ToKey for a key that is not a local, and for a local key it uses
+# the fused ops whose conversion arm is 8109 (covered); probes with a
+# logging toString key through +=, ++ and plain writes left 8160 and 8181
+# at 0.
+vm.rs 8160,8181 invariant computed keys reach these ops already converted
+# run_frames pausing a slice while the host waits: slices and host waits
+# exist only in a session the embedder drives (session.rs).
+vm.rs 8616 host-suspend slice pauses wait on the host

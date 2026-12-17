@@ -1,0 +1,23 @@
+[object Object]
+3
+ts
+ts
+ts
+8
+TypeError
+TypeError
+TypeError This value is an un-awaited Promise; await it first - e.g. `const result = await load(...)`.
+ts
+5 6
+9
+vo
+5
+vo
+1
+vo
+6
+vo
+1.5
+vo
+5
+v2

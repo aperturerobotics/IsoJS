@@ -1,0 +1,12 @@
+plain caught pp
+inner caught qq
+r undefined
+p1 {"value":1,"done":false}
+p2 {"done":true}
+q1 {"value":"i1","done":false}
+s1 {"value":"i1","done":false}
+a1 {"value":1,"done":false}
+a2 rej TypeError: The delegated iterator does not provide a throw() method.
+q2 {"value":"i3","done":false}
+s2 {"value":"ss","done":true}
+q3 {"value":"o","done":false}

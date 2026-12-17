@@ -1,0 +1,16 @@
+map RangeError Maximum call stack size exceeded
+call RangeError Maximum call stack size exceeded
+apply ReferenceError Unknown identifier 'Reflect'.
+bind RangeError Maximum call stack size exceeded
+getter RangeError Maximum call stack size exceeded
+tostr RangeError Maximum call stack size exceeded
+json RangeError Maximum call stack size exceeded
+sort RangeError Maximum call stack size exceeded
+from RangeError Maximum call stack size exceeded
+callcall RangeError Maximum call stack size exceeded
+newfn RangeError Maximum call stack size exceeded
+proxyless RangeError Maximum call stack size exceeded
+replace RangeError Maximum call stack size exceeded
+reduce RangeError Maximum call stack size exceeded
+find RangeError Maximum call stack size exceeded
+promise ok
