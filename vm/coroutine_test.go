@@ -1105,7 +1105,7 @@ func gen(t *testing.T, v *Vm, proto *FuncProto, this Value, args ...Value) Id {
 var codeTargets = map[OpCode]bool{
 	OpJump: true, OpJumpIfFalse: true, OpJumpIfTrue: true, OpJumpUnless: true,
 	OpJumpUnlessI: true, OpJumpIfFalseKeep: true, OpJumpIfTrueKeep: true,
-	OpJumpIfNotNullishKeep: true, OpJumpIfNotUndef: true, OpOptChain: true,
+	OpJumpIfNotNullishKeep: true, OpJumpIfNotUndef: true, OpJumpNullish: true, OpOptChain: true,
 	OpOptCall: true, OpPushCatch: true, OpPushFinally: true,
 	OpJumpIfFalseLtLocal: true, OpJumpIfFalseLeLocal: true,
 }

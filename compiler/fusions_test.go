@@ -484,6 +484,36 @@ func TestComparisonFuses(t *testing.T) {
 	}
 }
 
+func TestNullishTestFuses(t *testing.T) {
+	// == and != against a null or undefined constant fuse with the branch
+	// testing them into JumpNullish, whose B says which way it jumps; as a
+	// value, or with null on the left, the comparison stays.
+	cases := []struct {
+		src  string
+		want OpCode
+		gone OpCode
+		b    uint32
+	}{
+		{"function f(x) { if (x == null) return 1; return 2; }", OpJumpNullish, OpEq, 1},
+		{"function f(x) { if (x != undefined) return 1; return 2; }", OpJumpNullish, OpNe, 0},
+		{"function f(x) { if (!(x == null)) return 1; return 2; }", OpJumpNullish, OpEq, 0},
+		{"function f(x, y) { if (x != null || y) return 1; return 2; }", OpJumpNullish, OpNe, 1},
+		{"function f(x) { return x == null; }", OpEq, OpJumpNullish, 0},
+		{"function f(x) { if (null == x) return 1; return 2; }", OpEq, OpJumpNullish, 0},
+	}
+	for _, tc := range cases {
+		_, _, f := compileF(t, tc.src)
+		if !hasOp(f, tc.want) || hasOp(f, tc.gone) {
+			t.Fatalf("%q: want %v and no %v in %+v", tc.src, tc.want, tc.gone, f.Code)
+		}
+		for _, op := range f.Code {
+			if op.Code == OpJumpNullish && op.B != tc.b {
+				t.Fatalf("%q: JumpNullish B = %d, want %d", tc.src, op.B, tc.b)
+			}
+		}
+	}
+}
+
 func TestBranchTestsCompileToJumps(t *testing.T) {
 	// A test read only for truthiness compiles &&, || and ! into jumps, so
 	// each operand's comparison fuses into its own branch and no Keep jump,

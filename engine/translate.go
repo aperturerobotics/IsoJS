@@ -336,6 +336,7 @@ var opCodeTable = map[compiler.OpCode]vm.OpCode{
 	compiler.OpJumpIfTrueKeep:       vm.OpJumpIfTrueKeep,
 	compiler.OpJumpIfNotNullishKeep: vm.OpJumpIfNotNullishKeep,
 	compiler.OpJumpIfNotUndef:       vm.OpJumpIfNotUndef,
+	compiler.OpJumpNullish:          vm.OpJumpNullish,
 	compiler.OpJumpUnless:           vm.OpJumpUnless,
 	compiler.OpJumpUnlessI:          vm.OpJumpUnlessI,
 	compiler.OpJumpIfFalseLtLocal:   vm.OpJumpIfFalseLtLocal,

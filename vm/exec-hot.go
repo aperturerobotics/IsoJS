@@ -252,10 +252,10 @@ hot:
 			}
 			pc = target
 			continue
-		case OpJumpIfFalse, OpJumpIfTrue, OpJumpUnlessI, OpJumpUnless:
-			// OpJumpIfFalse and OpJumpIfTrue test the truth of the top; the
-			// others compare numbers. An operand runFrames resolves leaves the
-			// stack as it was.
+		case OpJumpIfFalse, OpJumpIfTrue, OpJumpNullish, OpJumpUnlessI, OpJumpUnless:
+			// OpJumpIfFalse and OpJumpIfTrue test the truth of the top and
+			// OpJumpNullish its kind; the others compare numbers. An operand
+			// runFrames resolves leaves the stack as it was.
 			var taken bool
 			pops := 1
 			switch op.Code {
@@ -272,6 +272,9 @@ hot:
 					break hot
 				}
 				taken = taken == (op.Code == OpJumpIfFalse)
+			case OpJumpNullish:
+				k := stk[sp-1].Kind
+				taken = (k == KindNull || k == KindUndef) != (op.B != 0)
 			case OpJumpUnlessI:
 				a := &stk[sp-1]
 				if a.Kind != KindNum {
@@ -501,7 +504,7 @@ func hotOp(c OpCode) bool {
 		OpAddLocalI, OpIncLocal, OpForLoopLt, OpUndef, OpNull, OpTrue, OpFalse,
 		OpDup, OpGetLocal2, OpDiv, OpDivI, OpSubLocalI, OpDecLocal, OpArithLocals, OpArithSetLocal,
 		OpLt, OpLe, OpGt, OpGe, OpStrictEq, OpStrictNe, OpLocalStore, OpJump, OpJumpIfFalse, OpJumpIfTrue,
-		OpJumpUnlessI, OpJumpUnless, OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal,
+		OpJumpNullish, OpJumpUnlessI, OpJumpUnless, OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal,
 		OpForLoopLe, OpArithLocalI, OpGetElem, OpGetPropLocal, OpArithLocalLJump:
 		return true
 	}
