@@ -1,5 +1,5 @@
 # psychoscript lines no case runs, by class (ledger.py)
-lines 60895 missed 15116 host-files 11119/16761 run-files 3997/44134 unexplained 1189
+lines 60895 missed 15068 host-files 11119/16761 run-files 3949/44134 unexplained 1143
 host branch-closure              396
 host branch:default-arm           24
 host branch:host-token             5
@@ -13,17 +13,17 @@ host dead:proven-callers        5438
 host dead:run-caller            3580
 host gap:after-diverge           282
 host reason:option-promises-await      9
-run  branch-closure               74
-run  branch:default-arm          100
+run  branch-closure               46
+run  branch:default-arm           98
 run  branch:host-token            34
 run  branch:limit                 35
-run  branch:other                826
+run  branch:other                810
 run  branch:resume                42
 run  branch:unreachable           50
 run  dead:open-callers            18
 run  dead:proven-callers        1325
 run  dead:run-caller              94
-run  gap:after-diverge            95
+run  gap:after-diverge            93
 run  reason:api-unused            20
 run  reason:cfg-labels             3
 run  reason:cfg-locale-feature      2
@@ -54,12 +54,12 @@ run  reason:string-cap             1
 run  reason:test-only             30
 
 R accessors.rs
-  branch-closure              20  1252-1253 1386-1393 1395-1397 1399-1403 1437-1438
+  branch-closure               2  1252-1253
   branch:default-arm          12  85-88 90-93 627 641 982 993
   branch:host-token            1  1163
-  branch:other                28  169 179 199 203 213 217 397 402 580 593 791 843 935 954 1192 1249 1274-1275 1293 1426 1434-1435 1553 1560 1571 1575-1576 1609
+  branch:other                23  169 179 199 203 213 217 397 402 580 593 791 843 954 1192 1249 1274-1275 1293 1401 1553 1560 1571 1609
   branch:resume                1  789
-  gap:after-diverge            3  1251 1398 1436
+  gap:after-diverge            1  1251
   reason:invariant             7  444-445 456-457 468-469 512
 R builtins/array.rs
   branch:host-token            2  1563 1629
@@ -124,11 +124,11 @@ R builtins/numfmt.rs
   reason:invariant             7  184 186 241 299 306 310 399
   reason:limit                 3  450-451 457
 R builtins/object.rs
-  branch-closure               8  218 1923 1932-1934 1936 1960-1961
-  branch:default-arm           9  928 1093 1262 1573 1606 1636 1668 2092 2288
+  branch-closure               1  218
+  branch:default-arm           8  928 1262 1573 1606 1636 1668 2092 2288
   branch:host-token            8  195 685-688 813 900 1021
   branch:limit                 1  1811
-  branch:other                31  199 215-216 248 619 635 640 645 660 714 898 905 991 1072 1169 1331 1342 1449 1475 1482 1613 1945-1950 1952 2020 2113 2283
+  branch:other                24  199 215-216 248 619 635 645 660 714 898 905 991 1072 1169 1331 1342 1449 1475 1482 1613 1936 2020 2113 2283
   branch:resume                4  1139-1140 1618-1619
   gap:after-diverge            1  1175
 R builtins/regexp.rs
@@ -189,14 +189,14 @@ R compiler.rs
   reason:test-only            21  5294-5296 5298-5301 5303 5305-5308 5310-5311 5314-5319 5321
 R conversion.rs
   branch-closure               2  740 758
-  branch:default-arm          11  256 323 578 764 1087 1149 1151 1164 1173 1264 1454
+  branch:default-arm          10  323 578 764 1087 1149 1151 1164 1173 1264 1454
   branch:host-token            1  1453
-  branch:other                54  215 242 297 332 428 450 536 575-577 580 601 640-642 664-670 674 718-719 859 863 875 920 931 952 963 1011 1032 1099 1112 1128 1202 1322-1324 1348 1357 1367 1401 1416 1420-1421 1425-1428 1448 1482
+  branch:other                51  297 332 428 450 536 575-577 580 601 640-642 664-670 674 718-719 859 863 875 931 952 963 1011 1032 1099 1112 1128 1202 1322-1324 1348 1357 1367 1401 1416 1420-1421 1425-1428 1448 1482
   branch:resume                2  907-908
   dead:proven-callers          8  1435-1442
   gap:after-diverge            2  874 1127
 R convert.rs
-  branch-closure               6  1034 1114 1116 1625 1627 1694
+  branch-closure               3  1034 1114 1694
   branch:default-arm           6  775 1008 1642 1690 1782 2214
   branch:host-token            2  729 2492
   branch:limit                 6  568 655 757 1552 2446 2454
@@ -327,7 +327,7 @@ R ops.rs
   branch:default-arm          14  390 647 1127 1676 1680 1718 2170 2215 2224 2240 2493 2507 3524 3550
   branch:host-token           10  389 593 948 978 986 1297 1516 1783 2485 2541
   branch:limit                 2  2712 2725
-  branch:other                70  113 171 452 458 499 638 708 813 985 1086 1089 1142 1146 1159 1308-1309 1332-1334 1336 1338 1349 1379 1754 1805 1883 2140 2173 2244 2285 2325 2349 2489 2503 2628 2634 2718 2729 2872 2883 2964 3098 3109 3113-3117 3270 3296 3334 3339 3343-3344 3351 3372 3422-3423 3433 3437 3450 3464 3486 3513 3537 3554 3581 3607 3616 3665
+  branch:other                69  113 171 452 458 499 638 708 813 985 1086 1089 1142 1146 1308-1309 1332-1334 1336 1338 1349 1379 1754 1805 1883 2140 2173 2244 2285 2325 2349 2489 2503 2628 2634 2718 2729 2872 2883 2964 3098 3109 3113-3117 3270 3296 3334 3339 3343-3344 3351 3372 3422-3423 3433 3437 3450 3464 3486 3513 3537 3554 3581 3607 3616 3665
   branch:resume                1  3345
   gap:after-diverge            6  1378 1930 1935 1940 3112 3419
   reason:host-alloc            4  1138-1139 1730-1731
