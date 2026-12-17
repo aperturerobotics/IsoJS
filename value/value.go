@@ -239,7 +239,12 @@ func WriteInt(out *strings.Builder, n int64) {
 }
 
 // NumToString formats x according to ECMAScript Number::toString (radix 10).
+// A safe integer takes strconv's string, which allocates only its result and
+// nothing for the small ones.
 func NumToString(x float64) string {
+	if math.Trunc(x) == x && math.Abs(x) < maxSafeIntFloat {
+		return strconv.FormatInt(int64(x), 10)
+	}
 	var out strings.Builder
 	WriteNum(&out, x)
 	return out.String()

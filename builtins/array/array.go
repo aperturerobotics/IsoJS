@@ -18,7 +18,7 @@ func Setup(v *vm.VM) {
 	ap := v.Realm.ArrayProto
 	ctor := v.Ctor("Array", 1, arrayCtor, ap, vm.UndefVal())
 	v.Methods(ctor.Obj(), []vm.MethodSpec{
-		{Name: "isArray", Length: 1, Fn: arrayIsArray},
+		{Name: "isArray", Length: 1, Fn: arrayIsArray, BorrowsArgs: true},
 		{Name: "of", Length: 0, Fn: arrayOf},
 		{Name: "from", Length: 1, Fn: arrayFrom},
 	})
@@ -28,10 +28,10 @@ func Setup(v *vm.VM) {
 	v.Methods(ap, []vm.MethodSpec{
 		{Name: "join", Length: 1, Fn: aJoin},
 		{Name: "toString", Length: 0, Fn: aToString},
-		{Name: "includes", Length: 1, Fn: integers(aIncludes, 1)},
-		{Name: "indexOf", Length: 1, Fn: integers(aIndexOf, 1)},
-		{Name: "lastIndexOf", Length: 1, Fn: integers(aLastIndexOf, 1)},
-		{Name: "at", Length: 1, Fn: integers(aAt, 0)},
+		{Name: "includes", Length: 1, Fn: integers(aIncludes, 1), BorrowsArgs: true},
+		{Name: "indexOf", Length: 1, Fn: integers(aIndexOf, 1), BorrowsArgs: true},
+		{Name: "lastIndexOf", Length: 1, Fn: integers(aLastIndexOf, 1), BorrowsArgs: true},
+		{Name: "at", Length: 1, Fn: integers(aAt, 0), BorrowsArgs: true},
 		{Name: "slice", Length: 2, Fn: integers(aSlice, 0, 1)},
 		{Name: "concat", Length: 1, Fn: aConcat},
 		{Name: "flat", Length: 0, Fn: integers(aFlat, 0)},

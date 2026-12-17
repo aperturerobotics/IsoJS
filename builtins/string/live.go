@@ -18,7 +18,10 @@ import (
 // crossing the boundary goes through wtfText or vmText.
 
 // strBody is the work of a String.prototype method once the receiver is text.
-type strBody func(v *jsvm.Vm, c *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error)
+// c is the call's conversions after both lists ran, passed by value: a body
+// only reads it (Call, Handoff), and a pointer through this indirect call
+// would move the caller's Conversions to the heap on every call.
+type strBody func(v *jsvm.Vm, c jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error)
 
 // Install installs the String constructor, String.prototype, and RegExp on v.
 func Install(v *jsvm.Vm) {
@@ -110,6 +113,11 @@ func lrelIndex(v *jsvm.Vm, x jsvm.Value, length, def int) (int, error) {
 // and the leading arguments the method reads are one list of conversions,
 // the arguments its body reads a second, and body runs on the primitives.
 // Every conversion runs before an opaque argument is refused.
+//
+// The method borrows its arguments (NativeData.BorrowsArgs): with no object
+// among the receiver and the arguments nothing can run program code, and
+// otherwise convert copies them all before the first conversion, so body
+// only ever sees a borrowed view that no call has reused.
 func strMethod(name string, body strBody) jsvm.HostFn {
 	conv := methodConv[name]
 	return func(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
@@ -124,7 +132,7 @@ func strMethod(name string, body strBody) jsvm.HostFn {
 		s, args, err := conv.convert(v, &c, name, this, args)
 		r := jsvm.UndefVal()
 		if err == nil {
-			r, err = body(v, &c, s, args)
+			r, err = body(v, c, s, args)
 		}
 		c.Finish(v, err)
 		return r, err
@@ -205,18 +213,20 @@ func (k strConv) convert(v *jsvm.Vm, c *jsvm.Conversions, name string, this jsvm
 		return s, args, err
 	}
 
-	// The receiver and the leading arguments are simple's list.
+	// The receiver and the leading arguments are simple's list. Every
+	// argument is copied before a conversion runs program code, whose frames
+	// reuse a borrowed argument view's stack.
 	n := min(len(k.first), len(args))
-	list := append([]jsvm.Value{this}, args[:n]...)
+	list := append([]jsvm.Value{this}, args...)
 	hints := append([]jsvm.Hint{jsvm.HintString}, k.first[:n]...)
-	if err := c.Convert(v, hints, list, false); err != nil {
+	if err := c.Convert(v, hints, list[:n+1], false); err != nil {
 		return "", nil, err
 	}
 	s, err := ltext(v, list[0])
 	if err != nil {
 		return "", nil, err
 	}
-	out := append(list[1:], args[n:]...)
+	out := list[1:]
 
 	// The body's list; refusals follow every conversion.
 	read := k.bodyReads(len(out))
@@ -371,7 +381,7 @@ func installLiveString(v *jsvm.Vm) {
 		{"at", 1, nil},
 		{"substring", 2, nil},
 		{"substr", 2, nil},
-		{"isWellFormed", 0, func(_ *jsvm.Vm, _ *jsvm.Conversions, s string, _ []jsvm.Value) (jsvm.Value, error) {
+		{"isWellFormed", 0, func(_ *jsvm.Vm, _ jsvm.Conversions, s string, _ []jsvm.Value) (jsvm.Value, error) {
 			return jsvm.BoolVal(!containsSurrogate(s)), nil
 		}},
 		{"toWellFormed", 0, mapBody(toWellFormed)},
@@ -381,9 +391,9 @@ func installLiveString(v *jsvm.Vm) {
 	}
 	specs := make([]jsvm.MethodSpec, len(methods))
 	for i, m := range methods {
-		specs[i] = jsvm.MethodSpec{Name: m.name, Length: m.length, Fn: strMethod(m.name, m.body)}
+		specs[i] = jsvm.MethodSpec{Name: m.name, Length: m.length, Fn: strMethod(m.name, m.body), BorrowsArgs: true}
 		if m.body == nil {
-			specs[i].Fn, specs[i].BorrowsArgs = unitMethod(m.name, unitBodies[m.name]), true
+			specs[i].Fn = unitMethod(m.name, unitBodies[m.name])
 		}
 	}
 	v.Methods(sp, specs)
@@ -391,7 +401,7 @@ func installLiveString(v *jsvm.Vm) {
 	// String.prototype[Symbol.iterator] steps the receiver's code points.
 	// An object receiver converts without consulting its own methods, as
 	// psychoscript's s_iterator.
-	text := strMethod("[Symbol.iterator]", func(v *jsvm.Vm, _ *jsvm.Conversions, s string, _ []jsvm.Value) (jsvm.Value, error) {
+	text := strMethod("[Symbol.iterator]", func(v *jsvm.Vm, _ jsvm.Conversions, s string, _ []jsvm.Value) (jsvm.Value, error) {
 		return v.StringIter(lstr(v, s)), nil
 	})
 	iter := func(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, callee jsvm.Id) (jsvm.Value, error) {
@@ -409,12 +419,12 @@ func installLiveString(v *jsvm.Vm) {
 
 // mapBody returns a method body that maps the receiver's text and reads no arguments.
 func mapBody(f func(string) string) strBody {
-	return func(v *jsvm.Vm, _ *jsvm.Conversions, s string, _ []jsvm.Value) (jsvm.Value, error) {
+	return func(v *jsvm.Vm, _ jsvm.Conversions, s string, _ []jsvm.Value) (jsvm.Value, error) {
 		return lstr(v, f(s)), nil
 	}
 }
 
-func lIdentity(v *jsvm.Vm, _ *jsvm.Conversions, s string, _ []jsvm.Value) (jsvm.Value, error) {
+func lIdentity(v *jsvm.Vm, _ jsvm.Conversions, s string, _ []jsvm.Value) (jsvm.Value, error) {
 	return lstr(v, s), nil
 }
 
@@ -764,7 +774,7 @@ func lSubstr(v *jsvm.Vm, u unitView, args []jsvm.Value) (jsvm.Value, error) {
 // lConcat joins s and its arguments' texts with no length cap, as
 // psychoscript's s_concat (string.rs 1431) does: only +, += and templates
 // throw past MAX_STRING_LEN.
-func lConcat(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
+func lConcat(v *jsvm.Vm, _ jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
 	parts := make([]string, 0, len(args)+1)
 	parts = append(parts, s)
 	for _, a := range args {
@@ -781,7 +791,7 @@ func lConcat(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm
 
 // lPad returns the body of padStart or padEnd.
 func lPad(atStart bool) strBody {
-	return func(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
+	return func(v *jsvm.Vm, _ jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
 		// Read the target length and the fill text, defaulting to a space.
 		target, err := lpos(v, args, 0)
 		if err != nil {
@@ -819,7 +829,7 @@ func lPad(atStart bool) strBody {
 	}
 }
 
-func lRepeat(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
+func lRepeat(v *jsvm.Vm, _ jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
 	// Read the repeat count.
 	n, err := lnum(v, args, 0)
 	if err != nil {
@@ -853,7 +863,7 @@ func lRepeat(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm
 
 // ---------- split ----------
 
-func lSplit(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
+func lSplit(v *jsvm.Vm, _ jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
 	// Read the separator and limit, hand a RegExp separator to liveRegExpSplit,
 	// and answer an undefined separator directly.
 	sepArg, limArg := jsvm.Arg(args, 0), jsvm.Arg(args, 1)
@@ -929,7 +939,7 @@ func lReplace(all bool) strBody {
 	if all {
 		name = "replaceAll"
 	}
-	return func(v *jsvm.Vm, c *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
+	return func(v *jsvm.Vm, c jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
 		// Refuse a function callback sites don't admit, then hand a RegExp
 		// pattern to liveRegExpReplace, otherwise read the pattern's text.
 		patArg, rep := jsvm.Arg(args, 0), jsvm.Arg(args, 1)
@@ -1032,7 +1042,7 @@ func replaceWith(v *jsvm.Vm, rep, patVal, sVal jsvm.Value, subject, needle []uin
 
 // ---------- locale and Unicode ----------
 
-func lNormalize(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
+func lNormalize(v *jsvm.Vm, _ jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
 	// Default the form to NFC, reject an unknown form name, and normalize.
 	name := "NFC"
 	if x := jsvm.Arg(args, 0); !isUndef(x) {

@@ -20,7 +20,7 @@ func Install(v *jsvm.Vm) {
 		{Name: "keys", Length: 1, Fn: liveKeys},
 		{Name: "values", Length: 1, Fn: liveValues},
 		{Name: "entries", Length: 1, Fn: liveEntries},
-		{Name: "hasOwn", Length: 2, Fn: liveHasOwn},
+		{Name: "hasOwn", Length: 2, Fn: liveHasOwn, BorrowsArgs: true},
 		{Name: "is", Length: 2, Fn: liveIs},
 		{Name: "assign", Length: 2, Fn: liveAssign},
 		{Name: "freeze", Length: 1, Fn: setFlags(jsvm.FlagFrozen | jsvm.FlagSealed | jsvm.FlagNonExtensible)},
@@ -41,7 +41,7 @@ func Install(v *jsvm.Vm) {
 		{Name: "fromEntries", Length: 1, Fn: liveFromEntries},
 	})
 	v.Methods(op, []jsvm.MethodSpec{
-		{Name: "hasOwnProperty", Length: 1, Fn: liveHasOwnProperty},
+		{Name: "hasOwnProperty", Length: 1, Fn: liveHasOwnProperty, BorrowsArgs: true},
 		{Name: "isPrototypeOf", Length: 1, Fn: liveIsPrototypeOf},
 		{Name: "propertyIsEnumerable", Length: 1, Fn: livePropertyIsEnumerable},
 		{Name: "toString", Length: 0, Fn: liveProtoToString},
@@ -285,9 +285,9 @@ func liveHasOwn(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Va
 // key is its one list of conversions, with the string hint, then check
 // answers for the key.
 func ownCheck(v *jsvm.Vm, key jsvm.Value, check func(jsvm.Atom) (bool, error)) (jsvm.Value, error) {
-	return v.WithPrimitives([]jsvm.Hint{jsvm.HintString}, []jsvm.Value{key}, false, func(p []jsvm.Value) (jsvm.Value, error) {
+	return v.WithPrimitive(jsvm.HintString, key, false, func(p jsvm.Value) (jsvm.Value, error) {
 		// Convert the key, then answer.
-		k, err := v.KeyOf(p[0])
+		k, err := v.KeyOf(p)
 		if err != nil {
 			return jsvm.UndefValue(), err
 		}

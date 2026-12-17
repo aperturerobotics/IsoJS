@@ -114,6 +114,19 @@ func (c *Conversions) Finish(v *Vm, err error) {
 	}
 }
 
+// WithPrimitive is WithPrimitives for a list of one value, taken and handed
+// to body by value. WithPrimitives hands its slice to body, so a caller's
+// slice literal escapes to the heap on every call; here a primitive, which
+// converts to itself and spends nothing, needs no slice at all.
+func (v *Vm) WithPrimitive(hint Hint, value Value, coerce bool, body func(Value) (Value, error)) (Value, error) {
+	if value.Kind != KindObj {
+		return body(value)
+	}
+	return v.WithPrimitives([]Hint{hint}, []Value{value}, coerce, func(p []Value) (Value, error) {
+		return body(p[0])
+	})
+}
+
 // WithPrimitives is psychoscript's with_primitive_list: values are the
 // built-in's one list of conversions, and body runs on the primitives.
 func (v *Vm) WithPrimitives(hints []Hint, values []Value, coerce bool, body func([]Value) (Value, error)) (Value, error) {

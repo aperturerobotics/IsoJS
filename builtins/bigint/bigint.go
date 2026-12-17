@@ -414,9 +414,8 @@ func Setup(v *vm.VM) {
 // bigintCall is BigInt(value): its argument is psychoscript's one list of
 // conversions, with the number hint.
 func bigintCall(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
-	return v.WithPrimitives([]vm.Hint{vm.HintNumber}, []vm.Value{vm.Arg(args, 0)}, false, func(p []vm.Value) (vm.Value, error) {
+	return v.WithPrimitive(vm.HintNumber, vm.Arg(args, 0), false, func(prim vm.Value) (vm.Value, error) {
 		// Convert exact integer numbers, or delegate to BigIntOf.
-		prim := p[0]
 		if prim.Kind != vm.KindNum {
 			return BigIntOf(v, prim)
 		}
@@ -435,7 +434,13 @@ func bigintCall(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, er
 // wrapBits is asIntN and asUintN: both arguments are psychoscript's one
 // list of conversions, with the number hint, before the width is checked.
 func wrapBits(v *vm.VM, args []vm.Value, signed bool) (vm.Value, error) {
-	return v.WithPrimitives([]vm.Hint{vm.HintNumber}, []vm.Value{vm.Arg(args, 0), vm.Arg(args, 1)}, false, func(p []vm.Value) (vm.Value, error) {
+	// Primitives convert to themselves and spend nothing, so they wrap
+	// without the list, whose slice would escape through WithPrimitives.
+	bits, val := vm.Arg(args, 0), vm.Arg(args, 1)
+	if bits.Kind != vm.KindObj && val.Kind != vm.KindObj {
+		return wrapPrims(v, bits, val, signed)
+	}
+	return v.WithPrimitives([]vm.Hint{vm.HintNumber}, []vm.Value{bits, val}, false, func(p []vm.Value) (vm.Value, error) {
 		return wrapPrims(v, p[0], p[1], signed)
 	})
 }

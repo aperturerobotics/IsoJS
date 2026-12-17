@@ -37,3 +37,37 @@ func TestNativeArgsSurviveBorrowingCalls(t *testing.T) {
 		}
 	}
 }
+
+// TestStringMethodsBorrowAcrossConversions checks that String methods, which
+// borrow their arguments, still read the right arguments after converting an
+// object receiver or argument runs program code. That code's frames reuse the
+// operand stack the borrowed view points into, so a method must copy every
+// argument before its first conversion.
+func TestStringMethodsBorrowAcrossConversions(t *testing.T) {
+	// Each conversion calls clobber, whose frame overwrites the stack slots
+	// the method's arguments were passed in. The methods are called as
+	// properties, since Function.prototype.call would pass them a copy.
+	s := engine.NewSessionWithConfig(engine.SessionConfig{})
+	got, err := s.EvalRawContext(context.Background(), `
+		function clobber(a, b, c, d, e, f) { return a + b + c + d + e + f; }
+		const p = String.prototype;
+		const recv = {
+			toString() { clobber(1, 2, 3, 4, 5, 6); return "a-b-c"; },
+			replace: p.replace, split: p.split, concat: p.concat,
+		};
+		const len = { valueOf() { clobber(7, 7, 7, 7, 7, 7); return 5; } };
+		return [
+			recv.replace("-", "+"),
+			recv.split("-", 2).join(","),
+			recv.concat("X", "Y"),
+			"ab".padEnd(len, "xy"),
+		].join("|");`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Compare against the values passed.
+	if want := `"a+b-c|a,b|a-b-cXY|abxyx"`; s.Format(got) != want {
+		t.Fatalf("got %s, want %s", s.Format(got), want)
+	}
+}

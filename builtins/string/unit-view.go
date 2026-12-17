@@ -158,7 +158,7 @@ func (u unitView) rfind(needle string, from int) int {
 // returned function borrows its arguments: only the general path can call
 // another function, so it owns a copy of them first.
 func unitMethod(name string, body unitBody) jsvm.HostFn {
-	general := strMethod(name, func(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
+	general := strMethod(name, func(v *jsvm.Vm, _ jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
 		return body(v, unitView{s: s}, args)
 	})
 	if body == nil {

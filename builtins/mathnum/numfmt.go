@@ -1,7 +1,6 @@
 package builtins
 
 import (
-	"fmt"
 	"math"
 	"math/big"
 	"strconv"
@@ -93,60 +92,7 @@ func BigToFloat64(b *big.Int) float64 {
 
 // NumToString formats a float64 according to ECMA-262 Number::toString(x, 10).
 func NumToString(x float64) string {
-	// Handle special IEEE 754 values first.
-	if math.IsNaN(x) {
-		return "NaN"
-	}
-	if x == 0 {
-		return "0"
-	}
-	if math.IsInf(x, 1) {
-		return "Infinity"
-	}
-	if math.IsInf(x, -1) {
-		return "-Infinity"
-	}
-	if x < 0 {
-		return "-" + NumToString(-x)
-	}
-
-	// Use Go's shortest decimal representation, then adjust exponent formatting to JS rules.
-	s := strconv.FormatFloat(x, 'e', -1, 64)
-	eIdx := strings.IndexByte(s, 'e')
-	mant := s[:eIdx]
-	exp, _ := strconv.Atoi(s[eIdx+1:])
-	digits := strings.ReplaceAll(mant, ".", "")
-
-	// Trim trailing zeros that may appear if mantissa had decimals.
-	digits = strings.TrimRight(digits, "0")
-	if digits == "" {
-		digits = "0"
-	}
-	k := len(digits)
-	n := exp + 1
-
-	// Format in fixed notation for 1e-6 <= x < 1e21 per ECMA-262.
-	if k <= n && n <= 21 {
-		return digits + strings.Repeat("0", n-k)
-	}
-	if 0 < n && n <= 21 {
-		return digits[:n] + "." + digits[n:]
-	}
-	if -6 < n && n <= 0 {
-		return "0." + strings.Repeat("0", -n) + digits
-	}
-
-	// Scientific notation without leading zero in exponent.
-	expSign := "+"
-	expAbs := n - 1
-	if expAbs < 0 {
-		expSign = "-"
-		expAbs = -expAbs
-	}
-	if k == 1 {
-		return fmt.Sprintf("%se%s%d", digits, expSign, expAbs)
-	}
-	return fmt.Sprintf("%s.%se%s%d", digits[:1], digits[1:], expSign, expAbs)
+	return value.NumToString(x)
 }
 
 // NumToFixed formats a non-negative finite float64 with exactly digits

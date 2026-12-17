@@ -288,12 +288,12 @@ func installLiveNumber(v *jsvm.Vm) {
 	parseInt := v.BorrowArgs(v.NativeFunction("parseInt", 2, lParseInt, jsvm.UndefVal()))
 	parseFloat := v.BorrowArgs(v.NativeFunction("parseFloat", 1, lParseFloat, jsvm.UndefVal()))
 	v.Methods(ctor.Obj(), []jsvm.MethodSpec{
-		{Name: "isInteger", Length: 1, Fn: numPred(func(n float64) bool { return isFiniteNum(n) && math.Trunc(n) == n })},
-		{Name: "isFinite", Length: 1, Fn: numPred(isFiniteNum)},
-		{Name: "isNaN", Length: 1, Fn: numPred(math.IsNaN)},
+		{Name: "isInteger", Length: 1, Fn: numPred(func(n float64) bool { return isFiniteNum(n) && math.Trunc(n) == n }), BorrowsArgs: true},
+		{Name: "isFinite", Length: 1, Fn: numPred(isFiniteNum), BorrowsArgs: true},
+		{Name: "isNaN", Length: 1, Fn: numPred(math.IsNaN), BorrowsArgs: true},
 		{Name: "isSafeInteger", Length: 1, Fn: numPred(func(n float64) bool {
 			return isFiniteNum(n) && math.Trunc(n) == n && math.Abs(n) <= MaxSafeInteger
-		})},
+		}), BorrowsArgs: true},
 	})
 	v.DefineHidden(ctor.Obj(), v.Atoms.Intern("parseInt"), parseInt)
 	v.DefineHidden(ctor.Obj(), v.Atoms.Intern("parseFloat"), parseFloat)
@@ -301,8 +301,8 @@ func installLiveNumber(v *jsvm.Vm) {
 	// Number.parseInt and parseFloat are the same objects as the globals.
 	v.Global("parseInt", parseInt)
 	v.Global("parseFloat", parseFloat)
-	v.Global("isNaN", v.NativeFunction("isNaN", 1, coercedPred(math.IsNaN), jsvm.UndefVal()))
-	v.Global("isFinite", v.NativeFunction("isFinite", 1, coercedPred(isFiniteNum), jsvm.UndefVal()))
+	v.Global("isNaN", v.BorrowArgs(v.NativeFunction("isNaN", 1, coercedPred(math.IsNaN), jsvm.UndefVal())))
+	v.Global("isFinite", v.BorrowArgs(v.NativeFunction("isFinite", 1, coercedPred(isFiniteNum), jsvm.UndefVal())))
 
 	// Install Number.prototype. The numFormatting methods borrow their
 	// arguments, as numFormatting documents.
@@ -336,8 +336,8 @@ func numPred(p func(float64) bool) jsvm.HostFn {
 // list of one conversion with the number hint.
 func coercedPred(p func(float64) bool) jsvm.HostFn {
 	return func(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-		return v.WithPrimitives(numberHint, []jsvm.Value{jsvm.Arg(args, 0)}, false, func(conv []jsvm.Value) (jsvm.Value, error) {
-			n, err := v.ToNumber(conv[0])
+		return v.WithPrimitive(jsvm.HintNumber, jsvm.Arg(args, 0), false, func(conv jsvm.Value) (jsvm.Value, error) {
+			n, err := v.ToNumber(conv)
 			return jsvm.BoolValue(p(n)), err
 		})
 	}
@@ -377,24 +377,35 @@ func lNumberCtor(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsv
 // lParseInt is parseInt: the text and the radix are one list of
 // conversions, with the string and number hints.
 func lParseInt(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	listed := []jsvm.Value{jsvm.Arg(args, 0), jsvm.Arg(args, 1)}
+	// Primitives convert to themselves and spend nothing, so they parse
+	// without the list, whose slice would escape through WithPrimitives.
+	text, radix := jsvm.Arg(args, 0), jsvm.Arg(args, 1)
+	if text.Kind != jsvm.KindObj && radix.Kind != jsvm.KindObj {
+		return parseIntPrims(v, text, radix)
+	}
+	listed := []jsvm.Value{text, radix}
 	return v.WithPrimitives(parseIntHints, listed, false, func(conv []jsvm.Value) (jsvm.Value, error) {
-		// Convert the text, and parse with the detected radix when none is
-		// given, otherwise with the radix converted to an int32.
-		s, err := v.ToString(conv[0])
-		if err != nil {
-			return jsvm.UndefVal(), err
-		}
-		radix := conv[1]
-		if radix.Kind == jsvm.KindUndef {
-			return jsvm.NumValue(ParseInt(s, 0, false)), nil
-		}
-		rn, err := v.ToNumber(radix)
-		if err != nil {
-			return jsvm.UndefVal(), err
-		}
-		return jsvm.NumValue(ParseInt(s, int(int32(ToUint32(rn))), true)), nil
+		return parseIntPrims(v, conv[0], conv[1])
 	})
+}
+
+// parseIntPrims parses the primitive text with the primitive radix: the
+// detected radix when none is given, otherwise the radix converted to an
+// int32.
+func parseIntPrims(v *jsvm.Vm, text, radix jsvm.Value) (jsvm.Value, error) {
+	// Convert the text, then the radix when there is one.
+	s, err := v.ToString(text)
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	if radix.Kind == jsvm.KindUndef {
+		return jsvm.NumValue(ParseInt(s, 0, false)), nil
+	}
+	rn, err := v.ToNumber(radix)
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	return jsvm.NumValue(ParseInt(s, int(int32(ToUint32(rn))), true)), nil
 }
 
 // parseIntHints are parseInt's conversion hints: the text, then the radix.
@@ -402,8 +413,8 @@ var parseIntHints = []jsvm.Hint{jsvm.HintString, jsvm.HintNumber}
 
 // lParseFloat is parseFloat: its text is a list of one conversion.
 func lParseFloat(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	return v.WithPrimitives(stringHint, []jsvm.Value{jsvm.Arg(args, 0)}, false, func(conv []jsvm.Value) (jsvm.Value, error) {
-		s, err := v.ToString(conv[0])
+	return v.WithPrimitive(jsvm.HintString, jsvm.Arg(args, 0), false, func(conv jsvm.Value) (jsvm.Value, error) {
+		s, err := v.ToString(conv)
 		if err != nil {
 			return jsvm.UndefVal(), err
 		}
