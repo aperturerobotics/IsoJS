@@ -241,6 +241,19 @@ func (r *CallbackRunner) ResultTo(dst *Value) {
 	copyWords(dst, &r.Result)
 }
 
+// Truthy reports ToBoolean of r.Result. It reads the kind and payload in
+// place, since a whole Value copy of the result Run wrote by words would
+// stall; booleans and numbers, the common predicate results, skip the call.
+func (r *CallbackRunner) Truthy() bool {
+	switch res := &r.Result; res.Kind {
+	case KindBool:
+		return res.Bool
+	case KindNum:
+		return res.Num != 0 && !math.IsNaN(res.Num)
+	}
+	return r.v.truthy(r.Result)
+}
+
 // Run is Call leaving the result in r.Result, undefined on a throw, for a
 // caller to read in place. A Value is passed in memory, so each function it
 // is returned through stores and reloads it, and a callback method reading

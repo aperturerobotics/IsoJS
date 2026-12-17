@@ -1023,7 +1023,8 @@ func aFlatMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 		if err := fn.call(el, i); err != nil {
 			return vm.UndefVal(), err
 		}
-		res := fn.run.Result
+		var res vm.Value
+		fn.run.ResultTo(&res)
 		if res.Kind == vm.KindObj && v.IsArray(res) {
 			if !flattenInto(v, res.Obj(), 0, v.MaxArrayLength(), &out) {
 				return vm.UndefVal(), v.ThrowRangeError("Invalid array length")

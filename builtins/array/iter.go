@@ -122,7 +122,7 @@ func aFilter(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error
 	// Visit each element the array holds, reading it live.
 	err = eachWalk(v, id, v.ArrayLen(id), func(el vm.Value, i int) (bool, error) {
 		err := fn.call(el, i)
-		if err == nil && v.Truthy(fn.run.Result) {
+		if err == nil && fn.run.Truthy() {
 			out = vm.AppendItems(out, el)
 		}
 		return false, err
@@ -161,7 +161,7 @@ func someEvery(v *vm.VM, this vm.Value, args []vm.Value, method string, want boo
 	found := false
 	err = eachWalk(v, id, v.ArrayLen(id), func(el vm.Value, i int) (bool, error) {
 		err := fn.call(el, i)
-		found = err == nil && v.Truthy(fn.run.Result) == want
+		found = err == nil && fn.run.Truthy() == want
 		return found, err
 	})
 	if err != nil {
@@ -198,7 +198,7 @@ func findScan(v *vm.VM, this vm.Value, args []vm.Value, method string, reverse, 
 		if err := fn.call(el, i); err != nil {
 			return vm.UndefVal(), err
 		}
-		if v.Truthy(fn.run.Result) {
+		if fn.run.Truthy() {
 			v.BytecodeBuiltin()
 			if returnIndex {
 				return vm.NumVal(float64(i)), nil
