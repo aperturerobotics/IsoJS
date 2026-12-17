@@ -51,6 +51,7 @@ func eachWalk(v *vm.VM, id vm.Id, n int, visit func(el vm.Value, i int) (bool, e
 	// Walk the indexes, or a sparse array's visit order, charging the holes
 	// the order skips.
 	order := visitOrder(v, id, n)
+	o := v.Obj(id)
 	walked := 0
 	for k := 0; ; k++ {
 		i, ok := visitAt(order, n, k)
@@ -59,7 +60,7 @@ func eachWalk(v *vm.VM, id vm.Id, n int, visit func(el vm.Value, i int) (bool, e
 		}
 		v.FuelSteps(i - walked)
 		walked = i + 1
-		if el, ok := present(v, id, i); ok {
+		if el, ok := present(v, o, id, i); ok {
 			stop, err := visit(el, i)
 			if err != nil {
 				return err
@@ -94,19 +95,24 @@ func aMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	}
 	fn := newIterCallback(v, cb, vm.Arg(args, 1), this)
 	out := make([]vm.Value, v.ArrayLen(id))
-	for i := range out {
-		out[i] = vm.UninitVal()
-	}
 
 	// Allocate the result before the walk and hold it while the callbacks
 	// run, as psychoscript's a_map keeps its out array in a frame slot, so a
 	// heap measure inside a callback counts the results mapped so far. The
-	// array aliases out, so each write below lands in it.
+	// array aliases out, so each write below lands in it. No program sees it
+	// until map returns, so a slot the walk has not reached may read as
+	// undefined until then.
 	arr := v.NewArray(out)
 	defer v.Release(v.Hold(arr))
 
-	// Visit each element the array holds, reading it live.
+	// Visit each element the array holds, reading it live. The walk visits
+	// indexes in ascending order, so the slots it passes over are the holes;
+	// marking them as it goes writes each slot of a dense result once.
+	next := 0
 	err = eachWalk(v, id, v.ArrayLen(id), func(el vm.Value, i int) (bool, error) {
+		// Mark the holes before i, then store the callback's result at i.
+		markHoles(out[next:i])
+		next = i + 1
 		err := fn.call(el, i)
 		fn.run.ResultTo(&out[i])
 		v.MarkContained(out[i])
@@ -115,7 +121,15 @@ func aMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	if err != nil {
 		return vm.UndefVal(), err
 	}
+	markHoles(out[next:])
 	return arr, nil
+}
+
+// markHoles marks each slot of s as a hole.
+func markHoles(s []vm.Value) {
+	for i := range s {
+		s[i] = vm.UninitVal()
+	}
 }
 
 func aFilter(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
@@ -209,8 +223,9 @@ func findScan(v *vm.VM, this vm.Value, args []vm.Value, method string, reverse, 
 	if reverse {
 		start, end, step = n-1, -1, -1
 	}
+	o := v.Obj(id)
 	for i := start; i != end; i += step {
-		el := item(v, id, i)
+		el := item(v, o, id, i)
 		if err := fn.call(el, i); err != nil {
 			return vm.UndefVal(), err
 		}
@@ -273,6 +288,7 @@ func reduceScan(v *vm.VM, this vm.Value, args []vm.Value, method string, reverse
 	// accumulator.
 	n := v.ArrayLen(id)
 	order := visitOrder(v, id, n)
+	o := v.Obj(id)
 	steps := n
 	if order != nil {
 		steps = len(order)
@@ -293,7 +309,7 @@ func reduceScan(v *vm.VM, this vm.Value, args []vm.Value, method string, reverse
 			v.FuelSteps(at - walked)
 			walked = at + 1
 		}
-		el, ok := present(v, id, i)
+		el, ok := present(v, o, id, i)
 		if !ok {
 			v.FuelStep()
 			continue

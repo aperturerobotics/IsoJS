@@ -141,20 +141,24 @@ func denseId(v *vm.VM, this vm.Value, method string) (vm.Id, error) {
 	return id, nil
 }
 
-// item reads element i as the array holds it: a hole or a missing far
-// element reads as undefined, without looking at the prototypes.
-func item(v *vm.VM, id vm.Id, i int) vm.Value {
-	if items := denseItems(v, id); i < len(items) {
+// item reads element i of array id, whose object is o (see present), as
+// the array holds it: a hole or a missing far element reads as undefined,
+// without looking at the prototypes.
+func item(v *vm.VM, o *vm.Obj, id vm.Id, i int) vm.Value {
+	if items := o.Items; i < len(items) {
 		return undefHole(items[i])
 	}
 	el, _ := v.OwnFarElement(id, i)
 	return undefHole(el)
 }
 
-// present reads element i when the array holds it as its own, as the
-// callback methods test i in array; holes are absent.
-func present(v *vm.VM, id vm.Id, i int) (vm.Value, bool) {
-	if items := denseItems(v, id); i < len(items) {
+// present reads element i of array id, whose object is o, when the array
+// holds it as its own, as the callback methods test i in array; holes are
+// absent. A walk looks o up once: the heap never moves an object, and a
+// callback can neither reset the heap nor free the receiver it was given,
+// so o stays the array's for the walk while present reads its items live.
+func present(v *vm.VM, o *vm.Obj, id vm.Id, i int) (vm.Value, bool) {
+	if items := o.Items; i < len(items) {
 		return items[i], !items[i].IsUninit()
 	}
 	return v.OwnFarElement(id, i)
@@ -864,7 +868,7 @@ func aAt(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	if f < 0 || f >= float64(n) {
 		return vm.UndefVal(), nil
 	}
-	return item(v, id, int(f)), nil
+	return item(v, v.Obj(id), id, int(f)), nil
 }
 
 func aWith(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
@@ -934,12 +938,11 @@ func aSlice(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 	}
 	out := make([]vm.Value, end-start)
 	items := denseItems(v, id)
-	for i := range out {
-		out[i] = vm.UninitVal()
-	}
+	copied := 0
 	if start < len(items) {
-		copy(out, items[start:min(end, len(items))])
+		copied = copy(out, items[start:min(end, len(items))])
 	}
+	markHoles(out[copied:])
 	if v.IsSparse(id) {
 		for _, e := range v.SparseTail(id) {
 			if e.Index >= start && e.Index < end {
@@ -1049,6 +1052,7 @@ func aFlatMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 	fn := newIterCallback(v, cb, vm.Arg(args, 1), this)
 	n := v.ArrayLen(id)
 	order := visitOrder(v, id, n)
+	o := v.Obj(id)
 	var out []vm.Value
 
 	// Hold each callback result while later callbacks run, as psychoscript
@@ -1061,7 +1065,7 @@ func aFlatMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 		if !ok {
 			break
 		}
-		el, ok := present(v, id, i)
+		el, ok := present(v, o, id, i)
 		if !ok {
 			continue
 		}
