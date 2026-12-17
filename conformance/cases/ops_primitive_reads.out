@@ -1,0 +1,25 @@
+big "4"
+bigproto false
+symproto false
+numproto false
+symdesc "Symbol.iterator"
+bigkp false
+symkp false
+strkp false
+strk5 [null,"b"]
+create [2,3,null]
+create2 [4,null,6]
+dthen "function"
+dproto false
+dctor true
+setdesc throws TypeError Cannot create property 'description' on symbol 'Symbol(Symbol.iterator)'.
+setlen throws TypeError Only data fields may be assigned.
+setbp throws TypeError Cannot create property '__proto__' on bigint '1'.
+setnk throws TypeError Cannot create property '__proto__' on number '5'.
+setsd throws TypeError Cannot set property 'description' of a data object which has only a getter.
+setsk throws TypeError Cannot set property 'description' of a data object which has only a getter.
+setcaller throws TypeError 'caller' and 'arguments' are restricted function properties and cannot be accessed in this context.
+ie [1554,null]
+ap ["P",null]
+mai "[object Array Iterator]"
+vals "[object Array Iterator][object Map Iterator][object String Iterator]"

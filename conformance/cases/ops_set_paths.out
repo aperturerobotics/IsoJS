@@ -1,0 +1,23 @@
+deep throws TypeError Object assignment result contains a circular value.
+wide throws TypeError Object assignment result contains a circular value.
+wide2 throws TypeError Object assignment result contains a circular value.
+arrw throws TypeError Array.push result contains a circular value.
+mapw 1
+setw 1
+fnw 1
+errw throws TypeError Object assignment result contains a circular value.
+ndef throws TypeError Cannot read properties of undefined (reading '1').
+nnul throws TypeError Cannot read properties of null (reading 'a').
+nund throws TypeError Cannot read properties of undefined (reading 'x').
+nnul2 throws TypeError Cannot read properties of null (reading 'x').
+nundc throws TypeError Cannot read properties of undefined (reading 'x').
+nnulc throws TypeError Cannot read properties of null (reading 'q').
+taset [0,5,7,9]
+pe throws TypeError Cannot add property 1, object is not extensible.
+pe2 throws TypeError Cannot add property 1, object is not extensible.
+ps [1,2,3,4]
+plen [5,[1]]
+apset throws TypeError Accessor properties are not supported on array elements; store the value or use a plain object.
+numset 1
+strset 2
+objset [2,2]
