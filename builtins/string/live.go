@@ -601,30 +601,46 @@ func lRaw(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, e
 		return jsvm.UndefVal(), v.ThrowRangeError("Invalid array length")
 	}
 
-	// Join each raw string, followed by its substitution, enforcing the maximum
-	// string length.
-	var b wtf8Builder
+	// Read every raw string, each but the last followed by its substitution,
+	// before converting any part: psychoscript reads the template's getters
+	// ahead (raw_parts under reading), so they run before any toString.
+	parts := make([]jsvm.Value, 0, 2*int(count))
 	for i := 0; i < int(count); i++ {
 		p, err := v.Get(raw.Obj(), v.Atoms.Intern(strconv.Itoa(i)))
 		if err != nil {
 			return jsvm.UndefVal(), err
 		}
-		t, err := ltext(v, p)
-		if err != nil {
-			return jsvm.UndefVal(), err
-		}
-		b.WriteString(t)
+		parts = append(parts, p)
 		if i+1 < int(count) && i+1 < len(args) {
-			if t, err = ltext(v, args[i+1]); err != nil {
-				return jsvm.UndefVal(), err
-			}
-			b.WriteString(t)
-		}
-		if b.Len() > DefaultMaxStringLength {
-			return jsvm.UndefVal(), v.ThrowRangeError("Invalid string length")
+			parts = append(parts, args[i+1])
 		}
 	}
-	return lnewStr(v, b.String())
+
+	// Convert the parts as one list, then join their text. A part past the
+	// maximum string length is still converted, so a later part that cannot
+	// become a string fails first, as psychoscript checks the length once
+	// the whole text is built; the builder stops growing at the limit.
+	return v.WithPrimitives([]jsvm.Hint{jsvm.HintString}, parts, true, func(prims []jsvm.Value) (jsvm.Value, error) {
+		// Append each part's text until the limit is passed.
+		var b wtf8Builder
+		over := false
+		for _, p := range prims {
+			t, err := ltext(v, p)
+			if err != nil {
+				return jsvm.UndefVal(), err
+			}
+			if !over {
+				b.WriteString(t)
+				over = b.Len() > DefaultMaxStringLength
+			}
+		}
+
+		// Fail a text past the limit only after every part converted.
+		if over {
+			return jsvm.UndefVal(), v.ThrowRangeError("Invalid string length")
+		}
+		return lnewStr(v, b.String())
+	})
 }
 
 // ---------- character access ----------

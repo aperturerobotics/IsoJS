@@ -1,0 +1,12 @@
+get 0
+get 2
+sub 1
+toString 1
+a-b7c
+sub 2
+xSymbol(Symbol.iterator)y+z
+get first
+RangeError stop
+prefers toString
+m0n
+a1b2c
