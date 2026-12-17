@@ -431,11 +431,19 @@ func (p *parser) str() (string, error) {
 	start := p.i
 	var out strings.Builder
 	for {
+		// Skip the run of bytes that need no attention, one table load each.
+		i := p.i
+		for i < len(p.text) && strPlain[p.text[i]] {
+			i++
+		}
+		p.i = i
 		if p.i >= len(p.text) {
 			return "", p.error()
 		}
-		switch c := p.text[p.i]; {
-		case c == '"':
+
+		// The run ends at a quote, an escape or a control character.
+		switch p.text[p.i] {
+		case '"':
 			run := p.text[start:p.i]
 			p.i++
 			if out.Len() == 0 {
@@ -443,19 +451,26 @@ func (p *parser) str() (string, error) {
 			}
 			out.WriteString(run)
 			return out.String(), nil
-		case c == '\\':
+		case '\\':
 			out.WriteString(p.text[start:p.i])
 			if err := p.escape(&out); err != nil {
 				return "", err
 			}
 			start = p.i
-		case c < 0x20:
-			return "", p.error()
 		default:
-			p.i++
+			return "", p.error()
 		}
 	}
 }
+
+// strPlain marks the bytes a string literal holds as they are: every byte
+// but the quote, the backslash and the control characters below 0x20.
+var strPlain = func() (t [256]bool) {
+	for c := range t {
+		t[c] = c >= 0x20 && c != '"' && c != '\\'
+	}
+	return t
+}()
 
 // escapes maps each single-character escape to the byte it stands for.
 var escapes = map[byte]byte{'"': '"', '\\': '\\', '/': '/', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t'}
