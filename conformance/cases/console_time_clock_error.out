@@ -1,0 +1,5 @@
+[warn] No such label 'a' for console.timeEnd()
+[warn] No such label 'b' for console.timeLog()
+time Error clock unavailable
+timeEnd ok
+timeLog ok

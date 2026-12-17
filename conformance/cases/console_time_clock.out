@@ -1,0 +1,5 @@
+a: 0.000ms x
+a: 0.000ms
+[warn] Label 'default' already exists for console.time()
+default: 0.000ms
+[warn] No such label 'missing' for console.timeEnd()

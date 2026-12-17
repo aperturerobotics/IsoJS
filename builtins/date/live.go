@@ -102,7 +102,7 @@ func toNumbers(v *jsvm.Vm, args []jsvm.Value) ([]float64, error) {
 func liveDateCtor(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 	// Without new the result is the current time's text.
 	if this.Kind != jsvm.KindUninit {
-		now, err := liveNow(v)
+		now, err := NowMS(v)
 		if err != nil {
 			return jsvm.UndefValue(), err
 		}
@@ -125,7 +125,7 @@ func ctorTime(v *jsvm.Vm, c *jsvm.Conversions, args []jsvm.Value) (float64, erro
 	// Now, or calendar components past one argument.
 	switch len(args) {
 	case 0:
-		now, err := liveNow(v)
+		now, err := NowMS(v)
 		return TimeClip(now), err
 	case 1:
 	default:
@@ -154,16 +154,17 @@ func ctorTime(v *jsvm.Vm, c *jsvm.Conversions, args []jsvm.Value) (float64, erro
 
 // liveDateNow is Date.now.
 func liveDateNow(v *jsvm.Vm, _ jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	now, err := liveNow(v)
+	now, err := NowMS(v)
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
 	return jsvm.NumValue(TimeClip(now)), nil
 }
 
-// liveNow is the run clock's current time, or the host's without one. A
-// clock's error throws as an Error with its text, as psychoscript's does.
-func liveNow(v *jsvm.Vm) (float64, error) {
+// NowMS is the run clock's current time, or the host's without one,
+// psychoscript's date::now_ms. A clock's error throws as an Error with its
+// text, as psychoscript's does.
+func NowMS(v *jsvm.Vm) (float64, error) {
 	if v.DateClock == nil {
 		return SystemNowMS(), nil
 	}

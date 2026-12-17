@@ -1,3 +1,4 @@
+// clock: now=0 zones=UTC:0
 function t(name, f) { try { var r = f(); console.log(name, typeof r === "string" ? r : JSON.stringify(r)); } catch (e) { console.log(name, "throws", e.constructor.name, e.message); } }
 t("objCtor", () => [typeof Object(5), typeof new Object({}), typeof Object(Symbol.iterator), typeof Object(1n), Object(null) instanceof Object]);
 t("objCtorNew", () => [typeof new Object(Symbol.iterator), typeof new Object("s")]);

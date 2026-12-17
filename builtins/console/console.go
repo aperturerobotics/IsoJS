@@ -304,28 +304,37 @@ func (s *state) time(m *vm.VM, args []vm.Value) error {
 	if err != nil {
 		return err
 	}
+	now, err := date.NowMS(m)
+	if err != nil {
+		return err
+	}
 	if find(s.timers, name) != nil {
 		s.push("[warn] ", "Label '"+name+"' already exists for console.time()")
 		return nil
 	}
-	s.timers = append(s.timers, labelNum{name, date.SystemNowMS()})
+	s.timers = append(s.timers, labelNum{name, now})
 	return nil
 }
 
 // elapsed is the time since the label's time as Node shows it, or "" after
-// logging a warning when it has none.
-func (s *state) elapsed(name, method string) string {
+// logging a warning when it has none. Timers read the run's clock, as
+// psychoscript's console_elapsed does, so a fixture clock fixes them.
+func (s *state) elapsed(m *vm.VM, name, method string) (string, error) {
 	// Warn for a label never started, else show the time in ms or s.
 	t := find(s.timers, name)
 	if t == nil {
 		s.push("[warn] ", "No such label '"+name+"' for console."+method+"()")
-		return ""
+		return "", nil
 	}
-	ms := date.SystemNowMS() - t.n
+	now, err := date.NowMS(m)
+	if err != nil {
+		return "", err
+	}
+	ms := now - t.n
 	if ms < 1000 {
-		return mathnum.NumToFixed(ms, 3) + "ms"
+		return mathnum.NumToFixed(ms, 3) + "ms", nil
 	}
-	return mathnum.NumToFixed(ms/1000, 3) + "s"
+	return mathnum.NumToFixed(ms/1000, 3) + "s", nil
 }
 
 // timeLog is console.timeLog.
@@ -335,9 +344,9 @@ func (s *state) timeLog(m *vm.VM, args []vm.Value) error {
 	if err != nil {
 		return err
 	}
-	t := s.elapsed(name, "timeLog")
-	if t == "" {
-		return nil
+	t, err := s.elapsed(m, name, "timeLog")
+	if err != nil || t == "" {
+		return err
 	}
 
 	// Append each further argument as console.log shows it.
@@ -364,9 +373,9 @@ func (s *state) timeEnd(m *vm.VM, args []vm.Value) error {
 	if err != nil {
 		return err
 	}
-	t := s.elapsed(name, "timeEnd")
-	if t == "" {
-		return nil
+	t, err := s.elapsed(m, name, "timeEnd")
+	if err != nil || t == "" {
+		return err
 	}
 
 	// Drop the timer, then log its time.
