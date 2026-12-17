@@ -962,16 +962,22 @@ func (v *Vm) pairedStringVal(s string) Value {
 // ASCIIStringVal is StringVal for text s that the caller knows is all
 // ASCII, such as a slice of ASCII text: it skips the mark pass and records
 // the unit count, so a later length or unit read does not measure s.
-func (v *Vm) ASCIIStringVal(s string) Value {
+func (v *Vm) ASCIIStringVal(s string) Value { return StrValue(v.ASCIIStr(s)) }
+
+// ASCIIStr is ASCIIStringVal returning the string's id in a register. A
+// caller filling a Value slot builds the Value there itself: a Value
+// returned through memory is written in narrow stores, and a whole Value
+// load right after them cannot be forwarded and stalls.
+func (v *Vm) ASCIIStr(s string) StrID {
 	// One character is the shared string; other text takes a new slot.
 	if len(s) == 1 && int(s[0]) < len(v.CharVals) {
-		return v.CharVals[s[0]]
+		return v.CharVals[s[0]].Str()
 	}
 	if v.Atoms.Len() >= v.caps.strings {
 		v.stringsFull()
 	}
 	v.chargeHeap(stringBytes + 2*uint64(len(s)))
-	return StrValue(v.Atoms.allocASCII(s))
+	return v.Atoms.allocASCII(s)
 }
 
 // StringOfStr allocates a string value copying borrowed text s.

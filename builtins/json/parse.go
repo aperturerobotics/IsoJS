@@ -149,7 +149,8 @@ func (p *parser) value() (jsvm.Value, error) {
 
 	// A primitive's snapshot is its source text.
 	start := p.i
-	val, err := p.scalar(p.text[p.i])
+	var val jsvm.Value
+	err := p.scalarInto(&val)
 	if err != nil || !p.snapshots {
 		return val, err
 	}
@@ -208,12 +209,28 @@ func (p *parser) object() (jsvm.Value, error) {
 		if err != nil {
 			return jsvm.UndefValue(), err
 		}
-		val, err := p.value()
-		if err != nil {
-			return jsvm.UndefValue(), err
-		}
+
+		// The member's slot is pushed before its value is parsed, so a
+		// scalar is built in place (see scalarInto). release clears a slot an
+		// error leaves.
 		a := p.intern(key, len(p.members)-mark)
-		p.members = append(p.members, jsvm.Field{Key: a, Val: val})
+		i := len(p.members)
+		if i == cap(p.members) {
+			p.members = append(p.members, jsvm.Field{})
+		}
+		p.members = p.members[:i+1]
+		p.members[i].Key = a
+		if p.inPlace() {
+			if err := p.scalarInto(&p.members[i].Val); err != nil {
+				return jsvm.UndefValue(), err
+			}
+		} else {
+			val, err := p.value()
+			if err != nil {
+				return jsvm.UndefValue(), err
+			}
+			p.members[i].Val = val
+		}
 		if has {
 			p.v.Define(children, a, p.snapshot)
 		}
@@ -306,15 +323,26 @@ func (p *parser) array() (jsvm.Value, error) {
 	mark := len(p.items)
 	for {
 		p.ws()
-		val, err := p.value()
-		if err != nil {
-			return jsvm.UndefValue(), err
+		i := len(p.items)
+		if i == cap(p.items) {
+			p.items = append(p.items, jsvm.Value{})
 		}
-		n := len(p.items) - mark
+		p.items = p.items[:i+1]
+		if p.inPlace() {
+			if err := p.scalarInto(&p.items[i]); err != nil {
+				return jsvm.UndefValue(), err
+			}
+		} else {
+			val, err := p.value()
+			if err != nil {
+				return jsvm.UndefValue(), err
+			}
+			p.items[i] = val
+		}
+		n := i - mark
 		if n >= p.v.MaxArrayLength() {
 			return jsvm.UndefValue(), p.v.ThrowRangeError("Invalid array length")
 		}
-		p.items = append(p.items, val)
 		if has {
 			p.v.Define(children, p.v.Atoms.Intern(strconv.Itoa(n)), p.snapshot)
 		}
@@ -334,32 +362,50 @@ func (p *parser) array() (jsvm.Value, error) {
 	}
 }
 
-// scalar parses a string, number, true, false or null starting with c.
-func (p *parser) scalar(c byte) (jsvm.Value, error) {
+// inPlace reports whether the next value is a scalar scalarInto may parse
+// straight into its stack slot: not an array or object, whose parse moves
+// the stacks, and not a snapshot, which value records.
+func (p *parser) inPlace() bool {
+	return p.i < len(p.text) && !p.snapshots && p.text[p.i] != '{' && p.text[p.i] != '['
+}
+
+// scalarInto parses a string, number, true, false or null into *dst. Each
+// kind is built in *dst from a register result: a Value returned through
+// memory is written in narrow stores that a whole Value load right after
+// cannot forward from, which stalled every parsed member.
+func (p *parser) scalarInto(dst *jsvm.Value) error {
+	c := p.text[p.i]
 	rest := p.text[p.i:]
 	switch {
 	case c == '"':
 		s, ascii, err := p.str()
 		if err != nil {
-			return jsvm.UndefValue(), err
+			return err
 		}
 		if ascii {
-			return p.v.ASCIIStringVal(s), nil
+			*dst = jsvm.StrValue(p.v.ASCIIStr(s))
+			return nil
 		}
-		return p.v.StrVal(s), nil
+		*dst = p.v.StrVal(s)
 	case strings.HasPrefix(rest, "true"):
 		p.i += 4
-		return jsvm.BoolValue(true), nil
+		*dst = jsvm.BoolValue(true)
 	case strings.HasPrefix(rest, "false"):
 		p.i += 5
-		return jsvm.BoolValue(false), nil
+		*dst = jsvm.BoolValue(false)
 	case strings.HasPrefix(rest, "null"):
 		p.i += 4
-		return jsvm.NullValue(), nil
+		*dst = jsvm.NullValue()
 	case c == '-' || (c >= '0' && c <= '9'):
-		return p.number()
+		n, err := p.number()
+		if err != nil {
+			return err
+		}
+		*dst = jsvm.NumValue(n)
+	default:
+		return p.error()
 	}
-	return jsvm.UndefValue(), p.error()
+	return nil
 }
 
 // digits skips a run of decimal digits and returns how many there were.
@@ -373,7 +419,7 @@ func (p *parser) digits() int {
 
 // number parses a number in RFC 8259 grammar: no leading zero, and digits
 // after a point and in an exponent.
-func (p *parser) number() (jsvm.Value, error) {
+func (p *parser) number() (float64, error) {
 	// The integer part.
 	start := p.i
 	if p.text[p.i] == '-' {
@@ -381,7 +427,7 @@ func (p *parser) number() (jsvm.Value, error) {
 	}
 	intStart := p.i
 	if n := p.digits(); n == 0 || (p.text[intStart] == '0' && n > 1) {
-		return jsvm.UndefValue(), p.error()
+		return 0, p.error()
 	}
 
 	// An optional fraction and exponent, each needing a digit.
@@ -389,7 +435,7 @@ func (p *parser) number() (jsvm.Value, error) {
 	if p.i < len(p.text) && p.text[p.i] == '.' {
 		p.i++
 		if p.digits() == 0 {
-			return jsvm.UndefValue(), p.error()
+			return 0, p.error()
 		}
 	}
 	if p.i == len(p.text) || (p.text[p.i] != 'e' && p.text[p.i] != 'E') {
@@ -397,7 +443,7 @@ func (p *parser) number() (jsvm.Value, error) {
 			if intStart != start {
 				n = -n
 			}
-			return jsvm.NumValue(n), nil
+			return n, nil
 		}
 	}
 	if p.i < len(p.text) && (p.text[p.i] == 'e' || p.text[p.i] == 'E') {
@@ -406,7 +452,7 @@ func (p *parser) number() (jsvm.Value, error) {
 			p.i++
 		}
 		if p.digits() == 0 {
-			return jsvm.UndefValue(), p.error()
+			return 0, p.error()
 		}
 	}
 
@@ -417,7 +463,7 @@ func (p *parser) number() (jsvm.Value, error) {
 			n = math.NaN()
 		}
 	}
-	return jsvm.NumValue(n), nil
+	return n, nil
 }
 
 // exactPow10 holds the powers of ten a float64 represents exactly that

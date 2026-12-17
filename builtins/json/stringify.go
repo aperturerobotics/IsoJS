@@ -791,7 +791,16 @@ func (w *walker) dataEntries(out []entry, obj *jsvm.Obj) ([]entry, bool) {
 		if p.IsAccessor() || p.Flags&jsvm.PropPendingStack != 0 || mayBeIndex(w.v.Atoms.Text(p.Key)) {
 			return out[:mark], false
 		}
-		out = append(out, entry{key: p.Key, val: p.Value})
+
+		// The entry is filled in its slot: built on the stack and copied,
+		// its narrow key store stalled the wide copy's load.
+		n := len(out)
+		if n == cap(out) {
+			out = append(out, entry{})
+		}
+		out = out[:n+1]
+		e := &out[n]
+		e.key, e.val, e.live = p.Key, p.Value, false
 	}
 	return out, true
 }
