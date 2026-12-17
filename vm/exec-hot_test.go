@@ -52,11 +52,25 @@ func TestMarkHotLoops(t *testing.T) {
 		{Code: OpSetProp, C: 1},
 		{Code: OpSetElemDrop},
 		{Code: OpJump, A: 33},
+		{Code: OpSetLocalPop},
+		{Code: OpConst},
+		{Code: OpIterNext, B: 46, Flags: IterNextLoop},
+		{Code: OpIterNext, B: 46},
+		{Code: OpCall},
+		{Code: OpIterNext, B: 50, Flags: IterNextLoop},
 	}
 	MarkHotLoops(code)
 	for i, want := range map[int]bool{3: true, 7: false, 8: false, 12: true, 13: true, 14: false, 17: true, 23: true, 29: false, 32: true, 45: true} {
 		if got := code[i].Flags&LoopHot != 0; got != want {
 			t.Errorf("op %d: LoopHot %v, want %v", i, got, want)
+		}
+	}
+
+	// A for-of back edge takes IterLoopHot, as its IterNextLoop flag
+	// shares LoopHot's bit; a non-loop step is never marked.
+	for i, want := range map[int]bool{48: true, 49: false, 51: false} {
+		if got := code[i].Flags&IterLoopHot != 0; got != want {
+			t.Errorf("op %d: IterLoopHot %v, want %v", i, got, want)
 		}
 	}
 

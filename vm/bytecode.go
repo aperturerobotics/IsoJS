@@ -287,6 +287,11 @@ const (
 	// OpWriteKey validates a computed member key as a write target: obj key -> obj key.
 	// It sits beside the element writes, inside runHot's dense case range.
 	OpWriteKey
+	// OpIterNext steps the iterator in slot A, jumping to B when it is done;
+	// with IterNextLoop in Flags it is a loop's back edge, jumping to B with
+	// the value and falling through when done.
+	// It sits inside runHot's dense case range, which runs a for-of back edge.
+	OpIterNext
 	// OpDelElem deletes a computed member.
 	OpDelElem
 	// OpDefineField defines data property atom A on the object literal under the value.
@@ -392,10 +397,6 @@ const (
 	// OpGetAsyncIter pops an iterable and opens record A for a for await or an async yield* (context in Flags): its [Symbol.asyncIterator](), or
 	// its sync iterator adapted.
 	OpGetAsyncIter
-	// OpIterNext steps the iterator in slot A, jumping to B when it is done;
-	// with IterNextLoop in Flags it is a loop's back edge, jumping to B with
-	// the value and falling through when done.
-	OpIterNext
 	// OpIterStep pushes the next value of the iterator in slot A, or undefined once it is done.
 	OpIterStep
 	// OpIterClose closes the iterator in slot A.

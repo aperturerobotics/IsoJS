@@ -147,6 +147,29 @@ hot:
 			}
 			copyWords(&stk[sp], &stk[sp-1])
 			sp++
+		case OpConst:
+			if sp == len(stk) {
+				break hot
+			}
+			copyWords(&stk[sp], &v.Consts[op.A])
+			sp++
+		case OpIterNext:
+			// A for-of back edge over a dense plain array pushes the next
+			// element and jumps back to its body, charged as a backward jump;
+			// the loop's entry step, its end and every other iterator leave
+			// to runFrames, as does a spent budget or a wanted suspension.
+			if op.Flags&IterNextLoop == 0 || sp == len(stk) || budget <= 1 {
+				break hot
+			}
+			f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+			el := v.iterLoopStep(f, op, base, resumable)
+			pc, budget, sp = f.PC, v.budget, len(v.Stack)
+			if el == nil {
+				break hot
+			}
+			copyWords(&stk[sp], el)
+			sp++
+			continue
 		case OpDup2:
 			// A compound element update's receiver and key, read once and
 			// written once.
@@ -506,12 +529,44 @@ hot:
 	v.budget = budget
 }
 
+// iterLoopStep runs the step of a hot for-of back edge op in the frame at
+// base. On a next element from iterNextFast it charges the step and points
+// f.PC at the loop body; it returns nil, changing nothing, when runFrames
+// must take the step, as for a wanted suspension. It reads the suspension
+// flag and op itself, because runHot holding either across the call spills
+// the registers its arithmetic cases use, 1.6 percent more instructions on
+// a loop that never reaches this case.
+func (v *Vm) iterLoopStep(f *Frame, op *Op, base int, resumable bool) *Value {
+	if resumable && v.SuspendWanted {
+		return nil
+	}
+	el := v.iterNextFast(base + int(op.A))
+	if el != nil {
+		v.budget--
+		f.PC = int(op.B)
+	}
+	return el
+}
+
 // LoopHot marks a loop's back edge, an OpForLoopLt, OpForLoopLe or backward
-// OpJump, whose body from its target up to the back edge holds only opcodes
-// runHot runs. The back edge enters runHot, which then runs whole
-// iterations; a loop that would leave runHot every iteration pays the entry
-// and the write back for nothing, so it stays in runFrames.
+// OpJump (IterLoopHot marks a for-of OpIterNext), whose body from its target
+// up to the back edge holds only opcodes runHot runs. The back edge enters
+// runHot, which then runs whole iterations; a loop that would leave runHot
+// every iteration pays the entry and the write back for nothing, so it stays
+// in runFrames.
 const LoopHot uint8 = 1 << 0
+
+// IterLoopHot is LoopHot for a for-of back edge, an OpIterNext with
+// IterNextLoop, whose low bit IterNextLoop already holds.
+const IterLoopHot uint8 = 1 << 1
+
+// loopHotFlag returns the bit that marks back edge c hot.
+func loopHotFlag(c OpCode) uint8 {
+	if c == OpIterNext {
+		return IterLoopHot
+	}
+	return LoopHot
+}
 
 // MarkHotLoops sets LoopHot on each loop back edge in code whose body runHot
 // can run, and fuses that body's comparison and branch pairs. Engine
@@ -527,6 +582,11 @@ func MarkHotLoops(code []Op) {
 			top = int(op.C)
 		case OpJump:
 			top = int(op.A)
+		case OpIterNext:
+			if op.Flags&IterNextLoop == 0 {
+				continue
+			}
+			top = int(op.B)
 		default:
 			continue
 		}
@@ -538,7 +598,7 @@ func MarkHotLoops(code []Op) {
 			hot = hotOp(code[j].Code)
 		}
 		if hot {
-			op.Flags |= LoopHot
+			op.Flags |= loopHotFlag(op.Code)
 			fuseHotTests(code[top:i])
 		}
 	}
@@ -574,7 +634,7 @@ func hotOp(c OpCode) bool {
 		OpLt, OpLe, OpGt, OpGe, OpStrictEq, OpStrictNe, OpLocalStore, OpJump, OpJumpIfFalse, OpJumpIfTrue,
 		OpJumpNullish, OpJumpUnlessI, OpJumpUnless, OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal,
 		OpForLoopLe, OpArithLocalI, OpGetElem, OpGetPropLocal, OpArithLocalLJump,
-		OpGetProp, OpSetProp, OpWriteKey, OpSetElem, OpSetElemDrop, OpDup2:
+		OpGetProp, OpSetProp, OpWriteKey, OpSetElem, OpSetElemDrop, OpDup2, OpConst, OpIterNext:
 		return true
 	}
 	return false
