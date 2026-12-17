@@ -509,6 +509,20 @@ hot:
 					pc, budget, sp = f.PC, v.budget, len(v.Stack)
 				}
 			case OpLocalStore:
+				// Flags 9 is the fused element read x = arr[i + k], which
+				// localElem answers for a present dense array element or
+				// ASCII string unit; anything else leaves to runFrames. The
+				// state is stored around the leaf call, as for OpGetElem.
+				if op.Flags == 9 {
+					f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+					ok := v.localElem(f, base)
+					pc, budget, sp = f.PC, v.budget, len(v.Stack)
+					if !ok {
+						break hot
+					}
+					break
+				}
+
 				// Flags 0 to 3 pair the local in the high half of A with the
 				// local B, and 4 to 8 with the immediate B.
 				a := &stk[base+int(op.A>>16)]
@@ -546,6 +560,29 @@ hot:
 	f.PC = pc
 	v.Stack = stk[:sp]
 	v.budget = budget
+}
+
+// localElem runs the fused element read x = arr[i + k] at f.PC in the frame
+// at base, the OpLocalStore with Flags 9: the index local sits in the low
+// half of op.B and k in its high half, the array local in the high half of
+// op.A and the target in its low half. It stores the element and reports
+// true when arrayElem answers, and otherwise changes nothing. It reads op
+// itself so runHot holds no operand across the call.
+func (v *Vm) localElem(f *Frame, base int) bool {
+	// Only a number index with a present element answers.
+	op := &f.Func.Code[f.PC]
+	k := &v.Stack[base+int(op.B&0xFFFF)]
+	if k.Kind != KindNum {
+		return false
+	}
+	p := v.arrayElem(&v.Stack[base+int(op.A>>16)], k.Num+float64(int16(op.B>>16)))
+	if p == nil {
+		return false
+	}
+
+	// The element lands in the target local.
+	copyWords(&v.Stack[base+int(op.A&0xFFFF)], p)
+	return true
 }
 
 // iterLoopStep runs the step of a hot for-of back edge op in the frame at
