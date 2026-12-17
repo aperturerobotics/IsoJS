@@ -520,9 +520,10 @@ func safeInteger(v *vm.VM, val vm.Value, name string) (float64, error) {
 	}
 
 	// Node groups the digits of an integer past 2^32 in threes, from the
-	// right of its text.
+	// right of its text. An infinity is no integer: psychoscript tests its
+	// fract, which is NaN, so it shows as Infinity.
 	shown := vm.NumToString(n)
-	if math.Trunc(n) == n && math.Abs(n) > 4294967296 {
+	if !math.IsInf(n, 0) && math.Trunc(n) == n && math.Abs(n) > 4294967296 {
 		shown = groupDigits(shown)
 	}
 	return 0, nodeError(v, "RangeError", fmt.Sprintf("The value of \"%s\" is out of range. It must be %s. Received %s", name, rng, shown), "ERR_OUT_OF_RANGE")

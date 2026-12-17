@@ -1527,6 +1527,19 @@ conversion.rs 1032 invariant convert_next runs only with a pending request
 # Kind::Native id); a namespace callee is a host call.
 conversion.rs 1448,1454 invariant the rerun callee is a native function
 
+# Buffer. node_error's 23 callers all pass "RangeError" or "TypeError"
+# (buffer.rs 101-1274), make_error always gives an object (vm.rs 1653-1661),
+# Uint8Array's constructor property is the native setup made (buffer.rs 175),
+# the {type, data} path already matched Kind::Array (buffer.rs 304) and
+# densify keeps the kind, and every b_numeric is made with Value::Num data
+# (buffer.rs 215).
+builtins/buffer.rs 41 invariant node_error's kind is always RangeError or TypeError, buffer.rs 101-1274
+builtins/buffer.rs 48 invariant make_error returns Value::Obj, vm.rs 1661
+builtins/buffer.rs 90 host-token received() on a Token argument; a Token comes only from a host (ops.rs 2541)
+builtins/buffer.rs 178 invariant Uint8Array.prototype.constructor is the native ctor made at setup
+builtins/buffer.rs 317 invariant the data object matched Kind::Array at buffer.rs 304 and densify keeps it an array
+builtins/buffer.rs 1172 invariant b_numeric's native data is Value::Num(i), buffer.rs 215
+
 # Classes. A class object is the closure the compiler emits right before
 # Op::Class (compiler.rs 6108-6110), its prototype property is FIXED
 # (classes.rs 99), and an Error type's prototype cannot be redefined

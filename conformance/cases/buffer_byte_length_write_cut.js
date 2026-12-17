@@ -1,0 +1,12 @@
+const out = [];
+const t = (name, f) => { try { const r = f(); out.push([name, r instanceof Uint8Array ? Array.from(r) : r]); } catch (e) { out.push([name, e.constructor.name, e.code, e.message]); } };
+t("byteLenU8", () => Buffer.byteLength(new Uint8Array(5)));
+t("byteLenBuf", () => Buffer.byteLength(Buffer.alloc(3)));
+t("byteLenAB", () => Buffer.byteLength(new ArrayBuffer(7)));
+t("byteLenDV", () => Buffer.byteLength(new DataView(new ArrayBuffer(6))));
+t("byteLenF64", () => Buffer.byteLength(new Float64Array(2)));
+t("writeLatin1Cut", () => { const b = Buffer.alloc(2); return [b.write("abcd", "latin1"), Array.from(b)]; });
+t("writeHexCut", () => { const b = Buffer.alloc(2); return [b.write("a1b2c3", "hex"), Array.from(b)]; });
+t("writeB64Cut", () => { const b = Buffer.alloc(2); return [b.write("YWJjZA==", "base64"), Array.from(b)]; });
+t("writeU16Cut", () => { const b = Buffer.alloc(3); return [b.write("abcd", "utf16le"), Array.from(b)]; });
+console.log(JSON.stringify(out));
