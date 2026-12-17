@@ -1,0 +1,6 @@
+b1 {"type":"Buffer","data":[]}
+b2 throws RangeError The argument 'size' is invalid. Received é
+b3 throws TypeError The "offset" argument must be of type number. Received type string ('')
+m1 ["􏿿1","2􏿿",3,1114111]
+m2 [6,5,1114111]
+m3 [2,56319]

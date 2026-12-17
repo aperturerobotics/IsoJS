@@ -1,0 +1,5 @@
+c1 [true,false,true,true,true]
+c2 [false,true,true]
+c3 ["a","é","ü","😀","￿"]
+c4 [3,"e","ä","é",null]
+e1 ["","",0]

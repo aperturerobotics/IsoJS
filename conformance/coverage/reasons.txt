@@ -1004,3 +1004,17 @@ builtins/array.rs 3046 invariant delete throws rather than returning false
 ops.rs 120-128 host-token get_computed on a Token receiver
 ops.rs 1553-1556 host-token has_property with a Token object operand
 ops.rs 1646-1653 host-token instanceof walk from a Token operand
+strings.rs 143-155 setup-only from_str_or_owned is called only by into_base (strings.rs 747, setup-only above) and set_builtin's Grow arm (strings.rs 1468, never run, see below)
+strings.rs 266 setup-only as_own_str reads BaseStrings entries (strings.rs 498, 772-781), whose Owned entries only builtin setup makes
+strings.rs 1328-1344 setup-only sref's base Inline, Owned and Grow arms; the base holds only what into_base kept from builtin setup (strings.rs 720-782), and Grow never reaches a base
+strings.rs 353 invariant units_of's default arm needs MARK followed by neither MARK nor a payload; carrier text comes only from from_units and push_char, which double a literal MARK (strings.rs 330-334); strings_mark_sources tries 16 ways to place U+10FFFF before text
+strings.rs 850 invariant set_builder's base guard; callers vm.rs 7028 and 7043 pass the result of an add, always a fresh entry from concat, concat_num or string_val
+strings.rs 1037 invariant concat_num's inline fallthrough when the joined text holds MARK; allocators route MARK text to carriers (strings.rs 877, 919, 931, 1389), concat_num takes only non-carrier text, and number text is ASCII
+strings.rs 1177 invariant concat's inline fallthrough when the joined text holds MARK; any carrier part goes to concat_wtf (strings.rs 1157), and a non-carrier never holds MARK because allocators route MARK text to carriers (strings.rs 877, 919, 931, 1389)
+strings.rs 1152 invariant concat with no parts; compiler.rs 5012 emits Op::Concat only when parts != 1, a template has at least one quasi so parts >= 2, and the builtin callers (array.rs 1446 1460, string.rs 1265, ops.rs 2727) pass 2 parts
+strings.rs 1464,1468-1469 invariant set_builtin's Grow arm; only push_in_place makes Grow outside tests, called only by the += op at vm.rs 7022, which builtin setup (heap.rs 236-250, Rust functions) never runs; restore (strings.rs 1516) allocs without Grow
+strings.rs 1892 invariant slice16's empty arm on non-ASCII text; string.rs 640 returns early when lo >= hi, and bigint.rs 386, object.rs 1732 and buffer.rs 63/65 slice from 0 on a string that, being non-ASCII, has at least one unit
+strings.rs 492-494 host-snapshot BaseStrings::counts is read only by ModuleStrings (strings.rs 1727 1767) for module encoding, and tests
+strings.rs 795-797 host-stats Strings::base is read only by tests (strings.rs 2056-2061)
+strings.rs 1766-1819 host-snapshot ModuleStrings counts, get, atom_str and text serve module byte encoding and loading (module_bytes.rs 1019, snapshot.rs 497)
+strings.rs 577 invariant LazyWtf::truncate's empty arm; its only caller (collector.rs 3333) truncates when t.lo < t.hi == a.wtf.len(), so the table holds entries and is allocated
