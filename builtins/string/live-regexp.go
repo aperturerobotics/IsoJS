@@ -421,12 +421,12 @@ func liveMatchArray(v *jsvm.Vm, sub *subject, m *Match, indices bool) jsvm.Value
 	if indices {
 		n++
 	}
-	v.ReserveProps(arr.Obj(), n)
-	v.DefineNew(arr.Obj(), v.Names.Index, jsvm.NumVal(float64(m.Start())))
-	v.DefineNew(arr.Obj(), v.Names.Input, sub.inputVal(v))
-	v.DefineNew(arr.Obj(), v.Names.Groups, liveNamedGroups(v, sub, m))
+	v.ReserveProps(arr, n)
+	v.DefineNew(arr, v.Names.Index, jsvm.NumVal(float64(m.Start())))
+	v.DefineNew(arr, v.Names.Input, sub.inputVal(v))
+	v.DefineNew(arr, v.Names.Groups, liveNamedGroups(v, sub, m))
 	if !indices {
-		return arr
+		return jsvm.ObjVal(arr)
 	}
 
 	// Build the start and end span of every capture group.
@@ -452,8 +452,8 @@ func liveMatchArray(v *jsvm.Vm, sub *subject, m *Match, indices bool) jsvm.Value
 		groups = jsvm.ObjVal(id)
 	}
 	v.Define(ind.Obj(), v.Names.Groups, groups)
-	v.Define(arr.Obj(), v.Names.Indices, ind)
-	return arr
+	v.Define(arr, v.Names.Indices, ind)
+	return jsvm.ObjVal(arr)
 }
 
 // patternRegExp returns the RegExp a match, matchAll, or search pattern names:

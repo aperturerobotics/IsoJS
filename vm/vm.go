@@ -823,19 +823,27 @@ func (v *Vm) newObject(proto Id, kind ObjKind) (Id, *Obj) {
 }
 
 // NewArrayCopy allocates an array holding a copy of items, its storage
-// carved from a shared block when it is small.
-func (v *Vm) NewArrayCopy(items []Value) Value {
-	return v.NewArray(append(v.Heap.literalItems(len(items)), items...))
+// carved from a shared block when it is small, and returns its Id. The Id
+// comes back in a register; a returned Value goes through memory, and the
+// caller's 16 byte reload of it cannot forward from the narrow stores that
+// built it.
+func (v *Vm) NewArrayCopy(items []Value) Id {
+	return v.newArray(append(v.Heap.literalItems(len(items)), items...))
 }
 
 // NewArray allocates an array holding items.
 func (v *Vm) NewArray(items []Value) Value {
+	return ObjValue(v.newArray(items))
+}
+
+// newArray allocates an array holding items and returns its Id.
+func (v *Vm) newArray(items []Value) Id {
 	// Charge the elements, record them as stored, then allocate.
 	v.chargeHeap(elementBytes * uint64(len(items)))
 	v.markContainedAll(items)
 	id, obj := v.newObject(v.Realm.ArrayProto, ObjArray)
 	obj.Items = items
-	return ObjValue(id)
+	return id
 }
 
 // NsRef makes a new namespace reference value for path. It has no

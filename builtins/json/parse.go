@@ -140,11 +140,9 @@ func (p *parser) value() (jsvm.Value, error) {
 	if p.i >= len(p.text) {
 		return jsvm.UndefValue(), p.error()
 	}
-	switch c := p.text[p.i]; c {
-	case '{':
-		return p.object()
-	case '[':
-		return p.array()
+	if p.opens() {
+		id, err := p.container()
+		return jsvm.ObjValue(id), err
 	}
 
 	// A primitive's snapshot is its source text.
@@ -178,27 +176,43 @@ func (p *parser) children() (jsvm.Id, bool) {
 	return p.v.Plain(jsvm.NoID), true
 }
 
-// finish closes a container, recording its snapshot.
-func (p *parser) finish(val jsvm.Value, children jsvm.Id, has bool) jsvm.Value {
+// opens reports whether an array or object starts at the cursor.
+func (p *parser) opens() bool {
+	return p.i < len(p.text) && (p.text[p.i] == '{' || p.text[p.i] == '[')
+}
+
+// container parses the array or object at the cursor and returns its Id.
+// Containers pass Ids, which travel in registers, so the parent stores the
+// Value once into its slot rather than copying a returned Value through
+// memory at each level.
+func (p *parser) container() (jsvm.Id, error) {
+	if p.text[p.i] == '{' {
+		return p.object()
+	}
+	return p.array()
+}
+
+// finish closes the container id, recording its snapshot.
+func (p *parser) finish(id, children jsvm.Id, has bool) jsvm.Id {
 	p.i++
 	p.depth--
 	if has {
-		p.snapshot = p.v.NewArray([]jsvm.Value{val, jsvm.ObjValue(children)})
+		p.snapshot = p.v.NewArray([]jsvm.Value{jsvm.ObjValue(id), jsvm.ObjValue(children)})
 	}
-	return val
+	return id
 }
 
 // object parses an object; a repeated key keeps its first position and its
 // last value.
-func (p *parser) object() (jsvm.Value, error) {
+func (p *parser) object() (jsvm.Id, error) {
 	// An empty object closes at once.
 	if err := p.enter(); err != nil {
-		return jsvm.UndefValue(), err
+		return jsvm.NoID, err
 	}
 	children, has := p.children()
 	p.ws()
 	if p.i < len(p.text) && p.text[p.i] == '}' {
-		return p.finish(jsvm.ObjValue(p.v.NewObject()), children, has), nil
+		return p.finish(p.v.NewObject(), children, has), nil
 	}
 
 	// Each member is a string key, a colon and a value.
@@ -207,7 +221,7 @@ func (p *parser) object() (jsvm.Value, error) {
 		p.ws()
 		key, err := p.member()
 		if err != nil {
-			return jsvm.UndefValue(), err
+			return jsvm.NoID, err
 		}
 
 		// The member's slot is pushed before its value is parsed, so a
@@ -220,14 +234,21 @@ func (p *parser) object() (jsvm.Value, error) {
 		}
 		p.members = p.members[:i+1]
 		p.members[i].Key = a
-		if p.inPlace() {
+		switch {
+		case p.inPlace():
 			if err := p.scalarInto(&p.members[i].Val); err != nil {
-				return jsvm.UndefValue(), err
+				return jsvm.NoID, err
 			}
-		} else {
+		case p.opens():
+			id, err := p.container()
+			if err != nil {
+				return jsvm.NoID, err
+			}
+			p.members[i].Val = jsvm.ObjValue(id)
+		default:
 			val, err := p.value()
 			if err != nil {
-				return jsvm.UndefValue(), err
+				return jsvm.NoID, err
 			}
 			p.members[i].Val = val
 		}
@@ -243,9 +264,9 @@ func (p *parser) object() (jsvm.Value, error) {
 		}
 		if p.i < len(p.text) && p.text[p.i] == '}' {
 			id := p.record(mark)
-			return p.finish(jsvm.ObjValue(id), children, has), nil
+			return p.finish(id, children, has), nil
 		}
-		return jsvm.UndefValue(), p.error()
+		return jsvm.NoID, p.error()
 	}
 }
 
@@ -308,15 +329,15 @@ func (p *parser) member() (string, error) {
 }
 
 // array parses an array, failing past the array length limit.
-func (p *parser) array() (jsvm.Value, error) {
+func (p *parser) array() (jsvm.Id, error) {
 	// An empty array closes at once.
 	if err := p.enter(); err != nil {
-		return jsvm.UndefValue(), err
+		return jsvm.NoID, err
 	}
 	children, has := p.children()
 	p.ws()
 	if p.i < len(p.text) && p.text[p.i] == ']' {
-		return p.finish(p.v.NewArray(nil), children, has), nil
+		return p.finish(p.v.NewArrayCopy(nil), children, has), nil
 	}
 
 	// Each element is a value; a comma continues the array and a bracket ends it.
@@ -328,20 +349,27 @@ func (p *parser) array() (jsvm.Value, error) {
 			p.items = append(p.items, jsvm.Value{})
 		}
 		p.items = p.items[:i+1]
-		if p.inPlace() {
+		switch {
+		case p.inPlace():
 			if err := p.scalarInto(&p.items[i]); err != nil {
-				return jsvm.UndefValue(), err
+				return jsvm.NoID, err
 			}
-		} else {
+		case p.opens():
+			id, err := p.container()
+			if err != nil {
+				return jsvm.NoID, err
+			}
+			p.items[i] = jsvm.ObjValue(id)
+		default:
 			val, err := p.value()
 			if err != nil {
-				return jsvm.UndefValue(), err
+				return jsvm.NoID, err
 			}
 			p.items[i] = val
 		}
 		n := i - mark
 		if n >= p.v.MaxArrayLength() {
-			return jsvm.UndefValue(), p.v.ThrowRangeError("Invalid array length")
+			return jsvm.NoID, p.v.ThrowRangeError("Invalid array length")
 		}
 		if has {
 			p.v.Define(children, p.v.Atoms.Intern(strconv.Itoa(n)), p.snapshot)
@@ -358,7 +386,7 @@ func (p *parser) array() (jsvm.Value, error) {
 			p.items = p.items[:mark]
 			return p.finish(arr, children, has), nil
 		}
-		return jsvm.UndefValue(), p.error()
+		return jsvm.NoID, p.error()
 	}
 }
 

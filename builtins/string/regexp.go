@@ -136,7 +136,7 @@ func putValueList(l *[]jsvm.Value) {
 func arrayOfValueList(v *jsvm.Vm, l *[]jsvm.Value) jsvm.Value {
 	arr := v.NewArrayCopy(*l)
 	putValueList(l)
-	return arr
+	return jsvm.ObjVal(arr)
 }
 
 func newSubject(s string) *subject {

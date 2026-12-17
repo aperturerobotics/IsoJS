@@ -2500,7 +2500,7 @@ func (v *Vm) execObjOp(f *Frame, op *Op) execStatus {
 		start := len(v.Stack) - n
 		arr := v.NewArrayCopy(v.Stack[start:])
 		v.Stack = v.Stack[:start]
-		v.push(arr)
+		v.push(ObjValue(arr))
 	case OpArrayPush:
 		val := v.pop()
 		arr := v.top()

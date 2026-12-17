@@ -34,11 +34,13 @@ func (v *Vm) NewRecord(fields []Field) Id {
 		if int(from) < len(shapes) && shapes[from].nextKey == f.Key && int(shapes[from].keys) == n &&
 			n < cap(obj.Props.List) && n < propIndexMin && obj.Props.index == nil {
 			// Reslicing the field over itself stores no pointer, so the
-			// write pays no garbage collector barrier.
+			// write pays no garbage collector barrier. The value moves by
+			// words (see copyWords): the parser stored it field by field.
 			v.markContained(f.Val)
 			obj.Props.List = obj.Props.List[:n+1]
 			p := &obj.Props.List[n]
-			p.Value, p.Key, p.Flags, p.acc = f.Val, f.Key, PropDefault, 0
+			copyWords(&p.Value, &f.Val)
+			p.Key, p.Flags, p.acc = f.Key, PropDefault, 0
 			obj.Props.Shape = shapes[from].next
 			continue
 		}
