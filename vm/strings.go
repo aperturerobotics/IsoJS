@@ -405,6 +405,28 @@ func (st *Strings) unitInfo(id StrID) (n int, ascii bool) {
 	return int(u), e.ascii
 }
 
+// asciiByte returns the code unit at index key of id's text when the text
+// is flat and already measured as all ASCII and key is an in-range integer
+// index; otherwise ok is false and nothing changes, for UnitAt to decide. It
+// never measures or flattens, so a string's first read takes the full path.
+func (st *Strings) asciiByte(id StrID, key float64) (c byte, ok bool) {
+	// Only a known flat ASCII text indexes by byte.
+	if int(id) >= st.bufs.Len() {
+		return 0, false
+	}
+	e := st.bufs.At(int(id))
+	if e.IsRope || e.units == 0 || !e.ascii {
+		return 0, false
+	}
+
+	// An integer index inside the text reads its byte.
+	i, ok := FastIndex(key)
+	if !ok || i >= len(e.Text) {
+		return 0, false
+	}
+	return e.Text[i], true
+}
+
 // UnitCount returns the UTF-16 length of id's text, measured once.
 func (st *Strings) UnitCount(id StrID) int {
 	n, _ := st.unitInfo(id)

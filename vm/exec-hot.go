@@ -327,11 +327,22 @@ hot:
 				pc, budget, sp = f.PC, v.budget, len(v.Stack)
 			}
 		case OpLt, OpLe, OpGt, OpGe, OpStrictEq, OpStrictNe:
+			// Numbers compare here; a strict equality of any other pair asks
+			// strictLeaf, and a relational leaves to runFrames.
 			a, b := &stk[sp-2], &stk[sp-1]
-			if a.Kind != KindNum || b.Kind != KindNum {
+			var r bool
+			switch {
+			case a.Kind == KindNum && b.Kind == KindNum:
+				r = compareOp(op.Code, a.Num, b.Num)
+			case op.Code == OpStrictEq || op.Code == OpStrictNe:
+				f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+				r = v.strictLeaf(op.Code == OpStrictNe)
+				pc, budget, sp = f.PC, v.budget, len(v.Stack)
+				a = &stk[sp-2]
+			default:
 				break hot
 			}
-			*a = Value{Kind: KindBool, Bool: compareOp(op.Code, a.Num, b.Num)}
+			*a = Value{Kind: KindBool, Bool: r}
 			sp--
 		case OpJump:
 			target := int(op.A)
@@ -374,10 +385,18 @@ hot:
 				taken = !compareNum(op.Arith, a.Num, float64(op.Imm))
 			default:
 				a, b := &stk[sp-2], &stk[sp-1]
-				if a.Kind != KindNum || b.Kind != KindNum {
+				switch {
+				case a.Kind == KindNum && b.Kind == KindNum:
+					taken = !compareNum(op.Arith, a.Num, b.Num)
+				case op.Arith == ArithStrictEq || op.Arith == ArithStrictNe:
+					f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+					taken = !v.strictLeaf(op.Arith == ArithStrictNe)
+					pc, budget, sp = f.PC, v.budget, len(v.Stack)
+					op = &code[pc]
+				default:
 					break hot
 				}
-				taken, pops = !compareNum(op.Arith, a.Num, b.Num), 2
+				pops = 2
 			}
 			target := int(op.A)
 			if taken && target <= pc {
@@ -679,6 +698,15 @@ func constValue(c OpCode) Value {
 		return Value{Kind: KindBool}
 	}
 	return Value{Kind: KindUndef}
+}
+
+// strictLeaf reports whether the top two values of v.Stack are strictly
+// equal, or unequal when ne, for runHot, which stores its state before the
+// call so nothing of its own stays live across it. It neither throws nor
+// changes the VM's stack, budget or frames.
+func (v *Vm) strictLeaf(ne bool) bool {
+	n := len(v.Stack)
+	return v.StrictEq(v.Stack[n-2], v.Stack[n-1]) != ne
 }
 
 // compareOp evaluates OpLt, OpLe, OpGt, OpGe, OpStrictEq or OpStrictNe on two
