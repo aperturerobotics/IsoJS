@@ -581,3 +581,42 @@ func TestShortTextKeepsEarlierText(t *testing.T) {
 		}
 	}
 }
+
+// TestKeyAtomCache checks that keyAtom answers a flat string's interned atom
+// from its cache, leaves a rope and a text never interned unanswered, and
+// forgets a string the mark did not reach, so a reused StrID never answers
+// with the atom of the text it held before.
+func TestKeyAtomCache(t *testing.T) {
+	// A flat copy of an interned name finds its atom, twice.
+	st := NewStrings()
+	a := st.Intern("alpha")
+	id := st.Alloc("alpha")
+	for range 2 {
+		if got, ok := st.keyAtom(id); !ok || got != a {
+			t.Fatalf("keyAtom = %d, %v; want %d", got, ok, a)
+		}
+	}
+
+	// A text never interned and a rope stay unanswered.
+	if _, ok := st.keyAtom(st.Alloc("never")); ok {
+		t.Fatal("a text never interned has no atom")
+	}
+	long := strings.Repeat("y", 100)
+	st.Intern(long + long)
+	if _, ok := st.keyAtom(st.ConcatPair(st.Alloc(long), st.Alloc(long))); ok {
+		t.Fatal("a rope has no flat text to look up")
+	}
+
+	// A string the mark missed loses its slot; one it reached keeps it.
+	live := liveSet{strs: make([]uint64, st.Len()/64+1)}
+	st.dropKeyAtoms(&live)
+	if e := st.keyAtoms[id&(keyAtomSlots-1)]; e.id != 0 {
+		t.Fatal("dropKeyAtoms must forget an unreached string")
+	}
+	st.keyAtom(id)
+	live.strs[id>>6] |= 1 << (id & 63)
+	st.dropKeyAtoms(&live)
+	if e := st.keyAtoms[id&(keyAtomSlots-1)]; e.id != id+1 || e.a != a {
+		t.Fatal("dropKeyAtoms must keep a reached string")
+	}
+}

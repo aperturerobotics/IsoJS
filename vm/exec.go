@@ -3172,13 +3172,13 @@ func (v *Vm) propLeaf(f *Frame, objVal *Value, key Atom, icIdx int) Value {
 
 // keyLeaf answers a read of string key on the ordinary object in objVal from
 // the object's own data property, or returns nil for execGetElem to decide.
-// It looks the key's flat text up among the interned names, which allocates
-// nothing: a name never interned is no property's key. An ordinary object
+// It finds the atom of the key's flat text through Strings.keyAtom, which
+// allocates nothing: a name never interned is no property's key. An ordinary object
 // keeps index keys among its properties too, and a symbol's atom is never
 // interned by text, so the lookup answers exactly as propKey and getProp
 // would. No answer calls out.
 func (v *Vm) keyLeaf(objVal, key *Value) *Value {
-	// Only an ordinary object and a flat string key qualify.
+	// Only an ordinary object and a string key qualify.
 	if objVal.Kind != KindObj || key.Kind != KindStr {
 		return nil
 	}
@@ -3186,13 +3186,9 @@ func (v *Vm) keyLeaf(objVal, key *Value) *Value {
 	if obj.Kind != ObjOrdinary {
 		return nil
 	}
-	text, ok := v.Atoms.flatText(key.Str())
-	if !ok {
-		return nil
-	}
 
 	// Read the own data property the key's atom names.
-	a, ok := v.Atoms.Lookup(text)
+	a, ok := v.Atoms.keyAtom(key.Str())
 	if !ok {
 		return nil
 	}

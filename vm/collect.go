@@ -551,13 +551,15 @@ func (v *Vm) dropDeadInterns(live *liveSet) {
 	}
 }
 
-// dropStringCaches forgets the extensible buffer and the decoded units
-// when the string they belong to was not reached.
+// dropStringCaches forgets the extensible buffer, the decoded units and
+// the cached key atoms when the string they belong to was not reached.
 func (v *Vm) dropStringCaches(live *liveSet) {
+	// Each cache drops what names a string the mark did not reach.
 	st := &v.Atoms
 	if st.hasExt && !live.hasStr(st.extID) {
 		st.ext, st.hasExt = nil, false
 	}
 	st.lastUnits.drop(live)
 	st.matchUnits.drop(live)
+	st.dropKeyAtoms(live)
 }
