@@ -85,23 +85,30 @@ type slab[T any] struct {
 }
 
 // carve returns an empty list with room for n entries from the block,
-// opening a new block of propSlabLen entries when the rest is short. n must
-// be at most propSlabLen. The list's capacity ends at n, so an append past it
-// reallocates rather than writing into the next list.
+// opening a new block of up to propSlabLen entries when the rest is short.
+// n must be at most propSlabLen. The list's capacity ends at n, so an append
+// past it reallocates rather than writing into the next list.
 func (s *slab[T]) carve(n int) []T { return s.carveFrom(n, propSlabLen) }
 
-// carveFrom is carve with blocks of size entries; n must be at most size.
+// carveFrom is carve with blocks of at most size entries; n must be at most
+// size. The first block holds slabMin entries and each later one twice the
+// last, up to size, so a heap that carves a few lists, such as a fresh
+// session's one promise, pays for a few entries rather than a whole block,
+// while a long run still opens a full block per size carves.
 func (s *slab[T]) carveFrom(n, size int) []T {
 	if len(s.block)-s.next < n {
-		s.block, s.next = make([]T, size), 0
+		s.block, s.next = make([]T, min(size, max(n, slabMin, 2*len(s.block)))), 0
 	}
 	at := s.next
 	s.next += n
 	return s.block[at : at : at+n]
 }
 
+// slabMin is the size of a slab's first block.
+const slabMin = 16
+
 // propSlabLen is how many entries one literalProps or literalItems block
-// holds.
+// holds once its slab has grown.
 const propSlabLen = 256
 
 // New appends an object of kind inheriting from proto and returns its Id and
