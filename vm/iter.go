@@ -438,7 +438,13 @@ func (v *Vm) iterStepAs(it, next Value, collect bool) (val Value, ok bool, errVa
 			if thrown != nil {
 				return UndefValue(), false, thrown
 			}
-			return val, !done, nil
+
+			// A finished generator's return value is not an element, as
+			// resultParts drops a done result's value.
+			if done {
+				return UndefValue(), false, nil
+			}
+			return val, true, nil
 		}
 		nr := v.getProp(it.Obj(), v.Names.Next, it)
 		if nr.IsErr {
