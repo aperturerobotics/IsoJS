@@ -1304,8 +1304,22 @@ func TestHeapLimit(t *testing.T) {
 	v2 := New(RunHost{}, Limits{MaxHeapBytes: &roomy}, NewStrings())
 	before := v2.HeapMeter.Debt
 	v2.concatTexts([]string{"abc", "de"})
-	if v2.HeapMeter.Debt != before+10 {
-		t.Fatalf("concatenation charged %d, want twice its 5 bytes", v2.HeapMeter.Debt-before)
+	if v2.HeapMeter.Debt != before+stringBytes+10 {
+		t.Fatalf("concatenation charged %d, want a string and twice its 5 bytes", v2.HeapMeter.Debt-before)
+	}
+
+	// A + of two flat strings copies both; appending to the rope it made
+	// copies only the new part, as psychoscript's in place append does.
+	long, tail := v2.StringVal(strings.Repeat("a", 40)), v2.StringVal("bcd")
+	before = v2.HeapMeter.Debt
+	rope := v2.concatPair(long.Str(), tail.Str())
+	if got := v2.HeapMeter.Debt - before; got != stringBytes+2*43 {
+		t.Fatalf("a + b charged %d, want %d", got, stringBytes+2*43)
+	}
+	before = v2.HeapMeter.Debt
+	v2.concatPair(rope, tail.Str())
+	if got := v2.HeapMeter.Debt - before; got != stringBytes+2*3 {
+		t.Fatalf("appending to a rope charged %d, want %d", got, stringBytes+2*3)
 	}
 	v2.heapPoint(0)
 	if v2.Fatal != nil {

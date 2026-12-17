@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/aperturerobotics/isojs/regex"
+	jsvm "github.com/aperturerobotics/isojs/vm"
 )
 
 // TestScanMatchesMatchesFindLoop checks that scanMatches finds the same
@@ -17,6 +18,7 @@ func TestScanMatchesMatchesFindLoop(t *testing.T) {
 		{"a", "g"}, {"(a)(b)?", "g"}, {"(?<x>o)", "g"}, {"x*", "g"}, {"x*", "gu"}, {"(?:)", "gu"},
 		{"b", "gy"}, {".", "gu"}, {"(?<p>l)(l)?", "g"}, {"$", "gm"}, {"^", "gm"}, {"(a)|(b)|(c)|(d)", "g"},
 	}
+	v := jsvm.New(jsvm.RunHost{}, jsvm.Limits{}, jsvm.NewStrings())
 	for _, p := range patterns {
 		re, _, err := regex.Compile(p.src, p.flags)
 		if err != nil {
@@ -38,7 +40,10 @@ func TestScanMatchesMatchesFindLoop(t *testing.T) {
 					start = sub.advance(start, full)
 				}
 			}
-			got := scanMatches(sub, re, sticky, full)
+			got, err := scanMatches(v, sub, re, sticky, full)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if got.len() != len(want) {
 				t.Fatalf("/%s/%s on %q: %d matches, want %d", p.src, p.flags, s, got.len(), len(want))
 			}

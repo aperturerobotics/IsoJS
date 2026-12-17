@@ -800,4 +800,3 @@ builtins/mod.rs 490 invariant callers pass a native
 # property bytes and measures only from its debt, so it ends the run after
 # the match; logbook issue 20261216-isojs-vm-never-frees-heap tracks the
 # measurement model, and the case waits for it.
-builtins/mod.rs 376 diverges-heap-measure IsoJS does not measure the live heap inside built-in loops

@@ -836,7 +836,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 				continue
 			}
 			if a.Kind == KindStr && b.Kind == KindStr {
-				str := v.Atoms.ConcatPair(a.Str(), b.Str())
+				str := v.concatPair(a.Str(), b.Str())
 				v.Stack[n-2] = StrValue(str)
 				v.Stack = v.Stack[:n-1]
 				continue
@@ -916,7 +916,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 				continue
 			}
 			if a.Kind == KindStr && b.Kind == KindStr {
-				str := v.Atoms.ConcatPair(a.Str(), b.Str())
+				str := v.concatPair(a.Str(), b.Str())
 				v.Stack[n] = StrValue(str)
 				continue
 			}
@@ -965,7 +965,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 			}
 			// s += piece on a string local joins inline, as OpAdd does.
 			if op.Arith == ArithAdd && a.Kind == KindStr && b.Kind == KindStr {
-				v.Stack[n] = StrValue(v.Atoms.ConcatPair(a.Str(), b.Str()))
+				v.Stack[n] = StrValue(v.concatPair(a.Str(), b.Str()))
 				continue
 			}
 			f.PC--
@@ -986,7 +986,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 				continue
 			}
 			if op.Arith == ArithAdd && a.Kind == KindStr && b.Kind == KindStr {
-				str := StrValue(v.Atoms.ConcatPair(a.Str(), b.Str()))
+				str := StrValue(v.concatPair(a.Str(), b.Str()))
 				*v.reserve() = str
 				continue
 			}
@@ -1001,7 +1001,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 				continue
 			}
 			if op.Arith == ArithAdd && a.Kind == KindStr && b.Kind == KindStr {
-				*a = StrValue(v.Atoms.ConcatPair(a.Str(), b.Str()))
+				*a = StrValue(v.concatPair(a.Str(), b.Str()))
 				v.Stack = v.Stack[:n]
 				continue
 			}
@@ -1104,7 +1104,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 					continue
 				}
 				if aVal.Kind == KindStr && bVal.Kind == KindStr {
-					v.Stack[dst] = StrValue(v.Atoms.ConcatPair(aVal.Str(), bVal.Str()))
+					v.Stack[dst] = StrValue(v.concatPair(aVal.Str(), bVal.Str()))
 					continue
 				}
 			case 1: // LocalOpSub
@@ -1811,7 +1811,7 @@ func (v *Vm) addValues(a, b Value) (Value, *Value) {
 		// time on every path to +; flattening both texts here made such a
 		// loop quadratic once a fused local operand form fell back to it.
 		if a.Kind == KindStr && b.Kind == KindStr {
-			return StrValue(v.Atoms.ConcatPair(a.Str(), b.Str())), nil
+			return StrValue(v.concatPair(a.Str(), b.Str())), nil
 		}
 		// Text then a safe integer, as in 'k' + i, formats the integer
 		// straight after the text: one allocation instead of two. Stored

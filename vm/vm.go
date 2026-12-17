@@ -53,6 +53,10 @@ const MaxArrayItems = 10_000_000
 // elementBytes approximates the heap cost of one array element for the heap meter.
 const elementBytes uint64 = 16
 
+// stringBytes is what one string the run makes counts toward the heap
+// meter before its text, psychoscript's STRING_BYTES (heap.rs 52).
+const stringBytes uint64 = 16
+
 // objectBytes is what one object the run makes counts toward the heap
 // meter before its properties and elements, psychoscript's OBJECT_BYTES
 // (heap.rs), which its meter adds for each new object (heap.rs 365).
@@ -615,6 +619,49 @@ func (v *Vm) chargeHeap(n uint64) {
 	}
 }
 
+// concatPair is Strings.ConcatPair counted by the heap meter. The
+// meter's test is all a run without one pays.
+func (v *Vm) concatPair(a, b StrID) StrID {
+	if v.HeapMeter != nil {
+		v.chargeConcat(a, b)
+	}
+	return v.Atoms.ConcatPair(a, b)
+}
+
+// chargeConcat charges what psychoscript's charge_concat (vm.rs 1545)
+// charges for a + b: a new string and every byte it copies, or only b's
+// bytes when it appends to a's buffer in place. IsoJS appends in place to
+// its extensible string and links a rope instead of copying, so a rope or
+// extensible a counts as appended to, as a string grown by += is in
+// psychoscript. An empty operand makes no string and charges nothing.
+//
+//go:noinline
+func (v *Vm) chargeConcat(a, b StrID) {
+	// Measure both operands as ConcatPair does.
+	st := v.Atoms
+	if int(a) >= st.bufs.Len() || int(b) >= st.bufs.Len() {
+		return
+	}
+	ea, eb := st.bufs.At(int(a)), st.bufs.At(int(b))
+	la, lb := ea.ByteLen, eb.ByteLen
+	if !ea.IsRope {
+		la = len(ea.Text)
+	}
+	if !eb.IsRope {
+		lb = len(eb.Text)
+	}
+	if la == 0 || lb == 0 {
+		return
+	}
+
+	// Charge the copy and the new string.
+	copied := la + lb
+	if ea.IsRope || st.hasExt && a == st.extID {
+		copied = lb
+	}
+	v.chargeHeap(stringBytes + 2*uint64(copied))
+}
+
 // admitHeap admits n bytes about to be allocated, as psychoscript's
 // heap_admit does before a large backing: when the debt would pass the
 // ceiling it records the memory limit's fatal error and returns false,
@@ -714,7 +761,7 @@ func (v *Vm) concatTexts(texts []string) Value {
 		for _, t := range texts {
 			total += len(t)
 		}
-		v.chargeHeap(2 * uint64(total))
+		v.chargeHeap(stringBytes + 2*uint64(total))
 	}
 	return StrValue(v.Atoms.ConcatTexts(texts))
 }
@@ -781,7 +828,7 @@ func (v *Vm) pairedStringVal(s string) Value {
 	if v.Atoms.Len() >= MaxStrings {
 		v.stringsFull()
 	}
-	v.chargeHeap(2 * uint64(len(s)))
+	v.chargeHeap(stringBytes + 2*uint64(len(s)))
 	return StrValue(v.Atoms.allocPaired(s))
 }
 
@@ -796,7 +843,7 @@ func (v *Vm) ASCIIStringVal(s string) Value {
 	if v.Atoms.Len() >= MaxStrings {
 		v.stringsFull()
 	}
-	v.chargeHeap(2 * uint64(len(s)))
+	v.chargeHeap(stringBytes + 2*uint64(len(s)))
 	return StrValue(v.Atoms.allocASCII(s))
 }
 
@@ -1212,6 +1259,30 @@ func (v *Vm) StartRoundtrip(every uint32) {
 	v.settleBudget()
 	v.Host.Meter.Fuel = int32(every)
 	v.rebudget()
+}
+
+// BudgetPoint is a safe point in a long built-in loop, psychoscript's
+// budget_point (builtins/mod.rs 360): every mask+1 iterations it checks
+// the run's time and slice limits and its heap meter, so a built-in that
+// stays in Go for a long time still respects them. Over a limit it
+// returns the fatal error's throw, which no handler catches. A short
+// loop pays one bit test an iteration.
+func (v *Vm) BudgetPoint(iter, mask int) error {
+	if iter&mask != mask {
+		return nil
+	}
+	return v.budgetPointSlow()
+}
+
+// budgetPointSlow is BudgetPoint's check, out of line.
+func (v *Vm) budgetPointSlow() error {
+	// The heap goes first so an exhausted heap, not the clock, names the
+	// failure; CheckTime then reports any fatal error.
+	v.heapPoint(0)
+	if r := v.CheckTime(); r.IsErr {
+		return v.Throw(UndefValue())
+	}
+	return nil
 }
 
 // CheckTime fails the run if it has a fatal error, exceeded its timeout, or ran too long without awaiting.

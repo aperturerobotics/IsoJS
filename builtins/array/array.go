@@ -470,6 +470,9 @@ func Join(v *vm.VM, id vm.Id, sep string, seen *[]vm.Id) (string, error) {
 	var b strings.Builder
 	for i := 0; i < n; i++ {
 		var el vm.Value = vm.UndefVal()
+		if err := v.BudgetPoint(i, 1023); err != nil {
+			return "", err
+		}
 		if cur := denseItems(v, id); i < len(cur) {
 			el = cur[i]
 		}

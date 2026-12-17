@@ -22,8 +22,9 @@ type liveSet struct {
 	strs []uint64
 	// bytes sums the reached slots under the size model the heap meter
 	// charges by: objectBytes per object, elementBytes per element, one per
-	// storage byte, eight per BigInt word and two per byte of flat text. A
-	// rope's halves are counted as strings of their own.
+	// storage byte, eight per BigInt word, and stringBytes per string slot
+	// plus two per byte of flat text. A rope's halves are counted as
+	// strings of their own.
 	bytes uint64
 }
 
@@ -148,11 +149,15 @@ func (m *marker) obj(id Id) {
 // str marks string id. It counts a flat string's text at once and queues
 // a rope, so the work list holds only ropes whose halves are unmarked.
 func (m *marker) str(id StrID) {
+	// Mark each slot once, counting stringBytes for it.
 	w, b := id>>6, uint64(1)<<(id&63)
 	if m.live.strs[w]&b != 0 {
 		return
 	}
 	m.live.strs[w] |= b
+	m.live.bytes += stringBytes
+
+	// Count flat text now; queue a rope for its halves.
 	if e := m.v.Atoms.bufs.At(int(id)); e.IsRope {
 		m.strs = append(m.strs, id)
 	} else {
