@@ -982,7 +982,9 @@ func (v *Vm) runFrames(resumable bool) bool {
 		case OpArithI:
 			n := len(v.Stack) - 1
 			if v.Stack[n].Kind == KindNum {
-				arithSet(&v.Stack[n], op.Arith, v.Stack[n].Num, float64(op.Imm))
+				if !arithHot(&v.Stack[n], op.Arith, v.Stack[n].Num, float64(op.Imm)) {
+					arithSet(&v.Stack[n], op.Arith, v.Stack[n].Num, float64(op.Imm))
+				}
 				continue
 			}
 			f.PC--
@@ -1006,7 +1008,9 @@ func (v *Vm) runFrames(resumable bool) bool {
 			n := len(v.Stack) - 1
 			a, b := &v.Stack[base+int(op.A)], &v.Stack[n]
 			if a.Kind == KindNum && b.Kind == KindNum {
-				arithSet(&v.Stack[n], op.Arith, a.Num, b.Num)
+				if !arithHot(&v.Stack[n], op.Arith, a.Num, b.Num) {
+					arithSet(&v.Stack[n], op.Arith, a.Num, b.Num)
+				}
 				continue
 			}
 			// s += piece on a string local joins inline, as OpAdd does.
@@ -1021,7 +1025,9 @@ func (v *Vm) runFrames(resumable bool) bool {
 			n := len(v.Stack) - 1
 			a, b := &v.Stack[n], &v.Stack[base+int(op.A)]
 			if a.Kind == KindNum && b.Kind == KindNum {
-				arithSet(&v.Stack[n], op.Arith, a.Num, b.Num)
+				if !arithHot(&v.Stack[n], op.Arith, a.Num, b.Num) {
+					arithSet(&v.Stack[n], op.Arith, a.Num, b.Num)
+				}
 				continue
 			}
 			f.PC--
@@ -1030,7 +1036,9 @@ func (v *Vm) runFrames(resumable bool) bool {
 			if a.Kind == KindNum && b.Kind == KindNum {
 				x, y := a.Num, b.Num
 				v.pushNum(0)
-				arithSet(&v.Stack[len(v.Stack)-1], op.Arith, x, y)
+				if !arithHot(&v.Stack[len(v.Stack)-1], op.Arith, x, y) {
+					arithSet(&v.Stack[len(v.Stack)-1], op.Arith, x, y)
+				}
 				continue
 			}
 			if op.Arith == ArithAdd && a.Kind == KindStr && b.Kind == KindStr {
@@ -1045,7 +1053,9 @@ func (v *Vm) runFrames(resumable bool) bool {
 			n := len(v.Stack) - 1
 			a, b := &v.Stack[base+int(op.A)], &v.Stack[n]
 			if a.Kind == KindNum && b.Kind == KindNum {
-				arithSet(a, op.Arith, a.Num, b.Num)
+				if !arithHot(a, op.Arith, a.Num, b.Num) {
+					arithSet(a, op.Arith, a.Num, b.Num)
+				}
 				v.Stack = v.Stack[:n]
 				continue
 			}
