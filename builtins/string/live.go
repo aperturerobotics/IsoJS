@@ -916,7 +916,7 @@ func lSplit(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args []js
 		lim = toUint32(n)
 	}
 	if re, ok := asLiveRegExp(v, sepArg); ok {
-		return liveRegExpSplit(v, s, re, lim)
+		return liveRegExpSplit(v, recv, s, re, lim)
 	}
 	if isUndef(sepArg) {
 		if lim == 0 {

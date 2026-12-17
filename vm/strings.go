@@ -26,11 +26,21 @@ func HasMark(s string) bool {
 }
 
 // UnitsOf decodes a string that may contain U+10FFFF lone-surrogate markers
-// into its UTF-16 code unit sequence.
+// into its UTF-16 code unit sequence. A rune takes at least as many bytes
+// as units, so the result is allocated once at len(s) units.
 func UnitsOf(s string) []uint16 {
-	var out []uint16
-	// Walk UTF-8 runes, expanding marked lone surrogates and doubled marks.
-	for i := 0; i < len(s); {
+	// Widen the leading ASCII run byte by byte, which is the whole of most
+	// text.
+	out := make([]uint16, len(s))
+	i := 0
+	for ; i < len(s) && s[i] < utf8.RuneSelf; i++ {
+		out[i] = uint16(s[i])
+	}
+	out = out[:i]
+
+	// Walk the rest as UTF-8 runes, expanding marked lone surrogates and
+	// doubled marks.
+	for i < len(s) {
 		r, size := utf8.DecodeRuneInString(s[i:])
 		i += size
 		if r == LoneSurrogateMark && i < len(s) {
@@ -152,11 +162,14 @@ type Strings struct {
 	// textBlock is the byte block short concatenations carve their text
 	// from; see shortText.
 	textBlock []byte
-	// lastUnits holds the decoded units of string lastUnitsID, the last
-	// text that is not ASCII unitAt read, so a loop over one such string
-	// decodes it once. The units are never written after decoding.
-	lastUnits   []uint16
-	lastUnitsID StrID
+	// lastUnits holds the decoded units of the last text that is not ASCII
+	// unitAt read, so a loop over one such string decodes it once.
+	lastUnits unitsCache
+	// matchUnits holds the units of the last regular expression subject,
+	// so a loop of exec over one long string decodes it once. It is apart
+	// from lastUnits so a match on a short token inside a loop over a long
+	// string's units does not evict that string's units.
+	matchUnits unitsCache
 	// ext is the buffer of the one extensible string, extID, whose text is
 	// all of ext when hasExt is set: the last rope flattened, or the last
 	// string extended. ConcatPair appends to it in place, writing only past
@@ -398,16 +411,39 @@ func (st *Strings) ASCII(id StrID) bool {
 	return ascii
 }
 
+// unitsCache holds the UTF-16 code units of one string, id. The units are
+// never written after decoding, so a slice it returned stays valid after
+// it moves on to another string.
+type unitsCache struct {
+	units []uint16
+	id    StrID
+}
+
+// get returns id's units, decoding them unless the cache holds id.
+func (c *unitsCache) get(st *Strings, id StrID) []uint16 {
+	if c.units == nil || c.id != id {
+		c.units, c.id = UnitsOf(st.Get(id)), id
+	}
+	return c.units
+}
+
+// drop forgets the units unless live still reaches their string.
+func (c *unitsCache) drop(live *liveSet) {
+	if c.units != nil && !live.hasStr(c.id) {
+		c.units = nil
+	}
+}
+
 // Units returns id's text as UTF-16 code units, decoded once into
 // lastUnits, which the next call for id reuses while no other text is
 // decoded. The slice is shared and is never written after it is returned,
 // so it stays valid; callers must not modify it.
-func (st *Strings) Units(id StrID) []uint16 {
-	if st.lastUnits == nil || st.lastUnitsID != id {
-		st.lastUnits, st.lastUnitsID = UnitsOf(st.Get(id)), id
-	}
-	return st.lastUnits
-}
+func (st *Strings) Units(id StrID) []uint16 { return st.lastUnits.get(st, id) }
+
+// MatchUnits is Units for a regular expression's subject, cached apart
+// from Units so matches and unit reads on different strings do not evict
+// each other. Callers must not modify the slice.
+func (st *Strings) MatchUnits(id StrID) []uint16 { return st.matchUnits.get(st, id) }
 
 // UnitAt returns unit i of id's text. ASCII text reads the byte; other
 // text reads the units Units decodes.

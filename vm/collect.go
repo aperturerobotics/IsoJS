@@ -502,7 +502,6 @@ func (v *Vm) dropStringCaches(live *liveSet) {
 	if st.hasExt && !live.hasStr(st.extID) {
 		st.ext, st.hasExt = nil, false
 	}
-	if st.lastUnits != nil && !live.hasStr(st.lastUnitsID) {
-		st.lastUnits = nil
-	}
+	st.lastUnits.drop(live)
+	st.matchUnits.drop(live)
 }

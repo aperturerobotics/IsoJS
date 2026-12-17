@@ -26,7 +26,7 @@ func TestScanMatchesMatchesFindLoop(t *testing.T) {
 		}
 		sticky, full := slices.Contains([]byte(p.flags), 'y'), slices.Contains([]byte(p.flags), 'u')
 		for _, s := range subjects {
-			sub := newSubject(s)
+			sub := liveSubject(v, jsvm.UndefVal(), s)
 			var want [][]Range
 			var names []string
 			for start := 0; start <= sub.len(); {

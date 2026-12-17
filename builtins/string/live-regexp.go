@@ -312,7 +312,7 @@ func lReExec(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Va
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
-	sub := newSubject(s)
+	sub := liveSubject(v, jsvm.Arg(args, 0), s)
 	m := r.exec(sub)
 	if m == nil {
 		return jsvm.NullVal(), nil
@@ -330,7 +330,7 @@ func lReTest(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Va
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
-	return jsvm.BoolVal(r.exec(newSubject(s)) != nil), nil
+	return jsvm.BoolVal(r.exec(liveSubject(v, jsvm.Arg(args, 0), s)) != nil), nil
 }
 
 func lReToString(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
@@ -481,14 +481,14 @@ func patternRegExp(v *jsvm.Vm, pat jsvm.Value, method, flags string) (reRef, err
 }
 
 // lMatch implements String.prototype.match.
-func lMatch(v *jsvm.Vm, _ jsvm.Conversions, _ jsvm.Value, s string, args []jsvm.Value) (jsvm.Value, error) {
+func lMatch(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args []jsvm.Value) (jsvm.Value, error) {
 	// Compile the pattern and, without the g flag, return the first match array or
 	// null.
 	r, err := patternRegExp(v, jsvm.Arg(args, 0), "match", "")
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
-	sub := newSubject(s)
+	sub := liveSubject(v, recv, s)
 	if !r.d.global() {
 		m := r.exec(sub)
 		if m == nil {
@@ -527,7 +527,7 @@ func lMatch(v *jsvm.Vm, _ jsvm.Conversions, _ jsvm.Value, s string, args []jsvm.
 // lMatchAll implements String.prototype.matchAll: an iterator over every
 // match of a global pattern. It runs on a copy, leaving the pattern's
 // lastIndex alone.
-func lMatchAll(v *jsvm.Vm, _ jsvm.Conversions, _ jsvm.Value, s string, args []jsvm.Value) (jsvm.Value, error) {
+func lMatchAll(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args []jsvm.Value) (jsvm.Value, error) {
 	// Require a global pattern and read its starting lastIndex.
 	r, err := patternRegExp(v, jsvm.Arg(args, 0), "matchAll", "g")
 	if err != nil {
@@ -542,7 +542,7 @@ func lMatchAll(v *jsvm.Vm, _ jsvm.Conversions, _ jsvm.Value, s string, args []js
 
 	// Collect every match from that position, leaving lastIndex alone, and return
 	// the values iterator.
-	sub := newSubject(s)
+	sub := liveSubject(v, recv, s)
 	sc := r.d.re.Scan(sub.units)
 	defer sc.Close()
 	out := takeValueList()
@@ -568,13 +568,13 @@ func lMatchAll(v *jsvm.Vm, _ jsvm.Conversions, _ jsvm.Value, s string, args []js
 
 // lSearch implements String.prototype.search: the index of the first match,
 // or -1. lastIndex is left alone.
-func lSearch(v *jsvm.Vm, _ jsvm.Conversions, _ jsvm.Value, s string, args []jsvm.Value) (jsvm.Value, error) {
+func lSearch(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args []jsvm.Value) (jsvm.Value, error) {
 	// Compile the pattern and return the index of the first match, or -1.
 	r, err := patternRegExp(v, jsvm.Arg(args, 0), "search", "")
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
-	m := newSubject(s).find(r.d.re, 0)
+	m := liveSubject(v, recv, s).find(r.d.re, 0)
 	if m != nil && (!r.d.sticky() || m.Start() == 0) {
 		return jsvm.NumVal(float64(m.Start())), nil
 	}
@@ -602,7 +602,7 @@ func liveRegExpReplace(v *jsvm.Vm, c jsvm.Conversions, recv jsvm.Value, s string
 
 	// A template with a global pattern runs no code between matches, so each
 	// is substituted as the scan finds it.
-	sub := newSubject(s)
+	sub := liveSubject(v, recv, s)
 	if owns(recv, s, s) {
 		sub.input, sub.hasInput = recv, true
 	}
@@ -794,7 +794,7 @@ func scanEach(sub *subject, re *Regex, sticky, fullUnicode bool, visit func(int,
 }
 
 // liveRegExpSplit implements String.prototype.split with a RegExp separator.
-func liveRegExpSplit(v *jsvm.Vm, s string, r reRef, lim uint32) (jsvm.Value, error) {
+func liveRegExpSplit(v *jsvm.Vm, recv jsvm.Value, s string, r reRef, lim uint32) (jsvm.Value, error) {
 	// Return an empty array for a zero limit.
 	if lim == 0 {
 		return v.NewArray(nil), nil
@@ -803,7 +803,7 @@ func liveRegExpSplit(v *jsvm.Vm, s string, r reRef, lim uint32) (jsvm.Value, err
 	// The separator matches anywhere, as if without the sticky flag, and
 	// leaves the pattern's lastIndex alone.
 	re := r.d.re.Unanchored()
-	sub := newSubject(s)
+	sub := liveSubject(v, recv, s)
 
 	// Split an empty subject into nothing when the separator matches it, otherwise
 	// into itself.

@@ -170,11 +170,25 @@ func arrayOfValueList(v *jsvm.Vm, l *[]jsvm.Value) jsvm.Value {
 	return jsvm.ObjVal(arr)
 }
 
-func newSubject(s string) *subject {
+// liveSubject prepares text s of the value x for matching. When x is a
+// string, its units come from the table's one entry subject cache, which a
+// loop of exec or test over one long string fills once instead of widening
+// the whole text on every call; other values widen s. The cached units are
+// never written, as no subject writes its units. It inlines, so a subject
+// that stays in its caller's frame stays off the heap.
+func liveSubject(v *jsvm.Vm, x jsvm.Value, s string) *subject {
 	// Every code point past ASCII takes more bytes than code units, so
 	// equal counts mean all ASCII.
-	us := units(s)
+	us := subjectUnits(v, x, s)
 	return &subject{text: s, units: us, ascii: len(us) == len(s)}
+}
+
+// subjectUnits returns the units of text s of the value x for liveSubject.
+func subjectUnits(v *jsvm.Vm, x jsvm.Value, s string) []uint16 {
+	if x.Kind != jsvm.KindStr {
+		return units(s)
+	}
+	return v.Atoms.MatchUnits(x.Str())
 }
 
 // len returns the length of the subject in code units.
