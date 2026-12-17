@@ -123,7 +123,10 @@ func (h *Heap) New(proto Id, kind ObjKind) (Id, *Obj) {
 		obj.Proto, obj.Kind = proto, kind
 		return id, obj
 	}
-	i, obj := h.objs.PushZero()
+	i, obj, ok := h.objs.tryPushZero()
+	if !ok {
+		i, obj = h.objs.PushZero()
+	}
 	obj.Proto, obj.Kind = proto, kind
 	return Id(i), obj
 }

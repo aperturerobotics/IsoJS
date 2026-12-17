@@ -334,6 +334,8 @@ func (st *Strings) push(e StrEntry) StrID {
 		// A swept slot is zero, like a pushed one.
 		i, slot = int(st.free[n-1]), st.bufs.At(int(st.free[n-1]))
 		st.free = st.free[:n-1]
+	} else if j, p, ok := st.bufs.tryPushZero(); ok {
+		i, slot = j, p
 	} else {
 		i, slot = st.bufs.PushZero()
 	}
