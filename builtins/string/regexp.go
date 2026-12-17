@@ -3,6 +3,7 @@ package strbuiltin
 import (
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/aperturerobotics/isojs/regex"
 	jsvm "github.com/aperturerobotics/isojs/vm"
@@ -20,60 +21,90 @@ type Range = regex.Range
 // emptyRegExpSource is the source of a RegExp with an empty pattern.
 const emptyRegExpSource = "(?:)"
 
-// regexpSource formats pattern as RegExp.prototype.source does: escaped so it reads back as a literal.
+// regexpSource formats pattern as RegExp.prototype.source does: escaped so
+// it reads back as a literal. A slash outside a character class gains a
+// backslash and a line terminator becomes its escape, one already escaped
+// losing the backslash it would add. Every byte it edits is ASCII or starts
+// U+2028 or U+2029, and a WTF-8 continuation byte is never ASCII, so the
+// scan reads bytes, decoding only past ASCII, and returns pattern itself
+// when it edits nothing.
 func regexpSource(pattern string) string {
-	// An empty pattern has the source (?:); otherwise escape slashes outside
-	// character classes and line terminators, tracking whether the scan is inside
-	// a class.
+	// An empty pattern has the source (?:); otherwise copy pattern into out
+	// at the first edit, tracking whether the scan is inside a class.
 	if pattern == "" {
 		return emptyRegExpSource
 	}
-	var out strings.Builder
+	var out []byte
+	last := 0
+	edit := func(i, n int, rep string) {
+		if out == nil {
+			out = make([]byte, 0, len(pattern)+8)
+		}
+		out = append(append(out, pattern[last:i]...), rep...)
+		last = i + n
+	}
 	inClass := false
 	for i := 0; i < len(pattern); {
-		c, size := decodeWTF8(pattern[i:])
-		i += size
-		switch c {
-		case '\\':
-			out.WriteByte('\\')
-			if i < len(pattern) {
-				next, n := decodeWTF8(pattern[i:])
-				i += n
-				out.WriteString(escapeLineTerminator(next, true))
-			}
-			continue
-		case '/':
-			if !inClass {
-				out.WriteString("\\/")
+		switch c := pattern[i]; {
+		case c == '\\':
+			// The escaped character stays, unless a line terminator.
+			if name, n := lineTerminatorAt(pattern, i+1); n > 0 {
+				edit(i+1, n, name)
+				i += 1 + n
 				continue
 			}
-		case '[':
+			if i+1 < len(pattern) && pattern[i+1] < utf8.RuneSelf {
+				i += 2
+				continue
+			}
+		case c == '/' && !inClass:
+			edit(i, 1, "\\/")
+		case c == '[':
 			inClass = true
-		case ']':
+		case c == ']':
 			inClass = false
+		case c >= utf8.RuneSelf:
+			// A line terminator gains its escape and an invalid byte becomes
+			// U+FFFD, as the rune scan this replaced decoded and wrote it.
+			if name, n := lineTerminatorAt(pattern, i); n > 0 {
+				edit(i, n, "\\"+name)
+				i += n
+				continue
+			}
+			r, n := decodeWTF8(pattern[i:])
+			if r == utf8.RuneError && n == 1 {
+				edit(i, 1, string(utf8.RuneError))
+			}
+			i += n
+			continue
+		case c == '\n' || c == '\r':
+			name, _ := lineTerminatorAt(pattern, i)
+			edit(i, 1, "\\"+name)
 		}
-		out.WriteString(escapeLineTerminator(c, false))
+		i++
 	}
-	return out.String()
+	if out == nil {
+		return pattern
+	}
+	return string(append(out, pattern[last:]...))
 }
 
-// escapeLineTerminator spells a line terminator as an escape; escaped tells whether a backslash already precedes it.
-func escapeLineTerminator(c rune, escaped bool) string {
-	prefix := "\\"
-	if escaped {
-		prefix = ""
+// lineTerminatorAt returns the escape letters of the line terminator at
+// byte i of s and its length in bytes, or 0 when none starts there.
+func lineTerminatorAt(s string, i int) (string, int) {
+	switch {
+	case i >= len(s):
+		return "", 0
+	case s[i] == '\n':
+		return "n", 1
+	case s[i] == '\r':
+		return "r", 1
+	case s[i] == 0xE2 && i+2 < len(s) && s[i+1] == 0x80 && s[i+2] == 0xA8:
+		return "u2028", 3
+	case s[i] == 0xE2 && i+2 < len(s) && s[i+1] == 0x80 && s[i+2] == 0xA9:
+		return "u2029", 3
 	}
-	switch c {
-	case '\n':
-		return prefix + "n"
-	case '\r':
-		return prefix + "r"
-	case 0x2028:
-		return prefix + "u2028"
-	case 0x2029:
-		return prefix + "u2029"
-	}
-	return string(appendWTF8(nil, c))
+	return "", 0
 }
 
 // ---------- subjects ----------
