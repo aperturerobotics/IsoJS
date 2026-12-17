@@ -673,6 +673,12 @@ func finishCode(code []Op) uint32 {
 // target. The conditional jumps meter nothing on the hot paths, so one is
 // threaded only to a target past itself: threading never adds an unmetered
 // back edge. The hop limit ends a chain of jumps that loops on itself.
+//
+// An unconditional jump whose chain ends on OpReturn becomes that return,
+// so the arm of a conditional that returns (=return c ? a : b=) leaves in
+// one dispatch instead of two. OpReturn reads no operand and depends on no
+// position, so its copy behaves the same wherever it sits; the original
+// stays in place for the code that reaches it.
 func threadJumps(code []Op) {
 	for i := range code {
 		op := &code[i]
@@ -687,6 +693,10 @@ func threadJumps(code []Op) {
 				break
 			}
 			target = code[target].A
+		}
+		if op.Code == OpJump && int(target) < len(code) && code[target].Code == OpReturn {
+			*op = code[target]
+			continue
 		}
 		if target == op.A || (op.Code != OpJump && int(target) <= i) {
 			continue

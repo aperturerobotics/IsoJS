@@ -1130,10 +1130,17 @@ func TestBinaryOperators(t *testing.T) {
 			}
 		}
 	}
-	// Conditional expression.
+	// Conditional expression: the first arm's jump to the shared return
+	// becomes a return of its own.
 	_, _, f := compileF(t, "function f(a, b, c) { return a ? b : c; }")
-	requireOps(t, f, "conditional", OpJumpIfFalse, OpJump)
+	requireOps(t, f, "conditional", OpJumpIfFalse, OpReturn)
+	if hasOp(f, OpJump) {
+		t.Fatalf("conditional kept a jump to its return: %+v", f.Code)
+	}
 	requirePatchedJumps(t, f)
+	// A conditional that is not returned keeps its jump.
+	_, _, g := compileF(t, "function f(a, b, c) { const x = a ? b : c; return x + 1 }")
+	requireOps(t, g, "conditional store", OpJumpIfFalse, OpJump)
 }
 
 // hasLocalArith reports whether f computes op over a local in one fused
