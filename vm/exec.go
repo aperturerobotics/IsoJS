@@ -1832,7 +1832,7 @@ func (v *Vm) execOp(f *Frame, op *Op, resumable bool) execStatus {
 
 	// Fused local and loop ops.
 	case OpAddI, OpSubI, OpMulI, OpDivI, OpAddLocal, OpAddLocalI, OpSubLocalI,
-		OpIncLocal, OpDecLocal, OpArithI, OpRemI, OpRemIStore, OpArithLocalI, OpArithLocalL, OpArithLocalR, OpArithLocals, OpArithSetLocal,
+		OpIncLocal, OpDecLocal, OpArithI, OpRemI, OpRemIStore, OpArithLocalI, OpArithLocalL, OpArithLocalLJump, OpArithLocalR, OpArithLocals, OpArithSetLocal,
 		OpArithK, OpConstArithLocal,
 		OpForLoopLt, OpForLoopLe:
 		return v.execFusedOp(f, op, resumable)
@@ -2420,7 +2420,9 @@ func (v *Vm) execFusedOp(f *Frame, op *Op, resumable bool) execStatus {
 			return v.execArithOp(op.Arith, a, NumValue(float64(op.Imm)))
 		}
 		v.push(arithNum(op.Arith, a.Num, float64(op.Imm)))
-	case OpArithLocalL:
+	case OpArithLocalL, OpArithLocalLJump:
+		// OpArithLocalLJump reaches here only when runHot left it, and runs
+		// as the comparison; the OpJumpIfFalse after it tests the result.
 		b := v.pop()
 		a := v.Stack[base+int(op.A)]
 		if a.Kind == KindNum && b.Kind == KindNum {
@@ -3102,6 +3104,33 @@ func (v *Vm) ownPropIC(f *Frame, objVal *Value, key Atom, icIdx int) *Prop {
 		return nil
 	}
 	return ownICHit(&f.Func.ICSlots[icIdx], obj, key)
+}
+
+// arrayLength answers a read of key on the dense array in objVal when key is
+// length, or reports false for execGetProp to decide. readProp answers the
+// same read the same way; a sparse array keeps its length as a property.
+func (v *Vm) arrayLength(objVal *Value, key Atom) (float64, bool) {
+	if objVal.Kind != KindObj || key != v.Names.Length {
+		return 0, false
+	}
+	obj := v.Heap.Get(objVal.Obj())
+	if obj.Kind != ObjArray || obj.Flags&FlagSparse != 0 {
+		return 0, false
+	}
+	return float64(len(obj.Items)), true
+}
+
+// propLeaf answers a read of key on objVal from f's own inline cache entry
+// icIdx or a dense array's length, as runFrames' two leaves would, or
+// returns an Uninit value for runFrames to decide. Neither answer calls out.
+func (v *Vm) propLeaf(f *Frame, objVal *Value, key Atom, icIdx int) Value {
+	if p := v.ownPropIC(f, objVal, key, icIdx); p != nil {
+		return p.Value
+	}
+	if n, ok := v.arrayLength(objVal, key); ok {
+		return Value{Kind: KindNum, Num: n}
+	}
+	return Value{Kind: KindUninit}
 }
 
 // ownWriteIC answers a write of key to the object in objVal from f's inline

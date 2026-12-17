@@ -24,11 +24,34 @@ func TestMarkHotLoops(t *testing.T) {
 		{Code: OpGetLocal},
 		{Code: OpJumpIfTrue, A: 18},
 		{Code: OpJump, A: 15},
+		{Code: OpGetPropLocal},
+		{Code: OpArithLocalL, Arith: ArithLt},
+		{Code: OpJumpIfFalse, A: 24},
+		{Code: OpGetLocal2},
+		{Code: OpGetElem},
+		{Code: OpJump, A: 18},
+		{Code: OpArithLocalL, Arith: ArithLt},
+		{Code: OpJumpIfFalse, A: 30},
+		{Code: OpCall},
+		{Code: OpArithLocalL, Arith: ArithAdd},
+		{Code: OpJumpIfFalse, A: 30},
+		{Code: OpJump, A: 24},
+		{Code: OpArithLocalL, Arith: ArithAdd},
+		{Code: OpJumpIfFalse, A: 33},
+		{Code: OpJump, A: 30},
 	}
 	MarkHotLoops(code)
-	for i, want := range map[int]bool{3: true, 7: false, 8: false, 12: true, 13: true, 14: false, 17: true} {
+	for i, want := range map[int]bool{3: true, 7: false, 8: false, 12: true, 13: true, 14: false, 17: true, 23: true, 29: false, 32: true} {
 		if got := code[i].Flags&LoopHot != 0; got != want {
 			t.Errorf("op %d: LoopHot %v, want %v", i, got, want)
 		}
+	}
+
+	// Only the hot loop's comparison fuses with its jump, taking its target.
+	if op := code[19]; op.Code != OpArithLocalLJump || op.B != 24 || code[20].Code != OpJumpIfFalse {
+		t.Errorf("hot test pair: %+v %+v", op, code[20])
+	}
+	if code[24].Code != OpArithLocalL || code[27].Code != OpArithLocalL || code[30].Code != OpArithLocalL {
+		t.Errorf("cold or arithmetic test pairs fused: %+v %+v %+v", code[24], code[27], code[30])
 	}
 }
