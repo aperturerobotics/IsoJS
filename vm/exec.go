@@ -3631,6 +3631,10 @@ func (v *Vm) handleThrow(e Value) (bool, Exit, Value, bool) {
 	for len(v.Frames) > 0 {
 		f := v.Frames[len(v.Frames)-1]
 		if !fatal && len(v.handlers) > int(f.HBase) {
+			v.stackCaught(e, f)
+			if f.Kind.Tag != FrameKindNative {
+				v.ReceiveHostFailure(e)
+			}
 			h := v.handlers[len(v.handlers)-1]
 			v.handlers = v.handlers[:len(v.handlers)-1]
 			v.Stack = v.Stack[:h.SP]

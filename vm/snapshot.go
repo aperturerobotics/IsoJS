@@ -135,6 +135,11 @@ type snapPromise struct {
 	Value snapValue
 	// Handled reports whether a rejection handler has been attached.
 	Handled bool
+	// SiteProto is one more than the index in Protos of the function the
+	// promise was made in, or zero when it has no site.
+	SiteProto int
+	// SiteOffset is the source offset the promise was made at.
+	SiteOffset uint32
 }
 
 type snapObj struct {
@@ -438,6 +443,11 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 				Value:   encodeSnapVal(o.Promise().Value),
 				Handled: o.Promise().Handled,
 			}
+			if site := o.Promise().Site; site.Func != nil {
+				if idx, ok := protoIndex[site.Func]; ok {
+					so.Promise.SiteProto, so.Promise.SiteOffset = idx+1, site.Offset
+				}
+			}
 		}
 		if o.BigInt() != nil {
 			so.BigInt = o.BigInt().String()
@@ -695,11 +705,15 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 			})
 		}
 		if so.Promise != nil {
-			o.SetPromise(&PromiseData{
+			pd := &PromiseData{
 				Status:  so.Promise.Status,
 				Value:   decodeSnapVal(so.Promise.Value),
 				Handled: so.Promise.Handled,
-			})
+			}
+			if i := so.Promise.SiteProto - 1; i >= 0 && i < len(v.Protos) {
+				pd.Site = CallSite{Func: v.Protos[i], Offset: so.Promise.SiteOffset}
+			}
+			o.SetPromise(pd)
 		}
 		if so.BigInt != "" {
 			if bi, ok := new(big.Int).SetString(so.BigInt, 10); ok {

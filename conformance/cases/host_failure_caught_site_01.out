@@ -1,0 +1,7 @@
+caught "Error: over quota\n    at <program>:5:7"
+rethrown "Error: over quota\n    at <program>:7:22"
+native "Error: over quota\n    at <program>:10:7"
+direct "Error: over quota\n    at <program>:17:7"
+after "Error: over quota\n    at <program>:12:7"
+asyncLater "Error: over quota\n    at <program>:14:1"
+awaited "Error: over quota\n    at k (<program>:15:28)"

@@ -654,7 +654,12 @@ func combinePromises(m *vm.VM, kind vm.CombKind, items []vm.Value) vm.Value {
 			return vm.Undef(), nil
 		}, holder)
 		onRej := m.NativeFunction("", 1, func(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+			// A reason allSettled, any or race keeps for the program is
+			// the program's own, as psychoscript receives it there.
 			reason := vm.Arg(args, 0)
+			if kind != vm.CombAll {
+				m.ReceiveHostFailure(reason)
+			}
 			switch kind {
 			case vm.CombAll, vm.CombRace:
 				m.Reject(out, reason)

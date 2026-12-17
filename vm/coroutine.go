@@ -2,8 +2,11 @@ package vm
 
 // NewPromise allocates a new pending Promise object and returns its Id.
 func (v *Vm) NewPromise() Id {
+	// The promise records where the program made it, for a rejection.
 	id, obj := v.newObject(v.Realm.PromiseProto, ObjPromise)
-	obj.SetPromise(v.Heap.newPromiseData())
+	pd := v.Heap.newPromiseData()
+	pd.Site, _ = v.CallSite()
+	obj.SetPromise(pd)
 	return id
 }
 
@@ -116,6 +119,7 @@ func (v *Vm) RejectPromise(p Id, reason Value) {
 	pd.Value = reason
 	reactions := pd.Reactions
 	pd.Reactions = nil
+	v.rejectedAt(p, reason, pd.Site)
 
 	// Enqueue one rejection microtask job per waiting reaction.
 	for i := range reactions {
@@ -392,7 +396,10 @@ func (v *Vm) execCoroOp(f *Frame, op *Op, resumable bool) execStatus {
 		}
 		coIdx := f.Kind.Coroutine
 		if f.Kind.Tag != FrameKindAsync {
-			coIdx = v.allocCoroutine(v.NewPromise())
+			// The promise the call made, at the call: the frames below.
+			made := v.NewPromise()
+			v.Heap.Get(made).Promise().Site, _ = v.callSiteBelow(len(v.Frames) - 1)
+			coIdx = v.allocCoroutine(made)
 			f.Kind = FrameKind{Tag: FrameKindAsync, Coroutine: coIdx}
 		}
 		isBase := f.IsBase
@@ -929,6 +936,9 @@ func (v *Vm) runJob(job *Job) Res {
 		if handler.Kind == KindUndef || handler.Kind == KindNull {
 			v.settleRaw(react.Derived, job.Outcome)
 			return Ok(UndefValue())
+		}
+		if job.Outcome.IsErr && v.programHandler(handler) {
+			v.ReceiveHostFailure(arg)
 		}
 		r := v.CallSettling(handler, UndefValue(), []Value{arg})
 		if r.IsErr {

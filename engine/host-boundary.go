@@ -171,7 +171,9 @@ func callHost(b *HostBoundary, f *hostfunc.HostFunction, label string, args []vm
 		return vm.UndefValue(), v.ThrowTypeError(label + " returned a blocking result, which IsoJS does not run yet.")
 	}
 	if ret.Now.Thrown != nil {
-		return vm.UndefValue(), v.Throw(thrownValue(b, ret.Now.Thrown, label))
+		e := thrownValue(b, ret.Now.Thrown, label)
+		v.HostFailureAt(e, site, vm.NoID)
+		return vm.UndefValue(), v.Throw(e)
 	}
 	out, terr := fromHost(b, &ret.Now.Value, label, 0, l)
 	if terr != nil {

@@ -1,0 +1,4 @@
+any "AggregateError: All promises were rejected"
+cycle "TypeError: Chaining cycle detected for promise #<Promise>\n    at <program>:4:11"
+cycle2 "TypeError: Chaining cycle detected for promise #<Promise>\n    at <program>:7:11"
+val 5

@@ -442,6 +442,10 @@ func (v *Vm) locateStack(e Value) {
 	if obj.Kind != ObjError {
 		return
 	}
+	if f := obj.Failure(); f != nil && f.Host && f.Offset == nil {
+		// A host failure's lines are the handler's that catches it.
+		return
+	}
 	p, ok := obj.Props.Get(v.Names.Stack)
 	if !ok || p.Flags&PropPendingStack == 0 || p.Value.Kind != KindStr || v.Text(p.Value.Str()) != "" {
 		return
@@ -470,7 +474,13 @@ type CallSite struct {
 // CallSite returns where the innermost program frame is, which during a
 // native call is the call, or false when no program frame has a site.
 func (v *Vm) CallSite() (CallSite, bool) {
-	for i := len(v.Frames) - 1; i >= 0; i-- {
+	return v.callSiteBelow(len(v.Frames))
+}
+
+// callSiteBelow is CallSite for the frames below the first n: the caller's
+// call when the top frame is an async function making its promise late.
+func (v *Vm) callSiteBelow(n int) (CallSite, bool) {
+	for i := n - 1; i >= 0; i-- {
 		if pos, ok := frameSite(v.Frames[i]); ok {
 			return CallSite{Func: v.Frames[i].Func, Offset: pos}, true
 		}
@@ -503,6 +513,20 @@ func (v *Vm) LocateSettled(e Value, site CallSite, settled Id) {
 		return
 	}
 
+	// Record the site and the lines.
+	trace := v.settledTrace(site, settled)
+	off := site.Offset
+	f.Offset = &off
+	if p, ok := v.Heap.Get(e.Obj()).Props.Get(v.Names.Stack); ok {
+		p.Value = v.StrVal(trace)
+	}
+}
+
+// settledTrace returns the lines psychoscript's stack_trace_at gives a host
+// call made at site that settles promise settled: the call's line, named by
+// the function awaiting the promise when that function is parked at the
+// call, then the coroutines awaiting it; else the call's line alone.
+func (v *Vm) settledTrace(site CallSite, settled Id) string {
 	// Name the line by the awaiting function parked at the call.
 	var trace []byte
 	if c, ok := v.awaiter(settled); ok {
@@ -517,12 +541,129 @@ func (v *Vm) LocateSettled(e Value, site CallSite, settled Id) {
 	if len(trace) == 0 {
 		trace = v.appendStackLine(trace, site.Func, site.Offset, "", false, false)
 	}
+	return string(trace)
+}
 
-	// Record the site and the lines.
+// rejectedAt locates failure e, rejecting promise p made at site, when it
+// has no site yet, as psychoscript's rejected_at: a host failure's stack
+// becomes the lines there whatever it held, another failure's pending stack
+// without lines gets them. Values that are not failures keep theirs.
+func (v *Vm) rejectedAt(p Id, e Value, site CallSite) {
+	// Only a failure no site has located yet is located at the promise's.
+	f := v.failureOf(e)
+	if f == nil || f.Offset != nil || site.Func == nil {
+		return
+	}
+	if f.Host {
+		v.HostFailureAt(e, site, p)
+		return
+	}
+
+	// Another failure keeps lines it has, but takes the site.
+	v.LocateSettled(e, site, p)
+	if f := v.failureOf(e); f != nil && f.Offset == nil {
+		off := site.Offset
+		f.Offset = &off
+	}
+}
+
+// failureOf returns the failure record of error e, or nil when e is not an
+// error the VM or a host made.
+func (v *Vm) failureOf(e Value) *Failure {
+	if e.Kind != KindObj || int(e.Obj()) >= v.Heap.Len() {
+		return nil
+	}
+	if obj := v.Heap.Get(e.Obj()); obj.Kind == ObjError {
+		return obj.Failure()
+	}
+	return nil
+}
+
+// HostFailureAt gives host failure e, not located yet, the program's stack
+// at site, as psychoscript's host_failure_stack: with settled, the promise a
+// call at site settles while the program is elsewhere, the lines
+// settledTrace gives; without it (NoID), the running frames with the
+// innermost at site. Its stack becomes those lines whatever it held.
+func (v *Vm) HostFailureAt(e Value, site CallSite, settled Id) {
+	// Only a host failure not located yet takes the site's lines.
+	f := v.failureOf(e)
+	if f == nil || !f.Host || f.Offset != nil || site.Func == nil {
+		return
+	}
+	trace := ""
+	if settled == NoID {
+		trace = v.stackTraceAt(site.Offset, true)
+	} else {
+		trace = v.settledTrace(site, settled)
+	}
+
+	// Record the site, then replace the stack's value, keeping its flags.
 	off := site.Offset
 	f.Offset = &off
-	if p, ok := v.Heap.Get(e.Obj()).Props.Get(v.Names.Stack); ok {
-		p.Value = v.StrVal(string(trace))
+	if q, ok := v.Heap.Get(e.Obj()).Props.Get(v.Names.Stack); ok && !q.IsAccessor() {
+		q.Value = v.StrVal(trace)
+	}
+}
+
+// unlocatedHost returns the stack property of e when e is a host failure
+// no site has located, whose stack psychoscript leaves undefined until a
+// handler catches it (stack_at_handler): IsoJS holds it as a pending stack
+// without lines.
+func (v *Vm) unlocatedHost(e Value) (*Prop, bool) {
+	// A host failure without a site, its stack still pending and empty.
+	f := v.failureOf(e)
+	if f == nil || !f.Host || f.Offset != nil {
+		return nil, false
+	}
+	p, ok := v.Heap.Get(e.Obj()).Props.Get(v.Names.Stack)
+	if !ok || p.Flags&PropPendingStack == 0 || p.Value.Kind != KindStr || v.Text(p.Value.Str()) != "" {
+		return nil, false
+	}
+	return p, true
+}
+
+// ReceiveHostFailure makes host failure e, which program code receives in
+// a handler or as a promise's rejection, the program's own error, as
+// psychoscript's receive_host_failure: thrown again, it fails as a plain
+// Error does, its kind and suggestions left behind.
+func (v *Vm) ReceiveHostFailure(e Value) {
+	if f := v.failureOf(e); f != nil && f.Host {
+		v.Heap.Get(e.Obj()).SetFailure(nil)
+		delete(v.Host.Suggestions, e.Obj())
+	}
+}
+
+// programHandler reports whether handler h runs program code, a closure or
+// a function bound to one, rather than a built-in's internal reaction.
+// Bound targets are fixed when made, so the walk cannot cycle.
+func (v *Vm) programHandler(h Value) bool {
+	for h.Kind == KindObj && int(h.Obj()) < v.Heap.Len() {
+		obj := v.Heap.Get(h.Obj())
+		if obj.Kind != ObjBound {
+			return obj.Kind == ObjClosure
+		}
+		h = obj.Bound().Target
+	}
+	return false
+}
+
+// stackCaught names, in an unlocated host failure e that a handler of
+// frame f catches, the frame's site, where the program observed it, as
+// psychoscript's stack_caught.
+func (v *Vm) stackCaught(e Value, f *Frame) {
+	// A native frame has no site to name.
+	if _, ok := v.unlocatedHost(e); !ok || f.Kind.Tag == FrameKindNative || f.Func == nil {
+		return
+	}
+	site, ok := posAt(f.Func, max(f.PC-1, 0))
+	if !ok {
+		return
+	}
+
+	// Format the line before touching the property again.
+	line := string(v.appendStackLine(nil, f.Func, site, "", false, false))
+	if p, ok := v.unlocatedHost(e); ok {
+		p.Value = v.StrVal(line)
 	}
 }
 
