@@ -959,16 +959,18 @@ func (v *Vm) CodeStrVal(s string) Value {
 
 // StringVal allocates a string value with text s, charging the heap meter.
 func (v *Vm) StringVal(s string) Value {
-	return v.pairedStringVal(pairMarks(s))
+	return StrValue(v.pairedStr(pairMarks(s)))
 }
 
-// pairedStringVal is StringVal for text that needs no pairMarks pass; see
-// Strings.allocPaired.
-func (v *Vm) pairedStringVal(s string) Value {
+// pairedStr allocates text that needs no pairMarks pass (see
+// Strings.allocPaired) and returns its id. The id travels in a register: a
+// returned Value is built in memory with narrow stores, and the caller's 16
+// byte load of it stalls on them.
+func (v *Vm) pairedStr(s string) StrID {
 	// One ASCII character is the shared string CharStr returns, so loops
 	// that read characters take no table slots.
 	if len(s) == 1 && int(s[0]) < len(v.CharVals) {
-		return v.CharVals[s[0]]
+		return v.CharVals[s[0]].Str()
 	}
 
 	// Other text takes a new slot, within the live string limit.
@@ -976,7 +978,7 @@ func (v *Vm) pairedStringVal(s string) Value {
 		v.stringsFull()
 	}
 	v.chargeHeap(stringBytes + 2*uint64(len(s)))
-	return StrValue(v.Atoms.allocPaired(s))
+	return v.Atoms.allocPaired(s)
 }
 
 // ASCIIStringVal is StringVal for text s that the caller knows is all

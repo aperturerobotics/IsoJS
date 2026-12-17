@@ -1885,20 +1885,13 @@ func (v *Vm) addValues(a, b Value) (Value, *Value) {
 			}
 			return StrValue(str), nil
 		}
-		// Text then a safe integer, as in 'k' + i, formats the integer
-		// straight after the text: one allocation instead of two. Stored
-		// text is already paired and digits are ASCII, so the result skips
-		// the pairMarks scan.
-		if a.Kind == KindStr && b.Kind == KindNum && b.Num == math.Trunc(b.Num) && math.Abs(b.Num) <= MaxSafeInteger {
-			var buf [24]byte
-			digits := strconv.AppendInt(buf[:0], int64(b.Num), 10)
-			text := v.Atoms.Get(a.Str())
-			if len(text)+len(digits) > MaxStringLen {
+		// Text then a safe integer, as in 'k' + i, joins in one allocation.
+		if a.Kind == KindStr && b.Kind == KindNum && isSafeInteger(b.Num) {
+			id, ok := v.concatInt(a.Str(), b.Num)
+			if !ok {
 				return UndefValue(), v.stringLengthError()
 			}
-			out := v.Atoms.shortText(len(text) + len(digits))
-			copy(out[copy(out, text):], digits)
-			return v.pairedStringVal(unsafe.String(&out[0], len(out))), nil
+			return StrValue(id), nil
 		}
 		sa, errA := v.toStringText(a)
 		if errA != nil {
@@ -1934,6 +1927,32 @@ func (v *Vm) addValues(a, b Value) (Value, *Value) {
 		return UndefValue(), errB
 	}
 	return NumValue(na + nb), nil
+}
+
+// isSafeInteger reports whether x is an integer within MaxSafeInteger, which
+// formats exactly through strconv.AppendInt.
+func isSafeInteger(x float64) bool {
+	return x == math.Trunc(x) && math.Abs(x) <= MaxSafeInteger
+}
+
+// concatInt joins string s and the decimal text of safe integer n, as in
+// 'k' + i, formatting the digits straight after the text: one allocation
+// instead of two. Stored text is already paired and digits are ASCII, so the
+// result skips the pairMarks scan. It reports false when the result would
+// exceed MaxStringLen.
+func (v *Vm) concatInt(s StrID, n float64) (StrID, bool) {
+	// Format the digits on the stack and refuse an oversized result.
+	var buf [24]byte
+	digits := strconv.AppendInt(buf[:0], int64(n), 10)
+	text := v.Atoms.Get(s)
+	if len(text)+len(digits) > MaxStringLen {
+		return 0, false
+	}
+
+	// Copy both parts into one fresh text and take its slot.
+	out := v.Atoms.shortText(len(text) + len(digits))
+	copy(out[copy(out, text):], digits)
+	return v.pairedStr(unsafe.String(&out[0], len(out))), true
 }
 
 // execBinary evaluates a binary opcode on operands a and b and pushes the result.
@@ -1985,6 +2004,15 @@ func (v *Vm) execBinary(code OpCode, a, b Value) execStatus {
 	}
 	switch code {
 	case OpAdd:
+		// Text then a safe integer pushes the joined string's id directly;
+		// addValues returns its Value in memory, and the push's 16 byte load
+		// of it stalls on the narrow stores that built it.
+		if a.Kind == KindStr && b.Kind == KindNum && isSafeInteger(b.Num) {
+			if id, ok := v.concatInt(a.Str(), b.Num); ok {
+				v.push(StrValue(id))
+				return execContinue
+			}
+		}
 		sum, thrown := v.addValues(a, b)
 		if thrown != nil {
 			return v.throwOp(*thrown)
