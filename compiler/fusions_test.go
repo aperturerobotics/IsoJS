@@ -431,3 +431,28 @@ func TestRemainderStoresLocal(t *testing.T) {
 		}
 	}
 }
+
+func TestConstOperandFuses(t *testing.T) {
+	// A string constant fuses into the operator after it, and into the read
+	// of an arithmetic local right of it. A number constant keeps Const and
+	// the operator, which run inline, and a comparison keeps Const for the
+	// JumpUnless fusion.
+	cases := []struct {
+		src  string
+		want OpCode
+		gone OpCode
+	}{
+		{"function f(x) { return (x + 1) % 2147483648; }", OpMod, OpArithK},
+		{"function f(s) { return s.t + ','; }", OpArithK, OpConst},
+		{"function f(i) { return 0.5 * i; }", OpArithLocalR, OpConstArithLocal},
+		{"function f(i) { return 'k' + i; }", OpConstArithLocal, OpConst},
+		{"function f(x) { if (x.v < 'm') return 1; return 2; }", OpJumpUnless, OpArithK},
+		{"function f(c, i) { return (c ? 'a' : 'b') + i; }", OpArithLocalR, OpConstArithLocal},
+	}
+	for _, tc := range cases {
+		_, _, f := compileF(t, tc.src)
+		if !hasOp(f, tc.want) || hasOp(f, tc.gone) {
+			t.Fatalf("%q: want %v and no %v in %+v", tc.src, tc.want, tc.gone, f.Code)
+		}
+	}
+}

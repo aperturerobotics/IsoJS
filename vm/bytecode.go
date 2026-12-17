@@ -205,6 +205,10 @@ const (
 	OpArithLocalL
 	// OpArithLocalR replaces the top with top Arith local[A].
 	OpArithLocalR
+	// OpArithK replaces the top with top Arith string constant A.
+	OpArithK
+	// OpConstArithLocal pushes string constant A Arith local[B].
+	OpConstArithLocal
 	// OpArithLocals pushes local[A] Arith local[B].
 	OpArithLocals
 	// OpArithSetLocal pops the top and stores local[A] Arith top into local A.

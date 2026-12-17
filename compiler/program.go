@@ -8,7 +8,8 @@ type Program struct {
 	Source string
 	// Protos lists the function prototypes; index 0 is the top-level program.
 	Protos []*FuncProto
-	// Consts is the constant pool referenced by OpConst and OpRegExp.
+	// Consts is the constant pool referenced by OpConst, OpArithK,
+	// OpConstArithLocal and OpRegExp.
 	Consts []Value
 	// BigInts lists the BigInt literals in order of appearance.
 	BigInts []*big.Int
