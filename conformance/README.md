@@ -128,9 +128,9 @@ encoding of lone surrogates in `TextEncoder`. The `date_clock_*` cases cover
 the clock and zone paths, including the zone names psychoscript gives UTC
 and GMT. The `modules_fs_*` cases cover the `fs/promises` alias.
 
-At isojs `fb0436b` the cases leave 16530 of psychoscript 0.9.0's 60895
-lines unrun, down from 21619 when the line check was first run. 11576 of
-those are in files that serve the host API rather than programs, and a
+At isojs `3b8dcde` and the cases added with it, the cases leave 14493 of
+psychoscript 0.9.0's 60895 lines unrun, down from 21619 when the line check
+was first run. 11009 of those are in files that serve the host API rather than programs, and a
 program cannot run them:
 
 - `snapshot.rs`, `session.rs`, `live_session.rs`, `module_bytes.rs` and
@@ -143,30 +143,30 @@ program cannot run them:
   and the embedding API, which the runner reaches only through `console` and
   its module resolver.
 
-The other 4954 lines are in files programs do run (89% of those 44134 lines
-ran). The ledger proves 2055 of them unreachable from a program:
+The other 3484 lines are in files programs do run (92% of those 44134 lines
+ran). The ledger explains every one of them, so it prints `unexplained 0`:
 
-- `dead:proven-callers` (1480 lines): functions whose every caller is in a
+- `dead:proven-callers` (1307 lines): functions whose every caller is in a
   host file or is itself proven unreachable.
-- `branch:unreachable` (52): `unreachable!`, `debug_assert` and arms behind
+- `branch:unreachable` (50): `unreachable!`, `debug_assert` and arms behind
   a receiver check the caller already made.
-- `branch:host-token` (35): arms for `Value::Token` and namespaces, which
+- `branch:host-token` (29): arms for `Value::Token` and namespaces, which
   only host values create.
-- `reason:<tag>` (488): lines `conformance/coverage/reasons.txt` explains,
-  each with the source lines that prove it. The largest are the
+- `gap:after-diverge` (72): a closing brace after a statement that never
+  falls through, which no run can count.
+- `reason:<tag>` (2026): lines `conformance/coverage/reasons.txt` explains,
+  each with the source lines that prove it. The largest are `invariant`
+  (989), arms an invariant of the reference's own data rules out, then the
   `promises_await` and locale provider options the runner leaves off, and
   the session and snapshot entry points a host calls.
 
-The ledger prints the remaining count as `unexplained`: 2899 lines. Most
-are one arm of a branch whose other arm the cases run (`branch:other`,
-1888, `branch:default-arm`, 155, and `branch-closure`, 220): a limit or
-allocation failure at a site other than the one a limit case trips, or a
-conversion arm that the VM's own operand checks reach first. Fuel and
-suspension arms (`branch:limit`, 81, and `branch:resume`, 65) need a host
-that limits or suspends a run at that exact step. The rest are functions
-whose callers the cases do run but whose bodies they skip
-(`dead:run-caller`, 269) and functions with unproven callers
-(`dead:open-callers`, 221).
+A line moves out of the residual only by a case that runs it, after IsoJS
+matches the case, or by a reason whose evidence names the source lines that
+prove it. Probes for the last residual lines found divergences that are now
+fixed: string `Symbol.iterator` methods in `Iterator.from`, the order of
+`String.raw`'s reads and conversions, and the heap measure leaving out
+values a built-in holds while it calls the program (the
+`heap_limit_counts_*_held` cases).
 
 A fast path is not assumed to match its slow path. The fused counting loop
 `FOR_LOOP_INC` also runs when its counter or limit is an object, and the

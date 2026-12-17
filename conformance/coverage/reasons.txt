@@ -1615,6 +1615,46 @@ object.rs 1098 setup-only insert_before's only caller places getOwnPropertySymbo
 object.rs 1375-1377 host-api push_member's bracket form needs a namespace path with a key that is not an identifier which resolves a function or fails to list; the fixture namespace (host_fixture.rs 146-171) does both only at identifier paths, and a missing path fails before any label is made
 object.rs 1483 invariant PromiseState::push's only caller, perform_then (promise.rs 270-275), calls it only while the promise is pending
 object.rs 1920-1922 host-session slots' only caller traces vm.live (reach.rs 80-81), which only a LiveSession sets (program.rs 320)
+# builtins/object.rs. entries_of's accessor arm needs an object with the
+# ACCESSORS flag, but values and entries hand such objects to
+# entries_by_frame first (244-251) and keys sends only a promise to
+# entries_of (257-270), which enumerable_source refuses at 210. A string's
+# code_unit(i) is Some for every i below its len16 (630-634, 709-714).
+# exotic_iter's callers pass a Bytes id (typed arrays are Bytes, typed.rs
+# 709, bytes.rs 2132), a URLSearchParams or a Headers (web.rs 804, 1045).
+# No with_reads body (the 22 reading sites and host.rs 1154) calls
+# Object.prototype.toString, and at depth 0 reads.missing is always the
+# empty set with_reads restored (accessors.rs 269-273), so
+# proto_to_string never finds a read pending. function_receiver accepts
+# only a callable, which is an object (1060). call, apply and the reviver
+# frame push no handler and resume no generator, so they never get
+# Input::Threw or Input::Finished (native.rs 150-160). Both array_like
+# callers pass an object (1156, label_vm.rs 2220). new_target is set only
+# for super() in a class (classes.rs 308) and a class's prototype is a
+# non-configurable data property. AggregateError's frame holds the error
+# make_error_from returned and the array it made (1294, 1306). The
+# reviver's snapshot and key lists are internal arrays it made, and it
+# descends only into objects. Every Callbacks entry passes one of the
+# listed subs (object.rs 381, 1311, accessors.rs 682-740, convert.rs 1220,
+# cross.rs 568 1223, web.rs 455 579, string.rs 1977), and SUB_HOST_WAIT
+# is entered only by wait_sync (cross.rs 1224), whose callers are proven
+# dead. The lazy setups run when the program first names Symbol, Object
+# or console, before it can reach Symbol.prototype or delete console.
+builtins/object.rs 215-218 invariant accessor objects go to entries_by_frame first; keys sends only a promise, refused at 210
+builtins/object.rs 635,714 invariant code_unit is Some below len16
+builtins/object.rs 928 invariant exotic iterators target Bytes, URLSearchParams or Headers only
+builtins/object.rs 991 invariant no with_reads body calls Object.prototype.toString, and depth 0 has no missing reads
+builtins/object.rs 1072 invariant function_receiver passed, so this is a callable object
+builtins/object.rs 1139-1140,1618-1619 invariant the call, apply and reviver frames catch nothing and resume no generator
+builtins/object.rs 1169 invariant both callers pass an object
+builtins/object.rs 1262 invariant new_target is a class, whose prototype is non-configurable data
+builtins/object.rs 1331,1342 invariant the frame's slots hold the error and the array the constructor made
+builtins/object.rs 1573,1606,1613 invariant the reviver's snapshot and key lists are its own arrays and its holders are objects
+builtins/object.rs 2283 invariant SUB_HOST_WAIT is entered only by wait_sync, cross.rs 1224, whose callers are proven dead
+builtins/object.rs 2288 invariant every Callbacks entry passes a listed sub
+builtins/object.rs 1449,1475,1482 setup-only the lazy setups run before the program can reach Symbol.prototype or delete console
+builtins/object.rs 1936 host-env console.timeEnd past a second prints wall-clock time no recorded output can match
+
 # Classes. A class object is the closure the compiler emits right before
 # Op::Class (compiler.rs 6108-6110), its prototype property is FIXED
 # (classes.rs 99), and an Error type's prototype cannot be redefined
@@ -1676,3 +1716,32 @@ builtins/bytes.rs 2617,2720 invariant the receiver is a TextDecoder
 # family_step is entered only with COLLECT (1208, 1223), WALK (2241) and
 # REDUCE (2462).
 builtins/bytes.rs 2800 invariant the sub-op is one the family enters
+# accessors.rs and strings.rs. Every ACCESSOR property value is a pair
+# new_pair made (accessors.rs 310-311, 1097-1099, builtins/object.rs 79),
+# so pair() never takes its other arms. symbol_accessor's only caller
+# (builtins/mod.rs 803) runs after the key was found on the chain. The
+# copy frame's target is always an object (ops.rs 2073, 2109,
+# builtins/object.rs 250-251, 313, 335), and its key and excluded lists
+# are arrays it made (540, 661, 662-670). The Error chain the read at 843
+# walks cannot hold a function: there is no setPrototypeOf, __proto__
+# assignment is ignored, class prototypes are not writable, and its keys
+# are never exotic own keys (ops.rs 1600-1620, exotic.rs 59-63). inherits
+# is false for a primitive, so the let else at 954 never fails;
+# companion_of's callee is always the companion Native. No reading body
+# asks for a conversion after a missed read (string.rs 284-325,
+# builtins/object.rs 1167-1189, host.rs to_host). 1401 is the implicit
+# else of the Arguments match the enclosing arm already made.
+# define_length's early returns are taken first by compatible (1413-1441)
+# and own_slot's length check (1032-1038). remove_map_atom always finds a
+# delta atom under its text's hash, the table's invariant.
+accessors.rs 85-88,90-93 invariant every ACCESSOR property value is a pair new_pair made
+accessors.rs 203 invariant symbol_accessor's only caller runs after the key was found on the chain
+accessors.rs 580,593 invariant the copy frame's target is an object, and a values or entries target is the array it made
+accessors.rs 627,641 invariant the excluded and key lists are arrays the copy frame made
+accessors.rs 843 invariant no function can sit on an Error's prototype chain, and its keys are not exotic own keys
+accessors.rs 954 invariant inherits is false for a primitive, which returned at 950
+accessors.rs 982 invariant companion_of's callee is always the companion Native
+accessors.rs 1249 invariant no reading body asks for a conversion after a missed read
+accessors.rs 1401 invariant the implicit else of an Arguments match the arm already made
+accessors.rs 1560,1571 invariant compatible and own_slot's length check reject these descriptors first
+strings.rs 1587,1590,1594,1600-1602 invariant a delta atom is always in the intern table under its text's hash
