@@ -730,11 +730,12 @@ func (v *Vm) StepExoticIter(id Id) (Value, bool) {
 		return el, true
 	}
 
-	// Read the element at the position from a typed array, reading its
-	// length at each step, or from an array.
+	// Read the element at the position from a typed array or a DataView
+	// (whose elements are its bytes, as psychoscript's iter_step reads
+	// them), reading its length at each step, or from an array.
 	var el Value
 	t := v.Heap.Get(ed.Target)
-	if b := typedView(t); b != nil {
+	if b := iterView(t); b != nil {
 		if idx >= b.Len {
 			ed.Pos = exoticExhausted
 			return UndefValue(), false

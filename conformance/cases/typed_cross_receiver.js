@@ -1,0 +1,45 @@
+// %TypedArray% methods called on a Uint8Array or a DataView: a DataView's
+// elements are its bytes, joined, iterated and spread as psychoscript reads
+// them, while the callback methods reject it.
+const out = [];
+const t = (name, f) => { try { out.push(name + ' ' + String(f())); } catch (e) { out.push(name + ' ' + e.constructor.name + ': ' + e.message); } };
+const u8 = new Uint8Array([1, 2, 250]);
+const dv = new DataView(new ArrayBuffer(3));
+t('join-u8', () => Int16Array.prototype.join.call(u8, '+'));
+t('tostr-u8', () => Float32Array.prototype.toString.call(u8));
+t('join-dv', () => Int16Array.prototype.join.call(dv));
+t('tostr-dv', () => Int16Array.prototype.toString.call(dv));
+t('join-ab', () => Int16Array.prototype.join.call(new ArrayBuffer(2)));
+t('at-u8', () => Int16Array.prototype.at.call(u8, -1));
+t('map-u8', () => Int16Array.prototype.map.call(u8, (x) => x * 2).join());
+t('filter-u8', () => Int16Array.prototype.filter.call(u8, (x) => x > 1).join());
+t('reduce-u8', () => Int16Array.prototype.reduce.call(u8, (a, x) => a + x));
+t('foreach-u8', () => { let s = 0; Int16Array.prototype.forEach.call(u8, (x) => { s += x; }); return s; });
+t('fill-u8', () => Int16Array.prototype.fill.call(new Uint8Array(3), 300, 1).join());
+t('set-u8', () => { const u = new Uint8Array(3); Int16Array.prototype.set.call(u, [1, 300]); return u.join(); });
+t('map-dv', () => Int16Array.prototype.map.call(dv, (x) => x));
+t('reduce-dv', () => Int16Array.prototype.reduce.call(dv, (a, x) => a + x, 0));
+t('foreach-dv', () => Int16Array.prototype.forEach.call(dv, (x) => x));
+t('filter-dv', () => Int16Array.prototype.filter.call(dv, (x) => x));
+t('fill-dv', () => Int16Array.prototype.fill.call(dv, 3));
+t('at-dv', () => Int16Array.prototype.at.call(dv, 0));
+t('sort-dv', () => Int16Array.prototype.sort.call(dv));
+t('includes-dv', () => Int16Array.prototype.includes.call(dv, 0));
+t('slice-dv', () => Int16Array.prototype.slice.call(dv));
+t('sub-dv', () => Int16Array.prototype.subarray.call(dv));
+t('set-dv', () => Int16Array.prototype.set.call(dv, [1]));
+t('rev-dv', () => Int16Array.prototype.reverse.call(dv));
+t('keys-dv', () => [...Int16Array.prototype.keys.call(dv)].join());
+t('values-u8', () => [...Int16Array.prototype.values.call(u8)].join());
+t('len-dv', () => Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Int16Array.prototype), 'length').get.call(dv));
+console.log(out.join('\n'));
+const dv2 = new DataView(new ArrayBuffer(3));
+dv2.setUint8(1, 9); dv2.setUint8(2, 200);
+console.log([...Int16Array.prototype.values.call(dv2)].join());
+console.log(JSON.stringify([...Int16Array.prototype.entries.call(new DataView(new ArrayBuffer(4), 1, 2))]));
+for (const x of Int16Array.prototype.values.call(dv2)) console.log(x);
+const it = Int16Array.prototype.keys.call(dv2);
+console.log(it.next().value, Array.from(it).join(), JSON.stringify(it.next()));
+const [a, , c] = Int16Array.prototype.values.call(dv2);
+console.log(a, c, Array.from(Int16Array.prototype.entries.call(dv2), ([k, x]) => k + x).join());
+console.log(new Set(Int16Array.prototype.values.call(dv2)).size, Math.max(...Int16Array.prototype.values.call(dv2)));

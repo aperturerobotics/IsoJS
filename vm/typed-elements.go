@@ -36,6 +36,16 @@ func typedView(obj *Obj) *BytesView {
 	return obj.Bytes()
 }
 
+// iterView returns obj's view when an exotic iterator can step it: a typed
+// array, or a DataView, which the %TypedArray% iterator methods accept as a
+// receiver. An ArrayBuffer has no iterator.
+func iterView(obj *Obj) *BytesView {
+	if obj.Kind != ObjBytes || obj.Bytes() == nil || obj.Bytes().Store == NoID || obj.Bytes().Elem == BytesElemArrayBuffer {
+		return nil
+	}
+	return obj.Bytes()
+}
+
 // typedIndex reports the element index key names, if key is an array index.
 func (v *Vm) typedIndex(key Atom) (int, bool) {
 	if IsSymbolAtom(key) {

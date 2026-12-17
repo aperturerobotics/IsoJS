@@ -1,0 +1,35 @@
+join-u8 1+2+250
+tostr-u8 1,2,250
+join-dv 0,0,0
+tostr-dv 0,0,0
+join-ab TypeError: Int16Array.prototype.join called on incompatible receiver an ArrayBuffer.
+at-u8 250
+map-u8 2,4,244
+filter-u8 2,250
+reduce-u8 253
+foreach-u8 253
+fill-u8 0,44,44
+set-u8 1,44,0
+map-dv TypeError: %TypedArray%.prototype.map called on incompatible receiver a DataView.
+reduce-dv TypeError: %TypedArray%.prototype.reduce called on incompatible receiver a DataView.
+foreach-dv TypeError: %TypedArray%.prototype.forEach called on incompatible receiver a DataView.
+filter-dv TypeError: %TypedArray%.prototype.filter called on incompatible receiver a DataView.
+fill-dv [object DataView]
+at-dv 3
+sort-dv TypeError: %TypedArray%.prototype.sort called on incompatible receiver a DataView.
+includes-dv false
+slice-dv [object DataView]
+sub-dv [object DataView]
+set-dv undefined
+rev-dv [object DataView]
+keys-dv 0,1,2
+values-u8 1,2,250
+len-dv TypeError: Cannot read properties of undefined (reading 'get').
+0,9,200
+[[0,0],[1,0]]
+0
+9
+200
+0 1,2 {"done":true}
+0 200 0,10,202
+3 200
