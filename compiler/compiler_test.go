@@ -1542,6 +1542,40 @@ func TestArithOfAndArithOp(t *testing.T) {
 	}
 }
 
+func TestThreadJumps(t *testing.T) {
+	// The if's exit jump inside a for of lands on the loop's back edge, so it
+	// must go straight to the loop head; the condition that skips the then
+	// branch of a plain loop must keep its forward target, since a conditional
+	// back edge would not meter the budget.
+	_, _, f := compileF(t, "function f(rs, g) { let t = 0; for (const o of rs) { if (o.a) t += o.b; else t -= o.c } while (g()) { if (g()) g() } return t }")
+	for i, op := range f.Code {
+		if !jumpWithTarget(op.Code) {
+			continue
+		}
+		if op.Code == OpJump && f.Code[op.A].Code == OpJump {
+			t.Fatalf("jump %d lands on jump %d: %+v", i, op.A, f.Code)
+		}
+		if op.Code != OpJump && int(op.A) <= i {
+			t.Fatalf("conditional jump %d goes back to %d: %+v", i, op.A, f.Code)
+		}
+	}
+
+	// The program body is finished on its own path and threads the same way.
+	prog, _, _ := compileF(t, "let t = 0, i = 0; while (i < 9) { if (i & 1) t += 1; else t -= 2; i++ } function f() {}")
+	for i, op := range prog.Protos[0].Code {
+		if op.Code == OpJump && prog.Protos[0].Code[op.A].Code == OpJump {
+			t.Fatalf("program jump %d lands on jump %d: %+v", i, op.A, prog.Protos[0].Code)
+		}
+	}
+
+	// A chain of jumps that loops on itself ends at the hop limit.
+	code := []Op{{Code: OpJump, A: 1}, {Code: OpJump, A: 2}, {Code: OpJump, A: 1}, {Code: OpJumpIfFalse, A: 0}}
+	threadJumps(code)
+	if code[0].Code != OpJump || code[3].A != 0 {
+		t.Fatalf("threadJumps on a loop of jumps: %+v", code)
+	}
+}
+
 func TestLoopPeepholes(t *testing.T) {
 	// A literal bound fuses into ForLoopLt, x % k into ArithI, a discarded
 	// assignment drops its Dup and Pop, and a store then load of the same

@@ -598,6 +598,57 @@ func fuseImmStore(f *fnState, i int) bool {
 	return true
 }
 
+// finishCode applies the passes that run once a function's code is
+// complete, threading its jumps and then numbering its inline cache slots,
+// and returns the slot count. Every prototype's code, the program body's
+// included, ends here.
+func finishCode(code []Op) uint32 {
+	threadJumps(code)
+	return AssignICSlots(code)
+}
+
+// threadJumps retargets each jump that lands on an OpJump to where that
+// jump chain ends, so a branch out of an if inside a loop goes straight to
+// the loop head instead of through the back edge: one dispatch fewer each
+// time it is taken. Only targets move; no instruction is added or removed,
+// so every other offset stays valid. An OpJump meters its budget when it
+// goes backward whichever way it pointed before, so it may take any final
+// target. The conditional jumps meter nothing on the hot paths, so one is
+// threaded only to a target past itself: threading never adds an unmetered
+// back edge. The hop limit ends a chain of jumps that loops on itself.
+func threadJumps(code []Op) {
+	for i := range code {
+		op := &code[i]
+		if !jumpWithTarget(op.Code) {
+			continue
+		}
+
+		// Follow the chain of unconditional jumps from the target.
+		target := op.A
+		for hops := 0; hops < 8 && int(target) < len(code) && code[target].Code == OpJump; hops++ {
+			if code[target].A == target {
+				break
+			}
+			target = code[target].A
+		}
+		if target == op.A || (op.Code != OpJump && int(target) <= i) {
+			continue
+		}
+		op.A = target
+	}
+}
+
+// jumpWithTarget reports whether the compiler's c jumps to the offset in A.
+func jumpWithTarget(c OpCode) bool {
+	switch c {
+	case OpJump, OpJumpIfFalse, OpJumpIfFalseKeep, OpJumpIfTrue, OpJumpIfTrueKeep,
+		OpJumpIfNotNullishKeep, OpJumpIfNotUndef, OpJumpUnless, OpJumpUnlessI,
+		OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal:
+		return true
+	}
+	return false
+}
+
 // localStoreKinds maps the arithmetic kinds LocalStore computes from two
 // locals to its operation flags.
 var localStoreKinds = map[Arith]uint8{
@@ -1047,8 +1098,8 @@ func (c *bytecodeCompiler) compileProgram(prog *ProgramAST) *CompileError {
 	c.emit(Op{Code: OpReturn})
 	c.fns = c.fns[:len(c.fns)-1]
 
-	// Allocate the inline caches and build the program prototype.
-	icLen := AssignICSlots(f.code)
+	// Finish the code and build the program prototype.
+	icLen := finishCode(f.code)
 	var ic Ic
 	if !c.syncModule {
 		ic = NewIc(int(icLen))
@@ -1320,8 +1371,8 @@ type protoShape struct {
 // finishProto registers closed function state f as a prototype and returns
 // its index.
 func (c *bytecodeCompiler) finishProto(f *fnState, shape protoShape) uint32 {
-	// Size the inline caches and append the prototype with its metadata.
-	icLen := AssignICSlots(f.code)
+	// Finish the code and append the prototype with its metadata.
+	icLen := finishCode(f.code)
 	textSpan := shape.text
 	c.lastHome = f.hasHome
 	protoIdx := uint32(len(c.protos))
