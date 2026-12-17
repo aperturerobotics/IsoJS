@@ -254,7 +254,7 @@ func NewStrings() Strings {
 // reserveSymbols gives an empty table its symbol atoms, outside Interned.
 func (st *Strings) reserveSymbols() {
 	for _, name := range symbolNames {
-		st.AtomStrs = append(st.AtomStrs, st.push(StrEntry{Text: name, ByteLen: len(name)}))
+		st.AtomStrs = append(st.AtomStrs, st.pushLeaf(name, false, 0))
 	}
 }
 
@@ -273,7 +273,7 @@ func (st *Strings) Intern(s string) Atom {
 	if a, ok := st.Interned[s]; ok {
 		return a
 	}
-	sid := st.push(StrEntry{Text: s, ByteLen: len(s)})
+	sid := st.pushLeaf(s, false, 0)
 	a := Atom(len(st.AtomStrs))
 	st.AtomStrs = append(st.AtomStrs, sid)
 	st.Interned[s] = a
@@ -314,21 +314,36 @@ func (st *Strings) Alloc(s string) StrID {
 // passed through pairMarks or built so it needs none, such as stored text
 // followed by ASCII.
 func (st *Strings) allocPaired(s string) StrID {
-	return st.push(StrEntry{Text: s, ByteLen: len(s)})
+	return st.pushLeaf(s, false, 0)
 }
 
 // allocASCII appends text s, which must be all ASCII, measured already: its
 // unit count is its byte length.
 func (st *Strings) allocASCII(s string) StrID {
-	return st.push(StrEntry{Text: s, ByteLen: len(s), ascii: true, units: uint32(len(s)) + 1})
+	return st.pushLeaf(s, true, uint32(len(s))+1)
 }
 
-// push appends e to the buffer table and returns its StrID.
-func (st *Strings) push(e StrEntry) StrID {
-	// Fill the zero slot PushZero returns field by field, storing Text only
-	// when e has text. Copying the whole entry in would send it through the
-	// runtime's bulk write barrier while the collector marks; this way a
-	// rope stores no pointer and a leaf stores one.
+// pushLeaf appends flat text s, with its form when the caller measured it,
+// and returns its StrID.
+func (st *Strings) pushLeaf(s string, ascii bool, units uint32) StrID {
+	return st.put(s, 0, 0, len(s), false, ascii, units)
+}
+
+// pushRope appends a rope node joining left and right, byteLen bytes long,
+// with its form when both operands were measured, and returns its StrID.
+func (st *Strings) pushRope(left, right StrID, byteLen int, ascii bool, units uint32) StrID {
+	return st.put("", left, right, byteLen, true, ascii, units)
+}
+
+// put appends an entry with the given fields and returns its StrID. The
+// fields arrive in registers and are stored straight into the slot: an entry
+// built on the stack and passed whole would reload its narrow stores with
+// wide copies and stall until they retired.
+func (st *Strings) put(text string, left, right StrID, byteLen int, rope, ascii bool, units uint32) StrID {
+	// Fill the zero slot field by field, storing Text only when there is
+	// text. Copying a whole entry in would send it through the runtime's
+	// bulk write barrier while the collector marks; this way a rope stores
+	// no pointer and a leaf stores one.
 	var i int
 	var slot *StrEntry
 	if n := len(st.free); n > 0 {
@@ -340,11 +355,11 @@ func (st *Strings) push(e StrEntry) StrID {
 	} else {
 		i, slot = st.bufs.PushZero()
 	}
-	if e.Text != "" {
-		slot.Text = e.Text
+	if text != "" {
+		slot.Text = text
 	}
-	slot.Left, slot.Right, slot.ByteLen = e.Left, e.Right, e.ByteLen
-	slot.IsRope, slot.ascii, slot.units = e.IsRope, e.ascii, e.units
+	slot.Left, slot.Right, slot.ByteLen = left, right, byteLen
+	slot.IsRope, slot.ascii, slot.units = rope, ascii, units
 	return StrID(i)
 }
 
@@ -457,19 +472,21 @@ func (st *Strings) ConcatPairWithin(a, b StrID, max int) (StrID, bool) {
 	if st.hasExt && a == st.extID && !eb.IsRope && !HasMark(eb.Text) {
 		return st.extend(ea, eb), true
 	}
-	e := StrEntry{Left: a, Right: b, ByteLen: total, IsRope: true}
 
 	// Carry the operands' form to the rope, so reading its length does not
 	// flatten it: UTF-16 lengths add, even where pairMarks joins a lone high
 	// and low surrogate into a pair. A flat operand is measured here, once
 	// per entry; an unmeasured rope operand leaves the rope unmeasured
 	// rather than flatten it.
+	var units uint32
+	ascii := false
 	if ua, oka := measured(ea); oka {
 		if ub, okb := measured(eb); okb {
-			e.units, e.ascii = ua+ub+1, ea.ascii && eb.ascii
+			units, ascii = ua+ub+1, ea.ascii && eb.ascii
 		}
 	}
-	return st.push(e), true
+
+	return st.pushRope(a, b, total, ascii, units), true
 }
 
 // extend returns a new string of extensible string ea followed by flat eb,
@@ -482,11 +499,9 @@ func (st *Strings) extend(ea, eb *StrEntry) StrID {
 	// share.
 	st.ext = append(st.ext, eb.Text...)
 	text := unsafe.String(unsafe.SliceData(st.ext), len(st.ext))
-	e := StrEntry{Text: text, ByteLen: len(text)}
 	ua, _ := measured(ea)
 	ub, _ := measured(eb)
-	e.units, e.ascii = ua+ub+1, ea.ascii && eb.ascii
-	st.extID = st.push(e)
+	st.extID = st.pushLeaf(text, ea.ascii && eb.ascii, ua+ub+1)
 	return st.extID
 }
 

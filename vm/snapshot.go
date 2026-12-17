@@ -549,7 +549,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 		Interned: make(map[string]Atom, len(snap.AtomStrs)),
 	}
 	for _, s := range snap.Bufs {
-		st.push(StrEntry{Text: s, ByteLen: len(s)})
+		st.pushLeaf(s, false, 0)
 	}
 	for a, sid := range st.AtomStrs {
 		if int(sid) < len(snap.Bufs) && !IsSymbolAtom(Atom(a)) {
