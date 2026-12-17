@@ -946,6 +946,44 @@ object.rs 2616-2617 invariant clone_base of an Error or Date image object; setup
 # MAX_VALUE_DEPTH_LIMIT 256 (convert.rs 17), before the 512 guard.
 convert.rs 641,745 invariant stored data is acyclic (ops.rs 831); program cycles report at 1635
 convert.rs 644,748 invariant max_value_depth is at most 256 (convert.rs 17), below the 512 guard
+# apply_to_json meets a BigInt only from to_data (153), whose callers are
+# proven dead above; write_head_obj_slow passes it an object (704).
+convert.rs 272-276,278 invariant a BigInt reaches apply_to_json only from the dead to_data (153)
+# Without the labels feature callable_through is is_callable, true only of
+# an object, so native_to_json's non-object exit never runs.
+convert.rs 504 cfg-labels only a labeled value is callable without being an object
+# write_json runs on a fresh Mode (461, 717, 1717) or after a loop that
+# stops once restart is set (796, 918, 954), so write_head never starts
+# with restart already set.
+convert.rs 595 invariant every write_json caller checks restart first
+# On the native walk the value after toJSON is what Date's or URL's own
+# toJSON returns, a string or null, or an object json_value returned
+# (exotic.rs 124-143); no boolean, number or BigInt gets there.
+convert.rs 725-726,730 invariant the native toJSON returns a string or null and json_value an object
+# Kind checks the caller already made: write_items runs only for an array
+# (558), array_item only from write_items (790), and 1642 follows the
+# Array test at 1638.
+convert.rs 775,1008,1642 invariant the caller checked the array kind
+# Every reserve_exact of two or more slots (ops.rs 2255 2311, vm.rs 6557,
+# convert.rs 2069 2177, object.rs 315, session.rs 720) is followed by
+# defines into the same object, or by a throw that drops it, so no walk
+# meets a Shaped table with the empty shape.
+convert.rs 895-896,1089 invariant a Shaped table keeps the empty shape only until its first define
+# J_ALLOW is a new array of the listed keys or undefined (1194-1200), so
+# both the walk's key filter and allow_list read an array.
+convert.rs 1124,1690 invariant the property list is always an array (1197)
+# stringify's steps call without a catching handler and resume no
+# generator (no catching or Resume in convert.rs), so its frame never gets
+# Input::Threw or Input::Finished (vm.rs 3749-3760).
+convert.rs 1323-1324 invariant the walk pushes no handler and resumes no generator
+# The frame's holder is the root holder object (1213) or a container (1788).
+convert.rs 1495 invariant J_HOLDER always holds an object
+# J_OUT is undefined until 1526 stores a Kind::Storage buffer in it.
+convert.rs 1533 invariant J_OUT holds only the Storage buffer made at 1525
+# write_key runs only for an object's member (1571), whose key comes from
+# the key stack (1785), and the stack holds key_slot strings or the
+# property list's atom strings (1196).
+convert.rs 1582,1782 invariant an object's member keys are strings
 # The accessor frames call with call_slots and push no catching handler and
 # resume no generator, so they never get Input::Threw or Input::Finished
 # (native.rs 150-160): a throw in the getter or setter unwinds past them.

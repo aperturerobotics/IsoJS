@@ -1,5 +1,5 @@
 # psychoscript lines no case runs, by class (ledger.py)
-lines 60895 missed 14791 host-files 11034/16761 run-files 3757/44134 unexplained 584
+lines 60895 missed 14791 host-files 11034/16761 run-files 3757/44134 unexplained 559
 host branch-closure              336
 host branch:default-arm           25
 host branch:host-token             5
@@ -14,17 +14,17 @@ host dead:run-caller            3585
 host gap:after-diverge           278
 host reason:option-promises-await      9
 run  branch-closure               14
-run  branch:default-arm           65
+run  branch:default-arm           60
 run  branch:host-token            34
 run  branch:limit                 21
-run  branch:other                415
-run  branch:resume                23
+run  branch:other                397
+run  branch:resume                21
 run  branch:unreachable           50
 run  dead:proven-callers        1322
 run  dead:run-caller              46
 run  gap:after-diverge            84
 run  reason:api-unused            20
-run  reason:cfg-labels             3
+run  reason:cfg-labels             4
 run  reason:cfg-locale-feature      2
 run  reason:gc-pacing              3
 run  reason:host-alloc            13
@@ -38,7 +38,7 @@ run  reason:host-stats             6
 run  reason:host-suspend          65
 run  reason:host-timer             1
 run  reason:host-token            20
-run  reason:invariant            719
+run  reason:invariant            743
 run  reason:limit                  3
 run  reason:limit-edge            14
 run  reason:measure-inlined        4
@@ -195,15 +195,14 @@ R conversion.rs
   dead:proven-callers          8  1435-1442
   gap:after-diverge            2  874 1127
 R convert.rs
-  branch:default-arm           5  775 1008 1642 1690 1782
   branch:host-token            2  729 2492
   branch:limit                 2  568 757
-  branch:other                23  272-276 278 504 595 725-726 730 895-896 1081 1089 1124 1495 1533 1582 1730-1731 2504-2505
-  branch:resume                2  1323-1324
+  branch:other                 5  1081 1730-1731 2504-2505
   branch:unreachable           1  1989
   dead:proven-callers        138  42-44 47 49-50 52 54 56-59 61 64-69 72-73 76-79 81-82 84 87-88 91 93-99 101 104 106-111 113-114 117-121 123 126 139-142 144-149 153-154 158-165 169-171 173-174 176-178 180-182 184-189 192 195-199 202 205 207 210-221 223-225 227 230-233 235-237 239 241 243-244 247 249-252 1263-1267
   gap:after-diverge            8  55 172 175 179 222 234 277 885
-  reason:invariant             4  641 644 745 748
+  reason:cfg-labels            1  504
+  reason:invariant            28  272-276 278 595 641 644 725-726 730 745 748 775 895-896 1008 1089 1124 1323-1324 1495 1533 1582 1642 1690 1782
 R cpu.rs
   branch:other                 1  176
   dead:proven-callers          4  213-216

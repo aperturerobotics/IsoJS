@@ -1,0 +1,12 @@
+{"m":Map(1) [["o",[Circular]]]}
+[{"s":Set(1) [[Circular]]}]
+Map(1) [["self",[Circular]]]
+Map(1) [[1,{"m":[Circular]}]]
+{"p":[Promise (await it to get its value)]}
+{"w":WeakMap { <items unknown> }}
+map
+set
+self
+late
+promise
+weak
