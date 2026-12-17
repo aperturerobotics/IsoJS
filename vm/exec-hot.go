@@ -550,8 +550,54 @@ hot:
 				pc = int(op.C)
 				continue
 			}
+		case OpLocalStore:
+			// Flags 9 is the fused element read x = arr[i + k], which
+			// localElem answers for a present dense array element or
+			// ASCII string unit; anything else leaves to runFrames. The
+			// state is stored around the leaf call, as for OpGetElem.
+			if op.Flags == 9 {
+				f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+				ok := v.localElem(f, base)
+				pc, budget, sp = f.PC, v.budget, len(v.Stack)
+				if !ok {
+					break hot
+				}
+				break
+			}
+
+			// Flags 0 to 3 pair the local in the high half of A with the
+			// local B, and 4 to 8 with the immediate B.
+			a := &stk[base+int(op.A>>16)]
+			if a.Kind != KindNum || op.Flags > 8 {
+				break hot
+			}
+			x, y := a.Num, float64(int32(op.B))
+			if op.Flags <= 3 {
+				b := &stk[base+int(op.B)]
+				if b.Kind != KindNum {
+					break hot
+				}
+				y = b.Num
+			}
+			var r float64
+			switch op.Flags {
+			case 0, 4:
+				r = x + y
+			case 1, 5:
+				r = x - y
+			case 6:
+				r = y - x
+			case 2, 7:
+				r = x * y
+			default:
+				r = x / y
+			}
+			stk[base+int(op.A&0xFFFF)] = Value{Kind: KindNum, Num: r}
 		default:
-			// The opcodes numbered far above the rest take a second switch.
+			// OpRemI, OpRemIStore and OpArithLocalI stay numbered far above
+			// the rest and take this second switch: moved into the jump
+			// table, the register moves the allocator added around their
+			// handlers cost loop_arith 14% more cycles than here.
 			switch op.Code {
 			case OpRemI, OpRemIStore:
 				s := &stk[sp-1]
@@ -590,49 +636,6 @@ hot:
 					arithSet(d, op.Arith, x, y)
 					pc, budget, sp = f.PC, v.budget, len(v.Stack)
 				}
-			case OpLocalStore:
-				// Flags 9 is the fused element read x = arr[i + k], which
-				// localElem answers for a present dense array element or
-				// ASCII string unit; anything else leaves to runFrames. The
-				// state is stored around the leaf call, as for OpGetElem.
-				if op.Flags == 9 {
-					f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
-					ok := v.localElem(f, base)
-					pc, budget, sp = f.PC, v.budget, len(v.Stack)
-					if !ok {
-						break hot
-					}
-					break
-				}
-
-				// Flags 0 to 3 pair the local in the high half of A with the
-				// local B, and 4 to 8 with the immediate B.
-				a := &stk[base+int(op.A>>16)]
-				if a.Kind != KindNum || op.Flags > 8 {
-					break hot
-				}
-				x, y := a.Num, float64(int32(op.B))
-				if op.Flags <= 3 {
-					b := &stk[base+int(op.B)]
-					if b.Kind != KindNum {
-						break hot
-					}
-					y = b.Num
-				}
-				var r float64
-				switch op.Flags {
-				case 0, 4:
-					r = x + y
-				case 1, 5:
-					r = x - y
-				case 6:
-					r = y - x
-				case 2, 7:
-					r = x * y
-				default:
-					r = x / y
-				}
-				stk[base+int(op.A&0xFFFF)] = Value{Kind: KindNum, Num: r}
 			default:
 				break hot
 			}
@@ -759,10 +762,13 @@ func fuseHotTests(body []Op) {
 	}
 }
 
-// hotOp reports whether runHot has a case for c. Go compiles runHot's switch
-// to a jump table only while its case values are dense, so number a new hot
-// opcode inside the range of the others: OpArithLocalLJump appended after
-// OpRemIStore turned the table into a compare tree and slowed loop_arith 28%.
+// hotOp reports whether runHot has a case for c. Go compiles the dense run of
+// runHot's case values to a jump table and reaches any value past a wide gap
+// through a compare tree first, so number a new hot opcode beside the others
+// (TestHotOpsDense): OpArithLocalLJump appended after OpRemIStore turned the
+// whole table into a compare tree and slowed loop_arith 28%, and OpLocalStore
+// at 132 walked the compare tree on every dispatch. The opcodes in runHot's
+// second switch, nestedHotOp, are the measured exception.
 func hotOp(c OpCode) bool {
 	switch c {
 	case OpGetLocal, OpSetLocalPop, OpSetLocal, OpInt, OpPop, OpAdd, OpSub, OpMul,
@@ -869,4 +875,10 @@ func compareOp(c OpCode, x, y float64) bool {
 		return x == y
 	}
 	return x != y
+}
+
+// nestedHotOp reports whether runHot reaches c through the second switch in
+// its default case rather than its jump table.
+func nestedHotOp(c OpCode) bool {
+	return c == OpRemI || c == OpRemIStore || c == OpArithLocalI
 }

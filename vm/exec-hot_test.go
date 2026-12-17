@@ -82,3 +82,22 @@ func TestMarkHotLoops(t *testing.T) {
 		t.Errorf("cold or arithmetic test pairs fused: %+v %+v %+v", code[24], code[27], code[30])
 	}
 }
+
+// TestHotOpsDense checks that the opcodes runHot's jump table runs are
+// numbered without a wide gap, so the table reaches them all; one past a gap
+// walks a compare tree on every dispatch. It skips OpSetLocalPop, which runHot
+// tests before its switch, and the nestedHotOp opcodes its second switch runs.
+// On amd64 with Go 1.27, gaps of 11 and 15 stayed inside the table and one of
+// 30 ended it.
+func TestHotOpsDense(t *testing.T) {
+	prev := -1
+	for c := range 256 {
+		if op := OpCode(c); !hotOp(op) || op == OpSetLocalPop || nestedHotOp(op) {
+			continue
+		}
+		if prev >= 0 && c-prev > 16 {
+			t.Errorf("hot opcode %d follows hot opcode %d by more than 16", c, prev)
+		}
+		prev = c
+	}
+}
