@@ -416,6 +416,23 @@ func (st *Strings) knownUnits(id StrID) (n int, ok bool) {
 	return int(u) - 1, u != 0
 }
 
+// flatText returns id's text when it is flat, without flattening a rope; ok
+// is false for a rope or an id out of range.
+func (st *Strings) flatText(id StrID) (text string, ok bool) {
+	if int(id) >= st.bufs.Len() {
+		return "", false
+	}
+	e := st.bufs.At(int(id))
+	return e.Text, !e.IsRope
+}
+
+// empty reports whether id's text is empty, from its byte length, which a
+// rope records too, so it never flattens. An id out of range reads as empty,
+// like Get.
+func (st *Strings) empty(id StrID) bool {
+	return int(id) >= st.bufs.Len() || st.bufs.At(int(id)).ByteLen == 0
+}
+
 // asciiByte returns the code unit at index key of id's text when the text
 // is flat and already measured as all ASCII and key is an in-range integer
 // index; otherwise ok is false and nothing changes, for UnitAt to decide. It
