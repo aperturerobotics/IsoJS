@@ -72,10 +72,16 @@ func lstr(v *jsvm.Vm, s string) jsvm.Value { return v.StrVal(vmText(s)) }
 // rebuilt equal text (a non-ASCII case map) still allocates as the
 // reference does.
 func same(v *jsvm.Vm, recv jsvm.Value, s, out string) jsvm.Value {
-	if recv.Kind == jsvm.KindStr && len(out) == len(s) && unsafe.StringData(out) == unsafe.StringData(s) {
+	if owns(recv, s, out) {
 		return recv
 	}
 	return lstr(v, out)
+}
+
+// owns reports that out is the very text s of the string receiver recv,
+// the test same makes, small enough to inline in a loop over pieces.
+func owns(recv jsvm.Value, s, out string) bool {
+	return recv.Kind == jsvm.KindStr && len(out) == len(s) && unsafe.StringData(out) == unsafe.StringData(s)
 }
 
 // lnewStr returns s as a value, failing when it is longer than the string cap.
@@ -924,7 +930,11 @@ func lSplit(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args []js
 	}
 	maxLen := v.MaxArrayLength()
 	limit := int(min(uint64(lim), uint64(maxLen)+1))
-	var pieces []string
+
+	// A few pieces collect in a buffer on the stack, so a short split
+	// allocates only the array's items.
+	var small [8]string
+	pieces := small[:0]
 	switch {
 	case lim == 0:
 	case sep == "":
@@ -954,7 +964,11 @@ func lSplit(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args []js
 	}
 	items := make([]jsvm.Value, len(pieces))
 	for i, p := range pieces {
-		items[i] = same(v, recv, s, p)
+		if owns(recv, s, p) {
+			items[i] = recv
+			continue
+		}
+		items[i] = lstr(v, p)
 	}
 	return v.NewArray(items), nil
 }
