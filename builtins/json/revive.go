@@ -32,7 +32,9 @@ type reviver struct {
 // revive revives key of holder, whose parse snapshot is snap, and returns the
 // reviver's result for it.
 func (r *reviver) revive(holder jsvm.Value, key jsvm.Value, snap jsvm.Value, depth int) (jsvm.Value, error) {
-	// Enter revive and read the value through any getter.
+	// Enter revive and read the value as psychoscript's revive frame does:
+	// a program getter, which a reviver may define on a later key, is not
+	// called and fails the parse.
 	if depth > maxReviveDepth {
 		return jsvm.UndefValue(), r.v.ThrowRangeError("Maximum call stack size exceeded")
 	}
@@ -41,7 +43,7 @@ func (r *reviver) revive(holder jsvm.Value, key jsvm.Value, snap jsvm.Value, dep
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
-	val, err := r.v.Get(holder.Obj(), k)
+	val, err := r.v.BuiltinRead(holder.Obj(), k)
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}

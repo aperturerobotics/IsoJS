@@ -1,0 +1,3 @@
+a=1 | A built-in cannot call the getter or setter 'b' here; read the property into a variable first.
+a=1 | A built-in cannot call the getter or setter 'b' here; read the property into a variable first.
+a | A built-in cannot call the getter or setter 'b' here; read the property into a variable first.
