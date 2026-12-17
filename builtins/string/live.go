@@ -428,6 +428,7 @@ func installLiveString(v *jsvm.Vm) {
 		specs[i] = jsvm.MethodSpec{Name: m.name, Length: m.length, Fn: strMethod(m.name, m.body), BorrowsArgs: true}
 		if m.body == nil {
 			specs[i].Fn = unitMethod(m.name, unitBodies[m.name])
+			specs[i].Fast = unitFast[m.name]
 		}
 	}
 	v.Methods(sp, specs)
@@ -523,6 +524,62 @@ func lFromCharCode(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm
 		us[i] = uint16(toUint32(n) & codeUnitMask)
 	}
 	return v.StrVal(jsvm.StringFromUnits(us)), nil
+}
+
+// unitFast are the Fast hooks of the unit methods a loop calls once per
+// character. Each answers a string receiver read at an integer index inside
+// it, as its body would, and declines every other call to that body.
+var unitFast = map[string]jsvm.FastFn{
+	"charCodeAt":  lCharCodeAtFast,
+	"codePointAt": lCodePointAtFast,
+	"charAt":      lCharAtFast,
+	"at":          lCharAtFast,
+}
+
+// fastUnit returns the code unit of string receiver this at the first
+// argument, when that is a number naming an integer index inside the
+// string; ok is false for anything else, which the method's body decides.
+func fastUnit(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value) (u uint16, ok bool) {
+	if this.Kind != jsvm.KindStr || len(args) == 0 || args[0].Kind != jsvm.KindNum {
+		return 0, false
+	}
+	i, ok := jsvm.FastIndex(args[0].Num)
+	if !ok {
+		return 0, false
+	}
+	return v.Atoms.UnitAt(this.Str(), i)
+}
+
+// lCharCodeAtFast answers charCodeAt with the unit fastUnit reads.
+func lCharCodeAtFast(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+	u, ok := fastUnit(v, this, args)
+	if ok {
+		*out = jsvm.NumVal(float64(u))
+	}
+	return ok
+}
+
+// lCodePointAtFast answers codePointAt with the unit fastUnit reads when it
+// is not a surrogate, which may pair with the next unit.
+func lCodePointAtFast(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+	u, ok := fastUnit(v, this, args)
+	if !ok || (u >= 0xD800 && u <= 0xDFFF) {
+		return false
+	}
+	*out = jsvm.NumVal(float64(u))
+	return true
+}
+
+// lCharAtFast answers charAt and at, which agree on an index inside the
+// string, with the VM's shared one unit string of an ASCII unit; any other
+// unit makes a new string, which the body does.
+func lCharAtFast(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+	u, ok := fastUnit(v, this, args)
+	if !ok || int(u) >= len(v.CharVals) {
+		return false
+	}
+	*out = v.CharVals[u]
+	return true
 }
 
 // lFromCharCodeFast answers String.fromCharCode of one number naming a unit
