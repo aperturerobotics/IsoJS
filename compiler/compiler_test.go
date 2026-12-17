@@ -1472,12 +1472,12 @@ func TestArithOfAndArithOp(t *testing.T) {
 			t.Fatalf("ArithOf(%v) = %v, %v; want %v", p.op, k, ok, p.kind)
 		}
 	}
-	for _, op := range []OpCode{OpGt, OpNop, OpPow, OpGe} {
+	for _, op := range []OpCode{OpGt, OpNop, OpPow, OpGe, OpStrictEq, OpStrictNe} {
 		if k, ok := ArithOf(op); ok || k != ArithNone {
 			t.Fatalf("ArithOf(%v) should be (ArithNone, false), got (%v, %v)", op, k, ok)
 		}
 	}
-	for _, k := range []Arith{ArithLt, ArithLe} {
+	for _, k := range []Arith{ArithLt, ArithLe, ArithGt, ArithGe, ArithStrictEq, ArithStrictNe} {
 		if !k.IsComparison() {
 			t.Fatalf("%v should be comparison", k)
 		}
@@ -1512,6 +1512,7 @@ func TestArithOfAndArithOp(t *testing.T) {
 	}{
 		{ArithAdd, OpAdd}, {ArithSub, OpSub}, {ArithMul, OpMul}, {ArithDiv, OpDiv},
 		{ArithLt, OpLt}, {ArithLe, OpLe}, {ArithMod, OpMod}, {ArithNone, OpNop},
+		{ArithGt, OpGt}, {ArithGe, OpGe}, {ArithStrictEq, OpStrictEq}, {ArithStrictNe, OpStrictNe},
 	}
 	for _, tc := range noImm {
 		var code []Op

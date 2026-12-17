@@ -456,3 +456,30 @@ func TestConstOperandFuses(t *testing.T) {
 		}
 	}
 }
+
+func TestComparisonFuses(t *testing.T) {
+	// >, >=, === and !== fuse into the branch that tests them, with an
+	// integer into JumpUnlessI and otherwise into JumpUnless, as < and <=
+	// do. As values they stay plain ops, which run inline. Each case names
+	// the op the code must hold and the op it must not.
+	cases := []struct {
+		src  string
+		want OpCode
+		gone OpCode
+	}{
+		{"function f(x) { if (x > 0) return 1; return 2; }", OpJumpUnlessI, OpGt},
+		{"function f(x) { if (x !== -1) return 1; return 2; }", OpJumpUnlessI, OpStrictNe},
+		{"function f(x) { if (x.length >= 3) return 1; return 2; }", OpJumpUnlessI, OpGe},
+		{"function f(x, y) { if (x.k === y) return 1; return 2; }", OpJumpUnless, OpStrictEq},
+		{"function f(x) { if (x.k === 'm') return 1; return 2; }", OpJumpUnless, OpStrictEq},
+		{"function f(x) { return x % 2 === 0; }", OpStrictEq, OpJumpUnlessI},
+		{"function f(x, y) { return x >= y; }", OpGe, OpArithLocals},
+		{"function f(c, x) { if ((c ? x : 0) > 1) return 1; return 2; }", OpJumpUnlessI, OpGt},
+	}
+	for _, tc := range cases {
+		_, _, f := compileF(t, tc.src)
+		if !hasOp(f, tc.want) || hasOp(f, tc.gone) {
+			t.Fatalf("%q: want %v and no %v in %+v", tc.src, tc.want, tc.gone, f.Code)
+		}
+	}
+}
