@@ -154,16 +154,17 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 			if errVal != nil {
 				return v.throwOp(*errVal)
 			}
-			v.Stack[at] = v.newListIter(names)
-			v.Stack[at+1] = UndefValue()
+			v.Stack[at], v.Stack[at+1] = v.NewArray(names), NumValue(0)
 			break
 		}
-		v.Stack[at] = v.newListIter(v.forInKeys(src))
-		v.Stack[at+1] = UndefValue()
+
+		// The keys are a private array, stepped in place as an array record.
+		v.Stack[at], v.Stack[at+1] = v.NewArray(v.forInKeys(src)), NumValue(0)
 	case OpGetIter, OpGetAsyncIter:
-		// Open the record; an async one adapts a sync iterator.
+		// Open the record; an async one adapts a sync iterator. A for-of
+		// loop or array pattern over a walked array steps it in place.
 		at := iterSlots(f, op.A)
-		if op.Code == OpGetIter && op.Flags == iterDestructure && v.openArrayRecord(v.top(), at) {
+		if op.Code == OpGetIter && (op.Flags == iterForOf || op.Flags == iterDestructure) && v.openArrayRecord(v.top(), at) {
 			v.pop()
 			break
 		}
@@ -184,14 +185,7 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		// next value or undefined. A finished record's iterator is cleared,
 		// so nothing closes it again.
 		at := iterSlots(f, op.A)
-		var val Value
-		var ok bool
-		var errVal *Value
-		if v.arrayRecord(at) {
-			val, ok = v.stepArrayRecord(at)
-		} else {
-			val, ok, errVal = v.iterStep(v.Stack[at], v.Stack[at+1])
-		}
+		val, ok, errVal := v.recordStep(at)
 		if errVal != nil {
 			v.Stack[at] = UndefValue()
 			return v.throwOp(*errVal)
