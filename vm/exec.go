@@ -1527,7 +1527,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 			st = v.execCallInstruction(int(op.A))
 		case OpAddI, OpSubI, OpMulI, OpDivI, OpAddLocal, OpAddLocalI, OpSubLocalI,
 			OpIncLocal, OpDecLocal, OpArithI, OpRemI, OpRemIStore, OpArithLocalI, OpArithLocalL, OpArithLocalR, OpArithLocals, OpArithSetLocal,
-			OpForLoopLt, OpForLoopLe:
+			OpArithK, OpConstArithLocal, OpForLoopLt, OpForLoopLe:
 			st = v.execFusedOp(f, op, resumable)
 		case OpGetProp:
 			// An own inline cache hit replaces the receiver in place and skips
@@ -1833,6 +1833,7 @@ func (v *Vm) execOp(f *Frame, op *Op, resumable bool) execStatus {
 	// Fused local and loop ops.
 	case OpAddI, OpSubI, OpMulI, OpDivI, OpAddLocal, OpAddLocalI, OpSubLocalI,
 		OpIncLocal, OpDecLocal, OpArithI, OpRemI, OpRemIStore, OpArithLocalI, OpArithLocalL, OpArithLocalR, OpArithLocals, OpArithSetLocal,
+		OpArithK, OpConstArithLocal,
 		OpForLoopLt, OpForLoopLe:
 		return v.execFusedOp(f, op, resumable)
 
@@ -2427,6 +2428,13 @@ func (v *Vm) execFusedOp(f *Frame, op *Op, resumable bool) execStatus {
 			return execContinue
 		}
 		return v.execArithOp(op.Arith, a, b)
+	case OpArithK:
+		// The compiler fuses only a string constant, which no number case
+		// can take, so both ops run the full operator.
+		a := v.pop()
+		return v.execArithOp(op.Arith, a, v.Consts[op.A])
+	case OpConstArithLocal:
+		return v.execArithOp(op.Arith, v.Consts[op.A], v.Stack[base+int(op.B)])
 	case OpArithLocalR:
 		a := v.pop()
 		b := v.Stack[base+int(op.A)]

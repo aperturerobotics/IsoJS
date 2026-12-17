@@ -422,6 +422,27 @@ func (c *bytecodeCompiler) emit(op Op) int {
 			}
 		}
 
+		// Const(s) + Arith -> ArithK(s), and Const(s) + ArithLocalR(l) ->
+		// ConstArithLocal(s, l), for a string constant, as o.k + ',' or
+		// 'k' + i. A string operand never takes the run loop's number case, so
+		// one dispatch into the full operator replaces two; a number constant
+		// stays unfused, where Const and the operator both run inline. The
+		// constant has no effects, so reading it inside the operator keeps the
+		// evaluation order. A comparison stays unfused for the JumpUnless
+		// fusion below.
+		if prev.Code == OpConst && c.consts[prev.A].Kind == ValueStr {
+			if arith, ok := ArithOf(op.Code); ok && !arith.IsComparison() {
+				f.pos[lastIdx] = pos
+				f.code[lastIdx] = Op{Code: OpArithK, Arith: arith, A: prev.A}
+				return lastIdx
+			}
+			if op.Code == OpArithLocalR {
+				f.pos[lastIdx] = pos
+				f.code[lastIdx] = Op{Code: OpConstArithLocal, Arith: op.Arith, A: prev.A, B: op.A}
+				return lastIdx
+			}
+		}
+
 		// SetLocal(l) + GetLocal(l) -> TeeLocal(l): store and keep the value
 		// instead of popping and reloading it.
 		if prev.Code == OpSetLocal && op.Code == OpGetLocal && prev.A == op.A {

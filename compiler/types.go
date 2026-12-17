@@ -531,6 +531,12 @@ const (
 	OpArithLocalL
 	// OpArithLocalR replaces the top with top Arith local[A].
 	OpArithLocalR
+	// OpArithK replaces the top with top Arith constant A: Const(A) then an
+	// arithmetic op, for a string constant.
+	OpArithK
+	// OpConstArithLocal pushes constant A Arith local[B]: Const(A) then
+	// ArithLocalR(B), for a string constant, as 'k' + i.
+	OpConstArithLocal
 	// OpArithLocals pushes local[A] Arith local[B].
 	OpArithLocals
 	// OpArithSetLocal pops the top and stores local[A] Arith top into local A,
@@ -923,7 +929,7 @@ func CopyProps(code *[]Op) int {
 // DataOperand returns the primary data operand of an instruction, if any.
 func DataOperand(op Op) (uint32, bool) {
 	switch op.Code {
-	case OpConst, OpGetLocal, OpGetLocalChk, OpSetLocal, OpTeeLocal, OpLocalStore,
+	case OpConst, OpArithK, OpGetLocal, OpGetLocalChk, OpSetLocal, OpTeeLocal, OpLocalStore,
 		OpGetCell, OpGetCellChk, OpSetCell, OpGetUpval, OpGetUpvalChk, OpSetUpval,
 		OpGetGlobal, OpTypeofGlobal, OpClosure, OpGetProp, OpSetProp, OpDelProp,
 		OpCall, OpNew, OpNewArray, OpTemplate, OpRegExp:
@@ -937,7 +943,8 @@ func DataOperand(op Op) (uint32, bool) {
 func DataOperands(op Op) []uint32 {
 	switch op.Code {
 	case OpGetLocal2, OpGetPropLocal, OpArithLocals, OpForLoopLt, OpForLoopLe,
-		OpAddLocal, OpAddLocalI, OpSubLocalI, OpArithLocalL, OpArithLocalR, OpArithSetLocal:
+		OpAddLocal, OpAddLocalI, OpSubLocalI, OpArithLocalL, OpArithLocalR, OpArithSetLocal,
+		OpConstArithLocal:
 		return []uint32{op.A, op.B}
 	case OpAddMulLocals, OpSubMulLocals, OpMulAddLocals, OpMulSubLocals, OpDot2Locals:
 		return []uint32{op.A, op.B, op.C}
