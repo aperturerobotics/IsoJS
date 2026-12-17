@@ -432,8 +432,13 @@ func (w *walker) writeObj(id jsvm.Id) error {
 	// Serialize the members one level deeper.
 	w.stack = append(w.stack, id)
 	defer func() { w.stack = w.stack[:len(w.stack)-1] }()
-	gap := strings.Repeat(w.opts.indent, len(w.stack)-1)
-	inner := gap + w.opts.indent
+	// Without an indent both gaps are empty, the usual case, so build them
+	// only when one is set.
+	var gap, inner string
+	if w.opts.indent != "" {
+		gap = strings.Repeat(w.opts.indent, len(w.stack)-1)
+		inner = gap + w.opts.indent
+	}
 	if w.v.Heap.Get(id).Kind == jsvm.ObjArray {
 		return w.writeArray(id, gap, inner)
 	}
