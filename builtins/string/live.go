@@ -238,11 +238,15 @@ func (k strConv) convert(v *jsvm.Vm, c *jsvm.Conversions, name string, this jsvm
 		return this, s, args, err
 	}
 
-	// The receiver and the leading arguments are simple's list. Every
-	// argument is copied before a conversion runs program code, whose frames
-	// reuse a borrowed argument view's stack.
+	// Copy the receiver and every argument into one list before a
+	// conversion runs program code, whose frames reuse a borrowed argument
+	// view's stack.
+	list := make([]jsvm.Value, len(args)+1)
+	list[0] = this
+	copy(list[1:], args)
+
+	// The receiver and the leading arguments are simple's list.
 	n := min(len(k.first), len(args))
-	list := append([]jsvm.Value{this}, args...)
 	hints := append([]jsvm.Hint{jsvm.HintString}, k.first[:n]...)
 	if err := c.Convert(v, hints, list[:n+1], false); err != nil {
 		return this, "", nil, err
