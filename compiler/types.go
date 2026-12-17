@@ -100,6 +100,11 @@ const (
 	// one dispatch.
 	LoadThisUndef uint8 = 1
 
+	// RemStoreLocal in a remainder OpArithI's Flags, with an immediate of 2
+	// or more, stores the result into local C and pops it: x = y % k in
+	// statement position in one dispatch.
+	RemStoreLocal uint8 = 1
+
 	// ProgramSourceTag identifies top-level program prototypes.
 	ProgramSourceTag uint32 = 0
 
@@ -511,7 +516,9 @@ const (
 	OpMod
 	// OpPow evaluates **.
 	OpPow
-	// OpArithI applies Arith with the integer immediate I as the right operand.
+	// OpArithI applies Arith with the integer immediate I as the right
+	// operand; a remainder with RemStoreLocal in Flags stores it into local C
+	// and pops it.
 	OpArithI
 	// OpArithLocalL replaces the top with local[A] Arith top, when the right-hand side does not write local[A].
 	OpArithLocalL

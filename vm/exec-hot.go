@@ -302,7 +302,7 @@ hot:
 		default:
 			// The opcodes numbered far above the rest take a second switch.
 			switch op.Code {
-			case OpRemI:
+			case OpRemI, OpRemIStore:
 				s := &stk[sp-1]
 				if s.Kind != KindNum {
 					break hot
@@ -314,6 +314,10 @@ hot:
 					f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
 					s.Num = JsRem(x, float64(op.Imm))
 					pc, budget, sp = f.PC, v.budget, len(v.Stack)
+				}
+				if op.Code == OpRemIStore {
+					sp--
+					copyWords(&stk[base+int(op.C)], &stk[sp])
 				}
 			case OpArithLocalI:
 				a := &stk[base+int(op.A)]
@@ -409,7 +413,7 @@ func MarkHotLoops(code []Op) {
 func hotOp(c OpCode) bool {
 	switch c {
 	case OpGetLocal, OpSetLocalPop, OpSetLocal, OpInt, OpPop, OpAdd, OpSub, OpMul,
-		OpAddI, OpSubI, OpMulI, OpArithI, OpRemI, OpArithLocalL, OpArithLocalR,
+		OpAddI, OpSubI, OpMulI, OpArithI, OpRemI, OpRemIStore, OpArithLocalL, OpArithLocalR,
 		OpAddLocalI, OpIncLocal, OpForLoopLt, OpUndef, OpNull, OpTrue, OpFalse,
 		OpDup, OpGetLocal2, OpDiv, OpDivI, OpSubLocalI, OpDecLocal, OpArithLocals, OpArithSetLocal,
 		OpLt, OpLe, OpGt, OpGe, OpStrictEq, OpStrictNe, OpLocalStore, OpJump, OpJumpIfFalse,

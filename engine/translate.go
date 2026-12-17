@@ -224,6 +224,9 @@ func translateOp(op compiler.Op, mapAtom func(compiler.Atom) vm.Atom) (vm.Op, er
 	if code == vm.OpArithI && out.Arith == vm.ArithMod && out.Imm >= 2 {
 		m := vm.RemReciprocal(uint32(out.Imm))
 		out.Code, out.A, out.B = vm.OpRemI, uint32(m), uint32(m>>32)
+		if op.Flags == compiler.RemStoreLocal {
+			out.Code, out.Flags = vm.OpRemIStore, 0
+		}
 	}
 	return out, nil
 }

@@ -539,7 +539,9 @@ func (c *bytecodeCompiler) emitAt(pos uint32, op Op) int {
 // when the right side cannot write t, so reading t after it ran is the read
 // the unfused code made. ArithLocals(a, b) then SetLocal(d) of + - * or /
 // becomes the LocalStore form tryEmitLocalStore emits for d = a op b, when
-// all three slots fit in 8 bits as that form requires. The caller checks
+// all three slots fit in 8 bits as that form requires. ArithI(%, k) then
+// SetLocal(d), for k of 2 or more, becomes ArithI with RemStoreLocal and d
+// in C, which the engine runs as OpRemI. The caller checks
 // that no jump lands on f.code[i+1]. It reports whether it fused.
 func fuseArithStore(f *fnState, i int) bool {
 	// Only a SetLocal ending the code can fold into the instruction before it.
@@ -571,6 +573,12 @@ func fuseArithStore(f *fnState, i int) bool {
 			code = OpSubLocalI
 		}
 		f.code[i] = Op{Code: code, A: ar.A, I: ar.I}
+	case OpArithI:
+		// t = x % k stores the remainder the engine's OpRemI computes.
+		if ar.Arith != ArithMod || ar.I < 2 || ar.Flags != 0 {
+			return false
+		}
+		f.code[i].Flags, f.code[i].C = RemStoreLocal, set.A
 	default:
 		return false
 	}

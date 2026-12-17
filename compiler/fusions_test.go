@@ -405,3 +405,29 @@ func TestPlainCallLoadsUndefinedThis(t *testing.T) {
 		t.Fatalf("joined callee should keep Undef in %+v", f.Code)
 	}
 }
+
+func TestRemainderStoresLocal(t *testing.T) {
+	// A remainder by a literal of 2 or more stored to a local in statement
+	// position carries the store, and no SetLocal follows it.
+	_, _, f := compileF(t, "function f(x) { let s = 1; s = (s + x) % 1003; return s; }")
+	at := slices.IndexFunc(f.Code, func(op Op) bool { return op.Code == OpArithI && op.Arith == ArithMod })
+	if at < 0 || f.Code[at].Flags != RemStoreLocal || f.Code[at+1].Code == OpSetLocal {
+		t.Fatalf("want a storing remainder in %+v", f.Code)
+	}
+	if want := f.Code[at-2].A; f.Code[at].C != want {
+		t.Fatalf("remainder stores local %d, want %d: %+v", f.Code[at].C, want, f.Code)
+	}
+
+	// A remainder by 1, one whose value is used, and one stored to another
+	// kind of binding keep their own store.
+	for _, src := range []string{
+		"function f(x) { let s = 0; s = x % 1; return s; }",
+		"function f(x) { let s = 0; return (s = x % 7); }",
+		"function f(x) { let s = 0; const g = () => s; s = x % 7; return g; }",
+	} {
+		_, _, f := compileF(t, src)
+		if slices.ContainsFunc(f.Code, func(op Op) bool { return op.Flags == RemStoreLocal && op.Code == OpArithI }) {
+			t.Fatalf("%s: unexpected storing remainder in %+v", src, f.Code)
+		}
+	}
+}

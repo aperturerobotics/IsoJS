@@ -1044,6 +1044,22 @@ func (v *Vm) runFrames(resumable bool) bool {
 				continue
 			}
 			f.PC--
+		case OpRemIStore:
+			// OpRemI, then the remainder moves into local C by words.
+			n := len(v.Stack) - 1
+			s := &v.Stack[n]
+			if s.Kind == KindNum {
+				x := s.Num
+				if i := int32(x); i > 0 && float64(i) == x {
+					s.Num = float64(remFast(uint32(i), uint32(op.Imm), uint64(op.A)|uint64(op.B)<<32))
+				} else {
+					s.Num = JsRem(x, float64(op.Imm))
+				}
+				copyWords(&v.Stack[base+int(op.C)], s)
+				v.Stack = v.Stack[:n]
+				continue
+			}
+			f.PC--
 		case OpArithLocalI:
 			// A number local pushes its result; anything else takes the
 			// full operator in execFusedOp. reserve may move the stack, so
@@ -1510,7 +1526,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 			// goes straight to the call instruction, not through execOp.
 			st = v.execCallInstruction(int(op.A))
 		case OpAddI, OpSubI, OpMulI, OpDivI, OpAddLocal, OpAddLocalI, OpSubLocalI,
-			OpIncLocal, OpDecLocal, OpArithI, OpRemI, OpArithLocalI, OpArithLocalL, OpArithLocalR, OpArithLocals, OpArithSetLocal,
+			OpIncLocal, OpDecLocal, OpArithI, OpRemI, OpRemIStore, OpArithLocalI, OpArithLocalL, OpArithLocalR, OpArithLocals, OpArithSetLocal,
 			OpForLoopLt, OpForLoopLe:
 			st = v.execFusedOp(f, op, resumable)
 		case OpGetProp:
@@ -1766,7 +1782,7 @@ func (v *Vm) execOp(f *Frame, op *Op, resumable bool) execStatus {
 
 	// Fused local and loop ops.
 	case OpAddI, OpSubI, OpMulI, OpDivI, OpAddLocal, OpAddLocalI, OpSubLocalI,
-		OpIncLocal, OpDecLocal, OpArithI, OpRemI, OpArithLocalI, OpArithLocalL, OpArithLocalR, OpArithLocals, OpArithSetLocal,
+		OpIncLocal, OpDecLocal, OpArithI, OpRemI, OpRemIStore, OpArithLocalI, OpArithLocalL, OpArithLocalR, OpArithLocals, OpArithSetLocal,
 		OpForLoopLt, OpForLoopLe:
 		return v.execFusedOp(f, op, resumable)
 
@@ -2331,12 +2347,19 @@ func (v *Vm) execFusedOp(f *Frame, op *Op, resumable bool) execStatus {
 			return v.throwOp(*errVal)
 		}
 		v.Stack[base+int(op.A)] = NumValue(na - 1)
-	case OpArithI, OpRemI:
+	case OpArithI, OpRemI, OpRemIStore:
+		// OpRemIStore then stores and pops its result.
 		a := v.pop()
 		if a.Kind != KindNum {
-			return v.execArithOp(op.Arith, a, NumValue(float64(op.Imm)))
+			if st := v.execArithOp(op.Arith, a, NumValue(float64(op.Imm))); st != execContinue || op.Code != OpRemIStore {
+				return st
+			}
+		} else {
+			v.push(arithNum(op.Arith, a.Num, float64(op.Imm)))
 		}
-		v.push(arithNum(op.Arith, a.Num, float64(op.Imm)))
+		if op.Code == OpRemIStore {
+			v.Stack[base+int(op.C)] = v.pop()
+		}
 	case OpArithLocalI:
 		// Only a local that is not a number reaches here from the run
 		// loops; it takes the full operator, so a string concatenates.

@@ -474,6 +474,12 @@ const (
 	// OpArithLocalI pushes local A Arith the integer immediate Imm: GetLocal
 	// then OpArithI in one dispatch.
 	OpArithLocalI
+	// OpRemIStore is OpRemI that then stores the remainder into local C and
+	// pops it: x = y % k in statement position in one dispatch. Engine
+	// translation emits it for an OpArithI carrying compiler.RemStoreLocal.
+	// Its own opcode keeps OpRemI's runFrames case unchanged: a flag test
+	// there doubled array_push_map_filter's branch misses.
+	OpRemIStore
 )
 
 // Op represents a single decoded bytecode instruction.

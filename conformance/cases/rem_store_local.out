@@ -1,0 +1,23 @@
+20 6
+-20 -6
+0 0
+-0 -0
+2.5 2.5
+-9.5 -2.5
+NaN NaN
+Infinity NaN
+-Infinity NaN
+2147483648 2
+-2147483649 -3
+4e+300 4
+23 2
+q NaN
+true 1
+null 0
+undefined NaN
+5n TypeError init
+[object Object] 2
+992961
+0.75 209
+-5
+0 2 2
