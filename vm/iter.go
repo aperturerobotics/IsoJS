@@ -278,13 +278,10 @@ func (v *Vm) openRecord(src Value, ctx uint8, getterMethod bool) (it, next Value
 			}
 			return v.keepNext(src)
 		case ObjArguments:
-			// Walked, as psychoscript walks it, through its values iterator.
+			// Walked, as psychoscript's get_iterator walks it: the values of
+			// its enumerable own keys when iteration starts.
 			if v.arraysWalked() {
-				r := argumentsValues(v, src, nil, NoID)
-				if r.IsErr {
-					return UndefValue(), UndefValue(), &r.Err
-				}
-				return r.Value, UndefValue(), nil
+				return v.newListIter(v.argumentsEntries(src.Obj())), UndefValue(), nil
 			}
 		}
 	default:

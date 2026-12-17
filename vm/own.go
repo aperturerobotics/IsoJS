@@ -111,6 +111,12 @@ func (v *Vm) ownSlot(id Id, key Atom) (OwnSlot, bool) {
 		}
 	}
 
+	// An arguments object's present item is a plain element; a hole lets
+	// any property a definition moved out of it show.
+	if idx, ok := v.argItem(obj, key); ok && obj.Items[idx].Kind != KindUninit {
+		return OwnSlot{Value: obj.Items[idx], Writable: !frozen, Enumerable: true, Configurable: !fixed}, true
+	}
+
 	// A typed array's in-range elements are writable, enumerable and
 	// configurable data; no other index is its own property.
 	if b := typedView(obj); b != nil {
@@ -190,8 +196,8 @@ type indexKey struct {
 	key Atom
 }
 
-// ownKeys lists object id's own keys in JavaScript order: array elements,
-// then integer keys ascending (a sparse array's far elements), an array's
+// ownKeys lists object id's own keys in JavaScript order: array or
+// arguments elements, then integer keys ascending (a sparse array's far elements), an array's
 // length, a function's length and name,
 // other strings in insertion order, and symbols. With all false it lists only
 // enumerable string keys.
@@ -199,7 +205,7 @@ func (v *Vm) ownKeys(id Id, all bool) []Atom {
 	// An array's present elements come first, in index order.
 	obj := v.Heap.Get(id)
 	out := make([]Atom, 0, len(obj.Items)+len(obj.Props.List)+1)
-	if obj.Kind == ObjArray {
+	if obj.Kind == ObjArray || obj.Kind == ObjArguments {
 		for i, el := range obj.Items {
 			if el.Kind != KindUninit {
 				out = append(out, v.Atoms.Intern(strconv.Itoa(i)))

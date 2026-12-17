@@ -4,8 +4,14 @@ import "strconv"
 
 // newArguments builds the arguments object of frame f, as psychoscript's
 // Op::Arguments does: the bound parameters as the compiled prologue found
-// them, then the extra arguments, under index keys. The object does not
-// alias the parameters; the compiler builds it once, before they bind.
+// them, then the extra arguments, as its items. The object does not alias
+// the parameters; the compiler builds it once, before they bind.
+//
+// Items is psychoscript's Kind::Arguments(items): a fixed run of slots,
+// each a plain writable, enumerable, configurable element or a hole, read
+// before the property table. Defining an element with other attributes
+// moves it to the table and leaves a hole; a later write to the index
+// fills the hole again, shadowing the moved property (see argItem).
 func (v *Vm) newArguments(f *Frame) Value {
 	// Copy the bound parameters, then the arguments past them.
 	bound := min(int(f.Argc), int(f.Func.Params))
@@ -13,15 +19,54 @@ func (v *Vm) newArguments(f *Frame) Value {
 	args = append(args, v.Stack[f.Base+2:f.Base+2+bound]...)
 	args = append(args, f.Extra...)
 
-	// Store them under index keys, with a hidden length and iterator.
+	// Keep them as the items, with a hidden length and iterator.
 	v.markContainedAll(args)
 	obj := NewObj(v.Realm.ObjectProto, ObjArguments)
-	for i, a := range args {
-		obj.Props.PushNew(v.Atoms.Intern(strconv.Itoa(i)), a, PropDefault)
-	}
+	obj.Items = args
 	obj.Props.PushNew(v.Names.Length, NumValue(float64(len(args))), PropHidden)
 	obj.Props.PushNew(SymIterator, ObjValue(v.Realm.ArgumentsValues), PropHidden)
 	return ObjValue(v.Alloc(obj))
+}
+
+// argItem returns the item index key names on obj when obj is an arguments
+// object and key indexes one of its item slots, present or a hole. Any
+// other index of an arguments object is an ordinary property.
+func (v *Vm) argItem(obj *Obj, key Atom) (int, bool) {
+	if obj.Kind != ObjArguments || len(obj.Items) == 0 {
+		return 0, false
+	}
+	idx, ok := arrayIndex(v.Atoms.Text(key))
+	return idx, ok && idx < len(obj.Items)
+}
+
+// plainElement reports whether s is a writable, enumerable, configurable
+// data slot, the only one an arguments object's item holds.
+func (s OwnSlot) plainElement() bool {
+	switch {
+	case s.Accessor, !s.Writable:
+		return false
+	case !s.Enumerable, !s.Configurable:
+		return false
+	}
+	return true
+}
+
+// argumentsEntries lists the values of an arguments object's enumerable own
+// string keys, items first, as psychoscript's get_iterator walks one while
+// arrays are walked (ops.rs own_entries): an accessor reads as undefined
+// and a shadowed item's key is listed twice.
+func (v *Vm) argumentsEntries(id Id) []Value {
+	keys := v.ownKeys(id, false)
+	out := make([]Value, 0, len(keys))
+	for _, k := range keys {
+		s, ok := v.ownSlot(id, k)
+		if !ok || s.Accessor {
+			out = append(out, UndefValue())
+			continue
+		}
+		out = append(out, s.Value)
+	}
+	return out
 }
 
 // argumentsValues is an arguments object's [Symbol.iterator]: an iterator

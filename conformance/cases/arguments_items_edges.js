@@ -1,0 +1,11 @@
+function t(name, f) { try { var r = f(); console.log(name, typeof r === "string" ? r : JSON.stringify(r)); } catch (e) { console.log(name, "throws", e.constructor.name, e.message); } }
+t("e1", () => { function g() { return [...arguments]; } function f(a) { Object.defineProperty(arguments, "0", { writable: false }); return [g(...arguments), { ...arguments }, Object.assign({}, arguments)]; } return f(1, 2); });
+t("e2", () => { function f(a) { Object.freeze(arguments); return [Object.isFrozen(arguments), Object.isSealed(arguments), Object.getOwnPropertyDescriptors(arguments)]; } return f(1, 2); });
+t("e3", () => { function f(a) { Object.seal(arguments); arguments[0] = 9; return [arguments[0], Object.getOwnPropertyDescriptor(arguments, "0"), delete arguments[2]]; } return f(1, 2); });
+t("e4", () => { function f(a) { delete arguments[0]; return [0 in arguments, arguments[0], arguments.length, Object.keys(arguments), [...arguments]]; } return f(1, 2); });
+t("e5", () => { function f(a) { Object.defineProperty(arguments, "0", { get() { return 4; }, set(x) { console.log("set", x); }, enumerable: true, configurable: true }); arguments[0] = 7; return [arguments[0], Object.getOwnPropertyDescriptor(arguments, "0")]; } return f(1); });
+t("e6", () => { function f(a) { Object.defineProperty(arguments, "0", { writable: false }); Object.defineProperty(arguments, "0", { writable: true }); return [Object.keys(arguments), Object.getOwnPropertyDescriptor(arguments, "0")]; } return f(1, 2); });
+t("e7", () => { function f() { console.log(arguments); Object.defineProperty(arguments, "0", { enumerable: false }); console.log(arguments); return Object.prototype.toString.call(arguments); } return f(1, 2); });
+t("e8", () => { function f() { return structuredClone(arguments); } return f(1, [2]); });
+t("e9", () => { function f() { var s = 0; for (var x of arguments) s += x; arguments.length = 5; var n = 0; for (var y of arguments) n++; return [s, n]; } return f(1, 2, 3); });
+t("e10", () => { function f() { Array.prototype[Symbol.iterator]; Object.defineProperty(Array.prototype, Symbol.iterator, { value: Array.prototype[Symbol.iterator] }); Object.defineProperty(arguments, "0", { writable: false }); return [...arguments]; } return f(1, 2); });

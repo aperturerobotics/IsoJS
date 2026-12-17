@@ -172,8 +172,19 @@ func (v *Vm) DefineOwnProperty(id Id, key Atom, d Descriptor) error {
 		}
 	}
 
-	// Fold the resulting attributes into property flags.
+	// An arguments object's present item stays one under plain data
+	// attributes; any other definition moves it to a property, leaving a
+	// hole (accessors.rs define_own_property).
 	s := applyDescriptor(cur, exists, &d)
+	if idx, ok := v.argItem(obj, key); ok && obj.Items[idx].Kind != KindUninit {
+		if s.plainElement() {
+			obj.Items[idx] = s.Value
+			return nil
+		}
+		obj.Items[idx] = Value{Kind: KindUninit}
+	}
+
+	// Fold the resulting attributes into property flags.
 	var flags PropFlags
 	if s.Enumerable {
 		flags |= PropEnumerable

@@ -1,0 +1,13 @@
+function t(name, f) { try { var r = f(); console.log(name, typeof r === "string" ? r : JSON.stringify(r)); } catch (e) { console.log(name, "throws", e.constructor.name, e.message); } }
+t("d1", () => { function f(a) { Object.defineProperty(arguments, "0", { writable: false }); arguments[0] = 3; return [Object.keys(arguments), Object.getOwnPropertyNames(arguments), Object.values(arguments), Object.entries(arguments), [...arguments], JSON.stringify(arguments), Object.assign({}, arguments)]; } return f(1, 2); });
+t("d2", () => { function f(a) { Object.defineProperty(arguments, "0", { writable: false }); arguments[0] = 3; var o = []; for (var k in arguments) o.push(k); return [o, Reflect === undefined]; } return f(1, 2); });
+t("d3", () => { function f(a) { Object.defineProperty(arguments, "0", { writable: false }); arguments[0] = 3; return [Object.isFrozen(arguments), Object.getOwnPropertyDescriptors(arguments)]; } return f(1); });
+t("d4", () => { function f(a) { Object.freeze(arguments); return [Object.getOwnPropertyDescriptor(arguments, "0"), Object.isFrozen(arguments)]; } return f(1); });
+t("d5", () => { function f(a) { Object.seal(arguments); delete arguments[0]; } return f(1); });
+t("d6", () => { function f(a) { Object.defineProperty(arguments, "0", { value: 5 }); return [Object.getOwnPropertyDescriptor(arguments, "0"), Object.keys(arguments)]; } return f(1, 2); });
+t("d7", () => { function f(a) { Object.defineProperty(arguments, "0", { value: 5, writable: true, enumerable: true, configurable: true }); return [Object.keys(arguments), [...arguments]]; } return f(1, 2); });
+t("d8", () => { function f(a) { delete arguments[0]; Object.defineProperty(arguments, "0", { value: 5, writable: true, enumerable: true, configurable: true }); return [Object.keys(arguments), [...arguments]]; } return f(1, 2); });
+t("d9", () => { function f(a) { Object.defineProperty(arguments, "0", { writable: false }); arguments[0] = 3; return [0 in arguments, arguments.hasOwnProperty(0), Object.prototype.propertyIsEnumerable.call(arguments, 0)]; } return f(1, 2); });
+t("d10", () => { function f(a) { Object.defineProperty(arguments, "0", { enumerable:false }); return [String(Array.prototype.slice.call(arguments)), Array.from(arguments)]; } return f(1, 2); });
+t("d11", () => { function f() { arguments[Symbol.iterator] = undefined; Object.defineProperty(arguments, "0", { writable:false }); return Array.prototype.map.call(arguments, x => x); } return f(1, 2); });
+t("d12", () => { function f(a) { Object.defineProperty(arguments, "0", { writable: false }); return structuredClone(arguments); } return f(1, 2); });

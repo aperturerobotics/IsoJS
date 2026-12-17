@@ -1,0 +1,35 @@
+argsDef [1,2,5,6,["0","1"]]
+argsDefAcc [1,9]
+argsDefStrict [1,5,[]]
+argsDefRO [1,3]
+compatAcc throws TypeError Cannot redefine property: x
+compatData throws TypeError Cannot redefine property: x
+compatSame 1
+compatDiffGet throws TypeError Cannot redefine property: x
+compatDiffSet throws TypeError Cannot redefine property: x
+lenAcc throws TypeError Cannot redefine property: length
+lenConf throws TypeError Cannot redefine property: length
+lenEnum throws TypeError Cannot redefine property: length
+lenFrozen throws TypeError Cannot redefine property: length
+lenFrozenSame 2
+lenShrink throws TypeError Making an array's length read-only is not supported; use Object.freeze.
+lenNoValue 3
+lenNaN throws RangeError Invalid array length
+elemDef [[1,9,null,null,null,7],6]
+elemDefSparse [100001,7]
+byteDef [0,44,7,0]
+byteDefBad throws TypeError Accessor properties are not supported on array elements; store the value or use a plain object.
+byteDefOOB throws TypeError Cannot redefine property: 9
+byteDefRO throws TypeError Array elements share their attributes; only writable, enumerable and configurable equal to the array's are supported.
+descs [["function","undefined",false,true],["function","undefined",false,true],["function","undefined",false,true],["function","undefined",false,true],["function","undefined",false,true],["function","undefined",false,true],null]
+descCall ["Symbol.iterator"]
+descCallBad throws TypeError Symbol.prototype.description requires that 'this' be a Symbol.
+descSetBad noset
+mapSizeBad throws TypeError Map.prototype.size called on incompatible receiver a Set.
+shadowGetter [[2],"{\"x\":2}",[["x",2]]]
+{"own":2}
+(index)	own
+0	2
+(index)	inh
+0	3
+{"inh":3}

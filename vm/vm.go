@@ -1514,6 +1514,10 @@ func (v *Vm) getProp(id Id, key Atom, receiver Value) Res {
 				return Ok(obj.Items[idx])
 			}
 		}
+		// An arguments object's present item shadows any property.
+		if idx, ok := v.argItem(obj, key); ok && obj.Items[idx].Kind != KindUninit {
+			return Ok(obj.Items[idx])
+		}
 		// A typed array answers every index itself, in range or not.
 		if b := typedView(obj); b != nil {
 			if idx, ok := v.typedIndex(key); ok {
@@ -1678,6 +1682,19 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 			}
 			return Ok(val)
 		}
+	}
+
+	// An arguments object's item slot takes the write, present or a hole,
+	// whatever property a definition moved out of it (ops.rs set_obj).
+	if idx, ok := v.argItem(obj, key); ok {
+		if flags&FlagFrozen != 0 {
+			return ErrRes(v.readOnlyError(key))
+		}
+		if obj.Items[idx].Kind == KindUninit && flags&FlagNonExtensible != 0 {
+			return ErrRes(v.notExtensibleError(key))
+		}
+		obj.Items[idx] = val
+		return Ok(val)
 	}
 
 	// A function's name and length refuse every write, as psychoscript's
@@ -1998,6 +2015,16 @@ func (v *Vm) deleteObjProp(id Id, key Atom) Res {
 			obj.Items[idx] = Value{Kind: KindUninit}
 			return Ok(BoolValue(true))
 		}
+	}
+
+	// An arguments object's present item is cleared to a hole, uncovering
+	// any property a definition moved out of it; a hole deletes the property.
+	if idx, ok := v.argItem(obj, key); ok && obj.Items[idx].Kind != KindUninit {
+		if fixed {
+			return ErrRes(v.cannotDeleteError(key))
+		}
+		obj.Items[idx] = Value{Kind: KindUninit}
+		return Ok(BoolValue(true))
 	}
 
 	// A missing own property deletes fine, and it may be a function's virtual name or length.

@@ -1,0 +1,13 @@
+k1 [["1","0"],["1","0","length"],[2,1]]
+k2 ["0","1","b"]
+k3 [[1,2,5],["0","1","x"]]
+k4 [["0","1","x"],[5,2,1]]
+k5 [["0","1","5"],[1,2,9],2]
+k6 [["1","0"],1,[2,1]]
+k7 [["1","0"],[2,null]]
+k8 throws TypeError Cannot add property 0, object is not extensible.
+k9 throws TypeError Cannot add property 0, object is not extensible.
+k10 [["1","0"],[2,5]]
+in 1
+in 0
+k11 0

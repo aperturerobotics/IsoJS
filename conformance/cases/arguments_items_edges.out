@@ -1,0 +1,12 @@
+e1 [[2,1],{"0":1,"1":2},{"0":1,"1":2}]
+e2 [true,true,{"0":{"value":1,"writable":false,"enumerable":true,"configurable":false},"1":{"value":2,"writable":false,"enumerable":true,"configurable":false},"length":{"value":2,"writable":false,"enumerable":false,"configurable":false}}]
+e3 [9,{"value":9,"writable":true,"enumerable":true,"configurable":false},true]
+e4 [false,null,2,["1"],[2]]
+e5 [7,{"value":7,"writable":true,"enumerable":true,"configurable":true}]
+e6 [["1","0"],{"value":1,"writable":true,"enumerable":true,"configurable":true}]
+{"0":1,"1":2}
+{"1":2}
+e7 [object Arguments]
+e8 {"0":1,"1":[2]}
+e9 [6,3]
+e10 [1,2]

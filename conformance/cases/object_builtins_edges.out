@@ -1,0 +1,32 @@
+objCtor throws TypeError Object(number) wrapper objects are not supported; use the primitive value directly.
+objCtorNew throws TypeError Object(symbol) wrapper objects are not supported; use the primitive value directly.
+entriesAcc [[["a",1],["b",2]],[1]]
+entriesArrAcc [[["0",1],["x",2]],["0","x"]]
+entriesStr [[["0","a"],["1","b"]],["a","b"]]
+defPropsStr throws TypeError Property description must be an object: a string
+defPropsStr2 {}
+defPropsGet {}
+tags ["[object Symbol]","[object Error]","[object Error]","[object Generator]","[object Generator]","[object Map Iterator]","[object Array Iterator]","[object Generator]"]
+tagsErr [object Error]
+fnToStr throws TypeError Function.prototype.toString called on incompatible receiver a number.
+fnToStr2 throws TypeError Function.prototype.toString called on incompatible receiver a data object.
+fnName ["function f() { }","() => 1","function bound max() { [native code] }"]
+fnNameNative function () { [native code] }
+applyPrim throws ReferenceError Unknown identifier 'Reflect'.
+applyPrim2 throws TypeError Function.prototype.apply expects an array-like argument list.
+applyPrim3 throws TypeError Function.prototype.apply expects an array-like argument list.
+constructBound throws ReferenceError Unknown identifier 'Reflect'.
+constructProto throws ReferenceError Unknown identifier 'Reflect'.
+aggr [[1,2],"m",0]
+aggr2 [[0,1],""]
+aggr3 [[1],false]
+a: 0.000ms {"x":1} [2]
+a: 0.000ms
+[warn] No such label 'zz' for console.timeLog()
+[warn] No such label 'zz' for console.timeEnd()
+default: 0.000ms
+(index)	a	b
+0	1	[Getter]
+1	3	
+(index)	x
+r	[Getter]
