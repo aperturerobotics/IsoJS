@@ -1,0 +1,23 @@
+lone u true
+lone v 0
+ref class ["abc","b","c"]
+ref nested "abb"
+ref class bracket "x]x"
+ref plain groups 4
+bad name SyntaxError new RegExp(...) received "(?<\\uD800>a)", which is not a valid regular expression pattern (invalid group specifier name). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+bad name u SyntaxError new RegExp(...) received "(?<a\\u{1F600}>a)", which is not a valid regular expression pattern (invalid group specifier name). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+d unmatched [[0,1],null,[0,1]]
+d named unmatched {"y":[0,1]}
+d no groups [[[0,1]],true,null]
+empty source "(?:)"
+empty source2 "/(?:)/i"
+ctor undef "(?:)"
+match undef [""]
+search undef 0
+matchAll undef 3
+$10 unmatched "[|b|a1]"
+split end ["ab"]
+split end u ["ab😀"]
+sticky past [false,0]
+ctor getter true 1
+ctor other false /b/ 3

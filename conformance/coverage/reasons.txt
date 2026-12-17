@@ -813,3 +813,43 @@ builtins/number_locale.rs 286 invariant the signed one contains the unsigned one
 # has_fraction means at least one of the pair reads Some.
 builtins/number_locale.rs 487 invariant has_fraction implies one fraction option is present
 builtins/number_locale.rs 701 invariant read_locale_args skips undefined, date.rs 1036
+
+# stack.rs: host failures come from the runner's host fixture (main.rs
+# host_fixture, cases with `// host: fixture`); the host_failure_* cases
+# cover host_failure_stack, rejected_at's host arm and fix_stack's undefined
+# stack. What stays unreached are lets that cannot fail.
+stack.rs 97 option-program-lines the else of func.source() != 0 || in_program(top), false only when vm.program is Some (vm.rs 3463)
+stack.rs 268 invariant host_failure_stack's callers pass an id whose kind is Error(Some) (stack.rs 334, host.rs 969-977, host.rs 1057-1059 all from failure_value)
+stack.rs 362 invariant stack_at_handler runs on failure_value's fresh error, which vm.failure gave a stack through make_error (host.rs 1018, vm.rs 1660)
+stack.rs 386 invariant a native frame never holds handlers: its code is all Nop (native.rs 182-199), so stack_caught never sees one
+stack.rs 187,190 invariant awaiter gets a promise id from rejected_at or a host settle (stack.rs 82)
+stack.rs 294,308 invariant see_thrown sets self.thrown just above (stack.rs 283), so both lets match
+stack.rs 343 invariant the Kind::Error(Some(f)) the enclosing if let just matched (stack.rs 334)
+stack.rs 437 invariant a native failure rejected_at locates still holds the fresh pending stack add_stack gave it, so slot is Some
+stack.rs 444 invariant every caller finds the stack property with PENDING_STACK first (ops.rs 212, accessors.rs 1081, run.rs 1182)
+
+# date_locale.rs: resolve (date_locale.rs 95) runs before format, returning
+# early for a non-finite time (106) and checking timeZone against the same
+# tz data (99-104) whenever the default provider formats.
+builtins/date_locale.rs 358,692 invariant resolve returns before format for a non-finite time, date_locale.rs 106
+builtins/date_locale.rs 652 invariant resolve already rejected an unknown timeZone with the same parser, date_locale.rs 99-104
+builtins/date_locale.rs 366,369,704-706 invariant every resolved request builds a field set and loads a formatter, per the comments at 365 and 703
+builtins/date_locale.rs 633-634 host-env TZ set in the process environment
+
+# builtins/regexp.rs
+builtins/regexp.rs 394 invariant escape_source runs only on a pattern compile accepted, which never ends in a lone backslash (regexp.rs 480-484)
+builtins/regexp.rs 482 host-snapshot preserve_source is true only from compile_cached_restored, a snapshot restore (regexp.rs 508-513)
+builtins/regexp.rs 548-549 invariant the compiler already validated every literal new_regexp_ids compiles (compiler.rs 4924)
+builtins/regexp.rs 562 invariant the parser rejects a literal's unknown or repeated flags before validate_literal runs (probe: /a/gx, /a/gg give oxc's flag errors)
+builtins/regexp.rs 739 invariant find's callers start at 0 or at q < size (regexp.rs 1384, 1395)
+builtins/regexp.rs 758 invariant without global or sticky the start is 0, never past the subject (regexp.rs 752-753)
+builtins/regexp.rs 864 invariant new_array always gives an object (regexp.rs 842)
+builtins/regexp.rs 893 invariant reading turns a pending read into a prefetch error, so it never returns Ok with reads pending (accessors.rs 1261-1263)
+builtins/regexp.rs 1030 invariant pattern_arg's flags are the constants "", "g" (regexp.rs 1042, 1071, 1116)
+builtins/regexp.rs 1355,1363 invariant a callable replacement returns at regexp.rs 1340, so the loop always has a template and callable is false
+# match, matchAll and split make a new string for every element, even an
+# empty match (probe: "a".repeat(10000001).match(/(?:)/g) and .split(/(?:)/)
+# stop with StringLimitExceeded), so DEFAULT_MAX_STRINGS (4,000,000, vm.rs 32)
+# stops them long before DEFAULT_MAX_ARRAY_LENGTH (10,000,000, ops.rs 15); the
+# runner's limits directive sets only steps, slice and heap (main.rs 94-96).
+builtins/regexp.rs 1055,1094,1420 string-cap the array length cap, behind the string count cap

@@ -1,0 +1,21 @@
+weekday bad RangeError weekday must be "narrow", "short", or "long"
+hour bad RangeError hour must be "2-digit" or "numeric"
+month 2 01
+month n 1
+tzname bad RangeError timeZoneName must be "short", "long", "shortOffset", "longOffset", "shortGeneric", or "longGeneric"
+timeStyle on date TypeError timeStyle is specified while formatting date is requested
+invalid Invalid Date
+invalid date Invalid Date
+hour 2 03:04 AM
+frac 1 3:04:05.6 AM
+frac 2 3:04:05.67 AM
+frac 3 3:04:05.678 AM
+day 2
+day weekday 2 Thursday
+era all Thursday, January 2, 2020 AD
+era weekday Thursday, January 2, 2020 AD
+year 2 20
+year n era 51
+bad zone RangeError invalid time zone: Nowhere/Land
+bad zone2 RangeError invalid time zone: +25:00
+ja 令和2年
