@@ -142,3 +142,53 @@ func TestCloneCompactsAccessors(t *testing.T) {
 		t.Errorf("template's accessor after the clone collected = %v, want 7", g)
 	}
 }
+
+// TestCloneSharesNatives checks that clones share the template's native
+// payloads and that OwnNative gives a writer a private copy: a write in one
+// clone reaches neither the template nor another clone, and a native the
+// clone made itself is written in place.
+func TestCloneSharesNatives(t *testing.T) {
+	// Install one native in a template and clone it twice.
+	tmpl := New(RunHost{}, Limits{}, NewStrings())
+	f := tmpl.NewNativeFunc("f", nil).Obj()
+	a, b := tmpl.Clone(RunHost{}, Limits{}), tmpl.Clone(RunHost{}, Limits{})
+	if a.Heap.Get(f).Native() != tmpl.Heap.Get(f).Native() {
+		t.Fatal("a clone copied a native payload it could share")
+	}
+
+	// Write through OwnNative in one clone.
+	nd := a.Heap.OwnNative(f)
+	nd.Length = 3
+	if got := a.Heap.Get(f).Native(); got != nd || got.Length != 3 {
+		t.Fatalf("clone reads %+v after its write", got)
+	}
+	if tmpl.Heap.Get(f).Native().Length != 0 || b.Heap.Get(f).Native().Length != 0 {
+		t.Fatal("a clone's write reached the template or another clone")
+	}
+
+	// The clone copies once: a second write takes the same private payload.
+	if a.Heap.OwnNative(f) != nd {
+		t.Fatal("OwnNative copied a payload the clone already owned")
+	}
+
+	// A native made after the clone is the clone's own.
+	g := a.NewNativeFunc("g", nil).Obj()
+	if a.Heap.OwnNative(g) != a.Heap.Get(g).Native() {
+		t.Fatal("OwnNative copied a native the clone made")
+	}
+
+	// Once a clone is itself cloned, its writes copy too, so the payload
+	// it made and the one it owned stay as its own clone read them.
+	c := a.Clone(RunHost{}, Limits{})
+	a.Heap.OwnNative(g).Length = 5
+	a.Heap.OwnNative(f).Length = 6
+	if c.Heap.Get(g).Native().Length != 0 || c.Heap.Get(f).Native().Length != 3 {
+		t.Fatal("a cloned VM's write reached its clone")
+	}
+
+	// The template's own later write reaches no clone either.
+	tmpl.Heap.OwnNative(f).Length = 9
+	if b.Heap.Get(f).Native().Length != 0 {
+		t.Fatal("a template's write after Clone reached a clone")
+	}
+}

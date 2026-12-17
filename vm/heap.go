@@ -37,6 +37,16 @@ type Heap struct {
 	// clockBase is the sweeps' total growth of free, so clock counts every
 	// object New has handed out.
 	clockBase uint64
+	// sharedNatives has a bit set for each object whose native payload this
+	// heap shares with the template it was cloned from, and so with every
+	// other clone of it. Heap.clone sets them; OwnNative copies the payload
+	// before a write and clears the bit.
+	sharedNatives []uint64
+	// cloned is nonzero once Vm.Clone has copied this heap. Every payload it
+	// held then is shared with the clone, so from then on OwnNative copies
+	// before any write. Clone sets it atomically, since clones of one
+	// template may run at once; nothing else writes it.
+	cloned uint32
 	// tag names this heap's shape tree in literal cache entries; zero until
 	// the first entry is filled. See literalTag.
 	tag uint32
@@ -148,6 +158,38 @@ func (h *Heap) literalItems(n int) []Value {
 // any function carved from it does.
 func (h *Heap) newNative() *NativeData {
 	return &h.nativeSlab.carve(1)[:1][0]
+}
+
+// OwnNative returns the native payload of object id for writing, or nil
+// when it has none. A payload another VM may read, one this clone shares
+// with its template (sharedNatives) or any payload of a heap that has been
+// cloned, is first replaced by a private copy, so the write reaches no other
+// VM. Every write to a NativeData goes through here, and a writer takes the
+// pointer, writes and lets it go, holding it across no Clone.
+//
+// A clone copies each shared payload once, on its first write; the writers
+// are rare (console and module rebinding, a lazy Array.fromAsync), so a
+// session pays about two dozen carved slots. A heap that has been cloned,
+// such as the engine's template, copies on every write, since it has no
+// record of which payloads its clones hold; nothing writes one in practice.
+func (h *Heap) OwnNative(id Id) *NativeData {
+	// Copy a payload another VM may read, and stop sharing it.
+	o := h.Get(id)
+	nd := o.Native()
+	if nd == nil {
+		return nil
+	}
+	w, bit := int(id)/64, uint64(1)<<(id%64)
+	shared := w < len(h.sharedNatives) && h.sharedNatives[w]&bit != 0
+	if shared || atomic.LoadUint32(&h.cloned) != 0 {
+		own := h.newNative()
+		*own = *nd
+		o.Payload, nd = own, own
+		if shared {
+			h.sharedNatives[w] &^= bit
+		}
+	}
+	return nd
 }
 
 // newPromiseData returns a pending PromiseData carved from a shared block,

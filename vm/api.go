@@ -347,7 +347,7 @@ func (v *Vm) NativeFunction(name string, length int, fn HostFn, data Value) Valu
 // have a host function (see NativeFunction), and returns f. The caller must make sure f's host function meets that field's contract.
 func (v *Vm) BorrowArgs(f Value) Value {
 	if o := v.Obj(f.Obj()); f.Kind == KindObj && o != nil && o.Native() != nil && o.Native().Host != nil {
-		o.Native().BorrowsArgs = true
+		v.Heap.OwnNative(f.Obj()).BorrowsArgs = true
 	}
 	return f
 }
@@ -759,8 +759,8 @@ func (v *Vm) CreateResolvers(p Id) (resolve, reject Value) {
 		}
 		return UndefValue(), nil
 	}, ObjValue(p))
-	v.Heap.Get(resolve.Obj()).Native().Resolver = true
-	v.Heap.Get(reject.Obj()).Native().Resolver = true
+	v.Heap.OwnNative(resolve.Obj()).Resolver = true
+	v.Heap.OwnNative(reject.Obj()).Resolver = true
 	return resolve, reject
 }
 

@@ -61,7 +61,7 @@ func (l *moduleLoader) roots(visit func(vm.Value)) {
 func installModules(v *vm.Vm) {
 	if _, ok := v.GlobalMap[v.Atoms.Intern("require")]; !ok {
 		req := v.NewNativeFunc("require", nil)
-		v.Heap.Get(req.Obj()).Native().Length = 1
+		v.Heap.OwnNative(req.Obj()).Length = 1
 		v.Global("require", req)
 	}
 	v.Global(importGlobal, v.NewNativeFunc(importGlobal, nil))
@@ -78,7 +78,7 @@ func rebindModules(v *vm.Vm) {
 	l := &moduleLoader{loaded: map[string]vm.Value{}, namespaces: map[string]vm.Value{}}
 	v.AddRoots(l.roots)
 	bind := func(name string, fn func(*vm.Vm, vm.Value, []vm.Value) vm.Res) {
-		nd := v.Heap.Get(v.GlobalMap[v.Atoms.Intern(name)].Obj()).Native()
+		nd := v.Heap.OwnNative(v.GlobalMap[v.Atoms.Intern(name)].Obj())
 		nd.Fn = func(m *vm.Vm, this vm.Value, args []vm.Value, _ vm.Id) vm.Res { return fn(m, this, args) }
 	}
 	if req := v.GetGlobal("require"); req.Kind == vm.KindObj && v.Heap.Get(req.Obj()).Native() != nil && v.Heap.Get(req.Obj()).Native().Name == "require" {

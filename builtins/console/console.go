@@ -82,7 +82,7 @@ func Rebind(m *vm.VM, sink Sink) {
 	obj := m.GetGlobal("console").Obj()
 	for _, d := range methods {
 		f := m.GetObj(obj, m.Atoms.Intern(d.name))
-		m.Heap.Get(f.Obj()).Native().Host = hostFor(s, d.fn)
+		m.Heap.OwnNative(f.Obj()).Host = hostFor(s, d.fn)
 	}
 }
 

@@ -3,6 +3,7 @@ package vm
 import (
 	"fmt"
 	"maps"
+	"sync/atomic"
 )
 
 // Clone returns a new VM for host and limits whose heap, strings, realm and
@@ -12,16 +13,17 @@ import (
 // t must be a template: built-ins installed and nothing run, so it has no
 // frames, cells, compiled programs, jobs, coroutines or BigInts, and every
 // object is ordinary or a native function. Clone panics otherwise. Clone only
-// reads t, so many goroutines may clone one template at once, as long as
-// nothing writes to t meanwhile.
+// reads t, apart from setting its cloned flag once, so many goroutines may
+// clone one template at once, as long as nothing writes to t meanwhile.
 //
-// The copy shares nothing that either VM writes. Every object, property list,
-// key index, element list, native function payload and shape node is copied.
-// What stays shared is immutable: string text, accessor halves (SetAccessor
-// replaces them, never writes them), and Go functions. A host function that
-// captured Go state of its own when it was installed still holds that same
-// state in every clone; the host must give each clone its own (see
-// console.Rebind).
+// The copy shares nothing that either VM writes in place. Every object,
+// property list, key index, element list and shape node is copied. What
+// stays shared is immutable: string text, accessor halves (SetAccessor
+// replaces them, never writes them), Go functions, and native function
+// payloads, which Heap.OwnNative copies before any write, in the clone and,
+// once cloned, in t. A host function that captured Go state of its own when
+// it was installed still holds that same state in every clone; the host must
+// give each clone its own (see console.Rebind).
 //
 // The clone gets its own run state, random seed, clocks and meters from host
 // and limits, as New gives them. Everything t holds is the clone's
@@ -30,6 +32,11 @@ import (
 func (t *Vm) Clone(host RunHost, limits Limits) *Vm {
 	// Refuse a VM that has run, then copy its strings and heap into a new VM.
 	t.checkTemplate()
+	if atomic.LoadUint32(&t.Heap.cloned) == 0 {
+		// Store only once, so concurrent clones of a template keep its cache
+		// lines shared.
+		atomic.StoreUint32(&t.Heap.cloned, 1)
+	}
 	v := assemble(host, limits, t.Atoms.clone())
 	v.Heap = t.Heap.clone()
 
@@ -93,10 +100,11 @@ func (v *Vm) checkTemplate() {
 // writes into nothing h holds. Property lists, key indexes and element lists
 // are carved from one block each, every list's capacity cut to its length so
 // an append moves it out of the block instead of overwriting its neighbor.
+// Native payloads stay shared, each marked in sharedNatives for OwnNative.
 func (h *Heap) clone() Heap {
-	// Size one block for each kind of list, and one for native payloads.
+	// Size one block for each kind of list.
 	objs := h.objs.clone()
-	props, index, indexed, items, natives := 0, 0, 0, 0, 0
+	props, index, indexed, items := 0, 0, 0, 0
 	for i := range objs.Len() {
 		o := objs.At(i)
 		props += len(o.Props.List)
@@ -105,17 +113,15 @@ func (h *Heap) clone() Heap {
 			indexed++
 		}
 		items += len(o.Items)
-		if o.Payload != nil {
-			natives++
-		}
 	}
 	propBlock := make([]Prop, 0, props)
 	indexBlock := make([]int32, 0, index)
 	indexHeads := make([][]int32, indexed)
 	itemBlock := make([]Value, 0, items)
-	nativeBlock := make([]NativeData, natives)
+	shared := make([]uint64, (objs.Len()+63)/64)
 
-	// Point each object's lists and payload at its copy.
+	// Point each object's lists at its copy, and mark each native payload
+	// as shared.
 	for i := range objs.Len() {
 		o := objs.At(i)
 		o.Props.List = carve(&propBlock, o.Props.List)
@@ -127,10 +133,8 @@ func (h *Heap) clone() Heap {
 		if o.Items != nil {
 			o.Items = carve(&itemBlock, o.Items)
 		}
-		if nd, ok := o.Payload.(*NativeData); ok {
-			nativeBlock[0] = *nd
-			o.Payload = &nativeBlock[0]
-			nativeBlock = nativeBlock[1:]
+		if _, ok := o.Payload.(*NativeData); ok {
+			shared[i/64] |= 1 << (i % 64)
 		}
 	}
 
@@ -145,11 +149,13 @@ func (h *Heap) clone() Heap {
 
 	// The accessor table is shared with its capacity cut, so the clone's
 	// first SetAccessor copies it rather than writing past the template's.
-	// The free list is copied, since New pops from it in place.
+	// The free list is copied, since New pops from it in place. Every
+	// native payload the objects point at is now shared.
 	return Heap{
 		objs: objs, Shape: h.Shape, shapes: shapes,
 		accs: h.accs[:len(h.accs):len(h.accs)], accsKept: h.accsKept,
 		free: append([]Id(nil), h.free...), clockBase: h.clockBase,
+		sharedNatives: shared,
 	}
 }
 

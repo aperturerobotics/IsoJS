@@ -66,7 +66,7 @@ func fromAsync(v *vm.Vm, this vm.Value, args []vm.Value, callee vm.Id) (vm.Value
 			return vm.UndefValue(), v.Throw(r.Err)
 		}
 		fn = r.Value
-		v.Heap.Get(callee).Native().Data = fn
+		v.Heap.OwnNative(callee).Data = fn
 	}
 
 	// Call it; its promise carries every failure.
