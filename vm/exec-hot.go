@@ -75,6 +75,12 @@ hot:
 			}
 			a.Num *= b.Num
 			sp--
+		case OpNeg:
+			s := &stk[sp-1]
+			if s.Kind != KindNum {
+				break hot
+			}
+			s.Num = -s.Num
 		case OpAddI:
 			s := &stk[sp-1]
 			if s.Kind != KindNum {
@@ -732,7 +738,7 @@ func fuseHotTests(body []Op) {
 func hotOp(c OpCode) bool {
 	switch c {
 	case OpGetLocal, OpSetLocalPop, OpSetLocal, OpInt, OpPop, OpAdd, OpSub, OpMul,
-		OpAddI, OpSubI, OpMulI, OpArithI, OpRemI, OpRemIStore, OpArithLocalL, OpArithLocalR,
+		OpAddI, OpSubI, OpMulI, OpNeg, OpArithI, OpRemI, OpRemIStore, OpArithLocalL, OpArithLocalR,
 		OpAddLocalI, OpIncLocal, OpForLoopLt, OpUndef, OpNull, OpTrue, OpFalse,
 		OpDup, OpGetLocal2, OpDiv, OpDivI, OpSubLocalI, OpDecLocal, OpArithLocals, OpArithSetLocal,
 		OpLt, OpLe, OpGt, OpGe, OpStrictEq, OpStrictNe, OpLocalStore, OpJump, OpJumpIfFalse, OpJumpIfTrue,
