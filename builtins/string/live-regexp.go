@@ -146,13 +146,13 @@ func installLiveRegExp(v *jsvm.Vm) {
 	// gives the empty pattern's value, protoVal, when it has one; any other
 	// receiver that is not a RegExp throws.
 	getter := func(name string, protoVal func(v *jsvm.Vm) jsvm.Value, get func(v *jsvm.Vm, r *liveRegExp) jsvm.Value) {
-		fn := v.NativeFunction("get "+name, 0, func(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+		fn := v.NativeFunction("get "+name, 0, func(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, callee jsvm.Id) (jsvm.Value, error) {
 			r, ok := asLiveRegExp(v, this)
 			if !ok {
 				if protoVal != nil && this.Kind == jsvm.KindObj && this.Obj() == rp {
 					return protoVal(v), nil
 				}
-				return jsvm.UndefVal(), v.ThrowIncompatible("RegExp.prototype."+name, this)
+				return jsvm.UndefVal(), v.AccessorIncompatible(callee, rp, name, this)
 			}
 			return get(v, r.d), nil
 		}, jsvm.UndefVal())

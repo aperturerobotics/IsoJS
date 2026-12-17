@@ -66,6 +66,7 @@ var markDecided = map[string]string{
 	"driveUntil":     "root",
 	"gc":             "collector state",
 	"extraRoots":     "root: the embedding's holders",
+	"getterRead":     "the getter a read runs, held by the read's property while it runs",
 }
 
 // TestMarkFieldsDecided fails when Vm gains a field the root scan was not

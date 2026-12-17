@@ -43,7 +43,7 @@ var viewGetters = sync.OnceValue(func() map[[2]string]viewGetter {
 	add := func(ctorName string, keys ...string) {
 		for _, key := range keys {
 			get := func(m *vm.VM, this vm.Value, _ []vm.Value, callee vm.ID) (vm.Value, error) {
-				return viewAccessor(m, m.CalleeData(callee).Obj(), ctorName, key, this)
+				return viewAccessor(m, callee, m.CalleeData(callee).Obj(), key, this)
 			}
 			out[[2]string{ctorName, key}] = viewGetter{"get " + key, get}
 		}
@@ -56,13 +56,13 @@ var viewGetters = sync.OnceValue(func() map[[2]string]viewGetter {
 	return out
 })
 
-// viewAccessor reads key of this for the getter on owner, or throws the
-// incompatible receiver error psychoscript's companion_get gives.
-func viewAccessor(m *vm.VM, owner vm.ID, ctorName, key string, this vm.Value) (vm.Value, error) {
+// viewAccessor reads key of this for the getter callee on owner, or throws
+// the incompatible receiver error psychoscript's companion_get gives.
+func viewAccessor(m *vm.VM, callee, owner vm.ID, key string, this vm.Value) (vm.Value, error) {
 	// The receiver must be a view inheriting owner whose kind has key.
 	b, ok := AsBytes(m, this)
 	if !ok || !inherits(m, this.Obj(), owner) {
-		return vm.Undef(), m.ThrowIncompatible(ctorName+".prototype."+key, this)
+		return vm.Undef(), m.AccessorIncompatible(callee, owner, key, this)
 	}
 
 	// An ArrayBuffer has only byteLength; a DataView has no length.
@@ -70,7 +70,7 @@ func viewAccessor(m *vm.VM, owner vm.ID, ctorName, key string, this vm.Value) (v
 	case key == "byteLength" && b.Elem == ElemArrayBuffer:
 		return vm.NumVal(float64(b.Len)), nil
 	case b.Elem == ElemArrayBuffer, key == "length" && b.Elem == ElemDataView:
-		return vm.Undef(), m.ThrowIncompatible(ctorName+".prototype."+key, this)
+		return vm.Undef(), m.AccessorIncompatible(callee, owner, key, this)
 	}
 	switch key {
 	case "length":

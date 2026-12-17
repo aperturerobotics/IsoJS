@@ -55,19 +55,19 @@ func defineURLAccessor(m *vm.VM, proto vm.ID, name string) {
 	// Define the getter for the field, and a setter for each field that can be
 	// written.
 	key := m.Atoms.Intern(name)
-	get := m.NativeFunction("get "+name, 0, func(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
-		d, err := thisURL(m, this, name)
-		if err != nil {
-			return vm.Undef(), err
+	get := m.NativeFunction("get "+name, 0, func(m *vm.VM, this vm.Value, _ []vm.Value, callee vm.ID) (vm.Value, error) {
+		d, ok := urlOf(m, this)
+		if !ok {
+			return vm.Undef(), m.AccessorIncompatible(callee, proto, name, this)
 		}
 		return urlGet(m, d, name), nil
 	}, vm.Undef())
 	set := vm.Undef()
 	if name != "origin" && name != "searchParams" {
-		set = m.NativeFunction("set "+name, 1, func(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-			d, err := thisURL(m, this, name)
-			if err != nil {
-				return vm.Undef(), err
+		set = m.NativeFunction("set "+name, 1, func(m *vm.VM, this vm.Value, args []vm.Value, callee vm.ID) (vm.Value, error) {
+			d, ok := urlOf(m, this)
+			if !ok {
+				return vm.Undef(), m.AccessorIncompatible(callee, proto, name, this)
 			}
 			return vm.Undef(), urlSet(m, d, name, vm.Arg(args, 0))
 		}, vm.Undef())

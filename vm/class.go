@@ -476,7 +476,7 @@ func (v *Vm) putSuper(key Atom, flags uint8) (Value, bool) {
 // without one, refuses it with psychoscript's TypeError.
 func (v *Vm) defineField(id Id, key Atom, val Value) (Value, bool) {
 	// Refuse a non-configurable existing key or a new key on a sealed object.
-	cur, exists := v.OwnSlot(id, key)
+	cur, exists := v.ExposeOwnSlot(id, key)
 	if exists && !cur.Configurable || !exists && v.Heap.Get(id).Flags&FlagNonExtensible != 0 {
 		return v.TypeError(fmt.Sprintf("Cannot define property %s.", v.Atoms.Text(key))), false
 	}

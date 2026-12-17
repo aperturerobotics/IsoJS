@@ -174,6 +174,10 @@ type Vm struct {
 	// clears the field so a finished run retains nothing.
 	pendingExit  Exit
 	pendingThrow Value
+	// getterRead is the native getter a property read is running, while it
+	// runs, so a built-in accessor can tell a read from a call of its
+	// getter (see AccessorIncompatible); NoID otherwise.
+	getterRead Id
 	// argSlab is the block that nativeArgs cuts native call argument
 	// slices from (see nativeArgs).
 	argSlab slab[Value]
@@ -370,6 +374,8 @@ func assemble(host RunHost, limits Limits, atoms Strings) *Vm {
 		Start:   time.Now(),
 		Rng:     seed | 1,
 		bigints: make(map[string]Id),
+		// No getter runs for a read yet.
+		getterRead: NoID,
 	}
 
 	// Configure optional meters and the fuel budget.
@@ -1315,7 +1321,7 @@ func (v *Vm) getProp(id Id, key Atom, receiver Value) Res {
 		if p, ok := obj.Props.Get(key); ok {
 			if p.IsAccessor() {
 				if g, ok := callableHalf(v.Heap.Getter(p)); ok {
-					return v.Call(g, receiver, nil)
+					return v.readGetter(g.Obj(), key, receiver)
 				}
 				return Ok(UndefValue())
 			}
@@ -1335,6 +1341,52 @@ func (v *Vm) getProp(id Id, key Atom, receiver Value) Res {
 }
 
 // getObjProp reads key from object id; a throwing getter reads as undefined.
+// readGetter runs getter g for a read of key on receiver, recording it in
+// getterRead while it runs. A built-in accessor's companion read under a key
+// other than its own answers as psychoscript's companion_value does: with the
+// built-in getter of that key on receiver's chain, or the accessor error.
+func (v *Vm) readGetter(g Id, key Atom, receiver Value) Res {
+	// A companion under another key defers to the getter that key names.
+	obj := v.Heap.Get(g)
+	if obj.Flags&FlagCompanion != 0 {
+		if nd := obj.Native(); nd != nil && nd.Name != "get "+v.Atoms.Text(key) {
+			own := v.builtinGetter(receiver, key)
+			if own == NoID {
+				return ErrRes(v.TypeError(".prototype." + v.Atoms.Text(key) + " called on incompatible receiver " + v.DescribeValue(receiver) + "."))
+			}
+			g = own
+		}
+	}
+
+	// Run the getter as the read's.
+	prev := v.getterRead
+	v.getterRead = g
+	r := v.Call(ObjValue(g), receiver, nil)
+	v.getterRead = prev
+	return r
+}
+
+// builtinGetter finds the native getter named for key that an accessor on
+// receiver's prototype chain holds.
+func (v *Vm) builtinGetter(receiver Value, key Atom) Id {
+	if receiver.Kind != KindObj {
+		return NoID
+	}
+	name := "get " + v.Atoms.Text(key)
+	for cur := receiver.Obj(); cur != NoID; cur = v.Heap.Get(cur).Proto {
+		p, ok := v.Heap.Get(cur).Props.Get(key)
+		if !ok || !p.IsAccessor() {
+			continue
+		}
+		if g, ok := callableHalf(v.Heap.Getter(p)); ok {
+			if nd := v.Heap.Get(g.Obj()).Native(); nd != nil && nd.Name == name {
+				return g.Obj()
+			}
+		}
+	}
+	return NoID
+}
+
 func (v *Vm) getObjProp(id Id, key Atom) Value {
 	r := v.getProp(id, key, ObjValue(id))
 	if r.IsErr {

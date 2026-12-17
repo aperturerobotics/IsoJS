@@ -343,7 +343,7 @@ func hasFlags(flag jsvm.ObjFlags) jsvm.HostFn {
 
 		// Otherwise every own property must already be fixed.
 		for _, k := range v.OwnPropertyKeys(x.Obj()) {
-			s, ok := v.OwnSlot(x.Obj(), k)
+			s, ok := v.ExposeOwnSlot(x.Obj(), k)
 			if !ok {
 				continue
 			}
@@ -428,7 +428,7 @@ func defineProperties(v *jsvm.Vm, id jsvm.Id, props jsvm.Value) error {
 		return v.ThrowTypeError("Cannot convert " + name + " to object")
 	case jsvm.KindObj:
 		for _, k := range v.OwnPropertyKeys(props.Obj()) {
-			if s, ok := v.OwnSlot(props.Obj(), k); !ok || !s.Enumerable {
+			if s, ok := v.ExposeOwnSlot(props.Obj(), k); !ok || !s.Enumerable {
 				continue
 			}
 			dv, err := v.Get(props.Obj(), k)
@@ -550,7 +550,7 @@ func ownPropertyKeys(v *jsvm.Vm, x jsvm.Value) []jsvm.Atom {
 // ownSlotOf returns own property k of x, object or primitive.
 func ownSlotOf(v *jsvm.Vm, x jsvm.Value, k jsvm.Atom) (jsvm.OwnSlot, bool) {
 	if x.Kind == jsvm.KindObj {
-		return v.OwnSlot(x.Obj(), k)
+		return v.ExposeOwnSlot(x.Obj(), k)
 	}
 	return primitiveSlot(v, x, k)
 }
@@ -766,7 +766,12 @@ func livePropertyIsEnumerable(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ 
 		if err := requireCoercible(v, this, "prototype.propertyIsEnumerable"); err != nil {
 			return false, err
 		}
-		s, ok := ownSlotOf(v, this, k)
+		// psychoscript reads the flag without handing out accessor halves.
+		if this.Kind == jsvm.KindObj {
+			s, ok := v.OwnSlot(this.Obj(), k)
+			return ok && s.Enumerable, nil
+		}
+		s, ok := primitiveSlot(v, this, k)
 		return ok && s.Enumerable, nil
 	})
 }

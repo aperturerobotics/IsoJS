@@ -1,0 +1,15 @@
+"" "Named"
+"" "Q"
+"" ""
+"" "Array"
+"" "map"
+"" "bound K"
+"" "inherited"
+"" ""
+"" ""
+"" ""
+"" "frozen"
+.prototype.size called on incompatible receiver a data object.
+proto Object.setPrototypeOf is not a function.
+.prototype.size called on incompatible receiver a data object.
+Object.prototype.size called on incompatible receiver a data object.

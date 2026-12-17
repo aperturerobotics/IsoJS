@@ -61,9 +61,37 @@ type OwnSlot struct {
 	Configurable bool
 }
 
+// ExposeOwnSlot is OwnSlot for a built-in that reads every own key, as
+// psychoscript's own_slot does for getOwnPropertyDescriptor, defineProperty,
+// defineProperties and isFrozen: a native accessor's halves become
+// companions the program may hold, which marks them FlagCompanion. The
+// enumerable-only readers (spread, assign, for-in) never reach a built-in
+// accessor there and use OwnSlot.
+func (v *Vm) ExposeOwnSlot(id Id, key Atom) (OwnSlot, bool) {
+	s, ok := v.ownSlot(id, key)
+	if s.Accessor {
+		v.markCompanion(s.Get)
+		v.markCompanion(s.Set)
+	}
+	return s, ok
+}
+
+// markCompanion sets FlagCompanion on half when it is a native function.
+func (v *Vm) markCompanion(half Value) {
+	if half.Kind != KindObj {
+		return
+	}
+	if obj := v.Heap.Get(half.Obj()); obj.Kind == ObjNative {
+		obj.Flags |= FlagCompanion
+	}
+}
+
 // OwnSlot returns the own property key of object id: an array's live element
 // or length, or an ordinary property.
-func (v *Vm) OwnSlot(id Id, key Atom) (OwnSlot, bool) {
+func (v *Vm) OwnSlot(id Id, key Atom) (OwnSlot, bool) { return v.ownSlot(id, key) }
+
+// ownSlot is OwnSlot's body.
+func (v *Vm) ownSlot(id Id, key Atom) (OwnSlot, bool) {
 	// Freezing makes every property read-only, and sealing or freezing makes
 	// every property non-configurable.
 	obj := v.Heap.Get(id)

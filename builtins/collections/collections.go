@@ -204,10 +204,15 @@ func setCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 }
 
 func mapSize(isSet bool) vm.HostFn {
-	return func(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
+	return func(m *vm.VM, this vm.Value, _ []vm.Value, callee vm.ID) (vm.Value, error) {
+		// Any receiver but a table of the kind is the accessor's error.
+		owner := m.Realm.MapProto
+		if isSet {
+			owner = m.Realm.SetProto
+		}
 		_, tbl, err := requireTable(m, this, isSet, "size")
 		if err != nil {
-			return vm.Undef(), err
+			return vm.Undef(), m.AccessorIncompatible(callee, owner, "size", this)
 		}
 		return vm.NumVal(float64(tbl.Len())), nil
 	}

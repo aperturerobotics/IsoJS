@@ -144,7 +144,7 @@ func (v *Vm) DefineOwnProperty(id Id, key Atom, d Descriptor) error {
 
 	// Refuse a new property on a non-extensible object, or a change the
 	// existing property's attributes forbid.
-	cur, exists := v.OwnSlot(id, key)
+	cur, exists := v.ExposeOwnSlot(id, key)
 	obj := v.Heap.Get(id)
 	if !exists && obj.Flags&FlagNonExtensible != 0 {
 		return v.ThrowTypeError(fmt.Sprintf("Cannot define property %s, object is not extensible", v.Atoms.Text(key)))

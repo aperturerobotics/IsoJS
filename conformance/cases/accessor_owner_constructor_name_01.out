@@ -1,0 +1,36 @@
+Map | TypeError Map.prototype.size called on incompatible receiver a data object. | true
+Set | TypeError Set.prototype.size called on incompatible receiver a data object. | true
+ArrayBuffer | TypeError ArrayBuffer.prototype.byteLength called on incompatible receiver a data object. | true
+DataView | TypeError DataView.prototype.byteOffset called on incompatible receiver a data object. | true
+TypedArray | undefined | true
+Uint8Array | TypeError Uint8Array.prototype.byteLength called on incompatible receiver a data object. | true
+TextDecoder | TypeError TextDecoder.prototype.encoding called on incompatible receiver a data object. | true
+URL | TypeError URL.prototype.href called on incompatible receiver a data object. | true
+URLSearchParams | TypeError URLSearchParams.prototype.size called on incompatible receiver a data object. | true
+RegExp | TypeError RegExp.prototype.flags called on incompatible receiver a data object. | true
+Symbol | TypeError Symbol.prototype.description requires that 'this' be a Symbol. | true
+Buffer | TypeError Uint8Array.prototype.length called on incompatible receiver a data object. | true
+Map | TypeError CMap.prototype.size called on incompatible receiver a data object.
+Map | TypeError .prototype.size called on incompatible receiver a data object.
+Set | TypeError CSet.prototype.size called on incompatible receiver a data object.
+Set | TypeError .prototype.size called on incompatible receiver a data object.
+ArrayBuffer | TypeError CArrayBuffer.prototype.byteLength called on incompatible receiver a data object.
+ArrayBuffer | TypeError .prototype.byteLength called on incompatible receiver a data object.
+DataView | TypeError CDataView.prototype.byteOffset called on incompatible receiver a data object.
+DataView | TypeError .prototype.byteOffset called on incompatible receiver a data object.
+TypedArray | undefined
+TypedArray | undefined
+Uint8Array | TypeError CUint8Array.prototype.byteLength called on incompatible receiver a data object.
+Uint8Array | TypeError .prototype.byteLength called on incompatible receiver a data object.
+TextDecoder | TypeError CTextDecoder.prototype.encoding called on incompatible receiver a data object.
+TextDecoder | TypeError .prototype.encoding called on incompatible receiver a data object.
+URL | TypeError CURL.prototype.href called on incompatible receiver a data object.
+URL | TypeError .prototype.href called on incompatible receiver a data object.
+URLSearchParams | TypeError CURLSearchParams.prototype.size called on incompatible receiver a data object.
+URLSearchParams | TypeError .prototype.size called on incompatible receiver a data object.
+RegExp | TypeError CRegExp.prototype.flags called on incompatible receiver a data object.
+RegExp | TypeError .prototype.flags called on incompatible receiver a data object.
+Symbol | TypeError Symbol.prototype.description requires that 'this' be a Symbol.
+Symbol | TypeError Symbol.prototype.description requires that 'this' be a Symbol.
+Buffer | TypeError .prototype.length called on incompatible receiver a data object.
+Buffer | TypeError .prototype.length called on incompatible receiver a data object.

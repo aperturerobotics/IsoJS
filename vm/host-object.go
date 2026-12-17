@@ -57,6 +57,49 @@ func (v *Vm) DefineAccessor(id Id, key Atom, get, set Value) {
 	v.Heap.SetAccessor(p, v.Heap.Getter(p), &set)
 }
 
+// AccessorIncompatible throws psychoscript's TypeError for the built-in
+// accessor half callee, defined on owner as key, given receiver this of
+// another kind (accessor_error and companion_error). The label is the name
+// owner's constructor has, read without calling a getter, or empty when
+// that is not a string. A read that reaches the half after OwnSlot handed it
+// out finds no accessor marker in psychoscript, so its label is empty too.
+func (v *Vm) AccessorIncompatible(callee, owner Id, key string, this Value) error {
+	ctor := ""
+	if v.getterRead != callee || v.Heap.Get(callee).Flags&FlagCompanion == 0 {
+		if c := v.dataProp(owner, v.Names.Constructor); c.Kind == KindObj {
+			if n := v.dataProp(c.Obj(), v.Names.Name); n.Kind == KindStr {
+				ctor = v.Text(n.Str())
+			}
+		}
+	}
+	return v.ThrowIncompatible(ctor+".prototype."+key, this)
+}
+
+// dataProp reads key along id's prototype chain as psychoscript's get_obj
+// does for a built-in outside with_reads: a data property's value or a
+// function's virtual name or length, and undefined for an accessor, whose
+// getter it does not call.
+func (v *Vm) dataProp(id Id, key Atom) Value {
+	for cur := id; cur != NoID; cur = v.Heap.Get(cur).Proto {
+		obj := v.Heap.Get(cur)
+		if p, ok := obj.Props.Get(key); ok {
+			if p.IsAccessor() {
+				return UndefValue()
+			}
+			if p.Flags&PropPendingStack != 0 {
+				return v.fixStack(cur, p)
+			}
+			return p.Value
+		}
+		if obj.Kind == ObjClosure || obj.Kind == ObjNative {
+			if val, ok := v.funcVirtual(obj, key); ok {
+				return val
+			}
+		}
+	}
+	return UndefValue()
+}
+
 // OnlyGetterError is the TypeError for a write of key to receiver when the
 // property has only a getter.
 func (v *Vm) OnlyGetterError(receiver Value, key Atom) error {

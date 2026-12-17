@@ -21,7 +21,7 @@ var cloneDecided = []string{
 	"Fatal", "Outcome", "nativeDepth", "runDepth", "CharStrs", "CharVals", "Rng",
 	"SuspendWanted", "Suspended", "interrupted", "RoundtripEvery",
 	"ResumableRun", "bigints", "BigIntStore", "HeapMeter", "Slice",
-	"driveUntil", "extraRoots", "gc",
+	"driveUntil", "extraRoots", "gc", "getterRead",
 }
 
 // TestCloneFieldsDecided fails when Vm gains a field Clone was not written

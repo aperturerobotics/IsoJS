@@ -1,0 +1,14 @@
+Map | Map.prototype.size | Map.prototype.size | Map.prototype.size
+Set | Set.prototype.size | Set.prototype.size | Set.prototype.size
+ArrayBuffer | ArrayBuffer.prototype.byteLength | ArrayBuffer.prototype.byteLength | ArrayBuffer.prototype.byteLength
+DataView | DataView.prototype.byteOffset | DataView.prototype.byteOffset | DataView.prototype.byteOffset
+TextDecoder | TextDecoder.prototype.encoding | TextDecoder.prototype.encoding | TextDecoder.prototype.encoding
+URLSearchParams | URLSearchParams.prototype.size | .prototype.size | .prototype.size
+RegExp | RegExp.prototype.flags | .prototype.flags | 
+URL | URL.prototype.href | URL.prototype.href | URL.prototype.href
+Uint8Array | Uint8Array.prototype.byteLength | Uint8Array.prototype.byteLength | Uint8Array.prototype.byteLength
+URL.prototype.hash Cannot set property 'origin' of a data object which has only a getter.
+URL.prototype.hash URL.prototype.hash undefined
+.prototype.count .prototype.count
+3 .prototype.count 0
+Set.prototype.size Set.prototype.size Set.prototype.size

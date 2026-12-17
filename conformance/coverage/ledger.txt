@@ -1,5 +1,5 @@
 # psychoscript lines no case runs, by class (ledger.py)
-lines 60895 missed 15707 host-files 11268/16761 run-files 4439/44134 unexplained 1768
+lines 60895 missed 15673 host-files 11268/16761 run-files 4405/44134 unexplained 1736
 host branch-closure              406
 host branch:default-arm           25
 host branch:host-token             5
@@ -14,16 +14,16 @@ host dead:run-caller            3561
 host gap:after-diverge           289
 host reason:option-promises-await      9
 run  branch-closure              120
-run  branch:default-arm          117
+run  branch:default-arm          111
 run  branch:host-token            34
 run  branch:limit                 64
-run  branch:other               1222
+run  branch:other               1196
 run  branch:resume                60
 run  branch:unreachable           50
 run  dead:open-callers            18
 run  dead:proven-callers        1378
 run  dead:run-caller             167
-run  gap:after-diverge           115
+run  gap:after-diverge           113
 run  reason:api-unused            17
 run  reason:cfg-locale-feature      2
 run  reason:host-alloc            13
@@ -47,11 +47,11 @@ run  reason:test-only             30
 
 R accessors.rs
   branch-closure              21  1252-1253 1383 1386-1393 1395-1397 1399-1403 1437-1438
-  branch:default-arm          14  85-88 90-93 224 627 641 982 991 993
+  branch:default-arm          12  85-88 90-93 627 641 982 993
   branch:host-token            1  1163
-  branch:other                51  169 179 194-197 199 201 203 213 217 221-223 397 402 509 580 593 775 791 843 935 942 951 954 1192 1249 1274-1275 1293 1426 1434-1435 1477 1484-1489 1550-1554 1560 1571 1575-1576 1609
+  branch:other                34  169 179 199 203 213 217 397 402 509 580 593 775 791 843 935 954 1192 1249 1274-1275 1293 1426 1434-1435 1550-1554 1560 1571 1575-1576 1609
   branch:resume                8  444-445 456-457 468-469 512 789
-  gap:after-diverge            6  193 200 1251 1398 1436 1549
+  gap:after-diverge            4  1251 1398 1436 1549
 R builtins/array.rs
   branch-closure              15  1770 2194 2246 2250-2254 2269-2270 2798 2801 2806 2840 2933
   branch:default-arm           3  85 93 2038
@@ -102,9 +102,9 @@ R builtins/iterator.rs
   branch:unreachable           1  399
   gap:after-diverge            2  797 959
 R builtins/mod.rs
-  branch:default-arm           6  115 490 664 668 836 838
+  branch:default-arm           2  115 490
   branch:host-token            3  678 712 768
-  branch:other                22  50-55 88 94 102 111 122 198 305 373 375-376 508-510 654 673 693
+  branch:other                20  50-55 88 94 102 111 122 198 305 373 375-376 508-510 693
   dead:proven-callers         24  132-135 137-138 140-141 143-144 146-148 150-151 153-154 156-158 309-312
   gap:after-diverge            9  49 136 139 142 145 149 152 155 377
 R builtins/number_locale.rs
@@ -316,7 +316,7 @@ R ops.rs
   branch:default-arm          14  390 647 1127 1676 1680 1718 2170 2215 2224 2240 2493 2507 3524 3550
   branch:host-token           10  389 593 948 978 986 1297 1516 1783 2485 2541
   branch:limit                 3  2712 2725 2944
-  branch:other               122  89 113 120-124 126 128 171 387 398-400 450-452 456-458 499 542 544 638 645-646 708 758-759 813 945-946 985 992 1086 1089 1103 1142 1146 1159 1264-1268 1308-1309 1332-1334 1336 1338 1349 1379 1391-1392 1394 1553 1555-1556 1646 1648-1649 1651-1653 1723 1725 1733 1751 1754 1757 1805 1883 2140 2173 2244 2285 2325 2349 2476 2489 2503 2628 2634 2705 2718 2729 2872 2883 2964 3098 3109 3113-3117 3270 3296 3334 3339 3343-3344 3351 3372 3422-3423 3433 3437 3450 3464 3486 3513 3537 3554 3581 3607 3616 3646-3647 3665
+  branch:other               115  89 113 120-124 126 128 171 387 398-400 452 456-458 499 542 544 638 645-646 708 758-759 813 945-946 985 992 1086 1089 1103 1142 1146 1159 1308-1309 1332-1334 1336 1338 1349 1379 1391-1392 1394 1553 1555-1556 1646 1648-1649 1651-1653 1723 1725 1733 1751 1754 1757 1805 1883 2140 2173 2244 2285 2325 2349 2476 2489 2503 2628 2634 2705 2718 2729 2872 2883 2964 3098 3109 3113-3117 3270 3296 3334 3339 3343-3344 3351 3372 3422-3423 3433 3437 3450 3464 3486 3513 3537 3554 3581 3607 3616 3646-3647 3665
   branch:resume                1  3345
   dead:run-caller              3  2697-2699
   gap:after-diverge           10  125 127 1378 1650 1930 1935 1940 3112 3293 3419

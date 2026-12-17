@@ -293,12 +293,13 @@ func textEncoderEncodeInto(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.V
 // decoderGetter defines TextDecoder.prototype's accessor name, which reads
 // get from a TextDecoder receiver and refuses any other.
 func decoderGetter(m *vm.VM, name string, get func(d *vm.DecoderData) vm.Value) {
-	fn := m.NativeFunction("get "+name, 0, func(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
-		d, err := thisDecoder(m, this, name)
-		if err != nil {
-			return vm.Undef(), err
+	fn := m.NativeFunction("get "+name, 0, func(m *vm.VM, this vm.Value, _ []vm.Value, callee vm.ID) (vm.Value, error) {
+		if this.Kind == vm.KindObj {
+			if o := m.Obj(this.Obj()); o != nil && o.Kind == vm.ObjDecoder && o.Decoder() != nil {
+				return get(o.Decoder()), nil
+			}
 		}
-		return get(d), nil
+		return vm.Undef(), m.AccessorIncompatible(callee, m.Realm.DecoderProto, name, this)
 	}, vm.Undef())
 	m.DefineGetter(m.Realm.DecoderProto, m.Atoms.Intern(name), fn)
 }

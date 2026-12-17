@@ -42,7 +42,13 @@ func setupParams(m *vm.VM, p *protos) {
 	m.Ctor("URLSearchParams", 0, func(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 		return paramsCtor(m, p, this, args)
 	}, p.params, vm.Undef())
-	size := m.NativeFunction("get size", 0, paramsSize, vm.Undef())
+	size := m.NativeFunction("get size", 0, func(m *vm.VM, this vm.Value, _ []vm.Value, callee vm.ID) (vm.Value, error) {
+		d, ok := paramsOf(m, this)
+		if !ok {
+			return vm.Undef(), m.AccessorIncompatible(callee, p.params, "size", this)
+		}
+		return vm.NumVal(float64(len(d.list))), nil
+	}, vm.Undef())
 	m.DefineAccessor(p.params, m.Atoms.Intern("size"), size, vm.Undef())
 	defineMethods(m, p.params, []methodSpec{
 		{"append", 2, paramsAppend},
@@ -121,15 +127,6 @@ func paramsCtor(m *vm.VM, p *protos, this vm.Value, args []vm.Value) (vm.Value, 
 		}
 	}
 	return vm.ObjVal(m.NewHost(p.params, &paramsData{list: list, url: vm.NoID})), nil
-}
-
-// paramsSize is the URLSearchParams.prototype.size getter.
-func paramsSize(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
-	d, err := thisParams(m, this, "size")
-	if err != nil {
-		return vm.Undef(), err
-	}
-	return vm.NumVal(float64(len(d.list))), nil
 }
 
 // paramsAppend is URLSearchParams.prototype.append(name, value).

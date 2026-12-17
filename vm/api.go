@@ -107,6 +107,10 @@ const (
 	// FlagSparse marks an array that keeps elements past its Items as own
 	// index properties and its length as a hidden property (see sparse.go).
 	FlagSparse
+	// FlagCompanion marks a built-in accessor's native getter or setter
+	// that OwnSlot has handed out, as psychoscript's own_slot turns the
+	// prototype's slot into companions (see AccessorIncompatible).
+	FlagCompanion
 )
 
 // Hint is the preferred type for ToPrimitive.
