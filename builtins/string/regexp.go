@@ -116,17 +116,18 @@ type subject struct {
 	// ascii is set when text is all ASCII, so a code unit offset is also a
 	// byte offset into it.
 	ascii bool
-	// input is text as a live string value, built on first use and shared
-	// by every match of this subject: building it scans and copies the
-	// whole text, so doing it per match made a scan quadratic.
-	input    jsvm.Value
-	hasInput bool
+	// input is text as a live string value: the subject's own value when
+	// that is a string, else built on first use and shared by every match
+	// of this subject, since building it scans and copies the whole text
+	// and doing it per match made a scan quadratic. Any other kind means
+	// not built yet.
+	input jsvm.Value
 }
 
 // inputVal returns the subject's text as a live string value.
 func (s *subject) inputVal(v *jsvm.Vm) jsvm.Value {
-	if !s.hasInput {
-		s.input, s.hasInput = lstr(v, s.text), true
+	if s.input.Kind != jsvm.KindStr {
+		s.input = lstr(v, s.text)
 	}
 	return s.input
 }
@@ -177,18 +178,23 @@ func arrayOfValueList(v *jsvm.Vm, l *[]jsvm.Value) jsvm.Value {
 // never written, as no subject writes its units. It inlines, so a subject
 // that stays in its caller's frame stays off the heap.
 func liveSubject(v *jsvm.Vm, x jsvm.Value, s string) *subject {
-	// Every code point past ASCII takes more bytes than code units, so
-	// equal counts mean all ASCII.
-	us := subjectUnits(v, x, s)
-	return &subject{text: s, units: us, ascii: len(us) == len(s)}
+	// A string value is its own input, as psychoscript's match arrays hold
+	// the subject's StrId; inputVal builds one for any other value.
+	us, ascii := subjectUnits(v, x, s)
+	return &subject{text: s, units: us, ascii: ascii, input: x}
 }
 
-// subjectUnits returns the units of text s of the value x for liveSubject.
-func subjectUnits(v *jsvm.Vm, x jsvm.Value, s string) []uint16 {
-	if x.Kind != jsvm.KindStr {
-		return units(s)
+// subjectUnits returns the units of text s of the value x for liveSubject,
+// and whether s is all ASCII: every code point past ASCII takes more bytes
+// than code units, so equal counts mean all ASCII.
+func subjectUnits(v *jsvm.Vm, x jsvm.Value, s string) ([]uint16, bool) {
+	var us []uint16
+	if x.Kind == jsvm.KindStr {
+		us = v.Atoms.MatchUnits(x.Str())
+	} else {
+		us = units(s)
 	}
-	return v.Atoms.MatchUnits(x.Str())
+	return us, len(us) == len(s)
 }
 
 // len returns the length of the subject in code units.

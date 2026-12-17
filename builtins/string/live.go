@@ -93,8 +93,13 @@ func lnewStr(v *jsvm.Vm, s string) (jsvm.Value, error) {
 	return lstr(v, s), nil
 }
 
-// ltext converts x with ToString and returns it as WTF-8.
+// ltext converts x with ToString and returns it as WTF-8. An ASCII string
+// value is its own WTF-8 text, and the table measures that once per string,
+// so a loop over one long subject skips the mark scan after the first call.
 func ltext(v *jsvm.Vm, x jsvm.Value) (string, error) {
+	if x.Kind == jsvm.KindStr && v.Atoms.ASCII(x.Str()) {
+		return v.Atoms.Get(x.Str()), nil
+	}
 	s, err := v.ToString(x)
 	return wtfText(s), err
 }

@@ -612,9 +612,6 @@ func liveRegExpReplace(v *jsvm.Vm, c jsvm.Conversions, recv jsvm.Value, s string
 	// A template with a global pattern runs no code between matches, so each
 	// is substituted as the scan finds it.
 	sub := liveSubject(v, recv, s)
-	if owns(recv, s, s) {
-		sub.input, sub.hasInput = recv, true
-	}
 	if !callable && r.d.global() {
 		return substituteAll(v, recv, sub, r, template)
 	}
