@@ -761,6 +761,9 @@ func lSubstr(v *jsvm.Vm, u unitView, args []jsvm.Value) (jsvm.Value, error) {
 	return lstr(v, u.slice(start, min(start+count, n))), nil
 }
 
+// lConcat joins s and its arguments' texts with no length cap, as
+// psychoscript's s_concat (string.rs 1431) does: only +, += and templates
+// throw past MAX_STRING_LEN.
 func lConcat(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
 	parts := make([]string, 0, len(args)+1)
 	parts = append(parts, s)
@@ -771,7 +774,7 @@ func lConcat(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm
 		}
 		parts = append(parts, t)
 	}
-	return lnewStr(v, joinStrings(parts...))
+	return lstr(v, joinStrings(parts...)), nil
 }
 
 // ---------- padding and repetition ----------

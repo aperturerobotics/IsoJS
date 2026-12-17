@@ -1312,7 +1312,7 @@ func TestHeapLimit(t *testing.T) {
 	// copies only the new part, as psychoscript's in place append does.
 	long, tail := v2.StringVal(strings.Repeat("a", 40)), v2.StringVal("bcd")
 	before = v2.HeapMeter.Debt
-	rope := v2.concatPair(long.Str(), tail.Str())
+	rope, _ := v2.concatPair(long.Str(), tail.Str())
 	if got := v2.HeapMeter.Debt - before; got != stringBytes+2*43 {
 		t.Fatalf("a + b charged %d, want %d", got, stringBytes+2*43)
 	}

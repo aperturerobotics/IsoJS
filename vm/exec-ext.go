@@ -537,7 +537,11 @@ func (v *Vm) execLocalStore(f *Frame, op *Op) execStatus {
 		if aVal.Kind == KindNum && bVal.Kind == KindNum {
 			out = NumValue(aVal.Num + bVal.Num)
 		} else if aVal.Kind == KindStr && bVal.Kind == KindStr {
-			out = StrValue(v.concatPair(aVal.Str(), bVal.Str()))
+			str, ok := v.concatPair(aVal.Str(), bVal.Str())
+			if !ok {
+				return v.throwOp(*v.stringLengthError())
+			}
+			out = StrValue(str)
 		} else {
 			sum, thrown := v.addValues(aVal, bVal)
 			if thrown != nil {

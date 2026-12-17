@@ -2,6 +2,7 @@ package vm
 
 import (
 	"cmp"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -409,12 +410,20 @@ func (st *Strings) UnitAt(id StrID, i int) (uint16, bool) {
 // ConcatPair concatenates two StrIDs in O(1) time using an immutable cons-string rope
 // for strings larger than 32 bytes, flattening lazily on first Get.
 func (st *Strings) ConcatPair(a, b StrID) StrID {
+	id, _ := st.ConcatPairWithin(a, b, math.MaxInt)
+	return id
+}
+
+// ConcatPairWithin is ConcatPair for a join of at most max text bytes: a
+// longer one makes nothing and reports false. The bound costs one compare
+// of the lengths ConcatPair measures anyway.
+func (st *Strings) ConcatPairWithin(a, b StrID, max int) (StrID, bool) {
 	// An out-of-range operand yields the other one.
 	if int(a) >= st.bufs.Len() {
-		return b
+		return b, true
 	}
 	if int(b) >= st.bufs.Len() {
-		return a
+		return a, true
 	}
 
 	// Measure both operands, taking a flat string's length from its text.
@@ -429,21 +438,24 @@ func (st *Strings) ConcatPair(a, b StrID) StrID {
 		lb = len(eb.Text)
 	}
 
-	// An empty operand yields the other one.
+	// An empty operand yields the other one; a join past max makes nothing.
 	if la == 0 {
-		return b
+		return b, true
 	}
 	if lb == 0 {
-		return a
+		return a, true
+	}
+	total := la + lb
+	if total > max {
+		return 0, false
 	}
 
 	// Join short flat strings eagerly, and otherwise record a rope node.
-	total := la + lb
 	if !ea.IsRope && !eb.IsRope && total <= 32 {
-		return st.allocPaired(pairMarks(ea.Text + eb.Text))
+		return st.allocPaired(pairMarks(ea.Text + eb.Text)), true
 	}
 	if st.hasExt && a == st.extID && !eb.IsRope && !HasMark(eb.Text) {
-		return st.extend(ea, eb)
+		return st.extend(ea, eb), true
 	}
 	e := StrEntry{Left: a, Right: b, ByteLen: total, IsRope: true}
 
@@ -457,7 +469,7 @@ func (st *Strings) ConcatPair(a, b StrID) StrID {
 			e.units, e.ascii = ua+ub+1, ea.ascii && eb.ascii
 		}
 	}
-	return st.push(e)
+	return st.push(e), true
 }
 
 // extend returns a new string of extensible string ea followed by flat eb,

@@ -1,0 +1,21 @@
+exact 16777216
+exactTpl 16777216
+add throws RangeError Invalid string length
+addLocals throws RangeError Invalid string length
+addProp throws RangeError Invalid string length
+addNum throws RangeError Invalid string length
+numAdd throws RangeError Invalid string length
+addFloat throws RangeError Invalid string length
+addObj throws RangeError Invalid string length
+addBool throws RangeError Invalid string length
+plusEqLocal throws RangeError Invalid string length
+plusEqExpr throws RangeError Invalid string length
+plusEqProp throws RangeError Invalid string length
+plusEqElem throws RangeError Invalid string length
+plusEqLoop throws RangeError Invalid string length
+localStore throws RangeError Invalid string length
+tpl throws RangeError Invalid string length
+tplMany throws RangeError Invalid string length
+tplNum throws RangeError Invalid string length
+concatMethod 16777217
+after 8388609

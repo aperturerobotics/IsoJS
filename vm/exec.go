@@ -837,10 +837,11 @@ func (v *Vm) runFrames(resumable bool) bool {
 				continue
 			}
 			if a.Kind == KindStr && b.Kind == KindStr {
-				str := v.concatPair(a.Str(), b.Str())
-				v.Stack[n-2] = StrValue(str)
-				v.Stack = v.Stack[:n-1]
-				continue
+				if str, ok := v.concatPair(a.Str(), b.Str()); ok {
+					v.Stack[n-2] = StrValue(str)
+					v.Stack = v.Stack[:n-1]
+					continue
+				}
 			}
 			f.PC--
 		case OpSub:
@@ -917,9 +918,10 @@ func (v *Vm) runFrames(resumable bool) bool {
 				continue
 			}
 			if a.Kind == KindStr && b.Kind == KindStr {
-				str := v.concatPair(a.Str(), b.Str())
-				v.Stack[n] = StrValue(str)
-				continue
+				if str, ok := v.concatPair(a.Str(), b.Str()); ok {
+					v.Stack[n] = StrValue(str)
+					continue
+				}
 			}
 			f.PC--
 		case OpAddLocalI:
@@ -966,8 +968,10 @@ func (v *Vm) runFrames(resumable bool) bool {
 			}
 			// s += piece on a string local joins inline, as OpAdd does.
 			if op.Arith == ArithAdd && a.Kind == KindStr && b.Kind == KindStr {
-				v.Stack[n] = StrValue(v.concatPair(a.Str(), b.Str()))
-				continue
+				if str, ok := v.concatPair(a.Str(), b.Str()); ok {
+					v.Stack[n] = StrValue(str)
+					continue
+				}
 			}
 			f.PC--
 		case OpArithLocalR:
@@ -987,9 +991,10 @@ func (v *Vm) runFrames(resumable bool) bool {
 				continue
 			}
 			if op.Arith == ArithAdd && a.Kind == KindStr && b.Kind == KindStr {
-				str := StrValue(v.concatPair(a.Str(), b.Str()))
-				*v.reserve() = str
-				continue
+				if str, ok := v.concatPair(a.Str(), b.Str()); ok {
+					*v.reserve() = StrValue(str)
+					continue
+				}
 			}
 			f.PC--
 		case OpArithSetLocal:
@@ -1002,9 +1007,11 @@ func (v *Vm) runFrames(resumable bool) bool {
 				continue
 			}
 			if op.Arith == ArithAdd && a.Kind == KindStr && b.Kind == KindStr {
-				*a = StrValue(v.concatPair(a.Str(), b.Str()))
-				v.Stack = v.Stack[:n]
-				continue
+				if str, ok := v.concatPair(a.Str(), b.Str()); ok {
+					*a = StrValue(str)
+					v.Stack = v.Stack[:n]
+					continue
+				}
 			}
 			f.PC--
 		case OpIncLocal:
@@ -1105,8 +1112,10 @@ func (v *Vm) runFrames(resumable bool) bool {
 					continue
 				}
 				if aVal.Kind == KindStr && bVal.Kind == KindStr {
-					v.Stack[dst] = StrValue(v.concatPair(aVal.Str(), bVal.Str()))
-					continue
+					if str, ok := v.concatPair(aVal.Str(), bVal.Str()); ok {
+						v.Stack[dst] = StrValue(str)
+						continue
+					}
 				}
 			case 1: // LocalOpSub
 				bVal := v.Stack[base+int(op.B)]
@@ -1812,7 +1821,11 @@ func (v *Vm) addValues(a, b Value) (Value, *Value) {
 		// time on every path to +; flattening both texts here made such a
 		// loop quadratic once a fused local operand form fell back to it.
 		if a.Kind == KindStr && b.Kind == KindStr {
-			return StrValue(v.concatPair(a.Str(), b.Str())), nil
+			str, ok := v.concatPair(a.Str(), b.Str())
+			if !ok {
+				return UndefValue(), v.stringLengthError()
+			}
+			return StrValue(str), nil
 		}
 		// Text then a safe integer, as in 'k' + i, formats the integer
 		// straight after the text: one allocation instead of two. Stored
@@ -1822,6 +1835,9 @@ func (v *Vm) addValues(a, b Value) (Value, *Value) {
 			var buf [24]byte
 			digits := strconv.AppendInt(buf[:0], int64(b.Num), 10)
 			text := v.Atoms.Get(a.Str())
+			if len(text)+len(digits) > MaxStringLen {
+				return UndefValue(), v.stringLengthError()
+			}
 			out := v.Atoms.shortText(len(text) + len(digits))
 			copy(out[copy(out, text):], digits)
 			return v.pairedStringVal(unsafe.String(&out[0], len(out))), nil
@@ -1833,6 +1849,9 @@ func (v *Vm) addValues(a, b Value) (Value, *Value) {
 		sb, errB := v.toStringText(b)
 		if errB != nil {
 			return UndefValue(), errB
+		}
+		if len(sa)+len(sb) > MaxStringLen {
+			return UndefValue(), v.stringLengthError()
 		}
 		if n := len(sa) + len(sb); n > 0 && n <= shortTextMax {
 			out := v.Atoms.shortText(n)

@@ -684,13 +684,23 @@ func (v *Vm) chargeHeap(n uint64) {
 	}
 }
 
-// concatPair is Strings.ConcatPair counted by the heap meter. The
-// meter's test is all a run without one pays.
-func (v *Vm) concatPair(a, b StrID) StrID {
+// concatPair is Strings.ConcatPair counted by the heap meter, within
+// MaxStringLen text bytes: a longer join makes nothing and reports false,
+// for the caller to throw stringLengthError as psychoscript's concat_ids
+// (ops.rs 2723) does. The meter's test is all a run without one pays.
+func (v *Vm) concatPair(a, b StrID) (StrID, bool) {
 	if v.HeapMeter != nil {
 		v.chargeConcat(a, b)
 	}
-	return v.Atoms.ConcatPair(a, b)
+	return v.Atoms.ConcatPairWithin(a, b, MaxStringLen)
+}
+
+// stringLengthError is the RangeError a join past MaxStringLen text bytes
+// throws, as psychoscript's + and template joins do (ops.rs 2709-2731,
+// vm.rs 6990 and 7019).
+func (v *Vm) stringLengthError() *Value {
+	errVal := v.RangeError("Invalid string length")
+	return &errVal
 }
 
 // chargeConcat charges what psychoscript's charge_concat (vm.rs 1545)
@@ -698,7 +708,8 @@ func (v *Vm) concatPair(a, b StrID) StrID {
 // bytes when it appends to a's buffer in place. IsoJS appends in place to
 // its extensible string and links a rope instead of copying, so a rope or
 // extensible a counts as appended to, as a string grown by += is in
-// psychoscript. An empty operand makes no string and charges nothing.
+// psychoscript. An empty operand makes no string and charges nothing, nor
+// does a join past MaxStringLen, which throws before it copies.
 //
 //go:noinline
 func (v *Vm) chargeConcat(a, b StrID) {
@@ -715,7 +726,7 @@ func (v *Vm) chargeConcat(a, b StrID) {
 	if !eb.IsRope {
 		lb = len(eb.Text)
 	}
-	if la == 0 || lb == 0 {
+	if la == 0 || lb == 0 || la+lb > MaxStringLen {
 		return
 	}
 
@@ -823,20 +834,25 @@ func (v *Vm) CharStr(c uint16) Value {
 
 // concatTexts returns the concatenation of texts, the text of stored
 // strings, as one new string within the live string limit, charging the
-// heap meter for the bytes it copies.
-func (v *Vm) concatTexts(texts []string) Value {
-	// Check the limit and charge the copy, then join.
+// heap meter for the bytes it copies. A join past MaxStringLen text bytes
+// throws stringLengthError before it makes anything, as psychoscript's
+// Op::Concat does (vm.rs 6989-7001).
+func (v *Vm) concatTexts(texts []string) (Value, *Value) {
+	// Check the length and the limit and charge the copy, then join.
+	total := 0
+	for _, t := range texts {
+		total += len(t)
+	}
+	if total > MaxStringLen {
+		return Value{}, v.stringLengthError()
+	}
 	if v.Atoms.Len() >= v.caps.strings {
 		v.stringsFull()
 	}
 	if v.HeapMeter != nil {
-		total := 0
-		for _, t := range texts {
-			total += len(t)
-		}
 		v.chargeHeap(stringBytes + 2*uint64(total))
 	}
-	return StrValue(v.Atoms.ConcatTexts(texts))
+	return StrValue(v.Atoms.ConcatTexts(texts)), nil
 }
 
 // concatParts joins the texts of parts into one new string. Up to eight
@@ -855,7 +871,7 @@ func (v *Vm) concatParts(parts []Value) (Value, *Value) {
 			}
 			texts[i] = s
 		}
-		return v.concatTexts(texts), nil
+		return v.concatTexts(texts)
 	}
 
 	// A grown digit buffer leaves the earlier texts in the old one, which
@@ -875,7 +891,7 @@ func (v *Vm) concatParts(parts []Value) (Value, *Value) {
 		}
 		inline[i] = s
 	}
-	return v.concatTexts(inline[:len(parts)]), nil
+	return v.concatTexts(inline[:len(parts)])
 }
 
 // StrVal allocates a string value with text s.
