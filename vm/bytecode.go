@@ -292,6 +292,15 @@ const (
 	// the value and falling through when done.
 	// It sits inside runHot's dense case range, which runs a for-of back edge.
 	OpIterNext
+
+	// Hot loop opcodes numbered just past OpIterNext, inside the dense
+	// range runHot switches on, so its jump table reaches them; see hotOp.
+
+	// OpLocalStore stores into the local in the low half of A the LocalOp result chosen by Flags, reading the local in the high half of A and operand B.
+	OpLocalStore
+	// OpOptChain replaces a nullish top with undefined and jumps to A.
+	OpOptChain
+
 	// OpDelElem deletes a computed member.
 	OpDelElem
 	// OpDefineField defines data property atom A on the object literal under the value.
@@ -364,8 +373,6 @@ const (
 	// Extended opcodes emitted by compiler (spread, iterators, destructuring,
 	// optional chaining, classes, regex, and fused local arithmetic).
 
-	// OpLocalStore stores into the local in the low half of A the LocalOp result chosen by Flags, reading the local in the high half of A and operand B.
-	OpLocalStore
 	// OpAddMulLocals pushes local[Byte] + local[A] * local[B].
 	OpAddMulLocals
 	// OpSubMulLocals pushes local[Byte] - local[A] * local[B].
@@ -411,8 +418,6 @@ const (
 	OpDestructProp
 	// OpObjRest collects the rest properties of src not among the A keys above it: src k1..kn -> rest.
 	OpObjRest
-	// OpOptChain replaces a nullish top with undefined and jumps to A.
-	OpOptChain
 	// OpOptCall replaces a nullish callee, below its receiver, and the receiver with undefined and jumps to A.
 	OpOptCall
 	// OpGetMethod reads method atom A for a call, using inline-cache slot B: obj -> f.
