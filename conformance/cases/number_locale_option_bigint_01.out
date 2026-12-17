@@ -1,0 +1,2 @@
+RangeError: style must be either "decimal", "percent", "currency", or "unit"
+TypeError: Conversion from 'BigInt' to 'number' is not allowed.

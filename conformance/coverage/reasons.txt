@@ -776,3 +776,28 @@ builtins/numfmt.rs 450-451,457 limit the top chunk carries only after about 2^45
 # Every NaN a program holds is the canonical quiet NaN (value.rs 673), so a
 # second NaN's mantissa always equals the first's.
 builtins/numfmt.rs 399 invariant NaNs are canonical, so the payload comparison always holds
+# Every VM starts from Strings::fresh, which shares the image's base
+# (vm.rs 493-499, strings.rs 1706), so Image::seeds returns at has_base and
+# never compares counts.
+builtins/mod.rs 50-55 invariant atoms always share the image's base, mod.rs 47
+# setup runs in one order (mod.rs 568): Array, isArray, push and pop exist
+# as natives before tag_array_fast_methods and extract_array_fast_fns read
+# them, so their missing or non-native arms never run.
+builtins/mod.rs 88,94,102,111,115,122 invariant setup made the natives these lookups find
+# typed_proto(DataView) is reached only from from_host's typed view
+# (typed.rs 958); a program's DataView takes its prototype from the
+# constructor, and structuredClone of one does not come through here.
+builtins/mod.rs 198 host-api a DataView arriving from the host
+# The labels tail of ensure runs only with the labels feature, which the
+# runner does not build.
+builtins/mod.rs 305 cfg-labels the cfg(feature = "labels") block
+# native_data's callers pass the callee their native runs as, or a host
+# function's own made native (host.rs 2953 via own_properties).
+builtins/mod.rs 490 invariant callers pass a native
+# A program reaches this: a measurement inside a global match finds the live
+# heap over the limit (for example: keep 10000 eight-property objects under
+# heap=3000000, then "ab".repeat(200000).match(/ab/g)). IsoJS charges no
+# property bytes and measures only from its debt, so it ends the run after
+# the match; logbook issue 20261216-isojs-vm-never-frees-heap tracks the
+# measurement model, and the case waits for it.
+builtins/mod.rs 376 diverges-heap-measure IsoJS does not measure the live heap inside built-in loops
