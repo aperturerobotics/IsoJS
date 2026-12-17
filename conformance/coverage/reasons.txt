@@ -1580,6 +1580,32 @@ builtins/string.rs 2367,2429 invariant Collator::try_new with compiled data succ
 # its step under BY_CLOSE is always Err.
 iteration.rs 1275 invariant BY_CLOSE's step is always an error
 
+native.rs 141-143,145-147 host-snapshot NativeOp::code and from_code are called only by snapshot.rs (235, 1184, 1559, 2910, 4036)
+native.rs 250-251 host-suspend EntryPause frames come only from push_entry_pause (vm.rs 2966) and a cooperative blocking host call (host.rs 1306)
+native.rs 384-386 invariant ForOf::returned's default runs only after Flow::Call, and every impl that returns Flow::Call overrides it (web.rs 518 600, object.rs 448, iterator.rs 1237 1247, array.rs 294, sets.rs 220 243)
+native.rs 390 invariant Flow::Stop comes only from iterator.rs Consume (1274-1276), which overrides stopped (iterator.rs 1298)
+native.rs 398-400 invariant the AFTER phase is entered only from a done hook that pushes a call, and the one that does (bytes.rs 1390) overrides after (bytes.rs 1397)
+native.rs 739,885 invariant LOOP_IT always holds an object: set at 631 after the check at 623, at 644 from it, and at 806 from get_iterator, whose arms allocate or check the result (ops.rs 2958)
+native.rs 758,783 invariant native_resume with mode 0 returns Some only for a generator that is not suspended, always with done true (vm.rs native_resume), so stepped is never Some
+native.rs 871 invariant body hooks reach program code only through Flow::Call frames, and a fatal throw skips every handler (vm.rs handle_throw), so close never sees a fatal error; probes under step and heap limits never reached it
+native.rs 898-900 invariant close runs only after an item arrived, so a suspended generator has yielded and is not running; with mode 1 deliver_abrupt always returns Ok (vm.rs deliver_abrupt), so native_resume returns Ok(None)
+native.rs 1012 invariant call_list_step pushes no handler, so a callback's throw unwinds the frame instead of arriving as Input::Threw
+builtins/regexp_syntax.rs 204 invariant Names::new opens the pattern's entry (181) and pop never removes the last (218), so open is never empty
+builtins/regexp_syntax.rs 219,222 invariant pop runs only after parens.pop succeeds (580-584), and each paren push pushes a name entry too (535-536), so open holds at least two
+builtins/regexp_syntax.rs 689-690 invariant back_reference_limit drops below u32::MAX only for the reparse, which a unicode pattern never takes (596-601)
+builtins/regexp_syntax.rs 1071 invariant an escape in a legacy class gives Item::Other only after it sets an error (640, 695, 792-801, 823, 832), and the loop returns on a failure first (1035)
+builtins/regexp_syntax.rs 1422-1423,1433-1435 invariant builtin runs only after can_take_operand (1095), which turns Cached into Empty in a union and refuses Cached and AfterOperand outside one
+builtins/iterator.rs 33,40,44 invariant exotic_step runs only on an ExoticIter (991), whose target is a byte view, URLSearchParams or Headers and which stays an ExoticIter while it steps
+builtins/iterator.rs 115 invariant setup_helpers runs once, after ctor gave Iterator its constructor property
+builtins/iterator.rs 159 invariant direct runs in a native method body, which call_native runs with convert_ok set (vm.rs 3007); Iterator.from over a native Symbol.iterator getter, as a map callback and through Function.prototype.call still read with it set
+builtins/iterator.rs 818 invariant set_inner's callers (696, 738, 811) run only on flatMap's inner record, so the helper's op is FlatMap
+builtins/iterator.rs 905 invariant get on an object fails only in a built-in accessor or restricted property (builtins/mod.rs accessor_read), and none is keyed by Symbol.iterator; a native getter is called from the frame as a program one is
+builtins/iterator.rs 971 invariant native_resume with mode 0 returns Some only for a generator that is not suspended, always with done true (vm.rs native_resume)
+builtins/iterator.rs 984 invariant step_builtin runs only after native_step (956), which requires both the iterator and next to be objects (480-488)
+builtins/iterator.rs 1070,1101 invariant a helper's source is always an object: direct checks it (152), and Iterator.from's frame takes a method's result only once it is one
+builtins/iterator.rs 1107 invariant close resumes only a suspended generator, which has yielded, and with mode 1 deliver_abrupt always returns Ok (vm.rs deliver_abrupt)
+builtins/iterator.rs 1221 invariant USE_ACC holds the array toArray made for TO_ARRAY
+builtins/iterator.rs 1409,1413-1414,1455-1456 invariant from_step's frame is entered only for a program getter, so the read is a call (Got::Call), and it pushes no handler and resumes no generator, so no Input::Threw or Input::Finished arrives
 # Classes. A class object is the closure the compiler emits right before
 # Op::Class (compiler.rs 6108-6110), its prototype property is FIXED
 # (classes.rs 99), and an Error type's prototype cannot be redefined

@@ -1,0 +1,74 @@
+get
+ret
+map-getter!TypeError:new Map(...) expects [key, value] pairs as entry objects.
+get
+ret
+some-getter:true
+get
+ret
+find-getter:1
+get
+ret
+from-getter!Error:m
+get
+ret
+fe-getter!TypeError:Object.fromEntries expects [key, value] entry objects.
+getnull
+map-getnull!TypeError:new Map(...) expects [key, value] pairs as entry objects.
+getnull
+some-getnull:true
+getnull
+find-getnull:1
+getnull
+from-getnull!Error:m
+getnull
+fe-getnull!TypeError:Object.fromEntries expects [key, value] entry objects.
+getbad
+map-getbad!TypeError:new Map(...) expects [key, value] pairs as entry objects.
+getbad
+some-getbad!TypeError:Iterator return must be a function.
+getbad
+find-getbad!TypeError:Iterator return must be a function.
+getbad
+from-getbad!Error:m
+getbad
+fe-getbad!TypeError:Object.fromEntries expects [key, value] entry objects.
+throws
+map-throws!TypeError:new Map(...) expects [key, value] pairs as entry objects.
+throws
+some-throws!Error:ret
+throws
+find-throws!Error:ret
+throws
+from-throws!Error:m
+throws
+fe-throws!TypeError:Object.fromEntries expects [key, value] entry objects.
+prim
+map-prim!TypeError:new Map(...) expects [key, value] pairs as entry objects.
+prim
+some-prim!TypeError:Iterator return() result must be an object.
+prim
+find-prim!TypeError:Iterator return() result must be an object.
+prim
+from-prim!Error:m
+prim
+fe-prim!TypeError:Object.fromEntries expects [key, value] entry objects.
+map-bad!TypeError:new Map(...) expects [key, value] pairs as entry objects.
+some-bad!TypeError:Iterator return must be a function.
+find-bad!TypeError:Iterator return must be a function.
+from-bad!Error:m
+fe-bad!TypeError:Object.fromEntries expects [key, value] entry objects.
+map-none!TypeError:new Map(...) expects [key, value] pairs as entry objects.
+some-none:true
+find-none:1
+from-none!Error:m
+fe-none!TypeError:Object.fromEntries expects [key, value] entry objects.
+fin
+gmap1!TypeError:new Map(...) expects [key, value] pairs as entry objects.
+gmap2!TypeError:new Map(...) expects [key, value] pairs as entry objects.
+fin
+gsome1:true
+gsome2!Error:finthrow
+gdone:0
+gdone2:0
+usp!Error:cb

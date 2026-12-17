@@ -1,0 +1,58 @@
+"(?:(?<a>x)|(?<a>y))|(?<a>z)"/ ok
+"(?:(?:(?<a>x)|(?<a>y))|(?<a>z))|(?<a>w)"/ ok
+"((((?<a>x)|(?<b>y))|(?<c>z))|(?<a>w))|(?<a>v)"/ ok
+"(?:(?:(?:(?<a>1)|(?<a>2))|(?<a>3))|(?<a>4))"/ ok
+"a)"/ SyntaxError: new RegExp(...) received "a)", which is not a valid regular expression pattern (unmatched parentheses). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"(a))"/ SyntaxError: new RegExp(...) received "(a))", which is not a valid regular expression pattern (unmatched parentheses). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"\\k(?<a>x)"/ SyntaxError: new RegExp(...) received "\\k(?<a>x)", which is not a valid regular expression pattern (invalid \k<> named backreference). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"\\k<a>(?<a>x)"/ ok
+"(?i-m-s:x)"/ SyntaxError: new RegExp(...) received "(?i-m-s:x)", which is not a valid regular expression pattern (invalid regular expression modifier). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"(?-i-m:x)"/ SyntaxError: new RegExp(...) received "(?-i-m:x)", which is not a valid regular expression pattern (invalid regular expression modifier). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"(?--:x)"/ SyntaxError: new RegExp(...) received "(?--:x)", which is not a valid regular expression pattern (invalid regular expression modifier). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"(a)\\2"/u SyntaxError: new RegExp(...) received "(a)\\2", which is not a valid regular expression pattern (invalid backreference for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"(a)\\2"/ ok
+"\\uD800\\x41"/u ok
+"\\uD800\\u0041"/u ok
+"\\uD800\\uDC00"/u ok
+"\\p{a!b}"/u SyntaxError: new RegExp(...) received "\\p{a!b}", which is not a valid regular expression pattern (invalid property expression). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"\\p{L}\\p{L}"/u ok
+"\\p{a=b=c}"/u SyntaxError: new RegExp(...) received "\\p{a=b=c}", which is not a valid regular expression pattern (invalid property expression). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"\\p{L!}"/u SyntaxError: new RegExp(...) received "\\p{L!}", which is not a valid regular expression pattern (invalid property expression). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"\\p{Script=Latin}\\p{Script=Latin}"/u ok
+"[\\B]"/ ok
+"[\\k]"/ ok
+"[\\cA]"/ ok
+"[\\0]"/ ok
+"[\\-]"/ ok
+"[\\c1]"/ ok
+"[\\b-a]"/ ok
+"[a&&b\\d]"/v SyntaxError: new RegExp(...) received "[a&&b\\d]", which is not a valid regular expression pattern (invalid operation in class set). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"[\\d&&a\\d]"/v SyntaxError: new RegExp(...) received "[\\d&&a\\d]", which is not a valid regular expression pattern (invalid operation in class set). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"[\\d&&ab]"/v SyntaxError: new RegExp(...) received "[\\d&&ab]", which is not a valid regular expression pattern (invalid operation in class set). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"[\\d&&\\da]"/v SyntaxError: new RegExp(...) received "[\\d&&\\da]", which is not a valid regular expression pattern (Unexpected character in class set intersection). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"[\\d&&a[b]]"/v SyntaxError: new RegExp(...) received "[\\d&&a[b]]", which is not a valid regular expression pattern (Unexpected character in class set intersection). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"[a[b]]"/v ok
+"[a-c[b]]"/v ok
+"[\\d&&[a][b]]"/v SyntaxError: new RegExp(...) received "[\\d&&[a][b]]", which is not a valid regular expression pattern (Unexpected character in class set intersection). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"[\\d&&\\d[b]]"/v SyntaxError: new RegExp(...) received "[\\d&&\\d[b]]", which is not a valid regular expression pattern (Unexpected character in class set intersection). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"[a-"/v SyntaxError: new RegExp(...) received "[a-", which is not a valid regular expression pattern (missing terminating ] for character class). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"[a&"/v SyntaxError: new RegExp(...) received "[a&", which is not a valid regular expression pattern (missing terminating ] for character class). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"[\u0000]"/v SyntaxError: new RegExp(...) received "[\u0000]", which is not a valid regular expression pattern (invalid class set character). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"[a\u0000]"/v SyntaxError: new RegExp(...) received "[a\u0000]", which is not a valid regular expression pattern (invalid class set character). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"[\\q{\\x41}]"/v ok
+"[\\q{a-b}]"/v SyntaxError: new RegExp(...) received "[\\q{a-b}]", which is not a valid regular expression pattern (invalid class set character). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"[\\q{\\c}]"/v SyntaxError: new RegExp(...) received "[\\q{\\c}]", which is not a valid regular expression pattern (invalid \c escape for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"[\\q{\\z}]"/v SyntaxError: new RegExp(...) received "[\\q{\\z}]", which is not a valid regular expression pattern (invalid escaped character for Unicode pattern). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"[a\\q{b}]"/v ok
+"[\\d--a\\q{b}]"/v SyntaxError: new RegExp(...) received "[\\d--a\\q{b}]", which is not a valid regular expression pattern (invalid operation in class set). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"[a--b\\d]"/v SyntaxError: new RegExp(...) received "[a--b\\d]", which is not a valid regular expression pattern (invalid operation in class set). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"[\\d--\\d\\p{L}]"/v SyntaxError: new RegExp(...) received "[\\d--\\d\\p{L}]", which is not a valid regular expression pattern (invalid operation in class set). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"[\\d&&a-b]"/v SyntaxError: new RegExp(...) received "[\\d&&a-b]", which is not a valid regular expression pattern (invalid operation in class set). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"[a-c\\d]"/v ok
+"[\\d&&[a]b]"/v SyntaxError: new RegExp(...) received "[\\d&&[a]b]", which is not a valid regular expression pattern (invalid operation in class set). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"[[a]-b]"/v SyntaxError: new RegExp(...) received "[[a]-b]", which is not a valid regular expression pattern (invalid operation in class set). To match special characters like ( ) [ ] { } + * ? . literally, escape them with a backslash (e.g. "\\(") or test for them with String.includes instead.
+"[[a]b]"/v ok
+"\\uD800\\x41bc"/u ok
+"\\uD800\\u00410"/u ok
+big SyntaxError 1048838 t for them with String.includes instead.
+edge ok
