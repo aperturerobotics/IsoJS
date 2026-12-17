@@ -1668,10 +1668,17 @@ func (v *Vm) readGetter(g Id, key Atom, receiver Value) Res {
 		}
 	}
 
-	// Run the getter as the read's.
+	// Run the getter as the read's. A native getter runs as Call would run
+	// it, without Call's two result copies, unless a host's call must first
+	// declare a safe depth.
 	prev := v.getterRead
 	v.getterRead = g
-	r := v.Call(ObjValue(g), receiver, nil)
+	var r Res
+	if o := v.Heap.Get(g); o.Kind == ObjNative && (!v.gc.host || v.nativeDepth != 0) {
+		r = v.callNativeUncounted(o.Native(), g, receiver, nil)
+	} else {
+		r = v.Call(ObjValue(g), receiver, nil)
+	}
 	v.getterRead = prev
 
 	// Record what the getter gave for the rest of the native call.
