@@ -4,13 +4,59 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/gob"
+	"errors"
 	"fmt"
 	"math/big"
+	"runtime/debug"
+	"sync"
 )
 
 var snapshotMagic = [8]byte{'I', 'S', 'O', 'J', 'S', 'N', 'A', 'P'}
 
-const snapshotVersion uint32 = 7
+// snapshotVersion is the header layout: magic, this version, a uint16 length
+// and the writing build's identity, then the gob encoded vmSnapshot.
+const snapshotVersion uint32 = 8
+
+// isojsModule is the module whose build a snapshot is bound to.
+const isojsModule = "github.com/aperturerobotics/isojs"
+
+// ErrSnapshotIncompatible reports a snapshot that another isojs build wrote.
+// A snapshot captures opcode numbers, string table layout, and heap
+// encodings, none of which are stable across builds, so a host must start
+// from fresh state (or the matching build) instead of restoring it.
+var ErrSnapshotIncompatible = errors.New("isojs snapshot was written by another isojs build")
+
+// snapshotBuild identifies the running isojs build: the module version and
+// checksum a host pins, or the VCS revision when isojs is the main module.
+// Builds that carry neither, such as tests and local replace directives,
+// share the identity of their module path, so they restore each other.
+var snapshotBuild = sync.OnceValue(func() string {
+	// Find isojs among the dependencies, or as the main module.
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return isojsModule
+	}
+	mod := &info.Main
+	for _, dep := range info.Deps {
+		if dep.Path == isojsModule {
+			mod = dep
+		}
+	}
+	if mod.Replace != nil {
+		mod = mod.Replace
+	}
+
+	// Name the version, or the revision when isojs is being built itself.
+	id := isojsModule + " " + mod.Path + "@" + mod.Version + " " + mod.Sum
+	if mod == &info.Main {
+		for _, set := range info.Settings {
+			if set.Key == "vcs.revision" || set.Key == "vcs.modified" {
+				id += " " + set.Key + "=" + set.Value
+			}
+		}
+	}
+	return id
+})
 
 type snapValue struct {
 	// Kind is the value's kind, which selects the field that holds its payload.
@@ -25,9 +71,6 @@ type snapValue struct {
 	Obj Id
 	// Sym is the payload of a symbol.
 	Sym uint32
-	// Big is the decimal text of a host-created BigInt in snapshots written
-	// before Value lost its BigInt pointer, or empty; see snapDecoder.
-	Big string
 }
 
 type snapProp struct {
@@ -215,20 +258,8 @@ func encodeSnapVal(val Value) snapValue {
 	return sv
 }
 
-// snapDecoder decodes the values of one snapshot restore. Snapshots written
-// before Value dropped its BigInt pointer carry a host-created BigInt as
-// decimal text in snapValue.Big. The decoder makes such a value inline when it
-// fits, and otherwise a heap BigInt whose id follows the snapshot's own
-// objects; restore appends those objects, in order, after rebuilding the rest.
-type snapDecoder struct {
-	// next is the id the next appended BigInt object takes.
-	next Id
-	// bigs holds the appended objects' values, in id order.
-	bigs []*big.Int
-}
-
-func (d *snapDecoder) val(sv snapValue) Value {
-	// Every value but a legacy host BigInt decodes field for field.
+// decodeSnapVal is the inverse of encodeSnapVal.
+func decodeSnapVal(sv snapValue) Value {
 	val := Value{Kind: sv.Kind, Bool: sv.Bool, Num: sv.Num}
 	switch sv.Kind {
 	case KindStr:
@@ -238,21 +269,6 @@ func (d *snapDecoder) val(sv snapValue) Value {
 	case KindSym:
 		val.ref = sv.Sym
 	}
-	if sv.Kind != KindBig || sv.Big == "" {
-		return val
-	}
-
-	// A legacy BigInt fits inline or becomes the next appended object.
-	bi, ok := new(big.Int).SetString(sv.Big, 10)
-	if !ok {
-		bi = new(big.Int)
-	}
-	if bi.IsInt64() && bi.Int64() >= -(1<<30) && bi.Int64() < 1<<30 {
-		return BigValue(BigInline | Id(uint32(bi.Int64()))&^BigInline)
-	}
-	val.ref = uint32(d.next)
-	d.next++
-	d.bigs = append(d.bigs, bi)
 	return val
 }
 
@@ -453,12 +469,14 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 		Objs:        objs,
 	}
 
-	// Write the magic bytes and format version, then the gob encoded snapshot.
+	// Write the magic bytes, format version, and build identity, then the
+	// gob encoded snapshot.
 	var buf bytes.Buffer
 	buf.Write(snapshotMagic[:])
-	var ver [4]byte
-	binary.LittleEndian.PutUint32(ver[:], snapshotVersion)
-	buf.Write(ver[:])
+	buf.Write(binary.LittleEndian.AppendUint32(nil, snapshotVersion))
+	build := snapshotBuild()
+	buf.Write(binary.LittleEndian.AppendUint16(nil, uint16(len(build))))
+	buf.WriteString(build)
 	if err := gob.NewEncoder(&buf).Encode(&snap); err != nil {
 		return nil, fmt.Errorf("encode vm snapshot: %w", err)
 	}
@@ -467,20 +485,30 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 
 // RestoreSnapshot replaces v's heap, strings, prototypes, cells, and globals
 // from a blob produced by SaveSnapshot, rebinding native functions from
-// hostNatives and v's pre-installed built-in native functions.
+// hostNatives and v's pre-installed built-in native functions. A blob of
+// another format version or isojs build fails with ErrSnapshotIncompatible
+// and leaves v unchanged.
 func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error {
-	// Reject data that lacks the snapshot magic or has a different format version.
+	// Reject data that lacks the snapshot magic.
 	if len(data) < 12 || !bytes.Equal(data[:8], snapshotMagic[:]) {
 		return fmt.Errorf("invalid isojs snapshot header")
 	}
-	ver := binary.LittleEndian.Uint32(data[8:12])
-	if ver != snapshotVersion {
-		return fmt.Errorf("unsupported isojs snapshot version %d (want %d)", ver, snapshotVersion)
+
+	// Reject another format version, then another build.
+	if ver := binary.LittleEndian.Uint32(data[8:12]); ver != snapshotVersion {
+		return fmt.Errorf("%w: format version %d, want %d", ErrSnapshotIncompatible, ver, snapshotVersion)
+	}
+	if len(data) < 14 || len(data) < 14+int(binary.LittleEndian.Uint16(data[12:14])) {
+		return fmt.Errorf("invalid isojs snapshot header")
+	}
+	end := 14 + int(binary.LittleEndian.Uint16(data[12:14]))
+	if build := string(data[14:end]); build != snapshotBuild() {
+		return fmt.Errorf("%w: written by %q, running %q", ErrSnapshotIncompatible, build, snapshotBuild())
 	}
 
-	// Decode the gob payload that follows the 12 byte header.
+	// Decode the gob payload that follows the header.
 	var snap vmSnapshot
-	if err := gob.NewDecoder(bytes.NewReader(data[12:])).Decode(&snap); err != nil {
+	if err := gob.NewDecoder(bytes.NewReader(data[end:])).Decode(&snap); err != nil {
 		return fmt.Errorf("decode vm snapshot: %w", err)
 	}
 
@@ -550,32 +578,29 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 	v.templateObjs = nil
 	v.padTemplateObjs()
 
-	// Legacy BigInt objects take the ids after the snapshot's objects.
-	dec := snapDecoder{next: Id(len(snap.Objs))}
-
 	// Rebuild the constant pool.
 	v.Consts = make([]Value, len(snap.Consts))
 	for i, c := range snap.Consts {
-		v.Consts[i] = dec.val(c)
+		v.Consts[i] = decodeSnapVal(c)
 	}
 
 	// Rebuild the global name list and the global slots.
 	v.GlobalNames = append([]Atom(nil), snap.GlobalNames...)
 	v.Globals = make([]Value, len(snap.Globals))
 	for i, g := range snap.Globals {
-		v.Globals[i] = dec.val(g)
+		v.Globals[i] = decodeSnapVal(g)
 	}
 
 	// Rebuild the global map from its parallel key and value slices.
 	v.GlobalMap = make(map[Atom]Value, len(snap.GlobalKeys))
 	for i, k := range snap.GlobalKeys {
-		v.GlobalMap[k] = dec.val(snap.GlobalVals[i])
+		v.GlobalMap[k] = decodeSnapVal(snap.GlobalVals[i])
 	}
 
 	// Rebuild the cells and take the intrinsic prototype ids as they are.
 	v.Cells = make([]Value, len(snap.Cells))
 	for i, c := range snap.Cells {
-		v.Cells[i] = dec.val(c)
+		v.Cells[i] = decodeSnapVal(c)
 	}
 	v.Realm = snap.Realm
 
@@ -591,16 +616,16 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 		o.SetStorage(so.Storage)
 		o.SetBytes(so.Bytes)
 		for _, sp := range so.Props {
-			o.Props.Set(sp.Key, dec.val(sp.Value), sp.Flags)
+			o.Props.Set(sp.Key, decodeSnapVal(sp.Value), sp.Flags)
 			if sp.HasGetter || sp.HasSetter {
 				if p, ok := o.Props.Get(sp.Key); ok {
 					var gv, sv *Value
 					if sp.HasGetter {
-						g := dec.val(sp.Getter)
+						g := decodeSnapVal(sp.Getter)
 						gv = &g
 					}
 					if sp.HasSetter {
-						st := dec.val(sp.Setter)
+						st := decodeSnapVal(sp.Setter)
 						sv = &st
 					}
 					v.Heap.SetAccessor(p, gv, sv)
@@ -610,7 +635,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 		if len(so.Items) > 0 {
 			o.Items = make([]Value, len(so.Items))
 			for j, it := range so.Items {
-				o.Items[j] = dec.val(it)
+				o.Items[j] = decodeSnapVal(it)
 			}
 		}
 		if so.Closure != nil {
@@ -622,8 +647,8 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 				Proto:  fp,
 				Upvals: so.Closure.Upvals,
 				Home:   so.Closure.Home,
-				This:   dec.val(so.Closure.This),
-				Fields: dec.val(so.Closure.Fields),
+				This:   decodeSnapVal(so.Closure.This),
+				Fields: decodeSnapVal(so.Closure.Fields),
 			})
 		}
 		if so.Native != nil {
@@ -642,7 +667,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 				Length: so.Native.Length,
 				Fn:     impl.fn,
 				Host:   impl.host,
-				Data:   dec.val(so.Native.Data),
+				Data:   decodeSnapVal(so.Native.Data),
 
 				BorrowsArgs: impl.borrows,
 				Resolver:    impl.resolver,
@@ -651,18 +676,18 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 		if so.Bound != nil {
 			args := make([]Value, len(so.Bound.Args))
 			for j, a := range so.Bound.Args {
-				args[j] = dec.val(a)
+				args[j] = decodeSnapVal(a)
 			}
 			o.SetBound(&BoundData{
-				Target: dec.val(so.Bound.Target),
-				This:   dec.val(so.Bound.This),
+				Target: decodeSnapVal(so.Bound.Target),
+				This:   decodeSnapVal(so.Bound.This),
 				Args:   args,
 			})
 		}
 		if so.Promise != nil {
 			o.SetPromise(&PromiseData{
 				Status:  so.Promise.Status,
-				Value:   dec.val(so.Promise.Value),
+				Value:   decodeSnapVal(so.Promise.Value),
 				Handled: so.Promise.Handled,
 			})
 		}
@@ -677,18 +702,13 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 		if so.Kind == ObjMap || so.Kind == ObjSet || so.Kind == ObjWeakMap || so.Kind == ObjWeakSet {
 			tbl := NewOrderedMap()
 			for _, e := range so.Table {
-				kv := dec.val(e.Key)
-				vv := dec.val(e.Val)
+				kv := decodeSnapVal(e.Key)
+				vv := decodeSnapVal(e.Val)
 				tbl.Set(v.MapKey(kv), kv, vv)
 			}
 			o.SetTable(tbl)
 		}
 		objs[i] = o
-	}
-	for _, bi := range dec.bigs {
-		o := NewObj(NoID, ObjBigInt)
-		o.SetBigInt(bi)
-		objs = append(objs, o)
 	}
 	v.Heap.Reset(objs)
 
