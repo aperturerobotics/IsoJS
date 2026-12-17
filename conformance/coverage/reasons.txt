@@ -853,3 +853,68 @@ builtins/regexp.rs 1355,1363 invariant a callable replacement returns at regexp.
 # stops them long before DEFAULT_MAX_ARRAY_LENGTH (10,000,000, ops.rs 15); the
 # runner's limits directive sets only steps, slice and heap (main.rs 94-96).
 builtins/regexp.rs 1055,1094,1420 string-cap the array length cap, behind the string count cap
+
+# exec.rs's task set and timer. A task starts at home only when the run has
+# an offload home: host.rs 1606 passes offload::home(&vm.host.offload), and
+# host.offload is made only when Program::offload is set (program.rs 587-588,
+# set only by run_resumable_async, 512), while the runner runs execute_with
+# synchronously (run.rs 455-456). home.run gives None only for such a home.
+exec.rs 170-171,182-183 option-offload spawn's home arms, home is Some only under Program::offload, host.rs 1606
+# Every lock of Shared recovers from poisoning; has_ready's closure runs only
+# if a thread panicked holding the lock, and no code under it panics (exec.rs
+# 82-84, 194-197, 226-227 only push, pop or clone).
+exec.rs 103,219,319 invariant poisoned lock arms (ParentWaker, has_ready, run_timer), nothing panics holding these locks
+# BinaryHeap orders by Ord alone (exec.rs 268-272, covered by host_away_01
+# and host_stall_timeout_01); PartialEq is required by Eq and Ord but no code
+# compares two deadlines for equality.
+exec.rs 256-258 api-unused Deadline's PartialEq, which BinaryHeap never calls
+
+# promise.rs. SESSION_GET settle frames are made only by session.rs 209, a
+# session's function lookup, which the runner never opens.
+promise.rs 79,86,90-98,101-106 host-session SESSION_GET settle steps, made only at session.rs 209
+promise.rs 99 host-session SESSION_GET's name arm when the session function's name is no string
+# Reaction::Program is built only when a snapshot is read (snapshot.rs 2858);
+# the runner's runs read none.
+promise.rs 586-589 host-snapshot Reaction::Program, made only by snapshot.rs 2858
+# The guard lets below hold for every id their callers pass: settle and
+# perform_then receive ids from new_promise or a promise the caller checked
+# (promise.rs 259, 263, 341, 347, collections.rs 645-816, iteration.rs 378);
+# a Comb reaction names the Combinator object its combinator made
+# (collections.rs 679, 755); take_resolver's callee is a resolver native
+# create_resolvers made (promise.rs 697, 704) or a Settle frame's target
+# (123, 157), set to such a resolver; async_gen's g is an async generator
+# object (promise.rs 775-871 receive it from Reaction::AwaitGen and
+# GenReturn, which only async generator code makes, vm.rs 7566).
+promise.rs 206,268,376,640,756 invariant guard lets for ids whose kind their callers fix
+# make_error returns an object for an error prototype (object.rs make_error
+# allocates one, vm.rs 1654), so Any's hidden errors define always runs.
+promise.rs 680 invariant make_error always gives an object, vm.rs 1653-1661
+# 409: the then getter job is queued only for an object thenable whose then is
+# an accessor (promise.rs resolve_promise), so the holder is an object.
+promise.rs 409 invariant the then getter's holder is always an object
+# The resolve slot's thenable fallback: take_resolver at 123 fails only for a
+# resolver already used, and THENABLE runs right after creating fresh ones.
+promise.rs 126 invariant the thenable fallback's resolver is always fresh
+# run_timer pops only after peek found a due deadline under the same lock.
+exec.rs 312 invariant run_timer's pop after a successful peek always gives one
+# wake_at's fallback runs only when spawning the timer thread failed.
+exec.rs 301 host-env wake_at when the timer thread could not be spawned
+# A ParentWaker with no parent is a deadline firing after its run ended (wake_at's
+# doc: a spurious wake). Runs arm a deadline WAIT_BACKSTOP times their timeout
+# out (program.rs 954, 50 s by default), past the end of the runner's process.
+exec.rs 108 host-timer ParentWaker firing after its run cleared the parent
+# Input::Finished reaches only the frame on top when native_resume enters a
+# generator with Resume::Native (vm.rs 4546-4548, 4632), and native_resume
+# runs only under the GEN_RESUME frame gen_resume_step pushes (collections.rs
+# 412, vm.rs 4621-4627), never under a Settle frame.
+promise.rs 131 invariant settle_step's Finished arm, only GEN_RESUME frames resume a generator natively
+# The settled promise is still a promise after its state is replaced: the
+# kind was matched at 205 and nothing between reallocates it.
+promise.rs 228 invariant settle's second kind check after the first matched
+# iter_close sets fatal only when a limit or the heap runs out inside the
+# sync iterator's return, at that exact step.
+promise.rs 570 limit-edge FromSync's close failing on a limit
+# async_gen_request matched g as an async generator (promise.rs 764-765); a
+# request's promise is queued before complete_step or await_return reads
+# the queue front (promise.rs 795-799, 852-855).
+promise.rs 776,788,793,817,874 invariant async generator guard lets after the kind and queue are known
