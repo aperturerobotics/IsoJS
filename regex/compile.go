@@ -266,9 +266,13 @@ func cpString(cps []uint32) string {
 	return b.String()
 }
 
-// Unanchored returns a copy of re that matches anywhere, as if without the
-// sticky flag.
+// Unanchored returns re matching anywhere, as if without the sticky flag:
+// re itself when it is not sticky, which a Regex never changes, otherwise
+// a copy.
 func (re *Regex) Unanchored() *Regex {
+	if !re.sticky {
+		return re
+	}
 	cp := *re
 	cp.sticky = false
 	return &cp

@@ -814,9 +814,11 @@ func liveRegExpSplit(v *jsvm.Vm, s string, r reRef, lim uint32) (jsvm.Value, err
 		return v.NewArray([]jsvm.Value{lstr(v, s)}), nil
 	}
 
-	// Collect the pieces and capture groups between matches, stopping at the
-	// limit.
-	var out []jsvm.Value
+	// push collects a value, stopping at the limit. A split into at most 8
+	// values collects them on the stack, and every return copies them into
+	// the array.
+	var small [8]jsvm.Value
+	out := small[:0]
 	push := func(x jsvm.Value) (bool, error) {
 		if len(out) >= v.MaxArrayLength() {
 			return true, v.ThrowRangeError("Invalid array length")
@@ -824,6 +826,8 @@ func liveRegExpSplit(v *jsvm.Vm, s string, r reRef, lim uint32) (jsvm.Value, err
 		out = append(out, x)
 		return uint32(len(out)) >= lim, nil
 	}
+
+	// Collect the pieces and capture groups between matches.
 	sc := re.Scan(sub.units)
 	defer sc.Close()
 	p, q := 0, 0
@@ -841,12 +845,12 @@ func liveRegExpSplit(v *jsvm.Vm, s string, r reRef, lim uint32) (jsvm.Value, err
 			continue
 		}
 		if done, err := push(lstr(v, sub.slice(p, m.Start()))); done || err != nil {
-			return v.NewArray(out), err
+			return jsvm.ObjVal(v.NewArrayCopy(out)), err
 		}
 		p = m.End()
 		for _, g := range m.Groups[1:] {
 			if done, err := push(liveGroup(v, sub, g)); done || err != nil {
-				return v.NewArray(out), err
+				return jsvm.ObjVal(v.NewArrayCopy(out)), err
 			}
 		}
 		q = p
@@ -854,7 +858,7 @@ func liveRegExpSplit(v *jsvm.Vm, s string, r reRef, lim uint32) (jsvm.Value, err
 	if _, err := push(lstr(v, sub.slice(p, sub.len()))); err != nil {
 		return jsvm.UndefVal(), err
 	}
-	return v.NewArray(out), nil
+	return jsvm.ObjVal(v.NewArrayCopy(out)), nil
 }
 
 // TraceRefs is empty: a live RegExp holds Go strings and its compiled
