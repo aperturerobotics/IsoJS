@@ -460,23 +460,40 @@ func endLoop(v *vm.VM, out []vm.Value, looped bool) []vm.Value {
 }
 
 // Join formats the elements of array id separated by sep, returning "" on cycles.
-func Join(v *vm.VM, id vm.Id, sep string, seen *[]vm.Id) (string, error) {
+func Join(v *vm.VM, id vm.Id, sep string) (string, error) {
+	return join(v, id, sep, nil)
+}
+
+// joinFrame is an array being joined and the frame of the join that
+// reached it: a chain on the stack of the arrays a nested join is inside,
+// which costs no allocation as a slice of them did.
+type joinFrame struct {
+	id vm.Id
+	up *joinFrame
+}
+
+// join is Join inside the joins of up.
+func join(v *vm.VM, id vm.Id, sep string, up *joinFrame) (string, error) {
 	// Detect re-entrant cycles and return an empty string per ECMAScript.
-	for _, s := range *seen {
-		if s == id {
+	for f := up; f != nil; f = f.up {
+		if f.id == id {
 			return "", nil
 		}
 	}
-	*seen = append(*seen, id)
-	defer func() { *seen = (*seen)[:len(*seen)-1] }()
+	here := joinFrame{id: id, up: up}
 	if err := v.Densify(id); err != nil {
 		return "", err
 	}
 
 	// Join the elements, reading the items afresh on each step since a conversion
 	// can change the array. Null, undefined and holes join as nothing.
+	// The text holds a separator and, for most elements, a character or
+	// two per element, so it starts at that size up to 4 KiB: a join of
+	// small numbers or characters allocates its text once, and one of many
+	// empty elements reserves no more than that before it grows.
 	n := len(denseItems(v, id))
 	var b strings.Builder
+	b.Grow(min(n*(len(sep)+2), 4096))
 	for i := 0; i < n; i++ {
 		var el vm.Value = vm.UndefVal()
 		if err := v.BudgetPoint(i, 1023); err != nil {
@@ -497,7 +514,7 @@ func Join(v *vm.VM, id vm.Id, sep string, seen *[]vm.Id) (string, error) {
 			b.WriteString(vm.NumToString(el.Num))
 		case el.Kind == vm.KindObj:
 			if v.IsArray(el) {
-				nested, err := Join(v, el.Obj(), ",", seen)
+				nested, err := join(v, el.Obj(), ",", &here)
 				if err != nil {
 					return "", err
 				}
@@ -551,8 +568,7 @@ func joined(v *vm.VM, id vm.Id, sep vm.Value) (vm.Value, error) {
 		if err != nil {
 			return vm.UndefVal(), err
 		}
-		var seen []vm.Id
-		s, err := Join(v, id, text, &seen)
+		s, err := Join(v, id, text)
 		return v.StrVal(s), err
 	}
 

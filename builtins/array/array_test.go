@@ -54,8 +54,7 @@ func TestArrayStaticsAndJoin(t *testing.T) {
 
 	// Join still guards a self-referential array that host code built.
 	v.Obj(arr.Obj()).Items = append(v.Obj(arr.Obj()).Items, arr)
-	var seen []vm.Id
-	s, err := array.Join(v, arr.Obj(), ",", &seen)
+	s, err := array.Join(v, arr.Obj(), ",")
 	if err != nil || s != "1,2,3," {
 		t.Fatalf("cyclic Join = %q, %v; want '1,2,3,'", s, err)
 	}
