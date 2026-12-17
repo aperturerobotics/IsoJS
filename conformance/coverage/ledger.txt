@@ -1,5 +1,5 @@
 # psychoscript lines no case runs, by class (ledger.py)
-lines 60895 missed 15644 host-files 11251/16761 run-files 4393/44134 unexplained 1715
+lines 60895 missed 15619 host-files 11251/16761 run-files 4368/44134 unexplained 1691
 host branch-closure              400
 host branch:default-arm           25
 host branch:host-token             5
@@ -17,13 +17,13 @@ run  branch-closure              120
 run  branch:default-arm          109
 run  branch:host-token            34
 run  branch:limit                 64
-run  branch:other               1177
+run  branch:other               1153
 run  branch:resume                60
 run  branch:unreachable           50
 run  dead:open-callers            18
 run  dead:proven-callers        1372
 run  dead:run-caller             167
-run  gap:after-diverge           112
+run  gap:after-diverge           111
 run  reason:api-unused            17
 run  reason:cfg-labels             1
 run  reason:cfg-locale-feature      2
@@ -114,8 +114,7 @@ R builtins/mod.rs
   reason:invariant            13  50-55 88 94 102 111 115 122 490
 R builtins/number_locale.rs
   branch-closure               3  219-220 239
-  branch:other                27  50-52 55-57 65-66 68 70-72 75-77 87 90 286 321 325-327 487 701 707 710-711
-  gap:after-diverge            1  507
+  branch:other                 3  286 487 701
   reason:cfg-locale-feature     1  677
   reason:option-locale-provider     5  187-190 192
 R builtins/numfmt.rs
