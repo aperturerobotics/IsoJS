@@ -847,12 +847,6 @@ builtins/regexp.rs 864 invariant new_array always gives an object (regexp.rs 842
 builtins/regexp.rs 893 invariant reading turns a pending read into a prefetch error, so it never returns Ok with reads pending (accessors.rs 1261-1263)
 builtins/regexp.rs 1030 invariant pattern_arg's flags are the constants "", "g" (regexp.rs 1042, 1071, 1116)
 builtins/regexp.rs 1355,1363 invariant a callable replacement returns at regexp.rs 1340, so the loop always has a template and callable is false
-# match, matchAll and split make a new string for every element, even an
-# empty match (probe: "a".repeat(10000001).match(/(?:)/g) and .split(/(?:)/)
-# stop with StringLimitExceeded), so DEFAULT_MAX_STRINGS (4,000,000, vm.rs 32)
-# stops them long before DEFAULT_MAX_ARRAY_LENGTH (10,000,000, ops.rs 15); the
-# runner's limits directive sets only steps, slice and heap (main.rs 94-96).
-builtins/regexp.rs 1055,1094,1420 string-cap the array length cap, behind the string count cap
 
 # exec.rs's task set and timer. A task starts at home only when the run has
 # an offload home: host.rs 1606 passes offload::home(&vm.host.offload), and
@@ -1545,9 +1539,10 @@ builtins/bytes.rs 127,130,167-168 invariant no number read or write meets a BigI
 # (580, typed.rs 233, 407, 945, web.rs 1266).
 builtins/bytes.rs 348,358 invariant a view's store is always a Storage
 # A view is made inside its store and only host.rs lend (1242) empties a
-# store, for a synchronous host call, until take_back (1273). The cases
-# make no host call, so an in-range index always has its bytes.
-builtins/bytes.rs 418,481,488,495,502,510,518,528,562,1162,1339,1673,1732 host-lend a store lent to a host call
+# store, for the body of a synchronous host call. take_back (1273, 1314)
+# refills it before program code runs again, and a blocked call pauses
+# the program (1305), so program code never sees a lent store.
+builtins/bytes.rs 418,481,488,495,502,510,518,528,562,1162,1339,1673,1732 invariant an in-range index of a view has its bytes
 # is_iterable (ops.rs 2980) is true only for a string or an object, and
 # steps_natively is reached only for an iterable (1172-1173, 1214).
 builtins/bytes.rs 1255 invariant the only iterable primitive is a string

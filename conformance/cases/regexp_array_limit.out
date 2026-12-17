@@ -1,0 +1,10 @@
+match-3 3
+match-4 RangeError: Invalid array length
+match-empty 3
+split-3 3
+split-4 RangeError: Invalid array length
+split-lim 2
+matchall-4 RangeError: Invalid array length
+replace-4 bbbb
+str-split-4 RangeError: Invalid array length
+
