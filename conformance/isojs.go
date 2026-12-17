@@ -244,16 +244,37 @@ func thrownKind(v *vm.Vm, thrown vm.Value) string {
 		return "value"
 	}
 
-	// A failure of invalid data or unsupported syntax names its diagnostic
-	// kind, as the reference runner does.
+	// A failure names its diagnostic kind as the reference runner's failure
+	// does: a syntax kind with its location and message, a timeout as
+	// timeout, an execution failure by its error name below, and any other
+	// kind by its Debug form. ParseError, ResultLimitExceeded and Truncated
+	// have no VM kind and arrive as host kinds of those names.
 	if f := v.Heap.Get(thrown.Obj()).Failure(); f != nil {
 		switch f.Kind {
 		case vm.DiagnosticHost:
+			switch f.Name {
+			case "ParseError":
+				return unsupportedFailure(v, thrown)
+			case "ResultLimitExceeded", "Truncated":
+				return f.Name
+			}
 			return "Host(\"" + f.Name + "\")"
 		case vm.DiagnosticInvalidDataValue:
 			return "InvalidDataValue"
 		case vm.DiagnosticUnsupportedSyntax:
 			return unsupportedFailure(v, thrown)
+		case vm.DiagnosticTimeoutExceeded:
+			return "timeout"
+		case vm.DiagnosticSliceExceeded:
+			return "SliceExceeded"
+		case vm.DiagnosticStepExceeded:
+			return "StepExceeded"
+		case vm.DiagnosticObjectLimitExceeded:
+			return "ObjectLimitExceeded"
+		case vm.DiagnosticStringLimitExceeded:
+			return "StringLimitExceeded"
+		case vm.DiagnosticMemoryLimitExceeded:
+			return "MemoryLimitExceeded"
 		}
 	}
 	name := v.GetObj(thrown.Obj(), v.Atoms.Intern("name"))

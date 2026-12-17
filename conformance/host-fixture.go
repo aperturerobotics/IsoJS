@@ -509,8 +509,12 @@ func richError() *hostfunc.HostError {
 		WithField("when", hostfunc.HostValue{Kind: hostfunc.HostDate, NumVal: 86_400_000})
 }
 
-// fixtureThrown is what host.fail(name) throws.
+// fixtureThrown is what host.fail(name) throws. "kind:<k>" is a failure of
+// kind k, so a case can name each of the language's own kinds.
 func fixtureThrown(name string) hostfunc.HostValue {
+	if k, ok := strings.CutPrefix(name, "kind:"); ok {
+		return failure(hostfunc.NewFailure(k, "failure of kind "+k))
+	}
 	switch name {
 	case "error":
 		return errValue(richError())

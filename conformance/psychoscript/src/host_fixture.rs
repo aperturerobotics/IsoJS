@@ -367,8 +367,12 @@ fn rich_error() -> HostError {
         .with_field("when", HostValue::Date(86_400_000.0))
 }
 
-/// thrown is what `host.fail(name)` throws.
+/// thrown is what `host.fail(name)` throws. `"kind:<k>"` is a failure of kind k, so a case can name each of the
+/// language's own kinds.
 fn thrown(name: &str) -> HostValue {
+    if let Some(k) = name.strip_prefix("kind:") {
+        return HostValue::Failure(Failure::new(k, format!("failure of kind {k}")));
+    }
     match name {
         "error" => HostValue::Error(Box::new(rich_error())),
         "located" => HostValue::Located(Box::new(HostError::named("RangeError", "at the call").with_field("code", HostValue::Number(7.0)))),
