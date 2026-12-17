@@ -1,0 +1,3 @@
+clone-two threw TypeError A built-in cannot call the getter or setter 'message' here; read the property into a variable first.
+clone-both threw TypeError A built-in cannot call the getter or setter 'message' here; read the property into a variable first.
+
