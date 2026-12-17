@@ -154,6 +154,37 @@ hot:
 			copyWords(&stk[sp], &stk[base+int(op.A)])
 			copyWords(&stk[sp+1], &stk[base+int(op.B)])
 			sp += 2
+		case OpGetElem:
+			// A present element of a dense array at an in range integer
+			// index replaces the receiver and key, as runFrames' fast path
+			// does; any other read leaves to it. The state is stored around
+			// the leaf call, as for arithSet, so none stays live across it.
+			k := &stk[sp-1]
+			if k.Kind != KindNum {
+				break hot
+			}
+			f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+			p := v.arrayElem(&stk[sp-2], k.Num)
+			pc, budget, sp = f.PC, v.budget, len(v.Stack)
+			if p == nil {
+				break hot
+			}
+			copyWords(&stk[sp-2], p)
+			sp--
+		case OpGetPropLocal:
+			// A dense array's length or an own inline cache hit pushes its
+			// value; anything else leaves to runFrames.
+			if sp == len(stk) {
+				break hot
+			}
+			f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+			p := v.propLeaf(f, &stk[base+int(op.A)], Atom(op.B), int(op.C))
+			pc, budget, sp = f.PC, v.budget, len(v.Stack)
+			if p.Kind == KindUninit {
+				break hot
+			}
+			stk[sp] = p
+			sp++
 		case OpDiv:
 			a, b := &stk[sp-2], &stk[sp-1]
 			if a.Kind != KindNum || b.Kind != KindNum {
@@ -266,6 +297,29 @@ hot:
 				pc = target
 				continue
 			}
+		case OpArithLocalLJump:
+			// The comparison and the OpJumpIfFalse after it: a true result
+			// steps over the jump, and a false one jumps to B. Its own case
+			// keeps the shared jump case above as compiled before the fusion.
+			a, b := &stk[base+int(op.A)], &stk[sp-1]
+			if a.Kind != KindNum || b.Kind != KindNum {
+				break hot
+			}
+			if compareNum(op.Arith, a.Num, b.Num) {
+				sp--
+				pc += 2
+				continue
+			}
+			target := int(op.B)
+			if target <= pc {
+				if budget <= 1 || (resumable && v.SuspendWanted) {
+					break hot
+				}
+				budget--
+			}
+			sp--
+			pc = target
+			continue
 		case OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal:
 			a, b := &stk[base+int(op.A)], &stk[base+int(op.B)]
 			if a.Kind != KindNum || b.Kind != KindNum {
@@ -389,9 +443,10 @@ hot:
 const LoopHot uint8 = 1 << 0
 
 // MarkHotLoops sets LoopHot on each loop back edge in code whose body runHot
-// can run. Engine translation calls it once per function after the code is
-// final; the mark only selects the dispatch loop, so code without it runs the
-// same instructions in runFrames.
+// can run, and fuses that body's comparison and branch pairs. Engine
+// translation calls it once per function after the code is final; the mark
+// only selects the dispatch loop, and runFrames runs a fused pair as its two
+// instructions, so code without the mark runs the same instructions there.
 func MarkHotLoops(code []Op) {
 	for i := range code {
 		op := &code[i]
@@ -413,11 +468,32 @@ func MarkHotLoops(code []Op) {
 		}
 		if hot {
 			op.Flags |= LoopHot
+			fuseHotTests(code[top:i])
 		}
 	}
 }
 
-// hotOp reports whether runHot has a case for c.
+// fuseHotTests rewrites each OpArithLocalL comparison in a hot loop body
+// whose next instruction is the OpJumpIfFalse testing it into
+// OpArithLocalLJump, which runHot runs as one dispatch. The jump stays in
+// place for runFrames and for any jump that lands on it.
+func fuseHotTests(body []Op) {
+	for j := 0; j+1 < len(body); j++ {
+		op, next := &body[j], &body[j+1]
+		if op.Code != OpArithLocalL || next.Code != OpJumpIfFalse {
+			continue
+		}
+		switch op.Arith {
+		case ArithLt, ArithLe, ArithGt, ArithGe, ArithStrictEq, ArithStrictNe:
+			op.Code, op.B = OpArithLocalLJump, next.A
+		}
+	}
+}
+
+// hotOp reports whether runHot has a case for c. Go compiles runHot's switch
+// to a jump table only while its case values are dense, so number a new hot
+// opcode inside the range of the others: OpArithLocalLJump appended after
+// OpRemIStore turned the table into a compare tree and slowed loop_arith 28%.
 func hotOp(c OpCode) bool {
 	switch c {
 	case OpGetLocal, OpSetLocalPop, OpSetLocal, OpInt, OpPop, OpAdd, OpSub, OpMul,
@@ -426,7 +502,7 @@ func hotOp(c OpCode) bool {
 		OpDup, OpGetLocal2, OpDiv, OpDivI, OpSubLocalI, OpDecLocal, OpArithLocals, OpArithSetLocal,
 		OpLt, OpLe, OpGt, OpGe, OpStrictEq, OpStrictNe, OpLocalStore, OpJump, OpJumpIfFalse, OpJumpIfTrue,
 		OpJumpUnlessI, OpJumpUnless, OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal,
-		OpForLoopLe, OpArithLocalI:
+		OpForLoopLe, OpArithLocalI, OpGetElem, OpGetPropLocal, OpArithLocalLJump:
 		return true
 	}
 	return false

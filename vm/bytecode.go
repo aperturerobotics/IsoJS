@@ -205,6 +205,13 @@ const (
 	OpArithLocalL
 	// OpArithLocalR replaces the top with top Arith local[A].
 	OpArithLocalR
+	// OpArithLocalLJump is an OpArithLocalL comparison whose next
+	// instruction is the OpJumpIfFalse that tests it, with that jump's
+	// target in B. MarkHotLoops writes it inside hot loops only: runHot
+	// runs the comparison and the jump as one dispatch, and anywhere else
+	// it is OpArithLocalL, so the OpJumpIfFalse after it still runs. The
+	// compiler and bytecode formats keep the pair.
+	OpArithLocalLJump
 	// OpArithK replaces the top with top Arith string constant A.
 	OpArithK
 	// OpConstArithLocal pushes string constant A Arith local[B].
