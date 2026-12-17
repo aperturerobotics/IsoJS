@@ -232,9 +232,32 @@ func (w *walker) prepare(holder jsvm.Value, key memberKey, val jsvm.Value) (jsvm
 	case jsvm.KindUndef:
 		return val, false, nil
 	case jsvm.KindObj:
-		return val, !w.v.IsCallable(val), nil
+		return val, !w.v.IsCallable(val) && !w.formOmitted(val), nil
 	}
 	return val, true, nil
+}
+
+// formOmitted reports whether val gives itself a JSON form that psychoscript
+// writes as nothing. psychoscript writes a Headers' entries record on a
+// fresh native walk, which gives up, and the Headers with it, when the
+// record would run program code: a program getter for toJSON, or a
+// callable toJSON not built in. The record is an ordinary object whose
+// prototype is Object.prototype and whose keys are lowercased header
+// names, never "toJSON", so its toJSON is Object.prototype's. One chain
+// read per Headers value, none for other objects.
+func (w *walker) formOmitted(val jsvm.Value) bool {
+	// Only a value with a form of its own has a record to write.
+	if _, ok := w.v.Heap.Get(val.Obj()).Data().(jsvm.JSONValued); !ok {
+		return false
+	}
+
+	// Read the record's toJSON as the reference's walk would meet it.
+	proto := w.v.Realm.ObjectProto
+	if w.v.ProgramGetter(proto, w.v.Names.ToJSON) {
+		return true
+	}
+	e := w.readProtoToJSON(proto)
+	return !e.accessor && w.v.IsCallable(e.f) && w.v.Heap.Get(e.f.Obj()).Kind != jsvm.ObjNative
 }
 
 // emit writes a value prepare accepted: objects serialize their members and
