@@ -1,0 +1,15 @@
+sync {"value":7,"done":false}
+sync return undefined false
+gen plain isSupersetOf false
+gen plain isDisjointFrom false
+gen yields isSupersetOf false
+gen yields isDisjointFrom false
+gen throws isSupersetOf RangeError closing
+gen throws isDisjointFrom RangeError closing
+gen returns isSupersetOf true
+gen returns isDisjointFrom false
+goic TypeError no value false
+goic gen 1
+weak goic SyntaxError weak
+weak goic2 3 3
+fresh false false

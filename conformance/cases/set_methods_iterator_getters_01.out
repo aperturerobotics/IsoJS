@@ -1,0 +1,23 @@
+union 1,5 1,2,3,5 next
+union 5,6 1,2,3,5,6 next
+union 1,2,3,4 1,2,3,4 next
+intersection 1,5 1 next
+intersection 5,6  next
+intersection 1,2,3,4 1,2,3 
+difference 1,5 2,3 next
+difference 5,6 1,2,3 next
+difference 1,2,3,4  
+symmetricDifference 1,5 2,3,5 next
+symmetricDifference 5,6 1,2,3,5,6 next
+symmetricDifference 1,2,3,4 4 next
+isSubsetOf 1,5 false 
+isSubsetOf 5,6 false 
+isSubsetOf 1,2,3,4 true 
+isSupersetOf 1,5 false next return closed
+isSupersetOf 5,6 false next return closed
+isSupersetOf 1,2,3,4 false 
+isDisjointFrom 1,5 false next return closed
+isDisjointFrom 5,6 true next
+isDisjointFrom 1,2,3,4 false 
+union RangeError stop
+symmetricDifference RangeError stop

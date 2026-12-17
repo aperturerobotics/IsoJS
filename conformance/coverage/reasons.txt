@@ -740,3 +740,39 @@ builtins/web.rs 316,392,822,843,1074 invariant called only under the matching Ki
 builtins/web.rs 1278,1295 invariant the clone source has the kind its plan was chosen by
 builtins/web.rs 475 invariant init is an object past the check at 464
 builtins/web.rs 1328 invariant EvalError is a global constant a program cannot remove
+
+# builtins/sets.rs guards. setup runs on a fresh realm, before any program,
+# where Map.prototype.constructor and Object.prototype.constructor are the
+# constructors (sets.rs 19, 23). group_by's frame holds the pairs array it
+# allocated (sets.rs 297, slot GROUP_PAIRS), and map_groups and
+# object_groups put only arrays they made under a key (sets.rs 330, 351);
+# object_groups' object has no prototype, so no inherited value is read.
+# Each Set method is made with its index as native data (sets.rs 29), and
+# every Collections frame is entered with one of the six subs family_step
+# names (sets.rs 154, 482, 921, collections.rs 410, 543). close_keys runs
+# only after opened stored the iterator object in SM_ITER (sets.rs 717).
+# get_or_insert_step pushes no handler and resumes no generator, so it is
+# never given Input::Threw or Input::Finished (native.rs 156-159).
+builtins/sets.rs 21,26 invariant setup reads the fresh realm's constructors
+builtins/sets.rs 264,282,327,348 invariant the group arrays are the ones the frame and groups made
+builtins/sets.rs 397,1067 invariant native data and frame subs are set by this file
+builtins/sets.rs 790 invariant close_keys follows opened, which stores an object
+builtins/sets.rs 184-185 invariant the getOrInsertComputed frame catches nothing and resumes no generator
+
+# builtins/numfmt.rs. to_radix passes Fixed::new only the fraction part and
+# the gaps to the neighbouring doubles of a number with a nonzero fraction,
+# all below 1 and at least 2^-1074, so every limb index stays under LIMBS
+# and the shift is never negative (numfmt.rs 263-270); that number is
+# positive, so next_after never steps down from zero. The digit loop
+# (numfmt.rs 275-295) cannot end on a digit the cleanup strips: a 0 digit
+# keeps fraction >= half_last after both are scaled, a radix-1 digit or a
+# first step that rounds up means fraction + half_next > 1 held a step
+# earlier, where the loop would already have stopped.
+builtins/numfmt.rs 184,186,241 invariant Fixed::new gets values in [2^-1074, 1) from a positive number
+builtins/numfmt.rs 299,306,310 invariant the digit loop stops before a digit the cleanup would strip
+# The xsum accumulator overflows its top chunk only after about 2^45 adds of
+# the largest double (chunk 65 gains 2^19 per add), far past the array limit.
+builtins/numfmt.rs 450-451,457 limit the top chunk carries only after about 2^45 maximal adds
+# Every NaN a program holds is the canonical quiet NaN (value.rs 673), so a
+# second NaN's mantissa always equals the first's.
+builtins/numfmt.rs 399 invariant NaNs are canonical, so the payload comparison always holds
