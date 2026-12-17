@@ -189,11 +189,26 @@ hot:
 		case OpGetElem:
 			// A present element of a dense array at an in range integer
 			// index replaces the receiver and key, as runFrames' fast path
-			// does; any other read leaves to it. The state is stored around
-			// the leaf call, as for arithSet, so none stays live across it.
+			// does, and so does an own data property of an ordinary object
+			// at a string key, in its own block so the number read keeps its
+			// code; any other read leaves to runFrames. The state is stored
+			// around each leaf call, as for arithSet, so none stays live
+			// across it.
 			k := &stk[sp-1]
 			if k.Kind != KindNum {
-				break hot
+				if k.Kind != KindStr {
+					break hot
+				}
+				f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+				p := v.keyLeaf(&stk[sp-2], k)
+				pc, budget, sp = f.PC, v.budget, len(v.Stack)
+				if p == nil {
+					break hot
+				}
+				copyWords(&stk[sp-2], p)
+				sp--
+				pc++
+				continue
 			}
 			f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
 			p := v.arrayElem(&stk[sp-2], k.Num)
