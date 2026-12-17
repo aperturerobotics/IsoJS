@@ -794,9 +794,22 @@ builtins/mod.rs 305 cfg-labels the cfg(feature = "labels") block
 # native_data's callers pass the callee their native runs as, or a host
 # function's own made native (host.rs 2953 via own_properties).
 builtins/mod.rs 490 invariant callers pass a native
-# A program reaches this: a measurement inside a global match finds the live
-# heap over the limit (for example: keep 10000 eight-property objects under
-# heap=3000000, then "ab".repeat(200000).match(/ab/g)). IsoJS charges no
-# property bytes and measures only from its debt, so it ends the run after
-# the match; logbook issue 20261216-isojs-vm-never-frees-heap tracks the
-# measurement model, and the case waits for it.
+# iter_result builds by hand only when iter_result_shape fails: the shape
+# table's caps (shape.rs 38-51) must be hit while the value then done edges
+# are not yet cached (shape.rs 411-413, 461-465 return a cached edge before
+# any cap check). 600 distinct root keys, 5000 two key objects from
+# JSON.parse, and both before the first iterator result, still took the
+# shaped path (mod.rs 501 hit, 508 not).
+builtins/mod.rs 508-510 shape-cap needs a full shape table without the cached iterator result edges
+# DecimalFormatter::try_new with compiled data falls back to root for any
+# locale, so its own fallback never runs; Decimal::try_from_str gets Rust's
+# shortest round trip of a finite double or a BigInt's digits (number_locale.rs
+# 235-236), both valid; symbol's signed one always contains the plain one.
+builtins/number_locale.rs 219-220 invariant compiled decimal data covers every locale
+builtins/number_locale.rs 239 invariant the text is always a valid decimal
+builtins/number_locale.rs 286 invariant the signed one contains the unsigned one
+# read_locale_args drops an undefined option (date.rs 1036), so opted holds
+# no Undef, and has() (number_locale.rs 430) is true only for a present one:
+# has_fraction means at least one of the pair reads Some.
+builtins/number_locale.rs 487 invariant has_fraction implies one fraction option is present
+builtins/number_locale.rs 701 invariant read_locale_args skips undefined, date.rs 1036

@@ -1,0 +1,9 @@
+deleted 1 undefined
+number 1 number
+undef 1 undefined
+map 3 string
+await 3 string
+assigned 1 number
+then 2 string
+async 3 string
+rej 1 undefined
