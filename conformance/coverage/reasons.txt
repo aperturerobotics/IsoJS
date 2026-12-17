@@ -918,3 +918,12 @@ promise.rs 570 limit-edge FromSync's close failing on a limit
 # request's promise is queued before complete_step or await_return reads
 # the queue front (promise.rs 795-799, 852-855).
 promise.rs 776,788,793,817,874 invariant async generator guard lets after the kind and queue are known
+
+# Props::Boot exists only in a BootImage (object.rs 1206 freeze_boot, from
+# collector.rs 970 flatten_for_boot), which Runtime::boot_image builds only
+# when boot_modules is not empty (runtime.rs 423). Neither runner sets boot
+# modules, so every Boot arm is a host extension path.
+object.rs 445,462,486,564,581,981-983,1134-1137,1190 host-ext Props::Boot arms, made only for boot_modules (runtime.rs 423)
+# freeze_for_image (object.rs 1145-1163) leaves each image object Empty,
+# Inline1 or Dict, so shared() never meets a Shared image object.
+object.rs 1189 invariant shared() on a Shared image object; freeze_for_image leaves none
