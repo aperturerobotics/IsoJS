@@ -141,7 +141,7 @@ type CallbackRunner struct {
 // PrepareCallback prepares a fast invoker for callee when it is a plain JS
 // closure that does not use rest or arguments objects.
 func (v *Vm) PrepareCallback(callee Value) CallbackRunner {
-	if callee.Kind == KindObj && v.nativeDepth < MaxNativeDepth && len(v.Frames) < MaxDepth {
+	if callee.Kind == KindObj && v.nativeDepth < MaxNativeDepth && v.progDepth() <= MaxDepth {
 		obj := v.Heap.Get(callee.Obj())
 		if obj.Kind == ObjClosure && obj.Closure() != nil {
 			proto := obj.Closure().Proto
@@ -495,6 +495,15 @@ func (v *Vm) callHostOp(fn HostFn, callee Id, this Value, args []Value) execStat
 	return execContinue
 }
 
+// progDepth reports how many program frames are running. Native frames
+// inherit their caller's depth, so the top frame's Depth is the count.
+func (v *Vm) progDepth() int {
+	if len(v.Frames) == 0 {
+		return 0
+	}
+	return int(v.Frames[len(v.Frames)-1].Depth)
+}
+
 // pushFrame appends a call frame to v.Frames and records its call-stack depth.
 func (v *Vm) pushFrame(f *Frame) {
 	// Inherit call-stack depth from the caller, incrementing for non-native frames.
@@ -585,7 +594,7 @@ func setUpvals(dst *[]uint32, up []uint32) {
 // every successful call a 72 byte result.
 func (v *Vm) pushClosureFrame(id Id, fpos int, argc int, isBase, construct bool) (thrown Value, failed bool) {
 	// Enforce the maximum JavaScript call-stack depth.
-	if len(v.Frames) >= MaxDepth {
+	if v.progDepth() > MaxDepth {
 		return v.RangeError("Maximum call stack size exceeded"), true
 	}
 	cl := v.Heap.Get(id).Closure()
@@ -1312,7 +1321,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 			argc := int(op.A)
 			fpos := len(v.Stack) - argc - 2
 			callee := v.Stack[fpos]
-			if callee.Kind == KindObj && v.budget > 1 && len(v.Frames) < MaxDepth {
+			if callee.Kind == KindObj && v.budget > 1 && v.progDepth() <= MaxDepth {
 				cObj := v.Heap.Get(callee.Obj())
 				if cObj.Kind == ObjClosure && cObj.Closure() != nil && cObj.Closure().Proto.inlineCall() {
 					v.budget--

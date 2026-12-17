@@ -1,0 +1,5 @@
+map 5000 RangeError: Maximum call stack size exceeded
+sort 5000 RangeError: Maximum call stack size exceeded
+from 3333 RangeError: Maximum call stack size exceeded
+get 3333 RangeError: Maximum call stack size exceeded
+json 9999 RangeError: Maximum call stack size exceeded

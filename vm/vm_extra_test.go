@@ -375,9 +375,10 @@ func TestVmAdditionalBranchCoverage(t *testing.T) {
 		t.Fatalf("implicit return from non-base callee = %+v, want undefined", r)
 	}
 
-	// callClosure cleans up the stack and returns RangeError when MaxDepth is reached.
+	// callClosure cleans up the stack and returns RangeError once the
+	// program frames running exceed MaxDepth.
 	vDepth := NewDefault()
-	vDepth.Frames = make([]*Frame, MaxDepth)
+	vDepth.Frames = []*Frame{{Depth: MaxDepth + 1}}
 	dObj := NewObj(vDepth.Realm.FunctionProto, ObjClosure)
 	dObj.SetClosure(&ClosureData{Proto: &FuncProto{Code: []Op{{Code: OpReturn}}}, Home: NoID})
 	stackBefore := len(vDepth.Stack)

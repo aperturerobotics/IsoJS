@@ -15,7 +15,9 @@ type NativeFn func(v *Vm, this Value, args []Value, callee Id) Res
 
 // Execution limits and fuel accounting constants.
 const (
-	// MaxDepth is the maximum number of JavaScript frames on the call stack.
+	// MaxDepth bounds the program call stack. Like psychoscript, a closure
+	// call is refused once the program frames already running exceed it;
+	// native frames do not count.
 	MaxDepth = 10_000
 	// DefaultMaxObjects is the live object cap when Limits.MaxObjects is nil,
 	// psychoscript's DEFAULT_MAX_OBJECTS.
@@ -26,8 +28,11 @@ const (
 	// LimitCeiling is the largest live object, live string or array length
 	// cap a Limits may set, psychoscript's LIMIT_CEILING.
 	LimitCeiling = math.MaxUint32 - 65_536
-	// MaxNativeDepth bounds nested native-to-bytecode re-entry.
-	MaxNativeDepth = 400
+	// MaxNativeDepth bounds nested native-to-bytecode re-entry, which runs
+	// on the Go stack. It mirrors psychoscript's cap of three times MaxDepth
+	// frames in all, so program depth rather than this bound stops a
+	// recursion through natives.
+	MaxNativeDepth = 3 * MaxDepth
 	// Fuel is the step count between clock and suspend-request checks.
 	Fuel int32 = 20_000
 	// HandoverFuel is the step count after which queued host calls are started.
