@@ -241,7 +241,15 @@ func (v *Vm) collect() {
 	}
 	v.gc.runs++
 	v.gc.objs, v.gc.strs = v.Heap.clock(), v.Atoms.clock()
-	v.measureHeap(live.bytes)
+
+	// The meter takes the measure only when its debt asked for one, as
+	// psychoscript's heap_point measures only when due (heap.rs 374): a
+	// collection the arenas' pacing or stress requested frees garbage but
+	// leaves the debt to grow, so the pacing never moves the point where a
+	// heap limit ends the run.
+	if v.heapOver() {
+		v.measureHeap(live.bytes)
+	}
 	if v.gc.ruin {
 		objs, strs := v.ruin(&live)
 		v.Heap.compactAccessors()

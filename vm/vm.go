@@ -747,19 +747,33 @@ func (v *Vm) ChargeElements(n int) {
 }
 
 // admitHeap admits n bytes about to be allocated, as psychoscript's
-// heap_admit does before a large backing: when the debt would pass the
-// ceiling it records the memory limit's fatal error and returns false,
-// and the caller allocates nothing. It charges nothing; the allocation
-// charges as usual. A run that already failed admits nothing.
+// heap_admit does before a large backing (heap.rs 305): what would take
+// the debt past the limit is measured first where a collection can run,
+// and refused when the live heap plus n still passes the limit. A refusal
+// records the memory limit's fatal error and returns false, and the
+// caller allocates nothing. It charges nothing; the allocation charges as
+// usual. A run that already failed admits nothing. The ceiling above the
+// limit bounds only allocations no admission precedes, so admission is
+// against the limit itself; the measure costs one mark of the live heap
+// per refused or near-limit admission.
 func (v *Vm) admitHeap(n uint64) bool {
-	// Without a limit everything is admitted; within the ceiling, as long
+	// Without a limit everything is admitted; within the limit, as long
 	// as the run has not failed, so are n bytes.
 	m := v.HeapMeter
 	if m == nil || m.Limit == 0 {
 		return true
 	}
-	if v.Fatal == nil && satAdd(m.Debt, n) <= v.heapCeiling(m) {
+	if v.Fatal == nil && satAdd(m.Debt, n) <= m.Limit {
 		return true
+	}
+
+	// The debt counts garbage the last measure did not see: measure what
+	// is reachable, then admit what fits beside it.
+	if v.Fatal == nil && v.heapCeiling(m) > m.Limit {
+		v.measureInPlace()
+		if v.Fatal == nil && satAdd(m.Debt, n) <= m.Limit {
+			return true
+		}
 	}
 	v.OutOfMemory()
 	return false
