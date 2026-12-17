@@ -258,8 +258,10 @@ func (v *Vm) fromSyncOf(it Value) *asyncFromSync {
 // asyncFromSyncCall returns the promise of an async-from-sync adapter's
 // next, throw or return request: the sync step's value, once awaited, in an
 // iterator result. A missing return answers done with the argument; a
-// missing throw closes the sync iterator and rejects.
-func (v *Vm) asyncFromSyncCall(a *asyncFromSync, kind uint8, arg Value, noArg bool) Value {
+// missing throw closes the sync iterator and rejects. A step that failed the
+// run (v.Fatal set) rejects nothing: its error comes back to throw, as the
+// reference's settle_from_sync and frame steps pass a fatal error on.
+func (v *Vm) asyncFromSyncCall(a *asyncFromSync, kind uint8, arg Value, noArg bool) (Value, *Value) {
 	// Step the sync iterator.
 	made := v.NewPromise()
 	sync := ObjValue(a.sync)
@@ -276,22 +278,24 @@ func (v *Vm) asyncFromSyncCall(a *asyncFromSync, kind uint8, arg Value, noArg bo
 		if missing {
 			if kind == ReqReturn {
 				v.ResolvePromise(made, v.makeIterResult(arg, true))
-				return ObjValue(made)
+				return ObjValue(made), nil
 			}
 			e := v.TypeError(delegateThrowMissing)
 			if closeErr := v.iterClose(sync); closeErr != nil {
 				e = *closeErr
 			}
-			v.RejectPromise(made, e)
-			return ObjValue(made)
+			errVal = &e
 		}
 		if errVal == nil {
 			val, done, errVal = v.iterResultParts(r, kind)
 		}
 	}
 	if errVal != nil {
+		if v.Fatal != nil {
+			return UndefValue(), errVal
+		}
 		v.RejectPromise(made, *errVal)
-		return ObjValue(made)
+		return ObjValue(made), nil
 	}
 
 	// Await the value; a rejection closes the iterator unless it finished.
@@ -301,7 +305,7 @@ func (v *Vm) asyncFromSyncCall(a *asyncFromSync, kind uint8, arg Value, noArg bo
 	}
 	w := v.PromiseResolve(val)
 	v.AddReaction(w, Reaction{Kind: ReactionFromSync, Made: made, Done: done, Close: closeID})
-	return ObjValue(made)
+	return ObjValue(made), nil
 }
 
 // delegateThrowMissing is the TypeError of a delegated iterator without the
@@ -333,7 +337,8 @@ func (v *Vm) asyncClose(it Value) (r Value, skip bool, errVal *Value) {
 		return UndefValue(), true, nil
 	}
 	if a := v.fromSyncOf(it); a != nil {
-		return v.asyncFromSyncCall(a, ReqReturn, UndefValue(), true), false, nil
+		p, errVal := v.asyncFromSyncCall(a, ReqReturn, UndefValue(), true)
+		return p, false, errVal
 	}
 
 	// Call the iterator's return method.

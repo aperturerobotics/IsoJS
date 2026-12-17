@@ -260,7 +260,11 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 			if kind != ReqNext {
 				v.spend(NativeFuel)
 			}
-			v.push(v.asyncFromSyncCall(a, kind, received, op.Flags&delegateNoArg != 0))
+			p, errVal := v.asyncFromSyncCall(a, kind, received, op.Flags&delegateNoArg != 0)
+			if errVal != nil {
+				return v.throwOp(*errVal)
+			}
+			v.push(p)
 			return execContinue
 		}
 		r, missing, errVal := v.delegateCall(it, next, kind, received, op.Flags&delegateNoArg != 0)
