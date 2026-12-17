@@ -2,6 +2,8 @@ package vm
 
 import (
 	"math"
+	"math/rand/v2"
+	"strconv"
 	"testing"
 )
 
@@ -434,5 +436,44 @@ func TestRemFast(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// TestAppendShortFraction checks the short fraction path against strconv's
+// shortest digits on decimals of every scale it tries and past them, their
+// neighbouring floats, and random bit patterns: whenever it answers, its text
+// must be the shortest plain decimal that reads back as x.
+func TestAppendShortFraction(t *testing.T) {
+	// Gather decimals m/10^k, their neighbours, and random finite floats.
+	rng := rand.New(rand.NewPCG(1, 2))
+	var xs []float64
+	for range 200000 {
+		m := float64(rng.Int64N(1_000_000_000_000_000)) / math.Pow(10, float64(rng.IntN(16)))
+		k := rng.IntN(9)
+		x := math.Trunc(m) / math.Pow(10, float64(k))
+		xs = append(xs, x, -x, math.Nextafter(x, 0), math.Nextafter(x, math.Inf(1)))
+		if f := math.Float64frombits(rng.Uint64()); !math.IsNaN(f) && !math.IsInf(f, 0) {
+			xs = append(xs, f)
+		}
+	}
+	xs = append(xs, 0.5, 0.1, 0.3, 0.1+0.2, 1e-6, 1.5e-6, 1e-7, 123456789012345.6, 999999999999999.9, 0.000001, 4.35)
+
+	// Every answer matches strconv's shortest plain form.
+	hits := 0
+	for _, x := range xs {
+		if x == 0 || x == math.Trunc(x) {
+			continue
+		}
+		out, ok := appendShortFraction(nil, x)
+		if !ok {
+			continue
+		}
+		hits++
+		if want := strconv.FormatFloat(x, 'f', -1, 64); string(out) != want {
+			t.Fatalf("appendShortFraction(%v) = %q, want %q", x, out, want)
+		}
+	}
+	if hits < 100000 {
+		t.Fatalf("only %d inputs took the short path", hits)
 	}
 }

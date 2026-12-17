@@ -72,6 +72,38 @@ type walker struct {
 	protos    [2]protoToJSON
 	protoNext int
 	protoOK   bool
+	// keys caches the quoted text and colon written for member keys, by
+	// atom, so records of one shape quote each key once per call. It lives
+	// for one walk, so an atom never outlives the table it names.
+	keys [quotedKeyLen]quotedKey
+}
+
+// quotedKeyLen is the number of keys walker.keys holds, a power of two.
+const quotedKeyLen = 32
+
+// quotedKey is a member key's atom and its text as writeKey writes it. A
+// zero entry, whose text is empty, matches nothing.
+type quotedKey struct {
+	atom jsvm.Atom
+	text string
+}
+
+// writeKey writes member key a, quoted, and the colon after it. The first
+// write of a key in a walk quotes it and keeps the written bytes in
+// w.keys; a later one copies them.
+func (w *walker) writeKey(a jsvm.Atom) {
+	// A hit copies the kept text.
+	e := &w.keys[a%quotedKeyLen]
+	if e.text != "" && e.atom == a {
+		w.out.WriteString(e.text)
+		return
+	}
+
+	// A miss quotes the key and keeps a copy of what it wrote.
+	start := w.out.Len()
+	writeString(w.out, w.v.Atoms.Text(a))
+	w.out.WriteByte(':')
+	*e = quotedKey{atom: a, text: string(w.out.b[start:])}
 }
 
 // protoToJSON is the toJSON that the chain starting at id answers: f, or
@@ -574,8 +606,7 @@ func (w *walker) writeFields(id jsvm.Id, gap, inner string) error {
 				w.out.WriteByte(',')
 			}
 			w.newline(inner)
-			writeString(w.out, w.v.Atoms.Text(e.key))
-			w.out.WriteByte(':')
+			w.writeKey(e.key)
 			if w.opts.indent != "" {
 				w.out.WriteByte(' ')
 			}
@@ -595,8 +626,7 @@ func (w *walker) writeFields(id jsvm.Id, gap, inner string) error {
 			w.out.WriteByte(',')
 		}
 		w.newline(inner)
-		writeString(w.out, w.v.Atoms.Text(e.key))
-		w.out.WriteByte(':')
+		w.writeKey(e.key)
 		if w.opts.indent != "" {
 			w.out.WriteByte(' ')
 		}

@@ -522,6 +522,12 @@ func appendJSNumber(dst []byte, x float64) []byte {
 		return strconv.AppendInt(dst, int64(x), 10)
 	}
 
+	// A short decimal fraction prints from its scaled integer, without the
+	// shortest digits search.
+	if out, ok := appendShortFraction(dst, x); ok {
+		return out
+	}
+
 	// The sign goes first; the rest formats the magnitude.
 	if x < 0 {
 		dst = append(dst, '-')
@@ -573,6 +579,53 @@ func appendJSNumber(dst []byte, x float64) []byte {
 		dst = append(dst, 'e', '+')
 	}
 	return strconv.AppendInt(dst, int64(abs(n-1)), 10)
+}
+
+// fracPow10 holds the powers of ten appendShortFraction scales by, each an
+// exact float64.
+var fracPow10 = [...]float64{1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6}
+
+// appendShortFraction appends x, which is finite and not an integer, as
+// plain decimal digits when it is m/10^k for an integer m with
+// 0 < |m| < 10^15 and k at most 6, and reports whether it did.
+//
+// The text is what Number::toString's shortest digits give. Dividing m by
+// 10^k, both exact, rounds once, as parsing the decimal does, so the check
+// m/10^k == x proves the text reads back as x. It is the shortest such text:
+// below 10^15 one ulp of x is under 0.23 of 10^-k, so no other decimal of
+// at most k fraction digits lies within the half ulp that rounds to x. The
+// scaled product may round onto an integer for a k that is not the least,
+// so trailing zeros are stripped. A value of at least 10^-6 below 10^15
+// lies in the range Number::toString writes without an exponent.
+func appendShortFraction(dst []byte, x float64) ([]byte, bool) {
+	// Find the least scale that makes x an integer which reads back as x.
+	for k := 1; k < len(fracPow10); k++ {
+		m := x * fracPow10[k]
+		if m != math.Trunc(m) || math.Abs(m) >= 1e15 || m/fracPow10[k] != x {
+			continue
+		}
+		mi := int64(math.Abs(m))
+		for mi%10 == 0 {
+			mi /= 10
+			k--
+		}
+
+		// Lay out the digits with the point k from the right, padding a
+		// value below one with zeros after "0.".
+		if x < 0 {
+			dst = append(dst, '-')
+		}
+		var buf [20]byte
+		digits := strconv.AppendInt(buf[:0], mi, 10)
+		if n := len(digits) - k; n > 0 {
+			dst = append(dst, digits[:n]...)
+			dst = append(dst, '.')
+			return append(dst, digits[n:]...), true
+		}
+		dst = appendZeros(append(dst, '0', '.'), k-len(digits))
+		return append(dst, digits...), true
+	}
+	return dst, false
 }
 
 // appendZeros appends n zero digits to dst.
