@@ -3487,7 +3487,7 @@ func (v *Vm) fillProtoIC(ic *ICSlot, id Id, key Atom) {
 	if key == v.Names.Length {
 		return
 	}
-	if _, isIdx := arrayIndex(v.Atoms.Text(key)); isIdx {
+	if _, isIdx := v.Atoms.AtomIndex(key); isIdx {
 		return
 	}
 
@@ -3556,7 +3556,7 @@ func (v *Vm) isStringData(val Value, key Atom) bool {
 	if key == v.Names.Length {
 		return true
 	}
-	idx, ok := arrayIndex(v.Atoms.Text(key))
+	idx, ok := v.Atoms.AtomIndex(key)
 	n, _ := v.Atoms.unitInfo(val.Str())
 	return ok && idx < n
 }
@@ -3573,7 +3573,7 @@ func (v *Vm) execGetPrimitive(val Value, key Atom) execStatus {
 			v.push(NumValue(float64(n)))
 			return execContinue
 		}
-		if idx, ok := arrayIndex(v.Atoms.Text(key)); ok {
+		if idx, ok := v.Atoms.AtomIndex(key); ok {
 			if u, ok := v.Atoms.UnitAt(val.Str(), idx); ok {
 				v.push(v.CharStr(u))
 				return execContinue
@@ -3636,7 +3636,7 @@ func (v *Vm) execGetElem(objVal, key Value) execStatus {
 			if thrown != nil {
 				return v.throwOp(*thrown)
 			}
-			if idx, ok = arrayIndex(v.Atoms.Text(a)); !ok || IsSymbolAtom(a) {
+			if idx, ok = v.Atoms.AtomIndex(a); !ok || IsSymbolAtom(a) {
 				return v.execGetPrimitive(objVal, a)
 			}
 		}
@@ -3809,11 +3809,10 @@ func (v *Vm) hasProperty(id Id, key Atom) bool {
 		if obj.Kind == ObjArray {
 			// Arrays expose their length and in-range indices that are
 			// not holes.
-			name := v.Atoms.Text(key)
-			if name == "length" {
+			if key == v.Names.Length {
 				return true
 			}
-			if idx, ok := arrayIndex(name); ok && idx < len(obj.Items) && obj.Items[idx].Kind != KindUninit {
+			if idx, ok := v.Atoms.AtomIndex(key); ok && idx < len(obj.Items) && obj.Items[idx].Kind != KindUninit {
 				return true
 			}
 		}

@@ -177,13 +177,14 @@ func carve[T any](block *[]T, src []T) []T {
 // no extensible string, so only the source appends to the buffer, past every
 // text the two share.
 func (s *Strings) clone() Strings {
-	// Copy the entry chunks, the atom list, the intern map, the free list
-	// and the clock base.
+	// Copy the entry chunks, the atom list, the intern map, the index atom
+	// bits, the free list and the clock base.
 	return Strings{
-		bufs:      s.bufs.clone(),
-		AtomStrs:  append([]StrID(nil), s.AtomStrs...),
-		Interned:  maps.Clone(s.Interned),
-		free:      append([]StrID(nil), s.free...),
-		clockBase: s.clockBase,
+		bufs:       s.bufs.clone(),
+		AtomStrs:   append([]StrID(nil), s.AtomStrs...),
+		Interned:   maps.Clone(s.Interned),
+		indexAtoms: append([]uint64(nil), s.indexAtoms...),
+		free:       append([]StrID(nil), s.free...),
+		clockBase:  s.clockBase,
 	}
 }

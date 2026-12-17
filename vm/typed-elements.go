@@ -51,7 +51,7 @@ func (v *Vm) typedIndex(key Atom) (int, bool) {
 	if IsSymbolAtom(key) {
 		return 0, false
 	}
-	return arrayIndex(v.Atoms.Text(key))
+	return v.Atoms.AtomIndex(key)
 }
 
 // typedGet reads element idx of typed array id with view b; an index at or

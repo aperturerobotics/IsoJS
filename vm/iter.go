@@ -812,7 +812,7 @@ func (v *Vm) ownEnumKeys(id Id) []Value {
 			if p.Flags&PropEnumerable == 0 || IsSymbolAtom(p.Key) {
 				continue
 			}
-			if isIndexText(v.Atoms.Text(p.Key)) {
+			if _, ok := v.Atoms.AtomIndex(p.Key); ok {
 				return v.sortedEnumKeys(id)
 			}
 			keys = append(keys, v.AtomVal(p.Key))
@@ -843,16 +843,6 @@ func (v *Vm) sortedEnumKeys(id Id) []Value {
 		keys[i] = v.AtomVal(k)
 	}
 	return keys
-}
-
-// isIndexText reports whether key text t is an array index, testing its first
-// byte before parsing, as most names start with a letter.
-func isIndexText(t string) bool {
-	if t == "" || t[0] < '0' || t[0] > '9' {
-		return false
-	}
-	_, ok := arrayIndex(t)
-	return ok
 }
 
 // StepExoticIter advances exotic iterator id over an array or byte view: the
