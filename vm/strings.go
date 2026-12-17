@@ -200,6 +200,12 @@ type Strings struct {
 	// ruin that frees the string drops it in dropStringCaches. It holds no
 	// pointers, so the collector skips it.
 	keyAtoms [keyAtomSlots]keyAtomEntry
+	// indexAtoms holds one bit per atom, set when the atom's text is a
+	// canonical array index, so AtomIndex skips the text of every other
+	// key. noteAtom sets it when an atom is made, and an atom's text never
+	// changes; words past its length read as zero, so it grows only for an
+	// index atom.
+	indexAtoms []uint64
 }
 
 // keyAtomSlots is the size of Strings.keyAtoms, a power of two: enough for
@@ -314,7 +320,39 @@ func (st *Strings) Intern(s string) Atom {
 	a := Atom(len(st.AtomStrs))
 	st.AtomStrs = append(st.AtomStrs, sid)
 	st.Interned[s] = a
+	st.noteAtom(a, s)
 	return a
+}
+
+// noteAtom records in indexAtoms whether new atom a, with text s, is an
+// array index. Only a text starting with a digit is parsed.
+func (st *Strings) noteAtom(a Atom, s string) {
+	// Most names start with a letter and are no index.
+	if s == "" || s[0] < '0' || s[0] > '9' {
+		return
+	}
+	if _, ok := arrayIndex(s); !ok {
+		return
+	}
+
+	// Grow the bitset to the atom's word and set its bit.
+	w := int(a >> 6)
+	if w >= len(st.indexAtoms) {
+		st.indexAtoms = append(st.indexAtoms, make([]uint64, w+1-len(st.indexAtoms))...)
+	}
+	st.indexAtoms[w] |= 1 << (a & 63)
+}
+
+// AtomIndex returns the array index atom a names, with ok false when its
+// text is not a canonical array index, as for every symbol atom. Only an
+// index atom fetches its text.
+func (st *Strings) AtomIndex(a Atom) (int, bool) {
+	// A clear bit answers without the text.
+	w := int(a >> 6)
+	if w >= len(st.indexAtoms) || st.indexAtoms[w]&(1<<(a&63)) == 0 {
+		return 0, false
+	}
+	return arrayIndex(st.Text(a))
 }
 
 // InternCode is Intern for a name in a program's source, whose text the

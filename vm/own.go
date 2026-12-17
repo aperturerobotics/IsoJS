@@ -103,7 +103,7 @@ func (v *Vm) ownSlot(id Id, key Atom) (OwnSlot, bool) {
 		if key == v.Names.Length {
 			return OwnSlot{Value: NumValue(float64(v.arrayLen(obj))), Writable: !frozen}, true
 		}
-		if idx, ok := arrayIndex(v.Atoms.Text(key)); ok && idx < len(obj.Items) {
+		if idx, ok := v.Atoms.AtomIndex(key); ok && idx < len(obj.Items) {
 			if obj.Items[idx].Kind == KindUninit {
 				return OwnSlot{}, false
 			}
@@ -237,8 +237,7 @@ func (v *Vm) appendOwnKeys(dst []Atom, id Id, all bool) []Atom {
 			syms = append(syms, p.Key)
 			continue
 		}
-		text := v.Atoms.Text(p.Key)
-		if idx, ok := arrayIndex(text); ok {
+		if idx, ok := v.Atoms.AtomIndex(p.Key); ok {
 			ints = append(ints, indexKey{idx, p.Key})
 			continue
 		}
@@ -304,7 +303,7 @@ func (v *Vm) IsIndexKey(key Atom) bool {
 	if v.IsSymbolKey(key) {
 		return false
 	}
-	_, ok := arrayIndex(v.Atoms.Text(key))
+	_, ok := v.Atoms.AtomIndex(key)
 	return ok
 }
 

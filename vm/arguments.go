@@ -35,7 +35,7 @@ func (v *Vm) argItem(obj *Obj, key Atom) (int, bool) {
 	if obj.Kind != ObjArguments || len(obj.Items) == 0 {
 		return 0, false
 	}
-	idx, ok := arrayIndex(v.Atoms.Text(key))
+	idx, ok := v.Atoms.AtomIndex(key)
 	return idx, ok && idx < len(obj.Items)
 }
 

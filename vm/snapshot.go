@@ -554,6 +554,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 	for a, sid := range st.AtomStrs {
 		if int(sid) < len(snap.Bufs) && !IsSymbolAtom(Atom(a)) {
 			st.Interned[snap.Bufs[sid]] = Atom(a)
+			st.noteAtom(Atom(a), snap.Bufs[sid])
 		}
 	}
 	v.Atoms = st

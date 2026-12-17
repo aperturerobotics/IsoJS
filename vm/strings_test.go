@@ -4,6 +4,7 @@ import (
 	"math"
 	"math/big"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"unsafe"
@@ -619,4 +620,48 @@ func TestKeyAtomCache(t *testing.T) {
 	if e := st.keyAtoms[id&(keyAtomSlots-1)]; e.id != id+1 || e.a != a {
 		t.Fatal("dropKeyAtoms must keep a reached string")
 	}
+}
+
+// TestAtomIndex checks that AtomIndex answers from the bit noteAtom sets
+// when an atom is made, the same as parsing the atom's text, in a new
+// table, a clone and a restored snapshot.
+func TestAtomIndex(t *testing.T) {
+	// Intern index and non index texts, past one bitset word.
+	v := New(RunHost{}, Limits{}, NewStrings())
+	texts := []string{"0", "7", "42", "4294967294", "4294967295", "01", "-1", "1.5", "1e3", "length", "", "9x"}
+	for i := range 130 {
+		texts = append(texts, strconv.Itoa(i*7), "k"+strconv.Itoa(i))
+	}
+	for _, s := range texts {
+		v.Atoms.Intern(s)
+	}
+
+	// Every atom, symbols included, answers as its text parses.
+	check := func(name string, st *Strings) {
+		t.Helper()
+		for a := range Atom(len(st.AtomStrs)) {
+			want, wantOK := arrayIndex(st.Text(a))
+			wantOK = wantOK && !IsSymbolAtom(a)
+			if got, ok := st.AtomIndex(a); ok != wantOK || got != want && ok {
+				t.Fatalf("%s: AtomIndex(%d %q) = %d, %v; want %d, %v", name, a, st.Text(a), got, ok, want, wantOK)
+			}
+		}
+	}
+	check("interned", &v.Atoms)
+	clone := v.Atoms.clone()
+	check("clone", &clone)
+
+	// A restored table rebuilds the bits from its atom texts.
+	blob, err := v.SaveSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(RunHost{}, Limits{}, NewStrings())
+	if err := r.RestoreSnapshot(blob, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Atoms.indexAtoms) == 0 {
+		t.Fatal("restore must rebuild the index atom bits")
+	}
+	check("restored", &r.Atoms)
 }

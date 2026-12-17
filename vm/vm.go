@@ -1647,7 +1647,7 @@ func (v *Vm) getProp(id Id, key Atom, receiver Value) Res {
 				return Ok(NumValue(float64(len(obj.Items))))
 			}
 			// A hole is no own property; the read goes on to the prototype.
-			if idx, ok := arrayIndex(v.Atoms.Text(key)); ok && idx < len(obj.Items) && obj.Items[idx].Kind != KindUninit {
+			if idx, ok := v.Atoms.AtomIndex(key); ok && idx < len(obj.Items) && obj.Items[idx].Kind != KindUninit {
 				return Ok(obj.Items[idx])
 			}
 		}
@@ -1998,7 +1998,7 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 			}
 			return v.setArrayLength(id, val)
 		}
-		if idx, ok := arrayIndex(v.Atoms.Text(key)); ok {
+		if idx, ok := v.Atoms.AtomIndex(key); ok {
 			if flags&FlagFrozen != 0 {
 				return ErrRes(v.readOnlyError(key))
 			}
@@ -2110,7 +2110,7 @@ func (v *Vm) noteAccessor(key Atom) {
 	if v.indexAccessors {
 		return
 	}
-	if _, ok := arrayIndex(v.Atoms.Text(key)); ok {
+	if _, ok := v.Atoms.AtomIndex(key); ok {
 		v.indexAccessors = true
 	}
 }
@@ -2371,7 +2371,7 @@ func (v *Vm) deleteObjProp(id Id, key Atom) Res {
 		if key == v.Names.Length {
 			return ErrRes(v.cannotDeleteError(key))
 		}
-		if idx, ok := arrayIndex(v.Atoms.Text(key)); ok && idx < len(obj.Items) {
+		if idx, ok := v.Atoms.AtomIndex(key); ok && idx < len(obj.Items) {
 			if fixed {
 				return ErrRes(v.cannotDeleteError(key))
 			}

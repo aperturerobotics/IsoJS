@@ -239,7 +239,7 @@ func (v *Vm) ConvertRead(id Id, key Atom) (Value, error) {
 // index.
 func (v *Vm) HasOwnIndex(id Id) bool {
 	for i := range v.Heap.Get(id).Props.List {
-		if _, ok := arrayIndex(v.Atoms.Text(v.Heap.Get(id).Props.List[i].Key)); ok {
+		if _, ok := v.Atoms.AtomIndex(v.Heap.Get(id).Props.List[i].Key); ok {
 			return true
 		}
 	}

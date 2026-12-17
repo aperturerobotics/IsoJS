@@ -168,7 +168,7 @@ func (v *Vm) DefineOwnProperty(id Id, key Atom, d Descriptor) error {
 		if key == v.Names.Length {
 			return v.defineArrayLength(id, key, &d)
 		}
-		if idx, ok := arrayIndex(v.Atoms.Text(key)); ok {
+		if idx, ok := v.Atoms.AtomIndex(key); ok {
 			return v.defineElement(id, idx, key, cur, exists, &d)
 		}
 	}

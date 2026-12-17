@@ -72,7 +72,7 @@ func (v *Vm) SparseTail(id Id) []IndexValue {
 	var tail []IndexValue
 	for i := range obj.Props.List {
 		p := &obj.Props.List[i]
-		if idx, ok := arrayIndex(v.Atoms.Text(p.Key)); ok {
+		if idx, ok := v.Atoms.AtomIndex(p.Key); ok {
 			tail = append(tail, IndexValue{Index: idx, Value: p.Value})
 		}
 	}
