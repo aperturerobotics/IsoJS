@@ -162,6 +162,11 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		v.Stack[at+1] = UndefValue()
 	case OpGetIter, OpGetAsyncIter:
 		// Open the record; an async one adapts a sync iterator.
+		at := iterSlots(f, op.A)
+		if op.Code == OpGetIter && op.Flags == iterDestructure && v.openArrayRecord(v.top(), at) {
+			v.pop()
+			break
+		}
 		var it, next Value
 		var errVal *Value
 		if op.Code == OpGetAsyncIter {
@@ -172,7 +177,6 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		if errVal != nil {
 			return v.throwOp(*errVal)
 		}
-		at := iterSlots(f, op.A)
 		v.Stack[at] = it
 		v.Stack[at+1] = next
 	case OpIterNext, OpIterStep:
@@ -180,7 +184,14 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		// next value or undefined. A finished record's iterator is cleared,
 		// so nothing closes it again.
 		at := iterSlots(f, op.A)
-		val, ok, errVal := v.iterStep(v.Stack[at], v.Stack[at+1])
+		var val Value
+		var ok bool
+		var errVal *Value
+		if v.arrayRecord(at) {
+			val, ok = v.stepArrayRecord(at)
+		} else {
+			val, ok, errVal = v.iterStep(v.Stack[at], v.Stack[at+1])
+		}
 		if errVal != nil {
 			v.Stack[at] = UndefValue()
 			return v.throwOp(*errVal)
@@ -215,10 +226,14 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		}
 		v.push(r)
 	case OpIterClose, OpIterCloseQuiet:
-		// Take the iterator out of its slot and close it.
+		// Take the iterator out of its slot and close it; an array record
+		// has nothing to close.
 		at := iterSlots(f, op.A)
 		it := v.Stack[at]
 		v.Stack[at] = UndefValue()
+		if v.Stack[at+1].Kind == KindNum {
+			break
+		}
 		if errVal := v.iterClose(it); errVal != nil && op.Code != OpIterCloseQuiet {
 			return v.throwOp(*errVal)
 		}

@@ -637,6 +637,14 @@ func (v *Vm) iterRest(f *Frame, slot uint32) ([]Value, *Value) {
 	var errVal *Value
 	if v.collectsGenerator(v.Stack[at], v.Stack[at+1]) {
 		items, errVal = v.genCollect(v.Stack[at].Obj(), 0)
+	} else if v.arrayRecord(at) {
+		for {
+			val, ok := v.stepArrayRecord(at)
+			if !ok {
+				break
+			}
+			items = append(items, val)
+		}
 	} else {
 		for {
 			val, ok, stepErr := v.iterStepAs(v.Stack[at], v.Stack[at+1], true)
@@ -882,16 +890,8 @@ func (v *Vm) StepExoticIter(id Id) (Value, bool) {
 		}
 		el = v.typedGet(ed.Target, b, idx)
 	} else if t.Kind == ObjArray {
-		switch {
-		case idx < len(t.Items):
-			el = t.Items[idx]
-			if el.Kind == KindUninit {
-				el = UndefValue()
-			}
-		case t.Flags&FlagSparse != 0 && idx < v.arrayLen(t):
-			// A sparse array's far element, or undefined below its length.
-			el = v.farElement(ed.Target, idx)
-		default:
+		var ok bool
+		if el, ok = v.arrayIterElem(ed.Target, t, idx); !ok {
 			ed.Pos = exoticExhausted
 			return UndefValue(), false
 		}
@@ -909,6 +909,63 @@ func (v *Vm) StepExoticIter(id Id) (Value, bool) {
 	default:
 		return v.NewArray([]Value{NumValue(float64(idx)), el}), true
 	}
+}
+
+// arrayIterElem reads array t, which is id, at position idx as its values
+// iterator does, reading its length at each step: a hole reads undefined,
+// and ok is false at or past the length.
+func (v *Vm) arrayIterElem(id Id, t *Obj, idx int) (Value, bool) {
+	switch {
+	case idx < len(t.Items):
+		el := t.Items[idx]
+		if el.Kind == KindUninit {
+			el = UndefValue()
+		}
+		return el, true
+	case t.Flags&FlagSparse != 0 && idx < v.arrayLen(t):
+		// A sparse array's far element, or undefined below its length.
+		return v.farElement(id, idx), true
+	}
+	return UndefValue(), false
+}
+
+// openArrayRecord opens the record of an array pattern over src in the
+// record at stack position at without an iterator object, when src is a
+// plain array the VM walks: the array sits in the iterator slot and the next
+// position, as a number, in the next method's slot, which never holds a
+// number otherwise. Its iterator would be a built-in values iterator, whose
+// open, steps and close cost no fuel and call nothing, so stepping the array
+// in place is the same walk. It reports false, opening nothing, for any
+// other value.
+func (v *Vm) openArrayRecord(src Value, at int) bool {
+	// Only an array without a host source, walked by the VM, qualifies.
+	if src.Kind != KindObj {
+		return false
+	}
+	if obj := v.Heap.Get(src.Obj()); obj.Kind != ObjArray || obj.Data() != nil || !v.arrayWalked(src.Obj()) {
+		return false
+	}
+	v.Stack[at], v.Stack[at+1] = src, NumValue(0)
+	return true
+}
+
+// arrayRecord reports whether the record at stack position at is an open
+// array record from openArrayRecord. A done record's array is cleared, as any
+// finished record's iterator is.
+func (v *Vm) arrayRecord(at int) bool {
+	return v.Stack[at+1].Kind == KindNum && v.Stack[at].Kind == KindObj
+}
+
+// stepArrayRecord steps the open array record at stack position at: the
+// element at its position, advancing it, or ok false at the array's end.
+func (v *Vm) stepArrayRecord(at int) (Value, bool) {
+	// Read at the position and advance past it.
+	id := v.Stack[at].Obj()
+	el, ok := v.arrayIterElem(id, v.Heap.Get(id), int(v.Stack[at+1].Num))
+	if ok {
+		v.Stack[at+1].Num++
+	}
+	return el, ok
 }
 
 // IsIterable reports whether src can be iterated, as psychoscript's
