@@ -968,6 +968,16 @@ func (v *Vm) stepArrayRecord(at int) (Value, bool) {
 	return el, ok
 }
 
+// recordStep steps the record at stack position at, an array record in
+// place and any other through iterStep.
+func (v *Vm) recordStep(at int) (Value, bool, *Value) {
+	if v.arrayRecord(at) {
+		val, ok := v.stepArrayRecord(at)
+		return val, ok, nil
+	}
+	return v.iterStep(v.Stack[at], v.Stack[at+1])
+}
+
 // IsIterable reports whether src can be iterated, as psychoscript's
 // is_iterable does: a string, a built-in collection or iterator, or an object
 // whose Symbol.iterator, found along its chain, is a getter or not nullish.
@@ -1134,9 +1144,22 @@ func (v *Vm) iterResultParts(r Value, kind uint8) (val Value, done bool, errVal 
 // pointer is valid until the array's items next change. A host source, a hole,
 // a sparse tail, the end and every other iterator are left to iterStep.
 func (v *Vm) iterNextFast(at int) *Value {
-	// Only a fresh values iterator the VM runs itself qualifies.
+	// An array record reads its array at its position; otherwise only a
+	// fresh values iterator the VM runs itself qualifies.
 	it := &v.Stack[at]
-	if it.Kind != KindObj || v.Stack[at+1].Kind != KindUndef {
+	if it.Kind != KindObj {
+		return nil
+	}
+	if pos := &v.Stack[at+1]; pos.Kind == KindNum {
+		t := v.Heap.Get(it.Obj())
+		i := int(pos.Num)
+		if i >= len(t.Items) || t.Items[i].Kind == KindUninit {
+			return nil
+		}
+		pos.Num++
+		return &t.Items[i]
+	}
+	if v.Stack[at+1].Kind != KindUndef {
 		return nil
 	}
 	o := v.Heap.Get(it.Obj())

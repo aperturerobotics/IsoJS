@@ -1935,7 +1935,7 @@ func (v *Vm) execIterLoop(f *Frame, op *Op, resumable bool) execStatus {
 	// Step the record; a done or failed step clears it so nothing closes
 	// it again.
 	at := iterSlots(f, op.A)
-	val, ok, errVal := v.iterStep(v.Stack[at], v.Stack[at+1])
+	val, ok, errVal := v.recordStep(at)
 	if errVal != nil {
 		v.Stack[at] = UndefValue()
 		return v.throwOp(*errVal)
