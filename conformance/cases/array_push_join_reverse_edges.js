@@ -17,5 +17,6 @@ t("joinBig", () => Array(20000).fill(10n ** 1000n).join().length);
 t("joinStr", () => Array(20000).fill("x".repeat(1000)).join().length);
 t("joinObj", () => { const s = "x".repeat(1000); return Array(20000).fill({ toString() { return s; } }).join().length; });
 t("joinObjSep", () => ["a", "b"].join({ toString() { return "-"; } }));
+t("tlsLimit", () => { const s = "y".repeat(1000000); return Array(20).fill({ toLocaleString() { return s; } }).toLocaleString().length; });
 t("toStrPending", () => Array.prototype.toString.call({ join: 1 }));
 console.log(JSON.stringify(out));

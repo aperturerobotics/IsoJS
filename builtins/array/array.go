@@ -654,6 +654,12 @@ func aToLocaleString(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Valu
 		if err != nil {
 			return vm.UndefVal(), err
 		}
+
+		// Each converted result is joined within the string limit, as
+		// psychoscript's to_locale_string_step checks (array.rs 1443).
+		if b.Len()+len(s) > vm.MaxStringLen {
+			return vm.UndefVal(), v.ThrowRangeError("Invalid string length")
+		}
 		b.WriteString(s)
 	}
 	return v.StrVal(b.String()), nil
