@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/aperturerobotics/isojs/hostfunc"
 	jsvm "github.com/aperturerobotics/isojs/vm"
@@ -50,7 +51,7 @@ type parser struct {
 // allocates its own storage once, at its final size.
 type stacks struct {
 	items   []jsvm.Value
-	members []member
+	members []jsvm.Field
 }
 
 // maxPooledStack is the most entries a stack keeps when it returns to
@@ -90,14 +91,6 @@ type cachedKey struct {
 	text string
 	atom jsvm.Atom
 	set  bool
-}
-
-// member is a parsed object member waiting for its object to close.
-type member struct {
-	// key is the member's name.
-	key jsvm.Atom
-	// val is the member's value.
-	val jsvm.Value
 }
 
 // parseText parses text as JSON. With snapshots it also returns the root's
@@ -143,19 +136,7 @@ func (p *parser) error() error {
 // value parses one value, recording a primitive's source text when
 // snapshots are on.
 func (p *parser) value() (jsvm.Value, error) {
-	// A container records its own snapshot; a primitive's is its source text.
-	start := p.i
-	val, err := p.token()
-	if err != nil || !p.snapshots || val.Kind == jsvm.KindObj {
-		return val, err
-	}
-	src := p.v.StrVal(p.text[start:p.i])
-	p.snapshot = p.v.NewArray([]jsvm.Value{src, val})
-	return val, nil
-}
-
-// token parses the value starting at i.
-func (p *parser) token() (jsvm.Value, error) {
+	// A container records its own snapshot.
 	if p.i >= len(p.text) {
 		return jsvm.UndefValue(), p.error()
 	}
@@ -164,9 +145,17 @@ func (p *parser) token() (jsvm.Value, error) {
 		return p.object()
 	case '[':
 		return p.array()
-	default:
-		return p.scalar(c)
 	}
+
+	// A primitive's snapshot is its source text.
+	start := p.i
+	val, err := p.scalar(p.text[p.i])
+	if err != nil || !p.snapshots {
+		return val, err
+	}
+	src := p.v.StrVal(p.text[start:p.i])
+	p.snapshot = p.v.NewArray([]jsvm.Value{src, val})
+	return val, nil
 }
 
 // enter opens an array or object, failing past the nesting limit.
@@ -205,11 +194,10 @@ func (p *parser) object() (jsvm.Value, error) {
 	if err := p.enter(); err != nil {
 		return jsvm.UndefValue(), err
 	}
-	id := p.v.NewObject()
 	children, has := p.children()
 	p.ws()
 	if p.i < len(p.text) && p.text[p.i] == '}' {
-		return p.finish(jsvm.ObjValue(id), children, has), nil
+		return p.finish(jsvm.ObjValue(p.v.NewObject()), children, has), nil
 	}
 
 	// Each member is a string key, a colon and a value.
@@ -225,7 +213,7 @@ func (p *parser) object() (jsvm.Value, error) {
 			return jsvm.UndefValue(), err
 		}
 		a := p.intern(key, len(p.members)-mark)
-		p.members = append(p.members, member{a, val})
+		p.members = append(p.members, jsvm.Field{Key: a, Val: val})
 		if has {
 			p.v.Define(children, a, p.snapshot)
 		}
@@ -237,27 +225,24 @@ func (p *parser) object() (jsvm.Value, error) {
 			continue
 		}
 		if p.i < len(p.text) && p.text[p.i] == '}' {
-			p.defineMembers(id, mark)
+			id := p.record(mark)
 			return p.finish(jsvm.ObjValue(id), children, has), nil
 		}
 		return jsvm.UndefValue(), p.error()
 	}
 }
 
-// defineMembers defines the members stacked above mark on object id in
-// order, with its property list sized for them once, and pops them. A
-// repeated key keeps its first position and takes its last value. The
-// members follow the shared shape tree, as an object literal's do, so parsed
-// records with the same keys share inline cache entries.
-func (p *parser) defineMembers(id jsvm.Id, mark int) {
+// record builds the object of the members stacked above mark and pops
+// them. A repeated key keeps its first position and takes its last value.
+// The members follow the shared shape tree, as an object literal's do, so
+// parsed records with the same keys share inline cache entries.
+func (p *parser) record(mark int) jsvm.Id {
 	// Define the members in order, then clear and pop them.
 	ms := p.members[mark:]
-	p.v.ReserveProps(id, len(ms))
-	for _, m := range ms {
-		p.v.DefineLiteral(id, m.key, m.val)
-	}
+	id := p.v.NewRecord(ms)
 	clear(ms)
 	p.members = p.members[:mark]
+	return id
 }
 
 // intern returns the atom for key, the member at position pos of its object,
@@ -292,7 +277,7 @@ func (p *parser) member() (string, error) {
 	if p.i >= len(p.text) || p.text[p.i] != '"' {
 		return "", p.error()
 	}
-	key, err := p.str()
+	key, _, err := p.str()
 	if err != nil {
 		return "", err
 	}
@@ -354,9 +339,12 @@ func (p *parser) scalar(c byte) (jsvm.Value, error) {
 	rest := p.text[p.i:]
 	switch {
 	case c == '"':
-		s, err := p.str()
+		s, ascii, err := p.str()
 		if err != nil {
 			return jsvm.UndefValue(), err
+		}
+		if ascii {
+			return p.v.ASCIIStringVal(s), nil
 		}
 		return p.v.StrVal(s), nil
 	case strings.HasPrefix(rest, "true"):
@@ -462,21 +450,26 @@ func shortDecimal(whole, frac string) (float64, bool) {
 	return float64(m) / exactPow10[k], true
 }
 
-// str parses a string literal at i, decoding its escapes.
-func (p *parser) str() (string, error) {
-	// The common case has no escape and is a slice of the input.
+// str parses a string literal at i, decoding its escapes. It reports
+// whether the text is known to be all ASCII, which it learns for an
+// unescaped literal from the scan that finds its end.
+func (p *parser) str() (string, bool, error) {
+	// The common case has no escape and is a slice of the input; high ORs
+	// together every byte the scan passes.
 	p.i++
 	start := p.i
 	var out strings.Builder
+	var high byte
 	for {
 		// Skip the run of bytes that need no attention, one table load each.
 		i := p.i
 		for i < len(p.text) && strPlain[p.text[i]] {
+			high |= p.text[i]
 			i++
 		}
 		p.i = i
 		if p.i >= len(p.text) {
-			return "", p.error()
+			return "", false, p.error()
 		}
 
 		// The run ends at a quote, an escape or a control character.
@@ -485,18 +478,18 @@ func (p *parser) str() (string, error) {
 			run := p.text[start:p.i]
 			p.i++
 			if out.Len() == 0 {
-				return run, nil
+				return run, high < utf8.RuneSelf, nil
 			}
 			out.WriteString(run)
-			return out.String(), nil
+			return out.String(), false, nil
 		case '\\':
 			out.WriteString(p.text[start:p.i])
 			if err := p.escape(&out); err != nil {
-				return "", err
+				return "", false, err
 			}
 			start = p.i
 		default:
-			return "", p.error()
+			return "", false, p.error()
 		}
 	}
 }
