@@ -27,9 +27,13 @@ func InstallFunction(v *jsvm.Vm) {
 	// Functions have no caller or arguments of their own: both halves of
 	// each accessor throw.
 	for _, key := range []string{"caller", "arguments"} {
+		get := v.NativeFunction("get "+key, 0, liveRestricted, jsvm.UndefValue())
+		set := v.NativeFunction("set "+key, 1, liveRestricted, jsvm.UndefValue())
+		v.Heap.Get(get.Obj()).Flags |= jsvm.FlagRestricted
+		v.Heap.Get(set.Obj()).Flags |= jsvm.FlagRestricted
 		_ = v.DefineOwnProperty(fp, v.Atoms.Intern(key), jsvm.Descriptor{
-			Get:    v.NativeFunction("get "+key, 0, liveRestricted, jsvm.UndefValue()),
-			Set:    v.NativeFunction("set "+key, 1, liveRestricted, jsvm.UndefValue()),
+			Get:    get,
+			Set:    set,
 			HasGet: true, HasSet: true, HasEnumerable: true,
 			Configurable: true, HasConfigurable: true,
 		})

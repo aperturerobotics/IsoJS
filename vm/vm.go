@@ -230,6 +230,13 @@ type Vm struct {
 	// runs, so a built-in accessor can tell a read from a call of its
 	// getter (see AccessorIncompatible); NoID otherwise.
 	getterRead Id
+	// superRead is set while getSuper's read looks for key from superReadBase,
+	// the home object's prototype, and the first readGetter clears it before
+	// any program code runs: a built-in getter that cannot answer the key
+	// then describes superReadBase, as psychoscript's get_super passes the
+	// prototype to accessor_error (classes.rs 373-374).
+	superRead     bool
+	superReadBase Id
 	// argSlab is the block that nativeArgs cuts native call argument
 	// slices from (see nativeArgs).
 	argSlab slab[Value]
@@ -1608,12 +1615,16 @@ func (v *Vm) getProp(id Id, key Atom, receiver Value) Res {
 // built-in getter of that key on receiver's chain, or the accessor error.
 func (v *Vm) readGetter(g Id, key Atom, receiver Value) Res {
 	// A companion under another key defers to the getter that key names.
+	shown := receiver
+	if v.superRead {
+		shown, v.superRead = ObjValue(v.superReadBase), false
+	}
 	obj := v.Heap.Get(g)
 	if obj.Flags&FlagCompanion != 0 {
 		if nd := obj.Native(); nd != nil && nd.Name != "get "+v.Atoms.Text(key) {
 			own := v.builtinGetter(receiver, key)
 			if own == NoID {
-				return ErrRes(v.TypeError(".prototype." + v.Atoms.Text(key) + " called on incompatible receiver " + v.DescribeValue(receiver) + "."))
+				return ErrRes(v.TypeError(".prototype." + v.Atoms.Text(key) + " called on incompatible receiver " + v.DescribeValue(shown) + "."))
 			}
 			g = own
 		}

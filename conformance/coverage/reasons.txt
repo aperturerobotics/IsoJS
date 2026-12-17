@@ -1511,3 +1511,25 @@ conversion.rs 1032 invariant convert_next runs only with a pending request
 # convert_native pushes a native callee (442; vm.rs call sites pass a
 # Kind::Native id); a namespace callee is a host call.
 conversion.rs 1448,1454 invariant the rerun callee is a native function
+
+# Classes. A class object is the closure the compiler emits right before
+# Op::Class (compiler.rs 6108-6110), its prototype property is FIXED
+# (classes.rs 99), and an Error type's prototype cannot be redefined
+# ("Cannot redefine property: prototype"). No program changes an object's
+# prototype after it is made: set_proto's callers are class_op (classes.rs
+# 93), built-in setup (builtins/object.rs 110 120, buffer.rs 177), internal
+# byte stores (typed.rs 961, bytes.rs 617 750) and host.rs 1731, and there is
+# no Object.setPrototypeOf, Reflect or __proto__ setter.
+classes.rs 61,86 invariant a class's or Error type's prototype property is always an object
+classes.rs 97,237,242,273 invariant Op::Class, SetFields and InitStatic get the closures emitted just before them, compiler.rs 6108 6178 6205
+classes.rs 165 invariant DefineMethod follows a method's closure, compiler.rs 6156
+classes.rs 198 invariant NameByKey is emitted only after an anonymous function, compiler.rs 5177 6251
+classes.rs 207-208 invariant the compiler emits only NameByKey(0), compiler.rs 5178 6252
+classes.rs 252,254,546,548 invariant the running frame's callee at base - 2 is a closure, vm.rs 6453 6509 5178
+classes.rs 257-258 invariant InitFields runs only in a constructor compiled with fields, whose class got its initializer from SetFields under the same flag, compiler.rs 3426 6161-6179 6303
+classes.rs 286,288 invariant a spread super() passes its arguments as an array, compiler.rs 6291-6296
+classes.rs 314-319 invariant a derived class's prototype is set once to a class or Error type, classes.rs 93 107-135
+classes.rs 339-340 invariant a home object's prototype is never null: object literals, class prototypes and class constructors keep their prototypes
+classes.rs 343 invariant super compiles only inside methods, which always have a home, compiler.rs 937 943
+classes.rs 400,437-440 invariant super's chain holds only class objects, Error types, Object.prototype and Function.prototype, none of which has a built-in accessor's Uninit slot (builtins/mod.rs 784-790 callers)
+classes.rs 525 invariant the fields function's this is the constructed instance, classes.rs 63 and SuperBind

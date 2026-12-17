@@ -1,0 +1,40 @@
+call-nonstring-name TypeError: Class constructor name() {} cannot be invoked without 'new'
+extend-native-renamed TypeError: Extending the built-in 5 is not supported. Only classes and Error types can be extended.
+key-static-name function
+static-super-caller TypeError: 'caller' and 'arguments' are restricted function properties and cannot be accessed in this context.
+static-super-arguments-put TypeError: Object.prototype.arguments called on incompatible receiver a function.
+static-super-name |0
+static-super-err RangeError|1|undefined
+static-put-length TypeError: Cannot assign to read only property 'length'.
+static-put-name TypeError: Cannot assign to read only property 'name'.
+static-err-put-length TypeError: Cannot assign to read only property 'length'.
+static-err-put-proto TypeError: Cannot assign to read only property 'prototype'.
+inst-super-err RangeError||undefined
+inst-super-err-put Qs
+inst-super-length undefined
+super-put-prim TypeError: Cannot set property x of a number.
+super-put-own-setter 11
+super-put-own-setter-computed 12
+derived-return-undef ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+derived-return-bare ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+static-super-caller-put TypeError: Object.prototype.caller called on incompatible receiver a function.
+copied-restricted-setter TypeError: Object.prototype.caller called on incompatible receiver a data object.
+ran
+name-tostring TypeError: Class constructor T cannot be invoked without 'new'
+name-array TypeError: Class constructor 1,2,3 cannot be invoked without 'new'
+name-object TypeError: Class constructor [object Object] cannot be invoked without 'new'
+name-number TypeError: Class constructor 7 cannot be invoked without 'new'
+name-null TypeError: Class constructor null cannot be invoked without 'new'
+name-getter Class constructor undefined cannot be invoked without 'new' false
+name-throws TypeError: Class constructor  cannot be invoked without 'new'
+name-undefined TypeError: Class constructor undefined cannot be invoked without 'new'
+extend-name-fn TypeError: Extending the built-in function () { [native code] } is not supported. Only classes and Error types can be extended.
+extend-name-getter TypeError: Extending the built-in undefined is not supported. Only classes and Error types can be extended.
+extend-name-deleted TypeError: Extending the built-in  is not supported. Only classes and Error types can be extended.
+url-set http://b.test/p
+url-get TypeError: .prototype.x called on incompatible receiver a data object.
+plain-set TypeError: URL.prototype.href called on incompatible receiver a data object.
+plain-get TypeError: .prototype.x called on incompatible receiver a data object.
+url-set-bad TypeError: URL.href received an invalid value.
+own-copied-get TypeError: .prototype.y called on incompatible receiver a URL.
+proto-copied-get undefined

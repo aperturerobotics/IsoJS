@@ -94,13 +94,22 @@ func (v *Vm) isErrorCtor(id Id) bool {
 	return false
 }
 
-// funcName returns the text of function id's name property, or "" when it is
-// not a string.
+// funcName is the text of function id's name for an error message, as
+// psychoscript's class_call_error and class_parent read it: peek's value (a
+// program getter reads as undefined), and a value that is not a string
+// through ToString, which may call the value's own conversion methods; a
+// conversion that throws gives "".
 func (v *Vm) funcName(id Id) string {
-	if n := v.getObjProp(id, v.Names.Name); n.Kind == KindStr {
+	// A string name is the text; anything else converts quietly.
+	n := v.peek(id, v.Names.Name)
+	if n.Kind == KindStr {
 		return v.Text(n.Str())
 	}
-	return ""
+	s, err := v.ToString(n)
+	if err != nil {
+		return ""
+	}
+	return s
 }
 
 // classCallError is the TypeError of calling class constructor id without new.
@@ -420,7 +429,9 @@ func (v *Vm) getSuper(key Atom, flags uint8) (Value, bool) {
 	}
 
 	// Read from the home's prototype with this as the receiver.
+	v.superRead, v.superReadBase = true, base
 	r := v.getProp(base, key, this)
+	v.superRead = false
 	if r.IsErr {
 		return r.Err, false
 	}
@@ -458,6 +469,9 @@ func (v *Vm) putSuper(key Atom, flags uint8) (Value, bool) {
 			if !ok {
 				return v.TypeError(fmt.Sprintf("Cannot set property %s, which has only a getter.", v.Atoms.Text(key))), false
 			}
+			if fn := v.Heap.Get(s.Obj()); fn.Flags&FlagRestricted != 0 {
+				return v.restrictedSuperWrite(fn.Native(), this), false
+			}
 			if r := v.Call(s, this, []Value{val}); r.IsErr {
 				return r.Err, false
 			}
@@ -476,6 +490,29 @@ func (v *Vm) putSuper(key Atom, flags uint8) (Value, bool) {
 	}
 	v.push(val)
 	return UndefValue(), true
+}
+
+// restrictedSuperWrite is the error of a super write whose setter is a half
+// of Function.prototype's caller or arguments. psychoscript sends it to
+// companion_set, which always fails for such a half: the half's data is
+// undefined, so its owner is heap id 0, Object.prototype, and the message
+// names that owner's constructor and the key after the half's "get " or
+// "set " prefix (accessors.rs 948-998).
+func (v *Vm) restrictedSuperWrite(half *NativeData, this Value) Value {
+	// Name the owner by its constructor's name, read without getters.
+	ctor := ""
+	if c := v.dataProp(v.Realm.ObjectProto, v.Names.Constructor); c.Kind == KindObj {
+		if n := v.dataProp(c.Obj(), v.Names.Name); n.Kind == KindStr {
+			ctor = v.Text(n.Str())
+		}
+	}
+
+	// The key is the half's own name after its "get " or "set " prefix.
+	key := ""
+	if half != nil && len(half.Name) > 4 {
+		key = half.Name[4:]
+	}
+	return v.TypeError(ctor + ".prototype." + key + " called on incompatible receiver " + v.DescribeValue(this) + ".")
 }
 
 // defineField defines class field key on object id as an own enumerable,

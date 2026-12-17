@@ -111,6 +111,10 @@ const (
 	// that OwnSlot has handed out, as psychoscript's own_slot turns the
 	// prototype's slot into companions (see AccessorIncompatible).
 	FlagCompanion
+	// FlagRestricted marks a half of Function.prototype's caller or
+	// arguments accessor, which psychoscript's super write sends through
+	// companion_set rather than calling (see putSuper).
+	FlagRestricted
 )
 
 // Hint is the preferred type for ToPrimitive.
