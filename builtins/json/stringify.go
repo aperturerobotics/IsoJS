@@ -742,7 +742,8 @@ func (w *walker) entries(id jsvm.Id) ([]entry, error) {
 		if obj.Kind == jsvm.ObjError {
 			out = append(out, entry{key: w.v.Names.Name, live: true}, entry{key: w.v.Names.Message, live: true})
 		}
-		for _, k := range w.v.OwnKeys(id) {
+		var buf [16]jsvm.Atom
+		for _, k := range w.v.AppendOwnKeys(buf[:0], id) {
 			if obj.Kind == jsvm.ObjError && (k == w.v.Names.Name || k == w.v.Names.Message) {
 				continue
 			}
@@ -802,8 +803,8 @@ func (w *walker) entries(id jsvm.Id) ([]entry, error) {
 // out in key order, running getters. An error's name and message are left
 // out, as entries writes them first.
 func (w *walker) ownEntries(out []entry, id jsvm.Id, isError bool) ([]entry, error) {
-	keys := w.v.OwnKeys(id)
-	for _, k := range keys {
+	var buf [16]jsvm.Atom
+	for _, k := range w.v.AppendOwnKeys(buf[:0], id) {
 		if isError && (k == w.v.Names.Name || k == w.v.Names.Message) {
 			continue
 		}

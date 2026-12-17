@@ -114,7 +114,8 @@ func ownEntries(v *jsvm.Vm, val jsvm.Value) ([]jsvm.Atom, []jsvm.Value, error) {
 	// An object's keys are listed once, then each is checked as it is reached.
 	var keys []jsvm.Atom
 	var vals []jsvm.Value
-	for _, k := range v.OwnKeys(val.Obj()) {
+	var buf [16]jsvm.Atom
+	for _, k := range v.AppendOwnKeys(buf[:0], val.Obj()) {
 		if s, ok := v.OwnSlot(val.Obj(), k); !ok || !s.Enumerable {
 			continue
 		}
@@ -135,7 +136,8 @@ func liveKeys(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Valu
 		return namespaceNames(v, x.Obj())
 	}
 	if x.Kind == jsvm.KindObj && !isPromise(v, x) {
-		keys := v.OwnKeys(x.Obj())
+		var buf [16]jsvm.Atom
+		keys := v.AppendOwnKeys(buf[:0], x.Obj())
 		out := make([]jsvm.Value, len(keys))
 		for i, k := range keys {
 			out[i] = v.AtomVal(k)

@@ -201,10 +201,14 @@ type indexKey struct {
 // length, a function's length and name,
 // other strings in insertion order, and symbols. With all false it lists only
 // enumerable string keys.
-func (v *Vm) ownKeys(id Id, all bool) []Atom {
+func (v *Vm) ownKeys(id Id, all bool) []Atom { return v.appendOwnKeys(nil, id, all) }
+
+// appendOwnKeys is ownKeys appending to dst, which it grows once to hold
+// every key, so a caller's buffer with room allocates nothing.
+func (v *Vm) appendOwnKeys(dst []Atom, id Id, all bool) []Atom {
 	// An array's present elements come first, in index order.
 	obj := v.Heap.Get(id)
-	out := make([]Atom, 0, len(obj.Items)+len(obj.Props.List)+1)
+	out := slices.Grow(dst, len(obj.Items)+len(obj.Props.List)+1)
 	if obj.Kind == ObjArray || obj.Kind == ObjArguments {
 		for i, el := range obj.Items {
 			if el.Kind != KindUninit {
@@ -307,6 +311,11 @@ func (v *Vm) IsIndexKey(key Atom) bool {
 // OwnKeys returns object id's own enumerable string keys in JavaScript order:
 // integer keys ascending, then the others in insertion order.
 func (v *Vm) OwnKeys(id Id) []Atom { return v.ownKeys(id, false) }
+
+// AppendOwnKeys appends OwnKeys(id) to dst and returns the result, growing
+// dst once when it lacks room: a caller that converts the keys at once can
+// list them in a buffer on its stack.
+func (v *Vm) AppendOwnKeys(dst []Atom, id Id) []Atom { return v.appendOwnKeys(dst, id, false) }
 
 // OwnPropertyKeys returns every own key of object id, enumerable or not, in
 // JavaScript order, ending with the symbol keys.
