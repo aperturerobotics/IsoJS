@@ -277,11 +277,46 @@ const (
 	ArithShr
 	// ArithUShr is the zero-filling right shift.
 	ArithUShr
+	// ArithGt is the greater-than comparison.
+	ArithGt
+	// ArithGe is the greater-than-or-equal comparison.
+	ArithGe
+	// ArithStrictEq is strict equality.
+	ArithStrictEq
+	// ArithStrictNe is strict inequality.
+	ArithStrictNe
 )
 
-// IsComparison reports whether a is a relational comparison.
+// IsComparison reports whether a is a relational or strict equality
+// comparison, whose result is a boolean.
 func (a Arith) IsComparison() bool {
-	return a == ArithLt || a == ArithLe
+	switch a {
+	case ArithLt, ArithLe, ArithGt, ArithGe, ArithStrictEq, ArithStrictNe:
+		return true
+	}
+	return false
+}
+
+// ComparisonOf maps a relational or strict equality OpCode to its Arith
+// kind, for fusing it into the branch that tests it. ArithOf leaves out >,
+// >=, === and !==: as values they run inline in the VM's plain ops, which
+// beat ArithI and the local operand ops on a boolean result.
+func ComparisonOf(op OpCode) (Arith, bool) {
+	switch op {
+	case OpLt:
+		return ArithLt, true
+	case OpLe:
+		return ArithLe, true
+	case OpGt:
+		return ArithGt, true
+	case OpGe:
+		return ArithGe, true
+	case OpStrictEq:
+		return ArithStrictEq, true
+	case OpStrictNe:
+		return ArithStrictNe, true
+	}
+	return ArithNone, false
 }
 
 // ArithOf maps a bytecode OpCode to its corresponding Arith tag, if fusible.
@@ -864,6 +899,14 @@ func ArithOp(code *[]Op, kind Arith, imm *int32) int {
 		op = OpLt
 	case ArithLe:
 		op = OpLe
+	case ArithGt:
+		op = OpGt
+	case ArithGe:
+		op = OpGe
+	case ArithStrictEq:
+		op = OpStrictEq
+	case ArithStrictNe:
+		op = OpStrictNe
 	case ArithMod:
 		op = OpMod
 	case ArithBitAnd:

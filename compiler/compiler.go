@@ -519,9 +519,21 @@ func (c *bytecodeCompiler) emit(op Op) int {
 			}
 		}
 
-		// Lt/Le + JumpIfFalse(t) -> JumpUnless(cmp, t).
+		// Int(k) + cmp + JumpIfFalse(t) -> JumpUnlessI(cmp, k, t), and
+		// cmp + JumpIfFalse(t) -> JumpUnless(cmp, t), for any relational or
+		// strict equality cmp. Int + < or <= already fused into ArithI above;
+		// the other comparisons reach here unfused. No jump may land on the
+		// comparison when the Int folds into it.
 		if op.Code == OpJumpIfFalse {
-			if arith, ok := ArithOf(prev.Code); ok && arith.IsComparison() {
+			if arith, ok := ComparisonOf(prev.Code); ok {
+				if lastIdx >= 1 && f.code[lastIdx-1].Code == OpInt && f.barrier <= lastIdx-1 {
+					k := f.code[lastIdx-1].I
+					f.code[lastIdx-1] = Op{Code: OpJumpUnlessI, A: op.A, Arith: arith, I: k}
+					f.pos[lastIdx-1] = f.pos[lastIdx]
+					f.code = f.code[:lastIdx]
+					f.pos = f.pos[:lastIdx]
+					return lastIdx - 1
+				}
 				f.code[lastIdx] = Op{Code: OpJumpUnless, A: op.A, Arith: arith}
 				return lastIdx
 			}
