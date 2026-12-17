@@ -1,5 +1,5 @@
 # psychoscript lines no case runs, by class (ledger.py)
-lines 60895 missed 14841 host-files 11034/16761 run-files 3807/44134 unexplained 696
+lines 60895 missed 14841 host-files 11034/16761 run-files 3807/44134 unexplained 633
 host branch-closure              336
 host branch:default-arm           25
 host branch:host-token             5
@@ -13,12 +13,12 @@ host dead:proven-callers        5435
 host dead:run-caller            3585
 host gap:after-diverge           278
 host reason:option-promises-await      9
-run  branch-closure               19
-run  branch:default-arm           81
+run  branch-closure               18
+run  branch:default-arm           67
 run  branch:host-token            34
 run  branch:limit                 25
-run  branch:other                501
-run  branch:resume                24
+run  branch:other                454
+run  branch:resume                23
 run  branch:unreachable           50
 run  dead:proven-callers        1322
 run  dead:run-caller              46
@@ -28,7 +28,7 @@ run  reason:cfg-labels             3
 run  reason:cfg-locale-feature      2
 run  reason:gc-pacing              3
 run  reason:host-alloc            13
-run  reason:host-api              80
+run  reason:host-api              83
 run  reason:host-env              18
 run  reason:host-ext              13
 run  reason:host-reuse             1
@@ -38,9 +38,9 @@ run  reason:host-stats             6
 run  reason:host-suspend          65
 run  reason:host-timer             1
 run  reason:host-token            20
-run  reason:invariant            663
+run  reason:invariant            720
 run  reason:limit                  3
-run  reason:limit-edge            11
+run  reason:limit-edge            14
 run  reason:measure-inlined        4
 run  reason:option-clock-wall     10
 run  reason:option-locale-provider     87
@@ -318,16 +318,15 @@ H offload.rs
   dead:run-caller             84  61-68 109-126 128-129 132-140 143-144 146-148 151-152 154-157 159-165 167 169 172-174 178 197-202 206 208-223
   gap:after-diverge            1  130
 R ops.rs
-  branch-closure               1  3376
-  branch:default-arm          14  390 647 1127 1676 1680 1718 2170 2215 2224 2240 2493 2507 3524 3550
   branch:host-token           10  389 593 948 978 986 1297 1516 1783 2485 2541
-  branch:other                57  113 171 452 458 499 638 708 813 985 1086 1089 1142 1146 1308-1309 1332-1334 1336 1338 1349 1379 1754 1805 1883 2140 2173 2244 2285 2325 2349 2489 2503 2628 2634 2718 2729 2872 2883 3109 3270 3296 3334 3351 3372 3422-3423 3433 3450 3464 3486 3537 3554 3581 3607 3616 3665
-  branch:resume                1  3345
+  branch:other                10  452 985 1086 2244 2285 2325 2349 2489 2503 3464
   gap:after-diverge            5  1378 1930 1935 1940 3419
   reason:host-alloc            4  1138-1139 1730-1731
+  reason:host-api              3  2628 2872 2883
   reason:host-session         66  58-59 70-71 312-322 328-347 353-368 374-375 890 1061-1064 1443-1444 1446-1451
   reason:host-token           19  120-128 1553 1555-1556 1646 1648-1653
-  reason:invariant            26  1980-1989 1991 1993-2002 2004-2005 2270-2271 2922
+  reason:invariant            83  113 171 390 458 499 638 647 708 813 1089 1127 1146 1308-1309 1332-1334 1336 1338 1349 1379 1676 1680 1718 1754 1805 1883 1980-1989 1991 1993-2002 2004-2005 2140 2170 2173 2215 2224 2240 2270-2271 2493 2507 2634 2922 3109 3270 3296 3334 3345 3351 3372 3376 3422-3423 3433 3450 3486 3524 3537 3550 3554 3581 3607 3616 3665
+  reason:limit-edge            3  1142 2718 2729
 H program.rs
   branch-closure              89  494 586 588 599 602 609 617 628 632-633 635 637-641 647 662-665 669-670 672 674 678-679 681-688 690-694 697-702 704 717 726-731 733-734 744-749 753-755 759 766-769 771-772 774-775 778 783 788 794-795 797-801 804 807-810
   branch:other                33  135 147 170 193 546 549 551-554 556 560 569 571-574 576-577 942-947 959 961 969 974-977 1024

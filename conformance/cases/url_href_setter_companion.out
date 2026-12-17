@@ -1,0 +1,6 @@
+defined
+https://b.example/y
+https://c.example/z
+TypeError: URL.prototype.href called on incompatible receiver a data object.
+TypeError: URL.prototype.href called on incompatible receiver a data object.
+TypeError: URL.prototype.href called on incompatible receiver a data object.

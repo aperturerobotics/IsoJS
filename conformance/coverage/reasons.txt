@@ -1356,3 +1356,70 @@ vm.rs 7516 invariant the callee slot holds the generator function
 vm.rs 7761 invariant GetIter stores object iterators
 # compare on a non-comparison op: callers pass only comparison ops.
 vm.rs 8688 invariant callers pass comparison ops
+# ops.rs. Probes (/tmp/cov/ops1-18 in the session that added these) read
+# program getters on Symbol.prototype and Promise.prototype, ran setters
+# from Object.assign and callbacks, spread and rested shaped, deleted,
+# large and empty objects and strings, closed sync and async iterators from
+# for await, yield*, Array.from, destructuring, new Map and iterator
+# helpers, grew and cut array lengths under the heap limit, assigned cyclic
+# graphs, and wrote typed array and nullish elements. These stayed at 0.
+# A built-in accessor neither the companion nor the prototype serves: the
+# only built-in accessor of Symbol.prototype is description, served by
+# companion_value, and a promise's missing destructured key reads no
+# accessor in the probes.
+ops.rs 113,171 invariant no unserved built-in accessor exists here
+# primitive_accessor's arm for objects and nullish values: its callers (121,
+# 943, 986) pass only primitives and tokens.
+ops.rs 390 invariant callers pass primitives
+# A program setter met outside an instruction with no fault yet recorded:
+# natives that write run setters through frames before set_obj.
+ops.rs 458 invariant natives run setters by frame
+# An inherited element whose index text was never interned: reads through
+# Object.create over a 50000 element array found the key interned at 489.
+ops.rs 499 invariant indices read by the program are interned first
+# Object.prototype.toString of an async-from-sync iterator, and an
+# iterator kind without a listed tag: the adapter is internal to for await
+# and every iterator kind has its tag.
+ops.rs 638,647 invariant the adapter never reaches the program
+# The inline cycle walk popping the container, and the large walk meeting
+# a kind without values: c.x = d with c three levels inside d is reported
+# from the earlier check, and the large walk enqueues only value holders.
+ops.rs 708,813 invariant the walks screen these cases first
+# Re-matching Kind::Array right after the caller matched it, and lengths of
+# a non-array: set_obj and setArrayLength matched the kind just before.
+ops.rs 1089,1127,1146,1349,1676,1680,1718,1754 invariant the caller matched the array kind
+# Growing a length past the heap: setArrayLength goes sparse first, and the
+# heap limit stops it there (probe with heap=2000000 and length 3e6).
+ops.rs 1142 limit-edge the sparse path meets the heap limit first
+# set_elem's typed array and nullish arms: u[k] = 7, u[j] += 3, null[0] =
+# 1 and z[j] = 1 took the SetElem instruction's own paths.
+ops.rs 1308-1309,1332-1338 invariant the instruction handles these first
+# Defining on a non-ordinary object: literals and class fields define on
+# fresh ordinary objects.
+ops.rs 1379 invariant literal targets are ordinary
+# Shape walks over empty shapes or non-shaped tables: an object with no
+# keys keeps the empty table kind, and the callers dispatch on the kind.
+ops.rs 1805,1883,2170,2173,2215,2224,2240 invariant shaped tables are non-empty
+# namespace_names on a non-namespace: its callers test is_namespace.
+ops.rs 2140 invariant callers test is_namespace
+# string_val failing below the strings cap: the check before it
+# guarantees room, so it returns a string.
+ops.rs 2493,2507 invariant string_val below the cap returns a string
+# A token's primitive, and a host namespace or token compared loosely:
+# tokens and namespaces come only from host APIs.
+ops.rs 2628,2872,2883 host-api tokens and namespaces
+# primitive_of on a primitive: its callers convert objects only.
+ops.rs 2634 invariant callers pass objects
+# Concatenation at the strings cap and its failed concat: the concat
+# instruction checks the cap first (probe with strings=400 stopped there).
+ops.rs 2718,2729 limit-edge the instruction meets the cap first
+# The async-from-sync adapter's return and throw steps, and the iterator
+# steps for kinds the VM walks: for await and yield* take the program's
+# iterators by frame (probes of arrays, sets, maps, strings, generators and
+# custom iterators under next, return and throw requests).
+ops.rs 3109,3270,3296,3334,3345,3351,3372,3376,3422-3423,3433,3450,3486 invariant iterators reach the adapter only by frame
+ops.rs 3524,3537,3550,3554,3581 invariant the iterator kinds have fixed targets
+# iter_step and iter_close on other iterators: Array.from, destructuring,
+# for of, new Set and Iterator.from over helpers and custom iterators with
+# bad next and return results reported from other paths.
+ops.rs 3607,3616,3665 invariant native steps run through other paths

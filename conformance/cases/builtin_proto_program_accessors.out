@@ -1,0 +1,8 @@
+sym getter symbol
+promise getter
+setter a 1
+assigned
+TypeError: Array.prototype.push called on incompatible receiver a data object.
+x set 2
+TypeError: Cannot set property 'only' of a data object which has only a getter.
+=> 0

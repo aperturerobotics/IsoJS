@@ -1,0 +1,12 @@
+bound 1
+bound 2
+1
+TypeError: Iterator next() result must be an object.
+ret called
+Error: map
+ret called
+TypeError: Iterator return() result must be an object.
+ret called
+TypeError: Iterator return() result must be an object.
+ret called
+TypeError: new Map(...) expects [key, value] pairs as entry objects.
