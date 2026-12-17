@@ -53,6 +53,9 @@ func (t *Vm) Clone(host RunHost, limits Limits) *Vm {
 	v.RegExpFactory, v.TypedGet, v.TypedSet = t.RegExpFactory, t.TypedGet, t.TypedSet
 	v.BuiltinText = t.BuiltinText
 
+	// The copied heap brings any index accessor with it.
+	v.indexAccessors = t.indexAccessors
+
 	// What the template made is the clone's built-ins.
 	v.SealBuiltins()
 	return v
