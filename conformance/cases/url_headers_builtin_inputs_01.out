@@ -1,0 +1,22 @@
+set https://a.example/Symbol(Symbol.iterator)?q=1
+set https://a.example/[object%20Object]?q=1
+pathname RangeError Invalid array length.
+search RangeError Invalid array length.
+hash RangeError Invalid string length
+TypeError new Headers(...) expects a record of names to values, iterable [name, value] pairs, or Headers.
+TypeError new Headers(...) expects a record of names to values, iterable [name, value] pairs, or Headers.
+TypeError new Headers(...) expects a record of names to values, iterable [name, value] pairs, or Headers.
+TypeError new Headers(...) expects a record of names to values, iterable [name, value] pairs, or Headers.
+TypeError new Headers(...) expects a record of names to values, iterable [name, value] pairs, or Headers.
+RangeError Invalid array length
+RangeError Invalid array length
+RangeError Invalid array length
+0,0,0,7 1
+Headers TypeError new Headers(...) expects a record of names to values, iterable [name, value] pairs, or Headers.
+URLSearchParams TypeError new URLSearchParams(...) expects a query string, data object, or synchronous iterable pairs.
+Headers TypeError new Headers(...) expects a record of names to values, iterable [name, value] pairs, or Headers.
+URLSearchParams TypeError new URLSearchParams(...) expects a query string, data object, or synchronous iterable pairs.
+Headers TypeError new Headers(...) expects a record of names to values, iterable [name, value] pairs, or Headers.
+URLSearchParams TypeError new URLSearchParams(...) expects a query string, data object, or synchronous iterable pairs.
+Headers TypeError new Headers(...) expects a record of names to values, iterable [name, value] pairs, or Headers.
+URLSearchParams TypeError new URLSearchParams(...) expects a query string, data object, or synchronous iterable pairs.

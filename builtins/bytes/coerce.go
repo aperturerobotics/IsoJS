@@ -87,7 +87,12 @@ type regExpParts interface {
 // arrayText joins array id's elements' BuiltinString texts with commas, an
 // undefined or null element empty, failing past the string limit.
 func arrayText(v *vm.VM, id vm.Id) (string, error) {
-	// Read the elements, holes through the prototype chain, then join them.
+	// Densify as psychoscript's builtin_string does, whose refusal of a
+	// sparse array past the limit reads "Invalid array length.", then read
+	// the elements, holes through the prototype chain, and join them.
+	if err := v.Densify(id); err != nil {
+		return "", err
+	}
 	items, err := ArrayItems(v, id)
 	if err != nil {
 		return "", err
@@ -159,13 +164,17 @@ func ExternalText(s string) string {
 }
 
 // ArrayItems returns array id's elements, a hole read through the
-// prototype chain, after checking the length against the array limit.
+// prototype chain, after checking the length, a sparse array's included,
+// against the array limit and making the array dense, as Buffer does.
 func ArrayItems(v *vm.VM, id vm.Id) ([]vm.Value, error) {
-	// Refuse an array past the limit, then read each element.
-	items := v.Obj(id).Items
-	if len(items) > vm.MaxArrayItems {
+	// Refuse an array past the limit, densify it, then read each element.
+	if v.ArrayLen(id) > vm.MaxArrayItems {
 		return nil, v.ThrowRangeError("Invalid array length")
 	}
+	if err := v.Densify(id); err != nil {
+		return nil, err
+	}
+	items := v.Obj(id).Items
 	out := make([]vm.Value, len(items))
 	for i, it := range items {
 		if it.Kind == vm.KindUninit {

@@ -720,3 +720,23 @@ value.rs 45 invariant callers read slots they wrote as numbers
 # Value::Uninit is never thrown (see the host-suspend note above), so a
 # thrown value compared by same_value is never Uninit.
 stack.rs 24 invariant a thrown value is never Value::Uninit
+
+# builtins/web.rs kind guards. Each of these re-reads an object whose kind
+# the caller has fixed: new_url and url_set write the SearchParams the URL
+# made (web.rs 196-199, its params field); the Pairs frame's rows, each
+# row's parts and the for-of parts are arrays the frame allocated, holding
+# strings it pushed (web.rs 520-561, 620-633); params_text, params_size,
+# iter_step and headers_inspect are called only under a matching Kind arm
+# or after this_params (builtins/mod.rs 680, exotic.rs 34, 98-99, 139,
+# iterator.rs 36-38, web.rs 797); url_set runs only from the Kind::Url arm
+# (exotic.rs 45); clone_value's copies are the Set and Map it allocated
+# from a source of that kind (web.rs 1268-1305); read_pairs' init is an
+# object past the check at 464. EvalError is a global constant, which a
+# program can neither assign (it is const) nor delete (there is no
+# globalThis), so its prototype read always finds it.
+builtins/web.rs 207,366,535,633,1286,1304 invariant the kind was fixed when the object was allocated
+builtins/web.rs 547,550,561 invariant the Pairs frame's rows and parts are arrays of strings it built
+builtins/web.rs 316,392,822,843,1074 invariant called only under the matching Kind arm
+builtins/web.rs 1278,1295 invariant the clone source has the kind its plan was chosen by
+builtins/web.rs 475 invariant init is an object past the check at 464
+builtins/web.rs 1328 invariant EvalError is a global constant a program cannot remove

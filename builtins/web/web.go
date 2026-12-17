@@ -121,13 +121,18 @@ func jsText(m *vm.VM, s string) vm.Value {
 }
 
 // isRuntimeReference reports whether v is an object other than an ordinary
-// object, an array or an error.
+// object, an array or an error, as psychoscript's is_runtime_reference. A
+// RegExp is an ordinary object carrying its payload here but its own kind
+// there, so an ordinary object with a payload counts as a reference.
 func isRuntimeReference(m *vm.VM, v vm.Value) bool {
 	if v.Kind != vm.KindObj {
 		return false
 	}
-	switch m.Obj(v.Obj()).Kind {
-	case vm.ObjOrdinary, vm.ObjArray, vm.ObjError:
+	obj := m.Obj(v.Obj())
+	switch obj.Kind {
+	case vm.ObjOrdinary:
+		return obj.Data() != nil
+	case vm.ObjArray, vm.ObjError:
 		return false
 	}
 	return true
