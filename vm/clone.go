@@ -93,11 +93,14 @@ func (v *Vm) checkTemplate() {
 func (h *Heap) clone() Heap {
 	// Size one block for each kind of list, and one for native payloads.
 	objs := h.objs.clone()
-	props, index, items, natives := 0, 0, 0, 0
+	props, index, indexed, items, natives := 0, 0, 0, 0, 0
 	for i := range objs.Len() {
 		o := objs.At(i)
 		props += len(o.Props.List)
-		index += len(o.Props.index)
+		if o.Props.index != nil {
+			index += len(*o.Props.index)
+			indexed++
+		}
 		items += len(o.Items)
 		if o.Payload != nil {
 			natives++
@@ -105,6 +108,7 @@ func (h *Heap) clone() Heap {
 	}
 	propBlock := make([]Prop, 0, props)
 	indexBlock := make([]int32, 0, index)
+	indexHeads := make([][]int32, indexed)
 	itemBlock := make([]Value, 0, items)
 	nativeBlock := make([]NativeData, natives)
 
@@ -113,7 +117,9 @@ func (h *Heap) clone() Heap {
 		o := objs.At(i)
 		o.Props.List = carve(&propBlock, o.Props.List)
 		if o.Props.index != nil {
-			o.Props.index = carve(&indexBlock, o.Props.index)
+			indexHeads[0] = carve(&indexBlock, *o.Props.index)
+			o.Props.index = &indexHeads[0]
+			indexHeads = indexHeads[1:]
 		}
 		if o.Items != nil {
 			o.Items = carve(&itemBlock, o.Items)

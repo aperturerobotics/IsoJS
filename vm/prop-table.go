@@ -11,8 +11,11 @@ type PropTable struct {
 	// number of slots, at least twice len(List), each holding a position in
 	// List plus one, or zero for an empty slot. A key's probe sequence starts
 	// at indexSlot and steps by one; Delete keeps every run unbroken (see
-	// indexRemove).
-	index []int32
+	// indexRemove). The slots sit behind a pointer, so a table without
+	// an index, nearly every object's, spends one word on it instead of a
+	// slice's three; each Obj is 16 bytes smaller. Tables are not copied by
+	// value, and Heap.clone gives each copy its own slots.
+	index *[]int32
 	// Shape names the key sequence of List for inline caches, so two tables
 	// with the same nonzero Shape hold the same keys in the same order. Zero
 	// names nothing. PushNew, Set adding a key and Delete removing one clear
@@ -40,9 +43,10 @@ func (pt *PropTable) Get(key Atom) (*Prop, bool) {
 func (pt *PropTable) Find(key Atom) int {
 	if pt.index != nil {
 		// Probe until key's entry or an empty slot; the index is never full.
-		mask := uint32(len(pt.index) - 1)
+		index := *pt.index
+		mask := uint32(len(index) - 1)
 		for s := indexSlot(key, mask); ; s = (s + 1) & mask {
-			e := pt.index[s]
+			e := index[s]
 			if e == 0 {
 				return -1
 			}
@@ -94,7 +98,7 @@ func (pt *PropTable) PushNew(key Atom, val Value, flags PropFlags) {
 	// Index the key once the list is long enough to need it.
 	n++
 	switch {
-	case pt.index != nil && 2*n <= len(pt.index):
+	case pt.index != nil && 2*n <= len(*pt.index):
 		pt.indexInsert(key, int32(n))
 	case n > propIndexMin:
 		pt.reindex()
@@ -104,12 +108,14 @@ func (pt *PropTable) PushNew(key Atom, val Value, flags PropFlags) {
 // indexInsert records List position pos-1 for key in the first empty slot
 // of key's probe sequence.
 func (pt *PropTable) indexInsert(key Atom, pos int32) {
-	mask := uint32(len(pt.index) - 1)
+	// Probe from key's home slot to the first empty one and fill it.
+	index := *pt.index
+	mask := uint32(len(index) - 1)
 	s := indexSlot(key, mask)
-	for pt.index[s] != 0 {
+	for index[s] != 0 {
 		s = (s + 1) & mask
 	}
-	pt.index[s] = pos
+	index[s] = pos
 }
 
 // reindex rebuilds the index for List. The index is sized for the list's
@@ -120,11 +126,15 @@ func (pt *PropTable) reindex() {
 	for size < 2*max(cap(pt.List), len(pt.List)) {
 		size *= 2
 	}
-	if cap(pt.index) >= size {
-		pt.index = pt.index[:size]
-		clear(pt.index)
-	} else {
-		pt.index = make([]int32, size)
+	switch {
+	case pt.index == nil:
+		index := make([]int32, size)
+		pt.index = &index
+	case cap(*pt.index) >= size:
+		*pt.index = (*pt.index)[:size]
+		clear(*pt.index)
+	default:
+		*pt.index = make([]int32, size)
 	}
 	for i := range pt.List {
 		pt.indexInsert(pt.List[i].Key, int32(i+1))
@@ -147,7 +157,7 @@ func (pt *PropTable) Delete(key Atom) bool {
 		// position, while List still holds the keys the entries name.
 		pt.indexRemove(pt.indexFind(key))
 		for i := idx + 1; i < len(pt.List); i++ {
-			pt.index[pt.indexFind(pt.List[i].Key)]--
+			(*pt.index)[pt.indexFind(pt.List[i].Key)]--
 		}
 	}
 	pt.List = append(pt.List[:idx], pt.List[idx+1:]...)
@@ -156,9 +166,11 @@ func (pt *PropTable) Delete(key Atom) bool {
 
 // indexFind returns the slot of key, which the index must hold.
 func (pt *PropTable) indexFind(key Atom) uint32 {
-	mask := uint32(len(pt.index) - 1)
+	// Probe from key's home slot to the slot naming key.
+	index := *pt.index
+	mask := uint32(len(index) - 1)
 	s := indexSlot(key, mask)
-	for pt.List[pt.index[s]-1].Key != key {
+	for pt.List[index[s]-1].Key != key {
 		s = (s + 1) & mask
 	}
 	return s
@@ -169,12 +181,13 @@ func (pt *PropTable) indexFind(key Atom) uint32 {
 // moves into the hole, so every remaining key stays reachable from its home
 // slot without crossing an empty slot.
 func (pt *PropTable) indexRemove(s uint32) {
-	mask := uint32(len(pt.index) - 1)
-	pt.index[s] = 0
-	for j := (s + 1) & mask; pt.index[j] != 0; j = (j + 1) & mask {
-		home := indexSlot(pt.List[pt.index[j]-1].Key, mask)
+	index := *pt.index
+	mask := uint32(len(index) - 1)
+	index[s] = 0
+	for j := (s + 1) & mask; index[j] != 0; j = (j + 1) & mask {
+		home := indexSlot(pt.List[index[j]-1].Key, mask)
 		if (j-home)&mask >= (j-s)&mask {
-			pt.index[s], pt.index[j] = pt.index[j], 0
+			index[s], index[j] = index[j], 0
 			s = j
 		}
 	}
