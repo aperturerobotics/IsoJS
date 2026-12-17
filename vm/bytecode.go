@@ -241,6 +241,10 @@ const (
 	OpJumpIfNotNullishKeep
 	// OpJumpIfNotUndef jumps to A when the top is not undefined.
 	OpJumpIfNotUndef
+	// OpJumpNullish pops the top and jumps to A when it is null or
+	// undefined, or with B set when it is neither: x == null and x != null
+	// before a branch, which no other value loosely equals.
+	OpJumpNullish
 	// OpJumpUnless pops a b and jumps to A when a Arith b is false.
 	OpJumpUnless
 	// OpJumpUnlessI pops a and jumps to A when a Arith Imm is false.

@@ -1,0 +1,22 @@
+eq,eq,eq,eq,eq,a,a,b,b,eq,eq,eq,eq,true
+eq,eq,eq,eq,eq,a,a,b,b,eq,eq,eq,eq,true
+ne,ne,ne,ne,ne,b,a,a,b,ne,ne,ne,ne,false
+ne,ne,ne,ne,ne,b,a,a,b,ne,ne,ne,ne,false
+ne,ne,ne,ne,ne,b,a,a,b,ne,ne,ne,ne,false
+ne,ne,ne,ne,ne,b,a,a,b,ne,ne,ne,ne,false
+ne,ne,ne,ne,ne,b,a,a,b,ne,ne,ne,ne,false
+ne,ne,ne,ne,ne,b,a,a,b,ne,ne,ne,ne,false
+ne,ne,ne,ne,ne,b,a,a,b,ne,ne,ne,ne,false
+ne,ne,ne,ne,ne,b,a,a,b,ne,ne,ne,ne,false
+ne,ne,ne,ne,ne,b,a,a,b,ne,ne,ne,ne,false
+ne,ne,ne,ne,ne,b,a,a,b,ne,ne,ne,ne,false
+ne,ne,ne,ne,ne,b,a,a,b,ne,ne,ne,ne,false
+ne,ne,ne,ne,ne,b,a,a,b,ne,ne,ne,ne,false
+ne,ne,ne,ne,ne,b,a,a,b,ne,ne,ne,ne,false
+ne,ne,ne,ne,ne,b,a,a,b,ne,ne,ne,ne,false
+ne,ne,ne,ne,ne,b,a,a,b,ne,ne,ne,ne,false
+ne,ne,ne,ne,ne,b,a,a,b,ne,ne,ne,ne,false
+ne,ne,ne,ne,ne,b,a,a,b,ne,ne,ne,ne,false
+947114 2004 3 3
+450002000 0 300000
+3 5

@@ -1839,7 +1839,7 @@ func (v *Vm) execOp(f *Frame, op *Op, resumable bool) execStatus {
 
 	// Control flow.
 	case OpJump, OpJumpIfFalse, OpJumpIfTrue, OpJumpIfFalseKeep, OpJumpIfTrueKeep,
-		OpJumpIfNotNullishKeep, OpJumpIfNotUndef, OpJumpUnless, OpJumpUnlessI,
+		OpJumpIfNotNullishKeep, OpJumpIfNotUndef, OpJumpNullish, OpJumpUnless, OpJumpUnlessI,
 		OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal:
 		return v.execJumpOp(f, op, resumable)
 
@@ -2590,6 +2590,9 @@ func (v *Vm) execJumpOp(f *Frame, op *Op, resumable bool) execStatus {
 		take = k != KindNull && k != KindUndef
 	case OpJumpIfNotUndef:
 		take = v.top().Kind != KindUndef
+	case OpJumpNullish:
+		k := v.pop().Kind
+		take = (k == KindNull || k == KindUndef) != (op.B != 0)
 	case OpJumpUnless:
 		b := v.pop()
 		a := v.pop()

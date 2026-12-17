@@ -519,6 +519,25 @@ func (c *bytecodeCompiler) emit(op Op) int {
 			}
 		}
 
+		// Null or Undef + Eq or Ne + JumpIfFalse or JumpIfTrue(t) ->
+		// JumpNullish(t): a loose test against null or undefined is true for
+		// exactly those two, never converts or throws, and so needs only the
+		// kind of the value under it. B selects jumping when it is neither.
+		if (op.Code == OpJumpIfFalse || op.Code == OpJumpIfTrue) && (prev.Code == OpEq || prev.Code == OpNe) &&
+			lastIdx >= 1 && f.barrier <= lastIdx-1 {
+			if k := f.code[lastIdx-1].Code; k == OpNull || k == OpUndef {
+				var notNullish uint32
+				if (prev.Code == OpEq) == (op.Code == OpJumpIfFalse) {
+					notNullish = 1
+				}
+				f.code[lastIdx-1] = Op{Code: OpJumpNullish, A: op.A, B: notNullish}
+				f.pos[lastIdx-1] = f.pos[lastIdx]
+				f.code = f.code[:lastIdx]
+				f.pos = f.pos[:lastIdx]
+				return lastIdx - 1
+			}
+		}
+
 		// Int(k) + cmp + JumpIfFalse(t) -> JumpUnlessI(cmp, k, t), and
 		// cmp + JumpIfFalse(t) -> JumpUnless(cmp, t), for any relational or
 		// strict equality cmp. Int + < or <= already fused into ArithI above;
@@ -767,7 +786,7 @@ func threadJumps(code []Op) {
 func jumpWithTarget(c OpCode) bool {
 	switch c {
 	case OpJump, OpJumpIfFalse, OpJumpIfFalseKeep, OpJumpIfTrue, OpJumpIfTrueKeep,
-		OpJumpIfNotNullishKeep, OpJumpIfNotUndef, OpJumpUnless, OpJumpUnlessI,
+		OpJumpIfNotNullishKeep, OpJumpIfNotUndef, OpJumpNullish, OpJumpUnless, OpJumpUnlessI,
 		OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal:
 		return true
 	}
