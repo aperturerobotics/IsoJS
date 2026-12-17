@@ -406,6 +406,9 @@ const (
 	OpGetProp
 	// OpGetPropLocal pushes property atom B of local A, using inline cache slot C.
 	OpGetPropLocal
+	// OpTeeGetProp stores the top into local A and replaces it with its
+	// property atom B, using inline cache slot C: TeeLocal(A) then GetProp(B).
+	OpTeeGetProp
 	// OpGetPropW pops a value and pushes its property named by atom A, without an inline cache slot.
 	OpGetPropW
 	// OpSetProp writes property atom A, using inline-cache slot B: obj v -> v.
@@ -430,6 +433,10 @@ const (
 	// OpGetMethod reads method atom A for a call, using inline-cache slot B,
 	// and keeps the receiver above it: obj -> f obj.
 	OpGetMethod
+	// OpGetMethodLocal reads method atom A of local C for a call, using
+	// inline-cache slot B, and pushes it under the local's value: -> f obj.
+	// It is GetLocal(C) then GetMethod(A) in one instruction.
+	OpGetMethodLocal
 	// OpDefineField defines data property atom A on the object literal under the value.
 	OpDefineField
 	// OpDefineElem defines a computed-key data property on an object literal.
@@ -798,10 +805,10 @@ func AssignICSlots(code []Op) uint32 {
 	var next uint32
 	for i := range code {
 		switch code[i].Code {
-		case OpGetProp, OpGetPropW, OpSetProp, OpGetMethod, OpGetPropThis, OpSetPropThis, OpNewLiteral:
+		case OpGetProp, OpGetPropW, OpSetProp, OpGetMethod, OpGetMethodLocal, OpGetPropThis, OpSetPropThis, OpNewLiteral:
 			code[i].B = next
 			next++
-		case OpGetPropLocal:
+		case OpGetPropLocal, OpTeeGetProp:
 			code[i].C = next
 			next++
 		}

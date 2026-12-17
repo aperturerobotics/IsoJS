@@ -1585,10 +1585,16 @@ func TestThreadJumps(t *testing.T) {
 
 func TestLoopPeepholes(t *testing.T) {
 	// A literal bound fuses into ForLoopLt, x % k into ArithI, a discarded
-	// assignment drops its Dup and Pop, and a store then load of the same
-	// local becomes one TeeLocal.
+	// assignment drops its Dup and Pop, a store then load of the same local
+	// becomes one TeeLocal, and a TeeLocal then a property read becomes one
+	// TeeGetProp.
 	_, _, f := compileF(t, "function f(g) { let s = 0; for (let i = 0; i < 1e6; i++) s = (s + i) % 7; const o = g(s); return o.x }")
-	requireOps(t, f, "loop", OpForLoopLt, OpArithI, OpTeeLocal)
+	requireOps(t, f, "loop", OpForLoopLt, OpArithI, OpTeeGetProp)
+	if hasOp(f, OpTeeLocal) || hasOp(f, OpGetProp) {
+		t.Fatalf("store then property read kept TeeLocal or GetProp: %+v", f.Code)
+	}
+	_, _, tee := compileF(t, "function f(g, h) { const o = g(); return o[h] }")
+	requireOps(t, tee, "store then element read", OpTeeLocal, OpGetElem)
 	if hasOp(f, OpDup) || hasOp(f, OpPop) || hasOp(f, OpJump) || hasOp(f, OpMod) {
 		t.Fatalf("loop peepholes left a Dup, Pop, Jump or Mod: %+v", f.Code)
 	}
@@ -1601,11 +1607,19 @@ func TestLoopPeepholes(t *testing.T) {
 
 func TestMethodCallShape(t *testing.T) {
 	// A named method call loads the method under its receiver in one
-	// GetMethod; only computed method names still Dup and Swap.
+	// GetMethod, or one GetMethodLocal when the receiver is a local; only
+	// computed method names still Dup and Swap.
 	_, _, f := compileF(t, "function f(o) { return o.m(1) }")
-	requireOps(t, f, "method call", OpGetMethod, OpCall)
-	if hasOp(f, OpDup) || hasOp(f, OpSwap) {
-		t.Fatalf("named method call kept a Dup or Swap: %+v", f.Code)
+	requireOps(t, f, "method call", OpGetMethodLocal, OpCall)
+	if hasOp(f, OpDup) || hasOp(f, OpSwap) || hasOp(f, OpGetLocal) || hasOp(f, OpGetMethod) {
+		t.Fatalf("named method call on a local kept a Dup, Swap or GetLocal: %+v", f.Code)
+	}
+	_, _, p := compileF(t, "function f(o) { return o.p.m(1) }")
+	requireOps(t, p, "method call on a property", OpGetMethod, OpCall)
+	_, _, two := compileF(t, "function f(g, a, o) { return g(a, o.m(1)) }")
+	requireOps(t, two, "method call after a local", OpGetMethodLocal, OpCall)
+	if hasOp(two, OpGetMethod) || hasOp(two, OpGetLocal2) {
+		t.Fatalf("method call after a local kept GetLocal2 then GetMethod: %+v", two.Code)
 	}
 	_, _, g := compileF(t, "function f(o, k) { return o[k](1) }")
 	requireOps(t, g, "computed method call", OpDup, OpGetElem, OpSwap, OpCall)

@@ -442,6 +442,29 @@ func (c *bytecodeCompiler) emit(op Op) int {
 			return lastIdx
 		}
 
+		// GetLocal(i) + GetMethod(a, _) -> GetMethodLocal(a, _, i).
+		if prev.Code == OpGetLocal && prev.Flags == 0 && op.Code == OpGetMethod {
+			f.pos[lastIdx] = pos
+			f.code[lastIdx] = Op{Code: OpGetMethodLocal, A: op.A, C: prev.A}
+			return lastIdx
+		}
+
+		// GetLocal2(a, b) + GetMethod(k, _) -> GetLocal(a) + GetMethodLocal(k, _, b).
+		if prev.Code == OpGetLocal2 && op.Code == OpGetMethod {
+			f.code[lastIdx] = Op{Code: OpGetLocal, A: prev.A}
+			f.code = append(f.code, Op{Code: OpGetMethodLocal, A: op.A, C: prev.B})
+			f.pos = append(f.pos, pos)
+			return len(f.code) - 1
+		}
+
+		// TeeLocal(i) + GetProp(a, _) -> TeeGetProp(i, a): a value stored and
+		// then read through, as const o = {...}; o.x or for (const r of rs) r.x.
+		if prev.Code == OpTeeLocal && prev.Flags == 0 && op.Code == OpGetProp && op.Flags == 0 {
+			f.pos[lastIdx] = pos
+			f.code[lastIdx] = Op{Code: OpTeeGetProp, A: prev.A, B: op.A}
+			return lastIdx
+		}
+
 		// This + GetProp(a, _) -> GetPropThis(a).
 		if prev.Code == OpThis && op.Code == OpGetProp && op.Flags == 0 {
 			f.pos[lastIdx] = pos

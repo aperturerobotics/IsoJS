@@ -1544,6 +1544,15 @@ func (v *Vm) runFrames(resumable bool) bool {
 				continue
 			}
 			st = v.execGetProp(f, v.Stack[base+int(op.A)], Atom(op.B), int(op.C))
+		case OpSetLocalGetProp:
+			// The store is repeated by execObjOp on a miss, which is harmless.
+			t := &v.Stack[len(v.Stack)-1]
+			v.Stack[base+int(op.A)] = *t
+			if p := v.ownPropIC(f, t, Atom(op.B), int(op.C)); p != nil {
+				*t = p.Value
+				continue
+			}
+			st = v.execOp(f, op, resumable)
 		case OpInc, OpDec, OpNeg, OpToNumber:
 			// A number operand updates its Num in place; ToNumber of a number
 			// is the number. Anything else converts in execArithOrUnary.
@@ -1594,6 +1603,14 @@ func (v *Vm) runFrames(resumable bool) bool {
 				continue
 			}
 			st = v.execLoadMethod(f, op)
+		case OpLoadMethodLocal:
+			// The same read on a local, which a hit leaves in place.
+			l := &v.Stack[base+int(op.C)]
+			if p := v.methodIC(f, l, Atom(op.A), int(op.B)); p != nil {
+				v.Stack = append(v.Stack, p.Value, *l)
+				continue
+			}
+			st = v.execOp(f, op, resumable)
 		case OpSetPropThis:
 			// A cached own write of a non-object value is execSetProp's whole
 			// work; an uninitialized this is not an object, so
@@ -1826,7 +1843,8 @@ func (v *Vm) execOp(f *Frame, op *Op, resumable bool) execStatus {
 		return v.execJumpOp(f, op, resumable)
 
 	// Objects, arrays, properties, and strings.
-	case OpNewObject, OpNewLiteral, OpNewArray, OpArrayPush, OpGetProp, OpGetPropLocal, OpLoadMethod, OpGetPropThis, OpSetProp, OpSetPropThis,
+	case OpNewObject, OpNewLiteral, OpNewArray, OpArrayPush, OpGetProp, OpGetPropLocal, OpSetLocalGetProp,
+		OpLoadMethod, OpLoadMethodLocal, OpGetPropThis, OpSetProp, OpSetPropThis,
 		OpDelProp, OpGetElem, OpSetElem, OpSetElemDrop, OpDelElem, OpDefineField,
 		OpDefineElem, OpDefineMethod, OpConcat, OpTemplate:
 		return v.execObjOp(f, op)
@@ -2746,10 +2764,17 @@ func (v *Vm) execObjOp(f *Frame, op *Op) execStatus {
 		return v.execGetPropOp(f, op)
 	case OpLoadMethod:
 		return v.execLoadMethod(f, op)
+	case OpLoadMethodLocal:
+		v.push(v.Stack[f.Base+2+int(op.C)])
+		return v.execLoadMethod(f, op)
 	case OpGetPropThis:
 		return v.execGetPropThis(f, op)
 	case OpGetPropLocal:
 		objVal := v.Stack[f.Base+2+int(op.A)]
+		return v.execGetProp(f, objVal, Atom(op.B), int(op.C))
+	case OpSetLocalGetProp:
+		objVal := v.pop()
+		v.Stack[f.Base+2+int(op.A)] = objVal
 		return v.execGetProp(f, objVal, Atom(op.B), int(op.C))
 	case OpSetProp:
 		val := v.pop()

@@ -200,11 +200,12 @@ func translateOp(op compiler.Op, mapAtom func(compiler.Atom) vm.Atom) (vm.Op, er
 	switch op.Code {
 	case compiler.OpGetProp, compiler.OpGetPropW, compiler.OpSetProp, compiler.OpDelProp,
 		compiler.OpDefineField, compiler.OpDefineMethod, compiler.OpDefineAccessor,
-		compiler.OpGetMethod, compiler.OpGetPropThis, compiler.OpSetPropThis, compiler.OpDestructProp, compiler.OpGetSuper, compiler.OpPutSuper,
+		compiler.OpGetMethod, compiler.OpGetMethodLocal, compiler.OpGetPropThis, compiler.OpSetPropThis,
+		compiler.OpDestructProp, compiler.OpGetSuper, compiler.OpPutSuper,
 		compiler.OpThrowType, compiler.OpThrowRange, compiler.OpThrowReference,
 		compiler.OpThrowSyntax, compiler.OpThrowUnsupported, compiler.OpThrowConst:
 		out.A = uint32(mapAtom(compiler.Atom(op.A)))
-	case compiler.OpGetPropLocal, compiler.OpGetLocalChk, compiler.OpGetCellChk, compiler.OpGetUpvalChk:
+	case compiler.OpGetPropLocal, compiler.OpTeeGetProp, compiler.OpGetLocalChk, compiler.OpGetCellChk, compiler.OpGetUpvalChk:
 		out.B = uint32(mapAtom(compiler.Atom(op.B)))
 	case compiler.OpJumpIfFalseLtLocal, compiler.OpJumpIfFalseLeLocal:
 		// The compiler keeps the jump target in A, where patch rewrites it, and
@@ -342,6 +343,7 @@ var opCodeTable = map[compiler.OpCode]vm.OpCode{
 	compiler.OpGetProp:              vm.OpGetProp,
 	compiler.OpGetPropW:             vm.OpGetPropW,
 	compiler.OpGetPropLocal:         vm.OpGetPropLocal,
+	compiler.OpTeeGetProp:           vm.OpSetLocalGetProp,
 	compiler.OpSetProp:              vm.OpSetProp,
 	compiler.OpDelProp:              vm.OpDelProp,
 	compiler.OpGetElem:              vm.OpGetElem,
@@ -355,6 +357,7 @@ var opCodeTable = map[compiler.OpCode]vm.OpCode{
 	compiler.OpDefineAccessorElem:   vm.OpDefineAccessorElem,
 	compiler.OpDefineClassField:     vm.OpDefineClassField,
 	compiler.OpGetMethod:            vm.OpLoadMethod,
+	compiler.OpGetMethodLocal:       vm.OpLoadMethodLocal,
 	compiler.OpGetPropThis:          vm.OpGetPropThis,
 	compiler.OpSetPropThis:          vm.OpSetPropThis,
 	compiler.OpDestructElem:         vm.OpDestructElem,
