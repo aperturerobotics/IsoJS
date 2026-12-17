@@ -1,0 +1,52 @@
+getters {"a":1,"b":2,"c":{"d":[1,{"e":"E"}]}}
+gettersAllow {"c":{"d":[1,{}]},"a":1}
+gettersAllowIndent {
+  "c": {
+    "d": [
+      1,
+      {
+        "e": "E"
+      }
+    ]
+  }
+}
+allowNum throws TypeError new String(...) is not supported; call String(...) without new instead.
+toJSONget "TJ"
+toJSONnested {"a":"k=a","b":["0"]}
+toJSONgetArr {"a":"AJ"}
+replacerFn {"a":10,"b":20,"c":{"d":[10,{"e":"E"}]}}
+replacerFnIndent {
+--"a": [
+----1,
+----{
+------"b": 2
+----}
+--],
+--"c": {}
+}
+replacerDel {"a":1}
+replacerAdd {"a":1,"b":{"c":2,"z":9}}
+big throws TypeError Do not know how to serialize a BigInt; convert it first, e.g. `String(n)`.
+bigGet throws TypeError Do not know how to serialize a BigInt; convert it first, e.g. `String(n)`.
+bigArr throws TypeError Do not know how to serialize a BigInt; convert it first, e.g. `String(n)`.
+bigRepl throws TypeError Do not know how to serialize a BigInt; convert it first, e.g. `String(n)`.
+emptyNested {
+  "a": {},
+  "b": [],
+  "c": {},
+  "d": []
+}
+errObj {"e":{"name":"Error","message":"x"},"f":{"name":"TypeError","message":"y"}}
+mapSet {"m":{},"s":{}}
+symKeys {"x":{}}
+dateGet {"d":"1970-01-01T00:00:00.000Z"}
+reviver {"a":[1,{"b":2},9],"c":3}
+reviverDel {"a":{"x":1}}
+reviverGetter throws TypeError A built-in cannot call the getter or setter 'b' here; read the property into a variable first.
+reviverArr 3
+reviverArrGrow [1]
+reviverProto {"a":1,"b":2}
+{"a":[Getter],"b":[1,2,{"c":Error: e}]}
+[Error: x,{"e":RangeError: r}]
+Error: cause
+{"g":[Getter]} [,1,,2]

@@ -1,0 +1,13 @@
+stridx undefined
+stridx2 undefined
+symdesc Symbol.iterator
+symdesc2 Symbol.iterator
+protodesc throws TypeError Symbol.prototype.description requires that 'this' be a Symbol.
+protosize throws TypeError Map.prototype.size called on incompatible receiver a data object.
+big1 bigint
+big2 throws TypeError Cannot create property 'q' on bigint '5'.
+big3 throws TypeError Cannot create property 'q' on bigint '5'.
+num1 numbernumber
+num2 throws TypeError Cannot set property 'zz' of a number which has only a getter.
+inh 1,,1
+inh2 16

@@ -1,0 +1,25 @@
+dateHint ["DS","DS1","DS",true]
+dateToPrim ["default","number","string"]
+joinGetter ["J","J","J"]
+nestedArr ["1,i,2",true]
+bigSub "3"
+bigSubMix throws TypeError Cannot mix BigInt and other types, use explicit conversions.
+decObj [2,2]
+decBig "2"
+nullSet throws TypeError Cannot read properties of null (reading '[object Object]').
+nullSet2 throws TypeError Cannot read properties of undefined (reading '[object Object]').
+objSet {"k":4}
+frozenSet throws TypeError Cannot assign to read only property 'k'.
+setterSet [5]
+defElem {"k":1,"two":3}
+defElemThrow throws Error key
+fma [10,10,12]
+fmaThrow throws Error mul
+fmaThrow2 throws Error mul2
+fmaThrow3 throws Error mul3
+toPrimBad throws TypeError Symbol.toPrimitive must be a function.
+toPrimBad2 throws TypeError Symbol.toPrimitive must be a function.
+toPrimObj throws TypeError Cannot convert object to primitive value.
+valueOfObj throws TypeError Cannot convert object to primitive value.
+getElemOff [null,null]
+strKeyed ["b",3]

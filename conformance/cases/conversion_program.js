@@ -1,0 +1,27 @@
+function t(name, f) { try { console.log(name, JSON.stringify(f())); } catch (e) { console.log(name, "throws", e.constructor.name, e.message); } }
+var K = { toString() { return "k"; } };
+t("dateHint", () => { var d = new Date(0); d.toString = function () { return "DS"; }; d.valueOf = function () { return 7; }; return [d + "", d + 1, `${d}`, d == "DS"]; });
+t("dateToPrim", () => { var d = new Date(0); var r = []; d[Symbol.toPrimitive] = function (h) { r.push(h); return 1; }; d + 1; d * 2; `${d}`; return r; });
+t("joinGetter", () => { var a = [1, 2]; Object.defineProperty(a, "join", { get() { return () => "J"; } }); return [a + "", `${a}`, String(a)]; });
+t("nestedArr", () => { var inner = [{ toString() { return "i"; } }]; var a = [1, inner, [[[[[[[[[[2]]]]]]]]]]]; return [a + "", a == "1,i,2"]; });
+t("bigSub", () => { var a = { valueOf() { return 5n; } }, b = { valueOf() { return 2n; } }; return String(a - b); });
+t("bigSubMix", () => { var a = { valueOf() { return 5n; } }; return a - 1; });
+t("decObj", () => { var o = { valueOf() { return 3; } }; o--; var p = { valueOf() { return 3; } }; --p; return [o, p]; });
+t("decBig", () => { var o = { valueOf() { return 3n; } }; o--; return String(o); });
+t("nullSet", () => { var o = null; o[K] = 1; });
+t("nullSet2", () => { var o; o[K] += 1; });
+t("objSet", () => { var o = {}; o[K] = 1; o[K] += 2; o[K]++; return o; });
+t("frozenSet", () => { "use strict"; var o = Object.freeze({ k: 1 }); o[K] = 2; });
+t("setterSet", () => { var log = []; var o = { set k(v) { log.push(v); } }; o[K] = 5; return log; });
+t("defElem", () => { var o = { [K]: 1, [{ valueOf() { return 2; }, toString() { return "two"; } }]: 3 }; return o; });
+t("defElemThrow", () => { var o = { [{ toString() { throw new Error("key"); } }]: 1 }; });
+t("fma", () => { var a = { valueOf() { return 2; } }; var b = 3, c = 4; return [a * b + c, c + a * b, a * b + a * b]; });
+t("fmaThrow", () => { var a = { valueOf() { throw new Error("mul"); } }; var b = 3, c = 4; return a * b + c; });
+t("fmaThrow2", () => { var a = { valueOf() { throw new Error("mul2"); } }; var b = 3; return a * b + b * a; });
+t("fmaThrow3", () => { var a = { valueOf() { throw new Error("mul3"); } }; var b = 3; return b * b + a * b; });
+t("toPrimBad", () => ({ [Symbol.toPrimitive]: 1 }) + 1);
+t("toPrimBad2", () => `${{ [Symbol.toPrimitive]: "x" }}`);
+t("toPrimObj", () => ({ [Symbol.toPrimitive]() { return {}; } }) + 1);
+t("valueOfObj", () => ({ valueOf() { return {}; }, toString() { return {}; } }) + 1);
+t("getElemOff", () => { var a = [1, 2, 3]; var i = { valueOf() { return 1; } }; return [a[i], a[K]]; });
+t("strKeyed", () => { var s = "abc"; return [s[{ toString() { return "1"; } }], s[{ toString() { return "length"; } }]]; });

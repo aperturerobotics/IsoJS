@@ -997,3 +997,10 @@ builtins/array.rs 2920 invariant flatMap's earlier checks bound the result
 builtins/array.rs 2038 invariant each_visit's modes all have arms
 builtins/array.rs 2433 invariant the default sort's comparator never fails
 builtins/array.rs 3046 invariant delete throws rather than returning false
+
+# A Value::Token is made only by a host (session.rs 339, 345 and
+# host_function.rs 548, 553); the conformance runner registers no host
+# that returns one, so the Token arms of member access never run.
+ops.rs 120-128 host-token get_computed on a Token receiver
+ops.rs 1553-1556 host-token has_property with a Token object operand
+ops.rs 1646-1653 host-token instanceof walk from a Token operand
