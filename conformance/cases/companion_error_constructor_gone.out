@@ -1,0 +1,4 @@
+true
+get threw Object.prototype.size called on incompatible receiver a data object.
+5
+sget threw .prototype.size called on incompatible receiver a data object.
