@@ -67,7 +67,8 @@ func lstr(v *jsvm.Vm, s string) jsvm.Value { return v.StrVal(vmText(s)) }
 // same returns the result text out of a body whose receiver recv has text
 // s: recv itself when out is s's own bytes, as psychoscript returns its
 // receiver's StrId where a method leaves the text whole (string.rs 608,
-// 714, 745, 825, 903, 960, 1108, 1361, 1444, 1621, 1639), and a new
+// 714, 745, 825, 903, 960, 1108, 1361, 1444, 1621, 1639; regexp.rs 1304
+// for a RegExp replace with no match), and a new
 // string otherwise. Identity, not equal text, decides, so a mapping that
 // rebuilt equal text (a non-ASCII case map) still allocates as the
 // reference does.
@@ -992,7 +993,7 @@ func lReplace(all bool) strBody {
 				"String.%s cannot use this callable as a replacer; wrap it in an arrow function, e.g. (match) => fn(match).", name))
 		}
 		if re, ok := asLiveRegExp(v, patArg); ok {
-			return liveRegExpReplace(v, c, s, re, rep, callable, all)
+			return liveRegExpReplace(v, c, recv, s, re, rep, callable, all)
 		}
 		pat, err := ltext(v, patArg)
 		if err != nil {

@@ -13,6 +13,14 @@ import (
 func TestUnchangedTextIsReceiver(t *testing.T) {
 	v := jsvm.New(jsvm.RunHost{}, jsvm.Limits{}, jsvm.NewStrings())
 	num := jsvm.NumVal
+	re := func(pattern, flags string) jsvm.Value {
+		r, err := newLiveRegExp(v, pattern, flags)
+		if err != nil {
+			t.Fatalf("RegExp /%s/%s: %v", pattern, flags, err)
+		}
+		return r
+	}
+	replace := strMethod("replace", lReplace(false))
 	cases := []struct {
 		name string
 		fn   jsvm.HostFn
@@ -30,6 +38,10 @@ func TestUnchangedTextIsReceiver(t *testing.T) {
 		{"padStart", strMethod("padStart", lPad(true)), "abc", []jsvm.Value{num(5)}, false},
 		{"replace", strMethod("replace", lReplace(false)), "abc", []jsvm.Value{lstr(v, "x"), lstr(v, "y")}, true},
 		{"replace", strMethod("replace", lReplace(false)), "abc", []jsvm.Value{lstr(v, "b"), lstr(v, "y")}, false},
+		{"replace /x/", replace, "abc", []jsvm.Value{re("x", ""), lstr(v, "y")}, true},
+		{"replace /x/g", replace, "abc", []jsvm.Value{re("x", "g"), lstr(v, "y")}, true},
+		{"replace /b/", replace, "abc", []jsvm.Value{re("b", ""), lstr(v, "y")}, false},
+		{"replace /b/g", replace, "abc", []jsvm.Value{re("b", "g"), lstr(v, "y")}, false},
 		{"slice", unitMethod("slice", unitBodies["slice"]), "abc", []jsvm.Value{num(0)}, true},
 		{"slice", unitMethod("slice", unitBodies["slice"]), "abc", []jsvm.Value{num(1)}, false},
 		{"substring", unitMethod("substring", unitBodies["substring"]), "abc", []jsvm.Value{num(0), num(9)}, true},

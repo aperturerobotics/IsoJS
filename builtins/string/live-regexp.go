@@ -583,7 +583,7 @@ func lSearch(v *jsvm.Vm, _ jsvm.Conversions, _ jsvm.Value, s string, args []jsvm
 
 // liveRegExpReplace implements replace and replaceAll with a RegExp pattern.
 // Every match is found before the first callback runs.
-func liveRegExpReplace(v *jsvm.Vm, c jsvm.Conversions, s string, r reRef, rep jsvm.Value, callable, all bool) (jsvm.Value, error) {
+func liveRegExpReplace(v *jsvm.Vm, c jsvm.Conversions, recv jsvm.Value, s string, r reRef, rep jsvm.Value, callable, all bool) (jsvm.Value, error) {
 	// Reject replaceAll with a non-global pattern, and read the template text for
 	// a string replacement.
 	if all && !r.d.global() {
@@ -603,8 +603,11 @@ func liveRegExpReplace(v *jsvm.Vm, c jsvm.Conversions, s string, r reRef, rep js
 	// A template with a global pattern runs no code between matches, so each
 	// is substituted as the scan finds it.
 	sub := newSubject(s)
+	if owns(recv, s, s) {
+		sub.input, sub.hasInput = recv, true
+	}
 	if !callable && r.d.global() {
-		return substituteAll(v, sub, r, template)
+		return substituteAll(v, recv, sub, r, template)
 	}
 
 	// Find every match before running any callback. A global pattern starts
@@ -629,6 +632,9 @@ func liveRegExpReplace(v *jsvm.Vm, c jsvm.Conversions, s string, r reRef, rep js
 		if matches.len() == 0 {
 			v.BytecodeBuiltin()
 		}
+	}
+	if matches.len() == 0 {
+		return same(v, recv, s, s), nil
 	}
 
 	// Build the result from the unmatched gaps and the replacements, enforcing the
@@ -679,16 +685,21 @@ func liveRegExpReplace(v *jsvm.Vm, c jsvm.Conversions, s string, r reRef, rep js
 // substituteAll is liveRegExpReplace for a template and a global pattern:
 // the gaps and expanded templates go to the output as the scan finds each
 // match, and lastIndex ends at 0, as the exec that finds no more matches
-// leaves it. The output starts with room for the subject.
-func substituteAll(v *jsvm.Vm, sub *subject, r reRef, template string) (jsvm.Value, error) {
+// leaves it. The output gets room for the subject at the first match. With
+// no match the result is the subject itself, recv when that is its own
+// string, so the scan allocates nothing.
+func substituteAll(v *jsvm.Vm, recv jsvm.Value, sub *subject, r reRef, template string) (jsvm.Value, error) {
 	// Write each gap and replacement, stopping once the result is too long.
-	out := wtf8Builder{buf: make([]byte, 0, len(sub.text))}
-	pos, tooLong := 0, false
+	var out wtf8Builder
+	pos, tooLong, matched := 0, false, false
 	var err error
 	scanEach(sub, r.d.re, r.d.sticky(), r.d.fullUnicode(), func(i int, m *Match) bool {
 		// A budget point, then the gap before m and its replacement.
 		if err = v.BudgetPoint(i, 255); err != nil {
 			return false
+		}
+		if !matched {
+			out.buf = make([]byte, 0, len(sub.text))
 		}
 		sub.writeSpan(&out, pos, m.Start())
 		substitute(&out, template, sub, m)
@@ -696,7 +707,7 @@ func substituteAll(v *jsvm.Vm, sub *subject, r reRef, template string) (jsvm.Val
 			tooLong = true
 			return false
 		}
-		pos = m.End()
+		pos, matched = m.End(), true
 		return true
 	})
 
@@ -707,6 +718,9 @@ func substituteAll(v *jsvm.Vm, sub *subject, r reRef, template string) (jsvm.Val
 	}
 	if tooLong {
 		return jsvm.UndefVal(), v.ThrowRangeError("Invalid string length")
+	}
+	if !matched {
+		return same(v, recv, sub.text, sub.text), nil
 	}
 	sub.writeSpan(&out, pos, sub.len())
 	return lnewStr(v, out.String())
