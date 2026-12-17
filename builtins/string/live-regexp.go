@@ -481,7 +481,7 @@ func patternRegExp(v *jsvm.Vm, pat jsvm.Value, method, flags string) (reRef, err
 }
 
 // lMatch implements String.prototype.match.
-func lMatch(v *jsvm.Vm, _ jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
+func lMatch(v *jsvm.Vm, _ jsvm.Conversions, _ jsvm.Value, s string, args []jsvm.Value) (jsvm.Value, error) {
 	// Compile the pattern and, without the g flag, return the first match array or
 	// null.
 	r, err := patternRegExp(v, jsvm.Arg(args, 0), "match", "")
@@ -527,7 +527,7 @@ func lMatch(v *jsvm.Vm, _ jsvm.Conversions, s string, args []jsvm.Value) (jsvm.V
 // lMatchAll implements String.prototype.matchAll: an iterator over every
 // match of a global pattern. It runs on a copy, leaving the pattern's
 // lastIndex alone.
-func lMatchAll(v *jsvm.Vm, _ jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
+func lMatchAll(v *jsvm.Vm, _ jsvm.Conversions, _ jsvm.Value, s string, args []jsvm.Value) (jsvm.Value, error) {
 	// Require a global pattern and read its starting lastIndex.
 	r, err := patternRegExp(v, jsvm.Arg(args, 0), "matchAll", "g")
 	if err != nil {
@@ -568,7 +568,7 @@ func lMatchAll(v *jsvm.Vm, _ jsvm.Conversions, s string, args []jsvm.Value) (jsv
 
 // lSearch implements String.prototype.search: the index of the first match,
 // or -1. lastIndex is left alone.
-func lSearch(v *jsvm.Vm, _ jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
+func lSearch(v *jsvm.Vm, _ jsvm.Conversions, _ jsvm.Value, s string, args []jsvm.Value) (jsvm.Value, error) {
 	// Compile the pattern and return the index of the first match, or -1.
 	r, err := patternRegExp(v, jsvm.Arg(args, 0), "search", "")
 	if err != nil {

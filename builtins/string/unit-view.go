@@ -39,6 +39,10 @@ type unitView struct {
 	id   jsvm.StrID
 	s    string
 	live bool
+	// own reports that id is the receiver's own string, whose text is the
+	// view's. A flag rather than the receiver value keeps the view, passed
+	// by value to every unit method, at its size.
+	own bool
 }
 
 // at returns the code unit at the integer position i, if it is in range.
@@ -104,6 +108,13 @@ func (u unitView) slice(start, end int) string {
 	return fromUnits(u.units()[start:end])
 }
 
+// whole reports that units start to end cover the whole of a string
+// receiver n units long, so a slice of them is the receiver itself, as
+// psychoscript's slice_str (string.rs 633) returns it.
+func (u unitView) whole(start, end, n int) bool {
+	return u.own && start <= 0 && end >= n
+}
+
 // find returns the first unit position at or after from where needle
 // occurs, or -1. ASCII text searches bytes; other text compares units.
 func (u unitView) find(needle string, from int) int {
@@ -158,8 +169,12 @@ func (u unitView) rfind(needle string, from int) int {
 // returned function borrows its arguments: only the general path can call
 // another function, so it owns a copy of them first.
 func unitMethod(name string, body unitBody) jsvm.HostFn {
-	general := strMethod(name, func(v *jsvm.Vm, _ jsvm.Conversions, s string, args []jsvm.Value) (jsvm.Value, error) {
-		return body(v, unitView{s: s}, args)
+	general := strMethod(name, func(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args []jsvm.Value) (jsvm.Value, error) {
+		u := unitView{s: s}
+		if recv.Kind == jsvm.KindStr {
+			u.id, u.own = recv.Str(), true
+		}
+		return body(v, u, args)
 	})
 	if body == nil {
 		panic(fmt.Sprintf("strbuiltin: %s has no unit body", name))
@@ -170,7 +185,7 @@ func unitMethod(name string, body unitBody) jsvm.HostFn {
 			return general(v, this, v.OwnArgs(args), self)
 		}
 		var c jsvm.Conversions
-		r, err := body(v, unitView{v: v, id: this.Str(), live: true}, args)
+		r, err := body(v, unitView{v: v, id: this.Str(), live: true, own: true}, args)
 		c.Finish(v, err)
 		return r, err
 	}
