@@ -1594,6 +1594,39 @@ func (v *Vm) runFrames(resumable bool) bool {
 				continue
 			}
 			st = v.execLoadMethod(f, op)
+		case OpSetPropThis:
+			// A cached own write of a non-object value is execSetProp's whole
+			// work; an uninitialized this is not an object, so
+			// execSetPropThis still throws for it.
+			n := len(v.Stack) - 1
+			if val := &v.Stack[n]; val.Kind != KindObj {
+				if p := v.ownWriteIC(f, &v.Stack[base-1], Atom(op.A), int(op.B)); p != nil {
+					copyWords(&p.Value, val)
+					if op.C != 0 {
+						v.Stack = v.Stack[:n]
+					}
+					continue
+				}
+			}
+			st = v.execSetPropThis(f, op)
+		case OpSetProp:
+			// The same write on the object under the value, which the result
+			// replaces unless op.C drops it.
+			n := len(v.Stack) - 1
+			if val := &v.Stack[n]; val.Kind != KindObj {
+				if p := v.ownWriteIC(f, &v.Stack[n-1], Atom(op.A), int(op.B)); p != nil {
+					copyWords(&p.Value, val)
+					if op.C == 0 {
+						copyWords(&v.Stack[n-1], val)
+						v.Stack = v.Stack[:n]
+					} else {
+						v.Stack = v.Stack[:n-1]
+					}
+					continue
+				}
+			}
+			val := v.pop()
+			st = v.execSetProp(f, v.pop(), val, op)
 		case OpGetPropThis:
 			// this sits just below the locals; an uninitialized this is not an
 			// object, so execGetPropThis still throws for it.
@@ -3036,6 +3069,29 @@ func (v *Vm) ownPropIC(f *Frame, objVal *Value, key Atom, icIdx int) *Prop {
 		return nil
 	}
 	return ownICHit(&f.Func.ICSlots[icIdx], obj, key)
+}
+
+// ownWriteIC answers a write of key to the object in objVal from f's inline
+// cache entry icIdx: the own writable data property of an unfrozen ordinary
+// object, or nil for execSetProp to decide. Freezing leaves the properties'
+// writable flags alone, so the object's flag is checked as execSetProp
+// checks it. The caller writes only a non-object value, which needs neither
+// the circularity check nor the Contained mark.
+func (v *Vm) ownWriteIC(f *Frame, objVal *Value, key Atom, icIdx int) *Prop {
+	// Only an object with a cache entry can hit.
+	if objVal.Kind != KindObj || uint(icIdx) >= uint(len(f.Func.ICSlots)) {
+		return nil
+	}
+
+	// An unfrozen ordinary object's own writable data entry takes the write.
+	obj := v.Heap.Get(objVal.Obj())
+	if obj.Kind != ObjOrdinary || obj.Flags&FlagFrozen != 0 {
+		return nil
+	}
+	if p := ownICHit(&f.Func.ICSlots[icIdx], obj, key); p != nil && p.Flags&PropWritable != 0 {
+		return p
+	}
+	return nil
 }
 
 // methodIC answers a method load of key on the object in objVal from f's
