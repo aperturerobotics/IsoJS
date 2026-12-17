@@ -2,7 +2,6 @@ package json
 
 import (
 	"fmt"
-	"math"
 	"slices"
 	"sync"
 	"unsafe"
@@ -103,12 +102,25 @@ func (t *textBuf) String() string { return unsafe.String(unsafe.SliceData(t.b), 
 // writeNumber writes a number's JSON form: null when not finite, otherwise
 // the JavaScript number text.
 func writeNumber(sb *textBuf, x float64) {
-	if math.IsNaN(x) || math.IsInf(x, 0) {
+	// x-x is zero exactly when x is finite; NaN and both infinities give NaN.
+	if x-x != 0 {
 		sb.WriteString("null")
 		return
 	}
-	var buf [32]byte
-	sb.Write(jsvm.AppendNumber(buf[:0], x))
+
+	// Reserve the longest number text (25 bytes) and format in place, so
+	// the digits are not copied from a scratch array. The text lands in the
+	// reserved room, so reslicing the field over itself records it without
+	// storing a pointer, which would pay the collector's write barrier.
+	if cap(sb.b)-len(sb.b) < 32 {
+		sb.grow(32)
+	}
+	out := jsvm.AppendNumber(sb.b, x)
+	if unsafe.SliceData(out) == unsafe.SliceData(sb.b) {
+		sb.b = sb.b[:len(out)]
+		return
+	}
+	sb.b = out
 }
 
 // writeString appends s as a JSON string literal. A lone surrogate is
