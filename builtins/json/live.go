@@ -66,6 +66,7 @@ func parse(v *jsvm.Vm, c *jsvm.Conversions, arg, f jsvm.Value) (jsvm.Value, erro
 	// A reviver walks the result from a holder {"": value}, in the
 	// reference's prelude after JSON.parse's own call; the walk ends as a
 	// bytecode built-in.
+	v.ProgramReads()
 	holder := v.NewObject()
 	v.Define(holder, v.Atoms.Intern(""), val)
 	c.Call(v)

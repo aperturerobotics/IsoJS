@@ -305,14 +305,14 @@ func stepRecord(v *vm.VM, iter, next vm.Value, site string) (vm.Value, bool, err
 	}
 
 	// Read done flag and yield value when not finished.
-	doneVal, err := v.Get(res.Obj(), v.Names.Done)
+	doneVal, err := v.GetCalling(res.Obj(), v.Names.Done)
 	if err != nil {
 		return vm.UndefVal(), true, err
 	}
 	if v.Truthy(doneVal) {
 		return vm.UndefVal(), true, nil
 	}
-	val, err := v.Get(res.Obj(), v.Names.Value)
+	val, err := v.GetCalling(res.Obj(), v.Names.Value)
 	if err != nil {
 		return vm.UndefVal(), true, err
 	}

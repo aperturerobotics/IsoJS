@@ -160,7 +160,9 @@ func liveKeys(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Valu
 
 // liveValues is Object.values.
 func liveValues(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	// Reject null and undefined, then collect the enumerable own values.
+	// Reject null and undefined, then collect the enumerable own values,
+	// whose getters run as psychoscript's entries_by_frame runs them.
+	v.ProgramReads()
 	x := jsvm.Arg(args, 0)
 	if err := enumerableSource(v, "Object.values(...)", x); err != nil {
 		return jsvm.UndefValue(), err
@@ -174,7 +176,9 @@ func liveValues(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Va
 
 // liveEntries is Object.entries.
 func liveEntries(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	// Reject null and undefined, then pair each enumerable own key with its value.
+	// Reject null and undefined, then pair each enumerable own key with its
+	// value, the getters run as psychoscript's entries_by_frame runs them.
+	v.ProgramReads()
 	x := jsvm.Arg(args, 0)
 	if err := enumerableSource(v, "Object.entries(...)", x); err != nil {
 		return jsvm.UndefValue(), err
@@ -194,7 +198,9 @@ func liveEntries(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.V
 // string keys then symbols, read and then written to the target, so getters
 // and setters run in key order.
 func liveAssign(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	// The target must be an object, and every source must be readable.
+	// The target must be an object, and every source must be readable; the
+	// getters run as psychoscript's copy_by_frame runs them.
+	v.ProgramReads()
 	target := jsvm.Arg(args, 0)
 	if target.Kind != jsvm.KindObj {
 		return jsvm.UndefValue(), v.ThrowTypeError("Object.assign expects a data object or array target, received " + v.DescribeValue(target) + ".")

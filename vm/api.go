@@ -533,7 +533,7 @@ func (v *Vm) toPrimitive(val Value, hint Hint) (Value, error) {
 		if !v.IsCallable(fn) {
 			continue
 		}
-		r := v.CallCounted(fn, val, nil)
+		r := v.callShared(fn, val, nil)
 		if r.IsErr {
 			return UndefValue(), v.Throw(r.Err)
 		}
@@ -556,7 +556,7 @@ func (v *Vm) exoticPrimitive(val, f Value, hint Hint) (Value, error) {
 		return UndefValue(), v.ThrowTypeError("Symbol.toPrimitive must be a function.")
 	}
 	names := [...]string{HintDefault: "default", HintNumber: "number", HintString: "string"}
-	r := v.CallCounted(f, val, []Value{v.StaticStr(names[hint])})
+	r := v.callShared(f, val, []Value{v.StaticStr(names[hint])})
 	if r.IsErr {
 		return UndefValue(), v.Throw(r.Err)
 	}

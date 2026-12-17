@@ -309,6 +309,9 @@ type Vm struct {
 
 	nativeDepth int
 	runDepth    uint32
+	// reads is the memo of program getters a native call has read, as
+	// psychoscript's per call reads table; see getterReads.
+	reads getterReads
 	// closureRuns counts closures run to completion from native code, so a
 	// caller can tell whether a conversion called the program.
 	closureRuns uint64
@@ -1655,11 +1658,137 @@ func (v *Vm) readGetter(g Id, key Atom, receiver Value) Res {
 		}
 	}
 
+	// A program getter a native call already read answers from its memo.
+	memo := v.reads.on && obj.Kind != ObjNative && !v.callingKey(key)
+	if memo {
+		for _, e := range v.reads.table[v.reads.base:] {
+			if e.key == key && v.SameValue(e.receiver, receiver) {
+				return Ok(e.val)
+			}
+		}
+	}
+
 	// Run the getter as the read's.
 	prev := v.getterRead
 	v.getterRead = g
 	r := v.Call(ObjValue(g), receiver, nil)
 	v.getterRead = prev
+
+	// Record what the getter gave for the rest of the native call.
+	if memo && !r.IsErr {
+		v.reads.table = append(v.reads.table, readEntry{receiver: receiver, key: key, val: r.Value})
+	}
+	return r
+}
+
+// getterReads memoizes the program getters a native call reads, as
+// psychoscript's rerun_native gives each restartable native call its own
+// reads table (conversion.rs 1444-1475) and program_read answers a repeated
+// (receiver, key) read from it (accessors.rs 155-180): within one call a
+// program getter runs once per receiver and key. A native entered from
+// bytecode or as a callback opens a fresh frame of the table at base; one a
+// conversion calls (ToPrimitive's methods) shares its caller's frame, as
+// psychoscript runs it inline. Program code runs with the memo off, so its
+// own reads never see a frame.
+type getterReads struct {
+	// table holds the reads of every open frame; a frame owns table[base:].
+	table []readEntry
+	// base is the start of the innermost native call's frame.
+	base int
+	// on is set while a native call, not program code, runs.
+	on bool
+	// share marks the next native entry as a conversion's, which keeps
+	// its caller's frame; callShared sets it and the entry clears it.
+	share bool
+}
+
+// callingKey reports whether key is one psychoscript reads only by calling
+// its program getter (get_calling, get_stepping, has_program_getter): the
+// iteration, thenable, primitive conversion and toJSON methods, which no
+// reads table remembers.
+func (v *Vm) callingKey(key Atom) bool {
+	switch key {
+	case SymIterator, SymAsyncIterator, SymToPrimitive, v.Names.Next, v.Names.Return, v.Names.Then, v.Names.ToJSON:
+		return true
+	}
+	return false
+}
+
+// getCalling is getProp as psychoscript's get_calling reads: a program
+// getter runs on every read, outside the reads memo.
+func (v *Vm) getCalling(id Id, key Atom, receiver Value) Res {
+	// Read with the memo off, then restore it.
+	on := v.reads.on
+	v.reads.on = false
+	r := v.getProp(id, key, receiver)
+	v.reads.on = on
+	return r
+}
+
+// GetCalling is Get as psychoscript's get_calling reads, for an iterator
+// result's done and value: a program getter runs on every read.
+func (v *Vm) GetCalling(id Id, key Atom) (Value, error) {
+	r := v.getCalling(id, key, ObjValue(id))
+	if r.IsErr {
+		return UndefValue(), v.Throw(r.Err)
+	}
+	return r.Value, nil
+}
+
+// ProgramReads marks the running built-in's reads as program code's, as
+// psychoscript reads in its bytecode walks and frames (the JSON walks,
+// Object.assign, values and entries): every program getter read runs, with
+// no memo, for the rest of the call.
+func (v *Vm) ProgramReads() {
+	v.reads.on = false
+}
+
+// readEntry is one program getter read: what it gave for key on receiver.
+type readEntry struct {
+	receiver Value
+	key      Atom
+	val      Value
+}
+
+// readsMark is the reads memo state a native call restores on return.
+type readsMark struct {
+	base      int
+	on, share bool
+}
+
+// openReads starts a native call's frame of the reads memo, unless the call
+// is a conversion's sharing its caller's, and returns the enclosing state
+// for closeReads.
+func (v *Vm) openReads() readsMark {
+	// A conversion's native keeps the caller's frame; others start one.
+	outer := readsMark{base: v.reads.base, on: v.reads.on, share: v.reads.share}
+	if v.reads.share {
+		v.reads.share = false
+		return outer
+	}
+	v.reads.base = len(v.reads.table)
+	v.reads.on = true
+	return outer
+}
+
+// closeReads drops the frame openReads started, if it started one, and
+// restores outer. The truncated entries are dead: the root scan marks only
+// table[:len].
+func (v *Vm) closeReads(outer readsMark) {
+	if !outer.share {
+		v.reads.table = v.reads.table[:v.reads.base]
+		v.reads.base = outer.base
+	}
+	v.reads.on = outer.on
+}
+
+// callShared is CallCounted for a conversion's method call: a native callee
+// shares the caller's reads frame, as psychoscript's conversions call a
+// native method inline on the running call's reads table.
+func (v *Vm) callShared(f Value, this Value, args []Value) Res {
+	v.reads.share = true
+	r := v.CallCounted(f, this, args)
+	v.reads.share = false
 	return r
 }
 

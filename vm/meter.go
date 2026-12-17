@@ -65,9 +65,11 @@ func (v *Vm) FuelSteps(n int) {
 
 // BytecodeBuiltin marks the running built-in as one psychoscript writes in its
 // bytecode prelude, which spent its own fuel: the counted call that ran it
-// spends no NativeFuel.
+// spends no NativeFuel. Its reads are the prelude's program reads, so the
+// getter memo is off for the rest of the call.
 func (v *Vm) BytecodeBuiltin() {
 	v.Host.Meter.Bytecode = true
+	v.ProgramReads()
 }
 
 // Counted reports whether the running built-in was called from bytecode or as

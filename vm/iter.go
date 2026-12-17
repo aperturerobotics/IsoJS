@@ -476,14 +476,14 @@ func (v *Vm) resultParts(r Value) (Value, bool, *Value) {
 		e := v.TypeError("Iterator next() result must be an object.")
 		return UndefValue(), false, &e
 	}
-	d := v.getProp(r.Obj(), v.Names.Done, r)
+	d := v.getCalling(r.Obj(), v.Names.Done, r)
 	if d.IsErr {
 		return UndefValue(), false, &d.Err
 	}
 	if v.truthy(d.Value) {
 		return UndefValue(), false, nil
 	}
-	val := v.getProp(r.Obj(), v.Names.Value, r)
+	val := v.getCalling(r.Obj(), v.Names.Value, r)
 	if val.IsErr {
 		return UndefValue(), false, &val.Err
 	}
@@ -974,11 +974,11 @@ func (v *Vm) iterResultParts(r Value, kind uint8) (val Value, done bool, errVal 
 	}
 
 	// Read done, then value.
-	d := v.getProp(r.Obj(), v.Names.Done, r)
+	d := v.getCalling(r.Obj(), v.Names.Done, r)
 	if d.IsErr {
 		return UndefValue(), false, &d.Err
 	}
-	vr := v.getProp(r.Obj(), v.Names.Value, r)
+	vr := v.getCalling(r.Obj(), v.Names.Value, r)
 	if vr.IsErr {
 		return UndefValue(), false, &vr.Err
 	}

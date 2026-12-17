@@ -207,6 +207,10 @@ func (m *marker) roots() {
 		m.saved(v.Coroutines[i].Saved)
 	}
 	m.vals(v.Cells)
+	for _, e := range v.reads.table {
+		m.val(e.receiver)
+		m.val(e.val)
+	}
 
 	// Globals, the program's template objects, and the realm's
 	// intrinsics. The constants and atoms are sourceRoots.

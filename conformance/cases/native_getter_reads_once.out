@@ -1,0 +1,15 @@
+[object T1],[object T1] 1
+[object T2],[object T2] 2
+[object T3],[object T4],[object T3],[object T4] 4
+["[object T5]","[object T6]","[object T7]"] 7
+[object T8];[object T8]|[object T9];[object T9] 9
+[object T10] [object T11] 11
+Error: gm,Error: gm,Error: gm 12
+[{"v":1},{"v":1},{"k":{"v":1}}] 6
+{"x":2} 2
+no 1 1
+no 2 2
+[[1],[["x",2]]] 2
+1 1 1
+then [1,2] 2
+[2] 3

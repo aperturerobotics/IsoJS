@@ -301,7 +301,7 @@ func (r *CallbackRunner) Run(this Value) error {
 	// Run it under the native and run depth counters.
 	v.nativeDepth++
 	v.runDepth += 2
-	threw := v.runFrames(false)
+	threw := v.runProgram(false)
 	v.runDepth -= 2
 	v.nativeDepth--
 
@@ -404,7 +404,9 @@ func (v *Vm) callNative(fn NativeFn, callee Id, this Value, args []Value) Res {
 	}
 	v.nativeDepth++
 	v.Host.Meter.Counted = true
+	outer := v.openReads()
 	r := fn(v, this, args, callee)
+	v.closeReads(outer)
 	v.nativeDepth--
 
 	// Spend the call's fuel once it returned.
@@ -468,7 +470,9 @@ func (v *Vm) callNativeData(nd *NativeData, callee Id, this Value, args []Value)
 	}
 	v.nativeDepth++
 	v.Host.Meter.Counted = true
+	outer := v.openReads()
 	val, err := h(v, this, args, callee)
+	v.closeReads(outer)
 	v.nativeDepth--
 
 	// Return the value after spending its fuel, or the thrown value ErrorValue
@@ -489,7 +493,9 @@ func (v *Vm) callHostOp(fn HostFn, callee Id, this Value, args []Value) execStat
 	}
 	v.nativeDepth++
 	v.Host.Meter.Counted = true
+	outer := v.openReads()
 	val, err := fn(v, this, args, callee)
+	v.closeReads(outer)
 	v.nativeDepth--
 
 	// Push the result after spending its fuel, or throw the error as
@@ -669,7 +675,7 @@ func (v *Vm) pushClosureFrame(id Id, fpos int, argc int, isBase, construct bool)
 func (v *Vm) Run() (Exit, Value, bool) {
 	// Run the frames under the nested run depth, then take the parked result.
 	resumable, depth := v.enterRun()
-	threw := v.runFrames(resumable)
+	threw := v.runProgram(resumable)
 	v.runDepth -= depth
 	if threw {
 		return Exit{}, v.takeThrow(), true
@@ -686,7 +692,7 @@ func (v *Vm) Run() (Exit, Value, bool) {
 func (v *Vm) runTop() bool {
 	// Run the frames under the nested run depth.
 	resumable, depth := v.enterRun()
-	threw := v.runFrames(resumable)
+	threw := v.runProgram(resumable)
 	v.runDepth -= depth
 	return threw
 }
@@ -739,6 +745,18 @@ func (v *Vm) ContinueFrames() Res {
 		return ErrRes(v.takeThrow())
 	}
 	return Ok(UndefValue())
+}
+
+// runProgram runs the active frames as program code, with the getter memo
+// off, and reports whether the run threw, as runFrames does.
+func (v *Vm) runProgram(resumable bool) bool {
+	// Program code reads with the getter memo off, and a conversion's
+	// sharing mark stays with the native that set it.
+	reads := v.reads
+	v.reads.on, v.reads.share = false, false
+	threw := v.runFrames(resumable)
+	v.reads.on, v.reads.share = reads.on, reads.share
+	return threw
 }
 
 // runFrames is the main bytecode dispatch loop with an inlined hot path for

@@ -52,6 +52,7 @@ var markDecided = map[string]string{
 	"Outcome":        "root",
 	"nativeDepth":    "number",
 	"runDepth":       "number",
+	"reads":          "root: the memoized getter reads",
 	"closureRuns":    "number",
 	"inlineConvert":  "flag",
 	"arraysUnwalked": "flag",

@@ -143,6 +143,9 @@ func stringify(v *jsvm.Vm, val jsvm.Value, opts *options) (jsvm.Value, error) {
 	// next; it starts from a holder object {"": val} and ends as a bytecode
 	// built-in.
 	v.Fuel(jsvm.NativeFuel + 2*jsvm.FnFuel + jsvm.NativeFuel)
+	v.ProgramReads()
+
+	// Walk from the holder, as program code reads its getters.
 	holder := v.NewObject()
 	v.Define(holder, v.Atoms.Intern(""), val)
 	w := &walker{v: v, opts: opts, general: true, out: out}
