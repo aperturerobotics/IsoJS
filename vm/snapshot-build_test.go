@@ -3,6 +3,7 @@ package vm
 import (
 	"encoding/binary"
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 )
@@ -44,5 +45,22 @@ func TestSnapshotRefusesOtherBuilds(t *testing.T) {
 	// A header cut inside the build identity is malformed, not incompatible.
 	if err := target.RestoreSnapshot(blob[:14+len(build)-1], nil); err == nil || errors.Is(err, ErrSnapshotIncompatible) {
 		t.Fatalf("truncated header: got %v", err)
+	}
+}
+
+// TestSnapshotKeepsEveryProtoField checks that snapProto stores every
+// FuncProto field, so a restored function runs as the saved one did. A field
+// added to FuncProto without a snapshot counterpart fails here; ICSlots is
+// stored as its length, since cached shapes do not survive a restore.
+func TestSnapshotKeepsEveryProtoField(t *testing.T) {
+	stored := reflect.TypeFor[snapProto]()
+	for f := range reflect.TypeFor[FuncProto]().Fields() {
+		name := f.Name
+		if name == "ICSlots" {
+			name = "ICLen"
+		}
+		if _, ok := stored.FieldByName(name); !ok {
+			t.Errorf("snapProto has no field for FuncProto.%s", f.Name)
+		}
 	}
 }

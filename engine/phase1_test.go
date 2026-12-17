@@ -275,3 +275,40 @@ func TestFromAsyncSnapshotRestore(t *testing.T) {
 		t.Fatalf("got %s, want 6", got)
 	}
 }
+
+// TestSnapshotRestoredFunctionMakesClosures checks that a function restored
+// from a snapshot can still create closures over its locals and its this.
+// Restore once dropped each prototype's capture list, so the first closure
+// made after a restore indexed an empty upvalue table and crashed the host.
+func TestSnapshotRestoredFunctionMakesClosures(t *testing.T) {
+	// Define functions that make closures, without calling them.
+	makeSession := func() *engine.Session {
+		s := engine.NewSessionWithConfig(engine.SessionConfig{OmitGlobalThis: true})
+		s.SetGlobal("__env", vm.ObjValue(s.VM().NewObject()))
+		return s
+	}
+	s1 := makeSession()
+	if _, err := s1.EvalRawContext(context.Background(), `
+		__env.g = function (n) { let x = n * 2; const f = () => x + 1; x += 3; return [f(), [1, 2].map(v => v + x).join(":")].join(); };
+		__env.o = { k: 4, m() { return [1].map(v => this.k + v)[0]; } };
+	`); err != nil {
+		t.Fatal(err)
+	}
+	blob, err := s1.SaveSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Call them only after the restore.
+	s2 := makeSession()
+	if err := s2.RestoreSnapshot(blob); err != nil {
+		t.Fatal(err)
+	}
+	val, err := s2.EvalRawContext(context.Background(), `return __env.g(5) + "|" + __env.o.m();`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s2.Format(val); got != `"14,14:15|5"` {
+		t.Fatalf("got %s", got)
+	}
+}

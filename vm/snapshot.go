@@ -181,6 +181,10 @@ type snapProto struct {
 	Locals uint32
 	// Code is FuncProto.Code.
 	Code []Op
+	// Captures is FuncProto.Captures.
+	Captures []Capture
+	// ICLen is the length of FuncProto.ICSlots; the slots restore empty.
+	ICLen uint32
 	// IsAsync is FuncProto.IsAsync.
 	IsAsync bool
 	// IsGen is FuncProto.IsGen.
@@ -305,6 +309,8 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 			Length:    fp.Length,
 			Locals:    fp.Locals,
 			Code:      fp.Code,
+			Captures:  fp.Captures,
+			ICLen:     uint32(len(fp.ICSlots)),
 			IsAsync:   fp.IsAsync,
 			IsGen:     fp.IsGen,
 			IsArrow:   fp.IsArrow,
@@ -556,6 +562,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 			Length:    sp.Length,
 			Locals:    sp.Locals,
 			Code:      sp.Code,
+			Captures:  sp.Captures,
 			IsAsync:   sp.IsAsync,
 			IsGen:     sp.IsGen,
 			IsArrow:   sp.IsArrow,
@@ -572,6 +579,9 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 		}
 		if sp.Src > 0 && int(sp.Src) <= len(srcs) {
 			v.Protos[i].Src = srcs[sp.Src-1]
+		}
+		if sp.ICLen > 0 {
+			v.Protos[i].ICSlots = make([]ICSlot, sp.ICLen)
 		}
 	}
 	v.templates = snap.Templates
