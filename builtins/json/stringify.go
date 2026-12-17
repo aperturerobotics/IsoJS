@@ -468,7 +468,7 @@ func (w *walker) writePrimitive(val jsvm.Value) error {
 func (w *walker) writeObj(id jsvm.Id) error {
 	// A cycle has no JSON form.
 	if slices.Contains(w.stack, id) {
-		return w.v.ThrowTypeError("Converting circular structure to JSON")
+		return w.v.ThrowTypeError("Converting circular structure to JSON.")
 	}
 
 	// Serialize the members one level deeper.

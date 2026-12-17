@@ -1,0 +1,14 @@
+const t = (n, f) => { try { console.log(n, f()); } catch (e) { console.log(n, e.name, e.message); } };
+const o = { a: 1, get self() { return o; } };
+t("getter cycle", () => JSON.stringify(o));
+const p = { a: 1, get kids() { return [p]; } };
+t("getter cycle arr", () => JSON.stringify(p));
+const q = { a: 1, toJSON() { return { back: q }; } };
+t("toJSON cycle", () => JSON.stringify(q));
+const r = { x: {} };
+t("replacer cycle", () => JSON.stringify(r, function (k, v) { return k === "x" ? { r } : v; }));
+const d = { get n() { return { d2: d }; } };
+t("getter deep cycle", () => JSON.stringify({ wrap: d }));
+let depth = 0;
+const deep = { get next() { depth++; return depth < 600 ? { deep } : null; } };
+t("getter depth", () => JSON.stringify(deep).length);
