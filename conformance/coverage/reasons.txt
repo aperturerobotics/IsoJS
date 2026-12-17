@@ -1215,7 +1215,7 @@ vm.rs 4794,5021 invariant a Shaped property list has a nonempty shape
 # 382), and the runner starts each case from a fresh VM, not a boot image.
 # Probes writing and reading Math, JSON and Object.prototype members in
 # loops left these at 0.
-vm.rs 4875,5066,5068,5070 host-snapshot boot image properties
+vm.rs 4875,5066,5068,5070-5074 host-snapshot boot image properties
 # ic_read of a symbol key on a host namespace object (see 2573-2584).
 vm.rs 4890 host-api namespace objects exist only for host namespaces
 # define_slot on an object that is not ordinary: Op::DefineField is
@@ -1306,3 +1306,53 @@ vm.rs 8160,8181 invariant computed keys reach these ops already converted
 # run_frames pausing a slice while the host waits: slices and host waits
 # exist only in a session the embedder drives (session.rs).
 vm.rs 8616 host-suspend slice pauses wait on the host
+# Vm::run_depth: only host.rs 1296 and 1342 read it, both on the
+# cooperative host path a session drives.
+vm.rs 733-735 host-session run depth is read only by the cooperative host
+# The native depth guards ahead of closure and native calls: probes of
+# fifteen recursion shapes through sort, map, toString, valueOf, getters,
+# JSON.stringify, Array.from and Promise reactions all overflow at the
+# frame depth check first (case recursion_through_natives).
+vm.rs 1971,2517,2525-2526,2550,2664,2685 limit-edge the frame depth limit trips before the native depth limit
+# settle_budget_plus over the step cap: bulk steps (array.rs holes) are
+# settled only below the cap, as the per-instruction meter stops the run at
+# the cap before a bulk operation adds past it.
+vm.rs 1923 limit-edge the step meter stops the run before a bulk add passes the cap
+# call_counted_other on an object that is neither native nor bound: every
+# caller checks is_callable first, and the remaining callable kind is a
+# host namespace (object.rs 2777).
+vm.rs 1994 host-api only a host namespace reaches the fallback
+# record_next_read on a non-object: the iterator record is opened only
+# after GetIter rejected a non-object iterator.
+vm.rs 2095 invariant iterator records hold objects
+# host span bookkeeping: spans begin and end around host calls only.
+vm.rs 2411,2432 host-api host spans exist only around host calls
+# push_closure_frame_slow on a non-closure: its callers dispatch on
+# Kind::Closure before calling it.
+vm.rs 2847 invariant callers pass closures
+# launch_queued while fatal or replaying: queued host calls exist only
+# when the embedder registered a host API.
+vm.rs 3568 host-api queued host calls need a host API
+vm.rs 3620 host-api namespace paths name host namespaces
+# generator_done with Resume::Iter when the resuming op is neither the
+# for of exit nor IterStep: Resume::Iter is set only by IterNext and
+# IterStep.
+vm.rs 4579 invariant Resume::Iter comes only from IterNext and IterStep
+# run_async_generator when unwinding leaves the base frame: the async
+# generator frame turns every throw into a rejected request, so only a
+# fatal error or a host pause gets past it, and neither is pending when a
+# reaction resumes the generator.
+vm.rs 4726,4738 invariant the async generator frame catches every ordinary throw
+# The template object slot missing: template_objs is sized to the
+# function's template count when it is compiled.
+vm.rs 5150 invariant template slots are sized at compile time
+# Array writes whose second Kind::Array match fails: the first match on the
+# same id in the same instruction already proved it an array.
+vm.rs 6265,6578,6625,7385,7396,7421,7432 invariant the spread and element operands are arrays checked just before
+# GeneratorStart with a non-object callee: the generator's own function
+# object always sits below its frame.
+vm.rs 7516 invariant the callee slot holds the generator function
+# IterNext on a non-object iterator: GetIter stores only objects.
+vm.rs 7761 invariant GetIter stores object iterators
+# compare on a non-comparison op: callers pass only comparison ops.
+vm.rs 8688 invariant callers pass comparison ops

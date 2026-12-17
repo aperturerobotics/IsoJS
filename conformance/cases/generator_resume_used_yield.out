@@ -1,0 +1,30 @@
+of 1
+of [undefined]
+got undefined undefined
+got undefined undefined
+1 [undefined] undefined
+got undefined undefined
+[1,[undefined]]
+0,1,2
+h 0
+h 1
+h 2
+got undefined undefined
+[[undefined]]
+[2] 3
+got undefined undefined
+1 [[undefined]]
+1 [2,"undefined/undefined"]
+sp 1
+sp undefined
+sp 3
+sp undefined
+sp undefined
+sp undefined
+sp undefined
+sp undefined
+sp undefined
+sp 4
+hole 1
+hole undefined
+hole 3
