@@ -1,5 +1,5 @@
 # psychoscript lines no case runs, by class (ledger.py)
-lines 60895 missed 15292 host-files 11186/16761 run-files 4106/44134 unexplained 1356
+lines 60895 missed 15292 host-files 11186/16761 run-files 4106/44134 unexplained 1307
 host branch-closure              382
 host branch:default-arm           24
 host branch:host-token             5
@@ -14,31 +14,31 @@ host dead:run-caller            3580
 host gap:after-diverge           283
 host reason:option-promises-await      9
 run  branch-closure               92
-run  branch:default-arm          103
+run  branch:default-arm          100
 run  branch:host-token            34
-run  branch:limit                 42
-run  branch:other                952
-run  branch:resume                52
+run  branch:limit                 40
+run  branch:other                917
+run  branch:resume                43
 run  branch:unreachable           50
 run  dead:open-callers            18
 run  dead:proven-callers        1325
 run  dead:run-caller              97
 run  gap:after-diverge           105
 run  reason:api-unused            20
-run  reason:cfg-labels             1
+run  reason:cfg-labels             3
 run  reason:cfg-locale-feature      2
 run  reason:host-alloc            13
 run  reason:host-api              55
 run  reason:host-env              18
 run  reason:host-ext              13
 run  reason:host-reuse             1
-run  reason:host-session          96
+run  reason:host-session          97
 run  reason:host-snapshot        107
 run  reason:host-stats             3
 run  reason:host-suspend          59
 run  reason:host-timer             1
 run  reason:host-token             1
-run  reason:invariant            448
+run  reason:invariant            494
 run  reason:limit                  3
 run  reason:limit-edge             1
 run  reason:measure-inlined        4
@@ -63,15 +63,16 @@ R accessors.rs
   reason:invariant             7  444-445 456-457 468-469 512
 R builtins/array.rs
   branch-closure              14  1770 2194 2246 2250-2254 2269-2270 2798 2801 2840 2933
-  branch:default-arm           3  85 93 2038
   branch:host-token            2  1563 1629
-  branch:limit                10  942 983 1175 1189-1190 1347 1375 1444 2912 2920
-  branch:other                81  110 144 229 234 290 307 429 433 469 794 808 823-825 832 860-861 884 980-981 1182 1185-1186 1193 1198 1213-1215 1265 1277 1310 1332 1434-1435 1441 1504 1507 1516 1526 1529 1539 1542 1558 1585 1589 1595 1604-1605 1608 1624 1627 1666-1667 1677 1828 1830 1949 2018 2173 2183-2185 2219 2236 2363 2379 2386 2411 2433 2651 2663 2751 2903 2923 2968 2974 2986 2995 2997 3034 3046
-  branch:resume                9  889 1451 1944-1945 2231-2232 2592-2593 2927
+  branch:limit                 8  942 983 1189-1190 1347 1375 1444 2912
+  branch:other                46  110 144 229 980-981 1182 1185-1186 1193 1265 1277 1434-1435 1441 1504 1526 1529 1539 1542 1558 1604-1605 1608 1624 1627 1666-1667 1677 1828 1830 2173 2183-2185 2219 2363 2379 2386 2411 2903 2968 2974 2986 2995 2997 3034
   branch:unreachable           2  238 517
   dead:proven-callers         25  867-872 953-964 966-969 971-973
   dead:run-caller              3  259 261 263
   gap:after-diverge            8  228 925 965 970 1191 1603 1606 1827
+  reason:cfg-labels            2  1516 1595
+  reason:host-session          1  469
+  reason:invariant            46  85 93 234 290 307 429 433 794 808 823-825 832 860-861 884 889 1175 1198 1213-1215 1310 1332 1451 1507 1585 1589 1944-1945 1949 2018 2038 2231-2232 2236 2433 2592-2593 2651 2663 2751 2920 2923 2927 3046
 R builtins/bigint.rs
   dead:proven-callers         25  59-62 92-96 98 111-114 116 255-260 262-263 265-266
   gap:after-diverge            1  261

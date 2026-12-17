@@ -1,0 +1,26 @@
+includes nan miss false
+includes nan hole true
+indexOf zero hole 2
+indexOf zero miss -1
+indexOf -0 2
+indexOf str hole 2
+indexOf str miss -1
+indexOf obj hole 2
+indexOf undef hole -1
+lastIndexOf zero hole 0
+lastIndexOf zero miss -1
+lastIndexOf str hole 0
+lastIndexOf str miss -1
+lastIndexOf obj hole 0
+lastIndexOf far 5000
+lastIndexOf far from 3000
+lastIndexOf far near 1
+lastIndexOf far miss -1
+indexOf far 3000
+indexOf far miss -1
+includes far true
+includes far from false
+includes far undef true
+includes far undef2 true
+includes far undef3 false
+includes far miss false

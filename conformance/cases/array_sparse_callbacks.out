@@ -1,0 +1,28 @@
+reduce 10
+reduce init 20
+reduceRight "3421"
+reduceRight init "3421"
+reduce empty sparse TypeError Array.reduce of an empty array with no initial value.
+reduceRight empty sparse TypeError Array.reduceRight of an empty array with no initial value.
+reduce one far 1
+reduce throws Error x
+forEach [0,2,3000,5000]
+some true
+every false
+find 3
+findIndex 5000
+findLast 1
+findLastIndex -1
+filter [2,4,3]
+at 3
+map "Invalid array length."
+keys RangeError Invalid array length
+pop [3,5000]
+shift RangeError Invalid array length.
+slice [null,4]
+join RangeError Invalid array length.
+str RangeError Invalid array length.
+flat RangeError Invalid array length.
+copyWithin RangeError Invalid array length.
+with "Invalid array length."
+concat "Invalid array length."

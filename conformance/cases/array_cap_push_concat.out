@@ -1,0 +1,9 @@
+push2 RangeError Invalid array length.
+pushcall RangeError Invalid array length.
+pushapply RangeError Invalid array length.
+concat frozen ok 6
+concat frozen this ok 4
+concat frozen big RangeError Invalid array length.
+concat frozen big2 RangeError Invalid array length.
+concat frozen big3 RangeError Invalid array length.
+concat sparse ok 8

@@ -1,0 +1,12 @@
+lastIndexOf far 5000
+lastIndexOf far from 3000
+lastIndexOf far near 1
+lastIndexOf far miss -1
+indexOf far 3000
+indexOf far miss -1
+includes far true
+includes far from false
+includes far undef true
+includes far undef3 false
+includes far miss false
+includes from false

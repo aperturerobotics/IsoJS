@@ -1,0 +1,4 @@
+flatMap scalar at cap RangeError Invalid array length
+sealed fill empty range [1,2]
+sealed fill reversed range [1,2]
+sort big repeat "1,3,3,a"

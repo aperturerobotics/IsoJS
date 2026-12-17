@@ -950,3 +950,50 @@ convert.rs 644,748 invariant max_value_depth is at most 256 (convert.rs 17), bel
 # resume no generator, so they never get Input::Threw or Input::Finished
 # (native.rs 150-160): a throw in the getter or setter unwinds past them.
 accessors.rs 444-445,456-457,468-469,512 invariant the accessor frames catch nothing and resume no generator
+# builtins/array.rs. Every array native is called as its own Kind::Native
+# object (vm.rs 1968, 2547, 3365, 3880) and no other file calls one, so
+# not_an_array always finds a name. The ids items, array_items and the
+# frames' if lets read come from arr_id or dense_id, which return only an
+# Array (array.rs 70-77), or are arrays the method made with new_array,
+# and a heap object never changes kind; sort's bytes target is the typed
+# array its entry checked.
+builtins/array.rs 85 invariant a native's callee is its own Native object
+builtins/array.rs 93,234 invariant items and array_items read only arrays
+builtins/array.rs 290,307,884,2018,2651,2663,2751,2923 invariant the frame's output or receiver is the array it was given
+builtins/array.rs 1949,2236 invariant the each and reduce frames' receiver is the array their entry checked
+# Array.fromAsync's bytecode is built by build_from_async (array.rs
+# 525-783): one async non-program proto, no templates, no BigInts, no
+# Closure ops, a fresh Arc code, and one $Throw, of a TypeError (633).
+builtins/array.rs 429,433,794,808,823-825,832,860-861 invariant the fixed fromAsync program and its only TypeError $Throw
+# The group loads before the program runs (vm.rs 777, 950) and at run
+# time only for a host or session global (session.rs 1344, 1376, host.rs
+# 2520), so Array.prototype.constructor is still the Array object.
+builtins/array.rs 469 host-session a lazy load after the program deleted Array.prototype.constructor
+# Only the Array.from iterator frame calls through catching (array.rs
+# 294), and no array frame resumes a generator, so the others never get
+# Input::Threw or Input::Finished (native.rs 150-160).
+builtins/array.rs 889,1451,1944-1945,2231-2232,2592-2593,2927 invariant the frame catches nothing and resumes no generator
+# join is called only from joined's no object path (array.rs 1302-1316),
+# so it never meets an array element or a cycle; joined is called only
+# with Some separator (1236).
+builtins/array.rs 1198,1213-1215 invariant join's caller passes arrays with no object elements
+builtins/array.rs 1310,1332 invariant joined always gets a separator
+# slot_find: the needle is a program value, never Uninit, and is_lbl is
+# true only under the labels feature, as labels_live is (1479-1488).
+# lastIndexOf answers an empty array first (1736), and a dense array's
+# items hold its whole length.
+builtins/array.rs 1507,1589 invariant the needle is never a hole or a label
+builtins/array.rs 1516,1595 cfg-labels labels_live is false without the labels feature
+builtins/array.rs 1585 invariant lastIndexOf's slice is never empty
+# Every write that grows an array refuses past max_array_len (ops.rs 1098,
+# 1119, array.rs 942, 1153), so concat's receiver is never over it. The
+# checks at 2900 and 2912 keep each flatMap result within it before 2919.
+builtins/array.rs 1175 invariant no array is longer than max_array_len
+builtins/array.rs 2920 invariant flatMap's earlier checks bound the result
+# each_visit is called only for modes past FOR_EACH (1932), and each has
+# an arm. merge_sort fails only through its comparator, and the default
+# sort's comparator never fails. delete refuses by throwing (ops.rs
+# 1449-1495), never by returning false, for an array.
+builtins/array.rs 2038 invariant each_visit's modes all have arms
+builtins/array.rs 2433 invariant the default sort's comparator never fails
+builtins/array.rs 3046 invariant delete throws rather than returning false

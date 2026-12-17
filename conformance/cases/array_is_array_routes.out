@@ -1,0 +1,20 @@
+isArray map [true,false,false]
+isArray call true
+isArray apply true
+isArray bound true
+isArray var [true,false,false]
+isArray filter 2
+sealed push "Cannot add property 1, object is not extensible."
+sealed sort [1,3]
+sealed reverse [1,3]
+ne fill [0,0]
+ne copyWithin [1,2,2]
+getter false
+valueOf 1
+toString "false"
+toJSON "{\"a\":false}"
+replacer "false"
+sort cmp [3,1,2]
+reduce false
+from [false,true]
+new TypeError new Array.isArray(...) is not supported; call Array.isArray(...) without new instead.
