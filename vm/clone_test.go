@@ -17,7 +17,7 @@ var cloneDecided = []string{
 	"RegExpFactory", "TypedGet", "TypedSet", "BuiltinText", "Names", "Globals",
 	"GlobalNames", "GlobalMap", "Consts", "Protos", "templates",
 	"templateObjs", "Jobs", "Inbox", "Coroutines", "freeCoroutines", "Logs",
-	"Host", "Limits", "Start", "budget", "budgetStart", "DateClock", "cpu",
+	"Host", "Limits", "caps", "Start", "budget", "budgetStart", "DateClock", "cpu",
 	"Fatal", "Outcome", "nativeDepth", "runDepth", "CharStrs", "CharVals", "Rng",
 	"SuspendWanted", "Suspended", "interrupted", "RoundtripEvery",
 	"ResumableRun", "bigints", "BigIntStore", "HeapMeter", "Slice",

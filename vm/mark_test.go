@@ -42,6 +42,7 @@ var markDecided = map[string]string{
 	"Logs":           "Go strings",
 	"Host":           "root: Queued, ReadyTasks and Suggestions",
 	"Limits":         "numbers",
+	"caps":           "numbers",
 	"Start":          "time",
 	"budget":         "number",
 	"budgetStart":    "number",
