@@ -1,0 +1,39 @@
+big toJSON {"a":"1n","b":["2n"]}
+big replacer {"a":"1n"}
+big none TypeError Do not know how to serialize a BigInt; convert it first, e.g. `String(n)`.
+big replacer2 {"a":1}
+reviver idx ["0:1",["0:2","1:3"],{"x":["0:4"]}]
+deep obj 122
+deep arr 42
+deep obj repl 122
+deep obj indent 582
+deep tojson 122
+repl fn prims {"a":false,"b":2.5,"c":"s","d":null,"f":0}
+empty objs {
+  "a": {},
+  "b": [],
+  "c": {},
+  "d": [
+    {}
+  ]
+}
+empty objs repl {
+	"a": {},
+	"b": [
+		{}
+	]
+}
+allow list {"a":1,"c":{"a":3}}
+allow list indent {
+  "a": 1,
+  "c": {
+    "a": 3
+  }
+}
+reviver add {"a":{"x":1}}
+stringify nonenum [{"v":2},{},{"k":2}]
+sparse 500
+sparse repl 500
+args {"0":1,"1":2}
+args reviver [1]
+err msg {"name":"Error","message":""}

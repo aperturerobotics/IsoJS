@@ -938,3 +938,15 @@ object.rs 1539 host-token MapKey::Token hash; a Token value comes only from a ho
 # builtins::image (builtins/mod.rs 59-72) runs setup and no program, and Error
 # and Date objects are made only by running code (vm.rs 1654, date.rs 750).
 object.rs 2616-2617 invariant clone_base of an Error or Date image object; setup makes none
+# The JSON fast walk (convert.rs 636-655, 740-758) runs only on data with no
+# accessors and no toJSON on the chain, so what it meets was stored, and every
+# store refuses a cycle (ops.rs 831 reject_circular). A getter, toJSON or
+# replacer that makes a cycle goes through the stepping walk, which reports it
+# at 1635 (json_stringify_cycles). Its depth stops at max_value_depth, at most
+# MAX_VALUE_DEPTH_LIMIT 256 (convert.rs 17), before the 512 guard.
+convert.rs 641,745 invariant stored data is acyclic (ops.rs 831); program cycles report at 1635
+convert.rs 644,748 invariant max_value_depth is at most 256 (convert.rs 17), below the 512 guard
+# The accessor frames call with call_slots and push no catching handler and
+# resume no generator, so they never get Input::Threw or Input::Finished
+# (native.rs 150-160): a throw in the getter or setter unwinds past them.
+accessors.rs 444-445,456-457,468-469,512 invariant the accessor frames catch nothing and resume no generator

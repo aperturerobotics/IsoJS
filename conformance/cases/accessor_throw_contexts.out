@@ -1,0 +1,33 @@
+get Error get a
+set Error set a 1
+set expr Error set a 2
+compound Error get a
+assign Error get a
+assign into Error set a 5
+spread Error get a
+rest Error get a
+destr Error get a
+method get Error get a
+call get Error get a
+class get TypeError cg
+class set RangeError cs
+static get Error sg
+super get TypeError cg
+super set RangeError cs
+in proto get Error get a
+in proto set Error set a 4
+assign ok {"a":1,"b":2}
+spread ok {"a":1,"z":1}
+rest ok {"a":1,"w":[1,2]}
+set ret 9
+method via getter 1
+computed method via getter 2
+optional 3
+assign get+set {"b":2}
+get,set 7
+entries getter [["a",[1]],["b",{"c":1}]]
+values getter [1,{"x":2}]
+entries throw Error get a
+values throw Error get a
+spread getter obj {"a":[1,2]}
+rest getter obj {"a":{"n":1}}

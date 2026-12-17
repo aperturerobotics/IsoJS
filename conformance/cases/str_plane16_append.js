@@ -1,0 +1,17 @@
+const p16 = "\u{100000}\u{10FFFD}";
+let s = "a" + p16;
+s += "\u{10ABCD}b";
+console.log(s.length, [...s].length, s.codePointAt(1).toString(16), JSON.stringify(s.slice(0, 2)) === JSON.stringify("a\udbc0"));
+let o = "x".repeat(100);
+o += "y";
+o += "zz";
+let o2 = JSON.stringify({ k: "v".repeat(60) });
+o2 += "!";
+let o3 = ["p".repeat(40), "q".repeat(40)].join("-");
+o3 += 5;
+o3 += "end";
+let o4 = "é".repeat(30) + "\u{100001}";
+o4 += "\u{10FFFE}";
+console.log(o.length, o2.length, o3.length, o3.slice(-6), o4.length, o4.at(-1).codePointAt(0));
+let n1 = "z".repeat(50); n1 = n1 + 12.5; n1 = 3 + n1;
+console.log(n1.length, n1.slice(0, 3), n1.slice(-4));
