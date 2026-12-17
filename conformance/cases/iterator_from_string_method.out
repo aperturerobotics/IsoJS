@@ -1,0 +1,8 @@
+builtin 3
+getter string 2
+getter a,b
+data 3,x
+nullish TypeError An iterator must be an object.
+number TypeError Iterator.from is not a function.
+throws RangeError no
+restored h,ih,i

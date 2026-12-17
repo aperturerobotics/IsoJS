@@ -221,21 +221,16 @@ func getFlattenable(v *vm.VM, val vm.Value, allowStrings bool, name, site string
 		v.Fuel(vm.NativeFuel)
 		return vm.UndefVal(), vm.UndefVal(), false, v.ThrowTypeError(fmt.Sprintf("%s expects an iterable or iterator, received %s.", name, v.DescribeValue(val)))
 	}
-	if val.Kind == vm.KindStr {
-		// Strings iterate by code point, costing the counted call of their
-		// iterator method and the read of its next.
-		v.Fuel(2 * vm.NativeFuel)
-		var chars []vm.Value
-		for _, r := range v.Text(val.Str()) {
-			chars = append(chars, v.StrVal(string(r)))
-		}
-		iter := ExoticIter(v, v.NewArray(chars).Obj(), vm.IterValues)
-		next, err := v.Get(iter.Obj(), v.Names.Next)
-		return iter, next, false, err
-	}
 
-	// Prefer explicit @@iterator method if defined on the object or prototype chain.
-	symMethod, err := v.Get(val.Obj(), symIter(v))
+	// Read the @@iterator method: a string's through String.prototype, where
+	// a program getter runs with the string as this (psychoscript's
+	// get_calling_value), an object's from its own chain.
+	var symMethod vm.Value
+	if val.Kind == vm.KindStr {
+		symMethod, err = v.GetCallingValue(val, symIter(v))
+	} else {
+		symMethod, err = v.Get(val.Obj(), symIter(v))
+	}
 	if err != nil {
 		return vm.UndefVal(), vm.UndefVal(), true, err
 	}
@@ -250,7 +245,11 @@ func getFlattenable(v *vm.VM, val vm.Value, allowStrings bool, name, site string
 		return directRead(v, iter)
 	}
 
-	// Built-in arrays and byte views iterate natively even if @@iterator is not explicitly wired.
+	// A string without a method is no iterator; built-in arrays and byte
+	// views iterate natively even if @@iterator is not explicitly wired.
+	if val.Kind == vm.KindStr {
+		return directRead(v, val)
+	}
 	if v.IsArray(val) {
 		iter := ExoticIter(v, val.Obj(), vm.IterValues)
 		next, err := v.Get(iter.Obj(), v.Names.Next)

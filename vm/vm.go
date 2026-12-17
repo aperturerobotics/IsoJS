@@ -1777,6 +1777,27 @@ func (v *Vm) GetCalling(id Id, key Atom) (Value, error) {
 	return r.Value, nil
 }
 
+// GetCallingValue is GetCalling for any value, as psychoscript's
+// get_calling_value: a primitive reads through its realm prototype with
+// itself as the receiver, so a program getter there runs with the
+// primitive as this. A nullish value or a primitive whose prototype is
+// not installed reads undefined.
+func (v *Vm) GetCallingValue(val Value, key Atom) (Value, error) {
+	// Objects read their own chain; primitives start at their prototype.
+	id := val.Obj()
+	if val.Kind != KindObj {
+		id = v.ProtoOf(val)
+		if id == NoID {
+			return UndefValue(), nil
+		}
+	}
+	r := v.getCalling(id, key, val)
+	if r.IsErr {
+		return UndefValue(), v.Throw(r.Err)
+	}
+	return r.Value, nil
+}
+
 // ProgramReads marks the running built-in's reads as program code's, as
 // psychoscript reads in its bytecode walks and frames (the JSON walks,
 // Object.assign, values and entries): every program getter read runs, with

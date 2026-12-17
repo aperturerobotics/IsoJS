@@ -7,13 +7,16 @@ import (
 
 	"github.com/aperturerobotics/isojs/builtins/array"
 	"github.com/aperturerobotics/isojs/builtins/iterator"
+	strbuiltin "github.com/aperturerobotics/isojs/builtins/string"
 	"github.com/aperturerobotics/isojs/vm"
 )
 
 func setupVM() *vm.VM {
-	// Initialize VM with Array, Iterator, and Iterator Helper built-ins.
+	// Initialize VM with Array, String, Iterator, and Iterator Helper
+	// built-ins; Iterator.from reads a string's String.prototype method.
 	v := vm.NewDefault()
 	array.Setup(v)
+	strbuiltin.Install(v)
 	iterator.Setup(v)
 	iterator.SetupHelpers(v)
 	return v
