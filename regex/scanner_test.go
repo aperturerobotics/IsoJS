@@ -38,8 +38,9 @@ func TestScannerMatchesFindFrom(t *testing.T) {
 			sc := re.Scan(u)
 			for _, start := range rng.Perm(len(u) + 3) {
 				start -= 1
-				got, want := sc.Find(start), re.FindFrom(u, start)
-				if (got == nil) != (want == nil) || got != nil && !slices.Equal(got.Groups, want.Groups) {
+				got, ok := sc.Find(start, nil)
+				want := re.FindFrom(u, start)
+				if ok != (want != nil) || ok && !slices.Equal(got.Groups, want.Groups) {
 					t.Fatalf("/%s/%s on %q from %d: scanner gives %+v, FindFrom %+v", p.pattern, p.flags, in, start, got, want)
 				}
 			}

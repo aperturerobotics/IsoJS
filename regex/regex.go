@@ -41,6 +41,12 @@ func (re *Regex) FindFrom(units []uint16, start int) *Match {
 	return &m
 }
 
+// Names returns a Match with the pattern's group names and no ranges, for a
+// caller that keeps the ranges of many matches itself.
+func (re *Regex) Names() Match {
+	return Match{NamedOrder: re.namedOrder, NamedMap: re.namedMap}
+}
+
 // FindIn returns the leftmost match at or after the code unit start, or
 // only at start for a sticky regex, and false when there is none. The match's ranges, the whole match then each
 // capture group, go into groups when its capacity holds them and into a new
@@ -54,6 +60,13 @@ func (re *Regex) FindIn(units []uint16, start int, groups []Range) (Match, bool)
 	}
 	m := takeMatcher(re.prog, input{units: units, right: len(units), full: re.fullUnicode}, re.unicode)
 	defer putMatcher(m)
+	return re.report(m, start, groups)
+}
+
+// report runs m, reset over its subject, from start and returns the match
+// with its ranges in groups as FindIn describes.
+func (re *Regex) report(m *matcher, start int, groups []Range) (Match, bool) {
+	// Find the match.
 	s, e, ok := m.find(start, re.sticky)
 	if !ok {
 		return Match{}, false

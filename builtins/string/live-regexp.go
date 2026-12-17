@@ -552,10 +552,11 @@ func lMatchAll(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args [
 	sub := liveSubject(v, recv, s)
 	sc := r.d.re.Scan(sub.units)
 	defer sc.Close()
+	var groups [4]Range
 	out := takeValueList()
 	for pos, iter := int(max(start, 0)), 0; pos <= sub.len(); iter++ {
-		m := sc.Find(pos)
-		if m == nil || (r.d.sticky() && m.Start() != pos) {
+		m, ok := sc.Find(pos, groups[:0])
+		if !ok || (r.d.sticky() && m.Start() != pos) {
 			break
 		}
 		if err := v.BudgetPoint(iter, 255); err != nil {
@@ -564,7 +565,7 @@ func lMatchAll(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args [
 		if len(*out) >= v.MaxArrayLength() {
 			return jsvm.UndefVal(), v.ThrowRangeError("Invalid array length")
 		}
-		*out = append(*out, liveMatchArray(v, sub, m, r.d.has('d')))
+		*out = append(*out, liveMatchArray(v, sub, &m, r.d.has('d')))
 		pos = m.End()
 		if m.Start() == m.End() {
 			pos = sub.advance(pos, r.d.fullUnicode())
@@ -698,27 +699,30 @@ func liveRegExpReplace(v *jsvm.Vm, c jsvm.Conversions, recv jsvm.Value, s string
 // no match the result is the subject itself, recv when that is its own
 // string, so the scan allocates nothing.
 func substituteAll(v *jsvm.Vm, recv jsvm.Value, sub *subject, r reRef, template string) (jsvm.Value, error) {
-	// Write each gap and replacement, stopping once the result is too long.
+	// Write each gap and replacement, stopping at a budget error or once the
+	// result is too long.
+	w := sub.walk(r.d.re, r.d.sticky(), r.d.fullUnicode())
+	defer w.sc.Close()
+	var groups [4]Range
 	var out wtf8Builder
-	pos, tooLong, matched := 0, false, false
 	var err error
-	scanEach(sub, r.d.re, r.d.sticky(), r.d.fullUnicode(), func(i int, m *Match) bool {
-		// A budget point, then the gap before m and its replacement.
+	pos, tooLong, matched := 0, false, false
+	for i := 0; !tooLong; i++ {
+		m, ok := w.next(sub, groups[:0])
+		if !ok {
+			break
+		}
 		if err = v.BudgetPoint(i, 255); err != nil {
-			return false
+			break
 		}
 		if !matched {
 			out.buf = make([]byte, 0, len(sub.text))
 		}
 		sub.writeSpan(&out, pos, m.Start())
-		substitute(&out, template, sub, m)
-		if out.Len() > DefaultMaxStringLength && len16(out.String()) > DefaultMaxStringLength {
-			tooLong = true
-			return false
-		}
+		substitute(&out, template, sub, &m)
+		tooLong = out.Len() > DefaultMaxStringLength && len16(out.String()) > DefaultMaxStringLength
 		pos, matched = m.End(), true
-		return true
-	})
+	}
 
 	// Reset lastIndex, then refuse an overlong result or add the tail.
 	r.setLastIndex(0)
@@ -767,39 +771,57 @@ func (l *matchList) at(i int) Match {
 // v's budget point, as psychoscript's collect_matches does, which may end
 // the search with the run's fatal error.
 func scanMatches(v *jsvm.Vm, sub *subject, re *Regex, sticky, fullUnicode bool) (matchList, error) {
-	// Scan from 0, keeping each match's ranges.
+	// Scan from 0, keeping each match's ranges. The list's prototype holds
+	// only the pattern's names, as at fills in the ranges.
+	w := sub.walk(re, sticky, fullUnicode)
+	defer w.sc.Close()
+	var groups [4]Range
 	var l matchList
-	var err error
-	scanEach(sub, re, sticky, fullUnicode, func(i int, m *Match) bool {
-		if err = v.BudgetPoint(i, 255); err != nil {
-			return false
+	for i := 0; ; i++ {
+		m, ok := w.next(sub, groups[:0])
+		if !ok {
+			return l, nil
+		}
+		if err := v.BudgetPoint(i, 255); err != nil {
+			return l, err
 		}
 		if l.n == 0 {
-			l.n, l.proto = len(m.Groups), *m
+			l.n, l.proto = len(m.Groups), re.Names()
 		}
 		l.groups = append(l.groups, m.Groups...)
-		return true
-	})
-	return l, err
+	}
 }
 
-// scanEach runs the search scanMatches describes, handing each match to
-// visit with its index until visit returns false. The match and its
-// ranges are the scanner's, valid only during the call.
-func scanEach(sub *subject, re *Regex, sticky, fullUnicode bool, visit func(int, *Match) bool) {
-	// One scanner serves every search from 0.
-	sc := re.Scan(sub.units)
-	defer sc.Close()
-	for start, i := 0, 0; ; i++ {
-		m := sc.Find(start)
-		if m == nil || sticky && m.Start() != start || !visit(i, m) {
-			return
-		}
-		start = m.End()
-		if m.Start() == m.End() {
-			start = sub.advance(start, fullUnicode)
-		}
+// matchWalk runs the search scanMatches describes one match at a time. It
+// holds no ranges and not the subject, since closing its scanner leaks
+// everything it points to, so a caller that keeps it, the subject and the
+// ranges on its stack walks without allocating.
+type matchWalk struct {
+	sc          regex.Scanner
+	sticky      bool
+	fullUnicode bool
+	start       int
+}
+
+// walk starts a matchWalk over sub from 0. Close its scanner when done.
+func (sub *subject) walk(re *Regex, sticky, fullUnicode bool) matchWalk {
+	return matchWalk{sc: re.Scan(sub.units), sticky: sticky, fullUnicode: fullUnicode}
+}
+
+// next returns the next match in sub, the subject w started over, with its
+// ranges in groups when they fit, and false once there is none.
+func (w *matchWalk) next(sub *subject, groups []Range) (Match, bool) {
+	// Find a match where the last one ended, then step past it, one unit or
+	// code point further when it was empty.
+	m, ok := w.sc.Find(w.start, groups)
+	if !ok || w.sticky && m.Start() != w.start {
+		return Match{}, false
 	}
+	w.start = m.End()
+	if m.Start() == m.End() {
+		w.start = sub.advance(w.start, w.fullUnicode)
+	}
+	return m, true
 }
 
 // liveRegExpSplit implements String.prototype.split with a RegExp separator.
@@ -840,13 +862,14 @@ func liveRegExpSplit(v *jsvm.Vm, recv jsvm.Value, s string, r reRef, lim uint32)
 	// Collect the pieces and capture groups between matches.
 	sc := re.Scan(sub.units)
 	defer sc.Close()
+	var groups [4]Range
 	p, q := 0, 0
 	for iter := 0; q < sub.len(); iter++ {
 		if err := v.BudgetPoint(iter, 255); err != nil {
 			return jsvm.UndefVal(), err
 		}
-		m := sc.Find(q)
-		if m == nil || m.Start() >= sub.len() {
+		m, ok := sc.Find(q, groups[:0])
+		if !ok || m.Start() >= sub.len() {
 			break
 		}
 		if m.End() == p {
