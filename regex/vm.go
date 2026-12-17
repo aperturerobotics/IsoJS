@@ -136,10 +136,16 @@ func takeMatcher(prog *program, in input, unicode bool) *matcher {
 // reset readies m for a new search of its subject: the step count, the
 // backtrack stack, and every loop and group unset.
 func (m *matcher) reset() {
-	// Clear the step budget and the backtrack stack.
+	// Clear the step budget and the backtrack stack. The exhausted
+	// sentinel at the stack's bottom is never popped, so a stack that
+	// holds it already only needs truncating to it.
 	m.steps = 0
 	m.aborted = false
-	m.bts = append(m.bts[:0], btEntry{kind: btExhausted})
+	if len(m.bts) == 0 {
+		m.bts = append(m.bts, btEntry{kind: btExhausted})
+	} else {
+		m.bts = m.bts[:1]
+	}
 
 	// Start every loop and group unset.
 	m.loops = slices.Grow(m.loops[:0], m.prog.loops)[:m.prog.loops]
