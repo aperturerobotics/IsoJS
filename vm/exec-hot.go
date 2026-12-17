@@ -216,8 +216,26 @@ hot:
 				pc++
 				continue
 			}
+
+			// A present element of an array at an in range index is read
+			// here, with no call and no state stored; arrayElem answers
+			// the rest, an ASCII string unit or nothing.
+			o := &stk[sp-2]
+			if o.Kind == KindObj {
+				if obj := v.Heap.Get(o.Obj()); obj.Kind == ObjArray {
+					if i, ok := FastIndex(k.Num); ok && i < len(obj.Items) {
+						if p := &obj.Items[i]; p.Kind != KindUninit {
+							copyWords(o, p)
+							sp--
+							pc++
+							continue
+						}
+					}
+				}
+				break hot
+			}
 			f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
-			p := v.arrayElem(&stk[sp-2], k.Num)
+			p := v.arrayElem(o, k.Num)
 			pc, budget, sp = f.PC, v.budget, len(v.Stack)
 			if p == nil {
 				break hot
