@@ -374,7 +374,7 @@ func installLiveString(v *jsvm.Vm) {
 	// fromCharCode and fromCodePoint convert without program code and keep
 	// no argument, so they read their arguments on the operand stack.
 	v.Methods(ctor.Obj(), []jsvm.MethodSpec{
-		{Name: "fromCharCode", Length: 1, Fn: lFromCharCode, BorrowsArgs: true},
+		{Name: "fromCharCode", Length: 1, Fn: lFromCharCode, BorrowsArgs: true, Fast: lFromCharCodeFast},
 		{Name: "fromCodePoint", Length: 1, Fn: lFromCodePoint, BorrowsArgs: true},
 		{Name: "raw", Length: 1, Fn: lRaw},
 	})
@@ -523,6 +523,25 @@ func lFromCharCode(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm
 		us[i] = uint16(toUint32(n) & codeUnitMask)
 	}
 	return v.StrVal(jsvm.StringFromUnits(us)), nil
+}
+
+// lFromCharCodeFast answers String.fromCharCode of one number naming a unit
+// the VM's prebuilt one-character strings hold, writing that string to out;
+// any other call declines and runs lFromCharCode.
+func lFromCharCodeFast(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+	// Decline anything but one number argument.
+	if len(args) != 1 || args[0].Kind != jsvm.KindNum {
+		return false
+	}
+
+	// Copy the unit's prebuilt string, when the table has one.
+	c := toUint32(args[0].Num) & codeUnitMask
+	t := v.CharVals
+	if int(c) >= len(t) {
+		return false
+	}
+	*out = t[c]
+	return true
 }
 
 func lFromCodePoint(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
