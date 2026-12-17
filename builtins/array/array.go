@@ -66,6 +66,15 @@ func Setup(v *vm.VM) {
 		{Name: "toLocaleString", Length: 0, Fn: aToLocaleString},
 	})
 
+	// Record the built-in join and toString, which an operator's conversion
+	// looks through to the array's elements.
+	if f := v.GetObj(ap, v.Names.Join); f.Kind == vm.KindObj {
+		v.Realm.ArrayJoin = f.Obj()
+	}
+	if f := v.GetObj(ap, v.Names.ToString); f.Kind == vm.KindObj {
+		v.Realm.ArrayToString = f.Obj()
+	}
+
 	// Alias Array.prototype[Symbol.iterator] to Array.prototype.values.
 	if valuesFn, err := v.Get(ap, v.Atoms.Intern("values")); err == nil {
 		v.DefineHidden(ap, vm.SymIterator, valuesFn)

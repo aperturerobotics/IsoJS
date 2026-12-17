@@ -344,14 +344,21 @@ func (v *Vm) runClosure(callee Value, id Id, this Value, args []Value, construct
 	v.push(this)
 	appendSlots(&v.Stack, args)
 
-	// Push the closure frame and execute until it exits.
+	// Push the closure frame.
 	if thrown, failed := v.pushClosureFrame(id, fpos, len(args), true, construct); failed {
 		v.Stack = v.Stack[:fpos]
 		return ErrRes(thrown)
 	}
+
+	// Execute until it exits, as program code outside any inline conversion.
 	v.nativeDepth++
+	inline := v.inlineConvert
+	v.inlineConvert = false
 	exit, thrown, hasErr := v.Run()
+	v.inlineConvert = inline
 	v.nativeDepth--
+
+	// Return the exit's value, or undefined for a suspension.
 	if hasErr {
 		return ErrRes(thrown)
 	}
@@ -1848,7 +1855,7 @@ func (v *Vm) opPrimitive(val, other Value, hint Hint) (Value, *Value) {
 		}
 		return val, nil
 	}
-	return v.primitiveOf(val, hint)
+	return v.operandPrimitive(val, other, hint)
 }
 
 // addValues is the + operator: objects become primitives with no hint, then
@@ -2065,9 +2072,11 @@ func (v *Vm) execBinary(code OpCode, a, b Value) execStatus {
 		if b.Kind != KindObj {
 			return v.throwOp(v.TypeError("The 'in' operator requires a data object on the right-hand side."))
 		}
-		key, err := v.KeyOf(a)
-		if err != nil {
-			return v.throwOp(v.ErrorValue(err))
+		// The key converts as an operand does, inline when it calls no
+		// program method (psychoscript's in_key_calls).
+		key, thrown := v.propKey(a)
+		if thrown != nil {
+			return v.throwOp(*thrown)
 		}
 		v.push(BoolValue(v.hasProperty(b.Obj(), key)))
 	case OpLt, OpLe, OpGt, OpGe:

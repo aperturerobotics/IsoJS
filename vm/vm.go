@@ -312,6 +312,13 @@ type Vm struct {
 	// closureRuns counts closures run to completion from native code, so a
 	// caller can tell whether a conversion called the program.
 	closureRuns uint64
+	// inlineConvert is set while an operator's ToPrimitive runs inline, as
+	// psychoscript runs one that calls no program method (operand_calls
+	// false): its convert_ok is false there, so a built-in the conversion
+	// calls cannot read a program getter ahead and fails instead (see
+	// ConvertRead). Program code the conversion reaches clears it again
+	// (runClosure), as a native that code calls runs with convert_ok.
+	inlineConvert bool
 	// arraysUnwalked is psychoscript's cleared array-iteration protector:
 	// set for the rest of the run once a program writes
 	// Array.prototype[Symbol.iterator] or the built-in iterators' next
@@ -395,6 +402,7 @@ func New(host RunHost, limits Limits, atoms Strings) *Vm {
 		Then:        atoms.Intern("then"),
 		ToString:    atoms.Intern("toString"),
 		ValueOf:     atoms.Intern("valueOf"),
+		Join:        atoms.Intern("join"),
 		ToJSON:      atoms.Intern("toJSON"),
 		Size:        atoms.Intern("size"),
 		Return:      atoms.Intern("return"),
@@ -511,6 +519,8 @@ func (v *Vm) setupRealm() {
 	r.PromiseThen = NoID
 	r.ArgumentsValues = NoID
 	r.ArrayValues = NoID
+	r.ArrayToString = NoID
+	r.ArrayJoin = NoID
 	r.IterNext = NoID
 
 	// Error prototypes carry their name and an empty message.

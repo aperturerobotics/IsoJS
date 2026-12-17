@@ -794,11 +794,11 @@ func liveProtoToString(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (
 	var err error
 	switch this.Kind {
 	case jsvm.KindObj:
-		tag, err = v.Get(this.Obj(), key)
+		tag, err = v.ConvertRead(this.Obj(), key)
 	case jsvm.KindUndef, jsvm.KindUninit, jsvm.KindNull:
 	default:
 		if p := v.ProtoOf(this); p != jsvm.NoID {
-			tag, err = v.Get(p, key)
+			tag, err = v.ConvertRead(p, key)
 		}
 	}
 	if err != nil {

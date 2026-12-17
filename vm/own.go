@@ -322,6 +322,16 @@ func (v *Vm) HasOwn(id Id, key Atom) bool {
 // holds its key atom; any other value converts to its string text, so an
 // object's toString or valueOf may run.
 func (v *Vm) KeyOf(val Value) (Atom, error) {
+	// A built-in converts an object key where psychoscript can restart it,
+	// never inline as an operator may (see inlineConvert); an opaque key
+	// keys by its text as propKey has it.
+	if val.Kind == KindObj && !v.OpaqueOperand(val) {
+		prim, err := v.toPrimitive(val, HintString)
+		if err != nil {
+			return 0, v.Throw(v.atSite(v.ErrorValue(err), SiteKey))
+		}
+		val = prim
+	}
 	a, thrown := v.propKey(val)
 	if thrown != nil {
 		return 0, v.Throw(*thrown)

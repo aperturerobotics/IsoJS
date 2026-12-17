@@ -44,6 +44,12 @@ type Realm struct {
 	// ArrayValues is Array.prototype.values; an array whose Symbol.iterator
 	// is still this function is iterated by the VM directly.
 	ArrayValues Id
+	// ArrayToString is the arrays' built-in toString, which, as their
+	// join does, an operator's conversion looks through to the elements
+	// (see convertsByCall).
+	ArrayToString Id
+	// ArrayJoin is Array.prototype.join (see ArrayToString).
+	ArrayJoin Id
 	// IterNext is the built-in iterators' next on IterProto; while it and
 	// ArrayValues stay in place, the VM steps arrays' iterators itself.
 	IterNext Id

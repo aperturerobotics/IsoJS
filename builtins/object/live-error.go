@@ -144,9 +144,10 @@ func liveErrorToString(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (
 	return v.StrVal(name + ": " + msg), nil
 }
 
-// errorPart reads property key of error id as a string, or def when undefined.
+// errorPart reads property key of error id as a string, or def when
+// undefined; a program getter fails inside an operator's inline conversion.
 func errorPart(v *jsvm.Vm, id jsvm.Id, key jsvm.Atom, def string) (string, error) {
-	val, err := v.Get(id, key)
+	val, err := v.ConvertRead(id, key)
 	if err != nil || val.Kind == jsvm.KindUndef {
 		return def, err
 	}

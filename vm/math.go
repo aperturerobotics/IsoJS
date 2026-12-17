@@ -338,9 +338,21 @@ func (v *Vm) SymbolText(sym Value) string {
 }
 
 // primitiveOf is ToPrimitive for the interpreter: it returns a thrown value
-// rather than a Go error. It runs the object's valueOf and toString.
+// rather than a Go error. It runs the object's valueOf and toString, inline
+// when they are all native (see inlineConvert).
 func (v *Vm) primitiveOf(val Value, hint Hint) (Value, *Value) {
+	return v.operandPrimitive(val, UndefValue(), hint)
+}
+
+// operandPrimitive is primitiveOf of an operator's operand val beside its
+// other operand: psychoscript restarts the whole operation when either
+// operand's conversion calls the program, so both run with convert_ok then.
+func (v *Vm) operandPrimitive(val, other Value, hint Hint) (Value, *Value) {
+	// Convert, inline unless either operand calls the program.
+	inline := v.inlineConvert
+	v.inlineConvert = val.Kind == KindObj && !v.operandCalls(val) && !v.operandCalls(other)
 	prim, err := v.toPrimitive(val, hint)
+	v.inlineConvert = inline
 	if err != nil {
 		thrown := v.ErrorValue(err)
 		return UndefValue(), &thrown

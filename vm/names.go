@@ -24,6 +24,8 @@ type Names struct {
 	ToString Atom
 	// ValueOf is the atom for "valueOf".
 	ValueOf Atom
+	// Join is the atom for "join".
+	Join Atom
 	// ToJSON is the atom for "toJSON".
 	ToJSON Atom
 	// Size is the atom for "size".

@@ -195,9 +195,14 @@ func (v *Vm) UnreachableAccessor(key Atom) error {
 	return v.Throw(v.unreachableAccessor(key))
 }
 
-// unreachableAccessor is UnreachableAccessor's TypeError value.
+// unreachableAccessor is UnreachableAccessor's TypeError value, naming a
+// symbol key as psychoscript's key_text does: Symbol(Symbol.toStringTag).
 func (v *Vm) unreachableAccessor(key Atom) Value {
-	return v.TypeError(fmt.Sprintf("A built-in cannot call the getter or setter '%s' here; read the property into a variable first.", v.Atoms.Text(key)))
+	k := v.Atoms.Text(key)
+	if IsSymbolAtom(key) {
+		k = "Symbol(" + k + ")"
+	}
+	return v.TypeError(fmt.Sprintf("A built-in cannot call the getter or setter '%s' here; read the property into a variable first.", k))
 }
 
 // BuiltinRead reads key from object id as a psychoscript built-in reads
@@ -210,6 +215,19 @@ func (v *Vm) BuiltinRead(id Id, key Atom) (Value, error) {
 		return UndefValue(), v.UnreachableAccessor(key)
 	}
 	return v.getObjProp(id, key), nil
+}
+
+// ConvertRead reads key from object id for a built-in that an operator's
+// conversion may call. psychoscript runs a conversion that calls no program
+// method inline, with convert_ok false (see inlineConvert), so a built-in
+// there cannot read a program getter ahead (accessors.rs prefetch, 1252)
+// and fails with the unreachable accessor TypeError. Anywhere else the
+// getter runs, as psychoscript reads it ahead and runs the built-in again.
+func (v *Vm) ConvertRead(id Id, key Atom) (Value, error) {
+	if v.inlineConvert && v.ProgramGetter(id, key) {
+		return UndefValue(), v.UnreachableAccessor(key)
+	}
+	return v.Get(id, key)
 }
 
 // HasOwnIndex reports whether id has an own property keyed by an array
