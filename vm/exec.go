@@ -2038,28 +2038,27 @@ func (v *Vm) execFusedOp(f *Frame, op *Op, resumable bool) execStatus {
 	case OpAddLocal:
 		b := v.pop()
 		return v.execBinary(OpAdd, v.Stack[base+int(op.A)], b)
-	case OpAddLocalI:
-		lv := v.Stack[base+int(op.A)]
+	case OpAddLocalI, OpSubLocalI:
+		// t += k and t -= k: a number updates in place, and anything else
+		// takes the full operator, so a string concatenates, an object
+		// converts with the default hint and a BigInt refuses to mix.
+		lv := &v.Stack[base+int(op.A)]
 		if lv.Kind == KindNum {
-			v.Stack[base+int(op.A)] = NumValue(lv.Num + float64(op.Imm))
+			if op.Code == OpAddLocalI {
+				lv.Num += float64(op.Imm)
+			} else {
+				lv.Num -= float64(op.Imm)
+			}
 			return execContinue
 		}
-		na, errVal := v.toNumber(lv)
-		if errVal != nil {
-			return v.throwOp(*errVal)
+		code := OpAdd
+		if op.Code == OpSubLocalI {
+			code = OpSub
 		}
-		v.Stack[base+int(op.A)] = NumValue(na + float64(op.Imm))
-	case OpSubLocalI:
-		lv := v.Stack[base+int(op.A)]
-		if lv.Kind == KindNum {
-			v.Stack[base+int(op.A)] = NumValue(lv.Num - float64(op.Imm))
-			return execContinue
+		if st := v.execBinary(code, *lv, NumValue(float64(op.Imm))); st != execContinue {
+			return st
 		}
-		na, errVal := v.toNumber(lv)
-		if errVal != nil {
-			return v.throwOp(*errVal)
-		}
-		v.Stack[base+int(op.A)] = NumValue(na - float64(op.Imm))
+		v.Stack[base+int(op.A)] = v.pop()
 	case OpIncLocal:
 		lv := v.Stack[base+int(op.A)]
 		if e := v.dataOperand(lv, updateNotData(false)); e != nil {

@@ -164,6 +164,12 @@ func TestCompoundAssignStatementOnLocal(t *testing.T) {
 		{"let s = 'x', u = 'y'; s += u; s += u; return s", `"xyy"`},
 		{"let t = 1, u = 5; const o = {x: 1}; t = u + o.x; return t", "6"},
 		{"let t = 1, u = 5, w = 2; t = u * w; return t", "10"},
+		{"let s = 0; for (let i = 0; i < 10; i += 3) s += i; for (let j = 9; j > 0; j -= 4) s += j; return s", "33"},
+		{"const f = s => { s += 1; return s }; return f('x')", `"x1"`},
+		{"const f = d => { d += 1; return typeof d + d.slice(-1) }; return f(new Date(0))", `"string1"`},
+		{"const f = t => { t -= 1; return t }; return f({valueOf() { return 4 }})", "3"},
+		{"const f = t => { try { t += 1 } catch (e) { return t + ' ' + e.name } return 0 }; return f(2n)", `"2 TypeError"`},
+		{"const f = t => { try { t -= 1 } catch (e) { return t + ' ' + e.name } return 0 }; return f(2n)", `"2 TypeError"`},
 	}
 	for _, tc := range cases {
 		code := "(function () { " + tc.body + " })()"

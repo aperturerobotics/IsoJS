@@ -499,6 +499,9 @@ func (c *bytecodeCompiler) emit(op Op) int {
 			if n >= 3 && f.barrier+3 <= n && fuseArithStore(f, n-3) {
 				return n - 3
 			}
+			if n >= 4 && f.barrier+4 <= n && fuseImmStore(f, n-4) {
+				return n - 4
+			}
 			return n - 2
 		}
 
@@ -560,6 +563,36 @@ func fuseArithStore(f *fnState, i int) bool {
 	}
 
 	// Drop the SetLocal; the rewritten instruction keeps its own position.
+	f.code = f.code[:i+1]
+	f.pos = f.pos[:i+1]
+	return true
+}
+
+// fuseImmStore folds f.code[i:i+3], GetLocal(t) then AddI(k) or SubI(k)
+// then the SetLocal(t) that ends the code, into AddLocalI or SubLocalI of
+// t, as t += k or t -= k in statement position needs: three dispatches
+// become one. The VM computes a non-number through the full operator, so
+// the fold keeps every result. The caller checks that no jump lands inside
+// the window. It reports whether it fused.
+func fuseImmStore(f *fnState, i int) bool {
+	// Match a load, an immediate add or subtract, and a store to one local.
+	get, ar, set := f.code[i], f.code[i+1], f.code[i+2]
+	if get.Code != OpGetLocal || set.Code != OpSetLocal || get.A != set.A {
+		return false
+	}
+	var code OpCode
+	switch ar.Code {
+	case OpAddI:
+		code = OpAddLocalI
+	case OpSubI:
+		code = OpSubLocalI
+	default:
+		return false
+	}
+
+	// Keep the arithmetic's position, where a conversion error points.
+	f.code[i] = Op{Code: code, A: get.A, I: ar.I}
+	f.pos[i] = f.pos[i+1]
 	f.code = f.code[:i+1]
 	f.pos = f.pos[:i+1]
 	return true

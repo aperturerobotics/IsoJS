@@ -272,6 +272,9 @@ func TestCompoundStatementStoresIntoLocal(t *testing.T) {
 		{"function f(u, t) { t *= u; return t; }", OpLocalStore, OpArithLocals},
 		{"function f(o, t) { return t += o.x; }", OpArithLocalL, OpArithSetLocal},
 		{"function f(o, t, u) { t = u + o.x; return t; }", OpArithLocalL, OpArithSetLocal},
+		{"function f(t) { t += 3; return t; }", OpAddLocalI, OpAddI},
+		{"function f(t) { t -= 3; return t; }", OpSubLocalI, OpSubI},
+		{"function f(t) { return t += 3; }", OpAddI, OpAddLocalI},
 	}
 	for _, tc := range cases {
 		_, _, f := compileF(t, tc.src)

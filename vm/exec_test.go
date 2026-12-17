@@ -466,14 +466,14 @@ func TestFusedOperators(t *testing.T) {
 		{Code: OpSetLocal, A: 0},
 		{Code: OpSetLocal, A: 1},
 		{Code: OpPop},
-		{Code: OpAddLocalI, A: 0, Imm: 1}, // "4" -> 5
-		{Code: OpSubLocalI, A: 1, Imm: 1}, // "4" -> 3
+		{Code: OpAddLocalI, A: 0, Imm: 1}, // "4" + 1 = "41"
+		{Code: OpSubLocalI, A: 1, Imm: 1}, // "4" - 1 = 3
 		{Code: OpConst, A: 0},
 		{Code: OpSetLocal, A: 2},
 		{Code: OpPop},
 		{Code: OpIncLocal, A: 2}, // "4" -> 5
 		{Code: OpConst, A: 0},
-		{Code: OpArithLocalL, A: 0, Arith: ArithAdd}, // 5 + "4" = "54"
+		{Code: OpArithLocalL, A: 0, Arith: ArithAdd}, // "41" + "4" = "414"
 		{Code: OpConst, A: 0},
 		{Code: OpArithLocalR, A: 1, Arith: ArithStrictNe}, // "4" !== 3
 		{Code: OpConst, A: 0},
@@ -485,7 +485,7 @@ func TestFusedOperators(t *testing.T) {
 	}, 4)
 	p.Consts = []Value{v.StrVal("4")}
 	res := items(t, v, mustOk(t, v, runProgram(v, p)))
-	if text(t, v, res[0]) != "54" || !res[1].Bool || res[2].Num != 4 {
+	if text(t, v, res[0]) != "414" || !res[1].Bool || res[2].Num != 4 {
 		t.Fatalf("slow fused paths = %+v", res)
 	}
 
