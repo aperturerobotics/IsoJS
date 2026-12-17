@@ -3241,13 +3241,23 @@ func (v *Vm) methodIC(f *Frame, objVal *Value, key Atom, icIdx int) *Prop {
 	return v.icHit(ic, obj, key)
 }
 
-// arrayElem returns the element of the array in objVal at index key, or nil
-// when objVal is not an array, key is not an in-range integer index or the
-// slot is a hole, for execGetElem to decide. It is a small leaf so runFrames
-// can try it before the full element read; it matches execGetElem's own
-// array fast path.
+// arrayElem returns the element of the array in objVal at index key, or the
+// one unit string of an all ASCII string's code unit there, or nil when
+// objVal is neither, key is not an in-range integer index or the slot is a
+// hole, for execGetElem to decide. It is a small leaf so runFrames can try it
+// before the full element read; it matches execGetElem's own array and
+// string paths. A string's result points into v.CharVals, which callers copy
+// and never write.
 func (v *Vm) arrayElem(objVal *Value, key float64) *Value {
-	// Only an array object answers.
+	// A flat ASCII string answers from the shared one unit strings.
+	if objVal.Kind == KindStr {
+		if c, ok := v.Atoms.asciiByte(objVal.Str(), key); ok {
+			return &v.CharVals[c]
+		}
+		return nil
+	}
+
+	// Otherwise only an array object answers.
 	if objVal.Kind != KindObj {
 		return nil
 	}
