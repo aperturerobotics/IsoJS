@@ -3136,6 +3136,42 @@ func (v *Vm) propLeaf(f *Frame, objVal *Value, key Atom, icIdx int) Value {
 	return Value{Kind: KindUninit}
 }
 
+// keyKept reports whether writeKey returns computed key k of base o unchanged
+// with nothing to check: a number or string key of an object that is neither
+// a namespace, which refuses other keys, nor a promise, which checks the
+// member. runHot skips OpWriteKey then and leaves any other pair to it.
+func (v *Vm) keyKept(o, k *Value) bool {
+	if o.Kind != KindObj || (k.Kind != KindNum && k.Kind != KindStr) {
+		return false
+	}
+	kind := v.Heap.Get(o.Obj()).Kind
+	return kind != ObjNamespace && kind != ObjPromise
+}
+
+// elemWriteLeaf writes non-object val over the in range element key of the
+// unrestricted dense array in objVal and reports true, as execSetElem's
+// element fast path writes it, or reports false for execSetElem to decide.
+// A non-object value needs neither the circularity check nor the Contained
+// mark, and an in range write neither grows the array nor reads the chain.
+func (v *Vm) elemWriteLeaf(objVal *Value, key float64, val *Value) bool {
+	// Only an unrestricted array takes the write.
+	if objVal.Kind != KindObj || val.Kind == KindObj {
+		return false
+	}
+	obj := v.Heap.Get(objVal.Obj())
+	if obj.Kind != ObjArray || obj.Flags&(FlagFrozen|FlagNonExtensible|FlagSparse) != 0 {
+		return false
+	}
+
+	// Write an in range slot, a hole included, as execSetElem does.
+	idx, ok := FastIndex(key)
+	if !ok || idx >= len(obj.Items) {
+		return false
+	}
+	copyWords(&obj.Items[idx], val)
+	return true
+}
+
 // ownWriteIC answers a write of key to the object in objVal from f's inline
 // cache entry icIdx: the own writable data property of an unfrozen ordinary
 // object, or nil for execSetProp to decide. Freezing leaves the properties'
