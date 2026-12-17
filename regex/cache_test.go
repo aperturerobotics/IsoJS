@@ -79,3 +79,28 @@ func TestCompileCacheShared(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// TestCompileCacheFront checks that a repeated compile of one pattern string
+// is served by the front without allocating, and that a slot holding another
+// key misses rather than answering for it.
+func TestCompileCacheFront(t *testing.T) {
+	pattern := strings.Clone(`front-test-\w+`)
+	want, _, err := Compile(pattern, "i")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := testing.AllocsPerRun(100, func() { Compile(pattern, "i") }); n != 0 {
+		t.Fatalf("front hit allocates %v times", n)
+	}
+
+	// Plant another key's entry in the pattern's slot: the lookup must miss
+	// the front and still return the pattern's own compile.
+	other, _, _ := Compile(`front-other`, "")
+	compiled.slot(pattern).Store(&cacheEntry{pattern: "front-other", re: other})
+	if got, _, _ := Compile(pattern, "i"); got != want {
+		t.Fatal("front answered for another key")
+	}
+	if got, _, _ := Compile(pattern, ""); got == want {
+		t.Fatal("front ignored the flags")
+	}
+}
