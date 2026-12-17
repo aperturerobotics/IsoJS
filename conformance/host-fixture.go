@@ -15,9 +15,11 @@ import (
 // reference runner's conformance/psychoscript/src/host_fixture.rs, and each
 // function must give exactly what that one does: echo, show and bump cover
 // values crossing to the host, echo and value values crossing back, fail what
-// a host function throws, later, laterFail and pending asynchronous calls,
-// respond streaming responses, thenable sync-thenable results, takes host
-// functions passed back, and tag and laterTag tagged template raw strings.
+// a host function throws, later, laterFail, pending and away asynchronous
+// calls (the reference completes away on another thread; IsoJS runs every
+// asynchronous call on a goroutine already), respond streaming responses,
+// thenable sync-thenable results, takes host functions passed back, and tag
+// and laterTag tagged template raw strings.
 
 // hostFixtureEnabled reports whether a case asks for the fixture on one of
 // its leading comment lines.
@@ -85,9 +87,15 @@ func hostFixture() hostfunc.HostValue {
 		prop("later", async(func(args []hostfunc.HostValue) hostfunc.HostResult {
 			return hostfunc.OkResult(arrayOf(args))
 		})),
+		prop("away", async(func(args []hostfunc.HostValue) hostfunc.HostResult {
+			return hostfunc.OkResult(arrayOf(args))
+		})),
 		prop("laterFail", async(func(args []hostfunc.HostValue) hostfunc.HostResult {
 			return hostfunc.ErrResult(fixtureThrown(firstName(args)))
 		})),
+		prop("stall", fnValue(hostfunc.NewTaskHostFunction(func([]hostfunc.HostValue) hostfunc.Task {
+			return stallTask{}
+		}))),
 		prop("pending", fn(func(args []hostfunc.HostValue) hostfunc.Returned {
 			return hostfunc.ReturnPending(func(context.Context) hostfunc.HostResult {
 				return hostfunc.OkResult(arrayOf(args))
@@ -685,3 +693,10 @@ func quote(s hostfunc.HostString) string {
 	b.WriteByte('"')
 	return b.String()
 }
+
+// stallTask is host work that never completes: every poll finds it pending
+// and it never wakes the run, so only the run's timeout ends a wait on it.
+type stallTask struct{}
+
+// Poll reports the work still pending.
+func (stallTask) Poll(func()) (hostfunc.HostResult, bool) { return hostfunc.HostResult{}, false }

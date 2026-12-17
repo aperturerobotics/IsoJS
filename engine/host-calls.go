@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/aperturerobotics/isojs/hostfunc"
 	"github.com/aperturerobotics/isojs/vm"
@@ -250,18 +251,41 @@ func (b *HostBoundary) PollWoken() {
 	}
 }
 
-// Wait blocks until a launched call wakes or ctx ends. The driver polls
-// what woke on its next step.
+// Wait blocks until a launched call wakes, the run's wait deadline passes
+// (vm.WaitDeadline) or ctx ends. The driver polls what woke on its next step;
+// past the deadline the run has a TimeoutExceeded fatal error, which ends its
+// next drive.
 func (b *HostBoundary) Wait(ctx context.Context) error {
 	if b.Woken() {
 		return nil
 	}
-	select {
-	case <-b.signal:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
+	_, _, err := waitHost(ctx, b.v, b.signal)
+	return err
+}
+
+// waitHost blocks until wake delivers, v's wait deadline passes or ctx ends,
+// recording the wait on v's clock. It gives what wake delivered and true, or
+// false past the deadline, where v has a TimeoutExceeded fatal error.
+func waitHost[T any](ctx context.Context, v *vm.Vm, wake <-chan T) (got T, ok bool, err error) {
+	// Arm a timer for the deadline, when the run has one.
+	var expired <-chan time.Time
+	if at, ok := v.WaitDeadline(); ok {
+		t := time.NewTimer(time.Until(at))
+		defer t.Stop()
+		expired = t.C
 	}
+
+	// Wait, then charge the wait to the run.
+	since := time.Now()
+	select {
+	case got = <-wake:
+		ok = true
+	case <-expired:
+	case <-ctx.Done():
+		return got, false, ctx.Err()
+	}
+	v.Waited(since)
+	return got, ok, nil
 }
 
 // settlement converts call c's result r: a value the program cannot take,

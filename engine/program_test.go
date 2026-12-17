@@ -133,6 +133,31 @@ func TestSessionLimitsApplyPerRun(t *testing.T) {
 	}
 }
 
+// TestSessionTimeoutEndsHostWait checks that the timeout ends a run waiting
+// on a host call that never settles, as psychoscript's wall-clock deadline
+// does, rather than waiting on it forever.
+func TestSessionTimeoutEndsHostWait(t *testing.T) {
+	// A host call that settles only once its context ends.
+	timeout := uint64(100)
+	sess := engine.NewSessionWithConfig(engine.SessionConfig{Limits: vm.Limits{TimeoutMS: &timeout}})
+	sess.SetGlobal("stall", sess.NewAsyncFunc("stall", func(ctx context.Context, _ []any) (any, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}))
+
+	// The run fails with the timeout well before the test's own bound.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	start := time.Now()
+	_, err := sess.ExecuteProgram(ctx, "await stall();")
+	if err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("ExecuteProgram(await stall()) error = %v, want a timeout", err)
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("ExecuteProgram(await stall()) took %v, want about the 100ms timeout", took)
+	}
+}
+
 // TestSessionDefaultLimitsStopHeapGrowth checks that vm.DefaultLimits stops an unbounded allocation.
 func TestSessionDefaultLimitsStopHeapGrowth(t *testing.T) {
 	limits := vm.DefaultLimits()

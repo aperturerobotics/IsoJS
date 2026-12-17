@@ -1290,10 +1290,12 @@ func (v *Vm) checkpoint() {
 // run rather than the VM's whole life. It does not clear a fatal error already
 // recorded, nor the heap meter's debt.
 func (v *Vm) StartRun() {
+	// Restart the clocks and the budgets the run's limits count.
 	v.Start = time.Now()
 	if !v.cpu.on {
 		v.cpu.used = 0
 	}
+	v.cpu.waited = 0
 	v.startStepBudget()
 	v.sliceRestart()
 }
@@ -1340,7 +1342,7 @@ func (v *Vm) CheckTime() Res {
 	if v.Fatal != nil {
 		return ErrRes(UndefValue())
 	}
-	if ms := v.Limits.TimeoutMS; ms != nil && uint64(v.elapsed().Milliseconds()) >= *ms {
+	if ms := v.Limits.TimeoutMS; ms != nil && (uint64(v.elapsed().Milliseconds()) >= *ms || v.waitOver(*ms)) {
 		v.Fatal = &FatalError{
 			Kind:    DiagnosticTimeoutExceeded,
 			Message: fmt.Sprintf("Execution timed out after %dms.", *ms),

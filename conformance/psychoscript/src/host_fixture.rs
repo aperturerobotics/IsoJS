@@ -1,16 +1,21 @@
 //! The host fixture: host functions a case reaches through the `host` global when it leads with `// host: fixture`.
 //! They cover the host boundary, which a program reaches only through host functions: values crossing to the host
 //! (`echo`, `show`, `bump`), values crossing back (`echo`, `value`), what a host function throws (`fail`), and
-//! asynchronous calls (`later`, `laterFail`, `pending`), streaming responses (`respond`), sync-thenable results
+//! asynchronous calls (`later`, `laterFail`, `pending`, and `away`, which another thread completes), streaming responses (`respond`), sync-thenable results
 //! (`thenable`), host functions passed back (`takes`), tagged template raw strings (`tag`, `laterTag`), a namespace
 //! (`ns`) and a durable function (`durable`). The IsoJS runner implements the same functions
 //! (`conformance/host-fixture.go`); each must give exactly what this one does.
 
 use std::collections::VecDeque;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use psychoscript::{
-    Data, DurableCall, DurableFunction, Failure, HostError, HostFunction, HostString, HostValue, HttpBody, Namespace,
+    Data, DurableCall, DurableFunction, Failure, HostError, HostFunction, HostResult, HostString, HostValue, HttpBody, Namespace,
     Resolved, Returned, StreamingResponse, TypedArray, TypedKind,
 };
 
@@ -52,6 +57,18 @@ pub fn global() -> HostValue {
             "later",
             HostValue::Function(HostFunction::new_async(|args: Vec<HostValue>, _| async move {
                 Ok(HostValue::Array(args.into_iter().map(Some).collect()))
+            })),
+        ),
+        (
+            "away",
+            HostValue::Function(HostFunction::new(|args: Vec<HostValue>, _: &_| {
+                Returned::Pending(Box::pin(Away { args, done: Arc::new(AtomicBool::new(false)), started: false }))
+            })),
+        ),
+        (
+            "stall",
+            HostValue::Function(HostFunction::new(|_: Vec<HostValue>, _: &_| {
+                Returned::Pending(Box::pin(std::future::pending::<HostResult>()))
             })),
         ),
         (
@@ -193,6 +210,35 @@ fn respond(name: &str) -> HostValue {
         _ => StreamingResponse::new(500, None),
     };
     HostValue::Response(r)
+}
+
+/// Away is a call another thread completes: its first poll starts the thread, which marks it done and wakes the
+/// run a moment later, so the run parks waiting for it as it would for a host's I/O.
+struct Away {
+    args: Vec<HostValue>,
+    done: Arc<AtomicBool>,
+    started: bool,
+}
+
+impl Future for Away {
+    type Output = Result<HostValue, HostValue>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        if self.done.load(Ordering::Acquire) {
+            let args = std::mem::take(&mut self.args);
+            return Poll::Ready(Ok(HostValue::Array(args.into_iter().map(Some).collect())));
+        }
+        if !self.started {
+            self.started = true;
+            let (done, waker) = (self.done.clone(), cx.waker().clone());
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(2));
+                done.store(true, Ordering::Release);
+                waker.wake();
+            });
+        }
+        Poll::Pending
+    }
 }
 
 /// Chunks is a response body of fixed chunks, failing with `fail` after them when set. A slow one is not ready the

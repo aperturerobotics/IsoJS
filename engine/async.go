@@ -393,24 +393,28 @@ func (s *Session) drivePromise(ctx context.Context, val vm.Value) (vm.Value, err
 			if len(s.pendingAsync) == 0 {
 				return val, nil
 			}
-			select {
-			case item := <-s.settleCh:
-				s.applySettlement(item)
-				// Drain any other settlements already ready before running jobs.
-				for draining := true; draining; {
-					select {
-					case extra := <-s.settleCh:
-						s.applySettlement(extra)
-					default:
-						draining = false
-					}
-				}
-				if err := s.vm.RunJobsUntil(val); err != nil {
-					return vm.UndefValue(), err
-				}
-			case <-ctx.Done():
+			// Wait for a settlement or the run's wait deadline, past which
+			// the run has failed with TimeoutExceeded.
+			item, ok, err := waitHost(ctx, s.vm, s.settleCh)
+			if err != nil {
 				s.vm.Interrupt()
-				return vm.UndefValue(), ctx.Err()
+				return vm.UndefValue(), err
+			}
+			if !ok {
+				return vm.UndefValue(), &JSError{Message: s.vm.Fatal.Message}
+			}
+			s.applySettlement(item)
+			// Drain any other settlements already ready before running jobs.
+			for draining := true; draining; {
+				select {
+				case extra := <-s.settleCh:
+					s.applySettlement(extra)
+				default:
+					draining = false
+				}
+			}
+			if err := s.vm.RunJobsUntil(val); err != nil {
+				return vm.UndefValue(), err
 			}
 		}
 	}

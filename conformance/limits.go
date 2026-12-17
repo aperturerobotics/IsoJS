@@ -8,7 +8,8 @@ import (
 )
 
 // applyFixtureLimits sets the run limits a case asks for on one of its
-// leading comment lines, `// limits: steps=<n> slice=<ms> heap=<bytes>`.
+// leading comment lines, `// limits: steps=<n> slice=<ms> heap=<bytes>
+// timeout=<ms>`.
 // Each key is optional; a malformed line sets nothing. The reference runner
 // reads the same line (psychoscript/src/main.rs FixtureLimits).
 func applyFixtureLimits(source string, l *vm.Limits) {
@@ -23,7 +24,7 @@ func applyFixtureLimits(source string, l *vm.Limits) {
 
 		// Parse every field before setting any, so a malformed line sets
 		// nothing.
-		var steps, slice, heap *uint64
+		var steps, slice, heap, timeout *uint64
 		for _, field := range strings.Fields(rest) {
 			key, value, _ := strings.Cut(field, "=")
 			n, err := strconv.ParseUint(value, 10, 64)
@@ -37,11 +38,16 @@ func applyFixtureLimits(source string, l *vm.Limits) {
 				slice = &n
 			case "heap":
 				heap = &n
+			case "timeout":
+				timeout = &n
 			default:
 				return
 			}
 		}
 		l.MaxSteps, l.SliceMS, l.MaxHeapBytes = steps, slice, heap
+		if timeout != nil {
+			l.TimeoutMS = timeout
+		}
 		return
 	}
 }
