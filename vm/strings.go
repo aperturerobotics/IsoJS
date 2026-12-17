@@ -193,6 +193,24 @@ type Strings struct {
 	// clockBase is the sweeps' total growth of free, so clock counts every
 	// buffer push has handed out.
 	clockBase uint64
+	// keyAtoms caches, by StrID modulo its size, the atom a flat string's
+	// text is interned as, for keyAtom. An entry holds its StrID plus one,
+	// zero when empty. It stays valid while its string lives, since an
+	// entry's text never changes and no atom leaves Interned; a sweep or a
+	// ruin that frees the string drops it in dropStringCaches. It holds no
+	// pointers, so the collector skips it.
+	keyAtoms [keyAtomSlots]keyAtomEntry
+}
+
+// keyAtomSlots is the size of Strings.keyAtoms, a power of two: enough for
+// the keys of the records a loop reads by name.
+const keyAtomSlots = 256
+
+// keyAtomEntry is one Strings.keyAtoms slot: a string, as its StrID plus
+// one, and the atom its text is interned as.
+type keyAtomEntry struct {
+	id StrID
+	a  Atom
 }
 
 // Live returns how many string slots are in use: every slot but the free
@@ -424,6 +442,41 @@ func (st *Strings) flatText(id StrID) (text string, ok bool) {
 	}
 	e := st.bufs.At(int(id))
 	return e.Text, !e.IsRope
+}
+
+// keyAtom returns the atom flat string id's text is interned as, or false
+// for a rope or a text never interned. A cached answer costs one slot load;
+// any other looks the text up in Interned and caches a hit. A miss stays
+// uncached, as the text may be interned later.
+func (st *Strings) keyAtom(id StrID) (Atom, bool) {
+	// A cached string answers from its slot.
+	slot := &st.keyAtoms[id&(keyAtomSlots-1)]
+	if slot.id == id+1 {
+		return slot.a, true
+	}
+
+	// Otherwise look the flat text up and remember a hit.
+	text, ok := st.flatText(id)
+	if !ok {
+		return 0, false
+	}
+	a, ok := st.Lookup(text)
+	if !ok {
+		return 0, false
+	}
+	slot.id, slot.a = id+1, a
+	return a, true
+}
+
+// dropKeyAtoms empties every keyAtoms slot whose string the mark did not
+// reach, so a freed StrID reused for other text never answers.
+func (st *Strings) dropKeyAtoms(live *liveSet) {
+	for i := range st.keyAtoms {
+		e := &st.keyAtoms[i]
+		if e.id != 0 && !live.hasStr(e.id-1) {
+			*e = keyAtomEntry{}
+		}
+	}
 }
 
 // empty reports whether id's text is empty, from its byte length, which a

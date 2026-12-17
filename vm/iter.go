@@ -802,12 +802,20 @@ func (v *Vm) chainUnlisted(id Id) bool {
 // property key order. An ordinary object's flags answer without a slot
 // lookup per key; any other kind asks OwnSlot.
 func (v *Vm) ownEnumKeys(id Id) []Value {
-	// An ordinary object's enumerable keys come straight from its table.
-	if v.Heap.Get(id).Kind == ObjOrdinary {
-		atoms := v.ownKeys(id, false)
-		keys := make([]Value, len(atoms))
-		for i, k := range atoms {
-			keys[i] = v.AtomVal(k)
+	// An ordinary object without index keys lists its enumerable string
+	// keys in table order, which is their insertion order, in one pass.
+	obj := v.Heap.Get(id)
+	if obj.Kind == ObjOrdinary {
+		keys := make([]Value, 0, len(obj.Props.List))
+		for i := range obj.Props.List {
+			p := &obj.Props.List[i]
+			if p.Flags&PropEnumerable == 0 || IsSymbolAtom(p.Key) {
+				continue
+			}
+			if isIndexText(v.Atoms.Text(p.Key)) {
+				return v.sortedEnumKeys(id)
+			}
+			keys = append(keys, v.AtomVal(p.Key))
 		}
 		return keys
 	}
@@ -823,6 +831,28 @@ func (v *Vm) ownEnumKeys(id Id) []Value {
 		}
 	}
 	return keys
+}
+
+// sortedEnumKeys returns ordinary object id's own enumerable string keys as
+// values in property key order, index keys first in ascending order, as
+// appendOwnKeys sorts them.
+func (v *Vm) sortedEnumKeys(id Id) []Value {
+	atoms := v.ownKeys(id, false)
+	keys := make([]Value, len(atoms))
+	for i, k := range atoms {
+		keys[i] = v.AtomVal(k)
+	}
+	return keys
+}
+
+// isIndexText reports whether key text t is an array index, testing its first
+// byte before parsing, as most names start with a letter.
+func isIndexText(t string) bool {
+	if t == "" || t[0] < '0' || t[0] > '9' {
+		return false
+	}
+	_, ok := arrayIndex(t)
+	return ok
 }
 
 // StepExoticIter advances exotic iterator id over an array or byte view: the
