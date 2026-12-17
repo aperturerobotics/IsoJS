@@ -360,7 +360,7 @@ func bytesFrom(v *vm.VM, val, second vm.Value) ([]byte, error) {
 			return nil, err
 		}
 		s := v.Text(val.Str())
-		if byteLength(s, enc) > vm.MaxArrayItems {
+		if byteLength(s, enc) > v.MaxArrayLength() {
 			return nil, v.ThrowRangeError("Invalid array length")
 		}
 		return encode(s, enc), nil
@@ -401,7 +401,7 @@ func bytesFrom(v *vm.VM, val, second vm.Value) ([]byte, error) {
 		}
 		if l.Kind == vm.KindNum {
 			n := math.Max(vm.ToInteger(l.Num), 0)
-			if n > vm.MaxArrayItems {
+			if n > float64(v.MaxArrayLength()) {
 				return nil, v.ThrowRangeError("Invalid array length")
 			}
 			out := make([]byte, int(n))
@@ -484,7 +484,7 @@ func bufferCopyBytesFrom(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Val
 		end = int(math.Min(float64(start)+n, float64(b.Len)))
 	}
 	size := b.Elem.Size()
-	if (end-start)*size > vm.MaxArrayItems {
+	if (end-start)*size > v.MaxArrayLength() {
 		return vm.UndefVal(), v.ThrowRangeError("Invalid array length")
 	}
 	data := bytes.Clone(b.Data(v)[start*size : end*size])
@@ -552,7 +552,7 @@ func size(v *vm.VM, val vm.Value) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if math.IsNaN(n) || math.IsInf(n, 0) || math.Trunc(n) != n || n < 0 || n > vm.MaxArrayItems {
+	if math.IsNaN(n) || math.IsInf(n, 0) || math.Trunc(n) != n || n < 0 || n > float64(v.MaxArrayLength()) {
 		s, err := v.ToString(val)
 		if err != nil {
 			return 0, err
@@ -690,7 +690,7 @@ func bufferConcat(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, err
 	} else if total, err = size(v, t); err != nil {
 		return vm.UndefVal(), err
 	}
-	if total > vm.MaxArrayItems {
+	if total > v.MaxArrayLength() {
 		return vm.UndefVal(), v.ThrowRangeError("Invalid array length")
 	}
 	out := make([]byte, 0, total)

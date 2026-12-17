@@ -653,7 +653,7 @@ func TestBufferCallAndSizeValidation(t *testing.T) {
 
 	// A size is any value whose number is an integer within the array
 	// limit; it is shown as its string when refused.
-	tooBig := float64(vm.MaxArrayItems) + 1
+	tooBig := float64(v.MaxArrayLength()) + 1
 	for _, method := range []string{"alloc", "allocUnsafe", "allocUnsafeSlow"} {
 		for _, n := range []float64{-1, 3.5, math.NaN(), tooBig} {
 			_, err := v.CallMethod(ctor, method, vm.NumVal(n))

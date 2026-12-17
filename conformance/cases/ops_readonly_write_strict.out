@@ -1,0 +1,5 @@
+TypeError Cannot assign to read only property '0'.
+TypeError Cannot assign to read only property '2'.
+TypeError Cannot assign to read only property 'a'.
+TypeError Cannot assign to read only property 'x'.
+[object Object] [object Array Iterator]

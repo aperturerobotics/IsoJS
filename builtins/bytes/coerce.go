@@ -168,7 +168,7 @@ func ExternalText(s string) string {
 // against the array limit and making the array dense, as Buffer does.
 func ArrayItems(v *vm.VM, id vm.Id) ([]vm.Value, error) {
 	// Refuse an array past the limit, densify it, then read each element.
-	if v.ArrayLen(id) > vm.MaxArrayItems {
+	if v.ArrayLen(id) > v.MaxArrayLength() {
 		return nil, v.ThrowRangeError("Invalid array length")
 	}
 	if err := v.Densify(id); err != nil {

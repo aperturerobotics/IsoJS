@@ -85,7 +85,7 @@ func aMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	if v.ArrayLen(id) > vm.MaxArrayItems {
+	if v.ArrayLen(id) > v.MaxArrayLength() {
 		return vm.UndefVal(), v.ThrowRangeError("Invalid array length.")
 	}
 	cb, err := eachCallback(v, args, "map")

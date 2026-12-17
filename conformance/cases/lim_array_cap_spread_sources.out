@@ -1,0 +1,16 @@
+custom RangeError Invalid array length
+1001 0
+custom pre RangeError Invalid array length
+1001 0
+map keys RangeError Invalid array length.
+set RangeError Invalid array length.
+str RangeError Invalid array length
+lit after RangeError Invalid array length
+lit after2 RangeError Invalid array length
+lit hole RangeError Invalid array length
+gen inf RangeError Invalid array length.
+1001 1
+gen call RangeError Invalid array length.
+1001 1
+from gen RangeError Invalid array length.
+1001

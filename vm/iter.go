@@ -483,18 +483,83 @@ func (v *Vm) iterRest(f *Frame, slot uint32) ([]Value, *Value) {
 		end = it
 	}
 
-	// Collect to the end.
+	// Collect to the end. Only a generator's rest is capped; psychoscript
+	// collects any other iterator's without a bound.
+	var items []Value
+	var errVal *Value
+	if v.collectsGenerator(v.Stack[at], v.Stack[at+1]) {
+		items, errVal = v.genCollect(v.Stack[at].Obj(), 0)
+	} else {
+		for {
+			val, ok, stepErr := v.iterStepAs(v.Stack[at], v.Stack[at+1], true)
+			if stepErr != nil || !ok {
+				errVal = stepErr
+				break
+			}
+			items = append(items, val)
+		}
+	}
+	v.Stack[at] = end
+	if errVal != nil {
+		return nil, errVal
+	}
+	return items, nil
+}
+
+// collectsGenerator reports whether the record (it, next) is a generator the
+// VM steps itself, which a spread or rest collects with genCollect.
+func (v *Vm) collectsGenerator(it, next Value) bool {
+	return it.Kind == KindObj && next.Kind == KindUndef && v.Heap.Get(it.Obj()).Kind == ObjGenerator
+}
+
+// iterCollect steps the record (it, next) to its end for a spread. A
+// generator goes through genCollect with the have items its target holds;
+// any other iterator collects into a list of its own, and the step that
+// would make it longer than the array cap throws without closing it.
+func (v *Vm) iterCollect(it, next Value, have int) ([]Value, *Value) {
+	if v.collectsGenerator(it, next) {
+		return v.genCollect(it.Obj(), have)
+	}
 	var items []Value
 	for {
-		val, ok, errVal := v.iterStepAs(v.Stack[at], v.Stack[at+1], true)
+		val, ok, errVal := v.iterStepAs(it, next, true)
 		if errVal != nil {
-			v.Stack[at] = end
 			return nil, errVal
 		}
 		if !ok {
-			v.Stack[at] = end
 			return items, nil
 		}
+		if len(items) >= v.caps.arrayLen {
+			e := v.RangeError("Invalid array length")
+			return nil, &e
+		}
+		items = append(items, val)
+	}
+}
+
+// genCollect runs generator g to its end for a spread or rest whose target
+// already holds have items. psychoscript runs such a generator in its frame,
+// pushing each yield onto the target, and a yield that would pass the array
+// cap throws "Invalid array length." at that yield, inside the generator:
+// its handlers see it, and one that catches it and yields again meets the
+// same error, while one that returns ends the collection normally. Each
+// resume is a nested run that spends no yield* back-edge.
+func (v *Vm) genCollect(g Id, have int) ([]Value, *Value) {
+	var items []Value
+	mode, arg := uint8(0), UndefValue()
+	for {
+		val, done, thrown := v.resumeGenerator(g, mode, arg, false)
+		if thrown != nil {
+			return nil, thrown
+		}
+		if done {
+			return items, nil
+		}
+		if have+len(items) >= v.caps.arrayLen {
+			mode, arg = 2, v.RangeError("Invalid array length.")
+			continue
+		}
+		mode, arg = 0, UndefValue()
 		items = append(items, val)
 	}
 }

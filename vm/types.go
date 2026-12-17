@@ -40,10 +40,10 @@ const (
 	// DiagnosticStepExceeded is the kind for a run that passed Limits.MaxSteps.
 	DiagnosticStepExceeded
 	// DiagnosticObjectLimitExceeded is the kind for a run that reached
-	// MaxObjects live heap objects.
+	// Limits.MaxObjects live heap objects.
 	DiagnosticObjectLimitExceeded
 	// DiagnosticStringLimitExceeded is the kind for a run that reached
-	// MaxStrings live strings.
+	// Limits.MaxStrings live strings.
 	DiagnosticStringLimitExceeded
 	// DiagnosticHost is the kind of a failure a host function threw with a
 	// kind of its own, which Failure.Name holds.
@@ -76,6 +76,19 @@ type Limits struct {
 	MaxSteps *uint64
 	// MaxOutputBytes is the cap in bytes on console output, or nil for none.
 	MaxOutputBytes *uint64
+	// MaxObjects is the most objects the run may hold live, freed slots
+	// reused first; nil is DefaultMaxObjects. Reaching it stops the run with
+	// DiagnosticObjectLimitExceeded. Values are held to 1 through LimitCeiling.
+	MaxObjects *uint64
+	// MaxStrings is the most strings the run may hold live; nil is
+	// DefaultMaxStrings. Reaching it stops the run with
+	// DiagnosticStringLimitExceeded. Values are held to 1 through LimitCeiling.
+	MaxStrings *uint64
+	// MaxArrayLength is the longest array a built-in or an index may make or
+	// grow, and (times 8 bytes) the largest ArrayBuffer; nil is
+	// DefaultMaxArrayLength. Going past it throws a RangeError the program may
+	// catch. Values are held to 1 through LimitCeiling.
+	MaxArrayLength *uint64
 	// Clock is the time source used for the timeout.
 	Clock Clock
 	// Seed is a seed value carried with the limits. The VM itself seeds its random source from the clock.

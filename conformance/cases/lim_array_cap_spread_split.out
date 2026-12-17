@@ -1,0 +1,23 @@
+gen spread RangeError Invalid array length.
+999 true
+gen spread ok ok 1000
+999 true
+spread at cap ok 1000
+spread over by one RangeError Invalid array length
+flatMap RangeError Invalid array length
+flatMap flat RangeError Invalid array length.
+flatMap ok ok 1000
+toSpliced RangeError Invalid array length
+toSpliced ok ok 1000
+split limit ok 500
+split cap ok 1000
+split cap over RangeError Invalid array length
+split empty RangeError Invalid array length
+split empty limit ok 1000
+split multi RangeError Invalid array length
+split re RangeError Invalid array length
+split sur RangeError Invalid array length
+call spread RangeError Invalid array length.
+concat RangeError Invalid array length.
+of RangeError Invalid array length
+flat deep RangeError Invalid array length.

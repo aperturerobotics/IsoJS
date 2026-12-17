@@ -509,7 +509,7 @@ func lMatch(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.
 		if err := v.BudgetPoint(iter, 255); err != nil {
 			return jsvm.UndefVal(), err
 		}
-		if len(*out) >= jsvm.MaxArrayItems {
+		if len(*out) >= v.MaxArrayLength() {
 			return jsvm.UndefVal(), v.ThrowRangeError("Invalid array length")
 		}
 		*out = append(*out, sub.textVal(v, m.Start(), m.End()))
@@ -554,7 +554,7 @@ func lMatchAll(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (js
 		if err := v.BudgetPoint(iter, 255); err != nil {
 			return jsvm.UndefVal(), err
 		}
-		if len(*out) >= jsvm.MaxArrayItems {
+		if len(*out) >= v.MaxArrayLength() {
 			return jsvm.UndefVal(), v.ThrowRangeError("Invalid array length")
 		}
 		*out = append(*out, liveMatchArray(v, sub, m, r.d.has('d')))
@@ -804,7 +804,7 @@ func liveRegExpSplit(v *jsvm.Vm, s string, r reRef, lim uint32) (jsvm.Value, err
 	// limit.
 	var out []jsvm.Value
 	push := func(x jsvm.Value) (bool, error) {
-		if len(out) >= jsvm.MaxArrayItems {
+		if len(out) >= v.MaxArrayLength() {
 			return true, v.ThrowRangeError("Invalid array length")
 		}
 		out = append(out, x)

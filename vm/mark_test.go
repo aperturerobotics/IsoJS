@@ -193,8 +193,8 @@ func TestCollectFreesAndReuses(t *testing.T) {
 // the live count, and at most half the headroom below the limit.
 func TestCollectGap(t *testing.T) {
 	for _, c := range []struct{ live, limit, want int }{
-		{10, MaxObjects, gcMinGap},
-		{300_000, MaxObjects, 300_000},
+		{10, DefaultMaxObjects, gcMinGap},
+		{300_000, DefaultMaxObjects, 300_000},
 		{1_500_000, 2_000_000, 250_000},
 		{2_000_000, 2_000_000, 1},
 	} {

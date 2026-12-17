@@ -532,7 +532,7 @@ func lRaw(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, e
 		return jsvm.UndefVal(), err
 	}
 	count := math.Max(jsvm.ToInteger(n), 0)
-	if count > float64(jsvm.MaxArrayItems) {
+	if count > float64(v.MaxArrayLength()) {
 		return jsvm.UndefVal(), v.ThrowRangeError("Invalid array length")
 	}
 
@@ -873,12 +873,15 @@ func lSplit(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.
 	}
 
 	// Convert the separator and split it out, by code unit for an empty separator
-	// or lone surrogates and by byte search otherwise, up to the limit.
+	// or lone surrogates and by byte search otherwise, up to the limit. Collecting
+	// one piece past the array cap is enough to know the result is too long, as
+	// the reference's split fails on the piece that would pass it.
 	sep, err := ltext(v, sepArg)
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
-	limit := int(min(lim, uint32(jsvm.MaxArrayItems)))
+	maxLen := v.MaxArrayLength()
+	limit := int(min(uint64(lim), uint64(maxLen)+1))
 	var pieces []string
 	switch {
 	case lim == 0:
@@ -903,7 +906,10 @@ func lSplit(v *jsvm.Vm, _ *jsvm.Conversions, s string, args []jsvm.Value) (jsvm.
 		}
 	}
 
-	// Wrap the pieces in an array of strings.
+	// Refuse more pieces than an array holds, then wrap them in an array of strings.
+	if len(pieces) > maxLen {
+		return jsvm.UndefVal(), v.ThrowRangeError("Invalid array length")
+	}
 	items := make([]jsvm.Value, len(pieces))
 	for i, p := range pieces {
 		items[i] = lstr(v, p)

@@ -1,0 +1,26 @@
+// limits: array=1000
+const t = (name, f) => { try { const r = f(); console.log(name, "ok", typeof r === "object" && r !== null && "length" in r ? r.length : r) } catch (e) { console.log(name, e.name, e.message) } };
+t("ctor", () => new Array(1001));
+t("ctor ok", () => new Array(1000));
+t("length", () => { const a = []; a.length = 1001; return a });
+t("index far", () => { const a = []; a[5000] = 1; return a.length });
+t("from", () => Array.from({ length: 1001 }));
+t("from ok", () => Array.from({ length: 999 }, (_, i) => i));
+t("push", () => { const a = new Array(1000).fill(0); a.push(1); return a });
+t("concat", () => new Array(600).fill(0).concat(new Array(600).fill(1)));
+t("spread", () => [...new Array(600).fill(0), ...new Array(600).fill(1)]);
+t("split", () => "a,".repeat(1200).split(","));
+t("json", () => JSON.parse("[" + "0,".repeat(1100) + "0]"));
+t("buffer", () => new ArrayBuffer(8001));
+t("buffer ok", () => new ArrayBuffer(8000).byteLength);
+t("u8", () => new Uint8Array(1001));
+t("slice", () => { const a = []; a[3000] = 1; return a.slice(0) });
+t("keys", () => [...new Array(1000).keys(), 1]);
+t("unshift", () => { const a = new Array(1000).fill(0); a.unshift(1); return a });
+t("splice", () => { const a = new Array(1000).fill(0); a.splice(0, 0, 1); return a });
+t("fill len", () => { const a = []; a[2000] = 1; a.fill(0); return a });
+t("match", () => "ab".repeat(1100).match(/a/g));
+t("bind", () => (function () {}).bind(null, ...new Array(10).fill(0)).length);
+t("flat", () => [new Array(600).fill(0), new Array(600).fill(0)].flat());
+t("map", () => { const a = []; a[1500] = 1; return a.map((x) => x) });
+t("sort", () => { const a = []; a[1500] = 1; return a.sort() });

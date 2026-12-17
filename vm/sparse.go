@@ -8,15 +8,16 @@ import (
 )
 
 // sparse.go ports psychoscript's sparse arrays (ops.rs sparse_set, unsparse
-// and densify). An array keeps its elements densely in Items, up to
-// MaxArrayItems. A write at or past that bound, or any write past Items once
-// the array is sparse, makes the array sparse: FlagSparse is set, the far
-// element is stored as an own index property, and the length lives in a
-// hidden, writable, non-enumerable "length" property, grown to cover every
-// far element. Items stays the dense prefix. Setting the length makes the
-// array dense again at that length, which must be within MaxArrayItems.
+// and densify). An array keeps its elements densely in Items, up to the
+// array length cap (Limits.MaxArrayLength). A write at or past that bound,
+// or any write past Items once the array is sparse, makes the array sparse:
+// FlagSparse is set, the far element is stored as an own index property, and
+// the length lives in a hidden, writable, non-enumerable "length" property,
+// grown to cover every far element. Items stays the dense prefix. Setting the
+// length makes the array dense again at that length, which must be within
+// the cap.
 // Code that walks every index first calls Densify, which fails with a
-// RangeError when the length is past MaxArrayItems.
+// RangeError when the length is past the cap.
 
 // IndexValue is one far element of a sparse array.
 type IndexValue struct {
@@ -82,7 +83,7 @@ func (v *Vm) SparseTail(id Id) []IndexValue {
 }
 
 // unsparse makes sparse array id dense at length n, which is at most
-// MaxArrayItems: far elements below n move into Items, and the rest, the
+// the array length cap: far elements below n move into Items, and the rest, the
 // index properties and the stored length are dropped. The new holes are
 // admitted against the heap limit first, as psychoscript's unsparse does;
 // when the limit refuses them it returns false with the array unchanged
@@ -120,7 +121,7 @@ func (v *Vm) unsparse(id Id, n int) bool {
 }
 
 // Densify makes array id dense for code that walks its items. A sparse
-// array longer than MaxArrayItems fails with a RangeError, and one whose
+// array longer than the array length cap fails with a RangeError, and one whose
 // holes the heap limit refuses ends the run.
 func (v *Vm) Densify(id Id) error {
 	// A dense array needs nothing; a sparse one fits within the bound.
@@ -129,7 +130,7 @@ func (v *Vm) Densify(id Id) error {
 		return nil
 	}
 	n := v.arrayLen(obj)
-	if n > MaxArrayItems {
+	if n > v.caps.arrayLen {
 		return v.ThrowRangeError("Invalid array length.")
 	}
 	if !v.unsparse(id, n) {
@@ -156,7 +157,7 @@ func (v *Vm) farElement(id Id, idx int) Value {
 
 // densifyWalked makes src dense when it is a sparse array the VM walks
 // itself, as psychoscript's iterate_to_vec does before spreading or
-// collecting it. A length past MaxArrayItems is a RangeError, and holes
+// collecting it. A length past the array length cap is a RangeError, and holes
 // the heap limit refuses end the run.
 func (v *Vm) densifyWalked(src Value) *Value {
 	// Only a sparse array iterated by the built-in values method qualifies.
@@ -167,7 +168,7 @@ func (v *Vm) densifyWalked(src Value) *Value {
 	if obj.Kind != ObjArray || obj.Flags&FlagSparse == 0 || !v.arrayWalked(src.Obj()) {
 		return nil
 	}
-	if v.arrayLen(obj) > MaxArrayItems {
+	if v.arrayLen(obj) > v.caps.arrayLen {
 		e := v.RangeError("Invalid array length")
 		return &e
 	}

@@ -120,7 +120,7 @@ func checkMutable(v *vm.VM, id vm.Id, growth int, writesLength bool) error {
 
 // denseId is arrId for a method that walks every item, as psychoscript's
 // dense_id: a sparse receiver is made dense first, or the method throws
-// when its length is past vm.MaxArrayItems.
+// when its length is past v.MaxArrayLength().
 func denseId(v *vm.VM, this vm.Value, method string) (vm.Id, error) {
 	id, err := arrId(v, this, method)
 	if err != nil {
@@ -220,7 +220,7 @@ func arrayCtor(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 	if len(args) == 1 && args[0].Kind == vm.KindNum {
 		n := args[0].Num
 		// Items are stored densely, so the cap is the VM's item limit.
-		if math.IsNaN(n) || math.IsInf(n, 0) || n < 0 || n > float64(vm.MaxArrayItems) || math.Trunc(n) != n {
+		if math.IsNaN(n) || math.IsInf(n, 0) || n < 0 || n > float64(v.MaxArrayLength()) || math.Trunc(n) != n {
 			return vm.UndefVal(), v.ThrowRangeError("Invalid array length.")
 		}
 		// Every element starts as a hole, admitted against the heap limit
@@ -345,11 +345,11 @@ func collectArrayLike(v *vm.VM, src vm.Value, each func(int, vm.Value) (vm.Value
 		// psychoscript pushes each value onto the result, which fails
 		// once it passes the largest array.
 		handoff()
-		if v.IsArray(src) && v.ArrayLen(src.Obj()) > vm.MaxArrayItems {
+		if v.IsArray(src) && v.ArrayLen(src.Obj()) > v.MaxArrayLength() {
 			return nil, v.ThrowRangeError("Invalid array length.")
 		}
 		err := v.EachIterable(src, func(x vm.Value) error {
-			if len(out) >= vm.MaxArrayItems {
+			if len(out) >= v.MaxArrayLength() {
 				return v.ThrowRangeError("Invalid array length.")
 			}
 			return add(x)
@@ -410,7 +410,7 @@ func collectArrayLike(v *vm.VM, src vm.Value, each func(int, vm.Value) (vm.Value
 
 	// An array-like longer than an array may be fails before any read.
 	length := math.Max(0, vm.ToInteger(num))
-	if length > vm.MaxArrayItems {
+	if length > float64(v.MaxArrayLength()) {
 		return nil, v.ThrowRangeError("Invalid array length.")
 	}
 	if each != nil {
@@ -881,7 +881,7 @@ func aSlice(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 	if end <= start {
 		return v.NewArray([]vm.Value{}), nil
 	}
-	if end-start > vm.MaxArrayItems {
+	if end-start > v.MaxArrayLength() {
 		return vm.UndefVal(), v.ThrowRangeError("Invalid array length.")
 	}
 
@@ -929,7 +929,7 @@ func aConcat(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error
 		} else {
 			out = append(out, arg)
 		}
-		if len(out) > vm.MaxArrayItems {
+		if len(out) > v.MaxArrayLength() {
 			return vm.UndefVal(), v.ThrowRangeError("Invalid array length.")
 		}
 	}
@@ -951,22 +951,32 @@ func aFlat(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 		depth = vm.ToInteger(num)
 	}
 	var out []vm.Value
-	flattenInto(v, id, depth, &out)
+	if !flattenInto(v, id, depth, v.MaxArrayLength(), &out) {
+		return vm.UndefVal(), v.ThrowRangeError("Invalid array length")
+	}
 	return v.NewArray(out), nil
 }
 
-func flattenInto(v *vm.VM, id vm.Id, depth float64, out *[]vm.Value) {
-	// Recursively append non-hole elements, descending into nested arrays while depth > 0.
+// flattenInto appends the non-hole elements of id to out, descending into
+// nested arrays while depth > 0. It reports false, leaving out partial, as soon
+// as out would hold more than maxLen elements.
+func flattenInto(v *vm.VM, id vm.Id, depth float64, maxLen int, out *[]vm.Value) bool {
 	for _, el := range denseItems(v, id) {
 		if el.IsUninit() {
 			continue
 		}
 		if depth > 0 && el.Kind == vm.KindObj && v.IsArray(el) {
-			flattenInto(v, el.Obj(), depth-1, out)
+			if !flattenInto(v, el.Obj(), depth-1, maxLen, out) {
+				return false
+			}
 			continue
+		}
+		if len(*out) >= maxLen {
+			return false
 		}
 		*out = append(*out, el)
 	}
+	return true
 }
 
 func aFlatMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
@@ -1000,8 +1010,13 @@ func aFlatMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 		}
 		res := fn.run.Result
 		if res.Kind == vm.KindObj && v.IsArray(res) {
-			flattenInto(v, res.Obj(), 0, &out)
+			if !flattenInto(v, res.Obj(), 0, v.MaxArrayLength(), &out) {
+				return vm.UndefVal(), v.ThrowRangeError("Invalid array length")
+			}
 			continue
+		}
+		if len(out) >= v.MaxArrayLength() {
+			return vm.UndefVal(), v.ThrowRangeError("Invalid array length")
 		}
 		out = append(out, res)
 	}
@@ -1232,14 +1247,14 @@ func unsortable(v *vm.VM, el vm.Value) bool {
 }
 
 // sortId is denseId for a sort, as psychoscript's sort_id: a length past
-// vm.MaxArrayItems fails as its host does when it cannot copy the items.
+// v.MaxArrayLength() fails as its host does when it cannot copy the items.
 func sortId(v *vm.VM, this vm.Value, method string) (vm.Id, error) {
 	// Check the length before copying the items to make them dense.
 	id, err := arrId(v, this, method)
 	if err != nil {
 		return vm.InvalidId, err
 	}
-	if v.ArrayLen(id) > vm.MaxArrayItems {
+	if v.ArrayLen(id) > v.MaxArrayLength() {
 		return vm.InvalidId, v.ThrowRangeError("Out of memory")
 	}
 	if err := v.Densify(id); err != nil {
@@ -1328,6 +1343,9 @@ func aSplice(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error
 	if err != nil {
 		return vm.UndefVal(), err
 	}
+	if len(items)-delCount+len(insert) > v.MaxArrayLength() {
+		return vm.UndefVal(), v.ThrowRangeError("Invalid array length")
+	}
 
 	// Refuse a splice that would make the array circular or that it cannot make.
 	if err := checkCircular(v, id, insert, "Array.splice result"); err != nil {
@@ -1362,6 +1380,9 @@ func aToSpliced(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, er
 	if err != nil {
 		return vm.UndefVal(), err
 	}
+	if len(items)-delCount+len(insert) > v.MaxArrayLength() {
+		return vm.UndefVal(), v.ThrowRangeError("Invalid array length")
+	}
 
 	// Copy the items before the range, the inserted items and the items after it,
 	// reading holes as undefined.
@@ -1395,7 +1416,7 @@ func aPush(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 	if this.Kind == vm.KindObj {
 		o := v.Obj(this.Obj())
 		if o != nil && o.Kind == vm.ObjArray && o.Flags&pushSlowFlags == 0 &&
-			len(o.Items)+len(args) <= vm.MaxArrayItems && allPrimitive(args) {
+			len(o.Items)+len(args) <= v.MaxArrayLength() && allPrimitive(args) {
 			// Extend the list in place when it has room: reslicing the
 			// field over itself stores no pointer, so it skips the
 			// garbage collector's write barrier a new slice header pays.
@@ -1431,7 +1452,7 @@ func aPush(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 		}
 		return vm.NumVal(float64(n)), nil
 	}
-	if len(denseItems(v, id))+len(args) > vm.MaxArrayItems {
+	if len(denseItems(v, id))+len(args) > v.MaxArrayLength() {
 		return vm.UndefVal(), v.ThrowRangeError("Invalid array length.")
 	}
 	items := vm.AppendItems(denseItems(v, id), args...)
@@ -1512,7 +1533,7 @@ func aUnshift(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 	if err := checkMutable(v, id, len(args), true); err != nil {
 		return vm.UndefVal(), err
 	}
-	if len(denseItems(v, id))+len(args) > vm.MaxArrayItems {
+	if len(denseItems(v, id))+len(args) > v.MaxArrayLength() {
 		return vm.UndefVal(), v.ThrowRangeError("Invalid array length")
 	}
 	if err := checkCircular(v, id, args, "Array.unshift result"); err != nil {

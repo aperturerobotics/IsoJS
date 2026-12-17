@@ -326,7 +326,7 @@ func (p *parser) array() (jsvm.Value, error) {
 			return jsvm.UndefValue(), err
 		}
 		n := len(p.items) - mark
-		if n >= jsvm.MaxArrayItems {
+		if n >= p.v.MaxArrayLength() {
 			return jsvm.UndefValue(), p.v.ThrowRangeError("Invalid array length")
 		}
 		p.items = append(p.items, val)

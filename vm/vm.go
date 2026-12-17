@@ -17,10 +17,15 @@ type NativeFn func(v *Vm, this Value, args []Value, callee Id) Res
 const (
 	// MaxDepth is the maximum number of JavaScript frames on the call stack.
 	MaxDepth = 10_000
-	// MaxObjects is the cap on heap object slots before a run is out of memory.
-	MaxObjects = 2_000_000
-	// MaxStrings is the cap on string buffer slots before a run is out of memory.
-	MaxStrings = 4_000_000
+	// DefaultMaxObjects is the live object cap when Limits.MaxObjects is nil,
+	// psychoscript's DEFAULT_MAX_OBJECTS.
+	DefaultMaxObjects = 2_000_000
+	// DefaultMaxStrings is the live string cap when Limits.MaxStrings is nil,
+	// psychoscript's DEFAULT_MAX_STRINGS.
+	DefaultMaxStrings = 4_000_000
+	// LimitCeiling is the largest live object, live string or array length
+	// cap a Limits may set, psychoscript's LIMIT_CEILING.
+	LimitCeiling = math.MaxUint32 - 65_536
 	// MaxNativeDepth bounds nested native-to-bytecode re-entry.
 	MaxNativeDepth = 400
 	// Fuel is the step count between clock and suspend-request checks.
@@ -45,10 +50,40 @@ const (
 	ReqReturn uint8 = 2
 )
 
-// MaxArrayItems bounds the length any array may take: a dense index write, a length assignment, the Array
-// constructor, and JSON.parse all fail with RangeError "Invalid array length" past it. It is psychoscript's
-// DEFAULT_MAX_ARRAY_LENGTH, which also bounds strings split into arrays, byte arrays and Buffers.
-const MaxArrayItems = 10_000_000
+// DefaultMaxArrayLength is the array length cap when Limits.MaxArrayLength is nil, psychoscript's
+// DEFAULT_MAX_ARRAY_LENGTH. The cap bounds the length any array may take: a dense index write, a length
+// assignment, the Array constructor, and JSON.parse all fail with RangeError "Invalid array length" past
+// it. It also bounds strings split into arrays, byte arrays and Buffers.
+const DefaultMaxArrayLength = 10_000_000
+
+// limitCaps holds the live object, live string and array length caps a
+// run's Limits resolve to (applyCaps), read on the allocation paths.
+type limitCaps struct {
+	objects, strings, arrayLen int
+}
+
+// applyCaps resolves v.Limits' caps, the defaults where it sets none, each
+// held to 1 through LimitCeiling as psychoscript's Gc::apply_caps holds them.
+func (v *Vm) applyCaps() {
+	// Each unset cap takes its default; a set one is clamped into range.
+	capOf := func(set *uint64, def int) int {
+		if set == nil {
+			return def
+		}
+		return int(min(max(*set, 1), LimitCeiling))
+	}
+	v.caps = limitCaps{
+		objects:  capOf(v.Limits.MaxObjects, DefaultMaxObjects),
+		strings:  capOf(v.Limits.MaxStrings, DefaultMaxStrings),
+		arrayLen: capOf(v.Limits.MaxArrayLength, DefaultMaxArrayLength),
+	}
+}
+
+// MaxArrayLength is the longest array this run may make or grow
+// (Limits.MaxArrayLength, or DefaultMaxArrayLength).
+func (v *Vm) MaxArrayLength() int {
+	return v.caps.arrayLen
+}
 
 // elementBytes approximates the heap cost of one array element for the heap meter.
 const elementBytes uint64 = 16
@@ -289,6 +324,8 @@ type Vm struct {
 	BigIntStore any
 	// HeapMeter tracks allocation against Limits.MaxHeapBytes, if set.
 	HeapMeter *HeapMeter
+	// caps are the object, string and array length caps Limits resolve to.
+	caps limitCaps
 	// Slice tracks the stretch in progress under Limits.SliceMS, if set.
 	Slice *SliceState
 
@@ -390,7 +427,8 @@ func assemble(host RunHost, limits Limits, atoms Strings) *Vm {
 		getterRead: NoID,
 	}
 
-	// Configure optional meters and the fuel budget.
+	// Resolve the caps, then configure optional meters and the fuel budget.
+	v.applyCaps()
 	if limits.MaxHeapBytes != nil {
 		v.HeapMeter = &HeapMeter{Limit: *limits.MaxHeapBytes}
 	}
@@ -546,7 +584,7 @@ func (v *Vm) bigVal(n *big.Int) Value {
 
 // ---------- allocation ----------
 
-// Alloc stores obj on the heap and returns its Id; at MaxObjects the run
+// Alloc stores obj on the heap and returns its Id; at the live object cap the run
 // stops with DiagnosticObjectLimitExceeded. A program or module body's
 // function object charges nothing, as the measure counts it nothing.
 func (v *Vm) Alloc(obj Obj) Id {
@@ -554,7 +592,7 @@ func (v *Vm) Alloc(obj Obj) Id {
 	var id Id
 	var slot *Obj
 	if c := obj.Closure(); c != nil && c.Proto.IsEntry {
-		if v.Heap.Live() >= MaxObjects {
+		if v.Heap.Live() >= v.caps.objects {
 			v.objectLimit()
 		}
 		id, slot = v.Heap.New(obj.Proto, obj.Kind)
@@ -577,9 +615,9 @@ func (v *Vm) wantSuspend() {
 }
 
 // stringsFull stops the run with DiagnosticStringLimitExceeded when the
-// string table is at MaxStrings live slots.
+// string table is at the live string cap (Limits.MaxStrings).
 func (v *Vm) stringsFull() {
-	if v.Atoms.AtLimit(MaxStrings) {
+	if v.Atoms.AtLimit(v.caps.strings) {
 		v.stringLimit()
 	}
 }
@@ -591,7 +629,7 @@ func (v *Vm) objectLimit() {
 	if v.Fatal == nil {
 		v.Fatal = &FatalError{
 			Kind:    DiagnosticObjectLimitExceeded,
-			Message: fmt.Sprintf("Execution reached its live object limit of %d (%d live objects).", MaxObjects, v.Heap.Live()),
+			Message: fmt.Sprintf("Execution reached its live object limit of %d (%d live objects).", v.caps.objects, v.Heap.Live()),
 		}
 		v.stopSoon()
 	}
@@ -603,7 +641,7 @@ func (v *Vm) stringLimit() {
 	if v.Fatal == nil {
 		v.Fatal = &FatalError{
 			Kind:    DiagnosticStringLimitExceeded,
-			Message: fmt.Sprintf("Execution reached its live string limit of %d (%d live strings).", MaxStrings, v.Atoms.Live()),
+			Message: fmt.Sprintf("Execution reached its live string limit of %d (%d live strings).", v.caps.strings, v.Atoms.Live()),
 		}
 		v.stopSoon()
 	}
@@ -733,7 +771,7 @@ func (v *Vm) NewObject() Id {
 // objectBytes, so a run that keeps small objects reaches its heap limit
 // where psychoscript's does, before the live object limit.
 func (v *Vm) newObject(proto Id, kind ObjKind) (Id, *Obj) {
-	if v.Heap.Live() >= MaxObjects {
+	if v.Heap.Live() >= v.caps.objects {
 		v.objectLimit()
 	}
 	v.chargeHeap(objectBytes)
@@ -780,7 +818,7 @@ func (v *Vm) CharStr(c uint16) Value {
 // heap meter for the bytes it copies.
 func (v *Vm) concatTexts(texts []string) Value {
 	// Check the limit and charge the copy, then join.
-	if v.Atoms.Len() >= MaxStrings {
+	if v.Atoms.Len() >= v.caps.strings {
 		v.stringsFull()
 	}
 	if v.HeapMeter != nil {
@@ -847,7 +885,7 @@ func (v *Vm) CodeStrVal(s string) Value {
 	if len(s) == 1 && int(s[0]) < len(v.CharVals) {
 		return v.CharVals[s[0]]
 	}
-	if v.Atoms.Len() >= MaxStrings {
+	if v.Atoms.Len() >= v.caps.strings {
 		v.stringsFull()
 	}
 	id := v.Atoms.allocPaired(s)
@@ -870,7 +908,7 @@ func (v *Vm) pairedStringVal(s string) Value {
 	}
 
 	// Other text takes a new slot, within the live string limit.
-	if v.Atoms.Len() >= MaxStrings {
+	if v.Atoms.Len() >= v.caps.strings {
 		v.stringsFull()
 	}
 	v.chargeHeap(stringBytes + 2*uint64(len(s)))
@@ -885,7 +923,7 @@ func (v *Vm) ASCIIStringVal(s string) Value {
 	if len(s) == 1 && int(s[0]) < len(v.CharVals) {
 		return v.CharVals[s[0]]
 	}
-	if v.Atoms.Len() >= MaxStrings {
+	if v.Atoms.Len() >= v.caps.strings {
 		v.stringsFull()
 	}
 	v.chargeHeap(stringBytes + 2*uint64(len(s)))
@@ -1615,7 +1653,7 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 			}
 
 			// A far element, or any past Items once sparse, is a property.
-			if flags&FlagSparse != 0 || idx >= MaxArrayItems {
+			if flags&FlagSparse != 0 || idx >= v.caps.arrayLen {
 				v.sparseSet(id, key, idx, val)
 				return Ok(val)
 			}
@@ -1781,7 +1819,7 @@ func (v *Vm) defineLiteral(id Id, key Atom, val *Value) {
 // any slot is added.
 func (v *Vm) setArrayLength(id Id, val Value) Res {
 	// Convert the length to a number and reject anything that is not an integer
-	// below 2^32 or that exceeds MaxArrayItems.
+	// below 2^32 or that exceeds the array length cap.
 	n, errVal := v.builtinNumber(val)
 	if errVal != nil {
 		return ErrRes(*errVal)
@@ -1790,7 +1828,7 @@ func (v *Vm) setArrayLength(id Id, val Value) Res {
 		return ErrRes(v.RangeError("Invalid array length"))
 	}
 	length := int(n)
-	if length > MaxArrayItems {
+	if length > v.caps.arrayLen {
 		return ErrRes(v.RangeError("Invalid array length"))
 	}
 

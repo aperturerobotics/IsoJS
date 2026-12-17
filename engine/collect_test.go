@@ -90,7 +90,7 @@ func TestSessionChurnPastObjectLimit(t *testing.T) {
 	if got := s.Format(val); got != "1250000" {
 		t.Fatalf("churn = %s, want 1250000", got)
 	}
-	if live := s.VM().Heap.Live(); live >= vm.MaxObjects/2 {
+	if live := s.VM().Heap.Live(); live >= vm.DefaultMaxObjects/2 {
 		t.Errorf("live objects after churn = %d", live)
 	}
 }

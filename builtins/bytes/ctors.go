@@ -59,7 +59,7 @@ func arrayBufferCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Valu
 	if err != nil {
 		return vm.Undef(), err
 	}
-	if !ok || n > float64(vm.MaxArrayItems)*8 {
+	if !ok || n > float64(m.MaxArrayLength())*8 {
 		return vm.Undef(), m.ThrowRangeError("Invalid array buffer length")
 	}
 	if err := m.AdmitHeap(int(n), false); err != nil {
@@ -161,7 +161,7 @@ func typedLength(m *vm.VM, source vm.Value) (int, error) {
 		}
 		return 0, m.ThrowRangeError("Invalid typed array length: " + s)
 	}
-	if n > float64(vm.MaxArrayItems) {
+	if n > float64(m.MaxArrayLength()) {
 		return 0, m.ThrowRangeError("Invalid array length")
 	}
 	return int(n), nil
@@ -298,7 +298,7 @@ func arrayLikeValues(m *vm.VM, source vm.Value) ([]vm.Value, error) {
 		return nil, err
 	}
 	n = max(n, 0)
-	if n > float64(vm.MaxArrayItems) {
+	if n > float64(m.MaxArrayLength()) {
 		return nil, m.ThrowRangeError("Invalid array length")
 	}
 

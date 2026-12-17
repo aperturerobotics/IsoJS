@@ -1,0 +1,15 @@
+rest custom ok 1999
+2001 0
+rest gen RangeError Invalid array length.
+1003 1
+rest gen ok ok 1000
+1001 1
+caught 1000 Invalid array length.
+spread catch ok 1000
+caught 998 Invalid array length.
+spread catch pre ok 1000
+caught 1000 Invalid array length.
+rest catch ok 1000
+spread retry ok 1000
+gen own next RangeError Invalid array length.
+1001

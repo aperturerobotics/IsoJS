@@ -1,0 +1,36 @@
+[object URLSearchParams Iterator]
+[object URLSearchParams Iterator]
+P TypeError
+[object URLSearchParams Iterator]
+[object URLSearchParams Iterator]
+[object URLSearchParams Iterator]
+P TypeError
+[object URLSearchParams Iterator]
+[object Headers Iterator]
+[object Headers Iterator]
+P TypeError
+[object Headers Iterator]
+[object Headers Iterator]
+[object Headers Iterator]
+P TypeError
+[object Headers Iterator]
+[object Array Iterator]
+[object Array Iterator]
+P TypeError
+[object Array Iterator]
+[object Map Iterator]
+[object Map Iterator]
+P TypeError
+[object Map Iterator]
+[object Set Iterator]
+[object Set Iterator]
+P TypeError
+[object Set Iterator]
+[object String Iterator]
+[object String Iterator]
+P TypeError
+[object String Iterator]
+[object Generator]
+[object Generator]
+P TypeError
+[object Generator]

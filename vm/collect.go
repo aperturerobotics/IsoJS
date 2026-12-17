@@ -255,8 +255,8 @@ func (v *Vm) collect() {
 	v.Heap.compactAccessors()
 	v.gc.scratch.objBits, v.gc.scratch.strBits = live.objs, live.strs
 	v.gc.stressObjs, v.gc.stressStrs = stressGap(objs), stressGap(strs)
-	v.gc.nextObjs = v.Heap.clock() + collectGap(objs, MaxObjects)
-	v.gc.nextStrs = v.Atoms.clock() + collectGap(strs, MaxStrings)
+	v.gc.nextObjs = v.Heap.clock() + collectGap(objs, v.caps.objects)
+	v.gc.nextStrs = v.Atoms.clock() + collectGap(strs, v.caps.strings)
 }
 
 // measureHeap resets the heap meter's debt to the live bytes a mark

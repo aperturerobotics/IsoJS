@@ -82,7 +82,7 @@ fn main() -> ExitCode {
 }
 
 /// fixture_limits gives the run limits a case asks for on one of its leading comment lines,
-/// `// limits: steps=<n> slice=<ms> heap=<bytes> timeout=<ms>`, over the runner's timeout and clock, or `None` when the case has no
+/// `// limits: steps=<n> slice=<ms> heap=<bytes> timeout=<ms> objects=<n> strings=<n> array=<n>`, over the runner's timeout and clock, or `None` when the case has no
 /// such line or it is malformed. The IsoJS runner reads the same line (`conformance/limits.go`).
 fn fixture_limits(source: &str) -> Option<Limits> {
     let line = source.lines().take_while(|line| line.starts_with("//")).find(|line| line.starts_with("// limits:"))?;
@@ -95,6 +95,9 @@ fn fixture_limits(source: &str) -> Option<Limits> {
             "slice" => limits.slice_ms = Some(n),
             "heap" => limits.max_heap_bytes = Some(n),
             "timeout" => limits.timeout_ms = Some(n),
+            "objects" => limits.max_objects = Some(usize::try_from(n).ok()?),
+            "strings" => limits.max_strings = Some(usize::try_from(n).ok()?),
+            "array" => limits.max_array_length = Some(usize::try_from(n).ok()?),
             _ => return None,
         }
     }

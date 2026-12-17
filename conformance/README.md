@@ -50,10 +50,13 @@ A case may set up its run with leading comment lines, read by both runners:
   and durable functions run without a suspend.
   `psychoscript/src/host_fixture.rs` and `host-fixture.go` must give the same
   values. The `host_*` cases use it.
-- `// limits: steps=<n> slice=<ms> heap=<bytes>` sets the run's step cap,
-  time slice between awaits and heap cap, each optional, over the 5 s
-  timeout. A run past one fails with `StepExceeded`, `SliceExceeded` or
-  `MemoryLimitExceeded`. The `lim_*` cases use it.
+- `// limits: steps=<n> slice=<ms> heap=<bytes> objects=<n> strings=<n>
+  array=<n>` sets the run's step cap, time slice between awaits, heap cap,
+  live object and string caps and largest array length, each optional, over
+  the 5 s timeout. A run past one fails with `StepExceeded`,
+  `SliceExceeded`, `MemoryLimitExceeded`, `ObjectLimitExceeded` or
+  `StringLimitExceeded`; an array past its length throws a `RangeError`.
+  The `lim_*` cases use it.
 - `// lang: typescript` compiles the case as TypeScript, which erases type
   syntax. The `ts_*` cases use it; `ts_js` checks that plain JavaScript
   rejects a type annotation.

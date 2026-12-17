@@ -55,8 +55,11 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		// open for no fuel and call nothing.
 		if src.Kind == KindObj && arr.Kind == KindObj && v.spreadsDirect(src.Obj()) {
 			items := v.Heap.Get(src.Obj()).Items
-			v.markContainedAll(items)
 			aObj := v.Heap.Get(arr.Obj())
+			if len(aObj.Items)+len(items) > v.caps.arrayLen {
+				return v.throwOp(v.RangeError("Invalid array length"))
+			}
+			v.markContainedAll(items)
 			at := len(aObj.Items)
 			aObj.Items = AppendItems(aObj.Items, items...)
 			for i := at; i < len(aObj.Items); i++ {
@@ -70,20 +73,22 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		if errVal != nil {
 			return v.throwOp(*errVal)
 		}
-		var items []Value
-		for {
-			val, ok, errVal := v.iterStepAs(it, next, true)
-			if errVal != nil {
-				return v.throwOp(*errVal)
-			}
-			if !ok {
-				break
-			}
-			items = append(items, val)
+		// A generator pushes onto the literal itself, so the cap counts what
+		// it already holds; any other source collects on its own first.
+		have := 0
+		if arr.Kind == KindObj {
+			have = len(v.Heap.Get(arr.Obj()).Items)
+		}
+		items, errVal := v.iterCollect(it, next, have)
+		if errVal != nil {
+			return v.throwOp(*errVal)
 		}
 		if arr.Kind == KindObj {
-			v.markContainedAll(items)
 			aObj := v.Heap.Get(arr.Obj())
+			if len(aObj.Items)+len(items) > v.caps.arrayLen {
+				return v.throwOp(v.RangeError("Invalid array length"))
+			}
+			v.markContainedAll(items)
 			aObj.Items = AppendItems(aObj.Items, items...)
 		}
 	case OpObjectSpread:

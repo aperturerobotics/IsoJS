@@ -719,8 +719,8 @@ func fromHost(b *HostBoundary, h *hostfunc.HostValue, label string, depth int, l
 func arrayFromHost(b *HostBoundary, items []*hostfunc.HostValue, label string, depth int, l *lends) (vm.Value, *thrown) {
 	// Refuse an array longer than the program can hold.
 	v := b.v
-	if len(items) > vm.MaxArrayItems {
-		msg := label + " produced an array of " + strconv.Itoa(len(items)) + " items; at most " + strconv.Itoa(vm.MaxArrayItems) + " can cross."
+	if len(items) > v.MaxArrayLength() {
+		msg := label + " produced an array of " + strconv.Itoa(len(items)) + " items; at most " + strconv.Itoa(v.MaxArrayLength()) + " can cross."
 		return vm.UndefValue(), &thrown{v.RangeError(msg)}
 	}
 	out := make([]vm.Value, len(items))

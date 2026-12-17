@@ -136,7 +136,7 @@ func applyList(v *jsvm.Vm, id jsvm.Id) ([]jsvm.Value, error) {
 	if math.IsNaN(n) {
 		n = 0
 	}
-	n = min(max(math.Trunc(n), 0), jsvm.MaxArrayItems)
+	n = min(max(math.Trunc(n), 0), float64(v.MaxArrayLength()))
 
 	// Each index is read through any getter, in order.
 	out := make([]jsvm.Value, int(n))

@@ -317,7 +317,7 @@ func (v *Vm) defineElement(id Id, idx int, key Atom, cur OwnSlot, exists bool, d
 	if exists && !d.HasValue {
 		return nil
 	}
-	if idx >= len(obj.Items) && (obj.Flags&FlagSparse != 0 || idx >= MaxArrayItems) {
+	if idx >= len(obj.Items) && (obj.Flags&FlagSparse != 0 || idx >= v.caps.arrayLen) {
 		v.sparseSet(id, key, idx, d.Value)
 		return nil
 	}

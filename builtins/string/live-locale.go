@@ -99,7 +99,7 @@ func liveLocaleList(v *jsvm.Vm, list jsvm.Value) ([]jsvm.Value, error) {
 	if n.Kind == jsvm.KindNum && n.Num > 0 && !math.IsNaN(n.Num) {
 		length = math.Trunc(n.Num)
 	}
-	if length > jsvm.MaxArrayItems {
+	if length > float64(v.MaxArrayLength()) {
 		return nil, v.ThrowRangeError("Invalid array length")
 	}
 

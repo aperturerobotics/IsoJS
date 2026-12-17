@@ -1,0 +1,13 @@
+undefined undefined undefined undefined
+TypeError Cannot read properties of null (reading '1').
+TypeError Cannot read properties of null (reading 'k').
+TypeError Cannot read properties of null (reading 'x').
+TypeError Cannot read properties of undefined (reading '1').
+TypeError Cannot read properties of undefined (reading 'k').
+TypeError Cannot read properties of undefined (reading 'x').
+[0,0,4464,0] undefined undefined
+3.5 NaN
+function function
+6 3 6
+TypeError
+1
