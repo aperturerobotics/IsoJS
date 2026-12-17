@@ -649,6 +649,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 						sv = &st
 					}
 					v.Heap.SetAccessor(p, gv, sv)
+					v.noteAccessor(sp.Key)
 				}
 			}
 		}

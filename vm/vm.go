@@ -305,6 +305,12 @@ type Vm struct {
 	// Array.prototype[Symbol.iterator] or the built-in iterators' next
 	// (guard), so a restored original does not walk arrays again.
 	arraysUnwalked bool
+	// indexAccessors is set for the rest of the run once any object gains an
+	// accessor property whose key is an array index (noteAccessor). Until
+	// then no prototype can hold a setter for an array element, so the
+	// element write fast path fills holes and appends without walking the
+	// chain.
+	indexAccessors bool
 	// CharStrs is the shared one character strings for the ASCII range.
 	CharStrs []StrID
 	// CharVals holds CharStrs as string Values, for a function returning one
@@ -1780,6 +1786,18 @@ func (v *Vm) inheritedAccessorWrite(proto, id Id, key Atom, val Value) (Res, boo
 		return Res{}, false
 	}
 	return v.accessorWrite(p, ObjValue(id), key, val), true
+}
+
+// noteAccessor records that an accessor property named key was made: one
+// named by an array index sets indexAccessors, which sends array hole and
+// append writes through setProp's prototype check.
+func (v *Vm) noteAccessor(key Atom) {
+	if v.indexAccessors {
+		return
+	}
+	if _, ok := arrayIndex(v.Atoms.Text(key)); ok {
+		v.indexAccessors = true
+	}
 }
 
 // chainAccessor is the first property named key on the chain from proto when

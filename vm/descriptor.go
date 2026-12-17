@@ -198,6 +198,7 @@ func (v *Vm) DefineOwnProperty(id Id, key Atom, d Descriptor) error {
 	if s.Accessor {
 		p.Value = UndefValue()
 		v.Heap.SetAccessor(&p, &s.Get, &s.Set)
+		v.noteAccessor(key)
 	} else if s.Writable {
 		flags |= PropWritable
 	}

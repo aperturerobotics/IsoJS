@@ -290,6 +290,7 @@ func (v *Vm) DefineGetter(id Id, key Atom, fn Value) {
 	obj := v.Heap.Get(id)
 	prop := Prop{Key: key, Value: UndefValue(), Flags: PropConfigurable}
 	v.Heap.SetAccessor(&prop, &fn, nil)
+	v.noteAccessor(key)
 	if p, ok := obj.Props.Get(key); ok {
 		*p = prop
 	} else {

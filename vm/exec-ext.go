@@ -746,6 +746,7 @@ func (v *Vm) defineAccessorHalf(id Id, key Atom, fn Value, flags uint8) {
 		get = &fn
 	}
 	v.Heap.SetAccessor(&p, get, set)
+	v.noteAccessor(key)
 
 	// Replace the existing property or append the new one, then reshape the
 	// object.

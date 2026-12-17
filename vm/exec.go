@@ -3267,8 +3267,11 @@ func (v *Vm) execSetElem(objVal, key, val Value) (Value, execStatus) {
 	// frozen and non-extensible rules to the rest. As psychoscript's
 	// ops.rs set_elem, an append at exactly the length stays dense even past
 	// the array cap; only a write that leaves holes past the cap goes sparse.
+	// As there, a hole or the append at the length is written in place, and
+	// only a write past the end consults the prototypes, which may hold a
+	// setter for the index; until any index accessor exists none can.
 	if obj.Kind == ObjArray && key.Kind == KindNum && obj.Flags&(FlagFrozen|FlagNonExtensible|FlagSparse) == 0 {
-		if idx, ok := FastIndex(key.Num); ok && (idx <= len(obj.Items) || idx < v.caps.arrayLen) {
+		if idx, ok := FastIndex(key.Num); ok && (idx <= len(obj.Items) || (idx < v.caps.arrayLen && !v.indexAccessors)) {
 			if idx < len(obj.Items) {
 				obj.Items[idx] = val
 				return UndefValue(), execContinue

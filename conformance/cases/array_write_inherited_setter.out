@@ -1,0 +1,16 @@
+defined
+op set 9
+1 undefined
+1,7,3
+1 1
+5 1,,,,
+[object Array Iterator] [object Map Iterator] [object String Iterator]
+0,10,20,30
+3 7
+3
+3
+9 3
+op set f1
+6
+two set {"kept":1}
+1 undefined
