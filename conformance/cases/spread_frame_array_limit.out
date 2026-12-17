@@ -1,0 +1,4 @@
+before 1
+after throws RangeError Invalid array length
+three 3
+

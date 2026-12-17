@@ -1,0 +1,13 @@
+gen throws RangeError Invalid array length.
+method 4
+set throws RangeError Invalid array length
+arrIter throws RangeError Invalid array length
+str throws RangeError Invalid array length
+helper 4
+nativeNext 4
+inner Invalid array length.
+fin
+direct 3
+method throws RangeError Invalid array length
+methodPre throws RangeError Invalid array length
+

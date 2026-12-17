@@ -626,12 +626,43 @@ func (v *Vm) collectsGenerator(it, next Value) bool {
 	return it.Kind == KindObj && next.Kind == KindUndef && v.Heap.Get(it.Obj()).Kind == ObjGenerator
 }
 
+// spreadsByCall is psychoscript's spread_by_call test: whether a spread of
+// src runs in its spread frame rather than inline. A source the VM walks or
+// a generator spreads inline; any other runs in the frame when its
+// Symbol.iterator is not native, it is stepped by call, or it is ordinary.
+// The read calls no program getter: one counts as a method that is not
+// native. The frame collects into a list of its own, steps even a generator
+// the method returns from outside it, and appends to the literal with no
+// further length check.
+func (v *Vm) spreadsByCall(src Value) bool {
+	// A walked source or a generator spreads inline.
+	if src.Kind != KindObj || v.walks(src) {
+		return false
+	}
+	id := src.Obj()
+	kind := v.Heap.Get(id).Kind
+	if kind == ObjGenerator {
+		return false
+	}
+
+	// Any other runs in the frame unless a native method opens it inline.
+	if kind == ObjOrdinary || kind == ObjIterHelper || (kind == ObjExoticIter && v.hostIter(id)) {
+		return true
+	}
+	if v.ProgramGetter(id, SymIterator) {
+		return true
+	}
+	m := v.getObjProp(id, SymIterator)
+	return m.Kind != KindObj || v.Heap.Get(m.Obj()).Kind != ObjNative
+}
+
 // iterCollect steps the record (it, next) to its end for a spread. A
-// generator goes through genCollect with the have items its target holds;
-// any other iterator collects into a list of its own, and the step that
-// would make it longer than the array cap throws without closing it.
-func (v *Vm) iterCollect(it, next Value, have int) ([]Value, *Value) {
-	if v.collectsGenerator(it, next) {
+// generator the spread source is itself goes through genCollect with the
+// have items its target holds; any other iterator collects into a list of
+// its own, and the step that would make it longer than the array cap throws
+// without closing it.
+func (v *Vm) iterCollect(it, next Value, have int, byCall bool) ([]Value, *Value) {
+	if !byCall && v.collectsGenerator(it, next) {
 		return v.genCollect(it.Obj(), have)
 	}
 	var items []Value

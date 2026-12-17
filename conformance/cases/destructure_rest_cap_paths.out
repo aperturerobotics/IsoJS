@@ -1,0 +1,14 @@
+inner Invalid array length.
+fin
+restGen 3
+inner Invalid array length.
+fin
+restMethod 3
+fin
+restHead 3
+fin
+arrFrom throws RangeError Invalid array length.
+callSpread throws RangeError Invalid array length
+helperSpread 4
+newSpread throws RangeError Invalid array length
+

@@ -69,23 +69,25 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 			}
 			break
 		}
+		byCall := v.spreadsByCall(src)
 		it, next, errVal := v.openIter(src, iterSpread)
 		if errVal != nil {
 			return v.throwOp(*errVal)
 		}
-		// A generator pushes onto the literal itself, so the cap counts what
-		// it already holds; any other source collects on its own first.
+		// A generator source pushes onto the literal itself, so the cap
+		// counts what it already holds; any other source collects on its
+		// own first, and the spread frame appends what it collected unchecked.
 		have := 0
 		if arr.Kind == KindObj {
 			have = len(v.Heap.Get(arr.Obj()).Items)
 		}
-		items, errVal := v.iterCollect(it, next, have)
+		items, errVal := v.iterCollect(it, next, have, byCall)
 		if errVal != nil {
 			return v.throwOp(*errVal)
 		}
 		if arr.Kind == KindObj {
 			aObj := v.Heap.Get(arr.Obj())
-			if len(aObj.Items)+len(items) > v.caps.arrayLen {
+			if !byCall && len(aObj.Items)+len(items) > v.caps.arrayLen {
 				return v.throwOp(v.RangeError("Invalid array length"))
 			}
 			v.markContainedAll(items)

@@ -1080,7 +1080,6 @@ iteration.rs 869,974,993,1061,1066 invariant the frame's OUT slot and the target
 # accessor exists). An IterHelper or Ordinary record keeps its next
 # (record_next ops.rs 3496-3498), and a missing one fails open first.
 iteration.rs 960-962,1000-1002,1004-1005,1029 invariant a spread frame never steps an ExoticIter, nor a record without its next
-iteration.rs 989 string-cap the frame's fast loop over argumentsValues interns one key per index, so DEFAULT_MAX_STRINGS (4,000,000) stops it before the 10,000,000 array cap (probe: StringLimitExceeded)
 iteration.rs 1078 invariant close_by_call enters CLOSE only for an object iterator
 iteration.rs 1089 invariant CLOSE resumes only a suspended generator with a return, which deliver_abrupt always takes (vm.rs 4531-4539)
 # RESUME and ADAPT BY_RESUME frames: native_resume answers at once only for
