@@ -1,0 +1,47 @@
+sort [1,2,3]
+replace aXc
+replaceAll aYcY
+reviver {"a":1}
+replacer {"a":1}
+toJSON 7
+toPrim 14
+valueOf 14
+toString 7
+fromMap [1,2]
+groupBy {"7":[1,2]}
+mapGroupBy [[7,[1,2]]]
+find 2
+reduce -1
+flatMap [1,2]
+every true
+mapEach 1
+setEach 1
+iterMap [1,2]
+iterNextBound []
+iterReturnBound 1
+iterFrom []
+setSub true
+setUnion [1,2]
+setDiff [1,5]
+newBound throws TypeError B(...) is not a constructor.
+instanceofBound throws TypeError The right-hand side of 'instanceof' has no 'prototype' object.
+typedFrom [1,2]
+arrFromIter [1,2]
+spreadIter [1,2]
+destructIter [1,2]
+mapCtor [[1,2]]
+setCtorBound [1,2]
+objFromEntries {"a":1}
+promiseAllIter object
+getterBound [7,"{}",{},{}]
+setterBound 4
+nativeBound [3,2,[1]]
+boundBound 3
+callApply [3,4,8]
+taggedBound ["a","b"]
+lastIndex 0
+strMatchAll [["b"]]
+strSplit ["a,b"]
+strSearch 1
+hasInstance throws TypeError The right-hand side of 'instanceof' is not callable.
+finally object

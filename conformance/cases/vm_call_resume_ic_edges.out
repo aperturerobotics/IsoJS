@@ -1,0 +1,26 @@
+running throws TypeError Generator is already running
+runningFrom throws TypeError Generator is already running
+runningNext throws TypeError Generator is already running
+takeZero {"done":true}
+takeZeroRet [{"done":true},{"done":true}]
+dropRet [{"done":true},{"done":true}]
+mapRetStarted [{"done":true},{"done":true}]
+flatMapRet [{"done":true},{"done":true}]
+destructClose [1,{"done":true}]
+destructNotStarted {"done":true}
+zipish []
+throwNotStarted ["x",{"done":true}]
+helperThrow {"name":"TypeError","message":"h.throw is not a function."}
+iterFromGen [{"done":true},{"done":true}]
+callMath throws TypeError Math is not a function.
+callMap throws TypeError The called value is not a function.
+callNum throws TypeError The called value is not a function.
+callNs throws TypeError console is not a function.
+callJSON throws TypeError Function.prototype.call called on incompatible receiver a data object.
+nsSym [null,null,null]
+boot [0,1,2]
+bootRO throws TypeError Cannot assign to read only property 'PI'.
+bootProto [0,1,2]
+wide [0,2,4,0,2,4,0,2,4,0,2,4]
+wideFn [1,2,1,2,1,2,1,2]
+wideFrozen throws TypeError Cannot assign to read only property 'p10'.

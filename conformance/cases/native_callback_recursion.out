@@ -1,0 +1,8 @@
+valueOfRec throws RangeError Maximum call stack size exceeded
+toPrimRec throws RangeError Maximum call stack size exceeded
+toStringRec throws RangeError Maximum call stack size exceeded
+toJSONRec throws RangeError Maximum call stack size exceeded
+sortRec throws RangeError Maximum call stack size exceeded
+iterRec throws RangeError Maximum call stack size exceeded
+boundValueOfRec throws RangeError Maximum call stack size exceeded
+nativeRec throws RangeError Maximum call stack size exceeded
