@@ -1640,6 +1640,8 @@ func (v *Vm) readGetter(g Id, key Atom, receiver Value) Res {
 	if obj.Flags&(FlagCompanion|FlagRestricted) == FlagCompanion {
 		nd := obj.Native()
 		switch {
+		case receiver.Kind == KindSym:
+			return v.symbolCompanion(receiver, key)
 		case nd != nil && nd.Name != "get "+v.Atoms.Text(key):
 			own := v.builtinGetter(receiver, key)
 			if own == NoID {
@@ -1663,6 +1665,17 @@ func (v *Vm) readGetter(g Id, key Atom, receiver Value) Res {
 // read that finds no built-in getter for its receiver.
 func (v *Vm) companionIncompatible(key Atom, shown Value) Res {
 	return ErrRes(v.TypeError(".prototype." + v.Atoms.Text(key) + " called on incompatible receiver " + v.DescribeValue(shown) + "."))
+}
+
+// symbolCompanion answers a companion read on a symbol as psychoscript's
+// symbol member read does (ops.rs 107-117): companion_value gives the
+// symbol's description for description whatever companion holds the key,
+// and any other key fails with accessor_error against Symbol.prototype.
+func (v *Vm) symbolCompanion(receiver Value, key Atom) Res {
+	if v.Atoms.Text(key) == "description" {
+		return Ok(v.StrVal(v.Atoms.Text(Atom(receiver.Sym()))))
+	}
+	return v.companionIncompatible(key, ObjValue(v.Realm.SymbolProto))
 }
 
 // copiedDescription reports whether an object receiver finds key

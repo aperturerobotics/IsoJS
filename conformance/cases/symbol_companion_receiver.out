@@ -1,0 +1,7 @@
+true false
+.prototype.foo called on incompatible receiver a data object.
+.prototype.foo called on incompatible receiver a data object.
+.prototype.foo called on incompatible receiver a data object.
+.prototype.foo called on incompatible receiver a data object.
+Symbol.iterator
+Symbol.iterator
