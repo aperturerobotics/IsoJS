@@ -308,16 +308,22 @@ hot:
 					break hot
 				}
 				x := s.Num
+				var r float64
 				if i := int32(x); i > 0 && float64(i) == x {
-					s.Num = float64(remFast(uint32(i), uint32(op.Imm), uint64(op.A)|uint64(op.B)<<32))
+					r = float64(remFast(uint32(i), uint32(op.Imm), uint64(op.A)|uint64(op.B)<<32))
 				} else {
 					f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
-					s.Num = JsRem(x, float64(op.Imm))
+					r = JsRem(x, float64(op.Imm))
 					pc, budget, sp = f.PC, v.budget, len(v.Stack)
 				}
+
+				// The stored form writes the local whole from the register,
+				// so the loop carried value skips the stack slot.
 				if op.Code == OpRemIStore {
 					sp--
-					copyWords(&stk[base+int(op.C)], &stk[sp])
+					stk[base+int(op.C)] = Value{Kind: KindNum, Num: r}
+				} else {
+					s.Num = r
 				}
 			case OpArithLocalI:
 				a := &stk[base+int(op.A)]
