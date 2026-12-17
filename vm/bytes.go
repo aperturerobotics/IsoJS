@@ -4,6 +4,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"math"
+	"unicode"
+	"unicode/utf8"
 )
 
 // BytesData holds the backing byte buffer and view slice for a Uint8Array or Node Buffer.
@@ -74,20 +76,27 @@ func Base64Decode(s string, urlSafe bool) ([]byte, error) {
 	return enc.DecodeString(s)
 }
 
-// Base64DecodeNode decodes base64/base64url permissively, matching Node.js Buffer behavior.
+// Base64DecodeNode decodes base64/base64url leniently, as psychoscript's
+// base64_decode_node does: either alphabet, skipping Unicode whitespace and
+// stopping at padding or at the first other character that is not base64.
 func Base64DecodeNode(s string) []byte {
-	// Collect valid base64/base64url symbols, stopping on padding '='.
+	// Collect symbols up to the first '=' or invalid character.
 	out := make([]byte, 0, (len(s)*3)/4)
 	var buf [4]byte
 	n := 0
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c == '=' {
+	for _, r := range s {
+		if r == '=' {
 			break
 		}
-		val := base64Val(c)
+		val := int8(-1)
+		if r < utf8.RuneSelf {
+			val = base64Val(byte(r))
+		}
 		if val < 0 {
-			continue
+			if unicode.IsSpace(r) {
+				continue
+			}
+			break
 		}
 		buf[n] = byte(val)
 		n++
