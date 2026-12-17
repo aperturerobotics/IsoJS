@@ -62,13 +62,24 @@ type walker struct {
 	seen jsvm.IdSet
 	// revisits counts the plain walk's repeat visits of shared objects.
 	revisits int
-	// protoID, protoF and protoAccessor cache the last prototype chain
-	// findToJSON read: the plain walk runs no program code, so the chain
-	// stays as read until a built-in toJSON runs, which clears protoOK.
-	protoID       jsvm.Id
-	protoF        jsvm.Value
-	protoAccessor bool
-	protoOK       bool
+	// protos caches the toJSON lookups of the last two prototype chains
+	// findToJSON read, since a walk usually alternates between objects and
+	// arrays; protoNext is the entry the next miss replaces. The plain walk
+	// runs no program code, so a chain stays as read until a built-in toJSON
+	// runs, which clears protoOK and with it both entries.
+	protos    [2]protoToJSON
+	protoNext int
+	protoOK   bool
+}
+
+// protoToJSON is the toJSON that the chain starting at id answers: f, or
+// accessor when the first toJSON found is an accessor. A zero entry, whose id
+// no object's prototype holds, matches nothing.
+type protoToJSON struct {
+	id       jsvm.Id
+	f        jsvm.Value
+	accessor bool
+	set      bool
 }
 
 // stringify serializes val, returning undefined when it has no JSON form.
@@ -291,25 +302,39 @@ func (w *walker) chainToJSON(obj *jsvm.Obj, own *jsvm.Prop) (jsvm.Value, bool) {
 		return own.Value, false
 	}
 
-	// Its prototype chain is usually the one the previous object had.
-	if !w.protoOK || w.protoID != obj.Proto {
-		w.protoF, w.protoAccessor = jsvm.UndefValue(), false
-		for cur := obj.Proto; cur != jsvm.NoID; cur = w.v.Heap.Get(cur).Proto {
-			if p, ok := w.v.Heap.Get(cur).Props.Get(w.v.Names.ToJSON); ok {
-				if p.IsAccessor() {
-					w.protoAccessor = true
-				} else {
-					w.protoF = p.Value
-				}
-				break
-			}
-		}
-		w.protoID, w.protoOK = obj.Proto, true
+	// Its prototype chain is usually one of the last two read.
+	if !w.protoOK {
+		w.protos, w.protoOK = [2]protoToJSON{}, true
 	}
-	if w.protoAccessor {
+	e := &w.protos[0]
+	if !e.set || e.id != obj.Proto {
+		e = &w.protos[1]
+	}
+	if !e.set || e.id != obj.Proto {
+		e = &w.protos[w.protoNext]
+		w.protoNext ^= 1
+		*e = w.readProtoToJSON(obj.Proto)
+	}
+	if e.accessor {
 		return jsvm.UndefValue(), true
 	}
-	return w.protoF, false
+	return e.f, false
+}
+
+// readProtoToJSON walks the chain from id to the first toJSON property.
+func (w *walker) readProtoToJSON(id jsvm.Id) protoToJSON {
+	e := protoToJSON{id: id, f: jsvm.UndefValue(), set: true}
+	for cur := id; cur != jsvm.NoID; cur = w.v.Heap.Get(cur).Proto {
+		if p, ok := w.v.Heap.Get(cur).Props.Get(w.v.Names.ToJSON); ok {
+			if p.IsAccessor() {
+				e.accessor = true
+			} else {
+				e.f = p.Value
+			}
+			break
+		}
+	}
+	return e
 }
 
 // revisited records a plain walk visit of id and reports whether shared
@@ -432,6 +457,7 @@ func (w *walker) writeObj(id jsvm.Id) error {
 	// Serialize the members one level deeper.
 	w.stack = append(w.stack, id)
 	defer func() { w.stack = w.stack[:len(w.stack)-1] }()
+
 	// Without an indent both gaps are empty, the usual case, so build them
 	// only when one is set.
 	var gap, inner string

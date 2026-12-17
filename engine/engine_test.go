@@ -31,6 +31,8 @@ func TestSessionEndToEndJS(t *testing.T) {
 		{"array spread", "[...[1, 2], 3, ...[4, 5]].join('-')", `"1-2-3-4-5"`},
 		{"object spread and keys", "const o = { a: 1, ...{ b: 2, c: 3 } }; Object.keys(o).join(',')", `"a,b,c"`},
 		{"json roundtrip", `JSON.stringify(JSON.parse('{"k":[1,true,"x"]}'))`, `"{\"k\":[1,true,\"x\"]}"`},
+		// Three prototype chains take turns in stringify's two entry toJSON cache.
+		{"json proto cache", `(() => { const p = {toJSON: 1}; return JSON.stringify([new Date(0), {a: 1}, [1], Object.create(p), {b: 2}, [2], new Date(0), Object.create(p), [3]]) })()`, `"[\"1970-01-01T00:00:00.000Z\",{\"a\":1},[1],{},{\"b\":2},[2],\"1970-01-01T00:00:00.000Z\",{},[3]]"`},
 		{"math", "Math.max(3, Math.sqrt(81), Math.pow(2, 4))", "16"},
 		{"string methods", `'  isojs  '.trim().toUpperCase().split('').reverse().join('')`, `"SJOSI"`},
 		{"for of loop", "let sum = 0; for (const n of [10, 20, 30]) { sum += n; } sum", "60"},
