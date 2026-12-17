@@ -198,11 +198,16 @@ func (v *Vm) UnreachableAccessor(key Atom) error {
 // unreachableAccessor is UnreachableAccessor's TypeError value, naming a
 // symbol key as psychoscript's key_text does: Symbol(Symbol.toStringTag).
 func (v *Vm) unreachableAccessor(key Atom) Value {
-	k := v.Atoms.Text(key)
+	return v.TypeError(fmt.Sprintf("A built-in cannot call the getter or setter '%s' here; read the property into a variable first.", v.keyText(key)))
+}
+
+// keyText is a property key's text as psychoscript's atoms.text gives it,
+// a well-known symbol's as Symbol(Symbol.iterator).
+func (v *Vm) keyText(key Atom) string {
 	if IsSymbolAtom(key) {
-		k = "Symbol(" + k + ")"
+		return "Symbol(" + v.Atoms.Text(key) + ")"
 	}
-	return v.TypeError(fmt.Sprintf("A built-in cannot call the getter or setter '%s' here; read the property into a variable first.", k))
+	return v.Atoms.Text(key)
 }
 
 // BuiltinRead reads key from object id as a psychoscript built-in reads

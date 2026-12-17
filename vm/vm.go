@@ -1795,7 +1795,7 @@ func (v *Vm) callShared(f Value, this Value, args []Value) Res {
 // companionIncompatible is psychoscript's accessor_error for a companion
 // read that finds no built-in getter for its receiver.
 func (v *Vm) companionIncompatible(key Atom, shown Value) Res {
-	return ErrRes(v.TypeError(".prototype." + v.Atoms.Text(key) + " called on incompatible receiver " + v.DescribeValue(shown) + "."))
+	return ErrRes(v.TypeError(".prototype." + v.keyText(key) + " called on incompatible receiver " + v.DescribeValue(shown) + "."))
 }
 
 // symbolCompanion answers a companion read on a symbol as psychoscript's

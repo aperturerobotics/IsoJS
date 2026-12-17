@@ -1,0 +1,5 @@
+from threw TypeError .prototype.Symbol(Symbol.iterator) called on incompatible receiver a data object.
+read threw TypeError .prototype.Symbol(Symbol.iterator) called on incompatible receiver a data object.
+fromnull threw TypeError Iterator.from expects an iterable or iterator, received null.
+union threw TypeError .prototype.size called on incompatible receiver a data object.
+isSubset threw TypeError .prototype.has called on incompatible receiver a data object.
