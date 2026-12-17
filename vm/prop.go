@@ -80,3 +80,53 @@ func (h *Heap) SetAccessor(p *Prop, get, set *Value) {
 	h.accs = append(h.accs, a)
 	p.acc = uint32(len(h.accs))
 }
+
+// accessorsDue reports whether the accessor table has grown past twice
+// what the last compaction kept plus one entry per eight object slots, the
+// point at which compactAccessors rebuilds it and collectDue asks for a
+// collection so a run that only defines accessors still compacts.
+func (h *Heap) accessorsDue() bool {
+	return len(h.accs) > 2*h.accsKept+h.Len()/8
+}
+
+// compactAccessors replaces the accessor table with the entries some
+// property in the heap still names, rewriting each property's index, once
+// accessorsDue holds. Only a collection calls it, after its sweep or ruin,
+// at a safe point where no Go frame holds a Prop or an index: every Prop
+// that names an entry then sits in a slot's property list, and a dead
+// slot's list is empty. Props copied by value share an index, so a remap
+// table gives each old entry one new index. The walk reads every slot's
+// property list once, about what the mark read for the live slots, and
+// writes each accessor's index; the trigger runs it only after the table
+// has grown by at least what the last compaction kept plus one entry per
+// eight slots, so the table holds at most about twice its named entries
+// plus that slack. The new table is fresh, so a template heap sharing the
+// old one keeps it unchanged.
+func (h *Heap) compactAccessors() {
+	// Skip until the garbage the table may hold outweighs a heap walk.
+	if !h.accessorsDue() {
+		return
+	}
+
+	// Copy each named entry once, in the order the walk meets it.
+	n := h.Len()
+	remap := make([]uint32, len(h.accs))
+	var accs []accessor
+	for i := range n {
+		list := h.objs.At(i).Props.List
+		for j := range list {
+			p := &list[j]
+			if p.acc == 0 {
+				continue
+			}
+			to := remap[p.acc-1]
+			if to == 0 {
+				accs = append(accs, h.accs[p.acc-1])
+				to = uint32(len(accs))
+				remap[p.acc-1] = to
+			}
+			p.acc = to
+		}
+	}
+	h.accs, h.accsKept = accs, len(accs)
+}

@@ -179,15 +179,16 @@ func (v *Vm) CollectStats() (runs int, err error) {
 }
 
 // collectDue requests a collection once either arena has allocated its gap
-// since the last one. budgetOut calls it when Limits.Collect is set, so
-// an allocation pays only its clock increment.
+// since the last one, or the accessor table is due for compaction.
+// budgetOut calls it when Limits.Collect is set, so an allocation pays only
+// its clock increment.
 func (v *Vm) collectDue() {
 	// Start both clocks' gaps at the first check, then compare.
 	if v.gc.nextObjs == 0 {
 		v.gc.nextObjs = v.Heap.clock() + gcMinGap
 		v.gc.nextStrs = v.Atoms.clock() + gcMinGap
 	}
-	if !v.gc.wanted && (v.Heap.clock() >= v.gc.nextObjs || v.Atoms.clock() >= v.gc.nextStrs) {
+	if !v.gc.wanted && (v.Heap.clock() >= v.gc.nextObjs || v.Atoms.clock() >= v.gc.nextStrs || v.Heap.accessorsDue()) {
 		v.requestCollect()
 	}
 }
@@ -243,6 +244,7 @@ func (v *Vm) collect() {
 	v.measureHeap(live.bytes)
 	if v.gc.ruin {
 		objs, strs := v.ruin(&live)
+		v.Heap.compactAccessors()
 		v.gc.stressObjs, v.gc.stressStrs = stressGap(objs), stressGap(strs)
 		return
 	}
@@ -250,6 +252,7 @@ func (v *Vm) collect() {
 	// Free what the mark missed, then allow each arena as many allocations
 	// as it keeps live, capped at half its headroom below its limit.
 	objs, strs := v.sweep(&live)
+	v.Heap.compactAccessors()
 	v.gc.scratch.objBits, v.gc.scratch.strBits = live.objs, live.strs
 	v.gc.stressObjs, v.gc.stressStrs = stressGap(objs), stressGap(strs)
 	v.gc.nextObjs = v.Heap.clock() + collectGap(objs, MaxObjects)

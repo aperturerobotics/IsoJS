@@ -54,9 +54,12 @@ func (t *Vm) Clone(host RunHost, limits Limits) *Vm {
 // SealBuiltins marks everything v holds now as its built-ins, which count
 // nothing toward its heap, as psychoscript's fresh runtime's do (heap.rs
 // 11): the meter's debt goes back to zero and the measure skips the slots.
-// Call it once the built-ins are installed and before any script runs.
+// Call it once the built-ins are installed and before any script runs. The
+// built-ins' accessor entries count as kept, so a fresh VM does not ask
+// for a collection to compact a table that holds no garbage.
 func (v *Vm) SealBuiltins() {
 	v.gc.baseObjs, v.gc.baseStrs = Id(v.Heap.Len()), StrID(v.Atoms.bufs.Len())
+	v.Heap.accsKept = len(v.Heap.accs)
 	if v.HeapMeter != nil {
 		v.HeapMeter.Debt, v.HeapMeter.Measured = 0, 0
 	}
@@ -143,7 +146,11 @@ func (h *Heap) clone() Heap {
 	// The accessor table is shared with its capacity cut, so the clone's
 	// first SetAccessor copies it rather than writing past the template's.
 	// The free list is copied, since New pops from it in place.
-	return Heap{objs: objs, Shape: h.Shape, shapes: shapes, accs: h.accs[:len(h.accs):len(h.accs)], free: append([]Id(nil), h.free...), clockBase: h.clockBase}
+	return Heap{
+		objs: objs, Shape: h.Shape, shapes: shapes,
+		accs: h.accs[:len(h.accs):len(h.accs)], accsKept: h.accsKept,
+		free: append([]Id(nil), h.free...), clockBase: h.clockBase,
+	}
 }
 
 // carve appends src to *block, which has room for it, and returns the copy

@@ -22,9 +22,14 @@ type Heap struct {
 	nativeSlab slab[NativeData]
 	// promiseSlab is the block newPromiseData carves promise states from.
 	promiseSlab slab[PromiseData]
-	// accs holds the accessor halves properties refer to by index. It only
-	// grows and its entries are never written, so a clone shares them.
+	// accs holds the accessor halves properties refer to by index. Its
+	// entries are never written, so a clone shares them; between
+	// collections it only grows, and compactAccessors replaces it with the
+	// entries the heap's properties still name.
 	accs []accessor
+	// accsKept is how many entries the last compaction kept, which sets
+	// when the next one runs.
+	accsKept int
 	// free holds the slots the last collection's sweep found unreached,
 	// cleared, lowest id last so New reuses low slots first. Only a sweep
 	// adds to it, and each sweep rebuilds it whole.

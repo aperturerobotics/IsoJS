@@ -97,3 +97,48 @@ func TestCloneKeepsFreeLists(t *testing.T) {
 		t.Fatalf("clone's new object took slot %d past the template's %d", id, tmpl.Heap.Len())
 	}
 }
+
+// TestCloneCompactsAccessors checks that a clone's collection compacts the
+// accessor table it shares with its template without changing the
+// template's, and keeps the accessor of a built-in object no root reaches,
+// which the sweep never frees.
+func TestCloneCompactsAccessors(t *testing.T) {
+	// Give a template object an accessor and leave it unreachable.
+	tmpl := New(RunHost{}, Limits{Collect: true}, NewStrings())
+	key := tmpl.Atoms.Intern("x")
+	base := tmpl.NewObject()
+	tmpl.Heap.Get(base).Props.PushNew(key, UndefValue(), PropDefault)
+	get := NumValue(7)
+	tmpl.Heap.SetAccessor(&tmpl.Heap.Get(base).Props.List[0], &get, nil)
+	before := append([]accessor(nil), tmpl.Heap.accs...)
+
+	// Redefine a clone object's accessor until the table is due, then
+	// collect in the clone.
+	v := tmpl.Clone(RunHost{}, Limits{Collect: true})
+	own := v.NewObject()
+	v.Globals = append(v.Globals, ObjValue(own))
+	v.Heap.Get(own).Props.PushNew(key, UndefValue(), PropDefault)
+	for i := 0; !v.Heap.accessorsDue(); i++ {
+		g := NumValue(float64(i))
+		v.Heap.SetAccessor(&v.Heap.Get(own).Props.List[0], &g, nil)
+	}
+	v.collect()
+	if _, err := v.CollectStats(); err != nil {
+		t.Fatal(err)
+	}
+
+	// The clone keeps the built-in's entry and its own last one, and the
+	// template's table is as it was.
+	if g := v.Heap.Getter(&v.Heap.Get(base).Props.List[0]); g == nil || g.Num != 7 {
+		t.Errorf("clone's built-in accessor after collect = %v, want 7", g)
+	}
+	if v.Heap.accessorsDue() || len(v.Heap.accs) > len(before)+1 {
+		t.Errorf("clone table holds %d entries after collect, want at most %d", len(v.Heap.accs), len(before)+1)
+	}
+	if !reflect.DeepEqual(tmpl.Heap.accs, before) {
+		t.Error("the clone's compaction changed the template's table")
+	}
+	if g := tmpl.Heap.Getter(&tmpl.Heap.Get(base).Props.List[0]); g == nil || g.Num != 7 {
+		t.Errorf("template's accessor after the clone collected = %v, want 7", g)
+	}
+}

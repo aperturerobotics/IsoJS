@@ -330,3 +330,43 @@ func TestAllocClocksCountReuse(t *testing.T) {
 		t.Errorf("string clock advanced %d, want %d", got, free+3)
 	}
 }
+
+// TestCollectCompactsAccessors checks that a collection drops the accessor
+// entries no property names, keeps one entry for Props that share an index,
+// and leaves every surviving property reading its own halves.
+func TestCollectCompactsAccessors(t *testing.T) {
+	// Redefine one kept accessor many times, copy it to a second kept
+	// object, and give a dropped object one of its own.
+	v := New(RunHost{}, Limits{}, NewStrings())
+	kept := v.Alloc(NewObj(NoID, ObjPlain))
+	copied := v.Alloc(NewObj(NoID, ObjPlain))
+	dropped := v.Alloc(NewObj(NoID, ObjPlain))
+	key := v.Atoms.Intern("x")
+	v.Heap.Get(kept).Props.PushNew(key, UndefValue(), PropDefault)
+	p := &v.Heap.Get(kept).Props.List[0]
+	for i := range 4 * v.Heap.Len() {
+		get := NumValue(float64(i))
+		v.Heap.SetAccessor(p, &get, nil)
+	}
+	v.Heap.Get(copied).Props.List = append(v.Heap.Get(copied).Props.List, *p)
+	set := NumValue(-1)
+	v.Heap.Get(dropped).Props.PushNew(key, UndefValue(), PropDefault)
+	v.Heap.SetAccessor(&v.Heap.Get(dropped).Props.List[0], nil, &set)
+	v.Globals = append(v.Globals, ObjValue(kept), ObjValue(copied))
+
+	// Collect: one entry is left, and both copies read the last getter.
+	v.collect()
+	if _, err := v.CollectStats(); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Heap.accs) != 1 {
+		t.Fatalf("accessor entries after collect = %d, want 1", len(v.Heap.accs))
+	}
+	want := float64(4*v.Heap.Len() - 1)
+	for _, id := range []Id{kept, copied} {
+		q := &v.Heap.Get(id).Props.List[0]
+		if g := v.Heap.Getter(q); g == nil || g.Num != want || v.Heap.Setter(q) != nil {
+			t.Errorf("object %d's accessor after collect = %v, %v", id, g, v.Heap.Setter(q))
+		}
+	}
+}
