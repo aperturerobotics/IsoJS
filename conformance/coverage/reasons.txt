@@ -940,7 +940,7 @@ promise.rs 776,788,793,817,874 invariant async generator guard lets after the ki
 # collector.rs 970 flatten_for_boot), which Runtime::boot_image builds only
 # when boot_modules is not empty (runtime.rs 423). Neither runner sets boot
 # modules, so every Boot arm is a host extension path.
-object.rs 445,462,486,564,581,981-983,1134-1137,1190 host-ext Props::Boot arms, made only for boot_modules (runtime.rs 423)
+object.rs 203-205,207-208,445,462,486,564,581,608,650-655,981-983,1134-1137,1190 host-ext Props::Boot arms, made only for boot_modules (runtime.rs 423)
 # freeze_for_image (object.rs 1145-1163) leaves each image object Empty,
 # Inline1 or Dict, so shared() never meets a Shared image object.
 object.rs 1189 invariant shared() on a Shared image object; freeze_for_image leaves none
@@ -1606,6 +1606,15 @@ builtins/iterator.rs 1070,1101 invariant a helper's source is always an object: 
 builtins/iterator.rs 1107 invariant close resumes only a suspended generator, which has yielded, and with mode 1 deliver_abrupt always returns Ok (vm.rs deliver_abrupt)
 builtins/iterator.rs 1221 invariant USE_ACC holds the array toArray made for TO_ARRAY
 builtins/iterator.rs 1409,1413-1414,1455-1456 invariant from_step's frame is entered only for a program getter, so the read is a call (Got::Call), and it pushes no handler and resumes no generator, so no Input::Threw or Input::Finished arrives
+object.rs 126 invariant every DictProps starts with room for at least one item: with_capacity is given extra.max(2), 1 + extra, 2 or n above the shape limit (368, 635, 637, 852), from_shaped_extra at least 2 (93), and a Shared or Boot clone its own non-empty items plus extra, and a Vec never gives capacity back
+object.rs 151 invariant rebuild_index's only caller, remove (159), calls it only once the index exists, so the condition at 143 always holds
+object.rs 471 invariant a Shaped variant has the empty shape only between reserve_exact (vm.rs 6557, ops.rs 2255, convert.rs 2069 and 2177) and the defines that follow it, while no program holds the object, so iter never sees it
+object.rs 576 invariant get_at's callers pass an index find returned (accessors.rs 1081, ops.rs 1177, stack.rs 373, 414, 445) or 0 once len is 1 (1151), and find on Empty returns None
+object.rs 635,637-639 invariant make_dict_with_extra's callers match Empty and Inline1 first (push_new_slot 826-855, define_field_slot_slow 741-751, set_slot_at 1001-1002, 1037-1042, 1071-1076, remove 1107-1116) or reach it only from a shaped, Shared or Boot arm
+object.rs 1098 setup-only insert_before's only caller places getOwnPropertySymbols before getOwnPropertyNames on Object at setup (builtins/object.rs 1474), which is always defined first
+object.rs 1375-1377 host-api push_member's bracket form needs a namespace path with a key that is not an identifier which resolves a function or fails to list; the fixture namespace (host_fixture.rs 146-171) does both only at identifier paths, and a missing path fails before any label is made
+object.rs 1483 invariant PromiseState::push's only caller, perform_then (promise.rs 270-275), calls it only while the promise is pending
+object.rs 1920-1922 host-session slots' only caller traces vm.live (reach.rs 80-81), which only a LiveSession sets (program.rs 320)
 # Classes. A class object is the closure the compiler emits right before
 # Op::Class (compiler.rs 6108-6110), its prototype property is FIXED
 # (classes.rs 99), and an Error type's prototype cannot be redefined

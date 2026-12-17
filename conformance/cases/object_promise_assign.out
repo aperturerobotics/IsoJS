@@ -1,0 +1,6 @@
+set threw TypeError This value is an un-awaited Promise; await it first - e.g. `const result = await load(...)`.
+dp 1
+assign {"value":5,"writable":true,"enumerable":true,"configurable":true}
+assign2 {"value":7,"writable":true,"enumerable":true,"configurable":true}
+assign3 threw TypeError Object.keys(...) received an un-awaited Promise; await it before inspecting the result.
+assign4 threw TypeError Cannot set property 'c' of an un-awaited Promise which has only a getter.

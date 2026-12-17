@@ -1,0 +1,12 @@
+h1 Error: y
+    at h (<program>:6:40)
+    at async <anonymous> (<program>:8:73)
+h2 Error: y
+    at h (<program>:6:40)
+    at async <anonymous> (<program>:8:73)
+a1 Error: x
+    at g (<program>:1:41)
+    at async a1 (<program>:3:30)
+a2 Error: x
+    at g (<program>:1:41)
+    at async a1 (<program>:3:30)
