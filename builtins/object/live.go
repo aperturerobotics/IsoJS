@@ -52,15 +52,23 @@ func Install(v *jsvm.Vm) {
 
 // liveObjectCtor is Object(value): a new object for null or undefined, the
 // object itself, and a TypeError for a primitive, which has no wrapper object.
+// A host namespace is refused as one too, named by the host's typeof
+// "object" as psychoscript names it (builtins/object.rs 194-199).
 func liveObjectCtor(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 	x := jsvm.Arg(args, 0)
+	t := ""
 	switch x.Kind {
 	case jsvm.KindUndef, jsvm.KindUninit, jsvm.KindNull:
 		return jsvm.ObjValue(v.NewObject()), nil
 	case jsvm.KindObj:
-		return x, nil
+		if o := v.Obj(x.Obj()); o == nil || o.Kind != jsvm.ObjNamespace {
+			return x, nil
+		}
+		t = "object"
+	default:
+		t = v.TypeOf(x)
 	}
-	return jsvm.UndefValue(), v.ThrowTypeError("Object(" + v.TypeOf(x) + ") wrapper objects are not supported; use the primitive value directly.")
+	return jsvm.UndefValue(), v.ThrowTypeError("Object(" + t + ") wrapper objects are not supported; use the primitive value directly.")
 }
 
 // isPromise reports whether val is a promise object.
