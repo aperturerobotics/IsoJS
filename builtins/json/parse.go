@@ -4,6 +4,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/aperturerobotics/isojs/hostfunc"
 	jsvm "github.com/aperturerobotics/isojs/vm"
@@ -33,18 +34,51 @@ type parser struct {
 	// snapshot is the snapshot of the value parsed last: [source, value] for
 	// a primitive, or [container, children by key] for an array or object.
 	snapshot jsvm.Value
-	// items and members stack the elements and members of the open arrays
-	// and objects. A container pushes above the mark it took when it opened
-	// and truncates back to it when it closes, so its children never touch
-	// its entries and each container allocates its own storage once, at its
-	// final size.
-	items   []jsvm.Value
-	members []member
+	// stacks is borrowed from parseStacks for the parse.
+	*stacks
 	// keys remembers, for the first keyCacheLen member positions, the key
 	// text last seen at that position and its atom. Records of one shape
 	// repeat their keys position by position, so a hit compares a few bytes
 	// instead of hashing the key into the atom table.
 	keys [keyCacheLen]cachedKey
+}
+
+// stacks are the parser's scratch stacks. items and members stack the
+// elements and members of the open arrays and objects. A container pushes
+// above the mark it took when it opened and truncates back to it when it
+// closes, so its children never touch its entries and each container
+// allocates its own storage once, at its final size.
+type stacks struct {
+	items   []jsvm.Value
+	members []member
+}
+
+// maxPooledStack is the most entries a stack keeps when it returns to
+// parseStacks; a larger one is dropped so one huge parse pins no memory.
+const maxPooledStack = 1 << 16
+
+// parseStacks keeps the parser's stacks between parses, so a parse of a
+// long array reuses the last parse's storage instead of regrowing its own.
+// release empties them before they return, so parses of different Vms
+// share no values.
+var parseStacks = sync.Pool{New: func() any { return new(stacks) }}
+
+// release clears the entries an aborted parse left, drops oversized
+// storage, and returns st to parseStacks.
+func (st *stacks) release() {
+	// Clear and empty both stacks.
+	clear(st.items)
+	clear(st.members)
+	st.items, st.members = st.items[:0], st.members[:0]
+
+	// Keep only storage of a reusable size.
+	if cap(st.items) > maxPooledStack {
+		st.items = nil
+	}
+	if cap(st.members) > maxPooledStack {
+		st.members = nil
+	}
+	parseStacks.Put(st)
 }
 
 // keyCacheLen is the number of member positions parser.keys covers.
@@ -69,8 +103,12 @@ type member struct {
 // parseText parses text as JSON. With snapshots it also returns the root's
 // snapshot for a reviver.
 func parseText(v *jsvm.Vm, text string, snapshots bool) (jsvm.Value, jsvm.Value, error) {
+	// Borrow the scratch stacks for the parse.
+	st := parseStacks.Get().(*stacks)
+	defer st.release()
+
 	// One value, with only whitespace around it.
-	p := &parser{v: v, text: text, snapshots: snapshots, snapshot: jsvm.UndefValue()}
+	p := &parser{v: v, text: text, snapshots: snapshots, snapshot: jsvm.UndefValue(), stacks: st}
 	p.ws()
 	val, err := p.value()
 	if err != nil {

@@ -35,6 +35,19 @@ func (s *IdSet) Add(id Id) bool {
 	}
 }
 
+// Reset empties the set for another walk. It keeps the table when the last
+// walk filled at least an eighth of it, so clearing costs at most eight
+// slots per id that walk added, and otherwise drops it, so a small walk
+// after a large one never clears a large table.
+func (s *IdSet) Reset() {
+	if 8*s.n < len(s.slots) {
+		*s = IdSet{}
+		return
+	}
+	clear(s.slots)
+	s.n = 0
+}
+
 // grow doubles the table, starting at 64 slots, and reinserts every id.
 func (s *IdSet) grow() {
 	// Size the new table, then move every held id into it.

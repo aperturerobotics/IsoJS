@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/aperturerobotics/isojs/builtins/bigint"
 	jsvm "github.com/aperturerobotics/isojs/vm"
@@ -58,8 +59,9 @@ type walker struct {
 	// once the object is written; a nested object appends above its parent's
 	// entries, so the parent's view of them stays intact.
 	scratch []entry
-	// seen and revisits count the plain walk's repeat visits.
-	seen jsvm.IdSet
+	// seen holds the objects the plain walk visited, borrowed from seenSets
+	// for the walk.
+	seen *jsvm.IdSet
 	// revisits counts the plain walk's repeat visits of shared objects.
 	revisits int
 	// protos caches the toJSON lookups of the last two prototype chains
@@ -86,8 +88,11 @@ type protoToJSON struct {
 func stringify(v *jsvm.Vm, val jsvm.Value, opts *options) (jsvm.Value, error) {
 	// The plain walk runs first unless a replacer needs the general one.
 	if opts.replacer.Kind == jsvm.KindUndef && opts.allow == nil {
-		w := &walker{v: v, opts: opts}
+		seen := seenSets.Get().(*jsvm.IdSet)
+		w := &walker{v: v, opts: opts, seen: seen}
 		written, err := w.write(jsvm.NullValue(), rootKey(v), val)
+		seen.Reset()
+		seenSets.Put(seen)
 		if err != nil {
 			return jsvm.UndefValue(), err
 		}
@@ -111,6 +116,13 @@ func stringify(v *jsvm.Vm, val jsvm.Value, opts *options) (jsvm.Value, error) {
 	v.BytecodeBuiltin()
 	return w.result(written)
 }
+
+// seenSets keeps the plain walk's visited sets between calls, so a walk
+// over thousands of objects reuses the last walk's table instead of
+// growing and rehashing its own from 64 slots. A set holds only ids and is
+// emptied before it returns to the pool, so walks of different Vms share
+// no values.
+var seenSets = sync.Pool{New: func() any { return new(jsvm.IdSet) }}
 
 // memberKey names where a value sits in its holder: an object member's key
 // atom, or an array element's index when index is not negative. Only toJSON
