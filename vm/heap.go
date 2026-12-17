@@ -1,5 +1,7 @@
 package vm
 
+import "sync/atomic"
+
 // Heap stores all allocated objects indexed by Id.
 //
 // Objects live in a chunkList, so growing the heap never copies an object and
@@ -30,6 +32,25 @@ type Heap struct {
 	// clockBase is the sweeps' total growth of free, so clock counts every
 	// object New has handed out.
 	clockBase uint64
+	// tag names this heap's shape tree in literal cache entries; zero until
+	// the first entry is filled. See literalTag.
+	tag uint32
+}
+
+// heapTags hands out literal cache tags. Tags start at 1<<31, above every
+// object id (MaxObjects), so a literal entry's Holder never equals a
+// prototype entry's.
+var heapTags atomic.Uint32
+
+// literalTag returns the tag a literal cache entry filled against this
+// heap's shape tree carries. The tree only grows, so a shape number keeps
+// its key sequence for the heap's life; a clone copies the tree and then
+// grows it apart, so it starts untagged and draws its own tag.
+func (h *Heap) literalTag() uint32 {
+	if h.tag == 0 {
+		h.tag = heapTags.Add(1) | 1<<31
+	}
+	return h.tag
 }
 
 // clock returns the objects New has handed out, the collector's

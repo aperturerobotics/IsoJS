@@ -18,6 +18,12 @@ package vm
 // property at Index. Any edit to either object therefore only makes the entry
 // miss. Its key is never an array index or length, so array and typed array
 // receivers answer nothing first.
+//
+// An OpNewLiteral slot instead holds the shared shape its n fields end at:
+// Shape is that shape, Index is n and Holder is the tag of the heap whose
+// shape tree numbered it (Heap.literalTag). Tags lie above every object id,
+// and a shape of n keys has exactly n properties, so a property read never
+// hits such an entry, and a literal never trusts a read entry.
 type ICSlot struct {
 	// Shape is the receiver shape the entry was filled for. Zero means no own
 	// entry, or a prototype entry for receivers with no own properties.

@@ -64,3 +64,12 @@ type FuncProto struct {
 func (p *FuncProto) inlineCall() bool {
 	return !p.IsAsync && !p.IsGen && !p.IsCtor
 }
+
+// literalIC returns the inline cache slot idx an OpNewLiteral names, or nil
+// when p has no such slot, as for code compiled before literals took one.
+func (p *FuncProto) literalIC(idx uint32) *ICSlot {
+	if uint(idx) >= uint(len(p.ICSlots)) {
+		return nil
+	}
+	return &p.ICSlots[idx]
+}

@@ -767,7 +767,7 @@ func AssignICSlots(code []Op) uint32 {
 	var next uint32
 	for i := range code {
 		switch code[i].Code {
-		case OpGetProp, OpGetPropW, OpSetProp, OpGetMethod, OpGetPropThis, OpSetPropThis:
+		case OpGetProp, OpGetPropW, OpSetProp, OpGetMethod, OpGetPropThis, OpSetPropThis, OpNewLiteral:
 			code[i].B = next
 			next++
 		case OpGetPropLocal:

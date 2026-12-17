@@ -1366,7 +1366,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 			continue
 		case OpNewLiteral:
 			n := int(op.A)
-			v.newLiteral(code[f.PC : f.PC+n])
+			v.newLiteral(code[f.PC:f.PC+n], f.Func.literalIC(op.B))
 			f.PC += n
 			continue
 		case OpCall:
@@ -2351,7 +2351,11 @@ func (v *Vm) pushLiteral(n int) {
 // one OpDefineField per field would. The object exists only after its
 // values, which no program can observe: nothing references it until it is
 // pushed.
-func (v *Vm) newLiteral(keys []Op) {
+//
+// ic, when not nil, is the site's cache of the shape the fields end at. A
+// hit writes the fields straight into the reserved list and sets that shape
+// once, which is what defineLiteral's shared path does one key at a time.
+func (v *Vm) newLiteral(keys []Op, ic *ICSlot) {
 	// Reserve the literal's property slots, as pushLiteral does.
 	n := len(keys)
 	base := len(v.Stack) - n
@@ -2360,15 +2364,47 @@ func (v *Vm) newLiteral(keys []Op) {
 		obj.Props.List = v.Heap.literalProps(n)
 	}
 
-	// Define each field from its stack slot, then put the object in the
-	// first slot, writing its fields in place as pushLiteral does.
-	for i := range keys {
-		v.defineLiteral(id, Atom(keys[i].A), &v.Stack[base+i])
+	// On a hit, write every field in place; a fresh object is ordinary,
+	// extensible, empty and unindexed, as defineLiteral's direct path needs.
+	if ic != nil && ic.Holder == Id(v.Heap.tag) && v.Heap.tag != 0 && int(ic.Index) == n && obj.Props.index == nil {
+		// Reslicing the field over itself stores no pointer, so it pays no
+		// garbage collector barrier, where storing a local slice would.
+		obj.Props.List = obj.Props.List[:n]
+		list := obj.Props.List
+		for i := range list {
+			val := &v.Stack[base+i]
+			v.markContained(*val)
+			p := &list[i]
+			p.Value, p.Key, p.Flags, p.acc = *val, Atom(keys[i].A), PropDefault, 0
+		}
+		obj.Props.Shape = ic.Shape
+	} else {
+		// Define each field from its stack slot, then cache the shape when
+		// the fields took n distinct keys along the shared tree.
+		for i := range keys {
+			v.defineLiteral(id, Atom(keys[i].A), &v.Stack[base+i])
+		}
+		if ic != nil && n < propIndexMin {
+			v.fillLiteralIC(ic, obj, n)
+		}
 	}
+
+	// Put the object in the first slot, writing it in place as pushLiteral does.
 	v.Stack = v.Stack[:base+1]
 	top := &v.Stack[base]
 	*top = Value{}
 	top.Kind, top.ref = KindObj, uint32(id)
+}
+
+// fillLiteralIC caches obj's shape in ic when obj holds n distinct fields
+// under a shared shape of n keys, so the next literal at the site can take
+// it without walking the tree. A repeated key or a unique shape leaves ic.
+func (v *Vm) fillLiteralIC(ic *ICSlot, obj *Obj, n int) {
+	s := obj.Props.Shape
+	if s == 0 || int(s) >= len(v.Heap.shapes) || int(v.Heap.shapes[s].keys) != n || len(obj.Props.List) != n {
+		return
+	}
+	*ic = ICSlot{Shape: s, Index: int32(n), Holder: Id(v.Heap.literalTag())}
 }
 
 // defineLiteralField pops the top value and defines it as data property key
@@ -2389,7 +2425,7 @@ func (v *Vm) execObjOp(f *Frame, op *Op) execStatus {
 		v.pushLiteral(int(op.A))
 	case OpNewLiteral:
 		n := int(op.A)
-		v.newLiteral(f.Func.Code[f.PC : f.PC+n])
+		v.newLiteral(f.Func.Code[f.PC:f.PC+n], f.Func.literalIC(op.B))
 		f.PC += n
 	case OpNewArray:
 		n := int(op.A)

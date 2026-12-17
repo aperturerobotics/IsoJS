@@ -188,7 +188,11 @@ func TestFieldLiteral(t *testing.T) {
 	// An object literal of plain fields, built after its values, keeps
 	// source key order, lets a repeated key replace the earlier value,
 	// names an arrow by its key, leaves nothing behind when a value throws,
-	// ignores an inherited setter, resumes across yields and nests.
+	// ignores an inherited setter, resumes across yields and nests. Sites
+	// rerun in loops, so each later run takes the site's cached shape: two
+	// sites with the same keys in another order, two sites whose shapes one
+	// prototype read sees, a site with a repeated key, and a site whose
+	// objects are reshaped after construction.
 	cases := []struct{ body, want string }{
 		{"return JSON.stringify({b: 1, a: 2, b: 3, 1: 4})", `"{\"1\":4,\"b\":3,\"a\":2}"`},
 		{"return ({f: () => 1}).f.name", `"f"`},
@@ -196,6 +200,10 @@ func TestFieldLiteral(t *testing.T) {
 		{"Object.defineProperty(Object.prototype, 'zz', {set() { throw 1 }, configurable: true}); const v = ({zz: 2}).zz; delete Object.prototype.zz; return v", "2"},
 		{"function* g() { return {a: yield 1, b: yield 2} }; const it = g(); it.next(); it.next('x'); return JSON.stringify(it.next('y').value)", `"{\"a\":\"x\",\"b\":\"y\"}"`},
 		{"let n = 0; for (let i = 0; i < 100; i++) { const x = i; const o = {a: i, b: {c: x}}; n += o.b.c + o.a } return n", "9900"},
+		{"let s = ''; for (let i = 0; i < 3; i++) { const p = {x: i, y: 1}; const q = {y: i, x: 2}; s += Object.keys(p).join('') + Object.keys(q).join('') + p.x + q.y } return s", `"xyyx00xyyx11xyyx22"`},
+		{"Object.prototype.a = 'P'; const get = o => o.a; let s = ''; for (let i = 0; i < 3; i++) { const p = {x: i, y: 1}; const q = {a: i, b: 2}; s += get(p) + get(q) } delete Object.prototype.a; return s", `"P0P1P2"`},
+		{"let s = ''; for (let i = 0; i < 3; i++) { s += JSON.stringify({a: i, b: 1, a: 2}) } return s", `"{\"a\":2,\"b\":1}{\"a\":2,\"b\":1}{\"a\":2,\"b\":1}"`},
+		{"let s = ''; for (let i = 0; i < 3; i++) { const o = {a: i, b: i}; o.c = i; delete o.a; s += JSON.stringify(o) } return s", `"{\"b\":0,\"c\":0}{\"b\":1,\"c\":1}{\"b\":2,\"c\":2}"`},
 	}
 	for _, tc := range cases {
 		code := "(function () { " + tc.body + " })()"

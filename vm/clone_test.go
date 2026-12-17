@@ -63,6 +63,12 @@ func TestCloneSharesShapes(t *testing.T) {
 	if a == 0 || a != b || a >= uniqueShapes {
 		t.Fatalf("clone shapes for one key: %d and %d, want one shared tree shape", a, b)
 	}
+
+	// A clone grows its tree apart from the template's, so literal cache
+	// entries filled against the template's tag never match the clone.
+	if tag := tmpl.Heap.literalTag(); v.Heap.tag != 0 || v.Heap.literalTag() == tag {
+		t.Fatalf("clone literal tag %d, template tag %d, want distinct", v.Heap.tag, tag)
+	}
 }
 
 // TestCloneKeepsFreeLists checks that a clone of a template that has
