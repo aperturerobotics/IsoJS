@@ -101,7 +101,7 @@ func aMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Visit each element the array holds, reading it live.
 	err = eachWalk(v, id, v.ArrayLen(id), func(el vm.Value, i int) (bool, error) {
 		err := fn.call(el, i)
-		out[i] = fn.run.Result
+		fn.run.ResultTo(&out[i])
 		return false, err
 	})
 	if err != nil {
@@ -284,7 +284,7 @@ func reduceScan(v *vm.VM, this vm.Value, args []vm.Value, method string, reverse
 		if err := fn.reduce(acc, el, i); err != nil {
 			return vm.UndefVal(), err
 		}
-		acc = fn.run.Result
+		fn.run.ResultTo(&acc)
 		v.FuelStep()
 	}
 	if order != nil {

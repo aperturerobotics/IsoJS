@@ -234,6 +234,13 @@ func (r *CallbackRunner) Call(this Value) (Value, error) {
 	return r.Result, err
 }
 
+// ResultTo copies r.Result to dst by words. Run writes the result by words,
+// so a whole Value copy of it stalls until those stores retire; see
+// copyWords. A caller that keeps the result uses this instead.
+func (r *CallbackRunner) ResultTo(dst *Value) {
+	copyWords(dst, &r.Result)
+}
+
 // Run is Call leaving the result in r.Result, undefined on a throw, for a
 // caller to read in place. A Value is passed in memory, so each function it
 // is returned through stores and reloads it, and a callback method reading
@@ -286,12 +293,12 @@ func (r *CallbackRunner) Run(this Value) error {
 	v.nativeDepth--
 
 	// Move the parked result into the runner: undefined for a suspended run
-	// or a throw, else the exit value.
+	// or a throw, else the exit value, read by words as OpReturn parked it.
 	if threw {
 		r.Result = UndefValue()
 		return v.Throw(v.takeThrow())
 	}
-	r.Result = v.pendingExit.Value
+	copyWords(&r.Result, &v.pendingExit.Value)
 	if v.pendingExit.Kind == ExitSuspend {
 		r.Result = UndefValue()
 	}
@@ -1342,26 +1349,31 @@ func (v *Vm) runFrames(resumable bool) bool {
 			}
 			f.PC--
 		case OpReturn:
-			n := len(v.Stack) - 1
-			ret := v.Stack[n]
-			v.Stack = v.Stack[:n]
+			// The result moves by words from the stack top to the caller's
+			// slot at f.Base, or into the parked exit, so the copy forwards
+			// from the narrow stores that produced it; see copyWords. A
+			// frame of another kind leaves the result in place for the
+			// slow step.
 			if f.Kind.Tag == FrameKindNormal {
+				ret := &v.Stack[len(v.Stack)-1]
 				v.handlers = v.handlers[:f.HBase]
-				v.Stack = v.Stack[:f.Base]
 				v.Frames = v.Frames[:len(v.Frames)-1]
 				if !f.Pinned {
 					pushFrameSlot(&v.spareFrames, f)
 				}
 				if f.IsBase {
-					return v.exitRun(ExitReturn, ret)
+					v.pendingExit = Exit{Kind: ExitReturn}
+					copyWords(&v.pendingExit.Value, ret)
+					v.Stack = v.Stack[:f.Base]
+					return false
 				}
-				v.Stack = append(v.Stack, ret)
+				copyWords(&v.Stack[f.Base], ret)
+				v.Stack = v.Stack[:f.Base+1]
 				f = v.Frames[len(v.Frames)-1]
 				code = f.Func.Code
 				base = f.Base + 2
 				continue
 			}
-			v.Stack = append(v.Stack, ret)
 			f.PC--
 		case OpIterNext:
 			// Plain array iteration steps inline; see iterNextFast.
