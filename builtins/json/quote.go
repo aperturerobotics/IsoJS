@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"sync"
 	"unsafe"
 
 	jsvm "github.com/aperturerobotics/isojs/vm"
@@ -14,18 +15,35 @@ import (
 // assigns its buffer pointer on every write, a write barrier whenever the
 // collector is marking, and the VM heap keeps it marking for much of a
 // large serialization. Only growth stores the pointer. The zero textBuf is
-// empty; String shares the bytes, so nothing writes after it.
+// empty; String shares the bytes, so a caller that keeps the text past the
+// next write or the release copies it.
 type textBuf struct {
 	b []byte
 }
 
 // doubleLimit is the capacity below which grow doubles the buffer. append
 // grows a byte slice past 256 bytes by about a quarter, which copies a
-// 100 KB text some twenty times over; doubling copies it about once. The
-// result keeps its buffer, so below the limit up to half of it, at most
-// 2 MB, may sit unused; past the limit the quarter steps return and bound
-// the unused part to about a fifth.
+// 100 KB text some twenty times over; doubling copies it about once. A
+// buffer past the limit grows by the quarter steps again and leaves the
+// pool when released.
 const doubleLimit = 4 << 20
+
+// textBufs keeps output buffers between JSON.stringify calls, so a call
+// writes into the last call's storage and allocates its text once, at its
+// exact size, where a fresh buffer doubling from empty allocates about
+// twice the text. A result reads only the bytes its own call wrote, so the
+// stale bytes past them never reach another call or Vm.
+var textBufs = sync.Pool{New: func() any { return new(textBuf) }}
+
+// release empties t, drops storage past doubleLimit so one huge result pins
+// no memory, and returns t to textBufs.
+func (t *textBuf) release() {
+	t.b = t.b[:0]
+	if cap(t.b) > doubleLimit {
+		t.b = nil
+	}
+	textBufs.Put(t)
+}
 
 // grow makes room for n more bytes.
 func (t *textBuf) grow(n int) {

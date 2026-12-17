@@ -46,8 +46,8 @@ type walker struct {
 	v *jsvm.Vm
 	// opts are the call's options.
 	opts *options
-	// out collects the text.
-	out textBuf
+	// out collects the text, borrowed from textBufs for the call.
+	out *textBuf
 	// stack holds the arrays and objects being serialized, to find cycles.
 	stack []jsvm.Id
 	// general marks the general walk, which runs program code.
@@ -86,10 +86,14 @@ type protoToJSON struct {
 
 // stringify serializes val, returning undefined when it has no JSON form.
 func stringify(v *jsvm.Vm, val jsvm.Value, opts *options) (jsvm.Value, error) {
+	// Borrow the output buffer for the call; the result copies the text out.
+	out := textBufs.Get().(*textBuf)
+	defer out.release()
+
 	// The plain walk runs first unless a replacer needs the general one.
 	if opts.replacer.Kind == jsvm.KindUndef && opts.allow == nil {
 		seen := seenSets.Get().(*jsvm.IdSet)
-		w := &walker{v: v, opts: opts, seen: seen}
+		w := &walker{v: v, opts: opts, seen: seen, out: out}
 		written, err := w.write(jsvm.NullValue(), rootKey(v), val)
 		seen.Reset()
 		seenSets.Put(seen)
@@ -99,6 +103,7 @@ func stringify(v *jsvm.Vm, val jsvm.Value, opts *options) (jsvm.Value, error) {
 		if !w.restart {
 			return w.result(written)
 		}
+		out.b = out.b[:0]
 	}
 
 	// The general walk is psychoscript's internal walk, entered after the
@@ -108,7 +113,7 @@ func stringify(v *jsvm.Vm, val jsvm.Value, opts *options) (jsvm.Value, error) {
 	v.Fuel(jsvm.NativeFuel + 2*jsvm.FnFuel + jsvm.NativeFuel)
 	holder := v.NewObject()
 	v.Define(holder, v.Atoms.Intern(""), val)
-	w := &walker{v: v, opts: opts, general: true}
+	w := &walker{v: v, opts: opts, general: true, out: out}
 	written, err := w.write(jsvm.ObjValue(holder), rootKey(v), val)
 	if err != nil {
 		return jsvm.UndefValue(), err
@@ -154,7 +159,7 @@ func (w *walker) result(written bool) (jsvm.Value, error) {
 	if w.out.Len() > jsvm.MaxStringLen {
 		return jsvm.UndefValue(), w.v.ThrowRangeError("Invalid string length")
 	}
-	return w.v.StrVal(w.out.String()), nil
+	return w.v.StrVal(strings.Clone(w.out.String())), nil
 }
 
 // write serializes val, held under key by holder, and reports whether it
@@ -447,9 +452,9 @@ func (w *walker) writePrimitive(val jsvm.Value) error {
 	case jsvm.KindBool:
 		w.out.WriteString(strconv.FormatBool(val.Bool))
 	case jsvm.KindNum:
-		writeNumber(&w.out, val.Num)
+		writeNumber(w.out, val.Num)
 	case jsvm.KindStr:
-		writeString(&w.out, w.v.Text(val.Str()))
+		writeString(w.out, w.v.Text(val.Str()))
 	case jsvm.KindBig:
 		return bigint.JSONError(w.v, false)
 	case jsvm.KindSym:
@@ -569,7 +574,7 @@ func (w *walker) writeFields(id jsvm.Id, gap, inner string) error {
 				w.out.WriteByte(',')
 			}
 			w.newline(inner)
-			writeString(&w.out, w.v.Atoms.Text(e.key))
+			writeString(w.out, w.v.Atoms.Text(e.key))
 			w.out.WriteByte(':')
 			if w.opts.indent != "" {
 				w.out.WriteByte(' ')
@@ -590,7 +595,7 @@ func (w *walker) writeFields(id jsvm.Id, gap, inner string) error {
 			w.out.WriteByte(',')
 		}
 		w.newline(inner)
-		writeString(&w.out, w.v.Atoms.Text(e.key))
+		writeString(w.out, w.v.Atoms.Text(e.key))
 		w.out.WriteByte(':')
 		if w.opts.indent != "" {
 			w.out.WriteByte(' ')
