@@ -61,10 +61,10 @@ func TestQuoteString(t *testing.T) {
 		{`say "hi"`, `"say \"hi\""`},
 		{`a\b`, `"a\\b"`},
 		{"l1\nl2\r\tx", `"l1\nl2\r\tx"`},
-		{wtf(0xD800), `"\uD800"`},
-		{"a" + wtf(0xDFFF) + "b", `"a\uDFFFb"`},
-		{wtf(0xDBFF, 0x61), `"\uDBFFa"`},
-		{"\x00\v", "\"\x00\v\""},
+		{wtf(0xD800), `"\ud800"`},
+		{"a" + wtf(0xDFFF) + "b", `"a\udfffb"`},
+		{wtf(0xDBFF, 0x61), `"\udbffa"`},
+		{"\x00\v\b\f", `"\u0000\u000b\b\f"`},
 	}
 	for _, c := range cases {
 		if got := quoteString(c.in); got != c.want {

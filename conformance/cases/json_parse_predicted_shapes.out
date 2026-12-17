@@ -1,0 +1,21 @@
+[{"é":1,"b":2},{"é":3,"b":4},{"é":5,"c":6}]
+[{"a":1,"b":2},{"a":3,"x":4},{"a":5,"b":6,"c":7}]
+E SyntaxError: JSON.parse received invalid JSON: JSON Parse error: Property name must be a string literal
+E SyntaxError: JSON.parse received invalid JSON: JSON Parse error: Expected '}'
+[{"a":1,"b":2},{"a":3,"z":4,"y":5}]
+[{"a":1},{"a":2,"b":{"c":1}},{"a":3,"b":{"c":2}},{"a":4,"b":{"d":3}}]
+[{"ké":1},{"ké":2},{"ké":3}]
+2
+[1.5,0.00012345678901234567,123456789012345680000,-0.00001,100,12345678901234567000]
+E SyntaxError: JSON.parse received invalid JSON: JSON Parse error: Unterminated string
+E SyntaxError: JSON.parse received invalid JSON: JSON Parse error: Invalid escape character x
+E SyntaxError: JSON.parse received invalid JSON: JSON Parse error: \u must be followed by 4 hex digits
+E SyntaxError: JSON.parse received invalid JSON: JSON Parse error: Unterminated string
+"x\"y\\z/w\b\f\r\t"
+{"a":2}
+2
+[{"a":1,"b":2},{"a":3,"b":4},{"a":5,"b":6,"c":7,"d":8}]
+{"a":{"a":{"a":{}}}}
+E SyntaxError: JSON.parse received invalid JSON: JSON Parse error: Property name must be a string literal
+E SyntaxError: JSON.parse received invalid JSON: JSON Parse error: Expected ']'
+E SyntaxError: JSON.parse received invalid JSON: JSON Parse error: Property name must be a string literal

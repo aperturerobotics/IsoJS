@@ -1,6 +1,7 @@
 package strbuiltin
 
 import (
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -808,10 +809,12 @@ func isASCIIAlnum(s string) bool {
 	return s != ""
 }
 
-// quoteString formats s as a double-quoted string literal for error messages.
+// quoteString formats s as a double-quoted string literal for error messages,
+// as psychoscript's convert::quote does: quotes, backslashes, \n, \r, \t, \b
+// and \f escaped, other control characters and lone surrogates as lowercase
+// \u escapes, and every other code point as it is.
 func quoteString(s string) string {
-	// Escape quotes, backslashes, tabs, line breaks, and lone surrogates, and
-	// write every other code point as it is.
+	// Write each code point, escaped where the reference escapes it.
 	var b strings.Builder
 	b.WriteByte('"')
 	for i := 0; i < len(s); {
@@ -828,9 +831,12 @@ func quoteString(s string) string {
 			b.WriteString(`\r`)
 		case cp == '\t':
 			b.WriteString(`\t`)
-		case isSurrogate(cp):
-			b.WriteString(`\u`)
-			b.WriteString(strings.ToUpper(strconv.FormatInt(int64(cp), 16)))
+		case cp == '\b':
+			b.WriteString(`\b`)
+		case cp == '\f':
+			b.WriteString(`\f`)
+		case cp < 0x20 || isSurrogate(cp):
+			fmt.Fprintf(&b, `\u%04x`, cp)
 		default:
 			b.WriteRune(cp)
 		}

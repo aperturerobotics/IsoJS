@@ -1,0 +1,9 @@
+"a\rb\bc\u0001" "\ud800x" {"\udc00k":"\r"}
+[{"a":1},{"a":1},{"o":{"a":1}}]
+Invalid string length
+Invalid string length
+"a􏿿b" {"􏿿":"􏿿\ud800"} ["􏿿"]
+[,…] 1000000001
+Cannot convert "\ud800x" to a BigInt.
+String.normalize expects the form "NFC", "NFD", "NFKC", or "NFKD" (got "N\udc00").
+Cannot convert "􏿿z" to a BigInt.
