@@ -403,6 +403,9 @@ func (c *bytecodeCompiler) emit(op Op) int {
 		if prev.Code == OpInt {
 			if arith, ok := ArithOf(op.Code); ok {
 				f.pos[lastIdx] = pos
+				if at, ok := fuseLocalImm(f, lastIdx, arith, prev.I); ok {
+					return at
+				}
 				switch arith {
 				case ArithAdd:
 					f.code[lastIdx] = Op{Code: OpAddI, I: prev.I}
@@ -558,6 +561,16 @@ func fuseArithStore(f *fnState, i int) bool {
 			return false
 		}
 		f.code[i] = Op{Code: OpLocalStore, Flags: kind, A: set.A | ar.A<<16, B: ar.B}
+	case OpArithLocalI:
+		// t += k and t -= k in statement position update t in place.
+		if ar.A != set.A || (ar.Arith != ArithAdd && ar.Arith != ArithSub) {
+			return false
+		}
+		code := OpAddLocalI
+		if ar.Arith == ArithSub {
+			code = OpSubLocalI
+		}
+		f.code[i] = Op{Code: code, A: ar.A, I: ar.I}
 	default:
 		return false
 	}
@@ -566,6 +579,39 @@ func fuseArithStore(f *fnState, i int) bool {
 	f.code = f.code[:i+1]
 	f.pos = f.pos[:i+1]
 	return true
+}
+
+// fuseLocalImm folds the local read before f.code[i], an Int(k) the
+// operator arith is consuming, into one ArithLocalI that pushes local op k,
+// so x * 7 on a local takes one dispatch instead of two. A GetLocal2(a, b)
+// gives up its second local: it becomes GetLocal(a) and the ArithLocalI
+// reads b. Comparisons keep ArithI, which the following JumpIfFalse fuses
+// into JumpUnlessI. A remainder keeps ArithI too, which the engine
+// translates to the reciprocal OpRemI, which measured faster than a fused
+// remainder.
+// It reports the index of the
+// ArithLocalI and whether it fused; f.pos[i] already holds the operator's
+// position, which the ArithLocalI keeps for conversion errors.
+func fuseLocalImm(f *fnState, i int, arith Arith, k int32) (int, bool) {
+	// The local read must sit right before the Int with no jump landing on
+	// the Int.
+	if arith.IsComparison() || arith == ArithMod || i < 1 || f.barrier > i-1 {
+		return 0, false
+	}
+	get := f.code[i-1]
+	switch get.Code {
+	case OpGetLocal:
+		f.code[i-1] = Op{Code: OpArithLocalI, Arith: arith, A: get.A, I: k}
+		f.pos[i-1] = f.pos[i]
+		f.code = f.code[:i]
+		f.pos = f.pos[:i]
+		return i - 1, true
+	case OpGetLocal2:
+		f.code[i-1] = Op{Code: OpGetLocal, A: get.A}
+		f.code[i] = Op{Code: OpArithLocalI, Arith: arith, A: get.B, I: k}
+		return i, true
+	}
+	return 0, false
 }
 
 // fuseImmStore folds f.code[i:i+3], GetLocal(t) then AddI(k) or SubI(k)

@@ -467,6 +467,9 @@ const (
 	// Engine translation emits it; the compiler and bytecode formats keep
 	// OpArithI.
 	OpRemI
+	// OpArithLocalI pushes local A Arith the integer immediate Imm: GetLocal
+	// then OpArithI in one dispatch.
+	OpArithLocalI
 )
 
 // Op represents a single decoded bytecode instruction.

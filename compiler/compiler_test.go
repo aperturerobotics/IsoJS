@@ -112,7 +112,7 @@ func TestFoldsSafeOuterConstsAndFusesImmediates(t *testing.T) {
 		t.Fatalf("expected update to capture only buf, got %d captures", len(update.Meta.Captures))
 	}
 
-	// Verify fused JumpUnlessI, LocalStore(MUL_I), AddI(192), LocalStore(GET_ELEM), GetElemLocalOff, and 1.36 const.
+	// Verify fused JumpUnlessI, LocalStore(MUL_I), ArithLocalI(Add, 192), LocalStore(GET_ELEM), GetElemLocalOff, and 1.36 const.
 	hasJumpUnlessI := false
 	hasUpdateMulI := false
 	hasAddI192 := false
@@ -123,7 +123,7 @@ func TestFoldsSafeOuterConstsAndFusesImmediates(t *testing.T) {
 		if op.Code == OpLocalStore && op.Flags == LocalOpMulI && op.B == 96 {
 			hasUpdateMulI = true
 		}
-		if op.Code == OpAddI && op.I == 192 {
+		if op.Code == OpArithLocalI && op.Arith == ArithAdd && op.I == 192 {
 			hasAddI192 = true
 		}
 	}
@@ -134,7 +134,7 @@ func TestFoldsSafeOuterConstsAndFusesImmediates(t *testing.T) {
 		t.Fatalf("expected fused LocalStore(MUL_I, 96) in update: %+v", update.Code)
 	}
 	if !hasAddI192 {
-		t.Fatalf("expected folded AddI(192) in update: %+v", update.Code)
+		t.Fatalf("expected folded ArithLocalI(Add, 192) in update: %+v", update.Code)
 	}
 
 	hasPaintMulI := false
@@ -272,7 +272,7 @@ func TestFusesNumericAddOneForLoopsOnlyWhenSound(t *testing.T) {
 }
 
 func TestPeepholeFusions(t *testing.T) {
-	// Verify GetLocal2, GetPropLocal, AddI/SubI/MulI/DivI, JumpIfFalseLtLocal, and JumpUnlessI.
+	// Verify GetLocal2, GetPropLocal, ArithLocalI, SubI/DivI, JumpIfFalseLtLocal, and JumpUnlessI.
 	src := `
 		function calc(a, b, obj) {
 			let r = (a + 1) - 2 + (b * 3) / 4;
@@ -291,7 +291,7 @@ func TestPeepholeFusions(t *testing.T) {
 		t.Fatalf("Compile failed: %v", err)
 	}
 	calc := findProto(t, prog, atoms, "calc")
-	for _, want := range []OpCode{OpAddI, OpSubI, OpMulI, OpDivI, OpGetPropLocal, OpJumpIfFalseLtLocal, OpJumpUnlessI} {
+	for _, want := range []OpCode{OpArithLocalI, OpSubI, OpDivI, OpGetPropLocal, OpJumpIfFalseLtLocal, OpJumpUnlessI} {
 		if !hasOp(calc, want) {
 			t.Fatalf("expected peephole opcode %v in calc", want)
 		}

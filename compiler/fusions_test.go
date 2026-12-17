@@ -274,7 +274,33 @@ func TestCompoundStatementStoresIntoLocal(t *testing.T) {
 		{"function f(o, t, u) { t = u + o.x; return t; }", OpArithLocalL, OpArithSetLocal},
 		{"function f(t) { t += 3; return t; }", OpAddLocalI, OpAddI},
 		{"function f(t) { t -= 3; return t; }", OpSubLocalI, OpSubI},
-		{"function f(t) { return t += 3; }", OpAddI, OpAddLocalI},
+		{"function f(t) { return t += 3; }", OpArithLocalI, OpAddLocalI},
+	}
+	for _, tc := range cases {
+		_, _, f := compileF(t, tc.src)
+		if !hasOp(f, tc.want) || hasOp(f, tc.gone) {
+			t.Fatalf("%q: want %v and no %v in %+v", tc.src, tc.want, tc.gone, f.Code)
+		}
+	}
+}
+
+// TestLocalImmediateFuses checks that a local read followed by an integer
+// immediate operator compiles to one ArithLocalI, that the second local of
+// a GetLocal2 pair splits off into it, and that comparisons, remainders and jump
+// targets keep the unfused ops.
+func TestLocalImmediateFuses(t *testing.T) {
+	cases := []struct {
+		src  string
+		want OpCode
+		gone OpCode
+	}{
+		{"function f(i) { return i * 7; }", OpArithLocalI, OpMulI},
+		{"function f(i) { return i % 26; }", OpArithI, OpArithLocalI},
+		{"function f(i) { return i & 3; }", OpArithLocalI, OpArithI},
+		{"function f(a, i) { return [a, i + 1]; }", OpArithLocalI, OpAddI},
+		{"function f(i) { return i < 3; }", OpArithI, OpArithLocalI},
+		{"function f(i) { return 7 * i; }", OpArithLocalR, OpArithLocalI},
+		{"function f(c, i) { return (c ? 2 : i) + 1; }", OpAddI, OpArithLocalI},
 	}
 	for _, tc := range cases {
 		_, _, f := compileF(t, tc.src)

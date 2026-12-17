@@ -716,6 +716,9 @@ const (
 	// home: [o, .., fn]. It follows an object literal's accessor or
 	// computed-key method whose body reads super.
 	OpSetHome
+	// OpArithLocalI pushes local A Arith the integer immediate I. It fuses
+	// GetLocal and an immediate arithmetic op other than a comparison.
+	OpArithLocalI
 )
 
 // Flags of OpDefineAccessor and OpDefineAccessorElem: AccessorSetter defines

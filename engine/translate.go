@@ -272,6 +272,7 @@ var opCodeTable = map[compiler.OpCode]vm.OpCode{
 	compiler.OpDivI:                 vm.OpDivI,
 	compiler.OpAddLocal:             vm.OpAddLocal,
 	compiler.OpAddLocalI:            vm.OpAddLocalI,
+	compiler.OpArithLocalI:          vm.OpArithLocalI,
 	compiler.OpSubLocalI:            vm.OpSubLocalI,
 	compiler.OpIncLocal:             vm.OpIncLocal,
 	compiler.OpDecLocal:             vm.OpDecLocal,

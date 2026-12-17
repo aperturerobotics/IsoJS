@@ -311,6 +311,20 @@ hot:
 					s.Num = JsRem(x, float64(op.Imm))
 					pc, budget, sp = f.PC, v.budget, len(v.Stack)
 				}
+			case OpArithLocalI:
+				a := &stk[base+int(op.A)]
+				if a.Kind != KindNum || sp == len(stk) {
+					break hot
+				}
+				x, y := a.Num, float64(op.Imm)
+				d := &stk[sp]
+				sp++
+				*d = Value{Kind: KindNum}
+				if !arithHot(d, op.Arith, x, y) {
+					f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+					arithSet(d, op.Arith, x, y)
+					pc, budget, sp = f.PC, v.budget, len(v.Stack)
+				}
 			case OpLocalStore:
 				// Flags 0 to 3 pair the local in the high half of A with the
 				// local B, and 4 to 8 with the immediate B.
@@ -396,7 +410,7 @@ func hotOp(c OpCode) bool {
 		OpDup, OpGetLocal2, OpDiv, OpDivI, OpSubLocalI, OpDecLocal, OpArithLocals, OpArithSetLocal,
 		OpLt, OpLe, OpGt, OpGe, OpStrictEq, OpStrictNe, OpLocalStore, OpJump, OpJumpIfFalse,
 		OpJumpUnlessI, OpJumpUnless, OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal,
-		OpForLoopLe:
+		OpForLoopLe, OpArithLocalI:
 		return true
 	}
 	return false
