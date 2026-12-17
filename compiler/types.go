@@ -90,6 +90,11 @@ const (
 	// IterDelegate marks the iterator of a yield* delegation.
 	IterDelegate uint8 = 3
 
+	// IterNextLoop in OpIterNext's Flags makes it a for-of loop's back edge:
+	// it pushes the next value and jumps back to B, or falls through once
+	// the iterator is done.
+	IterNextLoop uint8 = 1
+
 	// ProgramSourceTag identifies top-level program prototypes.
 	ProgramSourceTag uint32 = 0
 
@@ -675,7 +680,9 @@ const (
 	// OpGetAsyncIter pops an iterable and opens record A for a for await or an async yield* (context in Flags): its [Symbol.asyncIterator](), or its sync
 	// iterator adapted.
 	OpGetAsyncIter
-	// OpIterNext steps the iterator in slot A, jumping to B when it is done.
+	// OpIterNext steps the iterator in slot A, jumping to B when it is done;
+	// with IterNextLoop in Flags it jumps to B with the value and falls
+	// through when done.
 	OpIterNext
 	// OpIterStep pushes the next value of the iterator in slot A, or undefined once it is done.
 	OpIterStep

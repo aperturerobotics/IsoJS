@@ -2427,20 +2427,27 @@ func (c *bytecodeCompiler) compileForInOf(s *ForInOfStmt) *CompileError {
 	})
 
 	// Step the iterator, leaving the loop when it is done, then bind the
-	// value and run the body.
-	loopTop := c.here()
+	// value and run the body. The loop tests at the bottom: the back edge
+	// is a second IterNext that steps and jumps back to the body with the
+	// value, so an iteration takes one dispatch for the step, not a jump
+	// and a step.
 	exit := c.emit(Op{Code: OpIterNext, A: slot})
+	body := c.here()
 	if err := c.compileForBody(s); err != nil {
 		return err
 	}
-	c.emit(Op{Code: OpJump, A: loopTop})
+
+	// The back edge keeps the first step's source offset, so a throwing
+	// next() reports the same position on every iteration.
+	next := c.here()
+	c.emitAt(f.pos[exit], Op{Code: OpIterNext, A: slot, B: body, Flags: IterNextLoop})
 	c.patchExit(exit)
 
-	// Pop the control entry and patch continues.
+	// Pop the control entry and point continues at the back edge.
 	ctrl := f.controls[len(f.controls)-1]
 	f.controls = f.controls[:len(f.controls)-1]
 	for _, cont := range ctrl.continues {
-		c.patchTo(cont, loopTop)
+		c.patchTo(cont, next)
 	}
 
 	// Drop the guard on the way out; the guard closes the iterator quietly

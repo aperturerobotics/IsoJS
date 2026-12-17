@@ -1455,9 +1455,21 @@ func (v *Vm) runFrames(resumable bool) bool {
 			}
 			f.PC--
 		case OpIterNext:
-			// Plain array iteration steps inline; see iterNextFast.
+			// Plain array iteration steps inline; see iterNextFast. A loop's
+			// back edge charges a step as a backward OpJump does, and leaves
+			// for execIterLoop when the budget is spent or a suspension is
+			// wanted. A done step also leaves, so execIterLoop charges it.
+			back := op.Flags&IterNextLoop != 0
+			if back && (v.budget <= 1 || (resumable && v.SuspendWanted)) {
+				f.PC--
+				break
+			}
 			if el := v.iterNextFast(base + int(op.A)); el != nil {
 				v.Stack = append(v.Stack, *el)
+				if back {
+					v.budget--
+					f.PC = int(op.B)
+				}
 				continue
 			}
 			f.PC--
@@ -1780,9 +1792,47 @@ func (v *Vm) execOp(f *Frame, op *Op, resumable bool) execStatus {
 	case OpGeneratorStart, OpYield, OpYieldDrop, OpYieldStar, OpAwait, OpEntryPause:
 		return v.execCoroOp(f, op, resumable)
 
+	case OpIterNext:
+		if op.Flags&IterNextLoop != 0 {
+			return v.execIterLoop(f, op, resumable)
+		}
+		return v.execExtOp(f, op)
+
 	default:
 		return v.execExtOp(f, op)
 	}
+	return execContinue
+}
+
+// execIterLoop runs the back edge of a for-of loop, an OpIterNext with
+// IterNextLoop. It charges the step the loop's backward OpJump charged
+// before it stepped, so step limits end at the same point; a suspension
+// resumes at the loop's entry OpIterNext, just before B, where that jump
+// landed. Then it steps the iterator in slot A and falls through once it is
+// done, or pushes the value and jumps back to the body at B. A step that
+// throws clears the record, as OpIterNext does.
+func (v *Vm) execIterLoop(f *Frame, op *Op, resumable bool) execStatus {
+	// Meter the back edge first.
+	past := f.PC
+	if st := v.backEdge(f, int(op.B)-1, resumable); st != execContinue {
+		return st
+	}
+	f.PC = past
+
+	// Step the record; a done or failed step clears it so nothing closes
+	// it again.
+	at := iterSlots(f, op.A)
+	val, ok, errVal := v.iterStep(v.Stack[at], v.Stack[at+1])
+	if errVal != nil {
+		v.Stack[at] = UndefValue()
+		return v.throwOp(*errVal)
+	}
+	if !ok {
+		v.Stack[at] = UndefValue()
+		return execContinue
+	}
+	v.push(val)
+	f.PC = int(op.B)
 	return execContinue
 }
 
@@ -2471,22 +2521,30 @@ func (v *Vm) execJumpOp(f *Frame, op *Op, resumable bool) execStatus {
 	// Meter backward jumps as loop back-edges and allow suspension if resumable.
 	if take {
 		if target < f.PC {
-			if v.tickDue() {
-				if errVal := v.tick(); errVal != nil {
-					return v.throwOp(*errVal)
-				}
-				if v.gc.wanted {
-					v.safePoint()
-				}
-			}
-			if resumable && v.SuspendWanted {
-				// The condition is already consumed: continue at the loop head.
-				f.PC = target
-				v.Suspended = true
-				return v.exitOp(Exit{Kind: ExitSuspend})
-			}
+			return v.backEdge(f, target, resumable)
 		}
 		f.PC = target
+	}
+	return execContinue
+}
+
+// backEdge takes a loop's backward jump to target: it charges a step, lets a
+// wanted collection run at this safe point, and suspends a resumable run
+// that wants to. The jump's operands are already consumed, so a suspended
+// run resumes at target.
+func (v *Vm) backEdge(f *Frame, target int, resumable bool) execStatus {
+	if v.tickDue() {
+		if errVal := v.tick(); errVal != nil {
+			return v.throwOp(*errVal)
+		}
+		if v.gc.wanted {
+			v.safePoint()
+		}
+	}
+	f.PC = target
+	if resumable && v.SuspendWanted {
+		v.Suspended = true
+		return v.exitOp(Exit{Kind: ExitSuspend})
 	}
 	return execContinue
 }

@@ -32,6 +32,12 @@ const (
 	iterSpread      uint8 = 4
 )
 
+// IterNextLoop in OpIterNext's Flags, matching compiler.IterNextLoop, makes
+// it a for-of loop's back edge: it pushes the next value and jumps back to
+// B, metered as a backward jump, or falls through once the iterator is
+// done.
+const IterNextLoop uint8 = 1
+
 // exoticExhausted marks an exotic iterator that has reported done; it stays
 // done even if its target later grows, as %ArrayIteratorPrototype%.next
 // requires.

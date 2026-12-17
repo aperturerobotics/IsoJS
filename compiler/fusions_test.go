@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -346,4 +347,33 @@ func TestFieldLiteralBuildsInOneInstruction(t *testing.T) {
 		return
 	}
 	t.Fatalf("no OpNewLiteral in %+v", f.Code)
+}
+
+// TestForOfTestsAtBottom checks that a for-of loop's back edge is a second
+// IterNext that jumps back to the body, with no backward Jump, and that a
+// continue lands on it.
+func TestForOfTestsAtBottom(t *testing.T) {
+	_, _, f := compileF(t, "function f(xs, g) { for (const x of xs) { if (x) continue; g(x); } }")
+	var steps []int
+	for i, op := range f.Code {
+		if op.Code == OpIterNext {
+			steps = append(steps, i)
+		}
+		if op.Code == OpJump && int(op.A) <= i {
+			t.Fatalf("backward Jump at %d in %+v", i, f.Code)
+		}
+	}
+	if len(steps) != 2 {
+		t.Fatalf("want two IterNext, got %+v", f.Code)
+	}
+	top, back := f.Code[steps[0]], f.Code[steps[1]]
+	if top.Flags != 0 || int(top.B) != steps[1]+1 {
+		t.Fatalf("entry step %+v should exit past the back edge at %d", top, steps[1])
+	}
+	if back.Flags != IterNextLoop || int(back.B) != steps[0]+1 {
+		t.Fatalf("back edge %+v should loop to the body at %d", back, steps[0]+1)
+	}
+	if !slices.ContainsFunc(f.Code, func(op Op) bool { return jumpWithTarget(op.Code) && int(op.A) == steps[1] }) {
+		t.Fatalf("continue should jump to the back edge at %d: %+v", steps[1], f.Code)
+	}
 }
