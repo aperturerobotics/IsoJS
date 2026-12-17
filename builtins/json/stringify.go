@@ -468,8 +468,8 @@ func (w *walker) applyToJSON(key memberKey, val jsvm.Value) (jsvm.Value, error) 
 // primitive other than undefined, which has no JSON form, and a BigInt,
 // whose toJSON lives on its prototype. prepare would pass such a value
 // through unchanged, since only objects run toJSON or reach the promise
-// check, so the caller writes it with writePrimitive, which cannot fail for
-// it, and skips prepare. The depth check prepare makes still applies: the
+// check, so the caller writes it with writePrimitive, which fails only past
+// the length bound, and skips prepare. The depth check prepare makes still applies: the
 // stack is one deeper than the members' holder, so past the bound prepare
 // runs and throws.
 func (w *walker) plainPrimitive(val jsvm.Value) bool {
@@ -496,6 +496,13 @@ func (w *walker) writePrimitive(val jsvm.Value) error {
 	case jsvm.KindSym:
 		// psychoscript's walk takes a symbol for an object with no fields.
 		w.out.WriteString("{}")
+	}
+
+	// Like psychoscript, stop at the first value past the bound rather
+	// than build the whole text: the walk never holds more than the bound
+	// plus one value.
+	if w.out.Len() > jsvm.MaxStringLen {
+		return w.v.ThrowRangeError("Invalid string length")
 	}
 	return nil
 }
@@ -548,7 +555,9 @@ func (w *walker) writeArray(id jsvm.Id, gap, inner string) error {
 		w.childFuel(false)
 		item := arrayItem(w.v, id, i)
 		if w.plainPrimitive(item) {
-			_ = w.writePrimitive(item)
+			if err := w.writePrimitive(item); err != nil {
+				return err
+			}
 			continue
 		}
 		written, err := w.write(jsvm.ObjValue(id), memberKey{index: i}, item)
@@ -614,7 +623,9 @@ func (w *walker) writeFields(id jsvm.Id, gap, inner string) error {
 			if w.opts.indent != "" {
 				w.out.WriteByte(' ')
 			}
-			_ = w.writePrimitive(e.val)
+			if err := w.writePrimitive(e.val); err != nil {
+				return err
+			}
 			first = false
 			continue
 		}
