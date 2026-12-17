@@ -33,7 +33,9 @@ func LiveNumberToLocaleString(v *jsvm.Vm, input Numeric, args []jsvm.Value, meth
 	// Each present option becomes a Prim at its NumberOptionsNames index.
 	req := NumberLocaleRequest{Method: method, Tags: tags, Options: make([]*Prim, len(NumberOptionsNames))}
 	for i, p := range opts {
-		req.Options[i] = livePrim(v, p)
+		if req.Options[i], err = livePrim(v, p); err != nil {
+			return "", err
+		}
 	}
 	if _, lerr := localeOf(req.Tags); lerr != nil {
 		return "", liveLocaleError(v, lerr)
@@ -53,25 +55,29 @@ func LiveNumberToLocaleString(v *jsvm.Vm, input Numeric, args []jsvm.Value, meth
 	return out, nil
 }
 
-// livePrim converts a primitive option value into a Prim, or nil for an
-// absent one.
-func livePrim(v *jsvm.Vm, p jsvm.Value) *Prim {
+// livePrim converts an option value into a Prim, or nil for an absent one.
+// An object the conversion left as it was, such as a function, is held as
+// its string form, as psychoscript's opaque value is (number_locale.rs 709).
+func livePrim(v *jsvm.Vm, p jsvm.Value) (*Prim, error) {
 	switch p.Kind {
 	case jsvm.KindNull:
-		return &Prim{Kind: PrimNull}
+		return &Prim{Kind: PrimNull}, nil
 	case jsvm.KindBool:
-		return &Prim{Kind: PrimBool, Bool: p.Bool}
+		return &Prim{Kind: PrimBool, Bool: p.Bool}, nil
 	case jsvm.KindNum:
-		return &Prim{Kind: PrimNum, Num: p.Num}
+		return &Prim{Kind: PrimNum, Num: p.Num}, nil
 	case jsvm.KindStr:
 		s, _ := v.ToString(p)
-		return &Prim{Kind: PrimStr, Str: s}
+		return &Prim{Kind: PrimStr, Str: s}, nil
 	case jsvm.KindBig:
-		return &Prim{Kind: PrimBig, Str: v.BigOf(p).String()}
+		return &Prim{Kind: PrimBig, Str: v.BigOf(p).String()}, nil
 	case jsvm.KindSym:
-		return &Prim{Kind: PrimSym}
+		return &Prim{Kind: PrimSym}, nil
+	case jsvm.KindObj:
+		s, err := v.ToString(p)
+		return &Prim{Kind: PrimObj, Str: s}, err
 	default:
-		return nil
+		return nil, nil
 	}
 }
 

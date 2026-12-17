@@ -1,1 +1,5 @@
-!! TypeError
+TypeError: Cannot convert a symbol to a string
+TypeError: Cannot convert a symbol to a number
+TypeError: Cannot convert a symbol to a string
+TypeError: Cannot convert a symbol to a number
+1234.5 RangeError: useGrouping must be either true, false, "min2", "auto", or "always" RangeError: useGrouping must be either true, false, "min2", "auto", or "always"
