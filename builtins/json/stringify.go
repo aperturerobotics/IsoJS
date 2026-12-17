@@ -321,7 +321,7 @@ func (w *walker) needsGeneral(val jsvm.Value) (bool, jsvm.Value) {
 	if accessor {
 		return true, none
 	}
-	if obj.Kind == jsvm.ObjError && (w.hasGetter(id, w.v.Names.Name) || w.hasGetter(id, w.v.Names.Message)) {
+	if obj.Kind == jsvm.ObjError && (w.generalPart(id, w.v.Names.Name) || w.generalPart(id, w.v.Names.Message)) {
 		return true, none
 	}
 	if skipsToJSON(obj.Kind) || !w.v.IsCallable(f) {
@@ -418,11 +418,15 @@ func ownToJSON(obj *jsvm.Obj, key jsvm.Atom) (*jsvm.Prop, bool) {
 	return own, false
 }
 
-// hasGetter reports whether key resolves to an accessor on id's chain.
-func (w *walker) hasGetter(id jsvm.Id, key jsvm.Atom) bool {
+// generalPart reports whether an error's part under key needs the general
+// walk: it resolves on id's chain to an accessor, or to an object whose
+// conversion could run program code. psychoscript's write_head_obj_slow
+// restarts on its internal walk in both cases (convert.rs 694-700,
+// error_has_object_part), which writes the part as the value it is.
+func (w *walker) generalPart(id jsvm.Id, key jsvm.Atom) bool {
 	for cur := id; cur != jsvm.NoID; cur = w.v.Heap.Get(cur).Proto {
 		if p, ok := w.v.Heap.Get(cur).Props.Get(key); ok {
-			return p.IsAccessor()
+			return p.IsAccessor() || p.Value.Kind == jsvm.KindObj
 		}
 	}
 	return false

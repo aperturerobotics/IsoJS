@@ -1,0 +1,58 @@
+["b0:1",{"a":"ba:2"},"b2:3"]
+"b:4"
+{
+  "x": [
+    "b0:5"
+  ]
+}
+E TypeError: Do not know how to serialize a BigInt; convert it first, e.g. `String(n)`.
+E TypeError: Do not know how to serialize a BigInt; convert it first, e.g. `String(n)`.
+5: m
+{"name":"5","message":"m"}
+N: x
+{"e2":{"name":{},"message":"x"}}
+Error: 9
+Error: 9
+Error: q
+E TypeError: Symbol is not callable; only Symbol.asyncIterator, Symbol.iterator, Symbol.toPrimitive and Symbol.toStringTag are available.
+E TypeError: Symbol is not callable; only Symbol.asyncIterator, Symbol.iterator, Symbol.toPrimitive and Symbol.toStringTag are available.
+E TypeError: Symbol is not callable; only Symbol.asyncIterator, Symbol.iterator, Symbol.toPrimitive and Symbol.toStringTag are available.
+[null,null,null,true,false,0,null,null]
+"1970-01-01T00:00:00.000Z"
+{"d":"1970-01-01T00:00:00.000Z","u":"http://a/b"}
+["D"]
+{
+  "d": "D"
+}
+E RangeError: Invalid string length
+E RangeError: Invalid string length
+E RangeError: Invalid string length
+[null,null,null,null,null,1]
+[1,2,null,null,null]
+{"a":2,"b":[2,{"c":4}]}
+{"a":1,"c":{"a":3}}
+{
+          "a": 1,
+          "b": [
+                    1,
+                    2
+          ]
+}
+{
+abcdefghij"a": 1
+}
+{}
+{"0":1,"1":2}
+{"own":2}
+{"g":{"h":1}}
+"!"
+["0!"]
+{"a":["a"]}
+E SyntaxError: Private class members (#name) are not supported. Use a regular property instead.
+E TypeError: Object(string) wrapper objects are not supported; use the primitive value directly.
+E TypeError: Object(number) wrapper objects are not supported; use the primitive value directly.
+E TypeError: Object(boolean) wrapper objects are not supported; use the primitive value directly.
+E TypeError: Object(bigint) wrapper objects are not supported; use the primitive value directly.
+E TypeError: Symbol is not callable; only Symbol.asyncIterator, Symbol.iterator, Symbol.toPrimitive and Symbol.toStringTag are available.
+E TypeError: Symbol is not callable; only Symbol.asyncIterator, Symbol.iterator, Symbol.toPrimitive and Symbol.toStringTag are available.
+" \ud800\"\\\n"

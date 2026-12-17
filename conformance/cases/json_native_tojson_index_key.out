@@ -1,0 +1,9 @@
+["1970-01-01T00:00:00.000Z","http://a/b"]
+[
+ [
+  "1970-01-01T00:00:00.001Z"
+ ]
+]
+Error {"name":"Error","message":""}
+RangeError [{"name":"RangeError","message":""}]
+Error {"g":{"name":"Error","message":""}}
