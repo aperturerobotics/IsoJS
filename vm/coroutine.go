@@ -799,6 +799,14 @@ func (v *Vm) drive(until Id) Res {
 
 // driveLoop is the body of drive.
 func (v *Vm) driveLoop(until Id) Res {
+	// A promise keeps its state at one address for its life: newPromiseData
+	// carves it from a slab whose slots are never reused, and only a snapshot
+	// restore, into a fresh VM, sets another. So the loop looks until's state
+	// up once instead of through the heap before every job.
+	var untilState *PromiseData
+	if until != NoID {
+		untilState = v.Heap.Get(until).Promise()
+	}
 	for {
 		// Between jobs the loop holds only until, which driveUntil roots.
 		if v.gc.wanted {
@@ -809,10 +817,8 @@ func (v *Vm) driveLoop(until Id) Res {
 		if v.Outcome != nil || v.Suspended {
 			return Ok(UndefValue())
 		}
-		if until != NoID {
-			if pd := v.Heap.Get(until).Promise(); pd == nil || pd.Status != PromisePending {
-				return Ok(UndefValue())
-			}
+		if until != NoID && (untilState == nil || untilState.Status != PromisePending) {
+			return Ok(UndefValue())
 		}
 		if v.SuspendWanted || v.Host.SuspendReq {
 			v.Suspended = true
