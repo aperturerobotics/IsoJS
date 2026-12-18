@@ -3611,6 +3611,13 @@ func (v *Vm) propKey(val Value) (Atom, *Value) {
 		return Atom(val.Sym()), nil
 	}
 
+	// A flat string keys by its cached atom, as keyLeaf reads it.
+	if val.Kind == KindStr {
+		if a, ok := v.Atoms.internKey(val.Str()); ok {
+			return a, nil
+		}
+	}
+
 	// An opaque key stayed an object and keys by its text.
 	s, thrown := v.toStringText(val)
 	if thrown != nil {
