@@ -634,7 +634,7 @@ func (v *Vm) resumeGenerator(g Id, mode uint8, val Value, fromYield bool) (Value
 		if mode == 1 {
 			return val, true, nil
 		}
-		return UndefValue(), true, &val
+		return UndefValue(), true, valueRef(val)
 	}
 
 	// An unstarted generator receiving return or throw closes immediately without running its body.
@@ -644,7 +644,7 @@ func (v *Vm) resumeGenerator(g Id, mode uint8, val Value, fromYield bool) (Value
 		if mode == 1 {
 			return val, true, nil
 		}
-		return UndefValue(), true, &val
+		return UndefValue(), true, valueRef(val)
 	}
 
 	// Enter the generator frame and deliver the requested resumption mode.
@@ -677,7 +677,7 @@ func (v *Vm) resumeGenerator(g Id, mode uint8, val Value, fromYield bool) (Value
 
 	// Translate the VM exit into (value, done, error).
 	if hasErr {
-		return UndefValue(), true, &thrown
+		return UndefValue(), true, valueRef(thrown)
 	}
 	switch exit.Kind {
 	case ExitYield:
@@ -1013,3 +1013,9 @@ type Coroutine struct {
 	// Promise is the coroutine's result promise, or NoID.
 	Promise Id
 }
+
+// valueRef returns a pointer to a copy of x. A function that returns the
+// address of its own parameter or local moves that variable to the heap on
+// every call; taking the copy here allocates only on the path that returns
+// it, as resumeGenerator's throws and early closes do.
+func valueRef(x Value) *Value { return &x }

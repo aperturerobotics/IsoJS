@@ -237,6 +237,6 @@ func pairStep(m *vm.VM, pair Pair, kind vm.IterKind) vm.Value {
 	case vm.IterValues:
 		return jsText(m, pair.Value)
 	default:
-		return m.NewArray([]vm.Value{jsText(m, pair.Name), jsText(m, pair.Value)})
+		return vm.ObjValue(m.NewPair(jsText(m, pair.Name), jsText(m, pair.Value)))
 	}
 }

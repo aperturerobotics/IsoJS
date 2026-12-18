@@ -919,6 +919,15 @@ func (v *Vm) NewArrayCopy(items []Value) Id {
 	return v.newArray(append(v.Heap.literalItems(len(items)), items...))
 }
 
+// NewPair allocates the two element array [a, b], an entry pair, its
+// storage carved from the shared block and filled in place without the
+// copy NewArrayCopy makes; it returns the Id as NewArrayCopy does.
+func (v *Vm) NewPair(a, b Value) Id {
+	items := v.Heap.itemSlab.carve(2)[:2]
+	items[0], items[1] = a, b
+	return v.newArray(items)
+}
+
 // NewArray allocates an array holding items.
 func (v *Vm) NewArray(items []Value) Value {
 	return ObjValue(v.newArray(items))
@@ -2131,7 +2140,7 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 	if obj.Kind == ObjOrdinary && flags&(FlagFrozen|FlagNonExtensible) == 0 && !v.mayBeAccessor(key) {
 		from, n := obj.Props.Shape, len(obj.Props.List)
 		if shapes := v.Heap.shapes; int(from) < len(shapes) && shapes[from].nextKey == key && int(shapes[from].keys) == n {
-			obj.Props.PushNew(key, val, PropDefault)
+			v.Heap.pushProp(&obj.Props, key, val, PropDefault)
 			obj.Props.Shape = shapes[from].next
 			return Ok(val)
 		}
@@ -2163,7 +2172,7 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 	// cache entries; any other object takes a unique shape.
 	obj = v.Heap.Get(id)
 	from, n := obj.Props.Shape, len(obj.Props.List)
-	obj.Props.PushNew(key, val, PropDefault)
+	v.Heap.pushProp(&obj.Props, key, val, PropDefault)
 	switch shapes := v.Heap.shapes; {
 	case obj.Kind != ObjOrdinary:
 		v.reshape(obj)
@@ -2349,7 +2358,7 @@ func (v *Vm) defineLiteral(id Id, key Atom, val *Value) {
 			p := &obj.Props.List[n]
 			p.Value, p.Key, p.Flags, p.acc = *val, key, PropDefault, 0
 		} else {
-			obj.Props.PushNew(key, *val, PropDefault)
+			v.Heap.pushProp(&obj.Props, key, *val, PropDefault)
 		}
 		obj.Props.Shape = shapes[from].next
 		return
@@ -2367,7 +2376,7 @@ func (v *Vm) defineLiteral(id Id, key Atom, val *Value) {
 	}
 
 	// Add the key along the shared shape tree, as setProp's add path does.
-	obj.Props.PushNew(key, *val, PropDefault)
+	v.Heap.pushProp(&obj.Props, key, *val, PropDefault)
 	obj.Props.Shape = v.Heap.addShape(from, n, key)
 }
 

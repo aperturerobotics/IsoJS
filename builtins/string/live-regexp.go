@@ -440,7 +440,7 @@ func liveMatchArray(v *jsvm.Vm, sub *subject, m *Match, indices bool) jsvm.Value
 		if !g.Valid {
 			return jsvm.UndefVal()
 		}
-		return v.NewArray([]jsvm.Value{jsvm.NumVal(float64(g.Start)), jsvm.NumVal(float64(g.End))})
+		return jsvm.ObjValue(v.NewPair(jsvm.NumVal(float64(g.Start)), jsvm.NumVal(float64(g.End))))
 	}
 	spans := make([]jsvm.Value, len(m.Groups))
 	for i, g := range m.Groups {
