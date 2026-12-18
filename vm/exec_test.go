@@ -917,15 +917,17 @@ func TestConcatAndTemplates(t *testing.T) {
 
 func TestCallsAndFrames(t *testing.T) {
 	v := NewDefault()
-	// callee: returns [this, callee, rest, arguments, a, b]
+	// callee: returns [this, callee, arguments, rest, a, b]. The arguments
+	// object reads the extra arguments before OpRest takes them, the order
+	// the compiler emits.
 	callee := &FuncProto{
 		Params: 2,
 		Locals: 2,
 		Code: []Op{
 			{Code: OpThis},
 			{Code: OpCallee},
-			{Code: OpRest},
 			{Code: OpArguments},
+			{Code: OpRest},
 			{Code: OpGetLocal, A: 0},
 			{Code: OpGetLocal, A: 1},
 			{Code: OpNewArray, A: 6},
@@ -946,15 +948,15 @@ func TestCallsAndFrames(t *testing.T) {
 	if got[0].Num != 99 || got[1].Kind != KindObj {
 		t.Fatalf("this/callee = %+v", got[:2])
 	}
-	if rest := items(t, v, got[2]); len(rest) != 2 || rest[0].Num != 3 || rest[1].Num != 4 {
+	if rest := items(t, v, got[3]); len(rest) != 2 || rest[0].Num != 3 || rest[1].Num != 4 {
 		t.Fatalf("rest = %+v", rest)
 	}
-	if args := argValues(t, v, got[3]); len(args) != 4 || args[0].Num != 1 || args[3].Num != 4 {
+	if args := argValues(t, v, got[2]); len(args) != 4 || args[0].Num != 1 || args[3].Num != 4 {
 		t.Fatalf("arguments = %+v", args)
 	}
 	// Fewer arguments than parameters pad with undefined.
 	got = items(t, v, mustOk(t, v, v.Call(closureOf(v, callee), UndefValue(), []Value{NumValue(1)})))
-	if got[5].Kind != KindUndef || len(argValues(t, v, got[3])) != 1 || len(items(t, v, got[2])) != 0 {
+	if got[5].Kind != KindUndef || len(argValues(t, v, got[2])) != 1 || len(items(t, v, got[3])) != 0 {
 		t.Fatalf("short call = %+v", got)
 	}
 

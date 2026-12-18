@@ -334,6 +334,7 @@ const (
 	OpCallee
 	// OpRest pushes an array of the arguments from index A on; with RestArgs
 	// in Flags it pushes the extra arguments themselves and their count.
+	// The array takes the frame's extra arguments, so OpArguments runs first.
 	OpRest
 	// OpArguments pushes the arguments object.
 	OpArguments
