@@ -1963,6 +1963,22 @@ func (v *Vm) execIterLoop(f *Frame, op *Op, resumable bool) execStatus {
 
 // execArithOrUnary evaluates standard stack-based arithmetic, bitwise, comparison, and unary ops.
 func (v *Vm) execArithOrUnary(op *Op) execStatus {
+	// ! and typeof convert nothing and cannot throw, so they answer first,
+	// in place on the stack.
+	switch op.Code {
+	case OpNot:
+		t := &v.Stack[len(v.Stack)-1]
+		*t = BoolValue(!v.truthy(*t))
+		return execContinue
+	case OpTypeof:
+		t := &v.Stack[len(v.Stack)-1]
+		*t = v.typeofValue(*t)
+		return execContinue
+	case OpTypeofGlobal:
+		v.push(v.typeofValue(v.Globals[op.A]))
+		return execContinue
+	}
+
 	// The operand of -, ++, -- and ~ converts as ToNumeric does: an object
 	// becomes its primitive first, and a BigInt stays a BigInt.
 	switch op.Code {
@@ -2023,15 +2039,6 @@ func (v *Vm) execArithOrUnary(op *Op) execStatus {
 			return v.throwOp(*errVal)
 		}
 		v.push(NumValue(float64(^ToInt32(n))))
-		return execContinue
-	case OpNot:
-		v.push(BoolValue(!v.truthy(v.pop())))
-		return execContinue
-	case OpTypeof:
-		v.push(v.StaticStr(v.typeofStr(v.pop())))
-		return execContinue
-	case OpTypeofGlobal:
-		v.push(v.StaticStr(v.typeofStr(v.Globals[op.A])))
 		return execContinue
 	case OpToNumber:
 		n, errVal := v.toNumber(v.pop())
@@ -2211,6 +2218,12 @@ func (v *Vm) execBinary(code OpCode, a, b Value) execStatus {
 			return execContinue
 		case OpGe:
 			v.push(BoolValue(a.Num >= b.Num))
+			return execContinue
+		case OpEq, OpStrictEq:
+			v.push(BoolValue(a.Num == b.Num))
+			return execContinue
+		case OpNe, OpStrictNe:
+			v.push(BoolValue(a.Num != b.Num))
 			return execContinue
 		case OpBitAnd, OpBitOr, OpBitXor, OpShl, OpShr, OpUShr:
 			v.push(evalNumericBinary(code, a.Num, b.Num))
