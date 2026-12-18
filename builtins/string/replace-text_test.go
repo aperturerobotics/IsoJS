@@ -51,10 +51,11 @@ func TestReplaceTextMatchesUnits(t *testing.T) {
 		if r.IntN(4) == 0 {
 			limit = r.IntN(20)
 		}
-		got, gotRes := replaceText(s, pat, template, all, limit)
+		out, gotRes := appendReplaceText(nil, s, pat, template, all, limit)
+		got := string(out)
 		want, wantRes := unitReplace(s, pat, template, all, limit)
 		if got != want || gotRes != wantRes {
-			t.Fatalf("replaceText(%q, %q, %q, %v, %d) = %q, %d; want %q, %d", s, pat, template, all, limit, got, gotRes, want, wantRes)
+			t.Fatalf("appendReplaceText(%q, %q, %q, %v, %d) = %q, %d; want %q, %d", s, pat, template, all, limit, got, gotRes, want, wantRes)
 		}
 	}
 }

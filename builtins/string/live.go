@@ -385,10 +385,10 @@ func installLiveString(v *jsvm.Vm) {
 	}{
 		{"toString", 0, lIdentity},
 		{"valueOf", 0, lIdentity},
-		{"toLowerCase", 0, mapBody(toLowerFull)},
-		{"toUpperCase", 0, mapBody(toUpperFull)},
-		{"toLocaleLowerCase", 0, mapBody(toLowerFull)},
-		{"toLocaleUpperCase", 0, mapBody(toUpperFull)},
+		{"toLowerCase", 0, caseBody(toLowerFull, 'A', 'Z')},
+		{"toUpperCase", 0, caseBody(toUpperFull, 'a', 'z')},
+		{"toLocaleLowerCase", 0, caseBody(toLowerFull, 'A', 'Z')},
+		{"toLocaleUpperCase", 0, caseBody(toUpperFull, 'a', 'z')},
 		{"trim", 0, mapBody(func(s string) string { return trimJS(s, true, true) })},
 		{"trimStart", 0, mapBody(func(s string) string { return trimJS(s, true, false) })},
 		{"trimLeft", 0, mapBody(func(s string) string { return trimJS(s, true, false) })},
@@ -456,6 +456,38 @@ func installLiveString(v *jsvm.Vm) {
 func mapBody(f func(string) string) strBody {
 	return func(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, _ []jsvm.Value) (jsvm.Value, error) {
 		return same(v, recv, s, f(s)), nil
+	}
+}
+
+// caseBody returns a case map body: ASCII text of at most 64 bytes flips
+// the letters in lo..hi on the stack and copies the result into the
+// string table's text block, text with no letter in that range is the
+// receiver, and any other text goes through full.
+func caseBody(full func(string) string, lo, hi byte) strBody {
+	return func(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, _ []jsvm.Value) (jsvm.Value, error) {
+		// Long or non-ASCII text takes the full Unicode mapping.
+		if len(s) > 64 || !isASCII(s) {
+			return same(v, recv, s, full(s)), nil
+		}
+
+		// Flip each letter in range on a stack copy, counting the changes.
+		var buf [64]byte
+		out := buf[:len(s)]
+		changed := false
+		for i := 0; i < len(s); i++ {
+			c := s[i]
+			if lo <= c && c <= hi {
+				c ^= 0x20
+				changed = true
+			}
+			out[i] = c
+		}
+
+		// Unchanged text is the receiver; changed text is copied out.
+		if !changed {
+			return same(v, recv, s, s), nil
+		}
+		return v.BytesVal(out), nil
 	}
 }
 
@@ -1122,15 +1154,17 @@ func lReplace(all bool) strBody {
 			}
 		}
 
-		// An ASCII subject and template splice as bytes.
+		// An ASCII subject and template splice as bytes, a short result on
+		// the stack and copied into the string table's text block.
 		if !callable && isASCII(s) && isASCII(template) {
-			switch out, res := replaceText(s, pat, template, all, DefaultMaxStringLength); res {
+			var buf [64]byte
+			switch out, res := appendReplaceText(buf[:0], s, pat, template, all, DefaultMaxStringLength); res {
 			case replaceNone:
 				return same(v, recv, s, s), nil
 			case replaceTooLong:
 				return jsvm.UndefVal(), v.ThrowRangeError(fmt.Sprintf("String.%s result is too long.", name))
 			default:
-				return v.StrVal(out), nil
+				return v.BytesVal(out), nil
 			}
 		}
 		subject, needle := units(s), units(pat)
