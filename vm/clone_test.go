@@ -18,7 +18,7 @@ var cloneDecided = []string{
 	"GlobalNames", "GlobalMap", "Consts", "Protos", "templates",
 	"templateObjs", "Jobs", "Inbox", "Coroutines", "freeCoroutines", "Logs",
 	"Host", "Limits", "caps", "Start", "budget", "budgetStart", "DateClock", "cpu",
-	"Fatal", "Outcome", "nativeDepth", "reads", "runDepth", "closureRuns", "inlineConvert", "arraysUnwalked", "indexAccessors", "CharStrs", "CharVals", "Rng",
+	"Fatal", "Outcome", "nativeDepth", "reads", "runDepth", "closureRuns", "inlineConvert", "arraysUnwalked", "walkAt", "indexAccessors", "CharStrs", "CharVals", "Rng",
 	"SuspendWanted", "Suspended", "interrupted", "RoundtripEvery",
 	"ResumableRun", "bigints", "BigIntStore", "HeapMeter", "Slice",
 	"driveUntil", "held", "extraRoots", "gc", "getterRead", "superRead", "superReadBase",

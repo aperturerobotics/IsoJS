@@ -327,6 +327,10 @@ type Vm struct {
 	// Array.prototype[Symbol.iterator] or the built-in iterators' next
 	// (guard), so a restored original does not walk arrays again.
 	arraysUnwalked bool
+	// walkAt holds the positions in Array.prototype's and the iterator
+	// prototype's property lists where arraysWalked last found
+	// Symbol.iterator and next (protoSlot).
+	walkAt [2]int32
 	// indexAccessors is set for the rest of the run once any object gains an
 	// accessor property whose key is an array index (noteAccessor). Until
 	// then no prototype can hold a setter for an array element, so the
