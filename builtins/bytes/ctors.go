@@ -316,8 +316,10 @@ func arrayLikeValues(m *vm.VM, source vm.Value) ([]vm.Value, error) {
 // index as bytecode calls it, with a back-edge after each, replacing the
 // values in place.
 func mapCollected(m *vm.VM, items []vm.Value, mapFn, thisArg vm.Value) error {
+	run := m.PrepareCallback(mapFn)
 	for i, item := range items {
-		v, err := m.InvokeCounted(mapFn, thisArg, []vm.Value{item, vm.NumVal(float64(i))})
+		a := [2]vm.Value{item, vm.NumVal(float64(i))}
+		v, err := run.Invoke(thisArg, a[:])
 		if err != nil {
 			return err
 		}
