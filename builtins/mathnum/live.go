@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 
 	"github.com/aperturerobotics/isojs/builtins/date"
+	"github.com/aperturerobotics/isojs/builtins/numfmt"
 	jsvm "github.com/aperturerobotics/isojs/vm"
 )
 
@@ -505,24 +506,61 @@ var lToFixed = numFormatting("toFixed", func(v *jsvm.Vm, x float64, args []jsvm.
 	return sign + NumToFixed(math.Abs(x), int(d)), nil
 })
 
-var lNumToString = numFormatting("toString", func(v *jsvm.Vm, x float64, args []jsvm.Value) (string, error) {
-	// Default the radix to 10 and check it lies in [2, 36].
+// lNumToStringConv is Number.prototype.toString for a radix argument that
+// is an object and so converts through its methods first.
+var lNumToStringConv = numFormatting("toString", func(v *jsvm.Vm, x float64, args []jsvm.Value) (string, error) {
+	radix, err := numRadix(v, args)
+	if err != nil {
+		return "", err
+	}
+	return ToRadix(x, radix), nil
+})
+
+// lNumToString is Number.prototype.toString. A primitive radix needs no
+// conversion, so the digits are laid out in a stack buffer that the string
+// table copies into its text block, and the call allocates nothing of its
+// own; numFormatting's ASCII reasoning holds for every radix.
+func lNumToString(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, id jsvm.Id) (jsvm.Value, error) {
+	// An object radix takes the converting path.
+	if jsvm.Arg(args, 0).Kind == jsvm.KindObj {
+		return lNumToStringConv(v, this, args, id)
+	}
+
+	// Check the receiver and radix in numFormatting's order.
+	x, err := lthisNum(v, this, "toString")
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	radix, err := numRadix(v, args)
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+
+	// Format into the stack buffer.
+	if radix == DefaultRadix {
+		return v.NumberStringVal(x), nil
+	}
+	var buf [80]byte
+	return v.ASCIIBytesVal(numfmt.AppendRadix(buf[:0], x, uint32(radix))), nil
+}
+
+// numRadix reads toString's radix argument, defaulting to 10, and throws a
+// RangeError when it lies outside [2, 36].
+func numRadix(v *jsvm.Vm, args []jsvm.Value) (int, error) {
+	// Default the radix to 10, then convert and check a given one.
 	radix := float64(DefaultRadix)
 	if a := jsvm.Arg(args, 0); a.Kind != jsvm.KindUndef {
 		n, err := v.ToNumber(a)
 		if err != nil {
-			return "", err
+			return 0, err
 		}
 		radix = ToInteger(n)
 	}
 	if radix < MinRadix || radix > MaxRadix {
-		return "", v.ThrowRangeError("toString() radix argument must be between 2 and 36")
+		return 0, v.ThrowRangeError("toString() radix argument must be between 2 and 36")
 	}
-	if radix == DefaultRadix {
-		return NumToString(x), nil
-	}
-	return ToRadix(x, int(radix)), nil
-})
+	return int(radix), nil
+}
 
 var lToExponential = numFormatting("toExponential", func(v *jsvm.Vm, x float64, args []jsvm.Value) (string, error) {
 	// Read the optional digit count before checking for non-finite values.

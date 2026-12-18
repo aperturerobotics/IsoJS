@@ -328,15 +328,24 @@ func charToDigit(c byte) uint32 {
 // ToRadix formats x in the given radix (2..36) using exact integer digits and the
 // shortest fraction that uniquely identifies the IEEE-754 double.
 func ToRadix(x float64, radix uint32) string {
+	// Lay the digits out in a stack buffer, so the result string is the one
+	// allocation.
+	var buf [80]byte
+	return string(AppendRadix(buf[:0], x, radix))
+}
+
+// AppendRadix appends ToRadix's text for x to dst, allocating only for dst's
+// growth and a fraction's digits.
+func AppendRadix(dst []byte, x float64, radix uint32) []byte {
 	// Handle NaN and infinities first.
 	if math.IsNaN(x) {
-		return "NaN"
+		return append(dst, "NaN"...)
 	}
 	if math.IsInf(x, 1) {
-		return "Infinity"
+		return append(dst, "Infinity"...)
 	}
 	if math.IsInf(x, -1) {
-		return "-Infinity"
+		return append(dst, "-Infinity"...)
 	}
 
 	// Split x into its sign, integer part and fractional part.
@@ -401,11 +410,9 @@ func ToRadix(x float64, radix uint32) string {
 		}
 	}
 
-	// Assemble sign, integer digits, and optional fractional digits in a
-	// stack buffer, so the result string is the one allocation. An exact
-	// uint64 integer uses strconv, whose digits match digitChar.
-	var buf [80]byte
-	out := buf[:0]
+	// Append the sign, integer digits, and optional fractional digits. An
+	// exact uint64 integer uses strconv, whose digits match digitChar.
+	out := dst
 	if negative {
 		out = append(out, '-')
 	}
@@ -420,5 +427,5 @@ func ToRadix(x float64, radix uint32) string {
 		out = append(out, '.')
 		out = append(out, frac...)
 	}
-	return string(out)
+	return out
 }
