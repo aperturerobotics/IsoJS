@@ -1156,38 +1156,38 @@ func (v *Vm) runFrames(resumable bool) bool {
 				continue
 			}
 			f.PC--
-		case OpLt:
+		case OpLt, OpGt:
+			// a > b is b < a, NaN included; the swap keeps one case for both.
 			n := len(v.Stack)
 			a, b := v.Stack[n-2], v.Stack[n-1]
 			if a.Kind == KindNum && b.Kind == KindNum {
+				if op.Code == OpGt {
+					a, b = b, a
+				}
 				v.Stack[n-2] = Value{Kind: KindBool, Bool: a.Num < b.Num}
 				v.Stack = v.Stack[:n-1]
 				continue
 			}
 			f.PC--
-		case OpLe:
+		case OpLe, OpGe:
+			// a >= b is b <= a, NaN included.
 			n := len(v.Stack)
 			a, b := v.Stack[n-2], v.Stack[n-1]
 			if a.Kind == KindNum && b.Kind == KindNum {
+				if op.Code == OpGe {
+					a, b = b, a
+				}
 				v.Stack[n-2] = Value{Kind: KindBool, Bool: a.Num <= b.Num}
 				v.Stack = v.Stack[:n-1]
 				continue
 			}
 			f.PC--
-		case OpStrictEq:
+		case OpStrictEq, OpStrictNe:
+			// On numbers a !== b is !(a === b), NaN included.
 			n := len(v.Stack)
 			a, b := v.Stack[n-2], v.Stack[n-1]
 			if a.Kind == KindNum && b.Kind == KindNum {
-				v.Stack[n-2] = Value{Kind: KindBool, Bool: a.Num == b.Num}
-				v.Stack = v.Stack[:n-1]
-				continue
-			}
-			f.PC--
-		case OpStrictNe:
-			n := len(v.Stack)
-			a, b := v.Stack[n-2], v.Stack[n-1]
-			if a.Kind == KindNum && b.Kind == KindNum {
-				v.Stack[n-2] = Value{Kind: KindBool, Bool: a.Num != b.Num}
+				v.Stack[n-2] = Value{Kind: KindBool, Bool: (a.Num == b.Num) == (op.Code == OpStrictEq)}
 				v.Stack = v.Stack[:n-1]
 				continue
 			}
