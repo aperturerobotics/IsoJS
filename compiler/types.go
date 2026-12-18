@@ -706,6 +706,7 @@ const (
 	OpArguments
 	// OpRest pushes an array of the arguments from index A on; with RestArgs
 	// in Flags it pushes the extra arguments themselves and their count.
+	// The array takes the frame's extra arguments, so OpArguments runs first.
 	OpRest
 	// OpHome pushes the running method's home object.
 	OpHome
