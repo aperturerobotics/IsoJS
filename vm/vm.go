@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 	"unsafe"
 )
 
@@ -963,10 +964,16 @@ func (v *Vm) NsRef(path NsPath) Value {
 
 // ---------- strings ----------
 
-// CharStr returns the one-code-unit string for c, shared for ASCII.
+// CharStr returns the one-code-unit string for c, shared for ASCII. Other
+// text outside the surrogates is encoded on the stack and copied into the
+// string table's text block; a lone surrogate takes its mark.
 func (v *Vm) CharStr(c uint16) Value {
 	if int(c) < len(v.CharVals) {
 		return v.CharVals[c]
+	}
+	if c < 0xD800 || c > 0xDFFF {
+		var b [3]byte
+		return v.BytesVal(utf8.AppendRune(b[:0], rune(c)))
 	}
 	return v.StringVal(StringFromUnits([]uint16{c}))
 }

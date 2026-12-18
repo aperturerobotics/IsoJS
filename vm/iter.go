@@ -442,12 +442,13 @@ func (v *Vm) codePoints(s Value) []Value {
 	text := v.Text(s.Str())
 	out := make([]Value, 0, v.Atoms.UnitCount(s.Str()))
 	if !HasMark(text) {
+		var buf [utf8.UTFMax]byte
 		for _, r := range text {
 			if r < utf8.RuneSelf {
 				out = append(out, v.CharStr(uint16(r)))
 				continue
 			}
-			out = append(out, v.StrVal(string(r)))
+			out = append(out, v.BytesVal(utf8.AppendRune(buf[:0], r)))
 		}
 		return out
 	}
