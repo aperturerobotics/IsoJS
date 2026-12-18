@@ -506,6 +506,27 @@ func (st *Strings) keyAtom(id StrID) (Atom, bool) {
 	return a, true
 }
 
+// internKey returns the atom flat string id's text interns as, interning
+// it when it is new, or false for a rope. A cached answer costs one slot
+// load; any other interns the text, one map lookup, and caches the atom,
+// so a computed key read outside runHot hashes its text once.
+func (st *Strings) internKey(id StrID) (Atom, bool) {
+	// A cached string answers from its slot.
+	slot := &st.keyAtoms[id&(keyAtomSlots-1)]
+	if slot.id == id+1 {
+		return slot.a, true
+	}
+
+	// Otherwise intern the flat text and remember its atom.
+	text, ok := st.flatText(id)
+	if !ok {
+		return 0, false
+	}
+	a := st.Intern(text)
+	slot.id, slot.a = id+1, a
+	return a, true
+}
+
 // dropKeyAtoms empties every keyAtoms slot whose string the mark did not
 // reach, so a freed StrID reused for other text never answers.
 func (st *Strings) dropKeyAtoms(live *liveSet) {
