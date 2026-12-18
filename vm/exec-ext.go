@@ -454,9 +454,7 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		if !ok {
 			return v.throwOp(ret)
 		}
-		if exit, done := v.finishFrame(ret); done {
-			return v.exitOp(exit)
-		}
+		return v.returnOp(ret)
 	case OpDefineAccessor:
 		fn := v.pop()
 		obj := v.top()
@@ -516,9 +514,7 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 			}
 		}
 	case OpSuperCall:
-		if errVal, ok := v.superCall(f, op); !ok {
-			return v.throwOp(errVal)
-		}
+		return v.superCall(f, op)
 	case OpGetSuper:
 		if errVal, ok := v.getSuper(Atom(op.A), op.Flags); !ok {
 			return v.throwOp(errVal)

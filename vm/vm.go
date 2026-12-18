@@ -134,6 +134,10 @@ const (
 	// return gives the object the body returned, or else the instance in
 	// its this slot (constructed).
 	FrameKindConstruct
+	// FrameKindSuper is a class parent super() runs in the loop: its return
+	// gives the instance as FrameKindConstruct's does, and its caller, the
+	// derived constructor, binds it as this (returnOp, superDone).
+	FrameKindSuper
 )
 
 // ResumeKind discriminates how a resumed generator reports back to its resumer.

@@ -1,0 +1,19 @@
+value {"x":2,"f":3,"same":true}
+spread {"x":7,"n":3} {"n":0}
+spreadargs {"r":[2,3],"al":3} {"r":[],"al":0}
+fixedargs {"r":[5],"al":2}
+default {"x":3} true
+levels {"a":1,"l1":"L3","b":2,"l2":2,"c":3,"l3":3} true
+retobj {"ro":1,"d":2} false
+retprim {"k":1,"d":2}
+derivedobj [9]
+twice ReferenceError 2
+caught p
+retry {"ok":1}
+fieldthrow TypeError field
+pfield pfield
+pfd {}
+nosuper ReferenceError
+error boom 1 true true
+deep RangeError
+alive {"x":5,"f":6,"same":true}
