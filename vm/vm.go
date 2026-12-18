@@ -776,12 +776,29 @@ func (v *Vm) stopSoon() {
 // to its next heap_point (heap.rs 256): checked sooner, a native's
 // result that is garbage by the next step would count against the limit
 // when psychoscript's measure never sees it.
+//
+// The debt below the limit, nearly every charge, takes the inlined test;
+// the rest is chargeOver, out of line, so every allocation site inlines
+// chargeHeap. A meter without a limit (zero) calls chargeOver on every
+// charge, where the zero ceiling ends it; before the split every charge
+// paid that call.
 func (v *Vm) chargeHeap(n uint64) {
 	if m := v.HeapMeter; m != nil {
 		m.Debt += n
-		if m.Limit > 0 && m.Debt > m.Limit && v.heapCeiling(m) > m.Limit {
-			v.budgetSoon()
+		if m.Debt > m.Limit {
+			v.chargeOver()
 		}
+	}
+}
+
+// chargeOver is chargeHeap's step for a debt past the meter's limit: where a
+// collection can run, it lowers the step budget. A zero limit is none, and
+// its ceiling, zero too, is never past it.
+//
+//go:noinline
+func (v *Vm) chargeOver() {
+	if m := v.HeapMeter; v.heapCeiling(m) > m.Limit {
+		v.budgetSoon()
 	}
 }
 
