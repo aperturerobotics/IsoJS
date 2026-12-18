@@ -130,6 +130,10 @@ const (
 	// takes both and turns the frame into FrameKindAsync, and a return or
 	// throw before that settles a new promise as the call's result.
 	FrameKindAsyncFresh
+	// FrameKindConstruct is a class constructor new runs in the loop: its
+	// return gives the object the body returned, or else the instance in
+	// its this slot (constructed).
+	FrameKindConstruct
 )
 
 // ResumeKind discriminates how a resumed generator reports back to its resumer.

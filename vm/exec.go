@@ -4252,9 +4252,15 @@ func (v *Vm) execCall(fpos, argc int) execStatus {
 
 // execNewInstruction constructs a new object and invokes the constructor on the stack.
 func (v *Vm) execNewInstruction(argc int) execStatus {
-	// Take the constructor and its arguments off the stack and construct.
+	// A class constructor runs as a frame of this loop.
 	fpos := len(v.Stack) - argc - 1
 	callee := v.Stack[fpos]
+	if v.isClass(callee) {
+		return v.pushConstructFrame(callee.Obj(), fpos, argc)
+	}
+
+	// Take any other constructor and its arguments off the stack and
+	// construct.
 	args := v.nativeArgs(v.Stack[fpos+1:])
 	v.Stack = v.Stack[:fpos]
 
@@ -4280,6 +4286,11 @@ func (v *Vm) awaitsNext() bool {
 
 // finishFrame pops the current frame and delivers its return value to the caller or generator.
 func (v *Vm) finishFrame(val Value) (Exit, bool) {
+	// A constructor new ran in the loop gives its instance.
+	if f := v.Frames[len(v.Frames)-1]; f.Kind.Tag == FrameKindConstruct {
+		val = v.constructed(f, val)
+	}
+
 	// A program or module body that ends has its bindings measured first.
 	if v.HeapMeter != nil && v.Frames[len(v.Frames)-1].Func.IsEntry {
 		v.heapBodyEnd(val)

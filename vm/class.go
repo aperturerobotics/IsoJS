@@ -148,20 +148,8 @@ func (v *Vm) constructClass(ctor, nt Id, args []Value) Res {
 		return v.runClosure(ObjValue(ctor), ctor, ObjValue(nt), args, true)
 	}
 
-	// Allocate the instance of the new target's prototype.
-	protoID := v.Realm.ObjectProto
-	if p := v.getObjProp(nt, v.Names.Prototype); p.Kind == KindObj {
-		protoID = p.Obj()
-	}
-	instID, obj := v.newObject(protoID, ObjOrdinary)
-	inst := ObjValue(instID)
-
-	// Reserve the property slots the new target's instances have needed.
-	if cl := v.Heap.Get(nt).Closure(); cl != nil && cap(obj.Props.List) < int(cl.Proto.InstProps) {
-		obj.Props.List = v.Heap.literalProps(int(cl.Proto.InstProps))
-	}
-
-	// Define the class's fields on it.
+	// Allocate the instance and define the class's fields on it.
+	inst := v.newInstance(nt)
 	if r := v.initFields(ctor, inst); r.IsErr {
 		return r
 	}
@@ -172,6 +160,69 @@ func (v *Vm) constructClass(ctor, nt Id, args []Value) Res {
 		return r
 	}
 	return Ok(inst)
+}
+
+// newInstance allocates an ordinary object inheriting from new target nt's
+// prototype, with the property slots nt's instances have needed reserved.
+func (v *Vm) newInstance(nt Id) Value {
+	// Allocate the instance of the new target's prototype.
+	protoID := v.Realm.ObjectProto
+	if p := v.getObjProp(nt, v.Names.Prototype); p.Kind == KindObj {
+		protoID = p.Obj()
+	}
+	instID, obj := v.newObject(protoID, ObjOrdinary)
+
+	// Reserve the property slots the new target's instances have needed.
+	if cl := v.Heap.Get(nt).Closure(); cl != nil && cap(obj.Props.List) < int(cl.Proto.InstProps) {
+		obj.Props.List = v.Heap.literalProps(int(cl.Proto.InstProps))
+	}
+	return ObjValue(instID)
+}
+
+// pushConstructFrame is OpNew of class id with its argc arguments above it
+// at fpos, run as a frame of the running loop rather than a nested run. It
+// puts the receiver below the arguments, a fresh instance with the class's
+// fields defined for a base class and the class itself, the new target, for
+// a derived one, and marks the frame FrameKindConstruct so its return gives
+// the instance.
+func (v *Vm) pushConstructFrame(id Id, fpos, argc int) execStatus {
+	// Open the receiver slot below the arguments; until it is filled it
+	// holds the class.
+	v.reserve()
+	copy(v.Stack[fpos+2:], v.Stack[fpos+1:len(v.Stack)-1])
+	v.Stack[fpos+1] = ObjValue(id)
+
+	// A base class gets its instance, which the stack slot keeps reachable
+	// while the field initializer runs. A throw here or from the push below
+	// leaves the stack to throwOp, which cuts it to the catching handler's
+	// height or each unwound frame's base.
+	if !v.Heap.Get(id).Closure().Proto.IsDerived {
+		inst := v.newInstance(id)
+		v.Stack[fpos+1] = inst
+		if r := v.initFields(id, inst); r.IsErr {
+			return v.throwOp(r.Err)
+		}
+	}
+
+	// Push the constructor's frame.
+	if thrown, failed := v.pushClosureFrame(id, fpos, argc, false, true); failed {
+		return v.throwOp(thrown)
+	}
+	v.Frames[len(v.Frames)-1].Kind.Tag = FrameKindConstruct
+	return execContinue
+}
+
+// constructed is what construct frame f gives when its body returns val: an
+// object val, or else the instance in f's this slot. A derived constructor's
+// OpCtorReturn has already chosen between them. The new target's size hint
+// learns the result.
+func (v *Vm) constructed(f *Frame, val Value) Value {
+	// Take the instance unless the body returned an object.
+	if val.Kind != KindObj {
+		val = v.Stack[f.Base+1]
+	}
+	v.noteInstProps(v.Stack[f.Base].Obj(), val.Obj())
+	return val
 }
 
 // maxInstProps caps FuncProto.InstProps, so an instance that grew far past
