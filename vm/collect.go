@@ -243,6 +243,7 @@ func (v *Vm) collect() {
 	// Take the request, then mark; a failed mark frees nothing and stops
 	// the collector.
 	v.gc.wanted = v.gc.stress
+	v.forInSpare = NoID
 	live, err := v.markLive()
 	if err != nil {
 		v.gc.err = err

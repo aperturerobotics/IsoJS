@@ -780,7 +780,7 @@ func (v *Vm) loopLeaf(f *Frame, op *Op, base int) bool {
 			return false
 		}
 		at := base + int(op.A)
-		v.Stack[at], v.Stack[at+1] = v.NewArray(v.forInKeys(src)), NumValue(0)
+		v.Stack[at], v.Stack[at+1] = v.forInRecord(v.forInKeys(src)), NumValue(0)
 		v.Stack = v.Stack[:top]
 	case OpPushCatch, OpPushFinally:
 		v.handlers = append(v.handlers, Handler{PC: op.A, SP: uint32(len(v.Stack))})
@@ -838,7 +838,11 @@ func (v *Vm) iterHotEnd(f *Frame, at, next int, cost int32) *Value {
 		return nil
 	}
 
-	// Clear the record, charge the step and pop the slot runHot pushes back.
+	// Spare a for-in's private array for the next for-in, clear the record,
+	// charge the step and pop the slot runHot pushes back.
+	if id := v.Stack[at].Obj(); v.Heap.Get(id).Flags&FlagForInRecord != 0 {
+		v.forInSpare = id
+	}
 	v.Stack[at] = UndefValue()
 	v.budget -= cost
 	f.PC = next

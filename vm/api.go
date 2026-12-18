@@ -115,6 +115,9 @@ const (
 	// arguments accessor, which psychoscript's super write sends through
 	// companion_set rather than calling (see putSuper).
 	FlagRestricted
+	// FlagForInRecord marks the private array a for-in loop steps its keys
+	// through, which no program value can reach (see Vm.forInSpare).
+	FlagForInRecord
 )
 
 // Hint is the preferred type for ToPrimitive.

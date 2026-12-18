@@ -159,7 +159,7 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		}
 
 		// The keys are a private array, stepped in place as an array record.
-		v.Stack[at], v.Stack[at+1] = v.NewArray(v.forInKeys(src)), NumValue(0)
+		v.Stack[at], v.Stack[at+1] = v.forInRecord(v.forInKeys(src)), NumValue(0)
 	case OpGetIter, OpGetAsyncIter:
 		// Open the record; an async one adapts a sync iterator. A for-of
 		// loop or array pattern over a walked array steps it in place.
