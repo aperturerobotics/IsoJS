@@ -919,6 +919,15 @@ func (v *Vm) NewArrayCopy(items []Value) Id {
 	return v.newArray(append(v.Heap.literalItems(len(items)), items...))
 }
 
+// NewItems returns n elements of storage for a new array, carved from a
+// shared block when n is small as NewArrayCopy carves its copy. The caller
+// fills every element and passes the list to NewArray once, so a builtin
+// that knows its result's length builds the array without a list of its
+// own or a copy from a stack buffer.
+func (v *Vm) NewItems(n int) []Value {
+	return v.Heap.literalItems(n)[:n]
+}
+
 // NewPair allocates the two element array [a, b], an entry pair, its
 // storage carved from the shared block and filled in place without the
 // copy NewArrayCopy makes; it returns the Id as NewArrayCopy does.
@@ -1110,6 +1119,36 @@ func (v *Vm) ASCIIBytesVal(b []byte) Value {
 	out := v.Atoms.shortText(len(b))
 	copy(out, b)
 	return StrValue(v.Atoms.allocASCII(unsafe.String(unsafe.SliceData(out), len(out))))
+}
+
+// BytesVal allocates a string value with a copy of VM text b, which the
+// caller may reuse after. Text of up to shortTextMax bytes without a lone
+// surrogate mark is copied into the string table's text block, ASCII text
+// recorded as measured as ASCIIBytesVal records it, so a builtin that
+// builds a short result in a stack buffer allocates nothing of its own.
+// Longer text, or text whose marks need pairing, takes a copy of its own.
+func (v *Vm) BytesVal(b []byte) Value {
+	// Empty, long or marked text goes through StringVal on a copy.
+	s := unsafe.String(unsafe.SliceData(b), len(b))
+	switch {
+	case len(b) == 0 || len(b) > shortTextMax || HasMark(s):
+		return v.StringVal(string(b))
+	case asciiPrefix(s) == len(s):
+		return v.ASCIIBytesVal(b)
+	}
+
+	// Other short text is copied into the block as a leaf.
+	out := v.Atoms.shortText(len(b))
+	copy(out, b)
+	return StrValue(v.pairedStr(unsafe.String(unsafe.SliceData(out), len(out))))
+}
+
+// OwnedBytesVal allocates a string value whose text is b itself, without a
+// copy: the caller gives up b and never writes it again. A builtin that
+// built a long result in a heap buffer of its own makes its string with no
+// second allocation, as strings.Builder.String does.
+func (v *Vm) OwnedBytesVal(b []byte) Value {
+	return v.StringVal(unsafe.String(unsafe.SliceData(b), len(b)))
 }
 
 // NumberStringVal returns x's Number::toString(10) text as a string value,

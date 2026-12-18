@@ -645,7 +645,7 @@ func lRaw(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, e
 	if raw.Kind == jsvm.KindStr {
 		text, _ := ltext(v, raw)
 		us := units(text)
-		items := make([]jsvm.Value, len(us))
+		items := v.NewItems(len(us))
 		for i, u := range us {
 			items[i] = lstr(v, unitString(u))
 		}
@@ -1075,7 +1075,7 @@ func lSplit(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args []js
 	if len(pieces) > maxLen {
 		return jsvm.UndefVal(), v.ThrowRangeError("Invalid array length")
 	}
-	items := make([]jsvm.Value, len(pieces))
+	items := v.NewItems(len(pieces))
 	for i, p := range pieces {
 		if owns(recv, s, p) {
 			items[i] = recv
