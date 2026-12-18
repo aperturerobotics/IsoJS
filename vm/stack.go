@@ -38,20 +38,27 @@ const (
 // await. Native frames and implicit constructors are left out, and at most
 // stackLimit lines are shown.
 func (v *Vm) StackTrace() string {
-	return v.stackTraceAt(0, false)
+	var room [stackTraceRoom]byte
+	return string(v.appendStackTrace(room[:0], 0, false))
+}
+
+// stackVal is StackTrace as a string value, built on the stack so a short
+// trace is one copy into the string table's text block.
+func (v *Vm) stackVal(top uint32, hasTop bool) Value {
+	var room [stackTraceRoom]byte
+	return v.BytesVal(v.appendStackTrace(room[:0], top, hasTop))
 }
 
 // stackTraceRoom is the size of the trace's stack buffer, room for several
 // lines such as "    at f (<program>:12:34)".
 const stackTraceRoom = 256
 
-// stackTraceAt is StackTrace with the innermost line at offset top when
-// hasTop is set: the part of its instruction a failure points at.
-func (v *Vm) stackTraceAt(top uint32, hasTop bool) string {
-	// List the synchronous frames, innermost first, in a stack buffer that
-	// holds a few lines; the result is one copy of exactly the trace.
-	var room [stackTraceRoom]byte
-	trace := room[:0]
+// appendStackTrace appends StackTrace's lines to trace, with the innermost
+// line at offset top when hasTop is set: the part of its instruction a
+// failure points at.
+func (v *Vm) appendStackTrace(trace []byte, top uint32, hasTop bool) []byte {
+	// List the synchronous frames, innermost first; callers pass a stack
+	// buffer that holds a few lines.
 	shown := 0
 	for i := len(v.Frames) - 1; i >= 0 && shown < stackLimit; i-- {
 		f := v.Frames[i]
@@ -71,7 +78,7 @@ func (v *Vm) stackTraceAt(top uint32, hasTop bool) string {
 	if len(v.Frames) != 0 && v.Frames[0].Kind.Tag == FrameKindAsync {
 		trace = v.awaitChain(trace, shown, v.Frames[0].Kind.Coroutine)
 	}
-	return string(trace)
+	return trace
 }
 
 // awaitChain appends to trace, which shows shown lines, an "at async" line
@@ -426,8 +433,8 @@ func (v *Vm) errorHeader(id Id) string {
 
 // addStack gives the new error id its pending stack, whose lines are trace,
 // after the properties it has so far.
-func (v *Vm) addStack(id Id, trace string) {
-	v.Heap.Get(id).Props.PushNew(v.Names.Stack, v.StrVal(trace), PropHidden|PropPendingStack)
+func (v *Vm) addStack(id Id, trace Value) {
+	v.Heap.Get(id).Props.PushNew(v.Names.Stack, trace, PropHidden|PropPendingStack)
 }
 
 // locateStack gives a thrown error whose pending stack has no lines yet the
@@ -453,12 +460,13 @@ func (v *Vm) locateStack(e Value) {
 
 	// Compute the trace first: reading callee names cannot move the property.
 	top, hasTop := v.failureTop(obj.Failure())
-	trace := v.stackTraceAt(top, hasTop)
-	if trace == "" {
+	var room [stackTraceRoom]byte
+	trace := v.appendStackTrace(room[:0], top, hasTop)
+	if len(trace) == 0 {
 		return
 	}
 	if p, ok := v.Heap.Get(e.Obj()).Props.Get(v.Names.Stack); ok && p.Flags&PropPendingStack != 0 {
-		p.Value = v.StrVal(trace)
+		p.Value = v.BytesVal(trace)
 	}
 }
 
@@ -592,7 +600,7 @@ func (v *Vm) HostFailureAt(e Value, site CallSite, settled Id) {
 	}
 	trace := ""
 	if settled == NoID {
-		trace = v.stackTraceAt(site.Offset, true)
+		trace = string(v.appendStackTrace(nil, site.Offset, true))
 	} else {
 		trace = v.settledTrace(site, settled)
 	}
