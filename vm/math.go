@@ -695,11 +695,13 @@ func (v *Vm) typeofStr(val Value) string {
 // typeofValue returns typeof val as a string value. Each result is interned
 // once per string table, so the operator skips Intern's scan and map lookup.
 func (v *Vm) typeofValue(val Value) Value {
+	// Classify val, then read its cached atom or intern it on first use.
 	k := v.typeofOf(val)
-	a := v.Atoms.typeofAtoms[k]
+	cache := v.Atoms.typeofCache()
+	a := cache[k]
 	if a == 0 {
 		a = v.Atoms.Intern(typeofNames[k])
-		v.Atoms.typeofAtoms[k] = a
+		cache[k] = a
 	}
 	return v.AtomVal(a)
 }

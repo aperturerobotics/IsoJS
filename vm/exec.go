@@ -2127,9 +2127,17 @@ func (v *Vm) addValues(a, b Value) (Value, *Value) {
 			}
 			return StrValue(str), nil
 		}
-		// Text then a safe integer, as in 'k' + i, joins in one allocation.
+		// Text and a safe integer, as in 'k' + i or i + '', join in one
+		// allocation.
 		if a.Kind == KindStr && b.Kind == KindNum && isSafeInteger(b.Num) {
 			id, ok := v.concatInt(a.Str(), b.Num)
+			if !ok {
+				return UndefValue(), v.stringLengthError()
+			}
+			return StrValue(id), nil
+		}
+		if a.Kind == KindNum && b.Kind == KindStr && isSafeInteger(a.Num) {
+			id, ok := v.intConcat(a.Num, b.Str())
 			if !ok {
 				return UndefValue(), v.stringLengthError()
 			}
@@ -2197,6 +2205,24 @@ func (v *Vm) concatInt(s StrID, n float64) (StrID, bool) {
 	return v.pairedStr(unsafe.String(&out[0], len(out))), true
 }
 
+// intConcat is concatInt with the digits first, as in i + '' or i + 'k'. It
+// is a separate copy because a shared order flag cost the text first form
+// about 15 instructions a call.
+func (v *Vm) intConcat(n float64, s StrID) (StrID, bool) {
+	// Format the digits on the stack and refuse an oversized result.
+	var buf [24]byte
+	digits := strconv.AppendInt(buf[:0], int64(n), 10)
+	text := v.Atoms.Get(s)
+	if len(text)+len(digits) > MaxStringLen {
+		return 0, false
+	}
+
+	// Copy both parts into one fresh text and take its slot.
+	out := v.Atoms.shortText(len(digits) + len(text))
+	copy(out[copy(out, digits):], text)
+	return v.pairedStr(unsafe.String(&out[0], len(out))), true
+}
+
 // execBinary evaluates a binary opcode on operands a and b and pushes the result.
 func (v *Vm) execBinary(code OpCode, a, b Value) execStatus {
 	// Fast numeric path for common arithmetic and comparison operators.
@@ -2252,11 +2278,17 @@ func (v *Vm) execBinary(code OpCode, a, b Value) execStatus {
 	}
 	switch code {
 	case OpAdd:
-		// Text then a safe integer pushes the joined string's id directly;
+		// Text and a safe integer push the joined string's id directly;
 		// addValues returns its Value in memory, and the push's 16 byte load
 		// of it stalls on the narrow stores that built it.
 		if a.Kind == KindStr && b.Kind == KindNum && isSafeInteger(b.Num) {
 			if id, ok := v.concatInt(a.Str(), b.Num); ok {
+				v.push(StrValue(id))
+				return execContinue
+			}
+		}
+		if a.Kind == KindNum && b.Kind == KindStr && isSafeInteger(a.Num) {
+			if id, ok := v.intConcat(a.Num, b.Str()); ok {
 				v.push(StrValue(id))
 				return execContinue
 			}
