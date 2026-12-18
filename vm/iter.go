@@ -799,36 +799,67 @@ func (v *Vm) genCollect(g Id, have int) ([]Value, *Value) {
 	}
 }
 
+// enumCache pairs a shape with the own enumerable string keys an ordinary
+// object of that shape lists, in for-in order. Shape zero names nothing.
+type enumCache struct {
+	shape uint32
+	keys  []Value
+}
+
 // forInKeys lists the keys a for-in loop over src visits: the enumerable
 // string keys of src and its prototypes, each once, where an own key shadows
-// the same key further up the chain, enumerable or not.
+// the same key further up the chain, enumerable or not. The list may be
+// shared with earlier for-in records (see Vm.enumKeys), so callers only
+// read it.
 func (v *Vm) forInKeys(src Value) []Value {
-	var keys []Value
+	// A string lists its indexes; any other primitive lists nothing.
 	switch src.Kind {
 	case KindObj:
-		// A chain of prototypes that lists nothing leaves only the source's
-		// own keys, which are unique, so nothing needs a visited set.
-		if v.chainUnlisted(v.Heap.Get(src.Obj()).Proto) {
-			return v.ownEnumKeys(src.Obj())
-		}
-
-		// Otherwise a key a nearer object holds, listed or not, hides the
-		// same key further along the chain.
-		visited := make(map[Atom]bool)
-		for cur := src.Obj(); cur != NoID; cur = v.Heap.Get(cur).Proto {
-			for _, k := range v.OwnPropertyKeys(cur) {
-				if visited[k] || v.IsSymbolKey(k) {
-					continue
-				}
-				visited[k] = true
-				if s, ok := v.OwnSlot(cur, k); ok && s.Enumerable {
-					keys = append(keys, v.AtomVal(k))
-				}
-			}
-		}
 	case KindStr:
-		for i := range UnitLen(v.Atoms.Get(src.Str())) {
+		keys := make([]Value, 0, UnitLen(v.Atoms.Get(src.Str())))
+		for i := range cap(keys) {
 			keys = append(keys, v.StrVal(strconv.Itoa(i)))
+		}
+		return keys
+	default:
+		return nil
+	}
+
+	// A chain of prototypes that lists nothing leaves only the source's own
+	// keys, which are unique, so nothing needs a visited set.
+	id := src.Obj()
+	obj := v.Heap.Get(id)
+	if !v.chainUnlisted(obj.Proto) {
+		return v.forInChainKeys(id)
+	}
+
+	// An ordinary object's nonzero shape fixes its own enumerable keys, so
+	// a source of the shape last listed shares that list.
+	s := obj.Props.Shape
+	if s == 0 || obj.Kind != ObjOrdinary {
+		return v.ownEnumKeys(id)
+	}
+	if s != v.enumKeys.shape {
+		v.enumKeys = enumCache{shape: s, keys: v.ownEnumKeys(id)}
+	}
+	return v.enumKeys.keys
+}
+
+// forInChainKeys lists the for-in keys of object id along a prototype chain
+// that lists keys of its own: a key a nearer object holds, listed or not,
+// hides the same key further along the chain.
+func (v *Vm) forInChainKeys(id Id) []Value {
+	var keys []Value
+	visited := make(map[Atom]bool)
+	for cur := id; cur != NoID; cur = v.Heap.Get(cur).Proto {
+		for _, k := range v.OwnPropertyKeys(cur) {
+			if visited[k] || v.IsSymbolKey(k) {
+				continue
+			}
+			visited[k] = true
+			if s, ok := v.OwnSlot(cur, k); ok && s.Enumerable {
+				keys = append(keys, v.AtomVal(k))
+			}
 		}
 	}
 	return keys

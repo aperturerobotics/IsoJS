@@ -558,6 +558,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 		}
 	}
 	v.Atoms = st
+	v.enumKeys = enumCache{}
 	v.Names = snap.Names
 
 	// Rebuild Protos; prototypes of one program again share its text.

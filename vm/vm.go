@@ -331,6 +331,15 @@ type Vm struct {
 	// prototype's property lists where arraysWalked last found
 	// Symbol.iterator and next (protoSlot).
 	walkAt [2]int32
+	// enumKeys is the own enumerable string keys forInKeys last listed for
+	// an ordinary object with a nonzero shape. A shape fixes them: shared
+	// shapes grow only by PropDefault keys (setProp, defineLiteral, record,
+	// newLiteral), and every write that changes a property's attributes
+	// reshapes (defineOwn, DefineGetter, defineAccessorHalf,
+	// DefineOwnProperty, a literal's repeated key). Each for-in record that
+	// listed the shape shares the keys and only reads them. collect and
+	// RestoreSnapshot clear it, since either can renumber strings.
+	enumKeys enumCache
 	// indexAccessors is set for the rest of the run once any object gains an
 	// accessor property whose key is an array index (noteAccessor). Until
 	// then no prototype can hold a setter for an array element, so the
