@@ -264,6 +264,14 @@ func (st *Strings) shortText(n int) []byte {
 	return st.textBlock[start : start+n : start+n]
 }
 
+// typeofCache returns the table of typeof result atoms, indexed by
+// typeofKind, where zero marks a result not yet interned. It lives here
+// because a snapshot restore replaces the string table and with it every
+// atom the cache could hold.
+func (st *Strings) typeofCache() *[typeofCount]Atom {
+	return &st.typeofAtoms
+}
+
 // The well-known symbols are the only symbols, as in psychoscript's
 // strings.rs. Each owns one of the first atoms, whose text is its description
 // but which Intern never returns, so no string key reaches a symbol key.
