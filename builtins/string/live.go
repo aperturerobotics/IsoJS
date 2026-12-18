@@ -905,7 +905,7 @@ func lSlice(v *jsvm.Vm, u unitView, args []jsvm.Value) (jsvm.Value, error) {
 	if u.whole(start, end, n) {
 		return jsvm.StrValue(u.id), nil
 	}
-	return lstr(v, u.slice(start, end)), nil
+	return u.sliceVal(v, start, end), nil
 }
 
 func lSubstring(v *jsvm.Vm, u unitView, args []jsvm.Value) (jsvm.Value, error) {
@@ -927,7 +927,7 @@ func lSubstring(v *jsvm.Vm, u unitView, args []jsvm.Value) (jsvm.Value, error) {
 	if u.whole(min(start, end), max(start, end), n) {
 		return jsvm.StrValue(u.id), nil
 	}
-	return lstr(v, u.slice(min(start, end), max(start, end))), nil
+	return u.sliceVal(v, min(start, end), max(start, end)), nil
 }
 
 func lSubstr(v *jsvm.Vm, u unitView, args []jsvm.Value) (jsvm.Value, error) {
@@ -948,7 +948,7 @@ func lSubstr(v *jsvm.Vm, u unitView, args []jsvm.Value) (jsvm.Value, error) {
 	if u.whole(start, min(start+count, n), n) {
 		return jsvm.StrValue(u.id), nil
 	}
-	return lstr(v, u.slice(start, min(start+count, n))), nil
+	return u.sliceVal(v, start, min(start+count, n)), nil
 }
 
 // lConcat joins s and its arguments' texts with no length cap, as
