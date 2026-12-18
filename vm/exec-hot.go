@@ -761,9 +761,10 @@ func (v *Vm) localElem(f *Frame, base int) bool {
 // loop, in the frame at base for runHot, after runHotOps has stored its state
 // and stopped at op, and reports false, changing nothing, when runFrames must
 // run it. A for-of or array pattern opens an array record over a walked
-// plain array, which runs no program code; any other source leaves. A try
-// block's push and pop run as runFrames runs them; a throw leaves runHot
-// before the handler runs.
+// plain array, which runs no program code; any other source leaves. A
+// for-in lists its keys into a private array record as runFrames does; a
+// promise or namespace source leaves. A try block's push and pop run as
+// runFrames runs them; a throw leaves runHot before the handler runs.
 func (v *Vm) loopLeaf(f *Frame, op *Op, base int) bool {
 	switch op.Code {
 	case OpGetIter:
@@ -771,6 +772,15 @@ func (v *Vm) loopLeaf(f *Frame, op *Op, base int) bool {
 		if (op.Flags != iterForOf && op.Flags != iterDestructure) || !v.openArrayRecord(v.Stack[top], base+int(op.A)) {
 			return false
 		}
+		v.Stack = v.Stack[:top]
+	case OpForIn:
+		top := len(v.Stack) - 1
+		src := v.Stack[top]
+		if v.isPromise(src) || v.IsNamespace(src) {
+			return false
+		}
+		at := base + int(op.A)
+		v.Stack[at], v.Stack[at+1] = v.NewArray(v.forInKeys(src)), NumValue(0)
 		v.Stack = v.Stack[:top]
 	case OpPushCatch, OpPushFinally:
 		v.handlers = append(v.handlers, Handler{PC: op.A, SP: uint32(len(v.Stack))})
@@ -1036,7 +1046,7 @@ func nestedHotOp(c OpCode) bool {
 // when runHotOps stops at it: a nested loop's open and try block.
 func loopLeafOp(c OpCode) bool {
 	switch c {
-	case OpGetIter, OpPushCatch, OpPushFinally, OpPopTry:
+	case OpGetIter, OpForIn, OpPushCatch, OpPushFinally, OpPopTry:
 		return true
 	}
 	return false
