@@ -255,9 +255,11 @@ func mapGroupBy(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 	var groups []*group
 	index := make(map[vm.MapKey]*group)
 	i := 0
+	run := m.PrepareCallback(f)
 	err := m.EachIterable(items, func(x vm.Value) error {
 		// Call the callback, keying -0 as 0.
-		k, err := m.InvokeCounted(f, vm.Undef(), []vm.Value{x, vm.NumValue(float64(i))})
+		a := [2]vm.Value{x, vm.NumValue(float64(i))}
+		k, err := run.Invoke(vm.Undef(), a[:])
 		if err != nil {
 			return err
 		}

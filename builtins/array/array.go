@@ -309,11 +309,14 @@ func arrayFrom(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 		}
 	}
 
-	// Read the source's elements, mapping each with its index as it is read.
+	// Read the source's elements, mapping each with its index as it is read
+	// through a prepared callback, which takes the arguments in place.
 	var each func(int, vm.Value) (vm.Value, error)
 	if !mapFn.IsUndef() {
+		run := v.PrepareCallback(mapFn)
 		each = func(i int, x vm.Value) (vm.Value, error) {
-			return v.InvokeCounted(mapFn, thisArg, []vm.Value{x, vm.NumVal(float64(i))})
+			a := [2]vm.Value{x, vm.NumVal(float64(i))}
+			return run.Invoke(thisArg, a[:])
 		}
 	}
 	out, err := collectArrayLike(v, src, each)

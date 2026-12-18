@@ -45,6 +45,7 @@ func walk(e Elem, mode walkMode, name string) vm.HostFn {
 		// Call the callback on each index of the starting length.
 		thisArg, n := vm.Arg(args, 1), b.Len
 		var out []vm.Value
+		run := m.PrepareCallback(fn)
 		for k := 0; k < n; k++ {
 			// Read the element live, then call the callback on it.
 			i := k
@@ -53,7 +54,8 @@ func walk(e Elem, mode walkMode, name string) vm.HostFn {
 			}
 			v, _ := BytesRef(m, this.Obj()).Value(m, i)
 			idx := vm.NumVal(float64(i))
-			res, err := m.InvokeCounted(fn, thisArg, []vm.Value{v, idx, this})
+			a := [3]vm.Value{v, idx, this}
+			res, err := run.Invoke(thisArg, a[:])
 			if err != nil {
 				return vm.Undef(), err
 			}
@@ -169,10 +171,12 @@ func reduce(e Elem, right bool) vm.HostFn {
 		}
 
 		// Fold each remaining element into the accumulator.
+		run := m.PrepareCallback(fn)
 		for ; k < n; k++ {
 			i := reduceAt(right, n, k)
 			v, _ := BytesRef(m, this.Obj()).Value(m, i)
-			acc, err = m.InvokeCounted(fn, vm.Undef(), []vm.Value{acc, v, vm.NumVal(float64(i)), this})
+			a := [4]vm.Value{acc, v, vm.NumVal(float64(i)), this}
+			acc, err = run.Invoke(vm.Undef(), a[:])
 			if err != nil {
 				return vm.Undef(), err
 			}
