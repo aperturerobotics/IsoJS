@@ -89,3 +89,25 @@ func TestFileRunsAsProgram(t *testing.T) {
 		t.Fatalf("-e: code %d, stdout %q, want the object", code, stdout)
 	}
 }
+
+// TestCollectFlagReclaimsGarbage checks that -collect lets a program file
+// make more short lived objects than the live object limit, which a run
+// without it stops at.
+func TestCollectFlagReclaimsGarbage(t *testing.T) {
+	// Write a program that drops each object it makes.
+	path := filepath.Join(t.TempDir(), "garbage.js")
+	src := "let n = 0\nfor (let i = 0; i < 2500000; i++) { const o = [i]; n += o[0] & 1 }\nconsole.log(n)\n"
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Without the flag every object counts as live; with it the run finishes.
+	code, _, stderr := runCLI(t, "", "-timeout-ms", "0", path)
+	if code != 1 || !strings.Contains(stderr, "object limit") {
+		t.Fatalf("without -collect: code %d, stderr %q, want 1 and the object limit", code, stderr)
+	}
+	code, stdout, stderr := runCLI(t, "", "-timeout-ms", "0", "-collect", path)
+	if code != 0 || strings.TrimSpace(stdout) != "1250000" {
+		t.Fatalf("with -collect: code %d, stdout %q, stderr %q, want 0 and 1250000", code, stdout, stderr)
+	}
+}

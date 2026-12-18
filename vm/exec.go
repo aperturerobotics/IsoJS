@@ -2272,9 +2272,12 @@ func (v *Vm) execBinary(code OpCode, a, b Value) execStatus {
 
 	// Refuse an opaque operand. + has its own conversion; other operators
 	// but equality, in and instanceof convert objects to primitives with the
-	// number hint.
-	if e := v.binaryOperands(code, a, b); e != nil {
-		return v.throwOp(*e)
+	// number hint. Only an object can be opaque, so a pair of primitives
+	// skips the call.
+	if a.Kind == KindObj || b.Kind == KindObj {
+		if e := v.binaryOperands(code, a, b); e != nil {
+			return v.throwOp(*e)
+		}
 	}
 	switch code {
 	case OpAdd:
