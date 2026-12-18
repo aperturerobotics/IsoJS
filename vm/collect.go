@@ -251,6 +251,7 @@ func (v *Vm) collect() {
 	}
 	v.gc.runs++
 	v.gc.objs, v.gc.strs = v.Heap.clock(), v.Atoms.clock()
+	v.enumKeys = enumCache{}
 	v.dropDeadInterns(&live)
 
 	// The meter takes the measure only when its debt asked for one, as
