@@ -83,6 +83,72 @@ func TestMarkHotLoops(t *testing.T) {
 	}
 }
 
+// TestHotNestedForOf checks that a nested for-of over plain arrays, which
+// MarkHotLoops keeps whole in runHot (its try blocks, opens, entry steps and
+// close guards included), sums the same and spends the same steps as in
+// runFrames, both run to the end and stopped by a step limit mid loop.
+func TestHotNestedForOf(t *testing.T) {
+	// s = 0; for (row of [[1, 2, 3], [4, 5], [], [6]]) for (x of row) s += x
+	// with locals s 0, row 1, the outer record 2 and 3, the inner record 4
+	// and 5, x 6 and a caught error 7.
+	code := func() []Op {
+		return []Op{
+			{Code: OpInt, Imm: 0}, {Code: OpSetLocalPop, A: 0},
+			{Code: OpInt, Imm: 1}, {Code: OpInt, Imm: 2}, {Code: OpInt, Imm: 3}, {Code: OpNewArray, A: 3},
+			{Code: OpInt, Imm: 4}, {Code: OpInt, Imm: 5}, {Code: OpNewArray, A: 2},
+			{Code: OpNewArray, A: 0}, {Code: OpInt, Imm: 6}, {Code: OpNewArray, A: 1},
+			{Code: OpNewArray, A: 4},
+			{Code: OpGetIter, A: 2},
+			{Code: OpPushFinally, A: 35},
+			{Code: OpIterNext, A: 2, B: 33},
+			{Code: OpSetLocal, A: 1},
+			{Code: OpGetIter, A: 4},
+			{Code: OpPushFinally, A: 28},
+			{Code: OpIterNext, A: 4, B: 26},
+			{Code: OpSetLocalPop, A: 6},
+			{Code: OpGetLocal, A: 0}, {Code: OpGetLocal, A: 6}, {Code: OpAdd}, {Code: OpSetLocalPop, A: 0},
+			{Code: OpIterNext, A: 4, B: 20, Flags: IterNextLoop},
+			{Code: OpPopTry},
+			{Code: OpJump, A: 32},
+			{Code: OpSetLocalPop, A: 7}, {Code: OpIterCloseQuiet, A: 4}, {Code: OpGetLocal, A: 7}, {Code: OpThrow},
+			{Code: OpIterNext, A: 2, B: 16, Flags: IterNextLoop},
+			{Code: OpPopTry},
+			{Code: OpJump, A: 39},
+			{Code: OpSetLocalPop, A: 7}, {Code: OpIterCloseQuiet, A: 2}, {Code: OpGetLocal, A: 7}, {Code: OpThrow},
+			{Code: OpGetLocal, A: 0}, {Code: OpReturn},
+		}
+	}
+	hot := code()
+	MarkHotLoops(hot)
+	if hot[25].Flags&IterLoopHot == 0 || hot[32].Flags&IterLoopHot == 0 {
+		t.Fatalf("nested for-of not marked hot: %+v %+v", hot[25], hot[32])
+	}
+
+	// Run each to the end, then under a step limit that ends inside it.
+	for _, limit := range []uint64{0, 6} {
+		var sums [2]Value
+		var used [2]uint64
+		for i, c := range [][]Op{code(), hot} {
+			lim := Limits{}
+			if limit != 0 {
+				lim.MaxSteps = &limit
+			}
+			v := New(RunHost{}, lim, NewStrings())
+			r := exec(v, c, 8)
+			if !r.IsErr {
+				sums[i] = r.Value
+			}
+			used[i] = v.stepsUsed()
+		}
+		if sums[0] != sums[1] || used[0] != used[1] {
+			t.Errorf("limit %d: runFrames %+v in %d steps, runHot %+v in %d", limit, sums[0], used[0], sums[1], used[1])
+		}
+		if limit == 0 && sums[1].Num != 21 {
+			t.Errorf("sum %+v, want 21", sums[1])
+		}
+	}
+}
+
 // TestHotOpsDense checks that the opcodes runHot's jump table runs are
 // numbered without a wide gap, so the table reaches them all; one past a gap
 // walks a compare tree on every dispatch. It skips OpSetLocalPop, which runHot

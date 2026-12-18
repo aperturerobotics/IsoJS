@@ -2,7 +2,24 @@ package vm
 
 import "unsafe"
 
-// runHot runs frame f's numeric, local and loop instructions from f.PC with
+// runHot runs frame f's hot loop from f.PC: runHotOps runs its instructions
+// and returns at the first it does not run; when that one opens or guards a
+// nested loop, loopLeaf runs it and runHotOps resumes after it. Running those
+// opcodes here rather than in runHotOps keeps its code, and so the register
+// allocation its arithmetic cases depend on, as it was: a case there for
+// them, even one leaf call, cost loop_arith 0.4 to 3.8 percent more
+// instructions. The return and reentry here run once a nested loop's open.
+func (v *Vm) runHot(f *Frame, code []Op, base int, resumable bool) {
+	for {
+		v.runHotOps(f, code, base, resumable)
+		if uint(f.PC) >= uint(len(code)) || !v.loopLeaf(f, &code[f.PC], base) {
+			return
+		}
+		f.PC++
+	}
+}
+
+// runHotOps runs frame f's numeric, local and loop instructions from f.PC with
 // the program counter, operand stack length and step budget in locals. Go
 // keeps them in registers here, where the large runFrames switch stores the
 // program counter to f.PC and spills its frame state on every dispatch. It
@@ -14,7 +31,7 @@ import "unsafe"
 // operators, store the state before the call and load it after: Go keeps
 // no copy alive across a call, so it need not spill the three to the stack
 // ahead of every dispatch.
-func (v *Vm) runHot(f *Frame, code []Op, base int, resumable bool) {
+func (v *Vm) runHotOps(f *Frame, code []Op, base int, resumable bool) {
 	// Load the frame state into locals; the exit below writes it back.
 	pc := f.PC
 	stk := v.Stack[:cap(v.Stack)]
@@ -160,15 +177,15 @@ hot:
 			copyWords(&stk[sp], &v.Consts[op.A])
 			sp++
 		case OpIterNext:
-			// A for-of back edge over a dense plain array pushes the next
-			// element and jumps back to its body, charged as a backward jump;
-			// the loop's entry step, its end and every other iterator leave
-			// to runFrames, as does a spent budget or a wanted suspension.
-			if op.Flags&IterNextLoop == 0 || sp == len(stk) || budget <= 1 {
+			// A for-of step over a dense plain array pushes the next element
+			// or, at the array's end, clears the record and leaves the loop;
+			// see iterHotStep. Every other iterator leaves to runFrames, as
+			// does a spent budget or a wanted suspension.
+			if sp == len(stk) || budget <= 1 {
 				break hot
 			}
 			f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
-			el := v.iterLoopStep(f, op, base, resumable)
+			el := v.iterHotStep(f, op, base, resumable)
 			pc, budget, sp = f.PC, v.budget, len(v.Stack)
 			if el == nil {
 				break hot
@@ -740,23 +757,84 @@ func (v *Vm) localElem(f *Frame, base int) bool {
 	return true
 }
 
-// iterLoopStep runs the step of a hot for-of back edge op in the frame at
-// base. On a next element from iterNextFast it charges the step and points
-// f.PC at the loop body; it returns nil, changing nothing, when runFrames
-// must take the step, as for a wanted suspension. It reads the suspension
-// flag and op itself, because runHot holding either across the call spills
-// the registers its arithmetic cases use, 1.6 percent more instructions on
-// a loop that never reaches this case.
-func (v *Vm) iterLoopStep(f *Frame, op *Op, base int, resumable bool) *Value {
+// loopLeaf runs op, an opcode that opens or guards a loop nested in a hot
+// loop, in the frame at base for runHot, after runHotOps has stored its state
+// and stopped at op, and reports false, changing nothing, when runFrames must
+// run it. A for-of or array pattern opens an array record over a walked
+// plain array, which runs no program code; any other source leaves. A try
+// block's push and pop run as runFrames runs them; a throw leaves runHot
+// before the handler runs.
+func (v *Vm) loopLeaf(f *Frame, op *Op, base int) bool {
+	switch op.Code {
+	case OpGetIter:
+		top := len(v.Stack) - 1
+		if (op.Flags != iterForOf && op.Flags != iterDestructure) || !v.openArrayRecord(v.Stack[top], base+int(op.A)) {
+			return false
+		}
+		v.Stack = v.Stack[:top]
+	case OpPushCatch, OpPushFinally:
+		v.handlers = append(v.handlers, Handler{PC: op.A, SP: uint32(len(v.Stack))})
+	case OpPopTry:
+		if len(v.handlers) > int(f.HBase) {
+			v.handlers = v.handlers[:len(v.handlers)-1]
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+// iterHotStep runs for-of step op, a loop's entry OpIterNext or its back
+// edge, in the frame at base for runHot, which stores its state first. A
+// next element from iterNextFast is returned with f.PC at the loop body; the
+// back edge charges it as a backward jump. At an array record's end it
+// returns iterHotEnd's answer. It returns nil, changing nothing, when
+// runFrames must take the step: a hole, a sparse array, another iterator or
+// a wanted suspension at a back edge. It reads the suspension flag and op
+// itself and answers in one pointer, because runHot holding more across the
+// call spills the registers its arithmetic cases use; the back edge's
+// element path runs first and alone, as it does for every element.
+func (v *Vm) iterHotStep(f *Frame, op *Op, base int, resumable bool) *Value {
+	// A loop's entry step charges nothing and leaves past the loop at its end.
+	at := base + int(op.A)
+	if op.Flags&IterNextLoop == 0 {
+		if el := v.iterNextFast(at); el != nil {
+			f.PC++
+			return el
+		}
+		return v.iterHotEnd(f, at, int(op.B), 0)
+	}
+
+	// A back edge yields to a wanted suspension; runFrames suspends there.
 	if resumable && v.SuspendWanted {
 		return nil
 	}
-	el := v.iterNextFast(base + int(op.A))
-	if el != nil {
+	if el := v.iterNextFast(at); el != nil {
 		v.budget--
 		f.PC = int(op.B)
+		return el
 	}
-	return el
+	return v.iterHotEnd(f, at, f.PC+1, 1)
+}
+
+// iterHotEnd ends the loop over the array record at stack slot at when the
+// record is spent, the step stepArrayRecord ends: it clears the record as
+// runFrames does, charges cost steps, points f.PC at next and returns the
+// stack's top slot, popped, so that runHot pushing it back leaves the stack
+// as it was. It returns nil, changing nothing, for any other record.
+func (v *Vm) iterHotEnd(f *Frame, at, next int, cost int32) *Value {
+	// Only a spent array record ends here.
+	if !v.arrayRecordDone(at) {
+		return nil
+	}
+
+	// Clear the record, charge the step and pop the slot runHot pushes back.
+	v.Stack[at] = UndefValue()
+	v.budget -= cost
+	f.PC = next
+	top := len(v.Stack) - 1
+	v.Stack = v.Stack[:top]
+	return &v.Stack[:top+1][top]
 }
 
 // LoopHot marks a loop's back edge, an OpForLoopLt, OpForLoopLe or backward
@@ -806,7 +884,8 @@ func MarkHotLoops(code []Op) {
 		}
 		hot := true
 		for j := top; j < i && hot; j++ {
-			hot = hotOp(code[j].Code)
+			c := code[j].Code
+			hot = hotOp(c) || loopLeafOp(c) || handlerOp(c)
 		}
 		if hot {
 			op.Flags |= loopHotFlag(op.Code)
@@ -951,4 +1030,23 @@ func compareOp(c OpCode, x, y float64) bool {
 // its default case rather than its jump table.
 func nestedHotOp(c OpCode) bool {
 	return c == OpRemI || c == OpRemIStore || c == OpArithLocalI
+}
+
+// loopLeafOp reports whether c is an opcode runHot runs through loopLeaf
+// when runHotOps stops at it: a nested loop's open and try block.
+func loopLeafOp(c OpCode) bool {
+	switch c {
+	case OpGetIter, OpPushCatch, OpPushFinally, OpPopTry:
+		return true
+	}
+	return false
+}
+
+// handlerOp reports whether c is an opcode runHot leaves at that a hot loop
+// body may still hold: the for-of close guard's OpIterCloseQuiet and
+// OpThrow sit in a handler that runs only after a throw, which has left
+// runHot already, so they cost the loop nothing. A throw statement in the
+// body's own path leaves runHot there, as any opcode it lacks does.
+func handlerOp(c OpCode) bool {
+	return c == OpIterCloseQuiet || c == OpThrow
 }
