@@ -670,8 +670,19 @@ func (st *Strings) ConcatPairWithin(a, b StrID, max int) (StrID, bool) {
 	}
 
 	// Join short flat strings eagerly, and otherwise record a rope node.
+	// Without a surrogate mark to pair across the join, the text is copied
+	// into the text block and the operands' measured form carried, as a
+	// rope carries it; marked text pairs on a copy of its own.
 	if !ea.IsRope && !eb.IsRope && total <= 32 {
-		return st.allocPaired(pairMarks(ea.Text + eb.Text)), true
+		ua, _ := measured(ea)
+		ub, _ := measured(eb)
+		if !(ea.ascii && eb.ascii) && (HasMark(ea.Text) || HasMark(eb.Text)) {
+			return st.allocPaired(pairMarks(ea.Text + eb.Text)), true
+		}
+		out := st.shortText(total)
+		copy(out, ea.Text)
+		copy(out[la:], eb.Text)
+		return st.pushLeaf(unsafe.String(unsafe.SliceData(out), total), ea.ascii && eb.ascii, ua+ub+1), true
 	}
 	if st.hasExt && a == st.extID && !eb.IsRope && !HasMark(eb.Text) {
 		return st.extend(ea, eb), true

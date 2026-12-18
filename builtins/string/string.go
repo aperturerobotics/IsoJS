@@ -130,28 +130,29 @@ const (
 	replaceTooLong
 )
 
-// replaceText splices template into the ASCII subject s at pat's first
-// match, or every match when all is set. With s and template ASCII, a code
+// appendReplaceText appends to dst the splice of template into the ASCII
+// subject s at pat's first match, or every match when all is set, and
+// returns dst unchanged when pat does not match or the result is too long. With s and template ASCII, a code
 // unit offset is a byte offset and no surrogate pairs across a join, so the
 // texts splice as bytes; a pattern with any non-ASCII text never matches. An
 // empty pattern matches at the start, or (for all) at every offset
-// including the end. Building stops once the result passes limit units
-// after a template.
-func replaceText(s, pat, template string, all bool, limit int) (string, replaceResult) {
+// including the end. Building stops once the result, with dst's bytes,
+// passes limit units after a template.
+func appendReplaceText(dst []byte, s, pat, template string, all bool, limit int) ([]byte, replaceResult) {
 	// Find the first match; with none, s is the result.
 	pos := strings.Index(s, pat)
 	if pos < 0 {
-		return "", replaceNone
+		return dst, replaceNone
 	}
 
-	// Copy each gap and expanded template, resuming after each match; an
-	// empty pattern resumes one byte on.
-	out := make([]byte, 0, len(s)+len(template))
+	// Copy each gap and expanded template into dst, resuming after each
+	// match; an empty pattern resumes one byte on.
+	out := slices.Grow(dst, len(s)+len(template))
 	last := 0
 	for pos >= 0 {
 		out = append(out, s[last:pos]...)
 		if out = expandText(out, template, s, pos, len(pat)); len(out) > limit {
-			return "", replaceTooLong
+			return dst, replaceTooLong
 		}
 		last = pos + len(pat)
 		next := last + max(0, 1-len(pat))
@@ -164,7 +165,7 @@ func replaceText(s, pat, template string, all bool, limit int) (string, replaceR
 	}
 
 	// As the unit path, the cap applies after each template, not the tail.
-	return string(append(out, s[last:]...)), replaceDone
+	return append(out, s[last:]...), replaceDone
 }
 
 // expandText is expandReplacement over ASCII text: template appended to out
