@@ -1547,7 +1547,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 				continue
 			}
 			st = v.execGetPropOp(f, op)
-		case OpGetPropLocal:
+		case OpGetPropLocal, OpGetLenLocal:
 			if p := v.ownPropIC(f, &v.Stack[base+int(op.A)], Atom(op.B), int(op.C)); p != nil {
 				v.Stack = append(v.Stack, p.Value)
 				continue
@@ -1871,7 +1871,7 @@ func (v *Vm) execOp(f *Frame, op *Op, resumable bool) execStatus {
 		return v.execJumpOp(f, op, resumable)
 
 	// Objects, arrays, properties, and strings.
-	case OpNewObject, OpNewLiteral, OpNewArray, OpArrayPush, OpGetProp, OpGetPropLocal, OpSetLocalGetProp,
+	case OpNewObject, OpNewLiteral, OpNewArray, OpArrayPush, OpGetProp, OpGetPropLocal, OpGetLenLocal, OpSetLocalGetProp,
 		OpLoadMethod, OpLoadMethodLocal, OpGetPropThis, OpSetProp, OpSetPropThis,
 		OpDelProp, OpGetElem, OpSetElem, OpSetElemDrop, OpDelElem, OpDefineField,
 		OpDefineElem, OpDefineMethod, OpConcat, OpTemplate:
@@ -2809,7 +2809,7 @@ func (v *Vm) execObjOp(f *Frame, op *Op) execStatus {
 		return v.execLoadMethod(f, op)
 	case OpGetPropThis:
 		return v.execGetPropThis(f, op)
-	case OpGetPropLocal:
+	case OpGetPropLocal, OpGetLenLocal:
 		objVal := v.Stack[f.Base+2+int(op.A)]
 		return v.execGetProp(f, objVal, Atom(op.B), int(op.C))
 	case OpSetLocalGetProp:

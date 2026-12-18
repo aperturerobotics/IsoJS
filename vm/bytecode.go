@@ -300,6 +300,10 @@ const (
 	OpLocalStore
 	// OpOptChain replaces a nullish top with undefined and jumps to A.
 	OpOptChain
+	// OpGetLenLocal is OpGetPropLocal reading the atom "length"; the engine
+	// picks it when translating so runHot answers a dense array's length
+	// without testing the atom on every other property read.
+	OpGetLenLocal
 
 	// OpDelElem deletes a computed member.
 	OpDelElem
