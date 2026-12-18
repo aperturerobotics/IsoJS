@@ -193,6 +193,11 @@ type Strings struct {
 	// clockBase is the sweeps' total growth of free, so clock counts every
 	// buffer push has handed out.
 	clockBase uint64
+	// typeofAtoms caches the atom of each typeof result, indexed by
+	// typeofKind, for typeofValue. Zero, a symbol's atom, marks a result not
+	// interned yet; no atom leaves Interned, so an entry stays valid. A
+	// cloned or restored table starts empty and fills again.
+	typeofAtoms [typeofCount]Atom
 	// keyAtoms caches, by StrID modulo its size, the atom a flat string's
 	// text is interned as, for keyAtom. An entry holds its StrID plus one,
 	// zero when empty. It stays valid while its string lives, since an

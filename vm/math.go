@@ -667,35 +667,69 @@ func abs(n int) int {
 	return n
 }
 
+// typeofKind numbers the results of typeof, indexing typeofNames.
+type typeofKind uint8
+
+const (
+	typeofUndefined typeofKind = iota
+	typeofObject
+	typeofBoolean
+	typeofNumber
+	typeofString
+	typeofSymbol
+	typeofBigint
+	typeofFunction
+	typeofCount
+)
+
+// typeofNames holds the text of each typeofKind.
+var typeofNames = [typeofCount]string{
+	"undefined", "object", "boolean", "number", "string", "symbol", "bigint", "function",
+}
+
 // typeofStr returns the ECMAScript typeof string for val.
 func (v *Vm) typeofStr(val Value) string {
+	return typeofNames[v.typeofOf(val)]
+}
+
+// typeofValue returns typeof val as a string value. Each result is interned
+// once per string table, so the operator skips Intern's scan and map lookup.
+func (v *Vm) typeofValue(val Value) Value {
+	k := v.typeofOf(val)
+	a := v.Atoms.typeofAtoms[k]
+	if a == 0 {
+		a = v.Atoms.Intern(typeofNames[k])
+		v.Atoms.typeofAtoms[k] = a
+	}
+	return v.AtomVal(a)
+}
+
+// typeofOf classifies val as the typeof operator does.
+func (v *Vm) typeofOf(val Value) typeofKind {
 	switch val.Kind {
-	case KindUndef, KindUninit:
-		return "undefined"
 	case KindNull:
-		return "object"
+		return typeofObject
 	case KindBool:
-		return "boolean"
+		return typeofBoolean
 	case KindNum:
-		return "number"
+		return typeofNumber
 	case KindStr:
-		return "string"
+		return typeofString
 	case KindSym:
-		return "symbol"
+		return typeofSymbol
 	case KindBig:
-		return "bigint"
+		return typeofBigint
 	case KindObj:
 		k := v.Heap.Get(val.Obj()).Kind
 		if k == ObjClosure || k == ObjNative || k == ObjBound {
-			return "function"
+			return typeofFunction
 		}
 		if k == ObjNamespace && !v.Heap.Get(val.Obj()).Ns().Root {
-			return "function"
+			return typeofFunction
 		}
-		return "object"
-	default:
-		return "undefined"
+		return typeofObject
 	}
+	return typeofUndefined
 }
 
 // boolNum converts a boolean to its numeric value, as ToNumber does.
