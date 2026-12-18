@@ -1,0 +1,10 @@
+a,b,c Symbol(Symbol.iterator),Symbol(Symbol.toStringTag)
+0,2,b,a 0,2,z,b,a
+{"a":1,"b":2,"c":3} 1
+{"a":1,"ro":6} false {"value":6,"writable":true,"enumerable":true,"configurable":true}
+{"a":2,"z":9,"b":3} {"a":0,"b":3}
+a,c Symbol(Symbol.toStringTag)
+{"x":1,"y":2} undefined true
+{"q":1,"r":2}
+13 11 1
+31700 1 101
