@@ -296,3 +296,31 @@ func TestArrayConstructorRejectsInvalidLength(t *testing.T) {
 		t.Fatalf("Array(3).length = %v, %v; want 3", sess.Format(val), err)
 	}
 }
+
+func TestLocalLengthReads(t *testing.T) {
+	// A local's .length translates to OpGetLenLocal, which answers dense
+	// arrays in the hot loop and reads every other receiver as a property.
+	sum := "function f(x) { let s = 0; for (let i = 0; i < 3; i++) { s += x.length } return s }; "
+	cases := []struct{ code, want string }{
+		{sum + "f([1, 2, 3, 4])", "12"},
+		{sum + "f([1, , 3])", "9"},
+		{sum + "let a = [1]; a.length = 5; f(a)", "15"},
+		{sum + "let a = []; a[100] = 1; f(a)", "303"},
+		{sum + "f('abcd')", "12"},
+		{sum + "f({length: 7})", "21"},
+		{sum + "f(new Uint8Array(2))", "6"},
+		{sum + "f(function (a, b) {})", "6"},
+		{"function g(a) { let n = 0; for (let i = 0; i < a.length; i++) { if (i < 3) a.push(i); n++ } return n }; g([0])", "4"},
+		{"let r; try { (function (x) { return x.length })(null) } catch (e) { r = e.constructor.name }; r", `"TypeError"`},
+	}
+	for _, tc := range cases {
+		sess := engine.NewSession(&bytes.Buffer{})
+		val, err := sess.Eval(tc.code)
+		if err != nil {
+			t.Fatalf("Eval(%q) failed: %v", tc.code, err)
+		}
+		if got := sess.Format(val); got != tc.want {
+			t.Fatalf("Eval(%q) = %s, want %s", tc.code, got, tc.want)
+		}
+	}
+}

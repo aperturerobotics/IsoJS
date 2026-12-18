@@ -137,6 +137,9 @@ func TranslateProgram(v *vm.Vm, prog *compiler.Program, atoms *compiler.Strings)
 			if err != nil {
 				return nil, err
 			}
+			if vop.Code == vm.OpGetPropLocal && vm.Atom(vop.B) == v.Names.Length {
+				vop.Code = vm.OpGetLenLocal
+			}
 			vp.Code[j] = vop
 		}
 		vm.MarkHotLoops(vp.Code)

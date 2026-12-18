@@ -242,9 +242,23 @@ hot:
 			}
 			copyWords(&stk[sp-2], p)
 			sp--
+		case OpGetLenLocal:
+			// A dense array's length is read here, with no call and no
+			// state stored; propLeaf's inline cache answers only ordinary
+			// objects, so answering arrays first keeps its order. Any
+			// other receiver reads length as OpGetPropLocal does.
+			if o := &stk[base+int(op.A)]; o.Kind == KindObj && sp < len(stk) {
+				if obj := v.Heap.Get(o.Obj()); obj.Kind == ObjArray && obj.Flags&FlagSparse == 0 {
+					stk[sp] = Value{Kind: KindNum, Num: float64(len(obj.Items))}
+					sp++
+					pc++
+					continue
+				}
+			}
+			fallthrough
 		case OpGetPropLocal:
-			// A dense array's length or an own inline cache hit pushes its
-			// value; anything else leaves to runFrames.
+			// An own inline cache hit pushes its value; anything else
+			// leaves to runFrames.
 			if sp == len(stk) {
 				break hot
 			}
@@ -795,7 +809,7 @@ func hotOp(c OpCode) bool {
 		OpDup, OpGetLocal2, OpDiv, OpDivI, OpSubLocalI, OpDecLocal, OpArithLocals, OpArithSetLocal,
 		OpLt, OpLe, OpGt, OpGe, OpStrictEq, OpStrictNe, OpLocalStore, OpJump, OpJumpIfFalse, OpJumpIfTrue,
 		OpJumpNullish, OpJumpUnlessI, OpJumpUnless, OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal,
-		OpForLoopLe, OpArithLocalI, OpGetElem, OpGetPropLocal, OpArithLocalLJump,
+		OpForLoopLe, OpArithLocalI, OpGetElem, OpGetPropLocal, OpGetLenLocal, OpArithLocalLJump,
 		OpGetProp, OpSetLocalGetProp, OpOptChain, OpJumpIfNotNullishKeep, OpSetProp, OpWriteKey, OpSetElem, OpSetElemDrop, OpDup2, OpConst, OpIterNext:
 		return true
 	}
