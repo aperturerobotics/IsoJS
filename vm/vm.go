@@ -331,6 +331,11 @@ type Vm struct {
 	// prototype's property lists where arraysWalked last found
 	// Symbol.iterator and next (protoSlot).
 	walkAt [2]int32
+
+	// keyAt is the position after the property keyLeaf last found, in
+	// whatever object it read; keyLeaf tries it first and checks its key,
+	// so any value is safe.
+	keyAt int32
 	// enumKeys is the own enumerable string keys forInKeys last listed for
 	// an ordinary object with a nonzero shape. A shape fixes them: shared
 	// shapes grow only by PropDefault keys (setProp, defineLiteral, record,
