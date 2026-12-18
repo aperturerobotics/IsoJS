@@ -340,6 +340,12 @@ type Vm struct {
 	// listed the shape shares the keys and only reads them. collect and
 	// RestoreSnapshot clear it, since either can renumber strings.
 	enumKeys enumCache
+	// forInSpare is a spent for-in record array the next for-in reuses, or
+	// NoID. Only the record's own slot ever held it, and a loop that ran it
+	// to the end cleared that slot (iterHotEnd), so nothing else refers to
+	// it. collect clears it before marking, so an unused spare is freed,
+	// and RestoreSnapshot clears it with the heap it named.
+	forInSpare Id
 	// indexAccessors is set for the rest of the run once any object gains an
 	// accessor property whose key is an array index (noteAccessor). Until
 	// then no prototype can hold a setter for an array element, so the
@@ -498,6 +504,8 @@ func assemble(host RunHost, limits Limits, atoms Strings) *Vm {
 		Start:   time.Now(),
 		Rng:     seed | 1,
 		bigints: make(map[string]Id),
+
+		forInSpare: NoID,
 		// No getter runs for a read yet.
 		getterRead: NoID,
 	}

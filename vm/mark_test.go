@@ -58,6 +58,7 @@ var markDecided = map[string]string{
 	"arraysUnwalked": "flag",
 	"walkAt":         "numbers: property list positions",
 	"enumKeys":       "cleared: collect drops it before freeing strings",
+	"forInSpare":     "cleared: collect drops it before marking",
 	"indexAccessors": "flag",
 	"CharStrs":       "root",
 	"CharVals":       "the CharStrs strings",

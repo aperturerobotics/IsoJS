@@ -845,6 +845,24 @@ func (v *Vm) forInKeys(src Value) []Value {
 	return v.enumKeys.keys
 }
 
+// forInRecord returns the private array a for-in loop steps keys through:
+// the spare a finished loop left, refilled, or a new array.
+func (v *Vm) forInRecord(keys []Value) Value {
+	// Take the spare, charging and marking the keys as newArray does.
+	if id := v.forInSpare; id != NoID {
+		v.forInSpare = NoID
+		v.chargeHeap(elementBytes * uint64(len(keys)))
+		v.markContainedAll(keys)
+		v.Heap.Get(id).Items = keys
+		return ObjValue(id)
+	}
+
+	// Otherwise mark a new array as a record, so its loop's end can spare it.
+	id := v.newArray(keys)
+	v.Heap.Get(id).Flags |= FlagForInRecord
+	return ObjValue(id)
+}
+
 // forInChainKeys lists the for-in keys of object id along a prototype chain
 // that lists keys of its own: a key a nearer object holds, listed or not,
 // hides the same key further along the chain.
