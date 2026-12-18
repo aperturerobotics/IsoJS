@@ -1,0 +1,25 @@
+plain {"k":1} true
+obj {"o":2} false
+prim {"k":1} {"k":1} {"k":1}
+fn function
+this {"a":1}
+dplain {"k":1,"d":2} true true
+dobj [7]
+dprim TypeError
+nosuper {}
+unbound ReferenceError
+throw body 1
+after {"ok":1}
+fieldthrow RangeError field
+field {"x":4,"y":5}
+dfield {"x":4,"y":5,"z":6,"w":11}
+nested body 2
+args [1,9,0,1,true] [1,2,2,4,true]
+nt [5,9,0,1,false] true
+getter {"x":4,"y":5}
+map [1,2]
+finally {"a":1}
+chain 51
+deep RangeError
+alive {"a":1}
+async {"a":1}
