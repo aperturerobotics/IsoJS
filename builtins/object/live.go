@@ -154,29 +154,18 @@ func liveKeys(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Valu
 	return keyArray(v, keys), nil
 }
 
-// shortList is the longest result keyArray and liveEntries build on the
-// stack and copy into the VM's shared element block, rather than giving
-// the array a list of its own.
+// shortList is the longest list of keys and values Object.values and
+// Object.entries collect on the stack before building their result.
 const shortList = 16
 
-// keyArray returns an array of keys as strings.
+// keyArray returns an array of keys as strings, built in place in storage
+// NewItems carves.
 func keyArray(v *jsvm.Vm, keys []jsvm.Atom) jsvm.Value {
-	// A long list is the array's own.
-	if len(keys) > shortList {
-		out := make([]jsvm.Value, len(keys))
-		for i, k := range keys {
-			out[i] = v.AtomVal(k)
-		}
-		return v.NewArray(out)
-	}
-
-	// A short one is built on the stack and carved from the shared block.
-	var buf [shortList]jsvm.Value
-	out := buf[:len(keys)]
+	out := v.NewItems(len(keys))
 	for i, k := range keys {
 		out[i] = v.AtomVal(k)
 	}
-	return jsvm.ObjValue(v.NewArrayCopy(out))
+	return v.NewArray(out)
 }
 
 // liveValues is Object.values.
@@ -214,17 +203,13 @@ func liveEntries(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.V
 		return jsvm.UndefValue(), err
 	}
 
-	// Pair each key with its value; a short list is built on the stack and
-	// carved from the shared block, as keyArray's is.
-	var buf [shortList]jsvm.Value
-	out := buf[:0]
-	if len(keys) > shortList {
-		out = make([]jsvm.Value, 0, len(keys))
-	}
+	// Pair each key with its value in the result's carved storage, as
+	// keyArray fills its own.
+	out := v.NewItems(len(keys))
 	for i, k := range keys {
-		out = append(out, jsvm.ObjValue(v.NewPair(v.AtomVal(k), vals[i])))
+		out[i] = jsvm.ObjValue(v.NewPair(v.AtomVal(k), vals[i]))
 	}
-	return jsvm.ObjValue(v.NewArrayCopy(out)), nil
+	return v.NewArray(out), nil
 }
 
 // liveAssign is Object.assign: every enumerable own property of each source,

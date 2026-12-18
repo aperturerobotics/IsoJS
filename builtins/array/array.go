@@ -505,7 +505,8 @@ func endLoop(v *vm.VM, out []vm.Value, looped bool) []vm.Value {
 
 // Join formats the elements of array id separated by sep, returning "" on cycles.
 func Join(v *vm.VM, id vm.Id, sep string) (string, error) {
-	return join(v, id, sep, nil)
+	b, err := appendJoin(v, nil, id, sep, nil)
+	return string(b), err
 }
 
 // joinFrame is an array being joined and the frame of the join that
@@ -516,73 +517,94 @@ type joinFrame struct {
 	up *joinFrame
 }
 
-// join is Join inside the joins of up.
-func join(v *vm.VM, id vm.Id, sep string, up *joinFrame) (string, error) {
-	// Detect re-entrant cycles and return an empty string per ECMAScript.
+// joinHint is the text size a join of n elements by sep reserves: a
+// separator and, for most elements, a character or two per element, up to
+// 4 KiB, so a join of small numbers or characters fills its buffer once and
+// one of many empty elements reserves no more than that before it grows.
+func joinHint(n int, sep string) int {
+	return min(n*(len(sep)+2), 4096)
+}
+
+// appendJoin appends the join of array id by sep to dst, inside the joins
+// of up, and returns the extended buffer. Nested arrays append to the same
+// buffer, so a join builds its text in one place.
+func appendJoin(v *vm.VM, dst []byte, id vm.Id, sep string, up *joinFrame) ([]byte, error) {
+	// Detect re-entrant cycles and append nothing per ECMAScript.
 	for f := up; f != nil; f = f.up {
 		if f.id == id {
-			return "", nil
+			return dst, nil
 		}
 	}
 	here := joinFrame{id: id, up: up}
 	if err := v.Densify(id); err != nil {
-		return "", err
+		return dst, err
 	}
 
 	// Join the elements, reading the items afresh on each step since a conversion
 	// can change the array. Null, undefined and holes join as nothing.
-	// The text holds a separator and, for most elements, a character or
-	// two per element, so it starts at that size up to 4 KiB: a join of
-	// small numbers or characters allocates its text once, and one of many
-	// empty elements reserves no more than that before it grows.
 	n := len(denseItems(v, id))
-	var b strings.Builder
-	b.Grow(min(n*(len(sep)+2), 4096))
+	b := slices.Grow(dst, joinHint(n, sep))
 	for i := 0; i < n; i++ {
 		var el vm.Value = vm.UndefVal()
 		if err := v.BudgetPoint(i, 1023); err != nil {
-			return "", err
+			return b, err
 		}
 		if cur := denseItems(v, id); i < len(cur) {
 			el = cur[i]
 		}
 		if i > 0 {
-			b.WriteString(sep)
+			b = append(b, sep...)
 		}
 		switch {
 		case el.IsNullish():
 			// null, undefined, and holes produce empty strings.
 		case el.Kind == vm.KindStr:
-			b.WriteString(v.Text(el.Str()))
+			b = append(b, v.Text(el.Str())...)
 		case el.Kind == vm.KindNum:
-			b.WriteString(vm.NumToString(el.Num))
-		case el.Kind == vm.KindObj:
-			if v.IsArray(el) {
-				nested, err := join(v, el.Obj(), ",", &here)
-				if err != nil {
-					return "", err
-				}
-				b.WriteString(nested)
-			} else {
-				s, err := v.ToString(el)
-				if err != nil {
-					return "", err
-				}
-				b.WriteString(s)
+			b = vm.AppendNumber(b, el.Num)
+		case el.Kind == vm.KindObj && v.IsArray(el):
+			var err error
+			if b, err = appendJoin(v, b, el.Obj(), ",", &here); err != nil {
+				return b, err
 			}
 		default:
 			s, err := v.ToString(el)
 			if err != nil {
-				return "", err
+				return b, err
 			}
-			b.WriteString(s)
+			b = append(b, s...)
 		}
-		if b.Len() > vm.MaxStringLen {
-			return "", v.ThrowRangeError("Invalid string length")
+		if len(b) > vm.MaxStringLen {
+			return b, v.ThrowRangeError("Invalid string length")
 		}
 	}
-	return b.String(), nil
+	return b, nil
 }
+
+// joinVal returns the join of array id by sep as a string value. A short
+// join is built on the stack and copied into the string table's text
+// block; a longer one is built in a buffer of its own that becomes the
+// string's text.
+func joinVal(v *vm.VM, id vm.Id, sep string) (vm.Value, error) {
+	// Choose the buffer by the reserved size.
+	if joinHint(len(denseItems(v, id)), sep) <= len(joinStack{}) {
+		var stack joinStack
+		b, err := appendJoin(v, stack[:0], id, sep, nil)
+		if err != nil {
+			return vm.UndefVal(), err
+		}
+		return v.BytesVal(b), nil
+	}
+	b, err := appendJoin(v, nil, id, sep, nil)
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	return v.OwnedBytesVal(b), nil
+}
+
+// joinStack is the stack buffer of a short join, the longest text the
+// string table copies into its text block.
+type joinStack [64]byte
 
 func aJoin(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Default separator to "," when omitted or undefined.
@@ -612,8 +634,7 @@ func joined(v *vm.VM, id vm.Id, sep vm.Value) (vm.Value, error) {
 		if err != nil {
 			return vm.UndefVal(), err
 		}
-		s, err := Join(v, id, text)
-		return v.StrVal(s), err
+		return joinVal(v, id, text)
 	}
 
 	// List the separator and the elements, nullish ones as "".

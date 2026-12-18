@@ -222,9 +222,12 @@ func (v *Vm) appendOwnKeys(dst []Atom, id Id, all bool) []Atom {
 		}
 	}
 
-	// Sort the property table's keys into integer, string and symbol keys.
+	// String keys go straight into out in table order, which is their
+	// insertion order; integer and symbol keys, which most objects lack,
+	// are set aside.
+	base := len(out)
 	var ints []indexKey
-	var strs, syms []Atom
+	var syms []Atom
 	for i := range obj.Props.List {
 		p := &obj.Props.List[i]
 		if !all && p.Flags&PropEnumerable == 0 {
@@ -241,22 +244,31 @@ func (v *Vm) appendOwnKeys(dst []Atom, id Id, all bool) []Atom {
 			ints = append(ints, indexKey{idx, p.Key})
 			continue
 		}
-		strs = append(strs, p.Key)
+		out = append(out, p.Key)
 	}
 
-	// Integer keys go in ascending order, then a function's length and name
-	// where psychoscript lists them, then strings, then symbols.
+	// Integer keys in ascending order, then an array's length or a
+	// function's length and name where psychoscript lists them, lead the
+	// strings: collect them and insert them before the strings in one move.
+	var leadBuf [4]Atom
+	lead := leadBuf[:0]
 	slices.SortFunc(ints, func(a, b indexKey) int { return cmp.Compare(a.idx, b.idx) })
 	for _, k := range ints {
-		out = append(out, k.key)
+		lead = append(lead, k.key)
 	}
 	if obj.Kind == ObjArray && all {
-		out = append(out, v.Names.Length)
+		lead = append(lead, v.Names.Length)
 	}
 	if obj.Kind == ObjClosure || obj.Kind == ObjNative {
-		out, strs = v.leadFunctionKeys(obj, out, strs, all)
+		var strs []Atom
+		lead, strs = v.leadFunctionKeys(obj, lead, out[base:], all)
+		out = out[:base+len(strs)]
 	}
-	out = append(out, strs...)
+	if len(lead) > 0 {
+		out = slices.Insert(out, base, lead...)
+	}
+
+	// Symbol keys come last.
 	if all {
 		out = append(out, syms...)
 	}
@@ -264,9 +276,9 @@ func (v *Vm) appendOwnKeys(dst []Atom, id Id, all bool) []Atom {
 }
 
 // leadFunctionKeys moves a function's length and name from strs to the end
-// of out, adding its virtual ones when all is set, since they are
-// never enumerable.
-func (v *Vm) leadFunctionKeys(obj *Obj, out, strs []Atom, all bool) ([]Atom, []Atom) {
+// of lead, adding its virtual ones when all is set, since they are never
+// enumerable. It filters strs in place and returns the rest.
+func (v *Vm) leadFunctionKeys(obj *Obj, lead, strs []Atom, all bool) ([]Atom, []Atom) {
 	// Take the real length and name out of strs in one pass.
 	var hasLength, hasName bool
 	rest := strs[:0]
@@ -289,12 +301,12 @@ func (v *Vm) leadFunctionKeys(obj *Obj, out, strs []Atom, all bool) ([]Atom, []A
 		_, hasName = v.funcVirtual(obj, v.Names.Name)
 	}
 	if hasLength {
-		out = append(out, v.Names.Length)
+		lead = append(lead, v.Names.Length)
 	}
 	if hasName {
-		out = append(out, v.Names.Name)
+		lead = append(lead, v.Names.Name)
 	}
-	return out, rest
+	return lead, rest
 }
 
 // IsIndexKey reports whether key is an array index, which JavaScript order
