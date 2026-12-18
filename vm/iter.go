@@ -90,7 +90,8 @@ func (v *Vm) newMapIter(id Id, kind IterKind) Value {
 // arrayWalked reports whether the VM may step array id itself: the
 // protector holds (see arraysWalked) and its Symbol.iterator is still
 // Array.prototype.values, or, in a realm without
-// the array builtins, absent.
+// the array builtins, absent. It runs no code: a Symbol.iterator getter on
+// the array or its chain answers false and runs once, in openIter.
 func (v *Vm) arrayWalked(id Id) bool {
 	// Read the array's iterator method once the protector holds.
 	if !v.arraysWalked() {
@@ -105,16 +106,28 @@ func (v *Vm) arrayWalked(id Id) bool {
 			return true
 		}
 	}
-	r := v.getProp(id, SymIterator, ObjValue(id))
-	if r.IsErr {
-		return false
+
+	// Find the method along the chain as getProp would, but never run a
+	// getter: a caller that gets false opens the iterator through openIter,
+	// which reads Symbol.iterator itself, and the language reads it once.
+	m := UndefValue()
+	for cur := id; cur != NoID && int(cur) < v.Heap.Len(); {
+		obj := v.Heap.Get(cur)
+		if p, ok := obj.Props.Get(SymIterator); ok {
+			if p.IsAccessor() {
+				return false
+			}
+			m = p.Value
+			break
+		}
+		cur = obj.Proto
 	}
 	if v.Realm.ArrayValues == NoID {
 		// A realm without the array builtins has no values function to
 		// compare with; an array with no iterator method of its own is walked.
-		return r.Value.Kind == KindUndef
+		return m.Kind == KindUndef
 	}
-	return r.Value.Kind == KindObj && r.Value.Obj() == v.Realm.ArrayValues
+	return m.Kind == KindObj && m.Obj() == v.Realm.ArrayValues
 }
 
 // walks reports whether the VM iterates src itself, as psychoscript's walks:
