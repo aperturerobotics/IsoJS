@@ -3,6 +3,7 @@ package vm
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"sync/atomic"
 )
 
@@ -53,8 +54,9 @@ func (t *Vm) Clone(host RunHost, limits Limits) *Vm {
 	v.RegExpFactory, v.TypedGet, v.TypedSet = t.RegExpFactory, t.TypedGet, t.TypedSet
 	v.BuiltinText = t.BuiltinText
 
-	// The copied heap brings any index accessor with it.
+	// The copied heap brings its accessors, and so their keys, with it.
 	v.indexAccessors = t.indexAccessors
+	v.accessorKeys = slices.Clone(t.accessorKeys)
 
 	// What the template made is the clone's built-ins.
 	v.SealBuiltins()

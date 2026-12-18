@@ -357,6 +357,11 @@ type Vm struct {
 	// element write fast path fills holes and appends without walking the
 	// chain.
 	indexAccessors bool
+	// accessorKeys has bit k set for the rest of the run once any object
+	// gains an accessor property whose key is atom k (noteAccessor). While
+	// key's bit is clear no prototype holds an accessor named key, so
+	// chainAccessor would find none and an add skips the chain walk.
+	accessorKeys []uint64
 	// CharStrs is the shared one character strings for the ASCII range.
 	CharStrs []StrID
 	// CharVals holds CharStrs as string Values, for a function returning one
@@ -2080,6 +2085,20 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 		return ErrRes(v.readOnlyError(key))
 	}
 
+	// An extensible ordinary object at a shared shape with a cached
+	// transition on key lacks key, since a shape's key sequence has no
+	// repeats, and while no object has held an accessor named key no
+	// prototype takes the write: add it along the transition, skipping the
+	// own lookup, the chain walk and the transition search below.
+	if obj.Kind == ObjOrdinary && flags&(FlagFrozen|FlagNonExtensible) == 0 && !v.mayBeAccessor(key) {
+		from, n := obj.Props.Shape, len(obj.Props.List)
+		if shapes := v.Heap.shapes; int(from) < len(shapes) && shapes[from].nextKey == key && int(shapes[from].keys) == n {
+			obj.Props.PushNew(key, val, PropDefault)
+			obj.Props.Shape = shapes[from].next
+			return Ok(val)
+		}
+	}
+
 	// An own property: call its setter or overwrite a writable value.
 	if p, ok := obj.Props.Get(key); ok {
 		if p.IsAccessor() {
@@ -2129,16 +2148,32 @@ func (v *Vm) inheritedAccessorWrite(proto, id Id, key Atom, val Value) (Res, boo
 	return v.accessorWrite(p, ObjValue(id), key, val), true
 }
 
-// noteAccessor records that an accessor property named key was made: one
-// named by an array index sets indexAccessors, which sends array hole and
-// append writes through setProp's prototype check.
+// noteAccessor records that an accessor property named key was made: it
+// sets key's bit in accessorKeys, and one named by an array index sets
+// indexAccessors, which sends array hole and append writes through
+// setProp's prototype check.
 func (v *Vm) noteAccessor(key Atom) {
+	// Mark the key, growing the set to reach it.
+	w := int(key / 64)
+	for len(v.accessorKeys) <= w {
+		v.accessorKeys = append(v.accessorKeys, 0)
+	}
+	v.accessorKeys[w] |= 1 << (key % 64)
+
+	// Note an index key once.
 	if v.indexAccessors {
 		return
 	}
 	if _, ok := v.Atoms.AtomIndex(key); ok {
 		v.indexAccessors = true
 	}
+}
+
+// mayBeAccessor reports whether any object has held an accessor property
+// named key in this run; false proves chainAccessor finds none for key.
+func (v *Vm) mayBeAccessor(key Atom) bool {
+	w := int(key / 64)
+	return w < len(v.accessorKeys) && v.accessorKeys[w]&(1<<(key%64)) != 0
 }
 
 // chainAccessor is the first property named key on the chain from proto when
