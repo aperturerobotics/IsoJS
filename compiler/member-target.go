@@ -104,7 +104,6 @@ func (c *bytecodeCompiler) compileMemberAssign(a *AssignExpr, m *MemberExpr) *Co
 	}
 	if jump != 0 {
 		skip := c.emit(Op{Code: jump})
-		c.emit(Op{Code: OpPop})
 		if err := c.compileNamed(a.Right, targetName(a.Left)); err != nil {
 			return err
 		}
@@ -254,7 +253,6 @@ func (c *bytecodeCompiler) compileSuperAssign(a *AssignExpr, m *MemberExpr) *Com
 	}
 	if jump != 0 {
 		skip := c.emit(Op{Code: jump})
-		c.emit(Op{Code: OpPop})
 		if err := c.compileNamed(a.Right, targetName(a.Left)); err != nil {
 			return err
 		}

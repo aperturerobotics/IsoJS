@@ -1123,12 +1123,13 @@ func TestBinaryOperators(t *testing.T) {
 	if binaryOpCode("??") != OpNop {
 		t.Fatalf("binaryOpCode of unknown op should be OpNop")
 	}
-	// Logical operators use keep-jumps.
+	// Logical operators use keep-jumps, which pop the left operand when they
+	// fall through, so no Pop follows them.
 	logical := map[string]OpCode{"&&": OpJumpIfFalseKeep, "||": OpJumpIfTrueKeep, "??": OpJumpIfNotNullishKeep}
 	for sym, want := range logical {
 		_, _, f := compileF(t, "function f(a, b) { return a "+sym+" b; }")
-		if !hasOp(f, want) || !hasOp(f, OpPop) {
-			t.Fatalf("%s: expected %v + Pop in %+v", sym, want, f.Code)
+		if !hasOp(f, want) || hasOp(f, OpPop) {
+			t.Fatalf("%s: expected %v and no Pop in %+v", sym, want, f.Code)
 		}
 		for _, other := range logical {
 			if other != want && hasOp(f, other) {
