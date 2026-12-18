@@ -43,6 +43,13 @@ type FuncProto struct {
 	Callees [][2]uint32
 	// ICSlots holds the inline cache slots of property reads.
 	ICSlots []ICSlot
+	// InstProps is, for a class constructor, the most own properties an
+	// instance it constructed as the new target held when construction
+	// returned, capped at maxInstProps. The base constructor reserves that
+	// many property slots in each new instance, so adding the fields and
+	// this.x writes never regrows the list. It is a hint: 0 reserves nothing,
+	// and a wrong value costs only capacity.
+	InstProps uint32
 	// Pos holds the source offset in Src of each instruction, parallel to
 	// Code, for the sites an error's stack names.
 	Pos []uint32

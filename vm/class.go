@@ -125,7 +125,11 @@ func (v *Vm) construct(f Value, args []Value) Res {
 		return ErrRes(v.notAConstructor(f))
 	}
 	if v.isClass(f) {
-		return v.constructClass(f.Obj(), f.Obj(), args)
+		r := v.constructClass(f.Obj(), f.Obj(), args)
+		if !r.IsErr && r.Value.Kind == KindObj {
+			v.noteInstProps(f.Obj(), r.Value.Obj())
+		}
+		return r
 	}
 	if o := v.Heap.Get(f.Obj()); o.Kind == ObjNative {
 		return v.callNativeUncounted(o.Native(), f.Obj(), UninitValue(), args)
@@ -144,13 +148,20 @@ func (v *Vm) constructClass(ctor, nt Id, args []Value) Res {
 		return v.runClosure(ObjValue(ctor), ctor, ObjValue(nt), args, true)
 	}
 
-	// Allocate the instance and define the class's fields on it.
+	// Allocate the instance of the new target's prototype.
 	protoID := v.Realm.ObjectProto
 	if p := v.getObjProp(nt, v.Names.Prototype); p.Kind == KindObj {
 		protoID = p.Obj()
 	}
-	instID, _ := v.newObject(protoID, ObjOrdinary)
+	instID, obj := v.newObject(protoID, ObjOrdinary)
 	inst := ObjValue(instID)
+
+	// Reserve the property slots the new target's instances have needed.
+	if cl := v.Heap.Get(nt).Closure(); cl != nil && cap(obj.Props.List) < int(cl.Proto.InstProps) {
+		obj.Props.List = v.Heap.literalProps(int(cl.Proto.InstProps))
+	}
+
+	// Define the class's fields on it.
 	if r := v.initFields(ctor, inst); r.IsErr {
 		return r
 	}
@@ -161,6 +172,21 @@ func (v *Vm) constructClass(ctor, nt Id, args []Value) Res {
 		return r
 	}
 	return Ok(inst)
+}
+
+// maxInstProps caps FuncProto.InstProps, so an instance that grew far past
+// its siblings, or an object a constructor body returned in its place,
+// reserves at most a slab carve in later instances.
+const maxInstProps = propSlabLen / 4
+
+// noteInstProps raises class ctor's InstProps to the own property count of
+// inst, the object constructing ctor as the new target gave.
+func (v *Vm) noteInstProps(ctor, inst Id) {
+	// Keep the largest count seen, up to the cap.
+	fp := v.Heap.Get(ctor).Closure().Proto
+	if n := len(v.Heap.Get(inst).Props.List); n > int(fp.InstProps) && n <= maxInstProps {
+		fp.InstProps = uint32(n)
+	}
 }
 
 // initFields runs class ctor's instance-field initializer on this.

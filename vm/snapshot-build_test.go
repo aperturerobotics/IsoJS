@@ -51,13 +51,17 @@ func TestSnapshotRefusesOtherBuilds(t *testing.T) {
 // TestSnapshotKeepsEveryProtoField checks that snapProto stores every
 // FuncProto field, so a restored function runs as the saved one did. A field
 // added to FuncProto without a snapshot counterpart fails here; ICSlots is
-// stored as its length, since cached shapes do not survive a restore.
+// stored as its length, since cached shapes do not survive a restore, and
+// InstProps, a size hint the restored run relearns, restores 0.
 func TestSnapshotKeepsEveryProtoField(t *testing.T) {
 	stored := reflect.TypeFor[snapProto]()
 	for f := range reflect.TypeFor[FuncProto]().Fields() {
 		name := f.Name
 		if name == "ICSlots" {
 			name = "ICLen"
+		}
+		if name == "InstProps" {
+			continue
 		}
 		if _, ok := stored.FieldByName(name); !ok {
 			t.Errorf("snapProto has no field for FuncProto.%s", f.Name)
