@@ -3097,7 +3097,11 @@ func (v *Vm) readProp(f *Frame, objVal Value, key Atom, icIdx int, frames bool) 
 		return v.throwOp(v.nullishRead(objVal, v.atomText(key)))
 	}
 	if objVal.Kind != KindObj {
-		return v.execGetPrimitive(objVal, key)
+		st := v.execGetPrimitive(objVal, key)
+		if st == execContinue && uint(icIdx) < uint(len(f.Func.ICSlots)) {
+			v.fillPrimIC(&f.Func.ICSlots[icIdx], objVal, key)
+		}
+		return st
 	}
 
 	// An ordinary object answers first from an own inline cache entry, the
@@ -3366,19 +3370,27 @@ func (v *Vm) ownWriteIC(f *Frame, objVal *Value, key Atom, icIdx int) *Prop {
 	return nil
 }
 
-// methodIC answers a method load of key on the object in objVal from f's
-// inline cache entry icIdx, own or prototype, or returns nil for
+// methodIC answers a method load of key on the object or primitive in objVal
+// from f's inline cache entry icIdx, own or prototype, or returns nil for
 // execLoadMethod to decide. execGetProp answers only an array's or a typed
 // view's length before this same cache check, so every other object key
 // gets the answer execGetProp would give.
 func (v *Vm) methodIC(f *Frame, objVal *Value, key Atom, icIdx int) *Prop {
-	if objVal.Kind != KindObj || key == v.Names.Length || uint(icIdx) >= uint(len(f.Func.ICSlots)) {
+	// A string's length is its own, and only a site with a slot can hit.
+	if key == v.Names.Length || uint(icIdx) >= uint(len(f.Func.ICSlots)) {
 		return nil
+	}
+
+	// A primitive, such as the string in s.trim(), reads its realm
+	// prototype's entry.
+	ic := &f.Func.ICSlots[icIdx]
+	if objVal.Kind != KindObj {
+		return v.primICHit(ic, objVal, key)
 	}
 
 	// An own entry, such as String.fromCharCode on its constructor, answers
 	// through the inlined ownICHit; only a prototype entry calls icHit.
-	ic, obj := &f.Func.ICSlots[icIdx], v.Heap.Get(objVal.Obj())
+	obj := v.Heap.Get(objVal.Obj())
 	if !ic.Proto {
 		return ownICHit(ic, obj, key)
 	}
@@ -3569,6 +3581,54 @@ func (v *Vm) pushGetterFrame(g Id, receiver Value) execStatus {
 		return v.throwOp(thrown)
 	}
 	return execContinue
+}
+
+// fillPrimIC records in ic a read of key that primitive val answered from
+// its realm prototype's own data property, as a prototype entry with no
+// shape: a primitive holds no own properties, so primICHit needs only the
+// holder's entry to hold. A string's length and index keys are its own and
+// never reach the prototype, so they are left alone, as is any key the
+// prototype does not hold as plain data.
+func (v *Vm) fillPrimIC(ic *ICSlot, val Value, key Atom) {
+	// Only a key the prototype answers can be cached.
+	if key == v.Names.Length {
+		return
+	}
+	if _, isIdx := v.Atoms.AtomIndex(key); isIdx {
+		return
+	}
+	proto := v.ProtoOf(val)
+	if proto == NoID {
+		return
+	}
+
+	// Cache the prototype's own data property for key.
+	h := v.Heap.Get(proto)
+	idx := h.Props.Find(key)
+	if idx < 0 || !isCachableData(&h.Props.List[idx]) {
+		return
+	}
+	*ic = ICSlot{Index: int32(idx), Holder: proto, Proto: true}
+}
+
+// primICHit answers a read of key on primitive val from ic's prototype
+// entry while the holder is still val's realm prototype and still holds key
+// as plain data at the recorded index, or returns nil. Every slot with a
+// prototype entry excludes length and index keys, as fillPrimIC and
+// fillProtoIC fill them, so a string's own keys never hit.
+func (v *Vm) primICHit(ic *ICSlot, val *Value, key Atom) *Prop {
+	// Only a shapeless prototype entry for val's own realm prototype holds.
+	if !ic.Proto || ic.Shape != 0 || ic.Holder == NoID || ic.Holder != v.ProtoOf(*val) {
+		return nil
+	}
+	h := v.Heap.Get(ic.Holder)
+	if uint(ic.Index) >= uint(len(h.Props.List)) {
+		return nil
+	}
+	if p := &h.Props.List[ic.Index]; p.Key == key && isCachableData(p) {
+		return p
+	}
+	return nil
 }
 
 // fillProtoIC records in ic a read of key that object id answers from its
