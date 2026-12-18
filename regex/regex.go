@@ -63,6 +63,22 @@ func (re *Regex) FindIn(units []uint16, start int, groups []Range) (Match, bool)
 	return re.report(m, start, groups)
 }
 
+// FindInASCII is FindIn over the ASCII text s, whose code units are its
+// bytes. The matcher widens s into an array it keeps between searches, so
+// a caller with a short ASCII subject neither decodes nor caches its units.
+// The cost is one pass over s per call, so a caller that searches one long
+// text many times should decode it once and call FindIn instead.
+func (re *Regex) FindInASCII(s string, start int, groups []Range) (Match, bool) {
+	// Widen the text into the matcher, then run it from start.
+	if start < 0 || start > len(s) {
+		return Match{}, false
+	}
+	m := takeMatcher(re.prog, input{right: len(s), full: re.fullUnicode}, re.unicode)
+	defer putMatcher(m)
+	m.widen(s)
+	return re.report(m, start, groups)
+}
+
 // report runs m, reset over its subject, from start and returns the match
 // with its ranges in groups as FindIn describes.
 func (re *Regex) report(m *matcher, start int, groups []Range) (Match, bool) {

@@ -112,6 +112,9 @@ type matcher struct {
 	steps int
 	// aborted is set once steps passes stepLimit; the match then fails.
 	aborted bool
+	// wide holds the units of an ASCII subject that widen copied in. It
+	// outlives the search, so the next ASCII search reuses its array.
+	wide []uint16
 }
 
 // stepLimit bounds the instructions one search runs, so a pattern with
@@ -158,6 +161,20 @@ func (m *matcher) reset() {
 	}
 }
 
+// widen sets m's subject to the ASCII text s, widened into m's own units
+// array, so an ASCII subject is searched without a units array of its own.
+func (m *matcher) widen(s string) {
+	m.wide = slices.Grow(m.wide[:0], len(s))[:len(s)]
+	for i := range len(s) {
+		m.wide[i] = uint16(s[i])
+	}
+	m.subject.units = m.wide
+}
+
+// spareWideCap bounds the widened units a spare matcher keeps, 128 KB, as
+// spareBacktrackCap bounds its backtrack stack.
+const spareWideCap = 1 << 16
+
 // spareBacktrackCap bounds the backtrack stack a spare matcher keeps, about
 // 1.2 MB, so one pathological search does not pin its peak for the program's
 // life.
@@ -169,6 +186,9 @@ func putMatcher(m *matcher) {
 	m.subject = input{}
 	if cap(m.bts) > spareBacktrackCap {
 		m.bts = nil
+	}
+	if cap(m.wide) > spareWideCap {
+		m.wide = nil
 	}
 	m.prog.spare.Store(m)
 }

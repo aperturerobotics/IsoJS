@@ -16,6 +16,14 @@ func (re *Regex) Scan(units []uint16) Scanner {
 	return Scanner{re: re, m: takeMatcher(re.prog, in, re.unicode)}
 }
 
+// ScanASCII is Scan over the ASCII text s, whose code units are its bytes,
+// widened once into the scan's matcher as FindInASCII widens it.
+func (re *Regex) ScanASCII(s string) Scanner {
+	m := takeMatcher(re.prog, input{right: len(s), full: re.fullUnicode}, re.unicode)
+	m.widen(s)
+	return Scanner{re: re, m: m}
+}
+
 // Find returns the match FindIn would at start, with its ranges in groups
 // when its capacity holds them.
 func (sc *Scanner) Find(start int, groups []Range) (Match, bool) {

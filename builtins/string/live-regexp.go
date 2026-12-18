@@ -550,7 +550,7 @@ func lMatchAll(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args [
 	// Collect every match from that position, leaving lastIndex alone, and return
 	// the values iterator.
 	sub := liveSubject(v, recv, s)
-	sc := r.d.re.Scan(sub.units)
+	sc := sub.scan(r.d.re)
 	defer sc.Close()
 	var groups [4]Range
 	out := takeValueList()
@@ -802,7 +802,7 @@ type matchWalk struct {
 
 // walk starts a matchWalk over sub from 0. Close its scanner when done.
 func (sub *subject) walk(re *Regex, sticky, fullUnicode bool) matchWalk {
-	return matchWalk{sc: re.Scan(sub.units), sticky: sticky, fullUnicode: fullUnicode}
+	return matchWalk{sc: sub.scan(re), sticky: sticky, fullUnicode: fullUnicode}
 }
 
 // next returns the next match in sub, the subject w started over, with its
@@ -857,7 +857,7 @@ func liveRegExpSplit(v *jsvm.Vm, recv jsvm.Value, s string, r reRef, lim uint32)
 	}
 
 	// Collect the pieces and capture groups between matches.
-	sc := re.Scan(sub.units)
+	sc := sub.scan(re)
 	defer sc.Close()
 	var groups [4]Range
 	p, q := 0, 0

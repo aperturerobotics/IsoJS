@@ -111,8 +111,11 @@ func lineTerminatorAt(s string, i int) (string, int) {
 
 // subject is a string prepared for matching by UTF-16 code units.
 type subject struct {
-	text  string
+	text string
+	// units are the text's code units, nil for a short ASCII text, whose
+	// bytes are its units; n is their count either way.
 	units []uint16
+	n     int
 	// ascii is set when text is all ASCII, so a code unit offset is also a
 	// byte offset into it.
 	ascii bool
@@ -171,34 +174,49 @@ func arrayOfValueList(v *jsvm.Vm, l *[]jsvm.Value) jsvm.Value {
 	return jsvm.ObjVal(arr)
 }
 
-// liveSubject prepares text s of the value x for matching. When x is a
-// string, its units come from the table's one entry subject cache, which a
-// loop of exec or test over one long string fills once instead of widening
-// the whole text on every call; other values widen s. The cached units are
-// never written, as no subject writes its units. It inlines, so a subject
-// that stays in its caller's frame stays off the heap.
+// liveSubject prepares text s of the value x for matching. A short ASCII
+// text keeps no units: the matcher widens its bytes into an array of its
+// own, so a test or exec on a new short string allocates nothing. Otherwise,
+// when x is a string, its units come from the table's one entry subject
+// cache, which a loop of exec or test over one long string fills once
+// instead of widening the whole text on every call; other values widen s.
+// The cached units are never written, as no subject writes its units. It
+// inlines, so a subject that stays in its caller's frame stays off the
+// heap.
 func liveSubject(v *jsvm.Vm, x jsvm.Value, s string) *subject {
-	// A string value is its own input, as psychoscript's match arrays hold
-	// the subject's StrId; inputVal builds one for any other value.
-	us, ascii := subjectUnits(v, x, s)
-	return &subject{text: s, units: us, ascii: ascii, input: x}
+	sub := subjectOf(v, x, s)
+	return &sub
 }
 
-// subjectUnits returns the units of text s of the value x for liveSubject,
-// and whether s is all ASCII: every code point past ASCII takes more bytes
-// than code units, so equal counts mean all ASCII.
-func subjectUnits(v *jsvm.Vm, x jsvm.Value, s string) ([]uint16, bool) {
+// subjectOf builds the subject liveSubject returns. A string value is its
+// own input, as psychoscript's match arrays hold the subject's StrId;
+// inputVal builds one for any other value. Whether s is all ASCII comes
+// from the string table for a string value, or from equal byte and unit
+// counts once s is widened.
+func subjectOf(v *jsvm.Vm, x jsvm.Value, s string) subject {
+	// A short ASCII text is matched from its bytes; a string value knows
+	// whether it is ASCII once measured.
+	if len(s) <= shortSubject && (x.Kind == jsvm.KindStr && v.Atoms.ASCII(x.Str()) || x.Kind != jsvm.KindStr && isASCII(s)) {
+		return subject{text: s, n: len(s), ascii: true, input: x}
+	}
+
+	// Anything else is decoded, a string value through the subject cache.
 	var us []uint16
 	if x.Kind == jsvm.KindStr {
 		us = v.Atoms.MatchUnits(x.Str())
 	} else {
 		us = units(s)
 	}
-	return us, len(us) == len(s)
+	return subject{text: s, units: us, n: len(us), ascii: len(us) == len(s), input: x}
 }
 
+// shortSubject is the longest ASCII subject matched from its bytes. A
+// search widens it whole, so a loop of exec over one long text decodes it
+// once into the subject cache instead.
+const shortSubject = 256
+
 // len returns the length of the subject in code units.
-func (s *subject) len() int { return len(s.units) }
+func (s *subject) len() int { return s.n }
 
 // slice returns the code units [a, b) of the subject, clamped to its length.
 func (s *subject) slice(a, b int) string {
@@ -216,7 +234,7 @@ func (s *subject) slice(a, b int) string {
 	// not hold the whole subject's text alive.
 	switch {
 	case s.ascii && b-a == 1:
-		return unitString(s.units[a])
+		return unitString(uint16(s.text[a]))
 	case s.ascii:
 		return strings.Clone(s.text[a:b])
 	}
@@ -248,7 +266,18 @@ func (s *subject) advance(i int, fullUnicode bool) int {
 // find returns the leftmost match of re at or after the code unit start,
 // with its ranges in groups when they fit, as Regex.FindIn does.
 func (s *subject) find(re *Regex, start int, groups []Range) (Match, bool) {
+	if s.units == nil {
+		return re.FindInASCII(s.text, start, groups)
+	}
 	return re.FindIn(s.units, start, groups)
+}
+
+// scan starts a scan of re over the subject, as Regex.Scan does.
+func (s *subject) scan(re *Regex) regex.Scanner {
+	if s.units == nil {
+		return re.ScanASCII(s.text)
+	}
+	return re.Scan(s.units)
 }
 
 // ---------- String methods taking a pattern ----------
