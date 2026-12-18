@@ -262,8 +262,23 @@ hot:
 			if sp == len(stk) {
 				break hot
 			}
+
+			// An ordinary object's own data property that the cache entry
+			// still names is read here, with no call and no state stored,
+			// as ownPropIC answers it; propLeaf answers the rest.
+			o := &stk[base+int(op.A)]
+			if o.Kind == KindObj && uint(op.C) < uint(len(f.Func.ICSlots)) {
+				if obj := v.Heap.Get(o.Obj()); obj.Kind == ObjOrdinary {
+					if p := ownICHit(&f.Func.ICSlots[op.C], obj, Atom(op.B)); p != nil {
+						copyWords(&stk[sp], &p.Value)
+						sp++
+						pc++
+						continue
+					}
+				}
+			}
 			f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
-			p := v.propLeaf(f, &stk[base+int(op.A)], Atom(op.B), int(op.C))
+			p := v.propLeaf(f, o, Atom(op.B), int(op.C))
 			pc, budget, sp = f.PC, v.budget, len(v.Stack)
 			if p.Kind == KindUninit {
 				break hot
