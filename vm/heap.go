@@ -22,6 +22,8 @@ type Heap struct {
 	nativeSlab slab[NativeData]
 	// promiseSlab is the block newPromiseData carves promise states from.
 	promiseSlab slab[PromiseData]
+	// failureSlab is the block newFailure carves error failure records from.
+	failureSlab slab[Failure]
 	// accs holds the accessor halves properties refer to by index. Its
 	// entries are never written, so a clone shares them; between
 	// collections it only grows, and compactAccessors replaces it with the
@@ -209,6 +211,16 @@ func (h *Heap) newPromiseData() *PromiseData {
 	pd := &h.promiseSlab.carve(1)[:1][0]
 	pd.Status = PromisePending
 	return pd
+}
+
+// newFailure returns a failure record of kind with message msg, carved from
+// a shared block so a loop that throws shares one allocation per block. The
+// record is never written after it is set on an error, and the pinned memory
+// reasoning of literalProps applies.
+func (h *Heap) newFailure(kind DiagnosticKind, msg string) *Failure {
+	f := &h.failureSlab.carve(1)[:1][0]
+	f.Kind, f.Message = kind, msg
+	return f
 }
 
 // Shape numbers below uniqueShapes are shared: each indexes its node in
