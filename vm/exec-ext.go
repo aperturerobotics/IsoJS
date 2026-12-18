@@ -321,7 +321,7 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		if v.isPromise(base) {
 			return v.pushRes(v.getProp(base.Obj(), Atom(op.A), base))
 		}
-		return v.execGetProp(f, base, Atom(op.A), -1)
+		return v.execGetProp(f, base, Atom(op.A), int(op.B))
 	case OpObjRest:
 		// The keys are already keys: static names or ToKey results.
 		n := len(v.Stack) - int(op.A)
