@@ -201,6 +201,35 @@ func denseItems(v *vm.VM, id vm.Id) []vm.Value {
 	return v.Obj(id).Items
 }
 
+// numAt returns the index of the first item at or after from that is the
+// number x, or -1. A NaN x matches a NaN item only when nan is set, as
+// SameValueZero does for includes; StrictEq for indexOf never matches it.
+// Zeros of either sign match each other under both. A hole, undefined and
+// every other kind differ from a number, so the scan reads only each item's
+// kind and number instead of calling the generic equality per item.
+func numAt(items []vm.Value, from int, x float64, nan bool) int {
+	// A NaN target looks for a NaN item, if it may match one at all.
+	if x != x {
+		if !nan {
+			return -1
+		}
+		for i := from; i < len(items); i++ {
+			if items[i].Kind == vm.KindNum && items[i].Num != items[i].Num {
+				return i
+			}
+		}
+		return -1
+	}
+
+	// Any other number compares equal by value.
+	for i := from; i < len(items); i++ {
+		if items[i].Kind == vm.KindNum && items[i].Num == x {
+			return i
+		}
+	}
+	return -1
+}
+
 func undefHole(val vm.Value) vm.Value {
 	if val.IsUninit() {
 		return vm.UndefVal()
@@ -716,8 +745,13 @@ func aIncludes(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, err
 		return vm.UndefVal(), err
 	}
 
-	// Scan the items, then a sparse array's far elements and its holes.
+	// A number target in a dense array needs only the items' numbers.
 	items := denseItems(v, id)
+	if target.Kind == vm.KindNum && !v.IsSparse(id) {
+		return vm.BoolVal(numAt(items, from, target.Num, true) >= 0), nil
+	}
+
+	// Scan the items, then a sparse array's far elements and its holes.
 	held := 0
 
 	// Scan elements from the clamped starting index.
@@ -780,7 +814,14 @@ func aIndexOf(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 	if err != nil {
 		return vm.UndefVal(), err
 	}
+
+	// A number target in a dense array needs only the items' numbers.
 	items := denseItems(v, id)
+	if target.Kind == vm.KindNum && !v.IsSparse(id) {
+		return vm.NumVal(float64(numAt(items, from, target.Num, false))), nil
+	}
+
+	// Scan the items, then a sparse array's far elements.
 	for i := from; i < len(items); i++ {
 		if !items[i].IsUninit() && v.StrictEq(items[i], target) {
 			return vm.NumVal(float64(i)), nil
