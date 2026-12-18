@@ -324,3 +324,29 @@ func TestLocalLengthReads(t *testing.T) {
 		}
 	}
 }
+
+func TestHotOwnPropReads(t *testing.T) {
+	// A local's property read in a hot loop answers an own data property
+	// from the inline cache, and a changed shape, accessor, deletion or
+	// prototype read still answers as the property lookup does.
+	loop := "function f(rs) { let s = 0; for (let i = 0; i < rs.length; i++) { const o = rs[i]; s += o.x } return s }; "
+	cases := []struct{ code, want string }{
+		{loop + "f([{x: 1}, {x: 2}, {x: 3}])", "6"},
+		{loop + "f([{x: 1}, {y: 0, x: 2}, {x: 3}])", "6"},
+		{loop + "f([{x: 1}, {get x() { return 10 }}, {x: 3}])", "14"},
+		{loop + "let p = {x: 1}; let q = {x: 5}; delete q.x; f([p, q, p])", "NaN"},
+		{loop + "let b = {x: 4}; f([{x: 1}, Object.create(b), {x: 1}])", "6"},
+		{loop + "let o = {x: 1}; let rs = [o, o, o]; Object.defineProperty(o, 'x', {get() { return 2 }}); f(rs)", "6"},
+		{loop + "f([{x: 1}, 5, 'x', {x: 1}])", "NaN"},
+	}
+	for _, tc := range cases {
+		sess := engine.NewSession(&bytes.Buffer{})
+		val, err := sess.Eval(tc.code)
+		if err != nil {
+			t.Fatalf("Eval(%q) failed: %v", tc.code, err)
+		}
+		if got := sess.Format(val); got != tc.want {
+			t.Fatalf("Eval(%q) = %s, want %s", tc.code, got, tc.want)
+		}
+	}
+}
