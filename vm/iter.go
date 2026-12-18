@@ -978,6 +978,16 @@ func (v *Vm) arrayRecord(at int) bool {
 	return v.Stack[at+1].Kind == KindNum && v.Stack[at].Kind == KindObj
 }
 
+// arrayRecordDone reports whether the array record at at stands past its
+// array's end with no sparse tail, where stepArrayRecord reports done.
+func (v *Vm) arrayRecordDone(at int) bool {
+	if !v.arrayRecord(at) {
+		return false
+	}
+	t := v.Heap.Get(v.Stack[at].Obj())
+	return t.Flags&FlagSparse == 0 && int(v.Stack[at+1].Num) >= len(t.Items)
+}
+
 // stepArrayRecord steps the open array record at stack position at: the
 // element at its position, advancing it, or ok false at the array's end.
 func (v *Vm) stepArrayRecord(at int) (Value, bool) {
