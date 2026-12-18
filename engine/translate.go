@@ -353,6 +353,8 @@ var opCodeTable = map[compiler.OpCode]vm.OpCode{
 	compiler.OpNewArray:             vm.OpNewArray,
 	compiler.OpArrayPush:            vm.OpArrayPush,
 	compiler.OpArraySpread:          vm.OpArraySpread,
+	compiler.OpArgPush:              vm.OpArgPush,
+	compiler.OpArgSpread:            vm.OpArgSpread,
 	compiler.OpObjectSpread:         vm.OpObjectSpread,
 	compiler.OpGetProp:              vm.OpGetProp,
 	compiler.OpGetPropW:             vm.OpGetPropW,

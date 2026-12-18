@@ -1069,15 +1069,17 @@ func TestNewExpressions(t *testing.T) {
 	if !ok || op.A != 0 {
 		t.Fatalf("expected OpNew A=0, got %+v", f.Code)
 	}
-	// new with spread builds an array and uses OpNewSpread.
-	_, _, f = compileF(t, "function f(C, xs, a) { return new C(a, ...xs); }")
-	requireOps(t, f, "new spread", OpNewArray, OpArrayPush, OpArraySpread, OpNewSpread)
-	if hasOp(f, OpNew) || hasOp(f, OpCallSpread) {
-		t.Fatalf("spread new must not emit OpNew/OpCallSpread")
+	// new with spread pushes its arguments under a count and uses
+	// OpNewSpread, building no arguments array.
+	_, _, f = compileF(t, "function f(C, xs, a) { return new C(a, ...xs, a); }")
+	requireOps(t, f, "new spread", OpArgSpread, OpArgPush, OpNewSpread)
+	if hasOp(f, OpNew) || hasOp(f, OpCallSpread) || hasOp(f, OpNewArray) || hasOp(f, OpArraySpread) {
+		t.Fatalf("spread new must not emit OpNew/OpCallSpread or an array")
 	}
+
 	// Call with spread uses CallSpread; optional call uses OptCall.
 	_, _, f = compileF(t, "function f(g, xs) { g(...xs); g?.(1); }")
-	requireOps(t, f, "call spread", OpCallSpread, OpOptCall)
+	requireOps(t, f, "call spread", OpArgSpread, OpCallSpread, OpOptCall)
 	// Member callee.
 	_, _, f = compileF(t, "function f(ns) { return new ns.Ctor(1); }")
 	op, _ = findOp(f, OpNew)

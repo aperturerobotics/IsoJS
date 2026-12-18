@@ -304,20 +304,9 @@ func (c *bytecodeCompiler) compileSuperCall(args []Expr) *CompileError {
 		return nil
 	}
 
-	// Gather spread arguments into one array.
-	c.emit(Op{Code: OpNewArray, A: 0})
-	for _, a := range args {
-		if sp, ok := a.(*SpreadExpr); ok {
-			if err := c.compileExpr(sp.Arg); err != nil {
-				return err
-			}
-			c.emitAt(sp.Sp.Start, Op{Code: OpArraySpread})
-		} else {
-			if err := c.compileExpr(a); err != nil {
-				return err
-			}
-			c.emit(Op{Code: OpArrayPush})
-		}
+	// Push the spread arguments and their count.
+	if err := c.compileSpreadArgs(args); err != nil {
+		return err
 	}
 	c.emit(Op{Code: OpSuperCall, A: math.MaxUint32, B: f.ntLocal})
 	c.bindSuperThis(f)

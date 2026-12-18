@@ -389,10 +389,19 @@ func (v *Vm) initStatic() (Value, bool) {
 	return UndefValue(), true
 }
 
+// superArgc returns the argument count of super call op: its A operand, or
+// the count a spread call leaves on top of its arguments, which it pops.
+func (v *Vm) superArgc(op *Op) int {
+	if op.A == math.MaxUint32 {
+		return int(v.pop().Num)
+	}
+	return int(op.A)
+}
+
 // superCall is OpSuperCall in derived constructor frame f: it pops A
-// arguments, or one array of them when A is MaxUint32, constructs the running
-// constructor's parent for the new target in local B, binds the instance as
-// this, defines the class's fields on it and pushes it. A class parent runs
+// arguments, or a count and that many when A is MaxUint32, constructs the
+// running constructor's parent for the new target in local B, binds the
+// instance as this, defines the class's fields on it and pushes it. A class parent runs
 // as a FrameKindSuper frame of the loop, and superDone binds its result when
 // it returns; any other parent runs nested here.
 func (v *Vm) superCall(f *Frame, op *Op) execStatus {
@@ -402,39 +411,21 @@ func (v *Vm) superCall(f *Frame, op *Op) execStatus {
 	parent := v.Heap.Get(callee.Obj()).Proto
 
 	// A class parent gets its frame at the arguments: the parent goes in a
-	// slot opened below them, or below the items of their spread array.
+	// slot opened below them.
 	if parent != NoID && nt.Kind == KindObj && v.isClass(ObjValue(parent)) {
-		var fpos, argc int
-		if op.A == math.MaxUint32 {
-			a := v.pop()
-			fpos = len(v.Stack)
-			v.push(ObjValue(parent))
-			if a.Kind == KindObj {
-				items := v.Heap.Get(a.Obj()).Items
-				v.Stack = append(v.Stack, items...)
-				argc = len(items)
-			}
-		} else {
-			argc = int(op.A)
-			fpos = len(v.Stack) - argc
-			v.reserve()
-			copy(v.Stack[fpos+1:], v.Stack[fpos:len(v.Stack)-1])
-			v.Stack[fpos] = ObjValue(parent)
-		}
+		argc := v.superArgc(op)
+		fpos := len(v.Stack) - argc
+		v.reserve()
+		copy(v.Stack[fpos+1:], v.Stack[fpos:len(v.Stack)-1])
+		v.Stack[fpos] = ObjValue(parent)
 		return v.pushConstructFrame(parent, nt.Obj(), fpos, argc, FrameKindSuper)
 	}
 
 	// Pop the arguments for a nested run.
-	var args []Value
-	if op.A == math.MaxUint32 {
-		if a := v.pop(); a.Kind == KindObj {
-			args = append(args, v.Heap.Get(a.Obj()).Items...)
-		}
-	} else {
-		n := len(v.Stack) - int(op.A)
-		args = append(args, v.Stack[n:]...)
-		v.Stack = v.Stack[:n]
-	}
+	argc := v.superArgc(op)
+	n := len(v.Stack) - argc
+	args := append([]Value(nil), v.Stack[n:]...)
+	v.Stack = v.Stack[:n]
 
 	// An Error type builds its error and the error takes the new target's
 	// prototype; any other parent is refused.

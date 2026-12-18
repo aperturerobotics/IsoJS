@@ -38,6 +38,11 @@ const (
 // done.
 const IterNextLoop uint8 = 1
 
+// RestArgs in OpRest's Flags, matching compiler.RestArgs, pushes the frame's
+// extra arguments and their count, a spread argument list for OpSuperCall,
+// in place of a rest array.
+const RestArgs uint8 = 1
+
 // LoadThisUndef in OpGetLocal's, OpSetLocal's or OpGetUpval's Flags, matching
 // compiler.LoadThisUndef, pushes an undefined receiver after the value: a
 // plain call's callee and this in one dispatch.

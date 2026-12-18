@@ -332,7 +332,8 @@ const (
 	OpThis
 	// OpCallee pushes the running function.
 	OpCallee
-	// OpRest pushes an array of the arguments from index A on.
+	// OpRest pushes an array of the arguments from index A on; with RestArgs
+	// in Flags it pushes the extra arguments themselves and their count.
 	OpRest
 	// OpArguments pushes the arguments object.
 	OpArguments
@@ -397,10 +398,18 @@ const (
 	OpArraySpread
 	// OpObjectSpread copies the top's own enumerable properties into the object under it.
 	OpObjectSpread
-	// OpCallSpread calls with an arguments array.
+	// OpCallSpread calls with the arguments above the callee and receiver,
+	// their count on top: f this args.. count -> result.
 	OpCallSpread
-	// OpNewSpread constructs with an arguments array.
+	// OpNewSpread constructs with the arguments above the callee, their count
+	// on top.
 	OpNewSpread
+	// OpArgPush moves the top below the argument count under it and adds one
+	// to the count: args.. count val -> args.. val count+1.
+	OpArgPush
+	// OpArgSpread pushes the iterated top's values below the argument count
+	// under it and adds their number to the count.
+	OpArgSpread
 	// OpForIn opens a for-in key iterator of the top into slot A.
 	OpForIn
 	// OpGetIter pops an iterable and pushes an iterator over its values.
@@ -460,7 +469,7 @@ const (
 	OpHome
 	// OpSuperBind pops a value and makes it this; a derived constructor's prologue uninitializes this with it.
 	OpSuperBind
-	// OpSuperCall pops A arguments, or an array of them when A is MaxUint32, constructs the parent for the new target in local B, binds this and pushes it.
+	// OpSuperCall pops A arguments, or a count and that many when A is MaxUint32, constructs the parent for the new target in local B, binds this and pushes it.
 	OpSuperCall
 	// OpGetSuper reads super member atom A: [home, this, (key)] -> [v, (this)]. Byte flags: SuperKeep, SuperComputed.
 	OpGetSuper

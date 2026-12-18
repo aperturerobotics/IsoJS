@@ -4093,6 +4093,13 @@ func (v *Vm) execCallOp(f *Frame, op *Op) execStatus {
 	case OpCallee:
 		v.push(v.Stack[f.Base])
 	case OpRest:
+		// A default derived constructor passes its arguments to super() as
+		// they are; a rest parameter gets an array of them.
+		if op.Flags == RestArgs {
+			v.Stack = append(v.Stack, f.Extra...)
+			v.push(NumValue(float64(len(f.Extra))))
+			break
+		}
 		v.push(ObjValue(v.NewArrayCopy(f.Extra)))
 	case OpArguments:
 		v.push(v.newArguments(f))
