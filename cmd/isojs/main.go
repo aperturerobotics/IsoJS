@@ -21,7 +21,7 @@ func main() {
 // run executes the command with args (without the program name) and returns
 // its exit status.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	// Parse the command line flags.
+	// Define the command line flags.
 	fs := flag.NewFlagSet("isojs", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	evalExpr := fs.String("e", "", "evaluate a JavaScript expression and exit")
@@ -29,6 +29,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	timeoutMS := fs.Uint64("timeout-ms", *defaults.TimeoutMS, "execution timeout per run in milliseconds (0 for none)")
 	maxHeapMiB := fs.Uint64("max-heap", *defaults.MaxHeapBytes>>20, "heap limit in MiB (0 for none)")
 	maxSteps := fs.Uint64("max-steps", 0, "step limit per run (0 for none)")
+	collect := fs.Bool("collect", false, "reclaim unreachable objects and strings during each run")
+
+	// Read the flags into the session limits.
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0
@@ -36,6 +39,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	limits := limitsFromFlags(*timeoutMS, *maxHeapMiB, *maxSteps)
+	limits.Collect = *collect
 
 	// Create the session that evaluates every input.
 	newSession := func() *engine.Session {
@@ -154,6 +158,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 // limitsFromFlags builds the session limits from the flag values: the timeout
 // in milliseconds, the heap cap in MiB and the step cap, where zero means none.
 func limitsFromFlags(timeoutMS, maxHeapMiB, maxSteps uint64) vm.Limits {
+	// Set each limit whose flag is nonzero.
 	var limits vm.Limits
 	if timeoutMS > 0 {
 		limits.TimeoutMS = &timeoutMS
