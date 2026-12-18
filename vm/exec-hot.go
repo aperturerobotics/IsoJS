@@ -289,8 +289,21 @@ hot:
 			// Store the receiver in local A, then read as OpGetProp; on a
 			// miss runFrames repeats the store, which is harmless.
 			copyWords(&stk[base+int(op.A)], &stk[sp-1])
+
+			// An own cached data property is read here, as in
+			// OpGetPropLocal; propLeaf answers the rest.
+			o := &stk[sp-1]
+			if o.Kind == KindObj && uint(op.C) < uint(len(f.Func.ICSlots)) {
+				if obj := v.Heap.Get(o.Obj()); obj.Kind == ObjOrdinary {
+					if p := ownICHit(&f.Func.ICSlots[op.C], obj, Atom(op.B)); p != nil {
+						copyWords(o, &p.Value)
+						pc++
+						continue
+					}
+				}
+			}
 			f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
-			p := v.propLeaf(f, &stk[sp-1], Atom(op.B), int(op.C))
+			p := v.propLeaf(f, o, Atom(op.B), int(op.C))
 			pc, budget, sp = f.PC, v.budget, len(v.Stack)
 			if p.Kind == KindUninit {
 				break hot
@@ -310,9 +323,19 @@ hot:
 			}
 		case OpGetProp:
 			// The same read on the receiver the stack holds, which the
-			// value replaces.
+			// value replaces; an own cached data property is read here.
+			o := &stk[sp-1]
+			if o.Kind == KindObj && uint(op.B) < uint(len(f.Func.ICSlots)) {
+				if obj := v.Heap.Get(o.Obj()); obj.Kind == ObjOrdinary {
+					if p := ownICHit(&f.Func.ICSlots[op.B], obj, Atom(op.A)); p != nil {
+						copyWords(o, &p.Value)
+						pc++
+						continue
+					}
+				}
+			}
 			f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
-			p := v.propLeaf(f, &stk[sp-1], Atom(op.A), int(op.B))
+			p := v.propLeaf(f, o, Atom(op.A), int(op.B))
 			pc, budget, sp = f.PC, v.budget, len(v.Stack)
 			if p.Kind == KindUninit {
 				break hot
