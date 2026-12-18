@@ -110,24 +110,29 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 				return v.throwOp(errVal)
 			}
 		}
+	case OpArgPush:
+		// Slide the argument below its count and count it, capped at the
+		// array length cap as the arguments array it once went into was.
+		top := len(v.Stack) - 1
+		count := v.Stack[top-1].Num
+		if count >= float64(v.caps.arrayLen) {
+			return v.throwOp(v.RangeError("Invalid array length"))
+		}
+		v.Stack[top-1] = v.Stack[top]
+		v.Stack[top] = NumValue(count + 1)
+	case OpArgSpread:
+		return v.execArgSpread()
 	case OpCallSpread, OpNewSpread:
-		// The arguments array is the compiler's own, built on the operand
-		// stack just before this op and unreachable by the program, so its
-		// items are laid out above the callee (and the receiver of a call)
-		// as a plain call's arguments are, and the call or construction
-		// runs as the plain instruction would: a closure or class body as
-		// a frame of this loop, a borrowing native on the operand stack.
-		argsVal := v.pop()
-		var args []Value
-		if argsVal.Kind == KindObj {
-			a := v.Heap.Get(argsVal.Obj())
-			args, a.Items = a.Items, nil
-		}
-		v.Stack = append(v.Stack, args...)
+		// The arguments already lie above the callee (and the receiver of a
+		// call) as a plain call's do, under their count, so the call or
+		// construction runs as the plain instruction would: a closure or
+		// class body as a frame of this loop, a borrowing native on the
+		// operand stack.
+		argc := int(v.pop().Num)
 		if op.Code == OpNewSpread {
-			return v.execNewInstruction(len(args))
+			return v.execNewInstruction(argc)
 		}
-		return v.execCallInstruction(len(args))
+		return v.execCallInstruction(argc)
 
 	// Iterators and for-in / for-of.
 	case OpForIn:
@@ -1004,4 +1009,55 @@ func (v *Vm) ForOf(src Value, each func(Value) error) error {
 			return err
 		}
 	}
+}
+
+// execArgSpread runs OpArgSpread: it steps the source on top to its end and
+// pushes its values below the argument count under it, adding their number
+// to the count. The arguments are capped at the array length cap, as the
+// array they once went into was; a source stepped in its spread frame checks
+// only its own list, as OpArraySpread's does.
+func (v *Vm) execArgSpread() execStatus {
+	// Take the source and the count.
+	src := v.pop()
+	count := int(v.pop().Num)
+	if errVal := v.densifyWalked(src); errVal != nil {
+		return v.throwOp(*errVal)
+	}
+
+	// A dense array the VM walks itself spreads its items as they are,
+	// holes as undefined, as OpArraySpread spreads it.
+	if src.Kind == KindObj && v.spreadsDirect(src.Obj()) {
+		items := v.Heap.Get(src.Obj()).Items
+		if count+len(items) > v.caps.arrayLen {
+			return v.throwOp(v.RangeError("Invalid array length"))
+		}
+		at := len(v.Stack)
+		v.Stack = append(v.Stack, items...)
+		for i := at; i < len(v.Stack); i++ {
+			if v.Stack[i].Kind == KindUninit {
+				v.Stack[i] = UndefValue()
+			}
+		}
+		v.push(NumValue(float64(count + len(items))))
+		return execContinue
+	}
+
+	// Any other source collects its values first.
+	byCall := v.spreadsByCall(src)
+	it, next, errVal := v.openIter(src, iterSpread)
+	if errVal != nil {
+		return v.throwOp(*errVal)
+	}
+	items, errVal := v.iterCollect(it, next, count, byCall)
+	if errVal != nil {
+		return v.throwOp(*errVal)
+	}
+
+	// Then pushes them, unchecked when its spread frame collected them.
+	if !byCall && count+len(items) > v.caps.arrayLen {
+		return v.throwOp(v.RangeError("Invalid array length"))
+	}
+	v.Stack = append(v.Stack, items...)
+	v.push(NumValue(float64(count + len(items))))
+	return execContinue
 }

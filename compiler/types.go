@@ -515,6 +515,12 @@ const (
 	OpArrayPush
 	// OpArraySpread appends the iterated top to the array under it.
 	OpArraySpread
+	// OpArgPush moves the top below the argument count under it and adds one
+	// to the count: args.. count val -> args.. val count+1.
+	OpArgPush
+	// OpArgSpread pushes the iterated top's values below the argument count
+	// under it and adds their number to the count.
+	OpArgSpread
 	// OpNewObject pushes a new object with room for the A properties its literal names.
 	OpNewObject
 	// OpNewLiteral replaces the A values on top of the stack with a new
@@ -676,7 +682,8 @@ const (
 
 	// OpCall calls with A arguments: f this args.. -> result.
 	OpCall
-	// OpCallSpread calls with an arguments array.
+	// OpCallSpread calls with the arguments above the callee and receiver,
+	// their count on top: f this args.. count -> result.
 	OpCallSpread
 	// OpOptCall replaces a nullish callee, below its receiver, and the receiver with undefined and jumps to A.
 	OpOptCall
@@ -686,7 +693,8 @@ const (
 	OpCallee
 	// OpNew constructs with A arguments.
 	OpNew
-	// OpNewSpread constructs with an arguments array.
+	// OpNewSpread constructs with the arguments above the callee, their count
+	// on top.
 	OpNewSpread
 	// OpClosure pushes a new closure of function prototype A.
 	OpClosure
@@ -696,13 +704,14 @@ const (
 	OpThis
 	// OpArguments pushes the arguments object.
 	OpArguments
-	// OpRest pushes an array of the arguments from index A on.
+	// OpRest pushes an array of the arguments from index A on; with RestArgs
+	// in Flags it pushes the extra arguments themselves and their count.
 	OpRest
 	// OpHome pushes the running method's home object.
 	OpHome
 	// OpSuperBind pops a value and makes it this; a derived constructor's prologue uninitializes this with it.
 	OpSuperBind
-	// OpSuperCall pops A arguments, or an array of them when A is MaxUint32, constructs the parent for the new target in local B, binds this and pushes it.
+	// OpSuperCall pops A arguments, or a count and that many when A is MaxUint32, constructs the parent for the new target in local B, binds this and pushes it.
 	OpSuperCall
 	// OpGetSuper reads super member atom A: [home, this, (key)] -> [v, (this)]. Byte flags: SuperKeep, SuperComputed.
 	OpGetSuper
@@ -793,6 +802,11 @@ const (
 	// GetLocal and an immediate arithmetic op other than a comparison.
 	OpArithLocalI
 )
+
+// RestArgs in OpRest's Flags pushes the extra arguments and their count, as
+// compileSpreadArgs leaves a spread argument list, for a default derived
+// constructor's super call.
+const RestArgs uint8 = 1
 
 // Flags of OpDefineAccessor and OpDefineAccessorElem: AccessorSetter defines
 // the setter half rather than the getter, and AccessorClass marks a class

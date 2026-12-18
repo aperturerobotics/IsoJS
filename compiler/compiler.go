@@ -1435,7 +1435,7 @@ func (c *bytecodeCompiler) compileFunction(
 		}
 		if node == c.defaultCtor {
 			f.needsExtra = true
-			c.emit(Op{Code: OpRest, A: 0})
+			c.emit(Op{Code: OpRest, Flags: RestArgs})
 			c.emit(Op{Code: OpSuperCall, A: math.MaxUint32, B: f.ntLocal})
 			c.emit(Op{Code: OpPop})
 		}
@@ -4417,19 +4417,8 @@ func (c *bytecodeCompiler) emitCallArgs(callee Expr, args []Expr, isNew bool) *C
 		c.nameCallee(callee)
 		return nil
 	}
-	c.emit(Op{Code: OpNewArray, A: 0})
-	for _, a := range args {
-		if sp, ok := a.(*SpreadExpr); ok {
-			if err := c.compileExpr(sp.Arg); err != nil {
-				return err
-			}
-			c.emitAt(sp.Sp.Start, Op{Code: OpArraySpread})
-		} else {
-			if err := c.compileExpr(a); err != nil {
-				return err
-			}
-			c.emit(Op{Code: OpArrayPush})
-		}
+	if err := c.compileSpreadArgs(args); err != nil {
+		return err
 	}
 	if isNew {
 		c.emit(Op{Code: OpNewSpread})
@@ -4437,6 +4426,42 @@ func (c *bytecodeCompiler) emitCallArgs(callee Expr, args []Expr, isNew bool) *C
 		c.calleeSite(callee, c.emit(Op{Code: OpCallSpread}))
 	}
 	c.nameCallee(callee)
+	return nil
+}
+
+// compileSpreadArgs leaves an argument list with a spread in it on the stack
+// as a plain call's arguments, with their count on top for OpCallSpread,
+// OpNewSpread or a spread OpSuperCall. The arguments before the first spread
+// are pushed as they are, under a constant count; each later one goes below
+// the count with OpArgPush or OpArgSpread, so no arguments array is built.
+func (c *bytecodeCompiler) compileSpreadArgs(args []Expr) *CompileError {
+	// Push the leading plain arguments and their count.
+	lead := 0
+	for lead < len(args) {
+		if _, ok := args[lead].(*SpreadExpr); ok {
+			break
+		}
+		if err := c.compileExpr(args[lead]); err != nil {
+			return err
+		}
+		lead++
+	}
+	c.emitNum(float64(lead))
+
+	// Slide each later argument, or a spread's values, below the count.
+	for _, a := range args[lead:] {
+		if sp, ok := a.(*SpreadExpr); ok {
+			if err := c.compileExpr(sp.Arg); err != nil {
+				return err
+			}
+			c.emitAt(sp.Sp.Start, Op{Code: OpArgSpread})
+			continue
+		}
+		if err := c.compileExpr(a); err != nil {
+			return err
+		}
+		c.emit(Op{Code: OpArgPush})
+	}
 	return nil
 }
 
