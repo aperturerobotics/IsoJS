@@ -4105,10 +4105,24 @@ func (v *Vm) execCallOp(f *Frame, op *Op) execStatus {
 	case OpNew:
 		return v.execNewInstruction(int(op.A))
 	case OpReturn:
-		val := v.pop()
-		if exit, done := v.finishFrame(val); done {
-			return v.exitOp(exit)
-		}
+		return v.returnOp(v.pop())
+	}
+	return execContinue
+}
+
+// returnOp returns val from the top frame. A FrameKindSuper frame's caller
+// then binds the instance it gave; class constructor bodies end in OpReturn
+// or OpCtorReturn, so a super frame never ends by running off its code.
+func (v *Vm) returnOp(val Value) execStatus {
+	// Pop the frame, delivering val to the caller or the run's exit.
+	super := v.Frames[len(v.Frames)-1].Kind.Tag == FrameKindSuper
+	if exit, done := v.finishFrame(val); done {
+		return v.exitOp(exit)
+	}
+
+	// A super() that ran in the loop finishes in its derived constructor.
+	if super {
+		return v.superDone()
 	}
 	return execContinue
 }
@@ -4256,7 +4270,7 @@ func (v *Vm) execNewInstruction(argc int) execStatus {
 	fpos := len(v.Stack) - argc - 1
 	callee := v.Stack[fpos]
 	if v.isClass(callee) {
-		return v.pushConstructFrame(callee.Obj(), fpos, argc)
+		return v.pushConstructFrame(callee.Obj(), callee.Obj(), fpos, argc, FrameKindConstruct)
 	}
 
 	// Take any other constructor and its arguments off the stack and
@@ -4286,8 +4300,8 @@ func (v *Vm) awaitsNext() bool {
 
 // finishFrame pops the current frame and delivers its return value to the caller or generator.
 func (v *Vm) finishFrame(val Value) (Exit, bool) {
-	// A constructor new ran in the loop gives its instance.
-	if f := v.Frames[len(v.Frames)-1]; f.Kind.Tag == FrameKindConstruct {
+	// A constructor new or super() ran in the loop gives its instance.
+	if f := v.Frames[len(v.Frames)-1]; f.Kind.Tag == FrameKindConstruct || f.Kind.Tag == FrameKindSuper {
 		val = v.constructed(f, val)
 	}
 

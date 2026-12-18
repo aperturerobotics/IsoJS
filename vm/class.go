@@ -179,25 +179,25 @@ func (v *Vm) newInstance(nt Id) Value {
 	return ObjValue(instID)
 }
 
-// pushConstructFrame is OpNew of class id with its argc arguments above it
-// at fpos, run as a frame of the running loop rather than a nested run. It
-// puts the receiver below the arguments, a fresh instance with the class's
-// fields defined for a base class and the class itself, the new target, for
-// a derived one, and marks the frame FrameKindConstruct so its return gives
-// the instance.
-func (v *Vm) pushConstructFrame(id Id, fpos, argc int) execStatus {
+// pushConstructFrame runs class id for new target nt as a frame of the
+// running loop rather than a nested run, with its argc arguments above it at
+// fpos. It puts the receiver below the arguments, a fresh instance of nt
+// with id's fields defined for a base class and nt itself for a derived one,
+// and gives the frame kind, FrameKindConstruct for OpNew or FrameKindSuper
+// for super(), so its return gives the instance.
+func (v *Vm) pushConstructFrame(id, nt Id, fpos, argc int, kind FrameKindTag) execStatus {
 	// Open the receiver slot below the arguments; until it is filled it
-	// holds the class.
+	// holds the new target.
 	v.reserve()
 	copy(v.Stack[fpos+2:], v.Stack[fpos+1:len(v.Stack)-1])
-	v.Stack[fpos+1] = ObjValue(id)
+	v.Stack[fpos+1] = ObjValue(nt)
 
 	// A base class gets its instance, which the stack slot keeps reachable
 	// while the field initializer runs. A throw here or from the push below
 	// leaves the stack to throwOp, which cuts it to the catching handler's
 	// height or each unwound frame's base.
 	if !v.Heap.Get(id).Closure().Proto.IsDerived {
-		inst := v.newInstance(id)
+		inst := v.newInstance(nt)
 		v.Stack[fpos+1] = inst
 		if r := v.initFields(id, inst); r.IsErr {
 			return v.throwOp(r.Err)
@@ -208,20 +208,23 @@ func (v *Vm) pushConstructFrame(id Id, fpos, argc int) execStatus {
 	if thrown, failed := v.pushClosureFrame(id, fpos, argc, false, true); failed {
 		return v.throwOp(thrown)
 	}
-	v.Frames[len(v.Frames)-1].Kind.Tag = FrameKindConstruct
+	v.Frames[len(v.Frames)-1].Kind.Tag = kind
 	return execContinue
 }
 
-// constructed is what construct frame f gives when its body returns val: an
-// object val, or else the instance in f's this slot. A derived constructor's
-// OpCtorReturn has already chosen between them. The new target's size hint
-// learns the result.
+// constructed is what construct or super frame f gives when its body
+// returns val: an object val, or else the instance in f's this slot. A
+// derived constructor's OpCtorReturn has already chosen between them. For
+// new, the new target's size hint learns the result; super()'s parent is
+// no new target.
 func (v *Vm) constructed(f *Frame, val Value) Value {
 	// Take the instance unless the body returned an object.
 	if val.Kind != KindObj {
 		val = v.Stack[f.Base+1]
 	}
-	v.noteInstProps(v.Stack[f.Base].Obj(), val.Obj())
+	if f.Kind.Tag == FrameKindConstruct {
+		v.noteInstProps(v.Stack[f.Base].Obj(), val.Obj())
+	}
 	return val
 }
 
@@ -389,9 +392,39 @@ func (v *Vm) initStatic() (Value, bool) {
 // superCall is OpSuperCall in derived constructor frame f: it pops A
 // arguments, or one array of them when A is MaxUint32, constructs the running
 // constructor's parent for the new target in local B, binds the instance as
-// this, defines the class's fields on it and pushes it.
-func (v *Vm) superCall(f *Frame, op *Op) (Value, bool) {
-	// Pop the arguments and find the new target and the parent.
+// this, defines the class's fields on it and pushes it. A class parent runs
+// as a FrameKindSuper frame of the loop, and superDone binds its result when
+// it returns; any other parent runs nested here.
+func (v *Vm) superCall(f *Frame, op *Op) execStatus {
+	// Find the new target and the parent.
+	nt := v.Stack[f.Base+2+int(op.B)]
+	callee := v.Stack[f.Base]
+	parent := v.Heap.Get(callee.Obj()).Proto
+
+	// A class parent gets its frame at the arguments: the parent goes in a
+	// slot opened below them, or below the items of their spread array.
+	if parent != NoID && nt.Kind == KindObj && v.isClass(ObjValue(parent)) {
+		var fpos, argc int
+		if op.A == math.MaxUint32 {
+			a := v.pop()
+			fpos = len(v.Stack)
+			v.push(ObjValue(parent))
+			if a.Kind == KindObj {
+				items := v.Heap.Get(a.Obj()).Items
+				v.Stack = append(v.Stack, items...)
+				argc = len(items)
+			}
+		} else {
+			argc = int(op.A)
+			fpos = len(v.Stack) - argc
+			v.reserve()
+			copy(v.Stack[fpos+1:], v.Stack[fpos:len(v.Stack)-1])
+			v.Stack[fpos] = ObjValue(parent)
+		}
+		return v.pushConstructFrame(parent, nt.Obj(), fpos, argc, FrameKindSuper)
+	}
+
+	// Pop the arguments for a nested run.
 	var args []Value
 	if op.A == math.MaxUint32 {
 		if a := v.pop(); a.Kind == KindObj {
@@ -402,44 +435,46 @@ func (v *Vm) superCall(f *Frame, op *Op) (Value, bool) {
 		args = append(args, v.Stack[n:]...)
 		v.Stack = v.Stack[:n]
 	}
-	nt := v.Stack[f.Base+2+int(op.B)]
-	callee := v.Stack[f.Base]
-	parent := v.Heap.Get(callee.Obj()).Proto
 
-	// A class parent runs for the new target; an Error type builds its error
-	// and the error takes the new target's prototype.
-	var r Res
-	switch {
-	case parent != NoID && nt.Kind == KindObj && v.isClass(ObjValue(parent)):
-		r = v.constructClass(parent, nt.Obj(), args)
-	case parent != NoID && nt.Kind == KindObj && v.isErrorCtor(parent):
-		r = v.Call(ObjValue(parent), UninitValue(), args)
-		if !r.IsErr && r.Value.Kind == KindObj {
-			if p := v.getObjProp(nt.Obj(), v.Names.Prototype); p.Kind == KindObj {
-				v.Heap.Get(r.Value.Obj()).Proto = p.Obj()
-			}
-		}
-	default:
+	// An Error type builds its error and the error takes the new target's
+	// prototype; any other parent is refused.
+	if parent == NoID || nt.Kind != KindObj || !v.isErrorCtor(parent) {
 		pv := NullValue()
 		if parent != NoID {
 			pv = ObjValue(parent)
 		}
-		return v.TypeError(fmt.Sprintf("Super constructor %s of anonymous class is not a constructor", v.DescribeValue(pv))), false
+		return v.throwOp(v.TypeError(fmt.Sprintf("Super constructor %s of anonymous class is not a constructor", v.DescribeValue(pv))))
 	}
+	r := v.Call(ObjValue(parent), UninitValue(), args)
 	if r.IsErr {
-		return r.Err, false
+		return v.throwOp(r.Err)
 	}
-
-	// Bind this once, then define the class's own fields on it.
-	if v.Stack[f.Base+1].Kind != KindUninit {
-		return v.ReferenceError("Super constructor may only be called once"), false
-	}
-	v.Stack[f.Base+1] = r.Value
-	if fr := v.initFields(callee.Obj(), r.Value); fr.IsErr {
-		return fr.Err, false
+	if r.Value.Kind == KindObj {
+		if p := v.getObjProp(nt.Obj(), v.Names.Prototype); p.Kind == KindObj {
+			v.Heap.Get(r.Value.Obj()).Proto = p.Obj()
+		}
 	}
 	v.push(r.Value)
-	return UndefValue(), true
+	return v.superDone()
+}
+
+// superDone finishes super() in the derived constructor frame on top, with
+// the parent's instance on the stack top, which stays as super()'s value: it
+// binds the instance as this once and defines the class's own fields on it.
+func (v *Vm) superDone() execStatus {
+	// Bind this once.
+	f := v.Frames[len(v.Frames)-1]
+	inst := v.top()
+	if v.Stack[f.Base+1].Kind != KindUninit {
+		return v.throwOp(v.ReferenceError("Super constructor may only be called once"))
+	}
+	v.Stack[f.Base+1] = inst
+
+	// Define the class's own fields on it.
+	if r := v.initFields(v.Stack[f.Base].Obj(), inst); r.IsErr {
+		return v.throwOp(r.Err)
+	}
+	return execContinue
 }
 
 // ctorReturn is OpCtorReturn in derived constructor frame f: [v] -> the
