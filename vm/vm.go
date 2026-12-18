@@ -1128,13 +1128,16 @@ func (v *Vm) ASCIIBytesVal(b []byte) Value {
 // builds a short result in a stack buffer allocates nothing of its own.
 // Longer text, or text whose marks need pairing, takes a copy of its own.
 func (v *Vm) BytesVal(b []byte) Value {
-	// Empty, long or marked text goes through StringVal on a copy.
+	// Empty, long or marked text goes through StringVal on a copy. ASCII
+	// text is tested first: a mark is never ASCII, so it needs no mark scan.
 	s := unsafe.String(unsafe.SliceData(b), len(b))
 	switch {
-	case len(b) == 0 || len(b) > shortTextMax || HasMark(s):
+	case len(b) == 0 || len(b) > shortTextMax:
 		return v.StringVal(string(b))
 	case asciiPrefix(s) == len(s):
 		return v.ASCIIBytesVal(b)
+	case HasMark(s):
+		return v.StringVal(string(b))
 	}
 
 	// Other short text is copied into the block as a leaf.
@@ -1240,7 +1243,7 @@ func (v *Vm) MakeError(proto Id, msg string) Value {
 	id := v.Alloc(obj)
 	text := v.StrVal(msg)
 	v.Heap.Get(id).Props.PushNew(v.Names.Message, text, PropHidden)
-	v.addStack(id, "")
+	v.addStack(id, v.StrVal(""))
 	return ObjValue(id)
 }
 
@@ -1256,7 +1259,7 @@ func (v *Vm) NewErrorObject(proto Id, msg string, hasMsg bool) Id {
 	if hasMsg {
 		v.Heap.Get(id).Props.PushNew(v.Names.Message, v.StrVal(msg), PropHidden)
 	}
-	v.addStack(id, v.StackTrace())
+	v.addStack(id, v.stackVal(0, false))
 	v.Heap.Get(id).SetFailure(v.Heap.newFailure(DiagnosticExecutionFailure, msg))
 	return id
 }
