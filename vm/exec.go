@@ -1424,11 +1424,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 					}
 					var extra []Value
 					if argc > params {
-						if !proto.NoExtra {
-							extra = make([]Value, argc-params)
-							copy(extra, v.Stack[fpos+2+params:fpos+2+argc])
-						}
-						v.Stack = v.Stack[:fpos+2+params]
+						extra = v.dropExtraArgs(proto, fpos+2, params, argc)
 					}
 					need := fpos + 2 + locals
 					for len(v.Stack) < need {
@@ -1595,6 +1591,15 @@ func (v *Vm) runFrames(resumable bool) bool {
 					v.Stack = v.Stack[:n-1]
 					continue
 				}
+			}
+			st = v.execOp(f, op, resumable)
+		case OpWriteKey, OpSetElem, OpSetElemDrop, OpIn:
+			// A computed write key that needs no check, an element write or
+			// an in test that needs only a dense array is answered by one
+			// call kept out of line, as the big function size requires;
+			// anything else goes to execOp.
+			if v.elemLeaf(op.Code) {
+				continue
 			}
 			st = v.execOp(f, op, resumable)
 		case OpLocalStore:
@@ -3272,6 +3277,69 @@ func (v *Vm) elemWriteLeaf(objVal *Value, key float64, val *Value) bool {
 		return false
 	}
 	copyWords(&obj.Items[idx], val)
+	return true
+}
+
+// dropExtraArgs removes the argc-params arguments past a callee's params
+// from the stack window at args, returning a copy of them for the frame
+// unless the callee never reads them (NoExtra). The compiler still
+// inlines it, but it counts runFrames's size before inlining, so keeping
+// this rare path in a helper holds runFrames under the big function size.
+func (v *Vm) dropExtraArgs(proto *FuncProto, args, params, argc int) []Value {
+	var extra []Value
+	if !proto.NoExtra {
+		extra = make([]Value, argc-params)
+		copy(extra, v.Stack[args+params:args+argc])
+	}
+	v.Stack = v.Stack[:args+params]
+	return extra
+}
+
+// elemLeaf runs an OpWriteKey, OpSetElem, OpSetElemDrop or OpIn on the
+// stack top when keyKept or a dense array answers it, as runHot does, and
+// reports whether it did; the caller sends anything else to execOp. An
+// OpWriteKey answered here leaves the stack as it is. An in test
+// answers only an integer key whose item is present: a hole or an index
+// past the items asks the prototype chain, and converting the number to
+// an atom formats and interns its digits. It is not inlined: runFrames
+// sits at the big function size, past which its own helpers stop
+// inlining.
+//
+//go:noinline
+func (v *Vm) elemLeaf(code OpCode) bool {
+	// A kept key is already the property key the write needs.
+	n := len(v.Stack)
+	if code == OpWriteKey {
+		return v.keyKept(&v.Stack[n-2], &v.Stack[n-1])
+	}
+
+	// An in test leaves true in place of its key and receiver.
+	if code == OpIn {
+		k, o := &v.Stack[n-2], &v.Stack[n-1]
+		if k.Kind != KindNum || o.Kind != KindObj {
+			return false
+		}
+		obj := v.Heap.Get(o.Obj())
+		i := int(k.Num)
+		if obj.Kind != ObjArray || float64(i) != k.Num || i < 0 || i >= len(obj.Items) || obj.Items[i].Kind == KindUninit {
+			return false
+		}
+		*k = Value{Kind: KindBool, Bool: true}
+		v.Stack = v.Stack[:n-1]
+		return true
+	}
+
+	// A write leaves its value in place of the receiver and key, or drops
+	// all three.
+	if k := &v.Stack[n-2]; k.Kind != KindNum || !v.elemWriteLeaf(&v.Stack[n-3], k.Num, &v.Stack[n-1]) {
+		return false
+	}
+	if code == OpSetElem {
+		copyWords(&v.Stack[n-3], &v.Stack[n-1])
+		v.Stack = v.Stack[:n-2]
+		return true
+	}
+	v.Stack = v.Stack[:n-3]
 	return true
 }
 
