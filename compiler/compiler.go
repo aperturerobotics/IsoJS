@@ -4133,7 +4133,6 @@ func (c *bytecodeCompiler) compileLogical(l *LogicalExpr) *CompileError {
 	case "??":
 		jmp = c.emit(Op{Code: OpJumpIfNotNullishKeep})
 	}
-	c.emit(Op{Code: OpPop})
 	if err := c.compileExpr(l.Right); err != nil {
 		return err
 	}
@@ -4194,7 +4193,6 @@ func (c *bytecodeCompiler) compileAssign(a *AssignExpr) *CompileError {
 		case "??=":
 			jmp = c.emit(Op{Code: OpJumpIfNotNullishKeep})
 		}
-		c.emit(Op{Code: OpPop})
 		if err := c.compileNamed(a.Right, targetName(a.Left)); err != nil {
 			return err
 		}

@@ -1207,30 +1207,43 @@ func (v *Vm) runFrames(resumable bool) bool {
 				continue
 			}
 			f.PC--
-		case OpJumpIfFalse:
+		case OpJumpIfFalse, OpJumpIfFalseKeep, OpJumpIfTrueKeep:
+			// A jump not taken pops the top; a taken Keep jump leaves it as
+			// the && or || result. A string, symbol or BigInt, and a Keep
+			// jump that goes backward, take execJumpOp.
 			n := len(v.Stack) - 1
 			cond := v.Stack[n]
 			v.Stack = v.Stack[:n]
 			if (cond.Kind == KindBool && !cond.Bool) || cond.Kind == KindNull || cond.Kind == KindUndef ||
 				(cond.Kind == KindNum && (cond.Num == 0 || cond.Num != cond.Num)) {
+				if op.Code == OpJumpIfTrueKeep {
+					continue
+				}
 				target := int(op.A)
 				if target >= f.PC {
+					if op.Code == OpJumpIfFalseKeep {
+						v.Stack = v.Stack[:n+1]
+					}
 					f.PC = target
 					continue
 				}
-				if v.budget > 1 && (!resumable || !v.SuspendWanted) {
+				if op.Code == OpJumpIfFalse && v.budget > 1 && (!resumable || !v.SuspendWanted) {
 					v.budget--
 					f.PC = target
 					continue
 				}
-				v.Stack = append(v.Stack, cond)
-				f.PC--
 			} else if cond.Kind == KindBool || cond.Kind == KindNum || cond.Kind == KindObj {
-				continue
-			} else {
-				v.Stack = append(v.Stack, cond)
-				f.PC--
+				if op.Code != OpJumpIfTrueKeep {
+					continue
+				}
+				if target := int(op.A); target >= f.PC {
+					v.Stack = v.Stack[:n+1]
+					f.PC = target
+					continue
+				}
 			}
+			v.Stack = v.Stack[:n+1]
+			f.PC--
 		case OpLocalStore:
 			dst := base + int(op.A&0xFFFF)
 			aVal := v.Stack[base+int(op.A>>16)]
@@ -2633,13 +2646,17 @@ func (v *Vm) execJumpOp(f *Frame, op *Op, resumable bool) execStatus {
 		take = !v.truthy(v.pop())
 	case OpJumpIfTrue:
 		take = v.truthy(v.pop())
-	case OpJumpIfFalseKeep:
-		take = !v.truthy(v.top())
-	case OpJumpIfTrueKeep:
-		take = v.truthy(v.top())
+	case OpJumpIfFalseKeep, OpJumpIfTrueKeep:
+		take = v.truthy(v.top()) == (op.Code == OpJumpIfTrueKeep)
+		if !take {
+			v.pop()
+		}
 	case OpJumpIfNotNullishKeep:
 		k := v.top().Kind
 		take = k != KindNull && k != KindUndef
+		if !take {
+			v.pop()
+		}
 	case OpJumpIfNotUndef:
 		take = v.top().Kind != KindUndef
 	case OpJumpNullish:
