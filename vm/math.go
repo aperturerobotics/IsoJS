@@ -206,9 +206,13 @@ func arithNum(op ArithOp, x, y float64) Value {
 // result overwrites only dst.Num, leaving the kind and the zero payload in
 // place. Returning a Value from arithNum built it in memory with narrow
 // stores, and the caller's 16 byte copy of it could not forward from them:
-// a quarter of runFrames' samples in loop_arith stalled on that copy.
+// a quarter of runFrames' samples in loop_arith stalled on that copy. A
+// comparison writes the kind, the flag and a zero Num in place for the same
+// reason, and skips the call to arithNum that a cold loop's i < n test made.
 func arithSet(dst *Value, op ArithOp, x, y float64) {
 	switch op {
+	case ArithLt, ArithLe, ArithGt, ArithGe, ArithStrictEq, ArithStrictNe:
+		dst.Kind, dst.Bool, dst.Num = KindBool, compareNum(op, x, y), 0
 	case ArithAdd:
 		dst.Num = x + y
 	case ArithSub:

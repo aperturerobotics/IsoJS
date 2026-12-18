@@ -1547,7 +1547,15 @@ func (v *Vm) runFrames(resumable bool) bool {
 				continue
 			}
 			st = v.execGetPropOp(f, op)
-		case OpGetPropLocal, OpGetLenLocal:
+		case OpGetLenLocal:
+			// A loop whose body calls never runs hot, so its length test
+			// reaches this case on every iteration. pushDenseLen stays a call
+			// to keep runFrames under the big function size.
+			if v.pushDenseLen(&v.Stack[base+int(op.A)]) {
+				continue
+			}
+			fallthrough
+		case OpGetPropLocal:
 			if p := v.ownPropIC(f, &v.Stack[base+int(op.A)], Atom(op.B), int(op.C)); p != nil {
 				v.Stack = append(v.Stack, p.Value)
 				continue
@@ -3009,6 +3017,27 @@ func (v *Vm) execSetProp(f *Frame, objVal, val Value, op *Op) execStatus {
 		v.push(val)
 	}
 	return execContinue
+}
+
+// pushDenseLen pushes the length of o when it is a dense array, as
+// runHotOps reads it, and reports whether it did; the own inline cache
+// answers only ordinary objects. It is not inlined: runFrames sits at the
+// big function size, past which its own helpers stop inlining.
+//
+//go:noinline
+func (v *Vm) pushDenseLen(o *Value) bool {
+	// Only an array without a hidden length property counts its items.
+	if o.Kind != KindObj {
+		return false
+	}
+	obj := v.Heap.Get(o.Obj())
+	if obj.Kind != ObjArray || obj.Flags&FlagSparse != 0 {
+		return false
+	}
+
+	// Its length is the item count.
+	v.pushNum(float64(len(obj.Items)))
+	return true
 }
 
 // execLoadMethod runs OpLoadMethod: it reads method A of the top through
