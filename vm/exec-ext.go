@@ -884,10 +884,17 @@ func (v *Vm) NewNativeFunc(name string, fn func(*Vm, Value, []Value) Res) Value 
 // copyEnumerable copies the own enumerable properties, symbols last, of src onto
 // dst as new data properties, as object spread and object rest do: getters run
 // in key order, a string spreads its UTF-16 units, and keys in excl are
-// skipped. Null, undefined and other primitives copy nothing.
+// skipped. Null, undefined and other primitives copy nothing. dst is the
+// fresh ordinary object the spread or rest builds, so each key is defined as
+// an object literal's is, keeping dst on the shared shape tree.
 func (v *Vm) copyEnumerable(dst Id, src Value, excl map[Atom]bool) (Value, bool) {
 	switch src.Kind {
 	case KindObj:
+		// An ordinary record copies from its table in one pass.
+		if v.copyRecord(dst, src.Obj(), excl) {
+			break
+		}
+
 		// String keys then symbols, each enumerable when reached.
 		for _, k := range v.OwnPropertyKeys(src.Obj()) {
 			if excl[k] {
@@ -900,17 +907,58 @@ func (v *Vm) copyEnumerable(dst Id, src Value, excl map[Atom]bool) (Value, bool)
 			if r.IsErr {
 				return r.Err, true
 			}
-			v.defineOwn(dst, k, r.Value, PropDefault)
+			v.defineLiteral(dst, k, &r.Value)
 		}
 	case KindStr:
 		for i, u := range UnitsOf(v.Atoms.Get(src.Str())) {
 			key := v.Atoms.Intern(strconv.Itoa(i))
 			if !excl[key] {
-				v.defineOwn(dst, key, v.CharStr(u), PropDefault)
+				c := v.CharStr(u)
+				v.defineLiteral(dst, key, &c)
 			}
 		}
 	}
 	return UndefValue(), false
+}
+
+// copyRecord is copyEnumerable for an ordinary src whose enumerable
+// properties are all data properties: no getter can run, so one pass over
+// the table copies them without listing keys or looking each up again. Its
+// table order differs from key order only by where index keys and symbols
+// sit, and dst lists its own keys in key order, index keys first and
+// symbols last, so the copy lists the same keys in the same order. It
+// reports false, copying nothing, for any other src.
+func (v *Vm) copyRecord(dst, src Id, excl map[Atom]bool) bool {
+	// Qualify the source and count its enumerable keys.
+	obj := v.Heap.Get(src)
+	if obj.Kind != ObjOrdinary {
+		return false
+	}
+	n := 0
+	for i := range obj.Props.List {
+		p := &obj.Props.List[i]
+		if p.Flags&PropEnumerable == 0 {
+			continue
+		}
+		if p.IsAccessor() {
+			return false
+		}
+		n++
+	}
+	if n == 0 {
+		return true
+	}
+
+	// Copy them into room reserved once. Defining on dst runs no code and
+	// allocates no object, so obj stays valid.
+	v.ReserveProps(dst, n)
+	for i := range obj.Props.List {
+		p := &obj.Props.List[i]
+		if p.Flags&PropEnumerable != 0 && !excl[p.Key] {
+			v.defineLiteral(dst, p.Key, &p.Value)
+		}
+	}
+	return true
 }
 
 // nameByKey names the closure on top of the stack by the property key under
