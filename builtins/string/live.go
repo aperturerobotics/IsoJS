@@ -483,6 +483,14 @@ func lStringCtor(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsv
 	case jsvm.KindStr:
 		return a, nil
 	case jsvm.KindObj:
+	case jsvm.KindUndef, jsvm.KindNull, jsvm.KindBool, jsvm.KindNum, jsvm.KindBig:
+		// These convert to ASCII text, so the result records its length
+		// now and a later length read does not scan it.
+		s, err := v.ToString(a)
+		if err != nil {
+			return jsvm.UndefVal(), err
+		}
+		return v.ASCIIStringVal(s), nil
 	default:
 		s, err := v.ToString(a)
 		if err != nil {
