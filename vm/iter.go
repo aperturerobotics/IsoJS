@@ -96,6 +96,15 @@ func (v *Vm) arrayWalked(id Id) bool {
 	if !v.arraysWalked() {
 		return false
 	}
+
+	// An array on Array.prototype with no Symbol.iterator of its own reads
+	// the slot arraysWalked just found holding Array.prototype.values, so
+	// it needs no chain lookup.
+	if obj := v.Heap.Get(id); obj.Proto == v.Realm.ArrayProto && v.Realm.ArrayValues != NoID {
+		if _, own := obj.Props.Get(SymIterator); !own {
+			return true
+		}
+	}
 	r := v.getProp(id, SymIterator, ObjValue(id))
 	if r.IsErr {
 		return false
