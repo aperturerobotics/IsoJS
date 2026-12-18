@@ -1083,6 +1083,33 @@ func (v *Vm) ASCIIStr(s string) StrID {
 	return v.Atoms.allocASCII(s)
 }
 
+// ASCIIBytesVal is ASCIIStringVal for text b that the caller built in its
+// own buffer, such as a formatted number: the text is copied into the
+// string table's shared text block, so it costs no allocation of its own,
+// and b is not kept.
+func (v *Vm) ASCIIBytesVal(b []byte) Value {
+	// One character is the shared string; other text takes a new slot.
+	if len(b) == 1 && int(b[0]) < len(v.CharVals) {
+		return v.CharVals[b[0]]
+	}
+	if v.Atoms.Len() >= v.caps.strings {
+		v.stringsFull()
+	}
+	v.chargeHeap(stringBytes + 2*uint64(len(b)))
+
+	// Copy the text into the block and store it as a leaf.
+	out := v.Atoms.shortText(len(b))
+	copy(out, b)
+	return StrValue(v.Atoms.allocASCII(unsafe.String(unsafe.SliceData(out), len(out))))
+}
+
+// NumberStringVal returns x's Number::toString(10) text as a string value,
+// formatted in a stack buffer and copied into the string table's text block.
+func (v *Vm) NumberStringVal(x float64) Value {
+	var buf [32]byte
+	return v.ASCIIBytesVal(appendJSNumber(buf[:0], x))
+}
+
 // StringOfStr allocates a string value copying borrowed text s.
 func (v *Vm) StringOfStr(s string) Value {
 	return v.StringVal(s)

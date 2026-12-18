@@ -483,7 +483,10 @@ func lStringCtor(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsv
 	case jsvm.KindStr:
 		return a, nil
 	case jsvm.KindObj:
-	case jsvm.KindUndef, jsvm.KindNull, jsvm.KindBool, jsvm.KindNum, jsvm.KindBig:
+	case jsvm.KindNum:
+		// A number formats straight into the string table's text block.
+		return v.NumberStringVal(a.Num), nil
+	case jsvm.KindUndef, jsvm.KindNull, jsvm.KindBool, jsvm.KindBig:
 		// These convert to ASCII text, so the result records its length
 		// now and a later length read does not scan it.
 		s, err := v.ToString(a)
