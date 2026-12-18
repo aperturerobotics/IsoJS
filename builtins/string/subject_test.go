@@ -2,6 +2,7 @@ package strbuiltin
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"unsafe"
 
@@ -9,9 +10,10 @@ import (
 )
 
 // TestLiveSubjectUnitsMatchText checks that a subject built from a string
-// value has the units and ASCII flag widening its text gives, that
-// a second subject of the same string reuses the cached units, and that a
-// subject does not evict the units a unit read cached for another string.
+// value has the units and ASCII flag widening its text gives, that a short
+// ASCII text keeps no units, that a second subject of the same string reuses
+// the cached units, and that a subject does not evict the units a unit read
+// cached for another string.
 func TestLiveSubjectUnitsMatchText(t *testing.T) {
 	// Each text's subject matches the one widened from its text, ASCII,
 	// non ASCII and a lone surrogate alike.
@@ -22,6 +24,16 @@ func TestLiveSubjectUnitsMatchText(t *testing.T) {
 		if !slices.Equal(got.units, want.units) || got.ascii != want.ascii {
 			t.Fatalf("liveSubject(%q) = %v ascii %v, want %v ascii %v", s, got.units, got.ascii, want.units, want.ascii)
 		}
+	}
+
+	// A short ASCII text keeps no units, which the matcher widens itself,
+	// while a longer one is decoded.
+	short, wide := lstr(v, "plain ascii"), strings.Repeat("a", shortSubject+1)
+	if sub := liveSubject(v, short, "plain ascii"); sub.units != nil || !sub.ascii || sub.len() != len("plain ascii") {
+		t.Fatalf("short ASCII subject has units %v ascii %v len %d", sub.units, sub.ascii, sub.len())
+	}
+	if sub := liveSubject(v, lstr(v, wide), wide); len(sub.units) != len(wide) || !sub.ascii {
+		t.Fatalf("long ASCII subject has %d units ascii %v", len(sub.units), sub.ascii)
 	}
 
 	// A long string's units are decoded once across subjects, and a match on

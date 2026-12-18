@@ -30,7 +30,7 @@ func TestScanMatchesMatchesFindLoop(t *testing.T) {
 			var want [][]Range
 			var names []string
 			for start := 0; start <= sub.len(); {
-				m, ok := re.FindIn(sub.units, start, nil)
+				m, ok := sub.find(re, start, nil)
 				if !ok || sticky && m.Start() != start {
 					break
 				}

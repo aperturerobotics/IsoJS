@@ -1,0 +1,17 @@
+true,false,true,false,true,false,false
+a1:0:2:1 b2:2:4:2 c:4:5:undefined
+true 6 false 0
+42.50 aaaa true
+ONE(2) TWO(2) THREE(2)
+ftrue2 btrue2
+12345 true true true
+255 127 252 true 252 6 4
+256 127 253 true 253 6 4
+257 128 254 true 254 6 4
+1000 499 997 true 997 20 4
+true 2 false true 3
+true,true héLLo
+1@1,22@3,333@6
+a|b||c a|b a|b|c
+aaaaaa Smith, John [x]
+-a-b-c- s true 3
