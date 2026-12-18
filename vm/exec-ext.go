@@ -108,39 +108,23 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 			}
 		}
 	case OpCallSpread, OpNewSpread:
-		argsVal := v.pop()
-		var callee, recv Value
-		if op.Code == OpCallSpread {
-			recv = v.pop()
-			callee = v.pop()
-		} else {
-			callee = v.pop()
-		}
 		// The arguments array is the compiler's own, built on the operand
-		// stack just before this op and unreachable by the program, so the
-		// call takes its items rather than copying them, and the array, which
-		// the heap never frees, stops pinning them.
+		// stack just before this op and unreachable by the program, so its
+		// items are laid out above the callee (and the receiver of a call)
+		// as a plain call's arguments are, and the call or construction
+		// runs as the plain instruction would: a closure or class body as
+		// a frame of this loop, a borrowing native on the operand stack.
+		argsVal := v.pop()
 		var args []Value
 		if argsVal.Kind == KindObj {
 			a := v.Heap.Get(argsVal.Obj())
 			args, a.Items = a.Items, nil
 		}
+		v.Stack = append(v.Stack, args...)
 		if op.Code == OpNewSpread {
-			val, err := v.Construct(callee, args)
-			if err != nil {
-				return v.throwOp(v.errToValue(err))
-			}
-			v.push(val)
-		} else {
-			if !v.IsCallable(callee) {
-				return v.throwOp(v.notAFunction())
-			}
-			res := v.Call(callee, recv, args)
-			if res.IsErr {
-				return v.throwOp(res.Err)
-			}
-			v.push(res.Value)
+			return v.execNewInstruction(len(args))
 		}
+		return v.execCallInstruction(len(args))
 
 	// Iterators and for-in / for-of.
 	case OpForIn:

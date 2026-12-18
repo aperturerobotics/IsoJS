@@ -1,0 +1,16 @@
+closure 1,2,3,2,5 ,,,0,0 0,1,2,4,7 1,2,3,7,10
+method 12 12 35
+iterables x,y,z,0,3 4,5,,0,2 1,,,0,1
+native 5 -1 hi
+push 6 012345 3
+bound b,1,2,3,6
+new {"n":5,"s":"12345"} {"n":6,"s":"12345!"} 2
+newarrow TypeError
+notcallable TypeError
+undef TypeError
+caught t5
+deep RangeError
+gen 1,2,3,2,5 0 9
+getter 1,2,3,2,5
+async 5 12345
+loop 14000
