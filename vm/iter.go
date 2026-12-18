@@ -1004,7 +1004,7 @@ func (v *Vm) StepExoticIter(id Id) (Value, bool) {
 	case IterValues:
 		return el, true
 	default:
-		return v.NewArray([]Value{NumValue(float64(idx)), el}), true
+		return ObjValue(v.NewPair(NumValue(float64(idx)), el)), true
 	}
 }
 

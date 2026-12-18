@@ -641,8 +641,7 @@ func (v *Vm) pushClosureFrame(id Id, fpos int, argc int, isBase, construct bool)
 	var extra []Value
 	if argc > params {
 		if !proto.NoExtra {
-			extra = make([]Value, argc-params)
-			copy(extra, v.Stack[fpos+2+params:fpos+2+argc])
+			extra = append(v.Heap.literalItems(argc-params), v.Stack[fpos+2+params:fpos+2+argc]...)
 		}
 		v.Stack = v.Stack[:fpos+2+params]
 	} else {
@@ -3292,8 +3291,7 @@ func (v *Vm) elemWriteLeaf(objVal *Value, key float64, val *Value) bool {
 func (v *Vm) dropExtraArgs(proto *FuncProto, args, params, argc int) []Value {
 	var extra []Value
 	if !proto.NoExtra {
-		extra = make([]Value, argc-params)
-		copy(extra, v.Stack[args+params:args+argc])
+		extra = append(v.Heap.literalItems(argc-params), v.Stack[args+params:args+argc]...)
 	}
 	v.Stack = v.Stack[:args+params]
 	return extra
@@ -4095,9 +4093,7 @@ func (v *Vm) execCallOp(f *Frame, op *Op) execStatus {
 	case OpCallee:
 		v.push(v.Stack[f.Base])
 	case OpRest:
-		rest := make([]Value, len(f.Extra))
-		copy(rest, f.Extra)
-		v.push(v.NewArray(rest))
+		v.push(ObjValue(v.NewArrayCopy(f.Extra)))
 	case OpArguments:
 		v.push(v.newArguments(f))
 	case OpCall:
@@ -4131,7 +4127,7 @@ func (v *Vm) returnOp(val Value) execStatus {
 func (v *Vm) makeClosure(f *Frame, idx uint32) Value {
 	// Capture each upvalue from the enclosing frame's locals or its own upvalues.
 	proto := v.Protos[idx]
-	upvals := make([]uint32, len(proto.Captures))
+	upvals := v.Heap.newUpvals(len(proto.Captures))
 	for i, cap := range proto.Captures {
 		if cap.Local {
 			upvals[i] = uint32(v.Stack[f.Base+2+int(cap.Index)].Num)
@@ -4150,7 +4146,8 @@ func (v *Vm) makeClosure(f *Frame, idx uint32) Value {
 	case proto.IsAsync:
 		fp = v.Realm.AsyncFunctionProto
 	}
-	cd := &ClosureData{Proto: proto, Upvals: upvals, Home: NoID}
+	cd := v.Heap.newClosureData()
+	cd.Proto, cd.Upvals, cd.Home = proto, upvals, NoID
 
 	// An arrow keeps the this and home of the frame that creates it.
 	if proto.IsArrow {

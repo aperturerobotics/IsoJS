@@ -34,6 +34,6 @@ func (v *Vm) StepMapIter(id Id) (val Value, ok bool) {
 	case IterValues:
 		return e, true
 	default:
-		return v.NewArray([]Value{k, e}), true
+		return ObjValue(v.NewPair(k, e)), true
 	}
 }

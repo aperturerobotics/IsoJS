@@ -61,6 +61,9 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 			}
 			v.markContainedAll(items)
 			at := len(aObj.Items)
+			if need := at + len(items); need > cap(aObj.Items) && need <= propSlabLen/4 {
+				aObj.Items = append(v.Heap.literalItems(need), aObj.Items...)
+			}
 			aObj.Items = AppendItems(aObj.Items, items...)
 			for i := at; i < len(aObj.Items); i++ {
 				if aObj.Items[i].Kind == KindUninit {

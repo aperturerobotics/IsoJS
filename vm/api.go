@@ -9,7 +9,6 @@ package vm
 import (
 	"fmt"
 	"math"
-	"slices"
 )
 
 // VM is the host-facing name of the virtual machine.
@@ -253,7 +252,7 @@ func (v *Vm) defineOwn(id Id, key Atom, val Value, flags PropFlags) {
 	if p, ok := obj.Props.Get(key); ok {
 		*p = Prop{Key: key, Value: val, Flags: flags}
 	} else {
-		obj.Props.PushNew(key, val, flags)
+		v.Heap.pushProp(&obj.Props, key, val, flags)
 	}
 	v.reshape(obj)
 }
@@ -267,7 +266,7 @@ func (v *Vm) Define(id Id, key Atom, val Value) { v.defineOwn(id, key, val, Prop
 func (v *Vm) DefineNew(id Id, key Atom, val Value) {
 	v.markContained(val)
 	obj := v.Heap.Get(id)
-	obj.Props.PushNew(key, val, PropDefault)
+	v.Heap.pushProp(&obj.Props, key, val, PropDefault)
 	v.reshape(obj)
 }
 
@@ -280,7 +279,9 @@ func (v *Vm) ReserveProps(id Id, n int) {
 		pt.List = v.Heap.literalProps(n)
 		return
 	}
-	pt.List = slices.Grow(pt.List, n)
+	if cap(pt.List)-len(pt.List) < n {
+		pt.List = v.Heap.growProps(pt.List, n)
+	}
 }
 
 // DefineHidden creates or replaces a non-enumerable own property, as built-in methods are.

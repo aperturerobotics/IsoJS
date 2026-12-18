@@ -1,6 +1,9 @@
 package vm
 
-import "sync/atomic"
+import (
+	"slices"
+	"sync/atomic"
+)
 
 // Heap stores all allocated objects indexed by Id.
 //
@@ -24,6 +27,10 @@ type Heap struct {
 	promiseSlab slab[PromiseData]
 	// failureSlab is the block newFailure carves error failure records from.
 	failureSlab slab[Failure]
+	// closureSlab and upvalSlab are the blocks makeClosure carves closure
+	// payloads and their captured cell lists from.
+	closureSlab slab[ClosureData]
+	upvalSlab   slab[uint32]
 	// accs holds the accessor halves properties refer to by index. Its
 	// entries are never written, so a clone shares them; between
 	// collections it only grows, and compactAccessors replaces it with the
@@ -162,6 +169,44 @@ func (h *Heap) literalItems(n int) []Value {
 		return make([]Value, 0, n)
 	}
 	return h.itemSlab.carve(n)
+}
+
+// newClosureData returns a zeroed ClosureData carved from a shared block,
+// as newNative carves native payloads; a block lives while any closure
+// carved from it does.
+func (h *Heap) newClosureData() *ClosureData {
+	return &h.closureSlab.carve(1)[:1][0]
+}
+
+// newUpvals returns a list of n captured cell indexes, carved from a shared
+// block when it is small; the caller fills every entry.
+func (h *Heap) newUpvals(n int) []uint32 {
+	// A long capture list gets its own; a short one shares a block.
+	if n > propSlabLen/4 {
+		return make([]uint32, n)
+	}
+	return h.upvalSlab.carve(n)[:n]
+}
+
+// growProps returns list with room for n more properties and at least
+// twice its capacity, carved from the shared literal block while it stays
+// small, so an object built up one key at a time makes no Go allocation for
+// its list. A larger list grows as slices.Grow grows it.
+func (h *Heap) growProps(list []Prop, n int) []Prop {
+	// A list past the carve limit grows on its own.
+	need := max(len(list)+n, 2*cap(list), 4)
+	if need > propSlabLen/4 {
+		return slices.Grow(list, need-len(list))
+	}
+	return append(h.propSlab.carve(need), list...)
+}
+
+// pushProp is PropTable.PushNew with the list grown through growProps.
+func (h *Heap) pushProp(pt *PropTable, key Atom, val Value, flags PropFlags) {
+	if len(pt.List) == cap(pt.List) {
+		pt.List = h.growProps(pt.List, 1)
+	}
+	pt.PushNew(key, val, flags)
 }
 
 // newNative returns a zeroed NativeData carved from a shared block, so the

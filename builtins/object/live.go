@@ -1,6 +1,7 @@
 package object
 
 import (
+	"slices"
 	"strconv"
 
 	jsvm "github.com/aperturerobotics/isojs/vm"
@@ -95,15 +96,16 @@ func enumerableSource(v *jsvm.Vm, label string, val jsvm.Value) error {
 // ownEntries returns the enumerable own string-keyed entries of val in key
 // order, running getters in turn. A key that an earlier getter deleted or made
 // non-enumerable is skipped. A string's entries are its UTF-16 units, and any
-// other primitive has none.
-func ownEntries(v *jsvm.Vm, val jsvm.Value) ([]jsvm.Atom, []jsvm.Value, error) {
+// other primitive has none. The entries are appended to keys and vals, so a
+// caller that passes lists on its stack builds a short result without
+// allocating.
+func ownEntries(v *jsvm.Vm, val jsvm.Value, keys []jsvm.Atom, vals []jsvm.Value) ([]jsvm.Atom, []jsvm.Value, error) {
 	// A string reads as the array of its units.
 	if val.Kind == jsvm.KindStr {
 		units := jsvm.UnitsOf(v.Text(val.Str()))
-		keys := make([]jsvm.Atom, len(units))
-		vals := make([]jsvm.Value, len(units))
+		keys, vals = slices.Grow(keys, len(units)), slices.Grow(vals, len(units))
 		for i, u := range units {
-			keys[i], vals[i] = v.Atoms.Intern(strconv.Itoa(i)), v.CharStr(u)
+			keys, vals = append(keys, v.Atoms.Intern(strconv.Itoa(i))), append(vals, v.CharStr(u))
 		}
 		return keys, vals, nil
 	}
@@ -111,11 +113,12 @@ func ownEntries(v *jsvm.Vm, val jsvm.Value) ([]jsvm.Atom, []jsvm.Value, error) {
 		return nil, nil, nil
 	}
 
-	// An object's keys are listed once, then each is checked as it is reached.
-	var keys []jsvm.Atom
-	var vals []jsvm.Value
+	// An object's keys are listed once, then each is checked as it is
+	// reached; the lists take room for every key at once.
 	var buf [16]jsvm.Atom
-	for _, k := range v.AppendOwnKeys(buf[:0], val.Obj()) {
+	own := v.AppendOwnKeys(buf[:0], val.Obj())
+	keys, vals = slices.Grow(keys, len(own)), slices.Grow(vals, len(own))
+	for _, k := range own {
 		if s, ok := v.OwnSlot(val.Obj(), k); !ok || !s.Enumerable {
 			continue
 		}
@@ -137,43 +140,62 @@ func liveKeys(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Valu
 	}
 	if x.Kind == jsvm.KindObj && !isPromise(v, x) {
 		var buf [16]jsvm.Atom
-		keys := v.AppendOwnKeys(buf[:0], x.Obj())
-		out := make([]jsvm.Value, len(keys))
-		for i, k := range keys {
-			out[i] = v.AtomVal(k)
-		}
-		return v.NewArray(out), nil
+		return keyArray(v, v.AppendOwnKeys(buf[:0], x.Obj())), nil
 	}
 
 	// Anything else reads as an object first.
 	if err := enumerableSource(v, "Object.keys(...)", x); err != nil {
 		return jsvm.UndefValue(), err
 	}
-	keys, _, err := ownEntries(v, x)
+	keys, _, err := ownEntries(v, x, nil, nil)
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
-	out := make([]jsvm.Value, len(keys))
+	return keyArray(v, keys), nil
+}
+
+// shortList is the longest result keyArray and liveEntries build on the
+// stack and copy into the VM's shared element block, rather than giving
+// the array a list of its own.
+const shortList = 16
+
+// keyArray returns an array of keys as strings.
+func keyArray(v *jsvm.Vm, keys []jsvm.Atom) jsvm.Value {
+	// A long list is the array's own.
+	if len(keys) > shortList {
+		out := make([]jsvm.Value, len(keys))
+		for i, k := range keys {
+			out[i] = v.AtomVal(k)
+		}
+		return v.NewArray(out)
+	}
+
+	// A short one is built on the stack and carved from the shared block.
+	var buf [shortList]jsvm.Value
+	out := buf[:len(keys)]
 	for i, k := range keys {
 		out[i] = v.AtomVal(k)
 	}
-	return v.NewArray(out), nil
+	return jsvm.ObjValue(v.NewArrayCopy(out))
 }
 
 // liveValues is Object.values.
 func liveValues(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 	// Reject null and undefined, then collect the enumerable own values,
-	// whose getters run as psychoscript's entries_by_frame runs them.
+	// whose getters run as psychoscript's entries_by_frame runs them, in
+	// lists on the stack that the result copies.
 	v.ProgramReads()
 	x := jsvm.Arg(args, 0)
 	if err := enumerableSource(v, "Object.values(...)", x); err != nil {
 		return jsvm.UndefValue(), err
 	}
-	_, vals, err := ownEntries(v, x)
+	var kb [shortList]jsvm.Atom
+	var vb [shortList]jsvm.Value
+	_, vals, err := ownEntries(v, x, kb[:0], vb[:0])
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
-	return v.NewArray(vals), nil
+	return jsvm.ObjValue(v.NewArrayCopy(vals)), nil
 }
 
 // liveEntries is Object.entries.
@@ -185,15 +207,24 @@ func liveEntries(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.V
 	if err := enumerableSource(v, "Object.entries(...)", x); err != nil {
 		return jsvm.UndefValue(), err
 	}
-	keys, vals, err := ownEntries(v, x)
+	var kb [shortList]jsvm.Atom
+	var vb [shortList]jsvm.Value
+	keys, vals, err := ownEntries(v, x, kb[:0], vb[:0])
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
-	out := make([]jsvm.Value, len(keys))
-	for i, k := range keys {
-		out[i] = v.NewArray([]jsvm.Value{v.AtomVal(k), vals[i]})
+
+	// Pair each key with its value; a short list is built on the stack and
+	// carved from the shared block, as keyArray's is.
+	var buf [shortList]jsvm.Value
+	out := buf[:0]
+	if len(keys) > shortList {
+		out = make([]jsvm.Value, 0, len(keys))
 	}
-	return v.NewArray(out), nil
+	for i, k := range keys {
+		out = append(out, jsvm.ObjValue(v.NewPair(v.AtomVal(k), vals[i])))
+	}
+	return jsvm.ObjValue(v.NewArrayCopy(out)), nil
 }
 
 // liveAssign is Object.assign: every enumerable own property of each source,
@@ -240,7 +271,7 @@ func liveAssign(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Va
 func assignFrom(v *jsvm.Vm, t jsvm.Id, src jsvm.Value, calling bool) error {
 	// A string copies its units; other primitives have nothing to copy.
 	if src.Kind != jsvm.KindObj {
-		keys, vals, err := ownEntries(v, src)
+		keys, vals, err := ownEntries(v, src, nil, nil)
 		if err != nil {
 			return err
 		}
@@ -458,7 +489,7 @@ func defineProperties(v *jsvm.Vm, id jsvm.Id, props jsvm.Value) error {
 			keys, descs = append(keys, k), append(descs, d)
 		}
 	case jsvm.KindStr:
-		ks, vals, err := ownEntries(v, props)
+		ks, vals, err := ownEntries(v, props, nil, nil)
 		if err != nil {
 			return err
 		}
