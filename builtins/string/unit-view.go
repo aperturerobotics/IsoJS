@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	jsvm "github.com/aperturerobotics/isojs/vm"
 )
@@ -106,6 +107,35 @@ func (u unitView) slice(start, end int) string {
 		return u.text()[start:end]
 	}
 	return fromUnits(u.units()[start:end])
+}
+
+// sliceVal is slice as a string value of v. A range of up to 21 units of a live
+// non-ASCII string holding no surrogate is encoded as UTF-8 on the stack and
+// copied into the string table's text block; any other range takes slice's
+// text, whose surrogates need converting to the VM's marks.
+func (u unitView) sliceVal(v *jsvm.Vm, start, end int) jsvm.Value {
+	// A text view or empty range takes slice, and a live ASCII range its
+	// bytes, testing ASCII once. Only a non-ASCII live range of 21 units,
+	// at most three bytes each, is encoded on the stack.
+	switch {
+	case !u.live || start >= end:
+		return lstr(v, u.slice(start, end))
+	case u.ascii():
+		return lstr(v, u.text()[start:end])
+	case end-start > 21:
+		return lstr(v, fromUnits(u.units()[start:end]))
+	}
+
+	// Encode each unit, leaving a range with a surrogate to slice.
+	var buf [64]byte
+	out := buf[:0]
+	for _, c := range u.units()[start:end] {
+		if isSurrogate(rune(c)) {
+			return lstr(v, fromUnits(u.units()[start:end]))
+		}
+		out = utf8.AppendRune(out, rune(c))
+	}
+	return v.BytesVal(out)
 }
 
 // whole reports that units start to end cover the whole of a string
