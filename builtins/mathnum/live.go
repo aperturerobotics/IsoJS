@@ -464,20 +464,22 @@ func numFormatting(name string, body func(v *jsvm.Vm, x float64, args []jsvm.Val
 		}
 		// A primitive argument needs no conversion, so WithPrimitives would
 		// call body on it unchanged and spend nothing; skip its list and
-		// closure.
+		// closure. Every format body writes only ASCII (digits, letters,
+		// sign, point, exponent, NaN, Infinity), so the result records its
+		// length now and a later length read does not scan it.
 		if jsvm.Arg(args, 0).Kind != jsvm.KindObj {
 			s, err := body(v, x, args)
 			if err != nil {
 				return jsvm.UndefVal(), err
 			}
-			return v.StrVal(s), nil
+			return v.ASCIIStringVal(s), nil
 		}
 		return v.WithPrimitives(numberHint, []jsvm.Value{jsvm.Arg(args, 0)}, false, func(conv []jsvm.Value) (jsvm.Value, error) {
 			s, err := body(v, x, conv)
 			if err != nil {
 				return jsvm.UndefVal(), err
 			}
-			return v.StrVal(s), nil
+			return v.ASCIIStringVal(s), nil
 		})
 	}
 }
