@@ -3187,13 +3187,24 @@ func (v *Vm) keyLeaf(objVal, key *Value) *Value {
 		return nil
 	}
 
-	// Read the own data property the key's atom names.
+	// Find the atom of the key's text.
 	a, ok := v.Atoms.keyAtom(key.Str())
 	if !ok {
 		return nil
 	}
-	p, ok := obj.Props.Get(a)
-	if !ok || !isCachableData(p) {
+
+	// Read the own data property the atom names. A for in reads its keys in list order, so the position after the last
+	// one found is tried before the full lookup.
+	pt := &obj.Props
+	i := int(v.keyAt)
+	if i >= len(pt.List) || pt.List[i].Key != a {
+		if i = pt.Find(a); i < 0 {
+			return nil
+		}
+	}
+	v.keyAt = int32(i + 1)
+	p := &pt.List[i]
+	if !isCachableData(p) {
 		return nil
 	}
 	return &p.Value
