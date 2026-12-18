@@ -1158,8 +1158,11 @@ func (v *Vm) SameValueZero(a, b Value) bool {
 
 // MakeError creates an error object inheriting from proto with message msg.
 func (v *Vm) MakeError(proto Id, msg string) Value {
-	// Allocate the error object, give it a hidden message, and add its stack.
-	id := v.Alloc(NewObj(proto, ObjError))
+	// Allocate the error object with room for its hidden message and stack,
+	// then add both.
+	obj := NewObj(proto, ObjError)
+	obj.Props.List = v.Heap.literalProps(2)
+	id := v.Alloc(obj)
 	text := v.StrVal(msg)
 	v.Heap.Get(id).Props.PushNew(v.Names.Message, text, PropHidden)
 	v.addStack(id, "")
@@ -1173,13 +1176,13 @@ func (v *Vm) NewErrorObject(proto Id, msg string, hasMsg bool) Id {
 	// Allocate the error with room for its message and stack, and give it a
 	// message only when one was passed.
 	obj := NewObj(proto, ObjError)
-	obj.Props.List = make([]Prop, 0, 2)
+	obj.Props.List = v.Heap.literalProps(2)
 	id := v.Alloc(obj)
 	if hasMsg {
 		v.Heap.Get(id).Props.PushNew(v.Names.Message, v.StrVal(msg), PropHidden)
 	}
 	v.addStack(id, v.StackTrace())
-	v.Heap.Get(id).SetFailure(&Failure{Kind: DiagnosticExecutionFailure, Message: msg})
+	v.Heap.Get(id).SetFailure(v.Heap.newFailure(DiagnosticExecutionFailure, msg))
 	return id
 }
 
@@ -1187,7 +1190,7 @@ func (v *Vm) NewErrorObject(proto Id, msg string, hasMsg bool) Id {
 func (v *Vm) Failure(proto Id, msg string, kind DiagnosticKind) Value {
 	e := v.MakeError(proto, msg)
 	if e.Kind == KindObj {
-		v.Heap.Get(e.Obj()).SetFailure(&Failure{Kind: kind, Message: msg})
+		v.Heap.Get(e.Obj()).SetFailure(v.Heap.newFailure(kind, msg))
 	}
 	return e
 }
