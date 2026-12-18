@@ -56,6 +56,7 @@ var markDecided = map[string]string{
 	"closureRuns":    "number",
 	"inlineConvert":  "flag",
 	"arraysUnwalked": "flag",
+	"walkAt":         "numbers: property list positions",
 	"indexAccessors": "flag",
 	"CharStrs":       "root",
 	"CharVals":       "the CharStrs strings",

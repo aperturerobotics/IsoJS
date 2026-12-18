@@ -180,20 +180,46 @@ func (v *Vm) arraysWalked() bool {
 
 	// Each slot must hold its original, where the realm installed one.
 	if r := v.Realm; r.ArrayValues != NoID {
-		m := v.peek(r.ArrayProto, SymIterator)
+		m := v.protoSlot(r.ArrayProto, SymIterator, &v.walkAt[0])
 		if m.Kind != KindObj || m.Obj() != r.ArrayValues {
 			v.arraysUnwalked = true
 			return false
 		}
 	}
 	if r := v.Realm; r.IterNext != NoID {
-		m := v.peek(r.IterProto, v.Names.Next)
+		m := v.protoSlot(r.IterProto, v.Names.Next, &v.walkAt[1])
 		if m.Kind != KindObj || m.Obj() != r.IterNext {
 			v.arraysUnwalked = true
 			return false
 		}
 	}
 	return true
+}
+
+// protoSlot returns what peek(id, key) returns, reading an own property of
+// id at the position *at remembers without a lookup when that position still
+// holds key: a table holds each key once, so the key there is the own
+// property, whatever was added or deleted since. Otherwise it finds the key,
+// remembers its position and, when id has no own key, walks the chain as
+// peek does. A changed value or an accessor in place reads as peek reads it,
+// so a write an inline cache made, which neither reshapes the table nor
+// reaches guard, still shows.
+func (v *Vm) protoSlot(id Id, key Atom, at *int32) Value {
+	// Read the remembered position, or find and remember the key's.
+	pt := &v.Heap.Get(id).Props
+	i := int(*at)
+	if i >= len(pt.List) || pt.List[i].Key != key {
+		if i = pt.Find(key); i < 0 {
+			return v.peek(id, key)
+		}
+		*at = int32(i)
+	}
+
+	// An accessor reads as undefined, as peek has it, and runs nothing.
+	if p := &pt.List[i]; !p.IsAccessor() {
+		return p.Value
+	}
+	return UndefValue()
 }
 
 // guard is psychoscript's guard: a write of key on id that is one of the
