@@ -1547,11 +1547,14 @@ func (v *Vm) runFrames(resumable bool) bool {
 			OpArithK, OpConstArithLocal, OpForLoopLt, OpForLoopLe:
 			st = v.execFusedOp(f, op, resumable)
 		case OpGetProp:
-			// An own inline cache hit replaces the receiver in place and skips
-			// execGetProp's large frame and the frame reload below.
+			// An own inline cache hit, a dense array's length or a measured
+			// string's length replaces the receiver in place and skips
+			// execGetProp's large frame and the frame reload below. An
+			// update's read may skip updateBase here too: none of these
+			// answers runs a getter, and the write after it checks the base.
 			n := len(v.Stack) - 1
-			if p := v.ownPropIC(f, &v.Stack[n], Atom(op.A), int(op.B)); p != nil {
-				v.Stack[n] = p.Value
+			if p := v.propLeaf(f, &v.Stack[n], Atom(op.A), int(op.B)); p.Kind != KindUninit {
+				v.Stack[n] = p
 				continue
 			}
 			st = v.execGetPropOp(f, op)
