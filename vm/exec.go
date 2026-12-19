@@ -2348,6 +2348,11 @@ func (v *Vm) execBinary(code OpCode, a, b Value) execStatus {
 		if b.Kind != KindObj {
 			return v.throwOp(v.TypeError("The 'in' operator requires a data object on the right-hand side."))
 		}
+		// An array index key is answered by the array alone.
+		if has, ok := v.inArrayIndex(a, b.Obj()); ok {
+			v.push(BoolValue(has))
+			break
+		}
 		// The key converts as an operand does, inline when it calls no
 		// program method (psychoscript's in_key_calls).
 		key, thrown := v.propKey(a)
@@ -3365,10 +3370,9 @@ func (v *Vm) dropExtraArgs(proto *FuncProto, args, params, argc int) []Value {
 // elemLeaf runs an OpWriteKey, OpSetElem, OpSetElemDrop or OpIn on the
 // stack top when keyKept or a dense array answers it, as runHot does, and
 // reports whether it did; the caller sends anything else to execOp. An
-// OpWriteKey answered here leaves the stack as it is. An in test
-// answers only an integer key whose item is present: a hole or an index
-// past the items asks the prototype chain, and converting the number to
-// an atom formats and interns its digits. It is not inlined: runFrames
+// OpWriteKey answered here leaves the stack as it is. An in test with an
+// array index key on an array is answered by inArrayIndex, which converts
+// no number to an atom; any other goes to execOp. It is not inlined: runFrames
 // sits at the big function size, past which its own helpers stop
 // inlining.
 //
@@ -3383,15 +3387,14 @@ func (v *Vm) elemLeaf(code OpCode) bool {
 	// An in test leaves true in place of its key and receiver.
 	if code == OpIn {
 		k, o := &v.Stack[n-2], &v.Stack[n-1]
-		if k.Kind != KindNum || o.Kind != KindObj {
+		if o.Kind != KindObj {
 			return false
 		}
-		obj := v.Heap.Get(o.Obj())
-		i := int(k.Num)
-		if obj.Kind != ObjArray || float64(i) != k.Num || i < 0 || i >= len(obj.Items) || obj.Items[i].Kind == KindUninit {
+		has, ok := v.inArrayIndex(*k, o.Obj())
+		if !ok {
 			return false
 		}
-		*k = Value{Kind: KindBool, Bool: true}
+		*k = Value{Kind: KindBool, Bool: has}
 		v.Stack = v.Stack[:n-1]
 		return true
 	}
@@ -4038,6 +4041,35 @@ func (v *Vm) coroutineResult(c uint32) Value {
 		return ObjValue(v.Coroutines[c].Promise)
 	}
 	return UndefValue()
+}
+
+// inArrayIndex answers the in operator for key on id when id is an array
+// and key a number that is a non negative int32, as psychoscript's
+// has_property does: the array's own items or its own far element decide,
+// so a hole or an index past the items is absent even when a prototype
+// holds that index. ok is false for any other key or receiver, which
+// hasProperty answers through the prototype chain.
+func (v *Vm) inArrayIndex(key Value, id Id) (has, ok bool) {
+	// Only an integral number in int32's non negative range takes this path.
+	obj := v.Heap.Get(id)
+	if key.Kind != KindNum || obj.Kind != ObjArray || !(key.Num >= 0 && key.Num <= math.MaxInt32) || key.Num != math.Trunc(key.Num) {
+		return false, false
+	}
+
+	// A present item answers; past it, only an own far element can.
+	i := int(key.Num)
+	if i < len(obj.Items) && obj.Items[i].Kind != KindUninit {
+		return true, true
+	}
+	if obj.Flags&FlagSparse == 0 {
+		return false, true
+	}
+	k, found := v.Atoms.LookupIndex(i)
+	if !found {
+		return false, true
+	}
+	_, has = obj.Props.Get(k)
+	return has, true
 }
 
 // hasProperty reports whether key is an own or inherited property of id, including array indices and length.
