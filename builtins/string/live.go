@@ -1235,15 +1235,28 @@ func lSplit(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args []js
 	if len(pieces) > maxLen {
 		return jsvm.UndefVal(), v.ThrowRangeError("Invalid array length")
 	}
+	return v.NewArray(splitItems(v, recv, s, pieces)), nil
+}
+
+// splitItems returns the string values of split's pieces of s, the receiver
+// recv's text. Every piece of ASCII text is ASCII, so one scan of s stores
+// each piece as measured ASCII, sparing it the two mark scans and a later
+// length read's count; other text takes lstr per piece. A piece that is
+// all of s is recv itself, as psychoscript returns its receiver's StrId.
+func splitItems(v *jsvm.Vm, recv jsvm.Value, s string, pieces []string) []jsvm.Value {
 	items := v.NewItems(len(pieces))
+	asc := len(pieces) > 1 && isASCII(s)
 	for i, p := range pieces {
-		if owns(recv, s, p) {
+		switch {
+		case owns(recv, s, p):
 			items[i] = recv
-			continue
+		case asc:
+			items[i] = jsvm.StrValue(v.ASCIIStr(p))
+		default:
+			items[i] = lstr(v, p)
 		}
-		items[i] = lstr(v, p)
 	}
-	return v.NewArray(items), nil
+	return items
 }
 
 // ---------- replace ----------
