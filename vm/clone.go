@@ -103,19 +103,20 @@ func (v *Vm) checkTemplate() {
 // Native payloads stay shared, each marked in sharedNatives for OwnNative.
 // Any other payload is one clone cannot copy, so it panics, for Vm.Clone.
 func (h *Heap) clone() Heap {
-	// Copy the objects, with a bit per object for a shared native payload
-	// and one for lists to carve.
-	objs := h.objs.clone()
-	shared := make([]uint64, (objs.Len()+63)/64)
+	// Keep a bit per object for a shared native payload and one for lists
+	// to carve.
+	shared := make([]uint64, (h.objs.Len()+63)/64)
 	lists := make([]uint64, len(shared))
 
 	// Size one block for each kind of list, marking each native payload as
 	// shared and refusing any other. Only an object with a list that has
 	// room is marked to carve: one with neither leaves no capacity to
 	// write into the template's, and most built-ins are such functions.
+	// The pass reads the template, whose lines stay cached from one clone
+	// to the next, rather than the copy, which is new memory.
 	props, index, indexed, items := 0, 0, 0, 0
-	for i := range objs.Len() {
-		o := objs.At(i)
+	for i := range h.objs.Len() {
+		o := h.objs.At(i)
 		switch p := o.Payload.(type) {
 		case nil:
 		case *NativeData:
@@ -133,6 +134,9 @@ func (h *Heap) clone() Heap {
 			lists[i/64] |= 1 << (i % 64)
 		}
 	}
+
+	// Copy the objects, and allocate the blocks their lists move into.
+	objs := h.objs.clone()
 	propBlock := make([]Prop, 0, props)
 	indexBlock := make([]int32, 0, index)
 	indexHeads := make([][]int32, indexed)
