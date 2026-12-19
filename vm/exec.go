@@ -2012,12 +2012,20 @@ func (v *Vm) execIterLoop(f *Frame, op *Op, resumable bool) execStatus {
 	// body (yieldLoop) without a nested Run.
 	at := iterSlots(f, op.A)
 	var val Value
-	var ok bool
+	var ok, unpacked bool
 	var errVal *Value
 	if v.arrayRecord(at) {
 		val, ok = v.stepArrayRecord(at)
 	} else if v.enterLoopGenerator(f) {
 		return execContinue
+	} else if body := &f.Func.Code[op.B]; body.Code == OpUnpackArray {
+		// A body that unpacks the value at once takes a Map entry's key
+		// and value without the pair (unpackMapStep), and skips the
+		// unpack.
+		unpacked, ok = v.unpackMapStep(at, int(body.B))
+		if !unpacked {
+			val, ok, errVal = v.iterStep(v.Stack[at], v.Stack[at+1])
+		}
 	} else {
 		val, ok, errVal = v.iterStep(v.Stack[at], v.Stack[at+1])
 	}
@@ -2031,8 +2039,12 @@ func (v *Vm) execIterLoop(f *Frame, op *Op, resumable bool) execStatus {
 		v.Stack[at] = UndefValue()
 		return execContinue
 	}
-	v.push(val)
-	f.PC = int(op.B)
+	if unpacked {
+		f.PC = int(op.B) + 1
+	} else {
+		v.push(val)
+		f.PC = int(op.B)
+	}
 
 	// A hot loop's body runs in runHot after this step too, as after an
 	// array step in runFrames, so a Map, Set or other iterator's loop runs

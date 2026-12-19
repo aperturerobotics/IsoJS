@@ -13,28 +13,12 @@ func (v *Vm) StepMapIter(id Id) (val Value, ok bool) {
 // stepMapIter is StepMapIter for the iterator object obj its caller has
 // already read from the heap.
 func (v *Vm) stepMapIter(obj *Obj) (val Value, ok bool) {
-	// Find the iterator's target table.
-	it := obj.MapIter()
-	if obj.Kind != ObjMapIter || it == nil || it.Target == NoID {
-		return UndefValue(), false
-	}
-	target := v.Heap.Get(it.Target)
-	t := target.Table()
-	if t == nil {
-		return UndefValue(), false
-	}
-
-	// Advance the cursor to the next live entry.
-	k, e, ok := t.NextEntry(&it.Pos)
+	// Advance the cursor, then format the entry by the iterator's kind.
+	k, e, kind, ok := v.nextMapEntry(obj)
 	if !ok {
 		return UndefValue(), false
 	}
-	if target.Kind == ObjSet {
-		e = k
-	}
-
-	// Format the entry by the iterator's kind.
-	switch it.Kind {
+	switch kind {
 	case IterKeys:
 		return k, true
 	case IterValues:
@@ -42,6 +26,72 @@ func (v *Vm) stepMapIter(obj *Obj) (val Value, ok bool) {
 	default:
 		return ObjValue(v.NewPair(k, e)), true
 	}
+}
+
+// nextMapEntry advances Map or Set iterator obj to the next live entry of
+// its target and returns its key and value, a Set's value being its key,
+// with the iterator's kind, or ok false at the end.
+func (v *Vm) nextMapEntry(obj *Obj) (k, e Value, kind IterKind, ok bool) {
+	// Find the iterator's target table.
+	it := obj.MapIter()
+	if obj.Kind != ObjMapIter || it == nil || it.Target == NoID {
+		return k, e, 0, false
+	}
+	target := v.Heap.Get(it.Target)
+	t := target.Table()
+	if t == nil {
+		return k, e, 0, false
+	}
+
+	// Advance the cursor to the next live entry.
+	k, e, ok = t.NextEntry(&it.Pos)
+	if !ok {
+		return k, e, 0, false
+	}
+	if target.Kind == ObjSet {
+		e = k
+	}
+	return k, e, it.Kind, true
+}
+
+// unpackMapStep steps the record at stack position at for a loop whose body
+// starts with OpUnpackArray of n names, when the record holds a Map or Set
+// entries iterator the VM steps itself and arrays are walked: it pushes the
+// entry's key and value, and undefined past them, as the unpack would push
+// the pair the step makes, without making the pair. A fresh pair is a plain
+// dense array on Array.prototype with no iterator of its own, so while
+// arraysWalked holds the unpack would admit it, and nothing else can reach
+// it. stepped false steps nothing; ok false is the iterator's end.
+func (v *Vm) unpackMapStep(at, n int) (stepped, ok bool) {
+	// Only an entries iterator stepped by the VM, while arrays are walked.
+	rec := v.Stack[at]
+	if rec.Kind != KindObj || v.Stack[at+1].Kind != KindUndef {
+		return false, false
+	}
+	obj := v.Heap.Get(rec.Obj())
+	if obj.Kind != ObjMapIter {
+		return false, false
+	}
+	if it := obj.MapIter(); it == nil || it.Kind != IterEntries || !v.arraysWalked() {
+		return false, false
+	}
+
+	// Push the pair's elements last first, as unpackArray does.
+	k, e, _, ok := v.nextMapEntry(obj)
+	if !ok {
+		return true, false
+	}
+	for i := n - 1; i >= 0; i-- {
+		switch i {
+		case 0:
+			v.push(k)
+		case 1:
+			v.push(e)
+		default:
+			v.push(UndefValue())
+		}
+	}
+	return true, true
 }
 
 // drainMapIter appends to items every value left in Map or Set iterator
