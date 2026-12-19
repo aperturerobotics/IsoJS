@@ -443,6 +443,15 @@ func (c *bytecodeCompiler) emit(op Op) int {
 			}
 		}
 
+		// ConstArithLocal(s, l) with ArithAdd + GetElem -> GetElemConcat(s,
+		// l), as o['k' + i]: the read can find the key's atom from text
+		// formatted on the stack instead of storing the key string first.
+		if prev.Code == OpConstArithLocal && prev.Arith == ArithAdd && op.Code == OpGetElem {
+			f.pos[lastIdx] = pos
+			f.code[lastIdx] = Op{Code: OpGetElemConcat, A: prev.A, B: prev.B}
+			return lastIdx
+		}
+
 		// SetLocal(l) + GetLocal(l) -> TeeLocal(l): store and keep the value
 		// instead of popping and reloading it.
 		if prev.Code == OpSetLocal && op.Code == OpGetLocal && prev.A == op.A {

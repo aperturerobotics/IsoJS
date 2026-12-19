@@ -835,7 +835,7 @@ func (v *Vm) AppendProgram(vp *Program) *FuncProto {
 			switch op.Code {
 			case OpRest, OpArguments:
 				usesExtra = true
-			case OpConst, OpArithK, OpConstArithLocal:
+			case OpConst, OpArithK, OpConstArithLocal, OpGetElemConcat:
 				op.A += constBase
 			case OpRegExp:
 				op.A += constBase

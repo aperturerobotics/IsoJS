@@ -436,7 +436,8 @@ func TestConstOperandFuses(t *testing.T) {
 	// A string constant fuses into the operator after it, and into the read
 	// of an arithmetic local right of it. A number constant keeps Const and
 	// the operator, which run inline, and a comparison keeps Const for the
-	// JumpUnless fusion.
+	// JumpUnless fusion. An added key read as o['k' + i] fuses with its
+	// element read.
 	cases := []struct {
 		src  string
 		want OpCode
@@ -448,6 +449,8 @@ func TestConstOperandFuses(t *testing.T) {
 		{"function f(i) { return 'k' + i; }", OpConstArithLocal, OpConst},
 		{"function f(x) { if (x.v < 'm') return 1; return 2; }", OpJumpUnless, OpArithK},
 		{"function f(c, i) { return (c ? 'a' : 'b') + i; }", OpArithLocalR, OpConstArithLocal},
+		{"function f(o, i) { return o['k' + i]; }", OpGetElemConcat, OpConstArithLocal},
+		{"function f(o, i) { return o['k' - i]; }", OpGetElem, OpGetElemConcat},
 	}
 	for _, tc := range cases {
 		_, _, f := compileF(t, tc.src)

@@ -579,6 +579,10 @@ const (
 	// OpConstArithLocal pushes constant A Arith local[B]: Const(A) then
 	// ArithLocalR(B), for a string constant, as 'k' + i.
 	OpConstArithLocal
+	// OpGetElemConcat replaces the receiver on the top with its member keyed
+	// by string constant A + local[B]: ConstArithLocal(A, B) with ArithAdd
+	// then GetElem, as o['k' + i].
+	OpGetElemConcat
 	// OpArithLocals pushes local[A] Arith local[B].
 	OpArithLocals
 	// OpArithSetLocal pops the top and stores local[A] Arith top into local A,
@@ -1026,7 +1030,7 @@ func DataOperands(op Op) []uint32 {
 	switch op.Code {
 	case OpGetLocal2, OpGetPropLocal, OpArithLocals, OpForLoopLt, OpForLoopLe,
 		OpAddLocal, OpAddLocalI, OpSubLocalI, OpArithLocalL, OpArithLocalR, OpArithSetLocal,
-		OpConstArithLocal:
+		OpConstArithLocal, OpGetElemConcat:
 		return []uint32{op.A, op.B}
 	case OpAddMulLocals, OpSubMulLocals, OpMulAddLocals, OpMulSubLocals, OpDot2Locals:
 		return []uint32{op.A, op.B, op.C}
