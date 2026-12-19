@@ -3529,14 +3529,19 @@ func (v *Vm) icHit(ic *ICSlot, obj *Obj, key Atom) *Prop {
 	}
 
 	// A prototype entry holds while obj still inherits from Holder and its
-	// shape, or its empty property list, rules out an own key. protoICProp
-	// states the same check for accessors; this copy keeps the method load
-	// hit free of a call.
+	// shape, or its empty property list, rules out an own key; a function's
+	// virtual name is an own key no list shows. protoICProp states the same
+	// check for accessors; this copy keeps the method load hit free of a
+	// call.
 	if obj.Proto != ic.Holder {
 		return nil
 	}
-	byShape := ic.Shape != 0 && ic.Shape == obj.Props.Shape && obj.Kind == ObjOrdinary
-	if byShape || (ic.Shape == 0 && len(obj.Props.List) == 0 && obj.Kind != ObjClosure && obj.Kind != ObjNative) {
+	fn := obj.Kind == ObjClosure || obj.Kind == ObjNative
+	if fn && key == v.Names.Name {
+		return nil
+	}
+	byShape := ic.Shape != 0 && ic.Shape == obj.Props.Shape && (obj.Kind == ObjOrdinary || fn)
+	if byShape || (ic.Shape == 0 && len(obj.Props.List) == 0) {
 		if h := v.Heap.Get(ic.Holder); int(ic.Index) < len(h.Props.List) {
 			if p := &h.Props.List[ic.Index]; p.Key == key && isCachableData(p) {
 				return p
@@ -3549,13 +3554,18 @@ func (v *Vm) icHit(ic *ICSlot, obj *Obj, key Atom) *Prop {
 // protoICProp returns the holder's property for key that ic's prototype
 // entry names, data or accessor, while the entry holds for obj: obj still
 // inherits from Holder and its shape, or its empty property list, rules out
-// an own key.
+// an own key, and key is not a function's virtual name.
 func (v *Vm) protoICProp(ic *ICSlot, obj *Obj, key Atom) *Prop {
+	// The entry must name obj's prototype and a key obj cannot hold itself.
 	if !ic.Proto || obj.Proto != ic.Holder {
 		return nil
 	}
-	byShape := ic.Shape != 0 && ic.Shape == obj.Props.Shape && obj.Kind == ObjOrdinary
-	if byShape || (ic.Shape == 0 && len(obj.Props.List) == 0 && obj.Kind != ObjClosure && obj.Kind != ObjNative) {
+	fn := obj.Kind == ObjClosure || obj.Kind == ObjNative
+	if fn && key == v.Names.Name {
+		return nil
+	}
+	byShape := ic.Shape != 0 && ic.Shape == obj.Props.Shape && (obj.Kind == ObjOrdinary || fn)
+	if byShape || (ic.Shape == 0 && len(obj.Props.List) == 0) {
 		if h := v.Heap.Get(ic.Holder); int(ic.Index) < len(h.Props.List) {
 			if p := &h.Props.List[ic.Index]; p.Key == key {
 				return p
@@ -3706,22 +3716,22 @@ func (v *Vm) primICHit(ic *ICSlot, val *Value, key Atom) *Prop {
 // looked up again.
 func (v *Vm) fillProtoIC(ic *ICSlot, id Id, key Atom) {
 	// Only a receiver with no own answer for key reads its prototype first:
-	// an object with no own properties that is not a function, or an
-	// ordinary object whose shape fixes a key sequence without key.
+	// an object with no own properties, or an ordinary object or function
+	// whose shape fixes a key sequence without key. A function's virtual
+	// name and length are own keys no list shows.
 	obj := v.Heap.Get(id)
 	if obj.Proto == NoID {
 		return
 	}
+	fn := obj.Kind == ObjClosure || obj.Kind == ObjNative
 	var shape uint32
 	if len(obj.Props.List) != 0 {
-		if obj.Kind != ObjOrdinary || obj.Props.Shape == 0 || obj.Props.Find(key) >= 0 {
+		if (obj.Kind != ObjOrdinary && !fn) || obj.Props.Shape == 0 || obj.Props.Find(key) >= 0 {
 			return
 		}
 		shape = obj.Props.Shape
-	} else if obj.Kind == ObjClosure || obj.Kind == ObjNative {
-		return
 	}
-	if key == v.Names.Length {
+	if key == v.Names.Length || (fn && key == v.Names.Name) {
 		return
 	}
 	if _, isIdx := v.Atoms.AtomIndex(key); isIdx {
