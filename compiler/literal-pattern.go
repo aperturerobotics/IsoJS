@@ -360,16 +360,18 @@ func (c *bytecodeCompiler) unpackable(p *ArrayPattern) bool {
 // The fused form saves the record, its try region and the steps: one
 // instruction plus one store per name instead of about nine instructions.
 //
-// init, when set, emits the names' slot setup, which both arms run before
-// their stores, so OpUnpackArray stays the first instruction: a for-of
-// loop whose body starts with it steps a Map entry straight into the
-// names (execIterLoop).
-func (c *bytecodeCompiler) bindUnpacked(p *ArrayPattern, isInit bool, init func()) *CompileError {
+// loopHead marks the names of a lexical loop head, which each iteration
+// sets up afresh. Each arm sets them up after OpUnpackArray, so it stays
+// the first instruction: a for-of loop whose body starts with it steps a
+// Map entry or an entries record straight into the names (stepEntries).
+// The fused arm sets up only the captured names' cells
+// (initUnpackedSlots); the generic walk sets up every name.
+func (c *bytecodeCompiler) bindUnpacked(p *ArrayPattern, isInit, loopHead bool) *CompileError {
 	// Unpack the array, then bind each element in pattern order.
 	c.pos = p.Sp.Start
 	slow := c.emit(Op{Code: OpUnpackArray, B: uint32(len(p.Elems))})
-	if init != nil {
-		init()
+	if loopHead {
+		c.initUnpackedSlots(p)
 	}
 	for _, el := range p.Elems {
 		if el.Pattern == nil {
@@ -387,12 +389,31 @@ func (c *bytecodeCompiler) bindUnpacked(p *ArrayPattern, isInit bool, init func(
 
 	// Any other value walks through the iterator protocol.
 	c.patch(slow)
-	if init != nil {
-		init()
+	if loopHead {
+		c.initPatternSlots(p)
 	}
 	if err := c.bindArrayPattern(p, isInit); err != nil {
 		return err
 	}
 	c.patch(done)
 	return nil
+}
+
+// initUnpackedSlots sets up the slots of p's names for the fused arm of
+// bindUnpacked in a loop head. A captured name gets its fresh cell. A
+// local's dead zone marker would be dead: the elements are already on the
+// stack and its store follows with no code between, and every read of the
+// name compiles after that store. So a local is only allocated.
+func (c *bytecodeCompiler) initUnpackedSlots(p *ArrayPattern) {
+	for _, el := range p.Elems {
+		ip, ok := el.Pattern.(*IdentPattern)
+		if !ok {
+			continue
+		}
+		sid, ok := c.sem.nodeSym[ip]
+		if !ok || c.allocSym(sid).kind == storeLocal {
+			continue
+		}
+		c.initLexicalSlot(sid)
+	}
 }
