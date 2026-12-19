@@ -899,8 +899,8 @@ func (v *Vm) RunJobsUntil(p Value) error {
 // BigVal returns a BigInt Value for b: inline in Obj when b fits in 31 bits,
 // otherwise the VM's interned heap object for b's value.
 func (v *Vm) BigVal(b BigNum) Value {
-	if n, ok := b.Int64(); ok && n >= -(1<<30) && n < 1<<30 {
-		return BigValue(BigInline | Id(uint32(n))&^BigInline)
+	if n, ok := b.Int64(); ok && n >= bigInlineMin && n <= bigInlineMax {
+		return bigInlineValue(n)
 	}
 	return v.bigVal(b.Int())
 }
