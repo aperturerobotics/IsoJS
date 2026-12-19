@@ -97,8 +97,10 @@ func lnewStr(v *jsvm.Vm, s string) (jsvm.Value, error) {
 // value is its own WTF-8 text, and the table measures that once per string,
 // so a loop over one long subject skips the mark scan after the first call.
 func ltext(v *jsvm.Vm, x jsvm.Value) (string, error) {
-	if x.Kind == jsvm.KindStr && v.Atoms.ASCII(x.Str()) {
-		return v.Atoms.Get(x.Str()), nil
+	if x.Kind == jsvm.KindStr {
+		if s, ok := v.Atoms.ASCIIText(x.Str()); ok {
+			return s, nil
+		}
 	}
 	s, err := v.ToString(x)
 	return wtfText(s), err
@@ -106,6 +108,10 @@ func ltext(v *jsvm.Vm, x jsvm.Value) (string, error) {
 
 // lnum converts argument i with ToNumber.
 func lnum(v *jsvm.Vm, args []jsvm.Value, i int) (float64, error) {
+	// A number converts to itself without the call.
+	if a := jsvm.Arg(args, i); a.Kind == jsvm.KindNum {
+		return a.Num, nil
+	}
 	return v.ToNumber(jsvm.Arg(args, i))
 }
 
@@ -125,6 +131,11 @@ func lrelIndex(v *jsvm.Vm, x jsvm.Value, length, def int) (int, error) {
 	// negative bound from the end.
 	if isUndef(x) {
 		return def, nil
+	}
+	if x.Kind == jsvm.KindNum {
+		if i, ok := jsvm.FastIndex(x.Num); ok {
+			return min(i, length), nil
+		}
 	}
 	n, err := v.ToNumber(x)
 	if err != nil {
@@ -499,11 +510,12 @@ func caseBody(full func(string) string, lo, hi byte) strBody {
 			out[i] = c
 		}
 
-		// Unchanged text is the receiver; changed text is copied out.
+		// Unchanged text is the receiver; changed text, ASCII as s is, is
+		// copied out without another scan.
 		if !changed {
 			return same(v, recv, s, s), nil
 		}
-		return v.BytesVal(out), nil
+		return v.ASCIIBytesVal(out), nil
 	}
 }
 
@@ -684,7 +696,7 @@ func unitBodyFast(body unitBody) jsvm.FastFn {
 		}
 
 		// Run the body over the receiver read live.
-		r, err := body(v, unitView{v: v, id: this.Str(), live: true, own: true}, args)
+		r, err := body(v, recvView(v, this), args)
 		if err != nil {
 			return false
 		}

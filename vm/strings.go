@@ -474,6 +474,28 @@ func (st *Strings) unitInfo(id StrID) (n int, ascii bool) {
 	return int(u), e.ascii
 }
 
+// ASCIIText returns id's text when it is all ASCII, so unit i is byte i,
+// flattening a rope and measuring the text once; ok is false for any
+// other text or an id out of range. A caller reading a short string by
+// position takes its text, length and ASCII flag from this one lookup
+// rather than one per read. Unlike unitInfo, which needs only the counts
+// a rope may already carry, it flattens every rope, since a rope's entry
+// holds no text of its own.
+func (st *Strings) ASCIIText(id StrID) (text string, ok bool) {
+	// Flatten a rope, then answer from the entry's measured form.
+	if int(id) >= st.bufs.Len() {
+		return "", false
+	}
+	e := st.bufs.At(int(id))
+	if e.IsRope {
+		st.Get(id)
+	}
+	if _, ok := measured(e); !ok || !e.ascii {
+		return "", false
+	}
+	return e.Text, true
+}
+
 // knownUnits returns id's UTF-16 length when something has already measured
 // it; otherwise ok is false and nothing changes. Like asciiByte it never
 // measures or flattens, so a string's first length read takes the full path.

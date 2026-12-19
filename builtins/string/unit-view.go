@@ -44,10 +44,31 @@ type unitView struct {
 	// view's. A flag rather than the receiver value keeps the view, passed
 	// by value to every unit method, at its size.
 	own bool
+	// asc reports that a text view's s is all ASCII, as the string table
+	// measured it, so the view reads it by byte without scanning it.
+	asc bool
+}
+
+// recvView returns the view of string receiver this for a call that
+// converts nothing: ASCII text as a text view of its flat text, read from
+// the table once rather than on every length, flag and text read, and any
+// other text live through the table.
+func recvView(v *jsvm.Vm, this jsvm.Value) unitView {
+	id := this.Str()
+	if s, ok := v.Atoms.ASCIIText(id); ok {
+		return unitView{v: v, id: id, s: s, own: true, asc: true}
+	}
+	return unitView{v: v, id: id, live: true, own: true}
 }
 
 // at returns the code unit at the integer position i, if it is in range.
 func (u unitView) at(i float64) (uint16, bool) {
+	if u.asc {
+		if i < 0 || i >= float64(len(u.s)) {
+			return 0, false
+		}
+		return uint16(u.s[int(i)]), true
+	}
 	if !u.live {
 		return unitAt(u.s, i)
 	}
@@ -59,6 +80,9 @@ func (u unitView) at(i float64) (uint16, bool) {
 
 // len returns the receiver's length in code units.
 func (u unitView) len() int {
+	if u.asc {
+		return len(u.s)
+	}
 	if !u.live {
 		return len16(u.s)
 	}
@@ -69,7 +93,7 @@ func (u unitView) len() int {
 // a byte offset into text.
 func (u unitView) ascii() bool {
 	if !u.live {
-		return isASCII(u.s)
+		return u.asc || isASCII(u.s)
 	}
 	return u.v.Atoms.ASCII(u.id)
 }
@@ -89,7 +113,9 @@ func (u unitView) text() string {
 // units returns the receiver's code units, which the caller must not
 // modify.
 func (u unitView) units() []uint16 {
-	if !u.live {
+	// An ASCII view keeps its id, so its units come from the table's
+	// cache as a live view's do rather than decoded per call.
+	if !u.live && !u.asc {
 		return units(u.s)
 	}
 	return u.v.Atoms.Units(u.id)
@@ -101,6 +127,8 @@ func (u unitView) slice(start, end int) string {
 	switch {
 	case start >= end:
 		return ""
+	case u.asc:
+		return u.s[start:end]
 	case !u.live:
 		return slice16(u.s, start, end)
 	case u.ascii():
@@ -114,14 +142,19 @@ func (u unitView) slice(start, end int) string {
 // copied into the string table's text block; any other range takes slice's
 // text, whose surrogates need converting to the VM's marks.
 func (u unitView) sliceVal(v *jsvm.Vm, start, end int) jsvm.Value {
-	// A text view or empty range takes slice, and a live ASCII range its
-	// bytes, testing ASCII once. Only a non-ASCII live range of 21 units,
-	// at most three bytes each, is encoded on the stack.
+	// An ASCII range is its bytes, stored as measured ASCII so neither
+	// the mark scans nor a later length read pass over it; another text
+	// view or empty range takes slice. Only a non-ASCII live range of 21
+	// units, at most three bytes each, is encoded on the stack.
 	switch {
-	case !u.live || start >= end:
+	case start >= end:
+		return lstr(v, "")
+	case u.asc:
+		return v.ASCIIStringVal(u.s[start:end])
+	case !u.live:
 		return lstr(v, u.slice(start, end))
 	case u.ascii():
-		return lstr(v, u.text()[start:end])
+		return v.ASCIIStringVal(u.text()[start:end])
 	case end-start > 21:
 		return lstr(v, fromUnits(u.units()[start:end]))
 	}
@@ -215,7 +248,7 @@ func unitMethod(name string, body unitBody) jsvm.HostFn {
 			return general(v, this, v.OwnArgs(args), self)
 		}
 		var c jsvm.Conversions
-		r, err := body(v, unitView{v: v, id: this.Str(), live: true, own: true}, args)
+		r, err := body(v, recvView(v, this), args)
 		c.Finish(v, err)
 		return r, err
 	}

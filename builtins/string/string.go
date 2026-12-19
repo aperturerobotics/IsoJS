@@ -1,7 +1,6 @@
 package strbuiltin
 
 import (
-	"math"
 	"slices"
 	"strings"
 )
@@ -10,7 +9,16 @@ import (
 
 // clampIndex clamps the integer x into [0, limit] and returns it as an int.
 func clampIndex(x float64, limit int) int {
-	return int(math.Max(0, math.Min(x, float64(limit))))
+	// Compare rather than call math.Max and math.Min, which Go does not
+	// inline on amd64; x is an integer or infinity, never NaN, as
+	// ToIntegerOrInfinity returns.
+	switch {
+	case x <= 0:
+		return 0
+	case x >= float64(limit):
+		return limit
+	}
+	return int(x)
 }
 
 // ---------- constructor and static methods ----------
