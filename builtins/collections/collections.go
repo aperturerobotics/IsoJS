@@ -20,23 +20,23 @@ func setupMap(m *vm.VM) {
 	// Register Map constructor, size getter, and prototype methods.
 	mp := m.Realm.MapProto
 	ctor := m.Ctor("Map", 0, mapCtor, mp, vm.Undef())
-	m.Method(ctor.Obj(), "groupBy", 2, mapGroupBy)
+	m.BorrowArgs(m.Method(ctor.Obj(), "groupBy", 2, mapGroupBy))
 	m.DefineGetter(mp, m.Atoms.Intern("size"), m.NativeFunction("get size", 0, mapSize(false), vm.Undef()))
 
 	// Bind Map.prototype methods and Symbol.iterator alias to entries.
 	m.SetFast(m.BorrowArgs(m.Method(mp, "get", 1, mapGet)), mapGetFast)
 	m.SetFast(m.BorrowArgs(m.Method(mp, "has", 1, mapHas(false))), mapHasFast(false))
 	m.SetFast(m.BorrowArgs(m.Method(mp, "set", 2, mapSet)), mapSetFast)
-	m.Method(mp, "getOrInsert", 2, mapGetOrInsert)
-	m.Method(mp, "getOrInsertComputed", 2, mapGetOrInsertComputed)
+	m.BorrowArgs(m.Method(mp, "getOrInsert", 2, mapGetOrInsert))
+	m.BorrowArgs(m.Method(mp, "getOrInsertComputed", 2, mapGetOrInsertComputed))
 	m.SetFast(m.BorrowArgs(m.Method(mp, "delete", 1, mapDelete(false))), mapDeleteFast(false))
-	m.Method(mp, "clear", 0, mapClear(false))
+	m.BorrowArgs(m.Method(mp, "clear", 0, mapClear(false)))
 
 	// Register iteration and traversal methods on Map.prototype.
-	m.Method(mp, "keys", 0, mapKeys)
-	m.Method(mp, "values", 0, mapValues(false))
-	entries := m.Method(mp, "entries", 0, mapEntries(false))
-	m.Method(mp, "forEach", 1, mapForEach(false))
+	m.BorrowArgs(m.Method(mp, "keys", 0, mapKeys))
+	m.BorrowArgs(m.Method(mp, "values", 0, mapValues(false)))
+	entries := m.BorrowArgs(m.Method(mp, "entries", 0, mapEntries(false)))
+	m.BorrowArgs(m.Method(mp, "forEach", 1, mapForEach(false)))
 	m.DefineHidden(mp, vm.SymIterator, entries)
 }
 
@@ -50,14 +50,14 @@ func setupSet(m *vm.VM) {
 	m.SetFast(m.BorrowArgs(m.Method(sp, "has", 1, mapHas(true))), mapHasFast(true))
 	m.SetFast(m.BorrowArgs(m.Method(sp, "add", 1, setAdd)), setAddFast)
 	m.SetFast(m.BorrowArgs(m.Method(sp, "delete", 1, mapDelete(true))), mapDeleteFast(true))
-	m.Method(sp, "clear", 0, mapClear(true))
+	m.BorrowArgs(m.Method(sp, "clear", 0, mapClear(true)))
 
 	// Register iteration and traversal methods on Set.prototype.
-	values := m.Method(sp, "values", 0, mapValues(true))
-	m.Method(sp, "entries", 0, mapEntries(true))
+	values := m.BorrowArgs(m.Method(sp, "values", 0, mapValues(true)))
+	m.BorrowArgs(m.Method(sp, "entries", 0, mapEntries(true)))
 	m.DefineHidden(sp, m.Atoms.Intern("keys"), values)
 	m.DefineHidden(sp, vm.SymIterator, values)
-	m.Method(sp, "forEach", 1, mapForEach(true))
+	m.BorrowArgs(m.Method(sp, "forEach", 1, mapForEach(true)))
 	setupSetMethods(m)
 }
 
@@ -88,10 +88,10 @@ func setupPromise(m *vm.VM) {
 	}
 
 	// Register Promise.prototype.then, catch, and finally.
-	thenFn := m.Method(pp, "then", 2, promiseThen)
+	thenFn := m.BorrowArgs(m.Method(pp, "then", 2, promiseThen))
 	m.Realm.PromiseThen = thenFn.Obj()
-	m.Method(pp, "catch", 1, promiseCatch)
-	m.Method(pp, "finally", 1, promiseFinally)
+	m.BorrowArgs(m.Method(pp, "catch", 1, promiseCatch))
+	m.BorrowArgs(m.Method(pp, "finally", 1, promiseFinally))
 }
 
 func setupIterators(m *vm.VM) {
@@ -104,9 +104,9 @@ func setupIterators(m *vm.VM) {
 	gp, gfp := m.Realm.GeneratorProto, m.Realm.GeneratorFunctionProto
 	m.Heap.Get(gp).Props.PushNew(m.Names.Constructor, vm.ObjVal(gfp), 0)
 	m.Heap.Get(gfp).Props.PushNew(m.Names.Prototype, vm.ObjVal(gp), 0)
-	m.Method(gp, "next", 1, genNext)
-	m.Method(gp, "return", 1, genReturn)
-	m.Method(gp, "throw", 1, genThrow)
+	m.BorrowArgs(m.Method(gp, "next", 1, genNext))
+	m.BorrowArgs(m.Method(gp, "return", 1, genReturn))
+	m.BorrowArgs(m.Method(gp, "throw", 1, genThrow))
 }
 
 func requireTable(m *vm.VM, this vm.Value, isSet bool, method string) (vm.ID, *vm.OrderedMap, error) {

@@ -12,19 +12,19 @@ func setupWeak(m *vm.VM) {
 	// WeakMap: each constructor carries its prototype as its data.
 	wmp := m.Plain(m.Realm.ObjectProto)
 	m.Ctor("WeakMap", 0, weakCtor(true), wmp, vm.ObjVal(wmp))
-	m.Method(wmp, "get", 1, weakGet)
-	m.Method(wmp, "has", 1, weakHas)
-	m.Method(wmp, "delete", 1, weakDelete)
-	m.Method(wmp, "set", 2, weakSet)
-	m.Method(wmp, "getOrInsert", 2, weakGetOrInsert)
-	m.Method(wmp, "getOrInsertComputed", 2, weakGetOrInsertComputed)
+	m.BorrowArgs(m.Method(wmp, "get", 1, weakGet))
+	m.BorrowArgs(m.Method(wmp, "has", 1, weakHas))
+	m.BorrowArgs(m.Method(wmp, "delete", 1, weakDelete))
+	m.BorrowArgs(m.Method(wmp, "set", 2, weakSet))
+	m.BorrowArgs(m.Method(wmp, "getOrInsert", 2, weakGetOrInsert))
+	m.BorrowArgs(m.Method(wmp, "getOrInsertComputed", 2, weakGetOrInsertComputed))
 
 	// WeakSet.
 	wsp := m.Plain(m.Realm.ObjectProto)
 	m.Ctor("WeakSet", 0, weakCtor(false), wsp, vm.ObjVal(wsp))
-	m.Method(wsp, "has", 1, weakHas)
-	m.Method(wsp, "delete", 1, weakDelete)
-	m.Method(wsp, "add", 1, weakAdd)
+	m.BorrowArgs(m.Method(wsp, "has", 1, weakHas))
+	m.BorrowArgs(m.Method(wsp, "delete", 1, weakDelete))
+	m.BorrowArgs(m.Method(wsp, "add", 1, weakAdd))
 }
 
 // holdable reports whether v can key a weak table: any object except a

@@ -78,7 +78,7 @@ func (h *Helper) siteName() string {
 func Setup(v *vm.VM) {
 	// Register next and self-returning @@iterator on Iterator.prototype.
 	ip := v.Realm.IterProto
-	v.Method(ip, "next", 0, iterNext)
+	v.BorrowArgs(v.Method(ip, "next", 0, iterNext))
 	if next := v.GetObj(ip, v.Names.Next); next.Kind == vm.KindObj {
 		v.Realm.IterNext = next.Obj()
 	}
@@ -145,7 +145,7 @@ func SetupHelpers(v *vm.VM) {
 		{Name: "take", Length: 1, Fn: itTake},
 		{Name: "drop", Length: 1, Fn: itDrop},
 		{Name: "flatMap", Length: 1, Fn: itFlatMap},
-		{Name: "toArray", Length: 0, Fn: itToArray},
+		{Name: "toArray", Length: 0, Fn: itToArray, BorrowsArgs: true},
 		{Name: "reduce", Length: 1, Fn: itReduce},
 		{Name: "forEach", Length: 1, Fn: itForEach},
 		{Name: "some", Length: 1, Fn: itSome},
@@ -157,8 +157,8 @@ func SetupHelpers(v *vm.VM) {
 	hp := v.Plain(ip)
 	v.Realm.IterHelperProto = hp
 	v.Methods(hp, []vm.MethodSpec{
-		{Name: "next", Length: 0, Fn: helperNext},
-		{Name: "return", Length: 0, Fn: helperReturn},
+		{Name: "next", Length: 0, Fn: helperNext, BorrowsArgs: true},
+		{Name: "return", Length: 0, Fn: helperReturn, BorrowsArgs: true},
 	})
 }
 
