@@ -359,10 +359,18 @@ func (c *bytecodeCompiler) unpackable(p *ArrayPattern) bool {
 //
 // The fused form saves the record, its try region and the steps: one
 // instruction plus one store per name instead of about nine instructions.
-func (c *bytecodeCompiler) bindUnpacked(p *ArrayPattern, isInit bool) *CompileError {
+//
+// init, when set, emits the names' slot setup, which both arms run before
+// their stores, so OpUnpackArray stays the first instruction: a for-of
+// loop whose body starts with it steps a Map entry straight into the
+// names (execIterLoop).
+func (c *bytecodeCompiler) bindUnpacked(p *ArrayPattern, isInit bool, init func()) *CompileError {
 	// Unpack the array, then bind each element in pattern order.
 	c.pos = p.Sp.Start
 	slow := c.emit(Op{Code: OpUnpackArray, B: uint32(len(p.Elems))})
+	if init != nil {
+		init()
+	}
 	for _, el := range p.Elems {
 		if el.Pattern == nil {
 			c.pos = p.Sp.Start
@@ -379,6 +387,9 @@ func (c *bytecodeCompiler) bindUnpacked(p *ArrayPattern, isInit bool) *CompileEr
 
 	// Any other value walks through the iterator protocol.
 	c.patch(slow)
+	if init != nil {
+		init()
+	}
 	if err := c.bindArrayPattern(p, isInit); err != nil {
 		return err
 	}

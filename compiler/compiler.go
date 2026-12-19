@@ -2684,11 +2684,20 @@ func (c *bytecodeCompiler) compileForInOf(s *ForInOfStmt) *CompileError {
 // compiles its body.
 func (c *bytecodeCompiler) compileForBody(s *ForInOfStmt) *CompileError {
 	// Bind the value to the declaration or the assignment target.
+	// A lexical head unpacked from a plain array sets its slots up after
+	// the unpack, keeping OpUnpackArray first (bindUnpacked).
 	if s.LeftDecl != nil && len(s.LeftDecl.Decls) > 0 {
-		if s.LeftDecl.Kind != VarKindVar {
-			c.initPatternSlots(s.LeftDecl.Decls[0].ID)
+		id := s.LeftDecl.Decls[0].ID
+		if ap, ok := id.(*ArrayPattern); ok && s.LeftDecl.Kind != VarKindVar && c.unpackable(ap) {
+			if err := c.bindUnpacked(ap, true, func() { c.initPatternSlots(ap) }); err != nil {
+				return err
+			}
+			return c.compileStmt(s.Body)
 		}
-		if err := c.bindPattern(s.LeftDecl.Decls[0].ID, true); err != nil {
+		if s.LeftDecl.Kind != VarKindVar {
+			c.initPatternSlots(id)
+		}
+		if err := c.bindPattern(id, true); err != nil {
 			return err
 		}
 	} else if s.LeftExpr != nil {
@@ -3186,7 +3195,7 @@ func (c *bytecodeCompiler) bindPatternAt(pat Pattern, isInit bool) *CompileError
 		return nil
 	case *ArrayPattern:
 		if c.unpackable(p) {
-			return c.bindUnpacked(p, isInit)
+			return c.bindUnpacked(p, isInit, nil)
 		}
 		return c.bindArrayPattern(p, isInit)
 	case *ObjectPattern:
