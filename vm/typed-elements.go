@@ -23,20 +23,31 @@ func (b *BytesView) HasElements() bool {
 // typedView returns obj's typed array view, or nil when obj is not a typed
 // array.
 func typedView(obj *Obj) *BytesView {
-	if obj.Kind != ObjBytes || obj.Bytes() == nil || obj.Bytes().Store == NoID || !obj.Bytes().HasElements() {
+	// Assert the payload once; the element reads and writes call this on
+	// every access.
+	if obj.Kind != ObjBytes {
 		return nil
 	}
-	return obj.Bytes()
+	b, _ := obj.Payload.(*BytesView)
+	if b == nil || b.Store == NoID || !b.HasElements() {
+		return nil
+	}
+	return b
 }
 
 // iterView returns obj's view when an exotic iterator can step it: a typed
 // array, or a DataView, which the %TypedArray% iterator methods accept as a
 // receiver. An ArrayBuffer has no iterator.
 func iterView(obj *Obj) *BytesView {
-	if obj.Kind != ObjBytes || obj.Bytes() == nil || obj.Bytes().Store == NoID || obj.Bytes().Elem == BytesElemArrayBuffer {
+	// Assert the payload once, as typedView does.
+	if obj.Kind != ObjBytes {
 		return nil
 	}
-	return obj.Bytes()
+	b, _ := obj.Payload.(*BytesView)
+	if b == nil || b.Store == NoID || b.Elem == BytesElemArrayBuffer {
+		return nil
+	}
+	return b
 }
 
 // typedIndex reports the element index key names, if key is an array index.
