@@ -99,6 +99,29 @@ func (v *Vm) typedElemLeaf(o *Value, key float64) bool {
 	return true
 }
 
+// typedElemRead decodes the numeric element key of the typed array obj, whose
+// id is id, into v.elemRead and returns it, or returns nil for any other
+// object, a BigInt view or a key out of range, for execGetElem to decide.
+// arrayElem calls it for every object that is not an array, so runFrames
+// reads a typed element through the call it already makes: a second call
+// there grew runFrames and cost record_reads 2 to 7 percent in cycles through
+// code layout alone.
+//
+//go:noinline
+func (v *Vm) typedElemRead(id Id, obj *Obj, key float64) *Value {
+	// Only a numeric view at an in range index answers.
+	b := typedView(obj)
+	if b == nil || b.Elem >= BytesElemBigInt64 {
+		return nil
+	}
+	idx, ok := FastIndex(key)
+	if !ok || idx >= b.Len {
+		return nil
+	}
+	v.elemRead = v.typedGet(id, b, idx)
+	return &v.elemRead
+}
+
 // typedWriteLeaf writes the number val over the in range element key of the
 // typed array in objVal, as typedSet writes it, and reports true; any other
 // object, a BigInt view, another value kind or another key report false for
