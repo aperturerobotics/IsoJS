@@ -389,7 +389,9 @@ type Vm struct {
 	// key's bit is clear no prototype holds an accessor named key, so
 	// chainAccessor would find none and an add skips the chain walk.
 	accessorKeys []uint64
-	// CharStrs is the shared one character strings for the ASCII range.
+	// CharStrs is the shared one character strings for the ASCII range, at
+	// consecutive ids from CharStrs[0], so two distinct ids in that run hold
+	// distinct text (StrictEq).
 	CharStrs []StrID
 	// CharVals holds CharStrs as string Values, for a function returning one
 	// to copy whole. A Value built from a StrID is written as a kind byte and
@@ -507,11 +509,15 @@ func New(host RunHost, limits Limits, atoms Strings) *Vm {
 		Indices:     atoms.Intern("indices"),
 	}
 
-	// One-character strings for the ASCII range, shared by every character read.
+	// One-character strings for the ASCII range, shared by every character
+	// read, take consecutive ids: the free list waits until they are pushed.
 	charStrs := make([]StrID, 128)
+	free := atoms.free
+	atoms.free = nil
 	for c := range charStrs {
 		charStrs[c] = atoms.Alloc(string(rune(c)))
 	}
+	atoms.free = free
 
 	// Assemble the VM with empty tables, then create the intrinsics.
 	v := assemble(host, limits, atoms)
@@ -1243,7 +1249,15 @@ func (v *Vm) StrictEq(a, b Value) bool {
 	case KindNum:
 		return a.Num == b.Num
 	case KindStr:
-		return a.Str() == b.Str() || v.Atoms.Get(a.Str()) == v.Atoms.Get(b.Str())
+		// Two shared one character strings are equal only as one id.
+		x, y := a.Str(), b.Str()
+		if x == y {
+			return true
+		}
+		if c0 := v.CharStrs[0]; uint32(x-c0) < 128 && uint32(y-c0) < 128 {
+			return false
+		}
+		return v.Atoms.Get(x) == v.Atoms.Get(y)
 	case KindObj:
 		return a.Obj() == b.Obj()
 	case KindBig:
