@@ -18,26 +18,26 @@ func Install(v *jsvm.Vm) {
 	op := v.Realm.ObjectProto
 	ctor := v.Ctor("Object", 1, liveObjectCtor, op, jsvm.UndefValue())
 	v.Methods(ctor.Obj(), []jsvm.MethodSpec{
-		{Name: "keys", Length: 1, Fn: liveKeys},
-		{Name: "values", Length: 1, Fn: liveValues},
-		{Name: "entries", Length: 1, Fn: liveEntries},
+		{Name: "keys", Length: 1, Fn: liveKeys, BorrowsArgs: true},
+		{Name: "values", Length: 1, Fn: liveValues, BorrowsArgs: true},
+		{Name: "entries", Length: 1, Fn: liveEntries, BorrowsArgs: true},
 		{Name: "hasOwn", Length: 2, Fn: liveHasOwn, BorrowsArgs: true, Fast: liveHasOwnFast},
-		{Name: "is", Length: 2, Fn: liveIs},
+		{Name: "is", Length: 2, Fn: liveIs, BorrowsArgs: true, Fast: liveIsFast},
 		{Name: "assign", Length: 2, Fn: liveAssign},
-		{Name: "freeze", Length: 1, Fn: setFlags(jsvm.FlagFrozen | jsvm.FlagSealed | jsvm.FlagNonExtensible)},
-		{Name: "seal", Length: 1, Fn: setFlags(jsvm.FlagSealed | jsvm.FlagNonExtensible)},
-		{Name: "preventExtensions", Length: 1, Fn: setFlags(jsvm.FlagNonExtensible)},
-		{Name: "isFrozen", Length: 1, Fn: hasFlags(jsvm.FlagFrozen)},
-		{Name: "isSealed", Length: 1, Fn: hasFlags(jsvm.FlagSealed)},
-		{Name: "isExtensible", Length: 1, Fn: liveIsExtensible},
-		{Name: "getPrototypeOf", Length: 1, Fn: liveGetPrototypeOf},
+		{Name: "freeze", Length: 1, Fn: setFlags(jsvm.FlagFrozen | jsvm.FlagSealed | jsvm.FlagNonExtensible), BorrowsArgs: true},
+		{Name: "seal", Length: 1, Fn: setFlags(jsvm.FlagSealed | jsvm.FlagNonExtensible), BorrowsArgs: true},
+		{Name: "preventExtensions", Length: 1, Fn: setFlags(jsvm.FlagNonExtensible), BorrowsArgs: true},
+		{Name: "isFrozen", Length: 1, Fn: hasFlags(jsvm.FlagFrozen), BorrowsArgs: true},
+		{Name: "isSealed", Length: 1, Fn: hasFlags(jsvm.FlagSealed), BorrowsArgs: true},
+		{Name: "isExtensible", Length: 1, Fn: liveIsExtensible, BorrowsArgs: true, Fast: liveIsExtensibleFast},
+		{Name: "getPrototypeOf", Length: 1, Fn: liveGetPrototypeOf, BorrowsArgs: true, Fast: liveGetPrototypeOfFast},
 		{Name: "create", Length: 2, Fn: liveCreate},
 		{Name: "defineProperty", Length: 3, Fn: liveDefineProperty},
 		{Name: "defineProperties", Length: 2, Fn: liveDefineProperties},
 		{Name: "getOwnPropertyDescriptor", Length: 2, Fn: liveGetOwnPropertyDescriptor},
 		{Name: "getOwnPropertyDescriptors", Length: 1, Fn: liveGetOwnPropertyDescriptors},
 		{Name: "getOwnPropertySymbols", Length: 1, Fn: liveGetOwnPropertySymbols},
-		{Name: "getOwnPropertyNames", Length: 1, Fn: liveGetOwnPropertyNames},
+		{Name: "getOwnPropertyNames", Length: 1, Fn: liveGetOwnPropertyNames, BorrowsArgs: true},
 		{Name: "groupBy", Length: 2, Fn: liveGroupBy},
 		{Name: "fromEntries", Length: 1, Fn: liveFromEntries},
 	})
@@ -378,6 +378,13 @@ func liveIs(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value,
 	return jsvm.BoolValue(v.SameValue(jsvm.Arg(args, 0), jsvm.Arg(args, 1))), nil
 }
 
+// liveIsFast is Object.is's FastFn; SameValue neither calls JavaScript nor
+// throws, so it answers every call.
+func liveIsFast(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+	*out = jsvm.BoolValue(v.SameValue(jsvm.Arg(args, 0), jsvm.Arg(args, 1)))
+	return true
+}
+
 // setFlags returns freeze, seal or preventExtensions, which set the object
 // flags; readers fold them into the attributes (see vm.OwnSlot).
 func setFlags(flags jsvm.ObjFlags) jsvm.HostFn {
@@ -426,6 +433,26 @@ func hasFlags(flag jsvm.ObjFlags) jsvm.HostFn {
 func liveIsExtensible(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 	x := jsvm.Arg(args, 0)
 	return jsvm.BoolValue(x.Kind == jsvm.KindObj && v.Heap.Get(x.Obj()).Flags&jsvm.FlagNonExtensible == 0), nil
+}
+
+// liveIsExtensibleFast is Object.isExtensible's FastFn; the host function
+// reads only the flags, so it answers every call.
+func liveIsExtensibleFast(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+	x := jsvm.Arg(args, 0)
+	*out = jsvm.BoolValue(x.Kind == jsvm.KindObj && v.Heap.Get(x.Obj()).Flags&jsvm.FlagNonExtensible == 0)
+	return true
+}
+
+// liveGetPrototypeOfFast is Object.getPrototypeOf's FastFn for an object
+// that is not a namespace; a primitive or namespace declines to the host
+// function, which may throw.
+func liveGetPrototypeOfFast(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+	x := jsvm.Arg(args, 0)
+	if x.Kind != jsvm.KindObj || v.IsNamespace(x) {
+		return false
+	}
+	*out = protoValue(v.Heap.Get(x.Obj()).Proto)
+	return true
 }
 
 // liveGetPrototypeOf is Object.getPrototypeOf; a primitive reports its
