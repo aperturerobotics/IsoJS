@@ -4335,6 +4335,19 @@ func (v *Vm) execCall(fpos, argc int) execStatus {
 		}
 		return execContinue
 	case ObjNative:
+		// Function.prototype.call and apply on a plain closure run as a
+		// call of it.
+		switch callee.Obj() {
+		case v.Realm.FunctionCall:
+			if st, ok := v.execFunctionCall(fpos, argc); ok {
+				return st
+			}
+		case v.Realm.FunctionApply:
+			if st, ok := v.execFunctionApply(fpos, argc); ok {
+				return st
+			}
+		}
+
 		// A borrowing native reads its arguments in place on the operand
 		// stack, which nothing changes until it returns; others get a copy.
 		nd := obj.Native()
@@ -4369,6 +4382,107 @@ func (v *Vm) execCall(fpos, argc int) execStatus {
 		v.Stack = v.Stack[:fpos]
 		return v.throwOp(v.notAFunction())
 	}
+}
+
+// execFunctionCall runs the call instruction for Function.prototype.call
+// at fpos, whose receiver is the function to call, as that function's own
+// call from this frame, when it is a plain closure: not a class, async or
+// generator function. It reports false, leaving the stack untouched, for any
+// other receiver, or at the native depth limit, so execCall runs the native;
+// otherwise it reports true with the instruction's status.
+//
+// The native would spend its NativeFuel, then call the closure counted in
+// a nested run, and its BytecodeBuiltin mark would cancel its own counted
+// NativeFuel: one NativeFuel, then the frame's step, which this spends in
+// the same order. The native's reads memo frame is never read, since the
+// closure's program reads run with the memo off. Pushing the frame here
+// saves the host call, the argument copy and the nested run; a throw in the
+// closure unwinds through this frame's handlers as the native's would.
+func (v *Vm) execFunctionCall(fpos, argc int) (execStatus, bool) {
+	// Take only a plain closure receiver below the native depth limit.
+	f := v.Stack[fpos+1]
+	if !v.handsOn(f) {
+		return execContinue, false
+	}
+
+	// Drop call's slot, so the closure, its receiver and the rest of the
+	// arguments sit where a call of the closure has them; without
+	// arguments the receiver is undefined.
+	n := len(v.Stack)
+	copy(v.Stack[fpos:], v.Stack[fpos+1:])
+	if argc == 0 {
+		v.Stack[n-1] = UndefValue()
+	} else {
+		v.Stack = v.Stack[:n-1]
+		argc--
+	}
+
+	return v.handOnCall(f.Obj(), fpos, argc), true
+}
+
+// execFunctionApply is execFunctionCall for Function.prototype.apply, when
+// its argument list is absent, undefined, null or an array that is not
+// sparse: the lists the native reads without running any program code, an
+// array's holes as undefined. Any other list, such as an array-like object
+// whose reads may run getters, goes to the native.
+func (v *Vm) execFunctionApply(fpos, argc int) (execStatus, bool) {
+	// Take a plain closure receiver and a list read without program code.
+	f := v.Stack[fpos+1]
+	if !v.handsOn(f) {
+		return execContinue, false
+	}
+	var items []Value
+	if argc >= 2 {
+		switch a := v.Stack[fpos+3]; a.Kind {
+		case KindUndef, KindNull:
+		case KindObj:
+			o := v.Heap.Get(a.Obj())
+			if o.Kind != ObjArray || o.Flags&FlagSparse != 0 {
+				return execContinue, false
+			}
+			items = o.Items
+		default:
+			return execContinue, false
+		}
+	}
+
+	// Put the closure and its receiver where a call of it has them, then
+	// the list's items as its arguments.
+	this := UndefValue()
+	if argc >= 1 {
+		this = v.Stack[fpos+2]
+	}
+	v.Stack[fpos], v.Stack[fpos+1] = f, this
+	v.Stack = v.Stack[:fpos+2]
+	for _, it := range items {
+		if it.IsUninit() {
+			it = UndefValue()
+		}
+		v.Stack = append(v.Stack, it)
+	}
+	return v.handOnCall(f.Obj(), fpos, len(items)), true
+}
+
+// handsOn reports whether Function.prototype.call or apply may run f in
+// place: a plain closure, called below the native depth limit at which the
+// native would throw.
+func (v *Vm) handsOn(f Value) bool {
+	if f.Kind != KindObj || v.nativeDepth >= MaxNativeDepth {
+		return false
+	}
+	_, ok := v.plainClosure(f.Obj())
+	return ok
+}
+
+// handOnCall ends call or apply run in place: it spends the native's
+// NativeFuel, then pushes closure id's frame at fpos with argc arguments.
+func (v *Vm) handOnCall(id Id, fpos, argc int) execStatus {
+	v.spend(NativeFuel)
+	if thrown, failed := v.pushClosureFrame(id, fpos, argc, false, false); failed {
+		v.Stack = v.Stack[:fpos]
+		return v.throwOp(thrown)
+	}
+	return execContinue
 }
 
 // execNewInstruction constructs a new object and invokes the constructor on the stack.

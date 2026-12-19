@@ -585,6 +585,8 @@ func (v *Vm) setupRealm() {
 
 	// Function slots stay empty until the built-ins that own them are installed.
 	r.PromiseThen = NoID
+	r.FunctionCall = NoID
+	r.FunctionApply = NoID
 	r.ArgumentsValues = NoID
 	r.ArrayValues = NoID
 	r.ArrayToString = NoID
