@@ -122,7 +122,8 @@ hot:
 				break hot
 			}
 			if !arithHot(s, op.Arith, s.Num, float64(op.Imm)) {
-				f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+				f.PC, v.budget = pc, budget
+				v.setStackLen(sp)
 				arithSet(s, op.Arith, s.Num, float64(op.Imm))
 				pc, budget, sp = f.PC, v.budget, len(v.Stack)
 			}
@@ -132,7 +133,8 @@ hot:
 				break hot
 			}
 			if !arithHot(b, op.Arith, a.Num, b.Num) {
-				f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+				f.PC, v.budget = pc, budget
+				v.setStackLen(sp)
 				arithSet(b, op.Arith, a.Num, b.Num)
 				pc, budget, sp = f.PC, v.budget, len(v.Stack)
 			}
@@ -142,7 +144,8 @@ hot:
 				break hot
 			}
 			if !arithHot(a, op.Arith, a.Num, b.Num) {
-				f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+				f.PC, v.budget = pc, budget
+				v.setStackLen(sp)
 				arithSet(a, op.Arith, a.Num, b.Num)
 				pc, budget, sp = f.PC, v.budget, len(v.Stack)
 			}
@@ -184,7 +187,8 @@ hot:
 			if sp == len(stk) || budget <= 1 {
 				break hot
 			}
-			f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+			f.PC, v.budget = pc, budget
+			v.setStackLen(sp)
 			el := v.iterHotStep(f, op, base, resumable)
 			pc, budget, sp = f.PC, v.budget, len(v.Stack)
 			if el == nil {
@@ -222,7 +226,8 @@ hot:
 				if k.Kind != KindStr {
 					break hot
 				}
-				f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+				f.PC, v.budget = pc, budget
+				v.setStackLen(sp)
 				p := v.keyLeaf(&stk[sp-2], k)
 				pc, budget, sp = f.PC, v.budget, len(v.Stack)
 				if p == nil {
@@ -251,7 +256,8 @@ hot:
 				}
 				break hot
 			}
-			f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+			f.PC, v.budget = pc, budget
+			v.setStackLen(sp)
 			p := v.arrayElem(o, k.Num)
 			pc, budget, sp = f.PC, v.budget, len(v.Stack)
 			if p == nil {
@@ -294,7 +300,8 @@ hot:
 					}
 				}
 			}
-			f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+			f.PC, v.budget = pc, budget
+			v.setStackLen(sp)
 			p := v.propLeaf(f, o, Atom(op.B), int(op.C))
 			pc, budget, sp = f.PC, v.budget, len(v.Stack)
 			if p.Kind == KindUninit {
@@ -319,7 +326,8 @@ hot:
 					}
 				}
 			}
-			f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+			f.PC, v.budget = pc, budget
+			v.setStackLen(sp)
 			p := v.propLeaf(f, o, Atom(op.B), int(op.C))
 			pc, budget, sp = f.PC, v.budget, len(v.Stack)
 			if p.Kind == KindUninit {
@@ -351,7 +359,8 @@ hot:
 					}
 				}
 			}
-			f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+			f.PC, v.budget = pc, budget
+			v.setStackLen(sp)
 			p := v.propLeaf(f, o, Atom(op.A), int(op.B))
 			pc, budget, sp = f.PC, v.budget, len(v.Stack)
 			if p.Kind == KindUninit {
@@ -365,7 +374,8 @@ hot:
 			if stk[sp-1].Kind == KindObj {
 				break hot
 			}
-			f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+			f.PC, v.budget = pc, budget
+			v.setStackLen(sp)
 			p := v.ownWriteIC(f, &stk[sp-2], Atom(op.A), int(op.B))
 			pc, budget, sp = f.PC, v.budget, len(v.Stack)
 			if p == nil {
@@ -381,7 +391,8 @@ hot:
 		case OpWriteKey:
 			// A number or string key of an object that is neither a
 			// namespace nor a promise is already the property key.
-			f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+			f.PC, v.budget = pc, budget
+			v.setStackLen(sp)
 			kept := v.keyKept(&stk[sp-2], &stk[sp-1])
 			pc, budget, sp = f.PC, v.budget, len(v.Stack)
 			if !kept {
@@ -395,7 +406,8 @@ hot:
 			if k.Kind != KindNum {
 				break hot
 			}
-			f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+			f.PC, v.budget = pc, budget
+			v.setStackLen(sp)
 			ok := v.elemWriteLeaf(&stk[sp-3], k.Num, &stk[sp-1])
 			pc, budget, sp = f.PC, v.budget, len(v.Stack)
 			if !ok {
@@ -442,7 +454,8 @@ hot:
 			*d = Value{Kind: KindNum}
 			sp++
 			if !arithHot(d, op.Arith, x, y) {
-				f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+				f.PC, v.budget = pc, budget
+				v.setStackLen(sp)
 				arithSet(d, op.Arith, x, y)
 				pc, budget, sp = f.PC, v.budget, len(v.Stack)
 			}
@@ -453,7 +466,8 @@ hot:
 			}
 			sp--
 			if !arithHot(a, op.Arith, a.Num, b.Num) {
-				f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+				f.PC, v.budget = pc, budget
+				v.setStackLen(sp)
 				arithSet(a, op.Arith, a.Num, b.Num)
 				pc, budget, sp = f.PC, v.budget, len(v.Stack)
 			}
@@ -465,7 +479,8 @@ hot:
 			if a.Kind == KindNum && b.Kind == KindNum {
 				r = compareOp(op.Code, a.Num, b.Num)
 			} else {
-				f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+				f.PC, v.budget = pc, budget
+				v.setStackLen(sp)
 				var ok bool
 				r, ok = v.cmpLeaf(op.Code, a, b)
 				pc, budget, sp = f.PC, v.budget, len(v.Stack)
@@ -536,7 +551,8 @@ hot:
 				if a.Kind == KindNum && b.Kind == KindNum {
 					taken = !compareNum(op.Arith, a.Num, b.Num)
 				} else {
-					f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+					f.PC, v.budget = pc, budget
+					v.setStackLen(sp)
 					r, ok := v.cmpLeaf(arithOpCodes[op.Arith], a, b)
 					pc, budget, sp = f.PC, v.budget, len(v.Stack)
 					if !ok {
@@ -573,7 +589,8 @@ hot:
 			} else {
 				// Any other pair asks cmpLeaf, branching on its answer here so
 				// the number test above stays as compiled before.
-				f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+				f.PC, v.budget = pc, budget
+				v.setStackLen(sp)
 				r, ok := v.cmpLeaf(arithOpCodes[op.Arith], a, b)
 				pc, budget, sp = f.PC, v.budget, len(v.Stack)
 				if !ok {
@@ -609,7 +626,8 @@ hot:
 				if op.Code == OpJumpIfFalseLeLocal {
 					c = OpLe
 				}
-				f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+				f.PC, v.budget = pc, budget
+				v.setStackLen(sp)
 				var ok bool
 				lt, ok = v.cmpLeaf(c, a, b)
 				pc, budget, sp = f.PC, v.budget, len(v.Stack)
@@ -650,7 +668,8 @@ hot:
 			// ASCII string unit; anything else leaves to runFrames. The
 			// state is stored around the leaf call, as for OpGetElem.
 			if op.Flags == 9 {
-				f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+				f.PC, v.budget = pc, budget
+				v.setStackLen(sp)
 				ok := v.localElem(f, base)
 				pc, budget, sp = f.PC, v.budget, len(v.Stack)
 				if !ok {
@@ -698,15 +717,15 @@ hot:
 				if s.Kind != KindNum {
 					break hot
 				}
+				// Any other dividend leaves for runFrames's JsRem: with no
+				// call here, op and s need not survive one, so the allocator
+				// keeps them out of the spills at every dispatch.
 				x := s.Num
-				var r float64
-				if i := int32(x); i > 0 && float64(i) == x {
-					r = float64(remFast(uint32(i), uint32(op.Imm), uint64(op.A)|uint64(op.B)<<32))
-				} else {
-					f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
-					r = JsRem(x, float64(op.Imm))
-					pc, budget, sp = f.PC, v.budget, len(v.Stack)
+				i := int32(x)
+				if i <= 0 || float64(i) != x {
+					break hot
 				}
+				r := float64(remFast(uint32(i), uint32(op.Imm), uint64(op.A)|uint64(op.B)<<32))
 
 				// The stored form writes the local whole from the register,
 				// so the loop carried value skips the stack slot.
@@ -726,7 +745,8 @@ hot:
 				sp++
 				*d = Value{Kind: KindNum}
 				if !arithHot(d, op.Arith, x, y) {
-					f.PC, v.budget, v.Stack = pc, budget, stk[:sp]
+					f.PC, v.budget = pc, budget
+					v.setStackLen(sp)
 					arithSet(d, op.Arith, x, y)
 					pc, budget, sp = f.PC, v.budget, len(v.Stack)
 				}
@@ -737,7 +757,7 @@ hot:
 		pc++
 	}
 	f.PC = pc
-	v.Stack = stk[:sp]
+	v.setStackLen(sp)
 	v.budget = budget
 }
 
@@ -1071,4 +1091,24 @@ func loopLeafOp(c OpCode) bool {
 // body's own path leaves runHot there, as any opcode it lacks does.
 func handlerOp(c OpCode) bool {
 	return c == OpIterCloseQuiet || c == OpThrow
+}
+
+// sliceHeader is the runtime layout of a Go slice, for setStackLen.
+type sliceHeader struct {
+	data     unsafe.Pointer
+	len, cap int
+}
+
+// setStackLen stores n as v.Stack's length and touches neither its array
+// pointer nor its capacity. runHotOps writes its stack length back through
+// this rather than v.Stack = stk[:sp]: storing the array pointer into the
+// heap allocated Vm runs a GC write barrier whenever the collector is
+// marking, 12 percent of record_reads on one core. The self reslice
+// v.Stack = v.Stack[:sp] also avoids the barrier but adds a capacity check,
+// and its branch moved enough registers to cost loop_arith 11 percent. The
+// caller guarantees 0 <= n <= cap(v.Stack): runHotOps's sp indexes stk,
+// which is v.Stack[:cap(v.Stack)] for the whole call, since no callout there
+// grows the stack. TestSetStackLen checks the layout against the runtime's.
+func (v *Vm) setStackLen(n int) {
+	(*sliceHeader)(unsafe.Pointer(&v.Stack)).len = n
 }

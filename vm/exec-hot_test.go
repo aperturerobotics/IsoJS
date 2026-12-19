@@ -167,3 +167,25 @@ func TestHotOpsDense(t *testing.T) {
 		prev = c
 	}
 }
+
+// TestSetStackLen checks that setStackLen changes exactly the length of
+// v.Stack, as v.Stack = v.Stack[:n] does, keeping the array and capacity:
+// it fails if the runtime's slice layout stops matching sliceHeader.
+func TestSetStackLen(t *testing.T) {
+	v := &Vm{Stack: make([]Value, 3, 10)}
+	v.Stack[1] = Value{Kind: KindNum, Num: 7}
+	data, capacity := &v.Stack[:1][0], cap(v.Stack)
+
+	for _, n := range []int{0, 2, 10, 5} {
+		v.setStackLen(n)
+		if len(v.Stack) != n || cap(v.Stack) != capacity {
+			t.Fatalf("setStackLen(%d): len %d cap %d", n, len(v.Stack), cap(v.Stack))
+		}
+		if n > 0 && &v.Stack[0] != data {
+			t.Fatalf("setStackLen(%d) moved the array", n)
+		}
+	}
+	if v.Stack[1].Num != 7 {
+		t.Fatalf("element 1 = %v, want 7", v.Stack[1].Num)
+	}
+}
