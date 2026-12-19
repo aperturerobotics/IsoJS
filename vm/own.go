@@ -392,3 +392,38 @@ func (v *Vm) RequireCallback(f Value, name string) error {
 	}
 	return v.ThrowTypeError(name + " expects a function callback.")
 }
+
+// AppendDataEntries appends the enumerable own string keys of object id and
+// their values to keys and vals, in key order, when id is an ordinary object
+// whose properties are all data and none an integer key or a pending stack:
+// such a read runs no code and needs no sort, so one pass over the property
+// list gives what listing the keys and reading each would. Otherwise it
+// reports false and returns keys and vals as they came, for the caller to
+// read the keys one at a time.
+func (v *Vm) AppendDataEntries(keys []Atom, vals []Value, id Id) ([]Atom, []Value, bool) {
+	// Only an ordinary object keeps every own property in its table.
+	obj := v.Heap.Get(id)
+	if obj.Kind != ObjOrdinary {
+		return keys, vals, false
+	}
+
+	// Take each enumerable string key in table order, which is insertion
+	// order, undoing the appends at the first property that needs the
+	// general path.
+	n := len(keys)
+	keys, vals = slices.Grow(keys, len(obj.Props.List)), slices.Grow(vals, len(obj.Props.List))
+	for i := range obj.Props.List {
+		p := &obj.Props.List[i]
+		if p.IsAccessor() || p.Flags&PropPendingStack != 0 {
+			return keys[:n], vals[:n], false
+		}
+		if p.Flags&PropEnumerable == 0 || IsSymbolAtom(p.Key) {
+			continue
+		}
+		if _, isIndex := v.Atoms.AtomIndex(p.Key); isIndex {
+			return keys[:n], vals[:n], false
+		}
+		keys, vals = append(keys, p.Key), append(vals, p.Value)
+	}
+	return keys, vals, true
+}
