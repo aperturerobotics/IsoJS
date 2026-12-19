@@ -140,7 +140,7 @@ func installLiveRegExp(v *jsvm.Vm) {
 	v.RegExpFactory = newLiveRegExp
 	rp := v.Realm.RegExpProto
 	ctor := v.Ctor("RegExp", 2, lRegExpCtor, rp, jsvm.UndefVal())
-	v.Methods(ctor.Obj(), []jsvm.MethodSpec{{Name: "escape", Length: 1, Fn: lRegExpEscape}})
+	v.Methods(ctor.Obj(), []jsvm.MethodSpec{{Name: "escape", Length: 1, Fn: lRegExpEscape, BorrowsArgs: true}})
 
 	// Each accessor is a getter only. Read from RegExp.prototype itself, it
 	// gives the empty pattern's value, protoVal, when it has one; any other
@@ -175,9 +175,9 @@ func installLiveRegExp(v *jsvm.Vm) {
 		getter(f.name, undef, func(_ *jsvm.Vm, r *liveRegExp) jsvm.Value { return jsvm.BoolVal(r.has(flag)) })
 	}
 	v.Methods(rp, []jsvm.MethodSpec{
-		{Name: "exec", Length: 1, Fn: lReExec},
-		{Name: "test", Length: 1, Fn: lReTest},
-		{Name: "toString", Length: 0, Fn: lReToString},
+		{Name: "exec", Length: 1, Fn: lReExec, BorrowsArgs: true},
+		{Name: "test", Length: 1, Fn: lReTest, BorrowsArgs: true},
+		{Name: "toString", Length: 0, Fn: lReToString, BorrowsArgs: true},
 	})
 }
 
@@ -308,13 +308,17 @@ func lReExec(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Va
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
-	s, err := ltext(v, jsvm.Arg(args, 0))
+
+	// Take the argument once: converting an object runs its toString,
+	// after which the borrowed argument slots are gone.
+	arg := jsvm.Arg(args, 0)
+	s, err := ltext(v, arg)
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
 
 	// Match into ranges on the stack and build the array from them.
-	sub := liveSubject(v, jsvm.Arg(args, 0), s)
+	sub := liveSubject(v, arg, s)
 	var groups [4]Range
 	m, ok := r.exec(sub, groups[:0])
 	if !ok {
@@ -329,12 +333,16 @@ func lReTest(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Va
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
-	s, err := ltext(v, jsvm.Arg(args, 0))
+
+	// Take the argument once: converting an object runs its toString,
+	// after which the borrowed argument slots are gone.
+	arg := jsvm.Arg(args, 0)
+	s, err := ltext(v, arg)
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
 	var groups [4]Range
-	_, ok := r.exec(liveSubject(v, jsvm.Arg(args, 0), s), groups[:0])
+	_, ok := r.exec(liveSubject(v, arg, s), groups[:0])
 	return jsvm.BoolVal(ok), nil
 }
 
