@@ -4375,8 +4375,20 @@ func (v *Vm) execCall(fpos, argc int) execStatus {
 		v.push(r.Value)
 		return execContinue
 	case ObjBound, ObjNamespace:
-		// Bound functions and host namespaces dispatch through CallCounted:
-		// a bound native target costs what a call of it from bytecode costs.
+		// A bound native runs as this instruction's call of its target,
+		// which CallCounted's call of it matches: the same depth limit,
+		// reads memo and one NativeFuel once it returns. It reads the bound
+		// and given arguments in place or as one copy, with no joined slice.
+		if bd := obj.Bound(); bd != nil && v.nativeTarget(bd.Target) {
+			v.Stack[fpos], v.Stack[fpos+1] = bd.Target, bd.This
+			if len(bd.Args) > 0 {
+				argc = v.insertBoundArgs(bd.Args, fpos, argc)
+			}
+			return v.execCall(fpos, argc)
+		}
+
+		// Other bound functions and host namespaces dispatch through
+		// CallCounted.
 		args := v.nativeArgs(v.Stack[fpos+2:])
 		v.Stack = v.Stack[:fpos]
 		r := v.CallCounted(callee, thisVal, args)
@@ -4389,6 +4401,12 @@ func (v *Vm) execCall(fpos, argc int) execStatus {
 		v.Stack = v.Stack[:fpos]
 		return v.throwOp(v.notAFunction())
 	}
+}
+
+// nativeTarget reports whether a bound function's target f is a native
+// function, which a call instruction runs directly.
+func (v *Vm) nativeTarget(f Value) bool {
+	return f.Kind == KindObj && v.Heap.Get(f.Obj()).Kind == ObjNative
 }
 
 // execFunctionCall runs the call instruction for Function.prototype.call
@@ -4488,6 +4506,11 @@ func (v *Vm) padStack(n int) {
 // count, leaving the frame's one step to the loop. Otherwise it changes
 // nothing and returns obj and argc, so the cold step runs.
 func (v *Vm) unwrapCall(obj *Obj, fpos, argc int) (*Obj, int) {
+	// A bound function's target may run in its place.
+	if obj.Kind == ObjBound {
+		return v.unwrapBound(obj, fpos, argc)
+	}
+
 	// Take only call or apply with a closure the loop inlines, below the
 	// native depth limit and with fuel to spare.
 	id := v.Stack[fpos].Obj()
@@ -4517,6 +4540,49 @@ func (v *Vm) unwrapCall(obj *Obj, fpos, argc int) (*Obj, int) {
 	v.budget -= NativeFuel
 	v.Host.Meter.Fuel += NativeFuel
 	return fObj, argc
+}
+
+// unwrapBound is unwrapCall for a call of the bound function obj, when its
+// target is a closure the loop pushes inline, below the native depth limit
+// at which the cold call would throw. The target and the bound receiver take
+// the callee and receiver slots, and the bound arguments go before the
+// call's own. The cold call spends no fuel of its own: CallCounted runs the
+// target in a nested run that charges only the frame's step, which the loop
+// charges here. Pushing the frame in place saves the argument copy, the
+// joined argument slice and the nested run; a throw in the target unwinds
+// through this frame's handlers as the nested run's error would. Otherwise
+// it changes nothing and returns obj and argc, so the cold step runs.
+func (v *Vm) unwrapBound(obj *Obj, fpos, argc int) (*Obj, int) {
+	// Take only a closure target the loop inlines.
+	bd := obj.Bound()
+	if bd == nil || bd.Target.Kind != KindObj || v.nativeDepth >= MaxNativeDepth {
+		return obj, argc
+	}
+	tObj := v.Heap.Get(bd.Target.Obj())
+	if tObj.Kind != ObjClosure || !tObj.Closure().Proto.inlineCall() {
+		return obj, argc
+	}
+
+	// Place the target and its receiver, then any bound arguments.
+	v.Stack[fpos], v.Stack[fpos+1] = bd.Target, bd.This
+	if len(bd.Args) > 0 {
+		argc = v.insertBoundArgs(bd.Args, fpos, argc)
+	}
+	return tObj, argc
+}
+
+// insertBoundArgs turns the call at fpos with argc arguments, whose callee
+// and receiver slots already hold a bound function's target and receiver,
+// into the call the bound function makes: it moves the call's arguments up
+// past the bound arguments args, copies args in before them and returns the
+// target's argument count.
+func (v *Vm) insertBoundArgs(args []Value, fpos, argc int) int {
+	// Grow the stack by the bound arguments and shift the call's own up.
+	k, n := len(args), len(v.Stack)
+	v.Stack = slices.Grow(v.Stack, k)[:n+k]
+	copy(v.Stack[fpos+2+k:], v.Stack[fpos+2:n])
+	copy(v.Stack[fpos+2:], args)
+	return argc + k
 }
 
 // execFunctionApply is execFunctionCall for Function.prototype.apply, when
