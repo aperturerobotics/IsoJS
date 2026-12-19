@@ -188,6 +188,8 @@ func setAddFast(m *vm.VM, this vm.Value, args []vm.Value, out *vm.Value) bool {
 }
 
 // mapHasFast is the FastFn of Map's or Set's has; see fastTable.
+//
+//go:noinline
 func mapHasFast(isSet bool) vm.FastFn {
 	return func(m *vm.VM, this vm.Value, args []vm.Value, out *vm.Value) bool {
 		tbl, ok := fastTable(m, this, isSet)
@@ -199,6 +201,8 @@ func mapHasFast(isSet bool) vm.FastFn {
 }
 
 // mapDeleteFast is the FastFn of Map's or Set's delete; see fastTable.
+//
+//go:noinline
 func mapDeleteFast(isSet bool) vm.FastFn {
 	return func(m *vm.VM, this vm.Value, args []vm.Value, out *vm.Value) bool {
 		tbl, ok := fastTable(m, this, isSet)
@@ -287,6 +291,7 @@ func setCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 	return vm.ObjVal(id), nil
 }
 
+//go:noinline
 func mapSize(isSet bool) vm.HostFn {
 	return func(m *vm.VM, this vm.Value, _ []vm.Value, callee vm.ID) (vm.Value, error) {
 		// Any receiver but a table of the kind is the accessor's error.
@@ -442,6 +447,7 @@ func setAdd(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error)
 	return this, nil
 }
 
+//go:noinline
 func mapHas(isSet bool) vm.HostFn {
 	return func(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 		_, tbl, err := requireTable(m, this, isSet, "has")
@@ -452,6 +458,7 @@ func mapHas(isSet bool) vm.HostFn {
 	}
 }
 
+//go:noinline
 func mapDelete(isSet bool) vm.HostFn {
 	return func(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 		_, tbl, err := requireTable(m, this, isSet, "delete")
@@ -462,6 +469,7 @@ func mapDelete(isSet bool) vm.HostFn {
 	}
 }
 
+//go:noinline
 func mapClear(isSet bool) vm.HostFn {
 	return func(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
 		_, tbl, err := requireTable(m, this, isSet, "clear")
@@ -473,6 +481,7 @@ func mapClear(isSet bool) vm.HostFn {
 	}
 }
 
+//go:noinline
 func mapForEach(isSet bool) vm.HostFn {
 	return func(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 		// Validate receiver and callback before stepping through live entries.
@@ -527,12 +536,14 @@ func mapKeys(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
 	return makeMapIter(m, this, false, "keys", vm.IterKeys)
 }
 
+//go:noinline
 func mapValues(isSet bool) vm.HostFn {
 	return func(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
 		return makeMapIter(m, this, isSet, "values", vm.IterValues)
 	}
 }
 
+//go:noinline
 func mapEntries(isSet bool) vm.HostFn {
 	return func(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
 		return makeMapIter(m, this, isSet, "entries", vm.IterEntries)
@@ -645,6 +656,7 @@ func promiseTry(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 
 var combinatorNames = [4]string{"all", "allSettled", "any", "race"}
 
+//go:noinline
 func promiseCombinator(kind vm.CombKind) vm.HostFn {
 	return func(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 		// A value that is not iterable rejects with psychoscript's message.

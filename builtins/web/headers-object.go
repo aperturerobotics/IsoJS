@@ -288,6 +288,8 @@ func headersForEach(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value
 }
 
 // headersIter is the keys, values or entries method: a live iterator.
+//
+//go:noinline
 func headersIter(name string, kind vm.IterKind) vm.HostFn {
 	return func(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
 		if _, err := thisHeaders(m, this, name); err != nil {

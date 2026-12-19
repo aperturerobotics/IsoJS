@@ -249,6 +249,8 @@ func liveToJSON(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Va
 
 // liveFormat returns a Date.prototype method named name that formats a valid
 // date with format and an invalid one as "Invalid Date".
+//
+//go:noinline
 func liveFormat(name string, format func(float64) string) jsvm.HostFn {
 	return func(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 		d, err := liveThisDate(v, this, name)
@@ -263,6 +265,8 @@ func liveFormat(name string, format func(float64) string) jsvm.HostFn {
 }
 
 // liveClockFormat is liveFormat for a format that reads the run's clock.
+//
+//go:noinline
 func liveClockFormat(name string, format func(float64, ClockProvider) string) jsvm.HostFn {
 	return func(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 		d, err := liveThisDate(v, this, name)
@@ -281,6 +285,8 @@ func liveClockFormat(name string, format func(float64, ClockProvider) string) js
 // null for either throws, the tags and options convert to primitives before
 // any is read as text, and resolution checks the time zone against the zone
 // data. An invalid date resolves to no options and formats as "Invalid Date".
+//
+//go:noinline
 func liveLocale(name string, kind datelocale.DateKind) jsvm.HostFn {
 	return func(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 		// The receiver must be a Date, and null locales or options throw.

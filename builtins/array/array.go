@@ -812,6 +812,8 @@ func aIncludes(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, err
 // optNumber reads them: an object converts without consulting its own
 // methods (builtin_number), so it is no number unless it is an array or a
 // Date.
+//
+//go:noinline
 func integers(fn vm.HostFn, positions ...int) vm.HostFn {
 	return func(v *vm.VM, this vm.Value, args []vm.Value, callee vm.Id) (vm.Value, error) {
 		// Copy the arguments on the first object, converting each object.
@@ -862,6 +864,8 @@ func denseArray(v *vm.VM, this vm.Value) ([]vm.Value, bool) {
 // holes read as undefined) or indexOf (StrictEq, holes skipped) over a
 // dense array with a fromIndex that converts without calling JavaScript.
 // Neither comparison calls JavaScript or throws.
+//
+//go:noinline
 func searchFast(nan bool) vm.FastFn {
 	return func(v *vm.VM, this vm.Value, args []vm.Value, out *vm.Value) bool {
 		// Decline before reading anything the host function would convert.

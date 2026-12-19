@@ -229,6 +229,7 @@ func btoaFn(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 	return m.StrVal(vm.Base64Encode(raw, false, true)), nil
 }
 
+//go:noinline
 func textEncoderCtor(proto vm.ID) vm.HostFn {
 	return func(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
 		// Require 'new'; encoding lives on the prototype.
