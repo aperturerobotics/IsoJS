@@ -44,6 +44,8 @@ func weakKey(m *vm.VM, v vm.Value, label string) error {
 
 // weakCtor returns new WeakMap(iterable) when pairs is set and new
 // WeakSet(iterable) otherwise; the callee's data is the prototype.
+//
+//go:noinline
 func weakCtor(pairs bool) vm.HostFn {
 	return func(m *vm.VM, this vm.Value, args []vm.Value, callee vm.ID) (vm.Value, error) {
 		return newWeak(m, this, args, m.CalleeData(callee).Obj(), pairs)

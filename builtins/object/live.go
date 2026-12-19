@@ -392,6 +392,8 @@ func liveIsFast(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bo
 
 // setFlags returns freeze, seal or preventExtensions, which set the object
 // flags; readers fold them into the attributes (see vm.OwnSlot).
+//
+//go:noinline
 func setFlags(flags jsvm.ObjFlags) jsvm.HostFn {
 	return func(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 		x := jsvm.Arg(args, 0)
@@ -405,6 +407,8 @@ func setFlags(flags jsvm.ObjFlags) jsvm.HostFn {
 // hasFlags returns isFrozen or isSealed: true for a primitive, for an object
 // with the flag set, and for a non-extensible object whose own properties
 // all look as freeze or seal would leave them.
+//
+//go:noinline
 func hasFlags(flag jsvm.ObjFlags) jsvm.HostFn {
 	return func(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 		// A primitive is frozen and sealed; an object with the flag is too.

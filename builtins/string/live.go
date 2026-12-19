@@ -147,6 +147,8 @@ func lrelIndex(v *jsvm.Vm, x jsvm.Value, length, def int) (int, error) {
 // among the receiver and the arguments nothing can run program code, and
 // otherwise convert copies them all before the first conversion, so body
 // only ever sees a borrowed view that no call has reused.
+//
+//go:noinline
 func strMethod(name string, body strBody) jsvm.HostFn {
 	conv := methodConv[name]
 	return func(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
@@ -463,6 +465,8 @@ func installLiveString(v *jsvm.Vm) {
 }
 
 // mapBody returns a method body that maps the receiver's text and reads no arguments.
+//
+//go:noinline
 func mapBody(f func(string) string) strBody {
 	return func(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, _ []jsvm.Value) (jsvm.Value, error) {
 		return same(v, recv, s, f(s)), nil
@@ -473,6 +477,8 @@ func mapBody(f func(string) string) strBody {
 // the letters in lo..hi on the stack and copies the result into the
 // string table's text block, text with no letter in that range is the
 // receiver, and any other text goes through full.
+//
+//go:noinline
 func caseBody(full func(string) string, lo, hi byte) strBody {
 	return func(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, _ []jsvm.Value) (jsvm.Value, error) {
 		// Long or non-ASCII text takes the full Unicode mapping.
@@ -517,6 +523,8 @@ var textOnly = map[string]bool{
 // fuel, as strMethod reads it; any other receiver declines to the host
 // function. toString and valueOf return a string receiver itself, so
 // lIdentityFast answers them without reading its text.
+//
+//go:noinline
 func textFast(body strBody) jsvm.FastFn {
 	return func(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
 		// Read a string receiver's text and run the body over it.
@@ -659,6 +667,8 @@ var unitFast = map[string]jsvm.FastFn{
 // function, whose conversion may call or throw. The bodies' only errors
 // are those conversions, so err is never set here; were it set, the call
 // declines and the host function reports it.
+//
+//go:noinline
 func unitBodyFast(body unitBody) jsvm.FastFn {
 	return func(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
 		// Decline any receiver or argument that would convert.
@@ -1074,6 +1084,8 @@ func lConcat(v *jsvm.Vm, _ jsvm.Conversions, _ jsvm.Value, s string, args []jsvm
 // ---------- padding and repetition ----------
 
 // lPad returns the body of padStart or padEnd.
+//
+//go:noinline
 func lPad(atStart bool) strBody {
 	return func(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args []jsvm.Value) (jsvm.Value, error) {
 		// Read the target length and the fill text, defaulting to a space.
@@ -1226,6 +1238,8 @@ func lSplit(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args []js
 
 // lReplace returns the body of replace or replaceAll. Its lists converted
 // the pattern unless a RegExp, and the replacement unless a callback.
+//
+//go:noinline
 func lReplace(all bool) strBody {
 	name := "replace"
 	if all {

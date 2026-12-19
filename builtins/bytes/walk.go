@@ -27,6 +27,8 @@ const (
 // element is read live before its call. map and filter keep the callback's
 // values and convert them into the receiver's kind once the walk ends, for
 // fifty more. The walk ends as a bytecode built-in.
+//
+//go:noinline
 func walk(e Elem, mode walkMode, name string) vm.HostFn {
 	return func(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 		// Enter the method, check the receiver and the callback.
@@ -137,6 +139,8 @@ func walkEnd(m *vm.VM, mode walkMode, b Bytes, out []vm.Value) (vm.Value, error)
 // reduce: walk's entry fuel, then the callback called as bytecode calls it
 // with an undefined this and a back-edge after each, over the starting
 // length with each element read live.
+//
+//go:noinline
 func reduce(e Elem, right bool) vm.HostFn {
 	name := "reduce"
 	if right {

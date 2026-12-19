@@ -108,6 +108,8 @@ func dataViewCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, 
 // typedArrayCtor is new <elem>Array(source, byteOffset, length): a view of
 // an ArrayBuffer, a copy of an object's values, or a zeroed array of a
 // primitive length.
+//
+//go:noinline
 func typedArrayCtor(elem Elem) vm.HostFn {
 	return func(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 		// Require new, then dispatch on the source.

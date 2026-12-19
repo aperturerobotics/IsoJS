@@ -20,6 +20,8 @@ const (
 type elemFn func(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error)
 
 // bindElem binds f to kind e's prototype.
+//
+//go:noinline
 func bindElem(e Elem, f elemFn) vm.HostFn {
 	return func(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 		return f(m, e, this, args)

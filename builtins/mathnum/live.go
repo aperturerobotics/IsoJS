@@ -58,6 +58,8 @@ func withNumbers(v *jsvm.Vm, values []jsvm.Value, f func([]float64) float64) (js
 
 // lunary wraps f as a one-argument Math method; a missing argument is NaN.
 // An object argument converts as a list of one.
+//
+//go:noinline
 func lunary(f func(float64) float64) jsvm.HostFn {
 	return func(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 		if len(args) > 0 && args[0].Kind == jsvm.KindObj {
@@ -73,6 +75,8 @@ func lunary(f func(float64) float64) jsvm.HostFn {
 
 // lbinary wraps f as a two-argument Math method, converting both first as
 // one list.
+//
+//go:noinline
 func lbinary(f func(float64, float64) float64) jsvm.HostFn {
 	return func(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 		two := []jsvm.Value{jsvm.Arg(args, 0), jsvm.Arg(args, 1)}
@@ -83,6 +87,8 @@ func lbinary(f func(float64, float64) float64) jsvm.HostFn {
 // lunaryFast runs a unary Math method on a number, or on no argument as
 // NaN, as lunary does when nothing converts; it calls nothing, as a
 // jsvm.FastFn must, and declines every other argument.
+//
+//go:noinline
 func lunaryFast(f func(float64) float64) jsvm.FastFn {
 	return func(_ *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
 		// Read the number, or NaN for a missing argument.
@@ -100,6 +106,8 @@ func lunaryFast(f func(float64) float64) jsvm.FastFn {
 
 // lbinaryFast runs a binary Math method on two numbers, as lbinary does
 // when nothing converts, and declines any other arguments.
+//
+//go:noinline
 func lbinaryFast(f func(float64, float64) float64) jsvm.FastFn {
 	return func(_ *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
 		// Both arguments must be present numbers.
@@ -114,6 +122,8 @@ func lbinaryFast(f func(float64, float64) float64) jsvm.FastFn {
 // lfoldFast runs Math.max or Math.min over number arguments by folding f
 // from init, as maxSlice and minSlice do, without lnums' slice; it declines
 // when any argument is not a number.
+//
+//go:noinline
 func lfoldFast(f func(float64, float64) float64, init float64) jsvm.FastFn {
 	return func(_ *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
 		// Check every argument before folding, so a decline changes nothing.
@@ -133,6 +143,8 @@ func lfoldFast(f func(float64, float64) float64, init float64) jsvm.FastFn {
 
 // lmany wraps f as a variadic Math method over all converted arguments, one
 // list of conversions.
+//
+//go:noinline
 func lmany(f func([]float64) float64) jsvm.HostFn {
 	return func(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 		return withNumbers(v, args, f)
@@ -327,6 +339,8 @@ func installLiveNumber(v *jsvm.Vm) {
 func isFiniteNum(n float64) bool { return !math.IsNaN(n) && !math.IsInf(n, 0) }
 
 // numPred wraps a Number.isX predicate: a non-number argument is false.
+//
+//go:noinline
 func numPred(p func(float64) bool) jsvm.HostFn {
 	return func(_ *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 		a := jsvm.Arg(args, 0)
@@ -336,6 +350,8 @@ func numPred(p func(float64) bool) jsvm.HostFn {
 
 // numPredFast is numPred's FastFn: the predicate reads no conversion, so it
 // answers every call.
+//
+//go:noinline
 func numPredFast(p func(float64) bool) jsvm.FastFn {
 	return func(_ *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
 		a := jsvm.Arg(args, 0)
@@ -356,6 +372,8 @@ func isSafeIntegerNum(n float64) bool {
 
 // coercedPred wraps a global isX predicate, which converts its argument as a
 // list of one conversion with the number hint.
+//
+//go:noinline
 func coercedPred(p func(float64) bool) jsvm.HostFn {
 	return func(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 		return v.WithPrimitive(jsvm.HintNumber, jsvm.Arg(args, 0), false, func(conv jsvm.Value) (jsvm.Value, error) {
@@ -507,6 +525,8 @@ func lthisNum(v *jsvm.Vm, this jsvm.Value, name string) (float64, error) {
 }
 
 // numFormat wraps a Number.prototype formatter that returns text.
+//
+//go:noinline
 func numFormat(name string, body func(v *jsvm.Vm, x float64, args []jsvm.Value) (string, error)) jsvm.HostFn {
 	return func(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 		// Require a Number receiver, then format it with body.
@@ -529,6 +549,8 @@ var stringHint = []jsvm.Hint{jsvm.HintString}
 // after the receiver's check, is a list of conversions with the number hint.
 // body reads only that argument, and WithPrimitives copies an object one
 // before converting it, so the returned function may borrow its arguments.
+//
+//go:noinline
 func numFormatting(name string, body func(v *jsvm.Vm, x float64, args []jsvm.Value) (string, error)) jsvm.HostFn {
 	return func(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 		// Require a Number receiver, then format it with body on the

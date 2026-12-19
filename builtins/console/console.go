@@ -87,6 +87,8 @@ func Rebind(m *vm.VM, sink Sink) {
 }
 
 // hostFor returns the host function that runs console method fn on s.
+//
+//go:noinline
 func hostFor(s *state, fn func(*state, *vm.VM, []vm.Value) error) vm.HostFn {
 	return func(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 		return vm.Undef(), fn(s, m, args)

@@ -7,6 +7,7 @@ import (
 	"github.com/aperturerobotics/isojs/vm"
 )
 
+//go:noinline
 func typedFrom(elem Elem) vm.HostFn {
 	return func(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 		// A mapFn must be a callback, checked before the source is read.
@@ -36,6 +37,7 @@ func typedFrom(elem Elem) vm.HostFn {
 	}
 }
 
+//go:noinline
 func typedOf(elem Elem) vm.HostFn {
 	return func(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 		out := NewTyped(m, make([]byte, len(args)*elem.Size()), elem)
@@ -486,6 +488,8 @@ func typedToString(m *vm.VM, e Elem, this vm.Value, _ []vm.Value) (vm.Value, err
 
 // typedIter is a typed array's keys, values or entries: the VM's live
 // iterator over the view, as psychoscript's ExoticIter.
+//
+//go:noinline
 func typedIter(e Elem, name string, kind vm.IterKind) vm.HostFn {
 	return func(m *vm.VM, this vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
 		// Check the receiver, then iterate it.
