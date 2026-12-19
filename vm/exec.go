@@ -1543,6 +1543,15 @@ func (v *Vm) runFrames(resumable bool) bool {
 				continue
 			}
 			f.PC--
+		case OpYield, OpYieldDrop, OpYieldStar:
+			// A generator run by a for-of loop hands its value to the body.
+			if f.Kind.Resume.Tag == ResumeLoop {
+				f = v.yieldLoop(f)
+				code = f.Func.Code
+				base = f.Base + 2
+				continue
+			}
+			f.PC--
 		default:
 			f.PC--
 		}
@@ -1565,6 +1574,16 @@ func (v *Vm) runFrames(resumable bool) bool {
 			v.newLiteral(code[f.PC:f.PC+n], f.Func.literalIC(op.B))
 			f.PC += n
 			continue
+		case OpIterNext:
+			// A for-of back edge over a suspended generator runs the
+			// generator's frame above this one; see loopGeneratorEdge.
+			if v.loopGeneratorEdge(f, resumable) {
+				f = v.Frames[len(v.Frames)-1]
+				code = f.Func.Code
+				base = f.Base + 2
+				continue
+			}
+			st = v.execOp(f, op, resumable)
 		case OpCall:
 			// The hot switch ran closure calls inline; any other callee
 			// goes straight to the call instruction, not through execOp.
@@ -1990,14 +2009,14 @@ func (v *Vm) execIterLoop(f *Frame, op *Op, resumable bool) execStatus {
 
 	// An array record steps in place. A suspended generator stepped
 	// through its own next runs in this loop, its yield coming back to the
-	// body (yieldToLoop) without a nested Run.
+	// body (yieldLoop) without a nested Run.
 	at := iterSlots(f, op.A)
 	var val Value
 	var ok bool
 	var errVal *Value
 	if v.arrayRecord(at) {
 		val, ok = v.stepArrayRecord(at)
-	} else if v.enterLoopGenerator(at) {
+	} else if v.enterLoopGenerator(f) {
 		return execContinue
 	} else {
 		val, ok, errVal = v.iterStep(v.Stack[at], v.Stack[at+1])
@@ -2028,10 +2047,15 @@ func (v *Vm) execIterLoop(f *Frame, op *Op, resumable bool) execStatus {
 // record at stack position at, a for-of loop's, as ResumeLoop, when the
 // record steps through the generator's own next, and reports whether it
 // did. The resume is the one resumeGenerator makes for iterStep: a next
-// with undefined, spending a yield*'s back edge. Any other generator state,
-// running or done, steps through recordStep, which reports it.
-func (v *Vm) enterLoopGenerator(at int) bool {
+// with undefined, spending a yield*'s back edge, and carries the loop's
+// body PC for its yields. Any other generator state, running or done,
+// steps through recordStep, which reports it. The loop is the back edge
+// f last fetched; it reads the op itself, so runFrames keeps no op
+// pointer live across the call.
+func (v *Vm) enterLoopGenerator(f *Frame) bool {
 	// Only a parked generator whose record has no next of its own.
+	op := &f.Func.Code[f.PC-1]
+	at := iterSlots(f, op.A)
 	rec := v.Stack[at]
 	if rec.Kind != KindObj || v.Stack[at+1].Kind != KindUndef {
 		return false
@@ -2046,9 +2070,28 @@ func (v *Vm) enterLoopGenerator(at int) bool {
 	}
 
 	// Enter it above this frame; it takes undefined at its yield.
-	if v.enterGenState(rec.Obj(), st, Resume{Tag: ResumeLoop}, false, true) {
+	if v.enterGenState(rec.Obj(), st, Resume{Tag: ResumeLoop, Body: op.B}, false, true) {
 		v.push(UndefValue())
 	}
+	return true
+}
+
+// loopGeneratorEdge takes the step runFrames left for its cold path at
+// the for-of back edge f last fetched when the edge steps a suspended
+// generator, entering the generator's frame above f, its yields coming
+// back to the body, and charging the edge as a backward jump as the hot
+// switch charges an array step, and reports whether it did. An edge whose
+// budget is spent or that a suspension wants, and any other record, it
+// leaves to execIterLoop.
+func (v *Vm) loopGeneratorEdge(f *Frame, resumable bool) bool {
+	// Only a back edge with budget to spare and no suspension wanted.
+	if f.Func.Code[f.PC-1].Flags&IterNextLoop == 0 || v.budget <= 1 || (resumable && v.SuspendWanted) {
+		return false
+	}
+	if !v.enterLoopGenerator(f) {
+		return false
+	}
+	v.budget--
 	return true
 }
 
@@ -2059,12 +2102,24 @@ func (v *Vm) loopOp() (*Frame, *Op) {
 	return f, &f.Func.Code[f.PC-1]
 }
 
-// yieldToLoop hands val, yielded by a ResumeLoop generator that has left,
-// to the loop below it: pushed for the body, which runs next.
-func (v *Vm) yieldToLoop(val Value) {
-	f, op := v.loopOp()
+// yieldLoop suspends generator frame f, run by a for-of loop as
+// ResumeLoop, at the yield it last fetched and hands the yielded value to
+// the loop's body, returning the loop's frame. A ResumeLoop frame is never
+// a base frame, so the yield leaves no Run. It reads the op itself, so
+// runFrames keeps no op pointer live across the call.
+func (v *Vm) yieldLoop(f *Frame) *Frame {
+	// Park the frame at its yield, resuming next at target A.
+	val := v.pop()
+	f.YieldPC = uint32(f.PC - 1)
+	f.PC = int(f.Func.Code[f.YieldPC].A)
+	g, body := f.Kind.GenID, f.Kind.Resume.Body
+	v.leaveGenerator(g, v.recycleFrame())
+
+	// Push the value for the body, which runs next.
+	loop := v.Frames[len(v.Frames)-1]
 	v.push(val)
-	f.PC = int(op.B)
+	loop.PC = int(body)
+	return loop
 }
 
 // endLoopRecord clears the record of the loop below a ResumeLoop generator

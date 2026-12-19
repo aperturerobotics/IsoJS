@@ -338,13 +338,17 @@ func (v *Vm) execCoroOp(f *Frame, op *Op, resumable bool) execStatus {
 		// Suspend the active generator frame and return the yielded value. A
 		// next() resumes at target A: past the return path the compiler emits
 		// after a plain yield, or at a yield*'s delegation call.
+		if f.Kind.Resume.Tag == ResumeLoop {
+			v.yieldLoop(f)
+			return execContinue
+		}
 		val := v.pop()
 		f.YieldPC = uint32(f.PC - 1)
 		f.PC = int(op.A)
 		g := f.Kind.GenID
 		isBase := f.IsBase
 		resume := f.Kind.Resume
-		if resume.Tag != ResumeCollect && resume.Tag != ResumeLoop && v.IsAsyncGenerator(g) {
+		if resume.Tag != ResumeCollect && v.IsAsyncGenerator(g) {
 			return v.asyncYield(f, op, val)
 		}
 		f = v.recycleFrame()
@@ -370,10 +374,6 @@ func (v *Vm) execCoroOp(f *Frame, op *Op, resumable bool) execStatus {
 			if v.enterGeneratorAt(g, resume, false, false) {
 				v.push(UndefValue())
 			}
-			return execContinue
-		}
-		if resume.Tag == ResumeLoop {
-			v.yieldToLoop(val)
 			return execContinue
 		}
 		v.push(v.makeIterResult(val, false))
@@ -518,15 +518,17 @@ func (v *Vm) enterGenState(g Id, state *GenState, resume Resume, isBase bool, fr
 	frame.HBase = hbase
 	frame.Base = 0
 	v.pushFrame(frame)
-	pushes := frame.YieldPC != NoYield &&
-		int(frame.YieldPC) < len(frame.Func.Code) &&
-		frame.Func.Code[frame.YieldPC].Code != OpYieldDrop
-	if fromYield && frame.YieldPC != NoYield &&
-		int(frame.YieldPC) < len(frame.Func.Code) &&
-		frame.Func.Code[frame.YieldPC].Code == OpYieldStar {
+
+	// The yield it paused at decides whether it takes a value, and a
+	// yield* resumed from a yield spends its back edge.
+	if frame.YieldPC == NoYield || int(frame.YieldPC) >= len(frame.Func.Code) {
+		return false
+	}
+	code := frame.Func.Code[frame.YieldPC].Code
+	if fromYield && code == OpYieldStar {
 		v.spend(1)
 	}
-	return pushes
+	return code != OpYieldDrop
 }
 
 // leaveGenerator restores the caller's stack after a generator yields or completes.
