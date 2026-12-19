@@ -23,8 +23,8 @@ func Install(v *jsvm.Vm) {
 	proto := v.NewObject()
 	v.Realm.DateProto = proto
 	ctor := v.Ctor("Date", maxDateCtorArgs, liveDateCtor, proto, jsvm.UndefValue())
-	v.Method(ctor.Obj(), "now", 0, liveDateNow)
-	v.Method(ctor.Obj(), "parse", 1, liveDateParse)
+	v.BorrowArgs(v.Method(ctor.Obj(), "now", 0, liveDateNow))
+	v.BorrowArgs(v.Method(ctor.Obj(), "parse", 1, liveDateParse))
 	v.Method(ctor.Obj(), "UTC", maxDateCtorArgs, liveDateUTC)
 
 	// Conversions and formatting, in psychoscript's definition order.
@@ -51,14 +51,14 @@ func Install(v *jsvm.Vm) {
 	// conversions.
 	v.ReserveProps(proto, len(conversions)+len(dateGetters)+1+len(dateSetters))
 	for _, m := range conversions {
-		v.Method(proto, m.name, m.length, m.fn)
+		v.BorrowArgs(v.Method(proto, m.name, m.length, m.fn))
 	}
 
 	// Getters and setters share one function each, told apart by callee data.
 	for i, name := range dateGetters {
-		v.DefineHidden(proto, v.Atoms.Intern(name), v.NativeFunction(name, 0, liveGetter, jsvm.NumValue(float64(i))))
+		v.DefineHidden(proto, v.Atoms.Intern(name), v.BorrowArgs(v.NativeFunction(name, 0, liveGetter, jsvm.NumValue(float64(i)))))
 	}
-	v.Method(proto, "getTimezoneOffset", 0, liveTimezoneOffset)
+	v.BorrowArgs(v.Method(proto, "getTimezoneOffset", 0, liveTimezoneOffset))
 	for i, spec := range dateSetters {
 		v.DefineHidden(proto, v.Atoms.Intern(spec.name), v.NativeFunction(spec.name, spec.length, liveSetter, jsvm.NumValue(float64(i))))
 	}
