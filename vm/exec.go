@@ -3419,6 +3419,10 @@ func (v *Vm) readProp(f *Frame, objVal Value, key Atom, icIdx int, frames bool) 
 		v.push(NumValue(float64(b.Len)))
 		return execContinue
 	}
+	if p := v.argumentsLength(obj, key); p != nil {
+		v.push(p.Value)
+		return execContinue
+	}
 	if icIdx >= 0 && icIdx < len(f.Func.ICSlots) {
 		ic := &f.Func.ICSlots[icIdx]
 		if p := v.icHit(ic, obj, key); p != nil {
@@ -3697,7 +3701,8 @@ func (v *Vm) methodIC(f *Frame, objVal *Value, key Atom, icIdx int) *Prop {
 // arrayElem returns the element of the array in objVal at index key, the one
 // unit string of an all ASCII string's code unit there or the numeric element
 // of a typed array, or nil when objVal is none of these, key is not an
-// in-range integer index or the slot is a hole, for execGetElem to decide.
+// in-range integer index or the slot is a hole, for execGetElem to decide;
+// an arguments object's present item answers the same way.
 // runFrames tries it before the full element read; it matches execGetElem's
 // own array, string and typed array paths. A string's result points into
 // v.CharVals and a typed element's into v.elemRead, which callers copy and
@@ -3711,16 +3716,18 @@ func (v *Vm) arrayElem(objVal *Value, key float64) *Value {
 		return nil
 	}
 
-	// Otherwise only an array object answers.
+	// Otherwise only an array, arguments or typed array object answers.
 	if objVal.Kind != KindObj {
 		return nil
 	}
 	obj := v.Heap.Get(objVal.Obj())
-	if obj.Kind != ObjArray {
+	if obj.Kind != ObjArray && obj.Kind != ObjArguments {
 		return v.typedElemRead(objVal.Obj(), obj, key)
 	}
 
 	// Read an in-range, present element; a hole reads through the chain.
+	// An arguments object's present item shadows any property, as
+	// getProp orders them, so its items answer like an array's.
 	idx, ok := FastIndex(key)
 	if !ok || idx >= len(obj.Items) {
 		return nil
