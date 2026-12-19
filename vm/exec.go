@@ -4097,6 +4097,25 @@ func (v *Vm) fillProtoIC(ic *ICSlot, id Id, key Atom) {
 	*ic = ICSlot{Shape: shape, Index: int32(idx), Holder: obj.Proto, Proto: true}
 }
 
+// ownPrototype reads the prototype of a closure b that holds it as its own
+// plain data property, as getProp would read it, and reports false for any
+// other b.
+func (v *Vm) ownPrototype(b Value) (Res, bool) {
+	// Only a closure qualifies; its table answers before any virtual key.
+	if b.Kind != KindObj {
+		return Res{}, false
+	}
+	obj := v.Heap.Get(b.Obj())
+	if obj.Kind != ObjClosure {
+		return Res{}, false
+	}
+	p, ok := obj.Props.Get(v.Names.Prototype)
+	if !ok || !isCachableData(p) {
+		return Res{}, false
+	}
+	return Ok(p.Value), true
+}
+
 // isCachableData reports whether p is a data property whose stored Value is
 // what a read returns: no accessor and no stack still pending formatting.
 func isCachableData(p *Prop) bool {
@@ -4472,12 +4491,19 @@ func (v *Vm) hasProperty(id Id, key Atom) bool {
 // checked before the left operand, and a bound function, which has no
 // prototype property, is not unwrapped to its target.
 func (v *Vm) instanceOf(a, b Value) (bool, *Value) {
-	// Reject a non-callable constructor, then one without a prototype object.
-	if v.typeofStr(b) != "function" {
-		err := v.TypeError("The right-hand side of 'instanceof' is not callable.")
-		return false, &err
+	// Read the constructor's prototype: a closure, which is callable, keeps
+	// a class's or function's in its own table, and any other constructor
+	// is checked callable and read as a member.
+	r, ok := v.ownPrototype(b)
+	if !ok {
+		if v.typeofStr(b) != "function" {
+			err := v.TypeError("The right-hand side of 'instanceof' is not callable.")
+			return false, &err
+		}
+		r = v.getProp(b.Obj(), v.Names.Prototype, b)
 	}
-	r := v.getProp(b.Obj(), v.Names.Prototype, b)
+
+	// Reject a read that threw, then one without a prototype object.
 	if r.IsErr {
 		err := r.Err
 		return false, &err
