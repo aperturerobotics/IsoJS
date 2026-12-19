@@ -1988,10 +1988,22 @@ func (v *Vm) execIterLoop(f *Frame, op *Op, resumable bool) execStatus {
 	}
 	f.PC = past
 
-	// Step the record; a done or failed step clears it so nothing closes
-	// it again.
+	// An array record steps in place. A suspended generator stepped
+	// through its own next runs in this loop, its yield coming back to the
+	// body (yieldToLoop) without a nested Run.
 	at := iterSlots(f, op.A)
-	val, ok, errVal := v.recordStep(at)
+	var val Value
+	var ok bool
+	var errVal *Value
+	if v.arrayRecord(at) {
+		val, ok = v.stepArrayRecord(at)
+	} else if v.enterLoopGenerator(at) {
+		return execContinue
+	} else {
+		val, ok, errVal = v.iterStep(v.Stack[at], v.Stack[at+1])
+	}
+
+	// A done or failed step clears the record so nothing closes it again.
 	if errVal != nil {
 		v.Stack[at] = UndefValue()
 		return v.throwOp(*errVal)
@@ -2003,6 +2015,57 @@ func (v *Vm) execIterLoop(f *Frame, op *Op, resumable bool) execStatus {
 	v.push(val)
 	f.PC = int(op.B)
 	return execContinue
+}
+
+// enterLoopGenerator pushes the frame of the suspended generator in the
+// record at stack position at, a for-of loop's, as ResumeLoop, when the
+// record steps through the generator's own next, and reports whether it
+// did. The resume is the one resumeGenerator makes for iterStep: a next
+// with undefined, spending a yield*'s back edge. Any other generator state,
+// running or done, steps through recordStep, which reports it.
+func (v *Vm) enterLoopGenerator(at int) bool {
+	// Only a parked generator whose record has no next of its own.
+	rec := v.Stack[at]
+	if rec.Kind != KindObj || v.Stack[at+1].Kind != KindUndef {
+		return false
+	}
+	obj := v.Heap.Get(rec.Obj())
+	if obj.Kind != ObjGenerator {
+		return false
+	}
+	st := obj.Gen()
+	if st == nil || st.Status != GenSuspended || st.Saved == nil || !st.Saved.Parked {
+		return false
+	}
+
+	// Enter it above this frame; it takes undefined at its yield.
+	if v.enterGenState(rec.Obj(), st, Resume{Tag: ResumeLoop}, false, true) {
+		v.push(UndefValue())
+	}
+	return true
+}
+
+// loopOp returns the for-of back edge the top frame stopped at when it
+// entered a ResumeLoop generator, the op just before its PC.
+func (v *Vm) loopOp() (*Frame, *Op) {
+	f := v.Frames[len(v.Frames)-1]
+	return f, &f.Func.Code[f.PC-1]
+}
+
+// yieldToLoop hands val, yielded by a ResumeLoop generator that has left,
+// to the loop below it: pushed for the body, which runs next.
+func (v *Vm) yieldToLoop(val Value) {
+	f, op := v.loopOp()
+	v.push(val)
+	f.PC = int(op.B)
+}
+
+// endLoopRecord clears the record of the loop below a ResumeLoop generator
+// that returned or threw, as a done or failed step does, so nothing closes
+// it again; the loop falls through or unwinds.
+func (v *Vm) endLoopRecord() {
+	f, op := v.loopOp()
+	v.Stack[iterSlots(f, op.A)] = UndefValue()
 }
 
 // execArithOrUnary evaluates standard stack-based arithmetic, bitwise, comparison, and unary ops.
@@ -4882,6 +4945,9 @@ func (v *Vm) handleThrow(e Value) (bool, Exit, Value, bool) {
 			}
 			if f.IsBase {
 				return false, Exit{}, e, true
+			}
+			if f.Kind.Resume.Tag == ResumeLoop {
+				v.endLoopRecord()
 			}
 			continue
 		case FrameKindAsync, FrameKindAsyncFresh:

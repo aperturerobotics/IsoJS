@@ -344,7 +344,7 @@ func (v *Vm) execCoroOp(f *Frame, op *Op, resumable bool) execStatus {
 		g := f.Kind.GenID
 		isBase := f.IsBase
 		resume := f.Kind.Resume
-		if resume.Tag != ResumeCollect && v.IsAsyncGenerator(g) {
+		if resume.Tag != ResumeCollect && resume.Tag != ResumeLoop && v.IsAsyncGenerator(g) {
 			return v.asyncYield(f, op, val)
 		}
 		f = v.recycleFrame()
@@ -370,6 +370,10 @@ func (v *Vm) execCoroOp(f *Frame, op *Op, resumable bool) execStatus {
 			if v.enterGeneratorAt(g, resume, false, false) {
 				v.push(UndefValue())
 			}
+			return execContinue
+		}
+		if resume.Tag == ResumeLoop {
+			v.yieldToLoop(val)
 			return execContinue
 		}
 		v.push(v.makeIterResult(val, false))
@@ -489,7 +493,12 @@ func (v *Vm) enterGeneratorAt(g Id, resume Resume, isBase bool, fromYield bool) 
 	if state == nil || state.Status != GenSuspended || state.Saved == nil || !state.Saved.Parked {
 		return false
 	}
+	return v.enterGenState(g, state, resume, isBase, fromYield)
+}
 
+// enterGenState is enterGeneratorAt for generator g whose state, suspended
+// and parked, the caller has already found.
+func (v *Vm) enterGenState(g Id, state *GenState, resume Resume, isBase bool, fromYield bool) bool {
 	// Swap operand stacks and attach the generator's saved exception handlers.
 	saved := state.Saved
 	frame := saved.Frame
@@ -592,6 +601,8 @@ func (v *Vm) generatorDone(resume Resume, val Value) {
 		v.push(v.makeIterResult(val, true))
 	case ResumeCollect:
 		v.push(ObjValue(resume.CollectID))
+	case ResumeLoop:
+		v.endLoopRecord()
 	default:
 		v.push(val)
 	}
