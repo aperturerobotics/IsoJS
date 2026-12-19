@@ -33,13 +33,15 @@ import (
 func (t *Vm) Clone(host RunHost, limits Limits) *Vm {
 	// Refuse a VM that has run, then copy its strings and heap into a new VM.
 	t.checkTemplate()
-	if atomic.LoadUint32(&t.Heap.cloned) == 0 {
-		// Store only once, so concurrent clones of a template keep its cache
-		// lines shared.
-		atomic.StoreUint32(&t.Heap.cloned, 1)
-	}
 	v := assemble(host, limits, t.Atoms.clone())
 	v.Heap = t.Heap.clone()
+
+	// Once cloned, t copies a shared native payload before writing it. Store
+	// only once, so concurrent clones of a template keep its cache lines
+	// shared.
+	if atomic.LoadUint32(&t.Heap.cloned) == 0 {
+		atomic.StoreUint32(&t.Heap.cloned, 1)
+	}
 
 	// Share the realm, names and one character strings, which never change.
 	v.Realm = t.Realm
@@ -77,7 +79,8 @@ func (v *Vm) SealBuiltins() {
 	}
 }
 
-// checkTemplate panics unless v is in the state Clone can copy.
+// checkTemplate panics unless v is in the state Clone can copy, apart from
+// its payloads, which Heap.clone checks as it walks the objects.
 func (v *Vm) checkTemplate() {
 	// Anything a run creates must be absent.
 	switch {
@@ -90,15 +93,6 @@ func (v *Vm) checkTemplate() {
 	case len(v.bigints) != 0 || v.BigIntStore != nil:
 		panic("vm: Clone of a VM holding BigInts")
 	}
-
-	// Only payloads Heap.clone copies may appear.
-	for i := range v.Heap.Len() {
-		switch p := v.Heap.Get(Id(i)).Payload.(type) {
-		case nil, *NativeData:
-		default:
-			panic(fmt.Sprintf("vm: Clone of a VM holding a %T payload", p))
-		}
-	}
 }
 
 // clone copies the heap for Vm.Clone, whose contract it follows: the copy
@@ -106,12 +100,22 @@ func (v *Vm) checkTemplate() {
 // are carved from one block each, every list's capacity cut to its length so
 // an append moves it out of the block instead of overwriting its neighbor.
 // Native payloads stay shared, each marked in sharedNatives for OwnNative.
+// Any other payload is one clone cannot copy, so it panics, for Vm.Clone.
 func (h *Heap) clone() Heap {
-	// Size one block for each kind of list.
+	// Size one block for each kind of list, marking each native payload as
+	// shared and refusing any other.
 	objs := h.objs.clone()
 	props, index, indexed, items := 0, 0, 0, 0
+	shared := make([]uint64, (objs.Len()+63)/64)
 	for i := range objs.Len() {
 		o := objs.At(i)
+		switch p := o.Payload.(type) {
+		case nil:
+		case *NativeData:
+			shared[i/64] |= 1 << (i % 64)
+		default:
+			panic(fmt.Sprintf("vm: Clone of a VM holding a %T payload", p))
+		}
 		props += len(o.Props.List)
 		if o.Props.index != nil {
 			index += len(*o.Props.index)
@@ -123,10 +127,8 @@ func (h *Heap) clone() Heap {
 	indexBlock := make([]int32, 0, index)
 	indexHeads := make([][]int32, indexed)
 	itemBlock := make([]Value, 0, items)
-	shared := make([]uint64, (objs.Len()+63)/64)
 
-	// Point each object's lists at its copy, and mark each native payload
-	// as shared.
+	// Point each object's lists at its copy.
 	for i := range objs.Len() {
 		o := objs.At(i)
 		o.Props.List = carve(&propBlock, o.Props.List)
@@ -137,9 +139,6 @@ func (h *Heap) clone() Heap {
 		}
 		if o.Items != nil {
 			o.Items = carve(&itemBlock, o.Items)
-		}
-		if _, ok := o.Payload.(*NativeData); ok {
-			shared[i/64] |= 1 << (i % 64)
 		}
 	}
 
