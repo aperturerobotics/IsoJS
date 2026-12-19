@@ -1,1 +1,1 @@
-!! syntax 2:15 SyntaxError: Import declarations in a namespace cannot reference a module. Code must be plain JavaScript written as a program body.\n    at <program>:2:15\n\n  1 | // lang: typescript\n> 2 | namespace N { import "y" }\n    |               ^
+!! syntax 2:1 SyntaxError: TypeScript namespaces with runtime values are not supported.\n    at <program>:2:1

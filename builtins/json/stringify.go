@@ -20,11 +20,10 @@ import (
 // at valueDepth and the general walk at walkDepth.
 
 const (
-	// valueDepth bounds nesting on the plain walk, psychoscript's
-	// DEFAULT_VALUE_DEPTH.
-	valueDepth = 32
-	// walkDepth bounds nesting on the general walk, psychoscript's WALK_DEPTH.
-	walkDepth = 100
+	// valueDepth bounds nesting on the plain walk.
+	valueDepth = jsvm.DefaultValueDepth
+	// walkDepth bounds nesting on the general walk.
+	walkDepth = jsvm.WalkDepth
 	// maxRevisits is how many repeat visits of shared objects the plain walk
 	// allows before restarting on the general walk.
 	maxRevisits = 2048

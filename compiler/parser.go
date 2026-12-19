@@ -57,6 +57,10 @@ type parser struct {
 	// reports it instead; a lexical error still comes first.
 	recoverable *CompileError
 	inAmbient   int
+	// inNamespace counts the non-ambient namespace bodies being parsed. A
+	// nested namespace holding a runtime value leaves the error to the
+	// outermost one, where the reference reports it.
+	inNamespace int
 	depth       uint32
 	// decoratorAt is the first decorator's offset in JavaScript, which
 	// psychoscript refuses only once the whole program parses.
@@ -1245,30 +1249,22 @@ func (p *parser) tryParseTSStmt() (Stmt, bool) {
 	}
 
 	// Handle 'declare ...' ambient declarations.
-	if p.isContextual("declare") {
-		st := p.save()
+	if p.isContextual("declare") && p.ambientDeclNext() {
 		p.next()
-		if !p.cur.lineBefore && (p.cur.kind == tokVar || p.cur.kind == tokConst || p.cur.kind == tokFunction ||
-			p.cur.kind == tokClass || p.isContextual("let") || p.isContextual("enum") ||
-			p.isContextual("namespace") || p.isContextual("module") || p.isContextual("global") ||
-			p.isContextual("type") || p.isContextual("interface") || p.isContextual("abstract") ||
-			p.isContextual("async")) {
-			if p.inAmbient > 0 {
-				p.fail("A 'declare' modifier cannot be used in an already ambient context.", start)
-				return nil, true
-			}
-			p.inAmbient++
-			d := p.parseAmbientDecl(start)
-			p.inAmbient--
-			if d == nil {
-				return nil, true
-			}
-			if e, ok := d.(*EmptyStmt); ok {
-				e.Sp.Start = start
-			}
-			return d, true
+		if p.inAmbient > 0 {
+			p.fail("A 'declare' modifier cannot be used in an already ambient context.", start)
+			return nil, true
 		}
-		p.restore(st)
+		p.inAmbient++
+		d, _ := p.parseAmbientDecl(start)
+		p.inAmbient--
+		if d == nil {
+			return nil, true
+		}
+		if e, ok := d.(*EmptyStmt); ok {
+			e.Sp.Start = start
+		}
+		return d, true
 	}
 
 	// Handle 'const enum' and 'enum'.
@@ -1304,7 +1300,8 @@ func (p *parser) tryParseTSStmt() (Stmt, bool) {
 		st := p.save()
 		p.next()
 		if !p.cur.lineBefore && (p.cur.kind == tokIdent || p.cur.kind == tokString) {
-			return p.parseTSNamespace(start), true
+			d, _ := p.parseTSNamespace(start)
+			return d, true
 		}
 		p.restore(st)
 	}
@@ -1322,18 +1319,35 @@ func (p *parser) tryParseTSStmt() (Stmt, bool) {
 	return nil, false
 }
 
+// ambientDeclNext reports whether a declaration the declare keyword at the
+// cursor may modify follows it on the same line.
+func (p *parser) ambientDeclNext() bool {
+	st := p.save()
+	defer p.restore(st)
+	p.next()
+	return !p.cur.lineBefore && (p.cur.kind == tokVar || p.cur.kind == tokConst || p.cur.kind == tokFunction ||
+		p.cur.kind == tokClass || p.isContextual("let") || p.isContextual("enum") ||
+		p.isContextual("namespace") || p.isContextual("module") || p.isContextual("global") ||
+		p.isContextual("type") || p.isContextual("interface") || p.isContextual("abstract") ||
+		p.isContextual("async"))
+}
+
 // parseAmbientDecl parses the declaration after declare. A variable,
 // function or class declaration parses in full, so its types meet the
 // reference's checks, and its erased statement carries it for the
-// analyzer's redeclaration checks; it compiles to nothing.
-func (p *parser) parseAmbientDecl(start uint32) Stmt {
+// analyzer's redeclaration checks; it compiles to nothing. It also reports
+// whether the declaration is type-only in a namespace body, as the
+// reference's is_type_only_namespace_declaration decides: a declared
+// variable, function, class or plain enum is not.
+func (p *parser) parseAmbientDecl(start uint32) (Stmt, bool) {
 	// A global block's body is a scope of its own.
 	if p.isContextual("global") {
 		p.next()
 		if p.cur.kind == tokLBrace {
-			return p.ambientStmt(start, p.parseAmbientBody(false), true)
+			decls, typeOnly := p.parseAmbientBody(false)
+			return p.ambientStmt(start, decls, true), typeOnly
 		}
-		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
+		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}, true
 	}
 	if p.isContextual("namespace") || p.isContextual("module") {
 		st := p.save()
@@ -1343,12 +1357,31 @@ func (p *parser) parseAmbientDecl(start uint32) Stmt {
 		}
 		p.restore(st)
 	}
+
+	// A const enum is a type; the other declarations are values.
 	if p.cur.kind == tokVar || p.cur.kind == tokConst || p.cur.kind == tokFunction ||
 		p.cur.kind == tokClass || p.isContextual("let") || p.isContextual("abstract") {
-		return p.ambientStmt(start, []Stmt{p.parseStmt()}, false)
+		typeOnly := p.constEnumNext()
+		return p.ambientStmt(start, []Stmt{p.parseStmt()}, false), typeOnly
 	}
+	typeOnly := p.isContextual("type") || p.isContextual("interface")
 	p.skipToBlockOrSemi()
-	return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
+	return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}, typeOnly
+}
+
+// constEnumNext reports whether a const enum declaration starts at the
+// cursor.
+func (p *parser) constEnumNext() bool {
+	// A const enum starts with const.
+	if p.cur.kind != tokConst {
+		return false
+	}
+
+	// Read ahead to the enum keyword, then rewind.
+	st := p.save()
+	defer p.restore(st)
+	p.next()
+	return p.isContextual("enum") && !p.cur.lineBefore
 }
 
 // ambientStmt is the erased statement standing for ambient declarations
@@ -1360,13 +1393,27 @@ func (p *parser) ambientStmt(start uint32, decls []Stmt, ns bool) Stmt {
 	return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true, Ambient: decls, AmbientScope: ns}
 }
 
-func (p *parser) parseTSNamespace(start uint32) Stmt {
-	// Parse namespace header and check whether body contains only type declarations.
+// nsRuntimeValues is the reference's error for a namespace or module
+// declaration outside an ambient context that holds a runtime value.
+const nsRuntimeValues = "SyntaxError: TypeScript namespaces with runtime values are not supported."
+
+// parseTSNamespace parses a namespace or module declaration after its
+// keyword and reports whether it holds only types, as the reference's
+// namespace_body_is_type_only decides. Outside an ambient context such a
+// declaration must hold only types: otherwise the outermost one fails at
+// its start, and the parse stops at the first runtime member. psychoscript
+// ignores oxc's own namespace body diagnostics, so an ambient body may
+// import, re-export and assign its export.
+func (p *parser) parseTSNamespace(start uint32) (Stmt, bool) {
+	// A quoted module outside an ambient context is a runtime module.
 	isStringMod := p.cur.kind == tokString
 	if isStringMod && p.inAmbient == 0 {
-		p.fail("Only ambient modules can use quoted names.", p.cur.start)
-		return nil
+		p.failNamespace(start)
+		return nil, false
 	}
+
+	// Read the dotted name. A quoted module without a body declares no
+	// types.
 	p.next()
 	for p.cur.kind == tokDot {
 		p.next()
@@ -1374,115 +1421,108 @@ func (p *parser) parseTSNamespace(start uint32) Stmt {
 	}
 	if p.cur.kind != tokLBrace {
 		p.consumeSemi()
-		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
+		return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}, !isStringMod
 	}
 	if p.inAmbient > 0 {
-		return p.ambientStmt(start, p.parseAmbientBody(!isStringMod), true)
-	}
-	if isStringMod {
-		p.failUnsupported("SyntaxError: TypeScript namespaces with runtime values are not supported.", start)
-		return nil
+		decls, typeOnly := p.parseAmbientBody(!isStringMod)
+		return p.ambientStmt(start, decls, true), typeOnly
 	}
 
-	// Inspect statements inside namespace block to ensure all are type-only.
+	// Parse the members while each is type-only.
 	p.next() // skip '{'
-	for p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
-		if p.cur.kind == tokSemi {
-			p.next()
-			continue
-		}
-		p.checkNamespaceStmt()
-		if p.cur.kind == tokExport {
-			at := p.cur.start
-			p.next()
-			if p.cur.kind == tokAssign {
-				p.fail(exportAssignInNamespace, at)
-				return nil
-			}
-			if p.cur.kind == tokDefault {
-				p.fail(defaultExportInNamespace, at)
-				return nil
-			}
-		}
-		if p.isContextual("type") || p.isContextual("interface") || p.isContextual("declare") {
-			_, _ = p.tryParseTSStmt()
-			continue
-		}
-		if p.isContextual("namespace") || p.isContextual("module") {
-			_, _ = p.tryParseTSStmt()
-			continue
-		}
-		p.failUnsupported("SyntaxError: TypeScript namespaces with runtime values are not supported.", start)
-		return nil
+	p.inNamespace++
+	typeOnly := true
+	for typeOnly && p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
+		typeOnly = p.namespaceMember()
+	}
+	p.inNamespace--
+	if !typeOnly {
+		p.failNamespace(start)
+		return nil, false
 	}
 	p.expect(tokRBrace)
-	return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
+	return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}, true
 }
 
-// checkNamespaceStmt ports oxc's check_namespace_body_statement for the
-// statement at the cursor in an internal namespace's body, which may not
-// import from or export from a module: an import declaration, an import
-// alias of a required module, a re-export and a UMD global export are
-// recoverable errors at the statement's start. It reads ahead and rewinds.
-func (p *parser) checkNamespaceStmt() {
-	// Read the statement's head.
-	at := p.cur.start
-	st := p.save()
-	msg := ""
-	export := p.cur.kind == tokExport
-	if export {
-		p.next()
+// failNamespace fails the non-ambient namespace starting at start for its
+// runtime value, unless an enclosing one reports it.
+func (p *parser) failNamespace(start uint32) {
+	if p.inNamespace == 0 {
+		p.failUnsupported(nsRuntimeValues, start)
 	}
+}
+
+// namespaceMember parses one member of a non-ambient namespace's body and
+// reports whether it is type-only, as the reference's
+// is_type_only_namespace_member decides: a type alias, interface, type
+// import, nested namespace of types, or declared global block, module or
+// const enum of types. An empty statement, a directive and every other
+// export form are values. It stops at a runtime member.
+func (p *parser) namespaceMember() bool {
+	// An export modifies the declaration after it.
+	if p.cur.kind == tokExport {
+		p.next()
+		if p.cur.kind == tokAssign || p.cur.kind == tokDefault || p.cur.kind == tokLBrace ||
+			p.cur.kind == tokStar || p.cur.kind == tokImport || p.isContextual("as") {
+			return false
+		}
+	}
+
+	// Classify the declaration, parsing a nested body for its members.
+	start := p.cur.start
 	switch {
 	case p.cur.kind == tokImport:
-		msg = p.namespaceImportError(export)
-	case export && p.cur.kind == tokStar:
-		msg = exportInNamespace
-	case export && p.cur.kind == tokLBrace:
-		for p.cur.kind != tokRBrace && p.cur.kind != tokEOF {
-			p.next()
+		if !p.typeImportNext() {
+			return false
 		}
+		p.skipAmbientImport()
+		return true
+	case p.isContextual("declare") && p.ambientDeclNext():
 		p.next()
-		if p.isContextual("from") {
-			msg = exportInNamespace
+		p.inAmbient++
+		_, typeOnly := p.parseAmbientDecl(start)
+		p.inAmbient--
+		return typeOnly
+	case p.isContextual("namespace") || p.isContextual("module"):
+		st := p.save()
+		p.next()
+		if !p.cur.lineBefore && (p.cur.kind == tokIdent || p.cur.kind == tokString) {
+			_, typeOnly := p.parseTSNamespace(start)
+			return typeOnly
 		}
-	case export && p.isContextual("as"):
-		msg = "Global module exports may only appear at top level."
+		p.restore(st)
+		return false
+	case p.isContextual("type") || p.isContextual("interface"):
+		_, ok := p.tryParseTSStmt()
+		return ok
 	}
-
-	// Rewind, then record the error.
-	p.restore(st)
-	if msg != "" {
-		p.recoverAt(parseErrorAt(msg, at))
-	}
+	return false
 }
 
-// namespaceImportError reads the import at the cursor in a namespace body,
-// exported when export is set, and returns its error: none for an import
-// expression or an alias of a namespace, one for an alias of a required
-// module or an import declaration.
-func (p *parser) namespaceImportError(export bool) string {
-	// Pass an import expression.
+// typeImportNext reports whether a type-only import declaration starts at
+// the import keyword at the cursor: import type then a name list, a
+// namespace import or a default name and from. A default import named
+// type or a type-only import alias is not one.
+func (p *parser) typeImportNext() bool {
+	// Read ahead past import type, rewinding after.
+	st := p.save()
+	defer p.restore(st)
 	p.next()
-	if !export && (p.cur.kind == tokLParen || p.cur.kind == tokDot) {
-		return ""
+	if !p.isContextual("type") {
+		return false
 	}
+	p.next()
 
-	// An alias names a module when it requires one. oxc checks the body
-	// statement after parsing it, so a malformed reference's parse error
-	// comes first and the check records nothing.
-	if !p.importAliasNext() {
-		return importInNamespace
+	// A name list or namespace import is type-only; a name is when from
+	// follows it.
+	if p.cur.kind == tokLBrace || p.cur.kind == tokStar {
+		return true
+	}
+	if p.cur.kind != tokIdent {
+		return false
 	}
 	p.next()
-	p.next()
-	if !p.isContextual("require") {
-		return ""
-	}
-	if p.skipRequire(); p.err != nil {
-		return ""
-	}
-	return importInNamespace
+	return p.isContextual("from")
 }
 
 // importAliasNext reports whether an import alias, optionally type-only,
@@ -1531,78 +1571,76 @@ func (p *parser) importEqualsNext() bool {
 	return p.importAliasNext()
 }
 
-// Parse errors for exports a namespace body may not hold: TypeScript allows
-// export = and export default only in a quoted module or the global scope.
-const (
-	exportAssignInNamespace  = "An export assignment cannot be used in a namespace."
-	defaultExportInNamespace = "A default export can only be used in an ECMAScript-style module."
-	exportAssignWithOthers   = "An export assignment cannot be used in a module with other exported elements."
-	exportInNamespace        = "Export declarations are not permitted in a namespace."
-	importInNamespace        = "Import declarations in a namespace cannot reference a module."
-)
+// exportAssignWithOthers is the parse error for an export assignment in a
+// quoted module that exports anything else.
+const exportAssignWithOthers = "An export assignment cannot be used in a module with other exported elements."
 
 // parseAmbientBody parses the braced body of an ambient namespace (ns set)
 // or of a quoted module or global block, and returns the variable, function
 // and class declarations it holds, a nested namespace as an erased
 // statement carrying its own. A body holds declarations only; an export
-// assignment shares a quoted module with no other export.
-func (p *parser) parseAmbientBody(ns bool) []Stmt {
+// assignment shares a quoted module with no other export. It also reports
+// whether every member is type-only, as the reference's
+// module_block_is_type_only decides in an ambient context.
+func (p *parser) parseAmbientBody(ns bool) ([]Stmt, bool) {
 	// Track the export assignment and other exports a quoted module may
 	// not hold together.
 	p.next() // '{'
 	var decls []Stmt
 	assignAt, exported := uint32(0), false
 	assigned := false
+
+	// Parse each member, noting whether every one is a type.
+	typeOnly := true
 	for p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
 		at := p.cur.start
-		if ns {
-			p.checkNamespaceStmt()
-		}
 		if p.cur.kind == tokExport {
 			p.next()
 			switch {
 			case p.cur.kind == tokAssign:
-				if ns {
-					p.fail(exportAssignInNamespace, at)
-					return nil
+				if !ns {
+					assignAt, assigned = at, true
 				}
-				assignAt, assigned = at, true
+				typeOnly = false
 				p.skipToStmtEnd()
 				continue
-			case p.cur.kind == tokDefault:
-				if ns {
-					p.fail(defaultExportInNamespace, at)
-					return nil
-				}
+			case p.cur.kind == tokDefault || p.cur.kind == tokLBrace ||
+				p.cur.kind == tokStar || p.isContextual("as"):
+				// A default export, name list, re-export or global
+				// export declares nothing.
 				exported = true
-				p.skipToStmtEnd()
-				continue
-			case p.cur.kind == tokLBrace || p.cur.kind == tokStar:
-				// A name list or re-export declares nothing.
-				exported = true
+				typeOnly = false
 				p.skipToStmtEnd()
 				continue
 			}
 			exported = true
 		}
+
+		// Parse the declaration, noting whether it is a type.
 		start := p.cur.start
 		switch {
 		case p.cur.kind == tokVar || p.cur.kind == tokConst || p.cur.kind == tokFunction ||
 			p.cur.kind == tokClass || p.isContextual("let") || p.isContextual("abstract"):
+			typeOnly = typeOnly && p.constEnumNext()
 			decls = append(decls, p.parseStmt())
 		case p.cur.kind == tokImport:
+			typeOnly = typeOnly && p.typeImportNext()
 			p.skipAmbientImport()
 		case p.isContextual("namespace") || p.isContextual("module"):
 			st := p.save()
 			p.next()
 			if !p.cur.lineBefore && (p.cur.kind == tokIdent || p.cur.kind == tokString) {
-				decls = append(decls, p.parseTSNamespace(start))
+				d, nested := p.parseTSNamespace(start)
+				typeOnly = typeOnly && nested
+				decls = append(decls, d)
 				continue
 			}
 			p.restore(st)
 			p.fail(ambientStatement, start)
 		default:
+			isType := p.isContextual("type") || p.isContextual("interface")
 			if d, ok := p.tryParseTSStmt(); ok {
+				typeOnly = typeOnly && isType
 				decls = append(decls, d)
 				continue
 			}
@@ -1615,7 +1653,7 @@ func (p *parser) parseAmbientBody(ns bool) []Stmt {
 	if p.cur.kind == tokRBrace {
 		p.next()
 	}
-	return decls
+	return decls, typeOnly
 }
 
 // Parse errors for code in an ambient context: a statement rather than a

@@ -132,6 +132,30 @@ type subject struct {
 	input jsvm.Value
 }
 
+// rootWith returns a push for a rooted budget point in a loop over the
+// subject: the subject's string value, where it has one, and out, the
+// values the loop has built so far.
+func (s *subject) rootWith(out []jsvm.Value) func(*jsvm.Vm) {
+	return func(v *jsvm.Vm) {
+		if s.input.Kind == jsvm.KindStr {
+			v.PushRoot(s.input)
+		}
+		for _, x := range out {
+			v.PushRoot(x)
+		}
+	}
+}
+
+// rootedResult measures the heap when due with res, the result a built-in
+// is returning, among the roots, so a result past the heap limit ends the
+// run before the program holds it, as psychoscript's natives do.
+func rootedResult(v *jsvm.Vm, res jsvm.Value) (jsvm.Value, error) {
+	if err := v.HeapPointRooted(func(v *jsvm.Vm) { v.PushRoot(res) }); err != nil {
+		return jsvm.UndefVal(), err
+	}
+	return res, nil
+}
+
 // inputVal returns the subject's text as a live string value.
 func (s *subject) inputVal(v *jsvm.Vm) jsvm.Value {
 	if s.input.Kind != jsvm.KindStr {

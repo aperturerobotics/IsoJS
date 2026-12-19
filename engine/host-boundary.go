@@ -40,9 +40,8 @@ import (
 // Not yet ported: a function from a result crossing back to a host function
 // that takes functions, namespaces and snapshot hooks.
 
-// hostValueDepth is psychoscript's DEFAULT_VALUE_DEPTH: a value deeper than
-// this does not cross either way.
-const hostValueDepth = 32
+// hostValueDepth is the depth a value may reach and still cross either way.
+const hostValueDepth = vm.DefaultValueDepth
 
 // thrown is a program value a conversion throws.
 type thrown struct{ val vm.Value }

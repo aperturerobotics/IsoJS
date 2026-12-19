@@ -6,10 +6,6 @@ import (
 	pstr "github.com/aperturerobotics/isojs/strings"
 )
 
-// DefaultValueDepth is the default maximum nesting depth for host-boundary
-// conversions and the fast JSON.stringify path.
-const DefaultValueDepth = 32
-
 // MaxValueDepthLimit is the upper bound for Limits.MaxValueDepth.
 const MaxValueDepthLimit = 256
 

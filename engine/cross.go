@@ -25,12 +25,11 @@ import (
 // __proto__. A BigInt, typed array, DataView or ArrayBuffer fails with
 // InvalidDataValue; a cycle and a value deeper than the limit throw.
 
-// crossFastDepth is the depth the fast copy allows: psychoscript's
-// DEFAULT_VALUE_DEPTH.
-const crossFastDepth = 32
+// crossFastDepth is the depth the fast copy allows.
+const crossFastDepth = vm.DefaultValueDepth
 
-// crossWalkDepth is the depth the walk allows: psychoscript's WALK_DEPTH.
-const crossWalkDepth = 100
+// crossWalkDepth is the depth the walk allows.
+const crossWalkDepth = vm.WalkDepth
 
 // CrossResult crosses the program result val to the host. A failure is the
 // thrown error as a *vm.RuntimeError, including the never-settles Error for

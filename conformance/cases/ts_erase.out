@@ -1,4 +1,1 @@
-of 1
-of 2
-9 base 9 6 1 [1,2] s 3 8 5 0
-ambient erased
+!! syntax 11:1 SyntaxError: TypeScript namespaces with runtime values are not supported.\n    at <program>:11:1

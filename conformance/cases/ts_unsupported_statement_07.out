@@ -1,1 +1,1 @@
-!! syntax 2:8 SyntaxError: Only ambient modules can use quoted names. Code must be plain JavaScript written as a program body.\n    at <program>:2:8\n\n  1 | // lang: typescript\n> 2 | module "m" {}\n    |        ^
+!! syntax 2:1 SyntaxError: TypeScript namespaces with runtime values are not supported.\n    at <program>:2:1

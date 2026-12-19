@@ -1,1 +1,1 @@
-!! syntax 2:23 SyntaxError: Import declarations in a namespace cannot reference a module. Code must be plain JavaScript written as a program body.\n    at <program>:2:23\n\n  1 | // lang: typescript\n> 2 | declare namespace N { import x = require("y") } let = 1\n    |                       ^
+!! ReferenceError
