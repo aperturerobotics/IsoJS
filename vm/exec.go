@@ -2014,6 +2014,13 @@ func (v *Vm) execIterLoop(f *Frame, op *Op, resumable bool) execStatus {
 	}
 	v.push(val)
 	f.PC = int(op.B)
+
+	// A hot loop's body runs in runHot after this step too, as after an
+	// array step in runFrames, so a Map, Set or other iterator's loop runs
+	// its body there and leaves only for the step.
+	if op.Flags&IterLoopHot != 0 {
+		v.runHot(f, f.Func.Code, f.Base+2, resumable)
+	}
 	return execContinue
 }
 
