@@ -57,9 +57,10 @@ func SameValue(a, b Value) bool {
 		x, y := a.Num, b.Num
 		return (math.IsNaN(x) && math.IsNaN(y)) || (x == y && math.Signbit(x) == math.Signbit(y))
 	case KindBig:
-		// Equal values the VM interned share one object. builtins/bigint
-		// interns apart from the VM, so (*Vm).SameValue compares values.
-		return a.Obj() == b.Obj()
+		// Equal inline values share one encoding and equal values the VM
+		// interned share one object. builtins/bigint interns apart from the
+		// VM, so (*Vm).SameValue compares values.
+		return sameBigRep(a, b)
 	case KindStr:
 		return a.Str() == b.Str()
 	case KindObj:
@@ -694,7 +695,7 @@ func (v *Vm) BigOf(val Value) BigNum {
 	if val.Kind != KindBig {
 		return BigNum{}
 	}
-	if n, ok := InlineBig(val.Obj()); ok {
+	if n, ok := InlineBig(val); ok {
 		return BigSmall(n)
 	}
 	if o := v.Obj(val.Obj()); o != nil {
@@ -942,24 +943,32 @@ func (v *Vm) RunJobsUntil(p Value) error {
 
 // ---------- host built-in helpers ----------
 
-// BigVal returns a BigInt Value for b: inline in Obj when b fits in 31 bits,
+// BigVal returns a BigInt Value for b: inline when b fits an int64,
 // otherwise the VM's interned heap object for b's value.
 func (v *Vm) BigVal(b BigNum) Value {
-	if n, ok := b.Int64(); ok && n >= bigInlineMin && n <= bigInlineMax {
-		return bigInlineValue(n)
+	if n, ok := b.Int64(); ok {
+		return BigInt64Value(n)
 	}
 	return v.bigVal(b.Int())
 }
 
-// BigInline marks a BigInt Value whose Obj field stores a signed 31-bit
-// integer inline rather than referencing a heap BigInt object.
+// BigInline marks a BigInt Value whose payload is inline rather than a heap
+// BigInt object; BigInt64Value describes the encoding.
 const BigInline Id = 1 << 31
 
-// InlineBig decodes the integer stored in an inline BigInt id; ok is false for
-// ids that reference heap objects.
-func InlineBig(id Id) (n int64, ok bool) {
+// InlineBig decodes the integer an inline BigInt Value stores; ok is false for
+// one that references a heap object. Num holds a wide value's bits and is
+// zero for one in the 31 bit range, which the Obj field holds alone.
+func InlineBig(val Value) (n int64, ok bool) {
+	// A heap BigInt has the marker bit clear.
+	id := val.Obj()
 	if id&BigInline == 0 {
 		return 0, false
+	}
+
+	// A wide value reads from Num, a narrow one from the id's low 31 bits.
+	if b := math.Float64bits(val.Num); b != 0 {
+		return int64(b), true
 	}
 	return int64(int32(id<<1) >> 1), true
 }

@@ -415,8 +415,9 @@ type Vm struct {
 	// ResumableRun lets the next top-level Run stop at a back-edge and continue later.
 	ResumableRun bool
 
-	// bigints interns heap BigInt objects by value (bigKeyOf).
-	bigints map[bigKey]Id
+	// bigints interns heap BigInt objects, every one wider than an int64, by
+	// decimal text.
+	bigints map[string]Id
 	// BigIntStore holds the BigInt interning table owned by builtins/bigint.
 	BigIntStore any
 	// HeapMeter tracks allocation against Limits.MaxHeapBytes, if set.
@@ -549,7 +550,7 @@ func assemble(host RunHost, limits Limits, atoms Strings) *Vm {
 		Limits:  limits,
 		Start:   time.Now(),
 		Rng:     seed | 1,
-		bigints: make(map[bigKey]Id),
+		bigints: make(map[string]Id),
 
 		forInSpare: NoID,
 		// No getter runs for a read yet.
@@ -713,7 +714,7 @@ func (v *Vm) bigVal(n *big.Int) Value {
 	}
 
 	// A value already interned returns its existing object.
-	key := bigKey{text: n.String()}
+	key := n.String()
 	if id, ok := v.bigints[key]; ok {
 		return BigValue(id)
 	}
@@ -724,42 +725,14 @@ func (v *Vm) bigVal(n *big.Int) Value {
 	return BigValue(id)
 }
 
-// bigInt64 returns the BigInt Value of x: inline in its range, and
-// otherwise the interned heap object, made on first use.
+// bigInt64 returns the BigInt Value of x, which every int64 is inline:
+// it needs no heap object, intern lookup or collection.
 func (v *Vm) bigInt64(x int64) Value {
-	// A small value is the Value itself.
-	if x >= bigInlineMin && x <= bigInlineMax {
-		return bigInlineValue(x)
-	}
-
-	// A larger one reuses its interned object or makes it.
-	key := bigKey{small: x}
-	if id, ok := v.bigints[key]; ok {
-		return BigValue(id)
-	}
-	obj := NewObj(NoID, ObjBigInt)
-	obj.SetBigInt(big.NewInt(x))
-	id := v.Alloc(obj)
-	v.bigints[key] = id
-	return BigValue(id)
+	return BigInt64Value(x)
 }
 
-// bigKey is a BigInt's intern key: the value itself when it fits an int64,
-// so the common case hashes one word, and its decimal text otherwise.
-type bigKey struct {
-	small int64
-	text  string
-}
-
-// bigKeyOf returns n's intern key.
-func bigKeyOf(n *big.Int) bigKey {
-	if n.IsInt64() {
-		return bigKey{small: n.Int64()}
-	}
-	return bigKey{text: n.String()}
-}
-
-// bigInlineMin and bigInlineMax bound the BigInts a Value stores inline.
+// bigInlineMin and bigInlineMax bound the BigInts a Value stores in its Obj
+// field alone; a wider int64 also stores its bits in Num.
 const (
 	bigInlineMin = -(1 << 30)
 	bigInlineMax = 1<<30 - 1
@@ -769,6 +742,26 @@ const (
 // [bigInlineMin, bigInlineMax].
 func bigInlineValue(x int64) Value {
 	return BigValue(BigInline | Id(uint32(x))&^BigInline)
+}
+
+// BigInt64Value returns n as an inline BigInt Value. A value in the signed
+// 31 bit range keeps its bits in the Obj field alone, with Num zero; a wider
+// one keeps its low bits there too and all 64 in Num, which is then nonzero.
+// Each int64 has exactly one encoding, so two inline BigInts are equal
+// exactly when both fields match.
+func BigInt64Value(n int64) Value {
+	val := bigInlineValue(n)
+	if n < bigInlineMin || n > bigInlineMax {
+		val.Num = math.Float64frombits(uint64(n))
+	}
+	return val
+}
+
+// sameBigRep reports whether two BigInt Values have the same encoding: the
+// same heap object, or the same inline value. Num carries raw int64 bits,
+// which may read as NaN, so it compares bits rather than floats.
+func sameBigRep(a, b Value) bool {
+	return a.ref == b.ref && math.Float64bits(a.Num) == math.Float64bits(b.Num)
 }
 
 // ---------- allocation ----------
@@ -1314,8 +1307,9 @@ func (v *Vm) StrictEq(a, b Value) bool {
 	case KindObj:
 		return a.Obj() == b.Obj()
 	case KindBig:
-		// Interned BigInts of equal value share one object.
-		if a.Obj() == b.Obj() {
+		// Equal inline BigInts share one encoding and interned ones one
+		// object. Wide inline values can share an id, so Num counts too.
+		if sameBigRep(a, b) {
 			return true
 		}
 		// Inline, interned, and host BigInts of equal value may differ in
