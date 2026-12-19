@@ -318,19 +318,38 @@ func arrayFrom(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 
 	// Read the source's elements, mapping each with its index as it is read
 	// through a prepared callback, which takes the arguments in place.
-	var each func(int, vm.Value) (vm.Value, error)
+	var each *fromMap
 	if !mapFn.IsUndef() {
-		run := v.PrepareCallback(mapFn)
-		each = func(i int, x vm.Value) (vm.Value, error) {
-			a := [2]vm.Value{x, vm.NumVal(float64(i))}
-			return run.Invoke(thisArg, a[:])
-		}
+		each = &fromMap{run: v.PrepareCallback(mapFn), this: thisArg}
 	}
 	out, err := collectArrayLike(v, src, each)
 	if err != nil {
 		return vm.UndefVal(), err
 	}
 	return v.NewArray(out), nil
+}
+
+// fromMap calls Array.from's mapping function through the VM's prepared
+// callback frame, writing the value and its index straight into the
+// callee's slots and leaving the result in run.Result, as iterCallback
+// does for the array methods. An index past the callee's declared
+// parameters has no slot and is never built.
+type fromMap struct {
+	run  vm.CallbackRunner
+	this vm.Value
+}
+
+// call invokes the mapping function with (x, i).
+func (m *fromMap) call(x vm.Value, i int) error {
+	w := m.run.Args(2)
+	switch len(w) {
+	case 2:
+		w[1] = vm.NumVal(float64(i))
+		fallthrough
+	case 1:
+		w[0] = x
+	}
+	return m.run.Run(m.this)
 }
 
 // collectArrayLike reads src's elements as Array.from does, passing each
@@ -343,7 +362,7 @@ func arrayFrom(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 // array-like with each, hands its work on to a prelude loop, which costs a
 // back-edge per value and ends with BytecodeBuiltin; an array-like without
 // each is read by the native alone.
-func collectArrayLike(v *vm.VM, src vm.Value, each func(int, vm.Value) (vm.Value, error)) ([]vm.Value, error) {
+func collectArrayLike(v *vm.VM, src vm.Value, each *fromMap) ([]vm.Value, error) {
 	// Support strings, arrays, byte views, and generic array-like objects with length.
 	var out []vm.Value
 	looped := false
@@ -358,16 +377,18 @@ func collectArrayLike(v *vm.VM, src vm.Value, each func(int, vm.Value) (vm.Value
 		v.Fuel(vm.NativeFuel + vm.FnFuel)
 	}
 	add := func(x vm.Value) error {
-		// Keep x as it is, or what each makes of it.
+		// Keep x as it is, or what each makes of it, copied from the
+		// runner's result straight into its slot.
 		if each != nil {
-			y, err := each(len(out), x)
-			if err != nil {
+			if err := each.call(x, len(out)); err != nil {
 				return err
 			}
-			x = y
+			out = append(out, vm.Value{})
+			each.run.ResultTo(&out[len(out)-1])
+		} else {
+			out = append(out, x)
 		}
-		out = append(out, x)
-		v.Hold(x)
+		v.Hold(out[len(out)-1])
 		if looped {
 			v.FuelStep()
 		}
