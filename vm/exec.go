@@ -3844,6 +3844,20 @@ func (v *Vm) plainClosure(id Id) (Id, bool) {
 // assignment's value is kept, val goes below the frame, and the frame's
 // FrameKindSetter tag drops the setter's return, leaving val as the result.
 func (v *Vm) pushSetterFrame(s Id, receiver, val Value, keep bool) execStatus {
+	// A setter that only stores its argument on this stores it here, after
+	// charging the call as its frame would; a refused call throws at the
+	// write and leaves it undone.
+	if p := v.thisSetterTarget(s, &receiver, &val); p != nil {
+		if thrown, failed := v.chargeFramelessCall(); failed {
+			return v.throwOp(thrown)
+		}
+		copyWords(&p.Value, &val)
+		if keep {
+			v.push(val)
+		}
+		return execContinue
+	}
+
 	// Record val as held and keep it below the frame if asked.
 	v.markContained(val)
 	base := len(v.Stack)
@@ -3868,6 +3882,16 @@ func (v *Vm) pushSetterFrame(s Id, receiver, val Value, keep bool) execStatus {
 // as getProp's Call would run it to completion: the same frame, step and
 // depth limit, and the getter's result lands where the read's would.
 func (v *Vm) pushGetterFrame(g Id, receiver Value) execStatus {
+	// A getter that only reads a property of this answers here, after
+	// charging the call as its frame would.
+	if p := v.thisGetterHit(g, &receiver); p != nil {
+		if thrown, failed := v.chargeFramelessCall(); failed {
+			return v.throwOp(thrown)
+		}
+		v.push(p.Value)
+		return execContinue
+	}
+
 	// Lay out the call as [getter, receiver] with no arguments, then push
 	// its frame; a refused frame throws at the read.
 	fpos := len(v.Stack)
@@ -3878,6 +3902,95 @@ func (v *Vm) pushGetterFrame(g Id, receiver Value) execStatus {
 		return v.throwOp(thrown)
 	}
 	return execContinue
+}
+
+// thisGetterHit answers a call of getter g on receiver without a frame
+// when g's whole body is return this.k, compiled as OpGetPropThis then
+// OpReturn, and that instruction's own cache entry names receiver's own
+// data property k: running the frame would read the same entry and return
+// its value, calling nothing and unable to throw. It returns nil for the
+// frame to run otherwise, and that run fills the entry. An arrow is left
+// out, since its this is not the receiver; the compiler emits
+// OpGetPropThis in an arrow only at script level, where this is undefined
+// and the entry never fills, so the check guards that rule. g is a plain
+// closure (plainClosure).
+func (v *Vm) thisGetterHit(g Id, receiver *Value) *Prop {
+	// Match the body.
+	proto := v.Heap.Get(g).Closure().Proto
+	code := proto.Code
+	if proto.IsArrow || len(code) < 2 || code[0].Code != OpGetPropThis || code[1].Code != OpReturn {
+		return nil
+	}
+
+	// Read the receiver through the instruction's cache entry, as
+	// ownPropIC does for the frame.
+	ic := int(code[0].B)
+	if receiver.Kind != KindObj || uint(ic) >= uint(len(proto.ICSlots)) {
+		return nil
+	}
+	obj := v.Heap.Get(receiver.Obj())
+	if !ownICKind(obj.Kind) {
+		return nil
+	}
+	return ownICHit(&proto.ICSlots[ic], obj, Atom(code[0].A))
+}
+
+// thisSetterTarget returns the property a call of setter s on receiver
+// with val would write, for the caller to write without a frame, when s's
+// whole body is this.k = v for its first parameter v, compiled as
+// OpGetLocal 0, OpSetPropThis dropping the value, then a return of
+// undefined. It answers only where OpSetPropThis's own fast path would
+// write (ownWriteIC): a value that is not an object, so no circularity
+// check or containment applies, into the writable own data property k of
+// an unfrozen ordinary receiver that the instruction's cache entry names.
+// It returns nil for the frame to run otherwise. The frame's result is
+// dropped either way.
+func (v *Vm) thisSetterTarget(s Id, receiver, val *Value) *Prop {
+	// Match the body.
+	proto := v.Heap.Get(s).Closure().Proto
+	code := proto.Code
+	if proto.IsArrow || proto.Params == 0 || len(code) < 4 || val.Kind == KindObj {
+		return nil
+	}
+	if code[0].Code != OpGetLocal || code[0].A != 0 || code[1].Code != OpSetPropThis || code[1].C == 0 || code[2].Code != OpUndef || code[3].Code != OpReturn {
+		return nil
+	}
+
+	// Find the write through the instruction's cache entry, as ownWriteIC
+	// does for the frame.
+	ic := int(code[1].B)
+	if receiver.Kind != KindObj || uint(ic) >= uint(len(proto.ICSlots)) {
+		return nil
+	}
+	obj := v.Heap.Get(receiver.Obj())
+	if obj.Kind != ObjOrdinary || obj.Flags&(FlagFrozen|FlagProtector) != 0 {
+		return nil
+	}
+	p := ownICHit(&proto.ICSlots[ic], obj, Atom(code[1].A))
+	if p == nil || p.Flags&PropWritable == 0 {
+		return nil
+	}
+	return p
+}
+
+// chargeFramelessCall makes the checks pushClosureFrame makes before a
+// closure's body runs, for a call answered without a frame: the call depth
+// limit on the calling frame's depth, and the call's one step, with the interrupt and collection a due step brings. It reports a
+// refused call's error as failed.
+func (v *Vm) chargeFramelessCall() (thrown Value, failed bool) {
+	// Refuse where the frame would have been refused.
+	if v.progDepth() > MaxDepth {
+		return v.RangeError("Maximum call stack size exceeded"), true
+	}
+
+	// Charge the step as pushClosureFrame does.
+	if v.tickDue() {
+		if errVal := v.tick(); errVal != nil {
+			return *errVal, true
+		}
+		v.deferToBackEdge()
+	}
+	return Value{}, false
 }
 
 // fillPrimIC records in ic a read of key that primitive val answered from
