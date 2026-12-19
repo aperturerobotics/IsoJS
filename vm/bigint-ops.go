@@ -90,11 +90,10 @@ func (v *Vm) execBigBinary(code OpCode, a, b Value) (res Value, errVal *Value, h
 // bigInt64Of returns the value of BigInt val when it fits an int64: an
 // inline value, or a heap object whose value does.
 func (v *Vm) bigInt64Of(val Value) (int64, bool) {
-	id := val.Obj()
-	if n, ok := InlineBig(id); ok {
+	if n, ok := InlineBig(val); ok {
 		return n, true
 	}
-	if o := v.Obj(id); o != nil {
+	if o := v.Obj(val.Obj()); o != nil {
 		if n := o.BigInt(); n != nil && n.IsInt64() {
 			return n.Int64(), true
 		}

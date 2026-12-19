@@ -326,16 +326,29 @@ func TestAPIConversionsAndBigInt(t *testing.T) {
 	}
 
 	// BigOf & InlineBig.
-	if n, ok := InlineBig(5); ok || n != 0 {
+	if n, ok := InlineBig(BigValue(5)); ok || n != 0 {
 		t.Fatal("InlineBig non-inline should be false")
 	}
-	if n, ok := InlineBig(BigInline | 12); !ok || n != 12 {
+	if n, ok := InlineBig(BigValue(BigInline | 12)); !ok || n != 12 {
 		t.Fatalf("InlineBig positive = %d, %v", n, ok)
 	}
 	negVal := int32(-7)
 	negInline := BigInline | (Id(uint32(negVal)) &^ BigInline)
-	if n, ok := InlineBig(negInline); !ok || n != -7 {
+	if n, ok := InlineBig(BigValue(negInline)); !ok || n != -7 {
 		t.Fatalf("InlineBig negative = %d, %v", n, ok)
+	}
+
+	// Every int64 round trips inline, and wide values sharing low bits differ.
+	for _, n := range []int64{0, -1, 1<<30 - 1, -(1 << 30), 1 << 30, -(1 << 30) - 1, 1 << 31, 1<<31 + 1<<32, math.MaxInt64, math.MinInt64} {
+		if got, ok := InlineBig(BigInt64Value(n)); !ok || got != n {
+			t.Fatalf("InlineBig(BigInt64Value(%d)) = %d, %v", n, got, ok)
+		}
+	}
+	if SameValue(BigInt64Value(1<<31), BigInt64Value(1<<31+1<<32)) || v.StrictEq(BigInt64Value(1<<31), BigInt64Value(1<<31+1<<32)) {
+		t.Fatal("wide inline BigInts sharing low bits compared equal")
+	}
+	if !SameValue(BigInt64Value(math.MinInt64), BigInt64Value(math.MinInt64)) {
+		t.Fatal("equal wide inline BigInts compared unequal")
 	}
 	if v.BigOf(NumVal(1)).Sign() != 0 {
 		t.Fatal("BigOf non-big must be 0")

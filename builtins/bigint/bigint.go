@@ -19,12 +19,6 @@ const (
 
 	// TooBig is the RangeError message when a BigInt exceeds MaxBigIntBits.
 	TooBig = "Maximum BigInt size exceeded"
-
-	// Inline marks a BigInt Value.Obj that stores a signed 31-bit integer inline without heap allocation.
-	Inline = vm.BigInline
-
-	inlineMin int64 = -(1 << 30)
-	inlineMax int64 = (1 << 30) - 1
 )
 
 var (
@@ -226,23 +220,16 @@ func bigOf(v *vm.VM, val vm.Value) *big.Int {
 	return v.BigOf(val).Int()
 }
 
-// BigSmall constructs a BigInt Value from a 64-bit signed integer, using inline form when possible.
-func BigSmall(v *vm.VM, n int64) vm.Value {
-	// Encode small values inline without allocating a heap object.
-	if n >= inlineMin && n <= inlineMax {
-		return vm.BigValue(Inline | (vm.Id(uint32(n)) & ^Inline))
-	}
-	lo := uint64(n)
-	var hi uint64
-	if n < 0 {
-		hi = ^uint64(0)
-	}
-	return heapBig(v, NewSmallBigNum(lo, hi))
+// BigSmall constructs the inline BigInt Value of a 64-bit signed integer,
+// encoded as the VM encodes it.
+func BigSmall(_ *vm.VM, n int64) vm.Value {
+	return vm.BigInt64Value(n)
 }
 
 // BigVal constructs a BigInt Value from n without checking the size cap.
 func BigVal(v *vm.VM, n *big.Int) vm.Value {
-	// Use inline or 128-bit heap form when n fits, otherwise store as Large.
+	// Use inline form for an int64, 128-bit heap form when n fits, and
+	// otherwise store it as Large.
 	if n.IsInt64() {
 		return BigSmall(v, n.Int64())
 	}
