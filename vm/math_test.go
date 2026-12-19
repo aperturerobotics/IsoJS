@@ -81,6 +81,19 @@ func TestJsRemMatchesMod(t *testing.T) {
 			t.Fatalf("JsRem(%v, %v) = %v, want %v", x, y, got, want)
 		}
 	}
+
+	// Divisors of either sign whose magnitude is a power of two take the
+	// mask, which must agree too, for dividends of every magnitude and sign.
+	for range 2000 {
+		x := next()
+		for k := range 63 {
+			for _, y := range []float64{math.Ldexp(1, k), -math.Ldexp(1, k)} {
+				if got, want := JsRem(x, y), math.Mod(x, y); !sameFloat(got, want) {
+					t.Fatalf("JsRem(%v, %v) = %v, want %v", x, y, got, want)
+				}
+			}
+		}
+	}
 }
 
 func TestJsPow(t *testing.T) {

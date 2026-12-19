@@ -60,13 +60,26 @@ func jsRemSlow(x, y float64) float64 {
 	// Integer path for integral operands of magnitude below 2^63. The bound
 	// check comes first because converting an out of range float to int64 is
 	// implementation defined. The remainder of two doubles is always a double,
-	// so int64 % gives math.Mod's result exactly.
+	// so int64 % gives math.Mod's result exactly. A divisor whose magnitude
+	// is a power of two masks instead of dividing, as JsRem does below 2^31:
+	// a 64 bit divide costs 40 to 90 cycles on Haswell, and x % 2**k with x
+	// past 32 bits is common in hashes and generators. The truncated
+	// remainder of a negative a is its mask less the divisor.
 	if x > -int64Bound && x < int64Bound && y > -int64Bound && y < int64Bound {
 		a, b := int64(x), int64(y)
 		if float64(a) != x || float64(b) != y || b == 0 {
 			return jsRemSpecial(x, y)
 		}
-		r := float64(a % b)
+		var ri int64
+		if m := max(b, -b); m&(m-1) == 0 {
+			ri = a & (m - 1)
+			if a < 0 && ri != 0 {
+				ri -= m
+			}
+		} else {
+			ri = a % b
+		}
+		r := float64(ri)
 		if r == 0.0 && math.Signbit(x) {
 			return math.Copysign(0.0, -1.0)
 		}
