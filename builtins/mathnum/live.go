@@ -289,12 +289,10 @@ func installLiveNumber(v *jsvm.Vm) {
 	parseInt := v.BorrowArgs(v.NativeFunction("parseInt", 2, lParseInt, jsvm.UndefVal()))
 	parseFloat := v.BorrowArgs(v.NativeFunction("parseFloat", 1, lParseFloat, jsvm.UndefVal()))
 	v.Methods(ctor.Obj(), []jsvm.MethodSpec{
-		{Name: "isInteger", Length: 1, Fn: numPred(func(n float64) bool { return isFiniteNum(n) && math.Trunc(n) == n }), BorrowsArgs: true},
-		{Name: "isFinite", Length: 1, Fn: numPred(isFiniteNum), BorrowsArgs: true},
-		{Name: "isNaN", Length: 1, Fn: numPred(math.IsNaN), BorrowsArgs: true},
-		{Name: "isSafeInteger", Length: 1, Fn: numPred(func(n float64) bool {
-			return isFiniteNum(n) && math.Trunc(n) == n && math.Abs(n) <= MaxSafeInteger
-		}), BorrowsArgs: true},
+		{Name: "isInteger", Length: 1, Fn: numPred(isIntegerNum), BorrowsArgs: true, Fast: numPredFast(isIntegerNum)},
+		{Name: "isFinite", Length: 1, Fn: numPred(isFiniteNum), BorrowsArgs: true, Fast: numPredFast(isFiniteNum)},
+		{Name: "isNaN", Length: 1, Fn: numPred(math.IsNaN), BorrowsArgs: true, Fast: numPredFast(math.IsNaN)},
+		{Name: "isSafeInteger", Length: 1, Fn: numPred(isSafeIntegerNum), BorrowsArgs: true, Fast: numPredFast(isSafeIntegerNum)},
 	})
 	v.DefineHidden(ctor.Obj(), v.Atoms.Intern("parseInt"), parseInt)
 	v.DefineHidden(ctor.Obj(), v.Atoms.Intern("parseFloat"), parseFloat)
@@ -331,6 +329,26 @@ func numPred(p func(float64) bool) jsvm.HostFn {
 		a := jsvm.Arg(args, 0)
 		return jsvm.BoolValue(a.Kind == jsvm.KindNum && p(a.Num)), nil
 	}
+}
+
+// numPredFast is numPred's FastFn: the predicate reads no conversion, so it
+// answers every call.
+func numPredFast(p func(float64) bool) jsvm.FastFn {
+	return func(_ *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+		a := jsvm.Arg(args, 0)
+		*out = jsvm.BoolValue(a.Kind == jsvm.KindNum && p(a.Num))
+		return true
+	}
+}
+
+// isIntegerNum is Number.isInteger's test of a number.
+func isIntegerNum(n float64) bool {
+	return isFiniteNum(n) && math.Trunc(n) == n
+}
+
+// isSafeIntegerNum is Number.isSafeInteger's test of a number.
+func isSafeIntegerNum(n float64) bool {
+	return isIntegerNum(n) && math.Abs(n) <= MaxSafeInteger
 }
 
 // coercedPred wraps a global isX predicate, which converts its argument as a
