@@ -1207,37 +1207,28 @@ func (v *Vm) runFrames(resumable bool) bool {
 				continue
 			}
 			f.PC--
-		case OpJumpIfFalse, OpJumpIfFalseKeep, OpJumpIfTrueKeep:
+		case OpJumpIfFalse, OpJumpIfTrue, OpJumpIfFalseKeep, OpJumpIfTrueKeep:
 			// A jump not taken pops the top; a taken Keep jump leaves it as
 			// the && or || result. A string, symbol or BigInt, and a Keep
 			// jump that goes backward, take execJumpOp.
+			// The pop comes first: condJump's read of op.Code after that
+			// store is a fresh load, where a read before it reuses the
+			// dispatch's opcode and spills it on every instruction.
 			n := len(v.Stack) - 1
-			cond := v.Stack[n]
+			cond := &v.Stack[n]
 			v.Stack = v.Stack[:n]
-			if (cond.Kind == KindBool && !cond.Bool) || cond.Kind == KindNull || cond.Kind == KindUndef ||
-				(cond.Kind == KindNum && (cond.Num == 0 || cond.Num != cond.Num)) {
-				if op.Code == OpJumpIfTrueKeep {
+			if take, keep, ok := condJump(cond, op); ok {
+				if !take {
 					continue
 				}
-				target := int(op.A)
-				if target >= f.PC {
-					if op.Code == OpJumpIfFalseKeep {
+				if target := int(op.A); target >= f.PC {
+					if keep {
 						v.Stack = v.Stack[:n+1]
 					}
 					f.PC = target
 					continue
-				}
-				if op.Code == OpJumpIfFalse && v.budget > 1 && (!resumable || !v.SuspendWanted) {
+				} else if !keep && v.budget > 1 && (!resumable || !v.SuspendWanted) {
 					v.budget--
-					f.PC = target
-					continue
-				}
-			} else if cond.Kind == KindBool || cond.Kind == KindNum || cond.Kind == KindObj {
-				if op.Code != OpJumpIfTrueKeep {
-					continue
-				}
-				if target := int(op.A); target >= f.PC {
-					v.Stack = v.Stack[:n+1]
 					f.PC = target
 					continue
 				}
@@ -2671,6 +2662,33 @@ func (v *Vm) execForLoop(f *Frame, op *Op, resumable bool) execStatus {
 	}
 	return execContinue
 }
+
+// condJump reports whether conditional jump op takes its branch on cond
+// and whether op is a Keep jump, which leaves a taken condition as its
+// result, with ok false when cond is a string, symbol, BigInt or other kind
+// whose truth needs truthy. It is small enough to inline into runFrames,
+// which it keeps under the big function size.
+func condJump(cond *Value, op *Op) (take, keep, ok bool) {
+	var truth bool
+	switch cond.Kind {
+	case KindBool:
+		truth = cond.Bool
+	case KindNum:
+		truth = cond.Num != 0 && cond.Num == cond.Num
+	case KindObj:
+		truth = true
+	case KindNull, KindUndef:
+	default:
+		return false, false, false
+	}
+	d := op.Code - OpJumpIfFalse
+	return truth == (d&1 != 0), d >= 2, true
+}
+
+// condJumpOrder fails to compile unless the four conditional jumps are
+// consecutive as condJump reads them: the low bit of the offset from
+// OpJumpIfFalse picks the jump on true, and an offset of two or more a Keep.
+var _ = [1]struct{}{}[(OpJumpIfTrue-OpJumpIfFalse-1)|(OpJumpIfFalseKeep-OpJumpIfFalse-2)|(OpJumpIfTrueKeep-OpJumpIfFalse-3)]
 
 // execJumpOp evaluates branch and jump instructions, metering backward edges.
 func (v *Vm) execJumpOp(f *Frame, op *Op, resumable bool) execStatus {
