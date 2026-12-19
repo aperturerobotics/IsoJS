@@ -15,6 +15,9 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 	case OpAddMulLocals, OpSubMulLocals, OpMulAddLocals, OpMulSubLocals, OpDot2Locals:
 		return v.execFusedTriad(f, op)
 	case OpGetElemLocalOff:
+		if v.pushLocalElem(f.Base+2, op) {
+			return execContinue
+		}
 		arr := v.Stack[f.Base+2+int(op.A)]
 		key, st := v.localElemKey(v.Stack[f.Base+2+int(op.B)], op.Imm)
 		if st != execContinue {

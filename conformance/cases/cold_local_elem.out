@@ -1,0 +1,23 @@
+1115
+3208
+1125
+bundefined,ca,db,ec,fd,undefinede
+0 -6 undefined
+1 7 5
+2 undefined -6
+1 undefined 10
+1.5 undefined undefined
+0 20 undefined
+null 20 undefined
+true 30 10
+2 TypeError
+0 one
+1 two
+0 undefined 1
+1 1 undefined
+2 undefined 2
+3 2 undefined
+4 undefined 3
+5 3 undefined
+6 undefined 4
+7 4 undefined

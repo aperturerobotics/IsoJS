@@ -3287,6 +3287,26 @@ func (v *Vm) execSetProp(f *Frame, objVal, val Value, op *Op) execStatus {
 	return execContinue
 }
 
+// pushLocalElem answers OpGetElemLocalOff op when local B holds a number
+// and local A an array or string arrayElem reads at that number plus Imm,
+// pushing the element, and reports whether it did; any other operands take
+// the generic read, which converts the key and walks the receiver.
+func (v *Vm) pushLocalElem(base int, op *Op) bool {
+	// Only a number index adds its offset without a conversion.
+	idx := &v.Stack[base+int(op.B)]
+	if idx.Kind != KindNum {
+		return false
+	}
+
+	// Push a present element; a hole or any other receiver declines.
+	p := v.arrayElem(&v.Stack[base+int(op.A)], idx.Num+float64(op.Imm))
+	if p == nil {
+		return false
+	}
+	v.Stack = append(v.Stack, *p)
+	return true
+}
+
 // pushDenseLen pushes the length of o when it is a dense array or a string
 // already measured, as runHotOps and propLeaf read them, and reports whether
 // it did; the own inline cache answers only ordinary objects. It is not
