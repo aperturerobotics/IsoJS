@@ -50,6 +50,23 @@ func TestCloneRefusesRunVM(t *testing.T) {
 	v.Clone(RunHost{}, Limits{})
 }
 
+// TestCloneRefusesPayload checks that Clone panics on an object whose payload
+// Heap.clone cannot copy, and leaves the template uncloned.
+func TestCloneRefusesPayload(t *testing.T) {
+	// A bytes view is a payload Heap.clone would share by mistake.
+	v := New(RunHost{}, Limits{}, NewStrings())
+	v.Alloc(Obj{Kind: ObjBytes, Payload: &BytesView{}})
+	defer func() {
+		if recover() == nil {
+			t.Fatal("Clone of a VM holding a bytes view did not panic")
+		}
+		if v.Heap.cloned != 0 {
+			t.Fatal("refused Clone marked the template cloned")
+		}
+	}()
+	v.Clone(RunHost{}, Limits{})
+}
+
 // TestCloneSharesShapes checks that a clone of a template whose shape tree is
 // still empty gives objects that grow the same keys one shared shape, so
 // inline caches in the clone hit as they do in a new VM.
