@@ -29,6 +29,9 @@ type FuncProto struct {
 	// NoExtra marks a function that reads neither arguments nor new.target,
 	// so its frame skips the extra state.
 	NoExtra bool
+	// Body classifies Code as a trivial accessor body a getter or setter call
+	// may answer without a frame; classifyBody sets it once Code is final.
+	Body bodyShape
 	// Source identifies the source unit; 0 is the top-level program.
 	Source uint32
 	// Src points to the text of the program this prototype was compiled
@@ -63,6 +66,38 @@ type FuncProto struct {
 	// Implicit marks a prototype a stack leaves out: a synthesized one, such
 	// as a default class constructor, or one compiled from an internal prelude.
 	Implicit bool
+}
+
+// bodyShape names a function body a call through an accessor answers
+// without a frame (see Vm.thisGetterHit and Vm.thisSetterTarget).
+type bodyShape uint8
+
+const (
+	// bodyOther is any body the call runs in a frame.
+	bodyOther bodyShape = iota
+	// bodyThisGetter is return this.k: OpGetPropThis then OpReturn, in a
+	// function that is not an arrow.
+	bodyThisGetter
+	// bodyThisSetter is this.k = v for the first parameter v: OpGetLocal 0,
+	// OpSetPropThis dropping the value, OpUndef, OpReturn, in a function
+	// with a parameter that is not an arrow.
+	bodyThisSetter
+)
+
+// classifyBody sets p.Body from p.Code. It runs when a program's
+// prototypes are linked into the Vm and when a snapshot restores them,
+// after which Code never changes.
+func (p *FuncProto) classifyBody() {
+	code := p.Code
+	p.Body = bodyOther
+	switch {
+	case p.IsArrow:
+	case len(code) >= 2 && code[0].Code == OpGetPropThis && code[1].Code == OpReturn:
+		p.Body = bodyThisGetter
+	case p.Params > 0 && len(code) >= 4 && code[0].Code == OpGetLocal && code[0].A == 0 &&
+		code[1].Code == OpSetPropThis && code[1].C != 0 && code[2].Code == OpUndef && code[3].Code == OpReturn:
+		p.Body = bodyThisSetter
+	}
 }
 
 // inlineCall reports whether a plain call may push p's frame directly: async

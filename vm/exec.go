@@ -3905,22 +3905,21 @@ func (v *Vm) pushGetterFrame(g Id, receiver Value) execStatus {
 }
 
 // thisGetterHit answers a call of getter g on receiver without a frame
-// when g's whole body is return this.k, compiled as OpGetPropThis then
-// OpReturn, and that instruction's own cache entry names receiver's own
-// data property k: running the frame would read the same entry and return
-// its value, calling nothing and unable to throw. It returns nil for the
-// frame to run otherwise, and that run fills the entry. An arrow is left
-// out, since its this is not the receiver; the compiler emits
-// OpGetPropThis in an arrow only at script level, where this is undefined
-// and the entry never fills, so the check guards that rule. g is a plain
-// closure (plainClosure).
+// when g's body is return this.k (bodyThisGetter) and that instruction's
+// own cache entry names receiver's own data property k: running the frame
+// would read the same entry and return its value, calling nothing and
+// unable to throw. It returns nil for the frame to run otherwise, and that
+// run fills the entry. An arrow is never classified, since its this is not
+// the receiver; the compiler emits OpGetPropThis in an arrow only at
+// script level, where this is undefined and the entry never fills, so the
+// rule is guarded twice. g is a plain closure (plainClosure).
 func (v *Vm) thisGetterHit(g Id, receiver *Value) *Prop {
-	// Match the body.
+	// Take only a body classified as return this.k.
 	proto := v.Heap.Get(g).Closure().Proto
-	code := proto.Code
-	if proto.IsArrow || len(code) < 2 || code[0].Code != OpGetPropThis || code[1].Code != OpReturn {
+	if proto.Body != bodyThisGetter {
 		return nil
 	}
+	code := proto.Code
 
 	// Read the receiver through the instruction's cache entry, as
 	// ownPropIC does for the frame.
@@ -3937,24 +3936,21 @@ func (v *Vm) thisGetterHit(g Id, receiver *Value) *Prop {
 
 // thisSetterTarget returns the property a call of setter s on receiver
 // with val would write, for the caller to write without a frame, when s's
-// whole body is this.k = v for its first parameter v, compiled as
-// OpGetLocal 0, OpSetPropThis dropping the value, then a return of
-// undefined. It answers only where OpSetPropThis's own fast path would
-// write (ownWriteIC): a value that is not an object, so no circularity
-// check or containment applies, into the writable own data property k of
-// an unfrozen ordinary receiver that the instruction's cache entry names.
-// It returns nil for the frame to run otherwise. The frame's result is
+// body is this.k = v for its first parameter v (bodyThisSetter). It
+// answers only where OpSetPropThis's own fast path would write
+// (ownWriteIC): a value that is not an object, so no circularity check or
+// containment applies, into the writable own data property k of an
+// unfrozen ordinary receiver that the instruction's cache entry names. It
+// returns nil for the frame to run otherwise. The frame's result is
 // dropped either way.
 func (v *Vm) thisSetterTarget(s Id, receiver, val *Value) *Prop {
-	// Match the body.
+	// Take only a body classified as this.k = v, with a value that is not
+	// an object.
 	proto := v.Heap.Get(s).Closure().Proto
+	if proto.Body != bodyThisSetter || val.Kind == KindObj {
+		return nil
+	}
 	code := proto.Code
-	if proto.IsArrow || proto.Params == 0 || len(code) < 4 || val.Kind == KindObj {
-		return nil
-	}
-	if code[0].Code != OpGetLocal || code[0].A != 0 || code[1].Code != OpSetPropThis || code[1].C == 0 || code[2].Code != OpUndef || code[3].Code != OpReturn {
-		return nil
-	}
 
 	// Find the write through the instruction's cache entry, as ownWriteIC
 	// does for the frame.

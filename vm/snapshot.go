@@ -595,6 +595,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 		if sp.ICLen > 0 {
 			v.Protos[i].ICSlots = make([]ICSlot, sp.ICLen)
 		}
+		v.Protos[i].classifyBody()
 	}
 	v.templates = snap.Templates
 	v.templateObjs = nil
