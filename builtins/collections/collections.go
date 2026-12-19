@@ -346,16 +346,13 @@ func mapGroupBy(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 	i := 0
 	run := m.PrepareCallback(f)
 	err := m.EachIterable(items, func(x vm.Value) error {
-		// Call the callback, keying -0 as 0.
+		// Call the callback; the table stores a -0 key as +0.
 		a := [2]vm.Value{x, vm.NumValue(float64(i))}
 		k, err := run.Invoke(vm.Undef(), a[:])
 		if err != nil {
 			return err
 		}
 		i++
-		if k.Kind == vm.KindNum && k.Num == 0 {
-			k = vm.NumValue(0)
-		}
 
 		// Append the item to its group, opening the group on first sight.
 		mk := m.MapKey(k)
