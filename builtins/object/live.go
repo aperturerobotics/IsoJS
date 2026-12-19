@@ -23,7 +23,7 @@ func Install(v *jsvm.Vm) {
 		{Name: "entries", Length: 1, Fn: liveEntries, BorrowsArgs: true},
 		{Name: "hasOwn", Length: 2, Fn: liveHasOwn, BorrowsArgs: true, Fast: liveHasOwnFast},
 		{Name: "is", Length: 2, Fn: liveIs, BorrowsArgs: true, Fast: liveIsFast},
-		{Name: "assign", Length: 2, Fn: liveAssign},
+		{Name: "assign", Length: 2, Fn: liveAssign, BorrowsArgs: true},
 		{Name: "freeze", Length: 1, Fn: setFlags(jsvm.FlagFrozen | jsvm.FlagSealed | jsvm.FlagNonExtensible), BorrowsArgs: true},
 		{Name: "seal", Length: 1, Fn: setFlags(jsvm.FlagSealed | jsvm.FlagNonExtensible), BorrowsArgs: true},
 		{Name: "preventExtensions", Length: 1, Fn: setFlags(jsvm.FlagNonExtensible), BorrowsArgs: true},
@@ -31,23 +31,23 @@ func Install(v *jsvm.Vm) {
 		{Name: "isSealed", Length: 1, Fn: hasFlags(jsvm.FlagSealed), BorrowsArgs: true},
 		{Name: "isExtensible", Length: 1, Fn: liveIsExtensible, BorrowsArgs: true, Fast: liveIsExtensibleFast},
 		{Name: "getPrototypeOf", Length: 1, Fn: liveGetPrototypeOf, BorrowsArgs: true, Fast: liveGetPrototypeOfFast},
-		{Name: "create", Length: 2, Fn: liveCreate},
-		{Name: "defineProperty", Length: 3, Fn: liveDefineProperty},
-		{Name: "defineProperties", Length: 2, Fn: liveDefineProperties},
-		{Name: "getOwnPropertyDescriptor", Length: 2, Fn: liveGetOwnPropertyDescriptor},
-		{Name: "getOwnPropertyDescriptors", Length: 1, Fn: liveGetOwnPropertyDescriptors},
-		{Name: "getOwnPropertySymbols", Length: 1, Fn: liveGetOwnPropertySymbols},
+		{Name: "create", Length: 2, Fn: liveCreate, BorrowsArgs: true},
+		{Name: "defineProperty", Length: 3, Fn: liveDefineProperty, BorrowsArgs: true},
+		{Name: "defineProperties", Length: 2, Fn: liveDefineProperties, BorrowsArgs: true},
+		{Name: "getOwnPropertyDescriptor", Length: 2, Fn: liveGetOwnPropertyDescriptor, BorrowsArgs: true},
+		{Name: "getOwnPropertyDescriptors", Length: 1, Fn: liveGetOwnPropertyDescriptors, BorrowsArgs: true},
+		{Name: "getOwnPropertySymbols", Length: 1, Fn: liveGetOwnPropertySymbols, BorrowsArgs: true},
 		{Name: "getOwnPropertyNames", Length: 1, Fn: liveGetOwnPropertyNames, BorrowsArgs: true},
-		{Name: "groupBy", Length: 2, Fn: liveGroupBy},
-		{Name: "fromEntries", Length: 1, Fn: liveFromEntries},
+		{Name: "groupBy", Length: 2, Fn: liveGroupBy, BorrowsArgs: true},
+		{Name: "fromEntries", Length: 1, Fn: liveFromEntries, BorrowsArgs: true},
 	})
 	v.Methods(op, []jsvm.MethodSpec{
 		{Name: "hasOwnProperty", Length: 1, Fn: liveHasOwnProperty, BorrowsArgs: true, Fast: liveHasOwnPropertyFast},
-		{Name: "isPrototypeOf", Length: 1, Fn: liveIsPrototypeOf},
-		{Name: "propertyIsEnumerable", Length: 1, Fn: livePropertyIsEnumerable},
-		{Name: "toString", Length: 0, Fn: liveProtoToString},
-		{Name: "toLocaleString", Length: 0, Fn: liveProtoToLocaleString},
-		{Name: "valueOf", Length: 0, Fn: liveProtoValueOf},
+		{Name: "isPrototypeOf", Length: 1, Fn: liveIsPrototypeOf, BorrowsArgs: true},
+		{Name: "propertyIsEnumerable", Length: 1, Fn: livePropertyIsEnumerable, BorrowsArgs: true},
+		{Name: "toString", Length: 0, Fn: liveProtoToString, BorrowsArgs: true},
+		{Name: "toLocaleString", Length: 0, Fn: liveProtoToLocaleString, BorrowsArgs: true},
+		{Name: "valueOf", Length: 0, Fn: liveProtoValueOf, BorrowsArgs: true},
 	})
 }
 
@@ -239,9 +239,14 @@ func liveAssign(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Va
 	// Copy each source in turn. With a program getter on a source or a
 	// setter on the target's chain the copy is a member write per key,
 	// checked as one; otherwise each value is checked as Object.assign's.
+	// A copy that runs program code takes its own sources first, since
+	// that code reuses the borrowed arguments' stack.
 	calling := v.AccessorsOnChain(target.Obj())
 	for _, src := range sources {
 		calling = calling || (src.Kind == jsvm.KindObj && v.HasOwnAccessor(src.Obj()))
+	}
+	if calling {
+		sources = v.OwnArgs(sources)
 	}
 	for _, src := range sources {
 		if err := assignFrom(v, target.Obj(), src, calling); err != nil {
@@ -560,16 +565,21 @@ func defineProperties(v *jsvm.Vm, id jsvm.Id, props jsvm.Value) error {
 
 // liveDefineProperty is Object.defineProperty.
 func liveDefineProperty(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	// The target must be an object and the attributes a descriptor object.
+	// The target must be an object. The attributes are read before the
+	// key's conversion, which may run program code over the borrowed
+	// arguments.
+	attrs := jsvm.Arg(args, 2)
 	id, err := requireTarget(v, jsvm.Arg(args, 0), "defineProperty")
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
+
+	// Convert the key, then the attributes to a descriptor object.
 	k, err := v.KeyOf(jsvm.Arg(args, 1))
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
-	d, err := v.ToDescriptor(jsvm.Arg(args, 2))
+	d, err := v.ToDescriptor(attrs)
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
