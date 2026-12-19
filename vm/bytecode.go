@@ -529,6 +529,11 @@ const (
 	// elements, the first on top, when unpackArray admits it, and
 	// otherwise jumps to A leaving the stack as it is.
 	OpUnpackArray
+	// OpJumpIfEntries opens an entries record in iterator slot B and jumps
+	// to A when the method, receiver and argument on top of the stack are
+	// a call of Object.entries over a data object (openEntriesRecord), and
+	// otherwise leaves the stack as it is.
+	OpJumpIfEntries
 )
 
 // Op represents a single decoded bytecode instruction.

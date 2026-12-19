@@ -15,6 +15,7 @@ import (
 // Install installs the Object constructor, its statics and the methods of
 // Object.prototype on v, in psychoscript's order.
 func Install(v *jsvm.Vm) {
+	// Install the constructor and its statics.
 	op := v.Realm.ObjectProto
 	ctor := v.Ctor("Object", 1, liveObjectCtor, op, jsvm.UndefValue())
 	v.Methods(ctor.Obj(), []jsvm.MethodSpec{
@@ -41,6 +42,12 @@ func Install(v *jsvm.Vm) {
 		{Name: "groupBy", Length: 2, Fn: liveGroupBy, BorrowsArgs: true},
 		{Name: "fromEntries", Length: 1, Fn: liveFromEntries, BorrowsArgs: true},
 	})
+
+	// Record the built-in entries, whose for-of loop over a data object
+	// steps without making the pairs (OpJumpIfEntries).
+	if f := v.GetObj(ctor.Obj(), v.Atoms.Intern("entries")); f.Kind == jsvm.KindObj {
+		v.Realm.ObjectEntries = f.Obj()
+	}
 	v.Methods(op, []jsvm.MethodSpec{
 		{Name: "hasOwnProperty", Length: 1, Fn: liveHasOwnProperty, BorrowsArgs: true, Fast: liveHasOwnPropertyFast},
 		{Name: "isPrototypeOf", Length: 1, Fn: liveIsPrototypeOf, BorrowsArgs: true},

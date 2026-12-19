@@ -401,29 +401,42 @@ func (v *Vm) RequireCallback(f Value, name string) error {
 // reports false and returns keys and vals as they came, for the caller to
 // read the keys one at a time.
 func (v *Vm) AppendDataEntries(keys []Atom, vals []Value, id Id) ([]Atom, []Value, bool) {
-	// Only an ordinary object keeps every own property in its table.
+	// Only an ordinary object's own table.
 	obj := v.Heap.Get(id)
 	if obj.Kind != ObjOrdinary {
 		return keys, vals, false
 	}
 
-	// Take each enumerable string key in table order, which is insertion
-	// order, undoing the appends at the first property that needs the
-	// general path.
+	// Take each entry in table order, giving up on any that needs code or
+	// a sort.
 	n := len(keys)
 	keys, vals = slices.Grow(keys, len(obj.Props.List)), slices.Grow(vals, len(obj.Props.List))
 	for i := range obj.Props.List {
 		p := &obj.Props.List[i]
-		if p.IsAccessor() || p.Flags&PropPendingStack != 0 {
+		keep, ok := v.dataEntry(p)
+		if !ok {
 			return keys[:n], vals[:n], false
 		}
-		if p.Flags&PropEnumerable == 0 || IsSymbolAtom(p.Key) {
-			continue
+		if keep {
+			keys, vals = append(keys, p.Key), append(vals, p.Value)
 		}
-		if _, isIndex := v.Atoms.AtomIndex(p.Key); isIndex {
-			return keys[:n], vals[:n], false
-		}
-		keys, vals = append(keys, p.Key), append(vals, p.Value)
 	}
 	return keys, vals, true
+}
+
+// dataEntry reports whether property p of an ordinary object is one of its
+// entries, an enumerable string key, and ok false when reading the
+// entries in table order would differ from listing and reading each: p
+// is an accessor, a pending stack or an integer key, which sorts first.
+func (v *Vm) dataEntry(p *Prop) (keep, ok bool) {
+	if p.IsAccessor() || p.Flags&PropPendingStack != 0 {
+		return false, false
+	}
+	if p.Flags&PropEnumerable == 0 || IsSymbolAtom(p.Key) {
+		return false, true
+	}
+	if _, isIndex := v.Atoms.AtomIndex(p.Key); isIndex {
+		return false, false
+	}
+	return true, true
 }

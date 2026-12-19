@@ -57,6 +57,9 @@ type Realm struct {
 	ArrayToString Id
 	// ArrayJoin is Array.prototype.join (see ArrayToString).
 	ArrayJoin Id
+	// ObjectEntries is Object.entries, whose for-of loop over a data object
+	// OpJumpIfEntries steps without building its pairs.
+	ObjectEntries Id
 	// IterNext is the built-in iterators' next on IterProto; while it and
 	// ArrayValues stay in place, the VM steps arrays' iterators itself.
 	IterNext Id

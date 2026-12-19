@@ -1942,7 +1942,7 @@ func (v *Vm) execOp(f *Frame, op *Op, resumable bool) execStatus {
 	// Control flow.
 	case OpJump, OpJumpIfFalse, OpJumpIfTrue, OpJumpIfFalseKeep, OpJumpIfTrueKeep,
 		OpJumpIfNotNullishKeep, OpJumpIfNotUndef, OpJumpNullish, OpJumpUnless, OpJumpUnlessI,
-		OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal, OpJumpIfUnwalked, OpUnpackArray:
+		OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal, OpJumpIfUnwalked, OpUnpackArray, OpJumpIfEntries:
 		return v.execJumpOp(f, op, resumable)
 
 	// Objects, arrays, properties, and strings.
@@ -2057,12 +2057,13 @@ func (v *Vm) execIterLoop(f *Frame, op *Op, resumable bool) execStatus {
 // generator does not take, leaving the generator path's code as it was:
 // a test ahead of it cost zp_generator one percent more instructions.
 func (v *Vm) enterLoopStep(f *Frame) bool {
-	// Only a parked generator whose record has no next of its own.
+	// Only a parked generator whose record has no next of its own; an
+	// entries record takes its step on the way out.
 	op := &f.Func.Code[f.PC-1]
 	at := iterSlots(f, op.A)
 	rec := v.Stack[at]
 	if rec.Kind != KindObj || v.Stack[at+1].Kind != KindUndef {
-		return false
+		return v.entriesLoopStep(f)
 	}
 	obj := v.Heap.Get(rec.Obj())
 	if obj.Kind != ObjGenerator {
@@ -2890,6 +2891,8 @@ func (v *Vm) execJumpOp(f *Frame, op *Op, resumable bool) execStatus {
 		take = !v.arraysWalked()
 	case OpUnpackArray:
 		take = !v.unpackArray(int(op.B))
+	case OpJumpIfEntries:
+		take = v.openEntriesRecord(iterSlots(f, op.B))
 	case OpJumpNullish:
 		k := v.pop().Kind
 		take = (k == KindNull || k == KindUndef) != (op.B != 0)

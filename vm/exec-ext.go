@@ -218,12 +218,12 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		}
 		v.push(r)
 	case OpIterClose, OpIterCloseQuiet:
-		// Take the iterator out of its slot and close it; an array record
-		// has nothing to close.
+		// Take the iterator out of its slot and close it; an array or
+		// entries record has nothing to close.
 		at := iterSlots(f, op.A)
 		it := v.Stack[at]
 		v.Stack[at] = UndefValue()
-		if v.Stack[at+1].Kind == KindNum {
+		if k := v.Stack[at+1].Kind; k == KindNum || k == KindBool {
 			break
 		}
 		if errVal := v.iterClose(it); errVal != nil && op.Code != OpIterCloseQuiet {

@@ -787,7 +787,7 @@ func jumpWithTarget(c OpCode) bool {
 	switch c {
 	case OpJump, OpJumpIfFalse, OpJumpIfFalseKeep, OpJumpIfTrue, OpJumpIfTrueKeep,
 		OpJumpIfNotNullishKeep, OpJumpIfNotUndef, OpJumpNullish, OpJumpUnless, OpJumpUnlessI,
-		OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal, OpJumpIfUnwalked, OpUnpackArray:
+		OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal, OpJumpIfUnwalked, OpUnpackArray, OpJumpIfEntries:
 		return true
 	}
 	return false
@@ -2606,8 +2606,18 @@ func (c *bytecodeCompiler) compileForInOf(s *ForInOfStmt) *CompileError {
 	// body with a finally handler that closes the iterator when the binding
 	// or body throws, as psychoscript's for_of does; a for-in key list needs
 	// no closing.
+	// A loop over x.entries(a) that unpacks plain names guards the call
+	// with OpJumpIfEntries, which opens the record past the call and the
+	// OpGetIter when the call is Object.entries over a data object.
 	lbls := c.takePendingLabels()
-	if err := c.compileExpr(s.Right); err != nil {
+	entries := -1
+	if call := c.entriesLoopCall(s); call != nil {
+		at, err := c.compileEntriesCall(call)
+		if err != nil {
+			return err
+		}
+		entries = at
+	} else if err := c.compileExpr(s.Right); err != nil {
 		return err
 	}
 	if s.IsAwait {
@@ -2624,6 +2634,10 @@ func (c *bytecodeCompiler) compileForInOf(s *ForInOfStmt) *CompileError {
 		c.emitAt(right, Op{Code: OpForIn, A: slot})
 	default:
 		c.emit(Op{Code: OpGetIter, A: slot, Flags: IterForOf})
+	}
+	if entries >= 0 {
+		c.cur().code[entries].B = slot
+		c.patch(entries)
 	}
 	if s.IsOf {
 		guard = c.emit(Op{Code: OpPushFinally})
