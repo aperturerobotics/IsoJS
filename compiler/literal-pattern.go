@@ -364,14 +364,13 @@ func (c *bytecodeCompiler) unpackable(p *ArrayPattern) bool {
 // sets up afresh. Each arm sets them up after OpUnpackArray, so it stays
 // the first instruction: a for-of loop whose body starts with it steps a
 // Map entry or an entries record straight into the names (stepEntries).
-// The fused arm sets up only the captured names' cells
-// (initUnpackedSlots); the generic walk sets up every name.
+// Each sets up only the captured names' cells (initHeadSlots).
 func (c *bytecodeCompiler) bindUnpacked(p *ArrayPattern, isInit, loopHead bool) *CompileError {
 	// Unpack the array, then bind each element in pattern order.
 	c.pos = p.Sp.Start
 	slow := c.emit(Op{Code: OpUnpackArray, B: uint32(len(p.Elems))})
 	if loopHead {
-		c.initUnpackedSlots(p)
+		c.initHeadSlots(p)
 	}
 	for _, el := range p.Elems {
 		if el.Pattern == nil {
@@ -390,7 +389,7 @@ func (c *bytecodeCompiler) bindUnpacked(p *ArrayPattern, isInit, loopHead bool) 
 	// Any other value walks through the iterator protocol.
 	c.patch(slow)
 	if loopHead {
-		c.initPatternSlots(p)
+		c.initHeadSlots(p)
 	}
 	if err := c.bindArrayPattern(p, isInit); err != nil {
 		return err
@@ -399,21 +398,62 @@ func (c *bytecodeCompiler) bindUnpacked(p *ArrayPattern, isInit, loopHead bool) 
 	return nil
 }
 
-// initUnpackedSlots sets up the slots of p's names for the fused arm of
-// bindUnpacked in a loop head. A captured name gets its fresh cell. A
-// local's dead zone marker would be dead: the elements are already on the
-// stack and its store follows with no code between, and every read of the
-// name compiles after that store. So a local is only allocated.
-func (c *bytecodeCompiler) initUnpackedSlots(p *ArrayPattern) {
-	for _, el := range p.Elems {
-		ip, ok := el.Pattern.(*IdentPattern)
-		if !ok {
-			continue
+// initHeadSlots sets up the slots of pat's names in a lexical loop head,
+// which each iteration binds afresh. A captured name gets its fresh cell.
+// A local's dead zone marker is dead unless the pattern itself reads a
+// name: only a default or a computed key could reach a local before its
+// store, since getters, iterators and proxies the walk calls run in other
+// functions, and every read in the body compiles after the store. So
+// without such an expression a local is only allocated.
+func (c *bytecodeCompiler) initHeadSlots(pat Pattern) {
+	if patternEvaluates(pat) {
+		c.initPatternSlots(pat)
+		return
+	}
+	c.forPatternNames(pat, func(sid symID) {
+		if c.allocSym(sid).kind != storeLocal {
+			c.initLexicalSlot(sid)
 		}
-		sid, ok := c.sem.nodeSym[ip]
-		if !ok || c.allocSym(sid).kind == storeLocal {
-			continue
+	})
+}
+
+// patternEvaluates reports whether pat holds a default or a computed key,
+// the only expressions a binding pattern evaluates.
+func patternEvaluates(pat Pattern) bool {
+	switch p := pat.(type) {
+	case *ArrayPattern:
+		for _, el := range p.Elems {
+			if el.Default != nil || (el.Pattern != nil && patternEvaluates(el.Pattern)) {
+				return true
+			}
 		}
-		c.initLexicalSlot(sid)
+	case *ObjectPattern:
+		for _, prop := range p.Props {
+			if prop.Computed || prop.Default != nil || patternEvaluates(prop.Value) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// forPatternNames calls fn with each bound name's symbol in pat, in
+// pattern order.
+func (c *bytecodeCompiler) forPatternNames(pat Pattern, fn func(symID)) {
+	switch p := pat.(type) {
+	case *IdentPattern:
+		if sid, ok := c.sem.nodeSym[p]; ok {
+			fn(sid)
+		}
+	case *ArrayPattern:
+		for _, el := range p.Elems {
+			if el.Pattern != nil {
+				c.forPatternNames(el.Pattern, fn)
+			}
+		}
+	case *ObjectPattern:
+		for _, prop := range p.Props {
+			c.forPatternNames(prop.Value, fn)
+		}
 	}
 }
