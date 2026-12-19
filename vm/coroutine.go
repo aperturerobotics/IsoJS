@@ -849,10 +849,11 @@ func (v *Vm) driveLoop(until Id) Res {
 				}
 			}
 			v.handover()
-			r := v.runJob(job)
+			var thrown Value
+			threw := v.runJob(job, &thrown)
 			v.Jobs.Release()
-			if r.IsErr && v.Fatal != nil {
-				return r
+			if threw && v.Fatal != nil {
+				return ErrRes(thrown)
 			}
 			continue
 		}
@@ -924,13 +925,16 @@ func (v *Vm) NeverSettlesError() Value {
 	)
 }
 
-// runJob executes a single microtask Job. The job sits pinned in the
-// queue while it runs, where the collector marks what it names; the body
-// never writes to the job.
-func (v *Vm) runJob(job *Job) Res {
+// runJob executes a single microtask Job and reports whether it threw,
+// writing the thrown value to *thrown. The job sits pinned in the queue
+// while it runs, where the collector marks what it names; the body never
+// writes to the job. It returns a bool rather than a Res: the 40 byte Res
+// went back through memory, zeroed in overlapping stores and reloaded 16
+// bytes wide, a store forwarding stall on every job.
+func (v *Vm) runJob(job *Job, thrown *Value) bool {
 	if job.Kind == JobThenable {
 		v.runThenableJob(job)
-		return Ok(UndefValue())
+		return false
 	}
 
 	// Dispatch promise settlement reactions.
@@ -940,8 +944,9 @@ func (v *Vm) runJob(job *Job) Res {
 		out := job.Outcome
 		v.Outcome = &out
 	case ReactionAwait:
-		if thrown, threw := v.resumeCoroutine(react.Coroutine, &job.Outcome); threw {
-			return ErrRes(thrown)
+		if t, threw := v.resumeCoroutine(react.Coroutine, &job.Outcome); threw {
+			*thrown = t
+			return true
 		}
 	case ReactionResolve:
 		// Settle the target with the outcome as it is.
@@ -955,7 +960,7 @@ func (v *Vm) runJob(job *Job) Res {
 		}
 		if handler.Kind == KindUndef || handler.Kind == KindNull {
 			v.settleRaw(react.Derived, job.Outcome)
-			return Ok(UndefValue())
+			return false
 		}
 		if job.Outcome.IsErr && v.programHandler(handler) {
 			v.ReceiveHostFailure(arg)
@@ -974,7 +979,7 @@ func (v *Vm) runJob(job *Job) Res {
 		r := v.CallSettling(react.Cleanup(), UndefValue(), nil)
 		if r.IsErr {
 			v.RejectPromise(react.Derived, r.Err)
-			return Ok(UndefValue())
+			return false
 		}
 		// As the spec chains then(valueThunk) onto the cleanup's promise,
 		// the outcome passes through one more promise, a job later.
@@ -990,13 +995,21 @@ func (v *Vm) runJob(job *Job) Res {
 			v.settleRaw(react.Derived, react.Stored())
 		}
 	case ReactionAwaitGen:
-		return v.RunAsyncGenerator(react.GenID, ReqNext, job.Outcome, true)
+		return threwInto(v.RunAsyncGenerator(react.GenID, ReqNext, job.Outcome, true), thrown)
 	case ReactionGenReturn:
 		v.asyncGeneratorFinish(react.GenID, job.Outcome)
 	case ReactionFromSync:
-		return v.fromSyncSettled(*react, job.Outcome)
+		return threwInto(v.fromSyncSettled(*react, job.Outcome), thrown)
 	}
-	return Ok(UndefValue())
+	return false
+}
+
+// threwInto reports whether r threw, writing its thrown value to *thrown.
+func threwInto(r Res, thrown *Value) bool {
+	if r.IsErr {
+		*thrown = r.Err
+	}
+	return r.IsErr
 }
 
 // delegateContinue is where a yield* goes on from once a step answers with
