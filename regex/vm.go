@@ -150,12 +150,23 @@ func (m *matcher) reset() {
 		m.bts = m.bts[:1]
 	}
 
-	// Start every loop and group unset.
-	m.loops = slices.Grow(m.loops[:0], m.prog.loops)[:m.prog.loops]
+	// Start every loop and group unset. A pooled matcher already has the
+	// room, and reslicing a field in place stores only its length: storing
+	// the header slices.Grow returns writes its array pointer into the
+	// heap, a write barrier on every search while the collector marks.
+	if n := m.prog.loops; cap(m.loops) < n {
+		m.loops = make([]loopData, n)
+	} else {
+		m.loops = m.loops[:n]
+	}
 	for i := range m.loops {
 		m.loops[i] = loopData{entry: m.subject.left}
 	}
-	m.groups = slices.Grow(m.groups[:0], m.prog.groups)[:m.prog.groups]
+	if n := m.prog.groups; cap(m.groups) < n {
+		m.groups = make([]groupData, n)
+	} else {
+		m.groups = m.groups[:n]
+	}
 	for i := range m.groups {
 		m.groups[i] = groupData{noPos, noPos}
 	}
