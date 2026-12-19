@@ -24,11 +24,11 @@ func TestFloat16RoundTripAndEdgeCases(t *testing.T) {
 		{math.Ldexp(1, -24), 0x0001},
 	}
 	for _, tc := range cases {
-		gotBits := F64ToF16(tc.in)
+		gotBits := vm.Float64ToFloat16(tc.in)
 		if gotBits != tc.bits {
 			t.Fatalf("F64ToF16(%v) = 0x%04X, want 0x%04X", tc.in, gotBits, tc.bits)
 		}
-		back := F16ToF64(tc.bits)
+		back := vm.Float16ToFloat64(tc.bits)
 		if math.IsInf(tc.in, 0) {
 			if !math.IsInf(back, 0) || math.Signbit(back) != math.Signbit(tc.in) {
 				t.Fatalf("F16ToF64(0x%04X) = %v, want %v", tc.bits, back, tc.in)
@@ -37,33 +37,44 @@ func TestFloat16RoundTripAndEdgeCases(t *testing.T) {
 			t.Fatalf("F16ToF64(0x%04X) = %v, want %v", tc.bits, back, tc.in)
 		}
 	}
-	if got := F64ToF16(math.NaN()); got != 0x7E00 {
+	if got := vm.Float64ToFloat16(math.NaN()); got != 0x7E00 {
 		t.Fatalf("F64ToF16(NaN) = 0x%04X, want 0x7E00", got)
 	}
-	if !math.IsNaN(F16ToF64(0x7E00)) {
+	if !math.IsNaN(vm.Float16ToFloat64(0x7E00)) {
 		t.Fatal("F16ToF64(0x7E00) should be NaN")
 	}
 }
 
 func TestNumericCoercions(t *testing.T) {
-	// Verify ECMAScript wrapping and clamped integer conversions.
-	if ToU8(-1) != 255 || ToU8(257) != 1 || ToU8(math.NaN()) != 0 {
-		t.Fatal("ToU8 mismatch")
+	// Each integer kind wraps modulo its width; Uint8Clamped rounds halves
+	// to even and clamps.
+	cases := []struct {
+		elem    Elem
+		in, out float64
+	}{
+		{ElemU8, -1, 255},
+		{ElemU8, 257, 1},
+		{ElemU8, math.NaN(), 0},
+		{ElemI8, 128, -128},
+		{ElemI8, -129, 127},
+		{ElemU8C, -5, 0},
+		{ElemU8C, 300, 255},
+		{ElemU8C, math.NaN(), 0},
+		{ElemU8C, 2.5, 2},
+		{ElemU8C, 3.5, 4},
+		{ElemU16, -1, 65535},
+		{ElemI16, 32768, -32768},
+		{ElemU32, -1, 4294967295},
+		{ElemI32, 2147483648, -2147483648},
+		{ElemI32, 1e20, 1661992960},
+		{ElemU16, math.Inf(-1), 0},
 	}
-	if ToI8(128) != -128 || ToI8(-129) != 127 {
-		t.Fatal("ToI8 mismatch")
-	}
-	if ToU8Clamped(-5) != 0 || ToU8Clamped(300) != 255 || ToU8Clamped(math.NaN()) != 0 {
-		t.Fatal("ToU8Clamped bounds mismatch")
-	}
-	if ToU8Clamped(2.5) != 2 || ToU8Clamped(3.5) != 4 {
-		t.Fatal("ToU8Clamped ties-to-even mismatch")
-	}
-	if ToU16(-1) != 65535 || ToI16(32768) != -32768 {
-		t.Fatal("ToU16/ToI16 mismatch")
-	}
-	if ToU32(-1) != 4294967295 || ToI32(2147483648.0) != -2147483648 {
-		t.Fatal("ToU32/ToI32 mismatch")
+	for _, c := range cases {
+		var raw [8]byte
+		c.elem.Write(c.in, raw[:])
+		if got := c.elem.Read(raw[:]); got != c.out {
+			t.Fatalf("%s: %v reads back %v, want %v", c.elem.Name(), c.in, got, c.out)
+		}
 	}
 }
 

@@ -234,7 +234,7 @@ func viewDecode(m *vm.VM, ty int, raw [8]byte) vm.Value {
 	case 5:
 		return vm.NumVal(float64(binary.LittleEndian.Uint32(raw[:])))
 	case 6:
-		return vm.NumVal(F16ToF64(binary.LittleEndian.Uint16(raw[:])))
+		return vm.NumVal(vm.Float16ToFloat64(binary.LittleEndian.Uint16(raw[:])))
 	case 7:
 		return vm.NumVal(float64(math.Float32frombits(binary.LittleEndian.Uint32(raw[:]))))
 	case 8:

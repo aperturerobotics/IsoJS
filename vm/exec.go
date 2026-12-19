@@ -3368,6 +3368,8 @@ func (v *Vm) keyKept(o, k *Value) bool {
 // element fast path writes it, or reports false for execSetElem to decide.
 // A non-object value needs neither the circularity check nor the Contained
 // mark, and an in range write neither grows the array nor reads the chain.
+// It calls nothing, so it runs without a stack frame; its callers try
+// typedWriteLeaf when it reports false.
 func (v *Vm) elemWriteLeaf(objVal *Value, key float64, val *Value) bool {
 	// Only an unrestricted array takes the write.
 	if objVal.Kind != KindObj || val.Kind == KindObj {
@@ -3435,7 +3437,7 @@ func (v *Vm) elemLeaf(code OpCode) bool {
 
 	// A write leaves its value in place of the receiver and key, or drops
 	// all three.
-	if k := &v.Stack[n-2]; k.Kind != KindNum || !v.elemWriteLeaf(&v.Stack[n-3], k.Num, &v.Stack[n-1]) {
+	if k := &v.Stack[n-2]; k.Kind != KindNum || !(v.elemWriteLeaf(&v.Stack[n-3], k.Num, &v.Stack[n-1]) || v.typedWriteLeaf(&v.Stack[n-3], k.Num, &v.Stack[n-1])) {
 		return false
 	}
 	if code == OpSetElem {

@@ -1026,9 +1026,6 @@ func (v *Vm) NewExoticIter(target Id, kind IterKind) Value {
 	return ObjValue(id)
 }
 
-// BytesElemUint8 is the element code of Uint8Array views, which Node Buffers share.
-const BytesElemUint8 uint8 = 0
-
 // AsBytes describes the bytes of a Uint8Array or Buffer view. Buf aliases the
 // shared storage, so writes through it are visible to every view.
 func (v *Vm) AsBytes(id Id) (*BytesData, bool) {
