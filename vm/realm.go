@@ -33,6 +33,13 @@ type Realm struct {
 	// PromiseThen is the Promise.prototype.then function, which the VM compares
 	// against to detect an unmodified then.
 	PromiseThen Id
+	// FunctionCall is Function.prototype.call, which the call instruction
+	// runs on a plain closure receiver as a call of that closure.
+	FunctionCall Id
+	// FunctionApply is Function.prototype.apply, which the call
+	// instruction runs on a plain closure receiver with an array or no
+	// argument list as a call of that closure.
+	FunctionApply Id
 	// MapProto is Map.prototype.
 	MapProto Id
 	// SetProto is Set.prototype.

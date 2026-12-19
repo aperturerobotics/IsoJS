@@ -20,8 +20,8 @@ func InstallFunction(v *jsvm.Vm) {
 	// The methods come first, after the virtual length and name.
 	fp := v.Realm.FunctionProto
 	v.Method(fp, "toString", 0, liveFunctionToString)
-	v.Method(fp, "call", 1, liveFunctionCall)
-	v.Method(fp, "apply", 2, liveFunctionApply)
+	v.Realm.FunctionCall = v.Method(fp, "call", 1, liveFunctionCall).Obj()
+	v.Realm.FunctionApply = v.Method(fp, "apply", 2, liveFunctionApply).Obj()
 	v.Method(fp, "bind", 1, FunctionBind)
 
 	// Functions have no caller or arguments of their own: both halves of

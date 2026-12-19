@@ -295,7 +295,7 @@ func (m *marker) realm() {
 		r.NumberProto, r.BooleanProto, r.SymbolProto, r.ErrorProto,
 		r.TypeErrorProto, r.RangeErrorProto, r.SyntaxErrorProto,
 		r.ReferenceErrorProto, r.AggregateErrorProto, r.PromiseProto,
-		r.PromiseThen, r.MapProto, r.SetProto, r.GeneratorProto,
+		r.PromiseThen, r.FunctionCall, r.FunctionApply, r.MapProto, r.SetProto, r.GeneratorProto,
 		r.ArgumentsValues, r.ArrayValues, r.ArrayToString, r.ArrayJoin, r.IterNext, r.AsyncGeneratorProto,
 		r.GeneratorFunctionProto, r.AsyncFunctionProto,
 		r.AsyncGeneratorFunctionProto, r.AsyncFromSyncProto, r.AsyncIterProto,
