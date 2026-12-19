@@ -430,6 +430,9 @@ func installLiveString(v *jsvm.Vm) {
 		if m.body == nil {
 			specs[i].Fn = unitMethod(m.name, unitBodies[m.name])
 			specs[i].Fast = unitFast[m.name]
+			if specs[i].Fast == nil {
+				specs[i].Fast = unitBodyFast(unitBodies[m.name])
+			}
 		}
 	}
 	v.Methods(sp, specs)
@@ -597,6 +600,38 @@ var unitFast = map[string]jsvm.FastFn{
 	"codePointAt": lCodePointAtFast,
 	"charAt":      lCharAtFast,
 	"at":          lCharAtFast,
+}
+
+// unitBodyFast returns body as a FastFn for a string receiver whose
+// arguments are each undefined, null, a boolean, a number or a string.
+// Those convert to text and numbers without calling JavaScript or
+// throwing, so body does neither and spends no fuel, as on unitMethod's
+// live path; a symbol, BigInt or object argument declines to the host
+// function, whose conversion may call or throw. The bodies' only errors
+// are those conversions, so err is never set here; were it set, the call
+// declines and the host function reports it.
+func unitBodyFast(body unitBody) jsvm.FastFn {
+	return func(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+		// Decline any receiver or argument that would convert.
+		if this.Kind != jsvm.KindStr {
+			return false
+		}
+		for _, a := range args {
+			switch a.Kind {
+			case jsvm.KindUndef, jsvm.KindNull, jsvm.KindBool, jsvm.KindNum, jsvm.KindStr:
+			default:
+				return false
+			}
+		}
+
+		// Run the body over the receiver read live.
+		r, err := body(v, unitView{v: v, id: this.Str(), live: true, own: true}, args)
+		if err != nil {
+			return false
+		}
+		*out = r
+		return true
+	}
 }
 
 // fastUnit returns the code unit of string receiver this at the first
