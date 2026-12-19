@@ -789,6 +789,10 @@ func (v *Vm) runFrames(resumable bool) bool {
 	base := f.Base + 2
 
 	// Dispatch instructions of the top frame until it exits, throws or suspends.
+	// st is the cold path's status, declared outside the loop so a hot case
+	// can jump to settle with its own; every cold case assigns it or
+	// continues, so no status carries over from an earlier instruction.
+	var st execStatus
 	for {
 		if f.PC >= len(code) {
 			if exit, done := v.finishFrame(UndefValue()); done {
@@ -1412,16 +1416,26 @@ func (v *Vm) runFrames(resumable bool) bool {
 			argc := int(op.A)
 			fpos := len(v.Stack) - argc - 2
 			callee := v.Stack[fpos]
-			if callee.Kind == KindObj && v.budget > 1 && v.progDepth() <= MaxDepth {
+			// f is the top frame, so its Depth is progDepth's.
+			if callee.Kind == KindObj && v.budget > 1 && int(f.Depth) <= MaxDepth {
 				cObj := v.Heap.Get(callee.Obj())
 				if cObj.Kind != ObjClosure {
 					cObj, argc = v.unwrapCall(cObj, fpos, argc)
+					if cObj.Kind == ObjNative {
+						// A native callee goes straight to the call
+						// instruction, skipping the cold path's dispatch.
+						st = v.execCallInstruction(argc)
+						goto settle
+					}
 				}
-				if cObj.Kind == ObjClosure && cObj.Closure() != nil && cObj.Closure().Proto.inlineCall() {
+
+				// One payload read serves every use below: each Closure
+				// call repeated the interface type check.
+				if cd := cObj.Closure(); cd != nil && cd.Proto.inlineCall() {
 					v.budget--
-					proto := cObj.Closure().Proto
+					proto := cd.Proto
 					if proto.IsArrow {
-						v.Stack[fpos+1] = cObj.Closure().This
+						v.Stack[fpos+1] = cd.This
 					}
 					params := int(proto.Params)
 					locals := max(int(proto.Locals), params)
@@ -1436,7 +1450,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 					}
 					nf.PC = 0
 					nf.Base = fpos
-					setUpvals(&nf.Upvals, cObj.Closure().Upvals)
+					setUpvals(&nf.Upvals, cd.Upvals)
 					nf.HBase = uint32(len(v.handlers))
 					if nf.Extra != nil || extra != nil {
 						nf.Extra = extra
@@ -1511,7 +1525,6 @@ func (v *Vm) runFrames(resumable bool) bool {
 		// handler directly; the rest go through execOp's category switch.
 		op = &code[f.PC]
 		f.PC++
-		var st execStatus
 		switch op.Code {
 		case OpNewObject:
 			// Literal construction neither throws nor changes frames, so
@@ -1680,6 +1693,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 		default:
 			st = v.execOp(f, op, resumable)
 		}
+	settle:
 		switch st {
 		case execContinue:
 			if len(v.Frames) == 0 {
