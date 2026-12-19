@@ -30,7 +30,7 @@ func Setup(v *vm.VM) {
 		{Name: "toString", Length: 0, Fn: aToString},
 		{Name: "includes", Length: 1, Fn: integers(aIncludes, 1), BorrowsArgs: true, Fast: searchFast(true)},
 		{Name: "indexOf", Length: 1, Fn: integers(aIndexOf, 1), BorrowsArgs: true, Fast: searchFast(false)},
-		{Name: "lastIndexOf", Length: 1, Fn: integers(aLastIndexOf, 1), BorrowsArgs: true},
+		{Name: "lastIndexOf", Length: 1, Fn: integers(aLastIndexOf, 1), BorrowsArgs: true, Fast: lastIndexFast},
 		{Name: "at", Length: 1, Fn: integers(aAt, 0), BorrowsArgs: true, Fast: atFast},
 		{Name: "slice", Length: 2, Fn: integers(aSlice, 0, 1)},
 		{Name: "concat", Length: 1, Fn: aConcat},
@@ -990,6 +990,41 @@ func aLastIndexOf(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, 
 		}
 	}
 	return vm.NumVal(-1), nil
+}
+
+// lastIndexFast is lastIndexOf's FastFn over a dense array with a
+// fromIndex that is absent or a number. A fromIndex passed as anything
+// else, undefined included (which converts to 0, not the end), declines to
+// the host function. StrictEq neither calls JavaScript nor throws.
+func lastIndexFast(v *vm.VM, this vm.Value, args []vm.Value, out *vm.Value) bool {
+	// Decline before reading anything the host function would convert.
+	items, ok := denseArray(v, this)
+	if !ok || len(args) >= 2 && args[1].Kind != vm.KindNum {
+		return false
+	}
+
+	// Resolve the start as aLastIndexOf does, in float64.
+	n := float64(len(items))
+	from := len(items) - 1
+	if len(args) >= 2 {
+		switch idx := vm.ToInteger(args[1].Num); {
+		case idx < 0:
+			from = int(max(n+idx, -1))
+		case idx < n:
+			from = int(idx)
+		}
+	}
+
+	// Scan backward, skipping holes, as aLastIndexOf scans the items.
+	target := vm.Arg(args, 0)
+	at := -1
+	for i := from; i >= 0 && at < 0; i-- {
+		if !items[i].IsUninit() && v.StrictEq(items[i], target) {
+			at = i
+		}
+	}
+	*out = vm.NumVal(float64(at))
+	return true
 }
 
 // atFast is at's FastFn over an array receiver with an index that
