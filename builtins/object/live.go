@@ -27,8 +27,8 @@ func Install(v *jsvm.Vm) {
 		{Name: "freeze", Length: 1, Fn: setFlags(jsvm.FlagFrozen | jsvm.FlagSealed | jsvm.FlagNonExtensible), BorrowsArgs: true},
 		{Name: "seal", Length: 1, Fn: setFlags(jsvm.FlagSealed | jsvm.FlagNonExtensible), BorrowsArgs: true},
 		{Name: "preventExtensions", Length: 1, Fn: setFlags(jsvm.FlagNonExtensible), BorrowsArgs: true},
-		{Name: "isFrozen", Length: 1, Fn: hasFlags(jsvm.FlagFrozen), BorrowsArgs: true},
-		{Name: "isSealed", Length: 1, Fn: hasFlags(jsvm.FlagSealed), BorrowsArgs: true},
+		{Name: "isFrozen", Length: 1, Fn: hasFlags(jsvm.FlagFrozen), BorrowsArgs: true, Fast: liveIsFrozenFast},
+		{Name: "isSealed", Length: 1, Fn: hasFlags(jsvm.FlagSealed), BorrowsArgs: true, Fast: liveIsSealedFast},
 		{Name: "isExtensible", Length: 1, Fn: liveIsExtensible, BorrowsArgs: true, Fast: liveIsExtensibleFast},
 		{Name: "getPrototypeOf", Length: 1, Fn: liveGetPrototypeOf, BorrowsArgs: true, Fast: liveGetPrototypeOfFast},
 		{Name: "create", Length: 2, Fn: liveCreate, BorrowsArgs: true},
@@ -432,6 +432,39 @@ func hasFlags(flag jsvm.ObjFlags) jsvm.HostFn {
 		}
 		return jsvm.BoolValue(true), nil
 	}
+}
+
+// liveIsFrozenFast is Object.isFrozen's FastFn; see hasFlagsFast.
+func liveIsFrozenFast(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+	return hasFlagsFast(v, args, out, jsvm.FlagFrozen)
+}
+
+// liveIsSealedFast is Object.isSealed's FastFn; see hasFlagsFast.
+func liveIsSealedFast(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+	return hasFlagsFast(v, args, out, jsvm.FlagSealed)
+}
+
+// hasFlagsFast answers isFrozen or isSealed from the flags alone: a primitive
+// or an object with the flag reports true, and an extensible object false. A
+// non extensible object without the flag declines to the host function, which
+// walks its own properties. The two FastFns pass the flag as a constant
+// rather than capture it in a closure.
+func hasFlagsFast(v *jsvm.Vm, args []jsvm.Value, out *jsvm.Value, flag jsvm.ObjFlags) bool {
+	// A primitive is frozen and sealed.
+	x := jsvm.Arg(args, 0)
+	if x.Kind != jsvm.KindObj {
+		*out = jsvm.BoolValue(true)
+		return true
+	}
+
+	// The flag answers true, and extensibility answers false; the rest
+	// needs the property walk.
+	f := v.Heap.Get(x.Obj()).Flags
+	if f&flag == 0 && f&jsvm.FlagNonExtensible != 0 {
+		return false
+	}
+	*out = jsvm.BoolValue(f&flag != 0)
+	return true
 }
 
 // liveIsExtensible is Object.isExtensible; a primitive is not extensible.
