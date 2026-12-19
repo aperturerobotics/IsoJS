@@ -114,16 +114,29 @@ func parseText(v *jsvm.Vm, text string, snapshots bool) (jsvm.Value, jsvm.Value,
 	return val, p.snapshot, nil
 }
 
-// ws skips JSON whitespace.
+// ws skips JSON whitespace. It inlines its test of the next byte, so
+// compact text, which has no whitespace, pays no call per token.
 func (p *parser) ws() {
-	for p.i < len(p.text) {
-		switch p.text[p.i] {
+	if p.i < len(p.text) && p.text[p.i] > ' ' {
+		return
+	}
+	p.skipWS()
+}
+
+// skipWS skips a run of JSON whitespace, reading the text and position from
+// locals rather than through p on every byte.
+func (p *parser) skipWS() {
+	text, i := p.text, p.i
+	for i < len(text) {
+		switch text[i] {
 		case ' ', '\t', '\n', '\r':
-			p.i++
+			i++
 		default:
+			p.i = i
 			return
 		}
 	}
+	p.i = i
 }
 
 // error throws psychoscript's SyntaxError, which carries the message the
@@ -436,13 +449,20 @@ func (p *parser) scalarInto(dst *jsvm.Value) error {
 	return nil
 }
 
-// digits skips a run of decimal digits and returns how many there were.
-func (p *parser) digits() int {
-	start := p.i
-	for p.i < len(p.text) && p.text[p.i] >= '0' && p.text[p.i] <= '9' {
-		p.i++
+// digits skips a run of decimal digits, returning how many there were and m
+// with their value appended, m*10^n plus the run. The value wraps past 19
+// digits; number reads it only for 15 or fewer.
+func (p *parser) digits(m uint64) (int, uint64) {
+	// One unsigned compare tests a digit, and the text and position stay
+	// in registers.
+	text, i := p.text, p.i
+	for i < len(text) && text[i]-'0' <= 9 {
+		m = m*10 + uint64(text[i]-'0')
+		i++
 	}
-	return p.i - start
+	n := i - p.i
+	p.i = i
+	return n, m
 }
 
 // number parses a number in RFC 8259 grammar: no leading zero, and digits
@@ -454,32 +474,38 @@ func (p *parser) number() (float64, error) {
 		p.i++
 	}
 	intStart := p.i
-	if n := p.digits(); n == 0 || (p.text[intStart] == '0' && n > 1) {
+	whole, m := p.digits(0)
+	if whole == 0 || (p.text[intStart] == '0' && whole > 1) {
 		return 0, p.error()
 	}
 
-	// An optional fraction and exponent, each needing a digit.
-	fracStart := p.i
+	// An optional fraction, needing a digit, whose digits continue m.
+	frac := 0
 	if p.i < len(p.text) && p.text[p.i] == '.' {
 		p.i++
-		if p.digits() == 0 {
+		if frac, m = p.digits(m); frac == 0 {
 			return 0, p.error()
 		}
 	}
+
+	// Without an exponent, a number of at most 15 digits is m over a power
+	// of ten.
 	if p.i == len(p.text) || (p.text[p.i] != 'e' && p.text[p.i] != 'E') {
-		if n, ok := shortDecimal(p.text[intStart:fracStart], p.text[fracStart:p.i]); ok {
+		if n, ok := shortDecimal(m, whole, frac); ok {
 			if intStart != start {
 				n = -n
 			}
 			return n, nil
 		}
 	}
+
+	// An optional exponent, needing a digit.
 	if p.i < len(p.text) && (p.text[p.i] == 'e' || p.text[p.i] == 'E') {
 		p.i++
 		if p.i < len(p.text) && (p.text[p.i] == '+' || p.text[p.i] == '-') {
 			p.i++
 		}
-		if p.digits() == 0 {
+		if n, _ := p.digits(0); n == 0 {
 			return 0, p.error()
 		}
 	}
@@ -499,29 +525,15 @@ func (p *parser) number() (float64, error) {
 var exactPow10 = [...]float64{1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15}
 
 // shortDecimal converts a number without an exponent and with at most 15
-// digits: whole is the validated integer digits, frac empty or a point and
-// its digits. Below 10^15 the digits form an exact float64, as does the
+// digits: m is the value of its whole digits and frac fraction digits read
+// as one integer. Below 10^15 that integer is an exact float64, as is the
 // power of ten, so their quotient rounds once, as ParseFloat rounds. It
 // reports false for longer numbers.
-func shortDecimal(whole, frac string) (float64, bool) {
-	// k counts the fraction digits after the point.
-	k := 0
-	if frac != "" {
-		k = len(frac) - 1
-	}
-	if len(whole)+k > 15 {
+func shortDecimal(m uint64, whole, frac int) (float64, bool) {
+	if whole+frac > 15 {
 		return 0, false
 	}
-
-	// The digits on both sides of the point form one integer.
-	var m uint64
-	for i := 0; i < len(whole); i++ {
-		m = m*10 + uint64(whole[i]-'0')
-	}
-	for i := 1; i < len(frac); i++ {
-		m = m*10 + uint64(frac[i]-'0')
-	}
-	return float64(m) / exactPow10[k], true
+	return float64(m) / exactPow10[frac], true
 }
 
 // str parses a string literal at i, decoding its escapes. It reports
@@ -536,9 +548,9 @@ func (p *parser) str() (string, bool, error) {
 	var high byte
 	for {
 		// Skip the run of bytes that need no attention, one table load each.
-		i := p.i
-		for i < len(p.text) && strPlain[p.text[i]] {
-			high |= p.text[i]
+		text, i := p.text, p.i
+		for i < len(text) && strPlain[text[i]] {
+			high |= text[i]
 			i++
 		}
 		p.i = i

@@ -41,13 +41,20 @@ func TestParserInternKeys(t *testing.T) {
 	}
 }
 
-// TestShortDecimal checks that shortDecimal returns ParseFloat's exact bits
+// TestShortDecimal checks that digits and shortDecimal return ParseFloat's exact bits
 // for every number it accepts, across integer and fraction splits of up to
 // 15 digits with the largest values, and that it refuses 16 digits.
 func TestShortDecimal(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2))
 	check := func(whole, frac string) {
-		got, ok := shortDecimal(whole, frac)
+		p := &parser{text: whole + frac}
+		n, m := p.digits(0)
+		k := 0
+		if frac != "" {
+			p.i++
+			k, m = p.digits(m)
+		}
+		got, ok := shortDecimal(m, n, k)
 		if !ok {
 			t.Fatalf("%s%s refused", whole, frac)
 		}
@@ -80,10 +87,10 @@ func TestShortDecimal(t *testing.T) {
 			}
 		}
 	}
-	if _, ok := shortDecimal("1234567890123456", ""); ok {
+	if _, ok := shortDecimal(1234567890123456, 16, 0); ok {
 		t.Fatal("16 digits accepted")
 	}
-	if _, ok := shortDecimal("1", ".234567890123456"); ok {
+	if _, ok := shortDecimal(1234567890123456, 1, 15); ok {
 		t.Fatal("16 digits with a fraction accepted")
 	}
 }
