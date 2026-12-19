@@ -21,7 +21,7 @@ func Install(v *jsvm.Vm) {
 		{Name: "keys", Length: 1, Fn: liveKeys},
 		{Name: "values", Length: 1, Fn: liveValues},
 		{Name: "entries", Length: 1, Fn: liveEntries},
-		{Name: "hasOwn", Length: 2, Fn: liveHasOwn, BorrowsArgs: true},
+		{Name: "hasOwn", Length: 2, Fn: liveHasOwn, BorrowsArgs: true, Fast: liveHasOwnFast},
 		{Name: "is", Length: 2, Fn: liveIs},
 		{Name: "assign", Length: 2, Fn: liveAssign},
 		{Name: "freeze", Length: 1, Fn: setFlags(jsvm.FlagFrozen | jsvm.FlagSealed | jsvm.FlagNonExtensible)},
@@ -42,7 +42,7 @@ func Install(v *jsvm.Vm) {
 		{Name: "fromEntries", Length: 1, Fn: liveFromEntries},
 	})
 	v.Methods(op, []jsvm.MethodSpec{
-		{Name: "hasOwnProperty", Length: 1, Fn: liveHasOwnProperty, BorrowsArgs: true},
+		{Name: "hasOwnProperty", Length: 1, Fn: liveHasOwnProperty, BorrowsArgs: true, Fast: liveHasOwnPropertyFast},
 		{Name: "isPrototypeOf", Length: 1, Fn: liveIsPrototypeOf},
 		{Name: "propertyIsEnumerable", Length: 1, Fn: livePropertyIsEnumerable},
 		{Name: "toString", Length: 0, Fn: liveProtoToString},
@@ -311,6 +311,41 @@ func liveHasOwn(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Va
 	return ownCheck(v, jsvm.Arg(args, 1), func(k jsvm.Atom) (bool, error) {
 		return liveHasOwnKey(v, o, k), nil
 	})
+}
+
+// liveHasOwnFast answers Object.hasOwn on an object and a string or symbol
+// key; see ownFast. A promise declines, so liveHasOwn throws
+// enumerableSource's error for it.
+func liveHasOwnFast(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+	o := jsvm.Arg(args, 0)
+	if isPromise(v, o) {
+		return false
+	}
+	return ownFast(v, o, jsvm.Arg(args, 1), out)
+}
+
+// liveHasOwnPropertyFast answers Object.prototype.hasOwnProperty on an
+// object receiver and a string or symbol key; see ownFast.
+func liveHasOwnPropertyFast(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+	return ownFast(v, this, jsvm.Arg(args, 0), out)
+}
+
+// ownFast writes whether object o has the own property key to out, as
+// ownCheck and liveHasOwnKey would. It declines a primitive o, a namespace,
+// which both host functions reject, and any key that is not a string or
+// symbol, since only those keys convert without calling JavaScript or
+// throwing; the host function answers the rest.
+func ownFast(v *jsvm.Vm, o, key jsvm.Value, out *jsvm.Value) bool {
+	// Check the kinds before converting, so a decline changes nothing.
+	if o.Kind != jsvm.KindObj || v.IsNamespace(o) || key.Kind != jsvm.KindStr && key.Kind != jsvm.KindSym {
+		return false
+	}
+	k, err := v.KeyOf(key)
+	if err != nil {
+		return false
+	}
+	*out = jsvm.BoolValue(v.HasOwn(o.Obj(), k))
+	return true
 }
 
 // ownCheck converts key to a property key as psychoscript's own_check: the

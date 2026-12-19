@@ -18,7 +18,7 @@ func Setup(v *vm.VM) {
 	ap := v.Realm.ArrayProto
 	ctor := v.Ctor("Array", 1, arrayCtor, ap, vm.UndefVal())
 	v.Methods(ctor.Obj(), []vm.MethodSpec{
-		{Name: "isArray", Length: 1, Fn: arrayIsArray, BorrowsArgs: true},
+		{Name: "isArray", Length: 1, Fn: arrayIsArray, BorrowsArgs: true, Fast: arrayIsArrayFast},
 		{Name: "of", Length: 0, Fn: arrayOf},
 		{Name: "from", Length: 1, Fn: arrayFrom},
 	})
@@ -287,6 +287,13 @@ func arrayIsArray(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, err
 		return vm.BoolVal(v.IsArray(val)), nil
 	}
 	return vm.BoolVal(false), nil
+}
+
+// arrayIsArrayFast is Array.isArray's FastFn; it reads no conversion, so it
+// answers every call.
+func arrayIsArrayFast(v *vm.VM, _ vm.Value, args []vm.Value, out *vm.Value) bool {
+	*out = vm.BoolVal(v.IsArray(vm.Arg(args, 0)))
+	return true
 }
 
 func arrayOf(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
