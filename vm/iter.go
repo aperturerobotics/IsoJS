@@ -488,7 +488,8 @@ func (v *Vm) iterStepAs(it, next Value, collect bool) (val Value, ok bool, errVa
 
 	// Step the iterators the VM runs itself.
 	if next.Kind == KindUndef {
-		switch v.Heap.Get(it.Obj()).Kind {
+		obj := v.Heap.Get(it.Obj())
+		switch obj.Kind {
 		case ObjExoticIter:
 			if !v.hostIter(it.Obj()) {
 				val, ok = v.StepExoticIter(it.Obj())
@@ -496,7 +497,7 @@ func (v *Vm) iterStepAs(it, next Value, collect bool) (val Value, ok bool, errVa
 			}
 			return v.stepHostIter(it)
 		case ObjMapIter:
-			val, ok = v.StepMapIter(it.Obj())
+			val, ok = v.stepMapIter(obj)
 			return val, ok, nil
 		case ObjGenerator:
 			val, done, thrown := v.resumeGenerator(it.Obj(), 0, UndefValue(), !collect)
@@ -790,6 +791,7 @@ func (v *Vm) SizeHint(src Value) int {
 // its own, and the step that would make it longer than the array cap throws
 // without closing it.
 func (v *Vm) iterCollect(it, next Value, have int, byCall bool) ([]Value, *Value) {
+	// A generator spread inline collects through its own resumes.
 	if !byCall && v.collectsGenerator(it, next) {
 		return v.genCollect(it.Obj(), have)
 	}
@@ -802,6 +804,22 @@ func (v *Vm) iterCollect(it, next Value, have int, byCall bool) ([]Value, *Value
 			items = make([]Value, 0, n)
 		}
 	}
+
+	// A Map or Set iterator yielding keys or values runs no code to the
+	// end, so it drains in one pass over its table.
+	if next.IsUndef() && it.Kind == KindObj {
+		var full, drained bool
+		items, full, drained = v.drainMapIter(v.Heap.Get(it.Obj()), items, v.caps.arrayLen)
+		if full {
+			e := v.RangeError("Invalid array length")
+			return nil, &e
+		}
+		if drained {
+			return items, nil
+		}
+	}
+
+	// Step any other iterator one value at a time.
 	for {
 		val, ok, errVal := v.iterStepAs(it, next, true)
 		if errVal != nil {
