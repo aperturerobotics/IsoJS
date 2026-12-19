@@ -61,32 +61,43 @@ func (v *Vm) typedIndex(key Atom) (int, bool) {
 // typedGet reads element idx of typed array id with view b; an index at or
 // past the length, or past the end of the storage, reads undefined.
 func (v *Vm) typedGet(id Id, b *BytesView, idx int) Value {
-	// A numeric element decodes in place from the view's storage; a Uint8
-	// view, the common case Node Buffers share, skips the width switch.
-	if idx < 0 || idx >= b.Len {
-		return UndefValue()
-	}
-	if b.Elem == BytesElemUint8 {
-		buf := v.Heap.Get(b.Store).Storage()
-		if pos := b.Start + idx; pos < len(buf) {
-			return NumValue(float64(buf[pos]))
-		}
-		return UndefValue()
-	}
+	// A numeric element decodes through typedNum; a BigInt element
+	// allocates through the bytes built-in.
 	if b.Elem < BytesElemBigInt64 {
-		buf := v.Heap.Get(b.Store).Storage()
-		size := ElemSize(b.Elem)
-		if pos := b.Start + idx*size; pos+size <= len(buf) {
-			return NumValue(ReadElem(b.Elem, buf[pos:]))
+		if n, ok := v.typedNum(b, idx); ok {
+			return NumValue(n)
 		}
 		return UndefValue()
 	}
-
-	// A BigInt element allocates through the bytes built-in.
-	if v.TypedGet == nil {
+	if v.TypedGet == nil || idx < 0 || idx >= b.Len {
 		return UndefValue()
 	}
 	return v.TypedGet(v, id, idx)
+}
+
+// typedNum decodes element idx of the numeric view b, whose Elem is below
+// BytesElemBigInt64, and reports false for an index at or past the length
+// or past the end of the storage. It returns the number in a register: a
+// Value result returns in memory, where the caller's 16 byte copy of it
+// stalled on the narrow stores that built it (about a tenth of zq_typed).
+func (v *Vm) typedNum(b *BytesView, idx int) (float64, bool) {
+	// A Uint8 view, the common case Node Buffers share, skips the width
+	// switch.
+	if idx < 0 || idx >= b.Len {
+		return 0, false
+	}
+	buf := v.Heap.Get(b.Store).Storage()
+	if b.Elem == BytesElemUint8 {
+		if pos := b.Start + idx; pos < len(buf) {
+			return float64(buf[pos]), true
+		}
+		return 0, false
+	}
+	size := ElemSize(b.Elem)
+	if pos := b.Start + idx*size; pos+size <= len(buf) {
+		return ReadElem(b.Elem, buf[pos:]), true
+	}
+	return 0, false
 }
 
 // typedElemLeaf replaces the typed array in o with its element at index
@@ -96,17 +107,22 @@ func (v *Vm) typedGet(id Id, b *BytesView, idx int) Value {
 // execGetElem to decide. Like keyLeaf it is a small leaf the hot loop calls
 // with no program code run.
 func (v *Vm) typedElemLeaf(o *Value, key float64) bool {
-	// Only a numeric view at an in range index answers.
-	id := o.Obj()
-	b := typedView(v.Heap.Get(id))
+	// Only a numeric view at an integer index answers.
+	b := typedView(v.Heap.Get(o.Obj()))
 	if b == nil || b.Elem >= BytesElemBigInt64 {
 		return false
 	}
 	idx, ok := FastIndex(key)
-	if !ok || idx >= b.Len {
+	if !ok {
 		return false
 	}
-	*o = v.typedGet(id, b, idx)
+
+	// The element decodes in place, or the index is out of range.
+	n, ok := v.typedNum(b, idx)
+	if !ok {
+		return false
+	}
+	*o = NumValue(n)
 	return true
 }
 
@@ -126,10 +142,14 @@ func (v *Vm) typedElemRead(id Id, obj *Obj, key float64) *Value {
 		return nil
 	}
 	idx, ok := FastIndex(key)
-	if !ok || idx >= b.Len {
+	if !ok {
 		return nil
 	}
-	v.elemRead = v.typedGet(id, b, idx)
+	n, ok := v.typedNum(b, idx)
+	if !ok {
+		return nil
+	}
+	v.elemRead = NumValue(n)
 	return &v.elemRead
 }
 
@@ -150,28 +170,17 @@ func (v *Vm) typedWriteLeaf(objVal *Value, key float64, val *Value) bool {
 	if !ok || idx >= b.Len {
 		return false
 	}
-	return v.typedSet(objVal.Obj(), b, idx, *val) == nil
+	v.typedPutNum(b, idx, val.Num)
+	return true
 }
 
 // typedSet converts val to b's element type and writes it at idx. The
 // conversion runs, and may throw, even when idx is out of range and nothing
 // is written.
 func (v *Vm) typedSet(id Id, b *BytesView, idx int, val Value) *Value {
-	// A number written to a numeric view encodes in place; a Uint8 view,
-	// the common case Node Buffers share, skips the width switch.
-	if b.Elem == BytesElemUint8 && val.Kind == KindNum {
-		buf := v.Heap.Get(b.Store).Storage()
-		if pos := b.Start + idx; idx >= 0 && idx < b.Len && pos < len(buf) {
-			buf[pos] = ToU8(val.Num)
-		}
-		return nil
-	}
+	// A number written to a numeric view encodes in place.
 	if b.Elem < BytesElemBigInt64 && val.Kind == KindNum {
-		buf := v.Heap.Get(b.Store).Storage()
-		size := ElemSize(b.Elem)
-		if pos := b.Start + idx*size; idx >= 0 && idx < b.Len && pos+size <= len(buf) {
-			WriteElem(b.Elem, val.Num, buf[pos:])
-		}
+		v.typedPutNum(b, idx, val.Num)
 		return nil
 	}
 
@@ -185,6 +194,29 @@ func (v *Vm) typedSet(id Id, b *BytesView, idx int, val Value) *Value {
 		return &e
 	}
 	return nil
+}
+
+// typedPutNum encodes n as element idx of the numeric view b, whose Elem is
+// below BytesElemBigInt64; an index out of range, or past the end of the
+// storage, writes nothing. It takes the number rather than a Value, which
+// the register ABI passes in memory and the callee copies whole.
+func (v *Vm) typedPutNum(b *BytesView, idx int, n float64) {
+	// A Uint8 view, the common case Node Buffers share, skips the width
+	// switch.
+	if idx < 0 || idx >= b.Len {
+		return
+	}
+	buf := v.Heap.Get(b.Store).Storage()
+	if b.Elem == BytesElemUint8 {
+		if pos := b.Start + idx; pos < len(buf) {
+			buf[pos] = ToU8(n)
+		}
+		return
+	}
+	size := ElemSize(b.Elem)
+	if pos := b.Start + idx*size; pos+size <= len(buf) {
+		WriteElem(b.Elem, n, buf[pos:])
+	}
 }
 
 // canonicalNumeric reports whether key is a canonical numeric string, such
