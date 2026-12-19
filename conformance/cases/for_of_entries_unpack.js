@@ -87,6 +87,28 @@ Object.entries = saved
 for (const [k, v] of Object.entries(o)) s += k + v
 out.push(s)
 
+// A finished loop's storage serves the next one: nested loops, a break,
+// a smaller then a larger object, and a generator parked mid loop while
+// other loops finish.
+const big = {}
+for (let i = 0; i < 40; i++) big['b' + i] = i
+s = ''
+for (const [k, v] of Object.entries({ p: 1, q: 2 })) {
+  for (const [k2, v2] of Object.entries({ x: v, y: v * 10 })) s += k2 + v2
+  s += k + v + ';'
+}
+for (const [k, v] of Object.entries(big)) if (v > 2) break; else s += k
+for (const [k, v] of Object.entries({ m: 7 })) s += k + v
+let sum = 0
+for (const [k, v] of Object.entries(big)) sum += v
+s += sum
+const park = (function* () { for (const [k, v] of Object.entries(big)) yield k + v })()
+s += park.next().value
+for (const [k, v] of Object.entries(big)) sum -= v
+for (const [k, v] of Object.entries({ z: 9 })) s += k + v
+s += park.next().value + park.next().value + sum
+out.push(s)
+
 // Patching the array walk mid loop makes the later pairs unpack through
 // it.
 s = ''
