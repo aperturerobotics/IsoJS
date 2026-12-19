@@ -589,18 +589,24 @@ func TestLiteralPatternBindsFromStack(t *testing.T) {
 		}
 	}
 
-	// An assignment statement to plain names with silent stores fuses; one
-	// whose value is read, or with a const, possibly uninitialized, member
-	// or repeated target, keeps the walk.
-	_, _, f = compileF(t, "function f(x, y) { let a = 0, b = 0; [a, b] = [b, a]; return a + b; }")
-	if !hasOp(f, OpJumpIfUnwalked) {
-		t.Fatalf("swap did not fuse: %+v", f.Code)
+	// An assignment statement to plain names with silent stores or plain
+	// members fuses; one whose value is read, or with a const, possibly
+	// uninitialized or repeated name target, keeps the walk.
+	fused := []string{
+		"function f(x, y) { let a = 0, b = 0; [a, b] = [b, a]; return a + b; }",
+		"function f(x, o) { let a = 0; [a, o.b] = [x, x]; return a; }",
+		"function f(a, i) { [a[i], a[i + 1]] = [a[i + 1], a[i]]; }",
+	}
+	for _, src := range fused {
+		_, _, f := compileF(t, src)
+		if !hasOp(f, OpJumpIfUnwalked) {
+			t.Fatalf("%q did not fuse: %+v", src, f.Code)
+		}
 	}
 	walked := []string{
 		"function f(x) { let a = 0, b = 0; return [a, b] = [x, x]; }",
 		"function f(x) { let a = 0; const b = 0; [a, b] = [x, x]; return a; }",
 		"function f(x) { let a = 0; [a, b] = [x, x]; let b = 0; return a + b; }",
-		"function f(x, o) { let a = 0; [a, o.b] = [x, x]; return a; }",
 		"function f(x) { let a = 0; [a, a] = [x, x]; return a; }",
 	}
 	for _, src := range walked {
