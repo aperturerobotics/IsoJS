@@ -182,9 +182,10 @@ func (m *matcher) widen(s string) {
 	m.subject.units = m.wide
 }
 
-// spareWideCap bounds the widened units a spare matcher keeps, 128 KB, as
-// spareBacktrackCap bounds its backtrack stack.
-const spareWideCap = 1 << 16
+// SpareWideCap bounds the widened units a spare matcher keeps, 128 KB, as
+// spareBacktrackCap bounds its backtrack stack. ScanASCII over text of at
+// most this many bytes widens into the kept buffer without allocating.
+const SpareWideCap = 1 << 16
 
 // spareBacktrackCap bounds the backtrack stack a spare matcher keeps, about
 // 1.2 MB, so one pathological search does not pin its peak for the program's
@@ -198,7 +199,7 @@ func putMatcher(m *matcher) {
 	if cap(m.bts) > spareBacktrackCap {
 		m.bts = nil
 	}
-	if cap(m.wide) > spareWideCap {
+	if cap(m.wide) > SpareWideCap {
 		m.wide = nil
 	}
 	m.prog.spare.Store(m)

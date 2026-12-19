@@ -4,6 +4,7 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf8"
+	"unsafe"
 
 	"github.com/aperturerobotics/isojs/regex"
 	jsvm "github.com/aperturerobotics/isojs/vm"
@@ -112,10 +113,14 @@ func lineTerminatorAt(s string, i int) (string, int) {
 // subject is a string prepared for matching by UTF-16 code units.
 type subject struct {
 	text string
-	// units are the text's code units, nil for a short ASCII text, whose
-	// bytes are its units; n is their count either way.
+	// units are the text's code units, nil for ASCII text, whose bytes are
+	// its units, until a search of a long ASCII string decodes them through
+	// atoms; n is their count either way.
 	units []uint16
 	n     int
+	// atoms is the string table holding input, set for a long ASCII string
+	// value whose units find decodes on first use.
+	atoms *jsvm.Strings
 	// ascii is set when text is all ASCII, so a code unit offset is also a
 	// byte offset into it.
 	ascii bool
@@ -136,8 +141,22 @@ func (s *subject) inputVal(v *jsvm.Vm) jsvm.Value {
 }
 
 // textVal returns the subject's text in code units [a, b) as a string
-// value. A slice of ASCII text is ASCII, so it needs no WTF-8 or mark scan.
+// value. A slice of ASCII text is ASCII, so it needs no WTF-8 or mark scan,
+// and a part of it is copied straight from the subject's bytes into the
+// string table's text block, so it allocates no Go string of its own and
+// does not keep the subject alive.
 func (s *subject) textVal(v *jsvm.Vm, a, b int) jsvm.Value {
+	// Copy a part of ASCII text from the subject's bytes, which
+	// ASCIIBytesVal only reads.
+	if s.ascii {
+		a, b = min(a, s.n), min(b, s.n)
+		if a < b && b-a < s.n {
+			t := s.text[a:b]
+			return v.ASCIIBytesVal(unsafe.Slice(unsafe.StringData(t), len(t)))
+		}
+	}
+
+	// Anything else takes the slice: the whole text, empty, or wide units.
 	t := s.slice(a, b)
 	if s.ascii {
 		return v.ASCIIStringVal(t)
@@ -176,10 +195,13 @@ func arrayOfValueList(v *jsvm.Vm, l *[]jsvm.Value) jsvm.Value {
 
 // liveSubject prepares text s of the value x for matching. A short ASCII
 // text keeps no units: the matcher widens its bytes into an array of its
-// own, so a test or exec on a new short string allocates nothing. Otherwise,
-// when x is a string, its units come from the table's one entry subject
-// cache, which a loop of exec or test over one long string fills once
-// instead of widening the whole text on every call; other values widen s.
+// own, so a test or exec on a new short string allocates nothing. A long
+// ASCII string value keeps none either until a search needs them: a scan
+// widens the bytes into its pooled matcher, and find decodes them from the
+// table's one entry subject cache. Otherwise, when x is a string, its units
+// come from that cache, which a loop of exec or test over one long string
+// fills once instead of widening the whole text on every call; other
+// values widen s.
 // The cached units are never written, as no subject writes its units. It
 // inlines, so a subject that stays in its caller's frame stays off the
 // heap.
@@ -198,6 +220,11 @@ func subjectOf(v *jsvm.Vm, x jsvm.Value, s string) subject {
 	// whether it is ASCII once measured.
 	if len(s) <= shortSubject && (x.Kind == jsvm.KindStr && v.Atoms.ASCII(x.Str()) || x.Kind != jsvm.KindStr && isASCII(s)) {
 		return subject{text: s, n: len(s), ascii: true, input: x}
+	}
+
+	// A long ASCII string value defers its units to the first search.
+	if x.Kind == jsvm.KindStr && v.Atoms.ASCII(x.Str()) {
+		return subject{text: s, n: len(s), ascii: true, input: x, atoms: &v.Atoms}
 	}
 
 	// Anything else is decoded, a string value through the subject cache.
@@ -265,19 +292,35 @@ func (s *subject) advance(i int, fullUnicode bool) int {
 
 // find returns the leftmost match of re at or after the code unit start,
 // with its ranges in groups when they fit, as Regex.FindIn does.
+// A long ASCII string decodes its units through the subject cache on its
+// first find, since FindInASCII would widen the whole text on every call.
 func (s *subject) find(re *Regex, start int, groups []Range) (Match, bool) {
+	s.decodeLong(shortSubject)
 	if s.units == nil {
 		return re.FindInASCII(s.text, start, groups)
 	}
 	return re.FindIn(s.units, start, groups)
 }
 
-// scan starts a scan of re over the subject, as Regex.Scan does.
+// scan starts a scan of re over the subject, as Regex.Scan does. ASCII text
+// that fits the pooled matcher's kept buffer widens there, which allocates
+// nothing once the pool holds a buffer; longer text decodes through the
+// subject cache, so repeated scans of one string decode it once.
 func (s *subject) scan(re *Regex) regex.Scanner {
+	s.decodeLong(regex.SpareWideCap)
 	if s.units == nil {
 		return re.ScanASCII(s.text)
 	}
 	return re.Scan(s.units)
+}
+
+// decodeLong fills the units of an ASCII string value longer than limit
+// from the subject cache. Other subjects already hold their units or match
+// from their bytes.
+func (s *subject) decodeLong(limit int) {
+	if s.units == nil && s.atoms != nil && s.n > limit {
+		s.units = s.atoms.MatchUnits(s.input.Str())
+	}
 }
 
 // ---------- String methods taking a pattern ----------
