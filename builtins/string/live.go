@@ -427,6 +427,12 @@ func installLiveString(v *jsvm.Vm) {
 	specs := make([]jsvm.MethodSpec, len(methods))
 	for i, m := range methods {
 		specs[i] = jsvm.MethodSpec{Name: m.name, Length: m.length, Fn: strMethod(m.name, m.body), BorrowsArgs: true}
+		switch {
+		case textOnly[m.name]:
+			specs[i].Fast = textFast(m.body)
+		case m.name == "toString" || m.name == "valueOf":
+			specs[i].Fast = lIdentityFast
+		}
 		if m.body == nil {
 			specs[i].Fn = unitMethod(m.name, unitBodies[m.name])
 			specs[i].Fast = unitFast[m.name]
@@ -497,6 +503,49 @@ func caseBody(full func(string) string, lo, hi byte) strBody {
 
 // lIdentity is toString and valueOf: the receiver's text, the receiver
 // itself when it is a string.
+// textOnly names the String methods whose bodies read only the
+// receiver's text, ignore every argument, and never throw.
+var textOnly = map[string]bool{
+	"toLowerCase": true, "toUpperCase": true,
+	"toLocaleLowerCase": true, "toLocaleUpperCase": true,
+	"trim": true, "trimStart": true, "trimLeft": true, "trimEnd": true, "trimRight": true,
+	"isWellFormed": true, "toWellFormed": true,
+}
+
+// textFast returns a textOnly body as a FastFn for a string receiver,
+// whose text reads without calling JavaScript or throwing and spends no
+// fuel, as strMethod reads it; any other receiver declines to the host
+// function. toString and valueOf return a string receiver itself, so
+// lIdentityFast answers them without reading its text.
+func textFast(body strBody) jsvm.FastFn {
+	return func(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+		// Read a string receiver's text and run the body over it.
+		if this.Kind != jsvm.KindStr {
+			return false
+		}
+		s, err := ltext(v, this)
+		if err != nil {
+			return false
+		}
+		r, err := body(v, jsvm.Conversions{}, this, s, args)
+		if err != nil {
+			return false
+		}
+		*out = r
+		return true
+	}
+}
+
+// lIdentityFast answers toString and valueOf on a string receiver, which
+// is its own result; any other receiver declines to lIdentity's method.
+func lIdentityFast(_ *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, out *jsvm.Value) bool {
+	if this.Kind != jsvm.KindStr {
+		return false
+	}
+	*out = this
+	return true
+}
+
 func lIdentity(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, _ []jsvm.Value) (jsvm.Value, error) {
 	return same(v, recv, s, s), nil
 }
