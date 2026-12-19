@@ -494,7 +494,8 @@ const (
 	OpDestructElem
 	// OpObjRest collects the rest properties of src not among the A keys above it: src k1..kn -> rest.
 	OpObjRest
-	// OpObjectSpread copies the top's own enumerable properties into the object under it.
+	// OpObjectSpread copies the top's own enumerable properties into the object under it,
+	// leaving room for A more properties the literal defines after it.
 	OpObjectSpread
 	// OpToKey converts the top to a property key, so a key read and written converts once.
 	OpToKey

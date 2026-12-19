@@ -397,7 +397,8 @@ const (
 	OpSetElemLocalOff
 	// OpArraySpread appends the iterated top to the array under it.
 	OpArraySpread
-	// OpObjectSpread copies the top's own enumerable properties into the object under it.
+	// OpObjectSpread copies the top's own enumerable properties into the object under it,
+	// leaving room for A more properties the literal defines after it.
 	OpObjectSpread
 	// OpCallSpread calls with the arguments above the callee and receiver,
 	// their count on top: f this args.. count -> result.
