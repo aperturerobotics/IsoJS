@@ -10,7 +10,8 @@ import (
 )
 
 // textBuf collects serialized text. A write that fits extends the slice by
-// reslicing it in place, which stores only its length: strings.Builder
+// reslicing it in place, which stores only its length (an append into the
+// field stores its pointer as well): strings.Builder
 // assigns its buffer pointer on every write, a write barrier whenever the
 // collector is marking, and the VM heap keeps it marking for much of a
 // large serialization. Only growth stores the pointer. The zero textBuf is
@@ -57,11 +58,16 @@ func (t *textBuf) grow(n int) {
 
 // WriteString appends s.
 func (t *textBuf) WriteString(s string) {
-	// As in WriteByte, the append after the check stores just the length.
-	if cap(t.b)-len(t.b) < len(s) {
+	// Reslice over the room the check ensures, as writeQuoted does: a
+	// reslice of the field into itself stores just the length. An append
+	// would store the pointer too, paying the write barrier, since its grow
+	// and copy paths join before the store.
+	n := len(t.b)
+	if cap(t.b)-n < len(s) {
 		t.grow(len(s))
 	}
-	t.b = append(t.b, s...)
+	t.b = t.b[:n+len(s)]
+	copy(t.b[n:], s)
 }
 
 // Write appends p; it never fails, and satisfies io.Writer for fmt.
@@ -72,12 +78,13 @@ func (t *textBuf) Write(p []byte) (int, error) {
 
 // WriteByte appends c; it never fails.
 func (t *textBuf) WriteByte(c byte) error {
-	// Grow only when full. An append assigned back to its own slice stores
-	// just the length when it fits, which it always does after the check.
-	if len(t.b) == cap(t.b) {
+	// Grow only when full, then reslice as WriteString does.
+	n := len(t.b)
+	if n == cap(t.b) {
 		t.grow(1)
 	}
-	t.b = append(t.b, c)
+	t.b = t.b[:n+1]
+	t.b[n] = c
 	return nil
 }
 
