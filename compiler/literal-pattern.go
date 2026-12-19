@@ -323,3 +323,65 @@ func (c *bytecodeCompiler) bindLiteralObject(p *ObjectPattern, o *ObjectExpr, is
 	}
 	return nil
 }
+
+// unpackable reports whether bindUnpacked may bind array pattern p: it has
+// at most maxLiteralPattern elements, each a hole or a plain name with no
+// default, and no rest. Binding such a name is a local, cell or upvalue
+// store, which runs no code, so nothing between two steps of the walk can
+// observe or change the array.
+func (c *bytecodeCompiler) unpackable(p *ArrayPattern) bool {
+	// Take a bounded pattern of holes and plain names.
+	if len(p.Elems) == 0 || len(p.Elems) > maxLiteralPattern {
+		return false
+	}
+	for _, el := range p.Elems {
+		if el.Rest || el.Default != nil {
+			return false
+		}
+		if el.Pattern == nil {
+			continue
+		}
+		if _, ok := el.Pattern.(*IdentPattern); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// bindUnpacked binds the value on the stack to array pattern p, as
+// unpackable admits it, without an iterator record while the value is a
+// plain array the VM walks: OpUnpackArray replaces the array with its
+// first elements, last first, and each name pops its element in pattern
+// order. Walking such an array reads its elements and calls nothing,
+// spends no fuel and closes doing nothing, and a store runs no code, so
+// reading every element before the first store reads the same values. Any
+// other value, or a patched protocol, jumps to the generic walk.
+//
+// The fused form saves the record, its try region and the steps: one
+// instruction plus one store per name instead of about nine instructions.
+func (c *bytecodeCompiler) bindUnpacked(p *ArrayPattern, isInit bool) *CompileError {
+	// Unpack the array, then bind each element in pattern order.
+	c.pos = p.Sp.Start
+	slow := c.emit(Op{Code: OpUnpackArray, B: uint32(len(p.Elems))})
+	for _, el := range p.Elems {
+		if el.Pattern == nil {
+			c.pos = p.Sp.Start
+			c.emit(Op{Code: OpPop})
+			continue
+		}
+		c.pos = el.Sp.Start
+		if err := c.bindPattern(el.Pattern, isInit); err != nil {
+			return err
+		}
+	}
+	c.pos = p.Sp.Start
+	done := c.emit(Op{Code: OpJump})
+
+	// Any other value walks through the iterator protocol.
+	c.patch(slow)
+	if err := c.bindArrayPattern(p, isInit); err != nil {
+		return err
+	}
+	c.patch(done)
+	return nil
+}

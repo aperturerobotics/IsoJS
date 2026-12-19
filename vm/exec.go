@@ -1942,7 +1942,7 @@ func (v *Vm) execOp(f *Frame, op *Op, resumable bool) execStatus {
 	// Control flow.
 	case OpJump, OpJumpIfFalse, OpJumpIfTrue, OpJumpIfFalseKeep, OpJumpIfTrueKeep,
 		OpJumpIfNotNullishKeep, OpJumpIfNotUndef, OpJumpNullish, OpJumpUnless, OpJumpUnlessI,
-		OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal, OpJumpIfUnwalked:
+		OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal, OpJumpIfUnwalked, OpUnpackArray:
 		return v.execJumpOp(f, op, resumable)
 
 	// Objects, arrays, properties, and strings.
@@ -2884,6 +2884,8 @@ func (v *Vm) execJumpOp(f *Frame, op *Op, resumable bool) execStatus {
 		take = v.top().Kind != KindUndef
 	case OpJumpIfUnwalked:
 		take = !v.arraysWalked()
+	case OpUnpackArray:
+		take = !v.unpackArray(int(op.B))
 	case OpJumpNullish:
 		k := v.pop().Kind
 		take = (k == KindNull || k == KindUndef) != (op.B != 0)

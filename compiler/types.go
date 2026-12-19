@@ -808,6 +808,11 @@ const (
 	// is. An array pattern bound from an array literal binds the elements
 	// straight from the stack until then, as walking the literal would.
 	OpJumpIfUnwalked
+	// OpUnpackArray replaces the array on the stack with its first B
+	// elements, the first on top, undefined past its end, when it is a
+	// plain array the VM walks; otherwise it jumps to A and leaves the
+	// stack as it is. An array pattern of plain names binds from it.
+	OpUnpackArray
 )
 
 // RestArgs in OpRest's Flags pushes the extra arguments and their count, as
