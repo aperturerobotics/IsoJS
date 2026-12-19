@@ -62,6 +62,18 @@ func (v *Vm) execBigBinary(code OpCode, a, b Value) (res Value, errVal *Value, h
 		e := v.TypeError(bigMix)
 		return Value{}, &e, true
 	}
+
+	// Operands that fit an int64 compute without big.Int when the result
+	// fits too.
+	if x, ok := v.bigInt64Of(a); ok {
+		if y, ok := v.bigInt64Of(b); ok {
+			if r, ok := int64Arith(code, x, y); ok {
+				return v.bigInt64(r), nil, true
+			}
+		}
+	}
+
+	// Anything else computes in big.Int.
 	n, msg, rangeErr := bigArith(code, v.BigOf(a).Int(), v.BigOf(b).Int())
 	if msg != "" {
 		var e Value
@@ -73,6 +85,61 @@ func (v *Vm) execBigBinary(code OpCode, a, b Value) (res Value, errVal *Value, h
 		return Value{}, &e, true
 	}
 	return v.bigVal(n), nil, true
+}
+
+// bigInt64Of returns the value of BigInt val when it fits an int64: an
+// inline value, or a heap object whose value does.
+func (v *Vm) bigInt64Of(val Value) (int64, bool) {
+	id := val.Obj()
+	if n, ok := InlineBig(id); ok {
+		return n, true
+	}
+	if o := v.Obj(id); o != nil {
+		if n := o.BigInt(); n != nil && n.IsInt64() {
+			return n.Int64(), true
+		}
+	}
+	return 0, false
+}
+
+// int64Arith computes x op y for BigInt operands that fit an int64. It
+// reports false when the result would not fit, when op is one it leaves
+// to bigArith (shifts, exponentiation, unsigned shift), and for division
+// by zero, so bigArith makes the error. Go's / and % truncate toward zero
+// as BigInt division does, and its &, | and ^ on two's complement int64s
+// agree with BigInt's infinite two's complement.
+func int64Arith(code OpCode, x, y int64) (int64, bool) {
+	switch code {
+	case OpAdd:
+		r := x + y
+		return r, (x^r)&(y^r) >= 0
+	case OpSub:
+		r := x - y
+		return r, (x^y)&(x^r) >= 0
+	case OpMul:
+		if x == 0 || y == 0 {
+			return 0, true
+		}
+		r := x * y
+		return r, r/y == x && !(x == -1 && y == math.MinInt64) && !(y == -1 && x == math.MinInt64)
+	case OpDiv:
+		if y == 0 || (x == math.MinInt64 && y == -1) {
+			return 0, false
+		}
+		return x / y, true
+	case OpMod:
+		if y == 0 {
+			return 0, false
+		}
+		return x % y, true
+	case OpBitAnd:
+		return x & y, true
+	case OpBitOr:
+		return x | y, true
+	case OpBitXor:
+		return x ^ y, true
+	}
+	return 0, false
 }
 
 // bigArith computes x op y. On failure it returns the error message and

@@ -415,8 +415,8 @@ type Vm struct {
 	// ResumableRun lets the next top-level Run stop at a back-edge and continue later.
 	ResumableRun bool
 
-	// bigints interns BigInt objects by decimal value.
-	bigints map[string]Id
+	// bigints interns heap BigInt objects by value (bigKeyOf).
+	bigints map[bigKey]Id
 	// BigIntStore holds the BigInt interning table owned by builtins/bigint.
 	BigIntStore any
 	// HeapMeter tracks allocation against Limits.MaxHeapBytes, if set.
@@ -549,7 +549,7 @@ func assemble(host RunHost, limits Limits, atoms Strings) *Vm {
 		Limits:  limits,
 		Start:   time.Now(),
 		Rng:     seed | 1,
-		bigints: make(map[string]Id),
+		bigints: make(map[bigKey]Id),
 
 		forInSpare: NoID,
 		// No getter runs for a read yet.
@@ -702,12 +702,18 @@ func (v *Vm) Load(program *Program) {
 
 // bigVal returns the interned BigInt value for n: each distinct value has one object.
 func (v *Vm) bigVal(n *big.Int) Value {
-	// A nil BigInt is zero, and a value already interned returns its existing
-	// object.
+	// A nil BigInt is zero. A value in the inline range is stored in the
+	// Value itself, as BigVal and builtins/bigint store it, so a small
+	// value has one representation whichever path made it.
 	if n == nil {
-		n = new(big.Int)
+		return bigInlineValue(0)
 	}
-	key := n.String()
+	if n.IsInt64() {
+		return v.bigInt64(n.Int64())
+	}
+
+	// A value already interned returns its existing object.
+	key := bigKey{text: n.String()}
 	if id, ok := v.bigints[key]; ok {
 		return BigValue(id)
 	}
@@ -716,6 +722,53 @@ func (v *Vm) bigVal(n *big.Int) Value {
 	id := v.Alloc(obj)
 	v.bigints[key] = id
 	return BigValue(id)
+}
+
+// bigInt64 returns the BigInt Value of x: inline in its range, and
+// otherwise the interned heap object, made on first use.
+func (v *Vm) bigInt64(x int64) Value {
+	// A small value is the Value itself.
+	if x >= bigInlineMin && x <= bigInlineMax {
+		return bigInlineValue(x)
+	}
+
+	// A larger one reuses its interned object or makes it.
+	key := bigKey{small: x}
+	if id, ok := v.bigints[key]; ok {
+		return BigValue(id)
+	}
+	obj := NewObj(NoID, ObjBigInt)
+	obj.SetBigInt(big.NewInt(x))
+	id := v.Alloc(obj)
+	v.bigints[key] = id
+	return BigValue(id)
+}
+
+// bigKey is a BigInt's intern key: the value itself when it fits an int64,
+// so the common case hashes one word, and its decimal text otherwise.
+type bigKey struct {
+	small int64
+	text  string
+}
+
+// bigKeyOf returns n's intern key.
+func bigKeyOf(n *big.Int) bigKey {
+	if n.IsInt64() {
+		return bigKey{small: n.Int64()}
+	}
+	return bigKey{text: n.String()}
+}
+
+// bigInlineMin and bigInlineMax bound the BigInts a Value stores inline.
+const (
+	bigInlineMin = -(1 << 30)
+	bigInlineMax = 1<<30 - 1
+)
+
+// bigInlineValue returns the inline BigInt Value of x, which must lie in
+// [bigInlineMin, bigInlineMax].
+func bigInlineValue(x int64) Value {
+	return BigValue(BigInline | Id(uint32(x))&^BigInline)
 }
 
 // ---------- allocation ----------

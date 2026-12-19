@@ -89,7 +89,9 @@ func TestAPISameValue(t *testing.T) {
 	b2 := v.BigVal(BigSmall(5))
 	b3 := v.BigVal(BigSmall(6))
 	bi1 := v.bigVal(big.NewInt(5))
-	bi2 := v.bigVal(big.NewInt(5))
+	huge := new(big.Int).Lsh(big.NewInt(1), 80)
+	bh1 := v.bigVal(huge)
+	bh2 := v.bigVal(new(big.Int).Set(huge))
 
 	if SameValue(NumVal(1), BoolVal(true)) {
 		t.Fatal("mismatched kinds must not be SameValue")
@@ -97,7 +99,9 @@ func TestAPISameValue(t *testing.T) {
 	if !SameValue(nan, nan) || SameValue(negZero, NumVal(0)) || !SameValue(NumVal(2), NumVal(2)) {
 		t.Fatal("SameValue number cases failed")
 	}
-	if !SameValue(b1, b2) || SameValue(b1, b3) || !SameValue(bi1, bi2) || SameValue(b1, bi1) {
+	// bigVal canonicalizes small values to the inline form, and interns
+	// larger ones, so equal values share one id either way.
+	if !SameValue(b1, b2) || SameValue(b1, b3) || !SameValue(b1, bi1) || !SameValue(bh1, bh2) || SameValue(b1, bh1) {
 		t.Fatal("SameValue bigint cases failed")
 	}
 	if !SameValue(StrVal(s1), StrVal(s1)) || SameValue(StrVal(s1), StrVal(s2)) {
