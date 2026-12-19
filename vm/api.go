@@ -811,7 +811,8 @@ func (v *Vm) RunJobs() error {
 		if v.gc.wanted {
 			v.safePoint()
 		}
-		v.runJob(v.Jobs.Take())
+		var thrown Value
+		v.runJob(v.Jobs.Take(), &thrown)
 		v.Jobs.Release()
 		if v.Fatal != nil {
 			return fmt.Errorf("%s", v.Fatal.Message)
@@ -863,7 +864,8 @@ func (v *Vm) RunJobsUntil(p Value) error {
 				return v.Throw(*errVal)
 			}
 		}
-		v.runJob(job)
+		var thrown Value
+		v.runJob(job, &thrown)
 		v.Jobs.Release()
 		if v.Fatal != nil {
 			return fmt.Errorf("%s", v.Fatal.Message)
