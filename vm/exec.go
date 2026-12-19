@@ -1423,6 +1423,9 @@ func (v *Vm) runFrames(resumable bool) bool {
 			callee := v.Stack[fpos]
 			if callee.Kind == KindObj && v.budget > 1 && v.progDepth() <= MaxDepth {
 				cObj := v.Heap.Get(callee.Obj())
+				if cObj.Kind != ObjClosure {
+					cObj, argc = v.unwrapCall(cObj, fpos, argc)
+				}
 				if cObj.Kind == ObjClosure && cObj.Closure() != nil && cObj.Closure().Proto.inlineCall() {
 					v.budget--
 					proto := cObj.Closure().Proto
@@ -1430,18 +1433,12 @@ func (v *Vm) runFrames(resumable bool) bool {
 						v.Stack[fpos+1] = cObj.Closure().This
 					}
 					params := int(proto.Params)
-					locals := int(proto.Locals)
-					if locals < params {
-						locals = params
-					}
+					locals := max(int(proto.Locals), params)
 					var extra []Value
 					if argc > params {
 						extra = v.dropExtraArgs(proto, fpos+2, params, argc)
 					}
-					need := fpos + 2 + locals
-					for len(v.Stack) < need {
-						v.Stack = append(v.Stack, Value{Kind: KindUndef})
-					}
+					v.padStack(fpos + 2 + locals)
 					nf := v.takeFrame()
 					if nf.Func != proto {
 						nf.Func = proto
@@ -4409,25 +4406,117 @@ func (v *Vm) execCall(fpos, argc int) execStatus {
 // saves the host call, the argument copy and the nested run; a throw in the
 // closure unwinds through this frame's handlers as the native's would.
 func (v *Vm) execFunctionCall(fpos, argc int) (execStatus, bool) {
-	// Take only a plain closure receiver below the native depth limit.
+	// Take a plain closure receiver.
 	f := v.Stack[fpos+1]
 	if !v.handsOn(f) {
 		return execContinue, false
 	}
+	return v.handOnCall(f.Obj(), fpos, v.callArgs(fpos, argc)), true
+}
 
-	// Drop call's slot, so the closure, its receiver and the rest of the
-	// arguments sit where a call of the closure has them; without
-	// arguments the receiver is undefined.
+// callArgs drops the slot of Function.prototype.call at fpos with argc
+// arguments, so the function it was called on, its receiver and the rest
+// of the arguments sit where a call of that function has them, and returns
+// their count; without arguments the receiver is undefined.
+func (v *Vm) callArgs(fpos, argc int) int {
+	// Shift the function and the rest down over call's slot.
 	n := len(v.Stack)
 	copy(v.Stack[fpos:], v.Stack[fpos+1:])
 	if argc == 0 {
 		v.Stack[n-1] = UndefValue()
-	} else {
-		v.Stack = v.Stack[:n-1]
-		argc--
+		return 0
+	}
+	v.Stack = v.Stack[:n-1]
+	return argc - 1
+}
+
+// applyArgs is callArgs for Function.prototype.apply, when its argument
+// list is absent, undefined, null or an array that is not sparse: the lists
+// the native reads without running any program code, an array's holes as
+// undefined. It puts the function and its receiver where a call of it has
+// them, then the list's items as its arguments, and returns their count.
+// For any other list, such as an array-like object whose reads may run
+// getters, it reports false and leaves the stack untouched.
+func (v *Vm) applyArgs(fpos, argc int) (int, bool) {
+	// Take only a list read without program code.
+	var items []Value
+	if argc >= 2 {
+		switch a := v.Stack[fpos+3]; a.Kind {
+		case KindUndef, KindNull:
+		case KindObj:
+			o := v.Heap.Get(a.Obj())
+			if o.Kind != ObjArray || o.Flags&FlagSparse != 0 {
+				return 0, false
+			}
+			items = o.Items
+		default:
+			return 0, false
+		}
 	}
 
-	return v.handOnCall(f.Obj(), fpos, argc), true
+	// Place the function, its receiver and the items.
+	this := UndefValue()
+	if argc >= 1 {
+		this = v.Stack[fpos+2]
+	}
+	v.Stack[fpos], v.Stack[fpos+1] = v.Stack[fpos+1], this
+	v.Stack = v.Stack[:fpos+2]
+	for _, it := range items {
+		if it.IsUninit() {
+			it = UndefValue()
+		}
+		v.Stack = append(v.Stack, it)
+	}
+	return len(items), true
+}
+
+// padStack grows the stack to n slots with undefined. It is its own
+// function, though inlined, because the compiler counts runFrames's size
+// before inlining, and runFrames must stay under the big function size.
+func (v *Vm) padStack(n int) {
+	for len(v.Stack) < n {
+		v.Stack = append(v.Stack, Value{Kind: KindUndef})
+	}
+}
+
+// unwrapCall turns the hot loop's call of obj at fpos with argc
+// arguments, when obj is Function.prototype.call or apply, into a call of
+// its receiver, as execFunctionCall and execFunctionApply do, provided that
+// receiver is a closure the loop pushes inline and the budget covers the
+// native's NativeFuel without running out. It spends the fuel as
+// handOnCall's spend would and returns the receiver's object and argument
+// count, leaving the frame's one step to the loop. Otherwise it changes
+// nothing and returns obj and argc, so the cold step runs.
+func (v *Vm) unwrapCall(obj *Obj, fpos, argc int) (*Obj, int) {
+	// Take only call or apply with a closure the loop inlines, below the
+	// native depth limit and with fuel to spare.
+	id := v.Stack[fpos].Obj()
+	if obj.Kind != ObjNative || (id != v.Realm.FunctionCall && id != v.Realm.FunctionApply) {
+		return obj, argc
+	}
+	f := v.Stack[fpos+1]
+	if f.Kind != KindObj || v.nativeDepth >= MaxNativeDepth || v.budget <= NativeFuel+1 {
+		return obj, argc
+	}
+	fObj := v.Heap.Get(f.Obj())
+	if fObj.Kind != ObjClosure || !fObj.Closure().Proto.inlineCall() {
+		return obj, argc
+	}
+
+	// Place the arguments, then spend the native's fuel; the budget stays
+	// above the frame's step.
+	if id == v.Realm.FunctionCall {
+		argc = v.callArgs(fpos, argc)
+	} else {
+		n, ok := v.applyArgs(fpos, argc)
+		if !ok {
+			return obj, argc
+		}
+		argc = n
+	}
+	v.budget -= NativeFuel
+	v.Host.Meter.Fuel += NativeFuel
+	return fObj, argc
 }
 
 // execFunctionApply is execFunctionCall for Function.prototype.apply, when
@@ -4441,36 +4530,11 @@ func (v *Vm) execFunctionApply(fpos, argc int) (execStatus, bool) {
 	if !v.handsOn(f) {
 		return execContinue, false
 	}
-	var items []Value
-	if argc >= 2 {
-		switch a := v.Stack[fpos+3]; a.Kind {
-		case KindUndef, KindNull:
-		case KindObj:
-			o := v.Heap.Get(a.Obj())
-			if o.Kind != ObjArray || o.Flags&FlagSparse != 0 {
-				return execContinue, false
-			}
-			items = o.Items
-		default:
-			return execContinue, false
-		}
+	n, ok := v.applyArgs(fpos, argc)
+	if !ok {
+		return execContinue, false
 	}
-
-	// Put the closure and its receiver where a call of it has them, then
-	// the list's items as its arguments.
-	this := UndefValue()
-	if argc >= 1 {
-		this = v.Stack[fpos+2]
-	}
-	v.Stack[fpos], v.Stack[fpos+1] = f, this
-	v.Stack = v.Stack[:fpos+2]
-	for _, it := range items {
-		if it.IsUninit() {
-			it = UndefValue()
-		}
-		v.Stack = append(v.Stack, it)
-	}
-	return v.handOnCall(f.Obj(), fpos, len(items)), true
+	return v.handOnCall(f.Obj(), fpos, n), true
 }
 
 // handsOn reports whether Function.prototype.call or apply may run f in
