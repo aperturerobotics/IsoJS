@@ -1422,9 +1422,9 @@ func (v *Vm) runFrames(resumable bool) bool {
 				if cObj.Kind != ObjClosure {
 					cObj, argc = v.unwrapCall(cObj, fpos, argc)
 					if cObj.Kind == ObjNative {
-						// A native callee goes straight to the call
-						// instruction, skipping the cold path's dispatch.
-						st = v.execCallInstruction(argc)
+						// A native callee runs from here, skipping the cold
+						// path's dispatch and a second lookup of cObj.
+						st = v.execNativeCall(cObj, fpos, argc)
 						goto settle
 					}
 				}
@@ -4344,23 +4344,34 @@ func (v *Vm) execCallInstruction(argc int) execStatus {
 	fpos := len(v.Stack) - argc - 2
 	if c := v.Stack[fpos]; c.Kind == KindObj {
 		if o := v.Heap.Get(c.Obj()); o.Kind == ObjNative {
-			if nd := o.Native(); nd.Host != nil && nd.BorrowsArgs {
-				n := len(v.Stack)
-				this, args := v.Stack[fpos+1], v.Stack[fpos+2:n:n]
-
-				// A fast path writes its result over the callee's slot,
-				// below the arguments it reads, and spends the call's fuel.
-				if f := nd.Fast; f != nil && f(v, this, args, &v.Stack[fpos]) {
-					v.Stack = v.Stack[:fpos+1]
-					v.nativeSpent()
-					return execContinue
-				}
-				v.Stack = v.Stack[:fpos]
-				return v.callHostOp(nd.Host, c.Obj(), this, args)
-			}
+			return v.execNativeCall(o, fpos, argc)
 		}
 	}
 	return v.execCall(fpos, argc)
+}
+
+// execNativeCall is execCallInstruction for the native o, which the callee
+// slot at fpos holds, with argc arguments above its receiver. The hot call
+// case calls it with the object it already looked up.
+func (v *Vm) execNativeCall(o *Obj, fpos, argc int) execStatus {
+	// Only a host function that borrows its arguments runs here.
+	nd := o.Native()
+	if nd.Host == nil || !nd.BorrowsArgs {
+		return v.execCall(fpos, argc)
+	}
+	n := len(v.Stack)
+	this, args := v.Stack[fpos+1], v.Stack[fpos+2:n:n]
+
+	// A fast path writes its result over the callee's slot, below the
+	// arguments it reads, and spends the call's fuel.
+	if f := nd.Fast; f != nil && f(v, this, args, &v.Stack[fpos]) {
+		v.Stack = v.Stack[:fpos+1]
+		v.nativeSpent()
+		return execContinue
+	}
+	id := v.Stack[fpos].Obj()
+	v.Stack = v.Stack[:fpos]
+	return v.callHostOp(nd.Host, id, this, args)
 }
 
 // execCall runs the call instruction for the callee at fpos with argc
