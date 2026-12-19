@@ -1256,6 +1256,10 @@ func (v *Vm) recordStep(at int) (Value, bool, *Value) {
 		val, ok := v.stepArrayRecord(at)
 		return val, ok, nil
 	}
+	if v.entriesRecord(at) {
+		val, ok := v.stepEntriesPair(at)
+		return val, ok, nil
+	}
 	return v.iterStep(v.Stack[at], v.Stack[at+1])
 }
 

@@ -604,10 +604,13 @@ func (v *Vm) setupRealm() {
 	r.FunctionCall = NoID
 	r.FunctionApply = NoID
 	r.ArgumentsValues = NoID
+
+	// So do the functions the VM's shortcuts compare a callee or slot to.
 	r.ArrayValues = NoID
 	r.ArrayToString = NoID
 	r.ArrayJoin = NoID
 	r.IterNext = NoID
+	r.ObjectEntries = NoID
 
 	// Error prototypes carry their name and an empty message.
 	errProto := func(parent Id, name string) Id {

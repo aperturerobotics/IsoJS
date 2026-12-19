@@ -813,6 +813,14 @@ const (
 	// plain array the VM walks; otherwise it jumps to A and leaves the
 	// stack as it is. An array pattern of plain names binds from it.
 	OpUnpackArray
+	// OpJumpIfEntries opens a for-of loop's record in iterator slot B over
+	// the entries a call of Object.entries would list and jumps to A when
+	// the method, receiver and one argument on the stack are that call over
+	// a data object whose entries one pass over its table reads, popping
+	// the three; the loop then binds each key and value without making the
+	// pair. Otherwise it leaves the stack as it is for the call and the
+	// OpGetIter that follow it.
+	OpJumpIfEntries
 )
 
 // RestArgs in OpRest's Flags pushes the extra arguments and their count, as

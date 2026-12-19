@@ -341,6 +341,7 @@ var opCodeTable = map[compiler.OpCode]vm.OpCode{
 	compiler.OpJumpIfNotUndef:       vm.OpJumpIfNotUndef,
 	compiler.OpJumpIfUnwalked:       vm.OpJumpIfUnwalked,
 	compiler.OpUnpackArray:          vm.OpUnpackArray,
+	compiler.OpJumpIfEntries:        vm.OpJumpIfEntries,
 	compiler.OpJumpNullish:          vm.OpJumpNullish,
 	compiler.OpJumpUnless:           vm.OpJumpUnless,
 	compiler.OpJumpUnlessI:          vm.OpJumpUnlessI,
