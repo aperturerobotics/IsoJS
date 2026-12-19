@@ -37,6 +37,11 @@ func (b *BytesData) Slice() []byte {
 
 // ToU8 converts a float64 to an octet using ECMAScript ToUint8 semantics.
 func ToU8(n float64) byte {
+	// An integer in int32 range, the common case, wraps by its low byte.
+	if i := int32(n); float64(i) == n {
+		return byte(i)
+	}
+
 	// Non-finite numbers and zero map to 0; finite numbers truncate mod 256.
 	if math.IsNaN(n) || math.IsInf(n, 0) || n == 0 {
 		return 0

@@ -254,7 +254,20 @@ hot:
 						}
 					}
 				}
-				break hot
+
+				// A typed array's numeric element is read by a leaf that
+				// writes it over the receiver, with the state stored around
+				// it as for keyLeaf.
+				f.PC, v.budget = pc, budget
+				v.setStackLen(sp)
+				ok := v.typedElemLeaf(o, k.Num)
+				pc, budget, sp = f.PC, v.budget, len(v.Stack)
+				if !ok {
+					break hot
+				}
+				sp--
+				pc++
+				continue
 			}
 			f.PC, v.budget = pc, budget
 			v.setStackLen(sp)
@@ -412,7 +425,12 @@ hot:
 			ok := v.elemWriteLeaf(&stk[sp-3], k.Num, &stk[sp-1])
 			pc, budget, sp = f.PC, v.budget, len(v.Stack)
 			if !ok {
-				break hot
+				// A typed array write is tried only after the array leaf
+				// declines, so the array write path keeps its code.
+				f.PC, v.budget = pc, budget
+				if !v.typedWriteLeaf(&stk[sp-3], k.Num, &stk[sp-1]) {
+					break hot
+				}
 			}
 			if op.Code == OpSetElem {
 				copyWords(&stk[sp-3], &stk[sp-1])

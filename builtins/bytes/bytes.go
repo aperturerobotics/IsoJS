@@ -17,37 +17,38 @@ import (
 )
 
 // Elem identifies the element kind of a typed array, ArrayBuffer, or DataView.
+// Its values are the vm package's element codes, which own the element codec.
 type Elem uint8
 
 const (
 	// ElemU8 is Uint8Array.
-	ElemU8 Elem = iota
+	ElemU8 = Elem(vm.BytesElemUint8)
 	// ElemU16 is Uint16Array.
-	ElemU16
+	ElemU16 = Elem(vm.BytesElemUint16)
 	// ElemU32 is Uint32Array.
-	ElemU32
+	ElemU32 = Elem(vm.BytesElemUint32)
 	// ElemI32 is Int32Array.
-	ElemI32
+	ElemI32 = Elem(vm.BytesElemInt32)
 	// ElemF32 is Float32Array.
-	ElemF32
+	ElemF32 = Elem(vm.BytesElemFloat32)
 	// ElemF64 is Float64Array.
-	ElemF64
+	ElemF64 = Elem(vm.BytesElemFloat64)
 	// ElemArrayBuffer is ArrayBuffer.
-	ElemArrayBuffer
+	ElemArrayBuffer = Elem(vm.BytesElemArrayBuffer)
 	// ElemDataView is DataView.
-	ElemDataView
+	ElemDataView = Elem(vm.BytesElemDataView)
 	// ElemI8 is Int8Array.
-	ElemI8
+	ElemI8 = Elem(vm.BytesElemInt8)
 	// ElemU8C is Uint8ClampedArray.
-	ElemU8C
+	ElemU8C = Elem(vm.BytesElemUint8Clamped)
 	// ElemI16 is Int16Array.
-	ElemI16
+	ElemI16 = Elem(vm.BytesElemInt16)
 	// ElemF16 is Float16Array.
-	ElemF16
+	ElemF16 = Elem(vm.BytesElemFloat16)
 	// ElemBigI64 is BigInt64Array.
-	ElemBigI64
+	ElemBigI64 = Elem(vm.BytesElemBigInt64)
 	// ElemBigU64 is BigUint64Array.
-	ElemBigU64
+	ElemBigU64 = Elem(vm.BytesElemBigUint64)
 )
 
 // TypedElems lists the 12 typed array element kinds in setup order.
@@ -58,7 +59,7 @@ var TypedElems = [12]Elem{
 
 // IsBig reports whether e stores 64-bit BigInt elements.
 func (e Elem) IsBig() bool {
-	return e == ElemBigI64 || e == ElemBigU64
+	return uint8(e) >= vm.BytesElemBigInt64
 }
 
 // HasElements reports whether e is a typed array (not ArrayBuffer or DataView).
@@ -68,18 +69,7 @@ func (e Elem) HasElements() bool {
 
 // Size returns the byte width of one element.
 func (e Elem) Size() int {
-	switch e {
-	case ElemU8, ElemArrayBuffer, ElemDataView, ElemI8, ElemU8C:
-		return 1
-	case ElemU16, ElemI16, ElemF16:
-		return 2
-	case ElemU32, ElemI32, ElemF32:
-		return 4
-	case ElemF64, ElemBigI64, ElemBigU64:
-		return 8
-	default:
-		return 1
-	}
+	return vm.ElemSize(uint8(e))
 }
 
 // Name returns the ECMAScript constructor name for e.
@@ -144,32 +134,7 @@ func (e Elem) Code() uint8 {
 
 // Read decodes one little-endian numeric element from the start of b.
 func (e Elem) Read(b []byte) float64 {
-	switch e {
-	case ElemU8, ElemU8C, ElemArrayBuffer, ElemDataView:
-		return float64(b[0])
-	case ElemI8:
-		return float64(int8(b[0]))
-	case ElemU16:
-		return float64(binary.LittleEndian.Uint16(b))
-	case ElemI16:
-		return float64(int16(binary.LittleEndian.Uint16(b)))
-	case ElemF16:
-		return F16ToF64(binary.LittleEndian.Uint16(b))
-	case ElemU32:
-		return float64(binary.LittleEndian.Uint32(b))
-	case ElemI32:
-		return float64(int32(binary.LittleEndian.Uint32(b)))
-	case ElemF32:
-		return float64(math.Float32frombits(binary.LittleEndian.Uint32(b)))
-	case ElemF64:
-		return math.Float64frombits(binary.LittleEndian.Uint64(b))
-	case ElemBigI64:
-		return float64(int64(binary.LittleEndian.Uint64(b)))
-	case ElemBigU64:
-		return float64(binary.LittleEndian.Uint64(b))
-	default:
-		return 0
-	}
+	return vm.ReadElem(uint8(e), b)
 }
 
 // ReadBig decodes one little-endian 64-bit integer element from the start of b.
@@ -179,173 +144,7 @@ func (e Elem) ReadBig(b []byte) int64 {
 
 // Write encodes n as one little-endian element at the start of out.
 func (e Elem) Write(n float64, out []byte) {
-	switch e {
-	case ElemU8, ElemArrayBuffer, ElemDataView:
-		out[0] = ToU8(n)
-	case ElemU8C:
-		out[0] = ToU8Clamped(n)
-	case ElemI8:
-		out[0] = byte(ToI8(n))
-	case ElemU16:
-		binary.LittleEndian.PutUint16(out, ToU16(n))
-	case ElemI16:
-		binary.LittleEndian.PutUint16(out, uint16(ToI16(n)))
-	case ElemF16:
-		binary.LittleEndian.PutUint16(out, F64ToF16(n))
-	case ElemU32:
-		binary.LittleEndian.PutUint32(out, ToU32(n))
-	case ElemI32:
-		binary.LittleEndian.PutUint32(out, uint32(ToI32(n)))
-	case ElemF32:
-		f := float32(n)
-		if math.IsNaN(n) {
-			f = float32(math.NaN())
-		}
-		binary.LittleEndian.PutUint32(out, math.Float32bits(f))
-	case ElemF64:
-		f := n
-		if math.IsNaN(n) {
-			f = math.NaN()
-		}
-		binary.LittleEndian.PutUint64(out, math.Float64bits(f))
-	case ElemBigI64, ElemBigU64:
-		var i int64
-		if !math.IsNaN(n) && !math.IsInf(n, 0) {
-			i = int64(math.Trunc(n))
-		}
-		binary.LittleEndian.PutUint64(out, uint64(i))
-	}
-}
-
-// F16ToF64 converts an IEEE-754 binary16 bit pattern to float64.
-func F16ToF64(h uint16) float64 {
-	// Extract sign, 5-bit exponent, and 10-bit significand.
-	sign := 1.0
-	if h&0x8000 != 0 {
-		sign = -1.0
-	}
-	exp := int((h >> 10) & 0x1F)
-	frac := float64(h & 0x3FF)
-
-	// Reconstruct subnormal, infinity/NaN, or normal float64 value.
-	switch exp {
-	case 0:
-		return sign * frac * math.Ldexp(1, -24)
-	case 0x1F:
-		if frac == 0 {
-			return sign * math.Inf(1)
-		}
-		return math.NaN()
-	default:
-		return sign * (1.0 + frac/1024.0) * math.Ldexp(1, exp-15)
-	}
-}
-
-// F64ToF16 rounds n to the nearest IEEE-754 binary16 bit pattern (ties to even).
-func F64ToF16(n float64) uint16 {
-	// Handle NaN, sign bit, and subnormal range (< 2^-14).
-	if math.IsNaN(n) {
-		return 0x7E00
-	}
-	var sign uint16
-	if math.Signbit(n) {
-		sign = 0x8000
-	}
-	a := math.Abs(n)
-	if a < math.Ldexp(1, -14) {
-		return sign | uint16(math.RoundToEven(a*math.Ldexp(1, 24)))
-	}
-
-	// Compute unbiased exponent and round significand with ties-to-even.
-	e := int((math.Float64bits(a)>>52)&0x7FF) - 1023
-	if e > 15 {
-		return sign | 0x7C00
-	}
-	m := math.RoundToEven(a * math.Ldexp(1, 10-e))
-	if m == 2048.0 {
-		m = 1024.0
-		e++
-	}
-	if e > 15 {
-		return sign | 0x7C00
-	}
-	return sign | (uint16(e+15) << 10) | uint16(m-1024)
-}
-
-func remEuclid(x, mod float64) float64 {
-	r := math.Mod(x, mod)
-	if r < 0 {
-		r += mod
-	}
-	return r
-}
-
-// ToU32 implements ECMAScript ToUint32 (modulo 2^32, NaN/Inf -> 0).
-func ToU32(n float64) uint32 {
-	if n >= 0 && n < 4294967296.0 {
-		return uint32(n)
-	}
-	if math.IsNaN(n) || math.IsInf(n, 0) {
-		return 0
-	}
-	return uint32(remEuclid(math.Trunc(n), 4294967296.0))
-}
-
-// ToI32 implements ECMAScript ToInt32.
-func ToI32(n float64) int32 {
-	if n >= -2147483648.0 && n < 2147483648.0 {
-		return int32(n)
-	}
-	return int32(ToU32(n))
-}
-
-// ToU16 implements ECMAScript ToUint16.
-func ToU16(n float64) uint16 {
-	if n >= 0 && n < 65536.0 {
-		return uint16(n)
-	}
-	if math.IsNaN(n) || math.IsInf(n, 0) {
-		return 0
-	}
-	return uint16(remEuclid(math.Trunc(n), 65536.0))
-}
-
-// ToI16 implements ECMAScript ToInt16.
-func ToI16(n float64) int16 {
-	if n >= -32768.0 && n < 32768.0 {
-		return int16(n)
-	}
-	return int16(ToU16(n))
-}
-
-// ToU8 implements ECMAScript ToUint8.
-func ToU8(n float64) uint8 {
-	if n >= 0 && n < 256.0 {
-		return uint8(n)
-	}
-	if math.IsNaN(n) || math.IsInf(n, 0) {
-		return 0
-	}
-	return uint8(remEuclid(math.Trunc(n), 256.0))
-}
-
-// ToI8 implements ECMAScript ToInt8.
-func ToI8(n float64) int8 {
-	if n >= -128.0 && n < 128.0 {
-		return int8(n)
-	}
-	return int8(ToU8(n))
-}
-
-// ToU8Clamped implements ECMAScript ToUint8Clamp (NaN -> 0, clamped 0..255, ties to even).
-func ToU8Clamped(n float64) uint8 {
-	if n >= 0 && n <= 255.0 {
-		return uint8(math.RoundToEven(n))
-	}
-	if n > 255.0 {
-		return 255
-	}
-	return 0
+	vm.WriteElem(uint8(e), n, out)
 }
 
 // BigBytes returns the little-endian 8-byte representation of a BigInt value.

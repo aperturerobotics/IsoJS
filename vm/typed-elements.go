@@ -9,17 +9,10 @@ import "strconv"
 // chain, and a write to it converts the value and stores nothing. Keys that
 // are not array indices are ordinary properties of the view.
 //
-// The element codec (widths, wrapping, float16 and BigInt conversion) belongs
-// to the bytes built-in, which sets TypedGet and TypedSet at install. Uint8
-// views, which Node Buffers share, are read and written here directly.
-
-// The element codes of the views that have no elements.
-const (
-	// BytesElemArrayBuffer is the element code of an ArrayBuffer.
-	BytesElemArrayBuffer uint8 = 6
-	// BytesElemDataView is the element code of a DataView.
-	BytesElemDataView uint8 = 7
-)
+// Numeric elements are read and written here through the element codec in
+// typed-codec.go. BigInt elements, which allocate and convert through
+// BigInt, and values that are not numbers go through the bytes built-in's
+// TypedGet and TypedSet, which it sets at install.
 
 // HasElements reports whether b is a typed array view rather than an
 // ArrayBuffer or a DataView.
@@ -55,8 +48,10 @@ func (v *Vm) typedIndex(key Atom) (int, bool) {
 }
 
 // typedGet reads element idx of typed array id with view b; an index at or
-// past the length reads undefined.
+// past the length, or past the end of the storage, reads undefined.
 func (v *Vm) typedGet(id Id, b *BytesView, idx int) Value {
+	// A numeric element decodes in place from the view's storage; a Uint8
+	// view, the common case Node Buffers share, skips the width switch.
 	if idx < 0 || idx >= b.Len {
 		return UndefValue()
 	}
@@ -67,21 +62,81 @@ func (v *Vm) typedGet(id Id, b *BytesView, idx int) Value {
 		}
 		return UndefValue()
 	}
+	if b.Elem < BytesElemBigInt64 {
+		buf := v.Heap.Get(b.Store).Storage()
+		size := ElemSize(b.Elem)
+		if pos := b.Start + idx*size; pos+size <= len(buf) {
+			return NumValue(ReadElem(b.Elem, buf[pos:]))
+		}
+		return UndefValue()
+	}
+
+	// A BigInt element allocates through the bytes built-in.
 	if v.TypedGet == nil {
 		return UndefValue()
 	}
 	return v.TypedGet(v, id, idx)
 }
 
+// typedElemLeaf replaces the typed array in o with its element at index
+// key, as typedGet reads it, and reports true when key is an in range
+// integer index and the element is a number; any other object, a BigInt
+// element, which allocates, and any other key report false for
+// execGetElem to decide. Like keyLeaf it is a small leaf the hot loop calls
+// with no program code run.
+func (v *Vm) typedElemLeaf(o *Value, key float64) bool {
+	// Only a numeric view at an in range index answers.
+	id := o.Obj()
+	b := typedView(v.Heap.Get(id))
+	if b == nil || b.Elem >= BytesElemBigInt64 {
+		return false
+	}
+	idx, ok := FastIndex(key)
+	if !ok || idx >= b.Len {
+		return false
+	}
+	*o = v.typedGet(id, b, idx)
+	return true
+}
+
+// typedWriteLeaf writes the number val over the in range element key of the
+// typed array in objVal, as typedSet writes it, and reports true; any other
+// object, a BigInt view, another value kind or another key report false for
+// execSetElem to decide. A number converts without running program code.
+func (v *Vm) typedWriteLeaf(objVal *Value, key float64, val *Value) bool {
+	// Only a number written to a numeric view at an in range index.
+	if objVal.Kind != KindObj || val.Kind != KindNum {
+		return false
+	}
+	b := typedView(v.Heap.Get(objVal.Obj()))
+	if b == nil || b.Elem >= BytesElemBigInt64 {
+		return false
+	}
+	idx, ok := FastIndex(key)
+	if !ok || idx >= b.Len {
+		return false
+	}
+	return v.typedSet(objVal.Obj(), b, idx, *val) == nil
+}
+
 // typedSet converts val to b's element type and writes it at idx. The
 // conversion runs, and may throw, even when idx is out of range and nothing
 // is written.
 func (v *Vm) typedSet(id Id, b *BytesView, idx int, val Value) *Value {
-	// A number written to a Uint8 view wraps modulo 256 here.
+	// A number written to a numeric view encodes in place; a Uint8 view,
+	// the common case Node Buffers share, skips the width switch.
 	if b.Elem == BytesElemUint8 && val.Kind == KindNum {
 		buf := v.Heap.Get(b.Store).Storage()
 		if pos := b.Start + idx; idx >= 0 && idx < b.Len && pos < len(buf) {
 			buf[pos] = ToU8(val.Num)
+		}
+		return nil
+	}
+	if b.Elem < BytesElemBigInt64 && val.Kind == KindNum {
+		buf := v.Heap.Get(b.Store).Storage()
+		size := ElemSize(b.Elem)
+		if pos := b.Start + idx*size; idx >= 0 && idx < b.Len && pos+size <= len(buf) {
+			WriteElem(b.Elem, val.Num, buf[pos:])
 		}
 		return nil
 	}
