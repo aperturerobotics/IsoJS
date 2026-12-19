@@ -117,6 +117,10 @@ const (
 	// FlagForInRecord marks the private array a for-in loop steps its keys
 	// through, which no program value can reach (see Vm.forInSpare).
 	FlagForInRecord
+	// FlagProtector marks a prototype holding one of the array-iteration
+	// protector's slots while the protector is exact (walkExact): an inline
+	// cache write skips such an object, so each write of it reaches guard.
+	FlagProtector
 )
 
 // Hint is the preferred type for ToPrimitive.
@@ -247,6 +251,8 @@ func (v *Vm) SetProp(id Id, key Atom, val Value) error {
 
 // defineOwn creates or replaces own property key of object id as a data property.
 func (v *Vm) defineOwn(id Id, key Atom, val Value, flags PropFlags) {
+	// Redefining a protector slot makes the protector read it again.
+	v.rewalk(id, key)
 	v.markContained(val)
 	obj := v.Heap.Get(id)
 	if p, ok := obj.Props.Get(key); ok {
@@ -293,6 +299,9 @@ func (v *Vm) DefineConst(id Id, key Atom, val Value) { v.defineOwn(id, key, val,
 
 // DefineGetter creates or replaces a non-enumerable accessor property with getter fn.
 func (v *Vm) DefineGetter(id Id, key Atom, fn Value) {
+	// Redefining a protector slot makes the protector read it again.
+	v.rewalk(id, key)
+
 	// Build the accessor property, then replace the existing property of that key
 	// or append a new one, and reshape the object.
 	obj := v.Heap.Get(id)

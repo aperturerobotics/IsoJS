@@ -168,37 +168,100 @@ func (v *Vm) hostIter(id Id) bool {
 	return ed != nil && !ed.Str && v.Heap.Get(ed.Target).Kind != ObjArray
 }
 
+// walkState is the array-iteration protector's state. It starts at
+// walkUnknown, moves once to walkSlow or walkExact, and from either to
+// walkCleared, where it stays.
+type walkState uint8
+
+const (
+	// walkUnknown is the state before arraysWalked first reads the slots.
+	walkUnknown walkState = iota
+	// walkSlow holds the slots' originals where a slot is not an own data
+	// property of its prototype, so a write elsewhere on the chain can
+	// change what it reads; arraysWalked reads both slots on every call.
+	walkSlow
+	// walkExact holds the originals as own data properties of the two
+	// prototypes, which carry FlagProtector. Every write of an own
+	// property of either then reaches guard: setProp, deleteObjProp and
+	// DefineOwnProperty call it, defineOwn and the accessor defines send
+	// the state back to walkUnknown (rewalk), and the inline cache writes in
+	// execSetProp and ownWriteIC skip a flagged object. So the slots hold
+	// their originals for as long as the state stays exact, and
+	// arraysWalked answers without reading them.
+	walkExact
+	// walkCleared is psychoscript's cleared protector: a slot was written
+	// or found changed, and arrays are not walked again.
+	walkCleared
+)
+
 // arraysWalked is psychoscript's array-iteration protector: whether
 // Array.prototype[Symbol.iterator] is still Array.prototype.values and the
 // built-in iterators' next still the VM's own, so the VM steps arrays, byte
 // views, arguments objects and their iterators itself.
 //
 // The reference clears a one-way flag on any write of either slot (guard).
-// This clears it there on the slow write paths and also whenever it finds a
-// slot changed, which covers a write an inline cache made; a program that
-// writes the original back through a cache before any iteration still walks.
+// While exact, so does this; otherwise walkSlots reads the slots.
 func (v *Vm) arraysWalked() bool {
+	if v.walk == walkExact && !checkWalk {
+		return true
+	}
+	return v.walkSlots()
+}
+
+// walkSlots reads the protector's slots for arraysWalked. It clears the
+// protector whenever it finds a slot changed, which covers a write that
+// guard does not see while the state is walkSlow; a program that writes
+// the original back that way before any iteration still walks. The first
+// read makes the state exact when both slots are own data properties.
+func (v *Vm) walkSlots() bool {
 	// Once cleared, the protector stays cleared.
-	if v.arraysUnwalked {
+	if v.walk == walkCleared {
 		return false
 	}
 
 	// Each slot must hold its original, where the realm installed one.
-	if r := v.Realm; r.ArrayValues != NoID {
+	r := &v.Realm
+	if r.ArrayValues != NoID {
 		m := v.protoSlot(r.ArrayProto, SymIterator, &v.walkAt[0])
 		if m.Kind != KindObj || m.Obj() != r.ArrayValues {
-			v.arraysUnwalked = true
+			if v.walk == walkExact {
+				panic("isojs: exact array protector missed a write of Array.prototype[Symbol.iterator]")
+			}
+			v.walk = walkCleared
 			return false
 		}
 	}
-	if r := v.Realm; r.IterNext != NoID {
+	if r.IterNext != NoID {
 		m := v.protoSlot(r.IterProto, v.Names.Next, &v.walkAt[1])
 		if m.Kind != KindObj || m.Obj() != r.IterNext {
-			v.arraysUnwalked = true
+			if v.walk == walkExact {
+				panic("isojs: exact array protector missed a write of the iterators' next")
+			}
+			v.walk = walkCleared
 			return false
+		}
+	}
+
+	// On the first read, own data slots make the protector exact.
+	if v.walk == walkUnknown {
+		v.walk = walkSlow
+		if v.ownOriginal(r.ArrayProto, SymIterator, r.ArrayValues) && v.ownOriginal(r.IterProto, v.Names.Next, r.IterNext) {
+			v.Heap.Get(r.ArrayProto).Flags |= FlagProtector
+			v.Heap.Get(r.IterProto).Flags |= FlagProtector
+			v.walk = walkExact
 		}
 	}
 	return true
+}
+
+// ownOriginal reports whether key is an own data property of proto holding
+// the function want, or want is NoID, a slot the realm left empty.
+func (v *Vm) ownOriginal(proto Id, key Atom, want Id) bool {
+	if want == NoID {
+		return true
+	}
+	p, ok := v.Heap.Get(proto).Props.Get(key)
+	return ok && !p.IsAccessor() && p.Value.Kind == KindObj && p.Value.Obj() == want
 }
 
 // protoSlot returns what peek(id, key) returns, reading an own property of
@@ -230,11 +293,26 @@ func (v *Vm) protoSlot(id Id, key Atom, at *int32) Value {
 // guard is psychoscript's guard: a write of key on id that is one of the
 // protector's slots clears it for the rest of the run.
 func (v *Vm) guard(id Id, key Atom) {
-	// Only the two slots arraysWalked reads count.
-	r := v.Realm
-	if key == SymIterator && id == r.ArrayProto || key == v.Names.Next && id == r.IterProto {
-		v.arraysUnwalked = true
+	if v.protectorSlot(id, key) {
+		v.walk = walkCleared
 	}
+}
+
+// rewalk sends an exact protector back to walkUnknown when key on id is one
+// of its slots, for a define that psychoscript's guard does not see: the
+// next arraysWalked reads the slots after the define, and clears the
+// protector only if the value changed, as walkSlow would find it.
+func (v *Vm) rewalk(id Id, key Atom) {
+	if v.walk == walkExact && v.protectorSlot(id, key) {
+		v.walk = walkUnknown
+	}
+}
+
+// protectorSlot reports whether key on id is one of the two slots
+// arraysWalked reads.
+func (v *Vm) protectorSlot(id Id, key Atom) bool {
+	r := &v.Realm
+	return key == SymIterator && id == r.ArrayProto || key == v.Names.Next && id == r.IterProto
 }
 
 // accessorOn reports whether key resolves to an accessor on id's chain.

@@ -3227,7 +3227,7 @@ func (v *Vm) execSetProp(f *Frame, objVal, val Value, op *Op) execStatus {
 		return execContinue
 	}
 	obj := v.Heap.Get(objVal.Obj())
-	if obj.Kind == ObjOrdinary && obj.Flags&FlagFrozen == 0 && icIdx < len(f.Func.ICSlots) {
+	if obj.Kind == ObjOrdinary && obj.Flags&(FlagFrozen|FlagProtector) == 0 && icIdx < len(f.Func.ICSlots) {
 		if p := ownICHit(&f.Func.ICSlots[icIdx], obj, key); p != nil && p.Flags&PropWritable != 0 {
 			if val.Kind == KindObj {
 				if e := v.rejectCircular(objVal.Obj(), val, "Object assignment result"); e != nil {
@@ -3606,8 +3606,10 @@ func (v *Vm) elemLeaf(code OpCode) bool {
 // cache entry icIdx: the own writable data property of an unfrozen ordinary
 // object, or nil for execSetProp to decide. Freezing leaves the properties'
 // writable flags alone, so the object's flag is checked as execSetProp
-// checks it. The caller writes only a non-object value, which needs neither
-// the circularity check nor the Contained mark.
+// checks it, and a prototype holding a protector slot (FlagProtector) takes
+// the general write, which reaches guard. The caller writes only a
+// non-object value, which needs neither the circularity check nor the
+// Contained mark.
 func (v *Vm) ownWriteIC(f *Frame, objVal *Value, key Atom, icIdx int) *Prop {
 	// Only an object with a cache entry can hit.
 	if objVal.Kind != KindObj || uint(icIdx) >= uint(len(f.Func.ICSlots)) {
@@ -3616,7 +3618,7 @@ func (v *Vm) ownWriteIC(f *Frame, objVal *Value, key Atom, icIdx int) *Prop {
 
 	// An unfrozen ordinary object's own writable data entry takes the write.
 	obj := v.Heap.Get(objVal.Obj())
-	if obj.Kind != ObjOrdinary || obj.Flags&FlagFrozen != 0 {
+	if obj.Kind != ObjOrdinary || obj.Flags&(FlagFrozen|FlagProtector) != 0 {
 		return nil
 	}
 	if p := ownICHit(&f.Func.ICSlots[icIdx], obj, key); p != nil && p.Flags&PropWritable != 0 {

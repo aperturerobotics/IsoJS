@@ -725,6 +725,9 @@ func (v *Vm) EachIterable(src Value, fn func(Value) error) error {
 // its other half, and any other property is replaced. flags holds
 // AccessorSetter and AccessorClass.
 func (v *Vm) defineAccessorHalf(id Id, key Atom, fn Value, flags uint8) {
+	// Redefining a protector slot makes the protector read it again.
+	v.rewalk(id, key)
+
 	// Choose the attributes: non-writable by default, configurable only for class
 	// bodies.
 	obj := v.Heap.Get(id)

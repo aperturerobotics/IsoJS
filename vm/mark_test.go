@@ -55,7 +55,7 @@ var markDecided = map[string]string{
 	"reads":          "root: the memoized getter reads",
 	"closureRuns":    "number",
 	"inlineConvert":  "flag",
-	"arraysUnwalked": "flag",
+	"walk":           "flag",
 	"walkAt":         "numbers: property list positions",
 	"keyAt":          "number: a property list position hint",
 	"enumKeys":       "cleared: collect drops it before freeing strings",

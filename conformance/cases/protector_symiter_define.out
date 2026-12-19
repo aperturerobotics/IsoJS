@@ -1,0 +1,6 @@
+start 1,2
+getter 1,2 1
+pattern 3 2
+deleted spread throws TypeError
+deleted for of throws TypeError
+restored 4,5
