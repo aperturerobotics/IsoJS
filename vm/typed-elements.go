@@ -86,7 +86,7 @@ func (v *Vm) typedNum(b *BytesView, idx int) (float64, bool) {
 	if idx < 0 || idx >= b.Len {
 		return 0, false
 	}
-	buf := v.Heap.Get(b.Store).Storage()
+	buf := b.storage(&v.Heap)
 	if b.Elem == BytesElemUint8 {
 		if pos := b.Start + idx; pos < len(buf) {
 			return float64(buf[pos]), true
@@ -206,7 +206,7 @@ func (v *Vm) typedPutNum(b *BytesView, idx int, n float64) {
 	if idx < 0 || idx >= b.Len {
 		return
 	}
-	buf := v.Heap.Get(b.Store).Storage()
+	buf := b.storage(&v.Heap)
 	if b.Elem == BytesElemUint8 {
 		if pos := b.Start + idx; pos < len(buf) {
 			buf[pos] = ToU8(n)
