@@ -93,8 +93,14 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 			if !byCall && len(aObj.Items)+len(items) > v.caps.arrayLen {
 				return v.throwOp(v.RangeError("Invalid array length"))
 			}
+			// An empty literal adopts the list iterCollect built for it, which
+			// nothing else holds, rather than copying it.
 			v.markContainedAll(items)
-			aObj.Items = AppendItems(aObj.Items, items...)
+			if len(aObj.Items) == 0 && cap(aObj.Items) < len(items) {
+				aObj.Items = items
+			} else {
+				aObj.Items = AppendItems(aObj.Items, items...)
+			}
 		}
 	case OpObjectSpread:
 		src := v.pop()
