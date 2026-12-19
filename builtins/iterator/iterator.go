@@ -64,6 +64,11 @@ type Helper struct {
 	State HelperState
 	// Site names the call that made the helper, for its failed calls.
 	Site string
+	// args holds the value and index a closure callback is called with;
+	// the call copies them onto the stack, so one buffer serves every step.
+	args [2]vm.Value
+	// run is the runner a plain closure callback is called through.
+	run vm.CallbackRunner
 }
 
 // siteName is the name a failed call made while stepping h reports.
@@ -291,6 +296,9 @@ func stepRecord(v *vm.VM, iter, next vm.Value, site string) (vm.Value, bool, err
 	if !v.IsCallable(next) {
 		return vm.UndefVal(), true, v.ThrowTypeError(site + " is not a function.")
 	}
+	if val, done, ok, err := stepSibling(v, iter, next); ok {
+		return val, done, err
+	}
 	call := v.InvokeCounted
 	if steppedDirectly(v, iter) {
 		call = v.Invoke
@@ -318,15 +326,74 @@ func stepRecord(v *vm.VM, iter, next vm.Value, site string) (vm.Value, bool, err
 	return val, false, nil
 }
 
+// stepSibling steps iter in Go when next is the built-in next a call would
+// run on it, inside the frame Invoke runs that native uncounted in, so the
+// step makes no result object to read back. A built-in next's result holds
+// done and value as own data properties, so skipping their reads runs no
+// program code. ok false leaves the call to the caller: another next, or
+// the depth limit whose RangeError the call throws.
+func stepSibling(v *vm.VM, iter, next vm.Value) (val vm.Value, done, ok bool, err error) {
+	// Only an object source whose next is an object can be a sibling.
+	if iter.Kind != vm.KindObj || next.Kind != vm.KindObj {
+		return vm.UndefVal(), false, false, nil
+	}
+	obj := v.Obj(iter.Obj())
+
+	// Step a built-in iterator as iterNext does, or a helper as helperNext.
+	switch obj.Kind {
+	case vm.ObjExoticIter, vm.ObjMapIter:
+		if next.Obj() != v.Realm.IterNext || !v.EnterUncounted() {
+			return vm.UndefVal(), false, false, nil
+		}
+		var more bool
+		if obj.Kind == vm.ObjExoticIter {
+			val, more = v.StepExoticIter(iter.Obj())
+		} else {
+			val, more = v.StepMapIter(iter.Obj())
+		}
+		v.LeaveUncounted()
+		return val, !more, true, nil
+	case vm.ObjIterHelper:
+		h, isHelper := obj.Data().(*Helper)
+		if !isHelper || !v.IsHost(next, helperNext) || !v.EnterUncounted() {
+			return vm.UndefVal(), false, false, nil
+		}
+		val, done, err = h.advance(v)
+		v.LeaveUncounted()
+		return val, done, true, err
+	}
+	return vm.UndefVal(), false, false, nil
+}
+
 // consumeStep steps the record of toArray, reduce, forEach, some, every or
 // find as psychoscript's consume does: an iterator it steps directly keeps
 // no next, so the VM steps it (a byte view's or host source's iterator
 // reading its next again each step), and any other has its next called.
 func consumeStep(v *vm.VM, iter, next vm.Value, site string) (vm.Value, bool, error) {
+	// An iterator the reference does not step directly has its next called.
 	if !steppedDirectly(v, iter) {
 		return stepRecord(v, iter, next, site)
 	}
-	val, ok, thrown := v.IterStep(iter, vm.UndefVal())
+
+	// The VM reads a helper's next each step and calls it uncounted; read it
+	// here once, as the VM would, to step helperNext without its result.
+	// Any other next is handed to the VM to call, a missing one as null,
+	// which fails the same call as undefined without a second read.
+	step := vm.UndefVal()
+	if v.Obj(iter.Obj()).Kind == vm.ObjIterHelper {
+		hn, err := v.Get(iter.Obj(), v.Names.Next)
+		if err != nil {
+			return vm.UndefVal(), true, err
+		}
+		if val, done, ok, err := stepSibling(v, iter, hn); ok {
+			return val, done, err
+		}
+		step = hn
+		if step.Kind == vm.KindUndef {
+			step = vm.NullVal()
+		}
+	}
+	val, ok, thrown := v.IterStep(iter, step)
 	if thrown != nil {
 		return vm.UndefVal(), true, v.Throw(*thrown)
 	}
@@ -600,28 +667,33 @@ func helperOf(v *vm.VM, this vm.Value, method string) (*Helper, error) {
 }
 
 func helperReturn(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
-	// Close any active inner iterator and underlying iterator, transitioning to HelperDone.
+	// Close any active inner iterator and underlying iterator.
 	h, err := helperOf(v, this, "return")
 	if err != nil {
 		return vm.UndefVal(), err
 	}
+	if err := h.close(v); err != nil {
+		return vm.UndefVal(), err
+	}
+	return v.IterResult(vm.UndefVal(), true), nil
+}
 
+// close runs return() on h, leaving it HelperDone: it closes the inner
+// record of a flatMap, then the source.
+func (h *Helper) close(v *vm.VM) error {
 	// A running helper cannot be closed; a done one closes as a no-op.
 	if h.State == HelperRunning {
-		return vm.UndefVal(), v.ThrowTypeError("Iterator helper is already running.")
+		return v.ThrowTypeError("Iterator helper is already running.")
 	}
 	if h.State == HelperDone {
-		return v.IterResult(vm.UndefVal(), true), nil
+		return nil
 	}
 
 	// A helper closed before its first value closes only its source.
 	started := h.State == HelperSuspended
 	h.State = HelperDone
 	if !started {
-		if err := closeSource(v, h.Iter, h.siteName()); err != nil {
-			return vm.UndefVal(), err
-		}
-		return v.IterResult(vm.UndefVal(), true), nil
+		return closeSource(v, h.Iter, h.siteName())
 	}
 
 	// Close flatMap's inner record first, then the source; each close that
@@ -634,14 +706,11 @@ func helperReturn(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, err
 			if !read {
 				_ = closeRecord(v, h.Iter)
 			}
-			return vm.UndefVal(), err
+			return err
 		}
 		v.Fuel(cost)
 	}
-	if err := closeRecord(v, h.Iter); err != nil {
-		return vm.UndefVal(), err
-	}
-	return v.IterResult(vm.UndefVal(), true), nil
+	return closeRecord(v, h.Iter)
 }
 
 func helperNext(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
@@ -650,11 +719,22 @@ func helperNext(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error
 	if err != nil {
 		return vm.UndefVal(), err
 	}
+	val, done, err := h.advance(v)
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	return v.IterResult(val, done), nil
+}
+
+// advance runs one next() of h: the value it yields, or done once it has
+// completed, undefined then.
+func (h *Helper) advance(v *vm.VM) (vm.Value, bool, error) {
+	// A running helper cannot be reentered; a done one stays done.
 	if h.State == HelperRunning {
-		return vm.UndefVal(), v.ThrowTypeError("Iterator helper is already running.")
+		return vm.UndefVal(), true, v.ThrowTypeError("Iterator helper is already running.")
 	}
 	if h.State == HelperDone {
-		return v.IterResult(vm.UndefVal(), true), nil
+		return vm.UndefVal(), true, nil
 	}
 
 	// A helper resumed at its yield owes its loop's back-edge.
@@ -665,14 +745,14 @@ func helperNext(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error
 	val, done, err := l.step(v, h)
 	if err != nil {
 		h.State = HelperDone
-		return vm.UndefVal(), err
+		return vm.UndefVal(), true, err
 	}
 	if done {
 		h.State = HelperDone
-		return v.IterResult(vm.UndefVal(), true), nil
+		return vm.UndefVal(), true, nil
 	}
 	h.State = HelperSuspended
-	return v.IterResult(val, false), nil
+	return val, false, nil
 }
 
 // helperLoop is one next() of a helper as psychoscript's prelude generator
@@ -699,8 +779,32 @@ func (l *helperLoop) next(v *vm.VM, h *Helper) (vm.Value, bool, error) {
 
 // call calls h's callback with a value and its index, counted.
 func (l *helperLoop) call(v *vm.VM, h *Helper, val vm.Value) (vm.Value, error) {
+	// Take the value's index, counting it.
 	idx := h.Counter
 	h.Counter++
+
+	// A plain closure runs on a prepared frame, its arguments written into
+	// the window it reads them from. The runner is prepared again for each
+	// call, since it fixes the frame depth of the next() that prepared it,
+	// and kept on h, since Run keeps its address; a running helper cannot
+	// be reentered, so no other call shares it.
+	h.run = v.PrepareCallback(h.Fn)
+	if r := &h.run; r.Prepared() {
+		args := r.Args(2)
+		if len(args) > 0 {
+			args[0] = val
+		}
+		if len(args) > 1 {
+			args[1] = vm.NumVal(idx)
+		}
+		return r.Call(vm.UndefVal())
+	}
+
+	// A native callee may keep its args, so only a closure's share h.args.
+	if fn := v.Obj(h.Fn.Obj()); fn != nil && fn.Kind == vm.ObjClosure {
+		h.args = [2]vm.Value{val, vm.NumVal(idx)}
+		return v.InvokeCounted(h.Fn, vm.UndefVal(), h.args[:])
+	}
 	return v.InvokeCounted(h.Fn, vm.UndefVal(), []vm.Value{val, vm.NumVal(idx)})
 }
 

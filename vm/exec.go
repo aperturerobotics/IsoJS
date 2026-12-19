@@ -188,6 +188,10 @@ func (v *Vm) PrepareCallback(callee Value) CallbackRunner {
 	return CallbackRunner{v: v, callee: callee}
 }
 
+// Prepared reports whether r runs its callee on a prepared frame, so Args
+// are the callee's own stack window rather than a buffer the runner owns.
+func (r *CallbackRunner) Prepared() bool { return r.fast }
+
 // Args returns the slots for the next call's first n arguments, for the
 // caller to fill before Call. A prepared callee's slots are its stack window,
 // cut to the parameters it declares, so an argument it cannot see has no slot
@@ -430,6 +434,28 @@ func (v *Vm) nativeSpent() {
 		return
 	}
 	v.spend(NativeFuel)
+}
+
+// EnterUncounted opens the frame callNativeUncounted opens around a native,
+// so a built-in can run its own sibling's step in Go as Invoke would call it,
+// without the call's arguments or result object. It reports false, opening
+// nothing, when the call must run instead: at the native depth limit, whose
+// RangeError the call throws, or for a host's call outside any native, which
+// Call runs at a safe depth. Each true return pairs with one LeaveUncounted.
+func (v *Vm) EnterUncounted() bool {
+	if v.nativeDepth >= MaxNativeDepth || (v.gc.host && v.nativeDepth == 0) {
+		return false
+	}
+	v.nativeDepth++
+	v.Host.Meter.Counted = false
+	return true
+}
+
+// LeaveUncounted closes the frame EnterUncounted opened, dropping any
+// BytecodeBuiltin mark as an uncounted call does.
+func (v *Vm) LeaveUncounted() {
+	v.nativeDepth--
+	v.Host.Meter.Bytecode = false
 }
 
 // callNativeUncounted runs a native as psychoscript's native code calls one,
