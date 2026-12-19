@@ -2208,7 +2208,7 @@ func (v *Vm) concatInt(s StrID, n float64) (StrID, bool) {
 	return v.pairedStr(unsafe.String(&out[0], len(out))), true
 }
 
-// intConcat is concatInt with the digits first, as in i + '' or i + 'k'. It
+// intConcat is concatInt with the digits first, as in i + "" or i + "k". It
 // is a separate copy because a shared order flag cost the text first form
 // about 15 instructions a call.
 func (v *Vm) intConcat(n float64, s StrID) (StrID, bool) {
