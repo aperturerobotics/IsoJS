@@ -15,8 +15,8 @@ func Install(v *jsvm.Vm) {
 	// The namespace is recorded in the realm so describe can name it.
 	id := v.NewObject()
 	v.Realm.JSONObj = id
-	v.Method(id, "parse", 2, liveParse)
-	v.Method(id, "stringify", 3, liveStringify)
+	v.BorrowArgs(v.Method(id, "parse", 2, liveParse))
+	v.BorrowArgs(v.Method(id, "stringify", 3, liveStringify))
 	v.Global("JSON", jsvm.ObjValue(id))
 }
 

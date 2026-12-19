@@ -22,7 +22,7 @@ func InstallFunction(v *jsvm.Vm) {
 	v.Method(fp, "toString", 0, liveFunctionToString)
 	v.Realm.FunctionCall = v.Method(fp, "call", 1, liveFunctionCall).Obj()
 	v.Realm.FunctionApply = v.Method(fp, "apply", 2, liveFunctionApply).Obj()
-	v.Method(fp, "bind", 1, FunctionBind)
+	v.BorrowArgs(v.Method(fp, "bind", 1, FunctionBind))
 
 	// Functions have no caller or arguments of their own: both halves of
 	// each accessor throw.
@@ -157,10 +157,19 @@ func applyList(v *jsvm.Vm, id jsvm.Id) ([]jsvm.Value, error) {
 // is the target's less the bound arguments, at least 0, both read through
 // any getters on the target.
 func FunctionBind(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	// Only a function binds; read its length and name first.
+	// Only a function binds. Take the receiver and a copy of the bound
+	// arguments before the length and name reads, whose getters may reuse
+	// the borrowed argument slots.
 	if err := functionReceiver(v, this, "bind"); err != nil {
 		return jsvm.UndefValue(), err
 	}
+	boundThis := liveArg(args, 0)
+	var boundArgs []jsvm.Value
+	if len(args) > 1 {
+		boundArgs = append([]jsvm.Value(nil), args[1:]...)
+	}
+
+	// Read the target's length and name.
 	lv, err := v.Get(this.Obj(), v.Names.Length)
 	if err != nil {
 		return jsvm.UndefValue(), err
@@ -172,10 +181,6 @@ func FunctionBind(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (js
 
 	// An infinite length stays; any other number less the bound arguments
 	// is truncated and at least 0, and a non-number gives 0.
-	var boundArgs []jsvm.Value
-	if len(args) > 1 {
-		boundArgs = append([]jsvm.Value(nil), args[1:]...)
-	}
 	length := 0.0
 	if lv.Kind == jsvm.KindNum {
 		switch {
@@ -193,7 +198,7 @@ func FunctionBind(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (js
 	// The bound function holds its length and name as read-only, hidden
 	// properties.
 	obj := jsvm.NewObj(v.Realm.FunctionProto, jsvm.ObjBound)
-	obj.SetBound(&jsvm.BoundData{Target: this, This: liveArg(args, 0), Args: boundArgs})
+	obj.SetBound(&jsvm.BoundData{Target: this, This: boundThis, Args: boundArgs})
 	obj.Props.PushNew(v.Names.Length, jsvm.NumValue(length), jsvm.PropConfigurable)
 	obj.Props.PushNew(v.Names.Name, v.StrVal(name), jsvm.PropConfigurable)
 	return jsvm.ObjValue(v.Alloc(obj)), nil

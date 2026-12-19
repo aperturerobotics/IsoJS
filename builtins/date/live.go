@@ -25,7 +25,7 @@ func Install(v *jsvm.Vm) {
 	ctor := v.Ctor("Date", maxDateCtorArgs, liveDateCtor, proto, jsvm.UndefValue())
 	v.BorrowArgs(v.Method(ctor.Obj(), "now", 0, liveDateNow))
 	v.BorrowArgs(v.Method(ctor.Obj(), "parse", 1, liveDateParse))
-	v.Method(ctor.Obj(), "UTC", maxDateCtorArgs, liveDateUTC)
+	v.BorrowArgs(v.Method(ctor.Obj(), "UTC", maxDateCtorArgs, liveDateUTC))
 
 	// Conversions and formatting, in psychoscript's definition order.
 	conversions := []struct {
@@ -60,7 +60,7 @@ func Install(v *jsvm.Vm) {
 	}
 	v.BorrowArgs(v.Method(proto, "getTimezoneOffset", 0, liveTimezoneOffset))
 	for i, spec := range dateSetters {
-		v.DefineHidden(proto, v.Atoms.Intern(spec.name), v.NativeFunction(spec.name, spec.length, liveSetter, jsvm.NumValue(float64(i))))
+		v.DefineHidden(proto, v.Atoms.Intern(spec.name), v.BorrowArgs(v.NativeFunction(spec.name, spec.length, liveSetter, jsvm.NumValue(float64(i)))))
 	}
 }
 
