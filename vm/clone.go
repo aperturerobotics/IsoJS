@@ -3,6 +3,7 @@ package vm
 import (
 	"fmt"
 	"maps"
+	"math/bits"
 	"slices"
 	"sync/atomic"
 )
@@ -102,11 +103,17 @@ func (v *Vm) checkTemplate() {
 // Native payloads stay shared, each marked in sharedNatives for OwnNative.
 // Any other payload is one clone cannot copy, so it panics, for Vm.Clone.
 func (h *Heap) clone() Heap {
-	// Size one block for each kind of list, marking each native payload as
-	// shared and refusing any other.
+	// Copy the objects, with a bit per object for a shared native payload
+	// and one for lists to carve.
 	objs := h.objs.clone()
-	props, index, indexed, items := 0, 0, 0, 0
 	shared := make([]uint64, (objs.Len()+63)/64)
+	lists := make([]uint64, len(shared))
+
+	// Size one block for each kind of list, marking each native payload as
+	// shared and refusing any other. Only an object with a list that has
+	// room is marked to carve: one with neither leaves no capacity to
+	// write into the template's, and most built-ins are such functions.
+	props, index, indexed, items := 0, 0, 0, 0
 	for i := range objs.Len() {
 		o := objs.At(i)
 		switch p := o.Payload.(type) {
@@ -122,23 +129,28 @@ func (h *Heap) clone() Heap {
 			indexed++
 		}
 		items += len(o.Items)
+		if cap(o.Props.List) != 0 || o.Props.index != nil || o.Items != nil {
+			lists[i/64] |= 1 << (i % 64)
+		}
 	}
 	propBlock := make([]Prop, 0, props)
 	indexBlock := make([]int32, 0, index)
 	indexHeads := make([][]int32, indexed)
 	itemBlock := make([]Value, 0, items)
 
-	// Point each object's lists at its copy.
-	for i := range objs.Len() {
-		o := objs.At(i)
-		o.Props.List = carve(&propBlock, o.Props.List)
-		if o.Props.index != nil {
-			indexHeads[0] = carve(&indexBlock, *o.Props.index)
-			o.Props.index = &indexHeads[0]
-			indexHeads = indexHeads[1:]
-		}
-		if o.Items != nil {
-			o.Items = carve(&itemBlock, o.Items)
+	// Point each marked object's lists at its copy.
+	for w, word := range lists {
+		for ; word != 0; word &= word - 1 {
+			o := objs.At(w*64 + bits.TrailingZeros64(word))
+			o.Props.List = carve(&propBlock, o.Props.List)
+			if o.Props.index != nil {
+				indexHeads[0] = carve(&indexBlock, *o.Props.index)
+				o.Props.index = &indexHeads[0]
+				indexHeads = indexHeads[1:]
+			}
+			if o.Items != nil {
+				o.Items = carve(&itemBlock, o.Items)
+			}
 		}
 	}
 
