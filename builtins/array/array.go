@@ -43,7 +43,7 @@ func Setup(v *vm.VM) {
 		{Name: "push", Length: 1, Fn: aPush, BorrowsArgs: true, Fast: aPushFast},
 		{Name: "unshift", Length: 1, Fn: aUnshift},
 		{Name: "pop", Length: 0, Fn: aPop, BorrowsArgs: true, Fast: aPopFast},
-		{Name: "shift", Length: 0, Fn: aShift},
+		{Name: "shift", Length: 0, Fn: aShift, BorrowsArgs: true, Fast: aShiftFast},
 		{Name: "splice", Length: 2, Fn: integers(aSplice, 0, 1)},
 		{Name: "toSpliced", Length: 2, Fn: integers(aToSpliced, 0, 1)},
 		{Name: "fill", Length: 1, Fn: integers(aFill, 1, 2)},
@@ -1734,25 +1734,50 @@ func allPrimitive(vals []vm.Value) bool {
 	return true
 }
 
-// aPopFast removes and returns the last item of a dense array with no
-// write restriction, as aPop does once checkMutable passes; it calls
-// nothing, as a vm.FastFn must. Any other receiver declines to aPop.
-func aPopFast(v *vm.VM, this vm.Value, _ []vm.Value, out *vm.Value) bool {
-	// Decline anything but a dense, unrestricted array.
+// fastEnds returns the object of this when it is a dense array with no
+// write restriction, so pop and shift remove an item without the checks
+// checkMutable and Densify make; nil sends the call to the host function.
+func fastEnds(v *vm.VM, this vm.Value) *vm.Obj {
 	if this.Kind != vm.KindObj {
-		return false
+		return nil
 	}
 	o := v.Obj(this.Obj())
 	if o == nil || o.Kind != vm.ObjArray || o.Flags&pushSlowFlags != 0 {
+		return nil
+	}
+	return o
+}
+
+// aPopFast removes and returns the last item of an array fastEnds
+// accepts, as aPop does once checkMutable passes; it calls nothing, as a
+// vm.FastFn must. Any other receiver declines to aPop.
+func aPopFast(v *vm.VM, this vm.Value, _ []vm.Value, out *vm.Value) bool {
+	// Shorten the list in place; an empty array answers undefined.
+	o := fastEnds(v, this)
+	if o == nil {
 		return false
 	}
-
-	// Shorten the list in place, as aPop does; an empty array answers
-	// undefined.
 	*out = vm.UndefVal()
 	if n := len(o.Items) - 1; n >= 0 {
 		*out = undefHole(o.Items[n])
 		o.Items = o.Items[:n]
+	}
+	return true
+}
+
+// aShiftFast removes and returns the first item of an array fastEnds
+// accepts, as aShift does once checkMutable passes. Any other receiver
+// declines to aShift.
+func aShiftFast(v *vm.VM, this vm.Value, _ []vm.Value, out *vm.Value) bool {
+	// Drop the first item from the list; an empty array answers undefined.
+	o := fastEnds(v, this)
+	if o == nil {
+		return false
+	}
+	*out = vm.UndefVal()
+	if len(o.Items) > 0 {
+		*out = undefHole(o.Items[0])
+		o.Items = o.Items[1:]
 	}
 	return true
 }
