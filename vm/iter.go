@@ -752,6 +752,38 @@ func (v *Vm) spreadsByCall(src Value) bool {
 	return m.Kind != KindObj || v.Heap.Get(m.Obj()).Kind != ObjNative
 }
 
+// SizeHint returns how many values walking src will likely produce, read
+// without running code: a Map's or Set's live entries, an iterator over one
+// that has not stepped yet, or an array's stored items; 0 for anything else.
+// Callers use it only as a slice capacity, so a source the walk changes
+// costs at most a regrow, and it never exceeds the array cap.
+func (v *Vm) SizeHint(src Value) int {
+	// Only objects the VM steps itself have a size it can read.
+	if src.Kind != KindObj {
+		return 0
+	}
+	obj := v.Heap.Get(src.Obj())
+
+	// Read the count the source keeps.
+	n := 0
+	switch obj.Kind {
+	case ObjMap, ObjSet:
+		if t := obj.Table(); t != nil {
+			n = t.Live
+		}
+	case ObjMapIter:
+		it := obj.MapIter()
+		if it != nil && it.Target != NoID && it.Pos == 0 {
+			if t := v.Heap.Get(it.Target).Table(); t != nil {
+				n = t.Live
+			}
+		}
+	case ObjArray:
+		n = len(obj.Items)
+	}
+	return min(n, v.caps.arrayLen)
+}
+
 // iterCollect steps the record (it, next) to its end for a spread. A
 // generator the spread source is itself goes through genCollect with the
 // have items its target holds; any other iterator collects into a list of
@@ -761,7 +793,15 @@ func (v *Vm) iterCollect(it, next Value, have int, byCall bool) ([]Value, *Value
 	if !byCall && v.collectsGenerator(it, next) {
 		return v.genCollect(it.Obj(), have)
 	}
+
+	// Size the list from a built in Map or Set iterator, which the spread
+	// opened over its source and steps without running code.
 	var items []Value
+	if next.IsUndef() {
+		if n := v.SizeHint(it); n > 0 {
+			items = make([]Value, 0, n)
+		}
+	}
 	for {
 		val, ok, errVal := v.iterStepAs(it, next, true)
 		if errVal != nil {

@@ -408,6 +408,9 @@ func collectArrayLike(v *vm.VM, src vm.Value, each func(int, vm.Value) (vm.Value
 		if v.IsArray(src) && v.ArrayLen(src.Obj()) > v.MaxArrayLength() {
 			return nil, v.ThrowRangeError("Invalid array length.")
 		}
+		if n := v.SizeHint(src); n > 0 {
+			out = make([]vm.Value, 0, n)
+		}
 		err := v.EachIterable(src, func(x vm.Value) error {
 			if len(out) >= v.MaxArrayLength() {
 				return v.ThrowRangeError("Invalid array length.")
