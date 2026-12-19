@@ -314,7 +314,7 @@ func installLiveNumber(v *jsvm.Vm) {
 		})},
 		{Name: "toExponential", Length: 1, Fn: lToExponential, BorrowsArgs: true},
 		{Name: "toPrecision", Length: 1, Fn: lToPrecision, BorrowsArgs: true},
-		{Name: "toString", Length: 1, Fn: lNumToString, BorrowsArgs: true},
+		{Name: "toString", Length: 1, Fn: lNumToString, BorrowsArgs: true, Fast: lNumToStringFast},
 		{Name: "valueOf", Length: 0, Fn: func(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 			x, err := lthisNum(v, this, "valueOf")
 			return jsvm.NumValue(x), err
@@ -542,6 +542,36 @@ func lNumToString(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, id jsvm.Id) (j
 	}
 	var buf [80]byte
 	return v.ASCIIBytesVal(numfmt.AppendRadix(buf[:0], x, uint32(radix))), nil
+}
+
+// lNumToStringFast answers Number.prototype.toString on a primitive number
+// with a missing, undefined or in range number radix, writing the text to
+// out as lNumToString would; a wrapper receiver, another radix kind or one
+// outside [2, 36] declines and runs lNumToString, which converts or throws.
+func lNumToStringFast(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+	// Read the receiver and radix, declining anything that converts or throws.
+	if this.Kind != jsvm.KindNum {
+		return false
+	}
+	radix := float64(DefaultRadix)
+	if a := jsvm.Arg(args, 0); a.Kind != jsvm.KindUndef {
+		if a.Kind != jsvm.KindNum {
+			return false
+		}
+		radix = ToInteger(a.Num)
+		if radix < MinRadix || radix > MaxRadix {
+			return false
+		}
+	}
+
+	// Format as lNumToString does.
+	if radix == DefaultRadix {
+		*out = v.NumberStringVal(this.Num)
+		return true
+	}
+	var buf [80]byte
+	*out = v.ASCIIBytesVal(numfmt.AppendRadix(buf[:0], this.Num, uint32(radix)))
+	return true
 }
 
 // numRadix reads toString's radix argument, defaulting to 10, and throws a

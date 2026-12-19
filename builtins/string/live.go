@@ -370,6 +370,7 @@ func installLiveString(v *jsvm.Vm) {
 	// prototype methods and install them with the receiver check.
 	sp := v.Realm.StringProto
 	ctor := v.BorrowArgs(v.Ctor("String", 1, lStringCtor, sp, jsvm.UndefVal()))
+	v.Heap.OwnNative(ctor.Obj()).Fast = lStringFast
 
 	// fromCharCode and fromCodePoint convert without program code and keep
 	// no argument, so they read their arguments on the operand stack.
@@ -499,6 +500,25 @@ func lIdentity(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, _ []js
 
 // ---------- constructor and static methods ----------
 
+// lStringFast answers String called on a string or number, writing the
+// result to out as lStringCtor would; every other call declines and runs
+// lStringCtor. Fast runs only from a call instruction, so new String never
+// reaches it.
+func lStringFast(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+	// Convert only the kinds that need no call and cannot throw.
+	switch a := jsvm.Arg(args, 0); a.Kind {
+	case jsvm.KindStr:
+		*out = a
+	case jsvm.KindNum:
+		*out = v.NumberStringVal(a.Num)
+	default:
+		return false
+	}
+	return true
+}
+
+// lStringCtor is String: a call converts its argument to a string, and
+// new String throws.
 func lStringCtor(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 	// psychoscript has no String wrapper objects, so new String throws.
 	if this.Kind == jsvm.KindUninit {
