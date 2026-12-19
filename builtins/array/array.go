@@ -28,10 +28,10 @@ func Setup(v *vm.VM) {
 	v.Methods(ap, []vm.MethodSpec{
 		{Name: "join", Length: 1, Fn: aJoin},
 		{Name: "toString", Length: 0, Fn: aToString},
-		{Name: "includes", Length: 1, Fn: integers(aIncludes, 1), BorrowsArgs: true},
-		{Name: "indexOf", Length: 1, Fn: integers(aIndexOf, 1), BorrowsArgs: true},
+		{Name: "includes", Length: 1, Fn: integers(aIncludes, 1), BorrowsArgs: true, Fast: searchFast(true)},
+		{Name: "indexOf", Length: 1, Fn: integers(aIndexOf, 1), BorrowsArgs: true, Fast: searchFast(false)},
 		{Name: "lastIndexOf", Length: 1, Fn: integers(aLastIndexOf, 1), BorrowsArgs: true},
-		{Name: "at", Length: 1, Fn: integers(aAt, 0), BorrowsArgs: true},
+		{Name: "at", Length: 1, Fn: integers(aAt, 0), BorrowsArgs: true, Fast: atFast},
 		{Name: "slice", Length: 2, Fn: integers(aSlice, 0, 1)},
 		{Name: "concat", Length: 1, Fn: aConcat},
 		{Name: "flat", Length: 0, Fn: integers(aFlat, 0)},
@@ -833,6 +833,82 @@ func integers(fn vm.HostFn, positions ...int) vm.HostFn {
 	}
 }
 
+// fastIndex reads an index argument that converts without calling
+// JavaScript: undefined reads as def and a number as its integer. Any
+// other kind reports false, so the FastFn declines to the host function,
+// which converts it.
+func fastIndex(arg vm.Value, def float64) (float64, bool) {
+	switch arg.Kind {
+	case vm.KindUndef:
+		return def, true
+	case vm.KindNum:
+		return vm.ToInteger(arg.Num), true
+	}
+	return 0, false
+}
+
+// denseArray returns the items of this when it is an array whose length
+// is its item count, so no far element or trailing hole lies past them;
+// ok is false for any other receiver, which the host function answers.
+func denseArray(v *vm.VM, this vm.Value) ([]vm.Value, bool) {
+	if this.Kind != vm.KindObj || !v.IsArray(this) || v.IsSparse(this.Obj()) {
+		return nil, false
+	}
+	items := denseItems(v, this.Obj())
+	return items, len(items) == v.ArrayLen(this.Obj())
+}
+
+// searchFast returns the FastFn for includes (nan set, SameValueZero with
+// holes read as undefined) or indexOf (StrictEq, holes skipped) over a
+// dense array with a fromIndex that converts without calling JavaScript.
+// Neither comparison calls JavaScript or throws.
+func searchFast(nan bool) vm.FastFn {
+	return func(v *vm.VM, this vm.Value, args []vm.Value, out *vm.Value) bool {
+		// Decline before reading anything the host function would convert.
+		items, ok := denseArray(v, this)
+		if !ok {
+			return false
+		}
+		rel, ok := fastIndex(vm.Arg(args, 1), 0)
+		if !ok {
+			return false
+		}
+
+		// Resolve the start as clampRelIndex does, in float64.
+		n := float64(len(items))
+		from := int(min(rel, n))
+		if rel < 0 {
+			from = int(max(n+rel, 0))
+		}
+
+		// Scan as aIncludes and aIndexOf scan a dense array.
+		target := vm.Arg(args, 0)
+		at := -1
+		switch {
+		case target.Kind == vm.KindNum:
+			at = numAt(items, from, target.Num, nan)
+		case nan:
+			for i := from; i < len(items) && at < 0; i++ {
+				if v.SameValueZero(undefHole(items[i]), target) {
+					at = i
+				}
+			}
+		default:
+			for i := from; i < len(items) && at < 0; i++ {
+				if !items[i].IsUninit() && v.StrictEq(items[i], target) {
+					at = i
+				}
+			}
+		}
+		if nan {
+			*out = vm.BoolVal(at >= 0)
+		} else {
+			*out = vm.NumVal(float64(at))
+		}
+		return true
+	}
+}
+
 func aIndexOf(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Search forward skipping holes using strict equality (===).
 	id, err := arrId(v, this, "indexOf")
@@ -914,6 +990,31 @@ func aLastIndexOf(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, 
 		}
 	}
 	return vm.NumVal(-1), nil
+}
+
+// atFast is at's FastFn over an array receiver with an index that
+// converts without calling JavaScript; item reads no accessor.
+func atFast(v *vm.VM, this vm.Value, args []vm.Value, out *vm.Value) bool {
+	// Decline a receiver or index the host function would check or convert.
+	if this.Kind != vm.KindObj || !v.IsArray(this) {
+		return false
+	}
+	f, ok := fastIndex(vm.Arg(args, 0), 0)
+	if !ok {
+		return false
+	}
+
+	// Count a negative index from the end, in float64 as aAt does.
+	id := this.Obj()
+	n := float64(v.ArrayLen(id))
+	if f < 0 {
+		f += n
+	}
+	*out = vm.UndefVal()
+	if f >= 0 && f < n {
+		*out = item(v, v.Obj(id), id, int(f))
+	}
+	return true
 }
 
 func aAt(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
