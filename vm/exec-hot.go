@@ -4,7 +4,8 @@ import "unsafe"
 
 // runHot runs frame f's hot loop from f.PC: runHotOps runs its instructions
 // and returns at the first it does not run; when that one opens or guards a
-// nested loop, loopLeaf runs it and runHotOps resumes after it. Running those
+// nested loop or a pattern, or reads an element at an offset index,
+// loopLeaf runs it and runHotOps resumes after it. Running those
 // opcodes here rather than in runHotOps keeps its code, and so the register
 // allocation its arithmetic cases depend on, as it was: a case there for
 // them, even one leaf call, cost loop_arith 0.4 to 3.8 percent more
@@ -855,6 +856,16 @@ func (v *Vm) loopLeaf(f *Frame, op *Op, base int) bool {
 			return false
 		}
 		v.Stack[at] = UndefValue()
+	case OpGetElemLocalOff:
+		// An element read at a local index plus an offset pushes a present
+		// element as runFrames does first; any other operands leave for
+		// its generic read.
+		return v.pushLocalElem(base, op)
+	case OpJumpIfUnwalked:
+		// A literal pattern binds from the stack, falling through, while
+		// the VM walks arrays itself; a patched protocol leaves for
+		// runFrames to take the jump to the generic walk.
+		return v.arraysWalked()
 	default:
 		return false
 	}
@@ -920,7 +931,8 @@ func (v *Vm) iterHotEnd(f *Frame, at, next int, cost int32) *Value {
 
 // LoopHot marks a loop's back edge, an OpForLoopLt, OpForLoopLe or backward
 // OpJump (IterLoopHot marks a for-of OpIterNext), whose body from its target
-// up to the back edge holds only opcodes runHot runs. The back edge enters
+// up to the back edge holds only opcodes runHot runs, less any literal
+// pattern's generic walk (unwalkedEnd). The back edge enters
 // runHot, which then runs whole iterations; a loop that would leave runHot
 // every iteration pays the entry and the write back for nothing, so it stays
 // in runFrames.
@@ -967,12 +979,39 @@ func MarkHotLoops(code []Op) {
 		for j := top; j < i && hot; j++ {
 			c := code[j].Code
 			hot = hotOp(c) || loopLeafOp(c) || handlerOp(c)
+
+			// An array literal pattern's generic walk runs only once a
+			// program patches array iteration, which leaves runHot at
+			// the OpJumpIfUnwalked guarding it, so its opcodes cost the
+			// loop nothing.
+			if end := unwalkedEnd(code, j); end > j && end <= i {
+				j = end - 1
+			}
 		}
 		if hot {
 			op.Flags |= loopHotFlag(op.Code)
 			fuseHotTests(code[top:i])
 		}
 	}
+}
+
+// unwalkedEnd returns the end of the generic walk that the OpJumpIfUnwalked
+// at j guards, or 0 for any other instruction. The compiler lays a pattern
+// out as the guard, the stores from the stack, an OpJump past the walk and
+// then the walk the guard targets, so the jump before that target holds the
+// walk's end; a layout without that jump returns 0.
+func unwalkedEnd(code []Op, j int) int {
+	// Only the guard opens a walk.
+	if code[j].Code != OpJumpIfUnwalked {
+		return 0
+	}
+
+	// The jump that skips the walk sits just before the guard's target.
+	at := int(code[j].A)
+	if at <= j+1 || at > len(code) || code[at-1].Code != OpJump || int(code[at-1].A) < at {
+		return 0
+	}
+	return int(code[at-1].A)
 }
 
 // fuseHotTests rewrites each OpArithLocalL comparison in a hot loop body
@@ -1120,11 +1159,13 @@ func nestedHotOp(c OpCode) bool {
 }
 
 // loopLeafOp reports whether c is an opcode runHot runs through loopLeaf
-// when runHotOps stops at it: a nested loop's open and try block, and an
-// array pattern's open, steps and close.
+// when runHotOps stops at it: a nested loop's open and try block, an array
+// pattern's open, steps and close, a literal pattern's guard, and an element
+// read at a local index plus an offset.
 func loopLeafOp(c OpCode) bool {
 	switch c {
-	case OpGetIter, OpForIn, OpPushCatch, OpPushFinally, OpPopTry, OpIterStep, OpIterClose:
+	case OpGetIter, OpForIn, OpPushCatch, OpPushFinally, OpPopTry, OpIterStep, OpIterClose,
+		OpGetElemLocalOff, OpJumpIfUnwalked:
 		return true
 	}
 	return false

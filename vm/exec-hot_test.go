@@ -83,6 +83,48 @@ func TestMarkHotLoops(t *testing.T) {
 	}
 }
 
+// TestMarkHotLoopsSkipsUnwalkedWalk checks that a loop body holding an
+// array literal pattern is hot when its only cold opcodes lie in the generic
+// walk its OpJumpIfUnwalked guards, and stays cold when the guard's target
+// lacks the jump that skips that walk.
+func TestMarkHotLoopsSkipsUnwalkedWalk(t *testing.T) {
+	// for (...) { if (a[i] > a[i + 1]) [a[i], a[i + 1]] = [a[i + 1], a[i]] }
+	// as the compiler lays it out, with the walk at 9 through 13.
+	code := func(skip OpCode) []Op {
+		return []Op{
+			{Code: OpGetLocal2},
+			{Code: OpGetElem},
+			{Code: OpGetElemLocalOff},
+			{Code: OpJumpUnless, A: 14},
+			{Code: OpGetElemLocalOff},
+			{Code: OpJumpIfUnwalked, A: 9},
+			{Code: OpSetLocal},
+			{Code: OpSetElemDrop},
+			{Code: skip, A: 14},
+			{Code: OpNewArray, A: 2},
+			{Code: OpGetIter, Flags: iterDestructure},
+			{Code: OpIterStep},
+			{Code: OpSetElemDrop},
+			{Code: OpIterClose},
+			{Code: OpAddLocalI},
+			{Code: OpJump, A: 0},
+		}
+	}
+	hot := code(OpJump)
+	MarkHotLoops(hot)
+	if hot[15].Flags&LoopHot == 0 {
+		t.Errorf("loop with a guarded walk not marked hot")
+	}
+
+	// Without the skipping jump the walk's extent is unknown, so its
+	// OpNewArray keeps the loop cold.
+	cold := code(OpPop)
+	MarkHotLoops(cold)
+	if cold[15].Flags&LoopHot != 0 {
+		t.Errorf("loop without the skipping jump marked hot")
+	}
+}
+
 // TestHotNestedForOf checks that a nested for-of over plain arrays, which
 // MarkHotLoops keeps whole in runHot (its try blocks, opens, entry steps and
 // close guards included), sums the same and spends the same steps as in
