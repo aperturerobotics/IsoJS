@@ -1605,8 +1605,8 @@ func (v *Vm) runFrames(resumable bool) bool {
 			}
 			st = v.execGetPropOp(f, op)
 		case OpGetLenLocal:
-			// A loop whose body calls never runs hot, so its length test
-			// reaches this case on every iteration. pushDenseLen stays a call
+			// A loop whose body calls never runs hot, so its length test or
+			// a string's length reaches this case on every iteration. pushDenseLen stays a call
 			// to keep runFrames under the big function size.
 			if v.pushDenseLen(&v.Stack[base+int(op.A)]) {
 				continue
@@ -3287,13 +3287,24 @@ func (v *Vm) execSetProp(f *Frame, objVal, val Value, op *Op) execStatus {
 	return execContinue
 }
 
-// pushDenseLen pushes the length of o when it is a dense array, as
-// runHotOps reads it, and reports whether it did; the own inline cache
-// answers only ordinary objects. It is not inlined: runFrames sits at the
-// big function size, past which its own helpers stop inlining.
+// pushDenseLen pushes the length of o when it is a dense array or a string
+// already measured, as runHotOps and propLeaf read them, and reports whether
+// it did; the own inline cache answers only ordinary objects. It is not
+// inlined: runFrames sits at the big function size, past which its own
+// helpers stop inlining.
 //
 //go:noinline
 func (v *Vm) pushDenseLen(o *Value) bool {
+	// A measured string answers from its entry; nothing on
+	// String.prototype shadows its own length.
+	if o.Kind == KindStr {
+		n, ok := v.Atoms.knownUnits(o.Str())
+		if ok {
+			v.pushNum(float64(n))
+		}
+		return ok
+	}
+
 	// Only an array without a hidden length property counts its items.
 	if o.Kind != KindObj {
 		return false
