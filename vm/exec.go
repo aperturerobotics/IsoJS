@@ -2009,23 +2009,16 @@ func (v *Vm) execIterLoop(f *Frame, op *Op, resumable bool) execStatus {
 
 	// An array record steps in place. A suspended generator stepped
 	// through its own next runs in this loop, its yield coming back to the
-	// body (yieldLoop) without a nested Run.
+	// body (yieldLoop) without a nested Run, and a Map entry steps into an
+	// unpacking body (enterLoopStep).
 	at := iterSlots(f, op.A)
 	var val Value
-	var ok, unpacked bool
+	var ok bool
 	var errVal *Value
 	if v.arrayRecord(at) {
 		val, ok = v.stepArrayRecord(at)
-	} else if v.enterLoopGenerator(f) {
+	} else if v.enterLoopStep(f) {
 		return execContinue
-	} else if body := &f.Func.Code[op.B]; body.Code == OpUnpackArray {
-		// A body that unpacks the value at once takes a Map entry's key
-		// and value without the pair (unpackMapStep), and skips the
-		// unpack.
-		unpacked, ok = v.unpackMapStep(at, int(body.B))
-		if !unpacked {
-			val, ok, errVal = v.iterStep(v.Stack[at], v.Stack[at+1])
-		}
 	} else {
 		val, ok, errVal = v.iterStep(v.Stack[at], v.Stack[at+1])
 	}
@@ -2039,12 +2032,8 @@ func (v *Vm) execIterLoop(f *Frame, op *Op, resumable bool) execStatus {
 		v.Stack[at] = UndefValue()
 		return execContinue
 	}
-	if unpacked {
-		f.PC = int(op.B) + 1
-	} else {
-		v.push(val)
-		f.PC = int(op.B)
-	}
+	v.push(val)
+	f.PC = int(op.B)
 
 	// A hot loop's body runs in runHot after this step too, as after an
 	// array step in runFrames, so a Map, Set or other iterator's loop runs
@@ -2055,16 +2044,19 @@ func (v *Vm) execIterLoop(f *Frame, op *Op, resumable bool) execStatus {
 	return execContinue
 }
 
-// enterLoopGenerator pushes the frame of the suspended generator in the
-// record at stack position at, a for-of loop's, as ResumeLoop, when the
-// record steps through the generator's own next, and reports whether it
-// did. The resume is the one resumeGenerator makes for iterStep: a next
-// with undefined, spending a yield*'s back edge, and carries the loop's
-// body PC for its yields. Any other generator state, running or done,
-// steps through recordStep, which reports it. The loop is the back edge
-// f last fetched; it reads the op itself, so runFrames keeps no op
-// pointer live across the call.
-func (v *Vm) enterLoopGenerator(f *Frame) bool {
+// enterLoopStep takes the step of the for-of back edge f last fetched
+// when its record needs no call: it pushes the frame of a suspended
+// generator stepped through its own next as ResumeLoop, or steps a Map or
+// Set entry into a body that unpacks it (unpackMapStep), and reports
+// whether it did. The generator resume is the one resumeGenerator makes
+// for iterStep: a next with undefined, spending a yield*'s back edge, and
+// carries the loop's body PC for its yields. Any other generator state,
+// running or done, steps through recordStep, which reports it. The caller
+// charges the step. It reads the op itself, so runFrames keeps no op
+// pointer live across the call. The Map step sits on the branch a
+// generator does not take, leaving the generator path's code as it was:
+// a test ahead of it cost zp_generator one percent more instructions.
+func (v *Vm) enterLoopStep(f *Frame) bool {
 	// Only a parked generator whose record has no next of its own.
 	op := &f.Func.Code[f.PC-1]
 	at := iterSlots(f, op.A)
@@ -2074,7 +2066,7 @@ func (v *Vm) enterLoopGenerator(f *Frame) bool {
 	}
 	obj := v.Heap.Get(rec.Obj())
 	if obj.Kind != ObjGenerator {
-		return false
+		return obj.Kind == ObjMapIter && v.unpackMapStep(f, op, at, obj)
 	}
 	st := obj.Gen()
 	if st == nil || st.Status != GenSuspended || st.Saved == nil || !st.Saved.Parked {
@@ -2100,7 +2092,7 @@ func (v *Vm) loopGeneratorEdge(f *Frame, resumable bool) bool {
 	if f.Func.Code[f.PC-1].Flags&IterNextLoop == 0 || v.budget <= 1 || (resumable && v.SuspendWanted) {
 		return false
 	}
-	if !v.enterLoopGenerator(f) {
+	if !v.enterLoopStep(f) {
 		return false
 	}
 	v.budget--
