@@ -263,6 +263,7 @@ func installLiveNumber(v *jsvm.Vm) {
 	// Install the Number constructor, its constants and static methods.
 	np := v.Realm.NumberProto
 	ctor := v.BorrowArgs(v.Ctor("Number", 1, lNumberCtor, np, jsvm.UndefVal()))
+	v.Heap.OwnNative(ctor.Obj()).Fast = lNumberFast
 
 	// List the Number constants, and define each on the constructor.
 	constants := []struct {
@@ -288,6 +289,8 @@ func installLiveNumber(v *jsvm.Vm) {
 	// before a conversion can call JavaScript.
 	parseInt := v.BorrowArgs(v.NativeFunction("parseInt", 2, lParseInt, jsvm.UndefVal()))
 	parseFloat := v.BorrowArgs(v.NativeFunction("parseFloat", 1, lParseFloat, jsvm.UndefVal()))
+	v.Heap.OwnNative(parseInt.Obj()).Fast = lParseIntFast
+	v.Heap.OwnNative(parseFloat.Obj()).Fast = lParseFloatFast
 	v.Methods(ctor.Obj(), []jsvm.MethodSpec{
 		{Name: "isInteger", Length: 1, Fn: numPred(isIntegerNum), BorrowsArgs: true, Fast: numPredFast(isIntegerNum)},
 		{Name: "isFinite", Length: 1, Fn: numPred(isFiniteNum), BorrowsArgs: true, Fast: numPredFast(isFiniteNum)},
@@ -306,7 +309,7 @@ func installLiveNumber(v *jsvm.Vm) {
 	// Install Number.prototype. The numFormatting methods borrow their
 	// arguments, as numFormatting documents.
 	v.Methods(np, []jsvm.MethodSpec{
-		{Name: "toFixed", Length: 1, Fn: lToFixed, BorrowsArgs: true},
+		{Name: "toFixed", Length: 1, Fn: lToFixed, BorrowsArgs: true, Fast: lToFixedFast},
 		{Name: "toLocaleString", Length: 0, Fn: numFormat("toLocaleString", func(v *jsvm.Vm, x float64, args []jsvm.Value) (string, error) {
 			return date.LiveNumberToLocaleString(v, date.NumericNumber(x), args, "Number.prototype.toLocaleString")
 		})},
@@ -393,6 +396,27 @@ func lNumberCtor(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsv
 	})
 }
 
+// lNumberFast answers Number called on a number or string, writing the
+// number to out as lNumberCtor would; a string parses without calling
+// JavaScript or throwing. Every other call declines to lNumberCtor. Fast
+// runs only from a call instruction, so new Number never reaches it.
+func lNumberFast(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+	// Convert only the kinds that need no call and cannot throw.
+	switch a := jsvm.Arg(args, 0); a.Kind {
+	case jsvm.KindNum:
+		*out = a
+	case jsvm.KindStr:
+		n, err := v.ToNumber(a)
+		if err != nil {
+			return false
+		}
+		*out = jsvm.NumValue(n)
+	default:
+		return false
+	}
+	return true
+}
+
 // lParseInt is parseInt: the text and the radix are one list of
 // conversions, with the string and number hints.
 func lParseInt(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
@@ -427,6 +451,26 @@ func parseIntPrims(v *jsvm.Vm, text, radix jsvm.Value) (jsvm.Value, error) {
 	return jsvm.NumValue(ParseInt(s, int(int32(ToUint32(rn))), true)), nil
 }
 
+// lParseIntFast answers parseInt of a string with a missing, undefined or
+// number radix, writing the number to out as parseIntPrims would; any other
+// text or radix declines to lParseInt, which converts it.
+func lParseIntFast(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+	// Read the text and radix, declining anything that converts.
+	text, radix := jsvm.Arg(args, 0), jsvm.Arg(args, 1)
+	if text.Kind != jsvm.KindStr {
+		return false
+	}
+	switch radix.Kind {
+	case jsvm.KindUndef:
+		*out = jsvm.NumValue(ParseInt(v.Text(text.Str()), 0, false))
+	case jsvm.KindNum:
+		*out = jsvm.NumValue(ParseInt(v.Text(text.Str()), int(int32(ToUint32(radix.Num))), true))
+	default:
+		return false
+	}
+	return true
+}
+
 // parseIntHints are parseInt's conversion hints: the text, then the radix.
 var parseIntHints = []jsvm.Hint{jsvm.HintString, jsvm.HintNumber}
 
@@ -439,6 +483,18 @@ func lParseFloat(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.V
 		}
 		return jsvm.NumValue(ParseFloat(s)), nil
 	})
+}
+
+// lParseFloatFast answers parseFloat of a string, writing the number to out
+// as lParseFloat would; any other argument declines to lParseFloat, which
+// converts it.
+func lParseFloatFast(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+	text := jsvm.Arg(args, 0)
+	if text.Kind != jsvm.KindStr {
+		return false
+	}
+	*out = jsvm.NumValue(ParseFloat(v.Text(text.Str())))
+	return true
 }
 
 // lthisNum returns the receiver of a Number.prototype method, which must be
@@ -514,15 +570,46 @@ var lToFixed = numFormatting("toFixed", func(v *jsvm.Vm, x float64, args []jsvm.
 	if d < MinFixedDigits || d > MaxFixedDigits {
 		return "", v.ThrowRangeError("toFixed() argument must be between 0 and 100")
 	}
+	return fixedText(x, int(d)), nil
+})
+
+// fixedText formats x with d fraction digits as toFixed does, keeping the
+// sign of a value that rounds to zero. d lies in [MinFixedDigits,
+// MaxFixedDigits].
+func fixedText(x float64, d int) string {
+	// A non-finite or very large value prints as toString would.
 	if !isFiniteNum(x) || math.Abs(x) >= FixedExpThreshold {
-		return NumToString(x), nil
+		return NumToString(x)
 	}
 	sign := ""
 	if x < 0 {
 		sign = "-"
 	}
-	return sign + NumToFixed(math.Abs(x), int(d)), nil
-})
+	return sign + NumToFixed(math.Abs(x), d)
+}
+
+// lToFixedFast answers toFixed on a primitive number with a missing,
+// undefined or in range number of digits, writing the text to out as
+// lToFixed would; any other receiver or argument declines to lToFixed,
+// which converts or throws.
+func lToFixedFast(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+	// Read the receiver and digit count, declining anything that converts or throws.
+	if this.Kind != jsvm.KindNum {
+		return false
+	}
+	d := 0.0
+	if a := jsvm.Arg(args, 0); a.Kind != jsvm.KindUndef {
+		if a.Kind != jsvm.KindNum {
+			return false
+		}
+		d = ToInteger(a.Num)
+		if d < MinFixedDigits || d > MaxFixedDigits {
+			return false
+		}
+	}
+	*out = v.ASCIIStringVal(fixedText(this.Num, int(d)))
+	return true
+}
 
 // lNumToStringConv is Number.prototype.toString for a radix argument that
 // is an object and so converts through its methods first.
