@@ -102,18 +102,23 @@ func (c *bytecodeCompiler) bindLiteralPattern(p *ArrayPattern, a *ArrayExpr, isI
 			return c.bindPattern(el.Pattern, isInit)
 		}
 	}
-	return c.bindLiteralArray(a, p.Sp.Start, stores, func() *CompileError {
+	return c.bindLiteralArray(a, p.Sp.Start, stores, nil, func() *CompileError {
 		return c.bindPattern(p, isInit)
 	})
 }
 
-// assignLiteral compiles assignment statement e, such as [a, b] = [b, a],
-// without building its array literal when every target is a hole or a
-// distinct plain name stored in a local, cell or upvalue that is neither
-// const nor possibly uninitialized: such a store neither throws nor runs
-// code, so storing in another order than the pattern's is unobservable. The
-// statement drops the assignment's value, the array, so nothing reads it.
-// ok false emits nothing.
+// assignLiteral compiles assignment statement e, such as [a, b] = [b, a]
+// or [x[i], x[j]] = [x[j], x[i]], without building its array literal when
+// every target is a hole, a distinct plain name stored in a local, cell or
+// upvalue that is neither const nor possibly uninitialized, or a plain
+// member. A name store neither throws nor runs code, so with names alone the
+// stores run last first, popping straight from the stack. A member store may
+// run a setter or throw, so with any member the elements pop into
+// temporaries first and every target then evaluates its object and key and
+// stores in pattern order, as the iterator walk does: only the walk's steps
+// are skipped, and on a fresh array they run no code. The statement drops
+// the assignment's value, the array, so nothing reads it. ok false emits
+// nothing.
 func (c *bytecodeCompiler) assignLiteral(e *AssignExpr) (bool, *CompileError) {
 	// Take a plain assignment of a bounded array target from a plain literal.
 	left, ok := e.Left.(*ArrayExpr)
@@ -125,29 +130,30 @@ func (c *bytecodeCompiler) assignLiteral(e *AssignExpr) (bool, *CompileError) {
 		return false, nil
 	}
 
-	// Every target is a hole or a distinct plain name with a silent store.
+	// Every target is a hole, a distinct silent name or a plain member.
 	seen := make(map[symID]bool, len(left.Elems))
-	stores := make([]func() *CompileError, len(left.Elems))
-	for i, el := range left.Elems {
+	members := false
+	for _, el := range left.Elems {
 		if el == nil {
 			continue
 		}
-		id, ok := unwrapParens(el).(*IdentExpr)
-		if !ok {
+		switch t := unwrapParens(el).(type) {
+		case *IdentExpr:
+			sid, ok := c.sem.identSym[t]
+			if !ok || seen[sid] {
+				return false, nil
+			}
+			if st := c.resolveStore(sid); st.tdz || st.isCon {
+				return false, nil
+			}
+			seen[sid] = true
+		case *MemberExpr:
+			if !literalMemberTarget(t) {
+				return false, nil
+			}
+			members = true
+		default:
 			return false, nil
-		}
-		sid, ok := c.sem.identSym[id]
-		if !ok || seen[sid] {
-			return false, nil
-		}
-		if st := c.resolveStore(sid); st.tdz || st.isCon {
-			return false, nil
-		}
-		seen[sid] = true
-		stores[i] = func() *CompileError {
-			c.pos = id.Sp.Start
-			c.emitSetSym(sid, false)
-			return nil
 		}
 	}
 
@@ -155,13 +161,115 @@ func (c *bytecodeCompiler) assignLiteral(e *AssignExpr) (bool, *CompileError) {
 	if err := CheckAssignmentAt(e.Left, e.Sp.Start); err != nil {
 		return true, err
 	}
-	return true, c.bindLiteralArray(a, left.Sp.Start, stores, func() *CompileError {
+	slow := func() *CompileError {
 		if err := c.assignTarget(e.Left); err != nil {
 			return err
 		}
 		c.emit(Op{Code: OpPop})
 		return nil
-	})
+	}
+	if members {
+		return true, c.assignLiteralOrdered(left, a, slow)
+	}
+
+	// Names alone pop straight from the stack, last first.
+	stores := make([]func() *CompileError, len(left.Elems))
+	for i, el := range left.Elems {
+		if el == nil {
+			continue
+		}
+		id := unwrapParens(el).(*IdentExpr)
+		sid := c.sem.identSym[id]
+		stores[i] = func() *CompileError {
+			c.pos = id.Sp.Start
+			c.emitSetSym(sid, false)
+			return nil
+		}
+	}
+	return true, c.bindLiteralArray(a, left.Sp.Start, stores, nil, slow)
+}
+
+// literalMemberTarget reports whether m is a member target assignLiteral
+// may store in pattern order: not on super, not optional and not private,
+// whose generic forms report an error or throw.
+func literalMemberTarget(m *MemberExpr) bool {
+	if _, ok := plainMemberTarget(m); !ok || m.Optional {
+		return false
+	}
+	_, priv := m.Property.(*PrivateNameExpr)
+	return !priv
+}
+
+// assignLiteralOrdered compiles assignLiteral's form with a member target:
+// each element pops into a temporary, last first, and each target then
+// evaluates its object and key and stores its temporary in pattern order.
+// That is the generic walk's order of evaluation and stores, less its steps.
+func (c *bytecodeCompiler) assignLiteralOrdered(left, a *ArrayExpr, slow func() *CompileError) *CompileError {
+	// Pop each element into a temporary, dropping those of holes.
+	temps := make([]uint32, len(left.Elems))
+	stores := make([]func() *CompileError, len(left.Elems))
+	for i, el := range left.Elems {
+		if el == nil {
+			continue
+		}
+		temps[i] = c.newLocal()
+		stores[i] = func() *CompileError {
+			c.emit(Op{Code: OpSetLocal, A: temps[i]})
+			return nil
+		}
+	}
+
+	// Store each temporary into its target in pattern order.
+	ordered := func() *CompileError {
+		for i, el := range left.Elems {
+			if el == nil {
+				continue
+			}
+			if err := c.storeTemp(el, temps[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return c.bindLiteralArray(a, left.Sp.Start, stores, ordered, slow)
+}
+
+// storeTemp stores local slot into target, a silent name or a plain member
+// as assignLiteral admits, leaving the stack as it found it.
+func (c *bytecodeCompiler) storeTemp(target Expr, slot uint32) *CompileError {
+	switch t := unwrapParens(target).(type) {
+	case *IdentExpr:
+		c.pos = t.Sp.Start
+		c.emit(Op{Code: OpGetLocal, A: slot})
+		c.emitSetSym(c.sem.identSym[t], false)
+		return nil
+	case *MemberExpr:
+		c.pos = t.Sp.Start
+		if c.thisStoreTarget(t) {
+			c.emit(Op{Code: OpGetLocal, A: slot})
+			id := t.Property.(*IdentExpr)
+			c.emitMember(Op{Code: OpSetPropThis, A: uint32(c.atom(id.Name))}, t.Object, nil)
+			c.emit(Op{Code: OpPop})
+			return nil
+		}
+		if err := c.compileExpr(t.Object); err != nil {
+			return err
+		}
+		if t.Computed {
+			if err := c.compileExpr(t.Property); err != nil {
+				return err
+			}
+			c.emit(Op{Code: OpGetLocal, A: slot})
+			c.emitMember(Op{Code: OpSetElem}, t.Object, t.Property)
+		} else {
+			id := t.Property.(*IdentExpr)
+			c.emit(Op{Code: OpGetLocal, A: slot})
+			c.emitMember(Op{Code: OpSetProp, A: uint32(c.atom(id.Name))}, t.Object, nil)
+		}
+		c.emit(Op{Code: OpPop})
+		return nil
+	}
+	return nil
 }
 
 // bindLiteralArray binds the elements of array literal a to stores, one
@@ -174,11 +282,13 @@ func (c *bytecodeCompiler) assignLiteral(e *AssignExpr) (bool, *CompileError) {
 // stores run last first; the callers admit only stores that run no code,
 // which makes the order unobservable. Once the protocol is patched, the
 // literal becomes an array that slow, the generic pattern code at at,
-// walks.
+// walks. after, when not nil, runs once the stores are done on the fused
+// path, so a caller whose stores fill temporaries can store those into
+// targets that run code, in its own order.
 //
 // The fused form saves the array, the iterator record and its try region:
 // two values per name instead of about eight instructions and an array.
-func (c *bytecodeCompiler) bindLiteralArray(a *ArrayExpr, at uint32, stores []func() *CompileError, slow func() *CompileError) *CompileError {
+func (c *bytecodeCompiler) bindLiteralArray(a *ArrayExpr, at uint32, stores []func() *CompileError, after, slow func() *CompileError) *CompileError {
 	// Evaluate the elements in order, as compileArrayLit does.
 	for _, el := range a.Elems {
 		if err := c.compileExpr(el); err != nil {
@@ -208,6 +318,14 @@ func (c *bytecodeCompiler) bindLiteralArray(a *ArrayExpr, at uint32, stores []fu
 			return err
 		}
 	}
+
+	// Run the caller's ordered stores, then skip the generic walk.
+	if after != nil {
+		if err := after(); err != nil {
+			return err
+		}
+	}
+	c.pos = at
 	done := c.emit(Op{Code: OpJump})
 
 	// A patched protocol builds the array and walks it.
