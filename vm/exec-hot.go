@@ -161,7 +161,7 @@ hot:
 				break hot
 			}
 			s.Num++
-		case OpUndef, OpNull, OpTrue, OpFalse:
+		case OpUndef, OpNull, OpTrue, OpFalse, OpUninit:
 			if sp == len(stk) {
 				break hot
 			}
@@ -834,6 +834,27 @@ func (v *Vm) loopLeaf(f *Frame, op *Op, base int) bool {
 		if len(v.handlers) > int(f.HBase) {
 			v.handlers = v.handlers[:len(v.handlers)-1]
 		}
+	case OpIterStep:
+		// An array pattern's step over an open array record reads the
+		// element as runFrames does, or undefined at the end, where the
+		// record's array is cleared; any other record leaves.
+		at := base + int(op.A)
+		if !v.arrayRecord(at) {
+			return false
+		}
+		val, ok := v.stepArrayRecord(at)
+		if !ok {
+			v.Stack[at] = UndefValue()
+		}
+		v.Stack = append(v.Stack, val)
+	case OpIterClose:
+		// An array record, open or done, has nothing to close; any other
+		// iterator's return may run code, so it leaves.
+		at := base + int(op.A)
+		if v.Stack[at+1].Kind != KindNum {
+			return false
+		}
+		v.Stack[at] = UndefValue()
 	default:
 		return false
 	}
@@ -982,7 +1003,7 @@ func hotOp(c OpCode) bool {
 	switch c {
 	case OpGetLocal, OpSetLocalPop, OpSetLocal, OpInt, OpPop, OpAdd, OpSub, OpMul,
 		OpAddI, OpSubI, OpMulI, OpNeg, OpArithI, OpRemI, OpRemIStore, OpArithLocalL, OpArithLocalR,
-		OpAddLocalI, OpIncLocal, OpForLoopLt, OpUndef, OpNull, OpTrue, OpFalse,
+		OpAddLocalI, OpIncLocal, OpForLoopLt, OpUndef, OpNull, OpTrue, OpFalse, OpUninit,
 		OpDup, OpGetLocal2, OpDiv, OpDivI, OpSubLocalI, OpDecLocal, OpArithLocals, OpArithSetLocal,
 		OpLt, OpLe, OpGt, OpGe, OpStrictEq, OpStrictNe, OpLocalStore, OpJump, OpJumpIfFalse, OpJumpIfTrue,
 		OpJumpNullish, OpJumpUnlessI, OpJumpUnless, OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal,
@@ -1022,9 +1043,14 @@ func arithHot(dst *Value, op ArithOp, x, y float64) bool {
 	return true
 }
 
-// constValue returns the value OpUndef, OpNull, OpTrue or OpFalse pushes.
+// constValue returns the value OpUndef, OpNull, OpTrue, OpFalse or OpUninit
+// pushes. A hot loop reads an uninitialized binding only through
+// OpGetLocalChk, which leaves runHot, so the sentinel it stores here is
+// checked there as in runFrames.
 func constValue(c OpCode) Value {
 	switch c {
+	case OpUninit:
+		return Value{Kind: KindUninit}
 	case OpNull:
 		return Value{Kind: KindNull}
 	case OpTrue:
@@ -1094,10 +1120,11 @@ func nestedHotOp(c OpCode) bool {
 }
 
 // loopLeafOp reports whether c is an opcode runHot runs through loopLeaf
-// when runHotOps stops at it: a nested loop's open and try block.
+// when runHotOps stops at it: a nested loop's open and try block, and an
+// array pattern's open, steps and close.
 func loopLeafOp(c OpCode) bool {
 	switch c {
-	case OpGetIter, OpForIn, OpPushCatch, OpPushFinally, OpPopTry:
+	case OpGetIter, OpForIn, OpPushCatch, OpPushFinally, OpPopTry, OpIterStep, OpIterClose:
 		return true
 	}
 	return false
