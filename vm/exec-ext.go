@@ -309,11 +309,7 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		}
 		return v.execGetElem(base, key)
 	case OpDestructProp:
-		base := v.pop()
-		if v.isPromise(base) {
-			return v.pushRes(v.getProp(base.Obj(), Atom(op.A), base))
-		}
-		return v.execGetProp(f, base, Atom(op.A), int(op.B))
+		return v.execDestructProp(f, op)
 	case OpObjRest:
 		// The keys are already keys: static names or ToKey results.
 		n := len(v.Stack) - int(op.A)
@@ -1060,4 +1056,26 @@ func (v *Vm) execArgSpread() execStatus {
 	v.Stack = append(v.Stack, items...)
 	v.push(NumValue(float64(count + len(items))))
 	return execContinue
+}
+
+// execDestructProp runs OpDestructProp, the read of one named member of a
+// destructured base. An own inline cache hit, a dense array's length or a
+// measured string's length replaces the base in place, as runFrames'
+// OpGetProp fast path does; a promise is no ordinary object, so it always
+// misses there and reads its members as data, with no missing await check,
+// as in psychoscript.
+func (v *Vm) execDestructProp(f *Frame, op *Op) execStatus {
+	// Answer from the leaf readers first.
+	n := len(v.Stack) - 1
+	if p := v.propLeaf(f, &v.Stack[n], Atom(op.A), int(op.B)); p.Kind != KindUninit {
+		v.Stack[n] = p
+		return execContinue
+	}
+
+	// Otherwise read the member through the full property read.
+	base := v.pop()
+	if v.isPromise(base) {
+		return v.pushRes(v.getProp(base.Obj(), Atom(op.A), base))
+	}
+	return v.execGetProp(f, base, Atom(op.A), int(op.B))
 }
