@@ -3755,13 +3755,19 @@ func (c *bytecodeCompiler) compileArrayLit(a *ArrayExpr) *CompileError {
 }
 
 func (c *bytecodeCompiler) compileObjectLit(o *ObjectExpr) *CompileError {
-	// Reserve one property slot per named entry, so the definitions that
-	// follow fill the table without regrowing it.
+	// Count the named entries, and for each run of them the slots it
+	// needs: OpNewObject reserves the run before the first spread, and each
+	// spread reserves the run after it along with its own keys, so the
+	// definitions fill the table without regrowing it.
 	named := 0
+	runs := []uint32{0}
 	for _, prop := range o.Props {
-		if prop.Kind != ObjPropSpread {
-			named++
+		if prop.Kind == ObjPropSpread {
+			runs = append(runs, 0)
+			continue
 		}
+		named++
+		runs[len(runs)-1]++
 	}
 
 	// A literal of plain fields only evaluates its values, then builds the
@@ -3771,13 +3777,15 @@ func (c *bytecodeCompiler) compileObjectLit(o *ObjectExpr) *CompileError {
 	}
 
 	// Emit OpNewObject followed by field, method, accessor, and spread definitions.
-	c.emit(Op{Code: OpNewObject, A: uint32(named)})
+	c.emit(Op{Code: OpNewObject, A: runs[0]})
+	spread := 0
 	for _, prop := range o.Props {
 		if prop.Kind == ObjPropSpread {
 			if err := c.compileExpr(prop.Value); err != nil {
 				return err
 			}
-			c.emitAt(prop.Sp.Start, Op{Code: OpObjectSpread})
+			spread++
+			c.emitAt(prop.Sp.Start, Op{Code: OpObjectSpread, A: runs[spread]})
 			continue
 		}
 		if prop.Computed {

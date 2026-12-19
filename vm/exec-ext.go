@@ -115,7 +115,7 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 			return v.throwOp(v.NamespaceNotData("Object spread", src.Obj()))
 		}
 		if dst.Kind == KindObj {
-			if errVal, isErr := v.copyEnumerable(dst.Obj(), src, nil); isErr {
+			if errVal, isErr := v.copyEnumerable(dst.Obj(), src, nil, int(op.A)); isErr {
 				return v.throwOp(errVal)
 			}
 		}
@@ -343,7 +343,7 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 			return v.throwOp(v.NamespaceNotData("Object destructuring", src.Obj()))
 		}
 		out := v.NewObject()
-		if errVal, isErr := v.copyEnumerable(out, src, excl); isErr {
+		if errVal, isErr := v.copyEnumerable(out, src, excl, 0); isErr {
 			return v.throwOp(errVal)
 		}
 		v.push(ObjValue(out))
@@ -886,12 +886,14 @@ func (v *Vm) NewNativeFunc(name string, fn func(*Vm, Value, []Value) Res) Value 
 // in key order, a string spreads its UTF-16 units, and keys in excl are
 // skipped. Null, undefined and other primitives copy nothing. dst is the
 // fresh ordinary object the spread or rest builds, so each key is defined as
-// an object literal's is, keeping dst on the shared shape tree.
-func (v *Vm) copyEnumerable(dst Id, src Value, excl map[Atom]bool) (Value, bool) {
+// an object literal's is, keeping dst on the shared shape tree. more is the
+// count of properties the literal defines after the copy, which a record
+// copy reserves room for along with its own.
+func (v *Vm) copyEnumerable(dst Id, src Value, excl map[Atom]bool, more int) (Value, bool) {
 	switch src.Kind {
 	case KindObj:
 		// An ordinary record copies from its table in one pass.
-		if v.copyRecord(dst, src.Obj(), excl) {
+		if v.copyRecord(dst, src.Obj(), excl, more) {
 			break
 		}
 
@@ -918,6 +920,12 @@ func (v *Vm) copyEnumerable(dst Id, src Value, excl map[Atom]bool) (Value, bool)
 			}
 		}
 	}
+
+	// Leave room for the later fields after any copy, since a record copy
+	// of no keys and every other source reserve none.
+	if more > 0 {
+		v.ReserveProps(dst, more)
+	}
 	return UndefValue(), false
 }
 
@@ -927,8 +935,9 @@ func (v *Vm) copyEnumerable(dst Id, src Value, excl map[Atom]bool) (Value, bool)
 // table order differs from key order only by where index keys and symbols
 // sit, and dst lists its own keys in key order, index keys first and
 // symbols last, so the copy lists the same keys in the same order. It
-// reports false, copying nothing, for any other src.
-func (v *Vm) copyRecord(dst, src Id, excl map[Atom]bool) bool {
+// reserves room for more properties after its own, and reports false,
+// copying nothing, for any other src.
+func (v *Vm) copyRecord(dst, src Id, excl map[Atom]bool, more int) bool {
 	// Qualify the source and count its enumerable keys.
 	obj := v.Heap.Get(src)
 	if obj.Kind != ObjOrdinary {
@@ -949,9 +958,10 @@ func (v *Vm) copyRecord(dst, src Id, excl map[Atom]bool) bool {
 		return true
 	}
 
-	// Copy them into room reserved once. Defining on dst runs no code and
-	// allocates no object, so obj stays valid.
-	v.ReserveProps(dst, n)
+	// Copy them into room reserved once, with the literal's later fields.
+	// Defining on dst runs no code and allocates no object, so obj stays
+	// valid.
+	v.ReserveProps(dst, n+more)
 	for i := range obj.Props.List {
 		p := &obj.Props.List[i]
 		if p.Flags&PropEnumerable != 0 && !excl[p.Key] {

@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -1322,6 +1323,26 @@ func TestObjectLiteralForms(t *testing.T) {
 	}
 	if countOp(f, OpDefineElem) != 1 || countOp(f, OpObjectSpread) != 1 {
 		t.Fatalf("expected one DefineElem and one ObjectSpread: %+v", f.Code)
+	}
+}
+
+// TestObjectSpreadReservesLaterFields checks that each run of named
+// entries is reserved where it starts: OpNewObject reserves the run before
+// the first spread, and each spread the run after it.
+func TestObjectSpreadReservesLaterFields(t *testing.T) {
+	src := `function f(x, y) { return { a: 1, ...x, b: 2, c: 3, ...y, ...x, d: 4 }; }`
+	_, _, f := compileF(t, src)
+
+	// Collect the reservations in code order.
+	var got []uint32
+	for _, op := range f.Code {
+		if op.Code == OpNewObject || op.Code == OpObjectSpread {
+			got = append(got, op.A)
+		}
+	}
+	want := []uint32{1, 2, 0, 1}
+	if !slices.Equal(got, want) {
+		t.Fatalf("reservations: got %v, want %v", got, want)
 	}
 }
 
