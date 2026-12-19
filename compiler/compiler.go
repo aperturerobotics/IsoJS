@@ -566,6 +566,13 @@ func (c *bytecodeCompiler) emit(op Op) int {
 			return lastIdx
 		}
 
+		// SetElem + Pop -> SetElemDrop, which drops the value with the
+		// receiver and key.
+		if op.Code == OpPop && prev.Code == OpSetElem {
+			f.code[lastIdx].Code = OpSetElemDrop
+			return lastIdx
+		}
+
 		// Dup + SetLocal(l) + Pop -> SetLocal(l): an assignment whose value is
 		// discarded stores the top directly. The barrier check keeps every jump
 		// target outside the rewritten pair.
