@@ -70,11 +70,35 @@ func remEuclidInt64(a, b int64) int64 {
 	return r
 }
 
+// dayAndTime splits the time value t into its day number since the epoch
+// and the milliseconds within that day. An integral t, which every clipped
+// time value is, splits exactly in int64; any other t divides in floating
+// point, where math.Mod dominated the date getters' profile.
+func dayAndTime(t float64) (int64, int64) {
+	if ti := int64(t); float64(ti) == t {
+		d := divEuclidInt64(ti, msPerDayInt)
+		return d, ti - d*msPerDayInt
+	}
+	return int64(math.Floor(t / MSPerDay)), int64(remEuclidFloat(t, MSPerDay))
+}
+
+// msPerDayInt is MSPerDay as an integer, for dayAndTime.
+const msPerDayInt = 86_400_000
+
+// day returns the day number of the time value t, as dayAndTime splits it.
 func day(t float64) float64 {
+	if ti := int64(t); float64(ti) == t {
+		return float64(divEuclidInt64(ti, msPerDayInt))
+	}
 	return math.Floor(t / MSPerDay)
 }
 
+// timeWithinDay returns the milliseconds of t within its day, as
+// dayAndTime splits it.
 func timeWithinDay(t float64) float64 {
+	if ti := int64(t); float64(ti) == t {
+		return float64(remEuclidInt64(ti, msPerDayInt))
+	}
 	return remEuclidFloat(t, MSPerDay)
 }
 
@@ -133,9 +157,8 @@ type calendarFields struct {
 
 // fields decomposes a finite millisecond timestamp into calendar components.
 func fields(t float64) calendarFields {
-	d := int64(day(t))
+	d, w := dayAndTime(t)
 	year, month, date := civilFromDays(d)
-	w := int64(timeWithinDay(t))
 	return calendarFields{
 		year:    year,
 		month:   month,

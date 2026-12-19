@@ -423,3 +423,29 @@ func TestParseLegacyEdgeCases(t *testing.T) {
 		t.Errorf("tokenizeLegacy(overflow) = (%+v, %v)", toks, ok)
 	}
 }
+
+// TestDayAndTimeExact checks that day, timeWithinDay and dayAndTime agree
+// with exact floor division at the edges of the time value range, across
+// zero and at day boundaries, where a floating point quotient can round
+// to the next day.
+func TestDayAndTimeExact(t *testing.T) {
+	for _, ms := range []int64{0, 1, -1, 86_399_999, 86_400_000, -86_400_000, -86_400_001,
+		8_640_000_000_000_000, -8_640_000_000_000_000, 8_639_999_999_999_999, -8_639_999_999_999_999} {
+		// Floor division by hand, independent of divEuclidInt64.
+		wantDay := ms / 86_400_000
+		if ms%86_400_000 != 0 && ms < 0 {
+			wantDay--
+		}
+		wantTime := ms - wantDay*86_400_000
+
+		d, w := dayAndTime(float64(ms))
+		if d != wantDay || w != wantTime || day(float64(ms)) != float64(wantDay) || timeWithinDay(float64(ms)) != float64(wantTime) {
+			t.Errorf("%d: dayAndTime %d %d, day %v, timeWithinDay %v; want %d %d", ms, d, w, day(float64(ms)), timeWithinDay(float64(ms)), wantDay, wantTime)
+		}
+	}
+
+	// A fractional value keeps the floating point split.
+	if d, w := dayAndTime(-0.5); d != -1 || w != 86_399_999 {
+		t.Errorf("-0.5: dayAndTime %d %d", d, w)
+	}
+}
