@@ -263,7 +263,7 @@ func installLiveNumber(v *jsvm.Vm) {
 	// Install the Number constructor, its constants and static methods.
 	np := v.Realm.NumberProto
 	ctor := v.BorrowArgs(v.Ctor("Number", 1, lNumberCtor, np, jsvm.UndefVal()))
-	v.Heap.OwnNative(ctor.Obj()).Fast = lNumberFast
+	v.SetFast(ctor, lNumberFast)
 
 	// List the Number constants, and define each on the constructor.
 	constants := []struct {
@@ -289,8 +289,8 @@ func installLiveNumber(v *jsvm.Vm) {
 	// before a conversion can call JavaScript.
 	parseInt := v.BorrowArgs(v.NativeFunction("parseInt", 2, lParseInt, jsvm.UndefVal()))
 	parseFloat := v.BorrowArgs(v.NativeFunction("parseFloat", 1, lParseFloat, jsvm.UndefVal()))
-	v.Heap.OwnNative(parseInt.Obj()).Fast = lParseIntFast
-	v.Heap.OwnNative(parseFloat.Obj()).Fast = lParseFloatFast
+	v.SetFast(parseInt, lParseIntFast)
+	v.SetFast(parseFloat, lParseFloatFast)
 	v.Methods(ctor.Obj(), []jsvm.MethodSpec{
 		{Name: "isInteger", Length: 1, Fn: numPred(isIntegerNum), BorrowsArgs: true, Fast: numPredFast(isIntegerNum)},
 		{Name: "isFinite", Length: 1, Fn: numPred(isFiniteNum), BorrowsArgs: true, Fast: numPredFast(isFiniteNum)},

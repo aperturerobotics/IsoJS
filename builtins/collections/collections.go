@@ -24,12 +24,12 @@ func setupMap(m *vm.VM) {
 	m.DefineGetter(mp, m.Atoms.Intern("size"), m.NativeFunction("get size", 0, mapSize(false), vm.Undef()))
 
 	// Bind Map.prototype methods and Symbol.iterator alias to entries.
-	withFast(m, m.BorrowArgs(m.Method(mp, "get", 1, mapGet)), mapGetFast)
-	withFast(m, m.BorrowArgs(m.Method(mp, "has", 1, mapHas(false))), mapHasFast(false))
-	withFast(m, m.BorrowArgs(m.Method(mp, "set", 2, mapSet)), mapSetFast)
+	m.SetFast(m.BorrowArgs(m.Method(mp, "get", 1, mapGet)), mapGetFast)
+	m.SetFast(m.BorrowArgs(m.Method(mp, "has", 1, mapHas(false))), mapHasFast(false))
+	m.SetFast(m.BorrowArgs(m.Method(mp, "set", 2, mapSet)), mapSetFast)
 	m.Method(mp, "getOrInsert", 2, mapGetOrInsert)
 	m.Method(mp, "getOrInsertComputed", 2, mapGetOrInsertComputed)
-	withFast(m, m.BorrowArgs(m.Method(mp, "delete", 1, mapDelete(false))), mapDeleteFast(false))
+	m.SetFast(m.BorrowArgs(m.Method(mp, "delete", 1, mapDelete(false))), mapDeleteFast(false))
 	m.Method(mp, "clear", 0, mapClear(false))
 
 	// Register iteration and traversal methods on Map.prototype.
@@ -47,9 +47,9 @@ func setupSet(m *vm.VM) {
 	m.DefineGetter(sp, m.Atoms.Intern("size"), m.NativeFunction("get size", 0, mapSize(true), vm.Undef()))
 
 	// Bind Set.prototype methods; keys and Symbol.iterator alias values.
-	withFast(m, m.BorrowArgs(m.Method(sp, "has", 1, mapHas(true))), mapHasFast(true))
-	withFast(m, m.BorrowArgs(m.Method(sp, "add", 1, setAdd)), setAddFast)
-	withFast(m, m.BorrowArgs(m.Method(sp, "delete", 1, mapDelete(true))), mapDeleteFast(true))
+	m.SetFast(m.BorrowArgs(m.Method(sp, "has", 1, mapHas(true))), mapHasFast(true))
+	m.SetFast(m.BorrowArgs(m.Method(sp, "add", 1, setAdd)), setAddFast)
+	m.SetFast(m.BorrowArgs(m.Method(sp, "delete", 1, mapDelete(true))), mapDeleteFast(true))
 	m.Method(sp, "clear", 0, mapClear(true))
 
 	// Register iteration and traversal methods on Set.prototype.
@@ -123,11 +123,6 @@ func requireTable(m *vm.VM, this vm.Value, isSet bool, method string) (vm.ID, *v
 		}
 	}
 	return 0, nil, m.ThrowTypeError(fmt.Sprintf("%s.prototype.%s called on incompatible receiver %s.", label, method, m.DescribeValue(this)))
-}
-
-// withFast sets the FastFn of the borrowing host function f.
-func withFast(m *vm.VM, f vm.Value, fast vm.FastFn) {
-	m.Heap.OwnNative(f.Obj()).Fast = fast
 }
 
 // fastTable returns the table of this when it is a Map, or a Set when
