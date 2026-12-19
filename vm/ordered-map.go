@@ -127,7 +127,8 @@ func (m *OrderedMap) Has(key MapKey) bool {
 }
 
 // Set inserts or updates key with entryKey and val. key must be the MapKey of
-// entryKey, as Vm.MapKey derives it.
+// entryKey, as Vm.MapKey derives it. A new entry keyed -0 stores +0, as
+// Map.prototype.set and Set.prototype.add do, so iteration yields +0.
 func (m *OrderedMap) Set(key MapKey, entryKey Value, val Value) {
 	// Update existing entry in place to preserve insertion order.
 	h := hashMapKey(key)
@@ -141,6 +142,11 @@ func (m *OrderedMap) Set(key MapKey, entryKey Value, val Value) {
 	if 2*(m.entries.Len()+1) > len(m.slots) {
 		m.rebuild()
 		_, slot, _ = m.find(key, h)
+	}
+
+	// Append the entry, storing a -0 key as +0.
+	if entryKey.Kind == KindNum && entryKey.Num == 0 {
+		entryKey.Num = 0
 	}
 	pos, e := m.entries.AppendZero()
 	e.Key, e.Val, e.text, e.hash = entryKey, val, key.Big, h
