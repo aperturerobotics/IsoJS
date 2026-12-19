@@ -23,6 +23,7 @@ func (v *Vm) newArguments(f *Frame) Value {
 	v.markContainedAll(args)
 	obj := NewObj(v.Realm.ObjectProto, ObjArguments)
 	obj.Items = args
+	obj.Props.List = make([]Prop, 0, 2)
 	obj.Props.PushNew(v.Names.Length, NumValue(float64(len(args))), PropHidden)
 	obj.Props.PushNew(SymIterator, ObjValue(v.Realm.ArgumentsValues), PropHidden)
 	return ObjValue(v.Alloc(obj))
@@ -96,4 +97,18 @@ func argumentsValues(v *Vm, this Value, _ []Value, _ Id) Res {
 		items = append(items, r.Value)
 	}
 	return Ok(v.newListIter(items))
+}
+
+// argumentsLength returns the length property of the arguments object obj
+// when key is length and newArguments' first property still holds it as
+// plain data, or nil for the full read. getProp answers the same: length
+// is no item index, and the list holds at most one length key.
+func (v *Vm) argumentsLength(obj *Obj, key Atom) *Prop {
+	if obj.Kind != ObjArguments || key != v.Names.Length || len(obj.Props.List) == 0 {
+		return nil
+	}
+	if p := &obj.Props.List[0]; p.Key == key && isCachableData(p) {
+		return p
+	}
+	return nil
 }
