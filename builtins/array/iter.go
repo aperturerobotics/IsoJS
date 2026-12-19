@@ -49,7 +49,9 @@ func prepareCallback(v *vm.VM, this vm.Value, args []vm.Value, method string) (v
 // visit ends it.
 func eachWalk(v *vm.VM, id vm.Id, n int, visit func(el vm.Value, i int) (bool, error)) error {
 	// Walk the indexes, or a sparse array's visit order, charging the holes
-	// the order skips.
+	// the order skips. A dense walk skips none, so it calls FuelSteps only
+	// past a gap. The element is read as present reads it, written out
+	// here since present is over the inlining budget.
 	order := visitOrder(v, id, n)
 	o := v.Obj(id)
 	walked := 0
@@ -58,9 +60,19 @@ func eachWalk(v *vm.VM, id vm.Id, n int, visit func(el vm.Value, i int) (bool, e
 		if !ok {
 			break
 		}
-		v.FuelSteps(i - walked)
+		if i > walked {
+			v.FuelSteps(i - walked)
+		}
 		walked = i + 1
-		if el, ok := present(v, o, id, i); ok {
+		var el vm.Value
+		var held bool
+		if items := o.Items; uint(i) < uint(len(items)) {
+			el = items[i]
+			held = el.Kind != vm.KindUninit
+		} else {
+			el, held = v.OwnFarElement(id, i)
+		}
+		if held {
 			stop, err := visit(el, i)
 			if err != nil {
 				return err
