@@ -787,7 +787,7 @@ func jumpWithTarget(c OpCode) bool {
 	switch c {
 	case OpJump, OpJumpIfFalse, OpJumpIfFalseKeep, OpJumpIfTrue, OpJumpIfTrueKeep,
 		OpJumpIfNotNullishKeep, OpJumpIfNotUndef, OpJumpNullish, OpJumpUnless, OpJumpUnlessI,
-		OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal:
+		OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal, OpJumpIfUnwalked:
 		return true
 	}
 	return false
@@ -1836,6 +1836,11 @@ func (c *bytecodeCompiler) compileExprStmt(e Expr) *CompileError {
 		c.emit(Op{Code: OpPop})
 		return nil
 	}
+	if a, ok := e.(*AssignExpr); ok {
+		if ok, err := c.assignLiteral(a); ok || err != nil {
+			return err
+		}
+	}
 	if a, ok := e.(*AssignExpr); ok && a.Op == "=" {
 		if id, ok := unwrapParens(a.Left).(*IdentExpr); ok {
 			if sid, found := c.sem.identSym[id]; found {
@@ -1890,6 +1895,12 @@ func (c *bytecodeCompiler) compileVarDecl(d *VarDecl) *CompileError {
 			c.initPatternSlots(decl.ID)
 		}
 		if decl.Init != nil {
+			if ok, err := c.bindLiteral(decl.ID, decl.Init, true); ok || err != nil {
+				if err != nil {
+					return err
+				}
+				continue
+			}
 			if err := c.compileNamed(decl.Init, patternName(decl.ID)); err != nil {
 				return err
 			}

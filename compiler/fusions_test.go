@@ -543,3 +543,70 @@ func TestBranchTestsCompileToJumps(t *testing.T) {
 		}
 	}
 }
+
+// TestLiteralPatternBindsFromStack checks that a declaration binding plain
+// names from a fresh literal builds nothing: an object literal's values pop
+// straight into the names, and an array literal's do behind
+// OpJumpIfUnwalked, with the array walk kept on its other side. Anything
+// the walk or read could observe keeps the generic code.
+func TestLiteralPatternBindsFromStack(t *testing.T) {
+	// The fused forms skip the literal on their fast path.
+	_, _, f := compileF(t, "function f(x, y) { const {a, b: c} = {b: y, a: x, z: 1}; return a + c; }")
+	if hasOp(f, OpNewLiteral) || hasOp(f, OpDestructProp) {
+		t.Fatalf("object literal pattern built the object: %+v", f.Code)
+	}
+	_, _, f = compileF(t, "function f(x, y) { const [a, , c] = [x, y]; return a + c; }")
+	at := slices.IndexFunc(f.Code, func(op Op) bool { return op.Code == OpJumpIfUnwalked })
+	if at < 0 || !hasOp(f, OpGetIter) || int(f.Code[at].A) <= at {
+		t.Fatalf("array literal pattern = %+v", f.Code)
+	}
+	if fast := f.Code[at+1 : f.Code[at].A]; slices.ContainsFunc(fast, func(op Op) bool {
+		return op.Code == OpNewArray || op.Code == OpGetIter
+	}) {
+		t.Fatalf("array fast path builds the array: %+v", fast)
+	}
+
+	// Defaults, rest, nested patterns, repeated names, literal holes and
+	// spreads, computed or missing keys and __proto__ keep the generic code.
+	generic := []string{
+		"function f(x) { const [a = 1] = [x]; return a; }",
+		"function f(x) { const [a, ...b] = [x]; return a + b; }",
+		"function f(x) { const [[a]] = [x]; return a; }",
+		"function f(x) { var [a, a] = [x, x]; return a; }",
+		"function f(x) { const [a, b] = [x, , x]; return a + b; }",
+		"function f(x) { const [a] = [...x]; return a; }",
+		"function f(x) { const {a = 1} = {a: x}; return a; }",
+		"function f(x) { const {a, b} = {a: x}; return a + b; }",
+		"function f(x) { const {[x]: a} = {a: x}; return a; }",
+		"function f(x) { const {a} = {a: x, a: 1}; return a; }",
+		"function f(x) { const {__proto__: a} = {__proto__: x}; return a; }",
+		"function f(x) { var {a: b, c: b} = {a: x, c: x}; return b; }",
+	}
+	for _, src := range generic {
+		_, _, f := compileF(t, src)
+		if hasOp(f, OpJumpIfUnwalked) || !hasOp(f, OpGetIter) && !hasOp(f, OpDestructProp) && !hasOp(f, OpDestructElem) {
+			t.Fatalf("%q fused: %+v", src, f.Code)
+		}
+	}
+
+	// An assignment statement to plain names with silent stores fuses; one
+	// whose value is read, or with a const, possibly uninitialized, member
+	// or repeated target, keeps the walk.
+	_, _, f = compileF(t, "function f(x, y) { let a = 0, b = 0; [a, b] = [b, a]; return a + b; }")
+	if !hasOp(f, OpJumpIfUnwalked) {
+		t.Fatalf("swap did not fuse: %+v", f.Code)
+	}
+	walked := []string{
+		"function f(x) { let a = 0, b = 0; return [a, b] = [x, x]; }",
+		"function f(x) { let a = 0; const b = 0; [a, b] = [x, x]; return a; }",
+		"function f(x) { let a = 0; [a, b] = [x, x]; let b = 0; return a + b; }",
+		"function f(x, o) { let a = 0; [a, o.b] = [x, x]; return a; }",
+		"function f(x) { let a = 0; [a, a] = [x, x]; return a; }",
+	}
+	for _, src := range walked {
+		_, _, f := compileF(t, src)
+		if hasOp(f, OpJumpIfUnwalked) || !hasOp(f, OpGetIter) {
+			t.Fatalf("%q fused: %+v", src, f.Code)
+		}
+	}
+}

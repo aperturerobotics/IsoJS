@@ -522,6 +522,9 @@ const (
 	// Its own opcode keeps OpRemI's runFrames case unchanged: a flag test
 	// there doubled array_push_map_filter's branch misses.
 	OpRemIStore
+	// OpJumpIfUnwalked jumps to A once arraysWalked no longer holds,
+	// leaving the stack as it is.
+	OpJumpIfUnwalked
 )
 
 // Op represents a single decoded bytecode instruction.
