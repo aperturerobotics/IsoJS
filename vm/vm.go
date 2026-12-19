@@ -162,6 +162,12 @@ const (
 	ResumeResult
 	// ResumeNative hands values to the native frame that resumed the generator.
 	ResumeNative
+	// ResumeLoop hands values to the for-of back edge, an OpIterNext with
+	// IterNextLoop, in the frame below the generator's, which the run loop
+	// entered it from without a nested Run: a yield pushes the value there
+	// and jumps to the loop body, and a return or throw clears the loop's
+	// record.
+	ResumeLoop
 )
 
 // ExitKind discriminates how Run left its base frame.
