@@ -24,12 +24,12 @@ func setupMap(m *vm.VM) {
 	m.DefineGetter(mp, m.Atoms.Intern("size"), m.NativeFunction("get size", 0, mapSize(false), vm.Undef()))
 
 	// Bind Map.prototype methods and Symbol.iterator alias to entries.
-	m.BorrowArgs(m.Method(mp, "get", 1, mapGet))
-	m.BorrowArgs(m.Method(mp, "has", 1, mapHas(false)))
-	m.BorrowArgs(m.Method(mp, "set", 2, mapSet))
+	withFast(m, m.BorrowArgs(m.Method(mp, "get", 1, mapGet)), mapGetFast)
+	withFast(m, m.BorrowArgs(m.Method(mp, "has", 1, mapHas(false))), mapHasFast(false))
+	withFast(m, m.BorrowArgs(m.Method(mp, "set", 2, mapSet)), mapSetFast)
 	m.Method(mp, "getOrInsert", 2, mapGetOrInsert)
 	m.Method(mp, "getOrInsertComputed", 2, mapGetOrInsertComputed)
-	m.BorrowArgs(m.Method(mp, "delete", 1, mapDelete(false)))
+	withFast(m, m.BorrowArgs(m.Method(mp, "delete", 1, mapDelete(false))), mapDeleteFast(false))
 	m.Method(mp, "clear", 0, mapClear(false))
 
 	// Register iteration and traversal methods on Map.prototype.
@@ -47,9 +47,9 @@ func setupSet(m *vm.VM) {
 	m.DefineGetter(sp, m.Atoms.Intern("size"), m.NativeFunction("get size", 0, mapSize(true), vm.Undef()))
 
 	// Bind Set.prototype methods; keys and Symbol.iterator alias values.
-	m.BorrowArgs(m.Method(sp, "has", 1, mapHas(true)))
-	m.BorrowArgs(m.Method(sp, "add", 1, setAdd))
-	m.BorrowArgs(m.Method(sp, "delete", 1, mapDelete(true)))
+	withFast(m, m.BorrowArgs(m.Method(sp, "has", 1, mapHas(true))), mapHasFast(true))
+	withFast(m, m.BorrowArgs(m.Method(sp, "add", 1, setAdd)), setAddFast)
+	withFast(m, m.BorrowArgs(m.Method(sp, "delete", 1, mapDelete(true))), mapDeleteFast(true))
 	m.Method(sp, "clear", 0, mapClear(true))
 
 	// Register iteration and traversal methods on Set.prototype.
@@ -123,6 +123,95 @@ func requireTable(m *vm.VM, this vm.Value, isSet bool, method string) (vm.ID, *v
 		}
 	}
 	return 0, nil, m.ThrowTypeError(fmt.Sprintf("%s.prototype.%s called on incompatible receiver %s.", label, method, m.DescribeValue(this)))
+}
+
+// withFast sets the FastFn of the borrowing host function f.
+func withFast(m *vm.VM, f vm.Value, fast vm.FastFn) {
+	m.Heap.OwnNative(f.Obj()).Fast = fast
+}
+
+// fastTable returns the table of this when it is a Map, or a Set when
+// isSet, as requireTable accepts; ok is false for any other receiver, so
+// the FastFn declines and the host function throws requireTable's error.
+// The FastFns below then run the host bodies' own table operation:
+// MapKey and the table neither call JavaScript nor throw.
+func fastTable(m *vm.VM, this vm.Value, isSet bool) (*vm.OrderedMap, bool) {
+	// Accept only the object kind requireTable accepts, with its table.
+	want := vm.ObjMap
+	if isSet {
+		want = vm.ObjSet
+	}
+	if this.Kind != vm.KindObj {
+		return nil, false
+	}
+	o := m.Obj(this.Obj())
+	if o == nil || o.Kind != want || o.Table() == nil {
+		return nil, false
+	}
+	return o.Table(), true
+}
+
+// mapGetFast is Map.prototype.get's FastFn; see fastTable.
+func mapGetFast(m *vm.VM, this vm.Value, args []vm.Value, out *vm.Value) bool {
+	// Read the key's value, or undefined when absent.
+	tbl, ok := fastTable(m, this, false)
+	if !ok {
+		return false
+	}
+	val, ok := tbl.Get(m.MapKey(vm.Arg(args, 0)))
+	if !ok {
+		val = vm.Undef()
+	}
+	*out = val
+	return true
+}
+
+// mapSetFast is Map.prototype.set's FastFn; see fastTable.
+func mapSetFast(m *vm.VM, this vm.Value, args []vm.Value, out *vm.Value) bool {
+	// Store the value under the key and answer the map.
+	tbl, ok := fastTable(m, this, false)
+	if !ok {
+		return false
+	}
+	k := vm.Arg(args, 0)
+	tbl.Set(m.MapKey(k), k, vm.Arg(args, 1))
+	*out = this
+	return true
+}
+
+// setAddFast is Set.prototype.add's FastFn; see fastTable.
+func setAddFast(m *vm.VM, this vm.Value, args []vm.Value, out *vm.Value) bool {
+	// Add the value as a key and answer the set.
+	tbl, ok := fastTable(m, this, true)
+	if !ok {
+		return false
+	}
+	k := vm.Arg(args, 0)
+	tbl.Set(m.MapKey(k), k, vm.Undef())
+	*out = this
+	return true
+}
+
+// mapHasFast is the FastFn of Map's or Set's has; see fastTable.
+func mapHasFast(isSet bool) vm.FastFn {
+	return func(m *vm.VM, this vm.Value, args []vm.Value, out *vm.Value) bool {
+		tbl, ok := fastTable(m, this, isSet)
+		if ok {
+			*out = vm.BoolVal(tbl.Has(m.MapKey(vm.Arg(args, 0))))
+		}
+		return ok
+	}
+}
+
+// mapDeleteFast is the FastFn of Map's or Set's delete; see fastTable.
+func mapDeleteFast(isSet bool) vm.FastFn {
+	return func(m *vm.VM, this vm.Value, args []vm.Value, out *vm.Value) bool {
+		tbl, ok := fastTable(m, this, isSet)
+		if ok {
+			*out = vm.BoolVal(tbl.Delete(m.MapKey(vm.Arg(args, 0))))
+		}
+		return ok
+	}
 }
 
 func mapCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
