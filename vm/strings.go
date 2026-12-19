@@ -393,6 +393,24 @@ func (st *Strings) LookupIndex(idx int) (Atom, bool) {
 	return a, ok
 }
 
+// concatIntAtom returns the atom of string s's text followed by the decimal
+// text of safe integer n, as concatInt joins them, when that text is
+// already interned. It formats into a stack buffer and indexes the map with
+// the bytes, which allocates nothing; stored text is already paired and
+// digits are ASCII, so the joined text needs no pairMarks. A text too long
+// for the buffer reports false.
+func (st *Strings) concatIntAtom(s StrID, n float64) (Atom, bool) {
+	// Join the text and digits on the stack, then look the bytes up.
+	var buf [64]byte
+	text := st.Get(s)
+	if len(text) > len(buf)-24 {
+		return 0, false
+	}
+	key := strconv.AppendInt(append(buf[:0], text...), int64(n), 10)
+	a, ok := st.Interned[string(key)]
+	return a, ok
+}
+
 // Alloc allocates a new string buffer for s and returns its StrID.
 func (st *Strings) Alloc(s string) StrID {
 	return st.allocPaired(pairMarks(s))

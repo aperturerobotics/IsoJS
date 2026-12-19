@@ -1,0 +1,27 @@
+sum 37350
+g 0 undefined undefined
+g 1 getter undefined
+g 2 undefined proto
+g 3 undefined undefined
+arr 10 undefined
+arr 20 named
+arr 30 undefined
+neg undefined minus
+neg 0 undefined
+neg 2 undefined
+len 3 a
+len 3 b
+late undefined 0
+late undefined 1
+late undefined 2
+frac half
+frac one
+big b
+nz 0
+throw true
+throw true
+getter throw bad k0
+fn 0,2,4,6,8,
+ta 7 undefined
+ta 8 undefined
+ta undefined undefined

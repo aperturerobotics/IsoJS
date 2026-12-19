@@ -216,6 +216,9 @@ const (
 	OpArithK
 	// OpConstArithLocal pushes string constant A Arith local[B].
 	OpConstArithLocal
+	// OpGetElemConcat replaces the receiver on the top with its member keyed
+	// by string constant A + local[B].
+	OpGetElemConcat
 	// OpArithLocals pushes local[A] Arith local[B].
 	OpArithLocals
 	// OpArithSetLocal pops the top and stores local[A] Arith top into local A.

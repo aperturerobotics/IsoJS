@@ -1948,7 +1948,7 @@ func (v *Vm) execOp(f *Frame, op *Op, resumable bool) execStatus {
 	// Objects, arrays, properties, and strings.
 	case OpNewObject, OpNewLiteral, OpNewArray, OpArrayPush, OpGetProp, OpGetPropLocal, OpGetLenLocal, OpSetLocalGetProp,
 		OpLoadMethod, OpLoadMethodLocal, OpGetPropThis, OpSetProp, OpSetPropThis,
-		OpDelProp, OpGetElem, OpSetElem, OpSetElemDrop, OpDelElem, OpDefineField,
+		OpDelProp, OpGetElem, OpGetElemConcat, OpSetElem, OpSetElemDrop, OpDelElem, OpDefineField,
 		OpDefineElem, OpDefineMethod, OpConcat, OpTemplate:
 		return v.execObjOp(f, op)
 
@@ -3111,6 +3111,8 @@ func (v *Vm) execObjOp(f *Frame, op *Op) execStatus {
 		key := v.pop()
 		objVal := v.pop()
 		return v.execGetElem(objVal, key)
+	case OpGetElemConcat:
+		return v.execGetElemConcat(f.Base+2, op)
 	case OpSetElem, OpSetElemDrop:
 		val := v.pop()
 		key := v.pop()
@@ -4244,6 +4246,37 @@ func (v *Vm) propKey(val Value) (Atom, *Value) {
 		return 0, thrown
 	}
 	return v.Atoms.Intern(s), nil
+}
+
+// execGetElemConcat answers OpGetElemConcat, the receiver on the top and the
+// key string constant A + local[B]. execGetElem keys an object by the atom of
+// any string key, so when the receiver is an object, local B a safe integer
+// and the joined text already interned, the atom comes from text formatted on
+// the stack and memberRead runs with no key string stored. A text never
+// interned names no property, but the read may still reach a proxy or a
+// getter that sees the key, so that case and every other one builds the key
+// as OpConstArithLocal does and runs execGetElem.
+func (v *Vm) execGetElemConcat(base int, op *Op) execStatus {
+	// A known key reads the member in place of the receiver.
+	n := v.Stack[base+int(op.B)]
+	objVal := v.Stack[len(v.Stack)-1]
+	if objVal.Kind == KindObj && n.Kind == KindNum && isSafeInteger(n.Num) {
+		if a, ok := v.Atoms.concatIntAtom(v.Consts[op.A].Str(), n.Num); ok {
+			r := v.memberRead(objVal.Obj(), a)
+			if r.IsErr {
+				return v.throwOp(r.Err)
+			}
+			v.Stack[len(v.Stack)-1] = r.Value
+			return execContinue
+		}
+	}
+
+	// Otherwise build the key and read through the generic path.
+	if st := v.execArithOp(ArithAdd, v.Consts[op.A], n); st != execContinue {
+		return st
+	}
+	key := v.pop()
+	return v.execGetElem(v.pop(), key)
 }
 
 // execGetElem reads an indexed element or computed property from objVal.
