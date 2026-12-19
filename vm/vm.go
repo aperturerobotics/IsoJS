@@ -331,6 +331,11 @@ type Vm struct {
 
 	nativeDepth int
 	runDepth    uint32
+	// entriesSpare is the item storage of the last entries record to
+	// finish, kept for the next one to fill (releaseEntries). Its values
+	// are stale and never read; collect drops it and a clone starts
+	// without one.
+	entriesSpare []Value
 	// reads is the memo of program getters a native call has read, as
 	// psychoscript's per call reads table; see getterReads.
 	reads getterReads

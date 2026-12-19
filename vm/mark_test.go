@@ -60,6 +60,7 @@ var markDecided = map[string]string{
 	"keyAt":          "number: a property list position hint",
 	"enumKeys":       "cleared: collect drops it before freeing strings",
 	"forInSpare":     "cleared: collect drops it before marking",
+	"entriesSpare":   "cleared: collect drops it before marking",
 	"indexAccessors": "flag",
 	"accessorKeys":   "bits per atom; an Atom is no heap Id",
 	"CharStrs":       "root",

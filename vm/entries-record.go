@@ -73,9 +73,15 @@ func (v *Vm) dataEntryItems(id Id) ([]Value, bool) {
 		}
 	}
 
-	// Fill the carved storage. Carving and reading key strings allocate
-	// no object, so the table read above is unchanged.
-	items := v.NewItems(2 * n)
+	// Fill the last finished record's storage when it is large enough,
+	// else carved storage. Neither allocates an object, so the table read
+	// above is unchanged.
+	items := v.entriesSpare
+	if cap(items) >= 2*n {
+		items, v.entriesSpare = items[:2*n], nil
+	} else {
+		items = v.NewItems(2 * n)
+	}
 	j := 0
 	for i := range obj.Props.List {
 		p := &obj.Props.List[i]
@@ -139,6 +145,7 @@ func (v *Vm) stepEntries(f *Frame, op *Op, at int) bool {
 	// Leave the loop at the end.
 	k, e, ok := v.nextEntry(at)
 	if !ok {
+		v.releaseEntries(v.Stack[at].Obj())
 		v.Stack[at] = UndefValue()
 		return true
 	}
@@ -153,6 +160,19 @@ func (v *Vm) stepEntries(f *Frame, op *Op, at int) bool {
 	v.push(ObjValue(v.NewPair(k, e)))
 	f.PC = int(op.B)
 	return true
+}
+
+// releaseEntries takes the item storage of id, the hidden array of an
+// entries record its loop has finished with, for the next record to fill,
+// keeping the larger of it and the storage already kept. No code holds the
+// array, so emptying it changes nothing the program can see, and the
+// collector counts the dead array by the items it still has.
+func (v *Vm) releaseEntries(id Id) {
+	obj := v.Heap.Get(id)
+	if cap(obj.Items) > cap(v.entriesSpare) {
+		v.entriesSpare = obj.Items[:0]
+	}
+	obj.Items = nil
 }
 
 // pushPairElems pushes the first n elements of the pair [k, e], last first

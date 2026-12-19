@@ -224,6 +224,9 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		it := v.Stack[at]
 		v.Stack[at] = UndefValue()
 		if k := v.Stack[at+1].Kind; k == KindNum || k == KindBool {
+			if k == KindBool && it.Kind == KindObj {
+				v.releaseEntries(it.Obj())
+			}
 			break
 		}
 		if errVal := v.iterClose(it); errVal != nil && op.Code != OpIterCloseQuiet {
