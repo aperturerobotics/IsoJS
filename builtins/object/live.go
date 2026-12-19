@@ -285,10 +285,18 @@ func assignFrom(v *jsvm.Vm, t jsvm.Id, src jsvm.Value, calling bool) error {
 		return nil
 	}
 
-	// An object copies string keys, then symbols, each checked as reached.
 	// Without accessors a promise target takes the fields as they are,
-	// defined rather than set, as psychoscript's assign_sources does.
+	// defined rather than set, as psychoscript's assign_sources does; any
+	// other target takes a plain data source in one pass over its table.
 	define := !calling && v.Heap.Get(t).Kind == jsvm.ObjPromise
+	if !calling && !define {
+		if done, err := v.AssignRecord(t, src.Obj(), "Object.assign result"); done {
+			return err
+		}
+	}
+
+	// Any other object copies string keys, then symbols, each checked as
+	// reached.
 	for _, k := range v.OwnPropertyKeys(src.Obj()) {
 		s, ok := v.OwnSlot(src.Obj(), k)
 		if !ok || !s.Enumerable {
