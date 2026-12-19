@@ -848,6 +848,7 @@ func (v *Vm) AppendProgram(vp *Program) *FuncProto {
 			}
 		}
 		fp.NoExtra = !usesExtra
+		fp.classifyBody()
 	}
 
 	// Append the constants and patch BigInt constants, then append templates and
