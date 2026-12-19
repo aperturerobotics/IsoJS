@@ -113,8 +113,13 @@ func ownEntries(v *jsvm.Vm, val jsvm.Value, keys []jsvm.Atom, vals []jsvm.Value)
 		return nil, nil, nil
 	}
 
-	// An object's keys are listed once, then each is checked as it is
-	// reached; the lists take room for every key at once.
+	// An ordinary object of data properties reads in one pass over its
+	// table. Any other object's keys are listed once, then each is checked
+	// as it is reached, since a getter may delete or hide a later one; the
+	// lists take room for every key at once.
+	if keys, vals, ok := v.AppendDataEntries(keys, vals, val.Obj()); ok {
+		return keys, vals, nil
+	}
 	var buf [16]jsvm.Atom
 	own := v.AppendOwnKeys(buf[:0], val.Obj())
 	keys, vals = slices.Grow(keys, len(own)), slices.Grow(vals, len(own))
