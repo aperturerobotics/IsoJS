@@ -3173,11 +3173,12 @@ func (v *Vm) readProp(f *Frame, objVal Value, key Atom, icIdx int, frames bool) 
 		return st
 	}
 
-	// An ordinary object answers first from an own inline cache entry, the
-	// common record and instance read. Its own list never holds a virtual
-	// length, so the checks below cannot disagree with a hit.
+	// An ordinary object or a function answers first from an own inline
+	// cache entry, the common record, instance and static member read. Its
+	// own list never holds a virtual length, so the checks below cannot
+	// disagree with a hit.
 	obj := v.Heap.Get(objVal.Obj())
-	if obj.Kind == ObjOrdinary && icIdx >= 0 && icIdx < len(f.Func.ICSlots) {
+	if ownICKind(obj.Kind) && icIdx >= 0 && icIdx < len(f.Func.ICSlots) {
 		if p := ownICHit(&f.Func.ICSlots[icIdx], obj, key); p != nil {
 			v.push(p.Value)
 			return execContinue
@@ -3229,15 +3230,16 @@ func (v *Vm) readProp(f *Frame, objVal Value, key Atom, icIdx int, frames bool) 
 	return execContinue
 }
 
-// ownPropIC answers a read of key on the ordinary object in objVal from
-// f's own inline cache entry icIdx, or returns nil for execGetProp to decide.
-// It is a small leaf so runFrames can try it before execGetProp.
+// ownPropIC answers a read of key on the ordinary object or function in
+// objVal from f's own inline cache entry icIdx, or returns nil for
+// execGetProp to decide. It is a small leaf so runFrames can try it before
+// execGetProp.
 func (v *Vm) ownPropIC(f *Frame, objVal *Value, key Atom, icIdx int) *Prop {
 	if objVal.Kind != KindObj || uint(icIdx) >= uint(len(f.Func.ICSlots)) {
 		return nil
 	}
 	obj := v.Heap.Get(objVal.Obj())
-	if obj.Kind != ObjOrdinary {
+	if !ownICKind(obj.Kind) {
 		return nil
 	}
 	return ownICHit(&f.Func.ICSlots[icIdx], obj, key)
@@ -3497,6 +3499,15 @@ func (v *Vm) arrayElem(objVal *Value, key float64) *Value {
 		return p
 	}
 	return nil
+}
+
+// ownICKind reports whether an object of kind k answers a read from an own
+// inline cache entry before any other check: an ordinary object keeps every
+// own key in its list, and a function's listed key shadows its virtual name
+// and length, as readProp's fill orders them. An array's and a typed array's
+// virtual length must be read first, so they are left out.
+func ownICKind(k ObjKind) bool {
+	return k == ObjOrdinary || k == ObjClosure || k == ObjNative
 }
 
 // ownICHit returns the property ic's own entry names on obj while obj keeps

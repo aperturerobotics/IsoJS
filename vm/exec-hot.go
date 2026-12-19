@@ -286,12 +286,13 @@ hot:
 				break hot
 			}
 
-			// An ordinary object's own data property that the cache entry
-			// still names is read here, with no call and no state stored,
-			// as ownPropIC answers it; propLeaf answers the rest.
+			// An ordinary object's or function's own data property the entry
+			// still names, such as Object.keys, is read here, with no call or
+			// state stored, as ownPropIC answers it; propLeaf answers the
+			// rest.
 			o := &stk[base+int(op.A)]
 			if o.Kind == KindObj && uint(op.C) < uint(len(f.Func.ICSlots)) {
-				if obj := v.Heap.Get(o.Obj()); obj.Kind == ObjOrdinary {
+				if obj := v.Heap.Get(o.Obj()); ownICKind(obj.Kind) {
 					if p := ownICHit(&f.Func.ICSlots[op.C], obj, Atom(op.B)); p != nil {
 						copyWords(&stk[sp], &p.Value)
 						sp++
@@ -318,7 +319,7 @@ hot:
 			// OpGetPropLocal; propLeaf answers the rest.
 			o := &stk[sp-1]
 			if o.Kind == KindObj && uint(op.C) < uint(len(f.Func.ICSlots)) {
-				if obj := v.Heap.Get(o.Obj()); obj.Kind == ObjOrdinary {
+				if obj := v.Heap.Get(o.Obj()); ownICKind(obj.Kind) {
 					if p := ownICHit(&f.Func.ICSlots[op.C], obj, Atom(op.B)); p != nil {
 						copyWords(o, &p.Value)
 						pc++
@@ -351,7 +352,7 @@ hot:
 			// value replaces; an own cached data property is read here.
 			o := &stk[sp-1]
 			if o.Kind == KindObj && uint(op.B) < uint(len(f.Func.ICSlots)) {
-				if obj := v.Heap.Get(o.Obj()); obj.Kind == ObjOrdinary {
+				if obj := v.Heap.Get(o.Obj()); ownICKind(obj.Kind) {
 					if p := ownICHit(&f.Func.ICSlots[op.B], obj, Atom(op.A)); p != nil {
 						copyWords(o, &p.Value)
 						pc++
