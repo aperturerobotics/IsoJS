@@ -378,6 +378,9 @@ type Vm struct {
 	// a 4 byte id, which a caller's 16 byte load of the result cannot forward
 	// from, while a copy out of this table is one 16 byte store.
 	CharVals []Value
+	// elemRead holds the typed array element arrayElem last decoded, which
+	// its caller copies before the next read.
+	elemRead Value
 	// Rng is the state of the random number generator.
 	Rng uint64
 	// SuspendWanted asks the run to stop at its next safe point.

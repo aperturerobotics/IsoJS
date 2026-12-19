@@ -64,6 +64,7 @@ var markDecided = map[string]string{
 	"accessorKeys":   "bits per atom; an Atom is no heap Id",
 	"CharStrs":       "root",
 	"CharVals":       "the CharStrs strings",
+	"elemRead":       "number: a decoded numeric typed array element",
 	"Rng":            "number",
 	"SuspendWanted":  "flag",
 	"Suspended":      "flag",
