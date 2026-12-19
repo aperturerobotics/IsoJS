@@ -1469,14 +1469,23 @@ func (v *Vm) tick() *Value {
 // spend is not a safe point, and a loop whose iterations each call a native
 // would otherwise refill the budget here every time and never let its
 // back-edge reach the safe point.
+//
+// The charge stays small enough to inline at every native call; settling an
+// empty budget is the rare branch and lives in spendOut.
 func (v *Vm) spend(n int32) {
 	v.budget -= n
 	v.Host.Meter.Fuel += n
 	if v.budget <= 0 {
-		v.budgetOut(false)
-		if v.gc.wanted {
-			v.requestCollect()
-		}
+		v.spendOut()
+	}
+}
+
+// spendOut settles the budget spend emptied and, when a collection is wanted,
+// lowers the refilled budget again.
+func (v *Vm) spendOut() {
+	v.budgetOut(false)
+	if v.gc.wanted {
+		v.requestCollect()
 	}
 }
 

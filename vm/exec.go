@@ -4696,10 +4696,15 @@ func (v *Vm) execNativeCall(o *Obj, fpos, argc int) execStatus {
 	this, args := v.Stack[fpos+1], v.Stack[fpos+2:n:n]
 
 	// A fast path writes its result over the callee's slot, below the
-	// arguments it reads, and spends the call's fuel.
+	// arguments it reads, and spends the call's fuel. The charge is
+	// nativeSpent written out, since that call does not inline here.
 	if f := nd.Fast; f != nil && f(v, this, args, &v.Stack[fpos]) {
 		v.Stack = v.Stack[:fpos+1]
-		v.nativeSpent()
+		if m := &v.Host.Meter; m.Bytecode {
+			m.Bytecode = false
+		} else {
+			v.spend(NativeFuel)
+		}
 		return execContinue
 	}
 	id := v.Stack[fpos].Obj()
