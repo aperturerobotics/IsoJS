@@ -1,6 +1,6 @@
 getter cycle TypeError Converting circular structure to JSON.
 getter cycle arr TypeError Converting circular structure to JSON.
-toJSON cycle RangeError Value exceeds the maximum depth of 100.
+toJSON cycle RangeError Value exceeds the maximum depth of 256.
 replacer cycle TypeError Converting circular structure to JSON.
 getter deep cycle TypeError Converting circular structure to JSON.
 getter depth TypeError Converting circular structure to JSON.

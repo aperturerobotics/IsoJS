@@ -20,6 +20,13 @@ const (
 	// call is refused once the program frames already running exceed it;
 	// native frames do not count.
 	MaxDepth = 10_000
+	// DefaultValueDepth bounds the nesting of a value that crosses the host
+	// boundary or a plain JSON walk, psychoscript's DEFAULT_VALUE_DEPTH.
+	DefaultValueDepth = 256
+	// WalkDepth bounds the nesting of a general walk, one that runs program
+	// code or meets shared references: psychoscript's walk_depth, the larger
+	// of the value depth and its WALK_DEPTH of 100.
+	WalkDepth = max(DefaultValueDepth, 100)
 	// DefaultMaxObjects is the live object cap when Limits.MaxObjects is nil,
 	// psychoscript's DEFAULT_MAX_OBJECTS.
 	DefaultMaxObjects = 2_000_000
@@ -1656,17 +1663,79 @@ func (v *Vm) BudgetPoint(iter, mask int) error {
 // budgetPointSlow is BudgetPoint's check, out of line.
 func (v *Vm) budgetPointSlow() error {
 	// The heap goes first so an exhausted heap, not the clock, names the
-	// failure; CheckTime then reports any fatal error. While a collection
-	// can run, the live heap is measured here when due rather than at the
-	// next safe point, which a native's loop does not reach.
-	if m := v.HeapMeter; m != nil && v.Fatal == nil && v.heapCeiling(m) > m.Limit && m.measureDue() {
-		v.measureInPlace()
-	}
-	v.heapPoint(0)
+	// failure; CheckTime then reports any fatal error.
+	v.builtinHeapCheck()
 	if r := v.CheckTime(); r.IsErr {
 		return v.Throw(UndefValue())
 	}
 	return nil
+}
+
+// BudgetPointRooted is BudgetPoint for a loop that holds Values only in
+// Go locals, psychoscript's budget_point_rooted (builtins/mod.rs 385):
+// when a measure is due, push puts them on the stack for its length, so
+// they count. push runs only then, so a loop that roots what it has built
+// so far pays for it once per measure, not once per check.
+func (v *Vm) BudgetPointRooted(iter, mask int, push func(*Vm)) error {
+	if iter&mask != mask {
+		return nil
+	}
+	v.heapPointRooted(push)
+	if r := v.CheckTime(); r.IsErr {
+		return v.Throw(UndefValue())
+	}
+	return nil
+}
+
+// HeapPointRooted measures the heap when due with the Values push puts on
+// the stack among the roots, psychoscript's heap_point_rooted (heap.rs
+// 385), as a built-in returns a result it built in Go. Over the limit it
+// returns the fatal error's throw, which no handler catches.
+func (v *Vm) HeapPointRooted(push func(*Vm)) error {
+	if v.HeapMeter == nil {
+		return nil
+	}
+	v.heapPointRooted(push)
+	if v.Fatal != nil {
+		return v.Throw(UndefValue())
+	}
+	return nil
+}
+
+// PushRoot puts val on the stack as a root for a measure. Only a push that
+// BudgetPointRooted or HeapPointRooted runs may call it; they take what it
+// pushed off again.
+func (v *Vm) PushRoot(val Value) {
+	v.Stack = append(v.Stack, val)
+}
+
+// heapPointRooted runs builtinHeapCheck with push's Values on the stack
+// when a measure is due. Every measure builtinHeapCheck takes needs
+// measureDue, so a check that is not due needs no roots.
+func (v *Vm) heapPointRooted(push func(*Vm)) {
+	// Check without roots when no measure is due.
+	m := v.HeapMeter
+	if m == nil || v.Fatal != nil || !m.measureDue() {
+		v.builtinHeapCheck()
+		return
+	}
+
+	// Root push's Values above the stack top for the measure.
+	base := len(v.Stack)
+	push(v)
+	v.builtinHeapCheck()
+	clear(v.Stack[base:])
+	v.Stack = v.Stack[:base]
+}
+
+// builtinHeapCheck is the heap check at a built-in's safe point. While a
+// collection can run, the live heap is measured here when due rather than
+// at the next safe point, which a native's loop does not reach.
+func (v *Vm) builtinHeapCheck() {
+	if m := v.HeapMeter; m != nil && v.Fatal == nil && v.heapCeiling(m) > m.Limit && m.measureDue() {
+		v.measureInPlace()
+	}
+	v.heapPoint(0)
 }
 
 // CheckTime fails the run if it has a fatal error, exceeded its timeout, or ran too long without awaiting.

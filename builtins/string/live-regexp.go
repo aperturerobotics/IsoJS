@@ -521,7 +521,7 @@ func lMatch(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args []js
 		if !ok {
 			break
 		}
-		if err := v.BudgetPoint(iter, 255); err != nil {
+		if err := v.BudgetPointRooted(iter, 255, sub.rootWith(*out)); err != nil {
 			return jsvm.UndefVal(), err
 		}
 		if len(*out) >= v.MaxArrayLength() {
@@ -536,7 +536,7 @@ func lMatch(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args []js
 		putValueList(out)
 		return jsvm.NullVal(), nil
 	}
-	return arrayOfValueList(v, out), nil
+	return rootedResult(v, arrayOfValueList(v, out))
 }
 
 // lMatchAll implements String.prototype.matchAll: an iterator over every
@@ -555,8 +555,7 @@ func lMatchAll(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args [
 	}
 	start := r.lastIndex()
 
-	// Collect every match from that position, leaving lastIndex alone, and return
-	// the values iterator.
+	// Collect every match from that position, leaving lastIndex alone.
 	sub := liveSubject(v, recv, s)
 	sc := sub.scan(r.d.re)
 	defer sc.Close()
@@ -567,7 +566,7 @@ func lMatchAll(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args [
 		if !ok || (r.d.sticky() && m.Start() != pos) {
 			break
 		}
-		if err := v.BudgetPoint(iter, 255); err != nil {
+		if err := v.BudgetPointRooted(iter, 255, sub.rootWith(*out)); err != nil {
 			return jsvm.UndefVal(), err
 		}
 		if len(*out) >= v.MaxArrayLength() {
@@ -579,7 +578,13 @@ func lMatchAll(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args [
 			pos = sub.advance(pos, r.d.fullUnicode())
 		}
 	}
-	return v.CallMethod(arrayOfValueList(v, out), "values")
+
+	// Return the values iterator, rooted while the heap is checked.
+	it, err := v.CallMethod(arrayOfValueList(v, out), "values")
+	if err != nil {
+		return it, err
+	}
+	return rootedResult(v, it)
 }
 
 // lSearch implements String.prototype.search: the index of the first match,

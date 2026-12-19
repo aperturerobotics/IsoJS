@@ -1,4 +1,4 @@
-RangeError: Value exceeds the maximum depth of 32.
+RangeError: Value exceeds the maximum depth of 256.
 {"v":{"v":{"v":{"v":{"v":{"v":{"v":{"v":{"v":{"v":{"v":{"v":{"v":{"v":{"v":{"v":{"v":{"v":{"v":{"v":{"v":{"v":{"v":{"v":{"v":{"v":{"v":{"v":{"v":{"v":{"v":{"v":{"v":...}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}
 undefined
 RangeError: Maximum call stack size exceeded

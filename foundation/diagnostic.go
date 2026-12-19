@@ -1,6 +1,9 @@
 package foundation
 
-import "github.com/aperturerobotics/isojs/compiler"
+import (
+	"github.com/aperturerobotics/isojs/compiler"
+	"github.com/aperturerobotics/isojs/vm"
+)
 
 const (
 	// DefaultMaxSourceBytes is the default maximum source size, the
@@ -8,7 +11,7 @@ const (
 	DefaultMaxSourceBytes = compiler.DefaultMaxSourceBytes
 
 	// DefaultMaxValueDepth is the default maximum nesting depth for values crossing the host boundary.
-	DefaultMaxValueDepth = 32
+	DefaultMaxValueDepth = vm.DefaultValueDepth
 
 	// MaxValueDepthLimit is the maximum permitted value for Limits.MaxValueDepth.
 	MaxValueDepthLimit = 1024

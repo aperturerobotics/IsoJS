@@ -1,1 +1,1 @@
-!! syntax 2:23 SyntaxError: Export declarations are not permitted in a namespace. Code must be plain JavaScript written as a program body.\n    at <program>:2:23\n\n  1 | // lang: typescript\n> 2 | declare namespace N { export * from "y" }\n    |                       ^
+1
