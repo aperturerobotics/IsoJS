@@ -2703,7 +2703,7 @@ func (c *bytecodeCompiler) compileForBody(s *ForInOfStmt) *CompileError {
 	if s.LeftDecl != nil && len(s.LeftDecl.Decls) > 0 {
 		id := s.LeftDecl.Decls[0].ID
 		if ap, ok := id.(*ArrayPattern); ok && s.LeftDecl.Kind != VarKindVar && c.unpackable(ap) {
-			if err := c.bindUnpacked(ap, true, func() { c.initPatternSlots(ap) }); err != nil {
+			if err := c.bindUnpacked(ap, true, true); err != nil {
 				return err
 			}
 			return c.compileStmt(s.Body)
@@ -3209,7 +3209,7 @@ func (c *bytecodeCompiler) bindPatternAt(pat Pattern, isInit bool) *CompileError
 		return nil
 	case *ArrayPattern:
 		if c.unpackable(p) {
-			return c.bindUnpacked(p, isInit, nil)
+			return c.bindUnpacked(p, isInit, false)
 		}
 		return c.bindArrayPattern(p, isInit)
 	case *ObjectPattern:
