@@ -1,0 +1,6 @@
+sum 19999900000
+drop 0,1,2
+echo 0,1,2 {"done":true}
+delegate i0,i1,i2,done,i0,i1,i0,i1
+pairs 1770 736320
+throw 12:TypeError
