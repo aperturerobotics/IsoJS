@@ -1,0 +1,325 @@
+package compiler
+
+// bindLiteral binds pattern pat from literal init, as a declaration's
+// initializer, without building the literal when bindLiteralArray or
+// bindLiteralObject admits the pair. ok false emits nothing, and the caller
+// compiles init and binds it.
+func (c *bytecodeCompiler) bindLiteral(pat Pattern, init Expr, isInit bool) (bool, *CompileError) {
+	if p, a, ok := c.literalPattern(pat, init); ok {
+		return true, c.bindLiteralPattern(p, a, isInit)
+	}
+	if p, o, ok := c.literalObjectPattern(pat, init); ok {
+		return true, c.bindLiteralObject(p, o, isInit)
+	}
+	return false, nil
+}
+
+// patternTargets reports whether every target is a hole (nil) or a plain
+// name, no name repeating: the names bind in another order than the
+// pattern's, which no repeated name may observe.
+func (c *bytecodeCompiler) patternTargets(targets []Pattern) bool {
+	seen := make(map[symID]bool, len(targets))
+	for _, t := range targets {
+		if t == nil {
+			continue
+		}
+		id, ok := t.(*IdentPattern)
+		if !ok {
+			return false
+		}
+		sid, ok := c.sem.nodeSym[id]
+		if !ok || seen[sid] {
+			return false
+		}
+		seen[sid] = true
+	}
+	return true
+}
+
+// maxLiteralPattern bounds the elements of an array literal whose pattern
+// binds straight from the stack: the fused form compiles the pattern twice,
+// once per path, so its code grows with each element.
+const maxLiteralPattern = 16
+
+// plainArrayLiteral reports init as an array literal of at most
+// maxLiteralPattern plain elements: no hole, which reads through
+// Array.prototype when walked, and no spread.
+func plainArrayLiteral(init Expr) (*ArrayExpr, bool) {
+	a, ok := unwrapParens(init).(*ArrayExpr)
+	if !ok || len(a.Elems) == 0 || len(a.Elems) > maxLiteralPattern {
+		return nil, false
+	}
+	for _, el := range a.Elems {
+		if el == nil {
+			return nil, false
+		}
+		if _, spread := el.(*SpreadExpr); spread {
+			return nil, false
+		}
+	}
+	return a, true
+}
+
+// literalPattern reports the array pattern and array literal of a binding
+// such as const [a, b] = [x, y] that bindLiteralArray may bind straight
+// from the stack: each pattern element is a hole or a distinct plain name
+// with no default, nothing is rest, and the literal is plain.
+func (c *bytecodeCompiler) literalPattern(pat Pattern, init Expr) (*ArrayPattern, *ArrayExpr, bool) {
+	// Take an array pattern of bounded size bound from a plain literal.
+	p, ok := pat.(*ArrayPattern)
+	if !ok || len(p.Elems) == 0 || len(p.Elems) > maxLiteralPattern {
+		return nil, nil, false
+	}
+	a, ok := plainArrayLiteral(init)
+	if !ok {
+		return nil, nil, false
+	}
+
+	// Every pattern element is a hole or a distinct plain name.
+	targets := make([]Pattern, len(p.Elems))
+	for i, el := range p.Elems {
+		if el.Rest || el.Default != nil {
+			return nil, nil, false
+		}
+		targets[i] = el.Pattern
+	}
+	if !c.patternTargets(targets) {
+		return nil, nil, false
+	}
+	return p, a, true
+}
+
+// bindLiteralPattern binds array pattern p from array literal a, as
+// literalPattern admits them, through bindLiteralArray.
+func (c *bytecodeCompiler) bindLiteralPattern(p *ArrayPattern, a *ArrayExpr, isInit bool) *CompileError {
+	stores := make([]func() *CompileError, len(p.Elems))
+	for i, el := range p.Elems {
+		if el.Pattern == nil {
+			continue
+		}
+		stores[i] = func() *CompileError {
+			c.pos = el.Sp.Start
+			return c.bindPattern(el.Pattern, isInit)
+		}
+	}
+	return c.bindLiteralArray(a, p.Sp.Start, stores, func() *CompileError {
+		return c.bindPattern(p, isInit)
+	})
+}
+
+// assignLiteral compiles assignment statement e, such as [a, b] = [b, a],
+// without building its array literal when every target is a hole or a
+// distinct plain name stored in a local, cell or upvalue that is neither
+// const nor possibly uninitialized: such a store neither throws nor runs
+// code, so storing in another order than the pattern's is unobservable. The
+// statement drops the assignment's value, the array, so nothing reads it.
+// ok false emits nothing.
+func (c *bytecodeCompiler) assignLiteral(e *AssignExpr) (bool, *CompileError) {
+	// Take a plain assignment of a bounded array target from a plain literal.
+	left, ok := e.Left.(*ArrayExpr)
+	if e.Op != "=" || !ok || len(left.Elems) == 0 || len(left.Elems) > maxLiteralPattern {
+		return false, nil
+	}
+	a, ok := plainArrayLiteral(e.Right)
+	if !ok {
+		return false, nil
+	}
+
+	// Every target is a hole or a distinct plain name with a silent store.
+	seen := make(map[symID]bool, len(left.Elems))
+	stores := make([]func() *CompileError, len(left.Elems))
+	for i, el := range left.Elems {
+		if el == nil {
+			continue
+		}
+		id, ok := unwrapParens(el).(*IdentExpr)
+		if !ok {
+			return false, nil
+		}
+		sid, ok := c.sem.identSym[id]
+		if !ok || seen[sid] {
+			return false, nil
+		}
+		if st := c.resolveStore(sid); st.tdz || st.isCon {
+			return false, nil
+		}
+		seen[sid] = true
+		stores[i] = func() *CompileError {
+			c.pos = id.Sp.Start
+			c.emitSetSym(sid, false)
+			return nil
+		}
+	}
+
+	// Report the target's early errors as the generic assignment does.
+	if err := CheckAssignmentAt(e.Left, e.Sp.Start); err != nil {
+		return true, err
+	}
+	return true, c.bindLiteralArray(a, left.Sp.Start, stores, func() *CompileError {
+		if err := c.assignTarget(e.Left); err != nil {
+			return err
+		}
+		c.emit(Op{Code: OpPop})
+		return nil
+	})
+}
+
+// bindLiteralArray binds the elements of array literal a to stores, one
+// per pattern element, each popping the top into its target, nil for a
+// hole. It builds no array while the VM walks arrays itself
+// (OpJumpIfUnwalked): a walk of a fresh hole-free array reads no property,
+// calls nothing and spends no fuel, and closing it does nothing, so taking
+// each element from the stack is the same binding. The elements past the
+// pattern are dropped and the targets past the literal take undefined. The
+// stores run last first; the callers admit only stores that run no code,
+// which makes the order unobservable. Once the protocol is patched, the
+// literal becomes an array that slow, the generic pattern code at at,
+// walks.
+//
+// The fused form saves the array, the iterator record and its try region:
+// two values per name instead of about eight instructions and an array.
+func (c *bytecodeCompiler) bindLiteralArray(a *ArrayExpr, at uint32, stores []func() *CompileError, slow func() *CompileError) *CompileError {
+	// Evaluate the elements in order, as compileArrayLit does.
+	for _, el := range a.Elems {
+		if err := c.compileExpr(el); err != nil {
+			return err
+		}
+	}
+	saved := c.pos
+	defer func() { c.pos = saved }()
+
+	// Fit the elements to the pattern, then store them last first.
+	c.pos = at
+	unwalked := c.emit(Op{Code: OpJumpIfUnwalked})
+	n, m := len(a.Elems), len(stores)
+	for i := m; i < n; i++ {
+		c.emit(Op{Code: OpPop})
+	}
+	for i := n; i < m; i++ {
+		c.emit(Op{Code: OpUndef})
+	}
+	for i := m - 1; i >= 0; i-- {
+		if stores[i] == nil {
+			c.pos = at
+			c.emit(Op{Code: OpPop})
+			continue
+		}
+		if err := stores[i](); err != nil {
+			return err
+		}
+	}
+	done := c.emit(Op{Code: OpJump})
+
+	// A patched protocol builds the array and walks it.
+	c.patch(unwalked)
+	c.pos = a.Sp.Start
+	c.emit(Op{Code: OpNewArray, A: uint32(n)})
+	c.pos = at
+	if err := slow(); err != nil {
+		return err
+	}
+	c.patch(done)
+	return nil
+}
+
+// literalObjectPattern reports the object pattern and object literal of a
+// binding such as const { x, y } = { x: a, y: b } that bindLiteralObject
+// may bind straight from the stack: the literal is plain fields with
+// distinct static keys and no __proto__, which would set its prototype, and
+// each pattern property names one of those keys statically, binding a
+// distinct plain name with no default and no rest.
+func (c *bytecodeCompiler) literalObjectPattern(pat Pattern, init Expr) (*ObjectPattern, *ObjectExpr, bool) {
+	// Take an object pattern bound from a bounded literal of plain fields.
+	p, ok := pat.(*ObjectPattern)
+	if !ok || len(p.Props) == 0 {
+		return nil, nil, false
+	}
+	o, ok := unwrapParens(init).(*ObjectExpr)
+	if !ok || len(o.Props) == 0 || len(o.Props) > maxLiteralPattern || !plainFields(o) {
+		return nil, nil, false
+	}
+
+	// The literal's keys are distinct, and none is __proto__.
+	for i, prop := range o.Props {
+		if prop.KeyName == "__proto__" || fieldIndex(o.Props[:i], prop.KeyName) >= 0 {
+			return nil, nil, false
+		}
+	}
+
+	// Each pattern property reads a distinct literal key into a distinct name.
+	targets := make([]Pattern, len(p.Props))
+	for i, prop := range p.Props {
+		if prop.Rest || prop.Computed || prop.Default != nil || prop.Value == nil {
+			return nil, nil, false
+		}
+		if fieldIndex(o.Props, prop.KeyName) < 0 {
+			return nil, nil, false
+		}
+		for _, prev := range p.Props[:i] {
+			if prev.KeyName == prop.KeyName {
+				return nil, nil, false
+			}
+		}
+		targets[i] = prop.Value
+	}
+	if !c.patternTargets(targets) {
+		return nil, nil, false
+	}
+	return p, o, true
+}
+
+// fieldIndex is the index of the field keyed name in props, or -1.
+func fieldIndex(props []ObjProp, name string) int {
+	for i, prop := range props {
+		if prop.KeyName == name {
+			return i
+		}
+	}
+	return -1
+}
+
+// bindLiteralObject binds object pattern p from object literal o, as
+// literalObjectPattern admits them, without building the object. Each
+// pattern property reads an own data field of the fresh object, which runs
+// no code, finds what the literal put there and spends no fuel, and
+// RequireCoercible passes any object, so the read value is the literal's
+// value for that key. The values push in source order, as compileFieldLit
+// pushes them; each then pops into the name that reads its key, last field
+// first, or is dropped when no property reads it. A local, cell or upvalue
+// store runs no code, so the order is unobservable. It needs no runtime
+// guard: no patched builtin takes part in an own data read.
+//
+// The fused form saves the object and its fields, the copy and the read per
+// property: one store per name instead of four instructions and an object.
+func (c *bytecodeCompiler) bindLiteralObject(p *ObjectPattern, o *ObjectExpr, isInit bool) *CompileError {
+	// Push each value in source order, naming anonymous functions by key.
+	for _, prop := range o.Props {
+		c.lastHome = false
+		if err := c.compilePropValue(prop); err != nil {
+			return err
+		}
+	}
+	saved := c.pos
+	defer func() { c.pos = saved }()
+
+	// Pop each value into the name reading its key, last field first.
+	for i := len(o.Props) - 1; i >= 0; i-- {
+		at := -1
+		for j, prop := range p.Props {
+			if prop.KeyName == o.Props[i].KeyName {
+				at = j
+				break
+			}
+		}
+		if at < 0 {
+			c.pos = p.Sp.Start
+			c.emit(Op{Code: OpPop})
+			continue
+		}
+		c.pos = p.Props[at].Sp.Start
+		if err := c.bindPattern(p.Props[at].Value, isInit); err != nil {
+			return err
+		}
+	}
+	return nil
+}

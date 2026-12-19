@@ -1108,7 +1108,7 @@ var codeTargets = map[OpCode]bool{
 	OpJumpUnlessI: true, OpJumpIfFalseKeep: true, OpJumpIfTrueKeep: true,
 	OpJumpIfNotNullishKeep: true, OpJumpIfNotUndef: true, OpJumpNullish: true, OpOptChain: true,
 	OpOptCall: true, OpPushCatch: true, OpPushFinally: true,
-	OpJumpIfFalseLtLocal: true, OpJumpIfFalseLeLocal: true,
+	OpJumpIfFalseLtLocal: true, OpJumpIfFalseLeLocal: true, OpJumpIfUnwalked: true,
 }
 
 // withReturnPaths gives each targetless OpYield and OpYieldDrop in hand

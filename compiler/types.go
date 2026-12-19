@@ -802,6 +802,12 @@ const (
 	// OpArithLocalI pushes local A Arith the integer immediate I. It fuses
 	// GetLocal and an immediate arithmetic op other than a comparison.
 	OpArithLocalI
+	// OpJumpIfUnwalked jumps to A once the array iteration protocol is
+	// patched: Array.prototype[Symbol.iterator] or the built-in iterators'
+	// next no longer holds the realm's original. It leaves the stack as it
+	// is. An array pattern bound from an array literal binds the elements
+	// straight from the stack until then, as walking the literal would.
+	OpJumpIfUnwalked
 )
 
 // RestArgs in OpRest's Flags pushes the extra arguments and their count, as
