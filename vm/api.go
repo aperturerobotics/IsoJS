@@ -249,6 +249,52 @@ func (v *Vm) SetProp(id Id, key Atom, val Value) error {
 	return nil
 }
 
+// AssignRecord sets each enumerable own property of src on object t, as
+// Object.assign copies a source, when src is an ordinary object whose
+// enumerable properties are all data properties under non-index string
+// keys. Its table order is then its key order and no getter can run, so
+// one pass over the table replaces listing the keys and looking each up.
+// Each value is checked with RejectCircular under label before it is set.
+// The caller has ruled out setters on t's chain, so setting runs no
+// program code. It reports false, copying nothing, for any other src.
+func (v *Vm) AssignRecord(t, src Id, label string) (bool, error) {
+	// Qualify the source before copying anything.
+	obj := v.Heap.Get(src)
+	if obj.Kind != ObjOrdinary {
+		return false, nil
+	}
+	for i := range obj.Props.List {
+		p := &obj.Props.List[i]
+		if p.Flags&PropEnumerable == 0 {
+			continue
+		}
+		if p.IsAccessor() || IsSymbolAtom(p.Key) {
+			return false, nil
+		}
+		if _, ok := v.Atoms.AtomIndex(p.Key); ok {
+			return false, nil
+		}
+	}
+
+	// Set each in table order. A set can grow a table, so the source is
+	// read again for each property; it keeps its length, since only t
+	// gains keys and t is src only when every key is already present.
+	n := len(obj.Props.List)
+	for i := range n {
+		p := v.Heap.Get(src).Props.List[i]
+		if p.Flags&PropEnumerable == 0 {
+			continue
+		}
+		if err := v.RejectCircular(t, p.Value, label); err != nil {
+			return true, err
+		}
+		if err := v.SetProp(t, p.Key, p.Value); err != nil {
+			return true, err
+		}
+	}
+	return true, nil
+}
+
 // defineOwn creates or replaces own property key of object id as a data property.
 func (v *Vm) defineOwn(id Id, key Atom, val Value, flags PropFlags) {
 	// Redefining a protector slot makes the protector read it again.
