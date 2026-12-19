@@ -54,34 +54,36 @@ func (v *Vm) nextMapEntry(obj *Obj) (k, e Value, kind IterKind, ok bool) {
 	return k, e, it.Kind, true
 }
 
-// unpackMapStep steps the record at stack position at for a loop whose body
-// starts with OpUnpackArray of n names, when the record holds a Map or Set
-// entries iterator the VM steps itself and arrays are walked: it pushes the
-// entry's key and value, and undefined past them, as the unpack would push
-// the pair the step makes, without making the pair. A fresh pair is a plain
-// dense array on Array.prototype with no iterator of its own, so while
-// arraysWalked holds the unpack would admit it, and nothing else can reach
-// it. stepped false steps nothing; ok false is the iterator's end.
-func (v *Vm) unpackMapStep(at, n int) (stepped, ok bool) {
-	// Only an entries iterator stepped by the VM, while arrays are walked.
-	rec := v.Stack[at]
-	if rec.Kind != KindObj || v.Stack[at+1].Kind != KindUndef {
-		return false, false
-	}
-	obj := v.Heap.Get(rec.Obj())
-	if obj.Kind != ObjMapIter {
-		return false, false
+// unpackMapStep takes the for-of back edge op of frame f over the record
+// at stack position at, whose object obj is a Map or Set iterator, when
+// the loop's body starts with OpUnpackArray, the iterator yields entries
+// the VM steps itself and arrays are walked, and reports whether it did.
+// It pushes the entry's key and value, and undefined past them, as the
+// unpack would push the elements of the pair the step makes, and enters
+// the body past the unpack, without making the pair; at the end it clears
+// the record and leaves the loop. A fresh pair is a plain dense array on
+// Array.prototype with no iterator of its own, so while arraysWalked holds
+// the unpack would admit it, and nothing else can reach it. Such a body is
+// never hot (hotOp), so no runHot follows.
+func (v *Vm) unpackMapStep(f *Frame, op *Op, at int, obj *Obj) bool {
+	// Only an entries iterator under an unpacking body, while arrays are walked.
+	body := &f.Func.Code[op.B]
+	if body.Code != OpUnpackArray {
+		return false
 	}
 	if it := obj.MapIter(); it == nil || it.Kind != IterEntries || !v.arraysWalked() {
-		return false, false
+		return false
+	}
+
+	// Leave the loop at the end.
+	k, e, _, ok := v.nextMapEntry(obj)
+	if !ok {
+		v.Stack[at] = UndefValue()
+		return true
 	}
 
 	// Push the pair's elements last first, as unpackArray does.
-	k, e, _, ok := v.nextMapEntry(obj)
-	if !ok {
-		return true, false
-	}
-	for i := n - 1; i >= 0; i-- {
+	for i := int(body.B) - 1; i >= 0; i-- {
 		switch i {
 		case 0:
 			v.push(k)
@@ -91,7 +93,8 @@ func (v *Vm) unpackMapStep(at, n int) (stepped, ok bool) {
 			v.push(UndefValue())
 		}
 	}
-	return true, true
+	f.PC = int(op.B) + 1
+	return true
 }
 
 // drainMapIter appends to items every value left in Map or Set iterator
