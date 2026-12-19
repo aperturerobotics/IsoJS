@@ -1,0 +1,8 @@
+start 6
+same value 6
+same values 6
+getter 6 true
+value again 6
+assign 60
+computed set 6
+deleted throws TypeError

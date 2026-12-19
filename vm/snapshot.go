@@ -626,6 +626,13 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 	}
 	v.Realm = snap.Realm
 
+	// The restored heap holds other prototypes and slots than the ones an
+	// exact protector checked, so it reads them again; a flag the snapshot
+	// kept on a prototype only sends that object's writes the general way.
+	if v.walk != walkCleared {
+		v.walk = walkUnknown
+	}
+
 	// Rebuild Heap objects.
 	objs := make([]Obj, len(snap.Objs))
 	for i, so := range snap.Objs {

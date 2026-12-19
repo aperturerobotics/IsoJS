@@ -344,14 +344,14 @@ type Vm struct {
 	// ConvertRead). Program code the conversion reaches clears it again
 	// (runClosure), as a native that code calls runs with convert_ok.
 	inlineConvert bool
-	// arraysUnwalked is psychoscript's cleared array-iteration protector:
-	// set for the rest of the run once a program writes
+	// walk is the array-iteration protector's state (arraysWalked). It
+	// becomes walkCleared for the rest of the run once a program writes
 	// Array.prototype[Symbol.iterator] or the built-in iterators' next
 	// (guard), so a restored original does not walk arrays again.
-	arraysUnwalked bool
+	walk walkState
 	// walkAt holds the positions in Array.prototype's and the iterator
 	// prototype's property lists where arraysWalked last found
-	// Symbol.iterator and next (protoSlot).
+	// Symbol.iterator and next (protoSlot), read while walk is walkSlow.
 	walkAt [2]int32
 
 	// keyAt is the position after the property keyLeaf last found, in
