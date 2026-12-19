@@ -370,7 +370,7 @@ func installLiveString(v *jsvm.Vm) {
 	// prototype methods and install them with the receiver check.
 	sp := v.Realm.StringProto
 	ctor := v.BorrowArgs(v.Ctor("String", 1, lStringCtor, sp, jsvm.UndefVal()))
-	v.Heap.OwnNative(ctor.Obj()).Fast = lStringFast
+	v.SetFast(ctor, lStringFast)
 
 	// fromCharCode and fromCodePoint convert without program code and keep
 	// no argument, so they read their arguments on the operand stack.

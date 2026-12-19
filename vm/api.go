@@ -370,6 +370,17 @@ func (v *Vm) BorrowArgs(f Value) Value {
 	return f
 }
 
+// SetFast sets NativeData.Fast on the native function f, which must have a
+// host function, and returns f. The call instruction runs fast only while f
+// also borrows its arguments (see BorrowArgs); fast must meet that field's
+// contract.
+func (v *Vm) SetFast(f Value, fast FastFn) Value {
+	if o := v.Obj(f.Obj()); f.Kind == KindObj && o != nil && o.Native() != nil && o.Native().Host != nil {
+		v.Heap.OwnNative(f.Obj()).Fast = fast
+	}
+	return f
+}
+
 // OwnArgs returns a copy of args that stays valid after a call into another
 // function. A borrowing host function (see NativeData.BorrowsArgs) passes its
 // arguments through OwnArgs before it calls JavaScript or another native.
