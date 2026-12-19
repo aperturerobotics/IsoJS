@@ -44,7 +44,10 @@ func (t *textBuf) release() {
 	textBufs.Put(t)
 }
 
-// grow makes room for n more bytes.
+// grow makes room for n more bytes. It stays out of line, as the rare path,
+// so the writers that call it inline into the walk.
+//
+//go:noinline
 func (t *textBuf) grow(n int) {
 	if c := cap(t.b); c < doubleLimit {
 		n = max(n, c)
@@ -54,12 +57,11 @@ func (t *textBuf) grow(n int) {
 
 // WriteString appends s.
 func (t *textBuf) WriteString(s string) {
-	n := len(t.b)
-	if cap(t.b)-n < len(s) {
+	// As in WriteByte, the append after the check stores just the length.
+	if cap(t.b)-len(t.b) < len(s) {
 		t.grow(len(s))
 	}
-	t.b = t.b[:n+len(s)]
-	copy(t.b[n:], s)
+	t.b = append(t.b, s...)
 }
 
 // Write appends p; it never fails, and satisfies io.Writer for fmt.
@@ -70,13 +72,12 @@ func (t *textBuf) Write(p []byte) (int, error) {
 
 // WriteByte appends c; it never fails.
 func (t *textBuf) WriteByte(c byte) error {
-	// Grow only when full, so a fitting write stores just the length.
-	n := len(t.b)
-	if n == cap(t.b) {
+	// Grow only when full. An append assigned back to its own slice stores
+	// just the length when it fits, which it always does after the check.
+	if len(t.b) == cap(t.b) {
 		t.grow(1)
 	}
-	t.b = t.b[:n+1]
-	t.b[n] = c
+	t.b = append(t.b, c)
 	return nil
 }
 
