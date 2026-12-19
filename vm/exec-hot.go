@@ -980,11 +980,15 @@ func MarkHotLoops(code []Op) {
 			c := code[j].Code
 			hot = hotOp(c) || loopLeafOp(c) || handlerOp(c)
 
-			// An array literal pattern's generic walk runs only once a
+			// Code the loop runs only on a rare path costs it nothing: an
+			// array literal pattern's generic walk runs only once a
 			// program patches array iteration, which leaves runHot at
-			// the OpJumpIfUnwalked guarding it, so its opcodes cost the
-			// loop nothing.
-			if end := unwalkedEnd(code, j); end > j && end <= i {
+			// the OpJumpIfUnwalked guarding it; a branch that ends in a
+			// throw leaves runHot at its first opcode runHot lacks, just
+			// before the throw would leave it anyway; and a catch block
+			// runs only after a throw, which has left runHot already.
+			end := max(unwalkedEnd(code, j), throwEnd(code, j), catchEnd(code, top, j))
+			if end > j && end <= i {
 				j = end - 1
 			}
 		}
@@ -1012,6 +1016,67 @@ func unwalkedEnd(code []Op, j int) int {
 		return 0
 	}
 	return int(code[at-1].A)
+}
+
+// throwEnd returns the target of the conditional jump at j when the
+// instructions it skips run straight into an OpThrow just before that
+// target, or 0 otherwise: the code of if (c) throw e, which the loop runs
+// only on its way out. A skipped instruction that can branch returns 0, so
+// no path through the block reaches past the throw.
+func throwEnd(code []Op, j int) int {
+	// Only a conditional jump forward to just past a throw opens a block.
+	switch code[j].Code {
+	case OpJumpIfFalse, OpJumpIfTrue, OpJumpUnless, OpJumpUnlessI:
+	default:
+		return 0
+	}
+	at := int(code[j].A)
+	if at <= j+1 || at > len(code) || code[at-1].Code != OpThrow {
+		return 0
+	}
+
+	// Every instruction before the throw falls through to the next.
+	for k := j + 1; k < at-1; k++ {
+		if branchOp(code[k].Code) {
+			return 0
+		}
+	}
+	return at
+}
+
+// catchEnd returns the end of the catch block that follows the OpJump at j
+// when that jump closes a try block opened between top and j, or 0
+// otherwise. The compiler lays a try out as OpPushCatch, the body,
+// OpPopTry, an OpJump past the catch block and then the catch block the
+// OpPushCatch targets, so only a throw reaches that block.
+func catchEnd(code []Op, top, j int) int {
+	// The jump must follow the try's OpPopTry and skip the block after it.
+	if code[j].Code != OpJump || j == 0 || code[j-1].Code != OpPopTry || int(code[j].A) <= j+1 {
+		return 0
+	}
+
+	// A catch handler in the loop must start right after the jump.
+	for k := top; k < j; k++ {
+		if code[k].Code == OpPushCatch && int(code[k].A) == j+1 {
+			return int(code[j].A)
+		}
+	}
+	return 0
+}
+
+// branchOp reports whether c can move control anywhere but the next
+// instruction other than by throwing: a jump, a loop back edge, a
+// conditional skip, a handler install or a return.
+func branchOp(c OpCode) bool {
+	switch c {
+	case OpJump, OpJumpIfFalse, OpJumpIfTrue, OpJumpIfFalseKeep, OpJumpIfTrueKeep,
+		OpJumpIfNotNullishKeep, OpJumpIfNotUndef, OpJumpNullish, OpJumpUnless, OpJumpUnlessI,
+		OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal, OpJumpIfUnwalked, OpJumpIfEntries,
+		OpArithLocalLJump, OpForLoopLt, OpForLoopLe, OpIterNext, OpOptChain, OpOptCall,
+		OpAsyncClose, OpPushCatch, OpPushFinally, OpPopTry, OpReturn, OpCtorReturn:
+		return true
+	}
+	return false
 }
 
 // fuseHotTests rewrites each OpArithLocalL comparison in a hot loop body

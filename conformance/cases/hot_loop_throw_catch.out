@@ -1,0 +1,8 @@
+trycatch 70688
+state 712213 14973
+ok 1999
+thrown RangeError too far 2501 2500
+nested 3298 inner149,inner299,outer299
+while 5 3000
+labeled 59210
+branchy -4
