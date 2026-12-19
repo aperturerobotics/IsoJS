@@ -787,7 +787,7 @@ func jumpWithTarget(c OpCode) bool {
 	switch c {
 	case OpJump, OpJumpIfFalse, OpJumpIfFalseKeep, OpJumpIfTrue, OpJumpIfTrueKeep,
 		OpJumpIfNotNullishKeep, OpJumpIfNotUndef, OpJumpNullish, OpJumpUnless, OpJumpUnlessI,
-		OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal, OpJumpIfUnwalked:
+		OpJumpIfFalseLtLocal, OpJumpIfFalseLeLocal, OpJumpIfUnwalked, OpUnpackArray:
 		return true
 	}
 	return false
@@ -3185,40 +3185,10 @@ func (c *bytecodeCompiler) bindPatternAt(pat Pattern, isInit bool) *CompileError
 		}
 		return nil
 	case *ArrayPattern:
-		c.pos = p.Sp.Start
-		slot, guard := c.openPatternIter()
-		for _, el := range p.Elems {
-			c.pos = p.Sp.Start
-			if el.Pattern != nil {
-				c.pos = el.Sp.Start
-			}
-			if el.Rest {
-				c.emit(Op{Code: OpIterRest, A: slot})
-				if err := c.bindPattern(el.Pattern, isInit); err != nil {
-					return err
-				}
-				continue
-			}
-			c.emit(Op{Code: OpIterStep, A: slot})
-			if el.Pattern == nil {
-				c.emit(Op{Code: OpPop})
-				continue
-			}
-			if el.Default != nil {
-				skip := c.emit(Op{Code: OpJumpIfNotUndef})
-				c.emit(Op{Code: OpPop})
-				if err := c.compileNamed(el.Default, patternName(el.Pattern)); err != nil {
-					return err
-				}
-				c.patch(skip)
-			}
-			if err := c.bindPattern(el.Pattern, isInit); err != nil {
-				return err
-			}
+		if c.unpackable(p) {
+			return c.bindUnpacked(p, isInit)
 		}
-		c.pos = p.Sp.Start
-		c.closePatternIter(slot, guard)
-		return nil
+		return c.bindArrayPattern(p, isInit)
 	case *ObjectPattern:
 		// Keep the source on the stack: each property reads a copy, and the
 		// rest, or a Pop, consumes it.
@@ -3257,6 +3227,47 @@ func (c *bytecodeCompiler) bindPatternAt(pat Pattern, isInit bool) *CompileError
 		c.emit(Op{Code: OpPop})
 		return nil
 	}
+	return nil
+}
+
+// bindArrayPattern binds the value on the stack to array pattern p through
+// an iterator record: each element steps the record and binds, and the
+// record closes after the last, or quietly on a throw.
+func (c *bytecodeCompiler) bindArrayPattern(p *ArrayPattern, isInit bool) *CompileError {
+	// Open the record, then step it once per element and bind the value.
+	c.pos = p.Sp.Start
+	slot, guard := c.openPatternIter()
+	for _, el := range p.Elems {
+		c.pos = p.Sp.Start
+		if el.Pattern != nil {
+			c.pos = el.Sp.Start
+		}
+		if el.Rest {
+			c.emit(Op{Code: OpIterRest, A: slot})
+			if err := c.bindPattern(el.Pattern, isInit); err != nil {
+				return err
+			}
+			continue
+		}
+		c.emit(Op{Code: OpIterStep, A: slot})
+		if el.Pattern == nil {
+			c.emit(Op{Code: OpPop})
+			continue
+		}
+		if el.Default != nil {
+			skip := c.emit(Op{Code: OpJumpIfNotUndef})
+			c.emit(Op{Code: OpPop})
+			if err := c.compileNamed(el.Default, patternName(el.Pattern)); err != nil {
+				return err
+			}
+			c.patch(skip)
+		}
+		if err := c.bindPattern(el.Pattern, isInit); err != nil {
+			return err
+		}
+	}
+	c.pos = p.Sp.Start
+	c.closePatternIter(slot, guard)
 	return nil
 }
 

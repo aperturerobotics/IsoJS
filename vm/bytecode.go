@@ -525,6 +525,10 @@ const (
 	// OpJumpIfUnwalked jumps to A once arraysWalked no longer holds,
 	// leaving the stack as it is.
 	OpJumpIfUnwalked
+	// OpUnpackArray replaces the array on the stack with its first B
+	// elements, the first on top, when unpackArray admits it, and
+	// otherwise jumps to A leaving the stack as it is.
+	OpUnpackArray
 )
 
 // Op represents a single decoded bytecode instruction.

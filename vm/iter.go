@@ -1188,6 +1188,38 @@ func (v *Vm) openArrayRecord(src Value, at int) bool {
 	return true
 }
 
+// unpackArray replaces the array on top of the stack with its first n
+// elements, the first on top, holes and positions past its end as
+// undefined, and reports true, when the array qualifies for
+// openArrayRecord and is not sparse. Stepping its record n times would
+// read the same elements, call nothing and spend no fuel, and closing it
+// would do nothing. A sparse array keeps the record, whose far elements
+// the steps read one at a time. Any other value reports false and leaves
+// the stack as it is.
+func (v *Vm) unpackArray(n int) bool {
+	// Only a plain dense array the VM walks qualifies.
+	top := len(v.Stack) - 1
+	if top < 0 || v.Stack[top].Kind != KindObj {
+		return false
+	}
+	id := v.Stack[top].Obj()
+	t := v.Heap.Get(id)
+	if t.Kind != ObjArray || t.Data() != nil || t.Flags&FlagSparse != 0 || !v.arrayWalked(id) {
+		return false
+	}
+
+	// Push the elements last first in place of the array.
+	v.Stack = v.Stack[:top]
+	for i := n - 1; i >= 0; i-- {
+		el := UndefValue()
+		if i < len(t.Items) && t.Items[i].Kind != KindUninit {
+			el = t.Items[i]
+		}
+		v.Stack = append(v.Stack, el)
+	}
+	return true
+}
+
 // arrayRecord reports whether the record at stack position at is an open
 // array record from openArrayRecord. A done record's array is cleared, as any
 // finished record's iterator is.
