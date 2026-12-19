@@ -2709,7 +2709,7 @@ func (c *bytecodeCompiler) compileForBody(s *ForInOfStmt) *CompileError {
 			return c.compileStmt(s.Body)
 		}
 		if s.LeftDecl.Kind != VarKindVar {
-			c.initPatternSlots(id)
+			c.initHeadSlots(id)
 		}
 		if err := c.bindPattern(id, true); err != nil {
 			return err

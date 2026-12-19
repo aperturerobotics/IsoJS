@@ -1,0 +1,10 @@
+1:x 2:yy 3:undefined 
+x yy 30 
+ReferenceError
+ReferenceError
+1x,2yy,3undefined
+3{"z":3}9{}
+1u2v
+12
+stop
+1d3d
