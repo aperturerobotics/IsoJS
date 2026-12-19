@@ -42,7 +42,7 @@ func Setup(v *vm.VM) {
 		{Name: "with", Length: 2, Fn: integers(aWith, 0)},
 		{Name: "push", Length: 1, Fn: aPush, BorrowsArgs: true, Fast: aPushFast},
 		{Name: "unshift", Length: 1, Fn: aUnshift},
-		{Name: "pop", Length: 0, Fn: aPop},
+		{Name: "pop", Length: 0, Fn: aPop, BorrowsArgs: true, Fast: aPopFast},
 		{Name: "shift", Length: 0, Fn: aShift},
 		{Name: "splice", Length: 2, Fn: integers(aSplice, 0, 1)},
 		{Name: "toSpliced", Length: 2, Fn: integers(aToSpliced, 0, 1)},
@@ -847,15 +847,15 @@ func fastIndex(arg vm.Value, def float64) (float64, bool) {
 	return 0, false
 }
 
-// denseArray returns the items of this when it is an array whose length
-// is its item count, so no far element or trailing hole lies past them;
-// ok is false for any other receiver, which the host function answers.
+// denseArray returns the items of this when it is an array that is not
+// sparse, whose length is then its item count, so no far element lies
+// past them; ok is false for any other receiver, which the host function
+// answers.
 func denseArray(v *vm.VM, this vm.Value) ([]vm.Value, bool) {
 	if this.Kind != vm.KindObj || !v.IsArray(this) || v.IsSparse(this.Obj()) {
 		return nil, false
 	}
-	items := denseItems(v, this.Obj())
-	return items, len(items) == v.ArrayLen(this.Obj())
+	return denseItems(v, this.Obj()), true
 }
 
 // searchFast returns the FastFn for includes (nan set, SameValueZero with
@@ -1730,6 +1730,29 @@ func allPrimitive(vals []vm.Value) bool {
 		if val.Kind == vm.KindObj {
 			return false
 		}
+	}
+	return true
+}
+
+// aPopFast removes and returns the last item of a dense array with no
+// write restriction, as aPop does once checkMutable passes; it calls
+// nothing, as a vm.FastFn must. Any other receiver declines to aPop.
+func aPopFast(v *vm.VM, this vm.Value, _ []vm.Value, out *vm.Value) bool {
+	// Decline anything but a dense, unrestricted array.
+	if this.Kind != vm.KindObj {
+		return false
+	}
+	o := v.Obj(this.Obj())
+	if o == nil || o.Kind != vm.ObjArray || o.Flags&pushSlowFlags != 0 {
+		return false
+	}
+
+	// Shorten the list in place, as aPop does; an empty array answers
+	// undefined.
+	*out = vm.UndefVal()
+	if n := len(o.Items) - 1; n >= 0 {
+		*out = undefHole(o.Items[n])
+		o.Items = o.Items[:n]
 	}
 	return true
 }
