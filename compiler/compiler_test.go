@@ -556,14 +556,15 @@ func TestTypeScriptErasureAndRejections(t *testing.T) {
 }
 
 func TestCompileInternalIntrinsics(t *testing.T) {
-	// Verify $Call and $ArraySet lower to OpCall and OpSetElem in CompileInternal.
+	// Verify $Call and $ArraySet lower to OpCall and, in statement position,
+	// OpSetElemDrop in CompileInternal.
 	atoms := NewStrings()
 	prog, err := CompileInternal("$Call(fn, thisArg, 1, 2); $ArraySet(arr, 0, 99);", atoms)
 	if err != nil {
 		t.Fatalf("CompileInternal failed: %v", err)
 	}
-	if !hasOp(prog.Protos[0], OpCall) || !hasOp(prog.Protos[0], OpSetElem) {
-		t.Fatalf("expected OpCall and OpSetElem from internal intrinsics")
+	if !hasOp(prog.Protos[0], OpCall) || !hasOp(prog.Protos[0], OpSetElemDrop) {
+		t.Fatalf("expected OpCall and OpSetElemDrop from internal intrinsics")
 	}
 }
 
@@ -1220,7 +1221,7 @@ func TestCompoundAndLogicalAssignment(t *testing.T) {
 func TestDestructuringAssignmentTargets(t *testing.T) {
 	// Array target with hole, default, nested, rest, and member targets.
 	_, _, f := compileF(t, "function f(v, o, k) { let a, b, c, r; [a, , b = 5, [c], ...r] = v; [o.x, o[k]] = v; return a; }")
-	requireOps(t, f, "array assign", OpGetIter, OpIterStep, OpIterRest, OpIterClose, OpIterCloseQuiet, OpJumpIfNotUndef, OpSetProp, OpSetElem)
+	requireOps(t, f, "array assign", OpGetIter, OpIterStep, OpIterRest, OpIterClose, OpIterCloseQuiet, OpJumpIfNotUndef, OpSetProp, OpSetElemDrop)
 	if countOp(f, OpGetIter) != 3 || countOp(f, OpIterClose) != 3 || countOp(f, OpIterCloseQuiet) != 3 {
 		t.Fatalf("expected 3 GetIter/IterCloseQuiet (outer, nested, second), got %+v", f.Code)
 	}

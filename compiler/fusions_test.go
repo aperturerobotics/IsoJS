@@ -616,3 +616,17 @@ func TestLiteralPatternBindsFromStack(t *testing.T) {
 		}
 	}
 }
+
+// TestSetElemDropFusion checks that an element store whose value a
+// statement discards drops it with the receiver and key, and that one whose
+// value is read keeps it.
+func TestSetElemDropFusion(t *testing.T) {
+	_, _, f := compileF(t, "function f(a, i, x) { a[i] = x; }")
+	if !hasOp(f, OpSetElemDrop) || hasOp(f, OpSetElem) || hasOp(f, OpPop) {
+		t.Fatalf("statement store did not fuse: %+v", f.Code)
+	}
+	_, _, f = compileF(t, "function f(a, i, x) { return a[i] = x; }")
+	if hasOp(f, OpSetElemDrop) || !hasOp(f, OpSetElem) {
+		t.Fatalf("read store fused: %+v", f.Code)
+	}
+}
