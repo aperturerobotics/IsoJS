@@ -229,6 +229,8 @@ func arithNum(op ArithOp, x, y float64) Value {
 // a quarter of runFrames' samples in loop_arith stalled on that copy. A
 // comparison writes the kind, the flag and a zero Num in place for the same
 // reason, and skips the call to arithNum that a cold loop's i < n test made.
+// The bitwise operators repeat bitNum's cases here, since bitNum is too large
+// to inline and a hot loop's i & 7 paid a second call for it.
 //
 //go:noinline
 func arithSet(dst *Value, op ArithOp, x, y float64) {
@@ -245,8 +247,18 @@ func arithSet(dst *Value, op ArithOp, x, y float64) {
 		dst.Num = x / y
 	case ArithMod:
 		dst.Num = JsRem(x, y)
-	case ArithBitAnd, ArithBitOr, ArithBitXor, ArithShl, ArithShr, ArithUShr:
-		dst.Num = bitNum(op, x, y)
+	case ArithBitAnd:
+		dst.Num = float64(ToInt32(x) & ToInt32(y))
+	case ArithBitOr:
+		dst.Num = float64(ToInt32(x) | ToInt32(y))
+	case ArithBitXor:
+		dst.Num = float64(ToInt32(x) ^ ToInt32(y))
+	case ArithShl:
+		dst.Num = float64(ToInt32(x) << (uint32(ToInt32(y)) & 31))
+	case ArithShr:
+		dst.Num = float64(ToInt32(x) >> (uint32(ToInt32(y)) & 31))
+	case ArithUShr:
+		dst.Num = float64(uint32(ToInt32(x)) >> (uint32(ToInt32(y)) & 31))
 	default:
 		*dst = arithNum(op, x, y)
 	}
