@@ -2432,6 +2432,21 @@ func (v *Vm) execBinary(code OpCode, a, b Value) execStatus {
 		}
 	}
 
+	// Two BigInts stored inline, any int64, compute in int64 when the
+	// operator is one int64Arith takes and the result fits; anything else
+	// falls through to execBigBinary, which would reach the same result
+	// through the operand conversions and two more calls.
+	if a.Kind == KindBig && b.Kind == KindBig {
+		if x, ok := InlineBig(a); ok {
+			if y, ok := InlineBig(b); ok {
+				if r, ok := int64Arith(code, x, y); ok {
+					v.push(BigInt64Value(r))
+					return execContinue
+				}
+			}
+		}
+	}
+
 	// Refuse an opaque operand. + has its own conversion; other operators
 	// but equality, in and instanceof convert objects to primitives with the
 	// number hint. Only an object can be opaque, so a pair of primitives
