@@ -65,6 +65,34 @@ func (v *Vm) reactionSlot(p Id) *Reaction {
 	return &j.Reaction
 }
 
+// awaitPromise is the promise an await of val waits on, as PromiseResolve
+// makes it, or NoID for a primitive, which awaitSlot answers without one.
+func (v *Vm) awaitPromise(val Value) Id {
+	if val.Kind != KindObj {
+		return NoID
+	}
+	return v.PromiseResolve(val)
+}
+
+// awaitSlot is reactionSlot for an await of val on promise p from
+// awaitPromise. A primitive takes no promise: one made for it would be
+// fulfilled at once and reachable from nothing, so the job reactionSlot
+// would queue on it is queued directly.
+func (v *Vm) awaitSlot(p Id, val Value) *Reaction {
+	if p == NoID {
+		return v.fulfilledJob(val)
+	}
+	return v.reactionSlot(p)
+}
+
+// fulfilledJob queues the reaction job of a promise fulfilled with val and
+// returns its reaction for the caller to fill.
+func (v *Vm) fulfilledJob(val Value) *Reaction {
+	j := v.Jobs.Add()
+	j.Kind, j.Outcome.Value = JobReaction, val
+	return &j.Reaction
+}
+
 // ResolvePromise fulfills a pending promise with val and enqueues all registered reactions.
 func (v *Vm) ResolvePromise(p Id, val Value) {
 	// Transition a pending promise to fulfilled and take its waiting reactions.
@@ -401,24 +429,20 @@ func (v *Vm) execCoroOp(f *Frame, op *Op, resumable bool) execStatus {
 		// An async generator leaves its Run and resumes from a job.
 		if f.Kind.Tag == FrameKindGenerator && v.IsAsyncGenerator(f.Kind.GenID) {
 			g := f.Kind.GenID
-			p := v.PromiseResolve(v.pop())
+			val := v.pop()
+			p := v.awaitPromise(val)
 			v.leaveGenerator(g, v.recycleFrame())
-			if r := v.reactionSlot(p); r != nil {
+			if r := v.awaitSlot(p, val); r != nil {
 				r.Kind, r.GenID = ReactionAwaitGen, g
 			}
 			return v.exitOp(Exit{Kind: ExitReturn, Value: UndefValue()})
 		}
 
 		// Suspend the current async frame waiting on the awaited value's
-		// promise, which adopts a thenable as Promise.resolve does. A
-		// primitive takes no promise: one made for it would be fulfilled at
-		// once and reachable from nothing, so its reaction job is queued
-		// below directly, the job reactionSlot would queue on it.
+		// promise, which adopts a thenable as Promise.resolve does; a
+		// primitive takes none.
 		val := v.pop()
-		p := NoID
-		if val.Kind == KindObj {
-			p = v.PromiseResolve(val)
-		}
+		p := v.awaitPromise(val)
 		coIdx := f.Kind.Coroutine
 		if f.Kind.Tag != FrameKindAsync {
 			// The promise the call made, at the call: the frames below.
@@ -434,10 +458,11 @@ func (v *Vm) execCoroOp(f *Frame, op *Op, resumable bool) execStatus {
 		if saved := v.saveCurrentFrame(v.Coroutines[coIdx].Saved, true); saved != v.Coroutines[coIdx].Saved {
 			v.Coroutines[coIdx].Saved = saved
 		}
+		// awaitSlot split in place, since it is too large to inline into
+		// the hottest await.
 		if p == NoID {
-			j := v.Jobs.Add()
-			j.Kind, j.Outcome.Value = JobReaction, val
-			j.Reaction.Kind, j.Reaction.Coroutine = ReactionAwait, coIdx
+			r := v.fulfilledJob(val)
+			r.Kind, r.Coroutine = ReactionAwait, coIdx
 		} else if r := v.reactionSlot(p); r != nil {
 			r.Kind, r.Coroutine = ReactionAwait, coIdx
 		}

@@ -191,8 +191,10 @@ func (v *Vm) awaitReturn(g Id) {
 	if a == nil || len(a.Queue) == 0 {
 		return
 	}
-	p := v.PromiseResolve(a.Queue[0].Value)
-	v.AddReaction(p, Reaction{Kind: ReactionGenReturn, GenID: g})
+	val := a.Queue[0].Value
+	if r := v.awaitSlot(v.awaitPromise(val), val); r != nil {
+		r.Kind, r.GenID = ReactionGenReturn, g
+	}
 }
 
 // openAsyncIter opens src for a for await or an async yield*: its
@@ -307,8 +309,9 @@ func (v *Vm) asyncFromSyncCall(a *asyncFromSync, kind uint8, arg Value, noArg bo
 	if kind != ReqReturn && !done {
 		closeID = a.sync
 	}
-	w := v.PromiseResolve(val)
-	v.AddReaction(w, Reaction{Kind: ReactionFromSync, Made: made, Done: done, Close: closeID})
+	if r := v.awaitSlot(v.awaitPromise(val), val); r != nil {
+		*r = Reaction{Kind: ReactionFromSync, Made: made, Done: done, Close: closeID}
+	}
 	return ObjValue(made), nil
 }
 
