@@ -1402,6 +1402,32 @@ func (v *Vm) delegateDirect(it Value, kind uint8, received Value) (val Value, do
 	return val, !ok, false, errVal
 }
 
+// enterDelegate steps generator g, the iterator of the yield* in frame f,
+// with a next carrying received by entering its frame above f as
+// ResumeDelegate, without the nested Run delegateDirect makes, and
+// reports whether it did. Only a parked generator under a delegation
+// whose OpDelegateResult follows qualifies; its yields and its return
+// come back to f (yieldLoop, generatorDone) and a throw unwinds into f,
+// as delegateDirect's resume hands them to the OpDelegateCall. The
+// resume spends a yield*'s back edge as resumeGenerator does fromYield.
+func (v *Vm) enterDelegate(f *Frame, g Id, received Value) bool {
+	// Only a parked generator under a delegation result.
+	obj := v.Heap.Get(g)
+	if obj.Kind != ObjGenerator || f.PC >= len(f.Func.Code) || f.Func.Code[f.PC].Code != OpDelegateResult {
+		return false
+	}
+	st := obj.Gen()
+	if st == nil || st.Status != GenSuspended || st.Saved == nil || !st.Saved.Parked {
+		return false
+	}
+
+	// Enter it above f; it takes the received value at its yield.
+	if v.enterGenState(g, st, Resume{Tag: ResumeDelegate, Body: uint32(f.PC)}, false, true) {
+		v.push(received)
+	}
+	return true
+}
+
 // delegateCall calls the next, throw or return method of iterator it for
 // yield*, with received unless noArg, and returns the result object;
 // missing reports an absent throw or return.

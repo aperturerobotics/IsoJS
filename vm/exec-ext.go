@@ -252,6 +252,9 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 			v.spend(NativeFuel)
 		}
 		if op.Flags&delegateAsync == 0 && next.Kind == KindUndef && it.Kind == KindObj {
+			if kind == ReqNext && v.enterDelegate(f, it.Obj(), received) {
+				return execContinue
+			}
 			val, done, missing, errVal := v.delegateDirect(it, kind, received)
 			if errVal != nil {
 				return v.throwOp(*errVal)

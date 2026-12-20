@@ -158,8 +158,6 @@ type ResumeKind uint8
 const (
 	// ResumeIter hands values to the iteration instruction the resumer stopped at.
 	ResumeIter ResumeKind = iota
-	// ResumeDelegate hands values to a yield* delegation.
-	ResumeDelegate
 	// ResumeCollect appends each yielded value to an array and keeps running.
 	ResumeCollect
 	// ResumeResult wraps values as iterator result objects for a direct next() call.
@@ -172,6 +170,12 @@ const (
 	// and jumps to the loop body, and a return or throw clears the loop's
 	// record.
 	ResumeLoop
+	// ResumeDelegate hands values to the yield* delegation in the frame
+	// below the generator's, which its OpDelegateCall entered without a
+	// nested Run: a yield pushes the value there and goes on to the
+	// delegation's OpYieldStar, a return pushes it and takes the
+	// delegation's exit, and a throw unwinds into that frame.
+	ResumeDelegate
 )
 
 // ExitKind discriminates how Run left its base frame.

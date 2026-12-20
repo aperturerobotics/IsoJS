@@ -7,6 +7,8 @@ type Resume struct {
 	// CollectID is the target array for ResumeCollect.
 	CollectID Id
 	// Body is the body PC of the for-of loop a ResumeLoop generator yields
-	// to, the loop's op.B, so a yield jumps there without reading the op.
+	// to, the loop's op.B, so a yield jumps there without reading the op,
+	// or the PC of the OpDelegateResult after the OpDelegateCall that
+	// entered a ResumeDelegate generator.
 	Body uint32
 }

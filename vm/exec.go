@@ -2159,6 +2159,25 @@ func (v *Vm) yieldLoop(f *Frame) *Frame {
 	return loop
 }
 
+// yieldDelegate is yieldLoop for generator frame f run by a yield* as
+// ResumeDelegate: the yielded value goes to the delegating frame below,
+// which goes on past its OpDelegateResult to its OpYieldStar. It is kept
+// apart from yieldLoop, off runFrames' hot yield, so a for-of loop's yield
+// pays no test for it.
+func (v *Vm) yieldDelegate(f *Frame) {
+	// Park the frame at its yield, resuming next at target A.
+	val := v.pop()
+	f.YieldPC = uint32(f.PC - 1)
+	f.PC = int(f.Func.Code[f.YieldPC].A)
+	g, at := f.Kind.GenID, int(f.Kind.Resume.Body)
+	v.leaveGenerator(g, v.recycleFrame())
+
+	// Push the value for the delegation, which yields it on.
+	below := v.Frames[len(v.Frames)-1]
+	v.push(val)
+	below.PC = delegateContinue(below.Func.Code, at+1)
+}
+
 // endLoopRecord clears the record of the loop below a ResumeLoop generator
 // that returned or threw, as a done or failed step does, so nothing closes
 // it again; the loop falls through or unwinds.
