@@ -384,8 +384,12 @@ func (v *Vm) execCoroOp(f *Frame, op *Op, resumable bool) execStatus {
 		// Suspend the active generator frame and return the yielded value. A
 		// next() resumes at target A: past the return path the compiler emits
 		// after a plain yield, or at a yield*'s delegation call.
-		if f.Kind.Resume.Tag == ResumeLoop {
+		switch f.Kind.Resume.Tag {
+		case ResumeLoop:
 			v.yieldLoop(f)
+			return execContinue
+		case ResumeDelegate:
+			v.yieldDelegate(f)
 			return execContinue
 		}
 		val := v.pop()
@@ -648,6 +652,11 @@ func (v *Vm) generatorDone(resume Resume, val Value) {
 		v.push(ObjValue(resume.CollectID))
 	case ResumeLoop:
 		v.endLoopRecord()
+	case ResumeDelegate:
+		// The delegation is done: its value goes to the exit.
+		f := v.Frames[len(v.Frames)-1]
+		v.push(val)
+		f.PC = int(f.Func.Code[resume.Body].A)
 	default:
 		v.push(val)
 	}
