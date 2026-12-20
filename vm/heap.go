@@ -25,6 +25,9 @@ type Heap struct {
 	nativeSlab slab[NativeData]
 	// promiseSlab is the block newPromiseData carves promise states from.
 	promiseSlab slab[PromiseData]
+	// reactionSlab is the block a pending promise's first reaction is
+	// carved from; see addReaction.
+	reactionSlab slab[Reaction]
 	// failureSlab is the block newFailure carves error failure records from.
 	failureSlab slab[Failure]
 	// closureSlab and upvalSlab are the blocks makeClosure carves closure

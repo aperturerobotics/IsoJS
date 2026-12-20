@@ -17,6 +17,25 @@ func (v *Vm) AddReaction(p Id, reaction Reaction) {
 	}
 }
 
+// addReaction appends a zero reaction to pending promise pd's list and
+// returns it for the caller to fill. Most promises gain one reaction, so the
+// first is carved from the heap's reaction slab rather than allocated on its
+// own; a second moves the list out of the slab. The settle that takes the
+// list clears the carved entries, so a slab block keeps no settled
+// reaction's values alive. The pointer is valid until the next reaction is
+// added.
+func (v *Vm) addReaction(pd *PromiseData) *Reaction {
+	if cap(pd.Reactions) == 0 {
+		pd.Reactions = v.Heap.reactionSlab.carveFrom(1, reactionSlabLen)
+	}
+	pd.Reactions = append(pd.Reactions, Reaction{})
+	return &pd.Reactions[len(pd.Reactions)-1]
+}
+
+// reactionSlabLen is how many reactions one reaction slab block holds once
+// it has grown; a Reaction is over two hundred bytes.
+const reactionSlabLen = 64
+
 // reactionSlot registers a zero reaction on promise p and returns it for the
 // caller to fill in place, which saves building a Reaction, over two hundred
 // bytes, and copying it in. On a pending promise the slot is the last entry
@@ -31,8 +50,7 @@ func (v *Vm) reactionSlot(p Id) *Reaction {
 		return nil
 	}
 	if pd.Status == PromisePending {
-		pd.Reactions = append(pd.Reactions, Reaction{})
-		return &pd.Reactions[len(pd.Reactions)-1]
+		return v.addReaction(pd)
 	}
 
 	// Already settled: schedule the reaction on the microtask queue immediately.
@@ -67,10 +85,8 @@ func (v *Vm) ResolvePromise(p Id, val Value) {
 				v.RejectPromise(p, inner.Value)
 				return
 			case PromisePending:
-				inner.Reactions = append(inner.Reactions, Reaction{
-					Kind:    ReactionThen,
-					Derived: p,
-				})
+				r := v.addReaction(inner)
+				r.Kind, r.Derived = ReactionThen, p
 				return
 			}
 		}
@@ -106,6 +122,7 @@ func (v *Vm) fulfillPromise(p Id, val Value) {
 		j := v.Jobs.Add()
 		j.Kind, j.Reaction, j.Outcome.Value = JobReaction, reactions[i], val
 	}
+	clear(reactions)
 }
 
 // RejectPromise rejects a pending promise with reason and enqueues all registered reactions.
@@ -126,6 +143,7 @@ func (v *Vm) RejectPromise(p Id, reason Value) {
 		j := v.Jobs.Add()
 		j.Kind, j.Reaction, j.Outcome = JobReaction, reactions[i], ErrRes(reason)
 	}
+	clear(reactions)
 }
 
 // EnqueueJob appends a microtask job to the VM's job queue.
