@@ -18,7 +18,12 @@ import "unsafe"
 // code, but a profile guided build inlines them here, which cost loop_arith
 // 2.9 percent more instructions and class_methods 6.7 percent more cycles
 // while it sped the call heavy programs 5 to 10 percent.
-func (v *Vm) runHot(f *Frame, code []Op, base int, resumable bool) {
+//
+// It reads the frame's code itself: a code slice argument kept the slice's
+// capacity live across runFrames' whole loop, one more value reloaded at
+// every merge point there.
+func (v *Vm) runHot(f *Frame, base int, resumable bool) {
+	code := f.Func.Code
 	for {
 		v.runHotOps(f, code, base, resumable)
 		if uint(f.PC) >= uint(len(code)) || !v.loopLeaf(f, &code[f.PC], base) {
