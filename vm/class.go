@@ -133,8 +133,8 @@ func (v *Vm) construct(f Value, args []Value) Res {
 	}
 	if o := v.Heap.Get(f.Obj()); o.Kind == ObjClosure {
 		proto := v.Realm.ObjectProto
-		if pVal, ok := o.Props.Get(v.Names.Prototype); ok && pVal.Value.Kind == KindObj {
-			proto = pVal.Value.Obj()
+		if pVal := v.getObjProp(f.Obj(), v.Names.Prototype); pVal.Kind == KindObj {
+			proto = pVal.Obj()
 		}
 		instID, _ := v.newObject(proto, ObjOrdinary)
 		inst := ObjValue(instID)

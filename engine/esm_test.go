@@ -219,12 +219,15 @@ func TestExtendsBuiltin(t *testing.T) {
 		function ES5(x) { this.x = x; }
 		ES5.prototype.triple = function() { return this.x * 3; };
 		const e5 = new ES5(7);
-		JSON.stringify([o instanceof MyObj, o instanceof Object, o.double(), m instanceof MyMap, m.getOr('a', 0), m.getOr('b', 5), s1 !== s2, s1.description, obj[s1], e5 instanceof ES5, e5.triple()]);
+		function FreshCtor() {}
+		const fresh = new FreshCtor();
+		const freshOK = Object.getPrototypeOf(fresh) === FreshCtor.prototype && Object.getPrototypeOf(fresh) !== Object.prototype;
+		JSON.stringify([o instanceof MyObj, o instanceof Object, o.double(), m instanceof MyMap, m.getOr('a', 0), m.getOr('b', 5), s1 !== s2, s1.description, obj[s1], e5 instanceof ES5, e5.triple(), freshOK]);
 	`)
 	if err != nil {
 		t.Fatalf("EvalProgram failed: %v", err)
 	}
-	want := `[true,true,42,true,9,5,true,"priv",11,true,21]`
+	want := `[true,true,42,true,9,5,true,"priv",11,true,21,true]`
 	if val.Kind != vm.KindStr || s.VM().Text(val.Str()) != want {
 		t.Fatalf("got %q, want %q", s.VM().Text(val.Str()), want)
 	}
