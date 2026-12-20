@@ -28,4 +28,7 @@ type AsyncGenState struct {
 	Phase AsyncPhase
 	// Queue holds the unanswered requests, oldest first.
 	Queue []AsyncGenRequest
+	// Answer holds the answer to a request queued without a promise, from
+	// the body's run until stepDirect, which made it, takes it.
+	Answer AsyncAnswer
 }

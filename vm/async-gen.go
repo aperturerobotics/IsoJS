@@ -41,6 +41,9 @@ func (v *Vm) setupAsyncIteration() {
 			return vm.asyncGenRequest(this, kind, Arg(args, 0))
 		})
 		v.defineOwn(agp, v.Atoms.Intern(m.name), fn, PropHidden)
+		if kind == ReqNext {
+			r.AsyncGenNext = fn.Obj()
+		}
 	}
 }
 
@@ -114,7 +117,8 @@ func (v *Vm) asyncGenRequest(this Value, kind uint8, val Value) Res {
 }
 
 // completeStep answers the oldest request of g with an iterator result of
-// outcome, or rejects it.
+// outcome, or rejects it; a request without a promise keeps the outcome in
+// Answer for stepDirect.
 func (v *Vm) completeStep(g Id, outcome Res, done bool) {
 	// Take the oldest request, if any remain, shifting the rest down so
 	// the next request reuses the queue's storage; a for await keeps one
@@ -127,11 +131,76 @@ func (v *Vm) completeStep(g Id, outcome Res, done bool) {
 	n := copy(a.Queue, a.Queue[1:])
 	a.Queue[n] = AsyncGenRequest{}
 	a.Queue = a.Queue[:n]
+
+	// Keep the answer to a request without a promise, or settle its promise.
+	if front.Promise == NoID {
+		a.Answer = AsyncAnswer{Outcome: outcome, Done: done, Set: true}
+		return
+	}
 	if outcome.IsErr {
 		v.RejectPromise(front.Promise, outcome.Err)
 		return
 	}
 	v.ResolvePromise(front.Promise, v.makeIterResult(outcome.Value, done))
+}
+
+// stepDirect makes the next request with val of the OpDelegateCall in frame
+// f, whose OpAwait and OpDelegateResult follow, on the async generator it
+// when the record's next is the intrinsic one. A generator waiting for a
+// request runs the body under the native call's depth limit, as next would,
+// but queues the request without a promise. A body that answers at once
+// leaves its value in Answer, and the frame then waits on a job with that
+// value, resuming past the result read or at its exit once done: the job
+// the await of next's settled promise would queue, without the promise or
+// its result object. Any other answer, a later one or a throw, takes the
+// promise next would have made. It reports false, doing nothing, when the
+// request must go through next.
+func (v *Vm) stepDirect(f *Frame, it, val Value) (execStatus, bool) {
+	// Take a generator waiting for a request, from an await and a result read.
+	code := f.Func.Code
+	if it.Kind != KindObj || f.PC+1 >= len(code) || code[f.PC].Code != OpAwait || code[f.PC+1].Code != OpDelegateResult || v.nativeDepth >= MaxNativeDepth {
+		return execContinue, false
+	}
+	g := it.Obj()
+	a := v.asyncGen(g)
+	if a == nil || len(a.Queue) != 0 || (a.Phase != AsyncStart && a.Phase != AsyncYield) {
+		return execContinue, false
+	}
+
+	// Run the body for the request as the native next does.
+	a.Queue = append(a.Queue, AsyncGenRequest{Kind: ReqNext, Value: val, Promise: NoID})
+	a.Phase = AsyncExecuting
+	v.nativeDepth++
+	v.Host.Meter.Counted = false
+	r := v.RunAsyncGenerator(g, ReqNext, Ok(val), false)
+	v.nativeDepth--
+	v.Host.Meter.Bytecode = false
+	if r.IsErr {
+		return v.throwOp(r.Err), true
+	}
+
+	// Wait on the value the body answered with at once.
+	ans := a.Answer
+	a.Answer = AsyncAnswer{}
+	if ans.Set && !ans.Outcome.IsErr {
+		if ans.Done {
+			f.PC = int(code[f.PC+1].A)
+		} else {
+			f.PC = delegateContinue(code, f.PC+2)
+		}
+		return v.awaitOn(f, ans.Outcome.Value, NoID), true
+	}
+
+	// A throw rejects the promise next would have made; a request still
+	// queued, the oldest, takes it to settle later.
+	p := v.NewPromise()
+	if ans.Set {
+		v.RejectPromise(p, ans.Outcome.Err)
+	} else {
+		a.Queue[0].Promise = p
+	}
+	v.push(ObjValue(p))
+	return execContinue, true
 }
 
 // asyncGeneratorYielded answers the oldest request of g with yielded value
