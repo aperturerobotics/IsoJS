@@ -455,6 +455,17 @@ func (v *Vm) BorrowArgs(f Value) Value {
 	return f
 }
 
+// BorrowsArgs reports whether f is a native function that borrows its
+// arguments (see NativeData.BorrowsArgs), so a caller may pass a scratch list
+// it reuses once the call returns.
+func (v *Vm) BorrowsArgs(f Value) bool {
+	if f.Kind != KindObj {
+		return false
+	}
+	o := v.Obj(f.Obj())
+	return o != nil && o.Kind == ObjNative && o.Native().BorrowsArgs
+}
+
 // SetFast sets NativeData.Fast on the native function f, which must have a
 // host function, and returns f. The call instruction runs fast only while f
 // also borrows its arguments (see BorrowArgs); fast must meet that field's

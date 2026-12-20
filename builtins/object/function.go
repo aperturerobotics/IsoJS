@@ -2,6 +2,7 @@ package object
 
 import (
 	"math"
+	"slices"
 	"strconv"
 
 	jsvm "github.com/aperturerobotics/isojs/vm"
@@ -98,8 +99,22 @@ func liveFunctionApply(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id
 	switch a := liveArg(args, 1); a.Kind {
 	case jsvm.KindUndef, jsvm.KindNull:
 	case jsvm.KindObj:
+		// A borrowing native keeps no reference to its arguments once it
+		// returns, so its list is a pooled scratch list.
+		if v.BorrowsArgs(this) {
+			l := jsvm.TakeValues()
+			list, err := applyList(v, a.Obj(), *l)
+			if err != nil {
+				return jsvm.UndefValue(), err
+			}
+			r, err := v.InvokeAsBuiltin(this, liveArg(args, 0), list)
+			*l = list[:0]
+			jsvm.PutValues(l)
+			return r, err
+		}
+
 		var err error
-		if list, err = applyList(v, a.Obj()); err != nil {
+		if list, err = applyList(v, a.Obj(), nil); err != nil {
 			return jsvm.UndefValue(), err
 		}
 	default:
@@ -110,20 +125,21 @@ func liveFunctionApply(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id
 
 // applyList reads object id as apply's argument list: an array's items with
 // holes as undefined, or else length, as an integer clamped to the array
-// limit, and then each index through any getters.
-func applyList(v *jsvm.Vm, id jsvm.Id) ([]jsvm.Value, error) {
+// limit, and then each index through any getters. It appends to out[:0],
+// reusing out's storage, and returns the list.
+func applyList(v *jsvm.Vm, id jsvm.Id, out []jsvm.Value) ([]jsvm.Value, error) {
 	// An array is read directly, a sparse one made dense first.
 	if o := v.Heap.Get(id); o.Kind == jsvm.ObjArray {
 		if err := v.Densify(id); err != nil {
 			return nil, err
 		}
 		o = v.Heap.Get(id)
-		out := make([]jsvm.Value, len(o.Items))
-		for i, it := range o.Items {
-			out[i] = it
+		out = slices.Grow(out[:0], len(o.Items))
+		for _, it := range o.Items {
 			if it.IsUninit() {
-				out[i] = jsvm.UndefValue()
+				it = jsvm.UndefValue()
 			}
+			out = append(out, it)
 		}
 		return out, nil
 	}
@@ -143,11 +159,13 @@ func applyList(v *jsvm.Vm, id jsvm.Id) ([]jsvm.Value, error) {
 	n = min(max(math.Trunc(n), 0), float64(v.MaxArrayLength()))
 
 	// Each index is read through any getter, in order.
-	out := make([]jsvm.Value, int(n))
-	for i := range out {
-		if out[i], err = v.Get(id, v.Atoms.Intern(strconv.Itoa(i))); err != nil {
+	out = slices.Grow(out[:0], int(n))
+	for i := range int(n) {
+		it, err := v.Get(id, v.Atoms.Intern(strconv.Itoa(i)))
+		if err != nil {
 			return nil, err
 		}
+		out = append(out, it)
 	}
 	return out, nil
 }
