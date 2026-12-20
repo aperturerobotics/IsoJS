@@ -115,52 +115,57 @@ func NewSessionWithConfig(cfg SessionConfig) *Session {
 		}
 		// Standard ES2015+ Array.prototype.slice is generic over array-like
 		// receivers including TypedArrays (used by protobuf-es-lite / starpc).
+		// Use v.Method (HostFn) instead of RegisterNative("slice", ...) so it
+		// does not shadow built-in "slice" natives during RestoreSnapshot.
 		origSlice := v.GetObj(v.Realm.ArrayProto, v.Atoms.Intern("slice"))
 		if origSlice.Kind == vm.KindObj {
-			wrappedSlice := s.RegisterNative("slice", func(m *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
+			v.Method(v.Realm.ArrayProto, "slice", 2, func(m *vm.Vm, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 				if this.Kind == vm.KindObj {
 					if bv := m.Heap.Get(this.Obj()).Bytes(); bv != nil && bv.Elem != vm.BytesElemArrayBuffer && bv.Elem != vm.BytesElemDataView {
 						n := bv.Len
 						start, end := 0, n
 						if len(args) > 0 && args[0].Kind != vm.KindUndef {
-							s, err := m.ToNumber(args[0])
+							sv, err := m.ToNumber(args[0])
 							if err != nil {
-								return vm.ErrRes(m.ErrorValue(err))
+								return vm.UndefValue(), err
 							}
-							if si := int(s); si < 0 {
+							if si := int(sv); si < 0 {
 								start = max(n+si, 0)
 							} else {
 								start = min(si, n)
 							}
 						}
 						if len(args) > 1 && args[1].Kind != vm.KindUndef {
-							e, err := m.ToNumber(args[1])
+							ev, err := m.ToNumber(args[1])
 							if err != nil {
-								return vm.ErrRes(m.ErrorValue(err))
+								return vm.UndefValue(), err
 							}
-							if ei := int(e); ei < 0 {
+							if ei := int(ev); ei < 0 {
 								end = max(n+ei, 0)
 							} else {
 								end = min(ei, n)
 							}
 						}
 						if end <= start {
-							return vm.Ok(m.NewArray(nil))
+							return m.NewArray(nil), nil
 						}
 						items := make([]vm.Value, end-start)
 						for i := start; i < end; i++ {
 							val, err := m.Get(this.Obj(), m.Atoms.Intern(strconv.Itoa(i)))
 							if err != nil {
-								return vm.ErrRes(m.ErrorValue(err))
+								return vm.UndefValue(), err
 							}
 							items[i-start] = val
 						}
-						return vm.Ok(m.NewArray(items))
+						return m.NewArray(items), nil
 					}
 				}
-				return m.Call(origSlice, this, args)
+				res := m.Call(origSlice, this, args)
+				if res.IsErr {
+					return vm.UndefValue(), m.Throw(res.Err)
+				}
+				return res.Value, nil
 			})
-			v.Define(v.Realm.ArrayProto, v.Atoms.Intern("slice"), wrappedSlice)
 		}
 		// Install ES6 Proxy constructor with get-trap support.
 		proxyCtor := s.RegisterNative("Proxy", func(m *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
