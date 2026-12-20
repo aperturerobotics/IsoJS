@@ -1232,7 +1232,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 				v.budget--
 				f.PC = target
 				if op.Flags&LoopHot != 0 {
-					v.runHot(f, code, base, resumable)
+					v.runHot(f, base, resumable)
 				}
 				continue
 			}
@@ -1404,7 +1404,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 					if next < v.Stack[base+int(op.B)].Num {
 						f.PC = int(op.C)
 						if op.Flags&LoopHot != 0 {
-							v.runHot(f, code, base, resumable)
+							v.runHot(f, base, resumable)
 						}
 					}
 					continue
@@ -1426,7 +1426,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 					if next <= v.Stack[base+int(op.B)].Num {
 						f.PC = int(op.C)
 						if op.Flags&LoopHot != 0 {
-							v.runHot(f, code, base, resumable)
+							v.runHot(f, base, resumable)
 						}
 					}
 					continue
@@ -1465,12 +1465,16 @@ func (v *Vm) runFrames(resumable bool) bool {
 					}
 					params := int(proto.Params)
 					locals := max(int(proto.Locals), params)
-					var extra []Value
+					// The extra arguments go straight into the new frame, so
+					// no slice stays live across the stack padding and the
+					// frame take; that cut the call case's spills.
+					nf := v.takeFrame()
 					if argc > params {
-						extra = v.dropExtraArgs(proto, fpos+2, params, argc)
+						nf.Extra = v.dropExtraArgs(proto, fpos+2, params, argc)
+					} else if nf.Extra != nil {
+						nf.Extra = nil
 					}
 					v.padStack(fpos + 2 + locals)
-					nf := v.takeFrame()
 					if nf.Func != proto {
 						nf.Func = proto
 					}
@@ -1478,9 +1482,6 @@ func (v *Vm) runFrames(resumable bool) bool {
 					nf.Base = fpos
 					setUpvals(&nf.Upvals, cd.Upvals)
 					nf.HBase = uint32(len(v.handlers))
-					if nf.Extra != nil || extra != nil {
-						nf.Extra = extra
-					}
 					nf.Argc = uint32(argc)
 					nf.Kind = FrameKind{Tag: FrameKindNormal}
 					nf.Depth = f.Depth + 1
@@ -1537,7 +1538,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 					v.budget--
 					f.PC = int(op.B)
 					if op.Flags&IterLoopHot != 0 {
-						v.runHot(f, code, base, resumable)
+						v.runHot(f, base, resumable)
 					}
 				}
 				continue
@@ -1571,7 +1572,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 			continue
 		case OpNewLiteral:
 			n := int(op.A)
-			v.newLiteral(code[f.PC:f.PC+n], f.Func.literalIC(op.B))
+			v.newLiteral(f.Func.Code[f.PC:f.PC+n], f.Func.literalIC(op.B))
 			f.PC += n
 			continue
 		case OpIterNext:
@@ -2039,7 +2040,7 @@ func (v *Vm) execIterLoop(f *Frame, op *Op, resumable bool) execStatus {
 	// array step in runFrames, so a Map, Set or other iterator's loop runs
 	// its body there and leaves only for the step.
 	if op.Flags&IterLoopHot != 0 {
-		v.runHot(f, f.Func.Code, f.Base+2, resumable)
+		v.runHot(f, f.Base+2, resumable)
 	}
 	return execContinue
 }
