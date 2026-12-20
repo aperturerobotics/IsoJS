@@ -1,0 +1,8 @@
+enumerable,configurable,value,writable {"value":true,"writable":false,"enumerable":true,"configurable":true}
+7 y
+3 {"value":3,"writable":false,"enumerable":false,"configurable":false}
+from array true
+via fn
+u
+TypeError
+TypeError
