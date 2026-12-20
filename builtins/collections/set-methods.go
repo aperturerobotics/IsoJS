@@ -184,7 +184,8 @@ func walkKeys(m *vm.VM, name string, self, res *vm.OrderedMap, rec *setLike, res
 
 	// next is read once, before the first step.
 	var next vm.Value
-	isArray := m.Obj(iter.Obj()).Kind == vm.ObjArray
+	kind := m.Obj(iter.Obj()).Kind
+	isArray := kind == vm.ObjArray
 	if isArray {
 		iter = m.NewExoticIter(iter.Obj(), vm.IterValues)
 	} else {
@@ -197,9 +198,13 @@ func walkKeys(m *vm.VM, name string, self, res *vm.OrderedMap, rec *setLike, res
 		}
 	}
 
+	// A Map or Set iterator whose next is the built-in one steps in Go, as
+	// the call would, without the result object.
+	builtin := kind == vm.ObjMapIter && next.Kind == vm.KindObj && next.Obj() == m.Realm.IterNext
+
 	// Apply each key until the iterator is done or a key decides.
 	for {
-		item, ok, err := stepKeys(m, iter, next, isArray)
+		item, ok, err := stepKeys(m, iter, next, isArray, builtin)
 		if err != nil || !ok {
 			return result, err
 		}
@@ -236,10 +241,20 @@ func walkKeys(m *vm.VM, name string, self, res *vm.OrderedMap, rec *setLike, res
 }
 
 // stepKeys returns the next key of iter, or ok false once it is done.
-func stepKeys(m *vm.VM, iter, next vm.Value, isArray bool) (vm.Value, bool, error) {
+// builtin says iter is a Map or Set iterator whose next is the built-in
+// one, which steps in Go inside the frame the call would open; at the
+// native depth limit the call runs and throws as before.
+func stepKeys(m *vm.VM, iter, next vm.Value, isArray, builtin bool) (vm.Value, bool, error) {
 	// An array's values iterator steps without program code.
 	if isArray {
 		item, ok := m.StepExoticIter(iter.Obj())
+		return item, ok, nil
+	}
+
+	// A built-in Map or Set iterator steps without the result object.
+	if builtin && m.EnterUncounted() {
+		item, ok := m.StepMapIter(iter.Obj())
+		m.LeaveUncounted()
 		return item, ok, nil
 	}
 	r, err := m.Invoke(next, iter, nil)
