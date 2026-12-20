@@ -6,6 +6,7 @@ type AsyncGenRequest struct {
 	Kind uint8
 	// Value is the value the request carries.
 	Value Value
-	// Promise is the promise the request settles with its result.
+	// Promise is the promise the request settles with its result, or NoID
+	// for one stepDirect made, answered in AsyncGenState.Answer.
 	Promise Id
 }

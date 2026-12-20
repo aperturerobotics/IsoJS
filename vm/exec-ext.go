@@ -274,6 +274,15 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 			}
 			return execContinue
 		}
+		if kind == ReqNext && next.Kind == KindObj && next.Obj() == v.Realm.AsyncGenNext {
+			val := received
+			if op.Flags&delegateNoArg != 0 {
+				val = UndefValue()
+			}
+			if st, ok := v.stepDirect(f, it, val); ok {
+				return st
+			}
+		}
 		if a := v.fromSyncOf(it); a != nil {
 			if kind != ReqNext {
 				v.spend(NativeFuel)

@@ -296,7 +296,7 @@ func (m *marker) realm() {
 		r.TypeErrorProto, r.RangeErrorProto, r.SyntaxErrorProto,
 		r.ReferenceErrorProto, r.AggregateErrorProto, r.PromiseProto,
 		r.PromiseThen, r.FunctionCall, r.FunctionApply, r.MapProto, r.SetProto, r.GeneratorProto,
-		r.ArgumentsValues, r.ArrayValues, r.ArrayToString, r.ArrayJoin, r.IterNext, r.ObjectEntries, r.AsyncGeneratorProto,
+		r.ArgumentsValues, r.ArrayValues, r.ArrayToString, r.ArrayJoin, r.IterNext, r.ObjectEntries, r.AsyncGeneratorProto, r.AsyncGenNext,
 		r.GeneratorFunctionProto, r.AsyncFunctionProto,
 		r.AsyncGeneratorFunctionProto, r.AsyncFromSyncProto, r.AsyncIterProto,
 		r.IterProto, r.URIErrorProto, r.DecoderProto, r.RegExpProto,
@@ -457,6 +457,8 @@ func (m *marker) payload(p any) {
 			m.val(d.Queue[i].Value)
 			m.obj(d.Queue[i].Promise)
 		}
+		m.val(d.Answer.Outcome.Value)
+		m.val(d.Answer.Outcome.Err)
 	case *PromiseData:
 		m.val(d.Value)
 		for i := range d.Reactions {

@@ -430,23 +430,15 @@ func (v *Vm) execCoroOp(f *Frame, op *Op, resumable bool) execStatus {
 		return execContinue
 
 	case OpAwait:
-		// An async generator leaves its Run and resumes from a job.
-		if f.Kind.Tag == FrameKindGenerator && v.IsAsyncGenerator(f.Kind.GenID) {
-			g := f.Kind.GenID
-			val := v.pop()
-			p := v.awaitPromise(val)
-			v.leaveGenerator(g, v.recycleFrame())
-			if r := v.awaitSlot(p, val); r != nil {
-				r.Kind, r.GenID = ReactionAwaitGen, g
-			}
-			return v.exitOp(Exit{Kind: ExitReturn, Value: UndefValue()})
-		}
-
-		// Suspend the current async frame waiting on the awaited value's
-		// promise, which adopts a thenable as Promise.resolve does; a
-		// primitive takes none.
+		// An async generator leaves its Run through awaitOn.
 		val := v.pop()
 		p := v.awaitPromise(val)
+		if f.Kind.Tag == FrameKindGenerator {
+			return v.awaitOn(f, val, p)
+		}
+
+		// An async function's frame suspends here, as awaitOn would: the
+		// call to it costs the hottest await a measured half percent.
 		coIdx := f.Kind.Coroutine
 		if f.Kind.Tag != FrameKindAsync {
 			// The promise the call made, at the call: the frames below.
@@ -457,11 +449,13 @@ func (v *Vm) execCoroOp(f *Frame, op *Op, resumable bool) execStatus {
 		}
 		isBase := f.IsBase
 		result := v.coroutineResult(coIdx)
+
 		// The record is usually the one passed in; storing it again would
 		// pay a write barrier for nothing.
 		if saved := v.saveCurrentFrame(v.Coroutines[coIdx].Saved, true); saved != v.Coroutines[coIdx].Saved {
 			v.Coroutines[coIdx].Saved = saved
 		}
+
 		// awaitSlot split in place, since it is too large to inline into
 		// the hottest await.
 		if p == NoID {
@@ -484,6 +478,58 @@ func (v *Vm) execCoroOp(f *Frame, op *Op, resumable bool) execStatus {
 			return v.exitOp(Exit{Kind: ExitSuspend})
 		}
 	}
+	return execContinue
+}
+
+// awaitOn suspends frame f on an await of val through promise p from
+// awaitPromise, or through a job queued with val itself when p is NoID. An
+// async generator leaves its Run and resumes from a job; an async function's
+// frame saves into its coroutine, made at its first await.
+func (v *Vm) awaitOn(f *Frame, val Value, p Id) execStatus {
+	// An async generator leaves its Run and resumes from a job.
+	if f.Kind.Tag == FrameKindGenerator && v.IsAsyncGenerator(f.Kind.GenID) {
+		g := f.Kind.GenID
+		v.leaveGenerator(g, v.recycleFrame())
+		if r := v.awaitSlot(p, val); r != nil {
+			r.Kind, r.GenID = ReactionAwaitGen, g
+		}
+		return v.exitOp(Exit{Kind: ExitReturn, Value: UndefValue()})
+	}
+
+	// Suspend the current async frame waiting on the awaited value's
+	// promise, which adopts a thenable as Promise.resolve does; a
+	// primitive takes none.
+	coIdx := f.Kind.Coroutine
+	if f.Kind.Tag != FrameKindAsync {
+		// The promise the call made, at the call: the frames below.
+		made := v.NewPromise()
+		v.Heap.Get(made).Promise().Site, _ = v.callSiteBelow(len(v.Frames) - 1)
+		coIdx = v.allocCoroutine(made)
+		f.Kind = FrameKind{Tag: FrameKindAsync, Coroutine: coIdx}
+	}
+	isBase := f.IsBase
+	result := v.coroutineResult(coIdx)
+
+	// The record is usually the one passed in; storing it again would
+	// pay a write barrier for nothing.
+	if saved := v.saveCurrentFrame(v.Coroutines[coIdx].Saved, true); saved != v.Coroutines[coIdx].Saved {
+		v.Coroutines[coIdx].Saved = saved
+	}
+
+	// awaitSlot split in place, since it is too large to inline into
+	// the hottest await.
+	if p == NoID {
+		r := v.fulfilledJob(val)
+		r.Kind, r.Coroutine = ReactionAwait, coIdx
+	} else if r := v.reactionSlot(p); r != nil {
+		r.Kind, r.Coroutine = ReactionAwait, coIdx
+	}
+
+	// A base frame exits with its promise; a nested call hands it to the caller and continues.
+	if isBase {
+		return v.exitOp(Exit{Kind: ExitReturn, Value: result})
+	}
+	v.push(result)
 	return execContinue
 }
 

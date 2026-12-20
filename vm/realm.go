@@ -65,6 +65,9 @@ type Realm struct {
 	IterNext Id
 	// AsyncGeneratorProto is the async generator object prototype.
 	AsyncGeneratorProto Id
+	// AsyncGenNext is AsyncGenerator.prototype.next; a for await whose
+	// record holds it steps the generator without a promise (stepDirect).
+	AsyncGenNext Id
 	// GeneratorFunctionProto is GeneratorFunction.prototype.
 	GeneratorFunctionProto Id
 	// AsyncFunctionProto is AsyncFunction.prototype.

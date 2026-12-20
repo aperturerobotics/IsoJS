@@ -1,0 +1,39 @@
+plain 1
+plain 2
+tick a
+later a
+tick a
+tick mid
+later b
+tick b
+tn 1
+caught now
+tl 1
+caught later
+closes 1
+closed
+selfAsk x
+self {"value":"y","done":false}
+outer 0
+outer 1
+outer 2
+outer a
+tick mid
+outer b
+outer 9
+deep 150
+patched next
+patched 1
+patched next
+patched 2
+patched next
+first 1
+rest 2
+A1
+C1
+Ba
+A2
+tick mid
+C2
+closed
+Bb
