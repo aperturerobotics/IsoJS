@@ -558,7 +558,7 @@ func lMatch(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args []js
 	// With the g flag, reset lastIndex and collect the text of every match,
 	// stepping past empty matches.
 	r.setLastIndex(0)
-	out := takeValueList()
+	out := jsvm.TakeValues()
 	for iter := 0; ; iter++ {
 		m, ok := r.exec(sub, groups[:0])
 		if !ok {
@@ -576,10 +576,10 @@ func lMatch(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args []js
 		}
 	}
 	if len(*out) == 0 {
-		putValueList(out)
+		jsvm.PutValues(out)
 		return jsvm.NullVal(), nil
 	}
-	return rootedResult(v, arrayOfValueList(v, out))
+	return rootedResult(v, v.ArrayOfValues(out))
 }
 
 // lMatchAll implements String.prototype.matchAll: an iterator over every
@@ -603,7 +603,7 @@ func lMatchAll(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args [
 	sc := sub.scan(r.d.re)
 	defer sc.Close()
 	var groups [4]Range
-	out := takeValueList()
+	out := jsvm.TakeValues()
 	for pos, iter := int(max(start, 0)), 0; pos <= sub.len(); iter++ {
 		m, ok := sc.Find(pos, groups[:0])
 		if !ok || (r.d.sticky() && m.Start() != pos) {
@@ -623,7 +623,7 @@ func lMatchAll(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args [
 	}
 
 	// Return the values iterator, rooted while the heap is checked.
-	it, err := v.CallMethod(arrayOfValueList(v, out), "values")
+	it, err := v.CallMethod(v.ArrayOfValues(out), "values")
 	if err != nil {
 		return it, err
 	}
