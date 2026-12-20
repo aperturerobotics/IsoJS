@@ -70,6 +70,12 @@ func ToInteger(n float64) float64 {
 
 // ToUint32 converts a float64 to a uint32 per ECMA-262 ToUint32.
 func ToUint32(n float64) uint32 {
+	// A value in [0, 2^32) is its own truncation modulo 2^32; NaN fails the
+	// comparison and takes the general path.
+	if n >= 0 && n < uint32Modulus {
+		return uint32(n)
+	}
+
 	// Truncate and reduce modulo 2^32, returning 0 for non-finite values.
 	if math.IsNaN(n) || n == 0 || math.IsInf(n, 0) {
 		return 0
