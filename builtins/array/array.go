@@ -915,6 +915,8 @@ func searchFast(nan bool) vm.FastFn {
 		switch {
 		case target.Kind == vm.KindNum:
 			at = numAt(items, from, target.Num, nan)
+		case target.Kind == vm.KindStr:
+			at = v.StrAt(items, from, target.Str())
 		case nan:
 			for i := from; i < len(items) && at < 0; i++ {
 				if v.SameValueZero(undefHole(items[i]), target) {
