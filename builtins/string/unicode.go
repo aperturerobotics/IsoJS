@@ -744,7 +744,7 @@ func splitEntries(data string) []string {
 }
 
 func hexRune(s string) rune {
-	n, _ := strconv.ParseUint(s, 16, 32)
+	n, _ := strconv.ParseInt(s, 16, 32)
 	return rune(n)
 }
 

@@ -2,6 +2,7 @@ package run
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 )
 
@@ -14,13 +15,17 @@ const maxArrayIndex = 1<<32 - 2
 
 // arrayIndex parses key as a canonical array index.
 func (vm *VM) arrayIndex(key Atom) (int, bool) {
-	// Accept only canonical decimal text of a number up to the largest index.
+	// A symbol is no index.
 	if key <= SymLast {
 		return 0, false
 	}
+
+	// Accept only canonical decimal text of a number up to the largest
+	// index that also fits the platform int, which on a 32 bit target no
+	// array there could reach.
 	text := vm.Atoms.Text(key)
 	n, err := strconv.ParseUint(text, 10, 64)
-	if err != nil || n > maxArrayIndex || strconv.FormatUint(n, 10) != text {
+	if err != nil || n > maxArrayIndex || n > math.MaxInt || strconv.FormatUint(n, 10) != text {
 		return 0, false
 	}
 	return int(n), true
