@@ -337,6 +337,43 @@ func (v *Vm) DefineNew(id Id, key Atom, val Value) {
 	v.reshape(obj)
 }
 
+// DefineFresh gives object id, which the caller just allocated as an
+// ordinary object or array and has not given key, the enumerable, writable,
+// configurable data property key = val. It is DefineOwnProperty with a full
+// data descriptor minus the checks such an object passes: it refuses a
+// circular value the same way, fills an array's index within its items in
+// place, and appends any other key without a lookup. No protector is a fresh
+// object, so it skips the protector guard.
+func (v *Vm) DefineFresh(id Id, key Atom, val Value) error {
+	// Refuse a value that would make id reachable from itself.
+	label := "Object assignment result"
+	if v.Heap.Get(id).Kind == ObjArray {
+		label = "Array assignment result"
+	}
+	if err := v.RejectCircular(id, val, label); err != nil {
+		return err
+	}
+
+	// An array's index fills its hole when in range; a far index takes
+	// the full definition, which may store it sparsely.
+	obj := v.Heap.Get(id)
+	if obj.Kind == ObjArray {
+		if idx, ok := v.Atoms.AtomIndex(key); ok {
+			if idx >= len(obj.Items) || obj.Items[idx].Kind != KindUninit {
+				return v.DefineOwnProperty(id, key, Descriptor{
+					Value: val, HasValue: true, Writable: true, HasWritable: true,
+					Enumerable: true, HasEnumerable: true, Configurable: true, HasConfigurable: true,
+				})
+			}
+			v.markContained(val)
+			obj.Items[idx] = val
+			return nil
+		}
+	}
+	v.DefineNew(id, key, val)
+	return nil
+}
+
 // DefineNewProps appends enumerable, writable, configurable own properties
 // keys[i] = vals[i] that object id does not have yet, as DefineNew does for
 // one, sizing the list once and taking one new shape. keys and vals have the
