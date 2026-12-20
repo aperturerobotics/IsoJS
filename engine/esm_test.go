@@ -213,12 +213,15 @@ func TestExtendsBuiltin(t *testing.T) {
 		}
 		const o = new MyObj(21);
 		const m = new MyMap([['a', 9]]);
-		JSON.stringify([o instanceof MyObj, o instanceof Object, o.double(), m instanceof MyMap, m.getOr('a', 0), m.getOr('b', 5)]);
+		const s1 = Symbol('priv');
+		const s2 = Symbol('priv');
+		const obj = { [s1]: 11 };
+		JSON.stringify([o instanceof MyObj, o instanceof Object, o.double(), m instanceof MyMap, m.getOr('a', 0), m.getOr('b', 5), s1 !== s2, s1.description, obj[s1]]);
 	`)
 	if err != nil {
 		t.Fatalf("EvalProgram failed: %v", err)
 	}
-	want := `[true,true,42,true,9,5]`
+	want := `[true,true,42,true,9,5,true,"priv",11]`
 	if val.Kind != vm.KindStr || s.VM().Text(val.Str()) != want {
 		t.Fatalf("got %q, want %q", s.VM().Text(val.Str()), want)
 	}
