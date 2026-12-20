@@ -76,13 +76,25 @@ func (t *textBuf) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// WriteByte appends c; it never fails.
+// WriteByte appends c; it never fails. It fits the inline budget, so the
+// walk's punctuation writes inline. A full buffer takes the out of line
+// appendByte; with room, the append into the field it was read from
+// compiles to the in place form, which stores only the length.
 func (t *textBuf) WriteByte(c byte) error {
-	// Grow only when full, then reslice as WriteString does.
-	n := len(t.b)
-	if n == cap(t.b) {
-		t.grow(1)
+	if len(t.b) == cap(t.b) {
+		return t.appendByte(c)
 	}
+	t.b = append(t.b, c)
+	return nil
+}
+
+// appendByte grows a full buffer as grow does and appends c, WriteByte's
+// rare path.
+//
+//go:noinline
+func (t *textBuf) appendByte(c byte) error {
+	t.grow(1)
+	n := len(t.b)
 	t.b = t.b[:n+1]
 	t.b[n] = c
 	return nil
