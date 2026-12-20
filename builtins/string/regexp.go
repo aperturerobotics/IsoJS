@@ -2,7 +2,6 @@ package strbuiltin
 
 import (
 	"strings"
-	"sync"
 	"unicode/utf8"
 	"unsafe"
 
@@ -186,35 +185,6 @@ func (s *subject) textVal(v *jsvm.Vm, a, b int) jsvm.Value {
 		return v.ASCIIStringVal(t)
 	}
 	return lstr(v, t)
-}
-
-// valueLists holds the growing lists match and matchAll collect results in,
-// so a scan of many matches allocates its array once at the final length
-// instead of at each growth step of an append. A Value holds no Go pointer,
-// so a pooled list pins nothing; one grown past valueListMax is dropped.
-var valueLists = sync.Pool{New: func() any { return new([]jsvm.Value) }}
-
-const valueListMax = 1 << 14
-
-// takeValueList returns an empty pooled list.
-func takeValueList() *[]jsvm.Value {
-	l := valueLists.Get().(*[]jsvm.Value)
-	*l = (*l)[:0]
-	return l
-}
-
-// putValueList returns l to the pool unless it grew too large.
-func putValueList(l *[]jsvm.Value) {
-	if cap(*l) <= valueListMax {
-		valueLists.Put(l)
-	}
-}
-
-// arrayOfValueList copies l into a new array and returns l to the pool.
-func arrayOfValueList(v *jsvm.Vm, l *[]jsvm.Value) jsvm.Value {
-	arr := v.NewArrayCopy(*l)
-	putValueList(l)
-	return jsvm.ObjVal(arr)
 }
 
 // liveSubject prepares text s of the value x for matching. A short ASCII

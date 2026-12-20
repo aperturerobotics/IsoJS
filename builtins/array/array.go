@@ -1230,11 +1230,15 @@ func aFlat(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 		}
 		depth = vm.ToInteger(num)
 	}
-	var out []vm.Value
-	if !flattenInto(v, id, depth, v.MaxArrayLength(), &out) {
+
+	// Collect the result in a scratch list, then copy it into storage of its
+	// final length.
+	out := vm.TakeValues()
+	if !flattenInto(v, id, depth, v.MaxArrayLength(), out) {
+		vm.PutValues(out)
 		return vm.UndefVal(), v.ThrowRangeError("Invalid array length")
 	}
-	return v.NewArray(out), nil
+	return v.ArrayOfValues(out), nil
 }
 
 // flattenInto appends the non-hole elements of id to out, its items and then
@@ -1291,7 +1295,10 @@ func aFlatMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 	n := v.ArrayLen(id)
 	order := visitOrder(v, id, n)
 	o := v.Obj(id)
-	var out []vm.Value
+
+	// Collect the result in a scratch list, copied at the end into storage of
+	// its final length.
+	out := vm.TakeValues()
 
 	// Hold each callback result while later callbacks run, as psychoscript
 	// keeps its result array in a frame slot, so a measure in one counts
@@ -1314,17 +1321,17 @@ func aFlatMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 		fn.run.ResultTo(&res)
 		v.Hold(res)
 		if res.Kind == vm.KindObj && v.IsArray(res) {
-			if !flattenInto(v, res.Obj(), 0, v.MaxArrayLength(), &out) {
+			if !flattenInto(v, res.Obj(), 0, v.MaxArrayLength(), out) {
 				return vm.UndefVal(), v.ThrowRangeError("Invalid array length")
 			}
 			continue
 		}
-		if len(out) >= v.MaxArrayLength() {
+		if len(*out) >= v.MaxArrayLength() {
 			return vm.UndefVal(), v.ThrowRangeError("Invalid array length")
 		}
-		out = append(out, res)
+		*out = append(*out, res)
 	}
-	return v.NewArray(out), nil
+	return v.ArrayOfValues(out), nil
 }
 
 func aReverse(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
@@ -1676,17 +1683,27 @@ func aSplice(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error
 		return vm.UndefVal(), err
 	}
 
-	// Keep the removed items.
-	removed := make([]vm.Value, delCount)
+	// Keep the removed items in storage of their own.
+	removed := v.NewItems(delCount)
 	copy(removed, items[start:start+delCount])
 
-	// Build the new item list from the items before the range, the inserted items
-	// and the items after it.
-	next := make([]vm.Value, 0, len(items)-delCount+len(insert))
-	next = append(next, items[:start]...)
-	next = append(next, insert...)
-	next = append(next, items[start+delCount:]...)
-	v.Obj(id).Items = next
+	// Rearrange the list in place: lengthen it first when the splice grows it,
+	// which allocates only past its room and then at least doubles it, as push
+	// does; move the items after the range to follow the inserted ones; copy
+	// those in; and clear the slots a shrinking splice frees. Charge the heap
+	// for the elements gained, as push does.
+	n := len(items)
+	size := n - delCount + len(insert)
+	if size > n {
+		items = vm.AppendItems(items, insert[:size-n]...)
+		v.ChargeElements(size - n)
+	}
+	copy(items[start+len(insert):], items[start+delCount:n])
+	copy(items[start:], insert)
+	if size < n {
+		clear(items[size:n])
+	}
+	v.Obj(id).Items = items[:size]
 	return v.NewArray(removed), nil
 }
 
@@ -1924,13 +1941,19 @@ func aUnshift(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 		return vm.UndefVal(), err
 	}
 
-	// Store the new items in front of the old ones and return the new length.
-	items := denseItems(v, id)
-	next := make([]vm.Value, 0, len(args)+len(items))
-	next = append(next, args...)
-	next = append(next, items...)
-	v.Obj(id).Items = next
-	return vm.NumVal(float64(len(v.Obj(id).Items))), nil
+	// Lengthen the list in place, which allocates only past its room and then
+	// at least doubles it as push does, so a run of unshifts allocates as the
+	// list doubles rather than at every call. Move the old items up behind the
+	// new ones, copy those in front, charge the heap for them as push does
+	// and return the new length.
+	o := v.Obj(id)
+	n := len(o.Items)
+	items := vm.AppendItems(o.Items, args...)
+	copy(items[len(args):], items[:n])
+	copy(items, args)
+	o.Items = items
+	v.ChargeElements(len(args))
+	return vm.NumVal(float64(len(items))), nil
 }
 
 func aFill(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
