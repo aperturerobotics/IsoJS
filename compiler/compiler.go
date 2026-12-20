@@ -10,7 +10,15 @@ import (
 
 // Compile parses and compiles a JavaScript or TypeScript program into bytecode.
 func Compile(source string, typescript bool, atoms *Strings) (*Program, *CompileError) {
-	return compileAs(source, typescript, atoms, false, false)
+	return compileAs(source, typescript, atoms, false, false, false)
+}
+
+// CompileESModule parses and compiles a JavaScript or TypeScript ES module into
+// bytecode. The entry prototype expects three arguments: (exports, importFn,
+// importMeta), supports top-level await, live import/export bindings,
+// re-exports, and import.meta.
+func CompileESModule(source string, typescript bool, atoms *Strings) (*Program, *CompileError) {
+	return compileAs(source, typescript, atoms, false, false, true)
 }
 
 // CheckSourceSize refuses source longer than maxBytes with psychoscript's
@@ -30,17 +38,17 @@ func CheckSourceSize(source string, maxBytes int) *CompileError {
 // CompileModule compiles a synchronous named module where top-level return yields
 // the module value directly and top-level await / for-await are rejected.
 func CompileModule(source string, typescript bool, atoms *Strings) (*Program, *CompileError) {
-	return compileAs(source, typescript, atoms, false, true)
+	return compileAs(source, typescript, atoms, false, true, false)
 }
 
 // CompileInternal compiles an internal runtime prelude where $Call and $ArraySet
 // lower directly to bytecode call/element-store sequences. Its top level is
 // synchronous, so the entry's return value is what the prelude returns.
 func CompileInternal(source string, atoms *Strings) (*Program, *CompileError) {
-	return compileAs(source, false, atoms, true, true)
+	return compileAs(source, false, atoms, true, true, false)
 }
 
-func compileAs(source string, typescript bool, atoms *Strings, internal, syncModule bool) (*Program, *CompileError) {
+func compileAs(source string, typescript bool, atoms *Strings, internal, syncModule, esm bool) (*Program, *CompileError) {
 	// Refuse source nested past MaxCompileLevels unparsed, as psychoscript's
 	// compile entry does (run.rs 503-515). A bound never exceeds the byte
 	// length, so only longer sources are scanned.
@@ -63,7 +71,7 @@ func compileAs(source string, typescript bool, atoms *Strings, internal, syncMod
 	}
 
 	// Parse source into AST.
-	p := newParser(source, typescript, syncModule)
+	p := newParser(source, typescript, syncModule, esm)
 	ast, err := p.parseProgram()
 	if err != nil {
 		return nil, p.flowError(p.awaitBindingFirst(err))
@@ -126,7 +134,7 @@ func compileAs(source string, typescript bool, atoms *Strings, internal, syncMod
 	}
 
 	// Emit bytecode for the program and all nested prototypes.
-	c := newBytecodeCompiler(source, sem, atoms, typescript, internal, syncModule)
+	c := newBytecodeCompiler(source, sem, atoms, typescript, internal, syncModule, esm)
 
 	// The compiler finds the jumps with no target, which oxc's semantic
 	// pass reports in source order with the parser's semantic errors.
@@ -231,6 +239,7 @@ type bytecodeCompiler struct {
 	typescript       bool
 	internal         bool
 	syncModule       bool
+	esm              bool
 	pos              uint32
 	protos           []*FuncProto
 	consts           []Value
@@ -253,7 +262,7 @@ type bytecodeCompiler struct {
 	lastHome bool
 }
 
-func newBytecodeCompiler(source string, sem *semanticInfo, atoms *Strings, typescript, internal, syncModule bool) *bytecodeCompiler {
+func newBytecodeCompiler(source string, sem *semanticInfo, atoms *Strings, typescript, internal, syncModule, esm bool) *bytecodeCompiler {
 	// Initialize compiler tables and constant deduplication maps.
 	return &bytecodeCompiler{
 		source:     source,
@@ -262,6 +271,7 @@ func newBytecodeCompiler(source string, sem *semanticInfo, atoms *Strings, types
 		typescript: typescript,
 		internal:   internal,
 		syncModule: syncModule,
+		esm:        esm,
 		numConsts:  make(map[uint64]uint32),
 		strConsts:  make(map[string]uint32),
 		globalOf:   make(map[Atom]uint32),
@@ -1107,6 +1117,11 @@ func (c *bytecodeCompiler) resolveStoreAt(fnIdx int, sid symID) symStore {
 func (c *bytecodeCompiler) emitGetSym(sid symID) {
 	// Emit a folded constant or local/cell/upvalue load (with TDZ check when required).
 	sym := &c.sem.symbols[sid]
+	if sym.hasImportNs {
+		c.emitGetSym(sym.importNs)
+		c.emit(Op{Code: OpGetProp, A: uint32(c.atom(sym.importProp))})
+		return
+	}
 	if sym.safeFold && sym.constVal.kind != constPrimNone {
 		c.emitConstPrim(sym.constVal)
 		return
@@ -1164,6 +1179,10 @@ func (c *bytecodeCompiler) thisBinding() (symID, bool) {
 
 func (c *bytecodeCompiler) emitSetSym(sid symID, isInit bool) {
 	// Emit a local/cell/upvalue store, rejecting assignment to const bindings.
+	if !isInit && c.sem.symbols[sid].hasImportNs {
+		c.emit(Op{Code: OpThrowConst, A: uint32(c.atom(c.sem.symbols[sid].name))})
+		return
+	}
 	st := c.resolveStore(sid)
 	// An assignment to a binding in its dead zone throws before it stores,
 	// and before a const binding refuses it.
@@ -1241,13 +1260,42 @@ func (c *bytecodeCompiler) compileProgram(prog *ProgramAST) *CompileError {
 		isAsync: !c.syncModule,
 	}
 	c.fns = append(c.fns, f)
+	nParams := uint32(0)
+	if c.esm {
+		// Reserve parameter slots 0, 1, 2 for (%exports, %import, %meta) and
+		// box them into cells so nested closures and getters can capture them.
+		nParams = 3
+		for _, sid := range []symID{c.sem.esmExportsSym, c.sem.esmImportSym, c.sem.esmMetaSym} {
+			st := c.allocSym(sid)
+			if st.kind == storeCell {
+				c.emit(Op{Code: OpGetLocal, A: st.index})
+				c.emit(Op{Code: OpNewCell})
+				c.emit(Op{Code: OpSetLocal, A: st.index})
+			}
+		}
+		if c.sem.hasESMDefault {
+			c.initLexicalSlot(c.sem.esmDefaultSym)
+		}
+		for _, src := range c.sem.esmImportOrder {
+			c.initLexicalSlot(c.sem.esmImportNs[src])
+		}
+	}
 	c.initHoistedVars(rootScope)
 
 	// Start the top-level bindings, load the imports into theirs, then
 	// compile the top-level statements.
 	c.initHoistedLexicals(prog.Body)
+	if c.esm {
+		if err := c.hoistESMFuncs(prog.Body); err != nil {
+			return err
+		}
+		c.emitESMExportGetters(prog.Body)
+	}
 	if err := c.emitImports(prog.Body); err != nil {
 		return err
+	}
+	if c.esm {
+		c.emitESMReexports(prog.Body)
 	}
 	if err := c.compileProgramBody(prog.Body); err != nil {
 		return err
@@ -1269,6 +1317,7 @@ func (c *bytecodeCompiler) compileProgram(prog *ProgramAST) *CompileError {
 		Code:          f.code,
 		Meta:          &ProtoMeta{Pos: f.pos, Callees: f.callees, Sites: f.sites, ICLen: icLen},
 		Name:          c.atom("<program>"),
+		NParams:       nParams,
 		NLocals:       f.nlocals,
 		SourceTag:     ProgramSourceTag,
 		IsAsync:       !c.syncModule,
@@ -1576,6 +1625,20 @@ func (c *bytecodeCompiler) compileStmt(st Stmt) *CompileError {
 			c.emitAt(s.Sp.Start, Op{Code: OpThrowSyntax, A: uint32(c.atom(importNotTop))})
 		}
 		return nil
+	case *ExportDecl:
+		if s.Decl != nil {
+			if _, isFn := s.Decl.(*FuncDecl); isFn {
+				return nil
+			}
+			return c.compileStmt(s.Decl)
+		}
+		if s.Kind == ExportDeclDefault && s.Expr != nil {
+			if err := c.compileNamed(s.Expr, "default"); err != nil {
+				return err
+			}
+			c.emitSetSym(c.sem.esmDefaultSym, true)
+		}
+		return nil
 	case *EmptyStmt:
 		return nil
 	case *DebuggerStmt:
@@ -1664,7 +1727,7 @@ func (c *bytecodeCompiler) compileProgramBody(stmts []Stmt) *CompileError {
 	for c.typescript && last >= 0 && erasedStmt(stmts[last]) {
 		last--
 	}
-	if last < 0 || c.syncModule {
+	if last < 0 || c.syncModule || c.esm {
 		return c.compileStmtBody(stmts)
 	}
 	es, ok := stmts[last].(*ExprStmt)
@@ -1703,10 +1766,12 @@ func erasedStmt(st Stmt) bool {
 // compileStmtBody compiles stmts whose hoisted lexical bindings have
 // started: their function declarations first, then the rest in order.
 func (c *bytecodeCompiler) compileStmtBody(stmts []Stmt) *CompileError {
-	for _, st := range stmts {
-		if fd, ok := st.(*FuncDecl); ok && !fd.Declare {
-			if err := c.compileFuncDecl(fd); err != nil {
-				return err
+	if !c.esm || len(c.fns) > 1 {
+		for _, st := range stmts {
+			if fd, ok := st.(*FuncDecl); ok && !fd.Declare {
+				if err := c.compileFuncDecl(fd); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -1725,6 +1790,10 @@ func (c *bytecodeCompiler) compileStmtBody(stmts []Stmt) *CompileError {
 // hoisted from stmts in their dead zone.
 func (c *bytecodeCompiler) initHoistedLexicals(stmts []Stmt) {
 	for _, st := range stmts {
+		if ed, ok := st.(*ExportDecl); ok && ed.Decl != nil {
+			c.initHoistedLexicals([]Stmt{ed.Decl})
+			continue
+		}
 		if !c.sem.hoisted[st] {
 			continue
 		}
@@ -1738,8 +1807,192 @@ func (c *bytecodeCompiler) initHoistedLexicals(stmts []Stmt) {
 		case *ImportDecl:
 			for _, spec := range s.Specs {
 				if sid, ok := c.sem.nodeSym[spec.Local]; ok {
+					if c.sem.symbols[sid].hasImportNs {
+						continue
+					}
 					c.initLexicalSlot(sid)
 				}
+			}
+		}
+	}
+}
+
+// hoistESMFuncs compiles top-level function declarations (including exported
+// functions) before export getters and imports run, so circularly imported
+// modules see initialized hoisted functions immediately.
+func (c *bytecodeCompiler) hoistESMFuncs(stmts []Stmt) *CompileError {
+	for _, st := range stmts {
+		if fd, ok := st.(*FuncDecl); ok && !fd.Declare {
+			if err := c.compileFuncDecl(fd); err != nil {
+				return err
+			}
+			continue
+		}
+		if ed, ok := st.(*ExportDecl); ok && ed.Decl != nil {
+			if fd, ok := ed.Decl.(*FuncDecl); ok && !fd.Declare {
+				if err := c.compileFuncDecl(fd); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// emitESMExportGetters registers live getter accessors on %exports for every
+// local export declared in stmts.
+func (c *bytecodeCompiler) emitESMExportGetters(stmts []Stmt) {
+	var emitPat func(pat Pattern)
+	emitPat = func(pat Pattern) {
+		switch p := pat.(type) {
+		case *IdentPattern:
+			if sid, ok := c.sem.nodeSym[p]; ok {
+				c.emitExportGetter(p.Name, sid)
+			}
+		case *ArrayPattern:
+			for _, el := range p.Elems {
+				if el.Pattern != nil {
+					emitPat(el.Pattern)
+				}
+			}
+		case *ObjectPattern:
+			for _, prop := range p.Props {
+				if prop.Value != nil {
+					emitPat(prop.Value)
+				}
+			}
+		}
+	}
+
+	for _, st := range stmts {
+		ed, ok := st.(*ExportDecl)
+		if !ok {
+			continue
+		}
+		switch ed.Kind {
+		case ExportDeclDefault:
+			if ed.Decl != nil {
+				if sid, ok := c.sem.nodeSym[ed.Decl]; ok {
+					c.emitExportGetter("default", sid)
+				}
+			} else if ed.Expr != nil && c.sem.hasESMDefault {
+				c.emitExportGetter("default", c.sem.esmDefaultSym)
+			}
+		case ExportDeclNamed:
+			if ed.Decl != nil {
+				switch d := ed.Decl.(type) {
+				case *VarDecl:
+					for _, decl := range d.Decls {
+						emitPat(decl.ID)
+					}
+				case *FuncDecl:
+					if sid, ok := c.sem.nodeSym[d]; ok {
+						c.emitExportGetter(d.Name, sid)
+					}
+				case *ClassDecl:
+					if sid, ok := c.sem.nodeSym[d]; ok {
+						c.emitExportGetter(d.Name, sid)
+					}
+				}
+			} else if ed.Source == "" {
+				for _, spec := range ed.Specs {
+					if spec.LocalIdent != nil {
+						if sid, ok := c.sem.identSym[spec.LocalIdent]; ok {
+							c.emitExportGetter(spec.Exported, sid)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// emitExportGetter compiles a minimal upvalue-reading getter closure for sid
+// and registers it as an enumerable getter named exportedName on %exports.
+func (c *bytecodeCompiler) emitExportGetter(exportedName string, sid symID) {
+	sym := &c.sem.symbols[sid]
+	// Re-export of a live import binding: forward from its import namespace.
+	if sym.hasImportNs {
+		c.emitGetSym(c.sem.esmImportSym)
+		c.emit(Op{Code: OpUndef})
+		c.emitGetSym(c.sem.esmExportsSym)
+		c.emitNum(importReexport)
+		c.emitGetSym(sym.importNs)
+		c.emit(Op{Code: OpConst, A: c.addStrConst(exportedName)})
+		c.emit(Op{Code: OpConst, A: c.addStrConst(sym.importProp)})
+		c.emit(Op{Code: OpCall, A: 5})
+		c.emit(Op{Code: OpPop})
+		return
+	}
+	st := c.resolveStore(sid)
+	code := make([]Op, 0, 2)
+	if sym.tdz {
+		code = append(code, Op{Code: OpGetUpvalChk, A: 0, B: uint32(c.atom(sym.name))})
+	} else {
+		code = append(code, Op{Code: OpGetUpval, A: 0})
+	}
+	code = append(code, Op{Code: OpReturn})
+	icLen := finishCode(code)
+	protoIdx := uint32(len(c.protos))
+	c.protos = append(c.protos, &FuncProto{
+		IC:   NewIc(int(icLen)),
+		Code: code,
+		Meta: &ProtoMeta{
+			Pos:      make([]uint32, len(code)),
+			ICLen:    icLen,
+			Captures: []Capture{{Kind: CaptureCell, Index: st.index}},
+		},
+		Name:    c.atom("get " + exportedName),
+		IsArrow: true,
+	})
+	c.emitGetSym(c.sem.esmImportSym)
+	c.emit(Op{Code: OpUndef})
+	c.emitGetSym(c.sem.esmExportsSym)
+	c.emitNum(importExportGetter)
+	c.emit(Op{Code: OpConst, A: c.addStrConst(exportedName)})
+	c.emit(Op{Code: OpClosure, A: protoIdx})
+	c.emit(Op{Code: OpCall, A: 4})
+	c.emit(Op{Code: OpPop})
+}
+
+// emitESMReexports links `export { ... } from "..."` and `export * [as ns] from "..."`.
+func (c *bytecodeCompiler) emitESMReexports(stmts []Stmt) {
+	for _, st := range stmts {
+		ed, ok := st.(*ExportDecl)
+		if !ok || ed.Source == "" {
+			continue
+		}
+		switch ed.Kind {
+		case ExportDeclNamed:
+			for _, spec := range ed.Specs {
+				c.emitGetSym(c.sem.esmImportSym)
+				c.emit(Op{Code: OpUndef})
+				c.emitGetSym(c.sem.esmExportsSym)
+				c.emitNum(importReexport)
+				c.emitImportCall(spec.Sp.Start, ed.Source, uint32(ImportSpecNamespace), "")
+				c.emit(Op{Code: OpConst, A: c.addStrConst(spec.Exported)})
+				c.emit(Op{Code: OpConst, A: c.addStrConst(spec.Local)})
+				c.emit(Op{Code: OpCall, A: 5})
+				c.emit(Op{Code: OpPop})
+			}
+		case ExportDeclAll:
+			if ed.StarAs != "" {
+				c.emitGetSym(c.sem.esmImportSym)
+				c.emit(Op{Code: OpUndef})
+				c.emitGetSym(c.sem.esmExportsSym)
+				c.emitNum(importExportValue)
+				c.emit(Op{Code: OpConst, A: c.addStrConst(ed.StarAs)})
+				c.emitImportCall(ed.Sp.Start, ed.Source, uint32(ImportSpecNamespace), "")
+				c.emit(Op{Code: OpCall, A: 4})
+				c.emit(Op{Code: OpPop})
+			} else {
+				c.emitGetSym(c.sem.esmImportSym)
+				c.emit(Op{Code: OpUndef})
+				c.emitGetSym(c.sem.esmExportsSym)
+				c.emitNum(importReexportAll)
+				c.emitImportCall(ed.Sp.Start, ed.Source, uint32(ImportSpecNamespace), "")
+				c.emit(Op{Code: OpCall, A: 3})
+				c.emit(Op{Code: OpPop})
 			}
 		}
 	}
@@ -1751,6 +2004,33 @@ func (c *bytecodeCompiler) initHoistedLexicals(stmts []Stmt) {
 // phased declaration is refused at its start when it is reached, as
 // psychoscript does (compiler.rs 1948-1950).
 func (c *bytecodeCompiler) emitImports(stmts []Stmt) *CompileError {
+	if c.esm {
+		loaded := make(map[string]bool)
+		for _, st := range stmts {
+			d, ok := st.(*ImportDecl)
+			if !ok {
+				continue
+			}
+			if d.Phase {
+				return unsupportedAt("This form of `import`", d.Sp.Start)
+			}
+			nsSym := c.sem.esmImportNs[d.Source]
+			if !loaded[d.Source] {
+				loaded[d.Source] = true
+				c.emitImportCall(d.Sp.Start, d.Source, uint32(ImportSpecNamespace), "")
+				c.emitSetSym(nsSym, true)
+			}
+			for _, spec := range d.Specs {
+				if spec.Kind == ImportSpecNamespace {
+					if sid, ok := c.sem.nodeSym[spec.Local]; ok {
+						c.emitGetSym(nsSym)
+						c.emitSetSym(sid, true)
+					}
+				}
+			}
+		}
+		return nil
+	}
 	for _, st := range stmts {
 		d, ok := st.(*ImportDecl)
 		if !ok {
@@ -1785,15 +2065,23 @@ const importNotTop = "An import declaration may only appear at the top level of 
 
 // The %import kinds beyond an ImportSpecKind.
 const (
-	importBare    = 3
-	importDynamic = 4
+	importBare         = 3
+	importDynamic      = 4
+	importExportGetter = 5
+	importReexport     = 6
+	importReexportAll  = 7
+	importExportValue  = 8
 )
 
 // emitImportCall emits %import(source, kind[, name]) at pos.
 func (c *bytecodeCompiler) emitImportCall(pos uint32, source string, kind uint32, name string) {
 	// Push the hook, an undefined this, the specifier, the kind and a named
 	// import's export name, then call the hook.
-	c.emit(Op{Code: OpGetGlobal, A: c.globalIdx(importGlobal)})
+	if c.esm {
+		c.emitGetSym(c.sem.esmImportSym)
+	} else {
+		c.emit(Op{Code: OpGetGlobal, A: c.globalIdx(importGlobal)})
+	}
 	c.emit(Op{Code: OpUndef})
 	c.emit(Op{Code: OpConst, A: c.addStrConst(source)})
 	c.emitNum(float64(kind))
@@ -1809,7 +2097,11 @@ func (c *bytecodeCompiler) emitImportCall(pos uint32, source string, kind uint32
 // to a string, then the options, evaluated and dropped.
 func (c *bytecodeCompiler) compileImportCall(e *ImportCallExpr) *CompileError {
 	// Push the hook, an undefined this and the specifier.
-	c.emit(Op{Code: OpGetGlobal, A: c.globalIdx(importGlobal)})
+	if c.esm {
+		c.emitGetSym(c.sem.esmImportSym)
+	} else {
+		c.emit(Op{Code: OpGetGlobal, A: c.globalIdx(importGlobal)})
+	}
 	c.emit(Op{Code: OpUndef})
 	if err := c.compileExpr(e.Source); err != nil {
 		return err
@@ -3557,6 +3849,10 @@ func (c *bytecodeCompiler) compileExprAt(expr Expr) *CompileError {
 		// PrivateNameExpr); psychoscript refuses the member it keys.
 		return unsupportedAt("Private fields", e.Use)
 	case *MetaPropExpr:
+		if c.esm && e.Meta == "import" && e.Prop == "meta" {
+			c.emitGetSym(c.sem.esmMetaSym)
+			return nil
+		}
 		// new.target parses but is unsupported, as in psychoscript: it
 		// throws a SyntaxError only when it runs.
 		c.emit(Op{Code: OpThrowUnsupported, A: uint32(c.atom("new.target is not supported."))})

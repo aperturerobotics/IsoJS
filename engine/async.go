@@ -33,6 +33,9 @@ type SessionConfig struct {
 	// when true, for standard-JS bundles (such as the TypeScript compiler)
 	// that publish exports onto globalThis. Defaults to false.
 	DefineGlobalThis bool
+	// ModuleResolver resolves ES module specifiers for ImportModule and
+	// import/export statements inside ES modules.
+	ModuleResolver ModuleResolver
 }
 
 type asyncSettlement struct {
@@ -53,13 +56,15 @@ func NewSessionWithConfig(cfg SessionConfig) *Session {
 	}
 	v := NewBuiltinsVM(cfg.Limits, cfg.Stdout, cfg.Stderr)
 	s := &Session{
-		vm:           v,
-		stdout:       cfg.Stdout,
-		stderr:       cfg.Stderr,
-		vars:         make(map[string]vm.Value),
-		settleCh:     make(chan asyncSettlement, 64),
-		pendingAsync: make(map[vm.Id]struct{}),
-		natives:      make(map[string]vm.NativeFn),
+		vm:             v,
+		stdout:         cfg.Stdout,
+		stderr:         cfg.Stderr,
+		vars:           make(map[string]vm.Value),
+		settleCh:       make(chan asyncSettlement, 64),
+		pendingAsync:   make(map[vm.Id]struct{}),
+		natives:        make(map[string]vm.NativeFn),
+		moduleResolver: cfg.ModuleResolver,
+		esmModules:     make(map[string]*esmRecord),
 	}
 	v.AddRoots(s.roots)
 	if cfg.DefineGlobalThis {
@@ -76,6 +81,12 @@ func (s *Session) roots(visit func(vm.Value)) {
 	}
 	for p := range s.pendingAsync {
 		visit(vm.ObjValue(p))
+	}
+	for _, rec := range s.esmModules {
+		visit(vm.ObjValue(rec.exports))
+		if rec.promise.Kind != vm.KindUndef {
+			visit(rec.promise)
+		}
 	}
 }
 

@@ -48,6 +48,11 @@ type symbol struct {
 	// isImport marks an import binding, which a later let, const, var or
 	// class declaration of the name shares, as in psychoscript.
 	isImport bool
+	// hasImportNs reports that this ES module import binding reads live
+	// property importProp from the module namespace held in importNs.
+	hasImportNs bool
+	importNs    symID
+	importProp  string
 	// simpleCatch marks a catch parameter that is a plain name, which a var
 	// in the catch body may share.
 	simpleCatch bool
@@ -170,7 +175,15 @@ type semanticInfo struct {
 	// the first reference that resolves to no other binding. The compiler
 	// builds the object into it once, before the parameters bind.
 	argsSym map[int]symID
-	err     *CompileError
+	// ES module synthetic root symbols (set when ProgramAST.ESM is true).
+	esmExportsSym  symID
+	esmImportSym   symID
+	esmMetaSym     symID
+	esmDefaultSym  symID
+	hasESMDefault  bool
+	esmImportNs    map[string]symID
+	esmImportOrder []string
+	err            *CompileError
 }
 
 // analyzeProgram resolves scopes, captures, constant folding, and mutation info for prog.
@@ -188,11 +201,25 @@ func analyzeProgram(prog *ProgramAST) (*semanticInfo, *CompileError) {
 		fnCallBefore: make(map[symID]uint32),
 		annexSym:     make(map[*FuncDecl]symID),
 		ts:           prog.TypeScript,
+		esm:          prog.ESM,
 	}
 
 	// Create the root scope and hoist the program's declarations.
 	rootID := a.pushScope(-1, true)
 	a.info.fnScopeOf[prog] = rootID
+	if prog.ESM {
+		a.info.esmImportNs = make(map[string]symID)
+		a.info.esmExportsSym = a.declareHidden(rootID, "%exports", VarKindLet, true, true, false)
+		a.info.esmImportSym = a.declareHidden(rootID, "%import", VarKindLet, true, true, false)
+		a.info.esmMetaSym = a.declareHidden(rootID, "%meta", VarKindLet, true, true, false)
+		for _, st := range prog.Body {
+			if ed, ok := st.(*ExportDecl); ok && ed.Kind == ExportDeclDefault && ed.Expr != nil {
+				a.info.esmDefaultSym = a.declareHidden(rootID, "%default", VarKindLet, false, true, true)
+				a.info.hasESMDefault = true
+				break
+			}
+		}
+	}
 	a.hoistStmts(prog.Body, rootID)
 	a.hoistLexical(prog.Body, rootID, false)
 	a.hoistAnnexB(prog.Body, rootID)
@@ -233,6 +260,60 @@ type analyzer struct {
 	annexSym map[*FuncDecl]symID
 	// ts selects TypeScript's redeclaration rules (see redeclares).
 	ts bool
+	// esm enables ES module live bindings and export declarations.
+	esm bool
+}
+
+// declareHidden allocates a compiler-internal symbol in scopeID without
+// entering it into the user-visible lexical bindings map.
+func (a *analyzer) declareHidden(scopeID int, name string, kind VarKind, isParam, captured, tdz bool) symID {
+	id := symID(len(a.info.symbols))
+	a.info.symbols = append(a.info.symbols, symbol{
+		id:         id,
+		name:       name,
+		kind:       kind,
+		fnScope:    a.info.scopes[scopeID].fnScope,
+		blockScope: scopeID,
+		isParam:    isParam,
+		captured:   captured,
+		tdz:        tdz,
+	})
+	return id
+}
+
+// markPatternCaptured marks every declared binding in pat as captured so
+// ES module export getters can read its live cell.
+func (a *analyzer) markPatternCaptured(pat Pattern) {
+	switch p := pat.(type) {
+	case *IdentPattern:
+		if sid, ok := a.info.nodeSym[p]; ok {
+			a.info.symbols[sid].captured = true
+		}
+	case *ArrayPattern:
+		for _, el := range p.Elems {
+			if el.Pattern != nil {
+				a.markPatternCaptured(el.Pattern)
+			}
+		}
+	case *ObjectPattern:
+		for _, prop := range p.Props {
+			if prop.Value != nil {
+				a.markPatternCaptured(prop.Value)
+			}
+		}
+	}
+}
+
+// ensureESMImportNs allocates a hidden captured namespace symbol for an ES
+// module import source if not already created.
+func (a *analyzer) ensureESMImportNs(scopeID int, source string) symID {
+	if sid, ok := a.info.esmImportNs[source]; ok {
+		return sid
+	}
+	sid := a.declareHidden(scopeID, "%imp", VarKindLet, false, true, false)
+	a.info.esmImportNs[source] = sid
+	a.info.esmImportOrder = append(a.info.esmImportOrder, source)
+	return sid
 }
 
 // redeclares reports whether declaring n in the scope where p is already
@@ -475,6 +556,10 @@ func (a *analyzer) hoistStmts(stmts []Stmt, scopeID int) {
 				id := a.declare(scopeID, s.Name, VarKindVar, s.NameSpan.Start, false, true, false)
 				a.info.nodeSym[s] = id
 			}
+		case *ExportDecl:
+			if s.Decl != nil {
+				a.hoistStmts([]Stmt{s.Decl}, scopeID)
+			}
 		case *VarDecl:
 			if !s.Declare && s.Kind == VarKindVar {
 				for _, d := range s.Decls {
@@ -708,6 +793,37 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 		a.ambientClassErr(s.Ambient)
 	case *DebuggerStmt, *UnsupportedStmt, *BreakStmt, *ContinueStmt, *ImportDecl:
 		return
+	case *ExportDecl:
+		if s.Decl != nil {
+			a.visitStmt(s.Decl, scopeID)
+			switch d := s.Decl.(type) {
+			case *VarDecl:
+				for _, decl := range d.Decls {
+					a.markPatternCaptured(decl.ID)
+				}
+			case *FuncDecl:
+				if sid, ok := a.info.nodeSym[d]; ok {
+					a.info.symbols[sid].captured = true
+				}
+			case *ClassDecl:
+				if sid, ok := a.info.nodeSym[d]; ok {
+					a.info.symbols[sid].captured = true
+				}
+			}
+		}
+		if s.Expr != nil {
+			a.visitExpr(s.Expr, scopeID)
+		}
+		if s.Source == "" {
+			for _, spec := range s.Specs {
+				if spec.LocalIdent != nil {
+					a.visitExpr(spec.LocalIdent, scopeID)
+					if sid, ok := a.info.identSym[spec.LocalIdent]; ok {
+						a.info.symbols[sid].captured = true
+					}
+				}
+			}
+		}
 	case *BlockStmt:
 		bScope := a.pushScope(scopeID, false)
 		a.info.fnScopeOf[s] = bScope
@@ -896,10 +1012,33 @@ func (a *analyzer) hoistLexical(stmts []Stmt, scopeID int, keepCheck bool) {
 			a.info.nodeSym[s] = a.declare(scopeID, s.Name, VarKindLet, s.NameSpan.Start, false, false, true)
 			a.info.hoisted[s] = true
 		case *ImportDecl:
+			var nsSym symID
+			if a.esm {
+				nsSym = a.ensureESMImportNs(scopeID, s.Source)
+			}
 			for _, spec := range s.Specs {
 				a.declareImport(scopeID, spec.Local)
+				if a.esm {
+					if sid, ok := a.info.nodeSym[spec.Local]; ok {
+						a.info.symbols[sid].kind = VarKindConst
+						switch spec.Kind {
+						case ImportSpecNamed:
+							a.info.symbols[sid].hasImportNs = true
+							a.info.symbols[sid].importNs = nsSym
+							a.info.symbols[sid].importProp = spec.Imported
+						case ImportSpecDefault:
+							a.info.symbols[sid].hasImportNs = true
+							a.info.symbols[sid].importNs = nsSym
+							a.info.symbols[sid].importProp = "default"
+						}
+					}
+				}
 			}
 			a.info.hoisted[s] = true
+		case *ExportDecl:
+			if s.Decl != nil {
+				a.hoistLexical([]Stmt{s.Decl}, scopeID, keepCheck)
+			}
 		case *EmptyStmt:
 			a.hoistAmbient(s, scopeID)
 		case *FuncDecl:

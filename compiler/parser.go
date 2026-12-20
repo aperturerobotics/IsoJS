@@ -108,6 +108,8 @@ type parser struct {
 	labelFunc bool
 	// definite marks the recorded error as one no other reading avoids.
 	definite bool
+	// esm enables ES module compilation with top-level export declarations.
+	esm bool
 }
 
 type parserState struct {
@@ -125,12 +127,13 @@ type parserState struct {
 	yield       bool
 }
 
-func newParser(src string, typescript, syncModule bool) *parser {
+func newParser(src string, typescript, syncModule, esm bool) *parser {
 	// Initialize lexer and prime the lookahead token.
 	p := &parser{
 		lex:        newLexer(src),
 		typescript: typescript,
 		syncModule: syncModule,
+		esm:        esm,
 		labelFunc:  true,
 	}
 	p.next()
@@ -473,6 +476,7 @@ func (p *parser) parseProgram() (*ProgramAST, *CompileError) {
 		Sp:         Span{Start: start, End: p.cur.end},
 		Body:       body,
 		TypeScript: p.typescript,
+		ESM:        p.esm,
 		PrivateDup: p.privateDup,
 	}, nil
 }
@@ -981,7 +985,8 @@ func (p *parser) parseExportStmt(top bool) Stmt {
 	// psychoscript parses the whole program before it refuses an export
 	// in the program body, so read the export through and refuse it once
 	// the program parses. One nested deeper parses and fails when it runs.
-	kind := p.parseExportBody(top)
+	// In ES module mode, top-level exports return their ExportDecl AST.
+	decl, kind := p.parseExportBody(top)
 	if p.err != nil {
 		return nil
 	}
@@ -992,6 +997,10 @@ func (p *parser) parseExportStmt(top bool) Stmt {
 	if !top {
 		return &UnsupportedStmt{Sp: Span{Start: start, End: p.prevEnd}, Kind: kind}
 	}
+	if p.esm && decl != nil {
+		decl.Sp = Span{Start: start, End: p.prevEnd}
+		return decl
+	}
 	if p.exportAt == nil {
 		at := start
 		p.exportAt = &at
@@ -1001,28 +1010,39 @@ func (p *parser) parseExportStmt(top bool) Stmt {
 
 // parseExportBody reads what follows export: a default export, a star or
 // named re-export, a local name list, or a declaration. It returns the
-// statement's ESTree kind. In the program body it keeps the exported names,
-// which may not repeat.
-func (p *parser) parseExportBody(top bool) string {
+// ExportDecl (when top && p.esm) and the statement's ESTree kind. In the
+// program body it keeps the exported names, which may not repeat.
+func (p *parser) parseExportBody(top bool) (*ExportDecl, string) {
 	switch {
 	case p.cur.kind == tokDefault:
 		if top {
 			p.exported("default", p.cur.start)
 		}
 		p.next()
-		p.parseExportDefault()
-		return "ExportDefaultDeclaration"
+		defDecl, defExpr := p.parseExportDefault()
+		if p.esm && top {
+			return &ExportDecl{Kind: ExportDeclDefault, Decl: defDecl, Expr: defExpr}, "ExportDefaultDeclaration"
+		}
+		return nil, "ExportDefaultDeclaration"
 	case p.cur.kind == tokStar:
 		p.next()
+		var starAs string
 		if p.contextualKeyword("as") {
 			p.next()
-			p.exportName(top)
+			starAs = p.exportName(top)
 		}
-		p.exportFrom(true)
-		return "ExportAllDeclaration"
+		src := p.exportFrom(true)
+		if p.esm && top {
+			return &ExportDecl{Kind: ExportDeclAll, StarAs: starAs, Source: src}, "ExportAllDeclaration"
+		}
+		return nil, "ExportAllDeclaration"
 	case p.cur.kind == tokLBrace:
-		if p.exportList(top) {
-			return ""
+		specs, src, typeOnly := p.exportList(top)
+		if typeOnly {
+			return nil, ""
+		}
+		if p.esm && top {
+			return &ExportDecl{Kind: ExportDeclNamed, Specs: specs, Source: src}, "ExportNamedDeclaration"
 		}
 	case p.cur.kind == tokVar, p.cur.kind == tokConst, p.isContextual("let"):
 		decl := p.parseVarDecl(false)
@@ -1031,28 +1051,43 @@ func (p *parser) parseExportBody(top bool) string {
 				p.exportPattern(decl.Decls[i].ID)
 			}
 		}
+		if p.esm && top && decl != nil {
+			return &ExportDecl{Kind: ExportDeclNamed, Decl: decl}, "ExportNamedDeclaration"
+		}
 	case p.cur.kind == tokFunction, p.isContextual("async") && p.peekKind() == tokFunction:
-		p.exportNamed(top, p.parseStmt())
+		st := p.parseStmt()
+		p.exportNamed(top, st)
+		if p.esm && top && st != nil {
+			return &ExportDecl{Kind: ExportDeclNamed, Decl: st}, "ExportNamedDeclaration"
+		}
 	case p.cur.kind == tokClass && (p.peekKind() == tokLBrace || p.peekKind() == tokExtends):
 		// oxc reads a class with no name here and leaves it to be refused.
 		p.parseClassExpr()
 	case p.cur.kind == tokClass:
-		p.exportNamed(top, p.parseStmt())
+		st := p.parseStmt()
+		p.exportNamed(top, st)
+		if p.esm && top && st != nil {
+			return &ExportDecl{Kind: ExportDeclNamed, Decl: st}, "ExportNamedDeclaration"
+		}
 	case p.typescript && p.isContextual("abstract") && p.peekKind() == tokClass:
-		p.exportNamed(top, p.parseStmt())
+		st := p.parseStmt()
+		p.exportNamed(top, st)
+		if p.esm && top && st != nil {
+			return &ExportDecl{Kind: ExportDeclNamed, Decl: st}, "ExportNamedDeclaration"
+		}
 	case p.isContextual("using"):
 		p.fail("Using declarations cannot be exported directly", p.cur.start)
 	default:
 		p.fail("Unexpected token", p.cur.start)
 	}
-	return "ExportNamedDeclaration"
+	return nil, "ExportNamedDeclaration"
 }
 
 // exportList reads a braced export list and its from clause. Without from,
 // each local name must be a binding: not a string or reserved word. It
-// reports whether the list is TypeScript type-only names only, which
-// export nothing.
-func (p *parser) exportList(top bool) (typeOnly bool) {
+// reports the parsed specs, optional from source, and whether the list is
+// TypeScript type-only names only, which export nothing.
+func (p *parser) exportList(top bool) (specs []ExportSpec, source string, typeOnly bool) {
 	// Read each local name and its optional exported name, keeping the
 	// first that could only be re-exported.
 	p.next()
@@ -1061,21 +1096,34 @@ func (p *parser) exportList(top bool) (typeOnly bool) {
 	for p.err == nil && p.cur.kind != tokRBrace {
 		entries++
 		record := top
+		isType := false
 		if p.typeModifier() {
 			p.next()
 			types++
 			record = false
+			isType = true
 		}
 		local := p.cur
 		if bad == nil && (local.kind == tokString || local.kind >= tokBreak) {
 			bad = &local
 		}
-		p.exportName(false)
+		localName := p.exportName(false)
+		exportedName := localName
+		endPos := local.end
 		if p.contextualKeyword("as") {
 			p.next()
-			p.exportName(record)
+			exportedTok := p.cur
+			exportedName = p.exportName(record)
+			endPos = exportedTok.end
 		} else if record {
 			p.exported(local.text, local.start)
+		}
+		if p.esm && top && !isType {
+			specs = append(specs, ExportSpec{
+				Sp:       Span{Start: local.start, End: endPos},
+				Local:    localName,
+				Exported: exportedName,
+			})
 		}
 		if p.cur.kind != tokComma {
 			break
@@ -1089,40 +1137,81 @@ func (p *parser) exportList(top bool) (typeOnly bool) {
 			what = "A string literal"
 		}
 		p.fail(what+" cannot be used as an exported binding without `from`", bad.start)
-		return false
+		return nil, "", false
 	}
-	p.exportFrom(false)
-	return entries > 0 && entries == types
+	source = p.exportFrom(false)
+	if p.esm && top && source == "" {
+		for i := range specs {
+			specs[i].LocalIdent = &IdentExpr{Sp: specs[i].Sp, Name: specs[i].Local}
+		}
+	}
+	return specs, source, entries > 0 && entries == types
 }
 
 // parseExportDefault reads a default export: a function or class, which
 // needs no name and ends without a semicolon, or an expression.
-func (p *parser) parseExportDefault() {
+func (p *parser) parseExportDefault() (Stmt, Expr) {
 	switch {
 	case p.cur.kind == tokFunction:
-		p.parseFuncExpr(false)
+		fe := p.parseFuncExpr(false)
+		if p.esm && fe != nil && fe.Name != "" {
+			return &FuncDecl{
+				Sp:        fe.Sp,
+				Name:      fe.Name,
+				NameSpan:  fe.Sp,
+				Params:    fe.Params,
+				Body:      fe.Body,
+				Async:     fe.Async,
+				Generator: fe.Generator,
+			}, nil
+		}
+		return nil, fe
 	case p.isContextual("async") && p.peekKind() == tokFunction:
 		p.next()
-		p.parseFuncExpr(true)
+		fe := p.parseFuncExpr(true)
+		if p.esm && fe != nil && fe.Name != "" {
+			return &FuncDecl{
+				Sp:        fe.Sp,
+				Name:      fe.Name,
+				NameSpan:  fe.Sp,
+				Params:    fe.Params,
+				Body:      fe.Body,
+				Async:     fe.Async,
+				Generator: fe.Generator,
+			}, nil
+		}
+		return nil, fe
 	case p.cur.kind == tokClass:
-		p.parseClassExpr()
+		ce := p.parseClassExpr()
+		if p.esm && ce != nil && ce.Name != "" {
+			return &ClassDecl{
+				Sp:       ce.Sp,
+				Name:     ce.Name,
+				NameSpan: ce.Sp,
+				Super:    ce.Super,
+				Members:  ce.Members,
+			}, nil
+		}
+		return nil, ce
 	default:
-		p.parseAssignExpr(true)
+		e := p.parseAssignExpr(true)
 		p.consumeSemi()
+		return nil, e
 	}
 }
 
 // exportName reads a name in an export list: a word or a string. With
 // record set it is an exported name of the program.
-func (p *parser) exportName(record bool) {
+func (p *parser) exportName(record bool) string {
 	if p.cur.kind == tokString || p.cur.kind == tokIdent || p.cur.kind >= tokBreak {
 		tok := p.advance()
 		if record {
 			p.exported(tok.text, tok.start)
 		}
-		return
+		return tok.text
 	}
 	p.fail("Unexpected token", p.cur.start)
+	return ""
 }
 
 // exportNamed records the name an exported function or class declares.
@@ -1178,17 +1267,19 @@ func (p *parser) exported(name string, at uint32) {
 }
 
 // exportFrom reads a re-export's from clause, required after a star, and
-// the statement's end.
-func (p *parser) exportFrom(required bool) {
+// the statement's end. Returns the module specifier if present.
+func (p *parser) exportFrom(required bool) string {
 	if p.err != nil {
-		return
+		return ""
 	}
+	var src string
 	if p.contextualKeyword("from") {
 		p.next()
 		if p.cur.kind != tokString {
 			p.fail("Unexpected token", p.cur.start)
-			return
+			return ""
 		}
+		src = p.cur.text
 		p.next()
 		if p.cur.kind == tokWith && !p.cur.lineBefore {
 			p.next()
@@ -1196,9 +1287,10 @@ func (p *parser) exportFrom(required bool) {
 		}
 	} else if required {
 		p.fail("Unexpected token", p.cur.start)
-		return
+		return ""
 	}
 	p.consumeSemi()
+	return src
 }
 
 // tryParseTSStmt handles TypeScript declarations that are erased or rejected.

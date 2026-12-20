@@ -105,6 +105,13 @@ func (d *depthCheck) stmtChildren(s Stmt) {
 		d.function(s.Params, s.Body)
 	case *ClassDecl:
 		d.class(s.Super, s.Members)
+	case *ExportDecl:
+		if s.Decl != nil {
+			d.stmt(s.Decl)
+		}
+		if s.Expr != nil {
+			d.expr(s.Expr)
+		}
 	case *IfStmt:
 		d.expr(s.Test)
 		d.stmt(s.Cons)

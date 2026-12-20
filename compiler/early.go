@@ -228,6 +228,13 @@ func (c *earlyChecker) stmt(st Stmt, ctx earlyCtx) {
 	case *ClassDecl:
 		c.binding(s.Name, s.NameSpan.Start, ctx)
 		c.class(s.Super, s.Members, ctx)
+	case *ExportDecl:
+		if s.Decl != nil {
+			c.stmt(s.Decl, ctx)
+		}
+		if s.Expr != nil {
+			c.expr(s.Expr, ctx)
+		}
 	case *IfStmt:
 		c.expr(s.Test, ctx)
 		c.stmt(s.Cons, ctx)

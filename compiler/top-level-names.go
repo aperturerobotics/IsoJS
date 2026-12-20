@@ -12,7 +12,7 @@ func TopLevelNames(source string) []string {
 	if isBlankSource(source) {
 		return nil
 	}
-	ast, err := newParser(source, false, false).parseProgram()
+	ast, err := newParser(source, false, false, false).parseProgram()
 	if err != nil {
 		return nil
 	}

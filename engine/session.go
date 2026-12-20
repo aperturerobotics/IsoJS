@@ -19,8 +19,10 @@ type Session struct {
 	settleCh  chan asyncSettlement
 	// pendingAsync is each promise an async native returned that its
 	// goroutine has not settled yet; the set keeps each a root.
-	pendingAsync map[vm.Id]struct{}
-	natives      map[string]vm.NativeFn
+	pendingAsync   map[vm.Id]struct{}
+	natives        map[string]vm.NativeFn
+	moduleResolver ModuleResolver
+	esmModules     map[string]*esmRecord
 }
 
 // NewSession creates a fresh persistent JS execution session.

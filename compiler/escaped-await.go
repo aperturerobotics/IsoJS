@@ -110,7 +110,7 @@ func (p *parser) escapedAwaitOps(src string, typescript bool) *CompileError {
 	floor := uint32(0)
 	for {
 		// Parse with the awaits before floor renamed.
-		q := newParser(src, typescript, false)
+		q := newParser(src, typescript, false, false)
 		q.escAwait.ops, q.escAwait.floor = true, floor
 		_, err := q.parseProgram()
 		op := q.escAwait.opAt

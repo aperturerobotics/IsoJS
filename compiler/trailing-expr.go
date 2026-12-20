@@ -10,7 +10,7 @@ func TrailingExprSpan(source string) (Span, bool) {
 	if isBlankSource(source) {
 		return Span{}, false
 	}
-	ast, err := newParser(source, false, false).parseProgram()
+	ast, err := newParser(source, false, false, false).parseProgram()
 	if err != nil || len(ast.Body) == 0 {
 		return Span{}, false
 	}

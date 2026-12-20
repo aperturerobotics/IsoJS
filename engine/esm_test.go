@@ -1,0 +1,170 @@
+package engine_test
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/aperturerobotics/isojs/engine"
+	"github.com/aperturerobotics/isojs/vm"
+)
+
+func mapResolver(files map[string]string) engine.ModuleResolver {
+	return func(referrer, specifier string) (engine.ModuleSource, error) {
+		id := engine.ResolvePathSpecifier(referrer, specifier)
+		src, ok := files[id]
+		if !ok {
+			return engine.ModuleSource{}, fmt.Errorf("module not found: %s (from %s)", specifier, referrer)
+		}
+		return engine.ModuleSource{ID: id, Source: src}, nil
+	}
+}
+
+func TestESModuleExportsImportsAndReexports(t *testing.T) {
+	files := map[string]string{
+		"/lib/math.js": `
+			export const PI = 3;
+			export let factor = 2;
+			export function setFactor(n) { factor = n; }
+			export class Adder {
+				constructor(base) { this.base = base; }
+				add(x) { return this.base + x; }
+			}
+			export default function mul(a, b) { return a * b * factor; }
+		`,
+		"/lib/barrel.js": `
+			export { PI as pi, setFactor } from './math.js';
+			export * from './math.js';
+			export * as mathNs from './math.js';
+		`,
+		"/app/main.js": `
+			import mul, { pi, factor, setFactor, Adder, mathNs } from '../lib/barrel.js';
+			const before = factor;
+			setFactor(5);
+			const after = factor;
+			const nsAfter = mathNs.factor;
+			const sum = new Adder(10).add(pi);
+			const prod = mathNs.default(2, 3);
+			export const result = { before, after, nsAfter, sum, prod, metaUrl: import.meta.url };
+		`,
+	}
+
+	var out bytes.Buffer
+	s := engine.NewSessionWithConfig(engine.SessionConfig{
+		Stdout:         &out,
+		Limits:         vm.Limits{Collect: true},
+		ModuleResolver: mapResolver(files),
+	})
+
+	ns, err := s.ImportModule(context.Background(), "/app/main.js")
+	if err != nil {
+		t.Fatalf("ImportModule failed: %v", err)
+	}
+	res := s.VM().GetObj(ns.Obj(), s.VM().Atoms.Intern("result"))
+	if res.Kind != vm.KindObj {
+		t.Fatalf("expected result object, got %v", res.Kind)
+	}
+	getNum := func(k string) float64 {
+		v := s.VM().GetObj(res.Obj(), s.VM().Atoms.Intern(k))
+		if v.Kind != vm.KindNum {
+			t.Fatalf("result.%s: expected num, got %v", k, v.Kind)
+		}
+		return v.Num
+	}
+	if got := getNum("before"); got != 2 {
+		t.Fatalf("before = %v, want 2", got)
+	}
+	if got := getNum("after"); got != 5 {
+		t.Fatalf("after = %v, want 5 (live binding)", got)
+	}
+	if got := getNum("nsAfter"); got != 5 {
+		t.Fatalf("nsAfter = %v, want 5 (live namespace binding)", got)
+	}
+	if got := getNum("sum"); got != 13 {
+		t.Fatalf("sum = %v, want 13", got)
+	}
+	if got := getNum("prod"); got != 30 {
+		t.Fatalf("prod = %v, want 30", got)
+	}
+	metaVal := s.VM().GetObj(res.Obj(), s.VM().Atoms.Intern("metaUrl"))
+	if metaVal.Kind != vm.KindStr || s.VM().Text(metaVal.Str()) != "/app/main.js" {
+		t.Fatalf("import.meta.url = %v, want /app/main.js", metaVal)
+	}
+}
+
+func TestESModuleCircularAndSingleEval(t *testing.T) {
+	files := map[string]string{
+		"/counter.js": `
+			export let loads = 0;
+			loads++;
+		`,
+		"/a.js": `
+			import { loads } from './counter.js';
+			import { fromB } from './b.js';
+			export function fromA() { return 'A:' + loads; }
+			export const seen = fromB();
+		`,
+		"/b.js": `
+			import { loads } from './counter.js';
+			import { fromA } from './a.js';
+			export function fromB() { return 'B:' + fromA() + ':' + loads; }
+		`,
+	}
+
+	s := engine.NewSessionWithConfig(engine.SessionConfig{
+		ModuleResolver: mapResolver(files),
+	})
+	ns, err := s.ImportModule(context.Background(), "/a.js")
+	if err != nil {
+		t.Fatalf("ImportModule circular failed: %v", err)
+	}
+	seen := s.VM().GetObj(ns.Obj(), s.VM().Atoms.Intern("seen"))
+	if seen.Kind != vm.KindStr || s.VM().Text(seen.Str()) != "B:A:1:1" {
+		t.Fatalf("seen = %q, want %q", s.VM().Text(seen.Str()), "B:A:1:1")
+	}
+}
+
+func TestESModuleDynamicImportAndTopLevelAwait(t *testing.T) {
+	files := map[string]string{
+		"/sub/lazy.js": `
+			const v = await Promise.resolve(41);
+			export const answer = v + 1;
+			export const url = import.meta.url;
+		`,
+		"/entry.js": `
+			export async function run() {
+				const mod = await import('./sub/lazy.js');
+				return mod.answer + '@' + mod.url;
+			}
+			export const out = await run();
+		`,
+	}
+
+	s := engine.NewSessionWithConfig(engine.SessionConfig{
+		ModuleResolver: mapResolver(files),
+	})
+	ns, err := s.ImportModule(context.Background(), "/entry.js")
+	if err != nil {
+		t.Fatalf("ImportModule dynamic/TLA failed: %v", err)
+	}
+	out := s.VM().GetObj(ns.Obj(), s.VM().Atoms.Intern("out"))
+	if out.Kind != vm.KindStr || s.VM().Text(out.Str()) != "42@/sub/lazy.js" {
+		t.Fatalf("out = %q, want %q", s.VM().Text(out.Str()), "42@/sub/lazy.js")
+	}
+}
+
+func TestESModuleImportBindingIsConst(t *testing.T) {
+	files := map[string]string{
+		"/dep.js":  `export let x = 1;`,
+		"/main.js": `import { x } from './dep.js'; x = 2;`,
+	}
+	s := engine.NewSessionWithConfig(engine.SessionConfig{
+		ModuleResolver: mapResolver(files),
+	})
+	_, err := s.ImportModule(context.Background(), "/main.js")
+	if err == nil || !strings.Contains(err.Error(), "Cannot assign to constant") {
+		t.Fatalf("expected const assignment error, got %v", err)
+	}
+}
