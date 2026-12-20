@@ -54,7 +54,6 @@ const (
 	f16FracBits     = 10
 	f16FracShift    = f64ExpShift - f16FracBits // 42
 	f16QuietNaN     = 0x7E00
-	uint32Modulus   = 4294967296.0
 )
 
 // ToInteger converts a float64 to an integral number per ECMA-262 ToIntegerOrInfinity.
@@ -68,24 +67,10 @@ func ToInteger(n float64) float64 {
 	return math.Trunc(n)
 }
 
-// ToUint32 converts a float64 to a uint32 per ECMA-262 ToUint32.
+// ToUint32 converts a float64 to a uint32 per ECMA-262 ToUint32, which
+// keeps the same low 32 bits as ToInt32.
 func ToUint32(n float64) uint32 {
-	// A value in [0, 2^32) is its own truncation modulo 2^32; NaN fails the
-	// comparison and takes the general path.
-	if n >= 0 && n < uint32Modulus {
-		return uint32(n)
-	}
-
-	// Truncate and reduce modulo 2^32, returning 0 for non-finite values.
-	if math.IsNaN(n) || n == 0 || math.IsInf(n, 0) {
-		return 0
-	}
-	intVal := math.Trunc(n)
-	rem := math.Mod(intVal, uint32Modulus)
-	if rem < 0 {
-		rem += uint32Modulus
-	}
-	return uint32(rem)
+	return uint32(jsvm.ToInt32(n))
 }
 
 // BigToFloat64 converts a big integer to float64, returning ±Inf on overflow.
