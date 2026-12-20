@@ -333,6 +333,13 @@ type Vm struct {
 	// Outcome is the program's result once it has settled.
 	Outcome *Res
 
+	// fastOut receives a fast native's result when callNativeData runs it
+	// outside a call instruction, which has no operand slot to hand it. A
+	// FastFn calls no other function, so no nested call writes it before
+	// callNativeData reads it back; a local would move to the heap, since
+	// the call through the function value takes its address.
+	fastOut Value
+
 	nativeDepth int
 	runDepth    uint32
 	// entriesSpare is the item storage of the last entries record to

@@ -501,12 +501,11 @@ func (v *Vm) callNativeData(nd *NativeData, callee Id, this Value, args []Value)
 	// conversion's shared reads frame consumed, the net of openReads and
 	// closeReads around a call that reads nothing.
 	if f := nd.Fast; f != nil && nd.BorrowsArgs && v.nativeDepth < MaxNativeDepth {
-		var out Value
-		if f(v, this, args, &out) {
+		if f(v, this, args, &v.fastOut) {
 			v.reads.share = false
 			v.Host.Meter.Counted = true
 			v.nativeSpent()
-			return Ok(out)
+			return Ok(v.fastOut)
 		}
 	}
 

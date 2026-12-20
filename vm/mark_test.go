@@ -50,6 +50,7 @@ var markDecided = map[string]string{
 	"cpu":            "clock",
 	"Fatal":          "kind and Go string",
 	"Outcome":        "root",
+	"fastOut":        "scratch: callNativeData reads a FastFn's write back before any safe point",
 	"nativeDepth":    "number",
 	"runDepth":       "number",
 	"reads":          "root: the memoized getter reads",
