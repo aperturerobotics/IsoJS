@@ -2014,6 +2014,11 @@ func (v *Vm) getProp(id Id, key Atom, receiver Value) Res {
 			return Ok(p.Value)
 		}
 		if obj.Kind == ObjClosure || obj.Kind == ObjNative {
+			if cur == id && key == v.Names.Prototype {
+				if pv, ok := v.ensureFuncPrototype(cur); ok {
+					return Ok(pv)
+				}
+			}
 			if val, ok := v.funcVirtual(obj, key); ok {
 				return Ok(val)
 			}
@@ -2021,6 +2026,30 @@ func (v *Vm) getProp(id Id, key Atom, receiver Value) Res {
 		cur = obj.Proto
 	}
 	return Ok(UndefValue())
+}
+
+// ensureFuncPrototype lazily allocates fn.prototype = { constructor: fn } for
+// regular non-arrow, non-async functions when Limits.AllowFunctionConstructors
+// is enabled.
+func (v *Vm) ensureFuncPrototype(id Id) (Value, bool) {
+	if !v.Limits.AllowFunctionConstructors {
+		return Value{}, false
+	}
+	obj := v.Heap.Get(id)
+	if obj.Kind != ObjClosure {
+		return Value{}, false
+	}
+	c := obj.Closure()
+	if c == nil || c.Proto.IsArrow || c.Proto.IsAsync || c.Proto.IsGen || c.Proto.IsCtor {
+		return Value{}, false
+	}
+	if p, ok := obj.Props.Get(v.Names.Prototype); ok {
+		return p.Value, true
+	}
+	protoID := v.Alloc(NewObj(v.Realm.ObjectProto, ObjOrdinary))
+	v.Heap.Get(protoID).Props.Set(v.Names.Constructor, ObjValue(id), PropWritable|PropConfigurable)
+	v.Heap.Get(id).Props.Set(v.Names.Prototype, ObjValue(protoID), PropWritable)
+	return ObjValue(protoID), true
 }
 
 // getObjProp reads key from object id; a throwing getter reads as undefined.
