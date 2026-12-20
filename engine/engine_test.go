@@ -80,6 +80,12 @@ func TestSessionTrailingStatement(t *testing.T) {
 		{"regex holding separators", "const r = /;}/; r.source // trailing", `";}"`},
 		{"template holding brace", "let s = `${\"}\"}`; s.length", "1"},
 		{"expression across lines", "let q = 1\nq +\n  41", "42"},
+		// Only top-level declarations and hoisted vars persist; a name bound
+		// in a block or nested function stays out of the turn's result.
+		{"const inside block", "{\n  const o = {}\n  o.x = 1\n}", "undefined"},
+		{"let inside function", "function f() {\n  let h = 2\n  return h\n}\nf()", "2"},
+		{"var hoisted from block", "if (true) {\n  var v = 5\n}\nv", "5"},
+		{"destructured names", "const { a, b: [c] } = { a: 1, b: [2] }\na + c", "3"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
