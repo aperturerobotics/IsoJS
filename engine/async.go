@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/aperturerobotics/isojs/compiler"
@@ -36,6 +37,10 @@ type SessionConfig struct {
 	// ModuleResolver resolves ES module specifiers for ImportModule and
 	// import/export statements inside ES modules.
 	ModuleResolver ModuleResolver
+	// AllowDynamicFunction enables runtime compilation via new Function(...)
+	// and new AsyncFunction(...) (e.g. for Vite's ESModulesEvaluator).
+	// Defaults to false.
+	AllowDynamicFunction bool
 }
 
 type asyncSettlement struct {
@@ -68,7 +73,132 @@ func NewSessionWithConfig(cfg SessionConfig) *Session {
 	}
 	v.AddRoots(s.roots)
 	if cfg.DefineGlobalThis {
-		s.SetGlobal("globalThis", vm.ObjValue(v.NewObject()))
+		gtID := v.NewObject()
+		v.GlobalObj = gtID
+		for k, val := range v.GlobalMap {
+			v.Define(gtID, k, val)
+		}
+		v.Define(gtID, v.Atoms.Intern("globalThis"), vm.ObjValue(gtID))
+		s.SetGlobal("globalThis", vm.ObjValue(gtID))
+		if sym := v.GetGlobal("Symbol"); sym.Kind == vm.KindObj {
+			v.Method(sym.Obj(), "for", 1, func(m *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+				key, err := m.ToString(vm.Arg(args, 0))
+				if err != nil {
+					return vm.UndefValue(), err
+				}
+				return vm.SymValue(uint32(m.Atoms.SymbolFor(key))), nil
+			})
+			v.Method(sym.Obj(), "keyFor", 1, func(m *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+				arg := vm.Arg(args, 0)
+				if arg.Kind != vm.KindSym {
+					return vm.UndefValue(), m.ThrowTypeError("Symbol.keyFor requires a Symbol argument.")
+				}
+				if key, ok := m.Atoms.KeyForSymbol(vm.Atom(arg.Sym())); ok {
+					return m.StrVal(key), nil
+				}
+				return vm.UndefValue(), nil
+			})
+		}
+		// Standard ES2015+ Array.prototype.slice is generic over array-like
+		// receivers including TypedArrays (used by protobuf-es-lite / starpc).
+		origSlice := v.GetObj(v.Realm.ArrayProto, v.Atoms.Intern("slice"))
+		if origSlice.Kind == vm.KindObj {
+			wrappedSlice := s.RegisterNative("slice", func(m *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
+				if this.Kind == vm.KindObj {
+					if bv := m.Heap.Get(this.Obj()).Bytes(); bv != nil && bv.Elem != vm.BytesElemArrayBuffer && bv.Elem != vm.BytesElemDataView {
+						n := bv.Len
+						start, end := 0, n
+						if len(args) > 0 && args[0].Kind != vm.KindUndef {
+							s, err := m.ToNumber(args[0])
+							if err != nil {
+								return vm.ErrRes(m.ErrorValue(err))
+							}
+							if si := int(s); si < 0 {
+								start = max(n+si, 0)
+							} else {
+								start = min(si, n)
+							}
+						}
+						if len(args) > 1 && args[1].Kind != vm.KindUndef {
+							e, err := m.ToNumber(args[1])
+							if err != nil {
+								return vm.ErrRes(m.ErrorValue(err))
+							}
+							if ei := int(e); ei < 0 {
+								end = max(n+ei, 0)
+							} else {
+								end = min(ei, n)
+							}
+						}
+						if end <= start {
+							return vm.Ok(m.NewArray(nil))
+						}
+						items := make([]vm.Value, end-start)
+						for i := start; i < end; i++ {
+							val, err := m.Get(this.Obj(), m.Atoms.Intern(strconv.Itoa(i)))
+							if err != nil {
+								return vm.ErrRes(m.ErrorValue(err))
+							}
+							items[i-start] = val
+						}
+						return vm.Ok(m.NewArray(items))
+					}
+				}
+				return m.Call(origSlice, this, args)
+			})
+			v.Define(v.Realm.ArrayProto, v.Atoms.Intern("slice"), wrappedSlice)
+		}
+	}
+	if cfg.AllowDynamicFunction {
+		makeDynCtor := func(name string, isAsync bool) vm.Value {
+			prefix := "return (function("
+			if isAsync {
+				prefix = "return (async function("
+			}
+			fn := s.RegisterNative(name, func(m *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
+				var params []string
+				body := ""
+				if len(args) > 0 {
+					for i := 0; i < len(args)-1; i++ {
+						p, err := m.ToString(args[i])
+						if err != nil {
+							return vm.ErrRes(m.ErrorValue(err))
+						}
+						params = append(params, p)
+					}
+					b, err := m.ToString(args[len(args)-1])
+					if err != nil {
+						return vm.ErrRes(m.ErrorValue(err))
+					}
+					body = b
+				}
+				src := prefix + strings.Join(params, ", ") + ") {\n" + body + "\n});"
+				atoms := compiler.NewStrings()
+				cprog, cerr := compiler.CompileModule(src, false, atoms)
+				if cerr != nil {
+					return vm.ErrRes(m.SyntaxError(cerr.Message))
+				}
+				entryProto, err := AppendProgram(m, cprog, atoms)
+				if err != nil {
+					return vm.ErrRes(m.Error(err.Error()))
+				}
+				obj := vm.NewObj(m.Realm.FunctionProto, vm.ObjClosure)
+				obj.SetClosure(&vm.ClosureData{Proto: entryProto, Home: vm.NoID})
+				return m.Call(vm.ObjValue(m.Alloc(obj)), vm.UndefValue(), nil)
+			})
+			v.Heap.Get(fn.Obj()).Flags |= vm.FlagConstructor
+			return fn
+		}
+		fnCtor := makeDynCtor("Function", false)
+		asyncFnCtor := makeDynCtor("AsyncFunction", true)
+		v.Define(fnCtor.Obj(), v.Atoms.Intern("prototype"), vm.ObjValue(v.Realm.FunctionProto))
+		v.Define(v.Realm.FunctionProto, v.Atoms.Intern("constructor"), fnCtor)
+		v.Define(asyncFnCtor.Obj(), v.Atoms.Intern("prototype"), vm.ObjValue(v.Realm.AsyncFunctionProto))
+		v.Define(v.Realm.AsyncFunctionProto, v.Atoms.Intern("constructor"), asyncFnCtor)
+		s.SetGlobal("Function", fnCtor)
+		if v.GlobalObj != vm.NoID {
+			v.Define(v.GlobalObj, v.Atoms.Intern("Function"), fnCtor)
+		}
 	}
 	return s
 }

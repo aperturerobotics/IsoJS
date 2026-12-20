@@ -299,6 +299,9 @@ type Vm struct {
 	GlobalNames []Atom
 	// GlobalMap is the globals defined by name rather than by slot.
 	GlobalMap map[Atom]Value
+	// GlobalObj is the optional globalThis object backed by the global scope
+	// when DefineGlobalThis is enabled; NoID when unset.
+	GlobalObj Id
 	// Consts is the constant pool.
 	Consts []Value
 	// Protos is the function prototypes.
@@ -551,6 +554,7 @@ func New(host RunHost, limits Limits, atoms Strings) *Vm {
 		v.CharVals[c] = StrValue(id)
 	}
 	v.GlobalMap = make(map[Atom]Value)
+	v.GlobalObj = NoID
 	v.setupRealm()
 	return v
 }

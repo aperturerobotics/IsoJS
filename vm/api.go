@@ -283,7 +283,7 @@ func (v *Vm) AssignRecord(t, src Id, label string) (bool, error) {
 		if p.Flags&PropEnumerable == 0 {
 			continue
 		}
-		if p.IsAccessor() || IsSymbolAtom(p.Key) {
+		if p.IsAccessor() || v.Atoms.IsSymbol(p.Key) {
 			return false, nil
 		}
 		if _, ok := v.Atoms.AtomIndex(p.Key); ok {

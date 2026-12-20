@@ -832,7 +832,7 @@ func (w *walker) dataEntries(out []entry, obj *jsvm.Obj) ([]entry, bool) {
 	mark := len(out)
 	for i := range obj.Props.List {
 		p := &obj.Props.List[i]
-		if p.Flags&jsvm.PropEnumerable == 0 || jsvm.IsSymbolAtom(p.Key) {
+		if p.Flags&jsvm.PropEnumerable == 0 || w.v.Atoms.IsSymbol(p.Key) {
 			continue
 		}
 		if p.IsAccessor() || p.Flags&jsvm.PropPendingStack != 0 || mayBeIndex(w.v.Atoms.Text(p.Key)) {

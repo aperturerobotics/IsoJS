@@ -1112,7 +1112,7 @@ func (v *Vm) ownEnumKeys(id Id) []Value {
 		keys := make([]Value, 0, len(obj.Props.List))
 		for i := range obj.Props.List {
 			p := &obj.Props.List[i]
-			if p.Flags&PropEnumerable == 0 || IsSymbolAtom(p.Key) {
+			if p.Flags&PropEnumerable == 0 || v.Atoms.IsSymbol(p.Key) {
 				continue
 			}
 			if _, ok := v.Atoms.AtomIndex(p.Key); ok {

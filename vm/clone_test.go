@@ -15,7 +15,7 @@ var cloneDecided = []string{
 	"Heap", "Cells", "Atoms", "Stack", "Frames", "spareFrames", "lineStarts", "lastLineCol",
 	"handlers", "pendingExit", "pendingThrow", "argSlab", "Realm",
 	"RegExpFactory", "RegExpRestore", "TypedGet", "TypedSet", "BuiltinText", "Names", "Globals",
-	"GlobalNames", "GlobalMap", "Consts", "Protos", "templates",
+	"GlobalNames", "GlobalMap", "GlobalObj", "Consts", "Protos", "templates",
 	"templateObjs", "Jobs", "Inbox", "Coroutines", "freeCoroutines", "Logs",
 	"Host", "Limits", "caps", "Start", "budget", "budgetStart", "DateClock", "cpu",
 	"Fatal", "Outcome", "fastOut", "nativeDepth", "reads", "runDepth", "closureRuns", "inlineConvert", "walk", "walkAt", "keyAt", "enumKeys", "forInSpare", "entriesSpare", "indexAccessors", "accessorKeys", "CharStrs", "CharVals", "elemRead", "Rng",

@@ -211,6 +211,12 @@ type Strings struct {
 	// changes; words past its length read as zero, so it grows only for an
 	// index atom.
 	indexAtoms []uint64
+	// dynSym marks dynamically allocated symbol atoms (Symbol.for / Symbol()).
+	dynSym map[Atom]bool
+	// symReg maps global symbol registry keys to their symbol atom (Symbol.for).
+	symReg map[string]Atom
+	// symKey maps registered symbol atoms back to their key (Symbol.keyFor).
+	symKey map[Atom]string
 }
 
 // keyAtomSlots is the size of Strings.keyAtoms, a power of two: enough for
@@ -314,8 +320,49 @@ func (st *Strings) reserveSymbols() {
 	}
 }
 
-// IsSymbolAtom reports whether a is a symbol's key atom.
+// IsSymbolAtom reports whether a is a well-known symbol's key atom.
 func IsSymbolAtom(a Atom) bool { return a <= SymLast }
+
+// IsSymbol reports whether a is a well-known or dynamically allocated symbol atom.
+func (st *Strings) IsSymbol(a Atom) bool {
+	return a <= SymLast || (st.dynSym != nil && st.dynSym[a])
+}
+
+// NewSymbol allocates a fresh symbol atom with description desc outside Interned.
+func (st *Strings) NewSymbol(desc string) Atom {
+	a := Atom(len(st.AtomStrs))
+	st.AtomStrs = append(st.AtomStrs, st.pushLeaf(desc, false, 0))
+	if st.dynSym == nil {
+		st.dynSym = make(map[Atom]bool)
+	}
+	st.dynSym[a] = true
+	return a
+}
+
+// SymbolFor returns the shared symbol atom for key in this VM's symbol registry.
+func (st *Strings) SymbolFor(key string) Atom {
+	if st.symReg != nil {
+		if a, ok := st.symReg[key]; ok {
+			return a
+		}
+	} else {
+		st.symReg = make(map[string]Atom)
+		st.symKey = make(map[Atom]string)
+	}
+	a := st.NewSymbol(key)
+	st.symReg[key] = a
+	st.symKey[a] = key
+	return a
+}
+
+// KeyForSymbol returns the registry key for a Symbol.for symbol, if any.
+func (st *Strings) KeyForSymbol(a Atom) (string, bool) {
+	if st.symKey == nil {
+		return "", false
+	}
+	k, ok := st.symKey[a]
+	return k, ok
+}
 
 // Intern returns the Atom for s, allocating a new string entry if needed.
 func (st *Strings) Intern(s string) Atom {

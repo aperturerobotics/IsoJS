@@ -969,10 +969,12 @@ func (v *Vm) runFrames(resumable bool) bool {
 			v.Stack = v.Stack[:n]
 			continue
 		case OpGetGlobal:
-			val := v.Globals[op.A]
-			if val.Kind != KindUninit {
-				v.Stack = append(v.Stack, val)
-				continue
+			if v.GlobalObj == NoID {
+				val := v.Globals[op.A]
+				if val.Kind != KindUninit {
+					v.Stack = append(v.Stack, val)
+					continue
+				}
 			}
 			f.PC--
 		case OpAdd:
@@ -1911,6 +1913,16 @@ func (v *Vm) execOp(f *Frame, op *Op, resumable bool) execStatus {
 		v.push(val)
 	case OpGetGlobal:
 		val := v.Globals[op.A]
+		if v.GlobalObj != NoID && int(op.A) < len(v.GlobalNames) {
+			key := v.GlobalNames[op.A]
+			if v.HasOwn(v.GlobalObj, key) {
+				got, err := v.Get(v.GlobalObj, key)
+				if err != nil {
+					return v.throwOp(v.ErrorValue(err))
+				}
+				val = got
+			}
+		}
 		if val.Kind == KindUninit {
 			name := v.Atoms.Text(v.GlobalNames[op.A])
 			return v.throwOp(v.ReferenceError(fmt.Sprintf("Unknown identifier '%s'.", name)))
@@ -1920,6 +1932,9 @@ func (v *Vm) execOp(f *Frame, op *Op, resumable bool) execStatus {
 		v.Globals[op.A] = v.top()
 		if int(op.A) < len(v.GlobalNames) {
 			v.GlobalMap[v.GlobalNames[op.A]] = v.top()
+			if v.GlobalObj != NoID {
+				v.Define(v.GlobalObj, v.GlobalNames[op.A], v.top())
+			}
 		}
 	case OpGetUpval:
 		v.push(v.Cells[f.Upvals[op.A]])
@@ -2200,7 +2215,18 @@ func (v *Vm) execArithOrUnary(op *Op) execStatus {
 		*t = v.typeofValue(*t)
 		return execContinue
 	case OpTypeofGlobal:
-		v.push(v.typeofValue(v.Globals[op.A]))
+		val := v.Globals[op.A]
+		if v.GlobalObj != NoID && int(op.A) < len(v.GlobalNames) {
+			key := v.GlobalNames[op.A]
+			if v.HasOwn(v.GlobalObj, key) {
+				got, err := v.Get(v.GlobalObj, key)
+				if err != nil {
+					return v.throwOp(v.ErrorValue(err))
+				}
+				val = got
+			}
+		}
+		v.push(v.typeofValue(val))
 		return execContinue
 	}
 

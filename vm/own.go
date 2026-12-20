@@ -39,7 +39,7 @@ func halfValue(h *Value) Value {
 
 // IsSymbolKey reports whether key names a symbol-keyed property.
 func (v *Vm) IsSymbolKey(key Atom) bool {
-	return IsSymbolAtom(key)
+	return v.Atoms.IsSymbol(key)
 }
 
 // OwnSlot is an own property as Object.getOwnPropertyDescriptor reports it,
@@ -236,7 +236,7 @@ func (v *Vm) appendOwnKeys(dst []Atom, id Id, all bool) []Atom {
 		if obj.Kind == ObjArray && p.Key == v.Names.Length {
 			continue
 		}
-		if IsSymbolAtom(p.Key) {
+		if v.Atoms.IsSymbol(p.Key) {
 			syms = append(syms, p.Key)
 			continue
 		}
@@ -432,7 +432,7 @@ func (v *Vm) dataEntry(p *Prop) (keep, ok bool) {
 	if p.IsAccessor() || p.Flags&PropPendingStack != 0 {
 		return false, false
 	}
-	if p.Flags&PropEnumerable == 0 || IsSymbolAtom(p.Key) {
+	if p.Flags&PropEnumerable == 0 || v.Atoms.IsSymbol(p.Key) {
 		return false, true
 	}
 	if _, isIndex := v.Atoms.AtomIndex(p.Key); isIndex {

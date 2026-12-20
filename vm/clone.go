@@ -52,6 +52,7 @@ func (t *Vm) Clone(host RunHost, limits Limits) *Vm {
 
 	// Copy the globals, and keep the installer's hooks.
 	v.GlobalMap = maps.Clone(t.GlobalMap)
+	v.GlobalObj = t.GlobalObj
 	v.GlobalNames = append([]Atom(nil), t.GlobalNames...)
 	v.Globals = append([]Value(nil), t.Globals...)
 	v.RegExpFactory, v.RegExpRestore, v.TypedGet, v.TypedSet = t.RegExpFactory, t.RegExpRestore, t.TypedGet, t.TypedSet

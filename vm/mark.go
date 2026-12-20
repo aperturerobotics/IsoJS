@@ -228,6 +228,9 @@ func (m *marker) roots() {
 	for _, x := range v.GlobalMap {
 		m.val(x)
 	}
+	if v.GlobalObj != NoID {
+		m.obj(v.GlobalObj)
+	}
 	for _, id := range v.templateObjs {
 		m.obj(id)
 	}
