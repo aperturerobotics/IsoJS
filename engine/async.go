@@ -174,6 +174,115 @@ func NewSessionWithConfig(cfg SessionConfig) *Session {
 		v.Heap.Get(proxyCtor.Obj()).Flags |= vm.FlagConstructor
 		s.SetGlobal("Proxy", proxyCtor)
 		v.Define(gtID, v.Atoms.Intern("Proxy"), proxyCtor)
+
+		// Install ES6 Reflect namespace (ownKeys, get, set, has, deleteProperty,
+		// apply, getPrototypeOf).
+		reflectKey := func(m *vm.Vm, val vm.Value) (vm.Atom, error) {
+			if val.Kind == vm.KindSym {
+				return vm.Atom(val.Sym()), nil
+			}
+			s, err := m.ToString(val)
+			if err != nil {
+				return 0, err
+			}
+			return m.Atoms.Intern(s), nil
+		}
+		reflectID := v.NewObject()
+		v.Method(reflectID, "ownKeys", 1, func(m *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+			target := vm.Arg(args, 0)
+			if target.Kind != vm.KindObj {
+				return vm.UndefValue(), m.ThrowTypeError("Reflect.ownKeys called on non-object.")
+			}
+			keys := m.OwnPropertyKeys(target.Obj())
+			out := make([]vm.Value, 0, len(keys))
+			for _, k := range keys {
+				if m.Atoms.IsSymbol(k) {
+					out = append(out, vm.SymValue(uint32(k)))
+				} else {
+					out = append(out, m.StrVal(m.Atoms.Text(k)))
+				}
+			}
+			return m.NewArray(out), nil
+		})
+		v.Method(reflectID, "get", 2, func(m *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+			target := vm.Arg(args, 0)
+			if target.Kind != vm.KindObj {
+				return vm.UndefValue(), m.ThrowTypeError("Reflect.get called on non-object.")
+			}
+			key, err := reflectKey(m, vm.Arg(args, 1))
+			if err != nil {
+				return vm.UndefValue(), err
+			}
+			return m.Get(target.Obj(), key)
+		})
+		v.Method(reflectID, "set", 3, func(m *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+			target := vm.Arg(args, 0)
+			if target.Kind != vm.KindObj {
+				return vm.UndefValue(), m.ThrowTypeError("Reflect.set called on non-object.")
+			}
+			key, err := reflectKey(m, vm.Arg(args, 1))
+			if err != nil {
+				return vm.UndefValue(), err
+			}
+			if err := m.SetProp(target.Obj(), key, vm.Arg(args, 2)); err != nil {
+				return vm.BoolValue(false), nil
+			}
+			return vm.BoolValue(true), nil
+		})
+		v.Method(reflectID, "has", 2, func(m *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+			target := vm.Arg(args, 0)
+			if target.Kind != vm.KindObj {
+				return vm.UndefValue(), m.ThrowTypeError("Reflect.has called on non-object.")
+			}
+			key, err := reflectKey(m, vm.Arg(args, 1))
+			if err != nil {
+				return vm.UndefValue(), err
+			}
+			return vm.BoolValue(m.HasProperty(target.Obj(), key)), nil
+		})
+		v.Method(reflectID, "deleteProperty", 2, func(m *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+			target := vm.Arg(args, 0)
+			if target.Kind != vm.KindObj {
+				return vm.UndefValue(), m.ThrowTypeError("Reflect.deleteProperty called on non-object.")
+			}
+			key, err := reflectKey(m, vm.Arg(args, 1))
+			if err != nil {
+				return vm.UndefValue(), err
+			}
+			if err := m.DeleteProp(target.Obj(), key); err != nil {
+				return vm.BoolValue(false), nil
+			}
+			return vm.BoolValue(true), nil
+		})
+		v.Method(reflectID, "apply", 3, func(m *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+			fn := vm.Arg(args, 0)
+			thisArg := vm.Arg(args, 1)
+			argList := vm.Arg(args, 2)
+			var callArgs []vm.Value
+			if argList.Kind == vm.KindObj {
+				n := len(m.Heap.Get(argList.Obj()).Items)
+				callArgs = make([]vm.Value, n)
+				copy(callArgs, m.Heap.Get(argList.Obj()).Items)
+			}
+			res := m.Call(fn, thisArg, callArgs)
+			if res.IsErr {
+				return vm.UndefValue(), m.Throw(res.Err)
+			}
+			return res.Value, nil
+		})
+		v.Method(reflectID, "getPrototypeOf", 1, func(m *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+			target := vm.Arg(args, 0)
+			if target.Kind != vm.KindObj {
+				return vm.UndefValue(), m.ThrowTypeError("Reflect.getPrototypeOf called on non-object.")
+			}
+			p := m.Heap.Get(target.Obj()).Proto
+			if p == vm.NoID {
+				return vm.NullValue(), nil
+			}
+			return vm.ObjValue(p), nil
+		})
+		s.SetGlobal("Reflect", vm.ObjValue(reflectID))
+		v.Define(gtID, v.Atoms.Intern("Reflect"), vm.ObjValue(reflectID))
 	}
 	if cfg.AllowDynamicFunction {
 		makeDynCtor := func(name string, isAsync bool) vm.Value {
