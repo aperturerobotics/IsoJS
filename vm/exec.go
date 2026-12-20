@@ -101,9 +101,27 @@ func (v *Vm) call(f Value, this Value, args []Value) Res {
 			return v.Host.OnNamespace(v, id, args, f)
 		}
 		return ErrRes(v.TypeError("The called value is not a function."))
+	case ObjProxy:
+		return v.callProxy(id, this, args)
 	default:
 		return ErrRes(v.TypeError("The called value is not a function."))
 	}
+}
+
+// callProxy invokes an ObjProxy via its handler.apply trap or target.
+func (v *Vm) callProxy(id Id, this Value, args []Value) Res {
+	pd, _ := v.Heap.Get(id).Payload.(*ProxyData)
+	if pd == nil {
+		return ErrRes(v.TypeError("The called value is not a function."))
+	}
+	trap := v.getProp(pd.Handler, v.Atoms.Intern("apply"), ObjValue(pd.Handler))
+	if trap.IsErr {
+		return trap
+	}
+	if trap.Value.Kind != KindUndef && trap.Value.Kind != KindNull {
+		return v.Call(trap.Value, ObjValue(pd.Handler), []Value{ObjValue(pd.Target), this, v.NewArray(args)})
+	}
+	return v.Call(ObjValue(pd.Target), this, args)
 }
 
 // CallbackRunner invokes a non-async, non-generator JS closure repeatedly from
@@ -4992,7 +5010,7 @@ func (v *Vm) execCall(fpos, argc int) execStatus {
 		}
 		v.push(r.Value)
 		return execContinue
-	case ObjBound, ObjNamespace:
+	case ObjBound, ObjNamespace, ObjProxy:
 		// A bound native runs as this instruction's call of its target,
 		// which CallCounted's call of it matches: the same depth limit,
 		// reads memo and one NativeFuel once it returns. It reads the bound

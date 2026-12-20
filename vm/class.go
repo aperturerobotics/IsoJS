@@ -124,6 +124,18 @@ func (v *Vm) construct(f Value, args []Value) Res {
 	if !v.canConstruct(f) {
 		return ErrRes(v.notAConstructor(f))
 	}
+	if o := v.Heap.Get(f.Obj()); o.Kind == ObjProxy {
+		if pd, ok := o.Payload.(*ProxyData); ok && pd != nil {
+			trap := v.getProp(pd.Handler, v.Atoms.Intern("construct"), ObjValue(pd.Handler))
+			if trap.IsErr {
+				return trap
+			}
+			if trap.Value.Kind != KindUndef && trap.Value.Kind != KindNull {
+				return v.Call(trap.Value, ObjValue(pd.Handler), []Value{ObjValue(pd.Target), v.NewArray(args), f})
+			}
+			return v.construct(ObjValue(pd.Target), args)
+		}
+	}
 	if v.isClass(f) {
 		r := v.constructClass(f.Obj(), f.Obj(), args)
 		if !r.IsErr && r.Value.Kind == KindObj {

@@ -206,4 +206,11 @@ func TestNestingAdditionalBranches(t *testing.T) {
 	if b := jsBound("const o = { get x() { return this && null || true && false }, static: 1 }; void 0; o.if"); b < 1 {
 		t.Fatalf("keyword/prefix classification bound = %d", b)
 	}
+
+	// Ambiguous '/' after '}' on a line with a closed single-line template literal
+	// must not jump to EOF and count subsequent statements as one item.
+	padded := "{\n  if (a) {\n    x = 1;\n  }\n  /^[-+*/]$/.test(s) && (f = `(${f})`);\n}\n" + strings.Repeat("const z = 1;\n", 1000)
+	if b := jsBound(padded); b > 200 {
+		t.Fatalf("closed backtick on ambiguous slash line inflated bound to %d", b)
+	}
 }

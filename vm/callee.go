@@ -49,6 +49,10 @@ func (v *Vm) canConstruct(f Value) bool {
 		return p.IsCtor || (v.Limits.AllowFunctionConstructors && !p.IsArrow && !p.IsAsync && !p.IsGen)
 	case ObjNative:
 		return obj.Flags&FlagConstructor != 0
+	case ObjProxy:
+		if pd, ok := obj.Payload.(*ProxyData); ok && pd != nil {
+			return v.canConstruct(ObjValue(pd.Target))
+		}
 	}
 	return false
 }

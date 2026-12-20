@@ -281,8 +281,8 @@ func (s *scanner) raw(toEnd bool) {
 	// Determine whether the ambiguous span extends to end-of-line or end-of-source.
 	line := lineEnd(s.src, s.at)
 	rest := s.src[s.at:line]
-	spansLines := strings.IndexByte(rest, backtickByte) >= 0 ||
-		strings.Contains(rest, "/*") ||
+	spansLines := hasUnclosedBacktick(rest) ||
+		hasUnclosedBlockComment(rest) ||
 		(len(rest) > 0 && rest[len(rest)-1] == '\\')
 	end := line
 	if toEnd || spansLines {
@@ -306,6 +306,32 @@ func (s *scanner) raw(toEnd bool) {
 	}
 	s.at = end
 	s.after(prevEither)
+}
+
+// hasUnclosedBacktick reports whether rest contains an odd number of unescaped
+// backticks, which may open a multi-line template literal.
+func hasUnclosedBacktick(rest string) bool {
+	open := false
+	for i := 0; i < len(rest); i++ {
+		if rest[i] == '\\' {
+			i++
+			continue
+		}
+		if rest[i] == backtickByte {
+			open = !open
+		}
+	}
+	return open
+}
+
+// hasUnclosedBlockComment reports whether rest opens a /* comment without a
+// matching */ on the same line.
+func hasUnclosedBlockComment(rest string) bool {
+	i := strings.Index(rest, "/*")
+	if i < 0 {
+		return false
+	}
+	return !strings.Contains(rest[i+2:], "*/")
 }
 
 func (s *scanner) closeBracket(b byte) {
