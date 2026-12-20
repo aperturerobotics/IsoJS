@@ -950,6 +950,18 @@ func (st *Strings) AtomStr(a Atom) StrID {
 	return st.AtomStrs[a]
 }
 
+// TextIs reports whether string id's text is text, reading a flat entry in
+// place and flattening a rope as Get does.
+func (st *Strings) TextIs(id StrID, text string) bool {
+	// A flat entry compares its own text.
+	if int(id) < st.bufs.Len() {
+		if e := st.bufs.At(int(id)); !e.IsRope {
+			return e.Text == text
+		}
+	}
+	return st.Get(id) == text
+}
+
 // ByteLen returns the byte length of string buffer id.
 func (st *Strings) ByteLen(id StrID) int {
 	return len(st.Get(id))

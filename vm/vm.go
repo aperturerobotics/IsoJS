@@ -1262,6 +1262,22 @@ func (v *Vm) AtomVal(a Atom) Value {
 
 // ---------- equality ----------
 
+// StrAt returns the index of the first string in items at or after from
+// whose text is string id's, or -1, as StrictEq and SameValueZero find a
+// string: holes and other kinds never match. The target's text is read
+// once and each flat entry is compared in place, so a scan pays no
+// equality dispatch or second table read per element.
+func (v *Vm) StrAt(items []Value, from int, id StrID) int {
+	// Compare by id first, then by text.
+	text := v.Atoms.Get(id)
+	for i := from; i < len(items); i++ {
+		if x := items[i]; x.Kind == KindStr && (x.Str() == id || v.Atoms.TextIs(x.Str(), text)) {
+			return i
+		}
+	}
+	return -1
+}
+
 // StrictEq implements ECMAScript strict equality (===).
 func (v *Vm) StrictEq(a, b Value) bool {
 	if a.Kind != b.Kind {
