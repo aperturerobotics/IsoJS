@@ -337,7 +337,13 @@ func ToRadix(x float64, radix uint32) string {
 // AppendRadix appends ToRadix's text for x to dst, allocating only for dst's
 // growth and a fraction's digits.
 func AppendRadix(dst []byte, x float64, radix uint32) []byte {
-	// Handle NaN and infinities first.
+	// A non-negative exact integer below 2^53, the common case, is strconv's
+	// digits alone; negative zero prints as 0. NaN fails the comparison.
+	if x >= 0 && x < maxSafeIntFloat && x == math.Trunc(x) {
+		return strconv.AppendUint(dst, uint64(x), int(radix))
+	}
+
+	// Handle NaN and infinities next.
 	if math.IsNaN(x) {
 		return append(dst, "NaN"...)
 	}
