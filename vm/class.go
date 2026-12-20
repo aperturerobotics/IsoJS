@@ -284,7 +284,11 @@ func (v *Vm) defineClass(derived bool) (Value, bool) {
 		case pv.Kind == KindObj && (v.isClass(pv) || v.isErrorCtor(pv.Obj())):
 			parent = pv.Obj()
 		case pv.Kind == KindObj && v.Heap.Get(pv.Obj()).Kind == ObjNative && v.Heap.Get(pv.Obj()).Flags&FlagConstructor != 0:
-			return v.TypeError(fmt.Sprintf("Extending the built-in %s is not supported. Only classes and Error types can be extended.", v.funcName(pv.Obj()))), false
+			if v.Limits.AllowFunctionConstructors {
+				parent = pv.Obj()
+			} else {
+				return v.TypeError(fmt.Sprintf("Extending the built-in %s is not supported. Only classes and Error types can be extended.", v.funcName(pv.Obj()))), false
+			}
 		default:
 			return v.TypeError(fmt.Sprintf("Class extends value %s is not a constructor or null.", v.DescribeValue(pv))), false
 		}
@@ -443,9 +447,11 @@ func (v *Vm) superCall(f *Frame, op *Op) execStatus {
 	args := append([]Value(nil), v.Stack[n:]...)
 	v.Stack = v.Stack[:n]
 
-	// An Error type builds its error and the error takes the new target's
-	// prototype; any other parent is refused.
-	if parent == NoID || nt.Kind != KindObj || !v.isErrorCtor(parent) {
+	// An Error type (or, when AllowFunctionConstructors is set, any native
+	// constructor such as Object/Array/Map) builds its instance and takes the
+	// new target's prototype; any other parent is refused.
+	allowNative := v.Limits.AllowFunctionConstructors && parent != NoID && v.Heap.Get(parent).Kind == ObjNative && v.Heap.Get(parent).Flags&FlagConstructor != 0
+	if parent == NoID || nt.Kind != KindObj || (!v.isErrorCtor(parent) && !allowNative) {
 		pv := NullValue()
 		if parent != NoID {
 			pv = ObjValue(parent)

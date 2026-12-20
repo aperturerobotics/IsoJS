@@ -197,3 +197,29 @@ func TestProxyGetTrap(t *testing.T) {
 		t.Fatalf("got %q, want %q", s.VM().Text(val.Str()), want)
 	}
 }
+
+func TestExtendsBuiltin(t *testing.T) {
+	s := engine.NewSessionWithConfig(engine.SessionConfig{
+		DefineGlobalThis: true,
+		Limits:           vm.Limits{AllowFunctionConstructors: true, Collect: true},
+	})
+	val, err := s.EvalProgram(`
+		class MyObj extends Object {
+			constructor(v) { super(); this.v = v; }
+			double() { return this.v * 2; }
+		}
+		class MyMap extends Map {
+			getOr(k, d) { return this.has(k) ? this.get(k) : d; }
+		}
+		const o = new MyObj(21);
+		const m = new MyMap([['a', 9]]);
+		JSON.stringify([o instanceof MyObj, o instanceof Object, o.double(), m instanceof MyMap, m.getOr('a', 0), m.getOr('b', 5)]);
+	`)
+	if err != nil {
+		t.Fatalf("EvalProgram failed: %v", err)
+	}
+	want := `[true,true,42,true,9,5]`
+	if val.Kind != vm.KindStr || s.VM().Text(val.Str()) != want {
+		t.Fatalf("got %q, want %q", s.VM().Text(val.Str()), want)
+	}
+}
