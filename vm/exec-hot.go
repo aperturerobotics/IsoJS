@@ -13,7 +13,7 @@ import "unsafe"
 //
 // The leaves runHot and runHotOps call (loopLeaf, iterHotStep, cmpLeaf,
 // propLeaf, keyLeaf, elemWriteLeaf, arrayElem, arithSet, typedElemLeaf and
-// typedWriteLeaf) are marked go:noinline for the same reason. A plain build
+// typedPut) are marked go:noinline for the same reason. A plain build
 // keeps them out of line by size alone, and the mark changes none of its
 // code, but a profile guided build inlines them here, which cost loop_arith
 // 2.9 percent more instructions and class_methods 6.7 percent more cycles
@@ -439,12 +439,7 @@ hot:
 			ok := v.elemWriteLeaf(&stk[sp-3], k.Num, &stk[sp-1])
 			pc, budget, sp = f.PC, v.budget, len(v.Stack)
 			if !ok {
-				// A typed array write is tried only after the array leaf
-				// declines, so the array write path keeps its code.
-				f.PC, v.budget = pc, budget
-				if !v.typedWriteLeaf(&stk[sp-3], k.Num, &stk[sp-1]) {
-					break hot
-				}
+				break hot
 			}
 			if op.Code == OpSetElem {
 				copyWords(&stk[sp-3], &stk[sp-1])
