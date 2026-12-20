@@ -363,24 +363,35 @@ func fixedFast(x float64, digits int) (string, bool) {
 		n++
 	}
 
-	// Write the sign, the integer part and the zero padded fraction.
+	// Write the zero padded fraction, the point, the integer part and the
+	// sign backward into a stack buffer, so the result is one allocation of
+	// its length. n is below 2^52 and digits below 16, so the text fits.
+	var buf [24]byte
+	at := len(buf)
 	unit := pow10Uint[digits]
-	var out strings.Builder
-	out.Grow(24)
-	if x < 0 && n != 0 {
-		out.WriteByte('-')
-	}
-	WriteInt(&out, int64(n/unit))
+	whole, frac := n/unit, n%unit
 	if digits > 0 {
-		out.WriteByte('.')
-		frac := n % unit
-		width := pow10Uint[digits-1]
-		for width > 0 {
-			out.WriteByte('0' + byte(frac/width%10))
-			width /= 10
+		for range digits {
+			at--
+			buf[at] = '0' + byte(frac%10)
+			frac /= 10
+		}
+		at--
+		buf[at] = '.'
+	}
+	for {
+		at--
+		buf[at] = '0' + byte(whole%10)
+		whole /= 10
+		if whole == 0 {
+			break
 		}
 	}
-	return out.String(), true
+	if x < 0 && n != 0 {
+		at--
+		buf[at] = '-'
+	}
+	return string(buf[at:]), true
 }
 
 // fixedExact formats x from its exact binary decimal expansion.

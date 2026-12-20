@@ -702,11 +702,10 @@ func fixedText(x float64, d int) string {
 	if !isFiniteNum(x) || math.Abs(x) >= FixedExpThreshold {
 		return NumToString(x)
 	}
-	sign := ""
 	if x < 0 {
-		sign = "-"
+		return "-" + NumToFixed(-x, d)
 	}
-	return sign + NumToFixed(math.Abs(x), d)
+	return NumToFixed(math.Abs(x), d)
 }
 
 // lToFixedFast answers toFixed on a primitive number with a missing,
