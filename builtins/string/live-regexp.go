@@ -20,6 +20,29 @@ type liveRegExp struct {
 	source    string
 	flags     string
 	lastIndex float64
+
+	// names holds the atom of each of re's group names, in name order, in
+	// namesVm, which interned them; no atom leaves a VM's table, so they stay
+	// valid there, and another VM interns its own.
+	names   []jsvm.Atom
+	namesVm *jsvm.Vm
+}
+
+// nameAtoms returns the atom of each of r's group names in v, interning them
+// on the first call in v.
+func (r *liveRegExp) nameAtoms(v *jsvm.Vm, m *Match) []jsvm.Atom {
+	// Reuse the atoms interned in this VM.
+	if r.namesVm == v && len(r.names) == len(m.NamedOrder) {
+		return r.names
+	}
+
+	// Intern each name once and keep the list for the next match.
+	names := make([]jsvm.Atom, len(m.NamedOrder))
+	for k, name := range m.NamedOrder {
+		names[k] = v.Atoms.Intern(name)
+	}
+	r.names, r.namesVm = names, v
+	return names
 }
 
 // JSTag returns "RegExp" for Object.prototype.toString.
@@ -324,7 +347,7 @@ func lReExec(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Va
 	if !ok {
 		return jsvm.NullVal(), nil
 	}
-	return liveMatchArray(v, sub, &m, r.d.has('d')), nil
+	return liveMatchArray(v, r.d, sub, &m), nil
 }
 
 func lReTest(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
@@ -404,21 +427,33 @@ func liveGroup(v *jsvm.Vm, sub *subject, g Range) jsvm.Value {
 }
 
 // liveNamedGroups returns the groups object of a match, or undefined when the
-// pattern has no named groups.
-func liveNamedGroups(v *jsvm.Vm, sub *subject, m *Match) jsvm.Value {
+// pattern has no named groups. The object has no prototype, as the
+// specification's groups object has none. Each name takes the value of its
+// first group that took part, from vals, the match's group values in order,
+// so its text is not copied again.
+func liveNamedGroups(v *jsvm.Vm, r *liveRegExp, m *Match, vals []jsvm.Value) jsvm.Value {
+	// A pattern without names has no groups object.
 	if len(m.NamedOrder) == 0 {
 		return jsvm.UndefVal()
 	}
-	id := v.NewObject()
-	for _, name := range m.NamedOrder {
-		v.Define(id, v.Atoms.Intern(name), liveGroup(v, sub, m.NamedGroup(name)))
+
+	// The names are distinct and the object new, so each is defined fresh.
+	names := r.nameAtoms(v, m)
+	id := v.Plain(jsvm.NoID)
+	v.ReserveProps(id, len(names))
+	for k, name := range names {
+		val := jsvm.UndefVal()
+		if idx := m.NamedAt(k); idx >= 0 {
+			val = vals[idx]
+		}
+		v.DefineNew(id, name, val)
 	}
 	return jsvm.ObjVal(id)
 }
 
 // liveMatchArray builds the result array of a successful exec: the match and
 // its captures, with index, input, groups, and (for the d flag) indices.
-func liveMatchArray(v *jsvm.Vm, sub *subject, m *Match, indices bool) jsvm.Value {
+func liveMatchArray(v *jsvm.Vm, r *liveRegExp, sub *subject, m *Match) jsvm.Value {
 	// Build the array of the match and its capture groups, in a stack buffer
 	// for up to four that NewArrayCopy copies into a shared element block.
 	var buf [4]jsvm.Value
@@ -427,6 +462,7 @@ func liveMatchArray(v *jsvm.Vm, sub *subject, m *Match, indices bool) jsvm.Value
 		items = append(items, liveGroup(v, sub, g))
 	}
 	arr := v.NewArrayCopy(items)
+	indices := r.has('d')
 
 	// Define the index, input and groups properties, returning early unless the d
 	// flag asks for indices. The list is sized for them, and indices, up front;
@@ -438,7 +474,7 @@ func liveMatchArray(v *jsvm.Vm, sub *subject, m *Match, indices bool) jsvm.Value
 	v.ReserveProps(arr, n)
 	v.DefineNew(arr, v.Names.Index, jsvm.NumVal(float64(m.Start())))
 	v.DefineNew(arr, v.Names.Input, sub.inputVal(v))
-	v.DefineNew(arr, v.Names.Groups, liveNamedGroups(v, sub, m))
+	v.DefineNew(arr, v.Names.Groups, liveNamedGroups(v, r, m, items))
 	if !indices {
 		return jsvm.ObjVal(arr)
 	}
@@ -459,11 +495,7 @@ func liveMatchArray(v *jsvm.Vm, sub *subject, m *Match, indices bool) jsvm.Value
 	ind := v.NewArray(spans)
 	groups := jsvm.UndefVal()
 	if len(m.NamedOrder) > 0 {
-		id := v.NewObject()
-		for _, name := range m.NamedOrder {
-			v.Define(id, v.Atoms.Intern(name), span(m.NamedGroup(name)))
-		}
-		groups = jsvm.ObjVal(id)
+		groups = liveNamedGroups(v, r, m, spans)
 	}
 	v.Define(ind.Obj(), v.Names.Groups, groups)
 	v.Define(arr, v.Names.Indices, ind)
@@ -509,7 +541,7 @@ func lMatch(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args []js
 		if !ok {
 			return jsvm.NullVal(), nil
 		}
-		return liveMatchArray(v, sub, &m, r.d.has('d')), nil
+		return liveMatchArray(v, r.d, sub, &m), nil
 	}
 
 	// With the g flag, reset lastIndex and collect the text of every match,
@@ -572,7 +604,7 @@ func lMatchAll(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args [
 		if len(*out) >= v.MaxArrayLength() {
 			return jsvm.UndefVal(), v.ThrowRangeError("Invalid array length")
 		}
-		*out = append(*out, liveMatchArray(v, sub, &m, r.d.has('d')))
+		*out = append(*out, liveMatchArray(v, r.d, sub, &m))
 		pos = m.End()
 		if m.Start() == m.End() {
 			pos = sub.advance(pos, r.d.fullUnicode())
@@ -673,7 +705,7 @@ func liveRegExpReplace(v *jsvm.Vm, c jsvm.Conversions, recv jsvm.Value, s string
 				cargs = append(cargs, liveGroup(v, sub, g))
 			}
 			cargs = append(cargs, jsvm.NumVal(float64(m.Start())), sub.inputVal(v))
-			if groups := liveNamedGroups(v, sub, &m); !isUndef(groups) {
+			if groups := liveNamedGroups(v, r.d, &m, cargs[:len(m.Groups)]); !isUndef(groups) {
 				cargs = append(cargs, groups)
 			}
 			res, err := v.InvokeCounted(rep, jsvm.UndefVal(), cargs)
