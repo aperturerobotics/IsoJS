@@ -116,13 +116,17 @@ func (v *Vm) asyncGenRequest(this Value, kind uint8, val Value) Res {
 // completeStep answers the oldest request of g with an iterator result of
 // outcome, or rejects it.
 func (v *Vm) completeStep(g Id, outcome Res, done bool) {
-	// Take the oldest request, if any remain.
+	// Take the oldest request, if any remain, shifting the rest down so
+	// the next request reuses the queue's storage; a for await keeps one
+	// request queued at a time, so the shift is usually empty.
 	a := v.asyncGen(g)
 	if a == nil || len(a.Queue) == 0 {
 		return
 	}
 	front := a.Queue[0]
-	a.Queue = a.Queue[1:]
+	n := copy(a.Queue, a.Queue[1:])
+	a.Queue[n] = AsyncGenRequest{}
+	a.Queue = a.Queue[:n]
 	if outcome.IsErr {
 		v.RejectPromise(front.Promise, outcome.Err)
 		return
@@ -199,7 +203,7 @@ func (v *Vm) openAsyncIter(src Value, ctx uint8) (it, next Value, errVal *Value)
 	if src.Kind == KindObj {
 		mr := v.getProp(src.Obj(), SymAsyncIterator, src)
 		if mr.IsErr {
-			return UndefValue(), UndefValue(), &mr.Err
+			return UndefValue(), UndefValue(), thrownRef(mr.Err)
 		}
 		if m := mr.Value; m.Kind != KindUndef && m.Kind != KindNull {
 			if !v.IsCallable(m) {
@@ -208,7 +212,7 @@ func (v *Vm) openAsyncIter(src Value, ctx uint8) (it, next Value, errVal *Value)
 			}
 			r := v.Call(m, src, nil)
 			if r.IsErr {
-				return UndefValue(), UndefValue(), &r.Err
+				return UndefValue(), UndefValue(), thrownRef(r.Err)
 			}
 			// A method that is no closure costs what psychoscript's
 			// open_async_native spends for the reference's call of it.
@@ -221,7 +225,7 @@ func (v *Vm) openAsyncIter(src Value, ctx uint8) (it, next Value, errVal *Value)
 			}
 			nr := v.getProp(r.Value.Obj(), v.Names.Next, r.Value)
 			if nr.IsErr {
-				return UndefValue(), UndefValue(), &nr.Err
+				return UndefValue(), UndefValue(), thrownRef(nr.Err)
 			}
 			return r.Value, nr.Value, nil
 		}
@@ -344,7 +348,7 @@ func (v *Vm) asyncClose(it Value) (r Value, skip bool, errVal *Value) {
 	// Call the iterator's return method.
 	mr := v.getProp(it.Obj(), v.Names.Return, it)
 	if mr.IsErr {
-		return UndefValue(), false, &mr.Err
+		return UndefValue(), false, thrownRef(mr.Err)
 	}
 	m := mr.Value
 	if m.Kind == KindUndef || m.Kind == KindNull {
@@ -358,7 +362,7 @@ func (v *Vm) asyncClose(it Value) (r Value, skip bool, errVal *Value) {
 	// The reference calls it as bytecode calls it, a native counted.
 	res := v.CallCounted(m, it, nil)
 	if res.IsErr {
-		return UndefValue(), false, &res.Err
+		return UndefValue(), false, thrownRef(res.Err)
 	}
 	return res.Value, false, nil
 }

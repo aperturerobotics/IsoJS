@@ -452,7 +452,7 @@ func (v *Vm) openRecord(src Value, ctx uint8, getterMethod bool) (it, next Value
 	byGetter := v.accessorOn(src.Obj(), SymIterator)
 	r := v.getProp(src.Obj(), SymIterator, src)
 	if r.IsErr {
-		return UndefValue(), UndefValue(), &r.Err
+		return UndefValue(), UndefValue(), thrownRef(r.Err)
 	}
 	if byGetter && getterMethod {
 		ctx = iterNoCheck
@@ -463,7 +463,7 @@ func (v *Vm) openRecord(src Value, ctx uint8, getterMethod bool) (it, next Value
 	// does, which fails a nullish method as a for...of.
 	if byGetter && !getterMethod && !v.callsProgram(r.Value) {
 		if r = v.getProp(src.Obj(), SymIterator, src); r.IsErr {
-			return UndefValue(), UndefValue(), &r.Err
+			return UndefValue(), UndefValue(), thrownRef(r.Err)
 		}
 		ctx = iterForOf
 	}
@@ -477,7 +477,7 @@ func (v *Vm) openRecord(src Value, ctx uint8, getterMethod bool) (it, next Value
 	}
 	res := v.Call(r.Value, src, nil)
 	if res.IsErr {
-		return UndefValue(), UndefValue(), &res.Err
+		return UndefValue(), UndefValue(), thrownRef(res.Err)
 	}
 	it = res.Value
 	if it.Kind != KindObj {
@@ -509,7 +509,7 @@ func (v *Vm) openRecord(src Value, ctx uint8, getterMethod bool) (it, next Value
 func (v *Vm) keepNext(it Value) (Value, Value, *Value) {
 	nr := v.getProp(it.Obj(), v.Names.Next, it)
 	if nr.IsErr {
-		return UndefValue(), UndefValue(), &nr.Err
+		return UndefValue(), UndefValue(), thrownRef(nr.Err)
 	}
 	if !v.IsCallable(nr.Value) {
 		e := v.TypeError("Iterator next must be a function.")
@@ -592,7 +592,7 @@ func (v *Vm) iterStepAs(it, next Value, collect bool) (val Value, ok bool, errVa
 		}
 		nr := v.getProp(it.Obj(), v.Names.Next, it)
 		if nr.IsErr {
-			return UndefValue(), false, &nr.Err
+			return UndefValue(), false, thrownRef(nr.Err)
 		}
 		next = nr.Value
 	}
@@ -606,7 +606,7 @@ func (v *Vm) iterStepAs(it, next Value, collect bool) (val Value, ok bool, errVa
 		res = v.CallCounted(next, it, nil)
 	}
 	if res.IsErr {
-		return UndefValue(), false, &res.Err
+		return UndefValue(), false, thrownRef(res.Err)
 	}
 	return v.resultParts(res.Value)
 }
@@ -678,14 +678,14 @@ func (v *Vm) resultParts(r Value) (Value, bool, *Value) {
 	}
 	d := v.getCalling(r.Obj(), v.Names.Done, r)
 	if d.IsErr {
-		return UndefValue(), false, &d.Err
+		return UndefValue(), false, thrownRef(d.Err)
 	}
 	if v.truthy(d.Value) {
 		return UndefValue(), false, nil
 	}
 	val := v.getCalling(r.Obj(), v.Names.Value, r)
 	if val.IsErr {
-		return UndefValue(), false, &val.Err
+		return UndefValue(), false, thrownRef(val.Err)
 	}
 	return val.Value, true, nil
 }
@@ -699,7 +699,7 @@ func (v *Vm) stepHostIter(it Value) (Value, bool, *Value) {
 	// otherwise call it as a native frame does, uncounted.
 	nr := v.getProp(it.Obj(), v.Names.Next, it)
 	if nr.IsErr {
-		return UndefValue(), false, &nr.Err
+		return UndefValue(), false, thrownRef(nr.Err)
 	}
 	if nr.Value.Kind == KindObj && nr.Value.Obj() == v.Realm.IterNext {
 		val, ok := v.StepExoticIter(it.Obj())
@@ -707,7 +707,7 @@ func (v *Vm) stepHostIter(it Value) (Value, bool, *Value) {
 	}
 	res := v.Call(nr.Value, it, nil)
 	if res.IsErr {
-		return UndefValue(), false, &res.Err
+		return UndefValue(), false, thrownRef(res.Err)
 	}
 	return v.resultParts(res.Value)
 }
@@ -744,7 +744,7 @@ func (v *Vm) closeRecord(it Value) *Value {
 	// Call any other iterator's return method and check its result.
 	r := v.getProp(it.Obj(), v.Names.Return, it)
 	if r.IsErr {
-		return &r.Err
+		return thrownRef(r.Err)
 	}
 	if r.Value.Kind == KindUndef || r.Value.Kind == KindNull {
 		return nil
@@ -755,7 +755,7 @@ func (v *Vm) closeRecord(it Value) *Value {
 	}
 	res := v.Call(r.Value, it, nil)
 	if res.IsErr {
-		return &res.Err
+		return thrownRef(res.Err)
 	}
 	if res.Value.Kind != KindObj {
 		e := v.TypeError("Iterator return() result must be an object.")
@@ -1415,7 +1415,7 @@ func (v *Vm) delegateCall(it, next Value, kind uint8, received Value, noArg bool
 		}
 		mr := v.getProp(it.Obj(), v.Atoms.Intern(requestName(kind)), it)
 		if mr.IsErr {
-			return UndefValue(), false, &mr.Err
+			return UndefValue(), false, thrownRef(mr.Err)
 		}
 		m = mr.Value
 		if kind != ReqNext && (m.Kind == KindUndef || m.Kind == KindNull) {
@@ -1437,7 +1437,7 @@ func (v *Vm) delegateCall(it, next Value, kind uint8, received Value, noArg bool
 	}
 	res := v.Call(m, it, args)
 	if res.IsErr {
-		return UndefValue(), false, &res.Err
+		return UndefValue(), false, thrownRef(res.Err)
 	}
 	return res.Value, false, nil
 }
@@ -1458,6 +1458,11 @@ func (v *Vm) callsClosure(f Value) bool {
 	return false
 }
 
+// thrownRef returns a pointer to a copy of thrown value e. Returning the
+// address of a Res's Err would move every such Res to the heap, error or not;
+// copying first keeps the allocation on the error path.
+func thrownRef(e Value) *Value { return &e }
+
 // iterResultParts reads the value and done flag of result r of request
 // kind, which must be an object, through any getters.
 func (v *Vm) iterResultParts(r Value, kind uint8) (val Value, done bool, errVal *Value) {
@@ -1470,11 +1475,11 @@ func (v *Vm) iterResultParts(r Value, kind uint8) (val Value, done bool, errVal 
 	// Read done, then value.
 	d := v.getCalling(r.Obj(), v.Names.Done, r)
 	if d.IsErr {
-		return UndefValue(), false, &d.Err
+		return UndefValue(), false, thrownRef(d.Err)
 	}
 	vr := v.getCalling(r.Obj(), v.Names.Value, r)
 	if vr.IsErr {
-		return UndefValue(), false, &vr.Err
+		return UndefValue(), false, thrownRef(vr.Err)
 	}
 	return vr.Value, v.truthy(d.Value), nil
 }
