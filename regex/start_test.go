@@ -7,6 +7,7 @@ import (
 )
 
 // TestStartSetSkipsOnlyNonStarts checks that searching with the start set
+// and the input start anchor
 // finds the same match, groups included, as trying every position, over
 // patterns that exercise each node kind and inputs mixing ASCII, other BMP
 // text, surrogate pairs and lone surrogates.
@@ -21,6 +22,7 @@ func TestStartSetSkipsOnlyNonStarts(t *testing.T) {
 		{`[\q{abc|d}]`, "v"}, {`[\q{abc|}]x`, "v"}, {`[\q{AB}]`, "iv"}, {`(?i:a)b`, ""},
 		{`x*`, ""}, {`(?:)`, ""}, {`$`, ""}, {`\uD83D`, ""}, {`\uDE00`, ""},
 		{`\uD83D`, "u"}, {`[\uD800-\uDFFF]`, ""}, {`(?<n>b)c`, ""}, {`b`, "y"},
+		{`^b`, ""}, {`^`, "g"}, {`^ab|^c`, ""}, {`(^a|^b)c`, "y"}, {`^b|c`, ""},
 	}
 	alphabet := []string{"a", "b", "c", "d", "x", "y", "i", "d=", "1", " ", "\n", "é", "É", "ü", "K", "K", "ſ", "😀", "\xed\xa0\xbd", "\xed\xb8\x80"}
 	rng := rand.New(rand.NewPCG(1, 2))
@@ -39,7 +41,7 @@ func TestStartSetSkipsOnlyNonStarts(t *testing.T) {
 			t.Fatalf("compile /%s/%s: %v", p.pattern, p.flags, err)
 		}
 		all, _, _ := compileUncached(p.pattern, p.flags)
-		all.prog.start = startSet{any: true}
+		all.prog.start, all.prog.inputStart = startSet{any: true}, false
 		for _, in := range inputs {
 			u := testUnits(in)
 			for start := 0; start <= len(u); start++ {

@@ -89,6 +89,9 @@ type program struct {
 	names []string
 	// start is the set of code units a match can begin with; see startSet.
 	start startSet
+	// inputStart marks a pattern whose every match begins with a ^ that is
+	// not multiline, so a match can only begin at the start of the input.
+	inputStart bool
 	// spare is a matcher a finished search left for the next one, so a
 	// search loop such as matchAll reuses its backtrack stack, loop and group
 	// arrays. A search takes it with Swap, so searches running at once never
@@ -116,6 +119,7 @@ func emitProgram(root *node, flags parseFlags) *program {
 	// Emit the tree into a reused scratch slice.
 	e := &emitter{flags: flags}
 	e.prog.start = newStartSet(root)
+	e.prog.inputStart = beginsAtInputStart(root)
 	scratch := insnScratch.Get().(*[]insn)
 	e.prog.insns = (*scratch)[:0]
 	e.emit(root)

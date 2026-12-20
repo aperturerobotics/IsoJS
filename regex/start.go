@@ -141,3 +141,21 @@ func (s *startSet) next(in *input, pos int) int {
 	}
 	return -1
 }
+
+// beginsAtInputStart reports whether every match of n begins with a ^ that
+// is not multiline. Such an assertion holds only where no unit lies to the
+// left, so a search tries the program at the start of the input alone.
+// Lookarounds are not entered, since the root's first element decides.
+func beginsAtInputStart(n *node) bool {
+	switch n.kind {
+	case nStartOfLine:
+		return !n.multiline
+	case nCat:
+		return len(n.kids) != 0 && beginsAtInputStart(n.kids[0])
+	case nCapture:
+		return beginsAtInputStart(n.kids[0])
+	case nAlt:
+		return beginsAtInputStart(n.kids[0]) && beginsAtInputStart(n.kids[1])
+	}
+	return false
+}

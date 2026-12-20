@@ -527,6 +527,15 @@ func (m *matcher) find(start int, anchored bool) (int, int, bool) {
 	// whose unit can begin a match.
 	pos := start
 	skip := !anchored && !m.prog.start.any
+
+	// A pattern that begins with a ^ that is not multiline can match only
+	// where no unit lies to the left, so try that position once.
+	if m.prog.inputStart {
+		if _, _, present := m.in.nextLeft(pos); present {
+			return 0, 0, false
+		}
+		anchored, skip = true, false
+	}
 	for {
 		if skip {
 			if pos = m.prog.start.next(m.in, pos); pos < 0 {
