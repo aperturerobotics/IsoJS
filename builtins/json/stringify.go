@@ -612,9 +612,15 @@ func arrayItem(v *jsvm.Vm, id jsvm.Id, i int) jsvm.Value {
 // newline starts an indented line when indenting.
 func (w *walker) newline(gap string) {
 	if w.opts.indent != "" {
-		w.out.WriteByte('\n')
-		w.out.WriteString(gap)
+		w.indentLine(gap)
 	}
+}
+
+// indentLine writes a line break and gap, newline's indented path, out of
+// line so the unindented check inlines into each writer.
+func (w *walker) indentLine(gap string) {
+	w.out.WriteByte('\n')
+	w.out.WriteString(gap)
 }
 
 // writeFields writes an object's members, leaving out those with no JSON form.
