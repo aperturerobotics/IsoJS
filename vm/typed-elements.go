@@ -106,6 +106,8 @@ func (v *Vm) typedNum(b *BytesView, idx int) (float64, bool) {
 // element, which allocates, and any other key report false for
 // execGetElem to decide. Like keyLeaf it is a small leaf the hot loop calls
 // with no program code run.
+//
+//go:noinline
 func (v *Vm) typedElemLeaf(o *Value, key float64) bool {
 	// Only a numeric view at an integer index answers.
 	b := typedView(v.Heap.Get(o.Obj()))
@@ -157,6 +159,8 @@ func (v *Vm) typedElemRead(id Id, obj *Obj, key float64) *Value {
 // typed array in objVal, as typedSet writes it, and reports true; any other
 // object, a BigInt view, another value kind or another key report false for
 // execSetElem to decide. A number converts without running program code.
+//
+//go:noinline
 func (v *Vm) typedWriteLeaf(objVal *Value, key float64, val *Value) bool {
 	// Only a number written to a numeric view at an in range index.
 	if objVal.Kind != KindObj || val.Kind != KindNum {
