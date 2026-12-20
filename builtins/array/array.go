@@ -1451,50 +1451,61 @@ func sortDefault(v *vm.VM, defined []vm.Value, method string) ([]vm.Value, error
 		allNumeric = allNumeric && (p.Kind == vm.KindNum || p.Kind == vm.KindBig)
 	}
 
-	// Numbers and BigInts sort by value, NaN last.
-	type pair struct {
-		val  vm.Value
-		prim vm.Value
-		key  string
-	}
-	pairs := make([]pair, len(defined))
-	for i := range defined {
-		pairs[i] = pair{val: defined[i], prim: prims[i]}
+	// Sort a permutation of indexes, not the values: the sort moves a
+	// word per swap and no pointers, so it needs no write barrier. Ties
+	// break by index, which keeps the order stable under an unstable sort.
+	order := make([]int, len(defined))
+	for i := range order {
+		order[i] = i
 	}
 	values := func() []vm.Value {
-		for i, p := range pairs {
-			defined[i] = p.val
+		sorted := make([]vm.Value, len(order))
+		for i, j := range order {
+			sorted[i] = defined[j]
 		}
-		return defined
+		return sorted
 	}
+
+	// Numbers and BigInts sort by value, NaN last.
 	if allNum || allNumeric {
-		sortDefaultFuel(v, &c, len(pairs))
+		sortDefaultFuel(v, &c, len(order))
 		isNaN := func(p vm.Value) bool { return p.Kind == vm.KindNum && math.IsNaN(p.Num) }
-		slices.SortStableFunc(pairs, func(a, b pair) int {
-			switch an, bn := isNaN(a.prim), isNaN(b.prim); {
+		slices.SortFunc(order, func(a, b int) int {
+			// Order by value with NaN last, then by index.
+			pa, pb := prims[a], prims[b]
+			switch an, bn := isNaN(pa), isNaN(pb); {
 			case an && bn:
-				return 0
+				return a - b
 			case an:
 				return 1
 			case bn:
 				return -1
 			}
-			return v.CompareNumeric(a.prim, b.prim)
+			if c := v.CompareNumeric(pa, pb); c != 0 {
+				return c
+			}
+			return a - b
 		})
 		return values(), nil
 	}
 
 	// Anything else sorts by its string's UTF-16 code units, which differs
 	// from UTF-8 byte order for supplementary-plane characters.
-	for i := range pairs {
-		s, err := v.ToString(pairs[i].prim)
+	keys := make([]string, len(prims))
+	for i, p := range prims {
+		s, err := v.ToString(p)
 		if err != nil {
 			return nil, err
 		}
-		pairs[i].key = s
+		keys[i] = s
 	}
-	sortDefaultFuel(v, &c, len(pairs))
-	slices.SortStableFunc(pairs, func(a, b pair) int { return vm.CompareUnits(a.key, b.key) })
+	sortDefaultFuel(v, &c, len(order))
+	slices.SortFunc(order, func(a, b int) int {
+		if c := vm.CompareUnits(keys[a], keys[b]); c != 0 {
+			return c
+		}
+		return a - b
+	})
 	return values(), nil
 }
 
