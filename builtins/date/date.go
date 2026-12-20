@@ -1,7 +1,6 @@
 package date
 
 import (
-	"fmt"
 	"math"
 	"time"
 )
@@ -291,29 +290,65 @@ func utc(t float64, clock ClockProvider) float64 {
 
 // ---------- formatting ----------
 
-func yearText(y int64) string {
-	if y < 0 {
-		return fmt.Sprintf("-%04d", -y)
+// appendPad appends the decimal digits of a non negative n, zero padded on
+// the left to at least width digits, matching fmt's %0*d for n >= 0.
+func appendPad(b []byte, n int64, width int) []byte {
+	// Write digits right to left into a fixed buffer, then pad.
+	var d [20]byte
+	i := len(d)
+	for {
+		i--
+		d[i] = byte('0' + n%10)
+		n /= 10
+		if n == 0 {
+			break
+		}
 	}
-	return fmt.Sprintf("%04d", y)
+
+	// Pad with zeros up to width and copy the digits.
+	for pad := width - (len(d) - i); pad > 0; pad-- {
+		b = append(b, '0')
+	}
+	return append(b, d[i:]...)
+}
+
+// appendYear appends a year as at least four digits, with a leading minus
+// for negative years, as toUTCString and toDateString print it.
+func appendYear(b []byte, y int64) []byte {
+	if y < 0 {
+		return appendPad(append(b, '-'), -y, 4)
+	}
+	return appendPad(b, y, 4)
+}
+
+// AppendISOString appends a finite timestamp as an ECMAScript ISO-8601 UTC
+// string, using a signed six digit year outside 0000..9999.
+func AppendISOString(b []byte, t float64) []byte {
+	// Write the year, signed and widened outside the four digit range.
+	f := fields(t)
+	switch {
+	case f.year >= 0 && f.year <= 9999:
+		b = appendPad(b, f.year, 4)
+	case f.year < 0:
+		b = appendPad(append(b, '-'), -f.year, 6)
+	default:
+		b = appendPad(append(b, '+'), f.year, 6)
+	}
+
+	// Write the date, the time and the millisecond fraction.
+	b = appendPad(append(b, '-'), f.month+1, 2)
+	b = appendPad(append(b, '-'), f.date, 2)
+	b = appendPad(append(b, 'T'), f.hours, 2)
+	b = appendPad(append(b, ':'), f.minutes, 2)
+	b = appendPad(append(b, ':'), f.seconds, 2)
+	b = appendPad(append(b, '.'), f.ms, 3)
+	return append(b, 'Z')
 }
 
 // ISOString formats a finite timestamp as an ECMAScript ISO-8601 UTC string.
 func ISOString(t float64) string {
-	f := fields(t)
-	var year string
-	switch {
-	case f.year >= 0 && f.year <= 9999:
-		year = fmt.Sprintf("%04d", f.year)
-	case f.year < 0:
-		year = fmt.Sprintf("-%06d", -f.year)
-	default:
-		year = fmt.Sprintf("+%06d", f.year)
-	}
-	return fmt.Sprintf(
-		"%s-%02d-%02dT%02d:%02d:%02d.%03dZ",
-		year, f.month+1, f.date, f.hours, f.minutes, f.seconds, f.ms,
-	)
+	var buf [32]byte
+	return string(AppendISOString(buf[:0], t))
 }
 
 // Display returns the deterministic string form of a Date time value: ISO-8601 in UTC, or "Invalid Date".
@@ -326,18 +361,29 @@ func Display(t float64) string {
 
 // utcString formats a finite timestamp in RFC 2822 / Date.prototype.toUTCString format.
 func utcString(t float64) string {
+	// Write the "Www, DD Mmm YYYY" date into a stack buffer.
 	f := fields(t)
-	return fmt.Sprintf(
-		"%s, %02d %s %s %02d:%02d:%02d GMT",
-		dayNames[f.weekday], f.date, months[f.month], yearText(f.year),
-		f.hours, f.minutes, f.seconds,
-	)
+	var buf [40]byte
+	b := append(buf[:0], dayNames[f.weekday]...)
+	b = appendPad(append(b, ", "...), f.date, 2)
+	b = append(append(append(b, ' '), months[f.month]...), ' ')
+	b = appendYear(b, f.year)
+
+	// Write the time of day in UTC.
+	b = appendPad(append(b, ' '), f.hours, 2)
+	b = appendPad(append(b, ':'), f.minutes, 2)
+	b = appendPad(append(b, ':'), f.seconds, 2)
+	return string(append(b, " GMT"...))
 }
 
 // dateString formats the local calendar date for Date.prototype.toDateString.
 func dateString(t float64, clock ClockProvider) string {
+	// Write "Www Mmm DD YYYY" into a stack buffer.
 	f := fields(localTime(t, clock))
-	return fmt.Sprintf("%s %s %02d %s", dayNames[f.weekday], months[f.month], f.date, yearText(f.year))
+	var buf [32]byte
+	b := append(append(append(buf[:0], dayNames[f.weekday]...), ' '), months[f.month]...)
+	b = appendPad(append(b, ' '), f.date, 2)
+	return string(appendYear(append(b, ' '), f.year))
 }
 
 func zoneName(designation string, offset float64) string {
@@ -366,10 +412,19 @@ func timeString(t float64, clock ClockProvider) string {
 		sign = '-'
 		absMins = -mins
 	}
-	return fmt.Sprintf(
-		"%02d:%02d:%02d GMT%c%02d%02d (%s)",
-		f.hours, f.minutes, f.seconds, sign, absMins/60, absMins%60, zoneName(designation, offset),
-	)
+
+	// Write the local time of day into a stack buffer.
+	var buf [64]byte
+	b := appendPad(buf[:0], f.hours, 2)
+	b = appendPad(append(b, ':'), f.minutes, 2)
+	b = appendPad(append(b, ':'), f.seconds, 2)
+
+	// Write the offset as GMT+hhmm and the zone name.
+	b = append(append(b, " GMT"...), byte(sign))
+	b = appendPad(b, absMins/60, 2)
+	b = appendPad(b, absMins%60, 2)
+	b = append(append(append(b, " ("...), zoneName(designation, offset)...), ')')
+	return string(b)
 }
 
 // ---------- built-ins ----------
