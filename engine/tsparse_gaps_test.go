@@ -27,6 +27,8 @@ func TestAllowCircularRegExpSnapshotAndGlobalThis(t *testing.T) {
 		DefineGlobalThis: true,
 		Limits:           vm.Limits{AllowCircular: true},
 	})
+	s1.SetGlobal("require", vm.UndefValue())
+	s1.SetGlobal("Buffer", vm.UndefValue())
 	if _, err := s1.EvalRawContext(ctx, `
 		const parent = { name: "root" };
 		const child = { name: "leaf", parent };
@@ -64,11 +66,13 @@ func TestAllowCircularRegExpSnapshotAndGlobalThis(t *testing.T) {
 			[1, 2, 3].slice(1).join(":"),
 			"hello".slice(1, 4),
 			Array.prototype.slice.call(new Uint8Array([4, 5, 6]), 1).join(":"),
+			typeof require,
+			typeof Buffer,
 		].join(","));
 	`); err != nil {
 		t.Fatalf("s2 eval after RestoreSnapshot failed: %v", err)
 	}
-	if got, want := strings.TrimSpace(out2.String()), "root,34,11,true,2:3,ell,5:6"; got != want {
+	if got, want := strings.TrimSpace(out2.String()), "root,34,11,true,2:3,ell,5:6,undefined,undefined"; got != want {
 		t.Fatalf("restored output = %q, want %q", got, want)
 	}
 

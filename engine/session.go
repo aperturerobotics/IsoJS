@@ -38,6 +38,9 @@ func (s *Session) SetGlobal(name string, val vm.Value) {
 	a := s.vm.Atoms.Intern(name)
 	s.vm.GlobalMap[a] = val
 	s.vars[name] = val
+	if s.vm.GlobalObj != vm.NoID {
+		s.vm.Define(s.vm.GlobalObj, a, val)
+	}
 }
 
 // VarNames returns the names of user-defined bindings in the session.
