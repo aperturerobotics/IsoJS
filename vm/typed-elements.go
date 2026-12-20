@@ -105,68 +105,14 @@ func (v *Vm) typedNum(b *BytesView, idx int) (float64, bool) {
 // integer index and the element is a number; any other object, a BigInt
 // element, which allocates, and any other key report false for
 // execGetElem to decide. Like keyLeaf it is a small leaf the hot loop calls
-// with no program code run.
+// with no program code run. It decodes the element itself rather than
+// through typedNum, which is too large to inline, so a Uint8 element reads
+// with no further call and any other with only ReadElem.
 //
 //go:noinline
 func (v *Vm) typedElemLeaf(o *Value, key float64) bool {
-	// Only a numeric view at an integer index answers.
+	// Only a numeric view at an in range integer index answers.
 	b := typedView(v.Heap.Get(o.Obj()))
-	if b == nil || b.Elem >= BytesElemBigInt64 {
-		return false
-	}
-	idx, ok := FastIndex(key)
-	if !ok {
-		return false
-	}
-
-	// The element decodes in place, or the index is out of range.
-	n, ok := v.typedNum(b, idx)
-	if !ok {
-		return false
-	}
-	*o = NumValue(n)
-	return true
-}
-
-// typedElemRead decodes the numeric element key of the typed array obj, whose
-// id is id, into v.elemRead and returns it, or returns nil for any other
-// object, a BigInt view or a key out of range, for execGetElem to decide.
-// arrayElem calls it for every object that is not an array, so runFrames
-// reads a typed element through the call it already makes: a second call
-// there grew runFrames and cost record_reads 2 to 7 percent in cycles through
-// code layout alone.
-//
-//go:noinline
-func (v *Vm) typedElemRead(id Id, obj *Obj, key float64) *Value {
-	// Only a numeric view at an in range index answers.
-	b := typedView(obj)
-	if b == nil || b.Elem >= BytesElemBigInt64 {
-		return nil
-	}
-	idx, ok := FastIndex(key)
-	if !ok {
-		return nil
-	}
-	n, ok := v.typedNum(b, idx)
-	if !ok {
-		return nil
-	}
-	v.elemRead = NumValue(n)
-	return &v.elemRead
-}
-
-// typedWriteLeaf writes the number val over the in range element key of the
-// typed array in objVal, as typedSet writes it, and reports true; any other
-// object, a BigInt view, another value kind or another key report false for
-// execSetElem to decide. A number converts without running program code.
-//
-//go:noinline
-func (v *Vm) typedWriteLeaf(objVal *Value, key float64, val *Value) bool {
-	// Only a number written to a numeric view at an in range index.
-	if objVal.Kind != KindObj || val.Kind != KindNum {
-		return false
-	}
-	b := typedView(v.Heap.Get(objVal.Obj()))
 	if b == nil || b.Elem >= BytesElemBigInt64 {
 		return false
 	}
@@ -174,7 +120,60 @@ func (v *Vm) typedWriteLeaf(objVal *Value, key float64, val *Value) bool {
 	if !ok || idx >= b.Len {
 		return false
 	}
-	v.typedPutNum(b, idx, val.Num)
+
+	// A Uint8 view, the common case Node Buffers share, skips the width
+	// switch; an element past the end of the storage does not answer.
+	buf := b.storage(&v.Heap)
+	if b.Elem == BytesElemUint8 {
+		pos := b.Start + idx
+		if pos >= len(buf) {
+			return false
+		}
+		*o = NumValue(float64(buf[pos]))
+		return true
+	}
+	size := ElemSize(b.Elem)
+	pos := b.Start + idx*size
+	if pos+size > len(buf) {
+		return false
+	}
+	*o = NumValue(ReadElem(b.Elem, buf[pos:]))
+	return true
+}
+
+// typedPut writes the number n over the in range element key of the typed
+// array obj, as typedSet writes it, and reports true; any other object, a
+// BigInt view or another key report false for execSetElem to decide. A
+// number converts without running program code. elemWriteLeaf calls it for
+// every number written to an object that is not an unrestricted array. It
+// encodes the element itself rather than through typedPutNum, which is too
+// large to inline.
+//
+//go:noinline
+func (v *Vm) typedPut(obj *Obj, key float64, n float64) bool {
+	// Only a numeric view at an in range integer index.
+	b := typedView(obj)
+	if b == nil || b.Elem >= BytesElemBigInt64 {
+		return false
+	}
+	idx, ok := FastIndex(key)
+	if !ok || idx >= b.Len {
+		return false
+	}
+
+	// A Uint8 view, the common case Node Buffers share, skips the width
+	// switch; an element past the end of the storage writes nothing.
+	buf := b.storage(&v.Heap)
+	if b.Elem == BytesElemUint8 {
+		if pos := b.Start + idx; pos < len(buf) {
+			buf[pos] = ToU8(n)
+		}
+		return true
+	}
+	size := ElemSize(b.Elem)
+	if pos := b.Start + idx*size; pos+size <= len(buf) {
+		WriteElem(b.Elem, n, buf[pos:])
+	}
 	return true
 }
 

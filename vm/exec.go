@@ -3572,8 +3572,10 @@ func (v *Vm) keyKept(o, k *Value) bool {
 // element fast path writes it, or reports false for execSetElem to decide.
 // A non-object value needs neither the circularity check nor the Contained
 // mark, and an in range write neither grows the array nor reads the chain.
-// It calls nothing, so it runs without a stack frame; its callers try
-// typedWriteLeaf when it reports false.
+// A number written to a typed array goes on to typedPut, so the hot loop
+// makes one call per element write: a second call there for the typed
+// write cost zq_typed 3.2 percent in cycles, more than the stack frame the
+// typedPut call gives this leaf.
 //
 //go:noinline
 func (v *Vm) elemWriteLeaf(objVal *Value, key float64, val *Value) bool {
@@ -3583,7 +3585,8 @@ func (v *Vm) elemWriteLeaf(objVal *Value, key float64, val *Value) bool {
 	}
 	obj := v.Heap.Get(objVal.Obj())
 	if obj.Kind != ObjArray || obj.Flags&(FlagFrozen|FlagNonExtensible|FlagSparse) != 0 {
-		return false
+		// A typed array takes only a number here.
+		return obj.Kind == ObjBytes && val.Kind == KindNum && v.typedPut(obj, key, val.Num)
 	}
 
 	// Write an in range slot, a hole included, as execSetElem does.
@@ -3643,7 +3646,7 @@ func (v *Vm) elemLeaf(code OpCode) bool {
 
 	// A write leaves its value in place of the receiver and key, or drops
 	// all three.
-	if k := &v.Stack[n-2]; k.Kind != KindNum || !(v.elemWriteLeaf(&v.Stack[n-3], k.Num, &v.Stack[n-1]) || v.typedWriteLeaf(&v.Stack[n-3], k.Num, &v.Stack[n-1])) {
+	if k := &v.Stack[n-2]; k.Kind != KindNum || !v.elemWriteLeaf(&v.Stack[n-3], k.Num, &v.Stack[n-1]) {
 		return false
 	}
 	if code == OpSetElem {
@@ -3731,9 +3734,19 @@ func (v *Vm) arrayElem(objVal *Value, key float64) *Value {
 	if objVal.Kind != KindObj {
 		return nil
 	}
+
+	// A typed array decodes its numeric element into v.elemRead through
+	// typedElemLeaf, so runFrames reads it through the call it already
+	// makes: a second call there grew runFrames and cost record_reads 2 to
+	// 7 percent in cycles through code layout alone.
 	obj := v.Heap.Get(objVal.Obj())
 	if obj.Kind != ObjArray && obj.Kind != ObjArguments {
-		return v.typedElemRead(objVal.Obj(), obj, key)
+		p := &v.elemRead
+		*p = *objVal
+		if !v.typedElemLeaf(p, key) {
+			return nil
+		}
+		return p
 	}
 
 	// Read an in-range, present element; a hole reads through the chain.
