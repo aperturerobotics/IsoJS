@@ -96,6 +96,10 @@ type Limits struct {
 	// Collect lets the VM reclaim unreachable objects and strings at safe
 	// points (see collect.go). It takes effect only inside HostSafe.
 	Collect bool
+	// AllowCircular disables the acyclic data-graph check on object and array
+	// writes (vm/circular.go) for workloads such as AST binders that store
+	// parent back-references. Defaults to false.
+	AllowCircular bool
 }
 
 // Default limit values for DefaultLimits.

@@ -29,6 +29,10 @@ type SessionConfig struct {
 	//
 	// Deprecated: isojs never defines globalThis.
 	OmitGlobalThis bool
+	// DefineGlobalThis installs a persistent globalThis object on the session
+	// when true, for standard-JS bundles (such as the TypeScript compiler)
+	// that publish exports onto globalThis. Defaults to false.
+	DefineGlobalThis bool
 }
 
 type asyncSettlement struct {
@@ -58,6 +62,9 @@ func NewSessionWithConfig(cfg SessionConfig) *Session {
 		natives:      make(map[string]vm.NativeFn),
 	}
 	v.AddRoots(s.roots)
+	if cfg.DefineGlobalThis {
+		s.SetGlobal("globalThis", vm.ObjValue(v.NewObject()))
+	}
 	return s
 }
 

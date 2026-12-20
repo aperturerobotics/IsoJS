@@ -132,6 +132,28 @@ func newLiveRegExp(v *jsvm.Vm, pattern, flags string) (jsvm.Value, error) {
 	return compileLiveRegExp(v, pattern, flags, "")
 }
 
+// JSRegExpSnapshot returns the pattern, canonical flags, and lastIndex for VM
+// snapshot serialization.
+func (r *liveRegExp) JSRegExpSnapshot() (source, flags string, lastIndex float64) {
+	return vmText(r.pattern), r.flags, r.lastIndex
+}
+
+// restoreLiveRegExp recompiles a snapshotted RegExp payload without allocating
+// a temporary VM heap slot.
+func restoreLiveRegExp(pattern, flags string, lastIndex float64) (any, error) {
+	wp := wtfText(pattern)
+	re, canonical, err := regex.Compile(wp, flags)
+	if err != nil {
+		return nil, err
+	}
+	return &liveRegExp{
+		re:        re,
+		pattern:   wp,
+		flags:     canonical,
+		lastIndex: lastIndex,
+	}, nil
+}
+
 // regexpEscapeHint ends psychoscript's invalid pattern messages.
 const regexpEscapeHint = "To match special characters like ( ) [ ] { } + * ? . literally, " +
 	"escape them with a backslash (e.g. \"\\\\(\") or test for them with String.includes instead."
@@ -174,6 +196,7 @@ func installLiveRegExp(v *jsvm.Vm) {
 	// Register the factory and constructor, then the accessors and methods in
 	// psychoscript's regexp::setup order, which fixes the prototype's key order.
 	v.RegExpFactory = newLiveRegExp
+	v.RegExpRestore = restoreLiveRegExp
 	rp := v.Realm.RegExpProto
 	ctor := v.Ctor("RegExp", 2, lRegExpCtor, rp, jsvm.UndefVal())
 	v.Methods(ctor.Obj(), []jsvm.MethodSpec{{Name: "escape", Length: 1, Fn: lRegExpEscape, BorrowsArgs: true}})

@@ -47,7 +47,7 @@ func (v *Vm) RejectCircular(container Id, val Value, label string) error {
 
 // rejectCircular is RejectCircular returning the error value.
 func (v *Vm) rejectCircular(container Id, val Value, label string) *Value {
-	if val.Kind != KindObj {
+	if v.Limits.AllowCircular || val.Kind != KindObj {
 		return nil
 	}
 	if val.Obj() == container || (v.Heap.Get(container).Contained && v.reachesContainer(container, val.Obj())) {

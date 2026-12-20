@@ -173,6 +173,17 @@ type snapObj struct {
 	Bytes *BytesView
 	// Date is an ObjDate's time value.
 	Date float64
+	// RegExp is a RegExp object's pattern, flags, and lastIndex, or nil.
+	RegExp *snapRegExp
+}
+
+type snapRegExp struct {
+	// Source is the pattern source text.
+	Source string
+	// Flags is the canonical flag string.
+	Flags string
+	// LastIndex is the saved lastIndex slot value.
+	LastIndex float64
 }
 
 type snapProto struct {
@@ -455,6 +466,10 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 		if d, ok := o.Data().(*DateData); ok && o.Kind == ObjDate {
 			so.Date = d.Time
 		}
+		if re, ok := o.Data().(RegExpSnapshotted); ok {
+			src, flags, lastIdx := re.JSRegExpSnapshot()
+			so.RegExp = &snapRegExp{Source: src, Flags: flags, LastIndex: lastIdx}
+		}
 		if o.Table() != nil && o.Table().Live > 0 {
 			so.Table = make([]snapMapEntry, 0, o.Table().Live)
 			for _, e := range o.Table().LiveEntries() {
@@ -734,6 +749,13 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 		}
 		if so.Kind == ObjDate {
 			o.SetData(&DateData{Time: so.Date})
+		}
+		if so.RegExp != nil && v.RegExpRestore != nil {
+			reData, err := v.RegExpRestore(so.RegExp.Source, so.RegExp.Flags, so.RegExp.LastIndex)
+			if err != nil {
+				return fmt.Errorf("restore regexp %q/%s: %w", so.RegExp.Source, so.RegExp.Flags, err)
+			}
+			o.SetData(reData)
 		}
 		if so.Kind == ObjMap || so.Kind == ObjSet || so.Kind == ObjWeakMap || so.Kind == ObjWeakSet {
 			tbl := NewOrderedMap()

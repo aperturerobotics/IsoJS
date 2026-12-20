@@ -24,6 +24,7 @@ var markDecided = map[string]string{
 	"argSlab":        "carved argument blocks; a frame's Extra or a native above the safe depth holds each",
 	"Realm":          "root: every Id field and BytesProtos",
 	"RegExpFactory":  "Go function",
+	"RegExpRestore":  "Go function",
 	"TypedGet":       "Go function",
 	"TypedSet":       "Go function",
 	"BuiltinText":    "Go function",

@@ -277,6 +277,8 @@ type Vm struct {
 	// The RegExp built-in owns the pattern engine and sets it at install; a
 	// VM without it rejects every regular expression.
 	RegExpFactory func(v *Vm, pattern, flags string) (Value, error)
+	// RegExpRestore recompiles a snapshotted RegExp payload during RestoreSnapshot.
+	RegExpRestore func(pattern, flags string, lastIndex float64) (any, error)
 	// TypedGet reads in-range element idx of typed array id. The bytes
 	// built-in owns the element codec and sets it at install; see
 	// typed-elements.go.

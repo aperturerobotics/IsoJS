@@ -1,0 +1,71 @@
+package engine_test
+
+import (
+	"bytes"
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/aperturerobotics/isojs/engine"
+	"github.com/aperturerobotics/isojs/vm"
+)
+
+func TestAllowCircularRegExpSnapshotAndGlobalThis(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Default session still rejects circular object assignment.
+	var defOut bytes.Buffer
+	defSess := engine.NewSessionWithConfig(engine.SessionConfig{Stdout: &defOut})
+	if _, err := defSess.EvalRawContext(ctx, `const a = {}; a.self = a;`); err == nil || !strings.Contains(err.Error(), "contains a circular value") {
+		t.Fatalf("default session should reject circular object, got err=%v", err)
+	}
+
+	// 2. AllowCircular + DefineGlobalThis + RegExp survive SaveSnapshot/RestoreSnapshot.
+	var out1 bytes.Buffer
+	s1 := engine.NewSessionWithConfig(engine.SessionConfig{
+		Stdout:           &out1,
+		DefineGlobalThis: true,
+		Limits:           vm.Limits{AllowCircular: true},
+	})
+	if _, err := s1.EvalRawContext(ctx, `
+		const parent = { name: "root" };
+		const child = { name: "leaf", parent };
+		parent.child = child;
+		globalThis.tree = parent;
+		const re = /foo(\d+)/g;
+		re.exec("foo12 foo34");
+		globalThis.re = re;
+		globalThis.reNoFlags = /^hello$/i;
+	`); err != nil {
+		t.Fatalf("s1 setup failed: %v", err)
+	}
+
+	blob, err := s1.SaveSnapshot()
+	if err != nil {
+		t.Fatalf("SaveSnapshot failed: %v", err)
+	}
+
+	var out2 bytes.Buffer
+	s2 := engine.NewSessionWithConfig(engine.SessionConfig{
+		Stdout:           &out2,
+		DefineGlobalThis: true,
+		Limits:           vm.Limits{AllowCircular: true},
+	})
+	if err := s2.RestoreSnapshot(blob); err != nil {
+		t.Fatalf("RestoreSnapshot failed: %v", err)
+	}
+	if _, err := s2.EvalRawContext(ctx, `
+		const m = globalThis.re.exec("foo12 foo34");
+		console.log([
+			globalThis.tree.child.parent.name,
+			m ? m[1] : "nil",
+			globalThis.re.lastIndex,
+			globalThis.reNoFlags.test("HELLO"),
+		].join(","));
+	`); err != nil {
+		t.Fatalf("s2 eval after RestoreSnapshot failed: %v", err)
+	}
+	if got, want := strings.TrimSpace(out2.String()), "root,34,11,true"; got != want {
+		t.Fatalf("restored output = %q, want %q", got, want)
+	}
+}

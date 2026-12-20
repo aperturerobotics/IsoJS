@@ -139,3 +139,9 @@ type Cloned interface {
 	// payload, with none of the original's own properties.
 	JSClone(v *Vm) Value
 }
+
+// RegExpSnapshotted is implemented by a RegExp object's Data payload so
+// SaveSnapshot preserves its pattern, flags, and lastIndex across snapshots.
+type RegExpSnapshotted interface {
+	JSRegExpSnapshot() (source, flags string, lastIndex float64)
+}
