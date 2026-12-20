@@ -42,7 +42,11 @@ func (v *Vm) canConstruct(f Value) bool {
 	obj := v.Heap.Get(f.Obj())
 	switch obj.Kind {
 	case ObjClosure:
-		return obj.Closure() != nil && obj.Closure().Proto.IsCtor
+		if obj.Closure() == nil {
+			return false
+		}
+		p := obj.Closure().Proto
+		return p.IsCtor || (v.Limits.AllowFunctionConstructors && !p.IsArrow && !p.IsAsync && !p.IsGen)
 	case ObjNative:
 		return obj.Flags&FlagConstructor != 0
 	}

@@ -100,6 +100,10 @@ type Limits struct {
 	// writes (vm/circular.go) for workloads such as AST binders that store
 	// parent back-references. Defaults to false.
 	AllowCircular bool
+	// AllowFunctionConstructors permits constructing non-arrow regular functions
+	// with `new fn(...)` (standard ES5 [[Construct]]), for bundles such as the
+	// TypeScript compiler that construct plain functions. Defaults to false.
+	AllowFunctionConstructors bool
 }
 
 // Default limit values for DefaultLimits.

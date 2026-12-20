@@ -68,4 +68,21 @@ func TestAllowCircularRegExpSnapshotAndGlobalThis(t *testing.T) {
 	if got, want := strings.TrimSpace(out2.String()), "root,34,11,true"; got != want {
 		t.Fatalf("restored output = %q, want %q", got, want)
 	}
+
+	// 3. AllowFunctionConstructors enables `new fn(...)` for non-arrow functions.
+	var out3 bytes.Buffer
+	s3 := engine.NewSessionWithConfig(engine.SessionConfig{
+		Stdout: &out3,
+		Limits: vm.Limits{AllowFunctionConstructors: true},
+	})
+	if _, err := s3.EvalRawContext(ctx, `
+		function Box(x) { this.x = x; }
+		const b = new Box(42);
+		console.log(b.x);
+	`); err != nil {
+		t.Fatalf("AllowFunctionConstructors failed: %v", err)
+	}
+	if got, want := strings.TrimSpace(out3.String()), "42"; got != want {
+		t.Fatalf("AllowFunctionConstructors output = %q, want %q", got, want)
+	}
 }

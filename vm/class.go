@@ -131,6 +131,22 @@ func (v *Vm) construct(f Value, args []Value) Res {
 		}
 		return r
 	}
+	if o := v.Heap.Get(f.Obj()); o.Kind == ObjClosure {
+		proto := v.Realm.ObjectProto
+		if pVal, ok := o.Props.Get(v.Names.Prototype); ok && pVal.Value.Kind == KindObj {
+			proto = pVal.Value.Obj()
+		}
+		instID, _ := v.newObject(proto, ObjOrdinary)
+		inst := ObjValue(instID)
+		r := v.Call(f, inst, args)
+		if r.IsErr {
+			return r
+		}
+		if r.Value.Kind == KindObj {
+			return r
+		}
+		return Res{Value: inst}
+	}
 	if o := v.Heap.Get(f.Obj()); o.Kind == ObjNative {
 		return v.callNativeUncounted(o.Native(), f.Obj(), UninitValue(), args)
 	}
