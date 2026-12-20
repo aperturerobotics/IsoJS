@@ -124,14 +124,18 @@ func (v *Vm) stepEntriesPair(at int) (Value, bool) {
 }
 
 // entriesLoopStep takes the for-of back edge f last fetched when its record
-// is an entries record (stepEntries), and reports whether it did. It stays
-// out of line so enterLoopStep's generator path compiles as before.
+// is an entries record (stepEntries) or keeps a next it can run in the
+// loop (nextLoopStep), and reports whether it did. It stays out of line so
+// enterLoopStep's generator path compiles as before.
 //
 //go:noinline
 func (v *Vm) entriesLoopStep(f *Frame) bool {
 	op := &f.Func.Code[f.PC-1]
 	at := iterSlots(f, op.A)
-	return v.entriesRecord(at) && v.stepEntries(f, op, at)
+	if v.entriesRecord(at) {
+		return v.stepEntries(f, op, at)
+	}
+	return v.nextLoopStep(at)
 }
 
 // stepEntries takes the for-of back edge op of frame f over the entries

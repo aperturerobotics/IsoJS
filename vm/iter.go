@@ -611,6 +611,62 @@ func (v *Vm) iterStepAs(it, next Value, collect bool) (val Value, ok bool, errVa
 	return v.resultParts(res.Value)
 }
 
+// nextLoopStep starts the step of the for-of back edge over the record at
+// stack position at when the record's next is a plain closure, pushing its
+// frame on the iterator as a FrameKindLoopNext frame of the running loop,
+// and reports whether it did. iterStep's CallCounted would run the same
+// frame to completion in a nested Run; the frame's return reaches
+// loopNextDone instead. It declines, leaving the step to iterStep, when
+// pushing the frame would tick or pass the depth limit, so a budget, an
+// interrupt or a limit is met where the call would meet it, and the
+// caller's back edge charge leaves the budget above zero.
+func (v *Vm) nextLoopStep(at int) bool {
+	// Only a plain closure next, with steps to spare and depth below the
+	// limit.
+	rec, next := v.Stack[at], v.Stack[at+1]
+	if rec.Kind != KindObj || next.Kind != KindObj || v.budget <= 2 || v.interrupted.Load() || v.progDepth() > MaxDepth {
+		return false
+	}
+	id, ok := v.plainClosure(next.Obj())
+	if !ok {
+		return false
+	}
+
+	// Lay out the call as [next, iterator] with no arguments and push its
+	// frame, which cannot fail past the checks above.
+	fpos := len(v.Stack)
+	v.push(next)
+	v.push(rec)
+	v.pushClosureFrame(id, fpos, 0, false, false)
+	v.Frames[len(v.Frames)-1].Kind.Tag = FrameKindLoopNext
+	return true
+}
+
+// loopNextDone finishes the step a FrameKindLoopNext frame took once the
+// frame has returned its result to the stack top: it reads the result as
+// iterStep does, then pushes the value and enters the loop's body, or at
+// the end clears the record and falls through, or on failure clears it and
+// throws at the loop, as execIterLoop does.
+func (v *Vm) loopNextDone() execStatus {
+	// Read the result, then find the loop's record.
+	val, ok, errVal := v.resultParts(v.pop())
+	f, op := v.loopOp()
+	at := iterSlots(f, op.A)
+
+	// Enter the body with the value, or clear the record.
+	if errVal != nil {
+		v.Stack[at] = UndefValue()
+		return v.throwOp(*errVal)
+	}
+	if !ok {
+		v.Stack[at] = UndefValue()
+		return execContinue
+	}
+	v.push(val)
+	f.PC = int(op.B)
+	return execContinue
+}
+
 // resultParts reads iterator result r: its value, or ok false when it is
 // done, reading done and then value through any getters.
 func (v *Vm) resultParts(r Value) (Value, bool, *Value) {
