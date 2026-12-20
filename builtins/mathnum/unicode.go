@@ -38,20 +38,3 @@ type StrRef struct {
 	units []uint16 // non-nil when the string contains lone surrogates
 	wtf   bool     // true when units contains at least one lone surrogate
 }
-
-// IsJSWhitespace reports whether r is an ECMA-262 WhiteSpace or LineTerminator.
-func IsJSWhitespace(r rune) bool {
-	switch r {
-	case '\t', '\n', '\v', '\f', '\r', ' ',
-		0x00A0, // NO-BREAK SPACE
-		0x1680, // OGHAM SPACE MARK
-		0x2028, // LINE SEPARATOR
-		0x2029, // PARAGRAPH SEPARATOR
-		0x202F, // NARROW NO-BREAK SPACE
-		0x205F, // MEDIUM MATHEMATICAL SPACE
-		0x3000, // IDEOGRAPHIC SPACE
-		0xFEFF: // ZERO WIDTH NO-BREAK SPACE (BOM)
-		return true
-	}
-	return r >= 0x2000 && r <= 0x200A
-}

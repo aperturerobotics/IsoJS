@@ -146,7 +146,7 @@ func BigFromF64(f float64) (BigNum, bool) {
 // The empty string parses as zero.
 func ParseBig(s string) (BigNum, bool) {
 	// Trim JS whitespace, with an empty string parsing as zero.
-	s = strings.TrimFunc(s, IsJSWhitespace)
+	s = TrimJSSpace(s)
 	if s == "" {
 		return BigNum{}, true
 	}
@@ -264,7 +264,7 @@ func ToUint32(n float64) uint32 {
 // Infinity, returning NaN when there is none.
 func ParseFloatPrefix(s string) float64 {
 	// Skip leading whitespace, then scan the longest decimal prefix.
-	s = strings.TrimLeftFunc(s, IsJSWhitespace)
+	s = TrimLeftJSSpace(s)
 	i := 0
 	if i < len(s) && (s[i] == '+' || s[i] == '-') {
 		i++
