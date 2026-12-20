@@ -1,0 +1,19 @@
+spreadMax 20
+spreadMin -20
+applyMax 20
+applyMin -20
+callMax 9
+applyHole NaN
+applyEmpty -Infinity
+applyEmptyMin Infinity
+zeros 0
+zerosMin -0
+nan NaN
+arrayLike 11
+conv 5
+order 5,3
+mixed 2
+pushHole 4 true true
+charAt e
+bound 12
+loop 89850

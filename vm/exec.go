@@ -495,6 +495,21 @@ func (v *Vm) callNativeData(nd *NativeData, callee Id, this Value, args []Value)
 		return v.callNative(nd.Fn, callee, this, args)
 	}
 
+	// A borrowing function's fast path runs first, as the call instruction
+	// runs it, below the depth limit whose error Host's call would throw. It
+	// leaves what Host's call leaves: a counted call, its fuel spent, and a
+	// conversion's shared reads frame consumed, the net of openReads and
+	// closeReads around a call that reads nothing.
+	if f := nd.Fast; f != nil && nd.BorrowsArgs && v.nativeDepth < MaxNativeDepth {
+		var out Value
+		if f(v, this, args, &out) {
+			v.reads.share = false
+			v.Host.Meter.Counted = true
+			v.nativeSpent()
+			return Ok(out)
+		}
+	}
+
 	// Run Host under the depth limit as a counted call.
 	if v.nativeDepth >= MaxNativeDepth {
 		return ErrRes(v.RangeError("Maximum call stack size exceeded"))

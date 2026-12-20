@@ -119,26 +119,47 @@ func lbinaryFast(f func(float64, float64) float64) jsvm.FastFn {
 	}
 }
 
-// lfoldFast runs Math.max or Math.min over number arguments by folding f
-// from init, as maxSlice and minSlice do, without lnums' slice; it declines
-// when any argument is not a number.
-//
-//go:noinline
-func lfoldFast(f func(float64, float64) float64, init float64) jsvm.FastFn {
-	return func(_ *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
-		// Check every argument before folding, so a decline changes nothing.
-		for _, a := range args {
-			if a.Kind != jsvm.KindNum {
-				return false
-			}
+// allNums reports whether every argument is a number, so a fold that checks
+// first declines having changed nothing.
+func allNums(args []jsvm.Value) bool {
+	for _, a := range args {
+		if a.Kind != jsvm.KindNum {
+			return false
 		}
-		r := init
-		for _, a := range args {
-			r = f(r, a.Num)
-		}
-		*out = jsvm.NumValue(r)
-		return true
 	}
+	return true
+}
+
+// maxFold is Math.max over any count of number arguments, folding MathMax2
+// in place as maxSlice does; it declines when any argument is not a number.
+// Each of max and min has its own loop: one fold shared through a function
+// value made an indirect call per argument, which cannot inline.
+func maxFold(args []jsvm.Value, out *jsvm.Value) bool {
+	// Decline before writing out when any argument needs conversion.
+	if !allNums(args) {
+		return false
+	}
+	r := math.Inf(-1)
+	for _, a := range args {
+		r = MathMax2(r, a.Num)
+	}
+	*out = jsvm.NumValue(r)
+	return true
+}
+
+// minFold is Math.min over any count of number arguments, as maxFold is
+// Math.max.
+func minFold(args []jsvm.Value, out *jsvm.Value) bool {
+	// Decline before writing out when any argument needs conversion.
+	if !allNums(args) {
+		return false
+	}
+	r := math.Inf(1)
+	for _, a := range args {
+		r = MathMin2(r, a.Num)
+	}
+	*out = jsvm.NumValue(r)
+	return true
 }
 
 // unaryNum reads a unary Math method's argument for a fast path: the
@@ -209,17 +230,11 @@ func absFast(_ *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool 
 	return ok
 }
 
-// maxFolded and minFolded are lfoldFast's paths for any argument count.
-var (
-	maxFolded = lfoldFast(MathMax2, math.Inf(-1))
-	minFolded = lfoldFast(MathMin2, math.Inf(1))
-)
-
 // maxFast is Math.max's fast path: two numbers, the common call, compare in
-// place, and any other count folds through maxFolded.
-func maxFast(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+// place, and any other count folds through maxFold.
+func maxFast(_ *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
 	if len(args) != 2 {
-		return maxFolded(v, this, args, out)
+		return maxFold(args, out)
 	}
 	if args[0].Kind != jsvm.KindNum || args[1].Kind != jsvm.KindNum {
 		return false
@@ -229,9 +244,9 @@ func maxFast(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, out *jsvm.Value) bo
 }
 
 // minFast is Math.min's fast path, as maxFast is Math.max's.
-func minFast(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+func minFast(_ *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
 	if len(args) != 2 {
-		return minFolded(v, this, args, out)
+		return minFold(args, out)
 	}
 	if args[0].Kind != jsvm.KindNum || args[1].Kind != jsvm.KindNum {
 		return false
