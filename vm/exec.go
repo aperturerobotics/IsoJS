@@ -4199,7 +4199,17 @@ func (v *Vm) fillPrimIC(ic *ICSlot, val Value, key Atom) {
 // fillProtoIC fill them, so a string's own keys never hit.
 func (v *Vm) primICHit(ic *ICSlot, val *Value, key Atom) *Prop {
 	// Only a shapeless prototype entry for val's own realm prototype holds.
-	if !ic.Proto || ic.Shape != 0 || ic.Holder == NoID || ic.Holder != v.ProtoOf(*val) {
+	// A string, the common receiver, names String.prototype here rather
+	// than through ProtoOf, whose switch is too large to inline and takes
+	// val by value through the stack.
+	if !ic.Proto || ic.Shape != 0 || ic.Holder == NoID {
+		return nil
+	}
+	if val.Kind == KindStr {
+		if ic.Holder != v.Realm.StringProto {
+			return nil
+		}
+	} else if ic.Holder != v.ProtoOf(*val) {
 		return nil
 	}
 	h := v.Heap.Get(ic.Holder)
