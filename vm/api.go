@@ -241,6 +241,20 @@ func (v *Vm) Get(id Id, key Atom) (Value, error) {
 	return r.Value, nil
 }
 
+// GetIndex is Get for element idx, whose key is key. A present element of
+// an array or arguments object answers from its items, as the element read
+// op reads it; anything else, holes included, goes through Get.
+func (v *Vm) GetIndex(id Id, idx int, key Atom) (Value, error) {
+	// Read a present element straight from the items.
+	obj := v.Heap.Get(id)
+	if (obj.Kind == ObjArray || obj.Kind == ObjArguments) && idx < len(obj.Items) {
+		if el := obj.Items[idx]; el.Kind != KindUninit {
+			return el, nil
+		}
+	}
+	return v.Get(id, key)
+}
+
 // SetProp assigns key on object id as an assignment expression does, running
 // setters and honoring non-writable properties.
 func (v *Vm) SetProp(id Id, key Atom, val Value) error {

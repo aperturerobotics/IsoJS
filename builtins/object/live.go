@@ -864,7 +864,7 @@ func liveFromEntries(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (js
 		if e.Kind != jsvm.KindObj || v.IsNamespace(e) {
 			return v.ThrowTypeError("Object.fromEntries expects [key, value] entry objects.")
 		}
-		kv, err := v.Get(e.Obj(), zero)
+		kv, err := v.GetIndex(e.Obj(), 0, zero)
 		if err != nil {
 			return err
 		}
@@ -874,7 +874,7 @@ func liveFromEntries(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (js
 		}
 
 		// Read its value and define the key.
-		x, err := v.Get(e.Obj(), one)
+		x, err := v.GetIndex(e.Obj(), 1, one)
 		if err != nil {
 			return err
 		}
