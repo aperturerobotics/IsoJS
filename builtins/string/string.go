@@ -148,18 +148,39 @@ const (
 // passes limit units after a template.
 func appendReplaceText(dst []byte, s, pat, template string, all bool, limit int) ([]byte, replaceResult) {
 	// Find the first match; with none, s is the result.
-	pos := strings.Index(s, pat)
+	pos := index(s, pat)
 	if pos < 0 {
 		return dst, replaceNone
 	}
 
+	// Every match of one byte replaced by one literal byte keeps each
+	// offset, so the result is s with those bytes swapped, and it passes
+	// limit only if s with dst's bytes does.
+	literal := strings.IndexByte(template, '$') < 0
+	if all && literal && len(pat) == 1 && len(template) == 1 && len(dst)+len(s) <= limit {
+		out := append(dst, s...)
+		from, to := pat[0], template[0]
+		for i := len(dst) + pos; i < len(out); i++ {
+			if out[i] == from {
+				out[i] = to
+			}
+		}
+		return out, replaceDone
+	}
+
 	// Copy each gap and expanded template into dst, resuming after each
-	// match; an empty pattern resumes one byte on.
+	// match; an empty pattern resumes one byte on. A template without $ is
+	// appended whole.
 	out := slices.Grow(dst, len(s)+len(template))
 	last := 0
 	for pos >= 0 {
 		out = append(out, s[last:pos]...)
-		if out = expandText(out, template, s, pos, len(pat)); len(out) > limit {
+		if literal {
+			out = append(out, template...)
+		} else {
+			out = expandText(out, template, s, pos, len(pat))
+		}
+		if len(out) > limit {
 			return dst, replaceTooLong
 		}
 		last = pos + len(pat)
@@ -167,13 +188,22 @@ func appendReplaceText(dst []byte, s, pat, template string, all bool, limit int)
 		if !all || next > len(s) {
 			break
 		}
-		if pos = strings.Index(s[next:], pat); pos >= 0 {
+		if pos = index(s[next:], pat); pos >= 0 {
 			pos += next
 		}
 	}
 
 	// As the unit path, the cap applies after each template, not the tail.
 	return append(out, s[last:]...), replaceDone
+}
+
+// index is strings.Index calling IndexByte directly for a one-byte pattern,
+// the common replace of a separator.
+func index(s, pat string) int {
+	if len(pat) == 1 {
+		return strings.IndexByte(s, pat[0])
+	}
+	return strings.Index(s, pat)
 }
 
 // expandText is expandReplacement over ASCII text: template appended to out
