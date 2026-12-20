@@ -452,6 +452,9 @@ func (m *marker) payload(p any) {
 		m.val(d.Target)
 		m.val(d.This)
 		m.vals(d.Args)
+	case *ProxyData:
+		m.obj(d.Target)
+		m.obj(d.Handler)
 	case *GenState:
 		m.saved(d.Saved)
 	case *AsyncGenState:

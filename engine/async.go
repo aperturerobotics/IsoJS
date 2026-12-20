@@ -148,6 +148,18 @@ func NewSessionWithConfig(cfg SessionConfig) *Session {
 			})
 			v.Define(v.Realm.ArrayProto, v.Atoms.Intern("slice"), wrappedSlice)
 		}
+		// Install ES6 Proxy constructor with get-trap support.
+		proxyCtor := s.RegisterNative("Proxy", func(m *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
+			if len(args) < 2 || args[0].Kind != vm.KindObj || args[1].Kind != vm.KindObj {
+				return vm.ErrRes(m.TypeError("Cannot create proxy with a non-object as target or handler."))
+			}
+			obj := vm.NewObj(vm.NoID, vm.ObjProxy)
+			obj.Payload = &vm.ProxyData{Target: args[0].Obj(), Handler: args[1].Obj()}
+			return vm.Ok(vm.ObjValue(m.Alloc(obj)))
+		})
+		v.Heap.Get(proxyCtor.Obj()).Flags |= vm.FlagConstructor
+		s.SetGlobal("Proxy", proxyCtor)
+		v.Define(gtID, v.Atoms.Intern("Proxy"), proxyCtor)
 	}
 	if cfg.AllowDynamicFunction {
 		makeDynCtor := func(name string, isAsync bool) vm.Value {

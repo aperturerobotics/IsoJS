@@ -168,3 +168,32 @@ func TestESModuleImportBindingIsConst(t *testing.T) {
 		t.Fatalf("expected const assignment error, got %v", err)
 	}
 }
+
+func TestProxyGetTrap(t *testing.T) {
+	s := engine.NewSessionWithConfig(engine.SessionConfig{
+		DefineGlobalThis: true,
+		Limits:           vm.Limits{Collect: true},
+	})
+	val, err := s.EvalProgram(`
+		const target = { released: true, direct: 7 };
+		const p = new Proxy(target, {
+			get(t, prop) {
+				if (prop === 'released') return true;
+				if (typeof prop === 'symbol') return 'sym-hit';
+				if (prop === 'boom') throw new Error('released-client');
+				return t[prop];
+			}
+		});
+		let threw = false;
+		try { void p.boom; } catch (e) { threw = e.message === 'released-client'; }
+		const p2 = new Proxy(target, {});
+		JSON.stringify([p.released, p[Symbol.toStringTag], p.direct, threw, p2.direct]);
+	`)
+	if err != nil {
+		t.Fatalf("EvalProgram failed: %v", err)
+	}
+	want := `[true,"sym-hit",7,true,7]`
+	if val.Kind != vm.KindStr || s.VM().Text(val.Str()) != want {
+		t.Fatalf("got %q, want %q", s.VM().Text(val.Str()), want)
+	}
+}
