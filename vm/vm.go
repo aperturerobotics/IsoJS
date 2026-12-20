@@ -883,12 +883,23 @@ func (v *Vm) chargeOver() {
 // concatPair is Strings.ConcatPair counted by the heap meter, within
 // MaxStringLen text bytes: a longer join makes nothing and reports false,
 // for the caller to throw stringLengthError as psychoscript's concat_ids
-// (ops.rs 2723) does. The meter's test is all a run without one pays.
+// (ops.rs 2723) does.
+//
+// It charges what psychoscript's charge_concat (vm.rs 1545) charges for
+// a + b: a new string and every byte it copies, or only b's bytes when it
+// appends to a's buffer in place. IsoJS appends in place to its
+// extensible string and links a rope instead of copying, so a rope or
+// extensible a counts as appended to, as a string grown by += is in
+// psychoscript. An empty operand makes no string and charges nothing, nor
+// does a join past MaxStringLen, which throws before it copies. The join
+// reports the copied bytes from the lengths it measures, so the charge
+// reads neither operand again.
 func (v *Vm) concatPair(a, b StrID) (StrID, bool) {
-	if v.HeapMeter != nil {
-		v.chargeConcat(a, b)
+	id, copied, ok := v.Atoms.concatPairCopied(a, b, MaxStringLen)
+	if copied != 0 {
+		v.chargeHeap(stringBytes + 2*uint64(copied))
 	}
-	return v.Atoms.ConcatPairWithin(a, b, MaxStringLen)
+	return id, ok
 }
 
 // stringLengthError is the RangeError a join past MaxStringLen text bytes
@@ -897,41 +908,6 @@ func (v *Vm) concatPair(a, b StrID) (StrID, bool) {
 func (v *Vm) stringLengthError() *Value {
 	errVal := v.RangeError("Invalid string length")
 	return &errVal
-}
-
-// chargeConcat charges what psychoscript's charge_concat (vm.rs 1545)
-// charges for a + b: a new string and every byte it copies, or only b's
-// bytes when it appends to a's buffer in place. IsoJS appends in place to
-// its extensible string and links a rope instead of copying, so a rope or
-// extensible a counts as appended to, as a string grown by += is in
-// psychoscript. An empty operand makes no string and charges nothing, nor
-// does a join past MaxStringLen, which throws before it copies.
-//
-//go:noinline
-func (v *Vm) chargeConcat(a, b StrID) {
-	// Measure both operands as ConcatPair does.
-	st := v.Atoms
-	if int(a) >= st.bufs.Len() || int(b) >= st.bufs.Len() {
-		return
-	}
-	ea, eb := st.bufs.At(int(a)), st.bufs.At(int(b))
-	la, lb := ea.ByteLen, eb.ByteLen
-	if !ea.IsRope {
-		la = len(ea.Text)
-	}
-	if !eb.IsRope {
-		lb = len(eb.Text)
-	}
-	if la == 0 || lb == 0 || la+lb > MaxStringLen {
-		return
-	}
-
-	// Charge the copy and the new string.
-	copied := la + lb
-	if ea.IsRope || st.hasExt && a == st.extID {
-		copied = lb
-	}
-	v.chargeHeap(stringBytes + 2*uint64(copied))
 }
 
 // ChargeElements charges the heap meter for n elements a built-in adds
