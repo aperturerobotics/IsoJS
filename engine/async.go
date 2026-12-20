@@ -81,6 +81,19 @@ func NewSessionWithConfig(cfg SessionConfig) *Session {
 		v.Define(gtID, v.Atoms.Intern("globalThis"), vm.ObjValue(gtID))
 		s.SetGlobal("globalThis", vm.ObjValue(gtID))
 		if sym := v.GetGlobal("Symbol"); sym.Kind == vm.KindObj {
+			nd := v.Heap.OwnNative(sym.Obj())
+			nd.Fn = func(m *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) vm.Res {
+				desc := ""
+				if len(args) > 0 && args[0].Kind != vm.KindUndef {
+					s, err := m.ToString(args[0])
+					if err != nil {
+						return vm.ErrRes(m.ErrorValue(err))
+					}
+					desc = s
+				}
+				return vm.Ok(vm.SymValue(uint32(m.Atoms.NewSymbol(desc))))
+			}
+			v.Heap.Get(sym.Obj()).Flags &^= vm.FlagNotCallback
 			v.Method(sym.Obj(), "for", 1, func(m *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 				key, err := m.ToString(vm.Arg(args, 0))
 				if err != nil {
