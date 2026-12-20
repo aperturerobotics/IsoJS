@@ -67,8 +67,6 @@ type Helper struct {
 	// args holds the value and index a closure callback is called with;
 	// the call copies them onto the stack, so one buffer serves every step.
 	args [2]vm.Value
-	// run is the runner a plain closure callback is called through.
-	run vm.CallbackRunner
 }
 
 // siteName is the name a failed call made while stepping h reports.
@@ -786,18 +784,18 @@ func (l *helperLoop) call(v *vm.VM, h *Helper, val vm.Value) (vm.Value, error) {
 	// A plain closure runs on a prepared frame, its arguments written into
 	// the window it reads them from. The runner is prepared again for each
 	// call, since it fixes the frame depth of the next() that prepared it,
-	// and kept on h, since Run keeps its address; a running helper cannot
-	// be reentered, so no other call shares it.
-	h.run = v.PrepareCallback(h.Fn)
-	if r := &h.run; r.Prepared() {
-		args := r.Args(2)
+	// and released after it, returning its frame to the VM's spare pool.
+	run := v.PrepareCallback(h.Fn)
+	defer run.Release()
+	if run.Prepared() {
+		args := run.Args(2)
 		if len(args) > 0 {
 			args[0] = val
 		}
 		if len(args) > 1 {
 			args[1] = vm.NumVal(idx)
 		}
-		return r.Call(vm.UndefVal())
+		return run.Call(vm.UndefVal())
 	}
 
 	// A native callee may keep its args, so only a closure's share h.args.
@@ -991,6 +989,7 @@ func itForEach(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, err
 		return vm.UndefVal(), err
 	}
 	run := v.PrepareCallback(cb)
+	defer run.Release()
 	var argv callArgs
 	for counter := 0.0; ; counter++ {
 		val, done, err := consumeStep(v, iter, next, site)
@@ -1016,6 +1015,7 @@ func itPredicate(v *vm.VM, this vm.Value, args []vm.Value, mode string) (vm.Valu
 		return vm.UndefVal(), err
 	}
 	run := v.PrepareCallback(cb)
+	defer run.Release()
 	var argv callArgs
 	for counter := 0.0; ; counter++ {
 		// Step, ending with the method's answer once the iterator is done.
@@ -1083,6 +1083,7 @@ func itReduce(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 	}
 	v.Fuel(vm.NativeFuel)
 	run := v.PrepareCallback(cb)
+	defer run.Release()
 	var argv callArgs
 
 	// Take the initial accumulator from the arguments, or else from the first

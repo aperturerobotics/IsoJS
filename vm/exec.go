@@ -122,8 +122,10 @@ type CallbackRunner struct {
 	params int
 	locals int
 	depth  uint32
-	frame  Frame
-	fast   bool
+	// frame is the pinned frame Run pushes, taken from the VM's spare pool
+	// so the runner stays in its caller's Go frame; Release returns it.
+	frame *Frame
+	fast  bool
 	// arrow marks an arrow callee, which is called with lexThis rather
 	// than the receiver it is given.
 	arrow   bool
@@ -161,23 +163,25 @@ func (v *Vm) PrepareCallback(callee Value) CallbackRunner {
 					copy(ns, v.Stack)
 					v.Stack = ns
 				}
+				f := v.takeFrame()
+				*f = Frame{
+					Func:    proto,
+					Upvals:  obj.Closure().Upvals,
+					Kind:    FrameKind{Tag: FrameKindNormal},
+					Depth:   depth,
+					IsBase:  true,
+					Pinned:  true,
+					YieldPC: NoYield,
+				}
 				return CallbackRunner{
-					v:      v,
-					callee: callee,
-					proto:  proto,
-					upvals: obj.Closure().Upvals,
-					params: params,
-					locals: locals,
-					depth:  depth,
-					frame: Frame{
-						Func:    proto,
-						Upvals:  obj.Closure().Upvals,
-						Kind:    FrameKind{Tag: FrameKindNormal},
-						Depth:   depth,
-						IsBase:  true,
-						Pinned:  true,
-						YieldPC: NoYield,
-					},
+					v:       v,
+					callee:  callee,
+					proto:   proto,
+					upvals:  obj.Closure().Upvals,
+					params:  params,
+					locals:  locals,
+					depth:   depth,
+					frame:   f,
 					fast:    true,
 					arrow:   proto.IsArrow,
 					lexThis: obj.Closure().This,
@@ -296,11 +300,12 @@ func (r *CallbackRunner) Run(this Value) error {
 	v.Stack[fpos+1] = this
 
 	// Point the prepared frame at the stack window and push it.
-	r.frame.PC = 0
-	r.frame.Base = fpos
-	r.frame.HBase = uint32(len(v.handlers))
-	r.frame.Argc = uint32(r.argc)
-	pushFrameSlot(&v.Frames, &r.frame)
+	f := r.frame
+	f.PC = 0
+	f.Base = fpos
+	f.HBase = uint32(len(v.handlers))
+	f.Argc = uint32(r.argc)
+	pushFrameSlot(&v.Frames, f)
 
 	// Run it as program code, as runProgram does, under the native and run
 	// depth counters. The flags are saved here, not through runProgram,
@@ -326,6 +331,18 @@ func (r *CallbackRunner) Run(this Value) error {
 	}
 	v.pendingExit = Exit{}
 	return nil
+}
+
+// Release returns r's prepared frame to the VM's spare pool once its caller
+// is done with r, which must not run again. A runner that is never released,
+// such as an iterator helper's, keeps its frame until the Go collector frees
+// both.
+func (r *CallbackRunner) Release() {
+	if f := r.frame; f != nil {
+		r.frame = nil
+		f.Pinned = false
+		pushFrameSlot(&r.v.spareFrames, f)
+	}
 }
 
 // Invoke calls the callback with this and args. The caller may reuse args

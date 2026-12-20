@@ -48,6 +48,7 @@ func walk(e Elem, mode walkMode, name string) vm.HostFn {
 		thisArg, n := vm.Arg(args, 1), b.Len
 		var out []vm.Value
 		run := m.PrepareCallback(fn)
+		defer run.Release()
 		for k := 0; k < n; k++ {
 			// Read the element live, then call the callback on it.
 			i := k
@@ -176,6 +177,7 @@ func reduce(e Elem, right bool) vm.HostFn {
 
 		// Fold each remaining element into the accumulator.
 		run := m.PrepareCallback(fn)
+		defer run.Release()
 		for ; k < n; k++ {
 			i := reduceAt(right, n, k)
 			v, _ := BytesRef(m, this.Obj()).Value(m, i)

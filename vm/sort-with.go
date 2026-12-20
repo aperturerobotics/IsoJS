@@ -14,6 +14,7 @@ func (v *Vm) SortWith(vals []Value, cmp Value) error {
 	// straight into its argument slots.
 	v.Fuel(NativeFuel + FnFuel)
 	run := v.PrepareCallback(cmp)
+	defer run.Release()
 	sign := run.subtractSign()
 	greater := func(left, right *Value) (bool, error) {
 		// Subtract a numeric pair in place for a comparator that only
