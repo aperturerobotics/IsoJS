@@ -1192,25 +1192,38 @@ func aSlice(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 }
 
 func aConcat(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
-	// Concatenate this array with each argument, flattening Array arguments one level.
+	// Concatenate this array with each argument, flattening Array arguments
+	// one level: densify the array arguments and count the result first,
+	// refusing one past the maximum array length.
 	id, err := denseId(v, this, "concat")
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	items := denseItems(v, id)
-	out := make([]vm.Value, len(items))
-	copy(out, items)
+	total := len(denseItems(v, id))
 	for _, arg := range args {
 		if arg.Kind == vm.KindObj && v.IsArray(arg) {
 			if err := v.Densify(arg.Obj()); err != nil {
 				return vm.UndefVal(), err
 			}
-			out = append(out, denseItems(v, arg.Obj())...)
+			total += len(denseItems(v, arg.Obj()))
 		} else {
-			out = append(out, arg)
+			total++
 		}
-		if len(out) > v.MaxArrayLength() {
+		if total > v.MaxArrayLength() {
 			return vm.UndefVal(), v.ThrowRangeError("Invalid array length.")
+		}
+	}
+
+	// Fill storage of the final length with this array's items and each
+	// argument's; densifying an argument changes no other array's items.
+	out := v.NewItems(total)
+	n := copy(out, denseItems(v, id))
+	for _, arg := range args {
+		if arg.Kind == vm.KindObj && v.IsArray(arg) {
+			n += copy(out[n:], denseItems(v, arg.Obj()))
+		} else {
+			out[n] = arg
+			n++
 		}
 	}
 	return v.NewArray(out), nil
