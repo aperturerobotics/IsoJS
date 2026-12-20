@@ -146,6 +146,10 @@ const (
 	// gives the instance as FrameKindConstruct's does, and its caller, the
 	// derived constructor, binds it as this (returnOp, superDone).
 	FrameKindSuper
+	// FrameKindLoopNext is a for-of loop's own next method run in the loop
+	// (nextLoopStep): its return steps the loop below it (loopNextDone),
+	// and a throw clears the loop's record, as a failed step does.
+	FrameKindLoopNext
 )
 
 // ResumeKind discriminates how a resumed generator reports back to its resumer.

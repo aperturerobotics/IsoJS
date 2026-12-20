@@ -4681,14 +4681,18 @@ func (v *Vm) execCallOp(f *Frame, op *Op) execStatus {
 // or OpCtorReturn, so a super frame never ends by running off its code.
 func (v *Vm) returnOp(val Value) execStatus {
 	// Pop the frame, delivering val to the caller or the run's exit.
-	super := v.Frames[len(v.Frames)-1].Kind.Tag == FrameKindSuper
+	tag := v.Frames[len(v.Frames)-1].Kind.Tag
 	if exit, done := v.finishFrame(val); done {
 		return v.exitOp(exit)
 	}
 
-	// A super() that ran in the loop finishes in its derived constructor.
-	if super {
+	// A super() that ran in the loop finishes in its derived constructor,
+	// and a loop's next in the loop's step.
+	switch tag {
+	case FrameKindSuper:
 		return v.superDone()
+	case FrameKindLoopNext:
+		return v.loopNextDone()
 	}
 	return execContinue
 }
@@ -5270,6 +5274,10 @@ func (v *Vm) handleThrow(e Value) (bool, Exit, Value, bool) {
 			if f.Kind.Resume.Tag == ResumeLoop {
 				v.endLoopRecord()
 			}
+			continue
+		case FrameKindLoopNext:
+			// A loop's next that threw fails the step.
+			v.endLoopRecord()
 			continue
 		case FrameKindAsync, FrameKindAsyncFresh:
 			// Reject the coroutine's promise, or a new one for a frame that
