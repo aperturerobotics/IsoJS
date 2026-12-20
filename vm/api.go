@@ -337,6 +337,21 @@ func (v *Vm) DefineNew(id Id, key Atom, val Value) {
 	v.reshape(obj)
 }
 
+// DefineNewProps appends enumerable, writable, configurable own properties
+// keys[i] = vals[i] that object id does not have yet, as DefineNew does for
+// one, sizing the list once and taking one new shape. keys and vals have the
+// same length; neither is retained.
+func (v *Vm) DefineNewProps(id Id, keys []Atom, vals []Value) {
+	// Make room for every key, then fill each slot in place.
+	v.ReserveProps(id, len(keys))
+	obj := v.Heap.Get(id)
+	for i, key := range keys {
+		v.markContained(vals[i])
+		obj.Props.PushNew(key, vals[i], PropDefault)
+	}
+	v.reshape(obj)
+}
+
 // ReserveProps grows object id's property list to hold n more properties,
 // so a built-in that defines a known set of them allocates the list once.
 func (v *Vm) ReserveProps(id Id, n int) {
