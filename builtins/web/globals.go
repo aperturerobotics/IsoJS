@@ -282,13 +282,22 @@ func (c *cloner) cloneArray(id vm.ID, depth int) (vm.Value, error) {
 }
 
 // cloneFields reads every own enumerable string-keyed entry of id, refusing
-// program getters, then defines a clone of each on copy.
+// program getters, then defines a clone of each on copy, which clone just
+// allocated as an ordinary object or array.
 func (c *cloner) cloneFields(id vm.ID, copy vm.Value, depth int) (vm.Value, error) {
-	// Read all the entries before copying any.
+	// Read all the entries before copying any. An own data slot is its value;
+	// only an accessor needs the getter check and a full read.
 	m := c.m
-	keys := m.OwnKeys(id)
-	vals := make([]vm.Value, len(keys))
-	for i, k := range keys {
+	var kbuf [8]vm.Atom
+	var vbuf [8]vm.Value
+	keys := m.AppendOwnKeys(kbuf[:0], id)
+	vals := vbuf[:0]
+	for _, k := range keys {
+		if s, ok := m.OwnSlot(id, k); ok && !s.Accessor {
+			vals = append(vals, s.Value)
+			continue
+		}
+
 		// A built-in cannot call a program getter, as psychoscript refuses.
 		if m.ProgramGetter(id, k) {
 			return vm.Undef(), m.UnreachableAccessor(k)
@@ -297,7 +306,7 @@ func (c *cloner) cloneFields(id vm.ID, copy vm.Value, depth int) (vm.Value, erro
 		if err != nil {
 			return vm.Undef(), err
 		}
-		vals[i] = val
+		vals = append(vals, val)
 	}
 
 	// Define the clones in order.
@@ -306,11 +315,7 @@ func (c *cloner) cloneFields(id vm.ID, copy vm.Value, depth int) (vm.Value, erro
 		if err != nil {
 			return vm.Undef(), err
 		}
-		d := vm.Descriptor{
-			Value: val, HasValue: true, Writable: true, HasWritable: true,
-			Enumerable: true, HasEnumerable: true, Configurable: true, HasConfigurable: true,
-		}
-		if err := m.DefineOwnProperty(copy.Obj(), k, d); err != nil {
+		if err := m.DefineFresh(copy.Obj(), k, val); err != nil {
 			return vm.Undef(), err
 		}
 	}
