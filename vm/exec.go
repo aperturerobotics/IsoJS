@@ -3558,12 +3558,14 @@ func (v *Vm) arrayLength(objVal *Value, key Atom) (float64, bool) {
 
 // propLeaf answers a read of key on objVal from f's own inline cache entry
 // icIdx, a dense array's length or a string's already measured length, or
-// returns an Uninit value for runFrames to decide. No answer calls out. A
-// string's own length is not configurable, so nothing on String.prototype
-// shadows it; the array checks go first, as the commoner read.
+// returns an Uninit value for runFrames to decide. An ordinary object's
+// other reads go to ordinaryRead. No answer calls out. A string's own length
+// is not configurable, so nothing on String.prototype shadows it; the array
+// checks go first, as the commoner read.
 //
 //go:noinline
 func (v *Vm) propLeaf(f *Frame, objVal *Value, key Atom, icIdx int) Value {
+	// The own entry, an array's length and a string's length answer first.
 	if p := v.ownPropIC(f, objVal, key, icIdx); p != nil {
 		return p.Value
 	}
@@ -3575,7 +3577,64 @@ func (v *Vm) propLeaf(f *Frame, objVal *Value, key Atom, icIdx int) Value {
 			return Value{Kind: KindNum, Num: float64(n)}
 		}
 	}
+
+	// Any other object read tries the prototype entry and the chain.
+	if objVal.Kind == KindObj {
+		return v.ordinaryRead(f, objVal.Obj(), key, icIdx)
+	}
 	return Value{Kind: KindUninit}
+}
+
+// ordinaryRead answers a read of key on the ordinary object id that its own
+// inline cache entry missed: from the slot's prototype entry, from an own
+// plain data property, which refills the own entry as readProp's scan does,
+// or as undefined when no object on a chain of ordinary objects holds key.
+// getProp reads such a chain the same way, level by level through
+// Props.Get, and memberRead adds only a promise's missing member, so no
+// answer here differs from readProp's. An inherited property, any other
+// kind on the chain, an accessor or a pending stack returns an Uninit value
+// for readProp, which also fills the prototype entry. An absent key fills
+// no entry, so before this leaf every such read left runHotOps; a
+// polymorphic optional read such as o.a?.b now stays there when one
+// receiver lacks the key.
+//
+//go:noinline
+func (v *Vm) ordinaryRead(f *Frame, id Id, key Atom, icIdx int) Value {
+	// A live prototype entry answers first, as in readProp.
+	obj := v.Heap.Get(id)
+	if obj.Kind != ObjOrdinary || uint(icIdx) >= uint(len(f.Func.ICSlots)) {
+		return Value{Kind: KindUninit}
+	}
+	ic := &f.Func.ICSlots[icIdx]
+	if p := v.icHit(ic, obj, key); p != nil {
+		return p.Value
+	}
+
+	// An own plain data property answers and refills the own entry.
+	if i := obj.Props.Find(key); i >= 0 {
+		p := &obj.Props.List[i]
+		if !isCachableData(p) {
+			return Value{Kind: KindUninit}
+		}
+		if obj.Props.Shape != 0 {
+			*ic = ICSlot{Shape: obj.Props.Shape, Index: int32(i)}
+		}
+		return p.Value
+	}
+
+	// Walk the rest of the chain while every object is ordinary; an
+	// inherited property goes to readProp, and an absent key reads
+	// undefined.
+	for cur := obj.Proto; cur != NoID; cur = obj.Proto {
+		if int(cur) >= v.Heap.Len() {
+			return Value{Kind: KindUninit}
+		}
+		obj = v.Heap.Get(cur)
+		if obj.Kind != ObjOrdinary || obj.Props.Find(key) >= 0 {
+			return Value{Kind: KindUninit}
+		}
+	}
+	return Value{Kind: KindUndef}
 }
 
 // keyLeaf answers a read of string key on the ordinary object in objVal from
