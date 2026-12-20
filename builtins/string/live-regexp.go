@@ -16,7 +16,11 @@ import (
 // getter on RegExp.prototype and write it through JSSetSlot, so a RegExp has
 // no own properties.
 type liveRegExp struct {
-	re        *Regex
+	re *Regex
+	// pattern is the WTF-8 pattern text; source, its escaped form as the
+	// source getter gives it, is formatted from it on first use (src), since
+	// most RegExps, such as a literal evaluated in a loop, never read it.
+	pattern   string
 	source    string
 	flags     string
 	lastIndex float64
@@ -45,16 +49,25 @@ func (r *liveRegExp) nameAtoms(v *jsvm.Vm, m *Match) []jsvm.Atom {
 	return names
 }
 
+// src returns r's source, formatting it from the pattern on the first call.
+// No pattern formats to the empty string, so empty means not yet formatted.
+func (r *liveRegExp) src() string {
+	if r.source == "" {
+		r.source = regexpSource(r.pattern)
+	}
+	return r.source
+}
+
 // JSTag returns "RegExp" for Object.prototype.toString.
 func (*liveRegExp) JSTag() string { return "RegExp" }
 
 // RegExpParts is the source as VM text, as the source getter gives it, and the
 // canonical flags, which a RegExp crossing to the host carries.
-func (r *liveRegExp) RegExpParts() (source, flags string) { return vmText(r.source), r.flags }
+func (r *liveRegExp) RegExpParts() (source, flags string) { return vmText(r.src()), r.flags }
 
 // JSInspect is the console form /source/flags, as psychoscript's
 // regexp::inspect.
-func (r *liveRegExp) JSInspect(*jsvm.Vm) string { return "/" + r.source + "/" + r.flags }
+func (r *liveRegExp) JSInspect(*jsvm.Vm) string { return "/" + r.src() + "/" + r.flags }
 
 // JSClone is structuredClone's copy: the same pattern and flags with
 // lastIndex 0, as psychoscript's clone_regexp makes it.
@@ -151,7 +164,7 @@ func compileLiveRegExp(v *jsvm.Vm, pattern, flags, method string) (jsvm.Value, e
 		return jsvm.UndefVal(), v.Throw(v.SyntaxError(msg))
 	}
 	id := v.Alloc(jsvm.NewObj(v.Realm.RegExpProto, jsvm.ObjOrdinary))
-	v.Obj(id).SetData(&liveRegExp{re: re, source: regexpSource(wp), flags: canonical})
+	v.Obj(id).SetData(&liveRegExp{re: re, pattern: wp, flags: canonical})
 	return jsvm.ObjVal(id), nil
 }
 
@@ -183,7 +196,7 @@ func installLiveRegExp(v *jsvm.Vm) {
 	}
 	undef := func(*jsvm.Vm) jsvm.Value { return jsvm.UndefVal() }
 	getter("source", func(v *jsvm.Vm) jsvm.Value { return v.StrVal(emptyRegExpSource) },
-		func(v *jsvm.Vm, r *liveRegExp) jsvm.Value { return lstr(v, r.source) })
+		func(v *jsvm.Vm, r *liveRegExp) jsvm.Value { return lstr(v, r.src()) })
 	getter("flags", func(v *jsvm.Vm) jsvm.Value { return v.StrVal("") },
 		func(v *jsvm.Vm, r *liveRegExp) jsvm.Value { return v.StrVal(r.flags) })
 	getter("lastIndex", nil, func(_ *jsvm.Vm, r *liveRegExp) jsvm.Value { return jsvm.NumVal(r.lastIndex) })
@@ -223,7 +236,7 @@ func lRegExpCtor(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, callee jsvm.Id)
 	// compile.
 	pattern, flags := "", ""
 	if r, ok := asLiveRegExp(v, patArg); ok {
-		pattern, flags = vmText(r.d.source), r.d.flags
+		pattern, flags = vmText(r.d.src()), r.d.flags
 		if pattern == emptyRegExpSource {
 			pattern = ""
 		}
@@ -378,7 +391,7 @@ func lReToString(v *jsvm.Vm, this jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.V
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
-	return lstr(v, "/"+r.d.source+"/"+r.d.flags), nil
+	return lstr(v, "/"+r.d.src()+"/"+r.d.flags), nil
 }
 
 // ---------- matching ----------
@@ -583,7 +596,7 @@ func lMatchAll(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args [
 	if !r.d.global() {
 		return jsvm.UndefVal(), v.ThrowTypeError(fmt.Sprintf(
 			"String.matchAll requires a regular expression with the global (g) flag: write /%s/%sg, or use String.match for a single match.",
-			r.d.source, r.d.flags))
+			r.d.src(), r.d.flags))
 	}
 	start := r.lastIndex()
 
@@ -643,7 +656,7 @@ func liveRegExpReplace(v *jsvm.Vm, c jsvm.Conversions, recv jsvm.Value, s string
 	if all && !r.d.global() {
 		return jsvm.UndefVal(), v.ThrowTypeError(fmt.Sprintf(
 			"String.replaceAll requires a regular expression with the global (g) flag: write /%s/%sg, or use String.replace to replace only the first match.",
-			r.d.source, r.d.flags))
+			r.d.src(), r.d.flags))
 	}
 	template := ""
 	if !callable {
@@ -919,7 +932,7 @@ func liveRegExpSplit(v *jsvm.Vm, recv jsvm.Value, s string, r reRef, lim uint32)
 			q = sub.advance(q, r.d.fullUnicode())
 			continue
 		}
-		if done, err := push(lstr(v, sub.slice(p, m.Start()))); done || err != nil {
+		if done, err := push(sub.textVal(v, p, m.Start())); done || err != nil {
 			return jsvm.ObjVal(v.NewArrayCopy(out)), err
 		}
 		p = m.End()
@@ -930,7 +943,7 @@ func liveRegExpSplit(v *jsvm.Vm, recv jsvm.Value, s string, r reRef, lim uint32)
 		}
 		q = p
 	}
-	if _, err := push(lstr(v, sub.slice(p, sub.len()))); err != nil {
+	if _, err := push(sub.textVal(v, p, sub.len())); err != nil {
 		return jsvm.UndefVal(), err
 	}
 	return jsvm.ObjVal(v.NewArrayCopy(out)), nil
