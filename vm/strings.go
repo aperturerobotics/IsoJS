@@ -690,12 +690,23 @@ func (st *Strings) ConcatPair(a, b StrID) StrID {
 // longer one makes nothing and reports false. The bound costs one compare
 // of the lengths ConcatPair measures anyway.
 func (st *Strings) ConcatPairWithin(a, b StrID, max int) (StrID, bool) {
+	id, _, ok := st.concatPairCopied(a, b, max)
+	return id, ok
+}
+
+// concatPairCopied is ConcatPairWithin that also returns the text bytes
+// the join counts as copied, for the heap meter's charge from the lengths
+// it measures: zero when it makes no string (an empty or out-of-range
+// operand, or a join past max), only b's bytes when a is a rope or the
+// extensible string, which the join links or appends to in place, and
+// otherwise both operands' bytes.
+func (st *Strings) concatPairCopied(a, b StrID, max int) (StrID, int, bool) {
 	// An out-of-range operand yields the other one.
 	if int(a) >= st.bufs.Len() {
-		return b, true
+		return b, 0, true
 	}
 	if int(b) >= st.bufs.Len() {
-		return a, true
+		return a, 0, true
 	}
 
 	// Measure both operands, taking a flat string's length from its text.
@@ -712,14 +723,18 @@ func (st *Strings) ConcatPairWithin(a, b StrID, max int) (StrID, bool) {
 
 	// An empty operand yields the other one; a join past max makes nothing.
 	if la == 0 {
-		return b, true
+		return b, 0, true
 	}
 	if lb == 0 {
-		return a, true
+		return a, 0, true
 	}
 	total := la + lb
 	if total > max {
-		return 0, false
+		return 0, 0, false
+	}
+	copied := total
+	if ea.IsRope || st.hasExt && a == st.extID {
+		copied = lb
 	}
 
 	// Join short flat strings eagerly, and otherwise record a rope node.
@@ -730,15 +745,15 @@ func (st *Strings) ConcatPairWithin(a, b StrID, max int) (StrID, bool) {
 		ua, _ := measured(ea)
 		ub, _ := measured(eb)
 		if !(ea.ascii && eb.ascii) && (HasMark(ea.Text) || HasMark(eb.Text)) {
-			return st.allocPaired(pairMarks(ea.Text + eb.Text)), true
+			return st.allocPaired(pairMarks(ea.Text + eb.Text)), copied, true
 		}
 		out := st.shortText(total)
 		copy(out, ea.Text)
 		copy(out[la:], eb.Text)
-		return st.pushLeaf(unsafe.String(unsafe.SliceData(out), total), ea.ascii && eb.ascii, ua+ub+1), true
+		return st.pushLeaf(unsafe.String(unsafe.SliceData(out), total), ea.ascii && eb.ascii, ua+ub+1), copied, true
 	}
 	if st.hasExt && a == st.extID && !eb.IsRope && !HasMark(eb.Text) {
-		return st.extend(ea, eb), true
+		return st.extend(ea, eb), copied, true
 	}
 
 	// Carry the operands' form to the rope, so reading its length does not
@@ -754,7 +769,7 @@ func (st *Strings) ConcatPairWithin(a, b StrID, max int) (StrID, bool) {
 		}
 	}
 
-	return st.pushRope(a, b, total, ascii, units), true
+	return st.pushRope(a, b, total, ascii, units), copied, true
 }
 
 // extend returns a new string of extensible string ea followed by flat eb,
