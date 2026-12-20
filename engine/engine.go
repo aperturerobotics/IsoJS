@@ -197,41 +197,6 @@ func splitTrailingExpr(src string) (string, string, bool) {
 	return head, tail, true
 }
 
-// extractTopLevelNames extracts simple top-level let/const/var/function/class
-// identifiers so REPL turns persist them across evaluations.
-func extractTopLevelNames(src string) []string {
-	// Collect the declared top level names from each line's declaration keyword.
-	var names []string
-	seen := make(map[string]bool)
-	add := func(name string) {
-		if name != "" && !seen[name] {
-			seen[name] = true
-			names = append(names, name)
-		}
-	}
-	for _, line := range strings.Split(src, "\n") {
-		l := strings.TrimSpace(line)
-		for _, kw := range []string{"const ", "let ", "var ", "function ", "async function ", "class "} {
-			if rest, ok := strings.CutPrefix(l, kw); ok {
-				rest = strings.TrimSpace(rest)
-				end := 0
-				for end < len(rest) && (isIdentChar(rest[end])) {
-					end++
-				}
-				if end > 0 {
-					add(rest[:end])
-				}
-				break
-			}
-		}
-	}
-	return names
-}
-
-func isIdentChar(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$'
-}
-
 func hostToVM(v *vm.Vm, hv core.HostValue) vm.Value {
 	switch hv.Kind {
 	case core.KindUndefined:

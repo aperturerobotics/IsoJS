@@ -282,7 +282,7 @@ func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, err
 
 	// Wrap the source for the REPL, falling back to statement form when the
 	// expression form fails to compile.
-	declared := extractTopLevelNames(trimmed)
+	declared := compiler.TopLevelNames(trimmed)
 	wrapped, isExpr := wrapREPLSource(trimmed, declared)
 	atoms := compiler.NewStrings()
 	cprog, cerr := compiler.Compile(wrapped, false, atoms)
