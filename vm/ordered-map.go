@@ -197,6 +197,24 @@ func (m *OrderedMap) Clear() {
 	m.Live = 0
 }
 
+// CloneLive returns a new map holding m's live entries in insertion order.
+// Each entry keeps its stored hash, so the index is built once without
+// hashing any key, and the copy holds no tombstones.
+func (m *OrderedMap) CloneLive() *OrderedMap {
+	// Copy the live entries, then index them in one pass.
+	out := &OrderedMap{Live: m.Live}
+	for i := range m.entries.Len() {
+		if e := m.entries.At(i); !e.Deleted {
+			_, ne := out.entries.AppendZero()
+			*ne = *e
+		}
+	}
+	if out.Live > 0 {
+		out.rebuild()
+	}
+	return out
+}
+
 // LiveKeys returns all non-deleted keys in insertion order.
 func (m *OrderedMap) LiveKeys() []Value {
 	out := make([]Value, 0, m.Live)

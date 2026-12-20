@@ -47,7 +47,7 @@ func readSetLike(m *vm.VM, name string, other vm.Value) (*setLike, error) {
 
 	// The size must be a number other than NaN whose integer part is not
 	// negative.
-	raw, err := m.Get(other.Obj(), m.Atoms.Intern("size"))
+	raw, err := m.Get(other.Obj(), m.Names.Size)
 	if err != nil {
 		return nil, err
 	}
@@ -78,12 +78,8 @@ func readSetLike(m *vm.VM, name string, other vm.Value) (*setLike, error) {
 	return &setLike{other: other, size: size, has: has, keys: keys}, nil
 }
 
-// newSetOf allocates a Set holding vals in order.
-func newSetOf(m *vm.VM, vals []vm.Value) (vm.ID, *vm.OrderedMap) {
-	tbl := &vm.OrderedMap{}
-	for _, v := range vals {
-		tbl.Set(m.MapKey(v), v, vm.Undef())
-	}
+// newSetOf allocates a Set holding tbl's entries.
+func newSetOf(m *vm.VM, tbl *vm.OrderedMap) (vm.ID, *vm.OrderedMap) {
 	return m.Alloc(vm.Obj{Proto: m.Realm.SetProto, Kind: vm.ObjSet, Payload: tbl}), tbl
 }
 
@@ -113,15 +109,16 @@ func setMethod(m *vm.VM, this vm.Value, args []vm.Value, callee vm.ID) (vm.Value
 		return vm.BoolVal(false), nil
 	}
 
-	// The methods that build a Set start from an empty one or a copy.
+	// The methods that build a Set start from an empty one or a copy of
+	// the receiver's live entries, indexed once from their stored hashes.
 	var res *vm.OrderedMap
 	result := vm.BoolVal(true)
 	switch name {
 	case "intersection":
-		id, tbl := newSetOf(m, nil)
+		id, tbl := newSetOf(m, &vm.OrderedMap{})
 		result, res = vm.ObjVal(id), tbl
 	case "union", "difference", "symmetricDifference":
-		id, tbl := newSetOf(m, self.LiveKeys())
+		id, tbl := newSetOf(m, self.CloneLive())
 		result, res = vm.ObjVal(id), tbl
 	}
 
@@ -191,7 +188,7 @@ func walkKeys(m *vm.VM, name string, self, res *vm.OrderedMap, rec *setLike, res
 	if isArray {
 		iter = m.NewExoticIter(iter.Obj(), vm.IterValues)
 	} else {
-		next, err = m.Get(iter.Obj(), m.Atoms.Intern("next"))
+		next, err = m.Get(iter.Obj(), m.Names.Next)
 		if err != nil {
 			return vm.Undef(), err
 		}
@@ -252,11 +249,11 @@ func stepKeys(m *vm.VM, iter, next vm.Value, isArray bool) (vm.Value, bool, erro
 	if r.Kind != vm.KindObj {
 		return vm.Undef(), false, m.ThrowTypeError("Iterator next() result must be an object.")
 	}
-	done, err := m.Get(r.Obj(), m.Atoms.Intern("done"))
+	done, err := m.Get(r.Obj(), m.Names.Done)
 	if err != nil || m.Truthy(done) {
 		return vm.Undef(), false, err
 	}
-	item, err := m.Get(r.Obj(), m.Atoms.Intern("value"))
+	item, err := m.Get(r.Obj(), m.Names.Value)
 	return item, err == nil, err
 }
 
@@ -282,7 +279,7 @@ func closeKeys(m *vm.VM, iter vm.Value) error {
 	}
 
 	// Any other iterator closes through its own return.
-	f, err := m.Get(iter.Obj(), m.Atoms.Intern("return"))
+	f, err := m.Get(iter.Obj(), m.Names.Return)
 	if err != nil || f.IsNullish() {
 		return err
 	}

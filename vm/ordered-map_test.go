@@ -143,3 +143,51 @@ func TestOrderedMapStorage(t *testing.T) {
 		}
 	}
 }
+
+// TestOrderedMapCloneLive checks that a clone holds the live entries in
+// order without tombstones, finds each by lookup, and grows on its own.
+func TestOrderedMapCloneLive(t *testing.T) {
+	// numKey is the MapKey of the number i, matching its entry key value.
+	numKey := func(i int) MapKey { return MapKey{Kind: KindNum, Bits: math.Float64bits(float64(i))} }
+
+	// Fill a map, delete every third key, and clone it.
+	var m OrderedMap
+	for i := range 40 {
+		m.Set(numKey(i), NumValue(float64(i)), NumValue(float64(-i)))
+	}
+	for i := 0; i < 40; i += 3 {
+		m.Delete(numKey(i))
+	}
+	c := m.CloneLive()
+
+	// The clone lists the same live entries, holds no tombstone and finds
+	// each key with its value.
+	want := m.LiveEntries()
+	if got := c.LiveEntries(); len(got) != len(want) || c.Len() != m.Len() || c.entries.Len() != m.Len() {
+		t.Fatalf("clone has %d entries (%d stored), want %d", len(got), c.entries.Len(), len(want))
+	}
+	for j, e := range c.LiveEntries() {
+		if e.Key != want[j].Key || e.Val != want[j].Val {
+			t.Fatalf("entry %d is %v=%v, want %v=%v", j, e.Key.Num, e.Val.Num, want[j].Key.Num, want[j].Val.Num)
+		}
+		if v, ok := c.Get(numKey(int(e.Key.Num))); !ok || v != e.Val {
+			t.Fatalf("Get(%v) = %v, %v", e.Key.Num, v.Num, ok)
+		}
+	}
+
+	// Writing to the clone leaves the original alone, and the clone grows.
+	for i := 40; i < 100; i++ {
+		c.Set(numKey(i), NumValue(float64(i)), UndefValue())
+	}
+	c.Delete(numKey(1))
+	if m.Has(numKey(50)) || !m.Has(numKey(1)) || !c.Has(numKey(99)) || c.Has(numKey(1)) || c.Has(numKey(3)) {
+		t.Fatal("clone shares state with the original")
+	}
+
+	// An empty map clones to an empty map that still accepts keys.
+	e := (&OrderedMap{}).CloneLive()
+	e.Set(numKey(7), NumValue(7), UndefValue())
+	if !e.Has(numKey(7)) || e.Len() != 1 {
+		t.Fatal("empty clone did not accept a key")
+	}
+}

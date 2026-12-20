@@ -808,14 +808,22 @@ func liveGroupBy(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.V
 	v.Fuel(2 * jsvm.NativeFuel)
 
 	// Key each item as the iterator yields it, keeping the groups in
-	// first-seen order. The fuel is psychoscript's GroupBy: a counted call,
-	// an object key's two fifties, the group's fifty and a back edge.
-	var order []jsvm.Atom
-	groups := make(map[jsvm.Atom][]jsvm.Value)
+	// first-seen order, each found by one lookup of its key's position.
+	// The fuel is psychoscript's GroupBy: a counted call through the
+	// prepared runner, an object key's two fifties, the group's fifty and a
+	// back edge.
+	type group struct {
+		key   jsvm.Atom
+		items []jsvm.Value
+	}
+	var groups []group
+	index := make(map[jsvm.Atom]int)
 	i := 0
+	run := v.PrepareCallback(f)
 	err := v.EachIterable(items, func(x jsvm.Value) error {
 		// Call the callback and convert its key, an object key with two fifties.
-		kv, err := v.InvokeCounted(f, jsvm.UndefValue(), []jsvm.Value{x, jsvm.NumValue(float64(i))})
+		a := [2]jsvm.Value{x, jsvm.NumValue(float64(i))}
+		kv, err := run.Invoke(jsvm.UndefValue(), a[:])
 		if err != nil {
 			return err
 		}
@@ -827,10 +835,13 @@ func liveGroupBy(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.V
 		}
 
 		// Append the item, opening its group on first sight.
-		if _, ok := groups[k]; !ok {
-			order = append(order, k)
+		g, ok := index[k]
+		if !ok {
+			g = len(groups)
+			index[k] = g
+			groups = append(groups, group{key: k})
 		}
-		groups[k] = append(groups[k], x)
+		groups[g].items = append(groups[g].items, x)
 		v.Fuel(jsvm.NativeFuel)
 		v.FuelStep()
 		return nil
@@ -842,8 +853,8 @@ func liveGroupBy(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.V
 
 	// Build the result object.
 	out := v.Plain(jsvm.NoID)
-	for _, k := range order {
-		v.Define(out, k, v.NewArray(groups[k]))
+	for _, g := range groups {
+		v.Define(out, g.key, v.NewArray(g.items))
 	}
 	return jsvm.ObjValue(out), nil
 }
