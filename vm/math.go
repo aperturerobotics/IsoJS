@@ -5,7 +5,6 @@ import (
 	"math"
 	"math/bits"
 	"strconv"
-	"strings"
 )
 
 const (
@@ -449,14 +448,14 @@ func ExactDecimal(s string) (float64, bool) {
 
 // parseJSNumber parses a trimmed JavaScript numeric string into float64.
 func parseJSNumber(s string) float64 {
-	// Short plain decimal text converts exactly without trimming or
-	// ParseFloat.
-	if n, ok := ExactDecimal(s); ok {
+	// Trim JS whitespace; short plain decimal text then converts exactly
+	// without ParseFloat.
+	trimmed := TrimJSSpace(s)
+	if n, ok := ExactDecimal(trimmed); ok {
 		return n
 	}
 
 	// Empty strings and explicit Infinity tokens are handled before ParseFloat.
-	trimmed := strings.TrimFunc(s, IsJSWhitespace)
 	if trimmed == "" {
 		return 0.0
 	}

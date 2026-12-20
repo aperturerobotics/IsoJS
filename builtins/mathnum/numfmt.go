@@ -216,7 +216,7 @@ func JSPow(x, y float64) float64 {
 // ParseInt implements ECMA-262 Number.parseInt(string, radix).
 func ParseInt(s string, radix int, hasRadix bool) float64 {
 	// Trim leading JS whitespace.
-	s = strings.TrimLeftFunc(s, IsJSWhitespace)
+	s = jsvm.TrimLeftJSSpace(s)
 	if s == "" {
 		return math.NaN()
 	}
@@ -277,13 +277,15 @@ func digitValue(c byte) int {
 
 // ParseFloat implements ECMA-262 Number.parseFloat(string).
 func ParseFloat(s string) float64 {
-	// Short plain decimal text converts exactly without scanning.
-	if n, ok := jsvm.ExactDecimal(s); ok {
+	// Trim leading JS whitespace. Short plain decimal text then converts
+	// exactly without scanning; trailing whitespace would end the scanned
+	// prefix, so it is dropped first.
+	s = jsvm.TrimLeftJSSpace(s)
+	if n, ok := jsvm.ExactDecimal(jsvm.TrimRightJSSpace(s)); ok {
 		return n
 	}
 
-	// Trim leading JS whitespace and check signed Infinity prefixes.
-	s = strings.TrimLeftFunc(s, IsJSWhitespace)
+	// Check signed Infinity prefixes.
 	if s == "" {
 		return math.NaN()
 	}

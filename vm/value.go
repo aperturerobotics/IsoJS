@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // StrId is an alias of StrID kept for callers using the older spelling.
@@ -79,12 +80,57 @@ func IsJSWhitespace(r rune) bool {
 		'\u2028', '\u2029', '\u202f', '\u205f', '\u3000', '\ufeff':
 		return true
 	}
+	if r < 0x80 {
+		return false
+	}
 	if r >= '\u2000' && r <= '\u200a' {
 		return true
 	}
 	// Any other Unicode space separator (category Zs) is WhiteSpace; unlike
 	// unicode.IsSpace this excludes U+0085 NEXT LINE, which is not.
 	return unicode.Is(unicode.Zs, r)
+}
+
+// isASCIISpace reports whether c is one of the ASCII JS whitespace bytes:
+// tab, line feed, vertical tab, form feed, carriage return or space.
+func isASCIISpace(c byte) bool {
+	return c == ' ' || (c >= '\t' && c <= '\r')
+}
+
+// TrimJSSpace removes leading and trailing JS WhiteSpace and LineTerminator
+// code points, as strings.TrimFunc with IsJSWhitespace does. It skips ASCII
+// whitespace bytes directly and decodes runes only from the first non ASCII
+// byte at either edge.
+func TrimJSSpace(s string) string {
+	return TrimRightJSSpace(TrimLeftJSSpace(s))
+}
+
+// TrimLeftJSSpace removes leading JS WhiteSpace and LineTerminator code
+// points, as strings.TrimLeftFunc with IsJSWhitespace does.
+func TrimLeftJSSpace(s string) string {
+	// Skip ASCII whitespace, handing a non ASCII edge to the rune scan.
+	i := 0
+	for i < len(s) && isASCIISpace(s[i]) {
+		i++
+	}
+	if i < len(s) && s[i] >= utf8.RuneSelf {
+		return strings.TrimLeftFunc(s[i:], IsJSWhitespace)
+	}
+	return s[i:]
+}
+
+// TrimRightJSSpace removes trailing JS WhiteSpace and LineTerminator code
+// points, as strings.TrimRightFunc with IsJSWhitespace does.
+func TrimRightJSSpace(s string) string {
+	// Drop ASCII whitespace, handing a non ASCII edge to the rune scan.
+	j := len(s)
+	for j > 0 && isASCIISpace(s[j-1]) {
+		j--
+	}
+	if j > 0 && s[j-1] >= utf8.RuneSelf {
+		return strings.TrimRightFunc(s[:j], IsJSWhitespace)
+	}
+	return s[:j]
 }
 
 // ToInteger implements ECMAScript ToIntegerOrInfinity on a float64.

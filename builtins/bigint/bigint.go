@@ -344,7 +344,7 @@ func BigIntOf(v *vm.VM, val vm.Value) (vm.Value, error) {
 
 func stringToBig(v *vm.VM, text string) (vm.Value, error) {
 	// Validate syntax and digit length cap before parsing into a BigInt.
-	trimmed := strings.TrimFunc(text, vm.IsJSWhitespace)
+	trimmed := vm.TrimJSSpace(text)
 	if !bigintSyntax(trimmed) {
 		head := text
 		if len(head) > 64 {

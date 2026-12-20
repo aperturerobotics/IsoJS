@@ -4,6 +4,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -336,6 +337,25 @@ func TestIsJSWhitespace(t *testing.T) {
 	for _, r := range no {
 		if IsJSWhitespace(r) {
 			t.Errorf("IsJSWhitespace(%U) = true, want false", r)
+		}
+	}
+}
+
+// TestTrimJSSpace checks that the ASCII first trims match strings.TrimFunc
+// with IsJSWhitespace, including non ASCII edges and invalid UTF-8.
+func TestTrimJSSpace(t *testing.T) {
+	// Compare each trim against the rune scan on mixed edges.
+	cases := []string{"", " ", " \t\n\v\f\r", "5", " 5 ", "\u00a05\u3000", " \ufeff 1.5\u2028 \t",
+		"\u00855\u0085", "a b", " \xff1\xff ", "\t\u2003x\u2003\t", " "}
+	for _, s := range cases {
+		if got, want := TrimJSSpace(s), strings.TrimFunc(s, IsJSWhitespace); got != want {
+			t.Errorf("TrimJSSpace(%q) = %q, want %q", s, got, want)
+		}
+		if got, want := TrimLeftJSSpace(s), strings.TrimLeftFunc(s, IsJSWhitespace); got != want {
+			t.Errorf("TrimLeftJSSpace(%q) = %q, want %q", s, got, want)
+		}
+		if got, want := TrimRightJSSpace(s), strings.TrimRightFunc(s, IsJSWhitespace); got != want {
+			t.Errorf("TrimRightJSSpace(%q) = %q, want %q", s, got, want)
 		}
 	}
 }
