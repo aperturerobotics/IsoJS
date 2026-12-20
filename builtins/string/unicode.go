@@ -363,9 +363,21 @@ func toUpperFull(s string) string {
 	tables := loadUnicodeTables()
 	buf := make([]byte, 0, len(s))
 	for i := 0; i < len(s); {
+		// ASCII bytes have no special mapping and convert in place.
+		if c := s[i]; c < utf8.RuneSelf {
+			if 'a' <= c && c <= 'z' {
+				c -= 'a' - 'A'
+			}
+			buf = append(buf, c)
+			i++
+			continue
+		}
+
+		// Map other code points through the special sequences, then the
+		// simple mapping.
 		cp, size := decodeWTF8(s[i:])
 		i += size
-		if seq, ok := tables.specialUpper[cp]; ok {
+		if seq, ok := tables.specialUpper.get(cp); ok {
 			for _, r := range seq {
 				buf = utf8.AppendRune(buf, r)
 			}
@@ -390,6 +402,18 @@ func toLowerFull(s string) string {
 	tables := loadUnicodeTables()
 	buf := make([]byte, 0, len(s))
 	for i := 0; i < len(s); {
+		// ASCII bytes have no special mapping and convert in place.
+		if c := s[i]; c < utf8.RuneSelf {
+			if 'A' <= c && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			buf = append(buf, c)
+			i++
+			continue
+		}
+
+		// Map other code points through the final sigma rule, the special
+		// sequences, then the simple mapping.
 		cp, size := decodeWTF8(s[i:])
 		if cp == capitalSigma {
 			if isFinalSigma(s, i, i+size) {
@@ -401,7 +425,7 @@ func toLowerFull(s string) string {
 			continue
 		}
 		i += size
-		if seq, ok := tables.specialLower[cp]; ok {
+		if seq, ok := tables.specialLower.get(cp); ok {
 			for _, r := range seq {
 				buf = utf8.AppendRune(buf, r)
 			}
@@ -517,6 +541,11 @@ func normalize(s string, f NormalForm) string {
 	compat := f == NFKC || f == NFKD
 	cps := make([]rune, 0, len(s))
 	for i := 0; i < len(s); {
+		if c := s[i]; c < utf8.RuneSelf {
+			cps = append(cps, rune(c))
+			i++
+			continue
+		}
 		cp, size := decodeWTF8(s[i:])
 		i += size
 		cps = tables.decompose(cps, cp, compat)
@@ -548,11 +577,11 @@ func (t *unicodeTables) decompose(dst []rune, cp rune, compat bool) []rune {
 		return dst
 	}
 	if compat {
-		if seq, ok := t.compatibility[cp]; ok {
+		if seq, ok := t.compatibility.get(cp); ok {
 			return append(dst, seq...)
 		}
 	}
-	if seq, ok := t.canonical[cp]; ok {
+	if seq, ok := t.canonical.get(cp); ok {
 		return append(dst, seq...)
 	}
 	return append(dst, cp)
@@ -637,12 +666,29 @@ type classRun struct {
 
 // unicodeTables holds the decoded normalization and case-mapping data.
 type unicodeTables struct {
-	canonical     map[rune][]rune
-	compatibility map[rune][]rune
+	canonical     runeMapping
+	compatibility runeMapping
 	composition   map[uint64]rune
 	classes       []classRun
-	specialUpper  map[rune][]rune
-	specialLower  map[rune][]rune
+	specialUpper  runeMapping
+	specialLower  runeMapping
+}
+
+// runeMapping maps code points to code point sequences. low is its
+// smallest key, so the ASCII and Latin 1 text that most strings hold
+// misses without a map lookup.
+type runeMapping struct {
+	low rune
+	m   map[rune][]rune
+}
+
+// get returns the sequence cp maps to and whether it has one.
+func (r runeMapping) get(cp rune) ([]rune, bool) {
+	if cp < r.low {
+		return nil, false
+	}
+	seq, ok := r.m[cp]
+	return seq, ok
 }
 
 // loadUnicodeTables returns the Unicode data, decoding it on first use.
@@ -674,10 +720,11 @@ func buildUnicodeTables() *unicodeTables {
 // pairKey packs two code points into one map key.
 func pairKey(a, b rune) uint64 { return uint64(a)<<32 | uint64(uint32(b)) }
 
-// parseMapping decodes entries of the form "FROM=TO.TO.TO;".
-func parseMapping(data string) map[rune][]rune {
+// parseMapping decodes entries of the form "FROM=TO.TO.TO;", noting the
+// smallest key.
+func parseMapping(data string) runeMapping {
 	entries := splitEntries(data)
-	m := make(map[rune][]rune, len(entries))
+	r := runeMapping{low: unicode.MaxRune + 1, m: make(map[rune][]rune, len(entries))}
 	for _, entry := range entries {
 		from, to, _ := strings.Cut(entry, "=")
 		parts := strings.Split(to, ".")
@@ -685,9 +732,11 @@ func parseMapping(data string) map[rune][]rune {
 		for i, p := range parts {
 			seq[i] = hexRune(p)
 		}
-		m[hexRune(from)] = seq
+		cp := hexRune(from)
+		r.m[cp] = seq
+		r.low = min(r.low, cp)
 	}
-	return m
+	return r
 }
 
 func splitEntries(data string) []string {
