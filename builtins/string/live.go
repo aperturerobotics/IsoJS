@@ -9,6 +9,7 @@ import (
 	"unsafe"
 
 	"github.com/aperturerobotics/isojs/builtins/bytes"
+	"github.com/aperturerobotics/isojs/value"
 	jsvm "github.com/aperturerobotics/isojs/vm"
 )
 
@@ -640,7 +641,7 @@ func lFromCharCode(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm
 	// allocating. An ASCII unit copies its prebuilt Value from the table
 	// here, one 16 byte store the caller's load of the result forwards from.
 	if len(args) == 1 && args[0].Kind == jsvm.KindNum {
-		c := uint16(toUint32(args[0].Num) & codeUnitMask)
+		c := uint16(value.ToUint32(args[0].Num) & codeUnitMask)
 		if t := v.CharVals; int(c) < len(t) {
 			return t[c], nil
 		}
@@ -656,7 +657,7 @@ func lFromCharCode(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm
 		if err != nil {
 			return jsvm.UndefVal(), err
 		}
-		us[i] = uint16(toUint32(n) & codeUnitMask)
+		us[i] = uint16(value.ToUint32(n) & codeUnitMask)
 	}
 	return v.StrVal(jsvm.StringFromUnits(us)), nil
 }
@@ -761,7 +762,7 @@ func lFromCharCodeFast(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Va
 	}
 
 	// Copy the unit's prebuilt string, when the table has one.
-	c := toUint32(args[0].Num) & codeUnitMask
+	c := value.ToUint32(args[0].Num) & codeUnitMask
 	t := v.CharVals
 	if int(c) >= len(t) {
 		return false
@@ -1181,7 +1182,7 @@ func lSplit(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args []js
 		if err != nil {
 			return jsvm.UndefVal(), err
 		}
-		lim = toUint32(n)
+		lim = value.ToUint32(n)
 	}
 	if re, ok := asLiveRegExp(v, sepArg); ok {
 		return liveRegExpSplit(v, recv, s, re, lim)
