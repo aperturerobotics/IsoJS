@@ -398,28 +398,60 @@ func (v *Vm) operandPrimitive(val, other Value, hint Hint) (Value, *Value) {
 	return prim, nil
 }
 
-// shortDigits returns the value of s when it is 1 to 15 ASCII decimal
-// digits, and reports whether it is.
-func shortDigits(s string) (float64, bool) {
-	if len(s) == 0 || len(s) > 15 {
+// exactPow10 holds the powers of ten a float64 represents exactly.
+var exactPow10 = [...]float64{1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15}
+
+// ExactDecimal returns the value of s when it is an optional sign and 1 to
+// 15 ASCII decimal digits with at most one '.' among them, and reports
+// whether it is. Those digits form an integer below 2^53 and the fraction
+// length a power of ten up to 1e15, both exact in a float64, so one IEEE
+// division rounds the quotient correctly, as Clinger's fast path does.
+func ExactDecimal(s string) (float64, bool) {
+	// Take the sign.
+	neg := false
+	if len(s) != 0 && (s[0] == '-' || s[0] == '+') {
+		neg = s[0] == '-'
+		s = s[1:]
+	}
+	if len(s) == 0 || len(s) > 16 {
 		return 0, false
 	}
+
+	// Read the digits, noting where a single point falls.
 	var n uint64
+	digits, point := 0, -1
 	for i := 0; i < len(s); i++ {
 		d := s[i] - '0'
 		if d > 9 {
-			return 0, false
+			if s[i] != '.' || point >= 0 {
+				return 0, false
+			}
+			point = i
+			continue
 		}
 		n = n*10 + uint64(d)
+		digits++
 	}
-	return float64(n), true
+	if digits == 0 || digits > 15 {
+		return 0, false
+	}
+
+	// Scale by the fraction length and apply the sign, keeping -0.
+	f := float64(n)
+	if point >= 0 {
+		f /= exactPow10[len(s)-1-point]
+	}
+	if neg {
+		f = -f
+	}
+	return f, true
 }
 
 // parseJSNumber parses a trimmed JavaScript numeric string into float64.
 func parseJSNumber(s string) float64 {
-	// Up to 15 decimal digits are an integer below 2^53, which a float64
-	// holds exactly, so they need neither trimming nor ParseFloat.
-	if n, ok := shortDigits(s); ok {
+	// Short plain decimal text converts exactly without trimming or
+	// ParseFloat.
+	if n, ok := ExactDecimal(s); ok {
 		return n
 	}
 

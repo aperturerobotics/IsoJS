@@ -8,6 +8,7 @@ import (
 
 	"github.com/aperturerobotics/isojs/builtins/numfmt"
 	"github.com/aperturerobotics/isojs/value"
+	jsvm "github.com/aperturerobotics/isojs/vm"
 )
 
 // Numeric formatting and IEEE 754 constants.
@@ -285,6 +286,11 @@ func digitValue(c byte) int {
 
 // ParseFloat implements ECMA-262 Number.parseFloat(string).
 func ParseFloat(s string) float64 {
+	// Short plain decimal text converts exactly without scanning.
+	if n, ok := jsvm.ExactDecimal(s); ok {
+		return n
+	}
+
 	// Trim leading JS whitespace and check signed Infinity prefixes.
 	s = strings.TrimLeftFunc(s, IsJSWhitespace)
 	if s == "" {

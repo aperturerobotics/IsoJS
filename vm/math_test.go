@@ -490,3 +490,37 @@ func TestAppendShortFraction(t *testing.T) {
 		t.Fatalf("only %d inputs took the short path", hits)
 	}
 }
+
+// TestExactDecimalMatchesParseFloat checks that ExactDecimal agrees with
+// strconv.ParseFloat, the sign of zero included, on random signed decimal
+// text of up to 16 characters, and declines text outside its form.
+func TestExactDecimalMatchesParseFloat(t *testing.T) {
+	// Accepted forms must round as ParseFloat does.
+	rng := rand.New(rand.NewPCG(3, 4))
+	const chars = "0123456789."
+	for range 200000 {
+		b := []byte{"+-0"[rng.IntN(3)]}
+		for range 1 + rng.IntN(16) {
+			b = append(b, chars[rng.IntN(len(chars))])
+		}
+		s := string(b)
+		if s[0] == '0' {
+			s = s[1:]
+		}
+		got, ok := ExactDecimal(s)
+		if !ok {
+			continue
+		}
+		want, err := strconv.ParseFloat(s, 64)
+		if err != nil || !sameFloat(got, want) {
+			t.Fatalf("ExactDecimal(%q) = %v, ParseFloat %v, %v", s, got, want, err)
+		}
+	}
+
+	// Other text is declined.
+	for _, s := range []string{"", "+", "-", ".", "-.", "1.2.3", "1e3", " 1", "1 ", "0x1", "1234567890123456", "Infinity"} {
+		if _, ok := ExactDecimal(s); ok {
+			t.Fatalf("ExactDecimal(%q) accepted", s)
+		}
+	}
+}
