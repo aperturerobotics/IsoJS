@@ -321,6 +321,7 @@ func arrayFrom(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 	var each *fromMap
 	if !mapFn.IsUndef() {
 		each = &fromMap{run: v.PrepareCallback(mapFn), this: thisArg}
+		defer each.run.Release()
 	}
 	out, err := collectArrayLike(v, src, each)
 	if err != nil {
@@ -1305,6 +1306,7 @@ func aFlatMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 	// Walk the live items, since the callback may change the array, flattening
 	// each array result by one level.
 	fn := newIterCallback(v, cb, vm.Arg(args, 1), this)
+	defer fn.run.Release()
 	n := v.ArrayLen(id)
 	order := visitOrder(v, id, n)
 	o := v.Obj(id)

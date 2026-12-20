@@ -344,7 +344,10 @@ func mapGroupBy(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 	var groups []*group
 	index := make(map[vm.MapKey]*group)
 	i := 0
+
+	// Walk the items through one prepared runner, released on return.
 	run := m.PrepareCallback(f)
+	defer run.Release()
 	err := m.EachIterable(items, func(x vm.Value) error {
 		// Call the callback; the table stores a -0 key as +0.
 		a := [2]vm.Value{x, vm.NumValue(float64(i))}
@@ -496,6 +499,7 @@ func mapForEach(isSet bool) vm.HostFn {
 		}
 		thisArg := vm.Arg(args, 1)
 		run := m.PrepareCallback(cb)
+		defer run.Release()
 		var argv [3]vm.Value
 
 		// Advance cursor so entries added during iteration are also visited.

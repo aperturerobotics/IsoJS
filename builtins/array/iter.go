@@ -106,6 +106,7 @@ func aMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 		return vm.UndefVal(), err
 	}
 	fn := newIterCallback(v, cb, vm.Arg(args, 1), this)
+	defer fn.run.Release()
 	out := make([]vm.Value, v.ArrayLen(id))
 
 	// Allocate the result before the walk and hold it while the callbacks
@@ -151,6 +152,7 @@ func aFilter(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error
 		return vm.UndefVal(), err
 	}
 	fn := newIterCallback(v, cb, thisArg, this)
+	defer fn.run.Release()
 
 	// Allocate the result before the walk and hold it while the callbacks
 	// run, as psychoscript's a_filter keeps its out array in a frame slot
@@ -182,6 +184,7 @@ func aForEach(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 		return vm.UndefVal(), err
 	}
 	fn := newIterCallback(v, cb, thisArg, this)
+	defer fn.run.Release()
 
 	// Visit each element the array holds, reading it live.
 	err = eachWalk(v, id, v.ArrayLen(id), func(el vm.Value, i int) (bool, error) {
@@ -200,6 +203,7 @@ func someEvery(v *vm.VM, this vm.Value, args []vm.Value, method string, want boo
 		return vm.UndefVal(), err
 	}
 	fn := newIterCallback(v, cb, thisArg, this)
+	defer fn.run.Release()
 	found := false
 	err = eachWalk(v, id, v.ArrayLen(id), func(el vm.Value, i int) (bool, error) {
 		err := fn.call(el, i)
@@ -228,6 +232,7 @@ func findScan(v *vm.VM, this vm.Value, args []vm.Value, method string, reverse, 
 		return vm.UndefVal(), err
 	}
 	fn := newIterCallback(v, cb, thisArg, this)
+	defer fn.run.Release()
 
 	// Take the length the scan runs up to.
 	n := v.ArrayLen(id)
@@ -280,6 +285,7 @@ func reduceScan(v *vm.VM, this vm.Value, args []vm.Value, method string, reverse
 		return vm.UndefVal(), err
 	}
 	fn := newIterCallback(v, cb, vm.UndefVal(), this)
+	defer fn.run.Release()
 
 	// Use the initial value as the accumulator when one was given.
 	hasAcc := len(args) >= 2

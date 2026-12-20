@@ -819,7 +819,10 @@ func liveGroupBy(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.V
 	var groups []group
 	index := make(map[jsvm.Atom]int)
 	i := 0
+
+	// Walk the items through one prepared runner, released on return.
 	run := v.PrepareCallback(f)
+	defer run.Release()
 	err := v.EachIterable(items, func(x jsvm.Value) error {
 		// Call the callback and convert its key, an object key with two fifties.
 		a := [2]jsvm.Value{x, jsvm.NumValue(float64(i))}

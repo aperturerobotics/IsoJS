@@ -20,7 +20,7 @@ type Frame struct {
 	Kind FrameKind
 	// IsBase marks a frame whose completion returns from Run rather than to a caller frame.
 	IsBase bool
-	// Pinned marks a reusable callback frame owned by a CallbackRunner (not returned to spareFrames).
+	// Pinned marks a callback frame a CallbackRunner holds, which a pop leaves to the runner's Release.
 	Pinned bool
 	// YieldPC is where a generator frame last yielded, or NoYield.
 	YieldPC uint32

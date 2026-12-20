@@ -319,6 +319,7 @@ func arrayLikeValues(m *vm.VM, source vm.Value) ([]vm.Value, error) {
 // values in place.
 func mapCollected(m *vm.VM, items []vm.Value, mapFn, thisArg vm.Value) error {
 	run := m.PrepareCallback(mapFn)
+	defer run.Release()
 	for i, item := range items {
 		a := [2]vm.Value{item, vm.NumVal(float64(i))}
 		v, err := run.Invoke(thisArg, a[:])
