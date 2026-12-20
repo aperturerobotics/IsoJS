@@ -562,7 +562,7 @@ func (l *Lexer) scanUnicodeEscape() (rune, bool) {
 	if l.pos+4 > len(l.src) {
 		return 0, false
 	}
-	v, err := strconv.ParseUint(l.src[l.pos:l.pos+4], 16, 32)
+	v, err := strconv.ParseUint(l.src[l.pos:l.pos+4], 16, 16)
 	if err != nil {
 		return 0, false
 	}

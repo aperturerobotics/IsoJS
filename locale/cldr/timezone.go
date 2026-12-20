@@ -87,7 +87,7 @@ func fixedOffset(id string) (int32, bool) {
 	}
 
 	// The two digits name the hours, east positive.
-	h, err := strconv.Atoi(id[4:])
+	h, err := strconv.ParseInt(id[4:], 10, 32)
 	if err != nil || id[4] < '0' || id[4] > '1' {
 		return 0, false
 	}

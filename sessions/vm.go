@@ -589,7 +589,7 @@ func (vm *VM) OpRead(v Value, key Atom) (ReadResult, *Value) {
 	}
 	if o.Kind == ObjArray {
 		if idx, ok := vm.Atoms.Index(key); ok {
-			if int(idx) < len(o.Items) && o.Items[idx].Kind != KindUninit {
+			if uint(idx) < uint(len(o.Items)) && o.Items[idx].Kind != KindUninit {
 				return ReadResult{Val: o.Items[idx]}, nil
 			}
 			return ReadResult{Val: ValueUndef()}, nil
@@ -693,12 +693,12 @@ func (vm *VM) OpReadElem(v Value, key Value) (ReadResult, *Value) {
 		idx := uint32(key.Num)
 		switch o.Kind {
 		case ObjArray:
-			if int(idx) < len(o.Items) && o.Items[idx].Kind != KindUninit {
+			if uint(idx) < uint(len(o.Items)) && o.Items[idx].Kind != KindUninit {
 				return ReadResult{Val: o.Items[idx]}, nil
 			}
 			return ReadResult{Val: ValueUndef()}, nil
 		case ObjBytes:
-			if o.Bytes != nil && o.Bytes.Elem == ElemUint8 && int(idx) < len(o.Bytes.Buf) {
+			if o.Bytes != nil && o.Bytes.Elem == ElemUint8 && uint(idx) < uint(len(o.Bytes.Buf)) {
 				return ReadResult{Val: ValueNum(float64(o.Bytes.Buf[idx]))}, nil
 			}
 			return ReadResult{Val: ValueUndef()}, nil
@@ -754,7 +754,7 @@ func (vm *VM) OpWriteElem(v Value, key Value, val Value) (*Value, *Value) {
 			o.Items[idx] = val
 			return nil, nil
 		case ObjBytes:
-			if o.Bytes != nil && o.Bytes.Elem == ElemUint8 && int(idx) < len(o.Bytes.Buf) {
+			if o.Bytes != nil && o.Bytes.Elem == ElemUint8 && uint(idx) < uint(len(o.Bytes.Buf)) {
 				var b byte
 				if val.Kind == KindNum {
 					b = byte(int64(val.Num))
