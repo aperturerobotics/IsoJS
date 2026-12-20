@@ -141,6 +141,105 @@ func lfoldFast(f func(float64, float64) float64, init float64) jsvm.FastFn {
 	}
 }
 
+// unaryNum reads a unary Math method's argument for a fast path: the
+// number, NaN for a missing argument, and false for any other argument.
+func unaryNum(args []jsvm.Value) (float64, bool) {
+	if len(args) == 0 {
+		return math.NaN(), true
+	}
+	return args[0].Num, args[0].Kind == jsvm.KindNum
+}
+
+// The hot unary Math methods have their own fast paths, so each call runs
+// its operation in place: lunaryFast's closure calls its operation through a
+// second indirect call, which a zq_math profile put at 7 percent of a loop of
+// Math calls. Each answers as lunaryFast(op) would.
+
+// floorFast is Math.floor's fast path.
+func floorFast(_ *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+	x, ok := unaryNum(args)
+	if ok {
+		*out = jsvm.NumValue(math.Floor(x))
+	}
+	return ok
+}
+
+// ceilFast is Math.ceil's fast path.
+func ceilFast(_ *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+	x, ok := unaryNum(args)
+	if ok {
+		*out = jsvm.NumValue(math.Ceil(x))
+	}
+	return ok
+}
+
+// truncFast is Math.trunc's fast path.
+func truncFast(_ *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+	x, ok := unaryNum(args)
+	if ok {
+		*out = jsvm.NumValue(math.Trunc(x))
+	}
+	return ok
+}
+
+// roundFast is Math.round's fast path.
+func roundFast(_ *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+	x, ok := unaryNum(args)
+	if ok {
+		*out = jsvm.NumValue(MathRound(x))
+	}
+	return ok
+}
+
+// sqrtFast is Math.sqrt's fast path.
+func sqrtFast(_ *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+	x, ok := unaryNum(args)
+	if ok {
+		*out = jsvm.NumValue(math.Sqrt(x))
+	}
+	return ok
+}
+
+// absFast is Math.abs's fast path.
+func absFast(_ *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+	x, ok := unaryNum(args)
+	if ok {
+		*out = jsvm.NumValue(math.Abs(x))
+	}
+	return ok
+}
+
+// maxFolded and minFolded are lfoldFast's paths for any argument count.
+var (
+	maxFolded = lfoldFast(MathMax2, math.Inf(-1))
+	minFolded = lfoldFast(MathMin2, math.Inf(1))
+)
+
+// maxFast is Math.max's fast path: two numbers, the common call, compare in
+// place, and any other count folds through maxFolded.
+func maxFast(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+	if len(args) != 2 {
+		return maxFolded(v, this, args, out)
+	}
+	if args[0].Kind != jsvm.KindNum || args[1].Kind != jsvm.KindNum {
+		return false
+	}
+	*out = jsvm.NumValue(MathMax2(args[0].Num, args[1].Num))
+	return true
+}
+
+// minFast is Math.min's fast path, as maxFast is Math.max's.
+func minFast(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+	if len(args) != 2 {
+		return minFolded(v, this, args, out)
+	}
+	if args[0].Kind != jsvm.KindNum || args[1].Kind != jsvm.KindNum {
+		return false
+	}
+	*out = jsvm.NumValue(MathMin2(args[0].Num, args[1].Num))
+	return true
+}
+
 // lmany wraps f as a variadic Math method over all converted arguments, one
 // list of conversions.
 //
@@ -206,10 +305,10 @@ func installLiveMath(v *jsvm.Vm) {
 		{Name: "random", Length: 0, Fn: func(*jsvm.Vm, jsvm.Value, []jsvm.Value, jsvm.Id) (jsvm.Value, error) {
 			return jsvm.NumValue(rand.Float64()), nil
 		}},
-		{Name: "max", Length: 2, Fn: lmany(maxSlice), BorrowsArgs: true, Fast: lfoldFast(MathMax2, math.Inf(-1))},
-		{Name: "min", Length: 2, Fn: lmany(minSlice), BorrowsArgs: true, Fast: lfoldFast(MathMin2, math.Inf(1))},
+		{Name: "max", Length: 2, Fn: lmany(maxSlice), BorrowsArgs: true, Fast: maxFast},
+		{Name: "min", Length: 2, Fn: lmany(minSlice), BorrowsArgs: true, Fast: minFast},
 		{Name: "hypot", Length: 2, Fn: lmany(hypotSlice), BorrowsArgs: true},
-		{Name: "abs", Length: 1, Fn: lunary(math.Abs), BorrowsArgs: true, Fast: lunaryFast(math.Abs)},
+		{Name: "abs", Length: 1, Fn: lunary(math.Abs), BorrowsArgs: true, Fast: absFast},
 		{Name: "acos", Length: 1, Fn: lunary(math.Acos), BorrowsArgs: true, Fast: lunaryFast(math.Acos)},
 		{Name: "acosh", Length: 1, Fn: lunary(math.Acosh), BorrowsArgs: true, Fast: lunaryFast(math.Acosh)},
 		{Name: "asin", Length: 1, Fn: lunary(math.Asin), BorrowsArgs: true, Fast: lunaryFast(math.Asin)},
@@ -217,12 +316,12 @@ func installLiveMath(v *jsvm.Vm) {
 		{Name: "atan", Length: 1, Fn: lunary(math.Atan), BorrowsArgs: true, Fast: lunaryFast(math.Atan)},
 		{Name: "atan2", Length: 2, Fn: lbinary(math.Atan2), BorrowsArgs: true, Fast: lbinaryFast(math.Atan2)},
 		{Name: "atanh", Length: 1, Fn: lunary(math.Atanh), BorrowsArgs: true, Fast: lunaryFast(math.Atanh)},
-		{Name: "floor", Length: 1, Fn: lunary(math.Floor), BorrowsArgs: true, Fast: lunaryFast(math.Floor)},
-		{Name: "ceil", Length: 1, Fn: lunary(math.Ceil), BorrowsArgs: true, Fast: lunaryFast(math.Ceil)},
-		{Name: "round", Length: 1, Fn: lunary(MathRound), BorrowsArgs: true, Fast: lunaryFast(MathRound)},
-		{Name: "trunc", Length: 1, Fn: lunary(math.Trunc), BorrowsArgs: true, Fast: lunaryFast(math.Trunc)},
+		{Name: "floor", Length: 1, Fn: lunary(math.Floor), BorrowsArgs: true, Fast: floorFast},
+		{Name: "ceil", Length: 1, Fn: lunary(math.Ceil), BorrowsArgs: true, Fast: ceilFast},
+		{Name: "round", Length: 1, Fn: lunary(MathRound), BorrowsArgs: true, Fast: roundFast},
+		{Name: "trunc", Length: 1, Fn: lunary(math.Trunc), BorrowsArgs: true, Fast: truncFast},
 		{Name: "sign", Length: 1, Fn: lunary(signOf), BorrowsArgs: true, Fast: lunaryFast(signOf)},
-		{Name: "sqrt", Length: 1, Fn: lunary(math.Sqrt), BorrowsArgs: true, Fast: lunaryFast(math.Sqrt)},
+		{Name: "sqrt", Length: 1, Fn: lunary(math.Sqrt), BorrowsArgs: true, Fast: sqrtFast},
 		{Name: "cbrt", Length: 1, Fn: lunary(math.Cbrt), BorrowsArgs: true, Fast: lunaryFast(math.Cbrt)},
 		{Name: "pow", Length: 2, Fn: lbinary(JSPow), BorrowsArgs: true, Fast: lbinaryFast(JSPow)},
 		{Name: "cos", Length: 1, Fn: lunary(math.Cos), BorrowsArgs: true, Fast: lunaryFast(math.Cos)},
