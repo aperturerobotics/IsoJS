@@ -229,6 +229,8 @@ func arithNum(op ArithOp, x, y float64) Value {
 // a quarter of runFrames' samples in loop_arith stalled on that copy. A
 // comparison writes the kind, the flag and a zero Num in place for the same
 // reason, and skips the call to arithNum that a cold loop's i < n test made.
+//
+//go:noinline
 func arithSet(dst *Value, op ArithOp, x, y float64) {
 	switch op {
 	case ArithLt, ArithLe, ArithGt, ArithGe, ArithStrictEq, ArithStrictNe:

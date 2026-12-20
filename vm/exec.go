@@ -3495,6 +3495,8 @@ func (v *Vm) arrayLength(objVal *Value, key Atom) (float64, bool) {
 // returns an Uninit value for runFrames to decide. No answer calls out. A
 // string's own length is not configurable, so nothing on String.prototype
 // shadows it; the array checks go first, as the commoner read.
+//
+//go:noinline
 func (v *Vm) propLeaf(f *Frame, objVal *Value, key Atom, icIdx int) Value {
 	if p := v.ownPropIC(f, objVal, key, icIdx); p != nil {
 		return p.Value
@@ -3517,6 +3519,8 @@ func (v *Vm) propLeaf(f *Frame, objVal *Value, key Atom, icIdx int) Value {
 // keeps index keys among its properties too, and a symbol's atom is never
 // interned by text, so the lookup answers exactly as propKey and getProp
 // would. No answer calls out.
+//
+//go:noinline
 func (v *Vm) keyLeaf(objVal, key *Value) *Value {
 	// Only an ordinary object and a string key qualify.
 	if objVal.Kind != KindObj || key.Kind != KindStr {
@@ -3569,6 +3573,8 @@ func (v *Vm) keyKept(o, k *Value) bool {
 // mark, and an in range write neither grows the array nor reads the chain.
 // It calls nothing, so it runs without a stack frame; its callers try
 // typedWriteLeaf when it reports false.
+//
+//go:noinline
 func (v *Vm) elemWriteLeaf(objVal *Value, key float64, val *Value) bool {
 	// Only an unrestricted array takes the write.
 	if objVal.Kind != KindObj || val.Kind == KindObj {
@@ -3709,6 +3715,8 @@ func (v *Vm) methodIC(f *Frame, objVal *Value, key Atom, icIdx int) *Prop {
 // own array, string and typed array paths. A string's result points into
 // v.CharVals and a typed element's into v.elemRead, which callers copy and
 // never write.
+//
+//go:noinline
 func (v *Vm) arrayElem(objVal *Value, key float64) *Value {
 	// A flat ASCII string answers from the shared one unit strings.
 	if objVal.Kind == KindStr {

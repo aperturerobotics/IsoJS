@@ -10,6 +10,14 @@ import "unsafe"
 // allocation its arithmetic cases depend on, as it was: a case there for
 // them, even one leaf call, cost loop_arith 0.4 to 3.8 percent more
 // instructions. The return and reentry here run once a nested loop's open.
+//
+// The leaves runHot and runHotOps call (loopLeaf, iterHotStep, cmpLeaf,
+// propLeaf, keyLeaf, elemWriteLeaf, arrayElem, arithSet, typedElemLeaf and
+// typedWriteLeaf) are marked go:noinline for the same reason. A plain build
+// keeps them out of line by size alone, and the mark changes none of its
+// code, but a profile guided build inlines them here, which cost loop_arith
+// 2.9 percent more instructions and class_methods 6.7 percent more cycles
+// while it sped the call heavy programs 5 to 10 percent.
 func (v *Vm) runHot(f *Frame, code []Op, base int, resumable bool) {
 	for {
 		v.runHotOps(f, code, base, resumable)
@@ -812,6 +820,8 @@ func (v *Vm) localElem(f *Frame, base int) bool {
 // for-in lists its keys into a private array record as runFrames does; a
 // promise or namespace source leaves. A try block's push and pop run as
 // runFrames runs them; a throw leaves runHot before the handler runs.
+//
+//go:noinline
 func (v *Vm) loopLeaf(f *Frame, op *Op, base int) bool {
 	switch op.Code {
 	case OpGetIter:
@@ -882,6 +892,8 @@ func (v *Vm) loopLeaf(f *Frame, op *Op, base int) bool {
 // itself and answers in one pointer, because runHot holding more across the
 // call spills the registers its arithmetic cases use; the back edge's
 // element path runs first and alone, as it does for every element.
+//
+//go:noinline
 func (v *Vm) iterHotStep(f *Frame, op *Op, base int, resumable bool) *Value {
 	// A loop's entry step charges nothing and leaves past the loop at its end.
 	at := base + int(op.A)
@@ -1171,6 +1183,8 @@ func constValue(c OpCode) Value {
 // strict equality of any pair itself and asks relLeaf for a relational; ok
 // is false for a pair neither answers, which runFrames decides. It neither
 // throws nor changes the VM's stack, budget or frames.
+//
+//go:noinline
 func (v *Vm) cmpLeaf(c OpCode, a, b *Value) (r, ok bool) {
 	switch c {
 	case OpStrictEq:
