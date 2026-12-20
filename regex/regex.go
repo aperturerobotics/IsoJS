@@ -11,6 +11,9 @@ type Regex struct {
 	sticky      bool
 	namedOrder  []string
 	namedMap    map[string][]int
+	// namedIdx holds, for each name in namedOrder, the group indices that
+	// carry it, so a caller walking the names needs no map lookup.
+	namedIdx [][]int
 }
 
 // newRegex wraps prog, indexing its group names as psychoscript does: each
@@ -29,6 +32,11 @@ func newRegex(prog *program, unicode, fullUnicode, sticky bool) *Regex {
 		}
 		re.namedMap[name] = append(re.namedMap[name], i+1)
 	}
+
+	// List each name's indices in name order, from the finished map.
+	for _, name := range re.namedOrder {
+		re.namedIdx = append(re.namedIdx, re.namedMap[name])
+	}
 	return re
 }
 
@@ -44,7 +52,7 @@ func (re *Regex) FindFrom(units []uint16, start int) *Match {
 // Names returns a Match with the pattern's group names and no ranges, for a
 // caller that keeps the ranges of many matches itself.
 func (re *Regex) Names() Match {
-	return Match{NamedOrder: re.namedOrder, NamedMap: re.namedMap}
+	return Match{NamedOrder: re.namedOrder, NamedMap: re.namedMap, NamedIdx: re.namedIdx}
 }
 
 // FindIn returns the leftmost match at or after the code unit start, or
@@ -95,7 +103,7 @@ func (re *Regex) report(m *matcher, start int, groups []Range) (Match, bool) {
 	}
 	groups = groups[:n]
 	m.report(groups, s, e)
-	return Match{Groups: groups, NamedOrder: re.namedOrder, NamedMap: re.namedMap}, true
+	return Match{Groups: groups, NamedOrder: re.namedOrder, NamedMap: re.namedMap, NamedIdx: re.namedIdx}, true
 }
 
 // report fills groups, one longer than m's capture groups, with the match
