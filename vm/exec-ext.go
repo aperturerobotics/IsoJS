@@ -705,6 +705,28 @@ func (v *Vm) EachIterable(src Value, fn func(Value) error) error {
 	if errVal := v.densifyWalked(src); errVal != nil {
 		return v.Throw(*errVal)
 	}
+
+	// Walk a plain array the VM iterates in place, as openArrayRecord does
+	// for a for of loop: its values iterator would cost no fuel, call
+	// nothing and close silently, and each step reads the array again
+	// through arrayIterElem as that iterator's step does, so fn may change
+	// the array between steps.
+	if src.Kind == KindObj {
+		id := src.Obj()
+		if t := v.Heap.Get(id); t.Kind == ObjArray && t.Data() == nil && v.arrayWalked(id) {
+			for idx := 0; ; idx++ {
+				el, ok := v.arrayIterElem(id, v.Heap.Get(id), idx)
+				if !ok {
+					return nil
+				}
+				if err := fn(el); err != nil {
+					return err
+				}
+			}
+		}
+	}
+
+	// Open any other iterable's for of iterator.
 	it, next, errVal := v.openIter(src, iterForOf)
 	if errVal != nil {
 		return v.Throw(*errVal)
