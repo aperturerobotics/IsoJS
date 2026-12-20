@@ -56,4 +56,14 @@ type Names struct {
 	Groups Atom
 	// Indices is the atom for "indices".
 	Indices Atom
+	// Enumerable is the atom for "enumerable".
+	Enumerable Atom
+	// Configurable is the atom for "configurable".
+	Configurable Atom
+	// Writable is the atom for "writable".
+	Writable Atom
+	// Get is the atom for "get".
+	Get Atom
+	// Set is the atom for "set".
+	Set Atom
 }

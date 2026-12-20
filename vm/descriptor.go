@@ -60,16 +60,9 @@ func (v *Vm) ToDescriptor(val Value) (Descriptor, error) {
 
 	// Read each field the object or its prototypes name, running getters.
 	id := val.Obj()
-	read := func(name string) (Value, bool, error) {
-		key := v.Atoms.Intern(name)
-		if !v.hasProperty(id, key) {
-			return UndefValue(), false, nil
-		}
-		x, err := v.Get(id, key)
-		return x, true, err
-	}
-	for i, name := range [...]string{"enumerable", "configurable", "value", "writable", "get", "set"} {
-		x, has, err := read(name)
+	n := &v.Names
+	for i, key := range [...]Atom{n.Enumerable, n.Configurable, n.Value, n.Writable, n.Get, n.Set} {
+		x, has, err := v.descriptorField(id, key)
 		if err != nil {
 			return d, err
 		}
@@ -108,21 +101,55 @@ func (v *Vm) ToDescriptor(val Value) (Descriptor, error) {
 	return d, nil
 }
 
+// descriptorField reads field key of descriptor object id as
+// ToPropertyDescriptor does, HasProperty then Get, reporting whether the
+// object or a prototype names it. While the chain holds only ordinary
+// objects with plain data fields, both steps read the same property lists,
+// so one walk answers them; an accessor, a pending stack value or any other
+// kind of object takes the general HasProperty and Get from the start.
+func (v *Vm) descriptorField(id Id, key Atom) (Value, bool, error) {
+	// Walk the ordinary chain, answering a data field where it stands.
+	for cur := id; cur != NoID; {
+		obj := v.Heap.Get(cur)
+		if obj.Kind != ObjOrdinary {
+			break
+		}
+		if p, ok := obj.Props.Get(key); ok {
+			if p.IsAccessor() || p.Flags&PropPendingStack != 0 {
+				break
+			}
+			return p.Value, true, nil
+		}
+		cur = obj.Proto
+		if cur == NoID {
+			return UndefValue(), false, nil
+		}
+	}
+
+	// Fall back to the general lookup for anything the walk left open.
+	if !v.hasProperty(id, key) {
+		return UndefValue(), false, nil
+	}
+	x, err := v.Get(id, key)
+	return x, true, err
+}
+
 // DescriptorObject builds the object Object.getOwnPropertyDescriptor returns
 // for s (FromPropertyDescriptor).
 func (v *Vm) DescriptorObject(s OwnSlot) Value {
 	// The fields go in the order the specification lists them.
 	id := v.NewObject()
-	put := func(name string, x Value) { v.defineOwn(id, v.Atoms.Intern(name), x, PropDefault) }
+	n := &v.Names
+	put := func(key Atom, x Value) { v.defineOwn(id, key, x, PropDefault) }
 	if s.Accessor {
-		put("get", s.Get)
-		put("set", s.Set)
+		put(n.Get, s.Get)
+		put(n.Set, s.Set)
 	} else {
-		put("value", s.Value)
-		put("writable", BoolValue(s.Writable))
+		put(n.Value, s.Value)
+		put(n.Writable, BoolValue(s.Writable))
 	}
-	put("enumerable", BoolValue(s.Enumerable))
-	put("configurable", BoolValue(s.Configurable))
+	put(n.Enumerable, BoolValue(s.Enumerable))
+	put(n.Configurable, BoolValue(s.Configurable))
 	v.reshape(v.Heap.Get(id))
 	return ObjValue(id)
 }
