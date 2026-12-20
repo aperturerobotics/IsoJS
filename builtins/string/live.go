@@ -1123,10 +1123,30 @@ func lPad(atStart bool) strBody {
 			return jsvm.UndefVal(), v.ThrowRangeError("Invalid string length")
 		}
 
-		// Build the padding by repeating the fill units and place it before or
-		// after the string.
-		fillUnits := units(fill)
+		// An ASCII fill is its own units and pairs with nothing at the seam,
+		// so the result is one buffer of s and the fill bytes repeated,
+		// doubling the copied run until it covers the padding.
 		need := int(target) - n
+		if isASCII(fill) {
+			b := make([]byte, need+len(s))
+			pad, rest := b[:need], b[need:]
+			if !atStart {
+				rest, pad = b[:len(s)], b[len(s):]
+			}
+			copy(rest, s)
+			for done := copy(pad, fill); done < need; {
+				done += copy(pad[done:], pad[:done])
+			}
+			out := unsafe.String(&b[0], len(b))
+			if isASCII(s) {
+				return v.ASCIIStringVal(out), nil
+			}
+			return lstr(v, out), nil
+		}
+
+		// Otherwise build the padding by repeating the fill units and place
+		// it before or after the string.
+		fillUnits := units(fill)
 		var padding wtf8Builder
 		for i := 0; i < need; i++ {
 			padding.WriteUnit(fillUnits[i%len(fillUnits)])
