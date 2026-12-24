@@ -29,6 +29,9 @@ func setupAccessors(m *vm.VM, owner vm.ID, ctorName string, keys ...string) {
 	}
 }
 
+// viewKeys are the accessors of a typed array kind, in definition order.
+var viewKeys = []string{"length", "byteLength", "byteOffset", "buffer"}
+
 // viewGetter is the function name and host function of one view accessor.
 type viewGetter struct {
 	name string
@@ -51,7 +54,7 @@ var viewGetters = sync.OnceValue(func() map[[2]string]viewGetter {
 	add("ArrayBuffer", "byteLength")
 	add("DataView", "buffer", "byteLength", "byteOffset")
 	for _, e := range TypedElems {
-		add(e.Name(), "length", "byteLength", "byteOffset", "buffer")
+		add(e.Name(), viewKeys...)
 	}
 	return out
 })

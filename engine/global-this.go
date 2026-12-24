@@ -26,6 +26,7 @@ func (s *Session) defineGlobalThis() {
 	// Extend the built-ins that psychoscript limits.
 	makeSymbolCallable(v)
 	makeSliceGeneric(v)
+	bytes.SetupIntrinsic(v)
 
 	// Add the globals it lacks.
 	proxy := s.RegisterNative("Proxy", newProxy)

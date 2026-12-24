@@ -702,7 +702,7 @@ func setupTyped(m *vm.VM, e Elem, fns *typedKind) {
 	}
 	m.DefineConst(ctorID.Obj(), m.Atoms.Intern("BYTES_PER_ELEMENT"), vm.NumVal(float64(e.Size())))
 	m.DefineConst(proto, m.Atoms.Intern("BYTES_PER_ELEMENT"), vm.NumVal(float64(e.Size())))
-	setupAccessors(m, proto, e.Name(), "length", "byteLength", "byteOffset", "buffer")
+	setupAccessors(m, proto, e.Name(), viewKeys...)
 	for _, f := range fns.methods {
 		m.Method(proto, f.name, f.length, f.fn)
 	}

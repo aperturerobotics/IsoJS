@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"strings"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -2075,7 +2076,7 @@ func (v *Vm) readGetter(g Id, key Atom, receiver Value) Res {
 		switch {
 		case receiver.Kind == KindSym:
 			return v.symbolCompanion(receiver, key)
-		case nd != nil && nd.Name != "get "+v.Atoms.Text(key):
+		case nd != nil && !v.getterNamed(nd.Name, key):
 			own := v.builtinGetter(receiver, key)
 			if own == NoID {
 				return v.companionIncompatible(key, shown)
@@ -2291,20 +2292,29 @@ func (v *Vm) copiedDescription(receiver Value, key Atom) bool {
 	return false
 }
 
+// getterNamed reports whether name is a built-in getter's for key: "get
+// size", or "get [Symbol.toStringTag]" for a symbol.
+func (v *Vm) getterNamed(name string, key Atom) bool {
+	of, ok := strings.CutPrefix(name, "get ")
+	if ok && IsSymbolAtom(key) {
+		of, ok = strings.CutPrefix(strings.TrimSuffix(of, "]"), "[")
+	}
+	return ok && of == v.Atoms.Text(key)
+}
+
 // builtinGetter finds the native getter named for key that an accessor on
 // receiver's prototype chain holds.
 func (v *Vm) builtinGetter(receiver Value, key Atom) Id {
 	if receiver.Kind != KindObj {
 		return NoID
 	}
-	name := "get " + v.Atoms.Text(key)
 	for cur := receiver.Obj(); cur != NoID; cur = v.Heap.Get(cur).Proto {
 		p, ok := v.Heap.Get(cur).Props.Get(key)
 		if !ok || !p.IsAccessor() {
 			continue
 		}
 		if g, ok := callableHalf(v.Heap.Getter(p)); ok {
-			if nd := v.Heap.Get(g.Obj()).Native(); nd != nil && nd.Name == name {
+			if nd := v.Heap.Get(g.Obj()).Native(); nd != nil && v.getterNamed(nd.Name, key) {
 				return g.Obj()
 			}
 		}

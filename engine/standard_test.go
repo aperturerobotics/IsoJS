@@ -1,0 +1,100 @@
+package engine_test
+
+import (
+	"io"
+	"strings"
+	"testing"
+
+	"github.com/aperturerobotics/isojs/engine"
+)
+
+// standardCases are programs over the built-ins a DefineGlobalThis session
+// brings up to the language standard. Each completes with a string, checked
+// against what a standard JavaScript engine gives.
+var standardCases = []struct{ name, src, want string }{
+	{"typed arrays share a parent", `
+		const T = Object.getPrototypeOf(Uint8Array), P = T.prototype;
+		const err = f => { try { f(); return 'no error' } catch (e) { return e.name } };
+		[T.name, T === Object.getPrototypeOf(Float64Array), Object.getPrototypeOf(Int8Array.prototype) === P, P.constructor === T,
+			new Uint8Array(1) instanceof T, err(() => T()), err(() => new T(1)), Object.getOwnPropertyNames(Int16Array.prototype).sort().join('/'),
+			'from' in Uint8Array, Object.hasOwn(Uint8Array, 'from'), Object.hasOwn(Uint8Array.prototype, 'toHex')].join()`,
+		"TypedArray,true,true,true,true,TypeError,TypeError,BYTES_PER_ELEMENT/constructor,true,false,true"},
+	{"the parent's accessors serve every kind", `
+		const P = Object.getPrototypeOf(Uint8Array.prototype);
+		const get = k => Object.getOwnPropertyDescriptor(P, k).get; const err = f => { try { f(); return 'no error' } catch (e) { return e.name } };
+		const f = new Float32Array(new ArrayBuffer(16), 4, 2);
+		[get('length').call(f), get('byteLength').call(f), get('byteOffset').call(f), get('buffer').call(f) === f.buffer, f.length, f.byteLength,
+			err(() => P.length), err(() => get('byteLength').call(new DataView(f.buffer))), err(() => get('length').call([]))].join()`,
+		"2,8,4,true,2,8,TypeError,TypeError,TypeError"},
+	{"a typed array names its kind", `
+		const get = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag).get;
+		[new Uint8Array(1)[Symbol.toStringTag], new BigInt64Array(1)[Symbol.toStringTag], get.call([]), get.call(3), Object.prototype.toString.call(new Int8Array(1))].join()`,
+		"Uint8Array,BigInt64Array,,,[object Int8Array]"},
+	{"the parent's methods run as the receiver's kind", `
+		const P = Object.getPrototypeOf(Uint8Array.prototype); const err = f => { try { f(); return 'no error' } catch (e) { return e.name } };
+		const s = P.slice.call(new Int16Array([1, -2, 3]), 1), m = P.map.call(new Uint8Array([200, 100]), x => x * 2);
+		[s.constructor.name, s.join('/'), m.join('/'), P.values === P[Symbol.iterator], [...new Uint32Array([7, 8])].join('/'), P.at.call(new BigUint64Array([5n]), 0),
+			err(() => P.fill.call([], 1)), err(() => P.fill.call(new ArrayBuffer(1), 1)), err(() => P.fill.call(1, 1))].join()`,
+		"Int16Array,-2/3,144/200,true,7/8,5,TypeError,TypeError,TypeError"},
+	{"the parent's statics build the kind they are called on", `
+		const T = Object.getPrototypeOf(Uint8Array); const err = f => { try { f(); return 'no error' } catch (e) { return e.name } };
+		class Mine extends Uint16Array {}
+		[Uint8Array.from([1, 2], x => x + 1).join('/'), Float64Array.of(1.5).constructor.name, T.from.call(Int8Array, [300]).join(), Mine.of(1, 2).length,
+			err(() => T.from([1])), err(() => T.of.call(Array, 1)), err(() => T.of.call(undefined, 1))].join()`,
+		"2/3,Float64Array,44,2,TypeError,TypeError,TypeError"},
+}
+
+// TestStandard runs the cases above.
+func TestStandard(t *testing.T) {
+	for _, c := range standardCases {
+		t.Run(strings.ReplaceAll(c.name, " ", "-"), func(t *testing.T) {
+			s := extendedSession()
+			val, err := s.EvalProgram(c.src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := s.VM().Text(val.Str()); got != c.want {
+				t.Fatalf("got  %s\nwant %s", got, c.want)
+			}
+		})
+	}
+}
+
+// TestTypedArrayParentSnapshot checks that typed arrays find the shared
+// members through a snapshot, and that a session without DefineGlobalThis
+// keeps every member on each kind.
+func TestTypedArrayParentSnapshot(t *testing.T) {
+	// Save a session holding a view and a shared getter.
+	s := extendedSession()
+	if _, err := s.EvalProgram(`globalThis.u = new Uint16Array([1, 2, 3]); globalThis.T = Object.getPrototypeOf(Uint16Array); 0`); err != nil {
+		t.Fatal(err)
+	}
+	blob, err := s.SaveSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Call each sort of member in another session.
+	r := extendedSession()
+	if err := r.RestoreSnapshot(blob); err != nil {
+		t.Fatal(err)
+	}
+	const src = `[u.length, u.byteLength, u.slice(1).join('/'), [...u].length, T.prototype.isPrototypeOf(u), u[Symbol.toStringTag], Uint8Array.of(9)[0], T.name].join()`
+	val, err := r.EvalProgram(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := r.VM().Text(val.Str()), "3,6,2/3,3,true,Uint16Array,9,TypedArray"; got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+
+	// The default surface stays as psychoscript has it.
+	plain := engine.NewSessionWithConfig(engine.SessionConfig{Stdout: io.Discard})
+	val, err = plain.EvalProgram(`[Object.hasOwn(Uint8Array, 'from'), Object.hasOwn(Uint8Array.prototype, 'slice')].join()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := plain.VM().Text(val.Str()); got != "true,true" {
+		t.Fatalf("got %s", got)
+	}
+}
