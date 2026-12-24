@@ -3167,7 +3167,7 @@ func (v *Vm) execObjOp(f *Frame, op *Op) execStatus {
 				return v.throwOp(v.RangeError("Invalid array length"))
 			}
 			v.markContained(val)
-			obj.Items = AppendItems(obj.Items, val)
+			obj.Items = v.Heap.AppendItems(obj.Items, val)
 			if v.HeapMeter != nil {
 				v.chargeHeap(elementBytes)
 			}
@@ -4593,9 +4593,9 @@ func (v *Vm) execSetElem(objVal, key, val Value) (Value, execStatus) {
 			// Grow the array with holes up to the new index.
 			v.chargeHeap(uint64(idx+1-len(obj.Items)) * elementBytes)
 			for len(obj.Items) < idx {
-				obj.Items = AppendItems(obj.Items, Value{Kind: KindUninit})
+				obj.Items = v.Heap.AppendItems(obj.Items, Value{Kind: KindUninit})
 			}
-			obj.Items = AppendItems(obj.Items, val)
+			obj.Items = v.Heap.AppendItems(obj.Items, val)
 			return UndefValue(), execContinue
 		}
 	}

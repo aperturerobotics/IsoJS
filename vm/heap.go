@@ -34,6 +34,8 @@ type Heap struct {
 	// payloads and their captured cell lists from.
 	closureSlab slab[ClosureData]
 	upvalSlab   slab[uint32]
+	// mapIterSlab is the block newMapIter carves iterator states from.
+	mapIterSlab slab[MapIterData]
 	// accs holds the accessor halves properties refer to by index. Its
 	// entries are never written, so a clone shares them; between
 	// collections it only grows, and compactAccessors replaces it with the

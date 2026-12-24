@@ -87,8 +87,11 @@ func (v *Vm) StringIter(s Value) Value {
 
 // newMapIter returns a built-in iterator over Map or Set id's entries.
 func (v *Vm) newMapIter(id Id, kind IterKind) Value {
+	// A loop makes one per pass, so its state comes from a shared block.
 	it, obj := v.newObject(v.Realm.IterProto, ObjMapIter)
-	obj.SetMapIter(&MapIterData{Target: id, Kind: kind})
+	state := &v.Heap.mapIterSlab.carve(1)[:1][0]
+	state.Target, state.Kind = id, kind
+	obj.SetMapIter(state)
 	return ObjValue(it)
 }
 
@@ -827,6 +830,9 @@ func (v *Vm) iterRest(f *Frame, slot uint32) ([]Value, *Value) {
 	if v.collectsGenerator(v.Stack[at], v.Stack[at+1]) {
 		items, errVal = v.genCollect(v.Stack[at].Obj(), 0)
 	} else if v.arrayRecord(at) {
+		// The array usually ends where it does now, so the rest's length is
+		// known; a sparse one's steps grow the list past it.
+		items = v.Heap.literalItems(max(0, len(v.Heap.Get(it.Obj()).Items)-int(v.Stack[at+1].Num)))
 		for {
 			val, ok := v.stepArrayRecord(at)
 			if !ok {
@@ -935,7 +941,7 @@ func (v *Vm) iterCollect(it, next Value, have int, byCall bool) ([]Value, *Value
 	var items []Value
 	if next.IsUndef() {
 		if n := v.SizeHint(it); n > 0 {
-			items = make([]Value, 0, n)
+			items = v.Heap.literalItems(n)
 		}
 	}
 

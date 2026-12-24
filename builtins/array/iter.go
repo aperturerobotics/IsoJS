@@ -166,7 +166,7 @@ func aFilter(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error
 		err := fn.call(el, i)
 		if err == nil && fn.run.Truthy() {
 			obj := v.Heap.Get(arr.Obj())
-			obj.Items = vm.AppendItems(obj.Items, el)
+			obj.Items = v.Heap.AppendItems(obj.Items, el)
 			v.MarkContained(el)
 		}
 		return false, err

@@ -270,15 +270,13 @@ func arrayCtor(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 		if err := v.AdmitHeap(int(n), true); err != nil {
 			return vm.UndefVal(), err
 		}
-		holes := make([]vm.Value, int(n))
+		holes := v.NewItems(int(n))
 		for i := range holes {
 			holes[i] = vm.Value{Kind: vm.KindUninit}
 		}
 		return v.NewArray(holes), nil
 	}
-	out := make([]vm.Value, len(args))
-	copy(out, args)
-	return v.NewArray(out), nil
+	return vm.ObjVal(v.NewArrayCopy(args)), nil
 }
 
 // arrayIsArray is Array.isArray.
@@ -294,9 +292,7 @@ func arrayIsArrayFast(v *vm.VM, _ vm.Value, args []vm.Value, out *vm.Value) bool
 }
 
 func arrayOf(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
-	out := make([]vm.Value, len(args))
-	copy(out, args)
-	return v.NewArray(out), nil
+	return vm.ObjVal(v.NewArrayCopy(args)), nil
 }
 
 func arrayFrom(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
@@ -1132,7 +1128,7 @@ func aWith(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 
 	// Copy the items with holes read as undefined, and replace the one at the
 	// index.
-	out := make([]vm.Value, len(items))
+	out := v.NewItems(len(items))
 	for i, el := range items {
 		out[i] = undefHole(el)
 	}
@@ -1172,7 +1168,7 @@ func aSlice(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 			return vm.UndefVal(), err
 		}
 	}
-	out := make([]vm.Value, end-start)
+	out := v.NewItems(end - start)
 	items := denseItems(v, id)
 	copied := 0
 	if start < len(items) {
@@ -1376,7 +1372,7 @@ func aToReversed(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, erro
 	}
 	items := denseItems(v, id)
 	n := len(items)
-	out := make([]vm.Value, n)
+	out := v.NewItems(n)
 	for i := 0; i < n; i++ {
 		out[i] = undefHole(items[n-1-i])
 	}
@@ -1707,7 +1703,7 @@ func aSplice(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error
 	n := len(items)
 	size := n - delCount + len(insert)
 	if size > n {
-		items = vm.AppendItems(items, insert[:size-n]...)
+		items = v.Heap.AppendItems(items, insert[:size-n]...)
 		v.ChargeElements(size - n)
 	}
 	copy(items[start+len(insert):], items[start+delCount:n])
@@ -1781,7 +1777,7 @@ func aPushFast(v *vm.VM, this vm.Value, args []vm.Value, out *vm.Value) bool {
 		o.Items = o.Items[:n+len(args)]
 		copy(o.Items[n:], args)
 	} else {
-		o.Items = vm.AppendItems(o.Items, args...)
+		o.Items = v.Heap.AppendItems(o.Items, args...)
 	}
 	v.ChargeElements(len(args))
 	*out = vm.NumVal(float64(len(o.Items)))
@@ -1820,7 +1816,7 @@ func aPush(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) 
 	if len(denseItems(v, id))+len(args) > v.MaxArrayLength() {
 		return vm.UndefVal(), v.ThrowRangeError("Invalid array length.")
 	}
-	items := vm.AppendItems(denseItems(v, id), args...)
+	items := v.Heap.AppendItems(denseItems(v, id), args...)
 	v.Obj(id).Items = items
 	v.ChargeElements(len(args))
 	return vm.NumVal(float64(len(v.Obj(id).Items))), nil
@@ -1960,7 +1956,7 @@ func aUnshift(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 	// and return the new length.
 	o := v.Obj(id)
 	n := len(o.Items)
-	items := vm.AppendItems(o.Items, args...)
+	items := v.Heap.AppendItems(o.Items, args...)
 	copy(items[len(args):], items[:n])
 	copy(items, args)
 	o.Items = items

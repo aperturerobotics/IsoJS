@@ -3,6 +3,7 @@ package vm
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 )
 
@@ -64,10 +65,7 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 			}
 			v.markContainedAll(items)
 			at := len(aObj.Items)
-			if need := at + len(items); need > cap(aObj.Items) && need <= propSlabLen/4 {
-				aObj.Items = append(v.Heap.literalItems(need), aObj.Items...)
-			}
-			aObj.Items = AppendItems(aObj.Items, items...)
+			aObj.Items = v.Heap.AppendItems(aObj.Items, items...)
 			for i := at; i < len(aObj.Items); i++ {
 				if aObj.Items[i].Kind == KindUninit {
 					aObj.Items[i] = UndefValue()
@@ -102,7 +100,7 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 			if len(aObj.Items) == 0 && cap(aObj.Items) < len(items) {
 				aObj.Items = items
 			} else {
-				aObj.Items = AppendItems(aObj.Items, items...)
+				aObj.Items = v.Heap.AppendItems(aObj.Items, items...)
 			}
 		}
 	case OpObjectSpread:
@@ -340,30 +338,7 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 	case OpDestructProp:
 		return v.execDestructProp(f, op)
 	case OpObjRest:
-		// The keys are already keys: static names or ToKey results.
-		n := len(v.Stack) - int(op.A)
-		keys := append([]Value(nil), v.Stack[n:]...)
-		v.Stack = v.Stack[:n]
-		excl := make(map[Atom]bool, len(keys))
-		for _, k := range keys {
-			a, errVal := v.propKey(k)
-			if errVal != nil {
-				return v.throwOp(*errVal)
-			}
-			excl[a] = true
-		}
-		src := v.pop()
-		if v.isPromise(src) {
-			return v.throwOp(v.notInspectable("Object destructuring"))
-		}
-		if v.IsNamespace(src) {
-			return v.throwOp(v.NamespaceNotData("Object destructuring", src.Obj()))
-		}
-		out := v.NewObject()
-		if errVal, isErr := v.copyEnumerable(out, src, excl, 0); isErr {
-			return v.throwOp(errVal)
-		}
-		v.push(ObjValue(out))
+		return v.execObjRest(int(op.A))
 
 	// Optional chaining, coercion, and property helpers.
 	case OpOptChain:
@@ -920,6 +895,40 @@ func (v *Vm) NewNativeFunc(name string, fn func(*Vm, Value, []Value) Res) Value 
 	return ObjValue(v.Alloc(obj))
 }
 
+// execObjRest runs OpObjRest: it takes the n keys an object pattern names,
+// already keys (static names or ToKey results), and the object under them off
+// the stack and pushes a copy of the object without them. The pattern's text
+// bounds n, so each property compares against a short list.
+func (v *Vm) execObjRest(n int) execStatus {
+	// Read the keys as atoms, then drop them.
+	var buf [8]Atom
+	excl := buf[:0]
+	at := len(v.Stack) - n
+	for _, k := range v.Stack[at:] {
+		a, errVal := v.propKey(k)
+		if errVal != nil {
+			return v.throwOp(*errVal)
+		}
+		excl = append(excl, a)
+	}
+	v.Stack = v.Stack[:at]
+
+	// Copy what is left of a source that is data.
+	src := v.pop()
+	if v.isPromise(src) {
+		return v.throwOp(v.notInspectable("Object destructuring"))
+	}
+	if v.IsNamespace(src) {
+		return v.throwOp(v.NamespaceNotData("Object destructuring", src.Obj()))
+	}
+	out := v.NewObject()
+	if errVal, isErr := v.copyEnumerable(out, src, excl, 0); isErr {
+		return v.throwOp(errVal)
+	}
+	v.push(ObjValue(out))
+	return execContinue
+}
+
 // copyEnumerable copies the own enumerable properties, symbols last, of src onto
 // dst as new data properties, as object spread and object rest do: getters run
 // in key order, a string spreads its UTF-16 units, and keys in excl are
@@ -928,7 +937,7 @@ func (v *Vm) NewNativeFunc(name string, fn func(*Vm, Value, []Value) Res) Value 
 // an object literal's is, keeping dst on the shared shape tree. more is the
 // count of properties the literal defines after the copy, which a record
 // copy reserves room for along with its own.
-func (v *Vm) copyEnumerable(dst Id, src Value, excl map[Atom]bool, more int) (Value, bool) {
+func (v *Vm) copyEnumerable(dst Id, src Value, excl []Atom, more int) (Value, bool) {
 	switch src.Kind {
 	case KindObj:
 		// An ordinary record copies from its table in one pass.
@@ -942,7 +951,7 @@ func (v *Vm) copyEnumerable(dst Id, src Value, excl map[Atom]bool, more int) (Va
 	case KindStr:
 		for i, u := range UnitsOf(v.Atoms.Get(src.Str())) {
 			key := v.Atoms.Intern(strconv.Itoa(i))
-			if !excl[key] {
+			if !slices.Contains(excl, key) {
 				c := v.CharStr(u)
 				v.defineLiteral(dst, key, &c)
 			}
@@ -960,7 +969,7 @@ func (v *Vm) copyEnumerable(dst Id, src Value, excl map[Atom]bool, more int) (Va
 // copyListed is copyEnumerable for an object read key by key. Only its frame
 // may hold src, dst and the keys while getters and traps run, so nothing
 // collects until it returns.
-func (v *Vm) copyListed(dst Id, src Value, excl map[Atom]bool) (Value, bool) {
+func (v *Vm) copyListed(dst Id, src Value, excl []Atom) (Value, bool) {
 	// List string keys then symbols.
 	defer v.releaseLocals(v.holdLocals())
 	keys, err := v.ListKeys(nil, src.Obj(), true)
@@ -970,7 +979,7 @@ func (v *Vm) copyListed(dst Id, src Value, excl map[Atom]bool) (Value, bool) {
 
 	// Copy each that is still enumerable when reached.
 	for _, k := range keys {
-		if excl[k] {
+		if slices.Contains(excl, k) {
 			continue
 		}
 		s, ok, err := v.SlotFor(src.Obj(), k)
@@ -997,7 +1006,7 @@ func (v *Vm) copyListed(dst Id, src Value, excl map[Atom]bool) (Value, bool) {
 // symbols last, so the copy lists the same keys in the same order. It
 // reserves room for more properties after its own, and reports false,
 // copying nothing, for any other src.
-func (v *Vm) copyRecord(dst, src Id, excl map[Atom]bool, more int) bool {
+func (v *Vm) copyRecord(dst, src Id, excl []Atom, more int) bool {
 	// Qualify the source and count its enumerable keys.
 	obj := v.Heap.Get(src)
 	if obj.Kind != ObjOrdinary {
@@ -1024,7 +1033,7 @@ func (v *Vm) copyRecord(dst, src Id, excl map[Atom]bool, more int) bool {
 	v.ReserveProps(dst, n+more)
 	for i := range obj.Props.List {
 		p := &obj.Props.List[i]
-		if p.Flags&PropEnumerable != 0 && !excl[p.Key] {
+		if p.Flags&PropEnumerable != 0 && !slices.Contains(excl, p.Key) {
 			v.defineLiteral(dst, p.Key, &p.Value)
 		}
 	}

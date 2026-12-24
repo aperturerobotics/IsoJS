@@ -447,7 +447,7 @@ func (v *Vm) ProxyRecord(id Id) (Value, error) {
 				return UndefValue(), err
 			}
 			arr := v.Heap.Get(out.Obj())
-			arr.Items = AppendItems(arr.Items, el)
+			arr.Items = v.Heap.AppendItems(arr.Items, el)
 		}
 		return out, nil
 	}

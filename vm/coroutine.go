@@ -409,7 +409,7 @@ func (v *Vm) execCoroOp(f *Frame, op *Op, resumable bool) execStatus {
 			if resume.Tag == ResumeCollect {
 				v.markContained(val)
 				arrObj := v.Heap.Get(resume.CollectID)
-				arrObj.Items = AppendItems(arrObj.Items, val)
+				arrObj.Items = v.Heap.AppendItems(arrObj.Items, val)
 				if v.enterGeneratorAt(g, resume, true, false) {
 					v.push(UndefValue())
 				}
@@ -420,7 +420,7 @@ func (v *Vm) execCoroOp(f *Frame, op *Op, resumable bool) execStatus {
 		if resume.Tag == ResumeCollect {
 			v.markContained(val)
 			arrObj := v.Heap.Get(resume.CollectID)
-			arrObj.Items = AppendItems(arrObj.Items, val)
+			arrObj.Items = v.Heap.AppendItems(arrObj.Items, val)
 			if v.enterGeneratorAt(g, resume, false, false) {
 				v.push(UndefValue())
 			}
@@ -601,7 +601,7 @@ func (v *Vm) enterGenState(g Id, state *GenState, resume Resume, isBase bool, fr
 	hbase := uint32(len(v.handlers))
 	if len(saved.Handlers) > 0 {
 		v.handlers = append(v.handlers, saved.Handlers...)
-		saved.Handlers = nil
+		saved.Handlers = saved.Handlers[:0]
 	}
 	state.Status = GenRunning
 

@@ -2396,10 +2396,10 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 				return Ok(val)
 			}
 			for len(obj.Items) < idx {
-				obj.Items = AppendItems(obj.Items, Value{Kind: KindUninit})
+				obj.Items = v.Heap.AppendItems(obj.Items, Value{Kind: KindUninit})
 			}
 			if idx == len(obj.Items) {
-				obj.Items = AppendItems(obj.Items, val)
+				obj.Items = v.Heap.AppendItems(obj.Items, val)
 			} else {
 				obj.Items[idx] = val
 			}
@@ -2727,7 +2727,7 @@ func (v *Vm) setArrayLength(id Id, val Value) Res {
 	}
 	v.chargeHeap(grown)
 	for len(obj.Items) < length {
-		obj.Items = AppendItems(obj.Items, Value{Kind: KindUninit})
+		obj.Items = v.Heap.AppendItems(obj.Items, Value{Kind: KindUninit})
 	}
 	return Ok(val)
 }
