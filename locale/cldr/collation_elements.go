@@ -326,9 +326,11 @@ type elements struct {
 	upcomingNormalized bool
 }
 
-// newElements iterates src with c's tables.
-func newElements(src []uint16, c *Collator) *elements {
-	return &elements{
+// reset readies e to iterate src with c's tables, keeping its queues' room.
+func (e *elements) reset(src []uint16, c *Collator) {
+	*e = elements{
+		pending:    e.pending[:0],
+		upcoming:   e.upcoming[:0],
 		src:        src,
 		prefix:     [2]rune{0xFFFF, 0xFFFF},
 		tables:     c.tables,

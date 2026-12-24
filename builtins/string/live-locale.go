@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/aperturerobotics/isojs/locale"
 	jsvm "github.com/aperturerobotics/isojs/vm"
@@ -23,8 +24,22 @@ func lLocaleCompare(v *jsvm.Vm, _ jsvm.Conversions, _ jsvm.Value, s string, args
 	if err != nil {
 		return jsvm.UndefVal(), err
 	}
-	return jsvm.NumVal(float64(locale.Collate(units(s), units(other), tags, opts))), nil
+
+	// The collator reads UTF-16, which goes in buffers kept between calls.
+	p := collated.Get().(*unitPair)
+	p.a, p.b = appendUnits(p.a[:0], s), appendUnits(p.b[:0], other)
+	order := locale.Collate(p.a, p.b, tags, opts)
+	if cap(p.a)+cap(p.b) <= builderMax {
+		collated.Put(p)
+	}
+	return jsvm.NumVal(float64(order)), nil
 }
+
+// unitPair is the UTF-16 text of the two strings localeCompare orders.
+type unitPair struct{ a, b []uint16 }
+
+// collated keeps unitPairs between calls, as a sort makes one per comparison.
+var collated = sync.Pool{New: func() any { return new(unitPair) }}
 
 // liveCollatorArgs reads a localeCompare call's locales and options as
 // psychoscript's collator_options does, with nil options when both are

@@ -3,6 +3,7 @@ package cldr
 import (
 	"errors"
 	"slices"
+	"sync"
 
 	"github.com/aperturerobotics/isojs/internal/table"
 )
@@ -360,21 +361,50 @@ func isSpecialTag(x uint32, tag uint8) bool {
 	return uint8(x) >= specialCE32LowByte && ce32Tag(x) == tag
 }
 
+// comparison is the working storage of one compareImpl: an iterator and the
+// CEs read so far for each side.
+type comparison struct {
+	left, right       elements
+	leftCEs, rightCEs []uint64
+}
+
+// comparisons keeps comparisons between calls, as a sort makes one per pair.
+var comparisons = sync.Pool{New: func() any { return new(comparison) }}
+
+// comparisonMax is the most CEs a pooled comparison keeps room for.
+const comparisonMax = 1 << 12
+
+// release drops the strings b read and returns b to comparisons unless it
+// grew too large to keep.
+func (b *comparison) release() {
+	b.left.src, b.right.src = nil, nil
+	if cap(b.leftCEs)+cap(b.rightCEs) <= comparisonMax {
+		comparisons.Put(b)
+	}
+}
+
 // compareImpl is ICU4X's compare_impl. It first moves the start back from
 // the end of the common prefix head to a boundary no context reaches
 // across, setting headLen to the prefix it keeps; then compares primaries
 // while buffering every CE, and the later levels from the buffers.
 func (c *Collator) compareImpl(leftTail, rightTail, head []uint16, headLen *int) int {
+	// Borrow the working storage, and keep what the CE lists grow to.
+	buf := comparisons.Get().(*comparison)
+	defer buf.release()
+	leftCEs, rightCEs := buf.leftCEs[:0], buf.rightCEs[:0]
+	defer func() { buf.leftCEs, buf.rightCEs = leftCEs, rightCEs }()
+
 	// Start both iterators at a boundary before the tails.
 	vt := c.variableTop()
-	left, right := newElements(leftTail, c), newElements(rightTail, c)
+	left, right := &buf.left, &buf.right
+	left.reset(leftTail, c)
+	right.reset(rightTail, c)
 	c.backUpToBoundary(left, right, head, headLen, vt)
 	left.init()
 	right.init()
 
 	// Compare primaries, zeroing the lower weights of variable CEs and of
 	// the ignorables after them.
-	var leftCEs, rightCEs []uint64
 	anyVariable := false
 	primary := func(e *elements, ces *[]uint64) uint32 {
 		for {
