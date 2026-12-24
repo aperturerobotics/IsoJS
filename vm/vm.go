@@ -306,6 +306,9 @@ type Vm struct {
 	// GlobalObj is the optional globalThis object backed by the global scope
 	// when DefineGlobalThis is enabled; NoID when unset.
 	GlobalObj Id
+	// globalAt remembers where in GlobalObj's list each global slot's property
+	// was last found; see globalProp.
+	globalAt []int32
 	// Consts is the constant pool.
 	Consts []Value
 	// Protos is the function prototypes.

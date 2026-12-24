@@ -1930,16 +1930,9 @@ func (v *Vm) execOp(f *Frame, op *Op, resumable bool) execStatus {
 		}
 		v.push(val)
 	case OpGetGlobal:
-		val := v.Globals[op.A]
-		if v.GlobalObj != NoID && int(op.A) < len(v.GlobalNames) {
-			key := v.GlobalNames[op.A]
-			if v.HasOwn(v.GlobalObj, key) {
-				got, err := v.Get(v.GlobalObj, key)
-				if err != nil {
-					return v.throwOp(v.ErrorValue(err))
-				}
-				val = got
-			}
+		val, err := v.readGlobal(int(op.A))
+		if err != nil {
+			return v.throwOp(v.ErrorValue(err))
 		}
 		if val.Kind == KindUninit {
 			name := v.Atoms.Text(v.GlobalNames[op.A])
@@ -2233,16 +2226,9 @@ func (v *Vm) execArithOrUnary(op *Op) execStatus {
 		*t = v.typeofValue(*t)
 		return execContinue
 	case OpTypeofGlobal:
-		val := v.Globals[op.A]
-		if v.GlobalObj != NoID && int(op.A) < len(v.GlobalNames) {
-			key := v.GlobalNames[op.A]
-			if v.HasOwn(v.GlobalObj, key) {
-				got, err := v.Get(v.GlobalObj, key)
-				if err != nil {
-					return v.throwOp(v.ErrorValue(err))
-				}
-				val = got
-			}
+		val, err := v.readGlobal(int(op.A))
+		if err != nil {
+			return v.throwOp(v.ErrorValue(err))
 		}
 		v.push(v.typeofValue(val))
 		return execContinue
