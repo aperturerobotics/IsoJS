@@ -39,28 +39,33 @@ type options struct {
 	allow []jsvm.Atom
 }
 
-// walker serializes one value.
+// walker serializes one value. A call borrows one from walkers, which keeps
+// its buffers for the next call; everything else is set per walk.
 type walker struct {
-	// v reads the value being serialized.
-	v *jsvm.Vm
-	// opts are the call's options.
-	opts *options
-	// out collects the text, borrowed from textBufs for the call.
-	out *textBuf
+	walk
+	// out collects the text.
+	out textBuf
 	// stack holds the arrays and objects being serialized, to find cycles.
 	stack []jsvm.Id
-	// general marks the general walk, which runs program code.
-	general bool
-	// restart is set on the plain walk when the general walk must run instead.
-	restart bool
 	// scratch stacks the entries of the objects being written. writeFields
 	// takes a mark, entries appends above it, and writeFields truncates back
 	// once the object is written; a nested object appends above its parent's
 	// entries, so the parent's view of them stays intact.
 	scratch []entry
-	// seen holds the objects the plain walk visited, borrowed from seenSets
-	// for the walk.
-	seen *jsvm.IdSet
+	// seen holds the objects the plain walk visited.
+	seen jsvm.IdSet
+}
+
+// walk is the state of one walk, which starts from its zero value.
+type walk struct {
+	// v reads the value being serialized.
+	v *jsvm.Vm
+	// opts are the call's options.
+	opts options
+	// general marks the general walk, which runs program code.
+	general bool
+	// restart is set on the plain walk when the general walk must run instead.
+	restart bool
 	// revisits counts the plain walk's repeat visits of shared objects.
 	revisits int
 	// protos caches the toJSON lookups of the last two prototype chains
@@ -71,38 +76,76 @@ type walker struct {
 	protos    [2]protoToJSON
 	protoNext int
 	protoOK   bool
-	// keys caches the quoted text and colon written for member keys, by
-	// atom, so records of one shape quote each key once per call. It lives
-	// for one walk, so an atom never outlives the table it names.
+	// keys finds the quoted text and colon already written for member keys,
+	// by atom, so records of one shape quote each key once per call. It
+	// lives for one walk, so an atom never outlives the table it names.
 	keys [quotedKeyLen]quotedKey
+}
+
+// scratchMax is the most entries, and stack ids, a pooled walker keeps room
+// for, so one wide object pins no memory.
+const scratchMax = 1 << 12
+
+// walkers keeps walkers between JSON.stringify calls, so a call writes into
+// the last call's storage and allocates only its text, once, at its exact
+// size. A result reads only the bytes its own call wrote, and the entries
+// and ids left behind hold no Go pointers and are never read, so walks of
+// different Vms share no values.
+var walkers = sync.Pool{New: func() any { return new(walker) }}
+
+// begin readies w to walk from the start with its buffers empty.
+func (w *walker) begin(v *jsvm.Vm, opts options, general bool) {
+	w.walk = walk{v: v, opts: opts, general: general}
+	w.out.b, w.stack, w.scratch = w.out.b[:0], w.stack[:0], w.scratch[:0]
+}
+
+// release drops the call's references and any storage too large to keep,
+// and returns w to walkers.
+func (w *walker) release() {
+	// Drop the call's references.
+	w.walk = walk{}
+	w.seen.Reset()
+
+	// Keep the buffers that are of an ordinary size.
+	if cap(w.out.b) > doubleLimit {
+		w.out.b = nil
+	}
+	if cap(w.scratch) > scratchMax {
+		w.scratch = nil
+	}
+	if cap(w.stack) > scratchMax {
+		w.stack = nil
+	}
+	walkers.Put(w)
 }
 
 // quotedKeyLen is the number of keys walker.keys holds, a power of two.
 const quotedKeyLen = 32
 
-// quotedKey is a member key's atom and its text as writeKey writes it. A
-// zero entry, whose text is empty, matches nothing.
+// quotedKey is a member key's atom and where the output holds its text as
+// writeKey wrote it: a walk only appends, so the text stays there. A zero
+// entry, whose text is empty, matches nothing.
 type quotedKey struct {
-	atom jsvm.Atom
-	text string
+	atom       jsvm.Atom
+	start, end int
 }
 
 // writeKey writes member key a, quoted, and the colon after it. The first
-// write of a key in a walk quotes it and keeps the written bytes in
-// w.keys; a later one copies them.
+// write of a key in a walk quotes it and notes in w.keys where it went; a
+// later one copies it from there.
 func (w *walker) writeKey(a jsvm.Atom) {
-	// A hit copies the kept text.
+	// A hit copies the text already written.
 	e := &w.keys[a%quotedKeyLen]
-	if e.text != "" && e.atom == a {
-		w.out.WriteString(e.text)
+	if e.end != 0 && e.atom == a {
+		w.out.WriteString(w.out.String()[e.start:e.end])
 		return
 	}
 
-	// A miss quotes the key and keeps a copy of what it wrote.
+	// A miss quotes the key and notes where.
 	start := w.out.Len()
-	writeString(w.out, w.v.Atoms.Text(a))
+	writeString(&w.out, w.v.Atoms.Text(a))
 	w.out.WriteByte(':')
-	*e = quotedKey{atom: a, text: string(w.out.b[start:])}
+	*e = quotedKey{atom: a, start: start, end: w.out.Len()}
 }
 
 // protoToJSON is the toJSON that the chain starting at id answers: f, or
@@ -116,25 +159,21 @@ type protoToJSON struct {
 }
 
 // stringify serializes val, returning undefined when it has no JSON form.
-func stringify(v *jsvm.Vm, val jsvm.Value, opts *options) (jsvm.Value, error) {
-	// Borrow the output buffer for the call; the result copies the text out.
-	out := textBufs.Get().(*textBuf)
-	defer out.release()
+func stringify(v *jsvm.Vm, val jsvm.Value, opts options) (jsvm.Value, error) {
+	// Borrow a walker for the call; the result copies the text out.
+	w := walkers.Get().(*walker)
+	defer w.release()
 
 	// The plain walk runs first unless a replacer needs the general one.
 	if opts.replacer.Kind == jsvm.KindUndef && opts.allow == nil {
-		seen := seenSets.Get().(*jsvm.IdSet)
-		w := &walker{v: v, opts: opts, seen: seen, out: out}
+		w.begin(v, opts, false)
 		written, err := w.write(jsvm.NullValue(), rootKey(v), val)
-		seen.Reset()
-		seenSets.Put(seen)
 		if err != nil {
 			return jsvm.UndefValue(), err
 		}
 		if !w.restart {
 			return w.result(written)
 		}
-		out.b = out.b[:0]
 	}
 
 	// The general walk is psychoscript's internal walk, entered after the
@@ -147,7 +186,7 @@ func stringify(v *jsvm.Vm, val jsvm.Value, opts *options) (jsvm.Value, error) {
 	// Walk from the holder, as program code reads its getters.
 	holder := v.NewObject()
 	v.Define(holder, v.Atoms.Intern(""), val)
-	w := &walker{v: v, opts: opts, general: true, out: out}
+	w.begin(v, opts, true)
 	written, err := w.write(jsvm.ObjValue(holder), rootKey(v), val)
 	if err != nil {
 		return jsvm.UndefValue(), err
@@ -155,13 +194,6 @@ func stringify(v *jsvm.Vm, val jsvm.Value, opts *options) (jsvm.Value, error) {
 	v.BytecodeBuiltin()
 	return w.result(written)
 }
-
-// seenSets keeps the plain walk's visited sets between calls, so a walk
-// over thousands of objects reuses the last walk's table instead of
-// growing and rehashing its own from 64 slots. A set holds only ids and is
-// emptied before it returns to the pool, so walks of different Vms share
-// no values.
-var seenSets = sync.Pool{New: func() any { return new(jsvm.IdSet) }}
 
 // memberKey names where a value sits in its holder: an object member's key
 // atom, or an array element's index when index is not negative. Only toJSON
@@ -514,9 +546,9 @@ func (w *walker) writePrimitive(val jsvm.Value) error {
 	case jsvm.KindBool:
 		w.out.WriteString(strconv.FormatBool(val.Bool))
 	case jsvm.KindNum:
-		writeNumber(w.out, val.Num)
+		writeNumber(&w.out, val.Num)
 	case jsvm.KindStr:
-		writeString(w.out, w.v.Text(val.Str()))
+		writeString(&w.out, w.v.Text(val.Str()))
 	case jsvm.KindBig:
 		return bigint.JSONError(w.v, false)
 	case jsvm.KindSym:

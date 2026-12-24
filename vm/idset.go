@@ -35,12 +35,15 @@ func (s *IdSet) Add(id Id) bool {
 	}
 }
 
-// Reset empties the set for another walk. It keeps the table when the last
-// walk filled at least an eighth of it, so clearing costs at most eight
-// slots per id that walk added, and otherwise drops it, so a small walk
-// after a large one never clears a large table.
+// Reset empties the set for another walk. It keeps the smallest table, and a
+// larger one when the last walk filled at least an eighth of it, so clearing
+// costs at most eight slots per id that walk added, and otherwise drops it,
+// so a small walk after a large one never clears a large table.
 func (s *IdSet) Reset() {
-	if 8*s.n < len(s.slots) {
+	if s.n == 0 {
+		return
+	}
+	if len(s.slots) > idSetMin && 8*s.n < len(s.slots) {
 		*s = IdSet{}
 		return
 	}
@@ -48,11 +51,14 @@ func (s *IdSet) Reset() {
 	s.n = 0
 }
 
-// grow doubles the table, starting at 64 slots, and reinserts every id.
+// idSetMin is the size of the smallest table.
+const idSetMin = 64
+
+// grow doubles the table, starting at idSetMin slots, and reinserts every id.
 func (s *IdSet) grow() {
 	// Size the new table, then move every held id into it.
 	old := s.slots
-	size, shift := 64, uint8(32-6)
+	size, shift := idSetMin, uint8(32-6)
 	if len(old) != 0 {
 		size, shift = 2*len(old), s.shift-1
 	}

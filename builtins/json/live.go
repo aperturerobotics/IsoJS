@@ -81,7 +81,7 @@ func parse(v *jsvm.Vm, c *jsvm.Conversions, arg, f jsvm.Value) (jsvm.Value, erro
 // liveStringify is JSON.stringify(value, replacer, space).
 func liveStringify(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 	// A replacer is a function or an array listing the keys to keep.
-	opts := &options{replacer: jsvm.UndefValue()}
+	opts := options{replacer: jsvm.UndefValue()}
 	replacer := jsvm.Arg(args, 1)
 	switch {
 	case v.IsCallable(replacer):

@@ -3,7 +3,6 @@ package json
 import (
 	"fmt"
 	"slices"
-	"sync"
 	"unsafe"
 
 	jsvm "github.com/aperturerobotics/isojs/vm"
@@ -27,23 +26,6 @@ type textBuf struct {
 // buffer past the limit grows by the quarter steps again and leaves the
 // pool when released.
 const doubleLimit = 4 << 20
-
-// textBufs keeps output buffers between JSON.stringify calls, so a call
-// writes into the last call's storage and allocates its text once, at its
-// exact size, where a fresh buffer doubling from empty allocates about
-// twice the text. A result reads only the bytes its own call wrote, so the
-// stale bytes past them never reach another call or Vm.
-var textBufs = sync.Pool{New: func() any { return new(textBuf) }}
-
-// release empties t, drops storage past doubleLimit so one huge result pins
-// no memory, and returns t to textBufs.
-func (t *textBuf) release() {
-	t.b = t.b[:0]
-	if cap(t.b) > doubleLimit {
-		t.b = nil
-	}
-	textBufs.Put(t)
-}
 
 // grow makes room for n more bytes. It stays out of line, as the rare path,
 // so the writers that call it inline into the walk.
