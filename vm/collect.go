@@ -257,6 +257,9 @@ func (v *Vm) collect() {
 		v.gc.wanted, v.gc.stress = false, false
 		return
 	}
+
+	// Record the collection, then drop the caches and weak entries that name
+	// a slot the mark missed.
 	v.gc.runs++
 	v.gc.objs, v.gc.strs = v.Heap.clock(), v.Atoms.clock()
 	v.enumKeys = enumCache{}
