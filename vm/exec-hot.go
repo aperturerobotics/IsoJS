@@ -818,8 +818,9 @@ func (v *Vm) localElem(f *Frame, base int) bool {
 // run it. A for-of or array pattern opens an array record over a walked
 // plain array, which runs no program code; any other source leaves. A
 // for-in lists its keys into a private array record as runFrames does; a
-// promise, namespace or Proxy source leaves. A try block's push and pop run as
-// runFrames runs them; a throw leaves runHot before the handler runs.
+// promise or namespace source leaves, as does one with a Proxy on its chain.
+// A try block's push and pop run as runFrames runs them; a throw leaves
+// runHot before the handler runs.
 //
 //go:noinline
 func (v *Vm) loopLeaf(f *Frame, op *Op, base int) bool {
@@ -833,7 +834,7 @@ func (v *Vm) loopLeaf(f *Frame, op *Op, base int) bool {
 	case OpForIn:
 		top := len(v.Stack) - 1
 		src := v.Stack[top]
-		if v.isPromise(src) || v.IsNamespace(src) || v.isProxy(src) {
+		if v.isPromise(src) || v.IsNamespace(src) || (v.proxied && src.Kind == KindObj && v.proxyOnChain(src.Obj()) != NoID) {
 			return false
 		}
 		at := base + int(op.A)

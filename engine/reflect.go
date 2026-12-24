@@ -122,8 +122,14 @@ func reflectDefine(v *vm.Vm, target vm.Id, args []vm.Value) (vm.Value, error) {
 		return vm.UndefValue(), err
 	}
 
-	// The definition fails only by the target refusing it.
-	return vm.BoolValue(v.DefineOwnProperty(target, key, d) == nil), nil
+	// A refusal answers false, and any other failure throws.
+	if !v.Definable(target, key, d) {
+		return vm.BoolValue(false), nil
+	}
+	if err := v.DefineOwnProperty(target, key, d); err != nil {
+		return vm.UndefValue(), err
+	}
+	return vm.BoolValue(true), nil
 }
 
 // reflectDescribe is Object.getOwnPropertyDescriptor.
@@ -132,7 +138,7 @@ func reflectDescribe(v *vm.Vm, target vm.Id, args []vm.Value) (vm.Value, error) 
 	if err != nil {
 		return vm.UndefValue(), err
 	}
-	s, ok, err := v.SlotFor(target, key)
+	s, ok, err := v.ExposeSlotFor(target, key)
 	if err != nil || !ok {
 		return vm.UndefValue(), err
 	}

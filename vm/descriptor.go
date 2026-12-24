@@ -127,8 +127,8 @@ func (v *Vm) descriptorField(id Id, key Atom) (Value, bool, error) {
 	}
 
 	// Fall back to the general lookup for anything the walk left open.
-	if !v.hasProperty(id, key) {
-		return UndefValue(), false, nil
+	if has, err := v.Has(id, key); err != nil || !has {
+		return UndefValue(), false, err
 	}
 	x, err := v.Get(id, key)
 	return x, true, err
@@ -245,6 +245,17 @@ func (v *Vm) DefineOwnProperty(id Id, key Atom, d Descriptor) error {
 	}
 	v.reshape(obj)
 	return nil
+}
+
+// Definable reports whether object id takes descriptor d for own property key.
+// DefineOwnProperty can still throw for one it takes: by a cycle, an invalid
+// length, or what the object's model cannot hold.
+func (v *Vm) Definable(id Id, key Atom, d Descriptor) bool {
+	id = v.Unproxied(ObjValue(id)).Obj()
+	if cur, exists := v.ownSlot(id, key); exists {
+		return v.compatible(cur, &d)
+	}
+	return v.Heap.Get(id).Flags&FlagNonExtensible == 0
 }
 
 // compatible reports whether d may change the existing property cur

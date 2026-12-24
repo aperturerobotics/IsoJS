@@ -736,6 +736,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 		}
 		if so.Proxy != nil {
 			o.Payload = so.Proxy
+			v.proxied = true
 		}
 		if so.Promise != nil {
 			pd := &PromiseData{

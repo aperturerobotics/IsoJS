@@ -309,6 +309,9 @@ type Vm struct {
 	// globalAt remembers where in GlobalObj's list each global slot's property
 	// was last found; see globalProp.
 	globalAt []int32
+	// proxied reports that the run made a Proxy, so a prototype chain may
+	// hold one; see proxyOnChain.
+	proxied bool
 	// Consts is the constant pool.
 	Consts []Value
 	// Protos is the function prototypes.
@@ -2338,7 +2341,8 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 		return ErrRes(v.TypeError("Only data fields may be assigned."))
 	}
 	if obj.Kind == ObjProxy {
-		return v.proxySet(id, key, val)
+		r, _ := v.setFor(id, key, val, ObjValue(id))
+		return r
 	}
 	v.markContained(val)
 	flags := obj.Flags
@@ -2375,7 +2379,7 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 				return Ok(val)
 			}
 			// A hole or a new element looks at the prototypes first, which may hold a setter.
-			if r, ok := v.inheritedAccessorWrite(obj.Proto, id, key, val); ok {
+			if r, ok := v.inheritedWrite(obj.Proto, id, key, val); ok {
 				return r
 			}
 			if flags&FlagNonExtensible != 0 {
@@ -2418,16 +2422,18 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 
 	// A function's name and length refuse every write, as psychoscript's
 	// set_obj_computed does, whatever own property holds them.
-	if (key == v.Names.Name || key == v.Names.Length) && (obj.Kind == ObjClosure || obj.Kind == ObjNative || obj.Kind == ObjBound) {
+	if v.fixedFunctionKey(obj, key) {
 		return ErrRes(v.readOnlyError(key))
 	}
 
 	// An extensible ordinary object at a shared shape with a cached
 	// transition on key lacks key, since a shape's key sequence has no
-	// repeats, and while no object has held an accessor named key no
-	// prototype takes the write: add it along the transition, skipping the
-	// own lookup, the chain walk and the transition search below.
-	if obj.Kind == ObjOrdinary && flags&(FlagFrozen|FlagNonExtensible) == 0 && !v.mayBeAccessor(key) {
+	// repeats, and while no object has held an accessor named key and no
+	// Proxy is above obj no prototype takes the write: add it along the
+	// transition, skipping the own lookup, the chain walk and the transition
+	// search below.
+	if obj.Kind == ObjOrdinary && flags&(FlagFrozen|FlagNonExtensible) == 0 && !v.mayBeAccessor(key) &&
+		(!v.proxied || v.proxyOnChain(obj.Proto) == NoID) {
 		from, n := obj.Props.Shape, len(obj.Props.List)
 		if shapes := v.Heap.shapes; int(from) < len(shapes) && shapes[from].nextKey == key && int(shapes[from].keys) == n {
 			v.Heap.pushProp(&obj.Props, key, val, PropDefault)
@@ -2449,8 +2455,9 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 		return Ok(val)
 	}
 
-	// An inherited accessor governs the write; an inherited data property is shadowed.
-	if r, ok := v.inheritedAccessorWrite(obj.Proto, id, key, val); ok {
+	// An inherited accessor or a Proxy governs the write; an inherited data
+	// property is shadowed.
+	if r, ok := v.inheritedWrite(obj.Proto, id, key, val); ok {
 		return r
 	}
 	if flags&FlagNonExtensible != 0 {
@@ -2474,15 +2481,18 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 	return Ok(val)
 }
 
-// inheritedAccessorWrite runs a write of key on object id through the first
-// property named key on the chain from proto, when that property is an
-// accessor. It reports false when the chain holds no such accessor.
-func (v *Vm) inheritedAccessorWrite(proto, id Id, key Atom, val Value) (Res, bool) {
-	p := v.chainAccessor(proto, key)
-	if p == nil {
-		return Res{}, false
-	}
-	return v.accessorWrite(p, ObjValue(id), key, val), true
+// inheritedWrite runs a write of key on object id that an accessor or a Proxy
+// on the chain from proto takes or refuses. It reports false when the chain
+// leaves the write to id.
+func (v *Vm) inheritedWrite(proto, id Id, key Atom, val Value) (Res, bool) {
+	r, end := v.chainWrite(proto, key, val, ObjValue(id))
+	return r, end != writeOpen
+}
+
+// fixedFunctionKey reports whether key is the name or length of function obj,
+// which refuse every write.
+func (v *Vm) fixedFunctionKey(obj *Obj, key Atom) bool {
+	return (key == v.Names.Name || key == v.Names.Length) && (obj.Kind == ObjClosure || obj.Kind == ObjNative || obj.Kind == ObjBound)
 }
 
 // noteAccessor records that an accessor property named key was made: it
@@ -2533,6 +2543,13 @@ func (v *Vm) chainAccessor(proto Id, key Atom) *Prop {
 // accessorWrite calls accessor p's setter with receiver recv, or refuses the
 // write when p has only a getter.
 func (v *Vm) accessorWrite(p *Prop, recv Value, key Atom, val Value) Res {
+	r, _ := v.writeAccessor(p, recv, key, val)
+	return r
+}
+
+// writeAccessor is accessorWrite telling a refusal from what a setter threw.
+func (v *Vm) writeAccessor(p *Prop, recv Value, key Atom, val Value) (Res, writeEnd) {
+	// Without a setter only a payload slot can take the write.
 	setter, ok := callableHalf(v.Heap.Setter(p))
 	if !ok {
 		// A payload slot behind the getter takes the write; this is off the
@@ -2542,18 +2559,18 @@ func (v *Vm) accessorWrite(p *Prop, recv Value, key Atom, val Value) Res {
 			if slot, isSlot := v.Heap.Get(recv.Obj()).Data().(SlotWritten); isSlot {
 				if handled, err := slot.JSSetSlot(v, key, val); handled {
 					if err != nil {
-						return ErrRes(v.ErrorValue(err))
+						return ErrRes(v.ErrorValue(err)), writeDone
 					}
-					return Ok(val)
+					return Ok(val), writeDone
 				}
 			}
 		}
-		return ErrRes(v.onlyGetterError(recv, key))
+		return ErrRes(v.onlyGetterError(recv, key)), writeRefused
 	}
 	if r := v.Call(setter, recv, []Value{val}); r.IsErr {
-		return r
+		return r, writeDone
 	}
-	return Ok(val)
+	return Ok(val), writeDone
 }
 
 // primitiveWrite writes key on primitive recv as psychoscript's set_computed

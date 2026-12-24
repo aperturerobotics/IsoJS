@@ -82,6 +82,37 @@ var proxyCases = []struct{ name, src, want string }{
 		const t = {}; const p = new Proxy(t, { set(o, k, v) { o[k] = typeof v; return true } });
 		p.me = p; p['me2'] = p; JSON.stringify(t)`,
 		`{"me":"object","me2":"object"}`},
+	{"a write keeps the outermost receiver", `
+		const log = []; const t = {}; const inner = new Proxy(t, { set(o, k, v, r) { log.push(r === outer); return Reflect.set(o, k, v, r) } });
+		const outer = new Proxy(inner, {}); outer.x = 1;
+		const s = { set y(v) { log.push(this === outer2) } }; const outer2 = new Proxy(new Proxy(s, {}), {}); outer2.y = 1;
+		[log.join(), t.x].join()`,
+		"true,true,1"},
+	{"for in reads the trap once and goes on to the prototypes", `
+		let reads = 0, calls = 0; const proto = { up: 1, own: 2 }; const t = Object.create(proto, { own: { value: 1, enumerable: false, configurable: true }, a: { value: 1, enumerable: true, configurable: true } });
+		const p = new Proxy(t, { get ownKeys() { reads++; return o => { calls++; return Reflect.ownKeys(o) } } });
+		const out = []; for (const k in p) out.push(k); [out.join('/'), reads, calls].join()`,
+		"a/up,1,1"},
+	{"a proxy on the prototype chain", `
+		const log = []; const t = { base: 1, set acc(v) { log.push('acc' + v + (this === o)) } };
+		const p = new Proxy(t, {
+			has(o, k) { log.push('has ' + k); return k in o }, get(t, k, r) { log.push('get ' + String(k) + (r === o)); return t[k] },
+			set(t, k, v, r) { log.push('set ' + k + (r === o)); return Reflect.set(t, k, v, r) }, ownKeys(t) { log.push('keys'); return Reflect.ownKeys(t) },
+		});
+		const o = Object.create(Object.create(p)); o.own = 1; o.own = 2; o.acc = 3;
+		const res = ['own' in o, 'base' in o, 'none' in o, o.base, Object.keys(o).join('/'), 'own' in t]; const loop = []; for (const k in o) loop.push(k);
+		[...res, loop.join('/'), ...log].join()`,
+		"true,true,false,1,own,false,own/base/acc,set owntrue,set acctrue,acc3true,has base,has none,get basetrue,keys"},
+	{"a proxy above an object refuses its write", `
+		const o = Object.create(new Proxy({}, { set: () => false })); let threw = ''; try { o.x = 1 } catch (e) { threw = e.name }
+		const plain = Object.create(new Proxy({}, {})); plain.x = 1; plain['y'] = 2;
+		const seen = []; Object.assign(Object.create(new Proxy({}, { set(t, k) { seen.push(k); return true } })), { m: 1, n: 2 });
+		[threw, 'x' in o, Reflect.set(o, 'x', 1), JSON.stringify(plain), seen.join('/')].join()`,
+		`TypeError,false,false,{"x":1,"y":2},m/n`},
+	{"JSON takes any length of a proxied array", `
+		const len = n => JSON.stringify(new Proxy([1, 2], { get: (t, k) => k === 'length' ? n : t[k] }));
+		[len(-1), len('2'), len(NaN), len(undefined), len(1.9), len({ valueOf: () => 1 })].join('|')`,
+		"[]|[1,2]|[]|[]|[1]|[1]"},
 	{"construct and apply traps", `
 		class A { constructor(x) { this.x = x } }
 		const P = new Proxy(A, { construct: (T, args) => new T(args[0] * 2) });
@@ -98,6 +129,23 @@ var reflectCases = []struct{ name, src, want string }{
 		const got = Reflect.get(o, 'me', r); const ok = Reflect.set(o, 'me', 5, r);
 		[got, ok, r.n, o.n, Reflect.get(o, 'me')].join()`,
 		"1,true,5,,"},
+	{"a plain write lands on the receiver", `
+		const t = { a: 1 }, r = { a: 5 }, ro = Object.freeze({}), acc = { get a() { return 9 } };
+		const heir = Object.create({ set b(v) { throw new Error('consulted') } });
+		const res = [Reflect.set(t, 'a', 2, r), Reflect.set(t, 'b', 3, r), Reflect.set(t, 'a', 7, 1), Reflect.set(t, 'a', 7, ro), Reflect.set(t, 'a', 7, acc),
+			Reflect.set(Object.freeze({ z: 1 }), 'z', 2, r), Reflect.set({}, 'b', 4, heir)];
+		[...res, JSON.stringify([t, r, heir])].join()`,
+		`true,true,false,false,false,false,true,[{"a":1},{"a":2,"b":3},{"b":4}]`},
+	{"a failed conversion or length throws", `
+		const err = f => { try { return f() } catch (e) { return e.name + ' ' + (e.message === 'mine') } };
+		const bad = { set x(v) { throw new TypeError('mine') } };
+		[err(() => Reflect.set([], 'length', -1)), err(() => Reflect.set(new BigInt64Array(1), 0, 1)), err(() => Reflect.set(bad, 'x', 1)), err(() => Reflect.set(new Proxy(bad, {}), 'x', 1)),
+			err(() => Reflect.defineProperty([], 'length', { value: -1 })), err(() => Reflect.set(Object.freeze([1]), 'length', 0))].join()`,
+		"RangeError false,TypeError false,TypeError true,TypeError true,RangeError false,false"},
+	{"a descriptor is read through a proxy", `
+		const d = new Proxy({}, { has: (t, k) => k === 'value' || k === 'enumerable', get: (t, k) => k === 'value' ? 7 : true });
+		const o = Object.defineProperty({}, 'x', d); JSON.stringify(Object.getOwnPropertyDescriptor(o, 'x'))`,
+		`{"value":7,"writable":false,"enumerable":true,"configurable":false}`},
 	{"refusals answer false and throws surface", `
 		const f = Object.freeze({ a: 1 }); const bad = { set x(v) { throw new Error('mine') } };
 		let threw = ''; try { Reflect.set(bad, 'x', 1) } catch (e) { threw = e.message }

@@ -263,7 +263,7 @@ func liveAssign(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Va
 	// as Object.assign's.
 	// A copy that runs program code takes its own sources first, since
 	// that code reuses the borrowed arguments' stack.
-	calling := isProxy(v, target) || v.AccessorsOnChain(target.Obj())
+	calling := v.AccessorsOnChain(target.Obj())
 	for _, src := range sources {
 		calling = calling || isProxy(v, src) || (src.Kind == jsvm.KindObj && v.HasOwnAccessor(src.Obj()))
 	}
@@ -743,14 +743,9 @@ func ownPropertyKeys(v *jsvm.Vm, x jsvm.Value) ([]jsvm.Atom, error) {
 // ownSlotOf returns own property k of x, object or primitive. Only a Proxy's
 // trap throws.
 func ownSlotOf(v *jsvm.Vm, x jsvm.Value, k jsvm.Atom) (jsvm.OwnSlot, bool, error) {
-	// A Proxy describes through its trap, and any other object exposes its
-	// accessors' halves.
-	if isProxy(v, x) {
-		return v.SlotFor(x.Obj(), k)
-	}
+	// An object exposes its accessors' halves.
 	if x.Kind == jsvm.KindObj {
-		s, ok := v.ExposeOwnSlot(x.Obj(), k)
-		return s, ok, nil
+		return v.ExposeSlotFor(x.Obj(), k)
 	}
 	s, ok := primitiveSlot(v, x, k)
 	return s, ok, nil

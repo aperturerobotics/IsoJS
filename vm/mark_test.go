@@ -35,6 +35,7 @@ var markDecided = map[string]string{
 	"GlobalMap":      "root",
 	"GlobalObj":      "root",
 	"globalAt":       "numbers: property list position hints",
+	"proxied":        "flag",
 	"Consts":         "root",
 	"Protos":         "bytecode; operands index Consts, Cells and atoms",
 	"templates":      "Go strings",

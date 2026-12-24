@@ -147,12 +147,14 @@ func (v *Vm) releaseLocals(prev int) {
 }
 
 // enterSafe declares that code the caller runs at native depth inner is at
-// a safe point, when the host called it inside HostSafe with no native on
-// the Go stack, and returns the declaration to restore once the entry
-// returns.
+// a safe point, when the host called it inside HostSafe with no native and
+// no interpreter loop on the Go stack, and returns the declaration to restore
+// once the entry returns. A coroutine the drive loop resumes also runs at
+// native depth zero, so runDepth is what tells the host's call from one an
+// instruction makes with its operands popped into Go locals.
 func (v *Vm) enterSafe(inner int) int {
 	prev := v.gc.safe
-	if v.gc.host && v.nativeDepth == 0 && v.gc.held == 0 {
+	if v.gc.host && v.nativeDepth == 0 && v.runDepth == 0 && v.gc.held == 0 {
 		v.gc.safe = inner + 1
 	}
 	return prev

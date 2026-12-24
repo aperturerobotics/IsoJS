@@ -91,20 +91,21 @@ func newSymbol(v *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 // makeSliceGeneric makes Array.prototype.slice copy a typed array's elements
 // into an array, as protobuf-es-lite and starpc call it. It uses Method and
 // not RegisterNative, whose name would shadow the built-in slice natives when
-// a snapshot is restored.
+// a snapshot is restored. The new method's data holds the built-in, which it
+// replaces on the prototype, so a collection and a snapshot keep it.
 func makeSliceGeneric(v *vm.Vm) {
 	array := v.GetObj(v.Realm.ArrayProto, v.Atoms.Intern("slice"))
 	if array.Kind != vm.KindObj {
 		return
 	}
-	v.Method(v.Realm.ArrayProto, "slice", 2, func(v *vm.Vm, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	slice := v.Method(v.Realm.ArrayProto, "slice", 2, func(v *vm.Vm, this vm.Value, args []vm.Value, callee vm.Id) (vm.Value, error) {
 		// Anything but a typed array goes to the built-in.
 		var view *vm.BytesView
 		if this.Kind == vm.KindObj {
 			view = v.Heap.Get(this.Obj()).Bytes()
 		}
 		if view == nil || view.Elem == vm.BytesElemArrayBuffer || view.Elem == vm.BytesElemDataView {
-			return v.Invoke(array, this, args)
+			return v.Invoke(v.CalleeData(callee), this, args)
 		}
 
 		// Copy the elements of the relative range.
@@ -122,4 +123,5 @@ func makeSliceGeneric(v *vm.Vm) {
 		}
 		return v.NewArray(items), nil
 	})
+	v.Heap.OwnNative(slice.Obj()).Data = array
 }

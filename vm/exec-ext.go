@@ -936,27 +936,8 @@ func (v *Vm) copyEnumerable(dst Id, src Value, excl map[Atom]bool, more int) (Va
 			break
 		}
 
-		// String keys then symbols, each enumerable when reached.
-		keys, err := v.ListKeys(nil, src.Obj(), true)
-		if err != nil {
-			return v.ErrorValue(err), true
-		}
-		for _, k := range keys {
-			if excl[k] {
-				continue
-			}
-			s, ok, err := v.SlotFor(src.Obj(), k)
-			if err != nil {
-				return v.ErrorValue(err), true
-			}
-			if !ok || !s.Enumerable {
-				continue
-			}
-			r := v.getProp(src.Obj(), k, src)
-			if r.IsErr {
-				return r.Err, true
-			}
-			v.defineLiteral(dst, k, &r.Value)
+		if thrown, failed := v.copyListed(dst, src, excl); failed {
+			return thrown, true
 		}
 	case KindStr:
 		for i, u := range UnitsOf(v.Atoms.Get(src.Str())) {
@@ -972,6 +953,38 @@ func (v *Vm) copyEnumerable(dst Id, src Value, excl map[Atom]bool, more int) (Va
 	// of no keys and every other source reserve none.
 	if more > 0 {
 		v.ReserveProps(dst, more)
+	}
+	return UndefValue(), false
+}
+
+// copyListed is copyEnumerable for an object read key by key. Only its frame
+// may hold src, dst and the keys while getters and traps run, so nothing
+// collects until it returns.
+func (v *Vm) copyListed(dst Id, src Value, excl map[Atom]bool) (Value, bool) {
+	// List string keys then symbols.
+	defer v.releaseLocals(v.holdLocals())
+	keys, err := v.ListKeys(nil, src.Obj(), true)
+	if err != nil {
+		return v.ErrorValue(err), true
+	}
+
+	// Copy each that is still enumerable when reached.
+	for _, k := range keys {
+		if excl[k] {
+			continue
+		}
+		s, ok, err := v.SlotFor(src.Obj(), k)
+		if err != nil {
+			return v.ErrorValue(err), true
+		}
+		if !ok || !s.Enumerable {
+			continue
+		}
+		r := v.getProp(src.Obj(), k, src)
+		if r.IsErr {
+			return r.Err, true
+		}
+		v.defineLiteral(dst, k, &r.Value)
 	}
 	return UndefValue(), false
 }

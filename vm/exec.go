@@ -117,7 +117,7 @@ func (v *Vm) callProxy(id Id, this Value, args []Value) Res {
 	if r, ok := v.proxyTrap(pd, v.Atoms.Intern("apply"), this, ObjValue(v.NewArrayCopy(args))); ok {
 		return r
 	}
-	return v.Call(ObjValue(pd.Target), this, args)
+	return v.call(ObjValue(pd.Target), this, args)
 }
 
 // CallbackRunner invokes a non-async, non-generator JS closure repeatedly from

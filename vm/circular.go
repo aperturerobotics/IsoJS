@@ -152,10 +152,11 @@ func (v *Vm) CheckAssignment(id Id, key Atom, val Value) error {
 }
 
 // AccessorsOnChain reports whether id or any object on its prototype chain
-// has an own accessor property.
+// has an own accessor property or is a Proxy, so that a write to id may run
+// program code.
 func (v *Vm) AccessorsOnChain(id Id) bool {
 	for cur := id; cur != NoID && int(cur) < v.Heap.Len(); cur = v.Heap.Get(cur).Proto {
-		if v.hasOwnAccessor(cur) {
+		if v.hasOwnAccessor(cur) || v.Heap.Get(cur).Kind == ObjProxy {
 			return true
 		}
 	}

@@ -30,6 +30,7 @@ func (o *Obj) Proxy() *ProxyData {
 // NewProxy allocates a Proxy of target under handler. It has no prototype of
 // its own, so no inline cache of a prototype's property can answer for it.
 func (v *Vm) NewProxy(target, handler Id) Value {
+	v.proxied = true
 	obj := NewObj(NoID, ObjProxy)
 	obj.Payload = &ProxyData{Target: target, Handler: handler}
 	return ObjValue(v.Alloc(obj))
@@ -48,10 +49,30 @@ func (v *Vm) Unproxied(val Value) Value {
 	return val
 }
 
+// proxyOnChain returns the first Proxy from object id up its prototype chain,
+// or NoID. It costs one load in a run that made no Proxy.
+func (v *Vm) proxyOnChain(id Id) Id {
+	if !v.proxied {
+		return NoID
+	}
+	for cur := id; cur != NoID; {
+		obj := v.Heap.Get(cur)
+		if obj.Kind == ObjProxy {
+			return cur
+		}
+		cur = obj.Proto
+	}
+	return NoID
+}
+
 // proxyTrap calls pd's trap name with the target and args, and reports false,
-// calling nothing, when the handler has none.
+// calling nothing, when the handler has none. An instruction runs it with the
+// Proxy and the operands only in Go locals, so nothing collects until the
+// trap returns; a caller that keeps what a trap gave across another call
+// holds its own locals too.
 func (v *Vm) proxyTrap(pd *ProxyData, name Atom, args ...Value) (Res, bool) {
 	// Read the trap; an undefined or null one is absent.
+	defer v.releaseLocals(v.holdLocals())
 	handler := ObjValue(pd.Handler)
 	trap := v.getProp(pd.Handler, name, handler)
 	if trap.IsErr {
@@ -65,7 +86,7 @@ func (v *Vm) proxyTrap(pd *ProxyData, name Atom, args ...Value) (Res, bool) {
 	var all [4]Value
 	all[0] = ObjValue(pd.Target)
 	n := 1 + copy(all[1:], args)
-	return v.Call(trap.Value, handler, v.nativeArgs(all[:n])), true
+	return v.call(trap.Value, handler, v.nativeArgs(all[:n])), true
 }
 
 // refusal is the TypeError of a trap that answered false where the program
@@ -92,64 +113,132 @@ func (v *Vm) GetFor(id Id, key Atom, receiver Value) (Value, error) {
 	return r.Value, nil
 }
 
-// proxySet assigns key of Proxy id as an assignment expression does.
-func (v *Vm) proxySet(id Id, key Atom, val Value) Res {
-	// A trap that answers false refuses the write.
-	pd := v.Heap.Get(id).Proxy()
-	if r, ok := v.proxyTrap(pd, v.Names.Set, v.KeyValue(key), val, ObjValue(id)); ok {
-		if !r.IsErr && !v.truthy(r.Value) {
-			return v.refusal("set", key)
-		}
-		if r.IsErr {
-			return r
-		}
-		return Ok(val)
-	}
+// writeEnd is how a write ended on its way to the receiver.
+type writeEnd uint8
 
-	// A setter of the target runs with the Proxy as this. A plain write must
-	// not close a cycle through the target.
-	target := pd.Target
-	if v.Heap.Get(target).Kind != ObjProxy {
-		if p := v.chainAccessor(target, key); p != nil {
-			return v.accessorWrite(p, ObjValue(id), key, val)
+const (
+	// writeOpen is a write nothing took: the receiver is to hold it.
+	writeOpen writeEnd = iota
+	// writeDone is a write something took, or whose program code threw.
+	writeDone
+	// writeRefused is a write refused with a TypeError, which Reflect.set
+	// answers with false.
+	writeRefused
+)
+
+// chainWrite offers a write of key for receiver to object from and then its
+// prototypes, as OrdinarySet walks them: a Proxy's set trap or an accessor
+// takes it, and a data property ends the walk with the write open. A Proxy
+// without the trap goes on to its target.
+func (v *Vm) chainWrite(from Id, key Atom, val, receiver Value) (Res, writeEnd) {
+	for cur := from; cur != NoID && int(cur) < v.Heap.Len(); {
+		// Ask the trap; one that answers false refuses.
+		obj := v.Heap.Get(cur)
+		if obj.Kind == ObjProxy {
+			pd := obj.Proxy()
+			r, ok := v.proxyTrap(pd, v.Names.Set, v.KeyValue(key), val, receiver)
+			switch {
+			case !ok:
+				cur = pd.Target
+				continue
+			case r.IsErr:
+				return r, writeDone
+			case !v.truthy(r.Value):
+				return v.refusal("set", key), writeRefused
+			}
+			return Ok(val), writeDone
 		}
+
+		// The first property named key decides.
+		if p, ok := obj.Props.Get(key); ok {
+			if !p.IsAccessor() {
+				return Res{}, writeOpen
+			}
+			return v.writeAccessor(p, receiver, key, val)
+		}
+		cur = obj.Proto
 	}
-	if e := v.checkAssignment(target, key, val); e != nil {
-		return ErrRes(*e)
-	}
-	return v.setProp(target, key, val)
+	return Res{}, writeOpen
 }
 
-// SetFor assigns key of object id with receiver as a setter's this, as
-// Reflect.set does. It reports whether the write was taken, and throws only
-// what a trap or a setter threw.
+// setFor is object id's [[Set]] of key for receiver, which holds a plain
+// write. As an assignment does in psychoscript, it lets a read-only property
+// of a prototype be shadowed.
+func (v *Vm) setFor(id Id, key Atom, val, receiver Value) (Res, writeEnd) {
+	// A trap or a setter may take the write.
+	defer v.releaseLocals(v.holdLocals())
+	if r, end := v.chainWrite(id, key, val, receiver); end != writeOpen {
+		return r, end
+	}
+
+	// A read-only property of the object itself refuses it, whatever the
+	// receiver, and so does a receiver that can hold no property.
+	target := v.Unproxied(ObjValue(id)).Obj()
+	if s, ok := v.ownSlot(target, key); ok && !s.Accessor && !s.Writable {
+		return ErrRes(v.readOnlyError(key)), writeRefused
+	}
+	if receiver.Kind != KindObj {
+		return ErrRes(v.primitiveWriteError(receiver, key)), writeRefused
+	}
+	return v.receiverWrite(receiver, key, val)
+}
+
+// receiverWrite writes key as receiver's own data property, past any setter
+// or Proxy its prototypes hold. A Proxy describes the property through its
+// trap, and its target holds the write.
+func (v *Vm) receiverWrite(receiver Value, key Atom, val Value) (Res, writeEnd) {
+	// What the Proxy describes may refuse the write.
+	if v.isProxy(receiver) {
+		s, ok, err := v.SlotFor(receiver.Obj(), key)
+		if err != nil {
+			return ErrRes(v.ErrorValue(err)), writeDone
+		}
+		if ok && (s.Accessor || !s.Writable) {
+			return ErrRes(v.readOnlyError(key)), writeRefused
+		}
+		receiver = v.Unproxied(receiver)
+	}
+
+	// So may what the object holds, or that it takes no new property.
+	id := receiver.Obj()
+	obj := v.Heap.Get(id)
+	s, own := v.ownSlot(id, key)
+	switch {
+	case own && (s.Accessor || !s.Writable), v.fixedFunctionKey(obj, key):
+		return ErrRes(v.readOnlyError(key)), writeRefused
+	case !own && obj.Flags&FlagNonExtensible != 0 && typedView(obj) == nil:
+		return ErrRes(v.notExtensibleError(key)), writeRefused
+	}
+
+	// The write itself fails only by what it converts, by an invalid length
+	// or by closing a cycle. A new property under a setter or a Proxy is
+	// defined, since an assignment would consult them.
+	if e := v.checkAssignment(id, key, val); e != nil {
+		return ErrRes(*e), writeDone
+	}
+	if !own && (v.chainAccessor(obj.Proto, key) != nil || v.proxyOnChain(obj.Proto) != NoID) {
+		if err := v.DefineOwnProperty(id, key, Descriptor{
+			Value: val, HasValue: true, Writable: true, HasWritable: true,
+			Enumerable: true, HasEnumerable: true, Configurable: true, HasConfigurable: true,
+		}); err != nil {
+			return ErrRes(v.ErrorValue(err)), writeDone
+		}
+		return Ok(val), writeDone
+	}
+	return v.setProp(id, key, val), writeDone
+}
+
+// SetFor is Reflect.set: it assigns key of object id for receiver and reports
+// whether the write was taken, throwing anything but a refusal.
 func (v *Vm) SetFor(id Id, key Atom, val, receiver Value) (bool, error) {
-	// A Proxy's trap answers, or its target takes the write.
-	if pd := v.Heap.Get(id).Proxy(); pd != nil {
-		r, ok := v.proxyTrap(pd, v.Names.Set, v.KeyValue(key), val, receiver)
-		if !ok {
-			return v.SetFor(pd.Target, key, val, receiver)
-		}
-		return v.answered(r)
+	r, end := v.setFor(id, key, val, receiver)
+	if end == writeRefused {
+		return false, nil
 	}
-
-	// A setter runs with the receiver; an accessor without one refuses.
-	if p := v.chainAccessor(id, key); p != nil {
-		if _, ok := callableHalf(v.Heap.Setter(p)); !ok {
-			return false, nil
-		}
-		if r := v.accessorWrite(p, receiver, key, val); r.IsErr {
-			return false, v.Throw(r.Err)
-		}
-		return true, nil
+	if r.IsErr {
+		return false, v.Throw(r.Err)
 	}
-
-	// Any other failure is the object refusing the write, except a cycle,
-	// which the program must hear of.
-	if err := v.CheckAssignment(id, key, val); err != nil {
-		return false, err
-	}
-	return !v.setProp(id, key, val).IsErr, nil
+	return true, nil
 }
 
 // answered is a trap's result r as a boolean, or the value it threw.
@@ -163,14 +252,24 @@ func (v *Vm) answered(r Res) (bool, error) {
 // Has reports whether object id or its chain has property key, as the in
 // operator does, throwing what a Proxy's has trap throws.
 func (v *Vm) Has(id Id, key Atom) (bool, error) {
-	// Only an object that is itself a Proxy has a trap: no prototype is one.
-	if pd := v.Heap.Get(id).Proxy(); pd != nil {
-		if r, ok := v.proxyTrap(pd, v.Atoms.Intern("has"), v.KeyValue(key)); ok {
-			return v.answered(r)
-		}
-		return v.Has(pd.Target, key)
+	// Without a Proxy on the chain nothing can throw.
+	first := v.proxyOnChain(id)
+	if first == NoID {
+		return v.hasProperty(id, key), nil
 	}
-	return v.hasProperty(id, key), nil
+
+	// The objects before it answer for themselves, and then its trap, or its
+	// target and that object's chain.
+	for cur := id; cur != first; cur = v.Heap.Get(cur).Proto {
+		if _, ok := v.ownSlot(cur, key); ok {
+			return true, nil
+		}
+	}
+	pd := v.Heap.Get(first).Proxy()
+	if r, ok := v.proxyTrap(pd, v.Atoms.Intern("has"), v.KeyValue(key)); ok {
+		return v.answered(r)
+	}
+	return v.Has(pd.Target, key)
 }
 
 // proxyDelete deletes key of a Proxy as the delete operator does.
@@ -209,6 +308,7 @@ func (v *Vm) ListKeys(dst []Atom, id Id, all bool) ([]Atom, error) {
 	if pd == nil {
 		return v.appendOwnKeys(dst, id, all), nil
 	}
+	defer v.releaseLocals(v.holdLocals())
 	r, ok := v.proxyTrap(pd, v.Atoms.Intern("ownKeys"))
 	if !ok {
 		return v.ListKeys(dst, pd.Target, all)
@@ -256,6 +356,7 @@ func (v *Vm) SlotFor(id Id, key Atom) (OwnSlot, bool, error) {
 		s, ok := v.ownSlot(id, key)
 		return s, ok, nil
 	}
+	defer v.releaseLocals(v.holdLocals())
 	r, ok := v.proxyTrap(pd, v.Atoms.Intern("getOwnPropertyDescriptor"), v.KeyValue(key))
 	if !ok {
 		return v.SlotFor(pd.Target, key)
@@ -283,34 +384,38 @@ func (v *Vm) isProxy(val Value) bool {
 	return val.Kind == KindObj && v.Heap.Get(val.Obj()).Kind == ObjProxy
 }
 
-// proxyForIn lists the keys a for-in loop over src visits: the enumerable
-// ones the ownKeys trap of the first Proxy to have it gives, and otherwise
-// forInKeys of src or, for a Proxy, of its target.
+// proxyForIn lists the keys a for-in loop over src visits. With a Proxy on
+// src's chain, each object from src up lists its keys once, a Proxy through
+// its ownKeys and getOwnPropertyDescriptor traps, and a key a nearer object
+// holds hides the same key further up; otherwise it is forInKeys.
 func (v *Vm) proxyForIn(src Value) ([]Value, error) {
-	// Look for the trap down the chain of proxies.
-	for v.isProxy(src) {
-		pd := v.Heap.Get(src.Obj()).Proxy()
-		trap, err := v.Get(pd.Handler, v.Atoms.Intern("ownKeys"))
-		if err != nil {
-			return nil, err
-		}
-		if !trap.IsNullish() {
-			break
-		}
-		src = ObjValue(pd.Target)
-	}
-	if !v.isProxy(src) {
+	if src.Kind != KindObj || v.proxyOnChain(src.Obj()) == NoID {
 		return v.forInKeys(src), nil
 	}
 
-	// The trap's keys become values.
-	atoms, err := v.ListKeys(nil, src.Obj(), false)
-	if err != nil {
-		return nil, err
-	}
-	keys := make([]Value, len(atoms))
-	for i, a := range atoms {
-		keys[i] = v.AtomVal(a)
+	// Walk the chain, going past a Proxy to its target's prototype. The keys
+	// listed so far are only in this frame.
+	defer v.releaseLocals(v.holdLocals())
+	var keys []Value
+	visited := make(map[Atom]bool)
+	for cur := src; cur.Obj() != NoID; cur = ObjValue(v.Heap.Get(v.Unproxied(cur).Obj()).Proto) {
+		atoms, err := v.ListKeys(nil, cur.Obj(), true)
+		if err != nil {
+			return nil, err
+		}
+		for _, k := range atoms {
+			if visited[k] || v.IsSymbolKey(k) {
+				continue
+			}
+			s, ok, err := v.SlotFor(cur.Obj(), k)
+			if err != nil {
+				return nil, err
+			}
+			visited[k] = visited[k] || ok
+			if ok && s.Enumerable {
+				keys = append(keys, v.AtomVal(k))
+			}
+		}
 	}
 	return keys, nil
 }
@@ -320,14 +425,19 @@ func (v *Vm) proxyForIn(src Value) ([]Value, error) {
 // keys on the target's prototype. JSON.stringify writes the copy.
 func (v *Vm) ProxyRecord(id Id) (Value, error) {
 	// An array is its length and the elements below it.
+	defer v.releaseLocals(v.holdLocals())
 	target := v.Unproxied(ObjValue(id))
 	if v.IsArray(target) {
 		length, err := v.Get(id, v.Names.Length)
 		if err != nil {
 			return UndefValue(), err
 		}
-		n := ToInteger(length.Num)
-		if length.Kind != KindNum || n < 0 || n > float64(v.MaxArrayLength()) {
+		n, err := v.ToNumber(length)
+		if err != nil {
+			return UndefValue(), err
+		}
+		n = max(ToInteger(n), 0)
+		if n > float64(v.MaxArrayLength()) {
 			return UndefValue(), v.ThrowRangeError("Invalid array length")
 		}
 		out := v.NewArray(nil)

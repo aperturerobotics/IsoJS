@@ -69,11 +69,23 @@ type OwnSlot struct {
 // accessor there and use OwnSlot.
 func (v *Vm) ExposeOwnSlot(id Id, key Atom) (OwnSlot, bool) {
 	s, ok := v.ownSlot(id, key)
+	v.expose(s)
+	return s, ok
+}
+
+// ExposeSlotFor is ExposeOwnSlot for a caller that can throw; see SlotFor.
+func (v *Vm) ExposeSlotFor(id Id, key Atom) (OwnSlot, bool, error) {
+	s, ok, err := v.SlotFor(id, key)
+	v.expose(s)
+	return s, ok, err
+}
+
+// expose marks the halves of accessor s as companions.
+func (v *Vm) expose(s OwnSlot) {
 	if s.Accessor {
 		v.markCompanion(s.Get)
 		v.markCompanion(s.Set)
 	}
-	return s, ok
 }
 
 // markCompanion sets FlagCompanion on half when it is a native function.
