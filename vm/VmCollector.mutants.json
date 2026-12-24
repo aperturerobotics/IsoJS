@@ -48,5 +48,25 @@
       ]
     ],
     "expect": "Sound"
+  },
+  {
+    "name": "the mark leaves out the values of weak entries it reached",
+    "replace": [
+      [
+        "MarkWeakValues == TRUE",
+        "MarkWeakValues == FALSE"
+      ]
+    ],
+    "expect": "Sound"
+  },
+  {
+    "name": "a collection keeps the weak entries of the keys it frees",
+    "replace": [
+      [
+        "PruneWeak == TRUE",
+        "PruneWeak == FALSE"
+      ]
+    ],
+    "expect": "Sound"
   }
 ]

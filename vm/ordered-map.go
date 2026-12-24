@@ -190,6 +190,21 @@ func (m *OrderedMap) Delete(key MapKey) bool {
 	return true
 }
 
+// prune deletes every entry whose key object live reports unreached, then
+// compacts. Every key must be an object, as a weak collection's are, and no
+// iteration cursor may be in use.
+func (m *OrderedMap) prune(live func(Id) bool) {
+	// Leave a tombstone for each dead key, as Delete does, without hashing it.
+	for i := range m.entries.Len() {
+		if e := m.entries.At(i); !e.Deleted && !live(e.Key.Obj()) {
+			e.Deleted = true
+			e.Key, e.Val = UndefValue(), UndefValue()
+			m.Live--
+		}
+	}
+	m.Compact()
+}
+
 // Clear removes all entries.
 func (m *OrderedMap) Clear() {
 	m.entries.Reset()

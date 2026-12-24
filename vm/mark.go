@@ -32,6 +32,9 @@ type liveSet struct {
 	objs  []uint64
 	strs  []uint64
 	cells []uint64
+	// weak lists the weak collections' tables the mark reached, whose entries
+	// for unreached keys pruneWeak drops before the sweep.
+	weak []*OrderedMap
 	// bytes sums the reached slots under the size model the heap meter
 	// charges by, psychoscript's (heap.rs 5): objBytes per object,
 	// entryBytes per Map or Set entry, one per storage byte, eight per
@@ -58,6 +61,9 @@ type marker struct {
 	live liveSet
 	objs []Id
 	strs []StrID
+	// waiting holds, per unmarked key of a reached WeakMap, the values stored
+	// under it. They are marked when the key is scanned, or never.
+	waiting map[Id][]Value
 	// quiet is how str counts what it marks: quietNone counts everything
 	// the program made, quietSource leaves out text from its source, and
 	// quietAll counts nothing.
@@ -101,6 +107,7 @@ func (v *Vm) markLive() (liveSet, error) {
 	m.quiet = quietSource
 	m.sourceRoots()
 	m.drain()
+	m.countWeak()
 
 	// Hand the work lists back, and fail a mark that met an untraced
 	// payload.
@@ -188,6 +195,42 @@ func (m *marker) cell(c uint32) {
 		m.unknown = "freed closure cell (an earlier collection missed a root)"
 	}
 	m.val(m.v.Cells[c])
+}
+
+// weakTable takes note of a reached WeakMap's or WeakSet's table without
+// marking its keys. A value is live only while its key is too, so it is marked
+// now when the key is marked and otherwise waits for the key's scan.
+func (m *marker) weakTable(t *OrderedMap) {
+	m.live.weak = append(m.live.weak, t)
+	for i := range t.entries.Len() {
+		// A set's values are undefined, and a value that names no slot or
+		// whose key is live needs no wait.
+		e := t.entries.At(i)
+		if e.Deleted || e.Val.Kind == KindUndef {
+			continue
+		}
+		key := e.Key.Obj()
+		if m.live.hasObj(key) {
+			m.val(e.Val)
+			continue
+		}
+		if m.waiting == nil {
+			m.waiting = make(map[Id][]Value)
+		}
+		m.waiting[key] = append(m.waiting[key], e.Val)
+	}
+}
+
+// countWeak counts the weak collections' entries that survive the mark, once
+// it is complete.
+func (m *marker) countWeak() {
+	for _, t := range m.live.weak {
+		for i := range t.entries.Len() {
+			if e := t.entries.At(i); !e.Deleted && m.live.hasObj(e.Key.Obj()) {
+				m.live.bytes += entryBytes
+			}
+		}
+	}
 }
 
 // cells marks each closure cell upvals names.
@@ -446,8 +489,16 @@ func (m *marker) scanObj(id Id) {
 		m.live.bytes += m.objBytes(o)
 	}
 	m.vals(o.Items)
-	if o.Payload != nil {
+	if t := o.Table(); t != nil && (o.Kind == ObjWeakMap || o.Kind == ObjWeakSet) {
+		m.weakTable(t)
+	} else if o.Payload != nil {
 		m.payload(o.Payload)
+	}
+
+	// Mark the values WeakMaps hold under this object.
+	if vals, ok := m.waiting[id]; ok {
+		delete(m.waiting, id)
+		m.vals(vals)
 	}
 }
 

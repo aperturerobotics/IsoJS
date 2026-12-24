@@ -261,6 +261,7 @@ func (v *Vm) collect() {
 	v.gc.objs, v.gc.strs = v.Heap.clock(), v.Atoms.clock()
 	v.enumKeys = enumCache{}
 	v.dropDeadInterns(&live)
+	pruneWeak(&live)
 
 	// The meter takes the measure only when its debt asked for one, as
 	// psychoscript's heap_point measures only when due (heap.rs 374): a
@@ -580,6 +581,16 @@ func (v *Vm) dropDeadInterns(live *liveSet) {
 	}
 	if w, ok := v.BigIntStore.(WeakInterner); ok {
 		w.PruneDead(live.hasObj)
+	}
+}
+
+// pruneWeak drops from every reached weak collection the entries whose key the
+// mark did not reach, before the sweep frees the key's id for another object.
+// No iterator walks a weak collection, so its table may compact here. It costs
+// one pass over each table.
+func pruneWeak(live *liveSet) {
+	for _, t := range live.weak {
+		t.prune(live.hasObj)
 	}
 }
 

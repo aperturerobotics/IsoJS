@@ -5,9 +5,9 @@ import (
 )
 
 // setupWeak registers WeakMap and WeakSet, ported from psychoscript's
-// sets::setup. The live VM never frees an object, so a weak table holds its
-// keys as an ordinary Table does; only object keys are accepted, and the
-// tables cannot be enumerated or sized.
+// sets::setup. Only object keys are accepted, and the tables cannot be
+// enumerated or sized, so a program cannot see that a collection drops each
+// entry whose key nothing else reaches.
 func setupWeak(m *vm.VM) {
 	// WeakMap: each constructor carries its prototype as its data.
 	wmp := m.Plain(m.Realm.ObjectProto)
