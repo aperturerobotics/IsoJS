@@ -1972,22 +1972,7 @@ func (v *Vm) getProp(id Id, key Atom, receiver Value) Res {
 	for cur := id; cur != NoID && int(cur) < v.Heap.Len(); {
 		obj := v.Heap.Get(cur)
 		if obj.Kind == ObjProxy {
-			if pd, ok := obj.Payload.(*ProxyData); ok && pd != nil {
-				trapRes := v.getProp(pd.Handler, v.Atoms.Intern("get"), ObjValue(pd.Handler))
-				if trapRes.IsErr {
-					return trapRes
-				}
-				if trapRes.Value.Kind != KindUndef && trapRes.Value.Kind != KindNull {
-					var keyVal Value
-					if v.Atoms.IsSymbol(key) {
-						keyVal = SymValue(uint32(key))
-					} else {
-						keyVal = v.StrVal(v.Atoms.Text(key))
-					}
-					return v.Call(trapRes.Value, ObjValue(pd.Handler), []Value{ObjValue(pd.Target), keyVal, receiver})
-				}
-				return v.getProp(pd.Target, key, receiver)
-			}
+			return v.proxyGet(obj.Proxy(), key, receiver)
 		}
 		if obj.Kind == ObjNamespace {
 			return Ok(v.nsMember(cur, key))
@@ -2351,6 +2336,9 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 	}
 	if obj.Kind == ObjNamespace {
 		return ErrRes(v.TypeError("Only data fields may be assigned."))
+	}
+	if obj.Kind == ObjProxy {
+		return v.proxySet(id, key, val)
 	}
 	v.markContained(val)
 	flags := obj.Flags
@@ -2767,6 +2755,9 @@ func (v *Vm) deleteObjProp(id Id, key Atom) Res {
 	obj := v.Heap.Get(id)
 	if obj.Kind == ObjNamespace {
 		return ErrRes(v.InvalidData("Only data fields may be deleted."))
+	}
+	if obj.Kind == ObjProxy {
+		return v.proxyDelete(obj.Proxy(), key)
 	}
 	fixed := obj.Flags&(FlagFrozen|FlagSealed) != 0
 

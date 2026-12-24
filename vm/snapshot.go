@@ -159,6 +159,8 @@ type snapObj struct {
 	Native *snapNative
 	// Bound is the bound function payload, or nil.
 	Bound *snapBound
+	// Proxy is a Proxy's target and handler, or nil.
+	Proxy *ProxyData
 	// Failure is the error object's failure record, or nil.
 	Failure *Failure
 	// Promise is the promise payload, or nil.
@@ -388,6 +390,7 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 			Proto:   o.Proto,
 			Kind:    o.Kind,
 			Flags:   o.Flags,
+			Proxy:   o.Proxy(),
 			Failure: o.Failure(),
 			Storage: o.Storage(),
 			Bytes:   o.Bytes(),
@@ -730,6 +733,9 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 				This:   decodeSnapVal(so.Bound.This),
 				Args:   args,
 			})
+		}
+		if so.Proxy != nil {
+			o.Payload = so.Proxy
 		}
 		if so.Promise != nil {
 			pd := &PromiseData{

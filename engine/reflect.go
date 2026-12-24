@@ -1,0 +1,218 @@
+package engine
+
+import (
+	"strconv"
+
+	"github.com/aperturerobotics/isojs/vm"
+)
+
+// reflectMethods are Reflect's methods that work on an object, in the order
+// newReflect defines them. Each is given the object and the arguments, the
+// object included.
+var reflectMethods = []struct {
+	name   string
+	length int
+	fn     func(v *vm.Vm, target vm.Id, args []vm.Value) (vm.Value, error)
+}{
+	{"ownKeys", 1, reflectOwnKeys},
+	{"get", 2, reflectGet},
+	{"set", 3, reflectSet},
+	{"has", 2, reflectHas},
+	{"deleteProperty", 2, reflectDelete},
+	{"defineProperty", 3, reflectDefine},
+	{"getOwnPropertyDescriptor", 2, reflectDescribe},
+	{"getPrototypeOf", 1, reflectPrototype},
+	{"isExtensible", 1, reflectIsExtensible},
+	{"preventExtensions", 1, reflectPreventExtensions},
+}
+
+// newReflect allocates the Reflect object. setPrototypeOf is absent, as
+// Object.setPrototypeOf is.
+func newReflect(v *vm.Vm) vm.Value {
+	// The object methods share the check of their target.
+	id := v.NewObject()
+	for _, m := range reflectMethods {
+		v.Method(id, m.name, m.length, func(v *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+			target := vm.Arg(args, 0)
+			if target.Kind != vm.KindObj {
+				return vm.UndefValue(), v.ThrowTypeError("Reflect." + m.name + " called on non-object.")
+			}
+			return m.fn(v, target.Obj(), args)
+		})
+	}
+
+	// The two that call a function check it themselves.
+	v.Method(id, "apply", 3, reflectApply)
+	v.Method(id, "construct", 2, reflectConstruct)
+	return vm.ObjValue(id)
+}
+
+// reflectOwnKeys lists every own key, symbols last.
+func reflectOwnKeys(v *vm.Vm, target vm.Id, _ []vm.Value) (vm.Value, error) {
+	keys, err := v.ListKeys(nil, target, true)
+	if err != nil {
+		return vm.UndefValue(), err
+	}
+	out := v.NewItems(len(keys))
+	for i, k := range keys {
+		out[i] = v.KeyValue(k)
+	}
+	return v.NewArray(out), nil
+}
+
+// reflectGet reads a property for the receiver, the target by default.
+func reflectGet(v *vm.Vm, target vm.Id, args []vm.Value) (vm.Value, error) {
+	key, err := v.KeyOf(vm.Arg(args, 1))
+	if err != nil {
+		return vm.UndefValue(), err
+	}
+	return v.GetFor(target, key, receiver(args, 2))
+}
+
+// reflectSet writes a property for the receiver, the target by default, and
+// reports whether the write was taken.
+func reflectSet(v *vm.Vm, target vm.Id, args []vm.Value) (vm.Value, error) {
+	// Convert the key, then write.
+	key, err := v.KeyOf(vm.Arg(args, 1))
+	if err != nil {
+		return vm.UndefValue(), err
+	}
+	ok, err := v.SetFor(target, key, vm.Arg(args, 2), receiver(args, 3))
+	return vm.BoolValue(ok), err
+}
+
+// receiver is argument i, or the target when the call has none.
+func receiver(args []vm.Value, i int) vm.Value {
+	if len(args) > i {
+		return args[i]
+	}
+	return args[0]
+}
+
+// reflectHas is the in operator.
+func reflectHas(v *vm.Vm, target vm.Id, args []vm.Value) (vm.Value, error) {
+	key, err := v.KeyOf(vm.Arg(args, 1))
+	if err != nil {
+		return vm.UndefValue(), err
+	}
+	ok, err := v.Has(target, key)
+	return vm.BoolValue(ok), err
+}
+
+// reflectDelete deletes a property and reports whether it is gone.
+func reflectDelete(v *vm.Vm, target vm.Id, args []vm.Value) (vm.Value, error) {
+	key, err := v.KeyOf(vm.Arg(args, 1))
+	if err != nil {
+		return vm.UndefValue(), err
+	}
+	ok, err := v.DeleteFor(target, key)
+	return vm.BoolValue(ok), err
+}
+
+// reflectDefine is Object.defineProperty reporting whether the target took
+// the definition.
+func reflectDefine(v *vm.Vm, target vm.Id, args []vm.Value) (vm.Value, error) {
+	// Read the key and the descriptor, either of which may throw.
+	key, err := v.KeyOf(vm.Arg(args, 1))
+	if err != nil {
+		return vm.UndefValue(), err
+	}
+	d, err := v.ToDescriptor(vm.Arg(args, 2))
+	if err != nil {
+		return vm.UndefValue(), err
+	}
+
+	// The definition fails only by the target refusing it.
+	return vm.BoolValue(v.DefineOwnProperty(target, key, d) == nil), nil
+}
+
+// reflectDescribe is Object.getOwnPropertyDescriptor.
+func reflectDescribe(v *vm.Vm, target vm.Id, args []vm.Value) (vm.Value, error) {
+	key, err := v.KeyOf(vm.Arg(args, 1))
+	if err != nil {
+		return vm.UndefValue(), err
+	}
+	s, ok, err := v.SlotFor(target, key)
+	if err != nil || !ok {
+		return vm.UndefValue(), err
+	}
+	return v.DescriptorObject(s), nil
+}
+
+// reflectPrototype is Object.getPrototypeOf.
+func reflectPrototype(v *vm.Vm, target vm.Id, _ []vm.Value) (vm.Value, error) {
+	if p := v.ProtoOf(v.Unproxied(vm.ObjValue(target))); p != vm.NoID {
+		return vm.ObjValue(p), nil
+	}
+	return vm.NullValue(), nil
+}
+
+// reflectIsExtensible is Object.isExtensible.
+func reflectIsExtensible(v *vm.Vm, target vm.Id, _ []vm.Value) (vm.Value, error) {
+	obj := v.Heap.Get(v.Unproxied(vm.ObjValue(target)).Obj())
+	return vm.BoolValue(obj.Flags&vm.FlagNonExtensible == 0), nil
+}
+
+// reflectPreventExtensions is Object.preventExtensions, which every object
+// allows.
+func reflectPreventExtensions(v *vm.Vm, target vm.Id, _ []vm.Value) (vm.Value, error) {
+	v.Heap.Get(v.Unproxied(vm.ObjValue(target)).Obj()).Flags |= vm.FlagNonExtensible
+	return vm.BoolValue(true), nil
+}
+
+// reflectApply calls a function with a receiver and a list of arguments.
+func reflectApply(v *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Check the function before its arguments, whose reads may run code.
+	if !v.IsCallable(vm.Arg(args, 0)) {
+		return vm.UndefValue(), v.ThrowTypeError("Reflect.apply called on non-function.")
+	}
+	list, err := argumentsList(v, vm.Arg(args, 2))
+	if err != nil {
+		return vm.UndefValue(), err
+	}
+	return v.Invoke(args[0], vm.Arg(args, 1), list)
+}
+
+// reflectConstruct is new on a list of arguments. A new target other than the
+// constructor itself is refused, as nothing here can make its instance.
+func reflectConstruct(v *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+	// Refuse the new target, then construct.
+	if len(args) > 2 && !v.SameValue(args[2], args[0]) {
+		return vm.UndefValue(), v.ThrowTypeError("Reflect.construct does not support a new target other than the constructor.")
+	}
+	list, err := argumentsList(v, vm.Arg(args, 1))
+	if err != nil {
+		return vm.UndefValue(), err
+	}
+	return v.Construct(vm.Arg(args, 0), list)
+}
+
+// argumentsList reads list, an array or an array-like object, as a call's
+// arguments, with undefined for a hole.
+func argumentsList(v *vm.Vm, list vm.Value) ([]vm.Value, error) {
+	// Take the length, which only an object has here.
+	if list.Kind != vm.KindObj {
+		return nil, v.ThrowTypeError("CreateListFromArrayLike called on non-object")
+	}
+	length, err := v.Get(list.Obj(), v.Names.Length)
+	if err != nil {
+		return nil, err
+	}
+	n, err := v.ToNumber(length)
+	if err != nil {
+		return nil, err
+	}
+	n = max(vm.ToInteger(n), 0)
+	if n > float64(v.MaxArrayLength()) {
+		return nil, v.ThrowRangeError("Invalid array length")
+	}
+
+	// Read each element.
+	out := make([]vm.Value, int(n))
+	for i := range out {
+		if out[i], err = v.Get(list.Obj(), v.Atoms.Intern(strconv.Itoa(i))); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}

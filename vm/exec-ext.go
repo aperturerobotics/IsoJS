@@ -159,8 +159,13 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 			break
 		}
 
-		// The keys are a private array, stepped in place as an array record.
-		v.Stack[at], v.Stack[at+1] = v.forInRecord(v.forInKeys(src)), NumValue(0)
+		// The keys are a private array, stepped in place as an array record;
+		// a Proxy's come through its traps, which may throw.
+		keys, err := v.proxyForIn(src)
+		if err != nil {
+			return v.throwOp(v.ErrorValue(err))
+		}
+		v.Stack[at], v.Stack[at+1] = v.forInRecord(keys), NumValue(0)
 	case OpGetIter, OpGetAsyncIter:
 		// Open the record; an async one adapts a sync iterator. A for-of
 		// loop or array pattern over a walked array steps it in place.
@@ -932,11 +937,19 @@ func (v *Vm) copyEnumerable(dst Id, src Value, excl map[Atom]bool, more int) (Va
 		}
 
 		// String keys then symbols, each enumerable when reached.
-		for _, k := range v.OwnPropertyKeys(src.Obj()) {
+		keys, err := v.ListKeys(nil, src.Obj(), true)
+		if err != nil {
+			return v.ErrorValue(err), true
+		}
+		for _, k := range keys {
 			if excl[k] {
 				continue
 			}
-			if s, ok := v.OwnSlot(src.Obj(), k); !ok || !s.Enumerable {
+			s, ok, err := v.SlotFor(src.Obj(), k)
+			if err != nil {
+				return v.ErrorValue(err), true
+			}
+			if !ok || !s.Enumerable {
 				continue
 			}
 			r := v.getProp(src.Obj(), k, src)

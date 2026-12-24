@@ -329,10 +329,11 @@ func (w *walker) needsGeneral(val jsvm.Value) (bool, jsvm.Value) {
 		return false, none
 	}
 
-	// Promises and objects revisited too often need the general walk.
+	// Promises, proxies and objects revisited too often need the general
+	// walk.
 	id := val.Obj()
 	obj := w.v.Heap.Get(id)
-	if obj.Kind == jsvm.ObjPromise || w.revisited(id) {
+	if obj.Kind == jsvm.ObjPromise || obj.Kind == jsvm.ObjProxy || w.revisited(id) {
 		return true, none
 	}
 
@@ -549,6 +550,15 @@ func (w *walker) writeObj(id jsvm.Id) error {
 	if w.opts.indent != "" {
 		gap = strings.Repeat(w.opts.indent, len(w.stack)-1)
 		inner = gap + w.opts.indent
+	}
+
+	// A Proxy is written as the record its traps give.
+	if w.v.Heap.Get(id).Kind == jsvm.ObjProxy {
+		record, err := w.v.ProxyRecord(id)
+		if err != nil {
+			return err
+		}
+		id = record.Obj()
 	}
 	if w.v.Heap.Get(id).Kind == jsvm.ObjArray {
 		return w.writeArray(id, gap, inner)

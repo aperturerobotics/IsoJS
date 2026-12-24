@@ -135,6 +135,9 @@ func (v *Vm) ownSlot(id Id, key Atom) (OwnSlot, bool) {
 		if val, virtual := v.funcVirtual(obj, key); virtual {
 			return OwnSlot{Value: val, Configurable: !fixed}, true
 		}
+		if pd := obj.Proxy(); pd != nil {
+			return v.ownSlot(pd.Target, key)
+		}
 		return OwnSlot{}, false
 	}
 	s := OwnSlot{Enumerable: p.Flags&PropEnumerable != 0, Configurable: p.Flags&PropConfigurable != 0 && !fixed}
@@ -206,8 +209,13 @@ func (v *Vm) ownKeys(id Id, all bool) []Atom { return v.appendOwnKeys(nil, id, a
 // appendOwnKeys is ownKeys appending to dst, which it grows once to hold
 // every key, so a caller's buffer with room allocates nothing.
 func (v *Vm) appendOwnKeys(dst []Atom, id Id, all bool) []Atom {
-	// An array's present elements come first, in index order.
+	// A Proxy lists its target's keys.
 	obj := v.Heap.Get(id)
+	if pd := obj.Proxy(); pd != nil {
+		return v.appendOwnKeys(dst, pd.Target, all)
+	}
+
+	// An array's present elements come first, in index order.
 	out := slices.Grow(dst, len(obj.Items)+len(obj.Props.List)+1)
 	if obj.Kind == ObjArray || obj.Kind == ObjArguments {
 		for i, el := range obj.Items {

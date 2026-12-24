@@ -50,9 +50,7 @@ func (v *Vm) canConstruct(f Value) bool {
 	case ObjNative:
 		return obj.Flags&FlagConstructor != 0
 	case ObjProxy:
-		if pd, ok := obj.Payload.(*ProxyData); ok && pd != nil {
-			return v.canConstruct(ObjValue(pd.Target))
-		}
+		return v.canConstruct(ObjValue(obj.Proxy().Target))
 	}
 	return false
 }

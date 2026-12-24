@@ -281,18 +281,15 @@ func arrayCtor(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 	return v.NewArray(out), nil
 }
 
+// arrayIsArray is Array.isArray.
 func arrayIsArray(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
-	val := vm.Arg(args, 0)
-	if val.Kind == vm.KindObj {
-		return vm.BoolVal(v.IsArray(val)), nil
-	}
-	return vm.BoolVal(false), nil
+	return vm.BoolVal(v.IsArray(v.Unproxied(vm.Arg(args, 0)))), nil
 }
 
 // arrayIsArrayFast is Array.isArray's FastFn; it reads no conversion, so it
 // answers every call.
 func arrayIsArrayFast(v *vm.VM, _ vm.Value, args []vm.Value, out *vm.Value) bool {
-	*out = vm.BoolVal(v.IsArray(vm.Arg(args, 0)))
+	*out = vm.BoolVal(v.IsArray(v.Unproxied(vm.Arg(args, 0))))
 	return true
 }
 

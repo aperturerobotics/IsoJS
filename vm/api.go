@@ -565,6 +565,9 @@ func (v *Vm) IsCallable(val Value) bool {
 	if o != nil && o.Kind == ObjNamespace {
 		return !o.Ns().Root
 	}
+	if o != nil && o.Kind == ObjProxy {
+		return v.IsCallable(v.Unproxied(val))
+	}
 	return o != nil && (o.Kind == ObjClosure || o.Kind == ObjNative || o.Kind == ObjBound)
 }
 

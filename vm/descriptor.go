@@ -158,6 +158,11 @@ func (v *Vm) DescriptorObject(s OwnSlot) Value {
 // (DefinePropertyOrThrow), throwing psychoscript's TypeErrors when the object
 // refuses the change or its model cannot hold it.
 func (v *Vm) DefineOwnProperty(id Id, key Atom, d Descriptor) error {
+	// A Proxy's target takes the definition.
+	if pd := v.Heap.Get(id).Proxy(); pd != nil {
+		return v.DefineOwnProperty(pd.Target, key, d)
+	}
+
 	// Defining a protector slot clears the array-iteration protector.
 	v.guard(id, key)
 

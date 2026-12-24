@@ -128,10 +128,15 @@ func ownEntries(v *jsvm.Vm, val jsvm.Value, keys []jsvm.Atom, vals []jsvm.Value)
 		return keys, vals, nil
 	}
 	var buf [16]jsvm.Atom
-	own := v.AppendOwnKeys(buf[:0], val.Obj())
+	own, err := v.ListKeys(buf[:0], val.Obj(), false)
+	if err != nil {
+		return nil, nil, err
+	}
 	keys, vals = slices.Grow(keys, len(own)), slices.Grow(vals, len(own))
 	for _, k := range own {
-		if s, ok := v.OwnSlot(val.Obj(), k); !ok || !s.Enumerable {
+		if s, ok, err := v.SlotFor(val.Obj(), k); err != nil {
+			return nil, nil, err
+		} else if !ok || !s.Enumerable {
 			continue
 		}
 		x, err := v.Get(val.Obj(), k)
@@ -152,7 +157,11 @@ func liveKeys(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Valu
 	}
 	if x.Kind == jsvm.KindObj && !isPromise(v, x) {
 		var buf [16]jsvm.Atom
-		return keyArray(v, v.AppendOwnKeys(buf[:0], x.Obj())), nil
+		keys, err := v.ListKeys(buf[:0], x.Obj(), false)
+		if err != nil {
+			return jsvm.UndefValue(), err
+		}
+		return keyArray(v, keys), nil
 	}
 
 	// Anything else reads as an object first.
@@ -249,13 +258,14 @@ func liveAssign(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Va
 	}
 
 	// Copy each source in turn. With a program getter on a source or a
-	// setter on the target's chain the copy is a member write per key,
-	// checked as one; otherwise each value is checked as Object.assign's.
+	// setter on the target's chain, or a Proxy on either side, the copy is a
+	// member write per key, checked as one; otherwise each value is checked
+	// as Object.assign's.
 	// A copy that runs program code takes its own sources first, since
 	// that code reuses the borrowed arguments' stack.
-	calling := v.AccessorsOnChain(target.Obj())
+	calling := isProxy(v, target) || v.AccessorsOnChain(target.Obj())
 	for _, src := range sources {
-		calling = calling || (src.Kind == jsvm.KindObj && v.HasOwnAccessor(src.Obj()))
+		calling = calling || isProxy(v, src) || (src.Kind == jsvm.KindObj && v.HasOwnAccessor(src.Obj()))
 	}
 	if calling {
 		sources = v.OwnArgs(sources)
@@ -297,8 +307,15 @@ func assignFrom(v *jsvm.Vm, t jsvm.Id, src jsvm.Value, calling bool) error {
 
 	// Any other object copies string keys, then symbols, each checked as
 	// reached.
-	for _, k := range v.OwnPropertyKeys(src.Obj()) {
-		s, ok := v.OwnSlot(src.Obj(), k)
+	keys, err := v.ListKeys(nil, src.Obj(), true)
+	if err != nil {
+		return err
+	}
+	for _, k := range keys {
+		s, ok, err := v.SlotFor(src.Obj(), k)
+		if err != nil {
+			return err
+		}
 		if !ok || !s.Enumerable {
 			continue
 		}
@@ -334,7 +351,7 @@ func liveHasOwn(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Va
 		return jsvm.UndefValue(), err
 	}
 	return ownCheck(v, jsvm.Arg(args, 1), func(k jsvm.Atom) (bool, error) {
-		return liveHasOwnKey(v, o, k), nil
+		return liveHasOwnKey(v, o, k)
 	})
 }
 
@@ -357,12 +374,12 @@ func liveHasOwnPropertyFast(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, out 
 
 // ownFast writes whether object o has the own property key to out, as
 // ownCheck and liveHasOwnKey would. It declines a primitive o, a namespace,
-// which both host functions reject, and any key that is not a string or
+// which both host functions reject, a Proxy, whose trap may run, and any key that is not a string or
 // symbol, since only those keys convert without calling JavaScript or
 // throwing; the host function answers the rest.
 func ownFast(v *jsvm.Vm, o, key jsvm.Value, out *jsvm.Value) bool {
 	// Check the kinds before converting, so a decline changes nothing.
-	if o.Kind != jsvm.KindObj || v.IsNamespace(o) || key.Kind != jsvm.KindStr && key.Kind != jsvm.KindSym {
+	if o.Kind != jsvm.KindObj || v.IsNamespace(o) || isProxy(v, o) || key.Kind != jsvm.KindStr && key.Kind != jsvm.KindSym {
 		return false
 	}
 	k, err := v.KeyOf(key)
@@ -390,12 +407,13 @@ func ownCheck(v *jsvm.Vm, key jsvm.Value, check func(jsvm.Atom) (bool, error)) (
 
 // liveHasOwnKey reports whether val has own property k, a string as the array
 // of its units.
-func liveHasOwnKey(v *jsvm.Vm, val jsvm.Value, k jsvm.Atom) bool {
+func liveHasOwnKey(v *jsvm.Vm, val jsvm.Value, k jsvm.Atom) (bool, error) {
 	if val.Kind == jsvm.KindObj {
-		return v.HasOwn(val.Obj(), k)
+		_, ok, err := v.SlotFor(val.Obj(), k)
+		return ok, err
 	}
 	_, ok := primitiveSlot(v, val, k)
-	return ok
+	return ok, nil
 }
 
 // liveIs is Object.is (SameValue).
@@ -410,15 +428,16 @@ func liveIsFast(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bo
 	return true
 }
 
-// setFlags returns freeze, seal or preventExtensions, which set the object
-// flags; readers fold them into the attributes (see vm.OwnSlot).
+// setFlags returns freeze, seal or preventExtensions, which set the flags of
+// the object, or of a Proxy's target; readers fold them into the attributes
+// (see vm.OwnSlot).
 //
 //go:noinline
 func setFlags(flags jsvm.ObjFlags) jsvm.HostFn {
 	return func(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 		x := jsvm.Arg(args, 0)
 		if x.Kind == jsvm.KindObj {
-			v.Heap.Get(x.Obj()).Flags |= flags
+			v.Heap.Get(v.Unproxied(x).Obj()).Flags |= flags
 		}
 		return x, nil
 	}
@@ -432,7 +451,7 @@ func setFlags(flags jsvm.ObjFlags) jsvm.HostFn {
 func hasFlags(flag jsvm.ObjFlags) jsvm.HostFn {
 	return func(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 		// A primitive is frozen and sealed; an object with the flag is too.
-		x := jsvm.Arg(args, 0)
+		x := v.Unproxied(jsvm.Arg(args, 0))
 		if x.Kind != jsvm.KindObj {
 			return jsvm.BoolValue(true), nil
 		}
@@ -475,7 +494,7 @@ func liveIsSealedFast(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Val
 // rather than capture it in a closure.
 func hasFlagsFast(v *jsvm.Vm, args []jsvm.Value, out *jsvm.Value, flag jsvm.ObjFlags) bool {
 	// A primitive is frozen and sealed.
-	x := jsvm.Arg(args, 0)
+	x := v.Unproxied(jsvm.Arg(args, 0))
 	if x.Kind != jsvm.KindObj {
 		*out = jsvm.BoolValue(true)
 		return true
@@ -492,15 +511,16 @@ func hasFlagsFast(v *jsvm.Vm, args []jsvm.Value, out *jsvm.Value, flag jsvm.ObjF
 }
 
 // liveIsExtensible is Object.isExtensible; a primitive is not extensible.
-func liveIsExtensible(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	x := jsvm.Arg(args, 0)
-	return jsvm.BoolValue(x.Kind == jsvm.KindObj && v.Heap.Get(x.Obj()).Flags&jsvm.FlagNonExtensible == 0), nil
+func liveIsExtensible(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	var out jsvm.Value
+	liveIsExtensibleFast(v, this, args, &out)
+	return out, nil
 }
 
 // liveIsExtensibleFast is Object.isExtensible's FastFn; the host function
 // reads only the flags, so it answers every call.
 func liveIsExtensibleFast(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
-	x := jsvm.Arg(args, 0)
+	x := v.Unproxied(jsvm.Arg(args, 0))
 	*out = jsvm.BoolValue(x.Kind == jsvm.KindObj && v.Heap.Get(x.Obj()).Flags&jsvm.FlagNonExtensible == 0)
 	return true
 }
@@ -509,7 +529,7 @@ func liveIsExtensibleFast(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm
 // that is not a namespace; a primitive or namespace declines to the host
 // function, which may throw.
 func liveGetPrototypeOfFast(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
-	x := jsvm.Arg(args, 0)
+	x := v.Unproxied(jsvm.Arg(args, 0))
 	if x.Kind != jsvm.KindObj || v.IsNamespace(x) {
 		return false
 	}
@@ -519,11 +539,13 @@ func liveGetPrototypeOfFast(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *js
 
 // liveGetPrototypeOf is Object.getPrototypeOf; a primitive reports its
 // kind's prototype.
-func liveGetPrototypeOf(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	x := jsvm.Arg(args, 0)
-	if x.Kind == jsvm.KindObj && !v.IsNamespace(x) {
-		return protoValue(v.Heap.Get(x.Obj()).Proto), nil
+func liveGetPrototypeOf(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
+	// An object answers as the FastFn has it.
+	var out jsvm.Value
+	if liveGetPrototypeOfFast(v, this, args, &out) {
+		return out, nil
 	}
+	x := v.Unproxied(jsvm.Arg(args, 0))
 	if p := v.ProtoOf(x); p != jsvm.NoID {
 		return jsvm.ObjValue(p), nil
 	}
@@ -583,8 +605,14 @@ func defineProperties(v *jsvm.Vm, id jsvm.Id, props jsvm.Value) error {
 		}
 		return v.ThrowTypeError("Cannot convert " + name + " to object")
 	case jsvm.KindObj:
-		for _, k := range v.OwnPropertyKeys(props.Obj()) {
-			if s, ok := v.ExposeOwnSlot(props.Obj(), k); !ok || !s.Enumerable {
+		listed, err := v.ListKeys(nil, props.Obj(), true)
+		if err != nil {
+			return err
+		}
+		for _, k := range listed {
+			if s, ok, err := ownSlotOf(v, props, k); err != nil {
+				return err
+			} else if !ok || !s.Enumerable {
 				continue
 			}
 			dv, err := v.Get(props.Obj(), k)
@@ -694,13 +722,13 @@ func primitiveSlot(v *jsvm.Vm, x jsvm.Value, k jsvm.Atom) (jsvm.OwnSlot, bool) {
 }
 
 // ownPropertyKeys lists x's own keys, a string's being its indexes and length.
-func ownPropertyKeys(v *jsvm.Vm, x jsvm.Value) []jsvm.Atom {
+func ownPropertyKeys(v *jsvm.Vm, x jsvm.Value) ([]jsvm.Atom, error) {
 	// An object lists its own keys.
 	if x.Kind == jsvm.KindObj {
-		return v.OwnPropertyKeys(x.Obj())
+		return v.ListKeys(nil, x.Obj(), true)
 	}
 	if x.Kind != jsvm.KindStr {
-		return nil
+		return nil, nil
 	}
 
 	// A string has its indexes, then length.
@@ -709,15 +737,28 @@ func ownPropertyKeys(v *jsvm.Vm, x jsvm.Value) []jsvm.Atom {
 	for i := range n {
 		keys = append(keys, v.Atoms.Intern(strconv.Itoa(i)))
 	}
-	return append(keys, v.Names.Length)
+	return append(keys, v.Names.Length), nil
 }
 
-// ownSlotOf returns own property k of x, object or primitive.
-func ownSlotOf(v *jsvm.Vm, x jsvm.Value, k jsvm.Atom) (jsvm.OwnSlot, bool) {
-	if x.Kind == jsvm.KindObj {
-		return v.ExposeOwnSlot(x.Obj(), k)
+// ownSlotOf returns own property k of x, object or primitive. Only a Proxy's
+// trap throws.
+func ownSlotOf(v *jsvm.Vm, x jsvm.Value, k jsvm.Atom) (jsvm.OwnSlot, bool, error) {
+	// A Proxy describes through its trap, and any other object exposes its
+	// accessors' halves.
+	if isProxy(v, x) {
+		return v.SlotFor(x.Obj(), k)
 	}
-	return primitiveSlot(v, x, k)
+	if x.Kind == jsvm.KindObj {
+		s, ok := v.ExposeOwnSlot(x.Obj(), k)
+		return s, ok, nil
+	}
+	s, ok := primitiveSlot(v, x, k)
+	return s, ok, nil
+}
+
+// isProxy reports whether x is a Proxy.
+func isProxy(v *jsvm.Vm, x jsvm.Value) bool {
+	return x.Kind == jsvm.KindObj && v.Heap.Get(x.Obj()).Kind == jsvm.ObjProxy
 }
 
 // liveGetOwnPropertyDescriptor is Object.getOwnPropertyDescriptor.
@@ -731,9 +772,9 @@ func liveGetOwnPropertyDescriptor(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _
 	if err != nil {
 		return jsvm.UndefValue(), err
 	}
-	s, ok := ownSlotOf(v, x, k)
-	if !ok {
-		return jsvm.UndefValue(), nil
+	s, ok, err := ownSlotOf(v, x, k)
+	if err != nil || !ok {
+		return jsvm.UndefValue(), err
 	}
 	return v.DescriptorObject(s), nil
 }
@@ -745,9 +786,17 @@ func liveGetOwnPropertyDescriptors(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, 
 	if err := requireCoercible(v, x, "getOwnPropertyDescriptors"); err != nil {
 		return jsvm.UndefValue(), err
 	}
+	keys, err := ownPropertyKeys(v, x)
+	if err != nil {
+		return jsvm.UndefValue(), err
+	}
 	out := v.NewObject()
-	for _, k := range ownPropertyKeys(v, x) {
-		if s, ok := ownSlotOf(v, x, k); ok {
+	for _, k := range keys {
+		s, ok, err := ownSlotOf(v, x, k)
+		if err != nil {
+			return jsvm.UndefValue(), err
+		}
+		if ok {
 			v.Define(out, k, v.DescriptorObject(s))
 		}
 	}
@@ -766,13 +815,7 @@ func liveGetOwnPropertyNames(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm
 	if err := requireCoercible(v, x, "getOwnPropertyNames"); err != nil {
 		return jsvm.UndefValue(), err
 	}
-	var out []jsvm.Value
-	for _, k := range ownPropertyKeys(v, x) {
-		if !v.IsSymbolKey(k) {
-			out = append(out, v.AtomVal(k))
-		}
-	}
-	return v.NewArray(out), nil
+	return listKeys(v, x, false)
 }
 
 // liveGetOwnPropertySymbols is Object.getOwnPropertySymbols.
@@ -782,12 +825,20 @@ func liveGetOwnPropertySymbols(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ js
 	if err := requireCoercible(v, x, "getOwnPropertySymbols"); err != nil {
 		return jsvm.UndefValue(), err
 	}
+	return listKeys(v, x, true)
+}
+
+// listKeys returns x's own symbol keys, or its own string keys, as an array.
+func listKeys(v *jsvm.Vm, x jsvm.Value, symbols bool) (jsvm.Value, error) {
+	// List every key, then keep the kind asked for.
+	keys, err := ownPropertyKeys(v, x)
+	if err != nil {
+		return jsvm.UndefValue(), err
+	}
 	var out []jsvm.Value
-	if x.Kind == jsvm.KindObj {
-		for _, k := range v.OwnPropertyKeys(x.Obj()) {
-			if v.IsSymbolKey(k) {
-				out = append(out, v.KeyValue(k))
-			}
+	for _, k := range keys {
+		if v.IsSymbolKey(k) == symbols {
+			out = append(out, v.KeyValue(k))
 		}
 	}
 	return v.NewArray(out), nil
@@ -917,7 +968,7 @@ func liveHasOwnProperty(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.I
 		if err := requireCoercible(v, this, "prototype.hasOwnProperty"); err != nil {
 			return false, err
 		}
-		return liveHasOwnKey(v, this, k), nil
+		return liveHasOwnKey(v, this, k)
 	})
 }
 
@@ -932,6 +983,7 @@ func liveIsPrototypeOf(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id
 	if x.Kind != jsvm.KindObj {
 		return jsvm.BoolValue(false), nil
 	}
+	x = v.Unproxied(x)
 	start := v.Heap.Get(x.Obj()).Proto
 	if v.IsNamespace(x) {
 		// psychoscript's ns_ref gives a namespace Function.prototype, which
@@ -955,8 +1007,8 @@ func livePropertyIsEnumerable(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ 
 		}
 		// psychoscript reads the flag without handing out accessor halves.
 		if this.Kind == jsvm.KindObj {
-			s, ok := v.OwnSlot(this.Obj(), k)
-			return ok && s.Enumerable, nil
+			s, ok, err := v.SlotFor(this.Obj(), k)
+			return ok && s.Enumerable, err
 		}
 		s, ok := primitiveSlot(v, this, k)
 		return ok && s.Enumerable, nil

@@ -787,6 +787,9 @@ func (v *Vm) typeofOf(val Value) typeofKind {
 		if k == ObjNamespace && !v.Heap.Get(val.Obj()).Ns().Root {
 			return typeofFunction
 		}
+		if k == ObjProxy {
+			return v.typeofOf(v.Unproxied(val))
+		}
 		return typeofObject
 	}
 	return typeofUndefined

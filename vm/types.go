@@ -284,12 +284,6 @@ const (
 	ObjProxy
 )
 
-// ProxyData holds the target and handler object IDs of an ObjProxy.
-type ProxyData struct {
-	Target  Id
-	Handler Id
-}
-
 // ObjPlain is an alias of ObjOrdinary used by host code for plain objects.
 const ObjPlain = ObjOrdinary
 

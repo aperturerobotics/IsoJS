@@ -110,16 +110,12 @@ func (v *Vm) call(f Value, this Value, args []Value) Res {
 
 // callProxy invokes an ObjProxy via its handler.apply trap or target.
 func (v *Vm) callProxy(id Id, this Value, args []Value) Res {
-	pd, _ := v.Heap.Get(id).Payload.(*ProxyData)
-	if pd == nil {
+	pd := v.Heap.Get(id).Proxy()
+	if !v.IsCallable(ObjValue(pd.Target)) {
 		return ErrRes(v.TypeError("The called value is not a function."))
 	}
-	trap := v.getProp(pd.Handler, v.Atoms.Intern("apply"), ObjValue(pd.Handler))
-	if trap.IsErr {
-		return trap
-	}
-	if trap.Value.Kind != KindUndef && trap.Value.Kind != KindNull {
-		return v.Call(trap.Value, ObjValue(pd.Handler), []Value{ObjValue(pd.Target), this, v.NewArray(args)})
+	if r, ok := v.proxyTrap(pd, v.Atoms.Intern("apply"), this, ObjValue(v.NewArrayCopy(args))); ok {
+		return r
 	}
 	return v.Call(ObjValue(pd.Target), this, args)
 }
@@ -2616,7 +2612,11 @@ func (v *Vm) execBinary(code OpCode, a, b Value) execStatus {
 		if thrown != nil {
 			return v.throwOp(*thrown)
 		}
-		v.push(BoolValue(v.hasProperty(b.Obj(), key)))
+		has, err := v.Has(b.Obj(), key)
+		if err != nil {
+			return v.throwOp(v.ErrorValue(err))
+		}
+		v.push(BoolValue(has))
 	case OpLt, OpLe, OpGt, OpGe:
 		ok, errVal := v.relational(code, a, b)
 		if errVal != nil {
@@ -4681,6 +4681,9 @@ func (v *Vm) inArrayIndex(key Value, id Id) (has, ok bool) {
 func (v *Vm) hasProperty(id Id, key Atom) bool {
 	for cur := id; cur != NoID; cur = v.Heap.Get(cur).Proto {
 		obj := v.Heap.Get(cur)
+		if obj.Kind == ObjProxy {
+			return v.hasProperty(obj.Proxy().Target, key)
+		}
 		if obj.Kind == ObjArray {
 			// Arrays expose their length and in-range indices that are
 			// not holes.
@@ -4739,7 +4742,9 @@ func (v *Vm) instanceOf(a, b Value) (bool, *Value) {
 		return false, &err
 	}
 
-	// A primitive left operand is an instance of nothing.
+	// A primitive left operand is an instance of nothing, and a Proxy of
+	// whatever its target is.
+	a = v.Unproxied(a)
 	if a.Kind != KindObj {
 		return false, nil
 	}

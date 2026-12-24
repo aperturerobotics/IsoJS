@@ -60,13 +60,17 @@ func (v *Vm) rejectCircular(container Id, val Value, label string) *Value {
 // checkAssignment is the circularity check of a member write o[key] = val.
 // A write an accessor on o's chain takes makes no cycle, so it passes.
 func (v *Vm) checkAssignment(id Id, key Atom, val Value) *Value {
-	// Only an object value can close a cycle.
+	// Only an object value can close a cycle, and a Proxy leaves the check
+	// to the target that takes the write.
 	if val.Kind != KindObj {
 		return nil
 	}
 	label := "Object assignment result"
-	if v.Heap.Get(id).Kind == ObjArray {
+	switch v.Heap.Get(id).Kind {
+	case ObjArray:
 		label = "Array assignment result"
+	case ObjProxy:
+		return nil
 	}
 	e := v.rejectCircular(id, val, label)
 	if e != nil && v.accessorOnChain(id, key) {

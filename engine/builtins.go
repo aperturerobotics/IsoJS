@@ -237,7 +237,10 @@ func dateHostText(v *vm.Vm, val vm.Value) (text string, valid, ok bool) {
 	return date.ISOString(d.Time), true, true
 }
 
-func vmToGo(v *vm.Vm, val vm.Value, depth int) any {
+// vmToGo converts val, found depth levels down, into a standard Go value: nil,
+// bool, float64, string, []any or map[string]any, and with views set a byte
+// view into a []byte copy of its bytes. Past 32 levels it gives nil.
+func vmToGo(v *vm.Vm, val vm.Value, views bool, depth int) any {
 	if depth > 32 {
 		return nil
 	}
@@ -261,17 +264,23 @@ func vmToGo(v *vm.Vm, val vm.Value, depth int) any {
 			return text
 		}
 		obj := v.Heap.Get(val.Obj())
+		if b := obj.Bytes(); views && obj.Kind == vm.ObjBytes && b != nil && b.Store != vm.NoID {
+			buf := v.Heap.Get(b.Store).Storage()
+			if end := min(b.Start+b.Len, len(buf)); b.Start >= 0 && b.Start <= end {
+				return append(make([]byte, 0, end-b.Start), buf[b.Start:end]...)
+			}
+		}
 		if obj.Kind == vm.ObjArray {
 			out := make([]any, len(obj.Items))
 			for i, el := range obj.Items {
-				out[i] = vmToGo(v, el, depth+1)
+				out[i] = vmToGo(v, el, views, depth+1)
 			}
 			return out
 		}
 		m := make(map[string]any, len(obj.Props.List))
 		for _, p := range obj.Props.List {
 			if p.Flags&vm.PropDefault != 0 {
-				m[v.Atoms.Text(p.Key)] = vmToGo(v, p.Value, depth+1)
+				m[v.Atoms.Text(p.Key)] = vmToGo(v, p.Value, views, depth+1)
 			}
 		}
 		return m
