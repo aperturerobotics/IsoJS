@@ -2,6 +2,7 @@ package bytes
 
 import (
 	"math"
+	"slices"
 	"strconv"
 
 	"github.com/aperturerobotics/isojs/vm"
@@ -121,6 +122,9 @@ func typedArrayCtor(elem Elem) vm.HostFn {
 		if ab, ok := AsBytes(m, source); ok && ab.Elem == ElemArrayBuffer {
 			return fromBuffer(m, elem, ab, vm.Arg(args, 1), vm.Arg(args, 2))
 		}
+		if raw, ok := rawElements(m, source, elem); ok {
+			return NewTyped(m, slices.Clone(raw), elem), nil
+		}
 		if source.Kind == vm.KindObj {
 			items, prelude, err := collectSource(m, source, "new "+name+"(...)", elem, false, false)
 			if err != nil {
@@ -227,6 +231,19 @@ func newFromValues(m *vm.VM, elem Elem, items []vm.Value) (vm.Value, error) {
 	return out, nil
 }
 
+// rawElements returns the bytes of source, a typed array of elem's own kind,
+// for a copy that needs no element converted: one memory move in place of two
+// conversions and a Value per element. Converting such an element gives back
+// its bytes and spends no fuel. It leaves floats to collectSource, whose
+// conversions may rewrite a NaN's payload.
+func rawElements(m *vm.VM, source vm.Value, elem Elem) ([]byte, bool) {
+	tb, ok := AsTyped(m, source)
+	if !ok || tb.Elem != elem || elem == ElemF16 || elem == ElemF32 || elem == ElemF64 {
+		return nil, false
+	}
+	return tb.Data(m), true
+}
+
 // collectSource is the values source describes for a typed array of elem,
 // as psychoscript's collect reads them: a typed array's elements, an
 // iterable's values, or an array-like's indices up to its length. Without a
@@ -276,6 +293,7 @@ func collectSource(m *vm.VM, source vm.Value, name string, elem Elem, mapped, na
 	}
 
 	// An iterable is drained, a back-edge after each value.
+	items = make([]vm.Value, 0, m.SizeHint(source))
 	err = m.EachIterable(source, func(x vm.Value) error {
 		items = append(items, x)
 		m.FuelStep()

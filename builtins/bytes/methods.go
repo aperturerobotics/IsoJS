@@ -21,6 +21,11 @@ func typedFrom(elem Elem) vm.HostFn {
 			}
 		}
 
+		// Copy a typed array of the same kind that no mapper reads.
+		if raw, ok := rawElements(m, src, elem); ok && !hasMap {
+			return NewTyped(m, slices.Clone(raw), elem), nil
+		}
+
 		// Collect the source items and map them, then convert each into a
 		// new typed array.
 		items, prelude, err := collectSource(m, src, elem.Name()+".from", elem, hasMap, true)
@@ -92,15 +97,21 @@ func typedSet(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error
 			return vm.Undef(), err
 		}
 	}
-	items, prelude, err := collectSource(m, vm.Arg(args, 0), b.Elem.Name()+".set", b.Elem, false, true)
-	if err != nil {
-		return vm.Undef(), err
-	}
-	endCollect(m, prelude)
-	raws := make([][8]byte, len(items))
-	for i, item := range items {
-		if raws[i], err = ElementBytes(m, b.Elem, item); err != nil {
+	size := b.Elem.Size()
+	src, raw := rawElements(m, vm.Arg(args, 0), b.Elem)
+	if !raw {
+		items, prelude, err := collectSource(m, vm.Arg(args, 0), b.Elem.Name()+".set", b.Elem, false, true)
+		if err != nil {
 			return vm.Undef(), err
+		}
+		endCollect(m, prelude)
+		src = make([]byte, 0, len(items)*size)
+		for _, item := range items {
+			el, err := ElementBytes(m, b.Elem, item)
+			if err != nil {
+				return vm.Undef(), err
+			}
+			src = append(src, el[:size]...)
 		}
 	}
 
@@ -111,14 +122,10 @@ func typedSet(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error
 			return vm.Undef(), err
 		}
 	}
-	if offset < 0 || float64(len(items))+offset > float64(b.Len) {
+	if offset < 0 || float64(len(src)/size)+offset > float64(b.Len) {
 		return vm.Undef(), m.ThrowRangeError(b.Elem.Name() + ".set: the source does not fit at that offset.")
 	}
-	size, dst := b.Elem.Size(), b.DataMut(m)
-	for i, raw := range raws {
-		at := (int(offset) + i) * size
-		copy(dst[at:at+size], raw[:size])
-	}
+	copy(b.DataMut(m)[int(offset)*size:], src)
 	return vm.Undef(), nil
 }
 
