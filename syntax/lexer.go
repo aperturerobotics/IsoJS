@@ -5,6 +5,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/aperturerobotics/isojs/internal/ident"
 )
 
 // Lexer tokenizes JavaScript and TypeScript source text on demand.
@@ -74,7 +76,7 @@ func (l *Lexer) Next() Token {
 	}
 	if ch >= 0x80 {
 		r, _ := utf8.DecodeRuneInString(l.src[l.pos:])
-		if isIdentStartRune(r) {
+		if ident.Start(r) {
 			return l.scanIdent(start, lineBreak)
 		}
 	}
@@ -233,7 +235,7 @@ func (l *Lexer) scanIdent(start int, lineBreak bool) Token {
 		}
 		if ch >= 0x80 {
 			r, sz := utf8.DecodeRuneInString(l.src[l.pos:])
-			if isIdentPartRune(r) {
+			if ident.Part(r) {
 				if escaped {
 					sb.WriteRune(r)
 				}
@@ -771,14 +773,6 @@ func isIdentStartASCII(ch byte) bool {
 
 func isIdentPartASCII(ch byte) bool {
 	return isIdentStartASCII(ch) || (ch >= '0' && ch <= '9')
-}
-
-func isIdentStartRune(r rune) bool {
-	return unicode.IsLetter(r) || r == '_' || r == '$'
-}
-
-func isIdentPartRune(r rune) bool {
-	return isIdentStartRune(r) || unicode.IsDigit(r) || r == '\u200C' || r == '\u200D'
 }
 
 func isDecDigit(ch byte) bool { return ch >= '0' && ch <= '9' }

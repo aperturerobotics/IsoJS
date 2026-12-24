@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/aperturerobotics/isojs/internal/ident"
 )
 
 // tokenKind identifies a lexical token class.
@@ -279,15 +281,6 @@ func lineTermAt(src string, i int) bool {
 	return isLineTerm(r)
 }
 
-func isIdentStart(r rune) bool {
-	return r == '$' || r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= 0x80 && unicode.IsLetter(r))
-}
-
-func isIdentPart(r rune) bool {
-	return isIdentStart(r) || (r >= '0' && r <= '9') || r == '\u200C' || r == '\u200D' ||
-		(r >= 0x80 && (unicode.IsDigit(r) || unicode.IsMark(r) || unicode.Is(unicode.Pc, r)))
-}
-
 func isHexDigit(b byte) bool {
 	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
 }
@@ -396,7 +389,7 @@ func (l *lexer) identAfterNumber() bool {
 		return true
 	}
 	r, _ := utf8.DecodeRuneInString(l.src[l.pos:])
-	return isIdentStart(r)
+	return ident.Start(r)
 }
 
 // nextToken scans and returns the next lexical token.
@@ -425,7 +418,7 @@ func (l *lexer) nextToken() token {
 	}
 	if ch == '\\' || ch == '$' || ch == '_' || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch >= 0x80 {
 		r, _ := utf8.DecodeRuneInString(l.src[l.pos:])
-		if ch == '\\' || isIdentStart(r) {
+		if ch == '\\' || ident.Start(r) {
 			return l.scanIdent(start, lineBefore)
 		}
 	}
@@ -550,7 +543,7 @@ func (l *lexer) scanIdent(start int, lineBefore bool) token {
 			if why != escapeOK || (r >= 0xD800 && r <= 0xDFFF) {
 				return l.failRecovered("Invalid Unicode escape sequence", escAt+1)
 			}
-			if (first && !isIdentStart(r)) || (!first && !isIdentPart(r)) {
+			if (first && !ident.Start(r)) || (!first && !ident.Part(r)) {
 				return l.failRecovered(fmt.Sprintf("Unexpected character '%c'", r), l.pos)
 			}
 			b.WriteRune(r)
@@ -560,7 +553,7 @@ func (l *lexer) scanIdent(start int, lineBefore bool) token {
 		}
 		r, sz := utf8.DecodeRuneInString(l.src[l.pos:])
 		if first {
-			if !isIdentStart(r) {
+			if !ident.Start(r) {
 				// Only a private name reaches here: oxc keeps the # token
 				// and lists the error before every parser error.
 				t := l.failRecovered(fmt.Sprintf("Unexpected character '%c'", r), l.pos)
@@ -568,7 +561,7 @@ func (l *lexer) scanIdent(start int, lineBefore bool) token {
 				return t
 			}
 			first = false
-		} else if !isIdentPart(r) {
+		} else if !ident.Part(r) {
 			break
 		}
 		b.WriteRune(r)
@@ -805,7 +798,7 @@ func (l *lexer) scanLegacyNumber(start int, lineBefore bool) token {
 		if c := l.src[l.pos]; c == '_' {
 			return l.failRecovered("Numeric separator is not allowed at the first of digits", l.pos)
 		}
-		if r, _ := utf8.DecodeRuneInString(l.src[l.pos:]); isIdentStart(r) {
+		if r, _ := utf8.DecodeRuneInString(l.src[l.pos:]); ident.Start(r) {
 			return l.fail("Identifier directly after number", l.pos)
 		}
 	}
@@ -1107,7 +1100,7 @@ func (l *lexer) scanRegExp(startPos int) (pattern, flags string, end uint32, ok 
 			flagStart := l.pos
 			for l.pos < len(l.src) {
 				r, sz := utf8.DecodeRuneInString(l.src[l.pos:])
-				if !isIdentPart(r) {
+				if !ident.Part(r) {
 					break
 				}
 				l.pos += sz
