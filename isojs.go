@@ -17,8 +17,6 @@ import (
 	"github.com/aperturerobotics/isojs/bytecode"
 	"github.com/aperturerobotics/isojs/collector"
 	"github.com/aperturerobotics/isojs/compiler"
-	"github.com/aperturerobotics/isojs/convert"
-
 	"github.com/aperturerobotics/isojs/engine"
 	"github.com/aperturerobotics/isojs/exec"
 	"github.com/aperturerobotics/isojs/foundation"
@@ -50,7 +48,7 @@ const (
 
 	// MaxValueDepthLimit is the maximum nesting depth allowed when converting
 	// values across the host boundary.
-	MaxValueDepthLimit = convert.MaxValueDepthLimit
+	MaxValueDepthLimit = 256
 
 	// RunOutcomeDone marks a RunOutcome whose run finished.
 	RunOutcomeDone = program.RunOutcomeDone

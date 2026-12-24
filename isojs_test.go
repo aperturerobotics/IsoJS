@@ -13,7 +13,6 @@ import (
 	ps "github.com/aperturerobotics/isojs"
 	"github.com/aperturerobotics/isojs/bytecode"
 	"github.com/aperturerobotics/isojs/compiler"
-	"github.com/aperturerobotics/isojs/convert"
 	"github.com/aperturerobotics/isojs/exec"
 	"github.com/aperturerobotics/isojs/foundation"
 	"github.com/aperturerobotics/isojs/hostfunc"
@@ -562,13 +561,6 @@ func TestCollectorAndJSONAliases(t *testing.T) {
 	m, ok := doc.(map[string]any)
 	if !ok || len(m["a"].([]any)) != 4 {
 		t.Fatalf("Json value = %#v", doc)
-	}
-}
-
-func TestMaxValueDepthLimitMatchesConvert(t *testing.T) {
-	// The facade limit must track the convert package bound.
-	if ps.MaxValueDepthLimit != convert.MaxValueDepthLimit {
-		t.Fatalf("MaxValueDepthLimit = %d, want convert.MaxValueDepthLimit %d", ps.MaxValueDepthLimit, convert.MaxValueDepthLimit)
 	}
 }
 

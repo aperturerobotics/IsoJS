@@ -323,6 +323,13 @@ func TestQuoteString(t *testing.T) {
 	if QuoteString("") != `""` {
 		t.Fatal(`empty string must quote as ""`)
 	}
+
+	// Quoted text is still VM text: a lone surrogate is escaped, and a
+	// literal mark stays doubled whether or not a surrogate is beside it.
+	mark := string(LoneSurrogateMark)
+	if got, want := QuoteString(StringFromUnits([]uint16{0xdbff, 0xdfff, 'a', 0xd800})), `"`+mark+mark+`a\ud800"`; got != want {
+		t.Fatalf("QuoteString of a mark = %q, want %q", got, want)
+	}
 }
 
 func TestIsJSWhitespace(t *testing.T) {

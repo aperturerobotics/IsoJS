@@ -173,7 +173,7 @@ func QuoteString(s string) string {
 			u := units[i]
 			switch {
 			case utf16.IsSurrogate(rune(u)) && u < 0xdc00 && i+1 < len(units) && units[i+1] >= 0xdc00 && units[i+1] < 0xe000:
-				b.WriteRune(utf16.DecodeRune(rune(u), rune(units[i+1])))
+				quoteRune(&b, utf16.DecodeRune(rune(u), rune(units[i+1])))
 				i++
 			case utf16.IsSurrogate(rune(u)):
 				fmt.Fprintf(&b, "\\u%04x", u)
@@ -209,6 +209,11 @@ func quoteRune(b *strings.Builder, r rune) {
 			return
 		}
 		b.WriteRune(r)
+
+		// The mark that carries lone surrogates stands for itself doubled.
+		if r == LoneSurrogateMark {
+			b.WriteRune(r)
+		}
 	}
 }
 

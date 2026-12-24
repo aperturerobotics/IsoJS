@@ -4,7 +4,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/aperturerobotics/isojs/convert"
 	"github.com/aperturerobotics/isojs/vm"
 )
 
@@ -46,9 +45,9 @@ func (d *headersData) JSInspect(*vm.VM) string {
 		if i > 0 {
 			b.WriteByte(',')
 		}
-		convert.Quote(&b, n)
+		b.WriteString(vm.QuoteString(n))
 		b.WriteByte(':')
-		convert.Quote(&b, last[n])
+		b.WriteString(vm.QuoteString(last[n]))
 	}
 	b.WriteByte('}')
 	return b.String()
