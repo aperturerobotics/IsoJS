@@ -61,9 +61,11 @@ type marker struct {
 	live liveSet
 	objs []Id
 	strs []StrID
-	// waiting holds, per unmarked key of a reached WeakMap, the values stored
-	// under it. They are marked when the key is scanned, or never.
-	waiting map[Id][]Value
+	// waiting holds, per unmarked key of a reached WeakMap, the place in
+	// waits, counted from one, of the newest value stored under it. The values
+	// are marked when the key is scanned, or never.
+	waiting map[Id]int
+	waits   []waitingValue
 	// quiet is how str counts what it marks: quietNone counts everything
 	// the program made, quietSource leaves out text from its source, and
 	// quietAll counts nothing.
@@ -71,6 +73,13 @@ type marker struct {
 	// unknown names the first payload type with no tracer, which makes the
 	// mark incomplete.
 	unknown string
+}
+
+// waitingValue is a WeakMap value whose key is unmarked, and the place of
+// the next one under the same key, or zero.
+type waitingValue struct {
+	val  Value
+	next int
 }
 
 // quietMode is how much of what it marks the marker's str counts.
@@ -93,7 +102,7 @@ const (
 func (v *Vm) markLive() (liveSet, error) {
 	// Size the bit sets to the arenas from the last mark's scratch.
 	sc := &v.gc.scratch
-	m := marker{v: v, objs: sc.objs[:0], strs: sc.strs[:0], live: liveSet{
+	m := marker{v: v, objs: sc.objs[:0], strs: sc.strs[:0], waiting: sc.waiting, waits: sc.waits[:0], live: liveSet{
 		objs:  zeroBits(sc.objBits, (v.Heap.Len()+63)/64),
 		strs:  zeroBits(sc.strBits, (v.Atoms.bufs.Len()+63)/64),
 		cells: zeroBits(sc.cellBits, (len(v.Cells)+63)/64),
@@ -112,6 +121,11 @@ func (v *Vm) markLive() (liveSet, error) {
 	// Hand the work lists back, and fail a mark that met an untraced
 	// payload.
 	sc.objs, sc.strs = m.objs[:0], m.strs[:0]
+	sc.waiting, sc.waits = nil, nil
+	if len(m.waits) <= waitsKept {
+		clear(m.waiting)
+		sc.waiting, sc.waits = m.waiting, m.waits
+	}
 	if m.unknown != "" {
 		return liveSet{}, fmt.Errorf("vm: payload %s has no tracer", m.unknown)
 	}
@@ -125,7 +139,13 @@ type liveScratch struct {
 	objBits, strBits, cellBits []uint64
 	objs                       []Id
 	strs                       []StrID
+	waiting                    map[Id]int
+	waits                      []waitingValue
 }
+
+// waitsKept is the most waiting values a mark leaves room for, so clearing
+// the map between marks stays cheap once a large WeakMap is gone.
+const waitsKept = 1024
 
 // keep takes back the bit sets of a finished mark for the next one.
 func (s *liveScratch) keep(live *liveSet) {
@@ -215,9 +235,10 @@ func (m *marker) weakTable(t *OrderedMap) {
 			continue
 		}
 		if m.waiting == nil {
-			m.waiting = make(map[Id][]Value)
+			m.waiting = make(map[Id]int)
 		}
-		m.waiting[key] = append(m.waiting[key], e.Val)
+		m.waits = append(m.waits, waitingValue{e.Val, m.waiting[key]})
+		m.waiting[key] = len(m.waits)
 	}
 }
 
@@ -496,9 +517,11 @@ func (m *marker) scanObj(id Id) {
 	}
 
 	// Mark the values WeakMaps hold under this object.
-	if vals, ok := m.waiting[id]; ok {
-		delete(m.waiting, id)
-		m.vals(vals)
+	if len(m.waiting) == 0 {
+		return
+	}
+	for i := m.waiting[id]; i != 0; i = m.waits[i-1].next {
+		m.val(m.waits[i-1].val)
 	}
 }
 
