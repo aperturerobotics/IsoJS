@@ -2,8 +2,8 @@ package vm
 
 // ICSlot caches a monomorphic property read at one instruction. It holds
 // either an own data property of an ordinary object or a function, found by
-// the receiver's shape, or a data
-// property on the receiver's direct prototype, found by the prototype's id.
+// the receiver's shape, or a data property on the receiver's prototype or the
+// prototype's prototype, found by that object's id.
 //
 // Shapes name key sequences (PropTable.Shape), and ordinary objects built
 // with the same keys in the same order share one, so a slot filled from one
@@ -19,6 +19,10 @@ package vm
 // miss. Its key is never an array index or length, so array and typed array
 // receivers answer nothing first.
 //
+// An entry with a Mid reaches one prototype further, as a method a class
+// inherits from the class it extends does: the receiver's prototype must have
+// the shape Mid, which lacked the key, and Holder as its own prototype.
+//
 // An OpNewLiteral slot instead holds the shared shape its n fields end at:
 // Shape is that shape, Index is n and Holder is the tag of the heap whose
 // shape tree numbered it (Heap.literalTag). Tags lie above every object id,
@@ -33,6 +37,9 @@ type ICSlot struct {
 	Index int32
 	// Holder is the prototype a prototype entry reads from.
 	Holder Id
+	// Mid is the shape of the receiver's prototype when Holder is that
+	// prototype's own prototype, and zero when it is the receiver's.
+	Mid uint32
 	// Proto marks a prototype entry.
 	Proto bool
 }

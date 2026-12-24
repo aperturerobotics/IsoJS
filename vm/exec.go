@@ -3956,7 +3956,7 @@ func (v *Vm) icHit(ic *ICSlot, obj *Obj, key Atom) *Prop {
 	// virtual name is an own key no list shows. protoICProp states the same
 	// check for accessors; this copy keeps the method load hit free of a
 	// call.
-	if obj.Proto != ic.Holder {
+	if obj.Proto != ic.Holder && !v.midHolds(ic, obj.Proto) {
 		return nil
 	}
 	fn := obj.Kind == ObjClosure || obj.Kind == ObjNative
@@ -3974,13 +3974,24 @@ func (v *Vm) icHit(ic *ICSlot, obj *Obj, key Atom) *Prop {
 	return nil
 }
 
+// midHolds reports whether an object whose prototype is proto still reads
+// ic's key from ic.Holder one step further: proto keeps the shape that lacked
+// the key, and inherits from Holder.
+func (v *Vm) midHolds(ic *ICSlot, proto Id) bool {
+	if ic.Mid == 0 || proto == NoID {
+		return false
+	}
+	mid := v.Heap.Get(proto)
+	return mid.Props.Shape == ic.Mid && mid.Proto == ic.Holder && mid.Kind == ObjOrdinary
+}
+
 // protoICProp returns the holder's property for key that ic's prototype
 // entry names, data or accessor, while the entry holds for obj: obj still
 // inherits from Holder and its shape, or its empty property list, rules out
 // an own key, and key is not a function's virtual name.
 func (v *Vm) protoICProp(ic *ICSlot, obj *Obj, key Atom) *Prop {
 	// The entry must name obj's prototype and a key obj cannot hold itself.
-	if !ic.Proto || obj.Proto != ic.Holder {
+	if !ic.Proto || obj.Proto != ic.Holder && !v.midHolds(ic, obj.Proto) {
 		return nil
 	}
 	fn := obj.Kind == ObjClosure || obj.Kind == ObjNative
@@ -4253,7 +4264,8 @@ func (v *Vm) primICHit(ic *ICSlot, val *Value, key Atom) *Prop {
 }
 
 // fillProtoIC records in ic a read of key that object id answers from its
-// direct prototype, when the ICSlot contract can validate that read on a hit.
+// prototype or that object's own, when the ICSlot contract can validate the
+// read on a hit.
 // It leaves ic alone otherwise. The read may have run a getter, so id is
 // looked up again.
 func (v *Vm) fillProtoIC(ic *ICSlot, id Id, key Atom) {
@@ -4280,16 +4292,29 @@ func (v *Vm) fillProtoIC(ic *ICSlot, id Id, key Atom) {
 		return
 	}
 
-	// Cache the prototype's plain data or accessor property for key, if it has
-	// one; a read takes an accessor entry only through icGetter.
-	idx := v.Heap.Get(obj.Proto).Props.Find(key)
+	// Look on the prototype, then past it when it is an ordinary object whose
+	// shape can stand for lacking key.
+	holder, mid := obj.Proto, uint32(0)
+	h := v.Heap.Get(holder)
+	idx := h.Props.Find(key)
+	if idx < 0 && h.Kind == ObjOrdinary && h.Proto != NoID {
+		if h.Props.Shape == 0 {
+			v.reshape(h)
+		}
+		holder, mid = h.Proto, h.Props.Shape
+		h = v.Heap.Get(holder)
+		idx = h.Props.Find(key)
+	}
 	if idx < 0 {
 		return
 	}
-	if p := &v.Heap.Get(obj.Proto).Props.List[idx]; !isCachableData(p) && !p.IsAccessor() {
+
+	// Cache a plain data or accessor property; a read takes an accessor entry
+	// only through icGetter.
+	if p := &h.Props.List[idx]; !isCachableData(p) && !p.IsAccessor() {
 		return
 	}
-	*ic = ICSlot{Shape: shape, Index: int32(idx), Holder: obj.Proto, Proto: true}
+	*ic = ICSlot{Shape: shape, Index: int32(idx), Holder: holder, Mid: mid, Proto: true}
 }
 
 // ownPrototype reads the prototype of a closure b that holds it as its own
