@@ -18,6 +18,12 @@ type MapEntry struct {
 	Deleted bool
 }
 
+// bury marks e deleted and drops its key and value, leaving a tombstone.
+func (e *MapEntry) bury() {
+	e.Deleted = true
+	e.Key, e.Val = UndefValue(), UndefValue()
+}
+
 // matches reports whether the live entry e holds key. The entry was stored
 // with a MapKey derived from e.Key, so string and BigInt keys compare by
 // text and every other kind by its canonical payload.

@@ -3,6 +3,7 @@ package vm
 import (
 	"hash/maphash"
 	"math/bits"
+	"slices"
 )
 
 // OrderedMap preserves insertion order with O(1) lookup, insertion, and deletion.
@@ -14,6 +15,10 @@ import (
 // reinserts stored hashes without rehashing any key. The table holds a slot
 // for every entry pushed since it was last built, deleted or not, and stays at
 // most half full; a deleted entry keeps its slot so later probes pass over it.
+//
+// Every entry has a position, numbered in insertion order and never reused.
+// Cursors hold positions, so they stay valid across deletes, compaction and
+// Clear: entries added after a Clear follow every position handed out before.
 type OrderedMap struct {
 	// entries is the entries in insertion order, including deleted ones.
 	// Chunked storage keeps a large map from copying every entry, and
@@ -21,6 +26,12 @@ type OrderedMap struct {
 	entries chunkList[MapEntry]
 	// slots is the index; its length is zero or a power of two.
 	slots []mapSlot
+	// kept holds the positions of the first len(kept) entries, which a
+	// compaction left with gaps between them. Entry i past them is at position
+	// base+i. It is nil until a compaction leaves a gap.
+	kept []int
+	// base is the position of entry i less i, for i at or past len(kept).
+	base int
 	// Live is the number of entries that are not deleted.
 	Live int
 }
@@ -86,12 +97,14 @@ func (m *OrderedMap) find(key MapKey, h uint32) (pos, slot int, ok bool) {
 }
 
 // rebuild sizes the table for one more entry than entries holds and
-// reinserts every live entry from its stored hash.
+// reinserts every live entry from its stored hash. It keeps the table's
+// storage unless that is more than eight times what it needs.
 func (m *OrderedMap) rebuild() {
 	// Size the table to a power of two at least twice the entries.
 	n := max(8, 2*(m.entries.Len()+1))
 	size := 1 << bits.Len(uint(n-1))
-	if len(m.slots) == size {
+	if c := cap(m.slots); size <= c && c <= 8*size {
+		m.slots = m.slots[:size]
 		clear(m.slots)
 	} else {
 		m.slots = make([]mapSlot, size)
@@ -157,22 +170,40 @@ func (m *OrderedMap) Set(key MapKey, entryKey Value, val Value) {
 // Len returns the number of live entries.
 func (m *OrderedMap) Len() int { return m.Live }
 
-// NextEntry returns the first live entry at or after *pos and advances *pos
-// past it. Entries appended during iteration are visited; ok is false once
-// the end is reached. A cleared map restarts positions from zero, so cursors
-// beyond the end simply report completion.
+// position returns the position of entry i.
+func (m *OrderedMap) position(i int) int {
+	if i < len(m.kept) {
+		return m.kept[i]
+	}
+	return m.base + i
+}
+
+// seek returns the index of the first entry at or after position pos.
+func (m *OrderedMap) seek(pos int) int {
+	if i := pos - m.base; i >= len(m.kept) {
+		return i
+	}
+	i, _ := slices.BinarySearch(m.kept, pos)
+	return i
+}
+
+// NextEntry returns the first live entry at or after position *pos and
+// advances *pos past it. Entries appended during iteration are visited; ok is
+// false once the end is reached. A step costs one compare more than an index,
+// or a binary search among the entries a compaction left with gaps.
 func (m *OrderedMap) NextEntry(pos *int) (key, val Value, ok bool) {
-	for *pos < m.entries.Len() {
-		e := m.entries.At(*pos)
-		*pos++
-		if !e.Deleted {
+	for i := m.seek(*pos); i < m.entries.Len(); i++ {
+		if e := m.entries.At(i); !e.Deleted {
+			*pos = m.position(i) + 1
 			return e.Key, e.Val, true
 		}
 	}
 	return UndefValue(), UndefValue(), false
 }
 
-// Delete removes key if present, returning whether it existed.
+// Delete removes key if present, returning whether it existed. It compacts
+// once deleted entries outnumber live ones, so a walk or a long run of sets
+// and deletes costs what the live entries do.
 func (m *OrderedMap) Delete(key MapKey) bool {
 	// Look up the entry.
 	idx, _, ok := m.find(key, hashMapKey(key))
@@ -180,33 +211,31 @@ func (m *OrderedMap) Delete(key MapKey) bool {
 		return false
 	}
 
-	// Leave a tombstone so iteration cursors keep their positions; its slot
-	// stays so probes for other keys pass over it.
-	e := m.entries.At(idx)
-	e.Deleted = true
-	e.Key = UndefValue()
-	e.Val = UndefValue()
+	// Leave a tombstone, whose slot stays so probes for other keys pass over
+	// it, and drop the tombstones once they are most of the entries.
+	m.entries.At(idx).bury()
 	m.Live--
+	m.Compact()
 	return true
 }
 
 // prune deletes every entry whose key object live reports unreached, then
-// compacts. Every key must be an object, as a weak collection's are, and no
-// iteration cursor may be in use.
+// compacts. Every key must be an object, as a weak collection's are.
 func (m *OrderedMap) prune(live func(Id) bool) {
 	// Leave a tombstone for each dead key, as Delete does, without hashing it.
 	for i := range m.entries.Len() {
 		if e := m.entries.At(i); !e.Deleted && !live(e.Key.Obj()) {
-			e.Deleted = true
-			e.Key, e.Val = UndefValue(), UndefValue()
+			e.bury()
 			m.Live--
 		}
 	}
 	m.Compact()
 }
 
-// Clear removes all entries.
+// Clear removes all entries. Entries added later follow every position handed
+// out before, so cursors go on to them.
 func (m *OrderedMap) Clear() {
+	m.kept, m.base = nil, m.base+m.entries.Len()
 	m.entries.Reset()
 	clear(m.slots)
 	m.Live = 0
@@ -252,7 +281,8 @@ func (m *OrderedMap) LiveEntries() []MapEntry {
 	return out
 }
 
-// Compact drops deleted tombstones when they exceed half the entries.
+// Compact drops deleted tombstones when they exceed half the entries. Each
+// survivor keeps its position.
 func (m *OrderedMap) Compact() {
 	// Skip compaction unless tombstones exceed half of a non-trivial table.
 	n := m.entries.Len()
@@ -260,14 +290,32 @@ func (m *OrderedMap) Compact() {
 		return
 	}
 
-	// Rebuild dense entries, then the index over them.
-	old := m.entries
-	m.entries.Reset()
-	for i := range n {
-		if e := old.At(i); !e.Deleted {
-			_, ne := m.entries.AppendZero()
-			*ne = *e
-		}
+	// Later entries go on from the end's position. Survivors that run up to
+	// it, as a queue's do, need no table of positions.
+	first := 0
+	for first < n && m.entries.At(first).Deleted {
+		first++
 	}
+	base := m.base + n - m.Live
+	var kept []int
+	if m.position(first) != base {
+		kept = make([]int, 0, m.Live)
+	}
+
+	// Move the survivors down in place, then index them.
+	at := 0
+	for i := first; i < n; i++ {
+		e := m.entries.At(i)
+		if e.Deleted {
+			continue
+		}
+		if kept != nil {
+			kept = append(kept, m.position(i))
+		}
+		*m.entries.At(at) = *e
+		at++
+	}
+	m.entries.truncate(at)
+	m.kept, m.base = kept, base
 	m.rebuild()
 }

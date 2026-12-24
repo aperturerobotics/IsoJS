@@ -369,14 +369,13 @@ func TestOrderedMap(t *testing.T) {
 		t.Fatalf("NextEntry visited %v", seen)
 	}
 
-	// More than half tombstones: Compact rebuilds the dense slice and index.
-	m.Compact()
-	if m.entries.Len() != 5 || m.Len() != 5 {
-		t.Fatalf("Compact left %d entries", m.entries.Len())
+	// The deletes compacted once most of the entries were tombstones.
+	if m.entries.Len() != 9 {
+		t.Fatalf("deletes left %d entries", m.entries.Len())
 	}
 	for i := 15; i < 20; i++ {
 		if v, ok := m.Get(key(i)); !ok || v.Num != float64(i*10) {
-			t.Fatalf("Get(%d) after Compact = %+v, %v", i, v, ok)
+			t.Fatalf("Get(%d) after compaction = %+v, %v", i, v, ok)
 		}
 	}
 
@@ -386,6 +385,10 @@ func TestOrderedMap(t *testing.T) {
 	}
 	if _, _, ok := m.NextEntry(&pos); ok {
 		t.Fatal("a cursor beyond a cleared map is done")
+	}
+	m.Set(key(1), NumValue(1), UndefValue())
+	if k, _, ok := m.NextEntry(&pos); !ok || k.Num != 1 {
+		t.Fatal("a cursor goes on to entries added after a clear")
 	}
 }
 
@@ -416,7 +419,6 @@ func TestOrderedMapCompactThresholds(t *testing.T) {
 		t.Fatal("compaction needs more than half tombstones")
 	}
 	m.Delete(key(10))
-	m.Compact()
 	if m.entries.Len() != 9 {
 		t.Fatalf("expected compaction to 9 entries, got %d", m.entries.Len())
 	}

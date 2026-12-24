@@ -1,5 +1,11 @@
 package vm
 
+import "math"
+
+// mapIterDone is the position of a Map or Set iterator that has reached its
+// end. No entry has it, so entries added later do not revive the iterator.
+const mapIterDone = math.MaxInt
+
 // StepMapIter advances Map or Set iterator id, as psychoscript's iter_step
 // does for Kind::MapIter: it returns the next live entry formatted by the
 // iterator's kind, or ok false once the target has no entry at or after the
@@ -46,6 +52,7 @@ func (v *Vm) nextMapEntry(obj *Obj) (k, e Value, kind IterKind, ok bool) {
 	// Advance the cursor to the next live entry.
 	k, e, ok = t.NextEntry(&it.Pos)
 	if !ok {
+		it.Pos = mapIterDone
 		return k, e, 0, false
 	}
 	if target.Kind == ObjSet {
@@ -102,8 +109,7 @@ func (v *Vm) unpackMapStep(f *Frame, op *Op, at int, obj *Obj) bool {
 // drained false, appending nothing, for any other iterator.
 // It reads the target table once: no code runs between the steps, so
 // nothing can change the table or the cursor before the iterator ends.
-// The cursor ends past the last entry, as stepping it to its end leaves
-// it. A list that would pass max values stops there with full true, the
+// The iterator ends done, as stepping it to its end leaves it. A list that would pass max values stops there with full true, the
 // cursor past the entry that did not fit, as a step then a failed length
 // check leaves it.
 func (v *Vm) drainMapIter(obj *Obj, items []Value, max int) (out []Value, full, drained bool) {
@@ -124,6 +130,7 @@ func (v *Vm) drainMapIter(obj *Obj, items []Value, max int) (out []Value, full, 
 	for {
 		k, e, ok := t.NextEntry(&it.Pos)
 		if !ok {
+			it.Pos = mapIterDone
 			return items, false, true
 		}
 		if len(items) >= max {

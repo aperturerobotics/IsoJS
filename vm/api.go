@@ -140,7 +140,7 @@ const (
 type MapIterData struct {
 	// Target is the Map or Set being iterated.
 	Target Id
-	// Pos is the next entry index to inspect in Target's table.
+	// Pos is the position in Target's table to step from, or mapIterDone.
 	Pos int
 	// Kind selects keys, values, or entries.
 	Kind IterKind

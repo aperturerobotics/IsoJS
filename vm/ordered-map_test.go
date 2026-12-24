@@ -12,7 +12,8 @@ import (
 // compactions over mixed key kinds and checks lookups and insertion order
 // against a slice model after every step. Keys reappear after deletion so
 // probes must pass over tombstones, and the key space is wide enough for the
-// index to grow several times.
+// index to grow several times. Cursors step in between, and each must give the
+// first live entry inserted after the last one it gave.
 func TestOrderedMapModel(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
 	keyOf := func(n int) MapKey {
@@ -40,11 +41,16 @@ func TestOrderedMapModel(t *testing.T) {
 
 	// The model holds live keys in insertion order with their values.
 	type kv struct {
-		k MapKey
-		v float64
+		k   MapKey
+		v   float64
+		seq int
 	}
 	var model []kv
 	var m OrderedMap
+
+	// A cursor's model is the insertion number it goes on from.
+	type cursor struct{ pos, seq int }
+	var cursors [8]cursor
 	for step := range 20000 {
 		// Pick an operation, weighted toward sets and deletes.
 		k := keyOf(rng.IntN(600))
@@ -56,7 +62,7 @@ func TestOrderedMapModel(t *testing.T) {
 			if at >= 0 {
 				model[at].v = v
 			} else {
-				model = append(model, kv{k, v})
+				model = append(model, kv{k, v, step})
 			}
 		case op < 97:
 			if got := m.Delete(k); got != (at >= 0) {
@@ -70,6 +76,19 @@ func TestOrderedMapModel(t *testing.T) {
 			model = model[:0]
 		default:
 			m.Compact()
+		}
+
+		// Step one cursor, restarting it at its end.
+		c := &cursors[rng.IntN(len(cursors))]
+		next := slices.IndexFunc(model, func(e kv) bool { return e.seq >= c.seq })
+		_, got, ok := m.NextEntry(&c.pos)
+		if ok != (next >= 0) || (ok && got.Num != model[next].v) {
+			t.Fatalf("step %d: cursor gave %v, %v; want model entry %d", step, got.Num, ok, next)
+		}
+		if ok {
+			c.seq = model[next].seq + 1
+		} else if rng.IntN(4) == 0 {
+			*c = cursor{}
 		}
 
 		// Check the size, one lookup, and on some steps the full order.
@@ -96,6 +115,25 @@ func TestOrderedMapModel(t *testing.T) {
 					t.Fatalf("step %d: entry %d = %v, want %v", step, i, val.Num, model[i].v)
 				}
 			}
+		}
+	}
+}
+
+// TestOrderedMapChurn checks that sets and deletes in turn keep the storage
+// near the live entries' size, for a map that empties and for a queue, whose
+// survivors run up to the end and so need no table of positions.
+func TestOrderedMapChurn(t *testing.T) {
+	numKey := func(i int) MapKey { return MapKey{Kind: KindNum, Bits: math.Float64bits(float64(i))} }
+	for _, live := range []int{0, 1, 100} {
+		var m OrderedMap
+		for i := range 10000 {
+			m.Set(numKey(i), NumValue(float64(i)), UndefValue())
+			if i >= live {
+				m.Delete(numKey(i - live))
+			}
+		}
+		if n := m.entries.Len(); n > 2*live+17 || len(m.kept) > 0 {
+			t.Fatalf("%d live entries keep %d stored and %d positions", live, n, len(m.kept))
 		}
 	}
 }
