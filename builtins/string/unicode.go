@@ -2,6 +2,7 @@ package strbuiltin
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -119,7 +120,7 @@ func (b *wtf8Builder) Len() int { return len(b.buf) }
 func (b *wtf8Builder) String() string { return string(b.buf) }
 
 // isASCII reports whether s holds only ASCII.
-func isASCII(s string) bool {
+func isASCII[T string | []byte](s T) bool {
 	for i := 0; i < len(s); i++ {
 		if s[i] > asciiMax {
 			return false
@@ -144,15 +145,19 @@ func len16(s string) int {
 }
 
 // units returns the UTF-16 code units of s.
-func units(s string) []uint16 {
+func units(s string) []uint16 { return appendUnits(nil, s) }
+
+// appendUnits appends the UTF-16 code units of s to out.
+func appendUnits(out []uint16, s string) []uint16 {
 	// Widen the leading ASCII run byte by byte, which is the whole of most
 	// text, then decode the rest.
-	out := make([]uint16, len(s))
+	at := len(out)
+	out = slices.Grow(out, len(s))[:at+len(s)]
 	i := 0
 	for ; i < len(s) && s[i] < utf8.RuneSelf; i++ {
-		out[i] = uint16(s[i])
+		out[at+i] = uint16(s[i])
 	}
-	out = out[:i]
+	out = out[:at+i]
 	for i < len(s) {
 		if c := s[i]; c < utf8.RuneSelf {
 			out = append(out, uint16(c))

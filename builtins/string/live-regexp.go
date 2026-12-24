@@ -2,6 +2,7 @@ package strbuiltin
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf16"
 
@@ -723,18 +724,25 @@ func liveRegExpReplace(v *jsvm.Vm, c jsvm.Conversions, recv jsvm.Value, s string
 		return same(v, recv, s, s), nil
 	}
 
+	// Borrow a builder and ready the callback, whose arguments each call
+	// copies out of argBuf.
+	out := builders.Get().(*wtf8Builder)
+	defer out.release()
+	run := v.PrepareCallback(rep)
+	defer run.Release()
+	var argBuf [8]jsvm.Value
+
 	// Build the result from the unmatched gaps and the replacements, enforcing the
 	// maximum string length.
-	var out wtf8Builder
 	pos := 0
 	for i := range matches.len() {
 		m := matches.at(i)
 		if m.Start() < pos {
 			continue
 		}
-		sub.writeSpan(&out, pos, m.Start())
+		sub.writeSpan(out, pos, m.Start())
 		if callable {
-			cargs := make([]jsvm.Value, 0, len(m.Groups)+3)
+			cargs := argBuf[:0]
 			for _, g := range m.Groups {
 				cargs = append(cargs, liveGroup(v, sub, g))
 			}
@@ -742,7 +750,7 @@ func liveRegExpReplace(v *jsvm.Vm, c jsvm.Conversions, recv jsvm.Value, s string
 			if groups := liveNamedGroups(v, r.d, &m, cargs[:len(m.Groups)]); !isUndef(groups) {
 				cargs = append(cargs, groups)
 			}
-			res, err := v.InvokeCounted(rep, jsvm.UndefVal(), cargs)
+			res, err := run.Invoke(jsvm.UndefVal(), cargs)
 			if err != nil {
 				return jsvm.UndefVal(), err
 			}
@@ -754,18 +762,18 @@ func liveRegExpReplace(v *jsvm.Vm, c jsvm.Conversions, recv jsvm.Value, s string
 			v.FuelStep()
 			out.WriteString(text)
 		} else {
-			substitute(&out, template, sub, &m)
+			substitute(out, template, sub, &m)
 		}
 		if out.Len() > DefaultMaxStringLength && len16(out.String()) > DefaultMaxStringLength {
 			return jsvm.UndefVal(), v.ThrowRangeError("Invalid string length")
 		}
 		pos = m.End()
 	}
-	sub.writeSpan(&out, pos, sub.len())
+	sub.writeSpan(out, pos, sub.len())
 	if callable && matches.len() > 0 {
 		v.BytecodeBuiltin()
 	}
-	return lnewStr(v, out.String())
+	return out.value(v)
 }
 
 // substituteAll is liveRegExpReplace for a template and a global pattern:
@@ -780,7 +788,8 @@ func substituteAll(v *jsvm.Vm, recv jsvm.Value, sub *subject, r reRef, template 
 	w := sub.walk(r.d.re, r.d.sticky(), r.d.fullUnicode())
 	defer w.sc.Close()
 	var groups [4]Range
-	var out wtf8Builder
+	out := builders.Get().(*wtf8Builder)
+	defer out.release()
 	var err error
 	pos, tooLong, matched := 0, false, false
 	for i := 0; !tooLong; i++ {
@@ -792,10 +801,10 @@ func substituteAll(v *jsvm.Vm, recv jsvm.Value, sub *subject, r reRef, template 
 			break
 		}
 		if !matched {
-			out.buf = make([]byte, 0, len(sub.text))
+			out.buf = slices.Grow(out.buf, len(sub.text))
 		}
-		sub.writeSpan(&out, pos, m.Start())
-		substitute(&out, template, sub, &m)
+		sub.writeSpan(out, pos, m.Start())
+		substitute(out, template, sub, &m)
 		tooLong = out.Len() > DefaultMaxStringLength && len16(out.String()) > DefaultMaxStringLength
 		pos, matched = m.End(), true
 	}
@@ -811,8 +820,8 @@ func substituteAll(v *jsvm.Vm, recv jsvm.Value, sub *subject, r reRef, template 
 	if !matched {
 		return same(v, recv, sub.text, sub.text), nil
 	}
-	sub.writeSpan(&out, pos, sub.len())
-	return lnewStr(v, out.String())
+	sub.writeSpan(out, pos, sub.len())
+	return out.value(v)
 }
 
 // matchList holds the matches of one search, n group ranges apiece, packed
@@ -863,6 +872,7 @@ func scanMatches(v *jsvm.Vm, sub *subject, re *Regex, sticky, fullUnicode bool) 
 		}
 		if l.n == 0 {
 			l.n, l.proto = len(m.Groups), re.Names()
+			l.groups = make([]Range, 0, 8*l.n)
 		}
 		l.groups = append(l.groups, m.Groups...)
 	}

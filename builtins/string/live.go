@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unsafe"
 
 	"github.com/aperturerobotics/isojs/builtins/bytes"
@@ -92,6 +93,32 @@ func lnewStr(v *jsvm.Vm, s string) (jsvm.Value, error) {
 		return jsvm.UndefVal(), v.ThrowRangeError("Invalid string length")
 	}
 	return lstr(v, s), nil
+}
+
+// builders keeps the builders of replacement results between calls, so a
+// result's text is allocated once, at its exact size.
+var builders = sync.Pool{New: func() any { return new(wtf8Builder) }}
+
+// builderMax is the most room a pooled builder keeps.
+const builderMax = 1 << 16
+
+// release empties b and returns it to builders.
+func (b *wtf8Builder) release() {
+	b.buf = b.buf[:0]
+	if cap(b.buf) > builderMax {
+		b.buf = nil
+	}
+	builders.Put(b)
+}
+
+// value returns a copy of b's text as a string value, failing as lnewStr
+// does.
+func (b *wtf8Builder) value(v *jsvm.Vm) (jsvm.Value, error) {
+	// ASCII is the VM's text as it is; anything else converts.
+	if len(b.buf) <= DefaultMaxStringLength && isASCII(b.buf) {
+		return v.BytesVal(b.buf), nil
+	}
+	return lnewStr(v, b.String())
 }
 
 // ltext converts x with ToString and returns it as WTF-8. An ASCII string
@@ -251,8 +278,9 @@ func (k strConv) convert(v *jsvm.Vm, c *jsvm.Conversions, name string, this jsvm
 		}
 	}
 
-	// Primitives convert to nothing, so they skip both lists.
-	if this.Kind != jsvm.KindObj && !slices.ContainsFunc(args, func(a jsvm.Value) bool { return a.Kind == jsvm.KindObj }) {
+	// Primitives convert to nothing, and neither does a RegExp pattern or a
+	// replace callback, so a call of only those skips both lists.
+	if this.Kind != jsvm.KindObj && !k.converts(v, name, args) {
 		s, err := ltext(v, this)
 		return this, s, args, err
 	}
@@ -290,6 +318,17 @@ func (k strConv) convert(v *jsvm.Vm, c *jsvm.Conversions, name string, this jsvm
 		}
 	}
 	return list[0], s, out, nil
+}
+
+// converts reports whether a list converts or refuses any of args: an object
+// is left alone only where the body does not read it as data.
+func (k strConv) converts(v *jsvm.Vm, name string, args []jsvm.Value) bool {
+	for i, a := range args {
+		if a.Kind == jsvm.KindObj && (k.all || i < len(k.first) || k.passed || takesData(v, name, i, a)) {
+			return true
+		}
+	}
+	return false
 }
 
 // bodyReads lists the body's reads for n arguments passed.
@@ -1372,9 +1411,11 @@ func replaceWith(v *jsvm.Vm, rep, patVal, sVal jsvm.Value, subject, needle []uin
 	// Call the callback for each match between its gaps.
 	var out []uint16
 	last := 0
+	run := v.PrepareCallback(rep)
+	defer run.Release()
 	for _, pos := range positions {
 		out = append(out, subject[last:pos]...)
-		r, err := v.InvokeCounted(rep, jsvm.UndefVal(), []jsvm.Value{patVal, jsvm.NumVal(float64(pos)), sVal})
+		r, err := run.Invoke(jsvm.UndefVal(), []jsvm.Value{patVal, jsvm.NumVal(float64(pos)), sVal})
 		if err != nil {
 			return jsvm.UndefVal(), err
 		}
