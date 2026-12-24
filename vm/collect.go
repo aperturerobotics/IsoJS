@@ -11,11 +11,11 @@ import (
 // no native is between the host and the interpreter, so every reference the
 // program can still use is in a root and none sits only in a Go local.
 //
-// A collection then sweeps: every object and string slot the mark missed is
-// cleared and put on its arena's free list, which the allocators take from
-// before they grow. The sweep is eager, one pass over both arenas per
-// collection; the allocation trigger keeps that pass proportional to the
-// allocation since the last one. In ruin mode, for tests, a collection
+// A collection then sweeps: every object slot, string slot and closure cell
+// the mark missed is cleared and put on its table's free list, which the
+// allocators take from before they grow. The sweep is eager, one pass over
+// each table per collection; the allocation trigger keeps that pass
+// proportional to the allocation since the last one. In ruin mode, for tests, a collection
 // instead overwrites what it missed so a missed root shows as a wrong
 // result or a failed mark rather than as one object turning into another.
 type gcState struct {
@@ -46,6 +46,9 @@ type gcState struct {
 	// slot stays dead, and the next ruin skips it instead of walking every
 	// slot the run ever allocated.
 	ruinedObjs, ruinedStrs []uint64
+	// ruinedCells is the same for closure cells. A ruined cell reads as
+	// uninitialized, and a later mark that reaches it fails.
+	ruinedCells []uint64
 	// runs counts the collections that completed.
 	runs int
 	// err is the first failed mark: a payload with no tracer, or a root
@@ -63,6 +66,9 @@ type gcState struct {
 	// nextObjs and nextStrs are the allocation clocks at which collectDue
 	// requests the next collection; zero until the first check sets them.
 	nextObjs, nextStrs uint64
+	// nextCells is the count of closure cells in use at which collectDue
+	// requests the next collection; the first check sets it.
+	nextCells int
 	// baseObjs and baseStrs are the slots the template made, the built-ins
 	// of a cloned VM, which the measure counts nothing for; zero for a VM
 	// that was not cloned.
@@ -171,7 +177,7 @@ func (v *Vm) deferToBackEdge() {
 func (v *Vm) restartClocks() {
 	v.gc.objs, v.gc.strs = v.Heap.clock(), v.Atoms.clock()
 	v.gc.nextObjs, v.gc.nextStrs = 0, 0
-	v.gc.ruinedObjs, v.gc.ruinedStrs = nil, nil
+	v.gc.ruinedObjs, v.gc.ruinedStrs, v.gc.ruinedCells = nil, nil, nil
 }
 
 // StressCollect makes the safe points from now on collect as often as
@@ -189,16 +195,17 @@ func (v *Vm) CollectStats() (runs int, err error) {
 }
 
 // collectDue requests a collection once either arena has allocated its gap
-// since the last one, or the accessor table is due for compaction.
-// budgetOut calls it when Limits.Collect is set, so an allocation pays only
-// its clock increment.
+// since the last one, the closure cells in use have outgrown theirs, or the
+// accessor table is due for compaction. budgetOut calls it when Limits.Collect
+// is set, so an allocation pays only its clock increment.
 func (v *Vm) collectDue() {
-	// Start both clocks' gaps at the first check, then compare.
+	// Start each gap at the first check, then compare.
 	if v.gc.nextObjs == 0 {
 		v.gc.nextObjs = v.Heap.clock() + gcMinGap
 		v.gc.nextStrs = v.Atoms.clock() + gcMinGap
+		v.gc.nextCells = v.cellsInUse() + gcMinGap
 	}
-	if !v.gc.wanted && (v.Heap.clock() >= v.gc.nextObjs || v.Atoms.clock() >= v.gc.nextStrs || v.Heap.accessorsDue()) {
+	if !v.gc.wanted && (v.cellsInUse() >= v.gc.nextCells || v.Heap.clock() >= v.gc.nextObjs || v.Atoms.clock() >= v.gc.nextStrs || v.Heap.accessorsDue()) {
 		v.requestCollect()
 	}
 }
@@ -271,10 +278,12 @@ func (v *Vm) collect() {
 	}
 
 	// Free what the mark missed, then allow each arena as many allocations
-	// as it keeps live, capped at half its headroom below its limit.
+	// as it keeps live, capped at half its headroom below its limit. Cells
+	// have no limit, so their gap has no cap.
 	objs, strs := v.sweep(&live)
 	v.Heap.compactAccessors()
-	v.gc.scratch.objBits, v.gc.scratch.strBits = live.objs, live.strs
+	v.gc.scratch.keep(&live)
+	v.gc.nextCells = v.cellsInUse() + max(v.cellsInUse(), gcMinGap)
 	v.gc.stressObjs, v.gc.stressStrs = stressGap(objs), stressGap(strs)
 	v.gc.nextObjs = v.Heap.clock() + collectGap(objs, v.caps.objects)
 	v.gc.nextStrs = v.Atoms.clock() + collectGap(strs, v.caps.strings)
@@ -309,7 +318,7 @@ func (v *Vm) measureInPlace() {
 		v.gc.wanted, v.gc.stress = false, false
 		return
 	}
-	v.gc.scratch.objBits, v.gc.scratch.strBits = live.objs, live.strs
+	v.gc.scratch.keep(&live)
 	v.measureHeap(live.bytes)
 }
 
@@ -368,10 +377,24 @@ func stressGap(live int) uint64 {
 	return uint64(max(live>>5, 1))
 }
 
-// sweep clears every object and string slot live does not hold, rebuilds
-// both free lists from them, moves each arena's clock base by its list's
-// growth so the allocation clocks run on, drops the string caches keyed by a cleared
-// slot, and returns how many slots of each arena stay in use. A slot that
+// cellsInUse is how many closure cells are not on the free list.
+func (v *Vm) cellsInUse() int { return len(v.Cells) - len(v.freeCells) }
+
+// sweepCells resets every closure cell live does not hold to uninitialized
+// and rebuilds the free list from them, highest index first.
+func (v *Vm) sweepCells(live *liveSet) {
+	n := len(v.Cells)
+	v.freeCells = slices.Grow(v.freeCells[:0], n-liveCount(live.cells))
+	forDead(live.cells, n, func(i int) {
+		v.Cells[i] = UninitValue()
+		v.freeCells = append(v.freeCells, uint32(i))
+	})
+}
+
+// sweep clears every object slot, string slot and cell live does not hold,
+// rebuilds the free lists from them, moves each arena's clock base by its
+// list's growth so the allocation clocks run on, drops the string caches
+// keyed by a cleared slot, and returns how many slots of each arena stay in use. A slot that
 // was already free is unreached too, so it is cleared again and relisted,
 // which keeps the lists free of duplicates without a mark of their own.
 // A built-in below the base marks stays even when unreached, since the
@@ -407,6 +430,7 @@ func (v *Vm) sweep(live *liveSet) (objs, strs int) {
 	})
 	st.clockBase += uint64(len(st.free) - was)
 	v.dropStringCaches(live)
+	v.sweepCells(live)
 	return n - len(h.free), ns - len(st.free)
 }
 
@@ -483,9 +507,9 @@ func clearStr(e *StrEntry) {
 	e.Left, e.Right, e.ByteLen, e.IsRope, e.ascii, e.units, e.code = 0, 0, 0, false, false, 0, false
 }
 
-// ruin overwrites every object and string slot live does not hold, drops
-// the string caches keyed by a dead slot, and returns how many slots of
-// each arena the mark reached.
+// ruin overwrites every object, string and cell slot live does not hold,
+// drops the string caches keyed by a dead slot, and returns how many object
+// and string slots the mark reached.
 func (v *Vm) ruin(live *liveSet) (objs, strs int) {
 	// Objects keep their kind, so code that reads a payload by kind panics
 	// on the ruined payload, and lose their prototype, so a lookup panics.
@@ -502,6 +526,12 @@ func (v *Vm) ruin(live *liveSet) (objs, strs int) {
 		*st.bufs.At(i) = StrEntry{Text: freedText, ByteLen: len(freedText)}
 	})
 	v.dropStringCaches(live)
+
+	// Cells read as uninitialized, and none is reused.
+	v.freeCells = nil
+	v.gc.ruinedCells = forNewlyDead(live.cells, v.gc.ruinedCells, len(v.Cells), func(i int) {
+		v.Cells[i] = UninitValue()
+	})
 	return liveCount(live.objs), liveCount(live.strs)
 }
 

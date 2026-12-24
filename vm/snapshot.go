@@ -636,7 +636,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 	}
 
 	// Rebuild the cells and take the intrinsic prototype ids as they are.
-	v.Cells = make([]Value, len(snap.Cells))
+	v.Cells, v.freeCells = make([]Value, len(snap.Cells)), nil
 	for i, c := range snap.Cells {
 		v.Cells[i] = decodeSnapVal(c)
 	}

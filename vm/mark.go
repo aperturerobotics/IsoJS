@@ -25,11 +25,13 @@ type WeakInterner interface {
 	PruneDead(live func(Id) bool)
 }
 
-// liveSet is the result of one mark: a bit per object slot and per string
-// slot that a root reaches, and the heap meter's measure of what it reached.
+// liveSet is the result of one mark: a bit per object slot, string slot and
+// closure cell that a root reaches, and the heap meter's measure of what it
+// reached.
 type liveSet struct {
-	objs []uint64
-	strs []uint64
+	objs  []uint64
+	strs  []uint64
+	cells []uint64
 	// bytes sums the reached slots under the size model the heap meter
 	// charges by, psychoscript's (heap.rs 5): objBytes per object,
 	// entryBytes per Map or Set entry, one per storage byte, eight per
@@ -77,8 +79,8 @@ const (
 	quietAll
 )
 
-// markLive marks every object and string slot the roots reach, or returns
-// an error naming a payload type it cannot trace. It reads each reached
+// markLive marks every object, string and cell slot the roots reach, or
+// returns an error naming a payload type it cannot trace. It reads each reached
 // slot once and writes one bit per reached slot, after clearing one bit
 // per slot of each arena. It takes its bit sets and work lists from the
 // last mark's scratch and allocates only when the heap outgrew them.
@@ -86,10 +88,11 @@ func (v *Vm) markLive() (liveSet, error) {
 	// Size the bit sets to the arenas from the last mark's scratch.
 	sc := &v.gc.scratch
 	m := marker{v: v, objs: sc.objs[:0], strs: sc.strs[:0], live: liveSet{
-		objs: zeroBits(sc.objBits, (v.Heap.Len()+63)/64),
-		strs: zeroBits(sc.strBits, (v.Atoms.bufs.Len()+63)/64),
+		objs:  zeroBits(sc.objBits, (v.Heap.Len()+63)/64),
+		strs:  zeroBits(sc.strBits, (v.Atoms.bufs.Len()+63)/64),
+		cells: zeroBits(sc.cellBits, (len(v.Cells)+63)/64),
 	}}
-	sc.objBits, sc.strBits = nil, nil
+	sc.objBits, sc.strBits, sc.cellBits = nil, nil, nil
 
 	// Mark from the roots, then from the source roots, which count only
 	// what no other root reached first.
@@ -112,9 +115,14 @@ func (v *Vm) markLive() (liveSet, error) {
 // which the collection that used them hands back, and the work lists,
 // empty.
 type liveScratch struct {
-	objBits, strBits []uint64
-	objs             []Id
-	strs             []StrID
+	objBits, strBits, cellBits []uint64
+	objs                       []Id
+	strs                       []StrID
+}
+
+// keep takes back the bit sets of a finished mark for the next one.
+func (s *liveScratch) keep(live *liveSet) {
+	s.objBits, s.strBits, s.cellBits = live.objs, live.strs, live.cells
 }
 
 // zeroBits returns n zero words, reusing b when it has the room.
@@ -159,6 +167,33 @@ func (m *marker) val(x Value) {
 		}
 	case KindStr:
 		m.str(x.Str())
+	case kindCell:
+		m.cell(x.ref)
+	}
+}
+
+// cell marks closure cell c and the value it holds. A cell never holds
+// another cell's index, so this does not recurse further.
+func (m *marker) cell(c uint32) {
+	// Mark each cell once.
+	w, b := c>>6, uint64(1)<<(c&63)
+	if m.live.cells[w]&b != 0 {
+		return
+	}
+	m.live.cells[w] |= b
+
+	// Reaching a cell a ruin collection dropped means that collection missed
+	// whatever names it.
+	if r := m.v.gc.ruinedCells; int(w) < len(r) && r[w]&b != 0 && m.unknown == "" {
+		m.unknown = "freed closure cell (an earlier collection missed a root)"
+	}
+	m.val(m.v.Cells[c])
+}
+
+// cells marks each closure cell upvals names.
+func (m *marker) cells(upvals []uint32) {
+	for _, c := range upvals {
+		m.cell(c)
 	}
 }
 
@@ -205,8 +240,9 @@ func (m *marker) str(id StrID) {
 // completeness is what the collector's soundness rests on; the field list
 // in mark_test.go fails when Vm gains a field nobody has classified here.
 func (m *marker) roots() {
-	// The operand stack, the frames, the saved frames of suspended
-	// coroutines, and the closure cells, which are all kept for now.
+	// The operand stack, the frames, and the saved frames of suspended
+	// coroutines. Closure cells are no roots: the local slot, frame or
+	// closure that names a cell reaches it.
 	v := m.v
 	m.vals(v.Stack)
 	for _, f := range v.Frames {
@@ -216,7 +252,6 @@ func (m *marker) roots() {
 		m.obj(v.Coroutines[i].Promise)
 		m.saved(v.Coroutines[i].Saved)
 	}
-	m.vals(v.Cells)
 	for _, e := range v.reads.table {
 		m.val(e.receiver)
 		m.val(e.val)
@@ -330,11 +365,13 @@ func (m *marker) host() {
 	}
 }
 
-// frame marks what an active or saved frame holds beyond its stack window.
+// frame marks what an active or saved frame holds beyond its stack window,
+// its captured cells among them, which outlive the closure it runs.
 func (m *marker) frame(f *Frame) {
 	if f == nil {
 		return
 	}
+	m.cells(f.Upvals)
 	m.vals(f.Extra)
 	m.obj(f.Kind.GenID)
 	m.obj(f.Kind.Resume.CollectID)
@@ -443,6 +480,7 @@ func (m *marker) objBytes(o *Obj) uint64 {
 func (m *marker) payload(p any) {
 	switch d := p.(type) {
 	case *ClosureData:
+		m.cells(d.Upvals)
 		m.obj(d.Home)
 		m.val(d.This)
 		m.val(d.Fields)

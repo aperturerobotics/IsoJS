@@ -235,6 +235,10 @@ type Vm struct {
 	// Cells is the captured variable cells, shared by closures through their
 	// upvalue indexes.
 	Cells []Slot
+	// freeCells is the cells the last collection's sweep found unreached,
+	// reset, lowest index last so newCell reuses low cells first. Only a
+	// sweep adds to it, and each sweep rebuilds it whole.
+	freeCells []uint32
 	// Atoms is the string and atom table.
 	Atoms Strings
 	// Stack is the operand stack.
@@ -811,8 +815,14 @@ func (v *Vm) Alloc(obj Obj) Id {
 	return id
 }
 
-// newCell allocates an uninitialized cell and returns its index.
+// newCell returns the index of an uninitialized cell, reusing one the last
+// sweep freed, which it left uninitialized, before growing the table.
 func (v *Vm) newCell() uint32 {
+	if n := len(v.freeCells); n > 0 {
+		idx := v.freeCells[n-1]
+		v.freeCells = v.freeCells[:n-1]
+		return idx
+	}
 	v.Cells = append(v.Cells, UninitValue())
 	return uint32(len(v.Cells) - 1)
 }

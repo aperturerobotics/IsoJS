@@ -12,7 +12,7 @@ import (
 // since then fails TestCloneFieldsDecided until Clone handles it and it is
 // added here.
 var cloneDecided = []string{
-	"Heap", "Cells", "Atoms", "Stack", "Frames", "spareFrames", "lineStarts", "lastLineCol",
+	"Heap", "Cells", "freeCells", "Atoms", "Stack", "Frames", "spareFrames", "lineStarts", "lastLineCol",
 	"handlers", "pendingExit", "pendingThrow", "argSlab", "Realm",
 	"RegExpFactory", "RegExpRestore", "TypedGet", "TypedSet", "BuiltinText", "Names", "Globals",
 	"GlobalNames", "GlobalMap", "GlobalObj", "Consts", "Protos", "templates",

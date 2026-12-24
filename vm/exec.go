@@ -949,12 +949,12 @@ func (v *Vm) runFrames(resumable bool) bool {
 			v.Stack = v.Stack[:n]
 			continue
 		case OpGetCell:
-			idx := uint32(v.Stack[base+int(op.A)].Num)
+			idx := v.Stack[base+int(op.A)].ref
 			d := v.reserve()
 			*d = v.Cells[idx]
 			continue
 		case OpGetCellChk:
-			idx := uint32(v.Stack[base+int(op.A)].Num)
+			idx := v.Stack[base+int(op.A)].ref
 			val := v.Cells[idx]
 			if val.Kind != KindUninit {
 				v.Stack = append(v.Stack, val)
@@ -963,7 +963,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 			f.PC--
 		case OpSetCellPop:
 			n := len(v.Stack) - 1
-			idx := uint32(v.Stack[base+int(op.A)].Num)
+			idx := v.Stack[base+int(op.A)].ref
 			v.Cells[idx] = v.Stack[n]
 			v.Stack = v.Stack[:n]
 			continue
@@ -1971,18 +1971,18 @@ func (v *Vm) execOp(f *Frame, op *Op, resumable bool) execStatus {
 		idx := v.newCell()
 		if len(v.Stack) > f.Base+2+int(f.Func.Locals) {
 			v.Cells[idx] = v.pop()
-			v.push(NumValue(float64(idx)))
+			v.push(cellValue(idx))
 		} else {
-			v.Stack[f.Base+2+int(op.A)] = NumValue(float64(idx))
+			v.Stack[f.Base+2+int(op.A)] = cellValue(idx)
 		}
 	case OpGetCell:
-		idx := uint32(v.Stack[f.Base+2+int(op.A)].Num)
+		idx := v.Stack[f.Base+2+int(op.A)].ref
 		v.push(v.Cells[idx])
 	case OpSetCell:
-		idx := uint32(v.Stack[f.Base+2+int(op.A)].Num)
+		idx := v.Stack[f.Base+2+int(op.A)].ref
 		v.Cells[idx] = v.top()
 	case OpGetCellChk:
-		idx := uint32(v.Stack[f.Base+2+int(op.A)].Num)
+		idx := v.Stack[f.Base+2+int(op.A)].ref
 		val := v.Cells[idx]
 		if val.Kind == KindUninit {
 			return v.throwOp(v.tdzError(Atom(op.B)))
@@ -4867,7 +4867,7 @@ func (v *Vm) makeClosure(f *Frame, idx uint32) Value {
 	upvals := v.Heap.newUpvals(len(proto.Captures))
 	for i, cap := range proto.Captures {
 		if cap.Local {
-			upvals[i] = uint32(v.Stack[f.Base+2+int(cap.Index)].Num)
+			upvals[i] = v.Stack[f.Base+2+int(cap.Index)].ref
 		} else {
 			upvals[i] = f.Upvals[cap.Index]
 		}

@@ -151,7 +151,14 @@ const (
 	KindSym
 	// KindUninit is the uninitialized temporal dead zone marker.
 	KindUninit
+	// kindCell names a closure cell by its index in Vm.Cells, held in
+	// Value.ref. Only a frame's local slot for a captured variable holds
+	// one, where the collector's mark finds it; no program sees it.
+	kindCell
 )
+
+// cellValue constructs the local slot Value that names closure cell idx.
+func cellValue(idx uint32) Value { return Value{Kind: kindCell, ref: idx} }
 
 // UndefValue returns the undefined value.
 func UndefValue() Value { return Value{Kind: KindUndef} }

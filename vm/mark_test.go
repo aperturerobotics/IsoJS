@@ -11,7 +11,8 @@ import (
 // and, when it can hold a reference, marked by roots.
 var markDecided = map[string]string{
 	"Heap":           "the heap itself; roots name its slots",
-	"Cells":          "root",
+	"Cells":          "reached: a local slot, a frame or a closure names each",
+	"freeCells":      "indices",
 	"Atoms":          "string arena; AtomStrs is a root, the rest is reached",
 	"Stack":          "root",
 	"Frames":         "root: Extra, GenID and Resume.CollectID",
