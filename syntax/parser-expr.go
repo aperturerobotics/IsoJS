@@ -5,7 +5,7 @@ import "fmt"
 func (p *Parser) parseExpr() Expr {
 	// Parse comma-separated sequence expression.
 	first := p.parseAssignExpr()
-	if p.cur.Kind != TokComma {
+	if first == nil || p.cur.Kind != TokComma {
 		return first
 	}
 	exprs := []Expr{first}
@@ -220,7 +220,7 @@ func (p *Parser) parseArrowBody(start uint32, isAsync bool, params []Param) *Arr
 func (p *Parser) parseCondExpr() Expr {
 	// Parse ternary conditional "test ? cons : alt".
 	test := p.parseBinaryExpr(1)
-	if p.cur.Kind != TokQuestion {
+	if test == nil || p.cur.Kind != TokQuestion {
 		return test
 	}
 
@@ -807,8 +807,12 @@ func (p *Parser) parseObjectProp(start uint32) ObjectProp {
 func (p *Parser) parsePropKey() (Expr, bool, bool) {
 	// Parse computed "[expr]", private "#name", string, number, or identifier/keyword key.
 	if p.cur.Kind == TokLBracket {
-		p.next()
+		at := p.next().Span
 		k := p.parseAssignExpr()
+		if k == nil {
+			// The parse has failed; the callers still read a key's span.
+			k = &IdentExpr{SymbolID: NoSymbol, Span: at}
+		}
 		p.expect(TokRBracket)
 		return k, true, false
 	}

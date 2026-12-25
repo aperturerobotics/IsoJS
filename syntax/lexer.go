@@ -525,10 +525,12 @@ func (l *Lexer) scanStringEscape(sb *strings.Builder, isTemplate bool) bool {
 		}
 		return false
 	case 'u':
-		l.pos -= 2 // rewind to '\u'
+		escStart := l.pos - 2
+		l.pos = escStart
 		r, ok := l.scanUnicodeEscape()
 		if !ok {
-			l.pos += 2
+			// The text after a bad \u is ordinary, a closing backtick included.
+			l.pos = escStart + 2
 			return false
 		}
 		sb.WriteRune(r)

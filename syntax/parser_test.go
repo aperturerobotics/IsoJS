@@ -120,3 +120,25 @@ func TestRegexLineTerminatorUnterminated(t *testing.T) {
 		}
 	}
 }
+
+func TestBadUnicodeEscapeEndsAtTheBacktick(t *testing.T) {
+	// A tagged template may hold a bad \u, and the text after it is ordinary.
+	for _, src := range []string{"f(r`\\u{`, 1)", "f(r`\\u`, 1)", "f(r`\\u{zz}`, 1)", "f(r`\\u{110000}`, 1)", "f(r`\\u0`, 1)"} {
+		prog, err := syntax.Parse(src, syntax.ParseOptions{})
+		if err != nil {
+			t.Fatalf("Parse(%q): %v", src, err)
+		}
+		call := prog.Body[0].(*syntax.ExprStmt).Expr.(*syntax.CallExpr)
+		if len(call.Args) != 2 {
+			t.Fatalf("Parse(%q) read %d arguments, want 2", src, len(call.Args))
+		}
+	}
+}
+
+func TestMissingOperandIsAnError(t *testing.T) {
+	for _, src := range []string{",,", "= ?", "x = { []: 1 }", "({ [default", "class A { [ }", "(`\\u{"} {
+		if _, err := syntax.Parse(src, syntax.ParseOptions{}); err == nil {
+			t.Fatalf("Parse(%q) succeeded, want a syntax error", src)
+		}
+	}
+}
