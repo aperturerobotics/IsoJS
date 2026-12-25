@@ -15,7 +15,7 @@ var snapshotMagic = [8]byte{'I', 'S', 'O', 'J', 'S', 'N', 'A', 'P'}
 
 // snapshotVersion is the header layout: magic, this version, a uint16 length
 // and the writing build's identity, then the gob encoded vmSnapshot.
-const snapshotVersion uint32 = 8
+const snapshotVersion uint32 = 9
 
 // isojsModule is the module whose build a snapshot is bound to.
 const isojsModule = "github.com/aperturerobotics/isojs"
@@ -235,8 +235,8 @@ type snapProto struct {
 }
 
 type vmSnapshot struct {
-	// Bufs is the text of each string buffer, indexed by StrID.
-	Bufs []string
+	// Strs is the string table.
+	Strs snapStrings
 	// AtomStrs maps each atom to its string buffer.
 	AtomStrs []StrID
 	// Names holds the VM's pre-interned names.
@@ -346,12 +346,6 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 		if fp.Src != nil {
 			protos[i].Src = sourceIndex(fp.Src, srcIndex, &sources)
 		}
-	}
-
-	// Copy the text of every string buffer.
-	bufs := make([]string, v.Atoms.Len())
-	for i := range bufs {
-		bufs[i] = v.Atoms.Get(StrID(i))
 	}
 
 	// Encode the constant pool.
@@ -487,7 +481,7 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 
 	// Assemble the snapshot from the encoded parts and the VM's tables.
 	snap := vmSnapshot{
-		Bufs:        bufs,
+		Strs:        encodeSnapStrings(&v.Atoms),
 		AtomStrs:    v.Atoms.AtomStrs,
 		Names:       v.Names,
 		Consts:      consts,
@@ -566,13 +560,14 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 		AtomStrs: append([]StrID(nil), snap.AtomStrs...),
 		Interned: make(map[string]Atom, len(snap.AtomStrs)),
 	}
-	for _, s := range snap.Bufs {
-		st.pushLeaf(s, false, 0)
+	if err := snap.Strs.decode(&st); err != nil {
+		return err
 	}
 	for a, sid := range st.AtomStrs {
-		if int(sid) < len(snap.Bufs) && !IsSymbolAtom(Atom(a)) {
-			st.Interned[snap.Bufs[sid]] = Atom(a)
-			st.noteAtom(Atom(a), snap.Bufs[sid])
+		if int(sid) < st.Len() && !IsSymbolAtom(Atom(a)) {
+			text := st.Get(sid)
+			st.Interned[text] = Atom(a)
+			st.noteAtom(Atom(a), text)
 		}
 	}
 	v.Atoms = st
