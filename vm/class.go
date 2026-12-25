@@ -280,8 +280,9 @@ func (v *Vm) initFields(ctor Id, this Value) Res {
 
 // defineClass is OpClass: [parent?, ctor] -> [ctor, proto]. The constructor
 // gets a fixed prototype inheriting from the parent's, and with a parent it
-// inherits from the parent itself. A class may extend another class or an
-// Error type; null and other built-ins are refused.
+// inherits from the parent itself. A class may extend another class, an
+// Error type or standard JavaScript's Iterator; null is refused, and so are
+// other built-ins unless AllowFunctionConstructors is set.
 func (v *Vm) defineClass(derived bool) (Value, bool) {
 	// Pop the constructor and check the parent psychoscript accepts.
 	ctorVal := v.pop()
@@ -291,7 +292,7 @@ func (v *Vm) defineClass(derived bool) (Value, bool) {
 		switch {
 		case pv.Kind == KindNull:
 			return v.TypeError("Classes extending null are not supported."), false
-		case pv.Kind == KindObj && (v.isClass(pv) || v.isErrorCtor(pv.Obj())):
+		case pv.Kind == KindObj && (v.isClass(pv) || v.isErrorCtor(pv.Obj()) || v.isIteratorCtor(pv.Obj())):
 			parent = pv.Obj()
 		case pv.Kind == KindObj && v.Heap.Get(pv.Obj()).Kind == ObjNative && v.Heap.Get(pv.Obj()).Flags&FlagConstructor != 0:
 			if v.Limits.AllowFunctionConstructors {
@@ -461,7 +462,8 @@ func (v *Vm) superCall(f *Frame, op *Op) execStatus {
 	// constructor such as Object/Array/Map) builds its instance and takes the
 	// new target's prototype; any other parent is refused. Standard
 	// JavaScript's Iterator refuses only a construction that is not a
-	// subclass's, whose instance is an ordinary object.
+	// subclass's, whose instance is an ordinary object that inherits from
+	// Iterator.prototype when the new target has no prototype object.
 	iterator := v.isIteratorCtor(parent)
 	allowNative := v.Limits.AllowFunctionConstructors && parent != NoID && v.Heap.Get(parent).Kind == ObjNative && v.Heap.Get(parent).Flags&FlagConstructor != 0
 	if parent == NoID || nt.Kind != KindObj || (!v.isErrorCtor(parent) && !allowNative && !iterator) {
@@ -475,7 +477,7 @@ func (v *Vm) superCall(f *Frame, op *Op) execStatus {
 	// Make the instance.
 	r := Ok(UndefValue())
 	if iterator {
-		r.Value = ObjValue(v.NewObject())
+		r.Value = ObjValue(v.Plain(v.Realm.IterProto))
 	} else {
 		r = v.Call(ObjValue(parent), UninitValue(), args)
 	}
