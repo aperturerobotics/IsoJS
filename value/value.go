@@ -77,15 +77,6 @@ func StrVal(id StrId) Value { return Value{Kind: KindStr, Str: id} }
 // ObjVal returns an object-id Value.
 func ObjVal(id Id) Value { return Value{Kind: KindObj, Obj: id} }
 
-// SymVal returns a well-known symbol Value.
-func SymVal(id uint32) Value { return Value{Kind: KindSym, Sym: id} }
-
-// BigVal returns a BigInt heap-id Value.
-func BigVal(id Id) Value { return Value{Kind: KindBig, Big: id} }
-
-// Uninit returns the uninitialized temporal-dead-zone sentinel Value.
-func Uninit() Value { return Value{Kind: KindUninit} }
-
 // IsNullish reports whether v is undefined or null.
 func (v Value) IsNullish() bool {
 	return v.Kind == KindUndef || v.Kind == KindNull
@@ -611,123 +602,6 @@ func toInt32Slow(x float64) int32 {
 // ToUint32 implements ECMAScript ToUint32.
 func ToUint32(x float64) uint32 {
 	return uint32(ToInt32(x))
-}
-
-const (
-	qnanBits   uint64 = 0x7ff8_0000_0000_0000
-	taggedBits uint64 = 0xfff8_0000_0000_0000
-	tagBig     uint64 = 0xfff8
-	tagUndef   uint64 = 0xfff9
-	tagNull    uint64 = 0xfffa
-	tagBool    uint64 = 0xfffb
-	tagStr     uint64 = 0xfffc
-	tagObj     uint64 = 0xfffd
-	tagSym     uint64 = 0xfffe
-	tagUninit  uint64 = 0xffff
-)
-
-// Slot packs a Value into one 64-bit word via NaN-boxing. Numbers are stored
-// as their IEEE-754 bits with NaNs canonicalized; non-numbers live in the
-// negative quiet-NaN space with a 32-bit payload.
-type Slot uint64
-
-const (
-	// SlotUndef is the undefined slot encoding.
-	SlotUndef Slot = Slot(tagUndef << 48)
-	// SlotNull is the null slot encoding.
-	SlotNull Slot = Slot(tagNull << 48)
-	// SlotUninit is the uninitialized slot encoding.
-	SlotUninit Slot = Slot(tagUninit << 48)
-	// SlotFalse is the false slot encoding.
-	SlotFalse Slot = Slot(tagBool << 48)
-	// SlotTrue is the true slot encoding.
-	SlotTrue Slot = Slot((tagBool << 48) | 1)
-)
-
-// SlotBool packs a boolean into a Slot.
-func SlotBool(b bool) Slot {
-	if b {
-		return SlotTrue
-	}
-	return SlotFalse
-}
-
-// SlotNum packs a float64 into a Slot, canonicalizing NaN.
-func SlotNum(f float64) Slot {
-	if math.IsNaN(f) {
-		return Slot(qnanBits)
-	}
-	return Slot(math.Float64bits(f))
-}
-
-// Pack encodes a Value into a NaN-boxed Slot.
-func Pack(v Value) Slot {
-	switch v.Kind {
-	case KindNum:
-		return SlotNum(v.Num)
-	case KindUndef:
-		return SlotUndef
-	case KindNull:
-		return SlotNull
-	case KindBool:
-		return SlotBool(v.Bool)
-	case KindStr:
-		return Slot((tagStr << 48) | uint64(v.Str))
-	case KindObj:
-		return Slot((tagObj << 48) | uint64(v.Obj))
-	case KindSym:
-		return Slot((tagSym << 48) | uint64(v.Sym))
-	case KindBig:
-		return Slot((tagBig << 48) | uint64(v.Big))
-	default:
-		return SlotUninit
-	}
-}
-
-// IsNum reports whether s holds a number.
-func (s Slot) IsNum() bool { return uint64(s) < taggedBits }
-
-// F returns the float64 bits stored in s (valid when s.IsNum()).
-func (s Slot) F() float64 { return math.Float64frombits(uint64(s)) }
-
-// IsStr reports whether s holds a string id.
-func (s Slot) IsStr() bool { return uint64(s)>>48 == tagStr }
-
-// Obj returns the object id if s holds an object.
-func (s Slot) Obj() (Id, bool) {
-	if uint64(s)>>48 == tagObj {
-		return uint32(s), true
-	}
-	return 0, false
-}
-
-// Payload returns the lower 32-bit payload of a tagged Slot.
-func (s Slot) Payload() uint32 { return uint32(s) }
-
-// Get decodes s back into a Value.
-func (s Slot) Get() Value {
-	if uint64(s) < taggedBits {
-		return NumVal(math.Float64frombits(uint64(s)))
-	}
-	p := uint32(s)
-	switch uint64(s) >> 48 {
-	case tagUndef:
-		return Undef()
-	case tagNull:
-		return Null()
-	case tagBool:
-		return BoolVal(p != 0)
-	case tagStr:
-		return StrVal(p)
-	case tagObj:
-		return ObjVal(p)
-	case tagSym:
-		return SymVal(p)
-	case tagBig:
-		return BigVal(p)
-	default:
-		return Uninit()
-	}
 }
 
 // String formats a Value for diagnostics and testing.

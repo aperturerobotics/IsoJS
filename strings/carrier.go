@@ -1,10 +1,6 @@
-// Package strings implements the per-run string arena, property-key interner,
-// and WTF-16 carrier encoding for strings containing unpaired UTF-16 surrogates.
 package strings
 
 import (
-	"math"
-	"strconv"
 	stdstrings "strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -26,17 +22,6 @@ const (
 	lowSurrLo   uint16 = 0xDC00
 	lowSurrHi   uint16 = 0xE000
 )
-
-// IsASCII reports whether s contains only ASCII bytes (< 0x80).
-func IsASCII(s string) bool {
-	// Fast byte scan for non-ASCII high bits.
-	for i := 0; i < len(s); i++ {
-		if s[i] >= utf8.RuneSelf {
-			return false
-		}
-	}
-	return true
-}
 
 // HasMark reports whether s contains the carrier escape sentinel U+10FFFF.
 func HasMark(s string) bool {
@@ -108,73 +93,4 @@ func UnitsOf(text string) []uint16 {
 		}
 	}
 	return out
-}
-
-// IndexOfKey parses a canonical JavaScript array index in [0, 2^32-2].
-func IndexOfKey(s string) (uint32, bool) {
-	// Reject empty strings, leading zeros (except "0"), and non-digits.
-	if len(s) == 0 || len(s) > 10 {
-		return 0, false
-	}
-	if len(s) > 1 && s[0] == '0' {
-		return 0, false
-	}
-	var val uint64
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c < '0' || c > '9' {
-			return 0, false
-		}
-		val = val*10 + uint64(c-'0')
-	}
-	if val >= math.MaxUint32 {
-		return 0, false
-	}
-	return uint32(val), true
-}
-
-// WriteNum appends the JavaScript string representation of n to out.
-func WriteNum(out *stdstrings.Builder, n float64) {
-	// Handle special IEEE-754 values first.
-	switch {
-	case math.IsNaN(n):
-		out.WriteString("NaN")
-		return
-	case math.IsInf(n, 1):
-		out.WriteString("Infinity")
-		return
-	case math.IsInf(n, -1):
-		out.WriteString("-Infinity")
-		return
-	case n == 0:
-		out.WriteByte('0')
-		return
-	}
-
-	// Write integers and plain decimals with strconv.
-	var buf [32]byte
-	abs := math.Abs(n)
-	if math.Trunc(n) == n && abs < 9007199254740992.0 {
-		out.Write(strconv.AppendInt(buf[:0], int64(n), 10))
-		return
-	}
-	if abs >= 1e-6 && abs < 1e21 {
-		out.Write(strconv.AppendFloat(buf[:0], n, 'f', -1, 64))
-		return
-	}
-
-	// Format in scientific notation and strip leading zeros from exponent (e.g. e+07 -> e+7).
-	b := strconv.AppendFloat(buf[:0], n, 'e', -1, 64)
-	for i := 0; i < len(b); i++ {
-		if b[i] == 'e' && i+2 < len(b) {
-			out.Write(b[:i+2])
-			exp := b[i+2:]
-			for len(exp) > 1 && exp[0] == '0' {
-				exp = exp[1:]
-			}
-			out.Write(exp)
-			return
-		}
-	}
-	out.Write(b)
 }

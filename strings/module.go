@@ -1,14 +1,5 @@
 package strings
 
-// StrTable provides read-only string and atom lookup shared between full
-// Strings arenas and compact ModuleStrings tables.
-type StrTable interface {
-	// GetStr returns the text of string id.
-	GetStr(id StrID) string
-	// AtomText returns the text of the string that atom a interns.
-	AtomText(a Atom) string
-}
-
 // ModuleStrings is a compact immutable delta string/atom table layered over
 // the shared base image.
 type ModuleStrings struct {
@@ -19,7 +10,7 @@ type ModuleStrings struct {
 
 // BaseImage returns the shared read-only base string table that module deltas
 // are layered over. Callers must not mutate it.
-func BaseImage() *Strings { return baseImage }
+func BaseImage() Base { return baseImage }
 
 // ModuleStringsFromDelta constructs a ModuleStrings from pre-validated buffers.
 func ModuleStringsFromDelta(text string, ends []uint32, atomStr []StrID) *ModuleStrings {
@@ -48,11 +39,10 @@ func (m *ModuleStrings) DeltaAtomStr() []StrID { return m.atomStr }
 // Get returns the string for id from either the base image or delta table.
 func (m *ModuleStrings) Get(id StrID) string {
 	// Resolve base image slots directly, otherwise slice the delta buffer.
-	base := baseImage
-	baseBufs := len(base.Bufs)
+	baseBufs := len(baseImage)
 	idx := int(id)
 	if idx < baseBufs {
-		return base.Get(id)
+		return baseImage[idx]
 	}
 
 	// Slice the delta string out of the shared text using the recorded end
@@ -69,11 +59,10 @@ func (m *ModuleStrings) Get(id StrID) string {
 // AtomStr returns the StrID backing atom a.
 func (m *ModuleStrings) AtomStr(a Atom) StrID {
 	// Resolve a base atom from the base image, or look up a delta atom.
-	base := baseImage
-	baseAtoms := len(base.atomStr)
+	baseAtoms := len(baseImage)
 	idx := int(a)
 	if idx < baseAtoms {
-		return base.AtomStr(a)
+		return StrID(a)
 	}
 	return m.atomStr[idx-baseAtoms]
 }
@@ -82,9 +71,3 @@ func (m *ModuleStrings) AtomStr(a Atom) StrID {
 func (m *ModuleStrings) Text(a Atom) string {
 	return m.Get(m.AtomStr(a))
 }
-
-// GetStr implements StrTable for ModuleStrings.
-func (m *ModuleStrings) GetStr(id StrID) string { return m.Get(id) }
-
-// AtomText implements StrTable for ModuleStrings.
-func (m *ModuleStrings) AtomText(a Atom) string { return m.Text(a) }

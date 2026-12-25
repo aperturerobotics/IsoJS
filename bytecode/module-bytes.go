@@ -246,11 +246,11 @@ var formatFingerprint = sync.OnceValue(func() uint64 {
 	bufs, atoms := base.Counts()
 	h.u64(uint64(bufs))
 	h.u64(uint64(atoms))
-	for id := range bufs {
-		h.str(base.Get(psstrings.StrID(id)))
+	for _, text := range base {
+		h.str(text)
 	}
-	for a := range atoms {
-		h.u64(uint64(base.AtomStr(psstrings.Atom(a))))
+	for a := range base {
+		h.u64(uint64(a))
 	}
 
 	// Sub-opcode constants and opcode/arith schemas.

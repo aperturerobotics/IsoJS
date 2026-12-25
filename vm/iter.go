@@ -369,15 +369,6 @@ func (v *Vm) CloseFuel(it Value) int32 {
 	return v.closeFuel(it)
 }
 
-// builtinIter reports whether id is an iterator the VM steps itself.
-func (v *Vm) builtinIter(id Id) bool {
-	switch v.Heap.Get(id).Kind {
-	case ObjExoticIter, ObjMapIter, ObjGenerator:
-		return true
-	}
-	return false
-}
-
 // openIter opens an iterator record over src in context ctx: the iterator
 // and the next method to call, undefined when the VM steps the iterator
 // itself.
