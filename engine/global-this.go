@@ -4,13 +4,14 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/aperturerobotics/isojs/builtins/array"
 	"github.com/aperturerobotics/isojs/builtins/bytes"
 	"github.com/aperturerobotics/isojs/vm"
 )
 
 // This file installs what SessionConfig.DefineGlobalThis adds for standard
-// JavaScript bundles: globalThis, a callable Symbol, Proxy, Reflect and an
-// Array.prototype.slice that takes typed arrays. psychoscript has none of it.
+// JavaScript bundles: globalThis, a callable Symbol, Proxy, Reflect and
+// Array.prototype methods that take array-likes. psychoscript has none of it.
 
 // defineGlobalThis installs the DefineGlobalThis surface on s.
 func (s *Session) defineGlobalThis() {
@@ -25,7 +26,7 @@ func (s *Session) defineGlobalThis() {
 
 	// Extend the built-ins that psychoscript limits.
 	makeSymbolCallable(v)
-	makeSliceGeneric(v)
+	array.SetupGeneric(v)
 	bytes.SetupIntrinsic(v)
 
 	// Add the globals it lacks.
@@ -87,42 +88,4 @@ func newSymbol(v *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 		desc = text
 	}
 	return vm.SymValue(uint32(v.Atoms.NewSymbol(desc))), nil
-}
-
-// makeSliceGeneric makes Array.prototype.slice copy a typed array's elements
-// into an array, as protobuf-es-lite and starpc call it. It uses Method and
-// not RegisterNative, whose name would shadow the built-in slice natives when
-// a snapshot is restored. The new method's data holds the built-in, which it
-// replaces on the prototype, so a collection and a snapshot keep it.
-func makeSliceGeneric(v *vm.Vm) {
-	array := v.GetObj(v.Realm.ArrayProto, v.Atoms.Intern("slice"))
-	if array.Kind != vm.KindObj {
-		return
-	}
-	slice := v.Method(v.Realm.ArrayProto, "slice", 2, func(v *vm.Vm, this vm.Value, args []vm.Value, callee vm.Id) (vm.Value, error) {
-		// Anything but a typed array goes to the built-in.
-		var view *vm.BytesView
-		if this.Kind == vm.KindObj {
-			view = v.Heap.Get(this.Obj()).Bytes()
-		}
-		if view == nil || view.Elem == vm.BytesElemArrayBuffer || view.Elem == vm.BytesElemDataView {
-			return v.Invoke(v.CalleeData(callee), this, args)
-		}
-
-		// Copy the elements of the relative range.
-		start, err := bytes.RelIndex(v, vm.Arg(args, 0), view.Len, 0)
-		if err != nil {
-			return vm.UndefValue(), err
-		}
-		end, err := bytes.RelIndex(v, vm.Arg(args, 1), view.Len, view.Len)
-		if err != nil {
-			return vm.UndefValue(), err
-		}
-		items := v.NewItems(max(end-start, 0))
-		for i := range items {
-			items[i] = v.TypedGet(v, this.Obj(), start+i)
-		}
-		return v.NewArray(items), nil
-	})
-	v.Heap.OwnNative(slice.Obj()).Data = array
 }

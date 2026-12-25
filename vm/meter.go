@@ -34,6 +34,19 @@ func (v *Vm) FuelStep() {
 	}
 }
 
+// Step is FuelStep for a loop that may run long without calling the program,
+// such as one over an array-like's absent elements: it checks the clock when
+// that is due, and returns the error that ends the run.
+func (v *Vm) Step() error {
+	v.budget--
+	if v.budget <= 0 {
+		if r := v.budgetOut(true); r.IsErr {
+			return v.Throw(r.Err)
+		}
+	}
+	return nil
+}
+
 // FuelSteps spends n back-edges at once, as n FuelStep calls would where no
 // program code runs between them, as psychoscript's fuel_steps does: a walk
 // over a sparse array's holes costs its steps without visiting each one.
