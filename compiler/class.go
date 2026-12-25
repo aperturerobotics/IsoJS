@@ -11,6 +11,9 @@ import "math"
 // evaluated once, in member order, into a hidden binding the initializer
 // captures (see visitClassMembers).
 
+// With Options.Standard a class also has private members, which private.go
+// compiles, and static blocks, which run among the static fields.
+
 // Messages of the class syntax psychoscript refuses when the class runs.
 const (
 	staticBlockUnsupported = "Class static blocks are not supported. Assign static fields instead."
@@ -77,6 +80,7 @@ func (c *bytecodeCompiler) compileClass(name string, super Expr, members []Class
 		case members[i].AutoAccessor:
 			c.emitAt(members[i].Sp.Start, Op{Code: OpThrowUnsupported, A: uint32(c.atom(syntaxUnsupported("ClassHeritage")))})
 			return nil
+		case c.Standard:
 		case members[i].Kind == ClassStaticBlock:
 			c.emitAt(members[i].Sp.Start, Op{Code: OpThrowUnsupported, A: uint32(c.atom(staticBlockUnsupported))})
 			return nil
@@ -86,8 +90,9 @@ func (c *bytecodeCompiler) compileClass(name string, super Expr, members []Class
 		}
 	}
 
-	// Sort the members: the constructor, and the instance and static fields
-	// whose first member keys each group's initializer scope.
+	// Sort the members: the constructor, and the instance and static ones an
+	// initializer runs, whose first member keys the initializer's scope.
+	c.initPrivateNames(members)
 	var ctor *FuncExpr
 	var instance, statics []*ClassMember
 	for i := range members {
@@ -96,9 +101,9 @@ func (c *bytecodeCompiler) compileClass(name string, super Expr, members []Class
 		case classErased(m):
 		case m.Kind == ClassMethod && !m.Static && !m.Computed && m.KeyName == "constructor":
 			ctor = m.Method
-		case m.Kind == ClassField && m.Static:
+		case classInitialized(m) && m.Static:
 			statics = append(statics, m)
-		case m.Kind == ClassField:
+		case classInitialized(m):
 			instance = append(instance, m)
 		}
 		if m.Kind == ClassField && m.Computed && !classErased(m) {
@@ -147,7 +152,7 @@ func (c *bytecodeCompiler) compileClass(name string, super Expr, members []Class
 	// member order.
 	for i := range members {
 		m := &members[i]
-		if classErased(m) || m.Method == ctor && ctor != nil {
+		if classErased(m) || m.Kind == ClassStaticBlock || m.Method == ctor && ctor != nil {
 			continue
 		}
 		if err := c.compileClassElement(m); err != nil {
@@ -223,26 +228,46 @@ func (c *bytecodeCompiler) compileClassElement(m *ClassMember) *CompileError {
 		return err
 	}
 	c.emit(Op{Code: OpClosure, A: fnIdx})
+	if m.Private {
+		c.emitGetSym(c.sem.nodeSym[m])
+		c.emit(Op{Code: OpPrivate, Flags: PrivateMethod, B: uint32(flags)})
+		return nil
+	}
 	c.emit(Op{Code: OpDefineMethod, A: key, Flags: flags})
 	return nil
 }
 
-// compileFieldsFn compiles an initializer that defines fields on this, in
-// order, with the scope the analyzer keyed by the first field. Each field is
-// defined as an own data property, as CreateDataPropertyOrThrow does.
-func (c *bytecodeCompiler) compileFieldsFn(fields []*ClassMember, name string, sp Span) (uint32, *CompileError) {
+// compileFieldsFn compiles an initializer for members on this, with the
+// scope the analyzer keyed by the first one. It gives this the private
+// methods and accessors, then defines the fields and runs the static blocks in
+// order. Each public field is defined as an own data property, as
+// CreateDataPropertyOrThrow does.
+func (c *bytecodeCompiler) compileFieldsFn(members []*ClassMember, name string, sp Span) (uint32, *CompileError) {
 	// Open the initializer's function state.
 	f := &fnState{
-		fnScope: c.sem.fnScopeOf[fields[0]],
+		fnScope: c.sem.fnScopeOf[members[0]],
 		stores:  make(map[symID]symStore),
 	}
 	c.fns = append(c.fns, f)
 
-	// Define each field on this: [this, key, value].
-	for _, m := range fields {
+	// Add the private methods, then define each field: [this, key, value].
+	c.emitPrivateMethods(members)
+	for _, m := range members {
+		if m.Kind == ClassStaticBlock {
+			if err := c.compileStaticBlock(m); err != nil {
+				return 0, err
+			}
+			continue
+		}
+		if m.Kind != ClassField {
+			continue
+		}
 		c.emit(Op{Code: OpThis})
 		hint := ""
-		if m.Computed {
+		if m.Private {
+			hint = m.KeyName
+			c.emitGetSym(c.sem.nodeSym[m])
+		} else if m.Computed {
 			c.emitGetSym(c.sem.nodeSym[m])
 		} else {
 			hint = m.KeyName
@@ -259,6 +284,10 @@ func (c *bytecodeCompiler) compileFieldsFn(fields []*ClassMember, name string, s
 			}
 		} else {
 			c.emit(Op{Code: OpUndef})
+		}
+		if m.Private {
+			c.emit(Op{Code: OpPrivate, Flags: PrivateAdd})
+			continue
 		}
 		c.emit(Op{Code: OpDefineClassField})
 		c.emit(Op{Code: OpPop})

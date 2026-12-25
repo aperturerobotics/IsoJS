@@ -190,7 +190,8 @@ type semanticInfo struct {
 }
 
 // analyzeProgram resolves scopes, captures, constant folding, and mutation info for prog.
-func analyzeProgram(prog *ProgramAST) (*semanticInfo, *CompileError) {
+// standard resolves private names, which psychoscript refuses.
+func analyzeProgram(prog *ProgramAST, standard bool) (*semanticInfo, *CompileError) {
 	// Create root program scope and run two-pass declaration + reference analysis.
 	a := &analyzer{
 		info: &semanticInfo{
@@ -205,6 +206,7 @@ func analyzeProgram(prog *ProgramAST) (*semanticInfo, *CompileError) {
 		annexSym:     make(map[*FuncDecl]symID),
 		ts:           prog.TypeScript,
 		esm:          prog.ESM,
+		standard:     standard,
 	}
 
 	// Create the root scope and hoist the program's declarations.
@@ -278,6 +280,8 @@ type analyzer struct {
 	ts bool
 	// esm enables ES module live bindings and export declarations.
 	esm bool
+	// standard resolves private names; see Options.Standard.
+	standard bool
 }
 
 // declareHidden allocates a compiler-internal symbol in scopeID without
@@ -1292,9 +1296,21 @@ func (a *analyzer) ambientClassErr(decls []Stmt) {
 }
 
 func (a *analyzer) visitClassMembers(members []ClassMember, scopeID int, derived bool) {
+	scopeID = a.declarePrivateNames(members, scopeID)
 	instScope, staticScope := -1, -1
 	for i := range members {
+		// An initializer function runs the member's group.
 		m := &members[i]
+		if classInitialized(m) {
+			sc := &instScope
+			if m.Static {
+				sc = &staticScope
+			}
+			if *sc < 0 {
+				*sc = a.pushScope(scopeID, true)
+				a.info.fnScopeOf[m] = *sc
+			}
+		}
 		if m.Kind != ClassField {
 			a.visitClassMember(m, scopeID)
 			if derived && m.Kind == ClassMethod && !m.Static && !m.Computed && m.KeyName == "constructor" && m.Method != nil {
@@ -1311,16 +1327,10 @@ func (a *analyzer) visitClassMembers(members []ClassMember, scopeID int, derived
 			a.info.symbols[id].captured = true
 			a.info.nodeSym[m] = id
 		}
-		sc := &instScope
-		if m.Static {
-			sc = &staticScope
-		}
-		if *sc < 0 {
-			*sc = a.pushScope(scopeID, true)
-			a.info.fnScopeOf[m] = *sc
-		}
-		if m.Value != nil {
-			a.visitExpr(m.Value, *sc)
+		if m.Value != nil && m.Static {
+			a.visitExpr(m.Value, staticScope)
+		} else if m.Value != nil {
+			a.visitExpr(m.Value, instScope)
 		}
 	}
 }
@@ -1337,6 +1347,7 @@ func (a *analyzer) visitClassMember(m *ClassMember, scopeID int) {
 		sScope := a.pushScope(scopeID, true)
 		a.info.fnScopeOf[m.StaticBody] = sScope
 		a.hoistStmts(m.StaticBody.Body, sScope)
+		a.hoistLexical(m.StaticBody.Body, sScope, false)
 		a.hoistAnnexB(m.StaticBody.Body, sScope)
 		for _, st := range m.StaticBody.Body {
 			a.visitStmt(st, sScope)
@@ -1350,6 +1361,10 @@ func (a *analyzer) visitExpr(expr Expr, scopeID int) {
 	}
 	// Resolve identifier references, captures, and nested expressions.
 	switch e := expr.(type) {
+	case *PrivateNameExpr:
+		if sid, ok := a.resolve(scopeID, e.Name); ok {
+			a.info.nodeSym[e] = sid
+		}
 	case *IdentExpr:
 		if sid, ok := a.resolveRef(scopeID, e.Name); ok {
 			a.info.identSym[e] = sid

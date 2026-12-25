@@ -46,19 +46,12 @@ func (s *Session) dynamicFunction(name, keyword string, proto vm.Id) vm.Value {
 
 // runSource compiles src as a module body and returns what it returns.
 func runSource(v *vm.Vm, src string) vm.Res {
-	// Compile the source and load it into the VM.
-	atoms := compiler.NewStrings()
-	prog, cerr := compiler.CompileModule(src, false, atoms)
+	entry, cerr, err := loadSource(v, src, compiler.Options{SyncModule: true})
 	if cerr != nil {
 		return vm.ErrRes(v.SyntaxError(cerr.Message))
 	}
-	entry, err := AppendProgram(v, prog, atoms)
 	if err != nil {
 		return vm.ErrRes(v.Error(err.Error()))
 	}
-
-	// Run its entry closure.
-	obj := vm.NewObj(v.Realm.FunctionProto, vm.ObjClosure)
-	obj.SetClosure(&vm.ClosureData{Proto: entry, Home: vm.NoID})
-	return v.Call(vm.ObjValue(v.Alloc(obj)), vm.UndefValue(), nil)
+	return v.Call(entry, vm.UndefValue(), nil)
 }

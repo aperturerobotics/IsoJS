@@ -16,7 +16,8 @@ func plainMemberTarget(target Expr) (*MemberExpr, bool) {
 
 // emitMemberBase evaluates member m's object and, for a computed member, its
 // key, which OpWriteKey checks against the object and converts to a property
-// key once, as psychoscript's assignment and update do: obj, or obj key.
+// key once, as psychoscript's assignment and update do: obj, or obj key. A
+// private name is a key already.
 // A nullish object fails here, naming the unconverted key, before anything
 // on the right runs.
 func (c *bytecodeCompiler) emitMemberBase(m *MemberExpr) *CompileError {
@@ -30,9 +31,30 @@ func (c *bytecodeCompiler) emitMemberBase(m *MemberExpr) *CompileError {
 	if err := c.compileExpr(m.Property); err != nil {
 		return err
 	}
+	if _, priv := m.Property.(*PrivateNameExpr); priv {
+		return nil
+	}
 	c.pos = m.Sp.Start
 	c.emitMember(Op{Code: OpWriteKey}, m.Object, m.Property)
 	return nil
+}
+
+// emitElemRead reads computed or private member m: obj key -> value.
+func (c *bytecodeCompiler) emitElemRead(m *MemberExpr) {
+	op := Op{Code: OpGetElem}
+	if _, priv := m.Property.(*PrivateNameExpr); priv {
+		op = Op{Code: OpPrivate, Flags: PrivateGet}
+	}
+	c.emitMember(op, m.Object, m.Property)
+}
+
+// emitElemWrite stores to computed or private member m: obj key value -> value.
+func (c *bytecodeCompiler) emitElemWrite(m *MemberExpr) {
+	op := Op{Code: OpSetElem}
+	if _, priv := m.Property.(*PrivateNameExpr); priv {
+		op = Op{Code: OpPrivate, Flags: PrivateSet}
+	}
+	c.emitMember(op, m.Object, m.Property)
 }
 
 // emitMemberRead duplicates the base emitMemberBase left and reads the member
@@ -41,7 +63,7 @@ func (c *bytecodeCompiler) emitMemberRead(m *MemberExpr) {
 	c.pos = m.Sp.Start
 	if m.Computed {
 		c.emit(Op{Code: OpDup2})
-		c.emitMember(Op{Code: OpGetElem}, m.Object, m.Property)
+		c.emitElemRead(m)
 		return
 	}
 	c.emit(Op{Code: OpDup})
@@ -53,7 +75,7 @@ func (c *bytecodeCompiler) emitMemberRead(m *MemberExpr) {
 func (c *bytecodeCompiler) emitMemberWrite(m *MemberExpr) {
 	c.pos = m.Sp.Start
 	if m.Computed {
-		c.emitMember(Op{Code: OpSetElem}, m.Object, m.Property)
+		c.emitElemWrite(m)
 		return
 	}
 	c.emitMember(Op{Code: OpSetProp, A: uint32(c.atom(m.Property.(*IdentExpr).Name))}, m.Object, nil)

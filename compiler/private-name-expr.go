@@ -2,9 +2,9 @@ package compiler
 
 // PrivateNameExpr is the AST node for a private name used as an expression:
 // the key of o.#x or o?.#x, which parse as a computed member, or the left
-// side of #x in o. A class that declares a private member never compiles
-// its body, so only a name declared by a TypeScript declare field reaches
-// the compiler, which refuses it as psychoscript's compiler does.
+// side of #x in o. The analyzer resolves it to its class's hidden binding
+// (see private.go). One with no binding, which a TypeScript declare field
+// declares or psychoscript's language has no use for, is refused.
 type PrivateNameExpr struct {
 	// Sp is the source span of the node.
 	Sp Span

@@ -209,6 +209,10 @@ func translateOp(op compiler.Op, mapAtom func(compiler.Atom) vm.Atom) (vm.Op, er
 
 	// Remap Atom operands carried directly in op.A or op.B.
 	switch op.Code {
+	case compiler.OpPrivate:
+		if op.Flags == compiler.PrivateNew {
+			out.A = uint32(mapAtom(compiler.Atom(op.A)))
+		}
 	case compiler.OpGetProp, compiler.OpGetPropW, compiler.OpSetProp, compiler.OpDelProp,
 		compiler.OpDefineField, compiler.OpDefineMethod, compiler.OpDefineAccessor,
 		compiler.OpGetMethod, compiler.OpGetMethodLocal, compiler.OpGetPropThis, compiler.OpSetPropThis,
@@ -417,6 +421,7 @@ var opCodeTable = map[compiler.OpCode]vm.OpCode{
 	compiler.OpThrowReference:       vm.OpThrowReference,
 	compiler.OpThrowSyntax:          vm.OpThrowSyntax,
 	compiler.OpThrowUnsupported:     vm.OpThrowUnsupported,
+	compiler.OpPrivate:              vm.OpPrivate,
 	compiler.OpThrowConst:           vm.OpThrowConst,
 	compiler.OpForIn:                vm.OpForIn,
 	compiler.OpGetIter:              vm.OpGetIter,

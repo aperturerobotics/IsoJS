@@ -166,13 +166,11 @@ func (s *Session) loadESModule(referrer, specifier string) (*esmRecord, error) {
 	rec := &esmRecord{id: id, exports: exportsID, promise: vm.UndefValue()}
 	s.esmModules[id] = rec
 
-	atoms := compiler.NewStrings()
-	cprog, cerr := compiler.CompileESModule(src.Source, src.TypeScript, atoms)
+	entry, cerr, err := loadSource(v, src.Source, compiler.Options{TypeScript: src.TypeScript, ESModule: true})
 	if cerr != nil {
 		delete(s.esmModules, id)
 		return nil, &JSError{Name: "SyntaxError", Message: cerr.Message}
 	}
-	entryProto, err := AppendProgram(v, cprog, atoms)
 	if err != nil {
 		delete(s.esmModules, id)
 		return nil, err
@@ -183,10 +181,7 @@ func (s *Session) loadESModule(referrer, specifier string) (*esmRecord, error) {
 	v.Define(metaID, v.Atoms.Intern("url"), GoToVM(v, id))
 	importFn := s.newModuleImportHook(id)
 
-	obj := vm.NewObj(v.Realm.FunctionProto, vm.ObjClosure)
-	obj.SetClosure(&vm.ClosureData{Proto: entryProto, Home: vm.NoID})
-	fn := vm.ObjValue(v.Alloc(obj))
-	res := v.Call(fn, vm.UndefValue(), []vm.Value{
+	res := v.Call(entry, vm.UndefValue(), []vm.Value{
 		vm.ObjValue(exportsID),
 		importFn,
 		vm.ObjValue(metaID),

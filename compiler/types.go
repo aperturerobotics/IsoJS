@@ -748,6 +748,9 @@ const (
 	OpThrowSyntax
 	// OpThrowType throws a TypeError with constant message A, for syntax only rejected when it runs.
 	OpThrowType
+	// OpPrivate runs one private member operation, which Flags names; see
+	// PrivateNew and those after it.
+	OpPrivate
 	// OpThrowUnsupported throws a SyntaxError with message atom A for syntax that parses but is unsupported.
 	OpThrowUnsupported
 
@@ -1071,13 +1074,15 @@ func unsupportedAt(what string, offset uint32) *CompileError {
 	}
 }
 
-// privateTarget refuses an assignment or update target that is a private
-// member, which psychoscript's compiler names what.
-func privateTarget(target Expr, what string) *CompileError {
+// privateRefused refuses a member keyed by a private name the program has no
+// binding for, which psychoscript's compiler names what.
+func (c *bytecodeCompiler) privateRefused(target Expr, what string) *CompileError {
 	t := unwrapParens(target)
 	if m, ok := t.(*MemberExpr); ok {
-		if _, priv := m.Property.(*PrivateNameExpr); priv {
-			return unsupportedAt(what, t.Span().Start)
+		if name, priv := m.Property.(*PrivateNameExpr); priv {
+			if _, bound := c.sem.nodeSym[name]; !bound {
+				return unsupportedAt(what, t.Span().Start)
+			}
 		}
 	}
 	return nil

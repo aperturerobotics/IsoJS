@@ -536,9 +536,12 @@ const (
 	// otherwise leaves the stack as it is.
 	OpJumpIfEntries
 	// OpGetElemConcat replaces the receiver on the top with its member keyed
-	// by string constant A + local[B]. It sits last so adding it renumbered
+	// by string constant A + local[B]. It sits here so adding it renumbered
 	// no opcode the run loops' jump tables cover.
 	OpGetElemConcat
+	// OpPrivate runs the private member operation Flags names; see
+	// PrivateNew and those after it.
+	OpPrivate
 )
 
 // Op represents a single decoded bytecode instruction.

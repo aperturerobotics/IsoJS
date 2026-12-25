@@ -136,6 +136,10 @@ Features excluded by design include sloppy mode, `eval`/`new Function`, `with`,
 prototype mutation, `Proxy`/`Reflect`, arbitrary `Symbol()`, weak references,
 ambient runtime I/O, and background timers.
 
+A session created with `DefineGlobalThis` runs standard JavaScript bundles. It
+adds `globalThis`, `Proxy`, `Reflect`, callable `Symbol`, private class
+members, and class static blocks.
+
 ## Attribution & Inspiration
 
 IsoJS can be considered a Go port of [Psychoscript] (Rust). It is inspired by

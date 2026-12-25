@@ -8,9 +8,25 @@ import (
 	"strings"
 )
 
+// Options selects the kind of source CompileWith compiles and the language it
+// accepts. The zero value is a JavaScript program as psychoscript runs it.
+type Options struct {
+	// TypeScript accepts and erases TypeScript syntax.
+	TypeScript bool
+	// SyncModule compiles a module body as CompileModule does.
+	SyncModule bool
+	// ESModule compiles an ES module as CompileESModule does.
+	ESModule bool
+	// Standard compiles the class syntax psychoscript refuses: private
+	// members and static blocks.
+	Standard bool
+	// internal gives a prelude its intrinsics; see CompileInternal.
+	internal bool
+}
+
 // Compile parses and compiles a JavaScript or TypeScript program into bytecode.
 func Compile(source string, typescript bool, atoms *Strings) (*Program, *CompileError) {
-	return compileAs(source, typescript, atoms, false, false, false)
+	return CompileWith(source, atoms, Options{TypeScript: typescript})
 }
 
 // CompileESModule parses and compiles a JavaScript or TypeScript ES module into
@@ -18,7 +34,7 @@ func Compile(source string, typescript bool, atoms *Strings) (*Program, *Compile
 // importMeta), supports top-level await, live import/export bindings,
 // re-exports, and import.meta.
 func CompileESModule(source string, typescript bool, atoms *Strings) (*Program, *CompileError) {
-	return compileAs(source, typescript, atoms, false, false, true)
+	return CompileWith(source, atoms, Options{TypeScript: typescript, ESModule: true})
 }
 
 // CheckSourceSize refuses source longer than maxBytes with psychoscript's
@@ -38,17 +54,22 @@ func CheckSourceSize(source string, maxBytes int) *CompileError {
 // CompileModule compiles a synchronous named module where top-level return yields
 // the module value directly and top-level await / for-await are rejected.
 func CompileModule(source string, typescript bool, atoms *Strings) (*Program, *CompileError) {
-	return compileAs(source, typescript, atoms, false, true, false)
+	return CompileWith(source, atoms, Options{TypeScript: typescript, SyncModule: true})
 }
 
 // CompileInternal compiles an internal runtime prelude where $Call and $ArraySet
 // lower directly to bytecode call/element-store sequences. Its top level is
 // synchronous, so the entry's return value is what the prelude returns.
 func CompileInternal(source string, atoms *Strings) (*Program, *CompileError) {
-	return compileAs(source, false, atoms, true, true, false)
+	return CompileWith(source, atoms, Options{SyncModule: true, internal: true})
 }
 
-func compileAs(source string, typescript bool, atoms *Strings, internal, syncModule, esm bool) (*Program, *CompileError) {
+// CompileWith parses and compiles source as opt says, interning its names in
+// atoms.
+func CompileWith(source string, atoms *Strings, opt Options) (*Program, *CompileError) {
+	// The front end reads these two throughout.
+	typescript, syncModule := opt.TypeScript, opt.SyncModule
+
 	// Refuse source nested past MaxCompileLevels unparsed, as psychoscript's
 	// compile entry does (run.rs 503-515). A bound never exceeds the byte
 	// length, so only longer sources are scanned.
@@ -71,7 +92,7 @@ func compileAs(source string, typescript bool, atoms *Strings, internal, syncMod
 	}
 
 	// Parse source into AST.
-	p := newParser(source, typescript, syncModule, esm)
+	p := newParser(source, typescript, syncModule, opt.ESModule)
 	ast, err := p.parseProgram()
 	if err != nil {
 		return nil, p.flowError(p.awaitBindingFirst(err))
@@ -125,7 +146,7 @@ func compileAs(source string, typescript bool, atoms *Strings, internal, syncMod
 
 	// Run semantic scope, capture, and constant-folding analysis.
 	// A repeated private name comes after the parser's semantic errors too.
-	sem, err := analyzeProgram(ast)
+	sem, err := analyzeProgram(ast, opt.Standard)
 	if err != nil && err == ast.PrivateDup && p.semanticErr != nil {
 		return nil, p.semanticErr
 	}
@@ -134,7 +155,7 @@ func compileAs(source string, typescript bool, atoms *Strings, internal, syncMod
 	}
 
 	// Emit bytecode for the program and all nested prototypes.
-	c := newBytecodeCompiler(source, sem, atoms, typescript, internal, syncModule, esm)
+	c := newBytecodeCompiler(source, sem, atoms, opt)
 
 	// The compiler finds the jumps with no target, which oxc's semantic
 	// pass reports in source order with the parser's semantic errors.
@@ -233,13 +254,10 @@ type fnState struct {
 }
 
 type bytecodeCompiler struct {
+	Options
 	source           string
 	sem              *semanticInfo
 	atoms            *Strings
-	typescript       bool
-	internal         bool
-	syncModule       bool
-	esm              bool
 	pos              uint32
 	protos           []*FuncProto
 	consts           []Value
@@ -262,19 +280,16 @@ type bytecodeCompiler struct {
 	lastHome bool
 }
 
-func newBytecodeCompiler(source string, sem *semanticInfo, atoms *Strings, typescript, internal, syncModule, esm bool) *bytecodeCompiler {
+func newBytecodeCompiler(source string, sem *semanticInfo, atoms *Strings, opt Options) *bytecodeCompiler {
 	// Initialize compiler tables and constant deduplication maps.
 	return &bytecodeCompiler{
-		source:     source,
-		sem:        sem,
-		atoms:      atoms,
-		typescript: typescript,
-		internal:   internal,
-		syncModule: syncModule,
-		esm:        esm,
-		numConsts:  make(map[uint64]uint32),
-		strConsts:  make(map[string]uint32),
-		globalOf:   make(map[Atom]uint32),
+		Options:   opt,
+		source:    source,
+		sem:       sem,
+		atoms:     atoms,
+		numConsts: make(map[uint64]uint32),
+		strConsts: make(map[string]uint32),
+		globalOf:  make(map[Atom]uint32),
 	}
 }
 
@@ -1254,11 +1269,11 @@ func (c *bytecodeCompiler) compileProgram(prog *ProgramAST) *CompileError {
 	f := &fnState{
 		fnScope: rootScope,
 		stores:  make(map[symID]symStore),
-		isAsync: !c.syncModule,
+		isAsync: !c.SyncModule,
 	}
 	c.fns = append(c.fns, f)
 	nParams := uint32(0)
-	if c.esm {
+	if c.ESModule {
 		// Reserve parameter slots 0, 1, 2 for (%exports, %import, %meta) and
 		// box them into cells so nested closures and getters can capture them.
 		nParams = 3
@@ -1282,7 +1297,7 @@ func (c *bytecodeCompiler) compileProgram(prog *ProgramAST) *CompileError {
 	// Start the top-level bindings, load the imports into theirs, then
 	// compile the top-level statements.
 	c.initHoistedLexicals(prog.Body)
-	if c.esm {
+	if c.ESModule {
 		if err := c.hoistESMFuncs(prog.Body); err != nil {
 			return err
 		}
@@ -1291,7 +1306,7 @@ func (c *bytecodeCompiler) compileProgram(prog *ProgramAST) *CompileError {
 	if err := c.emitImports(prog.Body); err != nil {
 		return err
 	}
-	if c.esm {
+	if c.ESModule {
 		c.emitESMReexports(prog.Body)
 	}
 	if err := c.compileProgramBody(prog.Body); err != nil {
@@ -1306,7 +1321,7 @@ func (c *bytecodeCompiler) compileProgram(prog *ProgramAST) *CompileError {
 	// Finish the code and build the program prototype.
 	icLen := finishCode(f.code)
 	var ic Ic
-	if !c.syncModule {
+	if !c.SyncModule {
 		ic = NewIc(int(icLen))
 	}
 	progProto := &FuncProto{
@@ -1317,9 +1332,9 @@ func (c *bytecodeCompiler) compileProgram(prog *ProgramAST) *CompileError {
 		NParams:       nParams,
 		NLocals:       f.nlocals,
 		SourceTag:     ProgramSourceTag,
-		IsAsync:       !c.syncModule,
-		IsProgram:     !c.syncModule,
-		IsModuleEntry: c.syncModule,
+		IsAsync:       !c.SyncModule,
+		IsProgram:     !c.SyncModule,
+		IsModuleEntry: c.SyncModule,
 	}
 
 	// Insert program prototype at index 0 and shift all OpClosure indices by +1.
@@ -1721,10 +1736,10 @@ func (c *bytecodeCompiler) compileProgramBody(stmts []Stmt) *CompileError {
 	// Find the last runtime statement; with none, or in a module entry, the
 	// body compiles as any other.
 	last := len(stmts) - 1
-	for c.typescript && last >= 0 && erasedStmt(stmts[last]) {
+	for c.TypeScript && last >= 0 && erasedStmt(stmts[last]) {
 		last--
 	}
-	if last < 0 || c.syncModule || c.esm {
+	if last < 0 || c.SyncModule || c.ESModule {
 		return c.compileStmtBody(stmts)
 	}
 	es, ok := stmts[last].(*ExprStmt)
@@ -1763,7 +1778,7 @@ func erasedStmt(st Stmt) bool {
 // compileStmtBody compiles stmts whose hoisted lexical bindings have
 // started: their function declarations first, then the rest in order.
 func (c *bytecodeCompiler) compileStmtBody(stmts []Stmt) *CompileError {
-	if !c.esm || len(c.fns) > 1 {
+	if !c.ESModule || len(c.fns) > 1 {
 		for _, st := range stmts {
 			if fd, ok := st.(*FuncDecl); ok && !fd.Declare {
 				if err := c.compileFuncDecl(fd); err != nil {
@@ -2001,7 +2016,7 @@ func (c *bytecodeCompiler) emitESMReexports(stmts []Stmt) {
 // phased declaration is refused at its start when it is reached, as
 // psychoscript does (compiler.rs 1948-1950).
 func (c *bytecodeCompiler) emitImports(stmts []Stmt) *CompileError {
-	if c.esm {
+	if c.ESModule {
 		loaded := make(map[string]bool)
 		for _, st := range stmts {
 			d, ok := st.(*ImportDecl)
@@ -2074,7 +2089,7 @@ const (
 func (c *bytecodeCompiler) emitImportCall(pos uint32, source string, kind uint32, name string) {
 	// Push the hook, an undefined this, the specifier, the kind and a named
 	// import's export name, then call the hook.
-	if c.esm {
+	if c.ESModule {
 		c.emitGetSym(c.sem.esmImportSym)
 	} else {
 		c.emit(Op{Code: OpGetGlobal, A: c.globalIdx(importGlobal)})
@@ -2094,7 +2109,7 @@ func (c *bytecodeCompiler) emitImportCall(pos uint32, source string, kind uint32
 // to a string, then the options, evaluated and dropped.
 func (c *bytecodeCompiler) compileImportCall(e *ImportCallExpr) *CompileError {
 	// Push the hook, an undefined this and the specifier.
-	if c.esm {
+	if c.ESModule {
 		c.emitGetSym(c.sem.esmImportSym)
 	} else {
 		c.emit(Op{Code: OpGetGlobal, A: c.globalIdx(importGlobal)})
@@ -3613,7 +3628,7 @@ func (c *bytecodeCompiler) assignTarget(target Expr) *CompileError {
 // A super member there compiles to a throw, as psychoscript's super_target
 // does; a plain assignment to one is supported.
 func (c *bytecodeCompiler) assignPatternTarget(target Expr) *CompileError {
-	if err := privateTarget(target, "This assignment target"); err != nil {
+	if err := c.privateRefused(target, "This assignment target"); err != nil {
 		return err
 	}
 	if m, ok := unwrapParens(target).(*MemberExpr); ok {
@@ -3675,7 +3690,7 @@ func (c *bytecodeCompiler) assignTargetAt(target Expr) *CompileError {
 				return err
 			}
 			c.emit(Op{Code: OpGetLocal, A: valSlot})
-			c.emitMember(Op{Code: OpSetElem}, t.Object, t.Property)
+			c.emitElemWrite(t)
 		} else {
 			id := t.Property.(*IdentExpr)
 			c.emit(Op{Code: OpGetLocal, A: valSlot})
@@ -3842,11 +3857,13 @@ func (c *bytecodeCompiler) compileExprAt(expr Expr) *CompileError {
 		c.markHome()
 		c.emit(Op{Code: OpHome})
 	case *PrivateNameExpr:
-		// Only a TypeScript declare field's name gets here (see
-		// PrivateNameExpr); psychoscript refuses the member it keys.
-		return unsupportedAt("Private fields", e.Use)
+		sid, ok := c.sem.nodeSym[e]
+		if !ok {
+			return unsupportedAt("Private fields", e.Use)
+		}
+		c.emitGetSym(sid)
 	case *MetaPropExpr:
-		if c.esm && e.Meta == "import" && e.Prop == "meta" {
+		if c.ESModule && e.Meta == "import" && e.Prop == "meta" {
 			c.emitGetSym(c.sem.esmMetaSym)
 			return nil
 		}
@@ -3990,7 +4007,7 @@ func (c *bytecodeCompiler) compileTaggedTemplate(t *TaggedTemplateExpr) *Compile
 func (c *bytecodeCompiler) emitTagCallee(tag Expr) *CompileError {
 	// Read a member tag as a method of its object.
 	if m, ok := unwrapParens(tag).(*MemberExpr); ok && !m.Optional {
-		if err := privateTarget(m, "Private fields"); err != nil {
+		if err := c.privateRefused(m, "Private fields"); err != nil {
 			return err
 		}
 		if _, isSuper := unwrapParens(m.Object).(*SuperExpr); isSuper {
@@ -4004,7 +4021,7 @@ func (c *bytecodeCompiler) emitTagCallee(tag Expr) *CompileError {
 			if err := c.compileExpr(m.Property); err != nil {
 				return err
 			}
-			c.emitMember(Op{Code: OpGetElem}, m.Object, m.Property)
+			c.emitElemRead(m)
 			c.emit(Op{Code: OpSwap})
 			return nil
 		}
@@ -4314,7 +4331,7 @@ func (c *bytecodeCompiler) compileUpdateAs(u *UpdateExpr, prefix bool) *CompileE
 	if err := CheckAssignmentAt(u.Arg, u.Sp.Start); err != nil {
 		return err
 	}
-	if err := privateTarget(u.Arg, "This update target"); err != nil {
+	if err := c.privateRefused(u.Arg, "This update target"); err != nil {
 		return err
 	}
 
@@ -4401,12 +4418,17 @@ func (c *bytecodeCompiler) compileBinary(b *BinaryExpr) *CompileError {
 		return nil
 	}
 
-	// Emit operands and corresponding binary opcode.
+	// Emit operands and corresponding binary opcode. A private name on the
+	// left tests the object for that member.
 	if err := c.compileExpr(b.Left); err != nil {
 		return err
 	}
 	if err := c.compileExpr(b.Right); err != nil {
 		return err
+	}
+	if _, priv := b.Left.(*PrivateNameExpr); priv {
+		c.emit(Op{Code: OpPrivate, Flags: PrivateHas})
+		return nil
 	}
 	c.emit(Op{Code: opCode})
 	return nil
@@ -4525,7 +4547,7 @@ func (c *bytecodeCompiler) compileAssign(a *AssignExpr) *CompileError {
 	if err := CheckAssignmentAt(a.Left, a.Sp.Start); err != nil {
 		return err
 	}
-	if err := privateTarget(a.Left, "This assignment target"); err != nil {
+	if err := c.privateRefused(a.Left, "This assignment target"); err != nil {
 		return err
 	}
 	if m, ok := superMemberTarget(a.Left); ok {
@@ -4578,7 +4600,7 @@ func (c *bytecodeCompiler) compileAssign(a *AssignExpr) *CompileError {
 func (c *bytecodeCompiler) compileMember(m *MemberExpr, forOpt bool) *CompileError {
 	// Emit property or element read, recording site metadata and supporting super.
 	// A private member is refused at its start, before its object.
-	if err := privateTarget(m, "Private fields"); err != nil {
+	if err := c.privateRefused(m, "Private fields"); err != nil {
 		return err
 	}
 	if _, isSuper := unwrapParens(m.Object).(*SuperExpr); isSuper {
@@ -4612,7 +4634,7 @@ func (c *bytecodeCompiler) compileMember(m *MemberExpr, forOpt bool) *CompileErr
 		if err := c.compileExpr(m.Property); err != nil {
 			return err
 		}
-		c.emitMember(Op{Code: OpGetElem}, m.Object, m.Property)
+		c.emitElemRead(m)
 	} else {
 		id := m.Property.(*IdentExpr)
 		c.emitMember(Op{Code: OpGetProp, A: uint32(c.atom(id.Name))}, m.Object, nil)
@@ -4686,7 +4708,7 @@ func (c *bytecodeCompiler) compileCall(call *CallExpr) *CompileError {
 	// Method call: obj.method(...args), or obj?.method(...args), which
 	// short-circuits on a nullish obj.
 	if m, ok := unwrapParens(call.Callee).(*MemberExpr); ok {
-		if err := privateTarget(m, "Private fields"); err != nil {
+		if err := c.privateRefused(m, "Private fields"); err != nil {
 			return err
 		}
 		if err := c.compileExpr(m.Object); err != nil {
@@ -4700,7 +4722,7 @@ func (c *bytecodeCompiler) compileCall(call *CallExpr) *CompileError {
 			if err := c.compileExpr(m.Property); err != nil {
 				return err
 			}
-			c.emitMember(Op{Code: OpGetElem}, m.Object, m.Property)
+			c.emitElemRead(m)
 			c.emit(Op{Code: OpSwap})
 		} else {
 			// GetMethod leaves the method under its receiver in one step.

@@ -55,13 +55,11 @@ func fromAsync(v *vm.Vm, this vm.Value, args []vm.Value, callee vm.Id) (vm.Value
 		if cerr != nil {
 			return vm.UndefValue(), v.ThrowTypeError("Array.fromAsync is not available.")
 		}
-		entry, err := AppendProgram(v, prog, atoms)
+		entry, err := loadEntry(v, prog, atoms)
 		if err != nil {
 			return vm.UndefValue(), v.ThrowTypeError("Array.fromAsync is not available.")
 		}
-		obj := vm.NewObj(v.Realm.FunctionProto, vm.ObjClosure)
-		obj.SetClosure(&vm.ClosureData{Proto: entry, Home: vm.NoID})
-		r := v.Call(vm.ObjValue(v.Alloc(obj)), vm.UndefValue(), nil)
+		r := v.Call(entry, vm.UndefValue(), nil)
 		if r.IsErr {
 			return vm.UndefValue(), v.Throw(r.Err)
 		}

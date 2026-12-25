@@ -168,25 +168,18 @@ func (s *Session) NewAsyncFunc(name string, fn func(ctx context.Context, args []
 // without wrapping it in REPL scaffolding. Safe to call re-entrantly from a
 // native host function (such as __eval_cell_module during rlm.act).
 func (s *Session) EvalModule(source string) (vm.Value, error) {
-	// Compile the module source, reporting syntax errors as JSError.
-	atoms := compiler.NewStrings()
-	cprog, cerr := compiler.Compile(source, false, atoms)
+	// Load the module source, reporting syntax errors as JSError.
+	entry, cerr, err := loadSource(s.vm, source, compiler.Options{})
 	if cerr != nil {
 		return vm.UndefValue(), &JSError{Name: "SyntaxError", Message: cerr.Message}
 	}
-
-	// Append the compiled program to the VM.
-	entryProto, err := AppendProgram(s.vm, cprog, atoms)
 	if err != nil {
 		return vm.UndefValue(), err
 	}
 
 	// Run the entry closure and convert a thrown error. A fatal stop (timeout,
 	// heap or step cap) throws no error object; report its message.
-	obj := vm.NewObj(s.vm.Realm.FunctionProto, vm.ObjClosure)
-	obj.SetClosure(&vm.ClosureData{Proto: entryProto, Home: vm.NoID})
-	fn := vm.ObjValue(s.vm.Alloc(obj))
-	res := s.vm.Call(fn, vm.UndefValue(), nil)
+	res := s.vm.Call(entry, vm.UndefValue(), nil)
 	if res.IsErr {
 		if f := s.vm.Fatal; f != nil {
 			return vm.UndefValue(), &JSError{Message: f.Message}
@@ -308,15 +301,16 @@ func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, err
 	// expression form fails to compile.
 	declared := compiler.TopLevelNames(trimmed)
 	wrapped, isExpr := wrapREPLSource(trimmed, declared)
-	atoms := compiler.NewStrings()
-	cprog, cerr := compiler.Compile(wrapped, false, atoms)
+	entry, cerr, err := loadSource(s.vm, wrapped, compiler.Options{})
 	if cerr != nil && isExpr {
 		wrapped = wrapREPLStatements(trimmed, declared)
-		atoms = compiler.NewStrings()
-		cprog, cerr = compiler.Compile(wrapped, false, atoms)
+		entry, cerr, err = loadSource(s.vm, wrapped, compiler.Options{})
 	}
 	if cerr != nil {
 		return vm.UndefValue(), &JSError{Name: "SyntaxError", Message: cerr.Message}
+	}
+	if err != nil {
+		return vm.UndefValue(), err
 	}
 
 	// Install the context's interrupt watcher while the program runs.
@@ -349,16 +343,12 @@ func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, err
 		s.vm.ClearInterrupt()
 	}()
 
-	// Append and call the compiled program, converting a thrown error, then
-	// drive its result promise to completion. The entry's result is the only
-	// value kept across a call into the VM, and RunJobsUntil roots it, so
-	// the run may collect.
-	entryProto, err := AppendProgram(s.vm, cprog, atoms)
-	if err != nil {
-		return vm.UndefValue(), err
-	}
+	// Call the program, converting a thrown error, then drive its result
+	// promise to completion. The entry's result is the only value kept
+	// across a call into the VM, and RunJobsUntil roots it, so the run may
+	// collect.
 	var val vm.Value
-	s.vm.HostSafe(func() { val, err = s.runEntry(ctx, entryProto) })
+	s.vm.HostSafe(func() { val, err = s.runEntry(ctx, entry) })
 	if err != nil {
 		return vm.UndefValue(), err
 	}
@@ -384,11 +374,9 @@ func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, err
 
 // runEntry calls the compiled REPL entry and drives its result promise.
 // A fatal stop throws no error object, so its message is reported instead.
-func (s *Session) runEntry(ctx context.Context, entryProto *vm.FuncProto) (vm.Value, error) {
+func (s *Session) runEntry(ctx context.Context, entry vm.Value) (vm.Value, error) {
 	// Call the entry closure, converting a thrown error.
-	obj := vm.NewObj(s.vm.Realm.FunctionProto, vm.ObjClosure)
-	obj.SetClosure(&vm.ClosureData{Proto: entryProto, Home: vm.NoID})
-	res := s.vm.Call(vm.ObjValue(s.vm.Alloc(obj)), vm.UndefValue(), nil)
+	res := s.vm.Call(entry, vm.UndefValue(), nil)
 	if res.IsErr {
 		if f := s.vm.Fatal; f != nil {
 			return vm.UndefValue(), &JSError{Message: f.Message}
