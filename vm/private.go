@@ -100,8 +100,17 @@ func (v *Vm) definePrivateMethod(flags uint8) {
 	v.defineOwn(name.Obj(), key, fn, 0)
 }
 
-// addPrivate adds private member name to obj, which must not have it yet.
+// addPrivate adds private member name to obj, which must be an object that
+// does not have it yet. A native parent constructor can give super() a
+// primitive, which the member's table cannot hold.
 func (v *Vm) addPrivate(obj, name, val Value) *Value {
+	// Refuse a primitive.
+	if obj.Kind != KindObj {
+		e := v.TypeError(fmt.Sprintf("Cannot define private member %s on %s", v.privateText(name), v.DescribeValue(obj)))
+		return &e
+	}
+
+	// Add the member once.
 	t, key := v.Heap.Get(name.Obj()).Table(), v.MapKey(obj)
 	if t.Has(key) {
 		e := v.TypeError(fmt.Sprintf("Cannot initialize %s twice on the same object", v.privateText(name)))

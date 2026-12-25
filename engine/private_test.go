@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/aperturerobotics/isojs/engine"
+	"github.com/aperturerobotics/isojs/vm"
 )
 
 // TestPrivateMembers runs private members and static blocks in a session with
@@ -86,6 +87,24 @@ func TestPrivateMembersRefused(t *testing.T) {
 		_, err := engine.NewSession(io.Discard).Eval(code)
 		if err == nil || !strings.Contains(err.Error(), "not supported") {
 			t.Fatalf("%s: got %v", code, err)
+		}
+	}
+}
+
+// TestPrivateMemberOnPrimitive checks that a private member is refused on the
+// primitive a native parent constructor gives super().
+func TestPrivateMemberOnPrimitive(t *testing.T) {
+	s := extendedSession()
+	f := s.RegisterNative("Prim", func(*vm.Vm, vm.Value, []vm.Value) vm.Res { return vm.Ok(vm.NumValue(1 << 40)) })
+	s.VM().Obj(f.Obj()).Flags |= vm.FlagConstructor
+	s.SetGlobal("Prim", f)
+	for _, member := range []string{"#x = 1", "#m() {}", "get #g() { return 1 }"} {
+		val, err := s.EvalProgram(`(() => { try { new (class extends Prim { ` + member + ` })(); return 'no error' } catch (e) { return e.name } })()`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := s.VM().Text(val.Str()); got != "TypeError" {
+			t.Errorf("%s: got %s", member, got)
 		}
 	}
 }
