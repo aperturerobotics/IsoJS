@@ -79,7 +79,7 @@ var markDecided = map[string]string{
 	"RoundtripEvery": "number",
 	"ResumableRun":   "flag",
 	"bigints":        "weak: pruned after each mark by dropDeadInterns",
-	"BigIntStore":    "weak through WeakInterner",
+	"bigKeyBuf":      "bytes",
 	"HeapMeter":      "byte counts",
 	"Slice":          "times",
 	"driveUntil":     "root",

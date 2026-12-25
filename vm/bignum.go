@@ -46,6 +46,15 @@ func (b BigNum) Int() *big.Int {
 	return big.NewInt(b.small)
 }
 
+// read returns b as a *big.Int the caller must not modify: b's own when it
+// has one, and otherwise scratch set to b.
+func (b BigNum) read(scratch *big.Int) *big.Int {
+	if b.large != nil {
+		return b.large
+	}
+	return scratch.SetInt64(b.small)
+}
+
 // Int64 returns b and whether it fits in an int64 exactly.
 func (b BigNum) Int64() (int64, bool) {
 	if b.large != nil {
@@ -81,7 +90,8 @@ func (b BigNum) Cmp(o BigNum) int {
 			return 0
 		}
 	}
-	return b.Int().Cmp(o.Int())
+	var x, y big.Int
+	return b.read(&x).Cmp(o.read(&y))
 }
 
 // Low64 returns the low 64 bits of b in two's complement, as BigInt64Array and

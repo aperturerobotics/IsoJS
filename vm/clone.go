@@ -92,7 +92,7 @@ func (v *Vm) checkTemplate() {
 		panic("vm: Clone of a VM with a loaded program")
 	case v.Jobs.Len() != 0 || len(v.Inbox) != 0 || len(v.Coroutines) != 0:
 		panic("vm: Clone of a VM with pending work")
-	case len(v.bigints) != 0 || v.BigIntStore != nil:
+	case len(v.bigints) != 0:
 		panic("vm: Clone of a VM holding BigInts")
 	}
 }

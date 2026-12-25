@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math"
 	"math/big"
@@ -447,10 +448,11 @@ type Vm struct {
 	ResumableRun bool
 
 	// bigints interns heap BigInt objects, every one wider than an int64, by
-	// decimal text.
+	// bigKey. It holds them weakly: the mark does not reach through it, and
+	// dropDeadInterns prunes it before the sweep.
 	bigints map[string]Id
-	// BigIntStore holds the BigInt interning table owned by builtins/bigint.
-	BigIntStore any
+	// bigKeyBuf is the buffer bigKey builds each lookup's key in.
+	bigKeyBuf []byte
 	// HeapMeter tracks allocation against Limits.MaxHeapBytes, if set.
 	HeapMeter *HeapMeter
 	// caps are the object, string and array length caps Limits resolve to.
@@ -738,7 +740,24 @@ func (v *Vm) Load(program *Program) {
 	v.GlobalNames = program.Globals
 }
 
-// bigVal returns the interned BigInt value for n: each distinct value has one object.
+// bigKey returns the key bigints holds n under, its sign and then its words,
+// in a buffer the next call reuses.
+func (v *Vm) bigKey(n *big.Int) []byte {
+	key := append(v.bigKeyBuf[:0], byte(n.Sign()))
+	for _, w := range n.Bits() {
+		key = binary.LittleEndian.AppendUint64(key, uint64(w))
+	}
+	if cap(key) <= maxBigKeyBuf {
+		v.bigKeyBuf = key
+	}
+	return key
+}
+
+// maxBigKeyBuf is the largest key buffer a VM keeps.
+const maxBigKeyBuf = 4096
+
+// bigVal returns the interned BigInt value for n: each distinct value has
+// one object. The object may keep n itself, so nothing may change n later.
 func (v *Vm) bigVal(n *big.Int) Value {
 	// A nil BigInt is zero. A value in the inline range is stored in the
 	// Value itself, as BigVal and builtins/bigint store it, so a small
@@ -750,15 +769,19 @@ func (v *Vm) bigVal(n *big.Int) Value {
 		return v.bigInt64(n.Int64())
 	}
 
-	// A value already interned returns its existing object.
-	key := n.String()
-	if id, ok := v.bigints[key]; ok {
+	// A value already interned returns its existing object. A new one past
+	// 128 bits charges its words, as psychoscript charges its large form.
+	key := v.bigKey(n)
+	if id, ok := v.bigints[string(key)]; ok {
 		return BigValue(id)
 	}
+	if n.BitLen() > 127 {
+		v.chargeHeap(8 * uint64(len(n.Bits())))
+	}
 	obj := NewObj(NoID, ObjBigInt)
-	obj.SetBigInt(new(big.Int).Set(n))
+	obj.SetBigInt(n)
 	id := v.Alloc(obj)
-	v.bigints[key] = id
+	v.bigints[string(key)] = id
 	return BigValue(id)
 }
 
@@ -1222,6 +1245,28 @@ func (v *Vm) ASCIIStr(s string) StrID {
 	return v.Atoms.allocASCII(s)
 }
 
+// SliceVal returns units [start, end) of non-ASCII string id as a string
+// value that shares id's text, or ok false when the caller should copy the
+// range. It keeps the units of the result at hand, since what a program
+// slices off a long text it reads next.
+func (v *Vm) SliceVal(id StrID, start, end int) (val Value, ok bool) {
+	// Take the shared range, if sharing is worth it.
+	text, units, ok := v.Atoms.sliceShared(id, start, end)
+	if !ok {
+		return Value{}, false
+	}
+
+	// Store it with its measured form, and cache its units.
+	ascii := len(text) == len(units)
+	out := v.pairedStr(text)
+	e := v.Atoms.bufs.At(int(out))
+	e.ascii, e.units = ascii, uint32(len(units))+1
+	if !ascii {
+		v.Atoms.lastUnits = unitsCache{units: units, id: out}
+	}
+	return StrValue(out), true
+}
+
 // ASCIIBytesVal is ASCIIStringVal for text b that the caller built in its
 // own buffer, such as a formatted number: the text is copied into the
 // string table's shared text block, so it costs no allocation of its own,
@@ -1245,28 +1290,6 @@ func (v *Vm) ASCIIBytesVal(b []byte) Value {
 // BytesVal allocates a string value with a copy of VM text b, which the
 // caller may reuse after. Text of up to shortTextMax bytes without a lone
 // surrogate mark is copied into the string table's text block, ASCII text
-// SliceVal returns units [start, end) of non-ASCII string id as a string
-// value that shares id's text, or ok false when the caller should copy the
-// range. It keeps the units of the result at hand, since what a program
-// slices off a long text it reads next.
-func (v *Vm) SliceVal(id StrID, start, end int) (val Value, ok bool) {
-	// Take the shared range, if sharing is worth it.
-	text, units, ok := v.Atoms.sliceShared(id, start, end)
-	if !ok {
-		return Value{}, false
-	}
-
-	// Store it with its measured form, and cache its units.
-	ascii := len(text) == len(units)
-	out := v.pairedStr(text)
-	e := v.Atoms.bufs.At(int(out))
-	e.ascii, e.units = ascii, uint32(len(units))+1
-	if !ascii {
-		v.Atoms.lastUnits = unitsCache{units: units, id: out}
-	}
-	return StrValue(out), true
-}
-
 // recorded as measured as ASCIIBytesVal records it, so a builtin that
 // builds a short result in a stack buffer allocates nothing of its own.
 // Longer text, or text whose marks need pairing, takes a copy of its own.

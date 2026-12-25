@@ -778,8 +778,8 @@ func (v *Vm) BigOf(val Value) BigNum {
 	if n, ok := InlineBig(val); ok {
 		return BigSmall(n)
 	}
-	if o := v.Obj(val.Obj()); o != nil {
-		return Big(o.BigInt())
+	if o := v.Obj(val.Obj()); o != nil && o.BigInt() != nil {
+		return BigNum{large: o.BigInt()}
 	}
 	return BigNum{}
 }
@@ -1029,7 +1029,7 @@ func (v *Vm) BigVal(b BigNum) Value {
 	if n, ok := b.Int64(); ok {
 		return BigInt64Value(n)
 	}
-	return v.bigVal(b.Int())
+	return v.bigVal(b.large)
 }
 
 // BigInline marks a BigInt Value whose payload is inline rather than a heap

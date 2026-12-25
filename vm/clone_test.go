@@ -20,7 +20,7 @@ var cloneDecided = []string{
 	"Host", "Limits", "caps", "Start", "budget", "budgetStart", "DateClock", "cpu",
 	"Fatal", "Outcome", "fastOut", "nativeDepth", "reads", "runDepth", "closureRuns", "inlineConvert", "walk", "walkAt", "keyAt", "enumKeys", "forInSpare", "entriesSpare", "indexAccessors", "accessorKeys", "CharStrs", "CharVals", "elemRead", "Rng",
 	"SuspendWanted", "Suspended", "interrupted", "RoundtripEvery",
-	"ResumableRun", "bigints", "BigIntStore", "HeapMeter", "Slice",
+	"ResumableRun", "bigints", "bigKeyBuf", "HeapMeter", "Slice",
 	"driveUntil", "held", "extraRoots", "gc", "getterRead", "superRead", "superReadBase",
 }
 

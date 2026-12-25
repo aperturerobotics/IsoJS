@@ -797,7 +797,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 	v.bigints = make(map[string]Id)
 	for i := range objs {
 		if o := &objs[i]; o.Kind == ObjBigInt && o.BigInt() != nil {
-			key := o.BigInt().String()
+			key := string(v.bigKey(o.BigInt()))
 			if _, seen := v.bigints[key]; !seen {
 				v.bigints[key] = Id(i)
 			}

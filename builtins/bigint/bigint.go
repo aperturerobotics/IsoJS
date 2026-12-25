@@ -1,10 +1,9 @@
 // Package bigint implements arbitrary-precision JavaScript BigInt values,
-// inline/heap interning, operators, comparisons, and the BigInt global.
+// conversions, wrapping, and the BigInt global.
 package bigint
 
 import (
 	"fmt"
-	"hash/fnv"
 	"math"
 	"math/big"
 	"strings"
@@ -14,8 +13,8 @@ import (
 )
 
 const (
-	// MaxBigIntBits is the maximum magnitude bit width of a BigInt: [-2^MaxBigIntBits, 2^MaxBigIntBits).
-	MaxBigIntBits = (1 << 20) - 64
+	// MaxBigIntBits is the VM's bound on a BigInt's magnitude.
+	MaxBigIntBits = vm.MaxBigIntBits
 
 	// TooBig is the RangeError message when a BigInt exceeds MaxBigIntBits.
 	TooBig = "Maximum BigInt size exceeded"
@@ -23,197 +22,9 @@ const (
 
 var (
 	bigOne = big.NewInt(1)
-	// int128Min = -2^127, int128Max = 2^127 - 1.
-	int128Min = new(big.Int).Neg(new(big.Int).Lsh(bigOne, 127))
-	int128Max = new(big.Int).Sub(new(big.Int).Lsh(bigOne, 127), bigOne)
 	// maxDecimalDigits is the digit count beyond which a decimal integer always exceeds MaxBigIntBits.
 	maxDecimalDigits = int(math.Ceil(float64(MaxBigIntBits)*math.Log10(2))) + 1
 )
-
-// Fits reports whether n lies in [-2^MaxBigIntBits, 2^MaxBigIntBits).
-func Fits(n *big.Int) bool {
-	// Accept bit lengths up to MaxBigIntBits, plus the exact lower bound -2^MaxBigIntBits.
-	bits := n.BitLen()
-	if bits <= MaxBigIntBits {
-		return true
-	}
-	return n.Sign() < 0 && bits == MaxBigIntBits+1 && n.TrailingZeroBits() == MaxBigIntBits
-}
-
-// BigNumKind tags whether a heap BigInt is stored as a 128-bit pair or a *big.Int.
-type BigNumKind uint8
-
-const (
-	// BigNumSmall stores a signed 128-bit integer in two 64-bit words.
-	BigNumSmall BigNumKind = iota
-	// BigNumLarge stores an arbitrary-precision *big.Int.
-	BigNumLarge
-)
-
-// BigNum holds a heap-allocated BigInt's value in either 128-bit or arbitrary-precision form.
-type BigNum struct {
-	// Kind selects which of Small or Large holds the value.
-	Kind BigNumKind
-	// Small holds the little-endian two's complement words when Kind is BigNumSmall.
-	Small [2]uint64
-	// Large holds the value when Kind is BigNumLarge.
-	Large *big.Int
-}
-
-// NewSmallBigNum constructs a 128-bit BigNum from little-endian two's complement words.
-func NewSmallBigNum(lo, hi uint64) BigNum {
-	return BigNum{Kind: BigNumSmall, Small: [2]uint64{lo, hi}}
-}
-
-// NewLargeBigNum constructs an arbitrary-precision BigNum storing a copy of n.
-func NewLargeBigNum(n *big.Int) BigNum {
-	return BigNum{Kind: BigNumLarge, Large: new(big.Int).Set(n)}
-}
-
-// bigNumFrom returns the canonical BigNum for n: 128-bit form when n fits, arbitrary-precision otherwise.
-func bigNumFrom(n *big.Int) BigNum {
-	if lo, hi, ok := bigToInt128(n); ok {
-		return NewSmallBigNum(lo, hi)
-	}
-	return NewLargeBigNum(n)
-}
-
-// ToBig returns the *big.Int value represented by bn.
-func (bn *BigNum) ToBig() *big.Int {
-	// Return a copy for Large or decode two's complement words for Small.
-	if bn.Kind == BigNumLarge {
-		return new(big.Int).Set(bn.Large)
-	}
-	return int128ToBig(bn.Small[0], bn.Small[1])
-}
-
-// Equal reports whether bn and other represent the same mathematical integer.
-func (bn *BigNum) Equal(other *BigNum) bool {
-	if bn.Kind != other.Kind {
-		return false
-	}
-	if bn.Kind == BigNumSmall {
-		return bn.Small == other.Small
-	}
-	return bn.Large.Cmp(other.Large) == 0
-}
-
-// int128ToBig converts little-endian two's complement (lo, hi) to *big.Int.
-func int128ToBig(lo, hi uint64) *big.Int {
-	// Construct unsigned 128-bit magnitude and subtract 2^128 if the sign bit is set.
-	n := new(big.Int).SetUint64(hi)
-	n.Lsh(n, 64)
-	n.Or(n, new(big.Int).SetUint64(lo))
-	if hi&(1<<63) != 0 {
-		two128 := new(big.Int).Lsh(bigOne, 128)
-		n.Sub(n, two128)
-	}
-	return n
-}
-
-// bigToInt128 converts n to little-endian two's complement (lo, hi) if it fits in signed 128 bits.
-func bigToInt128(n *big.Int) (uint64, uint64, bool) {
-	// Reject values outside [-2^127, 2^127 - 1].
-	if n.Cmp(int128Min) < 0 || n.Cmp(int128Max) > 0 {
-		return 0, 0, false
-	}
-	if n.Sign() >= 0 {
-		lo := n.Uint64()
-		hi := new(big.Int).Rsh(n, 64).Uint64()
-		return lo, hi, true
-	}
-	two128 := new(big.Int).Lsh(bigOne, 128)
-	u := new(big.Int).Add(n, two128)
-	lo := u.Uint64()
-	hi := new(big.Int).Rsh(u, 64).Uint64()
-	return lo, hi, true
-}
-
-// hashBigNum computes a stable 64-bit hash for interning bn.
-func hashBigNum(bn *BigNum) uint64 {
-	// Hash the fixed 16-byte representation for Small or sign + big-endian bytes for Large.
-	h := fnv.New64a()
-	if bn.Kind == BigNumSmall {
-		var buf [16]byte
-		for i := 0; i < 8; i++ {
-			buf[i] = byte(bn.Small[0] >> (8 * i))
-			buf[8+i] = byte(bn.Small[1] >> (8 * i))
-		}
-		_, _ = h.Write(buf[:])
-		return h.Sum64()
-	}
-	var sign byte
-	if bn.Large.Sign() < 0 {
-		sign = 1
-	}
-	_, _ = h.Write([]byte{sign})
-	_, _ = h.Write(bn.Large.Bytes())
-	return h.Sum64()
-}
-
-type collidedEntry struct {
-	hash uint64
-	id   vm.Id
-}
-
-// storeOf returns the VM's BigInt interner, initializing it on first use.
-func storeOf(v *vm.VM) *Interned {
-	// Return existing VM interner or lazily create one.
-	if in, ok := v.BigIntStore.(*Interned); ok && in != nil {
-		return in
-	}
-	in := NewInterned()
-	v.BigIntStore = in
-	return in
-}
-
-// bigNumOf returns the value of the heap BigInt object id, or nil if id is not one.
-func bigNumOf(v *vm.VM, id vm.Id) *BigNum {
-	obj := v.Obj(id)
-	if obj == nil || obj.Kind != vm.ObjBigInt || obj.BigInt() == nil {
-		return nil
-	}
-	bn := bigNumFrom(obj.BigInt())
-	return &bn
-}
-
-// findBig searches the interner for an existing heap object equal to bn.
-func findBig(v *vm.VM, h uint64, bn *BigNum) (vm.Id, bool) {
-	// Check primary slot first, then scan any hash-collision entries.
-	in := storeOf(v)
-	first, ok := in.byHash[h]
-	if !ok {
-		return 0, false
-	}
-	if existing := bigNumOf(v, first); existing != nil && existing.Equal(bn) {
-		return first, true
-	}
-	for _, c := range in.collided {
-		if c.hash == h {
-			if existing := bigNumOf(v, c.id); existing != nil && existing.Equal(bn) {
-				return c.id, true
-			}
-		}
-	}
-	return 0, false
-}
-
-// heapBig interns bn on the heap and returns its BigInt Value.
-func heapBig(v *vm.VM, bn BigNum) vm.Value {
-	// Reuse existing interned object when present, otherwise allocate and register.
-	h := hashBigNum(&bn)
-	if id, ok := findBig(v, h, &bn); ok {
-		return vm.BigValue(id)
-	}
-	if bn.Kind == BigNumLarge {
-		v.ChargeHeap(uint64(len(bn.Large.Bits()) * 8))
-	}
-	obj := vm.NewObj(vm.NoID, vm.ObjBigInt)
-	obj.SetBigInt(bn.ToBig())
-	id := v.Alloc(obj)
-	storeOf(v).Add(h, id)
-	return vm.BigValue(id)
-}
 
 // bigOf returns the *big.Int value of the BigInt val, whatever its representation.
 func bigOf(v *vm.VM, val vm.Value) *big.Int {
@@ -228,20 +39,12 @@ func BigSmall(_ *vm.VM, n int64) vm.Value {
 
 // BigVal constructs a BigInt Value from n without checking the size cap.
 func BigVal(v *vm.VM, n *big.Int) vm.Value {
-	// Use inline form for an int64, 128-bit heap form when n fits, and
-	// otherwise store it as Large.
-	if n.IsInt64() {
-		return BigSmall(v, n.Int64())
-	}
-	if lo, hi, ok := bigToInt128(n); ok {
-		return heapBig(v, NewSmallBigNum(lo, hi))
-	}
-	return heapBig(v, NewLargeBigNum(n))
+	return v.BigVal(vm.Big(n))
 }
 
 // CheckedBig constructs a BigInt Value from n, returning a RangeError if n exceeds MaxBigIntBits.
 func CheckedBig(v *vm.VM, n *big.Int) (vm.Value, error) {
-	if !Fits(n) {
+	if !vm.BigFits(n) {
 		return vm.UndefVal(), v.ThrowRangeError(TooBig)
 	}
 	return BigVal(v, n), nil

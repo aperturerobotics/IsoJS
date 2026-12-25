@@ -17,8 +17,8 @@ const bigTooBig = "Maximum BigInt size exceeded"
 // bigMix is the TypeError message for an operator mixing BigInt and Number.
 const bigMix = "Cannot mix BigInt and other types, use explicit conversions."
 
-// bigFits reports whether n lies within the MaxBigIntBits range.
-func bigFits(n *big.Int) bool {
+// BigFits reports whether n lies within the MaxBigIntBits range.
+func BigFits(n *big.Int) bool {
 	bits := n.BitLen()
 	if bits <= MaxBigIntBits {
 		return true
@@ -74,7 +74,8 @@ func (v *Vm) execBigBinary(code OpCode, a, b Value) (res Value, errVal *Value, h
 	}
 
 	// Anything else computes in big.Int.
-	n, msg, rangeErr := bigArith(code, v.BigOf(a).Int(), v.BigOf(b).Int())
+	var x, y big.Int
+	n, msg, rangeErr := bigArith(code, v.BigOf(a).read(&x), v.BigOf(b).read(&y))
 	if msg != "" {
 		var e Value
 		if rangeErr {
@@ -141,7 +142,7 @@ func int64Arith(code OpCode, x, y int64) (int64, bool) {
 	return 0, false
 }
 
-// bigArith computes x op y. On failure it returns the error message and
+// bigArith computes x op y into a new integer, leaving both as they are. On failure it returns the error message and
 // whether the error is a RangeError (otherwise a TypeError).
 func bigArith(code OpCode, x, y *big.Int) (*big.Int, string, bool) {
 	z := new(big.Int)
@@ -198,7 +199,7 @@ func bigArith(code OpCode, x, y *big.Int) (*big.Int, string, bool) {
 	default:
 		return nil, "BigInts have no unsigned right shift, use >> instead.", false
 	}
-	if !bigFits(z) {
+	if !BigFits(z) {
 		return nil, bigTooBig, true
 	}
 	return z, "", false
@@ -222,7 +223,7 @@ func bigShiftLeft(x, by *big.Int) (*big.Int, string, bool) {
 		return nil, bigTooBig, true
 	}
 	z := new(big.Int).Lsh(x, uint(by.Uint64()))
-	if !bigFits(z) {
+	if !BigFits(z) {
 		return nil, bigTooBig, true
 	}
 	return z, "", false
@@ -334,7 +335,7 @@ func (v *Vm) execBigUnary(code OpCode, a Value) (Value, *Value) {
 		e := v.TypeError(bigMix)
 		return Value{}, &e
 	}
-	if !bigFits(x) {
+	if !BigFits(x) {
 		e := v.RangeError(bigTooBig)
 		return Value{}, &e
 	}

@@ -24,16 +24,16 @@ func TestFitsAndCheckedBig(t *testing.T) {
 	minNeg := new(big.Int).Neg(limitPos)
 	belowMin := new(big.Int).Sub(minNeg, big.NewInt(1))
 
-	if !bigint.Fits(maxPos) {
+	if !vm.BigFits(maxPos) {
 		t.Fatalf("expected 2^MaxBigIntBits - 1 to fit")
 	}
-	if bigint.Fits(limitPos) {
+	if vm.BigFits(limitPos) {
 		t.Fatalf("expected 2^MaxBigIntBits to exceed cap")
 	}
-	if !bigint.Fits(minNeg) {
+	if !vm.BigFits(minNeg) {
 		t.Fatalf("expected -2^MaxBigIntBits to fit")
 	}
-	if bigint.Fits(belowMin) {
+	if vm.BigFits(belowMin) {
 		t.Fatalf("expected -2^MaxBigIntBits - 1 to exceed cap")
 	}
 	if _, err := bigint.CheckedBig(v, limitPos); err == nil {

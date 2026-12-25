@@ -570,22 +570,18 @@ func forNewlyDead(live, done []uint64, n int, f func(i int)) []uint64 {
 	return done
 }
 
-// dropDeadInterns drops from the BigInt intern tables every object the
+// dropDeadInterns drops from the BigInt intern table every object the
 // mark did not reach, so a later BigInt of the same value allocates anew
-// rather than reusing a slot the sweep frees. The tables hold entries
+// rather than reusing a slot the sweep frees. The table holds entries
 // weakly because a program making many distinct BigInts would otherwise
 // keep every one alive and re-mark them all at each collection. It costs
-// one pass over each table, which holds at most the BigInts live at the
+// one pass over the table, which holds at most the BigInts live at the
 // last mark plus those made since.
 func (v *Vm) dropDeadInterns(live *liveSet) {
-	// Prune the VM's table, then the builtins' store.
 	for k, id := range v.bigints {
 		if !live.hasObj(id) {
 			delete(v.bigints, k)
 		}
-	}
-	if w, ok := v.BigIntStore.(WeakInterner); ok {
-		w.PruneDead(live.hasObj)
 	}
 }
 
