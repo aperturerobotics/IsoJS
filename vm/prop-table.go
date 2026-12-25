@@ -7,15 +7,10 @@ type PropTable struct {
 	// List is the properties in insertion order.
 	List []Prop
 	// index is nil while List has at most propIndexMin entries, which Get
-	// scans. Past that it is an open addressing hash of List: a power of two
-	// number of slots, at least twice len(List), each holding a position in
-	// List plus one, or zero for an empty slot. A key's probe sequence starts
-	// at indexSlot and steps by one; Delete keeps every run unbroken (see
-	// indexRemove). The slots sit behind a pointer, so a table without
-	// an index, nearly every object's, spends one word on it instead of a
-	// slice's three; each Obj is 16 bytes smaller. Tables are not copied by
-	// value, and Heap.clone gives each copy its own slots.
-	index *[]int32
+	// scans. It sits behind a pointer, so a table without an index, nearly
+	// every object's, spends one word on it. Tables are not copied by value,
+	// and Heap.clone gives each copy its own index.
+	index *propIndex
 	// Shape names the key sequence of List for inline caches, so two tables
 	// with the same nonzero Shape hold the same keys in the same order. Zero
 	// names nothing. PushNew, Set adding a key and Delete removing one clear
@@ -23,6 +18,25 @@ type PropTable struct {
 	// sequence again. A changed value or flag keeps the sequence and Shape.
 	Shape uint32
 }
+
+// propIndex is an open addressing hash of a PropTable's List.
+type propIndex struct {
+	// slots is a power of two number of slots, at least twice len(List).
+	// Each holds a property's position in List plus base plus one, or zero
+	// when empty. A key's probe sequence starts at indexSlot and steps by
+	// one; Delete keeps every run unbroken (see indexRemove).
+	slots []int32
+	// base counts the properties Delete has taken off the front of List
+	// since the last reindex, so the entries behind them stay as they are.
+	base int32
+}
+
+// maxIndexBase is the base past which Delete rebuilds the index, so an
+// entry never overflows.
+const maxIndexBase = 1 << 30
+
+// at returns the List position that the entry in slot s names.
+func (x *propIndex) at(s uint32) int { return int(x.slots[s] - x.base - 1) }
 
 // indexSlot is key's first probe slot in an index of mask+1 slots. Atoms
 // are dense small integers, so a multiplicative hash spreads neighbors.
@@ -43,15 +57,15 @@ func (pt *PropTable) Get(key Atom) (*Prop, bool) {
 func (pt *PropTable) Find(key Atom) int {
 	if pt.index != nil {
 		// Probe until key's entry or an empty slot; the index is never full.
-		index := *pt.index
-		mask := uint32(len(index) - 1)
+		slots, first := pt.index.slots, pt.index.base+1
+		mask := uint32(len(slots) - 1)
 		for s := indexSlot(key, mask); ; s = (s + 1) & mask {
-			e := index[s]
+			e := slots[s]
 			if e == 0 {
 				return -1
 			}
-			if pt.List[e-1].Key == key {
-				return int(e - 1)
+			if i := int(e - first); pt.List[i].Key == key {
+				return i
 			}
 		}
 	}
@@ -96,52 +110,60 @@ func (pt *PropTable) PushNew(key Atom, val Value, flags PropFlags) {
 	p.Value, p.Key, p.Flags, p.acc = val, key, flags, 0
 
 	// Index the key once the list is long enough to need it.
-	n++
 	switch {
-	case pt.index != nil && 2*n <= len(*pt.index):
-		pt.indexInsert(key, int32(n))
-	case n > propIndexMin:
+	case pt.index != nil && 2*(n+1) <= len(pt.index.slots):
+		pt.index.insert(key, n)
+	case n >= propIndexMin:
 		pt.reindex()
 	}
 }
 
-// indexInsert records List position pos-1 for key in the first empty slot
-// of key's probe sequence.
-func (pt *PropTable) indexInsert(key Atom, pos int32) {
+// insert records List position pos for key in the first empty slot of
+// key's probe sequence.
+func (x *propIndex) insert(key Atom, pos int) {
 	// Probe from key's home slot to the first empty one and fill it.
-	index := *pt.index
-	mask := uint32(len(index) - 1)
+	mask := uint32(len(x.slots) - 1)
 	s := indexSlot(key, mask)
-	for index[s] != 0 {
+	for x.slots[s] != 0 {
 		s = (s + 1) & mask
 	}
-	index[s] = pos
+	x.slots[s] = int32(pos) + x.base + 1
 }
 
 // reindex rebuilds the index for List. The index is sized for the list's
 // capacity, which ReserveProps sets for a built-in's known properties, so
 // filling the list never rebuilds it.
 func (pt *PropTable) reindex() {
+	// Size the index to at least twice the list's capacity.
 	size := 16
 	for size < 2*max(cap(pt.List), len(pt.List)) {
 		size *= 2
 	}
-	switch {
-	case pt.index == nil:
-		index := make([]int32, size)
-		pt.index = &index
-	case cap(*pt.index) >= size:
-		*pt.index = (*pt.index)[:size]
-		clear(*pt.index)
-	default:
-		*pt.index = make([]int32, size)
+
+	// Make the index on first use.
+	if pt.index == nil {
+		pt.index = &propIndex{}
+	}
+	x := pt.index
+
+	// Empty the slots, reusing them when they are large enough, and number
+	// the list from its front.
+	x.base = 0
+	if cap(x.slots) >= size {
+		x.slots = x.slots[:size]
+		clear(x.slots)
+	} else {
+		x.slots = make([]int32, size)
 	}
 	for i := range pt.List {
-		pt.indexInsert(pt.List[i].Key, int32(i+1))
+		x.insert(pt.List[i].Key, i)
 	}
 }
 
-// Delete removes a property by key if configurable, returning whether deletion succeeded.
+// Delete removes a property by key if configurable, returning whether
+// deletion succeeded. An indexed table closes the gap from its nearer end,
+// so a program that deletes keys oldest first or newest first pays a
+// constant cost for each, and any other delete moves at most half the list.
 func (pt *PropTable) Delete(key Atom) bool {
 	// A missing key deletes trivially; a non-configurable one refuses.
 	idx := pt.Find(key)
@@ -152,25 +174,40 @@ func (pt *PropTable) Delete(key Atom) bool {
 		return false
 	}
 	pt.Shape = 0
-	if pt.index != nil {
-		// Unindex the key, then move each later property's entry down one
-		// position, while List still holds the keys the entries name.
-		pt.indexRemove(pt.indexFind(key))
-		for i := idx + 1; i < len(pt.List); i++ {
-			(*pt.index)[pt.indexFind(pt.List[i].Key)]--
-		}
+	if pt.index == nil {
+		pt.List = append(pt.List[:idx], pt.List[idx+1:]...)
+		return true
 	}
-	pt.List = append(pt.List[:idx], pt.List[idx+1:]...)
+
+	// Unindex the key and renumber the shorter side's entries while List
+	// still holds the keys they name, then move that side over the gap.
+	x := pt.index
+	pt.indexRemove(pt.indexFind(key))
+	if idx >= len(pt.List)/2 {
+		for i := idx + 1; i < len(pt.List); i++ {
+			x.slots[pt.indexFind(pt.List[i].Key)]--
+		}
+		pt.List = append(pt.List[:idx], pt.List[idx+1:]...)
+		return true
+	}
+	for i := range idx {
+		x.slots[pt.indexFind(pt.List[i].Key)]++
+	}
+	copy(pt.List[1:idx+1], pt.List[:idx])
+	pt.List = pt.List[1:]
+	if x.base++; x.base >= maxIndexBase {
+		pt.reindex()
+	}
 	return true
 }
 
 // indexFind returns the slot of key, which the index must hold.
 func (pt *PropTable) indexFind(key Atom) uint32 {
 	// Probe from key's home slot to the slot naming key.
-	index := *pt.index
-	mask := uint32(len(index) - 1)
+	x := pt.index
+	mask := uint32(len(x.slots) - 1)
 	s := indexSlot(key, mask)
-	for pt.List[index[s]-1].Key != key {
+	for pt.List[x.at(s)].Key != key {
 		s = (s + 1) & mask
 	}
 	return s
@@ -181,13 +218,13 @@ func (pt *PropTable) indexFind(key Atom) uint32 {
 // moves into the hole, so every remaining key stays reachable from its home
 // slot without crossing an empty slot.
 func (pt *PropTable) indexRemove(s uint32) {
-	index := *pt.index
-	mask := uint32(len(index) - 1)
-	index[s] = 0
-	for j := (s + 1) & mask; index[j] != 0; j = (j + 1) & mask {
-		home := indexSlot(pt.List[index[j]-1].Key, mask)
+	x := pt.index
+	mask := uint32(len(x.slots) - 1)
+	x.slots[s] = 0
+	for j := (s + 1) & mask; x.slots[j] != 0; j = (j + 1) & mask {
+		home := indexSlot(pt.List[x.at(j)].Key, mask)
 		if (j-home)&mask >= (j-s)&mask {
-			index[s], index[j] = index[j], 0
+			x.slots[s], x.slots[j] = x.slots[j], 0
 			s = j
 		}
 	}

@@ -35,6 +35,41 @@ func TestPropTableIndexMatchesScan(t *testing.T) {
 	}
 }
 
+// TestPropTableDeletesFromTheFront keeps a table at one size by adding a key
+// and deleting the oldest, across the point where the index renumbers its
+// entries, and checks each lookup and the order of the list.
+func TestPropTableDeletesFromTheFront(t *testing.T) {
+	var pt PropTable
+	const live = 40
+	for k := range Atom(live) {
+		pt.PushNew(k, NumValue(float64(k)), PropDefault)
+	}
+	pt.index.base = maxIndexBase - 100
+	for i := range pt.index.slots {
+		if pt.index.slots[i] != 0 {
+			pt.index.slots[i] += maxIndexBase - 100
+		}
+	}
+	for k := Atom(live); k < 1000; k++ {
+		pt.PushNew(k, NumValue(float64(k)), PropDefault)
+		if !pt.Delete(k - live) {
+			t.Fatalf("delete %d refused", k-live)
+		}
+		if pt.Find(k-live) != -1 {
+			t.Fatalf("deleted key %d found", k-live)
+		}
+		for i := range live {
+			key := k - live + 1 + Atom(i)
+			if pt.List[i].Key != key || pt.Find(key) != i {
+				t.Fatalf("after %d: position %d holds %d, Find gives %d", k, i, pt.List[i].Key, pt.Find(key))
+			}
+		}
+	}
+	if pt.index.base >= maxIndexBase {
+		t.Fatal("base was never reset")
+	}
+}
+
 // TestPushNewClearsStaleAccessor deletes an accessor, leaving its slot past
 // the list's length, and checks a property pushed into that slot is a data
 // property holding its own value.

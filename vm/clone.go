@@ -127,7 +127,7 @@ func (h *Heap) clone() Heap {
 		}
 		props += len(o.Props.List)
 		if o.Props.index != nil {
-			index += len(*o.Props.index)
+			index += len(o.Props.index.slots)
 			indexed++
 		}
 		items += len(o.Items)
@@ -140,7 +140,7 @@ func (h *Heap) clone() Heap {
 	objs := h.objs.clone()
 	propBlock := make([]Prop, 0, props)
 	indexBlock := make([]int32, 0, index)
-	indexHeads := make([][]int32, indexed)
+	indexHeads := make([]propIndex, indexed)
 	itemBlock := make([]Value, 0, items)
 
 	// Point each marked object's lists at its copy.
@@ -149,7 +149,8 @@ func (h *Heap) clone() Heap {
 			o := objs.At(w*64 + bits.TrailingZeros64(word))
 			o.Props.List = carve(&propBlock, o.Props.List)
 			if o.Props.index != nil {
-				indexHeads[0] = carve(&indexBlock, *o.Props.index)
+				x := o.Props.index
+				indexHeads[0] = propIndex{slots: carve(&indexBlock, x.slots), base: x.base}
 				o.Props.index = &indexHeads[0]
 				indexHeads = indexHeads[1:]
 			}
