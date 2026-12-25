@@ -159,11 +159,14 @@ func (s *symbol) deadZoneUnread() bool {
 
 // semanticInfo holds the results of scope, capture, and constant-folding analysis.
 type semanticInfo struct {
-	scopes    []scope
-	symbols   []symbol
-	nodeSym   map[Node]symID
-	identSym  map[*IdentExpr]symID
-	fnScopeOf map[Node]int
+	scopes  []scope
+	symbols []symbol
+	// hoistedVars holds the var and function bindings of each function scope
+	// that are not parameters, in symbol order.
+	hoistedVars map[int][]symID
+	nodeSym     map[Node]symID
+	identSym    map[*IdentExpr]symID
+	fnScopeOf   map[Node]int
 	// thisSym maps a derived class constructor to its this binding, which
 	// super() initializes and the constructor's arrows capture.
 	thisSym map[Node]symID
@@ -248,7 +251,20 @@ func analyzeProgram(prog *ProgramAST) (*semanticInfo, *CompileError) {
 	if prog.PrivateDup != nil {
 		return nil, prog.PrivateDup
 	}
+	a.info.indexHoistedVars()
 	return a.info, nil
+}
+
+// indexHoistedVars lists the var and function bindings of each function scope,
+// once every binding is declared.
+func (s *semanticInfo) indexHoistedVars() {
+	s.hoistedVars = make(map[int][]symID)
+	for i := range s.symbols {
+		sym := &s.symbols[i]
+		if sym.kind == VarKindVar && !sym.isParam {
+			s.hoistedVars[sym.fnScope] = append(s.hoistedVars[sym.fnScope], sym.id)
+		}
+	}
 }
 
 type analyzer struct {
@@ -1648,28 +1664,28 @@ func evalConstExprBounded(expr Expr, depth int, nodes *int, resolveIdent func(*I
 }
 
 func (a *analyzer) finalizeConstFolding() {
-	// Fold constants that cannot be observed before initialization.
+	// Find the first call of a hoisted function in each function scope.
+	firstCall := make(map[int]uint32)
+	for fnSymID, callPos := range a.fnCallBefore {
+		scope := a.info.symbols[fnSymID].fnScope
+		if first, ok := firstCall[scope]; !ok || callPos < first {
+			firstCall[scope] = callPos
+		}
+	}
+
+	// Fold constants that cannot be observed before initialization. A read
+	// placed before the declarator ends, such as a default in an earlier
+	// pattern or an arrow called early, must see the dead zone, so such a
+	// binding keeps its checked load. So does one declared after the first call
+	// of a hoisted function in its function scope, which may read it.
 	for i := range a.info.symbols {
 		sym := &a.info.symbols[i]
-		if sym.kind == VarKindVar {
+		if sym.kind != VarKindConst || sym.constVal.kind == constPrimNone || sym.earlyRef || sym.mutated {
 			continue
 		}
-		// If any hoisted function in the same enclosing function scope is called before this binding's declaration,
-		// keep the binding instead of folding it.
-		earlyCall := false
-		for fnSymID, callPos := range a.fnCallBefore {
-			if a.info.symbols[fnSymID].fnScope == sym.fnScope && callPos < sym.declPos {
-				earlyCall = true
-				break
-			}
+		if first, ok := firstCall[sym.fnScope]; ok && first < sym.declPos {
+			continue
 		}
-		// A read placed before the declarator ends, such as a default in an
-		// earlier pattern or an arrow called early, must see the dead zone,
-		// so such a binding keeps its checked load.
-		switch {
-		case earlyCall, sym.earlyRef, sym.mutated:
-		case sym.kind == VarKindConst && sym.constVal.kind != constPrimNone:
-			sym.safeFold = true
-		}
+		sym.safeFold = true
 	}
 }

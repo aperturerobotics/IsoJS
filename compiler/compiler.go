@@ -1208,15 +1208,12 @@ func (c *bytecodeCompiler) emitSetSym(sid symID, isInit bool) {
 
 func (c *bytecodeCompiler) initHoistedVars(fnScope int) {
 	// Pre-allocate locals/cells for hoisted var and function declarations in fnScope.
-	for i := range c.sem.symbols {
-		sym := &c.sem.symbols[i]
-		if sym.fnScope == fnScope && sym.kind == VarKindVar && !sym.isParam {
-			st := c.allocSym(sym.id)
-			if st.kind == storeCell {
-				c.emit(Op{Code: OpUndef})
-				c.emit(Op{Code: OpNewCell})
-				c.emit(Op{Code: OpSetLocal, A: st.index})
-			}
+	for _, id := range c.sem.hoistedVars[fnScope] {
+		st := c.allocSym(id)
+		if st.kind == storeCell {
+			c.emit(Op{Code: OpUndef})
+			c.emit(Op{Code: OpNewCell})
+			c.emit(Op{Code: OpSetLocal, A: st.index})
 		}
 	}
 }
