@@ -37,6 +37,13 @@ var arrayLikeCases = []struct{ name, src, want string }{
 		[A.map.call('a\u{1F600}', x => x.length).join('/'), A.join.call(5), A.slice.call(true).length, err(() => A.push.call('a', 1)), err(() => A.map.call(null, x => x)),
 			A.filter.call(new Proxy([1, 2, 3], {}), x => x > 1).join('/'), A.concat.call({ length: 1 }, [2]).length, A.toSorted.call({ length: 2, 0: 2, 1: 1 }).join('/')].join()`,
 		"1/1/1,,0,TypeError,TypeError,2/3,2,1/2"},
+	{"subclass of Iterator", `
+		class A extends Iterator { next() { return { done: this.n > 2, value: this.n++ } } n = 0 }
+		const err = f => { try { f(); return 'no error' } catch (e) { return e.name } };
+		[new A().map(x => x * 2).toArray().join('/'), new A() instanceof Iterator, err(() => new Iterator()), err(() => Iterator())].join()`,
+		"0/2/4,true,TypeError,TypeError"},
+	{"surrogate code points", `
+		[String.fromCodePoint(0xd83d).charCodeAt(0), String.fromCodePoint(0xd83d, 0xde00) === '\u{1F600}'].join()`, "55357,true"},
 }
 
 // TestArrayLikes runs the cases, and again after a snapshot, whose natives

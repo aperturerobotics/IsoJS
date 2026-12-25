@@ -812,14 +812,16 @@ func lFromCharCodeFast(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Va
 
 func lFromCodePoint(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 	// Each argument converts without consulting its own methods, and a
-	// surrogate is no code point, as psychoscript's char::from_u32.
+	// surrogate is no code point, as psychoscript's char::from_u32; standard
+	// JavaScript takes one.
+	standard := v.GlobalObj != jsvm.NoID
 	buf := make([]byte, 0, len(args))
 	for _, a := range args {
 		n, err := bytes.BuiltinNumber(v, a)
 		if err != nil {
 			return jsvm.UndefVal(), err
 		}
-		if n != math.Trunc(n) || n < 0 || n > maxCodePoint || (n >= 0xd800 && n < 0xe000) {
+		if n != math.Trunc(n) || n < 0 || n > maxCodePoint || (!standard && n >= 0xd800 && n < 0xe000) {
 			return jsvm.UndefVal(), v.ThrowRangeError("Arguments contain a value that is out of range of code points")
 		}
 		buf = appendWTF8(buf, rune(n))

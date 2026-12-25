@@ -459,19 +459,31 @@ func (v *Vm) superCall(f *Frame, op *Op) execStatus {
 
 	// An Error type (or, when AllowFunctionConstructors is set, any native
 	// constructor such as Object/Array/Map) builds its instance and takes the
-	// new target's prototype; any other parent is refused.
+	// new target's prototype; any other parent is refused. Standard
+	// JavaScript's Iterator refuses only a construction that is not a
+	// subclass's, whose instance is an ordinary object.
+	iterator := v.isIteratorCtor(parent)
 	allowNative := v.Limits.AllowFunctionConstructors && parent != NoID && v.Heap.Get(parent).Kind == ObjNative && v.Heap.Get(parent).Flags&FlagConstructor != 0
-	if parent == NoID || nt.Kind != KindObj || (!v.isErrorCtor(parent) && !allowNative) {
+	if parent == NoID || nt.Kind != KindObj || (!v.isErrorCtor(parent) && !allowNative && !iterator) {
 		pv := NullValue()
 		if parent != NoID {
 			pv = ObjValue(parent)
 		}
 		return v.throwOp(v.TypeError(fmt.Sprintf("Super constructor %s of anonymous class is not a constructor", v.DescribeValue(pv))))
 	}
-	r := v.Call(ObjValue(parent), UninitValue(), args)
+
+	// Make the instance.
+	r := Ok(UndefValue())
+	if iterator {
+		r.Value = ObjValue(v.NewObject())
+	} else {
+		r = v.Call(ObjValue(parent), UninitValue(), args)
+	}
 	if r.IsErr {
 		return v.throwOp(r.Err)
 	}
+
+	// Give it the new target's prototype.
 	if r.Value.Kind == KindObj {
 		if p := v.getObjProp(nt.Obj(), v.Names.Prototype); p.Kind == KindObj {
 			v.Heap.Get(r.Value.Obj()).Proto = p.Obj()
@@ -479,6 +491,16 @@ func (v *Vm) superCall(f *Frame, op *Op) execStatus {
 	}
 	v.push(r.Value)
 	return v.superDone()
+}
+
+// isIteratorCtor reports whether id is the Iterator constructor of a session
+// with standard JavaScript's globals.
+func (v *Vm) isIteratorCtor(id Id) bool {
+	if v.GlobalObj == NoID || id == NoID || v.Heap.Get(id).Kind != ObjNative {
+		return false
+	}
+	p, ok := v.Heap.Get(id).Props.Get(v.Names.Prototype)
+	return ok && p.Value.Kind == KindObj && p.Value.Obj() == v.Realm.IterProto
 }
 
 // superDone finishes super() in the derived constructor frame on top, with
