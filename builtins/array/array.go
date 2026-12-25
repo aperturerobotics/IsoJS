@@ -634,11 +634,7 @@ type joinStack [64]byte
 func aJoin(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	// Standard JavaScript joins an array-like too.
 	if v.GlobalObj != vm.NoID && !v.IsArray(this) {
-		l, err := openLike(v, this, "join")
-		if err != nil {
-			return vm.UndefVal(), err
-		}
-		return likeJoin(l, v.OwnArgs(args))
+		return runLike(v, this, args, "join", likeJoin)
 	}
 
 	// Default separator to "," when omitted or undefined.

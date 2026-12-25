@@ -35,6 +35,7 @@ var likeMethods = map[string]likeFn{
 		return likeFind(l, args, "findLastIndex", true, true)
 	},
 	"flat":        onCopy(aFlat),
+	"flatMap":     likeFlatMap,
 	"forEach":     likeForEach,
 	"includes":    likeIncludes,
 	"indexOf":     likeIndexOf,
@@ -74,13 +75,24 @@ func SetupGeneric(v *vm.VM) {
 			if cmp := vm.Arg(args, 0); sorts && !cmp.IsUndef() && v.TypeOf(cmp) != "function" {
 				return vm.UndefVal(), v.ThrowTypeError("Array.prototype." + name + " expects a comparator function or undefined.")
 			}
-			l, err := openLike(v, this, name)
-			if err != nil {
-				return vm.UndefVal(), err
-			}
-			return fn(l, v.OwnArgs(args))
+			return runLike(v, this, args, name, fn)
 		}
 	}
+}
+
+// runLike runs method, which fn implements, on array-like this. Everything fn
+// holds (see vm.Hold) is released when it returns, so a heap measure in
+// program code fn calls counts what fn has only in Go locals.
+func runLike(v *vm.VM, this vm.Value, args []vm.Value, method string, fn likeFn) (vm.Value, error) {
+	// Reading the length may run program code, whose frames reuse the stack
+	// borrowed arguments lie on, so take a copy first.
+	args = v.OwnArgs(args)
+	defer v.Release(v.Hold(this))
+	l, err := openLike(v, this, method)
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	return fn(l, args)
 }
 
 // like is an array-like receiver a method runs on.
@@ -91,16 +103,21 @@ type like struct {
 	id   vm.Id
 	// n is the length the method read on entry.
 	n int
-	// text marks a string receiver, whose elements cannot be written.
-	text bool
+	// text marks a string receiver, whose units come before any property of
+	// id, an empty object that inherits what a string does. Nothing can
+	// write them. ascii is its text when that is all ASCII, and units its
+	// code units otherwise, so no element exists until a method reads it.
+	text  bool
+	ascii string
+	units []uint16
 	// plain marks a receiver with nothing but ordinary objects on its
 	// prototype chain, where an index no string names is no property.
 	plain bool
 }
 
 // openLike converts this to an object for method and reads its length. A
-// string reads as an array of its code units, and any other primitive as an
-// empty object that inherits what it does.
+// primitive reads as an empty object that inherits what it does, and a string
+// has its code units before that.
 func openLike(v *vm.VM, this vm.Value, method string) (*like, error) {
 	// Find the object to read.
 	l := &like{v: v, this: this}
@@ -109,22 +126,30 @@ func openLike(v *vm.VM, this vm.Value, method string) (*like, error) {
 		return nil, v.ThrowTypeError("Array.prototype." + method + " called on null or undefined.")
 	case this.Kind == vm.KindObj:
 		l.id = this.Obj()
-	case this.Kind == vm.KindStr:
-		units := v.Atoms.Units(this.Str())
-		items := v.NewItems(len(units))
-		for i, u := range units {
-			items[i] = v.CharStr(u)
-		}
-		l.id, l.text = v.NewArray(items).Obj(), true
 	default:
 		l.id = v.Plain(v.ProtoOf(this))
-		l.this = vm.ObjVal(l.id)
+		v.Hold(vm.ObjVal(l.id))
+		if this.Kind != vm.KindStr {
+			l.this = vm.ObjVal(l.id)
+		}
 	}
 
 	// Note whether every element is an ordinary property.
 	l.plain = true
 	for cur := l.id; cur != vm.NoID && l.plain; cur = v.Obj(cur).Proto {
 		l.plain = v.Obj(cur).Kind == vm.ObjOrdinary
+	}
+
+	// A string has as many elements as units.
+	if this.Kind == vm.KindStr {
+		l.text = true
+		if text, ok := v.Atoms.ASCIIText(this.Str()); ok {
+			l.ascii, l.n = text, len(text)
+		} else {
+			l.units = v.Atoms.Units(this.Str())
+			l.n = len(l.units)
+		}
+		return l, nil
 	}
 
 	// Read the length, clamped to what an index can be.
@@ -145,10 +170,18 @@ func (l *like) key(i int) vm.Atom { return l.v.Atoms.Intern(strconv.Itoa(i)) }
 
 // get reads element i, and reports whether the receiver has it.
 func (l *like) get(i int) (vm.Value, bool, error) {
-	// Read arguments and typed elements without naming the index.
+	// Make a string's unit on demand.
 	v, o := l.v, l.v.Obj(l.id)
+	switch {
+	case i < len(l.ascii):
+		return v.CharStr(uint16(l.ascii[i])), true, nil
+	case i < len(l.units):
+		return v.CharStr(l.units[i]), true, nil
+	}
+
+	// Read arguments and typed elements without naming the index.
 	switch o.Kind {
-	case vm.ObjArguments, vm.ObjArray:
+	case vm.ObjArguments:
 		if i < len(o.Items) && !o.Items[i].IsUninit() {
 			return o.Items[i], true, nil
 		}
@@ -183,22 +216,46 @@ func (l *like) read(i int) (vm.Value, error) {
 	return l.v.Get(l.id, l.key(i))
 }
 
-// set writes element i.
-func (l *like) set(i int, val vm.Value) error { return l.v.SetProp(l.id, l.key(i), val) }
+// readOnly is the TypeError of a write to property name of a string.
+func (l *like) readOnly(name string) error {
+	return l.v.ThrowTypeError("Cannot assign to read only property '" + name + "'.")
+}
 
-// remove deletes element i.
-func (l *like) remove(i int) error { return l.v.DeleteProp(l.id, l.key(i)) }
+// set writes element i, which a string refuses.
+func (l *like) set(i int, val vm.Value) error {
+	if l.text {
+		return l.readOnly(strconv.Itoa(i))
+	}
+	return l.v.SetProp(l.id, l.key(i), val)
+}
 
-// setLength writes the length property.
+// remove deletes element i, which a string refuses. An index no string names
+// is no property of an ordinary object, so there is nothing to delete and no
+// reason to name it.
+func (l *like) remove(i int) error {
+	if l.text {
+		return l.readOnly(strconv.Itoa(i))
+	}
+	key, ok := l.v.Atoms.LookupIndex(i)
+	if !ok {
+		if l.plain {
+			return nil
+		}
+		key = l.key(i)
+	}
+	return l.v.DeleteProp(l.id, key)
+}
+
+// setLength writes the length property, which a string refuses.
 func (l *like) setLength(n int) error {
+	if l.text {
+		return l.readOnly("length")
+	}
 	return l.v.SetProp(l.id, l.v.Names.Length, vm.NumVal(float64(n)))
 }
 
-// writable refuses a string receiver, and a length past the largest one.
-func (l *like) writable(length int) error {
-	if l.text {
-		return l.v.ThrowTypeError("Cannot assign to read only property 'length'.")
-	}
+// fits refuses a length past the largest one.
+func (l *like) fits(length int) error {
 	if length > maxLikeLength {
 		return l.v.ThrowTypeError("An array-like's length cannot pass 2**53-1.")
 	}
@@ -259,6 +316,7 @@ func (l *like) relative(arg vm.Value, def int) (int, error) {
 }
 
 // copyRange copies the elements [start, end) to a new array, keeping holes.
+// It holds the array until the method returns.
 func (l *like) copyRange(start, end int) (vm.Value, error) {
 	// Refuse a copy no array can hold.
 	size := max(end-start, 0)
@@ -266,7 +324,7 @@ func (l *like) copyRange(start, end int) (vm.Value, error) {
 		return vm.UndefVal(), l.v.ThrowRangeError("Invalid array length.")
 	}
 	arr := l.v.NewArray(l.v.NewItems(size))
-	defer l.v.Release(l.v.Hold(arr))
+	l.v.Hold(arr)
 
 	// Copy each element, marking what the receiver lacks as a hole.
 	for i := range size {
@@ -371,7 +429,7 @@ func likeMap(l *like, args []vm.Value) (vm.Value, error) {
 	out := l.v.NewItems(l.n)
 	markHoles(out)
 	arr := l.v.NewArray(out)
-	defer l.v.Release(l.v.Hold(arr))
+	l.v.Hold(arr)
 
 	// Fill in what the callback gives.
 	err = l.each(false, func(el vm.Value, i int) (bool, error) {
@@ -394,7 +452,7 @@ func likeFilter(l *like, args []vm.Value) (vm.Value, error) {
 	}
 	defer fn.run.Release()
 	arr := l.v.NewArray(nil)
-	defer l.v.Release(l.v.Hold(arr))
+	l.v.Hold(arr)
 	err = l.each(false, func(el vm.Value, i int) (bool, error) {
 		err := fn.call(el, i)
 		if err == nil && fn.run.Truthy() {
@@ -403,6 +461,38 @@ func likeFilter(l *like, args []vm.Value) (vm.Value, error) {
 		return false, err
 	})
 	return arr, err
+}
+
+// likeFlatMap is aFlatMap on an array-like.
+func likeFlatMap(l *like, args []vm.Value) (vm.Value, error) {
+	// Collect what the callback gives, an array's elements one level deep,
+	// and hold each result while later callbacks run.
+	fn, err := l.callback(args, "flatMap", vm.Arg(args, 1))
+	if err != nil {
+		return vm.UndefVal(), err
+	}
+	defer fn.run.Release()
+	out := vm.TakeValues()
+	err = l.each(false, func(el vm.Value, i int) (bool, error) {
+		// Call the callback on the element.
+		if err := fn.call(el, i); err != nil {
+			return false, err
+		}
+
+		// Hold the result and flatten it.
+		var res vm.Value
+		fn.run.ResultTo(&res)
+		l.v.Hold(res)
+		if !flattenElem(l.v, res, 1, l.v.MaxArrayLength(), out) {
+			return false, l.v.ThrowRangeError("Invalid array length")
+		}
+		return false, nil
+	})
+	if err != nil {
+		vm.PutValues(out)
+		return vm.UndefVal(), err
+	}
+	return l.v.ArrayOfValues(out), nil
 }
 
 // likeSomeEvery is someEvery on an array-like.
@@ -471,7 +561,6 @@ func likeReduce(l *like, args []vm.Value, method string, reverse bool) (vm.Value
 	defer fn.run.Release()
 	acc, hasAcc := vm.Arg(args, 1), len(args) >= 2
 	mark := l.v.Hold(acc)
-	defer l.v.Release(mark)
 
 	// Fold; without an initial value the first element is the accumulator.
 	err = l.each(reverse, func(el vm.Value, i int) (bool, error) {
@@ -600,7 +689,10 @@ func likeSlice(l *like, args []vm.Value) (vm.Value, error) {
 // likeConcat makes the receiver the first item of the result, since only an
 // array spreads.
 func likeConcat(l *like, args []vm.Value) (vm.Value, error) {
-	return aConcat(l.v, l.v.NewArray(nil), append([]vm.Value{l.this}, args...), vm.InvalidId)
+	// Start from an empty array.
+	arr := l.v.NewArray(nil)
+	l.v.Hold(arr)
+	return aConcat(l.v, arr, append([]vm.Value{l.this}, args...), vm.InvalidId)
 }
 
 // likeJoin is join on an array-like.
@@ -643,7 +735,7 @@ func likeJoin(l *like, args []vm.Value) (vm.Value, error) {
 func likePush(l *like, args []vm.Value) (vm.Value, error) {
 	// Write each value past the end, then the length.
 	n := l.n + len(args)
-	if err := l.writable(n); err != nil {
+	if err := l.fits(n); err != nil {
 		return vm.UndefVal(), err
 	}
 	for i, x := range args {
@@ -656,16 +748,14 @@ func likePush(l *like, args []vm.Value) (vm.Value, error) {
 
 func likePop(l *like, _ []vm.Value) (vm.Value, error) {
 	// An empty receiver only gets its length written.
-	if err := l.writable(0); err != nil {
-		return vm.UndefVal(), err
-	}
 	if l.n == 0 {
 		return vm.UndefVal(), l.setLength(0)
 	}
 
-	// Take the last element off.
+	// Take the last element off, held while a trap or a setter runs.
 	el, err := l.read(l.n - 1)
 	if err == nil {
+		l.v.Hold(el)
 		err = l.remove(l.n - 1)
 	}
 	if err == nil {
@@ -676,16 +766,15 @@ func likePop(l *like, _ []vm.Value) (vm.Value, error) {
 
 func likeShift(l *like, _ []vm.Value) (vm.Value, error) {
 	// An empty receiver only gets its length written.
-	if err := l.writable(0); err != nil {
-		return vm.UndefVal(), err
-	}
 	if l.n == 0 {
 		return vm.UndefVal(), l.setLength(0)
 	}
 
-	// Take the first element off and move the rest down.
+	// Take the first element off, held while a trap or a setter runs, and
+	// move the rest down.
 	el, err := l.read(0)
 	if err == nil {
+		l.v.Hold(el)
 		err = l.shiftRange(1, -1)
 	}
 	if err == nil {
@@ -700,7 +789,7 @@ func likeShift(l *like, _ []vm.Value) (vm.Value, error) {
 func likeUnshift(l *like, args []vm.Value) (vm.Value, error) {
 	// Move the elements up, then write the new ones below them.
 	n := l.n + len(args)
-	if err := l.writable(n); err != nil {
+	if err := l.fits(n); err != nil {
 		return vm.UndefVal(), err
 	}
 	if len(args) > 0 {
@@ -737,7 +826,7 @@ func likeSplice(l *like, args []vm.Value) (vm.Value, error) {
 		ins = args[2:]
 	}
 	n := l.n - count + len(ins)
-	if err := l.writable(n); err != nil {
+	if err := l.fits(n); err != nil {
 		return vm.UndefVal(), err
 	}
 
@@ -746,7 +835,6 @@ func likeSplice(l *like, args []vm.Value) (vm.Value, error) {
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	defer l.v.Release(l.v.Hold(gone))
 	if delta := len(ins) - count; delta != 0 {
 		if err := l.shiftRange(start+count, delta); err != nil {
 			return vm.UndefVal(), err
@@ -754,6 +842,9 @@ func likeSplice(l *like, args []vm.Value) (vm.Value, error) {
 	}
 	for i := l.n - 1; i >= n; i-- {
 		if err := l.remove(i); err != nil {
+			return vm.UndefVal(), err
+		}
+		if err := l.v.Step(); err != nil {
 			return vm.UndefVal(), err
 		}
 	}
@@ -769,20 +860,21 @@ func likeSplice(l *like, args []vm.Value) (vm.Value, error) {
 
 func likeReverse(l *like, _ []vm.Value) (vm.Value, error) {
 	// Swap each pair, moving a hole as a deletion.
-	if err := l.writable(0); err != nil {
-		return vm.UndefVal(), err
-	}
 	for lo := range l.n / 2 {
-		// Read both before writing either.
+		// Read both before writing either, held while a trap or a setter runs.
 		hi := l.n - 1 - lo
 		a, hasA, err := l.get(lo)
 		if err != nil {
 			return vm.UndefVal(), err
 		}
+		mark := l.v.Hold(a)
 		b, hasB, err := l.get(hi)
 		if err != nil {
 			return vm.UndefVal(), err
 		}
+		l.v.Hold(b)
+
+		// Write each where the other was.
 		if hasB {
 			err = l.set(lo, b)
 		} else if hasA {
@@ -795,6 +887,7 @@ func likeReverse(l *like, _ []vm.Value) (vm.Value, error) {
 				err = l.remove(hi)
 			}
 		}
+		l.v.Release(mark)
 		if err == nil {
 			err = l.v.Step()
 		}
@@ -813,9 +906,6 @@ func likeFill(l *like, args []vm.Value) (vm.Value, error) {
 	}
 	end, err := l.relative(vm.Arg(args, 2), l.n)
 	if err != nil {
-		return vm.UndefVal(), err
-	}
-	if err := l.writable(0); err != nil {
 		return vm.UndefVal(), err
 	}
 	for i := start; i < end; i++ {
@@ -843,9 +933,6 @@ func likeCopyWithin(l *like, args []vm.Value) (vm.Value, error) {
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	if err := l.writable(0); err != nil {
-		return vm.UndefVal(), err
-	}
 
 	// Copy from the end when the ranges overlap the other way.
 	count := min(end-from, l.n-to)
@@ -861,12 +948,13 @@ func likeCopyWithin(l *like, args []vm.Value) (vm.Value, error) {
 }
 
 func likeSort(l *like, args []vm.Value) (vm.Value, error) {
-	// Sort the elements present as an array.
-	if err := l.writable(0); err != nil {
-		return vm.UndefVal(), err
+	// Sort the elements present as an array. A string refuses the first
+	// write, so there is no use in sorting its units.
+	if l.text && l.n > 0 {
+		return vm.UndefVal(), l.readOnly("0")
 	}
 	arr := l.v.NewArray(nil)
-	defer l.v.Release(l.v.Hold(arr))
+	l.v.Hold(arr)
 	err := l.each(false, func(el vm.Value, _ int) (bool, error) {
 		l.push(arr, el)
 		return false, nil
@@ -882,6 +970,9 @@ func likeSort(l *like, args []vm.Value) (vm.Value, error) {
 	items := l.v.Obj(arr.Obj()).Items
 	for i, el := range items {
 		if err := l.set(i, el); err != nil {
+			return vm.UndefVal(), err
+		}
+		if err := l.v.Step(); err != nil {
 			return vm.UndefVal(), err
 		}
 	}
