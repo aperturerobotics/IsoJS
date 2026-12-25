@@ -268,9 +268,11 @@ func (m *marker) vals(xs []Value) {
 	}
 }
 
-// obj marks object id and queues it for scanning, ignoring NoID.
+// obj marks object id and queues it for scanning. It ignores NoID and any other
+// id past the arena, which names no slot: a holder outside the VM can keep an
+// id from before a restore that made the heap smaller.
 func (m *marker) obj(id Id) {
-	if id == NoID {
+	if uint(id) >= uint(m.v.Heap.Len()) {
 		return
 	}
 	w, b := id>>6, uint64(1)<<(id&63)
@@ -281,9 +283,13 @@ func (m *marker) obj(id Id) {
 }
 
 // str marks string id. It counts a flat string's text at once and queues
-// a rope, so the work list holds only ropes whose halves are unmarked.
+// a rope, so the work list holds only ropes whose halves are unmarked. It
+// ignores an id past the arena, as obj does.
 func (m *marker) str(id StrID) {
 	// Mark each slot once, counting stringBytes for it.
+	if uint(id) >= uint(m.v.Atoms.bufs.Len()) {
+		return
+	}
 	w, b := id>>6, uint64(1)<<(id&63)
 	if m.live.strs[w]&b != 0 {
 		return

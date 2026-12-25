@@ -576,7 +576,10 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 		return err
 	}
 	for a, sid := range st.AtomStrs {
-		if int(sid) < st.Len() && !IsSymbolAtom(Atom(a)) {
+		if uint(sid) >= uint(st.Len()) {
+			return fmt.Errorf("invalid isojs snapshot: atom %d is out of range", a)
+		}
+		if !IsSymbolAtom(Atom(a)) {
 			text := st.Get(sid)
 			st.Interned[text] = Atom(a)
 			st.noteAtom(Atom(a), text)
@@ -806,6 +809,14 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 	v.Frames = v.Frames[:0]
 	v.handlers = v.handlers[:0]
 	v.Jobs.Reset()
+
+	// Drop the rest of what the old run held, which names slots of the heap this
+	// one replaced: its coroutines, pending results, getter reads and host calls.
+	v.Coroutines, v.freeCoroutines = nil, nil
+	v.Inbox = nil
+	v.pendingThrow, v.pendingExit = Value{}, Exit{}
+	v.reads = getterReads{}
+	v.Host.Queued, v.Host.ReadyTasks, v.Host.Suggestions = nil, nil, nil
 
 	// Clear any fatal error and outcome and the suspension and interrupt flags,
 	// since a restored VM is idle.

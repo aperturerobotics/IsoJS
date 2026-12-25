@@ -124,3 +124,64 @@ func TestSnapshotKeepsReachableText(t *testing.T) {
 		}
 	}
 }
+
+// TestSnapshotAfterRestoreIntoUsedSession checks that a session restored to a
+// smaller heap can be saved again. The run before the restore leaves the ids
+// of its coroutine and of its globals past the end of the restored heap.
+func TestSnapshotAfterRestoreIntoUsedSession(t *testing.T) {
+	// Save a new session, then use it and restore it.
+	s := engine.NewSessionWithConfig(engine.SessionConfig{Limits: vm.Limits{Collect: true}})
+	blob, err := s.SaveSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const use = `const kept = []; for (let i = 0; i < 5000; i++) kept.push({ i });
+		(async () => { const held = { a: 1 }; await new Promise(() => {}); return held })(); 1`
+	if _, err := s.EvalRawContext(context.Background(), use); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RestoreSnapshot(blob); err != nil {
+		t.Fatal(err)
+	}
+
+	// It saves, runs, and saves again.
+	for range 2 {
+		if _, err := s.SaveSnapshot(); err != nil {
+			t.Fatal(err)
+		}
+		val, err := s.EvalRawContext(context.Background(), `"ab".repeat(3)`)
+		if err != nil || s.Format(val) != `"ababab"` {
+			t.Fatalf("restored session returned %v, %v", val, err)
+		}
+	}
+}
+
+// TestSnapshotKeepsRopeLength checks that reading the length of a restored
+// rope does not flatten it: under a heap limit the text would not fit, and the
+// saved session reads the length without it.
+func TestSnapshotKeepsRopeLength(t *testing.T) {
+	// Double a string to 8 MiB under an 8 MiB limit.
+	makeSession := func() *engine.Session {
+		s := engine.NewSessionWithConfig(engine.SessionConfig{Limits: vm.Limits{Collect: true, MaxHeapBytes: new(uint64(8 << 20))}})
+		s.SetGlobal("__env", vm.ObjValue(s.VM().NewObject()))
+		return s
+	}
+	s1, s2 := makeSession(), makeSession()
+	const double = `let s = "x".repeat(64); for (let i = 0; i < 17; i++) s += s; __env.s = s; 1`
+	if _, err := s1.EvalRawContext(context.Background(), double); err != nil {
+		t.Fatal(err)
+	}
+	blob, err := s1.SaveSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s2.RestoreSnapshot(blob); err != nil {
+		t.Fatal(err)
+	}
+	for which, s := range map[string]*engine.Session{"saved": s1, "restored": s2} {
+		val, err := s.EvalRawContext(context.Background(), `__env.s.length`)
+		if err != nil || s.Format(val) != "8388608" {
+			t.Errorf("%s session reads length %v, %v", which, val, err)
+		}
+	}
+}

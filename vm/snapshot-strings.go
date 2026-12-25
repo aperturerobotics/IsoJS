@@ -22,7 +22,7 @@ type snapStrings struct {
 	// Len is the byte length of each string's text.
 	Len []uint
 	// Ropes lists the strings that are ropes, by ascending ID. A restore works
-	// out each one's length from its halves, and measures its form on first use.
+	// out each one's lengths from its halves.
 	Ropes []snapRope
 }
 
@@ -34,6 +34,9 @@ type snapRope struct {
 	Left StrID
 	// Right is StrEntry.Right.
 	Right StrID
+	// Measured reports that the rope's UTF-16 length was known, so reading it
+	// flattens the rope in neither the saved nor the restored VM.
+	Measured bool
 }
 
 // textSpan is where one flat string's text lies in memory. No string moves
@@ -61,7 +64,7 @@ func encodeSnapStrings(st *Strings, keep func(StrID) bool) snapStrings {
 		}
 		e := st.bufs.At(i)
 		if e.IsRope {
-			out.Ropes = append(out.Ropes, snapRope{ID: StrID(i), Left: e.Left, Right: e.Right})
+			out.Ropes = append(out.Ropes, snapRope{ID: StrID(i), Left: e.Left, Right: e.Right, Measured: e.units != 0})
 			continue
 		}
 		if e.Text != "" {
@@ -109,10 +112,15 @@ func (s *snapStrings) decode(st *Strings) error {
 		if len(ropes) > 0 && int(ropes[0].ID) == i {
 			r := ropes[0]
 			ropes = ropes[1:]
-			if int(r.Left) >= n || int(r.Right) >= n {
+			if uint(r.Left) >= uint(n) || uint(r.Right) >= uint(n) {
 				return fmt.Errorf("invalid isojs snapshot: rope %d is out of range", i)
 			}
-			st.pushRope(r.Left, r.Right, 0, false, 0)
+			// Units of one marks the rope for measureRopes to measure.
+			var units uint32
+			if r.Measured {
+				units = 1
+			}
+			st.pushRope(r.Left, r.Right, 0, false, units)
 			continue
 		}
 		if s.Chunk[i] == 0 {
@@ -135,9 +143,11 @@ func (s *snapStrings) decode(st *Strings) error {
 	return s.measureRopes(st)
 }
 
-// measureRopes sets the byte length of every rope decode pushed to st, in time
-// linear in the ropes. It measures halves first whatever order their IDs are
-// in, since a rope that took a swept slot can have halves with higher IDs.
+// measureRopes sets the byte length of every rope decode pushed to st, and the
+// UTF-16 length and ASCII flag of each one that had them, in time linear in the
+// ropes and the text of the flat strings they join. It measures halves first
+// whatever order their IDs are in, since a rope that took a swept slot can have
+// halves with higher IDs.
 func (s *snapStrings) measureRopes(st *Strings) error {
 	// Walk down from each rope with an explicit stack, since a chain can hold
 	// as many ropes as the table. open marks a rope whose halves are being
@@ -174,11 +184,22 @@ func (s *snapStrings) measureRopes(st *Strings) error {
 			}
 
 			// Both halves are measured, and neither is over the limit.
-			size := entryLen(st.bufs.At(int(e.Left))) + entryLen(st.bufs.At(int(e.Right)))
+			l, r := st.bufs.At(int(e.Left)), st.bufs.At(int(e.Right))
+			size := entryLen(l) + entryLen(r)
 			if size == 0 || size > MaxStringLen {
 				return fmt.Errorf("invalid isojs snapshot: rope %d is %d bytes long", id, size)
 			}
 			e.ByteLen = size
+
+			// Add the halves' UTF-16 lengths, as ConcatPair does.
+			if e.units != 0 {
+				ul, okl := measured(l)
+				ur, okr := measured(r)
+				e.units, e.ascii = 0, false
+				if okl && okr {
+					e.units, e.ascii = ul+ur+1, l.ascii && r.ascii
+				}
+			}
 			delete(open, id)
 			stack = stack[:len(stack)-1]
 		}

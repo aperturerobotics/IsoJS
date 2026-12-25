@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"math"
 	"strings"
 	"testing"
 )
@@ -77,7 +78,7 @@ func TestSnapStringsRefusesBadRopes(t *testing.T) {
 	}
 
 	// Higher halves decode and read whole.
-	ok := table(snapRope{0, 1, 2}, snapRope{1, 2, 3}, snapRope{2, 3, 3})
+	ok := table(snapRope{ID: 0, Left: 1, Right: 2}, snapRope{ID: 1, Left: 2, Right: 3}, snapRope{ID: 2, Left: 3, Right: 3})
 	var st Strings
 	if err := ok.decode(&st); err != nil {
 		t.Fatal(err)
@@ -88,10 +89,11 @@ func TestSnapStringsRefusesBadRopes(t *testing.T) {
 
 	// Cycles, halves outside the table and empty ropes do not.
 	for name, bad := range map[string]snapStrings{
-		"itself":       table(snapRope{0, 0, 3}),
-		"cycle":        table(snapRope{0, 1, 3}, snapRope{1, 3, 2}, snapRope{2, 0, 3}),
-		"out of range": table(snapRope{0, 3, 4}),
-		"empty":        table(snapRope{0, 1, 2}),
+		"itself":       table(snapRope{ID: 0, Left: 0, Right: 3}),
+		"cycle":        table(snapRope{ID: 0, Left: 1, Right: 3}, snapRope{ID: 1, Left: 3, Right: 2}, snapRope{ID: 2, Left: 0, Right: 3}),
+		"out of range": table(snapRope{ID: 0, Left: 3, Right: 4}),
+		"far out":      table(snapRope{ID: 0, Left: math.MaxUint32, Right: 3}),
+		"empty":        table(snapRope{ID: 0, Left: 1, Right: 2}),
 	} {
 		if err := bad.decode(new(Strings)); err == nil {
 			t.Errorf("%s: decoded", name)
@@ -102,9 +104,25 @@ func TestSnapStringsRefusesBadRopes(t *testing.T) {
 	long := snapStrings{Chunks: []string{"ab"}, Chunk: make([]uint, 80), Off: make([]uint, 80), Len: make([]uint, 80)}
 	long.Chunk[0], long.Len[0] = 1, 2
 	for i := StrID(1); i < 80; i++ {
-		long.Ropes = append(long.Ropes, snapRope{i, i - 1, i - 1})
+		long.Ropes = append(long.Ropes, snapRope{ID: i, Left: i - 1, Right: i - 1})
 	}
 	if err := long.decode(new(Strings)); err == nil {
 		t.Error("decoded a rope longer than MaxStringLen")
+	}
+}
+
+// TestRestoreSnapshotRefusesBadAtom checks that a restore refuses an atom whose
+// string is outside the table, which the next save's mark would read.
+func TestRestoreSnapshotRefusesBadAtom(t *testing.T) {
+	// Point the last atom past the table for one save.
+	v := New(RunHost{}, Limits{}, NewStrings())
+	last := len(v.Atoms.AtomStrs) - 1
+	v.Atoms.AtomStrs[last] = 1 << 20
+	blob, err := v.SaveSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := New(RunHost{}, Limits{}, NewStrings()).RestoreSnapshot(blob, nil); err == nil {
+		t.Error("restored an atom outside the string table")
 	}
 }
