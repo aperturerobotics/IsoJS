@@ -17,7 +17,7 @@ import (
 // runTimeoutMS bounds one IsoJS run inside the VM, matching the reference
 // runner's limit. Both count the run's thread CPU time, so a loaded machine
 // does not time a case out.
-const runTimeoutMS = 5000
+const runTimeoutMS = 5000 * slowdown
 
 // gcMode, from ISOJS_GC, turns on the VM collector for every run: "on"
 // collects as Limits.Collect paces it, "free" collects at every safe point

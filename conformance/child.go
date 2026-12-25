@@ -23,7 +23,7 @@ const (
 
 // childTimeout bounds one child process. It sits above runTimeoutMS so the VM
 // limit fires first; the process limit catches loops that ignore it.
-const childTimeout = 20 * time.Second
+const childTimeout = 20 * time.Second * slowdown
 
 // Result is one case run's output and timings.
 type Result struct {
