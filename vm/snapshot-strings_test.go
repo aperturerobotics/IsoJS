@@ -25,7 +25,8 @@ func TestSnapStringsRoundTrip(t *testing.T) {
 	pair := st.ConcatPair(hi, lo)
 
 	// Overlapping slices of base take one chunk; its clone takes another.
-	snap := encodeSnapStrings(&st)
+	all := func(StrID) bool { return true }
+	snap := encodeSnapStrings(&st, all)
 	total := 0
 	for _, c := range snap.Chunks {
 		if len(c) == len(base) {
@@ -59,5 +60,51 @@ func TestSnapStringsRoundTrip(t *testing.T) {
 	snap.Len[whole] = uint(len(base) + 1)
 	if err := snap.decode(new(Strings)); err == nil {
 		t.Error("decoded a string longer than its chunk")
+	}
+}
+
+// TestSnapStringsRefusesBadRopes checks that a decode refuses a corrupt rope,
+// which would otherwise panic or never return on its first read, and accepts
+// a rope whose halves have higher IDs, as one in a swept slot can.
+func TestSnapStringsRefusesBadRopes(t *testing.T) {
+	// Strings 0 to 2 are ropes over the 40 bytes of string 3.
+	table := func(ropes ...snapRope) snapStrings {
+		return snapStrings{
+			Chunks: []string{strings.Repeat("a", 40)},
+			Chunk:  []uint{0, 0, 0, 1}, Off: make([]uint, 4), Len: []uint{0, 0, 0, 40},
+			Ropes: ropes,
+		}
+	}
+
+	// Higher halves decode and read whole.
+	ok := table(snapRope{0, 1, 2}, snapRope{1, 2, 3}, snapRope{2, 3, 3})
+	var st Strings
+	if err := ok.decode(&st); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(st.Get(0)); got != 200 {
+		t.Errorf("rope reads %d bytes, want 200", got)
+	}
+
+	// Cycles, halves outside the table and empty ropes do not.
+	for name, bad := range map[string]snapStrings{
+		"itself":       table(snapRope{0, 0, 3}),
+		"cycle":        table(snapRope{0, 1, 3}, snapRope{1, 3, 2}, snapRope{2, 0, 3}),
+		"out of range": table(snapRope{0, 3, 4}),
+		"empty":        table(snapRope{0, 1, 2}),
+	} {
+		if err := bad.decode(new(Strings)); err == nil {
+			t.Errorf("%s: decoded", name)
+		}
+	}
+
+	// Neither does a chain that doubles past the longest string.
+	long := snapStrings{Chunks: []string{"ab"}, Chunk: make([]uint, 80), Off: make([]uint, 80), Len: make([]uint, 80)}
+	long.Chunk[0], long.Len[0] = 1, 2
+	for i := StrID(1); i < 80; i++ {
+		long.Ropes = append(long.Ropes, snapRope{i, i - 1, i - 1})
+	}
+	if err := long.decode(new(Strings)); err == nil {
+		t.Error("decoded a rope longer than MaxStringLen")
 	}
 }

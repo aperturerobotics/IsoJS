@@ -21,7 +21,8 @@ type snapStrings struct {
 	Off []uint
 	// Len is the byte length of each string's text.
 	Len []uint
-	// Ropes lists the strings that are ropes, by ascending ID.
+	// Ropes lists the strings that are ropes, by ascending ID. A restore works
+	// out each one's length from its halves, and measures its form on first use.
 	Ropes []snapRope
 }
 
@@ -33,12 +34,6 @@ type snapRope struct {
 	Left StrID
 	// Right is StrEntry.Right.
 	Right StrID
-	// ByteLen is StrEntry.ByteLen.
-	ByteLen int
-	// ASCII is StrEntry.ascii.
-	ASCII bool
-	// Units is StrEntry.units.
-	Units uint32
 }
 
 // textSpan is where one flat string's text lies in memory. No string moves
@@ -50,22 +45,23 @@ type textSpan struct {
 	start, end uintptr
 }
 
-// encodeSnapStrings copies st's entries without flattening a rope or changing
-// st. Strings whose texts overlap in memory lie in one allocation and share a
-// chunk; texts that only touch stay apart. It sorts the flat strings, and
-// reads no text.
-func encodeSnapStrings(st *Strings) snapStrings {
-	// Record the ropes, and the span of every flat text.
+// encodeSnapStrings copies the entries of st that keep reports true for,
+// without flattening a rope or changing st. The others keep their StrIDs and
+// become empty strings. Strings whose texts overlap in memory lie in one
+// allocation and share a chunk; texts that only touch stay apart. It sorts the
+// flat strings, and reads no text.
+func encodeSnapStrings(st *Strings, keep func(StrID) bool) snapStrings {
+	// Record the kept ropes, and the span of every kept flat text.
 	n := st.Len()
 	out := snapStrings{Chunk: make([]uint, n), Off: make([]uint, n), Len: make([]uint, n)}
 	spans := make([]textSpan, 0, n)
 	for i := range n {
+		if !keep(StrID(i)) {
+			continue
+		}
 		e := st.bufs.At(i)
 		if e.IsRope {
-			out.Ropes = append(out.Ropes, snapRope{
-				ID: StrID(i), Left: e.Left, Right: e.Right,
-				ByteLen: e.ByteLen, ASCII: e.ascii, Units: e.units,
-			})
+			out.Ropes = append(out.Ropes, snapRope{ID: StrID(i), Left: e.Left, Right: e.Right})
 			continue
 		}
 		if e.Text != "" {
@@ -98,7 +94,8 @@ func encodeSnapStrings(st *Strings) snapStrings {
 
 // decode appends the saved strings to the empty table st, each at its old
 // StrID and sharing its chunk's text. It fails on a table whose references
-// fall outside it.
+// fall outside it, and on a rope that contains itself or is longer than
+// MaxStringLen.
 func (s *snapStrings) decode(st *Strings) error {
 	// Require one offset and length per string.
 	n := len(s.Chunk)
@@ -112,10 +109,10 @@ func (s *snapStrings) decode(st *Strings) error {
 		if len(ropes) > 0 && int(ropes[0].ID) == i {
 			r := ropes[0]
 			ropes = ropes[1:]
-			if int(r.Left) >= n || int(r.Right) >= n || r.ByteLen < 0 {
+			if int(r.Left) >= n || int(r.Right) >= n {
 				return fmt.Errorf("invalid isojs snapshot: rope %d is out of range", i)
 			}
-			st.pushRope(r.Left, r.Right, r.ByteLen, r.ASCII, r.Units)
+			st.pushRope(r.Left, r.Right, 0, false, 0)
 			continue
 		}
 		if s.Chunk[i] == 0 {
@@ -134,6 +131,57 @@ func (s *snapStrings) decode(st *Strings) error {
 	}
 	if len(ropes) > 0 {
 		return fmt.Errorf("invalid isojs snapshot: rope %d is out of order", ropes[0].ID)
+	}
+	return s.measureRopes(st)
+}
+
+// measureRopes sets the byte length of every rope decode pushed to st, in time
+// linear in the ropes. It measures halves first whatever order their IDs are
+// in, since a rope that took a swept slot can have halves with higher IDs.
+func (s *snapStrings) measureRopes(st *Strings) error {
+	// Walk down from each rope with an explicit stack, since a chain can hold
+	// as many ropes as the table. open marks a rope whose halves are being
+	// measured, so meeting an open one again means it contains itself.
+	open := make(map[StrID]bool)
+	var stack []StrID
+	for _, r := range s.Ropes {
+		stack = append(stack, r.ID)
+		for len(stack) > 0 {
+			// A measured rope has a length, since no rope is empty.
+			id := stack[len(stack)-1]
+			e := st.bufs.At(int(id))
+			if e.ByteLen > 0 {
+				stack = stack[:len(stack)-1]
+				continue
+			}
+
+			// Measure the unmeasured halves first.
+			open[id] = true
+			waits := false
+			for _, half := range [...]StrID{e.Left, e.Right} {
+				h := st.bufs.At(int(half))
+				if !h.IsRope || h.ByteLen > 0 {
+					continue
+				}
+				if open[half] {
+					return fmt.Errorf("invalid isojs snapshot: rope %d contains itself", half)
+				}
+				stack = append(stack, half)
+				waits = true
+			}
+			if waits {
+				continue
+			}
+
+			// Both halves are measured, and neither is over the limit.
+			size := entryLen(st.bufs.At(int(e.Left))) + entryLen(st.bufs.At(int(e.Right)))
+			if size == 0 || size > MaxStringLen {
+				return fmt.Errorf("invalid isojs snapshot: rope %d is %d bytes long", id, size)
+			}
+			e.ByteLen = size
+			delete(open, id)
+			stack = stack[:len(stack)-1]
+		}
 	}
 	return nil
 }

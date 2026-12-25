@@ -15,7 +15,7 @@ var snapshotMagic = [8]byte{'I', 'S', 'O', 'J', 'S', 'N', 'A', 'P'}
 
 // snapshotVersion is the header layout: magic, this version, a uint16 length
 // and the writing build's identity, then the gob encoded vmSnapshot.
-const snapshotVersion uint32 = 9
+const snapshotVersion uint32 = 10
 
 // isojsModule is the module whose build a snapshot is bound to.
 const isojsModule = "github.com/aperturerobotics/isojs"
@@ -311,7 +311,8 @@ func sourceIndex(src *string, index map[*string]uint32, sources *[]string) uint3
 
 // SaveSnapshot serializes the VM's persistent state (strings, atoms, constants,
 // compiled prototypes, globals, upvalue cells, realm, and heap objects) into a
-// self-contained binary blob suitable for RestoreSnapshot.
+// self-contained binary blob suitable for RestoreSnapshot. It marks the heap
+// once to leave out the text of strings the program can no longer reach.
 func (v *Vm) SaveSnapshot() ([]byte, error) {
 	// Index every prototype by pointer for closure encoding and copy its fields,
 	// storing each program's source text once.
@@ -479,9 +480,20 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 		objs[i] = so
 	}
 
+	// Encode the strings the mark reaches and, as a sweep does, the built-ins'
+	// strings. A loop that reads a string as it grows leaves a whole copy per
+	// step, and a session can be saved before a collection frees them. When
+	// the mark meets a payload it cannot trace, keep every string.
+	keep := func(StrID) bool { return true }
+	if live, err := v.markLive(); err == nil {
+		keep = func(id StrID) bool { return id < v.gc.baseStrs || live.hasStr(id) }
+		defer v.gc.scratch.keep(&live)
+	}
+	strs := encodeSnapStrings(&v.Atoms, keep)
+
 	// Assemble the snapshot from the encoded parts and the VM's tables.
 	snap := vmSnapshot{
-		Strs:        encodeSnapStrings(&v.Atoms),
+		Strs:        strs,
 		AtomStrs:    v.Atoms.AtomStrs,
 		Names:       v.Names,
 		Consts:      consts,

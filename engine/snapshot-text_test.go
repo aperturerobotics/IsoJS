@@ -19,6 +19,9 @@ func TestSnapshotSharesText(t *testing.T) {
 		"append":        piece + `let s = ""; for (let i = 0; i < 4096; i++) s += p; __env.s = s;`,
 		"prepend":       piece + `let s = ""; for (let i = 0; i < 4096; i++) s = p + s; __env.s = s;`,
 		"append read":   piece + `let s = "", n = 0; for (let i = 0; i < 4096; i++) { s += p; n += s.charCodeAt(i) } __env.s = s;`,
+		"rope read":     piece + `let s = "", n = 0; for (let i = 0; i < 4096; i++) { s += p.slice(0, 32) + p.slice(32); n += s.charCodeAt(0) } __env.s = s;`,
+		"prepend read":  piece + `let s = "", n = 0; for (let i = 0; i < 4096; i++) { s = p + s; n += s.charCodeAt(0) } __env.s = s;`,
+		"two strings":   piece + `let s = "", b = "", n = 0; for (let i = 0; i < 4096; i++) { s += p; n += s.charCodeAt(0); b += p; n += b.charCodeAt(0) } __env.s = s;`,
 		"kept prefixes": piece + `let s = ""; __env.all = []; for (let i = 0; i < 4096; i++) { s += p; s.charCodeAt(i); __env.all.push(s) } __env.s = s;`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -58,5 +61,66 @@ func TestSnapshotSharesText(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestSnapshotKeepsReachableText checks that a snapshot, which leaves out the
+// text of strings the program cannot reach, keeps the text of one held in any
+// kind of place. The program makes every string as it runs, so no constant
+// keeps one alive.
+func TestSnapshotKeepsReachableText(t *testing.T) {
+	// Hold one flat string and one rope in each kind of holder.
+	const hold = `
+		const flat = (n) => ("f" + n + "-").repeat(12);
+		const rope = (n) => flat(n) + flat(n + 1);
+		const holders = {};
+		const add = (name, make) => { holders[name + " flat"] = make(flat(name)); holders[name + " rope"] = make(rope(name)); };
+		add("property", (s) => { const o = { s }; return () => o.s; });
+		add("array", (s) => { const a = [0, s]; return () => a[1]; });
+		add("closure", (s) => () => s);
+		add("cell", (s) => { let c = ""; const set = (x) => { c = x }; set(s); return () => c; });
+		add("map key", (s) => { const m = new Map([[s, 1]]); return () => [...m.keys()][0]; });
+		add("map value", (s) => { const m = new Map([[1, s]]); return () => m.get(1); });
+		add("set", (s) => { const m = new Set([s]); return () => [...m][0]; });
+		add("weak map", (s) => { const k = {}; const m = new WeakMap([[k, s]]); return () => m.get(k); });
+		add("getter", (s) => { const o = { get s() { return s } }; return () => o.s; });
+		add("bound", (s) => { const f = function (x) { return this.t + x }.bind({ t: "" }, s); return () => f(); });
+		add("class field", (s) => { class C { s = s; read() { return this.s } } const c = new C(); return () => c.read(); });
+		add("error", (s) => { const e = new Error(s); return () => e.message; });
+		add("prototype", (s) => { const o = Object.create({ s }); return () => o.s; });
+		add("key", (s) => { const o = { [s]: 1 }; return () => Object.keys(o)[0]; });
+		__env.holders = holders;`
+	const read = `
+		const flat = (n) => ("f" + n + "-").repeat(12);
+		Object.entries(__env.holders).filter(([name, get]) => {
+			const n = name.slice(0, -5);
+			return get() !== (name.endsWith("rope") ? flat(n) + flat(n + 1) : flat(n));
+		}).map(([name]) => name).concat(Object.keys(__env.holders).length).join()`
+
+	// Read every holder back in the saved session and in a restored one.
+	makeSession := func() *engine.Session {
+		s := engine.NewSessionWithConfig(engine.SessionConfig{Limits: vm.Limits{Collect: true}})
+		s.SetGlobal("__env", vm.ObjValue(s.VM().NewObject()))
+		return s
+	}
+	s1, s2 := makeSession(), makeSession()
+	if _, err := s1.EvalRawContext(context.Background(), hold); err != nil {
+		t.Fatal(err)
+	}
+	blob, err := s1.SaveSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s2.RestoreSnapshot(blob); err != nil {
+		t.Fatal(err)
+	}
+	for which, s := range map[string]*engine.Session{"saved": s1, "restored": s2} {
+		val, err := s.EvalRawContext(context.Background(), read)
+		if err != nil {
+			t.Fatalf("%s: %v", which, err)
+		}
+		if got := s.Format(val); got != `"28"` {
+			t.Errorf("%s session lost text: %s, want \"28\"", which, got)
+		}
 	}
 }
