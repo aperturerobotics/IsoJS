@@ -687,9 +687,12 @@ type unitsCache struct {
 	id    StrID
 }
 
+// holds reports whether the cache has id's units.
+func (c *unitsCache) holds(id StrID) bool { return c.units != nil && c.id == id }
+
 // get returns id's units, decoding them unless the cache holds id.
 func (c *unitsCache) get(st *Strings, id StrID) []uint16 {
-	if c.units == nil || c.id != id {
+	if !c.holds(id) {
 		c.units, c.id = UnitsOf(st.Get(id)), id
 	}
 	return c.units
@@ -711,7 +714,68 @@ func (st *Strings) Units(id StrID) []uint16 { return st.lastUnits.get(st, id) }
 // MatchUnits is Units for a regular expression's subject, cached apart
 // from Units so matches and unit reads on different strings do not evict
 // each other. Callers must not modify the slice.
-func (st *Strings) MatchUnits(id StrID) []uint16 { return st.matchUnits.get(st, id) }
+func (st *Strings) MatchUnits(id StrID) []uint16 {
+	if !st.matchUnits.holds(id) && st.lastUnits.holds(id) {
+		st.matchUnits = st.lastUnits
+	}
+	return st.matchUnits.get(st, id)
+}
+
+// sliceShared returns the text of units [start, end) of non-ASCII string id
+// as a part of id's own text, with the units, when finding both bounds from
+// the nearer end of the text reads fewer units than the range holds. A
+// parser that repeatedly cuts what it has read off the front of its source
+// then pays for what it cuts and not for what is left. ok is false when a
+// copy is cheaper, and when a bound falls inside a surrogate pair or a
+// marked character lies on the way to it, which a copy handles.
+func (st *Strings) sliceShared(id StrID, start, end int) (text string, units []uint16, ok bool) {
+	// Leave a range that is cheaper to copy.
+	n := st.UnitCount(id)
+	if min(start, n-start)+min(end, n-end) >= end-start {
+		return "", nil, false
+	}
+
+	// Find both bounds in the text and share what lies between.
+	s := st.Get(id)
+	i, ok := unitOffset(s, start, n)
+	if !ok {
+		return "", nil, false
+	}
+	j, ok := unitOffset(s, end, n)
+	if !ok {
+		return "", nil, false
+	}
+	return s[i:j], st.Units(id)[start:end:end], true
+}
+
+// unitOffset returns the byte offset of unit pos in s, n units long,
+// walking from the nearer end. ok is false when pos falls inside a
+// surrogate pair or the walk meets a character that a lone surrogate mark
+// may belong to.
+func unitOffset(s string, pos, n int) (offset int, ok bool) {
+	// Start at the nearer end and count down the units to pos.
+	forward := pos <= n-pos
+	left := min(pos, n-pos)
+	if !forward {
+		offset = len(s)
+	}
+	for left > 0 {
+		var r rune
+		var size int
+		if forward {
+			r, size = utf8.DecodeRuneInString(s[offset:])
+			offset += size
+		} else {
+			r, size = utf8.DecodeLastRuneInString(s[:offset])
+			offset -= size
+		}
+		if r == LoneSurrogateMark || r >= 0xE000 && r <= 0xE7FF {
+			return 0, false
+		}
+		left -= utf16.RuneLen(r)
+	}
+	return offset, left == 0
+}
 
 // UnitAt returns unit i of id's text. ASCII text reads the byte; other
 // text reads the units Units decodes.

@@ -156,6 +156,9 @@ func (u unitView) sliceVal(v *jsvm.Vm, start, end int) jsvm.Value {
 	case u.ascii():
 		return v.ASCIIStringVal(u.text()[start:end])
 	case end-start > 21:
+		if val, ok := v.SliceVal(u.id, start, end); ok {
+			return val
+		}
 		return lstr(v, fromUnits(u.units()[start:end]))
 	}
 

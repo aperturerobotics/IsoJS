@@ -1245,6 +1245,28 @@ func (v *Vm) ASCIIBytesVal(b []byte) Value {
 // BytesVal allocates a string value with a copy of VM text b, which the
 // caller may reuse after. Text of up to shortTextMax bytes without a lone
 // surrogate mark is copied into the string table's text block, ASCII text
+// SliceVal returns units [start, end) of non-ASCII string id as a string
+// value that shares id's text, or ok false when the caller should copy the
+// range. It keeps the units of the result at hand, since what a program
+// slices off a long text it reads next.
+func (v *Vm) SliceVal(id StrID, start, end int) (val Value, ok bool) {
+	// Take the shared range, if sharing is worth it.
+	text, units, ok := v.Atoms.sliceShared(id, start, end)
+	if !ok {
+		return Value{}, false
+	}
+
+	// Store it with its measured form, and cache its units.
+	ascii := len(text) == len(units)
+	out := v.pairedStr(text)
+	e := v.Atoms.bufs.At(int(out))
+	e.ascii, e.units = ascii, uint32(len(units))+1
+	if !ascii {
+		v.Atoms.lastUnits = unitsCache{units: units, id: out}
+	}
+	return StrValue(out), true
+}
+
 // recorded as measured as ASCIIBytesVal records it, so a builtin that
 // builds a short result in a stack buffer allocates nothing of its own.
 // Longer text, or text whose marks need pairing, takes a copy of its own.
