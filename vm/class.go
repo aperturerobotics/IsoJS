@@ -121,7 +121,7 @@ func (v *Vm) classCallError(id Id) Value {
 // itself as the new target, and a native constructor allocates its own
 // instance from the uninitialized receiver that marks a construct call.
 func (v *Vm) construct(f Value, args []Value) Res {
-	if !v.canConstruct(f) {
+	if !v.IsConstructor(f) {
 		return ErrRes(v.notAConstructor(f))
 	}
 	if pd := v.Heap.Get(f.Obj()).Proxy(); pd != nil {

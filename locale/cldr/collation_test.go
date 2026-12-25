@@ -119,3 +119,48 @@ func TestCollatorCompareMatchesICU4X(t *testing.T) {
 		t.Fatalf("read %d rows; want the generated set", len(rows))
 	}
 }
+
+// TestComparisonRelease checks that a pooled comparison refers to no string
+// or collator, keeps the room of small lists, and drops large ones whichever
+// list grew.
+func TestComparisonRelease(t *testing.T) {
+	// used is a comparison that has read a string.
+	c, err := NewCollator(ParseCollatorPrefs("de"), CollatorOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	used := func() *comparison {
+		b := &comparison{leftCEs: make([]uint64, 8)}
+		for _, e := range []*elements{&b.left, &b.right} {
+			e.pending, e.upcoming = make([]uint64, 8), make([]charInfo, 8)
+			e.reset([]uint16{'a'}, c)
+		}
+		return b
+	}
+
+	// It keeps only its lists' room.
+	b := used()
+	b.release()
+	for _, e := range []*elements{&b.left, &b.right} {
+		if e.src != nil || e.tables != nil || e.root != nil || e.tailoring != nil || e.diacritics != nil {
+			t.Error("release kept a string or the collator's data")
+		}
+		if cap(e.pending) != 8 || cap(e.upcoming) != 8 {
+			t.Error("release dropped small queues")
+		}
+	}
+
+	// Any one list past the limit drops them all.
+	for i, grow := range []func(*comparison){
+		func(b *comparison) { b.rightCEs = make([]uint64, comparisonMax) },
+		func(b *comparison) { b.left.pending = make([]uint64, comparisonMax) },
+		func(b *comparison) { b.right.upcoming = make([]charInfo, comparisonMax) },
+	} {
+		b := used()
+		grow(b)
+		b.release()
+		if b.leftCEs != nil || b.rightCEs != nil || b.left.room()+b.right.room() != 0 {
+			t.Errorf("case %d: release kept lists past comparisonMax", i)
+		}
+	}
+}

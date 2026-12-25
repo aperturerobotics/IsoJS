@@ -29,14 +29,21 @@ func lLocaleCompare(v *jsvm.Vm, _ jsvm.Conversions, _ jsvm.Value, s string, args
 	p := collated.Get().(*unitPair)
 	p.a, p.b = appendUnits(p.a[:0], s), appendUnits(p.b[:0], other)
 	order := locale.Collate(p.a, p.b, tags, opts)
-	if cap(p.a)+cap(p.b) <= builderMax {
-		collated.Put(p)
-	}
+	p.release()
 	return jsvm.NumVal(float64(order)), nil
 }
 
 // unitPair is the UTF-16 text of the two strings localeCompare orders.
 type unitPair struct{ a, b []uint16 }
+
+// release returns p to collated, without its buffers when they hold more than
+// builderMax bytes, two for each UTF-16 unit.
+func (p *unitPair) release() {
+	if 2*(cap(p.a)+cap(p.b)) > builderMax {
+		p.a, p.b = nil, nil
+	}
+	collated.Put(p)
+}
 
 // collated keeps unitPairs between calls, as a sort makes one per comparison.
 var collated = sync.Pool{New: func() any { return new(unitPair) }}

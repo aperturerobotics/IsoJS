@@ -58,3 +58,21 @@ func TestUnchangedTextIsReceiver(t *testing.T) {
 		}
 	}
 }
+
+// TestUnitPairRelease checks that a pooled pair keeps up to builderMax bytes
+// of buffers, counting two for each unit, and no more.
+func TestUnitPairRelease(t *testing.T) {
+	// Buffers at the limit stay.
+	kept := &unitPair{a: make([]uint16, builderMax/4), b: make([]uint16, builderMax/4)}
+	kept.release()
+	if kept.a == nil || kept.b == nil {
+		t.Error("release dropped buffers of builderMax bytes")
+	}
+
+	// One more unit drops both.
+	big := &unitPair{a: make([]uint16, builderMax/4), b: make([]uint16, builderMax/4+1)}
+	big.release()
+	if big.a != nil || big.b != nil {
+		t.Error("release kept buffers past builderMax bytes")
+	}
+}

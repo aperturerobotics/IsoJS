@@ -57,6 +57,16 @@ var collectCases = []struct{ name, src, want string }{
 		const num = x => ({ valueOf() { churn(); return x } }), text = x => ({ toString() { churn(); return x + 1 } });
 		const C = class {}.bind(); Object.defineProperty(C, 'prototype', { get() { churn(); return Object.prototype } });
 		[num(2) * num(3), text('a') + text('b'), ({}) instanceof C, num(1) < num(2)].join()`, "6,a1b1,true,true"},
+	{"typed array statics on a subclass", `
+		class Mine extends Uint16Array { constructor(n) { churn(); super(n); this.tag = 'm' + n; churn() } }
+		const iter = () => ({ [Symbol.iterator]() { let i = 0; churn(); return { next() { churn(); return i < 3 ? { value: 'x'.length + i++, done: false } : { done: true } } } } });
+		const like = () => ({ get length() { churn(); return 2 }, get 0() { churn(); return '4' + n }, get 1() { churn(); return '5' + n } });
+		const a = Mine.from(iter(), x => { churn(); return '1' + x }), b = Mine.from(like(), x => { churn(); return x + '1' }), c = Mine.of('6' + n, '7' + n);
+		churn(); [a.join('/'), a.tag, b.join('/'), b.tag, c.join('/'), c.tag].join()`, "11/12/13,m3,401/501,m2,60/70,m2"},
+	{"typed array statics without the constructors", `
+		const T = Object.getPrototypeOf(Uint8Array), of = T.of; delete Uint8Array.prototype.constructor; delete globalThis.Uint8Array;
+		churn(); churn(); const fresh = []; for (let i = 0; i < 50; i++) fresh.push(function () { return new Int8Array(1) });
+		[fresh.every(f => of.call(f, 200)[0] === -56), of.call(Int16Array, 200)[0]].join()`, "true,200"},
 }
 
 // TestCollectDuringCalls runs each case with a collection in ruin mode at

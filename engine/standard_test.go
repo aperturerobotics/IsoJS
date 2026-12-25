@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/aperturerobotics/isojs/engine"
+	"github.com/aperturerobotics/isojs/vm"
 )
 
 // standardCases are programs over the built-ins a DefineGlobalThis session
@@ -42,6 +43,36 @@ var standardCases = []struct{ name, src, want string }{
 		[Uint8Array.from([1, 2], x => x + 1).join('/'), Float64Array.of(1.5).constructor.name, T.from.call(Int8Array, [300]).join(), Mine.of(1, 2).length,
 			err(() => T.from([1])), err(() => T.of.call(Array, 1)), err(() => T.of.call(undefined, 1))].join()`,
 		"2/3,Float64Array,44,2,TypeError,TypeError,TypeError"},
+	{"the statics know a kind without its constructor property", `
+		const T = Object.getPrototypeOf(Uint8Array); const out = [];
+		const run = () => out.push(Uint8Array.from([1, 2]).join('/'), Uint8Array.of(3).length, T.from.call(Int16Array, [-1])[0], T.of.call(Float64Array, 1.5)[0]);
+		delete Uint8Array.prototype.constructor; run();
+		Uint8Array.prototype.constructor = null; run();
+		Object.defineProperty(Uint8Array.prototype, 'constructor', { get() { throw new Error('read') }, configurable: true }); run();
+		Object.defineProperty(Uint8Array.prototype, 'constructor', { value: Int8Array }); run();
+		out.push(Uint8Array.of(200)[0], Int8Array.of(200)[0]);
+		out.join()`,
+		"1/2,1,-1,1.5,1/2,1,-1,1.5,1/2,1,-1,1.5,1/2,1,-1,1.5,200,-56"},
+	{"the statics construct their receiver", `
+		const T = Object.getPrototypeOf(Uint8Array); const err = f => { try { f(); return 'no error' } catch (e) { return e.name } };
+		class Mine extends Uint16Array { twice() { return this.map(x => x * 2) } }
+		class Deep extends Mine { constructor(n) { super(n); this.n = n } }
+		const a = Mine.from([1, 2]), b = Deep.of(5, 6, 7), log = [];
+		const c = Deep.from({ get length() { log.push('length'); return 2 }, get 0() { log.push('0'); return 8 }, get 1() { log.push('1'); return 9 } }, function (x, i) { log.push('map' + i); return x + this.add }, { add: 1 });
+		const other = new Int8Array(3), Custom = function (n) { log.push('new' + n); return other };
+		[a instanceof Mine, a.twice().join('/'), a.constructor === Mine, b instanceof Deep, b.n, b.join('/'), c instanceof Deep, c.join('/'),
+			T.of.call(Custom, 1, 300) === other, other.join('/'), T.from.call(Custom, new Set([4])) === other, other[0], Mine.from('12').join('/'), Mine.from(7).length,
+			err(() => T.of.call(Custom, 1, 2, 3, 4)), err(() => T.from.call(function () { return [] }, [1])), err(() => T.from.call(() => other, [1])),
+			err(() => T.of.call({}, 1)), err(() => Mine.from(null)), err(() => Mine.from([1], 1)), log.join('/')].join()`,
+		"true,2/4,true,true,3,5/6/7,true,9/10,true,1/44/0,true,4,1/2,0,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,length/0/map0/1/map1/new2/new1/new4"},
+	{"from passes on what its source and constructor throw", `
+		const T = Object.getPrototypeOf(Uint8Array); const err = f => { try { f(); return 'no error' } catch (e) { return e.message } };
+		class Mine extends Uint8Array {} const boom = s => { throw new Error(s) }; let made = 0;
+		class Counted extends Uint8Array { constructor(n) { super(n); made++ } }
+		[err(() => Mine.from({ get length() { boom('length') } })), err(() => Mine.from({ length: { valueOf() { boom('valueOf') } } })), err(() => Mine.from({ length: 1, get 0() { boom('index') } })),
+			err(() => Counted.from({ [Symbol.iterator]() { return { next() { boom('next') } } } })), made, err(() => Mine.from([1], () => boom('map'))),
+			err(() => T.of.call(class { constructor() { boom('new') } }, 1))].join()`,
+		"length,valueOf,index,next,0,map,new"},
 }
 
 // TestStandard runs the cases above.
@@ -60,13 +91,48 @@ func TestStandard(t *testing.T) {
 	}
 }
 
+// TestTypedArrayGettersWithoutPrototype checks that the parent's getters tell
+// a typed array by what it is: one cut from its prototype still answers, and a
+// buffer or a DataView put under the prototype still does not. A program has
+// no Object.setPrototypeOf, so the test sets the prototypes itself.
+func TestTypedArrayGettersWithoutPrototype(t *testing.T) {
+	// Move each object's prototype.
+	s := extendedSession()
+	object := func(src string) *vm.Obj {
+		t.Helper()
+		val, err := s.EvalProgram(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.VM().Obj(val.Obj())
+	}
+	parent := s.VM().Obj(s.VM().Realm.BytesProtos[vm.BytesElemUint8]).Proto
+	object(`globalThis.u = new Uint16Array(new ArrayBuffer(8), 2, 3); u`).Proto = vm.NoID
+	object(`globalThis.ab = new ArrayBuffer(8); ab`).Proto = parent
+	object(`globalThis.dv = new DataView(ab); dv`).Proto = parent
+
+	// Read every getter of each.
+	val, err := s.EvalProgram(`
+		const P = Object.getPrototypeOf(Uint8Array.prototype);
+		const read = (k, o) => { try { const v = Object.getOwnPropertyDescriptor(P, k).get.call(o); return typeof v === 'object' ? v.byteLength : v } catch (e) { return e.name } };
+		[u, ab, dv].map(o => ['length', 'byteLength', 'byteOffset', 'buffer'].map(k => read(k, o)).join('/')).join()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const bad = "TypeError/TypeError/TypeError/TypeError"
+	if got, want := s.VM().Text(val.Str()), "3/6/2/8,"+bad+","+bad; got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+}
+
 // TestTypedArrayParentSnapshot checks that typed arrays find the shared
 // members through a snapshot, and that a session without DefineGlobalThis
 // keeps every member on each kind.
 func TestTypedArrayParentSnapshot(t *testing.T) {
-	// Save a session holding a view and a shared getter.
+	// Save a session holding a view and the parent, whose kinds have lost
+	// a constructor property.
 	s := extendedSession()
-	if _, err := s.EvalProgram(`globalThis.u = new Uint16Array([1, 2, 3]); globalThis.T = Object.getPrototypeOf(Uint16Array); 0`); err != nil {
+	if _, err := s.EvalProgram(`globalThis.u = new Uint16Array([1, 2, 3]); globalThis.T = Object.getPrototypeOf(Uint16Array); delete Uint8Array.prototype.constructor; 0`); err != nil {
 		t.Fatal(err)
 	}
 	blob, err := s.SaveSnapshot()

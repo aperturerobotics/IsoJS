@@ -7,6 +7,10 @@ import (
 	"github.com/aperturerobotics/isojs/vm"
 )
 
+// typedFrom is kind elem's own from. It makes that kind whatever its receiver
+// is, as psychoscript's does; %TypedArray%.from runs it only on the kind's own
+// constructor.
+//
 //go:noinline
 func typedFrom(elem Elem) vm.HostFn {
 	return func(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
@@ -42,6 +46,8 @@ func typedFrom(elem Elem) vm.HostFn {
 	}
 }
 
+// typedOf is kind elem's own of, which treats its receiver as typedFrom does.
+//
 //go:noinline
 func typedOf(elem Elem) vm.HostFn {
 	return func(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {

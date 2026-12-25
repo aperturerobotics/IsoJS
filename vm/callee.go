@@ -33,9 +33,9 @@ func (v *Vm) notAFunction() Value {
 	return v.atSite(v.TypeError(v.calleeName()+" is not a function."), SiteObject)
 }
 
-// canConstruct reports whether new may be applied to f: only class
+// IsConstructor reports whether new may be applied to f: only class
 // constructors and natives flagged as constructors can be constructed.
-func (v *Vm) canConstruct(f Value) bool {
+func (v *Vm) IsConstructor(f Value) bool {
 	if f.Kind != KindObj {
 		return false
 	}
@@ -50,13 +50,13 @@ func (v *Vm) canConstruct(f Value) bool {
 	case ObjNative:
 		return obj.Flags&FlagConstructor != 0
 	case ObjProxy:
-		return v.canConstruct(ObjValue(obj.Proxy().Target))
+		return v.IsConstructor(ObjValue(obj.Proxy().Target))
 	}
 	return false
 }
 
 // notAConstructor returns the TypeError for applying new to f, which
-// canConstruct rejected. A native is told to drop new, a plain function is
+// IsConstructor rejected. A native is told to drop new, a plain function is
 // told only classes construct, and any other value is simply refused.
 func (v *Vm) notAConstructor(f Value) Value {
 	name := v.calleeName()

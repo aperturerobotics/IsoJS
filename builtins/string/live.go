@@ -99,7 +99,7 @@ func lnewStr(v *jsvm.Vm, s string) (jsvm.Value, error) {
 // result's text is allocated once, at its exact size.
 var builders = sync.Pool{New: func() any { return new(wtf8Builder) }}
 
-// builderMax is the most room a pooled builder keeps.
+// builderMax is the most room, in bytes, a pooled builder keeps.
 const builderMax = 1 << 16
 
 // release empties b and returns it to builders.

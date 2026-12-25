@@ -692,8 +692,12 @@ func setupTyped(m *vm.VM, e Elem, fns *typedKind) {
 	proto := m.Realm.BytesProtos[e.Code()]
 	m.ReserveProps(proto, typedProtoProps(e))
 
-	// The constructor carries from, of and BYTES_PER_ELEMENT.
+	// Make the constructor, which the realm keeps for built-ins to compare
+	// with.
 	ctorID := m.Ctor(e.Name(), 3, fns.ctor, proto, vm.Undef())
+	m.Realm.BytesCtors[e.Code()] = ctorID.Obj()
+
+	// The constructor carries from, of and BYTES_PER_ELEMENT.
 	m.Method(ctorID.Obj(), "from", 1, fns.from)
 	m.Method(ctorID.Obj(), "of", 0, fns.of)
 	if e == ElemU8 {

@@ -371,16 +371,19 @@ type comparison struct {
 // comparisons keeps comparisons between calls, as a sort makes one per pair.
 var comparisons = sync.Pool{New: func() any { return new(comparison) }}
 
-// comparisonMax is the most CEs a pooled comparison keeps room for.
+// comparisonMax is the most entries, CEs and queued characters together, a
+// pooled comparison keeps room for.
 const comparisonMax = 1 << 12
 
-// release drops the strings b read and returns b to comparisons unless it
-// grew too large to keep.
+// release drops the strings and the collator's data b read and returns b to
+// comparisons, without its lists when they grew too large to keep.
 func (b *comparison) release() {
-	b.left.src, b.right.src = nil, nil
-	if cap(b.leftCEs)+cap(b.rightCEs) <= comparisonMax {
-		comparisons.Put(b)
+	b.left.release()
+	b.right.release()
+	if cap(b.leftCEs)+cap(b.rightCEs)+b.left.room()+b.right.room() > comparisonMax {
+		*b = comparison{}
 	}
+	comparisons.Put(b)
 }
 
 // compareImpl is ICU4X's compare_impl. It first moves the start back from

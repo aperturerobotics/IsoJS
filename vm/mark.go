@@ -411,6 +411,9 @@ func (m *marker) realm() {
 	for _, id := range r.BytesProtos {
 		m.obj(id)
 	}
+	for _, id := range r.BytesCtors {
+		m.obj(id)
+	}
 }
 
 // host marks what the host side of the VM holds: queued and settled host

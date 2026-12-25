@@ -555,3 +555,29 @@ func TestAPIPromisesProtoCallMethodAndBytes(t *testing.T) {
 		t.Fatal("AsBytes with non-storage store must fail")
 	}
 }
+
+// TestGetterNamed checks that a getter's name matches a symbol key, well known
+// or the program's own, only in brackets, and a string key only without them.
+func TestGetterNamed(t *testing.T) {
+	v := New(RunHost{}, Limits{}, NewStrings())
+	own := v.Atoms.NewSymbol("size")
+	for _, c := range []struct {
+		name string
+		key  Atom
+		want bool
+	}{
+		{"get size", v.Atoms.Intern("size"), true},
+		{"get [size]", v.Atoms.Intern("size"), false},
+		{"size", v.Atoms.Intern("size"), false},
+		{"get [size]", own, true},
+		{"get size", own, false},
+		{"get [Symbol.toStringTag]", SymToStringTag, true},
+		{"get [Symbol.toStringTag", SymToStringTag, false},
+		{"get Symbol.toStringTag]", SymToStringTag, false},
+		{"get Symbol.toStringTag", SymToStringTag, false},
+	} {
+		if got := v.getterNamed(c.name, c.key); got != c.want {
+			t.Errorf("getterNamed(%q, %q) = %v, want %v", c.name, v.Atoms.Text(c.key), got, c.want)
+		}
+	}
+}

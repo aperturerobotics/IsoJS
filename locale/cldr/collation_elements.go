@@ -342,6 +342,14 @@ func (e *elements) reset(src []uint16, c *Collator) {
 	}
 }
 
+// release drops everything e refers to but its queues' room.
+func (e *elements) release() {
+	*e = elements{pending: e.pending[:0], upcoming: e.upcoming[:0]}
+}
+
+// room is how many entries e's queues have room for.
+func (e *elements) room() int { return cap(e.pending) + cap(e.upcoming) }
+
 // readChar decodes the next character of src, a lone surrogate as U+FFFD.
 func (e *elements) readChar() (rune, bool) {
 	// Read one unit, joining a lead surrogate to the trail after it.

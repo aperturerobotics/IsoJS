@@ -87,6 +87,10 @@ type Realm struct {
 	// BytesProtos holds the prototype of each byte view kind, indexed by its
 	// element code: the typed arrays, ArrayBuffer, and DataView.
 	BytesProtos [NumByteKinds]Id
+	// BytesCtors holds the constructor of each typed array kind, indexed as
+	// BytesProtos is, so a built-in knows one whatever the program does to the
+	// constructor property. ArrayBuffer's and DataView's entries stay NoID.
+	BytesCtors [NumByteKinds]Id
 	// DecoderProto is TextDecoder.prototype.
 	DecoderProto Id
 	// RegExpProto is RegExp.prototype. The RegExp built-in installs its methods.

@@ -683,7 +683,7 @@ func (v *Vm) setupRealm() {
 
 	// Prototypes for the host byte views and text codecs, filled in by builtins/bytes.
 	for i := range r.BytesProtos {
-		r.BytesProtos[i] = plain()
+		r.BytesProtos[i], r.BytesCtors[i] = plain(), NoID
 	}
 	r.DecoderProto = plain()
 	r.BigIntProto = NoID
@@ -2296,8 +2296,10 @@ func (v *Vm) copiedDescription(receiver Value, key Atom) bool {
 // size", or "get [Symbol.toStringTag]" for a symbol.
 func (v *Vm) getterNamed(name string, key Atom) bool {
 	of, ok := strings.CutPrefix(name, "get ")
-	if ok && IsSymbolAtom(key) {
-		of, ok = strings.CutPrefix(strings.TrimSuffix(of, "]"), "[")
+	if ok && v.Atoms.IsSymbol(key) {
+		if of, ok = strings.CutSuffix(of, "]"); ok {
+			of, ok = strings.CutPrefix(of, "[")
+		}
 	}
 	return ok && of == v.Atoms.Text(key)
 }

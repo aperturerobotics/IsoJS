@@ -12,8 +12,11 @@ import (
 // This file ports the accessors, ArrayBuffer statics and DataView methods of
 // psychoscript's typed.rs and bytes.rs get_prop. A view prototype's length,
 // byteLength, byteOffset and buffer are getters without setters, so a write
-// to one throws; reading one answers only for a view of the matching kind
-// that inherits the prototype.
+// to one throws; reading one answers only for a view of the matching kind,
+// whatever its prototype is.
+
+// abstractName is the name of %TypedArray%, whose getters serve every kind.
+const abstractName = "TypedArray"
 
 // setupAccessors defines the getters keys on view prototype owner, whose
 // constructor is named ctorName. Each getter reads owner from its callee
@@ -41,60 +44,46 @@ type viewGetter struct {
 // viewGetters maps each constructor name and key setupAccessors defines to
 // its getter, built once per process.
 var viewGetters = sync.OnceValue(func() map[[2]string]viewGetter {
-	// add builds the getters of one constructor's keys.
+	// add builds the getters of one constructor's keys, for views whose kind
+	// accepts reports.
 	out := make(map[[2]string]viewGetter)
-	add := func(ctorName string, keys ...string) {
+	add := func(ctorName string, accepts func(Elem) bool, keys ...string) {
 		for _, key := range keys {
 			get := func(m *vm.VM, this vm.Value, _ []vm.Value, callee vm.ID) (vm.Value, error) {
-				return viewAccessor(m, callee, m.CalleeData(callee).Obj(), key, this)
+				b, ok := AsBytes(m, this)
+				if !ok || !accepts(b.Elem) {
+					return vm.Undef(), m.AccessorIncompatible(callee, m.CalleeData(callee).Obj(), key, this)
+				}
+				return viewAccessor(m, this.Obj(), b, key), nil
 			}
 			out[[2]string{ctorName, key}] = viewGetter{"get " + key, get}
 		}
 	}
-	add("ArrayBuffer", "byteLength")
-	add("DataView", "buffer", "byteLength", "byteOffset")
+
+	// A constructor's getters accept its own kind, and %TypedArray%'s accept
+	// every typed array.
+	only := func(e Elem) func(Elem) bool { return func(got Elem) bool { return got == e } }
+	add("ArrayBuffer", only(ElemArrayBuffer), "byteLength")
+	add("DataView", only(ElemDataView), "buffer", "byteLength", "byteOffset")
 	for _, e := range TypedElems {
-		add(e.Name(), viewKeys...)
+		add(e.Name(), only(e), viewKeys...)
 	}
+	add(abstractName, Elem.HasElements, viewKeys...)
 	return out
 })
 
-// viewAccessor reads key of this for the getter callee on owner, or throws
-// the incompatible receiver error psychoscript's companion_get gives.
-func viewAccessor(m *vm.VM, callee, owner vm.ID, key string, this vm.Value) (vm.Value, error) {
-	// The receiver must be a view inheriting owner whose kind has key.
-	b, ok := AsBytes(m, this)
-	if !ok || !inherits(m, this.Obj(), owner) {
-		return vm.Undef(), m.AccessorIncompatible(callee, owner, key, this)
-	}
-
-	// An ArrayBuffer has only byteLength; a DataView has no length.
-	switch {
-	case key == "byteLength" && b.Elem == ElemArrayBuffer:
-		return vm.NumVal(float64(b.Len)), nil
-	case b.Elem == ElemArrayBuffer, key == "length" && b.Elem == ElemDataView:
-		return vm.Undef(), m.AccessorIncompatible(callee, owner, key, this)
-	}
+// viewAccessor reads key, one of its kind's accessors, of view id, which is b.
+func viewAccessor(m *vm.VM, id vm.ID, b Bytes, key string) vm.Value {
 	switch key {
 	case "length":
-		return vm.NumVal(float64(b.Len)), nil
+		return vm.NumVal(float64(b.Len))
 	case "byteLength":
-		return vm.NumVal(float64(b.ByteLen())), nil
+		return vm.NumVal(float64(b.ByteLen()))
 	case "byteOffset":
-		return vm.NumVal(float64(b.Start)), nil
+		return vm.NumVal(float64(b.Start))
 	default:
-		return vm.ObjVal(ArrayBufferOf(m, this.Obj())), nil
+		return vm.ObjVal(ArrayBufferOf(m, id))
 	}
-}
-
-// inherits reports whether owner is on id's prototype chain.
-func inherits(m *vm.VM, id, owner vm.ID) bool {
-	for cur := m.Obj(id).Proto; cur != vm.NoID; cur = m.Obj(cur).Proto {
-		if cur == owner {
-			return true
-		}
-	}
-	return false
 }
 
 // setupArrayBuffer registers ArrayBuffer with isView, its byteLength getter

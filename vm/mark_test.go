@@ -23,7 +23,7 @@ var markDecided = map[string]string{
 	"pendingExit":    "root",
 	"pendingThrow":   "root",
 	"argSlab":        "carved argument blocks; a frame's Extra or a native above the safe depth holds each",
-	"Realm":          "root: every Id field and BytesProtos",
+	"Realm":          "root: every Id field, BytesProtos and BytesCtors",
 	"RegExpFactory":  "Go function",
 	"RegExpRestore":  "Go function",
 	"TypedGet":       "Go function",
