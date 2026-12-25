@@ -141,3 +141,38 @@ func TestBlackBoxCompileEntryPoints(t *testing.T) {
 		t.Fatalf("CompileInternal failed: internal=%v err=%v", internal, err)
 	}
 }
+
+func TestCompileNestedArrowTrials(t *testing.T) {
+	// A parenthesis is read as an arrow's parameters first and again as an
+	// expression. Nested ones must not double the work at each level: 200
+	// levels would never finish.
+	const n = 200
+	for _, c := range []struct {
+		open, close string
+		ok          bool
+	}{
+		{"(x = ", ")", true},
+		{"(x, y = [", "])", true},
+		{"f(x = (", "))", true},
+		{"(x = ", "", false},
+	} {
+		src := "let x, y; const f = a => a; " + strings.Repeat(c.open, n) + "1" + strings.Repeat(c.close, n)
+		if _, err := compiler.Compile(src, false, compiler.NewStrings()); (err == nil) != c.ok {
+			t.Fatalf("%d of %q: %v", n, c.open, err)
+		}
+	}
+
+	// A failed trial inside a trial leaves a later arrow alone.
+	src := "let x; const g = (a = (x = (b = 2) => b)) => a; return (x = (x = (c) => c))"
+	if _, err := compiler.Compile(src, false, compiler.NewStrings()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCompileMissingOperandIsAnError(t *testing.T) {
+	for _, src := range []string{`"use strict"; ({ yield = 1 } = {})`, "({ x = } = {})", "var [...{ = }, y] = []"} {
+		if _, err := compiler.Compile(src, false, compiler.NewStrings()); err == nil {
+			t.Fatalf("Compile(%q) succeeded, want a syntax error", src)
+		}
+	}
+}

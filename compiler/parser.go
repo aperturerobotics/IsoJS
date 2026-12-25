@@ -108,8 +108,21 @@ type parser struct {
 	labelFunc bool
 	// definite marks the recorded error as one no other reading avoids.
 	definite bool
+	// arrowTries counts the arrow parameter lists being read on trial, and
+	// notArrows holds the trials that failed inside another one. The rewound
+	// text is read again, so without the record each level of nesting would
+	// double the work.
+	arrowTries int
+	notArrows  map[arrowTrial]struct{}
 	// esm enables ES module compilation with top-level export declarations.
 	esm bool
+}
+
+// arrowTrial is a parenthesis read as the start of an arrow's parameters, and
+// the context that decides how the text in it reads.
+type arrowTrial struct {
+	at                                  uint32
+	strict, yield, newTarget, fn, async bool
 }
 
 type parserState struct {
@@ -369,6 +382,7 @@ func (p *parser) enter() bool {
 				Kind:    DiagnosticParseError,
 				Message: "SyntaxError: Program is nested too deeply to compile.",
 			}
+			p.definite = true
 		}
 		return false
 	}
@@ -3194,8 +3208,11 @@ func (p *parser) parseArrayPattern() *ArrayPattern {
 			p.next()
 		}
 		pat := p.parsePattern()
+		if p.err != nil {
+			return nil
+		}
 		var def Expr
-		if isRest && p.cur.kind == tokAssign && pat != nil {
+		if isRest && p.cur.kind == tokAssign {
 			p.failDefinite("A rest element cannot have an initializer", pat.Span().Start)
 			return nil
 		}
@@ -3474,9 +3491,17 @@ func (p *parser) tryParseArrow(allowIn bool) *ArrowExpr {
 		}
 		params = []FuncParam{{Sp: Span{Start: tok.start, End: tok.end}, Pattern: &IdentPattern{Sp: Span{Start: tok.start, End: tok.end}, Name: tok.text}}}
 	} else if p.cur.kind == tokLParen {
+		trial := arrowTrial{at: p.cur.start, strict: p.strict, yield: p.yield, newTarget: p.newTarget, fn: p.inFunc > 0, async: p.inAsync > 0}
+		if _, failed := p.notArrows[trial]; failed {
+			p.restore(st)
+			return nil
+		}
+		p.arrowTries++
 		params = p.parseParamList(false)
+		p.arrowTries--
 		if p.err != nil {
 			if !p.definite {
+				p.noteNotArrow(trial)
 				p.restore(st)
 			}
 			return nil
@@ -3490,6 +3515,7 @@ func (p *parser) tryParseArrow(allowIn bool) *ArrowExpr {
 			return nil
 		}
 		if p.cur.kind != tokArrow {
+			p.noteNotArrow(trial)
 			p.restore(st)
 			return nil
 		}
@@ -3547,6 +3573,18 @@ func (p *parser) tryParseArrow(allowIn bool) *ArrowExpr {
 		BodyExpr: bodyExpr,
 		Async:    isAsync,
 	}
+}
+
+// noteNotArrow records that trial failed, if an enclosing trial may rewind
+// past it and read it again.
+func (p *parser) noteNotArrow(trial arrowTrial) {
+	if p.arrowTries == 0 {
+		return
+	}
+	if p.notArrows == nil {
+		p.notArrows = make(map[arrowTrial]struct{})
+	}
+	p.notArrows[trial] = struct{}{}
 }
 
 func (p *parser) parseYieldExpr(allowIn bool) *YieldExpr {
@@ -4671,6 +4709,9 @@ func (p *parser) parseObjectLiteral() *ObjectExpr {
 			if p.cur.kind == tokAssign {
 				p.next()
 				def := p.parseAssignExpr(true)
+				if p.err != nil {
+					return nil
+				}
 				val = &AssignExpr{Sp: Span{Start: pStart, End: def.Span().End}, Op: "=", Left: val, Right: def}
 			}
 			props = append(props, ObjProp{Sp: Span{Start: pStart, End: val.Span().End}, Kind: ObjPropInit, Shorthand: true, Key: keyExpr, KeyName: keyName, Value: val})
