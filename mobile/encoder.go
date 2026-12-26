@@ -1,7 +1,7 @@
 package mobile
 
 import (
-	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/aperturerobotics/isojs/core"
@@ -88,7 +88,7 @@ func (r *Reject) Reason() string {
 	case RejectFailure, RejectEnd:
 		return r.Failure.Message
 	case RejectFunction:
-		return fmt.Sprintf("argument %d contains a function", r.Arg)
+		return "argument " + strconv.Itoa(r.Arg) + " contains a function"
 	default:
 		return (&core.ThrownError{Value: r.Value}).Error()
 	}
@@ -213,5 +213,5 @@ type named struct {
 
 // functionMessage is the runtime's message for a function in a host call's argument.
 func functionMessage(label string, arg int) string {
-	return fmt.Sprintf("Argument %d to %s contains a function, which cannot be passed to the host.", arg, label)
+	return "Argument " + strconv.Itoa(arg) + " to " + label + " contains a function, which cannot be passed to the host."
 }

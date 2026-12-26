@@ -1,8 +1,6 @@
 package mobile
 
 import (
-	"fmt"
-
 	"github.com/aperturerobotics/isojs/core"
 )
 
@@ -43,5 +41,5 @@ func (e *ValueEncoder) Live(ctx LiveContext) EncodePosts {
 
 // String names the encoder by its emit global.
 func (e *ValueEncoder) String() string {
-	return fmt.Sprintf("ValueEncoder(%s)", e.values.EmitName())
+	return "ValueEncoder(" + e.values.EmitName() + ")"
 }
