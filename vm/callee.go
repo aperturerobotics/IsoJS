@@ -1,7 +1,5 @@
 package vm
 
-import "sort"
-
 // callee.go names the callee of a failed call or new, ported from
 // psychoscript's vm.rs (callee_name, not_a_constructor). The compiler records
 // a name for each call and new instruction whose callee is an identifier,
@@ -20,9 +18,17 @@ func (v *Vm) calleeName() string {
 	f := v.Frames[len(v.Frames)-1]
 	at := uint32(f.PC - 1)
 	cs := f.Func.Callees
-	i := sort.Search(len(cs), func(i int) bool { return cs[i][0] >= at })
-	if i < len(cs) && cs[i][0] == at {
-		return v.Atoms.Text(Atom(cs[i][1]))
+	lo, hi := 0, len(cs)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if cs[mid][0] < at {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo < len(cs) && cs[lo][0] == at {
+		return v.Atoms.Text(Atom(cs[lo][1]))
 	}
 	return calleeFallback
 }
