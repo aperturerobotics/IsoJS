@@ -1,7 +1,6 @@
 package live
 
 import (
-	"fmt"
 	"io"
 	"os"
 	"time"
@@ -49,7 +48,7 @@ func (h *TimingHandler) OnPosts(_ []string) {
 
 // OnWarning writes runtime warnings to the configured error writer.
 func (h *TimingHandler) OnWarning(message string) {
-	fmt.Fprintf(h.errOut, "warning: %s\n", message)
+	_, _ = io.WriteString(h.errOut, "warning: "+message+"\n")
 }
 
 // OnGpuCanvas ignores GPU canvas updates.
@@ -58,6 +57,6 @@ func (h *TimingHandler) OnGpuCanvas(_ *string, _ GpuCanvasState) {}
 // OnExit logs unexpected exit statuses to the configured error writer.
 func (h *TimingHandler) OnExit(exit LiveExit) {
 	if exit.Kind != LiveExitStopped {
-		fmt.Fprintf(h.errOut, "exit: %s\n", exit.String())
+		_, _ = io.WriteString(h.errOut, "exit: "+exit.String()+"\n")
 	}
 }
