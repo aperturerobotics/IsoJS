@@ -25,8 +25,8 @@ func (s *SharedBytes) Lend(data []byte) {
 func (s *SharedBytes) Take() []byte {
 	// Hand over the bytes under the lock and leave none behind.
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	data := s.data
 	s.data = nil
+	s.mu.Unlock()
 	return data
 }
