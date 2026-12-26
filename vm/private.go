@@ -1,7 +1,5 @@
 package vm
 
-import "fmt"
-
 // private.go runs private class members. A private name is an object the
 // program never sees, made each time its class is defined. Its table holds
 // the member of every object that has one, weakly by object, as a WeakMap
@@ -186,7 +184,7 @@ func (v *Vm) execPrivate(f *Frame, op *Op) execStatus {
 	case PrivateHas:
 		obj := v.pop()
 		if obj.Kind != KindObj {
-			return v.throwOp(v.TypeError(fmt.Sprintf("Cannot use 'in' operator to search for '%s' in %s", v.privateText(name), v.DescribeValue(obj))))
+			return v.throwOp(v.TypeError("Cannot use 'in' operator to search for '" + v.privateText(name) + "' in " + v.DescribeValue(obj)))
 		}
 		v.push(BoolValue(v.Heap.Get(name.Obj()).Table().objectVal(obj.Obj()) != nil))
 	}
@@ -233,13 +231,13 @@ func (v *Vm) definePrivateMethod(name Value, flags uint8) {
 func (v *Vm) addPrivate(obj, name, val Value) *Value {
 	// Refuse a primitive.
 	if obj.Kind != KindObj {
-		e := v.TypeError(fmt.Sprintf("Cannot define private member %s on %s", v.privateText(name), v.DescribeValue(obj)))
+		e := v.TypeError("Cannot define private member " + v.privateText(name) + " on " + v.DescribeValue(obj))
 		return &e
 	}
 
 	// Add the member once.
 	if !v.Heap.Get(name.Obj()).Table().addObject(obj, val) {
-		e := v.TypeError(fmt.Sprintf("Cannot initialize %s twice on the same object", v.privateText(name)))
+		e := v.TypeError("Cannot initialize " + v.privateText(name) + " twice on the same object")
 		return &e
 	}
 	return nil
@@ -264,7 +262,7 @@ func (v *Vm) getPrivate(obj, name Value) Res {
 		val = v.Heap.Get(name.Obj()).Table().objectVal(obj.Obj())
 	}
 	if val == nil {
-		return ErrRes(v.TypeError(fmt.Sprintf("Cannot read private member %s from an object whose class did not declare it", v.privateText(name))))
+		return ErrRes(v.TypeError("Cannot read private member " + v.privateText(name) + " from an object whose class did not declare it"))
 	}
 	if v.isPrivateField(name) {
 		return Ok(*val)
@@ -276,7 +274,7 @@ func (v *Vm) getPrivate(obj, name Value) Res {
 	}
 	p, ok := v.Heap.Get(name.Obj()).Props.Get(v.Names.Get)
 	if !ok {
-		return ErrRes(v.TypeError(fmt.Sprintf("'%s' was defined without a getter", v.privateText(name))))
+		return ErrRes(v.TypeError("'" + v.privateText(name) + "' was defined without a getter"))
 	}
 	return v.Call(p.Value, obj, nil)
 }
@@ -289,7 +287,7 @@ func (v *Vm) setPrivate(obj, name, val Value) *Value {
 		at = v.Heap.Get(name.Obj()).Table().objectVal(obj.Obj())
 	}
 	if at == nil {
-		e := v.TypeError(fmt.Sprintf("Cannot write private member %s to an object whose class did not declare it", v.privateText(name)))
+		e := v.TypeError("Cannot write private member " + v.privateText(name) + " to an object whose class did not declare it")
 		return &e
 	}
 	if v.isPrivateField(name) {
@@ -300,11 +298,14 @@ func (v *Vm) setPrivate(obj, name, val Value) *Value {
 	// A method refuses the write and an accessor runs its setter.
 	p, ok := v.Heap.Get(name.Obj()).Props.Get(v.Names.Set)
 	if !ok {
-		msg := "'%s' was defined without a setter"
+		text := v.privateText(name)
+		var msg string
 		if v.Heap.Get(name.Obj()).Props.Find(v.Names.Value) >= 0 {
-			msg = "Private method '%s' is not writable"
+			msg = "Private method '" + text + "' is not writable"
+		} else {
+			msg = "'" + text + "' was defined without a setter"
 		}
-		e := v.TypeError(fmt.Sprintf(msg, v.privateText(name)))
+		e := v.TypeError(msg)
 		return &e
 	}
 	if r := v.Call(p.Value, obj, []Value{val}); r.IsErr {
