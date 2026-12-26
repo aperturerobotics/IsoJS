@@ -542,6 +542,11 @@ const (
 	// OpPrivate runs the private member operation Flags names; see
 	// PrivateNew and those after it.
 	OpPrivate
+	// OpNewTarget names local A as the one that holds new.target. It is a
+	// function's first instruction: constructing the function stores the
+	// target there and starts past it (giveTarget), and after any other call
+	// the local keeps undefined.
+	OpNewTarget
 )
 
 // Op represents a single decoded bytecode instruction.

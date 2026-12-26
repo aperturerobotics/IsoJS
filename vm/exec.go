@@ -368,12 +368,13 @@ func (r *CallbackRunner) Invoke(this Value, args []Value) (Value, error) {
 
 // callClosure pushes a base closure frame and runs it to completion.
 func (v *Vm) callClosure(callee Value, id Id, this Value, args []Value) Res {
-	return v.runClosure(callee, id, this, args, false)
+	return v.runClosure(callee, id, this, args, NoID)
 }
 
-// runClosure pushes a base closure frame and runs it to completion; construct
-// marks a class constructor's construct call, the only way it may run.
-func (v *Vm) runClosure(callee Value, id Id, this Value, args []Value, construct bool) Res {
+// runClosure pushes a base closure frame and runs it to completion. nt is the
+// new target of a construct call, the only way a class constructor may run, or
+// NoID for a plain call.
+func (v *Vm) runClosure(callee Value, id Id, this Value, args []Value, nt Id) Res {
 	// Guard against native recursion overflow.
 	if v.nativeDepth >= MaxNativeDepth {
 		return ErrRes(v.RangeError("Maximum call stack size exceeded"))
@@ -385,9 +386,12 @@ func (v *Vm) runClosure(callee Value, id Id, this Value, args []Value, construct
 	appendSlots(&v.Stack, args)
 
 	// Push the closure frame.
-	if thrown, failed := v.pushClosureFrame(id, fpos, len(args), true, construct); failed {
+	if thrown, failed := v.pushClosureFrame(id, fpos, len(args), true, nt != NoID); failed {
 		v.Stack = v.Stack[:fpos]
 		return ErrRes(thrown)
+	}
+	if nt != NoID {
+		v.giveTarget(nt)
 	}
 
 	// Execute until it exits, as program code outside any inline conversion.

@@ -83,6 +83,9 @@ type scope struct {
 	// ownsArgs marks the scope of a function that is not an arrow, which
 	// owns the arguments binding its body and nested arrows read.
 	ownsArgs bool
+	// initializer marks the scope of a class's field initializers or static
+	// block, where new.target is undefined.
+	initializer bool
 	// ghosts holds the names ambient declarations and overload signatures
 	// declare in the scope, which bind nothing but which every other
 	// declaration of the name must agree with.
@@ -178,6 +181,9 @@ type semanticInfo struct {
 	// the first reference that resolves to no other binding. The compiler
 	// builds the object into it once, before the parameters bind.
 	argsSym map[int]symID
+	// targetSym maps the scope of a function that reads new.target, itself or
+	// in an arrow function inside it, to the binding that holds it.
+	targetSym map[int]symID
 	// ES module synthetic root symbols (set when ProgramAST.ESM is true).
 	esmExportsSym  symID
 	esmImportSym   symID
@@ -201,6 +207,7 @@ func analyzeProgram(prog *ProgramAST, standard bool) (*semanticInfo, *CompileErr
 			thisSym:   make(map[Node]symID),
 			hoisted:   make(map[Node]bool),
 			argsSym:   make(map[int]symID),
+			targetSym: make(map[int]symID),
 		},
 		fnCallBefore: make(map[symID]uint32),
 		annexSym:     make(map[*FuncDecl]symID),
@@ -565,6 +572,34 @@ func (a *analyzer) resolveRef(scopeID int, name string) (symID, bool) {
 		return id, true
 	}
 	return 0, false
+}
+
+// resolveTarget binds new.target expression e, read from scopeID, to the
+// nearest function that is not an arrow, and leaves one in a class initializer
+// unbound.
+func (a *analyzer) resolveTarget(e *MetaPropExpr, scopeID int) {
+	// Find the scope the target belongs to.
+	cur := scopeID
+	for cur >= 0 && !a.info.scopes[cur].ownsArgs {
+		if a.info.scopes[cur].initializer {
+			return
+		}
+		cur = a.info.scopes[cur].parent
+	}
+	if cur < 0 {
+		return
+	}
+
+	// Declare its binding on first use, captured by an arrow that reads it.
+	id, ok := a.info.targetSym[cur]
+	if !ok {
+		id = a.declareHidden(cur, "new.target", VarKindLet, false, false, false)
+		a.info.targetSym[cur] = id
+	}
+	if a.info.scopes[scopeID].fnScope != a.info.scopes[cur].fnScope {
+		a.info.symbols[id].captured = true
+	}
+	a.info.nodeSym[e] = id
 }
 
 func (a *analyzer) hoistStmts(stmts []Stmt, scopeID int) {
@@ -1308,6 +1343,7 @@ func (a *analyzer) visitClassMembers(members []ClassMember, scopeID int, derived
 			}
 			if *sc < 0 {
 				*sc = a.pushScope(scopeID, true)
+				a.info.scopes[*sc].initializer = true
 				a.info.fnScopeOf[m] = *sc
 			}
 		}
@@ -1345,6 +1381,7 @@ func (a *analyzer) visitClassMember(m *ClassMember, scopeID int) {
 	}
 	if m.StaticBody != nil {
 		sScope := a.pushScope(scopeID, true)
+		a.info.scopes[sScope].initializer = true
 		a.info.fnScopeOf[m.StaticBody] = sScope
 		a.hoistStmts(m.StaticBody.Body, sScope)
 		a.hoistLexical(m.StaticBody.Body, sScope, false)
@@ -1364,6 +1401,10 @@ func (a *analyzer) visitExpr(expr Expr, scopeID int) {
 	case *PrivateNameExpr:
 		if sid, ok := a.resolve(scopeID, e.Name); ok {
 			a.info.nodeSym[e] = sid
+		}
+	case *MetaPropExpr:
+		if a.standard && e.Meta == "new" {
+			a.resolveTarget(e, scopeID)
 		}
 	case *IdentExpr:
 		if sid, ok := a.resolveRef(scopeID, e.Name); ok {

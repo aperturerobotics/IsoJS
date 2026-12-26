@@ -422,6 +422,7 @@ var opCodeTable = map[compiler.OpCode]vm.OpCode{
 	compiler.OpThrowSyntax:          vm.OpThrowSyntax,
 	compiler.OpThrowUnsupported:     vm.OpThrowUnsupported,
 	compiler.OpPrivate:              vm.OpPrivate,
+	compiler.OpNewTarget:            vm.OpNewTarget,
 	compiler.OpThrowConst:           vm.OpThrowConst,
 	compiler.OpForIn:                vm.OpForIn,
 	compiler.OpGetIter:              vm.OpGetIter,

@@ -81,6 +81,27 @@ var standardCases = []struct{ name, src, want string }{
 			JSON.stringify([s, n, b]), Object.prototype.toString.call(n), Object.prototype.toString.call(s), new Boolean(false) ? 'truthy' : 'falsy',
 			String.prototype.valueOf() === '', Number.prototype.valueOf(), Boolean.prototype.valueOf(), err(() => Number.prototype.valueOf.call(s))].join()`,
 		"object,true,3,b,abcd,6,object,true,true,8,true,0/1/2,0/1/2/length,true,false,TypeError,TypeError,[\"abc\",5,true],[object Number],[object String],truthy,true,0,false,TypeError"},
+	{"new.target names the constructor called", `
+		function F() { this.t = new.target; this.arrow = (() => new.target)() }
+		class A { constructor() { this.t = new.target } static s = new.target; f = new.target } class B extends A { constructor() { super(); this.own = new.target } }
+		function plain() { return new.target } const G = F.bind(null), b = new B(), f = new F();
+		[f.t === F, f.arrow === F, plain(), new A().t === A, b.t === B, b.own === B, A.s, b.f, new G().t === F, { m() { return new.target } }.m()].join()`,
+		"true,true,,true,true,true,,,true,"},
+	{"Reflect.construct takes a new target", `
+		function T() {} T.prototype = { mark: 'T' }; class A { constructor() { this.t = new.target } } const err = f => { try { f(); return 'no error' } catch (e) { return e.name } };
+		const a = Reflect.construct(A, [], T), l = Reflect.construct(Array, [1, 2], T), d = Reflect.construct(Object, [{ kept: 1 }], T); T.prototype = 3;
+		const p = new Proxy(A, { construct(t, args, nt) { return { same: nt === T } } });
+		[a.t === T, a.mark, Array.isArray(l), l.length, l.mark, d.mark, d.kept, Object.getPrototypeOf(Reflect.construct(Map, [], T)) === Map.prototype,
+			Reflect.construct(p, [], T).same, err(() => Reflect.construct(A, [], () => 1)), err(() => Reflect.construct(parseInt, []))].join()`,
+		"true,T,true,2,T,T,,true,true,TypeError,TypeError"},
+	{"a class extends any constructor", `
+		function P(x) { this.x = x; this.t = new.target } P.prototype.hi = function () { return 'hi' + this.x }; const err = f => { try { f(); return 'no error' } catch (e) { return e.name } };
+		class A extends P {} class C extends Object { constructor(o) { super(o); this.own = 1 } } class N extends null { static s() { return 's' } }
+		const o = { p: 1 }, c = new C(o), a = new A(3); const Q = P.bind(); Q.prototype = 3;
+		[a.hi(), a.t === A, a instanceof P, new (class extends new Proxy(P, {}) {})(6).x, err(() => class extends Q {}), (Q.prototype = P.prototype, new (class extends Q {})(5).hi()),
+			c === o, Object.getPrototypeOf(o) === Object.prototype, o.own, c instanceof C, N.s(), Object.getPrototypeOf(N.prototype), err(() => new N()),
+			err(() => { class X extends (() => 1) {} })].join()`,
+		"hi3,true,true,6,TypeError,hi5,false,true,,true,s,,TypeError,TypeError"},
 }
 
 // TestStandard runs the cases above.

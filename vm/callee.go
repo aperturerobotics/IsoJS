@@ -33,8 +33,10 @@ func (v *Vm) notAFunction() Value {
 	return v.atSite(v.TypeError(v.calleeName()+" is not a function."), SiteObject)
 }
 
-// IsConstructor reports whether new may be applied to f: only class
-// constructors and natives flagged as constructors can be constructed.
+// IsConstructor reports whether new may be applied to f: a class constructor
+// or a native flagged as one can be constructed, a plain function when
+// AllowFunctionConstructors is set, and a bound one of these in standard
+// JavaScript.
 func (v *Vm) IsConstructor(f Value) bool {
 	if f.Kind != KindObj {
 		return false
@@ -49,6 +51,8 @@ func (v *Vm) IsConstructor(f Value) bool {
 		return p.IsCtor || (v.Limits.AllowFunctionConstructors && !p.IsArrow && !p.IsAsync && !p.IsGen)
 	case ObjNative:
 		return obj.Flags&FlagConstructor != 0
+	case ObjBound:
+		return v.Standard() && v.IsConstructor(obj.Bound().Target)
 	case ObjProxy:
 		return v.IsConstructor(ObjValue(obj.Proxy().Target))
 	}

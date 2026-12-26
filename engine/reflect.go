@@ -179,18 +179,25 @@ func reflectApply(v *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, err
 	return v.Invoke(args[0], vm.Arg(args, 1), list)
 }
 
-// reflectConstruct is new on a list of arguments. A new target other than the
-// constructor itself is refused, as nothing here can make its instance.
+// reflectConstruct is new on a list of arguments, for the new target the call
+// gives or the constructor itself.
 func reflectConstruct(v *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
-	// Refuse the new target, then construct.
-	if len(args) > 2 && !v.SameValue(args[2], args[0]) {
-		return vm.UndefValue(), v.ThrowTypeError("Reflect.construct does not support a new target other than the constructor.")
+	// Check both constructors before reading the arguments.
+	f := vm.Arg(args, 0)
+	nt := f
+	if len(args) > 2 {
+		nt = args[2]
+	}
+	for _, c := range [...]vm.Value{f, nt} {
+		if !v.IsConstructor(c) {
+			return vm.UndefValue(), v.ThrowTypeError("Reflect.construct called with " + v.DescribeValue(c) + ", which is not a constructor.")
+		}
 	}
 	list, err := argumentsList(v, vm.Arg(args, 1))
 	if err != nil {
 		return vm.UndefValue(), err
 	}
-	return v.Construct(vm.Arg(args, 0), list)
+	return v.ConstructFor(f, nt, list)
 }
 
 // argumentsList reads list, an array or an array-like object, as a call's

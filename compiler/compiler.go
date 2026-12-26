@@ -1439,6 +1439,17 @@ func (c *bytecodeCompiler) compileFunction(
 		slots[i] = symStore{kind: storeLocal, index: c.newLocal()}
 	}
 
+	// Name the local that receives new.target, first of all the code.
+	if sid, ok := c.sem.targetSym[fScope]; ok {
+		st := c.allocSym(sid)
+		c.emit(Op{Code: OpNewTarget, A: st.index})
+		if st.kind == storeCell {
+			c.emit(Op{Code: OpGetLocal, A: st.index})
+			c.emit(Op{Code: OpNewCell})
+			c.emit(Op{Code: OpSetLocal, A: st.index})
+		}
+	}
+
 	// Build the arguments object once, before the parameters bind: a
 	// captured parameter's slot turns into its cell.
 	if sid, ok := c.sem.argsSym[fScope]; ok {
@@ -3865,6 +3876,14 @@ func (c *bytecodeCompiler) compileExprAt(expr Expr) *CompileError {
 	case *MetaPropExpr:
 		if c.ESModule && e.Meta == "import" && e.Prop == "meta" {
 			c.emitGetSym(c.sem.esmMetaSym)
+			return nil
+		}
+		if c.Standard && e.Meta == "new" {
+			if sid, ok := c.sem.nodeSym[e]; ok {
+				c.emitGetSym(sid)
+			} else {
+				c.emit(Op{Code: OpUndef})
+			}
 			return nil
 		}
 		// new.target parses but is unsupported, as in psychoscript: it

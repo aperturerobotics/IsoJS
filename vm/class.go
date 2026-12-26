@@ -3,6 +3,7 @@ package vm
 import (
 	"fmt"
 	"math"
+	"slices"
 )
 
 // class.go ports psychoscript's class runtime (classes.rs). A class is its
@@ -117,71 +118,132 @@ func (v *Vm) classCallError(id Id) Value {
 	return v.TypeError(fmt.Sprintf("Class constructor %s cannot be invoked without 'new'", v.funcName(id)))
 }
 
-// construct is new f(...args): a class runs through constructClass with
-// itself as the new target, and a native constructor allocates its own
-// instance from the uninitialized receiver that marks a construct call.
+// construct is new f(...args), with f as the new target.
 func (v *Vm) construct(f Value, args []Value) Res {
 	if !v.IsConstructor(f) {
 		return ErrRes(v.notAConstructor(f))
 	}
+	return v.constructFor(f, f.Obj(), args)
+}
+
+// constructFor constructs f, which must be a constructor, for new target nt: a
+// class runs through constructClass, a function runs on an instance of nt, and
+// a native constructor allocates its own instance from the uninitialized
+// receiver that marks a construct call.
+func (v *Vm) constructFor(f Value, nt Id, args []Value) Res {
+	// A Proxy's trap makes the object, or its target does.
 	if pd := v.Heap.Get(f.Obj()).Proxy(); pd != nil {
-		r, ok := v.proxyTrap(pd, v.Atoms.Intern("construct"), ObjValue(v.NewArrayCopy(args)), f)
+		r, ok := v.proxyTrap(pd, v.Atoms.Intern("construct"), ObjValue(v.NewArrayCopy(args)), ObjValue(nt))
 		switch {
 		case !ok:
-			return v.construct(ObjValue(pd.Target), args)
+			return v.constructFor(ObjValue(pd.Target), nt, args)
 		case !r.IsErr && r.Value.Kind != KindObj:
 			return ErrRes(v.TypeError("proxy [[Construct]] must return an object"))
 		}
 		return r
 	}
-	if v.isClass(f) {
-		r := v.constructClass(f.Obj(), f.Obj(), args)
-		if !r.IsErr && r.Value.Kind == KindObj {
-			v.noteInstProps(f.Obj(), r.Value.Obj())
+
+	// A bound function passes its target on, which stands in for it as the
+	// new target too.
+	if bd := v.Heap.Get(f.Obj()).Bound(); bd != nil {
+		if nt == f.Obj() {
+			nt = bd.Target.Obj()
+		}
+		return v.constructFor(bd.Target, nt, append(slices.Clone(bd.Args), args...))
+	}
+
+	// A closure runs on an instance, and a native makes its own.
+	if v.Heap.Get(f.Obj()).Kind == ObjClosure {
+		r := v.constructClass(f.Obj(), nt, args)
+		if nt == f.Obj() && v.isClass(f) && !r.IsErr && r.Value.Kind == KindObj {
+			v.noteInstProps(nt, r.Value.Obj())
 		}
 		return r
 	}
-	if o := v.Heap.Get(f.Obj()); o.Kind == ObjClosure {
-		proto := v.Realm.ObjectProto
-		if pVal := v.getObjProp(f.Obj(), v.Names.Prototype); pVal.Kind == KindObj {
-			proto = pVal.Obj()
-		}
-		instID, _ := v.newObject(proto, ObjOrdinary)
-		inst := ObjValue(instID)
-		r := v.Call(f, inst, args)
-		if r.IsErr {
-			return r
-		}
-		if r.Value.Kind == KindObj {
-			return r
-		}
-		return Res{Value: inst}
-	}
-	if o := v.Heap.Get(f.Obj()); o.Kind == ObjNative {
-		return v.callNativeUncounted(o.Native(), f.Obj(), UninitValue(), args)
-	}
-	return v.Call(f, UninitValue(), args)
+	return v.constructNative(f.Obj(), nt, args)
 }
 
-// constructClass is new C(...) for class ctor with new target nt, or the
-// parent's half of super(...). A base class runs on a fresh instance of
+// constructNative constructs native constructor id for new target nt. The
+// native gives the instance its own prototype, and another target's replaces
+// that when it has one.
+func (v *Vm) constructNative(id, nt Id, args []Value) Res {
+	// Object gives back an object it is passed, and Iterator refuses new, but
+	// for another target both make an ordinary object.
+	if nt != id {
+		p, ok := v.Heap.Get(id).Props.Get(v.Names.Prototype)
+		if ok && !p.IsAccessor() && (p.Value == ObjValue(v.Realm.ObjectProto) || v.isIteratorCtor(id)) {
+			proto, errVal := v.targetProto(nt, p.Value.Obj())
+			if errVal != nil {
+				return ErrRes(*errVal)
+			}
+			inst, _ := v.newObject(proto, ObjOrdinary)
+			return Ok(ObjValue(inst))
+		}
+	}
+
+	// Make the instance, which only a new target of its own keeps as it is. A
+	// Proxy has no prototype.
+	r := v.callNativeUncounted(v.Heap.Get(id).Native(), id, UninitValue(), args)
+	if nt == id || r.IsErr || r.Value.Kind != KindObj || v.isProxy(r.Value) {
+		return r
+	}
+	defer v.releaseLocals(v.holdLocals())
+	inst := v.Heap.Get(r.Value.Obj())
+	proto, errVal := v.targetProto(nt, inst.Proto)
+	if errVal != nil {
+		return ErrRes(*errVal)
+	}
+	v.Heap.Get(r.Value.Obj()).Proto = proto
+	return r
+}
+
+// targetProto returns new target nt's prototype property, or fallback when it
+// is not an object, or what reading it threw.
+func (v *Vm) targetProto(nt, fallback Id) (Id, *Value) {
+	r := v.getProp(nt, v.Names.Prototype, ObjValue(nt))
+	switch {
+	case r.IsErr:
+		// Only a throw may move to the heap, not every construct's result.
+		thrown := r.Err
+		return NoID, &thrown
+	case r.Value.Kind == KindObj:
+		return r.Value.Obj(), nil
+	}
+	return fallback, nil
+}
+
+// giveTarget stores nt where the constructor whose frame was just pushed
+// reads new.target, if it does.
+func (v *Vm) giveTarget(nt Id) {
+	f := v.Frames[len(v.Frames)-1]
+	if op := &f.Func.Code[0]; op.Code == OpNewTarget {
+		v.Stack[f.Base+2+int(op.A)] = ObjValue(nt)
+		f.PC = 1
+	}
+}
+
+// constructClass is new C(...) for class or function ctor with new target nt,
+// or the parent's half of super(...). A base class or a function runs on a fresh instance of
 // nt.prototype with its fields defined first, and gives that instance unless
 // its body returns an object. A derived class receives nt as this and gives
 // what OpCtorReturn decides.
 func (v *Vm) constructClass(ctor, nt Id, args []Value) Res {
 	// A derived class binds its own this through super().
 	if v.Heap.Get(ctor).Closure().Proto.IsDerived {
-		return v.runClosure(ObjValue(ctor), ctor, ObjValue(nt), args, true)
+		return v.runClosure(ObjValue(ctor), ctor, ObjValue(nt), args, nt)
 	}
 
 	// Allocate the instance and define the class's fields on it.
-	inst := v.newInstance(nt)
+	inst, errVal := v.newInstance(nt)
+	if errVal != nil {
+		return ErrRes(*errVal)
+	}
 	if r := v.initFields(ctor, inst); r.IsErr {
 		return r
 	}
 
 	// Run the body; only an object it returns replaces the instance.
-	r := v.runClosure(ObjValue(ctor), ctor, inst, args, true)
+	r := v.runClosure(ObjValue(ctor), ctor, inst, args, nt)
 	if r.IsErr || r.Value.Kind == KindObj {
 		return r
 	}
@@ -189,12 +251,13 @@ func (v *Vm) constructClass(ctor, nt Id, args []Value) Res {
 }
 
 // newInstance allocates an ordinary object inheriting from new target nt's
-// prototype, with the property slots nt's instances have needed reserved.
-func (v *Vm) newInstance(nt Id) Value {
+// prototype, with the property slots nt's instances have needed reserved, or
+// returns what reading the prototype threw.
+func (v *Vm) newInstance(nt Id) (Value, *Value) {
 	// Allocate the instance of the new target's prototype.
-	protoID := v.Realm.ObjectProto
-	if p := v.getObjProp(nt, v.Names.Prototype); p.Kind == KindObj {
-		protoID = p.Obj()
+	protoID, errVal := v.targetProto(nt, v.Realm.ObjectProto)
+	if errVal != nil {
+		return Value{}, errVal
 	}
 	instID, obj := v.newObject(protoID, ObjOrdinary)
 
@@ -202,7 +265,7 @@ func (v *Vm) newInstance(nt Id) Value {
 	if cl := v.Heap.Get(nt).Closure(); cl != nil && cap(obj.Props.List) < int(cl.Proto.InstProps) {
 		obj.Props.List = v.Heap.literalProps(int(cl.Proto.InstProps))
 	}
-	return ObjValue(instID)
+	return ObjValue(instID), nil
 }
 
 // pushConstructFrame runs class id for new target nt as a frame of the
@@ -223,7 +286,10 @@ func (v *Vm) pushConstructFrame(id, nt Id, fpos, argc int, kind FrameKindTag) ex
 	// leaves the stack to throwOp, which cuts it to the catching handler's
 	// height or each unwound frame's base.
 	if !v.Heap.Get(id).Closure().Proto.IsDerived {
-		inst := v.newInstance(nt)
+		inst, errVal := v.newInstance(nt)
+		if errVal != nil {
+			return v.throwOp(*errVal)
+		}
 		v.Stack[fpos+1] = inst
 		if r := v.initFields(id, inst); r.IsErr {
 			return v.throwOp(r.Err)
@@ -235,6 +301,7 @@ func (v *Vm) pushConstructFrame(id, nt Id, fpos, argc int, kind FrameKindTag) ex
 		return v.throwOp(thrown)
 	}
 	v.Frames[len(v.Frames)-1].Kind.Tag = kind
+	v.giveTarget(nt)
 	return execContinue
 }
 
@@ -281,25 +348,26 @@ func (v *Vm) initFields(ctor Id, this Value) Res {
 // defineClass is OpClass: [parent?, ctor] -> [ctor, proto]. The constructor
 // gets a fixed prototype inheriting from the parent's, and with a parent it
 // inherits from the parent itself. A class may extend another class, an
-// Error type or standard JavaScript's Iterator; null is refused, and so are
-// other built-ins unless AllowFunctionConstructors is set.
+// Error type or standard JavaScript's Iterator, any other constructor when
+// AllowFunctionConstructors is set, and null in standard JavaScript.
 func (v *Vm) defineClass(derived bool) (Value, bool) {
 	// Pop the constructor and check the parent psychoscript accepts.
 	ctorVal := v.pop()
 	parent := NoID
+	protoOfProto := v.Realm.ObjectProto
 	if derived {
 		pv := v.pop()
 		switch {
+		case pv.Kind == KindNull && v.Standard():
+			protoOfProto = NoID
 		case pv.Kind == KindNull:
 			return v.TypeError("Classes extending null are not supported."), false
 		case pv.Kind == KindObj && (v.isClass(pv) || v.isErrorCtor(pv.Obj()) || v.isIteratorCtor(pv.Obj())):
 			parent = pv.Obj()
-		case pv.Kind == KindObj && v.Heap.Get(pv.Obj()).Kind == ObjNative && v.Heap.Get(pv.Obj()).Flags&FlagConstructor != 0:
-			if v.Limits.AllowFunctionConstructors {
-				parent = pv.Obj()
-			} else {
-				return v.TypeError(fmt.Sprintf("Extending the built-in %s is not supported. Only classes and Error types can be extended.", v.funcName(pv.Obj()))), false
-			}
+		case v.Limits.AllowFunctionConstructors && v.IsConstructor(pv):
+			parent = pv.Obj()
+		case pv.Kind == KindObj && v.Heap.Get(pv.Obj()).Kind == ObjNative && v.IsConstructor(pv):
+			return v.TypeError(fmt.Sprintf("Extending the built-in %s is not supported. Only classes and Error types can be extended.", v.funcName(pv.Obj()))), false
 		default:
 			return v.TypeError(fmt.Sprintf("Class extends value %s is not a constructor or null.", v.DescribeValue(pv))), false
 		}
@@ -307,10 +375,17 @@ func (v *Vm) defineClass(derived bool) (Value, bool) {
 
 	// Link the prototype chains: the new prototype inherits from the
 	// parent's, and the constructor from the parent.
-	protoOfProto := v.Realm.ObjectProto
 	if parent != NoID {
-		if p := v.getObjProp(parent, v.Names.Prototype); p.Kind == KindObj {
-			protoOfProto = p.Obj()
+		p := v.getProp(parent, v.Names.Prototype, ObjValue(parent))
+		switch {
+		case p.IsErr:
+			return p.Err, false
+		case p.Value.Kind == KindObj:
+			protoOfProto = p.Value.Obj()
+		case p.Value.Kind == KindNull:
+			protoOfProto = NoID
+		default:
+			return v.TypeError("Class extends value does not have valid prototype property " + v.DescribeValue(p.Value)), false
 		}
 	}
 	proto := v.Alloc(NewObj(protoOfProto, ObjOrdinary))
@@ -458,15 +533,11 @@ func (v *Vm) superCall(f *Frame, op *Op) execStatus {
 	args := append([]Value(nil), v.Stack[n:]...)
 	v.Stack = v.Stack[:n]
 
-	// An Error type (or, when AllowFunctionConstructors is set, any native
-	// constructor such as Object/Array/Map) builds its instance and takes the
-	// new target's prototype; any other parent is refused. Standard
-	// JavaScript's Iterator refuses only a construction that is not a
-	// subclass's, whose instance is an ordinary object that inherits from
-	// Iterator.prototype when the new target has no prototype object.
-	iterator := v.isIteratorCtor(parent)
-	allowNative := v.Limits.AllowFunctionConstructors && parent != NoID && v.Heap.Get(parent).Kind == ObjNative && v.Heap.Get(parent).Flags&FlagConstructor != 0
-	if parent == NoID || nt.Kind != KindObj || (!v.isErrorCtor(parent) && !allowNative && !iterator) {
+	// An Error type, standard JavaScript's Iterator or, when
+	// AllowFunctionConstructors is set, any constructor makes the instance for
+	// the new target; any other parent is refused.
+	if parent == NoID || nt.Kind != KindObj ||
+		!v.isErrorCtor(parent) && !v.isIteratorCtor(parent) && !(v.Limits.AllowFunctionConstructors && v.IsConstructor(ObjValue(parent))) {
 		pv := NullValue()
 		if parent != NoID {
 			pv = ObjValue(parent)
@@ -475,21 +546,9 @@ func (v *Vm) superCall(f *Frame, op *Op) execStatus {
 	}
 
 	// Make the instance.
-	r := Ok(UndefValue())
-	if iterator {
-		r.Value = ObjValue(v.Plain(v.Realm.IterProto))
-	} else {
-		r = v.Call(ObjValue(parent), UninitValue(), args)
-	}
+	r := v.constructFor(ObjValue(parent), nt.Obj(), args)
 	if r.IsErr {
 		return v.throwOp(r.Err)
-	}
-
-	// Give it the new target's prototype.
-	if r.Value.Kind == KindObj {
-		if p := v.getObjProp(nt.Obj(), v.Names.Prototype); p.Kind == KindObj {
-			v.Heap.Get(r.Value.Obj()).Proto = p.Obj()
-		}
 	}
 	v.push(r.Value)
 	return v.superDone()
@@ -498,7 +557,7 @@ func (v *Vm) superCall(f *Frame, op *Op) execStatus {
 // isIteratorCtor reports whether id is the Iterator constructor of a session
 // with standard JavaScript's globals.
 func (v *Vm) isIteratorCtor(id Id) bool {
-	if v.GlobalObj == NoID || id == NoID {
+	if !v.Standard() || id == NoID {
 		return false
 	}
 	o := v.Heap.Get(id)

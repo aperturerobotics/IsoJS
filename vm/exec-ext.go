@@ -463,6 +463,8 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 			}
 			v.defineAccessorHalf(obj.Obj(), a, fn, op.Flags)
 		}
+	case OpNewTarget:
+		return execContinue
 	case OpPrivate:
 		return v.execPrivate(op)
 	case OpDefineClassField:

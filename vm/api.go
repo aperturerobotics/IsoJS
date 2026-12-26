@@ -633,6 +633,16 @@ func (v *Vm) Construct(f Value, args []Value) (Value, error) {
 	return r.Value, nil
 }
 
+// ConstructFor constructs f with args for new target nt, as Reflect.construct
+// does; both must be constructors.
+func (v *Vm) ConstructFor(f, nt Value, args []Value) (Value, error) {
+	r := v.constructFor(f, nt.Obj(), args)
+	if r.IsErr {
+		return UndefValue(), v.Throw(r.Err)
+	}
+	return r.Value, nil
+}
+
 // ---------- conversions ----------
 
 // toPrimitive implements OrdinaryToPrimitive: it tries valueOf and toString in

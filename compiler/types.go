@@ -751,6 +751,11 @@ const (
 	// OpPrivate runs one private member operation, which Flags names; see
 	// PrivateNew and those after it.
 	OpPrivate
+	// OpNewTarget names local A as the one that holds new.target. It is a
+	// function's first instruction: constructing the function stores the
+	// target there and starts past it, and after any other call the local
+	// keeps undefined.
+	OpNewTarget
 	// OpThrowUnsupported throws a SyntaxError with message atom A for syntax that parses but is unsupported.
 	OpThrowUnsupported
 
