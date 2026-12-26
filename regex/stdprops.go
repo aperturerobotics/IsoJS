@@ -1,6 +1,7 @@
 package regex
 
 import (
+	"sync"
 	"unicode"
 
 	"github.com/aperturerobotics/isojs/internal/table"
@@ -13,10 +14,70 @@ import (
 // regress 0.12.0, psychoscript's regex engine, was generated from (17.0.0);
 // TestStdPropsMatchRegress holds every answer to regress's.
 
+// rangeTableCount counts intervals yielded by t before adjacent merging.
+func rangeTableCount(t *unicode.RangeTable) int {
+	n := 0
+	for _, r := range t.R16 {
+		if r.Stride == 1 {
+			n++
+		} else {
+			n += int((uint32(r.Hi)-uint32(r.Lo))/uint32(r.Stride)) + 1
+		}
+	}
+	for _, r := range t.R32 {
+		if r.Stride == 1 {
+			n++
+		} else {
+			n += int((r.Hi-r.Lo)/r.Stride) + 1
+		}
+	}
+	return n
+}
+
+// appendSortedInterval appends iv onto a sorted, disjoint interval slice,
+// merging with the tail when adjacent or overlapping.
+func appendSortedInterval(ivs []interval, iv interval) []interval {
+	if k := len(ivs); k > 0 && iv.first <= ivs[k-1].last+1 {
+		if iv.last > ivs[k-1].last {
+			ivs[k-1].last = iv.last
+		}
+		return ivs
+	}
+	return append(ivs, iv)
+}
+
 // setOf returns the union of tables as a cpSet.
 func setOf(tables ...*unicode.RangeTable) cpSet {
-	var s cpSet
+	if len(tables) == 0 {
+		return cpSet{}
+	}
+	total := 0
 	for _, t := range tables {
+		total += rangeTableCount(t)
+	}
+	ivs := make([]interval, 0, total)
+	t0 := tables[0]
+	for _, r := range t0.R16 {
+		lo, hi, stride := uint32(r.Lo), uint32(r.Hi), uint32(r.Stride)
+		if stride == 1 {
+			ivs = appendSortedInterval(ivs, interval{lo, hi})
+		} else {
+			for cp := lo; cp <= hi; cp += stride {
+				ivs = appendSortedInterval(ivs, interval{cp, cp})
+			}
+		}
+	}
+	for _, r := range t0.R32 {
+		if r.Stride == 1 {
+			ivs = appendSortedInterval(ivs, interval{r.Lo, r.Hi})
+		} else {
+			for cp := r.Lo; cp <= r.Hi; cp += r.Stride {
+				ivs = appendSortedInterval(ivs, interval{cp, cp})
+			}
+		}
+	}
+	s := cpSet{ivs: ivs}
+	for _, t := range tables[1:] {
 		for _, r := range t.R16 {
 			addRange(&s, uint32(r.Lo), uint32(r.Hi), uint32(r.Stride))
 		}
@@ -58,6 +119,11 @@ func stdCategory(name string) (cpSet, bool) {
 	return setOf(t), true
 }
 
+var (
+	unknownScriptOnce sync.Once
+	unknownScriptSet  cpSet
+)
+
 // stdScript resolves a Script value or its four letter alias. Unknown is
 // every code point no script claims.
 func stdScript(name string) (cpSet, bool) {
@@ -66,11 +132,19 @@ func stdScript(name string) (cpSet, bool) {
 		name = long
 	}
 	if name == "Unknown" {
-		var all cpSet
-		for _, t := range unicode.Scripts {
-			all.addSet(setOf(t))
-		}
-		return all.inverted(), true
+		unknownScriptOnce.Do(func() {
+			var all cpSet
+			for _, t := range unicode.Scripts {
+				for _, r := range t.R16 {
+					addRange(&all, uint32(r.Lo), uint32(r.Hi), uint32(r.Stride))
+				}
+				for _, r := range t.R32 {
+					addRange(&all, r.Lo, r.Hi, r.Stride)
+				}
+			}
+			unknownScriptSet = all.inverted()
+		})
+		return unknownScriptSet.clone(), true
 	}
 	t, ok := unicode.Scripts[name]
 	if !ok {
