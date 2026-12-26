@@ -1,7 +1,7 @@
 package snapshot
 
 import (
-	"fmt"
+	"strconv"
 )
 
 // Refusal explains why CaptureSnapshot could not save the VM state.
@@ -17,7 +17,7 @@ type Refusal struct {
 // Error formats the refusal for display.
 func (r *Refusal) Error() string {
 	if r.Kind == RefusalRunning {
-		return fmt.Sprintf("snapshot refused: %d host call(s) still running", len(r.Running))
+		return "snapshot refused: " + strconv.Itoa(len(r.Running)) + " host call(s) still running"
 	}
 	return r.Message
 }

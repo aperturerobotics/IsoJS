@@ -1,9 +1,5 @@
 package snapshot
 
-import (
-	"fmt"
-)
-
 // Diagnostic reports a structured compilation or runtime error.
 type Diagnostic struct {
 	// Kind classifies the error.
@@ -18,5 +14,5 @@ type Diagnostic struct {
 
 // Error formats the diagnostic as "Kind: Message".
 func (d *Diagnostic) Error() string {
-	return fmt.Sprintf("%s: %s", d.Kind, d.Message)
+	return string(d.Kind) + ": " + d.Message
 }
