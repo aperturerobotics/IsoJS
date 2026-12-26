@@ -1,6 +1,17 @@
 package foundation
 
-import "fmt"
+import (
+	"errors"
+	"strconv"
+)
+
+var (
+	errTimeoutMsInvalid      = errors.New("timeoutMs must be a safe integer greater than or equal to 1.")
+	errMaxHeapBytesInvalid   = errors.New("maxHeapBytes must be a safe integer greater than or equal to 1.")
+	errMaxValueDepthInvalid  = errors.New("maxValueDepth must be an integer from 1 to " + strconv.Itoa(MaxValueDepthLimit) + ".")
+	errMaxSourceBytesInvalid = errors.New("max_source_bytes must be at least 1.")
+	errMaxStepsInvalid       = errors.New("max_steps must be at least 1.")
+)
 
 // Limits bounds a run's execution time, output, reachable heap, value depth,
 // source size, compute slice, and step count.
@@ -35,21 +46,21 @@ func (l Limits) SourceLimit() int {
 func (l Limits) Validate() error {
 	// Reject zero timeouts and zero heap limits.
 	if l.TimeoutMs != nil && *l.TimeoutMs == 0 {
-		return fmt.Errorf("timeoutMs must be a safe integer greater than or equal to 1.")
+		return errTimeoutMsInvalid
 	}
 	if l.MaxHeapBytes != nil && *l.MaxHeapBytes == 0 {
-		return fmt.Errorf("maxHeapBytes must be a safe integer greater than or equal to 1.")
+		return errMaxHeapBytesInvalid
 	}
 
 	// Enforce bounds on value depth, source length, and step count.
 	if l.MaxValueDepth != nil && (*l.MaxValueDepth < 1 || *l.MaxValueDepth > MaxValueDepthLimit) {
-		return fmt.Errorf("maxValueDepth must be an integer from 1 to %d.", MaxValueDepthLimit)
+		return errMaxValueDepthInvalid
 	}
 	if l.MaxSourceBytes != nil && *l.MaxSourceBytes < 1 {
-		return fmt.Errorf("max_source_bytes must be at least 1.")
+		return errMaxSourceBytesInvalid
 	}
 	if l.MaxSteps != nil && *l.MaxSteps == 0 {
-		return fmt.Errorf("max_steps must be at least 1.")
+		return errMaxStepsInvalid
 	}
 	return nil
 }
