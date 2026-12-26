@@ -6,7 +6,6 @@ import (
 	"math"
 	"math/big"
 	"strconv"
-	"strings"
 )
 
 const (
@@ -20,16 +19,43 @@ const (
 	f16MantissaBits       = 10
 )
 
-func exactDigits(x float64) ([]byte, int) {
-	// Format to 1100 fractional digits in scientific notation and strip trailing zeros.
-	s := strconv.FormatFloat(x, 'e', exactDecimalPrecision, 64)
-	mantissa, expStr, _ := strings.Cut(s, "e")
-	digits := make([]byte, 0, len(mantissa))
-	for i := range len(mantissa) {
-		if mantissa[i] >= '0' && mantissa[i] <= '9' {
-			digits = append(digits, mantissa[i]-'0')
+func parseSciBytes(raw []byte, dst []byte) ([]byte, int) {
+	eIdx := 0
+	for eIdx < len(raw) && raw[eIdx] != 'e' {
+		eIdx++
+	}
+	for i := 0; i < eIdx; i++ {
+		if c := raw[i]; c >= '0' && c <= '9' {
+			dst = append(dst, c-'0')
 		}
 	}
+	exp := 0
+	neg := false
+	i := eIdx + 1
+	if i < len(raw) {
+		if raw[i] == '-' {
+			neg = true
+			i++
+		} else if raw[i] == '+' {
+			i++
+		}
+		for ; i < len(raw); i++ {
+			exp = exp*10 + int(raw[i]-'0')
+		}
+		if neg {
+			exp = -exp
+		}
+	}
+	return dst, exp
+}
+
+func roundedDigitsInto(x float64, n int, out []byte) ([]byte, int) {
+	// Format to 1100 fractional digits in a stack buffer, strip trailing zeros,
+	// and round half-up into out.
+	var rawBuf [exactDecimalPrecision + 16]byte
+	raw := strconv.AppendFloat(rawBuf[:0], x, 'e', exactDecimalPrecision, 64)
+	var digBuf [exactDecimalPrecision + 4]byte
+	digits, e := parseSciBytes(raw, digBuf[:0])
 	end := 1
 	for i := len(digits) - 1; i >= 0; i-- {
 		if digits[i] != 0 {
@@ -37,15 +63,14 @@ func exactDigits(x float64) ([]byte, int) {
 			break
 		}
 	}
-	exp, _ := strconv.Atoi(expStr)
-	return digits[:end], exp
-}
-
-func roundedDigits(x float64, n int) ([]byte, int) {
-	// Round exact decimal digits half-up to n significant digits.
-	digits, e := exactDigits(x)
+	digits = digits[:end]
 	up := n < len(digits) && digits[n] >= 5
-	out := make([]byte, n)
+	if cap(out) < n {
+		out = make([]byte, n)
+	} else {
+		out = out[:n]
+		clear(out)
+	}
 	copy(out, digits)
 	if up {
 		i := n
@@ -68,46 +93,42 @@ func roundedDigits(x float64, n int) ([]byte, int) {
 	return out, e
 }
 
-func shortestDigits(x float64) ([]byte, int) {
-	// Extract shortest round-trip decimal digits and base-10 exponent from FormatFloat.
-	s := strconv.FormatFloat(x, 'e', -1, 64)
-	mantissa, expStr, _ := strings.Cut(s, "e")
-	digits := make([]byte, 0, len(mantissa))
-	for i := range len(mantissa) {
-		if mantissa[i] >= '0' && mantissa[i] <= '9' {
-			digits = append(digits, mantissa[i]-'0')
-		}
-	}
-	exp, _ := strconv.Atoi(expStr)
-	return digits, exp
+func shortestDigitsInto(x float64, dst []byte) ([]byte, int) {
+	// Extract shortest round-trip decimal digits and base-10 exponent without string allocs.
+	var rawBuf [32]byte
+	raw := strconv.AppendFloat(rawBuf[:0], x, 'e', -1, 64)
+	return parseSciBytes(raw, dst[:0])
 }
 
-func digitsToText(d []byte) string {
-	b := make([]byte, len(d))
-	for i, v := range d {
-		b[i] = '0' + v
+func appendDigitBytes(dst, d []byte) []byte {
+	for _, v := range d {
+		dst = append(dst, '0'+v)
 	}
-	return string(b)
+	return dst
 }
 
 func formatExponential(sign string, digits []byte, e int) string {
 	// Emit sign, leading digit, optional fractional digits, and signed exponent.
-	var b strings.Builder
-	b.WriteString(sign)
-	b.WriteByte('0' + digits[0])
+	var stack [64]byte
+	b := stack[:0]
+	if need := len(sign) + len(digits) + 8; need > cap(b) {
+		b = make([]byte, 0, need)
+	}
+	b = append(b, sign...)
+	b = append(b, '0'+digits[0])
 	if len(digits) > 1 {
-		b.WriteByte('.')
-		b.WriteString(digitsToText(digits[1:]))
+		b = append(b, '.')
+		b = appendDigitBytes(b, digits[1:])
 	}
-	b.WriteByte('e')
+	b = append(b, 'e')
 	if e < 0 {
-		b.WriteByte('-')
-		b.WriteString(strconv.Itoa(-e))
+		b = append(b, '-')
+		b = strconv.AppendInt(b, int64(-e), 10)
 	} else {
-		b.WriteByte('+')
-		b.WriteString(strconv.Itoa(e))
+		b = append(b, '+')
+		b = strconv.AppendInt(b, int64(e), 10)
 	}
-	return b.String()
+	return string(b)
 }
 
 // ToExponential formats a finite float64 according to Number.prototype.toExponential.
@@ -119,16 +140,23 @@ func ToExponential(x float64, fraction int) string {
 		sign = "-"
 	}
 	x = math.Abs(x)
+	var digBuf [128]byte
 	if x == 0 {
-		n := max(fraction, 0)
-		return formatExponential("", make([]byte, n+1), 0)
+		n := max(fraction, 0) + 1
+		var zeros []byte
+		if n <= len(digBuf) {
+			zeros = digBuf[:n]
+		} else {
+			zeros = make([]byte, n)
+		}
+		return formatExponential("", zeros, 0)
 	}
 	var digits []byte
 	var e int
 	if fraction >= 0 {
-		digits, e = roundedDigits(x, fraction+1)
+		digits, e = roundedDigitsInto(x, fraction+1, digBuf[:0])
 	} else {
-		digits, e = shortestDigits(x)
+		digits, e = shortestDigitsInto(x, digBuf[:0])
 	}
 	return formatExponential(sign, digits, e)
 }
@@ -141,35 +169,45 @@ func ToPrecision(x float64, p int) string {
 		sign = "-"
 	}
 	x = math.Abs(x)
+	var digBuf [128]byte
 	var digits []byte
 	var e int
 	if x == 0 {
-		digits, e = make([]byte, p), 0
+		if p <= len(digBuf) {
+			digits = digBuf[:p]
+		} else {
+			digits = make([]byte, p)
+		}
 	} else {
-		digits, e = roundedDigits(x, p)
+		digits, e = roundedDigitsInto(x, p, digBuf[:0])
 	}
 	if e < -6 || e >= p {
 		return formatExponential(sign, digits, e)
 	}
 
-	// Format in fixed-point notation.
-	var b strings.Builder
-	b.WriteString(sign)
+	// Format in fixed-point notation in one stack buffer.
+	var outBuf [128]byte
+	b := outBuf[:0]
+	need := len(sign) + p + 8
+	if need > cap(b) {
+		b = make([]byte, 0, need)
+	}
+	b = append(b, sign...)
 	if e >= 0 {
 		intLen := e + 1
-		b.WriteString(digitsToText(digits[:intLen]))
+		b = appendDigitBytes(b, digits[:intLen])
 		if p > intLen {
-			b.WriteByte('.')
-			b.WriteString(digitsToText(digits[intLen:]))
+			b = append(b, '.')
+			b = appendDigitBytes(b, digits[intLen:])
 		}
 	} else {
-		b.WriteString("0.")
+		b = append(b, "0."...)
 		for range -e - 1 {
-			b.WriteByte('0')
+			b = append(b, '0')
 		}
-		b.WriteString(digitsToText(digits))
+		b = appendDigitBytes(b, digits)
 	}
-	return b.String()
+	return string(b)
 }
 
 func integerDigits(x float64, radix uint32) []uint32 {
