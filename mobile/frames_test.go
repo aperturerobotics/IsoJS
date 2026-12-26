@@ -130,7 +130,7 @@ func TestLiveFramesDeliverInOrder(t *testing.T) {
 		t.Fatalf("StartLive failed: %v", err)
 	}
 	frames := AdoptLiveFrames(live)
-	if frames.run != live {
+	if frames.run.Load() != live {
 		t.Fatal("AdoptLiveFrames did not bind the run")
 	}
 
@@ -159,7 +159,7 @@ func TestLiveFramesDeliverInOrder(t *testing.T) {
 	}
 	frames.Close()
 	frames.Close()
-	if frames.run != nil || frames.Send(Frame{}) != 1 {
+	if frames.run.Load() != nil || frames.Send(Frame{}) != 1 {
 		t.Fatal("Close did not release the run")
 	}
 }

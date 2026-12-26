@@ -1,22 +1,18 @@
 package mobile
 
 import (
-	"sync"
+	"sync/atomic"
 )
 
 // LiveFrames holds a direct reference to a LiveRun for low-overhead frame delivery.
 type LiveFrames struct {
-	mu  sync.Mutex
-	run *LiveRun
+	run atomic.Pointer[LiveRun]
 }
 
 // Send delivers a Frame directly to the underlying run without JSON encoding.
 // Returns 0 on success, or 1 if the run has ended or been closed.
 func (lf *LiveFrames) Send(f Frame) int32 {
-	// Snapshot the run reference under lock.
-	lf.mu.Lock()
-	run := lf.run
-	lf.mu.Unlock()
+	run := lf.run.Load()
 	if run == nil {
 		return 1
 	}
@@ -30,7 +26,5 @@ func (lf *LiveFrames) Send(f Frame) int32 {
 
 // Close releases the reference to the underlying LiveRun.
 func (lf *LiveFrames) Close() {
-	lf.mu.Lock()
-	lf.run = nil
-	lf.mu.Unlock()
+	lf.run.Store(nil)
 }

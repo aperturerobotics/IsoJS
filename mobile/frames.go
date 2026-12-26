@@ -60,5 +60,7 @@ func FrameMessage(f Frame) core.HostValue {
 
 // AdoptLiveFrames binds a LiveFrames sender to run.
 func AdoptLiveFrames(run *LiveRun) *LiveFrames {
-	return &LiveFrames{run: run}
+	lf := &LiveFrames{}
+	lf.run.Store(run)
+	return lf
 }
