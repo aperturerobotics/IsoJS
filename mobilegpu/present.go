@@ -1,7 +1,8 @@
 package mobilegpu
 
 import (
-	"fmt"
+	"errors"
+	"slices"
 	"sync"
 
 	"github.com/aperturerobotics/isojs/gpu"
@@ -118,18 +119,20 @@ type madeSurface struct {
 	alpha     gpu.AlphaMode
 }
 
+var (
+	errSurfaceNoFormat    = errors.New("the surface takes no format")
+	opaqueAlphaOrder      = [...]CompositeAlphaMode{CompositeAlphaOpaque, CompositeAlphaInherit, CompositeAlphaAuto}
+	translucentAlphaOrder = [...]CompositeAlphaMode{CompositeAlphaPreMultiplied, CompositeAlphaPostMultiplied, CompositeAlphaInherit, CompositeAlphaAuto}
+)
+
 func selectAlphaMode(modes []CompositeAlphaMode, alpha gpu.AlphaMode) CompositeAlphaMode {
-	var want []CompositeAlphaMode
+	want := translucentAlphaOrder[:]
 	if alpha == gpu.AlphaOpaque {
-		want = []CompositeAlphaMode{CompositeAlphaOpaque, CompositeAlphaInherit, CompositeAlphaAuto}
-	} else {
-		want = []CompositeAlphaMode{CompositeAlphaPreMultiplied, CompositeAlphaPostMultiplied, CompositeAlphaInherit, CompositeAlphaAuto}
+		want = opaqueAlphaOrder[:]
 	}
 	for _, w := range want {
-		for _, m := range modes {
-			if m == w {
-				return w
-			}
+		if slices.Contains(modes, w) {
+			return w
 		}
 	}
 	return CompositeAlphaAuto
@@ -170,19 +173,10 @@ func configureSurface(
 	// Pick the device format, then bgra8/rgba8, then any non-sRGB, then first supported.
 	var chosen wgpu.TextureFormat
 	found := false
-	preferred := []wgpu.TextureFormat{dev.Format, wgpu.FormatBGRA8Unorm, wgpu.FormatRGBA8Unorm}
-	for _, pref := range preferred {
-		if pref == "" {
-			continue
-		}
-		for _, f := range caps.Formats {
-			if f == pref {
-				chosen = f
-				found = true
-				break
-			}
-		}
-		if found {
+	for _, pref := range [3]wgpu.TextureFormat{dev.Format, wgpu.FormatBGRA8Unorm, wgpu.FormatRGBA8Unorm} {
+		if pref != "" && slices.Contains(caps.Formats, pref) {
+			chosen = pref
+			found = true
 			break
 		}
 	}
@@ -200,7 +194,7 @@ func configureSurface(
 		found = true
 	}
 	if !found {
-		return SurfaceConfig{}, fmt.Errorf("the surface takes no format")
+		return SurfaceConfig{}, errSurfaceNoFormat
 	}
 
 	// Add copy destination usage when the surface supports it, and build the
