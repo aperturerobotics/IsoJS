@@ -108,14 +108,16 @@ func (r *StreamingResponse) Surface(label string) ResponseSurface {
 	// The body: its live state, cancel, readers and iterators.
 	out.BodyUsed = getter("get bodyUsed", func() bool {
 		s.mu.Lock()
-		defer s.mu.Unlock()
-		return s.disturbed
+		disturbed := s.disturbed
+		s.mu.Unlock()
+		return disturbed
 	}, held)
 	out.Body = &BodySurface{
 		Locked: getter("get locked", func() bool {
 			s.mu.Lock()
-			defer s.mu.Unlock()
-			return s.reader != 0
+			locked := s.reader != 0
+			s.mu.Unlock()
+			return locked
 		}, held),
 		Cancel: NewTaskHostFunction(func(args []HostValue) Task {
 			return s.call(streamOp{kind: opCancelStream, reason: first(args)})
@@ -147,8 +149,9 @@ func (s *stream) attachReader(held *SuspendGuard) (HostValue, *HostFunction, boo
 	// Its closed, read, cancel and releaseLock.
 	closed := NewTaskHostFunction(func([]HostValue) Task {
 		s.mu.Lock()
-		defer s.mu.Unlock()
-		return &closedTask{s: s, reader: reader, attached: s.reader == reader}
+		attached := s.reader == reader
+		s.mu.Unlock()
+		return &closedTask{s: s, reader: reader, attached: attached}
 	}).Named("").BlocksSuspend(held)
 	read := NewTaskHostFunction(func([]HostValue) Task {
 		return s.call(streamOp{kind: opRead, id: reader})
@@ -158,8 +161,8 @@ func (s *stream) attachReader(held *SuspendGuard) (HostValue, *HostFunction, boo
 	}).Named("cancel").Length(1).BlocksSuspend(held)
 	release := NewHostFunction(func([]HostValue, *Call) Returned {
 		s.mu.Lock()
-		defer s.mu.Unlock()
 		s.release(reader)
+		s.mu.Unlock()
 		return ReturnValue(UndefinedValue())
 	}).Named("releaseLock").BlocksSuspend(held)
 	return ObjectValue(method("read", read), method("cancel", cancel), method("releaseLock", release)), closed, true
