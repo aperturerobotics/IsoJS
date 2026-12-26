@@ -6,7 +6,7 @@ package modules
 import (
 	_ "embed"
 	"errors"
-	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -180,7 +180,7 @@ func (m *Modules) prepareEntry(rt *Runtime, code, name string, typescript bool) 
 
 	// Merge the compiled graph into the shared cache and return the prepared entry.
 	if resolved.EntryLowered == nil {
-		return nil, internalError(fmt.Sprintf("the module graph of %q has no lowered entry", name))
+		return nil, internalError("the module graph of " + strconv.Quote(name) + " has no lowered entry")
 	}
 	entry := resolved.EntryLowered
 	inner.merge(resolved, nil, ResolvedEdge{}, true)
@@ -205,8 +205,8 @@ func (m *Modules) PrepareModule(code, name string, typescript bool) (CompiledMod
 		return CompiledModule{}, err
 	}
 	if entry.hasTLA {
-		return CompiledModule{}, internalError(fmt.Sprintf(
-			"module %q uses top-level await and cannot be prepared for a synchronous evaluation", name))
+		return CompiledModule{}, internalError(
+			"module " + strconv.Quote(name) + " uses top-level await and cannot be prepared for a synchronous evaluation")
 	}
 	config := ForModules(m.inner.limits, m.inner.compileStackBytes, nil)
 	return config.compileLowered(entry.code, len(code), name, typescript, entry.lineOffset)
@@ -361,7 +361,7 @@ func (in *modulesInner) merge(resolved *ResolvedGraph, rootKey *EdgeKey, rootEdg
 
 	// Merge compiled modules, host values, and resolved edges.
 	if refreshEdges {
-		in.cache.edges = make(map[EdgeKey]ResolvedEdge)
+		clear(in.cache.edges)
 	}
 	for key, compiled := range resolved.Compiled {
 		in.cache.compiled[key] = compiled
@@ -468,11 +468,11 @@ func (in *modulesInner) resolveJSONEdge(key EdgeKey, specifier string, outcome l
 	loaded := outcome.loaded
 	switch {
 	case loaded == nil:
-		return ResolvedEdge{}, nil, fmt.Errorf("Cannot import host module \"%s\" as JSON.", specifier)
+		return ResolvedEdge{}, nil, errors.New("Cannot import host module \"" + specifier + "\" as JSON.")
 	case loaded.Kind == LoadedValue:
-		return ResolvedEdge{}, nil, fmt.Errorf("Cannot import host value module \"%s\" as JSON.", loaded.ID)
+		return ResolvedEdge{}, nil, errors.New("Cannot import host value module \"" + loaded.ID + "\" as JSON.")
 	case loaded.Kind == LoadedCompiled && !outcome.cachedJSON:
-		return ResolvedEdge{}, nil, fmt.Errorf("Cannot import precompiled module \"%s\" as JSON.", loaded.ID)
+		return ResolvedEdge{}, nil, errors.New("Cannot import precompiled module \"" + loaded.ID + "\" as JSON.")
 	case loaded.Kind == LoadedCompiled:
 		return in.cacheCompiledEdge(key, loaded.ID, ImportKindJSON, loaded.Module, false), nil, nil
 	default:
@@ -506,7 +506,7 @@ func resolveModuleError(err *ModuleError) (*string, error) {
 
 // unknownModule is the error for an id the cache does not hold.
 func unknownModule(id string) error {
-	return fmt.Errorf("Unknown module \"%s\".", id)
+	return errors.New("Unknown module \"" + id + "\".")
 }
 
 // argText returns argument i as text, or the empty string when it is missing or not a string.
