@@ -120,6 +120,32 @@ var proxyCases = []struct{ name, src, want string }{
 		const bad = new Proxy(A, { construct: () => 1 }); let threw = ''; try { new bad() } catch (e) { threw = e.name }
 		[new P(4).x, Reflect.construct(P, [5]).x, f.call({ k: 'k' }, 1, 2), Reflect.apply(f, { k: 'j' }, [3]), threw].join()`,
 		"8,10,k12,j3,TypeError"},
+	{"a revoked proxy refuses everything", `
+		const err = f => { try { f(); return 'no error' } catch (e) { return e.name } };
+		const { proxy: p, revoke } = Proxy.revocable({ a: 1 }, {}), F = Proxy.revocable(class {}, {}), g = Proxy.revocable(() => 1, {}), arr = Proxy.revocable([1], {});
+		const before = [p.a, new F.proxy() instanceof F.proxy, g.proxy()].join('/'), outer = new Proxy(p, {}); revoke(); revoke(); F.revoke(); g.revoke(); arr.revoke();
+		const ops = [() => p.a, () => { p.a = 1 }, () => 'a' in p, () => delete p.a, () => Object.keys(p), () => Object.getPrototypeOf(p), () => Object.isExtensible(p),
+			() => Object.freeze(p), () => Object.isFrozen(p), () => Object.defineProperty(p, 'x', {}), () => Reflect.set(p, 'a', 1), () => p instanceof Object, () => ({}).isPrototypeOf(p),
+			() => Reflect.ownKeys(p), () => new F.proxy(), () => g.proxy(), () => Array.isArray(arr.proxy), () => JSON.stringify(p), () => ({ ...p }), () => outer.a, () => Object.freeze(outer)];
+		[before, new Set(ops.map(err)).size, err(ops[0]), typeof p, typeof F.proxy, typeof g.proxy, revoke.name === '', revoke.length, Proxy.length].join()`,
+		"1/true/1,1,TypeError,object,function,function,true,0,2"},
+	{"traps for the whole object", `
+		const log = [], t = { a: 1 }, proto = { mark: 1 }; const say = (n, r) => (...a) => { log.push(n + (a[0] === t)); return r(...a) };
+		const p = new Proxy(t, { getPrototypeOf: say('proto', () => proto), isExtensible: say('ext', Reflect.isExtensible), preventExtensions: say('prevent', Reflect.preventExtensions),
+			defineProperty: say('define', (t, k, d) => { log.push(k + Object.keys(d).join('/')); return Reflect.defineProperty(t, k, d) }) });
+		const out = [Object.getPrototypeOf(p) === proto, proto.isPrototypeOf(p), Reflect.isExtensible(p)]; p.b = 2; p.a = 3; Object.defineProperty(p, 'c', { get: undefined }); Object.seal(p);
+		out.concat(Object.isSealed(t), JSON.stringify(t), log).join()`,
+		"true,true,true,true,{\"a\":3,\"b\":2},prototrue,prototrue,exttrue,definetrue,bvalue/writable/enumerable/configurable,definetrue,avalue,definetrue,cget,preventtrue,definetrue,aconfigurable,definetrue,bconfigurable,definetrue,cconfigurable"},
+	{"a trap cannot misreport what its target fixed", `
+		const t = Object.defineProperty({ free: 1 }, 'fixed', { value: 1 }), shut = Object.preventExtensions({ a: 1 }); const err = f => { try { return String(f()) } catch (e) { return e.name } };
+		const all = o => new Proxy(o, { get: () => 2, set: () => true, has: () => false, deleteProperty: () => true, ownKeys: () => ['x'], getOwnPropertyDescriptor: () => undefined,
+			defineProperty: () => true, isExtensible: () => !Object.isExtensible(o), preventExtensions: () => true, getPrototypeOf: () => null });
+		const p = all(t), q = all(shut);
+		[() => p.free, () => p.fixed, () => { p.fixed = 2 }, () => { p.fixed = 1 }, () => 'free' in p, () => 'fixed' in p, () => delete p.fixed, () => delete p.free, () => Object.keys(p),
+			() => Object.getOwnPropertyDescriptor(p, 'free'), () => Object.getOwnPropertyDescriptor(p, 'fixed'), () => Object.isExtensible(p), () => Object.preventExtensions(p), () => Object.getPrototypeOf(p),
+			() => 'a' in q, () => delete q.a, () => Reflect.ownKeys(q), () => Object.defineProperty(q, 'z', {}) === q, () => Object.getPrototypeOf(q),
+			() => Reflect.ownKeys(new Proxy({}, { ownKeys: () => ['a', 'a'] })), () => Reflect.ownKeys(new Proxy({}, { ownKeys: () => ({ length: 1, 0: 'k' }) }))].map(err).join()`,
+		"2,TypeError,TypeError,undefined,false,TypeError,TypeError,true,TypeError,undefined,TypeError,TypeError,TypeError,null,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,k"},
 }
 
 // reflectCases are Reflect programs in the same form.
@@ -224,5 +250,39 @@ func TestProxySnapshot(t *testing.T) {
 	}
 	if got, want := r.VM().Text(val.Str()), "2,6,5,true"; got != want {
 		t.Fatalf("got %s, want %s", got, want)
+	}
+}
+
+// TestRevokedProxySnapshot checks that a Proxy revoked, and one still to be
+// revoked, stay so through a snapshot.
+func TestRevokedProxySnapshot(t *testing.T) {
+	s := extendedSession()
+	if _, err := s.EvalProgram("globalThis.a = Proxy.revocable(() => 1, {}); globalThis.b = Proxy.revocable({ x: 1 }, {}); a.revoke(); 0"); err != nil {
+		t.Fatal(err)
+	}
+	blob, err := s.SaveSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := extendedSession()
+	if err := r.RestoreSnapshot(blob); err != nil {
+		t.Fatal(err)
+	}
+	val, err := r.EvalProgram("const err = f => { try { return f() } catch (e) { return e.name } }; [typeof a.proxy, err(() => a.proxy()), err(() => a.revoke()), b.proxy.x, b.revoke(), err(() => b.proxy.x)].join()")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := r.VM().Text(val.Str()), "function,TypeError,,1,,TypeError"; got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+}
+
+// TestEndlessPrototypeTrap checks that a run's time limit ends a prototype
+// chain that a native trap keeps from ending.
+func TestEndlessPrototypeTrap(t *testing.T) {
+	timeout := uint64(50)
+	s := engine.NewSessionWithConfig(engine.SessionConfig{Stdout: io.Discard, DefineGlobalThis: true, Limits: vm.Limits{TimeoutMS: &timeout}})
+	if _, err := s.EvalProgram("const h = {}; const p = new Proxy({}, h); h.getPrototypeOf = Object.bind(null, p); p instanceof Map"); err == nil {
+		t.Fatal("the walk ended")
 	}
 }

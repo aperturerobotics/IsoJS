@@ -158,9 +158,16 @@ func (v *Vm) DescriptorObject(s OwnSlot) Value {
 // (DefinePropertyOrThrow), throwing psychoscript's TypeErrors when the object
 // refuses the change or its model cannot hold it.
 func (v *Vm) DefineOwnProperty(id Id, key Atom, d Descriptor) error {
-	// A Proxy's target takes the definition.
+	// A Proxy's trap or its target takes the definition.
 	if pd := v.Heap.Get(id).Proxy(); pd != nil {
-		return v.DefineOwnProperty(pd.Target, key, d)
+		if pd.Handler != NoID && !v.hasTrap(pd, "defineProperty") {
+			return v.DefineOwnProperty(pd.Target, key, d)
+		}
+		taken, err := v.DefineFor(id, key, d)
+		if err == nil && !taken {
+			err = v.Throw(v.refusal("defineProperty", key).Err)
+		}
+		return err
 	}
 
 	// Defining a protector slot clears the array-iteration protector.
@@ -253,11 +260,10 @@ func (v *Vm) DefineOwnProperty(id Id, key Atom, d Descriptor) error {
 	return nil
 }
 
-// Definable reports whether object id takes descriptor d for own property key.
+// definable reports whether object id, not a Proxy, takes descriptor d for own property key.
 // DefineOwnProperty can still throw for one it takes: by a cycle, an invalid
 // length, or what the object's model cannot hold.
-func (v *Vm) Definable(id Id, key Atom, d Descriptor) bool {
-	id = v.Unproxied(ObjValue(id)).Obj()
+func (v *Vm) definable(id Id, key Atom, d Descriptor) bool {
 	if cur, exists := v.ownSlot(id, key); exists {
 		return v.compatible(cur, &d)
 	}

@@ -281,13 +281,26 @@ func arrayCtor(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 
 // arrayIsArray is Array.isArray.
 func arrayIsArray(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
-	return vm.BoolVal(v.IsArray(v.Unproxied(vm.Arg(args, 0)))), nil
+	x := vm.Arg(args, 0)
+	if v.Revoked(x) {
+		return vm.UndefVal(), v.ThrowTypeError("Cannot perform 'IsArray' on a proxy that has been revoked")
+	}
+	return vm.BoolVal(v.IsArray(v.Unproxied(x))), nil
 }
 
 // arrayIsArrayFast is Array.isArray's FastFn; it reads no conversion, so it
-// answers every call.
+// answers every call but one on a Proxy, which may be revoked.
 func arrayIsArrayFast(v *vm.VM, _ vm.Value, args []vm.Value, out *vm.Value) bool {
-	*out = vm.BoolVal(v.IsArray(v.Unproxied(vm.Arg(args, 0))))
+	// Leave a Proxy to the slow path, which can throw.
+	x := vm.Arg(args, 0)
+	if v.IsArray(x) {
+		*out = vm.BoolVal(true)
+		return true
+	}
+	if x.Kind == vm.KindObj && v.Heap.Get(x.Obj()).Kind == vm.ObjProxy {
+		return false
+	}
+	*out = vm.BoolVal(false)
 	return true
 }
 

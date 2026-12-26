@@ -433,18 +433,71 @@ func liveIsFast(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bo
 }
 
 // setFlags returns freeze, seal or preventExtensions, which set the flags of
-// the object, or of a Proxy's target; readers fold them into the attributes
-// (see vm.OwnSlot).
+// the object; readers fold them into the attributes (see vm.OwnSlot). A Proxy
+// goes through its traps.
 //
 //go:noinline
 func setFlags(flags jsvm.ObjFlags) jsvm.HostFn {
 	return func(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 		x := jsvm.Arg(args, 0)
+		if isProxy(v, x) {
+			return x, restrictProxy(v, x.Obj(), flags)
+		}
 		if x.Kind == jsvm.KindObj {
-			v.Heap.Get(v.Unproxied(x).Obj()).Flags |= flags
+			v.Heap.Get(x.Obj()).Flags |= flags
 		}
 		return x, nil
 	}
+}
+
+// restrictProxy is SetIntegrityLevel and preventExtensions for object id at the
+// end of a chain of Proxies, with flags as setFlags takes them. A Proxy
+// without a trap that would see the steps passes them to its target whole.
+func restrictProxy(v *jsvm.Vm, id jsvm.Id, flags jsvm.ObjFlags) error {
+	// Any other object takes the flags.
+	pd := v.Heap.Get(id).Proxy()
+	if pd == nil {
+		v.Heap.Get(id).Flags |= flags
+		return nil
+	}
+	if !v.TrapsIntegrity(pd) {
+		return restrictProxy(v, pd.Target, flags)
+	}
+
+	// Stop the Proxy gaining properties.
+	ok, err := v.PreventFor(id)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return v.ThrowTypeError("'preventExtensions' on proxy: trap returned falsish")
+	}
+	if flags&jsvm.FlagSealed == 0 {
+		return nil
+	}
+
+	// Fix each property it lists.
+	keys, err := v.ListKeys(nil, id, true)
+	if err != nil {
+		return err
+	}
+	for _, k := range keys {
+		d := jsvm.Descriptor{HasConfigurable: true}
+		if flags&jsvm.FlagFrozen != 0 {
+			s, ok, err := v.SlotFor(id, k)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				continue
+			}
+			d.HasWritable = !s.Accessor
+		}
+		if err := v.DefineOwnProperty(id, k, d); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // hasFlags returns isFrozen or isSealed: true for a primitive, for an object
@@ -455,21 +508,24 @@ func setFlags(flags jsvm.ObjFlags) jsvm.HostFn {
 func hasFlags(flag jsvm.ObjFlags) jsvm.HostFn {
 	return func(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 		// A primitive is frozen and sealed; an object with the flag is too.
-		x := v.Unproxied(jsvm.Arg(args, 0))
-		if x.Kind != jsvm.KindObj {
+		x := jsvm.Arg(args, 0)
+		if x.Kind != jsvm.KindObj || v.Heap.Get(x.Obj()).Flags&flag != 0 {
 			return jsvm.BoolValue(true), nil
 		}
-		f := v.Heap.Get(x.Obj()).Flags
-		if f&flag != 0 {
-			return jsvm.BoolValue(true), nil
-		}
-		if f&jsvm.FlagNonExtensible == 0 {
-			return jsvm.BoolValue(false), nil
+		if ext, err := v.ExtensibleFor(x.Obj()); err != nil || ext {
+			return jsvm.BoolValue(false), err
 		}
 
 		// Otherwise every own property must already be fixed.
-		for _, k := range v.OwnPropertyKeys(x.Obj()) {
-			s, ok := v.ExposeOwnSlot(x.Obj(), k)
+		keys, err := v.ListKeys(nil, x.Obj(), true)
+		if err != nil {
+			return jsvm.UndefValue(), err
+		}
+		for _, k := range keys {
+			s, ok, err := v.ExposeSlotFor(x.Obj(), k)
+			if err != nil {
+				return jsvm.UndefValue(), err
+			}
 			if !ok {
 				continue
 			}
@@ -493,15 +549,18 @@ func liveIsSealedFast(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Val
 
 // hasFlagsFast answers isFrozen or isSealed from the flags alone: a primitive
 // or an object with the flag reports true, and an extensible object false. A
-// non extensible object without the flag declines to the host function, which
-// walks its own properties. The two FastFns pass the flag as a constant
+// Proxy, or a non extensible object without the flag, declines to the host
+// function, which walks its own properties. The two FastFns pass the flag as a constant
 // rather than capture it in a closure.
 func hasFlagsFast(v *jsvm.Vm, args []jsvm.Value, out *jsvm.Value, flag jsvm.ObjFlags) bool {
 	// A primitive is frozen and sealed.
-	x := v.Unproxied(jsvm.Arg(args, 0))
+	x := jsvm.Arg(args, 0)
 	if x.Kind != jsvm.KindObj {
 		*out = jsvm.BoolValue(true)
 		return true
+	}
+	if isProxy(v, x) {
+		return false
 	}
 
 	// The flag answers true, and extensibility answers false; the rest
@@ -517,24 +576,30 @@ func hasFlagsFast(v *jsvm.Vm, args []jsvm.Value, out *jsvm.Value, flag jsvm.ObjF
 // liveIsExtensible is Object.isExtensible; a primitive is not extensible.
 func liveIsExtensible(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 	var out jsvm.Value
-	liveIsExtensibleFast(v, this, args, &out)
-	return out, nil
+	if liveIsExtensibleFast(v, this, args, &out) {
+		return out, nil
+	}
+	ext, err := v.ExtensibleFor(jsvm.Arg(args, 0).Obj())
+	return jsvm.BoolValue(ext), err
 }
 
-// liveIsExtensibleFast is Object.isExtensible's FastFn; the host function
-// reads only the flags, so it answers every call.
+// liveIsExtensibleFast is Object.isExtensible's FastFn; it reads only the
+// flags, so it answers for anything but a Proxy, whose trap may throw.
 func liveIsExtensibleFast(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
-	x := v.Unproxied(jsvm.Arg(args, 0))
+	x := jsvm.Arg(args, 0)
+	if isProxy(v, x) {
+		return false
+	}
 	*out = jsvm.BoolValue(x.Kind == jsvm.KindObj && v.Heap.Get(x.Obj()).Flags&jsvm.FlagNonExtensible == 0)
 	return true
 }
 
 // liveGetPrototypeOfFast is Object.getPrototypeOf's FastFn for an object
-// that is not a namespace; a primitive or namespace declines to the host
-// function, which may throw.
+// that is not a namespace or a Proxy; those and a primitive decline to the
+// host function, which may throw.
 func liveGetPrototypeOfFast(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
-	x := v.Unproxied(jsvm.Arg(args, 0))
-	if x.Kind != jsvm.KindObj || v.IsNamespace(x) {
+	x := jsvm.Arg(args, 0)
+	if x.Kind != jsvm.KindObj || v.IsNamespace(x) || isProxy(v, x) {
 		return false
 	}
 	*out = protoValue(v.Heap.Get(x.Obj()).Proto)
@@ -549,7 +614,11 @@ func liveGetPrototypeOf(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.I
 	if liveGetPrototypeOfFast(v, this, args, &out) {
 		return out, nil
 	}
-	x := v.Unproxied(jsvm.Arg(args, 0))
+	x := jsvm.Arg(args, 0)
+	if isProxy(v, x) {
+		p, err := v.ProtoFor(x.Obj())
+		return protoValue(p), err
+	}
 	if p := v.ProtoOf(x); p != jsvm.NoID {
 		return jsvm.ObjValue(p), nil
 	}
@@ -967,7 +1036,10 @@ func liveIsPrototypeOf(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id
 	if x.Kind != jsvm.KindObj {
 		return jsvm.BoolValue(false), nil
 	}
-	x = v.Unproxied(x)
+	if v.HasProxy(x.Obj()) {
+		is, err := v.Inherits(x.Obj(), this.Obj())
+		return jsvm.BoolValue(is), err
+	}
 	start := v.Heap.Get(x.Obj()).Proto
 	if v.IsNamespace(x) {
 		// psychoscript's ns_ref gives a namespace Function.prototype, which

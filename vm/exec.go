@@ -4782,11 +4782,18 @@ func (v *Vm) instanceOf(a, b Value) (bool, *Value) {
 		return false, &err
 	}
 
-	// A primitive left operand is an instance of nothing, and a Proxy of
-	// whatever its target is.
-	a = v.Unproxied(a)
+	// A primitive left operand is an instance of nothing. A Proxy on the
+	// chain may answer for its prototype itself.
 	if a.Kind != KindObj {
 		return false, nil
+	}
+	if v.proxyOnChain(a.Obj()) != NoID {
+		is, err := v.Inherits(a.Obj(), r.Value.Obj())
+		if err != nil {
+			thrown := v.ErrorValue(err)
+			return false, &thrown
+		}
+		return is, nil
 	}
 	for cur := v.Heap.Get(a.Obj()).Proto; cur != NoID; cur = v.Heap.Get(cur).Proto {
 		if cur == r.Value.Obj() {

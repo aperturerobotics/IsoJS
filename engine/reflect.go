@@ -123,13 +123,8 @@ func reflectDefine(v *vm.Vm, target vm.Id, args []vm.Value) (vm.Value, error) {
 	}
 
 	// A refusal answers false, and any other failure throws.
-	if !v.Definable(target, key, d) {
-		return vm.BoolValue(false), nil
-	}
-	if err := v.DefineOwnProperty(target, key, d); err != nil {
-		return vm.UndefValue(), err
-	}
-	return vm.BoolValue(true), nil
+	ok, err := v.DefineFor(target, key, d)
+	return vm.BoolValue(ok), err
 }
 
 // reflectDescribe is Object.getOwnPropertyDescriptor.
@@ -147,23 +142,24 @@ func reflectDescribe(v *vm.Vm, target vm.Id, args []vm.Value) (vm.Value, error) 
 
 // reflectPrototype is Object.getPrototypeOf.
 func reflectPrototype(v *vm.Vm, target vm.Id, _ []vm.Value) (vm.Value, error) {
-	if p := v.ProtoOf(v.Unproxied(vm.ObjValue(target))); p != vm.NoID {
-		return vm.ObjValue(p), nil
+	p, err := v.ProtoFor(target)
+	if err != nil || p == vm.NoID {
+		return vm.NullValue(), err
 	}
-	return vm.NullValue(), nil
+	return vm.ObjValue(p), nil
 }
 
 // reflectIsExtensible is Object.isExtensible.
 func reflectIsExtensible(v *vm.Vm, target vm.Id, _ []vm.Value) (vm.Value, error) {
-	obj := v.Heap.Get(v.Unproxied(vm.ObjValue(target)).Obj())
-	return vm.BoolValue(obj.Flags&vm.FlagNonExtensible == 0), nil
+	ok, err := v.ExtensibleFor(target)
+	return vm.BoolValue(ok), err
 }
 
-// reflectPreventExtensions is Object.preventExtensions, which every object
-// allows.
+// reflectPreventExtensions is Object.preventExtensions reporting whether the
+// target took it, which only a Proxy's trap refuses.
 func reflectPreventExtensions(v *vm.Vm, target vm.Id, _ []vm.Value) (vm.Value, error) {
-	v.Heap.Get(v.Unproxied(vm.ObjValue(target)).Obj()).Flags |= vm.FlagNonExtensible
-	return vm.BoolValue(true), nil
+	ok, err := v.PreventFor(target)
+	return vm.BoolValue(ok), err
 }
 
 // reflectApply calls a function with a receiver and a list of arguments.

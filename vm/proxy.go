@@ -7,17 +7,15 @@ import (
 
 // This file is the whole of Proxy, which a session installs with
 // DefineGlobalThis. The property operations hand an ObjProxy to the functions
-// below: the handler's get, set, has, deleteProperty, ownKeys,
-// getOwnPropertyDescriptor, apply or construct trap answers when it has one,
-// and otherwise the operation goes on to the target. Every other operation,
-// such as defining, freezing or reading the prototype, always goes to the
-// target, whatever traps the handler has.
+// below or in proxy-checks.go: the handler's trap answers when it has one, as
+// far as the target allows, and otherwise the operation goes on to the target.
 
 // ProxyData is an ObjProxy's payload.
 type ProxyData struct {
 	// Target is the object an operation without a trap goes on to.
 	Target Id
-	// Handler is the object that holds the traps.
+	// Handler is the object that holds the traps, or NoID once the Proxy is
+	// revoked.
 	Handler Id
 }
 
@@ -65,12 +63,27 @@ func (v *Vm) proxyOnChain(id Id) Id {
 	return NoID
 }
 
+// HasProxy reports whether object id or its prototype chain has a Proxy.
+func (v *Vm) HasProxy(id Id) bool { return v.proxyOnChain(id) != NoID }
+
+// TrapsIntegrity reports whether pd is revoked or its handler has a trap that
+// Object.freeze, seal or preventExtensions runs.
+func (v *Vm) TrapsIntegrity(pd *ProxyData) bool {
+	return pd.Handler == NoID || v.hasTrap(pd, "preventExtensions") || v.hasTrap(pd, "ownKeys") ||
+		v.hasTrap(pd, "getOwnPropertyDescriptor") || v.hasTrap(pd, "defineProperty")
+}
+
 // proxyTrap calls pd's trap name with the target and args, and reports false,
 // calling nothing, when the handler has none. An instruction runs it with the
 // Proxy and the operands only in Go locals, so nothing collects until the
 // trap returns; a caller that keeps what a trap gave across another call
 // holds its own locals too.
 func (v *Vm) proxyTrap(pd *ProxyData, name Atom, args ...Value) (Res, bool) {
+	// Every operation on a revoked Proxy fails here.
+	if pd.Handler == NoID {
+		return ErrRes(v.TypeError(revoked(v.keyText(name)))), true
+	}
+
 	// Read the trap; an undefined or null one is absent.
 	defer v.releaseLocals(v.holdLocals())
 	handler := ObjValue(pd.Handler)
@@ -89,6 +102,12 @@ func (v *Vm) proxyTrap(pd *ProxyData, name Atom, args ...Value) (Res, bool) {
 	return v.call(trap.Value, handler, v.nativeArgs(all[:n])), true
 }
 
+// hasTrap reports whether pd's handler has a property named name, without
+// reading it. A handler that is a Proxy may have any.
+func (v *Vm) hasTrap(pd *ProxyData, name string) bool {
+	return v.proxyOnChain(pd.Handler) != NoID || v.hasProperty(pd.Handler, v.Atoms.Intern(name))
+}
+
 // refusal is the TypeError of a trap that answered false where the program
 // is owed a throw.
 func (v *Vm) refusal(trap string, key Atom) Res {
@@ -97,10 +116,16 @@ func (v *Vm) refusal(trap string, key Atom) Res {
 
 // proxyGet reads key of a Proxy for receiver.
 func (v *Vm) proxyGet(pd *ProxyData, key Atom, receiver Value) Res {
-	if r, ok := v.proxyTrap(pd, v.Names.Get, v.KeyValue(key), receiver); ok {
-		return r
+	r, ok := v.proxyTrap(pd, v.Names.Get, v.KeyValue(key), receiver)
+	if !ok {
+		return v.getProp(pd.Target, key, receiver)
 	}
-	return v.getProp(pd.Target, key, receiver)
+	if !r.IsErr {
+		if err := v.checkGet(pd, key, r.Value); err != nil {
+			return ErrRes(v.ErrorValue(err))
+		}
+	}
+	return r
 }
 
 // GetFor reads key of object id with receiver as a getter's this, as
@@ -145,6 +170,9 @@ func (v *Vm) chainWrite(from Id, key Atom, val, receiver Value) (Res, writeEnd) 
 				return r, writeDone
 			case !v.truthy(r.Value):
 				return v.refusal("set", key), writeRefused
+			}
+			if err := v.checkSet(pd, key, val); err != nil {
+				return ErrRes(v.ErrorValue(err)), writeDone
 			}
 			return Ok(val), writeDone
 		}
@@ -196,7 +224,30 @@ func (v *Vm) receiverWrite(receiver Value, key Atom, val Value) (Res, writeEnd) 
 		if ok && (s.Accessor || !s.Writable) {
 			return ErrRes(v.readOnlyError(key)), writeRefused
 		}
-		receiver = v.Unproxied(receiver)
+
+		// A defineProperty trap on the way to the target takes the write.
+		for v.isProxy(receiver) {
+			pd := v.Heap.Get(receiver.Obj()).Proxy()
+			if pd.Handler != NoID && !v.hasTrap(pd, "defineProperty") {
+				receiver = ObjValue(pd.Target)
+				continue
+			}
+			d := Descriptor{Value: val, HasValue: true}
+			if !ok {
+				d = Descriptor{
+					Value: val, HasValue: true, Writable: true, HasWritable: true,
+					Enumerable: true, HasEnumerable: true, Configurable: true, HasConfigurable: true,
+				}
+			}
+			taken, err := v.DefineFor(receiver.Obj(), key, d)
+			if err != nil {
+				return ErrRes(v.ErrorValue(err)), writeDone
+			}
+			if !taken {
+				return v.refusal("defineProperty", key), writeRefused
+			}
+			return Ok(val), writeDone
+		}
 	}
 
 	// So may what the object holds, or that it takes no new property.
@@ -266,24 +317,44 @@ func (v *Vm) Has(id Id, key Atom) (bool, error) {
 		}
 	}
 	pd := v.Heap.Get(first).Proxy()
-	if r, ok := v.proxyTrap(pd, v.Atoms.Intern("has"), v.KeyValue(key)); ok {
-		return v.answered(r)
+	r, ok := v.proxyTrap(pd, v.Atoms.Intern("has"), v.KeyValue(key))
+	if !ok {
+		return v.Has(pd.Target, key)
 	}
-	return v.Has(pd.Target, key)
+	has, err := v.answered(r)
+	if err == nil && !has {
+		err = v.checkGone(pd, "has", key)
+	}
+	return has, err
 }
 
 // proxyDelete deletes key of a Proxy as the delete operator does.
 func (v *Vm) proxyDelete(pd *ProxyData, key Atom) Res {
-	r, ok := v.proxyTrap(pd, v.Atoms.Intern("deleteProperty"), v.KeyValue(key))
+	gone, ok, err := v.trapDelete(pd, key)
 	switch {
 	case !ok:
 		return v.deleteObjProp(pd.Target, key)
-	case r.IsErr:
-		return r
-	case !v.truthy(r.Value):
+	case err != nil:
+		return ErrRes(v.ErrorValue(err))
+	case !gone:
 		return v.refusal("deleteProperty", key)
 	}
 	return Ok(BoolValue(true))
+}
+
+// trapDelete asks pd's deleteProperty trap to delete key and reports whether it
+// did, and whether there is a trap.
+func (v *Vm) trapDelete(pd *ProxyData, key Atom) (gone, ok bool, err error) {
+	defer v.releaseLocals(v.holdLocals())
+	r, ok := v.proxyTrap(pd, v.Atoms.Intern("deleteProperty"), v.KeyValue(key))
+	if !ok {
+		return false, false, nil
+	}
+	gone, err = v.answered(r)
+	if err == nil && gone {
+		err = v.checkGone(pd, "deleteProperty", key)
+	}
+	return gone, true, err
 }
 
 // DeleteFor deletes own property key of object id, as Reflect.deleteProperty
@@ -291,8 +362,8 @@ func (v *Vm) proxyDelete(pd *ProxyData, key Atom) Res {
 // threw.
 func (v *Vm) DeleteFor(id Id, key Atom) (bool, error) {
 	if pd := v.Heap.Get(id).Proxy(); pd != nil {
-		if r, ok := v.proxyTrap(pd, v.Atoms.Intern("deleteProperty"), v.KeyValue(key)); ok {
-			return v.answered(r)
+		if gone, ok, err := v.trapDelete(pd, key); ok {
+			return gone, err
 		}
 		return v.DeleteFor(pd.Target, key)
 	}
@@ -317,12 +388,32 @@ func (v *Vm) ListKeys(dst []Atom, id Id, all bool) ([]Atom, error) {
 		return nil, v.Throw(r.Err)
 	}
 
-	// The trap gives an array of strings and symbols. A listing of enumerable
-	// keys leaves out those the Proxy does not describe as enumerable.
-	if !v.IsArray(r.Value) {
-		return nil, v.ThrowTypeError("'ownKeys' on proxy: trap result must be an array.")
+	// The trap gives a list of strings and symbols.
+	if r.Value.Kind != KindObj {
+		return nil, v.ThrowTypeError("'ownKeys' on proxy: trap result must be an object.")
 	}
-	for _, k := range v.Heap.Get(r.Value.Obj()).Items {
+	n, err := v.Get(r.Value.Obj(), v.Names.Length)
+	if err != nil {
+		return nil, err
+	}
+
+	// Its length must fit an array.
+	length, err := v.ToNumber(n)
+	if err != nil {
+		return nil, err
+	}
+	length = max(ToInteger(length), 0)
+	if length > float64(v.MaxArrayLength()) {
+		return nil, v.ThrowRangeError("Invalid array length")
+	}
+
+	// Read the keys, then check them against the target's.
+	var keys []Atom
+	for i := range int(length) {
+		k, err := v.Get(r.Value.Obj(), v.Atoms.Intern(strconv.Itoa(i)))
+		if err != nil {
+			return nil, err
+		}
 		if k.Kind != KindStr && k.Kind != KindSym {
 			return nil, v.ThrowTypeError(v.DescribeValue(k) + " is not a valid property name")
 		}
@@ -330,8 +421,17 @@ func (v *Vm) ListKeys(dst []Atom, id Id, all bool) ([]Atom, error) {
 		if err != nil {
 			return nil, err
 		}
+		keys = append(keys, key)
+	}
+	if err := v.checkKeys(pd, keys); err != nil {
+		return nil, err
+	}
+
+	// A listing of enumerable keys leaves out those the Proxy does not
+	// describe as enumerable.
+	for _, key := range keys {
 		if !all {
-			if k.Kind == KindSym {
+			if v.IsSymbolKey(key) {
 				continue
 			}
 			s, ok, err := v.SlotFor(id, key)
@@ -367,16 +467,20 @@ func (v *Vm) SlotFor(id Id, key Atom) (OwnSlot, bool, error) {
 
 	// The trap gives a descriptor, or undefined for no such property.
 	if r.Value.Kind == KindUndef {
-		return OwnSlot{}, false, nil
+		return OwnSlot{}, false, v.checkGone(pd, "getOwnPropertyDescriptor", key)
+	}
+	if r.Value.Kind != KindObj {
+		return OwnSlot{}, false, v.broken("getOwnPropertyDescriptor", key, "trap returned neither object nor undefined")
 	}
 	d, err := v.ToDescriptor(r.Value)
 	if err != nil {
 		return OwnSlot{}, false, err
 	}
-	return OwnSlot{
+	s := OwnSlot{
 		Value: d.Value, Get: d.Get, Set: d.Set, Accessor: d.IsAccessor(),
 		Writable: d.Writable, Enumerable: d.Enumerable, Configurable: d.Configurable,
-	}, true, nil
+	}
+	return s, true, v.checkDescribed(pd, key, s)
 }
 
 // isProxy reports whether val is a Proxy.
@@ -389,6 +493,7 @@ func (v *Vm) isProxy(val Value) bool {
 // its ownKeys and getOwnPropertyDescriptor traps, and a key a nearer object
 // holds hides the same key further up; otherwise it is forInKeys.
 func (v *Vm) proxyForIn(src Value) ([]Value, error) {
+	// Without a Proxy on the chain no trap can run.
 	if src.Kind != KindObj || v.proxyOnChain(src.Obj()) == NoID {
 		return v.forInKeys(src), nil
 	}

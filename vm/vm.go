@@ -2036,12 +2036,18 @@ func (v *Vm) getProp(id Id, key Atom, receiver Value) Res {
 				return Ok(obj.Items[idx])
 			}
 		}
-		// An arguments object's present item shadows any property.
-		if idx, ok := v.argItem(obj, key); ok && obj.Items[idx].Kind != KindUninit {
-			return Ok(obj.Items[idx])
+		// An arguments object's present item shadows any property, and so do
+		// a String wrapper's length and units. The kinds are tested here
+		// because the helpers are too large to inline.
+		if obj.Kind == ObjArguments {
+			if idx, ok := v.argItem(obj, key); ok && obj.Items[idx].Kind != KindUninit {
+				return Ok(obj.Items[idx])
+			}
 		}
-		if s, ok := v.wrapperSlot(obj, key); ok {
-			return Ok(s.Value)
+		if obj.Kind == ObjWrapper {
+			if s, ok := v.wrapperSlot(obj, key); ok {
+				return Ok(s.Value)
+			}
 		}
 		// A typed array answers every index itself, in range or not. As
 		// a prototype it answers none: psychoscript reads only the read's
