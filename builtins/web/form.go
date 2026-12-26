@@ -10,50 +10,90 @@ import (
 
 const hexDigits = "0123456789ABCDEF"
 
-func isFormUnreserved(b byte) bool {
-	return (b >= '0' && b <= '9') ||
-		(b >= 'A' && b <= 'Z') ||
-		(b >= 'a' && b <= 'z') ||
-		b == '*' || b == '-' || b == '.' || b == '_'
-}
+var formUnreservedTable = func() [256]bool {
+	var tbl [256]bool
+	for c := byte('0'); c <= '9'; c++ {
+		tbl[c] = true
+	}
+	for c := byte('A'); c <= 'Z'; c++ {
+		tbl[c] = true
+	}
+	for c := byte('a'); c <= 'z'; c++ {
+		tbl[c] = true
+	}
+	tbl['*'] = true
+	tbl['-'] = true
+	tbl['.'] = true
+	tbl['_'] = true
+	return tbl
+}()
+
+var hexValTable = func() [256]byte {
+	var tbl [256]byte
+	for i := range tbl {
+		tbl[i] = 0xFF
+	}
+	for c := byte('0'); c <= '9'; c++ {
+		tbl[c] = c - '0'
+	}
+	for c := byte('a'); c <= 'f'; c++ {
+		tbl[c] = c - 'a' + 10
+	}
+	for c := byte('A'); c <= 'F'; c++ {
+		tbl[c] = c - 'A' + 10
+	}
+	return tbl
+}()
 
 func appendFormEncoded(b *strings.Builder, s string) {
 	// Percent-encode according to WHATWG application/x-www-form-urlencoded rules.
+	start := 0
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		switch {
-		case c == ' ':
-			b.WriteByte('+')
-		case isFormUnreserved(c):
-			b.WriteByte(c)
-		default:
-			b.WriteByte('%')
-			b.WriteByte(hexDigits[c>>4])
-			b.WriteByte(hexDigits[c&0x0f])
+		if formUnreservedTable[c] {
+			continue
 		}
+		if i > start {
+			b.WriteString(s[start:i])
+		}
+		if c == ' ' {
+			b.WriteByte('+')
+		} else {
+			var esc [3]byte
+			esc[0] = '%'
+			esc[1] = hexDigits[c>>4]
+			esc[2] = hexDigits[c&0x0f]
+			b.Write(esc[:])
+		}
+		start = i + 1
+	}
+	if start < len(s) {
+		b.WriteString(s[start:])
 	}
 }
 
 func fromHex(c byte) (byte, bool) {
-	switch {
-	case c >= '0' && c <= '9':
-		return c - '0', true
-	case c >= 'a' && c <= 'f':
-		return c - 'a' + 10, true
-	case c >= 'A' && c <= 'F':
-		return c - 'A' + 10, true
-	default:
-		return 0, false
-	}
+	v := hexValTable[c]
+	return v, v < 16
 }
 
 // decodeFormComponent decodes an application/x-www-form-urlencoded name or value: '+' becomes a
 // space, valid %XX escapes are decoded, malformed '%' is kept, and invalid UTF-8 is replaced lossily.
 func decodeFormComponent(s string) string {
-	if !strings.ContainsAny(s, "+%") {
-		return psstrings.LossyUTF8([]byte(s))
+	ascii := true
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '+' || c == '%' {
+			return psstrings.LossyUTF8(percentDecode(s, true))
+		}
+		if c >= utf8.RuneSelf {
+			ascii = false
+		}
 	}
-	return psstrings.LossyUTF8(percentDecode(s, true))
+	if ascii || utf8.ValidString(s) {
+		return s
+	}
+	return psstrings.LossyUTF8([]byte(s))
 }
 
 // Serialize encodes a list of pairs using application/x-www-form-urlencoded format.
@@ -61,7 +101,12 @@ func Serialize(list []Pair) string {
 	if len(list) == 0 {
 		return ""
 	}
+	need := len(list)*2 - 1
+	for i := range list {
+		need += len(list[i].Name) + len(list[i].Value)
+	}
 	var b strings.Builder
+	b.Grow(need)
 	for i, p := range list {
 		if i > 0 {
 			b.WriteByte('&')
@@ -80,9 +125,10 @@ func parseQuery(s string) []Pair {
 	if s == "" {
 		return nil
 	}
-	parts := strings.Split(s, "&")
-	out := make([]Pair, 0, len(parts))
-	for _, seg := range parts {
+	out := make([]Pair, 0, strings.Count(s, "&")+1)
+	for len(s) > 0 {
+		var seg string
+		seg, s, _ = strings.Cut(s, "&")
 		if seg == "" {
 			continue
 		}
