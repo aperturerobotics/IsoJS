@@ -1,7 +1,7 @@
 package modules
 
 import (
-	"fmt"
+	"strconv"
 )
 
 // ModuleError describes a failure to load, parse or compile a module.
@@ -25,14 +25,14 @@ func (e *ModuleError) Error() string {
 	switch e.Kind {
 	case ModuleErrorLoad:
 		if e.Referrer != nil {
-			return fmt.Sprintf("Cannot load module %q from %q: %s", e.Specifier, *e.Referrer, e.Message)
+			return "Cannot load module " + strconv.Quote(e.Specifier) + " from " + strconv.Quote(*e.Referrer) + ": " + e.Message
 		}
-		return fmt.Sprintf("Cannot load module %q: %s", e.Specifier, e.Message)
+		return "Cannot load module " + strconv.Quote(e.Specifier) + ": " + e.Message
 	case ModuleErrorParse, ModuleErrorCompile:
 		if e.Diag != nil {
 			return e.Diag.Message
 		}
-		return fmt.Sprintf("module error in %q: %s", e.Name, e.Message)
+		return "module error in " + strconv.Quote(e.Name) + ": " + e.Message
 	default:
 		return e.Message
 	}
