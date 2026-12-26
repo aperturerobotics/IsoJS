@@ -22,7 +22,11 @@ func NewLiveRoots() *LiveRoots {
 
 // Values returns all currently pinned Values for GC root marking.
 func (lr *LiveRoots) Values() []Value {
-	out := make([]Value, 0, len(lr.pinned))
+	live := len(lr.pinned) - len(lr.free)
+	if live <= 0 {
+		return nil
+	}
+	out := make([]Value, 0, live)
 	for _, s := range lr.pinned {
 		if s.occupied {
 			out = append(out, s.val)
