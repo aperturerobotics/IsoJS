@@ -6,6 +6,7 @@ import (
 
 	"github.com/aperturerobotics/isojs/builtins/array"
 	"github.com/aperturerobotics/isojs/builtins/bytes"
+	"github.com/aperturerobotics/isojs/builtins/iterator"
 	"github.com/aperturerobotics/isojs/vm"
 )
 
@@ -33,6 +34,7 @@ func (s *Session) defineGlobalThis() {
 	makeSymbolCallable(v)
 	array.SetupGeneric(v)
 	bytes.SetupIntrinsic(v)
+	iterator.SetupStandard(v)
 
 	// Add the globals it lacks.
 	proxy := s.RegisterNative("Proxy", newProxy)

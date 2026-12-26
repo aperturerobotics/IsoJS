@@ -24,6 +24,14 @@ const (
 	HelperDrop
 	// HelperFlatMap flattens the iterables the mapper returns.
 	HelperFlatMap
+	// HelperConcat yields each of several iterables' values in turn.
+	HelperConcat
+	// HelperZip yields one value from each of several iterators at a time.
+	HelperZip
+	// HelperChunks yields arrays of consecutive values.
+	HelperChunks
+	// HelperWindows yields arrays of neighbouring values, one step apart.
+	HelperWindows
 )
 
 // HelperState tracks the lifecycle state of an iterator helper.
@@ -64,6 +72,8 @@ type Helper struct {
 	State HelperState
 	// Site names the call that made the helper, for its failed calls.
 	Site string
+	// many holds what the ops from HelperConcat on need, and is nil for others.
+	many *many
 	// args holds the value and index a closure callback is called with;
 	// the call copies them onto the stack, so one buffer serves every step.
 	args [2]vm.Value
@@ -581,14 +591,11 @@ func iteratorFrom(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, err
 }
 
 func callbackHelper(v *vm.VM, this vm.Value, args []vm.Value, op HelperOp, name string) (vm.Value, error) {
-	// Read next before checking the callback; neither failure closes.
+	// Read next and check the callback.
 	v.Fuel(vm.FnFuel)
-	iter, next, err := getDirect(v, this)
-	if err != nil {
-		return vm.UndefVal(), err
-	}
 	cb := vm.Arg(args, 0)
-	if err := v.RequireCallback(cb, "Iterator.prototype."+name); err != nil {
+	iter, next, err := openChecked(v, this, func() error { return v.RequireCallback(cb, "Iterator.prototype."+name) })
+	if err != nil {
 		return vm.UndefVal(), err
 	}
 	v.Fuel(vm.NativeFuel)
@@ -603,25 +610,29 @@ func callbackHelper(v *vm.VM, this vm.Value, args []vm.Value, op HelperOp, name 
 }
 
 func countHelper(v *vm.VM, this vm.Value, args []vm.Value, op HelperOp, name string) (vm.Value, error) {
-	// Read next before converting the count; neither failure closes.
+	// Read next and convert the count.
 	v.Fuel(vm.FnFuel)
-	iter, next, err := getDirect(v, this)
-	if err != nil {
-		return vm.UndefVal(), err
-	}
-	v.Fuel(vm.FnFuel)
-	num, err := v.ToNumber(vm.Arg(args, 0))
-	if err != nil {
-		return vm.UndefVal(), err
-	}
+	arg, limit := vm.Arg(args, 0), 0.0
+	iter, next, err := openChecked(v, this, func() error {
+		// The conversion may call the program.
+		v.Fuel(vm.FnFuel)
+		num, err := v.ToNumber(arg)
+		if err != nil {
+			return err
+		}
 
-	// NaN is rejected; values in (-1, 0) truncate to 0 and are accepted.
-	limit := num
-	if !math.IsInf(num, 0) {
-		limit = math.Trunc(num)
-	}
-	if math.IsNaN(num) || limit < 0 {
-		return vm.UndefVal(), v.ThrowRangeError(fmt.Sprintf("Iterator.prototype.%s expects a non-negative count, received %s.", name, vm.NumToString(num)))
+		// NaN is rejected; values in (-1, 0) truncate to 0 and are accepted.
+		limit = num
+		if !math.IsInf(num, 0) {
+			limit = math.Trunc(num)
+		}
+		if math.IsNaN(num) || limit < 0 || v.Standard() && limit > 1<<53-1 && !math.IsInf(limit, 1) {
+			return v.ThrowRangeError(fmt.Sprintf("Iterator.prototype.%s expects a non-negative count, received %s.", name, vm.NumToString(num)))
+		}
+		return nil
+	})
+	if err != nil {
+		return vm.UndefVal(), err
 	}
 	return primed(v, &Helper{
 		Iter:  iter,
@@ -687,9 +698,22 @@ func (h *Helper) close(v *vm.VM) error {
 		return nil
 	}
 
-	// A helper closed before its first value closes only its source.
+	// A helper closed before its first value closes only its source. In
+	// standard JavaScript one closed later is running until it is closed.
 	started := h.State == HelperSuspended
 	h.State = HelperDone
+	if v.Standard() {
+		if started {
+			h.State = HelperRunning
+			defer func() { h.State = HelperDone }()
+		}
+		if h.many != nil {
+			return h.closeMany(v)
+		}
+		if !started {
+			return closeRecord(v, h.Iter)
+		}
+	}
 	if !started {
 		return closeSource(v, h.Iter, h.siteName())
 	}
@@ -844,7 +868,7 @@ func (l *helperLoop) step(v *vm.VM, h *Helper) (vm.Value, bool, error) {
 
 	case HelperDrop:
 		for h.Limit > 0 {
-			_, done, err := l.next(v, h)
+			done, err := l.skip(v, h)
 			if err != nil || done {
 				return vm.UndefVal(), true, err
 			}
@@ -855,6 +879,15 @@ func (l *helperLoop) step(v *vm.VM, h *Helper) (vm.Value, bool, error) {
 
 	case HelperFlatMap:
 		return l.flatMap(v, h)
+
+	case HelperConcat:
+		return l.concat(v, h)
+
+	case HelperZip:
+		return l.zip(v, h)
+
+	case HelperChunks, HelperWindows:
+		return l.gathered(v, h)
 
 	default:
 		return vm.UndefVal(), true, nil
@@ -967,14 +1000,11 @@ func itToArray(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error)
 // testPrologue is iteratorTest's prologue for forEach, some, every and find:
 // the method and iteratorTest entered, the record read, the callback checked.
 func testPrologue(v *vm.VM, this vm.Value, args []vm.Value, name string) (iter, next, cb vm.Value, err error) {
-	// Enter both, read next, then check the callback.
+	// Enter both, read next and check the callback.
 	v.Fuel(2 * vm.FnFuel)
-	iter, next, err = getDirect(v, this)
-	if err != nil {
-		return iter, next, cb, err
-	}
 	cb = vm.Arg(args, 0)
-	if err := v.RequireCallback(cb, "Iterator.prototype."+name); err != nil {
+	iter, next, err = openChecked(v, this, func() error { return v.RequireCallback(cb, "Iterator.prototype."+name) })
+	if err != nil {
 		return iter, next, cb, err
 	}
 	v.Fuel(vm.NativeFuel)
@@ -1068,19 +1098,16 @@ func itFind(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 }
 
 func itReduce(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
-	// Fold iterator elements left-to-right with optional initial accumulator.
+	// Check the callback and read next.
 	site := v.CalleeName()
 	v.Fuel(vm.FnFuel)
-	iter, next, err := getDirect(v, this)
+	cb := vm.Arg(args, 0)
+	iter, next, err := openChecked(v, this, func() error { return v.RequireCallback(cb, "Iterator.prototype.reduce") })
 	if err != nil {
 		return vm.UndefVal(), err
 	}
 
-	// Check that the callback can be called.
-	cb := vm.Arg(args, 0)
-	if err := v.RequireCallback(cb, "Iterator.prototype.reduce"); err != nil {
-		return vm.UndefVal(), err
-	}
+	// Prepare the callback once for every element.
 	v.Fuel(vm.NativeFuel)
 	run := v.PrepareCallback(cb)
 	defer run.Release()
@@ -1149,4 +1176,7 @@ func (h *Helper) TraceRefs(visit func(vm.Value)) {
 	visit(h.Fn)
 	visit(h.InnerIter)
 	visit(h.InnerNext)
+	if h.many != nil {
+		h.many.traceRefs(visit)
+	}
 }

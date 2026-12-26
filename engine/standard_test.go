@@ -102,6 +102,25 @@ var standardCases = []struct{ name, src, want string }{
 			c === o, Object.getPrototypeOf(o) === Object.prototype, o.own, c instanceof C, N.s(), Object.getPrototypeOf(N.prototype), err(() => new N()),
 			err(() => { class X extends (() => 1) {} })].join()`,
 		"hi3,true,true,6,TypeError,hi5,false,true,,true,s,,TypeError,TypeError"},
+	{"Iterator.concat, zip and zipKeyed", `
+		const err = f => { try { return f() } catch (e) { return e.name } }; const log = [];
+		const src = (n, vals) => ({ i: 0, next() { return this.i < vals.length ? { value: vals[this.i++], done: false } : { value: 0, done: true } }, return() { log.push(n); return {} } });
+		const a = Iterator.concat([1, 2], new Set([3]), 'x' && { [Symbol.iterator]: () => src('c', [4, 5]) }); a.next(); a.next(); a.next(); a.next(); a.return();
+		const rows = [...Iterator.zip([[1, 2], 'ab' && ['a', 'b', 'c']])].join('|'), long = [...Iterator.zip([[1], ['a', 'b']], { mode: 'longest', padding: ['?'] })].join('|');
+		const short = Iterator.zip([src('p', [1, 2, 3]), src('q', [1]), src('r', [1, 2])]); short.next(); short.next();
+		const keyed = Iterator.zipKeyed({ x: [1, 2], y: undefined, z: [3, 4] }).next().value;
+		[[...Iterator.concat([1], [], [2])].join('/'), a.next().done, rows, long, log.join('/'), JSON.stringify(keyed), Object.getPrototypeOf(keyed),
+			err(() => [...Iterator.zip([[1], [1, 2]], { mode: 'strict' })]), err(() => Iterator.zip([1])), err(() => Iterator.concat('ab')), err(() => Iterator.zip([], { mode: 'x' })),
+			Object.prototype.toString.call(a), Object.prototype.toString.call([].values()), Object.prototype.toString.call(new Map().keys())].join()`,
+		"1/2,true,1,a|2,b,1,a|?,b,c/r/p,{\"x\":1,\"z\":3},,TypeError,TypeError,TypeError,TypeError,[object Iterator Helper],[object Array Iterator],[object Map Iterator]"},
+	{"iterator chunks, windows, includes and join", `
+		const err = f => { try { return f() } catch (e) { return e.name } }; const it = (...a) => a.values(); let closed = 0;
+		const src = { __proto__: Iterator.prototype, get next() { throw new Error('read') }, return() { closed++; return {} } };
+		const w = it(1, 2, 3).windows(2), w1 = w.next().value; w1.push(9);
+		[JSON.stringify([...it(1, 2, 3).chunks(2)]), JSON.stringify(w.next().value), [...it(1).windows(2)].length, JSON.stringify([...it(1).windows(2, 'allow-partial')]), JSON.stringify([...it(1, 2).windows(2, 'allow-partial')]),
+			it(1, NaN).includes(NaN), it(1, 2).includes(1, 1), it(1, null, 'a').join('-'), it().join(),
+			err(() => src.chunks(0)), err(() => src.windows('2')), err(() => src.includes(1, -1)), err(() => src.join(Symbol())), err(() => src.map(1)), err(() => src.take(NaN)), err(() => src.reduce()), closed].join()`,
+		"[[1,2],[3]],[2,3],0,[[1]],[[1,2]],true,false,1--a,,RangeError,TypeError,RangeError,TypeError,TypeError,RangeError,TypeError,7"},
 	{"a literal's __proto__ is its prototype", `
 		const base = { hi() { return 'hi' + this.n } }, __proto__ = 5;
 		const a = { n: 1, __proto__: base }, b = { __proto__: null, x: 1 }, c = { __proto__: 3 }, d = { ['__proto__']: 4 }, e = { __proto__ }, f = { '__proto__': base, hi() { return super.hi() + '!' }, n: 2 };
