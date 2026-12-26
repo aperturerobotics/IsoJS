@@ -2,9 +2,9 @@ package date
 
 import (
 	"math"
-	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Parse parses an ECMAScript date-time string (ISO-8601 first, then legacy fallback
@@ -212,62 +212,131 @@ type token struct {
 }
 
 func tokenizeLegacy(s string) ([]token, bool) {
-	// Split the string into number, word, sign and punctuation tokens, skipping
-	// parenthesized comments and spaces, and failing on any other character.
-	var out []token
-	runes := []rune(s)
+	return tokenizeLegacyInto(s, nil)
+}
+
+func tokenizeLegacyInto(s string, out []token) ([]token, bool) {
+	// Split the string into number, word, sign and punctuation tokens directly
+	// over UTF-8 bytes, skipping parenthesized comments and spaces.
 	depth := 0
-	for i := 0; i < len(runes); {
-		c := runes[i]
+	for i := 0; i < len(s); {
+		b := s[i]
 		if depth > 0 {
-			i++
-			switch c {
-			case '(':
-				depth++
-			case ')':
-				depth--
+			if b < utf8.RuneSelf {
+				i++
+				if b == '(' {
+					depth++
+				} else if b == ')' {
+					depth--
+				}
+			} else {
+				_, sz := utf8.DecodeRuneInString(s[i:])
+				i += sz
 			}
 			continue
 		}
-		switch {
-		case c == '(':
-			depth = 1
-			i++
-		case c >= '0' && c <= '9':
-			start := i
-			for i < len(runes) && runes[i] >= '0' && runes[i] <= '9' {
+		if b < utf8.RuneSelf {
+			switch {
+			case b == '(':
+				depth = 1
 				i++
-			}
-			digits := string(runes[start:i])
-			n, err := strconv.ParseInt(digits, 10, 64)
-			if err != nil {
-				n = math.MaxInt64
-			}
-			out = append(out, token{kind: tokNum, num: n, width: i - start})
-		case unicode.IsLetter(c):
-			var b strings.Builder
-			for i < len(runes) && (unicode.IsLetter(runes[i]) || runes[i] == '.') {
-				if runes[i] != '.' {
-					if runes[i] >= 'A' && runes[i] <= 'Z' {
-						b.WriteRune(runes[i] + ('a' - 'A'))
-					} else {
-						b.WriteRune(runes[i])
+			case b >= '0' && b <= '9':
+				start := i
+				var n int64
+				overflow := false
+				for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+					d := int64(s[i] - '0')
+					if !overflow {
+						if n > (math.MaxInt64-d)/10 {
+							overflow = true
+							n = math.MaxInt64
+						} else {
+							n = n*10 + d
+						}
 					}
+					i++
+				}
+				out = append(out, token{kind: tokNum, num: n, width: i - start})
+			case (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z'):
+				start := i
+				needsBuild := false
+				for i < len(s) {
+					c := s[i]
+					if c < utf8.RuneSelf {
+						if c >= 'a' && c <= 'z' {
+							i++
+							continue
+						}
+						if (c >= 'A' && c <= 'Z') || c == '.' {
+							needsBuild = true
+							i++
+							continue
+						}
+						break
+					}
+					r, sz := utf8.DecodeRuneInString(s[i:])
+					if !unicode.IsLetter(r) {
+						break
+					}
+					i += sz
+				}
+				word := s[start:i]
+				if needsBuild {
+					var stack [32]byte
+					buf := stack[:0]
+					if len(word) > len(stack) {
+						buf = make([]byte, 0, len(word))
+					}
+					for j := 0; j < len(word); j++ {
+						c := word[j]
+						if c == '.' {
+							continue
+						}
+						if c >= 'A' && c <= 'Z' {
+							c += 'a' - 'A'
+						}
+						buf = append(buf, c)
+					}
+					word = string(buf)
+				}
+				out = append(out, token{kind: tokWord, word: word})
+			case b == '+' || b == '-':
+				out = append(out, token{kind: tokSign, ch: b})
+				i++
+			case b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f' || b == ',':
+				if b == ',' {
+					out = append(out, token{kind: tokPunct, ch: ','})
 				}
 				i++
+			case b == ':' || b == '/' || b == '.':
+				out = append(out, token{kind: tokPunct, ch: b})
+				i++
+			default:
+				return nil, false
 			}
-			out = append(out, token{kind: tokWord, word: b.String()})
-		case c == '+' || c == '-':
-			out = append(out, token{kind: tokSign, ch: byte(c)})
-			i++
-		case unicode.IsSpace(c) || c == ',':
-			if c == ',' {
-				out = append(out, token{kind: tokPunct, ch: ','})
+			continue
+		}
+		r, sz := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case unicode.IsLetter(r):
+			var wb strings.Builder
+			for i < len(s) {
+				r2, sz2 := utf8.DecodeRuneInString(s[i:])
+				if !unicode.IsLetter(r2) && r2 != '.' {
+					break
+				}
+				if r2 != '.' {
+					if r2 >= 'A' && r2 <= 'Z' {
+						wb.WriteByte(byte(r2 + ('a' - 'A')))
+					} else {
+						wb.WriteRune(r2)
+					}
+				}
+				i += sz2
 			}
-			i++
-		case c == ':' || c == '/' || c == '.':
-			out = append(out, token{kind: tokPunct, ch: byte(c)})
-			i++
+			out = append(out, token{kind: tokWord, word: wb.String()})
+		case unicode.IsSpace(r):
+			i += sz
 		default:
 			return nil, false
 		}
@@ -347,7 +416,8 @@ func expandTwoDigitYear(y int64, width int) int64 {
 // "M/D/YYYY", and similar legacy formats in local time unless a zone is given.
 func parseLegacy(s string, clock ClockProvider) (float64, bool) {
 	// Split the string into tokens.
-	toks, ok := tokenizeLegacy(s)
+	var tokBuf [16]token
+	toks, ok := tokenizeLegacyInto(s, tokBuf[:0])
 	if !ok {
 		return 0, false
 	}
