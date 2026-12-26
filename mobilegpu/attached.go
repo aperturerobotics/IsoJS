@@ -1,10 +1,34 @@
 package mobilegpu
 
 import (
+	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/aperturerobotics/isojs/mobilegpu/wgpu"
 )
+
+// Errors a presentation reports when the driver has no texture for it.
+var (
+	errSurfaceLost               = errors.New("the surface was lost")
+	errSurfaceTextureUnavailable = errors.New("the surface's texture can't be had")
+)
+
+// popErrorScopes pops all three scopes and returns the most severe error:
+// internal, then out of memory, then validation.
+func popErrorScopes(intScope, memScope, valScope wgpu.ErrorScope) *wgpu.DeviceError {
+	// Pop every scope before picking one, so none stays open.
+	intErr := intScope.Pop()
+	memErr := memScope.Pop()
+	valErr := valScope.Pop()
+	if intErr != nil {
+		return intErr
+	}
+	if memErr != nil {
+		return memErr
+	}
+	return valErr
+}
 
 // Attached holds a native GpuSurface attached to a canvas, lazily creating and
 // configuring its swapchain on first presentation.
@@ -55,22 +79,11 @@ func (a *Attached) Present(frame *Frame, blit *Blit) (Shown, error) {
 	}
 
 	// Pop the scopes and fail with the most severe error, if any.
-	intErr := internal.Pop()
-	memErr := memory.Pop()
-	valErr := validation.Pop()
-	var first *wgpu.DeviceError
-	if intErr != nil {
-		first = intErr
-	} else if memErr != nil {
-		first = memErr
-	} else if valErr != nil {
-		first = valErr
-	}
-	if first != nil {
+	if first := popErrorScopes(internal, memory, validation); first != nil {
 		if a.surface != nil {
 			a.surface.hasConfig = false
 		}
-		return ShownHidden, fmt.Errorf("the surface failed: %s", first.Message)
+		return ShownHidden, errors.New("the surface failed: " + first.Message)
 	}
 	return shown, err
 }
@@ -133,26 +146,17 @@ func (a *Attached) tryPresent(frame *Frame, blit *Blit) (Shown, error) {
 		if unlock != nil {
 			unlock()
 		}
-		intErr := intScope.Pop()
-		memErr := memScope.Pop()
-		valErr := valScope.Pop()
-		var cfgErr *wgpu.DeviceError
-		if intErr != nil {
-			cfgErr = intErr
-		} else if memErr != nil {
-			cfgErr = memErr
-		} else if valErr != nil {
-			cfgErr = valErr
-		}
-		if cfgErr != nil {
+		if cfgErr := popErrorScopes(intScope, memScope, valScope); cfgErr != nil {
 			if a.isDeviceLost(dev) {
 				a.surface.surface.Close()
 				a.surface = nil
 				return ShownHidden, nil
 			}
-			return ShownHidden, fmt.Errorf(
-				"the surface can't be configured (%dx%d %s): %s",
-				cfg.Width, cfg.Height, cfg.Format, cfgErr.Message,
+			return ShownHidden, errors.New(
+				"the surface can't be configured (" +
+					strconv.FormatUint(uint64(cfg.Width), 10) + "x" +
+					strconv.FormatUint(uint64(cfg.Height), 10) + " " +
+					string(cfg.Format) + "): " + cfgErr.Message,
 			)
 		}
 		a.surface.config = cfg
@@ -179,12 +183,12 @@ func (a *Attached) tryPresent(frame *Frame, blit *Blit) (Shown, error) {
 	case SurfaceTextureLost:
 		a.surface.surface.Close()
 		a.surface = nil
-		return ShownHidden, fmt.Errorf("the surface was lost")
+		return ShownHidden, errSurfaceLost
 	case SurfaceTextureValidation:
 		if a.isDeviceLost(dev) {
 			return ShownHidden, nil
 		}
-		return ShownHidden, fmt.Errorf("the surface's texture can't be had")
+		return ShownHidden, errSurfaceTextureUnavailable
 	}
 
 	// Copy directly when size, format, and COPY_DST match; otherwise blit scaled.
