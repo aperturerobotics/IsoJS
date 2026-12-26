@@ -126,7 +126,8 @@ func typedArrayCtor(elem Elem) vm.HostFn {
 			return NewTyped(m, slices.Clone(raw), elem), nil
 		}
 		if source.Kind == vm.KindObj {
-			items, prelude, err := collectSource(m, source, "new "+name+"(...)", elem, false, false)
+			var buf [64]vm.Value
+			items, prelude, err := collectSource(m, source, "new "+name+"(...)", elem, false, false, buf[:0])
 			if err != nil {
 				return vm.Undef(), err
 			}
@@ -256,7 +257,7 @@ func rawElements(m *vm.VM, source vm.Value, elem Elem) ([]byte, bool) {
 // native hands on to it (native), then fifty. An array-like's values are
 // read first, then cost fifty for its length and a back-edge each; an
 // iterable costs its open and a back-edge per value.
-func collectSource(m *vm.VM, source vm.Value, name string, elem Elem, mapped, native bool) (items []vm.Value, prelude bool, err error) {
+func collectSource(m *vm.VM, source vm.Value, name string, elem Elem, mapped, native bool, buf []vm.Value) (items []vm.Value, prelude bool, err error) {
 	// A typed array gives its elements.
 	if tb, ok := AsTyped(m, source); ok && !mapped {
 		if tb.Elem.IsBig() != elem.IsBig() {
@@ -293,7 +294,11 @@ func collectSource(m *vm.VM, source vm.Value, name string, elem Elem, mapped, na
 	}
 
 	// An iterable is drained, a back-edge after each value.
-	items = make([]vm.Value, 0, m.SizeHint(source))
+	if hint := m.SizeHint(source); hint <= cap(buf) {
+		items = buf[:0]
+	} else {
+		items = make([]vm.Value, 0, hint)
+	}
 	err = m.EachIterable(source, func(x vm.Value) error {
 		items = append(items, x)
 		m.FuelStep()

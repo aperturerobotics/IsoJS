@@ -32,7 +32,8 @@ func typedFrom(elem Elem) vm.HostFn {
 
 		// Collect the source items and map them, then convert each into a
 		// new typed array.
-		items, prelude, err := collectSource(m, src, elem.Name()+".from", elem, hasMap, true)
+		var buf [64]vm.Value
+		items, prelude, err := collectSource(m, src, elem.Name()+".from", elem, hasMap, true, buf[:0])
 		if err != nil {
 			return vm.Undef(), err
 		}
@@ -106,7 +107,8 @@ func typedSet(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error
 	size := b.Elem.Size()
 	src, raw := rawElements(m, vm.Arg(args, 0), b.Elem)
 	if !raw {
-		items, prelude, err := collectSource(m, vm.Arg(args, 0), b.Elem.Name()+".set", b.Elem, false, true)
+		var buf [64]vm.Value
+		items, prelude, err := collectSource(m, vm.Arg(args, 0), b.Elem.Name()+".set", b.Elem, false, true, buf[:0])
 		if err != nil {
 			return vm.Undef(), err
 		}
