@@ -2,8 +2,8 @@ package program
 
 import (
 	"context"
-	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -260,7 +260,7 @@ func (p *Program) SaveSession() (Snapshot, error) {
 	}
 	r := p.running
 	if r.VM.Fatal != nil {
-		return Snapshot{}, newOtherSuspendError(fmt.Sprintf("The session failed, so it can't be saved: %s", r.VM.Fatal.Message))
+		return Snapshot{}, newOtherSuspendError("The session failed, so it can't be saved: " + r.VM.Fatal.Message)
 	}
 
 	// Verify there are no live suspend blockers before capturing the snapshot.
@@ -745,10 +745,9 @@ func (p *Program) answerSuspendRequest(r *Running, snap Snapshot, refusal *Refus
 	}
 	size := len(p.rt.snapshotToBytes(&snap))
 	if maxBytes != nil && size > *maxBytes {
-		err := newOtherSuspendError(fmt.Sprintf(
-			"The run's state takes %d bytes, more than the %d-byte limit, so it couldn't be suspended.",
-			size, *maxBytes,
-		))
+		err := newOtherSuspendError(
+			"The run's state takes " + strconv.Itoa(size) + " bytes, more than the " + strconv.Itoa(*maxBytes) + "-byte limit, so it couldn't be suspended.",
+		)
 		p.shared.answer(RunOutcome{}, err)
 		return nil
 	}
@@ -785,7 +784,7 @@ func (p *Program) performRoundTrip(r *Running, snap Snapshot, refusal *Refusal, 
 	if err != nil {
 		r.VM.Fatal = &Diagnostic{
 			Kind:    DiagnosticExecutionFailure,
-			Message: fmt.Sprintf("Round trip failed: %s", err.Error()),
+			Message: "Round trip failed: " + err.Error(),
 		}
 		return
 	}
@@ -911,16 +910,14 @@ func checkSuspendBlockers(vm *VM) error {
 	}
 	blockers := vm.Host.SuspendBlockersFn(vm)
 	if len(blockers.Responses) > 0 {
-		return newOtherSuspendError(fmt.Sprintf(
-			"The run can't be suspended while it holds a response from %s whose body is still live.",
-			strings.Join(blockers.Responses, ", "),
-		))
+		return newOtherSuspendError(
+			"The run can't be suspended while it holds a response from " + strings.Join(blockers.Responses, ", ") + " whose body is still live.",
+		)
 	}
 	if len(blockers.Guards) > 0 {
-		return newOtherSuspendError(fmt.Sprintf(
-			"The run can't be suspended while it holds an active resource: %s.",
-			strings.Join(blockers.Guards, ", "),
-		))
+		return newOtherSuspendError(
+			"The run can't be suspended while it holds an active resource: " + strings.Join(blockers.Guards, ", ") + ".",
+		)
 	}
 	return nil
 }
@@ -937,7 +934,7 @@ func refused(vm *VM, refusal Refusal) *SuspendError {
 		}
 		return newRunningSuspendError(calls)
 	}
-	return newOtherSuspendError(fmt.Sprintf("The run's state couldn't be saved: %s", refusal.Message))
+	return newOtherSuspendError("The run's state couldn't be saved: " + refusal.Message)
 }
 
 func launchHostCalls(vm *VM) {
