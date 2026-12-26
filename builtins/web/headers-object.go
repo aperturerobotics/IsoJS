@@ -3,6 +3,7 @@ package web
 import (
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/aperturerobotics/isojs/vm"
 )
@@ -90,17 +91,58 @@ func headerName(m *vm.VM, name string) (string, error) {
 	if !isHeaderToken(name) {
 		return "", m.ThrowTypeError("Invalid header name: '" + name + "'")
 	}
-	return strings.ToLower(name), nil
+	for i := 0; i < len(name); i++ {
+		if c := name[i]; c >= 'A' && c <= 'Z' {
+			var stack [64]byte
+			var buf []byte
+			if len(name) <= len(stack) {
+				buf = stack[:len(name)]
+			} else {
+				buf = make([]byte, len(name))
+			}
+			copy(buf, name[:i])
+			for j := i; j < len(name); j++ {
+				d := name[j]
+				if d >= 'A' && d <= 'Z' {
+					d += 'a' - 'A'
+				}
+				buf[j] = d
+			}
+			return string(buf), nil
+		}
+	}
+	return name, nil
+}
+
+func isHTTPWhitespace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
 }
 
 // headerValue trims HTTP whitespace from value and refuses NUL, CR, LF and
 // any character past U+00FF.
 func headerValue(m *vm.VM, name, value string) (string, error) {
-	v := strings.Trim(value, "\t\n\r ")
-	for _, r := range v {
-		if r == 0 || r == '\n' || r == '\r' || r > 0xff {
+	lo, hi := 0, len(value)
+	for lo < hi && isHTTPWhitespace(value[lo]) {
+		lo++
+	}
+	for hi > lo && isHTTPWhitespace(value[hi-1]) {
+		hi--
+	}
+	v := value[lo:hi]
+	for i := 0; i < len(v); {
+		c := v[i]
+		if c < utf8.RuneSelf {
+			if c == 0 || c == '\n' || c == '\r' {
+				return "", m.ThrowTypeError("Header '" + name + "' has invalid value")
+			}
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(v[i:])
+		if r > 0xff {
 			return "", m.ThrowTypeError("Header '" + name + "' has invalid value")
 		}
+		i += size
 	}
 	return v, nil
 }
