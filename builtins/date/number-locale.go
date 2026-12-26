@@ -1,7 +1,6 @@
 package date
 
 import (
-	"fmt"
 	"math"
 	"math/big"
 	"slices"
@@ -426,13 +425,12 @@ func ResolveNumberOptions(req *NumberLocaleRequest) (NumberOptions, *LocaleError
 
 	// Refuse valid styles and notations that are not formatted here, rather than format them wrongly.
 	if style != "decimal" {
-		return NumberOptions{}, NewRangeError(fmt.Sprintf(
-			"%s: style \"%s\" is not supported in the Rust implementation, only \"decimal\"; format the number yourself, e.g. with toFixed",
-			req.Method, style))
+		return NumberOptions{}, NewRangeError(
+			req.Method + ": style \"" + style + "\" is not supported in the Rust implementation, only \"decimal\"; format the number yourself, e.g. with toFixed")
 	}
 	if notation != "standard" {
-		return NumberOptions{}, NewRangeError(fmt.Sprintf(
-			"%s: notation \"%s\" is not supported in the Rust implementation, only \"standard\"", req.Method, notation))
+		return NumberOptions{}, NewRangeError(
+			req.Method + ": notation \"" + notation + "\" is not supported in the Rust implementation, only \"standard\"")
 	}
 
 	return NumberOptions{
@@ -518,12 +516,16 @@ func parseSignDisplay(s string) SignDisplay {
 
 // wellFormedType checks Unicode locale type syntax: subtags of 3 to 8 ASCII letters or digits joined by '-'.
 func wellFormedType(value string) bool {
-	for _, sub := range strings.Split(value, "-") {
+	for {
+		sub, rest, more := strings.Cut(value, "-")
 		if len(sub) < unicodeTypeSubMin || len(sub) > unicodeTypeSubMax || !isASCIIAlnum(sub) {
 			return false
 		}
+		if !more {
+			return true
+		}
+		value = rest
 	}
-	return true
 }
 
 // wellFormedUnit implements IsWellFormedUnitIdentifier: a sanctioned unit, or two joined by "-per-".
