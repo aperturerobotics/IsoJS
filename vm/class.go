@@ -498,11 +498,15 @@ func (v *Vm) superCall(f *Frame, op *Op) execStatus {
 // isIteratorCtor reports whether id is the Iterator constructor of a session
 // with standard JavaScript's globals.
 func (v *Vm) isIteratorCtor(id Id) bool {
-	if v.GlobalObj == NoID || id == NoID || v.Heap.Get(id).Kind != ObjNative {
+	if v.GlobalObj == NoID || id == NoID {
 		return false
 	}
-	p, ok := v.Heap.Get(id).Props.Get(v.Names.Prototype)
-	return ok && p.Value.Kind == KindObj && p.Value.Obj() == v.Realm.IterProto
+	o := v.Heap.Get(id)
+	if o.Kind != ObjNative || o.Flags&FlagConstructor == 0 {
+		return false
+	}
+	p, ok := o.Props.Get(v.Names.Prototype)
+	return ok && !p.IsAccessor() && p.Value.Kind == KindObj && p.Value.Obj() == v.Realm.IterProto
 }
 
 // superDone finishes super() in the derived constructor frame on top, with

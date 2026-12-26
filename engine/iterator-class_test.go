@@ -42,3 +42,33 @@ func TestIteratorSubclassPrototype(t *testing.T) {
 		t.Fatal("the instance does not inherit from Iterator.prototype")
 	}
 }
+
+// TestIteratorWithPrototypeAccessor checks that a native whose prototype is an
+// accessor is not taken for the Iterator constructor, so that a class extending
+// it is refused under the default limits.
+func TestIteratorWithPrototypeAccessor(t *testing.T) {
+	s := engine.NewSessionWithConfig(engine.SessionConfig{Stdout: io.Discard, DefineGlobalThis: true})
+	v := s.VM()
+	ctor, err := s.EvalProgram("Iterator")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := v.Obj(ctor.Obj())
+	p, ok := o.Props.Get(v.Names.Prototype)
+	if !ok {
+		t.Fatal("Iterator has no prototype")
+	}
+
+	// Without the constructor flag, or behind an accessor, it is not Iterator.
+	o.Flags &^= vm.FlagConstructor
+	if _, err := s.EvalProgram("class A extends Iterator {}"); err == nil {
+		t.Error("a class extended a native that is not a constructor")
+	}
+	o.Flags |= vm.FlagConstructor
+	i := o.Props.Find(v.Names.Prototype)
+	v.Heap.SetAccessor(&o.Props.List[i], &ctor, nil)
+	o.Props.List[i].Value = p.Value
+	if _, err := s.EvalProgram("class B extends Iterator {}"); err == nil {
+		t.Error("a class extended a native whose prototype is an accessor")
+	}
+}
