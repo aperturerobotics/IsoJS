@@ -113,10 +113,26 @@ func enumerableSource(v *jsvm.Vm, label string, val jsvm.Value) error {
 func ownEntries(v *jsvm.Vm, val jsvm.Value, keys []jsvm.Atom, vals []jsvm.Value) ([]jsvm.Atom, []jsvm.Value, error) {
 	// A string reads as the array of its units.
 	if val.Kind == jsvm.KindStr {
-		units := jsvm.UnitsOf(v.Text(val.Str()))
+		id := val.Str()
+		if text, ok := v.Atoms.ASCIIText(id); ok {
+			keys, vals = slices.Grow(keys, len(text)), slices.Grow(vals, len(text))
+			for i := range len(text) {
+				key, found := v.Atoms.LookupIndex(i)
+				if !found {
+					key = v.Atoms.Intern(strconv.Itoa(i))
+				}
+				keys, vals = append(keys, key), append(vals, v.CharStr(uint16(text[i])))
+			}
+			return keys, vals, nil
+		}
+		units := v.Atoms.Units(id)
 		keys, vals = slices.Grow(keys, len(units)), slices.Grow(vals, len(units))
 		for i, u := range units {
-			keys, vals = append(keys, v.Atoms.Intern(strconv.Itoa(i))), append(vals, v.CharStr(u))
+			key, found := v.Atoms.LookupIndex(i)
+			if !found {
+				key = v.Atoms.Intern(strconv.Itoa(i))
+			}
+			keys, vals = append(keys, key), append(vals, v.CharStr(u))
 		}
 		return keys, vals, nil
 	}
