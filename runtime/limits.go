@@ -2,10 +2,18 @@ package runtime
 
 import (
 	"errors"
-	"fmt"
 	"math"
+	"strconv"
 
 	"github.com/aperturerobotics/isojs/compiler"
+)
+
+var (
+	errTimeoutMSInvalid      = errors.New("timeout_ms must be greater than 0")
+	errMaxHeapBytesInvalid   = errors.New("max_heap_bytes must be greater than 0")
+	errMaxSourceBytesInvalid = errors.New("max_source_bytes must be greater than 0")
+	errMaxStepsInvalid       = errors.New("max_steps must be greater than 0")
+	errMaxValueDepthInvalid  = errors.New("max_value_depth must be between 1 and " + strconv.Itoa(MaxValueDepthLimit))
 )
 
 // Limits configures per-run execution budgets.
@@ -37,19 +45,19 @@ func (l Limits) sourceLimit() int {
 func (l Limits) Validate() error {
 	// Reject zero budgets and out-of-range nesting depth limits.
 	if l.TimeoutMS != nil && *l.TimeoutMS == 0 {
-		return errors.New("timeout_ms must be greater than 0")
+		return errTimeoutMSInvalid
 	}
 	if l.MaxHeapBytes != nil && *l.MaxHeapBytes == 0 {
-		return errors.New("max_heap_bytes must be greater than 0")
+		return errMaxHeapBytesInvalid
 	}
 	if l.MaxSourceBytes != nil && *l.MaxSourceBytes == 0 {
-		return errors.New("max_source_bytes must be greater than 0")
+		return errMaxSourceBytesInvalid
 	}
 	if l.MaxSteps != nil && *l.MaxSteps == 0 {
-		return errors.New("max_steps must be greater than 0")
+		return errMaxStepsInvalid
 	}
 	if l.MaxValueDepth != nil && (*l.MaxValueDepth == 0 || *l.MaxValueDepth > MaxValueDepthLimit) {
-		return fmt.Errorf("max_value_depth must be between 1 and %d", MaxValueDepthLimit)
+		return errMaxValueDepthInvalid
 	}
 	return nil
 }
