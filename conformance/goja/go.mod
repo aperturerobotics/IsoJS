@@ -2,7 +2,7 @@ module github.com/aperturerobotics/isojs/conformance/goja
 
 go 1.27
 
-require github.com/dop251/goja v0.0.0-20261218234239-9cb56fad7b37
+require github.com/dop251/goja v0.0.0-20261226180733-aa887c09d6ec
 
 require (
 	github.com/dlclark/regexp2/v2 v2.11.0 // indirect
