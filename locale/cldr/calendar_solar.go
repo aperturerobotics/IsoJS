@@ -61,12 +61,13 @@ func gregorianYearFromFixed(rd int64) int64 {
 // gregorianFromFixed returns the Gregorian year, month, day and day of the
 // year of the day rd.
 func gregorianFromFixed(rd int64) (y int64, m, d, doy int) {
-	// Find the year, then the last month starting before the day.
+	// Find the year, then the last month starting before the day: the one
+	// months of 31 days would give, or the next.
 	y = gregorianYearFromFixed(rd)
 	doy = int(rd - gregorianDayBeforeYear(y))
-	m = 12
-	for gregorianDaysBeforeMonth(y, m) >= doy {
-		m--
+	m = (doy-1)/31 + 1
+	if m < 12 && gregorianDaysBeforeMonth(y, m+1) < doy {
+		m++
 	}
 	return y, m, doy - gregorianDaysBeforeMonth(y, m), doy
 }
