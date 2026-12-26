@@ -154,6 +154,14 @@ func TestCompileESModuleContextEnded(t *testing.T) {
 	checkCanceled(t, prog, err, context.DeadlineExceeded)
 }
 
+// TestCompileContextNil checks that a nil context never ends a compile.
+func TestCompileContextNil(t *testing.T) {
+	var none context.Context
+	if _, err := CompileContext(none, "1 + 1", NewStrings(), Options{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // BenchmarkCompileCancelCheck measures what the checks cost a whole compile.
 func BenchmarkCompileCancelCheck(b *testing.B) {
 	src := largeModule(4000)

@@ -28,9 +28,9 @@ type compileCanceled struct {
 }
 
 // newCancelCheck returns the check for a compile under ctx, or nil when ctx
-// can never end.
+// is nil or can never end.
 func newCancelCheck(ctx context.Context) *cancelCheck {
-	if ctx.Done() == nil {
+	if ctx == nil || ctx.Done() == nil {
 		return nil
 	}
 	return &cancelCheck{ctx: ctx, left: cancelInterval}
