@@ -696,17 +696,26 @@ func decodeBase64Proposal(text string, url bool, lastMode int, maxBytes int) (ou
 	}
 }
 
-func hexNibble(b byte) (byte, bool) {
-	switch {
-	case b >= '0' && b <= '9':
-		return b - '0', true
-	case b >= 'a' && b <= 'f':
-		return b - 'a' + 10, true
-	case b >= 'A' && b <= 'F':
-		return b - 'A' + 10, true
-	default:
-		return 0, false
+var hexNibbleTable = func() [256]byte {
+	var tbl [256]byte
+	for i := range tbl {
+		tbl[i] = 0xFF
 	}
+	for c := byte('0'); c <= '9'; c++ {
+		tbl[c] = c - '0'
+	}
+	for c := byte('a'); c <= 'f'; c++ {
+		tbl[c] = c - 'a' + 10
+	}
+	for c := byte('A'); c <= 'F'; c++ {
+		tbl[c] = c - 'A' + 10
+	}
+	return tbl
+}()
+
+func hexNibble(b byte) (byte, bool) {
+	v := hexNibbleTable[b]
+	return v, v < 16
 }
 
 func uint8FromBase64(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
