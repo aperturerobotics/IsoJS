@@ -12,15 +12,27 @@ func LossyUTF8(data []byte) string {
 		return string(data)
 	}
 	var b strings.Builder
+	b.Grow(len(data) + 2)
+	start := 0
 	for i := 0; i < len(data); {
+		if data[i] < utf8.RuneSelf {
+			i++
+			continue
+		}
 		r, size := utf8.DecodeRune(data[i:])
 		if r != utf8.RuneError || size > 1 {
-			b.Write(data[i : i+size])
 			i += size
 			continue
 		}
-		b.WriteRune(utf8.RuneError)
+		if i > start {
+			b.Write(data[start:i])
+		}
+		b.WriteString("\xEF\xBF\xBD")
 		i += invalidSubpartLen(data[i:])
+		start = i
+	}
+	if start < len(data) {
+		b.Write(data[start:])
 	}
 	return b.String()
 }
