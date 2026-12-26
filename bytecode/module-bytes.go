@@ -22,7 +22,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"math"
 	"math/big"
 	"sync"
@@ -175,8 +174,16 @@ func invalidf(format string, args ...any) *DecodeError {
 	return &DecodeError{message: "Invalid module bytes: " + fmt.Sprintf(format, args...)}
 }
 
+var (
+	errUnexpectedEOF      = &DecodeError{message: "Invalid module bytes: unexpected end of input."}
+	errVarintOverflow     = &DecodeError{message: "Invalid module bytes: varint u32 overflow."}
+	errVarintUnterminated = &DecodeError{message: "Invalid module bytes: unterminated varint u32."}
+	errCountExceeds       = &DecodeError{message: "Invalid module bytes: item count exceeds remaining input."}
+	errInvalidUTF8        = &DecodeError{message: "Invalid module bytes: invalid UTF-8 string."}
+)
+
 // errEOF reports input that ends before a complete value was read.
-func errEOF() *DecodeError { return invalidf("unexpected end of input.") }
+func errEOF() *DecodeError { return errUnexpectedEOF }
 
 // CompiledModuleFromBytes decodes and validates a PSBC blob.
 func CompiledModuleFromBytes(data []byte) (*CompiledModule, *DecodeError) {
@@ -278,9 +285,11 @@ var formatFingerprint = sync.OnceValue(func() uint64 {
 
 // payloadChecksum is the 64-bit FNV-1a hash of the payload.
 func payloadChecksum(payload []byte) uint64 {
-	h := fnv.New64a()
-	h.Write(payload)
-	return h.Sum64()
+	h := fnvOffset
+	for _, c := range payload {
+		h = (h ^ uint64(c)) * fnvPrime
+	}
+	return h
 }
 
 // ---------- opcode wire shapes ----------
@@ -586,7 +595,13 @@ func (e *encoder) boolean(v bool) {
 }
 
 // varU32 writes v as an unsigned LEB128 varint.
-func (e *encoder) varU32(v uint32) { e.out = binary.AppendUvarint(e.out, uint64(v)) }
+func (e *encoder) varU32(v uint32) {
+	if v < varintContinue {
+		e.out = append(e.out, byte(v))
+		return
+	}
+	e.out = binary.AppendUvarint(e.out, uint64(v))
+}
 
 // varI32 writes v zigzag-encoded so small magnitudes take one byte.
 func (e *encoder) varI32(v int32) { e.varU32(uint32((v << 1) ^ (v >> 31))) }
@@ -1054,6 +1069,12 @@ const (
 
 // varU32 reads an unsigned LEB128 varint, rejecting overflow and truncation.
 func (r *reader) varU32() (uint32, *DecodeError) {
+	if r.pos < len(r.data) {
+		if b := r.data[r.pos]; b < varintContinue {
+			r.pos++
+			return uint32(b), nil
+		}
+	}
 	var out uint32
 	for shift := 0; shift <= varintLastShift; shift += varintPayloadBits {
 		b, err := r.u8()
@@ -1061,14 +1082,14 @@ func (r *reader) varU32() (uint32, *DecodeError) {
 			return 0, err
 		}
 		if shift == varintLastShift && b > varintLastMax {
-			return 0, invalidf("varint u32 overflow.")
+			return 0, errVarintOverflow
 		}
 		out |= uint32(b&varintPayloadMask) << shift
 		if b < varintContinue {
 			return out, nil
 		}
 	}
-	return 0, invalidf("unterminated varint u32.")
+	return 0, errVarintUnterminated
 }
 
 // varI32 reads a zigzag-encoded signed varint.
@@ -1088,7 +1109,7 @@ func (r *reader) count(minBytes int) (int, *DecodeError) {
 		return 0, err
 	}
 	if uint64(n) > uint64(r.remaining()/max(minBytes, 1)) {
-		return 0, invalidf("item count exceeds remaining input.")
+		return 0, errCountExceeds
 	}
 	return int(n), nil
 }
@@ -1105,7 +1126,7 @@ func (r *reader) str() (string, *DecodeError) {
 	}
 	b, _ := r.take(int(n))
 	if !utf8.Valid(b) {
-		return "", invalidf("invalid UTF-8 string.")
+		return "", errInvalidUTF8
 	}
 	return string(b), nil
 }
