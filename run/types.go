@@ -8,7 +8,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/aperturerobotics/isojs/compiler"
@@ -488,7 +487,10 @@ func NumberToString(n float64) string {
 func utf16Len(s string) int {
 	n := 0
 	for _, r := range s {
-		n += len(utf16.Encode([]rune{r}))
+		n++
+		if r > 0xffff {
+			n++
+		}
 	}
 	return n
 }

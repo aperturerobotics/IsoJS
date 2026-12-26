@@ -1,7 +1,6 @@
 package run
 
 import (
-	"fmt"
 	"math"
 	"strconv"
 )
@@ -172,15 +171,21 @@ func (vm *VM) GetSteppingValue(v Value, key Atom) (Got, error) {
 	case ValObj:
 		return vm.GetStepping(v.Obj, key)
 	case ValUndef, ValNull:
-		return Got{}, ThrowValue(vm.TypeError(fmt.Sprintf(
-			"Cannot read properties of %s (reading '%s')", vm.QuietString(v), vm.KeyShown(key))))
+		return Got{}, ThrowValue(vm.TypeError(
+			"Cannot read properties of " + vm.QuietString(v) + " (reading '" + vm.KeyShown(key) + "')"))
 	case ValStr:
-		units := utf16Units(vm.Text(v.Str))
+		s := vm.Text(v.Str)
 		if key == vm.Names.Length {
-			return Got{Kind: GotValue, Value: NumValue(float64(len(units)))}, nil
+			return Got{Kind: GotValue, Value: NumValue(float64(utf16Len(s)))}, nil
 		}
-		if i, ok := vm.arrayIndex(key); ok && i < len(units) {
-			return Got{Kind: GotValue, Value: vm.StrVal(unitsText(units[i : i+1]))}, nil
+		if i, ok := vm.arrayIndex(key); ok {
+			if isASCIIString(s) {
+				if i < len(s) {
+					return Got{Kind: GotValue, Value: vm.StrVal(s[i : i+1])}, nil
+				}
+			} else if units := utf16Units(s); i < len(units) {
+				return Got{Kind: GotValue, Value: vm.StrVal(unitsText(units[i : i+1]))}, nil
+			}
 		}
 	}
 	return Got{Kind: GotValue, Value: UndefValue()}, nil
@@ -292,14 +297,14 @@ func (vm *VM) CheckAssignmentAt(target Value, key Atom, _ Value) error {
 	}
 	if p := vm.Heap[id].Props.Prop(key); p != nil {
 		if p.Flags&PropAccessor == 0 && p.Flags&PropReadOnly != 0 {
-			return ThrowValue(vm.TypeError(fmt.Sprintf(
-				"Cannot assign to read only property '%s' of object", vm.KeyShown(key))))
+			return ThrowValue(vm.TypeError(
+				"Cannot assign to read only property '" + vm.KeyShown(key) + "' of object"))
 		}
 		return nil
 	}
 	if vm.Heap[id].NotExtensible && !vm.HasOwn(id, key) {
-		return ThrowValue(vm.TypeError(fmt.Sprintf(
-			"Cannot add property %s, object is not extensible", vm.KeyShown(key))))
+		return ThrowValue(vm.TypeError(
+			"Cannot add property " + vm.KeyShown(key) + ", object is not extensible"))
 	}
 	return nil
 }
@@ -310,8 +315,8 @@ func (vm *VM) OpWriteComputed(target Value, key Atom, v Value, _ bool) (*Value, 
 	// Fail with a TypeError that names the key when the target is not an object.
 	id, ok := target.AsObj()
 	if !ok || int(id) >= len(vm.Heap) {
-		return nil, ThrowValue(vm.TypeError(fmt.Sprintf(
-			"Cannot set property %s of %s.", vm.KeyShown(key), vm.DescribeValue(target))))
+		return nil, ThrowValue(vm.TypeError(
+			"Cannot set property " + vm.KeyShown(key) + " of " + vm.DescribeValue(target) + "."))
 	}
 
 	// An accessor or read-only data property along the chain decides the write.
@@ -324,8 +329,8 @@ func (vm *VM) OpWriteComputed(target Value, key Atom, v Value, _ bool) (*Value, 
 			setter := vm.PairOf(p.Val).Set
 			sid, ok := setter.AsObj()
 			if !ok {
-				return nil, ThrowValue(vm.TypeError(fmt.Sprintf(
-					"Cannot set property %s of %s which has only a getter", vm.KeyShown(key), vm.DescribeValue(target))))
+				return nil, ThrowValue(vm.TypeError(
+					"Cannot set property " + vm.KeyShown(key) + " of " + vm.DescribeValue(target) + " which has only a getter"))
 			}
 			if vm.Heap[sid].Kind == KindNative {
 				_, err := vm.callNative(sid, target, []Value{v}, nil)
@@ -334,8 +339,8 @@ func (vm *VM) OpWriteComputed(target Value, key Atom, v Value, _ bool) (*Value, 
 			return &setter, nil
 		}
 		if p.Flags&PropReadOnly != 0 {
-			return nil, ThrowValue(vm.TypeError(fmt.Sprintf(
-				"Cannot assign to read only property '%s' of object", vm.KeyShown(key))))
+			return nil, ThrowValue(vm.TypeError(
+				"Cannot assign to read only property '" + vm.KeyShown(key) + "' of object"))
 		}
 		break
 	}
@@ -637,4 +642,14 @@ func (vm *VM) ConstructOp(argc int) (bool, error) {
 		vm.Stack = vm.Stack[:fpos]
 		return false, ThrowValue(vm.TypeError(vm.DescribeValue(ctor) + " is not a constructor"))
 	}
+}
+
+// isASCIIString reports whether s holds only ASCII bytes.
+func isASCIIString(s string) bool {
+	for i := range len(s) {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
 }
