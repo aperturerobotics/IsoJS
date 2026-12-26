@@ -1,11 +1,30 @@
 package web
 
 import (
-	"sort"
+	"cmp"
+	"slices"
 	"strings"
 )
 
 const headerTokenSymbols = "!#$%&'*+-.^_|~"
+
+var headerTokenTable = func() [256]bool {
+	var tbl [256]bool
+	for c := byte('a'); c <= 'z'; c++ {
+		tbl[c] = true
+	}
+	for c := byte('A'); c <= 'Z'; c++ {
+		tbl[c] = true
+	}
+	for c := byte('0'); c <= '9'; c++ {
+		tbl[c] = true
+	}
+	tbl[0x60] = true
+	for i := 0; i < len(headerTokenSymbols); i++ {
+		tbl[headerTokenSymbols[i]] = true
+	}
+	return tbl
+}()
 
 // isHeaderToken reports whether name is a non-empty RFC 7230 HTTP token.
 func isHeaderToken(name string) bool {
@@ -14,12 +33,7 @@ func isHeaderToken(name string) bool {
 		return false
 	}
 	for i := 0; i < len(name); i++ {
-		b := name[i]
-		isAlphaNum := (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
-		if isAlphaNum || b == 0x60 {
-			continue
-		}
-		if strings.IndexByte(headerTokenSymbols, b) == -1 {
+		if !headerTokenTable[name[i]] {
 			return false
 		}
 	}
@@ -30,31 +44,50 @@ func isHeaderToken(name string) bool {
 // non-set-cookie names sorted lexicographically with values joined by ", ",
 // followed by each set-cookie entry individually in insertion order.
 func HeaderEntries(list []Pair) []Pair {
-	// Partition entries in a single O(n) pass into grouped headers and set-cookie entries.
-	grouped := make(map[string][]string, len(list))
-	var setCookies []string
+	if len(list) == 0 {
+		return []Pair{}
+	}
+	// Partition non-set-cookie entries into out and keep set-cookie entries in order.
+	out := make([]Pair, 0, len(list))
+	var setCookies []Pair
 	for _, p := range list {
 		if p.Name == "set-cookie" {
-			setCookies = append(setCookies, p.Value)
+			setCookies = append(setCookies, p)
 			continue
 		}
-		grouped[p.Name] = append(grouped[p.Name], p.Value)
+		out = append(out, p)
 	}
 
-	// Sort unique non-set-cookie names in ascending byte order.
-	names := make([]string, 0, len(grouped))
-	for k := range grouped {
-		names = append(names, k)
+	// Sort non-set-cookie entries stably by name, then combine adjacent duplicates.
+	slices.SortStableFunc(out, func(a, b Pair) int {
+		return cmp.Compare(a.Name, b.Name)
+	})
+	w := 0
+	for i := 0; i < len(out); {
+		j := i + 1
+		for j < len(out) && out[j].Name == out[i].Name {
+			j++
+		}
+		if j == i+1 {
+			out[w] = out[i]
+		} else {
+			n := (j - i - 1) * 2
+			for k := i; k < j; k++ {
+				n += len(out[k].Value)
+			}
+			var b strings.Builder
+			b.Grow(n)
+			for k := i; k < j; k++ {
+				if k > i {
+					b.WriteString(", ")
+				}
+				b.WriteString(out[k].Value)
+			}
+			out[w] = Pair{Name: out[i].Name, Value: b.String()}
+		}
+		w++
+		i = j
 	}
-	sort.Strings(names)
-
-	// Emit combined header values followed by individual set-cookie entries.
-	out := make([]Pair, 0, len(names)+len(setCookies))
-	for _, n := range names {
-		out = append(out, Pair{Name: n, Value: strings.Join(grouped[n], ", ")})
-	}
-	for _, sc := range setCookies {
-		out = append(out, Pair{Name: "set-cookie", Value: sc})
-	}
+	out = append(out[:w], setCookies...)
 	return out
 }
