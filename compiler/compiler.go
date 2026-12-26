@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"math/big"
@@ -34,7 +35,13 @@ func Compile(source string, typescript bool, atoms *Strings) (*Program, *Compile
 // importMeta), supports top-level await, live import/export bindings,
 // re-exports, and import.meta.
 func CompileESModule(source string, typescript bool, atoms *Strings) (*Program, *CompileError) {
-	return CompileWith(source, atoms, Options{TypeScript: typescript, ESModule: true})
+	return CompileESModuleContext(context.Background(), source, typescript, atoms)
+}
+
+// CompileESModuleContext is CompileESModule under ctx; see CompileContext for
+// what happens once ctx ends.
+func CompileESModuleContext(ctx context.Context, source string, typescript bool, atoms *Strings) (*Program, *CompileError) {
+	return CompileContext(ctx, source, atoms, Options{TypeScript: typescript, ESModule: true})
 }
 
 // CheckSourceSize refuses source longer than maxBytes with psychoscript's
@@ -67,13 +74,42 @@ func CompileInternal(source string, atoms *Strings) (*Program, *CompileError) {
 // CompileWith parses and compiles source as opt says, interning its names in
 // atoms.
 func CompileWith(source string, atoms *Strings, opt Options) (*Program, *CompileError) {
+	return CompileContext(context.Background(), source, atoms, opt)
+}
+
+// CompileContext is CompileWith under ctx. Once ctx ends, the compile stops at
+// its next check, drops everything it built and returns a DiagnosticCanceled
+// error that wraps ctx.Err(). Names it had already interned stay in atoms. The
+// checks cost one counter per token, syntax tree node and instruction.
+func CompileContext(ctx context.Context, source string, atoms *Strings, opt Options) (prog *Program, cerr *CompileError) {
+	// Turn a pass's cancellation into the compile's error.
+	defer func() {
+		switch r := recover().(type) {
+		case nil:
+		case compileCanceled:
+			prog, cerr = nil, &CompileError{Kind: DiagnosticCanceled, Message: "The compile was canceled: " + r.err.Error(), Err: r.err}
+		default:
+			panic(r)
+		}
+	}()
+
+	// Compile, unless ctx has ended already.
+	cancel := newCancelCheck(ctx)
+	if cancel != nil {
+		cancel.look()
+	}
+	return compile(source, atoms, opt, cancel)
+}
+
+// compile is CompileContext with its cancellation check.
+func compile(source string, atoms *Strings, opt Options, cancel *cancelCheck) (*Program, *CompileError) {
 	// The front end reads these two throughout.
 	typescript, syncModule := opt.TypeScript, opt.SyncModule
 
 	// Refuse source nested past MaxCompileLevels unparsed, as psychoscript's
 	// compile entry does (run.rs 503-515). A bound never exceeds the byte
 	// length, so only longer sources are scanned.
-	if len(source) > MaxCompileLevels && NestingBound(source, typescript) > MaxCompileLevels {
+	if len(source) > MaxCompileLevels && nestingBound(source, typescript, cancel) > MaxCompileLevels {
 		return nil, &CompileError{
 			Kind:    DiagnosticParseError,
 			Message: "SyntaxError: Program is nested too deeply to compile.",
@@ -93,6 +129,7 @@ func CompileWith(source string, atoms *Strings, opt Options) (*Program, *Compile
 
 	// Parse source into AST.
 	p := newParser(source, typescript, syncModule, opt.ESModule)
+	p.cancel = cancel
 	ast, err := p.parseProgram()
 	if err != nil {
 		return nil, p.flowError(p.awaitBindingFirst(err))
@@ -128,7 +165,7 @@ func CompileWith(source string, atoms *Strings, opt Options) (*Program, *Compile
 	}
 
 	// Refuse a program nested past psychoscript's limit before any later check.
-	if err := checkDepth(ast); err != nil {
+	if err := checkDepth(ast, cancel); err != nil {
 		return nil, err
 	}
 
@@ -136,7 +173,7 @@ func CompileWith(source string, atoms *Strings, opt Options) (*Program, *Compile
 	// oxc's parser reports some of these, which come before its semantic
 	// errors. The parser found some semantic errors too; the earliest of
 	// them comes first.
-	parseErr, semErr := checkEarly(ast, source, syncModule)
+	parseErr, semErr := checkEarly(ast, source, syncModule, cancel)
 	if parseErr != nil {
 		return nil, p.flowError(p.awaitBindingFirst(parseErr))
 	}
@@ -146,7 +183,7 @@ func CompileWith(source string, atoms *Strings, opt Options) (*Program, *Compile
 
 	// Run semantic scope, capture, and constant-folding analysis.
 	// A repeated private name comes after the parser's semantic errors too.
-	sem, err := analyzeProgram(ast, opt.Standard)
+	sem, err := analyzeProgram(ast, opt.Standard, cancel)
 	if err != nil && err == ast.PrivateDup && p.semanticErr != nil {
 		return nil, p.semanticErr
 	}
@@ -156,6 +193,7 @@ func CompileWith(source string, atoms *Strings, opt Options) (*Program, *Compile
 
 	// Emit bytecode for the program and all nested prototypes.
 	c := newBytecodeCompiler(source, sem, atoms, opt)
+	c.cancel = cancel
 
 	// The compiler finds the jumps with no target, which oxc's semantic
 	// pass reports in source order with the parser's semantic errors.
@@ -278,6 +316,8 @@ type bytecodeCompiler struct {
 	// reads its home object, so an object literal's accessor or computed
 	// method that uses super gets one with OpSetHome.
 	lastHome bool
+	// cancel stops the compile once its context ends.
+	cancel *cancelCheck
 }
 
 func newBytecodeCompiler(source string, sem *semanticInfo, atoms *Strings, opt Options) *bytecodeCompiler {
@@ -390,6 +430,7 @@ func (c *bytecodeCompiler) patchTo(at int, target uint32) {
 // emit appends op with peephole fusion against preceding instructions in the same basic block.
 func (c *bytecodeCompiler) emit(op Op) int {
 	// Attempt peephole fusions before appending op and its source offset.
+	c.cancel.step()
 	pos := c.pos
 	f := c.cur()
 
@@ -1353,6 +1394,7 @@ func (c *bytecodeCompiler) compileProgram(prog *ProgramAST) *CompileError {
 	// Insert program prototype at index 0 and shift all OpClosure indices by +1.
 	c.protos = append([]*FuncProto{progProto}, c.protos...)
 	for _, proto := range c.protos {
+		c.cancel.step()
 		for i := range proto.Code {
 			if proto.Code[i].Code == OpClosure {
 				proto.Code[i].A++
@@ -1662,6 +1704,7 @@ func (c *bytecodeCompiler) finishProto(f *fnState, shape protoShape) uint32 {
 }
 
 func (c *bytecodeCompiler) compileStmt(st Stmt) *CompileError {
+	c.cancel.step()
 	if st == nil {
 		return nil
 	}
@@ -2633,6 +2676,7 @@ func (c *bytecodeCompiler) isSimpleAddOneUpdate(upd Expr, target symID) bool {
 }
 
 func (c *bytecodeCompiler) stmtMutatesSym(st Stmt, target symID) bool {
+	c.cancel.step()
 	// Conservatively check whether st assigns to, updates, or re-initializes target.
 	if st == nil {
 		return false
@@ -2728,6 +2772,7 @@ func (c *bytecodeCompiler) patternHasSym(pat Pattern, target symID) bool {
 }
 
 func (c *bytecodeCompiler) exprMutatesSym(expr Expr, target symID) bool {
+	c.cancel.step()
 	if expr == nil {
 		return false
 	}

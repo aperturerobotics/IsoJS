@@ -116,6 +116,8 @@ type parser struct {
 	notArrows  map[arrowTrial]struct{}
 	// esm enables ES module compilation with top-level export declarations.
 	esm bool
+	// cancel stops the parse once the compile's context ends.
+	cancel *cancelCheck
 }
 
 // arrowTrial is a parenthesis read as the start of an arrow's parameters, and
@@ -188,6 +190,7 @@ func (p *parser) next() token {
 
 func (p *parser) advance() token {
 	// Advance to the next token and propagate any lexer error.
+	p.cancel.step()
 	prev := p.cur
 	p.prevEnd = prev.end
 	p.cur = p.lex.nextToken()

@@ -71,14 +71,16 @@ type earlyChecker struct {
 	// src is the program's source, which places errors at tokens the AST
 	// does not keep.
 	src string
+	// cancel stops the walk once the compile's context ends.
+	cancel *cancelCheck
 }
 
 // checkEarly returns the first early error in prog that oxc's parser
 // reports and the first its semantic pass reports, or nil. The top level
 // of a program, unless it is a synchronous module, is async.
-func checkEarly(prog *ProgramAST, src string, syncModule bool) (parseErr, semErr *CompileError) {
+func checkEarly(prog *ProgramAST, src string, syncModule bool, cancel *cancelCheck) (parseErr, semErr *CompileError) {
 	// Walk the body from the top level's await context.
-	c := &earlyChecker{src: src}
+	c := &earlyChecker{src: src, cancel: cancel}
 	top := earlyCtx{await: awaitTop}
 	if syncModule {
 		top.await = awaitName
@@ -212,6 +214,7 @@ func (c *earlyChecker) stmts(list []Stmt, ctx earlyCtx) {
 
 // stmt checks one statement and the statements and expressions inside it.
 func (c *earlyChecker) stmt(st Stmt, ctx earlyCtx) {
+	c.cancel.step()
 	if st == nil || c.fatal != nil {
 		return
 	}
@@ -485,6 +488,7 @@ func (c *earlyChecker) exprs(list []Expr, ctx earlyCtx) {
 
 // expr checks one expression and the expressions inside it.
 func (c *earlyChecker) expr(expr Expr, ctx earlyCtx) {
+	c.cancel.step()
 	if expr == nil || c.fatal != nil {
 		return
 	}

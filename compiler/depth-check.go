@@ -13,12 +13,14 @@ import "fmt"
 type depthCheck struct {
 	depth   uint32
 	deepest *uint32
+	// cancel stops the walk once the compile's context ends.
+	cancel *cancelCheck
 }
 
 // checkDepth returns psychoscript's nesting error for a parsed program, or nil.
-func checkDepth(ast *ProgramAST) *CompileError {
+func checkDepth(ast *ProgramAST, cancel *cancelCheck) *CompileError {
 	// Walk the top level, which may open with a directive prologue.
-	d := &depthCheck{}
+	d := &depthCheck{cancel: cancel}
 	d.body(ast.Body)
 	if d.deepest == nil {
 		return nil
@@ -33,6 +35,7 @@ func checkDepth(ast *ProgramAST) *CompileError {
 // enter counts one level at a node starting at off. It reports whether the
 // walk may descend; the caller always calls leave.
 func (d *depthCheck) enter(off uint32) bool {
+	d.cancel.step()
 	d.depth++
 	if d.depth > MaxNesting {
 		if d.deepest == nil {

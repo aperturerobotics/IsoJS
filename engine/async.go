@@ -132,11 +132,7 @@ func (s *Session) NewAsyncRawFunc(
 	return s.RegisterNative(name, func(vmInst *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
 		// Run the starter under the active context, then settle the promise from a
 		// goroutine.
-		ctx := s.activeCtx
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		work := start(ctx, vmInst, this, args)
+		work := start(s.runContext(), vmInst, this, args)
 		pid := vmInst.NewPromise()
 		s.pendingAsync[pid] = struct{}{}
 		restores := s.restores
@@ -173,7 +169,7 @@ func (s *Session) NewAsyncFunc(name string, fn func(ctx context.Context, args []
 // native host function (such as __eval_cell_module during rlm.act).
 func (s *Session) EvalModule(source string) (vm.Value, error) {
 	// Load the module source, reporting syntax errors as JSError.
-	entry, cerr, err := loadSource(s.vm, source, compiler.Options{})
+	entry, cerr, err := loadSource(s.runContext(), s.vm, source, compiler.Options{})
 	if cerr != nil {
 		return vm.UndefValue(), &JSError{Name: "SyntaxError", Message: cerr.Message}
 	}
@@ -305,10 +301,10 @@ func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, err
 	// expression form fails to compile.
 	declared := compiler.TopLevelNames(trimmed)
 	wrapped, isExpr := wrapREPLSource(trimmed, declared)
-	entry, cerr, err := loadSource(s.vm, wrapped, compiler.Options{})
+	entry, cerr, err := loadSource(ctx, s.vm, wrapped, compiler.Options{})
 	if cerr != nil && isExpr {
 		wrapped = wrapREPLStatements(trimmed, declared)
-		entry, cerr, err = loadSource(s.vm, wrapped, compiler.Options{})
+		entry, cerr, err = loadSource(ctx, s.vm, wrapped, compiler.Options{})
 	}
 	if cerr != nil {
 		return vm.UndefValue(), &JSError{Name: "SyntaxError", Message: cerr.Message}

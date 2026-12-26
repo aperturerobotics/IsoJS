@@ -8,12 +8,18 @@ const backtickByte byte = 0x60
 // NestingBound returns a conservative upper bound on how deeply code's syntax nests,
 // scanning bytes directly without parsing. Set typescript to true for TypeScript source.
 func NestingBound(code string, typescript bool) int {
+	return nestingBound(code, typescript, nil)
+}
+
+// nestingBound is NestingBound for a compile that cancel stops.
+func nestingBound(code string, typescript bool, cancel *cancelCheck) int {
 	// Initialize the scanner with a root frame for the program body.
 	s := scanner{
 		src:    code,
 		frames: []nestFrame{newNestFrame(0, false)},
 		prev:   prevStart,
 		ts:     typescript,
+		cancel: cancel,
 	}
 	s.run()
 
@@ -92,6 +98,8 @@ type scanner struct {
 	control bool
 	dot     bool
 	ts      bool
+	// cancel stops the scan once the compile's context ends.
+	cancel *cancelCheck
 }
 
 func (s *scanner) run() {
@@ -102,6 +110,7 @@ func (s *scanner) run() {
 
 	// Scan bytes in a single pass, updating bracket frames and token context.
 	for s.at < len(s.src) {
+		s.cancel.step()
 		b := s.src[s.at]
 		switch {
 		case b == '\n' || b == '\r':

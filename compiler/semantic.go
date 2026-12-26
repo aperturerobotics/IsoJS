@@ -197,7 +197,7 @@ type semanticInfo struct {
 
 // analyzeProgram resolves scopes, captures, constant folding, and mutation info for prog.
 // standard resolves private names, which psychoscript refuses.
-func analyzeProgram(prog *ProgramAST, standard bool) (*semanticInfo, *CompileError) {
+func analyzeProgram(prog *ProgramAST, standard bool, cancel *cancelCheck) (*semanticInfo, *CompileError) {
 	// Create root program scope and run two-pass declaration + reference analysis.
 	a := &analyzer{
 		info: &semanticInfo{
@@ -214,6 +214,7 @@ func analyzeProgram(prog *ProgramAST, standard bool) (*semanticInfo, *CompileErr
 		ts:           prog.TypeScript,
 		esm:          prog.ESM,
 		standard:     standard,
+		cancel:       cancel,
 	}
 
 	// Create the root scope and hoist the program's declarations.
@@ -247,6 +248,7 @@ func analyzeProgram(prog *ProgramAST, standard bool) (*semanticInfo, *CompileErr
 	// Flag each reference that starts before its binding's initializing
 	// declarator ends.
 	for e, sid := range a.info.identSym {
+		a.cancel.step()
 		if sym := &a.info.symbols[sid]; e.Sp.Start < sym.initEnd {
 			sym.earlyRef = true
 		}
@@ -260,15 +262,16 @@ func analyzeProgram(prog *ProgramAST, standard bool) (*semanticInfo, *CompileErr
 	if prog.PrivateDup != nil {
 		return nil, prog.PrivateDup
 	}
-	a.info.indexHoistedVars()
+	a.info.indexHoistedVars(cancel)
 	return a.info, nil
 }
 
 // indexHoistedVars lists the var and function bindings of each function scope,
 // once every binding is declared.
-func (s *semanticInfo) indexHoistedVars() {
+func (s *semanticInfo) indexHoistedVars(cancel *cancelCheck) {
 	s.hoistedVars = make(map[int][]symID)
 	for i := range s.symbols {
+		cancel.step()
 		sym := &s.symbols[i]
 		if sym.kind == VarKindVar && !sym.isParam {
 			s.hoistedVars[sym.fnScope] = append(s.hoistedVars[sym.fnScope], sym.id)
@@ -289,6 +292,8 @@ type analyzer struct {
 	esm bool
 	// standard resolves private names; see Options.Standard.
 	standard bool
+	// cancel stops the analysis once the compile's context ends.
+	cancel *cancelCheck
 }
 
 // declareHidden allocates a compiler-internal symbol in scopeID without
@@ -481,6 +486,7 @@ func (a *analyzer) pushScope(parent int, isFunc bool) int {
 
 func (a *analyzer) declare(scopeID int, name string, kind VarKind, pos uint32, isParam, isFuncDecl, isClass bool) symID {
 	// Register a binding in scopeID (or enclosing function scope for var), checking lexical redeclarations.
+	a.cancel.step()
 	targetScope := scopeID
 	if kind == VarKindVar {
 		targetScope = a.info.scopes[scopeID].fnScope
@@ -605,6 +611,7 @@ func (a *analyzer) resolveTarget(e *MetaPropExpr, scopeID int) {
 func (a *analyzer) hoistStmts(stmts []Stmt, scopeID int) {
 	// Pre-declare hoisted var and function declarations in the current scope.
 	for _, st := range stmts {
+		a.cancel.step()
 		switch s := st.(type) {
 		case *FuncDecl:
 			if !s.Declare && s.Name != "" {
@@ -674,6 +681,7 @@ func (a *analyzer) hoistVarsOnly(stmts []Stmt, scopeID int) {
 
 func (a *analyzer) hoistVarsStmt(st Stmt, scopeID int) {
 	// Recursively hoist var declarations without entering nested functions.
+	a.cancel.step()
 	switch s := st.(type) {
 	case *VarDecl:
 		if !s.Declare && s.Kind == VarKindVar {
@@ -839,6 +847,7 @@ func (a *analyzer) visitPatternDefaults(pat Pattern, scopeID int) {
 }
 
 func (a *analyzer) visitStmt(st Stmt, scopeID int) {
+	a.cancel.step()
 	if st == nil || a.info.err != nil {
 		return
 	}
@@ -1051,6 +1060,7 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 func (a *analyzer) hoistLexical(stmts []Stmt, scopeID int, keepCheck bool) {
 	first := len(a.info.symbols)
 	for _, st := range stmts {
+		a.cancel.step()
 		switch s := st.(type) {
 		case *VarDecl:
 			if s.Declare || s.Kind == VarKindVar {
@@ -1185,6 +1195,7 @@ func (a *analyzer) hoistAnnexB(stmts []Stmt, fnScope int) {
 // from the block whose list holds st, which is nil for the function's own
 // list; sub marks st as an if branch, loop or label body.
 func (a *analyzer) annexStmt(st Stmt, fnScope int, moved map[string]symID, sub bool) {
+	a.cancel.step()
 	switch s := st.(type) {
 	case *FuncDecl:
 		if s.Declare || s.Name == "" {
@@ -1393,6 +1404,7 @@ func (a *analyzer) visitClassMember(m *ClassMember, scopeID int) {
 }
 
 func (a *analyzer) visitExpr(expr Expr, scopeID int) {
+	a.cancel.step()
 	if expr == nil || a.info.err != nil {
 		return
 	}
@@ -1735,6 +1747,7 @@ func (a *analyzer) finalizeConstFolding() {
 	// binding keeps its checked load. So does one declared after the first call
 	// of a hoisted function in its function scope, which may read it.
 	for i := range a.info.symbols {
+		a.cancel.step()
 		sym := &a.info.symbols[i]
 		if sym.kind != VarKindConst || sym.constVal.kind == constPrimNone || sym.earlyRef || sym.mutated {
 			continue

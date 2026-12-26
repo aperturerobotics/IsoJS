@@ -17,6 +17,8 @@ const (
 	DiagnosticUnsupportedSyntax
 	// DiagnosticExecutionFailure indicates a static semantic or limit failure.
 	DiagnosticExecutionFailure
+	// DiagnosticCanceled indicates that the compile's context ended first.
+	DiagnosticCanceled
 )
 
 // String returns a human-readable name for the diagnostic kind.
@@ -28,6 +30,8 @@ func (k DiagnosticKind) String() string {
 		return "UnsupportedSyntax"
 	case DiagnosticExecutionFailure:
 		return "ExecutionFailure"
+	case DiagnosticCanceled:
+		return "Canceled"
 	default:
 		return "Unknown"
 	}
@@ -41,6 +45,17 @@ type CompileError struct {
 	Message string
 	// Offset is the source byte offset of the failure, or nil when unknown.
 	Offset *uint32
+	// Err is the context's error when Kind is DiagnosticCanceled, else nil.
+	Err error
+}
+
+// Unwrap returns Err, so errors.Is finds context.Canceled in a canceled
+// compile's error.
+func (e *CompileError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
 }
 
 // Error implements the error interface.

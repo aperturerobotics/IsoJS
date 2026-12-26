@@ -166,7 +166,7 @@ func (s *Session) loadESModule(referrer, specifier string) (*esmRecord, error) {
 	rec := &esmRecord{id: id, exports: exportsID, promise: vm.UndefValue()}
 	s.esmModules[id] = rec
 
-	entry, cerr, err := loadSource(v, src.Source, compiler.Options{TypeScript: src.TypeScript, ESModule: true})
+	entry, cerr, err := loadSource(s.runContext(), v, src.Source, compiler.Options{TypeScript: src.TypeScript, ESModule: true})
 	if cerr != nil {
 		delete(s.esmModules, id)
 		return nil, &JSError{Name: "SyntaxError", Message: cerr.Message}

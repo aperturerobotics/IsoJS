@@ -3,9 +3,11 @@ package engine_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aperturerobotics/isojs/engine"
 	"github.com/aperturerobotics/isojs/vm"
@@ -235,5 +237,42 @@ func TestExtendsBuiltin(t *testing.T) {
 	want := `[true,true,42,true,9,5,true,"priv",11,true,21,true,"1970-01-01T00:00:00.000Z","epoch"]`
 	if val.Kind != vm.KindStr || s.VM().Text(val.Str()) != want {
 		t.Fatalf("got %q, want %q", s.VM().Text(val.Str()), want)
+	}
+}
+
+// TestESModuleCanceledWhileCompiling checks that ending the context of
+// ImportModule stops the compile of a large module, and that the session can
+// load the module again afterwards.
+func TestESModuleCanceledWhileCompiling(t *testing.T) {
+	// A module that takes seconds to compile, and a small one in its place
+	// for the second import.
+	source := strings.Repeat("(() => { const a = [1, 2, 3]; return a.map((x) => x * 2); })();\n", 200000)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	canceled := make(chan time.Time, 1)
+	s := engine.NewSessionWithConfig(engine.SessionConfig{
+		ModuleResolver: func(_, specifier string) (engine.ModuleSource, error) {
+			time.AfterFunc(20*time.Millisecond, func() {
+				canceled <- time.Now()
+				cancel()
+			})
+			return engine.ModuleSource{ID: specifier, Source: source}, nil
+		},
+	})
+
+	// The import returns the context's error at once.
+	_, err := s.ImportModule(ctx, "/plugin.js")
+	returned := time.Now()
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled import = %v, want context.Canceled", err)
+	}
+	if late := returned.Sub(<-canceled); late > 500*time.Millisecond {
+		t.Errorf("import returned %v after its context was canceled", late)
+	}
+
+	// The failed import left no module behind.
+	source = "export const x = 1;"
+	if _, err := s.ImportModule(context.Background(), "/plugin.js"); err != nil {
+		t.Fatal(err)
 	}
 }

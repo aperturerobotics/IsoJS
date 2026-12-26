@@ -33,7 +33,7 @@ func (s *Session) dynamicFunction(name, keyword string, proto vm.Id) vm.Value {
 			parts = append(parts, "")
 		}
 		last := len(parts) - 1
-		return runSource(v, "return ("+keyword+"("+strings.Join(parts[:last], ", ")+") {\n"+parts[last]+"\n});")
+		return s.runSource(v, "return ("+keyword+"("+strings.Join(parts[:last], ", ")+") {\n"+parts[last]+"\n});")
 	})
 	v := s.vm
 	v.Heap.Get(ctor.Obj()).Flags |= vm.FlagConstructor
@@ -45,8 +45,8 @@ func (s *Session) dynamicFunction(name, keyword string, proto vm.Id) vm.Value {
 }
 
 // runSource compiles src as a module body and returns what it returns.
-func runSource(v *vm.Vm, src string) vm.Res {
-	entry, cerr, err := loadSource(v, src, compiler.Options{SyncModule: true})
+func (s *Session) runSource(v *vm.Vm, src string) vm.Res {
+	entry, cerr, err := loadSource(s.runContext(), v, src, compiler.Options{SyncModule: true})
 	if cerr != nil {
 		return vm.ErrRes(v.SyntaxError(cerr.Message))
 	}

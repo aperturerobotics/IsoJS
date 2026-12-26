@@ -37,6 +37,15 @@ func NewSession(stdout io.Writer) *Session {
 // VM returns the underlying *vm.Vm for inspection or host binding.
 func (s *Session) VM() *vm.Vm { return s.vm }
 
+// runContext returns the context of the run in progress, under which it compiles
+// what it loads, or a background context outside a run.
+func (s *Session) runContext() context.Context {
+	if s.activeCtx == nil {
+		return context.Background()
+	}
+	return s.activeCtx
+}
+
 // SetGlobal defines a named global on the session.
 func (s *Session) SetGlobal(name string, val vm.Value) {
 	a := s.vm.Atoms.Intern(name)

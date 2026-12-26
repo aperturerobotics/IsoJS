@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"context"
+
 	"github.com/aperturerobotics/isojs/compiler"
 	"github.com/aperturerobotics/isojs/vm"
 )
@@ -8,12 +10,16 @@ import (
 // loadSource compiles source and appends it to v, returning the closure of
 // its entry. A session that defines globalThis runs standard JavaScript, so
 // there the compiler accepts what psychoscript refuses. A syntax error comes
-// back as the first error and any other as the second.
-func loadSource(v *vm.Vm, source string, opt compiler.Options) (vm.Value, *compiler.CompileError, error) {
+// back as the first error and any other as the second, such as ctx's own when
+// it ends before the compile does.
+func loadSource(ctx context.Context, v *vm.Vm, source string, opt compiler.Options) (vm.Value, *compiler.CompileError, error) {
 	// Compile for the kind of session v is.
 	opt.Standard = v.GlobalObj != vm.NoID
 	atoms := compiler.NewStrings()
-	prog, cerr := compiler.CompileWith(source, atoms, opt)
+	prog, cerr := compiler.CompileContext(ctx, source, atoms, opt)
+	if cerr != nil && cerr.Err != nil {
+		return vm.UndefValue(), nil, cerr.Err
+	}
 	if cerr != nil {
 		return vm.UndefValue(), cerr, nil
 	}
