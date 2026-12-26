@@ -1,7 +1,7 @@
 package uri
 
 import (
-	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -105,7 +105,8 @@ type codec func(dst []byte, s string, set *asciiSet) (out []byte, same, ok bool)
 
 // codecString runs fn on s and returns the result as a Go string.
 func codecString(s string, set *asciiSet, fn codec) (string, bool) {
-	out, same, ok := fn(nil, s, set)
+	var stack [128]byte
+	out, same, ok := fn(stack[:0], s, set)
 	switch {
 	case !ok:
 		return "", false
@@ -140,6 +141,7 @@ func encodeTo(dst []byte, s string, keep *asciiSet) ([]byte, bool, bool) {
 	// Copy the prefix, then emit kept bytes as is and percent-encode the
 	// rest. A non-ASCII rune is encoded from its UTF-8 bytes, and a byte
 	// that starts no valid sequence as U+FFFD, as ranging over s decodes it.
+	dst = slices.Grow(dst, len(s)+16)
 	dst = append(dst, s[:i]...)
 	for i < len(s) {
 		c := s[i]
@@ -165,27 +167,31 @@ func encodeTo(dst []byte, s string, keep *asciiSet) ([]byte, bool, bool) {
 	return dst, false, true
 }
 
-func hexVal(b byte) (byte, bool) {
-	switch {
-	case b >= '0' && b <= '9':
-		return b - '0', true
-	case b >= 'A' && b <= 'F':
-		return b - 'A' + 10, true
-	case b >= 'a' && b <= 'f':
-		return b - 'a' + 10, true
-	default:
-		return 0, false
+var hexDecodeTable = func() [256]byte {
+	var tbl [256]byte
+	for i := range tbl {
+		tbl[i] = 0xFF
 	}
-}
+	for c := byte('0'); c <= '9'; c++ {
+		tbl[c] = c - '0'
+	}
+	for c := byte('A'); c <= 'F'; c++ {
+		tbl[c] = c - 'A' + 10
+	}
+	for c := byte('a'); c <= 'f'; c++ {
+		tbl[c] = c - 'a' + 10
+	}
+	return tbl
+}()
 
 func parseHexByte(s string, i int) (byte, bool) {
 	// Verify '%' prefix and two valid hexadecimal digits.
 	if i+2 >= len(s) || s[i] != '%' {
 		return 0, false
 	}
-	hi, ok1 := hexVal(s[i+1])
-	lo, ok2 := hexVal(s[i+2])
-	if !ok1 || !ok2 {
+	hi := hexDecodeTable[s[i+1]]
+	lo := hexDecodeTable[s[i+2]]
+	if (hi | lo) >= 16 {
 		return 0, false
 	}
 	return hi<<4 | lo, true
@@ -204,6 +210,7 @@ func decodeTo(dst []byte, s string, kept *asciiSet) ([]byte, bool, bool) {
 	// Walk input bytes, decoding %XX escapes and validating multi-byte UTF-8
 	// sequences. raw notes a non-ASCII byte copied as is, which the final
 	// check validates; every decoded sequence is validated where it is read.
+	dst = slices.Grow(dst, len(s))
 	dst = append(dst, s[:first]...)
 	raw := !isASCII(s[:first])
 	for i := first; i < len(s); {
@@ -310,7 +317,7 @@ func runURI(m *vm.VM, args []vm.Value, name string, set *asciiSet, fn codec) (vm
 	if strings.HasPrefix(name, "encode") {
 		why = "String contained an illegal UTF-16 sequence."
 	}
-	return vm.Undef(), m.ThrowURIError(fmt.Sprintf("%s received malformed URI data: %s", name, why))
+	return vm.Undef(), m.ThrowURIError(name + " received malformed URI data: " + why)
 }
 
 func encodeURIFn(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
