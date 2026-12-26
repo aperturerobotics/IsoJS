@@ -4,7 +4,6 @@ package bytes
 
 import (
 	"encoding/binary"
-	"fmt"
 	"math"
 	"math/big"
 	"strconv"
@@ -491,35 +490,60 @@ func JoinNums(m *vm.VM, b Bytes, sep string) string {
 // Inspect is bytes object id as console shows it, as psychoscript's
 // bytes::inspect: an ArrayBuffer or DataView by its byte range, a Buffer as
 // hex pairs (50 at most), and any other typed array as Name(n) [a,b].
+const inspectHexDigits = "0123456789abcdef"
+
 func Inspect(m *vm.VM, id vm.ID) string {
 	// Storage objects show their size only.
 	b := BytesRef(m, id)
 	switch b.Elem {
 	case ElemArrayBuffer:
-		return fmt.Sprintf("ArrayBuffer { byteLength: %d }", b.ByteLen())
+		return "ArrayBuffer { byteLength: " + strconv.Itoa(b.ByteLen()) + " }"
 	case ElemDataView:
-		return fmt.Sprintf("DataView { byteLength: %d, byteOffset: %d }", b.ByteLen(), b.Start)
+		return "DataView { byteLength: " + strconv.Itoa(b.ByteLen()) + ", byteOffset: " + strconv.Itoa(b.Start) + " }"
 	}
 	if b.Elem.IsBig() {
-		parts := make([]string, b.Len)
-		for i := range parts {
-			parts[i] = b.BigText(m, i) + "n"
+		var sb strings.Builder
+		name := b.Elem.Name()
+		sb.Grow(len(name) + 12 + b.Len*4)
+		sb.WriteString(name)
+		sb.WriteByte('(')
+		sb.WriteString(strconv.Itoa(b.Len))
+		sb.WriteString(") [")
+		for i := range b.Len {
+			if i > 0 {
+				sb.WriteByte(',')
+			}
+			sb.WriteString(b.BigText(m, i))
+			sb.WriteByte('n')
 		}
-		return fmt.Sprintf("%s(%d) [%s]", b.Elem.Name(), b.Len, strings.Join(parts, ","))
+		sb.WriteByte(']')
+		return sb.String()
 	}
 	if b.Elem != ElemU8 || !b.Buffer {
-		return fmt.Sprintf("%s(%d) [%s]", b.Elem.Name(), b.Len, JoinNums(m, b, ","))
+		return b.Elem.Name() + "(" + strconv.Itoa(b.Len) + ") [" + JoinNums(m, b, ",") + "]"
 	}
 
-	// A Buffer shows its first 50 bytes in hex.
-	data := b.ToVec(m)
+	// A Buffer shows its first 50 bytes in hex without copying the whole storage.
+	data := b.Data(m)
+	shown := min(50, len(data))
+	need := 8 + shown*3
+	if len(data) > 50 {
+		need += 24
+	}
 	var sb strings.Builder
+	sb.Grow(need)
 	sb.WriteString("<Buffer")
-	for _, x := range data[:min(50, len(data))] {
-		fmt.Fprintf(&sb, " %02x", x)
+	var pair [3]byte
+	pair[0] = ' '
+	for _, x := range data[:shown] {
+		pair[1] = inspectHexDigits[x>>4]
+		pair[2] = inspectHexDigits[x&0x0f]
+		sb.Write(pair[:])
 	}
 	if len(data) > 50 {
-		fmt.Fprintf(&sb, " ... %d more bytes", len(data)-50)
+		sb.WriteString(" ... ")
+		sb.WriteString(strconv.Itoa(len(data) - 50))
+		sb.WriteString(" more bytes")
 	}
 	sb.WriteByte('>')
 	return sb.String()
