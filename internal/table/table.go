@@ -4,10 +4,7 @@
 // the package's init builds by hashing every entry at each program start.
 package table
 
-import (
-	"cmp"
-	"slices"
-)
+import "cmp"
 
 // Entry is one key and its value.
 type Entry[K cmp.Ordered, V any] struct {
@@ -20,12 +17,20 @@ type Entry[K cmp.Ordered, V any] struct {
 // Find returns the value for key in t, which must be sorted by Key with no
 // key repeated.
 func Find[K cmp.Ordered, V any](t []Entry[K, V], key K) (V, bool) {
-	i, ok := slices.BinarySearchFunc(t, key, func(e Entry[K, V], k K) int { return cmp.Compare(e.Key, k) })
-	if !ok {
-		var zero V
-		return zero, false
+	lo, hi := 0, len(t)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if t[mid].Key < key {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
 	}
-	return t[i].Val, true
+	if lo < len(t) && t[lo].Key == key {
+		return t[lo].Val, true
+	}
+	var zero V
+	return zero, false
 }
 
 // Get returns the value for key in t, or the zero value when t lacks key.
