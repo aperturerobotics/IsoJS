@@ -2,7 +2,6 @@ package collector
 
 import (
 	"math"
-	"strconv"
 )
 
 // StrBuf represents one string slot managed by StringTable.
@@ -25,11 +24,22 @@ func emptyStrBuf() StrBuf {
 // parseArrayIndex returns the canonical array index (< math.MaxUint32) for text,
 // or math.MaxUint32 if text is not a valid canonical array index.
 func parseArrayIndex(text string) uint32 {
-	if len(text) == 0 || (len(text) > 1 && text[0] == '0') {
+	// Refuse what no index can be: empty, longer than its ten digits, or
+	// starting with a spare zero.
+	if len(text) == 0 || len(text) > 10 || (len(text) > 1 && text[0] == '0') {
 		return math.MaxUint32
 	}
-	n, err := strconv.ParseUint(text, 10, 32)
-	if err != nil || n == math.MaxUint32 {
+
+	// Read the digits, which cannot overflow n.
+	var n uint64
+	for i := range len(text) {
+		c := text[i]
+		if c < '0' || c > '9' {
+			return math.MaxUint32
+		}
+		n = n*10 + uint64(c-'0')
+	}
+	if n >= math.MaxUint32 {
 		return math.MaxUint32
 	}
 	return uint32(n)
