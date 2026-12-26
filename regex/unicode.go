@@ -1,8 +1,6 @@
 package regex
 
 import (
-	"sort"
-
 	"github.com/aperturerobotics/isojs/internal/table"
 )
 
@@ -44,18 +42,42 @@ func (fr foldRange) toInterval() interval {
 
 // mapThrough maps cu through the sorted ranges, or returns it unchanged.
 func mapThrough(table []foldRange, cu uint32) uint32 {
-	i := sort.Search(len(table), func(i int) bool { return table[i].last() >= cu })
-	if i < len(table) && table[i].first() <= cu {
-		return table[i].apply(cu)
+	lo, hi := 0, len(table)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if table[mid].last() < cu {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo < len(table) && table[lo].first() <= cu {
+		return table[lo].apply(cu)
 	}
 	return cu
 }
 
 // fold returns cu's simple case fold.
-func fold(cu uint32) uint32 { return mapThrough(folds, cu) }
+func fold(cu uint32) uint32 {
+	if cu < 0x80 {
+		if cu >= 'A' && cu <= 'Z' {
+			return cu + 32
+		}
+		return cu
+	}
+	return mapThrough(folds, cu)
+}
 
 // uppercase returns cu's simple uppercase mapping.
-func uppercase(cu uint32) uint32 { return mapThrough(toUppercase, cu) }
+func uppercase(cu uint32) uint32 {
+	if cu < 0x80 {
+		if cu >= 'a' && cu <= 'z' {
+			return cu - 32
+		}
+		return cu
+	}
+	return mapThrough(toUppercase, cu)
+}
 
 // foldCodePoint canonicalizes cu for a case-insensitive comparison.
 func foldCodePoint(cu uint32, unicode bool) uint32 {
@@ -68,7 +90,8 @@ func foldCodePoint(cu uint32, unicode bool) uint32 {
 // unfoldThrough returns c and every code point table maps to the same image.
 func unfoldThrough(table []foldRange, c uint32) []uint32 {
 	// Collect c, its fold, and every code point that folds to the same.
-	res := []uint32{c}
+	res := make([]uint32, 1, 4)
+	res[0] = c
 	fcp := mapThrough(table, c)
 	if fcp != c {
 		res = append(res, fcp)
@@ -78,13 +101,20 @@ func unfoldThrough(table []foldRange, c uint32) []uint32 {
 		if fcp < to.first || fcp > to.last {
 			continue
 		}
-		for cp := tr.first(); cp <= tr.last(); cp++ {
-			if tr.apply(cp) == fcp {
-				res = append(res, cp)
-			}
+		cp := uint32(int32(fcp) - tr.delta)
+		if cp >= tr.first() && cp <= tr.last() && tr.apply(cp) == fcp {
+			res = append(res, cp)
 		}
 	}
-	sort.Slice(res, func(i, j int) bool { return res[i] < res[j] })
+	for i := 1; i < len(res); i++ {
+		v := res[i]
+		j := i - 1
+		for j >= 0 && res[j] > v {
+			res[j+1] = res[j]
+			j--
+		}
+		res[j+1] = v
+	}
 	out := res[:1]
 	for _, v := range res[1:] {
 		if v != out[len(out)-1] {
@@ -110,17 +140,23 @@ func expandCodePoint(c uint32, icase, unicode bool) []uint32 {
 // foldInterval adds the folds of iv's code points to recv.
 func foldInterval(iv interval, recv *cpSet) {
 	// The fold ranges overlapping iv are contiguous in the sorted table.
-	lo := sort.Search(len(folds), func(i int) bool { return folds[i].last() >= iv.first })
+	lo, hi := 0, len(folds)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if folds[mid].last() < iv.first {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
 	for k := lo; k < len(folds) && folds[k].first() <= iv.last; k++ {
 		fr := folds[k]
 		firstTrans := max(fr.first(), iv.first)
 		lastTrans := min(fr.last(), iv.last)
 		modulo := fr.modulo
 		if modulo == 1 {
-			for cu := firstTrans; cu <= lastTrans; cu++ {
-				if cs := fr.addDelta(cu); cs != cu {
-					recv.addOne(cs)
-				}
+			if fr.delta != 0 {
+				recv.add(interval{fr.addDelta(firstTrans), fr.addDelta(lastTrans)})
 			}
 			continue
 		}
@@ -138,8 +174,21 @@ func unfoldInterval(iv interval, recv *cpSet) {
 		if to.last < iv.first || to.first > iv.last {
 			continue
 		}
-		for cp := tr.first(); cp <= tr.last(); cp += tr.modulo {
-			if tcp := tr.apply(cp); tcp != cp && tcp >= iv.first && tcp <= iv.last {
+		ovFirst := max(to.first, iv.first)
+		ovLast := min(to.last, iv.last)
+		if tr.modulo == 1 {
+			if tr.delta != 0 {
+				recv.add(interval{uint32(int32(ovFirst) - tr.delta), uint32(int32(ovLast) - tr.delta)})
+			}
+			continue
+		}
+		start := uint32(int32(ovFirst) - tr.delta)
+		end := uint32(int32(ovLast) - tr.delta)
+		if rem := (start - tr.first()) & (tr.modulo - 1); rem != 0 {
+			start += tr.modulo - rem
+		}
+		for cp := start; cp <= end; cp += tr.modulo {
+			if tr.delta != 0 {
 				recv.addOne(cp)
 			}
 		}
