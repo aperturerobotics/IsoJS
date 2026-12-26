@@ -27,7 +27,8 @@ var expectedGlobals = []string{
 	"require", "undefined", "NaN", "Infinity", "Object", "Function", "Array",
 	"Math", "JSON", "console", "Promise", "Symbol", "Iterator", "Number",
 	"BigInt", "String", "Boolean", "parseInt", "parseFloat", "isFinite",
-	"isNaN", "Date", "RegExp", "Map", "Set", "WeakMap", "WeakSet", "URL",
+	"isNaN", "Date", "RegExp", "Map", "Set", "WeakMap", "WeakSet", "WeakRef",
+	"FinalizationRegistry", "URL",
 	"URLSearchParams", "Headers", "ArrayBuffer", "DataView", "Uint8Array",
 	"Buffer", "Uint16Array", "Uint32Array", "Int32Array", "Float32Array",
 	"Float64Array", "Int8Array", "Uint8ClampedArray", "Int16Array",
@@ -41,8 +42,8 @@ var expectedGlobals = []string{
 func TestGlobalNames(t *testing.T) {
 	// Verify length, order, key entries, and uniqueness.
 	names := ps.GlobalNames()
-	if len(names) != 63 {
-		t.Fatalf("len(GlobalNames()) = %d, want 63", len(names))
+	if len(names) != 65 {
+		t.Fatalf("len(GlobalNames()) = %d, want 65", len(names))
 	}
 	if names[0] != "require" || names[len(names)-1] != "AggregateError" {
 		t.Fatalf("first/last = %q/%q, want require/AggregateError", names[0], names[len(names)-1])

@@ -980,6 +980,7 @@ func (v *Vm) RunJobs() error {
 	prev := v.enterSafe(0)
 	defer func() { v.gc.safe = prev }()
 	for v.Jobs.Len() > 0 {
+		v.nextJob()
 		if v.gc.wanted {
 			v.safePoint()
 		}
@@ -1006,6 +1007,9 @@ func (v *Vm) RunJobsUntil(p Value) error {
 		return fmt.Errorf("%s", v.Fatal.Message)
 	}
 
+	// The call that gave p has ended, whether it left jobs or not.
+	v.nextJob()
+
 	// Drain jobs until the promise settles or the queue empties.
 	if p.Kind != KindObj {
 		return nil
@@ -1022,6 +1026,7 @@ func (v *Vm) RunJobsUntil(p Value) error {
 	}()
 	for pd.Status == PromisePending && v.Jobs.Len() > 0 {
 		// Between jobs the loop holds only p, which driveUntil roots.
+		v.nextJob()
 		if v.gc.wanted {
 			v.safePoint()
 		}

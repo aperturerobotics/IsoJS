@@ -218,6 +218,8 @@ const (
 	ReactionGenReturn
 	// ReactionFromSync answers Made with an iterator result; on rejection closes Close.
 	ReactionFromSync
+	// ReactionCleanup runs the cleanup callback of FinalizationRegistry Target.
+	ReactionCleanup
 )
 
 // JobKind discriminates the variants of Job.
@@ -1793,7 +1795,8 @@ func (v *Vm) checkpoint() {
 // run rather than the VM's whole life. It does not clear a fatal error already
 // recorded, nor the heap meter's debt.
 func (v *Vm) StartRun() {
-	// Restart the clocks and the budgets the run's limits count.
+	// A run starts a new job, with clocks and budgets of its own.
+	v.nextJob()
 	v.Start = time.Now()
 	if !v.cpu.on {
 		v.cpu.used = 0

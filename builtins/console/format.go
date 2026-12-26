@@ -139,6 +139,10 @@ func (f *formatter) object(id vm.ID) {
 		f.out.WriteString("WeakMap { <items unknown> }")
 	case vm.ObjWeakSet:
 		f.out.WriteString("WeakSet { <items unknown> }")
+	case vm.ObjWeakRef:
+		f.out.WriteString("WeakRef { <target unknown> }")
+	case vm.ObjFinalization:
+		f.out.WriteString("FinalizationRegistry { <items unknown> }")
 	default:
 		f.out.WriteString("[opaque reference]")
 	}

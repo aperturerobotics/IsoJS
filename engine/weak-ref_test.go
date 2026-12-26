@@ -1,0 +1,301 @@
+package engine_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/aperturerobotics/isojs/engine"
+	"github.com/aperturerobotics/isojs/vm"
+)
+
+// weakModes names the two ways a stressed collection treats what it missed.
+var weakModes = []struct {
+	name string
+	ruin bool
+}{{"free", false}, {"ruin", true}}
+
+// newWeakSession returns a session that collects at every safe point past the
+// stress gap, and a function that evaluates source and checks its result.
+func newWeakSession(t *testing.T, ruin bool) (*engine.Session, func(src, want string)) {
+	t.Helper()
+	s := engine.NewSessionWithConfig(engine.SessionConfig{Limits: vm.Limits{Collect: true}})
+	s.VM().StressCollect(ruin)
+	return s, func(src, want string) {
+		t.Helper()
+		val, err := s.Eval(src)
+		if err != nil {
+			t.Fatalf("%s: %v", src, err)
+		}
+		if got := s.Format(val); got != want {
+			t.Fatalf("%s = %s, want %s", src, got, want)
+		}
+	}
+}
+
+// weakChurn is a program that allocates enough garbage for a stressed
+// collection.
+const weakChurn = "for (let i = 0; i < 3000; i++) ({ i }); 0"
+
+// checkCollected fails t unless s collected and no mark failed, as one does
+// when a root reaches a slot that a ruin collection took.
+func checkCollected(t *testing.T, s *engine.Session) {
+	t.Helper()
+	runs, err := s.VM().CollectStats()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runs == 0 {
+		t.Fatal("no collection ran")
+	}
+}
+
+// TestWeakRefSemantics checks the surface of WeakRef and FinalizationRegistry:
+// what each accepts, refuses and returns.
+func TestWeakRefSemantics(t *testing.T) {
+	for _, c := range []struct{ name, src, want string }{
+		{"deref", `const o = {a: 1}; new WeakRef(o).deref() === o`, "true"},
+		{"function target", `const f = () => 1; new WeakRef(f).deref() === f`, "true"},
+		{"instanceof", `new WeakRef({}) instanceof WeakRef && new FinalizationRegistry(() => {}) instanceof FinalizationRegistry`, "true"},
+		{"tags", `Object.prototype.toString.call(new WeakRef({})) + Object.prototype.toString.call(new FinalizationRegistry(() => {}))`, `"[object WeakRef][object FinalizationRegistry]"`},
+		{"arity", `[WeakRef.length, WeakRef.prototype.deref.length, FinalizationRegistry.length, FinalizationRegistry.prototype.register.length, FinalizationRegistry.prototype.unregister.length].join()`, `"1,0,1,2,1"`},
+		{"register", `new FinalizationRegistry(() => {}).register({}, 1)`, "undefined"},
+		{"unregister", `const r = new FinalizationRegistry(() => {}), a = {}, k = {}; r.register(a, 1, k); r.register(a, 2, k); [r.unregister(k), r.unregister(k), r.unregister({})].join()`, `"true,false,false"`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, eval := newWeakSession(t, false)
+			eval(c.src, c.want)
+		})
+	}
+
+	// Each of these throws a TypeError.
+	for _, src := range []string{
+		"WeakRef({})", "new WeakRef()", "new WeakRef(null)", "new WeakRef(1)", "new WeakRef('s')", "new WeakRef(1n)", "new WeakRef(true)", "new WeakRef(Symbol('s'))",
+		"WeakRef.prototype.deref.call({})", "WeakRef.prototype.deref.call(1)", "WeakRef.prototype.deref.call(new WeakMap())",
+		"FinalizationRegistry(() => {})", "new FinalizationRegistry()", "new FinalizationRegistry({})",
+		"new FinalizationRegistry(() => {}).register(1, 2)", "new FinalizationRegistry(() => {}).register('s', 2)",
+		"const o = {}; new FinalizationRegistry(() => {}).register(o, o)",
+		"new FinalizationRegistry(() => {}).register({}, 1, 'token')", "new FinalizationRegistry(() => {}).register({}, 1, null)",
+		"new FinalizationRegistry(() => {}).unregister()", "new FinalizationRegistry(() => {}).unregister(1)",
+		"FinalizationRegistry.prototype.register.call({}, {}, 1)", "FinalizationRegistry.prototype.unregister.call(new WeakRef({}), {})",
+	} {
+		t.Run(src, func(t *testing.T) {
+			_, eval := newWeakSession(t, false)
+			eval("(() => { try { "+src+"; return 'no error'; } catch (e) { return e instanceof TypeError ? 'TypeError' : String(e); } })()", `"TypeError"`)
+		})
+	}
+}
+
+// TestWeakRefCollected checks that a WeakRef does not keep its target: once
+// nothing else reaches it, deref returns undefined, and the freed slot's next
+// object never shows through the old WeakRef.
+func TestWeakRefCollected(t *testing.T) {
+	for _, mode := range weakModes {
+		t.Run(mode.name, func(t *testing.T) {
+			// One live target, one dropped and one that only its own value
+			// and another WeakRef reach.
+			s, eval := newWeakSession(t, mode.ruin)
+			eval(`const live = {name: "live"}; const kept = new WeakRef(live); const gone = new WeakRef({name: "gone"});
+const loop = (() => { const o = {}; o.self = new WeakRef(o); return new WeakRef(o); })(); 0`, "0")
+			eval(weakChurn, "0")
+			eval(`[kept.deref() === live, kept.deref().name, gone.deref(), loop.deref()].join()`, `"true,live,,"`)
+
+			// The slots go to new objects, which the old WeakRefs do not see.
+			eval(`const next = []; for (let i = 0; i < 3000; i++) next.push({name: "next"}); String(gone.deref())`, `"undefined"`)
+			checkCollected(t, s)
+		})
+	}
+}
+
+// TestWeakRefKeptDuringJob checks that a target a job made a WeakRef to, or
+// read from one, stays until the job ends, across the collections in it.
+func TestWeakRefKeptDuringJob(t *testing.T) {
+	for _, mode := range weakModes {
+		t.Run(mode.name, func(t *testing.T) {
+			// The target outlives a collection in its own job, and an await
+			// ends the job.
+			s, eval := newWeakSession(t, mode.ruin)
+			churn := "for (let i = 0; i < 3000; i++) ({ i });"
+			eval("const r = new WeakRef({n: 7}); "+churn+" const first = r.deref()?.n; "+churn+" const second = r.deref()?.n; await null; "+churn+" [first, second, r.deref()].join()", `"7,7,"`)
+			checkCollected(t, s)
+		})
+	}
+}
+
+// TestFinalizationCleanup checks which registrations run their cleanup once
+// their targets are collected, and what the callback receives.
+func TestFinalizationCleanup(t *testing.T) {
+	for _, mode := range weakModes {
+		t.Run(mode.name, func(t *testing.T) {
+			// Register a live target, two dropped ones, one unregistered by a
+			// live token and one whose token is dropped as well.
+			s, eval := newWeakSession(t, mode.ruin)
+			eval(`const seen = []; const live = {}, token = {};
+const registry = new FinalizationRegistry((held) => { seen.push(held.id); if (held.id === "a") throw new Error("cleanup failed"); });
+registry.register(live, {id: "live"}, live);
+registry.register({}, {id: "a"});
+registry.register({}, {id: "b"}, {});
+registry.register({}, {id: "unregistered"}, token);
+registry.unregister(token)`, "true")
+
+			// The callbacks run as a job, and an error in one stops no other.
+			eval(weakChurn, "0")
+			eval("await null; await null; seen.join()", `"a,b"`)
+			eval(weakChurn, "0")
+			eval("await null; [seen.join(), registry.unregister(live), registry.unregister(live)].join()", `"a,b,true,false"`)
+			checkCollected(t, s)
+		})
+	}
+}
+
+// TestFinalizationManyRegistrations registers and unregisters enough targets
+// to compact the registry many times, and checks that each cleanup runs once.
+func TestFinalizationManyRegistrations(t *testing.T) {
+	s, eval := newWeakSession(t, false)
+	eval(`const seen = new Set(), calls = [], kept = [];
+const registry = new FinalizationRegistry((n) => { seen.add(n); calls.push(n); });
+for (let i = 0; i < 20000; i++) {
+	const o = {i};
+	registry.register(o, i, o);
+	if (i % 4 === 0) registry.unregister(o);
+	if (i % 1000 === 1) kept.push(o);
+	if (i % 500 === 0) await null;
+}
+0`, "0")
+	eval(weakChurn, "0")
+
+	// A quarter was unregistered and twenty targets are still held.
+	eval("await null; await null; [seen.size, calls.length].join()", `"14980,14980"`)
+	eval("kept.every((o) => registry.unregister(o))", "true")
+	eval(weakChurn, "0")
+	eval("await null; calls.length", "14980")
+	checkCollected(t, s)
+}
+
+// goScriptPointers is the address table of GoScript's gs/builtin/varRef.ts,
+// which every compiled plugin runs as it loads.
+const goScriptPointers = `
+export const pointerAddressStride = 0x100000000
+const pointerAddresses = new WeakMap<object, number>()
+const addressObjects = new globalThis.Map<number, WeakRef<object>>()
+const addressCleanup = new FinalizationRegistry<number>((address) => {
+  addressObjects.delete(address)
+})
+const fieldReferences = new WeakMap<
+  object,
+  globalThis.Map<PropertyKey, unknown>
+>()
+let nextPointerAddress = 1
+
+export function pointerAddress(value: object): number {
+  let address = pointerAddresses.get(value)
+  if (address === undefined) {
+    address = nextPointerAddress * pointerAddressStride
+    nextPointerAddress++
+    pointerAddresses.set(value, address)
+    addressObjects.set(address, new WeakRef(value))
+    addressCleanup.register(value, address)
+  }
+  return address
+}
+
+export function objectAtAddress(address: number): object | undefined {
+  return addressObjects.get(address)?.deref()
+}
+
+export function tableSize(): number {
+  return addressObjects.size
+}
+`
+
+// TestGoScriptPointerTable loads the address table of GoScript as a plugin
+// does, takes the address of many objects, and checks that the table keeps the
+// live one and forgets the rest.
+func TestGoScriptPointerTable(t *testing.T) {
+	for _, mode := range weakModes {
+		t.Run(mode.name, func(t *testing.T) {
+			// A plugin that yields between bursts, as goroutines do.
+			s := engine.NewSessionWithConfig(engine.SessionConfig{
+				DefineGlobalThis: true,
+				Limits:           vm.Limits{Collect: true},
+				ModuleResolver: func(referrer, specifier string) (engine.ModuleSource, error) {
+					id := engine.ResolvePathSpecifier(referrer, specifier)
+					if id == "/varRef.ts" {
+						return engine.ModuleSource{ID: id, Source: goScriptPointers, TypeScript: true}, nil
+					}
+					return engine.ModuleSource{ID: id, Source: `
+import { pointerAddress, objectAtAddress, tableSize } from "./varRef.ts";
+const live = { name: "live" };
+const address = pointerAddress(live);
+let dropped = 0;
+for (let burst = 0; burst < 20; burst++) {
+	for (let i = 0; i < 500; i++) dropped = pointerAddress({ i });
+	await null;
+}
+for (let i = 0; i < 20000; i++) ({ i });
+await null;
+await null;
+export const result = [objectAtAddress(address) === live, pointerAddress(live) === address, objectAtAddress(dropped), tableSize()].join();
+`}, nil
+				},
+			})
+			s.VM().StressCollect(mode.ruin)
+			ns, err := s.ImportModule(context.Background(), "/plugin.js")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// Only the live object's entry is left.
+			got, err := s.VM().Get(ns.Obj(), s.VM().Atoms.Intern("result"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if text, want := s.Format(got), `"true,true,,1"`; text != want {
+				t.Fatalf("result = %s, want %s", text, want)
+			}
+			checkCollected(t, s)
+		})
+	}
+}
+
+// TestWeakRefSnapshot checks that a restored session has the WeakRefs and
+// registrations of the saved one, that a target only a WeakRef reached is gone
+// from both, and that a cleanup still due runs after the restore.
+func TestWeakRefSnapshot(t *testing.T) {
+	// Save with one live target, one dropped and no collection since.
+	config := engine.SessionConfig{Limits: vm.Limits{Collect: true}}
+	s := engine.NewSessionWithConfig(config)
+	if _, err := s.Eval(`const live = {name: "live"}; const kept = new WeakRef(live); const gone = new WeakRef({name: "gone"});
+const seen = [], token = {}; const registry = new FinalizationRegistry((held) => { seen.push(held); });
+registry.register(live, "live", token); registry.register({}, "dropped"); 0`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Eval("0"); err != nil {
+		t.Fatal(err)
+	}
+	blob, err := s.SaveSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Restore into a new session and collect there.
+	restored := engine.NewSessionWithConfig(config)
+	if err := restored.RestoreSnapshot(blob); err != nil {
+		t.Fatal(err)
+	}
+	restored.VM().StressCollect(true)
+	for _, c := range []struct{ src, want string }{
+		{"[kept.deref() === live, kept.deref().name, gone.deref()].join()", `"true,live,"`},
+		{weakChurn, "0"},
+		{"await null; await null; seen.join()", `"dropped"`},
+		{"[registry.unregister(token), registry.unregister(token)].join()", `"true,false"`},
+	} {
+		val, err := restored.Eval(c.src)
+		if err != nil {
+			t.Fatalf("%s: %v", c.src, err)
+		}
+		if got := restored.Format(val); got != c.want {
+			t.Fatalf("%s = %s, want %s", c.src, got, c.want)
+		}
+	}
+	checkCollected(t, restored)
+}

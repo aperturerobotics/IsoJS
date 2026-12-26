@@ -55,6 +55,9 @@ type gcState struct {
 	// that reached a ruined slot. A failed mark frees nothing, and no
 	// collection runs after it.
 	err error
+	// job counts the jobs run so far, a program's or module's body among
+	// them. A WeakRef read in the current one keeps its target.
+	job uint64
 	// objs and strs are the arena allocation clocks at the last
 	// collection, and stressObjs and stressStrs the allocations either
 	// arena must make since then before a stressed safe point collects
@@ -266,7 +269,7 @@ func (v *Vm) collect() {
 	v.gc.objs, v.gc.strs = v.Heap.clock(), v.Atoms.clock()
 	v.enumKeys = enumCache{}
 	v.dropDeadInterns(&live)
-	pruneWeak(&live)
+	v.pruneWeak(&live)
 
 	// The meter takes the measure only when its debt asked for one, as
 	// psychoscript's heap_point measures only when due (heap.rs 374): a
@@ -585,13 +588,35 @@ func (v *Vm) dropDeadInterns(live *liveSet) {
 	}
 }
 
-// pruneWeak drops from every reached weak collection the entries whose key the
-// mark did not reach, before the sweep frees the key's id for another object.
-// No iterator walks a weak collection, so its table may compact here. It costs
-// one pass over each table.
-func pruneWeak(live *liveSet) {
+// pruneWeak drops from every reached weak holder what names an object the mark
+// did not reach, before the sweep frees the id for another object: a weak
+// collection's entry, a WeakRef's target and a FinalizationRegistry's
+// registration, whose cleanup it queues. The values a cleanup receives are
+// marked already, since the registry holds them. No iterator walks a weak
+// collection, so its table may compact here. It costs one pass over each
+// table and registry, and over the WeakRefs that waited for the mark's end.
+func (v *Vm) pruneWeak(live *liveSet) {
 	for _, t := range live.weak {
 		t.prune(live.hasObj)
+	}
+	for _, d := range live.refs {
+		if !live.hasObj(d.Target) {
+			d.Target = NoID
+		}
+	}
+	for _, d := range live.registries {
+		d.prune(live.hasObj)
+		v.queueCleanup(d)
+	}
+}
+
+// nextJob tells the collector that the job that was running has ended, so the
+// targets its WeakRefs kept may go. A native that drains the queue calls it
+// inside the job that called the native, which goes on, so there it does
+// nothing.
+func (v *Vm) nextJob() {
+	if v.nativeDepth == 0 && v.runDepth == 0 && v.gc.held == 0 {
+		v.gc.job++
 	}
 }
 

@@ -68,5 +68,15 @@
       ]
     ],
     "expect": "Sound"
+  },
+  {
+    "name": "a collection keeps the WeakRefs to the targets it frees",
+    "replace": [
+      [
+        "PruneRefs == TRUE",
+        "PruneRefs == FALSE"
+      ]
+    ],
+    "expect": "Sound"
   }
 ]

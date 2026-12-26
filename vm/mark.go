@@ -25,6 +25,12 @@ type liveSet struct {
 	// weak lists the weak collections' tables the mark reached, whose entries
 	// for unreached keys pruneWeak drops before the sweep.
 	weak []*OrderedMap
+	// refs lists the reached WeakRefs whose target was unmarked when the
+	// mark reached them; pruneWeak clears those it never marked.
+	refs []*WeakRefData
+	// registries lists the reached FinalizationRegistries, whose dead
+	// targets pruneWeak takes out before the sweep.
+	registries []*FinalizationData
 	// bytes sums the reached slots under the size model the heap meter
 	// charges by, psychoscript's (heap.rs 5): objBytes per object,
 	// entryBytes per Map or Set entry, one per storage byte, eight per
@@ -96,8 +102,9 @@ func (v *Vm) markLive() (liveSet, error) {
 		objs:  zeroBits(sc.objBits, (v.Heap.Len()+63)/64),
 		strs:  zeroBits(sc.strBits, (v.Atoms.bufs.Len()+63)/64),
 		cells: zeroBits(sc.cellBits, (len(v.Cells)+63)/64),
+		refs:  sc.refs[:0],
 	}}
-	sc.objBits, sc.strBits, sc.cellBits = nil, nil, nil
+	sc.objBits, sc.strBits, sc.cellBits, sc.refs = nil, nil, nil, nil
 
 	// Mark from the roots, then from the source roots, which count only
 	// what no other root reached first.
@@ -127,6 +134,7 @@ func (v *Vm) markLive() (liveSet, error) {
 // empty.
 type liveScratch struct {
 	objBits, strBits, cellBits []uint64
+	refs                       []*WeakRefData
 	objs                       []Id
 	strs                       []StrID
 	waiting                    map[Id]int
@@ -137,9 +145,11 @@ type liveScratch struct {
 // the map between marks stays cheap once a large WeakMap is gone.
 const waitsKept = 1024
 
-// keep takes back the bit sets of a finished mark for the next one.
+// keep takes back the bit sets and the WeakRef list of a finished mark for the
+// next one.
 func (s *liveScratch) keep(live *liveSet) {
-	s.objBits, s.strBits, s.cellBits = live.objs, live.strs, live.cells
+	clear(live.refs)
+	s.objBits, s.strBits, s.cellBits, s.refs = live.objs, live.strs, live.cells, live.refs[:0]
 }
 
 // zeroBits returns n zero words, reusing b when it has the room.
@@ -234,6 +244,33 @@ func (m *marker) weakTable(t *OrderedMap) {
 		m.waits = append(m.waits, waitingValue{e.Val, m.waiting[key]})
 		m.waiting[key] = len(m.waits)
 	}
+}
+
+// weakRef marks the target of a reached WeakRef only while the job that last
+// read it runs. It takes note of any other unmarked target for pruneWeak.
+func (m *marker) weakRef(r *WeakRefData) {
+	// The job in progress counts as a holder of what it read.
+	if r.kept == m.v.gc.job+1 {
+		m.obj(r.Target)
+	} else if r.Target != NoID && !m.live.hasObj(r.Target) {
+		m.live.refs = append(m.live.refs, r)
+	}
+}
+
+// finalization marks the callback of a reached FinalizationRegistry and the
+// values it will receive, each counted as an entry, and takes note of the
+// registry for pruneWeak. It leaves the targets and tokens unmarked.
+func (m *marker) finalization(r *FinalizationData) {
+	// Note the registry and count its entries.
+	m.live.registries = append(m.live.registries, r)
+	m.live.bytes += entryBytes * uint64(r.live+len(r.ready))
+
+	// Mark what the registry holds strongly.
+	m.val(r.Callback)
+	for i := range r.cells {
+		m.val(r.cells[i].held)
+	}
+	m.vals(r.ready)
 }
 
 // countWeak counts the weak collections' entries that survive the mark, once
@@ -591,6 +628,10 @@ func (m *marker) payload(p any) {
 			m.val(e.Key)
 			m.val(e.Val)
 		}
+	case *WeakRefData:
+		m.weakRef(d)
+	case *FinalizationData:
+		m.finalization(d)
 	case *MapIterData:
 		m.obj(d.Target)
 	case *BytesView:

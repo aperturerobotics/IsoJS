@@ -11,8 +11,8 @@ import (
 var GlobalNames = []string{
 	"require", "undefined", "NaN", "Infinity", "Object", "Function", "Array", "Math", "JSON", "console",
 	"Promise", "Symbol", "Iterator", "Number", "BigInt", "String", "Boolean", "parseInt", "parseFloat",
-	"isFinite", "isNaN", "Date", "RegExp", "Map", "Set", "WeakMap", "WeakSet", "URL", "URLSearchParams",
-	"Headers", "ArrayBuffer", "DataView", "Uint8Array", "Buffer",
+	"isFinite", "isNaN", "Date", "RegExp", "Map", "Set", "WeakMap", "WeakSet", "WeakRef",
+	"FinalizationRegistry", "URL", "URLSearchParams", "Headers", "ArrayBuffer", "DataView", "Uint8Array", "Buffer",
 	// The typed arrays besides Uint8Array.
 	"Uint16Array", "Uint32Array", "Int32Array", "Float32Array", "Float64Array", "Int8Array",
 	"Uint8ClampedArray", "Int16Array", "Float16Array", "BigInt64Array", "BigUint64Array",

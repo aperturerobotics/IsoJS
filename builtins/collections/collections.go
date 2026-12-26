@@ -6,12 +6,13 @@ import (
 	"github.com/aperturerobotics/isojs/vm"
 )
 
-// Setup registers Map, Set, WeakMap, WeakSet, Promise, generators, and built-in iterator methods on m.
+// Setup registers Map, Set, WeakMap, WeakSet, WeakRef, FinalizationRegistry, Promise, generators, and built-in iterator methods on m.
 func Setup(m *vm.VM) {
 	// Register collection, promise, and iterator built-ins on m.
 	setupMap(m)
 	setupSet(m)
 	setupWeak(m)
+	setupWeakRef(m)
 	setupPromise(m)
 	setupIterators(m)
 }

@@ -285,6 +285,11 @@ const (
 	// ObjWrapper is the wrapper object of a primitive; Items holds the
 	// primitive. See wrapper.go.
 	ObjWrapper
+	// ObjWeakRef is a WeakRef instance; WeakRef holds its target.
+	ObjWeakRef
+	// ObjFinalization is a FinalizationRegistry instance; Finalization holds
+	// its registrations.
+	ObjFinalization
 )
 
 // ObjPlain is an alias of ObjOrdinary used by host code for plain objects.

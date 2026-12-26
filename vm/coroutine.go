@@ -920,6 +920,7 @@ func (v *Vm) driveLoop(until Id) Res {
 	}
 	for {
 		// Between jobs the loop holds only until, which driveUntil roots.
+		v.nextJob()
 		if v.gc.wanted {
 			v.safePoint()
 		}
@@ -1111,6 +1112,8 @@ func (v *Vm) runJob(job *Job, thrown *Value) bool {
 		v.asyncGeneratorFinish(react.GenID, job.Outcome)
 	case ReactionFromSync:
 		return threwInto(v.fromSyncSettled(*react, job.Outcome), thrown)
+	case ReactionCleanup:
+		v.runCleanup(v.Heap.Get(react.Target).Finalization())
 	}
 	return false
 }

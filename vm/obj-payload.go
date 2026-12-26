@@ -177,6 +177,18 @@ func (o *Obj) SetTable(p *OrderedMap) {
 	}
 }
 
+// WeakRef returns an ObjWeakRef's target record, or nil.
+func (o *Obj) WeakRef() *WeakRefData {
+	p, _ := o.Payload.(*WeakRefData)
+	return p
+}
+
+// Finalization returns an ObjFinalization's registrations, or nil.
+func (o *Obj) Finalization() *FinalizationData {
+	p, _ := o.Payload.(*FinalizationData)
+	return p
+}
+
 // MapIter returns an ObjMapIter's cursor, or nil.
 func (o *Obj) MapIter() *MapIterData {
 	p, _ := o.Payload.(*MapIterData)

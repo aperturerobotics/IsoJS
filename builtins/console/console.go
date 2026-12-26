@@ -400,7 +400,7 @@ func isOpaque(m *vm.VM, v vm.Value) bool {
 	}
 	switch m.Obj(v.Obj()).Kind {
 	case vm.ObjOrdinary, vm.ObjHost, vm.ObjError, vm.ObjArguments, vm.ObjArray, vm.ObjMap, vm.ObjSet,
-		vm.ObjWeakMap, vm.ObjWeakSet, vm.ObjDate, vm.ObjBytes, vm.ObjDecoder, vm.ObjWrapper:
+		vm.ObjWeakMap, vm.ObjWeakSet, vm.ObjWeakRef, vm.ObjFinalization, vm.ObjDate, vm.ObjBytes, vm.ObjDecoder, vm.ObjWrapper:
 		return false
 	}
 	return true

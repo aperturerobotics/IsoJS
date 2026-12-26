@@ -18,7 +18,7 @@ var snapshotMagic = [8]byte{'I', 'S', 'O', 'J', 'S', 'N', 'A', 'P'}
 
 // snapshotVersion is the header layout: magic, this version, a uint16 length
 // and the writing build's identity, then the gob encoded vmSnapshot.
-const snapshotVersion uint32 = 11
+const snapshotVersion uint32 = 12
 
 // isojsModule is the module whose build a snapshot is bound to.
 const isojsModule = "github.com/aperturerobotics/isojs"
@@ -181,6 +181,10 @@ type snapObj struct {
 	BigInt string
 	// Table is the entries of a Map or Set.
 	Table []snapMapEntry
+	// WeakRef is a WeakRef's target, or nil.
+	WeakRef *snapWeakRef
+	// Finalization is a FinalizationRegistry's registrations, or nil.
+	Finalization *snapFinalization
 	// Storage is the raw bytes of an ObjStorage object.
 	Storage []byte
 	// Bytes is the byte view description, or nil.
@@ -189,6 +193,29 @@ type snapObj struct {
 	Date float64
 	// RegExp is a RegExp object's pattern, flags, and lastIndex, or nil.
 	RegExp *snapRegExp
+}
+
+type snapWeakRef struct {
+	// Target is WeakRefData.Target.
+	Target Id
+}
+
+type snapFinalization struct {
+	// Callback is the cleanup callback.
+	Callback snapValue
+	// Cells is the registrations in order.
+	Cells []snapFinalizationCell
+	// Ready is the held values of collected targets whose cleanup is due.
+	Ready []snapValue
+}
+
+type snapFinalizationCell struct {
+	// Target is the registered object.
+	Target Id
+	// Token is the unregister token, or NoID.
+	Token Id
+	// Held is the value the callback receives.
+	Held snapValue
 }
 
 type snapRegExp struct {
@@ -310,6 +337,38 @@ func decodeSnapVal(sv snapValue) Value {
 	return val
 }
 
+// encodeSnapFinalization copies the registrations of d. A cleanup whose target
+// is gone stays due: a restore drops the queued job, and the next collection
+// queues another.
+func encodeSnapFinalization(d *FinalizationData) *snapFinalization {
+	// Copy the registrations without the tombstones.
+	out := &snapFinalization{Callback: encodeSnapVal(d.Callback), Cells: make([]snapFinalizationCell, 0, d.live)}
+	for _, c := range d.cells {
+		if c.target != NoID {
+			out.Cells = append(out.Cells, snapFinalizationCell{Target: c.target, Token: c.token, Held: encodeSnapVal(c.held)})
+		}
+	}
+
+	// Copy the values whose cleanup is due.
+	for _, held := range d.ready {
+		out.Ready = append(out.Ready, encodeSnapVal(held))
+	}
+	return out
+}
+
+// decodeSnapFinalization is the inverse of encodeSnapFinalization for the
+// registry with object id.
+func decodeSnapFinalization(id Id, s *snapFinalization) *FinalizationData {
+	d := &FinalizationData{Callback: decodeSnapVal(s.Callback), id: id}
+	for _, c := range s.Cells {
+		d.Register(c.Target, decodeSnapVal(c.Held), c.Token)
+	}
+	for _, held := range s.Ready {
+		d.ready = append(d.ready, decodeSnapVal(held))
+	}
+	return d
+}
+
 // sourceIndex returns src's 1-based slot in sources, appending it on first
 // use, so each program's text is stored once however many prototypes it has.
 func sourceIndex(src *string, index map[*string]uint32, sources *[]string) uint32 {
@@ -389,6 +448,20 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 	cells := make([]snapValue, len(v.Cells))
 	for i, c := range v.Cells {
 		cells[i] = encodeSnapVal(c)
+	}
+
+	// Find the strings to encode: those the mark reaches and, as a sweep does,
+	// the built-ins' strings. A loop that reads a string as it grows leaves a
+	// whole copy per step, and a session can be saved before a collection frees
+	// them. The text of an object only a WeakRef names is left out, so the
+	// saved WeakRef has lost it. When the mark meets a payload it cannot trace,
+	// keep everything.
+	keep := func(StrID) bool { return true }
+	reached := func(Id) bool { return true }
+	if live, err := v.markLive(); err == nil {
+		keep = func(id StrID) bool { return id < v.gc.baseStrs || live.hasStr(id) }
+		reached = live.hasObj
+		defer v.gc.scratch.keep(&live)
 	}
 
 	// Encode every heap object with only the payloads its kind uses. Closures
@@ -502,17 +575,16 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 				})
 			}
 		}
+		if d := o.WeakRef(); d != nil {
+			so.WeakRef = &snapWeakRef{Target: NoID}
+			if d.Target != NoID && reached(d.Target) {
+				so.WeakRef.Target = d.Target
+			}
+		}
+		if d := o.Finalization(); d != nil {
+			so.Finalization = encodeSnapFinalization(d)
+		}
 		objs[i] = so
-	}
-
-	// Encode the strings the mark reaches and, as a sweep does, the built-ins'
-	// strings. A loop that reads a string as it grows leaves a whole copy per
-	// step, and a session can be saved before a collection frees them. When
-	// the mark meets a payload it cannot trace, keep every string.
-	keep := func(StrID) bool { return true }
-	if live, err := v.markLive(); err == nil {
-		keep = func(id StrID) bool { return id < v.gc.baseStrs || live.hasStr(id) }
-		defer v.gc.scratch.keep(&live)
 	}
 	strs := encodeSnapStrings(&v.Atoms, keep)
 
@@ -844,6 +916,12 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 		}
 		if so.Kind == ObjMap || so.Kind == ObjSet || so.Kind == ObjWeakMap || so.Kind == ObjWeakSet {
 			o.SetTable(NewOrderedMap())
+		}
+		if so.WeakRef != nil {
+			o.Payload = &WeakRefData{Target: so.WeakRef.Target}
+		}
+		if so.Finalization != nil {
+			o.Payload = decodeSnapFinalization(Id(i), so.Finalization)
 		}
 		objs[i] = o
 	}
