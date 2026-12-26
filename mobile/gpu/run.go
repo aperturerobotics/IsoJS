@@ -2,7 +2,6 @@ package gpu
 
 import (
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
 	"sync"
@@ -394,9 +393,11 @@ func (g *LiveGpu) processLoss() {
 	if hung != nil {
 		g.stopped(hung, nil)
 	}
-	why := fmt.Sprintf("the GPU device was lost (%s)", ev.reason)
+	var why string
 	if ev.message != "" {
-		why = fmt.Sprintf("the GPU device was lost (%s): %s", ev.reason, ev.message)
+		why = "the GPU device was lost (" + ev.reason + "): " + ev.message
+	} else {
+		why = "the GPU device was lost (" + ev.reason + ")"
 	}
 	for _, k := range lostKeys {
 		key := k
