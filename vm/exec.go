@@ -1,7 +1,6 @@
 package vm
 
 import (
-	"fmt"
 	"math"
 	"slices"
 	"strconv"
@@ -94,7 +93,7 @@ func (v *Vm) call(f Value, this Value, args []Value) Res {
 		return v.call(bd.Target, bd.This, all)
 	case ObjNamespace:
 		if obj.Ns() != nil && obj.Ns().Root {
-			msg := fmt.Sprintf("%s is not a function.", v.Atoms.Text(obj.Ns().Name))
+			msg := v.Atoms.Text(obj.Ns().Name) + " is not a function."
 			return ErrRes(v.atSite(v.TypeError(msg), SiteObject))
 		}
 		if v.Host.OnNamespace != nil {
@@ -1936,7 +1935,7 @@ func (v *Vm) execOp(f *Frame, op *Op, resumable bool) execStatus {
 		}
 		if val.Kind == KindUninit {
 			name := v.Atoms.Text(v.GlobalNames[op.A])
-			return v.throwOp(v.ReferenceError(fmt.Sprintf("Unknown identifier '%s'.", name)))
+			return v.throwOp(v.ReferenceError("Unknown identifier '" + name + "'."))
 		}
 		v.push(val)
 	case OpSetGlobal:
@@ -4388,7 +4387,7 @@ func (v *Vm) primitiveWriteError(val Value, key Atom) Value {
 		return v.TypeError("Only data fields may be assigned.")
 	}
 	text, _ := v.primitiveText(val)
-	return v.TypeError(fmt.Sprintf("Cannot create property '%s' on %s '%s'.", keyText, v.typeofStr(val), text))
+	return v.TypeError("Cannot create property '" + keyText + "' on " + v.typeofStr(val) + " '" + text + "'.")
 }
 
 // isStringData reports whether key names string val's length or one of its
