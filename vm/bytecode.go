@@ -547,6 +547,10 @@ const (
 	// target there and starts past it (giveTarget), and after any other call
 	// the local keeps undefined.
 	OpNewTarget
+	// OpSetLiteralProto makes the top the prototype of the object literal
+	// under it when it is an object or null, and pops it. The literal is new,
+	// so no chain can already hold it.
+	OpSetLiteralProto
 )
 
 // Op represents a single decoded bytecode instruction.

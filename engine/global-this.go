@@ -20,9 +20,13 @@ func (s *Session) defineGlobalThis() {
 	v := s.vm
 	v.GlobalObj = v.NewObject()
 	for _, k := range slices.Sorted(maps.Keys(v.GlobalMap)) {
-		v.Define(v.GlobalObj, k, v.GlobalMap[k])
+		v.DefineHidden(v.GlobalObj, k, v.GlobalMap[k])
 	}
-	s.SetGlobal("globalThis", vm.ObjValue(v.GlobalObj))
+	add := func(name string, val vm.Value) {
+		s.SetGlobal(name, val)
+		v.DefineHidden(v.GlobalObj, v.Atoms.Intern(name), val)
+	}
+	add("globalThis", vm.ObjValue(v.GlobalObj))
 
 	// Extend the built-ins that psychoscript limits.
 	v.WrapPrototypes()
@@ -38,8 +42,8 @@ func (s *Session) defineGlobalThis() {
 	if s.natives != nil {
 		s.natives[revokeName], s.natives[standName] = revokeProxy, callRevoked
 	}
-	s.SetGlobal("Proxy", proxy)
-	s.SetGlobal("Reflect", newReflect(v))
+	add("Proxy", proxy)
+	add("Reflect", newReflect(v))
 }
 
 // newProxy is new Proxy(target, handler).

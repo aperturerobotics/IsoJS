@@ -756,6 +756,9 @@ const (
 	// target there and starts past it, and after any other call the local
 	// keeps undefined.
 	OpNewTarget
+	// OpSetLiteralProto makes the top the prototype of the object literal
+	// under it when it is an object or null, and pops it.
+	OpSetLiteralProto
 	// OpThrowUnsupported throws a SyntaxError with message atom A for syntax that parses but is unsupported.
 	OpThrowUnsupported
 

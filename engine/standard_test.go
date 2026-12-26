@@ -102,6 +102,11 @@ var standardCases = []struct{ name, src, want string }{
 			c === o, Object.getPrototypeOf(o) === Object.prototype, o.own, c instanceof C, N.s(), Object.getPrototypeOf(N.prototype), err(() => new N()),
 			err(() => { class X extends (() => 1) {} })].join()`,
 		"hi3,true,true,6,TypeError,hi5,false,true,,true,s,,TypeError,TypeError"},
+	{"a literal's __proto__ is its prototype", `
+		const base = { hi() { return 'hi' + this.n } }, __proto__ = 5;
+		const a = { n: 1, __proto__: base }, b = { __proto__: null, x: 1 }, c = { __proto__: 3 }, d = { ['__proto__']: 4 }, e = { __proto__ }, f = { '__proto__': base, hi() { return super.hi() + '!' }, n: 2 };
+		[a.hi(), Object.keys(a).join(), Object.getPrototypeOf(b), Object.getPrototypeOf(c) === Object.prototype, Object.keys(c).length, Object.keys(d).join(), e.__proto__, f.hi(), Object.keys(globalThis).includes('Array')].join()`,
+		"hi1,n,,true,0,__proto__,5,hi2!,false"},
 }
 
 // TestStandard runs the cases above.

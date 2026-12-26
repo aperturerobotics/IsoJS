@@ -4126,7 +4126,8 @@ func (c *bytecodeCompiler) compileObjectLit(o *ObjectExpr) *CompileError {
 
 	// A literal of plain fields only evaluates its values, then builds the
 	// object in one instruction.
-	if named == len(o.Props) && named > 0 && named <= maxLiteralFields && plainFields(o) {
+	setsProto := c.Standard && slices.ContainsFunc(o.Props, isLiteralProto)
+	if named == len(o.Props) && named > 0 && named <= maxLiteralFields && !setsProto && plainFields(o) {
 		return c.compileFieldLit(o)
 	}
 
@@ -4169,6 +4170,13 @@ func (c *bytecodeCompiler) compileObjectLit(o *ObjectExpr) *CompileError {
 			}
 			continue
 		}
+		if setsProto && isLiteralProto(prop) {
+			if err := c.compileExpr(prop.Value); err != nil {
+				return err
+			}
+			c.emit(Op{Code: OpSetLiteralProto})
+			continue
+		}
 		keyAtom := c.atom(prop.KeyName)
 		c.lastHome = false
 		if err := c.compilePropValue(prop); err != nil {
@@ -4189,6 +4197,12 @@ func (c *bytecodeCompiler) compileObjectLit(o *ObjectExpr) *CompileError {
 		}
 	}
 	return nil
+}
+
+// isLiteralProto reports whether prop is __proto__: value, which in standard
+// JavaScript gives the literal its prototype and no property.
+func isLiteralProto(prop ObjProp) bool {
+	return prop.Kind == ObjPropInit && !prop.Computed && !prop.Shorthand && prop.KeyName == "__proto__"
 }
 
 // maxLiteralFields bounds the values a fused object literal holds on the

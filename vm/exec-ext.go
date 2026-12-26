@@ -465,6 +465,14 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 		}
 	case OpNewTarget:
 		return execContinue
+	case OpSetLiteralProto:
+		proto := v.pop()
+		switch o := v.Heap.Get(v.top().Obj()); proto.Kind {
+		case KindObj:
+			o.Proto = proto.Obj()
+		case KindNull:
+			o.Proto = NoID
+		}
 	case OpPrivate:
 		return v.execPrivate(f, op)
 	case OpDefineClassField:
