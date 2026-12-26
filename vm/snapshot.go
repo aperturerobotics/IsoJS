@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"sync"
 )
 
@@ -28,6 +29,8 @@ const isojsModule = "github.com/aperturerobotics/isojs"
 // encodings, none of which are stable across builds, so a host must start
 // from fresh state (or the matching build) instead of restoring it.
 var ErrSnapshotIncompatible = errors.New("isojs snapshot was written by another isojs build")
+
+var errInvalidSnapshotHeader = errors.New("invalid isojs snapshot header")
 
 // snapshotBuild identifies the running isojs build: the module version and
 // checksum a host pins, or the VCS revision when isojs is the main module.
@@ -391,26 +394,26 @@ func (s *vmSnapshot) checkWeak() error {
 		// Each kind has its own payload and no other object has it.
 		so := &s.Objs[i]
 		if (so.Kind == ObjWeakRef) != (so.WeakRef != nil) {
-			return fmt.Errorf("invalid isojs snapshot: object %d does not match its WeakRef data", i)
+			return errors.New("invalid isojs snapshot: object " + strconv.Itoa(i) + " does not match its WeakRef data")
 		}
 		if (so.Kind == ObjFinalization) != (so.Finalization != nil) {
-			return fmt.Errorf("invalid isojs snapshot: object %d does not match its FinalizationRegistry data", i)
+			return errors.New("invalid isojs snapshot: object " + strconv.Itoa(i) + " does not match its FinalizationRegistry data")
 		}
 
 		// A WeakRef may have lost its target, and a registration may have no
 		// token, but a registration has a target exactly until it is due.
 		if w := so.WeakRef; w != nil && w.Target != NoID && !inHeap(w.Target) {
-			return fmt.Errorf("invalid isojs snapshot: the target of WeakRef %d is out of range", i)
+			return errors.New("invalid isojs snapshot: the target of WeakRef " + strconv.Itoa(i) + " is out of range")
 		}
 		if so.Finalization == nil {
 			continue
 		}
 		for j, c := range so.Finalization.Cells {
 			if !inHeap(c.Target) {
-				return fmt.Errorf("invalid isojs snapshot: target %d of FinalizationRegistry %d is out of range", j, i)
+				return errors.New("invalid isojs snapshot: target " + strconv.Itoa(j) + " of FinalizationRegistry " + strconv.Itoa(i) + " is out of range")
 			}
 			if c.Token != NoID && !inHeap(c.Token) {
-				return fmt.Errorf("invalid isojs snapshot: token %d of FinalizationRegistry %d is out of range", j, i)
+				return errors.New("invalid isojs snapshot: token " + strconv.Itoa(j) + " of FinalizationRegistry " + strconv.Itoa(i) + " is out of range")
 			}
 		}
 		for j, c := range so.Finalization.Ready {
@@ -665,13 +668,17 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 		Objs:          objs,
 	}
 
-	// Write the magic bytes, format version, and build identity, then the
-	// gob encoded snapshot.
-	var buf bytes.Buffer
-	buf.Write(snapshotMagic[:])
-	buf.Write(binary.LittleEndian.AppendUint32(nil, snapshotVersion))
+	// Encode the magic bytes, format version, and build identity length.
 	build := snapshotBuild()
-	buf.Write(binary.LittleEndian.AppendUint16(nil, uint16(len(build))))
+	var hdr [14]byte
+	copy(hdr[:8], snapshotMagic[:])
+	binary.LittleEndian.PutUint32(hdr[8:12], snapshotVersion)
+	binary.LittleEndian.PutUint16(hdr[12:14], uint16(len(build)))
+
+	// Write the header and build identity, then the gob encoded snapshot.
+	var buf bytes.Buffer
+	buf.Grow(len(hdr) + len(build) + 4096)
+	buf.Write(hdr[:])
 	buf.WriteString(build)
 	if err := gob.NewEncoder(&buf).Encode(&snap); err != nil {
 		return nil, fmt.Errorf("encode vm snapshot: %w", err)
@@ -687,7 +694,7 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error {
 	// Reject data that lacks the snapshot magic.
 	if len(data) < 12 || !bytes.Equal(data[:8], snapshotMagic[:]) {
-		return fmt.Errorf("invalid isojs snapshot header")
+		return errInvalidSnapshotHeader
 	}
 
 	// Reject another format version, then another build.
@@ -695,11 +702,12 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 		return fmt.Errorf("%w: format version %d, want %d", ErrSnapshotIncompatible, ver, snapshotVersion)
 	}
 	if len(data) < 14 || len(data) < 14+int(binary.LittleEndian.Uint16(data[12:14])) {
-		return fmt.Errorf("invalid isojs snapshot header")
+		return errInvalidSnapshotHeader
 	}
 	end := 14 + int(binary.LittleEndian.Uint16(data[12:14]))
-	if build := string(data[14:end]); build != snapshotBuild() {
-		return fmt.Errorf("%w: written by %q, running %q", ErrSnapshotIncompatible, build, snapshotBuild())
+	wantBuild := snapshotBuild()
+	if len(data[14:end]) != len(wantBuild) || string(data[14:end]) != wantBuild {
+		return fmt.Errorf("%w: written by %q, running %q", ErrSnapshotIncompatible, string(data[14:end]), wantBuild)
 	}
 
 	// Decode the gob payload that follows the header.
@@ -717,13 +725,14 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 	funcProto := v.Realm.FunctionProto
 	pairs := make(map[int]*bool)
 	for i := range v.Heap.Len() {
-		if o := v.Heap.Get(Id(i)); o.Kind == ObjNative && o.Native() != nil && (o.Native().Fn != nil || o.Native().Host != nil) {
-			n := o.Native()
-			impl := nativeImpl{name: n.Name, fn: n.Fn, host: n.Host, fast: n.Fast, borrows: n.BorrowsArgs}
-			builtinByID[Id(i)] = impl
-			if o.Native().Name != "" {
-				if _, exists := builtinByName[o.Native().Name]; !exists {
-					builtinByName[o.Native().Name] = impl
+		if o := v.Heap.Get(Id(i)); o.Kind == ObjNative {
+			if n := o.Native(); n != nil && (n.Fn != nil || n.Host != nil) {
+				impl := nativeImpl{name: n.Name, fn: n.Fn, host: n.Host, fast: n.Fast, borrows: n.BorrowsArgs}
+				builtinByID[Id(i)] = impl
+				if n.Name != "" {
+					if _, exists := builtinByName[n.Name]; !exists {
+						builtinByName[n.Name] = impl
+					}
 				}
 			}
 		}
@@ -738,7 +747,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 		return err
 	}
 	if len(snap.GlobalKeys) != len(snap.GlobalVals) {
-		return fmt.Errorf("invalid isojs snapshot: %d global names have %d values", len(snap.GlobalKeys), len(snap.GlobalVals))
+		return errors.New("invalid isojs snapshot: " + strconv.Itoa(len(snap.GlobalKeys)) + " global names have " + strconv.Itoa(len(snap.GlobalVals)) + " values")
 	}
 
 	// Mark the program's symbols first, since a symbol's description is not a
@@ -748,7 +757,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 	}
 	for a, sid := range st.AtomStrs {
 		if uint(sid) >= uint(st.Len()) {
-			return fmt.Errorf("invalid isojs snapshot: atom %d is out of range", a)
+			return errors.New("invalid isojs snapshot: atom " + strconv.Itoa(a) + " is out of range")
 		}
 		if !st.IsSymbol(Atom(a)) {
 			text := st.Get(sid)
@@ -758,7 +767,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 	}
 	for _, a := range snap.SharedSymbols {
 		if uint(a) >= uint(len(st.AtomStrs)) {
-			return fmt.Errorf("invalid isojs snapshot: symbol %d is out of range", a)
+			return errors.New("invalid isojs snapshot: symbol " + strconv.FormatUint(uint64(a), 10) + " is out of range")
 		}
 		st.shareSymbol(st.Get(st.AtomStrs[a]), a)
 	}
