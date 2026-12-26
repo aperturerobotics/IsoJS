@@ -2,8 +2,8 @@ package live
 
 import (
 	"errors"
-	"fmt"
 	"slices"
+	"strconv"
 	"time"
 )
 
@@ -36,9 +36,21 @@ func SummarizeLatencies(samples []time.Duration) (LatencyStats, error) {
 	if n == 0 {
 		return LatencyStats{}, ErrNoSamples
 	}
+	if n == 1 {
+		d := samples[0]
+		return LatencyStats{Count: 1, Mean: d, P50: d, P99: d, Max: d}, nil
+	}
 
-	// Sort a private copy so callers retain their original sample order.
-	sorted := slices.Clone(samples)
+	// Sort a private copy, on the stack for up to 64 samples, so callers keep
+	// their original order.
+	var stackBuf [64]time.Duration
+	var sorted []time.Duration
+	if n <= len(stackBuf) {
+		sorted = stackBuf[:n]
+		copy(sorted, samples)
+	} else {
+		sorted = slices.Clone(samples)
+	}
 	slices.Sort(sorted)
 
 	// Accumulate total duration to derive the arithmetic mean.
@@ -58,13 +70,9 @@ func SummarizeLatencies(samples []time.Duration) (LatencyStats, error) {
 
 // FormatReport renders latency statistics in a single summary line.
 func FormatReport(label string, stats LatencyStats) string {
-	return fmt.Sprintf(
-		"%s: mean %v, p50 %v, p99 %v, max %v (%d runs)",
-		label,
-		stats.Mean,
-		stats.P50,
-		stats.P99,
-		stats.Max,
-		stats.Count,
-	)
+	return label + ": mean " + stats.Mean.String() +
+		", p50 " + stats.P50.String() +
+		", p99 " + stats.P99.String() +
+		", max " + stats.Max.String() +
+		" (" + strconv.Itoa(stats.Count) + " runs)"
 }
