@@ -890,14 +890,18 @@ var localStoreKinds = map[Arith]uint8{
 	ArithAdd: LocalOpAdd, ArithSub: LocalOpSub, ArithMul: LocalOpMul, ArithDiv: LocalOpDiv,
 }
 
+// plainLocalExpr returns the symbol and slot of expr when it is a plain,
+// initialized local of the current function, so an instruction may read the
+// slot as its operand. Every fused read of a name asks it first. An imported
+// name is none: it reads through its module's namespace, and its slot is never
+// set.
 func (c *bytecodeCompiler) plainLocalExpr(expr Expr) (symID, uint32, bool) {
-	// Return symbol and slot for a plain, initialized local variable of the current function.
 	id, ok := unwrapParens(expr).(*IdentExpr)
 	if !ok {
 		return 0, 0, false
 	}
 	sid, ok := c.sem.identSym[id]
-	if !ok || c.sem.symbols[sid].fnScope != c.cur().fnScope {
+	if !ok || c.sem.symbols[sid].hasImportNs || c.sem.symbols[sid].fnScope != c.cur().fnScope {
 		return 0, 0, false
 	}
 	st := c.resolveStore(sid)
@@ -2529,7 +2533,7 @@ func (c *bytecodeCompiler) compileDoWhile(w *DoWhileStmt) *CompileError {
 }
 
 // fusedForLoop describes a classic for-loop that runs as OpForLoopLt/Le.
-// The bound is either the non-captured local boundSym or, when boundLit is
+// The bound is either the plain local boundSym or, when boundLit is
 // set, a numeric literal the loop stores once into a hidden local.
 type fusedForLoop struct {
 	idxSym   symID
@@ -2596,7 +2600,7 @@ func (c *bytecodeCompiler) tryFuseNumericForLoop(s *ForStmt) (fusedForLoop, bool
 	}
 
 	// Require test of the form: i < bound or i <= bound, where bound is a
-	// non-captured local or a numeric literal.
+	// plain local or a numeric literal.
 	bin, isBin := unwrapParens(s.Test).(*BinaryExpr)
 	if !isBin || (bin.Op != "<" && bin.Op != "<=") {
 		return fusedForLoop{}, false
@@ -2616,8 +2620,8 @@ func (c *bytecodeCompiler) tryFuseNumericForLoop(s *ForStmt) (fusedForLoop, bool
 	case *NumLit:
 		loop.boundLit = r
 	case *IdentExpr:
-		rSid, found := c.sem.identSym[r]
-		if !found || rSid == initSym || c.sem.symbols[rSid].captured {
+		rSid, _, plain := c.plainLocalExpr(r)
+		if !plain || rSid == initSym {
 			return fusedForLoop{}, false
 		}
 		loop.boundSym = rSid

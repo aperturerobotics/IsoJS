@@ -86,6 +86,38 @@ func TestArithLocalOperandFusions(t *testing.T) {
 	}
 }
 
+// TestImportedNamesDoNotFuse checks that no instruction which reads a local
+// slot takes an imported name, whose value is a property of its module's
+// namespace, while the same source over locals does fuse.
+func TestImportedNamesDoNotFuse(t *testing.T) {
+	for _, tc := range []struct {
+		src  string
+		gone OpCode
+	}{
+		{"[x + y];", OpArithLocals},
+		{"let a = 1; [x + a.b];", OpArithLocalL},
+		{"let a = 1; [a.b < x];", OpArithLocalR},
+		{"let r; r = x * y;", OpLocalStore},
+		{"let r; r = x + 5;", OpLocalStore},
+		{"let r; r = x[y];", OpLocalStore},
+		{"for (let i = 0; i < x; i++) {}", OpForLoopLt},
+		{"for (let i = 0; i <= x; i++) {}", OpForLoopLe},
+	} {
+		for head, want := range map[string]bool{
+			"import { x, y } from './dep.js'; ": false,
+			"let x = [], y = [];              ": true,
+		} {
+			prog, err := CompileESModule(head+tc.src, false, NewStrings())
+			if err != nil {
+				t.Fatalf("%s: %v", head+tc.src, err)
+			}
+			if got := hasOp(prog.Protos[0], tc.gone); got != want {
+				t.Errorf("%s: holds %v = %v, want %v in %+v", head+tc.src, tc.gone, got, want, prog.Protos[0].Code)
+			}
+		}
+	}
+}
+
 func TestConstFoldingEdgeCases(t *testing.T) {
 	// Verify ToInt32 (~), Math.pow (**), unary ops, and unshadowed vs shadowed globals.
 	src := `

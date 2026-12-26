@@ -171,6 +171,70 @@ func TestESModuleImportBindingIsConst(t *testing.T) {
 	}
 }
 
+// TestESModuleImportOperands checks that an operator reads the value of an
+// imported name in each form the compiler can fuse for a local.
+func TestESModuleImportOperands(t *testing.T) {
+	const dep = "export let x = 1, y = 2; export const n = 3, s = 's', big = 5n, xs = [10, 20, 30]; export default 40; export function bump() { x++; }"
+	const head = "import d, { x, y, n, s, big, xs, bump } from './dep.js'; import * as ns from './dep.js'; let r = 0; "
+	for _, c := range []struct{ src, want string }{
+		// Two imported operands.
+		{"r = [x + y, x - y, x * y, x / y, x % y, x ** y].join()", "3,-1,2,0.5,1,1"},
+		{"r = [x & y, x | y, x ^ y, x << y, y >> x, y >>> x].join()", "0,3,3,4,1,1"},
+		{"r = [x < y, x <= y, x > y, x >= y].join()", "true,true,false,false"},
+		{"r = [x == y, x === x, x != y, x !== x].join()", "false,true,true,false"},
+		{"r = [d + y, s + x, big + big, ns.y + x, (x) + (y)].join()", "42,s1,10,3,3"},
+
+		// An imported operand beside a local, a constant or another expression.
+		{"let a = 7; r = [a + x, x - a, a < x, x < a, a === x].join()", "8,-6,false,true,false"},
+		{"r = [x + 1, 1 + x, 5 - x, y % 2, x < 5, 3 * y].join()", "2,2,4,0,true,6"},
+		{"r = [x + xs.length, xs.length - x, x + (y - n)].join()", "4,2,0"},
+		{"r = [-x, +x, ~x, !x, typeof x].join()", "-1,1,-2,false,number"},
+		{"r = [x && y, x || y, x ?? y, x ? y : n].join()", "2,1,1,2"},
+		{"r = [xs[x], xs[x + 1], xs[y - 1]].join()", "20,30,20"},
+
+		// A result stored into a local.
+		{"{ let q; q = x + y; r = q; }", "3"},
+		{"{ let q; q = 5 - x; r = q; }", "4"},
+		{"{ let q; q = xs[y - 1]; r = q; }", "20"},
+		{"{ const q = x * n; r = q; }", "3"},
+		{"{ let q = 10; q += x; q -= y; q *= n; q **= y; r = q; }", "729"},
+
+		// A test.
+		{"if (x < y) r = 1;", "1"},
+		{"r = 5; if (x === y) r = 1;", "5"},
+		{"while (r < n) r++;", "3"},
+		{"for (let i = 0; i < n; i++) r++;", "3"},
+		{"for (let i = 0; i <= n; i++) r++;", "4"},
+		{"let i; for (i = 0; i < (n); i += 1) r++;", "3"},
+
+		// The binding is live, and constant to its importer.
+		{"for (let i = 0; i < x; i++) { r++; if (r < 4) bump(); }", "4"},
+		{"r = x + y; bump(); r += x + y;", "7"},
+		{"try { x++; } catch (e) { r = e.message; }", "Cannot assign to constant 'x'."},
+		{"try { x += y; } catch (e) { r = e.message; }", "Cannot assign to constant 'x'."},
+		{"r = (() => x + y)();", "3"},
+
+		// A loop bound that is a local in its dead zone throws.
+		{"try { for (let i = 0; i < z; i++) r++; } catch (e) { r = e.message; } let z = 3;", "Cannot access 'z' before initialization."},
+	} {
+		s := engine.NewSessionWithConfig(engine.SessionConfig{
+			ModuleResolver: mapResolver(map[string]string{
+				"/dep.js":  dep,
+				"/main.js": head + c.src + "\nr = String(r); export { r };",
+			}),
+		})
+		ns, err := s.ImportModule(context.Background(), "/main.js")
+		if err != nil {
+			t.Errorf("%s: %v", c.src, err)
+			continue
+		}
+		got := s.VM().GetObj(ns.Obj(), s.VM().Atoms.Intern("r"))
+		if got.Kind != vm.KindStr || s.VM().Text(got.Str()) != c.want {
+			t.Errorf("%s = %s, want %q", c.src, s.Format(got), c.want)
+		}
+	}
+}
+
 func TestProxyGetTrap(t *testing.T) {
 	s := engine.NewSessionWithConfig(engine.SessionConfig{
 		DefineGlobalThis: true,
