@@ -43,8 +43,8 @@ type earlyCtx struct {
 	// method, where a misplaced super() is outside a subclass constructor
 	// rather than outside a method.
 	method bool
-	// labels are the enclosing labels within the current function.
-	labels []string
+	// labelBase is the start of the enclosing function labels in earlyChecker.labels.
+	labelBase int
 	// topParams marks the parameters of a non-async arrow at the top
 	// level, where psychoscript renames an escaped await to a name.
 	topParams bool
@@ -73,6 +73,8 @@ type earlyChecker struct {
 	src string
 	// cancel stops the walk once the compile's context ends.
 	cancel *cancelCheck
+	// labels is the active label stack for the depth-first walk.
+	labels []string
 }
 
 // checkEarly returns the first early error in prog that oxc's parser
@@ -80,7 +82,8 @@ type earlyChecker struct {
 // of a program, unless it is a synchronous module, is async.
 func checkEarly(prog *ProgramAST, src string, syncModule bool, cancel *cancelCheck) (parseErr, semErr *CompileError) {
 	// Walk the body from the top level's await context.
-	c := &earlyChecker{src: src, cancel: cancel}
+	var labelBuf [4]string
+	c := earlyChecker{src: src, cancel: cancel, labels: labelBuf[:0]}
 	top := earlyCtx{await: awaitTop}
 	if syncModule {
 		top.await = awaitName
@@ -186,8 +189,8 @@ func (c *earlyChecker) awaitRef(e *IdentExpr, ctx earlyCtx) {
 // fnCtx is the context inside a non-arrow function: new.target and
 // arguments are allowed, super only as a method allows it, await and yield
 // as its kind makes them, and no label crosses in.
-func fnCtx(superProp, superCall, async, gen bool) earlyCtx {
-	ctx := earlyCtx{superProp: superProp, superCall: superCall, gen: gen, method: superProp}
+func (c *earlyChecker) fnCtx(superProp, superCall, async, gen bool) earlyCtx {
+	ctx := earlyCtx{superProp: superProp, superCall: superCall, gen: gen, method: superProp, labelBase: len(c.labels)}
 	if async {
 		ctx.await = awaitAsync
 	}
@@ -227,7 +230,7 @@ func (c *earlyChecker) stmt(st Stmt, ctx earlyCtx) {
 		c.varDecl(s, ctx)
 	case *FuncDecl:
 		c.binding(s.Name, s.NameSpan.Start, ctx)
-		c.function(s.Params, s.Body, fnCtx(false, false, s.Async, s.Generator))
+		c.function(s.Params, s.Body, c.fnCtx(false, false, s.Async, s.Generator))
 	case *ClassDecl:
 		c.binding(s.Name, s.NameSpan.Start, ctx)
 		c.class(s.Super, s.Members, ctx)
@@ -302,17 +305,18 @@ func (c *earlyChecker) labeled(s *LabeledStmt, ctx earlyCtx) {
 	if s.Label == "yield" && ctx.gen {
 		c.failUnexpected(s.Sp.Start + uint32(len(s.Label)))
 	}
-	for _, l := range ctx.labels {
+	for _, l := range c.labels[ctx.labelBase:] {
 		if l == s.Label {
 			c.fail("Label '"+s.Label+"' is already declared", s.Sp.Start)
 			return
 		}
 	}
 
-	// Check the body with this label added to a copy of the enclosing ones.
-	inner := ctx
-	inner.labels = append(append([]string(nil), ctx.labels...), s.Label)
-	c.stmt(s.Body, inner)
+	// Push this label for the body walk and restore on return.
+	saved := len(c.labels)
+	c.labels = append(c.labels, s.Label)
+	c.stmt(s.Body, ctx)
+	c.labels = c.labels[:saved]
 }
 
 // varDecl checks a declaration's bindings and initializers.
@@ -380,11 +384,11 @@ func (c *earlyChecker) class(super Expr, members []ClassMember, ctx earlyCtx) {
 		switch {
 		case m.Method != nil:
 			isCtor := isClassCtor(m)
-			c.function(m.Method.Params, m.Method.Body, fnCtx(true, isCtor && derived, m.Method.Async, m.Method.Generator))
+			c.function(m.Method.Params, m.Method.Body, c.fnCtx(true, isCtor && derived, m.Method.Async, m.Method.Generator))
 		case m.StaticBody != nil:
-			c.stmts(m.StaticBody.Body, earlyCtx{superProp: true, noArguments: "static initialization block", method: ctx.method})
+			c.stmts(m.StaticBody.Body, earlyCtx{superProp: true, noArguments: "static initialization block", method: ctx.method, labelBase: len(c.labels)})
 		case m.Kind == ClassField:
-			c.expr(m.Value, earlyCtx{superProp: true, noArguments: "class field initializer", method: ctx.method})
+			c.expr(m.Value, earlyCtx{superProp: true, noArguments: "class field initializer", method: ctx.method, labelBase: len(c.labels)})
 		}
 	}
 }
@@ -469,10 +473,10 @@ func (c *earlyChecker) object(o *ObjectExpr, ctx earlyCtx) {
 		switch {
 		case pr.Kind == ObjPropGet || pr.Kind == ObjPropSet:
 			if isFn {
-				c.function(fn.Params, fn.Body, fnCtx(true, false, false, false))
+				c.function(fn.Params, fn.Body, c.fnCtx(true, false, false, false))
 			}
 		case pr.Kind == ObjPropMethod && isFn:
-			c.function(fn.Params, fn.Body, fnCtx(true, false, fn.Async, fn.Generator))
+			c.function(fn.Params, fn.Body, c.fnCtx(true, false, fn.Async, fn.Generator))
 		default:
 			c.expr(pr.Value, ctx)
 		}
@@ -539,7 +543,7 @@ func (c *earlyChecker) expr(expr Expr, ctx earlyCtx) {
 		c.expr(e.Callee, ctx)
 		c.exprs(e.Args, ctx)
 	case *FuncExpr:
-		inner := fnCtx(e.Method, false, e.Async, e.Generator)
+		inner := c.fnCtx(e.Method, false, e.Async, e.Generator)
 		if !e.Method {
 			c.binding(e.Name, e.Sp.Start, inner)
 		}
@@ -621,7 +625,7 @@ func (c *earlyChecker) arrow(e *ArrowExpr, ctx earlyCtx) {
 
 	// Walk the body, async if the arrow is.
 	inner := ctx
-	inner.labels, inner.params, inner.topParams = nil, false, false
+	inner.labelBase, inner.params, inner.topParams = len(c.labels), false, false
 	if e.Async {
 		inner.await = awaitAsync
 	}
