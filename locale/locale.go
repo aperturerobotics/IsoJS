@@ -35,6 +35,54 @@ type Tag struct {
 	Variants []string
 }
 
+func toLowerASCII(s string) string {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c >= 'A' && c <= 'Z' {
+			var stack [16]byte
+			var buf []byte
+			if len(s) <= len(stack) {
+				buf = stack[:len(s)]
+			} else {
+				buf = make([]byte, len(s))
+			}
+			copy(buf, s[:i])
+			for j := i; j < len(s); j++ {
+				d := s[j]
+				if d >= 'A' && d <= 'Z' {
+					d += 'a' - 'A'
+				}
+				buf[j] = d
+			}
+			return string(buf)
+		}
+	}
+	return s
+}
+
+func toUpperASCII(s string) string {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c >= 'a' && c <= 'z' {
+			var stack [16]byte
+			var buf []byte
+			if len(s) <= len(stack) {
+				buf = stack[:len(s)]
+			} else {
+				buf = make([]byte, len(s))
+			}
+			copy(buf, s[:i])
+			for j := i; j < len(s); j++ {
+				d := s[j]
+				if d >= 'a' && d <= 'z' {
+					d -= 'a' - 'A'
+				}
+				buf[j] = d
+			}
+			return string(buf)
+		}
+	}
+	return s
+}
+
 // Parse validates and canonicalizes a BCP-47 locale tag string.
 func Parse(input string) (Tag, error) {
 	// Normalize whitespace and reject empty tags early.
@@ -43,42 +91,52 @@ func Parse(input string) (Tag, error) {
 		return Tag{}, ErrInvalidTag
 	}
 
-	// Split subtags on '-' and validate the required primary language subtag.
-	parts := strings.Split(trimmed, "-")
-	lang := strings.ToLower(parts[0])
-	if !isASCIIAlpha(lang) || len(lang) < minLanguageLen || len(lang) > maxLanguageLen {
+	// Read subtags with strings.Cut to avoid allocating a slice.
+	first, rest, more := strings.Cut(trimmed, "-")
+	if len(first) < minLanguageLen || len(first) > maxLanguageLen || !isASCIIAlpha(first) {
 		return Tag{}, ErrInvalidTag
 	}
+	tag := Tag{Language: toLowerASCII(first)}
+	if !more {
+		return tag, nil
+	}
 
-	// Start the tag from its language subtag and parse the remaining subtags from
-	// the second.
-	tag := Tag{Language: lang}
-	idx := 1
-
+	sub, next, hasNext := strings.Cut(rest, "-")
 	// Parse optional 4-letter title-cased script subtag.
-	if idx < len(parts) && len(parts[idx]) == scriptLen && isASCIIAlpha(parts[idx]) {
-		tag.Script = toTitleASCII(parts[idx])
-		idx++
+	if len(sub) == scriptLen && isASCIIAlpha(sub) {
+		tag.Script = toTitleASCII(sub)
+		if !hasNext {
+			return tag, nil
+		}
+		sub, next, hasNext = strings.Cut(next, "-")
 	}
 
 	// Parse optional 2-letter or 3-digit region subtag.
-	if idx < len(parts) && isValidRegion(parts[idx]) {
-		tag.Region = strings.ToUpper(parts[idx])
-		idx++
+	if isValidRegion(sub) {
+		tag.Region = toUpperASCII(sub)
+		if !hasNext {
+			return tag, nil
+		}
+		sub, next, hasNext = strings.Cut(next, "-")
 	}
 
 	// Parse remaining variant subtags, sort them canonically and reject duplicates.
-	for idx < len(parts) {
-		v := strings.ToLower(parts[idx])
+	for {
+		v := toLowerASCII(sub)
 		if !isValidVariant(v) {
 			return Tag{}, ErrInvalidTag
 		}
 		tag.Variants = append(tag.Variants, v)
-		idx++
+		if !hasNext {
+			break
+		}
+		sub, next, hasNext = strings.Cut(next, "-")
 	}
-	slices.Sort(tag.Variants)
-	if len(slices.Compact(tag.Variants)) != len(tag.Variants) {
-		return Tag{}, ErrInvalidTag
+	if len(tag.Variants) > 1 {
+		slices.Sort(tag.Variants)
+		if len(slices.Compact(tag.Variants)) != len(tag.Variants) {
+			return Tag{}, ErrInvalidTag
+		}
 	}
 	return tag, nil
 }
@@ -94,31 +152,73 @@ func Canonicalize(input string) (string, error) {
 
 // String formats the tag in canonical BCP-47 hyphen-separated form.
 func (t Tag) String() string {
-	// Assemble non-empty subtags in canonical BCP-47 order.
-	parts := make([]string, 0, 3+len(t.Variants))
-	if t.Language != "" {
-		parts = append(parts, t.Language)
+	if t.Script == "" && t.Region == "" && len(t.Variants) == 0 {
+		return t.Language
 	}
-	if t.Script != "" {
-		parts = append(parts, t.Script)
+	var stack [32]byte
+	buf := stack[:0]
+	appendSub := func(sub string) {
+		if sub == "" {
+			return
+		}
+		if len(buf) > 0 {
+			buf = append(buf, '-')
+		}
+		buf = append(buf, sub...)
 	}
-	if t.Region != "" {
-		parts = append(parts, t.Region)
+	appendSub(t.Language)
+	appendSub(t.Script)
+	appendSub(t.Region)
+	for _, v := range t.Variants {
+		appendSub(v)
 	}
-	parts = append(parts, t.Variants...)
-	return strings.Join(parts, "-")
+	return string(buf)
 }
 
 // CompareStrings performs a deterministic, case-folded comparison of a and b,
 // breaking case-folded ties by exact code-point order.
 func CompareStrings(a, b string, _ Tag) int {
-	// Compare case-folded strings first for predictable locale collation.
-	la := strings.ToLower(a)
-	lb := strings.ToLower(b)
-	if cmp := strings.Compare(la, lb); cmp != 0 {
-		return cmp
+	// Fast path ASCII strings in one allocation-free pass.
+	n := min(len(a), len(b))
+	exactDiff := 0
+	for i := 0; i < n; i++ {
+		ca, cb := a[i], b[i]
+		if ca >= 0x80 || cb >= 0x80 {
+			la := strings.ToLower(a)
+			lb := strings.ToLower(b)
+			if cmp := strings.Compare(la, lb); cmp != 0 {
+				return cmp
+			}
+			return strings.Compare(a, b)
+		}
+		if exactDiff == 0 && ca != cb {
+			if ca < cb {
+				exactDiff = -1
+			} else {
+				exactDiff = 1
+			}
+		}
+		la, lb := ca, cb
+		if la >= 'A' && la <= 'Z' {
+			la += 'a' - 'A'
+		}
+		if lb >= 'A' && lb <= 'Z' {
+			lb += 'a' - 'A'
+		}
+		if la != lb {
+			if la < lb {
+				return -1
+			}
+			return 1
+		}
 	}
-	return strings.Compare(a, b)
+	if len(a) != len(b) {
+		if len(a) < len(b) {
+			return -1
+		}
+		return 1
+	}
+	return exactDiff
 }
 
 func isASCIIAlpha(s string) bool {
