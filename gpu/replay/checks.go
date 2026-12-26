@@ -1,8 +1,8 @@
 package replay
 
 import (
-	"fmt"
-	"sort"
+	"slices"
+	"strconv"
 
 	"github.com/aperturerobotics/isojs/gpu"
 )
@@ -68,24 +68,43 @@ func (c *Checks) EndFrame() {
 
 // RenderedInto collects the distinct canvas keys that ops render into, reusing dst.
 func (c *Checks) RenderedInto(ops []CheckOp, dst *[]string) {
-	// Collect sorted unique canvas keys targeted by render passes.
-	*dst = (*dst)[:0]
-	seen := make(map[string]struct{})
-	for _, op := range ops {
-		for _, k := range op.Targets {
-			if _, ok := seen[k]; !ok {
-				seen[k] = struct{}{}
-				*dst = append(*dst, k)
+	// Collect sorted unique canvas keys targeted by render passes, using linear
+	// dedup for small canvas counts before switching to a map.
+	out := (*dst)[:0]
+	var seen map[string]struct{}
+	add := func(k string) {
+		if seen != nil {
+			if _, ok := seen[k]; ok {
+				return
 			}
+			seen[k] = struct{}{}
+			out = append(out, k)
+			return
 		}
-		if op.Op == "beginRenderPass" && op.Key != "" {
-			if _, ok := seen[op.Key]; !ok {
-				seen[op.Key] = struct{}{}
-				*dst = append(*dst, op.Key)
+		if slices.Contains(out, k) {
+			return
+		}
+		out = append(out, k)
+		if len(out) >= 8 {
+			seen = make(map[string]struct{}, 16)
+			for _, existing := range out {
+				seen[existing] = struct{}{}
 			}
 		}
 	}
-	sort.Strings(*dst)
+	for i := range ops {
+		op := &ops[i]
+		for _, k := range op.Targets {
+			add(k)
+		}
+		if op.Op == "beginRenderPass" && op.Key != "" {
+			add(op.Key)
+		}
+	}
+	if len(out) > 1 {
+		slices.Sort(out)
+	}
+	*dst = out
 }
 
 // Rendered returns the sorted distinct canvas keys rendered into by ops.
@@ -103,7 +122,7 @@ func (c *Checks) Batch(ops []CheckOp, byteLen int, canvasPresent func(string) bo
 			if op.Op == "createBuffer" && op.Size > gpu.MaxBufferSize {
 				return &checkFailure{
 					kind:    checkFailMessage,
-					message: fmt.Sprintf("buffer size %d exceeds limit %d", op.Size, gpu.MaxBufferSize),
+					message: "buffer size " + strconv.FormatUint(op.Size, 10) + " exceeds limit " + strconv.FormatUint(gpu.MaxBufferSize, 10),
 					count:   i,
 				}
 			}
@@ -129,7 +148,7 @@ func (c *Checks) Batch(ops []CheckOp, byteLen int, canvasPresent func(string) bo
 			if op.Key != "" && !canvasPresent(op.Key) {
 				return &checkFailure{
 					kind:    checkFailMessage,
-					message: fmt.Sprintf("unknown canvas %q", op.Key),
+					message: "unknown canvas " + strconv.Quote(op.Key),
 					count:   i,
 				}
 			}
@@ -141,7 +160,7 @@ func (c *Checks) Batch(ops []CheckOp, byteLen int, canvasPresent func(string) bo
 					}
 					return &checkFailure{
 						kind:    checkFailMessage,
-						message: fmt.Sprintf("no handle %d", op.Handle),
+						message: "no handle " + strconv.FormatUint(uint64(op.Handle), 10),
 						count:   i,
 					}
 				}
