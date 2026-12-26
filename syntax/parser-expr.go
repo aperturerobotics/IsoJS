@@ -1,6 +1,6 @@
 package syntax
 
-import "fmt"
+import "strconv"
 
 func (p *Parser) parseExpr() Expr {
 	// Parse comma-separated sequence expression.
@@ -631,7 +631,7 @@ func (p *Parser) parsePrimaryExpr() Expr {
 		}
 		return &IdentExpr{Name: "import", SymbolID: NoSymbol, Span: tok.Span}
 	default:
-		p.failCur(fmt.Sprintf("Unexpected token %q", p.cur.Raw))
+		p.failCur("Unexpected token " + strconv.Quote(p.cur.Raw))
 		p.next()
 		return nil
 	}
@@ -641,8 +641,8 @@ func (p *Parser) parseTemplateLit() *TemplateLit {
 	// Parse template literal quasis and interpolated expressions.
 	start := p.cur.Span.Start
 	tok := p.next()
-	var quasis []TemplateElem
-	var exprs []Expr
+	quasis := make([]TemplateElem, 0, 2)
+	exprs := make([]Expr, 0, 1)
 
 	// Record the head element of the template.
 	quasis = append(quasis, TemplateElem{
