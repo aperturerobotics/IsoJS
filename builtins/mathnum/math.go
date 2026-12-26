@@ -63,29 +63,29 @@ func Imul(x, y float64) float64 {
 }
 
 func hypotSlice(xs []float64) float64 {
+	// Fast paths for 0, 1, 2, 3 arguments and single-pass scaled FMA sum for 4+.
 	// Infinity takes precedence over NaN per ECMA-262 Math.hypot.
-	for _, x := range xs {
-		if math.IsInf(x, 0) {
-			return math.Inf(1)
-		}
-	}
-	for _, x := range xs {
-		if math.IsNaN(x) {
-			return math.NaN()
-		}
-	}
-
-	// Fast paths for 0, 1, 2, 3 arguments and running scaled FMA sum for 4+.
 	switch len(xs) {
 	case 0:
 		return 0
 	case 1:
-		return math.Abs(xs[0])
+		x := xs[0]
+		if math.IsInf(x, 0) {
+			return math.Inf(1)
+		}
+		return math.Abs(x)
 	case 2:
 		return math.Hypot(xs[0], xs[1])
 	case 3:
-		x, y, z := math.Abs(xs[0]), math.Abs(xs[1]), math.Abs(xs[2])
-		a := math.Max(math.Max(x, y), z)
+		x0, x1, x2 := xs[0], xs[1], xs[2]
+		if math.IsInf(x0, 0) || math.IsInf(x1, 0) || math.IsInf(x2, 0) {
+			return math.Inf(1)
+		}
+		if math.IsNaN(x0) || math.IsNaN(x1) || math.IsNaN(x2) {
+			return math.NaN()
+		}
+		x, y, z := math.Abs(x0), math.Abs(x1), math.Abs(x2)
+		a := max(x, y, z)
 		if a == 0 {
 			return 0
 		}
@@ -93,7 +93,15 @@ func hypotSlice(xs []float64) float64 {
 		return a * math.Sqrt(x*x+y*y+z*z)
 	default:
 		maxVal, sum := 0.0, 0.0
+		hasNaN := false
 		for _, x := range xs {
+			if math.IsInf(x, 0) {
+				return math.Inf(1)
+			}
+			if x != x {
+				hasNaN = true
+				continue
+			}
 			a := math.Abs(x)
 			if maxVal < a {
 				s := maxVal / a
@@ -103,6 +111,9 @@ func hypotSlice(xs []float64) float64 {
 				s := a / maxVal
 				sum = math.FMA(s, s, sum)
 			}
+		}
+		if hasNaN {
+			return math.NaN()
 		}
 		if maxVal == 0 {
 			return 0
