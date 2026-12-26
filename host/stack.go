@@ -2,6 +2,7 @@ package host
 
 import (
 	"math"
+	"strconv"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -59,18 +60,34 @@ func LineColWithOffset(code string, offset, lineOffset uint32) (uint32, uint32) 
 
 	// Count line terminators and the columns since the last one.
 	for i := 0; i < end; {
+		if b := code[i]; b < utf8.RuneSelf {
+			switch b {
+			case '\r':
+				if i+1 < end && code[i+1] == '\n' {
+					// CRLF ends one line; its LF is counted next.
+					column++
+				} else {
+					line++
+					column = 1
+				}
+			case '\n':
+				line++
+				column = 1
+			default:
+				column++
+			}
+			i++
+			continue
+		}
 		r, size := utf8.DecodeRuneInString(code[i:])
 		switch {
-		case r == '\r' && i+1 < end && code[i+1] == '\n':
-			// CRLF ends one line; its LF is counted next.
-			column++
-		case r == '\n' || r == '\r' || r == '\u2028' || r == '\u2029':
+		case r == '\u2028' || r == '\u2029':
 			line++
 			column = 1
-		case r == utf8.RuneError && size <= 1:
-			column++
+		case r >= 0x10000:
+			column += 2
 		default:
-			column += uint32(UTF16Len(code[i : i+size]))
+			column++
 		}
 		i += size
 	}
@@ -357,6 +374,14 @@ func (vm *VM) stackLineAs(offset uint32, name string, named, awaiting bool, sour
 
 // frameLabel cuts name to 200 UTF-16 units and turns line terminators into spaces.
 func frameLabel(name string) string {
+	// Keep a short ASCII name that has no line terminator.
+	if len(name) <= maxFrameNameUnits && !strings.ContainsFunc(name, func(r rune) bool {
+		return r >= utf8.RuneSelf || r == '\r' || r == '\n'
+	}) {
+		return name
+	}
+
+	// Cut the name by UTF-16 units, then replace its line terminators.
 	units := utf16.Encode([]rune(name))
 	if len(units) > maxFrameNameUnits {
 		units = units[:maxFrameNameUnits]
@@ -371,7 +396,7 @@ func frameLabel(name string) string {
 }
 
 // uitoa formats n in decimal.
-func uitoa(n uint32) string { return FormatNumber(float64(n)) }
+func uitoa(n uint32) string { return strconv.FormatUint(uint64(n), 10) }
 
 // errorObj returns id's object when it is an error, else nil.
 func (vm *VM) errorObj(id ID) *Obj {
