@@ -141,6 +141,52 @@ func TestTurnsSharedWithPrograms(t *testing.T) {
 	}
 }
 
+// TestTurnsHostGlobal checks that the host reads a global it defined as programs
+// do once one assigned to it, by its bare name or through globalThis, also from
+// a restored snapshot, and that a value the host sets later replaces both.
+func TestTurnsHostGlobal(t *testing.T) {
+	// Assign to a host global each way and compare both reads.
+	cfg := engine.SessionConfig{Stdout: io.Discard, DefineGlobalThis: true}
+	s := engine.NewSessionWithConfig(cfg)
+	s.SetGlobal("h", vm.NumValue(1))
+	check := func(s *engine.Session, src string, want float64) {
+		t.Helper()
+		if src != "" {
+			evalTurn(s, src)
+		}
+		if got := s.VM().GetGlobal("h"); got.Kind != vm.KindNum || got.Num != want {
+			t.Errorf("after %q the host reads %+v, want %v", src, got, want)
+		}
+		text := vm.FormatNumber(want)
+		checkTurns(t, s, [][2]string{{"[h, globalThis.h].join()", `"` + text + "," + text + `"`}})
+	}
+	check(s, "", 1)
+	check(s, "h = 2", 2)
+	check(s, "globalThis.h = 3", 3)
+	check(s, "const bump = () => { h++ }; bump()", 4)
+
+	// Read the assigned value from a restored session.
+	blob, err := s.SaveSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := engine.NewSessionWithConfig(cfg)
+	if err := restored.RestoreSnapshot(blob); err != nil {
+		t.Fatal(err)
+	}
+	check(restored, "", 4)
+
+	// Define it again from the host.
+	s.SetGlobal("h", vm.NumValue(9))
+	check(s, "", 9)
+
+	// A getter that replaced it runs code, so the host reads no stale value.
+	checkTurns(t, s, [][2]string{{"Object.defineProperty(globalThis, 'h', { get: () => 7 }); h", "7"}})
+	if val, ok := s.VM().LookupGlobal(s.VM().Atoms.Intern("h")); ok {
+		t.Errorf("the host reads %+v for a getter, want unbound", val)
+	}
+}
+
 // TestTurnsCollect checks that the collector keeps what a binding holds after a
 // closure or a later turn wrote it, and frees what a replaced binding held.
 func TestTurnsCollect(t *testing.T) {

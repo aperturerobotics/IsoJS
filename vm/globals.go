@@ -91,21 +91,27 @@ func (v *Vm) bindGlobal(i, at int, kind BindingKind) {
 }
 
 // LookupGlobal returns the global name as programs read it, and whether it is
-// bound: the variable a program bound it to, the value a host defined, or a
-// data property that globalThis alone holds.
+// bound: the variable a program bound it to, globalThis's own property when the
+// VM has a globalThis that holds one, or the value a host defined. A program may
+// have assigned to the property since the host defined it, so it comes before
+// the host's value. A property whose read runs code counts as unbound.
 func (v *Vm) LookupGlobal(name Atom) (Value, bool) {
-	if val, ok := v.GlobalMap[name]; ok {
-		if val.Kind == kindBinding {
-			val = v.Cells[val.ref]
-		}
-		return val, true
+	val, ok := v.GlobalMap[name]
+	if ok && val.Kind == kindBinding {
+		return v.Cells[val.ref], true
 	}
 	if v.GlobalObj != NoID {
-		if p, ok := v.Heap.Get(v.GlobalObj).Props.Get(name); ok && isCachableData(p) {
-			return p.Value, true
+		if p, own := v.Heap.Get(v.GlobalObj).Props.Get(name); own {
+			if isCachableData(p) {
+				return p.Value, true
+			}
+			return UndefValue(), false
 		}
 	}
-	return UndefValue(), false
+	if !ok {
+		return UndefValue(), false
+	}
+	return val, true
 }
 
 // IsGlobalVar reports whether a program's var or function of name is a global
