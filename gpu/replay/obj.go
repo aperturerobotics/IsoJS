@@ -1,9 +1,5 @@
 package replay
 
-import (
-	"fmt"
-)
-
 // Obj wraps a map-typed Arg with typed descriptor field accessors.
 type Obj struct {
 	fields map[string]Arg
@@ -31,7 +27,7 @@ func (o Obj) List(key string) ([]Arg, error) {
 		return nil, nil
 	}
 	if a.Kind != ArgList {
-		return nil, failMsg(fmt.Sprintf("%s must be a list", key))
+		return nil, failMsg(key + " must be a list")
 	}
 	return a.List, nil
 }
@@ -58,7 +54,7 @@ func (o Obj) Str(key string) (string, bool, error) {
 		return "", false, nil
 	}
 	if a.Kind != ArgStr {
-		return "", false, failMsg(fmt.Sprintf("%s must be a string", key))
+		return "", false, failMsg(key + " must be a string")
 	}
 	return a.Str, true, nil
 }
@@ -70,7 +66,7 @@ func (o Obj) Bool(key string, def bool) (bool, error) {
 		return def, nil
 	}
 	if a.Kind != ArgBool {
-		return false, failMsg(fmt.Sprintf("%s must be a boolean", key))
+		return false, failMsg(key + " must be a boolean")
 	}
 	return a.Bool, nil
 }
