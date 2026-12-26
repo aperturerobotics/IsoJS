@@ -280,19 +280,114 @@ func TestESModuleCanceledWhileCompiling(t *testing.T) {
 // largeSource takes seconds to compile.
 var largeSource = strings.Repeat("(() => { const a = [1, 2, 3]; return a.map((x) => x * 2); })();\n", 200000)
 
+// TestESModuleCanceledInDependency checks that ending the context of a run
+// while it compiles or awaits a dependency returns the context's own error, and
+// that the run leaves none of its modules behind for the next one.
+func TestESModuleCanceledInDependency(t *testing.T) {
+	for _, c := range []struct{ name, main, dep string }{
+		{"static compile", "import { x } from './done.js'; import { y } from './dep.js'; export const z = [x, y].join();", largeSource},
+		{"dynamic compile", "import { x } from './done.js'; const { y } = await import('./dep.js'); export const z = [x, y].join();", largeSource},
+		{"await in dependency", "import { x } from './done.js'; const { y } = await import('./dep.js'); export const z = [x, y].join();", "await stall(); export const y = 2;"},
+		{"await beside dependency", "import { x } from './done.js'; import * as dep from './dep.js'; await stall(); export const z = [x, dep.y].join();", "await stall(); export const y = 2;"},
+		{"loop in dependency", "import { x } from './done.js'; import { y } from './dep.js'; export const z = [x, y].join();", "while (true) {}"},
+	} {
+		for _, want := range []error{context.Canceled, context.DeadlineExceeded} {
+			t.Run(c.name+"/"+want.Error(), func(t *testing.T) {
+				// The context ends soon after the dependency is loaded.
+				files := map[string]string{"/main.js": c.main, "/dep.js": c.dep, "/done.js": "export const x = 1;"}
+				ctx, cancel := context.WithCancel(context.Background())
+				if want == context.DeadlineExceeded {
+					ctx, cancel = context.WithTimeout(context.Background(), 60*time.Millisecond)
+				}
+				defer cancel()
+				resolve := mapResolver(files)
+				s := engine.NewSessionWithConfig(engine.SessionConfig{ModuleResolver: func(referrer, specifier string) (engine.ModuleSource, error) {
+					if want == context.Canceled && specifier == "./dep.js" {
+						time.AfterFunc(30*time.Millisecond, cancel)
+					}
+					return resolve(referrer, specifier)
+				}})
+				s.SetGlobal("stall", s.NewAsyncFunc("stall", func(ctx context.Context, _ []any) (any, error) {
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}))
+				if _, err := s.ImportModule(ctx, "/main.js"); !errors.Is(err, want) {
+					t.Fatalf("import = %v, want %v", err, want)
+				}
+
+				// The next import evaluates every module again.
+				files["/dep.js"] = "export const y = 2;"
+				files["/main.js"] = "import { x } from './done.js'; import { y } from './dep.js'; export const z = [x, y].join();"
+				ns, err := s.ImportModule(context.Background(), "/main.js")
+				if err != nil {
+					t.Fatal(err)
+				}
+				z, err := s.VM().Get(ns.Obj(), s.VM().Atoms.Intern("z"))
+				if err != nil || s.Format(z) != `"1,2"` {
+					t.Fatalf("z = %s, %v, want 1,2", s.Format(z), err)
+				}
+			})
+		}
+	}
+}
+
+// TestESModuleCanceledKeepsEarlierModules checks that a canceled import forgets
+// only its own modules, and that a module's own error is still the import's.
+func TestESModuleCanceledKeepsEarlierModules(t *testing.T) {
+	// Load a module that counts its evaluations.
+	files := map[string]string{
+		"/count.js": "count(); export const x = 1;",
+		"/loop.js":  "import './count.js'; while (true) {}",
+		"/throw.js": "import './count.js'; throw new RangeError('own error');",
+	}
+	s := engine.NewSessionWithConfig(engine.SessionConfig{ModuleResolver: mapResolver(files)})
+	count := 0
+	s.SetGlobal("count", s.RegisterNative("count", func(*vm.Vm, vm.Value, []vm.Value) vm.Res {
+		count++
+		return vm.Ok(vm.UndefValue())
+	}))
+	if _, err := s.ImportModule(context.Background(), "/count.js"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Cancel one that imports it, then import it again.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	if _, err := s.ImportModule(ctx, "/loop.js"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("canceled import = %v, want context.DeadlineExceeded", err)
+	}
+	live, stop := context.WithCancel(context.Background())
+	defer stop()
+	if _, err := s.ImportModule(live, "/throw.js"); err == nil || !strings.Contains(err.Error(), "own error") {
+		t.Fatalf("throwing import = %v, want its own error", err)
+	}
+	if count != 1 {
+		t.Errorf("the earlier module ran %d times, want once", count)
+	}
+}
+
 // TestCanceledWhileCompilingSource checks that ending a run's context stops
 // what it compiles at once with the context's own error: a REPL turn, which is
-// parsed twice before it compiles.
+// parsed twice before it compiles, and the body of a dynamic function.
 func TestCanceledWhileCompilingSource(t *testing.T) {
 	for name, run := range map[string]func(context.Context, *engine.Session) error{
 		"EvalContext": func(ctx context.Context, s *engine.Session) error {
 			_, err := s.EvalContext(ctx, largeSource)
 			return err
 		},
+		"Function in EvalContext": func(ctx context.Context, s *engine.Session) error {
+			_, err := s.EvalContext(ctx, "new Function(large)")
+			return err
+		},
+		"Function in ExecuteProgram": func(ctx context.Context, s *engine.Session) error {
+			_, err := s.ExecuteProgram(ctx, "new Function(large);")
+			return err
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			// End the context while the first parse or compile runs.
-			s := engine.NewSessionWithConfig(engine.SessionConfig{})
+			s := engine.NewSessionWithConfig(engine.SessionConfig{AllowDynamicFunction: true})
+			s.SetGlobal("large", engine.GoToVM(s.VM(), largeSource))
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 			defer cancel()
 			start := time.Now()

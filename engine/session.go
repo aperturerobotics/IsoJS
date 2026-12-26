@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"io"
+	"maps"
 
 	"github.com/aperturerobotics/isojs/vm"
 )
@@ -23,6 +24,8 @@ type Session struct {
 	natives        map[string]vm.NativeFn
 	moduleResolver ModuleResolver
 	esmModules     map[string]*esmRecord
+	// esmLoads counts the modules compiled for esmModules.
+	esmLoads uint64
 	// loader caches the modules that require and import returned.
 	loader *moduleLoader
 	// restores counts the snapshots the session was restored from.
@@ -44,6 +47,29 @@ func (s *Session) runContext() context.Context {
 		return context.Background()
 	}
 	return s.activeCtx
+}
+
+// runError returns the error of a run under ctx that failed with err, where
+// loads is esmLoads as the run started. The program sees a canceled import or
+// compile as an exception of its own, which loses the context's error, so a run
+// that fails once ctx has ended fails with ctx's error, unless a limit stopped
+// it. It must run before the interrupt is cleared.
+//
+// A run stopped from outside also leaves none of the modules it compiled in the
+// cache. An importer does not wait for a module that awaits, so even one that
+// finished may hold the namespace of one that never will.
+func (s *Session) runError(ctx context.Context, loads uint64, err error) error {
+	// A run that ended by itself keeps its modules and its error.
+	if err == nil || ctx.Err() == nil && !s.vm.IsInterrupted() && s.vm.Fatal == nil {
+		return err
+	}
+
+	// Forget the run's modules, then name what stopped it.
+	maps.DeleteFunc(s.esmModules, func(_ string, rec *esmRecord) bool { return rec.load > loads })
+	if ctx.Err() != nil && s.vm.Fatal == nil {
+		return ctx.Err()
+	}
+	return err
 }
 
 // SetGlobal defines a named global on the session.

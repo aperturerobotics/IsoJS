@@ -60,6 +60,9 @@ type esmRecord struct {
 	id      string
 	exports vm.Id
 	promise vm.Value // entry promise returned by the async module function
+	// load is Session.esmLoads counting this module, or zero for a namespace
+	// the host built.
+	load uint64
 }
 
 // SetModuleResolver installs or replaces the session's ES module resolver.
@@ -76,7 +79,7 @@ func (s *Session) ImportModule(ctx context.Context, specifier string) (vm.Value,
 	}
 	s.vm.ClearInterrupt()
 	s.vm.StartRun()
-	prevCtx := s.activeCtx
+	prevCtx, loads := s.activeCtx, s.esmLoads
 	s.activeCtx = ctx
 
 	var done chan struct{}
@@ -118,7 +121,7 @@ func (s *Session) ImportModule(ctx context.Context, specifier string) (vm.Value,
 		nsVal = vm.ObjValue(rec.exports)
 	})
 	if err != nil {
-		return vm.UndefValue(), err
+		return vm.UndefValue(), s.runError(ctx, loads, err)
 	}
 	return nsVal, nil
 }
@@ -163,7 +166,8 @@ func (s *Session) loadESModule(referrer, specifier string) (*esmRecord, error) {
 	// Create and register the module namespace object BEFORE compiling/running
 	// so circular imports immediately observe this module's namespace object.
 	exportsID := v.Alloc(vm.NewObj(vm.NoID, vm.ObjOrdinary))
-	rec := &esmRecord{id: id, exports: exportsID, promise: vm.UndefValue()}
+	s.esmLoads++
+	rec := &esmRecord{id: id, exports: exportsID, promise: vm.UndefValue(), load: s.esmLoads}
 	s.esmModules[id] = rec
 
 	entry, cerr, err := loadSource(s.runContext(), v, src.Source, compiler.Options{TypeScript: src.TypeScript, ESModule: true})

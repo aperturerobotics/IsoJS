@@ -243,7 +243,7 @@ func (s *Session) ExecuteProgram(ctx context.Context, source string) (vm.Value, 
 	}
 	s.vm.ClearInterrupt()
 	s.vm.StartRun()
-	prevCtx := s.activeCtx
+	prevCtx, loads := s.activeCtx, s.esmLoads
 	s.activeCtx = ctx
 
 	// Interrupt the VM when ctx ends before the run does.
@@ -281,7 +281,7 @@ func (s *Session) ExecuteProgram(ctx context.Context, source string) (vm.Value, 
 		}
 	})
 	if err != nil {
-		return vm.UndefValue(), err
+		return vm.UndefValue(), s.runError(ctx, loads, err)
 	}
 	return val, nil
 }
@@ -324,7 +324,7 @@ func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, err
 	// Install the context's interrupt watcher while the program runs.
 	s.vm.ClearInterrupt()
 	s.vm.StartRun()
-	prevCtx := s.activeCtx
+	prevCtx, loads := s.activeCtx, s.esmLoads
 	s.activeCtx = ctx
 
 	// Interrupt the VM when ctx ends before the run does.
@@ -358,7 +358,7 @@ func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, err
 	var val vm.Value
 	s.vm.HostSafe(func() { val, err = s.runEntry(ctx, entry) })
 	if err != nil {
-		return vm.UndefValue(), err
+		return vm.UndefValue(), s.runError(ctx, loads, err)
 	}
 
 	// Copy declared names out of the captured scope into globals and return the
