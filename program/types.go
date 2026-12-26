@@ -6,7 +6,6 @@ package program
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 )
@@ -95,17 +94,40 @@ func SuspendedOutcome(suspended Suspended) RunOutcome {
 }
 
 func newRunningSuspendError(running []RunningCall) *SuspendError {
-	// Format active call paths with singular/plural grammar.
-	paths := make([]string, len(running))
+	// Format active call paths with singular/plural grammar in one pass.
+	if len(running) == 1 {
+		return &SuspendError{
+			Message: "The run can't be suspended while " + running[0].Path + " is running.",
+			Running: running,
+		}
+	}
+
+	// Size the message for several paths.
+	const prefix = "The run can't be suspended while "
+	const suffix = " are running."
+	total := len(prefix) + len(suffix)
 	for i, call := range running {
-		paths[i] = call.Path
+		if i > 0 {
+			total += 2
+		}
+		total += len(call.Path)
 	}
-	verb := "are"
-	if len(paths) == 1 {
-		verb = "is"
+
+	// List the paths between the prefix and suffix.
+	var b strings.Builder
+	b.Grow(total)
+	b.WriteString(prefix)
+	for i, call := range running {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(call.Path)
 	}
+	b.WriteString(suffix)
+
+	// Keep the calls with the message.
 	return &SuspendError{
-		Message: fmt.Sprintf("The run can't be suspended while %s %s running.", strings.Join(paths, ", "), verb),
+		Message: b.String(),
 		Running: running,
 	}
 }
