@@ -1,5 +1,7 @@
 package gpu
 
+import "maps"
+
 // SavedStops records all persisted stops for a run's snapshot.
 type SavedStops struct {
 	// All is the stop of every canvas of the run, if an error stopped them all.
@@ -17,10 +19,7 @@ func (s SavedStops) Clone() SavedStops {
 		out.All = &cp
 	}
 	if len(s.Canvases) > 0 {
-		out.Canvases = make(map[string]SavedStop, len(s.Canvases))
-		for k, v := range s.Canvases {
-			out.Canvases[k] = v
-		}
+		out.Canvases = maps.Clone(s.Canvases)
 	}
 	return out
 }
