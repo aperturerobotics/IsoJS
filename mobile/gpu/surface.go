@@ -2,7 +2,7 @@ package gpu
 
 import (
 	"runtime"
-	"sync"
+	"sync/atomic"
 )
 
 // nativeKind says which platform handle a GpuSurface wraps.
@@ -16,10 +16,8 @@ const (
 // GpuSurface holds a native platform surface handle (a CAMetalLayer on Apple
 // platforms or an ANativeWindow on Android) until Close is called.
 type GpuSurface struct {
-	mu       sync.Mutex
 	kind     nativeKind
-	ptr      uintptr
-	closed   bool
+	ptr      atomic.Uintptr
 	onClosed func(uintptr)
 }
 
@@ -36,11 +34,12 @@ func metalLayerForOS(pointer uint64, goos string, release func(uintptr)) (*GpuSu
 	if goos != "darwin" && goos != "ios" {
 		return nil, ClientFailure("a CAMetalLayer exists only on Apple platforms")
 	}
-	return &GpuSurface{
+	s := &GpuSurface{
 		kind:     nativeLayer,
-		ptr:      uintptr(pointer),
 		onClosed: release,
-	}, nil
+	}
+	s.ptr.Store(uintptr(pointer))
+	return s, nil
 }
 
 // AndroidWindow wraps an ANativeWindow pointer on Android.
@@ -56,47 +55,39 @@ func androidWindowForOS(pointer uint64, goos string, release func(uintptr)) (*Gp
 	if goos != "android" {
 		return nil, ClientFailure("an ANativeWindow exists only on Android")
 	}
-	return &GpuSurface{
+	s := &GpuSurface{
 		kind:     nativeWindow,
-		ptr:      uintptr(pointer),
 		onClosed: release,
-	}, nil
+	}
+	s.ptr.Store(uintptr(pointer))
+	return s, nil
 }
 
 // Layer returns the CAMetalLayer pointer if this surface is a Metal layer.
 func (s *GpuSurface) Layer() (uintptr, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed || s.kind != nativeLayer {
+	if s.kind != nativeLayer {
 		return 0, false
 	}
-	return s.ptr, true
+	ptr := s.ptr.Load()
+	return ptr, ptr != 0
 }
 
 // Window returns the ANativeWindow pointer if this surface is an Android window.
 func (s *GpuSurface) Window() (uintptr, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed || s.kind != nativeWindow {
+	if s.kind != nativeWindow {
 		return 0, false
 	}
-	return s.ptr, true
+	ptr := s.ptr.Load()
+	return ptr, ptr != 0
 }
 
 // Close releases the underlying native surface reference once.
 func (s *GpuSurface) Close() {
-	// Mark the surface closed once, taking the pointer to release.
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
+	ptr := s.ptr.Swap(0)
+	if ptr == 0 {
 		return
 	}
-	s.closed = true
-	ptr := s.ptr
-	fn := s.onClosed
-	s.ptr = 0
-	s.mu.Unlock()
-	if fn != nil {
-		fn(ptr)
+	if s.onClosed != nil {
+		s.onClosed(ptr)
 	}
 }
