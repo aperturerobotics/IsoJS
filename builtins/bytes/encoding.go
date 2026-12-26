@@ -406,6 +406,9 @@ func textDecoderDecode(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Va
 	switch opts := vm.Arg(args, 1); opts.Kind {
 	case vm.KindUndef, vm.KindNull:
 	case vm.KindObj:
+		if len(chunk) > 0 && optionLookupMayRunJS(m, opts.Obj(), m.Atoms.Intern("stream")) {
+			chunk = append([]byte(nil), chunk...)
+		}
 		stream = r.flag(m, opts.Obj(), "stream")
 	default:
 		return vm.Undef(), m.ThrowTypeError("TextDecoder.decode expects an options object.")
@@ -417,4 +420,20 @@ func textDecoderDecode(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Va
 		return vm.Undef(), m.ThrowTypeError(err.Error())
 	}
 	return r.result(m, m.StrVal(ExternalText(out)))
+}
+
+// optionLookupMayRunJS reports whether reading key from id may invoke a Proxy
+// trap or getter anywhere on its prototype chain.
+func optionLookupMayRunJS(m *vm.VM, id vm.ID, key vm.Atom) bool {
+	for cur := id; cur != vm.NoID; {
+		o := m.Heap.Get(cur)
+		if o.Proxy() != nil {
+			return true
+		}
+		if p, ok := o.Props.Get(key); ok {
+			return m.Heap.Getter(p) != nil
+		}
+		cur = o.Proto
+	}
+	return false
 }

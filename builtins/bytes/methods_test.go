@@ -341,3 +341,82 @@ func TestTypedArrayHugeFiniteIndices(t *testing.T) {
 		t.Fatalf("lastIndexOf(1, -1e20) = %v, want -1", got)
 	}
 }
+
+func TestTextDecoderDecodeSnapshotsBeforeProxyOrGetterMutation(t *testing.T) {
+	// 1. Proxy get trap mutates bytes[0] from 'A' (65) to 'B' (66) during options.stream lookup.
+	t.Run("proxy_trap", func(t *testing.T) {
+		m := vm.NewDefault()
+		Setup(m)
+		u8Ctor := m.GetGlobal("Uint8Array")
+		arr := invokeMethod(t, m, u8Ctor, "of", vm.NumVal(65))
+		decCtor := m.GetGlobal("TextDecoder")
+		dec, err := m.Construct(decCtor, nil)
+		if err != nil {
+			t.Fatalf("new TextDecoder: %v", err)
+		}
+
+		target := m.Alloc(vm.Obj{Proto: m.Realm.ObjectProto, Kind: vm.ObjPlain})
+		handler := m.Alloc(vm.Obj{Proto: m.Realm.ObjectProto, Kind: vm.ObjPlain})
+		trap := m.NativeFunction("get", 3, func(m *vm.VM, _ vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
+			b, ok := AsBytes(m, arr)
+			if ok {
+				b.Data(m)[0] = 66
+			}
+			return vm.BoolVal(false), nil
+		}, vm.Undef())
+		m.Define(handler, m.Atoms.Intern("get"), trap)
+		proxyID := m.Alloc(vm.Obj{
+			Proto:   m.Realm.ObjectProto,
+			Kind:    vm.ObjProxy,
+			Payload: &vm.ProxyData{Target: target, Handler: handler},
+		})
+
+		got := invokeMethod(t, m, dec, "decode", arr, vm.ObjVal(proxyID))
+		if m.Atoms.Get(got.Str()) != "A" {
+			t.Fatalf("TextDecoder.decode with mutating Proxy opts = %q, want %q", m.Atoms.Get(got.Str()), "A")
+		}
+		if b, _ := AsBytes(m, arr); b.Data(m)[0] != 66 {
+			t.Fatalf("expected Proxy trap to have mutated bytes[0] to 66, got %d", b.Data(m)[0])
+		}
+	})
+
+	// 2. Native getter on opts.stream mutates bytes[0] from 'A' (65) to 'B' (66).
+	t.Run("getter_opts", func(t *testing.T) {
+		m := vm.NewDefault()
+		Setup(m)
+		u8Ctor := m.GetGlobal("Uint8Array")
+		arr := invokeMethod(t, m, u8Ctor, "of", vm.NumVal(65))
+		decCtor := m.GetGlobal("TextDecoder")
+		dec, err := m.Construct(decCtor, nil)
+		if err != nil {
+			t.Fatalf("new TextDecoder: %v", err)
+		}
+
+		optsID := m.Alloc(vm.Obj{Proto: m.Realm.ObjectProto, Kind: vm.ObjPlain})
+		getter := m.NativeFunction("get stream", 0, func(m *vm.VM, _ vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
+			b, ok := AsBytes(m, arr)
+			if ok {
+				b.Data(m)[0] = 66
+			}
+			return vm.BoolVal(false), nil
+		}, vm.Undef())
+		if err := m.DefineOwnProperty(optsID, m.Atoms.Intern("stream"), vm.Descriptor{
+			Get:             getter,
+			HasGet:          true,
+			Enumerable:      true,
+			HasEnumerable:   true,
+			Configurable:    true,
+			HasConfigurable: true,
+		}); err != nil {
+			t.Fatalf("DefineOwnProperty: %v", err)
+		}
+
+		got := invokeMethod(t, m, dec, "decode", arr, vm.ObjVal(optsID))
+		if m.Atoms.Get(got.Str()) != "A" {
+			t.Fatalf("TextDecoder.decode with mutating getter opts = %q, want %q", m.Atoms.Get(got.Str()), "A")
+		}
+		if b, _ := AsBytes(m, arr); b.Data(m)[0] != 66 {
+			t.Fatalf("expected getter to have mutated bytes[0] to 66, got %d", b.Data(m)[0])
+		}
+	})
+}
