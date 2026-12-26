@@ -3,7 +3,6 @@
 package bigint
 
 import (
-	"fmt"
 	"math"
 	"math/big"
 	"strings"
@@ -141,7 +140,7 @@ func BigIntOf(v *vm.VM, val vm.Value) (vm.Value, error) {
 	case vm.KindStr:
 		return stringToBig(v, v.Text(val.Str()))
 	default:
-		return vm.UndefVal(), v.ThrowTypeError(fmt.Sprintf("Cannot convert %s to a BigInt.", v.DescribeValue(val)))
+		return vm.UndefVal(), v.ThrowTypeError("Cannot convert " + v.DescribeValue(val) + " to a BigInt.")
 	}
 }
 
@@ -153,7 +152,7 @@ func stringToBig(v *vm.VM, text string) (vm.Value, error) {
 		if len(head) > 64 {
 			head = head[:64]
 		}
-		return vm.UndefVal(), v.Throw(v.SyntaxError(fmt.Sprintf("Cannot convert %s to a BigInt.", vm.QuoteString(head))))
+		return vm.UndefVal(), v.Throw(v.SyntaxError("Cannot convert " + vm.QuoteString(head) + " to a BigInt."))
 	}
 	body := strings.TrimPrefix(strings.TrimPrefix(trimmed, "+"), "-")
 	decimal := len(body) > 0 && isDecDigit(body[0]) && (len(body) < 2 || body[0] != '0' || isDecDigit(body[1]))
@@ -217,7 +216,7 @@ func bigintCall(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, er
 			bi, _ := new(big.Float).SetFloat64(n).Int(nil)
 			return BigVal(v, bi), nil
 		}
-		return vm.UndefVal(), v.ThrowRangeError(fmt.Sprintf("The number %s cannot be converted to a BigInt because it is not an integer.", vm.NumToString(n)))
+		return vm.UndefVal(), v.ThrowRangeError("The number " + vm.NumToString(n) + " cannot be converted to a BigInt because it is not an integer.")
 	})
 }
 
@@ -298,7 +297,7 @@ func thisBig(v *vm.VM, this vm.Value, name string) (*big.Int, error) {
 	if this = v.Unwrap(this); this.Kind == vm.KindBig {
 		return bigOf(v, this), nil
 	}
-	return nil, v.ThrowTypeError(fmt.Sprintf("BigInt.prototype.%s requires that 'this' be a BigInt.", name))
+	return nil, v.ThrowTypeError("BigInt.prototype." + name + " requires that 'this' be a BigInt.")
 }
 
 // toLocaleString formats the receiver's digits as Intl.NumberFormat does for
