@@ -1,7 +1,7 @@
 package mobile
 
 import (
-	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -111,7 +111,7 @@ func checkOutputLimit(length int, what string, options *RunOptions) *IsoJSError 
 	if options.MaxOutputBytes != nil && uint64(length) > *options.MaxOutputBytes {
 		return &IsoJSError{
 			Kind:           ErrorOutputTooLarge,
-			ReasonText:     fmt.Sprintf("the result is %d bytes %s, over the limit of %d", length, what, *options.MaxOutputBytes),
+			ReasonText:     "the result is " + strconv.Itoa(length) + " bytes " + what + ", over the limit of " + strconv.FormatUint(*options.MaxOutputBytes, 10),
 			MaxOutputBytes: *options.MaxOutputBytes,
 		}
 	}
@@ -124,13 +124,13 @@ func parseObject(text string, what string) ([]core.HostField, *IsoJSError) {
 	if err != nil {
 		return nil, &IsoJSError{
 			Kind:       ErrorInvalidInput,
-			ReasonText: fmt.Sprintf("%s isn't JSON: %v", what, err),
+			ReasonText: what + " isn't JSON: " + err.Error(),
 		}
 	}
 	if val.Kind != core.KindObject {
 		return nil, &IsoJSError{
 			Kind:       ErrorInvalidInput,
-			ReasonText: fmt.Sprintf("%s must be a JSON object", what),
+			ReasonText: what + " must be a JSON object",
 		}
 	}
 	return val.Object, nil
@@ -318,7 +318,7 @@ func newTextSlot(inputJSON string, options *RunOptions) (*slot, *IsoJSError) {
 	if err != nil {
 		return nil, &IsoJSError{
 			Kind:       ErrorInvalidInput,
-			ReasonText: fmt.Sprintf("the input isn't JSON: %v", err),
+			ReasonText: "the input isn't JSON: " + err.Error(),
 		}
 	}
 	return &slot{
