@@ -40,8 +40,29 @@ func unitAt(s string, i float64) (uint16, bool) {
 
 // indexUnits returns the first index at or after from where n occurs in h, or -1.
 func indexUnits(h, n []uint16, from int) int {
-	for i := from; i+len(n) <= len(h); i++ {
-		if slices.Equal(h[i:i+len(n)], n) {
+	nLen := len(n)
+	if nLen == 0 {
+		if from <= len(h) {
+			return from
+		}
+		return -1
+	}
+	last := len(h) - nLen
+	if from > last {
+		return -1
+	}
+	n0 := n[0]
+	if nLen == 1 {
+		for i := from; i <= last; i++ {
+			if h[i] == n0 {
+				return i
+			}
+		}
+		return -1
+	}
+	rest := n[1:]
+	for i := from; i <= last; i++ {
+		if h[i] == n0 && slices.Equal(h[i+1:i+nLen], rest) {
 			return i
 		}
 	}
@@ -59,11 +80,15 @@ func splitUnits(h, n []uint16, limit int) []string {
 	// Scan for the separator, cutting a piece at each occurrence until there are
 	// limit pieces, and keep the rest as the last piece when there is room.
 	var pieces []string
+	nLen := len(n)
+	n0 := n[0]
+	rest := n[1:]
+	last := len(h) - nLen
 	start, i := 0, 0
-	for len(pieces) < limit && i+len(n) <= len(h) {
-		if slices.Equal(h[i:i+len(n)], n) {
+	for len(pieces) < limit && i <= last {
+		if h[i] == n0 && slices.Equal(h[i+1:i+nLen], rest) {
 			pieces = append(pieces, fromUnits(h[start:i]))
-			i += len(n)
+			i += nLen
 			start = i
 		} else {
 			i++
