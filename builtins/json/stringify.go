@@ -1,7 +1,6 @@
 package json
 
 import (
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -62,6 +61,8 @@ type walk struct {
 	v *jsvm.Vm
 	// opts are the call's options.
 	opts options
+	// indentBuf caches repeated copies of opts.indent across nested objects.
+	indentBuf string
 	// general marks the general walk, which runs program code.
 	general bool
 	// restart is set on the plain walk when the general walk must run instead.
@@ -248,7 +249,7 @@ func (w *walker) prepare(holder jsvm.Value, key memberKey, val jsvm.Value) (jsvm
 		limit = walkDepth
 	}
 	if len(w.stack) > limit {
-		return val, false, w.v.ThrowRangeError(fmt.Sprintf("Value exceeds the maximum depth of %d.", limit))
+		return val, false, w.v.ThrowRangeError("Value exceeds the maximum depth of " + strconv.Itoa(limit) + ".")
 	}
 
 	// A promise is a missing await, refused before toJSON and the replacer
@@ -602,9 +603,14 @@ func (w *walker) writeObj(id jsvm.Id) error {
 	// Without an indent both gaps are empty, the usual case, so build them
 	// only when one is set.
 	var gap, inner string
-	if w.opts.indent != "" {
-		gap = strings.Repeat(w.opts.indent, len(w.stack)-1)
-		inner = gap + w.opts.indent
+	if unit := len(w.opts.indent); unit > 0 {
+		depth := len(w.stack)
+		need := depth * unit
+		if len(w.indentBuf) < need {
+			w.indentBuf = strings.Repeat(w.opts.indent, depth)
+		}
+		gap = w.indentBuf[:need-unit]
+		inner = w.indentBuf[:need]
 	}
 
 	// A Proxy is written as the record its traps give.
