@@ -2,10 +2,10 @@ package compiler
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"math/big"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -54,7 +54,7 @@ func CheckSourceSize(source string, maxBytes int) *CompileError {
 	}
 	return &CompileError{
 		Kind:    DiagnosticParseError,
-		Message: fmt.Sprintf("Program is larger than %d bytes.", maxBytes),
+		Message: "Program is larger than " + strconv.Itoa(maxBytes) + " bytes.",
 	}
 }
 
@@ -726,7 +726,7 @@ func fuseArithStore(f *fnState, i int) bool {
 		}
 		f.code[i] = Op{Code: OpArithSetLocal, Arith: ar.Arith, A: ar.A}
 	case OpArithLocals:
-		kind, ok := localStoreKinds[ar.Arith]
+		kind, ok := localStoreKind(ar.Arith)
 		if !ok || ar.A > math.MaxUint8 || ar.B > math.MaxUint8 || set.A > math.MaxUint8 {
 			return false
 		}
@@ -884,10 +884,20 @@ func jumpWithTarget(c OpCode) bool {
 	return false
 }
 
-// localStoreKinds maps the arithmetic kinds LocalStore computes from two
-// locals to its operation flags.
-var localStoreKinds = map[Arith]uint8{
-	ArithAdd: LocalOpAdd, ArithSub: LocalOpSub, ArithMul: LocalOpMul, ArithDiv: LocalOpDiv,
+// localStoreKind returns the LocalStore operation flag for arithmetic kind k.
+func localStoreKind(k Arith) (uint8, bool) {
+	switch k {
+	case ArithAdd:
+		return LocalOpAdd, true
+	case ArithSub:
+		return LocalOpSub, true
+	case ArithMul:
+		return LocalOpMul, true
+	case ArithDiv:
+		return LocalOpDiv, true
+	default:
+		return 0, false
+	}
 }
 
 // plainLocalExpr returns the symbol and slot of expr when it is a plain,

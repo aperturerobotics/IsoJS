@@ -1160,7 +1160,7 @@ func hasLocalArith(f *FuncProto, op OpCode) bool {
 	if !ok {
 		return false
 	}
-	kind, storable := localStoreKinds[arith]
+	kind, storable := localStoreKind(arith)
 	for _, o := range f.Code {
 		switch {
 		case (o.Code == OpArithLocals || o.Code == OpArithSetLocal) && o.Arith == arith:
