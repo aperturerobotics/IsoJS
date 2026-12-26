@@ -266,7 +266,7 @@ func (l *Lexer) scanIdent(start int, lineBreak bool) Token {
 	}
 	kind := TokIdent
 	if !escaped {
-		if kw, ok := keywords[val]; ok {
+		if kw, ok := lookupKeyword(val); ok {
 			kind = kw
 		}
 	}
@@ -374,9 +374,39 @@ func (l *Lexer) scanDigits(pred func(byte) bool) {
 }
 
 func (l *Lexer) scanString(start int, quote byte, lineBreak bool) Token {
-	// Scan single- or double-quoted string literal, decoding escape sequences.
+	// Fast path plain strings without escape sequences so Value slices l.src directly.
 	l.pos++ // skip opening quote
+	contentStart := l.pos
+	for l.pos < len(l.src) {
+		ch := l.src[l.pos]
+		if ch == quote {
+			val := l.src[contentStart:l.pos]
+			l.pos++
+			return Token{
+				Kind:      TokString,
+				Span:      Span{Start: uint32(start), End: uint32(l.pos)},
+				Raw:       l.src[start:l.pos],
+				Value:     val,
+				LineBreak: lineBreak,
+			}
+		}
+		if ch == '\n' || ch == '\r' {
+			l.setErr("Unterminated string constant", start)
+			return Token{Kind: TokIllegal, Span: Span{Start: uint32(start), End: uint32(l.pos)}, LineBreak: lineBreak}
+		}
+		if ch == '\\' {
+			break
+		}
+		l.pos++
+	}
+	if l.pos >= len(l.src) {
+		l.setErr("Unterminated string constant", start)
+		return Token{Kind: TokIllegal, Span: Span{Start: uint32(start), End: uint32(l.pos)}, LineBreak: lineBreak}
+	}
+
+	// Decode escaped string into a builder seeded with the unescaped prefix.
 	var sb strings.Builder
+	sb.WriteString(l.src[contentStart:l.pos])
 	for l.pos < len(l.src) {
 		ch := l.src[l.pos]
 		if ch == quote {
@@ -409,7 +439,53 @@ func (l *Lexer) scanTemplate(start int, isHead bool, lineBreak bool) Token {
 	if isHead {
 		l.pos++ // skip opening backtick
 	}
+	// Fast path plain template segments without escapes or CR normalization.
+	contentStart := l.pos
+	for l.pos < len(l.src) {
+		ch := l.src[l.pos]
+		if ch == 0x60 {
+			val := l.src[contentStart:l.pos]
+			l.pos++
+			kind := TokTemplateTail
+			if isHead {
+				kind = TokNoSubTemplate
+			}
+			return Token{
+				Kind:      kind,
+				Span:      Span{Start: uint32(start), End: uint32(l.pos)},
+				Raw:       l.src[start:l.pos],
+				Value:     val,
+				RawValue:  val,
+				LineBreak: lineBreak,
+			}
+		}
+		if ch == '$' && l.pos+1 < len(l.src) && l.src[l.pos+1] == '{' {
+			val := l.src[contentStart:l.pos]
+			l.pos += 2
+			kind := TokTemplateMid
+			if isHead {
+				kind = TokTemplateHead
+			}
+			return Token{
+				Kind:      kind,
+				Span:      Span{Start: uint32(start), End: uint32(l.pos)},
+				Raw:       l.src[start:l.pos],
+				Value:     val,
+				RawValue:  val,
+				LineBreak: lineBreak,
+			}
+		}
+		if ch == '\r' || ch == '\\' {
+			break
+		}
+		l.pos++
+	}
 	var cooked, raw strings.Builder
+	if l.pos > contentStart {
+		prefix := l.src[contentStart:l.pos]
+		cooked.WriteString(prefix)
+		raw.WriteString(prefix)
+	}
 	invalidEscape := false
 	for l.pos < len(l.src) {
 		ch := l.src[l.pos]

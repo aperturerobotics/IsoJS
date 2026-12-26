@@ -262,46 +262,92 @@ type Token struct {
 	HasOctal bool
 }
 
-var keywords = map[string]TokenKind{
-	"await":      TokAwait,
-	"break":      TokBreak,
-	"case":       TokCase,
-	"catch":      TokCatch,
-	"class":      TokClass,
-	"const":      TokConst,
-	"continue":   TokContinue,
-	"debugger":   TokDebugger,
-	"default":    TokDefault,
-	"delete":     TokDelete,
-	"do":         TokDo,
-	"else":       TokElse,
-	"enum":       TokEnum,
-	"export":     TokExport,
-	"extends":    TokExtends,
-	"false":      TokFalse,
-	"finally":    TokFinally,
-	"for":        TokFor,
-	"function":   TokFunction,
-	"if":         TokIf,
-	"import":     TokImport,
-	"in":         TokIn,
-	"instanceof": TokInstanceof,
-	"let":        TokLet,
-	"new":        TokNew,
-	"null":       TokNull,
-	"return":     TokReturn,
-	"super":      TokSuper,
-	"switch":     TokSwitch,
-	"this":       TokThis,
-	"throw":      TokThrow,
-	"true":       TokTrue,
-	"try":        TokTry,
-	"typeof":     TokTypeof,
-	"var":        TokVar,
-	"void":       TokVoid,
-	"while":      TokWhile,
-	"with":       TokWith,
-	"yield":      TokYield,
+func lookupKeyword(s string) (TokenKind, bool) {
+	if len(s) < 2 || len(s) > 10 {
+		return TokIdent, false
+	}
+	switch s {
+	case "await":
+		return TokAwait, true
+	case "break":
+		return TokBreak, true
+	case "case":
+		return TokCase, true
+	case "catch":
+		return TokCatch, true
+	case "class":
+		return TokClass, true
+	case "const":
+		return TokConst, true
+	case "continue":
+		return TokContinue, true
+	case "debugger":
+		return TokDebugger, true
+	case "default":
+		return TokDefault, true
+	case "delete":
+		return TokDelete, true
+	case "do":
+		return TokDo, true
+	case "else":
+		return TokElse, true
+	case "enum":
+		return TokEnum, true
+	case "export":
+		return TokExport, true
+	case "extends":
+		return TokExtends, true
+	case "false":
+		return TokFalse, true
+	case "finally":
+		return TokFinally, true
+	case "for":
+		return TokFor, true
+	case "function":
+		return TokFunction, true
+	case "if":
+		return TokIf, true
+	case "import":
+		return TokImport, true
+	case "in":
+		return TokIn, true
+	case "instanceof":
+		return TokInstanceof, true
+	case "let":
+		return TokLet, true
+	case "new":
+		return TokNew, true
+	case "null":
+		return TokNull, true
+	case "return":
+		return TokReturn, true
+	case "super":
+		return TokSuper, true
+	case "switch":
+		return TokSwitch, true
+	case "this":
+		return TokThis, true
+	case "throw":
+		return TokThrow, true
+	case "true":
+		return TokTrue, true
+	case "try":
+		return TokTry, true
+	case "typeof":
+		return TokTypeof, true
+	case "var":
+		return TokVar, true
+	case "void":
+		return TokVoid, true
+	case "while":
+		return TokWhile, true
+	case "with":
+		return TokWith, true
+	case "yield":
+		return TokYield, true
+	default:
+		return TokIdent, false
+	}
 }
 
 // IsKeyword reports whether k is a JavaScript keyword token.
