@@ -1,28 +1,26 @@
 package providers
 
 import (
-	"sync"
+	"sync/atomic"
 )
 
 // SeededRandom is a deterministic, goroutine-safe pseudo-random number
 // generator using SplitMix64.
 type SeededRandom struct {
-	mu    sync.Mutex
-	state uint64
+	state atomic.Uint64
 }
 
 // NewSeededRandom creates a deterministic generator initialized with seed.
 func NewSeededRandom(seed uint64) *SeededRandom {
-	return &SeededRandom{state: seed}
+	r := &SeededRandom{}
+	r.state.Store(seed)
+	return r
 }
 
 // NextUint64 advances the generator and returns the next 64-bit unsigned value.
 func (r *SeededRandom) NextUint64() uint64 {
-	// Advance the internal state and apply SplitMix64 bit-mixing.
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.state += splitMixIncrement
-	z := r.state
+	// Advance the internal state atomically and apply SplitMix64 bit-mixing.
+	z := r.state.Add(splitMixIncrement)
 	z = (z ^ (z >> splitMixShift1)) * splitMixMul1
 	z = (z ^ (z >> splitMixShift2)) * splitMixMul2
 	return z ^ (z >> splitMixShift3)
