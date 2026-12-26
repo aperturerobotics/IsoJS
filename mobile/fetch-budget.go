@@ -1,9 +1,14 @@
 package mobile
 
 import (
-	"fmt"
+	"strconv"
 	"sync"
 	"time"
+)
+
+var (
+	maxInFlightMsg  = "at most " + strconv.Itoa(MaxInFlight) + " requests in flight"
+	maxPerSecondMsg = "at most " + strconv.Itoa(MaxPerSecond) + " requests a second"
 )
 
 // FetchBudget enforces per-run concurrency and per-second rate limits for fetch requests.
@@ -26,9 +31,11 @@ func (b *FetchBudget) Admit() *FetchRejection {
 	defer b.mu.Unlock()
 
 	// Evict timestamps older than one second from the sliding window.
-	now := time.Now()
+	var now time.Time
 	if b.now != nil {
 		now = b.now()
+	} else {
+		now = time.Now()
 	}
 	cutoff := now.Add(-time.Second)
 	drop := 0
@@ -41,10 +48,10 @@ func (b *FetchBudget) Admit() *FetchRejection {
 
 	// Enforce in-flight and per-second caps.
 	if b.inFlight >= MaxInFlight {
-		return RateLimitedRejection(fmt.Sprintf("at most %d requests in flight", MaxInFlight))
+		return RateLimitedRejection(maxInFlightMsg)
 	}
 	if len(b.recent) >= MaxPerSecond {
-		return RateLimitedRejection(fmt.Sprintf("at most %d requests a second", MaxPerSecond))
+		return RateLimitedRejection(maxPerSecondMsg)
 	}
 	b.inFlight++
 	b.recent = append(b.recent, now)
