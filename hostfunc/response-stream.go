@@ -3,7 +3,6 @@ package hostfunc
 import (
 	"math"
 	"slices"
-	"strings"
 	"sync"
 
 	psstrings "github.com/aperturerobotics/isojs/strings"
@@ -406,7 +405,10 @@ func consumed(kind consumeKind, buf []byte) HostResult {
 // decodeBody decodes a body as Response.text does: bad sequences replaced
 // and a leading byte order mark dropped.
 func decodeBody(buf []byte) string {
-	return strings.TrimPrefix(psstrings.LossyUTF8(buf), "\ufeff")
+	if len(buf) >= 3 && buf[0] == 0xEF && buf[1] == 0xBB && buf[2] == 0xBF {
+		buf = buf[3:]
+	}
+	return psstrings.LossyUTF8(buf)
 }
 
 // streamCall is a call on a stream: its task polls the stream's pump.
