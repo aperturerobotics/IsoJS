@@ -1,7 +1,13 @@
 package gpu
 
 import (
+	"errors"
 	"fmt"
+)
+
+var (
+	errSurfaceLost               = errors.New("the surface was lost")
+	errSurfaceTextureUnavailable = errors.New("the surface's texture can't be had")
 )
 
 // Attached binds a GpuSurface to a target pixel size and lazily creates and
@@ -91,12 +97,12 @@ func (a *Attached) tryPresent(frame *Frame, blit *Blit) (Shown, error) {
 		return ShownOutdated, nil
 	case SurfaceLost:
 		a.made = nil
-		return ShownHidden, fmt.Errorf("the surface was lost")
+		return ShownHidden, errSurfaceLost
 	case SurfaceValidation:
 		if dev.Device.IsLost() {
 			return ShownHidden, nil
 		}
-		return ShownHidden, fmt.Errorf("the surface's texture can't be had")
+		return ShownHidden, errSurfaceTextureUnavailable
 	}
 
 	// Fast-path direct copy when size, format, and usage match; otherwise blit.
