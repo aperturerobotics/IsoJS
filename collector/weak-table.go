@@ -1,5 +1,7 @@
 package collector
 
+import "maps"
+
 // WeakTable stores ephemeron entries for WeakMap and WeakSet objects.
 type WeakTable struct {
 	// Entries holds the entries in insertion order.
@@ -73,16 +75,16 @@ func (w *WeakTable) Clone() *WeakTable {
 	if w == nil {
 		return nil
 	}
-	cp := &WeakTable{
+	idx := maps.Clone(w.index)
+	if idx == nil {
+		idx = make(map[Id]int)
+	}
+	return &WeakTable{
 		Entries: append([]WeakEntry(nil), w.Entries...),
 		Live:    w.Live,
 		nextPos: w.nextPos,
-		index:   make(map[Id]int, len(w.index)),
+		index:   idx,
 	}
-	for k, v := range w.index {
-		cp.index[k] = v
-	}
-	return cp
 }
 
 // findPos returns the first slice index with Pos >= pos using binary search.
