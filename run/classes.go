@@ -76,7 +76,7 @@ func (vm *VM) ClassCallError(id ID) Value {
 	} else {
 		name = vm.QuietString(v)
 	}
-	return vm.TypeError(fmt.Sprintf("Class constructor %s cannot be invoked without 'new'", name))
+	return vm.TypeError("Class constructor " + name + " cannot be invoked without 'new'")
 }
 
 // ConstructClass executes new C(...) or super(...) for newTarget, pushing the constructor frame
@@ -668,9 +668,9 @@ func (vm *VM) ClassShown(id ID) string {
 		parent = vm.ownName(*p)
 	}
 	if parent == "" {
-		return fmt.Sprintf("[class %s]", name)
+		return "[class " + name + "]"
 	}
-	return fmt.Sprintf("[class %s extends %s]", name, parent)
+	return "[class " + name + " extends " + parent + "]"
 }
 
 // InstanceClassName returns the class name for an instance from its prototype's own constructor,
