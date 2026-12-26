@@ -17,53 +17,47 @@ func plainMemberTarget(target Expr) (*MemberExpr, bool) {
 // emitMemberBase evaluates member m's object and, for a computed member, its
 // key, which OpWriteKey checks against the object and converts to a property
 // key once, as psychoscript's assignment and update do: obj, or obj key. A
-// private name is a key already.
+// private member's name is an operand of its instructions, and so is a this
+// they read themselves, which leaves nothing on the stack.
 // A nullish object fails here, naming the unconverted key, before anything
 // on the right runs.
 func (c *bytecodeCompiler) emitMemberBase(m *MemberExpr) *CompileError {
 	// Evaluate the object, then the computed key.
+	priv, privErr := c.privateMember(m)
+	if privErr == nil && c.privateOnThis(m) {
+		return nil
+	}
 	if err := c.compileExpr(m.Object); err != nil {
 		return err
 	}
-	if !m.Computed {
-		return nil
+	if priv || !m.Computed {
+		return privErr
 	}
 	if err := c.compileExpr(m.Property); err != nil {
 		return err
-	}
-	if _, priv := m.Property.(*PrivateNameExpr); priv {
-		return nil
 	}
 	c.pos = m.Sp.Start
 	c.emitMember(Op{Code: OpWriteKey}, m.Object, m.Property)
 	return nil
 }
 
-// emitElemRead reads computed or private member m: obj key -> value.
-func (c *bytecodeCompiler) emitElemRead(m *MemberExpr) {
-	op := Op{Code: OpGetElem}
-	if _, priv := m.Property.(*PrivateNameExpr); priv {
-		op = Op{Code: OpPrivate, Flags: PrivateGet}
-	}
-	c.emitMember(op, m.Object, m.Property)
-}
-
-// emitElemWrite stores to computed or private member m: obj key value -> value.
-func (c *bytecodeCompiler) emitElemWrite(m *MemberExpr) {
-	op := Op{Code: OpSetElem}
-	if _, priv := m.Property.(*PrivateNameExpr); priv {
-		op = Op{Code: OpPrivate, Flags: PrivateSet}
-	}
-	c.emitMember(op, m.Object, m.Property)
-}
-
 // emitMemberRead duplicates the base emitMemberBase left and reads the member
 // through it: obj [key] -> obj [key] value.
 func (c *bytecodeCompiler) emitMemberRead(m *MemberExpr) {
+	// A private read of the frame's own this needs no base.
 	c.pos = m.Sp.Start
+	if c.privateOnThis(m) {
+		c.emitPrivate(PrivateGet, m, PrivateThis)
+		return
+	}
+	if _, priv := m.Property.(*PrivateNameExpr); priv {
+		c.emit(Op{Code: OpDup})
+		c.emitPrivate(PrivateGet, m, 0)
+		return
+	}
 	if m.Computed {
 		c.emit(Op{Code: OpDup2})
-		c.emitElemRead(m)
+		c.emitMember(Op{Code: OpGetElem}, m.Object, m.Property)
 		return
 	}
 	c.emit(Op{Code: OpDup})
@@ -73,9 +67,18 @@ func (c *bytecodeCompiler) emitMemberRead(m *MemberExpr) {
 // emitMemberWrite stores the top into the member through the base below it,
 // leaving the stored value: obj [key] value -> value.
 func (c *bytecodeCompiler) emitMemberWrite(m *MemberExpr) {
+	// A private write to the frame's own this needs no base.
 	c.pos = m.Sp.Start
+	if c.privateOnThis(m) {
+		c.emitPrivate(PrivateSet, m, PrivateThis)
+		return
+	}
+	if _, priv := m.Property.(*PrivateNameExpr); priv {
+		c.emitPrivate(PrivateSet, m, 0)
+		return
+	}
 	if m.Computed {
-		c.emitElemWrite(m)
+		c.emitMember(Op{Code: OpSetElem}, m.Object, m.Property)
 		return
 	}
 	c.emitMember(Op{Code: OpSetProp, A: uint32(c.atom(m.Property.(*IdentExpr).Name))}, m.Object, nil)
@@ -83,7 +86,10 @@ func (c *bytecodeCompiler) emitMemberWrite(m *MemberExpr) {
 
 // emitMemberDropBase discards the base under the top: obj [key] value -> value.
 func (c *bytecodeCompiler) emitMemberDropBase(m *MemberExpr) {
-	if m.Computed {
+	if c.privateOnThis(m) {
+		return
+	}
+	if _, priv := m.Property.(*PrivateNameExpr); m.Computed && !priv {
 		c.emit(Op{Code: OpRot3})
 		c.emit(Op{Code: OpPop})
 		c.emit(Op{Code: OpPop})

@@ -229,8 +229,7 @@ func (c *bytecodeCompiler) compileClassElement(m *ClassMember) *CompileError {
 	}
 	c.emit(Op{Code: OpClosure, A: fnIdx})
 	if m.Private {
-		c.emitGetSym(c.sem.nodeSym[m])
-		c.emit(Op{Code: OpPrivate, Flags: PrivateMethod, B: uint32(flags)})
+		c.emit(c.privateOp(PrivateMethod, c.sem.nodeSym[m], uint32(flags)))
 		return nil
 	}
 	c.emit(Op{Code: OpDefineMethod, A: key, Flags: flags})
@@ -262,16 +261,17 @@ func (c *bytecodeCompiler) compileFieldsFn(members []*ClassMember, name string, 
 		if m.Kind != ClassField {
 			continue
 		}
-		c.emit(Op{Code: OpThis})
 		hint := ""
-		if m.Private {
+		if !m.Computed {
 			hint = m.KeyName
-			c.emitGetSym(c.sem.nodeSym[m])
-		} else if m.Computed {
-			c.emitGetSym(c.sem.nodeSym[m])
-		} else {
-			hint = m.KeyName
-			c.emit(Op{Code: OpConst, A: c.addStrConst(m.KeyName)})
+		}
+		if !m.Private {
+			c.emit(Op{Code: OpThis})
+			if m.Computed {
+				c.emitGetSym(c.sem.nodeSym[m])
+			} else {
+				c.emit(Op{Code: OpConst, A: c.addStrConst(m.KeyName)})
+			}
 		}
 		if m.Value != nil {
 			if err := c.compileNamed(m.Value, hint); err != nil {
@@ -286,7 +286,7 @@ func (c *bytecodeCompiler) compileFieldsFn(members []*ClassMember, name string, 
 			c.emit(Op{Code: OpUndef})
 		}
 		if m.Private {
-			c.emit(Op{Code: OpPrivate, Flags: PrivateAdd})
+			c.emit(c.privateOp(PrivateAdd, c.sem.nodeSym[m], PrivateThis))
 			continue
 		}
 		c.emit(Op{Code: OpDefineClassField})

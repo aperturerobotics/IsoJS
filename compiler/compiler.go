@@ -594,6 +594,19 @@ func (c *bytecodeCompiler) emit(op Op) int {
 			}
 		}
 
+		// This + Private(Get) -> the same read of the frame's this, and
+		// Private(Set) + Pop -> the same store, dropping the value.
+		if op.Code == OpPrivate && op.Flags == PrivateGet && prev.Code == OpThis {
+			f.pos[lastIdx] = pos
+			f.code[lastIdx] = op
+			f.code[lastIdx].C |= PrivateThis
+			return lastIdx
+		}
+		if op.Code == OpPop && prev.Code == OpPrivate && prev.Flags == PrivateSet && prev.C&PrivateDrop == 0 {
+			f.code[lastIdx].C |= PrivateDrop
+			return lastIdx
+		}
+
 		// SetProp/SetPropThis + Pop -> the same store with C=1, dropping the value.
 		if op.Code == OpPop && (prev.Code == OpSetProp || prev.Code == OpSetPropThis) && prev.C == 0 {
 			f.code[lastIdx].C = 1
@@ -3696,12 +3709,17 @@ func (c *bytecodeCompiler) assignTargetAt(target Expr) *CompileError {
 		if err := c.compileExpr(t.Object); err != nil {
 			return err
 		}
-		if t.Computed {
+		if priv, err := c.privateMember(t); err != nil {
+			return err
+		} else if priv {
+			c.emit(Op{Code: OpGetLocal, A: valSlot})
+			c.emitPrivate(PrivateSet, t, 0)
+		} else if t.Computed {
 			if err := c.compileExpr(t.Property); err != nil {
 				return err
 			}
 			c.emit(Op{Code: OpGetLocal, A: valSlot})
-			c.emitElemWrite(t)
+			c.emitMember(Op{Code: OpSetElem}, t.Object, t.Property)
 		} else {
 			id := t.Property.(*IdentExpr)
 			c.emit(Op{Code: OpGetLocal, A: valSlot})
@@ -3867,12 +3885,6 @@ func (c *bytecodeCompiler) compileExprAt(expr Expr) *CompileError {
 	case *SuperExpr:
 		c.markHome()
 		c.emit(Op{Code: OpHome})
-	case *PrivateNameExpr:
-		sid, ok := c.sem.nodeSym[e]
-		if !ok {
-			return unsupportedAt("Private fields", e.Use)
-		}
-		c.emitGetSym(sid)
 	case *MetaPropExpr:
 		if c.ESModule && e.Meta == "import" && e.Prop == "meta" {
 			c.emitGetSym(c.sem.esmMetaSym)
@@ -4035,12 +4047,16 @@ func (c *bytecodeCompiler) emitTagCallee(tag Expr) *CompileError {
 		if err := c.compileExpr(m.Object); err != nil {
 			return err
 		}
+		if _, priv := m.Property.(*PrivateNameExpr); priv {
+			c.emitPrivate(PrivateGet, m, PrivateKeep)
+			return nil
+		}
 		if m.Computed {
 			c.emit(Op{Code: OpDup})
 			if err := c.compileExpr(m.Property); err != nil {
 				return err
 			}
-			c.emitElemRead(m)
+			c.emitMember(Op{Code: OpGetElem}, m.Object, m.Property)
 			c.emit(Op{Code: OpSwap})
 			return nil
 		}
@@ -4437,17 +4453,25 @@ func (c *bytecodeCompiler) compileBinary(b *BinaryExpr) *CompileError {
 		return nil
 	}
 
-	// Emit operands and corresponding binary opcode. A private name on the
-	// left tests the object for that member.
+	// A private name on the left tests the object for that member.
+	if name, priv := b.Left.(*PrivateNameExpr); priv {
+		sid, err := c.privateSym(name)
+		if err != nil {
+			return err
+		}
+		if err := c.compileExpr(b.Right); err != nil {
+			return err
+		}
+		c.emit(c.privateOp(PrivateHas, sid, 0))
+		return nil
+	}
+
+	// Emit operands and corresponding binary opcode.
 	if err := c.compileExpr(b.Left); err != nil {
 		return err
 	}
 	if err := c.compileExpr(b.Right); err != nil {
 		return err
-	}
-	if _, priv := b.Left.(*PrivateNameExpr); priv {
-		c.emit(Op{Code: OpPrivate, Flags: PrivateHas})
-		return nil
 	}
 	c.emit(Op{Code: opCode})
 	return nil
@@ -4649,11 +4673,15 @@ func (c *bytecodeCompiler) compileMember(m *MemberExpr, forOpt bool) *CompileErr
 		c.emitOptJump(OpOptChain)
 	}
 	_ = forOpt
-	if m.Computed {
+	if priv, err := c.privateMember(m); err != nil {
+		return err
+	} else if priv {
+		c.emitPrivate(PrivateGet, m, 0)
+	} else if m.Computed {
 		if err := c.compileExpr(m.Property); err != nil {
 			return err
 		}
-		c.emitElemRead(m)
+		c.emitMember(Op{Code: OpGetElem}, m.Object, m.Property)
 	} else {
 		id := m.Property.(*IdentExpr)
 		c.emitMember(Op{Code: OpGetProp, A: uint32(c.atom(id.Name))}, m.Object, nil)
@@ -4736,12 +4764,14 @@ func (c *bytecodeCompiler) compileCall(call *CallExpr) *CompileError {
 		if m.Optional {
 			c.emitOptJump(OpOptChain)
 		}
-		if m.Computed {
+		if _, priv := m.Property.(*PrivateNameExpr); priv {
+			c.emitPrivate(PrivateGet, m, PrivateKeep)
+		} else if m.Computed {
 			c.emit(Op{Code: OpDup})
 			if err := c.compileExpr(m.Property); err != nil {
 				return err
 			}
-			c.emitElemRead(m)
+			c.emitMember(Op{Code: OpGetElem}, m.Object, m.Property)
 			c.emit(Op{Code: OpSwap})
 		} else {
 			// GetMethod leaves the method under its receiver in one step.

@@ -1706,12 +1706,12 @@ func (v *Vm) runFrames(resumable bool) bool {
 				}
 			}
 			st = v.execOp(f, op, resumable)
-		case OpWriteKey, OpSetElem, OpSetElemDrop, OpIn:
+		case OpWriteKey, OpSetElem, OpSetElemDrop, OpIn, OpPrivate:
 			// A computed write key that needs no check, an element write or
-			// an in test that needs only a dense array is answered by one
-			// call kept out of line, as the big function size requires;
-			// anything else goes to execOp.
-			if v.elemLeaf(op.Code) {
+			// an in test that needs only a dense array, or a private member
+			// an object has, is answered by one call kept out of line, as the
+			// big function size requires; anything else goes to execOp.
+			if v.elemLeaf(f, op) {
 				continue
 			}
 			st = v.execOp(f, op, resumable)
@@ -3775,12 +3775,20 @@ func (v *Vm) dropExtraArgs(proto *FuncProto, args, params, argc int) []Value {
 // reports whether it did; the caller sends anything else to execOp. An
 // OpWriteKey answered here leaves the stack as it is. An in test with an
 // array index key on an array is answered by inArrayIndex, which converts
-// no number to an atom; any other goes to execOp. It is not inlined: runFrames
+// no number to an atom; any other goes to execOp. An OpPrivate goes to
+// privateLeaf, since runFrames has no room for a call of its own. It is not
+// inlined: runFrames
 // sits at the big function size, past which its own helpers stop
 // inlining.
 //
 //go:noinline
-func (v *Vm) elemLeaf(code OpCode) bool {
+func (v *Vm) elemLeaf(f *Frame, op *Op) bool {
+	// A private member has its own operands.
+	code := op.Code
+	if code == OpPrivate {
+		return v.privateLeaf(f, op)
+	}
+
 	// A kept key is already the property key the write needs.
 	n := len(v.Stack)
 	if code == OpWriteKey {

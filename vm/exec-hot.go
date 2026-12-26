@@ -877,6 +877,10 @@ func (v *Vm) loopLeaf(f *Frame, op *Op, base int) bool {
 		// the VM walks arrays itself; a patched protocol leaves for
 		// runFrames to take the jump to the generic walk.
 		return v.arraysWalked()
+	case OpPrivate:
+		// A private member an object has; a getter, a setter or an error
+		// leaves.
+		return v.privateLeaf(f, op)
 	default:
 		return false
 	}
@@ -1240,12 +1244,12 @@ func nestedHotOp(c OpCode) bool {
 
 // loopLeafOp reports whether c is an opcode runHot runs through loopLeaf
 // when runHotOps stops at it: a nested loop's open and try block, an array
-// pattern's open, steps and close, a literal pattern's guard, and an element
-// read at a local index plus an offset.
+// pattern's open, steps and close, a literal pattern's guard, an element
+// read at a local index plus an offset, and a private member's read or write.
 func loopLeafOp(c OpCode) bool {
 	switch c {
 	case OpGetIter, OpForIn, OpPushCatch, OpPushFinally, OpPopTry, OpIterStep, OpIterClose,
-		OpGetElemLocalOff, OpJumpIfUnwalked:
+		OpGetElemLocalOff, OpJumpIfUnwalked, OpPrivate:
 		return true
 	}
 	return false

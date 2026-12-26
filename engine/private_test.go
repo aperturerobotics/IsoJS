@@ -45,6 +45,15 @@ func TestPrivateMembers(t *testing.T) {
 		"block first": `class A { static { this.x = super.toString === Function.prototype.toString } } return A.x`,
 		"arrow":       `class A { #x = 1; f = () => this.#x; static g = async (o) => { await null; return o.#x } } return new A().f() === 1 && (await A.g(new A())) === 1`,
 		"generator":   `class A { *#g() { yield 1; yield this.k } k = 2; f() { return [...this.#g()] } } return new A().f().join() === "1,2"`,
+		"accessor calls": `class A { get #f() { return function (x) { return this.k + x } } k = 5; get #bad() { throw new RangeError('no') } f() { return this.#f(2) + this.#f` + "``" + `.length }
+				g(o) { return o.#f(1) } h() { try { this.#bad } catch (e) { return e.name } } }
+			const a = new A(); return a.f() === 8 && a.g(a) === 6 && a.h() === "RangeError"`,
+		"hot loop": `class A { #n = 0; #a = [1, 2, 3]; static #s = 0; sum(k) { for (let i = 0; i < k; i++) { this.#n += this.#a[i % 3]; A.#s = this.#n } return this.#n }
+				static last() { return A.#s } static miss(o) { let n = 0; try { for (let i = 0; i < 9; i++) { n = i; (i < 5 ? new A() : o).#n = i } } catch (e) { return n + e.name } } }
+			return new A().sum(3000) === 6000 && A.last() === 6000 && A.miss({}) === "5TypeError"`,
+		"targets": `class A { #x; #y; constructor(v) { [this.#x, { y: this.#y }] = v } swap(o) { [o.#x, this.#x] = [this.#x, o.#x]; for (o.#y of [7, 8]); return [this.#x, o.#x, o.#y--, o.#y, --this.#y, this.#x ||= 3].join() } }
+			return new A([1, { y: 2 }]).swap(new A([4, { y: 5 }])) === "4,1,8,7,1,4"`,
+		"same function": `class A { #x = 1; static r = [A.prototype].map((p) => #x in p).join(); [(() => 'k')()] = 2; static n = new A().#x } return A.r === "false" && A.n === 1`,
 		"collected": `class N { #next; #v; constructor(n, v) { this.#next = n; this.#v = v } static sum(n) { let s = 0; for (; n; n = n.#next) s += n.#v; return s } }
 			let s = 0; for (let r = 0; r < 20; r++) { let head = null; for (let i = 0; i < 20000; i++) head = new N(head, 1); s += N.sum(head) } return s === 400000`,
 	}

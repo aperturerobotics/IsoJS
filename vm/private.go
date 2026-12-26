@@ -16,52 +16,174 @@ const (
 	// PrivateNew makes the private name whose text is atom A: [] -> [name].
 	PrivateNew uint8 = iota
 	// PrivateMethod gives a name its method, or the accessor half that the
-	// OpDefineMethod flags in B select: [ctor, proto, fn, name] -> [ctor, proto].
+	// OpDefineMethod flags in C select: [ctor, proto, fn] -> [ctor, proto].
 	PrivateMethod
-	// PrivateAdd adds the member to an object: [obj, name, value] -> [].
+	// PrivateAdd adds the member to an object: [obj, value] -> [].
 	PrivateAdd
-	// PrivateGet reads the member: [obj, name] -> [value].
+	// PrivateGet reads the member: [obj] -> [value].
 	PrivateGet
-	// PrivateSet writes the member: [obj, name, value] -> [value].
+	// PrivateSet writes the member: [obj, value] -> [value].
 	PrivateSet
-	// PrivateHas tests for the member: [name, obj] -> [bool].
+	// PrivateHas tests for the member: [obj] -> [bool].
 	PrivateHas
 )
 
+// Where an operation but PrivateNew finds its name, held in OpPrivate's B with
+// the slot in A. The compiler sets the binding before any code that can name it
+// runs.
+const (
+	// privateLocal is a local.
+	privateLocal uint32 = iota
+	// privateCell is a cell in a local.
+	privateCell
+	// privateUpval is an upvalue.
+	privateUpval
+)
+
+// Bits of OpPrivate's C.
+const (
+	// PrivateThis takes the object from the frame's this and not the stack.
+	PrivateThis uint32 = 1 << iota
+	// PrivateDrop makes PrivateSet push nothing.
+	PrivateDrop
+	// PrivateKeep makes PrivateGet push the object over the value, as a
+	// method call needs them.
+	PrivateKeep
+)
+
+// privateName is the private name op operates on in frame f.
+func (v *Vm) privateName(f *Frame, op *Op) Value {
+	switch op.B {
+	case privateUpval:
+		return v.Cells[f.Upvals[op.A]]
+	case privateCell:
+		return v.Cells[v.Stack[f.Base+2+int(op.A)].ref]
+	}
+	return v.Stack[f.Base+2+int(op.A)]
+}
+
+// privateLeaf runs a PrivateGet or PrivateSet of a field, or a PrivateGet of a
+// method, on an object that has it, and reports false, changing nothing, when
+// execPrivate must run op. It hashes the object once and allocates nothing.
+//
+//go:noinline
+func (v *Vm) privateLeaf(f *Frame, op *Op) bool {
+	// Find the object under the value a write stores, or this.
+	if op.Flags != PrivateGet && op.Flags != PrivateSet {
+		return false
+	}
+	n := len(v.Stack)
+	at := n - 1 - int(op.Flags-PrivateGet)
+	if op.C&PrivateThis != 0 {
+		at = f.Base + 1
+	}
+	obj := v.Stack[at]
+	if obj.Kind != KindObj {
+		return false
+	}
+
+	// Find its entry in the name's table.
+	name := v.Heap.Get(v.privateName(f, op).Obj())
+	val := name.Table().objectVal(obj.Obj())
+	if val == nil {
+		return false
+	}
+	field := len(name.Props.List) == 1
+
+	// Write the field, leaving the value where the object was.
+	if op.Flags == PrivateSet {
+		if !field {
+			return false
+		}
+		copyWords(val, &v.Stack[n-1])
+		if op.C&PrivateThis == 0 {
+			copyWords(&v.Stack[n-2], &v.Stack[n-1])
+			n--
+		}
+		if op.C&PrivateDrop != 0 {
+			n--
+		}
+		v.Stack = v.Stack[:n]
+		return true
+	}
+
+	// Read the field, or the method that every object shares.
+	if !field {
+		p, ok := name.Props.Get(v.Names.Value)
+		if !ok {
+			return false
+		}
+		val = &p.Value
+	}
+	if op.C&PrivateThis == 0 {
+		copyWords(&v.Stack[at], val)
+	} else {
+		v.Stack = append(v.Stack, *val)
+	}
+	if op.C&PrivateKeep != 0 {
+		v.Stack = append(v.Stack, obj)
+	}
+	return true
+}
+
+// popPrivate returns the object op operates on: the frame's this or the top.
+func (v *Vm) popPrivate(f *Frame, op *Op) Value {
+	if op.C&PrivateThis != 0 {
+		return v.Stack[f.Base+1]
+	}
+	return v.pop()
+}
+
 // execPrivate runs OpPrivate.
-func (v *Vm) execPrivate(op *Op) execStatus {
+func (v *Vm) execPrivate(f *Frame, op *Op) execStatus {
+	// Make a name, or give one its method.
 	switch op.Flags {
 	case PrivateNew:
 		id := v.Alloc(Obj{Proto: NoID, Kind: ObjWeakMap, Payload: &OrderedMap{}})
 		v.defineOwn(id, v.Names.Name, StrValue(v.Atoms.AtomStr(Atom(op.A))), 0)
 		v.push(ObjValue(id))
+		return execContinue
 	case PrivateMethod:
-		v.definePrivateMethod(uint8(op.B))
+		v.definePrivateMethod(v.privateName(f, op), uint8(op.C))
+		return execContinue
+	}
+
+	// Run the operation on an object.
+	name := v.privateName(f, op)
+	switch op.Flags {
 	case PrivateAdd:
-		val, name, obj := v.pop(), v.pop(), v.pop()
-		if errVal := v.addPrivate(obj, name, val); errVal != nil {
+		val := v.pop()
+		if errVal := v.addPrivate(v.popPrivate(f, op), name, val); errVal != nil {
 			return v.throwOp(*errVal)
 		}
 	case PrivateGet:
-		name, obj := v.pop(), v.pop()
+		// A getter written in the program runs as a frame of this loop.
+		obj := v.popPrivate(f, op)
+		if g, ok := v.privateGetter(obj, name); ok && op.C&PrivateKeep == 0 {
+			return v.pushGetterFrame(g, obj)
+		}
 		r := v.getPrivate(obj, name)
 		if r.IsErr {
 			return v.throwOp(r.Err)
 		}
 		v.push(r.Value)
+		if op.C&PrivateKeep != 0 {
+			v.push(obj)
+		}
 	case PrivateSet:
-		val, name, obj := v.pop(), v.pop(), v.pop()
-		if errVal := v.setPrivate(obj, name, val); errVal != nil {
+		val := v.pop()
+		if errVal := v.setPrivate(v.popPrivate(f, op), name, val); errVal != nil {
 			return v.throwOp(*errVal)
 		}
-		v.push(val)
+		if op.C&PrivateDrop == 0 {
+			v.push(val)
+		}
 	case PrivateHas:
-		obj, name := v.pop(), v.pop()
+		obj := v.pop()
 		if obj.Kind != KindObj {
 			return v.throwOp(v.TypeError(fmt.Sprintf("Cannot use 'in' operator to search for '%s' in %s", v.privateText(name), v.DescribeValue(obj))))
 		}
-		_, ok := v.Heap.Get(name.Obj()).Table().Get(v.MapKey(obj))
-		v.push(BoolValue(ok))
+		v.push(BoolValue(v.Heap.Get(name.Obj()).Table().objectVal(obj.Obj()) != nil))
 	}
 	return execContinue
 }
@@ -79,9 +201,9 @@ func (v *Vm) isPrivateField(name Value) bool {
 
 // definePrivateMethod is PrivateMethod: it gives the function its home and
 // name, as defineClassMethod does, and stores it on the private name.
-func (v *Vm) definePrivateMethod(flags uint8) {
-	// Pop the name and function; the home is the class or its prototype.
-	name, fn := v.pop(), v.pop()
+func (v *Vm) definePrivateMethod(name Value, flags uint8) {
+	// Pop the function; the home is the class or its prototype.
+	fn := v.pop()
 	home := v.top()
 	if flags&MethodStatic != 0 {
 		home = v.Stack[len(v.Stack)-2]
@@ -111,28 +233,36 @@ func (v *Vm) addPrivate(obj, name, val Value) *Value {
 	}
 
 	// Add the member once.
-	t, key := v.Heap.Get(name.Obj()).Table(), v.MapKey(obj)
-	if t.Has(key) {
+	if !v.Heap.Get(name.Obj()).Table().addObject(obj, val) {
 		e := v.TypeError(fmt.Sprintf("Cannot initialize %s twice on the same object", v.privateText(name)))
 		return &e
 	}
-	t.Set(key, obj, val)
 	return nil
+}
+
+// privateGetter returns the getter that reading private member name of obj
+// calls, when it is one a frame can run.
+func (v *Vm) privateGetter(obj, name Value) (Id, bool) {
+	o := v.Heap.Get(name.Obj())
+	p, ok := o.Props.Get(v.Names.Get)
+	if !ok || obj.Kind != KindObj || o.Table().objectVal(obj.Obj()) == nil {
+		return NoID, false
+	}
+	return v.plainClosure(p.Value.Obj())
 }
 
 // getPrivate reads private member name of obj, calling an accessor's getter.
 func (v *Vm) getPrivate(obj, name Value) Res {
 	// Only an object the class initialized has the member.
-	var val Value
-	ok := false
+	var val *Value
 	if obj.Kind == KindObj {
-		val, ok = v.Heap.Get(name.Obj()).Table().Get(v.MapKey(obj))
+		val = v.Heap.Get(name.Obj()).Table().objectVal(obj.Obj())
 	}
-	if !ok {
+	if val == nil {
 		return ErrRes(v.TypeError(fmt.Sprintf("Cannot read private member %s from an object whose class did not declare it", v.privateText(name))))
 	}
 	if v.isPrivateField(name) {
-		return Ok(val)
+		return Ok(*val)
 	}
 
 	// A method is the same for every object; an accessor runs on obj.
@@ -149,13 +279,16 @@ func (v *Vm) getPrivate(obj, name Value) Res {
 // setPrivate writes private member name of obj, calling an accessor's setter.
 func (v *Vm) setPrivate(obj, name, val Value) *Value {
 	// Only an object the class initialized has the member.
-	t := v.Heap.Get(name.Obj()).Table()
-	if obj.Kind != KindObj || !t.Has(v.MapKey(obj)) {
+	var at *Value
+	if obj.Kind == KindObj {
+		at = v.Heap.Get(name.Obj()).Table().objectVal(obj.Obj())
+	}
+	if at == nil {
 		e := v.TypeError(fmt.Sprintf("Cannot write private member %s to an object whose class did not declare it", v.privateText(name)))
 		return &e
 	}
 	if v.isPrivateField(name) {
-		t.Set(v.MapKey(obj), obj, val)
+		*at = val
 		return nil
 	}
 

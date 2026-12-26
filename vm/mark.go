@@ -216,7 +216,11 @@ func (m *marker) weakTable(t *OrderedMap) {
 		// A set's values are undefined, and a value that names no slot or
 		// whose key is live needs no wait.
 		e := t.entries.At(i)
-		if e.Deleted || e.Val.Kind == KindUndef {
+		if e.Deleted {
+			continue
+		}
+		switch e.Val.Kind {
+		case KindUndef, KindNull, KindBool, KindNum:
 			continue
 		}
 		key := e.Key.Obj()

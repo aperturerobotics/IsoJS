@@ -466,7 +466,7 @@ func (v *Vm) execExtOp(f *Frame, op *Op) execStatus {
 	case OpNewTarget:
 		return execContinue
 	case OpPrivate:
-		return v.execPrivate(op)
+		return v.execPrivate(f, op)
 	case OpDefineClassField:
 		val := v.pop()
 		key := v.pop()
