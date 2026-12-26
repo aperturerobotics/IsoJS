@@ -7,17 +7,18 @@ package compiler
 // name precede the directive that may make their function strict, so they
 // are checked once the body is read.
 
-// strictReserved lists the words strict code may not use as identifiers.
-var strictReserved = map[string]bool{
-	"implements": true,
-	"interface":  true,
-	"let":        true,
-	"package":    true,
-	"private":    true,
-	"protected":  true,
-	"public":     true,
-	"static":     true,
-	"yield":      true,
+// isStrictReserved reports whether name is a word strict code may not use as
+// an identifier.
+func isStrictReserved(name string) bool {
+	if len(name) < 3 || len(name) > 10 {
+		return false
+	}
+	switch name {
+	case "implements", "interface", "let", "package", "private",
+		"protected", "public", "static", "yield":
+		return true
+	}
+	return false
 }
 
 // checkIdentRef fails when strict code names a reserved word at at.
@@ -26,7 +27,7 @@ func (p *parser) checkIdentRef(name string, at uint32) {
 		p.fail(reservedWord(name), at)
 		return
 	}
-	if p.strict && strictReserved[name] {
+	if p.strict && isStrictReserved(name) {
 		p.fail(reservedWord(name), at)
 	}
 }
@@ -50,7 +51,7 @@ func (p *parser) checkBinding(name string, at uint32, strict bool) {
 	if !strict {
 		return
 	}
-	if strictReserved[name] {
+	if isStrictReserved(name) {
 		p.fail(reservedWord(name), at)
 		return
 	}
