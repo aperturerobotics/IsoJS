@@ -1,5 +1,7 @@
 package snapshot
 
+import "maps"
+
 // Strings is the VM string and atom interner table.
 type Strings struct {
 	// Bufs are the string buffers by id.
@@ -25,16 +27,16 @@ func (s *Strings) Clone() *Strings {
 	if s == nil {
 		return NewStrings()
 	}
-	cp := &Strings{
+	idx := maps.Clone(s.AtomIndex)
+	if idx == nil {
+		idx = make(map[string]Atom)
+	}
+	return &Strings{
 		Bufs:      append([]SavedStr(nil), s.Bufs...),
 		Atoms:     append([]string(nil), s.Atoms...),
-		AtomIndex: make(map[string]Atom, len(s.AtomIndex)),
+		AtomIndex: idx,
 		GC:        s.GC.Clone(),
 	}
-	for k, v := range s.AtomIndex {
-		cp.AtomIndex[k] = v
-	}
-	return cp
 }
 
 // Intern returns the Atom for name, creating one if it does not yet exist.
@@ -97,7 +99,11 @@ func (s *Strings) RestoreFrom(baseBufs, baseAtoms int, texts []SavedStr, atoms [
 	if baseAtoms <= len(s.Atoms) {
 		s.Atoms = s.Atoms[:baseAtoms]
 	}
-	s.AtomIndex = make(map[string]Atom, len(s.Atoms)+len(atoms))
+	if s.AtomIndex == nil {
+		s.AtomIndex = make(map[string]Atom, len(s.Atoms)+len(atoms))
+	} else {
+		clear(s.AtomIndex)
+	}
 	for i, name := range s.Atoms {
 		s.AtomIndex[name] = SymLast + 1 + Atom(i)
 	}
