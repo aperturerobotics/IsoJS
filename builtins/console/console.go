@@ -106,6 +106,8 @@ func (s *state) push(prefix, message string) {
 		s.sink(prefix, prefix+message)
 		return
 	}
+
+	// Copy whole spans between line breaks and malformed bytes.
 	var b strings.Builder
 	b.Grow(len(prefix) + len(s.indent)*2 + len(message))
 	b.WriteString(prefix)
@@ -124,6 +126,13 @@ func (s *state) push(prefix, message string) {
 		}
 		r, sz := utf8.DecodeRuneInString(message[i:])
 		i += sz
+		// Replace each malformed byte without rewriting valid spans.
+		if r == utf8.RuneError && sz == 1 {
+			b.WriteString(message[start : i-1])
+			b.WriteRune(utf8.RuneError)
+			start = i
+			continue
+		}
 		if r == '\u2028' || r == '\u2029' {
 			b.WriteString(message[start:i])
 			b.WriteString(s.indent)
@@ -165,12 +174,15 @@ func checkLength(m *vm.VM, n int) error {
 
 // formatArgs is the values as console.log shows them, joined by spaces.
 func formatArgs(m *vm.VM, args []vm.Value) (string, error) {
+	// Skip the builder when there is nothing to join.
 	switch len(args) {
 	case 0:
 		return "", nil
 	case 1:
 		return FormatBounded(m, args[0])
 	}
+
+	// Join arguments as we format them.
 	var l limited
 	var b strings.Builder
 	b.Grow(len(args) * 8)

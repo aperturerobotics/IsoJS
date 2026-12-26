@@ -64,3 +64,13 @@ func TestConsoleFormatAndPushWave106(t *testing.T) {
 		t.Fatalf("push = %q, want %q", got, want)
 	}
 }
+
+// TestPushInvalidUTF8 checks that grouped output replaces each malformed byte.
+func TestPushInvalidUTF8(t *testing.T) {
+	var got string
+	s := state{indent: "  ", sink: func(_, line string) { got = line }}
+	s.push("[w] ", "é\xff\xfe\n界\u2029\xe2\x82")
+	if want := "[w]   é\ufffd\ufffd\n  界\u2029  \ufffd\ufffd"; got != want {
+		t.Fatalf("push = %q, want %q", got, want)
+	}
+}
