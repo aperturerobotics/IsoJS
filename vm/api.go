@@ -811,15 +811,15 @@ func (v *Vm) ToBigInt(val Value) (BigNum, error) {
 		if b, ok := ParseBig(text); ok {
 			return b, nil
 		}
-		return BigNum{}, v.Throw(v.SyntaxError(fmt.Sprintf("Cannot convert %s to a BigInt", text)))
+		return BigNum{}, v.Throw(v.SyntaxError("Cannot convert " + text + " to a BigInt"))
 	case KindNum:
-		return BigNum{}, v.ThrowTypeError(fmt.Sprintf("Cannot convert %s to a BigInt", formatJSNumber(prim.Num)))
+		return BigNum{}, v.ThrowTypeError("Cannot convert " + formatJSNumber(prim.Num) + " to a BigInt")
 	default:
 		s, _ := v.toStringText(prim)
 		if prim.Kind == KindSym {
 			s = "Symbol"
 		}
-		return BigNum{}, v.ThrowTypeError(fmt.Sprintf("Cannot convert %s to a BigInt", s))
+		return BigNum{}, v.ThrowTypeError("Cannot convert " + s + " to a BigInt")
 	}
 }
 
@@ -1151,7 +1151,7 @@ func (v *Vm) CallMethod(recv Value, name string, args ...Value) (Value, error) {
 		return UndefValue(), err
 	}
 	if !v.IsCallable(fn) {
-		return UndefValue(), v.ThrowTypeError(fmt.Sprintf("%s is not a function.", name))
+		return UndefValue(), v.ThrowTypeError(name + " is not a function.")
 	}
 	return v.Invoke(fn, recv, args)
 }
@@ -1162,6 +1162,9 @@ func (v *Vm) CallMethod(recv Value, name string, args ...Value) (Value, error) {
 func (v *Vm) MethodOf(recv Value, name string) (Value, error) {
 	// Look the method up on the object itself or, for a primitive, on its
 	// prototype, rejecting null and undefined receivers.
+	if recv.IsNullish() {
+		return UndefValue(), v.ThrowTypeError("Cannot read properties of " + nullishName(recv) + " (reading '" + name + "').")
+	}
 	key := v.Atoms.Intern(name)
 	var fn Value
 	if recv.Kind == KindObj {
@@ -1171,9 +1174,6 @@ func (v *Vm) MethodOf(recv Value, name string) (Value, error) {
 		}
 		fn = f
 	} else {
-		if recv.IsNullish() {
-			return UndefValue(), v.ThrowTypeError(fmt.Sprintf("Cannot read properties of %s (reading '%s').", nullishName(recv), name))
-		}
 		proto := v.ProtoOf(recv)
 		if proto != NoID {
 			r := v.getProp(proto, key, recv)
