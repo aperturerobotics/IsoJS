@@ -28,14 +28,19 @@ type ParsedURL struct {
 	dotlessPath bool
 }
 
-// specialDefaultPorts maps WHATWG special schemes to their default port strings.
-var specialDefaultPorts = map[string]string{
-	"http":  "80",
-	"https": "443",
-	"ws":    "80",
-	"wss":   "443",
-	"ftp":   "21",
-	"file":  "",
+func specialDefaultPort(scheme string) (string, bool) {
+	switch scheme {
+	case "http", "ws":
+		return "80", true
+	case "https", "wss":
+		return "443", true
+	case "ftp":
+		return "21", true
+	case "file":
+		return "", true
+	default:
+		return "", false
+	}
 }
 
 var (
@@ -46,31 +51,86 @@ var (
 )
 
 func isSpecialScheme(scheme string) bool {
-	_, ok := specialDefaultPorts[scheme]
+	_, ok := specialDefaultPort(scheme)
 	return ok
 }
 
 // removeTabNewline drops ASCII tab and newline characters, which URL parsing ignores.
 func removeTabNewline(s string) string {
-	if strings.ContainsAny(s, "\t\n\r") {
-		s = strings.NewReplacer("\t", "", "\n", "", "\r", "").Replace(s)
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c == '\t' || c == '\n' || c == '\r' {
+			var b strings.Builder
+			b.Grow(len(s) - 1)
+			b.WriteString(s[:i])
+			for j := i + 1; j < len(s); j++ {
+				if d := s[j]; d != '\t' && d != '\n' && d != '\r' {
+					b.WriteByte(d)
+				}
+			}
+			return b.String()
+		}
 	}
 	return s
 }
 
 // Percent-encode sets from the WHATWG URL standard.
 
-func inC0ControlSet(c byte) bool { return c < 0x20 || c > 0x7e }
+const (
+	byteC0Control uint8 = 1 << iota
+	byteFragment
+	byteQuery
+	byteSpecialQuery
+	bytePath
+	byteUserinfo
+	byteForbiddenHost
+	byteForbiddenDomain
+)
 
-func inFragmentSet(c byte) bool { return inC0ControlSet(c) || strings.IndexByte(" \"<>`", c) >= 0 }
+var urlByteFlags = func() [256]uint8 {
+	var tbl [256]uint8
+	for i := range 256 {
+		c := byte(i)
+		var f uint8
+		if c < 0x20 || c > 0x7e {
+			f |= byteC0Control | byteFragment | byteQuery | byteSpecialQuery | bytePath | byteUserinfo
+		}
+		if strings.IndexByte(" \"<>`", c) >= 0 {
+			f |= byteFragment
+		}
+		if strings.IndexByte(" \"#<>", c) >= 0 {
+			f |= byteQuery | byteSpecialQuery | bytePath | byteUserinfo
+		}
+		if c == '\'' {
+			f |= byteSpecialQuery
+		}
+		if strings.IndexByte("?^`{}", c) >= 0 {
+			f |= bytePath | byteUserinfo
+		}
+		if strings.IndexByte("/:;=@[\\]^|", c) >= 0 {
+			f |= byteUserinfo
+		}
+		if c == 0 || strings.IndexByte("\t\n\r #/:<>?@[\\]^|", c) >= 0 {
+			f |= byteForbiddenHost | byteForbiddenDomain
+		}
+		if c < 0x20 || c == 0x7f || c == '%' {
+			f |= byteForbiddenDomain
+		}
+		tbl[i] = f
+	}
+	return tbl
+}()
 
-func inQuerySet(c byte) bool { return inC0ControlSet(c) || strings.IndexByte(" \"#<>", c) >= 0 }
+func inC0ControlSet(c byte) bool { return urlByteFlags[c]&byteC0Control != 0 }
 
-func inSpecialQuerySet(c byte) bool { return inQuerySet(c) || c == '\'' }
+func inFragmentSet(c byte) bool { return urlByteFlags[c]&byteFragment != 0 }
 
-func inPathSet(c byte) bool { return inQuerySet(c) || strings.IndexByte("?^`{}", c) >= 0 }
+func inQuerySet(c byte) bool { return urlByteFlags[c]&byteQuery != 0 }
 
-func inUserinfoSet(c byte) bool { return inPathSet(c) || strings.IndexByte("/:;=@[\\]^|", c) >= 0 }
+func inSpecialQuerySet(c byte) bool { return urlByteFlags[c]&byteSpecialQuery != 0 }
+
+func inPathSet(c byte) bool { return urlByteFlags[c]&bytePath != 0 }
+
+func inUserinfoSet(c byte) bool { return urlByteFlags[c]&byteUserinfo != 0 }
 
 // percentEncode encodes every byte of s in set as %XX. Existing '%' escapes are left untouched.
 func percentEncode(s string, set func(byte) bool) string {
@@ -87,14 +147,22 @@ func percentEncode(s string, set func(byte) bool) string {
 	}
 	var b strings.Builder
 	b.Grow(len(s) + 2*n)
+	start := 0
 	for i := 0; i < len(s); i++ {
 		if c := s[i]; set(c) {
-			b.WriteByte('%')
-			b.WriteByte(hexDigits[c>>4])
-			b.WriteByte(hexDigits[c&0x0f])
-		} else {
-			b.WriteByte(c)
+			if i > start {
+				b.WriteString(s[start:i])
+			}
+			var esc [3]byte
+			esc[0] = '%'
+			esc[1] = hexDigits[c>>4]
+			esc[2] = hexDigits[c&0x0f]
+			b.Write(esc[:])
+			start = i + 1
 		}
+	}
+	if start < len(s) {
+		b.WriteString(s[start:])
 	}
 	return b.String()
 }
@@ -134,7 +202,7 @@ func (p *ParsedURL) querySet() func(byte) bool {
 // portText formats n as a port, returning "" when it is the scheme's default port.
 func (p *ParsedURL) portText(n int) string {
 	s := strconv.Itoa(n)
-	if def, ok := specialDefaultPorts[p.scheme]; ok && def == s {
+	if def, ok := specialDefaultPort(p.scheme); ok && def == s {
 		return ""
 	}
 	return s
@@ -172,12 +240,12 @@ func leadingPort(s string) (int, bool) {
 
 // isForbiddenHostByte reports WHATWG forbidden host code points (ASCII only).
 func isForbiddenHostByte(c byte) bool {
-	return c == 0 || strings.IndexByte("\t\n\r #/:<>?@[\\]^|", c) >= 0
+	return urlByteFlags[c]&byteForbiddenHost != 0
 }
 
 // isForbiddenDomainByte reports WHATWG forbidden domain code points (ASCII only).
 func isForbiddenDomainByte(c byte) bool {
-	return c < 0x20 || c == 0x7f || c == '%' || isForbiddenHostByte(c)
+	return urlByteFlags[c]&byteForbiddenDomain != 0
 }
 
 // parseHost validates and serializes a host: an IPv6 literal, a special-scheme domain
@@ -204,7 +272,10 @@ func parseHost(s string, special bool) (string, bool) {
 		}
 		return percentEncode(s, inC0ControlSet), true
 	}
-	host := string(percentDecode(s, false))
+	host := s
+	if strings.IndexByte(s, '%') >= 0 {
+		host = string(percentDecode(s, false))
+	}
 	if host == "" || !utf8.ValidString(host) {
 		return "", false
 	}
@@ -256,18 +327,45 @@ func isSingleDotSegment(s string) bool {
 }
 
 func isDoubleDotSegment(s string) bool {
-	switch strings.ToLower(s) {
-	case "..", ".%2e", "%2e.", "%2e%2e":
-		return true
+	switch len(s) {
+	case 2:
+		return s == ".."
+	case 4:
+		return strings.EqualFold(s, ".%2e") || strings.EqualFold(s, "%2e.")
+	case 6:
+		return strings.EqualFold(s, "%2e%2e")
+	default:
+		return false
 	}
-	return false
 }
 
 // Href returns the full serialized URL string.
 func (p *ParsedURL) Href() string {
 	// Write the scheme, the authority with its credentials, the path, the query
 	// and the fragment.
+	need := len(p.scheme) + 1 + len(p.path)
+	if p.hasHost {
+		need += 2 + len(p.host)
+		if p.port != "" {
+			need += 1 + len(p.port)
+		}
+		if p.username != "" || p.password != "" {
+			need += len(p.username) + 1
+			if p.password != "" {
+				need += 1 + len(p.password)
+			}
+		}
+	} else if !p.opaque && !p.dotlessPath && strings.HasPrefix(p.path, "//") {
+		need += 2
+	}
+	if p.hasQuery {
+		need += 1 + len(p.query)
+	}
+	if p.hasFragment {
+		need += 1 + len(p.fragment)
+	}
 	var b strings.Builder
+	b.Grow(need)
 	b.WriteString(p.scheme)
 	b.WriteByte(':')
 	if p.hasHost {
@@ -280,7 +378,11 @@ func (p *ParsedURL) Href() string {
 			}
 			b.WriteByte('@')
 		}
-		b.WriteString(p.Host())
+		b.WriteString(p.host)
+		if p.port != "" {
+			b.WriteByte(':')
+			b.WriteString(p.port)
+		}
 	} else if !p.opaque && !p.dotlessPath && strings.HasPrefix(p.path, "//") {
 		// Keep a host-less path starting with "//" from reparsing as an authority.
 		b.WriteString("/.")

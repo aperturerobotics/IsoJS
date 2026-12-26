@@ -232,7 +232,7 @@ func (p *urlParser) schemeStates(state urlState, c rune) (urlState, bool, error)
 			return 0, true, nil
 		}
 		u.scheme = scheme
-		if def, ok := specialDefaultPorts[scheme]; ok && u.port == def {
+		if def, ok := specialDefaultPort(scheme); ok && u.port == def {
 			u.port = ""
 		}
 		return 0, true, nil
