@@ -785,17 +785,21 @@ type helperLoop struct {
 	back bool
 }
 
-// edge spends the back-edge the loop owes, once.
-func (l *helperLoop) edge(v *vm.VM) {
-	if l.back {
-		l.back = false
-		v.FuelStep()
+// edge spends the back-edge the loop owes, once. It fails when the run is over,
+// which a loop over a native next would otherwise never learn.
+func (l *helperLoop) edge(v *vm.VM) error {
+	if !l.back {
+		return nil
 	}
+	l.back = false
+	return v.Step()
 }
 
 // next spends the owed back-edge, then steps h's source.
 func (l *helperLoop) next(v *vm.VM, h *Helper) (vm.Value, bool, error) {
-	l.edge(v)
+	if err := l.edge(v); err != nil {
+		return vm.UndefVal(), true, err
+	}
 	return stepRecord(v, h.Iter, h.Next, h.siteName())
 }
 
@@ -921,7 +925,9 @@ func (l *helperLoop) flatMap(v *vm.VM, h *Helper) (vm.Value, bool, error) {
 	for {
 		// Step the inner record while there is one.
 		if h.HasInner {
-			l.edge(v)
+			if err := l.edge(v); err != nil {
+				return vm.UndefVal(), true, err
+			}
 			val, done, err := stepRecord(v, h.InnerIter, h.InnerNext, "The called value")
 			if err != nil {
 				h.HasInner = false
@@ -931,7 +937,9 @@ func (l *helperLoop) flatMap(v *vm.VM, h *Helper) (vm.Value, bool, error) {
 				return val, false, nil
 			}
 			h.HasInner = false
-			v.FuelStep()
+			if err := v.Step(); err != nil {
+				return vm.UndefVal(), true, err
+			}
 		}
 
 		// Map the source's next value and open what the callback returned.
@@ -993,7 +1001,9 @@ func itToArray(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error)
 		}
 		obj.Items = append(obj.Items, val)
 		v.MarkContained(val)
-		v.FuelStep()
+		if err := v.Step(); err != nil {
+			return vm.UndefVal(), err
+		}
 	}
 }
 
@@ -1033,7 +1043,9 @@ func itForEach(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, err
 		if _, err := run.Invoke(vm.UndefVal(), argv.set(val, vm.NumVal(counter))); err != nil {
 			return vm.UndefVal(), closeOnError(v, iter, err)
 		}
-		v.FuelStep()
+		if err := v.Step(); err != nil {
+			return vm.UndefVal(), err
+		}
 	}
 }
 
@@ -1071,7 +1083,9 @@ func itPredicate(v *vm.VM, this vm.Value, args []vm.Value, mode string) (vm.Valu
 		}
 		truthy := v.Truthy(res)
 		if stop := mode == "every" && !truthy || mode != "every" && truthy; !stop {
-			v.FuelStep()
+			if err := v.Step(); err != nil {
+				return vm.UndefVal(), err
+			}
 			continue
 		}
 		if err := closeRecord(v, iter); err != nil {
@@ -1130,7 +1144,9 @@ func itReduce(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 		}
 		acc = first
 		counter = 1.0
-		v.FuelStep()
+		if err := v.Step(); err != nil {
+			return vm.UndefVal(), err
+		}
 	}
 
 	// Hold the accumulator while the steps call the program, as
@@ -1154,7 +1170,9 @@ func itReduce(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 			return vm.UndefVal(), closeOnError(v, iter, err)
 		}
 		v.SetHeld(accMark, acc)
-		v.FuelStep()
+		if err := v.Step(); err != nil {
+			return vm.UndefVal(), err
+		}
 	}
 }
 

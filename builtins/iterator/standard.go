@@ -219,9 +219,14 @@ func (l *helperLoop) skip(v *vm.VM, h *Helper) (bool, error) {
 		_, done, err := l.next(v, h)
 		return done, err
 	}
-	l.edge(v)
+	if err := l.edge(v); err != nil {
+		return true, err
+	}
 	return stepDone(v, h.Iter, h.Next, h.siteName())
 }
+
+// largeWindow is the size from which each window checks the clock.
+const largeWindow = 1024
 
 // gathered yields a gathering helper's next array.
 func (l *helperLoop) gathered(v *vm.VM, h *Helper) (vm.Value, bool, error) {
@@ -254,15 +259,21 @@ func (l *helperLoop) gathered(v *vm.VM, h *Helper) (vm.Value, bool, error) {
 		if len(obj.Items) >= v.MaxArrayLength() {
 			return vm.UndefVal(), true, closeOnError(v, h.Iter, v.ThrowRangeError("Invalid array length"))
 		}
-		obj.Items = append(obj.Items, val)
+		obj.Items = v.Heap.AppendItems(obj.Items, val)
 		v.MarkContained(val)
 		if len(obj.Items) < m.size {
 			continue
 		}
 
-		// Give a full chunk itself, and a copy of a full window.
+		// Give a full chunk itself, and a copy of a full window. A large copy
+		// takes the time of many steps, so it checks the clock.
 		full := m.buf
 		if h.Op == HelperWindows {
+			if m.size >= largeWindow {
+				if err := v.BudgetPoint(0, 0); err != nil {
+					return vm.UndefVal(), true, err
+				}
+			}
 			return vm.ObjVal(v.NewArrayCopy(obj.Items)), false, nil
 		}
 		m.buf = vm.UndefVal()
@@ -357,7 +368,7 @@ func itJoin(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 		}
 		s := v.StrVal(text)
 		obj = v.Heap.Get(texts.Obj())
-		obj.Items = append(obj.Items, s)
+		obj.Items = v.Heap.AppendItems(obj.Items, s)
 		if err := v.Step(); err != nil {
 			return vm.UndefVal(), err
 		}
@@ -372,6 +383,9 @@ func iteratorConcat(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, e
 	h := newHelper(v, &Helper{Op: HelperConcat, State: HelperStart, Site: v.CalleeName(), many: m})
 	defer v.Release(v.Hold(h))
 	for _, item := range append([]vm.Value(nil), args...) {
+		if err := v.Step(); err != nil {
+			return vm.UndefVal(), err
+		}
 		if item.Kind != vm.KindObj {
 			return vm.UndefVal(), v.ThrowTypeError("Iterator.concat expects iterable objects, received " + v.DescribeValue(item) + ".")
 		}
@@ -419,7 +433,9 @@ func (l *helperLoop) concat(v *vm.VM, h *Helper) (vm.Value, bool, error) {
 		}
 
 		// Step it.
-		l.edge(v)
+		if err := l.edge(v); err != nil {
+			return vm.UndefVal(), true, err
+		}
 		val, done, err := stepRecord(v, h.InnerIter, h.InnerNext, h.siteName())
 		if err != nil || !done {
 			h.HasInner = err == nil
@@ -474,8 +490,12 @@ func zipOptions(v *vm.VM, m *many, name string, args []vm.Value) (padding vm.Val
 	return padding, err
 }
 
-// add opens val as zip's next iterator.
+// add opens val as zip's next iterator, of at most as many as a row can hold.
 func (m *many) add(v *vm.VM, val vm.Value, name string) error {
+	// Refuse one more than an array can hold before opening it.
+	if len(m.iters) >= v.MaxArrayLength() {
+		return v.ThrowRangeError("Invalid array length")
+	}
 	iter, next, _, err := getFlattenable(v, val, false, name, name)
 	if err != nil {
 		return err
@@ -485,9 +505,12 @@ func (m *many) add(v *vm.VM, val vm.Value, name string) error {
 }
 
 // closeAll closes zip's open iterators, the last first, and returns err or else
-// the first failure of a close.
+// the first failure of a close, unless the run ends first.
 func (m *many) closeAll(v *vm.VM, err error) error {
 	for i := len(m.iters) - 1; i >= 0 && v.Fatal == nil; i-- {
+		if over := v.Step(); over != nil {
+			return over
+		}
 		if !m.open[i] {
 			continue
 		}
@@ -561,6 +584,9 @@ func iteratorZip(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 	v.Hold(source)
 	v.Hold(next)
 	for i := range m.pad {
+		if err := v.Step(); err != nil {
+			return vm.UndefVal(), err
+		}
 		val, done, err := stepRecord(v, source, next, name)
 		if err != nil {
 			return vm.UndefVal(), m.closeAll(v, err)
@@ -597,6 +623,9 @@ func iteratorZipKeyed(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value,
 		return vm.UndefVal(), err
 	}
 	for _, k := range keys {
+		if err := v.Step(); err != nil {
+			return vm.UndefVal(), err
+		}
 		s, ok, err := v.SlotFor(from.Obj(), k)
 		if err != nil {
 			return vm.UndefVal(), m.closeAll(v, err)
@@ -626,6 +655,9 @@ func iteratorZipKeyed(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value,
 		if padding.Kind == vm.KindUndef {
 			break
 		}
+		if err := v.Step(); err != nil {
+			return vm.UndefVal(), err
+		}
 		if m.pad[i], err = v.Get(padding.Obj(), k); err != nil {
 			return vm.UndefVal(), m.closeAll(v, err)
 		}
@@ -642,11 +674,17 @@ func (l *helperLoop) zip(v *vm.VM, h *Helper) (vm.Value, bool, error) {
 	}
 
 	// Step each iterator, keeping the values where the collector sees them.
-	l.edge(v)
+	if err := l.edge(v); err != nil {
+		return vm.UndefVal(), true, err
+	}
 	row := v.NewArray(nil)
 	defer v.Release(v.Hold(row))
 	live := 0
 	for i := range m.iters {
+		if err := v.Step(); err != nil {
+			return vm.UndefVal(), true, err
+		}
+
 		// An iterator that ended gives its padding.
 		var val vm.Value
 		if m.open[i] {
@@ -672,7 +710,7 @@ func (l *helperLoop) zip(v *vm.VM, h *Helper) (vm.Value, bool, error) {
 			val = m.pad[i]
 		}
 		obj := v.Heap.Get(row.Obj())
-		obj.Items = append(obj.Items, val)
+		obj.Items = v.Heap.AppendItems(obj.Items, val)
 		v.MarkContained(val)
 	}
 	if live == 0 {
@@ -685,6 +723,9 @@ func (l *helperLoop) zip(v *vm.VM, h *Helper) (vm.Value, bool, error) {
 	// Give a keyed row as an object without a prototype.
 	out := v.Plain(vm.NoID)
 	for i, k := range m.keys {
+		if err := v.Step(); err != nil {
+			return vm.UndefVal(), true, err
+		}
 		v.Define(out, k, v.Heap.Get(row.Obj()).Items[i])
 	}
 	return vm.ObjVal(out), false, nil
@@ -698,6 +739,9 @@ func (m *many) endStrict(v *vm.VM, i int, site string) error {
 		return m.closeAll(v, v.ThrowTypeError(uneven))
 	}
 	for k := 1; k < len(m.iters); k++ {
+		if err := v.Step(); err != nil {
+			return err
+		}
 		done, err := stepDone(v, m.iters[k], m.nexts[k], site)
 		if err != nil || done {
 			m.open[k] = false
