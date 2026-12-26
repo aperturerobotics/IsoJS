@@ -22,6 +22,7 @@ type Shared struct {
 	replyOutcome    RunOutcome
 	replyErr        error
 	syncCall        *RunningCall
+	syncCallBuf     RunningCall
 	wakeFn          func()
 	finished        *RunOutcome
 }
@@ -55,7 +56,8 @@ func (s *Shared) EnterSync(key, path string) {
 	// Store the active synchronous call and notify waiting suspenders immediately.
 	s.mu.Lock()
 	s.ensureCondLocked()
-	s.syncCall = &RunningCall{Key: key, Path: path}
+	s.syncCallBuf = RunningCall{Key: key, Path: path}
+	s.syncCall = &s.syncCallBuf
 	s.cond.Broadcast()
 	s.mu.Unlock()
 }
@@ -82,16 +84,20 @@ func (s *Shared) setWaker(wake func()) {
 }
 
 func (s *Shared) takeRequest() (hasRequest bool, maxBytes *int) {
+	if !s.requested.Load() {
+		return false, nil
+	}
 	// Atomically claim any pending suspend request and clear the fast-path flag.
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if !s.hasRequest {
+		s.mu.Unlock()
 		return false, nil
 	}
 	maxBytes = s.requestMaxBytes
 	s.hasRequest = false
 	s.requestMaxBytes = nil
 	s.requested.Store(false)
+	s.mu.Unlock()
 	return true, maxBytes
 }
 
