@@ -1,7 +1,6 @@
 package strbuiltin
 
 import (
-	"fmt"
 	"math"
 	"slices"
 	"strconv"
@@ -193,7 +192,7 @@ func strMethod(name string, body strBody) jsvm.HostFn {
 	return func(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
 		// Refuse a nullish receiver before converting anything.
 		if this.Kind == jsvm.KindUndef || this.Kind == jsvm.KindNull {
-			return jsvm.UndefVal(), v.ThrowTypeError(fmt.Sprintf("String.prototype.%s called on null or undefined.", name))
+			return jsvm.UndefVal(), v.ThrowTypeError("String.prototype." + name + " called on null or undefined.")
 		}
 
 		// Convert both lists, read the receiver's text and run the body,
@@ -273,8 +272,7 @@ func (k strConv) convert(v *jsvm.Vm, c *jsvm.Conversions, name string, this jsvm
 	// any argument, as psychoscript's reject_regexp.
 	if k.passed {
 		if _, re := asLiveRegExp(v, jsvm.Arg(args, 0)); re {
-			return this, "", nil, v.ThrowTypeError(fmt.Sprintf(
-				"String.%s cannot take a regular expression; use regex.test(string) or String.search instead.", name))
+			return this, "", nil, v.ThrowTypeError("String." + name + " cannot take a regular expression; use regex.test(string) or String.search instead.")
 		}
 	}
 
@@ -314,7 +312,7 @@ func (k strConv) convert(v *jsvm.Vm, c *jsvm.Conversions, name string, this jsvm
 	}
 	for _, d := range append(read, firstReads(n)...) {
 		if a := jsvm.Arg(out, d.at); v.OpaqueOperand(a) && refusesData(v, name, d.at, a) {
-			return this, "", nil, v.Throw(v.InvalidData(fmt.Sprintf("String.%s expects argument %d to be a data value.", name, d.at+1)))
+			return this, "", nil, v.Throw(v.InvalidData("String." + name + " expects argument " + strconv.Itoa(d.at+1) + " to be a data value."))
 		}
 	}
 	return list[0], s, out, nil
@@ -1372,8 +1370,7 @@ func lReplace(all bool) strBody {
 		patArg, rep := jsvm.Arg(args, 0), jsvm.Arg(args, 1)
 		callable := v.SupportedCallback(rep)
 		if !callable && v.TypeOf(rep) == "function" {
-			return jsvm.UndefVal(), v.ThrowTypeError(fmt.Sprintf(
-				"String.%s cannot use this callable as a replacer; wrap it in an arrow function, e.g. (match) => fn(match).", name))
+			return jsvm.UndefVal(), v.ThrowTypeError("String." + name + " cannot use this callable as a replacer; wrap it in an arrow function, e.g. (match) => fn(match).")
 		}
 		if re, ok := asLiveRegExp(v, patArg); ok {
 			return liveRegExpReplace(v, c, recv, s, re, rep, callable, all)
@@ -1401,7 +1398,7 @@ func lReplace(all bool) strBody {
 			case replaceNone:
 				return same(v, recv, s, s), nil
 			case replaceTooLong:
-				return jsvm.UndefVal(), v.ThrowRangeError(fmt.Sprintf("String.%s result is too long.", name))
+				return jsvm.UndefVal(), v.ThrowRangeError("String." + name + " result is too long.")
 			default:
 				return v.BytesVal(out), nil
 			}
@@ -1430,7 +1427,7 @@ func lReplace(all bool) strBody {
 			out = append(out, subject[last:pos]...)
 			out = expandReplacement(out, tmpl, needle, pos, subject)
 			if len(out) > DefaultMaxStringLength {
-				return jsvm.UndefVal(), v.ThrowRangeError(fmt.Sprintf("String.%s result is too long.", name))
+				return jsvm.UndefVal(), v.ThrowRangeError("String." + name + " result is too long.")
 			}
 			last = pos + len(needle)
 		}
@@ -1484,8 +1481,7 @@ func lNormalize(v *jsvm.Vm, _ jsvm.Conversions, recv jsvm.Value, s string, args 
 	}
 	form, ok := parseNormalForm(name)
 	if !ok {
-		return jsvm.UndefVal(), v.ThrowRangeError(fmt.Sprintf(
-			"String.normalize expects the form \"NFC\", \"NFD\", \"NFKC\", or \"NFKD\" (got %s).", quoteString(name)))
+		return jsvm.UndefVal(), v.ThrowRangeError("String.normalize expects the form \"NFC\", \"NFD\", \"NFKC\", or \"NFKD\" (got " + quoteString(name) + ").")
 	}
 
 	// Text that normalizing leaves equal is the receiver, as the
