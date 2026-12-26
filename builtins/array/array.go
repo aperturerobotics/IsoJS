@@ -395,7 +395,9 @@ func collectArrayLike(v *vm.VM, src vm.Value, each *fromMap) ([]vm.Value, error)
 		} else {
 			out = append(out, x)
 		}
-		v.Hold(out[len(out)-1])
+		if kept := out[len(out)-1]; kept.Kind == vm.KindObj || kept.Kind == vm.KindStr || kept.Kind == vm.KindBig {
+			v.Hold(kept)
+		}
 		if looped {
 			v.FuelStep()
 		}
