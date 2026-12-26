@@ -964,7 +964,7 @@ func (v *Vm) driveLoop(until Id) Res {
 			var thrown Value
 			threw := v.runJob(job, &thrown)
 			v.Jobs.Release()
-			if threw && v.Fatal != nil {
+			if threw && (v.Fatal != nil || v.IsInterrupted()) {
 				return ErrRes(thrown)
 			}
 			continue

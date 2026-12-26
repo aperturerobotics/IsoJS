@@ -397,6 +397,41 @@ func TestFinalizationCleanupStops(t *testing.T) {
 	}
 }
 
+// TestFinalizationLastCleanupStops checks that an interrupt or a limit met
+// inside the only callback of the last job is the run's error, though no later
+// callback or job is left to meet it.
+func TestFinalizationLastCleanupStops(t *testing.T) {
+	steps, ms := uint64(5000), uint64(50)
+	for _, c := range []struct {
+		name      string
+		interrupt bool
+		limits    vm.Limits
+		want      string
+	}{
+		{"Interrupt", true, vm.Limits{Collect: true}, "interrupted"},
+		{"MaxSteps", false, vm.Limits{Collect: true, MaxSteps: &steps}, "more than 5000 steps"},
+		{"TimeoutMS", false, vm.Limits{Collect: true, TimeoutMS: &ms}, "timed out"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			// The callback never returns by itself.
+			s, calls := newReadyCleanups(t, 1, "() => { step(); for (;;) {} }", func(s *engine.Session, _ int) {
+				if c.interrupt {
+					s.Interrupt()
+				}
+			})
+			s.VM().Limits = c.limits
+
+			// The program waits forever, so the cleanup job is the last one.
+			if _, err := s.Eval("await new Promise(() => {}); 0"); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("run = %v, want %q", err, c.want)
+			}
+			if *calls != 1 {
+				t.Errorf("%d cleanups ran, want 1", *calls)
+			}
+		})
+	}
+}
+
 // TestFinalizationRegisterMetersHeap checks that registering one object again
 // and again, which makes no object, still reaches the heap limit.
 func TestFinalizationRegisterMetersHeap(t *testing.T) {

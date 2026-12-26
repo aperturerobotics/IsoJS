@@ -1042,10 +1042,13 @@ func (v *Vm) RunJobsUntil(p Value) error {
 			}
 		}
 		var thrown Value
-		v.runJob(job, &thrown)
+		threw := v.runJob(job, &thrown)
 		v.Jobs.Release()
 		if v.Fatal != nil {
 			return fmt.Errorf("%s", v.Fatal.Message)
+		}
+		if threw && v.IsInterrupted() {
+			return v.Throw(thrown)
 		}
 	}
 	return nil

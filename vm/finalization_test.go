@@ -1,6 +1,24 @@
 package vm
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+// cleanupDrivers names each driver that stops at an interrupt.
+var cleanupDrivers = map[string]func(*Vm, Id) error{
+	"RunJobsUntil": func(v *Vm, p Id) error { return v.RunJobsUntil(ObjValue(p)) },
+	"DriveUntil":   func(v *Vm, p Id) error { return driveError(v, v.DriveUntil(p)) },
+	"Drive":        func(v *Vm, _ Id) error { return driveError(v, v.Drive()) },
+}
+
+// driveError returns the error r holds, or nil.
+func driveError(v *Vm, r Res) error {
+	if r.IsErr {
+		return v.Throw(r.Err)
+	}
+	return nil
+}
 
 // TestFinalizationForgetsDeadToken checks that a collection which frees an
 // unregister token leaves its registration in place without it, so the object
@@ -40,15 +58,7 @@ func TestFinalizationForgetsDeadToken(t *testing.T) {
 // collection queues another job for them.
 func TestFinalizationJobDroppedByInterrupt(t *testing.T) {
 	// Each driver takes the job, then finds the interrupt.
-	for name, drive := range map[string]func(*Vm, Id) error{
-		"RunJobsUntil": func(v *Vm, p Id) error { return v.RunJobsUntil(ObjValue(p)) },
-		"DriveUntil": func(v *Vm, p Id) error {
-			if r := v.DriveUntil(p); r.IsErr {
-				return v.Throw(r.Err)
-			}
-			return nil
-		},
-	} {
+	for name, drive := range cleanupDrivers {
 		t.Run(name, func(t *testing.T) {
 			// Make three values ready.
 			v := New(RunHost{}, Limits{}, NewStrings())
@@ -79,5 +89,57 @@ func TestFinalizationJobDroppedByInterrupt(t *testing.T) {
 				t.Fatalf("next run = %v after %d calls, want 3", err, calls)
 			}
 		})
+	}
+}
+
+// TestFinalizationLastCallbackInterrupted checks that an interrupt inside the
+// only callback of the last queued job is the driver's error, while an
+// ordinary error that callback throws is dropped.
+func TestFinalizationLastCallbackInterrupted(t *testing.T) {
+	for name, drive := range cleanupDrivers {
+		for _, interrupt := range []bool{true, false} {
+			label := name + "/throw"
+			if interrupt {
+				label = name + "/interrupt"
+			}
+			t.Run(label, func(t *testing.T) {
+				// Make one value ready, so no later callback or job meets the
+				// interrupt.
+				v := New(RunHost{}, Limits{}, NewStrings())
+				calls := 0
+				callback := v.NewNativeFunc("cleanup", func(m *Vm, _ Value, _ []Value) Res {
+					calls++
+					if interrupt {
+						m.Interrupt()
+						return ErrRes(*m.tick())
+					}
+					return ErrRes(NumValue(1))
+				})
+				registry := v.NewFinalizationRegistry(NoID, callback)
+				pending := v.NewPromise()
+				v.Globals = append(v.Globals, registry, ObjValue(pending))
+				d := v.Heap.Get(registry.Obj()).Finalization()
+				v.RegisterFinalization(d, v.Alloc(NewObj(NoID, ObjPlain)), UndefValue(), NoID)
+				v.collect()
+				if v.Jobs.Len() != 1 {
+					t.Fatalf("%d jobs queued, want the cleanup job alone", v.Jobs.Len())
+				}
+
+				// Only the interrupt reaches the driver's caller.
+				err := drive(v, pending)
+				if calls != 1 {
+					t.Fatalf("%d calls, want 1", calls)
+				}
+				if interrupt && (err == nil || !strings.Contains(err.Error(), "interrupted")) {
+					t.Errorf("interrupted run = %v, want an interruption", err)
+				}
+				if !interrupt && err != nil {
+					t.Errorf("run whose callback threw = %v, want no error", err)
+				}
+				if d.queued {
+					t.Error("the registry still counts its job as queued")
+				}
+			})
+		}
 	}
 }

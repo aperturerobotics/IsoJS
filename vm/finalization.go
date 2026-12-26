@@ -155,9 +155,9 @@ func (v *Vm) queueCleanup(d *FinalizationData) {
 // runCleanup passes each ready value of registry d to its callback, those a
 // collection adds meanwhile included. An error the callback throws is dropped,
 // as a rejection that nothing handles is, and the next value still gets its
-// call. An interrupt or a limit stops it between two calls and is the error it
-// returns. The remaining values stay ready, and the next collection queues
-// another job for them.
+// call. An interrupt or a limit stops it, between two calls or inside one, and is
+// the error it returns. The remaining values stay ready, and the next collection
+// queues another job for them.
 func (v *Vm) runCleanup(d *FinalizationData) Res {
 	// Take each value off before its call, which may run a collection.
 	r := Ok(UndefValue())
@@ -168,7 +168,10 @@ func (v *Vm) runCleanup(d *FinalizationData) Res {
 		held := d.ready[0]
 		d.ready[0] = Value{}
 		d.ready = d.ready[1:]
-		v.CallCounted(d.Callback, UndefValue(), []Value{held})
+		if cr := v.CallCounted(d.Callback, UndefValue(), []Value{held}); cr.IsErr && (v.Fatal != nil || v.IsInterrupted()) {
+			r = cr
+			break
+		}
 	}
 
 	// Let a later collection queue the next job.
