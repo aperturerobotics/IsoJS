@@ -2,13 +2,14 @@ package gpu
 
 import (
 	"sync"
+	"sync/atomic"
 )
 
 // Surfaces coordinates per-canvas attached surfaces and presents published
 // frames on a dedicated background goroutine.
 type Surfaces struct {
 	mu        sync.Mutex
-	cond      *sync.Cond
+	cond      sync.Cond
 	slots     map[string]*surfaceSlot
 	latest    map[string]Frame
 	dirty     map[string]struct{}
@@ -17,20 +18,15 @@ type Surfaces struct {
 	stopped   bool
 	done      chan struct{}
 
-	failMu sync.Mutex
-	failed []PresentFailure
+	hasFailures atomic.Bool
+	failMu      sync.Mutex
+	failed      []PresentFailure
 }
 
 // NewSurfaces creates a Surfaces coordinator.
 func NewSurfaces() *Surfaces {
-	s := &Surfaces{
-		slots:     make(map[string]*surfaceSlot),
-		latest:    make(map[string]Frame),
-		dirty:     make(map[string]struct{}),
-		attaching: make(map[string]pendingAttach),
-		done:      make(chan struct{}),
-	}
-	s.cond = sync.NewCond(&s.mu)
+	s := &Surfaces{}
+	s.cond.L = &s.mu
 	return s
 }
 
@@ -43,14 +39,24 @@ func (s *Surfaces) Attach(key string, surface *GpuSurface, width, height uint32)
 		s.mu.Unlock()
 		return
 	}
+	if s.slots == nil {
+		s.slots = make(map[string]*surfaceSlot)
+	}
 	if _, exists := s.slots[key]; exists {
+		if s.attaching == nil {
+			s.attaching = make(map[string]pendingAttach)
+		}
 		s.attaching[key] = pendingAttach{surface: surface, width: width, height: height}
 	} else {
 		s.slots[key] = &surfaceSlot{attached: NewAttached(surface, width, height)}
 	}
+	if s.dirty == nil {
+		s.dirty = make(map[string]struct{})
+	}
 	s.dirty[key] = struct{}{}
 	if !s.started {
 		s.started = true
+		s.done = make(chan struct{})
 		go s.presentLoop()
 	}
 	s.mu.Unlock()
@@ -66,12 +72,21 @@ func (s *Surfaces) Publish(key string, frame Frame) {
 		s.mu.Unlock()
 		return
 	}
+	if s.latest == nil {
+		s.latest = make(map[string]Frame)
+	}
 	s.latest[key] = frame
-	if _, hasSlot := s.slots[key]; hasSlot {
+	_, hasSlot := s.slots[key]
+	if hasSlot {
+		if s.dirty == nil {
+			s.dirty = make(map[string]struct{})
+		}
 		s.dirty[key] = struct{}{}
 	}
 	s.mu.Unlock()
-	s.cond.Signal()
+	if hasSlot {
+		s.cond.Signal()
+	}
 }
 
 // Detach removes key's attached surface, waiting only for any active present on key.
@@ -102,10 +117,14 @@ func (s *Surfaces) Remove(key string) {
 
 // Failures returns and clears all accumulated background presentation errors.
 func (s *Surfaces) Failures() []PresentFailure {
+	if !s.hasFailures.Load() {
+		return nil
+	}
 	// Take the failures and leave none behind.
 	s.failMu.Lock()
 	out := s.failed
 	s.failed = nil
+	s.hasFailures.Store(false)
 	s.failMu.Unlock()
 	return out
 }
@@ -122,9 +141,12 @@ func (s *Surfaces) Stop() {
 	// Mark the presenter stopped and collect the attached slots.
 	s.stopped = true
 	started := s.started
-	slots := make([]*surfaceSlot, 0, len(s.slots))
-	for _, sl := range s.slots {
-		slots = append(slots, sl)
+	var slots []*surfaceSlot
+	if len(s.slots) > 0 {
+		slots = make([]*surfaceSlot, 0, len(s.slots))
+		for _, sl := range s.slots {
+			slots = append(slots, sl)
+		}
 	}
 
 	// Drop every pending frame and surface.
@@ -147,14 +169,15 @@ func (s *Surfaces) Stop() {
 	}
 }
 
-func (s *Surfaces) nextWork() ([]workItem, bool) {
+func (s *Surfaces) nextWork(work []workItem) ([]workItem, bool) {
+	clear(work)
+	work = work[:0]
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for {
 		if s.stopped {
 			return nil, false
 		}
-		var work []workItem
 		for key := range s.dirty {
 			slot, hasSlot := s.slots[key]
 			frame, hasFrame := s.latest[key]
@@ -181,8 +204,10 @@ func (s *Surfaces) presentLoop() {
 	// Continuously present ready dirty canvases until Stop is called.
 	defer close(s.done)
 	var blit Blit
+	var work []workItem
 	for {
-		work, ok := s.nextWork()
+		var ok bool
+		work, ok = s.nextWork(work)
 		if !ok {
 			return
 		}
@@ -212,6 +237,7 @@ func (s *Surfaces) presentOne(item workItem, blit *Blit) {
 		item.slot.mu.Unlock()
 		s.failMu.Lock()
 		s.failed = append(s.failed, PresentFailure{Key: item.key, Reason: err.Error()})
+		s.hasFailures.Store(true)
 		s.failMu.Unlock()
 		return
 	}
