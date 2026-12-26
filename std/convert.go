@@ -4,7 +4,6 @@ package std
 
 import (
 	"errors"
-	"fmt"
 	"math"
 	"os"
 	"slices"
@@ -110,7 +109,7 @@ func ioError(err error, context string) error {
 	case errors.Is(err, os.ErrNotExist):
 		kind = "NotFound"
 	}
-	return thrownError(kind, fmt.Sprintf("%s: %v", context, err))
+	return thrownError(kind, context+": "+err.Error())
 }
 
 // zeroBytes overwrites b with zeros to limit secret retention in memory.
