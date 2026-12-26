@@ -1,8 +1,8 @@
 package collector
 
 import (
-	"fmt"
 	"iter"
+	"strconv"
 	"unsafe"
 )
 
@@ -59,7 +59,7 @@ func (h *Heap) baseSlice() []Obj {
 func (h *Heap) CloneBase() *Heap {
 	// Require a single boot chunk and share it as the base of the clone.
 	if len(h.chunks) != 1 {
-		panic(fmt.Sprintf("collector: eager builtins image heap must fit in a single chunk (got %d)", len(h.chunks)))
+		panic("collector: eager builtins image heap must fit in a single chunk (got " + strconv.Itoa(len(h.chunks)) + ")")
 	}
 	heap := WithCapacity(34)
 	objs := h.chunks[0]
