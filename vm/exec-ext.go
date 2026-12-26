@@ -958,11 +958,36 @@ func (v *Vm) copyEnumerable(dst Id, src Value, excl keySet, more int) (Value, bo
 			return thrown, true
 		}
 	case KindStr:
-		for i, u := range UnitsOf(v.Atoms.Get(src.Str())) {
-			key := v.Atoms.Intern(strconv.Itoa(i))
-			if !excl.has(key) {
-				c := v.CharStr(u)
-				v.defineLiteral(dst, key, &c)
+		if text, ok := v.Atoms.ASCIIText(src.Str()); ok {
+			if len(text)+more > 0 && excl.n == 0 && excl.many == nil {
+				v.ReserveProps(dst, len(text)+more)
+				more = 0
+			}
+			for i := 0; i < len(text); i++ {
+				key, ok := v.Atoms.LookupIndex(i)
+				if !ok {
+					key = v.Atoms.Intern(strconv.Itoa(i))
+				}
+				if !excl.has(key) {
+					c := v.CharStr(uint16(text[i]))
+					v.defineLiteral(dst, key, &c)
+				}
+			}
+		} else {
+			units := v.Atoms.Units(src.Str())
+			if len(units)+more > 0 && excl.n == 0 && excl.many == nil {
+				v.ReserveProps(dst, len(units)+more)
+				more = 0
+			}
+			for i, u := range units {
+				key, ok := v.Atoms.LookupIndex(i)
+				if !ok {
+					key = v.Atoms.Intern(strconv.Itoa(i))
+				}
+				if !excl.has(key) {
+					c := v.CharStr(u)
+					v.defineLiteral(dst, key, &c)
+				}
 			}
 		}
 	}
