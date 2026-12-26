@@ -27,10 +27,54 @@ func NewParams(m *vm.VM, list []Pair) vm.Value {
 
 // NewHeaders makes a Headers object over list as new Headers(...) leaves it:
 // each name lowercased and each value without surrounding HTTP whitespace.
+func lowerASCIIName(s string) string {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 0x80 {
+			return strings.ToLower(s)
+		}
+		if c >= 'A' && c <= 'Z' {
+			for j := i + 1; j < len(s); j++ {
+				if s[j] >= 0x80 {
+					return strings.ToLower(s)
+				}
+			}
+			var stack [64]byte
+			var buf []byte
+			if len(s) <= len(stack) {
+				buf = stack[:len(s)]
+			} else {
+				buf = make([]byte, len(s))
+			}
+			copy(buf, s[:i])
+			for j := i; j < len(s); j++ {
+				d := s[j]
+				if d >= 'A' && d <= 'Z' {
+					d += 'a' - 'A'
+				}
+				buf[j] = d
+			}
+			return string(buf)
+		}
+	}
+	return s
+}
+
+func trimHTTPWhitespace(s string) string {
+	lo, hi := 0, len(s)
+	for lo < hi && (s[lo] == ' ' || s[lo] == '\t' || s[lo] == '\n' || s[lo] == '\r') {
+		lo++
+	}
+	for hi > lo && (s[hi-1] == ' ' || s[hi-1] == '\t' || s[hi-1] == '\n' || s[hi-1] == '\r') {
+		hi--
+	}
+	return s[lo:hi]
+}
+
 func NewHeaders(m *vm.VM, list []Pair) vm.Value {
 	out := make([]Pair, len(list))
 	for i, p := range list {
-		out[i] = Pair{Name: strings.ToLower(p.Name), Value: strings.Trim(p.Value, "\t\n\r ")}
+		out[i] = Pair{Name: lowerASCIIName(p.Name), Value: trimHTTPWhitespace(p.Value)}
 	}
 	return vm.ObjVal(m.NewHost(m.Realm.HeadersProto, &headersData{list: out}))
 }
