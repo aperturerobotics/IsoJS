@@ -1,8 +1,6 @@
 package mobile
 
 import (
-	"fmt"
-
 	"github.com/aperturerobotics/isojs/core"
 )
 
@@ -71,7 +69,7 @@ func (e *IsoJSError) Error() string {
 		return ""
 	}
 	if e.Kind == ErrorRuntime && e.RuntimeKind != "" {
-		return fmt.Sprintf("%s: %s", e.RuntimeKind, e.ReasonText)
+		return e.RuntimeKind + ": " + e.ReasonText
 	}
 	return e.ReasonText
 }
