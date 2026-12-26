@@ -1,5 +1,7 @@
 package run
 
+import "maps"
+
 // Strings interns property keys as atoms; the lowest atoms are the well-known symbols.
 type Strings struct {
 	texts []string
@@ -42,9 +44,9 @@ func (s *Strings) Len() int { return len(s.texts) + int(SymLast) + 1 }
 
 // Clone returns an independent copy of the table.
 func (s *Strings) Clone() *Strings {
-	c := &Strings{texts: append([]string(nil), s.texts...), index: make(map[string]Atom, len(s.index))}
-	for k, v := range s.index {
-		c.index[k] = v
+	idx := maps.Clone(s.index)
+	if idx == nil {
+		idx = make(map[string]Atom)
 	}
-	return c
+	return &Strings{texts: append([]string(nil), s.texts...), index: idx}
 }
