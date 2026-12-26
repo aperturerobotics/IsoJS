@@ -2,7 +2,6 @@
 package array
 
 import (
-	"fmt"
 	"math"
 	"slices"
 	"strconv"
@@ -91,7 +90,7 @@ func arrId(v *vm.VM, this vm.Value, method string) (vm.Id, error) {
 			return this.Obj(), nil
 		}
 	}
-	return vm.InvalidId, v.ThrowTypeError(fmt.Sprintf("Array.prototype.%s called on incompatible receiver %s.", method, v.DescribeValue(this)))
+	return vm.InvalidId, v.ThrowTypeError("Array.prototype." + method + " called on incompatible receiver " + v.DescribeValue(this) + ".")
 }
 
 // checkMutable is psychoscript's check of what a mutating method's first
@@ -112,10 +111,10 @@ func checkMutable(v *vm.VM, id vm.Id, growth int, writesLength bool) error {
 	// Otherwise report the first write the method would make.
 	n := v.ArrayLen(id)
 	if growth > 0 && flags&vm.FlagNonExtensible != 0 {
-		return v.ThrowTypeError(fmt.Sprintf("Cannot add property %d, object is not extensible.", n))
+		return v.ThrowTypeError("Cannot add property " + strconv.Itoa(n) + ", object is not extensible.")
 	}
 	if growth < 0 && n > 0 && flags&vm.FlagSealed != 0 {
-		return v.ThrowTypeError(fmt.Sprintf("Cannot delete property '%d'.", n-1))
+		return v.ThrowTypeError("Cannot delete property '" + strconv.Itoa(n-1) + "'.")
 	}
 	if flags&vm.FlagFrozen != 0 && (n > 0 || writesLength) {
 		k := "length"
@@ -419,7 +418,7 @@ func collectArrayLike(v *vm.VM, src vm.Value, each *fromMap) ([]vm.Value, error)
 		// A promise iterates nothing and a namespace is not data, so neither
 		// they nor a primitive is a source.
 		if src.Kind != vm.KindObj || v.IsNamespace(src) || !v.IsIterable(src) {
-			return nil, v.Throw(v.InvalidData(fmt.Sprintf("Array.from expects an iterable or array-like value, received %s.", v.DescribeValue(src))))
+			return nil, v.Throw(v.InvalidData("Array.from expects an iterable or array-like value, received " + v.DescribeValue(src) + "."))
 		}
 	}
 
