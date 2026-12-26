@@ -837,8 +837,12 @@ func (v *Vm) loopLeaf(f *Frame, op *Op, base int) bool {
 		if v.isPromise(src) || v.IsNamespace(src) || (v.proxied && src.Kind == KindObj && v.proxyOnChain(src.Obj()) != NoID) {
 			return false
 		}
+		keys, err := v.forInKeys(src)
+		if err != nil {
+			return false
+		}
 		at := base + int(op.A)
-		v.Stack[at], v.Stack[at+1] = v.forInRecord(v.forInKeys(src)), NumValue(0)
+		v.Stack[at], v.Stack[at+1] = v.forInRecord(keys), NumValue(0)
 		v.Stack = v.Stack[:top]
 	case OpPushCatch, OpPushFinally:
 		v.handlers = append(v.handlers, Handler{PC: op.A, SP: uint32(len(v.Stack))})

@@ -83,11 +83,22 @@ func (v *Vm) wrapperSlot(obj *Obj, key Atom) (OwnSlot, bool) {
 	return v.StringSlot(obj.Items[0].Str(), key)
 }
 
-// AppendUnitKeys appends the index keys of string str's code units to dst.
-func (v *Vm) AppendUnitKeys(dst []Atom, str StrID) []Atom {
+// AppendUnitKeys appends the index keys of string str's code units to dst, or
+// stops with the error that ends the run. In standard JavaScript each key
+// costs a step; psychoscript lists them without one.
+func (v *Vm) AppendUnitKeys(dst []Atom, str StrID) ([]Atom, error) {
+	// Check the time and the heap too, which the steps alone do seldom.
 	n, _ := v.Atoms.unitInfo(str)
 	for i := range n {
+		if v.Standard() {
+			if err := v.Step(); err != nil {
+				return dst, err
+			}
+		}
+		if err := v.BudgetPoint(i, 1023); err != nil {
+			return dst, err
+		}
 		dst = append(dst, v.Atoms.Intern(strconv.Itoa(i)))
 	}
-	return dst
+	return dst, nil
 }

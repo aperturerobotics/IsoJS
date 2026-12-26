@@ -17,6 +17,19 @@ var proxyCases = []struct{ name, src, want string }{
 		p.b = 2; p['c'] = 3; p.a++; delete p.b;
 		JSON.stringify([t, p.a, 'c' in p, 'b' in p])`,
 		`[{"a":2,"c":3},2,true,false]`},
+	{"for in asks what is above a proxy", `
+		const err = f => { try { return f() } catch (e) { return e.name } }; const log = []; const above = { b: 1, a: 2 };
+		const keys = o => { const out = []; for (const k in o) out.push(k); return out.join('/') };
+		const p = new Proxy({ a: 1 }, { ownKeys(t) { log.push('keys'); return Reflect.ownKeys(t) }, getPrototypeOf() { log.push('proto'); return above } });
+		const r = Proxy.revocable({ a: 1 }, { getOwnPropertyDescriptor(t, k) { r.revoke(); return Reflect.getOwnPropertyDescriptor(t, k) } });
+		const q = Proxy.revocable({ a: 1 }, { getPrototypeOf() { q.revoke(); return q.proxy } });
+		[keys(p), keys(Object.create(p, { c: { value: 1, enumerable: true } })), log.join('/'), keys(new Proxy({ a: 1 }, { getPrototypeOf: () => null })),
+			keys(new Proxy(Object.create({ z: 1 }), {})), err(() => keys(r.proxy)), err(() => keys(q.proxy)), err(() => keys(new Proxy({}, { getPrototypeOf: () => 1 }))),
+			err(() => keys(new Proxy({}, { getPrototypeOf() { throw new RangeError() } })))].join()`,
+		"a/b,c/a/b,keys/proto/keys/proto,a,z,TypeError,TypeError,TypeError,RangeError"},
+	{"JSON of a proxy that toJSON revokes", `
+		const r = Proxy.revocable([1], { get(t, k) { if (k === 'toJSON') r.revoke(); return t[k] } });
+		let e; try { JSON.stringify(r.proxy) } catch (x) { e = x } e.message`, "Cannot perform 'IsArray' on a proxy that has been revoked"},
 	{"traps see the target, key, value and receiver", `
 		const log = []; const t = { a: 1 };
 		const p = new Proxy(t, {

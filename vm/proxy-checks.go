@@ -341,6 +341,17 @@ func (v *Vm) descriptorObject(d *Descriptor) Value {
 	return ObjValue(id)
 }
 
+// hop is the check hop i of a walk up a prototype chain makes, since a trap can
+// keep the chain from ending. It spends a step once the run has made a Proxy.
+func (v *Vm) hop(i int) error {
+	if v.proxied {
+		if err := v.Step(); err != nil {
+			return err
+		}
+	}
+	return v.BudgetPoint(i, 63)
+}
+
 // Inherits reports whether proto is on the prototype chain of object id, asking
 // the getPrototypeOf trap of each Proxy on it. A trap can keep the chain from
 // ending, so the walk stops with the program's time and steps.
@@ -354,7 +365,7 @@ func (v *Vm) Inherits(id, proto Id) (bool, error) {
 		if cur == proto {
 			return true, nil
 		}
-		if err := v.BudgetPoint(i, 63); err != nil {
+		if err := v.hop(i); err != nil {
 			return false, err
 		}
 		id = cur

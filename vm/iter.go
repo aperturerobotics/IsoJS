@@ -1005,19 +1005,22 @@ type enumCache struct {
 // string keys of src and its prototypes, each once, where an own key shadows
 // the same key further up the chain, enumerable or not. The list may be
 // shared with earlier for-in records (see Vm.enumKeys), so callers only
-// read it.
-func (v *Vm) forInKeys(src Value) []Value {
+// read it. It fails only when the run ends during a long list.
+func (v *Vm) forInKeys(src Value) ([]Value, error) {
 	// A string lists its indexes; any other primitive lists nothing.
 	switch src.Kind {
 	case KindObj:
 	case KindStr:
 		keys := make([]Value, 0, UnitLen(v.Atoms.Get(src.Str())))
 		for i := range cap(keys) {
+			if err := v.BudgetPoint(i, 1023); err != nil {
+				return nil, err
+			}
 			keys = append(keys, v.StrVal(strconv.Itoa(i)))
 		}
-		return keys
+		return keys, nil
 	default:
-		return nil
+		return nil, nil
 	}
 
 	// A chain of prototypes that lists nothing leaves only the source's own
@@ -1035,9 +1038,13 @@ func (v *Vm) forInKeys(src Value) []Value {
 		return v.ownEnumKeys(id)
 	}
 	if s != v.enumKeys.shape {
-		v.enumKeys = enumCache{shape: s, keys: v.ownEnumKeys(id)}
+		keys, err := v.ownEnumKeys(id)
+		if err != nil {
+			return nil, err
+		}
+		v.enumKeys = enumCache{shape: s, keys: keys}
 	}
-	return v.enumKeys.keys
+	return v.enumKeys.keys, nil
 }
 
 // forInRecord returns the private array a for-in loop steps keys through:
@@ -1061,11 +1068,18 @@ func (v *Vm) forInRecord(keys []Value) Value {
 // forInChainKeys lists the for-in keys of object id along a prototype chain
 // that lists keys of its own: a key a nearer object holds, listed or not,
 // hides the same key further along the chain.
-func (v *Vm) forInChainKeys(id Id) []Value {
+func (v *Vm) forInChainKeys(id Id) ([]Value, error) {
 	var keys []Value
 	visited := make(map[Atom]bool)
 	for cur := id; cur != NoID; cur = v.Heap.Get(cur).Proto {
-		for _, k := range v.OwnPropertyKeys(cur) {
+		atoms, err := v.appendOwnKeys(nil, cur, true)
+		if err != nil {
+			return nil, err
+		}
+		for i, k := range atoms {
+			if err := v.BudgetPoint(i, 1023); err != nil {
+				return nil, err
+			}
 			if visited[k] || v.IsSymbolKey(k) {
 				continue
 			}
@@ -1075,7 +1089,7 @@ func (v *Vm) forInChainKeys(id Id) []Value {
 			}
 		}
 	}
-	return keys
+	return keys, nil
 }
 
 // chainUnlisted reports whether no object on the prototype chain from id
@@ -1101,7 +1115,7 @@ func (v *Vm) chainUnlisted(id Id) bool {
 // ownEnumKeys returns object id's own enumerable string keys as values, in
 // property key order. An ordinary object's flags answer without a slot
 // lookup per key; any other kind asks OwnSlot.
-func (v *Vm) ownEnumKeys(id Id) []Value {
+func (v *Vm) ownEnumKeys(id Id) ([]Value, error) {
 	// An ordinary object without index keys lists its enumerable string
 	// keys in table order, which is their insertion order, in one pass.
 	obj := v.Heap.Get(id)
@@ -1113,16 +1127,23 @@ func (v *Vm) ownEnumKeys(id Id) []Value {
 				continue
 			}
 			if _, ok := v.Atoms.AtomIndex(p.Key); ok {
-				return v.sortedEnumKeys(id)
+				return v.sortedEnumKeys(id), nil
 			}
 			keys = append(keys, v.AtomVal(p.Key))
 		}
-		return keys
+		return keys, nil
 	}
 
 	// Any other kind reports each key's enumerability through its slot.
 	var keys []Value
-	for _, k := range v.OwnPropertyKeys(id) {
+	atoms, err := v.appendOwnKeys(nil, id, true)
+	if err != nil {
+		return nil, err
+	}
+	for i, k := range atoms {
+		if err := v.BudgetPoint(i, 1023); err != nil {
+			return nil, err
+		}
 		if v.IsSymbolKey(k) {
 			continue
 		}
@@ -1130,7 +1151,7 @@ func (v *Vm) ownEnumKeys(id Id) []Value {
 			keys = append(keys, v.AtomVal(k))
 		}
 	}
-	return keys
+	return keys, nil
 }
 
 // sortedEnumKeys returns ordinary object id's own enumerable string keys as

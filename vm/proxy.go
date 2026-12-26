@@ -377,7 +377,7 @@ func (v *Vm) ListKeys(dst []Atom, id Id, all bool) ([]Atom, error) {
 	// Anything but a Proxy with the trap lists its own or its target's keys.
 	pd := v.Heap.Get(id).Proxy()
 	if pd == nil {
-		return v.appendOwnKeys(dst, id, all), nil
+		return v.appendOwnKeys(dst, id, all)
 	}
 	defer v.releaseLocals(v.holdLocals())
 	r, ok := v.proxyTrap(pd, v.Atoms.Intern("ownKeys"))
@@ -410,6 +410,9 @@ func (v *Vm) ListKeys(dst []Atom, id Id, all bool) ([]Atom, error) {
 	// Read the keys, then check them against the target's.
 	var keys []Atom
 	for i := range int(length) {
+		if err := v.Step(); err != nil {
+			return nil, err
+		}
 		k, err := v.Get(r.Value.Obj(), v.Atoms.Intern(strconv.Itoa(i)))
 		if err != nil {
 			return nil, err
@@ -431,6 +434,9 @@ func (v *Vm) ListKeys(dst []Atom, id Id, all bool) ([]Atom, error) {
 	// describe as enumerable.
 	for _, key := range keys {
 		if !all {
+			if err := v.Step(); err != nil {
+				return nil, err
+			}
 			if v.IsSymbolKey(key) {
 				continue
 			}
@@ -491,28 +497,36 @@ func (v *Vm) isProxy(val Value) bool {
 // proxyForIn lists the keys a for-in loop over src visits. With a Proxy on
 // src's chain, each object from src up lists its keys once, a Proxy through
 // its ownKeys and getOwnPropertyDescriptor traps, and a key a nearer object
-// holds hides the same key further up; otherwise it is forInKeys.
+// holds hides the same key further up; otherwise it is forInKeys. A Proxy's
+// getPrototypeOf trap says what is above it and can keep the chain from ending,
+// so the walk stops with the program's time and steps.
 func (v *Vm) proxyForIn(src Value) ([]Value, error) {
 	// Without a Proxy on the chain no trap can run.
 	if src.Kind != KindObj || v.proxyOnChain(src.Obj()) == NoID {
-		return v.forInKeys(src), nil
+		return v.forInKeys(src)
 	}
 
-	// Walk the chain, going past a Proxy to its target's prototype. The keys
-	// listed so far are only in this frame.
+	// Walk the chain. The keys listed so far are only in this frame.
 	defer v.releaseLocals(v.holdLocals())
 	var keys []Value
 	visited := make(map[Atom]bool)
-	for cur := src; cur.Obj() != NoID; cur = ObjValue(v.Heap.Get(v.Unproxied(cur).Obj()).Proto) {
-		atoms, err := v.ListKeys(nil, cur.Obj(), true)
+	cur := src.Obj()
+	for i := 1; cur != NoID; i++ {
+		if err := v.hop(i); err != nil {
+			return nil, err
+		}
+		atoms, err := v.ListKeys(nil, cur, true)
 		if err != nil {
 			return nil, err
 		}
 		for _, k := range atoms {
+			if err := v.Step(); err != nil {
+				return nil, err
+			}
 			if visited[k] || v.IsSymbolKey(k) {
 				continue
 			}
-			s, ok, err := v.SlotFor(cur.Obj(), k)
+			s, ok, err := v.SlotFor(cur, k)
 			if err != nil {
 				return nil, err
 			}
@@ -520,6 +534,9 @@ func (v *Vm) proxyForIn(src Value) ([]Value, error) {
 			if ok && s.Enumerable {
 				keys = append(keys, v.AtomVal(k))
 			}
+		}
+		if cur, err = v.ProtoFor(cur); err != nil {
+			return nil, err
 		}
 	}
 	return keys, nil
@@ -529,8 +546,13 @@ func (v *Vm) proxyForIn(src Value) ([]Value, error) {
 // its target is one, and otherwise into a new object of its enumerable string
 // keys on the target's prototype. JSON.stringify writes the copy.
 func (v *Vm) ProxyRecord(id Id) (Value, error) {
-	// An array is its length and the elements below it.
+	// Only what is not revoked says whether it is an array.
 	defer v.releaseLocals(v.holdLocals())
+	if v.Revoked(ObjValue(id)) {
+		return UndefValue(), v.ThrowTypeError(revoked("IsArray"))
+	}
+
+	// An array is its length and the elements below it.
 	target := v.Unproxied(ObjValue(id))
 	if v.IsArray(target) {
 		length, err := v.Get(id, v.Names.Length)
@@ -547,6 +569,9 @@ func (v *Vm) ProxyRecord(id Id) (Value, error) {
 		}
 		out := v.NewArray(nil)
 		for i := range int(n) {
+			if err := v.Step(); err != nil {
+				return UndefValue(), err
+			}
 			el, err := v.Get(id, v.Atoms.Intern(strconv.Itoa(i)))
 			if err != nil {
 				return UndefValue(), err
@@ -564,6 +589,9 @@ func (v *Vm) ProxyRecord(id Id) (Value, error) {
 	}
 	out := v.Plain(v.Heap.Get(target.Obj()).Proto)
 	for _, k := range keys {
+		if err := v.Step(); err != nil {
+			return UndefValue(), err
+		}
 		val, err := v.Get(id, k)
 		if err != nil {
 			return UndefValue(), err

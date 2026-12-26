@@ -220,12 +220,17 @@ type indexKey struct {
 // arguments elements, then integer keys ascending (a sparse array's far elements), an array's
 // length, a function's length and name,
 // other strings in insertion order, and symbols. With all false it lists only
-// enumerable string keys.
-func (v *Vm) ownKeys(id Id, all bool) []Atom { return v.appendOwnKeys(nil, id, all) }
+// enumerable string keys. A run that a limit ends meanwhile gets a short list,
+// for callers that cannot throw; its next step or check ends it.
+func (v *Vm) ownKeys(id Id, all bool) []Atom {
+	keys, _ := v.appendOwnKeys(nil, id, all)
+	return keys
+}
 
 // appendOwnKeys is ownKeys appending to dst, which it grows once to hold
-// every key, so a caller's buffer with room allocates nothing.
-func (v *Vm) appendOwnKeys(dst []Atom, id Id, all bool) []Atom {
+// every key, so a caller's buffer with room allocates nothing. It fails only
+// when the run ends while it lists a long string's units.
+func (v *Vm) appendOwnKeys(dst []Atom, id Id, all bool) ([]Atom, error) {
 	// A Proxy lists its target's keys.
 	obj := v.Heap.Get(id)
 	if pd := obj.Proxy(); pd != nil {
@@ -243,7 +248,10 @@ func (v *Vm) appendOwnKeys(dst []Atom, id Id, all bool) []Atom {
 	}
 	text := obj.Kind == ObjWrapper && obj.Items[0].Kind == KindStr
 	if text {
-		out = v.AppendUnitKeys(out, obj.Items[0].Str())
+		var err error
+		if out, err = v.AppendUnitKeys(out, obj.Items[0].Str()); err != nil {
+			return out, err
+		}
 	}
 	if b := typedView(obj); b != nil {
 		for i := range b.Len {
@@ -301,7 +309,7 @@ func (v *Vm) appendOwnKeys(dst []Atom, id Id, all bool) []Atom {
 	if all {
 		out = append(out, syms...)
 	}
-	return out
+	return out, nil
 }
 
 // leadFunctionKeys moves a function's length and name from strs to the end
@@ -355,7 +363,10 @@ func (v *Vm) OwnKeys(id Id) []Atom { return v.ownKeys(id, false) }
 // AppendOwnKeys appends OwnKeys(id) to dst and returns the result, growing
 // dst once when it lacks room: a caller that converts the keys at once can
 // list them in a buffer on its stack.
-func (v *Vm) AppendOwnKeys(dst []Atom, id Id) []Atom { return v.appendOwnKeys(dst, id, false) }
+func (v *Vm) AppendOwnKeys(dst []Atom, id Id) []Atom {
+	keys, _ := v.appendOwnKeys(dst, id, false)
+	return keys
+}
 
 // OwnPropertyKeys returns every own key of object id, enumerable or not, in
 // JavaScript order, ending with the symbol keys.

@@ -795,7 +795,8 @@ func ownPropertyKeys(v *jsvm.Vm, x jsvm.Value) ([]jsvm.Atom, error) {
 	}
 
 	// A string has its indexes, then length.
-	return append(v.AppendUnitKeys(nil, x.Str()), v.Names.Length), nil
+	keys, err := v.AppendUnitKeys(nil, x.Str())
+	return append(keys, v.Names.Length), err
 }
 
 // ownSlotOf returns own property k of x, object or primitive. Only a Proxy's

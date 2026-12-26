@@ -12,7 +12,7 @@ import (
 
 // longLoops are built-ins that loop over a native without calling the program,
 // so nothing but their own steps can end them. inf gives endless values, huge
-// is a list of 9 million keys.
+// is a list of 9 million keys, and text a string of 9 million units.
 var longLoops = []struct{ name, src string }{
 	{"chunks", "it(1).chunks(9e6).next()"},
 	{"windows", "it(1).windows(9e6).next()"},
@@ -29,6 +29,14 @@ var longLoops = []struct{ name, src string }{
 	{"forEach", "it(1).forEach(Boolean)"},
 	{"some", "it(1).some(Boolean.bind(null, 0))"},
 	{"reduce", "it(1).reduce(Object)"},
+	{"proxy ownKeys", "Reflect.ownKeys(new Proxy({}, { ownKeys: () => huge('k') }))"},
+	{"zipKeyed", "Iterator.zipKeyed(new Proxy({}, { ownKeys: () => huge('k') }))"},
+	{"proxy JSON", "JSON.stringify(new Proxy(new Array(9e6), {}))"},
+	{"for in over an endless chain", "const h = {}, p = new Proxy({}, h); h.getPrototypeOf = Object.bind(null, p); for (const k in p);"},
+	{"instanceof over an endless chain", "const h = {}, p = new Proxy({}, h); h.getPrototypeOf = Object.bind(null, p); p instanceof Map"},
+	{"string object keys", "Object.keys(new String(text))"},
+	{"string object ownKeys", "Reflect.ownKeys(new String(text))"},
+	{"string object for in", "for (const k in new String(text));"},
 }
 
 // longLoopPrelude defines what longLoops use.
