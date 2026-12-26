@@ -2,8 +2,8 @@ package engine
 
 import (
 	"context"
-	"fmt"
 	"path"
+	"strconv"
 	"strings"
 
 	"github.com/aperturerobotics/isojs/compiler"
@@ -131,11 +131,11 @@ func (s *Session) ImportModule(ctx context.Context, specifier string) (vm.Value,
 // compiling and starting evaluation of the module.
 func (s *Session) loadESModule(referrer, specifier string) (*esmRecord, error) {
 	if s.moduleResolver == nil {
-		return nil, &JSError{Name: "Error", Message: fmt.Sprintf("Cannot import %q: no ES module resolver configured.", specifier)}
+		return nil, &JSError{Name: "Error", Message: "Cannot import " + strconv.Quote(specifier) + ": no ES module resolver configured."}
 	}
 	src, err := s.moduleResolver(referrer, specifier)
 	if err != nil {
-		return nil, &JSError{Name: "Error", Message: fmt.Sprintf("Cannot import %q: %v", specifier, err)}
+		return nil, &JSError{Name: "Error", Message: "Cannot import " + strconv.Quote(specifier) + ": " + err.Error()}
 	}
 	id := src.ID
 	if id == "" {
