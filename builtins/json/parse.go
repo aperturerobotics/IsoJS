@@ -569,6 +569,9 @@ func (p *parser) str() (string, bool, error) {
 			out.WriteString(run)
 			return out.String(), false, nil
 		case '\\':
+			if out.Len() == 0 {
+				out.Grow(min(len(p.text)-start, max(p.i-start+32, 64)))
+			}
 			out.WriteString(p.text[start:p.i])
 			if err := p.escape(&out); err != nil {
 				return "", false, err
@@ -589,9 +592,6 @@ var strPlain = func() (t [256]bool) {
 	return t
 }()
 
-// escapes maps each single-character escape to the byte it stands for.
-var escapes = map[byte]byte{'"': '"', '\\': '\\', '/': '/', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t'}
-
 // escape decodes the escape at i, a backslash, into out. A \u escape of a
 // high surrogate gathers the \u escapes after it so a pair joins.
 func (p *parser) escape(out *strings.Builder) error {
@@ -602,8 +602,24 @@ func (p *parser) escape(out *strings.Builder) error {
 	}
 	e := p.text[p.i]
 	p.i++
-	if b, ok := escapes[e]; ok {
-		out.WriteByte(b)
+	switch e {
+	case '"', '\\', '/':
+		out.WriteByte(e)
+		return nil
+	case 'b':
+		out.WriteByte('\b')
+		return nil
+	case 'f':
+		out.WriteByte('\f')
+		return nil
+	case 'n':
+		out.WriteByte('\n')
+		return nil
+	case 'r':
+		out.WriteByte('\r')
+		return nil
+	case 't':
+		out.WriteByte('\t')
 		return nil
 	}
 	if e != 'u' {
@@ -632,16 +648,36 @@ func (p *parser) escape(out *strings.Builder) error {
 // isHigh reports whether u is a high surrogate.
 func isHigh(u uint16) bool { return u >= 0xD800 && u < 0xDC00 }
 
+var jsonHexVal = func() [256]byte {
+	var tbl [256]byte
+	for i := range tbl {
+		tbl[i] = 0xFF
+	}
+	for c := byte('0'); c <= '9'; c++ {
+		tbl[c] = c - '0'
+	}
+	for c := byte('a'); c <= 'f'; c++ {
+		tbl[c] = c - 'a' + 10
+	}
+	for c := byte('A'); c <= 'F'; c++ {
+		tbl[c] = c - 'A' + 10
+	}
+	return tbl
+}()
+
 // hex4 parses the four hexadecimal digits of a \u escape.
 func (p *parser) hex4() (uint16, error) {
 	// Exactly four hex digits must follow.
 	if p.i+4 > len(p.text) {
 		return 0, p.error()
 	}
-	n, err := strconv.ParseUint(p.text[p.i:p.i+4], 16, 16)
-	if err != nil {
+	h0 := jsonHexVal[p.text[p.i]]
+	h1 := jsonHexVal[p.text[p.i+1]]
+	h2 := jsonHexVal[p.text[p.i+2]]
+	h3 := jsonHexVal[p.text[p.i+3]]
+	if (h0 | h1 | h2 | h3) >= 16 {
 		return 0, p.error()
 	}
 	p.i += 4
-	return uint16(n), nil
+	return uint16(h0)<<12 | uint16(h1)<<8 | uint16(h2)<<4 | uint16(h3), nil
 }
