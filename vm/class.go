@@ -1,7 +1,6 @@
 package vm
 
 import (
-	"fmt"
 	"math"
 	"slices"
 )
@@ -63,7 +62,7 @@ func (v *Vm) tdzError(name Atom) Value {
 	case v.Atoms.Text(name) == "this":
 		return v.ReferenceError(thisBeforeSuper)
 	}
-	return v.ReferenceError(fmt.Sprintf("Cannot access '%s' before initialization.", v.Atoms.Text(name)))
+	return v.ReferenceError("Cannot access '" + v.Atoms.Text(name) + "' before initialization.")
 }
 
 // isClass reports whether val is a class constructor.
@@ -115,7 +114,7 @@ func (v *Vm) funcName(id Id) string {
 
 // classCallError is the TypeError of calling class constructor id without new.
 func (v *Vm) classCallError(id Id) Value {
-	return v.TypeError(fmt.Sprintf("Class constructor %s cannot be invoked without 'new'", v.funcName(id)))
+	return v.TypeError("Class constructor " + v.funcName(id) + " cannot be invoked without 'new'")
 }
 
 // construct is new f(...args), with f as the new target.
@@ -367,9 +366,9 @@ func (v *Vm) defineClass(derived bool) (Value, bool) {
 		case v.Limits.AllowFunctionConstructors && v.IsConstructor(pv):
 			parent = pv.Obj()
 		case pv.Kind == KindObj && v.Heap.Get(pv.Obj()).Kind == ObjNative && v.IsConstructor(pv):
-			return v.TypeError(fmt.Sprintf("Extending the built-in %s is not supported. Only classes and Error types can be extended.", v.funcName(pv.Obj()))), false
+			return v.TypeError("Extending the built-in " + v.funcName(pv.Obj()) + " is not supported. Only classes and Error types can be extended."), false
 		default:
-			return v.TypeError(fmt.Sprintf("Class extends value %s is not a constructor or null.", v.DescribeValue(pv))), false
+			return v.TypeError("Class extends value " + v.DescribeValue(pv) + " is not a constructor or null."), false
 		}
 	}
 
@@ -542,7 +541,7 @@ func (v *Vm) superCall(f *Frame, op *Op) execStatus {
 		if parent != NoID {
 			pv = ObjValue(parent)
 		}
-		return v.throwOp(v.TypeError(fmt.Sprintf("Super constructor %s of anonymous class is not a constructor", v.DescribeValue(pv))))
+		return v.throwOp(v.TypeError("Super constructor " + v.DescribeValue(pv) + " of anonymous class is not a constructor"))
 	}
 
 	// Make the instance.
@@ -689,7 +688,7 @@ func (v *Vm) putSuper(key Atom, flags uint8) (Value, bool) {
 		if p.IsAccessor() {
 			s, ok := callableHalf(v.Heap.Setter(p))
 			if !ok {
-				return v.TypeError(fmt.Sprintf("Cannot set property %s, which has only a getter.", v.Atoms.Text(key))), false
+				return v.TypeError("Cannot set property " + v.Atoms.Text(key) + ", which has only a getter."), false
 			}
 			if fn := v.Heap.Get(s.Obj()); fn.Flags&FlagRestricted != 0 {
 				return v.restrictedSuperWrite(fn.Native(), this), false
@@ -705,7 +704,7 @@ func (v *Vm) putSuper(key Atom, flags uint8) (Value, bool) {
 
 	// A data write lands on this.
 	if this.Kind != KindObj {
-		return v.TypeError(fmt.Sprintf("Cannot set property %s of %s.", v.Atoms.Text(key), v.DescribeValue(this))), false
+		return v.TypeError("Cannot set property " + v.Atoms.Text(key) + " of " + v.DescribeValue(this) + "."), false
 	}
 	if r := v.setProp(this.Obj(), key, val); r.IsErr {
 		return r.Err, false
@@ -745,7 +744,7 @@ func (v *Vm) defineField(id Id, key Atom, val Value) (Value, bool) {
 	// Refuse a non-configurable existing key or a new key on a sealed object.
 	cur, exists := v.ExposeOwnSlot(id, key)
 	if exists && !cur.Configurable || !exists && v.Heap.Get(id).Flags&FlagNonExtensible != 0 {
-		return v.TypeError(fmt.Sprintf("Cannot define property %s.", v.Atoms.Text(key))), false
+		return v.TypeError("Cannot define property " + v.Atoms.Text(key) + "."), false
 	}
 
 	// A new key on an ordinary instance follows the shared shape tree, so
