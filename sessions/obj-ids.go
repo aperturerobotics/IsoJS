@@ -12,7 +12,7 @@ type ObjIds struct {
 
 // NewObjIds initializes an ObjIds map starting at ID 1.
 func NewObjIds() *ObjIds {
-	return &ObjIds{next: 1, m: make(map[ObjID]uint64)}
+	return &ObjIds{next: 1}
 }
 
 // GetOrAssign returns the existing identity for id or assigns the next non-zero ID.
@@ -27,6 +27,9 @@ func (o *ObjIds) GetOrAssign(id ObjID) uint64 {
 	o.next++
 	if o.next == 0 {
 		o.next = 1
+	}
+	if o.m == nil {
+		o.m = make(map[ObjID]uint64)
 	}
 	o.m[id] = assigned
 	return assigned
