@@ -86,11 +86,21 @@ func argumentsValues(v *Vm, this Value, _ []Value, _ Id) Res {
 		return ErrRes(*errVal)
 	}
 
-	// Read each index through the program's getters.
+	// Read each index directly from non-hole arguments slots, falling back to
+	// property lookup for holes or non-arguments receivers.
 	count := int(max(ToInteger(n), 0))
 	items := make([]Value, 0, min(count, 1<<16))
+	thisID := this.Obj()
 	for i := range count {
-		r := v.getProp(this.Obj(), v.Atoms.Intern(strconv.Itoa(i)), this)
+		if o := v.Heap.Get(thisID); o.Kind == ObjArguments && i < len(o.Items) && o.Items[i].Kind != KindUninit {
+			items = append(items, o.Items[i])
+			continue
+		}
+		key, ok := v.Atoms.LookupIndex(i)
+		if !ok {
+			key = v.Atoms.Intern(strconv.Itoa(i))
+		}
+		r := v.getProp(thisID, key, this)
 		if r.IsErr {
 			return r
 		}
