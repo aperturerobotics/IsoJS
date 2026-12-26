@@ -1,7 +1,6 @@
 package collections
 
 import (
-	"fmt"
 	"math"
 
 	"github.com/aperturerobotics/isojs/vm"
@@ -42,7 +41,7 @@ type setLike struct {
 func readSetLike(m *vm.VM, name string, other vm.Value) (*setLike, error) {
 	// The argument must be an object other than a namespace.
 	if other.Kind != vm.KindObj || m.Obj(other.Obj()).Kind == vm.ObjNamespace {
-		return nil, m.ThrowTypeError(fmt.Sprintf("Set.%s expects a Set-like object.", name))
+		return nil, m.ThrowTypeError("Set." + name + " expects a Set-like object.")
 	}
 
 	// The size must be a number other than NaN whose integer part is not
@@ -56,11 +55,11 @@ func readSetLike(m *vm.VM, name string, other vm.Value) (*setLike, error) {
 		return nil, err
 	}
 	if math.IsNaN(size) {
-		return nil, m.ThrowTypeError(fmt.Sprintf("Set.%s received a Set-like object with an invalid size.", name))
+		return nil, m.ThrowTypeError("Set." + name + " received a Set-like object with an invalid size.")
 	}
 	size = math.Trunc(size)
 	if size < 0 {
-		return nil, m.ThrowRangeError(fmt.Sprintf("Set.%s received a Set-like object with a negative size.", name))
+		return nil, m.ThrowRangeError("Set." + name + " received a Set-like object with a negative size.")
 	}
 
 	// Both has and keys are read before either is checked.
@@ -73,7 +72,7 @@ func readSetLike(m *vm.VM, name string, other vm.Value) (*setLike, error) {
 		return nil, err
 	}
 	if !m.IsCallable(has) || !m.IsCallable(keys) {
-		return nil, m.ThrowTypeError(fmt.Sprintf("Set.%s expects callable 'has' and 'keys' methods.", name))
+		return nil, m.ThrowTypeError("Set." + name + " expects callable 'has' and 'keys' methods.")
 	}
 	return &setLike{other: other, size: size, has: has, keys: keys}, nil
 }
@@ -179,7 +178,7 @@ func walkKeys(m *vm.VM, name string, self, res *vm.OrderedMap, rec *setLike, res
 		return vm.Undef(), err
 	}
 	if iter.Kind != vm.KindObj {
-		return vm.Undef(), m.ThrowTypeError(fmt.Sprintf("Set.%s expects 'keys' to return an iterator object.", name))
+		return vm.Undef(), m.ThrowTypeError("Set." + name + " expects 'keys' to return an iterator object.")
 	}
 
 	// next is read once, before the first step.
