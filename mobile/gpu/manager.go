@@ -8,15 +8,16 @@ import (
 // Manager coordinates asynchronous creation, sharing, loss recovery, and submission serialization
 // for the process's GPU device.
 type Manager struct {
-	mu          sync.Mutex
-	cond        *sync.Cond
-	state       devState
-	dev         *Dev
-	unavailable string
-	generation  uint64
-	listeners   []LossListener
-	submitsMu   sync.Mutex
-	factory     func(generation uint64) (*Dev, error)
+	mu             sync.Mutex
+	cond           *sync.Cond
+	state          devState
+	dev            *Dev
+	unavailable    string
+	unavailableErr error
+	generation     uint64
+	listeners      []LossListener
+	submitsMu      sync.Mutex
+	factory        func(generation uint64) (*Dev, error)
 }
 
 // NewManager creates a Manager with an optional custom device factory.
@@ -63,11 +64,13 @@ func (m *Manager) makeAndPublish() {
 		m.state = stateUnavailable
 		m.dev = nil
 		m.unavailable = err.Error()
+		m.unavailableErr = errors.New(m.unavailable)
 	} else {
 		m.state = stateReady
 		dev.manager = m
 		m.dev = dev
 		m.unavailable = ""
+		m.unavailableErr = nil
 	}
 	listeners := append([]LossListener(nil), m.listeners...)
 	m.cond.Broadcast()
@@ -83,12 +86,19 @@ func (m *Manager) makeAndPublish() {
 func (m *Manager) Ready() (*Dev, error, bool) {
 	// Inspect current state without blocking.
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	switch m.state {
+	state := m.state
+	dev := m.dev
+	err := m.unavailableErr
+	if state == stateUnavailable && err == nil {
+		err = errors.New(m.unavailable)
+		m.unavailableErr = err
+	}
+	m.mu.Unlock()
+	switch state {
 	case stateReady:
-		return m.dev, nil, true
+		return dev, nil, true
 	case stateUnavailable:
-		return nil, errors.New(m.unavailable), true
+		return nil, err, true
 	default:
 		return nil, nil, false
 	}
