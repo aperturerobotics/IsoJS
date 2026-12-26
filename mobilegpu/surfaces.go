@@ -2,6 +2,7 @@ package mobilegpu
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -11,7 +12,7 @@ type Surfaces struct {
 	provider DeviceProvider
 
 	mu        sync.Mutex
-	cond      *sync.Cond
+	cond      sync.Cond
 	slots     map[string]*surfaceSlot
 	latest    map[string]Frame
 	dirty     map[string]struct{}
@@ -20,8 +21,9 @@ type Surfaces struct {
 	stopped   bool
 	done      chan struct{}
 
-	failedMu sync.Mutex
-	failed   []PresentFailure
+	hasFailures atomic.Bool
+	failedMu    sync.Mutex
+	failed      []PresentFailure
 
 	statsMu sync.Mutex
 	stats   GpuStats
@@ -29,14 +31,8 @@ type Surfaces struct {
 
 // NewSurfaces creates a Surfaces coordinator using provider to check active device generations.
 func NewSurfaces(provider DeviceProvider) *Surfaces {
-	s := &Surfaces{
-		provider:  provider,
-		slots:     make(map[string]*surfaceSlot),
-		latest:    make(map[string]Frame),
-		dirty:     make(map[string]struct{}),
-		attaching: make(map[string]pendingAttach),
-	}
-	s.cond = sync.NewCond(&s.mu)
+	s := &Surfaces{provider: provider}
+	s.cond.L = &s.mu
 	return s
 }
 
@@ -49,12 +45,21 @@ func (s *Surfaces) Attach(key string, surface *GpuSurface, width, height uint32)
 		s.mu.Unlock()
 		return
 	}
+	if s.slots == nil {
+		s.slots = make(map[string]*surfaceSlot)
+	}
 	if _, exists := s.slots[key]; exists {
+		if s.attaching == nil {
+			s.attaching = make(map[string]pendingAttach)
+		}
 		s.attaching[key] = pendingAttach{surface: surface, width: width, height: height}
 	} else {
 		att := NewAttached(surface, width, height)
 		att.provider = s.provider
 		s.slots[key] = &surfaceSlot{attached: att}
+	}
+	if s.dirty == nil {
+		s.dirty = make(map[string]struct{})
 	}
 	s.dirty[key] = struct{}{}
 	if !s.started {
@@ -89,6 +94,12 @@ func (s *Surfaces) Detach(key string) {
 func (s *Surfaces) Frame(key string, frame Frame) {
 	// Store the frame, mark it dirty and note whether a slot is waiting for it.
 	s.mu.Lock()
+	if s.latest == nil {
+		s.latest = make(map[string]Frame)
+	}
+	if s.dirty == nil {
+		s.dirty = make(map[string]struct{})
+	}
 	s.latest[key] = frame
 	s.dirty[key] = struct{}{}
 	_, wake := s.slots[key]
@@ -108,10 +119,14 @@ func (s *Surfaces) Clear() {
 
 // Failures drains and returns accumulated presentation failures.
 func (s *Surfaces) Failures() []PresentFailure {
+	if !s.hasFailures.Load() {
+		return nil
+	}
 	// Take the accumulated failures.
 	s.failedMu.Lock()
 	out := s.failed
 	s.failed = nil
+	s.hasFailures.Store(false)
 	s.failedMu.Unlock()
 	return out
 }
@@ -132,11 +147,14 @@ func (s *Surfaces) Stop() {
 	clear(s.attaching)
 
 	// Take the slots and the presenter's done channel.
-	slots := make([]*surfaceSlot, 0, len(s.slots))
-	for _, sl := range s.slots {
-		slots = append(slots, sl)
+	var slots []*surfaceSlot
+	if len(s.slots) > 0 {
+		slots = make([]*surfaceSlot, 0, len(s.slots))
+		for _, sl := range s.slots {
+			slots = append(slots, sl)
+		}
+		clear(s.slots)
 	}
-	clear(s.slots)
 	done := s.done
 	s.mu.Unlock()
 
@@ -159,8 +177,10 @@ func (s *Surfaces) Stop() {
 func (s *Surfaces) presentLoop() {
 	defer close(s.done)
 	var blit Blit
+	var work []presentWork
 	for {
-		var work []presentWork
+		clear(work)
+		work = work[:0]
 		s.mu.Lock()
 		for {
 			if s.stopped {
@@ -231,6 +251,7 @@ func (s *Surfaces) presentLoop() {
 				item.slot.mu.Unlock()
 				s.failedMu.Lock()
 				s.failed = append(s.failed, PresentFailure{Key: item.key, Reason: err.Error()})
+				s.hasFailures.Store(true)
 				s.failedMu.Unlock()
 			case shown == ShownTimeout:
 				item.slot.mu.Unlock()
