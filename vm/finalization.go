@@ -47,9 +47,16 @@ func (v *Vm) NewFinalizationRegistry(proto Id, callback Value) Value {
 	return ObjValue(d.id)
 }
 
-// Register adds target with the value its cleanup receives. The token, NoID
-// for none, is what Unregister finds it by.
-func (d *FinalizationData) Register(target Id, held Value, token Id) {
+// RegisterFinalization adds target to registry d with the value its cleanup
+// receives, and charges the heap meter for the entry. The token, NoID for none,
+// is what Unregister finds it by.
+func (v *Vm) RegisterFinalization(d *FinalizationData, target Id, held Value, token Id) {
+	v.chargeHeap(entryBytes)
+	d.register(target, held, token)
+}
+
+// register is RegisterFinalization without the charge.
+func (d *FinalizationData) register(target Id, held Value, token Id) {
 	d.cells = append(d.cells, finalizationCell{target: target, token: token, held: held})
 	d.live++
 	d.link(len(d.cells) - 1)

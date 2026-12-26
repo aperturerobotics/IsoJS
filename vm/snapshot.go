@@ -361,7 +361,7 @@ func encodeSnapFinalization(d *FinalizationData) *snapFinalization {
 func decodeSnapFinalization(id Id, s *snapFinalization) *FinalizationData {
 	d := &FinalizationData{Callback: decodeSnapVal(s.Callback), id: id}
 	for _, c := range s.Cells {
-		d.Register(c.Target, decodeSnapVal(c.Held), c.Token)
+		d.register(c.Target, decodeSnapVal(c.Held), c.Token)
 	}
 	for _, held := range s.Ready {
 		d.ready = append(d.ready, decodeSnapVal(held))

@@ -92,7 +92,7 @@ func finalizationRegister(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm
 		}
 		tokenID = token.Obj()
 	}
-	d.Register(target.Obj(), held, tokenID)
+	m.RegisterFinalization(d, target.Obj(), held, tokenID)
 	return vm.Undef(), nil
 }
 

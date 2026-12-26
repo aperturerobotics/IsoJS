@@ -2,6 +2,8 @@ package engine_test
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/aperturerobotics/isojs/engine"
@@ -298,4 +300,33 @@ registry.register(live, "live", token); registry.register({}, "dropped"); 0`); e
 		}
 	}
 	checkCollected(t, restored)
+}
+
+// TestFinalizationRegisterMetersHeap checks that registering one object again
+// and again, which makes no object, still reaches the heap limit.
+func TestFinalizationRegisterMetersHeap(t *testing.T) {
+	for _, collect := range []bool{false, true} {
+		t.Run(fmt.Sprintf("collect=%v", collect), func(t *testing.T) {
+			// Two million entries are far past the limit, and end the loop
+			// if the limit does not.
+			limit := uint64(4_000_000)
+			s := engine.NewSessionWithConfig(engine.SessionConfig{Limits: vm.Limits{Collect: collect, MaxHeapBytes: &limit}})
+			_, err := s.Eval("const r = new FinalizationRegistry(() => {}), o = {}; for (let i = 0; i < 2000000; i++) r.register(o, 1, o); 0")
+			if err == nil || !strings.Contains(err.Error(), "memory limit") {
+				t.Fatalf("endless registrations = %v, want the memory limit", err)
+			}
+
+			// It stopped near the limit, not at the end of the loop.
+			if debt := s.VM().HeapMeter.Debt; debt > 3*limit {
+				t.Errorf("the run ended with %d bytes charged under a limit of %d", debt, limit)
+			}
+		})
+	}
+
+	// Registrations that are dropped again count as garbage.
+	limit := uint64(4_000_000)
+	s := engine.NewSessionWithConfig(engine.SessionConfig{Limits: vm.Limits{Collect: true, MaxHeapBytes: &limit}})
+	if _, err := s.Eval("const r = new FinalizationRegistry(() => {}), o = {}; for (let i = 0; i < 500000; i++) { r.register(o, 1, o); r.unregister(o); } 0"); err != nil {
+		t.Errorf("registrations dropped at once: %v", err)
+	}
 }

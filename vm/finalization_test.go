@@ -13,7 +13,7 @@ func TestFinalizationForgetsDeadToken(t *testing.T) {
 	token := v.Alloc(NewObj(NoID, ObjPlain))
 	v.Globals = append(v.Globals, registry, ObjValue(target))
 	d := v.Heap.Get(registry.Obj()).Finalization()
-	d.Register(target, UndefValue(), token)
+	v.RegisterFinalization(d, target, UndefValue(), token)
 
 	// Collect, then give the token's slot to a new object.
 	v.collect()
