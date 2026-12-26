@@ -1,6 +1,6 @@
 package vm
 
-import "fmt"
+import "slices"
 
 // This file holds what a Proxy's traps may not claim: each check compares a
 // trap's answer with the target, as the standard's Proxy internal methods do,
@@ -38,7 +38,7 @@ func revoked(op string) string {
 
 // broken is the TypeError of trap answering against its target.
 func (v *Vm) broken(trap string, key Atom, why string) error {
-	return v.ThrowTypeError(fmt.Sprintf("'%s' on proxy: %s for property '%s'", trap, why, v.keyText(key)))
+	return v.ThrowTypeError("'" + trap + "' on proxy: " + why + " for property '" + v.keyText(key) + "'")
 }
 
 // loose reports that key of the ordinary object target is absent or
@@ -140,13 +140,22 @@ func (v *Vm) checkDescribed(pd *ProxyData, key Atom, s OwnSlot) error {
 // checkKeys checks the keys pd's ownKeys trap gave: none twice, all the
 // target's fixed ones, and exactly the target's when it is not extensible.
 func (v *Vm) checkKeys(pd *ProxyData, keys []Atom) error {
-	// Take each key once.
-	given := make(map[Atom]bool, len(keys))
-	for _, k := range keys {
-		if given[k] {
-			return v.broken("ownKeys", k, "trap returned duplicate entries")
+	// Take each key once, using linear search for small key lists to avoid map allocation.
+	var given map[Atom]bool
+	if len(keys) <= 16 {
+		for i, k := range keys {
+			if slices.Contains(keys[:i], k) {
+				return v.broken("ownKeys", k, "trap returned duplicate entries")
+			}
 		}
-		given[k] = true
+	} else {
+		given = make(map[Atom]bool, len(keys))
+		for _, k := range keys {
+			if given[k] {
+				return v.broken("ownKeys", k, "trap returned duplicate entries")
+			}
+			given[k] = true
+		}
 	}
 
 	// Find the target's keys among them.
@@ -158,20 +167,26 @@ func (v *Vm) checkKeys(pd *ProxyData, keys []Atom) error {
 	if err != nil {
 		return err
 	}
-	var missing []Atom
+	hasMissing := false
 	for _, k := range own {
 		s, ok, err := v.SlotFor(pd.Target, k)
 		if err != nil {
 			return err
 		}
-		if !given[k] {
+		present := false
+		if given != nil {
+			present = given[k]
+		} else {
+			present = slices.Contains(keys, k)
+		}
+		if !present {
 			if ok && !s.Configurable {
 				return v.broken("ownKeys", k, "trap left out a property the target cannot lose")
 			}
-			missing = append(missing, k)
+			hasMissing = true
 		}
 	}
-	if !ext && (len(missing) > 0 || len(keys) != len(own)) {
+	if !ext && (hasMissing || len(keys) != len(own)) {
 		return v.ThrowTypeError("'ownKeys' on proxy: trap result differs from the keys of a target that is not extensible")
 	}
 	return nil
