@@ -2,7 +2,6 @@
 package iterator
 
 import (
-	"fmt"
 	"math"
 
 	"github.com/aperturerobotics/isojs/vm"
@@ -232,7 +231,7 @@ func getFlattenable(v *vm.VM, val vm.Value, allowStrings bool, name, site string
 		(val.Kind == vm.KindObj && v.Obj(val.Obj()).Kind != vm.ObjNamespace)
 	if !ok {
 		v.Fuel(vm.NativeFuel)
-		return vm.UndefVal(), vm.UndefVal(), false, v.ThrowTypeError(fmt.Sprintf("%s expects an iterable or iterator, received %s.", name, v.DescribeValue(val)))
+		return vm.UndefVal(), vm.UndefVal(), false, v.ThrowTypeError(name + " expects an iterable or iterator, received " + v.DescribeValue(val) + ".")
 	}
 
 	// Read the @@iterator method: a string's through String.prototype, where
@@ -627,7 +626,7 @@ func countHelper(v *vm.VM, this vm.Value, args []vm.Value, op HelperOp, name str
 			limit = math.Trunc(num)
 		}
 		if math.IsNaN(num) || limit < 0 || v.Standard() && limit > 1<<53-1 && !math.IsInf(limit, 1) {
-			return v.ThrowRangeError(fmt.Sprintf("Iterator.prototype.%s expects a non-negative count, received %s.", name, vm.NumToString(num)))
+			return v.ThrowRangeError("Iterator.prototype." + name + " expects a non-negative count, received " + vm.NumToString(num) + ".")
 		}
 		return nil
 	})
@@ -672,7 +671,7 @@ func helperOf(v *vm.VM, this vm.Value, method string) (*Helper, error) {
 			}
 		}
 	}
-	return nil, v.ThrowTypeError(fmt.Sprintf("%%IteratorHelper%%.%s called on incompatible receiver %s.", method, v.DescribeValue(this)))
+	return nil, v.ThrowTypeError("%IteratorHelper%." + method + " called on incompatible receiver " + v.DescribeValue(this) + ".")
 }
 
 func helperReturn(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
