@@ -11,7 +11,8 @@ import (
 // reset stops recording and drops the collected times.
 func (l *submitLog) reset() {
 	l.mu.Lock()
-	l.recording, l.times = false, nil
+	l.recording.Store(false)
+	l.times = nil
 	l.mu.Unlock()
 }
 

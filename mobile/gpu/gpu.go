@@ -96,7 +96,7 @@ func FromGpuError(e *basegpu.GpuError) *GpuFailure {
 // fields.
 type submitLog struct {
 	mu        sync.Mutex
-	recording bool
+	recording atomic.Bool
 	times     []float64
 }
 
@@ -147,7 +147,7 @@ func (l *submitLog) drain() []float64 {
 	// Start recording and take the times collected so far.
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.recording = true
+	l.recording.Store(true)
 	out := l.times
 	l.times = nil
 	if out == nil {
@@ -158,8 +158,11 @@ func (l *submitLog) drain() []float64 {
 
 // add records one submit's GPU time in milliseconds, if recording has started.
 func (l *submitLog) add(ms float64) {
+	if !l.recording.Load() {
+		return
+	}
 	l.mu.Lock()
-	if l.recording {
+	if l.recording.Load() {
 		l.times = append(l.times, ms)
 	}
 	l.mu.Unlock()
