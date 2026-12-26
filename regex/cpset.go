@@ -1,7 +1,5 @@
 package regex
 
-import "sort"
-
 // cpset.go ports regress's CodePointSet: a set of code points held as sorted,
 // disjoint, non-adjacent closed intervals.
 
@@ -21,11 +19,28 @@ type cpSet struct {
 // cpSetFromPairs builds a set from first, last pairs sorted and disjoint, as
 // the generated tables hold them.
 func cpSetFromPairs(pairs []uint32) cpSet {
-	var s cpSet
-	for i := 0; i+1 < len(pairs); i += 2 {
-		s.add(interval{pairs[i], pairs[i+1]})
+	n := len(pairs) / 2
+	if n == 0 {
+		return cpSet{}
 	}
-	return s
+	ivs := make([]interval, 0, n)
+	for i := 0; i+1 < len(pairs); i += 2 {
+		iv := interval{pairs[i], pairs[i+1]}
+		if k := len(ivs); k > 0 && iv.first <= ivs[k-1].last+1 {
+			if iv.first < ivs[k-1].first {
+				s := cpSet{ivs: ivs}
+				s.add(iv)
+				ivs = s.ivs
+				continue
+			}
+			if iv.last > ivs[k-1].last {
+				ivs[k-1].last = iv.last
+			}
+			continue
+		}
+		ivs = append(ivs, iv)
+	}
+	return cpSet{ivs: ivs}
 }
 
 // clone returns an independent copy of s.
@@ -38,16 +53,43 @@ func (s cpSet) empty() bool { return len(s.ivs) == 0 }
 
 // contains reports whether s holds cp.
 func (s cpSet) contains(cp uint32) bool {
-	i := sort.Search(len(s.ivs), func(i int) bool { return s.ivs[i].last >= cp })
-	return i < len(s.ivs) && s.ivs[i].first <= cp
+	lo, hi := 0, len(s.ivs)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if s.ivs[mid].last < cp {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	return lo < len(s.ivs) && s.ivs[lo].first <= cp
 }
 
 // add inserts every code point of iv, merging overlapping and adjacent
 // intervals.
 func (s *cpSet) add(iv interval) {
+	// Fast path for appending at the end in sorted order.
+	if n := len(s.ivs); n == 0 || iv.first > s.ivs[n-1].last+1 {
+		s.ivs = append(s.ivs, iv)
+		return
+	} else if iv.first >= s.ivs[n-1].first {
+		if iv.last > s.ivs[n-1].last {
+			s.ivs[n-1].last = iv.last
+		}
+		return
+	}
+
 	// Find the intervals iv overlaps or touches.
-	lo := sort.Search(len(s.ivs), func(i int) bool { return s.ivs[i].last+1 >= iv.first })
-	hi := lo
+	lo, hi := 0, len(s.ivs)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if s.ivs[mid].last+1 < iv.first {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	hi = lo
 	for hi < len(s.ivs) && s.ivs[hi].first <= iv.last+1 {
 		iv.first = min(iv.first, s.ivs[hi].first)
 		iv.last = max(iv.last, s.ivs[hi].last)
@@ -78,7 +120,7 @@ func (s *cpSet) addSet(o cpSet) {
 // inverted returns the code points s lacks.
 func (s cpSet) inverted() cpSet {
 	// Collect the gaps between the intervals.
-	var out cpSet
+	out := cpSet{ivs: make([]interval, 0, len(s.ivs)+1)}
 	next := uint32(0)
 	for _, iv := range s.ivs {
 		if iv.first > next {
@@ -94,6 +136,10 @@ func (s cpSet) inverted() cpSet {
 
 // intersect keeps only the code points s shares with o.
 func (s *cpSet) intersect(o cpSet) {
+	if len(s.ivs) == 0 || len(o.ivs) == 0 {
+		s.ivs = nil
+		return
+	}
 	var out []interval
 	i, j := 0, 0
 	for i < len(s.ivs) && j < len(o.ivs) {
@@ -113,5 +159,30 @@ func (s *cpSet) intersect(o cpSet) {
 
 // remove drops every code point of o.
 func (s *cpSet) remove(o cpSet) {
-	s.intersect(o.inverted())
+	if len(s.ivs) == 0 || len(o.ivs) == 0 {
+		return
+	}
+	out := make([]interval, 0, len(s.ivs))
+	j := 0
+	for _, a := range s.ivs {
+		cur := a.first
+		for j < len(o.ivs) && o.ivs[j].last < cur {
+			j++
+		}
+		for j < len(o.ivs) && o.ivs[j].first <= a.last {
+			if o.ivs[j].first > cur {
+				out = append(out, interval{cur, o.ivs[j].first - 1})
+			}
+			if o.ivs[j].last >= a.last {
+				cur = a.last + 1
+				break
+			}
+			cur = o.ivs[j].last + 1
+			j++
+		}
+		if cur <= a.last {
+			out = append(out, interval{cur, a.last})
+		}
+	}
+	s.ivs = out
 }
