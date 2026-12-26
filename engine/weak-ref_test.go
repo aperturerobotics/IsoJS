@@ -150,6 +150,57 @@ registry.unregister(token)`, "true")
 	}
 }
 
+// TestFinalizationUnregisterCollected checks that a live token unregisters a
+// target that was collected but whose cleanup has not run, here from the
+// callback of an earlier one, and that the token then has nothing left.
+func TestFinalizationUnregisterCollected(t *testing.T) {
+	for _, mode := range weakModes {
+		t.Run(mode.name, func(t *testing.T) {
+			// The first callback unregisters the second and fourth targets.
+			s, eval := newWeakSession(t, mode.ruin)
+			eval(`const seen = [], token = {};
+const registry = new FinalizationRegistry((held) => {
+	seen.push(held);
+	if (held === "a") seen.push(registry.unregister(token), registry.unregister(token));
+});
+registry.register({}, "a"); registry.register({}, "b", token); registry.register({}, "c"); registry.register({}, "d", token); 0`, "0")
+			eval(weakChurn, "0")
+			eval("await null; await null; seen.join()", `"a,true,false,c"`)
+
+			// The token serves again, and has nothing once its cleanup ran.
+			eval(`registry.register({}, "e", token); 0`, "0")
+			eval(weakChurn, "0")
+			eval("await null; await null; [seen.join(), registry.unregister(token)].join()", `"a,true,false,c,e,false"`)
+			checkCollected(t, s)
+		})
+	}
+}
+
+// TestFinalizationReentrant checks a callback that registers new targets,
+// drops them and allocates enough to collect: each gets one call, in order,
+// and none runs inside another.
+func TestFinalizationReentrant(t *testing.T) {
+	for _, mode := range weakModes {
+		t.Run(mode.name, func(t *testing.T) {
+			s, eval := newWeakSession(t, mode.ruin)
+			eval(`const seen = [], calls = {open: 0, most: 0};
+const registry = new FinalizationRegistry((n) => {
+	calls.most = Math.max(calls.most, ++calls.open);
+	seen.push(n);
+	if (n < 5) registry.register({}, n + 1);
+	for (let i = 0; i < 3000; i++) ({ i });
+	calls.open--;
+});
+registry.register({}, 0); 0`, "0")
+			for range 7 {
+				eval("for (let i = 0; i < 3000; i++) ({ i }); await null; await null; 0", "0")
+			}
+			eval("[seen.join(), calls.most].join(';')", `"0,1,2,3,4,5;1"`)
+			checkCollected(t, s)
+		})
+	}
+}
+
 // TestFinalizationManyRegistrations registers and unregisters enough targets
 // to compact the registry many times, and checks that each cleanup runs once.
 func TestFinalizationManyRegistrations(t *testing.T) {

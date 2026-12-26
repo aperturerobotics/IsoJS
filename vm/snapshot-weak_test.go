@@ -27,18 +27,22 @@ func corruptSnapshot(t *testing.T, blob []byte, change func(*vmSnapshot)) []byte
 // weak references outside the heap and missing or misplaced payloads, before it
 // changes the VM, and accepts the references that may be absent.
 func TestRestoreSnapshotRefusesBadWeakReferences(t *testing.T) {
-	// Save a WeakRef, and a registry with one registration that has a token.
+	// Save a WeakRef, and a registry with one registration and one cleanup that
+	// is due, each with a token.
 	v := New(RunHost{}, Limits{}, NewStrings())
 	target, token := v.Alloc(NewObj(NoID, ObjPlain)), v.Alloc(NewObj(NoID, ObjPlain))
 	ref, registry := v.NewWeakRef(NoID, target), v.NewFinalizationRegistry(NoID, UndefValue())
 	v.RegisterFinalization(v.Heap.Get(registry.Obj()).Finalization(), target, NumValue(1), token)
 	v.Globals = append(v.Globals, ref, registry, ObjValue(target), ObjValue(token))
+	v.RegisterFinalization(v.Heap.Get(registry.Obj()).Finalization(), v.Alloc(NewObj(NoID, ObjPlain)), NumValue(2), token)
+	v.collect()
 	blob, err := v.SaveSnapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
 	past := Id(v.Heap.Len())
 	cell := func(s *vmSnapshot) *snapFinalizationCell { return &s.Objs[registry.Obj()].Finalization.Cells[0] }
+	due := func(s *vmSnapshot) *snapFinalizationCell { return &s.Objs[registry.Obj()].Finalization.Ready[0] }
 
 	// Each of these is refused and leaves the VM as it was.
 	for name, change := range map[string]func(*vmSnapshot){
@@ -48,6 +52,8 @@ func TestRestoreSnapshotRefusesBadWeakReferences(t *testing.T) {
 		"registration target past heap": func(s *vmSnapshot) { cell(s).Target = past },
 		"registration without target":   func(s *vmSnapshot) { cell(s).Target = NoID },
 		"registration token past heap":  func(s *vmSnapshot) { cell(s).Token = past },
+		"due cleanup with a target":     func(s *vmSnapshot) { due(s).Target = target },
+		"due cleanup token past heap":   func(s *vmSnapshot) { due(s).Token = past },
 		"registry without data":         func(s *vmSnapshot) { s.Objs[registry.Obj()].Finalization = nil },
 		"registry data on another kind": func(s *vmSnapshot) { s.Objs[target].Finalization = &snapFinalization{} },
 	} {
@@ -77,7 +83,18 @@ func TestRestoreSnapshotRefusesBadWeakReferences(t *testing.T) {
 	if _, err := fresh.CollectStats(); err != nil {
 		t.Fatal(err)
 	}
-	if d := fresh.Heap.Get(registry.Obj()).Finalization(); d.live != 1 {
-		t.Errorf("restored registry has %d live registrations, want 1", d.live)
+	if d := fresh.Heap.Get(registry.Obj()).Finalization(); d.registered.live != 1 || d.ready.live != 1 {
+		t.Errorf("restored registry has %d registrations and %d due, want 1 and 1", d.registered.live, d.ready.live)
+	}
+
+	// The token still unregisters both after an intact restore.
+	fresh = New(RunHost{}, Limits{}, NewStrings())
+	if err := fresh.RestoreSnapshot(blob, nil); err != nil {
+		t.Fatal(err)
+	}
+	fresh.collect()
+	d := fresh.Heap.Get(registry.Obj()).Finalization()
+	if !d.Unregister(token) || d.registered.live != 0 || d.ready.live != 0 {
+		t.Errorf("after unregister, the restored registry has %d registrations and %d due, want none", d.registered.live, d.ready.live)
 	}
 }

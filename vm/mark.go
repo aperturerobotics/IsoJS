@@ -263,14 +263,16 @@ func (m *marker) weakRef(r *WeakRefData) {
 func (m *marker) finalization(r *FinalizationData) {
 	// Note the registry and count its entries.
 	m.live.registries = append(m.live.registries, r)
-	m.live.bytes += entryBytes * uint64(r.live+len(r.ready))
+	m.live.bytes += entryBytes * uint64(r.registered.live+r.ready.live)
 
 	// Mark what the registry holds strongly.
 	m.val(r.Callback)
-	for i := range r.cells {
-		m.val(r.cells[i].held)
+	for i := range r.registered.cells {
+		m.val(r.registered.cells[i].held)
 	}
-	m.vals(r.ready)
+	for i := range r.ready.cells {
+		m.val(r.ready.cells[i].held)
+	}
 }
 
 // countWeak counts the weak collections' entries that survive the mark, once

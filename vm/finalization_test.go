@@ -1,6 +1,8 @@
 package vm
 
 import (
+	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -48,8 +50,108 @@ func TestFinalizationForgetsDeadToken(t *testing.T) {
 	// The registration is still there: dropping the target makes it due.
 	v.Globals = v.Globals[:1]
 	v.collect()
-	if len(d.ready) != 1 || v.Jobs.Len() != 1 {
-		t.Errorf("after the target died, %d values are ready and %d jobs queued, want 1 and 1", len(d.ready), v.Jobs.Len())
+	if d.ready.live != 1 || v.Jobs.Len() != 1 {
+		t.Errorf("after the target died, %d values are ready and %d jobs queued, want 1 and 1", d.ready.live, v.Jobs.Len())
+	}
+}
+
+// TestFinalizationForgetsDeadReadyToken checks that a token which dies after
+// its target, before the cleanup, leaves the cleanup due and gives up its slot.
+func TestFinalizationForgetsDeadReadyToken(t *testing.T) {
+	// Collect the target while a global still names the token.
+	v := New(RunHost{}, Limits{}, NewStrings())
+	registry := v.NewFinalizationRegistry(NoID, UndefValue())
+	token := v.Alloc(NewObj(NoID, ObjPlain))
+	v.Globals = append(v.Globals, registry, ObjValue(token))
+	d := v.Heap.Get(registry.Obj()).Finalization()
+	v.RegisterFinalization(d, v.Alloc(NewObj(NoID, ObjPlain)), UndefValue(), token)
+	v.collect()
+	if d.ready.live != 1 || d.registered.live != 0 {
+		t.Fatalf("%d values are ready and %d registered, want 1 and 0", d.ready.live, d.registered.live)
+	}
+
+	// Collect the token, then give its slot to a new object.
+	v.Globals = v.Globals[:1]
+	v.collect()
+	if _, err := v.CollectStats(); err != nil {
+		t.Fatal(err)
+	}
+	for id := NoID; id != token; {
+		if id = v.Alloc(NewObj(NoID, ObjPlain)); int(id) == v.Heap.Len()-1 {
+			t.Fatalf("no new object took the token's slot %d", token)
+		}
+	}
+	if d.Unregister(token) || d.ready.live != 1 {
+		t.Error("the object in the dead token's slot unregistered the cleanup")
+	}
+}
+
+// TestFinalizationListsMatchModel applies random operations to a registry and
+// to a plain slice searched from the front, and checks that both agree on what
+// each unregister reports and on every value a cleanup takes.
+func TestFinalizationListsMatchModel(t *testing.T) {
+	// A model entry is due once its target died.
+	type entry struct {
+		target, token Id
+		held          float64
+	}
+	for seed := range uint64(50) {
+		rng := rand.New(rand.NewPCG(seed, 1))
+		d := &FinalizationData{}
+		var registered, ready []entry
+		for step := range 4000 {
+			// Tokens are few, so chains are long and cross both lists.
+			token := Id(rng.IntN(12))
+			switch op := rng.IntN(100); {
+			case op < 60:
+				if token > 8 {
+					token = NoID
+				}
+				e := entry{Id(100 + rng.IntN(200)), token, float64(step)}
+				registered = append(registered, e)
+				d.registered.add(e.target, NumValue(e.held), e.token)
+			case op < 64:
+				match := func(e entry) bool { return e.token == token }
+				want := slices.ContainsFunc(registered, match) || slices.ContainsFunc(ready, match)
+				registered, ready = slices.DeleteFunc(registered, match), slices.DeleteFunc(ready, match)
+				if got := d.Unregister(token); got != want {
+					t.Fatalf("seed %d step %d: unregister = %v, want %v", seed, step, got, want)
+				}
+			case op < 97:
+				if len(ready) == 0 {
+					break
+				}
+				if got := d.ready.take(); got != NumValue(ready[0].held) {
+					t.Fatalf("seed %d step %d: took %v, want %v", seed, step, got, ready[0].held)
+				}
+				ready = ready[1:]
+			default:
+				// A collection misses a third of the targets and one token.
+				cut := Id(rng.IntN(3))
+				live := func(id Id) bool { return id != token && (id < 100 || id%3 != cut) }
+				for i := range ready {
+					if ready[i].token == token {
+						ready[i].token = NoID
+					}
+				}
+				var stay []entry
+				for _, e := range registered {
+					if e.token == token {
+						e.token = NoID
+					}
+					if live(e.target) {
+						stay = append(stay, e)
+					} else {
+						ready = append(ready, e)
+					}
+				}
+				registered = stay
+				d.prune(live)
+			}
+			if d.registered.live != len(registered) || d.ready.live != len(ready) {
+				t.Fatalf("seed %d step %d: %d registered and %d ready, want %d and %d", seed, step, d.registered.live, d.ready.live, len(registered), len(ready))
+			}
+		}
 	}
 }
 

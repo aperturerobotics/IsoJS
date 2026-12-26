@@ -4,31 +4,41 @@ import "slices"
 
 // FinalizationData is the payload of an ObjFinalization, a
 // FinalizationRegistry. It holds each target and unregister token weakly and
-// each held value strongly. A collection that misses a target moves its held
-// value to ready and queues one job, which passes each ready value to the
-// callback.
+// each held value strongly. A collection that misses a target moves its
+// registration to ready and queues one job, which passes each ready value to the
+// callback. Until that call the token still unregisters it.
 type FinalizationData struct {
 	// Callback is the cleanup callback.
 	Callback Value
 	// id is the registry's own object, which the cleanup job names.
 	id Id
-	// cells is the registrations in order. An unregistered one stays as a
-	// tombstone, whose target is NoID, until compact drops it.
-	cells []finalizationCell
-	// live is the number of cells that are not tombstones.
-	live int
-	// tokens holds, per unregister token, one more than the index of the
-	// newest cell registered with it.
-	tokens map[Id]int
-	// ready is the held values of collected targets, oldest first.
-	ready []Value
+	// registered is the registrations whose target no collection has missed.
+	registered finalizationList
+	// ready is the registrations of collected targets, oldest first. Their
+	// target is NoID.
+	ready finalizationList
 	// queued is set while a cleanup job for ready is queued or running.
 	queued bool
 }
 
+// finalizationList is registrations in order, which a token finds without a
+// search.
+type finalizationList struct {
+	// cells is the registrations. A dropped one stays as a tombstone until
+	// compact removes it.
+	cells []finalizationCell
+	// head is an index that only tombstones come before.
+	head int
+	// live is the number of cells that are not tombstones.
+	live int
+	// tokens holds, per unregister token, one more than the index of the
+	// newest cell registered with it, which is never a tombstone.
+	tokens map[Id]int
+}
+
 // finalizationCell is one registration.
 type finalizationCell struct {
-	// target is the registered object.
+	// target is the registered object, or NoID once it was collected.
 	target Id
 	// token is the unregister token, or NoID without one.
 	token Id
@@ -37,6 +47,8 @@ type finalizationCell struct {
 	// next is the next older cell with the same token, as tokens counts them,
 	// or zero.
 	next int
+	// dropped is set on a tombstone, which holds nothing else.
+	dropped bool
 }
 
 // NewFinalizationRegistry makes a FinalizationRegistry with prototype proto
@@ -52,100 +64,155 @@ func (v *Vm) NewFinalizationRegistry(proto Id, callback Value) Value {
 // is what Unregister finds it by.
 func (v *Vm) RegisterFinalization(d *FinalizationData, target Id, held Value, token Id) {
 	v.chargeHeap(entryBytes)
-	d.register(target, held, token)
+	d.registered.add(target, held, token)
 }
 
-// register is RegisterFinalization without the charge.
-func (d *FinalizationData) register(target Id, held Value, token Id) {
-	d.cells = append(d.cells, finalizationCell{target: target, token: token, held: held})
-	d.live++
-	d.link(len(d.cells) - 1)
+// Unregister drops every registration made with token whose value the callback
+// has not received, those of collected targets included, and reports whether
+// there was one.
+func (d *FinalizationData) Unregister(token Id) bool {
+	registered, ready := d.registered.drop(token), d.ready.drop(token)
+	return registered || ready
 }
 
-// link adds cell i to the list of its token.
-func (d *FinalizationData) link(i int) {
-	// A cell without a token is on no list.
-	c := &d.cells[i]
+// add puts a registration at the end of the list.
+func (l *finalizationList) add(target Id, held Value, token Id) {
+	l.cells = append(l.cells, finalizationCell{target: target, token: token, held: held})
+	l.live++
+	l.link(len(l.cells) - 1)
+}
+
+// link adds cell i to the chain of its token.
+func (l *finalizationList) link(i int) {
+	// A cell without a token is on no chain.
+	c := &l.cells[i]
 	if c.token == NoID {
 		return
 	}
 
 	// Put the cell in front of the older ones.
-	if d.tokens == nil {
-		d.tokens = make(map[Id]int)
+	if l.tokens == nil {
+		l.tokens = make(map[Id]int)
 	}
-	c.next = d.tokens[c.token]
-	d.tokens[c.token] = i + 1
+	c.next = l.tokens[c.token]
+	l.tokens[c.token] = i + 1
 }
 
-// Unregister drops every registration made with token and reports whether
-// there was one. It costs the registrations it drops, and a compaction once
-// tombstones outnumber the rest.
-func (d *FinalizationData) Unregister(token Id) bool {
+// bury makes cell i, which is not one yet, a tombstone.
+func (l *finalizationList) bury(i int) {
+	l.cells[i] = finalizationCell{target: NoID, token: NoID, dropped: true}
+	l.live--
+}
+
+// drop buries every cell with token and reports whether there was one. It
+// costs the cells it buries, and a compaction once tombstones outnumber the
+// rest.
+func (l *finalizationList) drop(token Id) bool {
 	// Find the token's cells.
-	at, ok := d.tokens[token]
+	at, ok := l.tokens[token]
 	if !ok {
 		return false
 	}
-	delete(d.tokens, token)
+	delete(l.tokens, token)
 
-	// Leave a tombstone for each.
-	for at != 0 {
-		next := d.cells[at-1].next
-		d.cells[at-1] = finalizationCell{target: NoID, token: NoID}
-		d.live--
+	// Bury each. The chain ends early at a cell take has buried, since take
+	// buries the oldest first.
+	for at != 0 && !l.cells[at-1].dropped {
+		next := l.cells[at-1].next
+		l.bury(at - 1)
 		at = next
 	}
-	if n := len(d.cells); n > 16 && 2*d.live < n {
-		d.compact()
-	}
+	l.trim()
 	return true
 }
 
-// compact drops the tombstones and links the remaining cells again.
-func (d *FinalizationData) compact() {
-	// Keep the order, and give back an array that has become mostly empty.
-	d.cells = slices.DeleteFunc(d.cells, func(c finalizationCell) bool { return c.target == NoID })
-	if cap(d.cells) > 64 && 4*len(d.cells) < cap(d.cells) {
-		d.cells, d.tokens = slices.Clone(d.cells), nil
+// take buries the oldest cell of a list that has one and returns its held
+// value. Over the life of the list it costs constant time per cell.
+func (l *finalizationList) take() Value {
+	// Pass the tombstones in front.
+	for l.cells[l.head].dropped {
+		l.head++
 	}
 
-	// Index the cells at their new places.
-	clear(d.tokens)
-	for i := range d.cells {
-		d.link(i)
+	// A newer cell with the same token still leads to this one, where drop
+	// ends its walk.
+	c := l.cells[l.head]
+	if c.token != NoID && l.tokens[c.token] == l.head+1 {
+		delete(l.tokens, c.token)
+	}
+	l.bury(l.head)
+	l.head++
+	l.trim()
+	return c.held
+}
+
+// trim compacts the list once tombstones outnumber the rest. An emptied list
+// starts over, and gives back its storage unless that is small.
+func (l *finalizationList) trim() {
+	switch n := len(l.cells); {
+	case l.live == 0 && cap(l.cells) > 64:
+		*l = finalizationList{}
+	case l.live == 0:
+		l.cells, l.head = l.cells[:0], 0
+	case n > 16 && 2*l.live < n:
+		l.compact()
 	}
 }
 
-// prune moves the held value of each target that live reports unreached to
-// ready, and forgets each unreached token, whose id the sweep frees for
-// another object. It costs one pass over the cells.
+// compact removes the tombstones and links the remaining cells again.
+func (l *finalizationList) compact() {
+	// Keep the order, and give back an array that has become mostly empty.
+	l.cells, l.head = slices.DeleteFunc(l.cells, func(c finalizationCell) bool { return c.dropped }), 0
+	if cap(l.cells) > 64 && 4*len(l.cells) < cap(l.cells) {
+		l.cells, l.tokens = slices.Clone(l.cells), nil
+	}
+
+	// Index the cells at their new places.
+	clear(l.tokens)
+	for i := range l.cells {
+		l.link(i)
+	}
+}
+
+// prune moves each registration whose target live reports unreached to ready,
+// and forgets each unreached token, whose id the sweep frees for another
+// object. It costs one pass over the cells of both lists.
 func (d *FinalizationData) prune(live func(Id) bool) {
-	// Bury the dead targets and drop the dead tokens.
+	// Forget the dead tokens first, so none moves to ready.
+	d.registered.forgetTokens(live)
+	d.ready.forgetTokens(live)
+
+	// Move the dead targets.
+	l, moved := &d.registered, false
+	for i := range l.cells {
+		if c := l.cells[i]; !c.dropped && !live(c.target) {
+			d.ready.add(NoID, c.held, c.token)
+			l.bury(i)
+			moved = true
+		}
+	}
+	if moved {
+		l.compact()
+	}
+}
+
+// forgetTokens clears each token that live reports unreached.
+func (l *finalizationList) forgetTokens(live func(Id) bool) {
 	changed := false
-	for i := range d.cells {
-		c := &d.cells[i]
-		switch {
-		case c.target == NoID:
-		case !live(c.target):
-			d.ready = append(d.ready, c.held)
-			*c = finalizationCell{target: NoID, token: NoID}
-			d.live--
-			changed = true
-		case c.token != NoID && !live(c.token):
-			c.token = NoID
-			changed = true
+	for i := range l.cells {
+		if c := &l.cells[i]; c.token != NoID && !live(c.token) {
+			c.token, changed = NoID, true
 		}
 	}
 	if changed {
-		d.compact()
+		l.compact()
 	}
 }
 
 // queueCleanup queues the job that passes d's ready values to its callback,
 // unless there is none or a job is queued already.
 func (v *Vm) queueCleanup(d *FinalizationData) {
-	if len(d.ready) == 0 || d.queued {
+	if d.ready.live == 0 || d.queued {
 		return
 	}
 	d.queued = true
@@ -161,13 +228,11 @@ func (v *Vm) queueCleanup(d *FinalizationData) {
 func (v *Vm) runCleanup(d *FinalizationData) Res {
 	// Take each value off before its call, which may run a collection.
 	r := Ok(UndefValue())
-	for len(d.ready) > 0 {
+	for d.ready.live > 0 {
 		if r = v.cleanupPoint(); r.IsErr {
 			break
 		}
-		held := d.ready[0]
-		d.ready[0] = Value{}
-		d.ready = d.ready[1:]
+		held := d.ready.take()
 		if cr := v.CallCounted(d.Callback, UndefValue(), []Value{held}); cr.IsErr && (v.Fatal != nil || v.IsInterrupted()) {
 			r = cr
 			break
@@ -175,9 +240,6 @@ func (v *Vm) runCleanup(d *FinalizationData) Res {
 	}
 
 	// Let a later collection queue the next job.
-	if len(d.ready) == 0 {
-		d.ready = nil
-	}
 	d.queued = false
 	return r
 }

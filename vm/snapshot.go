@@ -18,7 +18,7 @@ var snapshotMagic = [8]byte{'I', 'S', 'O', 'J', 'S', 'N', 'A', 'P'}
 
 // snapshotVersion is the header layout: magic, this version, a uint16 length
 // and the writing build's identity, then the gob encoded vmSnapshot.
-const snapshotVersion uint32 = 12
+const snapshotVersion uint32 = 13
 
 // isojsModule is the module whose build a snapshot is bound to.
 const isojsModule = "github.com/aperturerobotics/isojs"
@@ -205,12 +205,13 @@ type snapFinalization struct {
 	Callback snapValue
 	// Cells is the registrations in order.
 	Cells []snapFinalizationCell
-	// Ready is the held values of collected targets whose cleanup is due.
-	Ready []snapValue
+	// Ready is the registrations of collected targets whose cleanup is due,
+	// each without a target.
+	Ready []snapFinalizationCell
 }
 
 type snapFinalizationCell struct {
-	// Target is the registered object.
+	// Target is the registered object, or NoID in Ready.
 	Target Id
 	// Token is the unregister token, or NoID.
 	Token Id
@@ -341,17 +342,20 @@ func decodeSnapVal(sv snapValue) Value {
 // is gone stays due: a restore drops the queued job, and the next collection
 // queues another.
 func encodeSnapFinalization(d *FinalizationData) *snapFinalization {
-	// Copy the registrations without the tombstones.
-	out := &snapFinalization{Callback: encodeSnapVal(d.Callback), Cells: make([]snapFinalizationCell, 0, d.live)}
-	for _, c := range d.cells {
-		if c.target != NoID {
-			out.Cells = append(out.Cells, snapFinalizationCell{Target: c.target, Token: c.token, Held: encodeSnapVal(c.held)})
-		}
+	return &snapFinalization{
+		Callback: encodeSnapVal(d.Callback),
+		Cells:    encodeSnapCells(&d.registered),
+		Ready:    encodeSnapCells(&d.ready),
 	}
+}
 
-	// Copy the values whose cleanup is due.
-	for _, held := range d.ready {
-		out.Ready = append(out.Ready, encodeSnapVal(held))
+// encodeSnapCells copies the cells of l without the tombstones.
+func encodeSnapCells(l *finalizationList) []snapFinalizationCell {
+	out := make([]snapFinalizationCell, 0, l.live)
+	for _, c := range l.cells {
+		if !c.dropped {
+			out = append(out, snapFinalizationCell{Target: c.target, Token: c.token, Held: encodeSnapVal(c.held)})
+		}
 	}
 	return out
 }
@@ -361,10 +365,10 @@ func encodeSnapFinalization(d *FinalizationData) *snapFinalization {
 func decodeSnapFinalization(id Id, s *snapFinalization) *FinalizationData {
 	d := &FinalizationData{Callback: decodeSnapVal(s.Callback), id: id}
 	for _, c := range s.Cells {
-		d.register(c.Target, decodeSnapVal(c.Held), c.Token)
+		d.registered.add(c.Target, decodeSnapVal(c.Held), c.Token)
 	}
-	for _, held := range s.Ready {
-		d.ready = append(d.ready, decodeSnapVal(held))
+	for _, c := range s.Ready {
+		d.ready.add(NoID, decodeSnapVal(c.Held), c.Token)
 	}
 	return d
 }
@@ -386,7 +390,7 @@ func (s *vmSnapshot) checkWeak() error {
 		}
 
 		// A WeakRef may have lost its target, and a registration may have no
-		// token, but a registration always has a target.
+		// token, but a registration has a target exactly until it is due.
 		if w := so.WeakRef; w != nil && w.Target != NoID && !inHeap(w.Target) {
 			return fmt.Errorf("invalid isojs snapshot: the target of WeakRef %d is out of range", i)
 		}
@@ -399,6 +403,14 @@ func (s *vmSnapshot) checkWeak() error {
 			}
 			if c.Token != NoID && !inHeap(c.Token) {
 				return fmt.Errorf("invalid isojs snapshot: token %d of FinalizationRegistry %d is out of range", j, i)
+			}
+		}
+		for j, c := range so.Finalization.Ready {
+			if c.Target != NoID {
+				return fmt.Errorf("invalid isojs snapshot: due cleanup %d of FinalizationRegistry %d has a target", j, i)
+			}
+			if c.Token != NoID && !inHeap(c.Token) {
+				return fmt.Errorf("invalid isojs snapshot: token of due cleanup %d of FinalizationRegistry %d is out of range", j, i)
 			}
 		}
 	}
