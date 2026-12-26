@@ -5,6 +5,7 @@ package json
 
 import (
 	jsvm "github.com/aperturerobotics/isojs/vm"
+	"slices"
 )
 
 // maxIndent is the most units of indent JSON.stringify uses per level.
@@ -125,7 +126,10 @@ func allowList(v *jsvm.Vm, id jsvm.Id) ([]jsvm.Atom, error) {
 	// Holes and other kinds of items pick nothing; repeats keep the first.
 	items := v.Heap.Get(id).Items
 	allow := make([]jsvm.Atom, 0, len(items))
-	seen := make(map[jsvm.Atom]struct{}, len(items))
+	var seen map[jsvm.Atom]struct{}
+	if len(items) > 16 {
+		seen = make(map[jsvm.Atom]struct{}, len(items))
+	}
 	for _, it := range items {
 		switch v.Unwrap(it).Kind {
 		case jsvm.KindStr, jsvm.KindNum:
@@ -136,7 +140,11 @@ func allowList(v *jsvm.Vm, id jsvm.Id) ([]jsvm.Atom, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, dup := seen[a]; !dup {
+		if seen == nil {
+			if !slices.Contains(allow, a) {
+				allow = append(allow, a)
+			}
+		} else if _, dup := seen[a]; !dup {
 			seen[a] = struct{}{}
 			allow = append(allow, a)
 		}
