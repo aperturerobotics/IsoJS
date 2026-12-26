@@ -2,7 +2,7 @@ package run
 
 import (
 	"errors"
-	"fmt"
+	"strconv"
 	"sync/atomic"
 )
 
@@ -252,7 +252,7 @@ func stepFor(op NativeOp) StepFunc {
 // RegisterStep installs the step function a built-in runs for op. NativeEntryPause cannot be registered.
 func RegisterStep(op NativeOp, fn StepFunc) {
 	if int(op) >= len(nativeSteps) {
-		panic(fmt.Sprintf("native op %d has no registrable step", op))
+		panic("native op " + strconv.FormatUint(uint64(op), 10) + " has no registrable step")
 	}
 	nativeSteps[op].Store(&fn)
 }
@@ -266,21 +266,26 @@ func RegisterForOf(op NativeOp, c ForOf) {
 
 // StepOp runs one step of the native frame of op (and family member sub) whose slots start at base.
 func StepOp(vm *VM, op NativeOp, sub uint16, base int, input Input) (Step, error) {
-	fr := NewFrame(base)
 	// A frame parked at entry pauses; any other sub blocks on a cooperative host call.
 	if op == NativeEntryPause {
 		if sub == 0 {
 			return StepPause(), nil
 		}
 		if vm.Host == nil || vm.Host.BlockStep == nil {
-			return Step{}, fmt.Errorf("native frame blocks on host call %d with no host to serve it", sub)
+			return Step{}, errors.New("native frame blocks on host call " + strconv.FormatUint(uint64(sub), 10) + " with no host to serve it")
 		}
 		return vm.Host.BlockStep(vm, sub)
 	}
-	if int(op) >= len(nativeSteps) || stepFor(op) == nil {
-		return Step{}, fmt.Errorf("native op %d has no step installed", op)
+
+	// Run the step installed for op.
+	if int(op) >= len(nativeSteps) {
+		return Step{}, errors.New("native op " + strconv.FormatUint(uint64(op), 10) + " has no step installed")
 	}
-	return stepFor(op)(vm, sub, fr, input)
+	fn := stepFor(op)
+	if fn == nil {
+		return Step{}, errors.New("native op " + strconv.FormatUint(uint64(op), 10) + " has no step installed")
+	}
+	return fn(vm, sub, NewFrame(base), input)
 }
 
 // StepFrame runs one step of the innermost native frame with input.
