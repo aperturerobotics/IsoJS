@@ -3,6 +3,7 @@ package console
 import (
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	jsbytes "github.com/aperturerobotics/isojs/builtins/bytes"
 	"github.com/aperturerobotics/isojs/builtins/date"
@@ -106,13 +107,31 @@ func (s *state) push(prefix, message string) {
 		return
 	}
 	var b strings.Builder
+	b.Grow(len(prefix) + len(s.indent)*2 + len(message))
 	b.WriteString(prefix)
 	b.WriteString(s.indent)
-	for _, c := range message {
-		b.WriteRune(c)
-		if c == '\n' || c == '\r' || c == '\u2028' || c == '\u2029' {
-			b.WriteString(s.indent)
+	start := 0
+	for i := 0; i < len(message); {
+		c := message[i]
+		if c < utf8.RuneSelf {
+			i++
+			if c == '\n' || c == '\r' {
+				b.WriteString(message[start:i])
+				b.WriteString(s.indent)
+				start = i
+			}
+			continue
 		}
+		r, sz := utf8.DecodeRuneInString(message[i:])
+		i += sz
+		if r == '\u2028' || r == '\u2029' {
+			b.WriteString(message[start:i])
+			b.WriteString(s.indent)
+			start = i
+		}
+	}
+	if start < len(message) {
+		b.WriteString(message[start:])
 	}
 	s.sink(prefix, b.String())
 }
@@ -146,16 +165,26 @@ func checkLength(m *vm.VM, n int) error {
 
 // formatArgs is the values as console.log shows them, joined by spaces.
 func formatArgs(m *vm.VM, args []vm.Value) (string, error) {
+	switch len(args) {
+	case 0:
+		return "", nil
+	case 1:
+		return FormatBounded(m, args[0])
+	}
 	var l limited
-	parts := make([]string, len(args))
+	var b strings.Builder
+	b.Grow(len(args) * 8)
 	for i, a := range args {
 		text, err := l.format(m, a)
 		if err != nil {
 			return "", err
 		}
-		parts[i] = text
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(text)
 	}
-	return strings.Join(parts, " "), nil
+	return b.String(), nil
 }
 
 // line logs the formatted args under prefix.
