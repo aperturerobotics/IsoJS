@@ -25,19 +25,52 @@ var domainProfile = idna.New(
 	idna.VerifyDNSLength(false),
 )
 
+// isPlainLowerASCIIDomain reports whether domain consists solely of lowercase
+// ASCII letters, digits, hyphens, and dots with no "xn--" punycode label.
+// For such inputs domainProfile.ToASCII is an identity operation.
+func isPlainLowerASCIIDomain(domain string) bool {
+	if domain == "" {
+		return false
+	}
+	labelStart := true
+	for i := 0; i < len(domain); i++ {
+		c := domain[i]
+		if c == '.' {
+			labelStart = true
+			continue
+		}
+		if labelStart {
+			if c == 'x' && i+3 < len(domain) && domain[i+1] == 'n' && domain[i+2] == '-' && domain[i+3] == '-' {
+				return false
+			}
+			labelStart = false
+		}
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 // parseDomain serializes a special scheme's percent-decoded domain: an IPv4
 // address when its last label is a number, else its ASCII form. It fails on
 // a domain UTS #46 refuses, a forbidden code point, or a bad IPv4 address.
 func parseDomain(domain string) (string, bool) {
-	// Map the domain to ASCII and refuse an empty result or a forbidden code
-	// point.
-	ascii, err := domainProfile.ToASCII(domain)
-	if err != nil || ascii == "" {
-		return "", false
-	}
-	for i := 0; i < len(ascii); i++ {
-		if isForbiddenDomainByte(ascii[i]) {
+	// Fast path plain lowercase ASCII domains without punycode labels.
+	var ascii string
+	if isPlainLowerASCIIDomain(domain) {
+		ascii = domain
+	} else {
+		var err error
+		ascii, err = domainProfile.ToASCII(domain)
+		if err != nil || ascii == "" {
 			return "", false
+		}
+		for i := 0; i < len(ascii); i++ {
+			if isForbiddenDomainByte(ascii[i]) {
+				return "", false
+			}
 		}
 	}
 
@@ -51,16 +84,28 @@ func parseDomain(domain string) (string, bool) {
 // endsInNumber reports whether the last label, ignoring one trailing empty
 // label, is all decimal digits or parses as an IPv4 number.
 func endsInNumber(s string) bool {
-	// Find the last label, then test it.
-	parts := strings.Split(s, ".")
-	if parts[len(parts)-1] == "" {
-		if len(parts) == 1 {
+	// Find the last label without splitting into a slice, then test it.
+	if len(s) > 0 && s[len(s)-1] == '.' {
+		s = s[:len(s)-1]
+		if s == "" {
 			return false
 		}
-		parts = parts[:len(parts)-1]
 	}
-	last := parts[len(parts)-1]
-	if last != "" && strings.Trim(last, "0123456789") == "" {
+	last := s
+	if dot := strings.LastIndexByte(s, '.'); dot >= 0 {
+		last = s[dot+1:]
+	}
+	if last == "" {
+		return false
+	}
+	allDigits := true
+	for i := 0; i < len(last); i++ {
+		if last[i] < '0' || last[i] > '9' {
+			allDigits = false
+			break
+		}
+	}
+	if allDigits {
 		return true
 	}
 	_, ok := parseIPv4Number(last)
@@ -70,46 +115,53 @@ func endsInNumber(s string) bool {
 // parseIPv4 parses one to four dot-separated numbers, the last filling the
 // remaining bytes, and serializes the address in dotted decimal.
 func parseIPv4(s string) (string, bool) {
-	// Split the parts, dropping one trailing empty label, and parse each.
-	parts := strings.Split(s, ".")
-	if parts[len(parts)-1] == "" && len(parts) > 1 {
-		parts = parts[:len(parts)-1]
+	// Drop one trailing empty label, then parse up to four dot-separated parts.
+	if len(s) > 1 && s[len(s)-1] == '.' {
+		s = s[:len(s)-1]
 	}
-	if len(parts) > 4 {
-		return "", false
-	}
-	nums := make([]uint64, len(parts))
-	for i, p := range parts {
-		n, ok := parseIPv4Number(p)
+	var nums [4]uint64
+	count := 0
+	for {
+		part, rest, hasDot := strings.Cut(s, ".")
+		if count >= 4 {
+			return "", false
+		}
+		n, ok := parseIPv4Number(part)
 		if !ok {
 			return "", false
 		}
-		nums[i] = n
+		nums[count] = n
+		count++
+		if !hasDot {
+			break
+		}
+		s = rest
 	}
 
 	// Every number but the last is one byte; the last fills the rest.
 	var addr uint64
-	for i, n := range nums[:len(nums)-1] {
-		if n > 255 {
+	for i := 0; i < count-1; i++ {
+		if nums[i] > 255 {
 			return "", false
 		}
-		addr |= n << (8 * (3 - i))
+		addr |= nums[i] << (8 * (3 - i))
 	}
-	last := nums[len(nums)-1]
-	if last >= 1<<(8*(5-len(nums))) {
+	last := nums[count-1]
+	if last >= 1<<(8*(5-count)) {
 		return "", false
 	}
 	addr += last
 
-	// Serialize the four bytes.
-	var b strings.Builder
+	// Serialize the four bytes in one stack buffer.
+	var buf [16]byte
+	b := buf[:0]
 	for i := 3; i >= 0; i-- {
-		b.WriteString(strconv.FormatUint(addr>>(8*i)&0xff, 10))
-		if i > 0 {
-			b.WriteByte('.')
+		if i < 3 {
+			b = append(b, '.')
 		}
+		b = strconv.AppendUint(b, (addr>>(8*i))&0xff, 10)
 	}
-	return b.String(), true
+	return string(b), true
 }
 
 // parseIPv4Number parses one IPv4 part: hexadecimal after "0x" or "0X",
