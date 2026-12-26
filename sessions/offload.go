@@ -2,6 +2,7 @@ package sessions
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -59,19 +60,36 @@ type toHomeMsg struct {
 
 // homeQueue is an unbounded mutex-protected FIFO queue with wake callback support,
 // ensuring worker sends never block the worker goroutine.
+const (
+	homeQueueHasItems uint32 = 1 << 0
+	homeQueueClosed   uint32 = 1 << 1
+)
+
 type homeQueue struct {
+	state  atomic.Uint32
 	mu     sync.Mutex
+	cond   sync.Cond
 	items  []toHomeMsg
 	head   int
 	wake   func()
 	closed bool
-	cond   *sync.Cond
 }
 
 func newHomeQueue() *homeQueue {
 	q := &homeQueue{}
-	q.cond = sync.NewCond(&q.mu)
+	q.cond.L = &q.mu
 	return q
+}
+
+func (q *homeQueue) syncStateLocked() {
+	var st uint32
+	if q.head < len(q.items) {
+		st |= homeQueueHasItems
+	}
+	if q.closed {
+		st |= homeQueueClosed
+	}
+	q.state.Store(st)
 }
 
 func (q *homeQueue) send(msg toHomeMsg) bool {
@@ -82,6 +100,7 @@ func (q *homeQueue) send(msg toHomeMsg) bool {
 		return false
 	}
 	q.items = append(q.items, msg)
+	q.state.Store(homeQueueHasItems)
 
 	// Capture and invoke any registered waker outside the queue lock.
 	wake := q.wake
@@ -95,13 +114,19 @@ func (q *homeQueue) send(msg toHomeMsg) bool {
 }
 
 func (q *homeQueue) tryRecv() (toHomeMsg, bool, bool) {
+	if q.state.Load() == 0 {
+		return toHomeMsg{}, false, false
+	}
 	// Pop the oldest queued message without blocking; returns (msg, ok, closed).
 	q.mu.Lock()
-	defer q.mu.Unlock()
 	if q.head < len(q.items) {
-		return q.popLocked(), true, false
+		msg := q.popLocked()
+		q.mu.Unlock()
+		return msg, true, false
 	}
-	return toHomeMsg{}, false, q.closed
+	closed := q.closed
+	q.mu.Unlock()
+	return toHomeMsg{}, false, closed
 }
 
 func (q *homeQueue) recv() (toHomeMsg, bool) {
@@ -130,6 +155,7 @@ func (q *homeQueue) popLocked() toHomeMsg {
 	if q.head == len(q.items) {
 		q.items = q.items[:0]
 		q.head = 0
+		q.syncStateLocked()
 	} else if q.head >= homeQueueCompactThreshold && q.head*2 >= len(q.items) {
 		remaining := copy(q.items, q.items[q.head:])
 		clear(q.items[remaining:])
@@ -153,6 +179,7 @@ func (q *homeQueue) close() {
 	drained := q.items[q.head:]
 	q.items = nil
 	q.head = 0
+	q.state.Store(homeQueueClosed)
 
 	// Detach the waker and broadcast so blocked receivers observe the closed queue.
 	wake := q.wake
