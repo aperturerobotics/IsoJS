@@ -231,7 +231,12 @@ func WithParts(host Host, parts []Part) (*Std, error) {
 // formatPartsSource builds the std:parts module source binding __std_parts to a JSON array of part names.
 func formatPartsSource(partNames []string) string {
 	// Emit a JS object literal with the canonical part names as a JSON string array.
+	total := len("({ __std_parts: [] });") + 3*len(partNames)
+	for _, name := range partNames {
+		total += len(name)
+	}
 	var b strings.Builder
+	b.Grow(total)
 	b.WriteString("({ __std_parts: [")
 	for i, name := range partNames {
 		if i > 0 {
