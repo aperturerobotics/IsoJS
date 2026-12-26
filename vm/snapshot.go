@@ -6,8 +6,11 @@ import (
 	"encoding/gob"
 	"errors"
 	"fmt"
+	"maps"
+	"math"
 	"math/big"
 	"runtime/debug"
+	"slices"
 	"sync"
 )
 
@@ -15,7 +18,7 @@ var snapshotMagic = [8]byte{'I', 'S', 'O', 'J', 'S', 'N', 'A', 'P'}
 
 // snapshotVersion is the header layout: magic, this version, a uint16 length
 // and the writing build's identity, then the gob encoded vmSnapshot.
-const snapshotVersion uint32 = 10
+const snapshotVersion uint32 = 11
 
 // isojsModule is the module whose build a snapshot is bound to.
 const isojsModule = "github.com/aperturerobotics/isojs"
@@ -63,8 +66,10 @@ type snapValue struct {
 	Kind ValueKind
 	// Bool is the payload of a boolean.
 	Bool bool
-	// Num is the payload of a number.
-	Num float64
+	// Num is the bits of the payload of a number or of a BigInt that fits an
+	// int64. Gob leaves out a float that equals zero, and with it the sign of
+	// -0, whose bits are also those of the smallest int64.
+	Num uint64
 	// Str is the payload of a string.
 	Str StrID
 	// Obj is the payload of an object or BigInt.
@@ -117,6 +122,13 @@ type snapNative struct {
 	Length int
 	// Data is NativeData.Data.
 	Data snapValue
+	// Resolver is NativeData.Resolver.
+	Resolver ResolverKind
+	// Pair numbers the resolver pair the function belongs to, from 1. It is
+	// zero for a function that is not a resolver.
+	Pair int
+	// Settled reports whether a call has settled that pair.
+	Settled bool
 }
 
 type snapBound struct {
@@ -239,6 +251,11 @@ type vmSnapshot struct {
 	Strs snapStrings
 	// AtomStrs maps each atom to its string buffer.
 	AtomStrs []StrID
+	// Symbols lists the atoms of the symbols the program made.
+	Symbols []Atom
+	// SharedSymbols lists the symbols of Symbol.for, whose keys are their
+	// descriptions.
+	SharedSymbols []Atom
 	// Names holds the VM's pre-interned names.
 	Names Names
 	// Consts is the constant pool.
@@ -266,9 +283,8 @@ type vmSnapshot struct {
 }
 
 func encodeSnapVal(val Value) snapValue {
-	// Only the payload field Kind names is written, as before Value shared
-	// one payload field, so the stored format is unchanged.
-	sv := snapValue{Kind: val.Kind, Bool: val.Bool, Num: val.Num}
+	// Write only the payload field that Kind names.
+	sv := snapValue{Kind: val.Kind, Bool: val.Bool, Num: math.Float64bits(val.Num)}
 	switch val.Kind {
 	case KindStr:
 		sv.Str = val.Str()
@@ -282,7 +298,7 @@ func encodeSnapVal(val Value) snapValue {
 
 // decodeSnapVal is the inverse of encodeSnapVal.
 func decodeSnapVal(sv snapValue) Value {
-	val := Value{Kind: sv.Kind, Bool: sv.Bool, Num: sv.Num}
+	val := Value{Kind: sv.Kind, Bool: sv.Bool, Num: math.Float64frombits(sv.Num)}
 	switch sv.Kind {
 	case KindStr:
 		val.ref = uint32(sv.Str)
@@ -378,6 +394,7 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 	// Encode every heap object with only the payloads its kind uses. Closures
 	// point at their prototype's index and Map and Set tables keep only live
 	// entries.
+	pairs := make(map[*bool]int)
 	objs := make([]snapObj, v.Heap.Len())
 	for i := range objs {
 		o := v.Heap.Get(Id(i))
@@ -433,6 +450,14 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 				Name:   o.Native().Name,
 				Length: o.Native().Length,
 				Data:   encodeSnapVal(o.Native().Data),
+
+				Resolver: o.Native().Resolver,
+			}
+			if settled := o.Native().Settled; settled != nil {
+				if pairs[settled] == 0 {
+					pairs[settled] = len(pairs) + 1
+				}
+				so.Native.Pair, so.Native.Settled = pairs[settled], *settled
 			}
 		}
 		if o.Bound() != nil {
@@ -493,20 +518,22 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 
 	// Assemble the snapshot from the encoded parts and the VM's tables.
 	snap := vmSnapshot{
-		Strs:        strs,
-		AtomStrs:    v.Atoms.AtomStrs,
-		Names:       v.Names,
-		Consts:      consts,
-		Protos:      protos,
-		Sources:     sources,
-		Templates:   v.templates,
-		GlobalNames: v.GlobalNames,
-		Globals:     globals,
-		GlobalKeys:  gKeys,
-		GlobalVals:  gVals,
-		Cells:       cells,
-		Realm:       v.Realm,
-		Objs:        objs,
+		Strs:          strs,
+		AtomStrs:      v.Atoms.AtomStrs,
+		Symbols:       slices.Sorted(maps.Keys(v.Atoms.dynSym)),
+		SharedSymbols: slices.Sorted(maps.Keys(v.Atoms.symKey)),
+		Names:         v.Names,
+		Consts:        consts,
+		Protos:        protos,
+		Sources:       sources,
+		Templates:     v.templates,
+		GlobalNames:   v.GlobalNames,
+		Globals:       globals,
+		GlobalKeys:    gKeys,
+		GlobalVals:    gVals,
+		Cells:         cells,
+		Realm:         v.Realm,
+		Objs:          objs,
 	}
 
 	// Write the magic bytes, format version, and build identity, then the
@@ -555,9 +582,12 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 	// Capture existing built-in native functions by Id and Name before replacing Heap.
 	builtinByID := make(map[Id]nativeImpl, 128)
 	builtinByName := make(map[string]nativeImpl, 128)
+	funcProto := v.Realm.FunctionProto
+	pairs := make(map[int]*bool)
 	for i := range v.Heap.Len() {
 		if o := v.Heap.Get(Id(i)); o.Kind == ObjNative && o.Native() != nil && (o.Native().Fn != nil || o.Native().Host != nil) {
-			impl := nativeImpl{fn: o.Native().Fn, host: o.Native().Host, fast: o.Native().Fast, borrows: o.Native().BorrowsArgs, resolver: o.Native().Resolver}
+			n := o.Native()
+			impl := nativeImpl{name: n.Name, fn: n.Fn, host: n.Host, fast: n.Fast, borrows: n.BorrowsArgs}
 			builtinByID[Id(i)] = impl
 			if o.Native().Name != "" {
 				if _, exists := builtinByName[o.Native().Name]; !exists {
@@ -575,15 +605,30 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 	if err := snap.Strs.decode(&st); err != nil {
 		return err
 	}
+	if len(snap.GlobalKeys) != len(snap.GlobalVals) {
+		return fmt.Errorf("invalid isojs snapshot: %d global names have %d values", len(snap.GlobalKeys), len(snap.GlobalVals))
+	}
+
+	// Mark the program's symbols first, since a symbol's description is not a
+	// property name and must not take the place of one.
+	for _, a := range snap.Symbols {
+		st.markSymbol(a)
+	}
 	for a, sid := range st.AtomStrs {
 		if uint(sid) >= uint(st.Len()) {
 			return fmt.Errorf("invalid isojs snapshot: atom %d is out of range", a)
 		}
-		if !IsSymbolAtom(Atom(a)) {
+		if !st.IsSymbol(Atom(a)) {
 			text := st.Get(sid)
 			st.Interned[text] = Atom(a)
 			st.noteAtom(Atom(a), text)
 		}
+	}
+	for _, a := range snap.SharedSymbols {
+		if uint(a) >= uint(len(st.AtomStrs)) {
+			return fmt.Errorf("invalid isojs snapshot: symbol %d is out of range", a)
+		}
+		st.shareSymbol(st.Get(st.AtomStrs[a]), a)
 	}
 	v.Atoms = st
 	v.enumKeys, v.forInSpare = enumCache{}, NoID
@@ -716,10 +761,32 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 				impl.fn = hostNatives[so.Native.Name]
 			}
 			if impl.fn == nil {
-				impl = builtinByID[Id(i)]
+				impl.host = so.Native.Resolver.host()
+			}
+			if impl.fn == nil && impl.host == nil {
+				// A slot may hold another function now, so its name has to agree.
+				// Function.prototype is the only built-in without a name.
+				held := builtinByID[Id(i)]
+				if held.name == so.Native.Name && (held.name != "" || Id(i) == funcProto) {
+					impl = held
+				}
 			}
 			if impl.fn == nil && impl.host == nil {
 				impl = builtinByName[so.Native.Name]
+			}
+			if impl.fn == nil && impl.host == nil {
+				impl.fn = lostNativeFn
+			}
+
+			// The functions of a resolver pair share one settled flag.
+			var settled *bool
+			if so.Native.Resolver != ResolverNone {
+				settled = pairs[so.Native.Pair]
+				if settled == nil {
+					settled = new(bool)
+					*settled = so.Native.Settled
+					pairs[so.Native.Pair] = settled
+				}
 			}
 			o.SetNative(&NativeData{
 				Name:   so.Native.Name,
@@ -730,7 +797,8 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 
 				BorrowsArgs: impl.borrows,
 				Fast:        impl.fast,
-				Resolver:    impl.resolver,
+				Resolver:    so.Native.Resolver,
+				Settled:     settled,
 			})
 		}
 		if so.Bound != nil {
@@ -775,13 +843,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 			o.SetData(reData)
 		}
 		if so.Kind == ObjMap || so.Kind == ObjSet || so.Kind == ObjWeakMap || so.Kind == ObjWeakSet {
-			tbl := NewOrderedMap()
-			for _, e := range so.Table {
-				kv := decodeSnapVal(e.Key)
-				vv := decodeSnapVal(e.Val)
-				tbl.Set(v.MapKey(kv), kv, vv)
-			}
-			o.SetTable(tbl)
+			o.SetTable(NewOrderedMap())
 		}
 		objs[i] = o
 	}
@@ -800,6 +862,17 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 			key := string(v.bigKey(o.BigInt()))
 			if _, seen := v.bigints[key]; !seen {
 				v.bigints[key] = Id(i)
+			}
+		}
+	}
+
+	// Fill the tables of Maps and Sets. A key's hash reads the object of a wide
+	// BigInt, so this waits for the restored heap.
+	for i, so := range snap.Objs {
+		if tbl := v.Heap.Get(Id(i)).Table(); tbl != nil {
+			for _, e := range so.Table {
+				key := decodeSnapVal(e.Key)
+				tbl.Set(v.MapKey(key), key, decodeSnapVal(e.Val))
 			}
 		}
 	}
@@ -832,12 +905,19 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 // over from the live heap: Fn, and the HostFn it wraps when it has one, which
 // must stay paired so a direct Host call runs the same function as Fn.
 type nativeImpl struct {
+	// name is the function's NativeData.Name.
+	name string
 	fn   NativeFn
 	host HostFn
 	// fast is the function's NativeData.Fast.
 	fast FastFn
 	// borrows is the function's NativeData.BorrowsArgs.
 	borrows bool
-	// resolver is the function's NativeData.Resolver.
-	resolver bool
+}
+
+// lostNativeFn stands in for a restored function whose code the restoring
+// session does not have, such as one a host module made while the saved
+// session ran.
+func lostNativeFn(m *Vm, _ Value, _ []Value, _ Id) Res {
+	return ErrRes(m.Error("This function can't run after its session was restored. Create it again."))
 }

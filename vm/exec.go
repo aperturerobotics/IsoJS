@@ -42,7 +42,7 @@ func (v *Vm) CallSettling(f Value, this Value, args []Value) Res {
 				v.budget++
 			}
 		case ObjNative:
-			if nd := obj.Native(); nd.Resolver {
+			if nd := obj.Native(); nd.Resolver != ResolverNone {
 				return v.callNativeUncounted(nd, f.Obj(), this, args)
 			}
 		case ObjBound:

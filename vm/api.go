@@ -917,26 +917,41 @@ func (v *Vm) runThenableJob(job *Job) {
 // CreateResolvers returns resolve and reject functions for p. Only the first
 // call to either has an effect.
 func (v *Vm) CreateResolvers(p Id) (resolve, reject Value) {
-	// Make the pair sharing one settled flag, each marked a resolver. Each
-	// keeps p in its data, where the collector sees it, not in the closure.
-	settled := false
-	resolve = v.NativeFunction("", 1, func(m *Vm, _ Value, args []Value, callee Id) (Value, error) {
-		if !settled {
-			settled = true
-			m.ResolveWith(m.CalleeData(callee).Obj(), Arg(args, 0))
-		}
-		return UndefValue(), nil
-	}, ObjValue(p))
-	reject = v.NativeFunction("", 1, func(m *Vm, _ Value, args []Value, callee Id) (Value, error) {
-		if !settled {
-			settled = true
-			m.RejectPromise(m.CalleeData(callee).Obj(), Arg(args, 0))
-		}
-		return UndefValue(), nil
-	}, ObjValue(p))
-	v.Heap.OwnNative(resolve.Obj()).Resolver = true
-	v.Heap.OwnNative(reject.Obj()).Resolver = true
-	return resolve, reject
+	// Make the pair sharing one settled flag. Each keeps p in its data, where
+	// the collector and a snapshot see it, not in a closure.
+	settled := new(bool)
+	pair := [2]Value{}
+	for i, kind := range [2]ResolverKind{ResolverResolve, ResolverReject} {
+		pair[i] = v.NativeFunction("", 1, kind.host(), ObjValue(p))
+		nd := v.Heap.OwnNative(pair[i].Obj())
+		nd.Resolver, nd.Settled = kind, settled
+	}
+	return pair[0], pair[1]
+}
+
+// resolvePromiseFn is a promise's resolve function. CalleeData is the promise.
+func resolvePromiseFn(m *Vm, _ Value, args []Value, callee Id) (Value, error) {
+	if m.settleOnce(callee) {
+		m.ResolveWith(m.CalleeData(callee).Obj(), Arg(args, 0))
+	}
+	return UndefValue(), nil
+}
+
+// rejectPromiseFn is a promise's reject function. CalleeData is the promise.
+func rejectPromiseFn(m *Vm, _ Value, args []Value, callee Id) (Value, error) {
+	if m.settleOnce(callee) {
+		m.RejectPromise(m.CalleeData(callee).Obj(), Arg(args, 0))
+	}
+	return UndefValue(), nil
+}
+
+// settleOnce marks the resolver pair of callee settled, and reports whether
+// this call is the first to do so.
+func (v *Vm) settleOnce(callee Id) bool {
+	settled := v.Heap.Get(callee).Native().Settled
+	first := !*settled
+	*settled = true
+	return first
 }
 
 // PromiseResolve implements Promise.resolve: promises are returned as is and

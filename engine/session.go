@@ -23,6 +23,10 @@ type Session struct {
 	natives        map[string]vm.NativeFn
 	moduleResolver ModuleResolver
 	esmModules     map[string]*esmRecord
+	// loader caches the modules that require and import returned.
+	loader *moduleLoader
+	// restores counts the snapshots the session was restored from.
+	restores uint64
 }
 
 // NewSession creates a fresh persistent JS execution session.

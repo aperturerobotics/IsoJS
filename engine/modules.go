@@ -65,14 +65,15 @@ func installModules(v *vm.Vm) {
 		v.Global("require", req)
 	}
 	v.Global(importGlobal, v.NewNativeFunc(importGlobal, nil))
-	rebindModules(v)
+	_ = rebindModules(v)
 }
 
 // rebindModules gives v a loader of its own and points require and the
 // import hook at it. A VM cloned from the builtins template shares the
 // template's natives, so without this every clone would share one cache,
-// and one VM's require would hand another an id from its own heap.
-func rebindModules(v *vm.Vm) {
+// and one VM's require would hand another an id from its own heap. It returns
+// the loader.
+func rebindModules(v *vm.Vm) *moduleLoader {
 	// Make the loader and register its caches as roots, then bind the
 	// natives installModules defined.
 	l := &moduleLoader{loaded: map[string]vm.Value{}, namespaces: map[string]vm.Value{}}
@@ -85,6 +86,7 @@ func rebindModules(v *vm.Vm) {
 		bind("require", l.require)
 	}
 	bind(importGlobal, l.importHook)
+	return l
 }
 
 // moduleName is a specifier without its "node:" prefix.

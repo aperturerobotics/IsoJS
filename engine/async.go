@@ -43,7 +43,9 @@ type SessionConfig struct {
 
 type asyncSettlement struct {
 	promiseID vm.Id
-	settle    func(*vm.Vm) (val vm.Value, errVal vm.Value, isErr bool)
+	// restores is Session.restores when the call started.
+	restores uint64
+	settle   func(*vm.Vm) (val vm.Value, errVal vm.Value, isErr bool)
 }
 
 // NewSessionWithConfig creates a fresh persistent JS execution session with
@@ -57,7 +59,7 @@ func NewSessionWithConfig(cfg SessionConfig) *Session {
 	if cfg.Stderr == nil {
 		cfg.Stderr = cfg.Stdout
 	}
-	v := NewBuiltinsVM(cfg.Limits, cfg.Stdout, cfg.Stderr)
+	v, loader := newBuiltinsVM(cfg.Limits, cfg.Stdout, cfg.Stderr)
 	s := &Session{
 		vm:             v,
 		stdout:         cfg.Stdout,
@@ -67,6 +69,7 @@ func NewSessionWithConfig(cfg SessionConfig) *Session {
 		pendingAsync:   make(map[vm.Id]struct{}),
 		natives:        make(map[string]vm.NativeFn),
 		moduleResolver: cfg.ModuleResolver,
+		loader:         loader,
 		esmModules:     make(map[string]*esmRecord),
 	}
 	v.AddRoots(s.roots)
@@ -136,9 +139,10 @@ func (s *Session) NewAsyncRawFunc(
 		work := start(ctx, vmInst, this, args)
 		pid := vmInst.NewPromise()
 		s.pendingAsync[pid] = struct{}{}
+		restores := s.restores
 		go func() {
 			settle := work()
-			s.settleCh <- asyncSettlement{promiseID: pid, settle: settle}
+			s.settleCh <- asyncSettlement{promiseID: pid, restores: restores, settle: settle}
 		}()
 		return vm.Ok(vm.ObjValue(pid))
 	})
@@ -444,6 +448,12 @@ func (s *Session) settle(p vm.Id) error {
 // gives. The closure is the embedder's and may call into the VM while it
 // keeps values in Go locals, so it runs inside HostUnsafe.
 func (s *Session) applySettlement(item asyncSettlement) {
+	// Drop the result of a call from before a restore: its promise is gone, and
+	// the id now names another object or none.
+	if item.restores != s.restores {
+		return
+	}
+
 	// Take the promise off the pending set and run the embedder's closure.
 	delete(s.pendingAsync, item.promiseID)
 	var val, errVal vm.Value

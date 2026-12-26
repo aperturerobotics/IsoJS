@@ -332,26 +332,35 @@ func (st *Strings) IsSymbol(a Atom) bool {
 func (st *Strings) NewSymbol(desc string) Atom {
 	a := Atom(len(st.AtomStrs))
 	st.AtomStrs = append(st.AtomStrs, st.pushLeaf(desc, false, 0))
+	st.markSymbol(a)
+	return a
+}
+
+// markSymbol records that atom a is a symbol the program made.
+func (st *Strings) markSymbol(a Atom) {
 	if st.dynSym == nil {
 		st.dynSym = make(map[Atom]bool)
 	}
 	st.dynSym[a] = true
-	return a
+}
+
+// shareSymbol makes symbol a the one Symbol.for returns for key.
+func (st *Strings) shareSymbol(key string, a Atom) {
+	if st.symReg == nil {
+		st.symReg = make(map[string]Atom)
+		st.symKey = make(map[Atom]string)
+	}
+	st.symReg[key] = a
+	st.symKey[a] = key
 }
 
 // SymbolFor returns the shared symbol atom for key in this VM's symbol registry.
 func (st *Strings) SymbolFor(key string) Atom {
-	if st.symReg != nil {
-		if a, ok := st.symReg[key]; ok {
-			return a
-		}
-	} else {
-		st.symReg = make(map[string]Atom)
-		st.symKey = make(map[Atom]string)
+	if a, ok := st.symReg[key]; ok {
+		return a
 	}
 	a := st.NewSymbol(key)
-	st.symReg[key] = a
-	st.symKey[a] = key
+	st.shareSymbol(key, a)
 	return a
 }
 

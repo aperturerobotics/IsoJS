@@ -26,7 +26,35 @@ type NativeData struct {
 	// Fast runs a borrowing host function's common case, when set, from a
 	// call instruction (see FastFn); Host runs every case Fast declines.
 	Fast FastFn
-	// Resolver marks a promise's resolve or reject function, which a
-	// settling call (CallSettling) runs uncounted.
-	Resolver bool
+	// Resolver says which of a promise's resolve and reject functions this is,
+	// if either. A settling call (CallSettling) runs both uncounted.
+	Resolver ResolverKind
+	// Settled is set by the first call to either function of a resolver pair,
+	// which share it. Other functions leave it nil.
+	Settled *bool
+}
+
+// ResolverKind tells a promise's resolve and reject functions apart from each
+// other and from other native functions.
+type ResolverKind uint8
+
+const (
+	// ResolverNone is a function that is not a promise's resolver.
+	ResolverNone ResolverKind = iota
+	// ResolverResolve is a promise's resolve function.
+	ResolverResolve
+	// ResolverReject is a promise's reject function.
+	ResolverReject
+)
+
+// host returns the function a resolver of kind k runs, or nil for ResolverNone.
+func (k ResolverKind) host() HostFn {
+	switch k {
+	case ResolverResolve:
+		return resolvePromiseFn
+	case ResolverReject:
+		return rejectPromiseFn
+	default:
+		return nil
+	}
 }

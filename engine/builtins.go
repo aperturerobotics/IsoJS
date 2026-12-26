@@ -75,14 +75,19 @@ var builtinsTemplate = sync.OnceValue(func() *vm.Vm {
 // stdout): the state vm.New and InstallBuiltinsWithConfig give, built by
 // copying one process-wide template instead of installing again.
 func NewBuiltinsVM(limits vm.Limits, stdout, stderr io.Writer) *vm.Vm {
+	v, _ := newBuiltinsVM(limits, stdout, stderr)
+	return v
+}
+
+// newBuiltinsVM is NewBuiltinsVM, and also returns the VM's module loader.
+func newBuiltinsVM(limits vm.Limits, stdout, stderr io.Writer) (*vm.Vm, *moduleLoader) {
 	// Copy the template, then give the copy its own console state.
 	if stderr == nil {
 		stderr = stdout
 	}
 	v := builtinsTemplate().Clone(vm.RunHost{}, limits)
 	console.Rebind(v, consoleSink(stdout, stderr))
-	rebindModules(v)
-	return v
+	return v, rebindModules(v)
 }
 
 // InstallBuiltinsWithConfig populates standard JS globals and prototypes on v
