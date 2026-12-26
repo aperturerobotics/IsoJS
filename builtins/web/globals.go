@@ -27,28 +27,31 @@ func setupGlobals(m *vm.VM) {
 	m.Global("structuredClone", m.NativeFunction("structuredClone", 1, structuredClone, vm.Undef()))
 }
 
-// randomBytes returns n bytes from the operating system's generator.
-func randomBytes(m *vm.VM, n int) ([]byte, error) {
-	buf := make([]byte, n)
-	if _, err := rand.Read(buf); err != nil {
-		return nil, m.Throw(m.ErrorValue(err))
-	}
-	return buf, nil
-}
+const uuidHexDigits = "0123456789abcdef"
 
 // cryptoRandomUUID is crypto.randomUUID(): a version 4 UUID.
 func cryptoRandomUUID(m *vm.VM, _ vm.Value, _ []vm.Value, _ vm.ID) (vm.Value, error) {
-	// Draw 16 bytes, then set the version and variant bits.
-	b, err := randomBytes(m, 16)
-	if err != nil {
-		return vm.Undef(), err
+	// Draw 16 bytes on the stack, then set the version and variant bits.
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return vm.Undef(), m.Throw(m.ErrorValue(err))
 	}
 	b[6] = b[6]&0x0f | 0x40
 	b[8] = b[8]&0x3f | 0x80
 
-	// Group the hex digits 8-4-4-4-12.
-	h := vm.HexEncode(b)
-	return jsText(m, h[0:8]+"-"+h[8:12]+"-"+h[12:16]+"-"+h[16:20]+"-"+h[20:32]), nil
+	// Format the hex digits 8-4-4-4-12 directly into a stack buffer.
+	var out [36]byte
+	pos := 0
+	for i, v := range b {
+		if i == 4 || i == 6 || i == 8 || i == 10 {
+			out[pos] = '-'
+			pos++
+		}
+		out[pos] = uuidHexDigits[v>>4]
+		out[pos+1] = uuidHexDigits[v&0x0f]
+		pos += 2
+	}
+	return m.ASCIIBytesVal(out[:]), nil
 }
 
 // cryptoGetRandomValues is crypto.getRandomValues(view): it fills any
@@ -65,12 +68,10 @@ func cryptoGetRandomValues(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.V
 		return vm.Undef(), m.ThrowTypeError("crypto.getRandomValues expects " + expected + ", received " + m.DescribeValue(target) + ".")
 	}
 
-	// Fill the view's bytes.
-	data, err := randomBytes(m, view.ByteLen())
-	if err != nil {
-		return vm.Undef(), err
+	// Fill the view's bytes directly without an intermediate slice.
+	if _, err := rand.Read(view.DataMut(m)); err != nil {
+		return vm.Undef(), m.Throw(m.ErrorValue(err))
 	}
-	copy(view.DataMut(m), data)
 	return target, nil
 }
 
@@ -80,8 +81,14 @@ func structuredClone(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, 
 	if len(args) == 0 {
 		return vm.Undef(), m.ThrowTypeError("structuredClone requires 1 argument")
 	}
-	c := cloner{m: m, memo: map[vm.ID]vm.ID{}}
-	return c.clone(args[0], 0)
+	v := args[0]
+	switch v.Kind {
+	case vm.KindObj, vm.KindSym:
+	default:
+		return v, nil
+	}
+	c := cloner{m: m}
+	return c.clone(v, 0)
 }
 
 // cloner copies one structuredClone argument. memo maps each object already
@@ -98,6 +105,9 @@ func (c *cloner) cloneError(v vm.Value) error {
 
 // remember records copy as the copy of id and returns it as a value.
 func (c *cloner) remember(id vm.ID, copy vm.Value) vm.Value {
+	if c.memo == nil {
+		c.memo = make(map[vm.ID]vm.ID)
+	}
 	c.memo[id] = copy.Obj()
 	return copy
 }
