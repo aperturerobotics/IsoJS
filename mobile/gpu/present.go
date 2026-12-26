@@ -1,7 +1,8 @@
 package gpu
 
 import (
-	"fmt"
+	"errors"
+	"slices"
 	"strings"
 	"sync"
 
@@ -139,21 +140,21 @@ type madeSurface struct {
 	alpha      basegpu.AlphaMode
 }
 
+var (
+	errSurfaceNoFormat    = errors.New("the surface takes no format")
+	opaqueAlphaOrder      = [...]CompositeAlphaMode{AlphaModeOpaque, AlphaModeInherit, AlphaModeAuto}
+	translucentAlphaOrder = [...]CompositeAlphaMode{AlphaModePreMultiplied, AlphaModePostMultiplied, AlphaModeInherit, AlphaModeAuto}
+)
+
 func selectAlphaMode(modes []CompositeAlphaMode, alpha basegpu.AlphaMode) CompositeAlphaMode {
 	// Rank the alpha modes best first, opaque ones for an opaque canvas, and
 	// take the first the surface supports.
-	var want []CompositeAlphaMode
+	want := translucentAlphaOrder[:]
 	if alpha == basegpu.AlphaOpaque {
-		want = []CompositeAlphaMode{AlphaModeOpaque, AlphaModeInherit, AlphaModeAuto}
-	} else {
-		want = []CompositeAlphaMode{AlphaModePreMultiplied, AlphaModePostMultiplied, AlphaModeInherit, AlphaModeAuto}
-	}
-	have := make(map[CompositeAlphaMode]struct{}, len(modes))
-	for _, m := range modes {
-		have[m] = struct{}{}
+		want = opaqueAlphaOrder[:]
 	}
 	for _, m := range want {
-		if _, ok := have[m]; ok {
+		if slices.Contains(modes, m) {
 			return m
 		}
 	}
@@ -191,12 +192,8 @@ func buildSurfaceConfig(caps SurfaceCaps, dev *Dev, width, height uint32, alpha 
 
 	// Pick the canvas format, else an 8-bit non-sRGB format, else first available.
 	format := ""
-	supported := make(map[string]struct{}, len(caps.Formats))
-	for _, f := range caps.Formats {
-		supported[f] = struct{}{}
-	}
-	for _, pref := range []string{dev.Format, "bgra8unorm", "rgba8unorm"} {
-		if _, ok := supported[pref]; pref != "" && ok {
+	for _, pref := range [3]string{dev.Format, "bgra8unorm", "rgba8unorm"} {
+		if pref != "" && slices.Contains(caps.Formats, pref) {
 			format = pref
 			break
 		}
@@ -213,7 +210,7 @@ func buildSurfaceConfig(caps SurfaceCaps, dev *Dev, width, height uint32, alpha 
 		format = caps.Formats[0]
 	}
 	if format == "" {
-		return SurfaceConfig{}, fmt.Errorf("the surface takes no format")
+		return SurfaceConfig{}, errSurfaceNoFormat
 	}
 
 	return SurfaceConfig{
