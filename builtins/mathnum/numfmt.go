@@ -78,7 +78,7 @@ func BigToFloat64(b *big.Int) float64 {
 	if b == nil {
 		return 0
 	}
-	f, _ := new(big.Float).SetInt(b).Float64()
+	f, _ := b.Float64()
 	return f
 }
 
