@@ -42,8 +42,19 @@ func Format(m *vm.VM, v vm.Value) string {
 	switch v.Kind {
 	case vm.KindUndef, vm.KindUninit:
 		return "undefined"
+	case vm.KindNull:
+		return "null"
+	case vm.KindBool:
+		if v.Bool {
+			return "true"
+		}
+		return "false"
+	case vm.KindNum:
+		return vm.NumToString(v.Num)
 	case vm.KindStr:
 		return m.Text(v.Str())
+	case vm.KindSym:
+		return m.SymbolText(v)
 	}
 	f := formatter{m: m}
 	f.value(v)
