@@ -1,7 +1,5 @@
 package vm
 
-import "fmt"
-
 // namespace.go is the program's side of a host namespace, as psychoscript
 // 0.9.0 keeps it: a namespace global is a root reference, and reading any
 // string key of a reference makes a new reference one level down, whether or
@@ -49,7 +47,18 @@ func (v *Vm) IsNamespace(val Value) bool {
 // NamespaceRoot is the global namespace reference id is under, which names
 // it in messages.
 func (v *Vm) NamespaceRoot(id Id) string {
-	root, _ := v.NsPathOf(id)
+	var root Atom
+	for {
+		p := v.Heap.Get(id).Ns()
+		if p == nil {
+			break
+		}
+		if p.Root {
+			root = p.Name
+			break
+		}
+		id = p.Parent
+	}
 	return v.Atoms.Text(root)
 }
 
@@ -76,7 +85,7 @@ func (v *Vm) NamespaceNames(id Id) ([]Value, *Value) {
 // data where label reads them, as psychoscript's enumerable_source.
 func (v *Vm) NamespaceNotData(label string, id Id) Value {
 	root := v.NamespaceRoot(id)
-	return v.InvalidData(fmt.Sprintf("%s cannot read %s: it is a namespace of host functions, not plain data. Use Object.keys(%s) for its names.", label, root, root))
+	return v.InvalidData(label + " cannot read " + root + ": it is a namespace of host functions, not plain data. Use Object.keys(" + root + ") for its names.")
 }
 
 // namespaceKeyError is the TypeError for reading or writing reference id
