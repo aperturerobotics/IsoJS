@@ -16,13 +16,34 @@ type Program struct {
 
 // Clone returns a copy of the program whose tables may be changed independently.
 func (p *Program) Clone() *Program {
-	// Copy each prototype and its opcode slice so the clone owns its code.
+	// Copy all prototypes and opcodes into contiguous slabs with capped sub-slices
+	// so each clone owns its code without per-prototype heap allocations.
 	c := *p
-	c.Protos = make([]*FuncProto, len(p.Protos))
-	for i, pr := range p.Protos {
-		cp := *pr
-		cp.Code = append([]Op(nil), pr.Code...)
-		c.Protos[i] = &cp
+	if len(p.Protos) > 0 {
+		totalOps := 0
+		for _, pr := range p.Protos {
+			totalOps += len(pr.Code)
+		}
+		protos := make([]FuncProto, len(p.Protos))
+		var ops []Op
+		if totalOps > 0 {
+			ops = make([]Op, totalOps)
+		}
+		c.Protos = make([]*FuncProto, len(p.Protos))
+		off := 0
+		for i, pr := range p.Protos {
+			protos[i] = *pr
+			if n := len(pr.Code); n > 0 {
+				copy(ops[off:off+n], pr.Code)
+				protos[i].Code = ops[off : off+n : off+n]
+				off += n
+			} else {
+				protos[i].Code = nil
+			}
+			c.Protos[i] = &protos[i]
+		}
+	} else {
+		c.Protos = make([]*FuncProto, 0)
 	}
 	c.Globals = append([]Atom(nil), p.Globals...)
 	c.BigInts = append([]string(nil), p.BigInts...)
