@@ -1,6 +1,9 @@
 package vm
 
-import "strconv"
+import (
+	"strconv"
+	"strings"
+)
 
 // A typed array's elements are integer-indexed own properties, as in
 // psychoscript's ops.rs get_elem and set_elem and accessors.rs own_slot: an
@@ -233,6 +236,12 @@ func (v *Vm) canonicalNumeric(key Atom) bool {
 	text := v.Atoms.Text(key)
 	if text == "-0" {
 		return true
+	}
+
+	// Skip the parse, and the error it allocates, for a key that starts as no
+	// canonical number does, as most property names do.
+	if text == "" || strings.IndexByte("-0123456789IN", text[0]) < 0 {
+		return false
 	}
 
 	// Any other key is canonical when its number prints back as the key.
