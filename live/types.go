@@ -3,7 +3,7 @@
 package live
 
 import (
-	"fmt"
+	"strconv"
 )
 
 // GpuCanvasState holds GPU canvas state reported by a live program run.
@@ -31,7 +31,7 @@ func (k LiveExitKind) String() string {
 	case LiveExitFailed:
 		return "Failed"
 	default:
-		return fmt.Sprintf("Unknown(%d)", int(k))
+		return "Unknown(" + strconv.Itoa(int(k)) + ")"
 	}
 }
 

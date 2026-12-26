@@ -1,9 +1,5 @@
 package live
 
-import (
-	"fmt"
-)
-
 // LiveExit describes the termination reason for a live program run.
 type LiveExit struct {
 	// Kind says why the run ended.
@@ -17,5 +13,5 @@ func (e LiveExit) String() string {
 	if e.Detail == "" {
 		return e.Kind.String()
 	}
-	return fmt.Sprintf("%s(%s)", e.Kind.String(), e.Detail)
+	return e.Kind.String() + "(" + e.Detail + ")"
 }
