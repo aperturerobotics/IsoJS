@@ -390,7 +390,11 @@ func textDecoderDecode(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Va
 		return vm.Undef(), err
 	}
 	input := vm.Arg(args, 0)
-	chunk, ok := BytesOf(m, input)
+	var chunk []byte
+	b, ok := AsBytes(m, input)
+	if ok {
+		chunk = b.Data(m)
+	}
 	if !ok && input.Kind != vm.KindUndef {
 		return vm.Undef(), m.ThrowTypeError("TextDecoder.decode expects an ArrayBuffer or a Uint8Array, received " + m.DescribeValue(input) + ".")
 	}
