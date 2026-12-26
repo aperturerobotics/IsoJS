@@ -3,6 +3,7 @@ package mobile
 import (
 	"math"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -25,17 +26,18 @@ type HintReporter interface {
 type HintSession struct {
 	mu       sync.Mutex
 	reporter HintReporter
-	target   int64
+	target   atomic.Int64
 	active   bool
 	since    time.Time
 }
 
 // NewHintSession creates a HintSession backed by reporter (which may be nil for a no-op session).
 func NewHintSession(reporter HintReporter) *HintSession {
-	return &HintSession{
+	h := &HintSession{
 		reporter: reporter,
-		target:   defaultTargetNanos,
 	}
+	h.target.Store(defaultTargetNanos)
+	return h
 }
 
 // Frame records the start of a frame with optional inter-frame delta dtSeconds.
@@ -50,15 +52,15 @@ func (h *HintSession) Frame(dtSeconds *float64) {
 
 	// Tighten the target when frames come faster, then mark the frame active.
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	if hasDT && dtNanos < h.target {
-		h.target = dtNanos
+	if hasDT && dtNanos < h.target.Load() {
+		h.target.Store(dtNanos)
 		if h.reporter != nil {
 			h.reporter.UpdateTarget(dtNanos)
 		}
 	}
 	h.since = time.Now()
 	h.active = true
+	h.mu.Unlock()
 }
 
 // Idle reports the elapsed work duration of the active frame, if any.
@@ -85,7 +87,5 @@ func (h *HintSession) Idle() {
 
 // Target returns the current target work duration in nanoseconds.
 func (h *HintSession) Target() int64 {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.target
+	return h.target.Load()
 }
