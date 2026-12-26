@@ -44,6 +44,13 @@ func methodTextStart(src string, start, keyAt uint32) uint32 {
 // limit, that is no Unicode white space.
 func skipSpace(src string, at, limit int) int {
 	for at < limit {
+		if b := src[at]; b < 0x80 {
+			if b == ' ' || (b >= '\t' && b <= '\r') {
+				at++
+				continue
+			}
+			break
+		}
 		r, size := utf8.DecodeRuneInString(src[at:limit])
 		if !unicode.IsSpace(r) {
 			break
