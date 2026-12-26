@@ -2,7 +2,6 @@ package core
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 	"sync/atomic"
 )
@@ -148,7 +147,7 @@ func (defaultScriptEngine) CompileModule(source string, name string) (CompiledMo
 		col := uint32(1)
 		return CompiledModule{}, &Diagnostic{
 			Kind:    DiagnosticSyntax,
-			Message: fmt.Sprintf("%s: %s", name, err.Error()),
+			Message: name + ": " + err.Error(),
 			Line:    &line,
 			Column:  &col,
 		}
@@ -159,12 +158,6 @@ func (defaultScriptEngine) CompileModule(source string, name string) (CompiledMo
 // Execute evaluates the program as a literal or as a call of a zero argument
 // global function.
 func (defaultScriptEngine) Execute(compiled Compiled, cfg ExecuteConfig) Outcome {
-	// Index the globals by name.
-	globals := make(map[string]HostValue, len(cfg.Globals))
-	for _, g := range cfg.Globals {
-		globals[g.Name] = g.Value
-	}
-
 	// Strip the trailing semicolon and surrounding space from the expression.
 	expr := strings.TrimSpace(compiled.Source)
 	expr = strings.TrimSuffix(expr, ";")
@@ -177,12 +170,18 @@ func (defaultScriptEngine) Execute(compiled Compiled, cfg ExecuteConfig) Outcome
 	// Call a zero argument global function when the expression names one.
 	if strings.HasSuffix(expr, "()") {
 		fnName := strings.TrimSpace(strings.TrimSuffix(expr, "()"))
-		if gv, ok := globals[fnName]; ok && gv.Kind == KindFunction {
-			res, err := gv.Call(nil, &CallContext{})
-			if err != nil {
-				return Outcome{Diagnostic: errorToDiagnostic(err)}
+		for i := len(cfg.Globals) - 1; i >= 0; i-- {
+			if cfg.Globals[i].Name == fnName {
+				gv := cfg.Globals[i].Value
+				if gv.Kind == KindFunction {
+					res, err := gv.Call(nil, &CallContext{})
+					if err != nil {
+						return Outcome{Diagnostic: errorToDiagnostic(err)}
+					}
+					return Outcome{Data: Data{Value: res}}
+				}
+				break
 			}
-			return Outcome{Data: Data{Value: res}}
 		}
 	}
 
@@ -271,12 +270,12 @@ func validateBalancedSyntax(src string) error {
 			stack = append(stack, ch)
 		case ')', ']', '}':
 			if len(stack) == 0 {
-				return fmt.Errorf("unexpected token '%c'", ch)
+				return errors.New("unexpected token '" + string(ch) + "'")
 			}
 			open := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
 			if (open == '(' && ch != ')') || (open == '[' && ch != ']') || (open == '{' && ch != '}') {
-				return fmt.Errorf("mismatched token '%c'", ch)
+				return errors.New("mismatched token '" + string(ch) + "'")
 			}
 		}
 	}
@@ -284,7 +283,7 @@ func validateBalancedSyntax(src string) error {
 		return errors.New("unterminated string literal")
 	}
 	if len(stack) > 0 {
-		return fmt.Errorf("unclosed '%c'", stack[len(stack)-1])
+		return errors.New("unclosed '" + string(stack[len(stack)-1]) + "'")
 	}
 	return nil
 }
