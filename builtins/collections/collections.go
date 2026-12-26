@@ -1,8 +1,6 @@
 package collections
 
 import (
-	"fmt"
-
 	"github.com/aperturerobotics/isojs/vm"
 )
 
@@ -123,7 +121,7 @@ func requireTable(m *vm.VM, this vm.Value, isSet bool, method string) (vm.ID, *v
 			return this.Obj(), o.Table(), nil
 		}
 	}
-	return 0, nil, m.ThrowTypeError(fmt.Sprintf("%s.prototype.%s called on incompatible receiver %s.", label, method, m.DescribeValue(this)))
+	return 0, nil, m.ThrowTypeError(label + ".prototype." + method + " called on incompatible receiver " + m.DescribeValue(this) + ".")
 }
 
 // fastTable returns the table of this when it is a Map, or a Set when
@@ -637,7 +635,7 @@ func promiseTry(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 	f := vm.Arg(args, 0)
 	p := m.NewPromise()
 	if !m.IsCallable(f) {
-		err := m.TypeError(fmt.Sprintf("Promise.try expects a function, received %s.", m.DescribeValue(f)))
+		err := m.TypeError("Promise.try expects a function, received " + m.DescribeValue(f) + ".")
 		m.Reject(p, err)
 		return vm.ObjVal(p), nil
 	}
@@ -665,7 +663,7 @@ func promiseCombinator(kind vm.CombKind) vm.HostFn {
 		src := vm.Arg(args, 0)
 		p := m.NewPromise()
 		if !m.IsIterable(src) {
-			m.Reject(p, m.TypeError(fmt.Sprintf("Promise.%s expects a synchronous iterable, received %s.", combinatorNames[kind], m.DescribeValue(src))))
+			m.Reject(p, m.TypeError("Promise."+combinatorNames[kind]+" expects a synchronous iterable, received "+m.DescribeValue(src)+"."))
 			return vm.ObjVal(p), nil
 		}
 
@@ -801,7 +799,7 @@ func requirePromise(m *vm.VM, this vm.Value, method string) (vm.ID, error) {
 			return this.Obj(), nil
 		}
 	}
-	return 0, m.ThrowTypeError(fmt.Sprintf("Promise.prototype.%s called on incompatible receiver %s.", method, m.DescribeValue(this)))
+	return 0, m.ThrowTypeError("Promise.prototype." + method + " called on incompatible receiver " + m.DescribeValue(this) + ".")
 }
 
 func reactionHandler(m *vm.VM, f vm.Value, method string) (vm.Value, error) {
@@ -810,9 +808,9 @@ func reactionHandler(m *vm.VM, f vm.Value, method string) (vm.Value, error) {
 		return f, nil
 	}
 	if m.TypeOf(f) == "function" {
-		return vm.Undef(), m.ThrowTypeError(fmt.Sprintf(
-			"Promise.prototype.%s cannot use this callable as a handler; "+
-				"wrap it in an arrow function, e.g. (value) => fn(value).", method))
+		return vm.Undef(), m.ThrowTypeError(
+			"Promise.prototype." + method + " cannot use this callable as a handler; " +
+				"wrap it in an arrow function, e.g. (value) => fn(value).")
 	}
 	return vm.Undef(), nil
 }
