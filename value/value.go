@@ -3,7 +3,6 @@
 package value
 
 import (
-	"fmt"
 	"math"
 	"math/big"
 	"strconv"
@@ -612,18 +611,33 @@ func (v Value) String() string {
 	case KindNull:
 		return "Null"
 	case KindBool:
-		return fmt.Sprintf("Bool(%t)", v.Bool)
+		if v.Bool {
+			return "Bool(true)"
+		}
+		return "Bool(false)"
 	case KindNum:
-		return fmt.Sprintf("Num(%v)", v.Num)
+		var buf [40]byte
+		b := append(buf[:0], "Num("...)
+		b = strconv.AppendFloat(b, v.Num, 'g', -1, 64)
+		b = append(b, ')')
+		return string(b)
 	case KindStr:
-		return fmt.Sprintf("Str(%d)", v.Str)
+		return formatTaggedUint("Str(", uint64(v.Str))
 	case KindObj:
-		return fmt.Sprintf("Obj(%d)", v.Obj)
+		return formatTaggedUint("Obj(", uint64(v.Obj))
 	case KindSym:
-		return fmt.Sprintf("Sym(%d)", v.Sym)
+		return formatTaggedUint("Sym(", uint64(v.Sym))
 	case KindBig:
-		return fmt.Sprintf("Big(%d)", v.Big)
+		return formatTaggedUint("Big(", uint64(v.Big))
 	default:
 		return "Uninit"
 	}
+}
+
+func formatTaggedUint(prefix string, n uint64) string {
+	var buf [32]byte
+	b := append(buf[:0], prefix...)
+	b = strconv.AppendUint(b, n, 10)
+	b = append(b, ')')
+	return string(b)
 }
