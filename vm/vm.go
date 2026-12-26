@@ -2,9 +2,9 @@ package vm
 
 import (
 	"encoding/binary"
-	"fmt"
 	"math"
 	"math/big"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -879,7 +879,7 @@ func (v *Vm) objectLimit() {
 	if v.Fatal == nil {
 		v.Fatal = &FatalError{
 			Kind:    DiagnosticObjectLimitExceeded,
-			Message: fmt.Sprintf("Execution reached its live object limit of %d (%d live objects).", v.caps.objects, v.Heap.Live()),
+			Message: "Execution reached its live object limit of " + strconv.Itoa(v.caps.objects) + " (" + strconv.Itoa(v.Heap.Live()) + " live objects).",
 		}
 		v.stopSoon()
 	}
@@ -891,7 +891,7 @@ func (v *Vm) stringLimit() {
 	if v.Fatal == nil {
 		v.Fatal = &FatalError{
 			Kind:    DiagnosticStringLimitExceeded,
-			Message: fmt.Sprintf("Execution reached its live string limit of %d (%d live strings).", v.caps.strings, v.Atoms.Live()),
+			Message: "Execution reached its live string limit of " + strconv.Itoa(v.caps.strings) + " (" + strconv.Itoa(v.Atoms.Live()) + " live strings).",
 		}
 		v.stopSoon()
 	}
@@ -1646,7 +1646,7 @@ func (v *Vm) stepExceeded(cap uint64) {
 	if v.Fatal == nil {
 		v.Fatal = &FatalError{
 			Kind:    DiagnosticStepExceeded,
-			Message: fmt.Sprintf("The program ran more than %d steps.", cap),
+			Message: "The program ran more than " + strconv.FormatUint(cap, 10) + " steps.",
 		}
 	}
 }
@@ -1913,7 +1913,7 @@ func (v *Vm) CheckTime() Res {
 	if ms := v.Limits.TimeoutMS; ms != nil && (uint64(v.elapsed().Milliseconds()) >= *ms || v.waitOver(*ms)) {
 		v.Fatal = &FatalError{
 			Kind:    DiagnosticTimeoutExceeded,
-			Message: fmt.Sprintf("Execution timed out after %dms.", *ms),
+			Message: "Execution timed out after " + strconv.FormatUint(*ms, 10) + "ms.",
 		}
 		return ErrRes(UndefValue())
 	}
@@ -1924,7 +1924,7 @@ func (v *Vm) CheckTime() Res {
 		}
 		v.Fatal = &FatalError{
 			Kind:    DiagnosticSliceExceeded,
-			Message: fmt.Sprintf("The program ran longer than %dms without awaiting.", ms),
+			Message: "The program ran longer than " + strconv.FormatUint(ms, 10) + "ms without awaiting.",
 		}
 		return ErrRes(UndefValue())
 	}
@@ -2910,5 +2910,5 @@ func (v *Vm) deleteObjProp(id Id, key Atom) Res {
 
 // cannotDeleteError is the TypeError for deleting a property that cannot be deleted.
 func (v *Vm) cannotDeleteError(key Atom) Value {
-	return v.TypeError(fmt.Sprintf("Cannot delete property '%s'.", v.Atoms.Text(key)))
+	return v.TypeError("Cannot delete property '" + v.Atoms.Text(key) + "'.")
 }
