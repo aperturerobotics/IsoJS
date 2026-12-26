@@ -7,7 +7,6 @@ package buffer
 import (
 	"bytes"
 	"encoding/binary"
-	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -38,7 +37,25 @@ const maxCopyArg = math.MaxUint64 >> 12
 // encodingOf returns the encoding name names, matched without regard to
 // ASCII case.
 func encodingOf(name string) (encoding, bool) {
-	switch asciiLower(name) {
+	if len(name) < 3 || len(name) > 9 {
+		return encUTF8, false
+	}
+	var lowerBuf [16]byte
+	hasUpper := false
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c >= 'A' && c <= 'Z' {
+			hasUpper = true
+			lowerBuf[i] = c + ('a' - 'A')
+		} else {
+			lowerBuf[i] = c
+		}
+	}
+	key := name
+	if hasUpper {
+		key = string(lowerBuf[:len(name)])
+	}
+	switch key {
 	case "utf8", "utf-8":
 		return encUTF8, true
 	case "hex":
@@ -55,17 +72,6 @@ func encodingOf(name string) (encoding, bool) {
 		return encUTF16LE, true
 	}
 	return encUTF8, false
-}
-
-// asciiLower lowers the ASCII letters of s and leaves every other byte.
-func asciiLower(s string) string {
-	b := []byte(s)
-	for i, c := range b {
-		if c >= 'A' && c <= 'Z' {
-			b[i] = c + ('a' - 'A')
-		}
-	}
-	return string(b)
 }
 
 // nodeError throws the error of kind with Node's code property.
@@ -172,6 +178,18 @@ func encode(s string, enc encoding) []byte {
 	case encBase64, encBase64URL:
 		return vm.Base64DecodeNode(s)
 	case encLatin1, encASCII:
+		ascii := true
+		for i := 0; i < len(s); i++ {
+			if s[i] >= 0x80 {
+				ascii = false
+				break
+			}
+		}
+		if ascii {
+			out := make([]byte, len(s))
+			copy(out, s)
+			return out
+		}
 		units := vm.UnitsOf(s)
 		out := make([]byte, len(units))
 		for i, u := range units {
@@ -188,17 +206,27 @@ func encode(s string, enc encoding) []byte {
 	}
 }
 
+var hexDecodeTable = func() [256]byte {
+	var tbl [256]byte
+	for i := range tbl {
+		tbl[i] = 0xFF
+	}
+	for c := byte('0'); c <= '9'; c++ {
+		tbl[c] = c - '0'
+	}
+	for c := byte('a'); c <= 'f'; c++ {
+		tbl[c] = c - 'a' + 10
+	}
+	for c := byte('A'); c <= 'F'; c++ {
+		tbl[c] = c - 'A' + 10
+	}
+	return tbl
+}()
+
 // hexVal is the value of hex digit c.
 func hexVal(c byte) (byte, bool) {
-	switch {
-	case c >= '0' && c <= '9':
-		return c - '0', true
-	case c >= 'a' && c <= 'f':
-		return c - 'a' + 10, true
-	case c >= 'A' && c <= 'F':
-		return c - 'A' + 10, true
-	}
-	return 0, false
+	v := hexDecodeTable[c]
+	return v, v < 16
 }
 
 // byteLength is the length encode(s, enc) gives, without encoding.
@@ -235,11 +263,27 @@ func decode(data []byte, enc encoding) string {
 	case encBase64URL:
 		return vm.Base64Encode(data, true, false)
 	case encLatin1:
-		var b strings.Builder
+		ascii := true
 		for _, c := range data {
-			b.WriteRune(rune(c))
+			if c >= 0x80 {
+				ascii = false
+				break
+			}
 		}
-		return jsbytes.ExternalText(b.String())
+		if ascii {
+			return string(data)
+		}
+		var b strings.Builder
+		b.Grow(len(data) + len(data)/4)
+		for _, c := range data {
+			if c < 0x80 {
+				b.WriteByte(c)
+			} else {
+				b.WriteByte(0xC0 | (c >> 6))
+				b.WriteByte(0x80 | (c & 0x3F))
+			}
+		}
+		return b.String()
 	case encASCII:
 		out := make([]byte, len(data))
 		for i, c := range data {
@@ -506,7 +550,7 @@ func safeInteger(v *vm.VM, val vm.Value, name string) (float64, error) {
 		}
 	}
 	if val.Kind != vm.KindNum {
-		return 0, nodeError(v, "TypeError", fmt.Sprintf("The \"%s\" argument must be of type number. Received %s", name, received(v, val)), "ERR_INVALID_ARG_TYPE")
+		return 0, nodeError(v, "TypeError", "The \""+name+"\" argument must be of type number. Received "+received(v, val), "ERR_INVALID_ARG_TYPE")
 	}
 	n := val.Num
 	var rng string
@@ -526,7 +570,7 @@ func safeInteger(v *vm.VM, val vm.Value, name string) (float64, error) {
 	if !math.IsInf(n, 0) && math.Trunc(n) == n && math.Abs(n) > 4294967296 {
 		shown = groupDigits(shown)
 	}
-	return 0, nodeError(v, "RangeError", fmt.Sprintf("The value of \"%s\" is out of range. It must be %s. Received %s", name, rng, shown), "ERR_OUT_OF_RANGE")
+	return 0, nodeError(v, "RangeError", "The value of \""+name+"\" is out of range. It must be "+rng+". Received "+shown, "ERR_OUT_OF_RANGE")
 }
 
 // groupDigits separates the digits of integer text s in threes from the
@@ -882,12 +926,12 @@ func rangeArg(v *vm.VM, val vm.Value, name string, def int, maxVal uint64) (int,
 	case vm.KindNum:
 		n := val.Num
 		if !(n >= 0 && n <= float64(maxVal) && math.Trunc(n) == n) {
-			msg := fmt.Sprintf("The value of \"%s\" is out of range. It must be >= 0 and <= %d. Received %s", name, maxVal, vm.NumToString(n))
+			msg := "The value of \"" + name + "\" is out of range. It must be >= 0 and <= " + strconv.FormatUint(maxVal, 10) + ". Received " + vm.NumToString(n)
 			return 0, nodeError(v, "RangeError", msg, "ERR_OUT_OF_RANGE")
 		}
 		return int(n), nil
 	}
-	return 0, nodeError(v, "TypeError", fmt.Sprintf("The \"%s\" argument must be of type number. Received %s", name, received(v, val)), "ERR_INVALID_ARG_TYPE")
+	return 0, nodeError(v, "TypeError", "The \""+name+"\" argument must be of type number. Received "+received(v, val), "ERR_INVALID_ARG_TYPE")
 }
 
 // bCompare is Buffer.prototype.compare: the order of the source range
@@ -1213,7 +1257,7 @@ func swap(v *vm.VM, this vm.Value, width int) (vm.Value, error) {
 	}
 	data := b.Data(v)
 	if len(data)%width != 0 {
-		return vm.UndefVal(), nodeError(v, "RangeError", fmt.Sprintf("Buffer size must be a multiple of %d-bits", width*8), "ERR_INVALID_BUFFER_SIZE")
+		return vm.UndefVal(), nodeError(v, "RangeError", "Buffer size must be a multiple of "+strconv.Itoa(width*8)+"-bits", "ERR_INVALID_BUFFER_SIZE")
 	}
 	for i := 0; i < len(data); i += width {
 		for l, r := i, i+width-1; l < r; l, r = l+1, r-1 {
