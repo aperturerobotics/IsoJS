@@ -1,8 +1,6 @@
 package mobile
 
 import (
-	"fmt"
-
 	"github.com/aperturerobotics/isojs/core"
 )
 
@@ -24,7 +22,7 @@ func (r *FetchRejection) Denial() (string, bool) {
 	if r == nil || r.Kind != "CapabilityDenied" {
 		return "", false
 	}
-	return fmt.Sprintf("%s: %s", r.Kind, r.Message), true
+	return r.Kind + ": " + r.Message, true
 }
 
 // Value converts the rejection into a located HostError and records it on thrown.
@@ -37,5 +35,5 @@ func (r *FetchRejection) Value(thrown *Thrown) core.HostValue {
 
 // Error implements the standard error interface.
 func (r *FetchRejection) Error() string {
-	return fmt.Sprintf("%s: %s", r.Kind, r.Message)
+	return r.Kind + ": " + r.Message
 }
