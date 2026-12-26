@@ -1,7 +1,6 @@
 package strbuiltin
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -220,8 +219,12 @@ func (u unitView) rfind(needle string, from int) int {
 	if len(n) > len(h) {
 		return -1
 	}
+	if len(n) == 0 {
+		return min(from, len(h))
+	}
+	first := n[0]
 	for i := min(from, len(h)-len(n)); i >= 0; i-- {
-		if slices.Equal(h[i:i+len(n)], n) {
+		if h[i] == first && slices.Equal(h[i:i+len(n)], n) {
 			return i
 		}
 	}
@@ -243,12 +246,17 @@ func unitMethod(name string, body unitBody) jsvm.HostFn {
 		return body(v, u, args)
 	})
 	if body == nil {
-		panic(fmt.Sprintf("strbuiltin: %s has no unit body", name))
+		panic("strbuiltin: " + name + " has no unit body")
 	}
 	return func(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, self jsvm.Id) (jsvm.Value, error) {
 		// Read a primitive receiver live when no argument can convert.
-		if this.Kind != jsvm.KindStr || slices.ContainsFunc(args, func(a jsvm.Value) bool { return a.Kind == jsvm.KindObj }) {
+		if this.Kind != jsvm.KindStr {
 			return general(v, this, v.OwnArgs(args), self)
+		}
+		for i := range args {
+			if args[i].Kind == jsvm.KindObj {
+				return general(v, this, v.OwnArgs(args), self)
+			}
 		}
 		var c jsvm.Conversions
 		r, err := body(v, recvView(v, this), args)
