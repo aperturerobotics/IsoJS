@@ -251,8 +251,20 @@ const (
 // UTF16Len returns the length of text in UTF-16 code units. A lone surrogate
 // in generalized UTF-8 counts as one unit and any other invalid byte as one.
 func UTF16Len(text string) uint64 {
-	var n uint64
-	for i := 0; i < len(text); {
+	// Step over leading ASCII, a unit a byte, eight bytes at a time.
+	i := 0
+	for i+8 <= len(text) && text[i]|text[i+1]|text[i+2]|text[i+3]|text[i+4]|text[i+5]|text[i+6]|text[i+7] < utf8.RuneSelf {
+		i += 8
+	}
+
+	// Count the rest character by character.
+	n := uint64(i)
+	for i < len(text) {
+		if text[i] < utf8.RuneSelf {
+			n++
+			i++
+			continue
+		}
 		r, size := utf8.DecodeRuneInString(text[i:])
 		switch {
 		case r == utf8.RuneError && size <= 1 && i+surrogateBytes <= len(text) &&
@@ -666,6 +678,10 @@ func FormatNumber(n float64) string {
 	}
 	abs := math.Abs(n)
 	if abs >= minPlainNumber && abs < maxPlainNumber {
+		// A whole number float64 holds exactly prints as an integer.
+		if whole := int64(n); abs < 1<<53 && float64(whole) == n {
+			return strconv.FormatInt(whole, 10)
+		}
 		return strconv.FormatFloat(n, 'f', -1, 64)
 	}
 
