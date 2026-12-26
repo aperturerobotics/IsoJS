@@ -1,7 +1,6 @@
 package compiler
 
 import (
-	"fmt"
 	"math/big"
 	"strconv"
 	"strings"
@@ -124,42 +123,92 @@ const (
 	tokWith
 )
 
-var keywords = map[string]tokenKind{
-	"break":      tokBreak,
-	"case":       tokCase,
-	"catch":      tokCatch,
-	"class":      tokClass,
-	"const":      tokConst,
-	"continue":   tokContinue,
-	"debugger":   tokDebugger,
-	"default":    tokDefault,
-	"delete":     tokDelete,
-	"do":         tokDo,
-	"else":       tokElse,
-	"export":     tokExport,
-	"extends":    tokExtends,
-	"false":      tokFalse,
-	"finally":    tokFinally,
-	"for":        tokFor,
-	"function":   tokFunction,
-	"if":         tokIf,
-	"import":     tokImport,
-	"in":         tokIn,
-	"instanceof": tokInstanceOf,
-	"new":        tokNew,
-	"null":       tokNull,
-	"return":     tokReturn,
-	"super":      tokSuper,
-	"switch":     tokSwitch,
-	"this":       tokThis,
-	"throw":      tokThrow,
-	"true":       tokTrue,
-	"try":        tokTry,
-	"typeof":     tokTypeof,
-	"var":        tokVar,
-	"void":       tokVoid,
-	"while":      tokWhile,
-	"with":       tokWith,
+func lookupKeyword(s string) (tokenKind, bool) {
+	if len(s) < 2 || len(s) > 10 {
+		return tokIdent, false
+	}
+	switch s {
+	case "break":
+		return tokBreak, true
+	case "case":
+		return tokCase, true
+	case "catch":
+		return tokCatch, true
+	case "class":
+		return tokClass, true
+	case "const":
+		return tokConst, true
+	case "continue":
+		return tokContinue, true
+	case "debugger":
+		return tokDebugger, true
+	case "default":
+		return tokDefault, true
+	case "delete":
+		return tokDelete, true
+	case "do":
+		return tokDo, true
+	case "else":
+		return tokElse, true
+	case "export":
+		return tokExport, true
+	case "extends":
+		return tokExtends, true
+	case "false":
+		return tokFalse, true
+	case "finally":
+		return tokFinally, true
+	case "for":
+		return tokFor, true
+	case "function":
+		return tokFunction, true
+	case "if":
+		return tokIf, true
+	case "import":
+		return tokImport, true
+	case "in":
+		return tokIn, true
+	case "instanceof":
+		return tokInstanceOf, true
+	case "new":
+		return tokNew, true
+	case "null":
+		return tokNull, true
+	case "return":
+		return tokReturn, true
+	case "super":
+		return tokSuper, true
+	case "switch":
+		return tokSwitch, true
+	case "this":
+		return tokThis, true
+	case "throw":
+		return tokThrow, true
+	case "true":
+		return tokTrue, true
+	case "try":
+		return tokTry, true
+	case "typeof":
+		return tokTypeof, true
+	case "var":
+		return tokVar, true
+	case "void":
+		return tokVoid, true
+	case "while":
+		return tokWhile, true
+	case "with":
+		return tokWith, true
+	default:
+		return tokIdent, false
+	}
+}
+
+func unexpectedCharMsg(r rune) string {
+	var buf [32]byte
+	b := append(buf[:0], "Unexpected character '"...)
+	b = utf8.AppendRune(b, r)
+	b = append(b, '\'')
+	return string(b)
 }
 
 // token holds a single lexed token with its span and decoded payload.
@@ -255,7 +304,7 @@ func (l *lexer) failExponent(start int) token {
 		return l.fail("Invalid number", start)
 	}
 	r, _ := utf8.DecodeRuneInString(l.src[l.pos:])
-	return l.failRecovered(fmt.Sprintf("Unexpected character '%c'", r), l.pos)
+	return l.failRecovered(unexpectedCharMsg(r), l.pos)
 }
 
 func (l *lexer) failRaw(msg string, at int) token {
@@ -527,6 +576,35 @@ func (l *lexer) failStringEscape(why unicodeEscapeFail, at int) {
 }
 
 func (l *lexer) scanIdent(start int, lineBefore bool) token {
+	// Fast path plain ASCII identifiers without escapes or allocation.
+	identStart := l.pos
+	if identStart < len(l.src) {
+		c0 := l.src[identStart]
+		if c0 < utf8.RuneSelf && ((c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z') || c0 == '_' || c0 == '$') {
+			i := identStart + 1
+			for i < len(l.src) {
+				c := l.src[i]
+				if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$' {
+					i++
+					continue
+				}
+				break
+			}
+			if i == len(l.src) || (l.src[i] < utf8.RuneSelf && l.src[i] != '\\') {
+				l.pos = i
+				text := l.src[identStart:i]
+				kind, _ := lookupKeyword(text)
+				return token{
+					kind:       kind,
+					start:      uint32(start),
+					end:        uint32(i),
+					lineBefore: lineBefore,
+					text:       text,
+				}
+			}
+		}
+	}
+
 	// Start an empty identifier with no escapes seen.
 	var b strings.Builder
 	escaped := false
@@ -544,7 +622,7 @@ func (l *lexer) scanIdent(start int, lineBefore bool) token {
 				return l.failRecovered("Invalid Unicode escape sequence", escAt+1)
 			}
 			if (first && !ident.Start(r)) || (!first && !ident.Part(r)) {
-				return l.failRecovered(fmt.Sprintf("Unexpected character '%c'", r), l.pos)
+				return l.failRecovered(unexpectedCharMsg(r), l.pos)
 			}
 			b.WriteRune(r)
 			escaped = true
@@ -556,7 +634,7 @@ func (l *lexer) scanIdent(start int, lineBefore bool) token {
 			if !ident.Start(r) {
 				// Only a private name reaches here: oxc keeps the # token
 				// and lists the error before every parser error.
-				t := l.failRecovered(fmt.Sprintf("Unexpected character '%c'", r), l.pos)
+				t := l.failRecovered(unexpectedCharMsg(r), l.pos)
 				l.undetermined = l.recovered
 				return t
 			}
@@ -571,10 +649,7 @@ func (l *lexer) scanIdent(start int, lineBefore bool) token {
 
 	// An escaped keyword keeps its keyword kind and the escaped mark: it may
 	// still name a property, and the parser refuses it as a keyword.
-	kind := tokIdent
-	if kw, ok := keywords[text]; ok {
-		kind = kw
-	}
+	kind, _ := lookupKeyword(text)
 	return token{
 		kind:       kind,
 		start:      uint32(start),
@@ -665,7 +740,7 @@ func (l *lexer) scanNumber(start int, lineBefore bool) token {
 		return token{kind: tokEOF, start: uint32(start), end: uint32(l.pos)}
 	}
 	if radix != 10 && intDigits == 0 {
-		return l.fail(fmt.Sprintf("Expected number in radix %d", radix), l.pos)
+		return l.fail("Expected number in radix "+strconv.Itoa(radix), l.pos)
 	}
 
 	// Scan optional fractional and exponent parts for base-10 literals.
@@ -729,9 +804,34 @@ func (l *lexer) scanNumber(start int, lineBefore bool) token {
 
 	// Convert the literal text to a number, parsing prefixed radixes as integers.
 	raw := l.src[start:l.pos]
-	clean := strings.ReplaceAll(raw, "_", "")
 	var val float64
 	if radix == 10 {
+		if !isFloat && len(raw) <= 15 {
+			var n uint64
+			plain := true
+			for i := 0; i < len(raw); i++ {
+				c := raw[i]
+				if c < '0' || c > '9' {
+					plain = false
+					break
+				}
+				n = n*10 + uint64(c-'0')
+			}
+			if plain {
+				return token{
+					kind:       tokNumber,
+					start:      uint32(start),
+					end:        uint32(l.pos),
+					lineBefore: lineBefore,
+					raw:        raw,
+					num:        float64(n),
+				}
+			}
+		}
+		clean := raw
+		if strings.IndexByte(raw, '_') >= 0 {
+			clean = strings.ReplaceAll(raw, "_", "")
+		}
 		val, _ = strconv.ParseFloat(clean, 64)
 	} else {
 		digits := strings.ReplaceAll(l.src[digitStart:l.pos], "_", "")
@@ -1407,7 +1507,7 @@ func (l *lexer) scanPunct(start int, lineBefore bool) token {
 		if r == utf8.RuneError && size == 3 {
 			return l.failBinary()
 		}
-		return l.fail(fmt.Sprintf("Unexpected character '%c'", r), start)
+		return l.fail(unexpectedCharMsg(r), start)
 	}
 }
 

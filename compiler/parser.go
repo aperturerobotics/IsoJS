@@ -428,7 +428,7 @@ func (p *parser) failEscapedKeyword() {
 // spelled with an escape: it names a property but cannot stand alone, and
 // oxc names the token after it.
 func (p *parser) escapedKeywordKey(name string, key Span) bool {
-	if _, kw := keywords[name]; !kw || !strings.Contains(p.lex.src[key.Start:key.End], "\\") {
+	if _, kw := lookupKeyword(name); !kw || !strings.Contains(p.lex.src[key.Start:key.End], "\\") {
 		return false
 	}
 	p.fail(unexpectedToken(p.lex.src, p.cur.start), p.cur.start)
