@@ -21,19 +21,34 @@ func (s *Session) defineDynamicFunction() {
 func (s *Session) dynamicFunction(name, keyword string, proto vm.Id) vm.Value {
 	// The last argument is the body and those before it the parameters.
 	ctor := s.RegisterNative(name, func(v *vm.Vm, _ vm.Value, args []vm.Value) vm.Res {
-		parts := make([]string, len(args), len(args)+1)
-		for i, arg := range args {
-			text, err := v.ToString(arg)
+		var sb strings.Builder
+		sb.Grow(len(keyword) + 20)
+		sb.WriteString("return (")
+		sb.WriteString(keyword)
+		sb.WriteByte('(')
+		var body string
+		if len(args) > 0 {
+			last := len(args) - 1
+			for i := range last {
+				text, err := v.ToString(args[i])
+				if err != nil {
+					return vm.ErrRes(v.ErrorValue(err))
+				}
+				if i > 0 {
+					sb.WriteString(", ")
+				}
+				sb.WriteString(text)
+			}
+			text, err := v.ToString(args[last])
 			if err != nil {
 				return vm.ErrRes(v.ErrorValue(err))
 			}
-			parts[i] = text
+			body = text
 		}
-		if len(parts) == 0 {
-			parts = append(parts, "")
-		}
-		last := len(parts) - 1
-		return s.runSource(v, "return ("+keyword+"("+strings.Join(parts[:last], ", ")+") {\n"+parts[last]+"\n});")
+		sb.WriteString(") {\n")
+		sb.WriteString(body)
+		sb.WriteString("\n});")
+		return s.runSource(v, sb.String())
 	})
 	v := s.vm
 	v.Heap.Get(ctor.Obj()).Flags |= vm.FlagConstructor
