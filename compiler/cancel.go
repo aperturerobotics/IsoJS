@@ -36,6 +36,48 @@ func newCancelCheck(ctx context.Context) *cancelCheck {
 	return &cancelCheck{ctx: ctx, left: cancelInterval}
 }
 
+// canceledBy returns the context's error when r, what a deferred function
+// recovered, is a cancellation, and nil when r is nil. It panics again with
+// anything else.
+func canceledBy(r any) error {
+	switch r := r.(type) {
+	case nil:
+		return nil
+	case compileCanceled:
+		return r.err
+	default:
+		panic(r)
+	}
+}
+
+// parseScript parses source as a script under ctx, with the grammar only and
+// without the early errors or scope analysis Compile applies. It returns nil
+// when source is blank or does not parse, and ctx's error once ctx ends.
+func parseScript(ctx context.Context, source string) (ast *ProgramAST, err error) {
+	// Turn the parser's cancellation into the error.
+	defer func() {
+		if cerr := canceledBy(recover()); cerr != nil {
+			ast, err = nil, cerr
+		}
+	}()
+
+	// Parse, unless ctx has ended already, and give up on a syntax error.
+	cancel := newCancelCheck(ctx)
+	if cancel != nil {
+		cancel.look()
+	}
+	if isBlankSource(source) {
+		return nil, nil
+	}
+	p := newParser(source, false, false, false)
+	p.cancel = cancel
+	ast, cerr := p.parseProgram()
+	if cerr != nil {
+		return nil, nil
+	}
+	return ast, nil
+}
+
 // step counts one step and looks at the context when the interval is over.
 func (c *cancelCheck) step() {
 	if c == nil {

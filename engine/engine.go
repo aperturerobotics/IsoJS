@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -123,7 +124,10 @@ func (e *Engine) Execute(compiled core.Compiled, cfg core.ExecuteConfig) core.Ou
 	}
 }
 
-func wrapREPLSource(trimmed string, declared []string) (string, bool) {
+// wrapREPLSource wraps a REPL turn that binds declared so that it returns its
+// value, and reports whether it took the turn for a single expression. Its only
+// error is ctx's own, once ctx ends.
+func wrapREPLSource(ctx context.Context, trimmed string, declared []string) (string, bool, error) {
 	if len(declared) > 0 || strings.Contains(trimmed, "\n") ||
 		strings.HasPrefix(trimmed, "if ") || strings.HasPrefix(trimmed, "if(") ||
 		strings.HasPrefix(trimmed, "for ") || strings.HasPrefix(trimmed, "for(") ||
@@ -131,29 +135,35 @@ func wrapREPLSource(trimmed string, declared []string) (string, bool) {
 		strings.HasPrefix(trimmed, "try ") || strings.HasPrefix(trimmed, "try{") ||
 		strings.HasPrefix(trimmed, "throw ") || strings.HasPrefix(trimmed, "return ") ||
 		strings.HasPrefix(trimmed, "class ") || strings.HasPrefix(trimmed, "switch ") {
-		return wrapREPLStatements(trimmed, declared), false
+		wrapped, err := wrapREPLStatements(ctx, trimmed, declared)
+		return wrapped, false, err
 	}
 	// Try compiling as a single expression returning its value.
 	expr := strings.TrimSuffix(trimmed, ";")
-	return "return (" + expr + ");", true
+	return "return (" + expr + ");", true, nil
 }
 
-func wrapREPLStatements(trimmed string, declared []string) string {
+// wrapREPLStatements is wrapREPLSource for a turn of statements.
+func wrapREPLStatements(ctx context.Context, trimmed string, declared []string) (string, error) {
 	// Start from the source and look for a trailing expression to capture.
 	body := trimmed
 	hasResult := false
 
 	// If the final top-level semicolon-separated segment is an expression,
 	// capture its value into __repl_result so multi-statement REPL lines print it.
-	if head, tail, ok := splitTrailingExpr(trimmed); ok {
+	head, tail, ok, err := splitTrailingExpr(ctx, trimmed)
+	if err != nil {
+		return "", err
+	}
+	if ok {
 		body = head + "\nconst __repl_result = (" + tail + "\n);"
 		hasResult = true
 	}
 	if len(declared) == 0 {
 		if hasResult {
-			return body + "\nreturn __repl_result;\n"
+			return body + "\nreturn __repl_result;\n", nil
 		}
-		return trimmed
+		return trimmed, nil
 	}
 
 	// Return an object literal holding the declared names and the captured result.
@@ -172,19 +182,19 @@ func wrapREPLStatements(trimmed string, declared []string) string {
 		b.WriteString(", __repl_result: __repl_result")
 	}
 	b.WriteString(" };\n")
-	return b.String()
+	return b.String(), nil
 }
 
 // splitTrailingExpr splits src into (prefix, lastExpr, true) when the last
 // top-level statement of src parses as an expression statement. The parser
 // decides the statement boundary, so a trailing block, declaration or
 // statement after a regex, comment or template is never taken as an
-// expression.
-func splitTrailingExpr(src string) (string, string, bool) {
+// expression. Its only error is ctx's own, once ctx ends.
+func splitTrailingExpr(ctx context.Context, src string) (string, string, bool, error) {
 	// Find the last statement and reject anything but an expression.
-	sp, ok := compiler.TrailingExprSpan(src)
-	if !ok {
-		return "", "", false
+	sp, ok, err := compiler.TrailingExprSpanContext(ctx, src)
+	if err != nil || !ok {
+		return "", "", false, err
 	}
 
 	// Split at the statement and drop its terminating semicolon.
@@ -192,9 +202,9 @@ func splitTrailingExpr(src string) (string, string, bool) {
 	tail := strings.TrimSpace(src[sp.Start:sp.End])
 	tail = strings.TrimSpace(strings.TrimSuffix(tail, ";"))
 	if tail == "" {
-		return "", "", false
+		return "", "", false, nil
 	}
-	return head, tail, true
+	return head, tail, true, nil
 }
 
 func hostToVM(v *vm.Vm, hv core.HostValue) vm.Value {

@@ -160,6 +160,48 @@ func TestCompileContextNil(t *testing.T) {
 	if _, err := CompileContext(none, "1 + 1", NewStrings(), Options{}); err != nil {
 		t.Fatal(err)
 	}
+	if names, err := TopLevelNamesContext(none, "let a, b;"); err != nil || len(names) != 2 {
+		t.Fatalf("names = %v, %v, want a and b", names, err)
+	}
+}
+
+// TestREPLParsesStopWithContext cancels the two parses a REPL makes before it
+// compiles, at the start, midway and at the last look, and checks that each
+// returns the context's error there, and its usual result when never canceled.
+func TestREPLParsesStopWithContext(t *testing.T) {
+	src := strings.Repeat("let { a, b: [c] } = f(1, 2);\n", 2000) + "a + c"
+	for name, parse := range map[string]func(context.Context) (bool, error){
+		"TopLevelNames": func(ctx context.Context) (bool, error) {
+			names, err := TopLevelNamesContext(ctx, src)
+			return len(names) == 2, err
+		},
+		"TrailingExprSpan": func(ctx context.Context) (bool, error) {
+			sp, ok, err := TrailingExprSpanContext(ctx, src)
+			return ok && src[sp.Start:sp.End] == "a + c", err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Count the looks of a whole parse.
+			whole := newProbeContext(t, 0)
+			if found, err := parse(whole); err != nil || !found {
+				t.Fatalf("whole parse = %v, %v", found, err)
+			}
+			if whole.passes["(*parser)"] < 3 {
+				t.Fatalf("the parser looked at the context %d times", whole.passes["(*parser)"])
+			}
+
+			// The first look after the cancellation is the last.
+			for _, end := range []int{1, whole.looks / 2, whole.looks} {
+				ctx := newProbeContext(t, end)
+				if found, err := parse(ctx); found || !errors.Is(err, context.Canceled) {
+					t.Fatalf("parse canceled at look %d = %v, %v", end, found, err)
+				}
+				if ctx.looks != end {
+					t.Fatalf("parse canceled at look %d went on to look %d", end, ctx.looks)
+				}
+			}
+		})
+	}
 }
 
 // BenchmarkCompileCancelCheck measures what the checks cost a whole compile.

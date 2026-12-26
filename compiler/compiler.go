@@ -84,12 +84,8 @@ func CompileWith(source string, atoms *Strings, opt Options) (*Program, *Compile
 func CompileContext(ctx context.Context, source string, atoms *Strings, opt Options) (prog *Program, cerr *CompileError) {
 	// Turn a pass's cancellation into the compile's error.
 	defer func() {
-		switch r := recover().(type) {
-		case nil:
-		case compileCanceled:
-			prog, cerr = nil, &CompileError{Kind: DiagnosticCanceled, Message: "The compile was canceled: " + r.err.Error(), Err: r.err}
-		default:
-			panic(r)
+		if err := canceledBy(recover()); err != nil {
+			prog, cerr = nil, &CompileError{Kind: DiagnosticCanceled, Message: "The compile was canceled: " + err.Error(), Err: err}
 		}
 	}()
 

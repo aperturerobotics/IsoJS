@@ -299,11 +299,19 @@ func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, err
 
 	// Wrap the source for the REPL, falling back to statement form when the
 	// expression form fails to compile.
-	declared := compiler.TopLevelNames(trimmed)
-	wrapped, isExpr := wrapREPLSource(trimmed, declared)
+	declared, err := compiler.TopLevelNamesContext(ctx, trimmed)
+	if err != nil {
+		return vm.UndefValue(), err
+	}
+	wrapped, isExpr, err := wrapREPLSource(ctx, trimmed, declared)
+	if err != nil {
+		return vm.UndefValue(), err
+	}
 	entry, cerr, err := loadSource(ctx, s.vm, wrapped, compiler.Options{})
 	if cerr != nil && isExpr {
-		wrapped = wrapREPLStatements(trimmed, declared)
+		if wrapped, err = wrapREPLStatements(ctx, trimmed, declared); err != nil {
+			return vm.UndefValue(), err
+		}
 		entry, cerr, err = loadSource(ctx, s.vm, wrapped, compiler.Options{})
 	}
 	if cerr != nil {

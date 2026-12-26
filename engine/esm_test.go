@@ -276,3 +276,37 @@ func TestESModuleCanceledWhileCompiling(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// largeSource takes seconds to compile.
+var largeSource = strings.Repeat("(() => { const a = [1, 2, 3]; return a.map((x) => x * 2); })();\n", 200000)
+
+// TestCanceledWhileCompilingSource checks that ending a run's context stops
+// what it compiles at once with the context's own error: a REPL turn, which is
+// parsed twice before it compiles.
+func TestCanceledWhileCompilingSource(t *testing.T) {
+	for name, run := range map[string]func(context.Context, *engine.Session) error{
+		"EvalContext": func(ctx context.Context, s *engine.Session) error {
+			_, err := s.EvalContext(ctx, largeSource)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// End the context while the first parse or compile runs.
+			s := engine.NewSessionWithConfig(engine.SessionConfig{})
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+			defer cancel()
+			start := time.Now()
+			if err := run(ctx, s); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("canceled run = %v, want context.DeadlineExceeded", err)
+			}
+			if took := time.Since(start); took > 500*time.Millisecond {
+				t.Errorf("the run returned %v after it started", took)
+			}
+
+			// The session runs again.
+			if val, err := s.Eval("1 + 1"); err != nil || s.Format(val) != "2" {
+				t.Fatalf("next turn = %v, %v, want 2", s.Format(val), err)
+			}
+		})
+	}
+}

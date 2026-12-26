@@ -1,5 +1,7 @@
 package compiler
 
+import "context"
+
 // TopLevelNames parses source as a script and returns the names it binds in
 // its top-level scope, in source order without repeats: the lexical and
 // function declarations of its top-level statements and every var declared
@@ -8,13 +10,17 @@ package compiler
 // returns nil when source does not parse; the parse runs only the grammar,
 // without the early errors or scope analysis Compile applies.
 func TopLevelNames(source string) []string {
+	names, _ := TopLevelNamesContext(context.Background(), source)
+	return names
+}
+
+// TopLevelNamesContext is TopLevelNames under ctx. Once ctx ends, the parse
+// stops and the error is ctx's own, which is the only error it returns.
+func TopLevelNamesContext(ctx context.Context, source string) ([]string, error) {
 	// Parse the program and give up on a syntax error.
-	if isBlankSource(source) {
-		return nil
-	}
-	ast, err := newParser(source, false, false, false).parseProgram()
-	if err != nil {
-		return nil
+	ast, err := parseScript(ctx, source)
+	if ast == nil {
+		return nil, err
 	}
 
 	// Collect each top-level statement's bindings in source order.
@@ -35,7 +41,7 @@ func TopLevelNames(source string) []string {
 			c.hoistVars(st)
 		}
 	}
-	return c.names
+	return c.names, nil
 }
 
 // topNameCollector accumulates unique binding names in first-seen order.
