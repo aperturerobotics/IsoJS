@@ -231,8 +231,8 @@ const DefaultHeapChunkSize = 64
 // FromBootHeap clones a BootImage's flattened object slice into an independent Heap.
 func FromBootHeap(objs []Obj, weak bool) Heap {
 	cloned := make([]Obj, len(objs))
-	for i, o := range objs {
-		cloned[i] = o.Clone()
+	for i := range objs {
+		cloned[i] = objs[i].Clone()
 	}
 	return Heap{
 		Objs:      cloned,

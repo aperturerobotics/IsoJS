@@ -1,5 +1,7 @@
 package snapshot
 
+import "maps"
+
 // BootImage holds the cached VM state produced by running a runtime's boot modules once.
 // Each subsequent run clones from BootImage so boot module interpretation is paid only once.
 type BootImage struct {
@@ -49,9 +51,11 @@ func (img *BootImage) NewVM(host *RunHost, limits Limits) *VM {
 	}
 	host.BootImage = img
 	host.BootDigest = img.Digest
-	globalMap := make(map[Atom]Value, len(img.GlobalMap))
-	for k, v := range img.GlobalMap {
-		globalMap[k] = v
+	var globalMap map[Atom]Value
+	if len(img.GlobalMap) > 0 {
+		globalMap = maps.Clone(img.GlobalMap)
+	} else {
+		globalMap = make(map[Atom]Value)
 	}
 
 	// Assemble the cloned VM and capture its snapshot base.
