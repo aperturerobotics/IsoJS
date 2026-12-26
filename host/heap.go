@@ -781,14 +781,15 @@ func (vm *VM) objectBytes(o *Obj) uint64 {
 // Measure returns what the run can still reach, in the heap size model.
 func Measure(vm *VM) uint64 {
 	// Create the walk state sized to each arena, then mark the roots.
-	w := &heapWalk{
+	var workBuf [64]ID
+	w := heapWalk{
 		vm:      vm,
 		objects: NewBitSet(len(vm.Heap)),
 		cells:   NewBitSet(len(vm.Cells)),
 		strings: NewBitSet(vm.Atoms.Len()),
 		atoms:   NewBitSet(vm.Atoms.AtomCount()),
 		bigs:    NewBitSet(len(vm.BigInts)),
-		buffers: map[*ArrayBuffer]bool{},
+		work:    workBuf[:0],
 	}
 	w.roots()
 	base := vm.BaseHeapLen
@@ -797,15 +798,17 @@ func Measure(vm *VM) uint64 {
 	// Ephemeron fixpoint: each reachable WeakMap is scanned once, parking the
 	// values whose keys are not reached yet until their key is.
 	scannedWeak := 0
-	waiting := map[ID][]Value{}
+	var waiting map[ID][]Value
 	for {
 		for len(w.work) > 0 {
 			id := w.work[len(w.work)-1]
 			w.work = w.work[:len(w.work)-1]
-			if vals, ok := waiting[id]; ok {
-				delete(waiting, id)
-				for _, v := range vals {
-					w.value(v)
+			if len(waiting) > 0 {
+				if vals, ok := waiting[id]; ok {
+					delete(waiting, id)
+					for _, v := range vals {
+						w.value(v)
+					}
 				}
 			}
 			w.visit(id, base, &own)
@@ -827,6 +830,9 @@ func Measure(vm *VM) uint64 {
 				case w.objects.Get(int(kid)):
 					w.value(e.Value)
 				default:
+					if waiting == nil {
+						waiting = make(map[ID][]Value)
+					}
 					waiting[kid] = append(waiting[kid], e.Value)
 				}
 			}
@@ -872,6 +878,9 @@ func (w *heapWalk) visit(id ID, base int, own *BitSet) {
 
 	// Storage counts once, whole, however many buffers and views share it.
 	if b := o.Buffer; b != nil && !w.buffers[b] {
+		if w.buffers == nil {
+			w.buffers = make(map[*ArrayBuffer]bool)
+		}
 		w.buffers[b] = true
 		w.bytes += uint64(len(b.Data))
 	}
