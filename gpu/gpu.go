@@ -1,8 +1,8 @@
 package gpu
 
 import (
-	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -221,13 +221,16 @@ func checkDevice(device Device, format TextureFormat) error {
 	if format != FormatBgra8Unorm && format != FormatRgba8Unorm {
 		return &GpuError{
 			Kind:     ErrorClient,
-			Message:  fmt.Sprintf("%s is not a canvas format", format.String()),
+			Message:  format.String() + " is not a canvas format",
 			Canvases: Stops{All: true},
 		}
 	}
+
+	// Name every limit the device has under the spec's.
 	req := DeviceLimits()
 	got := device.Limits()
-	var low []string
+	var lowBuf [4]string
+	low := lowBuf[:0]
 	if got.MaxTextureDimension2D < req.MaxTextureDimension2D {
 		low = append(low, "max_texture_dimension_2d")
 	}
@@ -245,7 +248,7 @@ func checkDevice(device Device, format TextureFormat) error {
 	if len(low) > 0 {
 		return &GpuError{
 			Kind:     ErrorClient,
-			Message:  fmt.Sprintf("the device's limits are under the spec's: %s", strings.Join(low, ", ")),
+			Message:  "the device's limits are under the spec's: " + strings.Join(low, ", "),
 			Canvases: Stops{All: true},
 		}
 	}
@@ -446,7 +449,7 @@ func (g *Gpu) Apply(ops []Arg, data []byte) error {
 		case "context":
 			keyArg, _ := op.Get("key")
 			if !g.isPresent(keyArg.S) {
-				return g.stop(keys, ErrorProgram, fmt.Sprintf("unknown canvas %q", keyArg.S))
+				return g.stop(keys, ErrorProgram, "unknown canvas "+strconv.Quote(keyArg.S))
 			}
 			t := g.target(keyArg.S)
 			fmtVal := g.format
