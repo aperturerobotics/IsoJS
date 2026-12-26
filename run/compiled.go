@@ -1,7 +1,7 @@
 package run
 
 import (
-	"fmt"
+	"strconv"
 )
 
 // Compiled holds an immutable, reusable compiled program ready to run across goroutines.
@@ -30,5 +30,5 @@ func (c *Compiled) LineOffset() uint32 {
 
 // String formats a compact debug representation of the compiled program.
 func (c *Compiled) String() string {
-	return fmt.Sprintf("Compiled{bytes: %d}", len(c.code))
+	return "Compiled{bytes: " + strconv.Itoa(len(c.code)) + "}"
 }
