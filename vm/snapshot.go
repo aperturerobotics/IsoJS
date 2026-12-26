@@ -369,6 +369,42 @@ func decodeSnapFinalization(id Id, s *snapFinalization) *FinalizationData {
 	return d
 }
 
+// checkWeak refuses a WeakRef or FinalizationRegistry without its payload, such
+// a payload on another object, and a weak reference outside the heap, which the
+// next collection would look up.
+func (s *vmSnapshot) checkWeak() error {
+	// inHeap reports whether id names an object of the snapshot.
+	inHeap := func(id Id) bool { return uint64(id) < uint64(len(s.Objs)) }
+	for i := range s.Objs {
+		// Each kind has its own payload and no other object has it.
+		so := &s.Objs[i]
+		if (so.Kind == ObjWeakRef) != (so.WeakRef != nil) {
+			return fmt.Errorf("invalid isojs snapshot: object %d does not match its WeakRef data", i)
+		}
+		if (so.Kind == ObjFinalization) != (so.Finalization != nil) {
+			return fmt.Errorf("invalid isojs snapshot: object %d does not match its FinalizationRegistry data", i)
+		}
+
+		// A WeakRef may have lost its target, and a registration may have no
+		// token, but a registration always has a target.
+		if w := so.WeakRef; w != nil && w.Target != NoID && !inHeap(w.Target) {
+			return fmt.Errorf("invalid isojs snapshot: the target of WeakRef %d is out of range", i)
+		}
+		if so.Finalization == nil {
+			continue
+		}
+		for j, c := range so.Finalization.Cells {
+			if !inHeap(c.Target) {
+				return fmt.Errorf("invalid isojs snapshot: target %d of FinalizationRegistry %d is out of range", j, i)
+			}
+			if c.Token != NoID && !inHeap(c.Token) {
+				return fmt.Errorf("invalid isojs snapshot: token %d of FinalizationRegistry %d is out of range", j, i)
+			}
+		}
+	}
+	return nil
+}
+
 // sourceIndex returns src's 1-based slot in sources, appending it on first
 // use, so each program's text is stored once however many prototypes it has.
 func sourceIndex(src *string, index map[*string]uint32, sources *[]string) uint32 {
@@ -649,6 +685,9 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 	var snap vmSnapshot
 	if err := gob.NewDecoder(bytes.NewReader(data[end:])).Decode(&snap); err != nil {
 		return fmt.Errorf("decode vm snapshot: %w", err)
+	}
+	if err := snap.checkWeak(); err != nil {
+		return err
 	}
 
 	// Capture existing built-in native functions by Id and Name before replacing Heap.
