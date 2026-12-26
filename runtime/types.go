@@ -26,7 +26,12 @@ type HostString struct {
 
 // NewHostString creates a HostString from a Go UTF-8 string.
 func NewHostString(s string) HostString {
-	return HostString{units: utf16.Encode([]rune(s))}
+	// UTF-8 text never has more UTF-16 units than bytes.
+	units := make([]uint16, 0, len(s))
+	for _, r := range s {
+		units = utf16.AppendRune(units, r)
+	}
+	return HostString{units: units}
 }
 
 // NewHostStringUTF16 creates a HostString from raw UTF-16 code units.
