@@ -2,8 +2,9 @@ package vm
 
 import (
 	"cmp"
-	"fmt"
+	"errors"
 	"slices"
+	"strconv"
 	"unsafe"
 )
 
@@ -103,7 +104,7 @@ func (s *snapStrings) decode(st *Strings) error {
 	// Require one offset and length per string.
 	n := len(s.Chunk)
 	if len(s.Off) != n || len(s.Len) != n {
-		return fmt.Errorf("invalid isojs snapshot: string table lengths differ")
+		return errors.New("invalid isojs snapshot: string table lengths differ")
 	}
 
 	// Push every entry in order, taking the ropes as their IDs come up.
@@ -113,7 +114,7 @@ func (s *snapStrings) decode(st *Strings) error {
 			r := ropes[0]
 			ropes = ropes[1:]
 			if uint(r.Left) >= uint(n) || uint(r.Right) >= uint(n) {
-				return fmt.Errorf("invalid isojs snapshot: rope %d is out of range", i)
+				return errors.New("invalid isojs snapshot: rope " + strconv.Itoa(i) + " is out of range")
 			}
 			// Units of one marks the rope for measureRopes to measure.
 			var units uint32
@@ -128,17 +129,17 @@ func (s *snapStrings) decode(st *Strings) error {
 			continue
 		}
 		if s.Chunk[i] > uint(len(s.Chunks)) {
-			return fmt.Errorf("invalid isojs snapshot: string %d has no chunk", i)
+			return errors.New("invalid isojs snapshot: string " + strconv.Itoa(i) + " has no chunk")
 		}
 		chunk := s.Chunks[s.Chunk[i]-1]
 		off, size := s.Off[i], s.Len[i]
 		if off > uint(len(chunk)) || size > uint(len(chunk))-off {
-			return fmt.Errorf("invalid isojs snapshot: string %d is out of range", i)
+			return errors.New("invalid isojs snapshot: string " + strconv.Itoa(i) + " is out of range")
 		}
 		st.pushLeaf(chunk[off:off+size], false, 0)
 	}
 	if len(ropes) > 0 {
-		return fmt.Errorf("invalid isojs snapshot: rope %d is out of order", ropes[0].ID)
+		return errors.New("invalid isojs snapshot: rope " + strconv.FormatUint(uint64(ropes[0].ID), 10) + " is out of order")
 	}
 	return s.measureRopes(st)
 }
@@ -149,11 +150,26 @@ func (s *snapStrings) decode(st *Strings) error {
 // whatever order their IDs are in, since a rope that took a swept slot can have
 // halves with higher IDs.
 func (s *snapStrings) measureRopes(st *Strings) error {
-	// Walk down from each rope with an explicit stack, since a chain can hold
-	// as many ropes as the table. open marks a rope whose halves are being
+	// A table of leaves has nothing to measure.
+	if len(s.Ropes) == 0 {
+		return nil
+	}
+
+	// open has a bit for each string and marks a rope whose halves are being
 	// measured, so meeting an open one again means it contains itself.
-	open := make(map[StrID]bool)
-	var stack []StrID
+	var openBuf [4]uint64
+	words := (st.Len() + 63) / 64
+	open := openBuf[:0]
+	if words <= len(openBuf) {
+		open = openBuf[:words]
+	} else {
+		open = make([]uint64, words)
+	}
+
+	// Walk down from each rope with an explicit stack, since a chain can hold
+	// as many ropes as the table.
+	var stackBuf [16]StrID
+	stack := stackBuf[:0]
 	for _, r := range s.Ropes {
 		stack = append(stack, r.ID)
 		for len(stack) > 0 {
@@ -166,15 +182,15 @@ func (s *snapStrings) measureRopes(st *Strings) error {
 			}
 
 			// Measure the unmeasured halves first.
-			open[id] = true
+			open[id>>6] |= 1 << (id & 63)
 			waits := false
 			for _, half := range [...]StrID{e.Left, e.Right} {
 				h := st.bufs.At(int(half))
 				if !h.IsRope || h.ByteLen > 0 {
 					continue
 				}
-				if open[half] {
-					return fmt.Errorf("invalid isojs snapshot: rope %d contains itself", half)
+				if open[half>>6]&(1<<(half&63)) != 0 {
+					return errors.New("invalid isojs snapshot: rope " + strconv.FormatUint(uint64(half), 10) + " contains itself")
 				}
 				stack = append(stack, half)
 				waits = true
@@ -187,7 +203,7 @@ func (s *snapStrings) measureRopes(st *Strings) error {
 			l, r := st.bufs.At(int(e.Left)), st.bufs.At(int(e.Right))
 			size := entryLen(l) + entryLen(r)
 			if size == 0 || size > MaxStringLen {
-				return fmt.Errorf("invalid isojs snapshot: rope %d is %d bytes long", id, size)
+				return errors.New("invalid isojs snapshot: rope " + strconv.FormatUint(uint64(id), 10) + " is " + strconv.FormatUint(uint64(size), 10) + " bytes long")
 			}
 			e.ByteLen = size
 
@@ -200,7 +216,7 @@ func (s *snapStrings) measureRopes(st *Strings) error {
 					e.units, e.ascii = ul+ur+1, l.ascii && r.ascii
 				}
 			}
-			delete(open, id)
+			open[id>>6] &^= 1 << (id & 63)
 			stack = stack[:len(stack)-1]
 		}
 	}
