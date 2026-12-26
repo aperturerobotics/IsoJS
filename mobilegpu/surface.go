@@ -62,11 +62,12 @@ func MetalLayer(pointer uint64) (*GpuSurface, *GpuFailure) {
 	}
 
 	// Wrap the retained layer.
-	return &GpuSurface{
+	s := &GpuSurface{
 		kind:    nativeMetalLayer,
-		ptr:     ptr,
 		release: release,
-	}, nil
+	}
+	s.ptr.Store(ptr)
+	return s, nil
 }
 
 // AndroidWindow takes ownership of an ANativeWindow pointer (one reference),
@@ -79,9 +80,10 @@ func AndroidWindow(pointer uint64) (*GpuSurface, *GpuFailure) {
 		return nil, ClientFailure("an ANativeWindow exists only on Android")
 	}
 	ptr := uintptr(pointer)
-	return &GpuSurface{
+	s := &GpuSurface{
 		kind:    nativeAndroidWindow,
-		ptr:     ptr,
 		release: releaseAndroidWindow,
-	}, nil
+	}
+	s.ptr.Store(ptr)
+	return s, nil
 }

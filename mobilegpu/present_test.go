@@ -350,7 +350,8 @@ func TestMobileGPUErrorStatusDetachClearAndSurfaceHandles(t *testing.T) {
 	}
 	nilSurf.Close()
 
-	win := &GpuSurface{kind: nativeAndroidWindow, ptr: 0x200}
+	win := &GpuSurface{kind: nativeAndroidWindow}
+	win.ptr.Store(0x200)
 	if ptr, ok := win.Window(); !ok || ptr != 0x200 {
 		t.Fatalf("expected window 0x200, got %x (%v)", ptr, ok)
 	}
