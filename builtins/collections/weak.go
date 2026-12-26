@@ -33,6 +33,11 @@ func holdable(m *vm.VM, v vm.Value) bool {
 	return v.Kind == vm.KindObj && m.Obj(v.Obj()).Kind != vm.ObjNamespace
 }
 
+// objMapKey builds the MapKey for a verified object value directly.
+func objMapKey(v vm.Value) vm.MapKey {
+	return vm.MapKey{Kind: vm.KindObj, Bits: uint64(v.Obj())}
+}
+
 // weakKey is nil when v can key a weak table, and otherwise the TypeError
 // naming where it was used, such as "as weak map key".
 func weakKey(m *vm.VM, v vm.Value, label string) error {
@@ -71,14 +76,17 @@ func newWeak(m *vm.VM, this vm.Value, args []vm.Value, proto vm.ID, pairs bool) 
 
 	// Fill it from the iterable: [key, value] entries for a WeakMap, values
 	// for a WeakSet.
-	k0, k1 := m.Atoms.Intern("0"), m.Atoms.Intern("1")
+	var k0, k1 vm.Atom
+	if pairs {
+		k0, k1 = m.Atoms.Intern("0"), m.Atoms.Intern("1")
+	}
 	err := m.EachIterable(src, func(item vm.Value) error {
 		// A WeakSet adds the value itself.
 		if !pairs {
 			if err := weakKey(m, item, "in weak set"); err != nil {
 				return err
 			}
-			tbl.Set(m.MapKey(item), item, vm.Undef())
+			tbl.Set(objMapKey(item), item, vm.Undef())
 			return nil
 		}
 
@@ -99,7 +107,7 @@ func newWeak(m *vm.VM, this vm.Value, args []vm.Value, proto vm.ID, pairs bool) 
 		if err := weakKey(m, k, "as weak map key"); err != nil {
 			return err
 		}
-		tbl.Set(m.MapKey(k), k, v)
+		tbl.Set(objMapKey(k), k, v)
 		return nil
 	})
 	if err != nil {
@@ -141,7 +149,7 @@ func weakGet(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 	if !holdable(m, k) {
 		return vm.Undef(), nil
 	}
-	v, _ := tbl.Get(m.MapKey(k))
+	v, _ := tbl.Get(objMapKey(k))
 	return v, nil
 }
 
@@ -156,7 +164,7 @@ func weakSet(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 	if err := weakKey(m, k, "as weak map key"); err != nil {
 		return vm.Undef(), err
 	}
-	tbl.Set(m.MapKey(k), k, vm.Arg(args, 1))
+	tbl.Set(objMapKey(k), k, vm.Arg(args, 1))
 	return this, nil
 }
 
@@ -171,7 +179,7 @@ func weakHas(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 	if !holdable(m, k) {
 		return vm.BoolVal(false), nil
 	}
-	_, ok := tbl.Get(m.MapKey(k))
+	_, ok := tbl.Get(objMapKey(k))
 	return vm.BoolVal(ok), nil
 }
 
@@ -186,7 +194,7 @@ func weakDelete(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, er
 	if !holdable(m, k) {
 		return vm.BoolVal(false), nil
 	}
-	return vm.BoolVal(tbl.Delete(m.MapKey(k))), nil
+	return vm.BoolVal(tbl.Delete(objMapKey(k))), nil
 }
 
 // weakAdd is WeakSet.prototype.add.
@@ -200,7 +208,7 @@ func weakAdd(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 	if err := weakKey(m, k, "in weak set"); err != nil {
 		return vm.Undef(), err
 	}
-	tbl.Set(m.MapKey(k), k, vm.Undef())
+	tbl.Set(objMapKey(k), k, vm.Undef())
 	return this, nil
 }
 
@@ -215,7 +223,7 @@ func weakGetOrInsert(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Valu
 	if err := weakKey(m, k, "as weak map key"); err != nil {
 		return vm.Undef(), err
 	}
-	mk := m.MapKey(k)
+	mk := objMapKey(k)
 	if v, ok := tbl.Get(mk); ok {
 		return v, nil
 	}
@@ -239,7 +247,7 @@ func weakGetOrInsertComputed(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) 
 	if !m.SupportedCallback(cb) {
 		return vm.Undef(), m.ThrowTypeError("WeakMap.getOrInsertComputed expects a function callback.")
 	}
-	mk := m.MapKey(k)
+	mk := objMapKey(k)
 	if v, ok := tbl.Get(mk); ok {
 		return v, nil
 	}
@@ -249,6 +257,6 @@ func weakGetOrInsertComputed(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) 
 	if err != nil {
 		return vm.Undef(), err
 	}
-	tbl.Set(m.MapKey(k), k, val)
+	tbl.Set(mk, k, val)
 	return val, nil
 }
