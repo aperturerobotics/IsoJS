@@ -3,8 +3,8 @@ package mobile
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"math"
+	"strconv"
 	"time"
 
 	"github.com/aperturerobotics/isojs/core"
@@ -143,7 +143,7 @@ func StartLiveRun(
 	if err != nil {
 		return nil, &IsoJSError{
 			Kind:       ErrorInvalidInput,
-			ReasonText: fmt.Sprintf("the input isn't JSON: %v", err),
+			ReasonText: "the input isn't JSON: " + err.Error(),
 		}
 	}
 	run := newLiveRun(compiled, inputName, inputJSON, parsedInput, handler, options, transport, encoder)
@@ -172,7 +172,7 @@ func RestoreLiveRun(
 	}
 	parsedInput, err := ParseInput(state.Input)
 	if err != nil {
-		return nil, snapshotError(fmt.Sprintf("the snapshot's input isn't JSON: %v", err))
+		return nil, snapshotError("the snapshot's input isn't JSON: " + err.Error())
 	}
 
 	// Rebuild the run with its saved clock and pending sleeps.
@@ -186,7 +186,7 @@ func RestoreLiveRun(
 	if run.posts != nil && len(state.Encoder) > 0 {
 		saved, err := ParseInput(string(state.Encoder))
 		if err != nil {
-			return nil, snapshotError(fmt.Sprintf("the snapshot's encoder state isn't JSON: %v", err))
+			return nil, snapshotError("the snapshot's encoder state isn't JSON: " + err.Error())
 		}
 		run.posts.Load(core.Data{Value: saved})
 	}
@@ -275,13 +275,13 @@ func decodeSnapshot(snapshot []byte) (*snapshotState, *IsoJSError) {
 	// Decode the bytes and check their format and version.
 	var state snapshotState
 	if err := json.Unmarshal(snapshot, &state); err != nil {
-		return nil, snapshotError(fmt.Sprintf("the bytes aren't a live run's snapshot: %v", err))
+		return nil, snapshotError("the bytes aren't a live run's snapshot: " + err.Error())
 	}
 	if state.Format != snapshotFormat {
 		return nil, snapshotError("the bytes aren't a live run's snapshot")
 	}
 	if state.Version != snapshotVersion {
-		return nil, snapshotError(fmt.Sprintf("the snapshot's version %d isn't %d", state.Version, snapshotVersion))
+		return nil, snapshotError("the snapshot's version " + strconv.Itoa(state.Version) + " isn't " + strconv.Itoa(snapshotVersion))
 	}
 	return &state, nil
 }
