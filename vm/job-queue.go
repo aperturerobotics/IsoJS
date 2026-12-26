@@ -74,8 +74,12 @@ func (q *JobQueue) grow() {
 		buf[i] = q.buf[p]
 		q.pins[i] = int32(i)
 	}
-	for i := range q.n {
-		buf[len(q.pins)+i] = *q.At(i)
+	if q.n > 0 {
+		first := min(q.n, len(q.buf)-q.head)
+		copy(buf[len(q.pins):], q.buf[q.head:q.head+first])
+		if q.n > first {
+			copy(buf[len(q.pins)+first:], q.buf[:q.n-first])
+		}
 	}
 	q.buf = buf
 	q.head = len(q.pins)
