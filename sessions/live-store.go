@@ -56,7 +56,7 @@ var liveStores sync.Map
 
 func registerLiveStore(liveID uint64) {
 	// Allocate and register an empty liveStore for liveID.
-	liveStores.Store(liveID, &liveStore{data: make(map[reflect.Type]any)})
+	liveStores.Store(liveID, &liveStore{})
 }
 
 func unregisterLiveStore(liveID uint64) {
@@ -79,20 +79,23 @@ func insertLocalFn(liveID uint64, fn LocalFn) (uint32, uint32, bool) {
 		return 0, 0, false
 	}
 	store.mu.Lock()
-	defer store.mu.Unlock()
 	if n := len(store.fnFree); n > 0 {
 		slot := store.fnFree[n-1]
 		store.fnFree = store.fnFree[:n-1]
 		store.fns[slot].fn = fn
-		return slot, store.fns[slot].generation, true
+		gen := store.fns[slot].generation
+		store.mu.Unlock()
+		return slot, gen, true
 	}
 
 	// Append a fresh slot with initial generation 1 when the free list is empty.
 	if len(store.fns) >= math.MaxUint32 {
+		store.mu.Unlock()
 		return 0, 0, false
 	}
 	slot := uint32(len(store.fns))
 	store.fns = append(store.fns, localFnSlot{generation: 1, fn: fn})
+	store.mu.Unlock()
 	return slot, 1, true
 }
 
@@ -108,36 +111,48 @@ func lookupLocalFn(liveID uint64, slot uint32, generation uint32) LocalFn {
 
 	// Under the read lock, reject slots past the table.
 	store.mu.RLock()
-	defer store.mu.RUnlock()
 	if int(slot) >= len(store.fns) {
+		store.mu.RUnlock()
 		return nil
 	}
 
 	// Verify generation matches before returning the stored closure.
 	entry := &store.fns[slot]
-	if entry.generation != generation {
-		return nil
+	var fn LocalFn
+	if entry.generation == generation {
+		fn = entry.fn
 	}
-	return entry.fn
+	store.mu.RUnlock()
+	return fn
 }
 
 // reclaimLocalFns releases GC-swept local closures and bumps their slot generations.
 func reclaimLocalFns(reclaimed []reclaimedLocalFn) {
-	for _, r := range reclaimed {
-		store := getLiveStore(r.liveID)
-		if store == nil {
-			continue
+	// Batch consecutive reclaimed closures for the same live session under one
+	// store lookup and lock acquisition.
+	for i := 0; i < len(reclaimed); {
+		liveID := reclaimed[i].liveID
+		end := i + 1
+		for end < len(reclaimed) && reclaimed[end].liveID == liveID {
+			end++
 		}
-		store.mu.Lock()
-		if int(r.slot) < len(store.fns) {
-			entry := &store.fns[r.slot]
-			if entry.generation == r.generation && entry.fn != nil {
-				entry.fn = nil
-				entry.generation = nextGen(entry.generation)
-				store.fnFree = append(store.fnFree, r.slot)
+		store := getLiveStore(liveID)
+		if store != nil {
+			store.mu.Lock()
+			for j := i; j < end; j++ {
+				r := reclaimed[j]
+				if int(r.slot) < len(store.fns) {
+					entry := &store.fns[r.slot]
+					if entry.generation == r.generation && entry.fn != nil {
+						entry.fn = nil
+						entry.generation = nextGen(entry.generation)
+						store.fnFree = append(store.fnFree, r.slot)
+					}
+				}
 			}
+			store.mu.Unlock()
 		}
-		store.mu.Unlock()
+		i = end
 	}
 }
 
@@ -191,6 +206,9 @@ func storeSetData(liveID uint64, val any) {
 	}
 	typ := reflect.TypeOf(val)
 	store.mu.Lock()
+	if store.data == nil {
+		store.data = make(map[reflect.Type]any)
+	}
 	store.data[typ] = val
 	store.mu.Unlock()
 }
