@@ -62,10 +62,17 @@ func (s *IdSet) grow() {
 	if len(old) != 0 {
 		size, shift = 2*len(old), s.shift-1
 	}
-	s.slots, s.shift, s.n = make([]uint32, size), shift, 0
+	slots := make([]uint32, size)
+	mask := size - 1
 	for _, key := range old {
-		if key != 0 {
-			s.Add(Id(key - 1))
+		if key == 0 {
+			continue
 		}
+		i := int(((key - 1) * 0x9E3779B1) >> shift)
+		for slots[i] != 0 {
+			i = (i + 1) & mask
+		}
+		slots[i] = key
 	}
+	s.slots, s.shift = slots, shift
 }
