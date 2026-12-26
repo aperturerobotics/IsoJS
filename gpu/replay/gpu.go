@@ -1,8 +1,8 @@
 package replay
 
 import (
-	"fmt"
 	"math"
+	"strconv"
 )
 
 // Gpu manages GPU resources, canvases, and command batch replay for a run.
@@ -109,7 +109,7 @@ func (g *Gpu) Replay(ops []Arg, bytes []byte) error {
 	if failed != nil {
 		return ReplayError{
 			Kind:    ErrorProgram,
-			Message: fmt.Sprintf("gpu op %d: %s", i, failed.Error()),
+			Message: "gpu op " + strconv.Itoa(i) + ": " + failed.Error(),
 		}
 	}
 	return nil
@@ -138,7 +138,7 @@ func (g *Gpu) getKind(a *Arg, kind resKind, handleLabel, typeLabel string) (*res
 		return nil, failMsg(canvasOnlyErr)
 	}
 	if r.kind != kind {
-		return nil, failMsg(fmt.Sprintf("%d is not a %s", h, typeLabel))
+		return nil, failMsg(strconv.FormatUint(uint64(h), 10) + " is not a " + typeLabel)
 	}
 	return r, nil
 }
@@ -253,7 +253,7 @@ func (g *Gpu) execOp(ops []Arg, i *int, bytes []byte, run *batchRun) error {
 	case "submit":
 		return g.opSubmit(run)
 	default:
-		return failMsg(fmt.Sprintf("%q can't be replayed here", name))
+		return failMsg(strconv.Quote(name) + " can't be replayed here")
 	}
 	if err != nil {
 		return err
@@ -361,7 +361,7 @@ func (g *Gpu) opView(a []Arg) (*resource, error) {
 	case resContext:
 		return &resource{kind: resView, view: &viewEntry{isCanvas: true, canvasIdx: r.contextIdx, desc: d}}, nil
 	default:
-		return nil, failMsg(fmt.Sprintf("%d is not a texture", t))
+		return nil, failMsg(strconv.FormatUint(uint64(t), 10) + " is not a texture")
 	}
 }
 
@@ -503,7 +503,7 @@ func (g *Gpu) resolveBindGroupEntry(binding uint32, rObj Obj) (BindGroupEntry, e
 			return BindGroupEntry{}, err
 		}
 		if offset%Alignment != 0 {
-			return BindGroupEntry{}, failMsg(fmt.Sprintf("a buffer binding's offset %d is not a multiple of %d", offset, Alignment))
+			return BindGroupEntry{}, failMsg("a buffer binding's offset " + strconv.FormatUint(offset, 10) + " is not a multiple of " + strconv.FormatUint(Alignment, 10))
 		}
 		var sizePtr *uint64
 		if sArg := rObj.Get("size"); sArg != nil && !(sArg.Kind == ArgNum && sArg.Num == -1) {
@@ -714,7 +714,7 @@ func (g *Gpu) resolveAttachment(a *Arg, written *[]int) (TextureView, bool, erro
 		return nil, false, err
 	}
 	if r.kind != resView {
-		return nil, false, failMsg(fmt.Sprintf("%d is not a texture view", h))
+		return nil, false, failMsg(strconv.FormatUint(uint64(h), 10) + " is not a texture view")
 	}
 
 	// Use a plain texture's view as it is.
@@ -938,7 +938,7 @@ func (g *Gpu) execPassCmd(pass RenderPass, name string, a []Arg) error {
 				return err
 			}
 			if uint64(v)%Alignment != 0 {
-				return failMsg(fmt.Sprintf("dynamic offset %d is not a multiple of %d", v, Alignment))
+				return failMsg("dynamic offset " + strconv.FormatUint(uint64(v), 10) + " is not a multiple of " + strconv.FormatUint(Alignment, 10))
 			}
 			offsets[idx] = v
 		}
@@ -979,7 +979,7 @@ func (g *Gpu) execPassCmd(pass RenderPass, name string, a []Arg) error {
 	case "draw", "drawIndexed":
 		return g.execDraw(pass, name == "drawIndexed", a)
 	default:
-		return failMsg(fmt.Sprintf("%q inside a render pass", name))
+		return failMsg(strconv.Quote(name) + " inside a render pass")
 	}
 }
 
@@ -1010,7 +1010,7 @@ func (g *Gpu) execSetBuffer(pass RenderPass, vertex bool, a []Arg) error {
 			return err
 		}
 		if offset > whole || s > whole-offset {
-			return failMsg(fmt.Sprintf("offset %d and size are outside the buffer's %d bytes", offset, whole))
+			return failMsg("offset " + strconv.FormatUint(offset, 10) + " and size are outside the buffer's " + strconv.FormatUint(whole, 10) + " bytes")
 		}
 		size = s
 	}
