@@ -1034,7 +1034,7 @@ func (v *Vm) RunJobsUntil(p Value) error {
 		job := v.Jobs.Take()
 		if v.tickDue() {
 			if errVal := v.tick(); errVal != nil {
-				v.Jobs.Release()
+				v.dropJob(job)
 				if v.Fatal != nil {
 					return fmt.Errorf("%s", v.Fatal.Message)
 				}

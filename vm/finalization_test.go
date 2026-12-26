@@ -34,3 +34,50 @@ func TestFinalizationForgetsDeadToken(t *testing.T) {
 		t.Errorf("after the target died, %d values are ready and %d jobs queued, want 1 and 1", len(d.ready), v.Jobs.Len())
 	}
 }
+
+// TestFinalizationJobDroppedByInterrupt checks that an interrupt which stops
+// the driver before it runs a taken cleanup job loses no value: a later
+// collection queues another job for them.
+func TestFinalizationJobDroppedByInterrupt(t *testing.T) {
+	// Each driver takes the job, then finds the interrupt.
+	for name, drive := range map[string]func(*Vm, Id) error{
+		"RunJobsUntil": func(v *Vm, p Id) error { return v.RunJobsUntil(ObjValue(p)) },
+		"DriveUntil": func(v *Vm, p Id) error {
+			if r := v.DriveUntil(p); r.IsErr {
+				return v.Throw(r.Err)
+			}
+			return nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Make three values ready.
+			v := New(RunHost{}, Limits{}, NewStrings())
+			calls := 0
+			callback := v.NewNativeFunc("cleanup", func(*Vm, Value, []Value) Res {
+				calls++
+				return Ok(UndefValue())
+			})
+			registry := v.NewFinalizationRegistry(NoID, callback)
+			pending := v.NewPromise()
+			v.Globals = append(v.Globals, registry, ObjValue(pending))
+			d := v.Heap.Get(registry.Obj()).Finalization()
+			for range 3 {
+				v.RegisterFinalization(d, v.Alloc(NewObj(NoID, ObjPlain)), UndefValue(), NoID)
+			}
+			v.collect()
+
+			// The interrupt ends the run before the first call.
+			v.Interrupt()
+			if err := drive(v, pending); err == nil || calls != 0 {
+				t.Fatalf("interrupted run = %v after %d calls, want an error after none", err, calls)
+			}
+
+			// The next collection makes them due again.
+			v.ClearInterrupt()
+			v.collect()
+			if err := drive(v, pending); err != nil || calls != 3 {
+				t.Fatalf("next run = %v after %d calls, want 3", err, calls)
+			}
+		})
+	}
+}

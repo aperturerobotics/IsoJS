@@ -155,14 +155,20 @@ func (v *Vm) queueCleanup(d *FinalizationData) {
 // runCleanup passes each ready value of registry d to its callback, those a
 // collection adds meanwhile included. An error the callback throws is dropped,
 // as a rejection that nothing handles is, and the next value still gets its
-// call. A fatal stop leaves the remaining values ready.
-func (v *Vm) runCleanup(d *FinalizationData) {
+// call. An interrupt or a limit stops it between two calls and is the error it
+// returns. The remaining values stay ready, and the next collection queues
+// another job for them.
+func (v *Vm) runCleanup(d *FinalizationData) Res {
 	// Take each value off before its call, which may run a collection.
-	for len(d.ready) > 0 && v.Fatal == nil {
+	r := Ok(UndefValue())
+	for len(d.ready) > 0 {
+		if r = v.cleanupPoint(); r.IsErr {
+			break
+		}
 		held := d.ready[0]
 		d.ready[0] = Value{}
 		d.ready = d.ready[1:]
-		v.CallSettling(d.Callback, UndefValue(), []Value{held})
+		v.CallCounted(d.Callback, UndefValue(), []Value{held})
 	}
 
 	// Let a later collection queue the next job.
@@ -170,4 +176,31 @@ func (v *Vm) runCleanup(d *FinalizationData) {
 		d.ready = nil
 	}
 	d.queued = false
+	return r
+}
+
+// cleanupPoint is the check before each callback of a cleanup job, which may
+// make any number of them: a safe point, since the job holds no Value in a Go
+// local there, then a step and one look at the clock, since a callback that
+// spends its time in a native takes few steps.
+func (v *Vm) cleanupPoint() Res {
+	if v.gc.wanted {
+		v.safePoint()
+	}
+	if v.tickDue() {
+		if errVal := v.tick(); errVal != nil {
+			return ErrRes(*errVal)
+		}
+	}
+	return v.CheckTime()
+}
+
+// dropJob releases the job a driver took and then could not run, because an
+// interrupt or a limit stopped the run first. A registry whose cleanup job it
+// was may queue another.
+func (v *Vm) dropJob(job *Job) {
+	if job.Kind == JobReaction && job.Reaction.Kind == ReactionCleanup {
+		v.Heap.Get(job.Reaction.Target).Finalization().queued = false
+	}
+	v.Jobs.Release()
 }

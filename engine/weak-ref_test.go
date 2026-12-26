@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aperturerobotics/isojs/engine"
 	"github.com/aperturerobotics/isojs/vm"
@@ -300,6 +301,100 @@ registry.register(live, "live", token); registry.register({}, "dropped"); 0`); e
 		}
 	}
 	checkCollected(t, restored)
+}
+
+// newReadyCleanups returns a session with n dead registrations whose cleanup
+// job is queued. Each will run callback, the source of a function, which may
+// call the native step; the count is of those calls, and step gets it.
+func newReadyCleanups(t *testing.T, n int, callback string, step func(s *engine.Session, call int)) (*engine.Session, *int) {
+	// The native counts its calls.
+	t.Helper()
+	calls := new(int)
+	s := engine.NewSessionWithConfig(engine.SessionConfig{Limits: vm.Limits{Collect: true}})
+	s.SetGlobal("step", s.RegisterNative("step", func(*vm.Vm, vm.Value, []vm.Value) vm.Res {
+		*calls++
+		step(s, *calls)
+		return vm.Ok(vm.UndefValue())
+	}))
+
+	// Register the targets, then collect them as the turn's last work, so the
+	// next turn starts with the job.
+	for _, src := range []string{
+		"const registry = new FinalizationRegistry(" + callback + "); 0",
+		fmt.Sprintf("for (let i = 0; i < %d; i++) registry.register({}, i); 0", n),
+	} {
+		if _, err := s.Eval(src); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.VM().StressCollect(false)
+	if _, err := s.Eval(weakChurn); err != nil {
+		t.Fatal(err)
+	}
+	if *calls != 0 {
+		t.Fatalf("%d cleanups ran before the run under test", *calls)
+	}
+	return s, calls
+}
+
+// TestFinalizationCleanupStops checks that an interrupt and each limit stop a
+// cleanup job between two of its many callbacks.
+func TestFinalizationCleanupStops(t *testing.T) {
+	const n = 2000
+
+	// An interrupt stops it at once and keeps the rest for a later run.
+	t.Run("Interrupt", func(t *testing.T) {
+		s, calls := newReadyCleanups(t, n, "() => { step(); }", func(s *engine.Session, call int) {
+			if call == 3 {
+				s.Interrupt()
+			}
+		})
+		if _, err := s.Eval("await null; await null; 0"); err == nil || !strings.Contains(err.Error(), "interrupted") {
+			t.Fatalf("interrupted run = %v, want an interruption", err)
+		}
+		if *calls != 3 {
+			t.Fatalf("%d cleanups ran, want 3", *calls)
+		}
+		for _, src := range []string{weakChurn, "await null; await null; 0"} {
+			if _, err := s.Eval(src); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if *calls != n {
+			t.Errorf("%d cleanups ran in all, want %d", *calls, n)
+		}
+	})
+
+	// The step cap counts callbacks that take no step of their own.
+	t.Run("MaxSteps", func(t *testing.T) {
+		s, _ := newReadyCleanups(t, n, "() => {}", func(*engine.Session, int) {})
+		steps := uint64(500)
+		s.VM().Limits.MaxSteps = &steps
+		if _, err := s.Eval("await null; await null; 0"); err == nil || !strings.Contains(err.Error(), "more than 500 steps") {
+			t.Fatalf("run past the step cap = %v, want the step limit", err)
+		}
+	})
+
+	// Both clocks are read before each callback, so slow ones cannot pass them.
+	ms := uint64(50)
+	for name, c := range map[string]struct {
+		limits vm.Limits
+		want   string
+	}{
+		"TimeoutMS": {vm.Limits{Collect: true, TimeoutMS: &ms}, "timed out"},
+		"SliceMS":   {vm.Limits{Collect: true, SliceMS: &ms}, "without awaiting"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, calls := newReadyCleanups(t, n, "() => { step(); }", func(*engine.Session, int) { time.Sleep(time.Millisecond) })
+			s.VM().Limits = c.limits
+			if _, err := s.Eval("await null; await null; 0"); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("slow cleanups = %v, want %q", err, c.want)
+			}
+			if *calls > int(ms) {
+				t.Errorf("%d cleanups of 1 ms ran in %d ms", *calls, ms)
+			}
+		})
+	}
 }
 
 // TestFinalizationRegisterMetersHeap checks that registering one object again

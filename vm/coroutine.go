@@ -956,7 +956,7 @@ func (v *Vm) driveLoop(until Id) Res {
 			job := v.Jobs.Take()
 			if v.tickDue() {
 				if errVal := v.tick(); errVal != nil {
-					v.Jobs.Release()
+					v.dropJob(job)
 					return ErrRes(*errVal)
 				}
 			}
@@ -1113,7 +1113,7 @@ func (v *Vm) runJob(job *Job, thrown *Value) bool {
 	case ReactionFromSync:
 		return threwInto(v.fromSyncSettled(*react, job.Outcome), thrown)
 	case ReactionCleanup:
-		v.runCleanup(v.Heap.Get(react.Target).Finalization())
+		return threwInto(v.runCleanup(v.Heap.Get(react.Target).Finalization()), thrown)
 	}
 	return false
 }
