@@ -15,18 +15,19 @@ type Entry[K cmp.Ordered, V any] struct {
 }
 
 // Find returns the value for key in t, which must be sorted by Key with no
-// key repeated.
+// key repeated. All NaNs compare equal and sort before numeric keys.
 func Find[K cmp.Ordered, V any](t []Entry[K, V], key K) (V, bool) {
+	// Find the first entry whose key is not less than the target.
 	lo, hi := 0, len(t)
 	for lo < hi {
 		mid := int(uint(lo+hi) >> 1)
-		if t[mid].Key < key {
+		if cmp.Less(t[mid].Key, key) {
 			lo = mid + 1
 		} else {
 			hi = mid
 		}
 	}
-	if lo < len(t) && t[lo].Key == key {
+	if lo < len(t) && cmp.Compare(t[lo].Key, key) == 0 {
 		return t[lo].Val, true
 	}
 	var zero V
@@ -43,7 +44,7 @@ func Get[K cmp.Ordered, V any](t []Entry[K, V], key K) V {
 // of generated tables.
 func Sorted[K cmp.Ordered, V any](t []Entry[K, V]) bool {
 	for i := 1; i < len(t); i++ {
-		if t[i-1].Key >= t[i].Key {
+		if !cmp.Less(t[i-1].Key, t[i].Key) {
 			return false
 		}
 	}
