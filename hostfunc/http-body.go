@@ -94,24 +94,29 @@ type pulledBody struct {
 	mu sync.Mutex
 	// pulling is set while a goroutine waits on NextChunk.
 	pulling bool
+	// hasGot records whether got holds a pulled chunk waiting for poll.
+	hasGot bool
 	// got is the chunk the last pull returned, until a poll takes it.
-	got  *chunk
+	got  chunk
 	wake func()
 }
 
 func (b *pulledBody) poll(wake func()) (chunk, bool) {
 	// Take a pulled chunk, or start a pull that wakes the poller when done.
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	if c := b.got; c != nil {
-		b.got = nil
-		return *c, true
+	if b.hasGot {
+		c := b.got
+		b.got = chunk{}
+		b.hasGot = false
+		b.mu.Unlock()
+		return c, true
 	}
 	b.wake = wake
 	if !b.pulling {
 		b.pulling = true
 		go b.pull()
 	}
+	b.mu.Unlock()
 	return chunk{}, false
 }
 
@@ -121,7 +126,8 @@ func (b *pulledBody) pull() {
 	c := toChunk(b.body.NextChunk(b.ctx))
 	b.mu.Lock()
 	b.pulling = false
-	b.got = &c
+	b.got = c
+	b.hasGot = true
 	wake := b.wake
 	b.wake = nil
 	b.mu.Unlock()
@@ -149,9 +155,12 @@ type tee struct {
 	mu        sync.Mutex
 	source    chunkSource
 	queued    [2][][]byte
+	head      [2]int
 	cancelled [2]bool
+	// hasEnd records whether end holds the terminal chunk of the source.
+	hasEnd bool
 	// end is how the source ended, once it has: its end or its failure.
-	end   *chunk
+	end   chunk
 	wakes [2]func()
 }
 
@@ -169,12 +178,20 @@ func (h half) poll(wake func()) (chunk, bool) {
 	side, other := h.side, 1-h.side
 
 	// This side's queued chunk, else how the source ended.
-	if q := t.queued[side]; len(q) != 0 {
-		t.queued[side] = q[1:]
-		return chunk{data: q[0]}, true
+	if q, idx := t.queued[side], t.head[side]; idx < len(q) {
+		data := q[idx]
+		q[idx] = nil
+		idx++
+		if idx == len(q) {
+			t.queued[side] = q[:0]
+			t.head[side] = 0
+		} else {
+			t.head[side] = idx
+		}
+		return chunk{data: data}, true
 	}
-	if t.end != nil {
-		return *t.end, true
+	if t.hasEnd {
+		return t.end, true
 	}
 
 	// Pull from the source, waking this side when it has more.
@@ -191,7 +208,8 @@ func (h half) poll(wake func()) (chunk, bool) {
 		t.wakeSide(other)
 		return c, true
 	}
-	t.end = &c
+	t.end = c
+	t.hasEnd = true
 	t.wakeSide(other)
 	return c, true
 }
@@ -211,8 +229,10 @@ func (h half) cancel(reason HostValue) {
 	defer t.mu.Unlock()
 	t.cancelled[h.side] = true
 	t.queued[h.side] = nil
-	if t.cancelled[0] && t.cancelled[1] && t.end == nil {
-		t.end = &chunk{end: true}
+	t.head[h.side] = 0
+	if t.cancelled[0] && t.cancelled[1] && !t.hasEnd {
+		t.end = chunk{end: true}
+		t.hasEnd = true
 		t.source.cancel(reason)
 	}
 }
