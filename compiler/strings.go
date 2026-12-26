@@ -10,7 +10,10 @@ type Strings struct {
 func (s *Strings) Intern(str string) Atom {
 	// Return existing atom or append a new interned entry.
 	if s.index == nil {
-		s.index = make(map[string]Atom)
+		s.index = make(map[string]Atom, 32)
+		if s.list == nil {
+			s.list = make([]string, 0, 32)
+		}
 	}
 	if a, ok := s.index[str]; ok {
 		return a
