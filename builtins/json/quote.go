@@ -1,7 +1,6 @@
 package json
 
 import (
-	"fmt"
 	"slices"
 	"unsafe"
 
@@ -168,15 +167,26 @@ func writeString(sb *textBuf, s string) {
 			continue
 		}
 		writeText(sb, jsvm.StringFromUnits(units[start:i]))
-		fmt.Fprintf(sb, `\u%04x`, u)
+		writeUnicodeEscape(sb, u)
 		start = i + 1
 	}
 	writeText(sb, jsvm.StringFromUnits(units[start:]))
 	sb.WriteByte('"')
 }
 
-// shortEscapes maps the characters JSON writes as two-character escapes.
-var shortEscapes = map[byte]string{'"': `\"`, '\\': `\\`, '\b': `\b`, '\f': `\f`, '\n': `\n`, '\r': `\r`, '\t': `\t`}
+const jsonHexDigits = "0123456789abcdef"
+
+// writeUnicodeEscape appends \uXXXX for code unit u without fmt formatting.
+func writeUnicodeEscape(sb *textBuf, u uint16) {
+	var esc [6]byte
+	esc[0] = '\\'
+	esc[1] = 'u'
+	esc[2] = jsonHexDigits[(u>>12)&0xf]
+	esc[3] = jsonHexDigits[(u>>8)&0xf]
+	esc[4] = jsonHexDigits[(u>>4)&0xf]
+	esc[5] = jsonHexDigits[u&0xf]
+	sb.Write(esc[:])
+}
 
 // writeText appends s with JSON escapes for quotes, backslashes and control
 // characters, without the surrounding quotes.
@@ -187,13 +197,30 @@ func writeText(sb *textBuf, s string) {
 		if c >= 0x20 && c != '"' && c != '\\' {
 			continue
 		}
-		sb.WriteString(s[start:i])
-		if e, ok := shortEscapes[c]; ok {
-			sb.WriteString(e)
-		} else {
-			fmt.Fprintf(sb, `\u%04x`, c)
+		if i > start {
+			sb.WriteString(s[start:i])
+		}
+		switch c {
+		case '"':
+			sb.WriteString("\\\"")
+		case '\\':
+			sb.WriteString("\\\\")
+		case '\b':
+			sb.WriteString("\\b")
+		case '\f':
+			sb.WriteString("\\f")
+		case '\n':
+			sb.WriteString("\\n")
+		case '\r':
+			sb.WriteString("\\r")
+		case '\t':
+			sb.WriteString("\\t")
+		default:
+			writeUnicodeEscape(sb, uint16(c))
 		}
 		start = i + 1
 	}
-	sb.WriteString(s[start:])
+	if start < len(s) {
+		sb.WriteString(s[start:])
+	}
 }
