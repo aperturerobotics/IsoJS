@@ -19,13 +19,26 @@ type Data struct {
 
 // Copy returns a deep copy of d using an explicit stack (no recursion).
 func (d Data) Copy() Data {
+	// Copy a value without children without building a work stack.
+	if leaf, ok := d.copyLeaf(); ok {
+		return leaf
+	}
+
 	// Clone arbitrarily deep arrays/objects iteratively to avoid stack overflow.
 	type frame struct {
 		src Data
 		dst *Data
 	}
 	var root Data
-	stack := []frame{{src: d, dst: &root}}
+	var buf [16]frame
+	stack := append(buf[:0], frame{src: d, dst: &root})
+	push := func(src Data, dst *Data) {
+		if leaf, ok := src.copyLeaf(); ok {
+			*dst = leaf
+			return
+		}
+		stack = append(stack, frame{src: src, dst: dst})
+	}
 	for len(stack) > 0 {
 		top := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
@@ -33,23 +46,32 @@ func (d Data) Copy() Data {
 		case DataArray:
 			arr := make([]Data, len(top.src.Array))
 			*top.dst = Data{Kind: DataArray, Array: arr}
-			for i := len(top.src.Array) - 1; i >= 0; i-- {
-				stack = append(stack, frame{src: top.src.Array[i], dst: &arr[i]})
+			for i, item := range top.src.Array {
+				push(item, &arr[i])
 			}
 		case DataObject:
 			entries := make([]DataEntry, len(top.src.Object))
 			*top.dst = Data{Kind: DataObject, Object: entries}
-			for i := len(top.src.Object) - 1; i >= 0; i-- {
-				entries[i].Key = NewHostStringUTF16(top.src.Object[i].Key.units)
-				stack = append(stack, frame{src: top.src.Object[i].Value, dst: &entries[i].Value})
+			for i, entry := range top.src.Object {
+				entries[i].Key = NewHostStringUTF16(entry.Key.units)
+				push(entry.Value, &entries[i].Value)
 			}
-		case DataString:
-			*top.dst = Data{Kind: DataString, Str: NewHostStringUTF16(top.src.Str.units)}
-		default:
-			*top.dst = top.src
 		}
 	}
 	return root
+}
+
+// copyLeaf copies d when it is neither an array nor an object, and reports
+// whether it did.
+func (d Data) copyLeaf() (Data, bool) {
+	switch d.Kind {
+	case DataArray, DataObject:
+		return Data{}, false
+	case DataString:
+		return Data{Kind: DataString, Str: NewHostStringUTF16(d.Str.units)}, true
+	default:
+		return d, true
+	}
 }
 
 // ToJSON converts Data into standard Go JSON-compatible values (nil, bool,
