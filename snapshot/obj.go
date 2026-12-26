@@ -1,5 +1,7 @@
 package snapshot
 
+import "maps"
+
 // Obj represents a heap-allocated JS object.
 type Obj struct {
 	// Proto is the prototype object, or nil for none.
@@ -79,10 +81,7 @@ func (o Obj) Clone() Obj {
 		cp.Proto = &p
 	}
 	if o.Props != nil {
-		cp.Props = make(map[Atom]PropSlot, len(o.Props))
-		for k, v := range o.Props {
-			cp.Props[k] = v
-		}
+		cp.Props = maps.Clone(o.Props)
 	}
 	if o.PropOrder != nil {
 		cp.PropOrder = append([]Atom(nil), o.PropOrder...)
