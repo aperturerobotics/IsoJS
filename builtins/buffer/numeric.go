@@ -1,9 +1,9 @@
 package buffer
 
 import (
-	"fmt"
 	"math"
 	"math/big"
+	"strconv"
 
 	jsbytes "github.com/aperturerobotics/isojs/builtins/bytes"
 
@@ -138,7 +138,7 @@ func bigValue(v *vm.VM, val vm.Value, signed bool) (uint64, error) {
 	if new(big.Int).Abs(n).Cmp(big.NewInt(1<<32)) > 0 {
 		shown = groupDigits(shown)
 	}
-	return 0, nodeError(v, "RangeError", fmt.Sprintf("The value of \"value\" is out of range. It must be %s. Received %sn", rng, shown), "ERR_OUT_OF_RANGE")
+	return 0, nodeError(v, "RangeError", "The value of \"value\" is out of range. It must be "+rng+". Received "+shown+"n", "ERR_OUT_OF_RANGE")
 }
 
 // offsetArg reads an accessor's offset: an integer from 0 to len-width.
@@ -159,7 +159,7 @@ func offsetArg(v *vm.VM, val vm.Value, n, width int) (int, error) {
 		return 0, nodeError(v, "RangeError", "Attempt to access memory outside buffer bounds", "ERR_BUFFER_OUT_OF_BOUNDS")
 	}
 	if x < 0 || x > float64(n-width) {
-		msg := fmt.Sprintf("The value of \"offset\" is out of range. It must be >= 0 and <= %d. Received %s", n-width, vm.NumToString(x))
+		msg := "The value of \"offset\" is out of range. It must be >= 0 and <= " + strconv.Itoa(n-width) + ". Received " + vm.NumToString(x)
 		return 0, nodeError(v, "RangeError", msg, "ERR_OUT_OF_RANGE")
 	}
 	return int(x), nil
@@ -262,19 +262,25 @@ func numericBits(v *vm.VM, x float64, width int, kind numKind) (uint64, error) {
 		return math.Float64bits(x), nil
 	}
 	bits := width * 8
-	lo, hi := 0.0, math.Pow(2, float64(bits))-1
+	var lo, hi float64
 	if kind == numI {
-		lo, hi = -math.Pow(2, float64(bits-1)), math.Pow(2, float64(bits-1))-1
+		half := float64(uint64(1) << (bits - 1))
+		lo, hi = -half, half-1
+	} else {
+		lo, hi = 0, float64(uint64(1)<<bits)-1
 	}
 	if !(x >= lo && x <= hi) {
-		rng := fmt.Sprintf(">= %s and <= %s", vm.NumToString(lo), vm.NumToString(hi))
+		var rng string
 		switch {
 		case width > 4 && kind == numU:
-			rng = fmt.Sprintf(">= 0 and < 2 ** %d", bits)
+			rng = ">= 0 and < 2 ** " + strconv.Itoa(bits)
 		case width > 4:
-			rng = fmt.Sprintf(">= -(2 ** %d) and < 2 ** %d", bits-1, bits-1)
+			bStr := strconv.Itoa(bits - 1)
+			rng = ">= -(2 ** " + bStr + ") and < 2 ** " + bStr
+		default:
+			rng = ">= " + vm.NumToString(lo) + " and <= " + vm.NumToString(hi)
 		}
-		msg := fmt.Sprintf("The value of \"value\" is out of range. It must be %s. Received %s", rng, vm.NumToString(x))
+		msg := "The value of \"value\" is out of range. It must be " + rng + ". Received " + vm.NumToString(x)
 		return 0, nodeError(v, "RangeError", msg, "ERR_OUT_OF_RANGE")
 	}
 	return uint64(int64(math.Trunc(x))), nil
