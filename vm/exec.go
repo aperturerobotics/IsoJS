@@ -4722,6 +4722,9 @@ func (v *Vm) hasProperty(id Id, key Atom) bool {
 		if idx, ok := v.argItem(obj, key); ok && obj.Items[idx].Kind != KindUninit {
 			return true
 		}
+		if _, ok := v.wrapperSlot(obj, key); ok {
+			return true
+		}
 		// A typed array has exactly its in-range indices.
 		if b := typedView(obj); b != nil {
 			if idx, ok := v.typedIndex(key); ok {

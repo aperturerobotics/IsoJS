@@ -189,6 +189,12 @@ func (v *Vm) DefineOwnProperty(id Id, key Atom, d Descriptor) error {
 		return v.ThrowTypeError("Cannot redefine property: " + v.Atoms.Text(key))
 	}
 
+	// A String wrapper's length and units take only the definition they have,
+	// which compatible checked.
+	if _, ok := v.wrapperSlot(obj, key); ok {
+		return nil
+	}
+
 	// A typed array's elements and an array's length and elements are
 	// stored apart from their properties.
 	if b := typedView(obj); b != nil {

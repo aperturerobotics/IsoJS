@@ -27,6 +27,8 @@ func BuiltinNumber(v *vm.VM, val vm.Value) (float64, error) {
 		return v.DateOf(val).Time, nil
 	case vm.ObjNamespace:
 		return math.NaN(), nil
+	case vm.ObjWrapper:
+		return v.ToNumber(v.Unwrap(val))
 	}
 	s, err := BuiltinString(v, val)
 	if err != nil {
@@ -64,6 +66,8 @@ func BuiltinString(v *vm.VM, val vm.Value) (string, error) {
 		return errorText(v, id), nil
 	case vm.ObjNamespace:
 		return "[object Object]", nil
+	case vm.ObjWrapper:
+		return v.ToString(v.Unwrap(val))
 	}
 
 	// A RegExp, URL or URLSearchParams payload carries its own text.

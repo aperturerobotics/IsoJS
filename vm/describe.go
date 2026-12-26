@@ -70,6 +70,13 @@ func (v *Vm) TagOf(val Value) string {
 		return "Array"
 	case ObjArguments:
 		return "Arguments"
+	case ObjWrapper:
+		// A Symbol or BigInt wrapper has only its prototype's tag.
+		switch prim := obj.Items[0]; prim.Kind {
+		case KindStr, KindNum, KindBool:
+			return v.TagOf(prim)
+		}
+		return "Object"
 	case ObjClosure, ObjNative, ObjBound:
 		return "Function"
 	case ObjError:

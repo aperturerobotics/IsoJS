@@ -260,6 +260,9 @@ func (w *walker) prepare(holder jsvm.Value, key memberKey, val jsvm.Value) (jsvm
 	if err != nil || w.restart {
 		return val, false, err
 	}
+	if val, err = unwrap(w.v, val); err != nil {
+		return val, false, err
+	}
 
 	// Undefined and functions have no JSON form.
 	switch val.Kind {
@@ -269,6 +272,26 @@ func (w *walker) prepare(holder jsvm.Value, key memberKey, val jsvm.Value) (jsvm
 		return val, !w.v.IsCallable(val) && !w.formOmitted(val), nil
 	}
 	return val, true, nil
+}
+
+// unwrap is the primitive JSON.stringify reads a wrapper object as: a Number
+// or String wrapper converts through its methods, and a Boolean or BigInt one
+// gives what it wraps. Any other value is itself.
+func unwrap(v *jsvm.Vm, val jsvm.Value) (jsvm.Value, error) {
+	switch prim := v.Unwrap(val); prim.Kind {
+	case jsvm.KindNum:
+		n, err := v.ToNumber(val)
+		return jsvm.NumValue(n), err
+	case jsvm.KindStr:
+		if val.Kind == jsvm.KindStr {
+			return val, nil
+		}
+		s, err := v.ToString(val)
+		return v.StrVal(s), err
+	case jsvm.KindBool, jsvm.KindBig:
+		return prim, nil
+	}
+	return val, nil
 }
 
 // formOmitted reports whether val gives itself a JSON form that psychoscript
@@ -361,11 +384,11 @@ func (w *walker) needsGeneral(val jsvm.Value) (bool, jsvm.Value) {
 		return false, none
 	}
 
-	// Promises, proxies and objects revisited too often need the general
-	// walk.
+	// Promises, proxies, wrappers, which convert by their methods, and
+	// objects revisited too often need the general walk.
 	id := val.Obj()
 	obj := w.v.Heap.Get(id)
-	if obj.Kind == jsvm.ObjPromise || obj.Kind == jsvm.ObjProxy || w.revisited(id) {
+	if obj.Kind == jsvm.ObjPromise || obj.Kind == jsvm.ObjProxy || obj.Kind == jsvm.ObjWrapper || w.revisited(id) {
 		return true, none
 	}
 

@@ -73,6 +73,14 @@ var standardCases = []struct{ name, src, want string }{
 			err(() => Counted.from({ [Symbol.iterator]() { return { next() { boom('next') } } } })), made, err(() => Mine.from([1], () => boom('map'))),
 			err(() => T.of.call(class { constructor() { boom('new') } }, 1))].join()`,
 		"length,valueOf,index,next,0,map,new"},
+	{"primitives have wrapper objects", `
+		const s = new String('abc'), n = new Number(5), b = Object(true), sym = Object(Symbol.iterator), big = Object(7n);
+		const err = f => { try { f(); return 'no error' } catch (e) { return e.name } };
+		[typeof s, s instanceof String, s.length, s[1], s + 'd', n + 1, typeof b, b.valueOf(), sym.valueOf() === Symbol.iterator, big + 1n, Object(s) === s,
+			Object.keys(s).join('/'), Object.getOwnPropertyNames(s).join('/'), 1 in s, 3 in s, err(() => { 'use strict'; s[0] = 'z' }), err(() => { delete s.length }),
+			JSON.stringify([s, n, b]), Object.prototype.toString.call(n), Object.prototype.toString.call(s), new Boolean(false) ? 'truthy' : 'falsy',
+			String.prototype.valueOf() === '', Number.prototype.valueOf(), Boolean.prototype.valueOf(), err(() => Number.prototype.valueOf.call(s))].join()`,
+		"object,true,3,b,abcd,6,object,true,true,8,true,0/1/2,0/1/2/length,true,false,TypeError,TypeError,[\"abc\",5,true],[object Number],[object String],truthy,true,0,false,TypeError"},
 }
 
 // TestStandard runs the cases above.
@@ -162,5 +170,40 @@ func TestTypedArrayParentSnapshot(t *testing.T) {
 	}
 	if got := plain.VM().Text(val.Str()); got != "true,true" {
 		t.Fatalf("got %s", got)
+	}
+}
+
+// TestWrapperSnapshot checks that a wrapper object keeps its primitive through
+// a snapshot, and that a session without DefineGlobalThis makes none.
+func TestWrapperSnapshot(t *testing.T) {
+	// Save wrappers of a string, which the snapshot names by text, and a number.
+	s := extendedSession()
+	if _, err := s.EvalProgram(`globalThis.w = new String('héllo'); w.extra = 1; globalThis.n = new Number(4); 0`); err != nil {
+		t.Fatal(err)
+	}
+	blob, err := s.SaveSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Read them in another session.
+	r := extendedSession()
+	if err := r.RestoreSnapshot(blob); err != nil {
+		t.Fatal(err)
+	}
+	val, err := r.EvalProgram(`[typeof w, w.length, w[1], w + '!', w.extra, n * 2, w instanceof String].join()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := r.VM().Text(val.Str()), "object,5,é,héllo!,1,8,true"; got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+
+	// The default surface refuses them, as it does new.target.
+	for _, src := range []string{"new String('a')", "new Number(1)", "new Boolean(true)", "(function () { return new.target })()", "class A extends null {}"} {
+		plain := engine.NewSessionWithConfig(engine.SessionConfig{Stdout: io.Discard})
+		if val, err := plain.EvalProgram(src); err == nil {
+			t.Errorf("%s gave %s", src, plain.VM().DescribeValue(val))
+		}
 	}
 }

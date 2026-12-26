@@ -129,6 +129,11 @@ func (v *Vm) ownSlot(id Id, key Atom) (OwnSlot, bool) {
 		return OwnSlot{Value: obj.Items[idx], Writable: !frozen, Enumerable: true, Configurable: !fixed}, true
 	}
 
+	// A String wrapper's length and units are read-only and fixed.
+	if s, ok := v.wrapperSlot(obj, key); ok {
+		return s, true
+	}
+
 	// A typed array's in-range elements are writable, enumerable and
 	// configurable data; no other index is its own property.
 	if b := typedView(obj); b != nil {
@@ -236,6 +241,10 @@ func (v *Vm) appendOwnKeys(dst []Atom, id Id, all bool) []Atom {
 			}
 		}
 	}
+	text := obj.Kind == ObjWrapper && obj.Items[0].Kind == KindStr
+	if text {
+		out = v.AppendUnitKeys(out, obj.Items[0].Str())
+	}
 	if b := typedView(obj); b != nil {
 		for i := range b.Len {
 			out = append(out, v.Atoms.Intern(strconv.Itoa(i)))
@@ -267,7 +276,7 @@ func (v *Vm) appendOwnKeys(dst []Atom, id Id, all bool) []Atom {
 		out = append(out, p.Key)
 	}
 
-	// Integer keys in ascending order, then an array's length or a
+	// Integer keys in ascending order, then an array's or string's length or a
 	// function's length and name where psychoscript lists them, lead the
 	// strings: collect them and insert them before the strings in one move.
 	var leadBuf [4]Atom
@@ -276,7 +285,7 @@ func (v *Vm) appendOwnKeys(dst []Atom, id Id, all bool) []Atom {
 	for _, k := range ints {
 		lead = append(lead, k.key)
 	}
-	if obj.Kind == ObjArray && all {
+	if (obj.Kind == ObjArray || text) && all {
 		lead = append(lead, v.Names.Length)
 	}
 	if obj.Kind == ObjClosure || obj.Kind == ObjNative {

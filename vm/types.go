@@ -282,6 +282,9 @@ const (
 	ObjWeakSet
 	// ObjProxy is an ES6 Proxy object; Payload holds its *ProxyData.
 	ObjProxy
+	// ObjWrapper is the wrapper object of a primitive; Items holds the
+	// primitive. See wrapper.go.
+	ObjWrapper
 )
 
 // ObjPlain is an alias of ObjOrdinary used by host code for plain objects.

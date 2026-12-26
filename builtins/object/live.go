@@ -59,7 +59,8 @@ func Install(v *jsvm.Vm) {
 }
 
 // liveObjectCtor is Object(value): a new object for null or undefined, the
-// object itself, and a TypeError for a primitive, which has no wrapper object.
+// object itself, and a TypeError for a primitive, which has a wrapper object
+// only in standard JavaScript.
 // A host namespace is refused as one too, named by the host's typeof
 // "object" as psychoscript names it (builtins/object.rs 194-199).
 func liveObjectCtor(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
@@ -74,6 +75,9 @@ func liveObjectCtor(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsv
 		}
 		t = "object"
 	default:
+		if v.Standard() {
+			return v.Wrap(x), nil
+		}
 		t = v.TypeOf(x)
 	}
 	return jsvm.UndefValue(), v.ThrowTypeError("Object(" + t + ") wrapper objects are not supported; use the primitive value directly.")
@@ -708,17 +712,7 @@ func primitiveSlot(v *jsvm.Vm, x jsvm.Value, k jsvm.Atom) (jsvm.OwnSlot, bool) {
 	if x.Kind != jsvm.KindStr {
 		return jsvm.OwnSlot{}, false
 	}
-	units := jsvm.UnitsOf(v.Text(x.Str()))
-	if k == v.Names.Length {
-		return jsvm.OwnSlot{Value: jsvm.NumValue(float64(len(units)))}, true
-	}
-
-	// An index within the string names one unit.
-	i, err := strconv.Atoi(v.Atoms.Text(k))
-	if err != nil || i < 0 || i >= len(units) || strconv.Itoa(i) != v.Atoms.Text(k) {
-		return jsvm.OwnSlot{}, false
-	}
-	return jsvm.OwnSlot{Value: v.CharStr(units[i]), Enumerable: true}, true
+	return v.StringSlot(x.Str(), k)
 }
 
 // ownPropertyKeys lists x's own keys, a string's being its indexes and length.
@@ -732,12 +726,7 @@ func ownPropertyKeys(v *jsvm.Vm, x jsvm.Value) ([]jsvm.Atom, error) {
 	}
 
 	// A string has its indexes, then length.
-	n := len(jsvm.UnitsOf(v.Text(x.Str())))
-	keys := make([]jsvm.Atom, 0, n+1)
-	for i := range n {
-		keys = append(keys, v.Atoms.Intern(strconv.Itoa(i)))
-	}
-	return append(keys, v.Names.Length), nil
+	return append(v.AppendUnitKeys(nil, x.Str()), v.Names.Length), nil
 }
 
 // ownSlotOf returns own property k of x, object or primitive. Only a Proxy's

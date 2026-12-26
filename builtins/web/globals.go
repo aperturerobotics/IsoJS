@@ -130,6 +130,10 @@ func (c *cloner) clone(v vm.Value, depth int) (vm.Value, error) {
 	switch obj.Kind {
 	case vm.ObjMap, vm.ObjSet:
 		return c.cloneTable(id, obj.Kind == vm.ObjSet, depth)
+	case vm.ObjWrapper:
+		if prim := m.Unwrap(v); prim.Kind != vm.KindSym {
+			return c.remember(id, m.Wrap(prim)), nil
+		}
 	case vm.ObjDate:
 		return c.remember(id, m.NewDate(m.DateOf(v).Time)), nil
 	case vm.ObjBytes:

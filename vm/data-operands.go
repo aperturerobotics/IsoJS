@@ -20,14 +20,17 @@ const (
 
 // OpaqueOperand reports whether val is opaque to operators: a callable, or
 // an object kind that crosses to a host only as a handle (cross.rs opaque).
+// Standard JavaScript converts every object but a host's namespace.
 func (v *Vm) OpaqueOperand(val Value) bool {
 	if val.Kind != KindObj || int(val.Obj()) >= v.Heap.Len() {
 		return false
 	}
 	switch v.Heap.Get(val.Obj()).Kind {
-	case ObjClosure, ObjNative, ObjBound, ObjNamespace, ObjPromise, ObjGenerator,
-		ObjAsyncGenerator, ObjMapIter, ObjExoticIter, ObjIterHelper, ObjAsyncFromSync:
+	case ObjNamespace:
 		return true
+	case ObjClosure, ObjNative, ObjBound, ObjPromise, ObjGenerator,
+		ObjAsyncGenerator, ObjMapIter, ObjExoticIter, ObjIterHelper, ObjAsyncFromSync:
+		return !v.Standard()
 	}
 	return false
 }

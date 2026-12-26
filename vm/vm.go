@@ -2040,6 +2040,9 @@ func (v *Vm) getProp(id Id, key Atom, receiver Value) Res {
 		if idx, ok := v.argItem(obj, key); ok && obj.Items[idx].Kind != KindUninit {
 			return Ok(obj.Items[idx])
 		}
+		if s, ok := v.wrapperSlot(obj, key); ok {
+			return Ok(s.Value)
+		}
 		// A typed array answers every index itself, in range or not. As
 		// a prototype it answers none: psychoscript reads only the read's
 		// own object's elements and goes on up the chain past them.
@@ -2478,8 +2481,9 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 	}
 
 	// A function's name and length refuse every write, as psychoscript's
-	// set_obj_computed does, whatever own property holds them.
-	if v.fixedFunctionKey(obj, key) {
+	// set_obj_computed does, whatever own property holds them, and so do a
+	// String wrapper's length and units.
+	if _, fixed := v.wrapperSlot(obj, key); fixed || v.fixedFunctionKey(obj, key) {
 		return ErrRes(v.readOnlyError(key))
 	}
 
@@ -2863,6 +2867,11 @@ func (v *Vm) deleteObjProp(id Id, key Atom) Res {
 		}
 		obj.Items[idx] = Value{Kind: KindUninit}
 		return Ok(BoolValue(true))
+	}
+
+	// A String wrapper keeps its length and units.
+	if _, ok := v.wrapperSlot(obj, key); ok {
+		return ErrRes(v.cannotDeleteError(key))
 	}
 
 	// A missing own property deletes fine, and it may be a function's virtual name or length.

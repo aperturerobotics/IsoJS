@@ -98,14 +98,14 @@ func runLike(v *vm.VM, this vm.Value, args []vm.Value, method string, fn likeFn)
 // like is an array-like receiver a method runs on.
 type like struct {
 	v *vm.VM
-	// this is the receiver as a callback gets it, and id the object read.
+	// this is the receiver as an object, which a callback gets, and id the
+	// object read.
 	this vm.Value
 	id   vm.Id
 	// n is the length the method read on entry.
 	n int
-	// text marks a string receiver, whose units come before any property of
-	// id, an empty object that inherits what a string does. Nothing can
-	// write them. ascii is its text when that is all ASCII, and units its
+	// text marks a string receiver, whose units its wrapper id has. Nothing
+	// can write them. ascii is its text when that is all ASCII, and units its
 	// code units otherwise, so no element exists until a method reads it.
 	text  bool
 	ascii string
@@ -115,9 +115,7 @@ type like struct {
 	plain bool
 }
 
-// openLike converts this to an object for method and reads its length. A
-// primitive reads as an empty object that inherits what it does, and a string
-// has its code units before that.
+// openLike converts this to an object for method and reads its length.
 func openLike(v *vm.VM, this vm.Value, method string) (*like, error) {
 	// Find the object to read.
 	l := &like{v: v, this: this}
@@ -127,17 +125,23 @@ func openLike(v *vm.VM, this vm.Value, method string) (*like, error) {
 	case this.Kind == vm.KindObj:
 		l.id = this.Obj()
 	default:
-		l.id = v.Plain(v.ProtoOf(this))
-		v.Hold(vm.ObjVal(l.id))
-		if this.Kind != vm.KindStr {
-			l.this = vm.ObjVal(l.id)
-		}
+		l.this = v.Wrap(this)
+		l.id = l.this.Obj()
+		v.Hold(l.this)
 	}
 
 	// Note whether every element is an ordinary property.
 	l.plain = true
 	for cur := l.id; cur != vm.NoID && l.plain; cur = v.Obj(cur).Proto {
-		l.plain = v.Obj(cur).Kind == vm.ObjOrdinary
+		switch v.Obj(cur).Kind {
+		case vm.ObjOrdinary:
+		case vm.ObjWrapper:
+			// The units of a string receiver itself are read as text.
+			prim := v.Unwrap(vm.ObjVal(cur))
+			l.plain = cur == l.id && this.Kind != vm.KindObj || prim.Kind != vm.KindStr || v.Text(prim.Str()) == ""
+		default:
+			l.plain = false
+		}
 	}
 
 	// A string has as many elements as units.

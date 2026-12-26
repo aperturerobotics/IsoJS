@@ -299,6 +299,7 @@ func (cx *toHostCx) toHost(val vm.Value, depth int) (hostfunc.HostValue, error) 
 	if depth > hostValueDepth {
 		return hostfunc.HostValue{}, cx.refuse("exceeds the maximum value depth of " + strconv.Itoa(hostValueDepth) + ".")
 	}
+	val = v.Unwrap(val)
 	switch val.Kind {
 	case vm.KindUndef, vm.KindUninit:
 		return hostfunc.UndefinedValue(), nil

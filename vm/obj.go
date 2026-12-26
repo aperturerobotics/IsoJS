@@ -13,7 +13,7 @@ type Obj struct {
 	// Props is the object's own properties.
 	Props PropTable
 
-	// Items holds the elements of an array.
+	// Items holds the elements of an array, or the primitive of an ObjWrapper.
 	Items []Value
 	// Payload is the one kind specific payload the object carries, such as
 	// the *ClosureData of an ObjClosure, or nil. No object carries two, so

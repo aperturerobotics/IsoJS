@@ -497,14 +497,27 @@ func coercedPred(p func(float64) bool) jsvm.HostFn {
 	}
 }
 
-// lNumberCtor is Number(value). psychoscript has no Number wrapper objects,
-// so new Number throws; a BigInt converts by value.
+// lNumberCtor is Number(value), or new Number(value), which makes a wrapper
+// object in standard JavaScript and throws otherwise, as in psychoscript.
 func lNumberCtor(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	// Reject new, return 0 without arguments, then convert a BigInt by value and
-	// any other primitive with ToNumber.
-	if this.Kind == jsvm.KindUninit {
+	// A construct call leaves this uninitialized.
+	if this.Kind != jsvm.KindUninit {
+		return numberOf(v, args)
+	}
+	if !v.Standard() {
 		return jsvm.UndefVal(), v.ThrowTypeError("new Number(...) is not supported; call Number(...) without new instead.")
 	}
+	n, err := numberOf(v, args)
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	return v.Wrap(n), nil
+}
+
+// numberOf converts Number's argument, a BigInt by value.
+func numberOf(v *jsvm.Vm, args []jsvm.Value) (jsvm.Value, error) {
+	// Return 0 without arguments, then convert a BigInt by value and any
+	// other primitive with ToNumber.
 	if len(args) == 0 {
 		return jsvm.NumValue(0), nil
 	}
@@ -632,7 +645,7 @@ func lParseFloatFast(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Valu
 // lthisNum returns the receiver of a Number.prototype method, which must be
 // a number.
 func lthisNum(v *jsvm.Vm, this jsvm.Value, name string) (float64, error) {
-	if this.Kind == jsvm.KindNum {
+	if this = v.Unwrap(this); this.Kind == jsvm.KindNum {
 		return this.Num, nil
 	}
 	return 0, v.ThrowTypeError(fmt.Sprintf("Number.prototype.%s requires that 'this' be a Number.", name))

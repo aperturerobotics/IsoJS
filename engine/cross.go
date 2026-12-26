@@ -190,7 +190,7 @@ func crossHostForm(v *vm.Vm, id vm.Id) (vm.Value, bool) {
 // crossScalar crosses a primitive: ok is false for an object or BigInt, and an
 // absent value (undefined) is core.Undefined.
 func crossScalar(v *vm.Vm, val vm.Value) (core.HostValue, bool) {
-	switch val.Kind {
+	switch val = v.Unwrap(val); val.Kind {
 	case vm.KindUndef, vm.KindUninit:
 		return core.Undefined(), true
 	case vm.KindNull:

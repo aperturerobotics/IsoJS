@@ -65,6 +65,7 @@ func liveSymbolCtor(v *jsvm.Vm, _ jsvm.Value, _ []jsvm.Value, _ jsvm.Id) (jsvm.V
 // liveThisSymbol returns the symbol a Symbol.prototype method named name was
 // called on, or psychoscript's TypeError for any other receiver.
 func liveThisSymbol(v *jsvm.Vm, this jsvm.Value, name string) (jsvm.Value, error) {
+	this = v.Unwrap(this)
 	if this.Kind != jsvm.KindSym {
 		return jsvm.UndefValue(), v.ThrowTypeError("Symbol.prototype." + name + " requires that 'this' be a Symbol.")
 	}

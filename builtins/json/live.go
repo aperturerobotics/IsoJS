@@ -98,7 +98,11 @@ func liveStringify(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm
 	}
 
 	// A number indents by that many spaces and a string by its first units.
-	switch space := jsvm.Arg(args, 2); space.Kind {
+	space, err := unwrap(v, jsvm.Arg(args, 2))
+	if err != nil {
+		return jsvm.UndefValue(), err
+	}
+	switch space.Kind {
 	case jsvm.KindNum:
 		n := 0
 		if space.Num > 0 {
@@ -115,15 +119,17 @@ func liveStringify(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm
 // spaces holds the most indent a number may ask for.
 const spaces = "          "
 
-// allowList reads a replacer array's string and number items as keys, each
-// once, in array order.
+// allowList reads a replacer array's string and number items, or wrappers of
+// them, as keys, each once, in array order.
 func allowList(v *jsvm.Vm, id jsvm.Id) ([]jsvm.Atom, error) {
 	// Holes and other kinds of items pick nothing; repeats keep the first.
 	items := v.Heap.Get(id).Items
 	allow := make([]jsvm.Atom, 0, len(items))
 	seen := make(map[jsvm.Atom]struct{}, len(items))
 	for _, it := range items {
-		if it.Kind != jsvm.KindStr && it.Kind != jsvm.KindNum {
+		switch v.Unwrap(it).Kind {
+		case jsvm.KindStr, jsvm.KindNum:
+		default:
 			continue
 		}
 		a, err := v.KeyOf(it)

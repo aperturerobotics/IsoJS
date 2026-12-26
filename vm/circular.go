@@ -94,7 +94,7 @@ func (v *Vm) accessorOnChain(id Id, key Atom) bool {
 // edges the circularity walk follows.
 func dataContainer(kind ObjKind) bool {
 	switch kind {
-	case ObjArray, ObjArguments, ObjOrdinary, ObjError:
+	case ObjArray, ObjArguments, ObjOrdinary, ObjError, ObjWrapper:
 		return true
 	}
 	return false

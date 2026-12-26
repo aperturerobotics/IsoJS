@@ -295,7 +295,7 @@ func asUintN(v *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 }
 
 func thisBig(v *vm.VM, this vm.Value, name string) (*big.Int, error) {
-	if this.Kind == vm.KindBig {
+	if this = v.Unwrap(this); this.Kind == vm.KindBig {
 		return bigOf(v, this), nil
 	}
 	return nil, v.ThrowTypeError(fmt.Sprintf("BigInt.prototype.%s requires that 'this' be a BigInt.", name))
@@ -341,5 +341,5 @@ func valueOfMethod(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, er
 	if _, err := thisBig(v, this, "valueOf"); err != nil {
 		return vm.UndefVal(), err
 	}
-	return this, nil
+	return v.Unwrap(this), nil
 }

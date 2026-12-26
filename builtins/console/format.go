@@ -122,6 +122,11 @@ func (f *formatter) object(id vm.ID) {
 		f.record(id)
 	case vm.ObjError:
 		f.out.WriteString(errorText(m, id))
+	case vm.ObjWrapper:
+		prim := m.Unwrap(vm.ObjVal(id))
+		f.out.WriteString("[" + m.TagOf(prim) + ": ")
+		f.value(prim)
+		f.out.WriteByte(']')
 	case vm.ObjMap, vm.ObjSet:
 		f.table(id, obj.Kind == vm.ObjSet)
 	case vm.ObjPromise:

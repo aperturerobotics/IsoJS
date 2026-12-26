@@ -138,8 +138,8 @@ ambient runtime I/O, and background timers.
 
 A session created with `DefineGlobalThis` runs standard JavaScript bundles. It
 adds `globalThis`, `Proxy`, `Reflect`, callable `Symbol`, private class
-members, class static blocks, and `Array.prototype` methods that take
-array-likes.
+members, class static blocks, wrapper objects such as `new String('a')`, and
+`Array.prototype` methods that take array-likes.
 
 ## Attribution & Inspiration
 

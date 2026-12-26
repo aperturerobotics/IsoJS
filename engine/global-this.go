@@ -25,6 +25,7 @@ func (s *Session) defineGlobalThis() {
 	s.SetGlobal("globalThis", vm.ObjValue(v.GlobalObj))
 
 	// Extend the built-ins that psychoscript limits.
+	v.WrapPrototypes()
 	makeSymbolCallable(v)
 	array.SetupGeneric(v)
 	bytes.SetupIntrinsic(v)

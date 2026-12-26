@@ -484,6 +484,7 @@ func installLiveString(v *jsvm.Vm) {
 		case textOnly[m.name]:
 			specs[i].Fast = textFast(m.body)
 		case m.name == "toString" || m.name == "valueOf":
+			specs[i].Fn = thisString(m.name, specs[i].Fn)
 			specs[i].Fast = lIdentityFast
 		}
 		if m.body == nil {
@@ -498,12 +499,12 @@ func installLiveString(v *jsvm.Vm) {
 
 	// String.prototype[Symbol.iterator] steps the receiver's code points.
 	// An object receiver converts without consulting its own methods, as
-	// psychoscript's s_iterator.
+	// psychoscript's s_iterator; standard JavaScript consults them.
 	text := strMethod("[Symbol.iterator]", func(v *jsvm.Vm, _ jsvm.Conversions, _ jsvm.Value, s string, _ []jsvm.Value) (jsvm.Value, error) {
 		return v.StringIter(lstr(v, s)), nil
 	})
 	iter := func(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, callee jsvm.Id) (jsvm.Value, error) {
-		if this.Kind != jsvm.KindObj {
+		if this.Kind != jsvm.KindObj || v.Standard() {
 			return text(v, this, args, callee)
 		}
 		s, err := bytes.BuiltinString(v, this)
@@ -513,6 +514,23 @@ func installLiveString(v *jsvm.Vm) {
 		return v.StringIter(lstr(v, wtfText(s))), nil
 	}
 	v.DefineHidden(sp, jsvm.SymIterator, v.NativeFunction("[Symbol.iterator]", 0, iter, jsvm.UndefVal()))
+}
+
+// thisString is toString or valueOf, named name: a string or String wrapper
+// receiver's string. Standard JavaScript refuses any other receiver, and
+// psychoscript converts it, as convert does.
+//
+//go:noinline
+func thisString(name string, convert jsvm.HostFn) jsvm.HostFn {
+	return func(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, callee jsvm.Id) (jsvm.Value, error) {
+		if s := v.Unwrap(this); s.Kind == jsvm.KindStr {
+			return s, nil
+		}
+		if v.Standard() {
+			return jsvm.UndefVal(), v.ThrowTypeError("String.prototype." + name + " requires that 'this' be a String.")
+		}
+		return convert(v, this, args, callee)
+	}
 }
 
 // mapBody returns a method body that maps the receiver's text and reads no arguments.
@@ -630,12 +648,28 @@ func lStringFast(v *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) b
 }
 
 // lStringCtor is String: a call converts its argument to a string, and
-// new String throws.
+// new String makes a wrapper object of that in standard JavaScript and throws
+// otherwise, as in psychoscript.
 func lStringCtor(v *jsvm.Vm, this jsvm.Value, args []jsvm.Value, _ jsvm.Id) (jsvm.Value, error) {
-	// psychoscript has no String wrapper objects, so new String throws.
-	if this.Kind == jsvm.KindUninit {
+	// A construct call leaves this uninitialized.
+	if this.Kind != jsvm.KindUninit {
+		return stringOf(v, args)
+	}
+	if !v.Standard() {
 		return jsvm.UndefVal(), v.ThrowTypeError("new String(...) is not supported; call String(...) without new instead.")
 	}
+	if jsvm.Arg(args, 0).Kind == jsvm.KindSym {
+		return jsvm.UndefVal(), v.ThrowTypeError("Cannot convert a symbol to a string")
+	}
+	s, err := stringOf(v, args)
+	if err != nil {
+		return jsvm.UndefVal(), err
+	}
+	return v.Wrap(s), nil
+}
+
+// stringOf converts String's argument to a string.
+func stringOf(v *jsvm.Vm, args []jsvm.Value) (jsvm.Value, error) {
 	if len(args) == 0 {
 		return v.StrVal(""), nil
 	}
