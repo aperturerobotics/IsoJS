@@ -3,7 +3,6 @@
 package datelocale
 
 import (
-	"fmt"
 	"math"
 	"strings"
 )
@@ -164,7 +163,7 @@ func Resolve(t float64, request *Request, zoneData bool) (*DateOptions, error) {
 	}
 	if zoneData && o.TimeZone != nil {
 		if _, err := parseTimeZone(*o.TimeZone); err != nil {
-			return nil, rangeErr(fmt.Sprintf("invalid time zone: %s", *o.TimeZone))
+			return nil, rangeErr("invalid time zone: " + *o.TimeZone)
 		}
 	}
 
@@ -203,7 +202,7 @@ func LocaleOf(tags []string) (string, error) {
 	var first string
 	for _, tag := range tags {
 		if !isValidBCP47(tag) {
-			return "", rangeErr(fmt.Sprintf("invalid language tag: %s", tag))
+			return "", rangeErr("invalid language tag: " + tag)
 		}
 		if first == "" {
 			first = tag
@@ -521,7 +520,7 @@ func parseWidth(val *string, key string) (Width, error) {
 	case "long":
 		return WidthLong, nil
 	default:
-		return 0, rangeErr(fmt.Sprintf("%s must be \"narrow\", \"short\", or \"long\"", key))
+		return 0, rangeErr(key + " must be \"narrow\", \"short\", or \"long\"")
 	}
 }
 
@@ -535,7 +534,7 @@ func parseDigits(val *string, key string) (Digits, error) {
 	case "numeric":
 		return DigitsNumeric, nil
 	default:
-		return 0, rangeErr(fmt.Sprintf("%s must be \"2-digit\" or \"numeric\"", key))
+		return 0, rangeErr(key + " must be \"2-digit\" or \"numeric\"")
 	}
 }
 
@@ -607,7 +606,7 @@ func parseStyle(val *string, key string) (Style, error) {
 	case "short":
 		return StyleShort, nil
 	default:
-		return 0, rangeErr(fmt.Sprintf("%s must be \"full\", \"long\", \"medium\", or \"short\"", key))
+		return 0, rangeErr(key + " must be \"full\", \"long\", \"medium\", or \"short\"")
 	}
 }
 

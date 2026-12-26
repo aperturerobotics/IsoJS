@@ -2,7 +2,6 @@ package datelocale
 
 import (
 	"errors"
-	"fmt"
 	"math"
 	"strings"
 	"time"
@@ -321,7 +320,7 @@ func resolveZone(tzName *string, t float64, clock ClockProvider) (string, int, i
 	if tzName != nil {
 		loc, err := parseTimeZone(*tzName)
 		if err != nil {
-			return "", 0, 0, fmt.Errorf("invalid time zone: %s", *tzName)
+			return "", 0, 0, errors.New("invalid time zone: " + *tzName)
 		}
 		_, offset := time.Unix(secs, 0).In(loc).Zone()
 		return cldr.TimeZoneFromIANA(*tzName), utcOffset(offset), secs, nil
