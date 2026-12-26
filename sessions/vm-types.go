@@ -251,6 +251,11 @@ func NumToString(n float64) string {
 	case n == 0:
 		return "0"
 	default:
+		// Below 1e6, where 'g' turns to exponents, a whole number prints as
+		// an integer.
+		if whole := int64(n); math.Abs(n) < 1e6 && float64(whole) == n {
+			return strconv.FormatInt(whole, 10)
+		}
 		return strconv.FormatFloat(n, 'g', -1, 64)
 	}
 }
