@@ -4,7 +4,7 @@ package core
 
 import (
 	"context"
-	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/aperturerobotics/isojs/compiler"
@@ -24,14 +24,14 @@ type ThrownError struct {
 func (e *ThrownError) Error() string {
 	if e.Value.Kind == KindError {
 		if e.Value.ErrKind != "" {
-			return fmt.Sprintf("%s: %s", e.Value.ErrKind, e.Value.ErrMsg)
+			return e.Value.ErrKind + ": " + e.Value.ErrMsg
 		}
 		return e.Value.ErrMsg
 	}
 	if e.Value.Kind == KindString {
 		return e.Value.Str
 	}
-	return fmt.Sprintf("thrown value (%d)", e.Value.Kind)
+	return "thrown value (" + strconv.Itoa(int(e.Value.Kind)) + ")"
 }
 
 // Throw returns a ThrownError carrying v.
