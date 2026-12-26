@@ -2,7 +2,6 @@ package run
 
 import (
 	"math"
-	"strconv"
 )
 
 // ---------------------------------------------------------------------------
@@ -23,8 +22,18 @@ func (vm *VM) arrayIndex(key Atom) (int, bool) {
 	// index that also fits the platform int, which on a 32 bit target no
 	// array there could reach.
 	text := vm.Atoms.Text(key)
-	n, err := strconv.ParseUint(text, 10, 64)
-	if err != nil || n > maxArrayIndex || n > math.MaxInt || strconv.FormatUint(n, 10) != text {
+	if len(text) == 0 || len(text) > 10 || (len(text) > 1 && text[0] == '0') {
+		return 0, false
+	}
+	var n uint64
+	for i := range len(text) {
+		c := text[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		n = n*10 + uint64(c-'0')
+	}
+	if n > maxArrayIndex || n > math.MaxInt {
 		return 0, false
 	}
 	return int(n), true
