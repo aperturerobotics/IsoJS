@@ -301,11 +301,13 @@ type Vm struct {
 	BuiltinText func(v *Vm, val Value) (string, error)
 	// Names is the atoms of the property names the VM reads directly.
 	Names Names
-	// Globals is the global variable slots.
+	// Globals is the global variable slots. A slot may name a closure cell in
+	// place of its value; see readGlobal.
 	Globals []Value
 	// GlobalNames is the name of each global slot.
 	GlobalNames []Atom
-	// GlobalMap is the globals defined by name rather than by slot.
+	// GlobalMap is the globals defined by name rather than by slot. Read one
+	// with LookupGlobal, since it may name a closure cell too.
 	GlobalMap map[Atom]Value
 	// GlobalObj is the optional globalThis object backed by the global scope
 	// when DefineGlobalThis is enabled; NoID when unset.

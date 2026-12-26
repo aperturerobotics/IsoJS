@@ -869,7 +869,7 @@ func (v *Vm) AppendProgram(vp *Program) *FuncProto {
 				op.A += protoBase
 			case OpTemplate:
 				op.A += tplBase
-			case OpGetGlobal, OpSetGlobal, OpTypeofGlobal:
+			case OpGetGlobal, OpSetGlobal, OpDeclareGlobal, OpBindGlobal, OpTypeofGlobal:
 				if int(op.A) < len(globalRemap) {
 					op.A = globalRemap[op.A]
 				}

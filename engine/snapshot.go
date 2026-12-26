@@ -25,10 +25,18 @@ func (s *Session) RestoreSnapshot(data []byte) error {
 	clear(s.loader.loaded)
 	clear(s.loader.namespaces)
 
-	// Resync session vars map from restored GlobalMap.
-	s.vars = make(map[string]vm.Value, len(s.vm.GlobalMap))
-	for a, val := range s.vm.GlobalMap {
-		s.vars[s.vm.Atoms.Text(a)] = val
+	// Resync the names from the restored globals. A globalThis holds the
+	// program's vars as enumerable properties.
+	clear(s.vars)
+	for a := range s.vm.GlobalMap {
+		s.vars[s.vm.Atoms.Text(a)] = struct{}{}
+	}
+	if s.vm.GlobalObj != vm.NoID {
+		for _, p := range s.vm.Heap.Get(s.vm.GlobalObj).Props.List {
+			if p.Flags&vm.PropEnumerable != 0 && !s.vm.Atoms.IsSymbol(p.Key) {
+				s.vars[s.vm.Atoms.Text(p.Key)] = struct{}{}
+			}
+		}
 	}
 	return nil
 }

@@ -986,9 +986,11 @@ func (v *Vm) runFrames(resumable bool) bool {
 			v.Stack = v.Stack[:n]
 			continue
 		case OpGetGlobal:
+			// A value's kind is below KindUninit; a slot bound to a cell goes to
+			// readGlobal.
 			if v.GlobalObj == NoID {
 				val := v.Globals[op.A]
-				if val.Kind != KindUninit {
+				if val.Kind < KindUninit {
 					v.Stack = append(v.Stack, val)
 					continue
 				}
@@ -1939,12 +1941,16 @@ func (v *Vm) execOp(f *Frame, op *Op, resumable bool) execStatus {
 		}
 		v.push(val)
 	case OpSetGlobal:
-		v.Globals[op.A] = v.top()
-		if int(op.A) < len(v.GlobalNames) {
-			v.GlobalMap[v.GlobalNames[op.A]] = v.top()
-			if v.GlobalObj != NoID {
-				v.Define(v.GlobalObj, v.GlobalNames[op.A], v.top())
-			}
+		// The value stays on the stack while a setter may run.
+		if err := v.writeGlobal(int(op.A), v.top()); err != nil {
+			return v.throwOp(v.ErrorValue(err))
+		}
+		v.pop()
+	case OpDeclareGlobal:
+		v.declareGlobal(int(op.A))
+	case OpBindGlobal:
+		if !f.Func.Abandoned {
+			v.bindGlobal(int(op.A), f.Base+2+int(op.B), BindingKind(op.Flags))
 		}
 	case OpGetUpval:
 		v.push(v.Cells[f.Upvals[op.A]])

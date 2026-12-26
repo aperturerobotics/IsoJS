@@ -194,7 +194,7 @@ func (m *marker) val(x Value) {
 		}
 	case KindStr:
 		m.str(x.Str())
-	case kindCell:
+	case kindCell, kindBinding:
 		m.cell(x.ref)
 	}
 }

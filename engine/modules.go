@@ -118,7 +118,7 @@ func cannotImport(specifier string) string {
 
 // globalValue returns the global named name; undefined counts as none.
 func globalValue(v *vm.Vm, name string) (vm.Value, bool) {
-	val, ok := v.GlobalMap[v.Atoms.Intern(name)]
+	val, ok := v.LookupGlobal(v.Atoms.Intern(name))
 	if !ok || val.Kind == vm.KindUndef {
 		return vm.UndefValue(), false
 	}

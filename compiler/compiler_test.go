@@ -1667,10 +1667,37 @@ func TestThisPropShape(t *testing.T) {
 	requireOps(t, g, "bare and computed this", OpThis)
 }
 
+// TestPublishKeepsLocals checks that a published variable no closure captured
+// keeps the forms for a plain local until the program ends, and that a var the
+// session holds already is read and written as its global.
+func TestPublishKeepsLocals(t *testing.T) {
+	src := "let sum = 0; for (let i = 0; i < 9; i++) sum += i; const f = () => 1; sum"
+	compileTurn := func(src string, opt Options) *FuncProto {
+		prog, err := CompileWith(src, NewStrings(), opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return prog.Protos[0]
+	}
+	entry := compileTurn(src, Options{Publish: []string{"sum", "f"}})
+	requireOps(t, entry, "published local", OpBindGlobal)
+	for _, code := range []OpCode{OpNewCell, OpGetCell, OpSetCell, OpSetGlobal} {
+		if hasOp(entry, code) {
+			t.Errorf("a published local uses op %d: %+v", code, entry.Code)
+		}
+	}
+
+	entry = compileTurn("var x = 1; x++", Options{Publish: []string{"x"}, GlobalVar: func(string) bool { return true }})
+	requireOps(t, entry, "session var", OpDeclareGlobal, OpGetGlobal, OpSetGlobal)
+	if hasOp(entry, OpBindGlobal) || hasOp(entry, OpIncLocal) {
+		t.Errorf("a session var has a local: %+v", entry.Code)
+	}
+}
+
 func TestDataOperandHelpers(t *testing.T) {
 	single := []OpCode{OpConst, OpGetLocal, OpGetLocalChk, OpSetLocal, OpTeeLocal, OpLocalStore,
 		OpGetCell, OpGetCellChk, OpSetCell, OpGetUpval, OpGetUpvalChk, OpSetUpval,
-		OpGetGlobal, OpTypeofGlobal, OpClosure, OpGetProp, OpSetProp, OpDelProp,
+		OpGetGlobal, OpTypeofGlobal, OpSetGlobal, OpDeclareGlobal, OpClosure, OpGetProp, OpSetProp, OpDelProp,
 		OpCall, OpNew, OpNewArray, OpTemplate, OpRegExp}
 	for _, code := range single {
 		op := Op{Code: code, A: 11, B: 22, C: 33}

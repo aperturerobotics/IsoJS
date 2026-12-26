@@ -63,6 +63,10 @@ type FuncProto struct {
 	// IsEntry marks the top-level body of the program or of a module, whose
 	// stack line has no name.
 	IsEntry bool
+	// Abandoned marks the entry of a turn whose Eval call has returned. Code
+	// of it still waiting then may finish in a later turn, whose variables its
+	// OpBindGlobal must not replace.
+	Abandoned bool
 	// Implicit marks a prototype a stack leaves out: a synthesized one, such
 	// as a default class constructor, or one compiled from an internal prelude.
 	Implicit bool

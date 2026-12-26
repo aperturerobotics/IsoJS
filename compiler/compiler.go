@@ -21,6 +21,17 @@ type Options struct {
 	// Standard compiles the class syntax psychoscript refuses: private
 	// members and static blocks.
 	Standard bool
+	// Session compiles for a session whose earlier programs may have bound the
+	// globals source names: assigning to one is decided when it runs rather
+	// than refused.
+	Session bool
+	// Publish lists the top-level bindings the program gives the session as
+	// it ends, each as a global that shares the binding with the program's
+	// closures. A name GlobalVar reports is one already.
+	Publish []string
+	// GlobalVar reports whether a top-level var or function name is a global of
+	// the session rather than a binding of the program's own. Nil means none is.
+	GlobalVar func(name string) bool
 	// internal gives a prelude its intrinsics; see CompileInternal.
 	internal bool
 }
@@ -179,7 +190,7 @@ func compile(source string, atoms *Strings, opt Options, cancel *cancelCheck) (*
 
 	// Run semantic scope, capture, and constant-folding analysis.
 	// A repeated private name comes after the parser's semantic errors too.
-	sem, err := analyzeProgram(ast, opt.Standard, cancel)
+	sem, err := analyzeProgram(ast, opt, cancel)
 	if err != nil && err == ast.PrivateDup && p.semanticErr != nil {
 		return nil, p.semanticErr
 	}
@@ -221,6 +232,8 @@ const (
 	storeLocal storageKind = iota
 	storeCell
 	storeUpval
+	// storeGlobal is a global slot, which every function reads by name.
+	storeGlobal
 )
 
 type symStore struct {
@@ -1128,6 +1141,9 @@ func (c *bytecodeCompiler) allocSym(sid symID) symStore {
 		return st
 	}
 	sym := &c.sem.symbols[sid]
+	if sym.global {
+		return symStore{kind: storeGlobal, index: c.globalIdx(sym.name)}
+	}
 	slot := c.newLocal()
 	kind := storeLocal
 	if sym.captured {
@@ -1157,8 +1173,13 @@ func (c *bytecodeCompiler) resolveStoreAt(fnIdx int, sid symID) symStore {
 		return st
 	}
 
-	// A symbol owned by this function gets a local slot, or a cell when closures capture it.
+	// A global needs no slot in any frame.
 	sym := &c.sem.symbols[sid]
+	if sym.global {
+		return symStore{kind: storeGlobal, index: c.globalIdx(sym.name)}
+	}
+
+	// A symbol owned by this function gets a local slot, or a cell when closures capture it.
 	if sym.fnScope == f.fnScope {
 		slot := f.nlocals
 		f.nlocals++
@@ -1225,6 +1246,8 @@ func (c *bytecodeCompiler) emitGetSym(sid symID) {
 		} else {
 			c.emit(Op{Code: OpGetUpval, A: st.index})
 		}
+	case storeGlobal:
+		c.emit(Op{Code: OpGetGlobal, A: st.index})
 	}
 }
 
@@ -1282,6 +1305,8 @@ func (c *bytecodeCompiler) emitSetSym(sid symID, isInit bool) {
 		c.markInit(sid, st, isInit)
 	case storeUpval:
 		c.emit(Op{Code: OpSetUpval, A: st.index})
+	case storeGlobal:
+		c.emit(Op{Code: OpSetGlobal, A: st.index})
 	}
 }
 
@@ -1289,11 +1314,38 @@ func (c *bytecodeCompiler) initHoistedVars(fnScope int) {
 	// Pre-allocate locals/cells for hoisted var and function declarations in fnScope.
 	for _, id := range c.sem.hoistedVars[fnScope] {
 		st := c.allocSym(id)
-		if st.kind == storeCell {
+		switch st.kind {
+		case storeCell:
 			c.emit(Op{Code: OpUndef})
 			c.emit(Op{Code: OpNewCell})
 			c.emit(Op{Code: OpSetLocal, A: st.index})
+		case storeGlobal:
+			c.emit(Op{Code: OpDeclareGlobal, A: st.index})
 		}
+	}
+}
+
+// emitPublish gives the session the program's Options.Publish bindings. Only
+// closures may still use a binding then, and one they captured is a cell
+// already, so the others keep their faster local slots until here.
+func (c *bytecodeCompiler) emitPublish() {
+	// Read the root scope, which is the first one the analyzer pushed.
+	root := c.sem.scopes[0].bindings
+	for _, name := range c.Publish {
+		sid, ok := root[name]
+		if !ok || c.sem.symbols[sid].global {
+			continue
+		}
+
+		// Name the binding's slot and how later programs may use it.
+		kind := GlobalLet
+		switch c.sem.symbols[sid].kind {
+		case VarKindConst:
+			kind = GlobalConst
+		case VarKindVar:
+			kind = GlobalVar
+		}
+		c.emit(Op{Code: OpBindGlobal, A: c.globalIdx(name), B: c.resolveStore(sid).index, Flags: kind})
 	}
 }
 
@@ -1378,6 +1430,7 @@ func (c *bytecodeCompiler) compileProgram(prog *ProgramAST) *CompileError {
 	}
 
 	// Return undefined from the program body and close its function state.
+	c.emitPublish()
 	c.emit(Op{Code: OpUndef})
 	c.emit(Op{Code: OpReturn})
 	c.fns = c.fns[:len(c.fns)-1]
@@ -1846,6 +1899,7 @@ func (c *bytecodeCompiler) compileProgramBody(stmts []Stmt) *CompileError {
 	if err := c.compileExpr(es.Expr); err != nil {
 		return err
 	}
+	c.emitPublish()
 	c.emit(Op{Code: OpReturn})
 	return nil
 }
@@ -3736,6 +3790,11 @@ func (c *bytecodeCompiler) assignPatternTarget(target Expr) *CompileError {
 	return c.assignTarget(target)
 }
 
+// constGlobal reports whether name is a global no session can assign to.
+func constGlobal(name string) bool {
+	return name == "undefined" || name == "NaN" || name == "Infinity"
+}
+
 func (c *bytecodeCompiler) assignTargetAt(target Expr) *CompileError {
 	// Assign value on top of stack to target, leaving the assigned value on the stack.
 	if err := CheckAssignment(target); err != nil {
@@ -3746,6 +3805,8 @@ func (c *bytecodeCompiler) assignTargetAt(target Expr) *CompileError {
 		c.emit(Op{Code: OpDup})
 		if sid, ok := c.sem.identSym[t]; ok {
 			c.emitSetSym(sid, false)
+		} else if c.Session && !constGlobal(t.Name) {
+			c.emit(Op{Code: OpSetGlobal, A: c.globalIdx(t.Name)})
 		} else {
 			// Globals are constants, as in psychoscript: reading the name
 			// throws for an unknown identifier, and a known one refuses

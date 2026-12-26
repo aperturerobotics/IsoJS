@@ -14,7 +14,7 @@ import (
 // it ends before the compile does.
 func loadSource(ctx context.Context, v *vm.Vm, source string, opt compiler.Options) (vm.Value, *compiler.CompileError, error) {
 	// Compile for the kind of session v is.
-	opt.Standard = v.GlobalObj != vm.NoID
+	opt.Standard, opt.Session = v.GlobalObj != vm.NoID, true
 	atoms := compiler.NewStrings()
 	prog, cerr := compiler.CompileContext(ctx, source, atoms, opt)
 	if cerr != nil && cerr.Err != nil {

@@ -445,10 +445,8 @@ func (v *Vm) Global(name string, val Value) {
 
 // GetGlobal returns the global binding name, or undefined if it is not defined.
 func (v *Vm) GetGlobal(name string) Value {
-	if val, ok := v.GlobalMap[v.Atoms.Intern(name)]; ok {
-		return val
-	}
-	return UndefValue()
+	val, _ := v.LookupGlobal(v.Atoms.Intern(name))
+	return val
 }
 
 // IterResult allocates an iterator result object { value, done }.

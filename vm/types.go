@@ -155,10 +155,20 @@ const (
 	// Value.ref. Only a frame's local slot for a captured variable holds
 	// one, where the collector's mark finds it; no program sees it.
 	kindCell
+	// kindBinding names, in the same way, the closure cell of a variable that
+	// OpBindGlobal made a global, and holds its BindingKind in Value.Num. Only
+	// Vm.Globals and Vm.GlobalMap hold one, for readGlobal and LookupGlobal to
+	// read through.
+	kindBinding
 )
 
 // cellValue constructs the local slot Value that names closure cell idx.
 func cellValue(idx uint32) Value { return Value{Kind: kindCell, ref: idx} }
+
+// bindingValue constructs the global Value that names closure cell idx.
+func bindingValue(idx uint32, kind BindingKind) Value {
+	return Value{Kind: kindBinding, ref: idx, Num: float64(kind)}
+}
 
 // UndefValue returns the undefined value.
 func UndefValue() Value { return Value{Kind: KindUndef} }

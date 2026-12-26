@@ -92,8 +92,14 @@ const (
 	OpGetLocalChk
 	// OpGetGlobal pushes global slot A.
 	OpGetGlobal
-	// OpSetGlobal stores the top into global slot A, keeping it, and mirrors it into the global name map.
+	// OpSetGlobal pops the value into global slot A, throwing a ReferenceError
+	// for an unbound name and a TypeError for a constant.
 	OpSetGlobal
+	// OpDeclareGlobal declares global slot A as a var; see declareGlobal.
+	OpDeclareGlobal
+	// OpBindGlobal binds global slot A to local slot B, with the BindingKind
+	// in Flags; see bindGlobal.
+	OpBindGlobal
 	// OpGetUpval pushes upvalue A, then undefined with LoadThisUndef in
 	// Flags.
 	OpGetUpval

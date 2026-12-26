@@ -1,9 +1,13 @@
 package vm
 
-// readGlobal returns the value of global slot i: globalThis's own property of
-// the slot's name when the VM has a globalThis that holds one, and otherwise
-// the slot, which is uninitialized for an unbound name. A getter may throw.
+// readGlobal returns the value of global slot i: the variable the slot is
+// bound to, then globalThis's own property of the slot's name when the VM has
+// a globalThis that holds one, and otherwise the slot, which is uninitialized
+// for an unbound name. A getter may throw.
 func (v *Vm) readGlobal(i int) (Value, error) {
+	if b := v.Globals[i]; b.Kind == kindBinding {
+		return v.Cells[b.ref], nil
+	}
 	if v.GlobalObj != NoID && i < len(v.GlobalNames) {
 		if p := v.globalProp(i); p != nil {
 			return p.Value, nil
@@ -13,6 +17,103 @@ func (v *Vm) readGlobal(i int) (Value, error) {
 		}
 	}
 	return v.Globals[i], nil
+}
+
+// writeGlobal assigns val to global slot i, looking it up as readGlobal does.
+// A global that is neither a program's variable nor a property of globalThis is
+// a constant, as in psychoscript. A setter may throw.
+func (v *Vm) writeGlobal(i int, val Value) error {
+	// Write the variable's cell, which its closures share.
+	key := v.GlobalNames[i]
+	if b := v.Globals[i]; b.Kind == kindBinding {
+		if BindingKind(b.Num) == BindingConst {
+			return v.Throw(v.constError(key))
+		}
+		v.Cells[b.ref] = val
+		return nil
+	}
+
+	// Write globalThis's property. A plain one takes any value, including one
+	// that refers back to globalThis, as the variable it stands for does.
+	if v.GlobalObj != NoID {
+		if p := v.globalProp(i); p != nil && p.Flags&PropWritable != 0 {
+			v.defineOwn(v.GlobalObj, key, val, p.Flags)
+			return nil
+		}
+		if v.HasOwn(v.GlobalObj, key) {
+			return v.SetProp(v.GlobalObj, key, val)
+		}
+	}
+
+	// Refuse any other name.
+	if v.Globals[i].Kind == KindUninit {
+		return v.Throw(v.ReferenceError("Unknown identifier '" + v.Atoms.Text(key) + "'."))
+	}
+	return v.Throw(v.constError(key))
+}
+
+// constError returns the TypeError for assigning to constant name.
+func (v *Vm) constError(name Atom) Value {
+	return v.TypeError("Cannot assign to constant '" + v.Atoms.Text(name) + "'.")
+}
+
+// declareGlobal declares global slot i as a var or function that is a property
+// of globalThis, undefined unless there is one. It takes the place of a let or
+// const of the name, which a session may declare again. Without a globalThis
+// the slot is already bound to the earlier var that the program shares.
+func (v *Vm) declareGlobal(i int) {
+	if v.GlobalObj == NoID {
+		return
+	}
+	key := v.GlobalNames[i]
+	if v.Globals[i].Kind == kindBinding {
+		delete(v.GlobalMap, key)
+		v.Globals[i] = UninitValue()
+	}
+	if !v.HasOwn(v.GlobalObj, key) {
+		v.Define(v.GlobalObj, key, UndefValue())
+	}
+}
+
+// bindGlobal binds global slot i and its name to the variable at stack index
+// at, replacing what the name was bound to. The variable's closures share its
+// cell with every program that reads the global; one that none captured gets a
+// cell now, since the program is done with its local slot.
+func (v *Vm) bindGlobal(i, at int, kind BindingKind) {
+	cell := v.Stack[at]
+	if cell.Kind != kindCell {
+		idx := v.newCell()
+		v.Cells[idx] = cell
+		cell = cellValue(idx)
+	}
+	b := bindingValue(cell.ref, kind)
+	v.Globals[i], v.GlobalMap[v.GlobalNames[i]] = b, b
+}
+
+// LookupGlobal returns the global name as programs read it, and whether it is
+// bound: the variable a program bound it to, the value a host defined, or a
+// data property that globalThis alone holds.
+func (v *Vm) LookupGlobal(name Atom) (Value, bool) {
+	if val, ok := v.GlobalMap[name]; ok {
+		if val.Kind == kindBinding {
+			val = v.Cells[val.ref]
+		}
+		return val, true
+	}
+	if v.GlobalObj != NoID {
+		if p, ok := v.Heap.Get(v.GlobalObj).Props.Get(name); ok && isCachableData(p) {
+			return p.Value, true
+		}
+	}
+	return UndefValue(), false
+}
+
+// IsGlobalVar reports whether a program's var or function of name is a global
+// already: any is a property of globalThis when there is one, and otherwise one
+// that an earlier program bound is shared.
+func (v *Vm) IsGlobalVar(name Atom) bool {
+	b := v.GlobalMap[name]
+	return v.GlobalObj != NoID || b.Kind == kindBinding && BindingKind(b.Num) == BindingVar
 }
 
 // globalProp returns globalThis's own data property of global slot i's name,

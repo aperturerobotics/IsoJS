@@ -57,8 +57,11 @@ type symbol struct {
 	// in the catch body may share.
 	simpleCatch bool
 	captured    bool
-	mutated     bool
-	tdz         bool
+	// global marks a top-level var or function that is a global of the
+	// session; see Options.GlobalVar.
+	global  bool
+	mutated bool
+	tdz     bool
 	// keepCheck keeps every read's TDZ check after the declaration compiles:
 	// a switch case can jump past a declaration in its scope.
 	keepCheck bool
@@ -196,8 +199,9 @@ type semanticInfo struct {
 }
 
 // analyzeProgram resolves scopes, captures, constant folding, and mutation info for prog.
-// standard resolves private names, which psychoscript refuses.
-func analyzeProgram(prog *ProgramAST, standard bool, cancel *cancelCheck) (*semanticInfo, *CompileError) {
+// opt.Standard resolves private names, which psychoscript refuses, and
+// opt.GlobalVar picks the top-level vars and functions that are globals.
+func analyzeProgram(prog *ProgramAST, opt Options, cancel *cancelCheck) (*semanticInfo, *CompileError) {
 	// Create root program scope and run two-pass declaration + reference analysis.
 	a := &analyzer{
 		info: &semanticInfo{
@@ -213,7 +217,7 @@ func analyzeProgram(prog *ProgramAST, standard bool, cancel *cancelCheck) (*sema
 		annexSym:     make(map[*FuncDecl]symID),
 		ts:           prog.TypeScript,
 		esm:          prog.ESM,
-		standard:     standard,
+		standard:     opt.Standard,
 		cancel:       cancel,
 	}
 
@@ -262,8 +266,23 @@ func analyzeProgram(prog *ProgramAST, standard bool, cancel *cancelCheck) (*sema
 	if prog.PrivateDup != nil {
 		return nil, prog.PrivateDup
 	}
+	a.info.markGlobalVars(opt.GlobalVar)
 	a.info.indexHoistedVars(cancel)
 	return a.info, nil
+}
+
+// markGlobalVars makes the top-level vars and functions isGlobal reports
+// globals. Code may change a global at any time, as it may a captured variable,
+// so neither gets the faster forms for a plain local.
+func (s *semanticInfo) markGlobalVars(isGlobal func(name string) bool) {
+	if isGlobal == nil {
+		return
+	}
+	for name, sid := range s.scopes[0].bindings {
+		if sym := &s.symbols[sid]; sym.kind == VarKindVar && isGlobal(name) {
+			sym.global, sym.captured = true, true
+		}
+	}
 }
 
 // indexHoistedVars lists the var and function bindings of each function scope,

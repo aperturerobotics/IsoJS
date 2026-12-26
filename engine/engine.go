@@ -145,44 +145,23 @@ func wrapREPLSource(ctx context.Context, trimmed string, declared []string) (str
 
 // wrapREPLStatements is wrapREPLSource for a turn of statements.
 func wrapREPLStatements(ctx context.Context, trimmed string, declared []string) (string, error) {
-	// Start from the source and look for a trailing expression to capture.
-	body := trimmed
-	hasResult := false
-
-	// If the final top-level semicolon-separated segment is an expression,
-	// capture its value into __repl_result so multi-statement REPL lines print it.
+	// Capture the value of a trailing expression, so multi-statement REPL lines
+	// print it.
 	head, tail, ok, err := splitTrailingExpr(ctx, trimmed)
 	if err != nil {
 		return "", err
 	}
-	if ok {
-		body = head + "\nconst __repl_result = (" + tail + "\n);"
-		hasResult = true
-	}
-	if len(declared) == 0 {
-		if hasResult {
-			return body + "\nreturn __repl_result;\n", nil
-		}
+	if !ok {
 		return trimmed, nil
 	}
+	if len(declared) == 0 {
+		return head + "\nconst __repl_result = (" + tail + "\n);\nreturn __repl_result;\n", nil
+	}
 
-	// Return an object literal holding the declared names and the captured result.
-	var b strings.Builder
-	b.WriteString(body)
-	b.WriteString("\nreturn { ")
-	for i, name := range declared {
-		if i > 0 {
-			b.WriteString(", ")
-		}
-		b.WriteString(name)
-		b.WriteString(": ")
-		b.WriteString(name)
-	}
-	if hasResult {
-		b.WriteString(", __repl_result: __repl_result")
-	}
-	b.WriteString(" };\n")
-	return b.String(), nil
+	// A turn that binds names gives its value inside an object, so a promise is
+	// the value itself. It stays the program's last expression, which the
+	// compiler evaluates before it publishes the names.
+	return head + "\n;({ __repl_result: (" + tail + "\n) });\n", nil
 }
 
 // splitTrailingExpr splits src into (prefix, lastExpr, true) when the last

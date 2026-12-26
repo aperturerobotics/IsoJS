@@ -64,7 +64,7 @@ func NewSessionWithConfig(cfg SessionConfig) *Session {
 		vm:             v,
 		stdout:         cfg.Stdout,
 		stderr:         cfg.Stderr,
-		vars:           make(map[string]vm.Value),
+		vars:           make(map[string]struct{}),
 		settleCh:       make(chan asyncSettlement, 64),
 		pendingAsync:   make(map[vm.Id]struct{}),
 		natives:        make(map[string]vm.NativeFn),
@@ -82,12 +82,9 @@ func NewSessionWithConfig(cfg SessionConfig) *Session {
 	return s
 }
 
-// roots passes the collector the session's top-level variables and each
-// promise an async native has not settled yet.
+// roots passes the collector each promise an async native has not settled yet
+// and the modules' exports. The VM's globals hold the top-level variables.
 func (s *Session) roots(visit func(vm.Value)) {
-	for _, val := range s.vars {
-		visit(val)
-	}
 	for p := range s.pendingAsync {
 		visit(vm.ObjValue(p))
 	}
@@ -287,6 +284,13 @@ func (s *Session) ExecuteProgram(ctx context.Context, source string) (vm.Value, 
 }
 
 // EvalContext is the context-aware equivalent of Eval for persistent REPL turns.
+//
+// A turn that ends within the call leaves its top-level variables to the session:
+// later programs and the turn's own closures share each one, and only a const
+// refuses an assignment. A turn may declare a name again, which gives later
+// programs a new variable, except that a var or function shares the variable of
+// an earlier one. With DefineGlobalThis a var or function is a property of
+// globalThis from the start of its turn.
 func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, error) {
 	// Default the context and ignore empty source.
 	if ctx == nil {
@@ -307,12 +311,16 @@ func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, err
 	if err != nil {
 		return vm.UndefValue(), err
 	}
-	entry, cerr, err := loadSource(ctx, s.vm, wrapped, compiler.Options{})
+	opt := compiler.Options{
+		Publish:   declared,
+		GlobalVar: func(name string) bool { return s.vm.IsGlobalVar(s.vm.Atoms.Intern(name)) },
+	}
+	entry, cerr, err := loadSource(ctx, s.vm, wrapped, opt)
 	if cerr != nil && isExpr {
 		if wrapped, err = wrapREPLStatements(ctx, trimmed, declared); err != nil {
 			return vm.UndefValue(), err
 		}
-		entry, cerr, err = loadSource(ctx, s.vm, wrapped, compiler.Options{})
+		entry, cerr, err = loadSource(ctx, s.vm, wrapped, opt)
 	}
 	if cerr != nil {
 		return vm.UndefValue(), &JSError{Name: "SyntaxError", Message: cerr.Message}
@@ -356,25 +364,23 @@ func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, err
 	// across a call into the VM, and RunJobsUntil roots it, so the run may
 	// collect.
 	var val vm.Value
+	proto := s.vm.Heap.Get(entry.Obj()).Closure().Proto
 	s.vm.HostSafe(func() { val, err = s.runEntry(ctx, entry) })
+	proto.Abandoned = true
 	if err != nil {
 		return vm.UndefValue(), s.runError(ctx, loads, err)
 	}
 
-	// Copy declared names out of the captured scope into globals and return the
-	// captured result.
+	// Note the names the program bound, which are none of its own if it
+	// returned early, then take the result out of its wrapper.
+	for _, name := range declared {
+		if _, ok := s.vm.LookupGlobal(s.vm.Atoms.Intern(name)); ok {
+			s.vars[name] = struct{}{}
+		}
+	}
 	if len(declared) > 0 && val.Kind == vm.KindObj {
-		captureObj := s.vm.Heap.Get(val.Obj())
-		if captureObj.Kind == vm.ObjOrdinary {
-			for _, name := range declared {
-				if p, ok := captureObj.Props.Get(s.vm.Atoms.Intern(name)); ok {
-					s.SetGlobal(name, p.Value)
-				}
-			}
-			if p, ok := captureObj.Props.Get(s.vm.Atoms.Intern("__repl_result")); ok {
-				return p.Value, nil
-			}
-			return vm.UndefValue(), nil
+		if p, ok := s.vm.Heap.Get(val.Obj()).Props.Get(s.vm.Atoms.Intern("__repl_result")); ok {
+			return p.Value, nil
 		}
 	}
 	return val, nil

@@ -449,6 +449,16 @@ const (
 	OpGetGlobal
 	// OpTypeofGlobal pushes the typeof of global slot A, without failing for an unbound name.
 	OpTypeofGlobal
+	// OpSetGlobal pops the value into global slot A, throwing as a read does for
+	// an unbound name and a TypeError for a constant.
+	OpSetGlobal
+	// OpDeclareGlobal declares global slot A as a var: undefined unless it is
+	// bound already.
+	OpDeclareGlobal
+	// OpBindGlobal binds global slot A to the variable in local slot B, sharing
+	// its cell when closures captured it. Flags holds GlobalLet, GlobalConst or
+	// GlobalVar.
+	OpBindGlobal
 
 	// Properties and elements
 
@@ -909,6 +919,16 @@ func NewIc(n int) Ic {
 	return Ic{Slots: make([]uint32, n)}
 }
 
+// Flags of OpBindGlobal, which say how the program declared the variable.
+const (
+	// GlobalLet is a let or class.
+	GlobalLet uint8 = iota
+	// GlobalConst is a const.
+	GlobalConst
+	// GlobalVar is a var or function.
+	GlobalVar
+)
+
 // AssignICSlots assigns sequential inline-cache slot indices to property-access instructions
 // in code and returns the total number of slots allocated.
 func AssignICSlots(code []Op) uint32 {
@@ -1043,7 +1063,7 @@ func DataOperand(op Op) (uint32, bool) {
 	switch op.Code {
 	case OpConst, OpArithK, OpGetLocal, OpGetLocalChk, OpSetLocal, OpTeeLocal, OpLocalStore,
 		OpGetCell, OpGetCellChk, OpSetCell, OpGetUpval, OpGetUpvalChk, OpSetUpval,
-		OpGetGlobal, OpTypeofGlobal, OpClosure, OpGetProp, OpSetProp, OpDelProp,
+		OpGetGlobal, OpTypeofGlobal, OpSetGlobal, OpDeclareGlobal, OpClosure, OpGetProp, OpSetProp, OpDelProp,
 		OpCall, OpNew, OpNewArray, OpTemplate, OpRegExp:
 		return op.A, true
 	default:
@@ -1056,7 +1076,7 @@ func DataOperands(op Op) []uint32 {
 	switch op.Code {
 	case OpGetLocal2, OpGetPropLocal, OpArithLocals, OpForLoopLt, OpForLoopLe,
 		OpAddLocal, OpAddLocalI, OpSubLocalI, OpArithLocalL, OpArithLocalR, OpArithSetLocal,
-		OpConstArithLocal, OpGetElemConcat:
+		OpConstArithLocal, OpGetElemConcat, OpBindGlobal:
 		return []uint32{op.A, op.B}
 	case OpAddMulLocals, OpSubMulLocals, OpMulAddLocals, OpMulSubLocals, OpDot2Locals:
 		return []uint32{op.A, op.B, op.C}

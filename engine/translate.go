@@ -220,6 +220,8 @@ func translateOp(op compiler.Op, mapAtom func(compiler.Atom) vm.Atom) (vm.Op, er
 		compiler.OpThrowType, compiler.OpThrowRange, compiler.OpThrowReference,
 		compiler.OpThrowSyntax, compiler.OpThrowUnsupported, compiler.OpThrowConst:
 		out.A = uint32(mapAtom(compiler.Atom(op.A)))
+	case compiler.OpBindGlobal:
+		out.Flags = uint8(bindingKinds[op.Flags])
 	case compiler.OpGetPropLocal, compiler.OpTeeGetProp, compiler.OpGetLocalChk, compiler.OpGetCellChk, compiler.OpGetUpvalChk:
 		out.B = uint32(mapAtom(compiler.Atom(op.B)))
 	case compiler.OpJumpIfFalseLtLocal, compiler.OpJumpIfFalseLeLocal:
@@ -245,6 +247,13 @@ func translateOp(op compiler.Op, mapAtom func(compiler.Atom) vm.Atom) (vm.Op, er
 		}
 	}
 	return out, nil
+}
+
+// bindingKinds maps the compiler's flags of OpBindGlobal to the VM's.
+var bindingKinds = map[uint8]vm.BindingKind{
+	compiler.GlobalLet:   vm.BindingLet,
+	compiler.GlobalConst: vm.BindingConst,
+	compiler.GlobalVar:   vm.BindingVar,
 }
 
 var opCodeTable = map[compiler.OpCode]vm.OpCode{
@@ -279,6 +288,9 @@ var opCodeTable = map[compiler.OpCode]vm.OpCode{
 	compiler.OpSetUpval:             vm.OpSetUpvalPop,
 	compiler.OpGetGlobal:            vm.OpGetGlobal,
 	compiler.OpTypeofGlobal:         vm.OpTypeofGlobal,
+	compiler.OpSetGlobal:            vm.OpSetGlobal,
+	compiler.OpDeclareGlobal:        vm.OpDeclareGlobal,
+	compiler.OpBindGlobal:           vm.OpBindGlobal,
 	compiler.OpAdd:                  vm.OpAdd,
 	compiler.OpSub:                  vm.OpSub,
 	compiler.OpMul:                  vm.OpMul,

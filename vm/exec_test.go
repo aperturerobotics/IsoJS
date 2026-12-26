@@ -87,21 +87,25 @@ func TestLocalsGlobalsAndCells(t *testing.T) {
 	}
 	mustThrow(t, v, exec(v, []Op{{Code: OpUninit}, {Code: OpSetLocal, A: 0}, {Code: OpGetLocalChk, A: 0}}, 1), v.Realm.ReferenceErrorProto)
 
-	// Globals: a binding defined before loading, an undefined one, and a write.
+	// Globals: a binding defined before loading, an undefined one, a variable
+	// bound to a name and a write to it, which the host sees.
 	v.Global("answer", NumValue(41))
 	p := program([]Op{
+		{Code: OpUndef},
+		{Code: OpSetLocal, A: 0},
+		{Code: OpBindGlobal, A: 1, B: 0, Flags: uint8(BindingLet)},
 		{Code: OpGetGlobal, A: 0},
 		{Code: OpInc},
 		{Code: OpSetGlobal, A: 1},
 		{Code: OpTypeofGlobal, A: 2},
 		{Code: OpReturn},
-	}, 0)
+	}, 1)
 	p.Globals = []Atom{v.Atoms.Intern("answer"), v.Atoms.Intern("result"), v.Atoms.Intern("missing")}
 	if got := text(t, v, mustOk(t, v, runProgram(v, p))); got != "undefined" {
 		t.Fatalf("typeof missing global = %q", got)
 	}
-	if v.GetGlobal("result").Num != 42 || v.Globals[1].Num != 42 {
-		t.Fatal("OpSetGlobal must update the slot and the global map")
+	if got, err := v.readGlobal(1); err != nil || got.Num != 42 || v.GetGlobal("result").Num != 42 {
+		t.Fatal("OpSetGlobal must update what the slot and the name read")
 	}
 	if v.GetGlobal("nope").Kind != KindUndef {
 		t.Fatal("unknown globals read as undefined")
@@ -110,6 +114,9 @@ func TestLocalsGlobalsAndCells(t *testing.T) {
 	if v.Globals[1].Num != 7 {
 		t.Fatal("Global must update a loaded program's slot")
 	}
+	p = program([]Op{{Code: OpUndef}, {Code: OpSetGlobal, A: 0}, {Code: OpUndef}, {Code: OpReturn}}, 0)
+	p.Globals = []Atom{v.Atoms.Intern("answer")}
+	mustThrow(t, v, runProgram(v, p), v.Realm.TypeErrorProto)
 	p = program([]Op{{Code: OpGetGlobal, A: 0}, {Code: OpReturn}}, 0)
 	p.Globals = []Atom{v.Atoms.Intern("ghost")}
 	e := mustThrow(t, v, runProgram(v, p), v.Realm.ReferenceErrorProto)

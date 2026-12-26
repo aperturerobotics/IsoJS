@@ -18,7 +18,7 @@ var snapshotMagic = [8]byte{'I', 'S', 'O', 'J', 'S', 'N', 'A', 'P'}
 
 // snapshotVersion is the header layout: magic, this version, a uint16 length
 // and the writing build's identity, then the gob encoded vmSnapshot.
-const snapshotVersion uint32 = 13
+const snapshotVersion uint32 = 14
 
 // isojsModule is the module whose build a snapshot is bound to.
 const isojsModule = "github.com/aperturerobotics/isojs"
@@ -76,6 +76,8 @@ type snapValue struct {
 	Obj Id
 	// Sym is the payload of a symbol.
 	Sym uint32
+	// Cell is the payload of a global bound to a closure cell.
+	Cell uint32
 }
 
 type snapProp struct {
@@ -272,6 +274,8 @@ type snapProto struct {
 	IsEntry bool
 	// Implicit is FuncProto.Implicit.
 	Implicit bool
+	// Abandoned is FuncProto.Abandoned.
+	Abandoned bool
 }
 
 type vmSnapshot struct {
@@ -320,6 +324,8 @@ func encodeSnapVal(val Value) snapValue {
 		sv.Obj = val.Obj()
 	case KindSym:
 		sv.Sym = val.Sym()
+	case kindBinding:
+		sv.Cell = val.ref
 	}
 	return sv
 }
@@ -334,6 +340,8 @@ func decodeSnapVal(sv snapValue) Value {
 		val.ref = uint32(sv.Obj)
 	case KindSym:
 		val.ref = sv.Sym
+	case kindBinding:
+		val.ref = sv.Cell
 	}
 	return val
 }
@@ -466,6 +474,7 @@ func (v *Vm) SaveSnapshot() ([]byte, error) {
 			Sites:     fp.Sites,
 			IsEntry:   fp.IsEntry,
 			Implicit:  fp.Implicit,
+			Abandoned: fp.Abandoned,
 		}
 		if fp.Src != nil {
 			protos[i].Src = sourceIndex(fp.Src, srcIndex, &sources)
@@ -784,6 +793,7 @@ func (v *Vm) RestoreSnapshot(data []byte, hostNatives map[string]NativeFn) error
 			Sites:     sp.Sites,
 			IsEntry:   sp.IsEntry,
 			Implicit:  sp.Implicit,
+			Abandoned: sp.Abandoned,
 		}
 		if sp.Src > 0 && int(sp.Src) <= len(srcs) {
 			v.Protos[i].Src = srcs[sp.Src-1]
