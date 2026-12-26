@@ -1,7 +1,6 @@
 package run
 
 import (
-	"fmt"
 	"strings"
 )
 
@@ -430,7 +429,7 @@ func (vm *VM) FixStack(id ID, key Atom) Value {
 
 // AccessorError is the TypeError for a built-in accessor read on a receiver that does not have it.
 func (vm *VM) AccessorError(_ ID, key Atom) Value {
-	return vm.TypeError(fmt.Sprintf("Method get %s called on incompatible receiver", vm.KeyShown(key)))
+	return vm.TypeError("Method get " + vm.KeyShown(key) + " called on incompatible receiver")
 }
 
 // ---------------------------------------------------------------------------
