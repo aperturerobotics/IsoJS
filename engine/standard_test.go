@@ -121,6 +121,19 @@ var standardCases = []struct{ name, src, want string }{
 			it(1, NaN).includes(NaN), it(1, 2).includes(1, 1), it(1, null, 'a').join('-'), it().join(),
 			err(() => src.chunks(0)), err(() => src.windows('2')), err(() => src.includes(1, -1)), err(() => src.join(Symbol())), err(() => src.map(1)), err(() => src.take(NaN)), err(() => src.reduce()), closed].join()`,
 		"[[1,2],[3]],[2,3],0,[[1]],[[1,2]],true,false,1--a,,RangeError,TypeError,RangeError,TypeError,TypeError,RangeError,TypeError,7"},
+	{"a derived constructor's this before super", `
+		const err = f => { try { return f() } catch (e) { return e.name } }; class B {}
+		const make = [
+			() => class extends B { #x = 1; constructor() { this.#x; super() } }, () => class extends B { #m() {} constructor() { this.#m(); super() } },
+			() => class extends B { #x = 1; constructor() { this.#x = 1; super() } }, () => class extends B { #x = 1; constructor() { this.#x = (super(), 1) } },
+			() => class extends B { #x = 1; constructor() { this.#x += (super(), 1) } }, () => class extends B { #x = 1; constructor() { this.#x ??= (super(), 1) } },
+			() => class extends B { #x = 1; constructor() { #x in this; super() } }, () => class extends B { #x = 1; constructor() { (() => { this.#x = 1 })(); super() } },
+			() => class extends B { #x = 1; constructor(a = this.#x) { super() } }, () => class extends B { #x = 1; constructor(a = (this.#x = (super(), 1))) {} },
+			() => class extends B { constructor(a = this) { super() } }, () => class extends B { constructor(a = () => this, b = a()) { super() } },
+		].map(f => err(() => { new (f())(); return 'none' }));
+		class D extends B { #x = 1; constructor(a = (super(), 2), f = () => this.#x) { this.#x += a; this.y = f() } }
+		class E extends B { #x; constructor() { [this.#x] = (super(), [7]); this.y = this.#x } }
+		[make.every(e => e === 'ReferenceError'), make.length, new D().y, err(() => new D(4)), new E().y].join()`, "true,12,3,ReferenceError,7"},
 	{"a literal's __proto__ is its prototype", `
 		const base = { hi() { return 'hi' + this.n } }, __proto__ = 5;
 		const a = { n: 1, __proto__: base }, b = { __proto__: null, x: 1 }, c = { __proto__: 3 }, d = { ['__proto__']: 4 }, e = { __proto__ }, f = { '__proto__': base, hi() { return super.hi() + '!' }, n: 2 };

@@ -148,6 +148,11 @@ func (v *Vm) execPrivate(f *Frame, op *Op) execStatus {
 		return execContinue
 	}
 
+	// A derived constructor's this is uninitialized until super() binds it.
+	if op.C&PrivateThis != 0 && v.Stack[f.Base+1].Kind == KindUninit {
+		return v.throwOp(v.ReferenceError(thisBeforeSuper))
+	}
+
 	// Run the operation on an object.
 	name := v.privateName(f, op)
 	switch op.Flags {

@@ -1475,6 +1475,12 @@ func (c *bytecodeCompiler) compileFunction(
 		c.emit(Op{Code: OpSetLocal, A: st.index})
 	}
 
+	// In standard JavaScript this is unbound while the parameters bind, and a
+	// default may call super(); psychoscript starts the constructor after them.
+	if isDerived && c.Standard {
+		c.startDerived(f, node)
+	}
+
 	// Give each name a pattern, default or rest parameter binds its slot
 	// first, a cell if it is captured, so the stores below find the cell
 	// and a default's closure can capture a parameter bound after it.
@@ -1520,26 +1526,15 @@ func (c *bytecodeCompiler) compileFunction(
 		}
 	}
 
-	// A derived constructor receives its new target as this: keep the target
-	// in a local and leave this uninitialized until super() binds it, in the
-	// frame and in the this binding its arrows capture. The default derived
-	// constructor passes all its arguments to super().
-	if isCtor && isDerived {
-		f.ntLocal = c.newLocal()
-		c.emit(Op{Code: OpThis})
-		c.emit(Op{Code: OpSetLocal, A: f.ntLocal})
-		c.emit(Op{Code: OpUninit})
-		c.emit(Op{Code: OpSuperBind})
-		if sid, ok := c.sem.thisSym[node]; ok {
-			f.thisSym, f.hasThis = sid, true
-			c.initLexicalSlot(sid)
-		}
-		if node == c.defaultCtor {
-			f.needsExtra = true
-			c.emit(Op{Code: OpRest, Flags: RestArgs})
-			c.emit(Op{Code: OpSuperCall, A: math.MaxUint32, B: f.ntLocal})
-			c.emit(Op{Code: OpPop})
-		}
+	// The default derived constructor passes all its arguments to super().
+	if isDerived && !c.Standard {
+		c.startDerived(f, node)
+	}
+	if isDerived && node == c.defaultCtor {
+		f.needsExtra = true
+		c.emit(Op{Code: OpRest, Flags: RestArgs})
+		c.emit(Op{Code: OpSuperCall, A: math.MaxUint32, B: f.ntLocal})
+		c.emit(Op{Code: OpPop})
 	}
 
 	// A named function expression binds its own name to itself.
@@ -1592,6 +1587,25 @@ func (c *bytecodeCompiler) compileFunction(
 		isAsync: isAsync, isGen: isGen, isArrow: isArrow, class: classKind,
 		implicit: node == c.defaultCtor,
 	}), nil
+}
+
+// startDerived begins derived constructor node, compiled in f. It receives its
+// new target as this: keep the target in a local and leave this uninitialized
+// until super() binds it, in the frame and in the this binding that the
+// constructor and its arrows read.
+func (c *bytecodeCompiler) startDerived(f *fnState, node Node) {
+	// Move the new target out of the frame's this.
+	f.ntLocal = c.newLocal()
+	c.emit(Op{Code: OpThis})
+	c.emit(Op{Code: OpSetLocal, A: f.ntLocal})
+	c.emit(Op{Code: OpUninit})
+	c.emit(Op{Code: OpSuperBind})
+
+	// The default constructor has no code that could read a binding.
+	if sid, ok := c.sem.thisSym[node]; ok {
+		f.thisSym, f.hasThis = sid, true
+		c.initLexicalSlot(sid)
+	}
 }
 
 // protoShape is what a finished prototype records beyond its code: its name,

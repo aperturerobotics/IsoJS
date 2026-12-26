@@ -64,7 +64,9 @@ func (c *bytecodeCompiler) privateMember(m *MemberExpr) (bool, *CompileError) {
 }
 
 // privateOnThis reports whether m is a private member of the frame's own
-// this, which its operations read themselves.
+// this, which its operations read themselves. A derived constructor's this is
+// always a binding, checked where the member expression evaluates it, so a
+// super() in the value of a write comes too late.
 func (c *bytecodeCompiler) privateOnThis(m *MemberExpr) bool {
 	// An arrow's this is bound in the function around it, not the frame.
 	_, priv := m.Property.(*PrivateNameExpr)
