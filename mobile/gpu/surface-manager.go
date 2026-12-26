@@ -104,19 +104,21 @@ func (m *SurfaceManager) RecordReplay(elapsedUs float64) {
 // Stats returns a snapshot of the surface manager's counters.
 func (m *SurfaceManager) Stats() GpuStats {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.stats
+	st := m.stats
+	m.mu.Unlock()
+	return st
 }
 
 // Pixels returns readback pixels for canvas key if available.
 func (m *SurfaceManager) Pixels(key string) (uint32, uint32, []byte, bool) {
 	// Copy the key's pixels so the caller does not share the buffer.
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	buf, ok := m.pixels[key]
 	if !ok {
+		m.mu.Unlock()
 		return 0, 0, nil, false
 	}
 	cp := append([]byte(nil), buf.data...)
+	m.mu.Unlock()
 	return buf.width, buf.height, cp, true
 }
