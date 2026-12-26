@@ -79,6 +79,9 @@ func (v *Vm) SortWith(vals []Value, cmp Value) error {
 // recursion, and so the pairs greater sees and their order, is that of the
 // top-down sort the reference runs.
 func mergeSortBy(vals []Value, merged func(), greater func(left, right *Value) (bool, error)) error {
+	if len(vals) <= 1 {
+		return nil
+	}
 	// split sorts src's elements in [low, high) into dst, where both slices
 	// hold the same elements in that range on entry.
 	var split func(src, dst []Value, low, high int) error
