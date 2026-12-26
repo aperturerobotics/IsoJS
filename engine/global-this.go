@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"maps"
 	"slices"
 
 	"github.com/aperturerobotics/isojs/builtins/array"
@@ -20,7 +19,7 @@ func (s *Session) defineGlobalThis() {
 	// every session; SetGlobal adds the later ones.
 	v := s.vm
 	v.GlobalObj = v.NewObject()
-	for _, k := range slices.Sorted(maps.Keys(v.GlobalMap)) {
+	for _, k := range sortedGlobalKeys(v.GlobalMap) {
 		v.DefineHidden(v.GlobalObj, k, v.GlobalMap[k])
 	}
 	add := func(name string, val vm.Value) {
@@ -164,4 +163,15 @@ func newSymbol(v *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 		desc = text
 	}
 	return vm.SymValue(uint32(v.Atoms.NewSymbol(desc))), nil
+}
+
+// sortedGlobalKeys returns the keys of m in ascending atom order using a single
+// pre-sized slice allocation.
+func sortedGlobalKeys(m map[vm.Atom]vm.Value) []vm.Atom {
+	keys := make([]vm.Atom, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
 }
