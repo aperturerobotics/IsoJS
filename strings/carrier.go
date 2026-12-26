@@ -36,6 +36,10 @@ func FromUnits(units []uint16) string {
 	out.Grow(len(units))
 	for i := 0; i < len(units); i++ {
 		u := units[i]
+		if u < utf8.RuneSelf {
+			out.WriteByte(byte(u))
+			continue
+		}
 		if u >= highSurrLo && u < highSurrHi {
 			if i+1 < len(units) && units[i+1] >= lowSurrLo && units[i+1] < lowSurrHi {
 				r := utf16.DecodeRune(rune(u), rune(units[i+1]))
@@ -70,9 +74,29 @@ func PushChar(out *stdstrings.Builder, c rune) {
 
 // UnitsOf decodes run text (plain UTF-8 or carrier) back into UTF-16 code units.
 func UnitsOf(text string) []uint16 {
+	// Fast path pure ASCII strings without UTF-8 rune decoding.
+	ascii := true
+	for i := 0; i < len(text); i++ {
+		if text[i] >= utf8.RuneSelf {
+			ascii = false
+			break
+		}
+	}
+	if ascii {
+		out := make([]uint16, len(text))
+		for i := 0; i < len(text); i++ {
+			out[i] = uint16(text[i])
+		}
+		return out
+	}
 	// Scan runes and expand carrier escapes back into raw surrogate code units.
 	out := make([]uint16, 0, len(text))
 	for i := 0; i < len(text); {
+		if c := text[i]; c < utf8.RuneSelf {
+			out = append(out, uint16(c))
+			i++
+			continue
+		}
 		r, size := utf8.DecodeRuneInString(text[i:])
 		i += size
 		if r == Mark && i < len(text) {
