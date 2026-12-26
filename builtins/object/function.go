@@ -161,7 +161,11 @@ func applyList(v *jsvm.Vm, id jsvm.Id, out []jsvm.Value) ([]jsvm.Value, error) {
 	// Each index is read through any getter, in order.
 	out = slices.Grow(out[:0], int(n))
 	for i := range int(n) {
-		it, err := v.Get(id, v.Atoms.Intern(strconv.Itoa(i)))
+		key, ok := v.Atoms.LookupIndex(i)
+		if !ok {
+			key = v.Atoms.Intern(strconv.Itoa(i))
+		}
+		it, err := v.Get(id, key)
 		if err != nil {
 			return nil, err
 		}
