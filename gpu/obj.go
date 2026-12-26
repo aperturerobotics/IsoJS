@@ -1,9 +1,5 @@
 package gpu
 
-import (
-	"fmt"
-)
-
 // Obj wraps a WebGPU descriptor dictionary where null fields are treated as absent.
 type Obj struct {
 	fields map[string]Arg
@@ -19,7 +15,8 @@ func (o Obj) Get(k string) *Arg {
 
 // Has reports whether key k is present and non-null.
 func (o Obj) Has(k string) bool {
-	return o.Get(k) != nil
+	v, ok := o.fields[k]
+	return ok && v.Kind != ArgNull
 }
 
 // U32 reads a uint32 field or returns def when absent.
@@ -70,7 +67,7 @@ func (o Obj) Bool(k string, def bool) (bool, error) {
 	if v.Kind == ArgBool {
 		return v.B, nil
 	}
-	return false, failMsg(fmt.Sprintf("%s must be true or false", k))
+	return false, failMsg(k + " must be true or false")
 }
 
 // ObjField reads an optional nested object field.
@@ -101,5 +98,5 @@ func (o Obj) Str(k string) (string, bool, error) {
 	if v.Kind == ArgStr {
 		return v.S, true, nil
 	}
-	return "", false, failMsg(fmt.Sprintf("%s must be a string", k))
+	return "", false, failMsg(k + " must be a string")
 }
