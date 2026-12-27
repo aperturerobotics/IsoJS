@@ -255,6 +255,29 @@ func minFast(_ *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool 
 	return true
 }
 
+// hypotFast is Math.hypot for up to eight number arguments.
+func hypotFast(_ *jsvm.Vm, _ jsvm.Value, args []jsvm.Value, out *jsvm.Value) bool {
+	// Only number arguments that fit the buffer skip the conversions.
+	if !allNums(args) || len(args) > 8 {
+		return false
+	}
+
+	// Collect the numbers on the stack.
+	var buf [8]float64
+	xs := buf[:len(args)]
+	for i, a := range args {
+		xs[i] = a.Num
+	}
+	*out = jsvm.NumValue(hypotSlice(xs))
+	return true
+}
+
+// fround is Math.fround, x rounded to a float32.
+func fround(x float64) float64 { return float64(float32(x)) }
+
+// clz32 is Math.clz32, the leading zero bits of x as a uint32.
+func clz32(x float64) float64 { return float64(bits.LeadingZeros32(ToUint32(x))) }
+
 // lmany wraps f as a variadic Math method over all converted arguments, one
 // list of conversions.
 //
@@ -322,7 +345,7 @@ func installLiveMath(v *jsvm.Vm) {
 		}},
 		{Name: "max", Length: 2, Fn: lmany(maxSlice), BorrowsArgs: true, Fast: maxFast},
 		{Name: "min", Length: 2, Fn: lmany(minSlice), BorrowsArgs: true, Fast: minFast},
-		{Name: "hypot", Length: 2, Fn: lmany(hypotSlice), BorrowsArgs: true},
+		{Name: "hypot", Length: 2, Fn: lmany(hypotSlice), BorrowsArgs: true, Fast: hypotFast},
 		{Name: "abs", Length: 1, Fn: lunary(math.Abs), BorrowsArgs: true, Fast: absFast},
 		{Name: "acos", Length: 1, Fn: lunary(math.Acos), BorrowsArgs: true, Fast: lunaryFast(math.Acos)},
 		{Name: "acosh", Length: 1, Fn: lunary(math.Acosh), BorrowsArgs: true, Fast: lunaryFast(math.Acosh)},
@@ -352,8 +375,8 @@ func installLiveMath(v *jsvm.Vm) {
 		{Name: "exp", Length: 1, Fn: lunary(math.Exp), BorrowsArgs: true, Fast: lunaryFast(math.Exp)},
 		{Name: "expm1", Length: 1, Fn: lunary(math.Expm1), BorrowsArgs: true, Fast: lunaryFast(math.Expm1)},
 		{Name: "f16round", Length: 1, Fn: lunary(F16Round), BorrowsArgs: true, Fast: lunaryFast(F16Round)},
-		{Name: "fround", Length: 1, Fn: lunary(func(x float64) float64 { return float64(float32(x)) })},
-		{Name: "clz32", Length: 1, Fn: lunary(func(x float64) float64 { return float64(bits.LeadingZeros32(ToUint32(x))) })},
+		{Name: "fround", Length: 1, Fn: lunary(fround), BorrowsArgs: true, Fast: lunaryFast(fround)},
+		{Name: "clz32", Length: 1, Fn: lunary(clz32), BorrowsArgs: true, Fast: lunaryFast(clz32)},
 		{Name: "imul", Length: 2, Fn: lbinary(Imul), BorrowsArgs: true, Fast: lbinaryFast(Imul)},
 		{Name: "sumPrecise", Length: 1, Fn: lSumPrecise},
 	})

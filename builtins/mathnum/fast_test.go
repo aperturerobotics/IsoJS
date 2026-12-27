@@ -17,7 +17,7 @@ func TestMathFastMatchesHost(t *testing.T) {
 	Install(v)
 	mathObj := v.GetGlobal("Math")
 	xs := []float64{0, math.Copysign(0, -1), 0.5, -0.5, 1.5, -2.5, 3, 2147483648, math.Inf(1), math.Inf(-1), math.NaN(), 1e308}
-	names := []string{"max", "min", "abs", "acos", "acosh", "asin", "asinh", "atan", "atan2", "atanh", "floor", "ceil", "round", "trunc", "sign", "sqrt", "cbrt", "pow", "cos", "cosh", "sin", "sinh", "tan", "tanh", "log", "log2", "log10", "log1p", "exp", "expm1", "f16round", "imul"}
+	names := []string{"max", "min", "abs", "acos", "acosh", "asin", "asinh", "atan", "atan2", "atanh", "floor", "ceil", "round", "trunc", "sign", "sqrt", "cbrt", "pow", "cos", "cosh", "sin", "sinh", "tan", "tanh", "log", "log2", "log10", "log1p", "exp", "expm1", "f16round", "imul", "hypot", "fround", "clz32"}
 
 	// Build the argument lists: none, one, and every ordered pair and triple
 	// drawn from a few values.
