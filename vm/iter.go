@@ -2,6 +2,7 @@ package vm
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -1069,21 +1070,32 @@ func (v *Vm) forInRecord(keys []Value) Value {
 // that lists keys of its own: a key a nearer object holds, listed or not,
 // hides the same key further along the chain.
 func (v *Vm) forInChainKeys(id Id) ([]Value, error) {
+	// The first keys met are kept in an array, which moves to a map once it
+	// fills.
 	var keys []Value
-	visited := make(map[Atom]bool)
+	var few, own [16]Atom
+	seen, atoms := few[:0], own[:0]
+	var visited map[Atom]bool
 	for cur := id; cur != NoID; cur = v.Heap.Get(cur).Proto {
-		atoms, err := v.appendOwnKeys(nil, cur, true)
-		if err != nil {
+		var err error
+		if atoms, err = v.appendOwnKeys(atoms[:0], cur, true); err != nil {
 			return nil, err
 		}
 		for i, k := range atoms {
 			if err := v.BudgetPoint(i, 1023); err != nil {
 				return nil, err
 			}
-			if visited[k] || v.IsSymbolKey(k) {
+			if visited[k] || visited == nil && slices.Contains(few[:len(seen)], k) || v.IsSymbolKey(k) {
 				continue
 			}
-			visited[k] = true
+			if visited != nil {
+				visited[k] = true
+			} else if seen = append(seen, k); len(seen) == len(few) {
+				visited = make(map[Atom]bool, 2*len(few))
+				for _, s := range seen {
+					visited[s] = true
+				}
+			}
 			if s, ok := v.OwnSlot(cur, k); ok && s.Enumerable {
 				keys = append(keys, v.AtomVal(k))
 			}
