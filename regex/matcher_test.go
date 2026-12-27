@@ -48,3 +48,18 @@ func TestSpareMatcherIsPerSearch(t *testing.T) {
 		t.Fatalf("a search allocates %.0f times, want the match and its groups only", allocs)
 	}
 }
+
+func BenchmarkLookaround(b *testing.B) {
+	re, _, err := Compile(`(?=[a-z]+(\d+))[a-z]+\d+`, "")
+	if err != nil {
+		b.Fatal(err)
+	}
+	units := testUnits("___111___222___333___444___555___alpha12___")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		if m := re.FindFrom(units, 0); m == nil || !m.Groups[1].Valid {
+			b.Fatal("expected match")
+		}
+	}
+}

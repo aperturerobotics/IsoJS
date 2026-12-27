@@ -103,11 +103,12 @@ type matcher struct {
 	prog *program
 	in   *input
 	// subject is the input of the whole search, which in points at.
-	subject input
-	unicode bool
-	bts     []btEntry
-	loops   []loopData
-	groups  []groupData
+	subject     input
+	unicode     bool
+	savedGroups []groupData
+	bts         []btEntry
+	loops       []loopData
+	groups      []groupData
 	// steps counts instructions toward stepLimit.
 	steps int
 	// aborted is set once steps passes stepLimit; the match then fails.
@@ -248,20 +249,30 @@ func (m *matcher) runLoop(ip, pos int) (int, bool) {
 // runLookaround runs the lookaround body after ip at pos and reports
 // whether the assertion holds, keeping the body's captures on success.
 func (m *matcher) runLookaround(ip, pos int, forward bool) bool {
-	// Run the body on its own backtrack stack, keeping its captures only when it matches positively.
+	// Save the body's capture groups and run it on the same backtrack stack,
+	// above a sentinel that ends its backtracking.
 	f := &m.prog.insns[ip]
-	saved := append([]groupData(nil), m.groups[f.startGroup:f.endGroup]...)
-	outer := m.bts
-	m.bts = []btEntry{{kind: btExhausted}}
+	saveBase := len(m.savedGroups)
+	if f.endGroup > f.startGroup {
+		m.savedGroups = append(m.savedGroups, m.groups[f.startGroup:f.endGroup]...)
+	}
+	outerLen := len(m.bts)
+	m.bts = append(m.bts, btEntry{kind: btExhausted})
 	_, matched := m.tryAtPos(ip+1, pos, forward)
-	m.bts = outer
+
+	// Return to the outer stack, whose entries the body left in place. A
+	// positive match leaves its captures to backtracking, and any other
+	// result restores them.
+	m.bts = m.bts[:outerLen]
+	saved := m.savedGroups[saveBase:]
 	if matched && !f.negate {
 		for i, g := range saved {
 			m.bts = append(m.bts, btEntry{kind: btSetCaptureGroup, id: f.startGroup + i, group: g})
 		}
-	} else {
+	} else if len(saved) > 0 {
 		copy(m.groups[f.startGroup:f.endGroup], saved)
 	}
+	m.savedGroups = m.savedGroups[:saveBase]
 	return matched != f.negate
 }
 
