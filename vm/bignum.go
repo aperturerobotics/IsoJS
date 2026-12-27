@@ -100,9 +100,11 @@ func (b BigNum) Low64() uint64 {
 	if b.large == nil {
 		return uint64(b.small)
 	}
-	mask := new(big.Int).Lsh(big.NewInt(1), 64)
-	low := new(big.Int).Mod(b.large, mask) // Euclidean modulus: always non-negative
-	return low.Uint64()
+	low := b.large.Uint64() // the low 64 bits of the magnitude
+	if b.large.Sign() < 0 {
+		low = -low
+	}
+	return low
 }
 
 // String returns the decimal text of b.
@@ -185,7 +187,13 @@ func ParseBig(s string) (BigNum, bool) {
 		return BigNum{}, false
 	}
 
-	// Parse the digits in the chosen base.
+	// Parse the digits in the chosen base, in an int64 when they are few enough
+	// to fit.
+	if len(s) <= 18 {
+		if n, err := strconv.ParseInt(s, base, 64); err == nil {
+			return BigSmall(n), true
+		}
+	}
 	n, ok := new(big.Int).SetString(s, base)
 	if !ok {
 		return BigNum{}, false
