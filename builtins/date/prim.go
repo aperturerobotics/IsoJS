@@ -5,12 +5,6 @@ import (
 	"strconv"
 )
 
-var (
-	errSymbolToString = NewTypeError("Cannot convert a symbol to a string")
-	errBigIntToNumber = NewTypeError("Conversion from 'BigInt' to 'number' is not allowed.")
-	errSymbolToNumber = NewTypeError("Cannot convert a symbol to a number")
-)
-
 // Prim holds an option value after object-to-primitive conversion.
 type Prim struct {
 	// Kind says which kind of primitive the value is.
@@ -35,7 +29,7 @@ func (p Prim) Text() (string, *LocaleError) {
 	case PrimStr, PrimBig, PrimObj:
 		return p.Str, nil
 	default:
-		return "", errSymbolToString
+		return "", NewTypeError("Cannot convert a symbol to a string")
 	}
 }
 
@@ -54,9 +48,9 @@ func (p Prim) Number() (float64, *LocaleError) {
 	case PrimStr, PrimObj:
 		return StrToNum(p.Str), nil
 	case PrimBig:
-		return 0, errBigIntToNumber
+		return 0, NewTypeError("Conversion from 'BigInt' to 'number' is not allowed.")
 	default:
-		return 0, errSymbolToNumber
+		return 0, NewTypeError("Cannot convert a symbol to a number")
 	}
 }
 

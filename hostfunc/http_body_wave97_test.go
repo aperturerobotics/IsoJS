@@ -129,3 +129,28 @@ func TestTeeAndPulledBodyWave97(t *testing.T) {
 		t.Fatalf("expected end after both cancel: %+v %+v", c0, c1)
 	}
 }
+
+// TestTeeSteadyLag keeps one chunk pending across repeated queue compactions.
+func TestTeeSteadyLag(t *testing.T) {
+	const count = 10000
+	src := &wave97ConstPoller{limit: count}
+	q := &tee{source: sourceOf(src)}
+	fast, slow := half{q, 0}, half{q, 1}
+	for i := range count {
+		src.data = []byte{byte(i)}
+		fast.poll(nil)
+		if i > 0 {
+			c, ok := slow.poll(nil)
+			if !ok || len(c.data) != 1 || c.data[0] != byte(i-1) {
+				t.Fatalf("chunk %d: %v", i-1, c.data)
+			}
+		}
+	}
+	if n := cap(q.queued[1]); n > 128 {
+		t.Fatalf("one pending chunk retained %d slots", n)
+	}
+	last, ok := slow.poll(nil)
+	if !ok || len(last.data) != 1 || last.data[0] != (count-1)%256 {
+		t.Fatalf("last chunk: %v", last.data)
+	}
+}

@@ -7,17 +7,14 @@ import (
 // Blit caches per-device-generation resources and per-format render pipelines
 // for drawing a canvas texture into a surface texture of another size or format.
 type Blit struct {
-	hasMade       bool
-	gen           uint64
-	layout        wgpu.BindGroupLayout
-	sampler       wgpu.Sampler
-	module        wgpu.ShaderModule
-	lastFormat    wgpu.TextureFormat
-	lastPipeline  wgpu.RenderPipeline
-	pipelines     map[wgpu.TextureFormat]wgpu.RenderPipeline
-	bindEntries   [2]wgpu.BindGroupEntry
-	colorAttach   wgpu.ColorAttachment
-	colorAttaches [1]*wgpu.ColorAttachment
+	hasMade      bool
+	gen          uint64
+	layout       wgpu.BindGroupLayout
+	sampler      wgpu.Sampler
+	module       wgpu.ShaderModule
+	lastFormat   wgpu.TextureFormat
+	lastPipeline wgpu.RenderPipeline
+	pipelines    map[wgpu.TextureFormat]wgpu.RenderPipeline
 }
 
 // Draw encodes a full-screen triangle blit from from into to.
@@ -70,26 +67,24 @@ func (b *Blit) Draw(dev *Dev, encoder wgpu.CommandEncoder, from, to wgpu.Texture
 		b.lastPipeline = pipeline
 	}
 
-	// Bind the source texture and the sampler using reusable descriptor storage.
+	// Give each draw its own descriptors. The backend may retain them until submission.
 	srcView := from.CreateView(wgpu.ViewDescriptor{})
-	b.bindEntries[0] = wgpu.BindGroupEntry{Binding: 0, View: srcView}
-	b.bindEntries[1] = wgpu.BindGroupEntry{Binding: 1, Sampler: b.sampler}
-	group := dev.Device.CreateBindGroup(b.layout, b.bindEntries[:])
-	b.bindEntries[0].View = nil
-	b.bindEntries[1].Sampler = nil
+	group := dev.Device.CreateBindGroup(b.layout, []wgpu.BindGroupEntry{
+		{Binding: 0, View: srcView},
+		{Binding: 1, Sampler: b.sampler},
+	})
 
 	// Draw one full-screen triangle into the target, clearing it first.
 	dstView := to.CreateView(wgpu.ViewDescriptor{})
-	b.colorAttach = wgpu.ColorAttachment{
-		View: dstView,
-		Ops:  wgpu.ColorOperations{Clear: true, ClearValue: wgpu.ColorTransparent, Store: wgpu.StoreOpStore},
-	}
-	b.colorAttaches[0] = &b.colorAttach
 	pass := encoder.BeginRenderPass(wgpu.RenderPassDescriptor{
-		Label:            "blit",
-		ColorAttachments: b.colorAttaches[:],
+		Label: "blit",
+		ColorAttachments: []*wgpu.ColorAttachment{
+			{
+				View: dstView,
+				Ops:  wgpu.ColorOperations{Clear: true, ClearValue: wgpu.ColorTransparent, Store: wgpu.StoreOpStore},
+			},
+		},
 	})
-	b.colorAttach.View = nil
 	pass.SetPipeline(pipeline)
 	pass.SetBindGroup(0, group, nil)
 	pass.Draw(0, 3, 0, 1)

@@ -185,6 +185,13 @@ func (h half) poll(wake func()) (chunk, bool) {
 		if idx == len(q) {
 			t.queued[side] = q[:0]
 			t.head[side] = 0
+		} else if idx >= len(q)-idx {
+			// Reuse the consumed prefix once we can move each remaining chunk
+			// at most once per chunk read. Clear duplicate references for GC.
+			n := copy(q, q[idx:])
+			clear(q[n:])
+			t.queued[side] = q[:n]
+			t.head[side] = 0
 		} else {
 			t.head[side] = idx
 		}
