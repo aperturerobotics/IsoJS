@@ -178,6 +178,18 @@ func appendUnits(out []uint16, s string) []uint16 {
 
 // fromUnits encodes UTF-16 code units as WTF-8, pairing surrogates where possible.
 func fromUnits(us []uint16) string {
+	// Long ASCII text narrows into a string built once. The buffer below stays
+	// on the stack for shorter text.
+	if len(us) > 32 && !slices.ContainsFunc(us, func(u uint16) bool { return u >= utf8.RuneSelf }) {
+		var b strings.Builder
+		b.Grow(len(us))
+		for _, u := range us {
+			b.WriteByte(byte(u))
+		}
+		return b.String()
+	}
+
+	// Other text pairs its surrogates as they are appended.
 	buf := make([]byte, 0, len(us))
 	for _, u := range us {
 		buf = appendWTF8(buf, rune(u))
@@ -327,8 +339,12 @@ func isJSWhitespace(cp rune) bool {
 
 // trimJS strips ECMAScript whitespace from the selected ends of s.
 func trimJS(s string, start, end bool) string {
+	// ASCII above the space ends a side without decoding.
 	if start {
 		for len(s) > 0 {
+			if s[0] > ' ' && s[0] < utf8.RuneSelf {
+				break
+			}
 			cp, size := decodeWTF8(s)
 			if !isJSWhitespace(cp) {
 				break
@@ -336,8 +352,13 @@ func trimJS(s string, start, end bool) string {
 			s = s[size:]
 		}
 	}
+
+	// The end is trimmed the same way.
 	if end {
 		for len(s) > 0 {
+			if c := s[len(s)-1]; c > ' ' && c < utf8.RuneSelf {
+				break
+			}
 			cp, size := utf8.DecodeLastRuneInString(s)
 			if !isJSWhitespace(cp) {
 				break
