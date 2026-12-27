@@ -667,3 +667,23 @@ func TestAtomIndex(t *testing.T) {
 	}
 	check("restored", &r.Atoms)
 }
+
+func BenchmarkBase64NodeAndRaw(b *testing.B) {
+	raw := make([]byte, 192)
+	for i := range raw {
+		raw[i] = byte(i * 37)
+	}
+	encoded := Base64Encode(raw, false, true)
+	b.Run("DecodeNode256", func(b *testing.B) {
+		b.ReportAllocs()
+		for range b.N {
+			_ = Base64DecodeNode(encoded)
+		}
+	})
+	b.Run("EncodeRawURL", func(b *testing.B) {
+		b.ReportAllocs()
+		for range b.N {
+			_ = Base64Encode(raw, true, false)
+		}
+	})
+}

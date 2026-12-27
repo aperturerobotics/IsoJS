@@ -85,8 +85,21 @@ func Base64Decode(s string, urlSafe bool) ([]byte, error) {
 // base64_decode_node does: either alphabet, skipping Unicode whitespace and
 // stopping at padding or at the first other character that is not base64.
 func Base64DecodeNode(s string) []byte {
-	// Collect symbols up to the first '=' or invalid character.
+	// Every four symbols give three bytes.
 	out := make([]byte, 0, (len(s)*3)/4)
+
+	// Decode whole quartets of symbols until one holds anything else, which
+	// is the whole of most text.
+	for len(s) >= 4 {
+		a, b, c, d := base64Vals[s[0]], base64Vals[s[1]], base64Vals[s[2]], base64Vals[s[3]]
+		if a|b|c|d < 0 {
+			break
+		}
+		out = append(out, byte(a<<2|b>>4), byte(b<<4|c>>2), byte(c<<6|d))
+		s = s[4:]
+	}
+
+	// Collect the other symbols up to the first '=' or invalid character.
 	var buf [4]byte
 	n := 0
 	for _, r := range s {
@@ -95,7 +108,7 @@ func Base64DecodeNode(s string) []byte {
 		}
 		val := int8(-1)
 		if r < utf8.RuneSelf {
-			val = base64Val(byte(r))
+			val = base64Vals[r]
 		}
 		if val < 0 {
 			if unicode.IsSpace(r) {
@@ -127,20 +140,17 @@ func Base64DecodeNode(s string) []byte {
 	return out
 }
 
-// base64Val maps an ASCII base64 or base64url character to its 6-bit value, or -1 if ignored.
-func base64Val(c byte) int8 {
-	switch {
-	case c >= 'A' && c <= 'Z':
-		return int8(c - 'A')
-	case c >= 'a' && c <= 'z':
-		return int8(c-'a') + 26
-	case c >= '0' && c <= '9':
-		return int8(c-'0') + 52
-	case c == '+' || c == '-':
-		return 62
-	case c == '/' || c == '_':
-		return 63
-	default:
-		return -1
+// base64Vals maps each base64 or base64url character to its 6-bit value, and
+// every other byte to -1.
+var base64Vals = func() (vals [256]int8) {
+	// Mark every byte as not a symbol, then set the symbols of both alphabets.
+	for i := range vals {
+		vals[i] = -1
 	}
-}
+	const symbols = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	for i := range symbols {
+		vals[symbols[i]] = int8(i)
+	}
+	vals['-'], vals['_'] = 62, 63
+	return vals
+}()
