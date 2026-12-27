@@ -57,7 +57,7 @@ type jsonTok struct {
 	kind  tokKind
 	punct byte
 	str   string
-	units []uint16
+	text  HostString
 	num   float64
 	lit   HostValue
 }
@@ -88,11 +88,11 @@ func (p *jsonParser) lex() (jsonTok, string) {
 		p.i++
 		return jsonTok{kind: tokPunct, punct: c}, ""
 	case c == '"':
-		units, errMsg := p.parseString()
+		text, errMsg := p.parseString()
 		if errMsg != "" {
 			return jsonTok{}, errMsg
 		}
-		return jsonTok{kind: tokStr, units: units}, ""
+		return jsonTok{kind: tokStr, text: text}, ""
 	case c == '\'':
 		return jsonTok{}, "Single quotes (') are not allowed in JSON"
 	case c == '-' || (c >= '0' && c <= '9'):
@@ -133,27 +133,42 @@ func (p *jsonParser) parseWord() jsonTok {
 	return jsonTok{kind: tokIdent, str: rest[:end]}
 }
 
-func (p *jsonParser) parseString() ([]uint16, string) {
-	// Advance past opening quote and accumulate UTF-16 code units, keeping a
-	// lone surrogate from a \uXXXX escape as the reference does.
+func (p *jsonParser) parseString() (HostString, string) {
+	// Step past the opening quote. Text without an escape, a control byte or
+	// a byte past ASCII is copied as it is, apart from the document so that
+	// it does not keep it.
 	p.i++
+	rest := p.text[p.i:]
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
+		if c == '"' {
+			p.i += i + 1
+			return NewHostString(strings.Clone(rest[:i])), ""
+		}
+		if c <= 0x1f || c == '\\' || c >= utf8.RuneSelf {
+			break
+		}
+	}
+
+	// Accumulate any other text as UTF-16 code units, keeping a lone surrogate
+	// from a \uXXXX escape as the reference does.
 	var units []uint16
 	for {
 		if p.i >= len(p.text) {
-			return nil, "Unterminated string"
+			return HostString{}, "Unterminated string"
 		}
 		c := p.text[p.i]
 		if c == '"' {
 			p.i++
-			return units, ""
+			return HostStringFromUTF16(units), ""
 		}
 		if c <= 0x1f {
-			return nil, "Unterminated string"
+			return HostString{}, "Unterminated string"
 		}
 		if c == '\\' {
 			u, errMsg := p.parseEscape()
 			if errMsg != "" {
-				return nil, errMsg
+				return HostString{}, errMsg
 			}
 			units = append(units, u)
 			continue
@@ -274,7 +289,7 @@ func (p *jsonParser) value(tok jsonTok) (HostValue, string) {
 	case tokEOF:
 		return UndefinedValue(), "Unexpected EOF"
 	case tokStr:
-		return HostValue{Kind: HostKindString, StrVal: HostStringFromUTF16(tok.units)}, ""
+		return HostValue{Kind: HostKindString, StrVal: tok.text}, ""
 	case tokNum:
 		return NumberValue(tok.num), ""
 	case tokLit:
@@ -346,8 +361,8 @@ func (p *jsonParser) parseObject() (HostValue, string) {
 
 	// Parse key:value pairs using an index map so duplicate keys overwrite in O(1).
 	var fields []HostProperty
-	keyIndex := make(map[string]int)
-	key := tok.units
+	keyIndex := make(map[jsonKey]int)
+	key := tok.text
 	for {
 		colon, errMsg := p.lex()
 		if errMsg != "" {
@@ -364,11 +379,12 @@ func (p *jsonParser) parseObject() (HostValue, string) {
 		if errMsg != "" {
 			return UndefinedValue(), errMsg
 		}
-		if idx, exists := keyIndex[unitsKey(key)]; exists {
+		k := jsonKey{key.utf8, unitsKey(key.utf16)}
+		if idx, exists := keyIndex[k]; exists {
 			fields[idx].Value = val
 		} else {
-			keyIndex[unitsKey(key)] = len(fields)
-			fields = append(fields, HostProperty{Key: HostStringFromUTF16(key), Value: val})
+			keyIndex[k] = len(fields)
+			fields = append(fields, HostProperty{Key: key, Value: val})
 		}
 
 		// Advance to next comma-separated property or closing brace.
@@ -389,7 +405,7 @@ func (p *jsonParser) parseObject() (HostValue, string) {
 		if nextKey.kind != tokStr {
 			return UndefinedValue(), "Property name must be a string literal"
 		}
-		key = nextKey.units
+		key = nextKey.text
 	}
 }
 
@@ -420,6 +436,10 @@ func hexDigit(c byte) (byte, bool) {
 	}
 	return 0, false
 }
+
+// jsonKey is an object key in a map: its text, or the unitsKey of a key that
+// holds a lone surrogate, whose text is empty.
+type jsonKey struct{ text, units string }
 
 // unitsKey is a map key for a string's UTF-16 code units, telling apart keys
 // that differ only in a lone surrogate.
