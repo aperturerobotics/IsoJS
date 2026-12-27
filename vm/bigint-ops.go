@@ -104,7 +104,7 @@ func (v *Vm) bigInt64Of(val Value) (int64, bool) {
 
 // int64Arith computes x op y for BigInt operands that fit an int64. It
 // reports false when the result would not fit, when op is one it leaves
-// to bigArith (shifts, exponentiation, unsigned shift), and for division
+// to bigArith (exponentiation, unsigned shift), and for division
 // by zero, so bigArith makes the error. Go's / and % truncate toward zero
 // as BigInt division does, and its &, | and ^ on two's complement int64s
 // agree with BigInt's infinite two's complement.
@@ -138,6 +138,13 @@ func int64Arith(code OpCode, x, y int64) (int64, bool) {
 		return x | y, true
 	case OpBitXor:
 		return x ^ y, true
+	case OpShl, OpShr:
+		if (y < 0) == (code == OpShl) {
+			return x >> uint64(max(y, -y)), true
+		}
+		n := uint64(max(y, -y))
+		r := x << n
+		return r, r>>n == x
 	}
 	return 0, false
 }
@@ -236,10 +243,10 @@ func (v *Vm) bigCompare(a, b Value) (ord int, ok bool, errVal *Value) {
 		return v.BigOf(a).Cmp(v.BigOf(b)), true, nil
 	}
 	if a.Kind == KindBig {
-		ord, ok, errVal = v.bigCompareOther(v.BigOf(a).Int(), b)
+		ord, ok, errVal = v.bigCompareOther(v.BigOf(a), b)
 		return ord, ok, errVal
 	}
-	ord, ok, errVal = v.bigCompareOther(v.BigOf(b).Int(), a)
+	ord, ok, errVal = v.bigCompareOther(v.BigOf(b), a)
 	return -ord, ok, errVal
 }
 
@@ -259,14 +266,14 @@ func (v *Vm) CompareNumeric(a, b Value) int {
 }
 
 // bigCompareOther orders BigInt x against non-BigInt primitive o.
-func (v *Vm) bigCompareOther(x *big.Int, o Value) (int, bool, *Value) {
+func (v *Vm) bigCompareOther(x BigNum, o Value) (int, bool, *Value) {
 	// A string compares as the integer it parses to, never as a float.
 	if o.Kind == KindStr {
 		y, ok := ParseBig(v.Atoms.Get(o.Str()))
 		if !ok {
 			return 0, false, nil
 		}
-		return x.Cmp(y.Int()), true, nil
+		return x.Cmp(y), true, nil
 	}
 	n, errVal := v.toNumber(o)
 	if errVal != nil {
@@ -277,7 +284,7 @@ func (v *Vm) bigCompareOther(x *big.Int, o Value) (int, bool, *Value) {
 }
 
 // cmpBigNum orders BigInt x against number n; ok is false for NaN.
-func cmpBigNum(x *big.Int, n float64) (int, bool) {
+func cmpBigNum(x BigNum, n float64) (int, bool) {
 	// NaN is unordered and the infinities lie past every BigInt.
 	if math.IsNaN(n) {
 		return 0, false
@@ -289,8 +296,15 @@ func cmpBigNum(x *big.Int, n float64) (int, bool) {
 		return 1, true
 	}
 	t := math.Trunc(n)
-	ti, _ := new(big.Float).SetFloat64(t).Int(nil)
-	if c := x.Cmp(ti); c != 0 {
+	var c int
+	if t >= -(1<<63) && t < 1<<63 {
+		c = x.Cmp(BigSmall(int64(t)))
+	} else {
+		var scratch big.Int
+		ti, _ := new(big.Float).SetFloat64(t).Int(nil)
+		c = x.read(&scratch).Cmp(ti)
+	}
+	if c != 0 {
 		return c, true
 	}
 
@@ -309,7 +323,7 @@ func cmpBigNum(x *big.Int, n float64) (int, bool) {
 func (v *Vm) bigLooseEq(x BigNum, o Value) bool {
 	switch o.Kind {
 	case KindNum:
-		ord, ok := cmpBigNum(x.Int(), o.Num)
+		ord, ok := cmpBigNum(x, o.Num)
 		return ok && ord == 0
 	case KindStr:
 		y, ok := ParseBig(v.Atoms.Get(o.Str()))
