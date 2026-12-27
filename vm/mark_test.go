@@ -392,3 +392,36 @@ func TestCollectCompactsAccessors(t *testing.T) {
 		}
 	}
 }
+
+// TestBetweenRunsRequiresSafeHost checks that a session boundary cannot
+// collect through a native or a host that still holds unrooted locals.
+func TestBetweenRunsRequiresSafeHost(t *testing.T) {
+	// Make a collection due, with one explicitly held value.
+	v := New(RunHost{}, Limits{}, NewStrings())
+	kept := v.NewObject()
+	defer v.Release(v.Hold(ObjValue(kept)))
+	for range gcMinGap {
+		v.NewObject()
+	}
+
+	// An unsafe host or nested entry must leave the arena alone.
+	v.CollectBetweenRuns()
+	v.HostUnsafe(func() { v.HostSafe(v.CollectBetweenRuns) })
+	v.HostSafe(func() {
+		prev := v.enterSafe(1)
+		v.CollectBetweenRuns()
+		v.gc.safe = prev
+	})
+	if runs, err := v.CollectStats(); runs != 0 || err != nil {
+		t.Fatalf("unsafe collections: %d, %v", runs, err)
+	}
+
+	// The outer host can reclaim the garbage once and keep its result.
+	v.HostSafe(v.CollectBetweenRuns)
+	if runs, err := v.CollectStats(); runs != 1 || err != nil {
+		t.Fatalf("boundary collections: %d, %v", runs, err)
+	}
+	if v.Heap.Get(kept).Proto != v.Realm.ObjectProto || v.Heap.Len()-v.Heap.Live() < gcMinGap {
+		t.Fatal("wrong boundary roots")
+	}
+}

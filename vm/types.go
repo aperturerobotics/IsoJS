@@ -93,8 +93,8 @@ type Limits struct {
 	Clock Clock
 	// Seed is a seed value carried with the limits. The VM itself seeds its random source from the clock.
 	Seed uint64
-	// Collect lets the VM reclaim unreachable objects and strings at safe
-	// points (see collect.go). It takes effect only inside HostSafe.
+	// Collect enables collection during execution at interpreter safe points
+	// inside HostSafe. Persistent engine sessions also collect between runs.
 	Collect bool
 	// AllowCircular disables the acyclic data-graph check on object and array
 	// writes (vm/circular.go) for workloads such as AST binders that store

@@ -199,6 +199,34 @@ func (v *Vm) CollectStats() (runs int, err error) {
 	return v.gc.runs, v.gc.err
 }
 
+// CollectBetweenRuns reclaims temporary values before a persistent session
+// starts its next run, even when Limits.Collect disables collection during
+// execution. Call it inside HostSafe, with all retained host values rooted.
+// An allocator is not a safe point: even at the interpreter's safe depth an
+// opcode may hold the only reference to a value in a Go local.
+func (v *Vm) CollectBetweenRuns() {
+	// Nested runs and callbacks can still have unrooted values on the Go stack.
+	if !v.gc.host || v.gc.held != 0 || v.gc.safe != 0 || v.nativeDepth != 0 || len(v.Frames) != 0 {
+		return
+	}
+	if v.gc.err != nil || v.Fatal != nil || v.gc.ruin {
+		return
+	}
+
+	// Charge a sweep to a quarter of the object arena in allocations, including reused
+	// slots. Unlike collectGap this gap never shrinks with remaining space:
+	// a nearly full live set must not trigger a scan on every small call.
+	gap := max(min(gcMinGap, v.caps.objects/4), v.Heap.Len()/4, 1)
+	if v.Heap.clock()-v.gc.objs < uint64(gap) {
+		// Snapshots preserve slot numbers but not free lists. Rebuild them on
+		// the first run after restoring an arena under pressure.
+		if v.gc.nextObjs != 0 || v.Heap.Live() < v.caps.objects/2 {
+			return
+		}
+	}
+	v.collect()
+}
+
 // collectDue requests a collection once either arena has allocated its gap
 // since the last one, the closure cells in use have outgrown theirs, or the
 // accessor table is due for compaction. budgetOut calls it when Limits.Collect

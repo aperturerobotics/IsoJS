@@ -9,7 +9,9 @@ import (
 )
 
 // Session holds a persistent VM whose globals and top-level bindings survive
-// across Eval calls (used for interactive REPLs and multi-turn evaluation).
+// across Eval calls. A session can collect between runs. Before another run,
+// retain any result still needed by the host with SetGlobal, Vm.Hold or
+// Vm.AddRoots.
 type Session struct {
 	vm     *vm.Vm
 	stdout io.Writer
@@ -100,4 +102,17 @@ func (s *Session) Eval(source string) (vm.Value, error) {
 // Format formats a VM value for REPL display.
 func (s *Session) Format(val vm.Value) string {
 	return FormatValue(s.vm, val)
+}
+
+// startRun reclaims garbage from previous runs before allocating the next
+// entry closure. A reentrant evaluation is not a session boundary.
+func (s *Session) collectBetweenRuns() {
+	if s.activeCtx == nil {
+		s.vm.HostSafe(s.vm.CollectBetweenRuns)
+	}
+}
+
+func (s *Session) startRun() {
+	s.collectBetweenRuns()
+	s.vm.StartRun()
 }

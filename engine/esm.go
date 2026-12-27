@@ -78,7 +78,7 @@ func (s *Session) ImportModule(ctx context.Context, specifier string) (vm.Value,
 		ctx = context.Background()
 	}
 	s.vm.ClearInterrupt()
-	s.vm.StartRun()
+	s.startRun()
 	prevCtx, loads := s.activeCtx, s.esmLoads
 	s.activeCtx = ctx
 

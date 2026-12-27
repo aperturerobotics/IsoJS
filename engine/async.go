@@ -239,7 +239,7 @@ func (s *Session) ExecuteProgram(ctx context.Context, source string) (vm.Value, 
 		ctx = context.Background()
 	}
 	s.vm.ClearInterrupt()
-	s.vm.StartRun()
+	s.startRun()
 	prevCtx, loads := s.activeCtx, s.esmLoads
 	s.activeCtx = ctx
 
@@ -315,6 +315,7 @@ func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, err
 		Publish:   declared,
 		GlobalVar: func(name string) bool { return s.vm.IsGlobalVar(s.vm.Atoms.Intern(name)) },
 	}
+	s.collectBetweenRuns()
 	entry, cerr, err := loadSource(ctx, s.vm, wrapped, opt)
 	if cerr != nil && isExpr {
 		if wrapped, err = wrapREPLStatements(ctx, trimmed, declared); err != nil {
