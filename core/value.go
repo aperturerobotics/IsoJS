@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"math"
 	"strconv"
-	"strings"
 )
 
 // ValueKind identifies the runtime variant held by a HostValue.
@@ -185,8 +184,9 @@ const jsonIntLimit = 9.2e18
 // otherwise in exponent form with a signed exponent (1e+21, 1.5e-6).
 func writeJSONNumber(buf *bytes.Buffer, n float64) {
 	// Write an integer in the i64 range as integer text.
+	var numBuf [32]byte
 	if n == math.Trunc(n) && math.Abs(n) < jsonIntLimit {
-		buf.WriteString(strconv.FormatInt(int64(n), 10))
+		buf.Write(strconv.AppendInt(numBuf[:0], int64(n), 10))
 		return
 	}
 	if n < 0 {
@@ -194,32 +194,50 @@ func writeJSONNumber(buf *bytes.Buffer, n float64) {
 		n = -n
 	}
 
-	// Split the shortest digits and the decimal point position kk, so the
-	// value is 0.digits * 10^kk.
-	sci := strconv.FormatFloat(n, 'e', -1, 64)
-	mant, exp, _ := strings.Cut(sci, "e")
-	digits := strings.Replace(mant, ".", "", 1)
-	e, _ := strconv.Atoi(exp)
+	// Collect the shortest digits, which the exponent form splits at a point.
+	sci := strconv.AppendFloat(numBuf[:0], n, 'e', -1, 64)
+	eIdx := bytes.IndexByte(sci, 'e')
+	var digitBuf [32]byte
+	digits := append(digitBuf[:0], sci[0])
+	if eIdx > 2 {
+		digits = append(digits, sci[2:eIdx]...)
+	}
+
+	// Read the exponent for the decimal point position kk, so the value is
+	// 0.digits * 10^kk.
+	e := 0
+	for _, c := range sci[eIdx+2:] {
+		e = e*10 + int(c-'0')
+	}
+	if sci[eIdx+1] == '-' {
+		e = -e
+	}
 	kk := e + 1
 	switch {
 	case kk > 0 && kk <= 16:
 		if len(digits) <= kk {
-			buf.WriteString(digits + strings.Repeat("0", kk-len(digits)) + ".0")
+			buf.Write(digits)
+			buf.WriteString("0000000000000000"[:kk-len(digits)])
+			buf.WriteString(".0")
 			return
 		}
-		buf.WriteString(digits[:kk] + "." + digits[kk:])
+		buf.Write(digits[:kk])
+		buf.WriteByte('.')
+		buf.Write(digits[kk:])
 	case kk > -5 && kk <= 0:
-		buf.WriteString("0." + strings.Repeat("0", -kk) + digits)
+		buf.WriteString("0.0000"[:2-kk])
+		buf.Write(digits)
 	default:
-		buf.WriteString(digits[:1])
+		buf.WriteByte(digits[0])
 		if len(digits) > 1 {
-			buf.WriteString("." + digits[1:])
+			buf.WriteByte('.')
+			buf.Write(digits[1:])
 		}
 		buf.WriteByte('e')
 		if e >= 0 {
 			buf.WriteByte('+')
 		}
-		buf.WriteString(strconv.Itoa(e))
+		buf.Write(strconv.AppendInt(numBuf[:0], int64(e), 10))
 	}
 }
 
