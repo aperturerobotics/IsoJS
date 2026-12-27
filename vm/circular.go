@@ -1,6 +1,9 @@
 package vm
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // A value never refers to itself through data: a write that would make a
 // container reachable from the value it stores fails with a TypeError of
@@ -108,8 +111,10 @@ func (v *Vm) reachesContainer(container, start Id) bool {
 		return false
 	}
 
-	// Pop objects until the container is met or none are left.
-	pending := []Id{start}
+	// Pop objects until the container is met or none are left. The first
+	// objects met are kept in an array, which moves to a set once it fills.
+	var few, stack [16]Id
+	met, pending := few[:0], append(stack[:0], start)
 	var seen IdSet
 	for len(pending) > 0 {
 		id := pending[len(pending)-1]
@@ -117,7 +122,16 @@ func (v *Vm) reachesContainer(container, start Id) bool {
 		if id == container {
 			return true
 		}
-		if !seen.Add(id) {
+		if len(met) < len(few) {
+			if slices.Contains(few[:len(met)], id) {
+				continue
+			}
+			if met = append(met, id); len(met) == len(few) {
+				for _, m := range met {
+					seen.Add(m)
+				}
+			}
+		} else if !seen.Add(id) {
 			continue
 		}
 
