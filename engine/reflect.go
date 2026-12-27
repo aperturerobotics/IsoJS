@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"slices"
 	"strconv"
 
 	"github.com/aperturerobotics/isojs/vm"
@@ -203,7 +204,17 @@ func argumentsList(v *vm.Vm, list vm.Value) ([]vm.Value, error) {
 	if list.Kind != vm.KindObj {
 		return nil, v.ThrowTypeError("CreateListFromArrayLike called on non-object")
 	}
-	length, err := v.Get(list.Obj(), v.Names.Length)
+
+	// Copy an array that holds every element, since reading it runs no code.
+	id := list.Obj()
+	if o := v.Heap.Get(id); o.Kind == vm.ObjArray && o.Flags&vm.FlagSparse == 0 &&
+		len(o.Items) <= v.MaxArrayLength() && !v.HasOwnAccessor(id) &&
+		!slices.ContainsFunc(o.Items, vm.Value.IsUninit) {
+		return slices.Clone(o.Items), nil
+	}
+
+	// Read the length of any other list.
+	length, err := v.Get(id, v.Names.Length)
 	if err != nil {
 		return nil, err
 	}
