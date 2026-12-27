@@ -31,10 +31,23 @@ func TranslateProgram(v *vm.Vm, prog *compiler.Program, atoms *compiler.Strings)
 	src := new(string)
 	*src = prog.Source
 
-	// Remap compiler atoms to the target VM's string table.
+	// Remap compiler atoms to the target VM's string table, caching each
+	// compiler atom's VM atom in a dense slice (stored as atom+1, 0 = unset).
+	var atomCache []vm.Atom
+	if atoms != nil && atoms.Len() > 0 {
+		atomCache = make([]vm.Atom, atoms.Len())
+	}
 	mapAtom := func(a compiler.Atom) vm.Atom {
 		if atoms == nil {
 			return vm.Atom(a)
+		}
+		if int(a) < len(atomCache) {
+			if cached := atomCache[a]; cached != 0 {
+				return cached - 1
+			}
+			mapped := v.Atoms.InternCode(atoms.Text(a))
+			atomCache[a] = mapped + 1
+			return mapped
 		}
 		return v.Atoms.InternCode(atoms.Text(a))
 	}
