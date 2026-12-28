@@ -190,6 +190,13 @@ type Strings struct {
 	// free holds the string slots the last sweep found unreached, cleared,
 	// lowest id last.
 	free []StrID
+	// hole is the zeroed chunk that a restored table holds in place of every
+	// chunk with no string in it, or nil. Its slots are neither in use nor on
+	// free, so nothing writes to them; holes counts them. A session that made
+	// millions of strings before its save then takes a slice header for each
+	// chunkLen of them.
+	hole  []StrEntry
+	holes int
 	// clockBase is the sweeps' total growth of free, so clock counts every
 	// buffer push has handed out.
 	clockBase uint64
@@ -231,8 +238,45 @@ type keyAtomEntry struct {
 }
 
 // Live returns how many string slots are in use: every slot but the free
-// ones.
-func (st *Strings) Live() int { return st.bufs.Len() - len(st.free) }
+// ones and those in holes.
+func (st *Strings) Live() int { return st.bufs.Len() - len(st.free) - st.holes }
+
+// inHole reports whether slot i lies in a hole.
+func (st *Strings) inHole(i int) bool {
+	return st.holes > 0 && &st.bufs.chunks[i>>chunkBits][0] == &st.hole[0]
+}
+
+// openSlots gives the empty table n zeroed slots, for a restore. used has a
+// bit set for each slot the caller fills, slot n-1 among them. A whole chunk
+// of others becomes a hole and the rest go on the free list, highest first as
+// sweep leaves them.
+func (st *Strings) openSlots(n int, used []uint64) {
+	// Open every chunk, sharing one among those with no used slot.
+	const words = chunkLen / 64
+	for start := 0; start < n; start += chunkLen {
+		w := start / 64
+		if start+chunkLen <= n && liveCount(used[w:w+words]) == 0 {
+			if st.hole == nil {
+				st.hole = make([]StrEntry, chunkLen)
+			}
+			st.bufs.chunks = append(st.bufs.chunks, st.hole)
+			st.holes += chunkLen
+			continue
+		}
+		st.bufs.addChunk()
+		c := &st.bufs.chunks[len(st.bufs.chunks)-1]
+		*c = (*c)[:min(n-start, chunkLen)]
+	}
+	st.bufs.n = n
+
+	// List the free slots.
+	st.free = make([]StrID, 0, n-st.holes-liveCount(used))
+	forDead(used, n, func(i int) {
+		if !st.inHole(i) {
+			st.free = append(st.free, StrID(i))
+		}
+	})
+}
 
 // clock returns the buffers push has handed out, the collector's
 // allocation clock for strings, derived as Heap.clock is.

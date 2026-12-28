@@ -24,9 +24,7 @@ func buildRopeSnapshot(leafCount, ropeChain int) snapStrings {
 func TestSnapStringsWave79CycleAndBounds(t *testing.T) {
 	// Cycle detection must remain intact.
 	s := snapStrings{
-		Chunk: []uint{0, 0},
-		Off:   []uint{0, 0},
-		Len:   []uint{0, 0},
+		Slots: 2,
 		Ropes: []snapRope{
 			{ID: 0, Left: 1, Right: 1},
 			{ID: 1, Left: 0, Right: 0},

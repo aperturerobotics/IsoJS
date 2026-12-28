@@ -213,11 +213,15 @@ func (v *Vm) CollectBetweenRuns() {
 		return
 	}
 
-	// Charge a sweep to a quarter of the object arena in allocations, including reused
+	// Charge a sweep to a quarter of either arena in allocations, including reused
 	// slots. Unlike collectGap this gap never shrinks with remaining space:
-	// a nearly full live set must not trigger a scan on every small call.
-	gap := max(min(gcMinGap, v.caps.objects/4), v.Heap.Len()/4, 1)
-	if v.Heap.clock()-v.gc.objs < uint64(gap) {
+	// a nearly full live set must not trigger a scan on every small call. Text
+	// work makes strings and few objects, so each arena has its own gap.
+	gap := func(slots, limit int) uint64 {
+		return uint64(max(min(gcMinGap, limit/4), slots/4, 1))
+	}
+	if v.Heap.clock()-v.gc.objs < gap(v.Heap.Len(), v.caps.objects) &&
+		v.Atoms.clock()-v.gc.strs < gap(v.Atoms.Len()-v.Atoms.holes, v.caps.strings) {
 		// Snapshots preserve slot numbers but not free lists. Rebuild them on
 		// the first run after restoring an arena under pressure.
 		if v.gc.nextObjs != 0 || v.Heap.Live() < v.caps.objects/2 {
@@ -459,7 +463,7 @@ func (v *Vm) sweep(live *liveSet) (objs, strs int) {
 	was = len(st.free)
 	st.free = slices.Grow(st.free[:0], ns-liveCount(live.strs))
 	forDead(live.strs, ns, func(i int) {
-		if StrID(i) < v.gc.baseStrs {
+		if StrID(i) < v.gc.baseStrs || st.inHole(i) {
 			return
 		}
 		clearStr(st.bufs.At(i))
@@ -468,7 +472,7 @@ func (v *Vm) sweep(live *liveSet) (objs, strs int) {
 	st.clockBase += uint64(len(st.free) - was)
 	v.dropStringCaches(live)
 	v.sweepCells(live)
-	return n - len(h.free), ns - len(st.free)
+	return n - len(h.free), st.Live()
 }
 
 // liveCount is how many bits of bits are set; the mark sets none past
@@ -560,9 +564,16 @@ func (v *Vm) ruin(live *liveSet) (objs, strs int) {
 	st := &v.Atoms
 	ns := st.bufs.Len()
 	v.gc.ruinedStrs = forNewlyDead(live.strs, v.gc.ruinedStrs, ns, func(i int) {
-		*st.bufs.At(i) = StrEntry{Text: freedText, ByteLen: len(freedText)}
+		if !st.inHole(i) {
+			*st.bufs.At(i) = StrEntry{Text: freedText, ByteLen: len(freedText)}
+		}
 	})
 	v.dropStringCaches(live)
+
+	// No ruined slot is reused, so drop the free ones a restore listed. Live
+	// grows by as many, so the clock's base moves back.
+	st.clockBase -= uint64(len(st.free))
+	st.free = nil
 
 	// Cells read as uninitialized, and none is reused.
 	v.freeCells = nil

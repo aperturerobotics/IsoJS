@@ -2,6 +2,7 @@ package vm
 
 import (
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -64,6 +65,59 @@ func TestSnapStringsRoundTrip(t *testing.T) {
 	}
 }
 
+// TestSnapStringsFreesDeadSlots checks that a decoded table shares the chunks
+// that hold no string, hands out its other free slots before it grows, and
+// keeps both properties in a clone.
+func TestSnapStringsFreesDeadSlots(t *testing.T) {
+	// Keep the first string, and one 40 chunks later.
+	var st Strings
+	for i := range 40*chunkLen + 10 {
+		st.Alloc("string " + strconv.Itoa(i))
+	}
+	far := StrID(40*chunkLen + 3)
+	snap := encodeSnapStrings(&st, func(id StrID) bool { return id == 0 || id == far })
+	var got Strings
+	if err := snap.decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	clone := got.clone()
+
+	for name, tbl := range map[string]*Strings{"decoded": &got, "clone": &clone} {
+		// The table ends at the last kept string and counts only the two.
+		if tbl.Len() != int(far)+1 || tbl.Live() != 2 || tbl.holes != 39*chunkLen {
+			t.Fatalf("%s: %d slots, %d live, %d in holes", name, tbl.Len(), tbl.Live(), tbl.holes)
+		}
+
+		// Fill the free slots and two chunks past the end.
+		free := len(tbl.free)
+		ids := make(map[StrID]string)
+		for i := range free + 2*chunkLen {
+			text := name + strconv.Itoa(i)
+			id := tbl.Alloc(text)
+			if _, dup := ids[id]; dup || id == 0 || id == far || tbl.inHole(int(id)) {
+				t.Fatalf("%s: slot %d handed out while in use", name, id)
+			}
+			ids[id] = text
+		}
+		if tbl.Len() != int(far)+1+2*chunkLen {
+			t.Errorf("%s: grew to %d slots with free ones left", name, tbl.Len())
+		}
+		for id, text := range ids {
+			if tbl.Get(id) != text {
+				t.Errorf("%s: string %d = %q, want %q", name, id, tbl.Get(id), text)
+			}
+		}
+		if tbl.Get(0) != "string 0" || tbl.Get(far) != "string "+strconv.Itoa(int(far)) {
+			t.Errorf("%s: kept strings changed", name)
+		}
+	}
+	for _, e := range got.hole {
+		if e != (StrEntry{}) {
+			t.Fatal("a hole was written to")
+		}
+	}
+}
+
 // TestSnapStringsRefusesBadRopes checks that a decode refuses a corrupt rope,
 // which would otherwise panic or never return on its first read, and accepts
 // a rope whose halves have higher IDs, as one in a swept slot can.
@@ -71,8 +125,8 @@ func TestSnapStringsRefusesBadRopes(t *testing.T) {
 	// Strings 0 to 2 are ropes over the 40 bytes of string 3.
 	table := func(ropes ...snapRope) snapStrings {
 		return snapStrings{
-			Chunks: []string{strings.Repeat("a", 40)},
-			Chunk:  []uint{0, 0, 0, 1}, Off: make([]uint, 4), Len: []uint{0, 0, 0, 40},
+			Slots: 4, Chunks: []string{strings.Repeat("a", 40)},
+			IDs: []StrID{3}, Chunk: []uint{1}, Off: []uint{0}, Len: []uint{40},
 			Ropes: ropes,
 		}
 	}
@@ -101,8 +155,7 @@ func TestSnapStringsRefusesBadRopes(t *testing.T) {
 	}
 
 	// Neither does a chain that doubles past the longest string.
-	long := snapStrings{Chunks: []string{"ab"}, Chunk: make([]uint, 80), Off: make([]uint, 80), Len: make([]uint, 80)}
-	long.Chunk[0], long.Len[0] = 1, 2
+	long := snapStrings{Slots: 80, Chunks: []string{"ab"}, IDs: []StrID{0}, Chunk: []uint{1}, Off: []uint{0}, Len: []uint{2}}
 	for i := StrID(1); i < 80; i++ {
 		long.Ropes = append(long.Ropes, snapRope{ID: i, Left: i - 1, Right: i - 1})
 	}

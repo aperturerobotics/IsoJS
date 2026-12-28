@@ -19,7 +19,7 @@ var snapshotMagic = [8]byte{'I', 'S', 'O', 'J', 'S', 'N', 'A', 'P'}
 
 // snapshotVersion is the header layout: magic, this version, a uint16 length
 // and the writing build's identity, then the gob encoded vmSnapshot.
-const snapshotVersion uint32 = 14
+const snapshotVersion uint32 = 15
 
 // isojsModule is the module whose build a snapshot is bound to.
 const isojsModule = "github.com/aperturerobotics/isojs"

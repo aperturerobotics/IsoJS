@@ -3,6 +3,7 @@ package vm
 import (
 	"cmp"
 	"errors"
+	"math"
 	"slices"
 	"strconv"
 	"unsafe"
@@ -13,14 +14,19 @@ import (
 // loop of s += x leaves one string per step, and writing each out whole would
 // store every prefix and grow with the square of the result.
 type snapStrings struct {
+	// Slots is the length of the table, up to its last kept string. The slots
+	// that neither IDs nor Ropes names are free.
+	Slots uint
 	// Chunks holds each run of text once, however many strings overlap it.
 	Chunks []string
-	// Chunk is, for each StrID, one more than the index in Chunks of the run
-	// its text lies in, or 0 for an empty string or a rope.
+	// IDs lists the kept strings that are flat, ascending.
+	IDs []StrID
+	// Chunk is, for each of IDs, one more than the index in Chunks of the run
+	// its text lies in, or 0 for an empty string.
 	Chunk []uint
-	// Off is the byte offset of each string's text in its chunk.
+	// Off is the byte offset of the text of each of IDs in its chunk.
 	Off []uint
-	// Len is the byte length of each string's text.
+	// Len is the byte length of the text of each of IDs.
 	Len []uint
 	// Ropes lists the strings that are ropes, by ascending ID. A restore works
 	// out each one's lengths from its halves.
@@ -43,26 +49,28 @@ type snapRope struct {
 // textSpan is where one flat string's text lies in memory. No string moves
 // while the table refers to it, so addresses compare for the whole save.
 type textSpan struct {
-	// id is the string.
-	id StrID
+	// at is the string's index in snapStrings.IDs.
+	at int
 	// start and end bound its bytes.
 	start, end uintptr
 }
 
 // encodeSnapStrings copies the entries of st that keep reports true for,
-// without flattening a rope or changing st. The others keep their StrIDs and
-// become empty strings. Strings whose texts overlap in memory lie in one
-// allocation and share a chunk; texts that only touch stay apart. It sorts the
-// flat strings, and reads no text.
+// without flattening a rope or changing st. The kept strings keep their
+// StrIDs and the slots of the others become free, so the result's size
+// depends on what is kept and not on how many strings the VM ever made.
+// Strings whose texts overlap in memory lie in one allocation and share a
+// chunk; texts that only touch stay apart. It visits each slot once, sorts
+// the kept flat strings, and reads no text.
 func encodeSnapStrings(st *Strings, keep func(StrID) bool) snapStrings {
 	// Record the kept ropes, and the span of every kept flat text.
-	n := st.Len()
-	out := snapStrings{Chunk: make([]uint, n), Off: make([]uint, n), Len: make([]uint, n)}
-	spans := make([]textSpan, 0, n)
-	for i := range n {
+	var out snapStrings
+	var spans []textSpan
+	for i := range st.Len() {
 		if !keep(StrID(i)) {
 			continue
 		}
+		out.Slots = uint(i) + 1
 		e := st.bufs.At(i)
 		if e.IsRope {
 			out.Ropes = append(out.Ropes, snapRope{ID: StrID(i), Left: e.Left, Right: e.Right, Measured: e.units != 0})
@@ -70,11 +78,14 @@ func encodeSnapStrings(st *Strings, keep func(StrID) bool) snapStrings {
 		}
 		if e.Text != "" {
 			start := uintptr(unsafe.Pointer(unsafe.StringData(e.Text)))
-			spans = append(spans, textSpan{StrID(i), start, start + uintptr(len(e.Text))})
+			spans = append(spans, textSpan{len(out.IDs), start, start + uintptr(len(e.Text))})
 		}
+		out.IDs = append(out.IDs, StrID(i))
 	}
+	n := len(out.IDs)
+	out.Chunk, out.Off, out.Len = make([]uint, n), make([]uint, n), make([]uint, n)
 	slices.SortFunc(spans, func(a, b textSpan) int {
-		return cmp.Or(cmp.Compare(a.start, b.start), cmp.Compare(a.id, b.id))
+		return cmp.Or(cmp.Compare(a.start, b.start), cmp.Compare(a.at, b.at))
 	})
 
 	// Each run of overlapping spans is one chunk, starting at its first.
@@ -84,62 +95,86 @@ func encodeSnapStrings(st *Strings, keep func(StrID) bool) snapStrings {
 			end = max(end, spans[k].end)
 			k++
 		}
-		data := unsafe.StringData(st.bufs.At(int(first.id)).Text)
+		data := unsafe.StringData(st.bufs.At(int(out.IDs[first.at])).Text)
 		out.Chunks = append(out.Chunks, unsafe.String(data, int(end-first.start)))
 		for _, sp := range spans[:k] {
-			out.Chunk[sp.id] = uint(len(out.Chunks))
-			out.Off[sp.id] = uint(sp.start - first.start)
-			out.Len[sp.id] = uint(sp.end - sp.start)
+			out.Chunk[sp.at] = uint(len(out.Chunks))
+			out.Off[sp.at] = uint(sp.start - first.start)
+			out.Len[sp.at] = uint(sp.end - sp.start)
 		}
 		spans = spans[k:]
 	}
 	return out
 }
 
-// decode appends the saved strings to the empty table st, each at its old
-// StrID and sharing its chunk's text. It fails on a table whose references
+// decode fills the empty table st with the saved strings, each at its old
+// StrID and sharing its chunk's text. Every chunkLen slots that hold no string
+// share one empty chunk, and the other free slots go on st's free list, so st
+// takes memory for the strings it holds. It fails on a table whose references
 // fall outside it, and on a rope that contains itself or is longer than
 // MaxStringLen.
 func (s *snapStrings) decode(st *Strings) error {
-	// Require one offset and length per string.
-	n := len(s.Chunk)
-	if len(s.Off) != n || len(s.Len) != n {
+	// Require one chunk, offset and length per flat string.
+	if len(s.Chunk) != len(s.IDs) || len(s.Off) != len(s.IDs) || len(s.Len) != len(s.IDs) {
 		return errors.New("invalid isojs snapshot: string table lengths differ")
 	}
+	if s.Slots > math.MaxInt32 {
+		return errors.New("invalid isojs snapshot: string table has " + strconv.FormatUint(uint64(s.Slots), 10) + " slots")
+	}
 
-	// Push every entry in order, taking the ropes as their IDs come up.
-	ropes := s.Ropes
-	for i := range n {
-		if len(ropes) > 0 && int(ropes[0].ID) == i {
-			r := ropes[0]
-			ropes = ropes[1:]
-			if uint(r.Left) >= uint(n) || uint(r.Right) >= uint(n) {
-				return errors.New("invalid isojs snapshot: rope " + strconv.Itoa(i) + " is out of range")
-			}
-			// Units of one marks the rope for measureRopes to measure.
-			var units uint32
-			if r.Measured {
-				units = 1
-			}
-			st.pushRope(r.Left, r.Right, 0, false, units)
-			continue
+	// Set a bit for every string, requiring each list to ascend and no
+	// string to be in both, so the bits count the strings.
+	n := int(s.Slots)
+	used := make([]uint64, (n+63)/64)
+	mark := func(id StrID, last int) error {
+		if int(id) <= last || int(id) >= n || used[id>>6]&(1<<(id&63)) != 0 {
+			return errors.New("invalid isojs snapshot: string " + strconv.FormatUint(uint64(id), 10) + " is out of order or range")
 		}
+		used[id>>6] |= 1 << (id & 63)
+		return nil
+	}
+	last := -1
+	for _, id := range s.IDs {
+		if err := mark(id, last); err != nil {
+			return err
+		}
+		last = int(id)
+	}
+	last = -1
+	for _, r := range s.Ropes {
+		if err := mark(r.ID, last); err != nil {
+			return err
+		}
+		last = int(r.ID)
+	}
+	st.openSlots(n, used)
+
+	// Fill the flat strings, then the ropes.
+	for i, id := range s.IDs {
 		if s.Chunk[i] == 0 {
-			st.pushLeaf("", false, 0)
 			continue
 		}
 		if s.Chunk[i] > uint(len(s.Chunks)) {
-			return errors.New("invalid isojs snapshot: string " + strconv.Itoa(i) + " has no chunk")
+			return errors.New("invalid isojs snapshot: string " + strconv.FormatUint(uint64(id), 10) + " has no chunk")
 		}
 		chunk := s.Chunks[s.Chunk[i]-1]
 		off, size := s.Off[i], s.Len[i]
 		if off > uint(len(chunk)) || size > uint(len(chunk))-off {
-			return errors.New("invalid isojs snapshot: string " + strconv.Itoa(i) + " is out of range")
+			return errors.New("invalid isojs snapshot: string " + strconv.FormatUint(uint64(id), 10) + " is out of range")
 		}
-		st.pushLeaf(chunk[off:off+size], false, 0)
+		e := st.bufs.At(int(id))
+		e.Text, e.ByteLen = chunk[off:off+size], int(size)
 	}
-	if len(ropes) > 0 {
-		return errors.New("invalid isojs snapshot: rope " + strconv.FormatUint(uint64(ropes[0].ID), 10) + " is out of order")
+	for _, r := range s.Ropes {
+		if uint(r.Left) >= uint(n) || uint(r.Right) >= uint(n) {
+			return errors.New("invalid isojs snapshot: rope " + strconv.FormatUint(uint64(r.ID), 10) + " is out of range")
+		}
+		e := st.bufs.At(int(r.ID))
+		e.IsRope, e.Left, e.Right = true, r.Left, r.Right
+		// Units of one marks the rope for measureRopes to measure.
+		if r.Measured {
+			e.units = 1
+		}
 	}
 	return s.measureRopes(st)
 }

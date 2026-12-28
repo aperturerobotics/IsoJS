@@ -191,6 +191,26 @@ func carve[T any](block *[]T, src []T) []T {
 	return (*block)[start:len(*block):len(*block)]
 }
 
+// cloneBufs copies the entries for clone. Holes stay shared, since nothing
+// writes to them.
+func (s *Strings) cloneBufs() chunkList[StrEntry] {
+	// A table with no hole copies as one block.
+	if s.holes == 0 {
+		return s.bufs.clone()
+	}
+
+	// Otherwise copy only the chunks that hold strings.
+	out := chunkList[StrEntry]{chunks: make([][]StrEntry, len(s.bufs.chunks)), n: s.bufs.n}
+	for i, ch := range s.bufs.chunks {
+		if s.inHole(i << chunkBits) {
+			out.chunks[i] = ch
+			continue
+		}
+		out.chunks[i] = append(make([]StrEntry, 0, chunkLen), ch...)
+	}
+	return out
+}
+
 // clone copies the string table for Vm.Clone: entries and the atom list are
 // copied, text is shared since it is never written. The clone starts with
 // no extensible string, so only the source appends to the buffer, past every
@@ -199,7 +219,9 @@ func (s *Strings) clone() Strings {
 	// Copy the entry chunks, the atom list, the intern map, the index atom
 	// bits, the free list and the clock base.
 	return Strings{
-		bufs:       s.bufs.clone(),
+		bufs:       s.cloneBufs(),
+		hole:       s.hole,
+		holes:      s.holes,
 		AtomStrs:   append([]StrID(nil), s.AtomStrs...),
 		Interned:   maps.Clone(s.Interned),
 		indexAtoms: append([]uint64(nil), s.indexAtoms...),
