@@ -222,14 +222,68 @@ func (v *Vm) settleEntry(c uint32, val Value) {
 
 // detachCoroutine frees coroutine c's slot and returns its promise, NoID
 // for an unknown coroutine or one with none attached.
+const (
+	// maxSpareSaved caps the number of pooled SavedFrame records per VM.
+	maxSpareSaved = 64
+	// maxSavedStackCap caps the stack slice capacity retained on a pooled SavedFrame.
+	maxSavedStackCap = 256
+	// maxSavedHandlersCap caps the handler slice capacity retained on a pooled SavedFrame.
+	maxSavedHandlersCap = 32
+)
+
+// takeSaved pops a recycled SavedFrame from spareSaved or allocates one.
+func (v *Vm) takeSaved() *SavedFrame {
+	if n := len(v.spareSaved); n > 0 {
+		s := v.spareSaved[n-1]
+		v.spareSaved[n-1] = nil
+		v.spareSaved = v.spareSaved[:n-1]
+		return s
+	}
+	return &SavedFrame{}
+}
+
+// putSaved returns a retired SavedFrame to spareSaved with references cleared.
+func (v *Vm) putSaved(s *SavedFrame) {
+	// Drop nil records or excess records past the pool ceiling.
+	if s == nil || len(v.spareSaved) >= maxSpareSaved {
+		return
+	}
+
+	// Clear frame references and nested-frame metadata.
+	s.Frame = nil
+	s.Parked = false
+	s.Started = false
+	if len(s.Above) > 0 {
+		clear(s.Above)
+	}
+	s.Above = nil
+	s.Splits = nil
+
+	// Retain bounded stack and handler slices, then pool the record.
+	if cap(s.Stack) > maxSavedStackCap {
+		s.Stack = nil
+	} else {
+		s.Stack = s.Stack[:0]
+	}
+	if cap(s.Handlers) > maxSavedHandlersCap {
+		s.Handlers = nil
+	} else {
+		s.Handlers = s.Handlers[:0]
+	}
+	v.spareSaved = append(v.spareSaved, s)
+}
+
 func (v *Vm) detachCoroutine(c uint32) Id {
-	// Ignore an unknown coroutine, then detach its promise and free the slot.
+	// Ignore an unknown coroutine, then detach its promise and recycle its frame record.
 	if int(c) >= len(v.Coroutines) {
 		return NoID
 	}
 	co := &v.Coroutines[c]
 	p := co.Promise
-	co.Saved = nil
+	if co.Saved != nil {
+		v.putSaved(co.Saved)
+		co.Saved = nil
+	}
 	co.Promise = NoID
 	v.freeCoroutines = append(v.freeCoroutines, c)
 	return p
@@ -244,7 +298,7 @@ func (v *Vm) saveCurrentFrame(into *SavedFrame, started bool) *SavedFrame {
 	f := v.recycleFrame()
 	saved := into
 	if saved == nil || saved.Parked {
-		saved = &SavedFrame{}
+		saved = v.takeSaved()
 	}
 
 	// Copy the frame's stack segment out of the VM stack and truncate the
@@ -367,11 +421,15 @@ func (v *Vm) execCoroOp(f *Frame, op *Op, resumable bool) execStatus {
 		var g Id
 		if f.Func.IsAsync {
 			obj := NewObj(proto, ObjAsyncGenerator)
-			obj.SetAsyncGen(&AsyncGenState{State: GenState{Status: GenSuspended, Saved: saved}})
+			ag := v.Heap.newAsyncGenState()
+			ag.State = GenState{Status: GenSuspended, Saved: saved}
+			obj.SetAsyncGen(ag)
 			g = v.Alloc(obj)
 		} else {
 			obj := NewObj(proto, ObjGenerator)
-			obj.SetGen(&GenState{Status: GenSuspended, Saved: saved})
+			gs := v.Heap.newGenState()
+			gs.Status, gs.Saved = GenSuspended, saved
+			obj.SetGen(gs)
 			g = v.Alloc(obj)
 		}
 		if isBase {
@@ -605,8 +663,11 @@ func (v *Vm) enterGenState(g Id, state *GenState, resume Resume, isBase bool, fr
 	}
 	state.Status = GenRunning
 
-	// Configure and push the generator frame onto the call stack.
-	frame.Kind = FrameKind{Tag: FrameKindGenerator, GenID: g, Resume: resume}
+	// Configure and push the generator frame onto the call stack; skip the
+	// FrameKind struct write when re-entering the same loop resume mode.
+	if frame.Kind.Tag != FrameKindGenerator || frame.Kind.GenID != g || frame.Kind.Resume != resume {
+		frame.Kind = FrameKind{Tag: FrameKindGenerator, GenID: g, Resume: resume}
+	}
 	frame.IsBase = isBase
 	frame.HBase = hbase
 	frame.Base = 0
@@ -656,6 +717,7 @@ func (v *Vm) leaveGenerator(g Id, frame *Frame) {
 		state.Status = GenSuspended
 	} else {
 		state.Status = GenDone
+		v.putSaved(saved)
 		state.Saved = nil
 	}
 }
@@ -1060,9 +1122,17 @@ func (v *Vm) runJob(job *Job, thrown *Value) bool {
 			*thrown = t
 			return true
 		}
+	case ReactionCross:
+		// Cross-realm reactions are dispatched outside runJob.
 	case ReactionResolve:
 		// Settle the target with the outcome as it is.
 		v.settleRaw(react.Target, job.Outcome)
+	case ReactionComb:
+		if react.Comb != NoID && int(react.Comb) < v.Heap.Len() {
+			if c, ok := v.Heap.Get(react.Comb).Data().(PromiseCombinator); ok {
+				c.SettleInput(v, react.Index, job.Outcome)
+			}
+		}
 	case ReactionThen:
 		handler := react.OnFul
 		arg := job.Outcome.Value
@@ -1077,7 +1147,7 @@ func (v *Vm) runJob(job *Job, thrown *Value) bool {
 		if job.Outcome.IsErr && v.programHandler(handler) {
 			v.ReceiveHostFailure(arg)
 		}
-		r := v.CallSettling(handler, UndefValue(), []Value{arg})
+		r := v.CallSettling1(handler, UndefValue(), arg)
 		if r.IsErr {
 			v.RejectPromise(react.Derived, r.Err)
 		} else {

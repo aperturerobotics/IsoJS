@@ -17,6 +17,7 @@ var markDecided = map[string]string{
 	"Stack":          "root",
 	"Frames":         "root: Extra, GenID and Resume.CollectID",
 	"spareFrames":    "spare frames; takeFrame's caller sets every field before use",
+	"spareSaved":     "spare saved frames; cleared on return and overwritten on reuse",
 	"lineStarts":     "source offsets",
 	"lastLineCol":    "source position cache",
 	"handlers":       "pc and sp pairs",
@@ -424,5 +425,44 @@ func TestBetweenRunsRequiresSafeHost(t *testing.T) {
 	}
 	if v.Heap.Get(kept).Proto != v.Realm.ObjectProto || v.Heap.Len()-v.Heap.Live() < gcMinGap {
 		t.Fatal("wrong boundary roots")
+	}
+}
+
+// TestMarkWeakMapChainFallback checks that drainWeak resolves multi-hop
+// WeakMap ephemeron chains past the two-pass fast path via the waiting-map
+// fallback while still dropping entries whose keys are unreachable.
+func TestMarkWeakMapChainFallback(t *testing.T) {
+	// Build a 5-hop ephemeron chain k0 -> k1 -> k2 -> k3 -> k4 -> k5 plus one
+	// unreachable entry deadK -> deadV inside one WeakMap.
+	v := New(RunHost{}, Limits{}, NewStrings())
+	m := &OrderedMap{}
+	wm := v.Alloc(Obj{Proto: v.Realm.ObjectProto, Kind: ObjWeakMap, Payload: m})
+	keys := make([]Id, 6)
+	for i := range keys {
+		keys[i] = v.NewObject()
+	}
+	for i := range 5 {
+		m.Set(MapKey{Kind: KindObj, Bits: uint64(keys[i])}, ObjValue(keys[i]), ObjValue(keys[i+1]))
+	}
+	deadK := v.NewObject()
+	deadV := v.NewObject()
+	m.Set(MapKey{Kind: KindObj, Bits: uint64(deadK)}, ObjValue(deadK), ObjValue(deadV))
+
+	// Root only the WeakMap and the chain head k0.
+	v.Globals = append(v.Globals, ObjValue(wm), ObjValue(keys[0]))
+
+	// Mark and confirm every link in the 5-hop chain stays live while the dead
+	// pair stays unmarked.
+	live, err := v.markLive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, id := range keys {
+		if !live.hasObj(id) {
+			t.Fatalf("chain object %d (id %d) was not marked live", i, id)
+		}
+	}
+	if live.hasObj(deadK) || live.hasObj(deadV) {
+		t.Fatalf("unreachable weak entry marked live: deadK=%v deadV=%v", live.hasObj(deadK), live.hasObj(deadV))
 	}
 }

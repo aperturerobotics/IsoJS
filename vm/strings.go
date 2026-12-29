@@ -529,6 +529,28 @@ func (st *Strings) allocASCII(s string) StrID {
 	return st.pushLeaf(s, true, uint32(len(s))+1)
 }
 
+// allocASCIIBytes copies pure-ASCII bytes b into the short-text slab when
+// small (or a fresh string when larger) and returns its measured StrID.
+func (st *Strings) allocASCIIBytes(b []byte) StrID {
+	if len(b) == 0 {
+		return st.allocASCII("")
+	}
+	dst := st.shortText(len(b))
+	copy(dst, b)
+	return st.allocASCII(unsafe.String(&dst[0], len(dst)))
+}
+
+// allocCopy copies string s into the short-text slab when small (detaching it
+// from a reused builder buffer) and returns its StrID.
+func (st *Strings) allocCopy(s string) StrID {
+	if len(s) == 0 {
+		return st.allocASCII("")
+	}
+	dst := st.shortText(len(s))
+	copy(dst, s)
+	return st.Alloc(unsafe.String(&dst[0], len(dst)))
+}
+
 // pushLeaf appends flat text s, with its form when the caller measured it,
 // and returns its StrID.
 func (st *Strings) pushLeaf(s string, ascii bool, units uint32) StrID {

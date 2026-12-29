@@ -69,3 +69,71 @@ func TestSnapshotKeepsEveryProtoField(t *testing.T) {
 		}
 	}
 }
+
+// TestPutSavedClearsSplitsForSnapshot checks that recycling a SavedFrame that
+// held nested generator Splits clears Splits before reuse so SaveSnapshot and
+// RestoreSnapshot succeed on a fresh suspended generator.
+func TestPutSavedClearsSplitsForSnapshot(t *testing.T) {
+	// Park a SavedFrame carrying non-empty Above and Splits, then recycle it.
+	v := New(RunHost{}, Limits{}, NewStrings())
+	proto := &FuncProto{
+		Name:  v.Atoms.Intern("g"),
+		IsGen: true,
+		Code:  []Op{{Code: OpUndef}, {Code: OpReturn}},
+	}
+	v.Protos = append(v.Protos, proto)
+	saved := &SavedFrame{
+		Frame:   &Frame{Func: proto},
+		Parked:  true,
+		Started: true,
+		Above:   []*Frame{{Func: proto}},
+		Splits:  [][2]uint32{{0, 0}},
+	}
+	v.putSaved(saved)
+
+	// Take the recycled record for a fresh suspended generator and round-trip a snapshot.
+	reused := v.takeSaved()
+	if len(reused.Splits) != 0 || len(reused.Above) != 0 {
+		t.Fatalf("recycled SavedFrame kept Splits=%v Above=%v", reused.Splits, reused.Above)
+	}
+	reused.Frame = &Frame{Func: proto, Kind: FrameKind{Tag: FrameKindGenerator}}
+	reused.Parked = true
+	genObj := NewObj(v.Realm.ObjectProto, ObjGenerator)
+	gs := v.Heap.newGenState()
+	gs.Status, gs.Saved = GenSuspended, reused
+	genObj.SetGen(gs)
+	g := v.Alloc(genObj)
+	reused.Frame.Kind.GenID = g
+	v.Global("gen", ObjValue(g))
+
+	// Save and restore must accept the recycled SavedFrame cleanly.
+	blob, err := v.SaveSnapshot()
+	if err != nil {
+		t.Fatalf("SaveSnapshot failed: %v", err)
+	}
+	restored := New(RunHost{}, Limits{}, NewStrings())
+	if err := restored.RestoreSnapshot(blob, nil); err != nil {
+		t.Fatalf("RestoreSnapshot failed: %v", err)
+	}
+}
+
+// TestGlobalReadLeafBindingTDZ checks that globalReadLeaf refuses a bound
+// lexical cell holding KindUninit so OpGetGlobal falls back to execOp and
+// raises TDZ ReferenceError, and returns the cell once initialized.
+func TestGlobalReadLeafBindingTDZ(t *testing.T) {
+	// Install a bound lexical global cell in TDZ (KindUninit).
+	v := New(RunHost{}, Limits{}, NewStrings())
+	cellIdx := uint32(len(v.Cells))
+	v.Cells = append(v.Cells, UninitValue())
+	v.Globals = append(v.Globals, Value{Kind: kindBinding, ref: cellIdx})
+	if got := v.globalReadLeaf(len(v.Globals) - 1); got != nil {
+		t.Fatalf("globalReadLeaf returned %+v for uninitialized binding cell, want nil", *got)
+	}
+
+	// Initialize the cell and confirm globalReadLeaf returns its pointer.
+	v.Cells[cellIdx] = NumValue(42)
+	got := v.globalReadLeaf(len(v.Globals) - 1)
+	if got == nil || got.Kind != KindNum || got.Num != 42 {
+		t.Fatalf("globalReadLeaf after init = %v, want 42", got)
+	}
+}

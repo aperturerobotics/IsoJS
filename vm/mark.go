@@ -66,6 +66,9 @@ type marker struct {
 	// the program made, quietSource leaves out text from its source, and
 	// quietAll counts nothing.
 	quiet quietMode
+	// indexingWeak is true once an ephemeron chain deeper than two hops falls
+	// back to registering unmarked weak keys in waiting.
+	indexingWeak bool
 	// unknown names the first payload type with no tracer, which makes the
 	// mark incomplete.
 	unknown string
@@ -106,13 +109,15 @@ func (v *Vm) markLive() (liveSet, error) {
 	}}
 	sc.objBits, sc.strBits, sc.cellBits, sc.refs = nil, nil, nil, nil
 
-	// Mark from the roots, then from the source roots, which count only
-	// what no other root reached first.
+	// Mark from the roots, resolve weak tables to a fixpoint, then mark from
+	// the source roots, which count only what no other root reached first.
 	m.roots()
 	m.drain()
+	m.drainWeak()
 	m.quiet = quietSource
 	m.sourceRoots()
 	m.drain()
+	m.drainWeak()
 	m.countWeak()
 
 	// Hand the work lists back, and fail a mark that met an untraced
@@ -222,9 +227,16 @@ func (m *marker) cell(c uint32) {
 // now when the key is marked and otherwise waits for the key's scan.
 func (m *marker) weakTable(t *OrderedMap) {
 	m.live.weak = append(m.live.weak, t)
+	if m.indexingWeak {
+		m.indexWeakTable(t)
+	}
+}
+
+// indexWeakTable registers unmarked entries of t in waiting and marks values
+// whose keys are already live. Only reached on ephemeron chains deeper than two
+// hops so typical weak tables allocate no waiting map at all.
+func (m *marker) indexWeakTable(t *OrderedMap) {
 	for i := range t.entries.Len() {
-		// A set's values are undefined, and a value that names no slot or
-		// whose key is live needs no wait.
 		e := t.entries.At(i)
 		if e.Deleted {
 			continue
@@ -243,6 +255,60 @@ func (m *marker) weakTable(t *OrderedMap) {
 		}
 		m.waits = append(m.waits, waitingValue{e.Val, m.waiting[key]})
 		m.waiting[key] = len(m.waits)
+	}
+}
+
+// markLiveWeakValues marks values of live keys across every reached weak table.
+func (m *marker) markLiveWeakValues() {
+	for i := 0; i < len(m.live.weak); i++ {
+		t := m.live.weak[i]
+		for j := range t.entries.Len() {
+			e := t.entries.At(j)
+			if e.Deleted || !m.live.hasObj(e.Key.Obj()) {
+				continue
+			}
+			switch e.Val.Kind {
+			case KindUndef, KindNull, KindBool, KindNum:
+				continue
+			}
+			m.val(e.Val)
+		}
+	}
+}
+
+// drainWeak marks values in reached weak tables whose keys are live until a
+// fixpoint is reached. Flat weak tables and single-hop ephemerons settle in at
+// most two passes with zero map allocations; deeper chains fall back to
+// indexWeakTable so worst-case marking stays linear.
+func (m *marker) drainWeak() {
+	// Nothing to resolve when no weak table was reached.
+	if len(m.live.weak) == 0 {
+		return
+	}
+
+	// In indexed mode, weakTable and obj() already keep weak values drained.
+	if m.indexingWeak {
+		return
+	}
+
+	// Run up to two allocation-free fixpoint passes before falling back to
+	// indexing unmarked keys in waiting.
+	for round := range 2 {
+		beforeObjs := len(m.objs)
+		beforeWeak := len(m.live.weak)
+		m.markLiveWeakValues()
+		if len(m.objs) == beforeObjs && len(m.live.weak) == beforeWeak {
+			m.drain()
+			return
+		}
+		m.drain()
+		if round == 1 {
+			m.indexingWeak = true
+			for i := 0; i < len(m.live.weak); i++ {
+				m.indexWeakTable(m.live.weak[i])
+			}
+			m.drain()
+		}
 	}
 }
 
@@ -436,7 +502,7 @@ func (m *marker) realm() {
 		r.AsyncGeneratorFunctionProto, r.AsyncFromSyncProto, r.AsyncIterProto,
 		r.IterProto, r.URIErrorProto, r.DecoderProto, r.RegExpProto,
 		r.BigIntProto, r.URLProto, r.SearchParamsProto, r.HeadersProto,
-		r.BufferProto, r.IterHelperProto, r.DateProto, r.MathObj, r.JSONObj,
+		r.BufferProto, r.IterHelperProto, r.IterHelperNext, r.DateProto, r.MathObj, r.JSONObj,
 		r.CryptoObj, r.EncoderProto,
 	} {
 		m.obj(id)

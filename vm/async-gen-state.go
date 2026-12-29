@@ -31,4 +31,7 @@ type AsyncGenState struct {
 	// Answer holds the answer to a request queued without a promise, from
 	// the body's run until stepDirect, which made it, takes it.
 	Answer AsyncAnswer
+	// inlineQueue backs Queue for single-request async generators without a
+	// separate slice allocation.
+	inlineQueue [1]AsyncGenRequest
 }

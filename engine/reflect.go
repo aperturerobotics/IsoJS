@@ -33,18 +33,21 @@ func newReflect(v *vm.Vm) vm.Value {
 	// The object methods share the check of their target.
 	id := v.NewObject()
 	for _, m := range reflectMethods {
-		v.Method(id, m.name, m.length, func(v *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+		fn := v.BorrowArgs(v.Method(id, m.name, m.length, func(v *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 			target := vm.Arg(args, 0)
 			if target.Kind != vm.KindObj {
 				return vm.UndefValue(), v.ThrowTypeError("Reflect." + m.name + " called on non-object.")
 			}
 			return m.fn(v, target.Obj(), args)
-		})
+		}))
+		if m.name == "get" {
+			v.SetFast(fn, reflectGetFast)
+		}
 	}
 
 	// The two that call a function check it themselves.
-	v.Method(id, "apply", 3, reflectApply)
-	v.Method(id, "construct", 2, reflectConstruct)
+	v.BorrowArgs(v.Method(id, "apply", 3, reflectApply))
+	v.BorrowArgs(v.Method(id, "construct", 2, reflectConstruct))
 	return vm.ObjValue(id)
 }
 
@@ -61,24 +64,60 @@ func reflectOwnKeys(v *vm.Vm, target vm.Id, _ []vm.Value) (vm.Value, error) {
 	return v.NewArray(out), nil
 }
 
+// reflectGetFast handles Reflect.get(target, key, receiver) without host-call
+// overhead when target and its prototype chain are ordinary objects and key is
+// an interned string naming a plain data property or absent property.
+func reflectGetFast(v *vm.Vm, _ vm.Value, args []vm.Value, out *vm.Value) bool {
+	// Accept an object target and an already-interned string key.
+	if len(args) < 2 || args[0].Kind != vm.KindObj || args[1].Kind != vm.KindStr {
+		return false
+	}
+	key, ok := v.KeyAtomFast(args[1].Str())
+	if !ok {
+		return false
+	}
+
+	// Walk ordinary objects up the prototype chain, deferring accessors or
+	// exotic objects to reflectGet.
+	for cur := args[0].Obj(); cur != vm.NoID; {
+		o := v.Heap.Get(cur)
+		if o.Kind != vm.ObjOrdinary {
+			return false
+		}
+		if i := o.Props.Find(key); i >= 0 {
+			p := &o.Props.List[i]
+			if p.IsAccessor() {
+				return false
+			}
+			*out = p.Value
+			return true
+		}
+		cur = o.Proto
+	}
+	*out = vm.UndefValue()
+	return true
+}
+
 // reflectGet reads a property for the receiver, the target by default.
 func reflectGet(v *vm.Vm, target vm.Id, args []vm.Value) (vm.Value, error) {
-	key, err := v.KeyOf(vm.Arg(args, 1))
+	keyArg, recv := vm.Arg(args, 1), receiver(args, 2)
+	key, err := v.KeyOf(keyArg)
 	if err != nil {
 		return vm.UndefValue(), err
 	}
-	return v.GetFor(target, key, receiver(args, 2))
+	return v.GetFor(target, key, recv)
 }
 
 // reflectSet writes a property for the receiver, the target by default, and
 // reports whether the write was taken.
 func reflectSet(v *vm.Vm, target vm.Id, args []vm.Value) (vm.Value, error) {
-	// Convert the key, then write.
-	key, err := v.KeyOf(vm.Arg(args, 1))
+	// Copy borrowed arguments before KeyOf may invoke JavaScript.
+	keyArg, val, recv := vm.Arg(args, 1), vm.Arg(args, 2), receiver(args, 3)
+	key, err := v.KeyOf(keyArg)
 	if err != nil {
 		return vm.UndefValue(), err
 	}
-	ok, err := v.SetFor(target, key, vm.Arg(args, 2), receiver(args, 3))
+	ok, err := v.SetFor(target, key, val, recv)
 	return vm.BoolValue(ok), err
 }
 
@@ -113,12 +152,13 @@ func reflectDelete(v *vm.Vm, target vm.Id, args []vm.Value) (vm.Value, error) {
 // reflectDefine is Object.defineProperty reporting whether the target took
 // the definition.
 func reflectDefine(v *vm.Vm, target vm.Id, args []vm.Value) (vm.Value, error) {
-	// Read the key and the descriptor, either of which may throw.
-	key, err := v.KeyOf(vm.Arg(args, 1))
+	// Copy borrowed arguments before KeyOf or ToDescriptor may invoke JavaScript.
+	keyArg, descArg := vm.Arg(args, 1), vm.Arg(args, 2)
+	key, err := v.KeyOf(keyArg)
 	if err != nil {
 		return vm.UndefValue(), err
 	}
-	d, err := v.ToDescriptor(vm.Arg(args, 2))
+	d, err := v.ToDescriptor(descArg)
 	if err != nil {
 		return vm.UndefValue(), err
 	}
@@ -165,22 +205,23 @@ func reflectPreventExtensions(v *vm.Vm, target vm.Id, _ []vm.Value) (vm.Value, e
 
 // reflectApply calls a function with a receiver and a list of arguments.
 func reflectApply(v *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
-	// Check the function before its arguments, whose reads may run code.
-	if !v.IsCallable(vm.Arg(args, 0)) {
+	// Copy borrowed arguments before argumentsList may invoke JavaScript.
+	fn, thisArg, listArg := vm.Arg(args, 0), vm.Arg(args, 1), vm.Arg(args, 2)
+	if !v.IsCallable(fn) {
 		return vm.UndefValue(), v.ThrowTypeError("Reflect.apply called on non-function.")
 	}
-	list, err := argumentsList(v, vm.Arg(args, 2))
+	list, err := argumentsList(v, listArg)
 	if err != nil {
 		return vm.UndefValue(), err
 	}
-	return v.Invoke(args[0], vm.Arg(args, 1), list)
+	return v.Invoke(fn, thisArg, list)
 }
 
 // reflectConstruct is new on a list of arguments, for the new target the call
 // gives or the constructor itself.
 func reflectConstruct(v *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
-	// Check both constructors before reading the arguments.
-	f := vm.Arg(args, 0)
+	// Copy borrowed arguments before argumentsList may invoke JavaScript.
+	f, listArg := vm.Arg(args, 0), vm.Arg(args, 1)
 	nt := f
 	if len(args) > 2 {
 		nt = args[2]
@@ -190,7 +231,7 @@ func reflectConstruct(v *vm.Vm, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value,
 			return vm.UndefValue(), v.ThrowTypeError("Reflect.construct called with " + v.DescribeValue(c) + ", which is not a constructor.")
 		}
 	}
-	list, err := argumentsList(v, vm.Arg(args, 1))
+	list, err := argumentsList(v, listArg)
 	if err != nil {
 		return vm.UndefValue(), err
 	}

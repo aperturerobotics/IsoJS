@@ -177,6 +177,19 @@ func (c *chunkList[T]) clone() chunkList[T] {
 // truncate drops the elements from n on, freeing the chunks past them and
 // zeroing the rest of the last one kept, as PushZero needs.
 func (c *chunkList[T]) truncate(n int) {
+	// Retain a zeroed first chunk on empty truncation so oscillating maps and
+	// sets reuse their backing slice without reallocating.
+	if n == 0 {
+		if len(c.chunks) > 0 {
+			clear(c.chunks[0])
+			c.chunks[0] = c.chunks[0][:0]
+			clear(c.chunks[1:])
+			c.chunks = c.chunks[:1]
+		}
+		c.n = 0
+		return
+	}
+
 	// Drop the whole chunks, then the end of the one that holds element n-1.
 	keep := (n + chunkLen - 1) >> chunkBits
 	clear(c.chunks[keep:])

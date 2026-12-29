@@ -229,3 +229,29 @@ func TestOrderedMapCloneLive(t *testing.T) {
 		t.Fatal("empty clone did not accept a key")
 	}
 }
+
+// TestOrderedMapOscillateEmptyZeroAllocs checks that repeatedly inserting and
+// deleting the sole entry in an OrderedMap reuses its first chunk and slot
+// table without reallocating.
+func TestOrderedMapOscillateEmptyZeroAllocs(t *testing.T) {
+	var m OrderedMap
+	k := MapKey{Kind: KindNum, Bits: math.Float64bits(1)}
+	v := NumValue(1)
+
+	// Warm up the first chunk and slot table once.
+	m.Set(k, v, v)
+	if !m.Delete(k) || m.Len() != 0 {
+		t.Fatalf("warmup delete failed: len=%d", m.Len())
+	}
+
+	// Oscillating between 0 and 1 live entries must allocate nothing.
+	allocs := testing.AllocsPerRun(100, func() {
+		m.Set(k, v, v)
+		if !m.Delete(k) {
+			t.Fatal("delete returned false")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("oscillating empty OrderedMap allocated %v times per op, want 0", allocs)
+	}
+}

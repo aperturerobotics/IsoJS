@@ -226,7 +226,7 @@ func (w *walker) result(written bool) (jsvm.Value, error) {
 	if w.out.Len() > jsvm.MaxStringLen {
 		return jsvm.UndefValue(), w.v.ThrowRangeError("Invalid string length")
 	}
-	return w.v.StrVal(strings.Clone(w.out.String())), nil
+	return w.v.StrValCopy(w.out.String()), nil
 }
 
 // write serializes val, held under key by holder, and reports whether it

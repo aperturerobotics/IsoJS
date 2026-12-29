@@ -26,14 +26,14 @@ func SetupIntrinsic(m *vm.VM) {
 	// Define the shared members. Each finds the receiver's kind and runs that
 	// kind's own function, so the kinds' behavior stays in one place.
 	setupAccessors(m, proto, abstractName, viewKeys...)
-	tag := m.NativeFunction("get [Symbol.toStringTag]", 0, typedTag, vm.Undef())
+	tag := m.BorrowArgs(m.NativeFunction("get [Symbol.toStringTag]", 0, typedTag, vm.Undef()))
 	m.DefineGetter(proto, vm.SymToStringTag, tag)
 	shared := sharedMethods()
 	for _, f := range shared {
-		m.Method(proto, f.name, f.length, f.fn)
+		m.BorrowArgs(m.Method(proto, f.name, f.length, f.fn))
 	}
 	m.DefineHidden(proto, vm.SymIterator, m.GetObj(proto, m.Atoms.Intern("values")))
-	m.Method(ctor.Obj(), "from", 1, sharedStatic("from", func(k *typedKind) vm.HostFn { return k.from }, fromCustom))
+	m.BorrowArgs(m.Method(ctor.Obj(), "from", 1, sharedStatic("from", func(k *typedKind) vm.HostFn { return k.from }, fromCustom)))
 	m.Method(ctor.Obj(), "of", 0, sharedStatic("of", func(k *typedKind) vm.HostFn { return k.of }, ofCustom))
 
 	// Take the members off each kind and put the kind under the parent.

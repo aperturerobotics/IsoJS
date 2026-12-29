@@ -932,7 +932,7 @@ func (s *vmSnapshot) validateRealm(numObjs uint64) error {
 		r.AsyncGeneratorFunctionProto, r.AsyncFromSyncProto, r.AsyncIterProto,
 		r.IterProto, r.URIErrorProto, r.DecoderProto, r.RegExpProto,
 		r.BigIntProto, r.URLProto, r.SearchParamsProto, r.HeadersProto,
-		r.BufferProto, r.IterHelperProto, r.DateProto, r.MathObj, r.JSONObj,
+		r.BufferProto, r.IterHelperProto, r.IterHelperNext, r.DateProto, r.MathObj, r.JSONObj,
 		r.CryptoObj, r.EncoderProto,
 	} {
 		if id != NoID && uint64(id) >= numObjs {

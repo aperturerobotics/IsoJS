@@ -11,7 +11,7 @@ import (
 // a *Obj from Get stays valid for the heap's life.
 type Heap struct {
 	// objs holds the objects; object id is element id.
-	objs chunkList[Obj]
+	objs fixedChunkList[Obj]
 	// Shape is the last unique shape number handed out. Unique shapes run
 	// from uniqueShapes up and wrap back to it.
 	Shape uint32
@@ -36,6 +36,18 @@ type Heap struct {
 	upvalSlab   slab[uint32]
 	// mapIterSlab is the block newMapIter carves iterator states from.
 	mapIterSlab slab[MapIterData]
+	// bytesSlab is the block NewBytesObj carves byte view payloads from.
+	bytesSlab slab[BytesView]
+	// storageSlab is the block NewStorage carves byte storage boxes from.
+	storageSlab slab[storageBox]
+	// decoderSlab is the block NewDecoder carves text decoder states from.
+	decoderSlab slab[DecoderData]
+	// byteSlab is the block allocBytes carves short byte buffers from.
+	byteSlab slab[byte]
+	// genSlab is the block newGenState carves generator states from.
+	genSlab slab[GenState]
+	// asyncGenSlab is the block newAsyncGenState carves async generator states from.
+	asyncGenSlab slab[AsyncGenState]
 	// accs holds the accessor halves properties refer to by index. Its
 	// entries are never written, so a clone shares them; between
 	// collections it only grows, and compactAccessors replaces it with the
@@ -382,10 +394,45 @@ func (h *Heap) Get(id Id) *Obj { return h.objs.At(int(id)) }
 
 // Reset replaces the heap's objects with objs, keeping Shape.
 func (h *Heap) Reset(objs []Obj) {
+	// Drop existing objects, free slots, and slabs, then reload objs.
 	h.objs.Reset()
 	h.free = nil
 	h.propSlab, h.itemSlab = slab[Prop]{}, slab[Value]{}
+	h.bytesSlab, h.storageSlab, h.decoderSlab = slab[BytesView]{}, slab[storageBox]{}, slab[DecoderData]{}
+	h.byteSlab, h.genSlab, h.asyncGenSlab = slab[byte]{}, slab[GenState]{}, slab[AsyncGenState]{}
 	for i := range objs {
 		h.objs.Push(objs[i])
 	}
+}
+
+const (
+	// byteSlabMax is the largest byte slice carved from Heap.byteSlab.
+	byteSlabMax = 512
+	// byteSlabLen is the size of a full byteSlab block.
+	byteSlabLen = 8192
+)
+
+// allocBytes returns a zeroed byte slice of length and capacity n, carved from
+// byteSlab when n <= byteSlabMax so short byte arrays amortize Go allocations.
+func (h *Heap) allocBytes(n int) []byte {
+	if n == 0 {
+		return nil
+	}
+	if n > byteSlabMax {
+		return make([]byte, n)
+	}
+	return h.byteSlab.carveFrom(n, byteSlabLen)[:n:n]
+}
+
+// newGenState carves a zeroed GenState from genSlab.
+func (h *Heap) newGenState() *GenState {
+	return &h.genSlab.carve(1)[:1][0]
+}
+
+// newAsyncGenState carves a zeroed AsyncGenState from asyncGenSlab with its
+// single-request inline queue ready for use.
+func (h *Heap) newAsyncGenState() *AsyncGenState {
+	ag := &h.asyncGenSlab.carve(1)[:1][0]
+	ag.Queue = ag.inlineQueue[:0]
+	return ag
 }

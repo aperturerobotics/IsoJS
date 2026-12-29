@@ -288,9 +288,14 @@ func (m *OrderedMap) Delete(key MapKey) bool {
 	}
 
 	// Leave a tombstone, whose slot stays so probes for other keys pass over
-	// it, and drop the tombstones once they are most of the entries.
+	// it, and reset immediately when the last live entry is removed so
+	// oscillating small maps and sets reuse their first chunk and slot table.
 	m.entries.At(idx).bury()
 	m.Live--
+	if m.Live == 0 {
+		m.resetEmpty()
+		return true
+	}
 	m.Compact()
 	return true
 }
@@ -357,11 +362,31 @@ func (m *OrderedMap) LiveEntries() []MapEntry {
 	return out
 }
 
+// resetEmpty clears entries and slots after the last live entry disappears,
+// advancing base past every handed-out position so open cursors stay valid.
+func (m *OrderedMap) resetEmpty() {
+	m.kept, m.base = nil, m.base+m.entries.Len()
+	m.entries.truncate(0)
+	if len(m.slots) <= 64 {
+		clear(m.slots)
+	} else {
+		m.slots = nil
+	}
+}
+
 // Compact drops deleted tombstones when they exceed half the entries. Each
 // survivor keeps its position.
 func (m *OrderedMap) Compact() {
-	// Skip compaction unless tombstones exceed half of a non-trivial table.
+	// Reset immediately when every entry is deleted, or skip compaction
+	// unless tombstones exceed half of a non-trivial table.
 	n := m.entries.Len()
+	if n == 0 {
+		return
+	}
+	if m.Live == 0 {
+		m.resetEmpty()
+		return
+	}
 	if n <= 16 || m.Live*2 >= n {
 		return
 	}

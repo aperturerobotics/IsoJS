@@ -250,6 +250,8 @@ type Vm struct {
 	// Frames is the call stack, innermost last.
 	Frames      []*Frame
 	spareFrames []*Frame
+	// spareSaved pools retired SavedFrame records and their stack slices.
+	spareSaved []*SavedFrame
 	// lineStarts caches the line start offsets of each program text a stack
 	// line has located an offset in (see lineStartsOf).
 	lineStarts map[*string][]uint32
@@ -698,6 +700,7 @@ func (v *Vm) setupRealm() {
 	r.BufferProto = NoID
 	r.URLProto, r.SearchParamsProto, r.HeadersProto = NoID, NoID, NoID
 	r.IterHelperProto = NoID
+	r.IterHelperNext = NoID
 
 	// The objects Object.prototype.toString tags by identity are installed
 	// later, each by its own builtin.

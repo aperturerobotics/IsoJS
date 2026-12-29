@@ -84,22 +84,48 @@ func (v *Vm) proxyTrap(pd *ProxyData, name Atom, args ...Value) (Res, bool) {
 		return ErrRes(v.TypeError(revoked(v.keyText(name)))), true
 	}
 
-	// Read the trap; an undefined or null one is absent.
-	defer v.releaseLocals(v.holdLocals())
+	// Hold locals across trap lookup and call without defer overhead.
+	mark := v.holdLocals()
 	handler := ObjValue(pd.Handler)
-	trap := v.getProp(pd.Handler, name, handler)
-	if trap.IsErr {
-		return trap, true
+
+	// Fast-path an ordinary handler's own data trap property before full getProp.
+	var trapVal Value
+	fast := false
+	if hObj := v.Heap.Get(pd.Handler); hObj.Kind == ObjOrdinary {
+		if p, ok := hObj.Props.Get(name); ok && !p.IsAccessor() {
+			trapVal, fast = p.Value, true
+		}
 	}
-	if trap.Value.IsNullish() {
+	if !fast {
+		r := v.getProp(pd.Handler, name, handler)
+		if r.IsErr {
+			v.releaseLocals(mark)
+			return r, true
+		}
+		trapVal = r.Value
+	}
+	if trapVal.IsNullish() {
+		v.releaseLocals(mark)
 		return Res{}, false
 	}
 
-	// The trap may keep its arguments, so they go in a slice of its own.
+	// Closures copy arguments onto the operand stack and never retain the slice;
+	// only non-closure traps that may retain args carve from argSlab.
 	var all [4]Value
 	all[0] = ObjValue(pd.Target)
 	n := 1 + copy(all[1:], args)
-	return v.call(trap.Value, handler, v.nativeArgs(all[:n])), true
+	var r Res
+	if trapVal.Kind == KindObj {
+		id := trapVal.Obj()
+		if obj := v.Heap.Get(id); obj.Kind == ObjClosure {
+			r = v.callClosure(trapVal, id, handler, all[:n])
+			v.releaseLocals(mark)
+			return r, true
+		}
+	}
+	r = v.call(trapVal, handler, v.nativeArgs(all[:n]))
+	v.releaseLocals(mark)
+	return r, true
 }
 
 // hasTrap reports whether pd's handler has a property named name, without

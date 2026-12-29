@@ -609,6 +609,16 @@ func (v *Vm) InvokeSettling(f Value, this Value, args []Value) (Value, error) {
 	return r.Value, nil
 }
 
+// InvokeSettling2 invokes f with settling semantics and two arguments without
+// allocating an argument slice when f is a JS closure.
+func (v *Vm) InvokeSettling2(f, this, a0, a1 Value) (Value, error) {
+	r := v.CallSettling2(f, this, a0, a1)
+	if r.IsErr {
+		return UndefValue(), v.Throw(r.Err)
+	}
+	return r.Value, nil
+}
+
 // InvokeAsBuiltin is how a built-in hands its work on to f, as psychoscript's
 // invoke does for call, apply and toString's join: the built-in costs a
 // native call whether or not it was counted, then f costs a call from
@@ -1225,13 +1235,34 @@ func (v *Vm) AsBytes(id Id) (*BytesData, bool) {
 func (v *Vm) NewStorage(data []byte) Id {
 	v.chargeHeap(uint64(len(data)))
 	store := NewObj(NoID, ObjStorage)
-	store.SetStorage(data)
+	if data != nil {
+		sb := &v.Heap.storageSlab.carve(1)[:1][0]
+		sb.b = data
+		store.Payload = sb
+	}
 	return v.Alloc(store)
+}
+
+// AllocBytes returns a zeroed byte slice of length and capacity n, carved from
+// the heap byte slab when n is small.
+func (v *Vm) AllocBytes(n int) []byte {
+	return v.Heap.allocBytes(n)
 }
 
 // NewBytes allocates a Uint8Array, or a Buffer when isBuffer is set, owning data.
 func (v *Vm) NewBytes(data []byte, isBuffer bool) Value {
 	return v.NewBytesView(v.NewStorage(data), 0, len(data), isBuffer)
+}
+
+// NewBytesObj allocates an ObjBytes view with prototype proto and slab-carved
+// BytesView payload.
+func (v *Vm) NewBytesObj(proto Id, view BytesView) Value {
+	// Carve a BytesView payload from bytesSlab and allocate the view object.
+	bv := &v.Heap.bytesSlab.carve(1)[:1][0]
+	*bv = view
+	obj := NewObj(proto, ObjBytes)
+	obj.Payload = bv
+	return ObjValue(v.Alloc(obj))
 }
 
 // NewBytesView allocates a Uint8Array, or a Buffer when isBuffer is set, over
@@ -1243,7 +1274,50 @@ func (v *Vm) NewBytesView(store Id, start, length int, isBuffer bool) Value {
 	if isBuffer && v.Realm.BufferProto != NoID {
 		proto = v.Realm.BufferProto
 	}
-	obj := NewObj(proto, ObjBytes)
-	obj.SetBytes(&BytesView{Store: store, Start: start, Len: length, Buffer: isBuffer, Elem: BytesElemUint8})
-	return ObjValue(v.Alloc(obj))
+	return v.NewBytesObj(proto, BytesView{Store: store, Start: start, Len: length, Buffer: isBuffer, Elem: BytesElemUint8})
+}
+
+// NewDecoder allocates an ObjDecoder with a slab-carved DecoderData payload.
+func (v *Vm) NewDecoder(encoding string, fatal, ignoreBOM bool) Id {
+	dd := &v.Heap.decoderSlab.carve(1)[:1][0]
+	*dd = DecoderData{Encoding: encoding, Fatal: fatal, IgnoreBOM: ignoreBOM}
+	return v.Alloc(Obj{Proto: v.Realm.DecoderProto, Kind: ObjDecoder, Payload: dd})
+}
+
+// KeyAtomFast looks up the interned atom of string id without allocating,
+// reporting false when the string is a rope or not yet interned.
+func (v *Vm) KeyAtomFast(id StrID) (Atom, bool) {
+	return v.Atoms.keyAtom(id)
+}
+
+// ArraysWalked reports whether Array.prototype[Symbol.iterator] and
+// Iterator.prototype.next are still their unmodified built-in originals.
+func (v *Vm) ArraysWalked() bool {
+	return v.arraysWalked()
+}
+
+// StrValASCIIBytes allocates a VM string from pure-ASCII bytes b using the
+// short-text slab when small, enforcing string limits and heap metering.
+func (v *Vm) StrValASCIIBytes(b []byte) Value {
+	if len(b) == 1 && int(b[0]) < len(v.CharVals) {
+		return v.CharVals[b[0]]
+	}
+	if v.Atoms.Len() >= v.caps.strings {
+		v.stringsFull()
+	}
+	v.chargeHeap(stringBytes + 2*uint64(len(b)))
+	return StrValue(v.Atoms.allocASCIIBytes(b))
+}
+
+// StrValCopy allocates a VM string detached from s using the short-text slab
+// when small, enforcing string limits and heap metering.
+func (v *Vm) StrValCopy(s string) Value {
+	if len(s) == 1 && int(s[0]) < len(v.CharVals) {
+		return v.CharVals[s[0]]
+	}
+	if v.Atoms.Len() >= v.caps.strings {
+		v.stringsFull()
+	}
+	v.chargeHeap(stringBytes + 2*uint64(len(s)))
+	return StrValue(v.Atoms.allocCopy(s))
 }

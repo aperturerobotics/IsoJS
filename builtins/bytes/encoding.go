@@ -162,16 +162,16 @@ func streamBoundary(data []byte, fatal bool) (end int, bad bool) {
 
 func setupEncoding(m *vm.VM) {
 	// Register atob and btoa globals.
-	m.Global("atob", m.NativeFunction("atob", 1, atobFn, vm.Undef()))
-	m.Global("btoa", m.NativeFunction("btoa", 1, btoaFn, vm.Undef()))
+	m.Global("atob", m.BorrowArgs(m.NativeFunction("atob", 1, atobFn, vm.Undef())))
+	m.Global("btoa", m.BorrowArgs(m.NativeFunction("btoa", 1, btoaFn, vm.Undef())))
 
 	// Register TextEncoder and TextDecoder constructors and methods.
 	encProto := m.Alloc(vm.Obj{Proto: m.Realm.ObjectProto, Kind: vm.ObjPlain})
 	m.Realm.EncoderProto = encProto
 	m.DefineHidden(encProto, m.Atoms.Intern("encoding"), m.StaticStr("utf-8"))
-	m.Method(encProto, "encode", 0, textEncoderEncode)
-	m.Method(encProto, "encodeInto", 2, textEncoderEncodeInto)
-	m.Ctor("TextEncoder", 0, textEncoderCtor(encProto), encProto, vm.Undef())
+	m.BorrowArgs(m.Method(encProto, "encode", 0, textEncoderEncode))
+	m.BorrowArgs(m.Method(encProto, "encodeInto", 2, textEncoderEncodeInto))
+	m.BorrowArgs(m.Ctor("TextEncoder", 0, textEncoderCtor(encProto), encProto, vm.Undef()))
 
 	// Register decode on the realm's decoder prototype, and the TextDecoder
 	// constructor.
@@ -179,8 +179,8 @@ func setupEncoding(m *vm.VM) {
 	decoderGetter(m, "encoding", func(d *vm.DecoderData) vm.Value { return m.StaticStr(d.Encoding) })
 	decoderGetter(m, "fatal", func(d *vm.DecoderData) vm.Value { return vm.BoolVal(d.Fatal) })
 	decoderGetter(m, "ignoreBOM", func(d *vm.DecoderData) vm.Value { return vm.BoolVal(d.IgnoreBOM) })
-	m.Method(decProto, "decode", 0, textDecoderDecode)
-	m.Ctor("TextDecoder", 0, textDecoderCtor, decProto, vm.Undef())
+	m.BorrowArgs(m.Method(decProto, "decode", 0, textDecoderDecode))
+	m.BorrowArgs(m.Ctor("TextDecoder", 0, textDecoderCtor, decProto, vm.Undef()))
 }
 
 // invalidBase64Chars is psychoscript's TypeError message when atob is given
@@ -241,6 +241,16 @@ func textEncoderCtor(proto vm.ID) vm.HostFn {
 }
 
 func textEncoderEncode(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	// Copy ASCII strings straight into a slab-carved byte slice.
+	if len(args) > 0 && args[0].Kind == vm.KindStr {
+		if text, ok := m.Atoms.ASCIIText(args[0].Str()); ok {
+			buf := m.AllocBytes(len(text))
+			copy(buf, text)
+			return NewBytes(m, buf, false), nil
+		}
+	}
+
+	// Convert general inputs and normalize lone surrogates to UTF-8.
 	s := ""
 	if len(args) > 0 && args[0].Kind != vm.KindUndef {
 		var err error
@@ -249,23 +259,23 @@ func textEncoderEncode(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value
 			return vm.Undef(), err
 		}
 	}
-	// Encode well-formed UTF-8: each lone surrogate becomes U+FFFD.
 	return NewBytes(m, []byte(vm.HostText(s)), false), nil
 }
 
 func textEncoderEncodeInto(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-	// Convert source text and validate Uint8Array destination.
+	// Copy borrowed arguments before ToString may invoke JavaScript.
+	a0, a1 := vm.Arg(args, 0), vm.Arg(args, 1)
 	s := ""
-	if len(args) > 0 && args[0].Kind != vm.KindUndef {
+	if a0.Kind != vm.KindUndef {
 		var err error
-		s, err = m.ToString(args[0])
+		s, err = m.ToString(a0)
 		if err != nil {
 			return vm.Undef(), err
 		}
 	}
-	dest, ok := AsTyped(m, vm.Arg(args, 1))
+	dest, ok := AsTyped(m, a1)
 	if !ok || dest.Elem != ElemU8 {
-		return vm.Undef(), m.ThrowTypeError("TextEncoder.encodeInto expects a Uint8Array, received " + m.DescribeValue(vm.Arg(args, 1)) + ".")
+		return vm.Undef(), m.ThrowTypeError("TextEncoder.encodeInto expects a Uint8Array, received " + m.DescribeValue(a1) + ".")
 	}
 
 	// Write as many whole UTF-8 runes as fit, counting UTF-16 code units read.
@@ -294,14 +304,14 @@ func textEncoderEncodeInto(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.V
 // decoderGetter defines TextDecoder.prototype's accessor name, which reads
 // get from a TextDecoder receiver and refuses any other.
 func decoderGetter(m *vm.VM, name string, get func(d *vm.DecoderData) vm.Value) {
-	fn := m.NativeFunction("get "+name, 0, func(m *vm.VM, this vm.Value, _ []vm.Value, callee vm.ID) (vm.Value, error) {
+	fn := m.BorrowArgs(m.NativeFunction("get "+name, 0, func(m *vm.VM, this vm.Value, _ []vm.Value, callee vm.ID) (vm.Value, error) {
 		if this.Kind == vm.KindObj {
 			if o := m.Obj(this.Obj()); o != nil && o.Kind == vm.ObjDecoder && o.Decoder() != nil {
 				return get(o.Decoder()), nil
 			}
 		}
 		return vm.Undef(), m.AccessorIncompatible(callee, m.Realm.DecoderProto, name, this)
-	}, vm.Undef())
+	}, vm.Undef()))
 	m.DefineGetter(m.Realm.DecoderProto, m.Atoms.Intern(name), fn)
 }
 
@@ -320,13 +330,13 @@ func thisDecoder(m *vm.VM, this vm.Value, method string) (*vm.DecoderData, error
 var utf8Labels = []string{"unicode-1-1-utf-8", "unicode11utf8", "unicode20utf8", "utf-8", "utf8", "x-unicode20utf8"}
 
 func textDecoderCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-	// Require new, then match the label, trimmed of ASCII whitespace and
-	// lowercased, against UTF-8's.
+	// Copy borrowed arguments before ToString may invoke JavaScript.
+	lv, opts := vm.Arg(args, 0), vm.Arg(args, 1)
 	if this.Kind != vm.KindUninit {
 		return vm.Undef(), m.ThrowTypeError("Constructor TextDecoder requires 'new'.")
 	}
 	label := "utf-8"
-	if lv := vm.Arg(args, 0); lv.Kind != vm.KindUndef {
+	if lv.Kind != vm.KindUndef {
 		s, err := m.ToString(lv)
 		if err != nil {
 			return vm.Undef(), err
@@ -340,15 +350,11 @@ func textDecoderCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Valu
 	// Read the fatal and ignoreBOM flags from an options object.
 	var r optionReads
 	fatal, ignoreBOM := false, false
-	if opts := vm.Arg(args, 1); opts.Kind == vm.KindObj {
+	if opts.Kind == vm.KindObj {
 		fatal = r.flag(m, opts.Obj(), "fatal")
 		ignoreBOM = r.flag(m, opts.Obj(), "ignoreBOM")
 	}
-	id := m.Alloc(vm.Obj{
-		Proto:   m.Realm.DecoderProto,
-		Kind:    vm.ObjDecoder,
-		Payload: &vm.DecoderData{Encoding: "utf-8", Fatal: fatal, IgnoreBOM: ignoreBOM},
-	})
+	id := m.NewDecoder("utf-8", fatal, ignoreBOM)
 	return r.result(m, vm.ObjVal(id))
 }
 
@@ -414,6 +420,13 @@ func textDecoderDecode(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Va
 		return vm.Undef(), m.ThrowTypeError("TextDecoder.decode expects an options object.")
 	}
 
+	// Fast path: non-streaming pure-ASCII bytes with no queued state need no
+	// BOM strip, surrogate scan, or intermediate Go string allocation.
+	if !stream && len(d.Queued) == 0 && bytesAllASCII(chunk) {
+		d.Seen = false
+		return r.result(m, m.StrValASCIIBytes(chunk))
+	}
+
 	// Decode the chunk with the decoder's state.
 	out, err := DecodeChunk(d, chunk, stream)
 	if err != nil {
@@ -436,4 +449,14 @@ func optionLookupMayRunJS(m *vm.VM, id vm.ID, key vm.Atom) bool {
 		cur = o.Proto
 	}
 	return false
+}
+
+// bytesAllASCII reports whether every byte in b is in 0x00..0x7F.
+func bytesAllASCII(b []byte) bool {
+	for _, c := range b {
+		if c >= 0x80 {
+			return false
+		}
+	}
+	return true
 }

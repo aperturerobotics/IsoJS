@@ -150,3 +150,34 @@ func (v *Vm) globalProp(i int) *Prop {
 	}
 	return nil
 }
+
+// globalReadLeaf answers OpGetGlobal when GlobalObj is set without entering
+// execOp or readGlobal. It returns a pointer to the slot or property value when
+// the read needs no getter call, or nil when execOp must run it.
+//
+//go:noinline
+func (v *Vm) globalReadLeaf(i int) *Value {
+	// Return initialized bound lexical cells immediately; leave TDZ reads to execOp.
+	if b := &v.Globals[i]; b.Kind == kindBinding {
+		if c := &v.Cells[b.ref]; c.Kind < KindUninit {
+			return c
+		}
+		return nil
+	}
+
+	// Read globalThis data properties directly when GlobalObj is configured.
+	if v.GlobalObj != NoID {
+		if p := v.globalProp(i); p != nil {
+			return &p.Value
+		}
+		if i < len(v.GlobalNames) && v.HasOwn(v.GlobalObj, v.GlobalNames[i]) {
+			return nil
+		}
+	}
+
+	// Fall back to initialized global slots; unbound names leave to execOp.
+	if b := &v.Globals[i]; b.Kind < KindUninit {
+		return b
+	}
+	return nil
+}

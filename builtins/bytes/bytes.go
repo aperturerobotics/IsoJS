@@ -332,18 +332,13 @@ func ViewValue(m *vm.VM, b Bytes) vm.Value {
 	if b.Buffer && m.Realm.BufferProto != vm.NoID {
 		proto = m.Realm.BufferProto
 	}
-	id := m.Alloc(vm.Obj{
-		Proto: proto,
-		Kind:  vm.ObjBytes,
-		Payload: &vm.BytesView{
-			Store:  b.Store,
-			Start:  b.Start,
-			Len:    b.Len,
-			Buffer: b.Buffer,
-			Elem:   b.Elem.Code(),
-		},
+	return m.NewBytesObj(proto, vm.BytesView{
+		Store:  b.Store,
+		Start:  b.Start,
+		Len:    b.Len,
+		Buffer: b.Buffer,
+		Elem:   b.Elem.Code(),
 	})
-	return vm.ObjVal(id)
 }
 
 // NewTyped allocates a new typed array holding data with element kind elem.
@@ -718,21 +713,21 @@ func setupTyped(m *vm.VM, e Elem, fns *typedKind) {
 
 	// Make the constructor, which the realm keeps for built-ins to compare
 	// with.
-	ctorID := m.Ctor(e.Name(), 3, fns.ctor, proto, vm.Undef())
+	ctorID := m.BorrowArgs(m.Ctor(e.Name(), 3, fns.ctor, proto, vm.Undef()))
 	m.Realm.BytesCtors[e.Code()] = ctorID.Obj()
 
 	// The constructor carries from, of and BYTES_PER_ELEMENT.
-	m.Method(ctorID.Obj(), "from", 1, fns.from)
+	m.BorrowArgs(m.Method(ctorID.Obj(), "from", 1, fns.from))
 	m.Method(ctorID.Obj(), "of", 0, fns.of)
 	if e == ElemU8 {
-		m.Method(ctorID.Obj(), "fromBase64", 1, uint8FromBase64)
-		m.Method(ctorID.Obj(), "fromHex", 1, uint8FromHex)
+		m.BorrowArgs(m.Method(ctorID.Obj(), "fromBase64", 1, uint8FromBase64))
+		m.BorrowArgs(m.Method(ctorID.Obj(), "fromHex", 1, uint8FromHex))
 	}
 	m.DefineConst(ctorID.Obj(), m.Atoms.Intern("BYTES_PER_ELEMENT"), vm.NumVal(float64(e.Size())))
 	m.DefineConst(proto, m.Atoms.Intern("BYTES_PER_ELEMENT"), vm.NumVal(float64(e.Size())))
 	setupAccessors(m, proto, e.Name(), viewKeys...)
 	for _, f := range fns.methods {
-		m.Method(proto, f.name, f.length, f.fn)
+		m.BorrowArgs(m.Method(proto, f.name, f.length, f.fn))
 	}
 
 	// Make Symbol.iterator the same function as values.
@@ -740,16 +735,19 @@ func setupTyped(m *vm.VM, e Elem, fns *typedKind) {
 }
 
 func typedSubarray(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
-	// Resolve relative [begin, end) bounds and return a view sharing storage.
+	// Copy borrowed arguments and validate the typed array receiver.
+	a0, a1 := vm.Arg(args, 0), vm.Arg(args, 1)
 	b, _, err := receiver(m, e, this, "subarray", anyView)
 	if err != nil {
 		return vm.Undef(), err
 	}
-	start, err := RelIndex(m, vm.Arg(args, 0), b.Len, 0)
+
+	// Resolve relative [begin, end) bounds and return a view sharing storage.
+	start, err := RelIndex(m, a0, b.Len, 0)
 	if err != nil {
 		return vm.Undef(), err
 	}
-	end, err := RelIndex(m, vm.Arg(args, 1), b.Len, b.Len)
+	end, err := RelIndex(m, a1, b.Len, b.Len)
 	if err != nil {
 		return vm.Undef(), err
 	}
@@ -760,18 +758,19 @@ func typedSubarray(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, 
 }
 
 func typedSlice(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
-	// Copy elements in [begin, end) into a new typed array with independent storage.
+	// Copy borrowed arguments before RelIndex.
+	a0, a1 := vm.Arg(args, 0), vm.Arg(args, 1)
 	b, _, err := receiver(m, e, this, "slice", anyView)
 	if err != nil {
 		return vm.Undef(), err
 	}
 
 	// Resolve the relative bounds, making an inverted range empty.
-	start, err := RelIndex(m, vm.Arg(args, 0), b.Len, 0)
+	start, err := RelIndex(m, a0, b.Len, 0)
 	if err != nil {
 		return vm.Undef(), err
 	}
-	end, err := RelIndex(m, vm.Arg(args, 1), b.Len, b.Len)
+	end, err := RelIndex(m, a1, b.Len, b.Len)
 	if err != nil {
 		return vm.Undef(), err
 	}
@@ -788,22 +787,23 @@ func typedSlice(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, err
 }
 
 func typedFill(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
-	// Fill elements in [start, end) with the coerced fill value.
+	// Copy borrowed arguments before coercion.
+	a0, a1, a2 := vm.Arg(args, 0), vm.Arg(args, 1), vm.Arg(args, 2)
 	b, _, err := receiver(m, e, this, "fill", anyView)
 	if err != nil {
 		return vm.Undef(), err
 	}
 
 	// Encode the fill value as element bytes, and resolve the range.
-	raw, err := ElementBytes(m, b.Elem, vm.Arg(args, 0))
+	raw, err := ElementBytes(m, b.Elem, a0)
 	if err != nil {
 		return vm.Undef(), err
 	}
-	start, err := RelIndex(m, vm.Arg(args, 1), b.Len, 0)
+	start, err := RelIndex(m, a1, b.Len, 0)
 	if err != nil {
 		return vm.Undef(), err
 	}
-	end, err := RelIndex(m, vm.Arg(args, 2), b.Len, b.Len)
+	end, err := RelIndex(m, a2, b.Len, b.Len)
 	if err != nil {
 		return vm.Undef(), err
 	}

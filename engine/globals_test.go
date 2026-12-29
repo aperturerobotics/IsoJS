@@ -39,3 +39,31 @@ func TestGlobalThisReads(t *testing.T) {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
 }
+
+// TestGlobalThisLexicalBindingTDZ checks that reading a bound top-level lexical
+// variable before initialization throws ReferenceError even with globalThis
+// enabled and globalReadLeaf active, then reads its value once initialized.
+func TestGlobalThisLexicalBindingTDZ(t *testing.T) {
+	// Exercise TDZ before let initialization and warm reads after initialization.
+	s := engine.NewSessionWithConfig(engine.SessionConfig{Stdout: io.Discard, DefineGlobalThis: true})
+	val, err := s.EvalProgram(`
+		function readTDZ() { return topLex; }
+		let caught = "";
+		try {
+			readTDZ();
+		} catch (e) {
+			caught = e.name;
+		}
+		let topLex = 42;
+		caught + ":" + readTDZ() + ":" + readTDZ();
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Confirm the pre-init read threw ReferenceError and post-init reads return 42.
+	want := "ReferenceError:42:42"
+	if got := s.VM().Text(val.Str()); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

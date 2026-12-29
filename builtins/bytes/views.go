@@ -28,7 +28,7 @@ func setupAccessors(m *vm.VM, owner vm.ID, ctorName string, keys ...string) {
 		if !ok {
 			panic("bytes: no view getter " + ctorName + "." + key)
 		}
-		m.DefineGetter(owner, m.Atoms.Intern(key), m.NativeFunction(g.name, 0, g.fn, vm.ObjVal(owner)))
+		m.DefineGetter(owner, m.Atoms.Intern(key), m.BorrowArgs(m.NativeFunction(g.name, 0, g.fn, vm.ObjVal(owner))))
 	}
 }
 
@@ -91,10 +91,10 @@ func viewAccessor(m *vm.VM, id vm.ID, b Bytes, key string) vm.Value {
 func setupArrayBuffer(m *vm.VM) {
 	// Install the constructor, then its static and prototype members.
 	proto := m.Realm.BytesProtos[ElemArrayBuffer.Code()]
-	ctor := m.Ctor("ArrayBuffer", 1, arrayBufferCtor, proto, vm.Undef())
-	m.Method(ctor.Obj(), "isView", 1, arrayBufferIsView)
+	ctor := m.BorrowArgs(m.Ctor("ArrayBuffer", 1, arrayBufferCtor, proto, vm.Undef()))
+	m.BorrowArgs(m.Method(ctor.Obj(), "isView", 1, arrayBufferIsView))
 	setupAccessors(m, proto, "ArrayBuffer", "byteLength")
-	m.Method(proto, "slice", 2, arrayBufferSlice)
+	m.BorrowArgs(m.Method(proto, "slice", 2, arrayBufferSlice))
 }
 
 // arrayBufferIsView is ArrayBuffer.isView: true for a typed array or a
@@ -113,12 +113,13 @@ func arrayBufferSlice(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Val
 		return vm.Undef(), m.ThrowIncompatible("ArrayBuffer.prototype.slice", this)
 	}
 
-	// Resolve the range and copy it.
-	s, err := RelIndex(m, vm.Arg(args, 0), b.Len, 0)
+	// Copy borrowed arguments before RelIndex, then resolve the range.
+	a0, a1 := vm.Arg(args, 0), vm.Arg(args, 1)
+	s, err := RelIndex(m, a0, b.Len, 0)
 	if err != nil {
 		return vm.Undef(), err
 	}
-	e, err := RelIndex(m, vm.Arg(args, 1), b.Len, b.Len)
+	e, err := RelIndex(m, a1, b.Len, b.Len)
 	if err != nil {
 		return vm.Undef(), err
 	}
@@ -146,12 +147,12 @@ const viewOutside = "Offset is outside the bounds of the DataView"
 // methods, in psychoscript's order.
 func setupDataView(m *vm.VM) {
 	proto := m.Realm.BytesProtos[ElemDataView.Code()]
-	m.Ctor("DataView", 1, dataViewCtor, proto, vm.Undef())
+	m.BorrowArgs(m.Ctor("DataView", 1, dataViewCtor, proto, vm.Undef()))
 	setupAccessors(m, proto, "DataView", "buffer", "byteLength", "byteOffset")
 	for i, t := range viewTypes {
 		data := vm.NumVal(float64(i))
-		m.DefineHidden(proto, m.Atoms.Intern("get"+t.name), m.NativeFunction("get"+t.name, 1, dataViewGet, data))
-		m.DefineHidden(proto, m.Atoms.Intern("set"+t.name), m.NativeFunction("set"+t.name, 2, dataViewSet, data))
+		m.DefineHidden(proto, m.Atoms.Intern("get"+t.name), m.BorrowArgs(m.NativeFunction("get"+t.name, 1, dataViewGet, data)))
+		m.DefineHidden(proto, m.Atoms.Intern("set"+t.name), m.BorrowArgs(m.NativeFunction("set"+t.name, 2, dataViewSet, data)))
 	}
 }
 
@@ -190,13 +191,14 @@ func viewStart(m *vm.VM, b Bytes, v vm.Value, size int) (int, error) {
 
 // dataViewGet is DataView.prototype.get<Type>(byteOffset, littleEndian).
 func dataViewGet(m *vm.VM, this vm.Value, args []vm.Value, callee vm.ID) (vm.Value, error) {
-	// Locate the element; the index converts before the bounds check.
+	// Copy borrowed arguments before viewStart may invoke JavaScript.
+	a0, a1 := vm.Arg(args, 0), vm.Arg(args, 1)
 	b, ty, err := dataViewThis(m, this, callee, "get")
 	if err != nil {
 		return vm.Undef(), err
 	}
 	size := viewTypes[ty].size
-	start, err := viewStart(m, b, vm.Arg(args, 0), size)
+	start, err := viewStart(m, b, a0, size)
 	if err != nil {
 		return vm.Undef(), err
 	}
@@ -204,7 +206,7 @@ func dataViewGet(m *vm.VM, this vm.Value, args []vm.Value, callee vm.ID) (vm.Val
 	// Copy the bytes out little-endian first.
 	var raw [8]byte
 	copy(raw[:size], Storage(m, b.Store)[start:start+size])
-	if !m.Truthy(vm.Arg(args, 1)) {
+	if !m.Truthy(a1) {
 		reverse(raw[:size])
 	}
 	return viewDecode(m, ty, raw), nil
@@ -246,19 +248,20 @@ var viewElems = [...]Elem{ElemI8, ElemU8, ElemI16, ElemU16, ElemI32, ElemU32, El
 // littleEndian). The index and then the value convert before the bounds
 // check.
 func dataViewSet(m *vm.VM, this vm.Value, args []vm.Value, callee vm.ID) (vm.Value, error) {
-	// Convert the index, then the value.
+	// Copy borrowed arguments before conversions may invoke JavaScript.
+	a0, a1, a2 := vm.Arg(args, 0), vm.Arg(args, 1), vm.Arg(args, 2)
 	b, ty, err := dataViewThis(m, this, callee, "set")
 	if err != nil {
 		return vm.Undef(), err
 	}
-	at, err := viewInteger(m, vm.Arg(args, 0))
+	at, err := viewInteger(m, a0)
 	if err != nil {
 		return vm.Undef(), err
 	}
 	if at < 0 || at > 9007199254740991 {
 		return vm.Undef(), m.ThrowRangeError(viewOutside)
 	}
-	raw, err := viewEncode(m, ty, vm.Arg(args, 1))
+	raw, err := viewEncode(m, ty, a1)
 	if err != nil {
 		return vm.Undef(), err
 	}
@@ -268,7 +271,7 @@ func dataViewSet(m *vm.VM, this vm.Value, args []vm.Value, callee vm.ID) (vm.Val
 	if at+float64(size) > float64(b.Len) {
 		return vm.Undef(), m.ThrowRangeError(viewOutside)
 	}
-	if !m.Truthy(vm.Arg(args, 2)) {
+	if !m.Truthy(a2) {
 		reverse(raw[:size])
 	}
 	start := b.Start + int(at)

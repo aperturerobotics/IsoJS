@@ -91,7 +91,8 @@ func typedAt(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error)
 }
 
 func typedSet(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
-	// Require a typed array receiver.
+	// Copy borrowed arguments before collectSource may invoke JavaScript.
+	srcArg, offArg := vm.Arg(args, 0), vm.Arg(args, 1)
 	b, _, err := receiver(m, e, this, "set", anyView)
 	if err != nil {
 		return vm.Undef(), err
@@ -99,16 +100,16 @@ func typedSet(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error
 
 	// Check the offset converts, then collect and convert the source's
 	// values, as psychoscript's t_set does, before reading the offset.
-	if o := vm.Arg(args, 1); o.Kind != vm.KindUndef {
-		if _, err := BuiltinNumber(m, o); err != nil {
+	if offArg.Kind != vm.KindUndef {
+		if _, err := BuiltinNumber(m, offArg); err != nil {
 			return vm.Undef(), err
 		}
 	}
 	size := b.Elem.Size()
-	src, raw := rawElements(m, vm.Arg(args, 0), b.Elem)
+	src, raw := rawElements(m, srcArg, b.Elem)
 	if !raw {
 		var buf [64]vm.Value
-		items, prelude, err := collectSource(m, vm.Arg(args, 0), b.Elem.Name()+".set", b.Elem, false, true, buf[:0])
+		items, prelude, err := collectSource(m, srcArg, b.Elem.Name()+".set", b.Elem, false, true, buf[:0])
 		if err != nil {
 			return vm.Undef(), err
 		}
@@ -125,7 +126,7 @@ func typedSet(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error
 
 	// The values must fit at the offset.
 	offset := 0.0
-	if o := vm.Arg(args, 1); o.Kind != vm.KindUndef {
+	if o := offArg; o.Kind != vm.KindUndef {
 		if offset, err = builtinInteger(m, o); err != nil {
 			return vm.Undef(), err
 		}
@@ -267,18 +268,18 @@ func typedToSorted(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, 
 }
 
 func typedWith(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
-	// Require a typed array receiver.
+	// Copy borrowed arguments before withIndex may invoke JavaScript.
+	a0, value := vm.Arg(args, 0), vm.Arg(args, 1)
 	b, _, err := receiver(m, e, this, "with", elementView)
 	if err != nil {
 		return vm.Undef(), err
 	}
 
 	// Read the index, then convert the new value.
-	rel, err := withIndex(m, e, vm.Arg(args, 0))
+	rel, err := withIndex(m, e, a0)
 	if err != nil {
 		return vm.Undef(), err
 	}
-	value := vm.Arg(args, 1)
 	if e != ElemU8 && value.Kind == vm.KindObj {
 		// The other kinds convert an object value through the program's
 		// valueOf first, as psychoscript's typed.rs t_with does; Uint8Array's
@@ -351,14 +352,15 @@ func typedCopyWithin(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value
 	// the program once one is an object, as psychoscript's typed.rs
 	// t_copy_within does with a conversion list; an undefined one stays
 	// undefined, its default. Uint8Array's u_copy_within converts none.
-	list := []vm.Value{vm.Arg(args, 0), vm.Arg(args, 1), vm.Arg(args, 2)}
+	orig := [3]vm.Value{vm.Arg(args, 0), vm.Arg(args, 1), vm.Arg(args, 2)}
+	list := []vm.Value{orig[0], orig[1], orig[2]}
 	var c vm.Conversions
 	if e != ElemU8 {
 		if err := c.Convert(m, []vm.Hint{vm.HintNumber}, list, true); err != nil {
 			return vm.Undef(), err
 		}
 		for i := range list {
-			if vm.Arg(args, i).Kind == vm.KindUndef {
+			if orig[i].Kind == vm.KindUndef {
 				list[i] = vm.Undef()
 			}
 		}
@@ -420,11 +422,11 @@ func typedIndexOf(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, e
 	if b.Len == 0 {
 		return vm.NumVal(-1), nil
 	}
-	start, err := RelIndex(m, vm.Arg(args, 1), b.Len, 0)
+	target, fromArg := vm.Arg(args, 0), vm.Arg(args, 1)
+	start, err := RelIndex(m, fromArg, b.Len, 0)
 	if err != nil {
 		return vm.Undef(), err
 	}
-	target := vm.Arg(args, 0)
 	for i := start; i < b.Len; i++ {
 		if sameElemValue(m, b, i, target, false) {
 			return vm.NumVal(float64(i)), nil
@@ -480,11 +482,11 @@ func typedIncludes(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, 
 	if b.Len == 0 {
 		return vm.BoolVal(false), nil
 	}
-	start, err := RelIndex(m, vm.Arg(args, 1), b.Len, 0)
+	target, fromArg := vm.Arg(args, 0), vm.Arg(args, 1)
+	start, err := RelIndex(m, fromArg, b.Len, 0)
 	if err != nil {
 		return vm.Undef(), err
 	}
-	target := vm.Arg(args, 0)
 	for i := start; i < b.Len; i++ {
 		if sameElemValue(m, b, i, target, true) {
 			return vm.BoolVal(true), nil

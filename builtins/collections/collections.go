@@ -63,7 +63,7 @@ func setupSet(m *vm.VM) {
 func setupPromise(m *vm.VM) {
 	// Register Promise constructor and static combinator/helper methods.
 	pp := m.Realm.PromiseProto
-	promise := m.Ctor("Promise", 1, promiseCtor, pp, vm.Undef())
+	promise := m.BorrowArgs(m.Ctor("Promise", 1, promiseCtor, pp, vm.Undef()))
 	staticNames := []struct {
 		name string
 		argc int
@@ -82,6 +82,9 @@ func setupPromise(m *vm.VM) {
 	// Mark static Promise methods as FlagNotCallback so direct callback use is rejected.
 	for _, s := range staticNames {
 		v := m.NativeFunction(s.name, s.argc, s.fn, vm.Undef())
+		if s.name != "try" {
+			m.BorrowArgs(v)
+		}
 		m.Obj(v.Obj()).Flags |= vm.FlagNotCallback
 		m.DefineHidden(promise.Obj(), m.Atoms.Intern(s.name), v)
 	}
@@ -603,7 +606,7 @@ func promiseCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, e
 	// Create promise and bound resolvers, rejecting if executor throws synchronously.
 	p := m.NewPromise()
 	res, rej := m.CreateResolvers(p)
-	if _, err := m.InvokeSettling(executor, vm.Undef(), []vm.Value{res, rej}); err != nil {
+	if _, err := m.InvokeSettling2(executor, vm.Undef(), res, rej); err != nil {
 		m.Reject(p, m.ErrorValue(err))
 	}
 	return vm.ObjVal(p), nil
@@ -661,8 +664,8 @@ func promiseCombinator(kind vm.CombKind) vm.HostFn {
 	return func(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 		// A value that is not iterable rejects with psychoscript's message.
 		src := vm.Arg(args, 0)
-		p := m.NewPromise()
 		if !m.IsIterable(src) {
+			p := m.NewPromise()
 			m.Reject(p, m.TypeError("Promise."+combinatorNames[kind]+" expects a synchronous iterable, received "+m.DescribeValue(src)+"."))
 			return vm.ObjVal(p), nil
 		}
@@ -671,7 +674,8 @@ func promiseCombinator(kind vm.CombKind) vm.HostFn {
 		// call, a back-edge each; it ends as a bytecode built-in. A failure
 		// rejects the promise with the error thrown.
 		m.Fuel(vm.NativeFuel)
-		var items []vm.Value
+		var buf [8]vm.Value
+		items := buf[:0]
 		err := m.EachIterable(src, func(x vm.Value) error {
 			items = append(items, x)
 			m.FuelStep()
@@ -681,6 +685,7 @@ func promiseCombinator(kind vm.CombKind) vm.HostFn {
 			m.BytecodeBuiltin()
 			return combinePromises(m, kind, items), nil
 		}
+		p := m.NewPromise()
 		m.Reject(p, m.ErrorValue(err))
 		return vm.ObjVal(p), nil
 	}
@@ -689,8 +694,13 @@ func promiseCombinator(kind vm.CombKind) vm.HostFn {
 // combState is a combinator's progress: the promise it settles, the
 // results gathered so far and how many inputs are still pending.
 type combState struct {
-	out       vm.ID
-	results   []vm.Value
+	// kind selects the combinator semantics (all, allSettled, any, race).
+	kind vm.CombKind
+	// out is the derived promise settled by this combinator.
+	out vm.ID
+	// results collects settled input values or reasons by input index.
+	results []vm.Value
+	// remaining counts how many inputs have not yet settled.
 	remaining int
 }
 
@@ -699,6 +709,64 @@ func (s *combState) TraceRefs(visit func(vm.Value)) {
 	visit(vm.ObjVal(s.out))
 	for _, x := range s.results {
 		visit(x)
+	}
+}
+
+// SettleInput settles one input of the combinator directly from ReactionComb
+// without per-input closures or throwaway derived promises.
+func (s *combState) SettleInput(m *vm.VM, index uint32, outcome vm.Res) {
+	// Match the NativeFuel each settling handler spent before ReactionComb.
+	m.Fuel(vm.NativeFuel)
+	i := int(index)
+
+	// Handle input rejection according to combinator kind.
+	if outcome.IsErr {
+		reason := outcome.Err
+		if s.kind != vm.CombAll {
+			m.ReceiveHostFailure(reason)
+		}
+		switch s.kind {
+		case vm.CombAll, vm.CombRace:
+			m.Reject(s.out, reason)
+		case vm.CombAllSettled:
+			o := m.NewPlain()
+			m.Define(o, m.Names.Status, m.StaticStr("rejected"))
+			m.Define(o, m.Names.Reason, reason)
+			s.results[i] = vm.ObjVal(o)
+			s.remaining--
+			if s.remaining == 0 {
+				m.Fulfill(s.out, m.NewArray(s.results))
+			}
+		case vm.CombAny:
+			s.results[i] = reason
+			s.remaining--
+			if s.remaining == 0 {
+				m.Reject(s.out, anyRejection(m, s.results))
+			}
+		}
+		return
+	}
+
+	// Handle input fulfillment according to combinator kind.
+	val := outcome.Value
+	switch s.kind {
+	case vm.CombAll:
+		s.results[i] = val
+		s.remaining--
+		if s.remaining == 0 {
+			m.Fulfill(s.out, m.NewArray(s.results))
+		}
+	case vm.CombAllSettled:
+		o := m.NewPlain()
+		m.Define(o, m.Names.Status, m.StaticStr("fulfilled"))
+		m.Define(o, m.Names.Value, val)
+		s.results[i] = vm.ObjVal(o)
+		s.remaining--
+		if s.remaining == 0 {
+			m.Fulfill(s.out, m.NewArray(s.results))
+		}
+	case vm.CombAny, vm.CombRace:
+		m.Fulfill(s.out, val)
 	}
 }
 
@@ -719,67 +787,16 @@ func combinePromises(m *vm.VM, kind vm.CombKind, items []vm.Value) vm.Value {
 		return vm.ObjVal(out)
 	}
 
-	// Attach settlement reactions to each resolved input promise. The
-	// reactions share st through their closures, and name it in their data
-	// as a host object so the collector reaches out and the results.
-	st := &combState{out: out, results: make([]vm.Value, len(items)), remaining: len(items)}
-	holder := vm.ObjVal(m.NewHost(vm.NoID, st))
-	results := st.results
+	// Attach direct ReactionComb reactions sharing one host combinator state.
+	var results []vm.Value
+	if kind != vm.CombRace {
+		results = m.NewItems(len(items))
+	}
+	st := &combState{kind: kind, out: out, results: results, remaining: len(items)}
+	holder := m.NewHost(vm.NoID, st)
 	for idx, raw := range items {
-		i := idx
 		p := m.PromiseResolve(raw)
-		onFul := m.NativeFunction("", 1, func(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-			val := vm.Arg(args, 0)
-			switch kind {
-			case vm.CombAll:
-				results[i] = val
-				st.remaining--
-				if st.remaining == 0 {
-					m.Fulfill(out, m.NewArray(results))
-				}
-			case vm.CombAllSettled:
-				o := m.NewPlain()
-				m.Define(o, m.Atoms.Intern("status"), m.StaticStr("fulfilled"))
-				m.Define(o, m.Atoms.Intern("value"), val)
-				results[i] = vm.ObjVal(o)
-				st.remaining--
-				if st.remaining == 0 {
-					m.Fulfill(out, m.NewArray(results))
-				}
-			case vm.CombAny, vm.CombRace:
-				m.Fulfill(out, val)
-			}
-			return vm.Undef(), nil
-		}, holder)
-		onRej := m.NativeFunction("", 1, func(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-			// A reason allSettled, any or race keeps for the program is
-			// the program's own, as psychoscript receives it there.
-			reason := vm.Arg(args, 0)
-			if kind != vm.CombAll {
-				m.ReceiveHostFailure(reason)
-			}
-			switch kind {
-			case vm.CombAll, vm.CombRace:
-				m.Reject(out, reason)
-			case vm.CombAllSettled:
-				o := m.NewPlain()
-				m.Define(o, m.Atoms.Intern("status"), m.StaticStr("rejected"))
-				m.Define(o, m.Atoms.Intern("reason"), reason)
-				results[i] = vm.ObjVal(o)
-				st.remaining--
-				if st.remaining == 0 {
-					m.Fulfill(out, m.NewArray(results))
-				}
-			case vm.CombAny:
-				results[i] = reason
-				st.remaining--
-				if st.remaining == 0 {
-					m.Reject(out, anyRejection(m, results))
-				}
-			}
-			return vm.Undef(), nil
-		}, holder)
-		m.PerformThen(p, vm.Reaction{OnFul: onFul, OnRej: onRej, Derived: m.NewPromise()})
+		m.PerformThen(p, vm.Reaction{Kind: vm.ReactionComb, Comb: holder, Index: uint32(idx)})
 	}
 	return vm.ObjVal(out)
 }
@@ -869,3 +886,6 @@ func promiseFinally(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value
 	}
 	return vm.ObjVal(derived), nil
 }
+
+// _ is a type assertion.
+var _ vm.PromiseCombinator = (*combState)(nil)

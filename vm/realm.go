@@ -109,6 +109,9 @@ type Realm struct {
 	// IterHelperProto is %IteratorHelperPrototype%, or NoID until the iterator
 	// helpers are set up.
 	IterHelperProto Id
+	// IterHelperNext is the built-in next method installed on IterHelperProto,
+	// or NoID until the iterator helpers are set up.
+	IterHelperNext Id
 	// DateProto is Date.prototype, or NoID until builtins/date is set up.
 	DateProto Id
 	// MathObj is the Math namespace, or NoID until installed;

@@ -77,6 +77,19 @@ type Helper struct {
 	// args holds the value and index a closure callback is called with;
 	// the call copies them onto the stack, so one buffer serves every step.
 	args [2]vm.Value
+	// run caches the prepared CallbackRunner for Fn across steps; released
+	// once the helper reaches HelperDone.
+	run vm.CallbackRunner
+	// runReady reports whether run has been prepared for Fn.
+	runReady bool
+}
+
+// releaseRunner returns any cached CallbackRunner frame to the VM spare pool.
+func (h *Helper) releaseRunner() {
+	if h.runReady {
+		h.run.Release()
+		h.runReady = false
+	}
 }
 
 // siteName is the name a failed call made while stepping h reports.
@@ -153,17 +166,17 @@ func SetupHelpers(v *vm.VM) {
 
 	// Register lazy and eager helper methods on Iterator.prototype.
 	v.Methods(ip, []vm.MethodSpec{
-		{Name: "map", Length: 1, Fn: itMap},
-		{Name: "filter", Length: 1, Fn: itFilter},
-		{Name: "take", Length: 1, Fn: itTake},
-		{Name: "drop", Length: 1, Fn: itDrop},
-		{Name: "flatMap", Length: 1, Fn: itFlatMap},
+		{Name: "map", Length: 1, Fn: itMap, BorrowsArgs: true},
+		{Name: "filter", Length: 1, Fn: itFilter, BorrowsArgs: true},
+		{Name: "take", Length: 1, Fn: itTake, BorrowsArgs: true},
+		{Name: "drop", Length: 1, Fn: itDrop, BorrowsArgs: true},
+		{Name: "flatMap", Length: 1, Fn: itFlatMap, BorrowsArgs: true},
 		{Name: "toArray", Length: 0, Fn: itToArray, BorrowsArgs: true},
-		{Name: "reduce", Length: 1, Fn: itReduce},
-		{Name: "forEach", Length: 1, Fn: itForEach},
-		{Name: "some", Length: 1, Fn: itSome},
-		{Name: "every", Length: 1, Fn: itEvery},
-		{Name: "find", Length: 1, Fn: itFind},
+		{Name: "reduce", Length: 1, Fn: itReduce, BorrowsArgs: true},
+		{Name: "forEach", Length: 1, Fn: itForEach, BorrowsArgs: true},
+		{Name: "some", Length: 1, Fn: itSome, BorrowsArgs: true},
+		{Name: "every", Length: 1, Fn: itEvery, BorrowsArgs: true},
+		{Name: "find", Length: 1, Fn: itFind, BorrowsArgs: true},
 	})
 
 	// Create %IteratorHelperPrototype% inheriting from Iterator.prototype.
@@ -173,6 +186,9 @@ func SetupHelpers(v *vm.VM) {
 		{Name: "next", Length: 0, Fn: helperNext, BorrowsArgs: true},
 		{Name: "return", Length: 0, Fn: helperReturn, BorrowsArgs: true},
 	})
+	if next := v.GetObj(hp, v.Names.Next); next.Kind == vm.KindObj {
+		v.Realm.IterHelperNext = next.Obj()
+	}
 	v.RegisterHostSnapshot("iterator.Helper", restoreHelperSnapshot)
 }
 
@@ -364,7 +380,7 @@ func stepSibling(v *vm.VM, iter, next vm.Value) (val vm.Value, done, ok bool, er
 		return val, !more, true, nil
 	case vm.ObjIterHelper:
 		h, isHelper := obj.Data().(*Helper)
-		if !isHelper || !v.IsHost(next, helperNext) || !v.EnterUncounted() {
+		if !isHelper || !isHelperNext(v, next) || !v.EnterUncounted() {
 			return vm.UndefVal(), false, false, nil
 		}
 		val, done, err = h.advance(v)
@@ -372,6 +388,15 @@ func stepSibling(v *vm.VM, iter, next vm.Value) (val vm.Value, done, ok bool, er
 		return val, done, true, err
 	}
 	return vm.UndefVal(), false, false, nil
+}
+
+// isHelperNext reports whether next is the built-in helperNext function,
+// avoiding reflect.ValueOf in the common case where Realm.IterHelperNext is set.
+func isHelperNext(v *vm.VM, next vm.Value) bool {
+	if v.Realm.IterHelperNext != vm.NoID {
+		return next.Kind == vm.KindObj && next.Obj() == v.Realm.IterHelperNext
+	}
+	return v.IsHost(next, helperNext)
 }
 
 // consumeStep steps the record of toArray, reduce, forEach, some, every or
@@ -389,7 +414,21 @@ func consumeStep(v *vm.VM, iter, next vm.Value, site string) (vm.Value, bool, er
 	// Any other next is handed to the VM to call, a missing one as null,
 	// which fails the same call as undefined without a second read.
 	step := vm.UndefVal()
-	if v.Obj(iter.Obj()).Kind == vm.ObjIterHelper {
+	if obj := v.Obj(iter.Obj()); obj.Kind == vm.ObjIterHelper {
+		// Fast path: unmodified helper with no own properties inheriting the
+		// untouched %IteratorHelperPrototype%.next.
+		if len(obj.Props.List) == 0 && obj.Proto == v.Realm.IterHelperProto && v.Realm.IterHelperNext != vm.NoID {
+			if hp := v.Obj(v.Realm.IterHelperProto); len(hp.Props.List) > 0 {
+				p := &hp.Props.List[0]
+				if p.Key == v.Names.Next && !p.IsAccessor() && p.Value.Kind == vm.KindObj && p.Value.Obj() == v.Realm.IterHelperNext {
+					if h, ok := obj.Data().(*Helper); ok && v.EnterUncounted() {
+						val, done, err := h.advance(v)
+						v.LeaveUncounted()
+						return val, done, err
+					}
+				}
+			}
+		}
 		hn, err := v.Get(iter.Obj(), v.Names.Next)
 		if err != nil {
 			return vm.UndefVal(), true, err
@@ -703,6 +742,7 @@ func (h *Helper) close(v *vm.VM) error {
 	// standard JavaScript one closed later is running until it is closed.
 	started := h.State == HelperSuspended
 	h.State = HelperDone
+	h.releaseRunner()
 	if v.Standard() {
 		if started {
 			h.State = HelperRunning
@@ -768,10 +808,12 @@ func (h *Helper) advance(v *vm.VM) (vm.Value, bool, error) {
 	val, done, err := l.step(v, h)
 	if err != nil {
 		h.State = HelperDone
+		h.releaseRunner()
 		return vm.UndefVal(), true, err
 	}
 	if done {
 		h.State = HelperDone
+		h.releaseRunner()
 		return vm.UndefVal(), true, nil
 	}
 	h.State = HelperSuspended
@@ -810,21 +852,26 @@ func (l *helperLoop) call(v *vm.VM, h *Helper, val vm.Value) (vm.Value, error) {
 	idx := h.Counter
 	h.Counter++
 
-	// A plain closure runs on a prepared frame, its arguments written into
-	// the window it reads them from. The runner is prepared again for each
-	// call, since it fixes the frame depth of the next() that prepared it,
-	// and released after it, returning its frame to the VM's spare pool.
-	run := v.PrepareCallback(h.Fn)
-	defer run.Release()
-	if run.Prepared() {
-		args := run.Args(2)
+	// Reuse one prepared CallbackRunner across steps, refreshing its frame
+	// depth on each step and releasing the frame once the helper finishes.
+	if !h.runReady {
+		h.run = v.PrepareCallback(h.Fn)
+		h.runReady = true
+	}
+	if h.run.RefreshDepth() {
+		args := h.run.Args(2)
 		if len(args) > 0 {
 			args[0] = val
 		}
 		if len(args) > 1 {
 			args[1] = vm.NumVal(idx)
 		}
-		return run.Call(vm.UndefVal())
+		if err := h.run.Run(vm.UndefVal()); err != nil {
+			return vm.UndefVal(), err
+		}
+		var out vm.Value
+		h.run.ResultTo(&out)
+		return out, nil
 	}
 
 	// A native callee may keep its args, so only a closure's share h.args.
@@ -833,6 +880,42 @@ func (l *helperLoop) call(v *vm.VM, h *Helper, val vm.Value) (vm.Value, error) {
 		return v.InvokeCounted(h.Fn, vm.UndefVal(), h.args[:])
 	}
 	return v.InvokeCounted(h.Fn, vm.UndefVal(), []vm.Value{val, vm.NumVal(idx)})
+}
+
+// callPredicate calls h's predicate callback and returns ToBoolean of its
+// result in place, skipping a value copy on prepared callbacks.
+func (l *helperLoop) callPredicate(v *vm.VM, h *Helper, val vm.Value) (bool, error) {
+	// Advance the element counter and prepare the runner on first step.
+	idx := h.Counter
+	h.Counter++
+	if !h.runReady {
+		h.run = v.PrepareCallback(h.Fn)
+		h.runReady = true
+	}
+
+	// Run prepared callbacks in place and inspect truthiness directly.
+	if h.run.RefreshDepth() {
+		args := h.run.Args(2)
+		if len(args) > 0 {
+			args[0] = val
+		}
+		if len(args) > 1 {
+			args[1] = vm.NumVal(idx)
+		}
+		if err := h.run.Run(vm.UndefVal()); err != nil {
+			return false, err
+		}
+		return h.run.Truthy(), nil
+	}
+
+	// Fall back to counted invocation for non-prepared callbacks.
+	if fn := v.Obj(h.Fn.Obj()); fn != nil && fn.Kind == vm.ObjClosure {
+		h.args = [2]vm.Value{val, vm.NumVal(idx)}
+		keep, err := v.InvokeCounted(h.Fn, vm.UndefVal(), h.args[:])
+		return v.Truthy(keep), err
+	}
+	keep, err := v.InvokeCounted(h.Fn, vm.UndefVal(), []vm.Value{val, vm.NumVal(idx)})
+	return v.Truthy(keep), err
 }
 
 // step runs the helper's operation until it yields one value or completes.
@@ -859,11 +942,11 @@ func (l *helperLoop) step(v *vm.VM, h *Helper) (vm.Value, bool, error) {
 				return vm.UndefVal(), true, err
 			}
 			l.back = true
-			keep, err := l.call(v, h, val)
+			keep, err := l.callPredicate(v, h, val)
 			if err != nil {
 				return vm.UndefVal(), true, closeOnError(v, h.Iter, err)
 			}
-			if v.Truthy(keep) {
+			if keep {
 				return val, false, nil
 			}
 		}
@@ -1113,10 +1196,15 @@ func itFind(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error)
 }
 
 func itReduce(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
-	// Check the callback and read next.
+	// Capture borrowed arguments before openChecked may run program code.
 	site := v.CalleeName()
 	v.Fuel(vm.FnFuel)
 	cb := vm.Arg(args, 0)
+	hasAcc := len(args) >= 2
+	var acc vm.Value
+	if hasAcc {
+		acc = args[1]
+	}
 	iter, next, err := openChecked(v, this, func() error { return v.RequireCallback(cb, "Iterator.prototype.reduce") })
 	if err != nil {
 		return vm.UndefVal(), err
@@ -1126,16 +1214,11 @@ func itReduce(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 	v.Fuel(vm.NativeFuel)
 	run := v.PrepareCallback(cb)
 	defer run.Release()
-	var argv callArgs
 
 	// Take the initial accumulator from the arguments, or else from the first
 	// element, which costs the loop's back-edge.
-	hasAcc := len(args) >= 2
-	var acc vm.Value
 	counter := 0.0
-	if hasAcc {
-		acc = args[1]
-	} else {
+	if !hasAcc {
 		first, done, err := consumeStep(v, iter, next, site)
 		if err != nil {
 			return vm.UndefVal(), err
@@ -1166,10 +1249,20 @@ func itReduce(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 			v.BytecodeBuiltin()
 			return acc, nil
 		}
-		acc, err = run.Invoke(vm.UndefVal(), argv.set(acc, val, vm.NumVal(counter)))
-		if err != nil {
+		slots := run.Args(3)
+		if len(slots) > 0 {
+			slots[0] = acc
+		}
+		if len(slots) > 1 {
+			slots[1] = val
+		}
+		if len(slots) > 2 {
+			slots[2] = vm.NumVal(counter)
+		}
+		if err := run.Run(vm.UndefVal()); err != nil {
 			return vm.UndefVal(), closeOnError(v, iter, err)
 		}
+		run.ResultTo(&acc)
 		v.SetHeld(accMark, acc)
 		if err := v.Step(); err != nil {
 			return vm.UndefVal(), err

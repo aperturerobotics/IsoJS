@@ -819,3 +819,28 @@ func TestIteratorEagerConsumers(t *testing.T) {
 func symMethod(v *vm.VM, target vm.Id, fn vm.HostFn) {
 	v.DefineHidden(target, vm.SymIterator, v.NativeFunction("[Symbol.iterator]", 0, fn, vm.UndefValue()))
 }
+
+// TestHelperNextNonObjectThrowsTypeError checks that overwriting helper.next
+// with a non-object value whose raw ref matches Realm.IterHelperNext does not
+// bypass type checks in isHelperNext and throws TypeError on consumption.
+func TestHelperNextNonObjectThrowsTypeError(t *testing.T) {
+	// Build an iterator helper and craft a non-object value colliding with IterHelperNext.
+	v := setupVM()
+	if v.Realm.IterHelperNext == vm.NoID {
+		t.Fatal("Realm.IterHelperNext was not initialized")
+	}
+	double := v.NativeFunction("double", 1, func(_ *vm.VM, _ vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
+		return vm.NumVal(vm.Arg(args, 0).Num * 2), nil
+	}, vm.UndefValue())
+	helper, err := v.CallMethod(newMock(v, nums(1, 2)...).obj, "map", double)
+	if err != nil {
+		t.Fatalf("map failed: %v", err)
+	}
+
+	// Overwrite helper.next with a symbol whose ref matches IterHelperNext and
+	// confirm consumption throws TypeError instead of calling helper.advance.
+	fakeNext := vm.SymValue(uint32(v.Realm.IterHelperNext))
+	v.Define(helper.Obj(), v.Names.Next, fakeNext)
+	_, err = v.CallMethod(helper, "toArray")
+	expectErr(t, err, "TypeError")
+}

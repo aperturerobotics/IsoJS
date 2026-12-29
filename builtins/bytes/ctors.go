@@ -72,17 +72,18 @@ func arrayBufferCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Valu
 // dataViewCtor is new DataView(buffer, byteOffset, byteLength). Both numbers
 // convert before either is checked.
 func dataViewCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-	// Require new and an ArrayBuffer.
+	// Copy borrowed arguments before viewInteger may invoke JavaScript.
+	a0, a1, a2 := vm.Arg(args, 0), vm.Arg(args, 1), vm.Arg(args, 2)
 	if err := requiresNew(m, this, "DataView"); err != nil {
 		return vm.Undef(), err
 	}
-	ab, ok := AsBytes(m, vm.Arg(args, 0))
+	ab, ok := AsBytes(m, a0)
 	if !ok || ab.Elem != ElemArrayBuffer {
 		return vm.Undef(), m.ThrowTypeError("First argument to DataView constructor must be an ArrayBuffer")
 	}
 
 	// The offset must lie within the buffer.
-	offset, err := viewInteger(m, vm.Arg(args, 1))
+	offset, err := viewInteger(m, a1)
 	if err != nil {
 		return vm.Undef(), err
 	}
@@ -92,12 +93,12 @@ func dataViewCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, 
 	}
 
 	// The length defaults to the rest of the buffer and must fit in it.
-	raw, err := viewInteger(m, vm.Arg(args, 2))
+	raw, err := viewInteger(m, a2)
 	if err != nil {
 		return vm.Undef(), err
 	}
 	length := available - offset
-	if vm.Arg(args, 2).Kind != vm.KindUndef {
+	if a2.Kind != vm.KindUndef {
 		length = raw
 	}
 	if length < 0 || offset+length > available {
@@ -118,14 +119,19 @@ func typedArrayCtor(elem Elem) vm.HostFn {
 		if err := requiresNew(m, this, name); err != nil {
 			return vm.Undef(), err
 		}
-		source := vm.Arg(args, 0)
+		source, a1, a2 := vm.Arg(args, 0), vm.Arg(args, 1), vm.Arg(args, 2)
 		if ab, ok := AsBytes(m, source); ok && ab.Elem == ElemArrayBuffer {
-			return fromBuffer(m, elem, ab, vm.Arg(args, 1), vm.Arg(args, 2))
+			return fromBuffer(m, elem, ab, a1, a2)
 		}
 		if raw, ok := rawElements(m, source, elem); ok {
 			return NewTyped(m, slices.Clone(raw), elem), nil
 		}
 		if source.Kind == vm.KindObj {
+			if elem == ElemU8 {
+				if out, ok, err := fastUint8FromDenseArray(m, source.Obj()); ok {
+					return out, err
+				}
+			}
 			var buf [64]vm.Value
 			items, prelude, err := collectSource(m, source, "new "+name+"(...)", elem, false, false, buf[:0])
 			if err != nil {
@@ -146,7 +152,7 @@ func typedArrayCtor(elem Elem) vm.HostFn {
 		if err := m.AdmitHeap(n*elem.Size(), false); err != nil {
 			return vm.Undef(), err
 		}
-		return NewTyped(m, make([]byte, n*elem.Size()), elem), nil
+		return NewTyped(m, m.AllocBytes(n*elem.Size()), elem), nil
 	}
 }
 
@@ -220,16 +226,53 @@ func fromBuffer(m *vm.VM, elem Elem, ab Bytes, offset, length vm.Value) (vm.Valu
 	return ViewValue(m, Bytes{Store: ab.Store, Start: int(start), Len: int(n), Elem: elem}), nil
 }
 
-// newFromValues is a new elem typed array holding items converted.
-func newFromValues(m *vm.VM, elem Elem, items []vm.Value) (vm.Value, error) {
-	out := NewTyped(m, make([]byte, len(items)*elem.Size()), elem)
-	b := BytesRef(m, out.Obj())
-	for i, item := range items {
-		if err := b.SetValue(m, i, item); err != nil {
-			return vm.Undef(), err
+// fastUint8FromDenseArray constructs a Uint8Array directly from an unmodified
+// plain dense Array whose elements are all numbers, paying the same collectBytes
+// fuel while skipping iterator dispatch and per-element view lookups.
+func fastUint8FromDenseArray(m *vm.VM, id vm.ID) (vm.Value, bool, error) {
+	// Require untouched array iteration and a dense plain array of numbers.
+	if !m.ArraysWalked() {
+		return vm.Undef(), false, nil
+	}
+	o := m.Heap.Get(id)
+	if o.Kind != vm.ObjArray || o.Flags&vm.FlagSparse != 0 || o.Proto != m.Realm.ArrayProto || len(o.Props.List) != 0 {
+		return vm.Undef(), false, nil
+	}
+	items := o.Items
+	for i := range items {
+		if items[i].Kind != vm.KindNum {
+			return vm.Undef(), false, nil
 		}
 	}
-	return out, nil
+
+	// Charge collectBytes fuel and copy bytes directly into a slab-backed slice.
+	m.Fuel(vm.FnFuel + vm.NativeFuel)
+	m.FuelSteps(len(items))
+	endCollect(m, true)
+	data := m.AllocBytes(len(items))
+	for i := range items {
+		x := items[i].Num
+		if x >= 0 && x <= 255 && float64(uint8(x)) == x {
+			data[i] = uint8(x)
+		} else {
+			data[i] = vm.ToU8(x)
+		}
+	}
+	return NewTyped(m, data, ElemU8), true, nil
+}
+
+// newFromValues is a new elem typed array holding items converted.
+func newFromValues(m *vm.VM, elem Elem, items []vm.Value) (vm.Value, error) {
+	size := elem.Size()
+	data := make([]byte, len(items)*size)
+	for i, item := range items {
+		raw, err := ElementBytes(m, elem, item)
+		if err != nil {
+			return vm.Undef(), err
+		}
+		copy(data[i*size:i*size+size], raw[:size])
+	}
+	return NewTyped(m, data, elem), nil
 }
 
 // rawElements returns the bytes of source, a typed array of elem's own kind,

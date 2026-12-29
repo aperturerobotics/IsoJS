@@ -60,3 +60,11 @@ func (r *Reaction) Cleanup() Value {
 func (r *Reaction) Stored() Res {
 	return Res{Value: r.OnFul, Err: r.OnRej, IsErr: r.Failed}
 }
+
+// PromiseCombinator is implemented by a promise combinator payload stored on
+// Reaction.Comb so ReactionComb settles inputs directly without per-input
+// closure or derived-promise allocations.
+type PromiseCombinator interface {
+	// SettleInput records the settlement outcome of input index.
+	SettleInput(v *Vm, index uint32, outcome Res)
+}

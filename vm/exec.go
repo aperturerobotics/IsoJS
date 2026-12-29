@@ -55,6 +55,48 @@ func (v *Vm) CallSettling(f Value, this Value, args []Value) Res {
 	return v.CallCounted(f, this, args)
 }
 
+// CallSettling1 is CallSettling for a single argument, pushing directly onto
+// the operand stack for closure callees so the argument slice does not escape.
+func (v *Vm) CallSettling1(f, this, a0 Value) Res {
+	if f.Kind == KindObj {
+		id := f.Obj()
+		if obj := v.Heap.Get(id); obj.Kind == ObjClosure {
+			if p := obj.Closure().Proto; !p.IsAsync && !p.IsGen {
+				v.budget++
+			}
+			if v.gc.host && v.nativeDepth == 0 {
+				prev := v.enterSafe(1)
+				r := v.runClosure1(f, id, this, a0)
+				v.gc.safe = prev
+				return r
+			}
+			return v.runClosure1(f, id, this, a0)
+		}
+	}
+	return v.CallSettling(f, this, []Value{a0})
+}
+
+// CallSettling2 is CallSettling for two arguments, pushing directly onto the
+// operand stack for closure callees so the argument pair does not escape.
+func (v *Vm) CallSettling2(f, this, a0, a1 Value) Res {
+	if f.Kind == KindObj {
+		id := f.Obj()
+		if obj := v.Heap.Get(id); obj.Kind == ObjClosure {
+			if p := obj.Closure().Proto; !p.IsAsync && !p.IsGen {
+				v.budget++
+			}
+			if v.gc.host && v.nativeDepth == 0 {
+				prev := v.enterSafe(1)
+				r := v.runClosure2(f, id, this, a0, a1)
+				v.gc.safe = prev
+				return r
+			}
+			return v.runClosure2(f, id, this, a0, a1)
+		}
+	}
+	return v.CallSettling(f, this, []Value{a0, a1})
+}
+
 // Call invokes a callable JavaScript value (closure, native function, bound
 // function, or namespace) with the given receiver and argument slice. A
 // native runs as one native calls another in psychoscript: uncounted, so it
@@ -208,6 +250,27 @@ func (v *Vm) PrepareCallback(callee Value) CallbackRunner {
 // Prepared reports whether r runs its callee on a prepared frame, so Args
 // are the callee's own stack window rather than a buffer the runner owns.
 func (r *CallbackRunner) Prepared() bool { return r.fast }
+
+// RefreshDepth updates a prepared runner's frame depth to match the current
+// call stack and reports whether the runner can still run under the depth caps.
+func (r *CallbackRunner) RefreshDepth() bool {
+	// Reject unprepared runners and calls that would exceed depth caps.
+	if !r.fast {
+		return false
+	}
+	v := r.v
+	if v.nativeDepth >= MaxNativeDepth || v.progDepth() > MaxDepth {
+		return false
+	}
+
+	// Sync the prepared frame depth to the active caller.
+	depth := uint32(1)
+	if len(v.Frames) > 0 {
+		depth = v.Frames[len(v.Frames)-1].Depth + 1
+	}
+	r.frame.Depth = depth
+	return true
+}
 
 // Args returns the slots for the next call's first n arguments, for the
 // caller to fill before Call. A prepared callee's slots are its stack window,
@@ -383,9 +446,45 @@ func (v *Vm) runClosure(callee Value, id Id, this Value, args []Value, nt Id) Re
 	v.push(callee)
 	v.push(this)
 	appendSlots(&v.Stack, args)
+	return v.runClosureStack(id, fpos, len(args), nt)
+}
 
+// runClosure1 invokes closure id with one argument pushed directly onto the
+// operand stack, avoiding any Go argument slice allocation.
+func (v *Vm) runClosure1(callee Value, id Id, this, a0 Value) Res {
+	// Guard against native recursion overflow and push callee, receiver, and arg.
+	if v.nativeDepth >= MaxNativeDepth {
+		return ErrRes(v.RangeError("Maximum call stack size exceeded"))
+	}
+	v.closureRuns++
+	fpos := len(v.Stack)
+	v.push(callee)
+	v.push(this)
+	v.push(a0)
+	return v.runClosureStack(id, fpos, 1, NoID)
+}
+
+// runClosure2 invokes closure id with two arguments pushed directly onto the
+// operand stack, avoiding any Go argument slice allocation.
+func (v *Vm) runClosure2(callee Value, id Id, this, a0, a1 Value) Res {
+	// Guard against native recursion overflow and push callee, receiver, and args.
+	if v.nativeDepth >= MaxNativeDepth {
+		return ErrRes(v.RangeError("Maximum call stack size exceeded"))
+	}
+	v.closureRuns++
+	fpos := len(v.Stack)
+	v.push(callee)
+	v.push(this)
+	v.push(a0)
+	v.push(a1)
+	return v.runClosureStack(id, fpos, 2, NoID)
+}
+
+// runClosureStack pushes a closure frame over the callee, receiver, and argc
+// arguments already on v.Stack and runs it until exit.
+func (v *Vm) runClosureStack(id Id, fpos, argc int, nt Id) Res {
 	// Push the closure frame.
-	if thrown, failed := v.pushClosureFrame(id, fpos, len(args), true, nt != NoID); failed {
+	if thrown, failed := v.pushClosureFrame(id, fpos, argc, true, nt != NoID); failed {
 		v.Stack = v.Stack[:fpos]
 		return ErrRes(thrown)
 	}
@@ -1707,7 +1806,7 @@ func (v *Vm) runFrames(resumable bool) bool {
 				}
 			}
 			st = v.execOp(f, op, resumable)
-		case OpWriteKey, OpSetElem, OpSetElemDrop, OpIn, OpPrivate:
+		case OpWriteKey, OpSetElem, OpSetElemDrop, OpIn, OpPrivate, OpGetGlobal:
 			// A computed write key that needs no check, an element write or
 			// an in test that needs only a dense array, or a private member
 			// an object has, is answered by one call kept out of line, as the
@@ -3788,10 +3887,17 @@ func (v *Vm) dropExtraArgs(proto *FuncProto, args, params, argc int) []Value {
 //
 //go:noinline
 func (v *Vm) elemLeaf(f *Frame, op *Op) bool {
-	// A private member has its own operands.
+	// A private member or globalThis read has its own operands.
 	code := op.Code
 	if code == OpPrivate {
 		return v.privateLeaf(f, op)
+	}
+	if code == OpGetGlobal {
+		if p := v.globalReadLeaf(int(op.A)); p != nil {
+			v.push(*p)
+			return true
+		}
+		return false
 	}
 
 	// A kept key is already the property key the write needs.
@@ -5306,16 +5412,35 @@ func (v *Vm) handOnCall(id Id, fpos, argc int) execStatus {
 
 // execNewInstruction constructs a new object and invokes the constructor on the stack.
 func (v *Vm) execNewInstruction(argc int) execStatus {
-	// A class constructor runs as a frame of this loop.
+	// Dispatch class constructors and borrowing native constructors directly.
 	fpos := len(v.Stack) - argc - 1
 	callee := v.Stack[fpos]
-	if v.isClass(callee) {
-		return v.pushConstructFrame(callee.Obj(), callee.Obj(), fpos, argc, FrameKindConstruct)
+	if callee.Kind == KindObj {
+		id := callee.Obj()
+		obj := v.Heap.Get(id)
+		if obj.Kind == ObjClosure && obj.Closure() != nil && obj.Closure().Proto != nil && obj.Closure().Proto.IsCtor {
+			return v.pushConstructFrame(id, id, fpos, argc, FrameKindConstruct)
+		}
+		if obj.Kind == ObjNative && obj.Flags&FlagConstructor != 0 {
+			if nd := obj.Native(); nd != nil && nd.BorrowsArgs {
+				args := v.Stack[fpos+1 : fpos+1+argc]
+				v.Stack = v.Stack[:fpos]
+				r := v.callNativeUncounted(nd, id, UninitValue(), args)
+				if r.IsErr {
+					return v.throwOp(r.Err)
+				}
+				v.push(r.Value)
+				return execContinue
+			}
+		}
 	}
 
-	// Take any other constructor and its arguments off the stack and
-	// construct.
-	args := v.nativeArgs(v.Stack[fpos+1:])
+	// Copy arguments for generic or non-borrowing constructors, skipping the
+	// copy when no arguments were passed.
+	var args []Value
+	if argc > 0 {
+		args = v.nativeArgs(v.Stack[fpos+1:])
+	}
 	v.Stack = v.Stack[:fpos]
 
 	// Run the construction, throwing its error or pushing the new object.
@@ -5366,15 +5491,19 @@ func (v *Vm) finishFrame(val Value) (Exit, bool) {
 		}
 		return Exit{}, false
 	case FrameKindGenerator:
-		v.leaveGenerator(f.Kind.GenID, nil)
-		if v.IsAsyncGenerator(f.Kind.GenID) {
-			v.asyncGeneratorFinish(f.Kind.GenID, Ok(val))
+		genID, isBase, resume := f.Kind.GenID, f.IsBase, f.Kind.Resume
+		v.leaveGenerator(genID, nil)
+		if !f.Pinned {
+			pushFrameSlot(&v.spareFrames, f)
+		}
+		if v.IsAsyncGenerator(genID) {
+			v.asyncGeneratorFinish(genID, Ok(val))
 			return Exit{Kind: ExitReturn, Value: UndefValue()}, true
 		}
-		if f.IsBase {
+		if isBase {
 			return Exit{Kind: ExitReturn, Value: val}, true
 		}
-		v.generatorDone(f.Kind.Resume, val)
+		v.generatorDone(resume, val)
 		return Exit{}, false
 	case FrameKindAsync:
 		// Resolve the coroutine's promise, which is the call's result.
@@ -5471,20 +5600,27 @@ func (v *Vm) handleThrow(e Value) (bool, Exit, Value, bool) {
 		switch f.Kind.Tag {
 		case FrameKindGenerator:
 			// An async generator's throw rejects its oldest request.
-			v.leaveGenerator(f.Kind.GenID, nil)
-			if !fatal && v.IsAsyncGenerator(f.Kind.GenID) {
-				v.asyncGeneratorFinish(f.Kind.GenID, ErrRes(e))
+			genID, isBase, resumeTag := f.Kind.GenID, f.IsBase, f.Kind.Resume.Tag
+			v.leaveGenerator(genID, nil)
+			if !f.Pinned {
+				pushFrameSlot(&v.spareFrames, f)
+			}
+			if !fatal && v.IsAsyncGenerator(genID) {
+				v.asyncGeneratorFinish(genID, ErrRes(e))
 				return false, Exit{Kind: ExitReturn, Value: UndefValue()}, UndefValue(), false
 			}
-			if f.IsBase {
+			if isBase {
 				return false, Exit{}, e, true
 			}
-			if f.Kind.Resume.Tag == ResumeLoop {
+			if resumeTag == ResumeLoop {
 				v.endLoopRecord()
 			}
 			continue
 		case FrameKindLoopNext:
 			// A loop's next that threw fails the step.
+			if !f.Pinned {
+				pushFrameSlot(&v.spareFrames, f)
+			}
 			v.endLoopRecord()
 			continue
 		case FrameKindAsync, FrameKindAsyncFresh:
