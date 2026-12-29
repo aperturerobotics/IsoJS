@@ -342,3 +342,30 @@ func headersIter(name string, kind vm.IterKind) vm.HostFn {
 
 // TraceRefs is empty: a Headers object holds Go strings only.
 func (*headersData) TraceRefs(func(vm.Value)) {}
+
+// JSHostSnapshot encodes the header name-value pairs in insertion order.
+func (d *headersData) JSHostSnapshot() vm.HostSnapshot {
+	strs := make([]string, 0, 2*len(d.list))
+	for _, p := range d.list {
+		strs = append(strs, p.Name, p.Value)
+	}
+	return vm.HostSnapshot{
+		Kind: "web.Headers",
+		Strs: strs,
+	}
+}
+
+// restoreHeadersSnapshot rebuilds a headersData payload from its validated HostSnapshot.
+func restoreHeadersSnapshot(hs vm.HostSnapshot) (any, error) {
+	if len(hs.Strs)%2 != 0 {
+		return nil, vm.ErrSnapshotCorrupt
+	}
+	list := make([]Pair, len(hs.Strs)/2)
+	for i := range list {
+		list[i] = Pair{Name: hs.Strs[2*i], Value: hs.Strs[2*i+1]}
+	}
+	return &headersData{list: list}, nil
+}
+
+// _ is a type assertion.
+var _ vm.HostSnapshotted = (*headersData)(nil)

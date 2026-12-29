@@ -275,3 +275,42 @@ func (d *urlData) TraceRefs(visit func(vm.Value)) {
 		visit(vm.ObjVal(d.params))
 	}
 }
+
+// JSHostSnapshot encodes the URL components and linked searchParams object id.
+func (d *urlData) JSHostSnapshot() vm.HostSnapshot {
+	u := d.url
+	return vm.HostSnapshot{
+		Kind:  "web.URL",
+		Refs:  []vm.Id{d.params},
+		Strs:  []string{u.scheme, u.username, u.password, u.host, u.port, u.path, u.query, u.fragment},
+		Bools: []bool{u.hasHost, u.opaque, u.hasQuery, u.hasFragment, u.dotlessPath},
+	}
+}
+
+// restoreURLSnapshot rebuilds a urlData payload from its validated HostSnapshot.
+func restoreURLSnapshot(hs vm.HostSnapshot) (any, error) {
+	if len(hs.Refs) != 1 || len(hs.Strs) != 8 || len(hs.Bools) != 5 {
+		return nil, vm.ErrSnapshotCorrupt
+	}
+	return &urlData{
+		url: &ParsedURL{
+			scheme:      hs.Strs[0],
+			username:    hs.Strs[1],
+			password:    hs.Strs[2],
+			host:        hs.Strs[3],
+			port:        hs.Strs[4],
+			path:        hs.Strs[5],
+			query:       hs.Strs[6],
+			fragment:    hs.Strs[7],
+			hasHost:     hs.Bools[0],
+			opaque:      hs.Bools[1],
+			hasQuery:    hs.Bools[2],
+			hasFragment: hs.Bools[3],
+			dotlessPath: hs.Bools[4],
+		},
+		params: hs.Refs[0],
+	}, nil
+}
+
+// _ is a type assertion.
+var _ vm.HostSnapshotted = (*urlData)(nil)

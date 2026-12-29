@@ -31,7 +31,7 @@ func (s *Session) RestoreSnapshot(data []byte) error {
 	for a := range s.vm.GlobalMap {
 		s.vars[s.vm.Atoms.Text(a)] = struct{}{}
 	}
-	if s.vm.GlobalObj != vm.NoID {
+	if s.vm.GlobalObj != vm.NoID && int(s.vm.GlobalObj) < s.vm.Heap.Len() {
 		for _, p := range s.vm.Heap.Get(s.vm.GlobalObj).Props.List {
 			if p.Flags&vm.PropEnumerable != 0 && !s.vm.Atoms.IsSymbol(p.Key) {
 				s.vars[s.vm.Atoms.Text(p.Key)] = struct{}{}

@@ -56,6 +56,7 @@ func (t *Vm) Clone(host RunHost, limits Limits) *Vm {
 	v.GlobalNames = append([]Atom(nil), t.GlobalNames...)
 	v.Globals = append([]Value(nil), t.Globals...)
 	v.RegExpFactory, v.RegExpRestore, v.TypedGet, v.TypedSet = t.RegExpFactory, t.RegExpRestore, t.TypedGet, t.TypedSet
+	v.hostRestorers = maps.Clone(t.hostRestorers)
 	v.BuiltinText = t.BuiltinText
 
 	// The copied heap brings its accessors, and so their keys, with it.

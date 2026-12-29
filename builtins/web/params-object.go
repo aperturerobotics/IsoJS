@@ -303,3 +303,31 @@ func (d *paramsData) TraceRefs(visit func(vm.Value)) {
 		visit(vm.ObjVal(d.url))
 	}
 }
+
+// JSHostSnapshot encodes the search parameter pairs and linked URL object id.
+func (d *paramsData) JSHostSnapshot() vm.HostSnapshot {
+	strs := make([]string, 0, 2*len(d.list))
+	for _, p := range d.list {
+		strs = append(strs, p.Name, p.Value)
+	}
+	return vm.HostSnapshot{
+		Kind: "web.URLSearchParams",
+		Refs: []vm.Id{d.url},
+		Strs: strs,
+	}
+}
+
+// restoreParamsSnapshot rebuilds a paramsData payload from its validated HostSnapshot.
+func restoreParamsSnapshot(hs vm.HostSnapshot) (any, error) {
+	if len(hs.Refs) != 1 || len(hs.Strs)%2 != 0 {
+		return nil, vm.ErrSnapshotCorrupt
+	}
+	list := make([]Pair, len(hs.Strs)/2)
+	for i := range list {
+		list[i] = Pair{Name: hs.Strs[2*i], Value: hs.Strs[2*i+1]}
+	}
+	return &paramsData{list: list, url: hs.Refs[0]}, nil
+}
+
+// _ is a type assertion.
+var _ vm.HostSnapshotted = (*paramsData)(nil)

@@ -233,6 +233,19 @@ func (m *OrderedMap) addObject(obj, val Value) bool {
 // Len returns the number of live entries.
 func (m *OrderedMap) Len() int { return m.Live }
 
+// liveIndexBefore returns how many live entries in m have a position strictly
+// below pos, which is the cursor position after SaveSnapshot compacts m to its
+// live entries.
+func (m *OrderedMap) liveIndexBefore(pos int) int {
+	count := 0
+	for i := range m.entries.Len() {
+		if e := m.entries.At(i); !e.Deleted && m.position(i) < pos {
+			count++
+		}
+	}
+	return count
+}
+
 // position returns the position of entry i.
 func (m *OrderedMap) position(i int) int {
 	if i < len(m.kept) {

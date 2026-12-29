@@ -287,6 +287,8 @@ type Vm struct {
 	RegExpFactory func(v *Vm, pattern, flags string) (Value, error)
 	// RegExpRestore recompiles a snapshotted RegExp payload during RestoreSnapshot.
 	RegExpRestore func(pattern, flags string, lastIndex float64) (any, error)
+	// hostRestorers maps each HostSnapshot.Kind to its restorer function.
+	hostRestorers map[string]HostRestorer
 	// TypedGet reads in-range element idx of typed array id. The bytes
 	// built-in owns the element codec and sets it at install; see
 	// typed-elements.go.

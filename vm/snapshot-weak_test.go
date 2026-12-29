@@ -33,7 +33,10 @@ func TestRestoreSnapshotRefusesBadWeakReferences(t *testing.T) {
 	target, token := v.Alloc(NewObj(NoID, ObjPlain)), v.Alloc(NewObj(NoID, ObjPlain))
 	ref, registry := v.NewWeakRef(NoID, target), v.NewFinalizationRegistry(NoID, UndefValue())
 	v.RegisterFinalization(v.Heap.Get(registry.Obj()).Finalization(), target, NumValue(1), token)
-	v.Globals = append(v.Globals, ref, registry, ObjValue(target), ObjValue(token))
+	for _, val := range []Value{ref, registry, ObjValue(target), ObjValue(token)} {
+		v.GlobalNames = append(v.GlobalNames, v.Names.Value)
+		v.Globals = append(v.Globals, val)
+	}
 	v.RegisterFinalization(v.Heap.Get(registry.Obj()).Finalization(), v.Alloc(NewObj(NoID, ObjPlain)), NumValue(2), token)
 	v.collect()
 	blob, err := v.SaveSnapshot()

@@ -26,6 +26,7 @@ var markDecided = map[string]string{
 	"Realm":          "root: every Id field, BytesProtos and BytesCtors",
 	"RegExpFactory":  "Go function",
 	"RegExpRestore":  "Go function",
+	"hostRestorers":  "Go functions",
 	"TypedGet":       "Go function",
 	"TypedSet":       "Go function",
 	"BuiltinText":    "Go function",

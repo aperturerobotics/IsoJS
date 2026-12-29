@@ -37,6 +37,11 @@ func Setup(m *vm.VM) {
 	setupParams(m, p)
 	setupHeaders(m, p)
 	setupGlobals(m)
+
+	// Register snapshot restorers for URL, URLSearchParams, and Headers payloads.
+	m.RegisterHostSnapshot("web.URL", restoreURLSnapshot)
+	m.RegisterHostSnapshot("web.URLSearchParams", restoreParamsSnapshot)
+	m.RegisterHostSnapshot("web.Headers", restoreHeadersSnapshot)
 }
 
 // methodSpec is one prototype or static method: its name, length and body.

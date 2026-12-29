@@ -143,5 +143,48 @@ type Cloned interface {
 // RegExpSnapshotted is implemented by a RegExp object's Data payload so
 // SaveSnapshot preserves its pattern, flags, and lastIndex across snapshots.
 type RegExpSnapshotted interface {
+	// JSRegExpSnapshot returns the pattern source, canonical flags, and lastIndex.
 	JSRegExpSnapshot() (source, flags string, lastIndex float64)
+}
+
+// HostSnapshot is the serialized form of a host-owned object payload such as
+// a URL, URLSearchParams, Headers, or Iterator Helper. Every VM reference the
+// payload holds goes in Refs, Vals, or Atoms so RestoreSnapshot validates all
+// heap and table bounds before calling the host restorer.
+type HostSnapshot struct {
+	// Kind names the host payload type, such as "web.URL" or "iterator.Helper".
+	Kind string
+	// Refs holds object Ids referenced by the payload, or NoID.
+	Refs []Id
+	// Vals holds VM Values referenced by the payload.
+	Vals []Value
+	// Atoms holds interned Atoms referenced by the payload.
+	Atoms []Atom
+	// Strs holds Go strings owned by the payload.
+	Strs []string
+	// Ints holds signed integer fields owned by the payload.
+	Ints []int64
+	// Floats holds float64 fields owned by the payload.
+	Floats []float64
+	// Bools holds boolean fields owned by the payload.
+	Bools []bool
+}
+
+// HostSnapshotted is implemented by a host built-in object's Data payload so
+// SaveSnapshot preserves its internal state across snapshots.
+type HostSnapshotted interface {
+	// JSHostSnapshot encodes the payload state into a HostSnapshot.
+	JSHostSnapshot() HostSnapshot
+}
+
+// HostRestorer rebuilds a host built-in object's Data payload from its
+// validated HostSnapshot during RestoreSnapshot.
+type HostRestorer func(HostSnapshot) (any, error)
+
+// RegisterHostSnapshot registers fn to restore host payloads saved with kind.
+func (v *Vm) RegisterHostSnapshot(kind string, fn HostRestorer) {
+	if v.hostRestorers == nil {
+		v.hostRestorers = make(map[string]HostRestorer)
+	}
+	v.hostRestorers[kind] = fn
 }

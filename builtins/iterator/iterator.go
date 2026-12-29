@@ -3,6 +3,7 @@ package iterator
 
 import (
 	"math"
+	"slices"
 
 	"github.com/aperturerobotics/isojs/vm"
 )
@@ -172,6 +173,7 @@ func SetupHelpers(v *vm.VM) {
 		{Name: "next", Length: 0, Fn: helperNext, BorrowsArgs: true},
 		{Name: "return", Length: 0, Fn: helperReturn, BorrowsArgs: true},
 	})
+	v.RegisterHostSnapshot("iterator.Helper", restoreHelperSnapshot)
 }
 
 func iteratorCtor(v *vm.VM, this vm.Value, _ []vm.Value, _ vm.Id) (vm.Value, error) {
@@ -1197,3 +1199,152 @@ func (h *Helper) TraceRefs(visit func(vm.Value)) {
 		h.many.traceRefs(visit)
 	}
 }
+
+// JSHostSnapshot encodes the iterator helper state and any multi-source state.
+func (h *Helper) JSHostSnapshot() vm.HostSnapshot {
+	// Encode the fixed helper fields first.
+	hs := vm.HostSnapshot{
+		Kind:   "iterator.Helper",
+		Vals:   []vm.Value{h.Iter, h.Next, h.Fn, h.InnerIter, h.InnerNext},
+		Strs:   []string{h.Site},
+		Ints:   []int64{int64(h.Op), int64(h.State)},
+		Floats: []float64{h.Limit, h.Counter},
+		Bools:  []bool{h.HasInner, h.many != nil},
+	}
+	if h.many == nil {
+		return hs
+	}
+
+	// Append multi-source values and keys for concat, zip, chunks, and windows.
+	m := h.many
+	hs.Vals = append(hs.Vals, m.buf)
+	hs.Vals = append(hs.Vals, m.iters...)
+	hs.Vals = append(hs.Vals, m.nexts...)
+	hs.Vals = append(hs.Vals, m.pad...)
+	hs.Atoms = slices.Clone(m.keys)
+
+	// Append multi-source counters and flags.
+	hs.Ints = append(hs.Ints, int64(m.mode), int64(m.at), int64(m.size), int64(len(m.iters)), int64(len(m.nexts)), int64(len(m.pad)))
+	hs.Bools = append(hs.Bools, m.keyed, m.partial, m.ended)
+	hs.Bools = append(hs.Bools, m.open...)
+	return hs
+}
+
+// restoreHelperSnapshot rebuilds a Helper payload from its validated HostSnapshot.
+func restoreHelperSnapshot(hs vm.HostSnapshot) (any, error) {
+	// Validate base field counts, enum ranges, and disallow running helpers.
+	if len(hs.Vals) < 5 || len(hs.Strs) != 1 || len(hs.Ints) < 2 || len(hs.Floats) != 2 || len(hs.Bools) < 2 {
+		return nil, vm.ErrSnapshotCorrupt
+	}
+	if hs.Ints[0] < 0 || hs.Ints[0] > int64(HelperWindows) || hs.Ints[1] < 0 || hs.Ints[1] > int64(HelperDone) {
+		return nil, vm.ErrSnapshotCorrupt
+	}
+	op := HelperOp(hs.Ints[0])
+	state := HelperState(hs.Ints[1])
+	if state == HelperRunning {
+		return nil, vm.ErrSnapshotCorrupt
+	}
+
+	// Require many state if and only if op is a multi-source or gathering op.
+	isMulti := op == HelperConcat || op == HelperZip || op == HelperChunks || op == HelperWindows
+	if hs.Bools[1] != isMulti {
+		return nil, vm.ErrSnapshotCorrupt
+	}
+	h := &Helper{
+		Iter:      hs.Vals[0],
+		Next:      hs.Vals[1],
+		Fn:        hs.Vals[2],
+		InnerIter: hs.Vals[3],
+		InnerNext: hs.Vals[4],
+		Op:        op,
+		State:     state,
+		Limit:     hs.Floats[0],
+		Counter:   hs.Floats[1],
+		HasInner:  hs.Bools[0],
+		Site:      hs.Strs[0],
+	}
+	if !isMulti {
+		if len(hs.Vals) != 5 || len(hs.Ints) != 2 || len(hs.Bools) != 2 || len(hs.Atoms) != 0 {
+			return nil, vm.ErrSnapshotCorrupt
+		}
+		return h, nil
+	}
+
+	// Restore and validate the multi-source state against op invariants.
+	m, err := restoreHelperMany(op, hs)
+	if err != nil {
+		return nil, err
+	}
+	h.many = m
+	return h, nil
+}
+
+// restoreHelperMany validates and reconstructs Helper.many for a multi-source or
+// gathering op from hs.
+func restoreHelperMany(op HelperOp, hs vm.HostSnapshot) (*many, error) {
+	// Validate fixed multi-source field counts and non-negative slice lengths.
+	if len(hs.Vals) < 6 || len(hs.Ints) != 8 || len(hs.Bools) < 5 {
+		return nil, vm.ErrSnapshotCorrupt
+	}
+	mode, at, size := hs.Ints[2], hs.Ints[3], hs.Ints[4]
+	nIters, nNexts, nPad := hs.Ints[5], hs.Ints[6], hs.Ints[7]
+	if mode < 0 || mode > int64(zipStrict) || at < 0 || size < 0 || nIters < 0 || nNexts < 0 || nPad < 0 {
+		return nil, vm.ErrSnapshotCorrupt
+	}
+	if nNexts != nIters || nIters > int64(math.MaxInt) || at > int64(math.MaxInt) || size > int64(math.MaxInt) {
+		return nil, vm.ErrSnapshotCorrupt
+	}
+	if uint64(nIters)+uint64(nNexts)+uint64(nPad) != uint64(len(hs.Vals)-6) {
+		return nil, vm.ErrSnapshotCorrupt
+	}
+
+	// Enforce per-op invariants on buf, open, pad, keys, at, and size.
+	buf := hs.Vals[5]
+	open := hs.Bools[5:]
+	keyed, partial, ended := hs.Bools[2], hs.Bools[3], hs.Bools[4]
+	switch op {
+	case HelperConcat:
+		if at > nIters || len(open) != 0 || nPad != 0 || len(hs.Atoms) != 0 || keyed || partial || size != 0 || buf.Kind != vm.KindUndef {
+			return nil, vm.ErrSnapshotCorrupt
+		}
+	case HelperZip:
+		if uint64(len(open)) != uint64(nIters) || at != 0 || size != 0 || partial || buf.Kind != vm.KindUndef {
+			return nil, vm.ErrSnapshotCorrupt
+		}
+		if (zipMode(mode) == zipLongest && uint64(nPad) != uint64(nIters)) || (zipMode(mode) != zipLongest && nPad != 0) {
+			return nil, vm.ErrSnapshotCorrupt
+		}
+		if (keyed && uint64(len(hs.Atoms)) != uint64(nIters)) || (!keyed && len(hs.Atoms) != 0) {
+			return nil, vm.ErrSnapshotCorrupt
+		}
+	case HelperChunks, HelperWindows:
+		if size < 1 || size > math.MaxUint32 || nIters != 0 || nPad != 0 || len(open) != 0 || len(hs.Atoms) != 0 || keyed || at != 0 {
+			return nil, vm.ErrSnapshotCorrupt
+		}
+		if buf.Kind != vm.KindUndef && buf.Kind != vm.KindObj {
+			return nil, vm.ErrSnapshotCorrupt
+		}
+	}
+
+	// Copy slices out of hs into the restored many record.
+	vs := hs.Vals[6:]
+	iEnd := int(nIters)
+	nEnd := iEnd + int(nNexts)
+	return &many{
+		buf:     buf,
+		iters:   slices.Clone(vs[:iEnd]),
+		nexts:   slices.Clone(vs[iEnd:nEnd]),
+		pad:     slices.Clone(vs[nEnd:]),
+		keys:    slices.Clone(hs.Atoms),
+		open:    slices.Clone(open),
+		keyed:   keyed,
+		partial: partial,
+		ended:   ended,
+		mode:    zipMode(mode),
+		at:      int(at),
+		size:    int(size),
+	}, nil
+}
+
+// _ is a type assertion.
+var _ vm.HostSnapshotted = (*Helper)(nil)
