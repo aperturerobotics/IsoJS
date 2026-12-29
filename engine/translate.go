@@ -195,15 +195,8 @@ func translateProgramWithAtomCache(v *vm.Vm, prog *compiler.Program, atoms *comp
 		if n := len(cp.Code); n > 0 {
 			vp.Code = opSlab[opOff : opOff+n : opOff+n]
 			opOff += n
-			for j, cop := range cp.Code {
-				vop, err := translateOp(cop, mapAtom)
-				if err != nil {
-					return nil, err
-				}
-				if vop.Code == vm.OpGetPropLocal && vm.Atom(vop.B) == v.Names.Length {
-					vop.Code = vm.OpGetLenLocal
-				}
-				vp.Code[j] = vop
+			if err := translateOps(v, cp.Code, vp.Code, atoms, atomCache); err != nil {
+				return nil, err
 			}
 			vm.MarkHotLoops(vp.Code)
 		}
@@ -219,103 +212,153 @@ func translateProgramWithAtomCache(v *vm.Vm, prog *compiler.Program, atoms *comp
 	}, nil
 }
 
-func mapArith(a compiler.Arith) vm.ArithOp {
-	switch a {
-	case compiler.ArithAdd:
-		return vm.ArithAdd
-	case compiler.ArithSub:
-		return vm.ArithSub
-	case compiler.ArithMul:
-		return vm.ArithMul
-	case compiler.ArithDiv:
-		return vm.ArithDiv
-	case compiler.ArithLt:
-		return vm.ArithLt
-	case compiler.ArithLe:
-		return vm.ArithLe
-	case compiler.ArithGt:
-		return vm.ArithGt
-	case compiler.ArithGe:
-		return vm.ArithGe
-	case compiler.ArithStrictEq:
-		return vm.ArithStrictEq
-	case compiler.ArithStrictNe:
-		return vm.ArithStrictNe
-	case compiler.ArithMod:
-		return vm.ArithMod
-	case compiler.ArithBitAnd:
-		return vm.ArithBitAnd
-	case compiler.ArithBitOr:
-		return vm.ArithBitOr
-	case compiler.ArithBitXor:
-		return vm.ArithBitXor
-	case compiler.ArithShl:
-		return vm.ArithShl
-	case compiler.ArithShr:
-		return vm.ArithShr
-	case compiler.ArithUShr:
-		return vm.ArithUShr
-	default:
-		return vm.ArithAdd
-	}
+// arithTable maps compiler.Arith codes to vm.ArithOp in one indexed load.
+var arithTable = [...]vm.ArithOp{
+	compiler.ArithAdd:      vm.ArithAdd,
+	compiler.ArithSub:      vm.ArithSub,
+	compiler.ArithMul:      vm.ArithMul,
+	compiler.ArithDiv:      vm.ArithDiv,
+	compiler.ArithLt:       vm.ArithLt,
+	compiler.ArithLe:       vm.ArithLe,
+	compiler.ArithGt:       vm.ArithGt,
+	compiler.ArithGe:       vm.ArithGe,
+	compiler.ArithStrictEq: vm.ArithStrictEq,
+	compiler.ArithStrictNe: vm.ArithStrictNe,
+	compiler.ArithMod:      vm.ArithMod,
+	compiler.ArithBitAnd:   vm.ArithBitAnd,
+	compiler.ArithBitOr:    vm.ArithBitOr,
+	compiler.ArithBitXor:   vm.ArithBitXor,
+	compiler.ArithShl:      vm.ArithShl,
+	compiler.ArithShr:      vm.ArithShr,
+	compiler.ArithUShr:     vm.ArithUShr,
 }
 
-func translateOp(op compiler.Op, mapAtom func(compiler.Atom) vm.Atom) (vm.Op, error) {
-	// Copy the operands, arithmetic kind and flags.
-	out := vm.Op{
-		A:     op.A,
-		B:     op.B,
-		C:     op.C,
-		Imm:   op.I,
-		Arith: mapArith(op.Arith),
-		Flags: op.Flags,
-	}
+// opFixKind classifies the per-opcode operand rewrite needed during translation.
+type opFixKind uint8
 
-	// Remap Atom operands carried directly in op.A or op.B.
-	switch op.Code {
-	case compiler.OpPrivate:
-		if op.Flags == compiler.PrivateNew {
-			out.A = uint32(mapAtom(compiler.Atom(op.A)))
-		}
-	case compiler.OpGetProp, compiler.OpGetPropW, compiler.OpSetProp, compiler.OpDelProp,
-		compiler.OpDefineField, compiler.OpDefineMethod, compiler.OpDefineAccessor,
-		compiler.OpGetMethod, compiler.OpGetMethodLocal, compiler.OpGetPropThis, compiler.OpSetPropThis,
-		compiler.OpDestructProp, compiler.OpGetSuper, compiler.OpPutSuper,
-		compiler.OpThrowType, compiler.OpThrowRange, compiler.OpThrowReference,
-		compiler.OpThrowSyntax, compiler.OpThrowUnsupported, compiler.OpThrowConst:
-		out.A = uint32(mapAtom(compiler.Atom(op.A)))
-	case compiler.OpBindGlobal:
-		if int(op.Flags) < len(bindingKinds) {
-			out.Flags = uint8(bindingKinds[op.Flags])
-		} else {
-			out.Flags = 0
-		}
-	case compiler.OpGetPropLocal, compiler.OpTeeGetProp, compiler.OpGetLocalChk, compiler.OpGetCellChk, compiler.OpGetUpvalChk:
-		out.B = uint32(mapAtom(compiler.Atom(op.B)))
-	case compiler.OpJumpIfFalseLtLocal, compiler.OpJumpIfFalseLeLocal:
-		// The compiler keeps the jump target in A, where patch rewrites it, and
-		// packs the two locals into B as a | b<<16. The VM reads the locals
-		// from A and B and the target from C.
-		out.A = op.B & 0xffff
-		out.B = op.B >> 16
-		out.C = op.A
-	}
+const (
+	opFixNone opFixKind = iota
+	opFixAtomA
+	opFixAtomB
+	opFixGetPropLocal
+	opFixPrivate
+	opFixBindGlobal
+	opFixJumpLocal
+	opFixArithI
+)
 
-	// Look up the VM opcode that matches the compiler opcode in the dense array.
-	idx := int(op.Code)
-	if idx >= len(opCodeTable) || !opCodeTable[idx].ok {
-		return vm.Op{}, fmt.Errorf("engine: unmapped compiler opcode %d", op.Code)
+// opFixTable classifies each compiler opcode's operand rewrite in one table load.
+var opFixTable = [256]opFixKind{
+	compiler.OpPrivate:            opFixPrivate,
+	compiler.OpGetProp:            opFixAtomA,
+	compiler.OpGetPropW:           opFixAtomA,
+	compiler.OpSetProp:            opFixAtomA,
+	compiler.OpDelProp:            opFixAtomA,
+	compiler.OpDefineField:        opFixAtomA,
+	compiler.OpDefineMethod:       opFixAtomA,
+	compiler.OpDefineAccessor:     opFixAtomA,
+	compiler.OpGetMethod:          opFixAtomA,
+	compiler.OpGetMethodLocal:     opFixAtomA,
+	compiler.OpGetPropThis:        opFixAtomA,
+	compiler.OpSetPropThis:        opFixAtomA,
+	compiler.OpDestructProp:       opFixAtomA,
+	compiler.OpGetSuper:           opFixAtomA,
+	compiler.OpPutSuper:           opFixAtomA,
+	compiler.OpThrowType:          opFixAtomA,
+	compiler.OpThrowRange:         opFixAtomA,
+	compiler.OpThrowReference:     opFixAtomA,
+	compiler.OpThrowSyntax:        opFixAtomA,
+	compiler.OpThrowUnsupported:   opFixAtomA,
+	compiler.OpThrowConst:         opFixAtomA,
+	compiler.OpBindGlobal:         opFixBindGlobal,
+	compiler.OpGetPropLocal:       opFixGetPropLocal,
+	compiler.OpTeeGetProp:         opFixAtomB,
+	compiler.OpGetLocalChk:        opFixAtomB,
+	compiler.OpGetCellChk:         opFixAtomB,
+	compiler.OpGetUpvalChk:        opFixAtomB,
+	compiler.OpJumpIfFalseLtLocal: opFixJumpLocal,
+	compiler.OpJumpIfFalseLeLocal: opFixJumpLocal,
+	compiler.OpArithI:             opFixArithI,
+}
+
+// mapAtomCached remaps compiler atom a to v's string table using atomCache.
+func mapAtomCached(v *vm.Vm, atoms *compiler.Strings, atomCache []vm.Atom, a compiler.Atom) vm.Atom {
+	if atoms == nil {
+		return vm.Atom(a)
 	}
-	code := opCodeTable[idx].code
-	out.Code = code
-	if code == vm.OpArithI && out.Arith == vm.ArithMod && out.Imm >= 2 {
-		m := vm.RemReciprocal(uint32(out.Imm))
-		out.Code, out.A, out.B = vm.OpRemI, uint32(m), uint32(m>>32)
-		if op.Flags == compiler.RemStoreLocal {
-			out.Code, out.Flags = vm.OpRemIStore, 0
+	if int(a) < len(atomCache) {
+		if cached := atomCache[a]; cached != 0 {
+			return cached - 1
 		}
+		mapped := v.Atoms.InternCode(atoms.Text(a))
+		atomCache[a] = mapped + 1
+		return mapped
 	}
-	return out, nil
+	return v.Atoms.InternCode(atoms.Text(a))
+}
+
+// translateOps lowers src compiler instructions into dst VM instructions in one pass.
+func translateOps(v *vm.Vm, src []compiler.Op, dst []vm.Op, atoms *compiler.Strings, atomCache []vm.Atom) error {
+	lengthAtom := v.Names.Length
+	for j := range src {
+		cop := src[j]
+		idx := int(cop.Code)
+		if idx >= len(opCodeTable) || !opCodeTable[idx].ok {
+			return fmt.Errorf("engine: unmapped compiler opcode %d", cop.Code)
+		}
+		var arith vm.ArithOp
+		if int(cop.Arith) < len(arithTable) {
+			arith = arithTable[cop.Arith]
+		}
+		out := vm.Op{
+			Code:  opCodeTable[idx].code,
+			Arith: arith,
+			Flags: cop.Flags,
+			A:     cop.A,
+			B:     cop.B,
+			C:     cop.C,
+			Imm:   cop.I,
+		}
+		if fix := opFixTable[idx]; fix != opFixNone {
+			switch fix {
+			case opFixAtomA:
+				out.A = uint32(mapAtomCached(v, atoms, atomCache, compiler.Atom(cop.A)))
+			case opFixAtomB:
+				out.B = uint32(mapAtomCached(v, atoms, atomCache, compiler.Atom(cop.B)))
+			case opFixGetPropLocal:
+				a := mapAtomCached(v, atoms, atomCache, compiler.Atom(cop.B))
+				out.B = uint32(a)
+				if a == lengthAtom {
+					out.Code = vm.OpGetLenLocal
+				}
+			case opFixPrivate:
+				if cop.Flags == compiler.PrivateNew {
+					out.A = uint32(mapAtomCached(v, atoms, atomCache, compiler.Atom(cop.A)))
+				}
+			case opFixBindGlobal:
+				if int(cop.Flags) < len(bindingKinds) {
+					out.Flags = uint8(bindingKinds[cop.Flags])
+				} else {
+					out.Flags = 0
+				}
+			case opFixJumpLocal:
+				// The compiler keeps the jump target in A and packs locals into B.
+				out.A = cop.B & 0xffff
+				out.B = cop.B >> 16
+				out.C = cop.A
+			case opFixArithI:
+				if out.Arith == vm.ArithMod && out.Imm >= 2 {
+					m := vm.RemReciprocal(uint32(out.Imm))
+					out.Code, out.A, out.B = vm.OpRemI, uint32(m), uint32(m>>32)
+					if cop.Flags == compiler.RemStoreLocal {
+						out.Code, out.Flags = vm.OpRemIStore, 0
+					}
+				}
+			}
+		}
+		dst[j] = out
+	}
+	return nil
 }
 
 // bindingKinds maps the compiler's flags of OpBindGlobal to the VM's.

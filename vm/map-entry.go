@@ -1,5 +1,7 @@
 package vm
 
+import "math"
+
 // MapEntry stores a single entry inside an OrderedMap. It holds Key itself
 // rather than its MapKey: a key's kind and numeric payload are derived from
 // Key when probing, and only a string's or BigInt's text, which Key does not
@@ -31,8 +33,17 @@ func (e *MapEntry) matches(key MapKey) bool {
 	if e.Key.Kind != key.Kind {
 		return false
 	}
-	if key.Kind == KindStr || key.Kind == KindBig {
+	switch key.Kind {
+	case KindStr, KindBig:
 		return e.text == key.Big
+	case KindNum:
+		// OrderedMap.Set canonicalizes -0 to +0 on insert, so exact bit equality
+		// matches every finite/infinite number; NaN falls back to canonical NaN bits.
+		if math.Float64bits(e.Key.Num) == key.Bits {
+			return true
+		}
+		return e.Key.Num != e.Key.Num && key.Bits == canonicalNaNBits
+	default:
+		return CanonicalMapKey(e.Key).Bits == key.Bits
 	}
-	return CanonicalMapKey(e.Key).Bits == key.Bits
 }

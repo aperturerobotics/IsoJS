@@ -360,10 +360,10 @@ func TestMeasureRopesLinearOnSharedChunks(t *testing.T) {
 			for _, idx := range []int{0, 1, 2, 3, 4, 5, 7, 13, 127, 999, slicesN - 1} {
 				rid := StrID(slicesN + 1 + idx)
 				e := st.bufs.At(int(rid))
-				if e.units == 0 {
+				if e.units() == 0 {
 					t.Fatalf("rope %d lost its measured UTF-16 length", rid)
 				}
-				gotUnits := int(e.units - 1)
+				gotUnits := int(e.units() - 1)
 				wantUnits := UnitLen(st.bufs.At(idx+1).Text) + UnitLen(st.bufs.At(0).Text)
 				if gotUnits != wantUnits {
 					t.Fatalf("slice %d (off=%d): measured %d units, want %d", idx, snap.Off[idx+1], gotUnits, wantUnits)

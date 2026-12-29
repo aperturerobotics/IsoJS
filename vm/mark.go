@@ -397,10 +397,10 @@ func (m *marker) str(id StrID) {
 
 	// Queue a rope for its halves; count a flat string the program made
 	// unless quiet leaves it out.
-	if e := m.v.Atoms.bufs.At(int(id)); e.IsRope {
+	if e := m.v.Atoms.bufs.At(int(id)); e.isRope() {
 		m.live.bytes += stringBytes
 		m.strs = append(m.strs, id)
-	} else if id >= m.v.gc.baseStrs && m.quiet != quietAll && !(e.code && m.quiet == quietSource) {
+	} else if id >= m.v.gc.baseStrs && m.quiet != quietAll && !(e.isCode() && m.quiet == quietSource) {
 		m.live.bytes += stringBytes + 2*uint64(e.ByteLen)
 	}
 }

@@ -159,8 +159,8 @@ func DecodeUTF16Strict(units []uint16) (string, bool) {
 // Strings manages interned atoms and allocated string buffers for a VM.
 type Strings struct {
 	// bufs holds every string buffer, flat or rope, indexed by StrID.
-	// Chunked storage keeps a growing table from copying every entry.
-	bufs chunkList[StrEntry]
+	// Fixed-chunk storage indexes in one pointer load without copying on growth.
+	bufs fixedChunkList[StrEntry]
 	// AtomStrs maps each atom to the StrID holding its text.
 	AtomStrs []StrID
 	// Interned maps interned text to its atom, leaving out the symbol atoms.
@@ -195,7 +195,7 @@ type Strings struct {
 	// free, so nothing writes to them; holes counts them. A session that made
 	// millions of strings before its save then takes a slice header for each
 	// chunkLen of them.
-	hole  []StrEntry
+	hole  *[chunkLen]StrEntry
 	holes int
 	// clockBase is the sweeps' total growth of free, so clock counts every
 	// buffer push has handed out.
@@ -243,7 +243,7 @@ func (st *Strings) Live() int { return st.bufs.Len() - len(st.free) - st.holes }
 
 // inHole reports whether slot i lies in a hole.
 func (st *Strings) inHole(i int) bool {
-	return st.holes > 0 && &st.bufs.chunks[i>>chunkBits][0] == &st.hole[0]
+	return st.holes > 0 && st.bufs.chunks[i>>chunkBits] == st.hole
 }
 
 // openSlots gives the empty table n zeroed slots, for a restore. used has a
@@ -257,15 +257,13 @@ func (st *Strings) openSlots(n int, used []uint64) {
 		w := start / 64
 		if start+chunkLen <= n && liveCount(used[w:w+words]) == 0 {
 			if st.hole == nil {
-				st.hole = make([]StrEntry, chunkLen)
+				st.hole = new([chunkLen]StrEntry)
 			}
 			st.bufs.chunks = append(st.bufs.chunks, st.hole)
 			st.holes += chunkLen
 			continue
 		}
 		st.bufs.addChunk()
-		c := &st.bufs.chunks[len(st.bufs.chunks)-1]
-		*c = (*c)[:min(n-start, chunkLen)]
 	}
 	st.bufs.n = n
 
@@ -472,7 +470,7 @@ func (st *Strings) AtomIndex(a Atom) (int, bool) {
 // heap measure counts nothing for.
 func (st *Strings) InternCode(s string) Atom {
 	a := st.Intern(s)
-	st.bufs.At(int(st.AtomStrs[a])).code = true
+	st.bufs.At(int(st.AtomStrs[a])).setCode()
 	return a
 }
 
@@ -586,8 +584,8 @@ func (st *Strings) put(text string, left, right StrID, byteLen int, rope, ascii 
 	if text != "" {
 		slot.Text = text
 	}
-	slot.Left, slot.Right, slot.ByteLen = left, right, byteLen
-	slot.IsRope, slot.ascii, slot.units = rope, ascii, units
+	slot.Left, slot.Right, slot.ByteLen = left, right, uint32(byteLen)
+	slot.meta = packStrMeta(rope, ascii, units)
 	return StrID(i)
 }
 
@@ -607,11 +605,11 @@ func (st *Strings) unitInfo(id StrID) (n int, ascii bool) {
 	// Every non-ASCII unit takes at least two bytes, so equal counts mean
 	// ASCII; a rope flattens first.
 	e := st.bufs.At(int(id))
-	if e.units == 0 && e.IsRope {
+	if e.units() == 0 && e.isRope() {
 		st.Get(id)
 	}
 	u, _ := measured(e)
-	return int(u), e.ascii
+	return int(u), e.isASCII()
 }
 
 // ASCIIText returns id's text when it is all ASCII, so unit i is byte i,
@@ -627,10 +625,10 @@ func (st *Strings) ASCIIText(id StrID) (text string, ok bool) {
 		return "", false
 	}
 	e := st.bufs.At(int(id))
-	if e.IsRope {
+	if e.isRope() {
 		st.Get(id)
 	}
-	if _, ok := measured(e); !ok || !e.ascii {
+	if _, ok := measured(e); !ok || !e.isASCII() {
 		return "", false
 	}
 	return e.Text, true
@@ -643,7 +641,7 @@ func (st *Strings) knownUnits(id StrID) (n int, ok bool) {
 	if int(id) >= st.bufs.Len() {
 		return 0, false
 	}
-	u := st.bufs.At(int(id)).units
+	u := st.bufs.At(int(id)).units()
 	return int(u) - 1, u != 0
 }
 
@@ -654,7 +652,7 @@ func (st *Strings) flatText(id StrID) (text string, ok bool) {
 		return "", false
 	}
 	e := st.bufs.At(int(id))
-	return e.Text, !e.IsRope
+	return e.Text, !e.isRope()
 }
 
 // keyAtom returns the atom flat string id's text is interned as, or false
@@ -730,7 +728,7 @@ func (st *Strings) asciiByte(id StrID, key float64) (c byte, ok bool) {
 		return 0, false
 	}
 	e := st.bufs.At(int(id))
-	if e.IsRope || e.units == 0 || !e.ascii {
+	if e.isRope() || e.units() == 0 || !e.isASCII() {
 		return 0, false
 	}
 
@@ -898,12 +896,12 @@ func (st *Strings) concatPairCopied(a, b StrID, max int) (StrID, int, bool) {
 	// Measure both operands, taking a flat string's length from its text.
 	ea := st.bufs.At(int(a))
 	eb := st.bufs.At(int(b))
-	la := ea.ByteLen
-	if !ea.IsRope {
+	la := int(ea.ByteLen)
+	if !ea.isRope() {
 		la = len(ea.Text)
 	}
-	lb := eb.ByteLen
-	if !eb.IsRope {
+	lb := int(eb.ByteLen)
+	if !eb.isRope() {
 		lb = len(eb.Text)
 	}
 
@@ -919,7 +917,7 @@ func (st *Strings) concatPairCopied(a, b StrID, max int) (StrID, int, bool) {
 		return 0, 0, false
 	}
 	copied := total
-	if ea.IsRope || st.hasExt && a == st.extID {
+	if ea.isRope() || st.hasExt && a == st.extID {
 		copied = lb
 	}
 
@@ -927,18 +925,18 @@ func (st *Strings) concatPairCopied(a, b StrID, max int) (StrID, int, bool) {
 	// Without a surrogate mark to pair across the join, the text is copied
 	// into the text block and the operands' measured form carried, as a
 	// rope carries it; marked text pairs on a copy of its own.
-	if !ea.IsRope && !eb.IsRope && total <= 32 {
+	if !ea.isRope() && !eb.isRope() && total <= 32 {
 		ua, _ := measured(ea)
 		ub, _ := measured(eb)
-		if !(ea.ascii && eb.ascii) && (HasMark(ea.Text) || HasMark(eb.Text)) {
+		if !(ea.isASCII() && eb.isASCII()) && (HasMark(ea.Text) || HasMark(eb.Text)) {
 			return st.allocPaired(pairMarks(ea.Text + eb.Text)), copied, true
 		}
 		out := st.shortText(total)
 		copy(out, ea.Text)
 		copy(out[la:], eb.Text)
-		return st.pushLeaf(unsafe.String(unsafe.SliceData(out), total), ea.ascii && eb.ascii, ua+ub+1), copied, true
+		return st.pushLeaf(unsafe.String(unsafe.SliceData(out), total), ea.isASCII() && eb.isASCII(), ua+ub+1), copied, true
 	}
-	if st.hasExt && a == st.extID && !eb.IsRope && !HasMark(eb.Text) {
+	if st.hasExt && a == st.extID && !eb.isRope() && !HasMark(eb.Text) {
 		return st.extend(ea, eb), copied, true
 	}
 
@@ -951,7 +949,7 @@ func (st *Strings) concatPairCopied(a, b StrID, max int) (StrID, int, bool) {
 	ascii := false
 	if ua, oka := measured(ea); oka {
 		if ub, okb := measured(eb); okb {
-			units, ascii = ua+ub+1, ea.ascii && eb.ascii
+			units, ascii = ua+ub+1, ea.isASCII() && eb.isASCII()
 		}
 	}
 
@@ -970,7 +968,7 @@ func (st *Strings) extend(ea, eb *StrEntry) StrID {
 	text := unsafe.String(unsafe.SliceData(st.ext), len(st.ext))
 	ua, _ := measured(ea)
 	ub, _ := measured(eb)
-	st.extID = st.pushLeaf(text, ea.ascii && eb.ascii, ua+ub+1)
+	st.extID = st.pushLeaf(text, ea.isASCII() && eb.isASCII(), ua+ub+1)
 	return st.extID
 }
 
@@ -979,20 +977,24 @@ func (st *Strings) extend(ea, eb *StrEntry) StrID {
 // entry already measured returns without a call, so ConcatPair and extend
 // inline this check and call measure only for new text.
 func measured(e *StrEntry) (uint32, bool) {
-	if e.units == 0 && !measure(e) {
-		return 0, false
+	u := e.units()
+	if u == 0 {
+		if !measure(e) {
+			return 0, false
+		}
+		u = e.units()
 	}
-	return e.units - 1, true
+	return u - 1, true
 }
 
 // measure records a flat entry's UTF-16 length and whether it is ASCII,
 // scanning its text once, and reports false for an unmeasured rope.
 func measure(e *StrEntry) bool {
-	if e.IsRope {
+	if e.isRope() {
 		return false
 	}
 	n := UnitLen(e.Text)
-	e.units, e.ascii = uint32(n)+1, n == len(e.Text)
+	e.setUnits(uint32(n)+1, n == len(e.Text))
 	return true
 }
 
@@ -1003,16 +1005,17 @@ func (st *Strings) Get(id StrID) string {
 		return ""
 	}
 	e := st.bufs.At(int(id))
-	if !e.IsRope {
+	if !e.isRope() {
 		return e.Text
 	}
 
 	// Place every leaf at its offset, or, when the lengths do not add up,
 	// walk the leaves left to right.
-	buf, ok := st.placeLeaves(id, e.ByteLen)
+	size := int(e.ByteLen)
+	buf, ok := st.placeLeaves(id, size)
 	text := unsafe.String(unsafe.SliceData(buf), len(buf))
 	if !ok {
-		text = st.walkLeaves(id, e.ByteLen)
+		text = st.walkLeaves(id, size)
 	}
 
 	// Cache the flattened text with paired marks joined and drop the rope.
@@ -1020,7 +1023,7 @@ func (st *Strings) Get(id StrID) string {
 	// becomes the extensible one.
 	flat := pairMarks(text)
 	e.Text = flat
-	e.IsRope = false
+	e.clearRope()
 	if ok && len(flat) == len(buf) {
 		st.ext, st.extID, st.hasExt = buf, id, true
 	}
@@ -1030,8 +1033,8 @@ func (st *Strings) Get(id StrID) string {
 // entryLen is the byte length of e's text: its text's length when flat and
 // its recorded total when a rope.
 func entryLen(e *StrEntry) int {
-	if e.IsRope {
-		return e.ByteLen
+	if e.isRope() {
+		return int(e.ByteLen)
 	}
 	return len(e.Text)
 }
@@ -1065,7 +1068,7 @@ func (st *Strings) placeLeaves(id StrID, size int) ([]byte, bool) {
 	cur := span{id, 0}
 	for {
 		e := st.bufs.At(int(cur.id))
-		if !e.IsRope {
+		if !e.isRope() {
 			if !put(e.Text, cur.off) {
 				return nil, false
 			}
@@ -1079,12 +1082,12 @@ func (st *Strings) placeLeaves(id StrID, size int) ([]byte, bool) {
 		l, r := st.bufs.At(int(e.Left)), st.bufs.At(int(e.Right))
 		rightOff := cur.off + entryLen(l)
 		switch {
-		case !l.IsRope:
+		case !l.isRope():
 			if !put(l.Text, cur.off) {
 				return nil, false
 			}
 			cur = span{e.Right, rightOff}
-		case !r.IsRope:
+		case !r.isRope():
 			if !put(r.Text, rightOff) {
 				return nil, false
 			}
@@ -1111,7 +1114,7 @@ func (st *Strings) walkLeaves(id StrID, size int) string {
 		cur := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		ce := st.bufs.At(int(cur))
-		if !ce.IsRope {
+		if !ce.isRope() {
 			sb.WriteString(ce.Text)
 			continue
 		}
@@ -1141,7 +1144,7 @@ func (st *Strings) AtomStr(a Atom) StrID {
 func (st *Strings) TextIs(id StrID, text string) bool {
 	// A flat entry compares its own text.
 	if int(id) < st.bufs.Len() {
-		if e := st.bufs.At(int(id)); !e.IsRope {
+		if e := st.bufs.At(int(id)); !e.isRope() {
 			return e.Text == text
 		}
 	}
@@ -1178,6 +1181,41 @@ func (st *Strings) ConcatTexts(texts []string) StrID {
 	}
 	return st.allocPaired(pairMarks(unsafe.String(unsafe.SliceData(buf), total)))
 }
+
+// ConcatTextsASCII joins texts that the caller knows are all ASCII with total
+// byte length total, skipping pairMarks and UTF-16 measurement.
+func (st *Strings) ConcatTextsASCII(texts []string, total int) StrID {
+	// Copy every ASCII part into a short-text slice and store it pre-measured.
+	if total == 0 {
+		return st.allocASCII("")
+	}
+	buf := st.shortText(total)
+	at := 0
+	for _, t := range texts {
+		at += copy(buf[at:], t)
+	}
+	return st.pushLeaf(unsafe.String(unsafe.SliceData(buf), total), true, uint32(total)+1)
+}
+
+// textAndASCII returns string id's flat text and whether it is known pure ASCII.
+// Flattening and measuring happen lazily without copying.
+func (st *Strings) textAndASCII(id StrID) (string, bool) {
+	// Return empty ASCII for out-of-range IDs, otherwise flatten and measure once.
+	if int(id) >= st.bufs.Len() {
+		return "", true
+	}
+	e := st.bufs.At(int(id))
+	if e.isRope() {
+		st.Get(id)
+	}
+	if e.units() == 0 {
+		measure(e)
+	}
+	return e.Text, e.isASCII()
+}
+
+// IsASCIIString reports whether string s contains only ASCII bytes.
+func IsASCIIString(s string) bool { return asciiPrefix(s) == len(s) }
 
 // StringFromUnits encodes UTF-16 code units as VM text. Valid surrogate pairs
 // become one code point, a lone surrogate becomes its U+10FFFF mark, and a

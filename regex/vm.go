@@ -1,6 +1,9 @@
 package regex
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 // vm.go ports regress's classical backtracking matcher
 // (classicalbacktrack.rs) and its UTF-16 and UCS-2 inputs (indexing.rs).
@@ -13,6 +16,7 @@ const noPos = -1
 // input is the text a match runs over, bounded to [left, right).
 type input struct {
 	units       []uint16
+	ascii       string
 	left, right int
 	full        bool
 }
@@ -113,6 +117,9 @@ type matcher struct {
 	steps int
 	// aborted is set once steps passes stepLimit; the match then fails.
 	aborted bool
+	// groupsDirty reports whether a top-level attempt wrote groups without
+	// pushing btSetCaptureGroup entries, requiring cleanup if it fails.
+	groupsDirty bool
 	// wide holds the units of an ASCII subject that widen copied in. It
 	// outlives the search, so the next ASCII search reuses its array.
 	wide []uint16
@@ -145,6 +152,7 @@ func (m *matcher) reset() {
 	// holds it already only needs truncating to it.
 	m.steps = 0
 	m.aborted = false
+	m.groupsDirty = false
 	if len(m.bts) == 0 {
 		m.bts = append(m.bts, btEntry{kind: btExhausted})
 	} else {
@@ -181,6 +189,7 @@ func (m *matcher) widen(s string) {
 		m.wide[i] = uint16(s[i])
 	}
 	m.subject.units = m.wide
+	m.subject.ascii = s
 }
 
 // SpareWideCap bounds the widened units a spare matcher keeps, 128 KB, as
@@ -461,7 +470,11 @@ func (m *matcher) tryAtPos(ip, pos int, forward bool) (int, bool) {
 				continue
 			case opBeginCapture:
 				g := &m.groups[in.group]
-				m.bts = append(m.bts, btEntry{kind: btSetCaptureGroup, id: in.group, group: *g})
+				if len(m.bts) > 1 {
+					m.bts = append(m.bts, btEntry{kind: btSetCaptureGroup, id: in.group, group: *g})
+				} else {
+					m.groupsDirty = true
+				}
 				if forward {
 					g.start = pos
 				} else {
@@ -476,7 +489,11 @@ func (m *matcher) tryAtPos(ip, pos int, forward bool) (int, bool) {
 				}
 			case opResetCapture:
 				g := &m.groups[in.group]
-				m.bts = append(m.bts, btEntry{kind: btSetCaptureGroup, id: in.group, group: *g})
+				if len(m.bts) > 1 {
+					m.bts = append(m.bts, btEntry{kind: btSetCaptureGroup, id: in.group, group: *g})
+				} else {
+					m.groupsDirty = true
+				}
 				*g = groupData{noPos, noPos}
 			case opBackRef:
 				if g := m.groups[in.group]; g.start != noPos && g.end != noPos {
@@ -526,6 +543,12 @@ func (m *matcher) tryAtPos(ip, pos int, forward bool) (int, bool) {
 			continue
 		}
 		if !m.tryBacktrack(&ip, &pos) {
+			if m.groupsDirty && len(m.bts) == 1 {
+				for i := range m.groups {
+					m.groups[i] = groupData{noPos, noPos}
+				}
+				m.groupsDirty = false
+			}
 			return 0, false
 		}
 	}
@@ -547,6 +570,45 @@ func (m *matcher) find(start int, anchored bool) (int, int, bool) {
 		}
 		anchored, skip = true, false
 	}
+
+	// Fast path ASCII subjects with an exact leading literal prefix.
+	if m.in.ascii != "" && len(m.prog.prefix) > 0 {
+		pref := m.prog.prefix
+		prefIP := m.prog.prefixIP
+		goalOnly := m.prog.insns[prefIP].op == opGoal
+		if anchored {
+			if pos+len(pref) > m.in.right || m.in.ascii[pos:pos+len(pref)] != pref {
+				return 0, 0, false
+			}
+			if goalOnly {
+				return pos, pos + len(pref), true
+			}
+			if end, ok := m.tryAtPos(prefIP, pos+len(pref), true); ok {
+				return pos, end, true
+			}
+			return 0, 0, false
+		}
+		for pos <= m.in.right-len(pref) {
+			idx := strings.Index(m.in.ascii[pos:m.in.right], pref)
+			if idx < 0 {
+				return 0, 0, false
+			}
+			pos += idx
+			if goalOnly {
+				return pos, pos + len(pref), true
+			}
+			if end, ok := m.tryAtPos(prefIP, pos+len(pref), true); ok {
+				return pos, end, true
+			}
+			if m.aborted {
+				return 0, 0, false
+			}
+			pos++
+		}
+		return 0, 0, false
+	}
+
+	// Run the general search loop over candidate positions.
 	for {
 		if skip {
 			if pos = m.prog.start.next(m.in, pos); pos < 0 {

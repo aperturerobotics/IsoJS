@@ -587,7 +587,7 @@ func clearStr(e *StrEntry) {
 	if e.Text != "" {
 		e.Text = ""
 	}
-	e.Left, e.Right, e.ByteLen, e.IsRope, e.ascii, e.units, e.code = 0, 0, 0, false, false, 0, false
+	e.Left, e.Right, e.ByteLen, e.meta = 0, 0, 0, 0
 }
 
 // ruin overwrites every object, string and cell slot live does not hold,
@@ -607,7 +607,7 @@ func (v *Vm) ruin(live *liveSet) (objs, strs int) {
 	ns := st.bufs.Len()
 	v.gc.ruinedStrs = forNewlyDead(live.strs, v.gc.ruinedStrs, ns, func(i int) {
 		if !st.inHole(i) {
-			*st.bufs.At(i) = StrEntry{Text: freedText, ByteLen: len(freedText)}
+			*st.bufs.At(i) = StrEntry{Text: freedText, ByteLen: uint32(len(freedText))}
 		}
 	})
 	v.dropStringCaches(live)

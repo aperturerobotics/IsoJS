@@ -85,6 +85,9 @@ func setupPromise(m *vm.VM) {
 		if s.name != "try" {
 			m.BorrowArgs(v)
 		}
+		if s.name == "resolve" {
+			m.SetFast(v, promiseResolveFast)
+		}
 		m.Obj(v.Obj()).Flags |= vm.FlagNotCallback
 		m.DefineHidden(promise.Obj(), m.Atoms.Intern(s.name), v)
 	}
@@ -616,6 +619,48 @@ func promiseResolve(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, e
 	return vm.ObjVal(m.PromiseResolve(vm.Arg(args, 0))), nil
 }
 
+// promiseResolveFast handles Promise.resolve for primitives, existing promises,
+// and plain Object.prototype records without a then property.
+func promiseResolveFast(m *vm.VM, _ vm.Value, args []vm.Value, out *vm.Value) bool {
+	// Resolve missing or primitive arguments directly into a fulfilled promise.
+	if len(args) == 0 {
+		p := m.NewPromise()
+		m.Fulfill(p, vm.Undef())
+		*out = vm.ObjVal(p)
+		return true
+	}
+	val := args[0]
+	if val.Kind != vm.KindObj {
+		p := m.NewPromise()
+		m.Fulfill(p, val)
+		*out = vm.ObjVal(p)
+		return true
+	}
+
+	// Return existing promises unchanged, or fulfill plain non-thenable objects.
+	o := m.Obj(val.Obj())
+	if o == nil {
+		return false
+	}
+	if o.Kind == vm.ObjPromise && o.Promise() != nil {
+		*out = val
+		return true
+	}
+	if o.Kind != vm.ObjOrdinary || o.Proto != m.Realm.ObjectProto {
+		return false
+	}
+
+	// Confirm neither the object nor Object.prototype defines then before fulfilling.
+	proto := m.Obj(m.Realm.ObjectProto)
+	if proto == nil || proto.Proto != vm.NoID || o.Props.Find(m.Names.Then) >= 0 || proto.Props.Find(m.Names.Then) >= 0 {
+		return false
+	}
+	p := m.NewPromise()
+	m.Fulfill(p, val)
+	*out = vm.ObjVal(p)
+	return true
+}
+
 func promiseReject(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
 	p := m.NewPromise()
 	m.Reject(p, vm.Arg(args, 0))
@@ -691,85 +736,6 @@ func promiseCombinator(kind vm.CombKind) vm.HostFn {
 	}
 }
 
-// combState is a combinator's progress: the promise it settles, the
-// results gathered so far and how many inputs are still pending.
-type combState struct {
-	// kind selects the combinator semantics (all, allSettled, any, race).
-	kind vm.CombKind
-	// out is the derived promise settled by this combinator.
-	out vm.ID
-	// results collects settled input values or reasons by input index.
-	results []vm.Value
-	// remaining counts how many inputs have not yet settled.
-	remaining int
-}
-
-// TraceRefs passes the result promise and the gathered results.
-func (s *combState) TraceRefs(visit func(vm.Value)) {
-	visit(vm.ObjVal(s.out))
-	for _, x := range s.results {
-		visit(x)
-	}
-}
-
-// SettleInput settles one input of the combinator directly from ReactionComb
-// without per-input closures or throwaway derived promises.
-func (s *combState) SettleInput(m *vm.VM, index uint32, outcome vm.Res) {
-	// Match the NativeFuel each settling handler spent before ReactionComb.
-	m.Fuel(vm.NativeFuel)
-	i := int(index)
-
-	// Handle input rejection according to combinator kind.
-	if outcome.IsErr {
-		reason := outcome.Err
-		if s.kind != vm.CombAll {
-			m.ReceiveHostFailure(reason)
-		}
-		switch s.kind {
-		case vm.CombAll, vm.CombRace:
-			m.Reject(s.out, reason)
-		case vm.CombAllSettled:
-			o := m.NewPlain()
-			m.Define(o, m.Names.Status, m.StaticStr("rejected"))
-			m.Define(o, m.Names.Reason, reason)
-			s.results[i] = vm.ObjVal(o)
-			s.remaining--
-			if s.remaining == 0 {
-				m.Fulfill(s.out, m.NewArray(s.results))
-			}
-		case vm.CombAny:
-			s.results[i] = reason
-			s.remaining--
-			if s.remaining == 0 {
-				m.Reject(s.out, anyRejection(m, s.results))
-			}
-		}
-		return
-	}
-
-	// Handle input fulfillment according to combinator kind.
-	val := outcome.Value
-	switch s.kind {
-	case vm.CombAll:
-		s.results[i] = val
-		s.remaining--
-		if s.remaining == 0 {
-			m.Fulfill(s.out, m.NewArray(s.results))
-		}
-	case vm.CombAllSettled:
-		o := m.NewPlain()
-		m.Define(o, m.Names.Status, m.StaticStr("fulfilled"))
-		m.Define(o, m.Names.Value, val)
-		s.results[i] = vm.ObjVal(o)
-		s.remaining--
-		if s.remaining == 0 {
-			m.Fulfill(s.out, m.NewArray(s.results))
-		}
-	case vm.CombAny, vm.CombRace:
-		m.Fulfill(s.out, val)
-	}
-}
-
 // combinePromises returns a promise that kind settles from items.
 func combinePromises(m *vm.VM, kind vm.CombKind, items []vm.Value) vm.Value {
 	// Handle empty input lists according to each combinator's specification.
@@ -792,8 +758,11 @@ func combinePromises(m *vm.VM, kind vm.CombKind, items []vm.Value) vm.Value {
 	if kind != vm.CombRace {
 		results = m.NewItems(len(items))
 	}
-	st := &combState{kind: kind, out: out, results: results, remaining: len(items)}
-	holder := m.NewHost(vm.NoID, st)
+	var anyRej func(*vm.VM, []vm.Value) vm.Value
+	if kind == vm.CombAny {
+		anyRej = anyRejection
+	}
+	holder := m.NewCombHost(kind, out, results, len(items), anyRej)
 	for idx, raw := range items {
 		p := m.PromiseResolve(raw)
 		m.PerformThen(p, vm.Reaction{Kind: vm.ReactionComb, Comb: holder, Index: uint32(idx)})
@@ -888,4 +857,3 @@ func promiseFinally(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value
 }
 
 // _ is a type assertion.
-var _ vm.PromiseCombinator = (*combState)(nil)

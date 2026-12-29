@@ -727,11 +727,64 @@ func setupTyped(m *vm.VM, e Elem, fns *typedKind) {
 	m.DefineConst(proto, m.Atoms.Intern("BYTES_PER_ELEMENT"), vm.NumVal(float64(e.Size())))
 	setupAccessors(m, proto, e.Name(), viewKeys...)
 	for _, f := range fns.methods {
-		m.BorrowArgs(m.Method(proto, f.name, f.length, f.fn))
+		fn := m.BorrowArgs(m.Method(proto, f.name, f.length, f.fn))
+		switch f.name {
+		case "set":
+			if e != ElemF16 && e != ElemF32 && e != ElemF64 {
+				m.SetFast(fn, typedSetFast(e))
+			}
+		case "subarray":
+			m.SetFast(fn, typedSubarrayFast(e))
+		}
 	}
 
 	// Make Symbol.iterator the same function as values.
 	m.DefineHidden(proto, vm.SymIterator, m.GetObj(proto, m.Atoms.Intern("values")))
+}
+
+// typedSubarrayFast is the FastFn for TypedArray.prototype.subarray on
+// non-negative in-range numeric bounds.
+//
+//go:noinline
+func typedSubarrayFast(e Elem) vm.FastFn {
+	return func(m *vm.VM, this vm.Value, args []vm.Value, out *vm.Value) bool {
+		// Validate the receiver and check argument count.
+		if len(args) > 2 {
+			return false
+		}
+		b, ok := AsBytes(m, this)
+		if !ok || (e == ElemU8 && b.Elem != ElemU8) || (e != ElemU8 && b.Elem == ElemArrayBuffer) {
+			return false
+		}
+
+		// Parse non-negative in-range start and end bounds without coercion.
+		start, end := 0, b.Len
+		if len(args) >= 1 && args[0].Kind != vm.KindUndef {
+			if args[0].Kind != vm.KindNum {
+				return false
+			}
+			s, ok := vm.FastIndex(args[0].Num)
+			if !ok || s > b.Len {
+				return false
+			}
+			start = s
+		}
+		if len(args) == 2 && args[1].Kind != vm.KindUndef {
+			if args[1].Kind != vm.KindNum {
+				return false
+			}
+			eIdx, ok := vm.FastIndex(args[1].Num)
+			if !ok || eIdx > b.Len {
+				return false
+			}
+			end = eIdx
+		}
+		if end < start {
+			end = start
+		}
+		*out = ViewValue(m, b.View(b.Start+start*b.Elem.Size(), end-start, b.Elem))
+		return true
+	}
 }
 
 func typedSubarray(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {

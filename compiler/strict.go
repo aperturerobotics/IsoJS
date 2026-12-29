@@ -192,6 +192,9 @@ func (p *parser) parseStmtList(end tokenKind, prologue bool) (body []Stmt, stric
 	// Accumulate non-EOF blocks in the reusable scratch stack and copy into the arena.
 	p.legacySeen = false
 	base := len(p.stmtScratch)
+	if end == tokEOF && len(p.lex.src) >= 256 {
+		body = make([]Stmt, 0, min(max(8, len(p.lex.src)/256), 256))
+	}
 	for p.cur.kind != end && p.cur.kind != tokEOF && p.err == nil {
 		// Parse the statement, noting whether it may be a directive.
 		directive := prologue && p.cur.kind == tokString

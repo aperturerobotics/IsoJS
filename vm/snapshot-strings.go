@@ -104,8 +104,8 @@ func encodeSnapStrings(st *Strings, keep func(StrID) bool) snapStrings {
 		}
 		out.Slots = uint(i) + 1
 		e := st.bufs.At(i)
-		if e.IsRope {
-			out.Ropes = append(out.Ropes, snapRope{ID: StrID(i), Left: e.Left, Right: e.Right, Measured: e.units != 0})
+		if e.isRope() {
+			out.Ropes = append(out.Ropes, snapRope{ID: StrID(i), Left: e.Left, Right: e.Right, Measured: e.units() != 0})
 			continue
 		}
 		if e.Text != "" {
@@ -189,7 +189,7 @@ func (s *snapStrings) decode(st *Strings) error {
 			return fmt.Errorf("%w: string %d is out of range", ErrSnapshotCorrupt, id)
 		}
 		e := st.bufs.At(int(id))
-		e.Text, e.ByteLen = chunk[off:off+size], int(size)
+		e.Text, e.ByteLen = chunk[off:off+size], uint32(size)
 	}
 
 	// Fill the ropes, requiring both halves to reference live slots.
@@ -201,10 +201,12 @@ func (s *snapStrings) decode(st *Strings) error {
 			return fmt.Errorf("%w: rope %d references an empty slot", ErrSnapshotCorrupt, r.ID)
 		}
 		e := st.bufs.At(int(r.ID))
-		e.IsRope, e.Left, e.Right = true, r.Left, r.Right
+		e.Left, e.Right = r.Left, r.Right
+		u := uint32(0)
 		if r.Measured {
-			e.units = 1
+			u = 1
 		}
+		e.meta = packStrMeta(true, false, u)
 	}
 	return s.measureRopes(st)
 }
@@ -277,7 +279,7 @@ func (s *snapStrings) measureRopes(st *Strings) error {
 			waits := false
 			for _, half := range [...]StrID{e.Left, e.Right} {
 				h := st.bufs.At(int(half))
-				if !h.IsRope || h.ByteLen > 0 {
+				if !h.isRope() || h.ByteLen > 0 {
 					continue
 				}
 				if open[half>>6]&(1<<(half&63)) != 0 {
@@ -296,18 +298,19 @@ func (s *snapStrings) measureRopes(st *Strings) error {
 			if size == 0 || size > MaxStringLen {
 				return fmt.Errorf("%w: rope %d is %d bytes long", ErrSnapshotCorrupt, id, size)
 			}
-			e.ByteLen = int(size)
+			e.ByteLen = uint32(size)
 
 			// Add the halves UTF-16 lengths when this rope was measured.
-			if e.units != 0 {
+			if e.units() != 0 {
 				if chunks == nil {
 					chunks = make([]chunkMeasure, len(s.Chunks))
 				}
 				ul, okl := measureEntryCached(s, st, chunks, e.Left)
 				ur, okr := measureEntryCached(s, st, chunks, e.Right)
-				e.units, e.ascii = 0, false
 				if okl && okr {
-					e.units, e.ascii = ul+ur+1, l.ascii && rEntry.ascii
+					e.setUnits(ul+ur+1, l.isASCII() && rEntry.isASCII())
+				} else {
+					e.setUnits(0, false)
 				}
 			}
 			open[id>>6] &^= 1 << (id & 63)
@@ -323,17 +326,17 @@ func (s *snapStrings) measureRopes(st *Strings) error {
 func measureEntryCached(s *snapStrings, st *Strings, chunks []chunkMeasure, id StrID) (uint32, bool) {
 	// Return memoized results immediately, and leave unmeasured ropes unmeasured.
 	e := st.bufs.At(int(id))
-	if e.units != 0 {
-		return e.units - 1, true
+	if u := e.units(); u != 0 {
+		return u - 1, true
 	}
-	if e.IsRope {
+	if e.isRope() {
 		return 0, false
 	}
 
 	// Locate the flat string's chunk span using binary search on ascending IDs.
 	idx, ok := slices.BinarySearch(s.IDs, id)
 	if !ok || s.Chunk[idx] == 0 {
-		e.units, e.ascii = 1, true
+		e.setUnits(1, true)
 		return 0, true
 	}
 	cIdx := s.Chunk[idx] - 1
@@ -346,7 +349,7 @@ func measureEntryCached(s *snapStrings, st *Strings, chunks []chunkMeasure, id S
 	if ci.state == chunkMeasureRaw {
 		if ci.scanned+uint64(size) <= uint64(len(chunk)) {
 			n := UnitLen(e.Text)
-			e.units, e.ascii = uint32(n)+1, n == len(e.Text)
+			e.setUnits(uint32(n)+1, n == len(e.Text))
 			ci.scanned += uint64(size)
 			return uint32(n), true
 		}
@@ -361,11 +364,11 @@ func measureEntryCached(s *snapStrings, st *Strings, chunks []chunkMeasure, id S
 
 	// Answer ASCII chunks and indexed chunks in O(1).
 	if ci.state == chunkMeasureASCII {
-		e.units, e.ascii = uint32(size)+1, true
+		e.setUnits(uint32(size)+1, true)
 		return uint32(size), true
 	}
 	n := sliceUnitLen(chunk, ci.prefix, ci.hasMark, off, off+size)
-	e.units, e.ascii = uint32(n)+1, n == size
+	e.setUnits(uint32(n)+1, n == size)
 	return uint32(n), true
 }
 

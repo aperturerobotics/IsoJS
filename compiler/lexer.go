@@ -262,9 +262,9 @@ type lexer struct {
 	commented bool
 }
 
-func newLexer(src string) *lexer {
-	// Initialize lexer and skip leading UTF-8 BOM or hashbang line if present.
-	l := &lexer{src: src}
+// init initializes l for src, skipping a leading UTF-8 BOM or hashbang line.
+func (l *lexer) init(src string) {
+	l.src = src
 	if strings.HasPrefix(src, "\uFEFF") {
 		l.pos = len("\uFEFF")
 	}
@@ -273,6 +273,11 @@ func newLexer(src string) *lexer {
 			l.pos++
 		}
 	}
+}
+
+func newLexer(src string) *lexer {
+	l := &lexer{}
+	l.init(src)
 	return l
 }
 
@@ -378,6 +383,14 @@ func (l *lexer) skipSpaceAndComments() bool {
 				start := l.pos
 				l.pos += 2
 				for l.pos < len(l.src) {
+					c := l.src[l.pos]
+					if c < utf8.RuneSelf {
+						if c == '\n' || c == '\r' {
+							break
+						}
+						l.pos++
+						continue
+					}
 					r, sz := utf8.DecodeRuneInString(l.src[l.pos:])
 					if isLineTerm(r) {
 						break
@@ -392,10 +405,18 @@ func (l *lexer) skipSpaceAndComments() bool {
 				l.pos += 2
 				closed := false
 				for l.pos < len(l.src) {
-					if l.src[l.pos] == '*' && l.pos+1 < len(l.src) && l.src[l.pos+1] == '/' {
+					c := l.src[l.pos]
+					if c == '*' && l.pos+1 < len(l.src) && l.src[l.pos+1] == '/' {
 						l.pos += 2
 						closed = true
 						break
+					}
+					if c < utf8.RuneSelf {
+						if c == '\n' || c == '\r' {
+							sawLine = true
+						}
+						l.pos++
+						continue
 					}
 					r, sz := utf8.DecodeRuneInString(l.src[l.pos:])
 					if isLineTerm(r) {
@@ -435,11 +456,36 @@ func (l *lexer) identAfterNumber() bool {
 	if l.pos >= len(l.src) {
 		return false
 	}
-	if c := l.src[l.pos]; c >= '0' && c <= '9' {
-		return true
+	if c := l.src[l.pos]; c < utf8.RuneSelf {
+		return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '$'
 	}
 	r, _ := utf8.DecodeRuneInString(l.src[l.pos:])
 	return ident.Start(r)
+}
+
+// mayFollowArrow reports whether the remaining bytes on the current line could
+// begin an arrow (`=>`) after a single identifier without a line terminator.
+func (l *lexer) mayFollowArrow() bool {
+	// Skip ASCII horizontal whitespace on the current line.
+	i := l.pos
+	for i < len(l.src) {
+		c := l.src[i]
+		if c == ' ' || c == '\t' || c == '\v' || c == '\f' {
+			i++
+			continue
+		}
+		break
+	}
+
+	// Match `=>` directly; defer comments and non-ASCII spaces to full lexing.
+	if i >= len(l.src) {
+		return false
+	}
+	c := l.src[i]
+	if c == '=' {
+		return i+1 < len(l.src) && l.src[i+1] == '>'
+	}
+	return c == '/' || c >= utf8.RuneSelf
 }
 
 // nextToken scans and returns the next lexical token.
@@ -466,9 +512,12 @@ func (l *lexer) nextToken() token {
 	if (ch >= '0' && ch <= '9') || (ch == '.' && l.pos+1 < len(l.src) && l.src[l.pos+1] >= '0' && l.src[l.pos+1] <= '9') {
 		return l.scanNumber(start, lineBefore)
 	}
-	if ch == '\\' || ch == '$' || ch == '_' || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch >= 0x80 {
+	if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_' || ch == '$' || ch == '\\' {
+		return l.scanIdent(start, lineBefore)
+	}
+	if ch >= utf8.RuneSelf {
 		r, _ := utf8.DecodeRuneInString(l.src[l.pos:])
-		if ch == '\\' || ident.Start(r) {
+		if ident.Start(r) {
 			return l.scanIdent(start, lineBefore)
 		}
 	}
@@ -662,6 +711,35 @@ func (l *lexer) scanIdent(start int, lineBefore bool) token {
 }
 
 func (l *lexer) scanNumber(start int, lineBefore bool) token {
+	// Fast path plain base-10 integer literals up to 15 digits without separators.
+	if c0 := l.src[l.pos]; c0 >= '0' && c0 <= '9' {
+		i := l.pos + 1
+		n := uint64(c0 - '0')
+		if c0 != '0' {
+			limit := min(len(l.src), l.pos+15)
+			for i < limit {
+				c := l.src[i]
+				if c < '0' || c > '9' {
+					break
+				}
+				n = n*10 + uint64(c-'0')
+				i++
+			}
+		}
+		if i == len(l.src) {
+			l.pos = i
+			return token{kind: tokNumber, start: uint32(start), end: uint32(i), lineBefore: lineBefore, raw: l.src[start:i], num: float64(n)}
+		}
+		if next := l.src[i]; next < utf8.RuneSelf &&
+			!(next >= '0' && next <= '9') &&
+			!(next >= 'a' && next <= 'z') &&
+			!(next >= 'A' && next <= 'Z') &&
+			next != '.' && next != '_' && next != '$' {
+			l.pos = i
+			return token{kind: tokNumber, start: uint32(start), end: uint32(i), lineBefore: lineBefore, raw: l.src[start:i], num: float64(n)}
+		}
+	}
+
 	// Start as an integer in base 10 at the current position.
 	isFloat := false
 	radix := 10

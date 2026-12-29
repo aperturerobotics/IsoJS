@@ -194,20 +194,22 @@ func carve[T any](block *[]T, src []T) []T {
 
 // cloneBufs copies the entries for clone. Holes stay shared, since nothing
 // writes to them.
-func (s *Strings) cloneBufs() chunkList[StrEntry] {
+func (s *Strings) cloneBufs() fixedChunkList[StrEntry] {
 	// A table with no hole copies as one block.
 	if s.holes == 0 {
 		return s.bufs.clone()
 	}
 
 	// Otherwise copy only the chunks that hold strings.
-	out := chunkList[StrEntry]{chunks: make([][]StrEntry, len(s.bufs.chunks)), n: s.bufs.n}
+	out := fixedChunkList[StrEntry]{chunks: make([]*[chunkLen]StrEntry, len(s.bufs.chunks)), n: s.bufs.n}
 	for i, ch := range s.bufs.chunks {
-		if s.inHole(i << chunkBits) {
+		if ch == s.hole {
 			out.chunks[i] = ch
 			continue
 		}
-		out.chunks[i] = append(make([]StrEntry, 0, chunkLen), ch...)
+		cp := new([chunkLen]StrEntry)
+		*cp = *ch
+		out.chunks[i] = cp
 	}
 	return out
 }

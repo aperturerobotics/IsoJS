@@ -969,6 +969,13 @@ func (v *Vm) settleOnce(callee Id) bool {
 	return first
 }
 
+// NewCombHost allocates an ObjHost backed by a slab-carved CombState.
+func (v *Vm) NewCombHost(kind CombKind, out Id, results []Value, remaining int, anyReject func(*Vm, []Value) Value) Id {
+	st := v.Heap.newCombState()
+	*st = CombState{Kind: kind, Out: out, Results: results, Remaining: remaining, AnyReject: anyReject}
+	return v.NewHost(NoID, st)
+}
+
 // PromiseResolve implements Promise.resolve: promises are returned as is and
 // any other value is wrapped in a promise resolved with it.
 func (v *Vm) PromiseResolve(val Value) Id {

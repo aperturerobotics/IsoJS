@@ -479,9 +479,9 @@ hot:
 			}
 			x, y := a.Num, b.Num
 			d := &stk[sp]
-			*d = Value{Kind: KindNum}
 			sp++
-			if !arithHot(d, op.Arith, x, y) {
+			if !arithHotPush(d, op.Arith, x, y) {
+				*d = Value{Kind: KindNum}
 				f.PC, v.budget = pc, budget
 				v.setStackLen(sp)
 				arithSet(d, op.Arith, x, y)
@@ -771,8 +771,8 @@ hot:
 				x, y := a.Num, float64(op.Imm)
 				d := &stk[sp]
 				sp++
-				*d = Value{Kind: KindNum}
-				if !arithHot(d, op.Arith, x, y) {
+				if !arithHotPush(d, op.Arith, x, y) {
+					*d = Value{Kind: KindNum}
 					f.PC, v.budget = pc, budget
 					v.setStackLen(sp)
 					arithSet(d, op.Arith, x, y)
@@ -1162,6 +1162,22 @@ func arithHot(dst *Value, op ArithOp, x, y float64) bool {
 		dst.Num = x - y
 	case ArithMul:
 		dst.Num = x * y
+	default:
+		return false
+	}
+	return true
+}
+
+// arithHotPush is arithHot for a freshly pushed stack slot, writing the whole
+// KindNum value once instead of zeroing Num and overwriting it.
+func arithHotPush(dst *Value, op ArithOp, x, y float64) bool {
+	switch op {
+	case ArithAdd:
+		*dst = Value{Kind: KindNum, Num: x + y}
+	case ArithSub:
+		*dst = Value{Kind: KindNum, Num: x - y}
+	case ArithMul:
+		*dst = Value{Kind: KindNum, Num: x * y}
 	default:
 		return false
 	}

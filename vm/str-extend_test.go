@@ -45,7 +45,7 @@ func TestExtendKeepsEveryText(t *testing.T) {
 			pieceUnits := UnitsOf(v.Atoms.Get(piece))
 			before := v.Atoms.Len()
 			next := v.Atoms.ConcatPair(cur, piece)
-			if v.Atoms.Len() > before && !v.Atoms.bufs.At(int(next)).IsRope {
+			if v.Atoms.Len() > before && !v.Atoms.bufs.At(int(next)).isRope() {
 				extended++
 			}
 			nextUnits := append(append([]uint16(nil), want...), pieceUnits...)
@@ -98,7 +98,7 @@ func TestAddValuesJoinsStringsWithoutFlattening(t *testing.T) {
 	if thrown != nil {
 		t.Fatalf("addValues threw %v", *thrown)
 	}
-	if !v.Atoms.bufs.At(int(sum.Str())).IsRope {
+	if !v.Atoms.bufs.At(int(sum.Str())).isRope() {
 		t.Fatal("addValues flattened two long strings instead of joining them")
 	}
 	if got, want := v.Atoms.Get(sum.Str()), strings.Repeat("a", 4*shortTextMax)+strings.Repeat("b", 4*shortTextMax); got != want {

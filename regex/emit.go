@@ -89,6 +89,10 @@ type program struct {
 	names []string
 	// start is the set of code units a match can begin with; see startSet.
 	start startSet
+	// prefix holds a leading exact ASCII literal run of opChar instructions
+	// starting at instruction 0, and prefixIP is the first instruction after it.
+	prefix   string
+	prefixIP int
 	// inputStart marks a pattern whose every match begins with a ^ that is
 	// not multiline, so a match can only begin at the start of the input.
 	inputStart bool
@@ -131,6 +135,22 @@ func emitProgram(root *node, flags parseFlags) *program {
 	if cap(*scratch) <= insnScratchMax {
 		clear(*scratch)
 		insnScratch.Put(scratch)
+	}
+
+	// Extract an exact leading ASCII opChar prefix for fast ASCII search.
+	var pref [64]byte
+	pn := 0
+	for pn < len(e.prog.insns) && pn < len(pref) {
+		in := &e.prog.insns[pn]
+		if in.op != opChar || in.c >= 128 {
+			break
+		}
+		pref[pn] = byte(in.c)
+		pn++
+	}
+	if pn > 0 {
+		e.prog.prefix = string(pref[:pn])
+		e.prog.prefixIP = pn
 	}
 
 	// Drop the names when no group has one.

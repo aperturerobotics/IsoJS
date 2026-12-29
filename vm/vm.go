@@ -1072,6 +1072,40 @@ func (v *Vm) NewArrayCopy(items []Value) Id {
 	return v.newArray(append(v.Heap.literalItems(len(items)), items...))
 }
 
+// NewMatchArray allocates a RegExp match result array with items and own data
+// properties index, input, and groups filled in one slab carve using a cached
+// shared shape. extraProps reserves room for an additional indices property.
+func (v *Vm) NewMatchArray(items []Value, index, input, groups Value, extraProps int) Id {
+	// Allocate the match array and reuse or carve its property storage once.
+	id := v.NewArrayCopy(items)
+	obj := v.Heap.Get(id)
+	need := 3 + extraProps
+	if cap(obj.Props.List) < need {
+		obj.Props.List = v.Heap.literalProps(need)
+	}
+	if groups.Kind == KindObj {
+		v.markContained(groups)
+	}
+
+	// Fill index, input, and groups in place.
+	obj.Props.List = obj.Props.List[:3]
+	props := obj.Props.List
+	props[0] = Prop{Value: index, Key: v.Names.Index, Flags: PropDefault}
+	props[1] = Prop{Value: input, Key: v.Names.Input, Flags: PropDefault}
+	props[2] = Prop{Value: groups, Key: v.Names.Groups, Flags: PropDefault}
+
+	// Attach the shared match array shape, creating it once per heap.
+	shape := v.Heap.matchShape
+	if shape == 0 {
+		shape = v.Heap.addShape(0, 0, v.Names.Index)
+		shape = v.Heap.addShape(shape, 1, v.Names.Input)
+		shape = v.Heap.addShape(shape, 2, v.Names.Groups)
+		v.Heap.matchShape = shape
+	}
+	obj.Props.Shape = shape
+	return id
+}
+
 // NewItems returns n elements of storage for a new array, carved from a
 // shared block when n is small as NewArrayCopy carves its copy. The caller
 // fills every element and passes the list to NewArray once, so a builtin
@@ -1172,22 +1206,52 @@ func (v *Vm) concatParts(parts []Value) (Value, *Value) {
 		return v.concatTexts(texts)
 	}
 
-	// A grown digit buffer leaves the earlier texts in the old one, which
-	// stays live while they reference it.
+	// Gather each part's text while tracking whether every part is pure ASCII.
 	var digits [96]byte
 	num := digits[:0]
+	allASCII := true
+	total := 0
 	for i := range parts {
-		if part := &parts[i]; part.Kind == KindNum {
+		part := &parts[i]
+		switch part.Kind {
+		case KindNum:
 			at := len(num)
 			num = appendJSNumber(num, part.Num)
-			inline[i] = unsafe.String(&num[at], len(num)-at)
-			continue
+			s := unsafe.String(&num[at], len(num)-at)
+			inline[i] = s
+			total += len(s)
+		case KindStr:
+			s, ascii := v.Atoms.textAndASCII(part.Str())
+			if !ascii {
+				allASCII = false
+			}
+			inline[i] = s
+			total += len(s)
+		default:
+			s, errVal := v.toStringText(*part)
+			if errVal != nil {
+				return Value{}, errVal
+			}
+			if allASCII && !IsASCIIString(s) {
+				allASCII = false
+			}
+			inline[i] = s
+			total += len(s)
 		}
-		s, errVal := v.toStringText(parts[i])
-		if errVal != nil {
-			return Value{}, errVal
+	}
+
+	// Join ASCII parts directly without scanning for surrogate marks or measuring UTF-16 units.
+	if allASCII {
+		if total > MaxStringLen {
+			return Value{}, v.stringLengthError()
 		}
-		inline[i] = s
+		if v.Atoms.Len() >= v.caps.strings {
+			v.stringsFull()
+		}
+		if v.HeapMeter != nil {
+			v.chargeHeap(stringBytes + 2*uint64(total))
+		}
+		return StrValue(v.Atoms.ConcatTextsASCII(inline[:len(parts)], total)), nil
 	}
 	return v.concatTexts(inline[:len(parts)])
 }
@@ -1209,7 +1273,7 @@ func (v *Vm) CodeStrVal(s string) Value {
 	}
 	if a, ok := v.Atoms.Interned[s]; ok {
 		if id := v.Atoms.AtomStrs[a]; id >= v.gc.baseStrs {
-			v.Atoms.bufs.At(int(id)).code = true
+			v.Atoms.bufs.At(int(id)).setCode()
 			return StrValue(id)
 		}
 	}
@@ -1217,7 +1281,7 @@ func (v *Vm) CodeStrVal(s string) Value {
 		v.stringsFull()
 	}
 	id := v.Atoms.allocPaired(s)
-	v.Atoms.bufs.At(int(id)).code = true
+	v.Atoms.bufs.At(int(id)).setCode()
 	return StrValue(id)
 }
 
@@ -1281,7 +1345,7 @@ func (v *Vm) SliceVal(id StrID, start, end int) (val Value, ok bool) {
 	ascii := len(text) == len(units)
 	out := v.pairedStr(text)
 	e := v.Atoms.bufs.At(int(out))
-	e.ascii, e.units = ascii, uint32(len(units))+1
+	e.setUnits(uint32(len(units))+1, ascii)
 	if !ascii {
 		v.Atoms.lastUnits = unitsCache{units: units, id: out}
 	}
@@ -1339,6 +1403,25 @@ func (v *Vm) BytesVal(b []byte) Value {
 // second allocation, as strings.Builder.String does.
 func (v *Vm) OwnedBytesVal(b []byte) Value {
 	return v.StringVal(unsafe.String(unsafe.SliceData(b), len(b)))
+}
+
+// OwnedASCIIBytesVal allocates an ASCII string value whose text is b itself,
+// without copying, scanning for surrogate marks, or measuring UTF-16 units.
+// The caller gives up ownership of b.
+func (v *Vm) OwnedASCIIBytesVal(b []byte) Value {
+	if len(b) == 1 && int(b[0]) < len(v.CharVals) {
+		return v.CharVals[b[0]]
+	}
+	if v.Atoms.Len() >= v.caps.strings {
+		v.stringsFull()
+	}
+	v.chargeHeap(stringBytes + 2*uint64(len(b)))
+	return StrValue(v.Atoms.allocASCII(unsafe.String(unsafe.SliceData(b), len(b))))
+}
+
+// TextAndASCII returns string id's text and whether it is known pure ASCII.
+func (v *Vm) TextAndASCII(id StrID) (string, bool) {
+	return v.Atoms.textAndASCII(id)
 }
 
 // NumberStringVal returns x's Number::toString(10) text as a string value,

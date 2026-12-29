@@ -39,7 +39,7 @@ func TestSnapStringsRoundTrip(t *testing.T) {
 		t.Errorf("%d chunks hold the base text, want 2", total)
 	}
 	for _, id := range []StrID{left, rope, pair} {
-		if !st.bufs.At(int(id)).IsRope {
+		if !st.bufs.At(int(id)).isRope() {
 			t.Errorf("saving flattened rope %d", id)
 		}
 	}
@@ -49,8 +49,8 @@ func TestSnapStringsRoundTrip(t *testing.T) {
 	if err := snap.decode(&got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Len() != st.Len() || !got.bufs.At(int(rope)).IsRope {
-		t.Fatalf("decoded %d strings, rope %v", got.Len(), got.bufs.At(int(rope)).IsRope)
+	if got.Len() != st.Len() || !got.bufs.At(int(rope)).isRope() {
+		t.Fatalf("decoded %d strings, rope %v", got.Len(), got.bufs.At(int(rope)).isRope())
 	}
 	for i := range st.Len() {
 		if a, b := st.Get(StrID(i)), got.Get(StrID(i)); a != b {

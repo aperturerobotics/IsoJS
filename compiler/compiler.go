@@ -295,23 +295,24 @@ type protoBundle struct {
 }
 
 type fnState struct {
-	fnScope     int
-	code        []Op
-	pos         []uint32
-	barrier     int
-	nlocals     uint32
-	callees     [][2]uint32
-	sites       [][3]uint32
-	captures    []Capture
-	smallCount  uint8
-	smallStores [12]symStoreEntry
-	stores      map[symID]symStore
-	controls    []controlEntry
-	isAsync     bool
-	isGenerator bool
-	isArrow     bool
-	isCtor      bool
-	isDerived   bool
+	fnScope        int
+	code           []Op
+	pos            []uint32
+	barrier        int
+	nlocals        uint32
+	callees        [][2]uint32
+	sites          [][3]uint32
+	captures       []Capture
+	inlineCaptures [4]Capture
+	smallCount     uint8
+	smallStores    [16]symStoreEntry
+	stores         map[symID]symStore
+	controls       []controlEntry
+	isAsync        bool
+	isGenerator    bool
+	isArrow        bool
+	isCtor         bool
+	isDerived      bool
 	// ntLocal is a derived constructor's local holding its new target, which
 	// super() constructs the parent for.
 	ntLocal uint32
@@ -434,6 +435,13 @@ func newBytecodeCompiler(source string, sem *semanticInfo, atoms *Strings, opt O
 	// Reserve slot 0 in protos for the top-level program prototype so nested
 	// closures receive their final prototype indices without a post-pass shift.
 	protos := make([]*FuncProto, 1, estProtos)
+
+	// Defer map allocation on small modules until the first constant of that kind.
+	var numConsts map[uint64]uint32
+	var strConsts map[string]uint32
+	if estConsts > 0 {
+		strConsts = make(map[string]uint32, estConsts)
+	}
 	return &bytecodeCompiler{
 		Options:   opt,
 		source:    source,
@@ -441,8 +449,8 @@ func newBytecodeCompiler(source string, sem *semanticInfo, atoms *Strings, opt O
 		atoms:     atoms,
 		protos:    protos,
 		consts:    make([]Value, 0, estConsts),
-		numConsts: make(map[uint64]uint32, min(estConsts/4, 4096)),
-		strConsts: make(map[string]uint32, estConsts),
+		numConsts: numConsts,
+		strConsts: strConsts,
 		slabScale: scale,
 	}
 }
@@ -456,12 +464,14 @@ func (c *bytecodeCompiler) acquireFn(fnScope int) *fnState {
 		f.fnScope = fnScope
 		return f
 	}
-	return &fnState{
+	f := &fnState{
 		fnScope: fnScope,
 		code:    make([]Op, 0, 32),
 		pos:     make([]uint32, 0, 32),
 		sites:   make([][3]uint32, 0, 8),
 	}
+	f.captures = f.inlineCaptures[:0]
+	return f
 }
 
 // releaseFn clears transient fields on f and returns it to the freelist.
@@ -484,7 +494,7 @@ func (c *bytecodeCompiler) releaseFn(f *fnState) {
 		f.sites = f.sites[:0]
 	}
 	if cap(f.captures) > 64 {
-		f.captures = nil
+		f.captures = f.inlineCaptures[:0]
 	} else {
 		f.captures = f.captures[:0]
 	}
@@ -593,6 +603,11 @@ func (c *bytecodeCompiler) addNumConst(n float64) uint32 {
 	if idx, ok := c.numConsts[bits]; ok {
 		return idx
 	}
+
+	// Allocate the dedup map on first use and append the constant.
+	if c.numConsts == nil {
+		c.numConsts = make(map[uint64]uint32, 8)
+	}
 	idx := uint32(len(c.consts))
 	c.consts = append(c.consts, NumValue(n))
 	c.numConsts[bits] = idx
@@ -603,6 +618,11 @@ func (c *bytecodeCompiler) addStrConst(s string) uint32 {
 	// Deduplicate string constants in the program's constant pool.
 	if idx, ok := c.strConsts[s]; ok {
 		return idx
+	}
+
+	// Allocate the dedup map on first use and append the constant.
+	if c.strConsts == nil {
+		c.strConsts = make(map[string]uint32, 8)
 	}
 	idx := uint32(len(c.consts))
 	c.consts = append(c.consts, StrValue(s))
@@ -1124,7 +1144,7 @@ func (c *bytecodeCompiler) plainLocalExpr(expr Expr) (symID, uint32, bool) {
 		return 0, 0, false
 	}
 	sid, ok := symID(id.sym-1), id.sym != 0
-	if !ok || c.sem.symbols[sid].hasImportNs || int(c.sem.symbols[sid].fnScope) != c.cur().fnScope {
+	if !ok || c.sem.symbols[sid].importIdx != 0 || int(c.sem.symbols[sid].fnScope) != c.cur().fnScope {
 		return 0, 0, false
 	}
 	st := c.resolveStore(sid)
@@ -1417,8 +1437,8 @@ func (c *bytecodeCompiler) resolveStoreAt(fnIdx int, sid symID) symStore {
 func (c *bytecodeCompiler) emitGetSym(sid symID) {
 	// Emit a folded constant or local/cell/upvalue load (with TDZ check when required).
 	sym := &c.sem.symbols[sid]
-	if sym.hasImportNs {
-		imp := c.sem.esmImports[sid]
+	if sym.importIdx != 0 {
+		imp := c.sem.esmImports[sym.importIdx-1]
 		c.emitGetSym(imp.ns)
 		c.emit(Op{Code: OpGetProp, A: uint32(c.atom(imp.prop))})
 		return
@@ -1482,7 +1502,7 @@ func (c *bytecodeCompiler) thisBinding() (symID, bool) {
 
 func (c *bytecodeCompiler) emitSetSym(sid symID, isInit bool) {
 	// Emit a local/cell/upvalue store, rejecting assignment to const bindings.
-	if !isInit && c.sem.symbols[sid].hasImportNs {
+	if !isInit && c.sem.symbols[sid].importIdx != 0 {
 		c.emit(Op{Code: OpThrowConst, A: uint32(c.atom(c.sem.symbols[sid].name))})
 		return
 	}
@@ -1617,7 +1637,7 @@ func estimateTopOps(body []Stmt, srcLen int, esModule bool) int {
 			}
 		}
 	}
-	return int(min(topBytes/4, 1<<20))
+	return int(min(topBytes/6, 1<<20))
 }
 
 // isIIFEExpr reports whether e is an immediately invoked function expression
@@ -1666,8 +1686,8 @@ func (c *bytecodeCompiler) compileProgram(prog *ProgramAST) *CompileError {
 		if c.sem.hasESMDefault {
 			c.initLexicalSlot(c.sem.esmDefaultSym)
 		}
-		for _, src := range c.sem.esmImportOrder {
-			c.initLexicalSlot(c.sem.esmImportNs[src])
+		for _, entry := range c.sem.esmImportOrder {
+			c.initLexicalSlot(entry.sym)
 		}
 	}
 	c.initHoistedVars(rootScope)
@@ -2255,7 +2275,7 @@ func (c *bytecodeCompiler) initHoistedLexicals(stmts []Stmt) {
 			for _, spec := range s.Specs {
 				if spec.Local.sym != 0 {
 					sid := symID(spec.Local.sym - 1)
-					if c.sem.symbols[sid].hasImportNs {
+					if c.sem.symbols[sid].importIdx != 0 {
 						continue
 					}
 					c.initLexicalSlot(sid)
@@ -2358,8 +2378,8 @@ func (c *bytecodeCompiler) emitESMExportGetters(stmts []Stmt) {
 func (c *bytecodeCompiler) emitExportGetter(exportedName string, sid symID) {
 	// Re-export of a live import binding: forward from its import namespace.
 	sym := &c.sem.symbols[sid]
-	if sym.hasImportNs {
-		imp := c.sem.esmImports[sid]
+	if sym.importIdx != 0 {
+		imp := c.sem.esmImports[sym.importIdx-1]
 		c.emitGetSym(c.sem.esmImportSym)
 		c.emit(Op{Code: OpUndef})
 		c.emitGetSym(c.sem.esmExportsSym)
@@ -2480,7 +2500,14 @@ func (c *bytecodeCompiler) emitESMReexports(stmts []Stmt) {
 // psychoscript does (compiler.rs 1948-1950).
 func (c *bytecodeCompiler) emitImports(stmts []Stmt) *CompileError {
 	if c.ESModule {
-		loaded := make(map[string]bool)
+		// Track loaded import specifiers in a stack array for typical modules.
+		var loadedBuf [16]bool
+		loaded := loadedBuf[:0]
+		if n := len(c.sem.esmImportOrder); n <= len(loadedBuf) {
+			loaded = loadedBuf[:n]
+		} else {
+			loaded = make([]bool, n)
+		}
 		for _, st := range stmts {
 			d, ok := st.(*ImportDecl)
 			if !ok {
@@ -2489,9 +2516,9 @@ func (c *bytecodeCompiler) emitImports(stmts []Stmt) *CompileError {
 			if d.Phase {
 				return unsupportedAt("This form of `import`", d.Sp.Start)
 			}
-			nsSym := c.sem.esmImportNs[d.Source]
-			if !loaded[d.Source] {
-				loaded[d.Source] = true
+			idx, nsSym, ok := c.sem.esmImportNsLookup(d.Source)
+			if ok && !loaded[idx] {
+				loaded[idx] = true
 				c.emitImportCall(d.Sp.Start, d.Source, uint32(ImportSpecNamespace), "")
 				c.emitSetSym(nsSym, true)
 			}

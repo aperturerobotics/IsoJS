@@ -50,6 +50,8 @@ type Heap struct {
 	asyncGenSlab slab[AsyncGenState]
 	// settledSlab is the block allocSettled carves promise resolver flags from.
 	settledSlab slab[bool]
+	// combSlab is the block newCombState carves promise combinator states from.
+	combSlab slab[CombState]
 	// accs holds the accessor halves properties refer to by index. Its
 	// entries are never written, so a clone shares them; between
 	// collections it only grows, and compactAccessors replaces it with the
@@ -78,6 +80,8 @@ type Heap struct {
 	// tag names this heap's shape tree in literal cache entries; zero until
 	// the first entry is filled. See literalTag.
 	tag uint32
+	// matchShape caches the shared shape for RegExp match arrays (index, input, groups).
+	matchShape uint32
 }
 
 // heapTags hands out literal cache tags. Tags start at 1<<31, above every
@@ -197,6 +201,10 @@ func (h *Heap) newClosureData() *ClosureData {
 	return &h.closureSlab.carve(1)[:1][0]
 }
 
+// upvalSlabLen is how many uint32 capture slots one upvalSlab block holds
+// once grown (4 KiB), cutting allocation frequency in closure-heavy loops.
+const upvalSlabLen = 1024
+
 // newUpvals returns a list of n captured cell indexes, carved from a shared
 // block when it is small; the caller fills every entry.
 func (h *Heap) newUpvals(n int) []uint32 {
@@ -204,7 +212,12 @@ func (h *Heap) newUpvals(n int) []uint32 {
 	if n > propSlabLen/4 {
 		return make([]uint32, n)
 	}
-	return h.upvalSlab.carve(n)[:n]
+	return h.upvalSlab.carveFrom(n, upvalSlabLen)[:n]
+}
+
+// newCombState carves a zeroed CombState from the shared combinator slab.
+func (h *Heap) newCombState() *CombState {
+	return &h.combSlab.carve(1)[:1][0]
 }
 
 // growProps returns list with room for n more properties and at least

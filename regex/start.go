@@ -1,5 +1,10 @@
 package regex
 
+import (
+	"math/bits"
+	"strings"
+)
+
 // start.go narrows where an unanchored search tries the program. Like
 // regress's start predicate, it reads the IR for the elements a match can
 // begin with, so the search skips positions whose code unit cannot begin
@@ -12,16 +17,30 @@ package regex
 // narrow, so every position, the end of the input included, may begin a
 // match.
 type startSet struct {
-	ascii    [2]uint64
-	nonASCII bool
-	any      bool
+	ascii      [2]uint64
+	singleByte int16
+	nonASCII   bool
+	any        bool
 }
 
 // newStartSet returns the start set of the pattern root.
 func newStartSet(root *node) startSet {
-	var s startSet
+	s := startSet{singleByte: -1}
 	if s.addFirst(root) {
 		s.any = true
+		return s
+	}
+
+	// Record the exact ASCII byte when only one start byte can match.
+	if !s.nonASCII {
+		c0, c1 := bits.OnesCount64(s.ascii[0]), bits.OnesCount64(s.ascii[1])
+		if c0+c1 == 1 {
+			if c0 == 1 {
+				s.singleByte = int16(bits.TrailingZeros64(s.ascii[0]))
+			} else {
+				s.singleByte = int16(64 + bits.TrailingZeros64(s.ascii[1]))
+			}
+		}
 	}
 	return s
 }
@@ -125,6 +144,26 @@ func (s *startSet) addStrings(n *node) bool {
 // stepping as the matcher does, or -1 when none can before the end of in.
 // The end itself never begins a match unless s.any, which callers check.
 func (s *startSet) next(in *input, pos int) int {
+	// Fast path ASCII subjects using SIMD byte search or direct byte checks.
+	if in.ascii != "" {
+		if s.singleByte >= 0 {
+			if pos >= in.right {
+				return -1
+			}
+			if idx := strings.IndexByte(in.ascii[pos:in.right], byte(s.singleByte)); idx >= 0 {
+				return pos + idx
+			}
+			return -1
+		}
+		for pos < in.right {
+			u := in.ascii[pos]
+			if s.ascii[u>>6]&(1<<(u&63)) != 0 {
+				return pos
+			}
+			pos++
+		}
+		return -1
+	}
 	for pos < in.right {
 		u := in.units[pos]
 		if u < 128 {

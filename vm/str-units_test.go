@@ -43,9 +43,9 @@ func TestStringUnitInfoMatchesDecode(t *testing.T) {
 		}
 	}
 
-	// The cache fills the entry's padding rather than growing it.
-	if size := unsafe.Sizeof(StrEntry{}); size != 40 {
-		t.Fatalf("StrEntry is %d bytes, want 40", size)
+	// StrEntry packs ByteLen and flags into 32 bytes (power of two).
+	if size := unsafe.Sizeof(StrEntry{}); size != 32 {
+		t.Fatalf("StrEntry is %d bytes, want 32", size)
 	}
 }
 
@@ -79,16 +79,16 @@ func TestRopeCarriesUnitInfo(t *testing.T) {
 			if rng.IntN(4) == 0 {
 				v.Atoms.UnitCount(b)
 			}
-			ropeA := v.Atoms.bufs.At(int(a)).IsRope
+			ropeA := v.Atoms.bufs.At(int(a)).isRope()
 			id := v.Atoms.ConcatPair(a, b)
-			if ropeA && !v.Atoms.bufs.At(int(a)).IsRope {
+			if ropeA && !v.Atoms.bufs.At(int(a)).isRope() {
 				t.Fatalf("concatenation flattened its left operand")
 			}
 			ids = append(ids, id)
 		}
 		for _, id := range ids {
 			e := v.Atoms.bufs.At(int(id))
-			carried, ascii, rope := e.units, e.ascii, e.IsRope
+			carried, ascii, rope := e.units(), e.isASCII(), e.isRope()
 			s := v.Atoms.Get(id)
 			want := len(UnitsOf(s))
 			if carried != 0 && (int(carried-1) != want || ascii != (want == len(s))) {

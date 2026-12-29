@@ -90,6 +90,49 @@ func typedAt(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error)
 	return v, nil
 }
 
+// typedSetFast is the FastFn for TypedArray.prototype.set when copying from a
+// same-element integer typed array at an in-range non-negative integer offset.
+//
+//go:noinline
+func typedSetFast(e Elem) vm.FastFn {
+	return func(m *vm.VM, this vm.Value, args []vm.Value, out *vm.Value) bool {
+		// Validate receiver and argument count.
+		if len(args) == 0 || len(args) > 2 {
+			return false
+		}
+		b, ok := AsBytes(m, this)
+		if !ok || (e == ElemU8 && b.Elem != ElemU8) || (e != ElemU8 && b.Elem == ElemArrayBuffer) {
+			return false
+		}
+
+		// Require a same-element typed array source and non-negative integer offset.
+		src, ok := AsTyped(m, args[0])
+		if !ok || src.Elem != b.Elem {
+			return false
+		}
+		off := 0
+		if len(args) == 2 && args[1].Kind != vm.KindUndef {
+			if args[1].Kind != vm.KindNum {
+				return false
+			}
+			o, ok := vm.FastIndex(args[1].Num)
+			if !ok {
+				return false
+			}
+			off = o
+		}
+
+		// Copy source bytes directly once bounds are verified.
+		if src.Len > b.Len-off {
+			return false
+		}
+		size := b.Elem.Size()
+		copy(b.DataMut(m)[off*size:], src.Data(m))
+		*out = vm.Undef()
+		return true
+	}
+}
+
 func typedSet(m *vm.VM, e Elem, this vm.Value, args []vm.Value) (vm.Value, error) {
 	// Copy borrowed arguments before collectSource may invoke JavaScript.
 	srcArg, offArg := vm.Arg(args, 0), vm.Arg(args, 1)

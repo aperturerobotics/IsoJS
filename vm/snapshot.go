@@ -1631,7 +1631,7 @@ func (s *vmSnapshot) validateFlattenBudget(st *Strings) error {
 	chargeRope := func(sid StrID) error {
 		// Skip flat strings and ropes already charged.
 		e := st.bufs.At(int(sid))
-		if !e.IsRope {
+		if !e.isRope() {
 			return nil
 		}
 		w, bit := sid>>6, uint64(1)<<(sid&63)

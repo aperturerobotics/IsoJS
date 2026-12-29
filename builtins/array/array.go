@@ -564,6 +564,54 @@ func joinHint(n int, sep string) int {
 	return min(n*(len(sep)+2), 4096)
 }
 
+// tryJoinPlainStrings joins a dense array whose elements are all strings,
+// null, undefined, or holes in one exact-sized allocation. It preserves
+// BudgetPoint and MaxStringLen checks and reports whether the joined bytes
+// are all ASCII.
+func tryJoinPlainStrings(v *vm.VM, dst []byte, items []vm.Value, sep string) (out []byte, ascii bool, handled bool, err error) {
+	// Verify every element is a string or nullish before mutating or budgeting.
+	n := len(items)
+	for i := range n {
+		if el := items[i]; el.Kind != vm.KindStr && !el.IsNullish() {
+			return dst, false, false, nil
+		}
+	}
+
+	// Measure exact output length while enforcing budget points and MaxStringLen in order.
+	allASCII := vm.IsASCIIString(sep)
+	total := 0
+	for i := range n {
+		if err := v.BudgetPoint(i, 1023); err != nil {
+			return dst, false, true, err
+		}
+		if i > 0 {
+			total += len(sep)
+		}
+		if el := items[i]; el.Kind == vm.KindStr {
+			s, isASCII := v.TextAndASCII(el.Str())
+			if !isASCII {
+				allASCII = false
+			}
+			total += len(s)
+		}
+		if len(dst)+total > vm.MaxStringLen {
+			return dst, false, true, v.ThrowRangeError("Invalid string length")
+		}
+	}
+
+	// Copy every element into one exact-sized buffer.
+	b := slices.Grow(dst, total)
+	for i := range n {
+		if i > 0 {
+			b = append(b, sep...)
+		}
+		if el := items[i]; el.Kind == vm.KindStr {
+			b = append(b, v.Text(el.Str())...)
+		}
+	}
+	return b, allASCII, true, nil
+}
+
 // appendJoin appends the join of array id by sep to dst, inside the joins
 // of up, and returns the extended buffer. Nested arrays append to the same
 // buffer, so a join builds its text in one place.
@@ -579,9 +627,15 @@ func appendJoin(v *vm.VM, dst []byte, id vm.Id, sep string, up *joinFrame) ([]by
 		return dst, err
 	}
 
+	// Use the exact-sized fast path when every element is a string or nullish.
+	items := denseItems(v, id)
+	if b, _, ok, err := tryJoinPlainStrings(v, dst, items, sep); ok {
+		return b, err
+	}
+
 	// Join the elements, reading the items afresh on each step since a conversion
 	// can change the array. Null, undefined and holes join as nothing.
-	n := len(denseItems(v, id))
+	n := len(items)
 	b := slices.Grow(dst, joinHint(n, sep))
 	for i := 0; i < n; i++ {
 		var el vm.Value = vm.UndefVal()
@@ -625,8 +679,25 @@ func appendJoin(v *vm.VM, dst []byte, id vm.Id, sep string, up *joinFrame) ([]by
 // block; a longer one is built in a buffer of its own that becomes the
 // string's text.
 func joinVal(v *vm.VM, id vm.Id, sep string) (vm.Value, error) {
+	// Fast path dense arrays of strings and nullish values with exact sizing.
+	if err := v.Densify(id); err != nil {
+		return vm.UndefVal(), err
+	}
+	items := denseItems(v, id)
+	if joinHint(len(items), sep) > len(joinStack{}) {
+		if b, ascii, ok, err := tryJoinPlainStrings(v, nil, items, sep); ok {
+			if err != nil {
+				return vm.UndefVal(), err
+			}
+			if ascii {
+				return v.OwnedASCIIBytesVal(b), nil
+			}
+			return v.OwnedBytesVal(b), nil
+		}
+	}
+
 	// Choose the buffer by the reserved size.
-	if joinHint(len(denseItems(v, id)), sep) <= len(joinStack{}) {
+	if joinHint(len(items), sep) <= len(joinStack{}) {
 		var stack joinStack
 		b, err := appendJoin(v, stack[:0], id, sep, nil)
 		if err != nil {
@@ -1895,7 +1966,11 @@ func aShiftFast(v *vm.VM, this vm.Value, _ []vm.Value, out *vm.Value) bool {
 		return false
 	}
 	*out = vm.UndefVal()
-	if len(o.Items) > 0 {
+	if len(o.Items) == 1 {
+		*out = undefHole(o.Items[0])
+		o.Items[0] = vm.Value{}
+		o.Items = o.Items[:0]
+	} else if len(o.Items) > 1 {
 		*out = undefHole(o.Items[0])
 		o.Items = o.Items[1:]
 	}

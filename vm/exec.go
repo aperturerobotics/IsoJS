@@ -1153,8 +1153,8 @@ func (v *Vm) runFrames(resumable bool) bool {
 				v.Stack = v.Stack[:n-1]
 				continue
 			}
-			if a.Kind == KindStr && b.Kind == KindStr {
-				if str, ok := v.concatPair(a.Str(), b.Str()); ok {
+			if a.Kind == KindStr {
+				if str, ok := v.addStrFast(a.Str(), b); ok {
 					v.Stack[n-2] = StrValue(str)
 					v.Stack = v.Stack[:n-1]
 					continue
@@ -2571,6 +2571,18 @@ func (v *Vm) addValues(a, b Value) (Value, *Value) {
 	return NumValue(na + nb), nil
 }
 
+// addStrFast handles string + string and string + safe-integer concatenation
+// for runFrames without growing runFrames past the inliner's size limit.
+func (v *Vm) addStrFast(a StrID, b *Value) (StrID, bool) {
+	if b.Kind == KindStr {
+		return v.concatPair(a, b.Str())
+	}
+	if b.Kind == KindNum && isSafeInteger(b.Num) {
+		return v.concatInt(a, b.Num)
+	}
+	return 0, false
+}
+
 // isSafeInteger reports whether x is an integer within MaxSafeInteger, which
 // formats exactly through strconv.AppendInt.
 func isSafeInteger(x float64) bool {
@@ -2591,9 +2603,12 @@ func (v *Vm) concatInt(s StrID, n float64) (StrID, bool) {
 		return 0, false
 	}
 
-	// Copy both parts into one fresh text and take its slot.
+	// Copy both parts into one fresh text, preserving ASCII form when known.
 	out := v.Atoms.shortText(len(text) + len(digits))
 	copy(out[copy(out, text):], digits)
+	if _, ascii := v.Atoms.textAndASCII(s); ascii {
+		return v.ASCIIStr(unsafe.String(&out[0], len(out))), true
+	}
 	return v.pairedStr(unsafe.String(&out[0], len(out))), true
 }
 
@@ -2952,7 +2967,21 @@ func (v *Vm) execFusedOp(f *Frame, op *Op, resumable bool) execStatus {
 		a := v.pop()
 		return v.execArithOp(op.Arith, a, v.Consts[op.A])
 	case OpConstArithLocal:
-		return v.execArithOp(op.Arith, v.Consts[op.A], v.Stack[base+int(op.B)])
+		a, b := v.Consts[op.A], v.Stack[base+int(op.B)]
+		if op.Arith == ArithAdd && a.Kind == KindStr {
+			if b.Kind == KindNum && isSafeInteger(b.Num) {
+				if str, ok := v.concatInt(a.Str(), b.Num); ok {
+					v.push(StrValue(str))
+					return execContinue
+				}
+			} else if b.Kind == KindStr {
+				if str, ok := v.concatPair(a.Str(), b.Str()); ok {
+					v.push(StrValue(str))
+					return execContinue
+				}
+			}
+		}
+		return v.execArithOp(op.Arith, a, b)
 	case OpArithLocalR:
 		a := v.pop()
 		b := v.Stack[base+int(op.A)]
@@ -5059,12 +5088,15 @@ func (v *Vm) returnOp(val Value) execStatus {
 func (v *Vm) makeClosure(f *Frame, idx uint32) Value {
 	// Capture each upvalue from the enclosing frame's locals or its own upvalues.
 	proto := v.Protos[idx]
-	upvals := v.Heap.newUpvals(len(proto.Captures))
-	for i, cap := range proto.Captures {
-		if cap.Local {
-			upvals[i] = v.Stack[f.Base+2+int(cap.Index)].ref
-		} else {
-			upvals[i] = f.Upvals[cap.Index]
+	var upvals []uint32
+	if len(proto.Captures) > 0 {
+		upvals = v.Heap.newUpvals(len(proto.Captures))
+		for i, cap := range proto.Captures {
+			if cap.Local {
+				upvals[i] = v.Stack[f.Base+2+int(cap.Index)].ref
+			} else {
+				upvals[i] = f.Upvals[cap.Index]
+			}
 		}
 	}
 

@@ -169,7 +169,7 @@ func setupEncoding(m *vm.VM) {
 	encProto := m.Alloc(vm.Obj{Proto: m.Realm.ObjectProto, Kind: vm.ObjPlain})
 	m.Realm.EncoderProto = encProto
 	m.DefineHidden(encProto, m.Atoms.Intern("encoding"), m.StaticStr("utf-8"))
-	m.BorrowArgs(m.Method(encProto, "encode", 0, textEncoderEncode))
+	m.SetFast(m.BorrowArgs(m.Method(encProto, "encode", 0, textEncoderEncode)), textEncoderEncodeFast)
 	m.BorrowArgs(m.Method(encProto, "encodeInto", 2, textEncoderEncodeInto))
 	m.BorrowArgs(m.Ctor("TextEncoder", 0, textEncoderCtor(encProto), encProto, vm.Undef()))
 
@@ -179,7 +179,7 @@ func setupEncoding(m *vm.VM) {
 	decoderGetter(m, "encoding", func(d *vm.DecoderData) vm.Value { return m.StaticStr(d.Encoding) })
 	decoderGetter(m, "fatal", func(d *vm.DecoderData) vm.Value { return vm.BoolVal(d.Fatal) })
 	decoderGetter(m, "ignoreBOM", func(d *vm.DecoderData) vm.Value { return vm.BoolVal(d.IgnoreBOM) })
-	m.BorrowArgs(m.Method(decProto, "decode", 0, textDecoderDecode))
+	m.SetFast(m.BorrowArgs(m.Method(decProto, "decode", 0, textDecoderDecode)), textDecoderDecodeFast)
 	m.BorrowArgs(m.Ctor("TextDecoder", 0, textDecoderCtor, decProto, vm.Undef()))
 }
 
@@ -238,6 +238,23 @@ func textEncoderCtor(proto vm.ID) vm.HostFn {
 		}
 		return vm.ObjVal(m.Alloc(vm.Obj{Proto: proto, Kind: vm.ObjPlain})), nil
 	}
+}
+
+// textEncoderEncodeFast is the FastFn for TextEncoder.prototype.encode on a
+// single pure-ASCII string argument.
+func textEncoderEncodeFast(m *vm.VM, _ vm.Value, args []vm.Value, out *vm.Value) bool {
+	// Copy a single pure-ASCII string argument straight into a slab-carved Uint8Array.
+	if len(args) != 1 || args[0].Kind != vm.KindStr {
+		return false
+	}
+	text, ok := m.Atoms.ASCIIText(args[0].Str())
+	if !ok {
+		return false
+	}
+	buf := m.AllocBytes(len(text))
+	copy(buf, text)
+	*out = NewBytes(m, buf, false)
+	return true
 }
 
 func textEncoderEncode(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
@@ -386,6 +403,36 @@ func (r *optionReads) result(m *vm.VM, v vm.Value) (vm.Value, error) {
 		return vm.Undef(), m.UnreachableAccessor(r.fault)
 	}
 	return v, nil
+}
+
+// textDecoderDecodeFast is the FastFn for TextDecoder.prototype.decode on a
+// single pure-ASCII buffer or view with no options and no queued bytes.
+func textDecoderDecodeFast(m *vm.VM, this vm.Value, args []vm.Value, out *vm.Value) bool {
+	// Validate the decoder receiver and single-argument call shape.
+	if len(args) != 1 || this.Kind != vm.KindObj {
+		return false
+	}
+	o := m.Obj(this.Obj())
+	if o == nil || o.Kind != vm.ObjDecoder {
+		return false
+	}
+	d := o.Decoder()
+	if d == nil || len(d.Queued) != 0 {
+		return false
+	}
+
+	// Decode pure-ASCII byte slices directly without a Go string intermediate.
+	b, ok := AsBytes(m, args[0])
+	if !ok {
+		return false
+	}
+	chunk := b.Data(m)
+	if !bytesAllASCII(chunk) {
+		return false
+	}
+	d.Seen = false
+	*out = m.StrValASCIIBytes(chunk)
+	return true
 }
 
 func textDecoderDecode(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {

@@ -11,7 +11,9 @@ import (
 
 // parser converts a token stream from lexer into a ProgramAST.
 type parser struct {
-	lex        *lexer
+	lex *lexer
+	// lexVal stores the parser's lexer inline to avoid a separate heap allocation.
+	lexVal     lexer
 	cur        token
 	typescript bool
 	syncModule bool
@@ -149,14 +151,19 @@ type parserState struct {
 }
 
 func newParser(src string, typescript, syncModule, esm bool) *parser {
-	// Initialize lexer and prime the lookahead token.
+	// Initialize the inline lexer and pre-size statement scratch for small files.
 	p := &parser{
-		lex:        newLexer(src),
-		typescript: typescript,
-		syncModule: syncModule,
-		esm:        esm,
-		labelFunc:  true,
+		typescript:  typescript,
+		syncModule:  syncModule,
+		esm:         esm,
+		labelFunc:   true,
+		stmtScratch: nil,
 	}
+	if len(src) >= 256 {
+		p.stmtScratch = make([]Stmt, 0, min(max(16, len(src)/128), 256))
+	}
+	p.lexVal.init(src)
+	p.lex = &p.lexVal
 	p.arena.init(len(src))
 	p.next()
 	return p
@@ -3519,6 +3526,21 @@ func assignOpText(k tokenKind) (string, bool) {
 }
 
 func (p *parser) tryParseArrow(allowIn bool) *ArrowExpr {
+	// Reject tokens that cannot begin an arrow before saving parser state or lexing ahead.
+	switch p.cur.kind {
+	case tokIdent:
+		if !p.cur.escaped && p.cur.text != "async" && !p.lex.mayFollowArrow() {
+			return nil
+		}
+	case tokLParen:
+	case tokLT:
+		if !p.typescript {
+			return nil
+		}
+	default:
+		return nil
+	}
+
 	// Speculatively parse single-ident, parenthesized, or async arrow function headers.
 	st := p.save()
 	start := p.cur.start

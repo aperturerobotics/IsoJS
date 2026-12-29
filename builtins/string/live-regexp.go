@@ -498,22 +498,18 @@ func liveMatchArray(v *jsvm.Vm, r *liveRegExp, sub *subject, m *Match) jsvm.Valu
 	for _, g := range m.Groups {
 		items = append(items, liveGroup(v, sub, g))
 	}
-	arr := v.NewArrayCopy(items)
-	indices := r.has('d')
 
-	// Define the index, input and groups properties at once, returning early
-	// unless the d flag asks for indices; the array is new, so none of the keys
-	// is there yet. The d flag's indices take a fourth slot, reserved first.
-	if indices {
-		v.ReserveProps(arr, 4)
-	}
+	// Allocate the match array with index, input, and groups in one slab carve.
+	indices := r.has('d')
 	named := jsvm.UndefVal()
 	if len(m.NamedOrder) > 0 {
 		named = liveNamedGroups(v, r, m, items)
 	}
-	keys := [...]jsvm.Atom{v.Names.Index, v.Names.Input, v.Names.Groups}
-	vals := [...]jsvm.Value{jsvm.NumVal(float64(m.Start())), sub.inputVal(v), named}
-	v.DefineNewProps(arr, keys[:], vals[:])
+	extra := 0
+	if indices {
+		extra = 1
+	}
+	arr := v.NewMatchArray(items, jsvm.NumVal(float64(m.Start())), sub.inputVal(v), named, extra)
 	if !indices {
 		return jsvm.ObjVal(arr)
 	}

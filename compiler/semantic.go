@@ -62,9 +62,9 @@ type symbol struct {
 	// isImport marks an import binding, which a later let, const, var or
 	// class declaration of the name shares, as in psychoscript.
 	isImport bool
-	// hasImportNs reports that this ES module import binding reads a live
-	// property from its module namespace recorded in semanticInfo.esmImports.
-	hasImportNs bool
+	// importIdx is one plus the index in semanticInfo.esmImports when this ES
+	// module import binding reads a live property from its module namespace.
+	importIdx uint32
 	// simpleCatch marks a catch parameter that is a plain name, which a var
 	// in the catch body may share.
 	simpleCatch bool
@@ -319,15 +319,40 @@ type semanticInfo struct {
 	// in an arrow function inside it, to the binding that holds it.
 	targetSym map[int]symID
 	// ES module synthetic root symbols (set when ProgramAST.ESM is true).
-	esmExportsSym  symID
-	esmImportSym   symID
-	esmMetaSym     symID
-	esmDefaultSym  symID
-	hasESMDefault  bool
-	esmImportNs    map[string]symID
-	esmImportOrder []string
-	esmImports     map[symID]esmImportBinding
-	err            *CompileError
+	esmExportsSym   symID
+	esmImportSym    symID
+	esmMetaSym      symID
+	esmDefaultSym   symID
+	hasESMDefault   bool
+	esmImportNsMap  map[string]uint32
+	esmImportOrder  []esmImportNsEntry
+	esmImportInline [4]esmImportNsEntry
+	esmImports      []esmImportBinding
+	err             *CompileError
+}
+
+// esmImportNsEntry pairs an ES module import specifier with its hidden namespace symbol.
+type esmImportNsEntry struct {
+	// source is the raw import specifier text.
+	source string
+	// sym is the hidden root symbol holding the module namespace object.
+	sym symID
+}
+
+// esmImportNsLookup returns the entry index and namespace symbol for source.
+func (s *semanticInfo) esmImportNsLookup(source string) (int, symID, bool) {
+	if s.esmImportNsMap != nil {
+		if idx, ok := s.esmImportNsMap[source]; ok {
+			return int(idx), s.esmImportOrder[idx].sym, true
+		}
+		return -1, 0, false
+	}
+	for i := range s.esmImportOrder {
+		if s.esmImportOrder[i].source == source {
+			return i, s.esmImportOrder[i].sym, true
+		}
+	}
+	return -1, 0, false
 }
 
 // hoistedVarsOf returns the hoisted var and function symbols for fnScope.
@@ -470,7 +495,7 @@ func analyzeProgram(prog *ProgramAST, opt Options, cancel *cancelCheck) (*semant
 	rootID := a.pushScope(-1, true)
 	prog.scopeID = int32(rootID) + 1
 	if prog.ESM {
-		a.info.esmImportNs = make(map[string]symID)
+		a.info.esmImportOrder = a.info.esmImportInline[:0]
 		a.info.esmExportsSym = a.declareHidden(rootID, "%exports", VarKindLet, true, true, false)
 		a.info.esmImportSym = a.declareHidden(rootID, "%import", VarKindLet, true, true, false)
 		a.info.esmMetaSym = a.declareHidden(rootID, "%meta", VarKindLet, true, true, false)
@@ -639,13 +664,24 @@ func (a *analyzer) markPatternCaptured(pat Pattern) {
 // ensureESMImportNs allocates a hidden captured namespace symbol for an ES
 // module import source if not already created.
 func (a *analyzer) ensureESMImportNs(scopeID int, source string) symID {
-	// Reuse the existing import namespace symbol or declare a new hidden one.
-	if sid, ok := a.info.esmImportNs[source]; ok {
+	// Reuse the existing import namespace symbol when already recorded.
+	if _, sid, ok := a.info.esmImportNsLookup(source); ok {
 		return sid
 	}
+
+	// Declare a new hidden namespace symbol and promote to a map past inline size.
 	sid := a.declareHidden(scopeID, "%imp", VarKindLet, false, true, false)
-	a.info.esmImportNs[source] = sid
-	a.info.esmImportOrder = append(a.info.esmImportOrder, source)
+	idx := uint32(len(a.info.esmImportOrder))
+	a.info.esmImportOrder = append(a.info.esmImportOrder, esmImportNsEntry{source: source, sym: sid})
+	if a.info.esmImportNsMap != nil {
+		a.info.esmImportNsMap[source] = idx
+	} else if len(a.info.esmImportOrder) > len(a.info.esmImportInline) {
+		m := make(map[string]uint32, len(a.info.esmImportOrder)*2)
+		for i, entry := range a.info.esmImportOrder {
+			m[entry.source] = uint32(i)
+		}
+		a.info.esmImportNsMap = m
+	}
 	return sid
 }
 
@@ -1406,17 +1442,11 @@ func (a *analyzer) hoistLexical(stmts []Stmt, scopeID int, keepCheck bool) {
 					sym.kind = VarKindConst
 					switch spec.Kind {
 					case ImportSpecNamed:
-						sym.hasImportNs = true
-						if a.info.esmImports == nil {
-							a.info.esmImports = make(map[symID]esmImportBinding)
-						}
-						a.info.esmImports[sid] = esmImportBinding{ns: nsSym, prop: spec.Imported}
+						a.info.esmImports = append(a.info.esmImports, esmImportBinding{ns: nsSym, prop: spec.Imported})
+						sym.importIdx = uint32(len(a.info.esmImports))
 					case ImportSpecDefault:
-						sym.hasImportNs = true
-						if a.info.esmImports == nil {
-							a.info.esmImports = make(map[symID]esmImportBinding)
-						}
-						a.info.esmImports[sid] = esmImportBinding{ns: nsSym, prop: "default"}
+						a.info.esmImports = append(a.info.esmImports, esmImportBinding{ns: nsSym, prop: "default"})
+						sym.importIdx = uint32(len(a.info.esmImports))
 					}
 				}
 			}
