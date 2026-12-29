@@ -37,10 +37,8 @@ type parser struct {
 	snapshot jsvm.Value
 	// stacks is borrowed from parseStacks for the parse.
 	*stacks
-	// keys remembers, for the first keyCacheLen member positions, the key
-	// text last seen at that position and its atom. Records of one shape
-	// repeat their keys position by position, so a hit compares a few bytes
-	// instead of hashing the key into the atom table.
+	// keys caches recently seen member keys by a tiny direct-mapped hash so
+	// trees with multiple alternating shapes still hit without map lookups.
 	keys [keyCacheLen]cachedKey
 }
 
@@ -82,8 +80,8 @@ func (st *stacks) release() {
 	parseStacks.Put(st)
 }
 
-// keyCacheLen is the number of member positions parser.keys covers.
-const keyCacheLen = 16
+// keyCacheLen is the size of parser.keys, a power of two.
+const keyCacheLen = 64
 
 // cachedKey is a key text and the atom it interned to. A zero entry, whose
 // set is false, matches nothing, not even the empty key.
@@ -296,14 +294,16 @@ func (p *parser) record(mark int) jsvm.Id {
 	return id
 }
 
-// intern returns the atom for key, the member at position pos of its object,
-// from p.keys when the same text was last seen at that position.
-func (p *parser) intern(key string, pos int) jsvm.Atom {
-	// Positions past the cache go to the table.
-	if pos >= keyCacheLen {
-		return p.atom(key)
+// intern returns the atom for key from p.keys when cached, hashing short key
+// bytes into a direct-mapped cache so heterogeneous object shapes still hit.
+func (p *parser) intern(key string, _ int) jsvm.Atom {
+	// Hash the key into the direct-mapped cache before querying the atom table.
+	n := len(key)
+	h := 0
+	if n > 0 {
+		h = (n*31 + int(key[0])*7 + int(key[n-1])*13 + int(key[n>>1])) & (keyCacheLen - 1)
 	}
-	e := &p.keys[pos]
+	e := &p.keys[h]
 	if e.set && e.text == key {
 		return e.atom
 	}

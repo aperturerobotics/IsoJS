@@ -17,6 +17,31 @@ type PropTable struct {
 	// it; only Heap.uniqueShape and Heap.addShape, through the Vm, name a
 	// sequence again. A changed value or flag keeps the sequence and Shape.
 	Shape uint32
+	// shared reports whether List and index are shared read-only with a
+	// cloned template and must be copied before any mutation.
+	shared bool
+}
+
+// unshare detaches List and index from a shared template before mutating them.
+//
+//go:noinline
+func (pt *PropTable) unshare() {
+	if !pt.shared {
+		return
+	}
+	if len(pt.List) > 0 {
+		cp := make([]Prop, len(pt.List))
+		copy(cp, pt.List)
+		pt.List = cp
+	} else {
+		pt.List = nil
+	}
+	if x := pt.index; x != nil {
+		slots := make([]int32, len(x.slots))
+		copy(slots, x.slots)
+		pt.index = &propIndex{slots: slots, base: x.base}
+	}
+	pt.shared = false
 }
 
 // propIndex is an open addressing hash of a PropTable's List.
@@ -79,6 +104,9 @@ func (pt *PropTable) Find(key Atom) int {
 
 // Set updates an existing property or inserts a new one with the given flags.
 func (pt *PropTable) Set(key Atom, val Value, flags PropFlags) {
+	if pt.shared {
+		pt.unshare()
+	}
 	if p, ok := pt.Get(key); ok {
 		p.Value = val
 		return
@@ -97,6 +125,11 @@ const propIndexMin = 8
 // only the length and the other fields hold no pointers. acc is cleared only
 // when a slot past the length still holds one from a removed property.
 func (pt *PropTable) PushNew(key Atom, val Value, flags PropFlags) {
+	// Detach from any shared template storage before mutating.
+	if pt.shared {
+		pt.unshare()
+	}
+
 	// Extend the list in place, growing it only when full.
 	pt.Shape = 0
 	n := len(pt.List)
@@ -172,6 +205,9 @@ func (pt *PropTable) Delete(key Atom) bool {
 	}
 	if pt.List[idx].Flags&PropConfigurable == 0 {
 		return false
+	}
+	if pt.shared {
+		pt.unshare()
 	}
 	pt.Shape = 0
 	if pt.index == nil {

@@ -20,7 +20,9 @@ func setupMap(m *vm.VM) {
 	mp := m.Realm.MapProto
 	ctor := m.Ctor("Map", 0, mapCtor, mp, vm.Undef())
 	m.BorrowArgs(m.Method(ctor.Obj(), "groupBy", 2, mapGroupBy))
-	m.DefineGetter(mp, m.Atoms.Intern("size"), m.NativeFunction("get size", 0, mapSize(false), vm.Undef()))
+	sz := m.NativeFunction("get size", 0, mapSize(false), vm.Undef())
+	m.SetFast(sz, mapSizeFast(false))
+	m.DefineGetter(mp, m.Atoms.Intern("size"), sz)
 
 	// Bind Map.prototype methods and Symbol.iterator alias to entries.
 	m.SetFast(m.BorrowArgs(m.Method(mp, "get", 1, mapGet)), mapGetFast)
@@ -43,7 +45,9 @@ func setupSet(m *vm.VM) {
 	// Register Set constructor, size getter, and prototype methods.
 	sp := m.Realm.SetProto
 	m.Ctor("Set", 0, setCtor, sp, vm.Undef())
-	m.DefineGetter(sp, m.Atoms.Intern("size"), m.NativeFunction("get size", 0, mapSize(true), vm.Undef()))
+	sz := m.NativeFunction("get size", 0, mapSize(true), vm.Undef())
+	m.SetFast(sz, mapSizeFast(true))
+	m.DefineGetter(sp, m.Atoms.Intern("size"), sz)
 
 	// Bind Set.prototype methods; keys and Symbol.iterator alias values.
 	m.SetFast(m.BorrowArgs(m.Method(sp, "has", 1, mapHas(true))), mapHasFast(true))
@@ -294,6 +298,29 @@ func setCtor(m *vm.VM, this vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error
 		return vm.Undef(), err
 	}
 	return vm.ObjVal(id), nil
+}
+
+// mapSizeFast reads Map.prototype.size or Set.prototype.size directly when
+// this is a matching Map or Set object.
+//
+//go:noinline
+func mapSizeFast(isSet bool) vm.FastFn {
+	want := vm.ObjMap
+	if isSet {
+		want = vm.ObjSet
+	}
+	return func(m *vm.VM, this vm.Value, _ []vm.Value, out *vm.Value) bool {
+		// Read the live entry count directly when this matches the expected kind.
+		if this.Kind != vm.KindObj {
+			return false
+		}
+		o := m.Heap.Get(this.Obj())
+		if o.Kind != want {
+			return false
+		}
+		*out = vm.NumVal(float64(o.Table().Len()))
+		return true
+	}
 }
 
 //go:noinline

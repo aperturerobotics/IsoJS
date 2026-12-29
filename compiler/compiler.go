@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Options selects the kind of source CompileWith compiles and the language it
@@ -134,8 +135,9 @@ func compile(source string, atoms *Strings, opt Options, cancel *cancelCheck) (*
 		atoms = NewStrings()
 	}
 
-	// Parse source into AST.
-	p := newParser(source, typescript, syncModule, opt.ESModule)
+	// Parse source into AST using a pooled parser released after codegen.
+	p := newParserPooled(source, typescript, syncModule, opt.ESModule)
+	defer releaseParser(p)
 	p.cancel = cancel
 	ast, err := p.parseProgram()
 	if err != nil {
@@ -185,10 +187,8 @@ func compile(source string, atoms *Strings, opt Options, cancel *cancelCheck) (*
 		return nil, p.flowError(p.awaitBindingFirst(parseErr))
 	}
 
-	// Retain only the parser's recorded semantic error and release the parser
-	// state (lexer, arrow trial cache, private scopes, arena tails) early.
+	// Retain only the parser's recorded semantic error for ordering with later passes.
 	parserSemErr, parserSemKey := p.semanticErr, p.semanticKey
-	p = nil
 	semanticFirst := func(err *CompileError) *CompileError {
 		if parserSemErr != nil && (err.Offset == nil || parserSemKey < *err.Offset) {
 			return parserSemErr
@@ -201,7 +201,8 @@ func compile(source string, atoms *Strings, opt Options, cancel *cancelCheck) (*
 
 	// Run semantic scope, capture, and constant-folding analysis.
 	// A repeated private name comes after the parser's semantic errors too.
-	sem, err := analyzeProgram(ast, opt, cancel)
+	a, sem, err := analyzeProgramPooled(ast, opt, cancel)
+	defer releaseAnalyzer(a)
 	if err != nil && err == ast.PrivateDup && parserSemErr != nil {
 		return nil, parserSemErr
 	}
@@ -211,6 +212,7 @@ func compile(source string, atoms *Strings, opt Options, cancel *cancelCheck) (*
 
 	// Emit bytecode for the program and all nested prototypes.
 	c := newBytecodeCompiler(source, sem, atoms, opt)
+	defer c.releasePooledFns()
 	c.cancel = cancel
 
 	// The compiler finds the jumps with no target, which oxc's semantic
@@ -301,7 +303,9 @@ type fnState struct {
 	barrier        int
 	nlocals        uint32
 	callees        [][2]uint32
+	inlineCallees  [8][2]uint32
 	sites          [][3]uint32
+	inlineSites    [8][3]uint32
 	captures       []Capture
 	inlineCaptures [4]Capture
 	smallCount     uint8
@@ -389,8 +393,10 @@ type bytecodeCompiler struct {
 	// defaultCtor is the synthetic body of the default constructor being
 	// compiled, which has no scope of its own.
 	defaultCtor Node
-	fns         []*fnState
-	freeFns     []*fnState
+	fns           []*fnState
+	inlineFns     [4]*fnState
+	freeFns       []*fnState
+	inlineFreeFns [4]*fnState
 	err         *CompileError
 	// lastHome reports whether the function finishProto registered last
 	// reads its home object, so an object literal's accessor or computed
@@ -442,7 +448,7 @@ func newBytecodeCompiler(source string, sem *semanticInfo, atoms *Strings, opt O
 	if estConsts > 0 {
 		strConsts = make(map[string]uint32, estConsts)
 	}
-	return &bytecodeCompiler{
+	c := &bytecodeCompiler{
 		Options:   opt,
 		source:    source,
 		sem:       sem,
@@ -453,10 +459,39 @@ func newBytecodeCompiler(source string, sem *semanticInfo, atoms *Strings, opt O
 		strConsts: strConsts,
 		slabScale: scale,
 	}
+	c.fns = c.inlineFns[:0]
+	c.freeFns = c.inlineFreeFns[:0]
+	return c
 }
 
-// acquireFn pops a recycled fnState from the freelist or allocates a fresh one.
+// fnStatePool recycles fnState scratch buffers across small module compiles.
+var fnStatePool = sync.Pool{New: func() any {
+	// Initialize a fresh scratch frame with inline backing slices.
+	f := &fnState{
+		code: make([]Op, 0, 32),
+		pos:  make([]uint32, 0, 32),
+	}
+	f.callees = f.inlineCallees[:0]
+	f.sites = f.inlineSites[:0]
+	f.captures = f.inlineCaptures[:0]
+	return f
+}}
+
+// releasePooledFns returns retained fnState scratch frames on c to fnStatePool.
+func (c *bytecodeCompiler) releasePooledFns() {
+	// Return every cached scratch frame to the pool and clear references.
+	for i, f := range c.freeFns {
+		c.freeFns[i] = nil
+		if f != nil {
+			fnStatePool.Put(f)
+		}
+	}
+	c.freeFns = c.freeFns[:0]
+}
+
+// acquireFn pops a recycled fnState from the freelist or pool.
 func (c *bytecodeCompiler) acquireFn(fnScope int) *fnState {
+	// Reuse a local freelist frame before drawing from the shared pool.
 	if n := len(c.freeFns); n > 0 {
 		f := c.freeFns[n-1]
 		c.freeFns[n-1] = nil
@@ -464,13 +499,8 @@ func (c *bytecodeCompiler) acquireFn(fnScope int) *fnState {
 		f.fnScope = fnScope
 		return f
 	}
-	f := &fnState{
-		fnScope: fnScope,
-		code:    make([]Op, 0, 32),
-		pos:     make([]uint32, 0, 32),
-		sites:   make([][3]uint32, 0, 8),
-	}
-	f.captures = f.inlineCaptures[:0]
+	f := fnStatePool.Get().(*fnState)
+	f.fnScope = fnScope
 	return f
 }
 
@@ -484,12 +514,12 @@ func (c *bytecodeCompiler) releaseFn(f *fnState) {
 		f.code, f.pos = f.code[:0], f.pos[:0]
 	}
 	if cap(f.callees) > 256 {
-		f.callees = nil
+		f.callees = f.inlineCallees[:0]
 	} else {
 		f.callees = f.callees[:0]
 	}
 	if cap(f.sites) > 256 {
-		f.sites = nil
+		f.sites = f.inlineSites[:0]
 	} else {
 		f.sites = f.sites[:0]
 	}
@@ -4518,9 +4548,9 @@ func (c *bytecodeCompiler) compileTaggedTemplate(t *TaggedTemplateExpr) *Compile
 	// Register TemplateSite in Program.Templates and invoke tag(templateObj, ...exprs).
 	siteIdx := uint32(len(c.templates))
 	c.templates = append(c.templates, TemplateSite{
-		Cooked:      t.Quasi.Quasis,
-		CookedValid: t.Quasi.QuasisValid,
-		Raw:         t.Quasi.RawQuasis,
+		Cooked:      append([]string(nil), t.Quasi.Quasis...),
+		CookedValid: append([]bool(nil), t.Quasi.QuasisValid...),
+		Raw:         append([]string(nil), t.Quasi.RawQuasis...),
 	})
 	if err := c.emitTagCallee(t.Tag); err != nil {
 		return err

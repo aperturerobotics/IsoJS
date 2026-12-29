@@ -113,7 +113,8 @@ func (h *Heap) compactAccessors() {
 	remap := make([]uint32, len(h.accs))
 	var accs []accessor
 	for i := range n {
-		list := h.objs.At(i).Props.List
+		o := h.objs.At(i)
+		list := o.Props.List
 		for j := range list {
 			p := &list[j]
 			if p.acc == 0 {
@@ -125,7 +126,11 @@ func (h *Heap) compactAccessors() {
 				to = uint32(len(accs))
 				remap[p.acc-1] = to
 			}
-			p.acc = to
+			if p.acc != to {
+				h.ownProps(o)
+				list = o.Props.List
+				list[j].acc = to
+			}
 		}
 	}
 	h.accs, h.accsKept = accs, len(accs)

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"unicode/utf16"
 	"unicode/utf8"
 	"unsafe"
@@ -165,6 +166,15 @@ type Strings struct {
 	AtomStrs []StrID
 	// Interned maps interned text to its atom, leaving out the symbol atoms.
 	Interned map[string]Atom
+	// baseInterned is a read-only intern map shared with a cloned template,
+	// checked on lookup so Clone skips copying the built-in atom map.
+	baseInterned map[string]Atom
+	// sealedChunks counts leading full bufs chunks whose entries are flat,
+	// measured, marked code, and below baseStrs, so Clone shares them read-only.
+	sealedChunks int
+	// cloned is nonzero once Clone has shared Interned as another VM's
+	// baseInterned, telling Intern to detach before mutating this table.
+	cloned uint32
 	// textBlock is the byte block short concatenations carve their text
 	// from; see shortText.
 	textBlock []byte
@@ -415,17 +425,90 @@ func (st *Strings) KeyForSymbol(a Atom) (string, bool) {
 	return k, ok
 }
 
+// lookupInterned checks the mutable intern map and any shared template base.
+func (st *Strings) lookupInterned(s string) (Atom, bool) {
+	if a, ok := st.Interned[s]; ok {
+		return a, true
+	}
+	if st.baseInterned != nil {
+		a, ok := st.baseInterned[s]
+		return a, ok
+	}
+	return 0, false
+}
+
+// detachClonedInterned isolates st.Interned before writing when a clone shares it.
+func (st *Strings) detachClonedInterned() {
+	if st.baseInterned == nil {
+		st.baseInterned = st.Interned
+		st.Interned = make(map[string]Atom)
+	} else {
+		cp := make(map[string]Atom, len(st.Interned)+1)
+		for k, v := range st.Interned {
+			cp[k] = v
+		}
+		st.Interned = cp
+	}
+	atomic.StoreUint32(&st.cloned, 0)
+}
+
+// sealBuiltins measures and marks all leading full chunks below baseStrs as
+// immutable code strings so Clone can share those chunks read-only.
+func (st *Strings) sealBuiltins() {
+	// Seal leading full flat chunks so Clone shares them read-only.
+	if st.holes != 0 || st.sealedChunks > 0 {
+		return
+	}
+	full := st.bufs.Len() >> chunkBits
+	if full == 0 {
+		return
+	}
+	for ci := range full {
+		ch := st.bufs.chunks[ci]
+		for j := range chunkLen {
+			e := &ch[j]
+			if e.isRope() {
+				st.sealedChunks = ci
+				return
+			}
+			measured(e)
+			if !e.isCode() {
+				e.setCode()
+			}
+		}
+	}
+	st.sealedChunks = full
+}
+
+// unshareSealedChunks copies any shared read-only chunks before destructive
+// debug ruin overwrites string slots in place.
+func (st *Strings) unshareSealedChunks() {
+	// Copy shared read-only chunks into private storage before ruin writes.
+	if st.sealedChunks == 0 {
+		return
+	}
+	n := min(st.sealedChunks, len(st.bufs.chunks))
+	block := make([][chunkLen]StrEntry, n)
+	for i := range n {
+		block[i] = *st.bufs.chunks[i]
+		st.bufs.chunks[i] = &block[i]
+	}
+	st.sealedChunks = 0
+}
+
 // Intern returns the Atom for s, allocating a new string entry if needed.
 func (st *Strings) Intern(s string) Atom {
 	// Join marked surrogate halves so equal text has one spelling.
 	s = pairMarks(s)
 
 	// Return the existing atom if this string was already interned.
-	if st.Interned == nil {
-		st.Interned = make(map[string]Atom)
-	}
-	if a, ok := st.Interned[s]; ok {
+	if a, ok := st.lookupInterned(s); ok {
 		return a
+	}
+	if atomic.LoadUint32(&st.cloned) != 0 {
+		st.detachClonedInterned()
+	} else if st.Interned == nil {
+		st.Interned = make(map[string]Atom)
 	}
 	sid := st.pushLeaf(s, false, 0)
 	a := Atom(len(st.AtomStrs))
@@ -470,15 +553,16 @@ func (st *Strings) AtomIndex(a Atom) (int, bool) {
 // heap measure counts nothing for.
 func (st *Strings) InternCode(s string) Atom {
 	a := st.Intern(s)
-	st.bufs.At(int(st.AtomStrs[a])).setCode()
+	if e := st.bufs.At(int(st.AtomStrs[a])); !e.isCode() {
+		e.setCode()
+	}
 	return a
 }
 
 // Lookup returns the Atom for s when s is already interned, allocating
 // nothing.
 func (st *Strings) Lookup(s string) (Atom, bool) {
-	a, ok := st.Interned[pairMarks(s)]
-	return a, ok
+	return st.lookupInterned(pairMarks(s))
 }
 
 // LookupIndex returns the Atom for the decimal text of idx, which must not
@@ -486,9 +570,17 @@ func (st *Strings) Lookup(s string) (Atom, bool) {
 // and indexes the map with the bytes, which allocates nothing; decimal
 // digits never need pairMarks.
 func (st *Strings) LookupIndex(idx int) (Atom, bool) {
+	// Format the index on the stack and check both intern maps.
 	var buf [20]byte
-	a, ok := st.Interned[string(strconv.AppendUint(buf[:0], uint64(idx), 10))]
-	return a, ok
+	key := strconv.AppendUint(buf[:0], uint64(idx), 10)
+	if a, ok := st.Interned[string(key)]; ok {
+		return a, true
+	}
+	if st.baseInterned != nil {
+		a, ok := st.baseInterned[string(key)]
+		return a, ok
+	}
+	return 0, false
 }
 
 // concatIntAtom returns the atom of string s's text followed by the decimal
@@ -505,8 +597,14 @@ func (st *Strings) concatIntAtom(s StrID, n float64) (Atom, bool) {
 		return 0, false
 	}
 	key := strconv.AppendInt(append(buf[:0], text...), int64(n), 10)
-	a, ok := st.Interned[string(key)]
-	return a, ok
+	if a, ok := st.Interned[string(key)]; ok {
+		return a, true
+	}
+	if st.baseInterned != nil {
+		a, ok := st.baseInterned[string(key)]
+		return a, ok
+	}
+	return 0, false
 }
 
 // Alloc allocates a new string buffer for s and returns its StrID.

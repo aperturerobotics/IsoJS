@@ -438,3 +438,81 @@ func (a *astArena) importDecl(v ImportDecl) *ImportDecl {
 func (a *astArena) copyImportSpecs(src []ImportSpec) []ImportSpec {
 	return a.importSpecSlice.copy(a.firstSlice(32), a.chunkSize(32), src)
 }
+
+// reset clears all used slab prefixes in a and drops oversized slabs so a can
+// be reused across small and medium module parses.
+func (a *astArena) reset() {
+	// Reset core expression node slabs.
+	const maxNode = 128
+	const maxSlice = 256
+	resetSlab(&a.identExprs, maxNode*2)
+	resetSlab(&a.memberExprs, maxNode)
+	resetSlab(&a.callExprs, maxNode)
+	resetSlab(&a.binaryExprs, maxNode)
+	resetSlab(&a.logicalExprs, maxNode)
+	resetSlab(&a.assignExprs, maxNode)
+
+	// Reset operator and wrapper expression slabs.
+	resetSlab(&a.unaryExprs, maxNode)
+	resetSlab(&a.updateExprs, maxNode)
+	resetSlab(&a.condExprs, maxNode)
+	resetSlab(&a.parenExprs, maxNode)
+	resetSlab(&a.chainExprs, maxNode)
+	resetSlab(&a.spreadExprs, maxNode)
+	resetSlab(&a.thisExprs, maxNode)
+	resetSlab(&a.superExprs, maxNode)
+
+	// Reset literal and composite expression slabs.
+	resetSlab(&a.strLits, maxNode)
+	resetSlab(&a.numLits, maxNode)
+	resetSlab(&a.boolLits, maxNode)
+	resetSlab(&a.nullLits, maxNode)
+	resetSlab(&a.arrayExprs, maxNode)
+	resetSlab(&a.objectExprs, maxNode)
+	resetSlab(&a.templateExprs, maxNode)
+	resetSlab(&a.taggedTemplateExprs, maxNode)
+
+	// Reset call, function, and declaration node slabs.
+	resetSlab(&a.newExprs, maxNode)
+	resetSlab(&a.funcExprs, maxNode)
+	resetSlab(&a.arrowExprs, maxNode)
+	resetSlab(&a.varDecls, maxNode)
+	resetSlab(&a.funcDecls, maxNode)
+	resetSlab(&a.classDecls, maxNode)
+	resetSlab(&a.exportDecls, maxNode)
+	resetSlab(&a.importDecls, maxNode)
+
+	// Reset statement node slabs.
+	resetSlab(&a.blockStmts, maxNode)
+	resetSlab(&a.exprStmts, maxNode)
+	resetSlab(&a.returnStmts, maxNode)
+	resetSlab(&a.ifStmts, maxNode)
+	resetSlab(&a.forStmts, maxNode)
+	resetSlab(&a.forInOfStmts, maxNode)
+	resetSlab(&a.switchStmts, maxNode)
+	resetSlab(&a.tryStmts, maxNode)
+
+	// Reset pattern and misc statement slabs.
+	resetSlab(&a.catchClauses, maxNode)
+	resetSlab(&a.emptyStmts, maxNode)
+	resetSlab(&a.spreadCommas, maxNode)
+	resetSlab(&a.identPatterns, maxNode)
+	resetSlab(&a.arrayPatterns, maxNode)
+	resetSlab(&a.objectPatterns, maxNode)
+
+	// Reset primary child slice slabs.
+	resetSlab(&a.exprSlice, maxSlice)
+	resetSlab(&a.stmtSlice, maxSlice)
+	resetSlab(&a.objPropSlice, maxSlice)
+	resetSlab(&a.varDeclSlice, maxSlice)
+	resetSlab(&a.paramSlice, maxSlice)
+	resetSlab(&a.strSlice, maxSlice)
+
+	// Reset pattern, switch, class, and import slice slabs.
+	resetSlab(&a.arrPatElemSlice, maxSlice)
+	resetSlab(&a.objPatPropSlice, maxSlice)
+	resetSlab(&a.switchCaseSlice, maxSlice)
+	resetSlab(&a.classMemberSlice, maxSlice)
+	resetSlab(&a.importSpecSlice, maxSlice)
+	a.scale = 0
+}

@@ -562,13 +562,19 @@ func clearObj(o *Obj) {
 	o.Proto, o.Kind, o.Contained, o.Flags = NoID, 0, false, 0
 
 	// Drop the hash index and any large list, empty a small one in place.
-	if o.Props.index != nil {
-		o.Props.index = nil
-	}
-	if cap(o.Props.List) > keptPropsCap {
+	if o.Props.shared {
 		o.Props.List = nil
-	} else if len(o.Props.List) != 0 {
-		o.Props.List = o.Props.List[:0]
+		o.Props.index = nil
+		o.Props.shared = false
+	} else {
+		if o.Props.index != nil {
+			o.Props.index = nil
+		}
+		if cap(o.Props.List) > keptPropsCap {
+			o.Props.List = nil
+		} else if len(o.Props.List) != 0 {
+			o.Props.List = o.Props.List[:0]
+		}
 	}
 	o.Props.Shape = 0
 
@@ -604,6 +610,7 @@ func (v *Vm) ruin(live *liveSet) (objs, strs int) {
 
 	// Strings read as freedText, which no conformance case expects.
 	st := &v.Atoms
+	st.unshareSealedChunks()
 	ns := st.bufs.Len()
 	v.gc.ruinedStrs = forNewlyDead(live.strs, v.gc.ruinedStrs, ns, func(i int) {
 		if !st.inHole(i) {

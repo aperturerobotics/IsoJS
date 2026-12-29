@@ -233,8 +233,28 @@ func (h *Heap) growProps(list []Prop, n int) []Prop {
 	return append(h.propSlab.carve(need), list...)
 }
 
+// ownProps ensures obj owns private mutable copies of its property list and
+// key index, detaching from a cloned template (or isolating a template mutated
+// after Clone) on first write.
+func (h *Heap) ownProps(obj *Obj) {
+	if obj.Props.shared {
+		obj.Props.unshare()
+		return
+	}
+	if atomic.LoadUint32(&h.cloned) != 0 && (len(obj.Props.List) > 0 || obj.Props.index != nil) {
+		obj.Props.shared = true
+		obj.Props.unshare()
+	}
+}
+
 // pushProp is PropTable.PushNew with the list grown through growProps.
 func (h *Heap) pushProp(pt *PropTable, key Atom, val Value, flags PropFlags) {
+	if pt.shared {
+		pt.unshare()
+	} else if atomic.LoadUint32(&h.cloned) != 0 && (len(pt.List) > 0 || pt.index != nil) {
+		pt.shared = true
+		pt.unshare()
+	}
 	if len(pt.List) == cap(pt.List) {
 		pt.List = h.growProps(pt.List, 1)
 	}

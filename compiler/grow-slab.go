@@ -74,3 +74,16 @@ func (s *growSlab[T]) carveZero(first, maxChunk, n int) []T {
 	s.next += n
 	return out
 }
+
+// resetSlab clears the used prefix of s so it can be reused across parses, or
+// drops the backing slice if it grew past maxCap.
+func resetSlab[T any](s *growSlab[T], maxCap int) {
+	if len(s.buf) > maxCap {
+		*s = growSlab[T]{}
+		return
+	}
+	if s.next > 0 {
+		clear(s.buf[:s.next])
+		s.next = 0
+	}
+}

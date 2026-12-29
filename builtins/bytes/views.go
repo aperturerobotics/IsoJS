@@ -28,17 +28,20 @@ func setupAccessors(m *vm.VM, owner vm.ID, ctorName string, keys ...string) {
 		if !ok {
 			panic("bytes: no view getter " + ctorName + "." + key)
 		}
-		m.DefineGetter(owner, m.Atoms.Intern(key), m.BorrowArgs(m.NativeFunction(g.name, 0, g.fn, vm.ObjVal(owner))))
+		fn := m.BorrowArgs(m.NativeFunction(g.name, 0, g.fn, vm.ObjVal(owner)))
+		m.SetFast(fn, g.fast)
+		m.DefineGetter(owner, m.Atoms.Intern(key), fn)
 	}
 }
 
 // viewKeys are the accessors of a typed array kind, in definition order.
 var viewKeys = []string{"length", "byteLength", "byteOffset", "buffer"}
 
-// viewGetter is the function name and host function of one view accessor.
+// viewGetter is the function name, host function, and FastFn of one view accessor.
 type viewGetter struct {
 	name string
 	fn   vm.HostFn
+	fast vm.FastFn
 }
 
 // viewGetters maps each constructor name and key setupAccessors defines to
@@ -56,7 +59,15 @@ var viewGetters = sync.OnceValue(func() map[[2]string]viewGetter {
 				}
 				return viewAccessor(m, this.Obj(), b, key), nil
 			}
-			out[[2]string{ctorName, key}] = viewGetter{"get " + key, get}
+			fast := func(m *vm.VM, this vm.Value, _ []vm.Value, res *vm.Value) bool {
+				b, ok := AsBytes(m, this)
+				if !ok || !accepts(b.Elem) {
+					return false
+				}
+				*res = viewAccessor(m, this.Obj(), b, key)
+				return true
+			}
+			out[[2]string{ctorName, key}] = viewGetter{"get " + key, get, fast}
 		}
 	}
 

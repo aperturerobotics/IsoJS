@@ -4,6 +4,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"unsafe"
 )
 
@@ -338,6 +339,174 @@ func (r *CallbackRunner) Truthy() bool {
 	return r.v.truthy(r.Result)
 }
 
+// CallIter invokes the callback with (val, idx) without an intermediate slice
+// return, skipping idx conversion when the callee declares fewer than 2 params.
+func (r *CallbackRunner) CallIter(this, val Value, idx float64) error {
+	// Fall back to the generic path when the callee has no prepared frame.
+	if !r.fast {
+		w := r.Args(2)
+		w[0], w[1] = val, NumValue(idx)
+		return r.Run(this)
+	}
+
+	// Grow the operand stack to hold the callee, receiver, and locals window.
+	v := r.v
+	fpos := len(v.Stack)
+	need := fpos + 2 + r.locals
+	if cap(v.Stack) >= need {
+		v.Stack = v.Stack[:need]
+	} else {
+		for len(v.Stack) < need {
+			v.Stack = append(v.Stack, Value{Kind: KindUndef})
+		}
+	}
+
+	// Populate declared parameter slots, clear extra locals, and run.
+	win := v.Stack[fpos+2 : need]
+	p := min(2, r.params)
+	switch p {
+	case 2:
+		win[1] = NumValue(idx)
+		fallthrough
+	case 1:
+		win[0] = val
+	}
+	for i := p; i < len(win); i++ {
+		win[i] = Value{Kind: KindUndef}
+	}
+	r.fpos, r.argc = fpos, 2
+	return r.runFast(this)
+}
+
+// CallIterReduce invokes the callback with (acc, val, idx) without an
+// intermediate slice return, skipping idx conversion when params < 3.
+func (r *CallbackRunner) CallIterReduce(this, acc, val Value, idx float64) error {
+	// Fall back to the generic path when the callee has no prepared frame.
+	if !r.fast {
+		w := r.Args(3)
+		w[0], w[1], w[2] = acc, val, NumValue(idx)
+		return r.Run(this)
+	}
+
+	// Grow the operand stack to hold the callee, receiver, and locals window.
+	v := r.v
+	fpos := len(v.Stack)
+	need := fpos + 2 + r.locals
+	if cap(v.Stack) >= need {
+		v.Stack = v.Stack[:need]
+	} else {
+		for len(v.Stack) < need {
+			v.Stack = append(v.Stack, Value{Kind: KindUndef})
+		}
+	}
+
+	// Populate declared parameter slots, clear extra locals, and run.
+	win := v.Stack[fpos+2 : need]
+	p := min(3, r.params)
+	switch p {
+	case 3:
+		win[2] = NumValue(idx)
+		fallthrough
+	case 2:
+		win[1] = val
+		fallthrough
+	case 1:
+		win[0] = acc
+	}
+	for i := p; i < len(win); i++ {
+		win[i] = Value{Kind: KindUndef}
+	}
+	r.fpos, r.argc = fpos, 3
+	return r.runFast(this)
+}
+
+// CallElem invokes an array callback with (el, idx, arr), skipping unused
+// arguments past the callee's declared parameters.
+func (r *CallbackRunner) CallElem(this, el Value, idx int, arr Value) error {
+	// Fall back to the generic path when the callee has no prepared frame.
+	if !r.fast {
+		w := r.Args(3)
+		w[0], w[1], w[2] = el, NumValue(float64(idx)), arr
+		return r.Run(this)
+	}
+
+	// Grow the operand stack to hold the callee, receiver, and locals window.
+	v := r.v
+	fpos := len(v.Stack)
+	need := fpos + 2 + r.locals
+	if cap(v.Stack) >= need {
+		v.Stack = v.Stack[:need]
+	} else {
+		for len(v.Stack) < need {
+			v.Stack = append(v.Stack, Value{Kind: KindUndef})
+		}
+	}
+
+	// Populate declared parameter slots, clear extra locals, and run.
+	win := v.Stack[fpos+2 : need]
+	p := min(3, r.params)
+	switch p {
+	case 3:
+		win[2] = arr
+		fallthrough
+	case 2:
+		win[1] = NumValue(float64(idx))
+		fallthrough
+	case 1:
+		win[0] = el
+	}
+	for i := p; i < len(win); i++ {
+		win[i] = Value{Kind: KindUndef}
+	}
+	r.fpos, r.argc = fpos, 3
+	return r.runFast(this)
+}
+
+// CallReduce invokes an array reduce callback with (acc, el, idx, arr),
+// skipping unused arguments past the callee's declared parameters.
+func (r *CallbackRunner) CallReduce(this, acc, el Value, idx int, arr Value) error {
+	// Fall back to the generic path when the callee has no prepared frame.
+	if !r.fast {
+		w := r.Args(4)
+		w[0], w[1], w[2], w[3] = acc, el, NumValue(float64(idx)), arr
+		return r.Run(this)
+	}
+
+	// Grow the operand stack to hold the callee, receiver, and locals window.
+	v := r.v
+	fpos := len(v.Stack)
+	need := fpos + 2 + r.locals
+	if cap(v.Stack) >= need {
+		v.Stack = v.Stack[:need]
+	} else {
+		for len(v.Stack) < need {
+			v.Stack = append(v.Stack, Value{Kind: KindUndef})
+		}
+	}
+
+	// Populate declared parameter slots, clear extra locals, and run.
+	win := v.Stack[fpos+2 : need]
+	p := min(4, r.params)
+	switch p {
+	case 4:
+		win[3] = arr
+		fallthrough
+	case 3:
+		win[2] = NumValue(float64(idx))
+		fallthrough
+	case 2:
+		win[1] = el
+		fallthrough
+	case 1:
+		win[0] = acc
+	}
+	for i := p; i < len(win); i++ {
+		win[i] = Value{Kind: KindUndef}
+	}
+	r.fpos, r.argc = fpos, 4
+	return r.runFast(this)
+}
+
 // Run is Call leaving the result in r.Result, undefined on a throw, for a
 // caller to read in place. A Value is passed in memory, so each function it
 // is returned through stores and reloads it, and a callback method reading
@@ -356,9 +525,14 @@ func (r *CallbackRunner) Run(this Value) error {
 		r.Result = res.Value
 		return nil
 	}
+	return r.runFast(this)
+}
 
+// runFast executes r's prepared frame over the window prepared at r.fpos.
+func (r *CallbackRunner) runFast(this Value) error {
 	// Charge the frame's step as pushClosureFrame does; a spent budget drops
 	// the prepared window and throws.
+	v := r.v
 	fpos := r.fpos
 	if v.tickDue() {
 		if errVal := v.tick(); errVal != nil {
@@ -480,22 +654,122 @@ func (v *Vm) runClosure2(callee Value, id Id, this, a0, a1 Value) Res {
 	return v.runClosureStack(id, fpos, 2, NoID)
 }
 
-// runClosure3 invokes closure id with three arguments pushed directly onto the
-// operand stack, avoiding any Go argument slice allocation.
-func (v *Vm) runClosure3(callee Value, id Id, this, a0, a1, a2 Value) Res {
+// runClosure3Data invokes an already-fetched closure with three arguments on
+// v.Stack, reserving the frame window once and taking a direct fast path for
+// plain nested non-resumable closures such as Proxy get traps.
+func (v *Vm) runClosure3Data(callee Value, id Id, cl *ClosureData, this, a0, a1, a2 Value) Res {
 	// Guard against native recursion overflow before modifying the stack.
 	if v.nativeDepth >= MaxNativeDepth {
 		return ErrRes(v.RangeError("Maximum call stack size exceeded"))
 	}
-
-	// Push callee, receiver, and three arguments directly onto v.Stack and run.
 	v.closureRuns++
+	proto := cl.Proto
 	fpos := len(v.Stack)
-	v.push(callee)
-	v.push(this)
-	v.push(a0)
-	v.push(a1)
-	v.push(a2)
+
+	// Fast path: nested non-resumable plain closure avoids re-fetching Heap.Get,
+	// per-arg push checks, and Run/takeExit wrappers.
+	plain := !proto.IsCtor && !proto.IsAsync && !proto.IsGen
+	if v.runDepth > 0 && !v.ResumableRun && plain {
+		if v.progDepth() > MaxDepth {
+			return ErrRes(v.RangeError("Maximum call stack size exceeded"))
+		}
+		if v.tickDue() {
+			if errVal := v.tick(); errVal != nil {
+				return ErrRes(*errVal)
+			}
+			v.deferToBackEdge()
+		}
+		params := int(proto.Params)
+		locals := int(proto.Locals)
+		need := fpos + 2 + locals
+		if cap(v.Stack) >= need {
+			v.Stack = v.Stack[:need]
+		} else {
+			for len(v.Stack) < need {
+				v.Stack = append(v.Stack, Value{Kind: KindUndef})
+			}
+		}
+		v.Stack[fpos] = callee
+		if proto.IsArrow {
+			v.Stack[fpos+1] = cl.This
+		} else {
+			v.Stack[fpos+1] = this
+		}
+		win := v.Stack[fpos+2 : need]
+		var extra []Value
+		if 3 > params {
+			if !proto.NoExtra {
+				args3 := [3]Value{a0, a1, a2}
+				extra = append(v.Heap.literalItems(3-params), args3[params:]...)
+			}
+			switch params {
+			case 2:
+				win[1] = a1
+				fallthrough
+			case 1:
+				win[0] = a0
+			}
+			for i := params; i < locals; i++ {
+				win[i] = Value{Kind: KindUndef}
+			}
+		} else {
+			win[0], win[1], win[2] = a0, a1, a2
+			for i := 3; i < locals; i++ {
+				win[i] = Value{Kind: KindUndef}
+			}
+		}
+		f := v.takeFrame()
+		f.bind(proto, cl.Upvals, extra)
+		f.PC = 0
+		f.Base = fpos
+		f.HBase = uint32(len(v.handlers))
+		f.Argc = 3
+		f.Kind = FrameKind{Tag: FrameKindNormal}
+		f.IsBase = true
+		f.YieldPC = NoYield
+		f.Depth = 1
+		if len(v.Frames) > 0 {
+			f.Depth = v.Frames[len(v.Frames)-1].Depth + 1
+		}
+		pushFrameSlot(&v.Frames, f)
+
+		v.nativeDepth++
+		v.runDepth += 2
+		inline := v.inlineConvert
+		v.inlineConvert = false
+		flags := v.reads.readsFlags
+		v.reads.readsFlags = readsFlags{}
+		threw := v.runFrames(false)
+		v.reads.readsFlags = flags
+		v.inlineConvert = inline
+		v.runDepth -= 2
+		v.nativeDepth--
+		if threw {
+			return ErrRes(v.takeThrow())
+		}
+		var out Value
+		if v.pendingExit.Kind == ExitSuspend {
+			out = UndefValue()
+		} else {
+			copyWords(&out, &v.pendingExit.Value)
+		}
+		v.pendingExit = Exit{}
+		return Res{Value: out}
+	}
+
+	// Fallback for constructors, async/generator traps, or top-level resumable runs.
+	if cap(v.Stack) >= fpos+5 {
+		v.Stack = v.Stack[:fpos+5]
+	} else {
+		for len(v.Stack) < fpos+5 {
+			v.Stack = append(v.Stack, Value{Kind: KindUndef})
+		}
+	}
+	v.Stack[fpos] = callee
+	v.Stack[fpos+1] = this
+	v.Stack[fpos+2] = a0
+	v.Stack[fpos+3] = a1
+	v.Stack[fpos+4] = a2
 	return v.runClosureStack(id, fpos, 3, NoID)
 }
 
@@ -3517,7 +3791,7 @@ func (v *Vm) execSetProp(f *Frame, objVal, val Value, op *Op) execStatus {
 		return execContinue
 	}
 	obj := v.Heap.Get(objVal.Obj())
-	if obj.Kind == ObjOrdinary && obj.Flags&(FlagFrozen|FlagProtector) == 0 && icIdx < len(f.Func.ICSlots) {
+	if obj.Kind == ObjOrdinary && !obj.Props.shared && atomic.LoadUint32(&v.Heap.cloned) == 0 && obj.Flags&(FlagFrozen|FlagProtector) == 0 && icIdx < len(f.Func.ICSlots) {
 		if p := ownICHit(&f.Func.ICSlots[icIdx], obj, key); p != nil && p.Flags&PropWritable != 0 {
 			if val.Kind == KindObj {
 				if e := v.rejectCircular(objVal.Obj(), val, "Object assignment result"); e != nil {
@@ -3710,9 +3984,23 @@ func (v *Vm) readProp(f *Frame, objVal Value, key Atom, icIdx int, frames bool) 
 			v.push(p.Value)
 			return execContinue
 		}
-		if frames {
-			if g, ok := v.icGetter(ic, obj, key); ok {
-				return v.pushGetterFrame(g, objVal)
+		if frames && ic.Proto {
+			if p := v.protoICProp(ic, obj, key); p != nil && p.IsAccessor() {
+				if g, ok := callableHalf(v.Heap.Getter(p)); ok {
+					goObj := v.Heap.Get(g.Obj())
+					if goObj.Kind == ObjClosure {
+						if proto := goObj.Closure().Proto; !proto.IsAsync && !proto.IsGen && !proto.IsCtor {
+							return v.pushGetterFrame(g.Obj(), objVal)
+						}
+					} else if goObj.Kind == ObjNative && goObj.Flags&(FlagCompanion|FlagRestricted) == 0 && (!v.gc.host || v.nativeDepth != 0) {
+						if nd := goObj.Native(); nd.Fast != nil {
+							if nd.Fast(v, objVal, nil, &v.fastOut) {
+								v.push(v.fastOut)
+								return execContinue
+							}
+						}
+					}
+				}
 			}
 		}
 		// An own property answers first on ordinary objects and functions,
@@ -4026,7 +4314,7 @@ func (v *Vm) ownWriteIC(f *Frame, objVal *Value, key Atom, icIdx int) *Prop {
 
 	// An unfrozen ordinary object's own writable data entry takes the write.
 	obj := v.Heap.Get(objVal.Obj())
-	if obj.Kind != ObjOrdinary || obj.Flags&(FlagFrozen|FlagProtector) != 0 {
+	if obj.Kind != ObjOrdinary || obj.Props.shared || atomic.LoadUint32(&v.Heap.cloned) != 0 || obj.Flags&(FlagFrozen|FlagProtector) != 0 {
 		return nil
 	}
 	if p := ownICHit(&f.Func.ICSlots[icIdx], obj, key); p != nil && p.Flags&PropWritable != 0 {
@@ -4373,7 +4661,7 @@ func (v *Vm) thisSetterTarget(s Id, receiver, val *Value) *Prop {
 		return nil
 	}
 	obj := v.Heap.Get(receiver.Obj())
-	if obj.Kind != ObjOrdinary || obj.Flags&(FlagFrozen|FlagProtector) != 0 {
+	if obj.Kind != ObjOrdinary || obj.Props.shared || atomic.LoadUint32(&v.Heap.cloned) != 0 || obj.Flags&(FlagFrozen|FlagProtector) != 0 {
 		return nil
 	}
 	p := ownICHit(&proto.ICSlots[ic], obj, Atom(code[1].A))

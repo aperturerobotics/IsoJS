@@ -105,9 +105,12 @@ func aMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	fn := newIterCallback(v, cb, vm.Arg(args, 1), this)
-	defer fn.run.Release()
-	out := make([]vm.Value, v.ArrayLen(id))
+
+	// Prepare the callback runner and output storage for the mapped elements.
+	run := v.PrepareCallback(cb)
+	defer run.Release()
+	thisArg, n := vm.Arg(args, 1), v.ArrayLen(id)
+	out := make([]vm.Value, n)
 
 	// Allocate the result before the walk and hold it while the callbacks
 	// run, as psychoscript's a_map keeps its out array in a frame slot, so a
@@ -118,23 +121,45 @@ func aMap(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error) {
 	arr := v.NewArray(out)
 	defer v.Release(v.Hold(arr))
 
-	// Visit each element the array holds, reading it live. The walk visits
-	// indexes in ascending order, so the slots it passes over are the holes;
-	// marking them as it goes writes each slot of a dense result once.
-	next := 0
-	err = eachWalk(v, id, v.ArrayLen(id), func(el vm.Value, i int) (bool, error) {
-		// Mark the holes before i, then store the callback's result at i.
-		markHoles(out[next:i])
-		next = i + 1
-		err := fn.call(el, i)
-		fn.run.ResultTo(&out[i])
-		v.MarkContained(out[i])
-		return false, err
-	})
-	if err != nil {
-		return vm.UndefVal(), err
+	// Visit each element directly without per-element closure indirection.
+	order := visitOrder(v, id, n)
+	o := v.Obj(id)
+	walked, next := 0, 0
+	for k := 0; ; k++ {
+		i, ok := visitAt(order, n, k)
+		if !ok {
+			break
+		}
+		if i > walked {
+			v.FuelSteps(i - walked)
+		}
+		walked = i + 1
+		var el vm.Value
+		var held bool
+		if items := o.Items; uint(i) < uint(len(items)) {
+			el = items[i]
+			held = el.Kind != vm.KindUninit
+		} else {
+			el, held = v.OwnFarElement(id, i)
+		}
+		if held {
+			if next < i {
+				markHoles(out[next:i])
+			}
+			next = i + 1
+			if err := run.CallElem(thisArg, el, i, this); err != nil {
+				return vm.UndefVal(), err
+			}
+			run.ResultTo(&out[i])
+			v.MarkContained(out[i])
+		}
+		v.FuelStep()
 	}
-	markHoles(out[next:])
+	v.FuelSteps(n - walked)
+	v.BytecodeBuiltin()
+	if next < n {
+		markHoles(out[next:])
+	}
 	return arr, nil
 }
 
@@ -151,8 +176,8 @@ func aFilter(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error
 	if err != nil {
 		return vm.UndefVal(), err
 	}
-	fn := newIterCallback(v, cb, thisArg, this)
-	defer fn.run.Release()
+	run := v.PrepareCallback(cb)
+	defer run.Release()
 
 	// Allocate the result before the walk and hold it while the callbacks
 	// run, as psychoscript's a_filter keeps its out array in a frame slot
@@ -161,19 +186,43 @@ func aFilter(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, error
 	arr := v.NewArray(nil)
 	defer v.Release(v.Hold(arr))
 
-	// Visit each element the array holds, reading it live.
-	err = eachWalk(v, id, v.ArrayLen(id), func(el vm.Value, i int) (bool, error) {
-		err := fn.call(el, i)
-		if err == nil && fn.run.Truthy() {
-			obj := v.Heap.Get(arr.Obj())
-			obj.Items = v.Heap.AppendItems(obj.Items, el)
-			v.MarkContained(el)
+	// Walk the array in order, appending elements whose callback returns truthy.
+	n := v.ArrayLen(id)
+	order := visitOrder(v, id, n)
+	o, dst := v.Obj(id), v.Heap.Get(arr.Obj())
+	walked := 0
+	for k := 0; ; k++ {
+		i, ok := visitAt(order, n, k)
+		if !ok {
+			break
 		}
-		return false, err
-	})
-	if err != nil {
-		return vm.UndefVal(), err
+		if i > walked {
+			v.FuelSteps(i - walked)
+		}
+		walked = i + 1
+		var el vm.Value
+		var held bool
+		if items := o.Items; uint(i) < uint(len(items)) {
+			el = items[i]
+			held = el.Kind != vm.KindUninit
+		} else {
+			el, held = v.OwnFarElement(id, i)
+		}
+		if held {
+			if err := run.CallElem(thisArg, el, i, this); err != nil {
+				return vm.UndefVal(), err
+			}
+			if run.Truthy() {
+				dst.Items = v.Heap.AppendItems(dst.Items, el)
+				v.MarkContained(el)
+			}
+		}
+		v.FuelStep()
 	}
+
+	// Charge trailing holes and finish the builtin call.
+	v.FuelSteps(n - walked)
+	v.BytecodeBuiltin()
 	return arr, nil
 }
 
@@ -381,36 +430,11 @@ func newIterCallback(v *vm.VM, cb, this, arr vm.Value) *iterCallback {
 // call invokes the callback with (element, index, array), leaving its result
 // in c.run.Result.
 func (c *iterCallback) call(el vm.Value, i int) error {
-	w := c.run.Args(3)
-	switch len(w) {
-	case 3:
-		w[2] = c.arr
-		fallthrough
-	case 2:
-		w[1] = vm.NumVal(float64(i))
-		fallthrough
-	case 1:
-		w[0] = el
-	}
-	return c.run.Run(c.this)
+	return c.run.CallElem(c.this, el, i, c.arr)
 }
 
 // reduce invokes the callback with (accumulator, element, index, array),
 // leaving its result in c.run.Result.
 func (c *iterCallback) reduce(acc, el vm.Value, i int) error {
-	w := c.run.Args(4)
-	switch len(w) {
-	case 4:
-		w[3] = c.arr
-		fallthrough
-	case 3:
-		w[2] = vm.NumVal(float64(i))
-		fallthrough
-	case 2:
-		w[1] = el
-		fallthrough
-	case 1:
-		w[0] = acc
-	}
-	return c.run.Run(c.this)
+	return c.run.CallReduce(c.this, acc, el, i, c.arr)
 }

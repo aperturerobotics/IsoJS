@@ -445,10 +445,12 @@ func (w *walker) needsGeneral(val jsvm.Value) (bool, jsvm.Value) {
 	// Inspect own properties for accessors and any own toJSON property.
 	var own *jsvm.Prop
 	var accessor bool
-	if hasTJ, _, ok := w.shapeInfo(obj); ok && !hasTJ {
-		accessor = hasAccessorProp(obj)
-	} else {
-		own, accessor = ownToJSON(obj, w.v.Names.ToJSON)
+	if len(obj.Props.List) > 0 {
+		if hasTJ, _, ok := w.shapeInfo(obj); ok && !hasTJ {
+			accessor = hasAccessorProp(obj)
+		} else {
+			own, accessor = ownToJSON(obj, w.v.Names.ToJSON)
+		}
 	}
 	if accessor {
 		return true, none
@@ -798,8 +800,116 @@ func (w *walker) indentLine(gap string) {
 	w.out.WriteString(gap)
 }
 
+// protoHasNoToJSON reports whether proto is cached in w.protos with no toJSON
+// property or accessor on its prototype chain.
+func (w *walker) protoHasNoToJSON(proto jsvm.Id) bool {
+	if !w.protoOK {
+		return false
+	}
+	if e := &w.protos[0]; e.set && e.id == proto {
+		return !e.accessor && e.f.Kind == jsvm.KindUndef
+	}
+	if e := &w.protos[1]; e.set && e.id == proto {
+		return !e.accessor && e.f.Kind == jsvm.KindUndef
+	}
+	return false
+}
+
+// canWritePlainObjFast reports whether child cid can be serialized directly
+// via writeObj in an unindented plain walk without invoking toJSON, unwrap,
+// or falling back to general mode. On true, it has already recorded cid in
+// w.seen and verified it has not hit the revisit cap.
+func (w *walker) canWritePlainObjFast(cid jsvm.Id) bool {
+	child := w.v.Heap.Get(cid)
+	if child.Kind == jsvm.ObjOrdinary && child.Data() == nil {
+		if len(child.Props.List) > 0 {
+			hasTJ, _, ok := w.shapeInfo(child)
+			if !ok || hasTJ || hasAccessorProp(child) {
+				return false
+			}
+		}
+		return w.protoHasNoToJSON(child.Proto) && !w.revisited(cid)
+	}
+	if child.Kind == jsvm.ObjArray && len(child.Props.List) == 0 {
+		return w.protoHasNoToJSON(child.Proto) && !w.revisited(cid)
+	}
+	return false
+}
+
 // writeFields writes an object's members, leaving out those with no JSON form.
 func (w *walker) writeFields(id jsvm.Id, gap, inner string) error {
+	// Stream plain ordinary objects with a cached clean shape directly without
+	// copying properties into w.scratch.
+	if !w.general && w.opts.indent == "" && w.opts.allow == nil && len(w.stack) <= valueDepth {
+		obj := w.v.Heap.Get(id)
+		if obj.Kind == jsvm.ObjOrdinary && obj.Data() == nil {
+			if _, hasSpec, ok := w.shapeInfo(obj); ok && !hasSpec {
+				list := obj.Props.List
+				clean := true
+				for i := range list {
+					p := &list[i]
+					if p.Flags&jsvm.PropEnumerable != 0 && (p.IsAccessor() || p.Flags&jsvm.PropPendingStack != 0) {
+						clean = false
+						break
+					}
+				}
+				if clean {
+					w.out.WriteByte('{')
+					first := true
+					for i := range list {
+						p := &list[i]
+						if p.Flags&jsvm.PropEnumerable == 0 {
+							continue
+						}
+						k := p.Value.Kind
+						if k != jsvm.KindObj && k != jsvm.KindBig && k != jsvm.KindUndef {
+							if !first {
+								w.out.WriteByte(',')
+							}
+							w.writeKey(p.Key)
+							if err := w.writePrimitive(p.Value); err != nil {
+								return err
+							}
+							first = false
+							continue
+						}
+						if k == jsvm.KindObj {
+							cid := p.Value.Obj()
+							if w.canWritePlainObjFast(cid) {
+								if !first {
+									w.out.WriteByte(',')
+								}
+								w.writeKey(p.Key)
+								if err := w.writeObj(cid); err != nil || w.restart {
+									return err
+								}
+								first = false
+								continue
+							}
+						}
+						val, ok, err := w.prepare(jsvm.ObjValue(id), memberKey{atom: p.Key, index: -1}, p.Value)
+						if err != nil || w.restart {
+							return err
+						}
+						if !ok {
+							continue
+						}
+						if !first {
+							w.out.WriteByte(',')
+						}
+						w.writeKey(p.Key)
+						if err := w.emit(val); err != nil || w.restart {
+							return err
+						}
+						first = false
+					}
+					w.out.WriteByte('}')
+					return nil
+				}
+			}
+		}
+	}
+
 	// Read the members first, as psychoscript does.
 	mark := len(w.scratch)
 	entries, err := w.entries(id)

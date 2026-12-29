@@ -55,6 +55,7 @@ func (v *Vm) sparseSet(id Id, key Atom, idx int, val Value) {
 	// Read the length before the flag changes how it is stored.
 	obj := v.Heap.Get(id)
 	length := v.arrayLen(obj)
+	v.Heap.ownProps(obj)
 	obj.Flags |= FlagSparse
 	obj.Props.Set(key, val, PropDefault)
 
@@ -96,6 +97,7 @@ func (v *Vm) unsparse(id Id, n int) bool {
 		return false
 	}
 	tail := v.SparseTail(id)
+	v.Heap.ownProps(obj)
 	for _, e := range tail {
 		obj.Props.Delete(v.Atoms.Intern(strconv.Itoa(e.Index)))
 	}
@@ -222,6 +224,7 @@ func (v *Vm) SparsePop(id Id) Value {
 	// Read the last element, then drop its property.
 	obj := v.Heap.Get(id)
 	n := v.arrayLen(obj)
+	v.Heap.ownProps(obj)
 	last := UndefValue()
 	if n-1 < len(obj.Items) {
 		last = obj.Items[n-1]

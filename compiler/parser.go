@@ -3,6 +3,7 @@ package compiler
 import (
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -121,7 +122,7 @@ type parser struct {
 	// cancel stops the parse once the compile's context ends.
 	cancel *cancelCheck
 	// arena slab-allocates AST nodes and child slices for this parse.
-	arena astArena
+	arena *astArena
 	// stmtScratch and exprScratch are reusable LIFO scratch stacks for
 	// block statement lists and array literals.
 	stmtScratch []Stmt
@@ -150,6 +151,78 @@ type parserState struct {
 	yield       bool
 }
 
+// parserPool reuses parser structs and their small/medium AST slab tails
+// across compiles so multi-module ESM graphs avoid per-module arena churn.
+var parserPool = sync.Pool{New: func() any {
+	// Allocate one parser and its reusable AST arena together.
+	return &parser{arena: new(astArena)}
+}}
+
+// newParserPooled acquires a recycled parser initialized for src; callers must
+// pair it with releaseParser once the AST is no longer referenced.
+func newParserPooled(src string, typescript, syncModule, esm bool) *parser {
+	// Acquire a pooled parser while keeping its retained arena and scratch slices.
+	p := parserPool.Get().(*parser)
+	arena := p.arena
+	stmtScratch := p.stmtScratch
+	exprScratch := p.exprScratch
+	*p = parser{
+		typescript:  typescript,
+		syncModule:  syncModule,
+		esm:         esm,
+		labelFunc:   true,
+		arena:       arena,
+		stmtScratch: stmtScratch,
+		exprScratch: exprScratch,
+	}
+
+	// Size statement scratch and prime the inline lexer on src.
+	if len(src) >= 256 {
+		want := min(max(16, len(src)/128), 256)
+		if cap(p.stmtScratch) < want {
+			p.stmtScratch = make([]Stmt, 0, want)
+		}
+	}
+	p.lexVal.init(src)
+	p.lex = &p.lexVal
+	p.arena.init(len(src))
+	p.next()
+	return p
+}
+
+// releaseParser clears transient references and AST slabs on p and returns it
+// to parserPool.
+func releaseParser(p *parser) {
+	// Reset arena slabs and clear scratch slices, dropping oversized buffers.
+	if p == nil {
+		return
+	}
+	p.arena.reset()
+	clear(p.stmtScratch)
+	if cap(p.stmtScratch) > 256 {
+		p.stmtScratch = nil
+	} else {
+		p.stmtScratch = p.stmtScratch[:0]
+	}
+	clear(p.exprScratch)
+	if cap(p.exprScratch) > 256 {
+		p.exprScratch = nil
+	} else {
+		p.exprScratch = p.exprScratch[:0]
+	}
+
+	// Zero all transient parser fields while keeping retained arena and scratch.
+	arena := p.arena
+	stmtScratch := p.stmtScratch
+	exprScratch := p.exprScratch
+	*p = parser{
+		arena:       arena,
+		stmtScratch: stmtScratch,
+		exprScratch: exprScratch,
+	}
+	parserPool.Put(p)
+}
+
 func newParser(src string, typescript, syncModule, esm bool) *parser {
 	// Initialize the inline lexer and pre-size statement scratch for small files.
 	p := &parser{
@@ -157,6 +230,7 @@ func newParser(src string, typescript, syncModule, esm bool) *parser {
 		syncModule:  syncModule,
 		esm:         esm,
 		labelFunc:   true,
+		arena:       new(astArena),
 		stmtScratch: nil,
 	}
 	if len(src) >= 256 {

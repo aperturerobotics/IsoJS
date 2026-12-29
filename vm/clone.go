@@ -19,23 +19,28 @@ import (
 // clone one template at once, as long as nothing writes to t meanwhile.
 //
 // The copy shares nothing that either VM writes in place. Every object,
-// property list, key index, element list and shape node is copied. What
-// stays shared is immutable: string text, accessor halves (SetAccessor
-// replaces them, never writes them), Go functions, and native function
-// payloads, which Heap.OwnNative copies before any write, in the clone and,
-// once cloned, in t. A host function that captured Go state of its own when
-// it was installed still holds that same state in every clone; the host must
-// give each clone its own (see console.Rebind).
+// element list and shape node is copied. Property lists and key indexes stay
+// shared copy-on-write via PropTable.shared, and Heap.ownProps copies them
+// before any write, in the clone and, once cloned, in t. What else stays
+// shared is immutable: string text, sealed string entry chunks, built-in
+// interned atom maps, append-only shape edge prefixes, accessor halves
+// (SetAccessor replaces them, never writes them), Go functions, and native
+// function payloads, which Heap.OwnNative copies before any write, in the
+// clone and, once cloned, in t. A host function that captured Go state of its
+// own when it was installed still holds that same state in every clone; the
+// host must give each clone its own (see console.Rebind).
 //
 // The clone gets its own run state, random seed, clocks and meters from host
 // and limits, as New gives them. Everything t holds is the clone's
 // built-ins, which count nothing toward its heap, as SealBuiltins makes
 // them for an installed VM.
 func (t *Vm) Clone(host RunHost, limits Limits) *Vm {
-	// Refuse a VM that has run, then copy its strings and heap into a new VM.
+	// Refuse a VM that has run, then copy its heap before strings so a
+	// refused payload leaves the template completely uncloned.
 	t.checkTemplate()
+	heap := t.Heap.clone()
 	v := assemble(host, limits, t.Atoms.clone())
-	v.Heap = t.Heap.clone()
+	v.Heap = heap
 
 	// Once cloned, t copies a shared native payload before writing it. Store
 	// only once, so concurrent clones of a template keep its cache lines
@@ -76,6 +81,7 @@ func (t *Vm) Clone(host RunHost, limits Limits) *Vm {
 // for a collection to compact a table that holds no garbage.
 func (v *Vm) SealBuiltins() {
 	v.gc.baseObjs, v.gc.baseStrs = Id(v.Heap.Len()), StrID(v.Atoms.bufs.Len())
+	v.Atoms.sealBuiltins()
 	v.Heap.accsKept = len(v.Heap.accs)
 	if v.HeapMeter != nil {
 		v.HeapMeter.Debt, v.HeapMeter.Measured = 0, 0
@@ -99,24 +105,30 @@ func (v *Vm) checkTemplate() {
 }
 
 // clone copies the heap for Vm.Clone, whose contract it follows: the copy
-// writes into nothing h holds. Property lists, key indexes and element lists
-// are carved from one block each, every list's capacity cut to its length so
-// an append moves it out of the block instead of overwriting its neighbor.
-// Native payloads stay shared, each marked in sharedNatives for OwnNative.
-// Any other payload is one clone cannot copy, so it panics, for Vm.Clone.
+// writes into nothing h holds. Element lists are carved from one block with
+// capacity cut to length so an append moves out of the block instead of
+// overwriting its neighbor. Non-empty property tables and key indexes stay
+// shared copy-on-write via PropTable.shared until Heap.ownProps copies them
+// on first write. Native payloads stay shared, each marked in sharedNatives
+// for OwnNative. Any other payload is one clone cannot copy, so it panics,
+// for Vm.Clone.
 func (h *Heap) clone() Heap {
 	// Keep a bit per object for a shared native payload and one for lists
-	// to carve.
-	shared := make([]uint64, (h.objs.Len()+63)/64)
-	lists := make([]uint64, len(shared))
+	// to carve; keep lists on the stack for typical templates.
+	words := (h.objs.Len() + 63) / 64
+	shared := make([]uint64, words)
+	var listsBuf [64]uint64
+	var lists []uint64
+	if words <= len(listsBuf) {
+		lists = listsBuf[:words]
+	} else {
+		lists = make([]uint64, words)
+	}
 
-	// Size one block for each kind of list, marking each native payload as
-	// shared and refusing any other. Only an object with a list that has
-	// room is marked to carve: one with neither leaves no capacity to
-	// write into the template's, and most built-ins are such functions.
-	// The pass reads the template, whose lines stay cached from one clone
-	// to the next, rather than the copy, which is new memory.
-	props, index, indexed, items := 0, 0, 0, 0
+	// Validate payloads, mark shared natives, count element lists, and record
+	// objects whose property or element lists need post-clone adjustment.
+	// Property lists and indexes stay shared copy-on-write until mutated.
+	items := 0
 	for i := range h.objs.Len() {
 		o := h.objs.At(i)
 		switch p := o.Payload.(type) {
@@ -126,34 +138,27 @@ func (h *Heap) clone() Heap {
 		default:
 			panic(fmt.Sprintf("vm: Clone of a VM holding a %T payload", p))
 		}
-		props += len(o.Props.List)
-		if o.Props.index != nil {
-			index += len(o.Props.index.slots)
-			indexed++
-		}
 		items += len(o.Items)
 		if cap(o.Props.List) != 0 || o.Props.index != nil || o.Items != nil {
 			lists[i/64] |= 1 << (i % 64)
 		}
 	}
 
-	// Copy the objects, and allocate the blocks their lists move into.
+	// Copy the objects and allocate only the element block (if any).
 	objs := h.objs.clone()
-	propBlock := make([]Prop, 0, props)
-	indexBlock := make([]int32, 0, index)
-	indexHeads := make([]propIndex, indexed)
-	itemBlock := make([]Value, 0, items)
+	var itemBlock []Value
+	if items > 0 {
+		itemBlock = make([]Value, 0, items)
+	}
 
-	// Point each marked object's lists at its copy.
+	// Mark non-empty property tables copy-on-write and carve element lists.
 	for w, word := range lists {
 		for ; word != 0; word &= word - 1 {
 			o := objs.At(w*64 + bits.TrailingZeros64(word))
-			o.Props.List = carve(&propBlock, o.Props.List)
-			if o.Props.index != nil {
-				x := o.Props.index
-				indexHeads[0] = propIndex{slots: carve(&indexBlock, x.slots), base: x.base}
-				o.Props.index = &indexHeads[0]
-				indexHeads = indexHeads[1:]
+			if len(o.Props.List) > 0 || o.Props.index != nil {
+				o.Props.shared = true
+			} else if cap(o.Props.List) != 0 {
+				o.Props.List = nil
 			}
 			if o.Items != nil {
 				o.Items = carve(&itemBlock, o.Items)
@@ -161,11 +166,13 @@ func (h *Heap) clone() Heap {
 		}
 	}
 
-	// Copy the shape tree; its transition lists and maps are written as
-	// shapes are added.
+	// Copy the shape tree, sharing append-only edge slices with capacity cut
+	// to length so a clone's first append allocates its own backing array.
 	shapes := make([]shapeNode, len(h.shapes))
 	for i, n := range h.shapes {
-		n.edges = append([]shapeEdge(nil), n.edges...)
+		if len(n.edges) > 0 {
+			n.edges = n.edges[:len(n.edges):len(n.edges)]
+		}
 		n.more = maps.Clone(n.more)
 		shapes[i] = n
 	}
@@ -192,12 +199,26 @@ func carve[T any](block *[]T, src []T) []T {
 	return (*block)[start:len(*block):len(*block)]
 }
 
-// cloneBufs copies the entries for clone. Holes stay shared, since nothing
-// writes to them.
+// cloneBufs copies the entries for clone. Sealed built-in chunks and holes
+// stay shared, since nothing writes to them during execution.
 func (s *Strings) cloneBufs() fixedChunkList[StrEntry] {
-	// A table with no hole copies as one block.
+	// Share sealed built-in chunks and copy only the remaining mutable tail.
 	if s.holes == 0 {
-		return s.bufs.clone()
+		if s.sealedChunks == 0 {
+			return s.bufs.clone()
+		}
+		total := len(s.bufs.chunks)
+		sealed := min(s.sealedChunks, total)
+		out := fixedChunkList[StrEntry]{chunks: make([]*[chunkLen]StrEntry, total), n: s.bufs.n}
+		copy(out.chunks[:sealed], s.bufs.chunks[:sealed])
+		if rem := total - sealed; rem > 0 {
+			block := make([][chunkLen]StrEntry, rem)
+			for i := range rem {
+				block[i] = *s.bufs.chunks[sealed+i]
+				out.chunks[sealed+i] = &block[i]
+			}
+		}
+		return out
 	}
 
 	// Otherwise copy only the chunks that hold strings.
@@ -214,21 +235,42 @@ func (s *Strings) cloneBufs() fixedChunkList[StrEntry] {
 	return out
 }
 
-// clone copies the string table for Vm.Clone: entries and the atom list are
-// copied, text is shared since it is never written. The clone starts with
-// no extensible string, so only the source appends to the buffer, past every
-// text the two share.
+// clone copies the string table for Vm.Clone: mutable entry chunks and the
+// atom list are copied, sealed built-in chunks and interned built-in names
+// stay shared read-only, and text is shared since it is never written. The
+// clone starts with no extensible string, so only the source appends to the
+// buffer, past every text the two share.
 func (s *Strings) clone() Strings {
-	// Copy the entry chunks, the atom list, the intern map, the index atom
-	// bits, the free list and the clock base.
+	// Share s's immutable intern map as the clone's baseInterned.
+	var base, interned map[string]Atom
+	switch {
+	case s.baseInterned == nil:
+		if atomic.LoadUint32(&s.cloned) == 0 {
+			atomic.StoreUint32(&s.cloned, 1)
+		}
+		base = s.Interned
+	case len(s.Interned) == 0:
+		base = s.baseInterned
+	default:
+		base = s.baseInterned
+		interned = maps.Clone(s.Interned)
+	}
+
+	// Copy mutable entry chunks, atom list, index atom bits, free list, and clock.
+	sealed := 0
+	if s.holes == 0 {
+		sealed = s.sealedChunks
+	}
 	return Strings{
-		bufs:       s.cloneBufs(),
-		hole:       s.hole,
-		holes:      s.holes,
-		AtomStrs:   append([]StrID(nil), s.AtomStrs...),
-		Interned:   maps.Clone(s.Interned),
-		indexAtoms: append([]uint64(nil), s.indexAtoms...),
-		free:       append([]StrID(nil), s.free...),
-		clockBase:  s.clockBase,
+		bufs:         s.cloneBufs(),
+		hole:         s.hole,
+		holes:        s.holes,
+		sealedChunks: sealed,
+		AtomStrs:     append([]StrID(nil), s.AtomStrs...),
+		Interned:     interned,
+		baseInterned: base,
+		indexAtoms:   append([]uint64(nil), s.indexAtoms...),
+		free:         append([]StrID(nil), s.free...),
+		clockBase:    s.clockBase,
 	}
 }

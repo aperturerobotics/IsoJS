@@ -3,6 +3,7 @@ package compiler
 import (
 	"math"
 	"strconv"
+	"sync"
 )
 
 // constPrimKind tags a compile-time constant primitive value.
@@ -122,7 +123,14 @@ type scopeExtra struct {
 	// varDecls holds non-parameter var and function declarations in small
 	// function scopes before promoting to varDeclsMap.
 	varDecls    []namedVarDecl
-	varDeclsMap map[string][]varDecl
+	varDeclsMap map[string]varDeclBucket
+}
+
+// varDeclBucket stores the first var or function declaration inline and spills
+// only duplicate declarations for the same name into rest.
+type varDeclBucket struct {
+	first varDecl
+	rest  []varDecl
 }
 
 // scope tracks lexical and function scopes during semantic analysis.
@@ -212,11 +220,23 @@ func (sc *scope) setBinding(name string, id symID, slab *growSlab[scopeBinding])
 }
 
 // recordVarDecl records one non-parameter var or function declaration in sc.
+// addVarDeclBucket appends d to m[name] without allocating a slice for the
+// common single-declaration case.
+func addVarDeclBucket(m map[string]varDeclBucket, name string, d varDecl) {
+	b, ok := m[name]
+	if !ok {
+		m[name] = varDeclBucket{first: d}
+		return
+	}
+	b.rest = append(b.rest, d)
+	m[name] = b
+}
+
 func (sc *scope) recordVarDecl(name string, pos uint32, isFunc bool, extraSlab *growSlab[scopeExtra], declSlab *growSlab[namedVarDecl]) {
-	// Fast path: append directly when varDecls already promoted to a map.
+	// Fast path: record directly when varDecls already promoted to a map.
 	ex := sc.ensureExtra(extraSlab)
 	if ex.varDeclsMap != nil {
-		ex.varDeclsMap[name] = append(ex.varDeclsMap[name], varDecl{pos: pos, isFunc: isFunc})
+		addVarDeclBucket(ex.varDeclsMap, name, varDecl{pos: pos, isFunc: isFunc})
 		return
 	}
 
@@ -231,12 +251,12 @@ func (sc *scope) recordVarDecl(name string, pos uint32, isFunc bool, extraSlab *
 	}
 
 	// Promote to a map once the compact slice exceeds 16 entries.
-	m := make(map[string][]varDecl, len(ex.varDecls)+4)
+	m := make(map[string]varDeclBucket, len(ex.varDecls)+4)
 	for _, d := range ex.varDecls {
-		m[d.name] = append(m[d.name], varDecl{pos: d.pos, isFunc: d.isFunc})
+		addVarDeclBucket(m, d.name, varDecl{pos: d.pos, isFunc: d.isFunc})
 	}
 	ex.varDecls = nil
-	m[name] = append(m[name], varDecl{pos: pos, isFunc: isFunc})
+	addVarDeclBucket(m, name, varDecl{pos: pos, isFunc: isFunc})
 	ex.varDeclsMap = m
 }
 
@@ -475,21 +495,122 @@ func isHoistedStmt(st Stmt) bool {
 // analyzeProgram resolves scopes, captures, constant folding, and mutation info for prog.
 // opt.Standard resolves private names, which psychoscript refuses, and
 // opt.GlobalVar picks the top-level vars and functions that are globals.
+// analyzerPool reuses analyzer and semanticInfo scratch buffers across small
+// and medium module compiles so multi-module ESM graphs avoid per-module slab
+// and slice churn.
+var analyzerPool = sync.Pool{New: func() any {
+	return &analyzer{info: &semanticInfo{}}
+}}
+
+// releaseAnalyzer clears transient references on a and returns it to
+// analyzerPool when its backing storage stays within reusable limits.
+func releaseAnalyzer(a *analyzer) {
+	// Reset semanticInfo slices and maps, dropping oversized backing storage.
+	if a == nil {
+		return
+	}
+	const maxRetainedScopes = 256
+	const maxRetainedSyms = 1024
+	info := a.info
+	if info != nil {
+		clear(info.scopes)
+		clear(info.symbols)
+		clear(info.esmImportOrder)
+		clear(info.esmImportInline[:])
+		clear(info.esmImports)
+		if cap(info.scopes) > maxRetainedScopes {
+			info.scopes = nil
+		} else {
+			info.scopes = info.scopes[:0]
+		}
+		if cap(info.symbols) > maxRetainedSyms {
+			info.symbols = nil
+		} else {
+			info.symbols = info.symbols[:0]
+		}
+		if cap(info.hoistedBuf) > maxRetainedSyms {
+			info.hoistedBuf = nil
+		} else {
+			info.hoistedBuf = info.hoistedBuf[:0]
+		}
+		if len(info.argsSym) > 64 {
+			info.argsSym = nil
+		} else {
+			clear(info.argsSym)
+		}
+		if len(info.targetSym) > 64 {
+			info.targetSym = nil
+		} else {
+			clear(info.targetSym)
+		}
+		if len(info.esmImportNsMap) > 64 {
+			info.esmImportNsMap = nil
+		} else {
+			clear(info.esmImportNsMap)
+		}
+		info.esmImportOrder = nil
+		if cap(info.esmImports) > 64 {
+			info.esmImports = nil
+		} else {
+			info.esmImports = info.esmImports[:0]
+		}
+		info.err = nil
+		info.esmExportsSym, info.esmImportSym, info.esmMetaSym, info.esmDefaultSym = 0, 0, 0, 0
+		info.hasESMDefault = false
+	}
+
+	// Reset analyzer slabs and return the struct to the pool.
+	if len(a.bindingSlab.buf) > 512 {
+		a.bindingSlab = growSlab[scopeBinding]{}
+	} else {
+		clear(a.bindingSlab.buf[:a.bindingSlab.next])
+		a.bindingSlab.next = 0
+	}
+	if len(a.extraSlab.buf) > 128 {
+		a.extraSlab = growSlab[scopeExtra]{}
+	} else {
+		clear(a.extraSlab.buf[:a.extraSlab.next])
+		a.extraSlab.next = 0
+	}
+	if len(a.varDeclSlab.buf) > 256 {
+		a.varDeclSlab = growSlab[namedVarDecl]{}
+	} else {
+		clear(a.varDeclSlab.buf[:a.varDeclSlab.next])
+		a.varDeclSlab.next = 0
+	}
+	if len(a.fnCallBefore) > 64 {
+		a.fnCallBefore = nil
+	} else {
+		clear(a.fnCallBefore)
+	}
+	a.cancel = nil
+	analyzerPool.Put(a)
+}
+
 func analyzeProgram(prog *ProgramAST, opt Options, cancel *cancelCheck) (*semanticInfo, *CompileError) {
-	// Create root program scope and run two-pass declaration + reference analysis.
+	_, info, err := analyzeProgramPooled(prog, opt, cancel)
+	return info, err
+}
+
+func analyzeProgramPooled(prog *ProgramAST, opt Options, cancel *cancelCheck) (*analyzer, *semanticInfo, *CompileError) {
+	// Acquire a pooled analyzer and size its root scope and symbol slices.
 	srcBytes := int(prog.Sp.End)
 	estSyms := max(16, max(len(prog.Body)*2, min(srcBytes/80, 1<<18)))
 	estScopes := max(8, max(len(prog.Body), min(srcBytes/220, 1<<17)))
-	a := &analyzer{
-		info: &semanticInfo{
-			scopes:  make([]scope, 0, estScopes),
-			symbols: make([]symbol, 0, estSyms),
-		},
-		ts:       prog.TypeScript,
-		esm:      prog.ESM,
-		standard: opt.Standard,
-		cancel:   cancel,
+	a := analyzerPool.Get().(*analyzer)
+	if cap(a.info.scopes) < estScopes {
+		a.info.scopes = make([]scope, 0, estScopes)
+	} else {
+		a.info.scopes = a.info.scopes[:0]
 	}
+	if cap(a.info.symbols) < estSyms {
+		a.info.symbols = make([]symbol, 0, estSyms)
+	} else {
+		a.info.symbols = a.info.symbols[:0]
+	}
+
+	// Configure mode flags and cancellation hook for this pass.
+	a.ts, a.esm, a.standard, a.cancel = prog.TypeScript, prog.ESM, opt.Standard, cancel
 
 	// Create the root scope and hoist the program's declarations.
 	rootID := a.pushScope(-1, true)
@@ -515,7 +636,7 @@ func analyzeProgram(prog *ProgramAST, opt Options, cancel *cancelCheck) (*semant
 	for _, st := range prog.Body {
 		a.visitStmt(st, rootID)
 		if a.info.err != nil {
-			return nil, a.info.err
+			return a, nil, a.info.err
 		}
 	}
 
@@ -532,10 +653,10 @@ func analyzeProgram(prog *ProgramAST, opt Options, cancel *cancelCheck) (*semant
 	// Fold constants and report any error that raised.
 	a.finalizeConstFolding()
 	if a.info.err != nil {
-		return nil, a.info.err
+		return a, nil, a.info.err
 	}
 	if prog.PrivateDup != nil {
-		return nil, prog.PrivateDup
+		return a, nil, prog.PrivateDup
 	}
 	a.info.markGlobalVars(opt.GlobalVar)
 	a.info.indexHoistedVars(cancel)
@@ -551,7 +672,7 @@ func analyzeProgram(prog *ProgramAST, opt Options, cancel *cancelCheck) (*semant
 	if len(a.info.scopes) > 0 {
 		a.info.scopes[0].extra = nil
 	}
-	return a.info, nil
+	return a, a.info, nil
 }
 
 // markGlobalVars makes the top-level vars and functions isGlobal reports
@@ -1157,9 +1278,14 @@ func (a *analyzer) checkVarAfterFunc(p *IdentPattern, start uint32, scopeID int)
 	}
 	var last varDecl
 	if ex.varDeclsMap != nil {
-		for _, d := range ex.varDeclsMap[p.Name] {
-			if d.pos < p.Sp.Start && d.pos >= last.pos {
-				last = d
+		if b, ok := ex.varDeclsMap[p.Name]; ok {
+			if b.first.pos < p.Sp.Start && b.first.pos >= last.pos {
+				last = b.first
+			}
+			for _, d := range b.rest {
+				if d.pos < p.Sp.Start && d.pos >= last.pos {
+					last = d
+				}
 			}
 		}
 	} else {

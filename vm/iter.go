@@ -1192,32 +1192,46 @@ func (v *Vm) StepExoticIter(id Id) (Value, bool) {
 		return UndefValue(), false
 	}
 
-	// A host source shapes its own items.
-	if src, ok := v.Heap.Get(ed.Target).Data().(ExoticSource); ok {
-		el, ok := src.ExoticStep(v, idx, ed.Kind)
-		if !ok {
-			ed.Pos = exoticExhausted
-			return UndefValue(), false
-		}
-		ed.Pos++
-		return el, true
-	}
-
-	// Read the element at the position from a typed array or a DataView
-	// (whose elements are its bytes, as psychoscript's iter_step reads
-	// them), reading its length at each step, or from an array.
-	var el Value
+	// Fetch target once and fast-path dense arrays before checking exotic sources.
 	t := v.Heap.Get(ed.Target)
-	if b := iterView(t); b != nil {
-		if idx >= b.Len {
-			ed.Pos = exoticExhausted
-			return UndefValue(), false
+	var el Value
+	if t.Kind == ObjArray {
+		if idx < len(t.Items) {
+			el = t.Items[idx]
+			if el.Kind == KindUninit {
+				el = UndefValue()
+			}
+			ed.Pos = idx + 1
+			if ed.Kind == IterValues {
+				return el, true
+			}
+			if ed.Kind == IterKeys {
+				return NumValue(float64(idx)), true
+			}
+			return ObjValue(v.NewPair(NumValue(float64(idx)), el)), true
 		}
-		el = v.typedGet(ed.Target, b, idx)
-	} else if t.Kind == ObjArray {
 		var ok bool
 		if el, ok = v.arrayIterElem(ed.Target, t, idx); !ok {
 			ed.Pos = exoticExhausted
+			return UndefValue(), false
+		}
+	} else if t.Payload != nil {
+		if src, ok := t.Payload.(ExoticSource); ok {
+			el, ok := src.ExoticStep(v, idx, ed.Kind)
+			if !ok {
+				ed.Pos = exoticExhausted
+				return UndefValue(), false
+			}
+			ed.Pos++
+			return el, true
+		}
+		if b := iterView(t); b != nil {
+			if idx >= b.Len {
+				ed.Pos = exoticExhausted
+				return UndefValue(), false
+			}
+			el = v.typedGet(ed.Target, b, idx)
+		} else {
 			return UndefValue(), false
 		}
 	} else {

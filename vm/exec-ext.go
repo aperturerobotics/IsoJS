@@ -785,6 +785,7 @@ func (v *Vm) defineAccessorHalf(id Id, key Atom, fn Value, flags uint8) {
 
 	// Replace the existing property or append the new one, then reshape the
 	// object.
+	v.Heap.ownProps(obj)
 	if old, ok := obj.Props.Get(key); ok {
 		*old = p
 	} else {

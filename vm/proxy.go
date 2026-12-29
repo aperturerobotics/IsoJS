@@ -157,7 +157,7 @@ func (v *Vm) proxyGet(pd *ProxyData, key Atom, receiver Value) Res {
 					tid := trapVal.Obj()
 					if tObj := v.Heap.Get(tid); tObj.Kind == ObjClosure {
 						mark := v.holdLocals()
-						r = v.runClosure3(trapVal, tid, ObjValue(pd.Handler), ObjValue(pd.Target), v.KeyValue(key), receiver)
+						r = v.runClosure3Data(trapVal, tid, tObj.Closure(), ObjValue(pd.Handler), ObjValue(pd.Target), v.KeyValue(key), receiver)
 						v.releaseLocals(mark)
 						ok = true
 					}

@@ -249,6 +249,7 @@ func (v *Vm) DefineOwnProperty(id Id, key Atom, d Descriptor) error {
 		flags |= PropWritable
 	}
 	p.Flags = flags
+	v.Heap.ownProps(obj)
 	if old, ok := obj.Props.Get(key); ok {
 		*old = p
 	} else {

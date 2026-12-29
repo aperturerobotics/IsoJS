@@ -19,6 +19,14 @@ const canonicalNaNBits uint64 = 0x7ff8000000000000
 // CanonicalMapKey computes the SameValueZero key for v.
 func CanonicalMapKey(v Value) MapKey {
 	switch v.Kind {
+	case KindNum:
+		if v.Num == 0 {
+			return MapKey{Kind: KindNum, Bits: 0}
+		}
+		if v.Num == v.Num {
+			return MapKey{Kind: KindNum, Bits: math.Float64bits(v.Num)}
+		}
+		return MapKey{Kind: KindNum, Bits: canonicalNaNBits}
 	case KindUndef, KindNull, KindUninit:
 		return MapKey{Kind: v.Kind}
 	case KindBool:
@@ -27,14 +35,6 @@ func CanonicalMapKey(v Value) MapKey {
 			b = 1
 		}
 		return MapKey{Kind: KindBool, Bits: b}
-	case KindNum:
-		if math.IsNaN(v.Num) {
-			return MapKey{Kind: KindNum, Bits: canonicalNaNBits}
-		}
-		if v.Num == 0 {
-			return MapKey{Kind: KindNum, Bits: 0}
-		}
-		return MapKey{Kind: KindNum, Bits: math.Float64bits(v.Num)}
 	case KindBig:
 		return MapKey{Kind: KindBig, Bits: uint64(v.Obj())}
 	case KindStr:

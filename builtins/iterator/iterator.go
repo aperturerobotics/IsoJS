@@ -82,7 +82,22 @@ type Helper struct {
 	run vm.CallbackRunner
 	// runReady reports whether run has been prepared for Fn.
 	runReady bool
+	// srcKind caches the resolved built-in sibling kind of (Iter, Next).
+	srcKind uint8
+	// srcID caches Iter.Obj() when srcKind is helperSrcExotic or helperSrcMap.
+	srcID vm.Id
+	// srcHelper caches *Helper when srcKind is helperSrcHelper.
+	srcHelper *Helper
 }
+
+// helperSrc kinds classify an immutable (Helper.Iter, Helper.Next) pair once.
+const (
+	helperSrcUnset uint8 = iota
+	helperSrcGeneric
+	helperSrcExotic
+	helperSrcMap
+	helperSrcHelper
+)
 
 // releaseRunner returns any cached CallbackRunner frame to the VM spare pool.
 func (h *Helper) releaseRunner() {
@@ -838,10 +853,62 @@ func (l *helperLoop) edge(v *vm.VM) error {
 	return v.Step()
 }
 
+// resolveSrc classifies h's immutable (Iter, Next) pair once so subsequent
+// steps dispatch directly to built-in exotic, map, or sibling helper iterators.
+func (h *Helper) resolveSrc(v *vm.VM) {
+	// Default to generic stepping, then recognize built-in iterators and helpers.
+	h.srcKind = helperSrcGeneric
+	if h.Iter.Kind != vm.KindObj || h.Next.Kind != vm.KindObj || !v.IsCallable(h.Next) {
+		return
+	}
+	id := h.Iter.Obj()
+	obj := v.Obj(id)
+	switch obj.Kind {
+	case vm.ObjExoticIter:
+		if h.Next.Obj() == v.Realm.IterNext {
+			h.srcKind = helperSrcExotic
+			h.srcID = id
+		}
+	case vm.ObjMapIter:
+		if h.Next.Obj() == v.Realm.IterNext {
+			h.srcKind = helperSrcMap
+			h.srcID = id
+		}
+	case vm.ObjIterHelper:
+		if sh, ok := obj.Data().(*Helper); ok && isHelperNext(v, h.Next) {
+			h.srcKind = helperSrcHelper
+			h.srcHelper = sh
+		}
+	}
+}
+
 // next spends the owed back-edge, then steps h's source.
 func (l *helperLoop) next(v *vm.VM, h *Helper) (vm.Value, bool, error) {
 	if err := l.edge(v); err != nil {
 		return vm.UndefVal(), true, err
+	}
+	if h.srcKind == helperSrcUnset {
+		h.resolveSrc(v)
+	}
+	switch h.srcKind {
+	case helperSrcExotic:
+		if v.EnterUncounted() {
+			val, more := v.StepExoticIter(h.srcID)
+			v.LeaveUncounted()
+			return val, !more, nil
+		}
+	case helperSrcMap:
+		if v.EnterUncounted() {
+			val, more := v.StepMapIter(h.srcID)
+			v.LeaveUncounted()
+			return val, !more, nil
+		}
+	case helperSrcHelper:
+		if v.EnterUncounted() {
+			val, done, err := h.srcHelper.advance(v)
+			v.LeaveUncounted()
+			return val, done, err
+		}
 	}
 	return stepRecord(v, h.Iter, h.Next, h.siteName())
 }
@@ -859,14 +926,7 @@ func (l *helperLoop) call(v *vm.VM, h *Helper, val vm.Value) (vm.Value, error) {
 		h.runReady = true
 	}
 	if h.run.RefreshDepth() {
-		args := h.run.Args(2)
-		if len(args) > 0 {
-			args[0] = val
-		}
-		if len(args) > 1 {
-			args[1] = vm.NumVal(idx)
-		}
-		if err := h.run.Run(vm.UndefVal()); err != nil {
+		if err := h.run.CallIter(vm.UndefVal(), val, idx); err != nil {
 			return vm.UndefVal(), err
 		}
 		var out vm.Value
@@ -895,14 +955,7 @@ func (l *helperLoop) callPredicate(v *vm.VM, h *Helper, val vm.Value) (bool, err
 
 	// Run prepared callbacks in place and inspect truthiness directly.
 	if h.run.RefreshDepth() {
-		args := h.run.Args(2)
-		if len(args) > 0 {
-			args[0] = val
-		}
-		if len(args) > 1 {
-			args[1] = vm.NumVal(idx)
-		}
-		if err := h.run.Run(vm.UndefVal()); err != nil {
+		if err := h.run.CallIter(vm.UndefVal(), val, idx); err != nil {
 			return false, err
 		}
 		return h.run.Truthy(), nil
@@ -1249,17 +1302,7 @@ func itReduce(v *vm.VM, this vm.Value, args []vm.Value, _ vm.Id) (vm.Value, erro
 			v.BytecodeBuiltin()
 			return acc, nil
 		}
-		slots := run.Args(3)
-		if len(slots) > 0 {
-			slots[0] = acc
-		}
-		if len(slots) > 1 {
-			slots[1] = val
-		}
-		if len(slots) > 2 {
-			slots[2] = vm.NumVal(counter)
-		}
-		if err := run.Run(vm.UndefVal()); err != nil {
+		if err := run.CallIterReduce(vm.UndefVal(), acc, val, counter); err != nil {
 			return vm.UndefVal(), closeOnError(v, iter, err)
 		}
 		run.ResultTo(&acc)

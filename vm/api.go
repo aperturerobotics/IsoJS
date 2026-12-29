@@ -316,6 +316,7 @@ func (v *Vm) defineOwn(id Id, key Atom, val Value, flags PropFlags) {
 	v.rewalk(id, key)
 	v.markContained(val)
 	obj := v.Heap.Get(id)
+	v.Heap.ownProps(obj)
 	if p, ok := obj.Props.Get(key); ok {
 		*p = Prop{Key: key, Value: val, Flags: flags}
 	} else {
@@ -392,8 +393,10 @@ func (v *Vm) DefineNewProps(id Id, keys []Atom, vals []Value) {
 // ReserveProps grows object id's property list to hold n more properties,
 // so a built-in that defines a known set of them allocates the list once.
 func (v *Vm) ReserveProps(id Id, n int) {
-	// An empty list takes its room from the shared literal block.
-	pt := &v.Heap.Get(id).Props
+	// Detach shared properties first; an empty list takes room from the literal block.
+	obj := v.Heap.Get(id)
+	v.Heap.ownProps(obj)
+	pt := &obj.Props
 	if cap(pt.List) == 0 {
 		pt.List = v.Heap.literalProps(n)
 		return
@@ -418,6 +421,7 @@ func (v *Vm) DefineGetter(id Id, key Atom, fn Value) {
 	// Build the accessor property, then replace the existing property of that key
 	// or append a new one, and reshape the object.
 	obj := v.Heap.Get(id)
+	v.Heap.ownProps(obj)
 	prop := Prop{Key: key, Value: UndefValue(), Flags: PropConfigurable}
 	v.Heap.SetAccessor(&prop, &fn, nil)
 	v.noteAccessor(key)
@@ -863,6 +867,15 @@ func (v *Vm) ResolveWith(p Id, val Value) {
 	if val.Obj() == p {
 		v.RejectPromise(p, v.TypeError("Chaining cycle detected for promise #<Promise>"))
 		return
+	}
+
+	// Fast path: plain ordinary object inheriting from Object.prototype with
+	// no own or inherited "then" resolves directly in one lookup.
+	if obj := v.Heap.Get(val.Obj()); obj.Kind == ObjOrdinary && obj.Proto == v.Realm.ObjectProto {
+		if obj.Props.Find(v.Names.Then) < 0 && v.Heap.Get(v.Realm.ObjectProto).Props.Find(v.Names.Then) < 0 {
+			v.ResolvePromise(p, val)
+			return
+		}
 	}
 
 	// As in psychoscript, a then the program defines as a getter is read

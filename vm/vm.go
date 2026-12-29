@@ -1271,7 +1271,7 @@ func (v *Vm) CodeStrVal(s string) Value {
 	if len(s) == 1 && int(s[0]) < len(v.CharVals) {
 		return v.CharVals[s[0]]
 	}
-	if a, ok := v.Atoms.Interned[s]; ok {
+	if a, ok := v.Atoms.lookupInterned(s); ok {
 		if id := v.Atoms.AtomStrs[a]; id >= v.gc.baseStrs {
 			v.Atoms.bufs.At(int(id)).setCode()
 			return StrValue(id)
@@ -2209,7 +2209,9 @@ func (v *Vm) ensureFuncPrototype(id Id) (Value, bool) {
 	}
 	protoID := v.Alloc(NewObj(v.Realm.ObjectProto, ObjOrdinary))
 	v.Heap.Get(protoID).Props.Set(v.Names.Constructor, ObjValue(id), PropWritable|PropConfigurable)
-	v.Heap.Get(id).Props.Set(v.Names.Prototype, ObjValue(protoID), PropWritable)
+	fnObj := v.Heap.Get(id)
+	v.Heap.ownProps(fnObj)
+	fnObj.Props.Set(v.Names.Prototype, ObjValue(protoID), PropWritable)
 	return ObjValue(protoID), true
 }
 
@@ -2263,7 +2265,14 @@ func (v *Vm) readGetter(g Id, key Atom, receiver Value) Res {
 	v.getterRead = g
 	var r Res
 	if o := v.Heap.Get(g); o.Kind == ObjNative && (!v.gc.host || v.nativeDepth != 0) {
-		r = v.callNativeUncounted(o.Native(), g, receiver, nil)
+		nd := o.Native()
+		if nd.Fast != nil {
+			if nd.Fast(v, receiver, nil, &v.fastOut) {
+				v.getterRead = prev
+				return Ok(v.fastOut)
+			}
+		}
+		r = v.callNativeUncounted(nd, g, receiver, nil)
 	} else {
 		r = v.Call(ObjValue(g), receiver, nil)
 	}
@@ -2622,6 +2631,10 @@ func (v *Vm) setProp(id Id, key Atom, val Value) Res {
 		if flags&FlagFrozen != 0 || p.Flags&PropWritable == 0 {
 			return ErrRes(v.readOnlyError(key))
 		}
+		if obj.Props.shared || atomic.LoadUint32(&v.Heap.cloned) != 0 {
+			v.Heap.ownProps(obj)
+			p, _ = obj.Props.Get(key)
+		}
 		p.Value = val
 		p.Flags &^= PropPendingStack
 		return Ok(val)
@@ -2832,7 +2845,7 @@ func (v *Vm) defineLiteral(id Id, key Atom, val *Value) {
 		// no index; otherwise append through PushNew.
 		// Reslicing the field over itself stores no pointer, so the write
 		// pays no garbage collector barrier.
-		if l := obj.Props.List; n < cap(l) && n < propIndexMin && obj.Props.index == nil {
+		if l := obj.Props.List; !obj.Props.shared && atomic.LoadUint32(&v.Heap.cloned) == 0 && n < cap(l) && n < propIndexMin && obj.Props.index == nil {
 			obj.Props.List = obj.Props.List[:n+1]
 			p := &obj.Props.List[n]
 			p.Value, p.Key, p.Flags, p.acc = *val, key, PropDefault, 0
@@ -2846,6 +2859,10 @@ func (v *Vm) defineLiteral(id Id, key Atom, val *Value) {
 	// A repeated key overwrites in place. Replacing an accessor or other
 	// attributes changes what inline caches assumed, so the object reshapes.
 	if p, ok := obj.Props.Get(key); ok {
+		if obj.Props.shared || atomic.LoadUint32(&v.Heap.cloned) != 0 {
+			v.Heap.ownProps(obj)
+			p, _ = obj.Props.Get(key)
+		}
 		if p.IsAccessor() || p.Flags != PropDefault {
 			p.acc, p.Flags = 0, PropDefault
 			v.reshape(obj)
@@ -3003,7 +3020,11 @@ func (v *Vm) deleteObjProp(id Id, key Atom) Res {
 	}
 
 	// An existing property is deleted only when it is configurable on an object that is not fixed.
-	if fixed || p.Flags&PropConfigurable == 0 || !obj.Props.Delete(key) {
+	if fixed || p.Flags&PropConfigurable == 0 {
+		return ErrRes(v.cannotDeleteError(key))
+	}
+	v.Heap.ownProps(obj)
+	if !obj.Props.Delete(key) {
 		return ErrRes(v.cannotDeleteError(key))
 	}
 	v.reshape(obj)
