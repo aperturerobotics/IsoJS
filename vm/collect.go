@@ -384,6 +384,17 @@ func (v *Vm) heapBodyEnd(val Value) {
 	v.Stack = v.Stack[:len(v.Stack)-1]
 }
 
+// hasOuterEntry reports whether an enclosing call frame is also a top-level
+// entry body, such as an outer ES module evaluating nested imports.
+func (v *Vm) hasOuterEntry() bool {
+	for i := len(v.Frames) - 2; i >= 0; i-- {
+		if v.Frames[i].Func != nil && v.Frames[i].Func.IsEntry {
+			return true
+		}
+	}
+	return false
+}
+
 // heapOver reports whether the heap meter's debt is past its limit, so a
 // collection must measure before stress pacing may defer one.
 func (v *Vm) heapOver() bool {

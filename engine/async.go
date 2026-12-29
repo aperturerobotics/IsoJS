@@ -71,6 +71,8 @@ func NewSessionWithConfig(cfg SessionConfig) *Session {
 		moduleResolver: cfg.ModuleResolver,
 		loader:         loader,
 		esmModules:     make(map[string]*esmRecord),
+		esmAliases:     make(map[string]string),
+		esmResolved:    make(map[esmSpecKey]string),
 	}
 	v.AddRoots(s.roots)
 	if cfg.DefineGlobalThis {
@@ -166,7 +168,7 @@ func (s *Session) NewAsyncFunc(name string, fn func(ctx context.Context, args []
 // native host function (such as __eval_cell_module during rlm.act).
 func (s *Session) EvalModule(source string) (vm.Value, error) {
 	// Load the module source, reporting syntax errors as JSError.
-	entry, cerr, err := loadSource(s.runContext(), s.vm, source, compiler.Options{})
+	entry, cerr, err := s.loadSource(s.runContext(), source, compiler.Options{})
 	if cerr != nil {
 		return vm.UndefValue(), &JSError{Name: "SyntaxError", Message: cerr.Message}
 	}
@@ -316,12 +318,12 @@ func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, err
 		GlobalVar: func(name string) bool { return s.vm.IsGlobalVar(s.vm.Atoms.Intern(name)) },
 	}
 	s.collectBetweenRuns()
-	entry, cerr, err := loadSource(ctx, s.vm, wrapped, opt)
+	entry, cerr, err := s.loadSource(ctx, wrapped, opt)
 	if cerr != nil && isExpr {
 		if wrapped, err = wrapREPLStatements(ctx, trimmed, declared); err != nil {
 			return vm.UndefValue(), err
 		}
-		entry, cerr, err = loadSource(ctx, s.vm, wrapped, opt)
+		entry, cerr, err = s.loadSource(ctx, wrapped, opt)
 	}
 	if cerr != nil {
 		return vm.UndefValue(), &JSError{Name: "SyntaxError", Message: cerr.Message}

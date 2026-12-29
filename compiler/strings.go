@@ -56,3 +56,18 @@ func (s *Strings) Text(a Atom) string {
 func (s *Strings) Len() int {
 	return len(s.list)
 }
+
+// Reset clears interned entries while retaining moderately sized backing storage
+// so a session compiling many modules avoids repeated map and slice allocations.
+func (s *Strings) Reset() {
+	// Drop oversized tables so one large bundle does not pin heap across small compiles.
+	const maxRetained = 2048
+	if cap(s.list) > maxRetained || len(s.index) > maxRetained {
+		s.list = nil
+		s.index = nil
+		return
+	}
+	clear(s.list)
+	s.list = s.list[:0]
+	clear(s.index)
+}

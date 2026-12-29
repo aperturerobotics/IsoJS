@@ -151,14 +151,10 @@ type varDecl struct {
 }
 
 // ensureExtra lazily carves sc.extra from slab on first rare-table write.
-func (sc *scope) ensureExtra(slab *[]scopeExtra) *scopeExtra {
+func (sc *scope) ensureExtra(slab *growSlab[scopeExtra]) *scopeExtra {
 	if sc.extra == nil {
 		if slab != nil {
-			if len(*slab) == 0 {
-				*slab = make([]scopeExtra, 64)
-			}
-			sc.extra = &(*slab)[0]
-			*slab = (*slab)[1:]
+			sc.extra = slab.alloc(8, 64, scopeExtra{})
 		} else {
 			sc.extra = &scopeExtra{}
 		}
@@ -182,7 +178,7 @@ func (sc *scope) lookupBinding(name string) (symID, bool) {
 
 // setBinding binds name to id in sc, carving small capacity from slab before
 // promoting to a map past 8 entries.
-func (sc *scope) setBinding(name string, id symID, slab *[]scopeBinding) {
+func (sc *scope) setBinding(name string, id symID, slab *growSlab[scopeBinding]) {
 	// Fast path: update an existing map or inline binding entry.
 	if sc.bindings != nil {
 		sc.bindings[name] = id
@@ -198,11 +194,7 @@ func (sc *scope) setBinding(name string, id symID, slab *[]scopeBinding) {
 	// Carve inline storage from slab when empty, and append while capacity remains.
 	const smallCap = 8
 	if cap(sc.small) == 0 {
-		if len(*slab) < smallCap {
-			*slab = make([]scopeBinding, 512)
-		}
-		sc.small = (*slab)[:0:smallCap]
-		*slab = (*slab)[smallCap:]
+		sc.small = slab.carveZero(32, 512, smallCap)[:0:smallCap]
 	}
 	if len(sc.small) < cap(sc.small) {
 		sc.small = append(sc.small, scopeBinding{name: name, id: id})
@@ -220,7 +212,7 @@ func (sc *scope) setBinding(name string, id symID, slab *[]scopeBinding) {
 }
 
 // recordVarDecl records one non-parameter var or function declaration in sc.
-func (sc *scope) recordVarDecl(name string, pos uint32, isFunc bool, extraSlab *[]scopeExtra, declSlab *[]namedVarDecl) {
+func (sc *scope) recordVarDecl(name string, pos uint32, isFunc bool, extraSlab *growSlab[scopeExtra], declSlab *growSlab[namedVarDecl]) {
 	// Fast path: append directly when varDecls already promoted to a map.
 	ex := sc.ensureExtra(extraSlab)
 	if ex.varDeclsMap != nil {
@@ -231,11 +223,7 @@ func (sc *scope) recordVarDecl(name string, pos uint32, isFunc bool, extraSlab *
 	// Carve initial compact slice storage from declSlab, growing up to 16 entries.
 	const slabCap = 4
 	if cap(ex.varDecls) == 0 && declSlab != nil {
-		if len(*declSlab) < slabCap {
-			*declSlab = make([]namedVarDecl, 256)
-		}
-		ex.varDecls = (*declSlab)[:0:slabCap]
-		*declSlab = (*declSlab)[slabCap:]
+		ex.varDecls = declSlab.carveZero(16, 256, slabCap)[:0:slabCap]
 	}
 	if len(ex.varDecls) < 16 {
 		ex.varDecls = append(ex.varDecls, namedVarDecl{name: name, pos: pos, isFunc: isFunc})
@@ -596,9 +584,9 @@ func (s *semanticInfo) indexHoistedVars(cancel *cancelCheck) {
 
 type analyzer struct {
 	info         *semanticInfo
-	bindingSlab  []scopeBinding
-	extraSlab    []scopeExtra
-	varDeclSlab  []namedVarDecl
+	bindingSlab  growSlab[scopeBinding]
+	extraSlab    growSlab[scopeExtra]
+	varDeclSlab  growSlab[namedVarDecl]
 	fnCallBefore map[symID]uint32
 	// ts selects TypeScript's redeclaration rules (see redeclares).
 	ts bool
@@ -926,17 +914,17 @@ func (a *analyzer) hoistStmts(stmts []Stmt, scopeID int) {
 	// Pre-declare hoisted var and function declarations in the current scope.
 	for _, st := range stmts {
 		a.cancel.step()
+		if ed, ok := st.(*ExportDecl); ok {
+			if ed.Decl == nil {
+				continue
+			}
+			st = ed.Decl
+		}
 		switch s := st.(type) {
 		case *FuncDecl:
 			if !s.Declare && s.Name != "" {
 				id := a.declare(scopeID, s.Name, VarKindVar, s.NameSpan.Start, false, true, false)
 				s.sym = uint32(id) + 1
-			}
-		case *ExportDecl:
-			if s.Decl != nil {
-				var one [1]Stmt
-				one[0] = s.Decl
-				a.hoistStmts(one[:], scopeID)
 			}
 		case *VarDecl:
 			if !s.Declare && s.Kind == VarKindVar {
@@ -1384,6 +1372,12 @@ func (a *analyzer) hoistLexical(stmts []Stmt, scopeID int, keepCheck bool) {
 	first := len(a.info.symbols)
 	for _, st := range stmts {
 		a.cancel.step()
+		if ed, ok := st.(*ExportDecl); ok {
+			if ed.Decl == nil {
+				continue
+			}
+			st = ed.Decl
+		}
 		switch s := st.(type) {
 		case *VarDecl:
 			if s.Declare || s.Kind == VarKindVar {
@@ -1427,12 +1421,7 @@ func (a *analyzer) hoistLexical(stmts []Stmt, scopeID int, keepCheck bool) {
 				}
 			}
 			s.hoisted = true
-		case *ExportDecl:
-			if s.Decl != nil {
-				var one [1]Stmt
-				one[0] = s.Decl
-				a.hoistLexical(one[:], scopeID, keepCheck)
-			}
+
 		case *EmptyStmt:
 			a.hoistAmbient(s, scopeID)
 		case *FuncDecl:

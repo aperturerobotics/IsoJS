@@ -61,7 +61,7 @@ func (s *Session) dynamicFunction(name, keyword string, proto vm.Id) vm.Value {
 
 // runSource compiles src as a module body and returns what it returns.
 func (s *Session) runSource(v *vm.Vm, src string) vm.Res {
-	entry, cerr, err := loadSource(s.runContext(), v, src, compiler.Options{SyncModule: true})
+	entry, cerr, err := s.loadSource(s.runContext(), src, compiler.Options{SyncModule: true})
 	if cerr != nil {
 		return vm.ErrRes(v.SyntaxError(cerr.Message))
 	}

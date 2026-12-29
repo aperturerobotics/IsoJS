@@ -825,29 +825,49 @@ func (v *Vm) AppendProgram(vp *Program) *FuncProto {
 	protoBase := uint32(len(v.Protos))
 	tplBase := uint32(len(v.templates))
 
-	// Map each of the program's globals to a slot in the VM's global table, adding
-	// names it lacks.
-	globalRemap := make([]uint32, len(vp.Globals))
-	globalIndex := make(map[Atom]uint32, len(v.GlobalNames))
-	for i, a := range v.GlobalNames {
-		globalIndex[a] = uint32(i)
-	}
-	for i, a := range vp.Globals {
-		if idx, ok := globalIndex[a]; ok {
-			globalRemap[i] = idx
-			if val, exists := v.GlobalMap[a]; exists {
-				v.Globals[idx] = val
+	// Map each of the program's globals to a slot in the VM's global table,
+	// skipping the index map when the program adds no globals or the table is small.
+	var globalRemap []uint32
+	if len(vp.Globals) > 0 {
+		globalRemap = make([]uint32, len(vp.Globals))
+		var globalIndex map[Atom]uint32
+		if len(v.GlobalNames) > 32 {
+			globalIndex = make(map[Atom]uint32, len(v.GlobalNames))
+			for i, a := range v.GlobalNames {
+				globalIndex[a] = uint32(i)
 			}
-			continue
 		}
-		idx := uint32(len(v.GlobalNames))
-		globalIndex[a] = idx
-		globalRemap[i] = idx
-		v.GlobalNames = append(v.GlobalNames, a)
-		if val, exists := v.GlobalMap[a]; exists {
-			v.Globals = append(v.Globals, val)
-		} else {
-			v.Globals = append(v.Globals, UninitValue())
+		for i, a := range vp.Globals {
+			found := false
+			var idx uint32
+			if globalIndex != nil {
+				idx, found = globalIndex[a]
+			} else {
+				for j, existing := range v.GlobalNames {
+					if existing == a {
+						idx, found = uint32(j), true
+						break
+					}
+				}
+			}
+			if found {
+				globalRemap[i] = idx
+				if val, exists := v.GlobalMap[a]; exists {
+					v.Globals[idx] = val
+				}
+				continue
+			}
+			idx = uint32(len(v.GlobalNames))
+			if globalIndex != nil {
+				globalIndex[a] = idx
+			}
+			globalRemap[i] = idx
+			v.GlobalNames = append(v.GlobalNames, a)
+			if val, exists := v.GlobalMap[a]; exists {
+				v.Globals = append(v.Globals, val)
+			} else {
+				v.Globals = append(v.Globals, UninitValue())
+			}
 		}
 	}
 
@@ -903,6 +923,19 @@ func (v *Vm) NewNativeFunc(name string, fn func(*Vm, Value, []Value) Res) Value 
 			return fn(vm, this, args)
 		},
 	})
+	return ObjValue(v.Alloc(obj))
+}
+
+// NewNativeFuncWithData creates a callable native function object carrying data
+// and carving its NativeData payload from the VM's native slab.
+func (v *Vm) NewNativeFuncWithData(name string, data Value, fn NativeFn) Value {
+	// Carve a native payload from the heap slab and bind it to a new function object.
+	nd := v.Heap.newNative()
+	nd.Name = name
+	nd.Data = data
+	nd.Fn = fn
+	obj := NewObj(v.Realm.FunctionProto, ObjNative)
+	obj.SetNative(nd)
 	return ObjValue(v.Alloc(obj))
 }
 

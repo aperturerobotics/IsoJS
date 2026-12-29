@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"strings"
 	"testing"
 	"time"
@@ -468,4 +469,306 @@ func TestCanceledWhileCompilingSource(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestResolvePathSpecifierEquivalence checks ResolvePathSpecifier against POSIX
+// path.Clean(path.Join(base, specifier)) across relative, absolute, and bare forms.
+func TestResolvePathSpecifierEquivalence(t *testing.T) {
+	// Exercise clean fast paths and fallback edge cases against reference POSIX cleaning.
+	cases := [][2]string{
+		{"", "/a/b.js"},
+		{"", "/a//b/../c.js"},
+		{"", "/"},
+		{"/dist/main.js", "./pkg/mod.js"},
+		{"/dist/pkg/mod_0.js", "../builtin.js"},
+		{"/dist/pkg/mod_0.js", "./std_1.js"},
+		{"/dist/pkg/sub/a.js", "../peer/b.js"},
+		{"/a.js", "../b.js"},
+		{"/a/b/", "./c.js"},
+		{"/a/b/c.js", "./"},
+		{"/a/b/c.js", "./."},
+		{"/a/b/c.js", "./.."},
+		{"/a/b/c.js", "./x/../y.js"},
+		{"/a/b/c.js", "./x//y.js"},
+		{"/a/b/c.js", "./x/"},
+		{"/a/b/c.js", "../../d.js"},
+		{"/a/b/c.js", "/abs/clean.js"},
+		{"/a/b/c.js", "/abs/trailing/"},
+		{"/a/b/c.js", "bare-pkg"},
+		{"", "./top.js"},
+		{"", "../top.js"},
+	}
+	for _, tc := range cases {
+		referrer, spec := tc[0], tc[1]
+		got := engine.ResolvePathSpecifier(referrer, spec)
+		want := spec
+		if strings.HasPrefix(spec, "/") {
+			want = path.Clean(spec)
+		} else if strings.HasPrefix(spec, "./") || strings.HasPrefix(spec, "../") {
+			base := "/"
+			if referrer != "" {
+				base = path.Dir(referrer)
+			}
+			want = path.Clean(path.Join(base, spec))
+		}
+		if got != want {
+			t.Errorf("ResolvePathSpecifier(%q, %q) = %q, want %q", referrer, spec, got, want)
+		}
+	}
+}
+
+// TestESModuleResolverDedupAndCustomSemantics checks that already-loaded
+// modules skip redundant ModuleResolver reads while preserving extension
+// rewrites, per-referrer bare specifiers, mutable function exports, resolver
+// replacement, failure rollback, snapshot restore, and MaxHeapBytes checks.
+func TestESModuleResolverDedupAndCustomSemantics(t *testing.T) {
+	t.Run("SharedPathAndExtensionAlias", func(t *testing.T) {
+		// Count every resolver invocation across shared and extensionless imports.
+		files := map[string]string{
+			"/dist/shared.js": `
+				export function add(a, b) { return a + b; }
+				export const BASE = 10;
+			`,
+			"/dist/pkg/a.js": `
+				import { add, BASE } from '../shared';
+				export const valA = add(BASE, 1);
+			`,
+			"/dist/pkg/b.js": `
+				import { add } from '../shared';
+				import { BASE } from '../shared.js';
+				export const valB = add(BASE, 2);
+			`,
+			"/dist/main.js": `
+				import { valA } from './pkg/a.js';
+				import { valB } from './pkg/b.js';
+				import { BASE } from './shared.js';
+				export const sum = valA + valB + BASE;
+			`,
+		}
+		reads := make(map[string]int)
+		s := engine.NewSessionWithConfig(engine.SessionConfig{
+			ModuleResolver: func(referrer, specifier string) (engine.ModuleSource, error) {
+				id := engine.ResolvePathSpecifier(referrer, specifier)
+				if _, ok := files[id]; !ok && !strings.HasSuffix(id, ".js") {
+					id += ".js"
+				}
+				src, ok := files[id]
+				if !ok {
+					return engine.ModuleSource{}, fmt.Errorf("missing: %s", id)
+				}
+				reads[id]++
+				return engine.ModuleSource{ID: id, Source: src}, nil
+			},
+		})
+		ns, err := s.ImportModule(t.Context(), "/dist/main.js")
+		if err != nil {
+			t.Fatalf("ImportModule failed: %v", err)
+		}
+		got, err := s.VM().Get(ns.Obj(), s.VM().Atoms.Intern("sum"))
+		if err != nil || got.Kind != vm.KindNum || got.Num != 33 {
+			t.Fatalf("sum = %v (err=%v), want 33", got, err)
+		}
+		for id, count := range reads {
+			if count != 1 {
+				t.Errorf("resolver read %s %d times, want 1", id, count)
+			}
+		}
+	})
+
+	t.Run("PerReferrerBareSpecifiers", func(t *testing.T) {
+		// Resolve the same bare specifier differently per importing directory.
+		reads := make(map[string]int)
+		s := engine.NewSessionWithConfig(engine.SessionConfig{
+			ModuleResolver: func(referrer, specifier string) (engine.ModuleSource, error) {
+				if specifier == "pkg" {
+					if strings.HasPrefix(referrer, "/a/") {
+						reads["/a/pkg.js"]++
+						return engine.ModuleSource{ID: "/a/pkg.js", Source: "export const v = 1;"}, nil
+					}
+					reads["/b/pkg.js"]++
+					return engine.ModuleSource{ID: "/b/pkg.js", Source: "export const v = 2;"}, nil
+				}
+				switch engine.ResolvePathSpecifier(referrer, specifier) {
+				case "/a/mod.js":
+					reads["/a/mod.js"]++
+					return engine.ModuleSource{ID: "/a/mod.js", Source: "import { v } from 'pkg'; export async function getA() { return v + (await import('pkg')).v; }"}, nil
+				case "/b/mod.js":
+					reads["/b/mod.js"]++
+					return engine.ModuleSource{ID: "/b/mod.js", Source: "import { v } from 'pkg'; export async function getB() { return v + (await import('pkg')).v; }"}, nil
+				case "/main.js":
+					reads["/main.js"]++
+					return engine.ModuleSource{ID: "/main.js", Source: "import { getA } from './a/mod.js'; import { getB } from './b/mod.js'; export const res = (await getA()) * 10 + (await getB());"}, nil
+				}
+				return engine.ModuleSource{}, fmt.Errorf("missing %s from %s", specifier, referrer)
+			},
+		})
+		ns, err := s.ImportModule(t.Context(), "/main.js")
+		if err != nil {
+			t.Fatalf("ImportModule failed: %v", err)
+		}
+		got, err := s.VM().Get(ns.Obj(), s.VM().Atoms.Intern("res"))
+		if err != nil || got.Kind != vm.KindNum || got.Num != 24 {
+			t.Fatalf("res = %v (err=%v), want 24", got, err)
+		}
+		for id, count := range reads {
+			if count != 1 {
+				t.Errorf("resolver read %s %d times, want 1", id, count)
+			}
+		}
+	})
+
+	t.Run("BareSpecifierIdentityDoesNotHijackOtherReferrer", func(t *testing.T) {
+		// Verify a bare specifier returning ID "" (defaulting to "pkg") for one
+		// referrer does not hijack another referrer resolving "pkg" differently.
+		reads := make(map[string]int)
+		s := engine.NewSessionWithConfig(engine.SessionConfig{
+			ModuleResolver: func(referrer, specifier string) (engine.ModuleSource, error) {
+				if specifier == "pkg" {
+					if strings.HasPrefix(referrer, "/a/") {
+						reads["/a:pkg"]++
+						return engine.ModuleSource{ID: "", Source: "export const v = 1;"}, nil
+					}
+					reads["/b:pkg"]++
+					return engine.ModuleSource{ID: "/b/pkg.js", Source: "export const v = 2;"}, nil
+				}
+				switch engine.ResolvePathSpecifier(referrer, specifier) {
+				case "/a/mod.js":
+					reads["/a/mod.js"]++
+					return engine.ModuleSource{ID: "/a/mod.js", Source: "import { v } from 'pkg'; export async function getA() { return v + (await import('pkg')).v; }"}, nil
+				case "/b/mod.js":
+					reads["/b/mod.js"]++
+					return engine.ModuleSource{ID: "/b/mod.js", Source: "import { v } from 'pkg'; export async function getB() { return v + (await import('pkg')).v; }"}, nil
+				case "/main.js":
+					reads["/main.js"]++
+					return engine.ModuleSource{ID: "/main.js", Source: "import { getA } from './a/mod.js'; import { getB } from './b/mod.js'; export const res = (await getA()) * 10 + (await getB());"}, nil
+				}
+				return engine.ModuleSource{}, fmt.Errorf("missing %s from %s", specifier, referrer)
+			},
+		})
+		ns, err := s.ImportModule(t.Context(), "/main.js")
+		if err != nil {
+			t.Fatalf("ImportModule failed: %v", err)
+		}
+		got, err := s.VM().Get(ns.Obj(), s.VM().Atoms.Intern("res"))
+		if err != nil || got.Kind != vm.KindNum || got.Num != 24 {
+			t.Fatalf("res = %v (err=%v), want 24", got, err)
+		}
+		for key, count := range reads {
+			if count != 1 {
+				t.Errorf("resolver read %s %d times, want 1", key, count)
+			}
+		}
+	})
+
+	t.Run("MutatedExportFunctionLiveBinding", func(t *testing.T) {
+		// Verify reassigned export functions still expose live bindings.
+		files := map[string]string{
+			"/fn.js": `
+				export function f() { return 1; }
+				export function swap() { f = () => 2; }
+			`,
+			"/main.js": `
+				import { f, swap } from './fn.js';
+				const before = f();
+				swap();
+				const after = f();
+				export const out = before * 10 + after;
+			`,
+		}
+		s := engine.NewSessionWithConfig(engine.SessionConfig{ModuleResolver: mapResolver(files)})
+		ns, err := s.ImportModule(t.Context(), "/main.js")
+		if err != nil {
+			t.Fatalf("ImportModule failed: %v", err)
+		}
+		got, err := s.VM().Get(ns.Obj(), s.VM().Atoms.Intern("out"))
+		if err != nil || got.Kind != vm.KindNum || got.Num != 12 {
+			t.Fatalf("out = %v (err=%v), want 12", got, err)
+		}
+	})
+
+	t.Run("FailureRollbackAndSetModuleResolver", func(t *testing.T) {
+		// Verify failed imports never poison aliases and SetModuleResolver clears them.
+		calls := 0
+		s := engine.NewSessionWithConfig(engine.SessionConfig{
+			ModuleResolver: func(referrer, specifier string) (engine.ModuleSource, error) {
+				calls++
+				if calls == 1 {
+					return engine.ModuleSource{ID: "/bad.js", Source: "throw new Error('boom');"}, nil
+				}
+				return engine.ModuleSource{ID: "/bad.js", Source: "export const ok = 7;"}, nil
+			},
+		})
+		if _, err := s.ImportModule(t.Context(), "/bad"); err == nil {
+			t.Fatal("expected first import to fail")
+		}
+		ns, err := s.ImportModule(t.Context(), "/bad")
+		if err != nil {
+			t.Fatalf("retry import failed: %v", err)
+		}
+		got, err := s.VM().Get(ns.Obj(), s.VM().Atoms.Intern("ok"))
+		if err != nil || got.Kind != vm.KindNum || got.Num != 7 {
+			t.Fatalf("ok = %v (err=%v), want 7", got, err)
+		}
+		s.SetModuleResolver(func(_, _ string) (engine.ModuleSource, error) {
+			return engine.ModuleSource{ID: "/v2.js", Source: "export const ok = 9;"}, nil
+		})
+		ns2, err := s.ImportModule(t.Context(), "/bad")
+		if err != nil {
+			t.Fatalf("import after SetModuleResolver failed: %v", err)
+		}
+		got2, err := s.VM().Get(ns2.Obj(), s.VM().Atoms.Intern("ok"))
+		if err != nil || got2.Kind != vm.KindNum || got2.Num != 9 {
+			t.Fatalf("ok after SetModuleResolver = %v (err=%v), want 9", got2, err)
+		}
+	})
+
+	t.Run("SnapshotRestoreClearsESMCaches", func(t *testing.T) {
+		// Verify RestoreSnapshot invalidates esmModules and alias caches.
+		reads := 0
+		s := engine.NewSessionWithConfig(engine.SessionConfig{
+			ModuleResolver: func(referrer, specifier string) (engine.ModuleSource, error) {
+				reads++
+				return engine.ModuleSource{ID: "/mod.js", Source: "export const v = 42;"}, nil
+			},
+		})
+		snap, err := s.SaveSnapshot()
+		if err != nil {
+			t.Fatalf("SaveSnapshot failed: %v", err)
+		}
+		if _, err := s.ImportModule(t.Context(), "/mod"); err != nil {
+			t.Fatalf("first import failed: %v", err)
+		}
+		if _, err := s.ImportModule(t.Context(), "/mod"); err != nil {
+			t.Fatalf("cached import failed: %v", err)
+		}
+		if reads != 1 {
+			t.Fatalf("reads before restore = %d, want 1", reads)
+		}
+		if err := s.RestoreSnapshot(snap); err != nil {
+			t.Fatalf("RestoreSnapshot failed: %v", err)
+		}
+		if _, err := s.ImportModule(t.Context(), "/mod"); err != nil {
+			t.Fatalf("post-restore import failed: %v", err)
+		}
+		if reads != 2 {
+			t.Fatalf("reads after restore = %d, want 2", reads)
+		}
+	})
+
+	t.Run("MaxHeapBytesStillEnforcedInNestedModule", func(t *testing.T) {
+		// Verify nested module startup still enforces MaxHeapBytes.
+		limit := uint64(512 << 10)
+		files := map[string]string{
+			"/big.js":  "export const buf = new Uint8Array(1024 * 1024);",
+			"/main.js": "import { buf } from './big.js'; export const n = buf.length;",
+		}
+		s := engine.NewSessionWithConfig(engine.SessionConfig{
+			Limits:         vm.Limits{MaxHeapBytes: &limit, Collect: true},
+			ModuleResolver: mapResolver(files),
+		})
+		_, err := s.ImportModule(t.Context(), "/main.js")
+		if err == nil || !strings.Contains(err.Error(), "memory limit") {
+			t.Fatalf("nested OOM import = %v, want memory limit error", err)
+		}
+	})
 }

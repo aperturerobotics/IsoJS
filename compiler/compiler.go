@@ -399,13 +399,13 @@ type bytecodeCompiler struct {
 	cancel *cancelCheck
 	// slabScale scales slab chunk sizes with source size so small compiles stay light.
 	slabScale   int
-	opSlab      []Op
-	posSlab     []uint32
-	icSlab      []uint32
-	calleeSlab  [][2]uint32
-	siteSlab    [][3]uint32
-	captureSlab []Capture
-	protoSlab   []protoBundle
+	opSlab      growSlab[Op]
+	posSlab     growSlab[uint32]
+	icSlab      growSlab[uint32]
+	calleeSlab  growSlab[[2]uint32]
+	siteSlab    growSlab[[3]uint32]
+	captureSlab growSlab[Capture]
+	protoSlab   growSlab[protoBundle]
 	// jumpBuf is a reusable LIFO stack for short-circuit branch jump offsets.
 	jumpBuf []int
 }
@@ -427,6 +427,8 @@ func newBytecodeCompiler(source string, sem *semanticInfo, atoms *Strings, opt O
 	if srcLen >= 4096 {
 		estConsts = min(srcLen/48, 1<<18)
 		estProtos = max(8, min(srcLen/512, 1<<16))
+	} else if srcLen >= 256 {
+		estConsts = max(16, srcLen/96)
 	}
 
 	// Reserve slot 0 in protos for the top-level program prototype so nested
@@ -441,7 +443,6 @@ func newBytecodeCompiler(source string, sem *semanticInfo, atoms *Strings, opt O
 		consts:    make([]Value, 0, estConsts),
 		numConsts: make(map[uint64]uint32, min(estConsts/4, 4096)),
 		strConsts: make(map[string]uint32, estConsts),
-		globalOf:  make(map[Atom]uint32),
 		slabScale: scale,
 	}
 }
@@ -455,7 +456,12 @@ func (c *bytecodeCompiler) acquireFn(fnScope int) *fnState {
 		f.fnScope = fnScope
 		return f
 	}
-	return &fnState{fnScope: fnScope}
+	return &fnState{
+		fnScope: fnScope,
+		code:    make([]Op, 0, 32),
+		pos:     make([]uint32, 0, 32),
+		sites:   make([][3]uint32, 0, 8),
+	}
 }
 
 // releaseFn clears transient fields on f and returns it to the freelist.
@@ -505,50 +511,31 @@ func (c *bytecodeCompiler) releaseFn(f *fnState) {
 	c.freeFns = append(c.freeFns, f)
 }
 
+// firstSlab returns the initial slab size for a bytecode slab whose small-file
+// start is small and large-bundle start is large.
+func (c *bytecodeCompiler) firstSlab(small, large int) int {
+	if c.slabScale >= 16 {
+		return large
+	}
+	return small
+}
+
 // allocProtoBundle carves one FuncProto+ProtoMeta+Text bundle from the slab.
 func (c *bytecodeCompiler) allocProtoBundle() *protoBundle {
-	if len(c.protoSlab) == 0 {
-		c.protoSlab = make([]protoBundle, 4*c.slabScale)
-	}
-	b := &c.protoSlab[0]
-	c.protoSlab = c.protoSlab[1:]
-	return b
+	return c.protoSlab.alloc(c.firstSlab(4, 16), 4*c.slabScale, protoBundle{})
 }
 
 // allocIcSlab carves n zeroed uint32 IC slots from a contiguous slab.
 func (c *bytecodeCompiler) allocIcSlab(n int) Ic {
-	// Carve zeroed IC slots from the slab, or allocate directly when oversized.
 	if n <= 0 {
 		return Ic{}
 	}
-	chunk := 256 * c.slabScale
-	if n > chunk/2 {
-		return Ic{Slots: make([]uint32, n)}
-	}
-	if len(c.icSlab) < n {
-		c.icSlab = make([]uint32, chunk)
-	}
-	slots := c.icSlab[:n:n]
-	c.icSlab = c.icSlab[n:]
-	return Ic{Slots: slots}
+	return Ic{Slots: c.icSlab.carveZero(c.firstSlab(64, 256), 256*c.slabScale, n)}
 }
 
 // allocPosZero carves n zeroed uint32 positions from the position slab.
 func (c *bytecodeCompiler) allocPosZero(n int) []uint32 {
-	// Carve zeroed source offsets from the slab, or allocate directly when oversized.
-	if n <= 0 {
-		return nil
-	}
-	chunk := 256 * c.slabScale
-	if n > chunk/2 {
-		return make([]uint32, n)
-	}
-	if len(c.posSlab) < n {
-		c.posSlab = make([]uint32, chunk)
-	}
-	out := c.posSlab[:n:n]
-	c.posSlab = c.posSlab[n:]
-	return out
+	return c.posSlab.carveZero(c.firstSlab(64, 256), 256*c.slabScale, n)
 }
 
 func (c *bytecodeCompiler) cur() *fnState {
@@ -583,10 +570,13 @@ func (c *bytecodeCompiler) atom(s string) Atom {
 }
 
 func (c *bytecodeCompiler) globalIdx(name string) uint32 {
-	// Intern global name into the program's globals table.
+	// Intern global name into the program's globals table, allocating the map lazily.
 	a := c.atom(name)
 	if idx, ok := c.globalOf[a]; ok {
 		return idx
+	}
+	if c.globalOf == nil {
+		c.globalOf = make(map[Atom]uint32, 8)
 	}
 	idx := uint32(len(c.globals))
 	c.globals = append(c.globals, a)
@@ -1595,9 +1585,15 @@ func (c *bytecodeCompiler) initLexicalSlot(sid symID) {
 // source bytes belonging to non-function top-level statements so large
 // top-level literal tables avoid repeated code slice growth while IIFE bundles
 // do not over-allocate.
-func estimateTopOps(body []Stmt, srcLen int) int {
+func estimateTopOps(body []Stmt, srcLen int, esModule bool) int {
 	if srcLen < 4096 {
-		return 0
+		if len(body) == 0 {
+			return 0
+		}
+		if esModule {
+			return max(64, min(len(body)*16, 512))
+		}
+		return max(32, min(len(body)*8, 256))
 	}
 	var topBytes uint64
 	for _, st := range body {
@@ -1646,7 +1642,7 @@ func isIIFEExpr(e Expr) bool {
 func (c *bytecodeCompiler) compileProgram(prog *ProgramAST) *CompileError {
 	// Compile top-level statements directly into reserved program prototype slot 0.
 	rootScope := int(prog.scopeID - 1)
-	estOps := estimateTopOps(prog.Body, len(c.source))
+	estOps := estimateTopOps(prog.Body, len(c.source), c.ESModule)
 	f := &fnState{
 		fnScope: rootScope,
 		code:    make([]Op, 0, estOps),
@@ -2019,11 +2015,11 @@ type protoShape struct {
 func (c *bytecodeCompiler) finishProto(f *fnState, shape protoShape) uint32 {
 	// Copy finalized slices into tight slabs so f's scratch buffers can be reused.
 	icLen := finishCode(f.code)
-	code := slabCopy(&c.opSlab, 256*c.slabScale, f.code)
-	pos := slabCopy(&c.posSlab, 256*c.slabScale, f.pos)
-	captures := slabCopy(&c.captureSlab, 32*c.slabScale, f.captures)
-	callees := slabCopy(&c.calleeSlab, 64*c.slabScale, f.callees)
-	sites := slabCopy(&c.siteSlab, 64*c.slabScale, f.sites)
+	code := c.opSlab.copy(c.firstSlab(64, 256), 256*c.slabScale, f.code)
+	pos := c.posSlab.copy(c.firstSlab(64, 256), 256*c.slabScale, f.pos)
+	captures := c.captureSlab.copy(c.firstSlab(8, 32), 32*c.slabScale, f.captures)
+	callees := c.calleeSlab.copy(c.firstSlab(8, 64), 64*c.slabScale, f.callees)
+	sites := c.siteSlab.copy(c.firstSlab(8, 64), 64*c.slabScale, f.sites)
 
 	// Populate the slab-allocated prototype bundle and append it to c.protos.
 	b := c.allocProtoBundle()
@@ -2239,11 +2235,11 @@ func (c *bytecodeCompiler) compileStmtBody(stmts []Stmt) *CompileError {
 // hoisted from stmts in their dead zone.
 func (c *bytecodeCompiler) initHoistedLexicals(stmts []Stmt) {
 	for _, st := range stmts {
-		if ed, ok := st.(*ExportDecl); ok && ed.Decl != nil {
-			var one [1]Stmt
-			one[0] = ed.Decl
-			c.initHoistedLexicals(one[:])
-			continue
+		if ed, ok := st.(*ExportDecl); ok {
+			if ed.Decl == nil {
+				continue
+			}
+			st = ed.Decl
 		}
 		if !isHoistedStmt(st) {
 			continue
@@ -2376,6 +2372,21 @@ func (c *bytecodeCompiler) emitExportGetter(exportedName string, sid symID) {
 		return
 	}
 
+	// An unmutated hoisted top-level function declaration already holds its final
+	// closure value before imports or module code run, so export it directly
+	// without allocating a getter prototype, closure, or accessor entry.
+	if sym.isFuncDecl && !sym.mutated && !sym.tdz && sym.fnScope == 0 {
+		c.emitGetSym(c.sem.esmImportSym)
+		c.emit(Op{Code: OpUndef})
+		c.emitGetSym(c.sem.esmExportsSym)
+		c.emitNum(importExportValue)
+		c.emit(Op{Code: OpConst, A: c.addStrConst(exportedName)})
+		c.emitGetSym(sid)
+		c.emit(Op{Code: OpCall, A: 4})
+		c.emit(Op{Code: OpPop})
+		return
+	}
+
 	// Build a two-instruction getter reading sid from its captured cell.
 	st := c.resolveStore(sid)
 	var codeBuf [2]Op
@@ -2392,7 +2403,7 @@ func (c *bytecodeCompiler) emitExportGetter(exportedName string, sid symID) {
 	b := c.allocProtoBundle()
 	b.meta = ProtoMeta{
 		Pos:      c.allocPosZero(2),
-		Captures: slabCopy(&c.captureSlab, 32*c.slabScale, capBuf[:]),
+		Captures: c.captureSlab.copy(c.firstSlab(8, 32), 32*c.slabScale, capBuf[:]),
 	}
 
 	// Intern the getter name without heap formatting and register the prototype.
@@ -2400,7 +2411,7 @@ func (c *bytecodeCompiler) emitExportGetter(exportedName string, sid symID) {
 	getterName := append(getterNameBuf[:0], "get "...)
 	getterName = append(getterName, exportedName...)
 	b.proto = FuncProto{
-		Code:    slabCopy(&c.opSlab, 256*c.slabScale, codeBuf[:]),
+		Code:    c.opSlab.copy(c.firstSlab(64, 256), 256*c.slabScale, codeBuf[:]),
 		Meta:    &b.meta,
 		Name:    c.atoms.internBytes(getterName),
 		IsArrow: true,

@@ -5346,7 +5346,9 @@ func (v *Vm) finishFrame(val Value) (Exit, bool) {
 	}
 
 	// A program or module body that ends has its bindings measured first.
-	if v.HeapMeter != nil && v.Frames[len(v.Frames)-1].Func.IsEntry {
+	// Nested module bodies inside an outer entry defer the end-of-body mark to
+	// the outer entry unless debt already exceeds the limit.
+	if v.HeapMeter != nil && v.Frames[len(v.Frames)-1].Func.IsEntry && (v.heapOver() || !v.hasOuterEntry()) {
 		v.heapBodyEnd(val)
 	}
 

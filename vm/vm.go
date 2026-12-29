@@ -1198,6 +1198,12 @@ func (v *Vm) CodeStrVal(s string) Value {
 	if len(s) == 1 && int(s[0]) < len(v.CharVals) {
 		return v.CharVals[s[0]]
 	}
+	if a, ok := v.Atoms.Interned[s]; ok {
+		if id := v.Atoms.AtomStrs[a]; id >= v.gc.baseStrs {
+			v.Atoms.bufs.At(int(id)).code = true
+			return StrValue(id)
+		}
+	}
 	if v.Atoms.Len() >= v.caps.strings {
 		v.stringsFull()
 	}

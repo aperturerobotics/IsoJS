@@ -5,6 +5,7 @@ import (
 	"io"
 	"maps"
 
+	"github.com/aperturerobotics/isojs/compiler"
 	"github.com/aperturerobotics/isojs/vm"
 )
 
@@ -27,8 +28,25 @@ type Session struct {
 	natives        map[string]vm.NativeFn
 	moduleResolver ModuleResolver
 	esmModules     map[string]*esmRecord
+	// esmAliases maps resolved path candidates to canonical module IDs when a
+	// resolver rewrites a path specifier (e.g. adding a file extension).
+	esmAliases map[string]string
+	// esmResolved maps exact (referrer, specifier) pairs to canonical module IDs
+	// for non-path specifiers so repeated bare imports skip resolver reads.
+	esmResolved map[esmSpecKey]string
 	// esmLoads counts the modules compiled for esmModules.
 	esmLoads uint64
+	// esmImportFn is the shared native handler for per-module %import hooks.
+	esmImportFn vm.NativeFn
+	// esmImportDepth counts active top-level ImportModule calls so compileAtoms
+	// and compileAtomMap stay warm across a multi-module graph and release on exit.
+	esmImportDepth int
+	// compileAtoms is a reusable compiler string table for loadSource.
+	compileAtoms compiler.Strings
+	// compileAtomMap maps compiler.Atom indices in compileAtoms to vm.Atom+1.
+	compileAtomMap []vm.Atom
+	// compiling guards compileAtoms against accidental reentrant use.
+	compiling bool
 	// loader caches the modules that require and import returned.
 	loader *moduleLoader
 	// restores counts the snapshots the session was restored from.
@@ -67,8 +85,10 @@ func (s *Session) runError(ctx context.Context, loads uint64, err error) error {
 		return err
 	}
 
-	// Forget the run's modules, then name what stopped it.
+	// Forget the run's modules and prune cached aliases that pointed to them.
 	maps.DeleteFunc(s.esmModules, func(_ string, rec *esmRecord) bool { return rec.load > loads })
+	maps.DeleteFunc(s.esmAliases, func(_ string, id string) bool { _, ok := s.esmModules[id]; return !ok })
+	maps.DeleteFunc(s.esmResolved, func(_ esmSpecKey, id string) bool { _, ok := s.esmModules[id]; return !ok })
 	if ctx.Err() != nil && s.vm.Fatal == nil {
 		return ctx.Err()
 	}

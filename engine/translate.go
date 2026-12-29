@@ -21,6 +21,12 @@ func AppendProgram(v *vm.Vm, prog *compiler.Program, atoms *compiler.Strings) (*
 // TranslateProgram lowers a compiler.Program and its interned compiler.Strings
 // into a vm.Program ready to load and execute on v.
 func TranslateProgram(v *vm.Vm, prog *compiler.Program, atoms *compiler.Strings) (*vm.Program, error) {
+	return translateProgramWithAtomCache(v, prog, atoms, nil)
+}
+
+// translateProgramWithAtomCache lowers prog into a vm.Program, reusing
+// atomCache (indexed by compiler.Atom, storing vm.Atom+1) when provided.
+func translateProgramWithAtomCache(v *vm.Vm, prog *compiler.Program, atoms *compiler.Strings, atomCache []vm.Atom) (*vm.Program, error) {
 	// Reject a nil program.
 	if prog == nil {
 		return nil, fmt.Errorf("engine: nil compiled program")
@@ -33,8 +39,7 @@ func TranslateProgram(v *vm.Vm, prog *compiler.Program, atoms *compiler.Strings)
 
 	// Remap compiler atoms to the target VM's string table, caching each
 	// compiler atom's VM atom in a dense slice (stored as atom+1, 0 = unset).
-	var atomCache []vm.Atom
-	if atoms != nil && atoms.Len() > 0 {
+	if atoms != nil && atoms.Len() > len(atomCache) {
 		atomCache = make([]vm.Atom, atoms.Len())
 	}
 	mapAtom := func(a compiler.Atom) vm.Atom {
@@ -101,8 +106,9 @@ func TranslateProgram(v *vm.Vm, prog *compiler.Program, atoms *compiler.Strings)
 	}
 
 	// Sum per-prototype slice lengths so the lowered program uses contiguous
-	// pointer-free slabs instead of per-function small heap allocations.
-	var totalOps, totalICs, totalCallees, totalCaptures int
+	// pointer-free slabs instead of per-function small heap allocations or
+	// retaining unused tails of compiler slabs.
+	var totalOps, totalICs, totalCallees, totalCaptures, totalPos, totalSites int
 	for _, cp := range prog.Protos {
 		totalOps += len(cp.Code)
 		icLen := len(cp.IC.Slots)
@@ -112,20 +118,24 @@ func TranslateProgram(v *vm.Vm, prog *compiler.Program, atoms *compiler.Strings)
 			}
 			totalCallees += len(cp.Meta.Callees)
 			totalCaptures += len(cp.Meta.Captures)
+			totalPos += len(cp.Meta.Pos)
+			totalSites += len(cp.Meta.Sites)
 		}
 		totalICs += icLen
 	}
 
-	// Allocate contiguous slabs for prototypes, bytecode, and inline caches.
+	// Allocate contiguous slabs for prototypes, bytecode, positions, and inline caches.
 	protoSlab := make([]vm.FuncProto, len(prog.Protos))
 	opSlab := make([]vm.Op, totalOps)
 	icSlab := make([]vm.ICSlot, totalICs)
 	calleeSlab := make([][2]uint32, totalCallees)
 	captureSlab := make([]vm.Capture, totalCaptures)
+	posSlab := make([]uint32, totalPos)
+	siteSlab := make([][3]uint32, totalSites)
 
 	// Convert each function prototype and its instruction stream into the slabs.
 	protos := make([]*vm.FuncProto, len(prog.Protos))
-	opOff, icOff, calleeOff, captureOff := 0, 0, 0, 0
+	opOff, icOff, calleeOff, captureOff, posOff, siteOff := 0, 0, 0, 0, 0, 0
 	for i, cp := range prog.Protos {
 		vp := &protoSlab[i]
 		*vp = vm.FuncProto{
@@ -147,8 +157,16 @@ func TranslateProgram(v *vm.Vm, prog *compiler.Program, atoms *compiler.Strings)
 			vp.Span = *cp.Meta.Text
 		}
 		if cp.Meta != nil {
-			vp.Pos = cp.Meta.Pos
-			vp.Sites = cp.Meta.Sites
+			if n := len(cp.Meta.Pos); n > 0 {
+				vp.Pos = posSlab[posOff : posOff+n : posOff+n]
+				copy(vp.Pos, cp.Meta.Pos)
+				posOff += n
+			}
+			if n := len(cp.Meta.Sites); n > 0 {
+				vp.Sites = siteSlab[siteOff : siteOff+n : siteOff+n]
+				copy(vp.Sites, cp.Meta.Sites)
+				siteOff += n
+			}
 		}
 		if cp.Meta != nil && len(cp.Meta.Callees) > 0 {
 			n := len(cp.Meta.Callees)

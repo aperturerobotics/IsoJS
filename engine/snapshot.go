@@ -22,6 +22,12 @@ func (s *Session) RestoreSnapshot(data []byte) error {
 	s.restores++
 	clear(s.pendingAsync)
 	clear(s.esmModules)
+	clear(s.esmAliases)
+	clear(s.esmResolved)
+
+	// Reset reusable compile tables and CommonJS module caches for the new heap.
+	s.compileAtoms.Reset()
+	s.compileAtomMap = nil
 	clear(s.loader.loaded)
 	clear(s.loader.namespaces)
 

@@ -771,15 +771,17 @@ func (p *parser) parseImportStmt(top bool) Stmt {
 // list of named bindings, then from and the specifier. A with clause after
 // the specifier is read and ignored.
 func (p *parser) parseImportDecl(start uint32) Stmt {
-	// Read a phase.
-	decl := &ImportDecl{}
+	// Read a phase and collect import specifiers in a stack buffer before arena-copying.
+	decl := p.arena.importDecl(ImportDecl{})
 	form := p.parseImportPhase()
 	decl.Phase = form == importPhased || form == importSourceDefault
+	var specBuf [8]ImportSpec
+	specs := specBuf[:0]
 
 	// Read the bindings. A source phase's default binding is its only one.
 	if p.cur.kind != tokString {
 		if p.cur.kind == tokIdent {
-			decl.Specs = append(decl.Specs, p.importSpec(ImportSpecDefault, "", p.cur.start))
+			specs = append(specs, p.importSpec(ImportSpecDefault, "", p.cur.start))
 			if form == importDropFrom {
 				p.next()
 			}
@@ -796,16 +798,16 @@ func (p *parser) parseImportDecl(start uint32) Stmt {
 				return nil
 			}
 			p.next()
-			decl.Specs = append(decl.Specs, p.importSpec(ImportSpecNamespace, "", at))
+			specs = append(specs, p.importSpec(ImportSpecNamespace, "", at))
 		} else if p.err == nil && p.cur.kind == tokLBrace {
 			// In TypeScript a list of only type-only names imports
 			// nothing, so its declaration is erased.
-			before := len(decl.Specs)
+			before := len(specs)
 			var typeOnly int
-			decl.Specs, typeOnly = p.parseNamedImports(decl.Specs)
-			if p.err == nil && before == 0 && typeOnly > 0 && len(decl.Specs) == 0 {
+			specs, typeOnly = p.parseNamedImports(specs)
+			if p.err == nil && before == 0 && typeOnly > 0 && len(specs) == 0 {
 				p.skipToStmtEnd()
-				return &EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true}
+				return p.arena.emptyStmt(EmptyStmt{Sp: Span{Start: start, End: p.cur.start}, Erased: true})
 			}
 		}
 		if p.err != nil {
@@ -836,6 +838,7 @@ func (p *parser) parseImportDecl(start uint32) Stmt {
 	if p.err != nil {
 		return nil
 	}
+	decl.Specs = p.arena.copyImportSpecs(specs)
 	decl.Sp = Span{Start: start, End: end}
 	return decl
 }
@@ -935,7 +938,7 @@ func (p *parser) parseNamedImports(specs []ImportSpec) (_ []ImportSpec, typeOnly
 			specs = append(specs, p.importSpec(ImportSpecNamed, name.text, at))
 		} else if name.kind == tokIdent {
 			specs = append(specs, ImportSpec{Sp: Span{Start: at, End: name.end}, Kind: ImportSpecNamed,
-				Imported: name.text, Local: &IdentPattern{Sp: Span{Start: name.start, End: name.end}, Name: name.text}})
+				Imported: name.text, Local: p.arena.identPattern(IdentPattern{Sp: Span{Start: name.start, End: name.end}, Name: name.text})})
 		} else {
 			p.fail("Unexpected token", p.cur.start)
 			return nil, 0
@@ -973,7 +976,7 @@ func (p *parser) typeModifier() bool {
 func (p *parser) importSpec(kind ImportSpecKind, imported string, at uint32) ImportSpec {
 	tok := p.expectIdentName()
 	return ImportSpec{Sp: Span{Start: at, End: tok.end}, Kind: kind, Imported: imported,
-		Local: &IdentPattern{Sp: Span{Start: tok.start, End: tok.end}, Name: tok.text}}
+		Local: p.arena.identPattern(IdentPattern{Sp: Span{Start: tok.start, End: tok.end}, Name: tok.text})}
 }
 
 func (p *parser) parseExportStmt(top bool) Stmt {
