@@ -303,6 +303,12 @@ type Vm struct {
 	// psychoscript's builtin_string. The bytes built-in owns the conversion
 	// and sets it at install; a VM without it gives objects "[object Tag]".
 	BuiltinText func(v *Vm, val Value) (string, error)
+	// Console holds per-VM console state owned by builtins/console. It is not
+	// cloned from a template or serialized in snapshots.
+	Console any
+	// Modules holds per-VM module loader state owned by engine. It is not
+	// cloned from a template or serialized in snapshots.
+	Modules any
 	// Names is the atoms of the property names the VM reads directly.
 	Names Names
 	// Globals is the global variable slots. A slot may name a closure cell in

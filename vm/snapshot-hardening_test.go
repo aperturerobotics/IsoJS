@@ -42,15 +42,15 @@ func TestRestoreSnapshotRejectsCorruptPayloads(t *testing.T) {
 	closID := v.Alloc(closObj)
 
 	wmObj := NewObj(NoID, ObjWeakMap)
-	wmTbl := NewOrderedMap()
-	wmTbl.Set(v.MapKey(ObjValue(plain)), ObjValue(plain), NumValue(7))
-	wmObj.SetTable(wmTbl)
+	wmTbl := NewWeakTable()
+	wmTbl.Set(plain, NumValue(7))
+	wmObj.SetWeakTable(wmTbl)
 	wmID := v.Alloc(wmObj)
 
 	wsObj := NewObj(NoID, ObjWeakSet)
-	wsTbl := NewOrderedMap()
-	wsTbl.Set(v.MapKey(ObjValue(plain)), ObjValue(plain), UndefValue())
-	wsObj.SetTable(wsTbl)
+	wsTbl := NewWeakTable()
+	wsTbl.Set(plain, UndefValue())
+	wsObj.SetWeakTable(wsTbl)
 	wsID := v.Alloc(wsObj)
 
 	promID := v.NewPromise()

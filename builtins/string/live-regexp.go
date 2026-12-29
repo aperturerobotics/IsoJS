@@ -507,8 +507,12 @@ func liveMatchArray(v *jsvm.Vm, r *liveRegExp, sub *subject, m *Match) jsvm.Valu
 	if indices {
 		v.ReserveProps(arr, 4)
 	}
+	named := jsvm.UndefVal()
+	if len(m.NamedOrder) > 0 {
+		named = liveNamedGroups(v, r, m, items)
+	}
 	keys := [...]jsvm.Atom{v.Names.Index, v.Names.Input, v.Names.Groups}
-	vals := [...]jsvm.Value{jsvm.NumVal(float64(m.Start())), sub.inputVal(v), liveNamedGroups(v, r, m, items)}
+	vals := [...]jsvm.Value{jsvm.NumVal(float64(m.Start())), sub.inputVal(v), named}
 	v.DefineNewProps(arr, keys[:], vals[:])
 	if !indices {
 		return jsvm.ObjVal(arr)

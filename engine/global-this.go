@@ -40,9 +40,8 @@ func (s *Session) defineGlobalThis() {
 	v.Heap.Get(proxy.Obj()).Flags |= vm.FlagConstructor
 	v.Heap.OwnNative(proxy.Obj()).Length = 2
 	v.Method(proxy.Obj(), "revocable", 2, revocableProxy)
-	if s.natives != nil {
-		s.natives[revokeName], s.natives[standName] = revokeProxy, callRevoked
-	}
+	s.recordNative(revokeName, revokeProxy)
+	s.recordNative(standName, callRevoked)
 	add("Proxy", proxy)
 	add("Reflect", newReflect(v))
 }

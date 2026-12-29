@@ -24,7 +24,7 @@ type liveSet struct {
 	cells []uint64
 	// weak lists the weak collections' tables the mark reached, whose entries
 	// for unreached keys pruneWeak drops before the sweep.
-	weak []*OrderedMap
+	weak []*WeakTable
 	// refs lists the reached WeakRefs whose target was unmarked when the
 	// mark reached them; pruneWeak clears those it never marked.
 	refs []*WeakRefData
@@ -225,7 +225,7 @@ func (m *marker) cell(c uint32) {
 // weakTable takes note of a reached WeakMap's or WeakSet's table without
 // marking its keys. A value is live only while its key is too, so it is marked
 // now when the key is marked and otherwise waits for the key's scan.
-func (m *marker) weakTable(t *OrderedMap) {
+func (m *marker) weakTable(t *WeakTable) {
 	m.live.weak = append(m.live.weak, t)
 	if m.indexingWeak {
 		m.indexWeakTable(t)
@@ -235,25 +235,25 @@ func (m *marker) weakTable(t *OrderedMap) {
 // indexWeakTable registers unmarked entries of t in waiting and marks values
 // whose keys are already live. Only reached on ephemeron chains deeper than two
 // hops so typical weak tables allocate no waiting map at all.
-func (m *marker) indexWeakTable(t *OrderedMap) {
-	for i := range t.entries.Len() {
-		e := t.entries.At(i)
-		if e.Deleted {
+func (m *marker) indexWeakTable(t *WeakTable) {
+	for i := range t.slots {
+		e := &t.slots[i]
+		if e.keyPlusOne == 0 {
 			continue
 		}
-		switch e.Val.Kind {
+		switch e.val.Kind {
 		case KindUndef, KindNull, KindBool, KindNum:
 			continue
 		}
-		key := e.Key.Obj()
+		key := Id(e.keyPlusOne - 1)
 		if m.live.hasObj(key) {
-			m.val(e.Val)
+			m.val(e.val)
 			continue
 		}
 		if m.waiting == nil {
 			m.waiting = make(map[Id]int)
 		}
-		m.waits = append(m.waits, waitingValue{e.Val, m.waiting[key]})
+		m.waits = append(m.waits, waitingValue{e.val, m.waiting[key]})
 		m.waiting[key] = len(m.waits)
 	}
 }
@@ -262,16 +262,16 @@ func (m *marker) indexWeakTable(t *OrderedMap) {
 func (m *marker) markLiveWeakValues() {
 	for i := 0; i < len(m.live.weak); i++ {
 		t := m.live.weak[i]
-		for j := range t.entries.Len() {
-			e := t.entries.At(j)
-			if e.Deleted || !m.live.hasObj(e.Key.Obj()) {
+		for j := range t.slots {
+			e := &t.slots[j]
+			if e.keyPlusOne == 0 || !m.live.hasObj(Id(e.keyPlusOne-1)) {
 				continue
 			}
-			switch e.Val.Kind {
+			switch e.val.Kind {
 			case KindUndef, KindNull, KindBool, KindNum:
 				continue
 			}
-			m.val(e.Val)
+			m.val(e.val)
 		}
 	}
 }
@@ -345,8 +345,8 @@ func (m *marker) finalization(r *FinalizationData) {
 // it is complete.
 func (m *marker) countWeak() {
 	for _, t := range m.live.weak {
-		for i := range t.entries.Len() {
-			if e := t.entries.At(i); !e.Deleted && m.live.hasObj(e.Key.Obj()) {
+		for i := range t.slots {
+			if k := t.slots[i].keyPlusOne; k != 0 && m.live.hasObj(Id(k-1)) {
 				m.live.bytes += entryBytes
 			}
 		}
@@ -612,7 +612,7 @@ func (m *marker) scanObj(id Id) {
 		m.live.bytes += m.objBytes(o)
 	}
 	m.vals(o.Items)
-	if t := o.Table(); t != nil && (o.Kind == ObjWeakMap || o.Kind == ObjWeakSet) {
+	if t := o.WeakTable(); t != nil {
 		m.weakTable(t)
 	} else if o.Payload != nil {
 		m.payload(o.Payload)

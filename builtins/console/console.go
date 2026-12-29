@@ -34,66 +34,174 @@ type labelNum struct {
 	n     float64
 }
 
-// methods lists the console's methods in psychoscript's order, each a call
-// on the console's state.
+// methods lists the console's methods in psychoscript's order, each dispatched
+// statically through the VM's Console state so clones rebind in one store.
 var methods = []struct {
 	name string
-	fn   func(*state, *vm.VM, []vm.Value) error
+	fn   vm.HostFn
 }{
-	{"log", (*state).log},
-	{"info", (*state).log},
-	{"debug", (*state).debug},
-	{"warn", (*state).warn},
-	{"error", (*state).error},
-	{"dir", (*state).dir},
-	{"table", (*state).table},
-	{"assert", (*state).assert},
-	{"count", (*state).count},
-	{"countReset", (*state).countReset},
-	{"group", (*state).group},
-	{"groupCollapsed", (*state).group},
-	{"groupEnd", (*state).groupEnd},
-	{"trace", (*state).trace},
-	{"time", (*state).time},
-	{"timeLog", (*state).timeLog},
-	{"timeEnd", (*state).timeEnd},
+	{"log", hostLog},
+	{"info", hostLog},
+	{"debug", hostDebug},
+	{"warn", hostWarn},
+	{"error", hostError},
+	{"dir", hostDir},
+	{"table", hostTable},
+	{"assert", hostAssert},
+	{"count", hostCount},
+	{"countReset", hostCountReset},
+	{"group", hostGroup},
+	{"groupCollapsed", hostGroup},
+	{"groupEnd", hostGroupEnd},
+	{"trace", hostTrace},
+	{"time", hostTime},
+	{"timeLog", hostTimeLog},
+	{"timeEnd", hostTimeEnd},
+}
+
+// consoleState returns m's bound console state, or nil if unset.
+func consoleState(m *vm.VM) *state {
+	s, _ := m.Console.(*state)
+	return s
+}
+
+// hostLog dispatches console.log and info through the VM's Console state.
+func hostLog(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	if s := consoleState(m); s != nil {
+		return vm.Undef(), s.log(m, args)
+	}
+	return vm.Undef(), nil
+}
+
+// hostDebug dispatches console.debug through the VM's Console state.
+func hostDebug(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	if s := consoleState(m); s != nil {
+		return vm.Undef(), s.debug(m, args)
+	}
+	return vm.Undef(), nil
+}
+
+// hostWarn dispatches console.warn through the VM's Console state.
+func hostWarn(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	if s := consoleState(m); s != nil {
+		return vm.Undef(), s.warn(m, args)
+	}
+	return vm.Undef(), nil
+}
+
+// hostError dispatches console.error through the VM's Console state.
+func hostError(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	if s := consoleState(m); s != nil {
+		return vm.Undef(), s.error(m, args)
+	}
+	return vm.Undef(), nil
+}
+
+// hostDir dispatches console.dir through the VM's Console state.
+func hostDir(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	if s := consoleState(m); s != nil {
+		return vm.Undef(), s.dir(m, args)
+	}
+	return vm.Undef(), nil
+}
+
+// hostTable dispatches console.table through the VM's Console state.
+func hostTable(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	if s := consoleState(m); s != nil {
+		return vm.Undef(), s.table(m, args)
+	}
+	return vm.Undef(), nil
+}
+
+// hostAssert dispatches console.assert through the VM's Console state.
+func hostAssert(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	if s := consoleState(m); s != nil {
+		return vm.Undef(), s.assert(m, args)
+	}
+	return vm.Undef(), nil
+}
+
+// hostCount dispatches console.count through the VM's Console state.
+func hostCount(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	if s := consoleState(m); s != nil {
+		return vm.Undef(), s.count(m, args)
+	}
+	return vm.Undef(), nil
+}
+
+// hostCountReset dispatches console.countReset through the VM's Console state.
+func hostCountReset(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	if s := consoleState(m); s != nil {
+		return vm.Undef(), s.countReset(m, args)
+	}
+	return vm.Undef(), nil
+}
+
+// hostGroup dispatches console.group and groupCollapsed through the VM's Console state.
+func hostGroup(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	if s := consoleState(m); s != nil {
+		return vm.Undef(), s.group(m, args)
+	}
+	return vm.Undef(), nil
+}
+
+// hostGroupEnd dispatches console.groupEnd through the VM's Console state.
+func hostGroupEnd(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	if s := consoleState(m); s != nil {
+		return vm.Undef(), s.groupEnd(m, args)
+	}
+	return vm.Undef(), nil
+}
+
+// hostTrace dispatches console.trace through the VM's Console state.
+func hostTrace(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	if s := consoleState(m); s != nil {
+		return vm.Undef(), s.trace(m, args)
+	}
+	return vm.Undef(), nil
+}
+
+// hostTime dispatches console.time through the VM's Console state.
+func hostTime(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	if s := consoleState(m); s != nil {
+		return vm.Undef(), s.time(m, args)
+	}
+	return vm.Undef(), nil
+}
+
+// hostTimeLog dispatches console.timeLog through the VM's Console state.
+func hostTimeLog(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	if s := consoleState(m); s != nil {
+		return vm.Undef(), s.timeLog(m, args)
+	}
+	return vm.Undef(), nil
+}
+
+// hostTimeEnd dispatches console.timeEnd through the VM's Console state.
+func hostTimeEnd(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
+	if s := consoleState(m); s != nil {
+		return vm.Undef(), s.timeEnd(m, args)
+	}
+	return vm.Undef(), nil
 }
 
 // Setup installs the global console, writing its lines to sink. Every
 // method is hidden with length 0, as psychoscript defines them.
 func Setup(m *vm.VM, sink Sink) {
-	// Define each method on a new object over one fresh state.
-	s := &state{sink: sink}
+	// Store the fresh state on m and define each method with a static host fn.
+	m.Console = &state{sink: sink}
 	obj := m.NewObject()
 	m.ReserveProps(obj, len(methods))
 	for _, d := range methods {
-		m.DefineHidden(obj, m.Atoms.Intern(d.name), m.NativeFunction(d.name, 0, hostFor(s, d.fn), vm.Undef()))
+		m.DefineHidden(obj, m.Atoms.Intern(d.name), m.NativeFunction(d.name, 0, d.fn, vm.Undef()))
 	}
 	m.Global("console", vm.ObjVal(obj))
 }
 
 // Rebind gives the console Setup installed in m a fresh state writing to
-// sink, as a new Setup would, for a VM cloned from one where Setup ran: the
-// clone's console functions otherwise share the template's state. It finds
-// each function on the global console object, so it must run before any
-// script can replace one.
+// sink, as a new Setup would, for a VM cloned from one where Setup ran.
 func Rebind(m *vm.VM, sink Sink) {
-	// Point each method's host function at the new state.
-	s := &state{sink: sink}
-	obj := m.GetGlobal("console").Obj()
-	for _, d := range methods {
-		f := m.GetObj(obj, m.Atoms.Intern(d.name))
-		m.Heap.OwnNative(f.Obj()).Host = hostFor(s, d.fn)
-	}
-}
-
-// hostFor returns the host function that runs console method fn on s.
-//
-//go:noinline
-func hostFor(s *state, fn func(*state, *vm.VM, []vm.Value) error) vm.HostFn {
-	return func(m *vm.VM, _ vm.Value, args []vm.Value, _ vm.ID) (vm.Value, error) {
-		return vm.Undef(), fn(s, m, args)
-	}
+	m.Console = &state{sink: sink}
 }
 
 // push writes prefix and message as one line, each of the message's lines

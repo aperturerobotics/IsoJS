@@ -95,10 +95,27 @@ func (s *Session) runError(ctx context.Context, loads uint64, err error) error {
 	return err
 }
 
+// recordVar tracks name as a session global, allocating the map on first write.
+func (s *Session) recordVar(name string) {
+	if s.vars == nil {
+		s.vars = make(map[string]struct{})
+	}
+	s.vars[name] = struct{}{}
+}
+
+// recordNative registers fn under name for snapshot rebinding, allocating the
+// map on first write.
+func (s *Session) recordNative(name string, fn vm.NativeFn) {
+	if s.natives == nil {
+		s.natives = make(map[string]vm.NativeFn)
+	}
+	s.natives[name] = fn
+}
+
 // SetGlobal defines a named global on the session.
 func (s *Session) SetGlobal(name string, val vm.Value) {
 	s.vm.Global(name, val)
-	s.vars[name] = struct{}{}
+	s.recordVar(name)
 	if s.vm.GlobalObj != vm.NoID {
 		s.vm.Define(s.vm.GlobalObj, s.vm.Atoms.Intern(name), val)
 	}

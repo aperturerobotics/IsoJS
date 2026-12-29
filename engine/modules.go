@@ -56,36 +56,42 @@ func (l *moduleLoader) roots(visit func(vm.Value)) {
 	}
 }
 
+// requireNative dispatches require(name) through the VM's module loader.
+func requireNative(m *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
+	l, _ := m.Modules.(*moduleLoader)
+	if l == nil {
+		return vm.ErrRes(m.Error("require is not available"))
+	}
+	return l.require(m, this, args)
+}
+
+// importHookNative dispatches %import(specifier, kind, name) through the VM's module loader.
+func importHookNative(m *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
+	l, _ := m.Modules.(*moduleLoader)
+	if l == nil {
+		return vm.ErrRes(m.Error("import is not available"))
+	}
+	return l.importHook(m, this, args)
+}
+
 // installModules defines require, unless a global of that name exists, and
-// the compiler's import hook, both bound to a new loader.
+// the compiler's import hook, both dispatched statically through v.Modules.
 func installModules(v *vm.Vm) {
 	if _, ok := v.GlobalMap[v.Atoms.Intern("require")]; !ok {
-		req := v.NewNativeFunc("require", nil)
+		req := v.NewNativeFunc("require", requireNative)
 		v.Heap.OwnNative(req.Obj()).Length = 1
 		v.Global("require", req)
 	}
-	v.Global(importGlobal, v.NewNativeFunc(importGlobal, nil))
+	v.Global(importGlobal, v.NewNativeFunc(importGlobal, importHookNative))
 	_ = rebindModules(v)
 }
 
-// rebindModules gives v a loader of its own and points require and the
-// import hook at it. A VM cloned from the builtins template shares the
-// template's natives, so without this every clone would share one cache,
-// and one VM's require would hand another an id from its own heap. It returns
-// the loader.
+// rebindModules gives v a loader of its own on v.Modules so cloned VMs never
+// share a module cache while avoiding per-session NativeData copies.
 func rebindModules(v *vm.Vm) *moduleLoader {
-	// Make the loader and register its caches as roots, then bind the
-	// natives installModules defined.
-	l := &moduleLoader{loaded: map[string]vm.Value{}, namespaces: map[string]vm.Value{}}
+	l := &moduleLoader{}
+	v.Modules = l
 	v.AddRoots(l.roots)
-	bind := func(name string, fn func(*vm.Vm, vm.Value, []vm.Value) vm.Res) {
-		nd := v.Heap.OwnNative(v.GlobalMap[v.Atoms.Intern(name)].Obj())
-		nd.Fn = func(m *vm.Vm, this vm.Value, args []vm.Value, _ vm.Id) vm.Res { return fn(m, this, args) }
-	}
-	if req := v.GetGlobal("require"); req.Kind == vm.KindObj && v.Heap.Get(req.Obj()).Native() != nil && v.Heap.Get(req.Obj()).Native().Name == "require" {
-		bind("require", l.require)
-	}
-	bind(importGlobal, l.importHook)
 	return l
 }
 
@@ -146,6 +152,9 @@ func (l *moduleLoader) module(v *vm.Vm, specifier string) vm.Res {
 	}
 	if !ok {
 		return vm.ErrRes(v.Error(cannotImport(specifier)))
+	}
+	if l.loaded == nil {
+		l.loaded = make(map[string]vm.Value)
 	}
 	l.loaded[name] = found
 	return vm.Ok(found)
@@ -222,6 +231,9 @@ func (l *moduleLoader) namespace(v *vm.Vm, specifier string) vm.Res {
 	}
 	v.Define(id, v.Atoms.Intern("default"), m)
 	ns := vm.ObjValue(id)
+	if l.namespaces == nil {
+		l.namespaces = make(map[string]vm.Value)
+	}
 	l.namespaces[name] = ns
 	return vm.Ok(ns)
 }

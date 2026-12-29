@@ -82,7 +82,7 @@ func (v *Vm) privateLeaf(f *Frame, op *Op) bool {
 
 	// Find its entry in the name's table.
 	name := v.Heap.Get(v.privateName(f, op).Obj())
-	val := name.Table().objectVal(obj.Obj())
+	val := name.WeakTable().ValPtr(obj.Obj())
 	if val == nil {
 		return false
 	}
@@ -137,7 +137,7 @@ func (v *Vm) execPrivate(f *Frame, op *Op) execStatus {
 	// Make a name, or give one its method.
 	switch op.Flags {
 	case PrivateNew:
-		id := v.Alloc(Obj{Proto: NoID, Kind: ObjWeakMap, Payload: &OrderedMap{}})
+		id := v.Alloc(Obj{Proto: NoID, Kind: ObjWeakMap, Payload: NewWeakTable()})
 		v.defineOwn(id, v.Names.Name, StrValue(v.Atoms.AtomStr(Atom(op.A))), 0)
 		v.push(ObjValue(id))
 		return execContinue
@@ -186,7 +186,7 @@ func (v *Vm) execPrivate(f *Frame, op *Op) execStatus {
 		if obj.Kind != KindObj {
 			return v.throwOp(v.TypeError("Cannot use 'in' operator to search for '" + v.privateText(name) + "' in " + v.DescribeValue(obj)))
 		}
-		v.push(BoolValue(v.Heap.Get(name.Obj()).Table().objectVal(obj.Obj()) != nil))
+		v.push(BoolValue(v.Heap.Get(name.Obj()).WeakTable().Has(obj.Obj())))
 	}
 	return execContinue
 }
@@ -236,7 +236,7 @@ func (v *Vm) addPrivate(obj, name, val Value) *Value {
 	}
 
 	// Add the member once.
-	if !v.Heap.Get(name.Obj()).Table().addObject(obj, val) {
+	if !v.Heap.Get(name.Obj()).WeakTable().Add(obj.Obj(), val) {
 		e := v.TypeError("Cannot initialize " + v.privateText(name) + " twice on the same object")
 		return &e
 	}
@@ -248,7 +248,7 @@ func (v *Vm) addPrivate(obj, name, val Value) *Value {
 func (v *Vm) privateGetter(obj, name Value) (Id, bool) {
 	o := v.Heap.Get(name.Obj())
 	p, ok := o.Props.Get(v.Names.Get)
-	if !ok || obj.Kind != KindObj || o.Table().objectVal(obj.Obj()) == nil {
+	if !ok || obj.Kind != KindObj || !o.WeakTable().Has(obj.Obj()) {
 		return NoID, false
 	}
 	return v.plainClosure(p.Value.Obj())
@@ -259,7 +259,7 @@ func (v *Vm) getPrivate(obj, name Value) Res {
 	// Only an object the class initialized has the member.
 	var val *Value
 	if obj.Kind == KindObj {
-		val = v.Heap.Get(name.Obj()).Table().objectVal(obj.Obj())
+		val = v.Heap.Get(name.Obj()).WeakTable().ValPtr(obj.Obj())
 	}
 	if val == nil {
 		return ErrRes(v.TypeError("Cannot read private member " + v.privateText(name) + " from an object whose class did not declare it"))
@@ -284,7 +284,7 @@ func (v *Vm) setPrivate(obj, name, val Value) *Value {
 	// Only an object the class initialized has the member.
 	var at *Value
 	if obj.Kind == KindObj {
-		at = v.Heap.Get(name.Obj()).Table().objectVal(obj.Obj())
+		at = v.Heap.Get(name.Obj()).WeakTable().ValPtr(obj.Obj())
 	}
 	if at == nil {
 		e := v.TypeError("Cannot write private member " + v.privateText(name) + " to an object whose class did not declare it")

@@ -4,7 +4,7 @@ import "testing"
 
 func BenchmarkVMPrivateErrors(b *testing.B) {
 	v := New(RunHost{}, Limits{}, NewStrings())
-	nameObj := v.Alloc(Obj{Proto: NoID, Kind: ObjWeakMap, Payload: &OrderedMap{}})
+	nameObj := v.Alloc(Obj{Proto: NoID, Kind: ObjWeakMap, Payload: NewWeakTable()})
 	v.defineOwn(nameObj, v.Names.Name, v.StrVal("#secret"), 0)
 	nameVal := ObjValue(nameObj)
 	otherObj := ObjValue(v.NewObject())

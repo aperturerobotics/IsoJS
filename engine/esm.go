@@ -239,9 +239,15 @@ func (s *Session) ImportModule(ctx context.Context, specifier string) (vm.Value,
 func (s *Session) recordESMAlias(referrer, specifier, candidate, id string, isPath bool) {
 	if isPath {
 		if id != candidate {
+			if s.esmAliases == nil {
+				s.esmAliases = make(map[string]string)
+			}
 			s.esmAliases[candidate] = id
 		}
 		return
+	}
+	if s.esmResolved == nil {
+		s.esmResolved = make(map[esmSpecKey]string)
 	}
 	s.esmResolved[esmSpecKey{referrer: referrer, specifier: specifier}] = id
 }
@@ -314,6 +320,9 @@ func (s *Session) loadESModule(referrer, specifier string) (*esmRecord, error) {
 			v.Define(exportsID, v.Atoms.Intern("default"), val)
 		}
 		rec := &esmRecord{id: id, exports: exportsID, promise: vm.UndefValue()}
+		if s.esmModules == nil {
+			s.esmModules = make(map[string]*esmRecord)
+		}
 		s.esmModules[id] = rec
 		s.recordESMAlias(referrer, specifier, candidate, id, isPath)
 		return rec, nil
@@ -324,6 +333,9 @@ func (s *Session) loadESModule(referrer, specifier string) (*esmRecord, error) {
 	exportsID := v.Alloc(vm.NewObj(vm.NoID, vm.ObjOrdinary))
 	s.esmLoads++
 	rec := &esmRecord{id: id, exports: exportsID, promise: vm.UndefValue(), load: s.esmLoads}
+	if s.esmModules == nil {
+		s.esmModules = make(map[string]*esmRecord)
+	}
 	s.esmModules[id] = rec
 
 	// Compile and append the module source into the session VM.

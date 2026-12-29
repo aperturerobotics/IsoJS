@@ -45,7 +45,7 @@ steps + "," + sum`)
 			continue
 		}
 		tables++
-		if n := o.Table().Len(); n > 150000 {
+		if n := o.WeakTable().Len(); n > 150000 {
 			t.Errorf("weak table holds %d entries after dropping 300000 keys", n)
 		}
 	}

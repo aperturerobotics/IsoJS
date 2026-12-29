@@ -10,7 +10,7 @@ import "sync"
 var valueLists = sync.Pool{New: func() any { return new([]Value) }}
 
 // valueListMax is the largest capacity PutValues keeps.
-const valueListMax = 1 << 14
+const valueListMax = 1 << 15
 
 // TakeValues returns an empty pooled scratch list.
 func TakeValues() *[]Value {

@@ -64,15 +64,8 @@ func NewSessionWithConfig(cfg SessionConfig) *Session {
 		vm:             v,
 		stdout:         cfg.Stdout,
 		stderr:         cfg.Stderr,
-		vars:           make(map[string]struct{}),
-		settleCh:       make(chan asyncSettlement, 64),
-		pendingAsync:   make(map[vm.Id]struct{}),
-		natives:        make(map[string]vm.NativeFn),
 		moduleResolver: cfg.ModuleResolver,
 		loader:         loader,
-		esmModules:     make(map[string]*esmRecord),
-		esmAliases:     make(map[string]string),
-		esmResolved:    make(map[esmSpecKey]string),
 	}
 	v.AddRoots(s.roots)
 	if cfg.DefineGlobalThis {
@@ -112,9 +105,7 @@ func (s *Session) RegisterNative(name string, fn func(*vm.Vm, vm.Value, []vm.Val
 	wrapped := func(vmInst *vm.Vm, this vm.Value, args []vm.Value, _ vm.Id) vm.Res {
 		return fn(vmInst, this, args)
 	}
-	if s.natives != nil {
-		s.natives[name] = wrapped
-	}
+	s.recordNative(name, wrapped)
 	obj := vm.NewObj(s.vm.Realm.FunctionProto, vm.ObjNative)
 	obj.SetNative(&vm.NativeData{Name: name, Fn: wrapped})
 	return vm.ObjValue(s.vm.Alloc(obj))
@@ -129,15 +120,23 @@ func (s *Session) NewAsyncRawFunc(
 	start func(ctx context.Context, v *vm.Vm, this vm.Value, args []vm.Value) func() func(*vm.Vm) (vm.Value, vm.Value, bool),
 ) vm.Value {
 	return s.RegisterNative(name, func(vmInst *vm.Vm, this vm.Value, args []vm.Value) vm.Res {
-		// Run the starter under the active context, then settle the promise from a
-		// goroutine.
+		// Run the starter under the active context and allocate its pending promise.
 		work := start(s.runContext(), vmInst, this, args)
 		pid := vmInst.NewPromise()
+		if s.settleCh == nil {
+			s.settleCh = make(chan asyncSettlement, 64)
+		}
+		if s.pendingAsync == nil {
+			s.pendingAsync = make(map[vm.Id]struct{})
+		}
+
+		// Track the pending promise and run the blocking work off the VM goroutine.
 		s.pendingAsync[pid] = struct{}{}
 		restores := s.restores
+		ch := s.settleCh
 		go func() {
 			settle := work()
-			s.settleCh <- asyncSettlement{promiseID: pid, restores: restores, settle: settle}
+			ch <- asyncSettlement{promiseID: pid, restores: restores, settle: settle}
 		}()
 		return vm.Ok(vm.ObjValue(pid))
 	})
@@ -378,7 +377,7 @@ func (s *Session) EvalContext(ctx context.Context, source string) (vm.Value, err
 	// returned early, then take the result out of its wrapper.
 	for _, name := range declared {
 		if _, ok := s.vm.LookupGlobal(s.vm.Atoms.Intern(name)); ok {
-			s.vars[name] = struct{}{}
+			s.recordVar(name)
 		}
 	}
 	if len(declared) > 0 && val.Kind == vm.KindObj {

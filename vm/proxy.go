@@ -142,9 +142,34 @@ func (v *Vm) refusal(trap string, key Atom) Res {
 
 // proxyGet reads key of a Proxy for receiver.
 func (v *Vm) proxyGet(pd *ProxyData, key Atom, receiver Value) Res {
-	r, ok := v.proxyTrap(pd, v.Names.Get, v.KeyValue(key), receiver)
+	// Fast path an ordinary handler with an own data closure get trap directly
+	// through runClosure3 without variadic arg packing or appendSlots.
+	var r Res
+	var ok bool
+	if pd.Handler != NoID {
+		if hObj := v.Heap.Get(pd.Handler); hObj.Kind == ObjOrdinary {
+			if p, found := hObj.Props.Get(v.Names.Get); found && !p.IsAccessor() {
+				trapVal := p.Value
+				if trapVal.IsNullish() {
+					return v.getProp(pd.Target, key, receiver)
+				}
+				if trapVal.Kind == KindObj {
+					tid := trapVal.Obj()
+					if tObj := v.Heap.Get(tid); tObj.Kind == ObjClosure {
+						mark := v.holdLocals()
+						r = v.runClosure3(trapVal, tid, ObjValue(pd.Handler), ObjValue(pd.Target), v.KeyValue(key), receiver)
+						v.releaseLocals(mark)
+						ok = true
+					}
+				}
+			}
+		}
+	}
 	if !ok {
-		return v.getProp(pd.Target, key, receiver)
+		r, ok = v.proxyTrap(pd, v.Names.Get, v.KeyValue(key), receiver)
+		if !ok {
+			return v.getProp(pd.Target, key, receiver)
+		}
 	}
 	if !r.IsErr {
 		if err := v.checkGet(pd, key, r.Value); err != nil {

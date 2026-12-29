@@ -1977,15 +1977,27 @@ func (v *Vm) encodeSnapCorePayloads(o *Obj, so *snapObj, protoIndex map[*FuncPro
 		so.RegExp = &snapRegExp{Source: src, Flags: flags, LastIndex: lastIdx}
 	}
 	if tbl := o.Table(); tbl != nil && tbl.Live > 0 {
-		isWeak := o.Kind == ObjWeakMap || o.Kind == ObjWeakSet
 		so.Table = make([]snapMapEntry, 0, tbl.Live)
 		for _, e := range tbl.LiveEntries() {
-			if isWeak && !reached(e.Key.Obj()) {
-				continue
-			}
 			so.Table = append(so.Table, snapMapEntry{
 				Key: encodeSnapVal(e.Key),
 				Val: encodeSnapVal(e.Val),
+			})
+		}
+	} else if wtbl := o.WeakTable(); wtbl != nil && wtbl.Len() > 0 {
+		so.Table = make([]snapMapEntry, 0, wtbl.Len())
+		for i := range wtbl.slots {
+			e := &wtbl.slots[i]
+			if e.keyPlusOne == 0 {
+				continue
+			}
+			keyID := Id(e.keyPlusOne - 1)
+			if !reached(keyID) {
+				continue
+			}
+			so.Table = append(so.Table, snapMapEntry{
+				Key: encodeSnapVal(ObjValue(keyID)),
+				Val: encodeSnapVal(e.val),
 			})
 		}
 	}
@@ -2362,8 +2374,10 @@ func decodeSnapCorePayloads(
 	}
 
 	// Restore collection shell, WeakRef, and FinalizationRegistry.
-	if so.Kind == ObjMap || so.Kind == ObjSet || so.Kind == ObjWeakMap || so.Kind == ObjWeakSet {
+	if so.Kind == ObjMap || so.Kind == ObjSet {
 		o.SetTable(NewOrderedMap())
+	} else if so.Kind == ObjWeakMap || so.Kind == ObjWeakSet {
+		o.SetWeakTable(NewWeakTable())
 	}
 	if so.WeakRef != nil {
 		o.Payload = &WeakRefData{Target: so.WeakRef.Target}
@@ -2421,7 +2435,7 @@ func rebindSnapNative(
 		Fn:          impl.fn,
 		Host:        impl.host,
 		Data:        decodeSnapVal(n.Data),
-		BorrowsArgs: impl.borrows,
+		BorrowsArgs: impl.borrows || n.Resolver != ResolverNone,
 		Fast:        impl.fast,
 		Resolver:    n.Resolver,
 		Settled:     settled,
@@ -2567,10 +2581,16 @@ func (v *Vm) commitRestoredSnapshot(
 		}
 	}
 	for i, so := range snap.Objs {
-		if tbl := v.Heap.Get(Id(i)).Table(); tbl != nil {
+		obj := v.Heap.Get(Id(i))
+		if tbl := obj.Table(); tbl != nil {
 			for _, e := range so.Table {
 				key := decodeSnapVal(e.Key)
 				tbl.Set(v.MapKey(key), key, decodeSnapVal(e.Val))
+			}
+		} else if wtbl := obj.WeakTable(); wtbl != nil {
+			for _, e := range so.Table {
+				key := decodeSnapVal(e.Key)
+				wtbl.Set(key.Obj(), decodeSnapVal(e.Val))
 			}
 		}
 	}

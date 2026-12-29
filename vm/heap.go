@@ -48,6 +48,8 @@ type Heap struct {
 	genSlab slab[GenState]
 	// asyncGenSlab is the block newAsyncGenState carves async generator states from.
 	asyncGenSlab slab[AsyncGenState]
+	// settledSlab is the block allocSettled carves promise resolver flags from.
+	settledSlab slab[bool]
 	// accs holds the accessor halves properties refer to by index. Its
 	// entries are never written, so a clone shares them; between
 	// collections it only grows, and compactAccessors replaces it with the
@@ -232,6 +234,12 @@ func (h *Heap) pushProp(pt *PropTable, key Atom, val Value, flags PropFlags) {
 // any function carved from it does.
 func (h *Heap) newNative() *NativeData {
 	return &h.nativeSlab.carve(1)[:1][0]
+}
+
+// allocSettled returns a zeroed bool carved from a pointer-free slab for a
+// promise resolver pair's shared settled flag.
+func (h *Heap) allocSettled() *bool {
+	return &h.settledSlab.carve(1)[:1][0]
 }
 
 // OwnNative returns the native payload of object id for writing, or nil

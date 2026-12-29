@@ -177,6 +177,23 @@ func (o *Obj) SetTable(p *OrderedMap) {
 	}
 }
 
+// WeakTable returns an ObjWeakMap's or ObjWeakSet's weak entries, or nil.
+func (o *Obj) WeakTable() *WeakTable {
+	p, _ := o.Payload.(*WeakTable)
+	return p
+}
+
+// SetWeakTable stores an ObjWeakMap's or ObjWeakSet's weak entries; nil clears it.
+func (o *Obj) SetWeakTable(p *WeakTable) {
+	if p != nil {
+		o.Payload = p
+		return
+	}
+	if _, ok := o.Payload.(*WeakTable); ok {
+		o.Payload = nil
+	}
+}
+
 // WeakRef returns an ObjWeakRef's target record, or nil.
 func (o *Obj) WeakRef() *WeakRefData {
 	p, _ := o.Payload.(*WeakRefData)

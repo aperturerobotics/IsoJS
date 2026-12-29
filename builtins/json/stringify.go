@@ -81,6 +81,55 @@ type walk struct {
 	// by atom, so records of one shape quote each key once per call. It
 	// lives for one walk, so an atom never outlives the table it names.
 	keys [quotedKeyLen]quotedKey
+	// shapes caches per-shape key classification (whether a shape contains
+	// toJSON or any symbol/index-like key) so repeat records skip per-key
+	// string table lookups on the plain walk.
+	shapes [jsonShapeLen]jsonShape
+}
+
+// jsonShapeLen is the number of entries in walk.shapes, a power of two.
+const jsonShapeLen = 32
+
+// jsonShape caches key-sequence facts for one nonzero PropTable.Shape.
+// Because a nonzero Shape fixes the key sequence (while flags and accessors
+// may still vary per object), key-only checks are invariant across hits.
+type jsonShape struct {
+	// shape is the cached PropTable.Shape, or 0 for an empty slot.
+	shape uint32
+	// hasToJSON reports whether the shape includes the "toJSON" key.
+	hasToJSON bool
+	// hasSpecialKey reports whether any key is a symbol or starts with a digit.
+	hasSpecialKey bool
+}
+
+// shapeInfo returns the cached key classification for obj's nonzero Shape,
+// computing and storing it on a miss.
+func (w *walker) shapeInfo(obj *jsvm.Obj) (hasToJSON, hasSpecialKey, ok bool) {
+	// Only nonzero shapes fix the key sequence; return immediately on a cache hit.
+	sh := obj.Props.Shape
+	if sh == 0 {
+		return false, false, false
+	}
+	e := &w.shapes[sh&(jsonShapeLen-1)]
+	if e.shape == sh {
+		return e.hasToJSON, e.hasSpecialKey, true
+	}
+
+	// Classify the shape's keys once and store the result in the direct-mapped cache.
+	toJSON := w.v.Names.ToJSON
+	var hasTJ, hasSpec bool
+	list := obj.Props.List
+	for i := range list {
+		k := list[i].Key
+		if k == toJSON {
+			hasTJ = true
+		}
+		if w.v.Atoms.IsSymbol(k) || mayBeIndex(w.v.Atoms.Text(k)) {
+			hasSpec = true
+		}
+	}
+	*e = jsonShape{shape: sh, hasToJSON: hasTJ, hasSpecialKey: hasSpec}
+	return hasTJ, hasSpec, true
 }
 
 // scratchMax is the most entries, and stack ids, a pooled walker keeps room
@@ -393,12 +442,19 @@ func (w *walker) needsGeneral(val jsvm.Value) (bool, jsvm.Value) {
 		return true, none
 	}
 
-	// So do getters and a program's toJSON, found in one pass over the
-	// object's own properties and then its chain.
-	own, accessor := ownToJSON(obj, w.v.Names.ToJSON)
+	// Inspect own properties for accessors and any own toJSON property.
+	var own *jsvm.Prop
+	var accessor bool
+	if hasTJ, _, ok := w.shapeInfo(obj); ok && !hasTJ {
+		accessor = hasAccessorProp(obj)
+	} else {
+		own, accessor = ownToJSON(obj, w.v.Names.ToJSON)
+	}
 	if accessor {
 		return true, none
 	}
+
+	// Resolve toJSON along the prototype chain and reject non-native hooks.
 	f, accessor := w.chainToJSON(obj, own)
 	if accessor {
 		return true, none
@@ -479,6 +535,17 @@ func (w *walker) revisited(id jsvm.Id) bool {
 	}
 	w.revisits++
 	return w.revisits >= maxRevisits
+}
+
+// hasAccessorProp reports whether any own property of obj is an accessor.
+func hasAccessorProp(obj *jsvm.Obj) bool {
+	list := obj.Props.List
+	for i := range list {
+		if list[i].IsAccessor() {
+			return true
+		}
+	}
+	return false
 }
 
 // ownToJSON reports whether obj has an accessor property and otherwise
@@ -596,9 +663,8 @@ func (w *walker) writeObj(id jsvm.Id) error {
 		return w.v.ThrowTypeError("Converting circular structure to JSON.")
 	}
 
-	// Serialize the members one level deeper.
+	// Serialize the members one level deeper, popping w.stack explicitly on exit.
 	w.stack = append(w.stack, id)
-	defer func() { w.stack = w.stack[:len(w.stack)-1] }()
 
 	// Without an indent both gaps are empty, the usual case, so build them
 	// only when one is set.
@@ -617,14 +683,19 @@ func (w *walker) writeObj(id jsvm.Id) error {
 	if w.v.Heap.Get(id).Kind == jsvm.ObjProxy {
 		record, err := w.v.ProxyRecord(id)
 		if err != nil {
+			w.stack = w.stack[:len(w.stack)-1]
 			return err
 		}
 		id = record.Obj()
 	}
+	var err error
 	if w.v.Heap.Get(id).Kind == jsvm.ObjArray {
-		return w.writeArray(id, gap, inner)
+		err = w.writeArray(id, gap, inner)
+	} else {
+		err = w.writeFields(id, gap, inner)
 	}
-	return w.writeFields(id, gap, inner)
+	w.stack = w.stack[:len(w.stack)-1]
+	return err
 }
 
 // writeArray writes an array's elements, with null for an element that has
@@ -641,8 +712,41 @@ func (w *walker) writeArray(id jsvm.Id, gap, inner string) error {
 		return nil
 	}
 
-	// Each element goes on its own line when indenting.
+	// Fast path for an unindented plain walk: hoist Items across runs of
+	// primitive elements that cannot mutate the array, re-fetching after write.
 	w.out.WriteByte('[')
+	if !w.general && w.opts.indent == "" && len(w.stack) <= valueDepth {
+		items := w.v.Heap.Get(id).Items
+		for i := 0; i < n; i++ {
+			if i > 0 {
+				w.out.WriteByte(',')
+			}
+			var item jsvm.Value
+			if i >= len(items) || items[i].Kind == jsvm.KindUninit {
+				item = jsvm.UndefValue()
+			} else {
+				item = items[i]
+			}
+			if item.Kind != jsvm.KindObj && item.Kind != jsvm.KindBig && item.Kind != jsvm.KindUndef {
+				if err := w.writePrimitive(item); err != nil {
+					return err
+				}
+				continue
+			}
+			written, err := w.write(jsvm.ObjValue(id), memberKey{index: i}, item)
+			if err != nil || w.restart {
+				return err
+			}
+			if !written {
+				w.out.WriteString("null")
+			}
+			items = w.v.Heap.Get(id).Items
+		}
+		w.out.WriteByte(']')
+		return nil
+	}
+
+	// General or indented walk.
 	for i := 0; i < n; i++ {
 		if i > 0 {
 			w.out.WriteByte(',')
@@ -703,9 +807,47 @@ func (w *walker) writeFields(id jsvm.Id, gap, inner string) error {
 		return err
 	}
 
-	// A member whose value has no JSON form is left out, key and all.
+	// Fast path for an unindented plain walk within the nesting limit.
 	w.out.WriteByte('{')
 	first := true
+	if !w.general && w.opts.indent == "" && len(w.stack) <= valueDepth {
+		for _, e := range entries {
+			if k := e.val.Kind; k != jsvm.KindObj && k != jsvm.KindBig && k != jsvm.KindUndef {
+				if !first {
+					w.out.WriteByte(',')
+				}
+				w.writeKey(e.key)
+				if err := w.writePrimitive(e.val); err != nil {
+					w.scratch = w.scratch[:mark]
+					return err
+				}
+				first = false
+				continue
+			}
+			val, ok, err := w.prepare(jsvm.ObjValue(id), memberKey{atom: e.key, index: -1}, e.val)
+			if err != nil || w.restart {
+				w.scratch = w.scratch[:mark]
+				return err
+			}
+			if !ok {
+				continue
+			}
+			if !first {
+				w.out.WriteByte(',')
+			}
+			w.writeKey(e.key)
+			if err := w.emit(val); err != nil || w.restart {
+				w.scratch = w.scratch[:mark]
+				return err
+			}
+			first = false
+		}
+		w.out.WriteByte('}')
+		w.scratch = w.scratch[:mark]
+		return nil
+	}
+
+	// General or indented walk: a member whose value has no JSON form is omitted.
 	for _, e := range entries {
 		// The general walk reads each member as it reaches it.
 		w.childFuel(true)
@@ -900,9 +1042,33 @@ func (w *walker) ownEntries(out []entry, id jsvm.Id, isError bool) ([]entry, err
 // index, which OwnKeys sorts first, or a member is an accessor or a pending
 // error stack, leaving those to ownEntries.
 func (w *walker) dataEntries(out []entry, obj *jsvm.Obj) ([]entry, bool) {
+	// On a cached shape without symbol or index-like keys, skip per-key string
+	// table lookups and check only flags and accessors.
 	mark := len(out)
-	for i := range obj.Props.List {
-		p := &obj.Props.List[i]
+	list := obj.Props.List
+	if _, hasSpec, ok := w.shapeInfo(obj); ok && !hasSpec {
+		if cap(out)-len(out) < len(list) {
+			out = slices.Grow(out, len(list))
+		}
+		for i := range list {
+			p := &list[i]
+			if p.Flags&jsvm.PropEnumerable == 0 {
+				continue
+			}
+			if p.IsAccessor() || p.Flags&jsvm.PropPendingStack != 0 {
+				return out[:mark], false
+			}
+			n := len(out)
+			out = out[:n+1]
+			e := &out[n]
+			e.key, e.val, e.live = p.Key, p.Value, false
+		}
+		return out, true
+	}
+
+	// Uncached or special-key shape: verify each key individually.
+	for i := range list {
+		p := &list[i]
 		if p.Flags&jsvm.PropEnumerable == 0 || w.v.Atoms.IsSymbol(p.Key) {
 			continue
 		}

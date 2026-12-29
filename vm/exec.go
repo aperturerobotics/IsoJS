@@ -480,6 +480,25 @@ func (v *Vm) runClosure2(callee Value, id Id, this, a0, a1 Value) Res {
 	return v.runClosureStack(id, fpos, 2, NoID)
 }
 
+// runClosure3 invokes closure id with three arguments pushed directly onto the
+// operand stack, avoiding any Go argument slice allocation.
+func (v *Vm) runClosure3(callee Value, id Id, this, a0, a1, a2 Value) Res {
+	// Guard against native recursion overflow before modifying the stack.
+	if v.nativeDepth >= MaxNativeDepth {
+		return ErrRes(v.RangeError("Maximum call stack size exceeded"))
+	}
+
+	// Push callee, receiver, and three arguments directly onto v.Stack and run.
+	v.closureRuns++
+	fpos := len(v.Stack)
+	v.push(callee)
+	v.push(this)
+	v.push(a0)
+	v.push(a1)
+	v.push(a2)
+	return v.runClosureStack(id, fpos, 3, NoID)
+}
+
 // runClosureStack pushes a closure frame over the callee, receiver, and argc
 // arguments already on v.Stack and runs it until exit.
 func (v *Vm) runClosureStack(id Id, fpos, argc int, nt Id) Res {
@@ -492,7 +511,34 @@ func (v *Vm) runClosureStack(id Id, fpos, argc int, nt Id) Res {
 		v.giveTarget(nt)
 	}
 
-	// Execute until it exits, as program code outside any inline conversion.
+	// Nested non-resumable runs invoke runFrames directly and copy only the
+	// exit Value word-for-word, skipping Run/runProgram/takeExit overhead.
+	if v.runDepth > 0 && !v.ResumableRun {
+		v.nativeDepth++
+		v.runDepth += 2
+		inline := v.inlineConvert
+		v.inlineConvert = false
+		flags := v.reads.readsFlags
+		v.reads.readsFlags = readsFlags{}
+		threw := v.runFrames(false)
+		v.reads.readsFlags = flags
+		v.inlineConvert = inline
+		v.runDepth -= 2
+		v.nativeDepth--
+		if threw {
+			return ErrRes(v.takeThrow())
+		}
+		var out Value
+		if v.pendingExit.Kind == ExitSuspend {
+			out = UndefValue()
+		} else {
+			copyWords(&out, &v.pendingExit.Value)
+		}
+		v.pendingExit = Exit{}
+		return Ok(out)
+	}
+
+	// Top-level or resumable runs go through Run.
 	v.nativeDepth++
 	inline := v.inlineConvert
 	v.inlineConvert = false

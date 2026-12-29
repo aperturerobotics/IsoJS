@@ -176,60 +176,6 @@ func (m *OrderedMap) insert(slot int, h uint32, key Value, text string, val Valu
 	m.Live++
 }
 
-// hashObject is hashMapKey of object id's key.
-func hashObject(id Id) uint32 {
-	// Mix the kind into the id, then avalanche the bits.
-	h := uint64(id) ^ uint64(KindObj)<<56
-	h ^= h >> 33
-	h *= 0xff51afd7ed558ccd
-	h ^= h >> 33
-	h *= 0xc4ceb9fe1a85ec53
-	h ^= h >> 33
-	return uint32(h)
-}
-
-// findObject is find for object id's key, comparing ids alone, so the map's
-// keys must all be objects.
-func (m *OrderedMap) findObject(id Id, h uint32) (e *MapEntry, slot int) {
-	if len(m.slots) == 0 {
-		return nil, -1
-	}
-	mask := len(m.slots) - 1
-	for i := int(h) & mask; ; i = (i + 1) & mask {
-		s := m.slots[i]
-		if s.pos == 0 {
-			return nil, i
-		}
-		if s.hash == h {
-			if e := m.entries.At(int(s.pos - 1)); !e.Deleted && e.Key.Obj() == id {
-				return e, i
-			}
-		}
-	}
-}
-
-// objectVal returns where the value of object id is held, or nil when the map,
-// whose keys are all objects, lacks it. An insert or a compaction moves it.
-func (m *OrderedMap) objectVal(id Id) *Value {
-	if e, _ := m.findObject(id, hashObject(id)); e != nil {
-		return &e.Val
-	}
-	return nil
-}
-
-// addObject adds object obj with val and reports whether the map, whose keys
-// are all objects, lacked it; it changes nothing otherwise.
-func (m *OrderedMap) addObject(obj, val Value) bool {
-	// The failed search gives the slot to fill.
-	h := hashObject(obj.Obj())
-	e, slot := m.findObject(obj.Obj(), h)
-	if e != nil {
-		return false
-	}
-	m.insert(slot, h, obj, "", val)
-	return true
-}
-
 // Len returns the number of live entries.
 func (m *OrderedMap) Len() int { return m.Live }
 
@@ -298,19 +244,6 @@ func (m *OrderedMap) Delete(key MapKey) bool {
 	}
 	m.Compact()
 	return true
-}
-
-// prune deletes every entry whose key object live reports unreached, then
-// compacts. Every key must be an object, as a weak collection's are.
-func (m *OrderedMap) prune(live func(Id) bool) {
-	// Leave a tombstone for each dead key, as Delete does, without hashing it.
-	for i := range m.entries.Len() {
-		if e := m.entries.At(i); !e.Deleted && !live(e.Key.Obj()) {
-			e.bury()
-			m.Live--
-		}
-	}
-	m.Compact()
 }
 
 // Clear removes all entries. Entries added later follow every position handed

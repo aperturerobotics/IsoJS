@@ -925,14 +925,21 @@ func (v *Vm) runThenableJob(job *Job) {
 // CreateResolvers returns resolve and reject functions for p. Only the first
 // call to either has an effect.
 func (v *Vm) CreateResolvers(p Id) (resolve, reject Value) {
-	// Make the pair sharing one settled flag. Each keeps p in its data, where
-	// the collector and a snapshot see it, not in a closure.
-	settled := new(bool)
-	pair := [2]Value{}
+	// Make the pair sharing one slab-allocated settled flag. Each keeps p in
+	// its data, where the collector and a snapshot see it, not in a closure.
+	settled := v.Heap.allocSettled()
+	var pair [2]Value
 	for i, kind := range [2]ResolverKind{ResolverResolve, ResolverReject} {
-		pair[i] = v.NativeFunction("", 1, kind.host(), ObjValue(p))
-		nd := v.Heap.OwnNative(pair[i].Obj())
-		nd.Resolver, nd.Settled = kind, settled
+		nd := v.Heap.newNative()
+		nd.Host = kind.host()
+		nd.Data = ObjValue(p)
+		nd.Length = 1
+		nd.BorrowsArgs = true
+		nd.Resolver = kind
+		nd.Settled = settled
+		obj := NewObj(v.Realm.FunctionProto, ObjNative)
+		obj.SetNative(nd)
+		pair[i] = ObjValue(v.Alloc(obj))
 	}
 	return pair[0], pair[1]
 }

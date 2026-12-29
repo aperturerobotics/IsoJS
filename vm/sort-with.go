@@ -59,12 +59,144 @@ func (v *Vm) SortWith(vals []Value, cmp Value) error {
 		return num > 0, nil
 	}
 
+	// Direct numeric merge sort when the comparator subtracts its parameters
+	// and every element is a number, avoiding per-comparison closure dispatch.
+	if sign != 0 && allNumbers(vals) {
+		if err := v.mergeSortNums(vals, sign); err != nil {
+			return err
+		}
+		v.Fuel(NativeFuel)
+		v.BytecodeBuiltin()
+		return nil
+	}
+
 	// Merge, then spend the end's fee.
 	if err := mergeSortBy(vals, func() { v.Fuel(NativeFuel + FnFuel) }, greater); err != nil {
 		return err
 	}
 	v.Fuel(NativeFuel)
 	v.BytecodeBuiltin()
+	return nil
+}
+
+// allNumbers reports whether every element of vals is a KindNum value.
+func allNumbers(vals []Value) bool {
+	for i := range vals {
+		if vals[i].Kind != KindNum {
+			return false
+		}
+	}
+	return true
+}
+
+// mergeSortNums runs the same ping-pong top-down merge sort as mergeSortBy for
+// all-number slices with a plain subtraction comparator, preserving IEEE-754
+// subtraction ordering (including NaN and Infinity) and per-comparison fuel.
+func (v *Vm) mergeSortNums(vals []Value, sign int) error {
+	// Skip trivial slices without borrowing scratch storage.
+	if len(vals) <= 1 {
+		return nil
+	}
+
+	// Borrow a ping-pong copy from the value slice pool.
+	scratch := TakeValues()
+	buf := *scratch
+	if cap(buf) < len(vals) {
+		buf = make([]Value, len(vals))
+	} else {
+		buf = buf[:len(vals)]
+	}
+	copy(buf, vals)
+	*scratch = buf
+	defer PutValues(scratch)
+
+	// Recurse top-down, splitting ascending and descending inner merge loops.
+	var err error
+	if sign > 0 {
+		err = v.splitNumsAsc(buf, vals, 0, len(vals))
+	} else {
+		err = v.splitNumsDesc(buf, vals, 0, len(vals))
+	}
+	return err
+}
+
+// splitNumsAsc sorts src[low:high] into dst[low:high] for (a, b) => a - b.
+func (v *Vm) splitNumsAsc(src, dst []Value, low, high int) error {
+	// Sort both halves into src before merging into dst.
+	if high-low <= 1 {
+		return nil
+	}
+	middle := low + (high-low)/2
+	if err := v.splitNumsAsc(dst, src, low, middle); err != nil {
+		return err
+	}
+	if err := v.splitNumsAsc(dst, src, middle, high); err != nil {
+		return err
+	}
+
+	// Merge pairs directly, charging the frame tick and back-edge per compare.
+	left, right, at := low, middle, low
+	for left < middle && right < high {
+		if v.tickDue() {
+			if errVal := v.tick(); errVal != nil {
+				return v.Throw(*errVal)
+			}
+		}
+		v.FuelStep()
+		if src[left].Num-src[right].Num > 0 {
+			dst[at] = src[right]
+			right++
+		} else {
+			dst[at] = src[left]
+			left++
+		}
+		at++
+	}
+
+	// Append the remaining half and charge the merge fee.
+	at += copy(dst[at:], src[left:middle])
+	copy(dst[at:], src[right:high])
+	v.Fuel(NativeFuel + FnFuel)
+	return nil
+}
+
+// splitNumsDesc sorts src[low:high] into dst[low:high] for (a, b) => b - a.
+func (v *Vm) splitNumsDesc(src, dst []Value, low, high int) error {
+	// Sort both halves into src before merging into dst.
+	if high-low <= 1 {
+		return nil
+	}
+	middle := low + (high-low)/2
+	if err := v.splitNumsDesc(dst, src, low, middle); err != nil {
+		return err
+	}
+	if err := v.splitNumsDesc(dst, src, middle, high); err != nil {
+		return err
+	}
+
+	// Merge pairs directly, charging the frame tick and back-edge per compare.
+	left, right, at := low, middle, low
+	for left < middle && right < high {
+		if v.tickDue() {
+			if errVal := v.tick(); errVal != nil {
+				return v.Throw(*errVal)
+			}
+		}
+		v.FuelStep()
+		if src[right].Num-src[left].Num > 0 {
+			dst[at] = src[right]
+			right++
+		} else {
+			dst[at] = src[left]
+			left++
+		}
+		at++
+	}
+
+	// Append the remaining half and charge the merge fee.
+	at += copy(dst[at:], src[left:middle])
+	copy(dst[at:], src[right:high])
+	v.Fuel(NativeFuel + FnFuel)
 	return nil
 }
 
@@ -79,9 +211,23 @@ func (v *Vm) SortWith(vals []Value, cmp Value) error {
 // recursion, and so the pairs greater sees and their order, is that of the
 // top-down sort the reference runs.
 func mergeSortBy(vals []Value, merged func(), greater func(left, right *Value) (bool, error)) error {
+	// Skip trivial slices without borrowing scratch storage.
 	if len(vals) <= 1 {
 		return nil
 	}
+
+	// Borrow a ping-pong copy from the value slice pool.
+	scratch := TakeValues()
+	buf := *scratch
+	if cap(buf) < len(vals) {
+		buf = make([]Value, len(vals))
+	} else {
+		buf = buf[:len(vals)]
+	}
+	copy(buf, vals)
+	*scratch = buf
+	defer PutValues(scratch)
+
 	// split sorts src's elements in [low, high) into dst, where both slices
 	// hold the same elements in that range on entry.
 	var split func(src, dst []Value, low, high int) error
@@ -119,7 +265,7 @@ func mergeSortBy(vals []Value, merged func(), greater func(left, right *Value) (
 		merged()
 		return nil
 	}
-	return split(append([]Value(nil), vals...), vals, 0, len(vals))
+	return split(buf, vals, 0, len(vals))
 }
 
 // subtractSign reports a prepared comparator whose whole body returns the

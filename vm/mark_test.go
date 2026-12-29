@@ -91,6 +91,8 @@ var markDecided = map[string]string{
 	"getterRead":     "the getter a read runs, held by the read's property while it runs",
 	"superRead":      "a flag, set and cleared within one super read",
 	"superReadBase":  "the home object's prototype, which the running method holds",
+	"Console":        "Go host state: holds no VM Id, Value, or StrID",
+	"Modules":        "Go host state: registers its own VM Value caches via extraRoots",
 }
 
 // TestMarkFieldsDecided fails when Vm gains a field the root scan was not
@@ -435,18 +437,18 @@ func TestMarkWeakMapChainFallback(t *testing.T) {
 	// Build a 5-hop ephemeron chain k0 -> k1 -> k2 -> k3 -> k4 -> k5 plus one
 	// unreachable entry deadK -> deadV inside one WeakMap.
 	v := New(RunHost{}, Limits{}, NewStrings())
-	m := &OrderedMap{}
+	m := NewWeakTable()
 	wm := v.Alloc(Obj{Proto: v.Realm.ObjectProto, Kind: ObjWeakMap, Payload: m})
 	keys := make([]Id, 6)
 	for i := range keys {
 		keys[i] = v.NewObject()
 	}
 	for i := range 5 {
-		m.Set(MapKey{Kind: KindObj, Bits: uint64(keys[i])}, ObjValue(keys[i]), ObjValue(keys[i+1]))
+		m.Set(keys[i], ObjValue(keys[i+1]))
 	}
 	deadK := v.NewObject()
 	deadV := v.NewObject()
-	m.Set(MapKey{Kind: KindObj, Bits: uint64(deadK)}, ObjValue(deadK), ObjValue(deadV))
+	m.Set(deadK, ObjValue(deadV))
 
 	// Root only the WeakMap and the chain head k0.
 	v.Globals = append(v.Globals, ObjValue(wm), ObjValue(keys[0]))
