@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/aperturerobotics/isojs/compiler"
+	"github.com/aperturerobotics/isojs/engine"
+	"github.com/aperturerobotics/isojs/vm"
 )
 
 type testExtension struct {
@@ -167,5 +169,34 @@ func TestCompileUnsetSourceLimitUsesDefault(t *testing.T) {
 	// Accept a source at the default.
 	if _, err := Make().CompileWith(src[:compiler.DefaultMaxSourceBytes], NewCompileOptions()); err != nil {
 		t.Fatalf("CompileWith at the default = %v", err)
+	}
+}
+
+func TestEvalRuntimeSourceRootsReturnAcrossRunJobsUnderStressGC(t *testing.T) {
+	// TypeScript runtime execution must keep its entry promise rooted across allocating microtasks.
+	sess := engine.NewSessionWithConfig(engine.SessionConfig{
+		Limits: vm.Limits{Collect: true},
+	})
+	sess.VM().StressCollect(true)
+
+	src := `
+		Promise.resolve().then(() => {
+			for (let i: number = 0; i < 300; i++) {
+				({ pad: "p" + i });
+			}
+		});
+		const res: { ok: boolean; v: number } = { ok: true, v: 7 };
+		return res;
+	`
+	val, err := evalRuntimeSource(sess, src, true)
+	if err != nil {
+		t.Fatalf("evalRuntimeSource() error = %v", err)
+	}
+	if _, gcErr := sess.VM().CollectStats(); gcErr != nil {
+		t.Fatalf("CollectStats() error = %v", gcErr)
+	}
+	got, ok := engine.VMToGo(sess.VM(), val).(map[string]any)
+	if !ok || got["ok"] != true || got["v"] != float64(7) {
+		t.Fatalf("evalRuntimeSource() = %#v, want {ok:true v:7}", got)
 	}
 }

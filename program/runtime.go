@@ -9,7 +9,7 @@ type Runtime struct {
 	StartFn func(rt *Runtime, code Code, entryProto int, opts *ProgramOptions) (*Running, *Outcome)
 	// StartForResumeFn prepares a fresh Running instance from a SnapshotHeader before restoring state.
 	StartForResumeFn func(rt *Runtime, header SnapshotHeader) (*Running, error)
-	// CaptureFn captures a VM's state into a Snapshot or returns a Refusal.
+	// CaptureFn captures a VM state into a Snapshot or returns a Refusal.
 	CaptureFn func(vm *VM, params CaptureParams) (Snapshot, *Refusal)
 	// RestoreFn restores snapshot state into a freshly prepared VM.
 	RestoreFn func(vm *VM, state *Snapshot) error
@@ -27,7 +27,7 @@ func NewRuntime(setup RuntimeSetup) *Runtime {
 	return &Runtime{setup: setup}
 }
 
-// Setup returns a copy of the runtime's configuration.
+// Setup returns a copy of the runtime configuration.
 func (rt *Runtime) Setup() RuntimeSetup {
 	if rt == nil {
 		return RuntimeSetup{CompileStackBytes: DefaultCompileStackBytes}
@@ -43,17 +43,30 @@ func (rt *Runtime) startProgram(code Code, entryProto int, opts *ProgramOptions)
 	if rt != nil && rt.StartFn != nil {
 		return rt.StartFn(rt, code, entryProto, opts)
 	}
-	vm := &VM{}
-	if opts != nil && opts.TimeoutMS > 0 {
-		ms := uint64(opts.TimeoutMS)
-		vm.Limits.TimeoutMS = &ms
+	vm, failed := newEngineVM(code, opts)
+	if failed != nil {
+		return nil, failed
 	}
 	return NewWithEntry(vm, code.Source, entryProto, code.TypeScript), nil
 }
 
 func (rt *Runtime) captureSnapshot(vm *VM, params CaptureParams) (Snapshot, *Refusal) {
+	// Honor a custom capture hook when provided.
 	if rt != nil && rt.CaptureFn != nil {
 		return rt.CaptureFn(vm, params)
+	}
+
+	// Snapshot the real engine.Session when present.
+	data := []byte(params.Code)
+	if vm != nil && vm.EngineSession != nil {
+		raw, err := vm.EngineSession.SaveSnapshot()
+		if err != nil {
+			return Snapshot{}, &Refusal{
+				Kind:    RefusalOther,
+				Message: err.Error(),
+			}
+		}
+		data = raw
 	}
 	return Snapshot{
 		Header: SnapshotHeader{
@@ -63,7 +76,7 @@ func (rt *Runtime) captureSnapshot(vm *VM, params CaptureParams) (Snapshot, *Ref
 			Carried:    params.Carried,
 			IsSession:  vm.Session != nil,
 		},
-		Data: []byte(params.Code),
+		Data: data,
 	}, nil
 }
 

@@ -2,10 +2,14 @@ package program
 
 import (
 	"time"
+
+	"github.com/aperturerobotics/isojs/engine"
 )
 
 // VM represents the virtual machine state driven by a Program.
 type VM struct {
+	// EngineSession is the backing real engine.Session (and vm.Vm) when created by default Runtime.
+	EngineSession *engine.Session
 	// Host is the host state.
 	Host Host
 	// Limits holds the run limits.

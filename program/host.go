@@ -1,7 +1,7 @@
 package program
 
 import (
-	"fmt"
+	"strconv"
 	"sync/atomic"
 )
 
@@ -39,7 +39,7 @@ func (h *Host) Key(callID uint64) string {
 	if runID == "" {
 		runID = "run"
 	}
-	return fmt.Sprintf("%s:%d", runID, callID)
+	return runID + ":" + strconv.FormatUint(callID, 10)
 }
 
 // EnsureOffload returns the host's OffloadState, allocating it if needed.

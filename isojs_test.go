@@ -301,8 +301,7 @@ func TestSharedAndSnapshotError(t *testing.T) {
 	if err.Error() != "bad snapshot" || err.Message != "bad snapshot" {
 		t.Fatalf("NewSnapshotError() = %v", err)
 	}
-	var target *ps.SnapshotError
-	if !errors.As(error(err), &target) {
+	if _, ok := errors.AsType[*ps.SnapshotError](error(err)); !ok {
 		t.Fatal("errors.As failed for *SnapshotError")
 	}
 	if ps.ErrInterrupted == nil || ps.ErrInterrupted.Error() == "" {
@@ -596,8 +595,7 @@ func TestFoundationAliases(t *testing.T) {
 	if err.Error() != "The run was interrupted." {
 		t.Errorf("Interrupted.Error() = %q", err.Error())
 	}
-	var target ps.Interrupted
-	if !errors.As(err, &target) {
+	if _, ok := errors.AsType[ps.Interrupted](err); !ok {
 		t.Error("errors.As(Interrupted) failed")
 	}
 }
@@ -1002,5 +1000,37 @@ func TestLocaleProviderAndSnapshotAliases(t *testing.T) {
 	}
 	if cmp, err := fb.Compare(hostfunc.NewHostString("a"), hostfunc.NewHostString("b"), nil, &colOpts); err != nil || cmp >= 0 {
 		t.Fatalf("Compare(a, b) = (%d, %v)", cmp, err)
+	}
+}
+
+func TestSingleVMFacadeExecution(t *testing.T) {
+	// Root isojs.NewProgram executes real JS directly through engine+vm without mock hooks.
+	rt := ps.NewRuntime(ps.RuntimeSetup{})
+	out, err := ps.NewProgram(rt, ps.Code{Source: `const nums = [1, 2, 3, 4]; nums.reduce((a, b) => a + b, 0)`}, nil).Run()
+	if err != nil || out.Err != nil || out.Value != float64(10) {
+		t.Fatalf("NewProgram().Run() = %+v, %v; want 10", out, err)
+	}
+
+	// Root isojs.NewSession persists real JS state through engine+vm snapshots.
+	sess := ps.NewSession(rt, ps.Code{Source: `let count = 3; function inc() { count++; return count; }`}, nil)
+	defer sess.Close()
+	if initOut := sess.DriveSession(nil); initOut.Err != nil {
+		t.Fatalf("session init DriveSession() = %+v", initOut)
+	}
+	snap, err := sess.SaveSession()
+	if err != nil {
+		t.Fatalf("SaveSession() error = %v", err)
+	}
+	restored, err := ps.RestoreSession(rt, &snap)
+	if err != nil {
+		t.Fatalf("RestoreSession() error = %v", err)
+	}
+	defer restored.Close()
+	if restored.SessionVM() == nil || restored.SessionVM().EngineSession == nil {
+		t.Fatal("restored session missing backing EngineSession")
+	}
+	val, err := restored.SessionVM().EngineSession.Eval("inc()")
+	if err != nil || val.Num != 4 {
+		t.Fatalf("restored Eval(inc()) = %+v, %v; want 4", val, err)
 	}
 }

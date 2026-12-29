@@ -17,6 +17,11 @@ import (
 
 var snapshotMagic = [8]byte{'I', 'S', 'O', 'J', 'S', 'N', 'A', 'P'}
 
+// IsSnapshot reports whether data begins with the IsoJS binary snapshot header.
+func IsSnapshot(data []byte) bool {
+	return len(data) >= len(snapshotMagic) && bytes.Equal(data[:len(snapshotMagic)], snapshotMagic[:])
+}
+
 // snapshotVersion is the header layout: magic, this version, a uint16 length
 // and the writing build's identity, then the gob encoded vmSnapshot.
 const snapshotVersion uint32 = 15

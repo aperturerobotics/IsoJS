@@ -10,16 +10,19 @@ import (
 	"time"
 )
 
+//go:fix inline
 func intPtr(v int) *int {
-	return &v
+	return new(v)
 }
 
+//go:fix inline
 func u64Ptr(v uint64) *uint64 {
-	return &v
+	return new(v)
 }
 
+//go:fix inline
 func boolPtr(v bool) *bool {
-	return &v
+	return new(v)
 }
 
 func TestRunAndEntryProto(t *testing.T) {
@@ -310,7 +313,7 @@ func TestSuspendRefusalsAndMaxBytes(t *testing.T) {
 
 		// Third attempt fails because serialized state exceeds maxBytes.
 		phase.Store(3)
-		_, err = susp.Suspend(intPtr(64))
+		_, err = susp.Suspend(new(64))
 		if err == nil || !strings.Contains(err.Error(), "takes 128 bytes, more than the 64-byte limit") {
 			t.Fatalf("expected maxBytes error, got %v", err)
 		}
@@ -638,7 +641,7 @@ func TestRoundTripModeAndMemoryLimitSkipLaunch(t *testing.T) {
 		}
 
 		p := NewProgram(rt, Code{Source: "loop()"}, nil)
-		p.roundTripOverride = boolPtr(true)
+		p.roundTripOverride = new(true)
 		out, err := p.Run()
 		if err != nil {
 			t.Fatalf("Run() error = %v", err)
@@ -1024,11 +1027,11 @@ func TestMaybeRoundTripAtHostStop(t *testing.T) {
 		vm := &VM{}
 		p, r := newTestProgram(vm)
 		vm.Host.Calls = []*HostCall{{ID: 1, Path: "fetch"}}
-		p.roundTripOverride = boolPtr(false)
+		p.roundTripOverride = new(false)
 		if p.maybeRoundTripAtHostStop(r) != nil || vm.SuspendWanted || vm.Suspended {
 			t.Fatal("disabled round trips must not checkpoint")
 		}
-		p.roundTripOverride = boolPtr(true)
+		p.roundTripOverride = new(true)
 		vm.Host.Calls = nil
 		if p.maybeRoundTripAtHostStop(r) != nil || vm.SuspendWanted || vm.Suspended || p.running != r {
 			t.Fatal("no host calls must not checkpoint")
@@ -1059,7 +1062,7 @@ func TestMaybeRoundTripAtHostStop(t *testing.T) {
 			return New(vm, h.Code, h.TypeScript), nil
 		}
 		p := NewProgram(rt, Code{Source: "await fetch()"}, nil)
-		p.roundTripOverride = boolPtr(true)
+		p.roundTripOverride = new(true)
 		go func() {
 			vm := <-freshCh
 			vm.Host.Tasks.Enqueue(TaskResult{PromiseID: 1, Settlement: Settlement{Value: "fresh"}})
@@ -1086,7 +1089,7 @@ func TestMaybeRoundTripAtHostStop(t *testing.T) {
 			return NewWithEntry(vm, code.Source, entryProto, code.TypeScript), nil
 		}
 		p := NewProgram(rt, Code{Source: "s()"}, nil)
-		p.roundTripOverride = boolPtr(true)
+		p.roundTripOverride = new(true)
 		p.shared.hasRequest = true
 		p.shared.requested.Store(true)
 		res, err := p.RunResumable()
@@ -1096,7 +1099,7 @@ func TestMaybeRoundTripAtHostStop(t *testing.T) {
 
 		// Run reports a suspended run as a failure outcome.
 		p2 := NewProgram(rt, Code{Source: "s()"}, nil)
-		p2.roundTripOverride = boolPtr(true)
+		p2.roundTripOverride = new(true)
 		p2.shared.hasRequest = true
 		p2.shared.requested.Store(true)
 		out, err := p2.Run()
@@ -1116,7 +1119,7 @@ func TestMaybeRoundTripAtHostStop(t *testing.T) {
 		}
 		rt.RestoreFn = func(*VM, *Snapshot) error { return errors.New("corrupt") }
 		p := NewProgram(rt, Code{Source: "x()"}, nil)
-		p.roundTripOverride = boolPtr(true)
+		p.roundTripOverride = new(true)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		out, err := p.RunAsync(ctx)
@@ -1338,7 +1341,7 @@ func TestAnswerSuspendRequest(t *testing.T) {
 		p, r := newTestProgram(vm)
 		w := spawnOffloadWorker()
 		p.worker = w
-		res := p.answerSuspendRequest(r, Snapshot{Data: []byte("s")}, nil, intPtr(10))
+		res := p.answerSuspendRequest(r, Snapshot{Data: []byte("s")}, nil, new(10))
 		if res == nil || !res.IsSuspended() || p.worker != nil || p.state != stateDone || p.running != nil {
 			t.Fatalf("answerSuspendRequest() = %+v; worker=%v state=%v", res, p.worker, p.state)
 		}
@@ -1471,7 +1474,7 @@ func TestPrepareStepHooks(t *testing.T) {
 		}
 		r := NewWithEntry(vm, "code", 3, false)
 		p := newProgramWithState(NewRuntime(RuntimeSetup{}), stateRunning, r, nil)
-		p.roundTripOverride = boolPtr(true)
+		p.roundTripOverride = new(true)
 		p.offload = true
 		r.ActiveBefore = 2 * time.Second
 		r.Carried = Carried{SliceUsed: 5 * time.Millisecond, WaitElapsed: time.Millisecond}
@@ -1505,7 +1508,7 @@ func TestPrepareStepHooks(t *testing.T) {
 			vm.RestartCallsFn = func(*VM) { restarts++ }
 			vm.StartRoundTripFn = func(*VM, uint32) { roundTrips++ }
 			p, r := newTestProgram(vm)
-			p.roundTripOverride = boolPtr(false)
+			p.roundTripOverride = new(false)
 			p.prepareStep(r)
 			if mains != 0 || restarts != 1 || roundTrips != 0 {
 				t.Fatalf("mains=%d restarts=%d roundTrips=%d", mains, restarts, roundTrips)
@@ -1921,7 +1924,7 @@ func TestSharedEdgeCases(t *testing.T) {
 		s.setWaker(func() { woke <- struct{}{} })
 		resCh := make(chan RunOutcome, 1)
 		go func() {
-			res, err := (Suspender{shared: s}).Suspend(intPtr(5))
+			res, err := (Suspender{shared: s}).Suspend(new(5))
 			if err != nil {
 				t.Errorf("Suspend() error = %v", err)
 			}
@@ -2183,7 +2186,7 @@ func TestTypesHelpers(t *testing.T) {
 			t.Fatalf("roundTripsEnabled() = %v, want %v", got, want)
 		}
 		p.Suspender()
-		p.roundTripOverride = boolPtr(true)
+		p.roundTripOverride = new(true)
 		if p.roundTripsEnabled(p.running.VM) {
 			t.Fatal("watched programs must not round trip")
 		}

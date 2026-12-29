@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aperturerobotics/isojs/vm"
 )
 
 type runState int
@@ -880,6 +882,9 @@ func restore(rt *Runtime, state *Snapshot) (*Running, error) {
 		if err != nil {
 			return nil, err
 		}
+	} else if rt == nil || rt.StartFn == nil {
+		vm := newEngineVMForRestore(state.Header)
+		running = New(vm, state.Header.Code, state.Header.TypeScript)
 	} else {
 		vm := &VM{}
 		if state.Header.IsSession {
@@ -888,10 +893,14 @@ func restore(rt *Runtime, state *Snapshot) (*Running, error) {
 		running = New(vm, state.Header.Code, state.Header.TypeScript)
 	}
 
-	// Restore the VM state through the runtime hook.
+	// Restore the VM state through the runtime hook or the real engine.Session.
 	if rt != nil && rt.RestoreFn != nil {
 		if err := rt.RestoreFn(running.VM, state); err != nil {
 			return nil, err
+		}
+	} else if running.VM.EngineSession != nil && vm.IsSnapshot(state.Data) {
+		if err := running.VM.EngineSession.RestoreSnapshot(state.Data); err != nil {
+			return nil, NewSnapshotError(err.Error())
 		}
 	}
 

@@ -1,13 +1,18 @@
 package sessions
 
-// Args holds the receiver and positional arguments passed to a direct or local host function.
+import "github.com/aperturerobotics/isojs/vm"
+
+// Args holds the receiver and positional arguments passed to a direct host
+// function.
 type Args struct {
-	this Value
-	args []Value
+	// this is the call receiver.
+	this vm.Value
+	// args holds the positional arguments.
+	args []vm.Value
 }
 
 // NewArgs constructs an Args view over this and args.
-func NewArgs(this Value, args []Value) Args {
+func NewArgs(this vm.Value, args []vm.Value) Args {
 	return Args{this: this, args: args}
 }
 

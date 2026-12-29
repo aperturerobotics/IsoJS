@@ -421,6 +421,37 @@ func stressGap(live int) uint64 {
 // cellsInUse is how many closure cells are not on the free list.
 func (v *Vm) cellsInUse() int { return len(v.Cells) - len(v.freeCells) }
 
+// CellsLive returns the number of closure cells currently in use.
+func (v *Vm) CellsLive() int { return v.cellsInUse() }
+
+// CollectNow runs one full mark-and-sweep cycle when called inside HostSafe at
+// top level with no frames or native re-entry active.
+func (v *Vm) CollectNow() {
+	if !v.gc.host || v.gc.held != 0 || v.gc.safe != 0 || v.nativeDepth != 0 || len(v.Frames) != 0 {
+		return
+	}
+	if v.gc.err != nil || v.Fatal != nil || v.gc.ruin {
+		return
+	}
+	v.collect()
+}
+
+// MeasureLiveBytes marks reachable objects without sweeping and returns the
+// measured live heap bytes.
+func (v *Vm) MeasureLiveBytes() uint64 {
+	if v.gc.err != nil {
+		return 0
+	}
+	live, err := v.markLive()
+	if err != nil {
+		v.gc.err = err
+		v.gc.wanted, v.gc.stress = false, false
+		return 0
+	}
+	v.gc.scratch.keep(&live)
+	return live.bytes
+}
+
 // sweepCells resets every closure cell live does not hold to uninitialized
 // and rebuilds the free list from them, highest index first.
 func (v *Vm) sweepCells(live *liveSet) {
