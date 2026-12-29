@@ -204,6 +204,7 @@ func lookupKeyword(s string) (tokenKind, bool) {
 }
 
 func unexpectedCharMsg(r rune) string {
+	// Format the unexpected character error message in a stack buffer.
 	var buf [32]byte
 	b := append(buf[:0], "Unexpected character '"...)
 	b = utf8.AppendRune(b, r)
@@ -924,24 +925,46 @@ func (l *lexer) scanLegacyNumber(start int, lineBefore bool) token {
 }
 
 func (l *lexer) scanString(start int, lineBefore bool) token {
-	// Remember the opening quote and start an empty string.
+	// Remember the opening quote and defer builder allocation until needed.
 	quote := l.src[l.pos]
 	l.pos++
+	contentStart := l.pos
+	chunkStart := contentStart
 	var b strings.Builder
+	hasBuilder := false
 	l.legacyEscape = false
 	l.legacyDigit = false
+
+	// Flush pending literal bytes into the builder before handling a special byte.
+	flush := func() {
+		if !hasBuilder {
+			hasBuilder = true
+			if l.pos > contentStart {
+				b.WriteString(l.src[contentStart:l.pos])
+			}
+		} else if l.pos > chunkStart {
+			b.WriteString(l.src[chunkStart:l.pos])
+		}
+	}
 
 	// Scan string characters and escape sequences until matching quote.
 	for l.pos < len(l.src) {
 		ch := l.src[l.pos]
 		if ch == quote {
+			text := l.src[contentStart:l.pos]
+			if hasBuilder {
+				if l.pos > chunkStart {
+					b.WriteString(l.src[chunkStart:l.pos])
+				}
+				text = b.String()
+			}
 			l.pos++
 			return token{
 				kind:        tokString,
 				start:       uint32(start),
 				end:         uint32(l.pos),
 				lineBefore:  lineBefore,
-				text:        b.String(),
+				text:        text,
 				legacy:      l.legacyEscape,
 				legacyDigit: l.legacyDigit,
 			}
@@ -950,13 +973,25 @@ func (l *lexer) scanString(start int, lineBefore bool) token {
 			return l.fail("Unterminated string constant", start)
 		}
 		if ch == '\\' {
+			flush()
 			if !l.scanEscape(&b, false) {
 				return token{kind: tokEOF, start: uint32(start), end: uint32(l.pos)}
 			}
+			chunkStart = l.pos
+			continue
+		}
+		if ch < utf8.RuneSelf {
+			l.pos++
 			continue
 		}
 		r, sz := utf8.DecodeRuneInString(l.src[l.pos:])
-		writeTextRune(&b, r)
+		if (r == utf8.RuneError && sz == 1) || r == 0x10FFFF || (r >= 0xD800 && r <= 0xDFFF) {
+			flush()
+			writeTextRune(&b, r)
+			l.pos += sz
+			chunkStart = l.pos
+			continue
+		}
 		l.pos += sz
 	}
 	return l.fail("Unterminated string constant", start)
@@ -1084,18 +1119,39 @@ func (l *lexer) scanLegacyEscape(b *strings.Builder, inTemplate bool) bool {
 
 // scanTemplate scans a template literal starting at backtick (isHead=true) or continuing after '}' (isHead=false).
 func (l *lexer) scanTemplate(start int, lineBefore bool, isHead bool) token {
-	// Skip the opening delimiter and start the cooked text, which stays valid until an escape fails.
+	// Skip the opening delimiter and defer builder allocation until needed.
 	l.pos++ // skip backtick or '}'
 	rawStart := l.pos
+	chunkStart := rawStart
 	var cooked strings.Builder
+	hasBuilder := false
 	validCook := true
 	var badEsc uint32
+
+	// Flush pending literal bytes into cooked before handling an escape or CR.
+	flush := func() {
+		if !hasBuilder {
+			hasBuilder = true
+			if l.pos > rawStart {
+				cooked.WriteString(l.src[rawStart:l.pos])
+			}
+		} else if l.pos > chunkStart {
+			cooked.WriteString(l.src[chunkStart:l.pos])
+		}
+	}
 
 	// Read characters until closing backtick or template interpolation.
 	for l.pos < len(l.src) {
 		ch := l.src[l.pos]
 		if ch == 0x60 {
 			raw := normalizeTemplateRaw(l.src[rawStart:l.pos])
+			text := l.src[rawStart:l.pos]
+			if hasBuilder {
+				if l.pos > chunkStart {
+					cooked.WriteString(l.src[chunkStart:l.pos])
+				}
+				text = cooked.String()
+			}
 			l.pos++
 			kind := tokTemplateTail
 			if isHead {
@@ -1106,7 +1162,7 @@ func (l *lexer) scanTemplate(start int, lineBefore bool, isHead bool) token {
 				start:      uint32(start),
 				end:        uint32(l.pos),
 				lineBefore: lineBefore,
-				text:       cooked.String(),
+				text:       text,
 				raw:        raw,
 				validCook:  validCook,
 				badEsc:     badEsc,
@@ -1114,6 +1170,13 @@ func (l *lexer) scanTemplate(start int, lineBefore bool, isHead bool) token {
 		}
 		if ch == '$' && l.pos+1 < len(l.src) && l.src[l.pos+1] == '{' {
 			raw := normalizeTemplateRaw(l.src[rawStart:l.pos])
+			text := l.src[rawStart:l.pos]
+			if hasBuilder {
+				if l.pos > chunkStart {
+					cooked.WriteString(l.src[chunkStart:l.pos])
+				}
+				text = cooked.String()
+			}
 			l.pos += 2
 			kind := tokTemplateMid
 			if isHead {
@@ -1124,13 +1187,14 @@ func (l *lexer) scanTemplate(start int, lineBefore bool, isHead bool) token {
 				start:      uint32(start),
 				end:        uint32(l.pos),
 				lineBefore: lineBefore,
-				text:       cooked.String(),
+				text:       text,
 				raw:        raw,
 				validCook:  validCook,
 				badEsc:     badEsc,
 			}
 		}
 		if ch == '\\' {
+			flush()
 			savedErr := l.err
 			if !l.scanEscape(&cooked, true) {
 				// acorn places a bad escape at its template element's start.
@@ -1140,24 +1204,40 @@ func (l *lexer) scanTemplate(start int, lineBefore bool, isHead bool) token {
 				validCook = false
 				l.err = savedErr
 			}
+			chunkStart = l.pos
 			continue
 		}
 		if ch == '\r' {
+			flush()
 			l.pos++
 			if l.pos < len(l.src) && l.src[l.pos] == '\n' {
 				l.pos++
 			}
 			cooked.WriteByte('\n')
+			chunkStart = l.pos
+			continue
+		}
+		if ch < utf8.RuneSelf {
+			l.pos++
 			continue
 		}
 		r, sz := utf8.DecodeRuneInString(l.src[l.pos:])
-		writeTextRune(&cooked, r)
+		if (r == utf8.RuneError && sz == 1) || r == 0x10FFFF || (r >= 0xD800 && r <= 0xDFFF) {
+			flush()
+			writeTextRune(&cooked, r)
+			l.pos += sz
+			chunkStart = l.pos
+			continue
+		}
 		l.pos += sz
 	}
 	return l.fail("Unterminated template", start+1)
 }
 
 func normalizeTemplateRaw(s string) string {
+	if strings.IndexByte(s, '\r') < 0 {
+		return s
+	}
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	return strings.ReplaceAll(s, "\r", "\n")
 }

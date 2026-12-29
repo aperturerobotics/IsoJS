@@ -1,8 +1,8 @@
 package compiler
 
 import (
-	"fmt"
 	"math"
+	"strconv"
 )
 
 // constPrimKind tags a compile-time constant primitive value.
@@ -35,24 +35,36 @@ func numConstPrim(n float64) constPrim {
 type symID uint32
 
 // symbol describes a single declared variable, parameter, function, or class binding.
+// esmImportBinding holds the namespace symbol and property name for a live ES
+// module import binding.
+type esmImportBinding struct {
+	ns   symID
+	prop string
+}
+
 type symbol struct {
-	id         symID
-	name       string
+	name     string
+	constNum float64
+	fnScope  int32
+	declPos  uint32
+	// initEnd is the end of the let or const declarator that names the
+	// binding with a plain identifier and initializes it, or zero.
+	initEnd uint32
+	// firstRef is one plus the earliest source start offset of any IdentExpr
+	// resolving to this symbol, or zero when unreferenced.
+	firstRef   uint32
 	kind       VarKind
-	fnScope    int
-	blockScope int
-	declPos    uint32
+	constKind  constPrimKind
+	constBool  bool
 	isParam    bool
 	isFuncDecl bool
 	isClass    bool
 	// isImport marks an import binding, which a later let, const, var or
 	// class declaration of the name shares, as in psychoscript.
 	isImport bool
-	// hasImportNs reports that this ES module import binding reads live
-	// property importProp from the module namespace held in importNs.
+	// hasImportNs reports that this ES module import binding reads a live
+	// property from its module namespace recorded in semanticInfo.esmImports.
 	hasImportNs bool
-	importNs    symID
-	importProp  string
 	// simpleCatch marks a catch parameter that is a plain name, which a var
 	// in the catch body may share.
 	simpleCatch bool
@@ -65,44 +77,70 @@ type symbol struct {
 	// keepCheck keeps every read's TDZ check after the declaration compiles:
 	// a switch case can jump past a declaration in its scope.
 	keepCheck bool
-	// initEnd is the end of the let or const declarator that names the
-	// binding with a plain identifier and initializes it, or zero.
-	initEnd uint32
 	// earlyRef marks a reference starting before initEnd, one that may
 	// run before the binding is initialized.
-	earlyRef  bool
-	constVal  constPrim
-	safeFold  bool
-	declOrder int
+	earlyRef bool
+	safeFold bool
 }
 
-// scope tracks lexical and function scopes during semantic analysis.
-type scope struct {
-	id       int
-	parent   int
-	isFunc   bool
-	fnScope  int
-	bindings map[string]symID
-	// ownsArgs marks the scope of a function that is not an arrow, which
-	// owns the arguments binding its body and nested arrows read.
-	ownsArgs bool
-	// initializer marks the scope of a class's field initializers or static
-	// block, where new.target is undefined.
-	initializer bool
+// constPrimVal reconstructs the symbol's compile-time primitive constant value.
+func (s *symbol) constPrimVal() constPrim {
+	return constPrim{kind: s.constKind, num: s.constNum, b: s.constBool}
+}
+
+// setConstPrim stores cp into the symbol's packed constant fields.
+func (s *symbol) setConstPrim(cp constPrim) {
+	s.constKind = cp.kind
+	s.constNum = cp.num
+	s.constBool = cp.b
+}
+
+// scopeBinding pairs a declared name with its symbol ID inside a small scope.
+type scopeBinding struct {
+	name string
+	id   symID
+}
+
+// namedVarDecl records one non-parameter var or function declaration in a
+// function scope before varDecls promotes to a map.
+type namedVarDecl struct {
+	name   string
+	pos    uint32
+	isFunc bool
+}
+
+// scopeExtra holds rare per-scope tables allocated lazily only when needed.
+type scopeExtra struct {
 	// ghosts holds the names ambient declarations and overload signatures
 	// declare in the scope, which bind nothing but which every other
 	// declaration of the name must agree with.
 	ghosts map[string]ghost
 	// blockFuncs holds where the names of the functions a block declares
 	// start, for each name that the block maps to its Annex B binding in
-	// the function scope: the function is lexical in the block, so a var
-	// hoisting through it fails.
+	// the function scope.
 	blockFuncs map[string]uint32
-	// varDecls holds, in a function scope, each var and function
-	// declaration of a name the scope binds as a var: oxc keeps them as the
-	// symbol's redeclarations, which a var in a nested scope is checked
-	// against.
-	varDecls map[string][]varDecl
+	// varDecls holds non-parameter var and function declarations in small
+	// function scopes before promoting to varDeclsMap.
+	varDecls    []namedVarDecl
+	varDeclsMap map[string][]varDecl
+}
+
+// scope tracks lexical and function scopes during semantic analysis.
+type scope struct {
+	small        []scopeBinding
+	bindings     map[string]symID
+	extra        *scopeExtra
+	parent       int32
+	fnScope      int32
+	hoistedStart uint32
+	hoistedEnd   uint32
+	isFunc       bool
+	// ownsArgs marks the scope of a function that is not an arrow, which
+	// owns the arguments binding its body and nested arrows read.
+	ownsArgs bool
+	// initializer marks the scope of a class's field initializers or static
+	// block, where new.target is undefined.
+	initializer bool
 }
 
 // varDecl is one var or function declaration of a name in a function
@@ -110,6 +148,121 @@ type scope struct {
 type varDecl struct {
 	pos    uint32
 	isFunc bool
+}
+
+// ensureExtra lazily carves sc.extra from slab on first rare-table write.
+func (sc *scope) ensureExtra(slab *[]scopeExtra) *scopeExtra {
+	if sc.extra == nil {
+		if slab != nil {
+			if len(*slab) == 0 {
+				*slab = make([]scopeExtra, 64)
+			}
+			sc.extra = &(*slab)[0]
+			*slab = (*slab)[1:]
+		} else {
+			sc.extra = &scopeExtra{}
+		}
+	}
+	return sc.extra
+}
+
+// lookupBinding returns the symbol ID bound to name in sc, if any.
+func (sc *scope) lookupBinding(name string) (symID, bool) {
+	if sc.bindings != nil {
+		id, ok := sc.bindings[name]
+		return id, ok
+	}
+	for i := range sc.small {
+		if sc.small[i].name == name {
+			return sc.small[i].id, true
+		}
+	}
+	return 0, false
+}
+
+// setBinding binds name to id in sc, carving small capacity from slab before
+// promoting to a map past 8 entries.
+func (sc *scope) setBinding(name string, id symID, slab *[]scopeBinding) {
+	// Fast path: update an existing map or inline binding entry.
+	if sc.bindings != nil {
+		sc.bindings[name] = id
+		return
+	}
+	for i := range sc.small {
+		if sc.small[i].name == name {
+			sc.small[i].id = id
+			return
+		}
+	}
+
+	// Carve inline storage from slab when empty, and append while capacity remains.
+	const smallCap = 8
+	if cap(sc.small) == 0 {
+		if len(*slab) < smallCap {
+			*slab = make([]scopeBinding, 512)
+		}
+		sc.small = (*slab)[:0:smallCap]
+		*slab = (*slab)[smallCap:]
+	}
+	if len(sc.small) < cap(sc.small) {
+		sc.small = append(sc.small, scopeBinding{name: name, id: id})
+		return
+	}
+
+	// Promote to a map once the inline slice fills.
+	m := make(map[string]symID, len(sc.small)+4)
+	for _, b := range sc.small {
+		m[b.name] = b.id
+	}
+	sc.small = nil
+	m[name] = id
+	sc.bindings = m
+}
+
+// recordVarDecl records one non-parameter var or function declaration in sc.
+func (sc *scope) recordVarDecl(name string, pos uint32, isFunc bool, extraSlab *[]scopeExtra, declSlab *[]namedVarDecl) {
+	// Fast path: append directly when varDecls already promoted to a map.
+	ex := sc.ensureExtra(extraSlab)
+	if ex.varDeclsMap != nil {
+		ex.varDeclsMap[name] = append(ex.varDeclsMap[name], varDecl{pos: pos, isFunc: isFunc})
+		return
+	}
+
+	// Carve initial compact slice storage from declSlab, growing up to 16 entries.
+	const slabCap = 4
+	if cap(ex.varDecls) == 0 && declSlab != nil {
+		if len(*declSlab) < slabCap {
+			*declSlab = make([]namedVarDecl, 256)
+		}
+		ex.varDecls = (*declSlab)[:0:slabCap]
+		*declSlab = (*declSlab)[slabCap:]
+	}
+	if len(ex.varDecls) < 16 {
+		ex.varDecls = append(ex.varDecls, namedVarDecl{name: name, pos: pos, isFunc: isFunc})
+		return
+	}
+
+	// Promote to a map once the compact slice exceeds 16 entries.
+	m := make(map[string][]varDecl, len(ex.varDecls)+4)
+	for _, d := range ex.varDecls {
+		m[d.name] = append(m[d.name], varDecl{pos: d.pos, isFunc: d.isFunc})
+	}
+	ex.varDecls = nil
+	m[name] = append(m[name], varDecl{pos: pos, isFunc: isFunc})
+	ex.varDeclsMap = m
+}
+
+// forEachBinding invokes fn for every name and symbol ID bound in sc.
+func (sc *scope) forEachBinding(fn func(name string, id symID)) {
+	if sc.bindings != nil {
+		for name, id := range sc.bindings {
+			fn(name, id)
+		}
+		return
+	}
+	for _, b := range sc.small {
+		fn(b.name, b.id)
+	}
 }
 
 // ghost describes one declaration of a name for the redeclaration rules:
@@ -167,19 +320,9 @@ func (s *symbol) deadZoneUnread() bool {
 type semanticInfo struct {
 	scopes  []scope
 	symbols []symbol
-	// hoistedVars holds the var and function bindings of each function scope
-	// that are not parameters, in symbol order.
-	hoistedVars map[int][]symID
-	nodeSym     map[Node]symID
-	identSym    map[*IdentExpr]symID
-	fnScopeOf   map[Node]int
-	// thisSym maps a derived class constructor to its this binding, which
-	// super() initializes and the constructor's arrows capture.
-	thisSym map[Node]symID
-	// hoisted holds the let, const and class declarations whose bindings
-	// were declared at the start of their block, whose slots the compiler
-	// initializes at block entry.
-	hoisted map[Node]bool
+	// hoistedBuf packs all function scopes' hoisted var/function symbols
+	// contiguously; each scope slices hoistedBuf[hoistedStart:hoistedEnd].
+	hoistedBuf []symID
 	// argsSym maps a function scope to its arguments binding, declared at
 	// the first reference that resolves to no other binding. The compiler
 	// builds the object into it once, before the parameters bind.
@@ -195,7 +338,125 @@ type semanticInfo struct {
 	hasESMDefault  bool
 	esmImportNs    map[string]symID
 	esmImportOrder []string
+	esmImports     map[symID]esmImportBinding
 	err            *CompileError
+}
+
+// hoistedVarsOf returns the hoisted var and function symbols for fnScope.
+func (s *semanticInfo) hoistedVarsOf(fnScope int) []symID {
+	if fnScope < 0 || fnScope >= len(s.scopes) {
+		return nil
+	}
+	sc := &s.scopes[fnScope]
+	if sc.hoistedStart == sc.hoistedEnd {
+		return nil
+	}
+	return s.hoistedBuf[sc.hoistedStart:sc.hoistedEnd]
+}
+
+// setNodeSym stores sid directly on AST node n.
+func setNodeSym(n Node, sid symID) {
+	v := uint32(sid) + 1
+	switch x := n.(type) {
+	case *IdentPattern:
+		x.sym = v
+	case *FuncDecl:
+		x.sym = v
+	case *FuncExpr:
+		x.sym = v
+	case *ClassDecl:
+		x.sym = v
+	case *ClassExpr:
+		x.sym = v
+	case *ClassMember:
+		x.sym = v
+	case *PrivateNameExpr:
+		x.sym = v
+	case *MetaPropExpr:
+		x.sym = v
+	}
+}
+
+// nodeSymID returns the symbol ID recorded on AST node n.
+func nodeSymID(n Node) (symID, bool) {
+	var v uint32
+	switch x := n.(type) {
+	case *IdentPattern:
+		v = x.sym
+	case *FuncDecl:
+		v = x.sym
+	case *FuncExpr:
+		v = x.sym
+	case *ClassDecl:
+		v = x.sym
+	case *ClassExpr:
+		v = x.sym
+	case *ClassMember:
+		v = x.sym
+	case *PrivateNameExpr:
+		v = x.sym
+	case *MetaPropExpr:
+		v = x.sym
+	}
+	if v == 0 {
+		return 0, false
+	}
+	return symID(v - 1), true
+}
+
+// setNodeScope records scope id directly on AST node n.
+func setNodeScope(n Node, id int) {
+	v := int32(id) + 1
+	switch x := n.(type) {
+	case *ProgramAST:
+		x.scopeID = v
+	case *FuncDecl:
+		x.scopeID = v
+	case *FuncExpr:
+		x.scopeID = v
+	case *ArrowExpr:
+		x.scopeID = v
+	case *BlockStmt:
+		x.scopeID = v
+	case *ClassMember:
+		x.scopeID = v
+	}
+}
+
+// nodeScopeID returns the scope ID recorded on AST node n.
+func nodeScopeID(n Node) int {
+	var v int32
+	switch x := n.(type) {
+	case *ProgramAST:
+		v = x.scopeID
+	case *FuncDecl:
+		v = x.scopeID
+	case *FuncExpr:
+		v = x.scopeID
+	case *ArrowExpr:
+		v = x.scopeID
+	case *BlockStmt:
+		v = x.scopeID
+	case *ClassMember:
+		v = x.scopeID
+	}
+	if v == 0 {
+		return 0
+	}
+	return int(v - 1)
+}
+
+// isHoistedStmt reports whether hoistLexical declared st at block entry.
+func isHoistedStmt(st Stmt) bool {
+	switch s := st.(type) {
+	case *VarDecl:
+		return s.hoisted
+	case *ClassDecl:
+		return s.hoisted
+	case *ImportDecl:
+		return s.hoisted
+	}
+	return false
 }
 
 // analyzeProgram resolves scopes, captures, constant folding, and mutation info for prog.
@@ -203,27 +464,23 @@ type semanticInfo struct {
 // opt.GlobalVar picks the top-level vars and functions that are globals.
 func analyzeProgram(prog *ProgramAST, opt Options, cancel *cancelCheck) (*semanticInfo, *CompileError) {
 	// Create root program scope and run two-pass declaration + reference analysis.
+	srcBytes := int(prog.Sp.End)
+	estSyms := max(16, max(len(prog.Body)*2, min(srcBytes/80, 1<<18)))
+	estScopes := max(8, max(len(prog.Body), min(srcBytes/220, 1<<17)))
 	a := &analyzer{
 		info: &semanticInfo{
-			nodeSym:   make(map[Node]symID),
-			identSym:  make(map[*IdentExpr]symID),
-			fnScopeOf: make(map[Node]int),
-			thisSym:   make(map[Node]symID),
-			hoisted:   make(map[Node]bool),
-			argsSym:   make(map[int]symID),
-			targetSym: make(map[int]symID),
+			scopes:  make([]scope, 0, estScopes),
+			symbols: make([]symbol, 0, estSyms),
 		},
-		fnCallBefore: make(map[symID]uint32),
-		annexSym:     make(map[*FuncDecl]symID),
-		ts:           prog.TypeScript,
-		esm:          prog.ESM,
-		standard:     opt.Standard,
-		cancel:       cancel,
+		ts:       prog.TypeScript,
+		esm:      prog.ESM,
+		standard: opt.Standard,
+		cancel:   cancel,
 	}
 
 	// Create the root scope and hoist the program's declarations.
 	rootID := a.pushScope(-1, true)
-	a.info.fnScopeOf[prog] = rootID
+	prog.scopeID = int32(rootID) + 1
 	if prog.ESM {
 		a.info.esmImportNs = make(map[string]symID)
 		a.info.esmExportsSym = a.declareHidden(rootID, "%exports", VarKindLet, true, true, false)
@@ -249,11 +506,12 @@ func analyzeProgram(prog *ProgramAST, opt Options, cancel *cancelCheck) (*semant
 		}
 	}
 
-	// Flag each reference that starts before its binding's initializing
-	// declarator ends.
-	for e, sid := range a.info.identSym {
+	// Flag each binding whose earliest reference starts before its
+	// initializing declarator ends.
+	for i := range a.info.symbols {
 		a.cancel.step()
-		if sym := &a.info.symbols[sid]; e.Sp.Start < sym.initEnd {
+		sym := &a.info.symbols[i]
+		if sym.firstRef != 0 && sym.firstRef-1 < sym.initEnd {
 			sym.earlyRef = true
 		}
 	}
@@ -268,6 +526,18 @@ func analyzeProgram(prog *ProgramAST, opt Options, cancel *cancelCheck) (*semant
 	}
 	a.info.markGlobalVars(opt.GlobalVar)
 	a.info.indexHoistedVars(cancel)
+
+	// Release non-root scope binding tables now that analysis is complete;
+	// bytecode emission only reads scopes[0] (for Publish) and hoisted ranges.
+	for i := 1; i < len(a.info.scopes); i++ {
+		sc := &a.info.scopes[i]
+		sc.small = nil
+		sc.bindings = nil
+		sc.extra = nil
+	}
+	if len(a.info.scopes) > 0 {
+		a.info.scopes[0].extra = nil
+	}
 	return a.info, nil
 }
 
@@ -278,33 +548,58 @@ func (s *semanticInfo) markGlobalVars(isGlobal func(name string) bool) {
 	if isGlobal == nil {
 		return
 	}
-	for name, sid := range s.scopes[0].bindings {
+	s.scopes[0].forEachBinding(func(name string, sid symID) {
 		if sym := &s.symbols[sid]; sym.kind == VarKindVar && isGlobal(name) {
 			sym.global, sym.captured = true, true
 		}
-	}
+	})
 }
 
-// indexHoistedVars lists the var and function bindings of each function scope,
-// once every binding is declared.
+// indexHoistedVars packs the var and function bindings of each function scope
+// into a single flat slice in symbol order.
 func (s *semanticInfo) indexHoistedVars(cancel *cancelCheck) {
-	s.hoistedVars = make(map[int][]symID)
+	// Count hoisted vars per scope in one pass over symbols.
+	total := 0
 	for i := range s.symbols {
 		cancel.step()
 		sym := &s.symbols[i]
 		if sym.kind == VarKindVar && !sym.isParam {
-			s.hoistedVars[sym.fnScope] = append(s.hoistedVars[sym.fnScope], sym.id)
+			s.scopes[sym.fnScope].hoistedEnd++
+			total++
+		}
+	}
+	if total == 0 {
+		return
+	}
+
+	// Compute contiguous prefix offsets for each scope.
+	s.hoistedBuf = make([]symID, total)
+	var off uint32
+	for i := range s.scopes {
+		sc := &s.scopes[i]
+		count := sc.hoistedEnd
+		sc.hoistedStart = off
+		sc.hoistedEnd = off
+		off += count
+	}
+
+	// Fill each scope's slice in symbol order.
+	for i := range s.symbols {
+		sym := &s.symbols[i]
+		if sym.kind == VarKindVar && !sym.isParam {
+			sc := &s.scopes[sym.fnScope]
+			s.hoistedBuf[sc.hoistedEnd] = symID(i)
+			sc.hoistedEnd++
 		}
 	}
 }
 
 type analyzer struct {
 	info         *semanticInfo
-	orderCounter int
+	bindingSlab  []scopeBinding
+	extraSlab    []scopeExtra
+	varDeclSlab  []namedVarDecl
 	fnCallBefore map[symID]uint32
-	// annexSym holds the function scope binding hoistAnnexB chose for a
-	// function declared in a block or as an if branch or label body.
-	annexSym map[*FuncDecl]symID
 	// ts selects TypeScript's redeclaration rules (see redeclares).
 	ts bool
 	// esm enables ES module live bindings and export declarations.
@@ -320,14 +615,12 @@ type analyzer struct {
 func (a *analyzer) declareHidden(scopeID int, name string, kind VarKind, isParam, captured, tdz bool) symID {
 	id := symID(len(a.info.symbols))
 	a.info.symbols = append(a.info.symbols, symbol{
-		id:         id,
-		name:       name,
-		kind:       kind,
-		fnScope:    a.info.scopes[scopeID].fnScope,
-		blockScope: scopeID,
-		isParam:    isParam,
-		captured:   captured,
-		tdz:        tdz,
+		name:     name,
+		kind:     kind,
+		fnScope:  a.info.scopes[scopeID].fnScope,
+		isParam:  isParam,
+		captured: captured,
+		tdz:      tdz,
 	})
 	return id
 }
@@ -337,8 +630,8 @@ func (a *analyzer) declareHidden(scopeID int, name string, kind VarKind, isParam
 func (a *analyzer) markPatternCaptured(pat Pattern) {
 	switch p := pat.(type) {
 	case *IdentPattern:
-		if sid, ok := a.info.nodeSym[p]; ok {
-			a.info.symbols[sid].captured = true
+		if p.sym != 0 {
+			a.info.symbols[p.sym-1].captured = true
 		}
 	case *ArrayPattern:
 		for _, el := range p.Elems {
@@ -358,6 +651,7 @@ func (a *analyzer) markPatternCaptured(pat Pattern) {
 // ensureESMImportNs allocates a hidden captured namespace symbol for an ES
 // module import source if not already created.
 func (a *analyzer) ensureESMImportNs(scopeID int, source string) symID {
+	// Reuse the existing import namespace symbol or declare a new hidden one.
 	if sid, ok := a.info.esmImportNs[source]; ok {
 		return sid
 	}
@@ -408,18 +702,19 @@ func (a *analyzer) redeclared(name string, p, n uint32) {
 func (a *analyzer) declareGhost(scopeID int, name string, n ghost) {
 	// A var declares in its function's scope.
 	if n.kind == VarKindVar {
-		scopeID = a.info.scopes[scopeID].fnScope
+		scopeID = int(a.info.scopes[scopeID].fnScope)
 	}
 	sc := &a.info.scopes[scopeID]
-	if id, ok := sc.bindings[name]; ok {
+	if id, ok := sc.lookupBinding(name); ok {
 		if prev := &a.info.symbols[id]; !prev.isImport && a.redeclares(ghostOf(prev), n) {
 			a.redeclared(name, prev.declPos, n.pos)
 		}
 	}
-	if sc.ghosts == nil {
-		sc.ghosts = make(map[string]ghost)
+	ex := sc.ensureExtra(&a.extraSlab)
+	if ex.ghosts == nil {
+		ex.ghosts = make(map[string]ghost)
 	}
-	a.addGhost(sc.ghosts, name, n)
+	a.addGhost(ex.ghosts, name, n)
 }
 
 // addGhost checks n against ghosts' entry for name and records it there
@@ -489,16 +784,14 @@ func (a *analyzer) checkAmbientScope(decls []Stmt) {
 func (a *analyzer) pushScope(parent int, isFunc bool) int {
 	// Allocate a new scope linked to parent and inheriting or starting a function scope.
 	id := len(a.info.scopes)
-	fnSc := id
+	fnSc := int32(id)
 	if !isFunc && parent >= 0 {
 		fnSc = a.info.scopes[parent].fnScope
 	}
 	a.info.scopes = append(a.info.scopes, scope{
-		id:       id,
-		parent:   parent,
-		isFunc:   isFunc,
-		fnScope:  fnSc,
-		bindings: make(map[string]symID),
+		parent:  int32(parent),
+		isFunc:  isFunc,
+		fnScope: fnSc,
 	})
 	return id
 }
@@ -508,16 +801,13 @@ func (a *analyzer) declare(scopeID int, name string, kind VarKind, pos uint32, i
 	a.cancel.step()
 	targetScope := scopeID
 	if kind == VarKindVar {
-		targetScope = a.info.scopes[scopeID].fnScope
+		targetScope = int(a.info.scopes[scopeID].fnScope)
 	}
 	sc := &a.info.scopes[targetScope]
-	if kind == VarKindVar && pos != 0 {
-		if sc.varDecls == nil {
-			sc.varDecls = make(map[string][]varDecl)
-		}
-		sc.varDecls[name] = append(sc.varDecls[name], varDecl{pos: pos, isFunc: isFuncDecl})
+	if kind == VarKindVar && !isParam && pos != 0 {
+		sc.recordVarDecl(name, pos, isFuncDecl, &a.extraSlab, &a.varDeclSlab)
 	}
-	if existing, ok := sc.bindings[name]; ok {
+	if existing, ok := sc.lookupBinding(name); ok {
 		prev := &a.info.symbols[existing]
 		if prev.isImport && !isFuncDecl {
 			// A const sharing an import binding makes it read-only.
@@ -538,37 +828,36 @@ func (a *analyzer) declare(scopeID int, name string, kind VarKind, pos uint32, i
 	a.checkGhost(sc, name, ghost{kind: kind, form: formOf(isFuncDecl, isClass), pos: pos})
 
 	// Allocate the next symbol id and record the symbol in its scope.
-	a.orderCounter++
 	id := symID(len(a.info.symbols))
 	a.info.symbols = append(a.info.symbols, symbol{
-		id:         id,
 		name:       name,
 		kind:       kind,
 		fnScope:    sc.fnScope,
-		blockScope: targetScope,
 		declPos:    pos,
 		isParam:    isParam,
 		isFuncDecl: isFuncDecl,
 		isClass:    isClass,
 		tdz:        kind == VarKindLet || kind == VarKindConst || isClass,
-		declOrder:  a.orderCounter,
 	})
-	sc.bindings[name] = id
+	sc.setBinding(name, id, &a.bindingSlab)
 	return id
 }
 
 // checkGhost checks a declaration n of name in sc against the ghost of the
 // name there.
 func (a *analyzer) checkGhost(sc *scope, name string, n ghost) {
-	if g, ok := sc.ghosts[name]; ok && a.redeclares(g, n) {
+	if sc.extra == nil {
+		return
+	}
+	if g, ok := sc.extra.ghosts[name]; ok && a.redeclares(g, n) {
 		a.redeclared(name, g.pos, n.pos)
 	}
 }
 
 func (a *analyzer) resolve(scopeID int, name string) (symID, bool) {
 	// Walk enclosing scopes from innermost to root to resolve name.
-	for cur := scopeID; cur >= 0; cur = a.info.scopes[cur].parent {
-		if id, ok := a.info.scopes[cur].bindings[name]; ok {
+	for cur := int32(scopeID); cur >= 0; cur = a.info.scopes[cur].parent {
+		if id, ok := a.info.scopes[cur].lookupBinding(name); ok {
 			return id, true
 		}
 	}
@@ -583,17 +872,20 @@ func (a *analyzer) resolveRef(scopeID int, name string) (symID, bool) {
 	if name != "arguments" {
 		return a.resolve(scopeID, name)
 	}
-	for cur := scopeID; cur >= 0; cur = a.info.scopes[cur].parent {
+	for cur := int32(scopeID); cur >= 0; cur = a.info.scopes[cur].parent {
 		sc := &a.info.scopes[cur]
-		if id, ok := sc.bindings[name]; ok {
+		if id, ok := sc.lookupBinding(name); ok {
 			return id, true
 		}
 		if !sc.ownsArgs {
 			continue
 		}
-		id := a.declare(cur, name, VarKindLet, 0, false, false, false)
+		id := a.declare(int(cur), name, VarKindLet, 0, false, false, false)
 		a.info.symbols[id].tdz = false
-		a.info.argsSym[cur] = id
+		if a.info.argsSym == nil {
+			a.info.argsSym = make(map[int]symID)
+		}
+		a.info.argsSym[int(cur)] = id
 		return id, true
 	}
 	return 0, false
@@ -609,7 +901,7 @@ func (a *analyzer) resolveTarget(e *MetaPropExpr, scopeID int) {
 		if a.info.scopes[cur].initializer {
 			return
 		}
-		cur = a.info.scopes[cur].parent
+		cur = int(a.info.scopes[cur].parent)
 	}
 	if cur < 0 {
 		return
@@ -619,12 +911,15 @@ func (a *analyzer) resolveTarget(e *MetaPropExpr, scopeID int) {
 	id, ok := a.info.targetSym[cur]
 	if !ok {
 		id = a.declareHidden(cur, "new.target", VarKindLet, false, false, false)
+		if a.info.targetSym == nil {
+			a.info.targetSym = make(map[int]symID)
+		}
 		a.info.targetSym[cur] = id
 	}
 	if a.info.scopes[scopeID].fnScope != a.info.scopes[cur].fnScope {
 		a.info.symbols[id].captured = true
 	}
-	a.info.nodeSym[e] = id
+	e.sym = uint32(id) + 1
 }
 
 func (a *analyzer) hoistStmts(stmts []Stmt, scopeID int) {
@@ -635,11 +930,13 @@ func (a *analyzer) hoistStmts(stmts []Stmt, scopeID int) {
 		case *FuncDecl:
 			if !s.Declare && s.Name != "" {
 				id := a.declare(scopeID, s.Name, VarKindVar, s.NameSpan.Start, false, true, false)
-				a.info.nodeSym[s] = id
+				s.sym = uint32(id) + 1
 			}
 		case *ExportDecl:
 			if s.Decl != nil {
-				a.hoistStmts([]Stmt{s.Decl}, scopeID)
+				var one [1]Stmt
+				one[0] = s.Decl
+				a.hoistStmts(one[:], scopeID)
 			}
 		case *VarDecl:
 			if !s.Declare && s.Kind == VarKindVar {
@@ -760,7 +1057,7 @@ func (a *analyzer) declarePattern(pat Pattern, scopeID int, kind VarKind, isPara
 	switch p := pat.(type) {
 	case *IdentPattern:
 		id := a.declare(scopeID, p.Name, kind, p.Sp.Start, isParam, false, false)
-		a.info.nodeSym[p] = id
+		p.sym = uint32(id) + 1
 	case *ArrayPattern:
 		for _, el := range p.Elems {
 			if el.Pattern != nil {
@@ -787,12 +1084,14 @@ func (a *analyzer) checkVarThrough(pat Pattern, start uint32, scopeID int) {
 	case *IdentPattern:
 		fn := a.info.scopes[scopeID].fnScope
 		a.checkVarAfterFunc(p, start, scopeID)
-		for cur := scopeID; cur != fn && cur >= 0; cur = a.info.scopes[cur].parent {
-			if at, ok := a.info.scopes[cur].blockFuncs[p.Name]; ok {
-				a.redeclared(p.Name, at, p.Sp.Start)
-				continue
+		for cur := int32(scopeID); cur != fn && cur >= 0; cur = a.info.scopes[cur].parent {
+			if ex := a.info.scopes[cur].extra; ex != nil {
+				if at, ok := ex.blockFuncs[p.Name]; ok {
+					a.redeclared(p.Name, at, p.Sp.Start)
+					continue
+				}
 			}
-			id, ok := a.info.scopes[cur].bindings[p.Name]
+			id, ok := a.info.scopes[cur].lookupBinding(p.Name)
 			if !ok || a.info.symbols[id].simpleCatch {
 				continue
 			}
@@ -823,15 +1122,27 @@ func (a *analyzer) checkVarThrough(pat Pattern, start uint32, scopeID int) {
 func (a *analyzer) checkVarAfterFunc(p *IdentPattern, start uint32, scopeID int) {
 	// Skip a var in the function's own list.
 	fn := a.info.scopes[scopeID].fnScope
-	if scopeID == fn {
+	if int32(scopeID) == fn {
 		return
 	}
 
 	// Find the declaration of the name just before the var.
+	ex := a.info.scopes[fn].extra
+	if ex == nil {
+		return
+	}
 	var last varDecl
-	for _, d := range a.info.scopes[fn].varDecls[p.Name] {
-		if d.pos < p.Sp.Start && d.pos >= last.pos {
-			last = d
+	if ex.varDeclsMap != nil {
+		for _, d := range ex.varDeclsMap[p.Name] {
+			if d.pos < p.Sp.Start && d.pos >= last.pos {
+				last = d
+			}
+		}
+	} else {
+		for _, d := range ex.varDecls {
+			if d.name == p.Name && d.pos < p.Sp.Start && d.pos >= last.pos {
+				last = varDecl{pos: d.pos, isFunc: d.isFunc}
+			}
 		}
 	}
 	if last.isFunc {
@@ -885,12 +1196,12 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 					a.markPatternCaptured(decl.ID)
 				}
 			case *FuncDecl:
-				if sid, ok := a.info.nodeSym[d]; ok {
-					a.info.symbols[sid].captured = true
+				if d.sym != 0 {
+					a.info.symbols[d.sym-1].captured = true
 				}
 			case *ClassDecl:
-				if sid, ok := a.info.nodeSym[d]; ok {
-					a.info.symbols[sid].captured = true
+				if d.sym != 0 {
+					a.info.symbols[d.sym-1].captured = true
 				}
 			}
 		}
@@ -901,15 +1212,14 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 			for _, spec := range s.Specs {
 				if spec.LocalIdent != nil {
 					a.visitExpr(spec.LocalIdent, scopeID)
-					if sid, ok := a.info.identSym[spec.LocalIdent]; ok {
-						a.info.symbols[sid].captured = true
+					if spec.LocalIdent.sym != 0 {
+						a.info.symbols[spec.LocalIdent.sym-1].captured = true
 					}
 				}
 			}
 		}
 	case *BlockStmt:
 		bScope := a.pushScope(scopeID, false)
-		a.info.fnScopeOf[s] = bScope
 		a.hoistBlockFuncs(s.Body, bScope)
 		a.hoistLexical(s.Body, bScope, false)
 		for _, child := range s.Body {
@@ -922,7 +1232,7 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 			return
 		}
 		for _, d := range s.Decls {
-			if s.Kind != VarKindVar && !a.info.hoisted[s] {
+			if s.Kind != VarKindVar && !s.hoisted {
 				a.declarePattern(d.ID, scopeID, s.Kind, false)
 			}
 			if s.Kind == VarKindVar {
@@ -934,17 +1244,15 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 			a.visitPatternDefaults(d.ID, scopeID)
 			// Record compile-time constant primitive value for simple const declarations.
 			if s.Kind != VarKindVar && d.Init != nil {
-				if ip, ok := d.ID.(*IdentPattern); ok {
-					if sid, found := a.info.nodeSym[ip]; found {
-						a.info.symbols[sid].initEnd = d.Sp.End
-					}
+				if ip, ok := d.ID.(*IdentPattern); ok && ip.sym != 0 {
+					a.info.symbols[ip.sym-1].initEnd = d.Sp.End
 				}
 			}
 			if s.Kind == VarKindConst && d.Init != nil {
-				if ip, ok := d.ID.(*IdentPattern); ok {
-					if sid, found := a.info.nodeSym[ip]; found && !a.info.symbols[sid].isImport {
+				if ip, ok := d.ID.(*IdentPattern); ok && ip.sym != 0 {
+					if sym := &a.info.symbols[ip.sym-1]; !sym.isImport {
 						if cp, ok := a.evalConstExpr(d.Init, scopeID); ok {
-							a.info.symbols[sid].constVal = cp
+							sym.setConstPrim(cp)
 						}
 					}
 				}
@@ -960,7 +1268,7 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 		}
 		// A function standing as an if branch or a label's body, outside
 		// any statement list, is declared here but never defined.
-		if _, listed := a.info.nodeSym[s]; !listed && s.Name != "" {
+		if s.sym == 0 && s.Name != "" {
 			a.declareBlockFunc(s, scopeID, false)
 		}
 		a.visitFuncBody(s, "", s.Params, s.Body, scopeID)
@@ -969,9 +1277,9 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 			a.classErr(s.TSErr)
 			return
 		}
-		if s.Name != "" && !a.info.hoisted[s] {
+		if s.Name != "" && !s.hoisted {
 			id := a.declare(scopeID, s.Name, VarKindLet, s.NameSpan.Start, false, false, true)
-			a.info.nodeSym[s] = id
+			s.sym = uint32(id) + 1
 		}
 		if s.Super != nil {
 			a.visitExpr(s.Super, scopeID)
@@ -998,7 +1306,6 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 		a.visitExpr(s.Test, scopeID)
 	case *ForStmt:
 		fScope := a.pushScope(scopeID, false)
-		a.info.fnScopeOf[s] = fScope
 		if s.InitDecl != nil {
 			a.visitStmt(s.InitDecl, fScope)
 		} else if s.InitExpr != nil {
@@ -1013,7 +1320,6 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 		a.visitStmt(s.Body, fScope)
 	case *ForInOfStmt:
 		fScope := a.pushScope(scopeID, false)
-		a.info.fnScopeOf[s] = fScope
 		a.visitExpr(s.Right, fScope)
 		if s.LeftDecl != nil {
 			a.visitStmt(s.LeftDecl, fScope)
@@ -1032,7 +1338,6 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 	case *SwitchStmt:
 		a.visitExpr(s.Disc, scopeID)
 		sScope := a.pushScope(scopeID, false)
-		a.info.fnScopeOf[s] = sScope
 		for _, c := range s.Cases {
 			a.hoistBlockFuncs(c.Cons, sScope)
 		}
@@ -1051,13 +1356,12 @@ func (a *analyzer) visitStmt(st Stmt, scopeID int) {
 		a.visitStmt(s.Block, scopeID)
 		if s.Handler != nil {
 			cScope := a.pushScope(scopeID, false)
-			a.info.fnScopeOf[s.Handler] = cScope
 			if s.Handler.Param != nil {
 				a.declarePattern(s.Handler.Param, cScope, VarKindLet, false)
 				a.visitPatternDefaults(s.Handler.Param, cScope)
 			}
-			if ip, ok := s.Handler.Param.(*IdentPattern); ok {
-				a.info.symbols[a.info.nodeSym[ip]].simpleCatch = true
+			if ip, ok := s.Handler.Param.(*IdentPattern); ok && ip.sym != 0 {
+				a.info.symbols[ip.sym-1].simpleCatch = true
 			}
 			a.hoistBlockFuncs(s.Handler.Body.Body, cScope)
 			a.hoistLexical(s.Handler.Body.Body, cScope, false)
@@ -1088,13 +1392,13 @@ func (a *analyzer) hoistLexical(stmts []Stmt, scopeID int, keepCheck bool) {
 			for _, d := range s.Decls {
 				a.declarePattern(d.ID, scopeID, s.Kind, false)
 			}
-			a.info.hoisted[s] = true
+			s.hoisted = true
 		case *ClassDecl:
 			if s.Declare || s.Name == "" {
 				continue
 			}
-			a.info.nodeSym[s] = a.declare(scopeID, s.Name, VarKindLet, s.NameSpan.Start, false, false, true)
-			a.info.hoisted[s] = true
+			s.sym = uint32(a.declare(scopeID, s.Name, VarKindLet, s.NameSpan.Start, false, false, true)) + 1
+			s.hoisted = true
 		case *ImportDecl:
 			var nsSym symID
 			if a.esm {
@@ -1102,26 +1406,32 @@ func (a *analyzer) hoistLexical(stmts []Stmt, scopeID int, keepCheck bool) {
 			}
 			for _, spec := range s.Specs {
 				a.declareImport(scopeID, spec.Local)
-				if a.esm {
-					if sid, ok := a.info.nodeSym[spec.Local]; ok {
-						a.info.symbols[sid].kind = VarKindConst
-						switch spec.Kind {
-						case ImportSpecNamed:
-							a.info.symbols[sid].hasImportNs = true
-							a.info.symbols[sid].importNs = nsSym
-							a.info.symbols[sid].importProp = spec.Imported
-						case ImportSpecDefault:
-							a.info.symbols[sid].hasImportNs = true
-							a.info.symbols[sid].importNs = nsSym
-							a.info.symbols[sid].importProp = "default"
+				if a.esm && spec.Local.sym != 0 {
+					sid := symID(spec.Local.sym - 1)
+					sym := &a.info.symbols[sid]
+					sym.kind = VarKindConst
+					switch spec.Kind {
+					case ImportSpecNamed:
+						sym.hasImportNs = true
+						if a.info.esmImports == nil {
+							a.info.esmImports = make(map[symID]esmImportBinding)
 						}
+						a.info.esmImports[sid] = esmImportBinding{ns: nsSym, prop: spec.Imported}
+					case ImportSpecDefault:
+						sym.hasImportNs = true
+						if a.info.esmImports == nil {
+							a.info.esmImports = make(map[symID]esmImportBinding)
+						}
+						a.info.esmImports[sid] = esmImportBinding{ns: nsSym, prop: "default"}
 					}
 				}
 			}
-			a.info.hoisted[s] = true
+			s.hoisted = true
 		case *ExportDecl:
 			if s.Decl != nil {
-				a.hoistLexical([]Stmt{s.Decl}, scopeID, keepCheck)
+				var one [1]Stmt
+				one[0] = s.Decl
+				a.hoistLexical(one[:], scopeID, keepCheck)
 			}
 		case *EmptyStmt:
 			a.hoistAmbient(s, scopeID)
@@ -1142,7 +1452,7 @@ func (a *analyzer) hoistLexical(stmts []Stmt, scopeID int, keepCheck bool) {
 // name in the scope becomes the import binding; another import or a
 // function declaration of the name fails.
 func (a *analyzer) declareImport(scopeID int, id *IdentPattern) {
-	if existing, ok := a.info.scopes[scopeID].bindings[id.Name]; ok {
+	if existing, ok := a.info.scopes[scopeID].lookupBinding(id.Name); ok {
 		prev := &a.info.symbols[existing]
 		if prev.isImport || prev.isFuncDecl {
 			if a.info.err == nil {
@@ -1151,12 +1461,12 @@ func (a *analyzer) declareImport(scopeID int, id *IdentPattern) {
 			return
 		}
 		prev.isImport, prev.tdz = true, false
-		a.info.nodeSym[id] = existing
+		id.sym = uint32(existing) + 1
 		return
 	}
 	sid := a.declare(scopeID, id.Name, VarKindLet, id.Sp.Start, false, false, false)
 	a.info.symbols[sid].isImport, a.info.symbols[sid].tdz = true, false
-	a.info.nodeSym[id] = sid
+	id.sym = uint32(sid) + 1
 }
 
 // hoistBlockFuncs declares the function declarations of block scopeID's
@@ -1164,7 +1474,7 @@ func (a *analyzer) declareImport(scopeID int, id *IdentPattern) {
 func (a *analyzer) hoistBlockFuncs(stmts []Stmt, scopeID int) {
 	for _, st := range stmts {
 		if fd, ok := st.(*FuncDecl); ok && !fd.Declare && fd.Name != "" {
-			a.info.nodeSym[fd] = a.declareBlockFunc(fd, scopeID, true)
+			fd.sym = uint32(a.declareBlockFunc(fd, scopeID, true)) + 1
 		}
 	}
 }
@@ -1176,17 +1486,18 @@ func (a *analyzer) hoistBlockFuncs(stmts []Stmt, scopeID int) {
 // already, as a catch parameter may, a function of its list (listed) fails
 // as a redeclaration, and an if branch or label body leaves the binding.
 func (a *analyzer) declareBlockFunc(fd *FuncDecl, scopeID int, listed bool) symID {
-	sc := a.info.scopes[scopeID]
-	if id, ok := a.annexSym[fd]; ok {
-		prev, bound := sc.bindings[fd.Name]
+	sc := &a.info.scopes[scopeID]
+	if fd.annexSym != 0 {
+		id := symID(fd.annexSym - 1)
+		prev, bound := sc.lookupBinding(fd.Name)
 		switch {
 		case !bound:
-			sc.bindings[fd.Name] = id
-			if sc.blockFuncs == nil {
-				sc.blockFuncs = make(map[string]uint32)
-				a.info.scopes[scopeID].blockFuncs = sc.blockFuncs
+			sc.setBinding(fd.Name, id, &a.bindingSlab)
+			ex := sc.ensureExtra(&a.extraSlab)
+			if ex.blockFuncs == nil {
+				ex.blockFuncs = make(map[string]uint32)
 			}
-			sc.blockFuncs[fd.Name] = fd.NameSpan.Start
+			ex.blockFuncs[fd.Name] = fd.NameSpan.Start
 		case prev != id && listed && a.info.err == nil:
 			a.info.err = parseErrorAt("Identifier '"+fd.Name+"' has already been declared", fd.NameSpan.Start)
 		}
@@ -1210,10 +1521,10 @@ func (a *analyzer) hoistAnnexB(stmts []Stmt, fnScope int) {
 	}
 }
 
-// annexStmt walks statement st of hoistAnnexB. moved maps the names moved
-// from the block whose list holds st, which is nil for the function's own
-// list; sub marks st as an if branch, loop or label body.
-func (a *analyzer) annexStmt(st Stmt, fnScope int, moved map[string]symID, sub bool) {
+// annexStmt walks statement st of hoistAnnexB. moved points to the lazily
+// allocated map of names moved from the block whose list holds st, or is nil
+// for the function's own list; sub marks st as an if branch, loop or label body.
+func (a *analyzer) annexStmt(st Stmt, fnScope int, moved *map[string]symID, sub bool) {
 	a.cancel.step()
 	switch s := st.(type) {
 	case *FuncDecl:
@@ -1223,20 +1534,25 @@ func (a *analyzer) annexStmt(st Stmt, fnScope int, moved map[string]symID, sub b
 		pos := s.NameSpan.Start
 		switch {
 		case moved == nil && sub:
-			a.annexSym[s] = a.declare(fnScope, s.Name, VarKindVar, pos, false, true, false)
+			s.annexSym = uint32(a.declare(fnScope, s.Name, VarKindVar, pos, false, true, false)) + 1
 		case moved == nil, !s.Sloppy, s.Async, s.Generator:
 		default:
-			if id, ok := moved[s.Name]; ok {
-				a.annexSym[s] = id
-				return
+			if *moved != nil {
+				if id, ok := (*moved)[s.Name]; ok {
+					s.annexSym = uint32(id) + 1
+					return
+				}
 			}
-			prev, bound := a.info.scopes[fnScope].bindings[s.Name]
+			prev, bound := a.info.scopes[fnScope].lookupBinding(s.Name)
 			if bound && a.info.symbols[prev].declPos < pos {
 				return
 			}
 			id := a.declare(fnScope, s.Name, VarKindVar, pos, false, true, false)
-			moved[s.Name] = id
-			a.annexSym[s] = id
+			if *moved == nil {
+				*moved = make(map[string]symID)
+			}
+			(*moved)[s.Name] = id
+			s.annexSym = uint32(id) + 1
 		}
 	case *BlockStmt:
 		a.annexList(s.Body, fnScope)
@@ -1252,9 +1568,11 @@ func (a *analyzer) annexStmt(st Stmt, fnScope int, moved map[string]symID, sub b
 	case *DoWhileStmt:
 		a.annexStmt(s.Body, fnScope, moved, true)
 	case *ForStmt:
-		a.annexStmt(s.Body, fnScope, map[string]symID{}, true)
+		var loopMoved map[string]symID
+		a.annexStmt(s.Body, fnScope, &loopMoved, true)
 	case *ForInOfStmt:
-		a.annexStmt(s.Body, fnScope, map[string]symID{}, true)
+		var loopMoved map[string]symID
+		a.annexStmt(s.Body, fnScope, &loopMoved, true)
 	case *LabeledStmt:
 		a.annexStmt(s.Body, fnScope, moved, true)
 	case *TryStmt:
@@ -1266,19 +1584,20 @@ func (a *analyzer) annexStmt(st Stmt, fnScope int, moved map[string]symID, sub b
 			a.annexList(s.Final.Body, fnScope)
 		}
 	case *SwitchStmt:
-		var cons []Stmt
+		var swMoved map[string]symID
 		for _, c := range s.Cases {
-			cons = append(cons, c.Cons...)
+			for _, cs := range c.Cons {
+				a.annexStmt(cs, fnScope, &swMoved, false)
+			}
 		}
-		a.annexList(cons, fnScope)
 	}
 }
 
 // annexList walks the statements of one block for hoistAnnexB.
 func (a *analyzer) annexList(stmts []Stmt, fnScope int) {
-	moved := map[string]symID{}
+	var moved map[string]symID
 	for _, st := range stmts {
-		a.annexStmt(st, fnScope, moved, false)
+		a.annexStmt(st, fnScope, &moved, false)
 	}
 }
 
@@ -1289,14 +1608,14 @@ func (a *analyzer) annexList(stmts []Stmt, fnScope int) {
 func (a *analyzer) visitFuncBody(node Node, name string, params []FuncParam, body *BlockStmt, outerScope int) {
 	// Create the function scope, under the name's scope when it has one.
 	fScope := a.pushScope(outerScope, true)
-	a.info.fnScopeOf[node] = fScope
+	setNodeScope(node, fScope)
 	_, isArrow := node.(*ArrowExpr)
 	a.info.scopes[fScope].ownsArgs = !isArrow
 	if name != "" {
 		nScope := a.pushScope(outerScope, false)
-		a.info.scopes[nScope].fnScope = fScope
-		a.info.scopes[fScope].parent = nScope
-		a.info.nodeSym[node] = a.declare(nScope, name, VarKindConst, node.Span().Start, false, false, false)
+		a.info.scopes[nScope].fnScope = int32(fScope)
+		a.info.scopes[fScope].parent = int32(nScope)
+		setNodeSym(node, a.declare(nScope, name, VarKindConst, node.Span().Start, false, false, false))
 	}
 
 	// Declare every parameter before any default runs, so a default sees the
@@ -1374,24 +1693,27 @@ func (a *analyzer) visitClassMembers(members []ClassMember, scopeID int, derived
 			if *sc < 0 {
 				*sc = a.pushScope(scopeID, true)
 				a.info.scopes[*sc].initializer = true
-				a.info.fnScopeOf[m] = *sc
+				m.scopeID = int32(*sc) + 1
 			}
 		}
 		if m.Kind != ClassField {
 			a.visitClassMember(m, scopeID)
 			if derived && m.Kind == ClassMethod && !m.Static && !m.Computed && m.KeyName == "constructor" && m.Method != nil {
-				id := a.declare(a.info.fnScopeOf[m.Method], "this", VarKindLet, m.Sp.Start, false, false, false)
+				id := a.declare(int(m.Method.scopeID-1), "this", VarKindLet, m.Sp.Start, false, false, false)
 				a.info.symbols[id].captured = true
 				a.info.symbols[id].keepCheck = true
-				a.info.thisSym[m.Method] = id
+				m.Method.thisSym = uint32(id) + 1
 			}
 			continue
 		}
 		if m.Computed && m.Key != nil {
 			a.visitExpr(m.Key, scopeID)
-			id := a.declare(scopeID, fmt.Sprintf("%%key%d", m.Sp.Start), VarKindLet, m.Sp.Start, false, false, false)
+			var keyBuf [20]byte
+			keyBytes := append(keyBuf[:0], "%key"...)
+			keyBytes = strconv.AppendUint(keyBytes, uint64(m.Sp.Start), 10)
+			id := a.declare(scopeID, string(keyBytes), VarKindLet, m.Sp.Start, false, false, false)
 			a.info.symbols[id].captured = true
-			a.info.nodeSym[m] = id
+			m.sym = uint32(id) + 1
 		}
 		if m.Value != nil && m.Static {
 			a.visitExpr(m.Value, staticScope)
@@ -1412,7 +1734,7 @@ func (a *analyzer) visitClassMember(m *ClassMember, scopeID int) {
 	if m.StaticBody != nil {
 		sScope := a.pushScope(scopeID, true)
 		a.info.scopes[sScope].initializer = true
-		a.info.fnScopeOf[m.StaticBody] = sScope
+		m.StaticBody.scopeID = int32(sScope) + 1
 		a.hoistStmts(m.StaticBody.Body, sScope)
 		a.hoistLexical(m.StaticBody.Body, sScope, false)
 		a.hoistAnnexB(m.StaticBody.Body, sScope)
@@ -1431,7 +1753,7 @@ func (a *analyzer) visitExpr(expr Expr, scopeID int) {
 	switch e := expr.(type) {
 	case *PrivateNameExpr:
 		if sid, ok := a.resolve(scopeID, e.Name); ok {
-			a.info.nodeSym[e] = sid
+			e.sym = uint32(sid) + 1
 		}
 	case *MetaPropExpr:
 		if a.standard && e.Meta == "new" {
@@ -1439,8 +1761,11 @@ func (a *analyzer) visitExpr(expr Expr, scopeID int) {
 		}
 	case *IdentExpr:
 		if sid, ok := a.resolveRef(scopeID, e.Name); ok {
-			a.info.identSym[e] = sid
+			e.sym = uint32(sid) + 1
 			sym := &a.info.symbols[sid]
+			if sym.firstRef == 0 || e.Sp.Start < sym.firstRef-1 {
+				sym.firstRef = e.Sp.Start + 1
+			}
 			if sym.fnScope != a.info.scopes[scopeID].fnScope {
 				sym.captured = true
 			}
@@ -1481,6 +1806,9 @@ func (a *analyzer) visitExpr(expr Expr, scopeID int) {
 		// Track calls to hoisted functions so early calls prevent unsafe const folding.
 		if id, ok := unwrapParens(e.Callee).(*IdentExpr); ok {
 			if sid, found := a.resolve(scopeID, id.Name); found && a.info.symbols[sid].isFuncDecl {
+				if a.fnCallBefore == nil {
+					a.fnCallBefore = make(map[symID]uint32)
+				}
 				if prev, exists := a.fnCallBefore[sid]; !exists || e.Sp.Start < prev {
 					a.fnCallBefore[sid] = e.Sp.Start
 				}
@@ -1533,12 +1861,12 @@ func (a *analyzer) visitExpr(expr Expr, scopeID int) {
 	case *ArrowExpr:
 		a.visitFuncBody(e, "", e.Params, e.BodyStmt, scopeID)
 		if e.BodyExpr != nil {
-			a.visitExpr(e.BodyExpr, a.info.fnScopeOf[e])
+			a.visitExpr(e.BodyExpr, int(e.scopeID-1))
 		}
 	case *ClassExpr:
 		cScope := a.pushScope(scopeID, false)
 		if e.Name != "" {
-			a.info.nodeSym[e] = a.declare(cScope, e.Name, VarKindConst, e.Sp.Start, false, false, true)
+			e.sym = uint32(a.declare(cScope, e.Name, VarKindConst, e.Sp.Start, false, false, true)) + 1
 		}
 		if e.Super != nil {
 			a.visitExpr(e.Super, cScope)
@@ -1553,8 +1881,8 @@ func (a *analyzer) visitAssignTarget(expr Expr, scopeID int) {
 	switch t := unwrapParens(expr).(type) {
 	case *IdentExpr:
 		a.visitExpr(t, scopeID)
-		if sid, ok := a.info.identSym[t]; ok {
-			a.info.symbols[sid].mutated = true
+		if t.sym != 0 {
+			a.info.symbols[t.sym-1].mutated = true
 		}
 	case *ArrayExpr:
 		for _, el := range t.Elems {
@@ -1594,8 +1922,8 @@ func (a *analyzer) visitAssignTarget(expr Expr, scopeID int) {
 func (a *analyzer) markPatternMutated(pat Pattern) {
 	switch p := pat.(type) {
 	case *IdentPattern:
-		if sid, ok := a.info.nodeSym[p]; ok {
-			a.info.symbols[sid].mutated = true
+		if p.sym != 0 {
+			a.info.symbols[p.sym-1].mutated = true
 		}
 	case *ArrayPattern:
 		for _, el := range p.Elems {
@@ -1653,8 +1981,8 @@ func (a *analyzer) evalConstExpr(expr Expr, scopeID int) (constPrim, bool) {
 		}
 		if sid, ok := a.resolve(scopeID, e.Name); ok {
 			sym := &a.info.symbols[sid]
-			if sym.kind == VarKindConst && sym.constVal.kind != constPrimNone && sym.declPos < e.Sp.Start {
-				return sym.constVal, true
+			if sym.kind == VarKindConst && sym.constKind != constPrimNone && sym.declPos < e.Sp.Start {
+				return sym.constPrimVal(), true
 			}
 		}
 		return constPrim{}, false
@@ -1664,10 +1992,10 @@ func (a *analyzer) evalConstExpr(expr Expr, scopeID int) (constPrim, bool) {
 func evalConstExprCompile(sem *semanticInfo, expr Expr) (constPrim, bool) {
 	nodes := 0
 	return evalConstExprBounded(expr, 0, &nodes, func(e *IdentExpr) (constPrim, bool) {
-		if sid, ok := sem.identSym[e]; ok {
-			sym := &sem.symbols[sid]
+		if e.sym != 0 {
+			sym := &sem.symbols[e.sym-1]
 			if sym.safeFold {
-				return sym.constVal, true
+				return sym.constPrimVal(), true
 			}
 			return constPrim{}, false
 		}
@@ -1752,11 +2080,14 @@ func evalConstExprBounded(expr Expr, depth int, nodes *int, resolveIdent func(*I
 
 func (a *analyzer) finalizeConstFolding() {
 	// Find the first call of a hoisted function in each function scope.
-	firstCall := make(map[int]uint32)
-	for fnSymID, callPos := range a.fnCallBefore {
-		scope := a.info.symbols[fnSymID].fnScope
-		if first, ok := firstCall[scope]; !ok || callPos < first {
-			firstCall[scope] = callPos
+	var firstCall map[int]uint32
+	if len(a.fnCallBefore) > 0 {
+		firstCall = make(map[int]uint32)
+		for fnSymID, callPos := range a.fnCallBefore {
+			scope := int(a.info.symbols[fnSymID].fnScope)
+			if first, ok := firstCall[scope]; !ok || callPos < first {
+				firstCall[scope] = callPos
+			}
 		}
 	}
 
@@ -1768,10 +2099,10 @@ func (a *analyzer) finalizeConstFolding() {
 	for i := range a.info.symbols {
 		a.cancel.step()
 		sym := &a.info.symbols[i]
-		if sym.kind != VarKindConst || sym.constVal.kind == constPrimNone || sym.earlyRef || sym.mutated {
+		if sym.kind != VarKindConst || sym.constKind == constPrimNone || sym.earlyRef || sym.mutated {
 			continue
 		}
-		if first, ok := firstCall[sym.fnScope]; ok && first < sym.declPos {
+		if first, ok := firstCall[int(sym.fnScope)]; ok && first < sym.declPos {
 			continue
 		}
 		sym.safeFold = true

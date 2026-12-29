@@ -8,6 +8,9 @@ type MetaPropExpr struct {
 	Meta string // "new"
 	// Prop is the meta property name.
 	Prop string // "target"
+
+	// sym is one plus the resolved new.target symbol ID, or zero.
+	sym uint32
 }
 
 // Span returns the source span of the node.

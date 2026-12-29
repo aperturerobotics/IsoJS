@@ -16,6 +16,9 @@ type ProgramAST struct {
 	// reported after every other parse and semantic error, as the
 	// reference's class table reports it once the program is checked.
 	PrivateDup *CompileError
+
+	// scopeID is one plus the root program scope ID, or zero when unset.
+	scopeID int32
 }
 
 // Span returns the source span of the program.

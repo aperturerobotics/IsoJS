@@ -1123,7 +1123,7 @@ func (c *bytecodeCompiler) privateRefused(target Expr, what string) *CompileErro
 	t := unwrapParens(target)
 	if m, ok := t.(*MemberExpr); ok {
 		if name, priv := m.Property.(*PrivateNameExpr); priv {
-			if _, bound := c.sem.nodeSym[name]; !bound {
+			if name.sym == 0 {
 				return unsupportedAt(what, t.Span().Start)
 			}
 		}

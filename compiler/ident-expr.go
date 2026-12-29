@@ -6,6 +6,9 @@ type IdentExpr struct {
 	Sp Span
 	// Name is the identifier name.
 	Name string
+
+	// sym is one plus the resolved symbol ID, or zero when unresolved.
+	sym uint32
 }
 
 // Span returns the source span of the node.

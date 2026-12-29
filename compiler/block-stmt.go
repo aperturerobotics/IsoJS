@@ -6,6 +6,9 @@ type BlockStmt struct {
 	Sp Span
 	// Body is the code executed.
 	Body []Stmt
+
+	// scopeID is one plus the static-block function scope ID, or zero.
+	scopeID int32
 }
 
 // Span returns the source span of the node.

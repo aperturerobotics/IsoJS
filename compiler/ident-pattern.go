@@ -6,6 +6,9 @@ type IdentPattern struct {
 	Sp Span
 	// Name is the identifier name.
 	Name string
+
+	// sym is one plus the declared symbol ID, or zero when unset.
+	sym uint32
 }
 
 // Span returns the source span of the node.

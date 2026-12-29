@@ -29,6 +29,11 @@ type ClassMember struct {
 	// AutoAccessor reports a field declared with the accessor keyword,
 	// which psychoscript refuses when the class is defined.
 	AutoAccessor bool
+
+	// sym is one plus the computed-key or private symbol ID, or zero.
+	sym uint32
+	// scopeID is one plus the initializer scope ID, or zero when unset.
+	scopeID int32
 }
 
 // Span returns the source span of the member.

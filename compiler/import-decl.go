@@ -15,6 +15,9 @@ type ImportDecl struct {
 	// Phase marks an import defer or import source declaration, which
 	// psychoscript parses and refuses to compile.
 	Phase bool
+
+	// hoisted reports that hoistLexical declared this statement at block entry.
+	hoisted bool
 }
 
 // Span returns the source span of the node.

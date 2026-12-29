@@ -146,15 +146,34 @@ func (p *parser) checkParams(params []FuncParam, strict bool, strictEnd uint32, 
 		p.failSemanticLeave("Illegal 'use strict' directive in function with non-simple parameter list", at, strictEnd)
 	}
 
-	// Check each bound name and its repeats.
-	var names []*IdentPattern
+	// Check each bound name and its repeats using stack storage for typical lists.
+	var nameBuf [8]*IdentPattern
+	names := nameBuf[:0]
 	for _, prm := range params {
 		names = patternBindings(prm.Pattern, names)
+	}
+	checkDup := strict || unique || !simple
+	if len(names) <= len(nameBuf) {
+		for i, id := range names {
+			p.checkBinding(id.Name, id.Sp.Start, strict)
+			if checkDup {
+				for j := range i {
+					if names[j].Name == id.Name {
+						p.failSemantic("Argument name clash", id.Sp.Start)
+						break
+					}
+				}
+			}
+			if p.err != nil {
+				return
+			}
+		}
+		return
 	}
 	seen := make(map[string]bool, len(names))
 	for _, id := range names {
 		p.checkBinding(id.Name, id.Sp.Start, strict)
-		if seen[id.Name] && (strict || unique || !simple) {
+		if seen[id.Name] && checkDup {
 			p.failSemantic("Argument name clash", id.Sp.Start)
 		}
 		if p.err != nil {
@@ -170,7 +189,9 @@ func (p *parser) checkParams(params []FuncParam, strict bool, strictEnd uint32, 
 // strictEnd is the end of such a directive, or 0. A legacy octal string
 // before it is an error.
 func (p *parser) parseStmtList(end tokenKind, prologue bool) (body []Stmt, strictEnd uint32) {
+	// Accumulate non-EOF blocks in the reusable scratch stack and copy into the arena.
 	p.legacySeen = false
+	base := len(p.stmtScratch)
 	for p.cur.kind != end && p.cur.kind != tokEOF && p.err == nil {
 		// Parse the statement, noting whether it may be a directive.
 		directive := prologue && p.cur.kind == tokString
@@ -181,10 +202,15 @@ func (p *parser) parseStmtList(end tokenKind, prologue bool) (body []Stmt, stric
 		p.topLevel = end == tokEOF
 		st := p.parseStmt()
 		if p.err != nil {
+			p.stmtScratch = p.stmtScratch[:base]
 			return nil, 0
 		}
 		if st != nil {
-			body = append(body, st)
+			if end == tokEOF {
+				body = append(body, st)
+			} else {
+				p.stmtScratch = append(p.stmtScratch, st)
+			}
 		}
 		if !directive {
 			prologue = false
@@ -213,6 +239,10 @@ func (p *parser) parseStmtList(end tokenKind, prologue bool) (body []Stmt, stric
 		if p.legacySeen {
 			p.failLegacy(p.legacyTok)
 		}
+	}
+	if end != tokEOF {
+		body = p.arena.copyStmts(p.stmtScratch[base:])
+		p.stmtScratch = p.stmtScratch[:base]
 	}
 	return body, strictEnd
 }
@@ -282,7 +312,7 @@ func (p *parser) parseFuncBody(fn funcCtx) *BlockStmt {
 	if p.err != nil {
 		return nil
 	}
-	return &BlockStmt{Sp: Span{Start: open.start, End: closeTok.end}, Body: stmts}
+	return p.arena.blockStmt(BlockStmt{Sp: Span{Start: open.start, End: closeTok.end}, Body: stmts})
 }
 
 // parseSubStmt parses the body of an if, loop or label, where no
@@ -322,7 +352,7 @@ func (p *parser) parseSubStmt(allowFunc, labelFunc bool) Stmt {
 			return nil
 		}
 		p.consumeSemi()
-		return &ExprStmt{Sp: expr.Span(), Expr: expr}
+		return p.arena.exprStmt(ExprStmt{Sp: expr.Span(), Expr: expr})
 	case p.cur.kind == tokFunction:
 		// A generator fails at its star, any other function at its keyword.
 		st := p.save()

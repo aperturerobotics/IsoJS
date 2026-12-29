@@ -20,6 +20,13 @@ type FuncExpr struct {
 	// ParamsAt is where a method's parameter list opens, where oxc's
 	// function for the method starts.
 	ParamsAt uint32
+
+	// sym is one plus the named function expression symbol ID, or zero.
+	sym uint32
+	// scopeID is one plus the function scope ID, or zero when unset.
+	scopeID int32
+	// thisSym is one plus the derived constructor this symbol ID, or zero.
+	thisSym uint32
 }
 
 // Span returns the source span of the node.

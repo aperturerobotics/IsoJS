@@ -184,18 +184,29 @@ func compile(source string, atoms *Strings, opt Options, cancel *cancelCheck) (*
 	if parseErr != nil {
 		return nil, p.flowError(p.awaitBindingFirst(parseErr))
 	}
+
+	// Retain only the parser's recorded semantic error and release the parser
+	// state (lexer, arrow trial cache, private scopes, arena tails) early.
+	parserSemErr, parserSemKey := p.semanticErr, p.semanticKey
+	p = nil
+	semanticFirst := func(err *CompileError) *CompileError {
+		if parserSemErr != nil && (err.Offset == nil || parserSemKey < *err.Offset) {
+			return parserSemErr
+		}
+		return err
+	}
 	if semErr != nil {
-		return nil, p.semanticFirst(semErr)
+		return nil, semanticFirst(semErr)
 	}
 
 	// Run semantic scope, capture, and constant-folding analysis.
 	// A repeated private name comes after the parser's semantic errors too.
 	sem, err := analyzeProgram(ast, opt, cancel)
-	if err != nil && err == ast.PrivateDup && p.semanticErr != nil {
-		return nil, p.semanticErr
+	if err != nil && err == ast.PrivateDup && parserSemErr != nil {
+		return nil, parserSemErr
 	}
 	if err != nil {
-		return nil, p.semanticFirst(err)
+		return nil, semanticFirst(err)
 	}
 
 	// Emit bytecode for the program and all nested prototypes.
@@ -205,13 +216,13 @@ func compile(source string, atoms *Strings, opt Options, cancel *cancelCheck) (*
 	// The compiler finds the jumps with no target, which oxc's semantic
 	// pass reports in source order with the parser's semantic errors.
 	if err := c.compileProgram(ast); err != nil {
-		if err.Kind != DiagnosticParseError && p.semanticErr != nil {
-			return nil, p.semanticErr
+		if err.Kind != DiagnosticParseError && parserSemErr != nil {
+			return nil, parserSemErr
 		}
-		return nil, p.semanticFirst(err)
+		return nil, semanticFirst(err)
 	}
-	if p.semanticErr != nil {
-		return nil, p.semanticErr
+	if parserSemErr != nil {
+		return nil, parserSemErr
 	}
 	return &Program{
 		Source:           source,
@@ -269,6 +280,20 @@ type controlEntry struct {
 	finBlock  *BlockStmt
 }
 
+// symStoreEntry maps one symbol ID to its storage descriptor in small functions.
+type symStoreEntry struct {
+	id symID
+	st symStore
+}
+
+// protoBundle groups a FuncProto, its ProtoMeta, and its source text span into
+// one slab-allocated record.
+type protoBundle struct {
+	proto FuncProto
+	meta  ProtoMeta
+	text  [2]uint32
+}
+
 type fnState struct {
 	fnScope     int
 	code        []Op
@@ -278,6 +303,8 @@ type fnState struct {
 	callees     [][2]uint32
 	sites       [][3]uint32
 	captures    []Capture
+	smallCount  uint8
+	smallStores [12]symStoreEntry
 	stores      map[symID]symStore
 	controls    []controlEntry
 	isAsync     bool
@@ -300,6 +327,48 @@ type fnState struct {
 	pendingLbls []string
 }
 
+// lookupStore returns the storage descriptor for sid in f, if already assigned.
+func (f *fnState) lookupStore(sid symID) (symStore, bool) {
+	if f.stores != nil {
+		st, ok := f.stores[sid]
+		return st, ok
+	}
+	for i := range f.smallCount {
+		if f.smallStores[i].id == sid {
+			return f.smallStores[i].st, true
+		}
+	}
+	return symStore{}, false
+}
+
+// setStore records storage descriptor st for sid in f, promoting to a map past
+// inline capacity.
+func (f *fnState) setStore(sid symID, st symStore) {
+	// Update an existing map or inline entry, or append inline while space remains.
+	if f.stores != nil {
+		f.stores[sid] = st
+		return
+	}
+	for i := range f.smallCount {
+		if f.smallStores[i].id == sid {
+			f.smallStores[i].st = st
+			return
+		}
+	}
+	if int(f.smallCount) < len(f.smallStores) {
+		f.smallStores[f.smallCount] = symStoreEntry{id: sid, st: st}
+		f.smallCount++
+		return
+	}
+	m := make(map[symID]symStore, len(f.smallStores)+8)
+	for i := range f.smallCount {
+		m[f.smallStores[i].id] = f.smallStores[i].st
+	}
+	f.smallCount = 0
+	m[sid] = st
+	f.stores = m
+}
+
 type bytecodeCompiler struct {
 	Options
 	source           string
@@ -320,6 +389,7 @@ type bytecodeCompiler struct {
 	// compiled, which has no scope of its own.
 	defaultCtor Node
 	fns         []*fnState
+	freeFns     []*fnState
 	err         *CompileError
 	// lastHome reports whether the function finishProto registered last
 	// reads its home object, so an object literal's accessor or computed
@@ -327,19 +397,158 @@ type bytecodeCompiler struct {
 	lastHome bool
 	// cancel stops the compile once its context ends.
 	cancel *cancelCheck
+	// slabScale scales slab chunk sizes with source size so small compiles stay light.
+	slabScale   int
+	opSlab      []Op
+	posSlab     []uint32
+	icSlab      []uint32
+	calleeSlab  [][2]uint32
+	siteSlab    [][3]uint32
+	captureSlab []Capture
+	protoSlab   []protoBundle
+	// jumpBuf is a reusable LIFO stack for short-circuit branch jump offsets.
+	jumpBuf []int
 }
 
 func newBytecodeCompiler(source string, sem *semanticInfo, atoms *Strings, opt Options) *bytecodeCompiler {
-	// Initialize compiler tables and constant deduplication maps.
+	// Scale slab sizes and table capacities to source length.
+	srcLen := len(source)
+	scale := 1
+	switch {
+	case srcLen >= 65536:
+		scale = 16
+	case srcLen >= 8192:
+		scale = 8
+	case srcLen >= 1024:
+		scale = 4
+	}
+	estConsts := 0
+	estProtos := 8
+	if srcLen >= 4096 {
+		estConsts = min(srcLen/48, 1<<18)
+		estProtos = max(8, min(srcLen/512, 1<<16))
+	}
+
+	// Reserve slot 0 in protos for the top-level program prototype so nested
+	// closures receive their final prototype indices without a post-pass shift.
+	protos := make([]*FuncProto, 1, estProtos)
 	return &bytecodeCompiler{
 		Options:   opt,
 		source:    source,
 		sem:       sem,
 		atoms:     atoms,
-		numConsts: make(map[uint64]uint32),
-		strConsts: make(map[string]uint32),
+		protos:    protos,
+		consts:    make([]Value, 0, estConsts),
+		numConsts: make(map[uint64]uint32, min(estConsts/4, 4096)),
+		strConsts: make(map[string]uint32, estConsts),
 		globalOf:  make(map[Atom]uint32),
+		slabScale: scale,
 	}
+}
+
+// acquireFn pops a recycled fnState from the freelist or allocates a fresh one.
+func (c *bytecodeCompiler) acquireFn(fnScope int) *fnState {
+	if n := len(c.freeFns); n > 0 {
+		f := c.freeFns[n-1]
+		c.freeFns[n-1] = nil
+		c.freeFns = c.freeFns[:n-1]
+		f.fnScope = fnScope
+		return f
+	}
+	return &fnState{fnScope: fnScope}
+}
+
+// releaseFn clears transient fields on f and returns it to the freelist.
+func (c *bytecodeCompiler) releaseFn(f *fnState) {
+	// Retain moderately sized scratch slices for reuse and drop oversized ones.
+	const maxRetainedCode = 4096
+	if cap(f.code) > maxRetainedCode {
+		f.code, f.pos = nil, nil
+	} else {
+		f.code, f.pos = f.code[:0], f.pos[:0]
+	}
+	if cap(f.callees) > 256 {
+		f.callees = nil
+	} else {
+		f.callees = f.callees[:0]
+	}
+	if cap(f.sites) > 256 {
+		f.sites = nil
+	} else {
+		f.sites = f.sites[:0]
+	}
+	if cap(f.captures) > 64 {
+		f.captures = nil
+	} else {
+		f.captures = f.captures[:0]
+	}
+
+	// Clear control, label, and symbol-store tables so no old AST/frame state leaks.
+	clear(f.controls)
+	f.controls = f.controls[:0]
+	f.pendingLbls = f.pendingLbls[:0]
+	f.smallCount = 0
+	if f.stores != nil {
+		if len(f.stores) > 128 {
+			f.stores = nil
+		} else {
+			clear(f.stores)
+		}
+	}
+
+	// Reset scalar frame flags and return f to the compiler freelist.
+	f.barrier, f.nlocals, f.ntLocal = 0, 0, 0
+	f.thisSym, f.hasThis, f.chain = 0, false, nil
+	f.isAsync, f.isGenerator, f.isArrow = false, false, false
+	f.isCtor, f.isDerived = false, false
+	f.hasHome, f.needsExtra = false, false
+	c.freeFns = append(c.freeFns, f)
+}
+
+// allocProtoBundle carves one FuncProto+ProtoMeta+Text bundle from the slab.
+func (c *bytecodeCompiler) allocProtoBundle() *protoBundle {
+	if len(c.protoSlab) == 0 {
+		c.protoSlab = make([]protoBundle, 4*c.slabScale)
+	}
+	b := &c.protoSlab[0]
+	c.protoSlab = c.protoSlab[1:]
+	return b
+}
+
+// allocIcSlab carves n zeroed uint32 IC slots from a contiguous slab.
+func (c *bytecodeCompiler) allocIcSlab(n int) Ic {
+	// Carve zeroed IC slots from the slab, or allocate directly when oversized.
+	if n <= 0 {
+		return Ic{}
+	}
+	chunk := 256 * c.slabScale
+	if n > chunk/2 {
+		return Ic{Slots: make([]uint32, n)}
+	}
+	if len(c.icSlab) < n {
+		c.icSlab = make([]uint32, chunk)
+	}
+	slots := c.icSlab[:n:n]
+	c.icSlab = c.icSlab[n:]
+	return Ic{Slots: slots}
+}
+
+// allocPosZero carves n zeroed uint32 positions from the position slab.
+func (c *bytecodeCompiler) allocPosZero(n int) []uint32 {
+	// Carve zeroed source offsets from the slab, or allocate directly when oversized.
+	if n <= 0 {
+		return nil
+	}
+	chunk := 256 * c.slabScale
+	if n > chunk/2 {
+		return make([]uint32, n)
+	}
+	if len(c.posSlab) < n {
+		c.posSlab = make([]uint32, chunk)
+	}
+	out := c.posSlab[:n:n]
+	c.posSlab = c.posSlab[n:]
+	return out
 }
 
 func (c *bytecodeCompiler) cur() *fnState {
@@ -919,12 +1128,13 @@ func localStoreKind(k Arith) (uint8, bool) {
 // name is none: it reads through its module's namespace, and its slot is never
 // set.
 func (c *bytecodeCompiler) plainLocalExpr(expr Expr) (symID, uint32, bool) {
+	// Resolve expr as an initialized plain local in the active function frame.
 	id, ok := unwrapParens(expr).(*IdentExpr)
 	if !ok {
 		return 0, 0, false
 	}
-	sid, ok := c.sem.identSym[id]
-	if !ok || c.sem.symbols[sid].hasImportNs || c.sem.symbols[sid].fnScope != c.cur().fnScope {
+	sid, ok := symID(id.sym-1), id.sym != 0
+	if !ok || c.sem.symbols[sid].hasImportNs || int(c.sem.symbols[sid].fnScope) != c.cur().fnScope {
 		return 0, 0, false
 	}
 	st := c.resolveStore(sid)
@@ -1137,7 +1347,7 @@ func (c *bytecodeCompiler) emitConstPrim(cp constPrim) {
 func (c *bytecodeCompiler) allocSym(sid symID) symStore {
 	// Allocate a local slot or heap cell for a symbol in the current function frame.
 	f := c.cur()
-	if st, ok := f.stores[sid]; ok {
+	if st, ok := f.lookupStore(sid); ok {
 		return st
 	}
 	sym := &c.sem.symbols[sid]
@@ -1157,7 +1367,7 @@ func (c *bytecodeCompiler) allocSym(sid symID) symStore {
 		tdz:   sym.tdz,
 		isCon: sym.kind == VarKindConst,
 	}
-	f.stores[sid] = st
+	f.setStore(sid, st)
 	return st
 }
 
@@ -1169,7 +1379,7 @@ func (c *bytecodeCompiler) resolveStore(sid symID) symStore {
 func (c *bytecodeCompiler) resolveStoreAt(fnIdx int, sid symID) symStore {
 	// Reuse the store already resolved for this function.
 	f := c.fns[fnIdx]
-	if st, ok := f.stores[sid]; ok {
+	if st, ok := f.lookupStore(sid); ok {
 		return st
 	}
 
@@ -1180,7 +1390,7 @@ func (c *bytecodeCompiler) resolveStoreAt(fnIdx int, sid symID) symStore {
 	}
 
 	// A symbol owned by this function gets a local slot, or a cell when closures capture it.
-	if sym.fnScope == f.fnScope {
+	if int(sym.fnScope) == f.fnScope {
 		slot := f.nlocals
 		f.nlocals++
 		kind := storeLocal
@@ -1188,7 +1398,7 @@ func (c *bytecodeCompiler) resolveStoreAt(fnIdx int, sid symID) symStore {
 			kind = storeCell
 		}
 		st := symStore{kind: kind, index: slot, tdz: sym.tdz, isCon: sym.kind == VarKindConst}
-		f.stores[sid] = st
+		f.setStore(sid, st)
 		return st
 	}
 
@@ -1197,7 +1407,7 @@ func (c *bytecodeCompiler) resolveStoreAt(fnIdx int, sid symID) symStore {
 		slot := f.nlocals
 		f.nlocals++
 		st := symStore{kind: storeLocal, index: slot, tdz: sym.tdz, isCon: sym.kind == VarKindConst}
-		f.stores[sid] = st
+		f.setStore(sid, st)
 		return st
 	}
 
@@ -1210,7 +1420,7 @@ func (c *bytecodeCompiler) resolveStoreAt(fnIdx int, sid symID) symStore {
 	upIdx := uint32(len(f.captures))
 	f.captures = append(f.captures, Capture{Kind: capKind, Index: outer.index})
 	st := symStore{kind: storeUpval, index: upIdx, tdz: sym.tdz, isCon: sym.kind == VarKindConst}
-	f.stores[sid] = st
+	f.setStore(sid, st)
 	return st
 }
 
@@ -1218,12 +1428,13 @@ func (c *bytecodeCompiler) emitGetSym(sid symID) {
 	// Emit a folded constant or local/cell/upvalue load (with TDZ check when required).
 	sym := &c.sem.symbols[sid]
 	if sym.hasImportNs {
-		c.emitGetSym(sym.importNs)
-		c.emit(Op{Code: OpGetProp, A: uint32(c.atom(sym.importProp))})
+		imp := c.sem.esmImports[sid]
+		c.emitGetSym(imp.ns)
+		c.emit(Op{Code: OpGetProp, A: uint32(c.atom(imp.prop))})
 		return
 	}
-	if sym.safeFold && sym.constVal.kind != constPrimNone {
-		c.emitConstPrim(sym.constVal)
+	if sym.safeFold && sym.constKind != constPrimNone {
+		c.emitConstPrim(sym.constPrimVal())
 		return
 	}
 	st := c.resolveStore(sid)
@@ -1286,6 +1497,7 @@ func (c *bytecodeCompiler) emitSetSym(sid symID, isInit bool) {
 		return
 	}
 	st := c.resolveStore(sid)
+
 	// An assignment to a binding in its dead zone throws before it stores,
 	// and before a const binding refuses it.
 	if !isInit && st.tdz {
@@ -1312,7 +1524,7 @@ func (c *bytecodeCompiler) emitSetSym(sid symID, isInit bool) {
 
 func (c *bytecodeCompiler) initHoistedVars(fnScope int) {
 	// Pre-allocate locals/cells for hoisted var and function declarations in fnScope.
-	for _, id := range c.sem.hoistedVars[fnScope] {
+	for _, id := range c.sem.hoistedVarsOf(fnScope) {
 		st := c.allocSym(id)
 		switch st.kind {
 		case storeCell:
@@ -1330,9 +1542,9 @@ func (c *bytecodeCompiler) initHoistedVars(fnScope int) {
 // already, so the others keep their faster local slots until here.
 func (c *bytecodeCompiler) emitPublish() {
 	// Read the root scope, which is the first one the analyzer pushed.
-	root := c.sem.scopes[0].bindings
+	root := &c.sem.scopes[0]
 	for _, name := range c.Publish {
-		sid, ok := root[name]
+		sid, ok := root.lookupBinding(name)
 		if !ok || c.sem.symbols[sid].global {
 			continue
 		}
@@ -1355,7 +1567,7 @@ func (c *bytecodeCompiler) emitPublish() {
 func (c *bytecodeCompiler) markInit(sid symID, st symStore, isInit bool) {
 	if isInit && st.tdz && !c.sem.symbols[sid].keepCheck {
 		st.tdz = false
-		c.cur().stores[sid] = st
+		c.cur().setStore(sid, st)
 	}
 }
 
@@ -1379,12 +1591,66 @@ func (c *bytecodeCompiler) initLexicalSlot(sid symID) {
 	c.emit(Op{Code: OpSetLocal, A: st.index})
 }
 
+// estimateTopOps estimates the top-level program bytecode length from the
+// source bytes belonging to non-function top-level statements so large
+// top-level literal tables avoid repeated code slice growth while IIFE bundles
+// do not over-allocate.
+func estimateTopOps(body []Stmt, srcLen int) int {
+	if srcLen < 4096 {
+		return 0
+	}
+	var topBytes uint64
+	for _, st := range body {
+		if ed, ok := st.(*ExportDecl); ok && ed.Decl != nil {
+			st = ed.Decl
+		}
+		switch s := st.(type) {
+		case *FuncDecl:
+			topBytes += 64
+		case *ClassDecl:
+			topBytes += 256
+		case *ExprStmt:
+			if isIIFEExpr(s.Expr) {
+				topBytes += 64
+			} else if sp := s.Span(); sp.End > sp.Start {
+				topBytes += uint64(sp.End - sp.Start)
+			}
+		default:
+			if sp := st.Span(); sp.End > sp.Start {
+				topBytes += uint64(sp.End - sp.Start)
+			}
+		}
+	}
+	return int(min(topBytes/4, 1<<20))
+}
+
+// isIIFEExpr reports whether e is an immediately invoked function expression
+// whose body compiles into a nested prototype rather than top-level code.
+func isIIFEExpr(e Expr) bool {
+	for {
+		e = unwrapParens(e)
+		switch x := e.(type) {
+		case *UnaryExpr:
+			e = x.Arg
+		case *CallExpr:
+			callee := unwrapParens(x.Callee)
+			_, isFn := callee.(*FuncExpr)
+			_, isArrow := callee.(*ArrowExpr)
+			return isFn || isArrow
+		default:
+			return false
+		}
+	}
+}
+
 func (c *bytecodeCompiler) compileProgram(prog *ProgramAST) *CompileError {
-	// Compile top-level statements into program prototype 0 and shift nested Closure indices.
-	rootScope := c.sem.fnScopeOf[prog]
+	// Compile top-level statements directly into reserved program prototype slot 0.
+	rootScope := int(prog.scopeID - 1)
+	estOps := estimateTopOps(prog.Body, len(c.source))
 	f := &fnState{
 		fnScope: rootScope,
-		stores:  make(map[symID]symStore),
+		code:    make([]Op, 0, estOps),
+		pos:     make([]uint32, 0, estOps),
 		isAsync: !c.SyncModule,
 	}
 	c.fns = append(c.fns, f)
@@ -1435,16 +1701,18 @@ func (c *bytecodeCompiler) compileProgram(prog *ProgramAST) *CompileError {
 	c.emit(Op{Code: OpReturn})
 	c.fns = c.fns[:len(c.fns)-1]
 
-	// Finish the code and build the program prototype.
+	// Finish the code and store the program prototype in reserved slot 0.
 	icLen := finishCode(f.code)
 	var ic Ic
 	if !c.SyncModule {
-		ic = NewIc(int(icLen))
+		ic = c.allocIcSlab(int(icLen))
 	}
-	progProto := &FuncProto{
+	b := c.allocProtoBundle()
+	b.meta = ProtoMeta{Pos: f.pos, Callees: f.callees, Sites: f.sites, ICLen: icLen}
+	b.proto = FuncProto{
 		IC:            ic,
 		Code:          f.code,
-		Meta:          &ProtoMeta{Pos: f.pos, Callees: f.callees, Sites: f.sites, ICLen: icLen},
+		Meta:          &b.meta,
 		Name:          c.atom("<program>"),
 		NParams:       nParams,
 		NLocals:       f.nlocals,
@@ -1453,17 +1721,7 @@ func (c *bytecodeCompiler) compileProgram(prog *ProgramAST) *CompileError {
 		IsProgram:     !c.SyncModule,
 		IsModuleEntry: c.SyncModule,
 	}
-
-	// Insert program prototype at index 0 and shift all OpClosure indices by +1.
-	c.protos = append([]*FuncProto{progProto}, c.protos...)
-	for _, proto := range c.protos {
-		c.cancel.step()
-		for i := range proto.Code {
-			if proto.Code[i].Code == OpClosure {
-				proto.Code[i].A++
-			}
-		}
-	}
+	c.protos[0] = &b.proto
 	return nil
 }
 
@@ -1475,7 +1733,8 @@ func (c *bytecodeCompiler) compileFuncDecl(fd *FuncDecl) *CompileError {
 	}
 	c.pos = fd.Sp.Start
 	c.emit(Op{Code: OpClosure, A: idx})
-	if sid, ok := c.sem.nodeSym[fd]; ok {
+	if fd.sym != 0 {
+		sid := symID(fd.sym - 1)
 		c.emitSetSym(sid, true)
 	} else {
 		c.emit(Op{Code: OpPop})
@@ -1493,16 +1752,13 @@ func (c *bytecodeCompiler) compileFunction(
 	sp Span,
 ) (uint32, *CompileError) {
 	// Push new function compilation state, bind parameters, emit body, and finalize FuncProto.
-	fScope := c.sem.fnScopeOf[node]
-	f := &fnState{
-		fnScope:     fScope,
-		stores:      make(map[symID]symStore),
-		isAsync:     isAsync,
-		isGenerator: isGen,
-		isArrow:     isArrow,
-		isCtor:      isCtor,
-		isDerived:   isDerived,
-	}
+	fScope := nodeScopeID(node)
+	f := c.acquireFn(fScope)
+	f.isAsync = isAsync
+	f.isGenerator = isGen
+	f.isArrow = isArrow
+	f.isCtor = isCtor
+	f.isDerived = isDerived
 	c.fns = append(c.fns, f)
 
 	// Calculate formal parameter count and Function.prototype.length (params before first default/rest).
@@ -1530,29 +1786,51 @@ func (c *bytecodeCompiler) compileFunction(
 	// bound from below, after the defaults before it ran. A sloppy function
 	// may repeat a plain name, whose last parameter is the binding: an
 	// earlier one keeps a slot nothing binds from (shadowed).
-	last := make(map[symID]int, nparams)
-	for i := range nparams {
-		if ip, ok := params[i].Pattern.(*IdentPattern); ok && params[i].Default == nil {
-			if sid, found := c.sem.nodeSym[ip]; found {
-				last[sid] = int(i)
+	var slotBuf [8]symStore
+	var plainBuf [8]bool
+	var shadowBuf [8]bool
+	var slots []symStore
+	var plain, shadowed []bool
+	if int(nparams) <= len(slotBuf) {
+		slots, plain, shadowed = slotBuf[:nparams], plainBuf[:nparams], shadowBuf[:nparams]
+	} else {
+		slots = make([]symStore, nparams)
+		plain = make([]bool, nparams)
+		shadowed = make([]bool, nparams)
+	}
+
+	// Track the last occurrence of repeated plain parameter names for large lists.
+	var last map[symID]int
+	if int(nparams) > len(slotBuf) {
+		last = make(map[symID]int, nparams)
+		for i := range nparams {
+			if ip, ok := params[i].Pattern.(*IdentPattern); ok && params[i].Default == nil && ip.sym != 0 {
+				last[symID(ip.sym-1)] = int(i)
 			}
 		}
 	}
-	slots := make([]symStore, nparams)
-	plain := make([]bool, nparams)
-	shadowed := make([]bool, nparams)
 	prefix := true
 	for i := range slots {
 		ip, ok := params[i].Pattern.(*IdentPattern)
 		prefix = prefix && ok && params[i].Default == nil
-		if prefix {
-			if sid, found := c.sem.nodeSym[ip]; found {
-				if last[sid] == i {
-					slots[i], plain[i] = c.allocSym(sid), true
-					continue
+		if prefix && ip.sym != 0 {
+			sid := symID(ip.sym - 1)
+			isLast := true
+			if last != nil {
+				isLast = last[sid] == i
+			} else {
+				for j := i + 1; j < int(nparams); j++ {
+					if jp, ok2 := params[j].Pattern.(*IdentPattern); ok2 && params[j].Default == nil && jp.sym == ip.sym {
+						isLast = false
+						break
+					}
 				}
-				shadowed[i] = true
 			}
+			if isLast {
+				slots[i], plain[i] = c.allocSym(sid), true
+				continue
+			}
+			shadowed[i] = true
 		}
 		slots[i] = symStore{kind: storeLocal, index: c.newLocal()}
 	}
@@ -1644,7 +1922,8 @@ func (c *bytecodeCompiler) compileFunction(
 
 	// A named function expression binds its own name to itself.
 	if fe, ok := node.(*FuncExpr); ok {
-		if sid, ok := c.sem.nodeSym[fe]; ok {
+		if fe.sym != 0 {
+			sid := symID(fe.sym - 1)
 			c.initLexicalSlot(sid)
 			c.emit(Op{Code: OpCallee})
 			c.emitSetSym(sid, true)
@@ -1687,11 +1966,13 @@ func (c *bytecodeCompiler) compileFunction(
 			classKind = ClassBase
 		}
 	}
-	return c.finishProto(f, protoShape{
+	idx := c.finishProto(f, protoShape{
 		name: name, nparams: nparams, length: length, text: [2]uint32{sp.Start, sp.End},
 		isAsync: isAsync, isGen: isGen, isArrow: isArrow, class: classKind,
 		implicit: node == c.defaultCtor,
-	}), nil
+	})
+	c.releaseFn(f)
+	return idx, nil
 }
 
 // startDerived begins derived constructor node, compiled in f. It receives its
@@ -1707,7 +1988,8 @@ func (c *bytecodeCompiler) startDerived(f *fnState, node Node) {
 	c.emit(Op{Code: OpSuperBind})
 
 	// The default constructor has no code that could read a binding.
-	if sid, ok := c.sem.thisSym[node]; ok {
+	if fe, ok := node.(*FuncExpr); ok && fe.thisSym != 0 {
+		sid := symID(fe.thisSym - 1)
 		f.thisSym, f.hasThis = sid, true
 		c.initLexicalSlot(sid)
 	}
@@ -1735,22 +2017,29 @@ type protoShape struct {
 // finishProto registers closed function state f as a prototype and returns
 // its index.
 func (c *bytecodeCompiler) finishProto(f *fnState, shape protoShape) uint32 {
-	// Finish the code and append the prototype with its metadata.
+	// Copy finalized slices into tight slabs so f's scratch buffers can be reused.
 	icLen := finishCode(f.code)
-	textSpan := shape.text
-	c.lastHome = f.hasHome
-	protoIdx := uint32(len(c.protos))
-	c.protos = append(c.protos, &FuncProto{
-		IC:   NewIc(int(icLen)),
-		Code: f.code,
-		Meta: &ProtoMeta{
-			Pos:      f.pos,
-			Captures: f.captures,
-			Callees:  f.callees,
-			Sites:    f.sites,
-			Text:     &textSpan,
-			ICLen:    icLen,
-		},
+	code := slabCopy(&c.opSlab, 256*c.slabScale, f.code)
+	pos := slabCopy(&c.posSlab, 256*c.slabScale, f.pos)
+	captures := slabCopy(&c.captureSlab, 32*c.slabScale, f.captures)
+	callees := slabCopy(&c.calleeSlab, 64*c.slabScale, f.callees)
+	sites := slabCopy(&c.siteSlab, 64*c.slabScale, f.sites)
+
+	// Populate the slab-allocated prototype bundle and append it to c.protos.
+	b := c.allocProtoBundle()
+	b.text = shape.text
+	b.meta = ProtoMeta{
+		Pos:      pos,
+		Captures: captures,
+		Callees:  callees,
+		Sites:    sites,
+		Text:     &b.text,
+		ICLen:    icLen,
+	}
+	b.proto = FuncProto{
+		IC:          c.allocIcSlab(int(icLen)),
+		Code:        code,
+		Meta:        &b.meta,
 		Name:        c.atom(shape.name),
 		NParams:     shape.nparams,
 		Length:      shape.length,
@@ -1762,7 +2051,10 @@ func (c *bytecodeCompiler) finishProto(f *fnState, shape protoShape) uint32 {
 		Implicit:    shape.implicit || c.internal,
 		Home:        f.hasHome,
 		NeedsExtra:  f.needsExtra,
-	})
+	}
+	c.lastHome = f.hasHome
+	protoIdx := uint32(len(c.protos))
+	c.protos = append(c.protos, &b.proto)
 	return protoIdx
 }
 
@@ -1948,10 +2240,12 @@ func (c *bytecodeCompiler) compileStmtBody(stmts []Stmt) *CompileError {
 func (c *bytecodeCompiler) initHoistedLexicals(stmts []Stmt) {
 	for _, st := range stmts {
 		if ed, ok := st.(*ExportDecl); ok && ed.Decl != nil {
-			c.initHoistedLexicals([]Stmt{ed.Decl})
+			var one [1]Stmt
+			one[0] = ed.Decl
+			c.initHoistedLexicals(one[:])
 			continue
 		}
-		if !c.sem.hoisted[st] {
+		if !isHoistedStmt(st) {
 			continue
 		}
 		switch s := st.(type) {
@@ -1960,10 +2254,11 @@ func (c *bytecodeCompiler) initHoistedLexicals(stmts []Stmt) {
 				c.initPatternSlots(d.ID)
 			}
 		case *ClassDecl:
-			c.initLexicalSlot(c.sem.nodeSym[s])
+			c.initLexicalSlot(symID(s.sym - 1))
 		case *ImportDecl:
 			for _, spec := range s.Specs {
-				if sid, ok := c.sem.nodeSym[spec.Local]; ok {
+				if spec.Local.sym != 0 {
+					sid := symID(spec.Local.sym - 1)
 					if c.sem.symbols[sid].hasImportNs {
 						continue
 					}
@@ -2003,8 +2298,8 @@ func (c *bytecodeCompiler) emitESMExportGetters(stmts []Stmt) {
 	emitPat = func(pat Pattern) {
 		switch p := pat.(type) {
 		case *IdentPattern:
-			if sid, ok := c.sem.nodeSym[p]; ok {
-				c.emitExportGetter(p.Name, sid)
+			if p.sym != 0 {
+				c.emitExportGetter(p.Name, symID(p.sym-1))
 			}
 		case *ArrayPattern:
 			for _, el := range p.Elems {
@@ -2029,7 +2324,7 @@ func (c *bytecodeCompiler) emitESMExportGetters(stmts []Stmt) {
 		switch ed.Kind {
 		case ExportDeclDefault:
 			if ed.Decl != nil {
-				if sid, ok := c.sem.nodeSym[ed.Decl]; ok {
+				if sid, ok := nodeSymID(ed.Decl); ok {
 					c.emitExportGetter("default", sid)
 				}
 			} else if ed.Expr != nil && c.sem.hasESMDefault {
@@ -2043,20 +2338,18 @@ func (c *bytecodeCompiler) emitESMExportGetters(stmts []Stmt) {
 						emitPat(decl.ID)
 					}
 				case *FuncDecl:
-					if sid, ok := c.sem.nodeSym[d]; ok {
-						c.emitExportGetter(d.Name, sid)
+					if d.sym != 0 {
+						c.emitExportGetter(d.Name, symID(d.sym-1))
 					}
 				case *ClassDecl:
-					if sid, ok := c.sem.nodeSym[d]; ok {
-						c.emitExportGetter(d.Name, sid)
+					if d.sym != 0 {
+						c.emitExportGetter(d.Name, symID(d.sym-1))
 					}
 				}
 			} else if ed.Source == "" {
 				for _, spec := range ed.Specs {
-					if spec.LocalIdent != nil {
-						if sid, ok := c.sem.identSym[spec.LocalIdent]; ok {
-							c.emitExportGetter(spec.Exported, sid)
-						}
+					if spec.LocalIdent != nil && spec.LocalIdent.sym != 0 {
+						c.emitExportGetter(spec.Exported, symID(spec.LocalIdent.sym-1))
 					}
 				}
 			}
@@ -2067,41 +2360,55 @@ func (c *bytecodeCompiler) emitESMExportGetters(stmts []Stmt) {
 // emitExportGetter compiles a minimal upvalue-reading getter closure for sid
 // and registers it as an enumerable getter named exportedName on %exports.
 func (c *bytecodeCompiler) emitExportGetter(exportedName string, sid symID) {
-	sym := &c.sem.symbols[sid]
 	// Re-export of a live import binding: forward from its import namespace.
+	sym := &c.sem.symbols[sid]
 	if sym.hasImportNs {
+		imp := c.sem.esmImports[sid]
 		c.emitGetSym(c.sem.esmImportSym)
 		c.emit(Op{Code: OpUndef})
 		c.emitGetSym(c.sem.esmExportsSym)
 		c.emitNum(importReexport)
-		c.emitGetSym(sym.importNs)
+		c.emitGetSym(imp.ns)
 		c.emit(Op{Code: OpConst, A: c.addStrConst(exportedName)})
-		c.emit(Op{Code: OpConst, A: c.addStrConst(sym.importProp)})
+		c.emit(Op{Code: OpConst, A: c.addStrConst(imp.prop)})
 		c.emit(Op{Code: OpCall, A: 5})
 		c.emit(Op{Code: OpPop})
 		return
 	}
+
+	// Build a two-instruction getter reading sid from its captured cell.
 	st := c.resolveStore(sid)
-	code := make([]Op, 0, 2)
+	var codeBuf [2]Op
 	if sym.tdz {
-		code = append(code, Op{Code: OpGetUpvalChk, A: 0, B: uint32(c.atom(sym.name))})
+		codeBuf[0] = Op{Code: OpGetUpvalChk, A: 0, B: uint32(c.atom(sym.name))}
 	} else {
-		code = append(code, Op{Code: OpGetUpval, A: 0})
+		codeBuf[0] = Op{Code: OpGetUpval, A: 0}
 	}
-	code = append(code, Op{Code: OpReturn})
-	icLen := finishCode(code)
-	protoIdx := uint32(len(c.protos))
-	c.protos = append(c.protos, &FuncProto{
-		IC:   NewIc(int(icLen)),
-		Code: code,
-		Meta: &ProtoMeta{
-			Pos:      make([]uint32, len(code)),
-			ICLen:    icLen,
-			Captures: []Capture{{Kind: CaptureCell, Index: st.index}},
-		},
-		Name:    c.atom("get " + exportedName),
+	codeBuf[1] = Op{Code: OpReturn}
+
+	// Populate the getter prototype bundle in slabs and register it on %exports.
+	var capBuf [1]Capture
+	capBuf[0] = Capture{Kind: CaptureCell, Index: st.index}
+	b := c.allocProtoBundle()
+	b.meta = ProtoMeta{
+		Pos:      c.allocPosZero(2),
+		Captures: slabCopy(&c.captureSlab, 32*c.slabScale, capBuf[:]),
+	}
+
+	// Intern the getter name without heap formatting and register the prototype.
+	var getterNameBuf [64]byte
+	getterName := append(getterNameBuf[:0], "get "...)
+	getterName = append(getterName, exportedName...)
+	b.proto = FuncProto{
+		Code:    slabCopy(&c.opSlab, 256*c.slabScale, codeBuf[:]),
+		Meta:    &b.meta,
+		Name:    c.atoms.internBytes(getterName),
 		IsArrow: true,
-	})
+	}
+	protoIdx := uint32(len(c.protos))
+	c.protos = append(c.protos, &b.proto)
+
+	// Register the getter closure on %exports via the module import helper.
 	c.emitGetSym(c.sem.esmImportSym)
 	c.emit(Op{Code: OpUndef})
 	c.emitGetSym(c.sem.esmExportsSym)
@@ -2178,11 +2485,9 @@ func (c *bytecodeCompiler) emitImports(stmts []Stmt) *CompileError {
 				c.emitSetSym(nsSym, true)
 			}
 			for _, spec := range d.Specs {
-				if spec.Kind == ImportSpecNamespace {
-					if sid, ok := c.sem.nodeSym[spec.Local]; ok {
-						c.emitGetSym(nsSym)
-						c.emitSetSym(sid, true)
-					}
+				if spec.Kind == ImportSpecNamespace && spec.Local.sym != 0 {
+					c.emitGetSym(nsSym)
+					c.emitSetSym(symID(spec.Local.sym-1), true)
 				}
 			}
 		}
@@ -2203,7 +2508,8 @@ func (c *bytecodeCompiler) emitImports(stmts []Stmt) *CompileError {
 		}
 		for _, spec := range d.Specs {
 			c.emitImportCall(spec.Sp.Start, d.Source, uint32(spec.Kind), spec.Imported)
-			if sid, ok := c.sem.nodeSym[spec.Local]; ok {
+			if spec.Local.sym != 0 {
+				sid := symID(spec.Local.sym - 1)
 				c.emitSetSym(sid, true)
 			} else {
 				c.emit(Op{Code: OpPop})
@@ -2283,7 +2589,8 @@ func (c *bytecodeCompiler) compileExprStmt(e Expr) *CompileError {
 	// Lower standalone increment/decrement and yield statements cleanly without extra stack traffic.
 	if u, ok := e.(*UpdateExpr); ok {
 		if id, ok := unwrapParens(u.Arg).(*IdentExpr); ok {
-			if sid, found := c.sem.identSym[id]; found {
+			if id.sym != 0 {
+				sid := symID(id.sym - 1)
 				st := c.resolveStore(sid)
 				if st.kind == storeLocal && !st.tdz && !st.isCon {
 					if u.Op == "++" {
@@ -2308,7 +2615,8 @@ func (c *bytecodeCompiler) compileExprStmt(e Expr) *CompileError {
 	}
 	if a, ok := e.(*AssignExpr); ok && a.Op == "=" {
 		if id, ok := unwrapParens(a.Left).(*IdentExpr); ok {
-			if sid, found := c.sem.identSym[id]; found {
+			if id.sym != 0 {
+				sid := symID(id.sym - 1)
 				st := c.resolveStore(sid)
 				if st.kind == storeLocal && !st.tdz && !st.isCon && st.index <= math.MaxUint8 {
 					dst := uint8(st.index)
@@ -2344,7 +2652,8 @@ func (c *bytecodeCompiler) compileVarDecl(d *VarDecl) *CompileError {
 	for _, decl := range d.Decls {
 		if decl.Init != nil {
 			if idPat, ok := decl.ID.(*IdentPattern); ok {
-				if sid, found := c.sem.nodeSym[idPat]; found {
+				if idPat.sym != 0 {
+					sid := symID(idPat.sym - 1)
 					st := c.resolveStore(sid)
 					if st.kind == storeLocal && st.index <= math.MaxUint8 {
 						dst := uint8(st.index)
@@ -2356,7 +2665,7 @@ func (c *bytecodeCompiler) compileVarDecl(d *VarDecl) *CompileError {
 				}
 			}
 		}
-		if d.Kind != VarKindVar && !c.sem.hoisted[d] {
+		if d.Kind != VarKindVar && !d.hoisted {
 			c.initPatternSlots(decl.ID)
 		}
 		if decl.Init != nil {
@@ -2385,8 +2694,8 @@ func (c *bytecodeCompiler) compileVarDecl(d *VarDecl) *CompileError {
 func (c *bytecodeCompiler) initPatternSlots(pat Pattern) {
 	switch p := pat.(type) {
 	case *IdentPattern:
-		if sid, ok := c.sem.nodeSym[p]; ok {
-			c.initLexicalSlot(sid)
+		if p.sym != 0 {
+			c.initLexicalSlot(symID(p.sym - 1))
 		}
 	case *ArrayPattern:
 		for _, el := range p.Elems {
@@ -2425,26 +2734,28 @@ func branchComparison(cmp, jump OpCode) (Arith, bool) {
 // operand ends in its own conditional jump, where emit fuses a comparison
 // into it, and no Keep jump, Pop or Not runs. Operands still evaluate once,
 // left to right, as far as the short circuit reaches.
-func (c *bytecodeCompiler) jumpIfFalse(test Expr) ([]int, *CompileError) {
-	// Split a short circuit or a negation into jumps.
+func (c *bytecodeCompiler) jumpIfFalse(test Expr) *CompileError {
+	// Split a short circuit or a negation into jumps appended to c.jumpBuf.
 	switch e := unwrapParens(test).(type) {
 	case *LogicalExpr:
 		switch e.Op {
 		case "&&":
-			left, err := c.jumpIfFalse(e.Left)
-			if err != nil {
-				return nil, err
+			if err := c.jumpIfFalse(e.Left); err != nil {
+				return err
 			}
-			right, err := c.jumpIfFalse(e.Right)
-			return append(left, right...), err
+			return c.jumpIfFalse(e.Right)
 		case "||":
-			left, err := c.jumpIfTrue(e.Left)
-			if err != nil {
-				return nil, err
+			leftBase := len(c.jumpBuf)
+			if err := c.jumpIfTrue(e.Left); err != nil {
+				c.jumpBuf = c.jumpBuf[:leftBase]
+				return err
 			}
-			right, err := c.jumpIfFalse(e.Right)
-			c.patchAll(left)
-			return right, err
+			rightBase := len(c.jumpBuf)
+			err := c.jumpIfFalse(e.Right)
+			c.patchAll(c.jumpBuf[leftBase:rightBase])
+			nRight := copy(c.jumpBuf[leftBase:], c.jumpBuf[rightBase:])
+			c.jumpBuf = c.jumpBuf[:leftBase+nRight]
+			return err
 		}
 	case *UnaryExpr:
 		if e.Op == "!" {
@@ -2454,34 +2765,37 @@ func (c *bytecodeCompiler) jumpIfFalse(test Expr) ([]int, *CompileError) {
 
 	// Any other test is a value the jump pops.
 	if err := c.compileExpr(test); err != nil {
-		return nil, err
+		return err
 	}
-	return []int{c.emit(Op{Code: OpJumpIfFalse})}, nil
+	c.jumpBuf = append(c.jumpBuf, c.emit(Op{Code: OpJumpIfFalse}))
+	return nil
 }
 
-// jumpIfTrue is jumpIfFalse with the sense reversed: the returned jumps go
+// jumpIfTrue is jumpIfFalse with the sense reversed: the appended jumps go
 // where control goes when test is truthy, and control falls through when it
 // is falsy.
-func (c *bytecodeCompiler) jumpIfTrue(test Expr) ([]int, *CompileError) {
-	// Split a short circuit or a negation into jumps.
+func (c *bytecodeCompiler) jumpIfTrue(test Expr) *CompileError {
+	// Split a short circuit or a negation into jumps appended to c.jumpBuf.
 	switch e := unwrapParens(test).(type) {
 	case *LogicalExpr:
 		switch e.Op {
 		case "||":
-			left, err := c.jumpIfTrue(e.Left)
-			if err != nil {
-				return nil, err
+			if err := c.jumpIfTrue(e.Left); err != nil {
+				return err
 			}
-			right, err := c.jumpIfTrue(e.Right)
-			return append(left, right...), err
+			return c.jumpIfTrue(e.Right)
 		case "&&":
-			left, err := c.jumpIfFalse(e.Left)
-			if err != nil {
-				return nil, err
+			leftBase := len(c.jumpBuf)
+			if err := c.jumpIfFalse(e.Left); err != nil {
+				c.jumpBuf = c.jumpBuf[:leftBase]
+				return err
 			}
-			right, err := c.jumpIfTrue(e.Right)
-			c.patchAll(left)
-			return right, err
+			rightBase := len(c.jumpBuf)
+			err := c.jumpIfTrue(e.Right)
+			c.patchAll(c.jumpBuf[leftBase:rightBase])
+			nRight := copy(c.jumpBuf[leftBase:], c.jumpBuf[rightBase:])
+			c.jumpBuf = c.jumpBuf[:leftBase+nRight]
+			return err
 		}
 	case *UnaryExpr:
 		if e.Op == "!" {
@@ -2491,9 +2805,17 @@ func (c *bytecodeCompiler) jumpIfTrue(test Expr) ([]int, *CompileError) {
 
 	// Any other test is a value the jump pops.
 	if err := c.compileExpr(test); err != nil {
-		return nil, err
+		return err
 	}
-	return []int{c.emit(Op{Code: OpJumpIfTrue})}, nil
+	c.jumpBuf = append(c.jumpBuf, c.emit(Op{Code: OpJumpIfTrue}))
+	return nil
+}
+
+// patchJumpsFrom patches all pending jumps in c.jumpBuf[base:] to the current
+// offset and pops them off the scratch stack.
+func (c *bytecodeCompiler) patchJumpsFrom(base int) {
+	c.patchAll(c.jumpBuf[base:])
+	c.jumpBuf = c.jumpBuf[:base]
 }
 
 // patchAll points each jump in jumps at the current offset.
@@ -2505,22 +2827,24 @@ func (c *bytecodeCompiler) patchAll(jumps []int) {
 
 func (c *bytecodeCompiler) compileIf(s *IfStmt) *CompileError {
 	// Emit conditional branch around consequent and optional alternate.
-	jmpElse, err := c.jumpIfFalse(s.Test)
-	if err != nil {
+	jmpBase := len(c.jumpBuf)
+	if err := c.jumpIfFalse(s.Test); err != nil {
+		c.jumpBuf = c.jumpBuf[:jmpBase]
 		return err
 	}
 	if err := c.compileStmt(s.Cons); err != nil {
+		c.jumpBuf = c.jumpBuf[:jmpBase]
 		return err
 	}
 	if s.Alt != nil {
 		jmpEnd := c.emit(Op{Code: OpJump})
-		c.patchAll(jmpElse)
+		c.patchJumpsFrom(jmpBase)
 		if err := c.compileStmt(s.Alt); err != nil {
 			return err
 		}
 		c.patch(jmpEnd)
 	} else {
-		c.patchAll(jmpElse)
+		c.patchJumpsFrom(jmpBase)
 	}
 	return nil
 }
@@ -2540,15 +2864,17 @@ func (c *bytecodeCompiler) compileWhile(w *WhileStmt) *CompileError {
 
 	// Compile the loop test, body and back-edge jump.
 	loopTop := c.here()
-	exitJmps, err := c.jumpIfFalse(w.Test)
-	if err != nil {
+	exitBase := len(c.jumpBuf)
+	if err := c.jumpIfFalse(w.Test); err != nil {
+		c.jumpBuf = c.jumpBuf[:exitBase]
 		return err
 	}
 	if err := c.compileStmt(w.Body); err != nil {
+		c.jumpBuf = c.jumpBuf[:exitBase]
 		return err
 	}
 	c.emit(Op{Code: OpJump, A: loopTop})
-	c.patchAll(exitJmps)
+	c.patchJumpsFrom(exitBase)
 
 	// Pop the loop control entry and patch continues to the loop top and breaks to the end.
 	ctrl := f.controls[len(f.controls)-1]
@@ -2575,13 +2901,15 @@ func (c *bytecodeCompiler) compileDoWhile(w *DoWhileStmt) *CompileError {
 		return err
 	}
 	contPos := c.here()
-	backJmps, err := c.jumpIfTrue(w.Test)
-	if err != nil {
+	backBase := len(c.jumpBuf)
+	if err := c.jumpIfTrue(w.Test); err != nil {
+		c.jumpBuf = c.jumpBuf[:backBase]
 		return err
 	}
-	for _, at := range backJmps {
+	for _, at := range c.jumpBuf[backBase:] {
 		c.patchTo(at, bodyTop)
 	}
+	c.jumpBuf = c.jumpBuf[:backBase]
 
 	// Pop the loop control entry and patch continues to the test and breaks to the end.
 	ctrl := f.controls[len(f.controls)-1]
@@ -2628,7 +2956,7 @@ func (c *bytecodeCompiler) tryFuseNumericForLoop(s *ForStmt) (fusedForLoop, bool
 		if _, isNum := unwrapParens(d.Init).(*NumLit); !isNum {
 			return fusedForLoop{}, false
 		}
-		sid, found := c.sem.nodeSym[ip]
+		sid, found := nodeSymID(ip)
 		if !found {
 			return fusedForLoop{}, false
 		}
@@ -2646,7 +2974,7 @@ func (c *bytecodeCompiler) tryFuseNumericForLoop(s *ForStmt) (fusedForLoop, bool
 		if _, isNum := unwrapParens(as.Right).(*NumLit); !isNum {
 			return fusedForLoop{}, false
 		}
-		sid, found := c.sem.identSym[id]
+		sid, found := symID(id.sym-1), id.sym != 0
 		if !found {
 			return fusedForLoop{}, false
 		}
@@ -2673,7 +3001,7 @@ func (c *bytecodeCompiler) tryFuseNumericForLoop(s *ForStmt) (fusedForLoop, bool
 	if !isLeftID {
 		return fusedForLoop{}, false
 	}
-	if lSid, found := c.sem.identSym[leftID]; !found || lSid != initSym {
+	if leftID.sym != uint32(initSym)+1 {
 		return fusedForLoop{}, false
 	}
 	loop := fusedForLoop{idxSym: initSym, op: OpForLoopLt}
@@ -2714,11 +3042,11 @@ func (c *bytecodeCompiler) isSimpleAddOneUpdate(upd Expr, target symID) bool {
 			return false
 		}
 		if id, ok := unwrapParens(u.Arg).(*IdentExpr); ok {
-			return c.sem.identSym[id] == target
+			return id.sym == uint32(target)+1
 		}
 	case *AssignExpr:
 		id, ok := unwrapParens(u.Left).(*IdentExpr)
-		if !ok || c.sem.identSym[id] != target {
+		if !ok || id.sym != uint32(target)+1 {
 			return false
 		}
 		if u.Op == "+=" {
@@ -2728,7 +3056,7 @@ func (c *bytecodeCompiler) isSimpleAddOneUpdate(upd Expr, target symID) bool {
 		}
 		if u.Op == "=" {
 			if b, ok := unwrapParens(u.Right).(*BinaryExpr); ok && b.Op == "+" {
-				if lid, ok := unwrapParens(b.Left).(*IdentExpr); ok && c.sem.identSym[lid] == target {
+				if lid, ok := unwrapParens(b.Left).(*IdentExpr); ok && lid.sym == uint32(target)+1 {
 					if n, ok := unwrapParens(b.Right).(*NumLit); ok && n.Val == 1 {
 						return true
 					}
@@ -2818,7 +3146,7 @@ func (c *bytecodeCompiler) stmtMutatesSym(st Stmt, target symID) bool {
 func (c *bytecodeCompiler) patternHasSym(pat Pattern, target symID) bool {
 	switch p := pat.(type) {
 	case *IdentPattern:
-		return c.sem.nodeSym[p] == target
+		return p.sym == uint32(target)+1
 	case *ArrayPattern:
 		for _, el := range p.Elems {
 			if c.patternHasSym(el.Pattern, target) {
@@ -2899,7 +3227,7 @@ func (c *bytecodeCompiler) exprMutatesSym(expr Expr, target symID) bool {
 func (c *bytecodeCompiler) targetHasSym(expr Expr, target symID) bool {
 	switch t := unwrapParens(expr).(type) {
 	case *IdentExpr:
-		return c.sem.identSym[t] == target
+		return t.sym == uint32(target)+1
 	case *ArrayExpr:
 		for _, el := range t.Elems {
 			if c.targetHasSym(el, target) {
@@ -2988,14 +3316,15 @@ func (c *bytecodeCompiler) compileFor(s *ForStmt) *CompileError {
 
 	// Compile the test and body of the general loop.
 	loopTop := c.here()
-	var exitJmps []int
+	exitBase := len(c.jumpBuf)
 	if s.Test != nil {
-		var err *CompileError
-		if exitJmps, err = c.jumpIfFalse(s.Test); err != nil {
+		if err := c.jumpIfFalse(s.Test); err != nil {
+			c.jumpBuf = c.jumpBuf[:exitBase]
 			return err
 		}
 	}
 	if err := c.compileStmt(s.Body); err != nil {
+		c.jumpBuf = c.jumpBuf[:exitBase]
 		return err
 	}
 
@@ -3004,11 +3333,12 @@ func (c *bytecodeCompiler) compileFor(s *ForStmt) *CompileError {
 	c.copyCells(perIter)
 	if s.Update != nil {
 		if err := c.compileExprStmt(s.Update); err != nil {
+			c.jumpBuf = c.jumpBuf[:exitBase]
 			return err
 		}
 	}
 	c.emit(Op{Code: OpJump, A: loopTop})
-	c.patchAll(exitJmps)
+	c.patchJumpsFrom(exitBase)
 
 	// Pop the control entry and patch continues to the update and breaks to the end.
 	ctrl := f.controls[len(f.controls)-1]
@@ -3037,7 +3367,8 @@ func (c *bytecodeCompiler) perIterationCells(d *VarDecl) []uint32 {
 	walk = func(pat Pattern) {
 		switch p := pat.(type) {
 		case *IdentPattern:
-			if sid, ok := c.sem.nodeSym[p]; ok {
+			if p.sym != 0 {
+				sid := symID(p.sym - 1)
 				if st := c.resolveStore(sid); st.kind == storeCell {
 					slots = append(slots, st.index)
 				}
@@ -3668,8 +3999,8 @@ func (c *bytecodeCompiler) bindPatternAt(pat Pattern, isInit bool) *CompileError
 	// Bind value on top of stack into an identifier, array pattern, or object pattern.
 	switch p := pat.(type) {
 	case *IdentPattern:
-		if sid, ok := c.sem.nodeSym[p]; ok {
-			c.emitSetSym(sid, isInit)
+		if p.sym != 0 {
+			c.emitSetSym(symID(p.sym-1), isInit)
 		} else {
 			c.emit(Op{Code: OpPop})
 		}
@@ -3701,7 +4032,9 @@ func (c *bytecodeCompiler) bindPatternAt(pat Pattern, isInit bool) *CompileError
 			if err != nil {
 				return err
 			}
-			keys = append(keys, k)
+			if keep {
+				keys = append(keys, k)
+			}
 			if prop.Default != nil {
 				skip := c.emit(Op{Code: OpJumpIfNotUndef})
 				c.emit(Op{Code: OpPop})
@@ -3803,8 +4136,8 @@ func (c *bytecodeCompiler) assignTargetAt(target Expr) *CompileError {
 	switch t := unwrapParens(target).(type) {
 	case *IdentExpr:
 		c.emit(Op{Code: OpDup})
-		if sid, ok := c.sem.identSym[t]; ok {
-			c.emitSetSym(sid, false)
+		if t.sym != 0 {
+			c.emitSetSym(symID(t.sym-1), false)
 		} else if c.Session && !constGlobal(t.Name) {
 			c.emit(Op{Code: OpSetGlobal, A: c.globalIdx(t.Name)})
 		} else {
@@ -3931,7 +4264,9 @@ func (c *bytecodeCompiler) assignTargetAt(target Expr) *CompileError {
 			if err != nil {
 				return err
 			}
-			keys = append(keys, k)
+			if keep {
+				keys = append(keys, k)
+			}
 			if as, ok := prop.Value.(*AssignExpr); ok && as.Op == "=" {
 				skip := c.emit(Op{Code: OpJumpIfNotUndef})
 				c.emit(Op{Code: OpPop})
@@ -4021,8 +4356,8 @@ func (c *bytecodeCompiler) compileExprAt(expr Expr) *CompileError {
 			return nil
 		}
 		if c.Standard && e.Meta == "new" {
-			if sid, ok := c.sem.nodeSym[e]; ok {
-				c.emitGetSym(sid)
+			if e.sym != 0 {
+				c.emitGetSym(symID(e.sym - 1))
 			} else {
 				c.emit(Op{Code: OpUndef})
 			}
@@ -4032,8 +4367,8 @@ func (c *bytecodeCompiler) compileExprAt(expr Expr) *CompileError {
 		// throws a SyntaxError only when it runs.
 		c.emit(Op{Code: OpThrowUnsupported, A: uint32(c.atom("new.target is not supported."))})
 	case *IdentExpr:
-		if sid, ok := c.sem.identSym[e]; ok {
-			c.emitGetSym(sid)
+		if e.sym != 0 {
+			c.emitGetSym(symID(e.sym - 1))
 		} else if e.Name == "undefined" {
 			c.emit(Op{Code: OpUndef})
 		} else {
@@ -4357,7 +4692,13 @@ func plainFields(o *ObjectExpr) bool {
 // match only other opcodes, and OpNewLiteral skips them when it runs.
 func (c *bytecodeCompiler) compileFieldLit(o *ObjectExpr) *CompileError {
 	// Push each value in source order, naming anonymous functions by key.
-	keys := make([]Atom, len(o.Props))
+	var keyBuf [16]Atom
+	var keys []Atom
+	if len(o.Props) <= len(keyBuf) {
+		keys = keyBuf[:len(o.Props)]
+	} else {
+		keys = make([]Atom, len(o.Props))
+	}
 	for i, prop := range o.Props {
 		keys[i] = c.atom(prop.KeyName)
 		c.lastHome = false
@@ -4369,6 +4710,8 @@ func (c *bytecodeCompiler) compileFieldLit(o *ObjectExpr) *CompileError {
 	// Build the object, with its keys as the data that follows.
 	c.emit(Op{Code: OpNewLiteral, A: uint32(len(keys))})
 	f := c.cur()
+	f.code = slices.Grow(f.code, len(keys))
+	f.pos = slices.Grow(f.pos, len(keys))
 	for _, k := range keys {
 		f.code = append(f.code, Op{Code: OpDefineField, A: uint32(k)})
 		f.pos = append(f.pos, c.pos)
@@ -4408,7 +4751,7 @@ func (c *bytecodeCompiler) compileUnary(u *UnaryExpr) *CompileError {
 		// An unbound name reads as "undefined", except a top level
 		// arguments, which throws as psychoscript's does.
 		if id, ok := unwrapParens(u.Arg).(*IdentExpr); ok && id.Name != "arguments" {
-			if _, local := c.sem.identSym[id]; !local {
+			if id.sym == 0 {
 				g := c.globalIdx(id.Name)
 				c.emit(Op{Code: OpTypeofGlobal, A: g})
 				return nil
@@ -4713,15 +5056,17 @@ func (c *bytecodeCompiler) compileLogical(l *LogicalExpr) *CompileError {
 
 func (c *bytecodeCompiler) compileCond(cond *CondExpr) *CompileError {
 	// Emit ternary conditional expression.
-	jmpAlt, err := c.jumpIfFalse(cond.Test)
-	if err != nil {
+	jmpBase := len(c.jumpBuf)
+	if err := c.jumpIfFalse(cond.Test); err != nil {
+		c.jumpBuf = c.jumpBuf[:jmpBase]
 		return err
 	}
 	if err := c.compileExpr(cond.Cons); err != nil {
+		c.jumpBuf = c.jumpBuf[:jmpBase]
 		return err
 	}
 	jmpEnd := c.emit(Op{Code: OpJump})
-	c.patchAll(jmpAlt)
+	c.patchJumpsFrom(jmpBase)
 	if err := c.compileExpr(cond.Alt); err != nil {
 		return err
 	}

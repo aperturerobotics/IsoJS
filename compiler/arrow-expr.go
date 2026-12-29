@@ -12,6 +12,9 @@ type ArrowExpr struct {
 	BodyExpr Expr
 	// Async reports whether the function is async.
 	Async bool
+
+	// scopeID is one plus the function scope ID, or zero when unset.
+	scopeID int32
 }
 
 // Span returns the source span of the node.

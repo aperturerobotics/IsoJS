@@ -118,6 +118,12 @@ type parser struct {
 	esm bool
 	// cancel stops the parse once the compile's context ends.
 	cancel *cancelCheck
+	// arena slab-allocates AST nodes and child slices for this parse.
+	arena astArena
+	// stmtScratch and exprScratch are reusable LIFO scratch stacks for
+	// block statement lists and array literals.
+	stmtScratch []Stmt
+	exprScratch []Expr
 }
 
 // arrowTrial is a parenthesis read as the start of an arrow's parameters, and
@@ -151,6 +157,7 @@ func newParser(src string, typescript, syncModule, esm bool) *parser {
 		esm:        esm,
 		labelFunc:  true,
 	}
+	p.arena.init(len(src))
 	p.next()
 	return p
 }
@@ -269,13 +276,21 @@ func (p *parser) semanticFirst(err *CompileError) *CompileError {
 	return err
 }
 
+// arrowTrialErr marks a failed speculative arrow parameter parse without
+// allocating an error message that restore immediately discards.
+var arrowTrialErr = CompileError{Kind: DiagnosticParseError}
+
 // fail records the first parse error at byte offset at, naming the token a generic "Unexpected token" means.
 func (p *parser) fail(msg string, at uint32) {
 	if p.err == nil {
-		if msg == "Unexpected token" {
-			msg = unexpectedToken(p.lex.src, at)
+		if p.arrowTries > 0 {
+			p.err = &arrowTrialErr
+		} else {
+			if msg == "Unexpected token" {
+				msg = unexpectedToken(p.lex.src, at)
+			}
+			p.err = parseErrorAt(msg, at)
 		}
-		p.err = parseErrorAt(msg, at)
 	}
 	if p.err == p.lexErr && p.lexFate == lexUnfailed {
 		p.lexFate = lexFailed
@@ -324,7 +339,15 @@ func jsTSAssertionError(src string, satisfies bool, at uint32) *CompileError {
 // failDefinite records an error no other reading of the source avoids, so a
 // speculative parse, such as an arrow's parameters, keeps it.
 func (p *parser) failDefinite(msg string, at uint32) {
-	p.fail(msg, at)
+	if p.err == nil || p.err == &arrowTrialErr {
+		if msg == "Unexpected token" {
+			msg = unexpectedToken(p.lex.src, at)
+		}
+		p.err = parseErrorAt(msg, at)
+	}
+	if p.err == p.lexErr && p.lexFate == lexUnfailed {
+		p.lexFate = lexFailed
+	}
 	p.definite = true
 }
 
@@ -534,7 +557,7 @@ func (p *parser) parseStmt() Stmt {
 	switch p.cur.kind {
 	case tokSemi:
 		tok := p.next()
-		return &EmptyStmt{Sp: Span{Start: tok.start, End: tok.end}}
+		return p.arena.emptyStmt(EmptyStmt{Sp: Span{Start: tok.start, End: tok.end}})
 	case tokLBrace:
 		return p.parseBlock()
 	case tokVar, tokConst:
@@ -650,7 +673,7 @@ func (p *parser) parseStmt() Stmt {
 		return nil
 	}
 	p.consumeSemi()
-	return &ExprStmt{Sp: expr.Span(), Expr: expr}
+	return p.arena.exprStmt(ExprStmt{Sp: expr.Span(), Expr: expr})
 }
 
 func (p *parser) looksLikeLetDecl() bool {
@@ -697,7 +720,8 @@ func (p *parser) looksLikeUsingDecl(inForHead bool) bool {
 func (p *parser) parseBlock() *BlockStmt {
 	// Parse '{' stmt* '}'.
 	open := p.expect(tokLBrace)
-	var body []Stmt
+	var buf [16]Stmt
+	body := buf[:0]
 	for p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
 		p.using = usingFree
 		st := p.parseStmt()
@@ -706,7 +730,7 @@ func (p *parser) parseBlock() *BlockStmt {
 		}
 	}
 	closeTok := p.expect(tokRBrace)
-	return &BlockStmt{Sp: Span{Start: open.start, End: closeTok.end}, Body: body}
+	return p.arena.blockStmt(BlockStmt{Sp: Span{Start: open.start, End: closeTok.end}, Body: p.arena.copyStmts(body)})
 }
 
 func (p *parser) parseImportStmt(top bool) Stmt {
@@ -1038,7 +1062,7 @@ func (p *parser) parseExportBody(top bool) (*ExportDecl, string) {
 		p.next()
 		defDecl, defExpr := p.parseExportDefault()
 		if p.esm && top {
-			return &ExportDecl{Kind: ExportDeclDefault, Decl: defDecl, Expr: defExpr}, "ExportDefaultDeclaration"
+			return p.arena.exportDecl(ExportDecl{Kind: ExportDeclDefault, Decl: defDecl, Expr: defExpr}), "ExportDefaultDeclaration"
 		}
 		return nil, "ExportDefaultDeclaration"
 	case p.cur.kind == tokStar:
@@ -1050,7 +1074,7 @@ func (p *parser) parseExportBody(top bool) (*ExportDecl, string) {
 		}
 		src := p.exportFrom(true)
 		if p.esm && top {
-			return &ExportDecl{Kind: ExportDeclAll, StarAs: starAs, Source: src}, "ExportAllDeclaration"
+			return p.arena.exportDecl(ExportDecl{Kind: ExportDeclAll, StarAs: starAs, Source: src}), "ExportAllDeclaration"
 		}
 		return nil, "ExportAllDeclaration"
 	case p.cur.kind == tokLBrace:
@@ -1059,7 +1083,7 @@ func (p *parser) parseExportBody(top bool) (*ExportDecl, string) {
 			return nil, ""
 		}
 		if p.esm && top {
-			return &ExportDecl{Kind: ExportDeclNamed, Specs: specs, Source: src}, "ExportNamedDeclaration"
+			return p.arena.exportDecl(ExportDecl{Kind: ExportDeclNamed, Specs: specs, Source: src}), "ExportNamedDeclaration"
 		}
 	case p.cur.kind == tokVar, p.cur.kind == tokConst, p.isContextual("let"):
 		decl := p.parseVarDecl(false)
@@ -1069,13 +1093,13 @@ func (p *parser) parseExportBody(top bool) (*ExportDecl, string) {
 			}
 		}
 		if p.esm && top && decl != nil {
-			return &ExportDecl{Kind: ExportDeclNamed, Decl: decl}, "ExportNamedDeclaration"
+			return p.arena.exportDecl(ExportDecl{Kind: ExportDeclNamed, Decl: decl}), "ExportNamedDeclaration"
 		}
 	case p.cur.kind == tokFunction, p.isContextual("async") && p.peekKind() == tokFunction:
 		st := p.parseStmt()
 		p.exportNamed(top, st)
 		if p.esm && top && st != nil {
-			return &ExportDecl{Kind: ExportDeclNamed, Decl: st}, "ExportNamedDeclaration"
+			return p.arena.exportDecl(ExportDecl{Kind: ExportDeclNamed, Decl: st}), "ExportNamedDeclaration"
 		}
 	case p.cur.kind == tokClass && (p.peekKind() == tokLBrace || p.peekKind() == tokExtends):
 		// oxc reads a class with no name here and leaves it to be refused.
@@ -1084,13 +1108,13 @@ func (p *parser) parseExportBody(top bool) (*ExportDecl, string) {
 		st := p.parseStmt()
 		p.exportNamed(top, st)
 		if p.esm && top && st != nil {
-			return &ExportDecl{Kind: ExportDeclNamed, Decl: st}, "ExportNamedDeclaration"
+			return p.arena.exportDecl(ExportDecl{Kind: ExportDeclNamed, Decl: st}), "ExportNamedDeclaration"
 		}
 	case p.typescript && p.isContextual("abstract") && p.peekKind() == tokClass:
 		st := p.parseStmt()
 		p.exportNamed(top, st)
 		if p.esm && top && st != nil {
-			return &ExportDecl{Kind: ExportDeclNamed, Decl: st}, "ExportNamedDeclaration"
+			return p.arena.exportDecl(ExportDecl{Kind: ExportDeclNamed, Decl: st}), "ExportNamedDeclaration"
 		}
 	case p.isContextual("using"):
 		p.fail("Using declarations cannot be exported directly", p.cur.start)
@@ -2021,7 +2045,8 @@ func (p *parser) parseVarDecl(inForHead bool) *VarDecl {
 	p.next()
 
 	// Parse the comma separated declarators, each with an optional type annotation and initializer.
-	var decls []VarDeclarator
+	var declBuf [2]VarDeclarator
+	decls := declBuf[:0]
 	for {
 		dStart := p.cur.start
 		pat := p.parsePattern()
@@ -2030,11 +2055,7 @@ func (p *parser) parseVarDecl(inForHead bool) *VarDecl {
 		}
 		// A lexical declaration may not bind let.
 		if kind != VarKindVar {
-			for _, id := range patternBindings(pat, nil) {
-				if id.Name == "let" {
-					p.failSemantic(letBindingMessage(keyword), id.Sp.Start)
-				}
-			}
+			p.checkNoLetBinding(pat, keyword)
 		}
 		if p.typescript && p.cur.kind == tokBang {
 			p.next()
@@ -2079,12 +2100,32 @@ func (p *parser) parseVarDecl(inForHead bool) *VarDecl {
 	if !inForHead {
 		p.consumeSemi()
 	}
-	return &VarDecl{
+	return p.arena.varDecl(VarDecl{
 		Sp:      Span{Start: start, End: decls[len(decls)-1].Sp.End},
 		Kind:    kind,
 		Declare: p.inAmbient > 0,
-		Decls:   decls,
+		Decls:   p.arena.copyVarDecls(decls),
 		Using:   using,
+	})
+}
+
+// checkNoLetBinding rejects any identifier named let bound inside pat.
+func (p *parser) checkNoLetBinding(pat Pattern, keyword string) {
+	switch pt := pat.(type) {
+	case *IdentPattern:
+		if pt.Name == "let" {
+			p.failSemantic(letBindingMessage(keyword), pt.Sp.Start)
+		}
+	case *ArrayPattern:
+		for _, el := range pt.Elems {
+			if el.Pattern != nil {
+				p.checkNoLetBinding(el.Pattern, keyword)
+			}
+		}
+	case *ObjectPattern:
+		for _, prop := range pt.Props {
+			p.checkNoLetBinding(prop.Value, keyword)
+		}
 	}
 }
 
@@ -2150,7 +2191,7 @@ func (p *parser) parseFuncDecl(isAsync, isDeclare bool) *FuncDecl {
 	if p.err != nil {
 		return nil
 	}
-	return &FuncDecl{
+	return p.arena.funcDecl(FuncDecl{
 		Sp:        Span{Start: start, End: body.Sp.End},
 		Name:      nameTok.text,
 		NameSpan:  Span{Start: nameTok.start, End: nameTok.end},
@@ -2160,13 +2201,14 @@ func (p *parser) parseFuncDecl(isAsync, isDeclare bool) *FuncDecl {
 		Generator: isGen,
 		Declare:   isDeclare,
 		Sloppy:    !p.strict,
-	}
+	})
 }
 
 func (p *parser) parseParamList(isCtor bool) []FuncParam {
 	// Parse '(' [param (',' param)*] ')'.
 	p.expect(tokLParen)
-	var params []FuncParam
+	var paramBuf [6]FuncParam
+	params := paramBuf[:0]
 	for p.cur.kind != tokRParen && p.cur.kind != tokEOF && p.err == nil {
 		// oxc refuses a parameter decorator in JavaScript as it reads it.
 		if p.cur.kind == tokAt {
@@ -2244,7 +2286,7 @@ func (p *parser) parseParamList(isCtor bool) []FuncParam {
 	}
 	_ = isCtor
 	p.expect(tokRParen)
-	return params
+	return p.arena.copyParams(params)
 }
 
 func (p *parser) isParamModifier() bool {
@@ -2297,7 +2339,7 @@ func (p *parser) parseClassDecl(isDeclare, isAbstract bool) *ClassDecl {
 	if p.err != nil {
 		return nil
 	}
-	return &ClassDecl{
+	return p.arena.classDecl(ClassDecl{
 		TSErr:    tsErr,
 		Sp:       Span{Start: start, End: end},
 		Name:     nameTok.text,
@@ -2306,7 +2348,7 @@ func (p *parser) parseClassDecl(isDeclare, isAbstract bool) *ClassDecl {
 		Members:  members,
 		Declare:  isDeclare,
 		Abstract: isAbstract,
-	}
+	})
 }
 
 // parseClassBody parses a class body and returns its members, where it
@@ -2324,11 +2366,12 @@ func (p *parser) parseClassBody(abstract bool) ([]ClassMember, uint32, *CompileE
 	defer func() { p.tsMembers = outerTS }()
 
 	// Open the body's private name scope; closing it resolves its uses.
-	p.privates = append(p.privates, privateScope{declared: map[string]bool{}, accessors: map[string]uint8{}})
+	p.privates = append(p.privates, privateScope{})
 	defer p.closePrivateScope()
 
 	// Parse members until the closing brace.
-	var members []ClassMember
+	var memberBuf [8]ClassMember
+	members := memberBuf[:0]
 	for p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
 		if p.cur.kind == tokSemi {
 			p.next()
@@ -2342,19 +2385,20 @@ func (p *parser) parseClassBody(abstract bool) ([]ClassMember, uint32, *CompileE
 			p.tsMembers = append(p.tsMembers, tsMember{kind: tsOther})
 			continue
 		}
-		m := p.parseClassMember()
+		m, ok := p.parseClassMember()
 		if p.err != nil {
 			return nil, 0, nil
 		}
-		if m != nil {
-			members = append(members, *m)
+		if ok {
+			members = append(members, m)
 		}
 	}
 	closeTok := p.expect(tokRBrace)
+	copied := p.arena.copyClassMembers(members)
 	if !p.typescript {
-		return members, closeTok.end, nil
+		return copied, closeTok.end, nil
 	}
-	return members, closeTok.end, classTSError(p.tsMembers, abstract, p.inAmbient > 0)
+	return copied, closeTok.end, classTSError(p.tsMembers, abstract, p.inAmbient > 0)
 }
 
 // skipIndexSignature skips a TypeScript index signature class member,
@@ -2404,7 +2448,7 @@ func (p *parser) endsMemberName() bool {
 	return false
 }
 
-func (p *parser) parseClassMember() *ClassMember {
+func (p *parser) parseClassMember() (ClassMember, bool) {
 	// Parse modifiers, static block, method, accessor, or field inside a
 	// class body.
 	start := p.cur.start
@@ -2431,7 +2475,7 @@ func (p *parser) parseClassMember() *ClassMember {
 	for {
 		if p.escapedWord("static") && p.peekKind() == tokLBrace {
 			p.failEscapedKeyword()
-			return nil
+			return ClassMember{}, false
 		}
 		if p.isContextual("static") {
 			st := p.save()
@@ -2443,10 +2487,10 @@ func (p *parser) parseClassMember() *ClassMember {
 				body := p.parseBlock()
 				p.staticBlock = outerStatic
 				if p.err != nil {
-					return nil
+					return ClassMember{}, false
 				}
 				p.tsMembers = append(p.tsMembers, tsMember{kind: tsOther})
-				return &ClassMember{Sp: Span{Start: start, End: body.Sp.End}, Kind: ClassStaticBlock, Static: true, StaticBody: body}
+				return ClassMember{Sp: Span{Start: start, End: body.Sp.End}, Kind: ClassStaticBlock, Static: true, StaticBody: body}, true
 			}
 			if !p.endsMemberName() {
 				isStatic = true
@@ -2546,7 +2590,7 @@ func (p *parser) parseClassMember() *ClassMember {
 				}
 				p.consumeSemi()
 				p.tsMembers = append(p.tsMembers, tsMember{kind: tsOther})
-				return nil
+				return ClassMember{}, false
 			}
 			p.restore(st)
 		}
@@ -2559,7 +2603,7 @@ func (p *parser) parseClassMember() *ClassMember {
 		keyExpr, keyName = p.parsePropertyKey()
 	}
 	if p.err != nil {
-		return nil
+		return ClassMember{}, false
 	}
 
 	// Name the member for the TypeScript class checks.
@@ -2588,7 +2632,7 @@ func (p *parser) parseClassMember() *ClassMember {
 		if p.typescript && !accessor {
 			// A method or constructor refuses the property modifiers.
 			if !p.methodModifiers(ctor, declareAt, readonlyAt) {
-				return nil
+				return ClassMember{}, false
 			}
 		}
 		paramsAt := p.cur.start
@@ -2606,16 +2650,18 @@ func (p *parser) parseClassMember() *ClassMember {
 			if p.err == nil {
 				p.checkMethodDef(isAbstract, private, ctor, false, accessor, keyName, keyAt, declareAt)
 			}
-			p.tsMembers = append(p.tsMembers, tm)
-			return nil
+			if p.typescript {
+				p.tsMembers = append(p.tsMembers, tm)
+			}
+			return ClassMember{}, false
 		}
 		if p.inAmbient > 0 {
 			p.fail(ambientImplementation, p.cur.start)
-			return nil
+			return ClassMember{}, false
 		}
 		body := p.parseFuncBody(funcCtx{params: params, isAsync: isAsync, isGen: isGen, unique: true, start: paramsAt, bodyless: true})
 		if p.err != nil {
-			return nil
+			return ClassMember{}, false
 		}
 		p.checkClassMemberName(kind, isStatic, computed, private, keyExpr, keyName, keyAt, isAsync, isGen)
 		if accessor {
@@ -2625,16 +2671,18 @@ func (p *parser) parseClassMember() *ClassMember {
 			p.repeatPrivate(keyName, keyAt)
 		}
 		if p.typescript && !p.checkMethodDef(isAbstract, private, ctor, true, accessor, p.keyText(keyName, keyExpr), keyAt, declareAt) {
-			return nil
+			return ClassMember{}, false
 		}
-		p.tsMembers = append(p.tsMembers, tm)
+		if p.typescript {
+			p.tsMembers = append(p.tsMembers, tm)
+		}
 
 		// The method's text starts after static and the TypeScript modifiers.
 		textAt := start
 		if isStatic || p.typescript {
 			textAt = methodTextStart(p.lex.src, start, keyAt)
 		}
-		return &ClassMember{
+		return ClassMember{
 			Sp:       Span{Start: start, End: body.Sp.End},
 			Kind:     kind,
 			Static:   isStatic,
@@ -2642,7 +2690,7 @@ func (p *parser) parseClassMember() *ClassMember {
 			Private:  private,
 			Key:      keyExpr,
 			KeyName:  keyName,
-			Method: &FuncExpr{
+			Method: p.arena.funcExpr(FuncExpr{
 				Sp:        Span{Start: textAt, End: body.Sp.End},
 				Name:      keyName,
 				Params:    params,
@@ -2651,16 +2699,16 @@ func (p *parser) parseClassMember() *ClassMember {
 				Generator: isGen,
 				Method:    true,
 				ParamsAt:  paramsAt,
-			},
+			}),
 			Declare:  isDeclare,
 			Abstract: isAbstract,
-		}
+		}, true
 	}
 
 	// Class field declaration: refuse the identifier constructor, then
 	// declare a private name.
 	if p.constructorField(isStatic, computed, private, keyExpr, keyName) {
-		return nil
+		return ClassMember{}, false
 	}
 	if private && !p.declarePrivate(keyName, kind) {
 		p.repeatPrivate(keyName, keyAt)
@@ -2681,7 +2729,7 @@ func (p *parser) parseClassMember() *ClassMember {
 	}
 	p.consumeSemi()
 	if p.err != nil {
-		return nil
+		return ClassMember{}, false
 	}
 	p.checkClassMemberName(ClassField, isStatic, computed, private, keyExpr, keyName, keyAt, false, false)
 
@@ -2700,18 +2748,20 @@ func (p *parser) parseClassMember() *ClassMember {
 		p.fail(ambientInitializer, val.Span().Start)
 	}
 	if p.err != nil {
-		return nil
+		return ClassMember{}, false
 	}
 	tm.kind = tsProperty
-	p.tsMembers = append(p.tsMembers, tm)
+	if p.typescript {
+		p.tsMembers = append(p.tsMembers, tm)
+	}
 	if isDeclare || isAbstract {
-		return nil
+		return ClassMember{}, false
 	}
 	end := p.cur.start
 	if val != nil {
 		end = val.Span().End
 	}
-	return &ClassMember{
+	return ClassMember{
 		Sp:           Span{Start: start, End: end},
 		Kind:         ClassField,
 		Static:       isStatic,
@@ -2721,7 +2771,7 @@ func (p *parser) parseClassMember() *ClassMember {
 		KeyName:      keyName,
 		Value:        val,
 		AutoAccessor: autoAccessor,
-	}
+	}, true
 }
 
 // methodModifiers fails on the modifiers a TypeScript method or
@@ -2808,7 +2858,7 @@ func (p *parser) parseIf() *IfStmt {
 		}
 		end = alt.Span().End
 	}
-	return &IfStmt{Sp: Span{Start: start, End: end}, Test: test, Cons: cons, Alt: alt}
+	return p.arena.ifStmt(IfStmt{Sp: Span{Start: start, End: end}, Test: test, Cons: cons, Alt: alt})
 }
 
 func (p *parser) parseWhile() *WhileStmt {
@@ -2931,7 +2981,7 @@ func (p *parser) parseFor() Stmt {
 			if p.err != nil {
 				return nil
 			}
-			return &ForInOfStmt{
+			return p.arena.forInOfStmt(ForInOfStmt{
 				Sp:       Span{Start: start, End: body.Span().End},
 				IsOf:     isOf,
 				IsAwait:  isAwait,
@@ -2939,7 +2989,7 @@ func (p *parser) parseFor() Stmt {
 				LeftExpr: initExpr,
 				Right:    right,
 				Body:     body,
-			}
+			})
 		}
 	}
 
@@ -2977,14 +3027,14 @@ func (p *parser) parseFor() Stmt {
 	if p.err != nil {
 		return nil
 	}
-	return &ForStmt{
+	return p.arena.forStmt(ForStmt{
 		Sp:       Span{Start: start, End: body.Span().End},
 		InitDecl: initDecl,
 		InitExpr: initExpr,
 		Test:     test,
 		Update:   update,
 		Body:     body,
-	}
+	})
 }
 
 func (p *parser) parseReturn() *ReturnStmt {
@@ -3003,7 +3053,7 @@ func (p *parser) parseReturn() *ReturnStmt {
 		}
 	}
 	p.consumeSemi()
-	return &ReturnStmt{Sp: Span{Start: tok.start, End: end}, Arg: arg}
+	return p.arena.returnStmt(ReturnStmt{Sp: Span{Start: tok.start, End: end}, Arg: arg})
 }
 
 // parseWith parses with (object) body, which strict code may not contain:
@@ -3089,7 +3139,8 @@ func (p *parser) parseSwitch() *SwitchStmt {
 
 	// Parse the case clauses until the closing brace.
 	p.inSwitch++
-	var cases []SwitchCase
+	var caseBuf [8]SwitchCase
+	cases := caseBuf[:0]
 	sawDefault := false
 	for p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
 		cStart := p.cur.start
@@ -3110,7 +3161,8 @@ func (p *parser) parseSwitch() *SwitchStmt {
 			p.fail("Expected switch clause", p.cur.start)
 			break
 		}
-		var cons []Stmt
+		var consBuf [4]Stmt
+		cons := consBuf[:0]
 		for p.cur.kind != tokCase && p.cur.kind != tokDefault && p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
 			p.using = usingNested
 			st := p.parseStmt()
@@ -3118,13 +3170,13 @@ func (p *parser) parseSwitch() *SwitchStmt {
 				cons = append(cons, st)
 			}
 		}
-		cases = append(cases, SwitchCase{Sp: Span{Start: cStart, End: p.cur.start}, Test: test, Cons: cons})
+		cases = append(cases, SwitchCase{Sp: Span{Start: cStart, End: p.cur.start}, Test: test, Cons: p.arena.copyStmts(cons)})
 	}
 
 	// Close the switch and build the node.
 	p.inSwitch--
 	closeTok := p.expect(tokRBrace)
-	return &SwitchStmt{Sp: Span{Start: start, End: closeTok.end}, Disc: disc, Cases: cases}
+	return p.arena.switchStmt(SwitchStmt{Sp: Span{Start: start, End: closeTok.end}, Disc: disc, Cases: p.arena.copySwitchCases(cases)})
 }
 
 func (p *parser) parseTry() *TryStmt {
@@ -3149,7 +3201,7 @@ func (p *parser) parseTry() *TryStmt {
 		}
 		body := p.parseBlock()
 		if body != nil {
-			handler = &CatchClause{Sp: Span{Start: cStart, End: body.Sp.End}, Param: param, Body: body}
+			handler = p.arena.catchClause(CatchClause{Sp: Span{Start: cStart, End: body.Sp.End}, Param: param, Body: body})
 		}
 	}
 
@@ -3170,7 +3222,7 @@ func (p *parser) parseTry() *TryStmt {
 	} else if handler != nil {
 		end = handler.Sp.End
 	}
-	return &TryStmt{Sp: Span{Start: start, End: end}, Block: block, Handler: handler, Final: finalBlock}
+	return p.arena.tryStmt(TryStmt{Sp: Span{Start: start, End: end}, Block: block, Handler: handler, Final: finalBlock})
 }
 
 // --- Patterns ---
@@ -3190,14 +3242,15 @@ func (p *parser) parsePattern() Pattern {
 		}
 		tok := p.expectIdentName()
 		p.checkBinding(tok.text, tok.start, p.strict)
-		return &IdentPattern{Sp: Span{Start: tok.start, End: tok.end}, Name: tok.text}
+		return p.arena.identPattern(IdentPattern{Sp: Span{Start: tok.start, End: tok.end}, Name: tok.text})
 	}
 }
 
 func (p *parser) parseArrayPattern() *ArrayPattern {
 	// Parse '[' elements with optional holes, defaults, and rest element ']'.
 	open := p.expect(tokLBracket)
-	var elems []ArrayPatternElem
+	var elemBuf [4]ArrayPatternElem
+	elems := elemBuf[:0]
 	for p.cur.kind != tokRBracket && p.cur.kind != tokEOF && p.err == nil {
 		if p.cur.kind == tokComma {
 			elems = append(elems, ArrayPatternElem{Sp: Span{Start: p.cur.start, End: p.cur.end}})
@@ -3239,13 +3292,14 @@ func (p *parser) parseArrayPattern() *ArrayPattern {
 		break
 	}
 	closeTok := p.expect(tokRBracket)
-	return &ArrayPattern{Sp: Span{Start: open.start, End: closeTok.end}, Elems: elems}
+	return p.arena.arrayPattern(ArrayPattern{Sp: Span{Start: open.start, End: closeTok.end}, Elems: p.arena.copyArrayPatElems(elems)})
 }
 
 func (p *parser) parseObjectPattern() *ObjectPattern {
 	// Parse '{' property bindings, shorthand bindings, defaults, and rest binding '}'.
 	open := p.expect(tokLBrace)
-	var props []ObjectPatternProp
+	var propBuf [6]ObjectPatternProp
+	props := propBuf[:0]
 	for p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
 		pStart := p.cur.start
 		if p.cur.kind == tokSpread {
@@ -3298,7 +3352,7 @@ func (p *parser) parseObjectPattern() *ObjectPattern {
 				return nil
 			}
 			p.checkBinding(keyName, keyExpr.Span().Start, p.strict)
-			val = &IdentPattern{Sp: keyExpr.Span(), Name: keyName}
+			val = p.arena.identPattern(IdentPattern{Sp: keyExpr.Span(), Name: keyName})
 			if p.cur.kind == tokAssign {
 				p.next()
 				def = p.parseAssignExpr(true)
@@ -3319,7 +3373,7 @@ func (p *parser) parseObjectPattern() *ObjectPattern {
 		break
 	}
 	closeTok := p.expect(tokRBrace)
-	return &ObjectPattern{Sp: Span{Start: open.start, End: closeTok.end}, Props: props}
+	return p.arena.objectPattern(ObjectPattern{Sp: Span{Start: open.start, End: closeTok.end}, Props: p.arena.copyObjPatProps(props)})
 }
 
 // --- Expressions ---
@@ -3412,12 +3466,12 @@ func (p *parser) parseAssignExpr(allowIn bool) Expr {
 		if p.err != nil {
 			return nil
 		}
-		return &AssignExpr{
+		return p.arena.assignExpr(AssignExpr{
 			Sp:    Span{Start: left.Span().Start, End: right.Span().End},
 			Op:    op,
 			Left:  left,
 			Right: right,
-		}
+		})
 	}
 	return left
 }
@@ -3492,7 +3546,10 @@ func (p *parser) tryParseArrow(allowIn bool) *ArrowExpr {
 			p.restore(st)
 			return nil
 		}
-		params = []FuncParam{{Sp: Span{Start: tok.start, End: tok.end}, Pattern: &IdentPattern{Sp: Span{Start: tok.start, End: tok.end}, Name: tok.text}}}
+		var one [1]FuncParam
+		sp := Span{Start: tok.start, End: tok.end}
+		one[0] = FuncParam{Sp: sp, Pattern: p.arena.identPattern(IdentPattern{Sp: sp, Name: tok.text})}
+		params = p.arena.copyParams(one[:])
 	} else if p.cur.kind == tokLParen {
 		trial := arrowTrial{at: p.cur.start, strict: p.strict, yield: p.yield, newTarget: p.newTarget, fn: p.inFunc > 0, async: p.inAsync > 0}
 		if _, failed := p.notArrows[trial]; failed {
@@ -3569,13 +3626,13 @@ func (p *parser) tryParseArrow(allowIn bool) *ArrowExpr {
 	if p.err != nil {
 		return nil
 	}
-	return &ArrowExpr{
+	return p.arena.arrowExpr(ArrowExpr{
 		Sp:       Span{Start: start, End: end},
 		Params:   params,
 		BodyStmt: bodyStmt,
 		BodyExpr: bodyExpr,
 		Async:    isAsync,
-	}
+	})
 }
 
 // noteNotArrow records that trial failed, if an enclosing trial may rewind
@@ -3624,7 +3681,7 @@ func (p *parser) parseCondExpr(allowIn bool) Expr {
 	if p.err != nil {
 		return nil
 	}
-	return &CondExpr{Sp: Span{Start: test.Span().Start, End: alt.Span().End}, Test: test, Cons: cons, Alt: alt}
+	return p.arena.condExpr(CondExpr{Sp: Span{Start: test.Span().Start, End: alt.Span().End}, Test: test, Cons: cons, Alt: alt})
 }
 
 func binaryPrec(k tokenKind, allowIn bool) (int, string, bool) {
@@ -3756,9 +3813,9 @@ func (p *parser) parseBinaryExpr(allowIn bool, minPrec int) Expr {
 		}
 		sp := Span{Start: left.Span().Start, End: right.Span().End}
 		if op == "&&" || op == "||" || op == "??" {
-			left = &LogicalExpr{Sp: sp, Op: op, Left: left, Right: right}
+			left = p.arena.logicalExpr(LogicalExpr{Sp: sp, Op: op, Left: left, Right: right})
 		} else {
-			left = &BinaryExpr{Sp: sp, Op: op, Left: left, Right: right}
+			left = p.arena.binaryExpr(BinaryExpr{Sp: sp, Op: op, Left: left, Right: right})
 		}
 	}
 	return left
@@ -3887,7 +3944,7 @@ func (p *parser) parseUnaryExpr() Expr {
 			p.fail("Deleting local variable in strict mode", start)
 			return nil
 		}
-		return &UnaryExpr{Sp: Span{Start: start, End: arg.Span().End}, Op: op, Arg: arg}
+		return p.arena.unaryExpr(UnaryExpr{Sp: Span{Start: start, End: arg.Span().End}, Op: op, Arg: arg})
 	case tokPlusPlus, tokMinusMinus:
 		op := "++"
 		if p.cur.kind == tokMinusMinus {
@@ -3903,7 +3960,7 @@ func (p *parser) parseUnaryExpr() Expr {
 		if p.err != nil {
 			return nil
 		}
-		return &UpdateExpr{Sp: Span{Start: start, End: arg.Span().End}, Op: op, Prefix: true, Arg: arg}
+		return p.arena.updateExpr(UpdateExpr{Sp: Span{Start: start, End: arg.Span().End}, Op: op, Prefix: true, Arg: arg})
 	}
 
 	return p.parseUpdateExpr()
@@ -3981,7 +4038,7 @@ func (p *parser) parseUpdateExpr() Expr {
 			return nil
 		}
 		tok := p.next()
-		return &UpdateExpr{Sp: Span{Start: expr.Span().Start, End: tok.end}, Op: op, Prefix: false, Arg: expr}
+		return p.arena.updateExpr(UpdateExpr{Sp: Span{Start: expr.Span().Start, End: tok.end}, Op: op, Prefix: false, Arg: expr})
 	}
 	return expr
 }
@@ -4035,8 +4092,8 @@ func (p *parser) parseLeftHandSideExpr() Expr {
 				continue
 			}
 			prop := p.expectPropName()
-			expr = &MemberExpr{Sp: Span{Start: expr.Span().Start, End: prop.end},
-				Object: expr, Property: &IdentExpr{Sp: Span{Start: prop.start, End: prop.end}, Name: prop.text}}
+			expr = p.arena.memberExpr(MemberExpr{Sp: Span{Start: expr.Span().Start, End: prop.end},
+				Object: expr, Property: p.arena.identExpr(IdentExpr{Sp: Span{Start: prop.start, End: prop.end}, Name: prop.text})})
 		case tokOptChain:
 			hasOpt = true
 			opt := p.next()
@@ -4044,10 +4101,10 @@ func (p *parser) parseLeftHandSideExpr() Expr {
 				p.next()
 				idx := p.parseExpr(true)
 				closeTok := p.expect(tokRBracket)
-				expr = &MemberExpr{Sp: Span{Start: expr.Span().Start, End: closeTok.end}, Object: expr, Property: idx, Computed: true, Optional: true}
+				expr = p.arena.memberExpr(MemberExpr{Sp: Span{Start: expr.Span().Start, End: closeTok.end}, Object: expr, Property: idx, Computed: true, Optional: true})
 			} else if p.cur.kind == tokLParen {
 				args, end := p.parseCallArgs()
-				expr = &CallExpr{Sp: Span{Start: expr.Span().Start, End: end}, Callee: expr, Args: args, Optional: true}
+				expr = p.arena.callExpr(CallExpr{Sp: Span{Start: expr.Span().Start, End: end}, Callee: expr, Args: args, Optional: true})
 			} else if p.cur.kind == tokPrivateIdent {
 				expr = p.privateMember(expr, true)
 			} else if p.cur.kind == tokNoSubTemplate || p.cur.kind == tokTemplateHead {
@@ -4059,27 +4116,27 @@ func (p *parser) parseLeftHandSideExpr() Expr {
 				return nil
 			} else {
 				prop := p.expectPropName()
-				expr = &MemberExpr{Sp: Span{Start: expr.Span().Start, End: prop.end},
-					Object: expr, Property: &IdentExpr{Sp: Span{Start: prop.start, End: prop.end}, Name: prop.text}, Optional: true}
+				expr = p.arena.memberExpr(MemberExpr{Sp: Span{Start: expr.Span().Start, End: prop.end},
+					Object: expr, Property: p.arena.identExpr(IdentExpr{Sp: Span{Start: prop.start, End: prop.end}, Name: prop.text}), Optional: true})
 			}
 		case tokLBracket:
 			p.next()
 			idx := p.parseExpr(true)
 			closeTok := p.expect(tokRBracket)
-			expr = &MemberExpr{Sp: Span{Start: expr.Span().Start, End: closeTok.end}, Object: expr, Property: idx, Computed: true}
+			expr = p.arena.memberExpr(MemberExpr{Sp: Span{Start: expr.Span().Start, End: closeTok.end}, Object: expr, Property: idx, Computed: true})
 		case tokLParen:
 			args, end := p.parseCallArgs()
-			expr = &CallExpr{Sp: Span{Start: expr.Span().Start, End: end}, Callee: expr, Args: args}
+			expr = p.arena.callExpr(CallExpr{Sp: Span{Start: expr.Span().Start, End: end}, Callee: expr, Args: args})
 		case tokNoSubTemplate, tokTemplateHead:
 			if hasOpt {
 				p.fail("Optional chaining cannot appear in the tag of tagged template expressions", p.cur.start)
 				return nil
 			}
-			tpl := p.parseTemplateLiteral()
+			tpl := p.parseTemplateLiteral(true)
 			if p.err != nil {
 				return nil
 			}
-			expr = &TaggedTemplateExpr{Sp: Span{Start: expr.Span().Start, End: tpl.Sp.End}, Tag: expr, Quasi: tpl}
+			expr = p.arena.taggedTemplateExpr(TaggedTemplateExpr{Sp: Span{Start: expr.Span().Start, End: tpl.Sp.End}, Tag: expr, Quasi: tpl})
 		case tokBang:
 			if p.typescript && !p.cur.lineBefore {
 				p.next()
@@ -4105,7 +4162,7 @@ done:
 		return nil
 	}
 	if hasOpt {
-		return &ChainExpr{Sp: expr.Span(), Expr: expr}
+		return p.arena.chainExpr(ChainExpr{Sp: expr.Span(), Expr: expr})
 	}
 	return expr
 }
@@ -4175,13 +4232,13 @@ func (p *parser) parseNewExpr() Expr {
 				continue
 			}
 			prop := p.expectPropName()
-			callee = &MemberExpr{Sp: Span{Start: callee.Span().Start, End: prop.end},
-				Object: callee, Property: &IdentExpr{Sp: Span{Start: prop.start, End: prop.end}, Name: prop.text}}
+			callee = p.arena.memberExpr(MemberExpr{Sp: Span{Start: callee.Span().Start, End: prop.end},
+				Object: callee, Property: p.arena.identExpr(IdentExpr{Sp: Span{Start: prop.start, End: prop.end}, Name: prop.text})})
 		} else if p.cur.kind == tokLBracket {
 			p.next()
 			idx := p.parseExpr(true)
 			closeTok := p.expect(tokRBracket)
-			callee = &MemberExpr{Sp: Span{Start: callee.Span().Start, End: closeTok.end}, Object: callee, Property: idx, Computed: true}
+			callee = p.arena.memberExpr(MemberExpr{Sp: Span{Start: callee.Span().Start, End: closeTok.end}, Object: callee, Property: idx, Computed: true})
 		} else if p.typescript && p.cur.kind == tokLT {
 			st := p.save()
 			if !p.skipTypeArgsOrParams() {
@@ -4214,13 +4271,14 @@ func (p *parser) parseNewExpr() Expr {
 		p.fail("'new super()' is not allowed", callee.Span().Start)
 		return nil
 	}
-	return &NewExpr{Sp: Span{Start: tok.start, End: end}, Callee: callee, Args: args}
+	return p.arena.newExpr(NewExpr{Sp: Span{Start: tok.start, End: end}, Callee: callee, Args: args})
 }
 
 func (p *parser) parseCallArgs() ([]Expr, uint32) {
 	// Parse '(' [arg (',' arg)*] ')' supporting spread arguments.
 	p.expect(tokLParen)
-	var args []Expr
+	var argBuf [8]Expr
+	args := argBuf[:0]
 	for p.cur.kind != tokRParen && p.cur.kind != tokEOF && p.err == nil {
 		if p.cur.kind == tokSpread {
 			sStart := p.cur.start
@@ -4229,7 +4287,7 @@ func (p *parser) parseCallArgs() ([]Expr, uint32) {
 			if p.err != nil {
 				return nil, 0
 			}
-			args = append(args, &SpreadExpr{Sp: Span{Start: sStart, End: arg.Span().End}, Arg: arg})
+			args = append(args, p.arena.spreadExpr(SpreadExpr{Sp: Span{Start: sStart, End: arg.Span().End}, Arg: arg}))
 		} else {
 			arg := p.parseAssignExpr(true)
 			if p.err != nil {
@@ -4244,7 +4302,7 @@ func (p *parser) parseCallArgs() ([]Expr, uint32) {
 		break
 	}
 	closeTok := p.expect(tokRParen)
-	return args, closeTok.end
+	return p.arena.copyExprs(args), closeTok.end
 }
 
 // takeUndetermined takes an undetermined # out of lexer order when it stands
@@ -4301,10 +4359,10 @@ func (p *parser) parsePrimaryExpr() Expr {
 		}
 		tok := p.next()
 		p.checkIdentRef(tok.text, tok.start)
-		return &IdentExpr{Sp: Span{Start: tok.start, End: tok.end}, Name: tok.text}
+		return p.arena.identExpr(IdentExpr{Sp: Span{Start: tok.start, End: tok.end}, Name: tok.text})
 	case tokThis:
 		tok := p.next()
-		return &ThisExpr{Sp: Span{Start: tok.start, End: tok.end}}
+		return p.arena.thisExpr(ThisExpr{Sp: Span{Start: tok.start, End: tok.end}})
 	case tokSuper:
 		// super stands only before a property access or arguments; the
 		// reference's parser refuses it at once, before any later error.
@@ -4313,33 +4371,28 @@ func (p *parser) parsePrimaryExpr() Expr {
 			p.fail("'super' can only be used with function calls or in property accesses", tok.start)
 			return nil
 		}
-		return &SuperExpr{Sp: Span{Start: tok.start, End: tok.end}}
+		return p.arena.superExpr(SuperExpr{Sp: Span{Start: tok.start, End: tok.end}})
 	case tokNull:
 		tok := p.next()
-		return &NullLit{Sp: Span{Start: tok.start, End: tok.end}}
+		return p.arena.nullLit(NullLit{Sp: Span{Start: tok.start, End: tok.end}})
 	case tokTrue:
 		tok := p.next()
-		return &BoolLit{Sp: Span{Start: tok.start, End: tok.end}, Val: true}
+		return p.arena.boolLit(BoolLit{Sp: Span{Start: tok.start, End: tok.end}, Val: true})
 	case tokFalse:
 		tok := p.next()
-		return &BoolLit{Sp: Span{Start: tok.start, End: tok.end}, Val: false}
+		return p.arena.boolLit(BoolLit{Sp: Span{Start: tok.start, End: tok.end}, Val: false})
 	case tokNumber:
 		tok := p.next()
-		return &NumLit{Sp: Span{Start: tok.start, End: tok.end}, Val: tok.num, Raw: tok.raw}
+		return p.arena.numLit(NumLit{Sp: Span{Start: tok.start, End: tok.end}, Val: tok.num, Raw: tok.raw})
 	case tokBigInt:
 		tok := p.next()
 		return &BigIntLit{Sp: Span{Start: tok.start, End: tok.end}, Val: tok.bigInt, Raw: tok.raw}
 	case tokString:
 		tok := p.next()
-		return &StrLit{Sp: Span{Start: tok.start, End: tok.end}, Val: tok.text}
+		return p.arena.strLit(StrLit{Sp: Span{Start: tok.start, End: tok.end}, Val: tok.text})
 	case tokNoSubTemplate, tokTemplateHead:
 		// Only a tagged template may have an invalid escape.
-		tpl := p.parseTemplateLiteral()
-		if tpl != nil && slices.Contains(tpl.QuasisValid, false) {
-			p.fail("Bad escape sequence in untagged template literal", tpl.badEsc)
-			return nil
-		}
-		return tpl
+		return p.parseTemplateLiteral(false)
 	case tokSlash, tokDivAssign:
 		return p.parseRegExpLiteral()
 	case tokLParen:
@@ -4351,7 +4404,7 @@ func (p *parser) parsePrimaryExpr() Expr {
 		}
 		inner := p.parseParenInner()
 		closeTok := p.expect(tokRParen)
-		return &ParenExpr{Sp: Span{Start: open.start, End: closeTok.end}, Expr: inner}
+		return p.arena.parenExpr(ParenExpr{Sp: Span{Start: open.start, End: closeTok.end}, Expr: inner})
 	case tokLBracket:
 		return p.parseArrayLiteral()
 	case tokLBrace:
@@ -4494,30 +4547,54 @@ func acornRegexReason(msg string) string {
 	return msg
 }
 
-func (p *parser) parseTemplateLiteral() *TemplateExpr {
-	// Parse template literal quasis and interpolated expressions.
+func (p *parser) parseTemplateLiteral(tagged bool) *TemplateExpr {
+	// Parse a no-substitution template literal directly into the arena when untagged.
 	start := p.cur.start
 	if p.cur.kind == tokNoSubTemplate {
 		tok := p.next()
-		return &TemplateExpr{
-			Sp:          Span{Start: start, End: tok.end},
-			Quasis:      []string{tok.text},
-			QuasisValid: []bool{tok.validCook},
-			RawQuasis:   []string{tok.raw},
-			badEsc:      tok.badEsc,
+		if !tagged {
+			if !tok.validCook {
+				p.fail("Bad escape sequence in untagged template literal", tok.badEsc)
+				return nil
+			}
+			var qBuf [1]string
+			qBuf[0] = tok.text
+			return p.arena.templateExpr(TemplateExpr{
+				Sp:     Span{Start: start, End: tok.end},
+				Quasis: p.arena.copyStrings(qBuf[:]),
+			})
 		}
+		qr := []string{tok.text, tok.raw}
+		return p.arena.templateExpr(TemplateExpr{
+			Sp:          Span{Start: start, End: tok.end},
+			Quasis:      qr[:1:1],
+			QuasisValid: []bool{tok.validCook},
+			RawQuasis:   qr[1:2:2],
+			badEsc:      tok.badEsc,
+		})
 	}
 
 	// A substitution begins after the head.
 	head := p.next()
 	p.takeUndetermined()
 
-	// Collect the string parts and substituted expressions.
-	quasis := []string{head.text}
-	valid := []bool{head.validCook}
-	raws := []string{head.raw}
-	badEsc := head.badEsc
-	var exprs []Expr
+	// Collect cooked quasis and expressions into stack-backed buffers.
+	var qBuf [8]string
+	var eBuf [8]Expr
+	quasis := append(qBuf[:0], head.text)
+	exprs := eBuf[:0]
+
+	// Track per-quasi validity and raw text for tagged templates and escape checks.
+	var vBuf [8]bool
+	var rBuf [8]string
+	valid, raws := vBuf[:0], rBuf[:0]
+	if tagged {
+		valid = append(valid, head.validCook)
+		raws = append(raws, head.raw)
+	}
+	badEsc, hasBadEsc := head.badEsc, !head.validCook
+
+	// Parse each interpolated expression followed by its continuation quasi.
 	for p.err == nil {
 		expr := p.parseExpr(true)
 		if p.err != nil {
@@ -4537,21 +4614,43 @@ func (p *parser) parseTemplateLiteral() *TemplateExpr {
 			return nil
 		}
 		quasis = append(quasis, cont.text)
-		valid = append(valid, cont.validCook)
-		raws = append(raws, cont.raw)
-		if badEsc == 0 {
-			badEsc = cont.badEsc
+		if tagged {
+			valid = append(valid, cont.validCook)
+			raws = append(raws, cont.raw)
+		}
+		if !cont.validCook {
+			if !hasBadEsc {
+				badEsc = cont.badEsc
+			}
+			hasBadEsc = true
 		}
 		p.next()
 		if cont.kind == tokTemplateTail {
-			return &TemplateExpr{
-				Sp:          Span{Start: start, End: cont.end},
-				Quasis:      quasis,
-				QuasisValid: valid,
-				RawQuasis:   raws,
-				Exprs:       exprs,
-				badEsc:      badEsc,
+			if !tagged {
+				if hasBadEsc {
+					p.fail("Bad escape sequence in untagged template literal", badEsc)
+					return nil
+				}
+				return p.arena.templateExpr(TemplateExpr{
+					Sp:     Span{Start: start, End: cont.end},
+					Quasis: p.arena.copyStrings(quasis),
+					Exprs:  p.arena.copyExprs(exprs),
+				})
 			}
+			n := len(quasis)
+			qr := make([]string, 2*n)
+			copy(qr[:n], quasis)
+			copy(qr[n:], raws)
+			vOut := make([]bool, n)
+			copy(vOut, valid)
+			return p.arena.templateExpr(TemplateExpr{
+				Sp:          Span{Start: start, End: cont.end},
+				Quasis:      qr[:n:n],
+				QuasisValid: vOut,
+				RawQuasis:   qr[n : 2*n : 2*n],
+				Exprs:       p.arena.copyExprs(exprs),
+				badEsc:      badEsc,
+			})
 		}
 	}
 	return nil
@@ -4560,11 +4659,11 @@ func (p *parser) parseTemplateLiteral() *TemplateExpr {
 func (p *parser) parseArrayLiteral() *ArrayExpr {
 	// Parse '[' elements with holes and spread elements ']'.
 	open := p.expect(tokLBracket)
-	var elems []Expr
+	base := len(p.exprScratch)
 	var spreadComma *SpreadComma
 	for p.cur.kind != tokRBracket && p.cur.kind != tokEOF && p.err == nil {
 		if p.cur.kind == tokComma {
-			elems = append(elems, nil)
+			p.exprScratch = append(p.exprScratch, nil)
 			p.next()
 			continue
 		}
@@ -4573,18 +4672,20 @@ func (p *parser) parseArrayLiteral() *ArrayExpr {
 			p.next()
 			arg := p.parseAssignExpr(true)
 			if p.err != nil {
+				p.exprScratch = p.exprScratch[:base]
 				return nil
 			}
-			elems = append(elems, &SpreadExpr{Sp: Span{Start: sStart, End: arg.Span().End}, Arg: arg})
+			p.exprScratch = append(p.exprScratch, p.arena.spreadExpr(SpreadExpr{Sp: Span{Start: sStart, End: arg.Span().End}, Arg: arg}))
 			if spreadComma == nil && p.cur.kind == tokComma {
 				spreadComma = p.spreadComma(sStart, ']')
 			}
 		} else {
 			el := p.parseAssignExpr(true)
 			if p.err != nil {
+				p.exprScratch = p.exprScratch[:base]
 				return nil
 			}
-			elems = append(elems, el)
+			p.exprScratch = append(p.exprScratch, el)
 		}
 		if p.cur.kind == tokComma {
 			p.next()
@@ -4593,7 +4694,9 @@ func (p *parser) parseArrayLiteral() *ArrayExpr {
 		break
 	}
 	closeTok := p.expect(tokRBracket)
-	return &ArrayExpr{Sp: Span{Start: open.start, End: closeTok.end}, Elems: elems, SpreadComma: spreadComma}
+	elems := p.arena.copyExprs(p.exprScratch[base:])
+	p.exprScratch = p.exprScratch[:base]
+	return p.arena.arrayExpr(ArrayExpr{Sp: Span{Start: open.start, End: closeTok.end}, Elems: elems, SpreadComma: spreadComma})
 }
 
 // spreadComma places the comma at the current token after the spread at
@@ -4601,13 +4704,14 @@ func (p *parser) parseArrayLiteral() *ArrayExpr {
 func (p *parser) spreadComma(spread uint32, closer byte) *SpreadComma {
 	next := nextTokenStart(p.lex.src, p.cur.end)
 	trailing := int(next) < len(p.lex.src) && p.lex.src[next] == closer
-	return &SpreadComma{Spread: spread, Comma: p.cur.start, Trailing: trailing}
+	return p.arena.spreadComma(SpreadComma{Spread: spread, Comma: p.cur.start, Trailing: trailing})
 }
 
 func (p *parser) parseObjectLiteral() *ObjectExpr {
 	// Parse '{' properties, shorthand, methods, accessors, and spread '}'.
 	open := p.expect(tokLBrace)
-	var props []ObjProp
+	var propBuf [8]ObjProp
+	props := propBuf[:0]
 	var spreadComma *SpreadComma
 	for p.cur.kind != tokRBrace && p.cur.kind != tokEOF && p.err == nil {
 		pStart := p.cur.start
@@ -4686,8 +4790,8 @@ func (p *parser) parseObjectLiteral() *ObjectExpr {
 			if propKind == ObjPropGet || propKind == ObjPropSet {
 				p.checkAccessor(propKind == ObjPropGet, params, paramsAt)
 			}
-			fn := &FuncExpr{Sp: Span{Start: pStart, End: body.Sp.End}, Name: keyName, Params: params, Body: body,
-				Async: isAsync, Generator: isGen, Method: true, ParamsAt: paramsAt}
+			fn := p.arena.funcExpr(FuncExpr{Sp: Span{Start: pStart, End: body.Sp.End}, Name: keyName, Params: params, Body: body,
+				Async: isAsync, Generator: isGen, Method: true, ParamsAt: paramsAt})
 			props = append(props, ObjProp{Sp: Span{Start: pStart, End: body.Sp.End}, Kind: propKind, Computed: computed, Key: keyExpr, KeyName: keyName, Value: fn})
 		} else if p.cur.kind == tokColon {
 			p.next()
@@ -4708,14 +4812,14 @@ func (p *parser) parseObjectLiteral() *ObjectExpr {
 				return nil
 			}
 			p.checkIdentRef(keyName, ks.Start)
-			var val Expr = &IdentExpr{Sp: ks, Name: keyName}
+			var val Expr = p.arena.identExpr(IdentExpr{Sp: ks, Name: keyName})
 			if p.cur.kind == tokAssign {
 				p.next()
 				def := p.parseAssignExpr(true)
 				if p.err != nil {
 					return nil
 				}
-				val = &AssignExpr{Sp: Span{Start: pStart, End: def.Span().End}, Op: "=", Left: val, Right: def}
+				val = p.arena.assignExpr(AssignExpr{Sp: Span{Start: pStart, End: def.Span().End}, Op: "=", Left: val, Right: def})
 			}
 			props = append(props, ObjProp{Sp: Span{Start: pStart, End: val.Span().End}, Kind: ObjPropInit, Shorthand: true, Key: keyExpr, KeyName: keyName, Value: val})
 		}
@@ -4726,7 +4830,7 @@ func (p *parser) parseObjectLiteral() *ObjectExpr {
 		break
 	}
 	closeTok := p.expect(tokRBrace)
-	return &ObjectExpr{Sp: Span{Start: open.start, End: closeTok.end}, Props: props, SpreadComma: spreadComma}
+	return p.arena.objectExpr(ObjectExpr{Sp: Span{Start: open.start, End: closeTok.end}, Props: p.arena.copyObjProps(props), SpreadComma: spreadComma})
 }
 
 func (p *parser) parseFuncExpr(isAsync bool) *FuncExpr {
@@ -4811,10 +4915,10 @@ func (p *parser) parsePropertyKey() (Expr, string) {
 	switch tok.kind {
 	case tokString:
 		p.next()
-		return &StrLit{Sp: Span{Start: tok.start, End: tok.end}, Val: tok.text}, tok.text
+		return p.arena.strLit(StrLit{Sp: Span{Start: tok.start, End: tok.end}, Val: tok.text}), tok.text
 	case tokNumber:
 		p.next()
-		return &NumLit{Sp: Span{Start: tok.start, End: tok.end}, Val: tok.num, Raw: tok.raw}, NumToString(tok.num)
+		return p.arena.numLit(NumLit{Sp: Span{Start: tok.start, End: tok.end}, Val: tok.num, Raw: tok.raw}), NumToString(tok.num)
 	case tokBigInt:
 		p.next()
 		return &BigIntLit{Sp: Span{Start: tok.start, End: tok.end}, Val: tok.bigInt, Raw: tok.raw}, tok.bigInt.String()
@@ -4823,10 +4927,10 @@ func (p *parser) parsePropertyKey() (Expr, string) {
 		// private name is an object literal's or pattern's key.
 		p.fail("Private identifier '"+tok.text+"' is not allowed in property names", tok.start)
 		p.next()
-		return &IdentExpr{Sp: Span{Start: tok.start, End: tok.end}, Name: tok.text}, tok.text
+		return p.arena.identExpr(IdentExpr{Sp: Span{Start: tok.start, End: tok.end}, Name: tok.text}), tok.text
 	default:
 		prop := p.expectPropName()
-		return &IdentExpr{Sp: Span{Start: prop.start, End: prop.end}, Name: prop.text}, prop.text
+		return p.arena.identExpr(IdentExpr{Sp: Span{Start: prop.start, End: prop.end}, Name: prop.text}), prop.text
 	}
 }
 
@@ -4915,8 +5019,10 @@ func (p *parser) declarePrivate(name string, kind ClassMemberKind) bool {
 	if had&bit != 0 || (had != 0 && bit == privFull) {
 		return false
 	}
+	if top.accessors == nil {
+		top.accessors = make(map[string]uint8)
+	}
 	top.accessors[name] = had | bit
-	top.declared[name] = true
 	return true
 }
 
@@ -4963,7 +5069,7 @@ func (p *parser) closePrivateScope() {
 	top := p.privates[len(p.privates)-1]
 	p.privates = p.privates[:len(p.privates)-1]
 	for _, u := range top.used {
-		if top.declared[u.name] {
+		if top.accessors[u.name] != 0 {
 			continue
 		}
 		if len(p.privates) == 0 {

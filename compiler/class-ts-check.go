@@ -137,7 +137,7 @@ func staticKeyName(e Expr) (string, bool) {
 	case *RegExpLit:
 		return "/" + k.Pattern + "/" + k.Flags, true
 	case *TemplateExpr:
-		if len(k.Exprs) == 0 && k.QuasisValid[0] {
+		if len(k.Exprs) == 0 && (len(k.QuasisValid) == 0 || k.QuasisValid[0]) {
 			return k.Quasis[0], true
 		}
 	}

@@ -27,7 +27,7 @@ func (c *bytecodeCompiler) patternTargets(targets []Pattern) bool {
 		if !ok {
 			return false
 		}
-		sid, ok := c.sem.nodeSym[id]
+		sid, ok := nodeSymID(id)
 		if !ok || seen[sid] {
 			return false
 		}
@@ -139,7 +139,10 @@ func (c *bytecodeCompiler) assignLiteral(e *AssignExpr) (bool, *CompileError) {
 		}
 		switch t := unwrapParens(el).(type) {
 		case *IdentExpr:
-			sid, ok := c.sem.identSym[t]
+			if t.sym == 0 {
+				return false, nil
+			}
+			sid, ok := symID(t.sym-1), true
 			if !ok || seen[sid] {
 				return false, nil
 			}
@@ -179,7 +182,7 @@ func (c *bytecodeCompiler) assignLiteral(e *AssignExpr) (bool, *CompileError) {
 			continue
 		}
 		id := unwrapParens(el).(*IdentExpr)
-		sid := c.sem.identSym[id]
+		sid := symID(id.sym - 1)
 		stores[i] = func() *CompileError {
 			c.pos = id.Sp.Start
 			c.emitSetSym(sid, false)
@@ -241,7 +244,7 @@ func (c *bytecodeCompiler) storeTemp(target Expr, slot uint32) *CompileError {
 	case *IdentExpr:
 		c.pos = t.Sp.Start
 		c.emit(Op{Code: OpGetLocal, A: slot})
-		c.emitSetSym(c.sem.identSym[t], false)
+		c.emitSetSym(symID(t.sym-1), false)
 		return nil
 	case *MemberExpr:
 		c.pos = t.Sp.Start
@@ -560,7 +563,8 @@ func patternEvaluates(pat Pattern) bool {
 func (c *bytecodeCompiler) forPatternNames(pat Pattern, fn func(symID)) {
 	switch p := pat.(type) {
 	case *IdentPattern:
-		if sid, ok := c.sem.nodeSym[p]; ok {
+		if p.sym != 0 {
+			sid := symID(p.sym - 1)
 			fn(sid)
 		}
 	case *ArrayPattern:

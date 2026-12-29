@@ -13,6 +13,9 @@ type ClassExpr struct {
 	// TSErr is the first error oxc's semantic pass reports for the class
 	// in TypeScript (classTSError), which the analyzer reports in turn.
 	TSErr *CompileError
+
+	// sym is one plus the declared symbol ID, or zero when unset.
+	sym uint32
 }
 
 // Span returns the source span of the node.

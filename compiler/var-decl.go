@@ -13,6 +13,9 @@ type VarDecl struct {
 	// Using marks a using or await using declaration. psychoscript parses
 	// these but disposes nothing, so one binds as a const.
 	Using bool
+
+	// hoisted reports that hoistLexical declared this statement at block entry.
+	hoisted bool
 }
 
 // Span returns the source span of the node.

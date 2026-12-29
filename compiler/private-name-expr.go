@@ -13,6 +13,9 @@ type PrivateNameExpr struct {
 	// Use is where the private member expression the name keys starts, or
 	// the name's own start for #x in o: where the compile error points.
 	Use uint32
+
+	// sym is one plus the resolved private symbol ID, or zero.
+	sym uint32
 }
 
 // Span returns the source span of the node.

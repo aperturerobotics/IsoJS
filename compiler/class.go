@@ -30,8 +30,8 @@ const (
 func (c *bytecodeCompiler) compileClassDecl(cl *ClassDecl) *CompileError {
 	// Start the name in its dead zone, unless its block did, and bind it once
 	// the class is built.
-	sid, ok := c.sem.nodeSym[cl]
-	if ok && !c.sem.hoisted[cl] {
+	sid, ok := nodeSymID(cl)
+	if ok && !cl.hoisted {
 		c.initLexicalSlot(sid)
 	}
 	bind := func() {
@@ -52,7 +52,7 @@ func (c *bytecodeCompiler) compileClassDecl(cl *ClassDecl) *CompileError {
 func (c *bytecodeCompiler) compileClassExpr(e *ClassExpr, name string) *CompileError {
 	// Start the inner name in its dead zone and bind it once the class is
 	// built.
-	sid, ok := c.sem.nodeSym[e]
+	sid, ok := nodeSymID(e)
 	if ok {
 		c.initLexicalSlot(sid)
 	}
@@ -107,7 +107,7 @@ func (c *bytecodeCompiler) compileClass(name string, super Expr, members []Class
 			instance = append(instance, m)
 		}
 		if m.Kind == ClassField && m.Computed && !classErased(m) {
-			c.initLexicalSlot(c.sem.nodeSym[m])
+			c.initLexicalSlot(symID(m.sym - 1))
 		}
 	}
 
@@ -198,7 +198,7 @@ func (c *bytecodeCompiler) compileClassElement(m *ClassMember) *CompileError {
 	}
 	if m.Kind == ClassField {
 		if m.Computed {
-			c.emitSetSym(c.sem.nodeSym[m], true)
+			c.emitSetSym(symID(m.sym-1), true)
 		}
 		return nil
 	}
@@ -229,7 +229,7 @@ func (c *bytecodeCompiler) compileClassElement(m *ClassMember) *CompileError {
 	}
 	c.emit(Op{Code: OpClosure, A: fnIdx})
 	if m.Private {
-		c.emit(c.privateOp(PrivateMethod, c.sem.nodeSym[m], uint32(flags)))
+		c.emit(c.privateOp(PrivateMethod, symID(m.sym-1), uint32(flags)))
 		return nil
 	}
 	c.emit(Op{Code: OpDefineMethod, A: key, Flags: flags})
@@ -243,10 +243,7 @@ func (c *bytecodeCompiler) compileClassElement(m *ClassMember) *CompileError {
 // CreateDataPropertyOrThrow does.
 func (c *bytecodeCompiler) compileFieldsFn(members []*ClassMember, name string, sp Span) (uint32, *CompileError) {
 	// Open the initializer's function state.
-	f := &fnState{
-		fnScope: c.sem.fnScopeOf[members[0]],
-		stores:  make(map[symID]symStore),
-	}
+	f := c.acquireFn(int(members[0].scopeID - 1))
 	c.fns = append(c.fns, f)
 
 	// Add the private methods, then define each field: [this, key, value].
@@ -268,7 +265,7 @@ func (c *bytecodeCompiler) compileFieldsFn(members []*ClassMember, name string, 
 		if !m.Private {
 			c.emit(Op{Code: OpThis})
 			if m.Computed {
-				c.emitGetSym(c.sem.nodeSym[m])
+				c.emitGetSym(symID(m.sym - 1))
 			} else {
 				c.emit(Op{Code: OpConst, A: c.addStrConst(m.KeyName)})
 			}
@@ -286,7 +283,7 @@ func (c *bytecodeCompiler) compileFieldsFn(members []*ClassMember, name string, 
 			c.emit(Op{Code: OpUndef})
 		}
 		if m.Private {
-			c.emit(c.privateOp(PrivateAdd, c.sem.nodeSym[m], PrivateThis))
+			c.emit(c.privateOp(PrivateAdd, symID(m.sym-1), PrivateThis))
 			continue
 		}
 		c.emit(Op{Code: OpDefineClassField})
@@ -297,7 +294,9 @@ func (c *bytecodeCompiler) compileFieldsFn(members []*ClassMember, name string, 
 	c.emit(Op{Code: OpUndef})
 	c.emit(Op{Code: OpReturn})
 	c.fns = c.fns[:len(c.fns)-1]
-	return c.finishProto(f, protoShape{name: name, text: [2]uint32{sp.Start, sp.End}}), nil
+	idx := c.finishProto(f, protoShape{name: name, text: [2]uint32{sp.Start, sp.End}})
+	c.releaseFn(f)
+	return idx, nil
 }
 
 // compileSuperCall emits super(...args) in a derived constructor: the

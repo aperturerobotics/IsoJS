@@ -48,7 +48,7 @@ func (c *bytecodeCompiler) privateOp(flags uint8, sid symID, bits uint32) Op {
 // emitPrivate emits operation flags on private member m, whose name a caller
 // has found bound.
 func (c *bytecodeCompiler) emitPrivate(flags uint8, m *MemberExpr, bits uint32) {
-	sid := c.sem.nodeSym[m.Property.(*PrivateNameExpr)]
+	sid := symID(m.Property.(*PrivateNameExpr).sym - 1)
 	c.emitMember(c.privateOp(flags, sid, bits), m.Object, m.Property)
 }
 
@@ -81,11 +81,10 @@ func (c *bytecodeCompiler) privateOnThis(m *MemberExpr) bool {
 // privateSym returns the binding of private name e, or the error of a name no
 // enclosing class declares.
 func (c *bytecodeCompiler) privateSym(e *PrivateNameExpr) (symID, *CompileError) {
-	sid, ok := c.sem.nodeSym[e]
-	if !ok {
+	if e.sym == 0 {
 		return 0, unsupportedAt("Private fields", e.Use)
 	}
-	return sid, nil
+	return symID(e.sym - 1), nil
 }
 
 // classInitialized reports whether an initializer function handles m: a
@@ -99,7 +98,9 @@ func classInitialized(m *ClassMember) bool {
 // declare, in a scope inside scopeID that it returns, and records it in
 // nodeSym under each member. Without one it returns scopeID.
 func (a *analyzer) declarePrivateNames(members []ClassMember, scopeID int) int {
-	inner, static := -1, make(map[string]bool)
+	// Lazily open an inner scope when the class defines any private member.
+	inner := -1
+	var static map[string]bool
 	for i := range members {
 		m := &members[i]
 		if !a.standard || !m.Private || classErased(m) {
@@ -107,18 +108,21 @@ func (a *analyzer) declarePrivateNames(members []ClassMember, scopeID int) int {
 		}
 		if inner < 0 {
 			inner = a.pushScope(scopeID, false)
+			static = make(map[string]bool)
 		}
 
 		// A getter and a setter share their name, and must both be static or
 		// neither.
-		names := a.info.scopes[inner].bindings
-		if _, ok := names[m.KeyName]; !ok {
-			names[m.KeyName] = a.declareHidden(inner, m.KeyName, VarKindLet, false, true, false)
+		sc := &a.info.scopes[inner]
+		sid, ok := sc.lookupBinding(m.KeyName)
+		if !ok {
+			sid = a.declareHidden(inner, m.KeyName, VarKindLet, false, true, false)
+			sc.setBinding(m.KeyName, sid, &a.bindingSlab)
 			static[m.KeyName] = m.Static
 		} else if static[m.KeyName] != m.Static {
 			a.classErr(parseErrorAt("Identifier '"+m.KeyName+"' has already been declared", m.Sp.Start))
 		}
-		a.info.nodeSym[m] = names[m.KeyName]
+		m.sym = uint32(sid) + 1
 	}
 	if inner < 0 {
 		return scopeID
@@ -138,13 +142,17 @@ func (c *bytecodeCompiler) initPrivateNames(members []ClassMember) {
 
 // eachPrivateName calls f once for each private name members declare.
 func (c *bytecodeCompiler) eachPrivateName(members []ClassMember, f func(*ClassMember, symID)) {
-	seen := make(map[symID]bool)
+	var seen map[symID]bool
 	for i := range members {
 		m := &members[i]
-		if !m.Private || classErased(m) {
+		if !m.Private || classErased(m) || m.sym == 0 {
 			continue
 		}
-		if sid := c.sem.nodeSym[m]; !seen[sid] {
+		sid := symID(m.sym - 1)
+		if !seen[sid] {
+			if seen == nil {
+				seen = make(map[symID]bool)
+			}
 			seen[sid] = true
 			f(m, sid)
 		}
@@ -154,11 +162,17 @@ func (c *bytecodeCompiler) eachPrivateName(members []ClassMember, f func(*ClassM
 // emitPrivateMethods adds the private methods and accessors among members to
 // this, each accessor pair once.
 func (c *bytecodeCompiler) emitPrivateMethods(members []*ClassMember) {
-	seen := make(map[symID]bool)
+	var seen map[symID]bool
 	for _, m := range members {
-		sid := c.sem.nodeSym[m]
-		if !m.Private || m.Kind == ClassField || seen[sid] {
+		if !m.Private || m.Kind == ClassField || m.sym == 0 {
 			continue
+		}
+		sid := symID(m.sym - 1)
+		if seen[sid] {
+			continue
+		}
+		if seen == nil {
+			seen = make(map[symID]bool)
 		}
 		seen[sid] = true
 		c.emit(Op{Code: OpUndef})

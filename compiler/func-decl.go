@@ -21,6 +21,13 @@ type FuncDecl struct {
 	// Sloppy reports that the declaration stands in sloppy code, where a
 	// plain function's binding may leave its block (Annex B).
 	Sloppy bool
+
+	// sym is one plus the declared symbol ID, or zero when unset.
+	sym uint32
+	// scopeID is one plus the function scope ID, or zero when unset.
+	scopeID int32
+	// annexSym is one plus the Annex B function-scope symbol ID, or zero.
+	annexSym uint32
 }
 
 // Span returns the source span of the node.

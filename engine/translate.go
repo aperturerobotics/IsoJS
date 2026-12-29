@@ -100,10 +100,35 @@ func TranslateProgram(v *vm.Vm, prog *compiler.Program, atoms *compiler.Strings)
 		globals[i] = mapAtom(g)
 	}
 
-	// Convert each function prototype and its instruction stream.
+	// Sum per-prototype slice lengths so the lowered program uses contiguous
+	// pointer-free slabs instead of per-function small heap allocations.
+	var totalOps, totalICs, totalCallees, totalCaptures int
+	for _, cp := range prog.Protos {
+		totalOps += len(cp.Code)
+		icLen := len(cp.IC.Slots)
+		if cp.Meta != nil {
+			if int(cp.Meta.ICLen) > icLen {
+				icLen = int(cp.Meta.ICLen)
+			}
+			totalCallees += len(cp.Meta.Callees)
+			totalCaptures += len(cp.Meta.Captures)
+		}
+		totalICs += icLen
+	}
+
+	// Allocate contiguous slabs for prototypes, bytecode, and inline caches.
+	protoSlab := make([]vm.FuncProto, len(prog.Protos))
+	opSlab := make([]vm.Op, totalOps)
+	icSlab := make([]vm.ICSlot, totalICs)
+	calleeSlab := make([][2]uint32, totalCallees)
+	captureSlab := make([]vm.Capture, totalCaptures)
+
+	// Convert each function prototype and its instruction stream into the slabs.
 	protos := make([]*vm.FuncProto, len(prog.Protos))
+	opOff, icOff, calleeOff, captureOff := 0, 0, 0, 0
 	for i, cp := range prog.Protos {
-		vp := &vm.FuncProto{
+		vp := &protoSlab[i]
+		*vp = vm.FuncProto{
 			Name:      mapAtom(cp.Name),
 			Params:    cp.NParams,
 			Length:    cp.Length,
@@ -126,13 +151,17 @@ func TranslateProgram(v *vm.Vm, prog *compiler.Program, atoms *compiler.Strings)
 			vp.Sites = cp.Meta.Sites
 		}
 		if cp.Meta != nil && len(cp.Meta.Callees) > 0 {
-			vp.Callees = make([][2]uint32, len(cp.Meta.Callees))
+			n := len(cp.Meta.Callees)
+			vp.Callees = calleeSlab[calleeOff : calleeOff+n : calleeOff+n]
+			calleeOff += n
 			for j, ce := range cp.Meta.Callees {
 				vp.Callees[j] = [2]uint32{ce[0], uint32(mapAtom(compiler.Atom(ce[1])))}
 			}
 		}
 		if cp.Meta != nil && len(cp.Meta.Captures) > 0 {
-			vp.Captures = make([]vm.Capture, len(cp.Meta.Captures))
+			n := len(cp.Meta.Captures)
+			vp.Captures = captureSlab[captureOff : captureOff+n : captureOff+n]
+			captureOff += n
 			for j, cap := range cp.Meta.Captures {
 				vp.Captures[j] = vm.Capture{Local: cap.Kind == compiler.CaptureCell, Index: cap.Index}
 			}
@@ -142,20 +171,24 @@ func TranslateProgram(v *vm.Vm, prog *compiler.Program, atoms *compiler.Strings)
 			icLen = int(cp.Meta.ICLen)
 		}
 		if icLen > 0 {
-			vp.ICSlots = make([]vm.ICSlot, icLen)
+			vp.ICSlots = icSlab[icOff : icOff+icLen : icOff+icLen]
+			icOff += icLen
 		}
-		vp.Code = make([]vm.Op, len(cp.Code))
-		for j, cop := range cp.Code {
-			vop, err := translateOp(cop, mapAtom)
-			if err != nil {
-				return nil, err
+		if n := len(cp.Code); n > 0 {
+			vp.Code = opSlab[opOff : opOff+n : opOff+n]
+			opOff += n
+			for j, cop := range cp.Code {
+				vop, err := translateOp(cop, mapAtom)
+				if err != nil {
+					return nil, err
+				}
+				if vop.Code == vm.OpGetPropLocal && vm.Atom(vop.B) == v.Names.Length {
+					vop.Code = vm.OpGetLenLocal
+				}
+				vp.Code[j] = vop
 			}
-			if vop.Code == vm.OpGetPropLocal && vm.Atom(vop.B) == v.Names.Length {
-				vop.Code = vm.OpGetLenLocal
-			}
-			vp.Code[j] = vop
+			vm.MarkHotLoops(vp.Code)
 		}
-		vm.MarkHotLoops(vp.Code)
 		protos[i] = vp
 	}
 
@@ -234,7 +267,11 @@ func translateOp(op compiler.Op, mapAtom func(compiler.Atom) vm.Atom) (vm.Op, er
 		compiler.OpThrowSyntax, compiler.OpThrowUnsupported, compiler.OpThrowConst:
 		out.A = uint32(mapAtom(compiler.Atom(op.A)))
 	case compiler.OpBindGlobal:
-		out.Flags = uint8(bindingKinds[op.Flags])
+		if int(op.Flags) < len(bindingKinds) {
+			out.Flags = uint8(bindingKinds[op.Flags])
+		} else {
+			out.Flags = 0
+		}
 	case compiler.OpGetPropLocal, compiler.OpTeeGetProp, compiler.OpGetLocalChk, compiler.OpGetCellChk, compiler.OpGetUpvalChk:
 		out.B = uint32(mapAtom(compiler.Atom(op.B)))
 	case compiler.OpJumpIfFalseLtLocal, compiler.OpJumpIfFalseLeLocal:
@@ -246,11 +283,12 @@ func translateOp(op compiler.Op, mapAtom func(compiler.Atom) vm.Atom) (vm.Op, er
 		out.C = op.A
 	}
 
-	// Look up the VM opcode that matches the compiler opcode.
-	code, ok := opCodeTable[op.Code]
-	if !ok {
+	// Look up the VM opcode that matches the compiler opcode in the dense array.
+	idx := int(op.Code)
+	if idx >= len(opCodeTable) || !opCodeTable[idx].ok {
 		return vm.Op{}, fmt.Errorf("engine: unmapped compiler opcode %d", op.Code)
 	}
+	code := opCodeTable[idx].code
 	out.Code = code
 	if code == vm.OpArithI && out.Arith == vm.ArithMod && out.Imm >= 2 {
 		m := vm.RemReciprocal(uint32(out.Imm))
@@ -263,207 +301,213 @@ func translateOp(op compiler.Op, mapAtom func(compiler.Atom) vm.Atom) (vm.Op, er
 }
 
 // bindingKinds maps the compiler's flags of OpBindGlobal to the VM's.
-var bindingKinds = map[uint8]vm.BindingKind{
+var bindingKinds = [...]vm.BindingKind{
 	compiler.GlobalLet:   vm.BindingLet,
 	compiler.GlobalConst: vm.BindingConst,
 	compiler.GlobalVar:   vm.BindingVar,
 }
 
-var opCodeTable = map[compiler.OpCode]vm.OpCode{
-	compiler.OpNop:                  vm.OpNop,
-	compiler.OpUndef:                vm.OpUndef,
-	compiler.OpNull:                 vm.OpNull,
-	compiler.OpTrue:                 vm.OpTrue,
-	compiler.OpFalse:                vm.OpFalse,
-	compiler.OpUninit:               vm.OpUninit,
-	compiler.OpInt:                  vm.OpInt,
-	compiler.OpConst:                vm.OpConst,
-	compiler.OpRegExp:               vm.OpRegExp,
-	compiler.OpTemplate:             vm.OpTemplate,
-	compiler.OpPop:                  vm.OpPop,
-	compiler.OpDup:                  vm.OpDup,
-	compiler.OpDup2:                 vm.OpDup2,
-	compiler.OpSwap:                 vm.OpSwap,
-	compiler.OpRot3:                 vm.OpRot3,
-	compiler.OpRot3Back:             vm.OpRot3Back,
-	compiler.OpGetLocal:             vm.OpGetLocal,
-	compiler.OpGetLocal2:            vm.OpGetLocal2,
-	compiler.OpGetLocalChk:          vm.OpGetLocalChk,
-	compiler.OpSetLocal:             vm.OpSetLocalPop,
-	compiler.OpTeeLocal:             vm.OpSetLocal,
-	compiler.OpLocalStore:           vm.OpLocalStore,
-	compiler.OpNewCell:              vm.OpNewCell,
-	compiler.OpGetCell:              vm.OpGetCell,
-	compiler.OpGetCellChk:           vm.OpGetCellChk,
-	compiler.OpSetCell:              vm.OpSetCellPop,
-	compiler.OpGetUpval:             vm.OpGetUpval,
-	compiler.OpGetUpvalChk:          vm.OpGetUpvalChk,
-	compiler.OpSetUpval:             vm.OpSetUpvalPop,
-	compiler.OpGetGlobal:            vm.OpGetGlobal,
-	compiler.OpTypeofGlobal:         vm.OpTypeofGlobal,
-	compiler.OpSetGlobal:            vm.OpSetGlobal,
-	compiler.OpDeclareGlobal:        vm.OpDeclareGlobal,
-	compiler.OpBindGlobal:           vm.OpBindGlobal,
-	compiler.OpAdd:                  vm.OpAdd,
-	compiler.OpSub:                  vm.OpSub,
-	compiler.OpMul:                  vm.OpMul,
-	compiler.OpDiv:                  vm.OpDiv,
-	compiler.OpMod:                  vm.OpMod,
-	compiler.OpPow:                  vm.OpPow,
-	compiler.OpAddI:                 vm.OpAddI,
-	compiler.OpSubI:                 vm.OpSubI,
-	compiler.OpMulI:                 vm.OpMulI,
-	compiler.OpDivI:                 vm.OpDivI,
-	compiler.OpAddLocal:             vm.OpAddLocal,
-	compiler.OpAddLocalI:            vm.OpAddLocalI,
-	compiler.OpArithLocalI:          vm.OpArithLocalI,
-	compiler.OpSubLocalI:            vm.OpSubLocalI,
-	compiler.OpIncLocal:             vm.OpIncLocal,
-	compiler.OpDecLocal:             vm.OpDecLocal,
-	compiler.OpArithI:               vm.OpArithI,
-	compiler.OpArithLocalL:          vm.OpArithLocalL,
-	compiler.OpArithLocalR:          vm.OpArithLocalR,
-	compiler.OpArithK:               vm.OpArithK,
-	compiler.OpConstArithLocal:      vm.OpConstArithLocal,
-	compiler.OpGetElemConcat:        vm.OpGetElemConcat,
-	compiler.OpArithLocals:          vm.OpArithLocals,
-	compiler.OpArithSetLocal:        vm.OpArithSetLocal,
-	compiler.OpAddMulLocals:         vm.OpAddMulLocals,
-	compiler.OpSubMulLocals:         vm.OpSubMulLocals,
-	compiler.OpMulAddLocals:         vm.OpMulAddLocals,
-	compiler.OpMulSubLocals:         vm.OpMulSubLocals,
-	compiler.OpDot2Locals:           vm.OpDot2Locals,
-	compiler.OpGetElemLocalOff:      vm.OpGetElemLocalOff,
-	compiler.OpPrepElemLocalOff:     vm.OpPrepElemLocalOff,
-	compiler.OpSetElemLocalOff:      vm.OpSetElemLocalOff,
-	compiler.OpBitAnd:               vm.OpBitAnd,
-	compiler.OpBitOr:                vm.OpBitOr,
-	compiler.OpBitXor:               vm.OpBitXor,
-	compiler.OpShl:                  vm.OpShl,
-	compiler.OpShr:                  vm.OpShr,
-	compiler.OpUShr:                 vm.OpUShr,
-	compiler.OpNeg:                  vm.OpNeg,
-	compiler.OpInc:                  vm.OpInc,
-	compiler.OpDec:                  vm.OpDec,
-	compiler.OpBitNot:               vm.OpBitNot,
-	compiler.OpNot:                  vm.OpNot,
-	compiler.OpTypeof:               vm.OpTypeof,
-	compiler.OpToNumber:             vm.OpToNumber,
-	compiler.OpToNumeric:            vm.OpToNumeric,
-	compiler.OpToStr:                vm.OpToStr,
-	compiler.OpToKey:                vm.OpToKey,
-	compiler.OpLt:                   vm.OpLt,
-	compiler.OpLe:                   vm.OpLe,
-	compiler.OpGt:                   vm.OpGt,
-	compiler.OpGe:                   vm.OpGe,
-	compiler.OpEq:                   vm.OpEq,
-	compiler.OpNe:                   vm.OpNe,
-	compiler.OpStrictEq:             vm.OpStrictEq,
-	compiler.OpStrictNe:             vm.OpStrictNe,
-	compiler.OpIn:                   vm.OpIn,
-	compiler.OpInstanceOf:           vm.OpInstanceOf,
-	compiler.OpJump:                 vm.OpJump,
-	compiler.OpJumpIfFalse:          vm.OpJumpIfFalse,
-	compiler.OpJumpIfTrue:           vm.OpJumpIfTrue,
-	compiler.OpJumpIfFalseKeep:      vm.OpJumpIfFalseKeep,
-	compiler.OpJumpIfTrueKeep:       vm.OpJumpIfTrueKeep,
-	compiler.OpJumpIfNotNullishKeep: vm.OpJumpIfNotNullishKeep,
-	compiler.OpJumpIfNotUndef:       vm.OpJumpIfNotUndef,
-	compiler.OpJumpIfUnwalked:       vm.OpJumpIfUnwalked,
-	compiler.OpUnpackArray:          vm.OpUnpackArray,
-	compiler.OpJumpIfEntries:        vm.OpJumpIfEntries,
-	compiler.OpJumpNullish:          vm.OpJumpNullish,
-	compiler.OpJumpUnless:           vm.OpJumpUnless,
-	compiler.OpJumpUnlessI:          vm.OpJumpUnlessI,
-	compiler.OpJumpIfFalseLtLocal:   vm.OpJumpIfFalseLtLocal,
-	compiler.OpJumpIfFalseLeLocal:   vm.OpJumpIfFalseLeLocal,
-	compiler.OpForLoopLt:            vm.OpForLoopLt,
-	compiler.OpForLoopLe:            vm.OpForLoopLe,
-	compiler.OpOptChain:             vm.OpOptChain,
-	compiler.OpOptCall:              vm.OpOptCall,
-	compiler.OpNewObject:            vm.OpNewObject,
-	compiler.OpNewLiteral:           vm.OpNewLiteral,
-	compiler.OpNewArray:             vm.OpNewArray,
-	compiler.OpArrayPush:            vm.OpArrayPush,
-	compiler.OpArraySpread:          vm.OpArraySpread,
-	compiler.OpArgPush:              vm.OpArgPush,
-	compiler.OpArgSpread:            vm.OpArgSpread,
-	compiler.OpObjectSpread:         vm.OpObjectSpread,
-	compiler.OpGetProp:              vm.OpGetProp,
-	compiler.OpGetPropW:             vm.OpGetPropW,
-	compiler.OpGetPropLocal:         vm.OpGetPropLocal,
-	compiler.OpTeeGetProp:           vm.OpSetLocalGetProp,
-	compiler.OpSetProp:              vm.OpSetProp,
-	compiler.OpDelProp:              vm.OpDelProp,
-	compiler.OpGetElem:              vm.OpGetElem,
-	compiler.OpSetElem:              vm.OpSetElem,
-	compiler.OpSetElemDrop:          vm.OpSetElemDrop,
-	compiler.OpDelElem:              vm.OpDelElem,
-	compiler.OpDefineField:          vm.OpDefineField,
-	compiler.OpDefineElem:           vm.OpDefineElem,
-	compiler.OpDefineMethod:         vm.OpDefineMethod,
-	compiler.OpDefineAccessor:       vm.OpDefineAccessor,
-	compiler.OpDefineAccessorElem:   vm.OpDefineAccessorElem,
-	compiler.OpDefineClassField:     vm.OpDefineClassField,
-	compiler.OpGetMethod:            vm.OpLoadMethod,
-	compiler.OpGetMethodLocal:       vm.OpLoadMethodLocal,
-	compiler.OpGetPropThis:          vm.OpGetPropThis,
-	compiler.OpSetPropThis:          vm.OpSetPropThis,
-	compiler.OpDestructElem:         vm.OpDestructElem,
-	compiler.OpDestructProp:         vm.OpDestructProp,
-	compiler.OpObjRest:              vm.OpObjRest,
-	compiler.OpCheckObject:          vm.OpCheckObject,
-	compiler.OpRequireCoercible:     vm.OpRequireCoercible,
-	compiler.OpConcat:               vm.OpConcat,
-	compiler.OpClosure:              vm.OpClosure,
-	compiler.OpCall:                 vm.OpCall,
-	compiler.OpCallSpread:           vm.OpCallSpread,
-	compiler.OpNew:                  vm.OpNew,
-	compiler.OpNewSpread:            vm.OpNewSpread,
-	compiler.OpReturn:               vm.OpReturn,
-	compiler.OpCtorReturn:           vm.OpCtorReturn,
-	compiler.OpThis:                 vm.OpThis,
-	compiler.OpCallee:               vm.OpCallee,
-	compiler.OpRest:                 vm.OpRest,
-	compiler.OpArguments:            vm.OpArguments,
-	compiler.OpClass:                vm.OpClass,
-	compiler.OpInitStatic:           vm.OpInitStatic,
-	compiler.OpSetFields:            vm.OpSetFields,
-	compiler.OpHome:                 vm.OpHome,
-	compiler.OpSetHome:              vm.OpSetHome,
-	compiler.OpSuperBind:            vm.OpSuperBind,
-	compiler.OpSuperCall:            vm.OpSuperCall,
-	compiler.OpGetSuper:             vm.OpGetSuper,
-	compiler.OpPutSuper:             vm.OpPutSuper,
-	compiler.OpNameByKey:            vm.OpNameByKey,
-	compiler.OpWriteKey:             vm.OpWriteKey,
-	compiler.OpPushCatch:            vm.OpPushCatch,
-	compiler.OpPushFinally:          vm.OpPushFinally,
-	compiler.OpPopTry:               vm.OpPopTry,
-	compiler.OpThrow:                vm.OpThrow,
-	compiler.OpThrowType:            vm.OpThrowType,
-	compiler.OpThrowRange:           vm.OpThrowRange,
-	compiler.OpThrowReference:       vm.OpThrowReference,
-	compiler.OpThrowSyntax:          vm.OpThrowSyntax,
-	compiler.OpThrowUnsupported:     vm.OpThrowUnsupported,
-	compiler.OpPrivate:              vm.OpPrivate,
-	compiler.OpNewTarget:            vm.OpNewTarget,
-	compiler.OpSetLiteralProto:      vm.OpSetLiteralProto,
-	compiler.OpThrowConst:           vm.OpThrowConst,
-	compiler.OpForIn:                vm.OpForIn,
-	compiler.OpGetIter:              vm.OpGetIter,
-	compiler.OpGetAsyncIter:         vm.OpGetAsyncIter,
-	compiler.OpIterNext:             vm.OpIterNext,
-	compiler.OpIterStep:             vm.OpIterStep,
-	compiler.OpIterClose:            vm.OpIterClose,
-	compiler.OpIterCloseQuiet:       vm.OpIterCloseQuiet,
-	compiler.OpIterRest:             vm.OpIterRest,
-	compiler.OpAsyncClose:           vm.OpAsyncClose,
-	compiler.OpGeneratorStart:       vm.OpGeneratorStart,
-	compiler.OpYield:                vm.OpYield,
-	compiler.OpYieldDrop:            vm.OpYieldDrop,
-	compiler.OpYieldStar:            vm.OpYieldStar,
-	compiler.OpDelegateCall:         vm.OpDelegateCall,
-	compiler.OpDelegateResult:       vm.OpDelegateResult,
-	compiler.OpAwait:                vm.OpAwait,
+// opCodeEntry maps a compiler.OpCode to its vm.OpCode and validity bit.
+type opCodeEntry struct {
+	code vm.OpCode
+	ok   bool
+}
+
+var opCodeTable = [256]opCodeEntry{
+	compiler.OpNop:                  {code: vm.OpNop, ok: true},
+	compiler.OpUndef:                {code: vm.OpUndef, ok: true},
+	compiler.OpNull:                 {code: vm.OpNull, ok: true},
+	compiler.OpTrue:                 {code: vm.OpTrue, ok: true},
+	compiler.OpFalse:                {code: vm.OpFalse, ok: true},
+	compiler.OpUninit:               {code: vm.OpUninit, ok: true},
+	compiler.OpInt:                  {code: vm.OpInt, ok: true},
+	compiler.OpConst:                {code: vm.OpConst, ok: true},
+	compiler.OpRegExp:               {code: vm.OpRegExp, ok: true},
+	compiler.OpTemplate:             {code: vm.OpTemplate, ok: true},
+	compiler.OpPop:                  {code: vm.OpPop, ok: true},
+	compiler.OpDup:                  {code: vm.OpDup, ok: true},
+	compiler.OpDup2:                 {code: vm.OpDup2, ok: true},
+	compiler.OpSwap:                 {code: vm.OpSwap, ok: true},
+	compiler.OpRot3:                 {code: vm.OpRot3, ok: true},
+	compiler.OpRot3Back:             {code: vm.OpRot3Back, ok: true},
+	compiler.OpGetLocal:             {code: vm.OpGetLocal, ok: true},
+	compiler.OpGetLocal2:            {code: vm.OpGetLocal2, ok: true},
+	compiler.OpGetLocalChk:          {code: vm.OpGetLocalChk, ok: true},
+	compiler.OpSetLocal:             {code: vm.OpSetLocalPop, ok: true},
+	compiler.OpTeeLocal:             {code: vm.OpSetLocal, ok: true},
+	compiler.OpLocalStore:           {code: vm.OpLocalStore, ok: true},
+	compiler.OpNewCell:              {code: vm.OpNewCell, ok: true},
+	compiler.OpGetCell:              {code: vm.OpGetCell, ok: true},
+	compiler.OpGetCellChk:           {code: vm.OpGetCellChk, ok: true},
+	compiler.OpSetCell:              {code: vm.OpSetCellPop, ok: true},
+	compiler.OpGetUpval:             {code: vm.OpGetUpval, ok: true},
+	compiler.OpGetUpvalChk:          {code: vm.OpGetUpvalChk, ok: true},
+	compiler.OpSetUpval:             {code: vm.OpSetUpvalPop, ok: true},
+	compiler.OpGetGlobal:            {code: vm.OpGetGlobal, ok: true},
+	compiler.OpTypeofGlobal:         {code: vm.OpTypeofGlobal, ok: true},
+	compiler.OpSetGlobal:            {code: vm.OpSetGlobal, ok: true},
+	compiler.OpDeclareGlobal:        {code: vm.OpDeclareGlobal, ok: true},
+	compiler.OpBindGlobal:           {code: vm.OpBindGlobal, ok: true},
+	compiler.OpAdd:                  {code: vm.OpAdd, ok: true},
+	compiler.OpSub:                  {code: vm.OpSub, ok: true},
+	compiler.OpMul:                  {code: vm.OpMul, ok: true},
+	compiler.OpDiv:                  {code: vm.OpDiv, ok: true},
+	compiler.OpMod:                  {code: vm.OpMod, ok: true},
+	compiler.OpPow:                  {code: vm.OpPow, ok: true},
+	compiler.OpAddI:                 {code: vm.OpAddI, ok: true},
+	compiler.OpSubI:                 {code: vm.OpSubI, ok: true},
+	compiler.OpMulI:                 {code: vm.OpMulI, ok: true},
+	compiler.OpDivI:                 {code: vm.OpDivI, ok: true},
+	compiler.OpAddLocal:             {code: vm.OpAddLocal, ok: true},
+	compiler.OpAddLocalI:            {code: vm.OpAddLocalI, ok: true},
+	compiler.OpArithLocalI:          {code: vm.OpArithLocalI, ok: true},
+	compiler.OpSubLocalI:            {code: vm.OpSubLocalI, ok: true},
+	compiler.OpIncLocal:             {code: vm.OpIncLocal, ok: true},
+	compiler.OpDecLocal:             {code: vm.OpDecLocal, ok: true},
+	compiler.OpArithI:               {code: vm.OpArithI, ok: true},
+	compiler.OpArithLocalL:          {code: vm.OpArithLocalL, ok: true},
+	compiler.OpArithLocalR:          {code: vm.OpArithLocalR, ok: true},
+	compiler.OpArithK:               {code: vm.OpArithK, ok: true},
+	compiler.OpConstArithLocal:      {code: vm.OpConstArithLocal, ok: true},
+	compiler.OpGetElemConcat:        {code: vm.OpGetElemConcat, ok: true},
+	compiler.OpArithLocals:          {code: vm.OpArithLocals, ok: true},
+	compiler.OpArithSetLocal:        {code: vm.OpArithSetLocal, ok: true},
+	compiler.OpAddMulLocals:         {code: vm.OpAddMulLocals, ok: true},
+	compiler.OpSubMulLocals:         {code: vm.OpSubMulLocals, ok: true},
+	compiler.OpMulAddLocals:         {code: vm.OpMulAddLocals, ok: true},
+	compiler.OpMulSubLocals:         {code: vm.OpMulSubLocals, ok: true},
+	compiler.OpDot2Locals:           {code: vm.OpDot2Locals, ok: true},
+	compiler.OpGetElemLocalOff:      {code: vm.OpGetElemLocalOff, ok: true},
+	compiler.OpPrepElemLocalOff:     {code: vm.OpPrepElemLocalOff, ok: true},
+	compiler.OpSetElemLocalOff:      {code: vm.OpSetElemLocalOff, ok: true},
+	compiler.OpBitAnd:               {code: vm.OpBitAnd, ok: true},
+	compiler.OpBitOr:                {code: vm.OpBitOr, ok: true},
+	compiler.OpBitXor:               {code: vm.OpBitXor, ok: true},
+	compiler.OpShl:                  {code: vm.OpShl, ok: true},
+	compiler.OpShr:                  {code: vm.OpShr, ok: true},
+	compiler.OpUShr:                 {code: vm.OpUShr, ok: true},
+	compiler.OpNeg:                  {code: vm.OpNeg, ok: true},
+	compiler.OpInc:                  {code: vm.OpInc, ok: true},
+	compiler.OpDec:                  {code: vm.OpDec, ok: true},
+	compiler.OpBitNot:               {code: vm.OpBitNot, ok: true},
+	compiler.OpNot:                  {code: vm.OpNot, ok: true},
+	compiler.OpTypeof:               {code: vm.OpTypeof, ok: true},
+	compiler.OpToNumber:             {code: vm.OpToNumber, ok: true},
+	compiler.OpToNumeric:            {code: vm.OpToNumeric, ok: true},
+	compiler.OpToStr:                {code: vm.OpToStr, ok: true},
+	compiler.OpToKey:                {code: vm.OpToKey, ok: true},
+	compiler.OpLt:                   {code: vm.OpLt, ok: true},
+	compiler.OpLe:                   {code: vm.OpLe, ok: true},
+	compiler.OpGt:                   {code: vm.OpGt, ok: true},
+	compiler.OpGe:                   {code: vm.OpGe, ok: true},
+	compiler.OpEq:                   {code: vm.OpEq, ok: true},
+	compiler.OpNe:                   {code: vm.OpNe, ok: true},
+	compiler.OpStrictEq:             {code: vm.OpStrictEq, ok: true},
+	compiler.OpStrictNe:             {code: vm.OpStrictNe, ok: true},
+	compiler.OpIn:                   {code: vm.OpIn, ok: true},
+	compiler.OpInstanceOf:           {code: vm.OpInstanceOf, ok: true},
+	compiler.OpJump:                 {code: vm.OpJump, ok: true},
+	compiler.OpJumpIfFalse:          {code: vm.OpJumpIfFalse, ok: true},
+	compiler.OpJumpIfTrue:           {code: vm.OpJumpIfTrue, ok: true},
+	compiler.OpJumpIfFalseKeep:      {code: vm.OpJumpIfFalseKeep, ok: true},
+	compiler.OpJumpIfTrueKeep:       {code: vm.OpJumpIfTrueKeep, ok: true},
+	compiler.OpJumpIfNotNullishKeep: {code: vm.OpJumpIfNotNullishKeep, ok: true},
+	compiler.OpJumpIfNotUndef:       {code: vm.OpJumpIfNotUndef, ok: true},
+	compiler.OpJumpIfUnwalked:       {code: vm.OpJumpIfUnwalked, ok: true},
+	compiler.OpUnpackArray:          {code: vm.OpUnpackArray, ok: true},
+	compiler.OpJumpIfEntries:        {code: vm.OpJumpIfEntries, ok: true},
+	compiler.OpJumpNullish:          {code: vm.OpJumpNullish, ok: true},
+	compiler.OpJumpUnless:           {code: vm.OpJumpUnless, ok: true},
+	compiler.OpJumpUnlessI:          {code: vm.OpJumpUnlessI, ok: true},
+	compiler.OpJumpIfFalseLtLocal:   {code: vm.OpJumpIfFalseLtLocal, ok: true},
+	compiler.OpJumpIfFalseLeLocal:   {code: vm.OpJumpIfFalseLeLocal, ok: true},
+	compiler.OpForLoopLt:            {code: vm.OpForLoopLt, ok: true},
+	compiler.OpForLoopLe:            {code: vm.OpForLoopLe, ok: true},
+	compiler.OpOptChain:             {code: vm.OpOptChain, ok: true},
+	compiler.OpOptCall:              {code: vm.OpOptCall, ok: true},
+	compiler.OpNewObject:            {code: vm.OpNewObject, ok: true},
+	compiler.OpNewLiteral:           {code: vm.OpNewLiteral, ok: true},
+	compiler.OpNewArray:             {code: vm.OpNewArray, ok: true},
+	compiler.OpArrayPush:            {code: vm.OpArrayPush, ok: true},
+	compiler.OpArraySpread:          {code: vm.OpArraySpread, ok: true},
+	compiler.OpArgPush:              {code: vm.OpArgPush, ok: true},
+	compiler.OpArgSpread:            {code: vm.OpArgSpread, ok: true},
+	compiler.OpObjectSpread:         {code: vm.OpObjectSpread, ok: true},
+	compiler.OpGetProp:              {code: vm.OpGetProp, ok: true},
+	compiler.OpGetPropW:             {code: vm.OpGetPropW, ok: true},
+	compiler.OpGetPropLocal:         {code: vm.OpGetPropLocal, ok: true},
+	compiler.OpTeeGetProp:           {code: vm.OpSetLocalGetProp, ok: true},
+	compiler.OpSetProp:              {code: vm.OpSetProp, ok: true},
+	compiler.OpDelProp:              {code: vm.OpDelProp, ok: true},
+	compiler.OpGetElem:              {code: vm.OpGetElem, ok: true},
+	compiler.OpSetElem:              {code: vm.OpSetElem, ok: true},
+	compiler.OpSetElemDrop:          {code: vm.OpSetElemDrop, ok: true},
+	compiler.OpDelElem:              {code: vm.OpDelElem, ok: true},
+	compiler.OpDefineField:          {code: vm.OpDefineField, ok: true},
+	compiler.OpDefineElem:           {code: vm.OpDefineElem, ok: true},
+	compiler.OpDefineMethod:         {code: vm.OpDefineMethod, ok: true},
+	compiler.OpDefineAccessor:       {code: vm.OpDefineAccessor, ok: true},
+	compiler.OpDefineAccessorElem:   {code: vm.OpDefineAccessorElem, ok: true},
+	compiler.OpDefineClassField:     {code: vm.OpDefineClassField, ok: true},
+	compiler.OpGetMethod:            {code: vm.OpLoadMethod, ok: true},
+	compiler.OpGetMethodLocal:       {code: vm.OpLoadMethodLocal, ok: true},
+	compiler.OpGetPropThis:          {code: vm.OpGetPropThis, ok: true},
+	compiler.OpSetPropThis:          {code: vm.OpSetPropThis, ok: true},
+	compiler.OpDestructElem:         {code: vm.OpDestructElem, ok: true},
+	compiler.OpDestructProp:         {code: vm.OpDestructProp, ok: true},
+	compiler.OpObjRest:              {code: vm.OpObjRest, ok: true},
+	compiler.OpCheckObject:          {code: vm.OpCheckObject, ok: true},
+	compiler.OpRequireCoercible:     {code: vm.OpRequireCoercible, ok: true},
+	compiler.OpConcat:               {code: vm.OpConcat, ok: true},
+	compiler.OpClosure:              {code: vm.OpClosure, ok: true},
+	compiler.OpCall:                 {code: vm.OpCall, ok: true},
+	compiler.OpCallSpread:           {code: vm.OpCallSpread, ok: true},
+	compiler.OpNew:                  {code: vm.OpNew, ok: true},
+	compiler.OpNewSpread:            {code: vm.OpNewSpread, ok: true},
+	compiler.OpReturn:               {code: vm.OpReturn, ok: true},
+	compiler.OpCtorReturn:           {code: vm.OpCtorReturn, ok: true},
+	compiler.OpThis:                 {code: vm.OpThis, ok: true},
+	compiler.OpCallee:               {code: vm.OpCallee, ok: true},
+	compiler.OpRest:                 {code: vm.OpRest, ok: true},
+	compiler.OpArguments:            {code: vm.OpArguments, ok: true},
+	compiler.OpClass:                {code: vm.OpClass, ok: true},
+	compiler.OpInitStatic:           {code: vm.OpInitStatic, ok: true},
+	compiler.OpSetFields:            {code: vm.OpSetFields, ok: true},
+	compiler.OpHome:                 {code: vm.OpHome, ok: true},
+	compiler.OpSetHome:              {code: vm.OpSetHome, ok: true},
+	compiler.OpSuperBind:            {code: vm.OpSuperBind, ok: true},
+	compiler.OpSuperCall:            {code: vm.OpSuperCall, ok: true},
+	compiler.OpGetSuper:             {code: vm.OpGetSuper, ok: true},
+	compiler.OpPutSuper:             {code: vm.OpPutSuper, ok: true},
+	compiler.OpNameByKey:            {code: vm.OpNameByKey, ok: true},
+	compiler.OpWriteKey:             {code: vm.OpWriteKey, ok: true},
+	compiler.OpPushCatch:            {code: vm.OpPushCatch, ok: true},
+	compiler.OpPushFinally:          {code: vm.OpPushFinally, ok: true},
+	compiler.OpPopTry:               {code: vm.OpPopTry, ok: true},
+	compiler.OpThrow:                {code: vm.OpThrow, ok: true},
+	compiler.OpThrowType:            {code: vm.OpThrowType, ok: true},
+	compiler.OpThrowRange:           {code: vm.OpThrowRange, ok: true},
+	compiler.OpThrowReference:       {code: vm.OpThrowReference, ok: true},
+	compiler.OpThrowSyntax:          {code: vm.OpThrowSyntax, ok: true},
+	compiler.OpThrowUnsupported:     {code: vm.OpThrowUnsupported, ok: true},
+	compiler.OpPrivate:              {code: vm.OpPrivate, ok: true},
+	compiler.OpNewTarget:            {code: vm.OpNewTarget, ok: true},
+	compiler.OpSetLiteralProto:      {code: vm.OpSetLiteralProto, ok: true},
+	compiler.OpThrowConst:           {code: vm.OpThrowConst, ok: true},
+	compiler.OpForIn:                {code: vm.OpForIn, ok: true},
+	compiler.OpGetIter:              {code: vm.OpGetIter, ok: true},
+	compiler.OpGetAsyncIter:         {code: vm.OpGetAsyncIter, ok: true},
+	compiler.OpIterNext:             {code: vm.OpIterNext, ok: true},
+	compiler.OpIterStep:             {code: vm.OpIterStep, ok: true},
+	compiler.OpIterClose:            {code: vm.OpIterClose, ok: true},
+	compiler.OpIterCloseQuiet:       {code: vm.OpIterCloseQuiet, ok: true},
+	compiler.OpIterRest:             {code: vm.OpIterRest, ok: true},
+	compiler.OpAsyncClose:           {code: vm.OpAsyncClose, ok: true},
+	compiler.OpGeneratorStart:       {code: vm.OpGeneratorStart, ok: true},
+	compiler.OpYield:                {code: vm.OpYield, ok: true},
+	compiler.OpYieldDrop:            {code: vm.OpYieldDrop, ok: true},
+	compiler.OpYieldStar:            {code: vm.OpYieldStar, ok: true},
+	compiler.OpDelegateCall:         {code: vm.OpDelegateCall, ok: true},
+	compiler.OpDelegateResult:       {code: vm.OpDelegateResult, ok: true},
+	compiler.OpAwait:                {code: vm.OpAwait, ok: true},
 }
