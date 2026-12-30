@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"testing"
 
-	jsvm "github.com/aperturerobotics/isojs/vm"
+	jsvm "github.com/s4wave/isojs/vm"
 )
 
 func BenchmarkApplyListArrayLike128(b *testing.B) {

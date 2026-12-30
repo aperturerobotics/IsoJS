@@ -1,7 +1,7 @@
 package regex
 
 import (
-	"github.com/aperturerobotics/isojs/internal/table"
+	"github.com/s4wave/isojs/internal/table"
 )
 
 // unicode.go ports regress's case folding (unicode.rs). Under the u flag a

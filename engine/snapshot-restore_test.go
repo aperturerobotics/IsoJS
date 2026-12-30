@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aperturerobotics/isojs/engine"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/engine"
+	"github.com/s4wave/isojs/vm"
 )
 
 // evalText runs src in s and returns its formatted result.

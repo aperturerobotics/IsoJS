@@ -7,8 +7,8 @@ import (
 	"math/big"
 	"strings"
 
-	"github.com/aperturerobotics/isojs/builtins/date"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/builtins/date"
+	"github.com/s4wave/isojs/vm"
 )
 
 const (

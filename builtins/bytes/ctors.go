@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/vm"
 )
 
 // This file ports the ArrayBuffer, DataView and typed array constructors and

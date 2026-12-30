@@ -1,6 +1,6 @@
 package cldr
 
-import "github.com/aperturerobotics/isojs/internal/table"
+import "github.com/s4wave/isojs/internal/table"
 
 // DecimalSymbols are a locale's decimal formatting symbols in one numbering
 // system, ICU4X's DecimalSymbols: the strings around a signed number, the

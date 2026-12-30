@@ -6,7 +6,7 @@ import (
 	"strings"
 	"sync"
 
-	basegpu "github.com/aperturerobotics/isojs/gpu"
+	basegpu "github.com/s4wave/isojs/gpu"
 )
 
 // Shown reports the outcome of a single Attached.Present attempt.

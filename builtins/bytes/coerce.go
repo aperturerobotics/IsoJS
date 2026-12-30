@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/aperturerobotics/isojs/builtins/date"
-	psstrings "github.com/aperturerobotics/isojs/strings"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/builtins/date"
+	psstrings "github.com/s4wave/isojs/strings"
+	"github.com/s4wave/isojs/vm"
 )
 
 // BuiltinNumber is ToNumber without calling program code, as psychoscript's

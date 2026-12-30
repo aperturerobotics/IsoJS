@@ -1,7 +1,7 @@
 package mobile
 
 import (
-	"github.com/aperturerobotics/isojs/core"
+	"github.com/s4wave/isojs/core"
 )
 
 // ErrorKind classifies errors returned by Program, RunSession, and LiveRun.

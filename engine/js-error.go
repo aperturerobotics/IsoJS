@@ -1,7 +1,7 @@
 package engine
 
 import (
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/vm"
 )
 
 // JSError wraps a thrown or rejected JavaScript error value so callers can

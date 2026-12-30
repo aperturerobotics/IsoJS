@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/aperturerobotics/isojs/engine"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/engine"
+	"github.com/s4wave/isojs/vm"
 )
 
 // fixtureGlobal is a host global a case asks for.

@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	jsvm "github.com/aperturerobotics/isojs/vm"
+	jsvm "github.com/s4wave/isojs/vm"
 )
 
 // TestMathFastMatchesHost runs each Math method that has a fast path and its

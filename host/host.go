@@ -5,9 +5,9 @@ package host
 import (
 	"context"
 
-	"github.com/aperturerobotics/isojs/engine"
-	"github.com/aperturerobotics/isojs/hostfunc"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/engine"
+	"github.com/s4wave/isojs/hostfunc"
+	"github.com/s4wave/isojs/vm"
 )
 
 // GlobalNames are the built-in global names bound in every program before its

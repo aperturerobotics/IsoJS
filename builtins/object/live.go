@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strconv"
 
-	jsvm "github.com/aperturerobotics/isojs/vm"
+	jsvm "github.com/s4wave/isojs/vm"
 )
 
 // live.go installs Object, its static methods and Object.prototype's methods

@@ -3,8 +3,8 @@ package engine
 import (
 	"strings"
 
-	"github.com/aperturerobotics/isojs/compiler"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/compiler"
+	"github.com/s4wave/isojs/vm"
 )
 
 // defineDynamicFunction installs what SessionConfig.AllowDynamicFunction adds:

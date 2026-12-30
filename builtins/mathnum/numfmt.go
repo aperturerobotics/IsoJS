@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/aperturerobotics/isojs/builtins/numfmt"
-	"github.com/aperturerobotics/isojs/value"
-	jsvm "github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/builtins/numfmt"
+	"github.com/s4wave/isojs/value"
+	jsvm "github.com/s4wave/isojs/vm"
 )
 
 // Numeric formatting and IEEE 754 constants.

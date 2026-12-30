@@ -3,8 +3,8 @@ package mobilegpu
 import (
 	"testing"
 
-	"github.com/aperturerobotics/isojs/gpu"
-	"github.com/aperturerobotics/isojs/mobilegpu/wgpu"
+	"github.com/s4wave/isojs/gpu"
+	"github.com/s4wave/isojs/mobilegpu/wgpu"
 )
 
 type stubValSurface struct {

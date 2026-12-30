@@ -4,7 +4,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/engine"
+	"github.com/s4wave/isojs/engine"
 )
 
 func TestRound4FastPathEdgeCases(t *testing.T) {

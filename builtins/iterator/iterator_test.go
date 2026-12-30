@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/builtins/array"
-	"github.com/aperturerobotics/isojs/builtins/iterator"
-	strbuiltin "github.com/aperturerobotics/isojs/builtins/string"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/builtins/array"
+	"github.com/s4wave/isojs/builtins/iterator"
+	strbuiltin "github.com/s4wave/isojs/builtins/string"
+	"github.com/s4wave/isojs/vm"
 )
 
 func setupVM() *vm.VM {

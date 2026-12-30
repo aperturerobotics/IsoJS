@@ -7,8 +7,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/aperturerobotics/isojs/locale"
-	jsvm "github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/locale"
+	jsvm "github.com/s4wave/isojs/vm"
 )
 
 // lLocaleCompare collates with ICU4X as psychoscript's localeCompare does

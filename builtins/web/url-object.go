@@ -1,6 +1,6 @@
 package web
 
-import "github.com/aperturerobotics/isojs/vm"
+import "github.com/s4wave/isojs/vm"
 
 // urlData is the payload of a URL object: the parsed URL and the
 // URLSearchParams object linked to its query.

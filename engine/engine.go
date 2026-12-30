@@ -7,9 +7,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/aperturerobotics/isojs/compiler"
-	"github.com/aperturerobotics/isojs/core"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/compiler"
+	"github.com/s4wave/isojs/core"
+	"github.com/s4wave/isojs/vm"
 )
 
 func init() {

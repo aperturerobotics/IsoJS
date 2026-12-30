@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/compiler"
+	"github.com/s4wave/isojs/compiler"
 )
 
 func TestCompileErrorInterfaceAndFields(t *testing.T) {

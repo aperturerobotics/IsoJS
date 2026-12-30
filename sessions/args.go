@@ -1,6 +1,6 @@
 package sessions
 
-import "github.com/aperturerobotics/isojs/vm"
+import "github.com/s4wave/isojs/vm"
 
 // Args holds the receiver and positional arguments passed to a direct host
 // function.

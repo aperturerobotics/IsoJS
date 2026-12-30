@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aperturerobotics/isojs/core"
+	"github.com/s4wave/isojs/core"
 )
 
 // callMethod invokes the named function member of obj and waits for its result.

@@ -1,7 +1,7 @@
 package bytecode
 
 import (
-	psstrings "github.com/aperturerobotics/isojs/strings"
+	psstrings "github.com/s4wave/isojs/strings"
 )
 
 // FuncProto is a compiled function, method, class initializer, or top-level program prototype.

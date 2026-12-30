@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/vm"
 )
 
 // This file runs the Array.prototype methods on receivers that are not

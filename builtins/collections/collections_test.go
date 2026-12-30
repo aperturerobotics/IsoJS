@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/builtins/iterator"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/builtins/iterator"
+	"github.com/s4wave/isojs/vm"
 )
 
 func TestMapLifecycleAndForEach(t *testing.T) {

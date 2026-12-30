@@ -5,9 +5,9 @@ import (
 	"math/big"
 	"strconv"
 
-	jsbytes "github.com/aperturerobotics/isojs/builtins/bytes"
+	jsbytes "github.com/s4wave/isojs/builtins/bytes"
 
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/vm"
 )
 
 // numKind is how a numeric accessor reads its bytes.

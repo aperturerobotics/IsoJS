@@ -1,7 +1,7 @@
 package mobile
 
 import (
-	"github.com/aperturerobotics/isojs/core"
+	"github.com/s4wave/isojs/core"
 )
 
 // Pointer describes the active pointer coordinates and press state for a frame.

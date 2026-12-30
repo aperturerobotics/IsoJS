@@ -3,7 +3,7 @@ package syntax_test
 import (
 	"testing"
 
-	"github.com/aperturerobotics/isojs/syntax"
+	"github.com/s4wave/isojs/syntax"
 )
 
 func TestLexerAndParserCoreConstructs(t *testing.T) {

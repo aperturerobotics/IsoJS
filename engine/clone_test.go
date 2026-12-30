@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/vm"
 )
 
 // describeVM renders the state built-in installation leaves in v: every

@@ -4,8 +4,8 @@ import (
 	"io"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/engine"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/engine"
+	"github.com/s4wave/isojs/vm"
 )
 
 // pluginCases are the kinds of work a bundled plugin does in a session with

@@ -3,7 +3,7 @@ package regex
 import (
 	"testing"
 
-	"github.com/aperturerobotics/isojs/internal/table"
+	"github.com/s4wave/isojs/internal/table"
 )
 
 // TestTablesSorted checks that every keyed table is sorted with no repeated

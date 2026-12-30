@@ -3,7 +3,7 @@ package mobile
 import (
 	"testing"
 
-	"github.com/aperturerobotics/isojs/core"
+	"github.com/s4wave/isojs/core"
 )
 
 type stubEncodeValues struct{ EncodeValues }

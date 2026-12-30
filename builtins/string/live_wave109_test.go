@@ -3,7 +3,7 @@ package strbuiltin
 import (
 	"testing"
 
-	jsvm "github.com/aperturerobotics/isojs/vm"
+	jsvm "github.com/s4wave/isojs/vm"
 )
 
 func BenchmarkStringLiveNullishAndNormalizeErrors(b *testing.B) {

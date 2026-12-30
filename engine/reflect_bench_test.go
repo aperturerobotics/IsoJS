@@ -3,7 +3,7 @@ package engine
 import (
 	"testing"
 
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/vm"
 )
 
 func BenchmarkReflectArgumentsListArray16(b *testing.B) {

@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/engine"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/engine"
+	"github.com/s4wave/isojs/vm"
 )
 
 // standardCases are programs over the built-ins a DefineGlobalThis session

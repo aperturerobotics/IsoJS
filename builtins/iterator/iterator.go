@@ -5,7 +5,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/vm"
 )
 
 // HelperOp identifies the transformation performed by a lazy iterator helper.

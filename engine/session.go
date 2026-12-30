@@ -5,8 +5,8 @@ import (
 	"io"
 	"maps"
 
-	"github.com/aperturerobotics/isojs/compiler"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/compiler"
+	"github.com/s4wave/isojs/vm"
 )
 
 // Session holds a persistent VM whose globals and top-level bindings survive

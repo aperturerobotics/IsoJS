@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/locale"
+	"github.com/s4wave/isojs/locale"
 )
 
 func TestParseAndCanonicalizeValid(t *testing.T) {

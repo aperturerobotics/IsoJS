@@ -6,7 +6,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/aperturerobotics/isojs/internal/ident"
+	"github.com/s4wave/isojs/internal/ident"
 )
 
 // Lexer tokenizes JavaScript and TypeScript source text on demand.

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/aperturerobotics/isojs/internal/table"
+	"github.com/s4wave/isojs/internal/table"
 )
 
 // Collator compares strings as ICU4X 2.4's Collator does with the

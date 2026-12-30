@@ -4,7 +4,7 @@ import (
 	"sync"
 	"unicode"
 
-	"github.com/aperturerobotics/isojs/internal/table"
+	"github.com/s4wave/isojs/internal/table"
 )
 
 // stdprops.go answers the property escapes the Go unicode package covers:

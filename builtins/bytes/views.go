@@ -5,8 +5,8 @@ import (
 	"math"
 	"sync"
 
-	"github.com/aperturerobotics/isojs/builtins/bigint"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/builtins/bigint"
+	"github.com/s4wave/isojs/vm"
 )
 
 // This file ports the accessors, ArrayBuffer statics and DataView methods of

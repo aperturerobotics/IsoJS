@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/aperturerobotics/isojs/internal/table"
+	"github.com/s4wave/isojs/internal/table"
 )
 
 // CollatorPrefs are ICU4X's CollatorPreferences: the data locale and the

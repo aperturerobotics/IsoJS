@@ -3,7 +3,7 @@ package bytes
 import (
 	"testing"
 
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/vm"
 )
 
 func invokeMethod(t *testing.T, m *vm.VM, recv vm.Value, name string, args ...vm.Value) vm.Value {

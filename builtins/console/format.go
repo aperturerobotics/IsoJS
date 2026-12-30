@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"strings"
 
-	jsbytes "github.com/aperturerobotics/isojs/builtins/bytes"
-	"github.com/aperturerobotics/isojs/builtins/date"
-	"github.com/aperturerobotics/isojs/vm"
+	jsbytes "github.com/s4wave/isojs/builtins/bytes"
+	"github.com/s4wave/isojs/builtins/date"
+	"github.com/s4wave/isojs/vm"
 )
 
 // maxStringLen is psychoscript's MAX_STRING_LEN in UTF-16 units: console

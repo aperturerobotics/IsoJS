@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/vm"
 )
 
 func BenchmarkUint8FromHex256(b *testing.B) {

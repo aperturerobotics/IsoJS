@@ -3,10 +3,10 @@ package engine
 import (
 	"slices"
 
-	"github.com/aperturerobotics/isojs/builtins/array"
-	"github.com/aperturerobotics/isojs/builtins/bytes"
-	"github.com/aperturerobotics/isojs/builtins/iterator"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/builtins/array"
+	"github.com/s4wave/isojs/builtins/bytes"
+	"github.com/s4wave/isojs/builtins/iterator"
+	"github.com/s4wave/isojs/vm"
 )
 
 // This file installs what SessionConfig.DefineGlobalThis adds for standard

@@ -1,7 +1,7 @@
 package mobile
 
 import (
-	"github.com/aperturerobotics/isojs/core"
+	"github.com/s4wave/isojs/core"
 )
 
 // ValueEncoder is an encoder for Program.RunBytes and live runs (see EncodeValues).

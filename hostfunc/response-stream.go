@@ -5,7 +5,7 @@ import (
 	"slices"
 	"sync"
 
-	psstrings "github.com/aperturerobotics/isojs/strings"
+	psstrings "github.com/s4wave/isojs/strings"
 )
 
 // response-stream.go is the body of a streaming response, ported from

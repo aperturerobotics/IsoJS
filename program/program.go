@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/vm"
 )
 
 type runState int

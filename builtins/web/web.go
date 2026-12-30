@@ -8,8 +8,8 @@ package web
 import (
 	"strconv"
 
-	jsbytes "github.com/aperturerobotics/isojs/builtins/bytes"
-	"github.com/aperturerobotics/isojs/vm"
+	jsbytes "github.com/s4wave/isojs/builtins/bytes"
+	"github.com/s4wave/isojs/vm"
 )
 
 // protos are the prototypes Setup installs, which the constructors close

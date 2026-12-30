@@ -1,7 +1,7 @@
 package mobile
 
 import (
-	"github.com/aperturerobotics/isojs/core"
+	"github.com/s4wave/isojs/core"
 )
 
 // RunSession executes a Program repeatedly while reusing shared JSON object fields parsed once.

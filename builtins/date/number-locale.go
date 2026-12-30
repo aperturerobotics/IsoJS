@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/aperturerobotics/isojs/builtins/datelocale"
-	"github.com/aperturerobotics/isojs/locale/cldr"
-	"github.com/aperturerobotics/isojs/value"
+	"github.com/s4wave/isojs/builtins/datelocale"
+	"github.com/s4wave/isojs/locale/cldr"
+	"github.com/s4wave/isojs/value"
 )
 
 // DefaultLocale is the BCP 47 tag used when no locale tag is supplied.

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/core"
+	"github.com/s4wave/isojs/core"
 )
 
 func TestParseInputScalars(t *testing.T) {

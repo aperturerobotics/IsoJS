@@ -4,7 +4,7 @@ import (
 	"slices"
 	"unicode/utf16"
 
-	"github.com/aperturerobotics/isojs/internal/table"
+	"github.com/s4wave/isojs/internal/table"
 )
 
 // Collation element constants, from ICU4X 2.4's icu_collator elements.rs.

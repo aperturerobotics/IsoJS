@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/vm"
 )
 
 // reflectMethods are Reflect's methods that work on an object, in the order

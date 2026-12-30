@@ -1,8 +1,8 @@
 package mobile
 
 import (
-	"github.com/aperturerobotics/isojs/core"
-	"github.com/aperturerobotics/isojs/mobile/gpu"
+	"github.com/s4wave/isojs/core"
+	"github.com/s4wave/isojs/mobile/gpu"
 )
 
 // LiveContext is what an encoder's posts may do with their live run.

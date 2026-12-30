@@ -1,7 +1,7 @@
 package bytecode
 
 import (
-	psstrings "github.com/aperturerobotics/isojs/strings"
+	psstrings "github.com/s4wave/isojs/strings"
 )
 
 // CompiledModule bundles a compiled program with its delta string table and source.

@@ -1,6 +1,6 @@
 package core
 
-import "github.com/aperturerobotics/isojs/compiler"
+import "github.com/s4wave/isojs/compiler"
 
 // Limits configures compile-time and per-run resource limits. Nil fields use defaults.
 type Limits struct {

@@ -1,8 +1,8 @@
 package engine
 
 import (
-	"github.com/aperturerobotics/isojs/compiler"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/compiler"
+	"github.com/s4wave/isojs/vm"
 )
 
 // from-async.go ports psychoscript's Array.fromAsync (builtins/array.rs): a

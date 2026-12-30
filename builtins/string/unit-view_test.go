@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	jsvm "github.com/aperturerobotics/isojs/vm"
+	jsvm "github.com/s4wave/isojs/vm"
 )
 
 // checkSlice checks that the units and length the table holds for a string

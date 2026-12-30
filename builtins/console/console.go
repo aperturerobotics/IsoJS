@@ -5,10 +5,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	jsbytes "github.com/aperturerobotics/isojs/builtins/bytes"
-	"github.com/aperturerobotics/isojs/builtins/date"
-	mathnum "github.com/aperturerobotics/isojs/builtins/mathnum"
-	"github.com/aperturerobotics/isojs/vm"
+	jsbytes "github.com/s4wave/isojs/builtins/bytes"
+	"github.com/s4wave/isojs/builtins/date"
+	mathnum "github.com/s4wave/isojs/builtins/mathnum"
+	"github.com/s4wave/isojs/vm"
 )
 
 // Sink receives each line the console writes: prefix is "", "[debug] ",

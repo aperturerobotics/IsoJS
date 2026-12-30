@@ -5,7 +5,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	psstrings "github.com/aperturerobotics/isojs/strings"
+	psstrings "github.com/s4wave/isojs/strings"
 )
 
 const hexDigits = "0123456789ABCDEF"

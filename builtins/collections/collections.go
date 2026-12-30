@@ -1,7 +1,7 @@
 package collections
 
 import (
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/vm"
 )
 
 // Setup registers Map, Set, WeakMap, WeakSet, WeakRef, FinalizationRegistry, Promise, generators, and built-in iterator methods on m.

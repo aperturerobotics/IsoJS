@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/aperturerobotics/isojs/compiler"
+	"github.com/s4wave/isojs/compiler"
 )
 
 // DefaultMaxSourceBytes is the default maximum source size accepted before

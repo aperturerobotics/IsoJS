@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/test262"
+	"github.com/s4wave/isojs/test262"
 )
 
 func TestParseFrontmatterFull(t *testing.T) {

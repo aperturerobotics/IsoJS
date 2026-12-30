@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/core"
-	"github.com/aperturerobotics/isojs/engine"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/core"
+	"github.com/s4wave/isojs/engine"
+	"github.com/s4wave/isojs/vm"
 )
 
 // TestSessionCollectsUnderStress runs REPL turns, a program awaiting host

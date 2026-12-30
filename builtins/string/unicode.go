@@ -10,7 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/aperturerobotics/isojs/value"
+	"github.com/s4wave/isojs/value"
 )
 
 // UTF-16 and WTF-8 encoding constants.

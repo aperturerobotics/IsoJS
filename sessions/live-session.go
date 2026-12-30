@@ -8,9 +8,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/aperturerobotics/isojs/collector"
-	"github.com/aperturerobotics/isojs/engine"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/collector"
+	"github.com/s4wave/isojs/engine"
+	"github.com/s4wave/isojs/vm"
 )
 
 // lineBuffer captures console output lines for LiveSession.TakeLogs.

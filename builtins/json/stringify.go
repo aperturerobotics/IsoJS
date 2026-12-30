@@ -6,8 +6,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/aperturerobotics/isojs/builtins/bigint"
-	jsvm "github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/builtins/bigint"
+	jsvm "github.com/s4wave/isojs/vm"
 )
 
 // This file ports psychoscript's JSON.stringify (convert.rs: stringify and

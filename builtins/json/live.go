@@ -4,7 +4,7 @@
 package json
 
 import (
-	jsvm "github.com/aperturerobotics/isojs/vm"
+	jsvm "github.com/s4wave/isojs/vm"
 	"slices"
 )
 

@@ -1,7 +1,7 @@
 package collections
 
 import (
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/vm"
 )
 
 // setupWeak registers WeakMap and WeakSet, ported from psychoscript's

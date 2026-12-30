@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/core"
+	"github.com/s4wave/isojs/core"
 )
 
 func fieldKeys(v core.HostValue) []string {

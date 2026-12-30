@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/vm"
 )
 
 // TestSortDefaultOrdersLoneSurrogates sorts strings without a comparator

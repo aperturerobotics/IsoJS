@@ -3,8 +3,8 @@ package iterator
 import (
 	"math"
 
-	"github.com/aperturerobotics/isojs/builtins/array"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/builtins/array"
+	"github.com/s4wave/isojs/vm"
 )
 
 // This file adds what standard JavaScript has of Iterator beyond psychoscript:

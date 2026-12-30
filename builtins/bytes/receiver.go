@@ -1,6 +1,6 @@
 package bytes
 
-import "github.com/aperturerobotics/isojs/vm"
+import "github.com/s4wave/isojs/vm"
 
 // receiverRule names which views a typed array prototype method accepts on
 // a kind other than Uint8Array, as psychoscript's typed.rs does.

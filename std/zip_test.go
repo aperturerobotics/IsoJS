@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/core"
+	"github.com/s4wave/isojs/core"
 )
 
 // Byte offsets inside a single-entry archive produced by CreateZip.

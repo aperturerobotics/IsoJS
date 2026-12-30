@@ -3,8 +3,8 @@ package engine
 import (
 	"fmt"
 
-	"github.com/aperturerobotics/isojs/compiler"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/compiler"
+	"github.com/s4wave/isojs/vm"
 )
 
 // AppendProgram lowers prog and appends its constants, prototypes, templates,

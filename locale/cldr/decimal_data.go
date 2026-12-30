@@ -2,7 +2,7 @@
 
 package cldr
 
-import "github.com/aperturerobotics/isojs/internal/table"
+import "github.com/s4wave/isojs/internal/table"
 
 // decimalSymbols are the distinct decimal symbols entries.
 var decimalSymbols = [...]DecimalSymbols{

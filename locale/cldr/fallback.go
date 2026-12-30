@@ -3,7 +3,7 @@ package cldr
 import (
 	"strings"
 
-	"github.com/aperturerobotics/isojs/internal/table"
+	"github.com/s4wave/isojs/internal/table"
 )
 
 // Fallback calls yield with each locale ICU4X's language-priority

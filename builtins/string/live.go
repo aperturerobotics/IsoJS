@@ -8,9 +8,9 @@ import (
 	"sync"
 	"unsafe"
 
-	"github.com/aperturerobotics/isojs/builtins/bytes"
-	"github.com/aperturerobotics/isojs/value"
-	jsvm "github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/builtins/bytes"
+	"github.com/s4wave/isojs/value"
+	jsvm "github.com/s4wave/isojs/vm"
 )
 
 // The files live.go and live-regexp.go install String and RegExp on the live

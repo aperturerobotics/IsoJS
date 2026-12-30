@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aperturerobotics/isojs/hostfunc"
+	"github.com/s4wave/isojs/hostfunc"
 )
 
 // HostString is the host-boundary string type used by LocaleProvider.Compare.

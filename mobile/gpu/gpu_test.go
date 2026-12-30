@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	basegpu "github.com/aperturerobotics/isojs/gpu"
+	basegpu "github.com/s4wave/isojs/gpu"
 )
 
 // reset stops recording and drops the collected times.

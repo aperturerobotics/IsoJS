@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	basegpu "github.com/aperturerobotics/isojs/gpu"
+	basegpu "github.com/s4wave/isojs/gpu"
 )
 
 // GpuDeviceInfo describes the shared GPU device once made: its adapter's name, its backend,

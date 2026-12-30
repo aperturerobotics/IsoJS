@@ -3,7 +3,7 @@ package mobilegpu
 import (
 	"testing"
 
-	"github.com/aperturerobotics/isojs/mobilegpu/wgpu"
+	"github.com/s4wave/isojs/mobilegpu/wgpu"
 )
 
 func BenchmarkBlitDrawHotFormat(b *testing.B) {

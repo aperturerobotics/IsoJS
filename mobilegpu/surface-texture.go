@@ -1,7 +1,7 @@
 package mobilegpu
 
 import (
-	"github.com/aperturerobotics/isojs/mobilegpu/wgpu"
+	"github.com/s4wave/isojs/mobilegpu/wgpu"
 )
 
 // SurfaceTexture is one acquired swapchain drawable.

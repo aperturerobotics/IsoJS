@@ -3,7 +3,7 @@ package web
 import (
 	"strings"
 
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/vm"
 )
 
 // boundary.go gives the host boundary (engine/host-boundary.go) the web

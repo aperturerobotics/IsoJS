@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/aperturerobotics/isojs/mobilegpu/wgpu"
+	"github.com/s4wave/isojs/mobilegpu/wgpu"
 )
 
 // Errors a presentation reports when the driver has no texture for it.

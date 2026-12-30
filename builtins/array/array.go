@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	jsbytes "github.com/aperturerobotics/isojs/builtins/bytes"
-	"github.com/aperturerobotics/isojs/vm"
+	jsbytes "github.com/s4wave/isojs/builtins/bytes"
+	"github.com/s4wave/isojs/vm"
 )
 
 // Setup registers the Array constructor, static methods, and Array.prototype methods in v.

@@ -1,4 +1,4 @@
-module github.com/aperturerobotics/isojs/conformance/goja
+module github.com/s4wave/isojs/conformance/goja
 
 go 1.27
 

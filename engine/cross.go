@@ -6,9 +6,9 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/aperturerobotics/isojs/builtins/bytes"
-	"github.com/aperturerobotics/isojs/core"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/builtins/bytes"
+	"github.com/s4wave/isojs/core"
+	"github.com/s4wave/isojs/vm"
 )
 
 // cross.go crosses a program's result to the host as JSON, ported from

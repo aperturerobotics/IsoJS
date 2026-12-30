@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/aperturerobotics/isojs/hostfunc"
+	"github.com/s4wave/isojs/hostfunc"
 )
 
 // host-fixture.go is the host fixture: host functions a case reaches through

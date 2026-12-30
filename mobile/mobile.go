@@ -17,8 +17,8 @@
 package mobile
 
 import (
-	"github.com/aperturerobotics/isojs/core"
-	"github.com/aperturerobotics/isojs/mobile/gpu"
+	"github.com/s4wave/isojs/core"
+	"github.com/s4wave/isojs/mobile/gpu"
 )
 
 // Failure is a typed runtime failure raised by a host component or encoder.

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strconv"
 
-	jsvm "github.com/aperturerobotics/isojs/vm"
+	jsvm "github.com/s4wave/isojs/vm"
 )
 
 // function.go installs Function and Function.prototype on the live VM, ported

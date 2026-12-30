@@ -5,7 +5,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/vm"
 )
 
 // TestRestoreHelperSnapshotRejectsCraftedInputs checks that restoreHelperSnapshot

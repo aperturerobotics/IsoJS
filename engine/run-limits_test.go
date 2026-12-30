@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aperturerobotics/isojs/engine"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/engine"
+	"github.com/s4wave/isojs/vm"
 )
 
 // longLoops are built-ins that loop over a native without calling the program,

@@ -2,7 +2,7 @@
 // isojs/engine and isojs/vm.
 package sessions
 
-import "github.com/aperturerobotics/isojs/vm"
+import "github.com/s4wave/isojs/vm"
 
 // Val represents a VM value scoped to a direct host function or session call.
 type Val struct {

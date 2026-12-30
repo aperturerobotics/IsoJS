@@ -7,8 +7,8 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/aperturerobotics/isojs/hostfunc"
-	jsvm "github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/hostfunc"
+	jsvm "github.com/s4wave/isojs/vm"
 )
 
 // This file ports psychoscript's JSON parser (convert.rs, Parser). Text is in

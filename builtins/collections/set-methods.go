@@ -3,7 +3,7 @@ package collections
 import (
 	"math"
 
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/vm"
 )
 
 // setMethodNames are the seven Set composition methods, in psychoscript's

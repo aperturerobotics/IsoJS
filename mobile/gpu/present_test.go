@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	basegpu "github.com/aperturerobotics/isojs/gpu"
+	basegpu "github.com/s4wave/isojs/gpu"
 )
 
 type mockTex struct {

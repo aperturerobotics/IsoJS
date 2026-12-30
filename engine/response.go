@@ -1,8 +1,8 @@
 package engine
 
 import (
-	"github.com/aperturerobotics/isojs/hostfunc"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/hostfunc"
+	"github.com/s4wave/isojs/vm"
 )
 
 // response.go makes a streaming response the program's object, as

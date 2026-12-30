@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/core"
+	"github.com/s4wave/isojs/core"
 )
 
 var codecFormats = []string{"gzip", "deflate", "deflate-raw"}

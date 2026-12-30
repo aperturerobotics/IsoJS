@@ -4,7 +4,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/aperturerobotics/isojs/core"
+	"github.com/s4wave/isojs/core"
 )
 
 // Thrown is what a call with an encoder threw, as the run's error names it. The language

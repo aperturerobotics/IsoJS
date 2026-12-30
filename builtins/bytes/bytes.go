@@ -10,9 +10,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/aperturerobotics/isojs/builtins/bigint"
+	"github.com/s4wave/isojs/builtins/bigint"
 
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/vm"
 )
 
 // Elem identifies the element kind of a typed array, ArrayBuffer, or DataView.
