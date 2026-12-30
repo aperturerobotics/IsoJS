@@ -5,8 +5,8 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/aperturerobotics/isojs/gpu"
-	"github.com/aperturerobotics/isojs/mobilegpu/wgpu"
+	"github.com/s4wave/isojs/gpu"
+	"github.com/s4wave/isojs/mobilegpu/wgpu"
 )
 
 // Shown describes the outcome of presenting a Frame into an Attached surface.

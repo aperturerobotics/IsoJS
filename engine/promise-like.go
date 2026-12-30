@@ -1,7 +1,7 @@
 package engine
 
 import (
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/vm"
 )
 
 // promise-like.go gives a sync-thenable host function's result hidden then,

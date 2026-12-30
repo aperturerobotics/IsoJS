@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/gpu"
+	"github.com/s4wave/isojs/gpu"
 )
 
 func TestChecksLifecycleAndBatch(t *testing.T) {

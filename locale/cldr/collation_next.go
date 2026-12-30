@@ -3,7 +3,7 @@ package cldr
 import (
 	"slices"
 
-	"github.com/aperturerobotics/isojs/internal/table"
+	"github.com/s4wave/isojs/internal/table"
 )
 
 // next returns the next collation element, noCE at the end. It ports

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	jsvm "github.com/aperturerobotics/isojs/vm"
+	jsvm "github.com/s4wave/isojs/vm"
 )
 
 func BenchmarkOwnEntriesStringASCII200(b *testing.B) {

@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"strings"
 
-	"github.com/aperturerobotics/isojs/compiler"
+	"github.com/s4wave/isojs/compiler"
 )
 
 // DiagnosticKind classifies a compiler or runtime diagnostic.

@@ -1,16 +1,16 @@
 package buffer_test
 
 import (
-	"github.com/aperturerobotics/isojs/builtins/object"
+	"github.com/s4wave/isojs/builtins/object"
 	"math"
 	"math/big"
 	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/builtins/bigint"
-	"github.com/aperturerobotics/isojs/builtins/buffer"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/builtins/bigint"
+	"github.com/s4wave/isojs/builtins/buffer"
+	"github.com/s4wave/isojs/vm"
 )
 
 func setupVM() *vm.VM {

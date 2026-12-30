@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aperturerobotics/isojs/live"
+	"github.com/s4wave/isojs/live"
 )
 
 func TestRunExitCodes(t *testing.T) {

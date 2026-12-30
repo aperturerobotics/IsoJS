@@ -6,8 +6,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/aperturerobotics/isojs/hostfunc"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/hostfunc"
+	"github.com/s4wave/isojs/vm"
 )
 
 // HostBoundary is one VM's side of the host boundary: it crosses host values

@@ -16,7 +16,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/aperturerobotics/isojs/conformance"
+	"github.com/s4wave/isojs/conformance"
 )
 
 // main parses flags, runs the suite, and exits 1 on any failing verdict.

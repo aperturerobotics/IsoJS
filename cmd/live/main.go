@@ -6,7 +6,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/aperturerobotics/isojs/live"
+	"github.com/s4wave/isojs/live"
 )
 
 func run(cfg live.Config, compile live.ProgramCompiler, errOut io.Writer) int {

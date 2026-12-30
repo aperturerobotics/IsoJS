@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/core"
+	"github.com/s4wave/isojs/core"
 )
 
 // newFsNamespace returns an unrestricted fs namespace rooted at a fresh temp dir.

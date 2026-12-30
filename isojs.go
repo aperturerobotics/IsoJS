@@ -14,23 +14,23 @@ import (
 
 	"io"
 
-	"github.com/aperturerobotics/isojs/bytecode"
-	"github.com/aperturerobotics/isojs/collector"
-	"github.com/aperturerobotics/isojs/compiler"
-	"github.com/aperturerobotics/isojs/engine"
-	"github.com/aperturerobotics/isojs/exec"
-	"github.com/aperturerobotics/isojs/foundation"
-	"github.com/aperturerobotics/isojs/host"
-	"github.com/aperturerobotics/isojs/hostfunc"
-	"github.com/aperturerobotics/isojs/locale"
-	"github.com/aperturerobotics/isojs/program"
-	"github.com/aperturerobotics/isojs/providers"
-	"github.com/aperturerobotics/isojs/run"
-	psruntime "github.com/aperturerobotics/isojs/runtime"
-	"github.com/aperturerobotics/isojs/sessions"
-	"github.com/aperturerobotics/isojs/snapshot"
-	"github.com/aperturerobotics/isojs/test262"
-	"github.com/aperturerobotics/isojs/threadclock"
+	"github.com/s4wave/isojs/bytecode"
+	"github.com/s4wave/isojs/collector"
+	"github.com/s4wave/isojs/compiler"
+	"github.com/s4wave/isojs/engine"
+	"github.com/s4wave/isojs/exec"
+	"github.com/s4wave/isojs/foundation"
+	"github.com/s4wave/isojs/host"
+	"github.com/s4wave/isojs/hostfunc"
+	"github.com/s4wave/isojs/locale"
+	"github.com/s4wave/isojs/program"
+	"github.com/s4wave/isojs/providers"
+	"github.com/s4wave/isojs/run"
+	psruntime "github.com/s4wave/isojs/runtime"
+	"github.com/s4wave/isojs/sessions"
+	"github.com/s4wave/isojs/snapshot"
+	"github.com/s4wave/isojs/test262"
+	"github.com/s4wave/isojs/threadclock"
 )
 
 // GlobalNames returns the built-in global names bound in every program before
@@ -536,7 +536,7 @@ type (
 	TypedKind = hostfunc.TypedKind
 )
 
-// Engine and REPLSession re-exports from github.com/aperturerobotics/isojs/engine.
+// Engine and REPLSession re-exports from github.com/s4wave/isojs/engine.
 type (
 	// Engine implements core.Engine using the IsoJS compiler and VM.
 	Engine = engine.Engine

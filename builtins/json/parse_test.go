@@ -7,7 +7,7 @@ import (
 	"testing"
 	"unsafe"
 
-	jsvm "github.com/aperturerobotics/isojs/vm"
+	jsvm "github.com/s4wave/isojs/vm"
 )
 
 // TestParserInternKeys checks that the per-position key cache returns the

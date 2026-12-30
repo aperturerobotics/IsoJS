@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/vm"
 )
 
 func TestFloat16RoundTripAndEdgeCases(t *testing.T) {

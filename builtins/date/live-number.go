@@ -5,7 +5,7 @@ import (
 	"math"
 	"strconv"
 
-	jsvm "github.com/aperturerobotics/isojs/vm"
+	jsvm "github.com/s4wave/isojs/vm"
 )
 
 // live_number.go reads toLocale*String arguments on the live VM and formats

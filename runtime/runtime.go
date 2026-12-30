@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/aperturerobotics/isojs/compiler"
+	"github.com/s4wave/isojs/compiler"
 )
 
 const unmeasuredHeapBytes uint64 = math.MaxUint64

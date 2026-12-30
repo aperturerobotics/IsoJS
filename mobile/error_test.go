@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/core"
+	"github.com/s4wave/isojs/core"
 )
 
 func TestIsoJSErrorReasonAndError(t *testing.T) {

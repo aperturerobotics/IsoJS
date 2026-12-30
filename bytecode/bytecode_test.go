@@ -3,7 +3,7 @@ package bytecode_test
 import (
 	"testing"
 
-	"github.com/aperturerobotics/isojs/bytecode"
+	"github.com/s4wave/isojs/bytecode"
 )
 
 func TestAssignICSlotsAndArithOf(t *testing.T) {

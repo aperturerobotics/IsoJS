@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/engine"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/engine"
+	"github.com/s4wave/isojs/vm"
 )
 
 // esmBenchGraph holds a synthetic GoScript-shaped multi-module ES module graph

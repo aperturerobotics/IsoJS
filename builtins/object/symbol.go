@@ -1,7 +1,7 @@
 package object
 
 import (
-	jsvm "github.com/aperturerobotics/isojs/vm"
+	jsvm "github.com/s4wave/isojs/vm"
 )
 
 // symbol.go installs Symbol and Symbol.prototype on the live VM, ported from

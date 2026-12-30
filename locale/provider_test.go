@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/hostfunc"
+	"github.com/s4wave/isojs/hostfunc"
 )
 
 func TestFallbackLocale(t *testing.T) {

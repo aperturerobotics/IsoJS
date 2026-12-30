@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aperturerobotics/isojs/locale/cldr"
+	"github.com/s4wave/isojs/locale/cldr"
 )
 
 // ClockProvider supplies a custom UTC offset in milliseconds for an instant

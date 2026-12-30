@@ -8,8 +8,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/aperturerobotics/isojs/core"
-	basegpu "github.com/aperturerobotics/isojs/gpu"
+	"github.com/s4wave/isojs/core"
+	basegpu "github.com/s4wave/isojs/gpu"
 )
 
 type heldKind int

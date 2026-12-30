@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/aperturerobotics/isojs/core"
-	_ "github.com/aperturerobotics/isojs/engine"
+	"github.com/s4wave/isojs/core"
+	_ "github.com/s4wave/isojs/engine"
 )
 
 const defaultTimeoutMs uint64 = 2000

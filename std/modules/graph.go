@@ -17,7 +17,7 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/aperturerobotics/isojs/compiler"
+	"github.com/s4wave/isojs/compiler"
 )
 
 // autoParallelModules is how many modules a wave needs before loading it on goroutines pays for them.

@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aperturerobotics/isojs/engine"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/engine"
+	"github.com/s4wave/isojs/vm"
 )
 
 // TestEvalProgramCompletionValue checks that EvalProgram returns a program's completion value.

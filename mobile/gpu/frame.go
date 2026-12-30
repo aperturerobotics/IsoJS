@@ -1,7 +1,7 @@
 package gpu
 
 import (
-	basegpu "github.com/aperturerobotics/isojs/gpu"
+	basegpu "github.com/s4wave/isojs/gpu"
 )
 
 // Frame is a canvas's newest rendered texture and the device generation that owns it.

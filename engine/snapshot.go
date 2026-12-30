@@ -1,6 +1,6 @@
 package engine
 
-import "github.com/aperturerobotics/isojs/vm"
+import "github.com/s4wave/isojs/vm"
 
 // SaveSnapshot serializes the session's full VM state (globals, __env,
 // closures, upvalue cells, objects, arrays, Maps, Sets, typed arrays, and

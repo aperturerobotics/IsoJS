@@ -25,8 +25,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/aperturerobotics/isojs/core"
-	"github.com/aperturerobotics/isojs/mobile"
+	"github.com/s4wave/isojs/core"
+	"github.com/s4wave/isojs/mobile"
 )
 
 // echoScript posts back every message it receives.

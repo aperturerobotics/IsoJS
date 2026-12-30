@@ -5,7 +5,7 @@ import (
 	"math"
 	"strconv"
 
-	"github.com/aperturerobotics/isojs/compiler"
+	"github.com/s4wave/isojs/compiler"
 )
 
 var (

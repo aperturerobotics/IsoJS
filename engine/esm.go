@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/aperturerobotics/isojs/compiler"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/compiler"
+	"github.com/s4wave/isojs/vm"
 )
 
 // Extended %import hook kinds emitted by compiler.CompileESModule.

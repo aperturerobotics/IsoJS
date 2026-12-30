@@ -1,7 +1,7 @@
 package bytecode
 
 import (
-	"github.com/aperturerobotics/isojs/value"
+	"github.com/s4wave/isojs/value"
 )
 
 // TemplateSite holds the cooked and raw constant values for a tagged template literal.

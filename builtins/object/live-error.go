@@ -1,7 +1,7 @@
 package object
 
 import (
-	jsvm "github.com/aperturerobotics/isojs/vm"
+	jsvm "github.com/s4wave/isojs/vm"
 )
 
 // This file ports psychoscript's Error built-ins (builtins/object.rs: the

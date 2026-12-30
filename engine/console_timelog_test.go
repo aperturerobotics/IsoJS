@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/engine"
+	"github.com/s4wave/isojs/engine"
 )
 
 // TestConsoleTimeLogGetterPreservesTrailingArgs verifies that a JS getter

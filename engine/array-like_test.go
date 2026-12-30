@@ -4,8 +4,8 @@ import (
 	"io"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/engine"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/engine"
+	"github.com/s4wave/isojs/vm"
 )
 
 // arrayLikeCases run Array.prototype methods on receivers that are not

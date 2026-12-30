@@ -3,8 +3,8 @@ package engine
 import (
 	"context"
 
-	"github.com/aperturerobotics/isojs/compiler"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/compiler"
+	"github.com/s4wave/isojs/vm"
 )
 
 // loadSource compiles source and appends it to v, returning the closure of

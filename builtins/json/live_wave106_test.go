@@ -3,7 +3,7 @@ package json
 import (
 	"testing"
 
-	jsvm "github.com/aperturerobotics/isojs/vm"
+	jsvm "github.com/s4wave/isojs/vm"
 )
 
 func BenchmarkJSONAllowListSmall(b *testing.B) {

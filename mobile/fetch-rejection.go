@@ -1,7 +1,7 @@
 package mobile
 
 import (
-	"github.com/aperturerobotics/isojs/core"
+	"github.com/s4wave/isojs/core"
 )
 
 // FetchRejection represents a structured fetch error visible to guest code.

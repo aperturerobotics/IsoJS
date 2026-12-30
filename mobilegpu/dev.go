@@ -1,7 +1,7 @@
 package mobilegpu
 
 import (
-	"github.com/aperturerobotics/isojs/mobilegpu/wgpu"
+	"github.com/s4wave/isojs/mobilegpu/wgpu"
 )
 
 // Dev represents a shared GPU device generation used by a run's canvases.

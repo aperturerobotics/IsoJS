@@ -1,4 +1,4 @@
-module github.com/aperturerobotics/isojs
+module github.com/s4wave/isojs
 
 go 1.27.0
 

@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/engine"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/engine"
+	"github.com/s4wave/isojs/vm"
 )
 
 // TestNativeArgsSurviveBorrowingCalls checks that a host function which keeps

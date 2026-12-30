@@ -3,7 +3,7 @@ package collections
 import (
 	"testing"
 
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/vm"
 )
 
 func BenchmarkCollectionsErrors(b *testing.B) {

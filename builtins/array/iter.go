@@ -1,7 +1,7 @@
 package array
 
 import (
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/vm"
 )
 
 // The callback methods spend what psychoscript's prelude functions for them

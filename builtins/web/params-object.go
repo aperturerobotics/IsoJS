@@ -3,7 +3,7 @@ package web
 import (
 	"slices"
 
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/vm"
 )
 
 // paramsData is the payload of a URLSearchParams object.

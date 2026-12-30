@@ -3,7 +3,7 @@ package console
 import (
 	"testing"
 
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/vm"
 )
 
 func BenchmarkConsoleFormatPrimitives(b *testing.B) {

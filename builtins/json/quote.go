@@ -4,7 +4,7 @@ import (
 	"slices"
 	"unsafe"
 
-	jsvm "github.com/aperturerobotics/isojs/vm"
+	jsvm "github.com/s4wave/isojs/vm"
 )
 
 // textBuf collects serialized text. A write that fits extends the slice by

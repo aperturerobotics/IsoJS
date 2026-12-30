@@ -3,7 +3,7 @@ package gpu
 import (
 	"testing"
 
-	basegpu "github.com/aperturerobotics/isojs/gpu"
+	basegpu "github.com/s4wave/isojs/gpu"
 )
 
 type stubPresentDevice struct{}

@@ -1,6 +1,6 @@
 package bytes
 
-import "github.com/aperturerobotics/isojs/vm"
+import "github.com/s4wave/isojs/vm"
 
 // walkMode is the callback method a walk runs, in psychoscript's bytes.rs
 // order: the modes from walkFindLast on visit from the end.

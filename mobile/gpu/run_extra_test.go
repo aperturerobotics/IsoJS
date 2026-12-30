@@ -5,8 +5,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/core"
-	basegpu "github.com/aperturerobotics/isojs/gpu"
+	"github.com/s4wave/isojs/core"
+	basegpu "github.com/s4wave/isojs/gpu"
 )
 
 // ctlEngine extends fakeEngine with recorded calls and a configurable reset failure.

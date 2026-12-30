@@ -5,8 +5,8 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/core"
-	"github.com/aperturerobotics/isojs/mobile/gpu"
+	"github.com/s4wave/isojs/core"
+	"github.com/s4wave/isojs/mobile/gpu"
 )
 
 func TestCoreAliases(t *testing.T) {

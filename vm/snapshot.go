@@ -27,7 +27,7 @@ func IsSnapshot(data []byte) bool {
 const snapshotVersion uint32 = 16
 
 // isojsModule is the module whose build a snapshot is bound to.
-const isojsModule = "github.com/aperturerobotics/isojs"
+const isojsModule = "github.com/s4wave/isojs"
 
 // Snapshot restore budgets bound memory and CPU work when decoding untrusted
 // or corrupt snapshots.

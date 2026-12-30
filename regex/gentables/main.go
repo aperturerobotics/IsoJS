@@ -297,7 +297,7 @@ func write(t *tables, out *os.File, digestPath string) error {
 	w := bufio.NewWriter(out)
 	defer w.Flush()
 	fmt.Fprint(w, generatedHeader+"\n")
-	fmt.Fprintln(w, `import "github.com/aperturerobotics/isojs/internal/table"`)
+	fmt.Fprintln(w, `import "github.com/s4wave/isojs/internal/table"`)
 	fmt.Fprintln(w)
 
 	// Choose what to emit, then write the alias table and the digest file.

@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	psstrings "github.com/aperturerobotics/isojs/strings"
+	psstrings "github.com/s4wave/isojs/strings"
 )
 
 func TestCarriersRoundTripCodeUnits(t *testing.T) {

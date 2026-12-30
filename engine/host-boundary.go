@@ -7,10 +7,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/aperturerobotics/isojs/builtins/bytes"
-	"github.com/aperturerobotics/isojs/builtins/web"
-	"github.com/aperturerobotics/isojs/hostfunc"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/builtins/bytes"
+	"github.com/s4wave/isojs/builtins/web"
+	"github.com/s4wave/isojs/hostfunc"
+	"github.com/s4wave/isojs/vm"
 )
 
 // host-boundary.go is the boundary between a program and the host functions

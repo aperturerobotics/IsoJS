@@ -2,7 +2,7 @@
 
 package cldr
 
-import "github.com/aperturerobotics/isojs/internal/table"
+import "github.com/s4wave/isojs/internal/table"
 
 // chinaYears are the Chinese calendar's years from 1900 to 2102.
 var chinaYears = [...]lunarYear{

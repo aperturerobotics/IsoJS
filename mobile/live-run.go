@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/aperturerobotics/isojs/core"
-	"github.com/aperturerobotics/isojs/mobile/gpu"
+	"github.com/s4wave/isojs/core"
+	"github.com/s4wave/isojs/mobile/gpu"
 )
 
 // LiveRun manages a background script execution started via Program.StartLive: the program

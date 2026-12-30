@@ -1,14 +1,14 @@
 package array_test
 
 import (
-	"github.com/aperturerobotics/isojs/builtins/object"
+	"github.com/s4wave/isojs/builtins/object"
 	"math"
 	"strings"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/builtins/array"
-	"github.com/aperturerobotics/isojs/builtins/iterator"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/builtins/array"
+	"github.com/s4wave/isojs/builtins/iterator"
+	"github.com/s4wave/isojs/vm"
 )
 
 func setupVM() *vm.VM {

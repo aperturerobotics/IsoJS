@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	jsvm "github.com/aperturerobotics/isojs/vm"
+	jsvm "github.com/s4wave/isojs/vm"
 )
 
 // unitBody is the body of a method that reads its receiver by code unit

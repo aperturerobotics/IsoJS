@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	psstrings "github.com/aperturerobotics/isojs/strings"
-	"github.com/aperturerobotics/isojs/value"
+	psstrings "github.com/s4wave/isojs/strings"
+	"github.com/s4wave/isojs/value"
 )
 
 // ---------- fixtures ----------

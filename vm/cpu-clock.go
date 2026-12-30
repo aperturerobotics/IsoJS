@@ -4,7 +4,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/aperturerobotics/isojs/threadclock"
+	"github.com/s4wave/isojs/threadclock"
 )
 
 // cpuClock counts the thread CPU time of a run for Limits.Clock

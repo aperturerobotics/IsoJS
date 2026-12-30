@@ -8,8 +8,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	psstrings "github.com/aperturerobotics/isojs/strings"
-	"github.com/aperturerobotics/isojs/vm"
+	psstrings "github.com/s4wave/isojs/strings"
+	"github.com/s4wave/isojs/vm"
 )
 
 func b64Val(r rune, urlMode int) (uint32, bool) {

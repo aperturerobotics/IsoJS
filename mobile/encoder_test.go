@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aperturerobotics/isojs/core"
+	"github.com/s4wave/isojs/core"
 )
 
 // testPosts is an EncodePosts with the default behavior but Post, which records each message.

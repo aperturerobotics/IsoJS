@@ -5,7 +5,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/aperturerobotics/isojs/core"
+	"github.com/s4wave/isojs/core"
 )
 
 // BootStatement is the statement a program starts with to install standard library globals

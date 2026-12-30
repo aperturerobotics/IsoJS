@@ -3,7 +3,7 @@ package bytecode
 import (
 	"testing"
 
-	psstrings "github.com/aperturerobotics/isojs/strings"
+	psstrings "github.com/s4wave/isojs/strings"
 )
 
 func makeWave107Module() *CompiledModule {

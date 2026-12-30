@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/vm"
 )
 
 // SetupIntrinsic gives the typed array kinds the parent the language calls

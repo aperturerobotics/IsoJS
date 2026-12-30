@@ -12,9 +12,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	jsbytes "github.com/aperturerobotics/isojs/builtins/bytes"
-	psstrings "github.com/aperturerobotics/isojs/strings"
-	"github.com/aperturerobotics/isojs/vm"
+	jsbytes "github.com/s4wave/isojs/builtins/bytes"
+	psstrings "github.com/s4wave/isojs/strings"
+	"github.com/s4wave/isojs/vm"
 )
 
 // encoding is one of the text encodings Buffer accepts.

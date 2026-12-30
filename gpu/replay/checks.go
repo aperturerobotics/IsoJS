@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/aperturerobotics/isojs/gpu"
+	"github.com/s4wave/isojs/gpu"
 )
 
 type checkFailureKind uint8

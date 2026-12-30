@@ -2,7 +2,7 @@
 
 package regex
 
-import "github.com/aperturerobotics/isojs/internal/table"
+import "github.com/s4wave/isojs/internal/table"
 
 // scriptAliases maps a Script value's four letter alias to its long name.
 var scriptAliases = []table.Entry[string, string]{

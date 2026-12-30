@@ -4,7 +4,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/aperturerobotics/isojs/locale/cldr"
+	"github.com/s4wave/isojs/locale/cldr"
 )
 
 // Collate orders two UTF-16 strings for localeCompare as psychoscript's

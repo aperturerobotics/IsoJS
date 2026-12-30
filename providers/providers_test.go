@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aperturerobotics/isojs/providers"
+	"github.com/s4wave/isojs/providers"
 )
 
 func TestSystemClock(t *testing.T) {

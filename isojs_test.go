@@ -10,16 +10,16 @@ import (
 	"testing"
 	"time"
 
-	ps "github.com/aperturerobotics/isojs"
-	"github.com/aperturerobotics/isojs/bytecode"
-	"github.com/aperturerobotics/isojs/compiler"
-	"github.com/aperturerobotics/isojs/exec"
-	"github.com/aperturerobotics/isojs/foundation"
-	"github.com/aperturerobotics/isojs/hostfunc"
-	"github.com/aperturerobotics/isojs/run"
-	psruntime "github.com/aperturerobotics/isojs/runtime"
-	"github.com/aperturerobotics/isojs/sessions"
-	"github.com/aperturerobotics/isojs/snapshot"
+	ps "github.com/s4wave/isojs"
+	"github.com/s4wave/isojs/bytecode"
+	"github.com/s4wave/isojs/compiler"
+	"github.com/s4wave/isojs/exec"
+	"github.com/s4wave/isojs/foundation"
+	"github.com/s4wave/isojs/hostfunc"
+	"github.com/s4wave/isojs/run"
+	psruntime "github.com/s4wave/isojs/runtime"
+	"github.com/s4wave/isojs/sessions"
+	"github.com/s4wave/isojs/snapshot"
 )
 
 // expectedGlobals is the exact built-in global binding order.

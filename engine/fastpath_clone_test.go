@@ -6,9 +6,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/compiler"
-	"github.com/aperturerobotics/isojs/engine"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/compiler"
+	"github.com/s4wave/isojs/engine"
+	"github.com/s4wave/isojs/vm"
 )
 
 // TestCloneCOWAndSnapshotIsolation checks that copy-on-write built-in

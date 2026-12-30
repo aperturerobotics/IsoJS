@@ -4,8 +4,8 @@ import (
 	"io"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/engine"
-	"github.com/aperturerobotics/isojs/hostfunc"
+	"github.com/s4wave/isojs/engine"
+	"github.com/s4wave/isojs/hostfunc"
 )
 
 func TestGlobalNames(t *testing.T) {

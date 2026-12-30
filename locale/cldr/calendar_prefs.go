@@ -3,7 +3,7 @@ package cldr
 import (
 	"strings"
 
-	"github.com/aperturerobotics/isojs/internal/table"
+	"github.com/s4wave/isojs/internal/table"
 )
 
 // CalendarPrefs are the parts of a language tag that select its calendar:

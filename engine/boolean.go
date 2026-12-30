@@ -1,6 +1,6 @@
 package engine
 
-import "github.com/aperturerobotics/isojs/vm"
+import "github.com/s4wave/isojs/vm"
 
 // boolean.go ports psychoscript's Boolean (builtins/object.rs): a
 // constructor that refuses new, since there are no Boolean wrapper objects

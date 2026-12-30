@@ -4,7 +4,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/vm"
 )
 
 // typedFrom is kind elem's own from. It makes that kind whatever its receiver

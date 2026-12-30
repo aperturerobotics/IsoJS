@@ -2,7 +2,7 @@
 
 package cldr
 
-import "github.com/aperturerobotics/isojs/internal/table"
+import "github.com/s4wave/isojs/internal/table"
 
 // likelyScript maps a language to its likely script.
 var likelyScript = []table.Entry[string, string]{

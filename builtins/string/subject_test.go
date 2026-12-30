@@ -6,8 +6,8 @@ import (
 	"testing"
 	"unsafe"
 
-	"github.com/aperturerobotics/isojs/regex"
-	jsvm "github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/regex"
+	jsvm "github.com/s4wave/isojs/vm"
 )
 
 // TestLiveSubjectUnitsMatchText checks that a subject built from a string

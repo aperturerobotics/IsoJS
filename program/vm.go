@@ -3,7 +3,7 @@ package program
 import (
 	"time"
 
-	"github.com/aperturerobotics/isojs/engine"
+	"github.com/s4wave/isojs/engine"
 )
 
 // VM represents the virtual machine state driven by a Program.

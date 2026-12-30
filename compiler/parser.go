@@ -7,7 +7,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/aperturerobotics/isojs/regex"
+	"github.com/s4wave/isojs/regex"
 )
 
 // parser converts a token stream from lexer into a ProgramAST.

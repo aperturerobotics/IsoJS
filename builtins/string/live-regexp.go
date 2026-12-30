@@ -6,9 +6,9 @@ import (
 	"strings"
 	"unicode/utf16"
 
-	"github.com/aperturerobotics/isojs/builtins/bytes"
-	"github.com/aperturerobotics/isojs/regex"
-	jsvm "github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/builtins/bytes"
+	"github.com/s4wave/isojs/regex"
+	jsvm "github.com/s4wave/isojs/vm"
 )
 
 // liveRegExp is the payload (Obj.Data) of a RegExp object on the live VM.

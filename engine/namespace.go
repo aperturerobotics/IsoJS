@@ -3,8 +3,8 @@ package engine
 import (
 	"encoding/json"
 
-	"github.com/aperturerobotics/isojs/hostfunc"
-	"github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/hostfunc"
+	"github.com/s4wave/isojs/vm"
 )
 
 // namespace.go is the host side of a namespace global, as psychoscript

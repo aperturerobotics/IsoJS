@@ -8,7 +8,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/core"
+	"github.com/s4wave/isojs/core"
 )
 
 // thrownOf unwraps a thrown host error into its kind and message.

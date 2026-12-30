@@ -4,9 +4,9 @@ import (
 	"errors"
 	"math"
 
-	"github.com/aperturerobotics/isojs/builtins/datelocale"
+	"github.com/s4wave/isojs/builtins/datelocale"
 
-	jsvm "github.com/aperturerobotics/isojs/vm"
+	jsvm "github.com/s4wave/isojs/vm"
 )
 
 // live.go installs Date and Date.prototype on the live VM (package vm),

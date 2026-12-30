@@ -8,7 +8,7 @@ import (
 	"os"
 	"slices"
 
-	"github.com/aperturerobotics/isojs/core"
+	"github.com/s4wave/isojs/core"
 )
 
 func argAt(args []core.HostValue, idx int) *core.HostValue {

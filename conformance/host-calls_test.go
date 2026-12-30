@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/engine"
+	"github.com/s4wave/isojs/engine"
 )
 
 // TestHostCallsOnGoroutines runs asynchronous fixture calls on goroutines,

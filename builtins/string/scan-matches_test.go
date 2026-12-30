@@ -4,8 +4,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/aperturerobotics/isojs/regex"
-	jsvm "github.com/aperturerobotics/isojs/vm"
+	"github.com/s4wave/isojs/regex"
+	jsvm "github.com/s4wave/isojs/vm"
 )
 
 // TestScanMatchesMatchesFindLoop checks that scanMatches finds the same

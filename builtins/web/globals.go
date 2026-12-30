@@ -3,8 +3,8 @@ package web
 import (
 	"crypto/rand"
 
-	jsbytes "github.com/aperturerobotics/isojs/builtins/bytes"
-	"github.com/aperturerobotics/isojs/vm"
+	jsbytes "github.com/s4wave/isojs/builtins/bytes"
+	"github.com/s4wave/isojs/vm"
 )
 
 // cloneDepth bounds structuredClone's recursion. psychoscript recurses on its
